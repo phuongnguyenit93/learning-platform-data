@@ -1,133 +1,133 @@
-# Không gian người dùng, không gian nhân và lời gọi hệ thống
+# User Space, Kernel Space, and System Calls
 
-Khi một chương trình Python đọc tệp, trình duyệt gửi gói tin hoặc một tiến trình tạo tiến trình con, đoạn mã ứng dụng **không trực tiếp toàn quyền điều khiển thiết bị và bộ nhớ của hệ thống**. Nó yêu cầu hệ điều hành thực hiện những thao tác được kiểm soát. Cách phân chia quyền này là một trong những nền tảng của hệ điều hành hiện đại.
+When a Python program reads a file, a browser sends a packet, or a process spawns a child process, application code **does not directly hold full control over system devices and memory**. It asks the operating system to perform controlled operations. This separation of privilege is one of the foundations of modern operating systems.
 
-Hãy hình dung một chương trình xử lý bài tập của học viên muốn đọc nội dung tệp:
+Imagine a program grading student assignments that wants to read a file's contents:
 
 ~~~python
 with open("submission.txt", "rb") as file:
     data = file.read()
 ~~~
 
-Chỉ có vài dòng mã, nhưng phía dưới có thể diễn ra việc kiểm tra quyền, tra cứu đường dẫn, cấp một mô tả tệp, đọc dữ liệu trong page cache, đợi thiết bị lưu trữ và sao chép dữ liệu về bộ nhớ mà chương trình được phép sử dụng. Tất cả đều phải diễn ra mà chương trình **không được tự ý đọc bộ nhớ của tiến trình khác hoặc sửa cấu trúc nội bộ của nhân**.
+Only a few lines of code appear here, yet underneath, permission checks, path lookups, allocating a file descriptor, reading from the page cache, waiting on the storage device, and copying data into memory the program is allowed to use can all take place. All of this must happen without allowing the program to **arbitrarily read another process's memory or modify internal kernel structures**.
 
-Bài học **“Không gian người dùng, không gian nhân và lời gọi hệ thống”** thuộc chương **Hệ điều hành** của mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**. Ta sẽ đi từ mô hình đặc quyền phần cứng, không gian địa chỉ, địa chỉ ảo, quy trình system call cho tới file descriptor, mạng, tiến trình, xử lý lỗi, tối ưu hiệu năng và an toàn. Những kiến thức này kết nối tư duy tính toán, biểu diễn dữ liệu, thuật toán và cấu trúc dữ liệu với cách chương trình thật sự vận hành.
+The lesson **"User Space, Kernel Space, and System Calls"** belongs to the **Operating Systems** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module. We will move from the hardware privilege model, address spaces, virtual addresses, and system call flow through file descriptors, networking, processes, error handling, performance optimization, and safety. This knowledge connects computational thinking, data representation, algorithms, and data structures to how programs actually execute.
 
-**Ý chính cần nhớ:** Mã chạy trong user mode không được tự làm mọi việc. **System call** là một con đường được thiết kế để mã ít đặc quyền yêu cầu nhân thực hiện những chức năng mà nhân quản lý; nhân kiểm tra yêu cầu trước khi thực hiện và trả kết quả hoặc lỗi.
+**Key takeaway:** Code running in user mode cannot do everything on its own. A **system call** is a designed pathway for less-privileged code to request kernel-managed functions; the kernel validates the request before executing it and returns a result or error.
 
-## 1. Ba khái niệm phải phân biệt
+## 1. Three Concepts You Must Distinguish
 
-### 1.1. Không gian người dùng (user space)
+### 1.1. User Space
 
-**User space** thường chỉ môi trường nơi những chương trình ứng dụng và thư viện chạy với **đặc quyền không phải nhân**. Các tiến trình như trình duyệt, editor, máy chủ web, trình thông dịch Python và nhiều service thường chạy phần lớn thời gian ở đây.
+**User space** typically refers to the environment where application programs and libraries execute with **non-kernel privileges**. Processes such as browsers, editors, web servers, the Python interpreter, and many services spend most of their time running here.
 
-Một chương trình trong user space có thể:
+A program in user space can:
 
-- Thực hiện phép cộng, so sánh, sắp xếp, mã hóa dữ liệu và phần lớn thao tác CPU thông thường.
-- Truy cập vùng địa chỉ ảo được ánh xạ và cấp quyền cho tiến trình.
-- Gọi hàm thư viện, thao tác với đối tượng trong heap/stack của chính mình.
-- Yêu cầu chức năng của hệ điều hành thông qua những giao diện được hỗ trợ.
+- Perform additions, comparisons, sorting, data encryption, and most ordinary CPU operations.
+- Access virtual address regions mapped and granted to the process.
+- Call library functions and operate on objects in its own heap/stack.
+- Request operating system functionality through supported interfaces.
 
-Thông thường nó **không thể tự ý** đọc bộ nhớ nhân, đổi bảng trang của tiến trình bất kỳ, cấu hình thiết bị bằng những chỉ thị đặc quyền hoặc truy cập mọi file mà không qua cơ chế quyền.
+Normally it **cannot arbitrarily** read kernel memory, modify any process's page tables, configure devices using privileged instructions, or access arbitrary files outside permission mechanisms.
 
-### 1.2. Không gian nhân (kernel space)
+### 1.2. Kernel Space
 
-**Kernel space** chỉ phần môi trường có quyền và cơ chế dành cho **nhân hệ điều hành (kernel)**. Nhân chịu trách nhiệm những chức năng như:
+**Kernel space** refers to the privileged environment and mechanisms dedicated to the **operating system kernel**. The kernel is responsible for functions such as:
 
-- Quản lý tiến trình, luồng và lịch chạy CPU.
-- Quản lý không gian địa chỉ, bộ nhớ ảo và quyền truy cập trang.
-- Quản lý tệp, thiết bị, hệ thống tệp, cache và I/O.
-- Cung cấp các cơ chế socket, mạng và giao tiếp giữa tiến trình.
-- Bảo vệ tài nguyên và thực thi chính sách truy cập.
-- Phối hợp phần cứng, trình điều khiển và ngắt theo kiến trúc hệ thống.
+- Managing processes, threads, and CPU scheduling.
+- Managing address spaces, virtual memory, and page access permissions.
+- Managing files, devices, filesystems, caches, and I/O.
+- Providing socket, networking, and inter-process communication mechanisms.
+- Protecting resources and enforcing access control policies.
+- Coordinating hardware, drivers, and interrupts per system architecture.
 
-Không phải hệ điều hành nào cũng đặt **mọi dịch vụ** ở kernel. Trong kiến trúc microkernel, nhiều dịch vụ như file server hoặc driver có thể chạy ở tiến trình user space, nhưng nhân tối thiểu vẫn điều phối những cơ chế đặc quyền cốt lõi.
+Not every operating system places **every service** in the kernel. In microkernel architectures, many services such as file servers or drivers can run in user-space processes, while a minimal kernel still coordinates core privileged mechanisms.
 
-### 1.3. Lời gọi hệ thống (system call)
+### 1.3. System Call
 
-**System call (syscall)** là một giao diện để chương trình yêu cầu một dịch vụ của nhân, thường qua một **chuyển tiếp đặc quyền có kiểm soát**. Ví dụ thường gặp trên hệ kiểu POSIX:
+A **system call (syscall)** is an interface for a program to request a kernel service, typically via a **controlled privilege transition**. Common examples on POSIX-style systems:
 
-- **open/openat**: mở một tài nguyên tệp theo quyền và mode thích hợp.
-- **read/write**: yêu cầu đọc/ghi dữ liệu qua file descriptor.
-- **close**: giải phóng mô tả tài nguyên do tiến trình giữ.
-- **mmap**: yêu cầu ánh xạ bộ nhớ theo các quyền và loại ánh xạ.
-- **fork/clone/execve**: các cơ chế liên quan tạo/thay đổi ngữ cảnh thực thi.
-- **wait**: đợi một tiến trình con.
-- **socket/connect/accept**: các thao tác mạng được quản lý bởi nhân.
+- **open/openat**: open a file resource with appropriate permissions and modes.
+- **read/write**: request reading/writing data via a file descriptor.
+- **close**: release a resource descriptor held by a process.
+- **mmap**: request memory mappings with specified permissions and mapping types.
+- **fork/clone/execve**: mechanisms related to creating/replacing execution contexts.
+- **wait**: wait for a child process.
+- **socket/connect/accept**: kernel-managed networking operations.
 
-Tên API và cách chia syscall thay đổi theo hệ điều hành và kiến trúc. Trong Python, gọi open() hay file.read() là gọi **API ở mức ngôn ngữ/thư viện**, không phải trực tiếp phát một chỉ thị CPU tên open. Thư viện/runtime có thể xử lý buffer và gọi một hoặc nhiều syscall bên dưới.
+API names and syscall boundaries vary across operating systems and architectures. In Python, calling `open()` or `file.read()` invokes a **language/library-level API**, not directly issuing a CPU instruction named `open`. The library/runtime may handle buffering and invoke one or more syscalls underneath.
 
-### 1.4. Bảng so sánh
+### 1.4. Comparison Table
 
-| Khái niệm | Vai trò | Ai thực thi chủ yếu? | Cần tránh nhầm |
+| Concept | Role | Who Primarily Executes? | Pitfalls to Avoid |
 | --- | --- | --- | --- |
-| User space | Môi trường chạy ứng dụng ít đặc quyền | Tiến trình và thư viện | Không phải mọi vùng user space được chia sẻ giữa mọi tiến trình |
-| Kernel space | Môi trường thực thi mã nhân có đặc quyền | Nhân và những thành phần trong mô hình kernel | Không phải toàn bộ hệ điều hành đều ở trong kernel |
-| User mode | Mức đặc quyền CPU thấp hơn | Mã ứng dụng thông thường | Là **trạng thái thực thi**, không đơn giản là tên một vùng RAM |
-| Kernel mode | Mức đặc quyền CPU cho mã nhân | Mã nhân tại những điểm thích hợp | Không đồng nghĩa “địa chỉ vật lý cao” |
-| System call | Yêu cầu dịch vụ qua ranh giới được kiểm soát | Giao diện user→kernel | Không phải mọi lần gọi hàm đều là syscall |
-| Interrupt/exception | Sự kiện chuyển điều khiển theo cơ chế phần cứng | CPU chuyển tới handler thích hợp | Không phải mọi interrupt do tiến trình chủ động yêu cầu |
-| Context switch | Thay đổi luồng/tiến trình đang thực thi | Scheduler/kernel | Không đồng nghĩa mọi lần chuyển user→kernel |
+| User space | Unprivileged environment running applications | Processes and libraries | Not all user-space regions are shared across every process |
+| Kernel space | Privileged execution environment for kernel code | The kernel and components in the kernel model | Not the entire operating system lives inside the kernel |
+| User mode | Lower CPU privilege level | Normal application code | It is an **execution state**, not simply the name of a RAM region |
+| Kernel mode | CPU privilege level for kernel code | Kernel code at appropriate entry points | Does not mean "high physical addresses" |
+| System call | Service request across a controlled boundary | User→kernel interface | Not every function call is a syscall |
+| Interrupt/exception | Control-transfer event handled by hardware mechanisms | CPU transfers to an appropriate handler | Not every interrupt is actively requested by a process |
+| Context switch | Switching the actively executing thread/process | Scheduler/kernel | Not identical to every user→kernel transition |
 
-## 2. Phần cứng bảo vệ ranh giới đặc quyền như thế nào?
+## 2. How Does Hardware Protect the Privilege Boundary?
 
-Tách user và kernel không chỉ là một **quy ước tổ chức mã nguồn**. CPU, đơn vị quản lý bộ nhớ (MMU), bảng trang và cơ chế kiểm tra quyền hỗ trợ tạo ra ranh giới thực thi có hiệu lực.
+Separating user and kernel is not merely a **source-code organization convention**. The CPU, memory management unit (MMU), page tables, and permission checks work together to create an enforceable execution boundary.
 
-### 2.1. Mức đặc quyền của CPU
+### 2.1. CPU Privilege Levels
 
-Trên x86, mô hình cổ điển có những mức đặc quyền **ring 0 đến ring 3**; các hệ điều hành thông thường dùng ring 0 cho kernel và ring 3 cho ứng dụng. Các ring trung gian ít được dùng trong nhiều hệ điều hành phổ biến. Một số cơ chế ảo hóa dùng các mức hoạt động riêng không nên gộp trực tiếp vào bốn ring cũ.
+On x86, the classic model has privilege levels **ring 0 through ring 3**; conventional operating systems use ring 0 for the kernel and ring 3 for applications. Intermediate rings are rarely used in mainstream operating systems. Some virtualization mechanisms use separate operating modes that should not be equated directly with the four legacy rings.
 
-Trên ARMv8-A/AArch64, có các **Exception Level (EL)**. Thông thường EL0 dùng cho ứng dụng, EL1 dùng cho kernel; các mức cao hơn như EL2 cho hypervisor và EL3 cho một số cơ chế an toàn/firmware tùy nền tảng.
+On ARMv8-A/AArch64, there are **Exception Levels (EL)**. Typically EL0 is used for applications and EL1 for the kernel; higher levels such as EL2 for a hypervisor and EL3 for certain security/firmware mechanisms depend on the platform.
 
-Các ký hiệu này **không hoàn toàn tương đương từng số**, nhưng cùng phục vụ tư duy phân quyền: mã ứng dụng không được thực thi tùy ý các thao tác yêu cầu đặc quyền cao.
+These labels are **not strictly equivalent number-for-number**, yet share the same privilege separation principle: application code cannot arbitrarily execute operations requiring elevated privilege.
 
-### 2.2. Chỉ thị đặc quyền và trap
+### 2.2. Privileged Instructions and Traps
 
-Một số thao tác quản lý trạng thái CPU, bảng trang, thiết bị hoặc bộ điều khiển ngắt cần đặc quyền. Nếu user mode cố thực hiện thao tác không được phép, phần cứng có thể báo **exception/trap**, và nhân xử lý theo chính sách.
+Certain operations managing CPU state, page tables, devices, or interrupt controllers require privilege. If user mode attempts an unpermitted operation, hardware can raise an **exception/trap**, and the kernel handles it per policy.
 
-Đường gọi hệ thống hợp lệ cũng dùng cơ chế chuyển điều khiển do CPU cung cấp, nhưng khác ở chỗ **đi vào một điểm tiếp nhận đã được thiết lập** để nhân kiểm tra số syscall và tham số.
+A legitimate system call path also uses a CPU-provided control-transfer mechanism, differing in that it **enters a designated entry point** so the kernel can validate the syscall number and arguments.
 
 ~~~text
-Ứng dụng ở user mode
+Application in user mode
         |
-        | yêu cầu chức năng đặc quyền
+        | requests privileged functionality
         v
-Điểm vào syscall được CPU/OS quy định
-        |
-        v
-Kernel mode: kiểm tra và xử lý
+Syscall entry point defined by CPU/OS
         |
         v
-Trả kết quả hoặc lỗi về ứng dụng
+Kernel mode: validate and handle
+        |
+        v
+Return result or error to application
 ~~~
 
-CPU không “tin” một chương trình chỉ vì chương trình có tên file như administrator.exe. Quyền truy cập chịu các cơ chế **đặc quyền phần cứng, danh tính và chính sách bảo mật** của hệ điều hành.
+The CPU does not "trust" a program simply because its filename is `administrator.exe`. Access rights are governed by **hardware privileges, identities, and security policies** of the operating system.
 
-### 2.3. User mode và kernel mode là trạng thái thực thi, không phải hai CPU riêng
+### 2.3. User Mode and Kernel Mode Are Execution States, Not Two Separate CPUs
 
-Trong một máy tính thông thường, **cùng một CPU core** có thể đang chạy mã user mode rồi chuyển sang kernel mode khi có syscall, interrupt hoặc exception. Nó không cần có một core riêng chỉ để chạy kernel.
+In a typical computer, **the same CPU core** may execute user-mode code and then transition to kernel mode upon a syscall, interrupt, or exception. There is no need for a dedicated core solely to run the kernel.
 
-Cũng không phải mọi lời gọi hệ thống đều làm tiến trình bị ngắt và chuyển sang tiến trình khác. Kernel có thể xử lý nhanh rồi trả về **chính luồng đã gọi**, không phải thay đổi đối tượng đang được scheduler chạy.
+Nor does every system call preempt the process and switch to another process. The kernel may handle it quickly and return to **the exact same calling thread**, without changing the task scheduled by the scheduler.
 
-### 2.4. Quyền truy cập trang bộ nhớ
+### 2.4. Memory Page Access Permissions
 
-MMU có thể kiểm tra ánh xạ địa chỉ ảo theo quyền như:
+The MMU can enforce permissions on virtual address mappings such as:
 
-- Read/write/execute theo mô hình phần cứng.
-- User-accessible hay supervisor-only.
-- Các giới hạn bảo vệ khác theo kiến trúc và thiết lập hệ điều hành.
+- Read/write/execute according to the hardware model.
+- User-accessible vs. supervisor-only.
+- Other protection constraints depending on architecture and OS configuration.
 
-Một trang chứa dữ liệu của kernel có thể bị đánh dấu không truy cập được từ user mode. CPU sẽ không cho phép user code đọc nó chỉ vì chương trình đoán được địa chỉ ảo.
+A page holding kernel data can be marked inaccessible from user mode. The CPU will not permit user code to read it merely because the program guessed a virtual address.
 
-**Lưu ý:** Một địa chỉ nằm trong “khu vực dành cho kernel” không có nghĩa mọi hệ điều hành đều dùng cùng một bố trí địa chỉ; một số kỹ thuật cô lập còn loại bỏ phần lớn ánh xạ kernel khỏi bảng trang đang dùng ở user mode.
+**Note:** An address falling inside a "kernel-reserved range" does not mean all operating systems share the same address layout; some isolation mitigations even unmap most kernel mappings from page tables active in user mode.
 
-## 3. Không gian địa chỉ ảo khác với quyền đặc quyền
+## 3. Virtual Address Spaces Differ from Privilege Levels
 
-### 3.1. Mỗi tiến trình có góc nhìn địa chỉ riêng
+### 3.1. Each Process Sees Its Own Address View
 
-Hai tiến trình có thể cùng thấy địa chỉ ảo như 0x1000, nhưng địa chỉ ấy có thể được ánh xạ tới hai trang vật lý khác nhau hoặc không được ánh xạ. Hệ điều hành và MMU phối hợp tạo **mỗi không gian địa chỉ ảo (virtual address space)**.
+Two processes can both see a virtual address such as `0x1000`, yet that address may map to two distinct physical pages or remain unmapped. The OS and MMU collaborate to provide **each process's virtual address space**.
 
-Ví dụ khái niệm:
+Conceptual illustration:
 
 ~~~text
 Process A                    Process B
@@ -137,132 +137,132 @@ Virtual 0x1000               Virtual 0x1000
 Physical page P17             Physical page P92
 ~~~
 
-Vì vậy “cùng số địa chỉ” không có nghĩa “cùng dữ liệu”. Những trang chia sẻ có chủ đích, shared memory và các ánh xạ đặc biệt vẫn có thể cho phép nhiều tiến trình cùng truy cập một vùng vật lý theo chính sách.
+Thus "same address number" does not imply "same data." Intentional shared pages, shared memory, and special mappings can still allow multiple processes to access a physical region according to policy.
 
-### 3.2. Mô hình bố trí thường gặp
+### 3.2. Typical Conceptual Layout
 
 ~~~text
-Địa chỉ ảo của một tiến trình (khái niệm)
+Virtual address space of a process (conceptual)
 +---------------------------------------+
-| Các ánh xạ dành cho kernel            |
-| (nếu hiện diện; không dùng được từ     |
-|  user mode và có thể thay đổi tùy OS) |
+| Kernel mappings                       |
+| (if present; unusable from user mode  |
+|  and varies across OSes)              |
 +---------------------------------------+
-| Các vùng được ánh xạ như thư viện,     |
-| vùng chia sẻ, tệp ánh xạ               |
+| Mapped regions: shared libraries,     |
+| shared segments, memory-mapped files  |
 +---------------------------------------+
-| Stack của các luồng                   |
+| Thread stacks                         |
 +---------------------------------------+
-| Heap và vùng cấp phát động            |
+| Heap and dynamic allocations          |
 +---------------------------------------+
-| Data/BSS của chương trình             |
+| Program Data/BSS                      |
 +---------------------------------------+
-| Code và dữ liệu chỉ đọc               |
+| Code and read-only data               |
 +---------------------------------------+
 ~~~
 
-Đây **không phải sơ đồ địa chỉ chính xác** của Linux/Windows/macOS. Kích thước vùng, hướng tăng của heap/stack, vùng trống, ASLR, giới hạn địa chỉ và việc ánh xạ kernel phụ thuộc kiến trúc, OS và cấu hình.
+This is **not an exact address map** for Linux/Windows/macOS. Region sizes, heap/stack growth directions, guard gaps, ASLR, address limits, and kernel mapping presence depend on architecture, OS, and configuration.
 
-### 3.3. User space không đồng nghĩa “vùng nhớ của mọi người dùng”
+### 3.3. User Space Does Not Mean "Memory Shared by All Users"
 
-Từ “người dùng” ở đây là **mức đặc quyền thực thi**, không có nghĩa mọi người dùng hệ thống nhìn thấy chung một không gian RAM. Hai process user mode thường **được cách ly** bởi bảng trang và quyền truy cập.
+Here "user" refers to **execution privilege level**, not that all system users see one shared RAM space. Two user-mode processes are normally **isolated** by page tables and access permissions.
 
-Muốn chia sẻ dữ liệu, chúng có thể dùng:
+To share data, they can use:
 
-- Shared memory đã được cấp phép.
-- Pipe, socket hoặc message queue.
-- Tệp dùng chung với quyền truy cập phù hợp.
-- Một dịch vụ trung gian qua RPC hoặc API.
+- Authorized shared memory.
+- Pipes, sockets, or message queues.
+- Shared files with appropriate permissions.
+- An intermediary service over RPC or APIs.
 
-Những cơ chế này cần giao diện và chính sách; một tiến trình không được trực tiếp đọc toàn bộ heap của tiến trình khác chỉ vì cả hai đều ở user space.
+These mechanisms require explicit interfaces and policies; one process cannot directly read another process's entire heap just because both live in user space.
 
-### 3.4. Chuyển user→kernel không tự tạo không gian địa chỉ mới
+### 3.4. User→Kernel Transitions Do Not Create a New Address Space
 
-Khi một luồng thực hiện syscall, CPU chuyển sang mã kernel theo cách mà OS/kiến trúc định nghĩa. Nó **không nhất thiết** thay toàn bộ tiến trình đang chạy hoặc tạo một tiến trình mới.
+When a thread performs a syscall, the CPU switches to kernel code as defined by the OS/architecture. It **does not necessarily** replace the running process or create a new process.
 
-Kernel có thể sử dụng **kernel stack riêng**, đổi các thanh ghi điều khiển và trong một số cơ chế bảo vệ đổi bảng trang phù hợp. Khi trả về, cùng luồng tiếp tục ở user mode nếu không có thay đổi lịch chạy.
+The kernel may use a **dedicated kernel stack**, update control registers, and in some protection schemes swap page tables appropriately. Upon return, the same thread resumes in user mode unless scheduling changed.
 
-Phải phân biệt:
-- **Privilege-mode transition:** đổi mức đặc quyền.
-- **Address-space switch:** đổi ánh xạ địa chỉ đang dùng.
-- **Thread/process context switch:** đổi ngữ cảnh thực thi được scheduler chạy.
+Distinguish clearly:
+- **Privilege-mode transition:** changing privilege level.
+- **Address-space switch:** switching the active address mapping.
+- **Thread/process context switch:** switching which execution context the scheduler runs.
 
-Ba sự kiện có thể xuất hiện gần nhau, nhưng **không đồng nhất** và không bắt buộc luôn xảy ra cùng lúc.
+These three events can happen close together, yet are **not identical** and do not necessarily occur together every time.
 
-## 4. Vì sao cần ranh giới user/kernel?
+## 4. Why Is the User/Kernel Boundary Needed?
 
-### 4.1. Bảo vệ hệ thống khỏi lỗi của ứng dụng
+### 4.1. Protecting the System from Application Bugs
 
-Nếu một chương trình xử lý một dữ liệu lỗi và ghi nhầm qua con trỏ, phần cứng và kernel có thể từ chối truy cập vào trang không được phép. Trong những điều kiện bảo vệ hoạt động đúng, lỗi của một tiến trình ứng dụng thường không trực tiếp ghi hỏng bộ nhớ kernel hoặc tiến trình khác.
+If a program processes malformed input and writes through an invalid pointer, hardware and the kernel can reject access to unpermitted pages. Under properly functioning protections, a bug in one application process normally does not directly corrupt kernel memory or another process's memory.
 
-Điều đó không đồng nghĩa mọi lỗi user space đều vô hại: chương trình có quyền vẫn có thể xóa file mà nó được phép xóa, gửi yêu cầu mạng sai hoặc tiêu thụ tài nguyên. Ranh giới đặc quyền **giới hạn phạm vi**, chứ không chứng minh nghiệp vụ đúng.
+That does not mean every user-space bug is harmless: an authorized program can still delete files it has permission to delete, send bad network requests, or exhaust resources. The privilege boundary **limits blast radius**, rather than proving business logic correct.
 
-### 4.2. Chia sẻ và điều phối tài nguyên
+### 4.2. Sharing and Coordinating Resources
 
-Nhiều tiến trình cần dùng chung CPU, đĩa, mạng và các thiết bị. Kernel cung cấp những cơ chế phân xử:
+Multiple processes must share CPU, disks, networking, and devices. The kernel provides arbitration mechanisms:
 
-- Scheduler chia thời gian CPU giữa các luồng.
-- Bộ quản lý bộ nhớ cấp và thu hồi trang.
-- Hệ thống tệp điều phối quyền truy cập và cache.
-- Networking stack xử lý kết nối/gói tin theo giao thức.
-- Driver điều khiển thiết bị theo chính sách.
+- The scheduler divides CPU time among threads.
+- The memory manager allocates and reclaims pages.
+- The filesystem coordinates access permissions and caches.
+- The networking stack handles connections/packets per protocol.
+- Drivers control devices according to policy.
 
-Nếu mỗi ứng dụng được tùy ý điều khiển mọi thiết bị, các ứng dụng khó thể phối hợp và một lỗi có thể ảnh hưởng cả máy.
+If every application could arbitrarily drive every device, applications could hardly coordinate and a single bug could disrupt the whole machine.
 
-### 4.3. Bảo mật theo cơ chế kiểm tra bắt buộc
+### 4.3. Security via Mandatory Access Checks
 
-Một tiến trình có thể yêu cầu mở tệp bí mật. Kernel phải quyết định yêu cầu có được phép không dựa vào **định danh, quyền, thuộc tính tài nguyên, cơ chế kiểm soát truy cập và ngữ cảnh**. Nếu không được phép, syscall có thể trả lỗi.
+A process may attempt to open a secret file. The kernel must decide whether the request is permitted based on **identity, permissions, resource attributes, access control mechanisms, and context**. If unauthorized, the syscall fails.
 
-Tương tự, một chương trình không tự sửa bảng trang để truy cập vùng supervisor-only. Cơ chế bảo vệ giúp hệ điều hành giữ quyền quyết định ở một thành phần có đặc quyền.
+Similarly, a program cannot rewrite page tables to access supervisor-only regions. Protection mechanisms allow the OS to anchor authorization decisions inside a privileged component.
 
-**Kernel là thành phần đáng tin trong mô hình**, nhưng không có nghĩa mã kernel không thể có lỗi. Lỗi ở kernel hoặc driver có mức rủi ro cao vì chạy với quyền mạnh; đó là lý do cần kiểm tra và giới hạn bề mặt syscall.
+**The kernel is trusted in the security model**, yet that does not mean kernel code cannot contain bugs. Bugs in the kernel or drivers carry high risk because they run with high privilege; this is why syscall validation and attack-surface minimization matter.
 
-### 4.4. Tính di động nhờ giao diện trừu tượng
+### 4.4. Portability Through Abstract Interfaces
 
-Ứng dụng có thể gọi read trên file descriptor mà không cần tự thực hiện mọi thao tác với bộ điều khiển SSD, cache đĩa, bảng FAT/ext4/NTFS hoặc DMA. Kernel và các lớp thư viện trừu tượng hóa sự khác biệt phần cứng.
+Applications can call `read` on a file descriptor without implementing SSD controller commands, disk caches, FAT/ext4/NTFS tables, or DMA themselves. The kernel and library layers abstract away hardware differences.
 
-Tuy vậy **tính di động có giới hạn**: POSIX API không tương đương tuyệt đối với Win32 API, syscall ABI của Linux trên x86-64 không giống trên ARM64, và tên syscall/tham số có thể khác theo phiên bản. Thư viện đa nền tảng giúp che nhiều khác biệt, nhưng không bảo đảm mọi tính năng giống nhau.
+Even so, **portability has limits**: POSIX APIs are not strictly equivalent to Win32 APIs, Linux's syscall ABI on x86-64 differs from ARM64, and syscall names/arguments can vary by version. Cross-platform libraries hide many differences, without guaranteeing identical behavior across every feature.
 
-## 5. Điều gì xảy ra khi chương trình gọi một system call?
+## 5. What Happens When a Program Calls a System Call?
 
-Ta mô hình hóa đường đi của một yêu cầu read đối với tệp đã mở. Các bước sau là **mô hình khái niệm**, không phải từng chỉ thị cố định áp dụng cho mọi OS/CPU.
+Let us trace the path of a `read` request on an already open file. The following steps are a **conceptual model**, not fixed instructions across every OS/CPU.
 
 ~~~text
-Ứng dụng ở user space
+Application in user space
   |
-  | 1. Gọi API thư viện: read(fd, buffer, count)
+  | 1. Call library API: read(fd, buffer, count)
   v
-Thư viện/runtime ở user mode
+Library/runtime in user mode
   |
-  | 2. Chuẩn bị tham số theo syscall ABI
+  | 2. Prepare arguments per syscall ABI
   v
-Chỉ thị / cơ chế chuyển đặc quyền
+Privilege-transition instruction / mechanism
   |
-  | 3. CPU chuyển sang điểm vào kernel hợp lệ
+  | 3. CPU switches to valid kernel entry point
   v
-Nhân hệ điều hành
+Operating system kernel
   |
-  | 4. Kiểm tra số syscall, fd, buffer, count, quyền
-  | 5. Tra cứu đối tượng tệp + trạng thái mở
-  | 6. Đọc từ cache hoặc phối hợp I/O thiết bị
-  | 7. Chuyển dữ liệu ra vùng nhớ user hợp lệ
+  | 4. Validate syscall number, fd, buffer, count, permissions
+  | 5. Look up file object + open-file state
+  | 6. Read from cache or coordinate device I/O
+  | 7. Copy data out to valid user memory
   v
-Trả kết quả hoặc mã lỗi
+Return result or error code
   |
-  | 8. CPU trở về user mode khi điều kiện cho phép
+  | 8. CPU returns to user mode when ready
   v
-Thư viện/runtime
+Library/runtime
   |
-  | 9. Ánh xạ kết quả/lỗi theo quy ước API
+  | 9. Map result/error per API convention
   v
-Ứng dụng tiếp tục xử lý dữ liệu
+Application continues processing data
 ~~~
 
-Không phải read nào cũng cần đọc thiết bị vật lý ngay. Dữ liệu có thể đã nằm trong page cache. Ngược lại, read có thể phải đợi thiết bị hoặc socket có dữ liệu, nên luồng bị chặn và scheduler có thể chọn luồng khác chạy.
+Not every `read` needs to hit physical storage right away. Data may already sit in the page cache. Conversely, `read` may have to wait for a device or socket, blocking the thread so the scheduler can run another thread.
 
-### 5.1. Bước 1: gọi API ở user space
+### 5.1. Step 1: Calling the User-Space API
 
-Một chương trình C có thể gọi:
+A C program might call:
 
 ~~~c
 #include <unistd.h>
@@ -270,75 +270,75 @@ Một chương trình C có thể gọi:
 ssize_t n = read(fd, buffer, count);
 ~~~
 
-read là giao diện API kiểu POSIX được khai báo qua header phù hợp. Trên nhiều hệ, thư viện C thực hiện wrapper chuyển tới syscall tương ứng. Cách hiện thực là chi tiết ABI/runtime, không có nghĩa mã C tự nhảy vào kernel tùy ý bằng một lệnh gọi hàm thông thường.
+`read` is a POSIX-style API declared via the appropriate header. On many systems, the C library provides a wrapper transitioning to the corresponding syscall. That implementation is an ABI/runtime detail, not C code jumping directly into the kernel via a regular function call.
 
-Trong Python, file.read() có thể dùng **buffer trong user space**, nên một lời gọi Python không nhất thiết ứng với đúng **một** syscall. Nếu dữ liệu đã có trong buffer, lời gọi đó thậm chí có thể không cần một read mới ở kernel.
+In Python, `file.read()` may use **user-space buffering**, so one Python call does not necessarily correspond to **one** syscall. If data is already buffered, the call might not issue any kernel `read` at all.
 
-### 5.2. Bước 2: tuân thủ ABI
+### 5.2. Step 2: Following the ABI
 
-**ABI (Application Binary Interface)** xác định các quy tắc ở mức máy, ví dụ cách truyền tham số, thanh ghi, stack, quy ước trả kết quả và những trạng thái được bảo toàn. **Syscall ABI** có thể khác **calling convention** cho hàm user-space bình thường.
+An **ABI (Application Binary Interface)** specifies machine-level rules such as argument passing, registers, stack usage, return conventions, and preserved state. The **syscall ABI** can differ from the normal user-space **calling convention**.
 
-Trên Linux x86-64 (một trường hợp minh họa phổ biến), giao thức syscall trực tiếp sử dụng số syscall trong rax và các đối số đầu theo rdi, rsi, rdx, r10, r8, r9; lệnh syscall có tác động đã quy định đối với một số thanh ghi như rcx và r11. Đây là quy ước **đặc thù Linux/x86-64**, không được áp nguyên xi cho Windows hoặc Linux/ARM64.
+On Linux x86-64 (a common illustrative case), the direct syscall convention puts the syscall number in `rax` and the first arguments in `rdi, rsi, rdx, r10, r8, r9`; the `syscall` instruction has specified effects on certain registers such as `rcx` and `r11`. This is a **Linux/x86-64-specific convention**, and must not be applied verbatim to Windows or Linux/ARM64.
 
-Người mới học thường nên gọi API thư viện có hợp đồng ổn định thay vì tự ghi assembly cho syscall; cách đó giúp giảm phụ thuộc ABI và lỗi bảo toàn thanh ghi.
+Beginners should normally call library APIs with stable contracts rather than hand-writing syscall assembly; doing so avoids ABI fragility and register-clobbering bugs.
 
-### 5.3. Bước 3: chuyển đặc quyền
+### 5.3. Step 3: Privilege Transition
 
-CPU thực thi cơ chế vào kernel đã thiết lập. Nó chọn điểm vào được OS cấu hình, thay đổi trạng thái đặc quyền và một số ngữ cảnh xử lý theo kiến trúc. Kernel sử dụng stack và trạng thái riêng cho đường xử lý cần đặc quyền.
+The CPU executes the established kernel entry mechanism. It jumps to an OS-configured entry point, switching privilege level and relevant architectural execution state. The kernel uses a dedicated stack and state for privileged execution.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- Một lời gọi hàm user-space thông thường thường chỉ chuyển điều khiển tới mã user-space.
-- Một syscall đi qua **ranh giới đặc quyền** tới entry của kernel.
-- Một page fault hoặc interrupt cũng có thể đưa CPU vào kernel, nhưng nguyên nhân và ý nghĩa khác.
+- A normal user-space function call normally transfers control within user-space code.
+- A syscall crosses the **privilege boundary** to a kernel entry point.
+- A page fault or interrupt can also enter the kernel, but with different causes and semantics.
 
-### 5.4. Bước 4: kiểm tra đầu vào không tin cậy
+### 5.4. Step 4: Validating Untrusted Input
 
-Kernel không được coi các con trỏ, kích thước và file descriptor do user truyền là đúng. Ví dụ yêu cầu read có thể đưa:
+The kernel must never assume pointers, sizes, and file descriptors passed from user space are valid. For instance, a `read` request might supply:
 
-- fd không tồn tại hoặc đã đóng.
-- count cực lớn hoặc không phù hợp với giới hạn.
-- Con trỏ không được ánh xạ.
-- Buffer không có quyền ghi trong user space.
-- Một vùng memory bị unmap hoặc thay đổi bởi luồng khác trong quá trình xử lý.
-- File descriptor không cho phép đọc.
+- A nonexistent or already closed `fd`.
+- An absurdly large or out-of-bounds `count`.
+- An unmapped pointer.
+- A buffer lacking write permissions in user space.
+- Memory unmapped or altered concurrently by another thread during processing.
+- A file descriptor not opened for reading.
 
-Kernel phải có cơ chế kiểm tra/đọc-ghi vùng nhớ user theo cách an toàn, xử lý lỗi truy cập và tuân theo hợp đồng syscall.
+The kernel must validate and access user memory safely, handle access faults properly, and uphold the syscall contract.
 
-Không nên hiểu rằng kernel có thể tin tưởng con trỏ user chỉ sau một lần kiểm tra rồi dùng không điều kiện: **đồng thời và thay đổi ánh xạ** có thể khiến tình huống phức tạp hơn.
+Do not assume the kernel can validate a user pointer once and then access it unconditionally: **concurrency and mapping changes** make such validation brittle.
 
-### 5.5. Bước 5–6: thực hiện công việc
+### 5.5. Steps 5–6: Performing the Work
 
-Trong thao tác đọc tệp, kernel quản lý cấu trúc mô tả tệp, vị trí đọc (nếu áp dụng), quyền truy cập và bộ nhớ đệm. Với socket, đường đọc có thể lấy dữ liệu từ buffer của networking stack. Với device file, một số xử lý được chuyển tới driver.
+In a file read, the kernel inspects the open-file object, current read offset (if applicable), access rights, and page cache. For a socket, reading may pull bytes from networking stack buffers. For a device file, handling may delegate to a driver.
 
-Nhiều đường I/O có thể chờ thiết bị, nên scheduler có thể:
+Many I/O paths wait on hardware, allowing the scheduler to act:
 
 ~~~text
-Luồng A gọi read
+Thread A calls read
     |
     v
-Chưa có dữ liệu -> A chuyển sang trạng thái đợi
+No data yet -> A transitions to waiting state
     |
     v
-Kernel chạy luồng B
+Kernel runs Thread B
     |
     v
-Thiết bị hoàn thành / có dữ liệu
+Device completes / data arrives
     |
     v
-A được đánh thức
+A is woken up
     |
     v
-A tiếp tục và nhận kết quả read
+A resumes and receives read result
 ~~~
 
-Đó là một trường hợp có **context switch**. Nhưng nếu dữ liệu có sẵn và syscall xử lý nhanh, có thể trả thẳng về A mà không cần chạy B ở giữa.
+That is a case involving a **context switch**. However, if data is already cached and the syscall completes quickly, it can return directly to A without running B in between.
 
-### 5.6. Bước 7–9: trả kết quả và lỗi
+### 5.6. Steps 7–9: Returning Results and Errors
 
-Một syscall có thể trả số bytes đọc được, một descriptor, một giá trị trạng thái hoặc mã lỗi theo giao diện. Trên hệ POSIX, nhiều wrapper thư viện trả -1 và đặt **errno** khi thất bại; đó là hợp đồng ở mức thư viện, có thể khác cách kernel trả giá trị thô.
+A syscall may return a byte count, a descriptor, a status code, or an error code per interface rules. On POSIX systems, many library wrappers return `-1` and set **errno** on failure; that is a library-level contract that may differ from the kernel's raw return convention.
 
-Cách tiếp nhận lỗi trong C:
+Error handling in C:
 
 ~~~c
 #include <errno.h>
@@ -350,176 +350,176 @@ ssize_t n = read(fd, buffer, count);
 if (n < 0) {
     perror("read");
 } else if (n == 0) {
-    /* Với file thường: đã tới EOF nếu count > 0. */
+    /* For regular files: EOF reached if count > 0. */
 } else {
-    /* Có n byte dữ liệu, không nhất thiết bằng count. */
+    /* n bytes available, not necessarily equal to count. */
 }
 ~~~
 
-**read thành công có thể trả ít bytes hơn yêu cầu.** Với một lệnh read có count=0, kết quả 0 không nên được diễn giải thành EOF theo cùng cách như một lệnh đọc count dương. Với pipe/socket, kết quả còn phụ thuộc trạng thái đóng và giao thức.
+**A successful `read` can return fewer bytes than requested.** For a `read` with `count=0`, returning `0` should not be interpreted as EOF in the same way as a positive-count read. For pipes/sockets, outcomes also depend on close states and protocols.
 
-## 6. Bảng ví dụ: những yêu cầu nào cần nhân?
+## 6. Example Table: Which Operations Require the Kernel?
 
-Một số hoạt động hoàn toàn có thể làm bằng mã user-space; những hoạt động khác cần sự hỗ trợ có đặc quyền.
+Some activities run completely in user-space code; others require privileged assistance.
 
-| Hoạt động | Có cần syscall ở mỗi lần không? | Giải thích |
+| Activity | Syscall Needed Every Time? | Explanation |
 | --- | --- | --- |
-| Cộng hai số nguyên trong thanh ghi | Thường không | CPU user mode thực hiện trực tiếp |
-| Duyệt mảng đã nằm trong RAM hợp lệ | Thường không | Đọc bộ nhớ user đã được ánh xạ |
-| Gọi hàm tính factorial | Không nhất thiết | Hàm thư viện/mã ứng dụng |
-| Cấp phát một object nhỏ từ heap đang có | Không nhất thiết | Allocator có thể dùng vùng đã cấp |
-| Cấp thêm vùng bộ nhớ ảo | Có thể | Runtime có thể yêu cầu mmap/brk hoặc API tương ứng |
-| Mở một file theo đường dẫn | Thường có | Hệ điều hành kiểm soát path, quyền, handle |
-| Đọc tệp bằng Python file.read() | Không phải mỗi lần đều có một syscall | Buffering có thể phục vụ ngay trong user space |
-| Gửi dữ liệu qua socket | Thường có thao tác kernel | Truy cập stack mạng, socket buffers |
-| Đổi tên file | Thường cần cơ chế kernel | Thay đổi namespace của hệ thống tệp |
-| Lấy thời gian | Có thể không cần syscall mỗi lần | Một số OS cung cấp vDSO hoặc cơ chế đọc user-mode |
-| Truy cập trang ảo chưa sẵn sàng | Có thể gây page fault | CPU chuyển tới handler để ánh xạ/cấp trang |
-| Truy cập bộ nhớ kernel từ user | Không được phép theo bảo vệ bình thường | Gây fault, không phải một syscall đọc tùy ý |
-| Tạo tiến trình mới | Cần cơ chế hệ điều hành | Kernel quản lý process/thread và tài nguyên |
-| In bằng printf | Không nhất thiết ở ngay lệnh printf | Thư viện có thể buffer, sau đó write lúc flush |
-| Đọc giá trị từ cache của ứng dụng | Thường không | Phụ thuộc dữ liệu đã sẵn và đồng bộ của ứng dụng |
+| Adding two integers in registers | Typically no | Executed directly by CPU in user mode |
+| Scanning an array already in valid RAM | Typically no | Reads already mapped user memory |
+| Calling a factorial function | Not necessarily | Library/application code |
+| Allocating a small object from an existing heap | Not necessarily | Allocator can reuse already allocated arenas |
+| Allocating a new virtual memory region | Possibly | Runtime may invoke `mmap`/`brk` or equivalent APIs |
+| Opening a file by path | Typically yes | OS validates path, permissions, and handle |
+| Reading a file via Python `file.read()` | Not one syscall per call | User-space buffering may satisfy reads locally |
+| Sending data over a socket | Typically involves kernel operations | Accesses network stack and socket buffers |
+| Renaming a file | Typically requires kernel mechanism | Mutates filesystem namespace |
+| Getting current time | May avoid syscalls each time | Some OSes provide vDSO or user-mode clock reads |
+| Accessing an unready virtual page | Can trigger a page fault | CPU transfers to handler to map/allocate page |
+| Accessing kernel memory from user mode | Disallowed under normal protection | Raises a fault, not an arbitrary read syscall |
+| Creating a new process | Requires OS mechanism | Kernel manages processes/threads and resources |
+| Printing via `printf` | Not necessarily on each `printf` | Library may buffer and `write` on flush |
+| Reading from an application cache | Typically no | Depends on in-memory data and app sync |
 
-**Sai lầm thường gặp:** Đồng nhất “thao tác liên quan tới file” với “mỗi dòng mã gọi đúng một syscall”, hoặc “một lần CPU truy cập RAM” với “một syscall”. Page fault cũng có thể xảy ra khi thực thi một phép load/store bình thường, nhưng đó là **exception được CPU phát hiện**, không phải chương trình tự gọi read.
+**Common mistake:** Equating "file-related operation" with "every line of code makes one syscall," or "one CPU RAM access" with "one syscall." A page fault can occur during a normal load/store, yet it is a **CPU-detected exception**, not the program calling `read`.
 
-### 6.1. Một API thư viện có thể gọi nhiều syscall
+### 6.1. One Library API May Trigger Multiple Syscalls
 
-Một API tạo kết nối mạng có thể thực hiện resolve DNS qua các thư viện, đọc cấu hình, gửi gói tin, tạo socket, thử nhiều địa chỉ và quản lý timeout. Một lời gọi cấp cao có thể dẫn tới **nhiều syscall** và cả mã user-space.
+An API opening a network connection might perform DNS resolution via libraries, read config files, send packets, create sockets, try multiple addresses, and manage timeouts. One high-level call can trigger **many syscalls** alongside user-space code.
 
-Ngược lại, API cấp cao có thể phục vụ từ cache mà không đi vào kernel ở lần gọi đó. Do vậy **không đếm syscall từ số hàm nguồn**; cần công cụ quan sát thích hợp nếu muốn đo.
+Conversely, a high-level API may serve from cache without entering the kernel on that call. Therefore **do not count syscalls from source-level function calls**; use proper observability tools if you need to measure.
 
-### 6.2. Syscall không phải cùng khái niệm với system service
+### 6.2. A Syscall Is Not the Same Concept as a System Service
 
-Một ứng dụng gọi HTTP API của một daemon cũng đang yêu cầu dịch vụ hệ thống ở **mức ứng dụng**, nhưng việc gửi request HTTP không có nghĩa đó là **một syscall HTTP**. Thường bên dưới là các syscall về socket, còn daemon chạy user space xử lý giao thức.
+An application calling a daemon's HTTP API is requesting a system service at the **application level**, yet sending an HTTP request does not mean there is an **"HTTP syscall."** Underneath are typically socket syscalls, while a user-space daemon implements the protocol.
 
-Trong kiến trúc microkernel, một số chức năng hệ thống được cài đặt bởi **server user-space** và ứng dụng nói chuyện với chúng qua IPC. Syscall/IPC của kernel vẫn có thể đóng vai trò chuyển quyền và chuyển thông điệp.
+In a microkernel architecture, several system functions are implemented by **user-space servers** and applications communicate via IPC. Kernel syscalls/IPC still mediate capability transfers and messaging.
 
-## 7. System call, interrupt và exception khác nhau
+## 7. System Calls, Interrupts, and Exceptions Differ
 
-### 7.1. System call: yêu cầu chủ động
+### 7.1. System Call: Voluntary Request
 
-Một chương trình muốn đọc tệp, ngủ đợi, ánh xạ bộ nhớ hoặc làm thao tác mạng theo API có thể chủ động đi qua đường syscall. Đây là **yêu cầu đã định nghĩa** của user program.
+A program wanting to read a file, sleep, map memory, or perform network I/O via an API actively invokes the syscall path. It is an **explicit request** by the user program.
 
-Trên x86-64 Linux, lệnh syscall là một cơ chế chuyển đổi được dùng phổ biến. Trên các kiến trúc khác, CPU có thể cung cấp lệnh **SVC** hoặc cơ chế tương ứng. Không nên nói mọi hệ điều hành đều dùng đúng lệnh INT 0x80 hoặc syscall trên mọi CPU.
+On x86-64 Linux, the `syscall` instruction is commonly used. On other architectures, the CPU may provide an **SVC** instruction or equivalent mechanism. Do not claim all OSes use `INT 0x80` or `syscall` across every CPU.
 
-### 7.2. Interrupt: tín hiệu bất đồng bộ
+### 7.2. Interrupt: Asynchronous Signal
 
-Một thiết bị mạng hoàn thành nhận dữ liệu hoặc một bộ định thời cần thông báo CPU có thể tạo **interrupt**. Nó thường không do lời gọi hàm cụ thể tại vị trí đó chủ động yêu cầu.
+A network card finishing packet reception or a hardware timer notifying the CPU can raise an **interrupt**. It is generally not explicitly invoked by the instruction executing at that exact instant.
 
-CPU chuyển điều khiển đến handler theo quy tắc và mức ưu tiên của hệ điều hành, có thể trong ngữ cảnh đang chạy mã user hoặc kernel. Một interrupt có thể giúp kernel biết I/O đã hoàn thành và đánh thức luồng đang chờ.
+The CPU transfers control to a handler per OS rules and priorities, whether currently running user or kernel code. An interrupt can notify the kernel that I/O finished so it can wake a waiting thread.
 
-### 7.3. Exception: sự kiện đồng bộ với chỉ thị
+### 7.3. Exception: Event Synchronous to an Instruction
 
-**Page fault** xảy ra khi một chỉ thị truy cập bộ nhớ gặp điều kiện cần xử lý: trang chưa hiện diện, quyền không phù hợp hoặc một điều kiện ánh xạ khác. Một phép chia cho 0 ở một số cấu hình CPU/ngôn ngữ cũng có thể dẫn tới exception phần cứng.
+A **page fault** occurs when a memory-access instruction hits a condition requiring handling: page not present, insufficient permissions, or another mapping condition. Integer division by zero on certain CPU/language setups can also trigger a hardware exception.
 
-Một page fault **không tự đồng nghĩa lỗi lập trình**. Ví dụ lần đầu truy cập một trang đã được ánh xạ theo kiểu demand paging có thể gây fault hợp lệ, kernel cấp trang rồi cho chỉ thị chạy tiếp. Fault không thể xử lý có thể dẫn tới tín hiệu/lỗi ứng dụng (ví dụ SIGSEGV trong một số trường hợp POSIX).
+A page fault **does not automatically mean a programming bug**. For example, the first access to a demand-paged region causes a valid fault; the kernel allocates the page and resumes the instruction. Unhandled faults can trigger an application signal/error (such as `SIGSEGV` in certain POSIX cases).
 
-### 7.4. Sơ đồ phân biệt đường vào nhân
+### 7.4. Diagram Distinguishing Kernel Entry Paths
 
 ~~~text
-                         CPU đang chạy user code
-                                 |
-                +----------------+----------------+
-                |                |                |
-                v                v                v
-          System call        Interrupt         Exception
-          chủ động           bất đồng bộ       do chỉ thị gây ra
-                |                |                |
-                +----------------+----------------+
-                                 |
-                                 v
-                    Kernel handler phù hợp
-                                 |
-                    +------------+------------+
-                    |                         |
-                    v                         v
-              Xử lý xong                 Không xử lý được
-                    |                         |
-                    v                         v
-              Tiếp tục/đổi lịch      Báo lỗi/tín hiệu/hành vi
-                                     tùy kiến trúc và chính sách
+                         CPU executing user code
+                                  |
+                 +----------------+----------------+
+                 |                |                |
+                 v                v                v
+           System call        Interrupt        Exception
+           voluntary         asynchronous    triggered by instruction
+                 |                |                |
+                 +----------------+----------------+
+                                  |
+                                  v
+                     Appropriate kernel handler
+                                  |
+                     +------------+------------+
+                     |                         |
+                     v                         v
+                 Handled                  Cannot handle
+                     |                         |
+                     v                         v
+             Resume / reschedule       Report error / signal / behavior
+                                       per architecture and policy
 ~~~
 
-Các thuật ngữ **trap, fault, exception, interrupt** có thể khác nghĩa kỹ thuật giữa kiến trúc và tài liệu. Trong bài này, ta dùng cách phân biệt mục đích chung: syscall là **giao diện yêu cầu dịch vụ**, interrupt là **thông báo bất đồng bộ**, exception là **sự kiện phát sinh khi thực thi chỉ thị**.
+Terms like **trap, fault, exception, interrupt** can carry architecture- and manual-specific technical definitions. Here we use a functional distinction: a syscall is a **service request interface**, an interrupt is an **asynchronous notification**, and an exception is an **event raised while executing an instruction**.
 
-## 8. Mode switch không phải lúc nào cũng là context switch
+## 8. A Mode Switch Is Not Always a Context Switch
 
-Đây là một trong những điểm quan trọng nhất khi đọc tài liệu hệ điều hành.
+This is one of the most important points when reading operating systems documentation.
 
-### 8.1. Chuyển chế độ đặc quyền
+### 8.1. Privilege Mode Transition
 
-Một luồng T đang chạy mã user:
+Thread T is running user code:
 
 ~~~text
-T ở user mode
+T in user mode
    |
    | syscall
    v
-T vào kernel mode
+T enters kernel mode
    |
-   | xử lý ngắn
+   | brief handling
    v
-T trở lại user mode
+T returns to user mode
 ~~~
 
-Luồng T có thể tiếp tục chạy từ đầu đến cuối, không phải mất CPU cho một luồng khác ở giữa. Đây là **mode transition**, không nhất thiết là **scheduler context switch**.
+Thread T may continue running from start to finish without yielding the CPU to another thread in between. This is a **mode transition**, not necessarily a **scheduler context switch**.
 
-### 8.2. Chuyển ngữ cảnh luồng/tiến trình
+### 8.2. Thread/Process Context Switch
 
-Một tình huống khác:
+Another scenario:
 
 ~~~text
-T1 gọi read rồi bị block
+T1 calls read and blocks
    |
    v
-Kernel chọn T2 để chạy
+Kernel selects T2 to run
    |
    v
-T2 thực thi
+T2 executes
    |
    v
-I/O của T1 xong, T1 ready
+T1's I/O finishes, T1 becomes ready
    |
    v
-Scheduler chọn T1
+Scheduler selects T1
    |
    v
-T1 trở lại user mode và tiếp tục
+T1 returns to user mode and resumes
 ~~~
 
-Ở đây có **context switch** do scheduler đổi luồng đang chạy. Một context switch có thể liên quan tới đổi register state, stack, địa chỉ ảo, cache/TLB theo kiến trúc và tối ưu; chi phí khác với một mode switch đơn giản.
+Here a **context switch** occurs because the scheduler switches the running thread. A context switch can involve saving/restoring register state, stack, virtual address context, and cache/TLB effects depending on architecture and optimizations; its cost differs from a simple mode switch.
 
-### 8.3. Một page fault cũng có thể xử lý tại chỗ
+### 8.3. A Page Fault Can Also Be Handled In-Place
 
-Nếu kernel chỉ cần ánh xạ một trang mới vào page table và thao tác được hoàn tất nhanh, CPU có thể trả về chỉ thị đang lỗi để thử lại mà không đổi luồng. Nếu cần chờ đọc một trang từ đĩa, kernel có thể block luồng và chọn luồng khác.
+If the kernel only needs to map a fresh page into the page table and finishes quickly, the CPU can return to retry the faulting instruction without switching threads. If reading a page from disk is needed, the kernel may block the thread and run another.
 
-**Không có công thức: “một syscall = một context switch”**. Số lượng mode transition, blocking và context switch phải được phân biệt khi đo hiệu năng.
+**There is no rule "one syscall = one context switch."** Mode transitions, blocking, and context switches must be distinguished when measuring performance.
 
-### 8.4. Vì sao chi phí khác nhau?
+### 8.4. Why Costs Vary
 
-Một chuyển chế độ có thể cần thực thi lệnh chuyển đặc quyền, lưu/khôi phục một phần trạng thái CPU, kiểm tra an toàn và xử lý entry/exit. Một chuyển luồng có thể phải lưu toàn bộ trạng thái cần thiết, chọn task và đổi một số cấu trúc liên quan.
+A mode transition may execute a privilege-transfer instruction, save/restore part of CPU state, perform safety checks, and run entry/exit code. A thread switch may need to save full thread state, choose the next task, and switch address/runtime structures.
 
-Tuy nhiên chi phí thật phụ thuộc CPU, hệ điều hành, mitigations bảo mật, cache, TLB và đặc tính workload. **Không có một số nanosecond hoặc microsecond cố định** cho mọi syscall và context switch.
+Actual costs depend on CPU, OS, security mitigations, caches, TLBs, and workload traits. **There is no fixed nanosecond or microsecond figure** for every syscall and context switch.
 
-Không nên tối ưu chỉ để giảm số syscall mà bỏ qua số bytes truyền, số page fault, mức chờ I/O hoặc chi phí copy dữ liệu.
+Do not optimize solely to lower syscall counts while ignoring byte volume, page faults, I/O waiting, or data copy costs.
 
-## 9. File descriptor: một số nguyên đại diện cho tài nguyên có quyền
+## 9. File Descriptor: An Integer Representing a Permissioned Resource
 
-Trong những hệ POSIX, **file descriptor (fd)** là một số nguyên không âm được tiến trình sử dụng để tham chiếu một đối tượng mở do kernel quản lý. fd có thể đại diện cho tệp thường, pipe, socket, thiết bị và một số loại tài nguyên khác.
+On POSIX systems, a **file descriptor (fd)** is a non-negative integer used by a process to reference a kernel-managed open object. An fd can represent a regular file, pipe, socket, device, or several other resource types.
 
-### 9.1. Bảng descriptor theo tiến trình
+### 9.1. Per-Process Descriptor Table
 
-Mô hình đơn giản:
+Simplified model:
 
 ~~~text
 Process P
   File descriptor table
   +-----+-------------------------------+
-  | 0   | standard input                 |
-  | 1   | standard output                |
-  | 2   | standard error                 |
-  | 3   | opened file object -> report   |
-  | 4   | socket object -> connection    |
+  | 0   | standard input                |
+  | 1   | standard output               |
+  | 2   | standard error                |
+  | 3   | opened file object -> report  |
+  | 4   | socket object -> connection   |
   +-----+-------------------------------+
                  |
                  v
@@ -529,11 +529,11 @@ Process P
             File / socket / driver
 ~~~
 
-Các descriptor 0,1,2 thường được ứng dụng sử dụng cho stdin, stdout, stderr, nhưng cũng có thể bị redirect, đóng hoặc tái sử dụng; không bảo đảm chúng luôn là terminal.
+Descriptors 0, 1, and 2 are conventionally used by applications for stdin, stdout, and stderr, yet can be redirected, closed, or reused; they are not guaranteed to always be a terminal.
 
-Một **fd là một chỉ số trong không gian descriptor của tiến trình**, không phải một con trỏ trực tiếp tới file trên đĩa. Kernel kiểm tra chỉ số này và quyền truy cập theo đối tượng liên quan.
+An **fd is an index in a process's descriptor namespace**, not a direct pointer to a file on disk. The kernel validates this index and checks access permissions on the associated object.
 
-### 9.2. open, read, write, close
+### 9.2. `open`, `read`, `write`, `close`
 
 ~~~c
 #include <fcntl.h>
@@ -542,83 +542,83 @@ Một **fd là một chỉ số trong không gian descriptor của tiến trình
 int fd = open("lesson.txt", O_RDONLY);
 
 if (fd == -1) {
-    /* Xử lý lỗi mở file. */
+    /* Handle file open error. */
 } else {
     char buf[128];
     ssize_t n = read(fd, buf, sizeof buf);
 
-    /* Kiểm tra n trước khi dùng buffer. */
+    /* Check n before using buffer. */
     close(fd);
 }
 ~~~
 
-Ví dụ cho thấy chu trình. Trong chương trình thật, **phải xử lý lỗi**, read bị ngắt, read ngắn và close theo hợp đồng; không được mặc định buffer có string kết thúc bởi ký tự NUL sau read.
+This snippet shows the lifecycle. In real programs, you **must handle errors**, interrupted reads, short reads, and `close` per contract; never assume `buffer` contains a NUL-terminated string after `read`.
 
-### 9.3. Con số fd có thể được cấp lại
+### 9.3. Descriptor Numbers Can Be Reused
 
-Sau close(fd), kernel có thể sử dụng lại cùng số fd cho một tài nguyên khác. Vì vậy:
+After `close(fd)`, the kernel can reuse the exact same fd number for another resource. Thus:
 
 ~~~text
-fd = open("a.txt")   -> có thể trả 3
+fd = open("a.txt")   -> may return 3
 close(fd)
-fd2 = open("b.txt")  -> cũng có thể trả 3
+fd2 = open("b.txt")  -> may also return 3
 ~~~
 
-Nếu một phần code còn giữ số 3 cũ và dùng sau khi close, nó có thể vô tình thao tác lên **b.txt**. Điều đó làm **use-after-close/double-close** nguy hiểm hơn việc chỉ nhận lỗi đơn giản.
+If some code still holds the stale `3` and uses it after `close`, it may accidentally operate on **b.txt**. That makes **use-after-close / double-close** far more dangerous than a simple error return.
 
-Một thiết kế tốt dùng ownership rõ ràng, đặt handle đã đóng vào trạng thái không hợp lệ, và tránh nhiều thành phần cùng nghĩ mình có trách nhiệm close.
+Good design uses clear ownership, marks closed handles invalid, and prevents multiple components from thinking they own `close`.
 
-### 9.4. dup, fork và open-file description
+### 9.4. `dup`, `fork`, and the Open-File Description
 
-Một số API có thể tạo **descriptor mới cùng tham chiếu tới một open-file description**. Khi đó các descriptor có thể chia sẻ **file offset** hoặc trạng thái mở theo quy tắc POSIX.
+Certain APIs can create a **new descriptor referencing the same open-file description**. Those descriptors then share the **file offset** and open status flags per POSIX rules.
 
 ~~~text
 fd3 ----+
         |
-fd7 ----+----> cùng open-file description
+fd7 ----+----> same open-file description
                   |
                   v
-             file offset, flags liên quan
+             file offset, related flags
 ~~~
 
-Ngược lại, mở lại cùng đường dẫn bằng một lần open độc lập thường tạo open-file description mới với offset riêng. Do đó **cùng file path** không nhất thiết nghĩa hai descriptor chia sẻ cùng vị trí đọc.
+Conversely, opening the same path twice via separate `open` calls normally creates distinct open-file descriptions with independent offsets. Thus **same file path** does not automatically mean two descriptors share the same read position.
 
-Điều này quan trọng khi nhiều luồng/tiến trình cùng đọc file hoặc khi kết hợp fork với fd thừa kế.
+This matters when multiple threads/processes read a file or combine `fork` with inherited fds.
 
-### 9.5. Close-on-exec và quyền thừa kế
+### 9.5. Close-on-Exec and Inherited Permissions
 
-Một tiến trình thực hiện exec có thể giữ lại một số descriptor nếu không có cơ chế close-on-exec phù hợp. Nếu ứng dụng vô tình để một fd nhạy cảm được thừa kế sang chương trình khác, chương trình mới có thể giữ quyền truy cập ngoài dự định.
+A process calling `exec` may retain descriptors unless close-on-exec is set appropriately. If an application accidentally leaks a sensitive fd to another program, the new program could retain unintended access rights.
 
-Trên hệ POSIX, **FD_CLOEXEC** và những API tạo descriptor có hỗ trợ flag tương ứng giúp tránh một số tình huống rò rỉ quyền qua exec. Cần chọn API và cách đặt flag **nguyên tử khi có thể** trong môi trường nhiều luồng; tạo fd rồi đặt flag sau có thể có cửa sổ race trong những thiết kế cụ thể.
+On POSIX systems, **FD_CLOEXEC** and descriptor-creation APIs supporting atomic close-on-exec flags help avoid permission leaks across `exec`. Prefer APIs that set the flag **atomically when possible** in multithreaded programs; creating an fd and setting the flag afterward can introduce a race window in certain designs.
 
-**Một handle không chỉ tiêu thụ tài nguyên mà còn đại diện cho quyền** đối với đối tượng đã mở.
+**A handle not only consumes a slot, it also carries authority** over the open object.
 
-## 10. Đọc và ghi: kết quả một phần và vòng lặp I/O
+## 10. Reading and Writing: Partial Results and I/O Loops
 
-### 10.1. read không cam kết trả đúng count bytes
+### 10.1. `read` Does Not Promise Exactly `count` Bytes
 
-Một lời gọi read(fd, buffer, count) thành công có thể trả \(n\) với:
+A successful `read(fd, buffer, count)` call can return \(n\) such that:
 
 \[
 0\le n\le count.
 \]
 
-Khi count dương, n=0 thường có nghĩa EOF đối với file thường; với pipe/socket, ngữ nghĩa EOF hoặc trạng thái kết thúc nguồn cũng quan trọng. Với count=0, kết quả trả 0 không phải bằng chứng EOF.
+When `count` is positive, `n=0` typically means EOF on a regular file; on pipes/sockets, EOF or end-of-stream semantics are equally important. With `count=0`, returning `0` is not proof of EOF.
 
-Lý do đọc ngắn có thể gồm:
+Reasons for short reads include:
 
-- Dữ liệu còn ít hơn yêu cầu tại thời điểm đọc.
-- Đầu vào là pipe, terminal hoặc socket.
-- Hệ thống trả dữ liệu sau khi có tín hiệu hoặc theo hợp đồng I/O.
-- Giao thức/thư viện đặt giới hạn riêng.
+- Fewer bytes are currently available than requested.
+- The source is a pipe, terminal, or socket.
+- The system returns partial data after a signal or per I/O contract.
+- The protocol or library imposes a per-call limit.
 
-Không được giả định “đã xin 4096 thì chắc chắn có 4096 bytes”.
+Never assume "I asked for 4096 so I definitely got 4096 bytes."
 
-### 10.2. Ghi có thể ghi ít bytes hơn
+### 10.2. `write` Can Write Fewer Bytes
 
-Tương tự, write(fd, data, count) có thể trả một số bytes dương **nhỏ hơn count** nếu đã ghi được một phần. Khi đó phải xác định phần nào đã được chấp nhận và tiếp tục theo chính sách, không lặp lại nguyên buffer vì có thể **ghi trùng phần đầu**.
+Similarly, `write(fd, data, count)` can return a positive byte count **less than `count`** if only part was accepted. You must track how much was accepted and continue according to policy rather than resending from index 0, which could **duplicate the prefix**.
 
-Một vòng ghi khái niệm trong C:
+A conceptual write loop in C:
 
 ~~~c
 #include <errno.h>
@@ -640,8 +640,8 @@ int write_all(int fd, const unsigned char *buf, size_t len) {
             continue;
         }
 
-        /* n==0 không tiến triển hoặc lỗi khác.
-           Với fd nonblocking, EAGAIN cần đợi readiness. */
+        /* n==0 made no progress or another error occurred.
+           For nonblocking fds, EAGAIN requires waiting for readiness. */
         return -1;
     }
 
@@ -649,192 +649,192 @@ int write_all(int fd, const unsigned char *buf, size_t len) {
 }
 ~~~
 
-Ví dụ này minh họa mẫu **tiếp tục từ offset đã ghi**. Trong hệ thực tế còn phải đảm bảo mỗi lần gọi không vượt giới hạn transfer của OS và xử lý EAGAIN/EWOULDBLOCK cho fd nonblocking. Không dùng vòng lặp bận khi write trả EAGAIN.
+This example illustrates **resuming from the written offset**. Production code must also ensure each call obeys OS transfer limits and handle `EAGAIN`/`EWOULDBLOCK` for nonblocking fds. Never spin in a tight busy-loop when `write` returns `EAGAIN`.
 
-### 10.3. EINTR: syscall bị tín hiệu ngắt
+### 10.3. `EINTR`: Syscall Interrupted by a Signal
 
-Trên một số API kiểu POSIX, một blocking syscall có thể bị tín hiệu ngắt và trả lỗi EINTR. Một số thao tác có thể được runtime hoặc OS tự khởi động lại tùy quy tắc, signal handler và flag như SA_RESTART.
+On some POSIX-style APIs, a blocking syscall can be interrupted by a signal and fail with `EINTR`. Some operations may be restarted automatically by the runtime or OS depending on rules, signal handlers, and flags such as `SA_RESTART`.
 
-**Không biến thành quy tắc “bất cứ EINTR thì retry toàn bộ thao tác bất kỳ”**. Phải đọc hợp đồng:
+**Do not turn this into a blanket rule "on any EINTR, retry the entire operation."** Check the contract:
 
-- Với read/write, có thể đã truyền một phần và trả số bytes dương thay vì EINTR theo quy tắc.
-- Với thao tác có tác dụng bên ngoài khó lặp an toàn, cần idempotency và xác định trạng thái.
-- Với deadline/cancellation, retry phải tôn trọng tổng thời gian còn lại.
+- For `read`/`write`, partial bytes may already have transferred, returning a positive count instead of `EINTR` per rules.
+- For operations with side effects not safely repeatable, idempotency and state checks are needed.
+- Under deadlines/cancellation, retries must respect remaining total time.
 
-Một vòng retry chỉ đúng khi chương trình biết cách không lặp lại phần đã hoàn thành.
+A retry loop is only sound when the program avoids re-applying already completed work.
 
-### 10.4. EAGAIN và nonblocking I/O
+### 10.4. `EAGAIN` and Nonblocking I/O
 
-Khi fd ở chế độ **nonblocking**, read/write có thể báo chưa thể hoàn tất ngay (thường qua EAGAIN/EWOULDBLOCK, tùy API). Điều đó không tự là lỗi dữ liệu hay kết nối bị hỏng. Ứng dụng có thể đăng ký chờ **readiness** qua poll/select/epoll/kqueue hoặc framework tương ứng rồi thử tiếp.
+When an fd is in **nonblocking** mode, `read`/`write` can report it cannot complete immediately (commonly via `EAGAIN`/`EWOULDBLOCK`, depending on API). That is neither a data error nor a broken connection. The application can wait for **readiness** via `poll`/`select`/`epoll`/`kqueue` or an event framework and retry.
 
 ~~~text
 nonblocking read
       |
-      +-- có dữ liệu -> trả bytes
+      +-- data available -> return bytes
       |
-      +-- chưa có -> EAGAIN
+      +-- none yet -> EAGAIN
                        |
                        v
-                 Đăng ký chờ readiness
+                 Wait for readiness
                        |
                        v
-                 Thử lại khi phù hợp
+                 Retry when appropriate
 ~~~
 
-Readiness không cam kết lần đọc tiếp theo sẽ nhận **toàn bộ thông điệp**. Với nhiều luồng hoặc nhiều consumer, điều kiện có thể thay đổi trước khi thao tác thực sự diễn ra.
+Readiness does not guarantee the next read will deliver **the whole message**. With multiple threads or consumers, conditions can also change before the operation runs.
 
-### 10.5. Với TCP, bytes khác message
+### 10.5. With TCP, Bytes Differ from Messages
 
-**TCP là một dòng byte có thứ tự**, không duy trì ranh giới thông điệp do ứng dụng tạo ra. Hai lần send có thể được phía nhận quan sát trong một lần recv hoặc nhiều lần recv.
+**TCP is an ordered byte stream**, preserving no application-defined message boundaries. Two `send` calls may be observed on the receiving end in one `recv` or across many `recv` calls.
 
-Nếu ứng dụng có message, phải xây dựng **framing**:
+If an application uses messages, it must build **framing**:
 
-- Độ dài tiền tố (length prefix).
-- Dấu kết thúc dòng, với escaping/quy tắc rõ.
-- Header và kích thước phần thân theo một giao thức.
-- Định dạng đã chuẩn hóa như HTTP theo quy tắc tương ứng.
+- Length prefixes.
+- Line delimiters, with clear escaping/rules.
+- Headers and body lengths per protocol.
+- Standardized formats such as HTTP per specification.
 
-Một syscall recv không phải “nhận đúng một tin nhắn”. Nếu yêu cầu chính xác 1000 bytes, cần vòng đọc có giới hạn và xử lý EOF/timeout.
+A single `recv` syscall does not mean "receive one message." If you need exactly 1000 bytes, you need a bounded read loop handling EOF and timeouts.
 
-### 10.6. Đóng tài nguyên không chứng minh giao dịch đã thành công
+### 10.6. Closing a Resource Does Not Prove Business Success
 
-Close một file, socket hoặc connection không tự bảo đảm:
+Closing a file, socket, or connection does not guarantee:
 
-- Dữ liệu đã sync bền vững trên thiết bị.
-- Server đã xử lý yêu cầu.
-- Transaction DB đã commit.
-- Bên nhận đã đọc toàn bộ nội dung.
-- Không có tác dụng phụ trùng do retry.
+- Data has synced durably to storage.
+- The server processed the request.
+- The DB transaction committed.
+- The peer read all contents.
+- Retries caused no duplicate side effects.
 
-Đó là **những mức cam kết khác nhau**. Xác định “thành công” phải dựa trên hợp đồng từng tầng: user code, wrapper, kernel I/O, giao thức và nghiệp vụ.
+Those are **distinct levels of commitment**. Defining "success" requires checking each layer's contract: user code, wrapper, kernel I/O, protocol, and business logic.
 
-## 11. Bộ nhớ user và kernel: sao chép, kiểm tra và page fault
+## 11. User and Kernel Memory: Copying, Validation, and Page Faults
 
-### 11.1. Con trỏ user là dữ liệu đầu vào không tin cậy
+### 11.1. User Pointers Are Untrusted Input
 
-Một chương trình có thể truyền pointer và length vào syscall. Ví dụ read(fd, buf, len) yêu cầu kernel **ghi tối đa len bytes vào buf**. Nếu buf không được ánh xạ hợp lệ hoặc không writable, kernel phải từ chối/đi theo quy tắc lỗi thay vì tùy tiện ghi vào vùng supervisor hoặc tiến trình khác.
+A program can pass a pointer and length to a syscall. For instance, `read(fd, buf, len)` asks the kernel to **write up to `len` bytes into `buf`**. If `buf` is not validly mapped or not writable, the kernel must reject it or follow error rules instead of blindly writing into supervisor memory or another process.
 
-Về nguyên tắc kernel xử lý con trỏ user bằng các cơ chế kiểm tra và truy cập bộ nhớ user thích hợp, có thể gồm các helper tương tự **copy_from_user/copy_to_user** trong những hệ có API tương ứng. Các helper cụ thể và cơ chế fault-handling khác nhau giữa OS.
+In principle, the kernel accesses user pointers through validated user-memory access mechanisms, often via helpers analogous to **copy_from_user/copy_to_user** in systems with such APIs. Exact helpers and fault-handling paths vary across OSes.
 
-### 11.2. Vì sao không được giải tham chiếu tùy tiện?
+### 11.2. Why Can't User Pointers Be Dereferenced Arbitrarily?
 
-Một con trỏ user có thể:
+A user pointer might:
 
-- Bằng NULL hoặc chưa được ánh xạ.
-- Trỏ tới trang chỉ đọc dù syscall định ghi.
-- Trỏ tới vùng bị unmap bởi luồng khác.
-- Nằm gần cuối vùng hợp lệ, khiến buffer len dài vượt sang vùng cấm.
-- Trỏ tới vùng mà việc truy cập gây page fault hợp lệ cần xử lý thêm.
-- Thay đổi nội dung **giữa thời điểm kiểm tra và thời điểm dùng**.
+- Be `NULL` or unmapped.
+- Point to a read-only page even though the syscall wants to write.
+- Point to a region unmapped concurrently by another thread.
+- Sit near the end of a valid range so a large `len` overflows into forbidden addresses.
+- Point to a valid lazy region whose access triggers a legitimate page fault needing handling.
+- Have its contents modified **between check time and use time**.
 
-Kernel phải xử lý từng tình huống theo thiết kế bảo vệ, tránh crash toàn hệ thống bởi dữ liệu đầu vào do ứng dụng cung cấp.
+The kernel must handle every case safely under its protection model to prevent application input from crashing the entire system.
 
-### 11.3. EFAULT và việc kiểm tra lỗi
+### 11.3. `EFAULT` and Error Handling
 
-Với một số syscall POSIX, lỗi địa chỉ bộ nhớ user không hợp lệ có thể được biểu diễn bằng **EFAULT**. Nhưng không nên tự giả định **mọi** pointer sai luôn tạo cùng lỗi; ngữ nghĩa và khả năng đã đọc/ghi một phần phụ thuộc syscall và OS.
+On certain POSIX syscalls, invalid user memory addresses may return **EFAULT**. Yet do not assume **every** bad pointer always yields the exact same error code; semantics and partial read/write behavior depend on the syscall and OS.
 
-Ở tầng ứng dụng, **không được tiếp tục dùng buffer như thể đã nhận đủ dữ liệu** sau một syscall trả lỗi hoặc chỉ trả một phần.
+At the application layer, **never treat a buffer as populated** after a syscall fails or only transfers partially.
 
-### 11.4. Time-of-check to time-of-use (TOCTOU)
+### 11.4. Time-of-Check to Time-of-Use (TOCTOU)
 
-Khi kernel hoặc một chương trình kiểm tra một trạng thái rồi sử dụng nó ở thời điểm sau, trạng thái có thể thay đổi giữa hai thời điểm.
+When the kernel or an application checks state and uses it later, the state may change in between.
 
-Ví dụ ở cấp ứng dụng:
+Application-level example:
 
 ~~~text
-1. Kiểm tra path /tmp/report.txt an toàn.
-2. Tiến trình khác thay đổi path/symlink trong thư mục chia sẻ.
-3. Mở path /tmp/report.txt.
-4. Có thể mở một đối tượng khác với đối tượng đã kiểm tra.
+1. Check that path /tmp/report.txt is safe.
+2. Another process swaps the path/symlink in the shared directory.
+3. Open /tmp/report.txt.
+4. May open a different object than the one checked.
 ~~~
 
-Đây là **race điều kiện kiểm tra–sử dụng**. Một phương án tốt hơn thường là mở đối tượng theo một API an toàn và thao tác trên **handle đã mở**, kết hợp các flag/quy tắc liên quan như relative path, no-follow hoặc kiểm tra đối tượng sau khi mở tùy hệ điều hành.
+This is a **check-vs.-use race condition**. A better pattern is opening the object via a safe API and operating on the **opened handle**, combined with relevant flags/rules such as relative paths, no-follow, or post-open verification depending on the OS.
 
-Tương tự, kernel phải cẩn thận khi kiểm tra dữ liệu từ user: nếu dữ liệu đó có thể thay đổi sau kiểm tra, cần có chiến lược copy/pin/locking hoặc giao thức tương ứng để không dùng một trạng thái khác với trạng thái đã xác thực.
+Likewise, the kernel must handle mutable user data carefully: if user inputs can change after checks, copy/pin/locking strategies or protocols ensure validated values match used values.
 
-### 11.5. Sao chép dữ liệu qua ranh giới tốn chi phí
+### 11.5. Copying Data Across the Boundary Has Cost
 
-Một syscall chuyển dữ liệu từ kernel buffer sang user buffer hoặc ngược lại có thể cần **copy bytes**. Nếu một API truyền n bytes và thật sự thực hiện copy tuyến tính, chi phí copy thường có thành phần tỷ lệ với n trong mô hình phù hợp:
+A syscall transferring data between a kernel buffer and a user buffer may need to **copy bytes**. If an API transfers `n` bytes and performs a linear copy, copy cost often includes a term proportional to `n` in an analytical model:
 
 \[
 T(n)\approx T_{\text{entry}}+T_{\text{validation}}+T_{\text{I/O}}+T_{\text{copy}}(n).
 \]
 
-Đây là mô hình phân tích, không phải công thức đo bắt buộc. Một số đường I/O dùng page cache, DMA, memory mapping, zero-copy hoặc chuyển quyền sử dụng buffer, làm số lần copy thay đổi.
+This is an analytical model, not a mandatory measurement formula. Some I/O paths use the page cache, DMA, memory mapping, zero-copy, or buffer ownership transfer, altering the number of copies.
 
-Không nên đồng nhất **số syscall ít** với **zero-copy** hoặc với **độ trễ thấp** nếu chưa xem toàn bộ đường dữ liệu.
+Do not equate **fewer syscalls** with **zero-copy** or **low latency** without inspecting the entire data path.
 
-## 12. Bộ nhớ ảo, page fault và mmap
+## 12. Virtual Memory, Page Faults, and `mmap`
 
-### 12.1. Truy cập một trang có thể khiến kernel làm việc mà không có syscall do ứng dụng gọi
+### 12.1. Accessing a Page Can Invoke the Kernel Without an Explicit Syscall
 
-Khi chương trình đọc một địa chỉ ảo hợp lệ nhưng trang vật lý chưa sẵn sàng, CPU có thể gây **page fault**. Kernel xem thông tin ánh xạ và quyết định:
+When a program reads a valid virtual address whose physical page is not yet ready, the CPU can raise a **page fault**. The kernel inspects mapping metadata and decides to:
 
-- Cấp một trang mới rồi ánh xạ.
-- Đọc dữ liệu từ file-backed mapping hoặc nguồn khác.
-- Dùng cơ chế copy-on-write nếu thao tác ghi yêu cầu bản riêng.
-- Từ chối nếu địa chỉ hoặc quyền không hợp lệ.
+- Allocate a new page and map it.
+- Load data from a file-backed mapping or another source.
+- Perform copy-on-write if a write requires a private copy.
+- Reject the access if the address or permissions are invalid.
 
-Nếu fault được xử lý, chỉ thị có thể được thử lại. Một lỗi quyền không thể phục hồi có thể gây tín hiệu/lỗi tiến trình.
+Once handled, the instruction can retry. An unrecoverable permission fault can raise a signal or process error.
 
-### 12.2. Demand paging
+### 12.2. Demand Paging
 
-**Demand paging** cho phép một trang chưa cần thiết có thể không chiếm trang RAM ngay tại thời điểm khai báo ánh xạ. Khi được truy cập lần đầu, kernel mới thực hiện những thao tác cần thiết.
+**Demand paging** lets an unused mapped page avoid occupying physical RAM at mapping creation time. Only upon first access does the kernel perform the required allocation/load.
 
-Điều đó giúp giảm cấp phát thực tế cho những vùng không bao giờ dùng, nhưng có thể phát sinh **page-fault overhead** khi lần đầu truy cập. Việc cấp phát bộ nhớ ảo khác với số trang vật lý đang thực sự được dùng.
+This reduces physical allocation for regions never touched, at the cost of **page-fault overhead** on first touch. Virtual address allocation differs from physical pages actively backing it.
 
-### 12.3. mmap: ánh xạ chứ không tự đọc toàn bộ file
+### 12.3. `mmap`: Mapping Rather Than Eagerly Reading the Whole File
 
-Trên những hệ có API mmap, ứng dụng có thể yêu cầu ánh xạ file hoặc vùng bộ nhớ vào không gian địa chỉ ảo. Sau đó, code truy cập dữ liệu qua **load/store của CPU**, thay vì gọi read riêng cho mỗi lần xem một byte.
+On systems with `mmap` APIs, an application can request mapping a file or memory region into its virtual address space. Code then accesses data via **ordinary CPU loads/stores**, instead of issuing a `read` call for every slice.
 
 ~~~text
 User program
     |
     | mmap request
     v
-Kernel tạo ánh xạ
+Kernel creates mapping
     |
     v
 User virtual address range
     |
-    | CPU load/store thông thường
+    | Normal CPU loads/stores
     v
-MMU/page fault/page cache khi cần
+MMU / page faults / page cache as needed
 ~~~
 
-**mmap không có nghĩa bỏ qua kernel**: tạo ánh xạ phải qua cơ chế OS, page fault có thể vào kernel và quyền truy cập vẫn được MMU kiểm tra.
+**`mmap` does not mean bypassing the kernel**: creating the mapping uses an OS syscall, page faults can enter the kernel, and access rights remain enforced by the MMU.
 
-### 12.4. Shared vs private mapping
+### 12.4. Shared vs. Private Mapping
 
-Một ánh xạ có thể có ngữ nghĩa **shared** hoặc **private/copy-on-write** tùy API và hệ điều hành. Trong một số hệ, MAP_SHARED cho phép thay đổi được phản ánh tới tài nguyên chia sẻ theo điều kiện; MAP_PRIVATE cho phép thay đổi cục bộ theo cơ chế copy-on-write, không cập nhật file nguồn theo cùng cách.
+A mapping can carry **shared** or **private/copy-on-write** semantics depending on API and OS. On some systems, `MAP_SHARED` allows updates to propagate to the shared backing object under API rules; `MAP_PRIVATE` isolates writes locally via copy-on-write without modifying the underlying file in the same way.
 
-Các chi tiết về đồng bộ ra đĩa, thứ tự hiển thị giữa tiến trình và lỗi I/O **không thể suy chỉ từ tên shared/private**. Cần xem hợp đồng mmap/msync và loại file.
+Disk-sync semantics, cross-process visibility ordering, and I/O fault behavior **cannot be inferred from the names shared/private alone**. Inspect `mmap`/`msync` contracts and file types.
 
-### 12.5. Copy-on-write khi tạo tiến trình
+### 12.5. Copy-on-Write During Process Creation
 
-Một số cơ chế fork trên hệ Unix-like có thể cho tiến trình cha và con **ban đầu chia sẻ các trang vật lý** ở chế độ bảo vệ phù hợp. Khi một bên ghi trang, page fault kích hoạt việc tạo bản riêng theo **copy-on-write (COW)**.
+Certain `fork` implementations on Unix-like systems let parent and child **initially share physical pages** marked appropriately read-protected. When either writes a page, a fault triggers creating a private copy via **copy-on-write (COW)**.
 
-Điều này giúp tạo tiến trình hiệu quả hơn so với sao chép toàn bộ RAM ngay lập tức trong nhiều trường hợp. Nhưng fork vẫn có chi phí về page table, trạng thái process và các tài nguyên khác; không có bảo đảm O(1) cho mọi chi phí tạo tiến trình.
+This makes spawning processes much faster than copying all RAM up front in many scenarios. Yet `fork` still incurs page table, process state, and resource costs; there is no `O(1)` guarantee on process creation cost.
 
-### 12.6. Buffer cache và page cache
+### 12.6. Buffer Cache and Page Cache
 
-Hệ điều hành có thể giữ nội dung file trong **page cache**, nên một read tiếp theo không nhất thiết đi tới thiết bị lưu trữ vật lý. Kernel quản lý cache theo chính sách, và bộ nhớ có thể được dùng lại khi cần.
+The operating system can cache file contents in the **page cache**, so subsequent reads do not necessarily hit physical storage. The kernel manages cached pages by policy and reclaims them when needed.
 
-Vì vậy một phép đọc tệp không tự hàm ý một lần truy cập SSD; cũng không thể bảo đảm mọi lần read đều nhanh như truy cập RAM. Cần quan sát workload, cache hit, số page fault, I/O queue và kích thước file.
+Therefore a file read does not imply a physical SSD read; nor is every read guaranteed to run at RAM speed. Observe workload, cache hits, page faults, I/O queues, and file sizes.
 
-## 13. Tiến trình, luồng và syscalls quản lý vòng đời
+## 13. Processes, Threads, and Lifecycle Syscalls
 
-### 13.1. Program, process và thread khác nhau
+### 13.1. Program, Process, and Thread Differ
 
-- **Program** thường là mã và dữ liệu có thể được thực thi, ví dụ tệp chương trình trên đĩa.
-- **Process** là thực thể thực thi có không gian địa chỉ và tài nguyên được OS quản lý.
-- **Thread** là luồng điều khiển có trạng thái thanh ghi và stack riêng, thường chia sẻ không gian địa chỉ/tài nguyên của process.
+- **Program** usually means executable code and data, such as a binary file on disk.
+- **Process** is an execution entity with an address space and OS-managed resources.
+- **Thread** is an execution flow with its own registers and stack, normally sharing its process's address space and resources.
 
-Một process có thể có nhiều thread. Nhiều thread trong cùng process thực thi user code và có thể cùng gọi syscall. **Một syscall không tự tạo thread mới.**
+A process can contain multiple threads. Multiple threads in the same process run user code and can call syscalls concurrently. **A syscall does not automatically spawn a new thread.**
 
-### 13.2. fork: tạo process con trong hệ Unix-like
+### 13.2. `fork`: Creating a Child Process on Unix-Like Systems
 
-Ở những hệ cung cấp fork(), một tiến trình con được tạo theo quy tắc thừa kế trạng thái nhất định:
+On systems providing `fork()`, a child process is created following specific state inheritance rules:
 
 ~~~text
 Parent process
@@ -843,269 +843,269 @@ Parent process
     +------------------+
     |                  |
     v                  v
-Parent tiếp tục       Child tiếp tục
+Parent continues      Child continues
 (ret > 0)             (ret == 0)
     |                  |
     v                  v
-Có thể wait()         Có thể exec() hoặc
-con kết thúc          thực thi nhánh con
+May wait()            May exec() or
+for child exit        run child branch
 ~~~
 
-Trong API fork kiểu POSIX:
-- Ở parent, thành công trả **PID của child**.
-- Ở child, giá trị trả là **0**.
-- Khi thất bại, parent có thể nhận -1 và errno theo hợp đồng.
+In POSIX `fork`:
+- In the parent, success returns the **child's PID**.
+- In the child, the return value is **0**.
+- On failure, the parent receives `-1` and `errno` per contract.
 
-Quy tắc thừa kế fd, signal, memory và locks có nhiều chi tiết. Trong chương trình đa luồng, thao tác trong child sau fork trước exec phải đặc biệt thận trọng theo POSIX và runtime.
+Inheritance of fds, signals, memory, and locks involves subtle rules. In multithreaded programs, operations in the child after `fork` and before `exec` require great care per POSIX and runtime rules.
 
-### 13.3. execve: thay hình ảnh chương trình
+### 13.3. `execve`: Replacing the Program Image
 
-Một cơ chế exec **thay thế hình ảnh chương trình đang chạy trong một process** bằng chương trình mới. Nếu thành công, nó không quay lại đoạn code cũ như lời gọi hàm thông thường. Một số tài nguyên/thuộc tính được giữ theo chính sách; descriptor có close-on-exec có thể bị đóng.
+An `exec` mechanism **replaces the running program image inside a process** with a new program. On success, it does not return to the old code like a normal function call. Certain resources/attributes persist per policy; descriptors marked close-on-exec are closed.
 
 ~~~text
 Shell process
     |
-    | fork / spawn theo hệ
+    | fork / system spawn
     v
 Child process
     |
-    | exec chương trình mục tiêu
+    | exec target program
     v
-Process chạy mã mới
+Process runs new code
     |
     | exit
     v
-Parent lấy trạng thái bằng wait
+Parent collects status via wait
 ~~~
 
-Đây là mô hình minh họa; shell/OS có thể dùng API khác. Windows không tạo process theo chính xác quy trình fork+exec của Unix.
+This is an illustrative model; shells/OSes may use other APIs. Windows does not create processes using Unix's exact `fork`+`exec` sequence.
 
-### 13.4. wait và zombie
+### 13.4. `wait` and Zombies
 
-Trên hệ Unix-like, khi child chấm dứt, kernel có thể giữ **thông tin kết thúc** để parent thu nhận bằng wait/waitpid. Trong giai đoạn ấy child có thể là **zombie**: phần lớn tài nguyên thực thi đã được thu hồi nhưng còn mục trạng thái để parent hoặc cơ chế reaper xử lý.
+On Unix-like systems, when a child exits, the kernel retains **termination status** for the parent to collect via `wait`/`waitpid`. During that window the child can be a **zombie**: most runtime resources are already reclaimed, leaving a status entry for the parent or reaper.
 
-Zombie **không đồng nghĩa process vẫn chạy CPU và giữ mọi file descriptor**. Không gọi wait khi cần có thể làm tích lũy các mục trạng thái tiến trình đã kết thúc.
+A zombie **does not mean the process is still burning CPU and holding every file descriptor**. Failing to reap when required accumulates terminated status entries.
 
-### 13.5. PID có thể được tái sử dụng
+### 13.5. PIDs Can Be Reused
 
-PID không phải định danh bất biến vĩnh viễn. Hệ điều hành có thể cấp lại số PID cho process khác sau khi process cũ chấm dứt và được dọn. Nếu giữ một PID cũ rồi tác động vào nó rất lâu sau, chương trình có thể nhắm nhầm process mới.
+A PID is not an immutable eternal identifier. The OS can reassign a PID to a different process after the previous process exits and is reaped. Saving a PID and acting on it much later risks targeting a brand-new process.
 
-Một số hệ cung cấp **handle/pidfd** hoặc cơ chế tham chiếu ổn định hơn trong phạm vi thích hợp. Quản lý vòng đời process cần phân biệt danh tính đang còn sống, trạng thái đã kết thúc và khả năng PID reuse.
+Some systems offer **handles/`pidfd`** or more stable references within appropriate scopes. Process lifecycle management must distinguish live identity, terminated status, and PID reuse risks.
 
-## 14. Tín hiệu, scheduler và khả năng tạm dừng
+## 14. Signals, the Scheduler, and Preemption/Suspension
 
-### 14.1. Signal khác syscall thông thường
+### 14.1. Signals Differ from Normal Syscalls
 
-Trong hệ POSIX, signal là một cơ chế thông báo/sự kiện có ngữ nghĩa riêng. Process có thể yêu cầu gửi signal qua cơ chế OS; kernel cũng có thể phân phối signal do một lỗi như truy cập bộ nhớ bất hợp lệ.
+On POSIX systems, a signal is a notification/event mechanism with special semantics. A process can request sending a signal through OS APIs; the kernel can also deliver a signal due to a fault such as an invalid memory access.
 
-Signal handler có thể chạy bất đồng bộ với luồng chương trình và bị giới hạn những thao tác an toàn. Không nên coi signal chỉ là một lệnh gọi hàm đồng bộ.
+Signal handlers can run asynchronously relative to normal execution and are severely restricted in what is safe to do inside them. Never treat a signal as a plain synchronous function call.
 
-### 14.2. Async-signal-safety
+### 14.2. Async-Signal-Safety
 
-Trong signal handler bất đồng bộ trên hệ POSIX, không thể tùy tiện gọi mọi hàm thư viện như printf, malloc hoặc giữ mutex mà không kiểm tra **async-signal-safety**. Thư viện có thể đang ở trạng thái chưa nhất quán khi bị ngắt; gọi lại hàm không an toàn có thể gây deadlock hoặc hỏng trạng thái.
+Inside a POSIX asynchronous signal handler, you cannot freely call library functions like `printf`, `malloc`, or acquire mutexes without verifying **async-signal-safety**. Libraries may be mid-update when interrupted; re-entering unsafe functions can deadlock or corrupt state.
 
-Các thiết kế thường đặt một cờ theo quy tắc, ghi vào pipe/eventfd trong môi trường phù hợp hoặc để event loop xử lý phần việc nặng ở một ngữ cảnh bình thường. Không nên thực hiện một giao dịch DB dài trong signal handler.
+Common designs set a flag per rules, write to a self-pipe/`eventfd` where supported, or hand heavy work off to an event loop in normal context. Never run a long DB transaction inside a signal handler.
 
-### 14.3. Blocking syscall không nghĩa CPU ngừng làm việc
+### 14.3. Blocking Syscalls Do Not Mean the CPU Idles
 
-Nếu luồng A block vì chờ I/O, kernel có thể chọn luồng khác chạy:
+If Thread A blocks waiting for I/O, the kernel can pick another thread to run:
 
 ~~~text
-Thread A: read socket -> chờ
-Thread B: tính toán -> chạy
-Thread C: sẵn sàng -> có thể được chọn
+Thread A: socket read -> waiting
+Thread B: computing -> running
+Thread C: ready -> eligible to run
 ~~~
 
-Trên một CPU core, các luồng vẫn có thể luân phiên tiến triển; trên nhiều core có thể song song theo điều kiện. Đồng bộ đúng vẫn cần thiết để tránh race condition.
+On one CPU core, threads still make interleaved progress; on multiple cores, they can run in parallel when eligible. Proper synchronization remains essential to prevent race conditions.
 
-### 14.4. Syscall và hủy tác vụ
+### 14.4. Syscalls and Cancellation
 
-Một syscall bị ngắt hoặc một process nhận tín hiệu dừng **không đồng nghĩa mọi tác dụng đã thực hiện bị đảo ngược**. Cần xét:
+An interrupted syscall or a process receiving a termination signal **does not roll back side effects already performed**. Consider:
 
-- Đã truyền một phần bytes chưa?
-- Runtime có restart tự động?
-- Deadline hoặc timeout còn không?
-- Descriptor/socket/lock có được release đúng?
-- Giao dịch bên kia đã commit hay chưa?
+- Were partial bytes already transmitted?
+- Does the runtime auto-restart the call?
+- Are deadlines or timeouts still valid?
+- Are descriptors/sockets/locks properly released?
+- Did the remote transaction already commit?
 
-Thu dọn tài nguyên và tính đúng của tác dụng nghiệp vụ là hai câu hỏi khác nhau.
+Resource cleanup and business-effect correctness are two distinct questions.
 
-## 15. Quyền hệ điều hành: bảo vệ ở ranh giới syscall
+## 15. OS Permissions: Protection at the Syscall Boundary
 
-### 15.1. User mode khác danh tính tài khoản
+### 15.1. User Mode Differs from User Account Identity
 
-Có hai nghĩa khác nhau:
+There are two separate meanings:
 
-1. **User mode:** mức đặc quyền thực thi CPU của mã.
-2. **User identity:** tài khoản và quyền dùng để quyết định truy cập.
+1. **User mode:** CPU execution privilege level of the code.
+2. **User identity:** account and rights used for access control decisions.
 
-Một ứng dụng của tài khoản quản trị viên vẫn thường chạy phần lớn mã ở **user mode**. Quyền tài khoản mạnh không đồng nghĩa bản thân code ứng dụng chuyển thành kernel mode.
+An application running under an administrator account still executes almost all its code in **user mode**. Strong account privileges do not turn application code into kernel mode.
 
-Một chương trình không đặc quyền vẫn có quyền **gọi** syscall; nhân kiểm tra hành động cụ thể có được phép hay không.
+An unprivileged program is still allowed to **invoke** syscalls; the kernel decides whether the specific requested action is permitted.
 
-### 15.2. Quyền tệp
+### 15.2. File Permissions
 
-Khi mở tệp, các thành phần của OS xử lý:
+When opening a file, OS components evaluate:
 
-- Đường dẫn và đối tượng được tham chiếu.
-- Danh tính và quyền của process.
-- Quyền đối tượng và thư mục.
-- Chế độ yêu cầu đọc, ghi, tạo, truncate hay thực thi.
-- Chính sách bổ sung như ACL, MAC hoặc sandbox.
+- The path and referenced object.
+- Process identity and privileges.
+- Object and parent directory permissions.
+- Requested access mode: read, write, create, truncate, or execute.
+- Additional policies such as ACLs, MAC, or sandboxes.
 
-Một đường dẫn có thể chứa symlink, thành phần mount hoặc đối tượng thay đổi do cạnh tranh đồng thời; chỉ nhìn chuỗi path không đủ để chứng minh quyền thao tác trên đối tượng cuối.
+A path can traverse symlinks, mount points, or racing directory entries; inspecting a path string alone cannot prove access rights on the final target object.
 
-### 15.3. Quyền gắn với file descriptor
+### 15.3. Permissions Bound to File Descriptors
 
-Một descriptor đã mở có thể mang quyền truy cập đối tượng theo chế độ và chính sách của OS. Việc đổi tên file hoặc đổi một số thuộc tính đường dẫn **không nhất thiết** làm descriptor đã mở mất hiệu lực ngay.
+An open descriptor carries authorized access rights to the underlying object per OS mode and policy. Renaming the file or changing certain path attributes **does not necessarily** invalidate an already open descriptor right away.
 
-Một fd bị thừa kế hoặc truyền tới process khác có thể đưa theo quyền đáng kể. Vì thế cần quản lý **close-on-exec, quyền chuyển giao handle và IPC** phù hợp.
+An fd inherited or passed to another process can transfer considerable authority. Therefore manage **close-on-exec, handle transfer rights, and IPC** properly.
 
-### 15.4. Least privilege và capability
+### 15.4. Least Privilege and Capabilities
 
-Nguyên tắc **least privilege** yêu cầu chỉ cấp những quyền cần thiết trong thời gian cần thiết. Các cơ chế hỗ trợ có thể gồm:
+The principle of **least privilege** requires granting only necessary permissions for only as long as needed. Supporting mechanisms include:
 
-- Quyền user/group và ACL.
-- Mandatory access control hoặc policy sandbox.
-- Capabilities cho một số nhóm đặc quyền.
-- Hạn chế các syscall được phép.
-- Broker process giữ quyền mạnh và cung cấp API hẹp.
-- User namespace, isolation và quota.
+- User/group permissions and ACLs.
+- Mandatory access control or sandbox policies.
+- Capabilities dividing specific privileged operations.
+- Filtering permitted syscalls.
+- Broker processes holding higher privileges behind narrow APIs.
+- User namespaces, isolation, and quotas.
 
-Những cơ chế này không đồng nhất. Linux capabilities cho phép chia một số đặc quyền trước đây tập trung ở superuser, nhưng **không tự biến process user-space thành mã kernel**.
+These mechanisms are not interchangeable. Linux capabilities split up privileges traditionally concentrated in superuser, yet **do not turn a user-space process into kernel code**.
 
-### 15.5. seccomp
+### 15.5. `seccomp`
 
-Trên Linux, **seccomp** cung cấp những cơ chế giới hạn các syscall của process theo chính sách. Một policy có thể cho phép, từ chối hoặc chọn một số hành động khác tùy giao diện được sử dụng.
+On Linux, **seccomp** provides mechanisms to restrict a process's syscalls by policy. A policy can allow, deny, or apply other actions depending on the interface used.
 
-Giới hạn syscall giúp giảm bề mặt tấn công nhưng không thay cho phân quyền file hay kiểm tra nghiệp vụ. Process vẫn có thể gây tác dụng thông qua những syscall được cho phép và fd đã được cấp sẵn.
+Syscall filtering shrinks attack surface, yet does not replace file permissions or business checks. A process can still cause harm through permitted syscalls and already granted fds.
 
-Không nên viết allowlist syscall dựa vào việc nhìn những lời gọi API cấp cao rồi đoán, vì runtime có thể dùng syscall phụ cho bộ nhớ, tín hiệu, luồng hoặc I/O.
+Never build a syscall allowlist by guessing from high-level API calls, because runtimes rely on auxiliary syscalls for memory, signals, threading, or I/O.
 
-### 15.6. Container và kernel host
+### 15.6. Containers and the Host Kernel
 
-Container thông thường có thể dùng **namespaces** và **cgroups** cùng các chính sách khác để cách ly tiến trình. Process trong container vẫn chạy code user-space và syscall của nó được xử lý bởi **kernel host**:
+Typical containers use **namespaces** and **cgroups** alongside other policies to isolate processes. Processes inside a container still run user-space code and their syscalls are serviced by the **host kernel**:
 
 ~~~text
-Process trong container ở user mode
+Process in container (user mode)
              |
              | syscall
              v
 Host kernel
-  - kiểm tra namespace/quyền/policy
-  - điều phối tài nguyên host
+  - checks namespaces/permissions/policies
+  - schedules and limits host resources
              |
              v
-Đối tượng được phép truy cập
+Permitted target object
 ~~~
 
-Container không mặc nhiên có một kernel độc lập cho từng ứng dụng. Một runtime cô lập đặc biệt có thể thêm tầng bảo vệ khác, nhưng cần xem kiến trúc thực tế.
+Containers do not automatically carry an independent kernel per application. Specialized isolating runtimes may add extra layers, so inspect the actual architecture.
 
-### 15.7. Máy ảo và guest kernel
+### 15.7. Virtual Machines and the Guest Kernel
 
-Trong một máy ảo, guest OS thường có **guest kernel riêng**. Process chạy user mode trong guest gọi syscall vào **guest kernel**, dưới cơ chế ảo hóa do hypervisor hỗ trợ.
+In a virtual machine, the guest OS normally has its own **guest kernel**. User-mode processes in the guest issue syscalls to the **guest kernel**, under virtualization provided by the hypervisor.
 
 ~~~text
-Ứng dụng guest (user mode)
+Guest application (user mode)
              |
-             | syscall theo ABI của guest
+             | syscall per guest ABI
              v
 Guest kernel
              |
-             | Tương tác thiết bị ảo khi cần
+             | Interacts with virtual devices as needed
              v
-Hypervisor / host bên dưới
+Hypervisor / underlying host
 ~~~
 
-Khác biệt quan trọng:
-- Container thường **chia sẻ kernel host**.
-- VM thông thường **chạy guest kernel** riêng trong một môi trường ảo hóa.
+Key distinction:
+- Containers typically **share the host kernel**.
+- VMs typically **run a separate guest kernel** inside a virtualized machine.
 
-Không thể nói mọi syscall của ứng dụng trong VM đi thẳng vào kernel host theo cùng đường với container.
+You cannot claim every syscall from an app inside a VM goes straight into the host kernel along the same path as a container.
 
-## 16. API hệ điều hành và khả năng di động
+## 16. Operating System APIs and Portability
 
-### 16.1. Syscall, libc và POSIX
+### 16.1. Syscalls, libc, and POSIX
 
-**POSIX** chuẩn hóa một tập hành vi và giao diện hệ Unix-like. Thư viện libc có thể cung cấp các hàm API ấy, nhiều hàm gọi syscall khi cần.
+**POSIX** standardizes a set of Unix-like behaviors and interfaces. `libc` implements those API functions, many calling syscalls when needed.
 
-Tuy nhiên:
-- Không phải hàm POSIX nào cũng là syscall.
-- Không phải syscall Linux nào cũng là API POSIX.
-- Một API có thể gọi **nhiều syscall** hoặc xử lý ở user space.
-- Syscall ABI thay đổi giữa kiến trúc CPU/OS.
-- Tên syscall number không phải API ổn định xuyên mọi hệ.
+However:
+- Not every POSIX function is a syscall.
+- Not every Linux syscall is a POSIX API.
+- One API may call **multiple syscalls** or execute solely in user space.
+- Syscall ABIs vary across CPU architectures and OSes.
+- Syscall numbers are not stable cross-OS APIs.
 
-### 16.2. Windows API khác Linux syscall ABI
+### 16.2. Windows APIs Differ from the Linux Syscall ABI
 
-Trên Windows, các ứng dụng thường dùng những API được hỗ trợ như **Win32 API**, đi qua các lớp runtime và giao diện tới Windows kernel theo thiết kế NT.
+On Windows, applications normally use supported interfaces such as the **Win32 API**, passing through runtime layers and interfaces into the Windows NT kernel.
 
-Cách dùng các syscall number nội bộ không phải giao diện ổn định để hardcode trong ứng dụng đa phiên bản. Một chương trình đa nền tảng nên dùng API được tài liệu hóa, không dựa vào số syscall/offset nội bộ.
+Internal syscall numbers are not a stable interface to hardcode into cross-version applications. Portable or maintainable programs should use documented APIs, not undocumented syscall numbers or internal offsets.
 
-Một thao tác đọc tệp có thể dùng CreateFile/ReadFile trên Windows, khác với open/read POSIX, dù đều yêu cầu OS quản lý handle và quyền.
+Reading a file may use `CreateFile`/`ReadFile` on Windows rather than POSIX `open`/`read`, even though both ask the OS to manage handles and permissions.
 
-### 16.3. macOS và Unix-like
+### 16.3. macOS and Unix-Like Systems
 
-macOS/Darwin có các thành phần BSD/Mach, nhưng không dùng y nguyên Linux syscall ABI. Những tiện ích như epoll hoặc các giao diện /proc của Linux không mặc nhiên có mặt trên mọi Unix-like; một số hệ dùng cơ chế khác như kqueue.
+macOS/Darwin combines BSD/Mach components, yet does not copy the Linux syscall ABI. Linux-specific interfaces like `epoll` or Linux `/proc` layouts do not exist everywhere across Unix-like OSes; other systems use mechanisms such as `kqueue`.
 
-### 16.4. Ngôn ngữ bậc cao chỉ che được một phần khác biệt
+### 16.4. High-Level Languages Only Hide Part of the Differences
 
-Python hoặc Java có thư viện đa nền tảng nhưng vẫn chịu khác biệt về:
+Python or Java provide cross-platform standard libraries yet remain subject to differences in:
 
-- Quyền file, symlink và encoding đường dẫn.
-- Quản lý process, signal và subprocess.
-- Cấu hình networking.
-- Socket timeout, buffering và async I/O.
-- Hành vi rename/locking/durability.
-- Cách quản lý handle và lỗi.
+- File permissions, symlinks, and path encodings.
+- Process management, signals, and subprocesses.
+- Networking configuration.
+- Socket timeouts, buffering, and async I/O.
+- Rename, file locking, and durability behavior.
+- Handle lifetimes and error codes.
 
-Một thiết kế portable cần **hợp đồng hành vi và test trên OS được hỗ trợ**, không chỉ dùng một tên hàm giống nhau.
+A portable design requires **behavioral contracts and tests on supported OSes**, not merely calling identical function names.
 
-## 17. Bảo vệ nhân và các giới hạn bảo mật
+## 17. Kernel Protection and Security Limits
 
-### 17.1. Lỗi kernel có mức tác động lớn
+### 17.1. Kernel Bugs Have High Impact
 
-Ranh giới phần cứng có thể ngăn một ứng dụng ghi nhầm vào trang kernel, nhưng một lỗi memory-safety trong mã kernel hoặc driver có thể nghiêm trọng vì code đang chạy với đặc quyền mạnh.
+Hardware boundaries stop an application from accidentally overwriting kernel pages, yet a memory-safety bug in kernel code or a driver is severe because that code runs with elevated privilege.
 
-Các biện pháp phòng ngừa thường gồm:
-- Kiểm tra tham số, con trỏ và kích thước.
-- Truy cập bộ nhớ user bằng helper an toàn.
-- Giới hạn quyền và kiểm tra cấu trúc dữ liệu.
-- Giảm bề mặt chức năng khi phù hợp.
-- Phân tích tĩnh, fuzzing và hardening.
-- Kiểm tra đồng thời/race và lifetime đối tượng.
+Mitigations typically include:
+- Validating arguments, pointers, and lengths.
+- Accessing user memory via safe helpers.
+- Limiting privileges and checking internal structures.
+- Shrinking attack surface where feasible.
+- Static analysis, fuzzing, and kernel hardening.
+- Auditing concurrency, races, and object lifetimes.
 
-**Kernel là thành phần được tin cậy theo mô hình**, nhưng không có nghĩa kernel không thể có lỗi.
+**The kernel is trusted by the model**, yet that never means kernel code is bug-free.
 
-### 17.2. KPTI và side-channel
+### 17.2. KPTI and Side Channels
 
-Một số tấn công **side-channel** dựa trên thời gian/cache/vi kiến trúc có thể làm lộ thông tin dù quyền truy cập ở mức kiến trúc vẫn cấm. Trên những hệ/CPU phù hợp, **KPTI (Kernel Page Table Isolation)** giảm các ánh xạ kernel có mặt khi user code chạy, giúp giảm một số rủi ro tương ứng.
+Certain **side-channel** attacks exploiting timing, caches, or microarchitecture can leak information even when architectural access controls forbid direct reads. Where applicable, **KPTI (Kernel Page Table Isolation)** reduces kernel mappings present while user code executes, mitigating specific risks.
 
-Những biện pháp này có thể ảnh hưởng chi phí chuyển user/kernel. Không được khẳng định mọi hệ đều ánh xạ kernel theo cùng cách hoặc KPTI loại bỏ toàn bộ side-channel.
+Such mitigations can affect user/kernel transition costs. Never assert that all systems map kernel space identically or that KPTI eliminates all side channels.
 
-### 17.3. Phân biệt các cơ chế bảo vệ
+### 17.3. Distinguishing Protection Mechanisms
 
-- **Page permissions:** quyền read/write/execute và user/supervisor.
-- **ASLR:** ngẫu nhiên hóa những phần của bố trí địa chỉ.
-- **NX/DEP:** chống thực thi code ở những vùng không được phép.
-- **Sandbox và syscall filtering:** giới hạn hành động mà process có thể yêu cầu.
-- **Quyền ứng dụng:** kiểm tra người gọi có được phép xem/sửa dữ liệu nghiệp vụ không.
+- **Page permissions:** read/write/execute and user/supervisor bits.
+- **ASLR:** randomizing parts of the address space layout.
+- **NX/DEP:** preventing execution in non-executable memory regions.
+- **Sandboxes and syscall filtering:** limiting actions a process may request.
+- **Application authorization:** verifying whether a caller may view/edit business data.
 
-Các lớp có mục tiêu khác nhau. Một API được OS cho phép đọc một file vẫn có thể sai về **phân quyền nghiệp vụ** nếu ứng dụng đọc file đó cho một người dùng không có quyền.
+Each layer has a distinct goal. An API permitted by the OS to read a file can still violate **business authorization** if it exposes that file to an unauthorized user.
 
-### 17.4. Kernel boundary là ranh giới dữ liệu không tin cậy
+### 17.4. The Kernel Boundary Is an Untrusted-Input Boundary
 
-Kernel phải đối xử với các tham số user có thể điều khiển như đầu vào không tin cậy: syscall number, pointer, length, fd, flags, nội dung cấu trúc hoặc request gửi tới driver.
+The kernel must treat all user-controllable parameters as untrusted input: syscall number, pointers, lengths, fds, flags, struct payloads, or requests sent to drivers.
 
-Đây cũng là bài học cho ứng dụng: dữ liệu từ HTTP request hoặc file đầu vào phải được kiểm tra **kiểu, miền, quyền và ý nghĩa**, không thể chỉ dựa vào type annotation hoặc vào một syscall đã trả thành công.
+This lesson applies equally to applications: data arriving from HTTP requests or input files must be validated for **type, domain, authorization, and semantics**, rather than trusting type annotations or assuming a successful syscall implies valid content.
 
-## 18. Hiệu năng syscall: entry overhead, batching và dữ liệu truyền
+## 18. Syscall Performance: Entry Overhead, Batching, and Data Transfer
 
-### 18.1. Vì sao syscall có chi phí?
+### 18.1. Why Do Syscalls Have Overhead?
 
-Một phép cộng thông thường có thể thực hiện ở user mode với dữ liệu đã có trong CPU. Một syscall thường yêu cầu **chuyển qua ranh giới đặc quyền**, kiểm tra tham số, tra cứu object, thực hiện công việc và trở về.
+An ordinary addition can execute in user mode on registers already in the CPU. A syscall normally requires **crossing the privilege boundary**, validating inputs, looking up objects, doing work, and returning.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 \[
 T_{\text{syscall}}
@@ -1113,17 +1113,17 @@ T_{\text{syscall}}
 +T_{\text{work}}+T_{\text{wait}}+T_{\text{copy}}.
 \]
 
-Các thành phần không phải lúc nào cũng độc lập; đây không phải công thức đo bắt buộc. Một lời gọi lâu có thể do **chờ thiết bị** chứ không phải chỉ phí chuyển user/kernel.
+Terms are not always independent; this is not a rigid measurement formula. A slow call is often dominated by **waiting on a device** rather than raw user/kernel transition cost.
 
-### 18.2. Buffering giảm số lượt qua ranh giới
+### 18.2. Buffering Reduces Boundary Crossings
 
-Nếu mỗi lần ghi một byte bằng syscall riêng, để gửi n bytes có thể cần n lần entry/exit. Gom vào các khối B bytes giúp số lời gọi lý tưởng hóa giảm về:
+Writing one byte per syscall to send `n` bytes takes `n` crossings. Batching into chunks of `B` bytes ideally reduces call count to:
 
 \[
 \left\lceil\frac{n}{B}\right\rceil.
 \]
 
-Thực tế còn có partial write, giới hạn kernel, tín hiệu và buffering của thư viện. Ví dụ:
+In practice, partial writes, kernel limits, signals, and library buffering also apply. Example:
 
 ~~~python
 def write_lines(path: str, lines: list[str]) -> None:
@@ -1132,117 +1132,117 @@ def write_lines(path: str, lines: list[str]) -> None:
             file.write(line)
 ~~~
 
-file.write là API ở tầng Python; mỗi lần gọi nó **không nhất thiết tạo một syscall write** do lớp buffering có thể gộp dữ liệu. Giảm syscall không nên bằng cách bỏ qua kiểm tra lỗi flush/close.
+`file.write` is a Python-level API; each call **does not necessarily trigger one `write` syscall** because buffering aggregates writes. Never chase fewer syscalls by ignoring flush/close error checks.
 
-### 18.3. Batching ở cơ sở dữ liệu và mạng
+### 18.3. Batching in Databases and Networking
 
-Nếu ứng dụng hỏi DB 1000 lần để lấy 1000 học viên, chi phí mỗi round-trip có thể tích lũy. Một JOIN hoặc batch query phù hợp có thể giảm số lượt giao tiếp. Nhưng batch quá lớn có thể làm tăng RAM, độ trễ trước kết quả đầu, chi phí transaction và xử lý lỗi.
+Querying a DB 1000 times to fetch 1000 students accumulates round-trip latency. An appropriate JOIN or batch query reduces round-trips. Yet overly huge batches inflate RAM, time-to-first-result, transaction duration, and error recovery cost.
 
-**Đo đạc** là cần thiết để chọn kích thước lô. Không nên xem “lô lớn nhất” luôn nhanh nhất.
+**Measurement** is essential when sizing batches. Never assume "largest batch" is always fastest.
 
-### 18.4. Zero-copy không phải không có kernel
+### 18.4. Zero-Copy Does Not Mean No Kernel
 
-Một số đường I/O như sendfile hoặc các cơ chế truyền trang có thể giảm số lần sao chép dữ liệu giữa user buffer và kernel buffer.
+Paths such as `sendfile` or page-transfer mechanisms can reduce extra byte copies between user buffers and kernel buffers.
 
 ~~~text
-Đường thông thường:
+Conventional path:
   File/page cache -> user buffer -> socket buffer/network
 
-Đường giảm copy:
+Reduced-copy path:
   File/page cache ------> socket/network
 ~~~
 
-Không phải mọi thiết bị, kernel và loại file đều hỗ trợ cùng tối ưu. Zero-copy không có nghĩa **không có syscall**, không có validation, hoặc tuyệt đối không có copy ở mọi tầng. Đôi khi phải quản lý page pinning và lifetime buffer cẩn thận hơn.
+Not every device, kernel, or file type supports the same optimizations. Zero-copy does not mean **no syscalls**, no validation, or zero copies across all hardware/software layers. Page pinning and buffer lifetimes may also need extra care.
 
-### 18.5. vDSO và thời gian
+### 18.5. vDSO and Time
 
-Trên một số Linux environment, **vDSO** cho phép thực hiện một số hàm lấy thông tin hệ thống ngay từ user mode theo cách được OS hỗ trợ, tránh syscall trap mỗi lần. Một ví dụ có thể là những biến thể của clock_gettime tùy kiến trúc và clock type.
+On certain Linux setups, **vDSO** lets specific system-query calls run directly in user mode via OS-supported shared mappings, avoiding a syscall trap each time—for example, variants of `clock_gettime` depending on architecture and clock source.
 
-**Không mặc định** mọi lời gọi lấy giờ đều vào kernel, hoặc mọi OS có cùng cơ chế vDSO.
+**Do not assume** every time query enters the kernel, or that every OS provides the same vDSO mechanism.
 
-### 18.6. Đo đúng loại chi phí
+### 18.6. Measuring the Right Cost
 
-Để đánh giá hiệu năng cần xem:
+Evaluating performance requires looking at:
 
-- Wall-clock latency và CPU time.
-- Chờ I/O so với thời gian CPU thực thi.
-- Số syscall theo loại và latency tương ứng.
-- Context switch, page fault và cache miss.
-- Throughput, memory peak, P95/P99 dưới tải.
-- Chi phí network và việc đọc từ page cache hay thiết bị.
+- Wall-clock latency and CPU time.
+- I/O wait time vs. active CPU execution time.
+- Syscall counts by type and per-call latency.
+- Context switches, page faults, and cache misses.
+- Throughput, peak memory, and P95/P99 latency under load.
+- Network cost and whether reads hit page cache or physical devices.
 
-Một chương trình dùng ít syscall vẫn có thể chậm vì đọc dữ liệu rất lớn hoặc thuật toán \(O(n^2)\). Sự phân biệt user/kernel giúp **đặt đúng câu hỏi hiệu năng**, không tạo một quy tắc tối ưu tuyệt đối.
+A program making few syscalls can still be slow if it processes huge inputs or runs an \(O(n^2)\) algorithm. Understanding the user/kernel boundary helps **ask the right performance questions**, rather than yielding one rigid optimization rule.
 
-## 19. I/O bất đồng bộ, readiness và completion
+## 19. Asynchronous I/O, Readiness, and Completion
 
 ### 19.1. Blocking I/O
 
-Nếu một thread gọi blocking read trong khi chưa có dữ liệu, kernel có thể đặt thread vào trạng thái đợi rồi chạy thread khác:
+If a thread calls blocking `read` before data is available, the kernel puts the thread to sleep and schedules another thread:
 
 ~~~text
-T1 gọi read -> chờ dữ liệu
+T1 calls read -> waits for data
       |
       v
-Scheduler chạy T2
+Scheduler runs T2
       |
       v
-Dữ liệu đến / I/O hoàn thành
+Data arrives / I/O completes
       |
       v
-Đánh thức T1
+Wake T1
       |
       v
-T1 được chọn chạy và nhận kết quả
+T1 is scheduled and receives result
 ~~~
 
-Blocking I/O không đồng nghĩa cả CPU dừng làm việc; các thread khác có thể tiến triển.
+Blocking I/O does not halt the entire CPU; other ready threads continue making progress.
 
 ### 19.2. Nonblocking I/O
 
-Với fd nonblocking, một thao tác có thể trả ngay với dữ liệu sẵn có hoặc lỗi trạng thái như EAGAIN/EWOULDBLOCK khi chưa thể tiến hành. Event loop có thể chờ readiness qua các API:
+With a nonblocking fd, an operation returns immediately with available data or a status error such as `EAGAIN`/`EWOULDBLOCK` if not ready. An event loop waits for readiness via APIs:
 
-- select/poll ở hệ hỗ trợ.
-- epoll trên Linux.
-- kqueue trên một số hệ BSD/macOS.
-- Những cơ chế thông báo tương ứng ở OS khác.
+- `select`/`poll` where supported.
+- `epoll` on Linux.
+- `kqueue` on BSD/macOS systems.
+- Equivalent notification mechanisms on other OSes.
 
-Không thể coi tất cả là cùng một syscall hay đồng nhất điều kiện sẵn sàng ở mọi loại fd.
+Do not treat them all as the same syscall or assume identical readiness semantics across all fd types.
 
-### 19.3. Event loop
+### 19.3. Event Loops
 
 ~~~text
-Đăng ký các socket cần theo dõi
+Register sockets to monitor
            |
            v
-Đợi kernel báo readiness
+Wait for kernel readiness notifications
            |
            v
-Xử lý socket đang sẵn sàng
+Handle ready sockets
            |
            v
-Cập nhật state của kết nối
+Update connection state
            |
-           +----> trở lại vòng lặp
+           +----> repeat loop
 ~~~
 
-Một event loop có thể xử lý nhiều kết nối mà không cần một thread cho từng kết nối. Nhưng callback CPU nặng vẫn có thể chặn event loop; cần chính sách fairness và giới hạn buffer/queue.
+An event loop can manage many connections without dedicating a thread to each. Still, CPU-heavy callbacks stall the event loop; fairness policies and bounded buffers/queues remain necessary.
 
-### 19.4. epoll level-triggered và edge-triggered
+### 19.4. `epoll` Level-Triggered vs. Edge-Triggered
 
-Trên Linux, epoll có các mô hình notification:
+On Linux, `epoll` offers two notification modes:
 
-- **Level-triggered:** readiness còn đúng có thể tiếp tục được báo theo giao thức API.
-- **Edge-triggered:** notification liên quan thay đổi trạng thái; thông thường cần thao tác nonblocking tới EAGAIN theo mẫu phù hợp.
+- **Level-triggered:** readiness continues to be reported as long as the condition holds per API rules.
+- **Edge-triggered:** notifications fire on state transitions; callers typically drain nonblocking reads/writes until `EAGAIN` per the required pattern.
 
-Một lỗi phổ biến với edge-triggered là nhận event rồi chỉ đọc một phần, để dữ liệu trong buffer mà không chắc có event mới đánh thức lại. Cần hiểu kỹ hợp đồng và vòng đọc.
+A classic edge-triggered bug is reading only part of available data on an event, leaving bytes sitting in the buffer with no guaranteed new wakeup event. Always understand the contract and drain loop carefully.
 
-### 19.5. Readiness không phải I/O completion
+### 19.5. Readiness Is Not I/O Completion
 
-**Readiness** báo khả năng một thao tác có thể tiến triển ở điều kiện hiện tại. Nó không cam kết một lần recv trả đủ message.
+**Readiness** reports that an operation can currently make progress without blocking in that mode. It does not promise one `recv` returns a full message.
 
-**Completion** thường báo trạng thái của một thao tác đã được gửi cho hệ thống thực hiện. Một số API như IOCP trên Windows hoặc io_uring trong Linux phù hợp hỗ trợ các mô hình completion khác nhau. Buffer lifetime, cancellation, thứ tự và lỗi đều có hợp đồng riêng.
+**Completion** reports the outcome of an I/O operation already submitted to the system. APIs like Windows IOCP or Linux `io_uring` support completion models with distinct semantics around buffer lifetimes, cancellation, ordering, and error reporting.
 
-### 19.6. await không phải tên một syscall
+### 19.6. `await` Is Not a Syscall Name
 
 ~~~python
 import asyncio
@@ -1253,49 +1253,49 @@ async def wait_a_moment():
     return "done"
 ~~~
 
-await là một phần cơ chế bất đồng bộ ở mức ngôn ngữ/runtime; **không phải một syscall có tên await**. Runtime có thể dùng timer, event loop và syscall phía dưới.
+`await` is part of language/runtime async machinery; **there is no OS syscall named `await`**. The runtime uses timers, an event loop, and OS syscalls underneath.
 
-Một chương trình async không tự bảo đảm không có đoạn blocking, không có syscall, hoặc không có memory pressure. Cần quan sát event loop, queue và các adapter đang dùng.
+An async program does not automatically eliminate blocking calls, syscalls, or memory pressure. Always inspect the event loop, queues, and drivers/adapters in use.
 
 ### 19.7. Backpressure
 
-Khi ứng dụng nhận dữ liệu nhanh hơn khả năng xử lý, buffer và queue có thể tăng không giới hạn nếu thiếu chính sách. Nên dùng:
+When an application receives data faster than it can process, buffers and queues grow without bound unless constrained. Enforce:
 
-- Giới hạn kích thước request/frame.
-- Giới hạn concurrent tasks/connections.
-- Queue có dung lượng hữu hạn và chính sách từ chối/chờ.
-- Cơ chế pause/resume đọc.
-- Deadline và idle timeout.
-- Giám sát bytes pending và memory peak.
+- Maximum request/frame sizes.
+- Concurrency limits on tasks/connections.
+- Bounded queues with wait or reject policies.
+- Pause/resume reading mechanisms.
+- Deadlines and idle timeouts.
+- Monitoring pending bytes and memory peaks.
 
-Đây là cầu nối giữa **syscall**, **cấu trúc dữ liệu hàng đợi**, **thuật toán lập lịch** và khả năng chịu tải.
+This bridges **syscalls**, **queue data structures**, **scheduling algorithms**, and overload resilience.
 
-## 20. Quan sát syscall và tìm điểm nghẽn
+## 20. Observing Syscalls and Finding Bottlenecks
 
-### 20.1. strace trên Linux
+### 20.1. `strace` on Linux
 
-Trong một môi trường Linux thích hợp, một lệnh minh họa:
+In an appropriate Linux environment, an illustrative command:
 
 ~~~bash
 strace -e trace=openat,read,write,close -o /tmp/syscall-trace.log ./app
 ~~~
 
-Nó yêu cầu quan sát một số syscall khi chạy chương trình nếu đã cài công cụ và có quyền phù hợp. Đây là **ví dụ kiến thức**, không phải lệnh đã chạy trên hệ của người học.
+This traces selected syscalls while running a program if the tool is installed and permissions allow. This is an **illustrative conceptual example**, not a command run on the learner's machine.
 
-Lưu ý:
-- Tracing có overhead và có thể làm thay đổi timing.
-- Trace có thể chứa path, dữ liệu hoặc metadata nhạy cảm.
-- Một API user-level có thể sinh nhiều syscall hoặc không cần syscall do buffering.
-- Một số thông tin được phục vụ qua vDSO/cache không xuất hiện dưới dạng syscall mỗi lần.
-- Cần quyền và phạm vi giám sát được cho phép.
+Caveats:
+- Tracing adds overhead and can perturb timing.
+- Traces may expose sensitive paths, payloads, or metadata.
+- One user-level API call may emit multiple syscalls or zero due to buffering.
+- Calls served via vDSO/cache will not show up as syscalls each time.
+- Appropriate permissions and permitted monitoring scope are required.
 
-### 20.2. Công cụ khác
+### 20.2. Other Tools
 
-Windows có ETW và các công cụ performance/tracing thích hợp; các hệ Unix-like có các framework tracing riêng; Linux có thêm perf/eBPF trong những môi trường tương ứng.
+Windows provides ETW and appropriate performance/tracing tools; Unix-like systems have dedicated tracing frameworks; Linux also provides `perf`/`eBPF` in suitable environments.
 
-Có thể cần quan sát số lần và thời gian của syscall, scheduling, page faults, I/O latency, lỗi quyền và lượng tài nguyên đang mở. Không có công cụ duy nhất luôn đo được mọi thứ không overhead.
+You may need to observe syscall counts and latencies, scheduling, page faults, I/O latency, permission errors, and open resource counts. No single tool observes everything with zero overhead.
 
-### 20.3. Đọc trace mẫu
+### 20.3. Reading a Sample Trace
 
 ~~~text
 openat(...) -> 3
@@ -1305,49 +1305,49 @@ read(3, ..., 4096) -> 0
 close(3) -> 0
 ~~~
 
-Nếu đây là file thường và count dương:
-1. Mở thành công, có fd 3.
-2. Đọc 4096 bytes.
-3. Đọc tiếp 500 bytes.
-4. Read trả 0, phù hợp EOF.
-5. Close descriptor.
+Assuming a regular file and positive count:
+1. Opened successfully, returning fd `3`.
+2. Read `4096` bytes.
+3. Read remaining `500` bytes.
+4. `read` returned `0`, consistent with EOF.
+5. Closed descriptor.
 
-Không được suy rằng có đúng **ba lần đọc đĩa vật lý**, vì dữ liệu có thể đến từ page cache.
+Never conclude there were **three physical disk reads**, as data may have come from the page cache.
 
-### 20.4. Khi trace chậm
+### 20.4. When Traces Look Slow
 
-Nhiều write nhỏ gợi ý cần kiểm tra buffering, nhưng không tự chứng minh entry overhead là nguyên nhân chính. Read chậm có thể do chờ thiết bị, cache miss, network, lock hoặc scheduler. Cần thời gian, bytes, concurrency và hoàn cảnh workload để kết luận.
+Many tiny writes suggest inspecting buffering, yet do not alone prove syscall entry overhead is the dominant cost. Slow `read`s can stem from waiting on storage, cache misses, networking, locks, or scheduling. Inspect timestamps, byte counts, concurrency, and workload context before concluding.
 
-**Trace là phương tiện quan sát, không tự chứng minh chương trình đúng.** Một chương trình có thể dùng syscall hoàn toàn hợp lệ nhưng ghi sai đối tượng hoặc xử lý thiếu dữ liệu.
+**A trace is an observation tool, not proof of program correctness.** A program can execute completely valid syscalls while writing to the wrong file or dropping data.
 
-## 21. Tình huống xuyên suốt: phục vụ tệp bài học qua HTTP
+## 21. End-to-End Scenario: Serving Lesson Files Over HTTP
 
-Một nền tảng học tập cung cấp endpoint tải về tài liệu. Server phải xác thực, kiểm tra quyền xem bài, mở tệp, truyền bytes rồi thu dọn file/socket theo ownership.
+A learning platform provides an endpoint to download materials. The server must authenticate, check lesson access rights, open the file, stream bytes, and clean up the file/socket according to ownership.
 
-### 21.1. Đường đi từ API đến kernel
+### 21.1. Path from API to Kernel
 
 ~~~text
 HTTP client
     |
     v
-Web service ở user space
+Web service in user space
     |
-    | xác thực + kiểm tra quyền nghiệp vụ
+    | authenticate + check business permissions
     v
 File API / Socket API
     |
-    | syscalls phù hợp
+    | appropriate syscalls
     v
 Kernel
-    | kiểm tra quyền hệ điều hành
+    | check OS permissions
     | page cache, filesystem, network stack
     v
-Thiết bị lưu trữ / mạng
+Storage / network devices
 ~~~
 
-Kernel có thể biết server process được phép đọc file, nhưng **không tự biết học viên A có quyền xem bài B**. Ứng dụng phải thực thi phân quyền nghiệp vụ trước khi cung cấp dữ liệu.
+The kernel knows the server process is allowed to read the file, yet **does not automatically know whether Student A is allowed to view Lesson B**. The application must enforce business authorization before releasing bytes.
 
-### 21.2. Thiết kế cố tình có lỗi
+### 21.2. Intentionally Flawed Design
 
 ~~~python
 def download_bad(path, sock):
@@ -1357,22 +1357,22 @@ def download_bad(path, sock):
     file.close()
 ~~~
 
-Các vấn đề:
-- Nếu read/send lỗi, file có thể không được đóng.
-- read() toàn bộ có thể dùng RAM lớn.
-- send() có thể gửi ít bytes hơn len(content).
-- Không có HTTP framing/headers.
-- Không có xác thực/phân quyền, timeout và giới hạn tài nguyên.
-- Không rõ ai sở hữu socket.
+Problems:
+- If `read`/`send` fails, the file may leak open.
+- Reading the entire file into `content` can consume excessive RAM.
+- `send()` may transmit fewer bytes than `len(content)`.
+- No HTTP framing/headers.
+- No authentication/authorization, timeouts, or resource bounds.
+- Unclear ownership over `sock`.
 
-Không dùng đoạn này làm server production.
+Never use this pattern in a production server.
 
-### 21.3. Mẫu streaming dữ liệu có kiểm soát
+### 21.3. Controlled Streaming Pattern
 
 ~~~python
 def send_file_chunks(path: str, sock, chunk_size: int = 64 * 1024) -> int:
     if chunk_size <= 0:
-        raise ValueError("chunk_size phải dương")
+        raise ValueError("chunk_size must be positive")
 
     total = 0
 
@@ -1388,39 +1388,39 @@ def send_file_chunks(path: str, sock, chunk_size: int = 64 * 1024) -> int:
     return total
 ~~~
 
-Ở đây hàm **sở hữu file** và đóng bằng with, còn socket **được mượn** từ caller, không tự close. Việc đọc theo khối giảm nhu cầu giữ toàn bộ file trong bộ nhớ.
+Here the function **owns the file** and closes it via `with`, while **borrowing the socket** from its caller without closing it. Chunked reading reduces peak per-request memory usage.
 
-**Đây chưa phải giao thức HTTP hoàn chỉnh**. Nó không sinh status/header, không hỗ trợ Range/Content-Length/chunked transfer, không giải quyết client chậm, framing hoặc timeout; sendall ném exception có thể xảy ra sau khi đã truyền một phần, nên total không chứng minh bytes cuối cùng đã được peer xử lý.
+**This is still not a complete HTTP protocol handler**. It emits no status/headers, omits Range/Content-Length/chunked encoding, and does not handle slow clients, framing, or timeouts; `sendall` raising an exception after partial transmission means `total` does not prove the peer processed the final bytes.
 
-### 21.4. Cần thêm gì để dùng thật?
+### 21.4. What Else Is Needed in Production?
 
-- Xác thực và phân quyền theo người dùng/tài liệu.
-- Chống path traversal và symlink không mong muốn.
-- Giới hạn file size, content type và concurrent downloads.
-- HTTP response semantics đúng, kể cả trường hợp lỗi.
-- Timeout và backpressure.
-- Cleanup khi client ngắt hoặc task bị hủy.
-- Giám sát bytes, latency, lỗi và tài nguyên mở.
-- Tận dụng streaming/sendfile do web server cung cấp khi thích hợp.
-- Kiểm thử file rỗng, rất lớn, không tồn tại, bị từ chối quyền và lỗi mạng.
+- Authentication and per-user/document authorization.
+- Protection against path traversal and unexpected symlinks.
+- File size limits, content types, and concurrent download caps.
+- Proper HTTP response semantics, including error paths.
+- Timeouts and backpressure.
+- Cleanup if the client disconnects or task cancels.
+- Metrics for bytes, latency, errors, and open handles.
+- Leveraging streaming/`sendfile` via the web server when appropriate.
+- Testing empty files, huge files, missing files, permission errors, and network drops.
 
-### 21.5. Ước tính bộ nhớ
+### 21.5. Memory Estimation
 
-Nếu 1000 client cùng tải file 100 MB, cách đọc toàn bộ và giữ buffer cho từng client có thể yêu cầu:
+If 1000 clients simultaneously download a 100 MB file, loading full files into per-client buffers can require:
 
 \[
 1000\times100\text{ MB}=100000\text{ MB},
 \]
 
-chưa kể overhead khác. Dùng các khối 64 KiB có thể giảm đáng kể vùng buffer **trên mỗi request**, nhưng kết nối, cache kernel và số task vẫn tiêu tốn tài nguyên.
+excluding additional overhead. Using 64 KiB chunks sharply reduces buffer memory **per request**, though open connections, kernel caches, and active tasks still consume system resources.
 
-Số liệu chỉ minh họa quy mô; MB và KiB dùng quy ước đơn vị khác nhau. Năng lực thực phải được xác định bằng giới hạn và phép đo.
+Numbers illustrate order of magnitude; MB and KiB follow different unit conventions. Real capacity must be validated with limits and measurements.
 
-## 22. Thực hành có hướng dẫn: theo dõi một lời gọi đọc/ghi
+## 22. Guided Practice: Tracing a Read/Write Call
 
-Mục tiêu của bài thực hành là **đọc hiểu đường dữ liệu qua ranh giới user/kernel**, nhận biết giá trị trả về và kiểm tra đường đóng tài nguyên. Các ví dụ C/POSIX dưới đây dùng cho môi trường hỗ trợ những API tương ứng; không phải chương trình native Windows.
+This practice aims to **trace data paths across the user/kernel boundary**, recognize return values, and verify resource cleanup paths. The C/POSIX examples below apply to systems supporting those APIs; they are not native Windows programs.
 
-### 22.1. Ví dụ chương trình C đọc tệp theo khối
+### 22.1. C Example Reading a File in Chunks
 
 ~~~c
 #include <errno.h>
@@ -1448,7 +1448,7 @@ int main(void) {
         }
 
         if (n == 0) {
-            break; /* EOF cho file thường, count dương. */
+            break; /* EOF for regular file, positive count. */
         }
 
         if (errno == EINTR) {
@@ -1474,59 +1474,59 @@ int main(void) {
 }
 ~~~
 
-**Cách phân tích:**
+**How to analyze it:**
 
-1. open yêu cầu kernel mở path theo chế độ chỉ đọc và trả descriptor hoặc lỗi.
-2. Mỗi read yêu cầu một lượng bytes tối đa; n>0 là số bytes thực nhận.
-3. n=0 là điều kiện kết thúc trong ngữ cảnh file thường và count dương.
-4. EINTR có thể được retry trong phạm vi của thao tác đọc này.
-5. Lỗi khác được báo; chương trình không tiếp tục dùng buffer như thể đã đọc thành công.
-6. close được gọi một lần sau open thành công kể cả khi vòng đọc gặp lỗi.
-7. Kết quả tổng bytes là một giá trị được tính từ những lần read trả dương.
+1. `open` asks the kernel to open `path` read-only and returns a descriptor or error.
+2. Each `read` requests at most `sizeof buffer` bytes; `n > 0` is the byte count actually returned.
+3. `n == 0` signals completion for a regular file with positive count.
+4. `EINTR` can be retried within this read operation.
+5. Other errors are reported; the program never treats `buffer` as validly filled.
+6. `close` is called once after a successful `open`, even if the read loop failed.
+7. Total bytes sums only positive return values.
 
-**Giới hạn của ví dụ:** Không mở một sandbox an toàn cho đường dẫn do user nhập, không đặt quota file size, không thực hiện I/O phi chặn, và không xử lý tất cả chi tiết quyền/khả năng đóng trễ. Việc in tổng sau close cho thấy kết quả đọc, không có nghĩa file vẫn giữ nguyên giữa các lần chạy.
+**Limitations of this example:** Does not sandbox user-supplied paths, enforce file-size quotas, perform nonblocking I/O, or handle deferred write-close edge cases. Printing total bytes after `close` reflects what was read, not that the file stays unchanged across runs.
 
-### 22.2. Vì sao cần xử lý lỗi close?
+### 22.2. Why Handle `close` Errors?
 
-Với descriptor cho file hoặc tài nguyên khác, close có thể báo lỗi theo quy tắc OS. Ở những đường ghi, lỗi I/O có thể bị trì hoãn đến lúc sync/close. Không phải mọi ứng dụng cần retry close; **retry mù quáng** có thể nguy hiểm trên những hệ cho phép descriptor được cấp lại khi thao tác đóng có kết quả lỗi hoặc không rõ trạng thái.
+On files or other resources, `close` can report errors per OS rules. On write paths, deferred I/O errors may surface during sync or `close`. Not every application should retry `close`; **blindly retrying** can be hazardous on systems that allow the descriptor number to be reassigned even after a failed or ambiguous `close`.
 
-Một thiết kế có thể ghi lại lỗi, quyết định trạng thái thành công của nghiệp vụ và dùng cơ chế recovery thích hợp. **Không tự gọi close(fd) lần nữa chỉ vì close trước đó báo lỗi** nếu chưa biết hợp đồng của OS/API.
+Designs should log the failure, determine business outcome, and apply appropriate recovery. **Never blindly call `close(fd)` again merely because a previous `close` failed** without verifying the OS/API contract.
 
-### 22.3. Mã giả đường đọc tệp từ user đến kernel
+### 22.3. Pseudocode: File Read Path from User to Kernel
 
 ~~~text
-Ứng dụng:
+Application:
     fd = open(path, READ_ONLY)
     n  = read(fd, user_buffer, capacity)
 
 Kernel:
-    xác định descriptor trong bảng fd
-    kiểm tra trạng thái mở và quyền đọc
-    kiểm tra vùng user_buffer theo phạm vi cần ghi
-    lấy dữ liệu từ page cache / filesystem / device
-    chuyển tối đa capacity bytes vào vùng user hợp lệ
-    trả n hoặc lỗi
+    look up descriptor in fd table
+    verify open state and read permission
+    validate user_buffer range for writing
+    retrieve bytes from page cache / filesystem / device
+    copy at most capacity bytes into valid user region
+    return n or error
 
-Ứng dụng:
-    nếu n > 0: xử lý đúng n bytes
-    nếu n == 0: xét EOF theo đối tượng và count
-    nếu n < 0: xét errno và chính sách lỗi
-    close(fd) khi không còn sở hữu
+Application:
+    if n > 0: process exactly n bytes
+    if n == 0: interpret EOF per resource type and count
+    if n < 0: inspect errno and error policy
+    close(fd) when ownership ends
 ~~~
 
-Mã giả không mô tả toàn bộ đường đi trong nhân. Với pipe/socket, nguồn dữ liệu và điều kiện blocking khác file thường; cũng có thể có partial result và page fault trong lúc thao tác. Điều cốt lõi là **fd, buffer, kích thước và quyền** đều nằm trên ranh giới được kiểm soát.
+Pseudocode omits internal kernel details. For pipes/sockets, data sources and blocking conditions differ from regular files; partial results and page faults can also arise mid-call. The core idea is that **fd, buffer, size, and permissions** all sit on a validated boundary.
 
-### 22.4. Thí nghiệm tư duy: read chỉ nhận một phần
+### 22.4. Thought Experiment: Partial `read`
 
-Giả sử capacity=4096 nhưng read trả 1200. Ứng dụng được phép xử lý các byte ở chỉ số:
+Suppose `capacity=4096` yet `read` returns `1200`. The application may use bytes at indices:
 
 \[
 0\le i<1200.
 \]
 
-Không được coi buffer[1200..4095] là dữ liệu mới vừa đọc; vùng đó có thể chứa giá trị cũ hoặc chưa khởi tạo tùy cách cấp phát. Nếu dữ liệu là chuỗi C, read **không tự thêm ký tự NUL**; phải dành chỗ và tự kết thúc chuỗi khi có hợp đồng văn bản.
+Never treat `buffer[1200..4095]` as newly read data; it may contain stale bytes or uninitialized memory depending on allocation. If treating data as a C string, `read` **never appends a NUL terminator**; reserve space and terminate explicitly under a text contract.
 
-Ví dụ:
+Example:
 
 ~~~c
 char buffer[4097];
@@ -1534,15 +1534,15 @@ ssize_t n = read(fd, buffer, 4096);
 
 if (n >= 0) {
     buffer[n] = '\0';
-    /* Chỉ xử lý như văn bản nếu encoding/protocol phù hợp. */
+    /* Process as text only if encoding/protocol permits. */
 }
 ~~~
 
-Nếu n<0, không dùng n làm chỉ số. Và nếu dữ liệu chứa byte 0 bên trong hoặc không phải văn bản, **không được coi toàn bộ buffer là một chuỗi C thông thường** chỉ vì đã gắn NUL ở cuối.
+If `n < 0`, never use `n` as an array index. And if payloads contain interior `0` bytes or are binary, **never treat the buffer as an ordinary C string** merely because a trailing NUL was written.
 
-### 22.5. Thí nghiệm tư duy: giả sử mọi read đều là syscall thì sai ở đâu?
+### 22.5. Thought Experiment: Why "Every `read` Is a Syscall" Fails
 
-Trong Python:
+In Python:
 
 ~~~python
 with open("input.txt", "rb") as file:
@@ -1550,314 +1550,313 @@ with open("input.txt", "rb") as file:
     b = file.read(1)
 ~~~
 
-Đối tượng buffered reader có thể nạp một khối lớn từ kernel vào buffer của thư viện trong lần đọc đầu. Lần read(1) sau có thể chỉ lấy một byte từ buffer đó, **không cần syscall read mới ngay lúc ấy**.
+A buffered reader object can pull a large block from the kernel into a library buffer on the first read. The second `read(1)` may simply copy one byte from that buffer, **issuing no new kernel `read` syscall right then**.
 
-Điều này cũng giải thích vì sao trộn các API đọc có buffer và không buffer trên cùng một descriptor mà không phối hợp đúng dễ làm lệch vị trí hoặc dữ liệu được quan sát.
+This also explains why mixing buffered and unbuffered read APIs on the same descriptor without coordination easily misaligns offsets and observed data.
 
-### 22.6. Thí nghiệm tư duy: page fault khác read
+### 22.6. Thought Experiment: Page Faults Differ from `read`
 
-Một chương trình truy cập:
+A program accesses:
 
 ~~~c
 int x = array[i];
 ~~~
 
-Nếu array[i] thuộc một vùng ảo hợp lệ nhưng trang chưa được nạp, CPU có thể gây **page fault**, kernel cấp/nạp trang, rồi cho chỉ thị tiếp tục. Không có nghĩa chương trình **đã gọi syscall read** ở dòng mã trên.
+If `array[i]` belongs to a valid virtual mapping whose page is not resident yet, the CPU can trigger a **page fault**, the kernel allocates/loads the page, and the instruction resumes. That does not mean the program **called a `read` syscall** on that line.
 
-Cũng không phải mọi lần truy cập mảng đều gây page fault; phần lớn lần truy cập sau khi trang sẵn sàng có thể hoàn tất chỉ bằng các thao tác CPU/memory thông thường.
+Nor does every array access trigger a page fault; once the page is resident and mapped, subsequent accesses complete via ordinary CPU/memory operations.
 
-## 23. Checklist thiết kế giao diện user/kernel an toàn
+## 23. Checklist for Designing Safe User/Kernel Interfaces
 
-Khi viết một ứng dụng dùng file, network, memory mapping hoặc tiến trình, có thể áp dụng trình tự:
+When writing software using files, networks, memory mappings, or processes, follow this sequence:
 
-**Bước 1 — Xác định thao tác có cần OS hỗ trợ không.** Một phép tính trên dữ liệu có sẵn không cần syscall chỉ vì code đang chạy trên hệ điều hành.
+**Step 1 — Decide whether an operation actually needs OS assistance.** Arithmetic on in-memory data needs no syscalls simply because code runs on an OS.
 
-**Bước 2 — Chọn API được tài liệu hóa.** Ưu tiên thư viện/runtime/POSIX/Win32 phù hợp thay vì hardcode syscall number và register ABI, trừ khi tác vụ thực sự yêu cầu lập trình hệ thống ở mức thấp.
+**Step 2 — Pick documented APIs.** Prefer language/runtime/POSIX/Win32 APIs rather than hardcoding syscall numbers and register ABIs unless low-level systems work genuinely demands it.
 
-**Bước 3 — Định nghĩa đầu vào.** Đường dẫn, buffer, fd, length, flags, địa chỉ, quyền và format phải có miền hợp lệ.
+**Step 3 — Validate inputs.** Paths, buffers, fds, lengths, flags, addresses, permissions, and formats must belong to valid domains.
 
-**Bước 4 — Xác minh quyền nghiệp vụ trước khi yêu cầu OS.** Kernel kiểm tra quyền của process, nhưng thường không hiểu toàn bộ chính sách từng học viên/tài liệu của ứng dụng.
+**Step 4 — Check business authorization before invoking the OS.** The kernel checks process permissions, yet typically does not know per-student/document policies.
 
-**Bước 5 — Gắn ownership tài nguyên.** Ai mở file/socket, ai mượn, ai đóng? Tránh use-after-close, double-close và fd thừa kế ngoài ý định.
+**Step 5 — Assign clear resource ownership.** Who opens files/sockets, who borrows them, who closes them? Prevent use-after-close, double-close, and unintended fd inheritance.
 
-**Bước 6 — Kiểm tra giá trị trả và lỗi.** Không dùng buffer trước khi biết bao nhiêu bytes thực nhận. Không xem return -1/errno là lỗi “có thể bỏ qua”.
+**Step 6 — Check return values and errors.** Never inspect a buffer before checking how many bytes arrived. Never ignore `-1`/`errno`.
 
-**Bước 7 — Xử lý I/O một phần.** read/write/send/recv có thể trả ít hơn mong đợi; có thể cần loop, framing, deadline và giới hạn kích thước.
+**Step 7 — Handle partial I/O.** `read`/`write`/`send`/`recv` can return fewer bytes than requested; design loops, framing, deadlines, and size caps.
 
-**Bước 8 — Phân biệt blocking với nonblocking.** Với EAGAIN, dùng readiness/completion phù hợp thay vì busy-spin. Với blocking, đặt timeout/deadline khi yêu cầu.
+**Step 8 — Distinguish blocking from nonblocking.** For `EAGAIN`, wait for readiness/completion rather than busy-spinning. For blocking calls, apply timeouts/deadlines as needed.
 
-**Bước 9 — Phân biệt trạng thái dữ liệu đã commit.** Close khác fsync; gửi bytes khác bên nhận xử lý; timeout khác xác nhận không có tác dụng.
+**Step 9 — Distinguish committed state.** `close` differs from `fsync`; sending bytes differs from peer processing; a timeout does not prove remote side effects did not happen.
 
-**Bước 10 — Xét đồng thời và thay đổi trạng thái.** Pointer, path, fd, file offset và dữ liệu đang mở có thể bị thay đổi bởi luồng khác; dùng đồng bộ/handle và API có hợp đồng phù hợp.
+**Step 10 — Account for concurrency and state mutation.** Pointers, paths, fds, file offsets, and open data can be altered concurrently; use proper synchronization, handles, and contracts.
 
-**Bước 11 — Xem xét performance.** Có buffer phù hợp không? I/O từ cache hay thiết bị? Có syscall nhỏ quá nhiều, copy dữ liệu dư thừa hoặc context switch do blocking không?
+**Step 11 — Consider performance.** Are buffers appropriately sized? Is I/O hitting cache or disk? Are there excessive tiny syscalls, redundant copies, or blocking context switches?
 
-**Bước 12 — Quan sát và kiểm thử.** Test input rỗng, lỗi quyền, EOF, partial I/O, timeout, hủy, nhiều process và tải đồng thời. Dùng tracing/profiling khi được phép, tránh lộ dữ liệu nhạy cảm.
+**Step 12 — Observe and test.** Test empty inputs, permission failures, EOF, partial I/O, timeouts, cancellations, multiple processes, and concurrent load. Use tracing/profiling safely without leaking sensitive data.
 
-**Bước 13 — Xem xét chạy trong container/VM.** Namespace, seccomp, cgroups, guest kernel và giới hạn runtime có thể thay đổi lỗi và quyền so với máy phát triển.
+**Step 13 — Account for containers and VMs.** Namespaces, seccomp, cgroups, guest kernels, and runtime caps can alter errors and permissions compared to dev machines.
 
-**Bước 14 — Ghi giới hạn bảo đảm.** Tài liệu hóa yêu cầu OS/CPU, mức hỗ trợ, chính sách retry/idempotency, cam kết dữ liệu bền vững và cách phục hồi sau lỗi.
+**Step 14 — Document guarantee boundaries.** Document OS/CPU requirements, supported levels, retry/idempotency rules, durability commitments, and failure recovery.
 
-### 23.1. Một bản hợp đồng ví dụ
+### 23.1. Example Contract
 
 ~~~text
 Function: load_submission(student_id, submission_id)
 
 Input:
-  student_id, submission_id đã được xác thực kiểu và miền
+  student_id, submission_id validated for type and domain
 
 Authorization:
-  student_id được quyền xem submission_id
-  kiểm tra tính nhất quán của quyền trước khi cung cấp dữ liệu
+  verify student_id has rights to view submission_id
+  ensure permission check consistency before serving data
 
 System API:
-  mở object file theo handle/path đã xác minh
-  đọc nội dung theo khối trong giới hạn cho phép
+  open file object via validated handle/path
+  read contents in bounded chunks within allowed limits
 
 Resource ownership:
-  hàm này sở hữu file handle và phải close khi xong
-  response socket do web framework sở hữu
+  this function owns the file handle and must close it on exit
+  response socket is owned by the web framework
 
 Success:
-  dữ liệu phù hợp định dạng và trả response đúng giao thức
+  payload matches expected format and response obeys protocol
 
 Failure:
-  lỗi quyền -> không đọc/không công bố dữ liệu
-  lỗi file -> trả trạng thái lỗi, không biến thành nội dung rỗng
-  client cancel -> đóng file, ngừng truyền theo hợp đồng
+  permission denied -> do not read or leak data
+  file error -> return error status, never substitute empty data
+  client cancel -> close file, stop streaming per contract
 
 Performance:
-  streaming thay vì đọc toàn bộ file quá lớn
-  giới hạn bytes/concurrency/deadline
+  stream instead of buffering huge files completely in memory
+  bound bytes/concurrency/deadlines
 
 Observability:
-  metrics cho bytes, latency, error, active handles
-  log không chứa nội dung cá nhân không cần thiết
+  metrics for bytes, latency, errors, active handles
+  logs omit unnecessary personal contents
 ~~~
 
-Hợp đồng này kết hợp **trừu tượng hệ điều hành** với **bảo mật và tính đúng của ứng dụng**. Syscall là một phần của đường thực thi, không tự quyết định toàn bộ kết quả nghiệp vụ.
+This contract joins **OS abstractions** with **application security and correctness**. Syscalls form part of the execution path, rather than determining all business outcomes on their own.
 
-## 24. Những ngộ nhận cần tránh
+## 24. Misconceptions to Avoid
 
-| Ngộ nhận | Vì sao không đúng | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Correct Understanding |
 | --- | --- | --- |
-| “User space là bộ nhớ dùng chung của mọi user” | Mỗi process có không gian địa chỉ/ánh xạ riêng theo OS | User space là phạm vi chạy không có đặc quyền kernel |
-| “Kernel space là một CPU khác” | Cùng core có thể chạy hai chế độ | Mode khác, không nhất thiết core khác |
-| “Chỉ tài khoản admin mới gọi syscall” | Process user bình thường cũng gọi syscall | Kernel kiểm tra quyền từng yêu cầu |
-| “Chạy ứng dụng với quyền admin là chạy kernel mode” | Danh tính và CPU privilege khác nhau | Quyền account không tự đổi ring/EL |
-| “Mọi lời gọi hàm thư viện là syscall” | Nhiều hàm chỉ chạy user-space | Syscall là đường yêu cầu vào nhân |
-| “Mỗi file.read() của Python ứng với đúng một read syscall” | Buffering có thể gom nhiều lần | Phân biệt API và syscall bên dưới |
-| “Syscall luôn gây scheduler context switch” | Có thể xử lý và trả về cùng thread | Mode switch khác context switch |
-| “Page fault luôn là lỗi truy cập trái phép” | Demand paging/COW có fault hợp lệ | Kernel có thể xử lý rồi chạy lại chỉ thị |
-| “Page fault chính là syscall read” | Là exception do truy cập memory | Một syscall có thể không liên quan |
-| “Mọi syscall đều đọc đĩa hoặc mạng” | Nhiều syscall xử lý metadata/process/memory | Dịch vụ kernel đa dạng |
-| “Kernel tin pointer nếu user truyền” | Pointer/length có thể giả hoặc thay đổi | Kernel phải xử lý đầu vào không tin cậy |
-| “read(4096) luôn trả 4096 bytes” | Read có thể trả ít hơn | Dùng n thực trả và loop nếu cần |
-| “recv trả đúng một message TCP” | TCP là byte stream | Phải có framing riêng |
-| “write thành công nghĩa peer nhận đủ và xử lý” | Chấp nhận bytes khác commit ứng dụng | Giao thức phải có acknowledgment riêng |
-| “close làm dữ liệu chắc chắn bền qua mất điện” | Có nhiều tầng buffer/cache | Dùng sync/durability theo yêu cầu |
-| “fd giữ một ID vật lý mãi mãi” | Kernel tái sử dụng số fd | Tránh use-after-close/double-close |
-| “fork luôn sao chép toàn bộ RAM ngay” | COW có thể trì hoãn copy page | Hiệu năng tùy OS và workload |
-| “exec tạo một tiến trình mới khác PID” | exec có thể thay image process hiện tại | Tách fork/spawn và exec |
-| “Zombie là process còn đang chạy CPU” | Chủ yếu còn bản ghi kết thúc | Parent/reaper cần thu trạng thái |
-| “Container có kernel riêng giống VM” | Container thường dùng kernel host | VM thường có guest kernel |
-| “seccomp là phân quyền file hoàn chỉnh” | Chỉ giới hạn syscall theo chính sách | Cần kết hợp quyền, sandbox, validation |
-| “KPTI loại bỏ mọi side-channel” | Chỉ giảm một số rủi ro trong điều kiện phù hợp | Defense in depth |
-| “syscall càng ít thì chương trình càng nhanh” | I/O, thuật toán, cache, copy và latency vẫn quyết định | Profiling và đo theo workload |
-| “Nonblocking nghĩa là API không có lỗi” | Có thể nhận EAGAIN/partial result | Dùng readiness, timeout và state machine |
-| “await là một syscall của hệ điều hành” | await là cấu trúc ngôn ngữ/runtime | Runtime dùng cơ chế OS khi cần |
-| “Một trace đúng nghĩa chương trình đúng” | Trace chỉ quan sát hành vi, không kiểm chứng nghiệp vụ | Cần đặc tả và test |
+| "User space is memory shared by all users" | Each process has its own virtual address mappings per OS | User space is the execution realm without kernel privileges |
+| "Kernel space is a separate CPU" | One core switches between both modes | Different modes, not necessarily different cores |
+| "Only admin accounts make syscalls" | Normal user processes call syscalls too | The kernel validates permissions per request |
+| "Running an app as admin runs it in kernel mode" | User identity and CPU privilege differ | Account privileges do not change ring/EL |
+| "Every library call is a syscall" | Many library functions stay in user space | Syscalls are explicit entries into the kernel |
+| "Each Python `file.read()` maps to one `read` syscall" | Buffering coalesces calls | Distinguish high-level APIs from underlying syscalls |
+| "Every syscall causes a scheduler context switch" | Kernel can handle it and return to the same thread | Mode switch differs from context switch |
+| "Page faults are always illegal accesses" | Demand paging/COW trigger valid faults | Kernel can resolve and retry the instruction |
+| "A page fault is a `read` syscall" | It is a memory-access exception | No syscall need be involved |
+| "Every syscall reads disk or network" | Many manage metadata/processes/memory | Kernel services span many subsystems |
+| "The kernel trusts pointers passed from user space" | Pointers/lengths can be invalid or race | Kernel treats user inputs as untrusted |
+| "`read(4096)` always returns 4096 bytes" | Reads can return fewer bytes | Use the actual returned `n` and loop if needed |
+| "`recv` returns one whole TCP message" | TCP is a byte stream | Implement explicit framing |
+| "`write` succeeding means peer processed it" | Kernel byte acceptance differs from app commit | Protocols require explicit acknowledgments |
+| "`close` ensures durability across power loss" | Caches and buffers exist across layers | Use explicit sync/durability mechanisms |
+| "An fd keeps the same physical resource forever" | Kernels reuse closed fd numbers | Prevent use-after-close / double-close |
+| "`fork` copies all RAM immediately" | COW defers page copies | Performance depends on OS and workload |
+| "`exec` spawns a new process with a new PID" | `exec` replaces the current process image | Distinguish `fork`/spawn from `exec` |
+| "A zombie process is actively running CPU" | Mainly just an uncollected exit record | Parent/reaper collects termination status |
+| "Containers have separate kernels like VMs" | Containers normally share the host kernel | VMs typically run separate guest kernels |
+| "`seccomp` replaces file permissions" | Only filters syscalls per policy | Combine with permissions, sandboxes, and validation |
+| "KPTI stops every side channel" | Mitigates specific risks in supported setups | Apply defense in depth |
+| "Fewer syscalls always makes a program faster" | I/O, algorithms, caches, copies, latency still dominate | Profile and measure the actual workload |
+| "Nonblocking means an API never errors" | Can return `EAGAIN` / partial results | Use readiness, timeouts, and state machines |
+| "`await` is an OS syscall" | `await` is a language/runtime construct | Runtime uses OS mechanisms underneath |
+| "A clean trace proves the program is right" | Traces observe behavior, not business specs | Specify invariants and write tests |
 
+## 25. Self-Practice Exercises and Solutions
 
-## 25. Bài tập tự luyện và hướng giải
+### Exercise 1 — Classify Operations
 
-### Bài tập 1 — Phân loại thao tác
-
-Xét các hoạt động:
+Consider these activities:
 
 ~~~text
-A. Cộng hai số nguyên trong mảng đã có.
-B. Gọi hàm thư viện tính sin(x).
-C. Yêu cầu mở một tệp theo path.
-D. Gửi dữ liệu qua TCP socket.
-E. Đọc một byte từ buffer Python đã nạp sẵn.
-F. Gọi wait để đợi process con.
+A. Adding two integers in an existing array.
+B. Calling a library function to compute sin(x).
+C. Opening a file by path.
+D. Sending data over a TCP socket.
+E. Reading one byte from a pre-filled Python buffer.
+F. Calling wait for a child process.
 ~~~
 
-Hoạt động nào nhất thiết phải được hiểu là syscall ở mỗi lần?
+Which activities necessarily involve a syscall on every single call?
 
-**Hướng giải:** C, D và F thường cần các cơ chế hệ điều hành tương ứng trên hệ POSIX, nhưng một API wrapper không nhất thiết ánh xạ **một lời gọi nguồn thành đúng một syscall**. A và B có thể được tính thuần ở user space. E có thể được đáp ứng từ buffer mà không cần syscall read ở lần đó. Nên phân biệt **mục đích cần OS hỗ trợ** với **số lần chuyển user/kernel thực tế**.
+**Solution guide:** C, D, and F typically require OS mechanisms on POSIX systems, yet a wrapper API does not guarantee **one source call maps to exactly one syscall**. A and B can run purely in user space. E can be satisfied directly from the buffer without a `read` syscall at that instant. Distinguish **needing OS support** from **actual user/kernel crossing counts**.
 
-### Bài tập 2 — Privilege mode khác địa chỉ ảo
+### Exercise 2 — Privilege Mode vs. Virtual Address
 
-Hai process user-mode đều có một con trỏ giá trị 0x1000. Có thể kết luận hai con trỏ cùng chỉ một vị trí RAM vật lý không?
+Two user-mode processes both hold a pointer equal to `0x1000`. Can you conclude both pointers refer to the exact same physical RAM location?
 
-**Đáp án:** Không. Địa chỉ ảo được diễn giải theo các ánh xạ của không gian địa chỉ tương ứng. Cùng số địa chỉ có thể trỏ trang vật lý khác hoặc không được ánh xạ. Chỉ khi có vùng chia sẻ có chủ đích mới có thể cùng tham chiếu phần dữ liệu vật lý theo quyền cho phép.
+**Answer:** No. Virtual addresses are translated via each process's address space mappings. Identical numbers can map to different physical frames or be unmapped. Only intentional shared memory mappings allow pointing to the same physical bytes under permitted rights.
 
-### Bài tập 3 — Admin và kernel mode
+### Exercise 3 — Admin Identity vs. Kernel Mode
 
-Một ứng dụng chạy dưới tài khoản quản trị viên. Người viết cho rằng nó có thể dùng con trỏ để ghi trực tiếp vào bất kỳ bộ nhớ kernel nào. Nhận định đúng không?
+An application runs under an administrator account. Someone claims it can use a pointer to write directly into any kernel memory address. Is this right?
 
-**Đáp án:** Sai. Quyền tài khoản dùng cho chính sách OS không đồng nghĩa mã ứng dụng đang thực thi kernel mode. CPU/MMU và OS vẫn kiểm soát các trang supervisor-only. Những chức năng cần đặc quyền phải qua giao diện được thiết kế và được kiểm tra quyền.
+**Answer:** Wrong. Account rights used by OS policy do not put application code into kernel mode. The CPU/MMU and OS continue protecting supervisor-only pages. Privileged operations must still pass through designed and permission-checked interfaces.
 
-### Bài tập 4 — Phân biệt ba đường vào nhân
+### Exercise 4 — Distinguish Three Kernel Entry Paths
 
-Hãy phân loại:
-1. Một tiến trình gọi read.
-2. Một bộ điều khiển mạng thông báo có gói tin.
-3. Một load từ một địa chỉ ảo hợp lệ nhưng trang chưa có trong RAM.
+Classify:
+1. A process calls `read`.
+2. A network controller signals an incoming packet.
+3. A load targets a valid virtual address whose page is not yet in RAM.
 
-**Đáp án:** (1) syscall, một yêu cầu chủ động. (2) có thể là hardware interrupt/sự kiện thông báo bất đồng bộ theo kiến trúc. (3) có thể gây page fault, một exception đồng bộ với chỉ thị truy cập. Fault ở (3) có thể được xử lý bằng demand paging rồi chạy tiếp, không nhất thiết là lỗi chương trình.
+**Answer:** (1) syscall, a voluntary request. (2) hardware interrupt / asynchronous event notification per architecture. (3) page fault, an exception synchronous with the memory access instruction. Fault (3) can be resolved via demand paging and resumed, rather than necessarily being a program error.
 
-### Bài tập 5 — Syscall có luôn đổi process?
+### Exercise 5 — Does Every Syscall Switch Processes?
 
-Thread T gọi một syscall xử lý nhanh rồi nhận kết quả; không có luồng khác chạy giữa lúc ấy. Có bắt buộc xảy ra process context switch không?
+Thread T invokes a fast syscall and gets a result back with no other thread scheduled in between. Did a process context switch necessarily happen?
 
-**Đáp án:** Không. Có thể chỉ có chuyển **đặc quyền user→kernel→user** trong cùng thread. Context switch xảy ra khi scheduler chọn một luồng/tiến trình khác, ví dụ do T block hoặc preemption. Không đánh đồng hai sự kiện.
+**Answer:** No. Only a **user→kernel→user privilege transition** within the same thread may have occurred. A context switch happens when the scheduler switches to another thread/process, such as upon blocking or preemption. Never equate the two events.
 
-### Bài tập 6 — File descriptor là gì?
+### Exercise 6 — What Is a File Descriptor?
 
-Một tiến trình mở file A, được fd=3, đóng fd=3 rồi mở file B, cũng được fd=3. Dùng fd=3 cũ sau khi đóng A có an toàn không?
+A process opens file A getting `fd=3`, closes `fd=3`, then opens file B and also gets `fd=3`. Is using the old `fd=3` after closing A safe?
 
-**Đáp án:** Không. Con số descriptor có thể được OS cấp lại. Sau close, code giữ fd cũ không còn quyền dùng file A qua handle ấy; nếu số được cấp lại cho B, thao tác nhầm có thể ảnh hưởng B. Cần quản lý ownership và invalidation, tránh use-after-close/double-close.
+**Answer:** No. Descriptor numbers can be reassigned by the OS. After `close`, stale code loses authority over A; if `3` was reassigned to B, stale operations corrupt or read B instead. Enforce strict ownership and invalidation to prevent use-after-close/double-close.
 
-### Bài tập 7 — Hai file descriptor cùng file path
+### Exercise 7 — Two Descriptors for the Same File Path
 
-Một chương trình open cùng file hai lần và nhận fd3, fd4. Có thể kết luận mọi read ở fd3 cũng tăng file offset của fd4 không?
+A program calls `open` twice on the same path, getting `fd3` and `fd4`. Does reading from `fd3` automatically advance `fd4`'s file offset?
 
-**Đáp án:** Không. Hai lần open độc lập thường tạo những **open-file description** khác nhau và có offset riêng. Nhưng một descriptor tạo bằng dup hoặc được thừa kế qua fork có thể chia sẻ open-file description với descriptor khác, theo quy tắc OS. Phải xem **cách descriptor được tạo và chia sẻ**, không chỉ path.
+**Answer:** No. Two independent `open` calls normally create distinct **open-file descriptions** with independent offsets. In contrast, descriptors created via `dup` or inherited across `fork` can share an open-file description per OS rules. Always trace **how descriptors were created and shared**, not just the path.
 
-### Bài tập 8 — Partial read
+### Exercise 8 — Partial Read
 
-Gọi read(fd, buffer, 100) trả 35. Được phép sử dụng bao nhiêu bytes như dữ liệu vừa nhận?
+Calling `read(fd, buffer, 100)` returns `35`. How many bytes may be treated as newly received data?
 
-**Đáp án:** Đúng **35 bytes** mới nhận (các chỉ số 0..34 của buffer) theo hợp đồng read thành công. Không được dùng phần còn lại như dữ liệu hợp lệ mới. Nếu ứng dụng cần đủ 100 bytes, phải tiếp tục đọc theo chính sách tới khi đủ, gặp EOF, lỗi hoặc deadline.
+**Answer:** Exactly **35 newly received bytes** (`buffer[0..34]`) per the successful `read` contract. Do not treat the remainder as newly read valid data. If the application requires 100 bytes, loop according to policy until complete, EOF, error, or deadline.
 
-### Bài tập 9 — EOF và count bằng 0
+### Exercise 9 — EOF and Zero Count
 
-Một ứng dụng gọi read(fd, buf, 0) và nhận 0. Người viết kết luận file đã hết dữ liệu. Đúng không?
+An app calls `read(fd, buf, 0)` and receives `0`. The author concludes the file has reached EOF. Is that right?
 
-**Đáp án:** Không. Read với count bằng 0 có ngữ nghĩa riêng, có thể trả 0 mà không thử đọc bytes. Chỉ với một thao tác đọc có count dương trên loại fd phù hợp, read trả 0 mới mang ý nghĩa EOF theo điều kiện. Luôn xét loại resource và số bytes yêu cầu.
+**Answer:** No. `read` with `count=0` has special semantics and may return `0` without attempting to read bytes. Only on a positive-count read on an eligible fd does returning `0` signify EOF per contract. Always consider resource type and requested count.
 
-### Bài tập 10 — Partial write
+### Exercise 10 — Partial Write
 
-Một ứng dụng muốn ghi chuỗi bytes có độ dài 1000. write lần đầu trả 600. Lần sau nên truyền bao nhiêu và từ đâu?
+An application wants to write a 1000-byte buffer. The first `write` returns `600`. How many bytes and from what offset should the next `write` send?
 
-**Đáp án:** Còn **400 bytes**, bắt đầu từ offset 600 của buffer ban đầu. Lặp nguyên 1000 bytes có thể ghi trùng 600 bytes đã được chấp nhận. Với fd nonblocking, phải xử lý EAGAIN/readiness; với lỗi khác hoặc tác dụng ngoài, cần hợp đồng retry rõ.
+**Answer:** **400 remaining bytes**, starting at offset `600` of the original buffer. Retrying all 1000 bytes risks duplicating the already accepted 600 bytes. For nonblocking fds, handle `EAGAIN`/readiness; for other failures or external side effects, enforce an explicit retry contract.
 
-### Bài tập 11 — TCP byte stream
+### Exercise 11 — TCP Byte Stream
 
-Một server gọi send hai lần, lần đầu gửi 20 bytes, lần sau gửi 30 bytes. Client gọi recv(100) đúng một lần. Có chắc nhận 50 bytes không?
+A server calls `send` twice: 20 bytes first, then 30 bytes. The client calls `recv(100)` once. Is it guaranteed to receive 50 bytes?
 
-**Đáp án:** Không. TCP có thể trả ít hơn số bytes yêu cầu; ranh giới của hai lần send không được giữ như ranh giới thông điệp. Client phải có **framing** và vòng đọc phù hợp. Một lần recv không bằng một lần send của bên kia.
+**Answer:** No. TCP can return fewer bytes than requested; boundaries between two `send` calls are not preserved as message boundaries. Clients must implement **framing** and an appropriate read loop. One `recv` does not equal one peer `send`.
 
-### Bài tập 12 — Buffer không hợp lệ
+### Exercise 12 — Invalid Buffer
 
-Chương trình truyền con trỏ tới trang chỉ đọc để kernel ghi dữ liệu của read vào. Kernel nên xử lý thế nào?
+A program passes a pointer to a read-only page for the kernel to write `read` results into. How should the kernel behave?
 
-**Đáp án:** Không tùy tiện ghi vào vùng không có quyền. Kernel phải tuân theo cơ chế kiểm tra/truy cập bộ nhớ user an toàn và trả lỗi hoặc xử lý phù hợp với syscall/OS (có thể là lỗi dạng EFAULT). Không tự giả định mọi trường hợp đều trả cùng một mã lỗi hoặc không có thao tác một phần.
+**Answer:** Never write blindly into unpermitted memory. The kernel must enforce safe user-memory checks/access helpers and fail or handle appropriately per syscall/OS rules (often `EFAULT`). Never assume every edge case yields the identical error or guarantees zero partial effects.
 
-### Bài tập 13 — Demand paging
+### Exercise 13 — Demand Paging
 
-Một chương trình vừa yêu cầu ánh xạ vùng nhớ 1 GB nhưng chỉ truy cập 4 KB đầu. Có bắt buộc hệ điều hành đã cấp 1 GB RAM vật lý khi tạo ánh xạ không?
+A program maps a 1 GB region yet touches only the first 4 KB. Must the OS have already committed 1 GB of physical RAM when creating the mapping?
 
-**Đáp án:** Không. Với cơ chế demand paging/overcommit và điều kiện phù hợp, các trang có thể được cấp/nạp khi truy cập. Tuy nhiên mức cam kết, cấp phát, overcommit và lỗi thiếu tài nguyên phụ thuộc OS, mapping và chính sách. **Địa chỉ ảo đã được dành** không luôn bằng **RAM vật lý đã sử dụng**.
+**Answer:** No. With demand paging/overcommit and appropriate conditions, physical pages can be allocated/faulted in upon access. However, commit rules, reservation, overcommit, and out-of-memory failures depend on OS, mapping type, and policy. **Reserved virtual address space** does not always equal **physical RAM used**.
 
-### Bài tập 14 — mmap và syscall
+### Exercise 14 — `mmap` and Syscalls
 
-Người viết cho rằng sau khi mmap thành công, kernel không còn tham gia vào việc truy cập file. Đúng không?
+Someone claims that after `mmap` succeeds, the kernel plays no further role in file access. True or false?
 
-**Đáp án:** Không. Tạo mapping là một thao tác OS; load/store sau đó có thể gây page fault do demand paging hoặc COW, và kernel quản lý page cache, quyền, sync theo hợp đồng. mmap giúp sử dụng vùng ánh xạ như bộ nhớ, **không loại bỏ mọi vai trò của nhân**.
+**Answer:** False. Creating the mapping uses an OS call; subsequent loads/stores can raise page faults for demand paging or COW, and the kernel manages page cache, permissions, and syncs per contract. `mmap` lets code use the mapped region like memory, **without removing kernel involvement**.
 
-### Bài tập 15 — fork và copy-on-write
+### Exercise 15 — `fork` and Copy-on-Write
 
-Hai process sau fork ban đầu dùng chung một số trang vật lý COW. Khi child ghi vào một trang còn chia sẻ, điều gì có thể xảy ra?
+Two processes initially share some physical COW pages after `fork`. When the child writes to a shared page, what happens?
 
-**Đáp án:** Hệ thống có thể tạo một bản trang riêng cho child theo cơ chế copy-on-write và cập nhật ánh xạ, giữ nội dung bên parent không đổi ở trang tương ứng. Đây là tối ưu trì hoãn copy, không phải cam kết mọi chi phí fork bằng O(1).
+**Answer:** The system can allocate a private copy of that page for the child via copy-on-write and update mappings, keeping the parent's page contents unchanged. This defers copying rather than promising `fork` itself costs `O(1)` overall.
 
-### Bài tập 16 — exec và PID
+### Exercise 16 — `exec` and PID
 
-Một process thực hiện execve thành công. Có nên cho rằng mã sau execve tiếp tục chạy như sau một hàm bình thường và luôn có process mới mang PID khác không?
+A process completes `execve` successfully. Should you assume code after `execve` runs as after a normal function call and always creates a new process with a new PID?
 
-**Đáp án:** Không. Exec thành công thay thế hình ảnh chương trình trong process tương ứng; không trở về code cũ theo đường bình thường. Không tự tạo process con như fork. Quy tắc PID và tài nguyên giữ lại theo OS, không thể suy chỉ từ tên chương trình mới.
+**Answer:** No. A successful `exec` replaces the current process's program image; it does not return to the old code normally, nor does it spawn a child process like `fork`. PID rules and retained resources depend on OS rules, not just the new binary's name.
 
-### Bài tập 17 — Zombie
+### Exercise 17 — Zombie Processes
 
-Một child đã thoát nhưng parent chưa gọi wait để thu trạng thái. Child đó có nhất thiết vẫn chạy CPU và giữ mọi handle không?
+A child exits while the parent has not yet called `wait`. Must that zombie still be consuming CPU and holding every handle?
 
-**Đáp án:** Không. Zombie là trạng thái giữ **bản ghi kết thúc** chờ parent/reaper xử lý; phần lớn tài nguyên thực thi đã được thu hồi. Parent thường cần thu nhận trạng thái con theo quy tắc OS để tránh tích lũy mục zombie.
+**Answer:** No. A zombie retains an **exit record** waiting for parent/reaper collection; most execution resources have already been reclaimed. Parents normally reap children per OS conventions to avoid accumulating zombie entries.
 
-### Bài tập 18 — Container và VM
+### Exercise 18 — Containers and VMs
 
-Hai ứng dụng chạy lần lượt trong một container thông thường và một VM. Syscall của ứng dụng nào đi vào kernel host ngay theo mô hình chia sẻ kernel?
+Two apps run respectively inside a typical container and inside a VM. Whose syscalls enter the host kernel directly under a shared-kernel model?
 
-**Đáp án:** Ứng dụng trong container thông thường dùng **host kernel**; quyền và namespace/policy có thể giới hạn. Ứng dụng trong VM dùng syscall ABI của **guest kernel**; hoạt động guest có thể tương tác hypervisor/host ở các tầng phía dưới. Không coi container và VM là cùng loại cách ly.
+**Answer:** The app in a typical container targets the **host kernel**, governed by permissions, namespaces, and policies. The app in a VM targets its **guest kernel**'s syscall ABI, which interacts with hypervisor/host virtualization underneath. Never treat containers and VMs as the exact same isolation boundary.
 
-### Bài tập 19 — Tracing và số lần đọc vật lý
+### Exercise 19 — Tracing vs. Physical Read Counts
 
-Một syscall trace có ba dòng read từ một file. Có đủ cơ sở nói thiết bị lưu trữ đã thực hiện ba lần đọc vật lý không?
+A syscall trace shows three `read` lines on one file. Is that enough evidence that the storage device executed three physical reads?
 
-**Đáp án:** Không. Nội dung có thể được page cache phục vụ, read có thể được gộp hoặc I/O vật lý được tách ở tầng khác. Trace syscall chỉ cho biết những lần **giao tiếp tới giao diện kernel** được quan sát, không trực tiếp đếm mọi thao tác của thiết bị.
+**Answer:** No. Data may be served from the page cache, coalesced, or fetched independently at the block layer. Syscall traces show **calls crossing the kernel boundary**, not a direct count of hardware disk operations.
 
-### Bài tập 20 — Tối ưu I/O
+### Exercise 20 — I/O Optimization
 
-Một chương trình ghi một triệu byte từng byte một bằng syscall write trực tiếp. Nếu đổi thành các khối 4096 bytes, lý thuyết số lần syscall tối thiểu để gửi đủ bytes là bao nhiêu (bỏ qua partial write)?
+A program writes one million bytes one byte at a time via raw `write` syscalls. Switching to 4096-byte chunks, what is the theoretical minimum number of `write` syscalls (ignoring partial writes)?
 
-**Đáp án:** 
+**Answer:**
 
 \[
 \left\lceil\frac{1\,000\,000}{4096}\right\rceil
 =245.
 \]
 
-Số syscall lý tưởng giảm từ một triệu còn 245, nhưng thời gian thực tế phụ thuộc buffering của thư viện, thiết bị, latency và xử lý partial writes. Không suy rằng toàn bộ chương trình chắc chắn nhanh đúng một triệu chia 245 lần.
+Ideal syscall count drops from one million to 245, though wall-clock speed also depends on library buffering, device speed, latency, and partial writes. Never conclude the entire program automatically speeds up by exactly 1,000,000 / 245x.
 
-### Bài tập 21 — Không phải mọi lỗi là EINTR
+### Exercise 21 — Not Every Error Is `EINTR`
 
-Một nonblocking socket read trả EAGAIN. Có nên lặp read ngay liên tục cho tới khi có bytes?
+A nonblocking socket `read` returns `EAGAIN`. Should you spin immediately in a tight loop retrying `read` until bytes arrive?
 
-**Đáp án:** Thường không, vì đó có thể tạo **busy-wait** tốn CPU. Nên dùng một cơ chế chờ readiness/completion hoặc event loop, tôn trọng deadline. EAGAIN chỉ phản ánh thao tác hiện chưa thể tiến triển theo điều kiện, không phải một phần dữ liệu mới.
+**Answer:** Usually no, because that creates CPU-wasting **busy-waiting**. Use a readiness/completion mechanism or event loop respecting deadlines. `EAGAIN` simply indicates the operation cannot advance right now, not newly arrived data.
 
-### Bài tập 22 — Phân quyền nghiệp vụ khác quyền file
+### Exercise 22 — Business Authorization vs. File Permissions
 
-Một web server process có quyền đọc mọi tệp bài học, nhưng học viên A chỉ có quyền xem khóa của mình. Nếu kernel cho phép server mở tệp của học viên B, có nghĩa endpoint được phép trả tệp ấy cho A không?
+A web server process can read every lesson file on disk, yet Student A only has rights to view their own course. If the kernel lets the server open Student B's file, may the endpoint return it to A?
 
-**Đáp án:** Không. Kernel kiểm tra quyền **của process theo chính sách OS**. Ứng dụng phải kiểm tra quyền nghiệp vụ theo danh tính A và tài nguyên B trước khi phát dữ liệu. Quyền OS là tầng bảo vệ bổ sung, không thay thế authorization của ứng dụng.
+**Answer:** No. The kernel checks **process permissions per OS policy**. The application must verify business authorization for identity A and resource B before serving data. OS permissions provide a lower defense layer, not business authorization.
 
-### Bài tập 23 — Timeout và tác dụng từ xa
+### Exercise 23 — Timeouts and Remote Side Effects
 
-Client gửi yêu cầu tạo đơn hàng tới server qua socket nhưng timeout trước khi nhận phản hồi. Có thể kết luận đơn chưa được tạo không?
+A client sends an order-creation request over a socket and times out waiting for a reply. Can it conclude the order was never created?
 
-**Đáp án:** Không. Server có thể đã xử lý và commit trước khi phản hồi bị mất. Đóng socket chỉ giải phóng kết nối; cần request ID/idempotency, trạng thái giao dịch và chính sách retry/đối soát rõ ràng.
+**Answer:** No. The server may have processed and committed the order before the reply was lost. Closing the socket only drops the connection; you need request IDs/idempotency, transaction status checks, and clear retry/reconciliation policies.
 
-### Bài tập 24 — Tổng hợp nhiều khái niệm
+### Exercise 24 — Synthesis
 
-Một ứng dụng mở file bằng open, ánh xạ bằng mmap, đọc một vùng, ghi kết quả vào socket, rồi đóng. Hãy mô tả những điểm có thể vào kernel và những thao tác vẫn có thể ở user space.
+An application opens a file with `open`, maps it with `mmap`, reads a region, writes results to a socket, then closes. Describe where execution can enter the kernel and which operations can stay in user space.
 
-**Hướng giải:**
+**Solution guide:**
 
-1. open và mmap thường yêu cầu kernel quản lý fd/ánh xạ/quyền.
-2. Một load từ vùng mmap đã sẵn có thể thực hiện ở user mode mà không có syscall mới.
-3. Load lần đầu vào trang chưa hiện diện có thể gây **page fault**, một exception được xử lý bởi kernel.
-4. send/write socket có thể tạo syscall và I/O kernel.
-5. close giải phóng fd/handle theo hợp đồng API.
-6. Trong quá trình ấy scheduler có thể thực hiện context switch nếu luồng chờ I/O, nhưng không bắt buộc mọi lần chuyển vào kernel đều có context switch.
-7. Nếu ứng dụng cần biết bên nhận **đã xử lý** dữ liệu, phải có giao thức xác nhận ở tầng ứng dụng; syscall thành công chưa đủ.
+1. `open` and `mmap` typically ask the kernel to manage descriptors/mappings/permissions.
+2. Reading from an already resident `mmap` region can run in user mode without new syscalls.
+3. First access to an unmapped/non-resident page can trigger a **page fault**, an exception handled by the kernel.
+4. Socket `send`/`write` can issue a syscall and trigger kernel network stack I/O.
+5. `close` releases descriptors/handles per API contracts.
+6. Meanwhile, the scheduler may perform context switches if threads block on I/O, though not every kernel entry forces a context switch.
+7. If the app needs proof the remote peer **processed** the data, an application-layer acknowledgment protocol is required; syscall success alone is insufficient.
 
-## 26. Tổng kết
+## 26. Summary
 
-**Không gian người dùng (user space)** là môi trường thực thi ít đặc quyền của ứng dụng; **không gian nhân (kernel space)** là phạm vi đặc quyền của nhân hệ điều hành; **lời gọi hệ thống (system call)** là cơ chế để ứng dụng yêu cầu nhân cung cấp dịch vụ có kiểm soát. CPU và MMU giúp thực thi sự phân quyền, đồng thời kernel quản lý file, tiến trình, bộ nhớ, I/O, mạng và quyền truy cập.
+**User space** is the lower-privilege environment where applications run; **kernel space** is the privileged domain of the operating system kernel; a **system call** is the mechanism through which applications request kernel-controlled services. The CPU and MMU enforce privilege separation, while the kernel manages files, processes, memory, I/O, networking, and access controls.
 
-Ba phân biệt quan trọng:
+Three vital distinctions:
 
-1. **Mức đặc quyền khác không gian địa chỉ.** User/kernel mode là trạng thái thực thi; một process có không gian địa chỉ ảo riêng và những quyền truy cập trang cụ thể.
-2. **System call khác interrupt/exception.** Syscall là yêu cầu của ứng dụng, interrupt thường là thông báo bất đồng bộ, exception như page fault liên quan đến chỉ thị đang thực hiện.
-3. **Mode switch khác context switch.** Một syscall có thể vào và ra kernel trong cùng thread; việc scheduler đổi thread chỉ xảy ra khi có lý do và điều kiện tương ứng.
+1. **Privilege level differs from address space.** User/kernel modes are execution states; each process has its own virtual address space and page-level permissions.
+2. **System calls differ from interrupts/exceptions.** A syscall is an application request, an interrupt is typically an asynchronous hardware notification, and an exception like a page fault ties synchronously to an executing instruction.
+3. **Mode switches differ from context switches.** A syscall can enter and exit the kernel within the same thread; the scheduler switches threads only when scheduling conditions warrant it.
 
-Gọi API thư viện không nhất thiết là gọi trực tiếp syscall. Những lớp buffering, vDSO, event loop và runtime có thể thực hiện nhiều công việc trong user space hoặc gom nhiều lời gọi cấp cao thành một số yêu cầu kernel. Ngược lại, một truy cập bộ nhớ user có thể gây page fault mà không có syscall do chương trình chủ động gọi.
+Calling a library API does not necessarily issue a direct syscall. Buffering, vDSO, event loops, and runtimes perform substantial work in user space or batch high-level calls into fewer kernel crossings. Conversely, ordinary user-memory accesses can raise page faults without an explicit syscall.
 
-Trên ranh giới syscall, **fd, pointer, length, flags và quyền** đều phải được xử lý theo hợp đồng và mô hình dữ liệu không tin cậy. Một read có thể trả ít bytes hơn mong đợi; một write có thể thực hiện một phần; TCP không tự có ranh giới message; timeout không chứng minh tác dụng từ xa chưa xảy ra. Đóng handle không thay thế commit transaction hoặc tính bền vững dữ liệu.
+Across the syscall boundary, **fds, pointers, lengths, flags, and permissions** must follow strict contracts and an untrusted-input model. A `read` can return fewer bytes than requested; a `write` can succeed partially; TCP preserves no message boundaries; timeouts do not prove remote side effects never occurred; and closing a handle never replaces transaction commits or data durability.
 
-Hiểu ranh giới user/kernel giúp lập trình viên **chẩn đoán lỗi đúng tầng**, thiết kế vòng đời tài nguyên, tối ưu I/O và kiểm tra an toàn. Khi gặp một thao tác hệ thống, hãy hỏi: **“Dữ liệu nằm ở đâu?”, “Mã đang ở mức đặc quyền nào?”, “Cơ chế nào đưa yêu cầu tới nhân?”, “Ai kiểm tra quyền và tham số?”, “Syscall đã hoàn tất điều gì?”, “Có lỗi hoặc kết quả một phần không?”** và **“Bằng chứng nào cho thấy nghiệp vụ thật sự thành công?”**
+Understanding the user/kernel boundary helps engineers **diagnose issues at the right layer**, design clean resource lifecycles, optimize I/O, and enforce safety. Whenever analyzing a system operation, ask: **"Where does the data live?", "What privilege level is this code running in?", "What mechanism delivers the request to the kernel?", "Who validates inputs and permissions?", "What did the syscall actually finish?", "Could partial results or errors occur?"**, and **"What evidence proves business-level success?"**
 
-Những câu hỏi ấy nối nền tảng khoa học máy tính với hành vi thực tế của chương trình trên hệ điều hành, mạng, bộ nhớ và cơ sở dữ liệu.
+Those questions connect computer science fundamentals directly to how real software behaves across operating systems, networks, memory, and databases.

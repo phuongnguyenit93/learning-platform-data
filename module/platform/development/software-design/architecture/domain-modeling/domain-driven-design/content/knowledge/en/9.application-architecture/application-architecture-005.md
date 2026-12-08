@@ -1,54 +1,54 @@
-# Đặt quy tắc nghiệp vụ và điều phối ca sử dụng đúng vị trí
+# Placing Business Rules and Use-Case Orchestration in the Right Location
 
-Trong một ứng dụng theo Domain-Driven Design (DDD), việc đặt đúng quy tắc nghiệp vụ và luồng xử lý vào đúng thành phần quan trọng không kém việc đặt tên lớp hay chia package. Nếu controller tự kiểm tra mọi quy tắc, application service chứa toàn bộ nghiệp vụ, hoặc entity chỉ có getter và setter, hệ thống sẽ khó thay đổi và khó kiểm soát tính nhất quán.
+In an application following Domain-Driven Design (DDD), placing business rules and processing flows in the right components is just as important as naming classes or organizing packages. If controllers check every rule themselves, application services hold all business logic, or entities only have getters and setters, the system becomes hard to change and consistency becomes hard to control.
 
-Kiến trúc ứng dụng giúp phân chia trách nhiệm giữa giao diện, điều phối ca sử dụng, mô hình miền và hạ tầng kỹ thuật. Application layer điều phối một use case; domain layer sở hữu các quy tắc và bất biến nghiệp vụ; infrastructure layer cung cấp cơ chế lưu trữ, nhắn tin và kết nối hệ thống ngoài. Các lớp giao diện nhận yêu cầu và chuyển chúng thành lời gọi phù hợp.
+Application architecture helps divide responsibilities among the interface, use-case orchestration, domain model, and technical infrastructure. The application layer orchestrates a use case; the domain layer owns business rules and invariants; the infrastructure layer provides storage, messaging, and external system connections. Interface layers receive requests and translate them into appropriate calls.
 
-Ranh giới này giúp đội thay đổi cơ sở dữ liệu, framework hoặc giao thức mà không phải viết lại quy tắc miền. Đồng thời, mô hình miền có thể được kiểm thử độc lập và thể hiện nghiệp vụ bằng ngôn ngữ chung.
+This boundary lets the team change databases, frameworks, or protocols without rewriting domain rules. At the same time, the domain model can be tested independently and express the business using the ubiquitous language.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You can:
 
-- Phân biệt trách nhiệm của presentation, application, domain và infrastructure layer.
-- Giải thích vì sao application service điều phối use case còn domain model bảo vệ quy tắc nghiệp vụ.
-- Phân biệt application service, domain service và infrastructure service.
-- Thiết kế luồng xử lý một use case qua repository, aggregate, transaction và domain event.
-- Đặt interface/port ở ranh giới phù hợp và để infrastructure cung cấp adapter triển khai.
-- Xử lý truy vấn, lỗi, phân quyền và quy trình kéo dài mà không làm sai trách nhiệm các lớp.
-- Nhận biết những dấu hiệu như fat controller, anemic domain model và domain phụ thuộc framework.
+- Distinguish the responsibilities of the presentation, application, domain, and infrastructure layers.
+- Explain why application services orchestrate use cases while the domain model protects business rules.
+- Distinguish between application services, domain services, and infrastructure services.
+- Design the processing flow of a use case across repositories, aggregates, transactions, and domain events.
+- Place interfaces/ports at appropriate boundaries and have infrastructure provide implementing adapters.
+- Handle queries, errors, authorization, and long-running workflows without misplacing layer responsibilities.
+- Recognize warning signs such as fat controllers, anemic domain models, and framework-coupled domains.
 
-## 1. Vì sao cần đặt đúng trách nhiệm?
+## 1. Why Must Responsibilities Be Placed Properly?
 
-Hãy xét use case xác nhận đơn hàng. Khi khách hàng nhấn nút xác nhận, hệ thống cần tải đơn, kiểm tra đơn có thể xác nhận hay không, thay đổi trạng thái, lưu dữ liệu và thông báo cho những phần liên quan.
+Consider the confirm-order use case. When a customer clicks the confirm button, the system needs to load the order, check whether it can be confirmed, change its state, persist the data, and notify relevant parts.
 
-Nếu controller thực hiện tất cả, nó có thể phải biết cách truy vấn cơ sở dữ liệu, quy tắc trạng thái, cách tính tiền, cách gửi sự kiện và cách xử lý lỗi. Controller trở nên khó kiểm thử và phụ thuộc vào nhiều công nghệ.
+If the controller does everything, it may have to know how to query the database, status rules, how totals are calculated, how events are sent, and how errors are handled. The controller becomes hard to test and coupled to multiple technologies.
 
-Nếu application service chứa mọi điều kiện như “đơn phải có dòng hàng”, “không thể xác nhận đơn đã hủy” hoặc “số lượng phải dương”, quy tắc bị tách khỏi đối tượng sở hữu trạng thái. Một use case khác có thể thay đổi đơn theo cách bỏ qua các điều kiện đó.
+If the application service contains every condition such as "an order must have lines", "a cancelled order cannot be confirmed", or "quantity must be positive", rules are separated from the object owning the state. Another use case might modify the order in a way that bypasses those conditions.
 
-Nếu entity chỉ có getter/setter, các quy tắc nằm rải rác trong service, controller và job nền. Đây là dấu hiệu của *anemic domain model* (mô hình miền nghèo hành vi). Đội khó biết nơi nào thực sự bảo vệ tính hợp lệ của dữ liệu.
+If entities only have getters/setters, rules lie scattered across services, controllers, and background jobs. This is a sign of an *anemic domain model*. The team struggles to tell where data validity is actually protected.
 
-Ngược lại, nếu domain object tự mở kết nối cơ sở dữ liệu, gửi HTTP hoặc gọi message broker, mô hình miền bị gắn với hạ tầng và khó kiểm thử độc lập.
+Conversely, if domain objects open database connections, send HTTP requests, or call message brokers themselves, the domain model becomes tied to infrastructure and hard to test independently.
 
-Kiến trúc ứng dụng giải quyết những vấn đề này bằng cách phân biệt:
+Application architecture solves these problems by distinguishing:
 
-- **Điều gì cần xảy ra trong một use case?** Application layer điều phối.
-- **Điều gì được phép xảy ra theo nghiệp vụ?** Domain layer quyết định và bảo vệ.
-- **Thao tác kỹ thuật được thực hiện bằng cách nào?** Infrastructure layer triển khai.
-- **Yêu cầu đi vào và kết quả đi ra bằng cách nào?** Presentation/interface layer xử lý giao tiếp.
+- **What needs to happen in a use case?** The application layer orchestrates.
+- **What is permitted to happen according to the business?** The domain layer decides and protects.
+- **How are technical operations executed?** The infrastructure layer implements.
+- **How do requests enter and results leave?** The presentation/interface layer handles communication.
 
-## 2. Bốn vùng trách nhiệm thường gặp
+## 2. Four Common Areas of Responsibility
 
-Một cách tổ chức phổ biến gồm presentation, application, domain và infrastructure. Đây là các ranh giới logic; chúng có thể nằm trong cùng một ứng dụng và tiến trình.
+A common organization includes presentation, application, domain, and infrastructure. These are logical boundaries; they can live in the same application and process.
 
-| Vùng | Trách nhiệm | Ví dụ trong use case xác nhận đơn |
+| Area | Responsibility | Example in the confirm-order use case |
 | --- | --- | --- |
-| Presentation / Interface | Nhận yêu cầu, xác thực đầu vào ở mức giao thức và trả kết quả | REST controller nhận `POST /orders/{id}/confirm`. |
-| Application | Điều phối use case, tải đối tượng cần thiết, quản lý transaction và gọi các cổng cần dùng | `ConfirmOrderHandler` tải đơn, gọi `order.confirm()` và lưu thay đổi. |
-| Domain | Thể hiện khái niệm, hành vi, quy tắc và invariant nghiệp vụ | `Order` từ chối xác nhận nếu đơn không ở trạng thái hợp lệ hoặc không có dòng hàng. |
-| Infrastructure | Hiện thực lưu trữ, message broker, email, HTTP client và các chi tiết kỹ thuật | JPA repository adapter lưu đơn; outbox adapter ghi sự kiện cần phát. |
+| Presentation / Interface | Receives requests, validates input at the protocol level, and returns results | REST controller receives `POST /orders/{id}/confirm`. |
+| Application | Orchestrates the use case, loads needed objects, manages transactions, and calls required ports | `ConfirmOrderHandler` loads the order, calls `order.confirm()`, and saves changes. |
+| Domain | Expresses business concepts, behaviors, rules, and invariants | `Order` rejects confirmation if the order is not in a valid state or has no lines. |
+| Infrastructure | Implements persistence, message brokers, email, HTTP clients, and technical details | JPA repository adapter saves the order; outbox adapter records events to be published. |
 
-Luồng phụ thuộc thường hướng vào phần lõi:
+Dependency flow typically points inward toward the core:
 
 ```mermaid
 flowchart TD
@@ -63,28 +63,28 @@ flowchart TD
     I --> Ports
 ```
 
-Mũi tên thể hiện hướng phụ thuộc ở mức mã nguồn. Application có thể gọi các interface/port mà nó cần; infrastructure triển khai các interface ấy. Domain giữ các quy tắc nghiệp vụ và không cần biết adapter đang dùng framework hay công nghệ lưu trữ nào.
+Arrows indicate source-code-level dependency direction. Application can call the interfaces/ports it needs; infrastructure implements those interfaces. Domain holds business rules and does not need to know which framework or storage technology an adapter uses.
 
-### Các layer không phải là các máy chủ riêng
+### Layers Are Not Separate Servers
 
-Một dự án có thể triển khai cả bốn vùng trong một ứng dụng Spring Boot. Presentation, application, domain và infrastructure có thể là các package hoặc module trong cùng một tiến trình. Chia layer không tự động có nghĩa là chia microservice.
+A project can deploy all four areas within a single Spring Boot application. Presentation, application, domain, and infrastructure can be packages or modules inside the same process. Splitting layers does not automatically mean splitting microservices.
 
-Tương tự, việc dùng nhiều module Java không đảm bảo kiến trúc tốt nếu mọi module đều phụ thuộc vòng tròn hoặc truy cập trực tiếp dữ liệu của nhau. Điều cần bảo vệ là ranh giới trách nhiệm và hướng phụ thuộc.
+Similarly, using multiple Java modules does not guarantee good architecture if every module has circular dependencies or directly accesses another's data. What must be protected are responsibility boundaries and dependency direction.
 
-## 3. Presentation layer: chuyển giao tiếp thành yêu cầu ứng dụng
+## 3. Presentation Layer: Translating Communication into Application Requests
 
-Presentation layer bao gồm REST controller, GraphQL resolver, giao diện web, command-line interface, message listener hoặc adapter nhận yêu cầu từ một giao thức khác.
+The presentation layer includes REST controllers, GraphQL resolvers, web UIs, command-line interfaces, message listeners, or adapters receiving requests from another protocol.
 
-Trách nhiệm chính:
+Main responsibilities:
 
-- Nhận yêu cầu theo giao thức và xác định danh tính người gọi từ cơ chế xác thực.
-- Kiểm tra cấu trúc đầu vào cơ bản như trường bắt buộc, định dạng ID hoặc kiểu dữ liệu.
-- Chuyển yêu cầu thành command/query hoặc lời gọi use case.
-- Chuyển kết quả và lỗi ứng dụng thành response phù hợp với giao thức.
+- Receive requests per protocol and identify the caller from authentication mechanisms.
+- Validate basic input structure such as required fields, ID formats, or data types.
+- Convert the request into a command/query or use-case invocation.
+- Convert application results and errors into protocol-appropriate responses.
 
-Controller không nên tự thực hiện các quy tắc như tính tổng tiền theo chính sách bán hàng, xác định đơn có được hủy hay không, hoặc quyết định hạn mức tín dụng. Những quy tắc đó thuộc mô hình miền hoặc chính sách ứng dụng tương ứng.
+Controllers should not perform rules such as calculating totals per sales policy, determining whether an order may be cancelled, or deciding credit limits. Those rules belong to the domain model or corresponding application policy.
 
-Ví dụ rút gọn:
+A condensed example:
 
 ```java
 @RestController
@@ -104,97 +104,97 @@ public class OrderController {
 }
 ```
 
-Controller chỉ chuyển request thành command và trả response. Annotation Spring là chi tiết của adapter giao diện; use case không cần biết nó được gọi qua REST, message hay một giao diện khác.
+The controller only converts the request into a command and returns a response. Spring annotations are details of the interface adapter; the use case does not need to know whether it is called via REST, messaging, or another interface.
 
-### Kiểm tra đầu vào khác với kiểm tra quy tắc miền
+### Input Validation Differs from Domain Rule Checking
 
-Một số kiểm tra thuộc presentation vì chúng liên quan đến cấu trúc request: JSON có hợp lệ không, ID có đúng định dạng không, trường bắt buộc có bị thiếu không.
+Some checks belong to presentation because they concern request structure: is the JSON valid, is the ID formatted properly, is a required field missing?
 
-Một số kiểm tra thuộc domain vì chúng quyết định tính hợp lệ nghiệp vụ: đơn đã giao có được hủy không, số lượng có được phép giảm không, một khoản hoàn tiền có vượt số đã thu không.
+Some checks belong to domain because they determine business validity: can a shipped order be cancelled, is reducing quantity permitted, does a refund exceed the amount captured?
 
-Một số kiểm tra thuộc application vì chúng phụ thuộc vào use case hoặc quyền của người dùng: người gọi có quyền thực hiện thao tác trên đơn này không, tài khoản hiện tại có được phép truy cập đơn của khách hàng đó không. Dù kiểm tra quyền có thể được hỗ trợ bởi framework, chính sách truy cập ở mức use case cần được thực thi tại ranh giới ứng dụng hoặc một thành phần được application gọi.
+Some checks belong to application because they depend on the use case or user permissions: is the caller authorized to perform the action on this order, is the current account allowed to access that customer's order? Although permission checks may be supported by a framework, use-case-level access policies should be enforced at the application boundary or a component invoked by application.
 
-## 4. Application layer: điều phối một use case
+## 4. Application Layer: Orchestrating a Use Case
 
-Application layer thể hiện các ca sử dụng mà hệ thống cung cấp. Mỗi use case mô tả một mục tiêu có ý nghĩa với actor hoặc hệ thống gọi, chẳng hạn:
+The application layer represents the use cases the system offers. Each use case describes a goal meaningful to an actor or calling system, such as:
 
-- Tạo đơn hàng.
-- Xác nhận đơn hàng.
-- Hủy đơn hàng.
-- Ghi nhận thanh toán.
-- Yêu cầu hoàn tiền.
-- Tra cứu trạng thái đơn.
+- Create order.
+- Confirm order.
+- Cancel order.
+- Record payment.
+- Request refund.
+- Look up order status.
 
-Application service hoặc command handler điều phối các bước cần thiết để hoàn thành use case. Nó thường:
+An application service or command handler orchestrates the steps needed to complete a use case. It typically:
 
-1. Nhận command hoặc tham số use case.
-2. Kiểm tra quyền và các điều kiện ở cấp ứng dụng cần thiết.
-3. Tải aggregate hoặc dữ liệu cần thiết qua repository/query port.
-4. Gọi hành vi trên aggregate, entity, value object hoặc domain service.
-5. Lưu thay đổi và quản lý ranh giới transaction.
-6. Ghi nhận hoặc chuyển tiếp domain event theo cơ chế đã thiết kế.
-7. Trả kết quả phù hợp cho caller.
+1. Receives the command or use-case parameters.
+2. Checks permissions and required application-level preconditions.
+3. Loads the aggregate or necessary data through a repository/query port.
+4. Invokes behavior on an aggregate, entity, value object, or domain service.
+5. Saves changes and manages transaction boundaries.
+6. Records or forwards domain events according to the designed mechanism.
+7. Returns an appropriate result to the caller.
 
-Application layer biết *trình tự* cần thực hiện, nhưng không nên tự sở hữu các quy tắc miền cốt lõi. Ví dụ, nó có thể gọi `order.confirm()`, nhưng quyết định đơn có đủ điều kiện xác nhận hay không thuộc `Order` hoặc domain service thích hợp.
+The application layer knows the *sequence* to execute, but should not own core domain rules. For example, it can call `order.confirm()`, while deciding whether an order qualifies for confirmation belongs to `Order` or an appropriate domain service.
 
-### Application service nên mỏng nhưng không phải rỗng
+### Application Services Should Be Thin, Not Empty
 
-“Mỏng” nghĩa là service không chứa bản sao của quy tắc miền. Nó vẫn có trách nhiệm điều phối, quản lý transaction, gọi các cổng, phối hợp nhiều aggregate hoặc xử lý kết quả use case.
+"Thin" means the service does not contain duplicates of domain rules. It still bears responsibility for orchestration, transaction management, calling ports, coordinating multiple aggregates, or handling use-case results.
 
-Ví dụ, `PlaceOrderHandler` có thể gọi dịch vụ định giá, tạo aggregate `Order`, lưu đơn và ghi yêu cầu phát sự kiện. Những thao tác này là điều phối use case. Cách tính giá theo chính sách, kiểm tra số lượng hoặc xác định một đơn có thể xác nhận hay không thuộc miền nghiệp vụ.
+For instance, `PlaceOrderHandler` can call a pricing service, create the `Order` aggregate, save the order, and record an event publication request. These operations are use-case orchestration. Calculating prices per policy, checking quantities, or deciding whether an order can be confirmed belong to the business domain.
 
-Một application service quá mỏng đến mức chỉ chuyển mọi thứ cho một domain service khổng lồ cũng không phải thiết kế tốt. Cần đặt hành vi vào đối tượng hoặc dịch vụ sở hữu đúng quy tắc.
+An application service so thin that it simply forwards everything to a giant domain service is also not a good design. Behavior should be placed in the object or service that owns the relevant rule.
 
-### Command handler và query handler
+### Command Handlers and Query Handlers
 
-Một ứng dụng có thể tách thao tác thay đổi trạng thái và thao tác đọc:
+An application can separate state-changing operations from read operations:
 
-- **Command handler** thực hiện một yêu cầu có thể làm thay đổi trạng thái hoặc tạo tác động nghiệp vụ.
-- **Query handler** trả dữ liệu để hiển thị hoặc hỗ trợ quyết định, không làm thay đổi trạng thái nghiệp vụ.
+- **Command handler** executes a request that may change state or produce business effects.
+- **Query handler** returns data for display or decision support without altering business state.
 
-Tách command và query giúp mỗi use case có mục tiêu rõ. Điều này không bắt buộc phải triển khai CQRS đầy đủ hoặc dùng hai cơ sở dữ liệu. Một query handler có thể đọc từ repository hoặc một read model tối ưu cho màn hình.
+Separating commands and queries gives each use case a clear goal. This does not require implementing full CQRS or using two databases. A query handler can read from a repository or a read model optimized for a screen.
 
-## 5. Domain layer: nơi bảo vệ quy tắc nghiệp vụ
+## 5. Domain Layer: Where Business Rules Are Protected
 
-Domain layer chứa mô hình và logic cốt lõi của bounded context. Các building block thường gặp gồm entity, value object, aggregate, domain service và domain event.
+The domain layer contains the core model and logic of the bounded context. Common building blocks include entities, value objects, aggregates, domain services, and domain events.
 
-### Entity và value object có hành vi phù hợp
+### Entities and Value Objects with Appropriate Behavior
 
-Entity có định danh và vòng đời. Nó nên cung cấp hành vi diễn đạt các thay đổi hợp lệ thay vì để caller sửa trực tiếp mọi trường.
+An entity has an identity and lifecycle. It should expose behaviors expressing valid transitions rather than letting callers directly mutate every field.
 
-Value object mô tả một giá trị theo thuộc tính, thường bất biến. Nó phù hợp để đóng gói phép tính và quy tắc liên quan đến giá trị, ví dụ `Money`, `Quantity`, `Address` hoặc `DateRange`.
+A value object describes a value by its attributes and is usually immutable. It is suited to encapsulating calculations and rules tied to a value, such as `Money`, `Quantity`, `Address`, or `DateRange`.
 
-Ví dụ, `Money` có thể ngăn cộng hai khoản tiền khác loại tiền tệ khi chưa có quy tắc quy đổi. `OrderLine` có thể bảo vệ số lượng phải lớn hơn 0. `Order` có thể kiểm tra trạng thái trước khi xác nhận.
+For example, `Money` can prevent adding two amounts in different currencies without a conversion rule. `OrderLine` can enforce that quantity is greater than 0. `Order` can check status before confirming.
 
-### Aggregate và aggregate root
+### Aggregate and Aggregate Root
 
-Aggregate là ranh giới nhất quán của một nhóm entity/value object. Aggregate root là điểm truy cập để bên ngoài yêu cầu thay đổi nhóm đó. Root chịu trách nhiệm bảo vệ invariant của aggregate.
+An aggregate is a consistency boundary for a group of entities/value objects. The aggregate root is the entry point for external callers to request changes to that group. The root is responsible for protecting aggregate invariants.
 
-Ví dụ, `Order` là aggregate root quản lý các dòng hàng. Bên ngoài gọi `order.addLine(...)` hoặc `order.confirm()` thay vì tự sửa danh sách dòng hàng và trạng thái. Cách này giữ các quy tắc ở nơi có đủ thông tin để bảo vệ chúng.
+For example, `Order` is the aggregate root managing order lines. Outside callers invoke `order.addLine(...)` or `order.confirm()` rather than mutating the line list and status directly. This keeps rules where sufficient information exists to protect them.
 
-### Domain service
+### Domain Service
 
-Domain service chứa quy tắc nghiệp vụ có ý nghĩa trong miền nhưng không thuộc tự nhiên về một entity hoặc value object cụ thể. Ví dụ, chính sách xác định mức chiết khấu có thể phụ thuộc vào khách hàng, đơn hàng và thời điểm áp dụng.
+A domain service holds business rules that are meaningful in the domain yet do not naturally belong to a specific entity or value object. For example, a policy determining a discount rate may depend on the customer, the order, and the time of application.
 
-Domain service nên diễn đạt ngôn ngữ miền và tránh phụ thuộc vào giao thức, cơ sở dữ liệu hoặc framework. Không nên đưa mọi nghiệp vụ vào domain service chỉ vì không biết đặt chúng ở đâu.
+Domain services should express the ubiquitous language and avoid depending on protocols, databases, or frameworks. Do not push every business rule into domain services simply because you are unsure where to put them.
 
-### Domain event
+### Domain Event
 
-Domain event ghi nhận một sự thật nghiệp vụ đã xảy ra, ví dụ `OrderConfirmed`. Nó có thể giúp các phần khác trong cùng context phản ứng mà không buộc aggregate biết tất cả consumer.
+A domain event records a business fact that has occurred, such as `OrderConfirmed`. It can let other parts of the same context react without forcing the aggregate to know every consumer.
 
-Domain event thuộc mô hình miền. Việc lưu sự kiện, chuyển nó thành integration event và gửi qua message broker là trách nhiệm của application/infrastructure tùy kiến trúc. Domain không cần tự gọi broker.
+Domain events belong to the domain model. Saving events, converting them into integration events, and sending them over a message broker are application/infrastructure responsibilities depending on the architecture. The domain does not need to call the broker itself.
 
-## 6. Infrastructure layer: hiện thực các cơ chế kỹ thuật
+## 6. Infrastructure Layer: Implementing Technical Mechanisms
 
-Infrastructure layer cung cấp các chi tiết mà phần lõi cần để tương tác với thế giới bên ngoài:
+The infrastructure layer supplies the details the core needs to interact with the outside world:
 
-- Repository adapter sử dụng JPA, JDBC hoặc cơ sở dữ liệu tài liệu.
-- Adapter gửi/nhận message qua Kafka, RabbitMQ hoặc dịch vụ tương tự.
-- HTTP client gọi cổng thanh toán, dịch vụ vận chuyển hoặc API đối tác.
-- Adapter gửi email, lưu file, đọc cấu hình hoặc gọi dịch vụ tìm kiếm.
-- Cơ chế quản lý transaction, outbox và quan sát vận hành.
+- Repository adapters using JPA, JDBC, or document databases.
+- Adapters sending/receiving messages via Kafka, RabbitMQ, or similar services.
+- HTTP clients calling payment gateways, shipping services, or partner APIs.
+- Adapters sending emails, storing files, reading configuration, or calling search services.
+- Transaction management, outbox, and observability mechanisms.
 
-Infrastructure thường phụ thuộc vào các interface/port do application hoặc domain cần. Ví dụ, application cần `OrderRepository`; infrastructure triển khai interface đó bằng JPA.
+Infrastructure typically depends on interfaces/ports required by application or domain. For instance, application needs `OrderRepository`; infrastructure implements that interface using JPA.
 
 ```java
 public interface OrderRepository {
@@ -207,47 +207,47 @@ public class JpaOrderRepository implements OrderRepository {
     private final SpringDataOrderRepository dataRepository;
     private final OrderMapper mapper;
 
-    // Constructor và các phương thức triển khai được lược giản.
+    // Constructor and implementation methods omitted for brevity.
 }
 ```
 
-Interface là hợp đồng mà application cần. `JpaOrderRepository` là adapter kỹ thuật. Khi đổi từ PostgreSQL sang một công nghệ khác, có thể thay adapter mà không đổi cách use case yêu cầu lưu một aggregate.
+The interface is the contract needed by application. `JpaOrderRepository` is the technical adapter. When switching from PostgreSQL to another technology, the adapter can be replaced without changing how the use case requests saving an aggregate.
 
-### Repository thường làm việc với aggregate root
+### Repositories Typically Work with Aggregate Roots
 
-Repository trong DDD thường cung cấp cách tải và lưu aggregate root, ví dụ `OrderRepository` hoặc `PaymentRepository`. Không nên tự động tạo một repository cho mỗi bảng hoặc mỗi entity con. Nếu `OrderLine` thuộc aggregate `Order`, việc truy cập và thay đổi nó thường đi qua `Order`.
+A repository in DDD typically provides ways to load and save an aggregate root, such as `OrderRepository` or `PaymentRepository`. Do not automatically create a repository for every table or child entity. If `OrderLine` belongs to the `Order` aggregate, accessing and modifying it should normally go through `Order`.
 
-Các truy vấn báo cáo hoặc màn hình có thể dùng query service/read model riêng, không nhất thiết phải tải cả aggregate chỉ để hiển thị vài trường.
+Reporting or screen queries can use a separate query service/read model without necessarily loading the entire aggregate just to display a few fields.
 
-### Tách persistence model khi cần
+### Separating the Persistence Model When Needed
 
-Đối tượng ORM không bắt buộc phải là domain entity. Với mô hình đơn giản, có thể dùng cùng một lớp nếu nó không làm miền phụ thuộc quá mức vào persistence. Với miền phức tạp, mapping giữa domain model và persistence model giúp tránh để annotation, lazy loading hoặc quy ước ORM chi phối hành vi nghiệp vụ.
+An ORM object does not have to be the domain entity. For simple models, the same class can be shared if it does not overly couple the domain to persistence. For complex domains, mapping between the domain model and persistence model prevents annotations, lazy loading, or ORM conventions from dictating business behavior.
 
-Không nên tách lớp chỉ vì giáo điều. Hãy cân nhắc chi phí mapping, độ phức tạp miền, khả năng kiểm thử và mức phụ thuộc thực tế.
+Do not split classes purely out of dogma. Weigh mapping cost, domain complexity, testability, and actual coupling.
 
-## 7. Phân biệt ba loại service
+## 7. Distinguishing Three Types of Services
 
-Các tên `service` dễ gây nhầm vì chúng có thể chứa trách nhiệm rất khác nhau.
+Names ending in `service` can easily cause confusion because they can hold very different responsibilities.
 
-| Loại | Câu hỏi nó trả lời | Ví dụ | Nơi thường đặt |
+| Type | Question It Answers | Example | Typical Placement |
 | --- | --- | --- | --- |
-| Application service | Use case này cần điều phối những bước nào? | Tải đơn, gọi `confirm()`, lưu đơn và ghi outbox. | Application |
-| Domain service | Quy tắc nghiệp vụ nào không thuộc tự nhiên về một entity/value object? | Tính chính sách chiết khấu dựa trên nhiều khái niệm miền. | Domain |
-| Infrastructure service/adapter | Cơ chế kỹ thuật nào thực hiện một khả năng? | Gọi REST API thanh toán, lưu bằng JPA, gửi email. | Infrastructure |
+| Application service | Which steps must this use case orchestrate? | Load order, call `confirm()`, save order, and write outbox. | Application |
+| Domain service | Which business rule does not naturally belong to an entity/value object? | Calculate discount policy based on multiple domain concepts. | Domain |
+| Infrastructure service/adapter | Which technical mechanism fulfills a capability? | Call payment REST API, save via JPA, send email. | Infrastructure |
 
-Ví dụ: `ConfirmOrderHandler` điều phối use case; `PricingPolicy` tính giá theo quy tắc miền; `JpaOrderRepository` lưu aggregate. Đặt cả ba vào một lớp `OrderService` sẽ khiến trách nhiệm và lý do thay đổi bị trộn lẫn.
+For example: `ConfirmOrderHandler` orchestrates the use case; `PricingPolicy` computes prices per domain rules; `JpaOrderRepository` saves the aggregate. Putting all three into a single `OrderService` class mixes responsibilities and reasons to change.
 
-### Một cách nhận diện nhanh
+### A Quick Way to Tell Them Apart
 
-- Nếu quy tắc vẫn đúng dù đổi REST thành giao diện dòng lệnh, đó có thể là quy tắc domain.
-- Nếu logic mô tả thứ tự các bước để hoàn thành một mục tiêu của hệ thống, đó thường là application.
-- Nếu logic phụ thuộc HTTP, SQL, SDK, file system hoặc message broker, đó thường là infrastructure.
+- If the rule remains true even if REST is replaced by a command-line interface, it may be a domain rule.
+- If the logic describes the sequence of steps to achieve a system goal, it is usually application.
+- If the logic depends on HTTP, SQL, SDKs, file systems, or message brokers, it is usually infrastructure.
 
-## 8. Ví dụ xuyên suốt: xác nhận đơn hàng
+## 8. End-to-End Example: Confirming an Order
 
-Giả sử use case `ConfirmOrder` có quy tắc: chỉ đơn ở trạng thái `ACCEPTED` và có ít nhất một dòng hàng mới được xác nhận. Khi thành công, đơn chuyển sang `CONFIRMED` và ghi nhận domain event `OrderConfirmed`.
+Suppose the `ConfirmOrder` use case has the rule: only orders in `ACCEPTED` state with at least one order line can be confirmed. On success, the order transitions to `CONFIRMED` and records the domain event `OrderConfirmed`.
 
-### Domain model bảo vệ invariant
+### Domain Model Protects Invariants
 
 ```java
 public final class Order {
@@ -276,9 +276,9 @@ public final class Order {
 }
 ```
 
-Ví dụ đã lược giản constructor, getter, kiểu `OrderId`, `OrderLine` và định nghĩa event. Điểm chính là `Order` tự bảo vệ điều kiện xác nhận. Caller không thể chỉ đặt `status = CONFIRMED` mà bỏ qua invariant.
+The example omits constructors, getters, `OrderId`, `OrderLine` types, and event definitions for brevity. The key point is that `Order` enforces confirmation conditions itself. Callers cannot simply set `status = CONFIRMED` and bypass invariants.
 
-### Application handler điều phối use case
+### Application Handler Orchestrates the Use Case
 
 ```java
 public record ConfirmOrder(OrderId orderId) {}
@@ -311,19 +311,19 @@ public final class ConfirmOrderHandler {
 }
 ```
 
-Các interface `OrderRepository`, `TransactionRunner` và `DomainEventOutbox` là những port mà application cần. Adapter infrastructure cung cấp triển khai cụ thể. Trong ví dụ này, việc lưu aggregate và ghi outbox phải nằm trong cùng transaction để tránh trường hợp đơn đã xác nhận nhưng thông điệp cần phát lại không được ghi nhận.
+The interfaces `OrderRepository`, `TransactionRunner`, and `DomainEventOutbox` are ports needed by application. Infrastructure adapters supply concrete implementations. In this example, saving the aggregate and writing to the outbox must occur in the same transaction to avoid a case where the order is confirmed but the message to be published is never recorded.
 
-Một tiến trình riêng có thể đọc outbox và gửi integration event đến broker sau khi transaction commit. Consumer cần xử lý việc gửi lại hoặc nhận lặp một cách an toàn. Application handler không nên giữ transaction cơ sở dữ liệu mở trong lúc chờ một lời gọi mạng dài.
+A separate process can read the outbox and send integration events to the broker after the transaction commits. Consumers must handle redelivery or duplicate receipt safely. Application handlers should not hold database transactions open while waiting for a long network call.
 
-### Adapter giao diện và adapter lưu trữ
+### Interface Adapter and Persistence Adapter
 
-Controller nhận HTTP request rồi gọi handler. `JpaOrderRepository` tải và lưu aggregate. Một outbox adapter ghi event vào bảng outbox. Các adapter có thể dùng Spring, JPA và broker cụ thể, nhưng use case không cần biết các chi tiết ấy.
+The controller receives the HTTP request and calls the handler. `JpaOrderRepository` loads and saves the aggregate. An outbox adapter writes events to the outbox table. Adapters may use Spring, JPA, and a specific broker, yet the use case does not need to know those details.
 
-Luồng trách nhiệm:
+Responsibility flow:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant API as OrderController
     participant App as ConfirmOrderHandler
     participant Repo as OrderRepository
@@ -341,48 +341,48 @@ sequenceDiagram
     API-->>User: 204 No Content
 ```
 
-Sơ đồ minh họa trách nhiệm trong một use case. Chi tiết kỹ thuật như commit, rollback và phát thông điệp được thực hiện bởi transaction/outbox adapter.
+The diagram illustrates responsibilities in a use case. Technical details such as commit, rollback, and message publishing are handled by transaction/outbox adapters.
 
-## 9. Transaction và ranh giới use case
+## 9. Transactions and Use-Case Boundaries
 
-Application layer thường xác định ranh giới transaction cho một use case ghi dữ liệu. Nó biết thao tác nào cần được lưu thành một kết quả nhất quán ở mức ứng dụng.
+The application layer usually defines the transaction boundary for a write use case. It knows which operations must be saved as a consistent application-level outcome.
 
-Trong use case xác nhận đơn, việc tải đơn, gọi hành vi miền, lưu aggregate và ghi outbox có thể nằm trong một transaction cơ sở dữ liệu. Nếu invariant của aggregate bị vi phạm, thao tác không được commit.
+In the confirm-order use case, loading the order, invoking domain behavior, saving the aggregate, and writing to the outbox can live inside one database transaction. If an aggregate invariant is violated, the operation is not committed.
 
-Tuy nhiên, transaction ứng dụng không đồng nghĩa mọi bước nghiệp vụ phải nằm trong một transaction cơ sở dữ liệu lớn. Một quy trình đi qua nhiều bounded context hoặc hệ thống ngoài thường kéo dài và không thể giữ transaction phân tán mở trong suốt quá trình.
+However, an application transaction does not mean every business step must sit inside a single large database transaction. A workflow spanning multiple bounded contexts or external systems is often long-running and cannot hold distributed transactions open throughout.
 
-Ví dụ, xác nhận đơn có thể cần giữ hàng ở Tồn kho và thu tiền ở Thanh toán. Các context có thể xử lý độc lập, phát integration event và phối hợp bằng process manager/saga. Khi một bước thất bại, quy trình có thể cần hành động bù như giải phóng hàng hoặc hủy ủy quyền thanh toán. Đây là quy tắc điều phối quy trình, không phải lý do để gộp tất cả dữ liệu vào một aggregate.
+For example, confirming an order may require reserving stock in Inventory and capturing payment in Payment. Contexts can process independently, emit integration events, and coordinate via a process manager/saga. When a step fails, the workflow may need compensating actions such as releasing stock or voiding payment authorization. This is a workflow orchestration rule, not a reason to merge all data into one aggregate.
 
-### Tránh giữ transaction khi gọi hệ thống ngoài
+### Avoid Holding Transactions During External Calls
 
-Một lời gọi HTTP có thể mất nhiều giây hoặc timeout. Nếu transaction cơ sở dữ liệu vẫn mở trong lúc chờ, hệ thống có thể giữ lock lâu, tăng tranh chấp và làm giảm khả năng phục vụ. Thường nên ghi trạng thái cần thiết và outbox trong transaction ngắn, rồi thực hiện giao tiếp ngoài sau commit bằng tiến trình riêng.
+An HTTP call can take several seconds or time out. If a database transaction remains open while waiting, the system can hold locks for a long time, increasing contention and reducing throughput. Usually it is better to write necessary state and an outbox entry in a short transaction, then perform external communication after commit via a separate process.
 
-### Kiểm soát cập nhật đồng thời
+### Controlling Concurrent Updates
 
-Hai request có thể cùng tải một aggregate và cùng cố xác nhận hoặc hủy. Repository và cơ chế persistence cần bảo vệ cập nhật đồng thời bằng optimistic locking, version column hoặc cơ chế phù hợp khác. Domain model vẫn kiểm tra invariant; persistence giúp phát hiện xung đột giữa các phiên bản được cập nhật đồng thời.
+Two requests might load the same aggregate simultaneously and both try to confirm or cancel it. Repositories and persistence mechanisms must protect concurrent updates using optimistic locking, version columns, or another appropriate mechanism. The domain model still checks invariants; persistence helps detect conflicts between concurrently updated versions.
 
-## 10. Xử lý lỗi và kết quả use case
+## 10. Error Handling and Use-Case Outcomes
 
-Các lớp khác nhau có thể phát sinh loại lỗi khác nhau:
+Different layers can raise different types of errors:
 
-| Loại lỗi | Ví dụ | Nơi xử lý hoặc chuyển đổi |
+| Error Type | Example | Where Handled or Translated |
 | --- | --- | --- |
-| Lỗi đầu vào/giao thức | JSON sai định dạng, ID không hợp lệ | Presentation adapter |
-| Không tìm thấy tài nguyên | Không có đơn với ID được yêu cầu | Application xử lý kết quả repository và trả lỗi use case |
-| Vi phạm quy tắc miền | Đơn đã hủy nên không thể xác nhận | Domain ném hoặc trả kết quả miền; application chuyển thành kết quả use case phù hợp |
-| Không đủ quyền | Người gọi không được thao tác trên đơn | Ranh giới application/security policy |
-| Xung đột đồng thời | Version của đơn đã thay đổi | Infrastructure phát hiện; application quyết định phản hồi hoặc retry an toàn |
-| Lỗi hạ tầng | Database hoặc broker không sẵn sàng | Infrastructure báo lỗi; application/giao diện xử lý theo chính sách vận hành |
+| Input/protocol error | Malformed JSON, invalid ID | Presentation adapter |
+| Resource not found | No order exists with the requested ID | Application handles repository outcome and returns a use-case error |
+| Domain rule violation | Cancelled order cannot be confirmed | Domain throws or returns a domain result; application translates into an appropriate use-case result |
+| Insufficient permission | Caller is not allowed to act on the order | Application/security policy boundary |
+| Concurrency conflict | Order version has changed | Infrastructure detects; application decides response or safe retry |
+| Infrastructure failure | Database or broker unavailable | Infrastructure reports failure; application/interface handles per operational policy |
 
-Không nên để domain phụ thuộc vào HTTP status code hoặc kiểu exception của Spring. Presentation adapter có thể ánh xạ `OrderCannotBeConfirmedException` thành response `409 Conflict`, nhưng domain chỉ cần diễn đạt lý do nghiệp vụ.
+Domain should not depend on HTTP status codes or Spring exception types. A presentation adapter can map `OrderCannotBeConfirmedException` to a `409 Conflict` response, while domain only needs to express the business reason.
 
-Với kết quả nghiệp vụ có thể dự đoán, một số đội thích dùng kiểu kết quả như `Result` hoặc `Either` thay vì exception. Dù chọn cách nào, cần phân biệt lỗi nghiệp vụ, lỗi đầu vào và lỗi kỹ thuật để caller xử lý đúng.
+For predictable business outcomes, some teams prefer result types such as `Result` or `Either` instead of exceptions. Whichever approach is chosen, distinguish business errors, input errors, and technical errors so callers handle them properly.
 
-## 11. Query và read model trong kiến trúc ứng dụng
+## 11. Queries and Read Models in Application Architecture
 
-Không phải mọi request đều cần tải aggregate. Một màn hình danh sách đơn có thể cần mã đơn, tên người mua, tổng tiền và trạng thái. Việc tải toàn bộ aggregate cho từng dòng có thể tốn kém và không đem lại lợi ích bảo vệ invariant vì query không thay đổi trạng thái.
+Not every request needs to load an aggregate. An order list screen may need order ID, buyer name, total amount, and status. Loading the entire aggregate for every row can be expensive and offers no invariant-protection benefit because queries do not mutate state.
 
-Query handler có thể đọc qua một query port hoặc read repository:
+A query handler can read via a query port or read repository:
 
 ```java
 public record OrderSummary(
@@ -397,13 +397,13 @@ public interface OrderQueries {
 }
 ```
 
-Application query handler gọi `OrderQueries` và trả DTO cho presentation. Adapter infrastructure có thể thực hiện truy vấn SQL chiếu thẳng vào DTO hoặc đọc từ read model đã được cập nhật bất đồng bộ.
+The application query handler calls `OrderQueries` and returns a DTO to presentation. The infrastructure adapter can run a SQL query projecting directly into the DTO or read from an asynchronously updated read model.
 
-Đây là cách tách đọc/ghi ở mức use case. Nó không bắt buộc phải áp dụng CQRS đầy đủ, event sourcing hay hai database. Hãy chọn mức độ tách phù hợp với độ phức tạp truy vấn và nhu cầu mở rộng.
+This is separating reads and writes at the use-case level. It does not require full CQRS, event sourcing, or two databases. Choose a level of separation suited to query complexity and scaling needs.
 
-## 12. Tổ chức package và module
+## 12. Package and Module Organization
 
-Một cách tổ chức theo layer có thể trông như sau:
+A layered organization can look like this:
 
 ```text
 orders/
@@ -434,50 +434,50 @@ orders/
       OutboxPublisher.java
 ```
 
-Đây chỉ là một cách bố trí. Với dự án lớn, có thể tổ chức theo feature/use case hoặc bounded context trước, rồi chia các thành phần bên trong. Điều quan trọng là tránh để presentation gọi thẳng repository rồi tự sửa domain state, hoặc để domain import controller, JPA repository và SDK của nhà cung cấp.
+This is just one layout. For larger projects, you can organize by feature/use case or bounded context first, then divide components inside. The key is avoiding presentation calling repositories directly and mutating domain state, or domain importing controllers, JPA repositories, and vendor SDKs.
 
-### Đặt port ở đâu?
+### Where Should Ports Be Placed?
 
-Port nên được đặt ở phía cần khả năng đó. Nếu application cần tải và lưu aggregate để hoàn thành use case, `OrderRepository` có thể là port thuộc application. Nếu domain thực sự cần một khả năng để thực thi quy tắc, có thể khai báo abstraction ở domain, nhưng cần tránh để domain phụ thuộc vào chi tiết kỹ thuật.
+Ports should be placed on the side needing that capability. If application needs to load and save aggregates to complete use cases, `OrderRepository` can be a port belonging to application. If domain genuinely needs a capability to enforce a rule, an abstraction can be declared in domain, while avoiding letting domain depend on technical details.
 
-Adapter triển khai port nằm ở infrastructure. Việc đặt interface trong package nào nên theo hướng phụ thuộc và ngôn ngữ của hợp đồng, không theo quy tắc “mọi interface đều phải ở một thư mục ports”.
+Adapters implementing ports live in infrastructure. Which package an interface lives in should follow dependency direction and contract language, not a rigid rule that "every interface must live in a `ports` directory".
 
-## 13. Kiểm thử theo ranh giới trách nhiệm
+## 13. Testing by Responsibility Boundaries
 
-Kiến trúc rõ ràng giúp kiểm thử tập trung vào hành vi cần xác nhận:
+Clear architecture helps tests focus on the behaviors needing verification:
 
-- **Domain unit test:** kiểm tra invariant, hành vi entity/value object và domain service mà không cần database hay Spring context.
-- **Application test:** kiểm tra use case điều phối đúng thứ tự, xử lý trường hợp không tìm thấy aggregate, gọi repository/outbox và áp dụng transaction boundary. Có thể dùng fake hoặc mock cho port.
-- **Infrastructure integration test:** kiểm tra repository adapter, mapping ORM, transaction, outbox và kết nối với broker/database thật hoặc container kiểm thử.
-- **Presentation/contract test:** kiểm tra request/response, mã lỗi, xác thực và hợp đồng API hoặc message.
+- **Domain unit tests:** test invariants, entity/value object behavior, and domain services without a database or Spring context.
+- **Application tests:** test that use cases orchestrate in the right order, handle missing aggregates, call repository/outbox, and apply transaction boundaries. Fakes or mocks can be used for ports.
+- **Infrastructure integration tests:** test repository adapters, ORM mapping, transactions, outboxes, and connections to real brokers/databases or test containers.
+- **Presentation/contract tests:** test requests/responses, status codes, authentication, and API or message contracts.
 
-Không cần kiểm thử mọi phương thức getter hoặc mô phỏng toàn bộ framework trong unit test. Tập trung vào quy tắc và kết quả quan trọng với người dùng và nghiệp vụ.
+There is no need to test every getter or mock an entire framework in unit tests. Focus on rules and outcomes that matter to users and the business.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Fat controller:** controller vừa xác thực giao thức, vừa truy vấn, tính toán nghiệp vụ, lưu dữ liệu và gửi thông báo.
-- **Application service chứa mọi quy tắc:** các điều kiện miền bị lặp lại ở nhiều use case và khó bảo vệ invariant.
-- **Anemic domain model:** entity chỉ có getter/setter, mọi hành vi nằm trong service thủ tục.
-- **Domain phụ thuộc framework:** entity cần Spring, HTTP request hoặc JPA session mới thực hiện được hành vi cốt lõi.
-- **Repository cho mọi bảng:** làm mất ý nghĩa aggregate root và cho phép sửa entity con ngoài ranh giới nhất quán.
-- **Gọi hệ thống ngoài trong transaction dài:** giữ lock trong lúc chờ mạng và tạo phụ thuộc vận hành.
-- **Dùng domain event như integration event trực tiếp:** sự kiện nội bộ bị lộ thành hợp đồng bên ngoài mà không được thiết kế phiên bản và ngữ nghĩa.
-- **Tách query/write quá mức:** tạo nhiều lớp và hạ tầng dù nhu cầu đọc/ghi còn đơn giản.
-- **Infrastructure được gọi trực tiếp từ domain:** mô hình miền biết cách lưu SQL hoặc gửi message, khiến thay đổi kỹ thuật lan vào quy tắc.
-- **Coi layer là microservice:** tách package hoặc module không tự tạo ra ranh giới triển khai độc lập.
+- **Fat controller:** controller validates protocols, queries data, computes business logic, saves data, and sends notifications all at once.
+- **Application service containing all rules:** domain conditions are duplicated across multiple use cases and invariants are hard to protect.
+- **Anemic domain model:** entities only have getters/setters; all behavior sits in procedural services.
+- **Framework-coupled domain:** entities require Spring, HTTP requests, or a JPA session to perform core behavior.
+- **Repository per table:** undermines aggregate roots and allows modifying child entities outside consistency boundaries.
+- **Calling external systems in long transactions:** holds locks while waiting on the network and creates operational coupling.
+- **Using domain events directly as integration events:** internal events are exposed as external contracts without versioning and semantics design.
+- **Over-separating queries and writes:** creating many layers and infrastructure even when read/write needs are simple.
+- **Calling infrastructure directly from domain:** the domain model knows how to run SQL or send messages, causing technical changes to bleed into rules.
+- **Treating layers as microservices:** splitting packages or modules does not automatically create independent deployment boundaries.
 
-## 15. Quy trình đặt một trách nhiệm vào đúng layer
+## 15. Process for Placing a Responsibility in the Right Layer
 
-Khi thêm một quy tắc hoặc bước xử lý mới, hãy lần lượt hỏi:
+When adding a new rule or processing step, ask in order:
 
-1. Đây là chi tiết của giao thức hay định dạng request/response? Nếu có, đặt ở presentation adapter.
-2. Đây là trình tự để hoàn thành một use case, quản lý transaction hoặc phối hợp các thành phần? Nếu có, đặt ở application.
-3. Đây là quy tắc quyết định trạng thái nghiệp vụ hợp lệ hoặc ý nghĩa của miền? Nếu có, đặt trong entity, value object, aggregate hoặc domain service phù hợp.
-4. Đây là cách truy cập database, broker, HTTP, file hoặc framework? Nếu có, đặt trong infrastructure adapter.
-5. Thành phần nào cần khả năng đó? Khai báo port ở phía cần dùng và để adapter bên ngoài triển khai.
-6. Có thể kiểm thử quy tắc mà không khởi động hạ tầng không? Nếu không, xem xét lại mức phụ thuộc.
-7. Use case có đi qua nhiều bounded context hoặc kéo dài không? Nếu có, thiết kế quy trình bất đồng bộ, trạng thái chờ và hành động bù thay vì kéo dài một transaction cục bộ.
+1. Is this a protocol detail or request/response formatting? If yes, place it in the presentation adapter.
+2. Is this the sequence to complete a use case, manage a transaction, or coordinate components? If yes, place it in application.
+3. Is this a rule determining valid business state or domain meaning? If yes, place it in the appropriate entity, value object, aggregate, or domain service.
+4. Is this how to access a database, broker, HTTP, files, or framework? If yes, place it in an infrastructure adapter.
+5. Which component needs this capability? Declare the port on the consuming side and have an external adapter implement it.
+6. Can the rule be tested without starting infrastructure? If not, re-examine dependency levels.
+7. Does the use case span multiple bounded contexts or take a long time? If yes, design an asynchronous workflow, waiting states, and compensating actions instead of extending a local transaction.
 
-## Kết luận
+## Conclusion
 
-Kiến trúc ứng dụng trong DDD giúp giữ rõ ranh giới giữa giao tiếp, điều phối use case, quy tắc miền và cơ chế kỹ thuật. Presentation chuyển request thành lời gọi ứng dụng; application điều phối và quản lý transaction; domain bảo vệ hành vi cùng invariant; infrastructure triển khai các port bằng công nghệ cụ thể. Khi đặt đúng trách nhiệm, mô hình miền giữ được ngôn ngữ nghiệp vụ, use case dễ kiểm thử và hệ thống có thể thay đổi hạ tầng mà ít ảnh hưởng đến phần cốt lõi.
+Application architecture in DDD maintains clear boundaries among communication, use-case orchestration, domain rules, and technical mechanisms. Presentation converts requests into application calls; application orchestrates and manages transactions; domain protects behavior and invariants; infrastructure implements ports with concrete technologies. When responsibilities are placed properly, the domain model preserves ubiquitous language, use cases become easy to test, and the system can change infrastructure with minimal impact on the core.

@@ -1,60 +1,60 @@
-# Heartbeat khác TCP keepalive ở tầng giao thức
+# How Heartbeat Differs from TCP Keepalive at the Protocol Layer
 
-## 1. Vì sao kết nối TCP còn mở không đồng nghĩa ứng dụng còn sống?
+## 1. Why Does an Open TCP Connection Not Mean the Application Is Alive?
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, ta xây dựng client/server mạng bất đồng bộ với Netty, xử lý EventLoop, Channel, pipeline, codec và vận hành kết nối an toàn. Một vấn đề đặc biệt quan trọng khi triển khai hệ thống chạy lâu là **phát hiện kết nối đã mất khả năng phục vụ để phục hồi đúng lúc**.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, we build asynchronous network clients/servers with Netty, handling EventLoop, Channel, pipelines, codecs, and safe connection operations. A particularly important problem when deploying long-running systems is **detecting connections that have lost their ability to serve in order to recover in time**.
 
-Hãy hình dung client giữ một kết nối TCP tới server để nhận cập nhật đơn hàng. Cáp mạng bị rút, thiết bị chuyển mạng hoặc firewall âm thầm xóa trạng thái kết nối. Client có thể vẫn thấy `channel.isActive() == true` trong một khoảng thời gian. Trường hợp khác, máy chủ vẫn trả TCP ACK nhưng worker nghiệp vụ đang kẹt, khiến ứng dụng không trả lời yêu cầu. Không có một tín hiệu duy nhất nào ở tầng TCP bảo đảm dịch vụ phía bên kia đang xử lý đúng.
+Imagine a client holding a TCP connection to a server to receive order updates. A network cable is unplugged, a network switch fails, or a firewall silently clears the connection state. The client may still see `channel.isActive() == true` for some time. In another case, the server still sends TCP ACKs, yet its business worker is stuck, leaving the application unresponsive to requests. No single signal at the TCP layer guarantees that the service on the other side is processing properly.
 
-Hai cơ chế thường được nhắc đến để phát hiện sự cố là:
+Two mechanisms commonly mentioned for failure detection are:
 
-- **TCP keepalive:** hệ điều hành gửi các probe ở tầng TCP và xử lý ACK để đánh giá khả năng liên lạc của **kết nối vận chuyển** khi rảnh.
-- **Application heartbeat:** giao thức ứng dụng quy định thông điệp kiểm tra, ví dụ `PING 42` và `PONG 42`, để xác nhận phía bên kia **đã xử lý thông điệp ở tầng ứng dụng**.
+- **TCP keepalive:** the operating system sends probes at the TCP layer and processes ACKs to evaluate the reachability of the **transport connection** while idle.
+- **Application heartbeat:** the application protocol defines check messages, such as `PING 42` and `PONG 42`, to confirm the other side **processed the message at the application layer**.
 
-Chúng bổ sung cho nhau và cần được lựa chọn theo yêu cầu phát hiện lỗi, chi phí lưu lượng, môi trường NAT/proxy và đặc điểm nghiệp vụ.
+They complement each other and should be chosen based on failure detection requirements, traffic overhead, NAT/proxy environments, and business characteristics.
 
-## 2. TCP keepalive hoạt động ở đâu?
+## 2. Where Does TCP Keepalive Operate?
 
-TCP keepalive là tính năng của **TCP stack trong kernel**. Khi tùy chọn socket `SO_KEEPALIVE` được bật, hệ điều hành có thể gửi một số probe sau khoảng thời gian kết nối không có hoạt động TCP phù hợp. Nếu không nhận được phản hồi sau các lần thử theo cấu hình, hệ điều hành coi đường truyền không còn khả dụng và thông báo lỗi/đóng kết nối theo cơ chế của nó.
+TCP keepalive is a feature of the **kernel's TCP stack**. When the `SO_KEEPALIVE` socket option is enabled, the operating system can send a series of probes after the connection has had no relevant TCP activity for a period of time. If no response arrives after the configured attempts, the OS considers the path unusable and reports an error/closes the connection via its own mechanism.
 
-Trong Netty, cấu hình socket TCP thường dùng:
+In Netty, TCP socket configuration typically uses:
 
 ~~~java
-// Client TCP:
+// TCP Client:
 Bootstrap bootstrap = new Bootstrap()
     .group(group)
     .channel(NioSocketChannel.class)
     .option(ChannelOption.SO_KEEPALIVE, true);
 
-// Server TCP: cấu hình trên các socket Channel được accept.
+// TCP Server: configured on accepted socket Channels.
 ServerBootstrap server = new ServerBootstrap()
     .group(bossGroup, workerGroup)
     .channel(NioServerSocketChannel.class)
     .childOption(ChannelOption.SO_KEEPALIVE, true);
 ~~~
 
-Đây là **đoạn cấu hình minh họa**, giả định các EventLoopGroup đã được khởi tạo và các handler/bootstrap khác sẽ được bổ sung. `SO_KEEPALIVE` không có ý nghĩa với UDP vì UDP không có kết nối TCP để probe.
+This is an **illustrative configuration snippet**, assuming the EventLoopGroups are already initialized and other handlers/bootstrap options will be added. `SO_KEEPALIVE` has no meaning for UDP because UDP has no TCP connection to probe.
 
-Điểm cần hiểu:
+Points to understand:
 
-1. Netty chỉ yêu cầu bật tính năng trên socket; **kernel** quyết định thời gian chờ, khoảng cách probe và số lần thử. Thông số mặc định thay đổi theo hệ điều hành, thường có thể dài tới hàng giờ, nên không được mặc định rằng bật `SO_KEEPALIVE` sẽ phát hiện lỗi trong vài giây.
-2. Có thể điều chỉnh một số tham số TCP keepalive ở mức hệ điều hành hoặc thông qua socket option đặc thù transport/OS. Không phải mọi option ấy đều có API portable giống nhau trong Netty.
-3. TCP ACK cho probe được phía TCP stack trả lời; **application server không nhất thiết đọc request hay chạy business handler**. Một tiến trình còn socket nhưng EventLoop hoặc nghiệp vụ bị kẹt vẫn có thể chưa bị TCP keepalive đánh dấu lỗi.
-4. TCP keepalive không thay thế việc theo dõi request/response timeout và không chứng minh dữ liệu nghiệp vụ đã được commit.
-5. Khi có lưu lượng TCP đều đặn, keepalive thường không phát probe vì kết nối không đủ “idle”; điều này có thể không đúng với nhu cầu kiểm tra tiến độ xử lý nghiệp vụ.
+1. Netty only requests enabling the feature on the socket; the **kernel** decides the wait time, probe interval, and retry count. Default parameters vary by operating system and can often be as long as hours, so never assume enabling `SO_KEEPALIVE` will detect failures within seconds.
+2. Certain TCP keepalive parameters can be tuned at the OS level or via transport/OS-specific socket options. Not all such options share a portable API in Netty.
+3. TCP ACKs for probes are answered by the TCP stack; **the application server does not necessarily read requests or run business handlers**. A process with an open socket whose EventLoop or business logic is stuck may still not be marked as failed by TCP keepalive.
+4. TCP keepalive does not replace tracking request/response timeouts and does not prove business data has been committed.
+5. When there is steady TCP traffic, keepalive usually does not emit probes because the connection is not "idle" enough; this may not match the need to check business processing progress.
 
-Ngoài keepalive, TCP còn có cơ chế phát hiện một số lỗi thông qua kết quả gửi dữ liệu, timeout truyền lại, FIN/RST hoặc lỗi socket. Dù vậy, đường truyền bị “blackhole” lúc đang rảnh vẫn có thể lâu mới được phát hiện nếu không có hoạt động mạng hay cơ chế kiểm tra bổ sung.
+In addition to keepalive, TCP can also detect certain failures through send results, retransmission timeouts, FIN/RST, or socket errors. Even so, a "blackholed" link while idle can still take a long time to detect without network activity or an additional check mechanism.
 
-## 3. Application heartbeat hoạt động ở đâu?
+## 3. Where Does Application Heartbeat Operate?
 
-**Application heartbeat** là quy ước trong giao thức: hai phía trao đổi tín hiệu định kỳ hoặc khi rảnh. Ví dụ giao thức dòng đơn giản quy định:
+**Application heartbeat** is a protocol convention: both sides exchange signals periodically or when idle. For example, a simple line protocol specifies:
 
 ~~~text
 Client --> Server: PING 42
 Server --> Client: PONG 42
 ~~~
 
-Server cần **nhận, giải mã và xử lý** `PING` ở application pipeline rồi mới tạo `PONG`. Client chỉ chấp nhận `PONG` có mã `42` khớp với lần kiểm tra đang chờ. Với kết nối TLS, các bản tin heartbeat này thường được truyền bên trong luồng ứng dụng đã mã hóa.
+The server must **receive, decode, and process** `PING` in the application pipeline before producing `PONG`. The client only accepts a `PONG` whose code `42` matches the pending check. On TLS connections, these heartbeat messages are normally transmitted inside the encrypted application stream.
 
 ~~~mermaid
 sequenceDiagram
@@ -63,54 +63,54 @@ sequenceDiagram
     participant SK as Server TCP stack
     participant SA as Server application
     CA->>SA: PING 42 (application payload)
-    SA-->>CA: PONG 42 (application xử lý và trả lời)
-    Note over CK,SK: TCP keepalive do kernel xử lý
+    SA-->>CA: PONG 42 (application processes and replies)
+    Note over CK,SK: TCP keepalive handled by kernel
     CK->>SK: TCP keepalive probe
     SK-->>CK: TCP ACK
-    Note over SK,SA: TCP ACK không yêu cầu business handler chạy
+    Note over SK,SA: TCP ACK does not require business handler to run
 ~~~
 
-Heartbeat có thể giúp:
+Heartbeats can help:
 
-- Phát hiện phía ứng dụng không đáp ứng giao thức, dù kết nối TCP chưa báo đóng.
-- Chủ động phát sinh traffic qua các tuyến NAT hoặc load balancer có idle timeout, nếu **chính đường kết nối đó** đang được theo dõi. Không nên coi heartbeat là bảo đảm NAT sẽ không bao giờ xóa kết nối.
-- Thu thập RTT ở tầng ứng dụng, xác định thời điểm mất tín hiệu và kích hoạt reconnect/health state theo chính sách.
-- Bổ sung khả năng kiểm tra liveness khi TCP keepalive của hệ điều hành có chu kỳ quá dài.
+- Detect when the application side stops responding to the protocol, even if the TCP connection has not reported closed.
+- Proactively generate traffic across NAT paths or load balancers with idle timeouts, provided **that exact connection path** is being monitored. Heartbeats should not be treated as a guarantee that NAT will never drop a connection.
+- Measure RTT at the application layer, pinpoint when signal loss occurred, and trigger reconnects/health state transitions per policy.
+- Supplement liveness checking when the OS TCP keepalive cycle is too long.
 
-Tuy nhiên, `PONG` chỉ chứng minh thành phần đáp ứng heartbeat đã hoạt động đến mức gửi được phản hồi vào thời điểm đó; nó **không chứng minh** database khỏe, một đơn hàng đã xử lý xong, hay toàn bộ nghiệp vụ phía sau sẵn sàng. Nếu cần readiness hoặc tính đúng đắn nghiệp vụ, hãy thiết kế riêng health check hoặc request có xác nhận nghiệp vụ.
+However, a `PONG` only proves that the component answering the heartbeat was operational enough to send a reply at that moment; it **does not prove** that the database is healthy, an order has finished processing, or downstream business systems are ready. If readiness or business correctness is needed, design dedicated health checks or business-acknowledged requests.
 
-## 4. Bảng đối chiếu hai cơ chế
+## 4. Comparison of the Two Mechanisms
 
-| Tiêu chí | TCP keepalive | Application heartbeat |
+| Criterion | TCP keepalive | Application heartbeat |
 |---|---|---|
-| Tầng hoạt động | TCP transport, do kernel xử lý | Tầng ứng dụng/giao thức |
-| Cách bật | Socket option `SO_KEEPALIVE`, tham số OS | Định nghĩa PING/PONG, timer, timeout, trạng thái |
-| Ai tạo phản hồi | TCP stack phía đối diện gửi ACK | Logic giao thức của ứng dụng gửi PONG/ACK |
-| Phát hiện ứng dụng treo nhưng kernel vẫn ACK | Không đáng tin cậy | Có thể, nếu đường xử lý heartbeat cũng bị ảnh hưởng |
-| Tốc độ phát hiện | Phụ thuộc cấu hình OS; có thể rất lâu | Điều chỉnh theo SLA và đặc tính tải |
-| Chi phí | Probe nhỏ ở tầng TCP khi idle | Có frame, decode/encode, xử lý handler, timer |
-| Phụ thuộc loại giao thức ứng dụng | Không cần biết payload | Phải dành chỗ trong protocol và xử lý hai đầu |
-| Có đo RTT ứng dụng không? | Không trực tiếp cung cấp phép đo PING/PONG ứng dụng | Có thể tính từ lúc gửi PING đến PONG hợp lệ |
-| Đi qua proxy/termination | Chỉ kiểm tra từng kết nối TCP thực tế | Có thể kiểm tra đường ứng dụng tương ứng; cần biết proxy có tự trả heartbeat không |
-| Áp dụng cho UDP | Không | Có thể định nghĩa heartbeat riêng trên UDP, kết hợp timeout và xử lý mất gói |
+| Operating layer | TCP transport, handled by kernel | Application/protocol layer |
+| How to enable | `SO_KEEPALIVE` socket option, OS parameters | Define PING/PONG, timers, timeouts, state |
+| Who generates the reply | Opposite TCP stack sends ACK | Application protocol logic sends PONG/ACK |
+| Detects hung application while kernel still ACKs | Unreliable | Possible, if the heartbeat processing path is also affected |
+| Detection speed | Depends on OS config; can be very slow | Tunable to SLA and load characteristics |
+| Overhead | Small probes at TCP layer when idle | Framing, decode/encode, handler processing, timers |
+| Dependency on application protocol type | Needs no payload awareness | Must allocate room in protocol and handle at both ends |
+| Measures application RTT? | Does not directly provide app PING/PONG measurement | Can be measured from sending PING to valid PONG |
+| Traverses proxy/termination | Only checks each individual physical TCP connection | Can test the corresponding application path; must know if proxy auto-replies to heartbeats |
+| Applicable to UDP | No | Custom heartbeat possible over UDP, paired with timeouts and packet loss handling |
 
-**Tình huống minh họa:** client gửi heartbeat mỗi 20 giây, timeout chờ `PONG` 10 giây; khi không nhận phản hồi, client coi phiên không còn khỏe và đóng kết nối để khởi động phục hồi. Đây là chính sách ví dụ, không phải thông số phổ quát. Với mạng di động, thiết bị tiết kiệm pin hoặc hệ thống có pause dài, ngưỡng này có thể tạo nhiều phát hiện sai.
+**Illustrative scenario:** a client sends a heartbeat every 20 seconds with a 10-second `PONG` timeout; when no response arrives, the client considers the session unhealthy and closes the connection to initiate recovery. This is an example policy, not a universal tuning. On mobile networks, battery-saving devices, or systems with long pauses, these thresholds could cause many false detections.
 
-## 5. Netty IdleStateHandler: phát hiện rảnh, không tự ping
+## 5. Netty IdleStateHandler: Detects Idleness, Does Not Ping Automatically
 
-`IdleStateHandler` là handler của Netty để phát hiện một Channel đã không có hoạt động **đọc**, **ghi** hoặc cả hai trong một khoảng thời gian. Nó phát `IdleStateEvent` thông qua `userEventTriggered`.
+`IdleStateHandler` is a Netty handler that detects when a Channel has had no **read**, **write**, or both activities for a period of time. It fires `IdleStateEvent` through `userEventTriggered`.
 
 ~~~java
 pipeline.addLast("idle", new IdleStateHandler(
-    45,  // reader idle: 45 giây không có inbound read
-    20,  // writer idle: 20 giây không có outbound write
-    0,   // tắt all-idle
+    45,  // reader idle: 45 seconds without inbound read
+    20,  // writer idle: 20 seconds without outbound write
+    0,   // disable all-idle
     TimeUnit.SECONDS
 ));
 pipeline.addLast("heartbeat", new HeartbeatHandler());
 ~~~
 
-`IdleStateHandler` **không tự tạo PING, không tự đánh dấu PONG hợp lệ và không tự tái kết nối**. Ứng dụng phải quyết định hành động khi `IdleStateEvent` đến. Ví dụ minh họa ngắn:
+`IdleStateHandler` **does not automatically generate PING, validate PONG, or reconnect**. The application must decide what action to take when `IdleStateEvent` arrives. Brief illustrative snippet:
 
 ~~~java
 @Override
@@ -119,33 +119,33 @@ public void userEventTriggered(ChannelHandlerContext ctx, Object evt)
     if (evt instanceof IdleStateEvent) {
         IdleState state = ((IdleStateEvent) evt).state();
         if (state == IdleState.WRITER_IDLE) {
-            // Ứng dụng có thể khởi động một lần kiểm tra PING ở đây.
-            // Chỉ gửi nếu không có heartbeat đang chờ.
+            // Application can initiate a PING check here.
+            // Send only if no heartbeat is already pending.
         } else if (state == IdleState.READER_IDLE) {
-            // Không có inbound read; cần kiểm tra trạng thái heartbeat
-            // và chính sách timeout trước khi quyết định đóng.
+            // No inbound read; check heartbeat state
+            // and timeout policy before deciding to close.
         }
     }
     super.userEventTriggered(ctx, evt);
 }
 ~~~
 
-Đọc inbound frame không đồng nghĩa nhận PONG: server có thể liên tục gửi dữ liệu không liên quan, khiến `READER_IDLE` không xảy ra dù luồng xử lý PING bị lỗi. Ngược lại, một kết nối chỉ gửi data theo một chiều có thể `READER_IDLE` đúng ngưỡng dù chiều gửi vẫn hoạt động. `WRITER_IDLE` cũng không được kích hoạt khi có outbound write đều đặn. Vì vậy, **nếu cần xác nhận riêng một lượt PING đã được trả lời, hãy dùng correlation ID và deadline của chính lượt ấy**.
+Reading an inbound frame is not synonymous with receiving a PONG: the server may continuously send unrelated data, preventing `READER_IDLE` from firing even though the PING handling path is broken. Conversely, a connection sending data in only one direction can hit `READER_IDLE` at the threshold even while the write direction is active. `WRITER_IDLE` also will not trigger when outbound writes happen steadily. Therefore, **if you need to verify that a specific PING attempt was answered, use a correlation ID and a deadline for that specific attempt**.
 
-Vị trí đặt `IdleStateHandler` trong pipeline quyết định nó quan sát các hoạt động đi qua context nào. Khi codec, TLS và các handler khác cùng tồn tại, cần lựa chọn vị trí hợp lý và kiểm thử các loại frame có thực sự đi qua điểm quan sát hay không.
+Where `IdleStateHandler` is placed in the pipeline determines which context's activity it observes. When codecs, TLS, and other handlers coexist, choose a logical position and test whether the expected frame types actually pass through the observation point.
 
-## 6. Ví dụ triển khai heartbeat ở tầng ứng dụng với Netty
+## 6. Example Implementation of Application-Layer Heartbeat in Netty
 
-Ví dụ dưới dùng giao thức TCP dạng một dòng, trong đó `PING <id>\n` và `PONG <id>\n` là **frame ứng dụng**. Trong hệ thống thật, dùng codec tương ứng với giao thức của bạn (frame nhị phân, WebSocket, HTTP/2, v.v.). Ví dụ không giả định cứ có lưu lượng outbound là server đã xử lý request, nên sử dụng **lịch PING định kỳ** và **timeout riêng cho mỗi PING**, độc lập với `WRITER_IDLE`.
+The example below uses a line-based TCP protocol where `PING <id>\n` and `PONG <id>\n` are **application frames**. In a real system, use the codec matching your protocol (binary frames, WebSocket, HTTP/2, etc.). The example does not assume outbound traffic proves the server is processing requests, so it uses a **periodic PING schedule** and a **per-PING deadline**, independent of `WRITER_IDLE`.
 
-Quy tắc:
+Rules:
 
-1. Mỗi Channel có **một** `HeartbeatHandler` và trạng thái `pendingId` riêng; handler không đánh dấu `@Sharable`.
-2. Cứ 20 giây thử gửi PING; nếu PING trước chưa có PONG, không tạo PING mới.
-3. Sau khi write của PING thành công ở phía Netty, bắt đầu deadline PONG 10 giây.
-4. Khi nhận PONG trùng ID, hủy timeout. PONG cũ hoặc không khớp không được “hồi sinh” phiên.
-5. Timer chạy trên EventLoop của Channel, không dùng `Thread.sleep`, `Future.get` hoặc blocking I/O.
-6. Khi Channel inactive, hủy các nhiệm vụ còn lại để tránh rò rỉ và callback muộn.
+1. Each Channel has **one** `HeartbeatHandler` and its own `pendingId` state; the handler is not marked `@Sharable`.
+2. Every 20 seconds, attempt to send PING; if the previous PING has no PONG yet, do not create a new PING.
+3. After the PING write succeeds on Netty's side, start a 10-second PONG deadline.
+4. When receiving a PONG with the matching ID, cancel the timeout. Old or mismatched PONGs must not "revive" the session.
+5. Timers run on the Channel's EventLoop—no `Thread.sleep`, `Future.get`, or blocking I/O.
+6. When the Channel becomes inactive, cancel remaining tasks to avoid leaks and late callbacks.
 
 ~~~java
 import io.netty.channel.ChannelFutureListener;
@@ -154,7 +154,7 @@ import io.netty.channel.SimpleChannelInboundHandler;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
-// Mỗi kết nối tạo một instance HeartbeatHandler.
+// Create one HeartbeatHandler instance per connection.
 final class HeartbeatHandler extends SimpleChannelInboundHandler<String> {
     private static final int PERIOD_SECONDS = 20;
     private static final int PONG_TIMEOUT_SECONDS = 10;
@@ -189,12 +189,12 @@ final class HeartbeatHandler extends SimpleChannelInboundHandler<String> {
                     ctx.close();
                     return;
                 }
-                // Write hoàn tất tại transport của Netty; điều này
-                // không bảo đảm peer đã đọc frame.
+                // Write completed at Netty transport; this does not
+                // guarantee the peer has read the frame.
                 if (pendingId == id && ctx.channel().isActive()) {
                     deadlineTask = ctx.executor().schedule(() -> {
                         if (pendingId == id && ctx.channel().isActive()) {
-                            // Hết thời gian không có PONG đúng ID.
+                            // Timed out without PONG of matching ID.
                             ctx.close();
                         }
                     }, PONG_TIMEOUT_SECONDS, TimeUnit.SECONDS);
@@ -207,7 +207,7 @@ final class HeartbeatHandler extends SimpleChannelInboundHandler<String> {
         if (frame.startsWith("PING ")) {
             long id = parsePositiveId(frame.substring(5));
             if (id <= 0) {
-                ctx.close(); // Frame heartbeat sai định dạng.
+                ctx.close(); // Malformed heartbeat frame.
                 return;
             }
             ctx.writeAndFlush("PONG " + id + "\n");
@@ -227,12 +227,12 @@ final class HeartbeatHandler extends SimpleChannelInboundHandler<String> {
                     deadlineTask = null;
                 }
             }
-            // PONG lạc nhịp/không trùng ID bị bỏ qua.
+            // Out-of-sync / non-matching PONG ID is ignored.
             return;
         }
 
-        // Frame nghiệp vụ: chuyển tiếp cho handler phía sau.
-        // String bất biến, không phải ByteBuf reference-counted.
+        // Business frame: forward to downstream handler.
+        // String is immutable, not a reference-counted ByteBuf.
         ctx.fireChannelRead(frame);
     }
 
@@ -260,126 +260,126 @@ final class HeartbeatHandler extends SimpleChannelInboundHandler<String> {
 }
 ~~~
 
-Đoạn cấu hình pipeline TCP đơn giản để đọc các dòng UTF-8 tương ứng:
+Simple TCP pipeline configuration to read matching UTF-8 lines:
 
 ~~~java
 pipeline.addLast(new LineBasedFrameDecoder(256));
 pipeline.addLast(new StringDecoder(StandardCharsets.UTF_8));
 pipeline.addLast(new StringEncoder(StandardCharsets.UTF_8));
 pipeline.addLast(new HeartbeatHandler());
-// Thêm handler xử lý các frame nghiệp vụ ở phía sau HeartbeatHandler.
+// Add handlers processing business frames after HeartbeatHandler.
 ~~~
 
-Với cấu hình này, `LineBasedFrameDecoder` giới hạn frame ở 256 byte và bỏ dấu xuống dòng, nên handler nhận `"PING 42"` thay vì `"PING 42\n"`. `StringEncoder` mã hóa chuỗi phản hồi bao gồm ký tự kết thúc dòng. Có thể giữ `SO_KEEPALIVE=true` đồng thời; đó là lớp kiểm tra transport bổ sung.
+With this setup, `LineBasedFrameDecoder` limits frames to 256 bytes and strips newlines, so the handler receives `"PING 42"` instead of `"PING 42\n"`. `StringEncoder` encodes the reply string including the trailing newline. You can keep `SO_KEEPALIVE=true` simultaneously; that acts as a complementary transport-layer check.
 
-**Giới hạn cần hoàn thiện trước production:** ví dụ đóng kết nối ngay sau một timeout PONG, chưa xử lý dung sai cho nhiều lần mất heartbeat, clock stall, mạng di động, trùng thông điệp hay thay đổi kết nối sau reconnect. Giá trị 20/10 giây chỉ minh họa. Gửi định kỳ dù có traffic làm phát sinh thêm chi phí; nếu dùng writer-idle để tiết kiệm, phải chấp nhận hoặc bù lại hạn chế kiểm tra khi outbound đang liên tục. Khi `channel.isWritable() == false` kéo dài, cần chính sách riêng về backpressure và timeout write, vì PING có thể nằm chờ trong hàng đợi outbound. Không dùng `isActive()` hay “write future thành công” làm bằng chứng peer đã trả lời.
+**Limitations to address before production:** the example closes the connection immediately after a single PONG timeout, does not tolerate multiple missed heartbeats, clock stalls, mobile networks, duplicate messages, or connection changes after reconnect. The 20/10-second values are illustrative only. Sending periodically regardless of traffic adds overhead; if using writer-idle to save resources, you must accept or compensate for reduced checking during continuous outbound traffic. When `channel.isWritable() == false` persists, dedicated backpressure and write-timeout policies are required because PINGs may queue up in the outbound buffer. Never use `isActive()` or "write future succeeded" as proof that the peer responded.
 
-### Vì sao phải xử lý callback trên đúng EventLoop?
+### Why Must Callbacks Run on the Right EventLoop?
 
-`periodicTask`, `deadlineTask` và inbound callback trong ví dụ cùng đi qua `ctx.executor()`, giúp trạng thái `pendingId` được thay đổi tuần tự theo event executor của Channel. Nếu người lập trình dùng thread pool ngoài để tạo PING hoặc xử lý PONG, phải bàn giao việc cập nhật trạng thái về EventLoop để tránh race condition và kết quả muộn từ Channel cũ.
+`periodicTask`, `deadlineTask`, and inbound callbacks in the example all execute via `ctx.executor()`, ensuring `pendingId` state is mutated sequentially by the Channel's event executor. If a developer uses an external thread pool to create PINGs or process PONGs, state updates must be handed back to the EventLoop to avoid race conditions and late results from an old Channel.
 
-Với ByteBuf thay cho String, cần tuân thủ **reference counting**: `SimpleChannelInboundHandler<ByteBuf>` mặc định tự release sau `channelRead0`. Nếu dữ liệu được chuyển sang worker async, phải copy hoặc quản lý `retain()/release()` đúng chủ sở hữu. Không giữ ByteBuf đã được release để gửi heartbeat sau.
+With `ByteBuf` instead of `String`, **reference counting** must be followed: `SimpleChannelInboundHandler<ByteBuf>` auto-releases by default after `channelRead0`. If data is handed to an async worker, copy it or manage `retain()/release()` strictly by owner. Do not keep an already-released `ByteBuf` to send a heartbeat later.
 
-## 7. Phối hợp heartbeat với phục hồi kết nối
+## 7. Coordinating Heartbeats with Connection Recovery
 
-Heartbeat chỉ làm nhiệm vụ **phát hiện nghi ngờ lỗi** và đưa ra tín hiệu cho tầng quản lý kết nối. Một quy trình phục hồi an toàn ở client:
+Heartbeats only perform **suspected failure detection** and emit signals to the connection management layer. A safe client-side recovery flow:
 
 ~~~mermaid
 flowchart TD
-    A[Channel hoạt động] --> B[Gửi PING với request ID]
-    B --> C{Nhận PONG hợp lệ trước deadline?}
-    C -->|Có| A
-    C -->|Không| D[Đánh dấu kết nối không khỏe]
-    D --> E[Đóng Channel / phát channelInactive]
-    E --> F[Reconnect với backoff và jitter]
-    F --> G{TCP và handshake thành công?}
-    G -->|Không| F
-    G -->|Có| H[Khôi phục xác thực / đăng ký / trạng thái phiên]
+    A[Channel active] --> B[Send PING with request ID]
+    B --> C{Valid PONG received before deadline?}
+    C -->|Yes| A
+    C -->|No| D[Mark connection unhealthy]
+    D --> E[Close Channel / emit channelInactive]
+    E --> F[Reconnect with backoff and jitter]
+    F --> G{TCP and handshake succeeded?}
+    G -->|No| F
+    G -->|Yes| H[Restore auth / subscriptions / session state]
     H --> A
 ~~~
 
-Tầng reconnect thường cần:
+The reconnect layer typically needs:
 
-- **Một người điều phối cho mỗi logical client:** tránh `channelInactive`, timeout heartbeat và lỗi write cùng tạo ba lượt reconnect song song.
-- **Exponential backoff + jitter:** ví dụ thời gian chờ tăng 1, 2, 4, 8 giây đến một trần, thêm ngẫu nhiên để nhiều client không kết nối lại cùng lúc. Dùng `EventLoop.schedule`, không `Thread.sleep`.
-- **Xử lý vòng đời đúng:** hủy timer của Channel cũ; khi kết nối mới được thiết lập, tạo state và heartbeat mới. Callback từ Channel cũ không được đóng nhầm Channel mới.
-- **Khôi phục ngữ nghĩa ứng dụng:** sau TCP/TLS handshake có thể cần xác thực, đăng ký lại topic, tải snapshot và đồng bộ offset. Các tác vụ có tác dụng phụ nên có request ID hoặc cơ chế idempotency để tránh thực hiện hai lần.
-- **Quản lý in-flight:** khi mất kết nối, phân biệt request chưa được gửi, đã gửi nhưng chưa có phản hồi và đã xác nhận. Không tự động replay tất cả lệnh ghi; phía server có thể đã xử lý trước khi kết nối mất.
+- **One coordinator per logical client:** prevent `channelInactive`, heartbeat timeout, and write error from simultaneously spawning three parallel reconnect attempts.
+- **Exponential backoff + jitter:** for example, wait times increasing 1, 2, 4, 8 seconds up to a cap, plus randomness so many clients do not reconnect simultaneously. Use `EventLoop.schedule`, never `Thread.sleep`.
+- **Proper lifecycle handling:** cancel timers of the old Channel; when a new connection is established, create fresh state and heartbeats. Callbacks from an old Channel must never accidentally close the new Channel.
+- **Restoring application semantics:** after TCP/TLS handshake, it may be necessary to re-authenticate, resubscribe to topics, load snapshots, and synchronize offsets. Operations with side effects should carry a request ID or idempotency mechanism to avoid double execution.
+- **In-flight management:** when a connection drops, distinguish requests not yet sent, sent without response, and confirmed. Do not automatically replay every write command; the server may have already processed it before the link dropped.
 
-Đối với server, khi heartbeat timeout không có nghĩa ngay lập tức nên mở kết nối mới; thường server đóng Channel không khỏe, dọn subscription, buffer và state liên quan. Client là phía khởi tạo reconnect nếu giao thức yêu cầu.
+For the server, a heartbeat timeout does not mean immediately opening a new connection; the server usually closes the unhealthy Channel and cleans up subscriptions, buffers, and related state. The client initiates reconnect if the protocol requires it.
 
-## 8. Tình huống đặc biệt và giới hạn của tín hiệu sống
+## 8. Special Scenarios and Limits of Liveness Signals
 
-### 8.1. Half-open, NAT và proxy
+### 8.1. Half-Open, NAT, and Proxies
 
-- **Half-open:** một đầu mất trạng thái TCP hoặc đường truyền đứt mà đầu còn lại chưa hay biết. Heartbeat hoặc TCP keepalive có thể phát hiện sau timeout.
-- **NAT/firewall idle timeout:** một số thiết bị xóa ánh xạ sau thời gian rảnh. Traffic heartbeat đúng tuyến có thể duy trì hoạt động, nhưng thời gian idle thực tế và chính sách mạng thay đổi.
-- **Proxy/LB terminate TCP:** mỗi đoạn kết nối có TCP keepalive riêng. Một proxy có thể vẫn duy trì kết nối với client dù upstream đang lỗi. Cần biết endpoint nào nhận và trả PONG: proxy, gateway hay backend để hiểu tín hiệu.
-- **Ứng dụng bị treo một phần:** handler heartbeat vẫn hoạt động nhưng business worker pool bị nghẽn. PONG vẫn về; cần giám sát queue, timeout nghiệp vụ, readiness và end-to-end latency độc lập.
+- **Half-open:** one side loses TCP state or the link breaks without the other side knowing. Heartbeats or TCP keepalive can detect this after a timeout.
+- **NAT/firewall idle timeout:** some devices purge mappings after an idle period. Heartbeat traffic along the route can keep activity alive, though actual idle windows and network policies vary.
+- **Proxy/LB TCP termination:** each connection segment has its own TCP keepalive. A proxy may keep the client-side connection alive even when upstream is failing. Know which endpoint receives and answers PONG—proxy, gateway, or backend—to interpret the signal correctly.
+- **Partially hung application:** the heartbeat handler keeps running while the business worker pool is congested. PONGs still return; monitor queues, business timeouts, readiness, and end-to-end latency independently.
 
-### 8.2. Heartbeat “giả chết” và false positive
+### 8.2. "False-Dead" Heartbeats and False Positives
 
-Các nguyên nhân gây trễ PONG gồm pause GC, EventLoop bị blocking, scheduler quá tải, nghẽn outbound write buffer, mất gói tạm thời, mobile radio sleep hoặc mạng chập chờn. Đóng kết nối ở lần chậm đầu tiên có thể tạo reconnect storm.
+Causes of delayed PONGs include GC pauses, blocked EventLoops, overloaded schedulers, congested outbound write buffers, transient packet loss, mobile radio sleep, or flaky networks. Closing the connection on the very first delay can trigger a reconnect storm.
 
-Để giảm phát hiện sai, tùy môi trường có thể yêu cầu 2–3 lần heartbeat thất bại, dùng deadline có dung sai, giãn lịch theo số liệu RTT p99 và theo dõi cả số lần timeout/reconnect. Dù vậy, tăng dung sai cũng **làm chậm phát hiện lỗi thực**. Lựa chọn là đánh đổi theo SLA, không có số giây luôn đúng.
+To reduce false positives, depending on the environment you can require 2–3 consecutive missed heartbeats, use tolerant deadlines, space schedules based on p99 RTT metrics, and track both timeout and reconnect counts. However, increasing tolerance also **delays real failure detection**. The choice is a trade-off against SLA, with no single universally right number of seconds.
 
-### 8.3. Cơ chế heartbeat có sẵn của giao thức
+### 8.3. Protocol-Native Heartbeat Mechanisms
 
-| Giao thức | Cơ chế cần chú ý |
+| Protocol | Mechanism to Note |
 |---|---|
-| TCP tùy biến | Tự định nghĩa PING/PONG/ACK và framing; dùng codec phù hợp |
-| WebSocket | Có frame điều khiển Ping/Pong riêng; không nên nhầm với chuỗi text `"PING"` |
-| HTTP/2 | Có PING frame và ACK ở tầng HTTP/2; việc nhận ACK không chứng minh nghiệp vụ phía sau xử lý thành công |
-| UDP | Không có TCP keepalive; có thể dùng heartbeat/timeout ứng dụng nhưng phải xét packet loss và reorder |
+| Custom TCP | Define PING/PONG/ACK and framing yourself; use matching codecs |
+| WebSocket | Has dedicated Ping/Pong control frames; do not confuse with plain text `"PING"` |
+| HTTP/2 | Has PING frames and ACKs at the HTTP/2 layer; receiving an ACK does not prove backend business logic succeeded |
+| UDP | No TCP keepalive; application heartbeats/timeouts can be used, accounting for packet loss and reordering |
 
-Với WebSocket hoặc HTTP/2, ưu tiên dùng handler/frame của giao thức trong Netty và kiểm thử tương tác giữa TLS, codec, idle timeout. Tránh tự chèn heartbeat text trái định dạng, làm peer coi là dữ liệu nghiệp vụ hoặc vi phạm protocol.
+With WebSocket or HTTP/2, prefer Netty's protocol-native handlers/frames and test interactions among TLS, codecs, and idle timeouts. Avoid injecting malformed text heartbeats that the peer treats as business data or protocol violations.
 
-### 8.4. Bảo mật của heartbeat
+### 8.4. Heartbeat Security
 
-PING/PONG cũng là input không tin cậy: giới hạn kích thước frame, kiểm tra cú pháp ID, tránh phân bổ hoặc log vô hạn theo yêu cầu, rate limit nếu peer gửi PING quá nhiều, và ràng buộc heartbeat với đúng Channel/phiên. TLS bảo vệ nội dung và tính toàn vẹn trên từng kết nối TLS, nhưng không thay thế xác thực nghiệp vụ khi cần. Một PONG cũ từ phiên khác không được tính là phản hồi cho lần kiểm tra hiện tại.
+PING/PONG messages are also untrusted input: limit frame size, validate ID syntax, avoid unbounded allocations or logging per request, rate-limit if a peer sends excessive PINGs, and bind heartbeats to the exact Channel/session. TLS protects content and integrity on each TLS connection, but does not replace business authentication when needed. An old PONG from another session must never count as a reply for the current check.
 
-## 9. Kiểm thử bằng EmbeddedChannel và thử nghiệm lỗi mạng
+## 9. Testing with `EmbeddedChannel` and Network Fault Injection
 
-`EmbeddedChannel` hữu ích để kiểm tra hành vi handler mà không cần socket thật:
+`EmbeddedChannel` is useful for testing handler behavior without real sockets:
 
-1. Đưa frame `"PING 7"` vào inbound và kiểm tra handler tạo `"PONG 7\n"` ở outbound sau codec thích hợp.
-2. Cho timer phát một PING; đưa PONG có ID khác và xác nhận lượt kiểm tra vẫn đang chờ.
-3. Đưa PONG đúng ID rồi tiến thời gian để xác nhận timeout cũ đã được hủy.
-4. Không trả PONG, điều khiển scheduled task đến deadline để xác nhận Channel bị đóng.
-5. Đóng Channel trước deadline, xác nhận task định kỳ và task timeout được hủy.
-6. Thử frame sai định dạng và kích thước vượt giới hạn để xác nhận lỗi được xử lý mà không treo EventLoop.
+1. Feed a `"PING 7"` frame inbound and verify the handler emits `"PONG 7\n"` outbound after the appropriate codec.
+2. Let the timer emit a PING; feed a PONG with a different ID and verify the check remains pending.
+3. Feed a PONG with the matching ID and advance time to verify the old timeout was cancelled.
+4. Do not return PONG; trigger scheduled tasks up to the deadline to verify the Channel closes.
+5. Close the Channel before the deadline; verify periodic and timeout tasks are cancelled.
+6. Test malformed and oversized frames to verify errors are handled without stalling the EventLoop.
 
-Trong kiểm thử thời gian với EmbeddedChannel, cần dùng các API chạy scheduled/pending tasks phù hợp với phiên bản Netty và cơ chế thời gian thử nghiệm; không dùng `Thread.sleep` để thay thế việc kiểm soát lịch trong unit test.
+When testing time with `EmbeddedChannel`, use the scheduled/pending task APIs appropriate to your Netty version and test clock mechanism; do not use `Thread.sleep` to replace schedule control in unit tests.
 
-Sau unit test, cần integration test với proxy hoặc mạng giả lỗi để mô phỏng **mất gói, trễ, TCP blackhole, reset, NAT timeout, server ứng dụng ngừng xử lý**. Đo thời gian phát hiện thực tế, số lượng reconnect, số false positive, độ trễ PING/PONG và tác động đến CPU của EventLoop. EmbeddedChannel không thay thế được kiểm thử hành vi TCP keepalive của kernel.
+After unit tests, run integration tests with a proxy or fault-injecting network to simulate **packet loss, latency, TCP blackholes, resets, NAT timeouts, and an application server that stops processing**. Measure actual detection times, reconnect counts, false positives, PING/PONG latency, and EventLoop CPU impact. `EmbeddedChannel` cannot replace testing kernel TCP keepalive behavior.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-| Nhận định hoặc cách triển khai sai | Hệ quả | Cách xử lý |
+| Misconception or Faulty Implementation | Consequence | Fix |
 |---|---|---|
-| Bật `SO_KEEPALIVE` thì server sẽ trả PONG mỗi 5 giây | Nhầm cơ chế kernel với protocol | Cấu hình heartbeat ở tầng ứng dụng và đo deadline |
-| `channel.isActive()` là bằng chứng peer khỏe | Có thể gặp half-open hoặc mạng blackhole | Kiểm tra heartbeat/request timeout |
-| Cứ có inbound message là PONG hợp lệ | Bỏ sót lỗi của cơ chế heartbeat | Ghép PONG với request ID cụ thể |
-| Dùng `IdleStateHandler` là tự đóng socket và reconnect | Bỏ thiếu xử lý `IdleStateEvent` | Viết handler, timer và quản lý lifecycle |
-| Gửi PING liên tiếp dù chưa có PONG | Queue, traffic và memory tăng không kiểm soát | Giới hạn 1 hoặc vài PING in-flight |
-| Reconnect ngay lập tức từ mọi callback lỗi | Gây storm và kết nối trùng | Một scheduler quản lý backoff, jitter |
-| Gửi PONG trực tiếp sau khi nhận byte bất kỳ | Chưa xác nhận frame, thứ tự, ID | Decode frame và validate protocol |
-| Cho rằng heartbeat chứng minh database đã commit | Đánh đồng liveness với nghiệp vụ | Dùng ACK nghiệp vụ/idempotency và health check riêng |
+| Enabling `SO_KEEPALIVE` means the server replies PONG every 5 seconds | Confusing kernel mechanism with protocol | Configure application-layer heartbeats and measure deadlines |
+| `channel.isActive()` proves the peer is healthy | Misses half-open or blackholed links | Check heartbeats/request timeouts |
+| Any inbound message counts as a valid PONG | Misses failures in heartbeat processing | Match PONG to specific request ID |
+| Using `IdleStateHandler` auto-closes the socket and reconnects | Fails to handle `IdleStateEvent` | Write handler, timers, and lifecycle management |
+| Sending consecutive PINGs without receiving PONG | Queues, traffic, and memory grow unchecked | Limit to 1 or a few in-flight PINGs |
+| Reconnecting immediately from every error callback | Causes storms and duplicate connections | Single scheduler managing backoff and jitter |
+| Sending PONG immediately upon receiving any bytes | Frame, ordering, and ID unverified | Decode frames and validate protocol |
+| Assuming heartbeats prove the database committed | Equating liveness with business logic | Use business ACKs/idempotency and dedicated health checks |
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercise
 
-**Bối cảnh:** 5.000 thiết bị IoT dùng TCP/TLS duy trì kết nối đến server Netty. Thiết bị có thể mất sóng vài chục giây; LB cắt kết nối rảnh sau một khoảng thời gian được cấu hình; server yêu cầu phát hiện thiết bị mất liên lạc trong khoảng thời gian đủ ngắn để cảnh báo.
+**Scenario:** 5,000 IoT devices maintain TCP/TLS connections to a Netty server. Devices can lose signal for tens of seconds; the LB drops idle connections after a configured interval; the server must detect unreachable devices quickly enough to raise alerts.
 
-Hãy thiết kế và giải thích:
+Design and explain:
 
-1. `SO_KEEPALIVE` nên bật hay không, và vì sao vẫn cần kiểm tra heartbeat application?
-2. Khoảng gửi PING, deadline PONG và số lần sai được chấp nhận dựa trên SLA cảnh báo, idle timeout của LB, độ trễ p99 và chi phí pin/lưu lượng như thế nào?
-3. Khi nhận `PONG 102` nhưng đang chờ `PONG 103`, server có nên đánh dấu kết nối khỏe không?
-4. Khi client reconnect sau timeout nhưng tác vụ điều khiển thiết bị trước đó chưa có ACK nghiệp vụ, có được gửi lại lệnh ngay không?
-5. Những chỉ số nào cần đưa vào dashboard để phân biệt hỏng mạng, EventLoop quá tải và worker nghiệp vụ đang nghẽn?
+1. Should `SO_KEEPALIVE` be enabled or not, and why are application heartbeat checks still necessary?
+2. How should the PING interval, PONG deadline, and tolerated missed counts be chosen based on alerting SLA, LB idle timeout, p99 latency, and battery/traffic cost?
+3. When receiving `PONG 102` while waiting for `PONG 103`, should the server mark the connection healthy?
+4. When a client reconnects after a timeout while a previous device-control command lacks a business ACK, may it immediately resend the command?
+5. Which metrics belong on a dashboard to distinguish network failure, EventLoop overload, and congested business workers?
 
-**Gợi ý:** bật TCP keepalive nếu phù hợp hệ điều hành để bổ sung kiểm tra transport, nhưng yêu cầu quan sát application liveness cần PING/PONG có ID và deadline. PONG cũ không xác nhận lần hiện tại. Chỉ retry lệnh có side effect khi đã xác định được cơ chế idempotency/khôi phục trạng thái. Kết hợp metric heartbeat RTT, timeout, reconnect, queue worker, EventLoop lag, channel writability và request latency để chẩn đoán.
+**Hints:** enable TCP keepalive if suitable for the OS as a supplementary transport check, but observing application liveness requires ID-tagged PING/PONG with deadlines. An old PONG does not confirm the current check. Only retry commands with side effects once idempotency/state recovery is established. Combine heartbeat RTT, timeouts, reconnects, worker queues, EventLoop lag, channel writability, and request latency metrics for diagnosis.
 
-## 12. Ghi nhớ khi thiết kế phục hồi kết nối
+## 12. Key Takeaways for Designing Connection Recovery
 
-**TCP keepalive trả lời câu hỏi đường TCP có còn đáp ứng probe ở tầng kernel không; application heartbeat trả lời câu hỏi thành phần nhận PING có còn xử lý được bước giao thức ấy không.** Cả hai đều không thay thế được xác nhận thành công của nghiệp vụ. Khi triển khai Netty, hãy định nghĩa frame và ID, đặt timer không blocking trên EventLoop, kiểm soát queue/ByteBuf, phân biệt idle với timeout PONG, và gắn tín hiệu mất kết nối với quy trình reconnect có backoff, khôi phục state và xử lý request chưa xác nhận.
+**TCP keepalive answers whether the TCP path still responds to kernel-level probes; application heartbeat answers whether the component receiving PING still processes that protocol step.** Neither replaces business success confirmation. When implementing in Netty, define frames and IDs, place non-blocking timers on the EventLoop, control queues/`ByteBuf`, separate idleness from PONG timeouts, and wire disconnection signals into a backoff reconnect flow that restores state and handles unconfirmed requests.

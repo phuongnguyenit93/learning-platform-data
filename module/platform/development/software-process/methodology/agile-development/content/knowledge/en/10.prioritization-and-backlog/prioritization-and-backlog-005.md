@@ -1,964 +1,964 @@
-# Làm rõ và phân nhỏ hạng mục trước khi chọn thực hiện
+# Clarifying and Splitting Backlog Items Before Selection
 
-Một nhóm phát triển nền tảng học trực tuyến có hạng mục đầu tiên trong backlog: **“Xây hệ thống đăng ký khóa học”**. Hạng mục được đánh dấu ưu tiên cao vì nhiều học viên cần tính năng này. Trong Sprint Planning, mọi người mới bắt đầu hỏi: đăng ký khóa miễn phí hay trả phí, có cần tài khoản không, khi thanh toán thất bại thì sao, quyền truy cập được cấp khi nào, và có phải kết nối ngay với cổng thanh toán thật không? Cuộc họp kéo dài nhưng nhóm vẫn chưa biết có thể hoàn tất phần nào trong Sprint.
+A team building an online learning platform has the top item in its backlog: **“Build a course registration system.”** The item is marked high priority because many learners need it. Only during Sprint Planning do people begin asking: free or paid courses, is an account required, what happens if payment fails, when is access granted, and do we have to integrate a live payment gateway right away? The meeting drags on, yet the team still does not know which part can be finished in the Sprint.
 
-Đây là một vấn đề phổ biến của quản lý yêu cầu thích ứng: **hạng mục có giá trị nhưng còn quá rộng, quá mơ hồ hoặc mang nhiều phụ thuộc để đưa vào thực hiện một cách có trách nhiệm**. Nếu lựa chọn quá sớm, nhóm dễ làm sai nhu cầu, liên tục chờ quyết định, hoặc kết thúc với nhiều phần kỹ thuật chưa tạo được khả năng sử dụng. Ngược lại, cố phân tích mọi hạng mục trong nhiều tháng cũng làm backlog cồng kềnh và tốn công khi ưu tiên thay đổi.
+This is a common issue in adaptive requirements management: **an item has value, yet remains too broad, vague, or laden with dependencies to pull responsibly into execution**. Selecting too early causes teams to miss real needs, wait repeatedly for decisions, or end up with technical pieces that deliver no usable capability. Conversely, trying to analyze every item months ahead bloats the backlog and wastes effort when priorities shift.
 
-Trong Agile, giải pháp là **làm rõ và phân nhỏ có chọn lọc, đúng thời điểm, vừa đủ để quyết định bước tiếp theo**. Những hạng mục gần được thực hiện cần hiểu sâu hơn; những ý tưởng xa hoặc chưa chắc có giá trị vẫn có thể ở mức tổng quan. Nhóm làm rõ vấn đề, chia theo những lát cắt có thể kiểm chứng, xử lý bất định quan trọng và lựa chọn dựa trên mục tiêu, giá trị, rủi ro, năng lực thực tế.
+In Agile, the solution is **selective, just-in-time clarification and splitting—just enough to decide the next step**. Items close to execution need deeper understanding; distant ideas or unproven value propositions can stay high-level. Teams clarify the problem, split into verifiable slices, address key uncertainties, and select based on goals, value, risk, and real capacity.
 
-Bài thuộc chương **Ưu tiên và backlog** của module **AGILE_DEVELOPMENT**. Nội dung kết nối user story và Product Backlog với Scrum, Kanban, các thực hành kỹ thuật của XP và phép đo dòng công việc, giúp đội giao sản phẩm tăng dần, nhận phản hồi sớm và cải tiến liên tục.
+This lesson belongs to the **Prioritization and Backlog** chapter of the **AGILE_DEVELOPMENT** module. It connects user stories and the Product Backlog with Scrum, Kanban, XP technical practices, and workflow metrics, helping teams deliver incrementally, get early feedback, and continuously improve.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **ý tưởng**, **hạng mục backlog**, **backlog refinement**, **ưu tiên**, **lựa chọn thực hiện**, **tiêu chí chấp nhận** và **Definition of Done**.
-2. Đặt những câu hỏi cần thiết để làm rõ một hạng mục trước khi nhóm quyết định có đưa vào thực hiện hay không.
-3. Nhận biết hạng mục quá lớn, phụ thuộc phức tạp hoặc chưa đủ bằng chứng; chọn cách xử lý phù hợp thay vì ước lượng tùy tiện.
-4. Phân nhỏ theo **lát cắt chức năng xuyên suốt** để tạo Increment có thể kiểm tra, đồng thời phân biệt với việc chia ngang theo tầng kỹ thuật.
-5. Vận dụng các cách chia theo luồng thao tác, quy tắc nghiệp vụ, biến thể, phạm vi dữ liệu và mức bất định mà vẫn bảo vệ chất lượng.
-6. Áp dụng nguyên tắc của Scrum trong refinement và Sprint Planning, đồng thời hiểu cách chính sách replenishment và WIP của Kanban liên quan đến hạng mục sẵn sàng.
-7. Sử dụng một ví dụ thực tế để chuyển yêu cầu lớn thành các hạng mục nhỏ, tiêu chí chấp nhận, bằng chứng cần kiểm chứng và quyết định lựa chọn tiếp theo.
+1. Distinguish **ideas**, **backlog items**, **backlog refinement**, **prioritization**, **selection for execution**, **acceptance criteria**, and **Definition of Done**.
+2. Ask the right questions to clarify an item before the team decides whether to bring it into execution.
+3. Recognize overly large items, complex dependencies, or insufficient evidence; pick an appropriate response rather than guessing estimates.
+4. Split by **vertical functional slices** to create inspectable Increments while distinguishing them from horizontal technical-layer splits.
+5. Apply splitting techniques by user flow, business rules, variants, data scope, and uncertainty while protecting quality.
+6. Apply Scrum principles in refinement and Sprint Planning, and understand how Kanban replenishment and WIP policies relate to ready items.
+7. Walk through a practical example turning a broad requirement into small items, acceptance criteria, validation evidence, and next selection decisions.
 
-## 1. Vì sao phải làm rõ trước khi chọn thực hiện?
+## 1. Why clarify before selecting work?
 
-**Product Backlog** trong Scrum là danh sách công việc mới nổi, được sắp xếp theo thứ tự, nhằm cải thiện sản phẩm. Nó thay đổi khi nhóm hiểu thêm về người dùng, thị trường, công nghệ, rủi ro và cơ hội. Một hạng mục trong danh sách có thể bắt đầu bằng một ý tưởng ngắn; khi đến gần thời điểm thực hiện, nó cần được làm rõ để Developers có thể đánh giá và triển khai.
+In Scrum, the **Product Backlog** is an emergent, ordered list of work needed to improve the product. It evolves as the team learns about users, the market, technology, risks, and opportunities. An item may start as a short idea; as it nears execution, it needs clarification so Developers can evaluate and implement it.
 
-Trong một quy trình khác như Kanban, danh sách yêu cầu vẫn cần được làm rõ trước khi được **kéo** vào luồng công việc theo chính sách đã thống nhất, dù không có Sprint. Tên gọi của các cột và buổi họp có thể khác nhau; vấn đề cốt lõi giống nhau: **chỉ bắt đầu khi hiểu đủ việc cần làm và có khả năng tiến đến trạng thái hoàn tất**.
+In another workflow such as Kanban, requests still must be clarified before being **pulled** into the workflow under agreed policies, even without Sprints. Column names and meeting styles may differ, while the core principle stays the same: **start only when there is enough clarity on what to build and a path to completion**.
 
-### 1.1. Điều gì xảy ra khi chọn hạng mục quá sớm?
+### 1.1. What happens when items are selected too early?
 
-| Dấu hiệu | Hệ quả có thể xảy ra | Ví dụ |
-|---|---|---|
-| Mục tiêu không rõ | Xây đúng chức năng được yêu cầu nhưng không giải quyết vấn đề | Làm chatbot dù người dùng chủ yếu gặp lỗi thông báo không rõ |
-| Phạm vi không có ranh giới | Công việc mở rộng liên tục, khó dự báo | “Thanh toán” bao gồm mọi loại thẻ, hoàn tiền, hóa đơn và đối soát |
-| Thiếu tiêu chí chấp nhận | Mỗi người hiểu “xong” khác nhau | Giao diện báo thành công ngay cả khi backend chưa lưu đơn |
-| Phụ thuộc chưa phát hiện | Ticket bị chặn giữa lúc đang làm | Cổng thanh toán chưa có môi trường thử nghiệm |
-| Bất định kỹ thuật lớn | Ước lượng thiếu căn cứ, sửa lại nhiều | Chưa biết hệ thống cũ có hỗ trợ phân quyền theo khóa hay không |
-| Hạng mục chia theo bộ phận | Nhiều việc hoàn tất riêng lẻ nhưng chưa có chức năng chạy xuyên suốt | UI xong ở Sprint này, API xong Sprint sau, kiểm thử tích hợp để cuối quý |
-| Quá nhiều việc cùng bắt đầu | Tăng chuyển ngữ cảnh, chờ đợi và giảm khả năng nhận phản hồi sớm | Mười hạng mục đang phát triển, không hạng mục nào hoàn tất |
+| Symptom | Likely Consequence | Example |
+| --- | --- | --- |
+| Unclear goal | Build the requested feature accurately without solving the problem | Build a chatbot when users mainly face unclear error messages |
+| Unbounded scope | Work keeps expanding, hard to forecast | “Payments” ends up covering every card type, refunds, invoicing, and reconciliation |
+| Missing acceptance criteria | Each person defines “done” differently | UI reports success even when backend fails to save the order |
+| Undiscovered dependencies | Ticket gets blocked mid-work | Payment gateway has no sandbox environment |
+| High technical uncertainty | Baseless estimates, heavy rework | Unsure if legacy system supports per-course authorization |
+| Split by department | Isolated tasks finish without end-to-end functionality | UI finishes this Sprint, API next Sprint, integration testing end of quarter |
+| Too much started at once | High context switching, waiting, slow early feedback | Ten items in progress, zero items completed |
 
-### 1.2. Làm rõ không phải viết đặc tả hoàn chỉnh cho mọi ý tưởng
+### 1.2. Clarifying does not mean writing full specs for every idea
 
-Một backlog có thể chứa hàng chục hoặc hàng trăm ý tưởng với độ ưu tiên thay đổi. Nếu đội phân tích chi tiết mọi item rồi mới viết code, nhiều công sức sẽ lãng phí khi giả thuyết sản phẩm thay đổi. **Refinement là hoạt động lặp lại**, được thực hiện theo mức cần thiết đối với những hạng mục có khả năng được chọn sớm.
+A backlog may hold dozens or hundreds of ideas whose priorities shift. If the team specifies every item in detail before coding, large amounts of work are wasted when product hypotheses change. **Refinement is an iterative activity**, applied proportionately to items likely to be selected soon.
 
-Một cách phân tầng thực dụng:
+A practical tiering approach:
 
-- **Ý tưởng xa:** nêu đối tượng, vấn đề và giá trị kỳ vọng; có thể chưa cần AC hay ước lượng chi tiết.
-- **Hạng mục đang được cân nhắc:** làm rõ giả thuyết, lợi ích, rủi ro, phụ thuộc và những phương án chia nhỏ.
-- **Hạng mục có khả năng được chọn sớm:** thống nhất phạm vi, ví dụ hành vi, tiêu chí chấp nhận, điều kiện chất lượng, điểm chưa chắc và cách kiểm chứng cần thiết.
-- **Hạng mục đang làm:** tiếp tục trao đổi và thích ứng khi phát hiện thông tin mới, nhưng minh bạch thay đổi về phạm vi, mục tiêu và chất lượng.
+- **Distant ideas:** state target user, problem, and expected value; detailed AC or estimates may not be needed yet.
+- **Items under consideration:** clarify hypothesis, benefits, risks, dependencies, and splitting options.
+- **Items likely to be selected soon:** align on scope, behavioral examples, acceptance criteria, quality conditions, unknowns, and needed verification.
+- **Items in progress:** continue discussing and adapting as new facts surface, keeping changes to scope, goals, and quality transparent.
 
-Đừng xem những tầng này là bốn cột bắt buộc của Scrum. Chúng là ví dụ về cách phân bổ công sức làm rõ theo mức độ gần và độ không chắc chắn của quyết định.
+Do not treat these tiers as four mandatory Scrum columns. They illustrate how to allocate clarification effort according to proximity and decision uncertainty.
 
-## 2. Phân biệt làm rõ, sắp ưu tiên và lựa chọn thực hiện
+## 2. Distinguishing clarification, prioritization, and selection
 
-Ba hoạt động liên quan nhưng có mục đích khác nhau:
+Three related activities serve different purposes:
 
-| Hoạt động | Câu hỏi chủ đạo | Kết quả mong muốn |
-|---|---|---|
-| **Làm rõ / refinement** | Chúng ta có hiểu đủ về nhu cầu, phạm vi, tiêu chí, độ lớn và rủi ro của hạng mục không? | Hạng mục minh bạch hơn, được chia nhỏ hoặc bổ sung thông tin để ra quyết định |
-| **Sắp xếp ưu tiên / ordering** | Trong các lựa chọn hiện có, cái gì nên được xem xét trước vì giá trị, rủi ro, phụ thuộc hoặc nghĩa vụ? | Một thứ tự có lý do và có thể thay đổi khi có bằng chứng mới |
-| **Lựa chọn / selection** | Với mục tiêu và năng lực hiện tại, nhóm nên bắt đầu những hạng mục cụ thể nào? | Công việc được chọn có khả năng tiến đến hoàn tất, tạo phản hồi và phục vụ mục tiêu |
+| Activity | Guiding Question | Desired Outcome |
+| --- | --- | --- |
+| **Clarification / refinement** | Do we understand enough about the item's need, scope, criteria, size, and risk? | Item becomes more transparent, split, or enriched for decision-making |
+| **Ordering / prioritization** | Among current options, what should be considered first for value, risk, dependency, or obligation? | A justified order adaptable to new evidence |
+| **Selection** | Given current goals and capacity, which specific items should the team start? | Selected work has a path to completion, generates feedback, and serves the goal |
 
-**Ưu tiên cao không tự động nghĩa là sẵn sàng.** Ví dụ, “hỗ trợ thanh toán” có giá trị và cấp bách nhưng chưa có thông tin về đối tác, bảo mật hoặc quy tắc giao dịch. Nhóm có thể ưu tiên một lát cắt kiểm chứng tích hợp hoặc một hoạt động tìm hiểu rủi ro trước, thay vì đưa cả một hạng mục không rõ phạm vi vào Sprint.
+**High priority does not automatically mean ready.** For example, “support payments” is valuable and urgent yet lacks partner details, security clarity, or transaction rules. The team can prioritize an integration-validation slice or risk-discovery task first instead of pulling an ill-defined mega-item into a Sprint.
 
-**Sẵn sàng cũng không tự động nghĩa là nên làm ngay.** Một thay đổi giao diện rất rõ ràng, dễ ước lượng và có đầy đủ AC vẫn có thể xếp sau việc sửa lỗi truy cập nghiêm trọng hoặc hoàn thiện chức năng phục vụ Product Goal.
+**Ready also does not automatically mean do it right away.** A crystal-clear, easily estimated UI tweak with complete AC may still wait behind fixing a critical access bug or completing work toward the Product Goal.
 
-### 2.1. Refinement trong Scrum là hoạt động liên tục
+### 2.1. Refinement in Scrum is an ongoing activity
 
-Theo Scrum Guide 2020, Product Backlog refinement là việc **chia nhỏ và định nghĩa rõ hơn các Product Backlog Items**. Đây là hoạt động thường xuyên để bổ sung những chi tiết như mô tả, thứ tự và độ lớn. Scrum không quy định một cuộc họp refinement bắt buộc với thời lượng cố định.
+Per the 2020 Scrum Guide, Product Backlog refinement is the act of **breaking down and further defining Product Backlog Items** into smaller, more precise items. It is an ongoing activity to add details such as description, order, and size. Scrum does not prescribe a mandatory refinement meeting with a fixed duration.
 
-Trong Scrum:
+In Scrum:
 
-- **Product Owner** chịu trách nhiệm quản lý Product Backlog hiệu quả, bao gồm việc phát triển và truyền đạt Product Goal, tạo sự minh bạch và sắp xếp Product Backlog Items.
-- **Developers** chịu trách nhiệm xác định độ lớn của Product Backlog Items. Product Owner có thể giúp làm rõ và thương lượng các phương án để giảm độ lớn hoặc rủi ro.
-- **Scrum Team** trao đổi với nhau và stakeholders phù hợp để giảm bất định về giá trị, hành vi và khả năng triển khai.
-- Những hạng mục có thể được Scrum Team hoàn tất trong một Sprint được coi là đủ điều kiện để lựa chọn tại **Sprint Planning**; hiểu biết về điều này thường được hình thành qua refinement.
+- **Product Owner** is accountable for effective Product Backlog management, including developing and communicating the Product Goal, ensuring transparency, and ordering Product Backlog Items.
+- **Developers** are accountable for sizing Product Backlog Items. The Product Owner may help clarify and negotiate trade-offs to reduce size or risk.
+- **The Scrum Team** collaborates with appropriate stakeholders to reduce uncertainty around value, behavior, and feasibility.
+- Items the Scrum Team can complete within one Sprint are deemed ready for selection in **Sprint Planning**; shared understanding for this typically emerges through refinement.
 
-Không có một vai trò Scrum chính thức tên là “người duyệt Ready”. Một **Definition of Ready** nội bộ có thể là thỏa thuận hữu ích, nhưng Scrum Guide không bắt buộc artifact hoặc commitment như vậy. Đừng biến checklist thành cổng cứng khiến đội từ chối trao đổi hoặc trì hoãn công việc quan trọng.
+There is no official Scrum role called “Ready approver.” An internal **Definition of Ready** can be a helpful agreement, yet the Scrum Guide requires no such artifact or commitment. Do not turn checklists into rigid gates that block collaboration or stall vital work.
 
-### 2.2. Trong Kanban, tiêu chí kéo việc phải minh bạch
+### 2.2. In Kanban, pull criteria must be explicit
 
-Nhóm dùng Kanban có thể định nghĩa **điểm cam kết (commitment point)** hoặc chính sách kéo việc vào hệ thống theo cách vận hành của mình. Ví dụ, một yêu cầu chỉ được kéo từ “Lựa chọn” sang “Đang thực hiện” khi:
+A team using Kanban can define a **commitment point** or pull policies suited to their operations. For example, a request is only pulled from “Selected” to “In Progress” when:
 
-- Mục tiêu hoặc tác dụng mong muốn đủ rõ.
-- Người cần đưa ra quyết định nghiệp vụ đã được xác định.
-- Phụ thuộc quan trọng được làm rõ hoặc có cách xử lý.
-- Có cách biết công việc hoàn tất theo chính sách chất lượng.
-- WIP và năng lực hệ thống cho phép kéo thêm việc.
+- The goal or intended effect is clear enough.
+- The business decision-maker is identified.
+- Key dependencies are clarified or have a handling plan.
+- How completion is verified under quality policy is clear.
+- WIP limits and system capacity allow pulling more work.
 
-Chính sách cần được kiểm tra và cải tiến, đặc biệt nếu mục tiêu dịch vụ bị ảnh hưởng bởi quá nhiều chờ đợi hoặc hạng mục mơ hồ. Kanban không đòi hỏi phải có Sprint Planning mới có thể bổ sung công việc vào luồng.
+Policies should be inspected and improved, especially if service targets suffer from long wait times or vague items. Kanban does not require Sprint Planning to introduce work into the flow.
 
-## 3. Bảy nhóm câu hỏi để làm rõ một hạng mục
+## 3. Seven question groups to clarify an item
 
-Khi nhận một yêu cầu như “Làm trang quản lý đơn hàng”, đội có thể dùng bảy nhóm câu hỏi dưới đây. Không cần hỏi tất cả ở mọi hạng mục; chọn những câu phù hợp rủi ro và mục tiêu.
+When receiving a request such as “Build an order management page,” teams can draw on seven question sets. Do not ask every question on every item; pick those suited to the risks and goals.
 
-### 3.1. Người dùng, vấn đề và giá trị
+### 3.1. Users, problems, and value
 
-- Ai thực sự gặp vấn đề: người mua, nhân viên hỗ trợ, quản trị viên hay đối tác?
-- Họ cần hoàn thành **công việc gì**, trong tình huống nào?
-- Trở ngại hiện tại đã được quan sát hay chỉ là giả định?
-- Nếu giải quyết tốt, hành vi hoặc năng lực nào sẽ thay đổi?
-- Có dữ liệu, phản hồi, ticket hỗ trợ hoặc quan sát nào làm căn cứ không?
+- Who actually faces the problem: buyer, support staff, admin, or partner?
+- What **job** do they need to complete, and in what context?
+- Has the current obstacle been observed or merely assumed?
+- If solved well, what behavior or capability changes?
+- What data, feedback, support tickets, or observations back this up?
 
-Một user story minh họa:
+An illustrative user story:
 
-> **Là** học viên đã thanh toán, **tôi muốn** tự xem trạng thái đơn đăng ký khóa học **để** biết khi nào có thể bắt đầu học mà không phải liên hệ hỗ trợ.
+> **As a** learner who paid, **I want** to view my course enrollment order status myself **so that** I know when I can start learning without contacting support.
 
-Story này tạo hướng trao đổi, không phải đặc tả đầy đủ. Nhóm vẫn phải làm rõ “trạng thái đơn” bao gồm những trạng thái nào và ai được xem.
+This story starts a conversation, not a full specification. The team still needs to clarify which statuses “order status” includes and who can view them.
 
-### 3.2. Phạm vi và những gì chưa nằm trong lát cắt
+### 3.2. Scope and what is left out of the slice
 
-- Hành vi nhỏ nhất có thể dùng hoặc kiểm chứng là gì?
-- Những trường hợp nào **bắt buộc** để hành vi này đúng và an toàn?
-- Những biến thể nào có thể ưu tiên sau?
-- Điều gì chưa được quyết định nhưng có thể ảnh hưởng lớn đến thiết kế?
-- Có phạm vi nào được đưa vào vì “sẵn tiện” mà không phục vụ mục tiêu gần?
+- What is the smallest usable or verifiable behavior?
+- Which cases are **mandatory** for this behavior to be correct and safe?
+- Which variants can be prioritized later?
+- What remains undecided that could heavily impact design?
+- Is any scope creeping in “while we're at it” without serving near-term goals?
 
-Ví dụ, bản đầu có thể chỉ hỗ trợ **xem trạng thái của một đơn đã tồn tại**, chưa cần xuất hóa đơn, chỉnh sửa thông tin thanh toán, hoàn tiền hoặc báo cáo đa cửa hàng.
+For example, the initial version might only support **viewing the status of an existing order**, excluding invoice exports, editing payment details, refunds, or multi-store reporting.
 
-### 3.3. Quy tắc nghiệp vụ và hành vi quan sát được
+### 3.3. Business rules and observable behavior
 
-- Khi thao tác thành công, dữ liệu và giao diện thay đổi thế nào?
-- Trạng thái nào là hợp lệ hoặc không hợp lệ?
-- Có thao tác lặp, dữ liệu trùng, hết hạn, mất mạng hay lỗi phụ thuộc không?
-- Ai được quyền đọc hoặc sửa dữ liệu?
-- Có trường hợp ngoại lệ nào nếu bỏ qua sẽ gây lỗi nghiêm trọng?
+- When an action succeeds, how do data and UI change?
+- Which state transitions are valid or invalid?
+- Could duplicate clicks, duplicate data, timeouts, dropped connections, or dependency failures happen?
+- Who is authorized to read or modify the data?
+- What edge cases would cause serious defects if skipped?
 
-Các câu trả lời giúp viết **tiêu chí chấp nhận** thay vì chỉ mô tả các nút hoặc thành phần kỹ thuật.
+The answers help write **acceptance criteria** rather than just listing buttons or technical components.
 
-### 3.4. Dữ liệu, tích hợp và phụ thuộc
+### 3.4. Data, integration, and dependencies
 
-- Nguồn dữ liệu nào là nguồn sự thật đáng tin?
-- Có kết nối API, hệ thống cũ, nhà cung cấp hoặc môi trường thử nghiệm chưa sẵn không?
-- Có cần chuyển đổi dữ liệu hoặc giữ tương thích với phiên bản hiện tại?
-- Quyền truy cập, cấu hình và đầu mối phối hợp đã sẵn có chưa?
-- Nếu phụ thuộc chưa giải quyết kịp, có lát cắt thay thế trung thực và an toàn không?
+- Which data source is the reliable source of truth?
+- Are required APIs, legacy systems, providers, or test environments unavailable?
+- Is data migration or backward compatibility with current versions needed?
+- Are credentials, configurations, and points of contact ready?
+- If a dependency isn't ready in time, is there an honest, safe fallback slice?
 
-Ví dụ, nếu muốn hiển thị “Đã thanh toán”, nhóm phải biết trạng thái đáng tin lấy từ đâu. Không thể chỉ giả định rằng người dùng đã nhấn nút “Thanh toán” nghĩa là giao dịch thành công.
+For instance, to display “Paid,” the team must know where authoritative status comes from. Never assume clicking a “Pay” button means the transaction succeeded.
 
-### 3.5. Chất lượng và ràng buộc
+### 3.5. Quality and constraints
 
-- Có yêu cầu về bảo mật, riêng tư, khả năng truy cập, hiệu năng hoặc độ tin cậy nào?
-- Có nghĩa vụ pháp lý, hợp đồng hoặc tiêu chuẩn tổ chức cần đáp ứng?
-- Điều gì thuộc **Definition of Done** chung, điều gì là **tiêu chí chấp nhận** riêng?
-- Nếu một kiểm tra chưa thể thực hiện, điều đó ảnh hưởng thế nào đến khả năng gọi Done?
+- What security, privacy, accessibility, performance, or reliability requirements apply?
+- Are there legal, contractual, or organizational standards to meet?
+- What belongs in the shared **Definition of Done** vs. item-specific **acceptance criteria**?
+- If a check cannot yet be run, how does that affect calling the item Done?
 
-Không nên chọn một lát cắt “nhỏ” bằng cách bỏ phần phân quyền cần thiết hoặc để người dùng thấy trạng thái giao dịch sai.
+Never carve out a “small” slice by omitting needed authorization checks or showing users inaccurate transaction states.
 
-### 3.6. Bằng chứng kiểm chứng và phản hồi
+### 3.6. Verification evidence and feedback
 
-- Làm thế nào biết hành vi đã đúng: unit, integration, API, end-to-end, kiểm thử khám phá hay kiểm tra accessibility?
-- Những dữ liệu hoặc môi trường nào cần có để kiểm chứng?
-- Ai sẽ kiểm tra Increment và ở thời điểm nào?
-- Sau khi giao, tín hiệu nào cho biết người dùng thực sự được lợi?
-- Điều gì sẽ khiến chúng ta đổi thứ tự ưu tiên hoặc giải pháp?
+- How do we verify correctness: unit, integration, API, end-to-end, exploratory testing, or accessibility checks?
+- What test data or environments are required?
+- Who inspects the Increment and when?
+- After delivery, what signals indicate users genuinely benefited?
+- What would cause us to reorder priorities or change the solution?
 
-Phần mềm đạt tiêu chí kỹ thuật cho thấy **đầu ra** hoạt động như mong đợi. Kết quả người dùng vẫn phải được quan sát qua hành vi, phản hồi và bối cảnh thực tế.
+Software passing technical checks shows the **output** works as intended. User outcomes still require observing behavior, feedback, and real-world context.
 
-### 3.7. Độ lớn, bất định và khả năng hoàn tất
+### 3.7. Size, uncertainty, and ability to finish
 
-- Đội đã hiểu đủ để Developers đánh giá độ lớn chưa?
-- Có thể đưa lát cắt này đến chuẩn Done trong khoảng thời gian lựa chọn không?
-- Điều gì tạo ra phần lớn bất định: nhu cầu, kỹ thuật, dữ liệu, tích hợp hay phê duyệt?
-- Đâu là một thử nghiệm hoặc nhiệm vụ khám phá có thời hạn giúp giảm bất định?
-- Nếu mục quá lớn, có cách chia để mỗi phần tạo bằng chứng độc lập không?
+- Does the team understand enough for Developers to assess size?
+- Can this slice reach Done within the selection window?
+- What drives most uncertainty: demand, engineering, data, integration, or approvals?
+- What timeboxed experiment or discovery task reduces uncertainty?
+- If too large, how can it be split so each part yields independent evidence?
 
-Không nên hỏi “ước lượng chính xác bao nhiêu ngày?” khi đội còn chưa thống nhất chức năng. **Độ bất định cao là thông tin quản trị có ích**, không phải lý do chọn một con số cho đủ biểu mẫu.
+Do not ask “how many exact days will this take?” when the team has not even agreed on functionality. **High uncertainty is useful management information**, not a reason to invent a number to fill a form.
 
-## 4. Tiêu chí chấp nhận giúp xác định ranh giới “xong”
+## 4. Acceptance criteria define the boundaries of “working right”
 
-Một backlog item nhỏ vẫn có thể mơ hồ nếu chưa biết điều gì được xem là đúng. **Acceptance criteria (AC)** nên diễn đạt hành vi có thể quan sát trong bối cảnh cụ thể, bao gồm trường hợp thành công và rủi ro quan trọng.
+Even a small backlog item stays vague if nobody knows what counts as correct. **Acceptance criteria (AC)** should express observable behavior in specific contexts, covering both happy paths and critical risks.
 
-Ví dụ với hạng mục **“Xem trạng thái đơn đăng ký khóa học”**:
+Example for **“View course enrollment order status”**:
 
-| ID | Tiêu chí chấp nhận minh họa |
+| ID | Illustrative Acceptance Criterion |
 |---|---|
-| AC-01 | Học viên đã đăng nhập xem được danh sách đơn của chính mình với trạng thái hiện tại theo nguồn dữ liệu đáng tin. |
-| AC-02 | Khi đơn đang chờ xác nhận thanh toán, giao diện thể hiện trạng thái “Đang xử lý”, không tự nhận “Đã thanh toán”. |
-| AC-03 | Khi thanh toán đã được xác nhận hợp lệ, trạng thái đơn phản ánh kết quả và chỉ hiển thị quyền học khi việc cấp quyền đã hoàn tất theo quy tắc sản phẩm. |
-| AC-04 | Học viên không thể xem hoặc truy vấn đơn của tài khoản khác qua giao diện hoặc API liên quan. |
-| AC-05 | Khi dịch vụ trạng thái tạm lỗi, giao diện hiển thị tình huống không thể tải và cách thử lại phù hợp, không hiển thị dữ liệu cũ như kết quả chắc chắn mới nhất. |
-| AC-06 | Thông tin trạng thái và các điều khiển liên quan đáp ứng yêu cầu khả năng truy cập của sản phẩm. |
+| AC-01 | Logged-in learners see only their own order list with current status from the authoritative data source. |
+| AC-02 | While payment confirmation is pending, the UI displays “Processing,” never assuming “Paid.” |
+| AC-03 | Once payment is validly confirmed, order status reflects the result and learning access appears only after entitlement provisioning completes per product rules. |
+| AC-04 | Learners cannot view or query orders belonging to other accounts via UI or related APIs. |
+| AC-05 | When the status service temporarily fails, the UI shows a load failure state with an appropriate retry option, rather than displaying stale data as confirmed current state. |
+| AC-06 | Status details and related controls meet the product's accessibility requirements. |
 
-Đây là **ví dụ để học**, không phải quy tắc hoàn chỉnh cho sản phẩm thanh toán thực tế. Cần làm rõ các trạng thái cụ thể theo mô hình dữ liệu, chính sách hoàn tiền, giới hạn thời gian đồng bộ, bảo mật và các hệ thống liên quan.
+This is a **learning example**, not a complete specification for a live payment system. Concrete statuses must match data models, refund policies, sync windows, security, and linked systems.
 
-### 4.1. Đặc tả bằng ví dụ Given–When–Then
+### 4.1. Specification by example with Given–When–Then
 
-Khi các bên hiểu khác nhau về hành vi, có thể dùng ví dụ:
+When stakeholders interpret behavior differently, examples help:
 
 ~~~gherkin
-Feature: Xem trang thai don dang ky khoa hoc
+Feature: View course enrollment order status
 
-  Scenario: Don dang cho xac nhan thanh toan
-    Given hoc vien A da dang nhap
-    And don D cua A dang o trang thai cho xac nhan thanh toan
-    When A mo trang chi tiet don D
-    Then he thong hien thi trang thai dang xu ly
-    And he thong khong hien thi rang D da thanh toan
+  Scenario: Order awaiting payment confirmation
+    Given learner A is logged in
+    And order D of A is awaiting payment confirmation
+    When A opens the detail page for order D
+    Then the system displays the processing status
+    And the system does not show that D is paid
 
-  Scenario: Khong xem duoc don cua tai khoan khac
-    Given hoc vien A da dang nhap
-    And don E thuoc tai khoan B
-    When A co gang truy cap don E
-    Then he thong tu choi truy cap theo chinh sach
-    And khong de lo thong tin rieng cua don E
+  Scenario: Cannot view another account's order
+    Given learner A is logged in
+    And order E belongs to account B
+    When A attempts to access order E
+    Then the system denies access per policy
+    And no private details of order E are exposed
 ~~~
 
-Gherkin ở trên chỉ là **đặc tả minh họa**, chưa chứng minh có bài kiểm thử tự động được thực thi. Bằng chứng cần đến từ các phép kiểm tra thực sự chạy trên phiên bản và môi trường phù hợp.
+The Gherkin above is an **illustrative specification**, not proof that automated tests were executed. Evidence must come from checks actually run against an appropriate build and environment.
 
-### 4.2. AC, DoD và outcome có vai trò khác nhau
+### 4.2. AC, DoD, and outcomes serve distinct roles
 
-- **AC của hạng mục:** Hành vi nghiệp vụ nào cần đúng ở lát cắt này?
-- **Definition of Done:** Những tiêu chuẩn chất lượng chung nào áp dụng cho Increment trước khi được gọi là hoàn tất?
-- **Outcome:** Sau khi dùng sản phẩm, người dùng có hoàn thành việc của họ tốt hơn không?
+- **Item AC:** Which business behaviors must hold in this slice?
+- **Definition of Done:** Which shared quality standards apply to the Increment before it counts as complete?
+- **Outcome:** After using the product, do users accomplish their goals better?
 
-Ví dụ, một chức năng hiển thị trạng thái có thể đạt AC và DoD nhưng người dùng vẫn gọi hỗ trợ vì các nhãn “Đang xử lý” hoặc “Đã xác nhận” khó hiểu. Khi đó, **đầu ra có thể hoàn tất**, còn giả thuyết giá trị cần được kiểm tra và điều chỉnh qua backlog.
+For instance, a status screen might pass AC and DoD, yet users still call support because labels like “Processing” or “Confirmed” are confusing. In that case, the **output may be complete**, while the value hypothesis needs inspection and adjustment via the backlog.
 
-Không kéo outcome vào DoD theo cách khiến phần mềm không bao giờ có thể hoàn tất nếu chỉ số người dùng cần nhiều tuần để quan sát. Đồng thời, không bỏ qua DoD để sớm giao tính năng “cho có dữ liệu”.
+Do not pull outcomes into DoD in ways that make software permanently unfinishable when user metrics take weeks to observe. At the same time, never skip DoD just to ship a feature fast “to get data.”
 
-## 5. Phân nhỏ theo lát cắt chức năng xuyên suốt
+## 5. Splitting into vertical functional slices
 
-**Phân nhỏ (splitting)** nhằm biến một hạng mục quá lớn thành những phần có mục tiêu, hành vi và cách kiểm chứng rõ hơn. Cách chia thường hữu ích nhất cho phát triển sản phẩm là **lát cắt dọc (vertical slice)**: một phần nhỏ đi qua các lớp cần thiết để tạo ra một khả năng có thể sử dụng hoặc một giả thuyết có thể kiểm tra.
+**Splitting** turns an oversized item into parts with clearer goals, behaviors, and verification. The most useful split for product development is usually a **vertical slice**: a small part cutting across all needed layers to deliver a usable capability or testable hypothesis.
 
-### 5.1. Lát cắt ngang và lát cắt dọc
+### 5.1. Horizontal vs. vertical slicing
 
-Giả sử có hạng mục “Đăng ký một khóa học”.
+Suppose the item is “Register for a course.”
 
-**Cách chia ngang theo tầng kỹ thuật:**
+**Horizontal slicing by technical layer:**
 
 ~~~text
-Ticket 1: Xây tất cả màn hình đăng ký
-Ticket 2: Viết toàn bộ API đăng ký
-Ticket 3: Thiết kế tất cả bảng dữ liệu
-Ticket 4: Viết test cho cả hệ thống đăng ký
+Ticket 1: Build all registration screens
+Ticket 2: Write all registration APIs
+Ticket 3: Design all database tables
+Ticket 4: Write tests for the whole registration system
 ~~~
 
-Mỗi ticket có thể lớn và phụ thuộc vào những ticket khác. Khi UI đã hoàn tất, người học vẫn chưa đăng ký được; có thể phải chờ nhiều Sprint mới tích hợp và phát hiện lỗi thực tế.
+Each ticket can be huge and dependent on the others. When the UI finishes, learners still cannot register; integration and real bugs may wait multiple Sprints to surface.
 
-**Cách chia dọc theo hành vi người dùng:**
+**Vertical slicing by user behavior:**
 
 ~~~text
-Lát cắt 1: Học viên đăng nhập ghi danh khóa miễn phí
-            và thấy khóa trong danh sách học của mình.
+Slice 1: Logged-in learner enrolls in a free course
+         and sees the course in their learning list.
 
-Lát cắt 2: Học viên biết rõ khi việc ghi danh thất bại
-            hoặc khóa không còn nhận đăng ký.
+Slice 2: Learner gets clear feedback when enrollment fails
+         or the course is closed to registration.
 
-Lát cắt 3: Học viên đăng ký khóa trả phí qua phương thức
-            đã chọn, với xác nhận giao dịch đáng tin.
+Slice 3: Learner enrolls in a paid course via a chosen method,
+         with reliable transaction confirmation.
 
-Lát cắt 4: Học viên xem trạng thái thanh toán đang xử lý,
-            hủy/thất bại và xử lý theo chính sách.
+Slice 4: Learner views pending payment, cancellation/failure
+         statuses and acts according to policy.
 ~~~
 
-Mỗi lát cắt cần phần giao diện, nghiệp vụ, dữ liệu, kiểm thử và tích hợp tương ứng. **Đạt Done ở lát cắt 1** nghĩa là đã có một luồng ghi danh miễn phí thực sự hoạt động theo phạm vi thống nhất; không có nghĩa hệ thống đăng ký mọi loại khóa đã hoàn tất.
+Each slice includes the corresponding UI, business logic, data, tests, and integration. **Reaching Done on Slice 1** means a real free-enrollment flow works within the agreed scope; it does not mean the full registration system for all course types is finished.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart LR
-    subgraph H["Chia ngang theo lớp"]
-      UI["UI hoàn chỉnh"] --> API["API hoàn chỉnh"] --> DB["Database hoàn chỉnh"]
+    subgraph H["Horizontal split by layer"]
+      UI["Complete UI"] --> API["Complete API"] --> DB["Complete Database"]
     end
-    subgraph V["Chia dọc theo hành vi"]
-      F["Ghi danh khóa miễn phí\nUI + API + dữ liệu + kiểm thử"]
-      P["Ghi danh khóa trả phí\nUI + API + dữ liệu + kiểm thử"]
-      E["Xử lý trường hợp lỗi\nUI + API + dữ liệu + kiểm thử"]
+    subgraph V["Vertical split by behavior"]
+      F["Free course enrollment\nUI + API + data + tests"]
+      P["Paid course enrollment\nUI + API + data + tests"]
+      E["Error handling\nUI + API + data + tests"]
     end
 ~~~
 
-Sơ đồ chỉ minh họa hai kiểu chia. Trong thực tế có thể cần công việc kiến trúc hoặc nền tảng riêng; điều quan trọng là **không lấy nhiệm vụ kỹ thuật cô lập làm bằng chứng rằng người dùng đã nhận được khả năng mới**.
+The diagram only illustrates the two styles. In practice, dedicated architectural or platform work may still be needed; the key rule is **never use an isolated technical task as evidence that users received a new capability**.
 
-### 5.2. Thế nào là một lát cắt đủ nhỏ?
+### 5.2. What makes a slice small enough?
 
-Một lát cắt tốt thường:
+A good slice typically:
 
-1. **Đóng góp rõ vào mục tiêu người dùng** hoặc giảm một bất định/rủi ro cần thiết để tạo giá trị.
-2. **Có phạm vi và ranh giới riêng:** người dùng, trạng thái, loại dữ liệu hoặc quy tắc nào được bao gồm.
-3. **Có hành vi quan sát được:** có thể thiết kế AC và bằng chứng kiểm chứng.
-4. **Có thể hoàn tất theo tiêu chuẩn chất lượng:** không cần hạ DoD hoặc bỏ kiểm soát an toàn.
-5. **Đủ độc lập để chọn và dự báo:** phụ thuộc được quản lý, không phải chờ toàn bộ tính năng lớn mới kiểm chứng được.
-6. **Có ý nghĩa để nhận phản hồi:** từ người dùng, stakeholders hoặc thử nghiệm kỹ thuật phù hợp.
+1. **Clearly contributes to a user goal** or reduces an uncertainty/risk needed for value.
+2. **Has explicit scope and boundaries:** which users, states, data types, or rules are included.
+3. **Has observable behavior:** supports designing AC and verification evidence.
+4. **Can finish at full quality standards:** without lowering DoD or dropping safety controls.
+5. **Is independent enough to select and forecast:** dependencies are managed, not waiting for the whole large feature to verify.
+6. **Is meaningful for feedback:** from users, stakeholders, or appropriate technical checks.
 
-Một lát cắt không nhất thiết phải tự tạo doanh thu hoặc được công bố ngay cho tất cả khách hàng. Nó có thể được hoàn thiện và kiểm tra trong một môi trường thích hợp, phát hành theo cờ tính năng hoặc cho nhóm dùng thử; cần **nói rõ giới hạn** để không nhầm bản chạy thử với khả năng sản xuất đầy đủ.
+A slice does not have to generate revenue by itself or launch immediately to all customers. It can be finished and checked in an appropriate environment, released behind a feature flag, or shown to a pilot group; **clearly state its limits** so a test build is not mistaken for full production capability.
 
-## 6. Các kỹ thuật phân nhỏ thường dùng
+## 6. Common splitting techniques
 
-Không có một công thức phù hợp mọi hạng mục. Hãy chọn chiều phân nhỏ bám vào **hành vi, giá trị và rủi ro**, tránh tự chia chỉ theo tên của thành phần kỹ thuật.
+No single formula fits every item. Choose a splitting dimension anchored in **behavior, value, and risk**, avoiding arbitrary splits purely along technical component names.
 
-### 6.1. Chia theo bước trong hành trình người dùng
+### 6.1. Split by steps in the user journey
 
-Hạng mục ban đầu: “Quản lý toàn bộ vòng đời đăng ký khóa”.
+Original item: “Manage the full course registration lifecycle.”
 
-Có thể tách:
+Can be separated into:
 
-1. Học viên xem thông tin và điều kiện đăng ký.
-2. Học viên đăng ký khóa miễn phí khi đủ điều kiện.
-3. Học viên xem trạng thái đăng ký.
-4. Học viên hủy đăng ký theo quy tắc được phép.
-5. Học viên đăng ký khóa trả phí và được cấp quyền hợp lệ.
+1. Learner views course details and registration eligibility.
+2. Learner enrolls in an open free course when eligible.
+3. Learner views enrollment status.
+4. Learner cancels enrollment within permitted rules.
+5. Learner pays for a paid course and receives valid access.
 
-Không phải mỗi bước đều độc lập hoặc có cùng ưu tiên. Nhóm cần lựa chọn **một luồng nhỏ hoàn chỉnh** làm lát cắt đầu tiên, rồi mở rộng theo bằng chứng.
+Not every step is independent or equal in priority. The team should pick **one complete small flow** as the first slice, then expand based on evidence.
 
-### 6.2. Chia theo quy tắc nghiệp vụ
+### 6.2. Split by business rules
 
-Hạng mục ban đầu: “Áp dụng toàn bộ chính sách giảm giá khi mua khóa”.
+Original item: “Apply all discount policies at course checkout.”
 
-Có thể bắt đầu từ quy tắc rõ và có ích, rồi mở rộng:
+Can start with a clear, useful rule and expand:
 
-| Lát cắt | Quy tắc được hỗ trợ | Chú ý |
+| Slice | Supported Rule | Note |
 |---|---|---|
-| 1 | Một mã giảm giá hợp lệ cho khóa đủ điều kiện | Không được tính sai tổng tiền hoặc bỏ qua bảo mật |
-| 2 | Mã hết hạn và không đủ điều kiện | Làm rõ kết quả từ chối, thông báo cho người dùng |
-| 3 | Giới hạn số lần sử dụng | Cần xử lý đồng thời và tính đúng đắn dữ liệu |
-| 4 | Phối hợp nhiều chương trình khuyến mãi | Làm rõ thứ tự áp dụng và trường hợp xung đột |
+| 1 | One valid promo code on an eligible course | Must never miscalculate totals or bypass security |
+| 2 | Expired and ineligible codes | Clarify rejection behavior and user message |
+| 3 | Usage count limits | Requires concurrency handling and data correctness |
+| 4 | Combining multiple promotions | Clarify stacking order and conflict rules |
 
-Một lát cắt ban đầu đơn giản nhưng vẫn phải **đúng trong phạm vi được tuyên bố**. Không chấp nhận giá sai ở trường hợp bị loại trừ chỉ để nói đã giao phần đầu.
+A simple initial slice must still be **correct within its declared scope**. Do not allow wrong pricing on excluded cases just to claim the first part shipped.
 
-### 6.3. Chia theo loại dữ liệu hoặc nhóm đối tượng
+### 6.3. Split by data type or user segment
 
-Ví dụ hệ thống tìm kiếm hỗ trợ khóa học, giảng viên và bài viết. Lát cắt đầu có thể cho phép tìm **khóa học** với dữ liệu thật và tiêu chí rõ, sau đó thêm **giảng viên** và **bài viết**.
+For example, search supports courses, instructors, and articles. The first slice can let users search **courses** with real data and clear criteria, then add **instructors** and **articles**.
 
-Hoặc một báo cáo nội bộ ban đầu chỉ phục vụ một vai trò có quyền hạn cụ thể, rồi mới mở rộng thêm các vai trò khác. Trong mọi trường hợp, chính sách phân quyền đối với dữ liệu hiện có vẫn phải đúng; không dùng việc chia theo nhóm người để bỏ qua sự riêng tư của nhóm còn lại.
+Or an internal report initially serves one authorized role before expanding to other roles. In all cases, authorization rules on existing data must hold; never use segment splitting as an excuse to neglect privacy for other groups.
 
-### 6.4. Chia theo mức phức tạp của trường hợp
+### 6.4. Split by scenario complexity
 
-Ví dụ chức năng đặt lịch:
+For example, an appointment scheduling feature:
 
-- Lát cắt đầu: đặt một khung giờ còn trống theo múi giờ và điều kiện đã thống nhất.
-- Lát cắt sau: đổi lịch theo quy tắc cho phép.
-- Lát cắt tiếp: xử lý lịch trùng và danh sách chờ.
-- Lát cắt kế: lịch định kỳ hoặc đồng bộ lịch ngoài.
+- First slice: book an open slot under agreed timezone and rules.
+- Next slice: reschedule within permitted rules.
+- Subsequent slice: handle conflicts and waitlists.
+- Later slice: recurring bookings or external calendar sync.
 
-Tuy nhiên, **trường hợp lỗi thiết yếu** không nên bị đẩy hết sang các lát cắt sau. Ngay trong phần đầu, phải ngăn đặt trùng không hợp lệ nếu hệ thống đã có nhiều người dùng, xử lý yêu cầu lỗi và bảo vệ quyền truy cập.
+However, **essential failure cases** should not be pushed entirely into later slices. Even in the first slice, prevent invalid double-booking when concurrent users exist, handle bad requests, and enforce access control.
 
-### 6.5. Chia theo kênh hoặc thiết bị
+### 6.5. Split by channel or device
 
-Một sản phẩm có thể bắt đầu bằng luồng web được hỗ trợ, rồi mở rộng sang thiết bị di động hoặc ứng dụng native nếu phù hợp. Nhưng khi đã tuyên bố một kênh được hỗ trợ, mức chất lượng và khả năng truy cập áp dụng phải được giữ. Đừng gọi một giao diện trên web đã đủ nếu hành vi sản phẩm bắt buộc phải hỗ trợ nhiều kênh ngay từ đầu theo hợp đồng.
+A product may start with a supported web flow before expanding to mobile web or native apps if appropriate. Once a channel is declared supported, applicable quality and accessibility levels must be maintained. Never call a web-only UI sufficient if the product contractually requires multi-channel support from day one.
 
-### 6.6. Chia theo hành vi đơn giản rồi mở rộng
+### 6.6. Split by simple behavior then expand
 
-Ví dụ phân tích dữ liệu học tập:
+For example, learning analytics:
 
-1. Học viên xem số bài đã hoàn thành trong một khóa.
-2. Học viên xem tiến độ theo từng tuần.
-3. Học viên lọc theo giai đoạn.
-4. Học viên xem phân tích nâng cao hoặc gợi ý học tập.
+1. Learner sees count of completed lessons in a course.
+2. Learner sees weekly progress.
+3. Learner filters by time period.
+4. Learner sees advanced analytics or study suggestions.
 
-Phân nhỏ không có nghĩa xây phiên bản đầu “giả” để hiển thị bất kỳ con số nào. Mỗi lát cắt phải có cách tính chính xác cho **phạm vi nó hỗ trợ**.
+Splitting does not mean building a “fake” first version displaying arbitrary numbers. Every slice must compute accurately for the **scope it supports**.
 
-### 6.7. Phân nhỏ để kiểm chứng giả thuyết rủi ro
+### 6.7. Split to validate a risky hypothesis
 
-Nếu hạng mục lớn vì đội chưa biết thuật toán đề xuất có đủ chính xác hoặc tích hợp đối tác có khả thi, nên thử một **spike có giới hạn thời gian** hoặc một **thử nghiệm nhỏ** trước khi cam kết toàn bộ triển khai.
+If an item is big because the team does not know whether a recommendation algorithm is accurate enough or a partner integration is feasible, run a **timeboxed spike** or **small experiment** before committing to full implementation.
 
-Ví dụ:
+Example:
 
-> Trong tối đa hai ngày, kiểm tra xem API đối tác có cung cấp trạng thái giao dịch đúng yêu cầu bằng môi trường sandbox; ghi lại khả năng, giới hạn, rủi ro và quyết định tiếp theo.
+> Within at most two days, test in sandbox whether the partner API provides required transaction statuses; document capabilities, limits, risks, and next decision.
 
-**Spike là công việc học tập**, không tự động là Increment hoàn tất của sản phẩm trong Scrum. Kết quả nên là bằng chứng và quyết định cụ thể, sau đó đội chọn một lát cắt sản phẩm có thể đạt DoD. Nếu kết quả spike không đáng tin, cần nói rõ thay vì dùng một prototype có mock để bảo đảm chắc chắn khả năng tích hợp.
+**A spike is learning work**, not automatically a finished product Increment in Scrum. Its output should be concrete evidence and a decision, after which the team selects a product slice that can reach DoD. If spike results are unreliable, state that plainly rather than using a mocked prototype to promise integration certainty.
 
-### 6.8. Khi phân nhỏ làm mất tính toàn vẹn
+### 6.8. When splitting breaks integrity
 
-Cần dừng lại khi cách chia khiến:
+Stop if a split causes:
 
-- Một phần tạo dữ liệu sai hoặc gây mất tính nhất quán.
-- Người dùng đi vào luồng chưa thể hoàn tất và hiểu nhầm là thành công.
-- Kiểm thử hoặc bảo mật chỉ còn được dự kiến “làm sau” mà không có bảo vệ tối thiểu.
-- Phát hành riêng từng phần vi phạm hợp đồng hay quy định.
-- Chi phí phụ thuộc lớn hơn lợi ích nhận phản hồi sớm.
+- One part to corrupt data or break consistency.
+- Users to enter an incomplete flow and mistakenly think they succeeded.
+- Testing or security to become “do later” with no minimal protection.
+- Partial release to violate contracts or regulations.
+- Dependency overhead to outweigh early feedback benefits.
 
-Hãy đổi chiều chia, sử dụng feature flag hoặc môi trường thử phù hợp, bổ sung điều kiện kiểm soát và minh bạch khả năng đã được kiểm chứng. **Nhỏ hơn chỉ tốt khi vẫn đúng, an toàn và có ích cho quyết định.**
+Change the split dimension, use feature flags or suitable test environments, add guardrails, and stay transparent about verified capabilities. **Smaller is only better when it remains accurate, safe, and useful for decisions.**
 
-## 7. Dùng INVEST như câu hỏi gợi ý, không phải luật cứng
+## 7. Using INVEST as guiding questions, not rigid laws
 
-**INVEST** là một tập tiêu chí thực dụng để xem xét chất lượng user story:
+**INVEST** is a practical set of criteria for reviewing user story quality:
 
-| Chữ | Ý nghĩa | Câu hỏi khi refinement |
+| Letter | Meaning | Refinement Question |
 |---|---|---|
-| **I — Independent** | Tương đối độc lập | Có thể hoàn tất và kiểm tra story mà không phải đợi toàn bộ epic không? |
-| **N — Negotiable** | Có thể thương lượng | Story diễn đạt nhu cầu hay đã khóa một giải pháp kỹ thuật không cần thiết? |
-| **V — Valuable** | Có giá trị | Hành vi này có ích cho người dùng/stakeholder hoặc giảm rủi ro cần thiết không? |
-| **E — Estimable** | Có thể ước lượng hợp lý | Developers đã hiểu đủ phạm vi, phụ thuộc và bất định để đánh giá độ lớn chưa? |
-| **S — Small** | Đủ nhỏ | Nhóm có thể hoàn tất phần này trong khoảng thời gian lựa chọn mà vẫn đạt chất lượng không? |
-| **T — Testable** | Có thể kiểm chứng | Có AC và cách quan sát hành vi đúng/sai rõ ràng không? |
+| **I — Independent** | Relatively independent | Can the story be finished and verified without waiting for the entire epic? |
+| **N — Negotiable** | Negotiable | Does the story express a need, or did it lock down an unnecessary technical solution? |
+| **V — Valuable** | Valuable | Does this behavior help users/stakeholders or reduce a necessary risk? |
+| **E — Estimable** | Reasonably estimable | Do Developers understand scope, dependencies, and uncertainty well enough to judge size? |
+| **S — Small** | Small enough | Can the team complete this within the selection window while keeping quality? |
+| **T — Testable** | Verifiable | Are there clear AC and ways to observe pass/fail behavior? |
 
-INVEST là **heuristic**, không phải một chứng chỉ “đạt chuẩn Agile”. Một story có thể phụ thuộc vào một migration hợp lý, một rủi ro kiến trúc hoặc một quyết định pháp lý. Điều cần làm là **làm rõ và quản lý phụ thuộc**. Không chia giả tạo để đánh dấu đủ sáu chữ.
+INVEST is a **heuristic**, not an “Agile compliance certificate.” A story may legitimately depend on a migration, an architectural risk, or a legal decision. The job is to **surface and manage dependencies**, not artificially chop stories just to check off all six letters.
 
-Ví dụ, “lưu khóa học yêu thích” có giá trị và có thể kiểm chứng; nhưng nếu chưa có khái niệm tài khoản hay lưu trữ người dùng, độ độc lập và độ lớn của nó phải được xem lại. Nhóm có thể chọn một lát cắt tài khoản tối thiểu, hoặc ưu tiên khả năng khác có giá trị hơn trước.
+For example, “save favorite courses” is valuable and testable; yet if accounts or user storage do not exist yet, its independence and size must be re-evaluated. The team can build a minimal account slice first or prioritize another more valuable capability.
 
-### 7.1. Kích thước và ước lượng là công cụ thảo luận
+### 7.1. Size and estimation are discussion tools
 
-Hạng mục quá lớn thường chứa nhiều điều chưa rõ. Developers có thể dùng ước lượng tương đối, chia cỡ, xác suất hoặc một phương pháp dự báo khác để trao đổi về độ lớn và rủi ro. **Story point không phải đơn vị thời gian tuyệt đối, không đo giá trị và không phù hợp để so năng suất cá nhân hoặc các đội khác nhau.**
+Overly large items usually hide unknowns. Developers can use relative sizing, t-shirt sizing, probabilities, or another forecasting method to discuss size and risk. **Story points are not absolute time units, do not measure value, and are unsuitable for comparing individual productivity or different teams.**
 
-Hãy tách ba câu hỏi:
+Separate three questions:
 
-1. **Có giá trị không?** Product Owner và các bên liên quan cân nhắc tác động và mục tiêu.
-2. **Có rõ và đủ nhỏ không?** Developers cùng những người liên quan kiểm tra phạm vi, phụ thuộc và tính khả thi.
-3. **Nên chọn lúc nào?** Xem mục tiêu hiện tại, thứ tự backlog, năng lực, chất lượng và rủi ro.
+1. **Is it valuable?** The Product Owner and stakeholders weigh impact and goals.
+2. **Is it clear and small enough?** Developers and relevant peers check scope, dependencies, and feasibility.
+3. **When should we pick it?** Consider current goals, backlog order, capacity, quality, and risks.
 
-Ước lượng có thể thay đổi khi có thông tin mới. Điều đó không tự chứng minh đội đã làm sai; refinement chính là quá trình giảm bất định trước quyết định.
+Estimates can change as new facts emerge. That does not automatically mean the team failed earlier; refinement is the very process of reducing uncertainty before committing.
 
-## 8. Ví dụ xuyên suốt: từ epic lớn đến các lát cắt được chọn
+## 8. End-to-end example: from large epic to selected slices
 
-> **Tình huống giả định:** Các hạng mục và số liệu trong ví dụ chỉ phục vụ học tập. Chúng không phải backlog hay kết quả của một sản phẩm thực tế.
+> **Hypothetical scenario:** Items and figures below are for learning only. They are not a real product's backlog or outcomes.
 
-Một nền tảng học trực tuyến muốn giúp học viên tự đăng ký và bắt đầu khóa học, giảm số lượt phải liên hệ bộ phận hỗ trợ.
+An online learning platform wants learners to self-register and start courses, reducing support inquiries.
 
-### 8.1. Yêu cầu ban đầu chưa đủ để chọn
+### 8.1. Initial requirement is not ready for selection
 
-**Epic:** “Xây hệ thống đăng ký khóa học hoàn chỉnh”.
+**Epic:** “Build complete course registration system.”
 
-Trong cuộc trao đổi đầu, mọi người có cách hiểu khác nhau:
+In early conversation, everyone assumes different things:
 
-- Product Owner muốn giảm bước thủ công cho người học.
-- Developer cho rằng cần triển khai tích hợp thanh toán toàn diện.
-- QA nghĩ hệ thống phải xử lý tất cả trạng thái hoàn tiền.
-- Nhân viên hỗ trợ muốn người dùng thấy rõ lý do đơn bị từ chối.
-- Vận hành lo về việc cấp quyền học trước khi thanh toán được xác nhận.
+- The Product Owner wants fewer manual steps for learners.
+- A Developer thinks a full payment gateway integration must be built.
+- QA expects all refund states to be handled.
+- Support staff want users to clearly see why an order was rejected.
+- Operations worries about granting access before payment settles.
 
-Nếu giữ hạng mục này thành một story duy nhất và yêu cầu “ước lượng để chọn Sprint”, bất định vừa ở **phạm vi**, vừa ở **quy tắc nghiệp vụ**, vừa ở **tích hợp**. Cách hữu ích hơn là làm rõ mục tiêu, tách lát cắt, nhận diện rủi ro và sắp ưu tiên.
+Keeping this as one story and asking to “estimate it for the Sprint” leaves uncertainty across **scope**, **business rules**, and **integration**. Clarifying goals, splitting slices, surfacing risks, and prioritizing is far more effective.
 
-### 8.2. Làm rõ người dùng và kết quả mong muốn
+### 8.2. Clarifying the user and desired outcome
 
-Đội thống nhất:
+The team aligns on:
 
-> **Mục tiêu sản phẩm cho giai đoạn cải thiện:** Người học đủ điều kiện có thể tự đăng ký và bắt đầu khóa học thuận lợi, với trạng thái rõ ràng, phân quyền đúng và ít phải nhờ hỗ trợ.
+> **Product goal for this improvement phase:** Eligible learners can smoothly self-register and begin courses with clear statuses, proper authorization, and fewer support requests.
 
-Tín hiệu có thể theo dõi sau khi phát hành:
+Signals to observe post-release:
 
-- Tỷ lệ người dùng tự hoàn tất luồng đăng ký và vào bài học đầu.
-- Thời gian từ lúc bắt đầu đăng ký đến khi có quyền truy cập hợp lệ.
-- Tỷ lệ phải liên hệ hỗ trợ vì không hiểu trạng thái.
-- Các guardrail về truy cập sai quyền, giao dịch trùng và lỗi cấp quyền.
+- Rate of users completing registration and entering the first lesson themselves.
+- Time from starting registration to receiving valid access.
+- Rate of support tickets due to unclear status.
+- Guardrails on unauthorized access, duplicate transactions, and provisioning errors.
 
-Các tín hiệu này là **outcome và chất lượng cần quan sát**, chưa phải cam kết rằng mỗi lát cắt sẽ lập tức làm chỉ số tăng.
+These signals are **outcomes and quality indicators to observe**, not promises that every slice will instantly lift numbers.
 
-### 8.3. Tách epic thành các khả năng cụ thể
+### 8.3. Splitting the epic into concrete capabilities
 
-| Mã minh họa | Hạng mục nhỏ hơn | Phạm vi được tuyên bố | Bằng chứng có thể kiểm tra |
+| Illustrative ID | Smaller Item | Declared Scope | Verifiable Evidence |
 |---|---|---|---|
-| **REG-01** | Ghi danh khóa miễn phí | Người học đã đăng nhập, khóa mở và còn nhận đăng ký | Đăng ký thành công, có quyền đúng khóa, không tạo ghi danh trùng |
-| **REG-02** | Xử lý tình huống không đủ điều kiện | Khóa đóng đăng ký, tài khoản thiếu quyền hoặc dữ liệu không hợp lệ | Hệ thống từ chối đúng, thông báo rõ và không cấp quyền sai |
-| **REG-03** | Hiển thị trạng thái đăng ký | Đơn/ghi danh của chính tài khoản, các trạng thái đã thống nhất | UI và API phản ánh trạng thái đúng; không đọc được đơn của người khác |
-| **REG-04** | Thanh toán bằng một phương thức được hỗ trợ | Một luồng thanh toán thật theo điều kiện tích hợp và quy định | Trạng thái giao dịch được xác nhận tin cậy, không cấp quyền quá sớm |
-| **REG-05** | Xử lý thanh toán chưa hoàn tất/thất bại | Đang chờ, thất bại, yêu cầu lặp, lỗi phụ thuộc | Không báo thành công giả; người dùng hiểu lựa chọn tiếp theo |
-| **REG-06** | Hoàn tiền/hủy theo chính sách | Những trường hợp được phép của giai đoạn sau | Quy tắc dữ liệu và quyền học sau hoàn tiền được kiểm chứng |
+| **REG-01** | Enroll in free course | Logged-in learner, open course accepting enrollment | Enrollment succeeds, access granted to right course, no duplicates |
+| **REG-02** | Handle ineligible cases | Closed course, unauthorized account, or invalid input | System rejects cleanly, clear message, no improper access |
+| **REG-03** | Display enrollment status | Own account's orders/enrollments across agreed statuses | UI and API reflect true state; cannot read others' orders |
+| **REG-04** | Pay with one supported method | One live payment flow meeting integration and compliance rules | Transaction status verified reliably, no premature access |
+| **REG-05** | Handle incomplete/failed payments | Pending, failed, duplicate retries, dependency failures | No false success message; user sees clear next options |
+| **REG-06** | Refunds/cancellations per policy | Permitted cases for a later phase | Data rules and post-refund access revocation verified |
 
-Đây là **một cách chia đề xuất**, không mặc định thứ tự triển khai. Nếu nền tảng chỉ bán khóa trả phí, REG-01 có thể không tạo giá trị cho người dùng mục tiêu; đội cần chọn lát cắt khác, chẳng hạn một giao dịch sandbox hoặc một luồng thanh toán giới hạn được kiểm chứng an toàn.
+This is **one proposed breakdown**, not a hardcoded build sequence. If the platform only sells paid courses, REG-01 may bring no target user value; the team should choose a different slice, such as a sandbox transaction or a safely verified limited payment flow.
 
-### 8.4. Làm rõ REG-01 đến mức có thể cân nhắc chọn
+### 8.4. Refining REG-01 enough to consider for selection
 
 **User story REG-01**
 
-> Là học viên đã đăng nhập, tôi muốn ghi danh một khóa miễn phí còn nhận đăng ký để có thể bắt đầu học ngay mà không cần liên hệ hỗ trợ.
+> As a logged-in learner, I want to enroll in an open free course so that I can start learning immediately without contacting support.
 
-**Giới hạn lát cắt:** Một khóa miễn phí có thể đăng ký, không liên quan thanh toán. Những khóa trả phí, chờ duyệt hoặc có số chỗ giới hạn phức tạp được để thành các hạng mục khác nếu chưa cần cho lát cắt này.
+**Slice boundary:** One open free course with no payment involved. Paid courses, approval queues, or complex seat caps become separate items if not needed in this slice.
 
-**AC minh họa:**
+**Illustrative AC:**
 
-| ID | Hành vi mong đợi |
+| ID | Expected Behavior |
 |---|---|
-| AC-01 | Khi học viên đủ điều kiện ghi danh khóa miễn phí đang mở, hệ thống tạo quan hệ ghi danh đúng tài khoản và đúng khóa. |
-| AC-02 | Sau khi ghi danh thành công, học viên thấy khóa trong danh sách khóa của mình và mở được nội dung được phép. |
-| AC-03 | Yêu cầu ghi danh lặp không tạo hai quan hệ ghi danh gây sai dữ liệu hoặc quyền học. |
-| AC-04 | Khi khóa đã đóng hoặc người dùng không đủ điều kiện, hệ thống từ chối đúng và không cấp quyền. |
-| AC-05 | Tài khoản khác không thể dùng API để tự cấp hoặc thay đổi quyền học không hợp lệ. |
-| AC-06 | Khi dịch vụ ghi danh gặp lỗi, giao diện không xác nhận thành công nếu chưa có kết quả đáng tin; có thông báo phù hợp. |
+| AC-01 | When an eligible learner enrolls in an open free course, the system creates an enrollment link for the exact account and course. |
+| AC-02 | After successful enrollment, the learner sees the course in their course list and can open permitted content. |
+| AC-03 | Duplicate enrollment requests do not create duplicate records corrupting data or access rights. |
+| AC-04 | When a course is closed or the user is ineligible, the system rejects properly and grants no access. |
+| AC-05 | Another account cannot call APIs to grant or alter enrollments illegitimately. |
+| AC-06 | When the enrollment service fails, the UI never displays success without reliable confirmation and shows an appropriate message. |
 
-**Các phụ thuộc:** Đã có tài khoản đăng nhập, dữ liệu khóa học và cách cấp quyền học nhất quán. Nếu chưa có, phải xem lại khả năng hoàn tất lát cắt. Có thể cần một việc nền tảng rất nhỏ đi cùng lát cắt hoặc lựa chọn thứ tự khác.
+**Dependencies:** Login accounts, course data, and consistent entitlement logic must exist. If missing, re-evaluate slice feasibility. A tiny enabling task may accompany the slice, or ordering may shift.
 
-**Bằng chứng:** Kiểm tra hành vi UI–API–dữ liệu, kiểm thử quyền truy cập và lặp yêu cầu, kết quả chạy trên build/môi trường đã thống nhất; sau phát hành quan sát tỷ lệ tự ghi danh và lỗi thực tế.
+**Evidence:** Verify UI–API–data behavior, access control and idempotency tests, execution on agreed build/environment; post-release observe self-enrollment rate and real errors.
 
-**DoD:** Áp dụng chuẩn chất lượng chung của sản phẩm, gồm tích hợp, kiểm thử liên quan và các yêu cầu an toàn thích hợp. **Chỉ pass AC chưa chắc đã đạt DoD** nếu còn vi phạm tiêu chuẩn chất lượng chung.
+**DoD:** Apply product-wide quality standards, including integration, relevant testing, and security checks. **Passing AC alone does not guarantee DoD** if shared quality standards fail.
 
-### 8.5. Đánh giá độ sẵn sàng mà không đánh tráo ưu tiên
+### 8.5. Assessing readiness without confusing it with priority
 
-Sau làm rõ, đội có thể thấy:
+After refinement, the team sees:
 
-| Hạng mục | Giá trị / tính cấp bách | Độ rõ và khả năng hoàn tất | Quyết định minh họa |
+| Item | Value / Urgency | Clarity & Ability to Finish | Illustrative Decision |
 |---|---|---|---|
-| REG-01 — Ghi danh khóa miễn phí | Cao nếu có nhiều khóa miễn phí | Tương đối rõ; có thể kiểm chứng end-to-end | Cân nhắc chọn sớm nếu phù hợp Product Goal |
-| REG-02 — Không đủ điều kiện | Quan trọng cho tính đúng đắn và an toàn | Có thể đi cùng REG-01 ở những trường hợp thiết yếu | Giữ điều kiện bảo vệ bắt buộc trong lát cắt đầu, tách biến thể nâng cao nếu hợp lý |
-| REG-03 — Xem trạng thái | Có ích, giảm câu hỏi hỗ trợ | Cần thống nhất nguồn dữ liệu và trạng thái | Làm rõ thêm rồi chọn theo giá trị |
-| REG-04 — Thanh toán | Có thể là giá trị cốt lõi, thậm chí cấp bách nhất | Tích hợp đối tác chưa biết có hỗ trợ yêu cầu không | Ưu tiên kiểm tra rủi ro tích hợp hoặc lát cắt giao dịch giới hạn |
-| REG-05/06 — Ngoại lệ thanh toán/hoàn tiền | Có trường hợp bắt buộc về tính đúng đắn hoặc pháp lý | Nhiều quy tắc và phụ thuộc | Tách phần thiết yếu khỏi phần nâng cao, tham vấn nghiệp vụ và an toàn |
+| REG-01 — Free course enrollment | High if many free courses exist | Relatively clear; verifiable end-to-end | Consider early if aligned with Product Goal |
+| REG-02 — Ineligible cases | Critical for correctness and safety | Essential cases can travel with REG-01 | Keep mandatory guards in first slice, split advanced variants if sensible |
+| REG-03 — View status | Helpful, cuts support questions | Needs status & data source alignment | Clarify further then pick by value |
+| REG-04 — Payment | Potentially core value, even most urgent | Partner integration capabilities unknown | Prioritize integration risk check or limited transaction slice |
+| REG-05/06 — Payment exceptions/refunds | Some mandatory correctness or legal cases | Many rules and dependencies | Separate essential guards from advanced cases; consult business & security |
 
-Không được bỏ các kiểm soát thanh toán trọng yếu chỉ vì muốn chia phần ngoại lệ để làm sau. Nếu một luồng trả phí bắt buộc có xác nhận giao dịch và chống xử lý trùng, đó phải là một phần của tiêu chuẩn tối thiểu để luồng chạy đúng.
+Never drop critical payment safeguards just to defer exceptions. If a paid flow requires transaction verification and duplicate protection, those belong in the minimum baseline for the flow to work correctly.
 
-### 8.6. Ra quyết định chọn cho Sprint tiếp theo
+### 8.6. Deciding what to select for the next Sprint
 
-Giả sử mục tiêu Sprint có thể là: **“Học viên đã đăng nhập có thể tự ghi danh khóa miễn phí hợp lệ và bắt đầu học”**.
+Suppose a Sprint Goal could be: **“Logged-in learners can self-enroll in eligible free courses and begin learning.”**
 
-Trong Sprint Planning:
+During Sprint Planning:
 
-1. Scrum Team cùng làm rõ **vì sao Sprint có giá trị** và xác định Sprint Goal phù hợp.
-2. Developers lựa chọn các Product Backlog Items cần thiết, xem năng lực, Definition of Done, công việc còn dở và các yếu tố ảnh hưởng.
-3. Developers lập kế hoạch để tạo Increment đạt chất lượng; Product Owner giúp làm rõ ưu tiên và thương lượng phạm vi khi thích hợp.
-4. Nếu còn phụ thuộc khiến REG-01 chưa có khả năng hoàn tất, nhóm điều chỉnh lựa chọn hoặc giải quyết bất định trước.
+1. The Scrum Team collaborates to clarify **why the Sprint is valuable** and sets a fitting Sprint Goal.
+2. Developers select needed Product Backlog Items considering capacity, Definition of Done, active work, and influencing factors.
+3. Developers plan how to build a quality Increment; the Product Owner helps clarify priorities and negotiate scope when appropriate.
+4. If unresolved dependencies prevent REG-01 from finishing, the team adjusts selection or resolves uncertainty first.
 
-Thành công của Sprint là **Increment thực sự đáp ứng DoD và giúp tiến gần Sprint Goal**. “Đã xây UI 100% và API 80%” không tương đương việc học viên ghi danh thành công.
+Sprint success is an **Increment genuinely meeting DoD and moving toward the Sprint Goal**. “Built 100% of UI and 80% of API” does not equal learners successfully enrolling.
 
-### 8.7. Dùng phản hồi để quyết định lát cắt tiếp
+### 8.7. Using feedback to decide the next slice
 
-Sau khi có phần mềm hoạt động được, đội có thể phát hiện học viên không tìm được nút đăng ký, hoặc hệ thống gửi thông báo chậm dù ghi danh thành công. Dữ liệu mới có thể làm đội ưu tiên sửa luồng hiện tại trước khi mở thanh toán. Ngược lại, nếu xác nhận luồng miễn phí ít người dùng và doanh nghiệp đang cần bán khóa trả phí, Product Owner có thể điều chỉnh thứ tự backlog.
+Once working software exists, the team might notice learners struggle to find the enroll button, or notifications lag despite successful enrollment. Fresh data might lead the team to fix the current flow before opening payments. Conversely, if free flows see few users and the business urgently needs paid courses, the Product Owner can reorder the backlog.
 
-**Refinement và lựa chọn không phải quyết định một lần cho cả quý.** Chúng được cập nhật khi có bằng chứng sản phẩm, thay đổi nhu cầu hoặc rủi ro mới.
+**Refinement and selection are not once-a-quarter decisions.** They update as product evidence, shifting needs, or new risks emerge.
 
-## 9. Dùng story mapping để nhìn toàn bộ hành trình rồi chia lát cắt
+## 9. Using story mapping to see the full journey before slicing
 
-**User story mapping** là cách sắp xếp những nhu cầu hoặc hoạt động của người dùng theo trình tự hành trình, sau đó đặt các biến thể hoặc hạng mục chi tiết bên dưới để xác định những lát cắt phát hành phù hợp.
+**User story mapping** arranges user needs or activities chronologically across a journey, then places variations or detailed items beneath them to identify sensible release slices.
 
-Một sơ đồ văn bản đơn giản:
+A simple text map:
 
 ~~~text
-HÀNH TRÌNH:      Tìm khóa       Chọn khóa        Ghi danh           Bắt đầu học
-                   |              |                 |                    |
-Đầu tiên:       Xem chi tiết -> Chọn miễn phí -> Ghi danh hợp lệ -> Mở bài đầu tiên
-                   |              |                 |                    |
-Mở rộng:        Lọc nâng cao -> Khóa trả phí -> Thanh toán       -> Quản lý quyền học
-                   |              |                 |                    |
-Thêm:           Gợi ý khóa   -> Mã giảm giá    -> Hoàn tiền        -> Theo dõi tiến độ
+JOURNEY:         Find Course    Pick Course     Enroll             Start Learning
+                     |              |              |                     |
+First slice:     View details -> Free course -> Valid enrollment -> Open first lesson
+                     |              |              |                     |
+Expand:          Adv filters  -> Paid course -> Checkout         -> Manage access
+                     |              |              |                     |
+Add:             Suggestions  -> Promo codes -> Refunds          -> Track progress
 ~~~
 
-Lưu ý sơ đồ không có nghĩa nhóm được bỏ các trường hợp lỗi hoặc bảo mật tối thiểu ở hàng “Đầu tiên”. Những điều kiện bắt buộc để luồng đầu đúng phải được tích hợp trong lát cắt đó.
+Note that the map does not mean skipping error handling or minimum security in the “First slice” row. Mandatory conditions for the initial flow to be safe and accurate must be built into that slice.
 
-### 9.1. Khi nào story mapping hữu ích?
+### 9.1. When is story mapping useful?
 
-- Epic bao gồm nhiều bước hành trình và các nhóm hiểu khác nhau về phạm vi.
-- Có quá nhiều backlog items rời rạc, khó liên hệ với nhu cầu người dùng.
-- Cần chọn một **phiên bản đầu có thể kiểm chứng** mà vẫn nhìn thấy con đường mở rộng.
-- Có những phụ thuộc khiến một thứ tự phân phối tưởng hợp lý lại không thể tạo luồng chạy được.
+- An epic spans many journey steps and groups disagree on scope.
+- There are too many disconnected backlog items hard to tie back to user needs.
+- You need a **verifiable first release** while still seeing the expansion path.
+- Hidden dependencies make a seemingly logical delivery sequence unable to produce a working flow.
 
-Story map là công cụ thảo luận, không bảo đảm tự động có hạng mục độc lập hoặc đúng thứ tự ưu tiên. Phải tiếp tục kiểm tra kỹ thuật, giá trị và chất lượng.
+A story map is a discussion tool; it does not automatically yield independent items or the right priority order. Technical, value, and quality checks are still required.
 
-## 10. Làm rõ bất định và phụ thuộc trước khi ước lượng
+## 10. Clarify uncertainty and dependencies before estimating
 
-Một hạng mục có thể dài vì công việc nhiều, hoặc vì đội **chưa biết mình cần làm gì**. Hai trường hợp cần xử lý khác nhau.
+An item can take long because there is lots of work, or because the team **does not know what it needs to build**. Both cases require different handling.
 
-### 10.1. Phân loại bất định
+### 10.1. Classifying uncertainty
 
-| Loại bất định | Dấu hiệu | Bước giảm bất định phù hợp |
+| Uncertainty Type | Symptom | Appropriate Reduction Step |
 |---|---|---|
-| **Nhu cầu** | Chưa rõ người dùng cần tính năng hay vấn đề nằm ở nơi khác | Phỏng vấn, quan sát tác vụ, prototype hoặc thử nghiệm giá trị |
-| **Nghiệp vụ** | Các bên hiểu khác nhau về trạng thái, quyền, giá hoặc điều kiện ngoại lệ | Thảo luận ví dụ nghiệp vụ, thống nhất AC và quy tắc |
-| **Kỹ thuật** | Chưa biết API, hiệu năng, kiến trúc hoặc thư viện có đáp ứng | Spike có thời hạn, proof of concept và phép đo phù hợp |
-| **Dữ liệu** | Không chắc chất lượng, nguồn dữ liệu, migration hoặc nhất quán | Kiểm tra mẫu đại diện, truy vết nguồn, thử chuyển đổi có kiểm soát |
-| **Phụ thuộc ngoài** | Đối tác, đội khác, quyền truy cập, pháp lý hoặc môi trường chưa sẵn | Xác định đầu mối, điều kiện, mốc quyết định và phương án thay thế |
-| **Phát hành/vận hành** | Chưa rõ giám sát, rollback, phân quyền hoặc quy trình xử lý sự cố | Làm rõ DoD, diễn tập trong môi trường phù hợp, kiểm tra triển khai |
+| **Demand** | Unclear if users want the feature or if the real issue lies elsewhere | Interviews, task observation, prototype, or value test |
+| **Business** | Stakeholders disagree on states, permissions, pricing, or edge cases | Discuss business examples, agree on AC and rules |
+| **Technical** | Unsure if APIs, performance, architecture, or libraries suffice | Timeboxed spike, proof of concept, targeted benchmarks |
+| **Data** | Unsure about quality, sources, migration, or consistency | Inspect representative samples, trace sources, controlled test migration |
+| **External dependency** | Partner, other team, access, legal, or environment not ready | Identify contacts, prerequisites, decision dates, and fallbacks |
+| **Release / ops** | Unclear monitoring, rollback, permissions, or incident process | Clarify DoD, rehearse in suitable environment, test deployment |
 
-### 10.2. Khi nào nên làm spike?
+### 10.2. When to run a spike?
 
-Spike hữu ích khi một câu hỏi **không thể trả lời hợp lý bằng trao đổi hoặc đọc tài liệu sẵn có**, và câu trả lời ảnh hưởng lớn đến lựa chọn hoặc ước lượng.
+A spike helps when a question **cannot be reasonably answered through conversation or existing documentation**, and the answer strongly impacts selection or estimates.
 
-Ví dụ:
+Example:
 
-> Trong một khoảng thời gian cố định, thử kết nối API thanh toán sandbox để xác định các trạng thái callback, tính idempotency và giới hạn môi trường. Kết quả cần có: thử nghiệm được ghi lại, danh sách giới hạn, rủi ro và đề xuất lát cắt triển khai.
+> Within a fixed timebox, test connecting to the sandbox payment API to determine callback states, idempotency behavior, and environment limits. Expected outputs: documented test results, list of limits, risks, and proposed implementation slice.
 
-Kết quả có thể là **“chưa đủ dữ liệu”** nếu môi trường thử không đại diện. Điều đó vẫn hữu ích nếu nhóm biết mình thiếu gì và cần tiếp tục ra quyết định thế nào.
+The result might be **“insufficient data”** if the test environment is unrepresentative. That is still useful if the team learns what is missing and how to decide next.
 
-Đừng biến mọi item mơ hồ thành spike riêng. Nhiều điều chưa rõ có thể được giải quyết nhanh bằng cách hỏi đúng người hoặc quan sát một luồng người dùng.
+Do not turn every vague item into a standalone spike. Many unknowns clear up quickly by asking the right person or observing one user session.
 
-### 10.3. Không dùng chia nhỏ để che giấu phụ thuộc
+### 10.3. Do not use splitting to hide dependencies
 
-Giả sử màn hình “Đã thanh toán” cần tín hiệu xác nhận từ cổng thanh toán. Một ticket frontend có thể hoàn tất hiển thị trạng thái giả, nhưng nếu Product Owner hoặc nhóm gọi đó là năng lực thanh toán hoàn tất, báo cáo sẽ sai.
+Suppose the “Paid” screen requires confirmation from a payment gateway. A frontend ticket could finish displaying a mocked state, yet if the Product Owner or team reports that as a finished payment capability, reporting becomes misleading.
 
-Có thể làm một prototype nhằm thử giao diện; cần đánh dấu nó là **bằng chứng về cách hiển thị**, chưa phải Increment thanh toán đầy đủ. Nếu mục tiêu Sprint là giao luồng thanh toán chạy được, phải đảm bảo nguồn xác nhận giao dịch và các kiểm soát cần thiết đã tích hợp.
+A prototype can test layout; mark it explicitly as **display evidence**, not a complete payment Increment. If the Sprint Goal is delivering a working payment flow, ensure real transaction confirmation and required safeguards are integrated.
 
-## 11. Tiêu chí để cân nhắc một hạng mục trước khi chọn
+## 11. Criteria to weigh before selecting an item
 
-Không có “checklist Ready” chính thức áp dụng mọi đội Agile. Dưới đây là **những câu hỏi hỗ trợ trao đổi**, không phải cổng phê duyệt bắt buộc.
+There is no universal official “Ready checklist” for every Agile team. Below are **questions supporting discussion**, not a mandatory approval gate.
 
-| Nhóm câu hỏi | Cách tự kiểm tra |
+| Question Area | Self-Check |
 |---|---|
-| Giá trị | Hạng mục có liên hệ rõ với Product Goal, nhu cầu hoặc rủi ro ưu tiên? |
-| Người dùng và bối cảnh | Biết ai sử dụng, trong điều kiện nào, kết quả mong muốn là gì? |
-| Phạm vi | Biết phần nào được bao gồm, phần nào để sau, và ranh giới đó có hợp lý? |
-| Hành vi | Có ví dụ/AC đủ để những người liên quan hiểu điều đúng và sai? |
-| Chất lượng | Có thể thực hiện theo DoD và tiêu chuẩn an toàn, bảo mật, khả năng truy cập áp dụng? |
-| Phụ thuộc | Những phụ thuộc có nguy cơ chặn việc đã được nhận diện và có cách xử lý? |
-| Độ lớn | Developers có thể đánh giá hợp lý và dự kiến hoàn tất trong khoảng lựa chọn? |
-| Kiểm chứng | Có cách kiểm tra Increment và lấy phản hồi thích hợp? |
-| Quyền quyết định | Biết ai làm rõ nghiệp vụ, ai sắp thứ tự ưu tiên, ai quyết phương án kỹ thuật? |
-| Công việc đang mở | Chọn việc mới có làm xấu WIP và kéo dài công việc gần hoàn tất không? |
+| Value | Is the item clearly linked to the Product Goal, need, or priority risk? |
+| User & context | Do we know who uses it, under what conditions, and the desired outcome? |
+| Scope | Is it clear what is in, what is deferred, and whether that boundary makes sense? |
+| Behavior | Are examples/AC clear enough for stakeholders to agree on right vs. wrong? |
+| Quality | Can it meet DoD and applicable safety, security, and accessibility standards? |
+| Dependencies | Have blocking dependencies been surfaced with a handling plan? |
+| Size | Can Developers reasonably judge size and expect to finish in the selection window? |
+| Verification | Is there a way to test the Increment and gather appropriate feedback? |
+| Decision authority | Do we know who clarifies business rules, orders priority, and picks technical design? |
+| Active work | Will pulling this item worsen WIP and delay nearly finished items? |
 
-Nếu thiếu thông tin, đội có thể **làm rõ thêm, chia nhỏ hơn, chọn một thử nghiệm hoặc thay đổi thứ tự**. Không nên ép mọi item phải đủ tất cả mô tả trước khi thảo luận, và cũng không nên kéo item lớn mơ hồ vào thực hiện vì “đã đến lượt”.
+If information is missing, the team can **clarify further, split smaller, choose an experiment, or reorder**. Neither force every item to be 100% written before talking, nor pull large vague items into execution just because “it's next in line.”
 
-### 11.1. Một thỏa thuận làm việc gọn
+### 11.1. A concise working agreement
 
 ~~~text
-TRUOC KHI CHON:
-  - Hieu nguoi dung va gia tri du kien.
-  - Co pham vi nhat quan va vi du hanh vi quan trong.
-  - Biet rui ro, phu thuoc, quyet dinh con mo.
-  - Developers danh gia co the hoan tat lat cat theo DoD.
-  - Co cach kiem chung va nhan phan hoi.
+BEFORE SELECTING:
+  - Understand the user and expected value.
+  - Have consistent scope and key behavioral examples.
+  - Know risks, dependencies, and open decisions.
+  - Developers judge the slice can finish meeting DoD.
+  - Have ways to verify and gather feedback.
 
-NEU CHUA DU:
-  - Lam ro / chia nho / kiem tra bat dinh / doi thu tu.
+IF NOT YET READY:
+  - Clarify / split / test uncertainty / reorder.
 
-TRONG KHI LAM:
-  - Minh bach dieu moi hoc duoc.
-  - Dieu chinh ke hoach va pham vi theo quyen han.
-  - Khong tu y ha Definition of Done.
+DURING EXECUTION:
+  - Make newly learned facts transparent.
+  - Adapt plan and scope within proper authority.
+  - Never arbitrarily lower Definition of Done.
 ~~~
 
-Đây chỉ là mẫu chính sách của nhóm. Scrum không quy định một Definition of Ready bắt buộc; mọi thỏa thuận nên được xem lại nếu nó trở thành trở ngại hơn là giúp tăng khả năng hoàn tất.
+This is merely a sample team policy. Scrum prescribes no mandatory Definition of Ready; any agreement should be revisited if it slows down completion rather than helping.
 
-## 12. Ưu tiên hạng mục đã làm rõ theo giá trị, rủi ro và khả năng hoàn tất
+## 12. Prioritizing clarified items by value, risk, and ability to finish
 
-Làm rõ là điều kiện giúp lựa chọn tốt hơn, **không phải cách tự động quyết định ưu tiên**. Sau khi hiểu các lựa chọn, Product Owner và các bên liên quan cần cân nhắc các yếu tố cụ thể.
+Clarity enables better choices; it **does not dictate priority automatically**. Once options are understood, the Product Owner and stakeholders weigh specific factors.
 
-| Yếu tố | Câu hỏi | Ví dụ |
+| Factor | Question | Example |
 |---|---|---|
-| Giá trị người dùng | Ai được lợi và mức độ trở ngại hiện tại ra sao? | Lỗi không đăng nhập được có ảnh hưởng nhiều học viên không? |
-| Mục tiêu sản phẩm | Hạng mục góp phần vào mục tiêu hiện tại thế nào? | Cải thiện luồng kích hoạt tài khoản trước tính năng phụ |
-| Mức cấp bách / chi phí chậm trễ | Nếu trì hoãn, hệ quả nào xảy ra? | Hạn tuân thủ, một sự cố đang ảnh hưởng người dùng |
-| Giảm rủi ro / tạo thông tin | Hạng mục giúp kiểm tra giả thuyết lớn nào? | Tích hợp sandbox trước khi cam kết toàn bộ thanh toán |
-| Độ lớn và cơ hội giao sớm | Có thể hoàn tất một lát cắt có giá trị với năng lực hiện tại không? | Một luồng ghi danh hoàn chỉnh thay vì hàng loạt phần UI |
-| Phụ thuộc | Hạng mục có mở khóa công việc quan trọng khác không? | Quy tắc cấp quyền cần hoàn thiện trước cấp quyền tự động |
-| Chất lượng và nghĩa vụ | Có lỗi hoặc yêu cầu bắt buộc phải xử lý không? | Vá lỗi phân quyền vượt trên tính năng trang trí |
+| User value | Who benefits and how severe is their current hurdle? | Does a login bug affect many learners? |
+| Product goal | How does the item advance current goals? | Fix activation flow ahead of secondary polish |
+| Urgency / Cost of Delay | What happens if postponed? | Compliance cutoff, active user-impacting incident |
+| Risk reduction / info gain | Which major hypothesis does this test? | Sandbox integration before committing full checkout |
+| Size & early delivery | Can a valuable slice finish within current capacity? | Complete enrollment flow instead of disconnected UI pieces |
+| Dependencies | Does it unlock other critical work? | Permission rules needed before automated provisioning |
+| Quality & obligations | Are there mandatory defects or requirements? | Patch authorization bug ahead of cosmetic tweaks |
 
-Có thể dùng phương pháp như **MoSCoW**, so sánh giá trị/nỗ lực hoặc các mô hình chi phí chậm trễ nếu tổ chức thấy hữu ích. Các điểm số vẫn chứa giả định và dễ tạo độ chính xác giả; không nên xem chúng là công thức thay thế phán đoán và trách nhiệm ra quyết định.
+Methods like **MoSCoW**, value/effort comparison, or Cost of Delay models can be used if helpful. Scores still encode assumptions and false precision; never treat them as formulas replacing judgment and accountability.
 
-### 12.1. Ví dụ một bảng quyết định đơn giản
+### 12.1. Example of a simple decision table
 
-| Hạng mục | Giá trị kỳ vọng | Bất định chính | Cách tiếp cận hợp lý |
+| Item | Expected Value | Main Uncertainty | Reasonable Approach |
 |---|---|---|---|
-| Sửa lỗi không cấp được quyền sau thanh toán | Rất cao, ảnh hưởng năng lực sử dụng cốt lõi | Nguyên nhân tích hợp | Ưu tiên điều tra và sửa theo mức độ nghiêm trọng |
-| Ghi danh khóa miễn phí end-to-end | Cao nếu có đủ đối tượng sử dụng | Thấp hoặc vừa khi phụ thuộc sẵn | Chọn lát cắt nhỏ để giao và nhận phản hồi |
-| Thanh toán bằng nhà cung cấp mới | Cao nhưng rủi ro tích hợp lớn | API và điều kiện pháp lý | Làm rõ/phê duyệt và kiểm chứng rủi ro trước cam kết triển khai rộng |
-| Đổi màu thẻ khóa học | Thấp hoặc chưa rõ | Có thể rất dễ | Giữ trong backlog, chưa cần chọn chỉ vì “dễ” |
+| Fix missing access after payment bug | Very high, hits core usability | Integration root cause | Prioritize investigation and fix by severity |
+| End-to-end free course enrollment | High if sufficient users exist | Low/medium when dependencies ready | Pick small slice to ship and gather feedback |
+| Checkout with new provider | High, yet high integration risk | API and regulatory conditions | Clarify/approve and validate risks before broad rollout |
+| Change course card color | Low or unclear | Likely very easy | Keep in backlog, do not pull just because it is “easy” |
 
-**Bảng trên minh họa logic thảo luận**, không phải một thứ tự áp dụng cho mọi sản phẩm. Với sản phẩm chỉ bán khóa trả phí, mức ưu tiên có thể rất khác. Hãy quay về nhu cầu và ràng buộc của sản phẩm cụ thể.
+**The table illustrates discussion logic**, not a universal ranking for every product. For a paid-only platform, priorities look very different. Always return to the specific product's needs and constraints.
 
-## 13. Scrum và Kanban chọn hạng mục theo cách nào?
+## 13. How Scrum and Kanban select items
 
-### 13.1. Trong Sprint Planning của Scrum
+### 13.1. In Scrum Sprint Planning
 
-Sprint Planning giải quyết ba chủ đề:
+Sprint Planning addresses three topics:
 
-1. **Vì sao Sprint có giá trị?** Product Owner đề xuất cách sản phẩm có thể tăng giá trị; Scrum Team cùng xác định Sprint Goal.
-2. **Có thể hoàn tất những gì trong Sprint?** Qua trao đổi với Product Owner, Developers chọn các Product Backlog Items để đưa vào Sprint; khả năng lựa chọn dựa trên hiểu biết về năng lực, hiệu suất trước đây, DoD và thông tin hiện có.
-3. **Làm công việc đã chọn bằng cách nào?** Developers lập kế hoạch tạo Increment đạt DoD; chi tiết kế hoạch có thể được điều chỉnh khi học thêm.
+1. **Why is this Sprint valuable?** The Product Owner proposes how the product could increase value; the Scrum Team collaborates to define a Sprint Goal.
+2. **What can be Done this Sprint?** Through discussion with the Product Owner, Developers select Product Backlog Items for the Sprint; selection reflects capacity, past performance, DoD, and current understanding.
+3. **How will the chosen work get done?** Developers plan to create an Increment meeting DoD; plan details can adapt as more is learned.
 
-Backlog refinement giúp mục gần được lựa chọn có đủ thông tin cho cuộc trao đổi ấy; nó **không loại bỏ việc lập kế hoạch và thương lượng trong Sprint Planning**.
+Backlog refinement equips near-term items with enough clarity for that conversation; it **does not replace planning and negotiation during Sprint Planning**.
 
-Nếu Developers phát hiện một item được đánh giá nhỏ nhưng thực ra quá lớn, họ có thể thương lượng lại phạm vi với Product Owner mà vẫn giữ Sprint Goal và chất lượng. **Sprint Goal là điểm tập trung**, không phải lời hứa phải hoàn tất bằng mọi giá tất cả chi tiết của kế hoạch ban đầu.
+If Developers discover an item thought small is actually too large, they can renegotiate scope with the Product Owner while keeping the Sprint Goal and quality intact. **The Sprint Goal is the focal point**, not a vow to force every task of the initial plan through at any cost.
 
-### 13.2. Trong Kanban, kéo việc theo chính sách và năng lực
+### 13.2. In Kanban, pull by policy and capacity
 
-Một nhóm phát triển bảo trì dịch vụ liên tục có thể không dùng Sprint. Họ định nghĩa rõ **dòng công việc**, chính sách kéo từ hàng chờ và giới hạn WIP.
+A team maintaining a continuous service may not use Sprints. They clearly define **workflow**, pull policies from queues, and WIP limits.
 
-Ví dụ:
+Example:
 
 ~~~text
-Yeu cau duoc ghi nhan
-          |
-          v
-   Can lam ro / chia nho
-          |
-          v
-   Du dieu kien can nhac
-          |
-      Chon theo muc tieu,
-      rui ro, chinh sach
-          |
-          v
-   Dang thuc hien  --(WIP gioi han)-->
-          |
-          v
-   Kiem chung / dat chinh sach hoan tat
+Request Recorded
+        |
+        v
+Needs Clarification / Split
+        |
+        v
+Eligible for Consideration
+        |
+    Select by goal,
+    risk, policy
+        |
+        v
+In Progress  --(WIP limited)-->
+        |
+        v
+Verify / Meets Completion Policy
 ~~~
 
-Nếu WIP đã đầy, việc hợp lý có thể là **giúp hoàn tất hoặc tháo điểm chặn** cho mục đang xử lý, dù hàng chờ có những yêu cầu đã rõ. Các thước đo như **work item age, cycle time, throughput và WIP** giúp phát hiện chờ đợi và cải thiện khả năng dự báo.
+If WIP is full, the sensible move may be **helping finish or unblock** active items even if clearly defined requests wait in the queue. Metrics such as **work item age, cycle time, throughput, and WIP** surface waiting and improve predictability.
 
-Thời gian hoàn tất nhanh hơn không tự chứng minh người dùng nhận nhiều giá trị hơn. Đội vẫn cần gắn chính sách kéo việc với mục tiêu dịch vụ, mức chất lượng và phản hồi thực tế.
+Faster completion alone does not prove users receive greater value. Teams still need to tie pull policies to service goals, quality levels, and real feedback.
 
-### 13.3. XP giúp lát cắt nhỏ có thể hoàn tất an toàn
+### 13.3. XP helps small slices finish safely
 
-Một backlog được chia tốt vẫn dễ mắc kẹt nếu tích hợp mất nhiều tuần hoặc kiểm thử hồi quy quá chậm. Các thực hành kỹ thuật gắn với XP như **tích hợp liên tục, kiểm thử có mục đích, TDD khi phù hợp, refactoring, lập trình cặp khi cần và phát hành nhỏ** giúp giảm chi phí tạo Increment.
+A cleanly split backlog still stalls if integration takes weeks or regression testing is sluggish. XP-aligned practices such as **continuous integration, targeted automated testing, TDD when appropriate, refactoring, pair programming when needed, and small releases** lower the cost of producing Increments.
 
-Ví dụ, một lát cắt tính giá sau giảm giá cần unit test cho quy tắc, integration test cho dữ liệu/đơn và kiểm tra tình huống giao dịch phù hợp. Nếu mỗi lát cắt gây lỗi cho phần trước, nhóm không thực sự đang giao tăng dần bền vững.
+For example, a discounted-price calculation slice needs unit tests for rules, integration tests for order data, and transaction case checks. If each slice breaks earlier parts, the team is not genuinely delivering sustainable increments.
 
-## 14. Đo xem refinement và splitting có giúp giao hàng tốt hơn không
+## 14. Measuring whether refinement and splitting improve delivery
 
-Không nên đánh giá refinement chỉ bằng **số giờ họp**, **số user story mới** hoặc **tỷ lệ ticket có đầy đủ trường dữ liệu**. Mục đích là giúp nhóm chọn công việc sáng suốt hơn và hoàn tất dòng giá trị với ít chờ đợi, ít làm lại.
+Do not judge refinement solely by **meeting hours**, **new user story counts**, or **% of tickets with all fields filled**. Its purpose is helping the team make smarter work choices and complete value flow with less waiting and rework.
 
-| Tín hiệu | Có thể cho biết điều gì? | Giới hạn cần nhớ |
+| Signal | What It May Indicate | Limitations to Remember |
 |---|---|---|
-| **Work item age** | Item đang xử lý nào tồn tại quá lâu cần hỗ trợ hoặc chia lại? | Phải phân biệt loại công việc và thời điểm bắt đầu |
-| **Cycle time** | Sau khi bắt đầu, việc mất bao lâu để đạt trạng thái hoàn tất? | Một item nhỏ không nhất thiết có giá trị tương đương item khác |
-| **WIP** | Có đang bắt đầu quá nhiều việc mà không hoàn tất? | WIP thấp không tự chứng minh chất lượng hoặc giá trị |
-| **Throughput** | Có bao nhiêu item hoàn tất trong một khoảng thời gian? | Chia ticket giả tạo có thể tăng throughput mà không tăng giá trị |
-| **Công việc bị chặn** | Phụ thuộc nào thường không được làm rõ trước khi chọn? | Cần tìm nguyên nhân, không thưởng/phạt theo số điểm chặn |
-| **Làm lại vì hiểu sai yêu cầu** | AC, ví dụ nghiệp vụ hoặc trao đổi trước khi làm có đủ rõ không? | Không phải mọi thay đổi do học thêm đều là lãng phí |
-| **Increment đạt DoD** | Những khả năng sản phẩm nào đã thực sự hoàn tất? | Cần thêm phản hồi người dùng để đánh giá giá trị |
-| **Thời gian đến phản hồi hữu ích** | Có nhận được thông tin để điều chỉnh ưu tiên sớm hơn không? | Phản hồi phải đủ đáng tin và liên quan tới mục tiêu |
+| **Work item age** | Which active items have lingered too long and need help or re-splitting? | Must distinguish work types and start points |
+| **Cycle time** | Once started, how long until an item reaches completion? | One small item does not equal another in value |
+| **WIP** | Are too many items started without finishing? | Low WIP does not automatically prove quality or value |
+| **Throughput** | How many items complete in a period? | Artificial ticket splitting inflates throughput without adding value |
+| **Blocked work** | Which dependencies routinely go unclarified before selection? | Look for root causes; never punish/reward by blocker counts |
+| **Rework from misunderstood requirements** | Were AC, business examples, or pre-work chats clear enough? | Not every change from new learning is waste |
+| **Increments meeting DoD** | Which product capabilities genuinely finished? | Still needs user feedback to assess value |
+| **Time to useful feedback** | Are we getting insights to adjust priorities earlier? | Feedback must be reliable and goal-relevant |
 
-Ví dụ, nếu các hạng mục liên tục đọng ở cột “Kiểm thử tích hợp”, đội có thể cần chia theo luồng đầu-cuối sớm hơn hoặc đầu tư môi trường kiểm tra. Nếu nhiều item bị chặn vì thiếu quyết định nghiệp vụ, đội có thể mời người hiểu nghiệp vụ tham gia refinement sớm hơn.
+For instance, if items repeatedly pile up in “Integration Testing,” the team may need earlier end-to-end slicing or better test environments. If many items block on missing business decisions, invite business experts earlier into refinement.
 
-**Không biến “story càng nhỏ càng tốt” thành mục tiêu.** Khi chỉ số đếm item được thưởng, đội có thể chia thành hàng chục việc không độc lập. Điều cần đánh giá là tốc độ và độ tin cậy của những **khả năng có ý nghĩa** đã hoàn tất.
+**Do not make “smaller stories at all costs” a goal.** Rewarding item counts encourages breaking work into dozens of non-independent pieces. Evaluate the speed and reliability of delivering **meaningful capabilities**.
 
-## 15. Những sai lầm phổ biến và cách xử lý
+## 15. Common pitfalls and how to address them
 
-### Sai lầm 1: Chọn theo độ dễ thay vì giá trị
+### Pitfall 1: Picking by ease instead of value
 
-Một item đổi màu nút rất rõ, trong khi lỗi phân quyền phức tạp. Đội chọn item dễ để có nhiều ticket Done.
+Changing a button color is crystal clear while an authorization bug is complex. The team pulls the easy item to log more Done tickets.
 
-**Cách xử lý:** Xem Product Goal, mức độ tác động người dùng, rủi ro và nghĩa vụ trước. Sự rõ ràng và nhỏ gọn giúp thực thi, nhưng không tự quyết định thứ tự.
+**How to handle:** Check the Product Goal, user impact, risks, and obligations first. Clarity and small size help execution, not priority ordering by themselves.
 
-### Sai lầm 2: Gọi một epic là user story chỉ vì viết đúng mẫu
+### Pitfall 2: Calling an epic a user story because it fits the template
 
-“Là khách hàng, tôi muốn quản lý mọi giao dịch để hoàn tất hành trình mua hàng” vẫn có thể bao gồm hàng chục quy tắc và hệ thống.
+“As a customer, I want to manage all transactions to complete my buying journey” can still hide dozens of rules and systems.
 
-**Cách xử lý:** Xác định hành vi và nhóm trường hợp cụ thể; phân theo những lát cắt có thể kiểm chứng.
+**How to handle:** Pinpoint concrete behaviors and scenarios; split into verifiable slices.
 
-### Sai lầm 3: Chia thành frontend, backend, database rồi gọi đó là các story độc lập
+### Pitfall 3: Splitting into frontend, backend, database and calling them independent stories
 
-Các nhiệm vụ kỹ thuật cần thiết nhưng có thể không đem lại năng lực người dùng riêng khi hoàn tất.
+Technical tasks are necessary, yet often deliver no standalone user capability upon completion.
 
-**Cách xử lý:** Sử dụng nhiệm vụ kỹ thuật bên trong một lát cắt chức năng; bảo đảm Increment cuối cùng tích hợp được.
+**How to handle:** Keep technical tasks inside a functional slice; ensure the final Increment integrates cleanly.
 
-### Sai lầm 4: Đẩy toàn bộ trường hợp lỗi sang Sprint sau
+### Pitfall 4: Pushing all error cases to next Sprint
 
-Lát cắt đầu “hoàn thành” nhưng cấp quyền học sai hoặc xử lý trùng giao dịch.
+The first slice “finishes” yet grants wrong course access or processes duplicate charges.
 
-**Cách xử lý:** Đưa các trường hợp lỗi và kiểm soát bắt buộc vào lát cắt hiện tại; chỉ trì hoãn những biến thể không cần thiết trong phạm vi công bố.
+**How to handle:** Keep essential error cases and mandatory safeguards inside the current slice; defer only non-essential variants within declared scope.
 
-### Sai lầm 5: Ép ước lượng khi chưa có thông tin
+### Pitfall 5: Forcing estimates without information
 
-Đội bị yêu cầu đưa một con số chính xác cho tích hợp chưa từng thử và chưa biết API của đối tác.
+The team is pressured for an exact number on an untested integration with an unknown partner API.
 
-**Cách xử lý:** Nêu rõ bất định, làm rõ phụ thuộc hoặc chạy thử có thời hạn trước khi dự báo.
+**How to handle:** Surface the uncertainty, clarify dependencies, or run a timeboxed test before forecasting.
 
-### Sai lầm 6: Dùng Definition of Ready làm cổng quan liêu
+### Pitfall 6: Turning Definition of Ready into a bureaucratic gate
 
-Item cần ký qua nhiều phòng ban dù người có chuyên môn đang có thể phối hợp và làm rõ trực tiếp.
+An item needs sign-offs across multiple departments even when experts are available to collaborate directly.
 
-**Cách xử lý:** Xem checklist như thỏa thuận hỗ trợ trao đổi; điều chỉnh chính sách theo rủi ro, quyền quyết định và hiệu quả thực tế. Scrum không yêu cầu Definition of Ready chính thức.
+**How to handle:** Treat checklists as collaboration agreements; adjust policies based on risk, authority, and real effectiveness. Scrum prescribes no formal Definition of Ready.
 
-### Sai lầm 7: Quá nhiều refinement cho việc chưa chắc sẽ làm
+### Pitfall 7: Over-refining distant uncertain work
 
-Đội viết AC và test case chi tiết cho mọi tính năng trong lộ trình xa, rồi phải xóa khi ưu tiên thay đổi.
+The team writes detailed AC and test cases for every future roadmap feature, only to delete them when priorities shift.
 
-**Cách xử lý:** Refinement theo độ gần, rủi ro và mức độ bất định. Giữ hạng mục xa ở mức đủ định hướng.
+**How to handle:** Refine by proximity, risk, and uncertainty. Keep distant items directional.
 
-### Sai lầm 8: Nhầm AC với DoD
+### Pitfall 8: Confusing AC with DoD
 
-Story đáp ứng yêu cầu nghiệp vụ nhưng chưa tích hợp, chưa kiểm tra bảo mật hoặc chưa đạt chuẩn chất lượng chung.
+A story meets business behavior yet lacks integration, security checks, or general quality standards.
 
-**Cách xử lý:** Giữ AC cho hành vi riêng, DoD cho chất lượng áp dụng toàn Increment; chỉ công nhận Done khi tiêu chuẩn liên quan được thỏa.
+**How to handle:** Keep AC for item-specific behavior and DoD for Increment-wide quality; only recognize Done when applicable standards pass.
 
-### Sai lầm 9: Coi việc “đã chia nhỏ” là đã giải quyết phụ thuộc
+### Pitfall 9: Assuming “already split” means dependencies are solved
 
-Một chuỗi ticket nhỏ vẫn có thể mắc kẹt vì tất cả chờ API của đối tác.
+A chain of small tickets can still stall because all of them wait on one partner API.
 
-**Cách xử lý:** Nhìn đường đi từ yêu cầu đến Increment, xác định điểm chặn, người chịu trách nhiệm và bước kiểm chứng phụ thuộc.
+**How to handle:** Trace the path from request to Increment, identify blockers, owners, and dependency verification steps.
 
-### Sai lầm 10: Backlog refinement trở thành buổi giao task
+### Pitfall 10: Turning backlog refinement into task assignment
 
-Người quản lý chia việc đến từng người trước khi Developers cùng bàn cách tạo Increment.
+A manager assigns individual tasks before Developers jointly discuss how to create the Increment.
 
-**Cách xử lý:** Trong Scrum, giữ Product Owner chịu trách nhiệm ưu tiên, Developers chịu trách nhiệm độ lớn và kế hoạch thực hiện; refinement giúp hiểu sản phẩm và công việc, không thay cơ chế tự quản lý của Developers.
+**How to handle:** In Scrum, keep Product Owner accountable for ordering and Developers accountable for sizing and execution planning; refinement builds product and work understanding rather than replacing Developer self-management.
 
-### Sai lầm 11: Không sửa backlog khi học được thông tin mới
+### Pitfall 11: Failing to update the backlog after new insights
 
-Người dùng đã chỉ ra nhu cầu khác, nhưng đội vẫn thực hiện toàn bộ danh sách ban đầu chỉ vì nó đã được phân nhỏ.
+Users revealed different needs, yet the team builds the original list simply because it was already broken down.
 
-**Cách xử lý:** Xem backlog là danh sách đang tiến hóa; điều chỉnh thứ tự, mô tả hoặc dừng hạng mục khi bằng chứng cho thấy hướng khác có giá trị hơn.
+**How to handle:** Treat the backlog as an evolving list; adjust order, descriptions, or stop items when evidence points to higher-value paths.
 
-### Sai lầm 12: Dùng số lượng ticket làm mục tiêu năng suất
+### Pitfall 12: Using ticket count as a productivity target
 
-Đội chia công việc thành 40 ticket rất nhỏ để tăng số lượng Done, gây thêm chuyển giao và khó thấy luồng sử dụng hoàn chỉnh.
+A team splits work into 40 tiny tickets to boost Done counts, creating handoffs and obscuring end-to-end flow.
 
-**Cách xử lý:** Nhìn Increment, thời gian đến phản hồi, chất lượng và giá trị đạt được; dùng chỉ số flow để cải tiến hệ thống, không để so năng suất cá nhân.
+**How to handle:** Look at Increments, time to feedback, quality, and achieved value; use flow metrics to improve the system, not rank individuals.
 
-## 16. Quy trình thực hành trong một buổi refinement
+## 16. Practical workflow for a refinement session
 
-Đây là một kịch bản **minh họa 50–60 phút** cho một hạng mục có khả năng được chọn sớm. Có thể khác theo độ phức tạp và cách làm việc của đội; Scrum không bắt buộc có đúng buổi họp hoặc thời lượng này.
+Here is an **illustrative 50–60 minute agenda** for an item likely to be selected soon. Adjust for complexity and team practices; Scrum requires neither this specific meeting nor this duration.
 
-| Thời lượng | Hoạt động | Kết quả cần có |
+| Duration | Activity | Expected Result |
 |---|---|---|
-| 0–10 phút | Nhắc lại người dùng, vấn đề, mục tiêu và bằng chứng hiện có | Nhóm hiểu vì sao hạng mục đáng xem xét |
-| 10–20 phút | Làm rõ quy tắc và ví dụ hành vi, các ngoại lệ thiết yếu | Các câu hỏi chưa rõ được phát hiện và ghi lại |
-| 20–35 phút | Story mapping hoặc chia lát cắt theo giá trị/rủi ro | Một số phương án nhỏ, có phạm vi riêng |
-| 35–45 phút | Xem AC, DoD, phụ thuộc, phương án kiểm chứng | Biết phần nào có thể hoàn tất và rủi ro còn lại |
-| 45–55 phút | Developers đánh giá độ lớn; Product Owner thảo luận giá trị và thứ tự | Có cơ sở lựa chọn, không ép ước lượng giả |
-| 55–60 phút | Ghi quyết định, người theo dõi câu hỏi và thời điểm xem lại | Backlog được cập nhật, biết bước tiếp theo |
+| 0–10 min | Recap user, problem, goal, and current evidence | Team understands why the item matters |
+| 10–20 min | Clarify rules, behavioral examples, essential exceptions | Unclear questions surfaced and recorded |
+| 20–35 min | Story mapping or slicing by value/risk | Several small options with clear boundaries |
+| 35–45 min | Review AC, DoD, dependencies, verification plan | Clarity on what can finish and remaining risks |
+| 45–55 min | Developers size; Product Owner discusses value & order | Grounded selection basis, no forced fake estimates |
+| 55–60 min | Record decisions, question owners, and review date | Backlog updated, next steps clear |
 
-Đừng để buổi refinement kết thúc chỉ với “cần thêm thông tin” mà không biết **thông tin gì, ai có thể cung cấp và khi nào cần để ra quyết định**.
+Never end a refinement session merely saying “needs more info” without knowing **what info, who can provide it, and when it is needed for a decision**.
 
-### 16.1. Mẫu mô tả hạng mục sau khi được làm rõ
+### 16.1. Refined item template
 
 ~~~text
-ID / TEN:
-NGUOI DUNG / VAN DE:
-GIA TRI DU KIEN / LIEN HE MUC TIEU:
+ID / TITLE:
+USER / PROBLEM:
+EXPECTED VALUE / GOAL LINK:
 
-PHAM VI LAT CAT:
-  Bao gom:
-  Khong bao gom:
+SLICE SCOPE:
+  Included:
+  Excluded:
 
-VI DU / TIEU CHI CHAP NHAN:
+EXAMPLES / ACCEPTANCE CRITERIA:
   AC-01:
   AC-02:
   AC-03:
 
-CHAT LUONG / RANG BUOC:
-  DoD ap dung:
-  Bao mat / rieng tu / accessibility / hieu nang:
+QUALITY / CONSTRAINTS:
+  Applicable DoD:
+  Security / privacy / accessibility / performance:
 
-PHU THUOC:
-  Da biet:
-  Chua ro:
-  Ai phu trach lam ro:
+DEPENDENCIES:
+  Known:
+  Unknown:
+  Owner to clarify:
 
-BANG CHUNG CAN CO:
-  Test / moi truong / phan hoi:
+NEEDED EVIDENCE:
+  Tests / environment / feedback:
 
-DO LON / BAT DINH:
-  Danh gia cua Developers:
-  Rui ro va gia dinh:
+SIZE / UNCERTAINTY:
+  Developers' assessment:
+  Risks & assumptions:
 
-QUYET DINH:
-  Tiep tuc lam ro / chia nho / chon / de sau:
-  Ly do:
-  Moc xem lai:
+DECISION:
+  Refine further / split / select / defer:
+  Rationale:
+  Review date:
 ~~~
 
-Mẫu này không phải artifact bắt buộc của Scrum. Đội chỉ nên giữ những trường thực sự giúp giảm hiểu nhầm và hỗ trợ quyết định, ưu tiên dùng liên kết tới thông tin đã có trong công cụ thay vì sao chép trùng lặp.
+This template is not a mandatory Scrum artifact. Teams should keep only fields that genuinely cut misunderstandings and aid decisions, linking to existing tool details rather than duplicating data.
 
-## 17. Bài tập vận dụng
+## 17. Applied exercises
 
-### Bài tập A — Phát hiện hạng mục chưa đủ rõ
+### Exercise A — Spotting an under-clarified item
 
-Backlog có item: **“Cải thiện tìm kiếm khóa học, ưu tiên cao, 8 story point, làm trong Sprint tới.”**
+Backlog item: **“Improve course search, high priority, 8 story points, do next Sprint.”**
 
-Hãy nêu:
+List:
 
-1. Ít nhất năm câu hỏi cần làm rõ trước khi Developers dự báo khả năng hoàn tất.
-2. Một mục tiêu người dùng cụ thể hơn.
-3. Hai lát cắt có thể kiểm chứng.
-4. Một điều kiện chất lượng hoặc rủi ro không được bỏ qua.
+1. At least five clarifying questions needed before Developers can forecast completion.
+2. A more concrete user goal.
+3. Two verifiable slices.
+4. One quality condition or risk that must not be skipped.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Hỏi người dùng tìm loại khóa nào, khó khăn hiện tại là gì, tìm theo từ khóa hay bộ lọc, dữ liệu và quyền truy cập nào được phép hiển thị, định nghĩa kết quả liên quan ra sao, trường hợp không có kết quả xử lý thế nào, nguồn dữ liệu và độ trễ chấp nhận được. Mục tiêu có thể là “học viên tìm được khóa phù hợp với chủ đề cần học mà ít phải thử lại”. Hai lát cắt: tìm kiếm theo tên khóa học với dữ liệu thật; lọc kết quả theo một nhóm chủ đề có giá trị. Cần bảo đảm không hiển thị khóa riêng tư sai quyền; kiểm thử hành vi và chất lượng tích hợp. Đánh giá 8 điểm không đủ căn cứ nếu chưa hiểu phạm vi.
+Ask what course types users search for, current pain points, keyword vs. filter search, which data and access permissions may be shown, how relevance is defined, empty-result behavior, data sources, and acceptable latency. A clearer goal could be “learners find courses matching their desired topic with fewer retries.” Two slices: search by course title on real data; filter results by one valuable topic group. Ensure private courses are never leaked across permissions; test behavior and integration quality. An 8-point estimate lacks basis without scope clarity.
 
 </details>
 
-### Bài tập B — Chia ngang hay chia dọc?
+### Exercise B — Horizontal or vertical split?
 
-Một nhóm đề xuất ba user story:
+A team proposes three user stories:
 
-- “Xây frontend của thanh toán.”
-- “Xây backend của thanh toán.”
-- “Tạo bảng database thanh toán.”
+- “Build checkout frontend.”
+- “Build checkout backend.”
+- “Create checkout database tables.”
 
-**Yêu cầu:** Giải thích nhược điểm nếu coi đây là ba story độc lập. Đề xuất một lát cắt dọc nhỏ và ba tiêu chí chấp nhận quan trọng.
+**Task:** Explain the drawbacks of treating these as three independent stories. Propose one small vertical slice and three key acceptance criteria.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Ba việc đều cần thiết nhưng không tự tạo luồng thanh toán có thể sử dụng. Một lát cắt dọc có thể là giao dịch thanh toán thử trong sandbox với một phương thức, lưu trạng thái đáng tin và hiển thị kết quả đúng. Tiêu chí: giao dịch thành công chỉ được đánh dấu sau xác nhận từ nguồn đáng tin; giao dịch thất bại/đang chờ không được cấp quyền học sai; thao tác hoặc callback lặp không tạo xử lý trùng; thông tin nhạy cảm được bảo vệ theo quy định. Phải nói rõ sandbox mới là kiểm chứng tích hợp, chưa chứng minh khả năng nhận giao dịch thực tế.
+All three tasks are needed yet produce no usable checkout flow alone. A vertical slice could be a test checkout transaction in sandbox with one method, saving reliable status and showing accurate results. Criteria: success is marked only after authoritative confirmation; failed/pending transactions never grant false learning access; repeated clicks or callbacks do not cause duplicate processing; sensitive info is protected per policy. Clearly note sandbox only verifies integration, not live transaction readiness.
 
 </details>
 
-### Bài tập C — Ưu tiên cao nhưng chưa sẵn sàng
+### Exercise C — High priority yet not ready
 
-Một tính năng tích hợp đối tác có tác động kinh doanh lớn. Đội chưa có tài khoản sandbox, chưa biết cách đối tác gửi sự kiện và chưa rõ cơ chế xác nhận giao dịch. Stakeholder yêu cầu đưa toàn bộ tính năng vào Sprint vì “ưu tiên số một”.
+A partner integration feature has huge business impact. The team lacks sandbox credentials, does not know how the partner sends events, and lacks confirmed transaction rules. A stakeholder demands putting the whole feature into the Sprint as “priority number one.”
 
-**Yêu cầu:** Nêu hành động thay thế có trách nhiệm và các điều kiện để chọn lát cắt triển khai thực tế.
+**Task:** Propose a responsible alternative action and conditions for selecting an actual implementation slice.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Nhóm có thể ưu tiên làm rõ quyền truy cập, người liên hệ đối tác, yêu cầu bảo mật và spike có thời hạn kiểm tra API/callback. Product Owner vẫn giữ tính cấp bách ở backlog, nhưng Developers không cần giả định mọi bất định đã biến mất. Khi biết các trạng thái và giới hạn tích hợp, chia một luồng giao dịch có kiểm chứng với AC, DoD, phương án lỗi và rủi ro bắt buộc. Nếu ràng buộc pháp lý hoặc đối tác chưa đủ, nêu rõ dự báo và điều kiện phụ thuộc thay vì nhận một cam kết không có căn cứ.
+The team can prioritize clarifying credentials, partner contacts, security requirements, and a timeboxed spike checking APIs/callbacks. The Product Owner keeps urgency high in the backlog without forcing Developers to pretend uncertainty vanished. Once integration states and limits are clear, split one verifiable transaction flow with AC, DoD, error paths, and mandatory risks. If legal or partner constraints remain missing, state conditional forecasts and dependencies instead of making a baseless commitment.
 
 </details>
 
-### Bài tập D — Đọc trạng thái Done trong Kanban
+### Exercise D — Reading Done status in Kanban
 
-Bảng công việc có tám mục “Đang xử lý”, ba mục “Chờ kiểm thử” và không có mục đạt Done tuần này. Trong khi đó, năm yêu cầu mới đã có AC rất rõ.
+A board shows eight items “In Progress,” three “Awaiting Testing,” and zero items Done this week. Meanwhile, five new requests have crystal-clear AC.
 
-**Yêu cầu:** Bạn có kéo năm mục mới vào ngay không? Đề xuất hai thay đổi chính sách và hai chỉ số theo dõi.
+**Task:** Would you pull the five new items immediately? Propose two policy changes and two metrics to watch.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Không nên mặc định kéo cả năm khi WIP đang cao. Có thể ưu tiên hỗ trợ hoàn tất mục ở bước kiểm thử, đặt hoặc điều chỉnh giới hạn WIP phù hợp, hiển thị rõ mục bị chặn và lý do chờ, thống nhất tiêu chí chuyển sang Done. Theo dõi work item age, cycle time và WIP để đánh giá thay đổi. Nếu có sự cố nghiêm trọng cần xử lý ngay, dùng chính sách khẩn cấp rõ và xem ảnh hưởng tới các việc đang mở.
+Do not blindly pull all five while WIP is high. Prioritize helping finish items in testing, set or tighten appropriate WIP limits, surface blocked items and wait reasons, and align on Done exit criteria. Track work item age, cycle time, and WIP to evaluate changes. If a critical incident demands immediate handling, use an explicit expedite policy and inspect its impact on active work.
 
 </details>
 
-### Bài tập E — Viết lại AC chưa kiểm chứng được
+### Exercise E — Rewriting untestable AC
 
-Story: “Là học viên, tôi muốn nhận kết quả đăng ký nhanh và thân thiện.”
+Story: “As a learner, I want fast and friendly registration results.”
 
-AC hiện tại: “Trang hiển thị đẹp, xử lý nhanh, không có lỗi.”
+Current AC: “Page looks nice, runs fast, zero bugs.”
 
-**Yêu cầu:** Viết lại ba AC có thể quan sát và nêu thông tin nào cần bổ sung trước khi đo hiệu năng.
+**Task:** Rewrite three observable AC and state what info must be added before measuring performance.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Ví dụ: khi đăng ký hợp lệ, người dùng thấy trạng thái ghi danh đúng và khóa xuất hiện trong danh sách học; khi khóa đóng đăng ký, hệ thống từ chối rõ và không tạo quyền học; khi dịch vụ bị lỗi, giao diện không báo thành công giả và có cách thử lại. Với hiệu năng, cần làm rõ ngưỡng, cách đo, mức tải, dữ liệu và môi trường trước khi xác nhận “nhanh”. “Đẹp” cần được thay bằng tiêu chí thiết kế/khả năng sử dụng hoặc kết quả đánh giá với người dùng phù hợp, tránh kết luận chủ quan.
+Example: on valid registration, the user sees accurate enrollment status and the course appears in their learning list; on a closed course, the system rejects clearly and grants no access; on service failure, the UI never fakes success and offers retry. For performance, define thresholds, measurement method, load levels, data, and environment before confirming “fast.” Replace “looks nice” with design/usability criteria or appropriate user evaluation results instead of subjective judgment.
 
 </details>
 
-### Bài tập F — Kết quả mới làm đổi thứ tự backlog
+### Exercise F — New findings change backlog order
 
-Đội đã refinement kỹ hạng mục “Video hướng dẫn đăng ký” nhưng chưa bắt đầu. Thử nghiệm với học viên cho thấy vấn đề lớn nhất là liên kết xác minh email hết hạn và không thể yêu cầu lại.
+The team thoroughly refined “Registration tutorial video” without starting it yet. Learner testing shows the biggest blocker is expired email verification links with no way to request a resend.
 
-**Yêu cầu:** Có nên chọn video vì đã làm rõ xong không? Đề xuất lựa chọn tiếp theo và cách kiểm chứng.
+**Task:** Should they pick the video just because refinement is done? Propose the next selection and how to verify it.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Không nên chọn chỉ vì đã tốn công refinement. Product Owner có thể đưa việc xử lý liên kết hết hạn lên trước theo tác động người dùng, xác định lát cắt cho phép yêu cầu liên kết mới an toàn, viết AC về trạng thái hết hạn, giới hạn yêu cầu lại và không lộ thông tin tài khoản. Developers kiểm tra khả năng hoàn tất theo DoD và phụ thuộc email. Sau khi phát hành, theo dõi tỷ lệ tự xác minh thành công và lỗi liên quan, đồng thời đánh giá liệu video còn cần thiết không.
+Do not select it just for sunk refinement effort. The Product Owner can move expired-link handling ahead based on user impact, define a slice allowing safe link resends, write AC for expired status, resend rate limits, and preventing account leakage. Developers inspect completion feasibility under DoD and email dependencies. Post-release, track self-verification success rates and related errors, and assess whether the video is still needed.
 
 </details>
 
-## 18. Checklist tự đánh giá trước khi chọn thực hiện
+## 18. Self-assessment checklist before selecting work
 
-Với một backlog item có khả năng được chọn sớm, nhóm có thể cùng trả lời:
+For a backlog item likely to be selected soon, the team can jointly check:
 
-1. Hạng mục phục vụ vấn đề hoặc mục tiêu sản phẩm nào, có bằng chứng ban đầu không?
-2. Ai là người dùng hoặc người nhận giá trị? Họ cần hoàn thành việc gì?
-3. Phạm vi của lát cắt đã rõ; các phần để sau có được ghi minh bạch không?
-4. Có thể chia nhỏ hơn mà vẫn tạo hành vi đúng, an toàn và kiểm chứng được không?
-5. Những trường hợp thành công, lỗi và ràng buộc quan trọng đã được thảo luận chưa?
-6. Có tiêu chí chấp nhận quan sát được và cách thu bằng chứng kiểm chứng phù hợp không?
-7. Đội hiểu ranh giới giữa AC riêng của item và Definition of Done chung không?
-8. Có phụ thuộc kỹ thuật, dữ liệu, đối tác hoặc quyết định nào có thể làm việc bị chặn không?
-9. Nếu rủi ro lớn, bước thử nghiệm hoặc spike nhỏ nhất có thể giảm bất định là gì?
-10. Developers đã hiểu đủ để đánh giá độ lớn và khả năng hoàn tất không?
-11. Hạng mục có đang được ưu tiên vì giá trị và rủi ro, hay chỉ vì dễ làm hoặc đã được mô tả chi tiết?
-12. Nếu dùng Scrum, hạng mục đóng góp thế nào vào Sprint Goal có thể đề xuất?
-13. Nếu dùng Kanban, chính sách kéo việc và giới hạn WIP hiện tại có cho phép bắt đầu không?
-14. Khi Increment được kiểm tra, phản hồi nào có thể dẫn đến thay đổi Product Backlog?
-15. Nếu chưa đủ rõ, có người và thời điểm cụ thể để làm rõ điều còn thiếu không?
+1. Which problem or product goal does the item serve, and is there initial evidence?
+2. Who is the user or beneficiary? What task do they need to complete?
+3. Is slice scope clear, with deferred parts transparently noted?
+4. Can it be split further while preserving accurate, safe, verifiable behavior?
+5. Have key success, failure, and constraint cases been discussed?
+6. Are there observable acceptance criteria and appropriate verification methods?
+7. Does the team understand the boundary between item-specific AC and shared DoD?
+8. Are there technical, data, partner, or decision dependencies that could block work?
+9. If risk is high, what is the smallest experiment or spike to reduce uncertainty?
+10. Do Developers understand enough to judge size and ability to finish?
+11. Is the item prioritized for value and risk, or merely because it's easy or heavily documented?
+12. If using Scrum, how does the item support a proposed Sprint Goal?
+13. If using Kanban, do pull policies and current WIP limits permit starting?
+14. Once the Increment is inspected, what feedback could lead to Product Backlog changes?
+15. If not clear enough, are there a specific owner and time to resolve missing details?
 
-Không nhất thiết cần câu trả lời hoàn hảo cho toàn bộ checklist trước mọi thay đổi nhỏ. Mục đích là **nhìn thấy sự thật về nhu cầu, phạm vi, khả năng hoàn tất và bất định**, để chọn công việc có trách nhiệm.
+Perfect answers to every item are not required before every minor change. The goal is **seeing the truth about needs, scope, finishability, and uncertainty** to select work responsibly.
 
-## 19. Ghi nhớ
+## 19. Key takeaways
 
-- **Refinement là làm rõ và chia nhỏ liên tục**, tập trung vào những hạng mục có khả năng được chọn, theo mức bất định và rủi ro. Không cần đặc tả toàn bộ backlog từ đầu.
-- **Ưu tiên, sẵn sàng và lựa chọn là ba quyết định khác nhau.** Một việc rất có giá trị có thể cần kiểm chứng rủi ro trước; một việc rất rõ chưa chắc đáng làm ngay.
-- **Chia theo lát cắt dọc giúp tạo Increment hoạt động được.** Đừng đánh đồng các nhiệm vụ frontend, backend, database riêng lẻ với những khả năng người dùng đã hoàn tất.
-- **Tiêu chí chấp nhận và DoD cần bổ sung cho nhau.** Lát cắt nhỏ vẫn phải đáp ứng hành vi đúng, tính toàn vẹn dữ liệu và chất lượng bắt buộc.
-- **Độ lớn và ước lượng phải dựa trên hiểu biết thực tế.** Khi chưa biết rõ, hãy đặt câu hỏi, làm spike có thời hạn hoặc chia lại; tránh dự báo với độ chính xác giả.
-- **Trong Scrum**, Product Owner chịu trách nhiệm thứ tự backlog, Developers xác định độ lớn và lựa chọn công việc phù hợp trong Sprint Planning; refinement không phải sự kiện bắt buộc hay cổng Definition of Ready chính thức.
-- **Trong Kanban**, tiêu chí kéo việc, giới hạn WIP và chính sách hoàn tất giúp dòng công việc tiến đến giá trị; đừng kéo thêm việc chỉ vì backlog đã được làm rõ.
-- **Giao phần nhỏ để học sớm.** Sau mỗi Increment, phản hồi mới có thể làm đội điều chỉnh thứ tự, mô tả hoặc phương án phát triển.
+- **Refinement is continuous clarification and splitting**, focused on likely selections proportional to uncertainty and risk. No need to specify the entire backlog upfront.
+- **Priority, readiness, and selection are three distinct decisions.** A high-value item may need risk verification first; a crystal-clear item may not belong at the front of the line.
+- **Vertical slicing enables working Increments.** Never equate isolated frontend, backend, and database tasks with completed user capabilities.
+- **Acceptance criteria and DoD complement each other.** Even small slices must uphold correct behavior, data integrity, and mandatory quality.
+- **Sizing and estimates must rest on real understanding.** When unclear, ask questions, run a timeboxed spike, or re-split; avoid false-precision forecasts.
+- **In Scrum**, the Product Owner owns backlog ordering, while Developers size and select fitting work in Sprint Planning; refinement is neither a mandatory event nor an official Definition of Ready gate.
+- **In Kanban**, pull criteria, WIP limits, and completion policies keep flow moving toward value; do not pull extra work merely because a backlog item was refined.
+- **Deliver small parts to learn early.** After each Increment, fresh feedback can reshape order, descriptions, or implementation plans.
 
-Trước khi chuyển một backlog item sang “Đang thực hiện”, hãy hỏi: **“Chúng ta hiểu rõ ai cần gì và vì sao chưa? Phần nhỏ nhất có thể hoàn tất đúng chuẩn là gì? Điều gì còn chưa biết? Bằng chứng nào sẽ giúp quyết định việc tiếp theo?”** Một hạng mục được làm rõ đúng mức giúp đội tránh tiến độ ảo và đưa giá trị tới người dùng sớm hơn.
+Before moving a backlog item into “In Progress,” ask: **“Do we clearly understand who needs what and why? What is the smallest part we can finish to standard? What remains unknown? What evidence will guide our next decision?”** Properly clarified items help teams avoid illusionary progress and deliver user value sooner.
 
-## Tài liệu tham khảo định hướng
+## Guiding references
 
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Product Backlog refinement, trách nhiệm Product Owner và Developers, Sprint Planning, Sprint Goal và Definition of Done.
-- [Manifesto for Agile Software Development — Principles](https://agilemanifesto.org/principles.html): giao phần mềm hoạt động được thường xuyên, phản hồi thay đổi và hợp tác.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): định nghĩa dòng công việc, WIP, chính sách và phép đo dòng công việc.
-- [Agile Alliance — Glossary](https://agilealliance.org/agile101/agile-glossary/): thuật ngữ user story, backlog refinement, INVEST và những thực hành hỗ trợ.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Product Backlog refinement, Product Owner and Developers accountabilities, Sprint Planning, Sprint Goal, and Definition of Done.
+- [Manifesto for Agile Software Development — Principles](https://agilemanifesto.org/principles.html): frequent delivery of working software, responding to change, and collaboration.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): workflow definitions, WIP, policies, and flow metrics.
+- [Agile Alliance — Glossary](https://agilealliance.org/agile101/agile-glossary/): user stories, backlog refinement, INVEST, and supporting practices.

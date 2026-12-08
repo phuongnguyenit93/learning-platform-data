@@ -1,60 +1,60 @@
-# Thêm Slider vào mọi họ và so sánh tác động với việc thêm biến thể
+# Adding Slider to Every Family and Comparing Impact with Adding a Variant
 
-## 1. Bối cảnh và mục tiêu thực hành
+## 1. Context and Practice Objectives
 
-Trong mẫu thiết kế khởi tạo **Abstract Factory**, một factory cung cấp các sản phẩm thuộc **cùng một họ** thông qua các product interface chung. Ví dụ, ứng dụng có hai họ giao diện **Light** và **Dark**; mỗi họ đều tạo được `Button` và `Checkbox`.
+In the **Abstract Factory** creational design pattern, a factory provides products belonging to **the same family** through shared product interfaces. For instance, an application has two UI families, **Light** and **Dark**; each family can create a `Button` and a `Checkbox`.
 
-Yêu cầu mới xuất hiện theo hai hướng khác nhau:
+New requirements arrive along two different axes:
 
-- **Thêm loại sản phẩm:** Màn hình cài đặt cần thêm `Slider` để điều chỉnh âm lượng. **Mọi họ đang hỗ trợ** phải tạo được Slider phù hợp với giao diện của mình.
-- **Thêm biến thể (họ mới):** Sau khi Slider hoạt động, ứng dụng hỗ trợ thêm giao diện **High Contrast** để tăng khả năng phân biệt các thành phần. Họ mới phải cung cấp đủ Button, Checkbox **và** Slider.
+- **Adding a product type:** The settings screen needs a `Slider` to adjust volume. **Every supported family** must be able to create a Slider matching its appearance.
+- **Adding a variant (new family):** Once Slider works, the application adds a **High Contrast** theme to improve visual distinction between components. The new family must provide Button, Checkbox, **and** Slider.
 
-Hai thay đổi tưởng giống nhau vì đều có thêm class, nhưng phạm vi ảnh hưởng khác nhau. Bài thực hành này yêu cầu trực tiếp sửa mô hình, chạy test và **so sánh thay đổi khi thêm một trục sản phẩm với khi thêm một trục họ**.
+Both changes look similar because both add classes, yet their blast radius differs. This practice exercise asks you to modify the model directly, run tests, and **compare the changes when adding a product axis versus adding a family axis**.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-1. Mở rộng `AbstractFactory` và mọi `ConcreteFactory` khi thêm **một product type**.
-2. Định nghĩa hợp đồng của `Slider` để các `ConcreteProduct` thực hiện nhất quán.
-3. Thêm một concrete factory và các sản phẩm tương ứng khi thêm **family variant**.
-4. Giữ client phụ thuộc interface và không tự khởi tạo concrete product.
-5. Dùng ma trận kiểm thử để chứng minh từng họ cung cấp đủ loại sản phẩm và các product cùng họ tương thích.
-6. Giải thích phần nào của thiết kế được giữ ổn định, phần nào phải chỉnh sửa và vì sao.
+1. Extend `AbstractFactory` and every `ConcreteFactory` when adding **one product type**.
+2. Define the `Slider` contract so `ConcreteProduct` implementations behave consistently.
+3. Add one concrete factory and its corresponding products when adding a **family variant**.
+4. Keep the client dependent on interfaces without instantiating concrete products directly.
+5. Use a test matrix to prove each family provides all product types and same-family products are compatible.
+6. Explain which parts of the design remain stable, which must change, and why.
 
-**Phạm vi ví dụ:** Java 17+ và JUnit 5. Đây là một ứng dụng dòng lệnh mô phỏng thành phần giao diện, nên `render()` trả chuỗi để kiểm thử; trong ứng dụng thực, product có thể tạo widget, DOM hoặc thành phần đồ họa.
+**Example scope:** Java 17+ and JUnit 5. This is a command-line application simulating UI components, so `render()` returns strings for testing; in a real application, products could create widgets, DOM nodes, or graphical components.
 
-## 2. Đề bài và quy tắc chấp nhận
+## 2. Problem Statement and Acceptance Rules
 
-Một `SettingsScreen` đang dùng `UiFactory` để tạo `Button` và `Checkbox`. Yêu cầu mới: thêm Slider điều chỉnh âm lượng từ **0 đến 100**, mặc định **50**.
+A `SettingsScreen` uses `UiFactory` to create `Button` and `Checkbox`. New requirement: add a Slider adjusting volume from **0 to 100**, defaulting to **50**.
 
-### 2.1. Hợp đồng của Slider
+### 2.1. Slider Contract
 
-| Tình huống | Hành vi bắt buộc |
+| Scenario | Required Behavior |
 | --- | --- |
-| Vừa được tạo | `value() == 50` |
+| Newly created | `value() == 50` |
 | `setValue(0)` | `value() == 0` |
 | `setValue(100)` | `value() == 100` |
-| `setValue(n)` với `0 <= n <= 100` | Lưu đúng `n` |
-| `setValue(-1)` hoặc `setValue(101)` | Ném `IllegalArgumentException`, không đổi giá trị trước đó |
-| `theme()` | Đúng họ của factory đã tạo |
-| `render()` | Biểu diễn họ và giá trị hiện tại, ví dụ `LightSlider(80)` |
+| `setValue(n)` with `0 <= n <= 100` | Stores `n` accurately |
+| `setValue(-1)` or `setValue(101)` | Throws `IllegalArgumentException`, leaves previous value unchanged |
+| `theme()` | Matches the creating factory's family |
+| `render()` | Represents the family and current value, e.g., `LightSlider(80)` |
 
-Với `UiFactory`, mỗi lời gọi `createSlider()` phải trả **một Slider mới, có trạng thái độc lập**. Đây là yêu cầu của bài tập; một Abstract Factory ngoài thực tế cũng có thể trả đối tượng dùng chung nếu hợp đồng cho phép.
+With `UiFactory`, each call to `createSlider()` must return **a new Slider with independent state**. This is a requirement of the exercise; in real systems, an Abstract Factory may return a shared instance if the contract allows it.
 
-### 2.2. Điều kiện hoàn thành
+### 2.2. Completion Checklist
 
-- [ ] `LightUiFactory` tạo đủ `LightButton`, `LightCheckbox`, `LightSlider`.
-- [ ] `DarkUiFactory` tạo đủ `DarkButton`, `DarkCheckbox`, `DarkSlider`.
-- [ ] `SettingsScreen` chỉ phụ thuộc `UiFactory`, `Button`, `Checkbox` và `Slider`.
-- [ ] Không có lệnh `new LightSlider()` hay `new DarkSlider()` trong client.
-- [ ] Slider của cả hai họ tuân thủ hợp đồng 0–100, mặc định 50.
-- [ ] Mỗi lần tạo Slider cho trạng thái độc lập.
-- [ ] Sau khi thêm `HighContrastUiFactory`, client vẫn không đổi logic dựng và render màn hình.
-- [ ] Test chạy với **cả ba họ** và kiểm tra đúng theme của tất cả loại sản phẩm.
-- [ ] Có bảng mô tả rõ những file/lớp chịu tác động theo từng hướng mở rộng.
+- [ ] `LightUiFactory` creates `LightButton`, `LightCheckbox`, and `LightSlider`.
+- [ ] `DarkUiFactory` creates `DarkButton`, `DarkCheckbox`, and `DarkSlider`.
+- [ ] `SettingsScreen` depends only on `UiFactory`, `Button`, `Checkbox`, and `Slider`.
+- [ ] No `new LightSlider()` or `new DarkSlider()` calls exist in the client.
+- [ ] Sliders of both families obey the 0–100 contract, defaulting to 50.
+- [ ] Each created Slider has independent state.
+- [ ] After adding `HighContrastUiFactory`, the client keeps its screen-building and rendering logic unchanged.
+- [ ] Tests run against **all three families** and verify the theme of every product type.
+- [ ] A table clearly documents affected files/classes for each extension direction.
 
-## 3. Mô hình ban đầu: hai họ, hai loại sản phẩm
+## 3. Initial Model: Two Families, Two Product Types
 
-Giả sử mỗi họ có Button và Checkbox như sơ đồ:
+Assume each family has `Button` and `Checkbox` as shown in the diagram:
 
 ~~~mermaid
 classDiagram
@@ -92,7 +92,7 @@ classDiagram
     SettingsScreen --> UiFactory : receives
 ~~~
 
-Để có điểm xuất phát thực thi được, lưu đoạn dưới đây trong `BeforeSlider.java`. Các concrete product chỉ khác họ và cách hiển thị để giữ trọng tâm ở luồng khởi tạo.
+For an executable starting point, save the code below as `BeforeSlider.java`. Concrete products differ only in family and rendering to keep the focus on the creation flow.
 
 ~~~java
 public final class BeforeSlider {
@@ -163,29 +163,29 @@ public final class BeforeSlider {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac BeforeSlider.java
 java BeforeSlider
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 LightButton | LightCheckbox
 DarkButton | DarkCheckbox
 ~~~
 
-Lúc này có **2 họ × 2 loại sản phẩm = 4 tổ hợp sản phẩm cụ thể**. Cả hai factory thực hiện cùng interface, còn client sử dụng sản phẩm thông qua abstraction.
+At this point there are **2 families × 2 product types = 4 concrete product combinations**. Both factories implement the same interface, and the client uses products through abstractions.
 
-## 4. Phần A — Thêm Slider vào **mọi họ hiện có**
+## 4. Part A — Adding Slider to **Every Existing Family**
 
-Đây là thay đổi theo **chiều loại sản phẩm**. Trước khi xem lời giải, hãy tự thực hiện các bước dưới đây trên một bản sao của mô hình `BeforeSlider`.
+This is a change along the **product type axis**. Before checking the solution, perform the steps below on a copy of the `BeforeSlider` model.
 
-### Bước A1. Tạo abstract product Slider
+### Step A1. Create the Abstract Product Slider
 
-Thêm interface kế thừa `UiProduct`:
+Add an interface extending `UiProduct`:
 
 ~~~java
 interface Slider extends UiProduct {
@@ -194,11 +194,11 @@ interface Slider extends UiProduct {
 }
 ~~~
 
-**Câu hỏi:** Vì sao `Slider` không nên kế thừa `Button`? Bởi vì Slider có hợp đồng trạng thái và thao tác riêng; mối quan hệ của chúng là **cùng thuộc họ sản phẩm**, không phải “Slider là một Button”.
+**Question:** Why shouldn't `Slider` extend `Button`? Because `Slider` has its own state and operation contract; their relationship is **belonging to the same product family**, not “a Slider is a Button.”
 
-### Bước A2. Mở rộng abstract factory
+### Step A2. Extend the Abstract Factory
 
-Từ interface cũ:
+From the old interface:
 
 ~~~java
 interface UiFactory {
@@ -207,7 +207,7 @@ interface UiFactory {
 }
 ~~~
 
-Sửa thành:
+Update it to:
 
 ~~~java
 interface UiFactory {
@@ -217,55 +217,55 @@ interface UiFactory {
 }
 ~~~
 
-Đây là điểm thay đổi quan trọng: mọi concrete factory triển khai trực tiếp `UiFactory` giờ **phải cung cấp `createSlider()`**. Nếu chưa bổ sung phương thức, trình biên dịch Java báo class chưa thực hiện đầy đủ interface. Trong nhiều hệ thống, kiểu lỗi biên dịch này hữu ích vì chỉ rõ nơi cần hoàn thiện họ.
+This is a critical change point: every concrete factory directly implementing `UiFactory` now **must provide `createSlider()`**. Until the method is added, the Java compiler reports that the class does not fully implement the interface. In many systems, this kind of compile-time error is helpful because it pinpoints every place where the family must be completed.
 
-### Bước A3. Hiện thực Slider của Light và Dark
+### Step A3. Implement Light and Dark Sliders
 
-Tạo `LightSlider` và `DarkSlider` tuân theo **cùng hợp đồng** giá trị 0–100 nhưng có cách hiển thị theo họ. Có thể dùng một abstract base class chia sẻ thao tác kiểm tra phạm vi, miễn mỗi concrete Slider vẫn báo đúng theme.
+Create `LightSlider` and `DarkSlider` adhering to the **same contract** of values 0–100 while rendering according to their family. You may use an abstract base class to share range-validation logic, as long as each concrete Slider still reports the right theme.
 
-Ví dụ hai phương thức factory sau là yêu cầu bắt buộc:
+For example, the following two factory methods are required:
 
 ~~~java
-// Trong LightUiFactory
+// Inside LightUiFactory
 @Override
 public Slider createSlider() {
     return new LightSlider();
 }
 
-// Trong DarkUiFactory
+// Inside DarkUiFactory
 @Override
 public Slider createSlider() {
     return new DarkSlider();
 }
 ~~~
 
-**Lỗi cần tránh:** trả `new DarkSlider()` bên trong `LightUiFactory` chỉ vì DarkSlider cũng thực hiện interface `Slider`. Đúng interface về kiểu **không bảo đảm đúng họ**.
+**Mistake to avoid:** returning `new DarkSlider()` inside `LightUiFactory` just because `DarkSlider` also implements `Slider`. Type compatibility **does not guarantee family correctness**.
 
-### Bước A4. Cập nhật client để sử dụng sản phẩm mới
+### Step A4. Update the Client to Use the New Product
 
-`SettingsScreen` gọi thêm `factory.createSlider()`, đặt âm lượng bằng `slider.setValue(80)` rồi render cả ba sản phẩm. Client không biết `LightSlider` hay `DarkSlider` là lớp nào.
+`SettingsScreen` additionally calls `factory.createSlider()`, sets the volume via `slider.setValue(80)`, and renders all three products. The client does not know what classes `LightSlider` or `DarkSlider` are.
 
-Đầu ra mong đợi sau Phần A:
+Expected output after Part A:
 
 ~~~text
 LightButton | LightCheckbox | LightSlider(80)
 DarkButton | DarkCheckbox | DarkSlider(80)
 ~~~
 
-**Yêu cầu thảo luận A:** Liệt kê những interface, concrete factory, concrete product, test và client thực sự cần sửa. Giải thích tại sao `UiFactory` buộc thay đổi khi thêm một loại sản phẩm bắt buộc.
+**Discussion prompt A:** List the interfaces, concrete factories, concrete products, tests, and clients that actually required edits. Explain why `UiFactory` is forced to change when adding a mandatory product type.
 
-## 5. Phần B — Thêm **biến thể High Contrast** sau khi đã có Slider
+## 5. Part B — Adding the **High Contrast Variant** After Slider Exists
 
-Đây là thay đổi theo **chiều họ sản phẩm**. Giữ nguyên bộ interface `UiFactory`, `Button`, `Checkbox`, `Slider` đã hoàn thiện ở Phần A.
+This is a change along the **product family axis**. Keep the `UiFactory`, `Button`, `Checkbox`, and `Slider` interfaces finalized in Part A untouched.
 
-Thêm:
+Add:
 
-- `HighContrastButton` thực hiện `Button`.
-- `HighContrastCheckbox` thực hiện `Checkbox`.
-- `HighContrastSlider` thực hiện `Slider` với cùng hợp đồng giá trị 0–100.
-- `HighContrastUiFactory` thực hiện `UiFactory` và trả về đúng ba sản phẩm trên.
+- `HighContrastButton` implementing `Button`.
+- `HighContrastCheckbox` implementing `Checkbox`.
+- `HighContrastSlider` implementing `Slider` with the same 0–100 value contract.
+- `HighContrastUiFactory` implementing `UiFactory` and returning those exact three products.
 
-Nếu ví dụ dùng enum `Theme`, bổ sung `HIGH_CONTRAST`. Đăng ký factory mới tại composition root hoặc nơi chọn họ từ cấu hình.
+If the example uses a `Theme` enum, add `HIGH_CONTRAST`. Register the new factory at the composition root or wherever configuration selects the family.
 
 ~~~java
 UiFactory factory = switch (themeChoice) {
@@ -279,9 +279,9 @@ SettingsScreen screen = new SettingsScreen(factory);
 System.out.println(screen.render(80));
 ~~~
 
-Đoạn này mô tả **điểm chọn factory**, trong đó `themeChoice` là biến đầu vào giả định. Sau khi chọn xong, client vẫn nhận `UiFactory` và chạy cùng luồng.
+This snippet illustrates the **factory selection point**, where `themeChoice` is a hypothetical input variable. Once selected, the client still receives `UiFactory` and executes the exact same flow.
 
-Đầu ra kỳ vọng cho ba họ:
+Expected output for all three families:
 
 ~~~text
 LightButton | LightCheckbox | LightSlider(80)
@@ -289,11 +289,11 @@ DarkButton | DarkCheckbox | DarkSlider(80)
 HighContrastButton | HighContrastCheckbox | HighContrastSlider(80)
 ~~~
 
-**Yêu cầu thảo luận B:** Tại sao có thể thêm cả họ High Contrast mà không sửa danh sách phương thức trong `UiFactory` và không đưa `new HighContrastSlider()` vào `SettingsScreen`? Những nơi **vẫn phải thay đổi** là gì?
+**Discussion prompt B:** Why can we add the entire High Contrast family without editing the method list in `UiFactory` and without putting `new HighContrastSlider()` inside `SettingsScreen`? Which places **still had to change**?
 
-## 6. Lời giải tham khảo Java 17: hai chiều mở rộng cùng tồn tại
+## 6. Java 17 Reference Solution: Both Extension Axes Coexisting
 
-Sau khi tự làm Phần A và B, dùng một chương trình hoàn chỉnh sau để đối chiếu. Lưu dưới tên `AfterSlider.java`. Để tập trung vào Abstract Factory, phần hiển thị giả lập được trả dưới dạng chuỗi; `BaseSlider` chỉ tái sử dụng logic kiểm tra phạm vi giữa các concrete product.
+After attempting Parts A and B yourself, use the complete program below for comparison. Save it as `AfterSlider.java`. To keep the focus on Abstract Factory, simulated rendering returns strings; `BaseSlider` only reuses range-checking logic across concrete products.
 
 ~~~java
 import java.util.List;
@@ -303,7 +303,7 @@ public final class AfterSlider {
 
     enum Theme { LIGHT, DARK, HIGH_CONTRAST }
 
-    // Các abstract product
+    // Abstract products
     interface UiProduct {
         Theme theme();
         String render();
@@ -317,14 +317,14 @@ public final class AfterSlider {
         void setValue(int value);
     }
 
-    // Abstract factory: mọi họ cung cấp đủ ba loại sản phẩm
+    // Abstract factory: every family supplies all three product types
     interface UiFactory {
         Button createButton();
         Checkbox createCheckbox();
         Slider createSlider();
     }
 
-    // Những product sẵn có ở họ Light
+    // Existing products in the Light family
     record LightButton() implements Button {
         public Theme theme() { return Theme.LIGHT; }
         public String render() { return "LightButton"; }
@@ -335,7 +335,7 @@ public final class AfterSlider {
         public String render() { return "LightCheckbox"; }
     }
 
-    // Những product sẵn có ở họ Dark
+    // Existing products in the Dark family
     record DarkButton() implements Button {
         public Theme theme() { return Theme.DARK; }
         public String render() { return "DarkButton"; }
@@ -346,7 +346,7 @@ public final class AfterSlider {
         public String render() { return "DarkCheckbox"; }
     }
 
-    // Chia sẻ hợp đồng giá trị, không chia sẻ nhận diện họ
+    // Shares value contract, does not share family identity
     static abstract class BaseSlider implements Slider {
         private int value = 50;
 
@@ -386,7 +386,7 @@ public final class AfterSlider {
         }
     }
 
-    // Họ mới: High Contrast
+    // New family: High Contrast
     record HighContrastButton() implements Button {
         public Theme theme() { return Theme.HIGH_CONTRAST; }
         public String render() { return "HighContrastButton"; }
@@ -407,7 +407,7 @@ public final class AfterSlider {
         }
     }
 
-    // Hai concrete factory đã mở rộng ở Phần A
+    // Two concrete factories extended in Part A
     static final class LightUiFactory implements UiFactory {
         @Override
         public Button createButton() { return new LightButton(); }
@@ -430,7 +430,7 @@ public final class AfterSlider {
         public Slider createSlider() { return new DarkSlider(); }
     }
 
-    // Concrete factory được thêm ở Phần B
+    // Concrete factory added in Part B
     static final class HighContrastUiFactory implements UiFactory {
         @Override
         public Button createButton() {
@@ -448,7 +448,7 @@ public final class AfterSlider {
         }
     }
 
-    // Client không cần biết lớp cụ thể của từng sản phẩm
+    // Client does not need to know concrete classes of any product
     static final class SettingsScreen {
         private final UiFactory factory;
 
@@ -483,24 +483,24 @@ public final class AfterSlider {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac AfterSlider.java
 java AfterSlider
 ~~~
 
-Output dự kiến là ba dòng Light, Dark, HighContrast ở mục 5. Có ba điều đáng chú ý khi đọc lời giải:
+The expected output is the three Light, Dark, and HighContrast lines shown in Section 5. Three things stand out when reading the solution:
 
-1. `UiFactory` chỉ đổi **một lần ở Phần A** khi thêm loại sản phẩm. Phần B giữ nguyên contract ba phương thức tạo.
-2. `LightUiFactory` và `DarkUiFactory` đều bổ sung `createSlider()`. Khi thêm `HighContrastUiFactory` ở Phần B, factory mới triển khai luôn đủ ba phương thức có sẵn.
-3. Client biết thêm Slider vì **chức năng màn hình đã đổi**, nhưng client vẫn chỉ gọi `UiFactory` và `Slider`. Sau đó, thêm High Contrast không đòi sửa thân `SettingsScreen.render()`.
+1. `UiFactory` changed **only once in Part A** when adding the product type. Part B kept the three-method creation contract intact.
+2. Both `LightUiFactory` and `DarkUiFactory` added `createSlider()`. When adding `HighContrastUiFactory` in Part B, the new factory simply implemented the three existing methods.
+3. The client learned about Slider because **the screen's functionality changed**, yet the client still calls only `UiFactory` and `Slider`. Afterward, adding High Contrast required no edits to the body of `SettingsScreen.render()`.
 
-Để giảm trùng lặp, `BaseSlider` cung cấp state và kiểm tra phạm vi cho ba concrete Slider. Đây là lựa chọn triển khai, **không phải điều kiện bắt buộc của Abstract Factory**; mỗi họ có thể hiện thực Slider bằng kỹ thuật khác nhau, miễn tuân thủ product interface.
+To reduce duplication, `BaseSlider` supplies state and range validation for the three concrete Sliders. This is an implementation choice, **not a requirement of Abstract Factory**; each family could implement Slider using completely different techniques as long as it satisfies the product interface.
 
-## 7. Kiểm thử: một bộ hợp đồng cho mọi họ
+## 7. Testing: One Contract Suite for Every Family
 
-Đặt file `AfterSliderTest.java` trong cùng package với `AfterSlider.java` và cấu hình JUnit Jupiter 5 cùng module tham số hóa `junit-jupiter-params`. Trong bài tập này, bộ test phải xác minh cả **hợp đồng Slider**, **tính nhất quán họ** và **khả năng tái sử dụng client**.
+Place `AfterSliderTest.java` in the same package as `AfterSlider.java` and configure JUnit Jupiter 5 along with the `junit-jupiter-params` module. In this exercise, the test suite must verify the **Slider contract**, **family consistency**, and **client reusability**.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -595,7 +595,7 @@ class AfterSliderTest {
         assertNotSame(firstSlider, secondSlider);
         firstSlider.setValue(90);
         assertEquals(50, secondSlider.value(),
-            "Hai Slider mới không được chia sẻ state");
+            "Two new Sliders must not share state");
     }
 
     @ParameterizedTest(name = "{0} / SettingsScreen integration")
@@ -609,113 +609,113 @@ class AfterSliderTest {
 }
 ~~~
 
-Với **3 họ** và **3 phương thức kiểm thử tham số hóa**, dự kiến có **9 lượt test**. Khi đang ở Phần A, có thể tạm chạy cùng suite trên hai `FactoryCase` Light và Dark trước khi bổ sung High Contrast.
+With **3 families** and **3 parameterized test methods**, **9 test executions** are expected. While still in Part A, you can temporarily run the same suite over the two Light and Dark `FamilyCase` entries before adding High Contrast.
 
-Các test cố ý dùng **giá trị mong đợi độc lập** từ fixture. Nếu chỉ so `button.theme()` với `slider.theme()`, cả hai có thể cùng báo sai họ mà test vẫn xanh.
+The tests intentionally assert against **independent expected values** from the fixture. If you only compare `button.theme()` against `slider.theme()`, both could report the wrong family and the test would still pass.
 
-### 7.1. Ma trận bao phủ
+### 7.1. Coverage Matrix
 
-| Họ | Button | Checkbox | Slider 0–100 | Slider độc lập | Client render |
+| Family | Button | Checkbox | Slider 0–100 | Independent Slider | Client Render |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | Light | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Dark | ✓ | ✓ | ✓ | ✓ | ✓ |
 | High Contrast | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-Dấu ✓ là **yêu cầu cần kiểm thử**, không phải kết quả chạy đã được ghi nhận. Khi thực thi thực tế, thay bằng trạng thái PASS/FAIL và lưu bằng chứng từ JUnit hoặc CI.
+The ✓ mark indicates a **testing requirement**, not a recorded run result. When actually executing tests, replace it with PASS/FAIL status and retain evidence from JUnit or CI.
 
-### 7.2. Kiểm tra chất lượng test bằng lỗi có chủ đích
+### 7.2. Testing Test Quality via Intentional Faults
 
-| Cách làm sai | Test dự kiến bắt lỗi |
+| Faulty Change | Test Expected to Catch It |
 | --- | --- |
-| `LightUiFactory.createSlider()` trả `new DarkSlider()` | `factory_returns_complete_consistent_family` và `slider_contract_is_shared_by_all_families` |
-| `DarkSlider` khởi tạo giá trị 0 thay vì 50 | `slider_contract_is_shared_by_all_families` |
-| `HighContrastSlider.setValue(101)` tự ép về 100 | Test yêu cầu ném `IllegalArgumentException` |
-| Hai lần `createSlider()` cùng trả một instance | `assertNotSame(firstSlider, secondSlider)` |
-| Client trực tiếp tạo `new LightSlider()` | Test họ Dark/High Contrast có thể cho output sai; cần thêm code review để xác nhận phụ thuộc abstraction |
-| Client bỏ qua `Slider` | `same_client_supports_each_product_family` trả output thiếu phần Slider |
+| `LightUiFactory.createSlider()` returns `new DarkSlider()` | `factory_returns_complete_consistent_family` and `slider_contract_is_shared_by_all_families` |
+| `DarkSlider` initializes value to 0 instead of 50 | `slider_contract_is_shared_by_all_families` |
+| `HighContrastSlider.setValue(101)` clamps to 100 | Test requires throwing `IllegalArgumentException` |
+| Two `createSlider()` calls return the same instance | `assertNotSame(firstSlider, secondSlider)` |
+| Client directly instantiates `new LightSlider()` | Dark/High Contrast tests may fail output; code review is also needed to confirm abstraction dependency |
+| Client skips `Slider` | `same_client_supports_each_product_family` returns output missing the Slider segment |
 
-Test bảo vệ hành vi, nhưng kiểm tra **client không phụ thuộc concrete class** vẫn cần static analysis/code review vì một số vi phạm kiến trúc có thể tình cờ tạo ra output đúng.
+Tests protect behavior, yet verifying that **the client has no concrete class dependencies** still requires static analysis/code review because some architectural violations might accidentally produce the expected string output.
 
-## 8. So sánh tác động: thêm product type và thêm family variant
+## 8. Impact Comparison: Adding a Product Type vs. Adding a Family Variant
 
-Bảng dưới thể hiện hai lần thay đổi **sau khi hệ thống đã có Light/Dark cùng Button/Checkbox**.
+The table below shows both changes **after the system already has Light/Dark with Button/Checkbox**.
 
-| Thành phần chịu tác động | Phần A: thêm **Slider** | Phần B: thêm **High Contrast** |
+| Affected Component | Part A: Adding **Slider** | Part B: Adding **High Contrast** |
 | --- | --- | --- |
-| Abstract product interface | **Thêm `Slider`** | Dùng lại `Button`, `Checkbox`, `Slider` |
-| Abstract factory interface | **Thêm `createSlider()`** | Không đổi |
-| Concrete factory hiện có | **Sửa cả Light và Dark** | Không cần sửa Light/Dark |
-| Concrete product | Thêm `LightSlider` và `DarkSlider` | Thêm cả ba product của High Contrast |
-| Concrete factory mới | Không cần | **Thêm `HighContrastUiFactory`** |
-| Client | Sửa nơi hiển thị Slider do yêu cầu nghiệp vụ mới | Không cần sửa logic tạo/sử dụng sản phẩm |
-| Điểm chọn cấu hình | Thường giữ nguyên các họ cũ | Thêm lựa chọn High Contrast/đăng ký DI |
-| Contract test | Bổ sung hợp đồng Slider và test mọi họ | Đăng ký họ mới để chạy lại **mọi** contract hiện có |
-| Rủi ro chính | Một họ thiếu phương thức hoặc Slider hành xử khác contract | Factory mới thiếu loại hoặc trộn sản phẩm khác họ |
+| Abstract product interface | **Add `Slider`** | Reuse `Button`, `Checkbox`, `Slider` |
+| Abstract factory interface | **Add `createSlider()`** | Unchanged |
+| Existing concrete factories | **Modify both Light and Dark** | Light/Dark untouched |
+| Concrete products | Add `LightSlider` and `DarkSlider` | Add all three High Contrast products |
+| New concrete factory | Not needed | **Add `HighContrastUiFactory`** |
+| Client | Update screen where Slider is shown due to new business requirement | No edits to product creation/usage logic |
+| Configuration selection point | Usually keeps old families unchanged | Add High Contrast option / DI registration |
+| Contract tests | Add Slider contract and test every family | Register new family to re-run **all** existing contracts |
+| Primary risk | A family misses a method or Slider deviates from contract | New factory omits a type or mixes products across families |
 
-### 8.1. Phân tích số tổ hợp
+### 8.1. Combination Count Analysis
 
-Gọi:
+Let:
 
-- `F` = số họ sản phẩm (product families).
-- `P` = số loại sản phẩm (product types).
+- `F` = number of product families.
+- `P` = number of product types.
 
-Nếu mỗi họ bắt buộc có **đủ mọi loại**, có tối thiểu **`F × P` cặp family–product** cần kiểm tra về mặt hành vi và khả năng tạo. Con số này **không nhất thiết bằng số class** nếu implementation tái sử dụng thành phần chung.
+If every family must support **every type**, there are at least **`F × P` family–product pairs** whose behavior and creation must be verified. This number **does not necessarily equal the class count** when implementations share common components.
 
-| Thời điểm | Số họ `F` | Số loại `P` | Cặp family–product |
+| Stage | Families `F` | Types `P` | Family–Product Pairs |
 | --- | ---: | ---: | ---: |
-| Ban đầu | 2 | 2 | 4 |
-| Sau Phần A: thêm Slider | 2 | 3 | 6 |
-| Sau Phần B: thêm High Contrast | 3 | 3 | 9 |
+| Initial | 2 | 2 | 4 |
+| After Part A: added Slider | 2 | 3 | 6 |
+| After Part B: added High Contrast | 3 | 3 | 9 |
 
-Quy luật tổng quát:
+General rule:
 
-- **Thêm một loại sản phẩm** khi có `F` họ làm số cặp tăng thêm **`F`** và thường buộc sửa `F` concrete factory hiện có.
-- **Thêm một họ mới** khi có `P` loại làm số cặp tăng thêm **`P`**; thường chỉ thêm một concrete factory và `P` concrete product, không buộc đổi các factory cũ.
+- **Adding one product type** with `F` families increases pairs by **`F`** and typically forces edits across all `F` existing concrete factories.
+- **Adding one new family** with `P` types increases pairs by **`P`**; typically you add one concrete factory and `P` concrete products without changing existing factories.
 
-Abstract Factory tạo thuận lợi cho việc **thêm họ mới** khi bộ loại sản phẩm đã ổn định. Ngược lại, thêm **loại sản phẩm mới** là thay đổi lan rộng vì lời hứa của mọi factory phải được mở rộng. Đây là một trade-off thiết kế, không phải lỗi riêng của Java.
+Abstract Factory favors **adding new families** once the set of product types is stable. Conversely, adding a **new product type** is a widespread change because every factory's promise must expand. This is a design trade-off, not a Java-specific flaw.
 
-### 8.2. Nhìn qua nguyên tắc Open/Closed
+### 8.2. Through the Lens of the Open/Closed Principle
 
-Ở mức **client**, việc thay họ từ Light sang High Contrast có thể đạt tính mở rộng mà không sửa logic của client: một concrete factory mới được tiêm vào `UiFactory`.
+At the **client** level, switching from Light to High Contrast can be extended without modifying client logic: a new concrete factory is injected into `UiFactory`.
 
-Ở mức **abstract factory interface**, việc thêm Slider thay đổi hợp đồng mà các concrete factory đã triển khai, nên code hiện có phải sửa. Vì thế không nên diễn giải rằng “Abstract Factory bảo đảm mọi mở rộng đều không sửa code cũ”.
+At the **abstract factory interface** level, adding Slider alters the contract already implemented by concrete factories, so existing code must be modified. Thus, you should not interpret Abstract Factory as “guaranteeing every extension needs zero edits to existing code.”
 
-Câu nhận xét chính xác hơn: **Abstract Factory phù hợp với hệ thống mà tập product type tương đối ổn định, còn số family variant có thể tăng**. Nếu thường xuyên thêm product type, cần cân nhắc chi phí sửa tất cả factory.
+A more accurate statement: **Abstract Factory fits systems whose product type set is relatively stable while the number of family variants may grow.** If product types change constantly, weigh the cost of updating all factories.
 
-## 9. Hai hướng mở rộng dưới dạng sơ đồ quyết định
+## 9. Two Extension Directions as a Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    R["Có yêu cầu mới?"] --> Q{"Thêm loại product hay thêm family?"}
-    Q -->|"Thêm Slider"| P1["Định nghĩa Slider interface"]
-    P1 --> P2["Thêm UiFactory.createSlider()"]
-    P2 --> P3["Cập nhật tất cả concrete factory"]
-    P3 --> P4["Test Slider trên mọi họ"]
-    Q -->|"Thêm High Contrast"| F1["Tạo mọi concrete product của họ mới"]
-    F1 --> F2["Tạo HighContrastUiFactory"]
-    F2 --> F3["Đăng ký chọn/tiêm factory mới"]
-    F3 --> F4["Chạy lại contract test cho họ mới"]
+    R["New requirement?"] --> Q{"Add product type or add family?"}
+    Q -->|"Add Slider"| P1["Define Slider interface"]
+    P1 --> P2["Add UiFactory.createSlider()"]
+    P2 --> P3["Update all concrete factories"]
+    P3 --> P4["Test Slider across every family"]
+    Q -->|"Add High Contrast"| F1["Create all concrete products of new family"]
+    F1 --> F2["Create HighContrastUiFactory"]
+    F2 --> F3["Register selection/injection of new factory"]
+    F3 --> F4["Re-run contract tests for new family"]
 ~~~
 
-Điểm xuất phát khác nhau dẫn đến thay đổi khác nhau. Vì thế khi review PR, cần xem yêu cầu đang mở rộng **trục nào** và kiểm tra phần code tương ứng.
+Different starting points lead to different changes. Therefore, during PR reviews, check **which axis** the requirement extends and inspect the corresponding code.
 
-## 10. Những cách xử lý dễ gây lỗi
+## 10. Error-Prone Approaches to Avoid
 
-### 10.1. Để Slider tự chọn theme qua biến toàn cục
+### 10.1. Letting Slider Read a Global Theme Variable
 
 ~~~java
-// Không phù hợp khi cần bảo đảm một màn hình dùng cùng một họ:
-Slider slider = new GlobalThemeSlider(); // tự đọc global theme
+// Unsuitable when a screen must stay within a single family:
+Slider slider = new GlobalThemeSlider(); // reads global theme directly
 ~~~
 
-Nếu theme toàn cục đổi giữa lúc factory tạo Button và Slider, các sản phẩm có thể khác họ. Trong mô hình bài tập, factory đã được chọn mang trách nhiệm cấp sản phẩm đồng nhất: `LightUiFactory.createSlider()` trả `LightSlider`, tương tự với các họ khác.
+If the global theme changes between the factory creating Button and creating Slider, products can end up in different families. In this exercise's model, the selected factory is responsible for supplying consistent products: `LightUiFactory.createSlider()` returns `LightSlider`, and likewise for the other families.
 
-Trong hệ thống cho phép thay theme động, cần xác định vòng đời của màn hình và tái tạo/cập nhật sản phẩm nhất quán theo một cấu hình được chụp tại thời điểm sử dụng.
+In systems supporting dynamic theme switching, define the screen's lifecycle explicitly and recreate/update products consistently from a configuration snapshot captured at usage time.
 
-### 10.2. Thêm Slider vào client bằng cách kiểm tra kiểu factory
+### 10.2. Adding Slider in the Client by Checking the Factory Type
 
 ~~~java
-// Cách triển khai làm client biết các concrete family:
+// Implementation that couples the client to concrete families:
 if (factory instanceof LightUiFactory) {
     slider = new LightSlider();
 } else {
@@ -723,68 +723,68 @@ if (factory instanceof LightUiFactory) {
 }
 ~~~
 
-Khi thêm High Contrast, phải bổ sung một nhánh nữa, thậm chí dễ tạo sai product. Dùng `factory.createSlider()` giúp trách nhiệm chọn concrete product nằm đúng ở concrete factory.
+When adding High Contrast, you have to add yet another branch, making it easy to create the wrong product. Calling `factory.createSlider()` keeps concrete-product selection in the concrete factory where it belongs.
 
-### 10.3. Dùng `createProduct("slider")` thay mọi phương thức có kiểu
+### 10.3. Using `createProduct("slider")` Instead of Typed Methods
 
-Một factory chung có thể trả `Object` theo chuỗi:
+A generic factory might return `Object` by string key:
 
 ~~~java
 Object product = factory.createProduct("slider");
 ~~~
 
-Cách này có thể tránh sửa interface khi thêm tên sản phẩm, nhưng đánh đổi khả năng kiểm tra kiểu lúc biên dịch, khả năng tự khám phá API và tính đầy đủ của họ. Client phải cast/kiểm tra lỗi khi chạy. Chỉ dùng registry động khi sản phẩm thật sự được định danh động và có chiến lược kiểm soát contract phù hợp; không mặc định đây là lời giải tốt hơn cho bài tập.
+This avoids editing the interface when adding a product name, at the expense of compile-time type checking, API discoverability, and family completeness checks. The client must cast and handle runtime errors. Only use a dynamic registry when products are genuinely dynamically identified and backed by appropriate contract checks; do not assume it is inherently better for this exercise.
 
-### 10.4. Thêm Slider như một khả năng tùy chọn không có chủ đích
+### 10.4. Making Slider an Unintentional Optional Capability
 
-Nếu `UiFactory.createSlider()` trả `null` trong họ không hỗ trợ, bài tập thất bại vì yêu cầu là **mọi họ đều có Slider**. Trong hệ thống thật, nếu tính năng chỉ dành cho một số họ, hãy thể hiện khả năng tùy chọn một cách minh bạch qua interface/capability riêng, hoặc cấu hình hỗ trợ được kiểm tra trước. Đừng âm thầm nới lỏng hợp đồng bắt buộc.
+If `UiFactory.createSlider()` returns `null` in an unsupported family, the exercise fails because the requirement states **every family has a Slider**. In real systems, if a feature applies only to certain families, express optionality transparently via a separate capability interface or pre-checked supported configuration. Do not silently weaken a mandatory contract.
 
-### 10.5. Quên mở rộng bộ test khi thêm một họ
+### 10.5. Forgetting to Expand the Test Suite When Adding a Family
 
-Nếu source dữ liệu test vẫn chỉ chứa Light và Dark, tất cả test cũ có thể xanh dù `HighContrastUiFactory` trả sản phẩm sai. Nên có danh sách family chính thức và cơ chế bảo đảm test fixture bao phủ danh sách đó. Ví dụ test ở mục 7 đã thêm High Contrast để tránh bỏ sót.
+If the test data source still contains only Light and Dark, all old tests stay green even if `HighContrastUiFactory` returns broken products. Maintain an authoritative list of families and ensure test fixtures cover that list. The test example in Section 7 adds High Contrast to prevent this gap.
 
-## 11. Bài tập nâng cao: thiết kế để giảm chi phí thay đổi
+## 11. Advanced Exercise: Designing to Reduce Change Cost
 
-Sau khi hoàn thành phần bắt buộc, chọn một trong hai yêu cầu nâng cao:
+After finishing the required parts, pick one of the two advanced prompts:
 
-**Tình huống 1 — thêm loại sản phẩm thứ tư: `Dialog`.** Hãy dự đoán số cặp family–product từ 9 tăng lên bao nhiêu, những concrete factory nào cần sửa và cần thêm test gì. Sau đó thử hiện thực `Dialog` cho cả Light, Dark và High Contrast.
+**Scenario 1 — Add a fourth product type: `Dialog`.** Predict how the number of family–product pairs grows from 9, which concrete factories need edits, and what tests must be added. Then try implementing `Dialog` for Light, Dark, and High Contrast.
 
-**Tình huống 2 — Slider không phải khả năng của mọi họ.** Giả sử có họ `TextOnly` chỉ tạo Button/Checkbox. Hãy đề xuất cách biểu diễn rằng Slider là tính năng tùy chọn, chẳng hạn tách `SliderCapableFactory` với một khả năng được công bố rõ ràng. Phân tích cách client kiểm tra capability và nguy cơ đánh mất lời hứa “mọi factory tạo đủ cả họ” nếu nới lỏng interface bừa bãi.
+**Scenario 2 — Slider is not supported by every family.** Suppose a `TextOnly` family only creates Button/Checkbox. Propose how to model Slider as an optional capability—such as extracting `SliderCapableFactory` as an explicitly advertised capability. Analyze how clients check capabilities and the risk of losing the “every factory builds a complete family” guarantee if interfaces are loosened carelessly.
 
-Gợi ý cho tình huống 1: từ `F = 3, P = 3` tăng thành `F = 3, P = 4`, tức **12 cặp**. Đây là một lần mở rộng theo chiều product type, nên phải bổ sung `createDialog()` cho cả ba concrete factory hiện có.
+Hint for Scenario 1: going from `F = 3, P = 3` to `F = 3, P = 4` yields **12 pairs**. This is an extension along the product type axis, so `createDialog()` must be added to all three existing concrete factories.
 
-Với tình huống 2, không có một câu trả lời duy nhất. Chọn thiết kế dựa trên hợp đồng nghiệp vụ: nếu Slider **bắt buộc cho mọi màn hình**, hãy giữ contract chung; nếu thực sự tùy chọn, mô hình hóa riêng capability để client xử lý tường minh.
+For Scenario 2, there is no single right answer. Base the design on the business contract: if Slider is **mandatory for every screen**, keep the shared contract; if truly optional, model the capability separately so clients handle it explicitly.
 
-## 12. Câu hỏi phản tư sau khi hoàn thành
+## 12. Reflection Questions After Completion
 
-1. Vì sao khi thêm Slider, trình biên dịch yêu cầu các concrete factory hiện có phải thay đổi?
-2. Vì sao khi thêm High Contrast, `UiFactory` không cần thêm phương thức?
-3. Nếu `LightUiFactory.createSlider()` trả `DarkSlider`, Java có thể vẫn biên dịch không? Kiểm thử nào bắt lỗi?
-4. Tại sao `SettingsScreen` có thể cần sửa khi thêm product type nhưng giữ nguyên khi thêm family variant?
-5. Công thức `F × P` mô tả điều gì? Vì sao không nên dùng nó để khẳng định luôn có đúng `F × P` class trong production?
-6. Có nên thêm `createSlider()` vào mọi factory nếu chỉ một họ cần Slider? Bạn sẽ thay đổi đặc tả hoặc cấu trúc interface thế nào?
-7. Những bài test nào cần mở rộng khi thêm một family hoàn toàn mới?
-8. Khi nào Abstract Factory không còn là lựa chọn thuận lợi vì product types thay đổi liên tục?
+1. Why did the compiler require existing concrete factories to change when adding Slider?
+2. Why did `UiFactory` need no new methods when adding High Contrast?
+3. If `LightUiFactory.createSlider()` returns `DarkSlider`, does Java still compile? Which test catches the bug?
+4. Why might `SettingsScreen` need edits when adding a product type while staying untouched when adding a family variant?
+5. What does the formula `F × P` describe? Why should it not be used to claim there are always exactly `F × P` classes in production?
+6. Should `createSlider()` be added to every factory if only one family needs Slider? How would you adjust the specification or interface structure?
+7. Which tests must be expanded when introducing a brand-new family?
+8. When does Abstract Factory stop being advantageous due to constantly changing product types?
 
-## 13. Đáp án trọng tâm và tiêu chí tự chấm
+## 13. Key Takeaways and Self-Grading Rubric
 
-| Tiêu chí | Điểm gợi ý | Điều cần kiểm chứng |
+| Criterion | Suggested Points | What to Verify |
 | --- | ---: | --- |
-| Thêm Slider đúng hợp đồng | 25 | Mặc định 50, biên 0/100, từ chối ngoài biên, giữ state |
-| Đồng nhất họ Light/Dark | 20 | Concrete factories trả đúng Slider của từng họ |
-| Thêm High Contrast đầy đủ | 20 | Có đủ Button/Checkbox/Slider và factory mới |
-| Client chỉ dùng abstraction | 15 | Không tự khởi tạo concrete products hoặc kiểm tra concrete factory |
-| Bộ test đầy đủ | 15 | Contract, factory completeness, state independence, client integration |
-| Phân tích hai hướng mở rộng | 5 | Nêu đúng phạm vi sửa đổi và tổng tổ hợp 4 → 6 → 9 |
-| **Tổng** | **100** | |
+| Add Slider matching contract | 25 | Default 50, bounds 0/100, rejects out-of-range, keeps state |
+| Consistent Light/Dark families | 20 | Concrete factories return the matching family's Slider |
+| Complete High Contrast addition | 20 | Button/Checkbox/Slider and new factory all present |
+| Client uses abstractions only | 15 | Does not instantiate concrete products or inspect concrete factories |
+| Complete test suite | 15 | Contract, factory completeness, state independence, client integration |
+| Two-axis impact analysis | 5 | Accurately identifies change scope and combination growth 4 → 6 → 9 |
+| **Total** | **100** | |
 
-Tự kiểm tra kiến thức quan trọng nhất:
+Self-check of the most important concepts:
 
-- **Thêm product type (Slider):** thêm interface sản phẩm, thêm phương thức vào abstract factory, bổ sung concrete product và sửa **mọi concrete factory hiện có**. Client liên quan đến tính năng Slider cũng cần dùng sản phẩm mới.
-- **Thêm family variant (High Contrast):** thêm bộ concrete product và concrete factory mới, đăng ký lựa chọn factory, mở rộng dữ liệu kiểm thử; **không cần** sửa abstract factory hoặc logic client vốn chỉ dựa trên interface chung.
-- **Độ phủ:** từ **4** tổ hợp ban đầu thành **6** sau khi thêm Slider, thành **9** sau khi thêm High Contrast.
-- **Giá trị của mẫu thiết kế:** giữ client độc lập với lớp cụ thể và bảo đảm mỗi factory cung cấp một **họ sản phẩm nhất quán**. Chi phí của tính nhất quán này là sự phối hợp thay đổi rộng khi tập loại sản phẩm bắt buộc được mở rộng.
+- **Adding a product type (Slider):** add a product interface, add a method to the abstract factory, add concrete products, and modify **every existing concrete factory**. Clients involving the Slider feature also need to use the new product.
+- **Adding a family variant (High Contrast):** add a new set of concrete products and a new concrete factory, register factory selection, and expand test data; **no need** to modify the abstract factory or client logic that relies solely on shared interfaces.
+- **Coverage:** grows from **4** combinations initially to **6** after adding Slider, and **9** after adding High Contrast.
+- **Value of the pattern:** keeps clients independent of concrete classes and ensures each factory provides a **consistent product family**. The price of this consistency is coordinated edits across families whenever the mandatory set of product types expands.
 
-## 14. Ghi nhớ
+## 14. Takeaway
 
-Bài thực hành này minh họa hai hướng tiến hóa của Abstract Factory: **thêm loại sản phẩm** và **thêm họ sản phẩm**. Với Slider mới, hợp đồng của factory thay đổi và mọi họ phải được cập nhật; với High Contrast mới, hợp đồng cũ được tái sử dụng và chủ yếu bổ sung triển khai. Hãy luôn kiểm thử đủ **family × product type**, giữ client phụ thuộc abstraction và đánh giá tần suất thay đổi của từng trục trước khi chọn thiết kế cho hệ thống thực tế.
+This exercise illustrates the two evolution paths of Abstract Factory: **adding a product type** and **adding a product family**. With the new Slider, the factory contract changes and every family must be updated; with the new High Contrast family, the existing contract is reused and mostly new implementations are added. Always test the full **family × product type** grid, keep clients dependent on abstractions, and evaluate the rate of change along each axis before choosing a design for a real system.

@@ -1,170 +1,170 @@
-# Lưu quyết định thiết kế cùng phương án đã cân nhắc
+# Recording Design Decisions Alongside Considered Alternatives
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objective
 
-Trong chương **Tài liệu** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu cách lưu lại không chỉ **thiết kế đã chọn** mà cả **bối cảnh, ràng buộc và các phương án từng được cân nhắc**. Những thông tin này giúp người bảo trì hiểu *vì sao mã có cấu trúc hiện tại*, thay vì phải đoán từ kết quả cuối cùng.
+In the **Documentation** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we explore how to preserve not only **the chosen design** but also **context, constraints, and alternatives that were considered**. This information helps maintainers understand *why code has its current structure*, rather than guessing from the final result.
 
-Module hướng đến việc **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Một quyết định thiết kế được ghi lại đúng mức giúp nhóm thay đổi an toàn hơn: có thể phân biệt phần nào là yêu cầu còn hiệu lực, phần nào chỉ là giả định lúc ra quyết định, và điều kiện nào khiến cần xem xét lại.
+The module aims to **understand the properties that determine whether source code is reliable, understandable, and easy to change**. A design decision documented at the right level helps the team change safely: distinguishing which parts are still active requirements, which were merely assumptions at decision time, and which conditions call for revisiting it.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **mô tả cách hệ thống đang hoạt động** với **ghi lại lý do một phương án được chọn**.
-- Xác định quyết định nào nên được lưu thành bản ghi riêng, thay vì chỉ xuất hiện trong bình luận mã hoặc tin nhắn.
-- Viết một **Architecture Decision Record (ADR)** ngắn gọn nhưng đủ bối cảnh, phương án thay thế, đánh đổi, hệ quả và điều kiện xem xét lại.
-- Đánh giá công bằng các phương án đã loại bỏ, không biến tài liệu thành lời biện hộ một chiều.
-- Kết nối bản ghi quyết định với code, kiểm thử và bằng chứng đo lường mà không coi ADR là chứng minh thiết kế đã đúng trong mọi hoàn cảnh.
-- Quản lý vòng đời của quyết định khi yêu cầu hoặc ràng buộc thay đổi.
+- Distinguish **describing how the system currently works** from **recording why an option was chosen**.
+- Identify which decisions deserve a dedicated record rather than living only in code comments or chat messages.
+- Write a concise **Architecture Decision Record (ADR)** with enough context, alternatives, trade-offs, consequences, and revisit conditions.
+- Fairly evaluate rejected options without turning documentation into a one-sided defense.
+- Connect decision records to code, tests, and measurement evidence without treating an ADR as proof the design is right in every circumstance.
+- Manage a decision's lifecycle when requirements or constraints change.
 
-## 2. Vì sao chỉ nhìn mã nguồn chưa đủ?
+## 2. Why Looking at Source Code Alone Is Not Enough
 
-Mã cho biết hệ thống **đang làm gì** và một phần **được thực hiện như thế nào**. Nhưng cùng một cách cài đặt có thể xuất phát từ nhiều lý do khác nhau.
+Code shows what the system **is doing** and partially **how it is implemented**. Yet the exact same implementation can arise for very different reasons.
 
-Ví dụ, một service Java đọc thông tin sản phẩm trực tiếp từ database thay vì dùng cache. Người mới có thể đưa ra nhiều cách giải thích:
+For example, a Java service reads product details straight from the database instead of using a cache. A newcomer might offer several explanations:
 
-1. Nhóm chưa có thời gian thêm cache.
-2. Dữ liệu cần mới ngay sau khi cập nhật nên cache khó bảo đảm tính đúng đắn.
-3. Tải đọc hiện tại đủ nhỏ, đo hiệu năng chưa cho thấy database là điểm nghẽn.
-4. Hệ thống từng dùng cache nhưng gặp vấn đề dữ liệu cũ nên đã loại bỏ.
-5. Việc đọc đã được một tầng khác cache, thêm cache ở Java chỉ nhân đôi trạng thái.
+1. The team has not had time to add a cache yet.
+2. Data must be fresh immediately after updates, making caching hard to keep accurate.
+3. Current read load is small enough; performance measurements have not shown the database to be a bottleneck.
+4. The system used a cache before, hit stale-data bugs, and removed it.
+5. Reads are already cached at another layer; caching in Java would only duplicate state.
 
-Chỉ nhìn câu lệnh truy vấn không thể biết lý do nào đúng. Nếu người mới tự bổ sung cache dựa trên giả định “nhanh hơn là tốt hơn”, họ có thể vô tình vi phạm một ràng buộc quan trọng.
+Looking solely at the query statement cannot tell which reason is right. If a newcomer adds a cache assuming "faster is always better", they might inadvertently violate an important constraint.
 
-**Bản ghi quyết định thiết kế** giải quyết khoảng trống đó: lưu *vấn đề lúc quyết định*, *những lựa chọn hợp lý*, *cơ sở chọn lựa* và *hệ quả phải chấp nhận*. Nó không thay thế mã nguồn hay kiểm thử; nó giúp người đọc hiểu **ý định đằng sau ranh giới và đánh đổi kỹ thuật**.
+**A design decision record** fills that gap: capturing *the problem at decision time*, *viable choices*, *basis for selection*, and *accepted consequences*. It does not replace code or tests; it helps readers understand **the intent behind technical boundaries and trade-offs**.
 
-| Nguồn thông tin | Giải đáp tốt câu hỏi nào? | Giới hạn |
+| Information Source | Which Questions Does It Answer Well? | Limitations |
 | --- | --- | --- |
-| Mã và kiểm thử | Hành vi nào đang được hiện thực và kiểm tra? | Không tự cho biết vì sao loại bỏ các thiết kế khác. |
-| Tài liệu API/Javadoc | Caller được quyền trông đợi gì ở một hợp đồng? | Không nhất thiết mô tả quá trình lựa chọn kiến trúc. |
-| Sơ đồ kiến trúc | Thành phần nào phụ thuộc vào thành phần nào? | Không nêu đầy đủ giả định và những phương án đã cân nhắc. |
-| Issue, pull request, cuộc họp | Diễn biến trao đổi, người tham gia và thay đổi cụ thể | Thông tin có thể phân tán, thiếu kết luận và khó tìm sau nhiều tháng. |
-| **ADR / decision record** | Vì sao chọn một phương án trong bối cảnh cụ thể; hệ quả và khi nào xét lại? | Có thể lỗi thời; cần liên kết với thực trạng và được cập nhật trạng thái. |
+| Code and tests | Which behavior is implemented and verified? | Does not itself explain why other designs were rejected. |
+| API/Javadoc docs | What may callers expect from a contract? | Does not necessarily describe the architectural selection process. |
+| Architecture diagrams | Which components depend on which? | Does not fully state assumptions and considered alternatives. |
+| Issues, pull requests, meetings | Discussion progression, participants, and concrete changes | Info can be scattered, lack conclusions, and be hard to find months later. |
+| **ADR / decision record** | Why pick an option in a specific context; consequences and when to revisit? | Can go stale; needs linking to current state and status updates. |
 
-Một quyết định tốt không nhất thiết dẫn tới phương án “tối ưu toàn cục”. Nó có thể là **phương án phù hợp nhất với các mục tiêu và ràng buộc mà nhóm biết vào thời điểm đó**.
+A good decision does not necessarily yield a "globally optimal" option. It may simply be **the best fit for the goals and constraints the team knew at that time**.
 
-## 3. Khi nào một quyết định đáng được ghi lại?
+## 3. When Is a Decision Worth Recording?
 
-Không phải mọi phép đổi tên biến, tách phương thức hay chỉnh format đều cần ADR. Viết quá nhiều bản ghi cho những việc hiển nhiên khiến người đọc khó tìm quyết định có tác động thật.
+Not every variable rename, method extraction, or formatting tweak needs an ADR. Writing too many records for obvious things makes it hard for readers to find decisions with real impact.
 
-Nên cân nhắc lưu riêng nếu quyết định có một hoặc nhiều đặc điểm:
+Consider keeping a dedicated record if the decision has one or more characteristics:
 
-- **Tác động rộng:** ảnh hưởng nhiều module, service, dữ liệu hoặc người sử dụng API.
-- **Khó đảo ngược:** đổi schema, giao thức công khai, mô hình nhất quán hoặc cách lưu dữ liệu.
-- **Có đánh đổi không hiển nhiên:** ví dụ chọn độ mới dữ liệu thay vì giảm tải, hoặc tính đơn giản thay vì tối ưu sớm.
-- **Có nhiều phương án hợp lý:** một người có kinh nghiệm khác cũng có thể chọn cách khác trong bối cảnh khác.
-- **Dễ bị hỏi lại:** vì sao không dùng cache, message queue, framework, transaction phân tán hoặc một cấu trúc dữ liệu khác?
-- **Phụ thuộc giả định:** quyết định sẽ không còn tốt nếu tải tăng, yêu cầu thay đổi hoặc nhà cung cấp đổi hợp đồng.
-- **Có rủi ro cần theo dõi:** tính bảo mật, tính đúng đắn, khả năng phục hồi, chi phí hoặc khả năng nâng cấp.
+- **Broad impact:** affects multiple modules, services, datasets, or API consumers.
+- **Hard to reverse:** schema changes, public protocols, consistency models, or storage approaches.
+- **Non-obvious trade-offs:** e.g. choosing data freshness over load reduction, or simplicity over premature optimization.
+- **Multiple reasonable options:** another experienced engineer might choose differently in a different context.
+- **Likely to be questioned again:** why not use a cache, message queue, framework, distributed transaction, or a different data structure?
+- **Assumption-dependent:** the decision ceases to be good if load rises, requirements shift, or a vendor changes contracts.
+- **Tracked risks:** security, correctness, resilience, cost, or upgradability.
 
-Nếu lựa chọn chỉ liên quan vài dòng trong một pull request và lý do đã rõ qua tên/hợp đồng/kiểm thử, phần mô tả PR có thể đủ. Với quyết định có tuổi thọ vượt một PR, một bản ghi tìm được về sau thường hữu ích hơn lịch sử thảo luận dài.
+If a choice touches only a few lines in one pull request and its rationale is clear through names/contracts/tests, the PR description may suffice. For decisions outliving a single PR, a record findable later is far more useful than a long chat thread.
 
-**Mức độ chi tiết phải tương xứng với mức ảnh hưởng.** Một ADR một trang với vài phương án được đánh giá có thể hiệu quả hơn một tài liệu dài nhưng không chốt điều gì.
+**Detail level must match impact level.** A one-page ADR evaluating a few alternatives can be far more effective than a lengthy document that concludes nothing.
 
-## 4. Những thành phần thiết yếu của một bản ghi quyết định
+## 4. Essential Elements of a Decision Record
 
-ADR (*Architecture Decision Record*) là một cách tổ chức phổ biến để ghi một quyết định kỹ thuật có bối cảnh. Không có một mẫu duy nhất bắt buộc cho mọi dự án; nhóm nên thống nhất một mẫu ngắn, dễ tìm và có thể đưa vào review.
+An ADR (*Architecture Decision Record*) is a common format for capturing a technical decision with context. No single template is mandatory for every project; the team should agree on a concise, discoverable template that fits into code review.
 
-| Thành phần | Nội dung cần có | Câu hỏi kiểm tra |
+| Element | Required Content | Verification Question |
 | --- | --- | --- |
-| **ID và tiêu đề** | Một định danh ổn định và tên nêu lựa chọn | Người đọc tìm lại bản ghi được không? |
-| **Trạng thái** | Proposed, Accepted, Superseded… theo quy ước dự án | Quyết định có còn hiệu lực không? |
-| **Bối cảnh / vấn đề** | Hành vi hiện tại, điều cần giải quyết, phạm vi | Vì sao nhóm phải ra quyết định lúc này? |
-| **Ràng buộc** | Yêu cầu nghiệp vụ, giới hạn tài nguyên, tính tương thích, thời hạn | Có điều gì là bắt buộc, không thể đánh đổi? |
-| **Phương án đã cân nhắc** | Những lựa chọn khả thi và lợi/hại chính | Lựa chọn bị loại có được mô tả công bằng không? |
-| **Quyết định** | Phương án được chọn, phạm vi áp dụng | Chính xác nhóm sẽ làm gì và không làm gì? |
-| **Lý do** | Tiêu chí, bằng chứng, đánh đổi ưu tiên | Vì sao cách này phù hợp hơn các cách còn lại hiện tại? |
-| **Hệ quả** | Lợi ích, chi phí, nợ kỹ thuật hoặc việc cần triển khai | Người duy trì phải chấp nhận và theo dõi điều gì? |
-| **Điều kiện xét lại** | Tín hiệu/biến cố làm quyết định có thể hết phù hợp | Khi nào cần mở quyết định mới? |
-| **Liên kết và người phụ trách** | PR, issue, thiết kế liên quan, người chịu trách nhiệm | Ai kiểm chứng và duy trì dấu vết? |
+| **ID and title** | Stable identifier and a name stating the choice | Can readers locate the record again? |
+| **Status** | Proposed, Accepted, Superseded… per project convention | Is the decision still in effect? |
+| **Context / problem** | Current behavior, what needs solving, scope | Why did the team need to decide right now? |
+| **Constraints** | Business requirements, resource limits, compatibility, deadlines | Is anything mandatory and non-negotiable? |
+| **Options considered** | Viable alternatives and main pros/cons | Are rejected choices described fairly? |
+| **Decision** | Selected option, applicability scope | Exactly what will and will not the team do? |
+| **Rationale** | Criteria, evidence, priority trade-offs | Why does this fit better than the alternatives right now? |
+| **Consequences** | Benefits, costs, technical debt, or implementation work needed | What must maintainers accept and monitor? |
+| **Revisit conditions** | Signals/events that may invalidate the decision | When must a new decision be opened? |
+| **Links and owner** | Related PRs, issues, designs, responsible person | Who verifies and maintains traceability? |
 
-**Phân biệt dữ liệu và suy luận:** “Độ trễ p95 đo được là 85 ms trong thử nghiệm X” chỉ nên viết khi thật sự có kết quả và điều kiện thử. Nếu chưa đo, phải ghi “chưa có bằng chứng đủ đại diện” hoặc “dự kiến”, không biến ước lượng thành sự thật.
+**Distinguish data from inference:** "Measured p95 latency was 85 ms in experiment X" should only be written when actual test results and conditions exist. If unmeasured, write "no representative evidence yet" or "projected", never turning estimates into facts.
 
-### Một mẫu Markdown có thể dùng lại
+### A Reusable Markdown Template
 
 ```markdown
-# ADR-XXX: [Động từ + đối tượng quyết định]
+# ADR-XXX: [Verb + decision subject]
 
-- Trạng thái: Proposed / Accepted / Superseded
-- Ngày ghi: YYYY-MM-DD
-- Phạm vi: [Module, service, dữ liệu bị ảnh hưởng]
-- Người phụ trách: [Vai trò hoặc nhóm]
+- Status: Proposed / Accepted / Superseded
+- Date recorded: YYYY-MM-DD
+- Scope: [Affected modules, services, data]
+- Owner: [Role or team]
 
-## Bối cảnh
-[Vấn đề cần giải quyết và tình trạng hiện tại]
+## Context
+[Problem to solve and current situation]
 
-## Yêu cầu và giả định
-[Điều bắt buộc, điều mong muốn, điều chưa kiểm chứng]
+## Requirements and Assumptions
+[Must-haves, nice-to-haves, unverified assumptions]
 
-## Các phương án
-- A: [Lợi ích, chi phí, rủi ro]
-- B: [Lợi ích, chi phí, rủi ro]
-- C: [Lợi ích, chi phí, rủi ro]
+## Options
+- A: [Benefits, costs, risks]
+- B: [Benefits, costs, risks]
+- C: [Benefits, costs, risks]
 
-## Quyết định và lý do
-[Chọn phương án nào, vì sao và trong phạm vi nào]
+## Decision and Rationale
+[Which option is chosen, why, and within what scope]
 
-## Hệ quả
-[Lợi ích, hạn chế, việc cần làm và trách nhiệm]
+## Consequences
+[Benefits, drawbacks, follow-up tasks, and responsibilities]
 
-## Khi nào xem xét lại?
-[Tín hiệu, ngưỡng, thay đổi yêu cầu hoặc rủi ro mới]
+## When to Revisit?
+[Signals, thresholds, requirement changes, or new risks]
 
-## Liên kết
-[PR/issue/đặc tả/test/benchmark liên quan]
+## Links
+[Related PRs/issues/specs/tests/benchmarks]
 ```
 
-Mẫu trên không yêu cầu điền mọi ô bằng câu dài. Nếu một mục không áp dụng, có thể ghi “không áp dụng” hoặc lược bớt theo quy ước của nhóm. Điều quan trọng là người khác **có thể tái dựng lập luận ra quyết định**.
+This template does not require filling every section with long prose. If an item does not apply, write "not applicable" or omit it per team convention. What matters is that others **can reconstruct the decision reasoning**.
 
-## 5. Ví dụ xuyên suốt: chọn cách đọc dữ liệu danh mục sản phẩm
+## 5. End-to-End Example: Choosing How to Read Product Catalog Data
 
-### 5.1. Bối cảnh giả định
+### 5.1. Hypothetical Context
 
-Một ứng dụng Java cung cấp trang **giới thiệu sản phẩm**. Dữ liệu gồm tên và mô tả, **không bao gồm giá thanh toán hoặc số lượng tồn kho**. Trang đọc thông tin theo SKU từ database.
+A Java application serves a **product showcase** page. The data contains names and descriptions, **excluding checkout pricing or stock quantities**. The page reads info by SKU from the database.
 
-Nhóm đang cân nhắc có nên thêm cache tại ứng dụng trước đợt phát hành đầu không. Các điều kiện sau là **dữ liệu tình huống giả định dùng để học**, không phải kết quả đo của một hệ thống thực tế:
+The team is weighing whether to add an application-level cache before the first release. The conditions below are **hypothetical learning scenario data**, not measurements of a real system:
 
-- Luồng hiển thị cần phản ánh thay đổi mô tả tương đối nhanh, tránh giữ thông tin cũ không kiểm soát.
-- Sản phẩm dự kiến có tải đọc vừa phải; **chưa có benchmark đại diện** ở tải cao nhất.
-- Ưu tiên ban đầu là triển khai đáng tin cậy, có thể theo dõi, dễ vận hành với đội nhóm nhỏ.
-- Sẽ theo dõi độ trễ p95 của API, số lần đọc database, tỷ lệ lỗi và tải database.
-- Đội thống nhất **mục tiêu thảo luận** p95 dưới 200 ms ở điều kiện tải đã xác định; con số này chưa phải bằng chứng hệ thống đã đạt.
+- The display flow needs to reflect description edits relatively quickly, avoiding uncontrolled stale information.
+- The product expects moderate read load; **no representative benchmark exists yet** at peak load.
+- Initial priority is a reliable, observable implementation easy for a small team to operate.
+- API p95 latency, database read counts, error rates, and database load will be monitored.
+- The team agreed on a **discussion target** of p95 under 200 ms at defined load conditions; this figure is not yet evidence the system meets it.
 
-Ba phương án khả thi:
+Three viable options:
 
-| Phương án | Lợi ích | Chi phí và rủi ro | Khi có thể phù hợp |
+| Option | Benefits | Costs and Risks | When Suitable |
 | --- | --- | --- | --- |
-| **A — Đọc trực tiếp database** | Ít trạng thái trung gian; đường đi dễ hiểu; thay đổi sau commit có thể được đọc ở truy vấn mới theo mô hình đọc đã chọn | Mỗi request tạo áp lực đọc; độ trễ phụ thuộc database | Tải chưa cao, cần đơn giản và muốn đo điểm nghẽn trước |
-| **B — Cache trong bộ nhớ ứng dụng, TTL** | Có thể giảm số lần truy vấn, độ trễ thấp cho cache hit | Mỗi instance có dữ liệu khác nhau; TTL, invalidation và bộ nhớ cần quản lý; có thể hiển thị dữ liệu cũ | Dữ liệu ít đổi, chấp nhận độ trễ cập nhật, nhiều lượt đọc lặp |
-| **C — Cache dùng chung như Redis** | Nhiều instance có thể chia sẻ dữ liệu cache | Thêm phụ thuộc hạ tầng, chi phí vận hành, lỗi mạng/cache, chiến lược invalidation | Có nhiều instance và nhu cầu cache đã được chứng minh |
+| **A — Direct database reads** | Little intermediate state; straightforward path; committed updates can be read on new queries under the chosen read model | Every request generates read pressure; latency depends on database | Load not yet high, simplicity needed, want to measure bottlenecks first |
+| **B — In-memory app cache, TTL** | Can reduce query counts; low latency on cache hits | Each instance holds different data; TTL, invalidation, and memory need management; may show stale data | Data rarely changes, update lag acceptable, many repeated reads |
+| **C — Shared cache like Redis** | Multiple instances can share cached data | Adds infrastructure dependency, operational cost, network/cache errors, invalidation strategy | Multiple instances and proven caching need |
 
-**Không có phương án “xấu” tuyệt đối.** Nếu tải tăng mạnh và kết quả đo cho thấy database là điểm nghẽn, B hoặc C có thể là lựa chọn tốt. Trong giai đoạn còn ít dữ liệu đo, A cho phép giữ số điểm thất bại và trạng thái cần đồng bộ ở mức thấp.
+**There is no absolutely "bad" option.** If load spikes and measurements reveal the database is a bottleneck, B or C can be great choices. While measurement data is still scarce, A keeps failure points and state requiring synchronization low.
 
-### 5.2. Bản ghi quyết định minh họa
+### 5.2. Illustrative Decision Record
 
-> **ADR-014 — Tạm thời đọc mô tả sản phẩm trực tiếp từ database**
+> **ADR-014 — Temporarily read product descriptions directly from the database**
 >
-> **Trạng thái:** Accepted (giả định trong ví dụ)
+> **Status:** Accepted (hypothetical in example)
 >
-> **Phạm vi:** API đọc tên và mô tả sản phẩm cho trang giới thiệu; *không áp dụng* cho tính giá và tồn kho.
+> **Scope:** API reading product names and descriptions for the showcase page; *does not apply* to pricing and inventory.
 >
-> **Bối cảnh:** Dự kiến tải vừa phải, đội ưu tiên đơn giản và còn thiếu số đo đầy đủ trong điều kiện cao điểm. Dữ liệu mô tả có thể được chỉnh sửa bởi bộ phận nội dung.
+> **Context:** Moderate load expected, team prioritizes simplicity, and full peak-load measurements are lacking. Description data may be edited by the content team.
 >
-> **Các lựa chọn:** A — đọc trực tiếp; B — cache local TTL; C — cache dùng chung. Các lợi/hại nằm trong bảng so sánh kèm quyết định.
+> **Options:** A — direct reads; B — local TTL cache; C — shared cache. Pros/cons are in the accompanying comparison table.
 >
-> **Quyết định:** Chọn A ở lần phát hành đầu. Tầng nghiệp vụ phụ thuộc vào hợp đồng `ProductCatalog`, còn adapter database thực hiện việc đọc; chưa bổ sung cache tại ứng dụng.
+> **Decision:** Choose A for the initial release. The business layer depends on the `ProductCatalog` contract, while a database adapter performs reads; no application cache added yet.
 >
-> **Lý do:** Giảm cơ chế vô hiệu hóa dữ liệu và vận hành ở giai đoạn chưa có bằng chứng rằng cache cần thiết. Chấp nhận đánh đổi bằng việc phát sinh truy vấn đọc cho mỗi request; cải thiện truy vấn/chỉ mục nếu có số liệu chứng minh.
+> **Rationale:** Avoids invalidation mechanisms and operational overhead before evidence proves a cache is required. Accepts the trade-off of issuing a read query per request; optimize queries/indexes if data proves it needed.
 >
-> **Hệ quả:** Cần quan sát độ trễ và tải database; nếu database không đáp ứng mục tiêu, phải xem lại phương án. Bản ghi không bảo đảm dữ liệu luôn tức thời trong mọi cấu hình replica/isolation.
+> **Consequences:** Must monitor latency and database load; if the database fails to meet targets, revisit this option. This record does not guarantee instantaneous visibility under all replica/isolation setups.
 >
-> **Điều kiện xét lại:** Khi p95 liên tục vượt mục tiêu đã thống nhất trong điều kiện tải đại diện, database trở thành điểm nghẽn được đo, hoặc nhu cầu về độ mới dữ liệu thay đổi. Các ngưỡng vận hành cụ thể sẽ được phê duyệt trong thiết kế giám sát.
+> **Revisit conditions:** When p95 consistently exceeds the agreed target under representative load, the database becomes a measured bottleneck, or data freshness requirements change. Specific operational thresholds will be approved in monitoring design.
 >
-> **Liên kết cần bổ sung lúc triển khai:** PR cấu hình adapter, kiểm thử tích hợp, dashboard và số liệu tải khi có.
+> **Links to add at implementation:** Adapter configuration PR, integration tests, dashboards, and load figures when available.
 
-Điểm quan trọng: bản ghi **nói rõ những gì chưa biết**. Nó không khẳng định “database luôn nhanh hơn cache”, cũng không hứa “thêm cache sau này chắc chắn dễ”. Nó ghi **lựa chọn có điều kiện**, các lựa chọn hợp lý bị hoãn và cơ sở để xét lại.
+Key takeaway: the record **clearly states what is unknown**. It does not assert "the database is always faster than a cache", nor promise "adding a cache later will definitely be easy". It records a **conditional choice**, deferred reasonable options, and grounds for revisiting.
 
-### 5.3. Liên hệ bản ghi với ranh giới trong mã Java
+### 5.3. Connecting the Record to Boundaries in Java Code
 
-Việc lưu ADR không tự tạo ra thiết kế tốt; mã cần phản ánh quyết định. Trong ví dụ, có thể giữ một hợp đồng đọc danh mục để tầng hiển thị không trực tiếp phụ thuộc cách lấy dữ liệu.
+Saving an ADR does not automatically create good design; the code must reflect the decision. In the example, we can keep a catalog-reading contract so the presentation layer does not depend directly on how data is fetched.
 
 ```java
 // ProductCard.java
@@ -187,8 +187,8 @@ public record ProductCard(String sku, String title) {
 import java.util.Optional;
 
 public interface ProductCatalog {
-    // Không tìm thấy SKU là một kết quả bình thường.
-    // Hợp đồng trả dữ liệu, không ấn định nguồn từ database hay cache.
+    // Missing SKU is a normal outcome.
+    // Contract returns data without dictating database or cache source.
     Optional<ProductCard> findBySku(String sku);
 }
 ```
@@ -216,11 +216,11 @@ public final class ProductPageService {
 }
 ```
 
-Trong giai đoạn đầu, application composition root cung cấp một adapter database thực hiện `ProductCatalog`. Nếu tương lai chuyển sang cache có điều kiện, service vẫn có thể phụ thuộc vào cùng hợp đồng **nếu** hợp đồng về độ mới, lỗi và ý nghĩa dữ liệu tiếp tục được đáp ứng.
+Initially, the application composition root provides a database adapter implementing `ProductCatalog`. If migrating to conditional caching later, the service can keep depending on the same contract **provided** freshness, error, and data-meaning promises continue to be met.
 
-**Cần lưu ý:** hợp đồng ở trên chỉ mô tả dữ liệu tìm thấy hoặc không tìm thấy. Nếu sản phẩm bắt buộc có một bảo đảm độ mới cụ thể, cần ghi rõ nó trong hợp đồng hoặc ranh giới nghiệp vụ. Không nên dùng interface để che giấu một thay đổi về tính nhất quán mà caller thực sự cần biết.
+**Note:** the contract above only describes data found or not found. If the product requires a specific freshness guarantee, document it explicitly in the contract or business boundary. Never use an interface to hide a consistency change that callers actually need to know about.
 
-Một kiểm thử hành vi tại tầng service có thể dùng fake đơn giản:
+A behavioral test at the service layer can use a simple fake:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -233,12 +233,12 @@ class ProductPageServiceTest {
     @Test
     void delegatesLookupAndReturnsCatalogValue() {
         ProductCatalog catalog = sku -> "SKU-A".equals(sku)
-                ? Optional.of(new ProductCard("SKU-A", "Sổ tay"))
+                ? Optional.of(new ProductCard("SKU-A", "Notebook"))
                 : Optional.empty();
         ProductPageService service = new ProductPageService(catalog);
 
         assertEquals(
-                Optional.of(new ProductCard("SKU-A", "Sổ tay")),
+                Optional.of(new ProductCard("SKU-A", "Notebook")),
                 service.view("SKU-A"));
         assertEquals(Optional.empty(), service.view("SKU-X"));
     }
@@ -254,175 +254,175 @@ class ProductPageServiceTest {
 }
 ```
 
-Các bài test này kiểm tra hợp đồng của `ProductPageService`, **không chứng minh phương án A đáp ứng mục tiêu hiệu năng**. Bằng chứng đó cần đo tải, kiểm thử adapter database thật và quan sát khi vận hành. Đây là lý do ADR nên liên kết tới **nhiều loại bằng chứng**, chứ không chỉ ghi “đã có unit test”.
+These tests verify the contract of `ProductPageService`, **not that option A meets performance goals**. That evidence requires load measurement, testing the real database adapter, and operational observation. This is why ADRs should link to **multiple types of evidence**, rather than merely noting "unit tested".
 
-## 6. So sánh phương án một cách công bằng
+## 6. Comparing Options Fairly
 
-Một bản ghi hữu ích không chỉ mô tả lý do chọn lựa mà còn lưu lại **vì sao phương án khác chưa được chọn trong bối cảnh hiện tại**.
+A useful record captures not only why an option was chosen, but also **why other options were not chosen in the current context**.
 
-### 6.1. Dùng cùng tiêu chí cho các phương án
+### 6.1. Use the Same Criteria Across Options
 
-Chọn vài tiêu chí gắn với bài toán, chẳng hạn:
+Pick several problem-relevant criteria, such as:
 
-- Tính đúng đắn và độ mới dữ liệu.
-- Độ trễ và khả năng đáp ứng tải.
-- Bộ nhớ, I/O và chi phí vận hành.
-- Độ phức tạp triển khai và kiểm thử.
-- Khả năng quan sát thất bại và phục hồi.
-- Chi phí thay đổi khi yêu cầu hoặc tải tăng.
+- Correctness and data freshness.
+- Latency and load scalability.
+- Memory, I/O, and operational cost.
+- Implementation and testing complexity.
+- Failure observability and recovery.
+- Cost of change when requirements or load grow.
 
-So sánh các phương án trên **cùng một tập tiêu chí** để tránh thiên lệch. Ví dụ, không nên chỉ nói cache “nhanh” mà bỏ qua invalidation, cũng không nên chỉ phê phán cache “phức tạp” mà bỏ qua lợi ích ở tải cao.
+Evaluate options against **the exact same criteria** to avoid bias. For instance, do not merely call caching "fast" while ignoring invalidation, nor criticize caching as "complex" while ignoring its benefits under high load.
 
-### 6.2. Phân biệt yêu cầu, giả định và bằng chứng
+### 6.2. Distinguish Requirements, Assumptions, and Evidence
 
-| Loại thông tin | Ví dụ | Cách ghi |
+| Information Type | Example | How to Record |
 | --- | --- | --- |
-| **Yêu cầu đã xác nhận** | Không được hiển thị giá thanh toán từ bản cache cũ | Ghi như ràng buộc phải tuân thủ. |
-| **Giả định cần kiểm chứng** | Tải đọc danh mục sẽ ở mức vừa phải | Ghi rõ là dự kiến và cách đo khi có dữ liệu. |
-| **Bằng chứng đã có** | Kết quả load test ở cấu hình xác định | Dẫn tới số liệu, commit, điều kiện đo và ngày đo. |
-| **Đánh đổi được chấp nhận** | Chấp nhận tăng số truy vấn để giảm cơ chế đồng bộ dữ liệu | Ghi rõ bên chịu trách nhiệm và hậu quả có thể xảy ra. |
-| **Rủi ro tồn đọng** | Database có thể quá tải khi lượng đọc tăng nhanh | Có tín hiệu theo dõi và điều kiện mở quyết định mới. |
+| **Confirmed requirement** | Must not show checkout prices from a stale cache | Record as a mandatory constraint. |
+| **Assumption needing proof** | Catalog read load will be moderate | Mark clearly as projected and note how to measure once data arrives. |
+| **Existing evidence** | Load test results in a defined setup | Link to metrics, commit, test conditions, and measurement date. |
+| **Accepted trade-off** | Accept extra queries to reduce data synchronization mechanisms | State who owns it and possible consequences. |
+| **Remaining risk** | Database may overload if read traffic grows rapidly | Include monitoring signals and conditions to open a new decision. |
 
-Một cách trình bày kém là:
+A poor phrasing is:
 
-> “Chọn DB vì cache rất rắc rối và không cần thiết.”
+> "Pick DB because caching is messy and unnecessary."
 
-Cách trình bày có giá trị hơn:
+A more valuable phrasing:
 
-> “Hiện chưa có đo đạc cho thấy truy vấn DB là điểm nghẽn; cache sẽ tạo thêm nhiệm vụ invalidation và tính nhất quán. Chọn đọc trực tiếp cho giai đoạn đầu, đồng thời đo p95 và tải DB để đánh giá lại khi có dấu hiệu vượt ngưỡng.”
+> "No measurements currently show DB queries are a bottleneck; caching would introduce invalidation and consistency duties. Choose direct reads for the initial phase, while measuring p95 and DB load to re-evaluate if signs exceed thresholds."
 
-Cách thứ hai **thừa nhận ưu điểm của phương án còn lại** và cho biết dữ liệu nào có thể khiến nhóm đổi quyết định.
+The second version **acknowledges strengths of the alternative** and states what data could cause the team to change its decision.
 
-### 6.3. Không hợp thức hóa quyết định sau khi đã làm
+### 6.3. Do Not Retroactively Rationalize Decisions After Implementation
 
-Đôi khi tài liệu được viết **sau** một đợt triển khai. Nếu vậy, hãy ghi thật rằng đây là bản ghi tái dựng, phân biệt điều **đã biết tại thời điểm quyết định** với hiểu biết **mới có sau triển khai**.
+Sometimes documentation is written **after** an implementation wave. If so, honestly note that it is a reconstructed record, distinguishing what was **known at decision time** from insights **gained after deployment**.
 
-Không nên thay số liệu lịch sử bằng số liệu mới để làm phương án cũ trông đúng đắn hơn. Nếu biết thêm dữ liệu khiến đánh giá đổi hướng, thêm phần cập nhật có mốc thời gian hoặc tạo quyết định mới.
+Never replace historical figures with new ones to make an old choice look better. If new data reverses the assessment, add a timestamped update or create a new decision.
 
-## 7. Trạng thái và vòng đời của quyết định
+## 7. Decision Status and Lifecycle
 
-Một bản ghi không nên trông như yêu cầu đang hiệu lực vĩnh viễn. Có thể dùng quy trình đơn giản:
+A record should not appear as a permanently binding requirement. A simple workflow can be used:
 
 ```mermaid
 flowchart LR
-    P[Proposed: đang thảo luận] --> A[Accepted: đang áp dụng]
-    P --> R[Rejected: không chọn]
-    A --> S[Superseded: được quyết định mới thay thế]
-    A --> D[Deprecated: đang rút khỏi sử dụng]
-    S --> N[Liên kết tới ADR mới]
+    P["Proposed: under discussion"] --> A["Accepted: currently applied"]
+    P --> R["Rejected: not chosen"]
+    A --> S["Superseded: replaced by a new decision"]
+    A --> D["Deprecated: being phased out"]
+    S --> N["Link to new ADR"]
 ```
 
-- **Proposed:** các phương án đang được đánh giá; chưa coi là kết luận bắt buộc.
-- **Accepted:** đã được chấp thuận trong phạm vi nêu rõ.
-- **Rejected:** không chọn đề xuất đó; có thể giữ để giải thích lý do và tránh lặp lại tranh luận.
-- **Superseded:** một quyết định mới thay thế quyết định cũ; bản ghi cũ vẫn là lịch sử.
-- **Deprecated:** thiết kế cũ đang được loại bỏ theo kế hoạch, có thể vẫn còn tồn tại trong mã ở giai đoạn chuyển tiếp.
+- **Proposed:** options are under evaluation; not yet treated as a binding conclusion.
+- **Accepted:** approved within the stated scope.
+- **Rejected:** proposal not chosen; can be kept to explain rationale and avoid rehashing debates.
+- **Superseded:** a new decision replaces the old one; the old record remains as history.
+- **Deprecated:** legacy design is being retired on a schedule, though it may still exist in code during transition.
 
-Đây là **tên trạng thái gợi ý**, không phải một chuẩn bắt buộc. Nhóm có thể dùng trạng thái khác nhưng cần giải thích nghĩa và người có quyền chuyển trạng thái.
+These are **suggested status names**, not a mandatory standard. Teams can use different statuses as long as they explain meanings and who has authority to transition them.
 
-### Nếu quyết định thay đổi thì sửa tài liệu thế nào?
+### If a Decision Changes, How Should Documentation Be Updated?
 
-Ví dụ sau ba tháng, số liệu cho thấy lượt đọc danh mục tăng mạnh và database là điểm nghẽn. Nhóm chọn bổ sung cache dùng chung. Không nên âm thầm sửa ADR-014 thành “chúng ta luôn chọn Redis”, vì điều đó xóa mất lý do của giai đoạn trước.
+Suppose three months later, metrics show catalog reads surged and the database is a bottleneck. The team decides to add a shared cache. Do not silently edit ADR-014 to say "we always chose Redis", because that erases the rationale of the earlier phase.
 
-Thay vào đó:
+Instead:
 
-1. Tạo bản ghi mới nêu bối cảnh đã đổi và bằng chứng về tải/độ trễ.
-2. So sánh lại các phương án trên những ràng buộc hiện tại.
-3. Ghi quyết định mới, cách di chuyển và rủi ro invalidation/cache failure.
-4. Chuyển ADR-014 sang **Superseded** và liên kết ADR mới.
-5. Kiểm tra code, cấu hình, kiểm thử và tài liệu vận hành có phản ánh quyết định mới không.
+1. Create a new record stating the changed context and load/latency evidence.
+2. Re-compare options against current constraints.
+3. Document the new decision, migration plan, and invalidation/cache-failure risks.
+4. Transition ADR-014 to **Superseded** and link the new ADR.
+5. Check whether code, config, tests, and operational docs reflect the new decision.
 
-Giữ lại lịch sử giúp người bảo trì thấy **vì sao thiết kế thay đổi theo thời gian**, thay vì hiểu nhầm rằng các lựa chọn trước đều sai.
+Preserving history helps maintainers see **why the design evolved over time**, rather than misinterpreting earlier choices as mistakes.
 
-## 8. Nên đặt ADR ở đâu và liên kết với mã ra sao?
+## 8. Where Should ADRs Live and How Should They Link to Code?
 
-Một lựa chọn phổ biến là lưu ADR dưới dạng **Markdown cùng kho mã**, theo đường dẫn nhóm đã thống nhất, ví dụ `docs/decisions/`. Tên tệp có số hoặc ID ổn định giúp tham chiếu trong issue và pull request. Không nhất thiết dùng đúng thư mục đó; quan trọng là **dễ tìm, có quy trình review và cùng vòng đời với thay đổi**.
+A popular choice is storing ADRs as **Markdown alongside the codebase**, under a team-agreed path such as `docs/decisions/`. Numbered filenames or stable IDs make referencing in issues and pull requests easy. That exact folder is not mandatory; what matters is being **discoverable, having a review process, and sharing the change lifecycle**.
 
-Thực hành có ích:
+Helpful practices:
 
-1. **Bắt đầu trước khi triển khai thay đổi lớn:** mở bản ghi ở trạng thái Proposed, nhận phản biện về ràng buộc và phương án.
-2. **Review cùng code khi phù hợp:** bản ghi nên cho thấy vấn đề, phạm vi, lựa chọn và hệ quả; PR code nên liên kết quyết định liên quan.
-3. **Dẫn tới nguồn bằng chứng:** test, load-test report, issue hoặc số liệu đo; ghi ngày và môi trường nếu bằng chứng có thể hết giá trị.
-4. **Giữ ID và lịch sử:** khi đổi quyết định, tạo bản ghi mới hoặc lưu dấu sửa đổi có mốc rõ, không thay lịch sử như chưa từng có lựa chọn cũ.
-5. **Chỉ định người duy trì:** xác định nhóm nào chịu trách nhiệm xem lại khi dấu hiệu đã ghi xuất hiện.
-6. **Không đưa bí mật vào tài liệu:** tránh sao chép token, mật khẩu, dữ liệu khách hàng hoặc thông tin vận hành nhạy cảm vào ADR.
+1. **Start before large changes:** open a record in Proposed status to gather critique on constraints and options.
+2. **Review alongside code when appropriate:** records should show problem, scope, options, and consequences; code PRs should link related decisions.
+3. **Link to evidence sources:** tests, load-test reports, issues, or metrics; include dates and environments when evidence may expire.
+4. **Preserve IDs and history:** when changing decisions, create a new record or keep timestamped revision trails rather than erasing old choices.
+5. **Assign maintainers:** identify which team is responsible for revisiting when recorded signals appear.
+6. **Keep secrets out of docs:** avoid copying tokens, passwords, customer data, or sensitive operational details into ADRs.
 
-Một ADR không nhất thiết phải nằm cạnh lớp Java mà nó ảnh hưởng. Nhưng nếu không có đường tìm từ **tên quyết định tới code** và ngược lại, bản ghi dễ bị bỏ quên. Có thể liên kết từ PR hoặc tài liệu module; hạn chế rải những chú thích dài và trùng nhau ở nhiều lớp.
+An ADR does not need to sit next to every Java class it affects. Yet without a path from **decision name to code** and vice versa, records are easily forgotten. Link from PRs or module docs; avoid scattering long, duplicated comments across many classes.
 
-### ADR không thay thế tài liệu khác
+### ADRs Do Not Replace Other Documentation
 
-- **Javadoc/contract:** giải thích cách một API phải được sử dụng *hiện tại*.
-- **README/runbook:** hướng dẫn thiết lập, chạy, theo dõi, xử lý sự cố *hiện tại*.
-- **Sơ đồ kiến trúc:** mô tả quan hệ giữa thành phần *hiện tại*.
-- **ADR:** ghi lại **lý do, lựa chọn và đánh đổi** của một quyết định tại một thời điểm.
+- **Javadoc/contract:** explains how an API must be used *currently*.
+- **README/runbook:** guides setup, running, monitoring, and incident handling *currently*.
+- **Architecture diagrams:** describe relationships among components *currently*.
+- **ADR:** captures the **rationale, options, and trade-offs** of a decision at a point in time.
 
-Tất cả có thể liên kết nhau. Nếu hành vi thực tế đã khác bản ghi Accepted, đó là tín hiệu cần tìm nguyên nhân và cập nhật dấu vết; **không dùng ADR để khẳng định mã chắc chắn đang làm đúng như mô tả**.
+All can cross-link. If actual behavior differs from an Accepted record, that signals a need to investigate and update the trail; **never use an ADR to claim the code definitely behaves as written**.
 
-## 9. Khi nào ADR có thể gây hại thay vì giúp ích?
+## 9. When Can ADRs Harm Instead of Help?
 
-**Quá dài và không có kết luận.** Một tài liệu nhiều trang mô tả mọi công nghệ nhưng không nói phương án chọn và hậu quả thực tế sẽ khó sử dụng khi review.
+**Too long and inconclusive.** A multi-page document surveying every technology without stating the chosen option and practical consequences is hard to use during reviews.
 
-**Chỉ có quyết định, không có bối cảnh.** Dòng “dùng Redis cho mọi thứ” không cho biết dữ liệu nào, lý do, giới hạn hay cách nhận biết quyết định hết phù hợp.
+**Decision only, no context.** A line saying "use Redis for everything" does not tell anyone which data, why, its limits, or how to tell when the decision stops fitting.
 
-**Đánh giá một chiều.** Viết các phương án bị loại như những lựa chọn vô lý khiến nhóm mất cơ hội nhìn lại khi bối cảnh thay đổi.
+**One-sided evaluation.** Portraying rejected options as absurd makes the team miss opportunities to reconsider when context shifts.
 
-**Đưa nhận định chưa đo thành bằng chứng.** “Cách này nhanh gấp ba” cần kết quả đo và điều kiện tương ứng; nếu chỉ là dự kiến thì phải ghi đúng như vậy.
+**Presenting unmeasured opinions as evidence.** "This is 3x faster" needs measurements and conditions; if it is only an expectation, state it as such.
 
-**Hợp đồng và bản ghi mâu thuẫn.** ADR nói dữ liệu có thể cũ một phút nhưng API cam kết vừa cập nhật là đọc thấy ngay: cần giải quyết mâu thuẫn, không chỉ sửa câu chữ cho qua.
+**Contradicting contracts and records.** An ADR says data can be one minute stale while the API promises immediate read-after-write visibility: resolve the contradiction rather than wordsmithing around it.
 
-**Không quản lý trạng thái.** Giữ ADR Accepted cũ sau khi code đã chuyển phương án làm người đọc tưởng đang có hai nguồn sự thật.
+**Unmaintained status.** Leaving an old ADR as Accepted after code switched approaches misleads readers into thinking there are two sources of truth.
 
-**Ghi mọi việc nhỏ thành ADR.** Tốn thời gian viết và tìm kiếm, giảm khả năng chú ý đến những quyết định thật sự quan trọng.
+**Turning every tiny choice into an ADR.** Wastes writing and search time, diluting attention on genuinely important decisions.
 
-**Dùng ADR để thay kiểm thử hoặc review.** Bản ghi giải thích *lý do chọn*, không chứng minh *triển khai đúng*, *tối ưu* hay *an toàn*. Quyết định vẫn cần được hiện thực và kiểm chứng.
+**Using ADRs instead of tests or reviews.** Records explain *why an option was picked*, not *that the implementation is correct, optimal, or safe*. Decisions still require implementation and verification.
 
-## 10. Quy trình thực hành: từ câu hỏi đến quyết định có thể kiểm chứng
+## 10. Practical Workflow: From Question to Verifiable Decision
 
-Khi đứng trước một lựa chọn thiết kế có ảnh hưởng đáng kể, thực hiện theo thứ tự:
+When facing a design choice with meaningful impact, proceed in order:
 
-1. **Đặt tên vấn đề:** ví dụ “Có thêm cache tầng ứng dụng cho truy vấn danh mục ở lần phát hành đầu không?” thay vì tiêu đề mơ hồ “Thiết kế hệ thống”.
-2. **Ghi ranh giới và yêu cầu bắt buộc:** dữ liệu nào, ai dùng, độ mới, tính tương thích và những điều không được làm sai.
-3. **Ghi giả định và điều chưa biết:** số liệu tải, hành vi người dùng, ràng buộc nhà cung cấp; tránh suy diễn thành sự kiện.
-4. **Liệt kê 2–4 phương án thực tế:** kể cả giữ cách hiện có nếu đó là lựa chọn hợp lý.
-5. **Đánh giá trên cùng tiêu chí:** tính đúng đắn, hiệu năng, bộ nhớ, vận hành, bảo mật và khả năng thay đổi tùy bài toán.
-6. **Ghi quyết định và hệ quả:** chọn cách nào, tại sao, phải chấp nhận rủi ro nào, cần bổ sung test/quan sát gì.
-7. **Nêu điều kiện xem xét lại:** sự kiện hoặc chỉ số nào có thể khiến quyết định không còn phù hợp.
-8. **Review, chấp thuận và liên kết hiện thực:** trạng thái từ Proposed sang Accepted chỉ khi có người/nhóm có thẩm quyền đồng ý theo quy trình.
-9. **Duy trì sau phát hành:** theo dõi bằng chứng mới; nếu quyết định đổi, tạo lịch sử mới thay vì xóa lịch sử cũ.
+1. **Name the question:** e.g. "Should we add application-layer caching for catalog queries in the first release?" rather than a vague title like "System Design".
+2. **State boundaries and mandatory requirements:** which data, who uses it, freshness, compatibility, and non-negotiable invariants.
+3. **List assumptions and unknowns:** load figures, user behavior, vendor constraints; avoid passing guesses as facts.
+4. **List 2–4 realistic options:** including keeping the current approach if viable.
+5. **Evaluate on shared criteria:** correctness, performance, memory, operations, security, and changeability as suited to the problem.
+6. **Record decision and consequences:** what was chosen, why, which risks are accepted, what tests/observability are needed.
+7. **State revisit conditions:** which events or metrics could invalidate the decision.
+8. **Review, approve, and link implementation:** move from Proposed to Accepted only when authorized owners agree per process.
+9. **Maintain post-release:** track new evidence; if the decision changes, create new history rather than deleting old history.
 
-**Câu hỏi quan trọng nhất khi review ADR:** “Nếu sáu tháng nữa một người muốn đổi phương án này, họ có biết những ràng buộc nào phải giữ và cần kiểm chứng điều gì trước khi thay đổi không?”
+**The most important review question for an ADR:** "Six months from now, if someone wants to change this approach, will they know which constraints must be preserved and what needs to be verified before changing?"
 
-## 11. Bài tập áp dụng
+## 11. Applied Exercise
 
-Nhóm đang thiết kế chức năng **gửi email xác nhận đơn hàng**. Có hai phương án:
+The team is designing an **order confirmation email** feature. Two options exist:
 
-- **A:** Gửi email đồng bộ trong request tạo đơn, rồi mới trả phản hồi.
-- **B:** Lưu yêu cầu gửi email để một worker xử lý bất đồng bộ sau khi đơn hàng được ghi.
+- **A:** Send email synchronously inside the order-creation request before returning the response.
+- **B:** Persist an email-send request for an asynchronous worker to process after the order is saved.
 
-Hãy phác thảo ADR bằng cách trả lời:
+Draft an ADR outline by answering:
 
-1. **Ranh giới nghiệp vụ:** việc tạo đơn có bắt buộc phải thất bại nếu email chưa gửi thành công không? Email có được gửi nhiều hơn một lần không?
-2. **Lợi/hại phương án A:** có đơn giản hơn trong việc quan sát lỗi tức thời không? Độ trễ và phụ thuộc nhà cung cấp email ảnh hưởng thế nào đến request?
-3. **Lợi/hại phương án B:** có thể cải thiện độ trễ và tách lỗi email khỏi việc tạo đơn ra sao? Ai lưu công việc, thử lại, chống gửi trùng và giám sát backlog?
-4. **Rủi ro dữ liệu:** nếu database commit thành công nhưng chưa ghi được lệnh gửi, hoặc lệnh gửi được ghi nhưng đơn bị rollback, cần cơ chế nào để tránh mất hoặc gửi sai?
-5. **Điều kiện xét lại:** khi nào thay đổi nhu cầu về độ trễ, khả năng gửi lại hoặc tỷ lệ lỗi khiến cần chọn phương án khác?
+1. **Business boundaries:** must order creation fail if the email fails to send? May an email be sent more than once?
+2. **Option A pros/cons:** is observing immediate errors simpler? How do latency and email-provider dependencies affect the request?
+3. **Option B pros/cons:** how can it improve latency and decouple email failures from order creation? Who stores jobs, handles retries, prevents duplicate sends, and monitors backlogs?
+4. **Data risks:** if the database commits yet the send command isn't saved, or the send command is saved while the order rolls back, what mechanism prevents lost or erroneous emails?
+5. **Revisit conditions:** when do shifts in latency needs, resend capability, or error rates warrant picking the other option?
 
-**Gợi ý:** Một ADR tốt phải chỉ rõ sự khác biệt giữa **“đơn đã được tạo”** và **“email đã được gửi”**. Với phương án B, transaction/outbox có thể được cân nhắc để hạn chế mất sự kiện khi ghi đơn và yêu cầu gửi; worker cần xử lý idempotency vì một công việc có thể được thực hiện lại. Không nên viết “bất đồng bộ bảo đảm email được gửi chính xác một lần” nếu hệ thống không có hợp đồng và bằng chứng tương ứng. Tùy yêu cầu, cả A và B đều có thể hợp lý.
+**Hint:** A good ADR must distinguish **"order created"** from **"email sent"**. For Option B, a transaction/outbox can be considered to avoid dropping events between order writes and send requests; workers need idempotency handling because jobs may execute more than once. Never write "asynchronous guarantees the email is sent exactly once" if the system lacks matching contracts and evidence. Depending on requirements, either A or B can be reasonable.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Một service dùng database trực tiếp. Vì sao một developer không thể chỉ nhìn code mà chắc chắn biết nhóm đã loại bỏ cache do vấn đề nhất quán dữ liệu?
+**Question 1.** A service uses the database directly. Why can't a developer look only at code and be sure the team rejected caching due to data consistency issues?
 
-**Câu 2.** Nếu ADR viết “đã kiểm tra cache nhanh hơn 50%” nhưng không có điều kiện đo và báo cáo, nhận định đó có hạn chế gì?
+**Question 2.** If an ADR states "verified cache is 50% faster" without measurement conditions and a report, what is the limitation of that claim?
 
-**Câu 3.** Phương án cache đã từng bị loại. Khi tải đọc tăng gấp nhiều lần, có nên coi ADR cũ là lệnh cấm dùng cache vĩnh viễn không?
+**Question 3.** Caching was previously rejected. When read traffic increases manyfold, should the old ADR be treated as a permanent ban on caching?
 
-**Câu 4.** Nếu một ADR chỉ nói “chọn PostgreSQL” mà không nêu nhu cầu giao dịch, tải, vận hành, dữ liệu và phương án khác, người bảo trì đang thiếu thông tin gì?
+**Question 4.** If an ADR simply states "chose PostgreSQL" without mentioning transactional, load, operational, data needs, and alternative options, what information is the maintainer missing?
 
-**Câu 5.** Vì sao test `ProductPageService` với fake `ProductCatalog` không chứng minh lựa chọn đọc DB trực tiếp đáp ứng mục tiêu độ trễ?
+**Question 5.** Why does testing `ProductPageService` with a fake `ProductCatalog` not prove that direct DB reads meet latency targets?
 
-**Gợi ý:** (1) Cấu trúc hiện tại không lưu lại các phương án bị loại và lý do lịch sử. (2) Không thể đánh giá tính đại diện, tái hiện hoặc giới hạn áp dụng của kết quả. (3) Không; ADR mô tả quyết định theo bối cảnh, cần xét lại khi giả định thay đổi. (4) Thiếu lập luận, tiêu chí, đánh đổi, hệ quả và điều kiện đổi quyết định. (5) Test fake kiểm tra hành vi của service, không đo database thật, cấu hình, tải hoặc I/O.
+**Hints:** (1) Current code structure does not preserve rejected options or historical rationale. (2) Cannot assess representativeness, reproducibility, or applicability limits of the result. (3) No; ADRs document context-bound decisions and should be revisited when assumptions change. (4) Missing reasoning, criteria, trade-offs, consequences, and revisit triggers. (5) Fake tests verify service logic, not real database behavior, config, load, or I/O.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-**Lưu quyết định thiết kế cùng phương án đã cân nhắc** giúp biến một lựa chọn kỹ thuật từ “truyền miệng” thành **lập luận có thể đọc, phản biện và xem lại**. Bản ghi tốt cho biết *vấn đề, yêu cầu, những cách đã cân nhắc, lý do chọn, chi phí phải chấp nhận và dấu hiệu cần xét lại*. Nó phải phân biệt sự thật với giả định, giữ lịch sử khi bối cảnh thay đổi và liên kết đến code/kiểm thử/bằng chứng liên quan. Nhờ vậy, người phát triển về sau có thể **hiểu đúng quyết định cũ, tránh lặp lại sai lầm và thay đổi hệ thống một cách có cơ sở**.
+**Recording design decisions alongside considered alternatives** turns technical choices from "tribal lore" into **reasoning that can be read, challenged, and revisited**. A good record shows *the problem, requirements, considered options, reasons for choosing, accepted costs, and signals to revisit*. It must distinguish facts from assumptions, preserve history when context shifts, and link to related code/tests/evidence. That enables future developers to **understand old decisions accurately, avoid repeating mistakes, and evolve the system on solid footing**.

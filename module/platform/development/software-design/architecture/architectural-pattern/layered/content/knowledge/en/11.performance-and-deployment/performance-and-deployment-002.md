@@ -1,29 +1,29 @@
-# Đo chi phí ánh xạ, sao chép và nhiều lớp chuyển tiếp
+# Measuring the Cost of Mapping, Copying, and Multiple Forwarding Layers
 
-Kiến trúc phân tầng tạo ra các ranh giới giúp mã nguồn có trách nhiệm rõ ràng và dễ thay đổi. Khi dữ liệu đi qua các ranh giới đó, ứng dụng có thể phải ánh xạ DTO, sao chép collection, chuyển đổi kiểu hoặc gọi qua nhiều service và adapter. Những thao tác này có chi phí CPU, cấp phát bộ nhớ và độ trễ. Tuy nhiên, số lớp trong mã nguồn không tự động cho biết ứng dụng chậm đến mức nào.
+Layered architecture establishes boundaries that keep code responsibilities clear and make software easier to change. When data crosses those boundaries, the application may need to map DTOs, copy collections, convert types, or pass through multiple services and adapters. These operations have CPU, memory allocation, and latency costs. However, the number of classes in the codebase does not automatically tell you how slow an application is.
 
-Muốn quyết định có nên gộp một bước ánh xạ hay loại bỏ một lớp chuyển tiếp, trước hết cần đo trong điều kiện đại diện cho cách ứng dụng chạy thật. Một lần gọi phương thức trong cùng JVM có thể rất rẻ và được JIT compiler inline; một lời gọi qua mạng hoặc database có thể tốn hàng mili giây. Vì vậy, cần phân biệt số bước trong sơ đồ với chi phí thực tế của từng bước.
+Before deciding whether to merge a mapping step or eliminate a forwarding layer, you first need to measure under conditions representative of how the application actually runs. A method call within the same JVM can be very cheap and inlined by the JIT compiler; a call across the network or to a database can take milliseconds. Therefore, you must distinguish the number of steps in a diagram from the actual cost of each step.
 
-Trong module **Học tổ chức phần mềm theo kiến trúc phân tầng**, mục tiêu là giữ trách nhiệm giữa Presentation, Application, Domain và Data Access rõ ràng, đồng thời biết cách đánh giá chi phí của các ranh giới đó. Tối ưu có cơ sở bắt đầu bằng số liệu, xác định nút thắt, rồi thay đổi đúng phần gây chi phí mà vẫn giữ được hợp đồng và khả năng kiểm thử.
+In the **Learning Software Organization with Layered Architecture** module, the goal is to keep responsibilities between Presentation, Application, Domain, and Data Access clear while knowing how to evaluate the cost of those boundaries. Evidence-based optimization starts with data, identifies the bottleneck, and changes the exact part causing the cost while preserving contracts and testability.
 
-## 1. Những loại chi phí có thể phát sinh
+## 1. Types of costs that can arise
 
-Khi một request đi qua các tầng, có một số nhóm chi phí thường gặp:
+When a request traverses layers, several common cost groups appear:
 
-| Nguồn chi phí | Ví dụ | Tác động có thể có |
+| Cost source | Examples | Potential impact |
 |---|---|---|
-| Ánh xạ dữ liệu (mapping) | Request DTO sang command, entity sang response DTO | CPU để đọc trường, chuyển đổi kiểu, gọi mapper |
-| Sao chép dữ liệu (copying) | Tạo list mới, copy object hoặc byte array | Cấp phát bộ nhớ, tăng áp lực garbage collection |
-| Chuyển đổi biểu diễn | JSON serialization, parse ngày giờ, format tiền | CPU, bộ nhớ tạm và kích thước dữ liệu |
-| Nhiều lớp chuyển tiếp (hops) trong cùng tiến trình | Controller gọi facade, service, handler, repository adapter | Thêm lời gọi, điều phối, có thể thêm object và logic phụ |
-| Giao tiếp ngoài tiến trình | HTTP/gRPC, message broker, database | Độ trễ mạng, serialization, connection pool, timeout và retry |
-| Truy vấn hoặc tải dữ liệu dư thừa | N+1 query, tải aggregate lớn chỉ để hiển thị vài trường | I/O, CPU database và bộ nhớ |
+| Data mapping | Request DTO to command, entity to response DTO | CPU to read fields, convert types, invoke mappers |
+| Data copying | Creating new lists, copying objects or byte arrays | Memory allocation, increased garbage collection pressure |
+| Representation conversion | JSON serialization, date/time parsing, currency formatting | CPU, temporary memory, and payload size |
+| Multiple in-process hops | Controller calling facade, service, handler, repository adapter | Extra calls, orchestration, potentially extra objects and auxiliary logic |
+| Out-of-process communication | HTTP/gRPC, message broker, database | Network latency, serialization, connection pools, timeouts, and retries |
+| Excessive querying or data loading | N+1 queries, loading a large aggregate just to display a few fields | I/O, database CPU, and memory |
 
-Không phải mọi mapping đều tạo bản sao hoàn chỉnh. Một mapper có thể tạo object mới nhưng dùng lại một số tham chiếu bất biến; một phép chuyển đổi có thể chỉ đọc vài trường. Ngược lại, việc copy một collection lớn hoặc một mảng byte có thể tốn đáng kể. Cần đo loại thao tác thực tế thay vì gộp mọi việc vào một nhãn “overhead của tầng”.
+Not every mapping creates a full deep copy. A mapper might instantiate a new object while reusing immutable references; a conversion might only read a few fields. Conversely, copying a large collection or byte array can be quite expensive. You need to measure the actual operation rather than lumping everything under a single label of "layer overhead".
 
-## 2. Nhiều tầng logic không đồng nghĩa với nhiều lần đi qua mạng
+## 2. Multiple logical layers do not mean multiple network hops
 
-Một ứng dụng Spring Boot có thể chạy controller, application service, domain object và repository adapter trong cùng một JVM. Những thành phần này có thể nằm ở các package hoặc module khác nhau nhưng khi chạy chỉ là lời gọi phương thức trong tiến trình.
+A Spring Boot application can run controllers, application services, domain objects, and repository adapters inside the same JVM. These components may reside in different packages or modules, yet at runtime they are simply in-process method calls.
 
 ~~~mermaid
 flowchart TD
@@ -38,45 +38,45 @@ flowchart TD
     R -->|SQL / network I/O| DB
 ~~~
 
-Các lời gọi nội bộ có chi phí nhỏ hơn nhiều so với phần lớn I/O ngoài tiến trình, nhưng không thể mặc định chúng miễn phí. Một chuỗi facade hoặc wrapper có thể thực hiện logging, validation, chuyển đổi object, tra cứu cấu hình hoặc cấp phát thêm dữ liệu. JIT compiler có thể inline một số lời gọi đơn giản khi đủ điều kiện, nhưng không nên dựa vào giả định đó để bỏ qua việc đo.
+Internal calls cost far less than most out-of-process I/O, though they cannot be assumed free. A chain of facades or wrappers might perform logging, validation, object conversions, configuration lookups, or extra allocations. The JIT compiler can inline simple calls when conditions are met, but you should not rely on that assumption to skip measuring.
 
-Cũng cần phân biệt hai kiểu “nhiều lớp chuyển tiếp”:
+You should also distinguish two types of "multiple forwarding layers":
 
-- **Chuyển tiếp trong cùng tiến trình:** một method gọi method khác, có thể có thêm mapping hoặc điều phối.
-- **Chuyển tiếp qua ranh giới triển khai:** một service gọi HTTP service khác, database hoặc broker. Chi phí thường bao gồm mạng, serialization, scheduling và khả năng lỗi.
+- **In-process forwarding:** one method calls another, possibly adding mapping or orchestration.
+- **Forwarding across deployment boundaries:** one service calls another HTTP service, database, or broker. Cost typically includes network, serialization, scheduling, and failure modes.
 
-Tách package hoặc module để bảo vệ hướng phụ thuộc thường không tạo thêm network hop. Ngược lại, chuyển một module thành microservice có thể biến một lời gọi hàm thành lời gọi mạng và làm thay đổi đáng kể đặc tính hiệu năng, độ tin cậy.
+Separating packages or modules to protect dependency direction generally adds no network hops. Conversely, turning a module into a microservice can turn a function call into a network call and substantially alter performance and reliability characteristics.
 
-## 3. Đo ở cấp request trước khi tối ưu một dòng code
+## 3. Measure at the request level before optimizing a single line of code
 
-Hãy bắt đầu từ một luồng nghiệp vụ cụ thể, ví dụ GET /api/orders/{id} hoặc POST /api/orders. Xác định thời gian người dùng quan tâm và các phần chính của luồng:
+Start from a concrete business flow, such as `GET /api/orders/{id}` or `POST /api/orders`. Identify the latency users care about and the main parts of the flow:
 
-1. Nhận request và parse payload.
-2. Validation và chuyển request DTO thành command/query.
-3. Thực thi Application và Domain.
-4. Truy vấn hoặc ghi dữ liệu qua repository.
-5. Chuyển kết quả thành response DTO.
-6. Serialize và gửi response.
+1. Receiving the request and parsing the payload.
+2. Validation and converting the request DTO into a command/query.
+3. Executing Application and Domain logic.
+4. Reading or writing data via the repository.
+5. Converting the result into a response DTO.
+6. Serializing and sending the response.
 
-Đo thời gian tổng thể và từng đoạn quan trọng để biết chi phí tập trung ở đâu. Một endpoint mất 180 ms không có nghĩa 30 ms mapping là nguyên nhân chính nếu database chiếm 150 ms. Tối ưu mapping khi truy vấn đang chiếm gần hết thời gian có thể không tạo ra cải thiện đáng kể.
+Measure total time and key segments to see where cost is concentrated. An endpoint taking 180 ms does not mean 30 ms of mapping is the primary cause if the database accounts for 150 ms. Optimizing mapping when queries consume nearly all the time may produce no noticeable gain.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- **Latency:** thời gian hoàn thành một request; xem median, p95 và p99 để nhận ra đuôi phân phối.
-- **Throughput:** số request hoàn thành mỗi giây trong điều kiện tải xác định.
-- **CPU time:** lượng thời gian CPU thực sự dùng cho xử lý.
-- **Allocation rate:** lượng bộ nhớ được cấp phát theo thời gian hoặc trên mỗi request.
-- **GC activity:** tần suất và thời gian garbage collection.
-- **Payload size:** kích thước request/response và dữ liệu truyền giữa các thành phần.
-- **Database/network time:** thời gian chờ I/O, số query, số lần gọi dịch vụ ngoài.
+- **Latency:** time to complete a request; inspect median, p95, and p99 to see the distribution tail.
+- **Throughput:** requests completed per second under defined load conditions.
+- **CPU time:** CPU time actually spent on processing.
+- **Allocation rate:** memory allocated over time or per request.
+- **GC activity:** garbage collection frequency and duration.
+- **Payload size:** request/response size and data passed between components.
+- **Database/network time:** I/O wait time, query count, external service call count.
 
-Không chỉ nhìn trung bình. Một phép mapping có thể rất nhanh ở payload nhỏ nhưng gây áp lực bộ nhớ khi xử lý danh sách hàng chục nghìn phần tử. p95/p99 và allocation rate có thể bộc lộ vấn đề mà thời gian trung bình che khuất.
+Do not look only at the average. A mapping may be very fast on small payloads yet cause memory pressure when handling lists of tens of thousands of elements. p95/p99 and allocation rate can expose issues hidden by average latency.
 
-## 4. Dùng tracing để tìm bước chuyển tiếp tốn thời gian
+## 4. Use tracing to find costly forwarding steps
 
-Distributed tracing cho phép quan sát một request qua nhiều span. Trong ứng dụng Spring, Micrometer Observation và OpenTelemetry có thể giúp thu thập trace; các thư viện instrumented có thể tự tạo span cho HTTP client, database hoặc message broker.
+Distributed tracing lets you observe a request across multiple spans. In Spring applications, Micrometer Observation and OpenTelemetry can help collect traces; instrumented libraries can automatically create spans for HTTP clients, databases, or message brokers.
 
-Một trace đơn giản có thể cho thấy:
+A simple trace might show:
 
 ~~~text
 POST /api/orders                         240 ms
@@ -91,35 +91,35 @@ POST /api/orders                         240 ms
   other / scheduling / network            ...
 ~~~
 
-Số liệu trên chỉ minh họa cách đọc trace, không phải chuẩn thời gian. Khi phân tích trace thực:
+The numbers above only illustrate how to read a trace, not timing targets. When analyzing a real trace:
 
-- Tìm span chiếm thời gian lớn và span lặp lại nhiều lần.
-- Kiểm tra một request có gọi cùng repository hoặc API nhiều lần không.
-- Tìm N+1 query, retry không cần thiết hoặc lời gọi tuần tự có thể phối hợp.
-- So sánh thời gian chờ I/O với thời gian CPU.
-- Dùng trace ID để nối log và metrics mà không ghi dữ liệu nhạy cảm vào span.
+- Look for spans taking a large share of time and spans repeated many times.
+- Check whether a single request calls the same repository or API multiple times.
+- Spot N+1 queries, unnecessary retries, or sequential calls that could be coordinated.
+- Compare I/O wait time with CPU time.
+- Use the trace ID to connect logs and metrics without recording sensitive data in spans.
 
-Tracing có overhead và sampling có thể bỏ qua một số request. Khi đo latency rất nhỏ, không nên kết luận chi phí của một mapper 20 microsecond chỉ từ trace được instrument nặng. Tracing phù hợp để tìm nút thắt ở cấp luồng; profiling và microbenchmark phù hợp hơn khi cần phân tích một đoạn code rất nhỏ.
+Tracing has overhead, and sampling may skip some requests. When measuring very small latencies, do not conclude the cost of a 20-microsecond mapper solely from heavily instrumented traces. Tracing fits finding flow-level bottlenecks; profiling and microbenchmarks are better suited for analyzing very small pieces of code.
 
-## 5. Dùng profiler để đo CPU và cấp phát bộ nhớ
+## 5. Use a profiler to measure CPU and memory allocation
 
-Java Flight Recorder (JFR) có thể thu thập sự kiện về CPU sampling, allocation, garbage collection, lock và I/O trong một phiên chạy ứng dụng. Các profiler như async-profiler cũng có thể tạo flame graph để thấy phương thức nào tiêu thụ CPU hoặc cấp phát nhiều object.
+Java Flight Recorder (JFR) can capture events for CPU sampling, allocations, garbage collection, locks, and I/O during an application run. Profilers such as async-profiler can also generate flame graphs to show which methods consume CPU or allocate many objects.
 
-Khi profiling:
+When profiling:
 
-- Dùng dữ liệu và tải gần với production, bao gồm kích thước danh sách và phân bố request.
-- Chạy đủ lâu để JIT warm-up và workload ổn định.
-- Kiểm tra cả CPU profile và allocation profile; một phương thức có thể không tốn CPU nhiều nhưng cấp phát object liên tục.
-- Phân biệt allocation trong code của ứng dụng với allocation do JSON, ORM hoặc thư viện.
-- So sánh trước và sau bằng cùng môi trường, cùng dữ liệu và cùng kịch bản tải.
+- Use data and load close to production, including list sizes and request distributions.
+- Run long enough for JIT warm-up and steady workload.
+- Inspect both CPU profiles and allocation profiles; a method may use little CPU yet allocate objects continuously.
+- Distinguish allocations in application code from allocations in JSON, ORM, or libraries.
+- Compare before and after using the same environment, data, and load scenario.
 
-Một flame graph cho thấy phương thức mapper xuất hiện rộng không tự động chứng minh mapper cần bị xóa. Nó cho thấy phương thức đó tiêu thụ một phần CPU trong workload đã đo. Hãy kiểm tra số lần gọi, kích thước dữ liệu và khả năng giảm công việc mà vẫn giữ đúng hợp đồng.
+A flame graph showing a wide mapper method does not automatically prove the mapper must be deleted. It shows that the method consumes a portion of CPU in the measured workload. Check call counts, data sizes, and opportunities to reduce work while preserving the contract.
 
-## 6. Microbenchmark mapping đúng cách với JMH
+## 6. Microbenchmark mapping properly with JMH
 
-Nếu cần so sánh hai cách ánh xạ, ví dụ mapper thủ công và mapper sinh mã, có thể dùng JMH. Không nên đo bằng cách gọi một vòng lặp trong main rồi lấy thời gian đồng hồ, vì JIT, dead-code elimination, warm-up, GC và các yếu tố của JVM có thể làm kết quả sai lệch.
+If you need to compare two mapping approaches, such as a hand-written mapper versus a code-generated mapper, you can use JMH. Do not measure by running a loop in `main` and reading wall-clock time, because JIT, dead-code elimination, warm-up, GC, and JVM factors can skew results.
 
-Ví dụ benchmark tối giản:
+Minimal benchmark example:
 
 ~~~java
 @State(Scope.Thread)
@@ -158,29 +158,29 @@ public class OrderMappingBenchmark {
 }
 ~~~
 
-Đây là khung minh họa; lớp dữ liệu, mapper và cách build JMH cần được định nghĩa trong dự án. Khi chạy benchmark, cần:
+This is an illustrative skeleton; the data classes, mapper, and JMH build setup must be defined in the project. When running benchmarks, ensure:
 
-- Có warm-up iterations để JVM đạt trạng thái tối ưu tương đối ổn định.
-- Chạy nhiều measurement iterations và nhiều fork JVM để giảm ảnh hưởng trạng thái tiến trình.
-- Trả kết quả hoặc dùng Blackhole để tránh compiler loại bỏ công việc không có tác dụng.
-- Dùng dữ liệu đại diện: object nhỏ, object lớn, collection rỗng và collection nhiều phần tử.
-- Dùng profiler của JMH như GC profiler khi cần so sánh allocation.
-- So sánh cùng phiên bản Java, cùng phần cứng và cùng cấu hình JVM.
+- Warm-up iterations so the JVM reaches a relatively stable optimization state.
+- Multiple measurement iterations and multiple JVM forks to reduce process-state effects.
+- Returning results or using `Blackhole` to avoid compiler elimination of unused work.
+- Representative data: small objects, large objects, empty collections, and large collections.
+- JMH profilers such as the GC profiler when comparing allocations.
+- Comparing on the same Java version, hardware, and JVM configuration.
 
-JMH đo một đoạn code cô lập. Kết quả không trực tiếp cho biết endpoint production nhanh hơn bao nhiêu, vì endpoint còn có framework, serialization, database, mạng và tải đồng thời. Hãy dùng benchmark để lựa chọn implementation cho một thao tác cụ thể, rồi xác nhận bằng load test hoặc profiling ở cấp ứng dụng.
+JMH measures an isolated snippet of code. Its results do not directly state how much faster a production endpoint will be, because the endpoint also includes framework overhead, serialization, database, network, and concurrent load. Use benchmarks to choose an implementation for a specific operation, then verify with load testing or application-level profiling.
 
-## 7. Đo mapping, copying và allocation riêng biệt
+## 7. Measure mapping, copying, and allocation separately
 
-Để hiểu chi phí, cần xác định chính xác mapper đang làm gì:
+To understand the cost, identify precisely what the mapper is doing:
 
-- Tạo một response object mới hay tạo cả cây object lồng nhau?
-- Có copy toàn bộ list hay chỉ tạo view/stream?
-- Có chuyển đổi ngày giờ, tiền tệ hoặc enum không?
-- Có tải quan hệ lazy từ ORM trong lúc mapping không?
-- Có serialize JSON ngay trong mapper hay ở tầng web?
-- Có tạo collection trung gian qua nhiều lần stream/map/toList không?
+- Is it creating a single new response object or an entire nested object tree?
+- Is it copying an entire list or only creating a view/stream?
+- Is it converting dates/times, currencies, or enums?
+- Is it loading lazy ORM relationships during mapping?
+- Is it serializing JSON inside the mapper or in the web layer?
+- Is it creating intermediate collections across multiple `stream/map/toList` steps?
 
-Ví dụ, mapping một danh sách đơn hàng sang response:
+For example, mapping a list of orders to responses:
 
 ~~~java
 List<OrderResponse> responses = orders.stream()
@@ -188,15 +188,15 @@ List<OrderResponse> responses = orders.stream()
         .toList();
 ~~~
 
-Đoạn code này tạo danh sách kết quả và thường tạo response object cho từng phần tử. Nếu mỗi response chứa danh sách dòng hàng, số object cấp phát có thể tăng theo tổng số dòng. Nếu mapper truy cập lazy relationship, việc chuyển đổi có thể vô tình kích hoạt nhiều query. Vì vậy, profiler và SQL trace nên được xem cùng nhau.
+This snippet allocates the result list and typically allocates a response object per element. If each response contains a list of order lines, allocated objects can grow with the total line count. If the mapper accesses lazy relationships, conversion may unintentionally trigger multiple queries. Therefore, profiler output and SQL traces should be examined together.
 
-Có thể tối ưu bằng cách truy vấn projection chỉ chứa trường cần hiển thị, tránh tải entity graph không cần thiết. Tuy nhiên, không nên chuyển truy vấn phức tạp vào controller; hãy giữ query ở Application port và Infrastructure adapter.
+You can optimize by querying a projection containing only the fields needed for display, avoiding loading an unnecessary entity graph. However, do not move complex queries into the controller; keep queries in Application ports and Infrastructure adapters.
 
-Đôi khi có thể tránh copy bằng cách dùng collection bất biến hoặc chia sẻ tham chiếu an toàn. Nhưng nếu dữ liệu có thể bị thay đổi sau khi chia sẻ, tránh copy có thể tạo lỗi aliasing và race condition. Hiệu năng không phải lý do để bỏ qua quyền sở hữu và tính bất biến của dữ liệu.
+Sometimes copying can be avoided by using immutable collections or safely sharing references. Yet if data can be mutated after sharing, skipping a copy can introduce aliasing bugs and race conditions. Performance is not a reason to ignore data ownership and immutability.
 
-## 8. Đo chi phí của nhiều lớp chuyển tiếp
+## 8. Measuring the cost of multiple forwarding layers
 
-Một chuỗi gọi nội bộ có thể trông như sau:
+An internal call chain might look like this:
 
 ~~~text
 Controller
@@ -210,84 +210,83 @@ Controller
                 -> Database
 ~~~
 
-Không phải mọi mắt xích đều thừa. Mỗi thành phần có thể đại diện cho một ranh giới thực: chuyển giao thức, điều phối use case, bảo vệ quy tắc, abstraction lưu trữ hoặc adapter công nghệ. Nhưng nếu nhiều lớp chỉ chuyển nguyên tham số và kết quả, không thêm quy tắc, kiểm soát giao dịch, bảo vệ phụ thuộc hay khả năng kiểm thử, chúng có thể tạo độ phức tạp mà không mang lợi ích.
+Not every link is redundant. Each component may represent a real boundary: protocol translation, use-case orchestration, rule protection, persistence abstraction, or technology adapter. However, if multiple classes merely pass arguments and results through unchanged—adding no rules, transaction control, dependency protection, or testability—they can add complexity without benefit.
 
-Đánh giá từng hop bằng câu hỏi:
+Evaluate each hop with these questions:
 
-1. Nó có thực hiện trách nhiệm riêng và có lý do tồn tại không?
-2. Nó có tạo object mới, copy collection hoặc chuyển đổi dữ liệu không?
-3. Nó có thực hiện I/O, lock, validation hoặc tra cứu bổ sung không?
-4. Nó có được gọi một lần hay lặp lại trong vòng lặp?
-5. Có thể gộp mà không phá vỡ ranh giới sở hữu, dependency direction hoặc khả năng kiểm thử không?
+1. Does it perform a distinct responsibility and have a reason to exist?
+2. Does it instantiate new objects, copy collections, or transform data?
+3. Does it perform I/O, locking, validation, or extra lookups?
+4. Is it called once or repeatedly inside a loop?
+5. Can it be merged without breaking ownership boundaries, dependency direction, or testability?
 
-Đừng gộp hai tầng chỉ để giảm một lời gọi method nếu tầng đó bảo vệ một hợp đồng quan trọng. Ngược lại, nếu một facade chỉ chuyển tiếp duy nhất một phương thức và không có lý do kiến trúc, có thể cân nhắc bỏ nó sau khi kiểm tra callers và ranh giới module.
+Do not merge two layers just to save one method call if that layer protects an important contract. Conversely, if a facade merely forwards a single method with no architectural reason, consider removing it after checking callers and module boundaries.
 
-## 9. Tối ưu mà vẫn giữ hợp đồng và trách nhiệm
+## 9. Optimizing while preserving contracts and responsibilities
 
-Một số lựa chọn thường có hiệu quả:
+Several options are often effective:
 
-| Vấn đề đã đo được | Hướng xử lý có thể thử | Điều cần giữ |
+| Measured issue | Approach to try | What to preserve |
 |---|---|---|
-| Mapping tạo quá nhiều object | Giảm trường không cần thiết, dùng projection, tránh mapping nhiều lần | DTO vẫn rõ nghĩa và không làm lộ entity |
-| Copy collection lớn | Phân trang, streaming có kiểm soát hoặc xử lý theo batch | Không chia sẻ dữ liệu mutable thiếu an toàn |
-| Reflection mapper tốn CPU | So sánh mapper sinh mã như MapStruct hoặc mapping thủ công | Không hy sinh readability nếu chênh lệch không đáng kể |
-| N+1 query khi mapping | Fetch đúng dữ liệu, projection hoặc batch fetching | Truy vấn nằm trong adapter/query port |
-| Nhiều hop nội bộ chỉ chuyển tiếp | Loại bỏ lớp không có trách nhiệm độc lập | Giữ ranh giới có ý nghĩa và test phù hợp |
-| Nhiều network hop | Giảm round trip, gộp request hoặc thay đổi giao tiếp nếu phù hợp | Cân nhắc timeout, retry, coupling và failure isolation |
+| Mapping creates too many objects | Drop unused fields, use projections, avoid repeated mappings | DTOs stay meaningful and do not expose entities |
+| Copying large collections | Pagination, controlled streaming, or batch processing | Do not unsafely share mutable data |
+| Reflection mapper uses high CPU | Compare generated mappers like MapStruct or manual mapping | Do not sacrifice readability if the difference is negligible |
+| N+1 queries during mapping | Fetch required data, projections, or batch fetching | Queries remain inside adapters/query ports |
+| Many pass-through internal hops | Remove classes with no independent responsibility | Keep meaningful boundaries and appropriate tests |
+| Multiple network hops | Reduce round trips, combine requests, or adjust communication if suitable | Consider timeouts, retries, coupling, and failure isolation |
 
-MapStruct thường sinh mã Java ở thời điểm biên dịch, tránh một số chi phí reflection runtime của mapper động. Tuy nhiên, nó không làm biến mất chi phí tạo object, chuyển đổi collection hoặc gọi getter có thể kích hoạt lazy loading. Hãy benchmark với dữ liệu thật và xem allocation profile trước khi chọn.
+MapStruct typically generates Java code at compile time, avoiding some runtime reflection overhead of dynamic mappers. However, it does not eliminate object creation, collection conversion, or calling getters that may trigger lazy loading. Benchmark with real data and inspect the allocation profile before choosing.
 
-Projection có thể giảm lượng dữ liệu đọc và số object được dựng. Nhưng projection gắn với truy vấn cụ thể, nên cần được đặt trong hợp đồng query phù hợp thay vì dùng làm mô hình miền chung.
+Projections can reduce the amount of data read and objects constructed. Because projections are tied to specific queries, place them in suitable query contracts rather than treating them as shared domain models.
 
-## 10. Ví dụ đo trong ứng dụng Spring
+## 10. Example measurement plan in a Spring application
 
-Có thể kết hợp ba mức quan sát:
+You can combine three observation levels:
 
-**Ở cấp endpoint:** dùng Micrometer metrics để theo dõi thời gian và throughput của request theo route hoặc operation. Tránh gắn ID người dùng, orderId hoặc giá trị không giới hạn vào metric tag vì cardinality cao làm hệ thống metrics tốn tài nguyên.
+**At the endpoint level:** use Micrometer metrics to track request latency and throughput by route or operation. Avoid putting user ID, `orderId`, or unbounded values into metric tags because high cardinality consumes metrics system resources.
 
-**Ở cấp luồng:** dùng tracing để đo các span như application use case, repository query và HTTP client. Span cần tên ổn định và thuộc tính đủ để tìm nguyên nhân, nhưng không chứa dữ liệu nhạy cảm.
+**At the flow level:** use tracing to measure spans such as application use case, repository query, and HTTP client. Spans need stable names and sufficient attributes to diagnose causes without containing sensitive data.
 
-**Ở cấp code:** dùng JFR hoặc async-profiler để tìm CPU hot spot và allocation. Nếu cần so sánh mapper cụ thể, dùng JMH với warm-up và workload đại diện.
+**At the code level:** use JFR or async-profiler to find CPU hot spots and allocations. If you need to compare specific mappers, use JMH with warm-up and a representative workload.
 
-Một kế hoạch đo có thể gồm:
+A measurement plan might include:
 
-1. Ghi baseline của p50, p95, p99, throughput, CPU, allocation và GC.
-2. Chọn một endpoint có vấn đề và thu trace của các request đại diện.
-3. Profile để xác định method hoặc nhóm thao tác gây CPU/allocation.
-4. Đưa ra một thay đổi nhỏ có giả thuyết rõ ràng, ví dụ giảm một lần mapping collection.
-5. Chạy lại cùng kịch bản và so sánh số liệu.
-6. Chạy test chức năng và kiểm tra tính đúng đắn của hợp đồng sau tối ưu.
+1. Record baselines for p50, p95, p99, throughput, CPU, allocation, and GC.
+2. Pick a problematic endpoint and collect traces of representative requests.
+3. Profile to identify methods or operation groups causing CPU/allocation cost.
+4. Make a small change with a clear hypothesis, such as eliminating one collection mapping pass.
+5. Re-run the exact scenario and compare the metrics.
+6. Run functional tests and verify contract correctness after optimization.
 
-Không nên đo trong production bằng cách bật mọi profiler với cấu hình nặng mà không đánh giá overhead. JFR có thể dùng với cấu hình phù hợp, tracing nên sampling theo nhu cầu, và benchmark chi tiết nên chạy trong môi trường kiểm soát. Mục tiêu là có đủ bằng chứng mà không làm thay đổi đáng kể workload đang quan sát.
+Do not measure in production by enabling every heavy profiler without evaluating overhead. JFR can be used with appropriate settings, tracing should be sampled as needed, and detailed benchmarks should run in controlled environments. The goal is to gather sufficient evidence without substantially altering the observed workload.
 
-## 11. Cân bằng hiệu năng với khả năng bảo trì
+## 11. Balancing performance with maintainability
 
-Một số mapping và lớp chuyển tiếp tồn tại để bảo vệ tính độc lập giữa các tầng. Ví dụ, Presentation DTO tách khỏi Domain entity giúp API thay đổi tên trường mà không buộc mô hình nghiệp vụ thay đổi. Application port giúp đổi adapter lưu trữ mà không lan framework vào use case. Những ranh giới này có giá trị dù có thêm một ít công việc chuyển đổi.
+Some mappings and forwarding layers exist to protect independence between layers. For example, separating Presentation DTOs from Domain entities lets the API rename fields without forcing the business model to change. An Application port lets you swap storage adapters without leaking framework concerns into use cases. These boundaries have value even with a small amount of conversion work.
 
-Ngược lại, abstraction không có ý nghĩa có thể làm người đọc phải đi qua nhiều file chỉ để hiểu một hành động đơn giản. Quyết định giữ hay bỏ một lớp nên xét cả chi phí runtime và chi phí nhận thức, kiểm thử, thay đổi.
+Conversely, meaningless abstractions can force readers through many files just to understand a simple action. The decision to keep or remove a class should consider both runtime cost and cognitive, testing, and change costs.
 
-Có thể áp dụng nguyên tắc:
+You can apply these principles:
 
-- Giữ ranh giới khi nó bảo vệ ngữ nghĩa, quyền sở hữu hoặc hướng phụ thuộc.
-- Đơn giản hóa mapping khi dữ liệu được chuyển đổi lặp lại mà không mang thêm ý nghĩa.
-- Dùng projection hoặc pagination khi tải dư thừa là nguyên nhân đo được.
-- Gộp lớp chuyển tiếp khi nó không có trách nhiệm riêng và việc gộp không làm đảo dependency direction.
-- Tránh chuyển một lời gọi nội bộ thành network hop nếu không có lý do triển khai rõ ràng.
+- Keep a boundary when it protects semantics, ownership, or dependency direction.
+- Simplify mapping when data is converted repeatedly without adding meaning.
+- Use projections or pagination when overfetching is a measured cause.
+- Merge a forwarding layer when it has no distinct responsibility and merging does not invert dependency direction.
+- Avoid turning an internal call into a network hop without a clear deployment reason.
 
-## 12. Checklist đánh giá chi phí
+## 12. Cost evaluation checklist
 
-Trước khi thay đổi kiến trúc để tối ưu, hãy tự hỏi:
+Before changing architecture to optimize, ask yourself:
 
-1. Vấn đề nằm ở CPU, allocation, GC, database, network hay scheduling?
-2. Số liệu p95/p99 và throughput cho thấy đoạn nào đáng chú ý?
-3. Mapping có tạo object hoặc copy dữ liệu lớn không?
-4. Mapping có kích hoạt lazy query hoặc serialization không cần thiết không?
-5. Các hop là method call nội bộ hay network call?
-6. Lớp trung gian có trách nhiệm độc lập hay chỉ chuyển tiếp?
-7. Có thể thử projection, pagination, batch hoặc generated mapper không?
-8. Thay đổi có giữ hợp đồng, hướng phụ thuộc và tính đúng đắn của dữ liệu không?
-9. Có benchmark/profiling trước và sau trong cùng điều kiện không?
-10. Test chức năng và tải có xác nhận cải thiện không làm hỏng hành vi không?
+1. Is the issue in CPU, allocation, GC, database, network, or scheduling?
+2. What do p95/p99 and throughput figures indicate as notable?
+3. Does mapping instantiate large object trees or copy large data?
+4. Does mapping trigger lazy queries or unnecessary serialization?
+5. Are the hops internal method calls or network calls?
+6. Does the intermediate layer have an independent responsibility or only forward?
+7. Can projections, pagination, batching, or a generated mapper be tried?
+8. Does the change preserve contracts, dependency direction, and data correctness?
+9. Are before-and-after benchmarks/profiles run under identical conditions?
+10. Do functional and load tests confirm the improvement does not break behavior?
 
-Đo chi phí ánh xạ, sao chép và nhiều lớp chuyển tiếp giúp nhóm nhận ra phần nào thực sự ảnh hưởng đến hiệu năng. Kiến trúc phân tầng không yêu cầu tối thiểu hóa số lớp bằng mọi giá; nó yêu cầu mỗi ranh giới có lý do rõ ràng. Khi số liệu chỉ ra một bước đang gây chi phí đáng kể, hãy tối ưu bước đó và xác minh lại bằng cùng phương pháp đo, đồng thời giữ những hợp đồng cần thiết để hệ thống dễ hiểu và thay đổi.
-
+Measuring the cost of mapping, copying, and multiple forwarding layers helps the team see what actually impacts performance. Layered architecture does not require minimizing layer count at all costs; it requires each boundary to have a clear reason. When data shows a step causes significant cost, optimize that step and re-verify with the same measurement method while preserving the contracts needed to keep the system understandable and easy to change.

@@ -1,8 +1,8 @@
-# Cấu hình group, artifactId, version và thông tin POM khi xuất bản artifact bằng Gradle
+# Configuring group, artifactId, version, and POM Metadata When Publishing Artifacts with Gradle
 
-## 1. Vấn đề: một file JAR chưa đủ để người khác sử dụng thư viện
+## 1. Problem: a JAR file alone is not enough for others to use a library
 
-Khi viết một thư viện Java và chạy `./gradlew jar`, Gradle có thể tạo ra file `build/libs/my-library-1.2.3.jar`. Nhưng để một dự án khác khai báo thư viện bằng:
+When writing a Java library and running `./gradlew jar`, Gradle can produce `build/libs/my-library-1.2.3.jar`. However, for another project to declare the library via:
 
 ~~~groovy
 dependencies {
@@ -10,46 +10,46 @@ dependencies {
 }
 ~~~
 
-cần **xuất bản artifact** vào một repository theo định dạng mà Maven/Gradle hiểu. Repository cần biết **module nào**, **phiên bản nào**, **artifact files nào** và **thông tin phụ thuộc** đi kèm. Với Maven-compatible repository, bộ ba định danh phổ biến là:
+you must **publish the artifact** to a repository in a format that Maven/Gradle understand. The repository needs to know **which module**, **which version**, **which artifact files**, and **what dependency information** belong together. For Maven-compatible repositories, the standard identifying triple is:
 
 ~~~text
 groupId : artifactId : version
 org.example.academy : greeting-api : 1.2.3
 ~~~
 
-Bên cạnh JAR, một publication thường có **POM (Project Object Model)**: XML chứa định danh module, loại đóng gói, dependencies, mô tả, URL dự án, giấy phép, nhà phát triển và nguồn SCM. Khi dùng Gradle, plugin **`maven-publish`** cho phép tạo và xuất bản các thành phần đó.
+Alongside the JAR, a publication typically includes a **POM (Project Object Model)**: an XML file containing module identity, packaging type, dependencies, description, project URL, licenses, developers, and SCM details. When using Gradle, the **`maven-publish`** plugin allows generating and publishing these components.
 
-Bài thuộc nhóm **Xuất bản artifact** của **Build Tool Gradle**, tập trung đúng vào **cấu hình `group`, `artifactId`, `version` và thông tin POM** trong dự án Java/Groovy DSL. Các ví dụ sử dụng Java 17 và Gradle Wrapper, có phần thực hành **xuất bản thử vào Maven repository dạng thư mục cục bộ**, không cần tài khoản Maven Central hoặc secrets.
+This lesson belongs to the **Artifact Publishing** group of **Build Tool Gradle**, focusing specifically on **configuring `group`, `artifactId`, `version`, and POM metadata** in a Java/Groovy DSL project. The examples use Java 17 and the Gradle Wrapper, and include a hands-on section that **publishes to a local directory-based Maven repository**, requiring no Maven Central account or secrets.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `project.group`, `project.name`, `project.version` với `MavenPublication.groupId`, `artifactId` và `version`.
-2. Dự đoán tên file JAR, tọa độ dependency và đường dẫn Maven repository sau khi thay `artifactId`.
-3. Cấu hình `plugins { id 'java-library'; id 'maven-publish' }` và `from components.java`.
-4. Viết POM metadata có `name`, `description`, `url`, `licenses`, `developers`, `scm`; biết khi nào cần thêm metadata khác.
-5. Sinh và kiểm `pom-default.xml` trước khi publish; phân biệt `publish`, `publishToMavenLocal` và publish vào repository được đặt tên.
-6. Hiểu mapping các dependencies từ `api`/`implementation`/`testImplementation` sang metadata công bố; biết tác động của `versionMapping`.
-7. Quản lý version release/SNAPSHOT, tránh ghi đè release và bảo vệ credentials khi publish qua CI.
-8. Debug lỗi sai tọa độ, POM thiếu dependencies, khác tên file hoặc consumer không resolve được artifact.
+1. Distinguish `project.group`, `project.name`, and `project.version` from `MavenPublication.groupId`, `artifactId`, and `version`.
+2. Predict the JAR filename, dependency coordinates, and Maven repository path after changing `artifactId`.
+3. Configure `plugins { id 'java-library'; id 'maven-publish' }` and `from components.java`.
+4. Write POM metadata including `name`, `description`, `url`, `licenses`, `developers`, and `scm`; know when additional metadata is needed.
+5. Generate and inspect `pom-default.xml` before publishing; distinguish `publish`, `publishToMavenLocal`, and publishing to a named repository.
+6. Understand how dependencies from `api`/`implementation`/`testImplementation` map to published metadata; understand the effect of `versionMapping`.
+7. Manage release/SNAPSHOT versions, avoid overwriting releases, and protect credentials when publishing via CI.
+8. Debug errors caused by wrong coordinates, missing POM dependencies, differing filenames, or consumers failing to resolve an artifact.
 
-**Phạm vi:** Gradle Maven Publish Plugin, không phải plugin `maven` legacy và không phải tự upload JAR bằng HTTP. Dùng Gradle version hiện đại tương thích Java 17; task names/reports lấy từ Gradle Maven Publish Plugin.
+**Scope:** Gradle Maven Publish Plugin, not the legacy `maven` plugin and not uploading JARs manually over HTTP. Uses a modern Gradle version compatible with Java 17; task names and reports are taken from the Gradle Maven Publish Plugin.
 
-## 2. Ba tọa độ Maven: groupId, artifactId, version
+## 2. Three Maven coordinates: groupId, artifactId, version
 
-| Thuộc tính | Ví dụ | Vai trò | Lưu ý |
+| Property | Example | Role | Notes |
 | --- | --- | --- | --- |
-| `groupId` | `org.example.academy` | Namespace để phân biệt publisher/module family | Thường giống reverse domain, nhưng không phải Java package bắt buộc |
-| `artifactId` | `greeting-api` | Tên module/artifact trong namespace đó | Có thể khác project name và tên Java package |
-| `version` | `1.2.3` | Nhận diện release hoặc snapshot cụ thể | Cần chính sách release, tránh ghi đè version bất biến |
+| `groupId` | `org.example.academy` | Namespace to distinguish publisher/module family | Often resembles reverse domain, but not required to match Java package |
+| `artifactId` | `greeting-api` | Module/artifact name within that namespace | May differ from project name and Java package name |
+| `version` | `1.2.3` | Identifies a specific release or snapshot | Needs a release policy; avoid overwriting immutable versions |
 
-Một dependency coordinate:
+A dependency coordinate:
 
 ~~~text
 org.example.academy:greeting-api:1.2.3
           groupId       artifactId version
 ~~~
 
-Khi xuất bản vào Maven repository, Maven layout thường có dạng:
+When published to a Maven repository, the Maven layout typically looks like:
 
 ~~~text
 org/example/academy/greeting-api/1.2.3/
@@ -59,11 +59,11 @@ org/example/academy/greeting-api/1.2.3/
     greeting-api-1.2.3-javadoc.jar
 ~~~
 
-Các file `sources` và `javadoc` chỉ xuất hiện khi publication có cấu hình xuất bản chúng. Một Gradle publication hiện đại cũng có thể tạo **Gradle Module Metadata `.module`** và checksum files, tùy repository/metadata/settings. Layout trên là **đường dẫn Maven logical**, không phải output `build/libs` trước khi publish.
+The `sources` and `javadoc` files appear only when the publication is configured to publish them. A modern Gradle publication can also generate **Gradle Module Metadata `.module`** and checksum files, depending on repository/metadata/settings. The layout above is the **logical Maven path**, not the `build/libs` output before publishing.
 
-### 2.1. groupId không phải tên Java package
+### 2.1. groupId is not the Java package name
 
-Có thể đặt:
+You can set:
 
 ~~~text
 groupId: org.example.academy
@@ -72,48 +72,48 @@ Java package: org.example.academy.greeting
 Main source: src/main/java/org/example/academy/greeting/Greeting.java
 ~~~
 
-Những tên này có liên hệ theo quy ước của nhóm, nhưng **Gradle không bắt groupId phải trùng Java package**. Tọa độ Maven giúp dependency resolution tìm artifact; `package` quyết định namespace class khi Java compile và runtime.
+These names are related by team convention, but **Gradle does not require `groupId` to match the Java package**. Maven coordinates enable dependency resolution to locate the artifact; `package` determines class namespaces during Java compilation and runtime.
 
-Nếu đổi groupId từ `org.example.academy` thành `org.example.tools`, class `org.example.academy.greeting.Greeting` có thể vẫn giữ package cũ. Tuy nhiên coordinate đổi sẽ ảnh hưởng consumers và có thể cần publication migration/relocation, không nên coi là rename vô hại.
+If `groupId` changes from `org.example.academy` to `org.example.tools`, the class `org.example.academy.greeting.Greeting` can still keep its old package. However, changing coordinates affects consumers and may require publication migration/relocation, so it should not be treated as a harmless rename.
 
-### 2.2. artifactId không phải file name của Gradle task `jar`
+### 2.2. artifactId is not the filename of the Gradle `jar` task
 
-Nếu `settings.gradle` có:
+If `settings.gradle` has:
 
 ~~~groovy
 rootProject.name = 'greeting-core'
 ~~~
 
-và `build.gradle` có:
+and `build.gradle` has:
 
 ~~~groovy
 group = 'org.example.academy'
 version = '1.2.3'
 ~~~
 
-thì JAR task theo convention thường tạo:
+then by convention the `jar` task typically creates:
 
 ~~~text
 build/libs/greeting-core-1.2.3.jar
 ~~~
 
-Nhưng nếu `MavenPublication` cấu hình:
+However, if `MavenPublication` configures:
 
 ~~~groovy
 artifactId = 'greeting-api'
 ~~~
 
-artifact được **xuất bản** trong Maven repository dưới tên:
+the artifact is **published** in the Maven repository under the name:
 
 ~~~text
 greeting-api-1.2.3.jar
 ~~~
 
-và POM có `<artifactId>greeting-api</artifactId>`. Đừng sửa `jar.archiveBaseName` chỉ vì muốn đổi artifactId công bố, trừ khi bạn thực sự cần đổi tên **build output**. Hai nơi có thể khác nhau hợp lệ.
+and the POM has `<artifactId>greeting-api</artifactId>`. Do not change `jar.archiveBaseName` just to change the published `artifactId`, unless you actually want to rename the **build output**. The two can legitimately differ.
 
-### 2.3. version là một phần định danh, không chỉ mô tả marketing
+### 2.3. version is part of the identity, not merely a marketing label
 
-Version `1.2.3` và `1.2.4` là hai modules versions khác nhau. Người dùng Gradle có thể yêu cầu cụ thể:
+Versions `1.2.3` and `1.2.4` are two different module versions. Gradle users can request a specific one:
 
 ~~~groovy
 dependencies {
@@ -121,38 +121,38 @@ dependencies {
 }
 ~~~
 
-Một release process tốt có tính chất:
+A good release process has these properties:
 
-- **Cùng tọa độ release không bị republish với byte khác.**
-- Version tăng khi artifact được phát hành mới, theo chính sách SemVer hoặc chính sách đã công bố.
-- Code tag/commit, changelog, JAR, POM và published metadata cùng chỉ đến một quyết định release.
-- Phiên bản dạng `1.2.4-SNAPSHOT` dành cho build thử nghiệm; không dùng snapshot như một release bất biến.
-- Không dùng `unspecified` hoặc một version ngẫu nhiên từ máy dev làm version cho public release.
+- **The same release coordinate is never republished with different bytes.**
+- The version increments whenever a new artifact is released, following SemVer or a published policy.
+- The code tag/commit, changelog, JAR, POM, and published metadata all point to the same release decision.
+- Versions like `1.2.4-SNAPSHOT` are for experimental builds; do not treat snapshots as immutable releases.
+- Do not use `unspecified` or a random developer-machine version as a public release version.
 
-## 3. Mặc định Gradle lấy identity từ đâu?
+## 3. Where does Gradle get the default identity?
 
-Theo tài liệu Maven Publish Plugin, các giá trị mặc định là:
+According to the Maven Publish Plugin documentation, the defaults are:
 
-| POM/publication | Nguồn mặc định |
+| POM/publication | Default source |
 | --- | --- |
 | `groupId` | `project.group` |
 | `artifactId` | `project.name` |
 | `version` | `project.version` |
 
-Bạn có thể cấu hình ở project level:
+You can configure at the project level:
 
 ~~~groovy
 group = 'org.example.academy'
 version = '1.2.3'
 ~~~
 
-và tên project thường đến từ `settings.gradle`:
+and the project name typically comes from `settings.gradle`:
 
 ~~~groovy
 rootProject.name = 'greeting-core'
 ~~~
 
-Nếu publication dùng:
+If the publication uses:
 
 ~~~groovy
 publishing {
@@ -164,13 +164,13 @@ publishing {
 }
 ~~~
 
-mà không ghi đè identity, publication sẽ mặc định lấy:
+without overriding identity, the publication defaults to:
 
 ~~~text
 org.example.academy:greeting-core:1.2.3
 ~~~
 
-Nếu muốn publish thành `greeting-api` mà không đổi tên Gradle project:
+If you want to publish as `greeting-api` without renaming the Gradle project:
 
 ~~~groovy
 publishing {
@@ -186,11 +186,11 @@ publishing {
 }
 ~~~
 
-**Đoạn trên là trích đoạn riêng:** cần áp dụng `java` hoặc `java-library` cùng `maven-publish` ở project thật để có `components.java` và `publishing` extension. File `build.gradle` chạy đầy đủ sẽ có ở mục 7.
+**The snippet above is an isolated excerpt:** a real project needs `java` or `java-library` together with `maven-publish` applied to provide `components.java` and the `publishing` extension. A complete runnable `build.gradle` is shown in section 7.
 
-### 3.1. Project name khác publication name
+### 3.1. Project name vs. publication name
 
-Trong:
+In:
 
 ~~~groovy
 publishing {
@@ -203,27 +203,27 @@ publishing {
 }
 ~~~
 
-- `mavenJava` là **tên publication trong Gradle**. Nó xuất hiện trong task names như `generatePomFileForMavenJavaPublication`.
-- `greeting-api` là **artifactId công bố**. Nó xuất hiện trong POM, Maven repository path và tọa độ dependency.
-- `greeting-core` có thể là **tên Gradle project**, dùng cho task path, output artifact name mặc định và nhiều model khác.
+- `mavenJava` is the **publication name in Gradle**. It appears in task names like `generatePomFileForMavenJavaPublication`.
+- `greeting-api` is the **published `artifactId`**. It appears in the POM, Maven repository path, and dependency coordinates.
+- `greeting-core` can be the **Gradle project name**, used for task paths, default output artifact names, and various build models.
 
-Không viết dependency `implementation 'org.example.academy:mavenJava:1.2.3'` chỉ vì tên publication là `mavenJava`.
+Do not write a dependency `implementation 'org.example.academy:mavenJava:1.2.3'` just because the publication is named `mavenJava`.
 
-### 3.2. Dùng giá trị project hay override trong publication?
+### 3.2. Use project values or override in the publication?
 
-Hai chiến lược đều hợp lệ:
+Both strategies are valid:
 
-**Chiến lược A — identity mặc định:** đặt `group` và `version` ở project, `rootProject.name` theo tên artifactId mong muốn; publication chỉ `from components.java`. Phù hợp project nhỏ, một module và một publication.
+**Strategy A — default identity:** set `group` and `version` on the project, set `rootProject.name` to the desired `artifactId`; the publication only calls `from components.java`. Suitable for small, single-module, single-publication projects.
 
-**Chiến lược B — override publication identity:** giữ project name phản ánh thư mục/mô hình build, đặt `artifactId` riêng cho Maven consumers. Phù hợp khi tên module nội bộ khác tên artifact được công bố, hoặc một build có nhiều publications.
+**Strategy B — override publication identity:** keep the project name reflecting the directory/build model, and set a separate `artifactId` for Maven consumers. Suitable when internal module names differ from published artifact names, or when a build has multiple publications.
 
-Không lạm dụng override khi các giá trị thực chất giống nhau: giữ một nguồn sự thật sẽ giảm nguy cơ lệch version. Nếu override, ghi rõ lý do và có test kiểm identity của POM.
+Do not overuse overrides when the values are actually identical: keeping a single source of truth reduces the risk of version drift. If you do override, document the reason and test the POM's identity.
 
-## 4. POM là gì và nó chứa thông tin nào?
+## 4. What is a POM and what information does it contain?
 
-POM là file XML theo mô hình Apache Maven. Nó mô tả published module, giúp Maven/Gradle consumers biết định danh, dependencies và thông tin liên quan dự án.
+A POM is an XML file following the Apache Maven model. It describes a published module, helping Maven/Gradle consumers discover its identity, dependencies, and project-related information.
 
-Một **POM tối giản minh họa**, không phải nguyên văn mọi file mà Gradle sinh:
+An **illustrative minimal POM**, not verbatim for every file Gradle generates:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -239,41 +239,41 @@ Một **POM tối giản minh họa**, không phải nguyên văn mọi file mà
 </project>
 ~~~
 
-`example.org` là **tên miền được dành cho ví dụ kỹ thuật**, không đại diện một repository đang hoạt động hay một dự án bên ngoài đã xác minh. Khi thực sự công bố thư viện, publisher phải cung cấp website/SCM/owners/licenses thật và kiểm tra nội dung của POM.
+`example.org` is a **domain reserved for technical examples**; it does not represent a live repository or a verified external project. When actually publishing a library, the publisher must supply real website/SCM/owners/licenses and verify the POM's contents.
 
-### 4.1. Identity khác descriptive metadata
+### 4.1. Identity vs. descriptive metadata
 
-| POM element | Chức năng |
+| POM element | Purpose |
 | --- | --- |
-| `modelVersion` | Phiên bản mô hình POM, thường là `4.0.0` |
-| `groupId`/`artifactId`/`version` | Tọa độ để Maven/Gradle tìm đúng module |
-| `packaging` | Loại artifact chính như `jar` hoặc `pom` |
-| `name` | Tên hiển thị dễ đọc cho con người |
-| `description` | Mô tả công dụng và giới hạn của thư viện |
-| `url` | Trang giới thiệu/tài liệu chính thức của dự án |
-| `licenses` | Thông tin giấy phép được công bố |
-| `developers` | Người/nhóm chịu trách nhiệm phát triển |
-| `scm` | URL và connection của source control |
-| `dependencies` | Những module khác mà consumer có thể cần |
-| `dependencyManagement` | Quản lý versions của một số dependencies, theo mô hình Maven |
-| `properties` | Metadata và biến sử dụng trong hệ sinh thái Maven |
+| `modelVersion` | POM model version, usually `4.0.0` |
+| `groupId`/`artifactId`/`version` | Coordinates for Maven/Gradle to locate the exact module |
+| `packaging` | Primary artifact type such as `jar` or `pom` |
+| `name` | Human-readable display name |
+| `description` | Description of the library's purpose and scope |
+| `url` | Official project/documentation homepage |
+| `licenses` | Published license information |
+| `developers` | People/teams responsible for development |
+| `scm` | Source control URLs and connections |
+| `dependencies` | Other modules that consumers may need |
+| `dependencyManagement` | Manages versions of certain dependencies under the Maven model |
+| `properties` | Metadata and variables used in the Maven ecosystem |
 
-`pom.name` **không phải** `artifactId`. Đổi tên hiển thị “Greeting API” thành “Greetings SDK” không đổi coordinate. Ngược lại, đổi `artifactId` làm người tiêu dùng phải thay dependency declaration, bất kể `pom.name` có giữ nguyên hay không.
+`pom.name` is **not** `artifactId`. Changing the display name "Greeting API" to "Greetings SDK" does not change the coordinates. Conversely, changing `artifactId` forces consumers to change their dependency declaration, regardless of whether `pom.name` stays the same.
 
-### 4.2. Mô tả tốt cần có gì?
+### 4.2. What makes a good description?
 
-Một `description` hữu ích thường nói ngắn gọn:
+A useful `description` concisely states:
 
-- Thư viện giải quyết vấn đề gì.
-- Ai là consumer mục tiêu.
-- Một đặc tính quan trọng nếu có (ví dụ hỗ trợ Java 17).
-- Không chứa marketing claim không có bằng chứng.
+- What problem the library solves.
+- Who the target consumer is.
+- Any key characteristic if applicable (e.g., Java 17 support).
+- No unsubstantiated marketing claims.
 
-Ví dụ `'Small Java 17 library for normalized greeting messages.'` rõ hơn `'Best ever Java library'`. Đừng đưa secrets hoặc token vào POM: POM được xuất bản cho consumers và có thể đọc được bởi bất kỳ ai có quyền đọc repository.
+For example, `'Small Java 17 library for normalized greeting messages.'` is clearer than `'Best ever Java library'`. Never put secrets or tokens into a POM: the POM is published to consumers and readable by anyone with read access to the repository.
 
-### 4.3. Metadata giấy phép phải trung thực
+### 4.3. License metadata must be honest
 
-Một POM có thể khai báo:
+A POM may declare:
 
 ~~~groovy
 pom {
@@ -287,11 +287,11 @@ pom {
 }
 ~~~
 
-Đây là **cú pháp Gradle hợp lệ** để biểu diễn license metadata. Nhưng việc **ghi “Apache-2.0” trong POM không tự cấp quyền pháp lý** và không thay cho giấy phép thật. Chỉ khai thông tin nếu đúng với chủ sở hữu và license files của dự án. Khi đưa thư viện demo ra công khai, phải kiểm quyền tác giả và điền metadata được phê duyệt; các URL example được dùng trong bài chỉ là ví dụ học tập.
+This is **valid Gradle syntax** for representing license metadata. However, **writing "Apache-2.0" in the POM does not grant legal rights by itself** and does not replace an actual license. Only declare metadata that matches the project's true owners and license files. When taking a demo library public, verify authorship rights and enter approved metadata; the example URLs used in this lesson are strictly for learning purposes.
 
-## 5. Maven Publish Plugin và software component
+## 5. Maven Publish Plugin and software components
 
-Bật plugin:
+Enable the plugins:
 
 ~~~groovy
 plugins {
@@ -300,9 +300,9 @@ plugins {
 }
 ~~~
 
-`java-library` bổ sung khả năng `api`/`implementation` phù hợp với thư viện, đồng thời có `components.java` — một **software component** mô tả artifacts và dependency variants.
+`java-library` adds `api`/`implementation` capabilities suited for libraries, along with `components.java` — a **software component** describing artifacts and dependency variants.
 
-`maven-publish` tạo `publishing` extension:
+`maven-publish` creates the `publishing` extension:
 
 ~~~groovy
 publishing {
@@ -321,32 +321,32 @@ publishing {
 }
 ~~~
 
-Có hai cấu phần độc lập:
+There are two independent parts:
 
-1. `publications`: **xuất bản cái gì và định danh ra sao** (component, artifacts, POM).
-2. `repositories`: **xuất bản tới đâu** (file Maven repo, private Nexus/Artifactory, Maven Central qua quy trình thích hợp).
+1. `publications`: **what to publish and how to identify it** (component, artifacts, POM).
+2. `repositories`: **where to publish** (file Maven repo, private Nexus/Artifactory, Maven Central via an appropriate workflow).
 
-`from components.java` cho Gradle biết artifact và dependency metadata thuộc Java component. Nếu bỏ dòng đó và không thêm artifact tùy chỉnh, publication có thể chỉ còn metadata/POM mà thiếu JAR bạn muốn; đây là một lỗi cấu hình phổ biến.
+`from components.java` tells Gradle which artifacts and dependency metadata belong to the Java component. If you omit that line and add no custom artifacts, the publication may end up containing only metadata/POM without the JAR you intended; this is a common configuration mistake.
 
-### 5.1. `from components.java` khác `artifact tasks.jar`
+### 5.1. `from components.java` vs. `artifact tasks.jar`
 
-Có thể thêm một JAR bằng API `artifact`, nhưng nếu dùng software component chuẩn, Gradle còn có thể công bố dependency variants/scopes và các artifacts bổ sung như sources/Javadoc. Vì thế, với thư viện Java thông thường, ưu tiên:
+You can add a JAR via the `artifact` API, but using the standard software component lets Gradle publish dependency variants/scopes and supplementary artifacts such as sources/Javadoc as well. Thus, for a typical Java library, prefer:
 
 ~~~groovy
 from components.java
 ~~~
 
-thay vì chỉ:
+over just:
 
 ~~~groovy
 artifact tasks.jar
 ~~~
 
-**Đoạn thứ hai là trích đoạn so sánh**, không phải lựa chọn thay thế đầy đủ cho metadata component. Một custom artifact publication có thể cần cấu hình dependencies/variants theo mục tiêu của chính nó.
+**The second snippet is for comparison**, not a full substitute for component metadata. A custom artifact publication may require configuring dependencies/variants according to its own goals.
 
-### 5.2. Sources và Javadoc JAR
+### 5.2. Sources and Javadoc JARs
 
-Java plugin cho phép:
+The Java plugin allows:
 
 ~~~groovy
 java {
@@ -355,7 +355,7 @@ java {
 }
 ~~~
 
-Khi công bố `components.java` với các variants đó, Gradle có thể tạo và publish:
+When publishing `components.java` with those variants, Gradle can create and publish:
 
 ~~~text
 greeting-api-1.2.3.jar
@@ -364,13 +364,13 @@ greeting-api-1.2.3-javadoc.jar
 greeting-api-1.2.3.pom
 ~~~
 
-Các tên trên là **tên artifacts tại Maven repository** khi artifactId là `greeting-api`. Trong `build/libs`, files do Java tasks tạo có thể vẫn mang base name của Gradle project là `greeting-core`.
+The names above are **artifact names in the Maven repository** when `artifactId` is `greeting-api`. In `build/libs`, files created by Java tasks may still carry the Gradle project's base name `greeting-core`.
 
-`sourcesJar` giúp IDE hiển thị source; `javadocJar` cung cấp tài liệu API. Chúng không tự làm cho chương trình chạy nhanh hơn và không chứa tất cả transitive runtime dependencies.
+`sourcesJar` helps IDEs display source code; `javadocJar` provides API documentation. They do not make the program run faster and do not bundle all transitive runtime dependencies.
 
-## 6. Cấu hình đầy đủ thông tin POM bằng Groovy DSL
+## 6. Full POM metadata configuration in Groovy DSL
 
-Một publication có thể đặt metadata:
+A publication can set metadata:
 
 ~~~groovy
 publishing {
@@ -414,27 +414,27 @@ publishing {
 }
 ~~~
 
-Đây là **trích đoạn publication**, cần `java-library`/`maven-publish` đã áp dụng. Những URL và email trong vùng `example.org` chỉ dùng minh họa định dạng; chúng không thể hiện repository hoặc đội ngũ có thật. Khi công bố artifact thật, thay bằng metadata đã kiểm chứng và xem xét license phù hợp.
+This is a **publication snippet**, requiring `java-library`/`maven-publish` already applied. The URLs and email addresses in the `example.org` domain only illustrate formatting; they do not represent real repositories or teams. When publishing a real artifact, replace them with verified metadata and confirm the appropriate license.
 
-### 6.1. Đọc từng nhóm metadata
+### 6.1. Reading each metadata group
 
-**`pom.name`** là tên hiển thị, không phải task `jar` hay Gradle project name.
+**`pom.name`** is the display name, not the `jar` task or Gradle project name.
 
-**`pom.description`** là đoạn mô tả cho consumers và repository browsers; đừng nhét secrets hoặc thông tin nội bộ không được phép chia sẻ.
+**`pom.description`** is a descriptive summary for consumers and repository browsers; do not insert secrets or confidential internal details.
 
-**`pom.url`** nên trỏ đến trang dự án/tài liệu chính thức có thể truy cập bởi đối tượng của repository.
+**`pom.url`** should point to the official project/documentation page accessible to the repository's audience.
 
-**`licenses.license`** gồm name/URL, và có thể có distribution/comments; repo công khai thường yêu cầu license metadata nhất quán với file LICENSE thật.
+**`licenses.license`** includes name/URL, and optionally distribution/comments; public repositories typically require license metadata consistent with the actual `LICENSE` file.
 
-**`developers.developer`** chứa ID/name/email, nhưng không nên tự công bố địa chỉ cá nhân khi policy hoặc sự đồng ý không cho phép. Email generic/team có thể phù hợp nếu được tổ chức phê duyệt.
+**`developers.developer`** holds ID/name/email, though you should not expose personal addresses when policy or consent does not permit it. A generic/team email may be appropriate if organization-approved.
 
-**`scm.connection`** diễn đạt URL source-control read-only có tiền tố `scm:git:...`. **`developerConnection`** dành cho developer access theo SCM convention; **`scm.url`** là trang browsable của source. Nếu project private, URL/metadata phải phù hợp phạm vi private repository.
+**`scm.connection`** expresses a read-only source-control URL prefixed with `scm:git:...`. **`developerConnection`** is for developer access per SCM convention; **`scm.url`** is the browsable source page. If the project is private, URLs/metadata must match the private repository scope.
 
-### 6.2. Những trường POM khác có thể cần
+### 6.2. Other POM fields you may need
 
-Gradle `MavenPom` API còn có các trường như `inceptionYear`, `organization`, `issueManagement`, `properties`, `ciManagement` và thông tin mailing list khi phù hợp. Không bắt mọi dự án nhỏ khai tất cả trường này; hãy đọc yêu cầu của hệ thống repository đang nhắm tới.
+Gradle's `MavenPom` API also provides fields such as `inceptionYear`, `organization`, `issueManagement`, `properties`, `ciManagement`, and mailing list details when applicable. Do not force every small project to fill all of these; read the requirements of the target repository system.
 
-Một **trích đoạn thêm vào `pom { }`** để minh họa:
+An **example snippet added inside `pom { }`**:
 
 ~~~groovy
 inceptionYear = '2026'
@@ -455,17 +455,17 @@ properties = [
 ]
 ~~~
 
-Đây là các giá trị học tập dùng domain ví dụ. Không thêm metadata giả để “đủ form” khi publish thật; nhà phát hành phải điền thông tin chính xác.
+These are educational values using an example domain. Do not fabricate placeholder metadata just to "fill the form" during a real publish; the publisher must provide accurate information.
 
-### 6.3. Khi nào dùng `pom.withXml`?
+### 6.3. When to use `pom.withXml`?
 
-Gradle hỗ trợ `pom.withXml { }` để can thiệp XML ở mức thấp khi cần một phần tử không có DSL chuẩn. Nhưng đây là **phương án nâng cao**: dễ tạo POM sai schema, duplicate tags hoặc metadata lệch với Gradle Module Metadata.
+Gradle supports `pom.withXml { }` for low-level XML manipulation when you need an element not exposed by the standard DSL. However, this is an **advanced option**: it is easy to produce invalid POM schemas, duplicate tags, or metadata that diverges from Gradle Module Metadata.
 
-Nếu mục tiêu chỉ là `name`, `description`, `licenses`, `developers`, `scm` hoặc `url`, hãy dùng DSL kiểu dữ liệu trước. Sau mỗi customization phức tạp, chạy `generatePomFileForMavenJavaPublication`, kiểm XML và thử consumer thực tế.
+If your goal is simply `name`, `description`, `licenses`, `developers`, `scm`, or `url`, use the typed DSL first. After any complex customization, run `generatePomFileForMavenJavaPublication`, inspect the XML, and test with an actual consumer.
 
-## 7. Demo chạy được: xuất bản thư viện Java 17 vào Maven repository cục bộ
+## 7. Runnable demo: publishing a Java 17 library to a local Maven repository
 
-Bài thực hành chính là **một Gradle project hoàn chỉnh**, không yêu cầu tài khoản remote publisher. Ta cố ý dùng:
+The main hands-on exercise is **a complete Gradle project** requiring no remote publisher account. We intentionally use:
 
 - Gradle project name: `greeting-core`.
 - Project group: `org.example.academy`.
@@ -473,9 +473,9 @@ Bài thực hành chính là **một Gradle project hoàn chỉnh**, không yêu
 - Publication name: `mavenJava`.
 - Publication artifactId: `greeting-api`.
 
-Nhờ đó, người học có thể thấy rõ sự khác biệt giữa **tên project**, **tên task/publication** và **artifactId published**.
+This makes the difference between **project name**, **task/publication name**, and **published artifactId** unmistakable.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory structure
 
 ~~~text
 greeting-core/
@@ -496,7 +496,7 @@ greeting-core/
             └── org/example/academy/greeting/GreetingTest.java
 ~~~
 
-Bốn file Wrapper phải là file được sinh bởi Gradle, không phải file rỗng; chúng quyết định Gradle distribution của project. JDK17 cần được Gradle nhận diện để thực thi Java toolchain. Maven Central được dùng để resolve JUnit khi chưa cached.
+The four Wrapper files must be generated by Gradle, not empty files; they determine the project's Gradle distribution. JDK 17 must be detected by Gradle to run the Java toolchain. Maven Central is used to resolve JUnit if not already cached.
 
 ### 7.2. `settings.gradle`
 
@@ -504,7 +504,7 @@ Bốn file Wrapper phải là file được sinh bởi Gradle, không phải fil
 rootProject.name = 'greeting-core'
 ~~~
 
-### 7.3. `build.gradle` hoàn chỉnh
+### 7.3. Complete `build.gradle`
 
 ~~~groovy
 plugins {
@@ -593,20 +593,20 @@ publishing {
 }
 ~~~
 
-Đây là file Groovy DSL đầy đủ cho ví dụ single-project. `example.org` và email ở đó là những giá trị **được dành cho ví dụ minh họa**, không phải metadata được phê duyệt để đưa lên Maven Central. Đối với production, cần sửa đúng quyền sở hữu, URL, license, developers và SCM; không phát hành bản thật dưới danh tính ví dụ.
+This is the complete Groovy DSL file for the single-project example. `example.org` and the email there are values **reserved for illustrative examples**, not approved metadata for uploading to Maven Central. For production, update ownership, URLs, license, developers, and SCM accurately; never publish a real release under example identities.
 
-Điểm cần quan sát:
+Key points to observe:
 
-1. **`java-library`** tạo Java component và mô hình API/implementation.
-2. **`maven-publish`** tạo extension `publishing` và publish tasks.
-3. **`group = ...`** và **`version = ...`** là thuộc tính project; publication chọn explicit `groupId` và lấy `version` từ project.
-4. **`artifactId = 'greeting-api'`** cố tình khác `rootProject.name`.
-5. **`from components.java`** lấy artifact/dependency metadata từ Java component.
-6. **`withSourcesJar()`/`withJavadocJar()`** thêm publications variants cho sources/Javadoc.
-7. **`pom { ... }`** khai metadata có ngữ nghĩa cho Maven ecosystem.
-8. **`repositories { maven { name = 'preview'; url = ... } }`** trỏ tới file repository trong `build/staging-repo`, nên lệnh publish thử không gửi dữ liệu ra server bên ngoài.
-9. Test JUnit là test-scoped, không trở thành runtime dependency của public library.
-10. Không có secrets, token hay username/password trong file demo.
+1. **`java-library`** creates the Java component and the API/implementation model.
+2. **`maven-publish`** creates the `publishing` extension and publish tasks.
+3. **`group = ...`** and **`version = ...`** are project properties; the publication sets an explicit `groupId` and reads `version` from the project.
+4. **`artifactId = 'greeting-api'`** intentionally differs from `rootProject.name`.
+5. **`from components.java`** pulls artifact/dependency metadata from the Java component.
+6. **`withSourcesJar()`/`withJavadocJar()`** add publication variants for sources/Javadoc.
+7. **`pom { ... }`** declares semantic metadata for the Maven ecosystem.
+8. **`repositories { maven { name = 'preview'; url = ... } }`** points to a file repository inside `build/staging-repo`, so the test publish sends no data to external servers.
+9. JUnit test dependencies are test-scoped and do not become runtime dependencies of the public library.
+10. There are no secrets, tokens, or usernames/passwords in the demo file.
 
 ### 7.4. `src/main/java/org/example/academy/greeting/Greeting.java`
 
@@ -638,7 +638,7 @@ public final class Greeting {
 }
 ~~~
 
-Đây là Java 17 source biên dịch được bằng JDK17, chỉ dùng standard library. Phương thức `String.strip()` có từ Java 11. Không dùng Maven dependencies ở production library nên POM của demo sẽ không chứa JUnit hoặc Commons Lang trong `<dependencies>` của phần công bố.
+This is Java 17 source compiling on JDK 17, using only the standard library. `String.strip()` has been available since Java 11. Because no Maven dependencies are used in the production library, the demo's POM will not list JUnit or Commons Lang inside the published `<dependencies>`.
 
 ### 7.5. `src/test/java/org/example/academy/greeting/GreetingTest.java`
 
@@ -667,11 +667,11 @@ class GreetingTest {
 }
 ~~~
 
-Test này dùng JUnit Jupiter; `testImplementation` cấp JUnit API và `testRuntimeOnly` cấp Platform Launcher cho test runtime. `test` chạy ba `@Test` methods, nhưng POM của published Java component không tự đẩy JUnit test dependencies sang consumers.
+This test uses JUnit Jupiter; `testImplementation` supplies the JUnit API and `testRuntimeOnly` supplies the Platform Launcher for the test runtime. `test` runs three `@Test` methods, but the published Java component's POM does not automatically push JUnit test dependencies to consumers.
 
-### 7.6. Chạy tests và kiểm artifact output
+### 7.6. Running tests and checking artifact output
 
-Từ thư mục `greeting-core`:
+From `greeting-core`:
 
 ~~~bash
 ./gradlew clean build
@@ -685,7 +685,7 @@ PowerShell:
 .\gradlew.bat clean build
 ~~~
 
-Nếu Wrapper/JDK/repository phù hợp, ba tests pass và các file chính được tạo:
+With the right Wrapper/JDK/repository, three tests pass and the primary files are created:
 
 ~~~text
 build/libs/
@@ -694,23 +694,23 @@ build/libs/
     greeting-core-1.2.3-javadoc.jar
 ~~~
 
-`withSourcesJar()`/`withJavadocJar()` và việc Gradle chạy các tasks tương ứng giải thích vì sao có ba artifacts. Tên output `greeting-core` theo project/archive base name, **chưa phải tên tọa độ `greeting-api` tại Maven repository**.
+`withSourcesJar()`/`withJavadocJar()` and Gradle running their corresponding tasks explain why there are three artifacts. The output name `greeting-core` follows the project/archive base name, **not yet the `greeting-api` coordinate name in the Maven repository**.
 
-### 7.7. Sinh POM trước khi publish
+### 7.7. Generating the POM before publishing
 
-Dùng:
+Run:
 
 ~~~bash
 ./gradlew generatePomFileForMavenJavaPublication
 ~~~
 
-Gradle tạo một file POM theo convention tại:
+Gradle writes a POM file by convention at:
 
 ~~~text
 build/publications/mavenJava/pom-default.xml
 ~~~
 
-Hãy mở file này và tìm:
+Open this file and look for:
 
 ~~~xml
 <groupId>org.example.academy</groupId>
@@ -721,27 +721,27 @@ Hãy mở file này và tìm:
 <url>https://example.org/projects/greeting-api</url>
 ~~~
 
-Khối XML là **trích đoạn những phần tử cần kiểm tra**, không phải một XML document đầy đủ để tự lưu thay cho Gradle-generated POM. File thật còn có XML namespace, modelVersion, packaging, licenses, developers, SCM và có thể metadata marker/cấu trúc khác theo Gradle version.
+This XML block is **an excerpt of the elements to inspect**, not a complete XML document to save in place of the Gradle-generated POM. The actual file also contains XML namespaces, `modelVersion`, `packaging`, `licenses`, `developers`, `scm`, and possibly metadata markers/structures depending on the Gradle version.
 
-Quan trọng: task tên **`generatePomFileForMavenJavaPublication`** lấy `mavenJava` từ **publication name**. Nó không lấy `greeting-api` để tạo task name.
+Important: the task name **`generatePomFileForMavenJavaPublication`** takes `mavenJava` from the **publication name**. It does not use `greeting-api` to form the task name.
 
-### 7.8. Publish vào local file Maven repository
+### 7.8. Publishing to the local file Maven repository
 
-Sau khi kiểm thử:
+After testing:
 
 ~~~bash
 ./gradlew publishMavenJavaPublicationToPreviewRepository
 ~~~
 
-Tên task được tạo theo công thức:
+The task name follows the formula:
 
 ~~~text
 publish + <PublicationName> + PublicationTo + <RepositoryName> + Repository
 ~~~
 
-Tức là `mavenJava` + `preview` tạo `publishMavenJavaPublicationToPreviewRepository`. Nếu bạn đổi publication/repository name, task name cũng đổi; dùng `./gradlew tasks --all` để xem tên thật.
+That is, `mavenJava` + `preview` yields `publishMavenJavaPublicationToPreviewRepository`. If you change the publication or repository name, the task name changes too; use `./gradlew tasks --all` to check the exact name.
 
-Thư mục publish dự kiến:
+Expected publish directory:
 
 ~~~text
 build/staging-repo/
@@ -756,43 +756,43 @@ build/staging-repo/
                     └── greeting-api-1.2.3-javadoc.jar
 ~~~
 
-**Đây là cây các file artifact chính**, không liệt kê mọi checksum, `.module`, `maven-metadata.xml` hoặc metadata khác có thể được sinh. Repo path được xác định bởi groupId chuyển dấu chấm thành directory separators, tiếp theo artifactId và version.
+**This is the tree of primary artifact files**, without listing every checksum, `.module`, `maven-metadata.xml`, or other metadata that may be generated. The repo path is determined by converting dots in `groupId` to directory separators, followed by `artifactId` and `version`.
 
-Việc JAR trong `build/libs` tên `greeting-core-1.2.3.jar` nhưng JAR trong Maven repository tên `greeting-api-1.2.3.jar` là **đúng**: Gradle ánh xạ artifact được publish theo Maven coordinate.
+Having the JAR in `build/libs` named `greeting-core-1.2.3.jar` while the JAR in the Maven repository is named `greeting-api-1.2.3.jar` is **correct**: Gradle maps the published artifact to its Maven coordinate.
 
-### 7.9. `publish` khác `publishToMavenLocal`
+### 7.9. `publish` vs. `publishToMavenLocal`
 
-Với cấu hình trên:
+With the configuration above:
 
 ~~~bash
 ./gradlew publish
 ~~~
 
-sẽ publish các publications vào **những publishing.repositories đã khai báo**, ở đây chỉ có `preview`. Khi repo có nhiều đích, `publish` có thể tác động **mọi repository** đã cấu hình; không chạy bừa trong CI với credentials thật khi bạn chỉ muốn thử local.
+publishes publications to **the declared `publishing.repositories`**, here only `preview`. When a build has multiple targets, `publish` can affect **every configured repository**; do not run it carelessly in CI with real credentials when you only want to test locally.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~bash
 ./gradlew publishToMavenLocal
 ~~~
 
-publish vào Maven local repository, thông thường:
+publishes to the Maven local repository, typically:
 
 ~~~text
 ~/.m2/repository/org/example/academy/greeting-api/1.2.3/
 ~~~
 
-`publishToMavenLocal` **không yêu cầu** phải thêm `mavenLocal()` vào `publishing.repositories`; đó là lifecycle task riêng của Maven Publish Plugin. Maven local là môi trường developer, có thể bị stale/thiếu files; không dùng nó như một authoritative release repository cho CI/production.
+`publishToMavenLocal` **does not require** adding `mavenLocal()` to `publishing.repositories`; it is a separate lifecycle task provided by the Maven Publish Plugin. Maven local is a developer-machine environment that can become stale or miss files; do not use it as an authoritative release repository for CI/production.
 
-Một project tiêu thụ dùng `repositories { mavenLocal() }` có thể resolve artifacts đã publishToMavenLocal, nhưng nên dùng chủ đích và hiểu precedence repository khi cùng tọa độ tồn tại ở remote. Để test isolation tốt hơn, publish vào `build/staging-repo` rồi cho consumer trỏ vào chính thư mục đó.
+A consuming project using `repositories { mavenLocal() }` can resolve artifacts installed via `publishToMavenLocal`, but it should be used deliberately while understanding repository precedence when the same coordinates exist remotely. For better test isolation, publish to `build/staging-repo` and point the consumer directly at that folder.
 
-## 8. Thử consumer để xác minh đúng tọa độ
+## 8. Testing a consumer to verify exact coordinates
 
-Có POM chưa đủ: một smoke-test consumer nên chứng minh dependencies có thể resolve và code có thể dùng JAR đúng coordinates.
+Having a POM is not enough: a smoke-test consumer should prove that dependencies resolve and code can use the JAR at its exact coordinates.
 
-### 8.1. Ví dụ consumer Gradle ở thư mục bên cạnh
+### 8.1. Gradle consumer example in a sibling directory
 
-Giả sử:
+Suppose:
 
 ~~~text
 workspace/
@@ -855,23 +855,23 @@ public final class Consumer {
 }
 ~~~
 
-Trước tiên publish thư viện ở `greeting-core`, sau đó từ `greeting-consumer` chạy Wrapper của **consumer**:
+First publish the library in `greeting-core`, then from `greeting-consumer` run the **consumer's** Wrapper:
 
 ~~~bash
 ./gradlew run
 ~~~
 
-Stdout do Java main in là:
+Stdout printed by Java main:
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-Đây là **demo consumer riêng**, có thể chạy khi consumer cũng có Gradle Wrapper thật và cấu trúc thư mục đúng như hình. Path `../greeting-core/build/staging-repo` là relative to consumer project, không phải URL remote. `application` plugin ở consumer cung cấp `run`; publisher chỉ dùng `java-library` nên không có `run` mặc định.
+This is a **separate consumer demo**, runnable when the consumer also has a real Gradle Wrapper and the exact directory layout shown. The path `../greeting-core/build/staging-repo` is relative to the consumer project, not a remote URL. The `application` plugin in the consumer provides `run`; the publisher only uses `java-library` so it has no `run` task by default.
 
-### 8.2. Thử bằng `javac`/`java` không cần Gradle consumer
+### 8.2. Testing with `javac`/`java` without a Gradle consumer
 
-Nếu đã có file `build/libs/greeting-core-1.2.3.jar` trong publisher, tạo file `demo-client/Main.java`:
+If `build/libs/greeting-core-1.2.3.jar` already exists in the publisher, create `demo-client/Main.java`:
 
 ~~~java
 import org.example.academy.greeting.Greeting;
@@ -886,7 +886,7 @@ public final class Main {
 }
 ~~~
 
-Từ thư mục `greeting-core`, sau `./gradlew jar`, Linux/macOS:
+From `greeting-core`, after `./gradlew jar`, Linux/macOS:
 
 ~~~bash
 javac -encoding UTF-8 \
@@ -896,39 +896,39 @@ javac -encoding UTF-8 \
 java -cp "demo-client/out:build/libs/greeting-core-1.2.3.jar" Main
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 Xin chào, Java 17!
 ~~~
 
-Trên Windows PowerShell, chỉ khác đường dẫn và classpath separator:
+On Windows PowerShell, only the path separators and classpath separator differ:
 
 ~~~powershell
 javac -encoding UTF-8 -cp build\libs\greeting-core-1.2.3.jar -d demo-client\out demo-client\Main.java
 java -cp "demo-client\out;build\libs\greeting-core-1.2.3.jar" Main
 ~~~
 
-`javac`/`java` không kiểm POM, vì chúng đọc trực tiếp JAR file; thử consumer Gradle ở mục 8.1 mới xác minh **Maven coordinate + repository + metadata resolution**. Cả hai cách bổ sung cho nhau.
+`javac`/`java` do not check the POM because they read the JAR file directly; testing with the Gradle consumer in section 8.1 is what verifies **Maven coordinate + repository + metadata resolution**. The two approaches complement each other.
 
-## 9. Đọc POM dependencies: API, implementation và test scope
+## 9. Reading POM dependencies: API, implementation, and test scope
 
-Một publication không chỉ chứa tên/artifact; với `from components.java`, Gradle còn ánh xạ dependency metadata của Java component. Đặc biệt `java-library` phân biệt `api` và `implementation`:
+A publication contains more than names and artifacts; with `from components.java`, Gradle also maps the Java component's dependency metadata. In particular, `java-library` distinguishes `api` from `implementation`:
 
-| Gradle declaration | Vai trò | Maven POM mapping điển hình |
+| Gradle declaration | Role | Typical Maven POM mapping |
 | --- | --- | --- |
-| `api 'g:a:v'` | Public API dependency consumer cần khi compile | `compile` scope |
-| `implementation 'g:b:v'` | Internal dependency nhưng cần runtime | `runtime` scope |
-| `compileOnly 'g:c:v'` | Cần compile publisher, không mặc định đi cùng runtime | Không mặc định công bố như runtime dependency |
-| `runtimeOnly 'g:d:v'` | Chỉ cần khi chạy library | `runtime` scope |
-| `testImplementation 'g:e:v'` | Dependency chỉ cho tests | Không đưa vào main Java publication |
-| `testRuntimeOnly 'g:f:v'` | Dependency chỉ để test runtime | Không đưa vào main Java publication |
+| `api 'g:a:v'` | Public API dependency consumers need at compile time | `compile` scope |
+| `implementation 'g:b:v'` | Internal dependency still needed at runtime | `runtime` scope |
+| `compileOnly 'g:c:v'` | Needed to compile the publisher, not included at runtime by default | Not published as a runtime dependency by default |
+| `runtimeOnly 'g:d:v'` | Needed only when running the library | `runtime` scope |
+| `testImplementation 'g:e:v'` | Dependency for tests only | Not included in main Java publication |
+| `testRuntimeOnly 'g:f:v'` | Dependency for test runtime only | Not included in main Java publication |
 
-Đây là mapping **điển hình của Java Library component** khi publish theo Maven POM. Những biến thể Gradle cụ thể, platform constraints và custom configurations có thể cần kiểm tra output thật; POM không thể mô tả mọi khả năng variant-aware dependency model của Gradle.
+This is the **typical mapping of the Java Library component** when published as a Maven POM. Specific Gradle variants, platform constraints, and custom configurations may require inspecting actual output; a POM cannot represent every aspect of Gradle's variant-aware dependency model.
 
-### 9.1. Ví dụ API vs implementation
+### 9.1. API vs. implementation example
 
-Một **trích đoạn** cho thư viện khác:
+An **excerpt** for a different library:
 
 ~~~groovy
 dependencies {
@@ -938,26 +938,26 @@ dependencies {
 }
 ~~~
 
-Nếu được publish bằng `from components.java`, POM thường ghi Commons Lang ở `compile` scope và SLF4J ở `runtime` scope. JUnit test dependency không trở thành dependency runtime của consumer.
+If published with `from components.java`, the POM typically lists Commons Lang in `compile` scope and SLF4J in `runtime` scope. The JUnit test dependency does not become a runtime dependency for consumers.
 
-Đây **không phải dependencies của demo `Greeting`**: demo chỉ dùng JDK standard library cho production API. Không thêm các libs vào demo chỉ để “có POM dependencies” nếu code không cần chúng.
+These are **not dependencies of the `Greeting` demo**: the demo uses only the JDK standard library for its production API. Do not add libraries to the demo just to "have POM dependencies" if the code does not need them.
 
-### 9.2. Published POM và Gradle Module Metadata khác nhau
+### 9.2. Published POM vs. Gradle Module Metadata
 
-Khi publish, Gradle có thể xuất cả:
+When publishing, Gradle can output both:
 
 ~~~text
 greeting-api-1.2.3.pom
 greeting-api-1.2.3.module
 ~~~
 
-POM là định dạng Maven hiểu rộng rãi. **Gradle Module Metadata (GMM)** mô tả rich variants, attributes, capabilities và version constraints chi tiết hơn; Gradle consumers có thể ưu tiên dùng GMM khi có.
+The POM is the format widely understood by Maven. **Gradle Module Metadata (GMM)** describes rich variants, attributes, capabilities, and version constraints in greater detail; Gradle consumers can prefer GMM when available.
 
-Không chỉnh POM bằng tay sau publish và kỳ vọng `.module` tự thay theo. Nếu metadata và JAR mâu thuẫn, consumer có thể resolve khác nhau tùy tool. Việc mapping từ Gradle rich versions/variants sang Maven POM có thể **mất thông tin**; Gradle có thể đưa ra warnings khi một tính năng không thể biểu diễn đầy đủ trong Maven.
+Do not hand-edit the POM after publishing and expect `.module` to update automatically. If metadata and JAR contradict each other, consumers may resolve differently depending on the tool. Mapping Gradle rich versions/variants to a Maven POM can be **lossy**; Gradle may emit warnings when a feature cannot be fully represented in Maven.
 
-### 9.3. Declared versions và resolved versions
+### 9.3. Declared versions vs. resolved versions
 
-Mặc định, khi publish POM dependency versions, Gradle thường sử dụng **declared versions** từ build declarations. Ví dụ:
+By default, when publishing POM dependency versions, Gradle typically uses the **declared versions** from build declarations. For example:
 
 ~~~groovy
 dependencies {
@@ -965,9 +965,9 @@ dependencies {
 }
 ~~~
 
-Đây là **trích đoạn khái niệm**, không phải dependency có thật trong demo; selector `1.+` là dynamic và không phù hợp cho một POM public release ổn định nếu không có kiểm soát.
+This is a **conceptual excerpt**, not a real dependency in the demo; the `1.+` selector is dynamic and unsuitable for a stable public release POM without strict controls.
 
-Một publication có thể chọn **resolved versions** bằng `versionMapping`:
+A publication can choose **resolved versions** via `versionMapping`:
 
 ~~~groovy
 publishing {
@@ -988,35 +988,35 @@ publishing {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `fromResolutionOf('runtimeClasspath')` dùng versions đã resolve từ configuration đó để ánh xạ API dependencies.
-- `fromResolutionResult()` dùng kết quả resolution của variant/usage mặc định tương ứng.
-- Với một Java Library project, API dependencies thường ánh xạ sang Maven `compile`; implementation dependencies sang Maven `runtime`.
+- `fromResolutionOf('runtimeClasspath')` uses resolved versions from that configuration to map API dependencies.
+- `fromResolutionResult()` uses the resolution result of the corresponding default variant/usage.
+- For a Java Library project, API dependencies typically map to Maven `compile`; implementation dependencies map to Maven `runtime`.
 
-Khi kết hợp dependency locking và release reproducibility, resolved versions có thể hữu ích. Nhưng không áp dụng `versionMapping` như một mẹo chữa mọi lỗi POM: phải hiểu các configurations đã được resolve, scope và compatibility của consumer, đồng thời review generated POM.
+Combined with dependency locking and release reproducibility, resolved versions can be useful. However, do not apply `versionMapping` as a cure-all for POM issues: you must understand the resolved configurations, scopes, and consumer compatibility, and review the generated POM.
 
-## 10. Version strategy: release, snapshot và định danh ổn định
+## 10. Version strategy: releases, snapshots, and stable identities
 
-### 10.1. Semantic Versioning là quy ước, không phải Gradle tự kiểm
+### 10.1. Semantic Versioning is a convention, not automatically checked by Gradle
 
-Ví dụ:
+Example:
 
 ~~~text
-1.2.3   release ổn định
-1.2.4   patch mới
-1.3.0   minor mới
-2.0.0   major mới
-1.2.4-SNAPSHOT   build thử nghiệm
+1.2.3   stable release
+1.2.4   new patch
+1.3.0   new minor
+2.0.0   new major
+1.2.4-SNAPSHOT   experimental build
 ~~~
 
-Gradle không tự phân tích Java API để chắc chắn bạn tăng đúng major/minor/patch. Đó là chính sách release của nhóm và cần kiểm tra bằng tests/ABI compatibility tools nếu muốn.
+Gradle does not automatically analyze Java APIs to verify you bumped the right major/minor/patch number. That is the team's release policy and should be verified with tests/ABI compatibility tools if desired.
 
-**`version` cũng là project property**; nếu module dùng `group`/`version` tại root mà nhiều subprojects share version, phải xác định những modules nào được release cùng nhau. Không tăng version root tùy tiện nếu các artifacts được phát hành độc lập.
+**`version` is also a project property**; if modules use `group`/`version` at the root and multiple subprojects share a version, you must define which modules release together. Do not bump the root version casually if artifacts are released independently.
 
-### 10.2. Tách snapshots và releases
+### 10.2. Separating snapshots and releases
 
-Một repository server thường có policy khác nhau cho snapshot và release. Ở mức minh họa, cấu hình repository đích theo version có thể dùng:
+A repository server typically enforces different policies for snapshots and releases. Illustratively, configuring the target repository based on version can look like:
 
 ~~~groovy
 publishing {
@@ -1037,43 +1037,43 @@ publishing {
 }
 ~~~
 
-**Đây là cấu hình repository thay thế**, không dán cùng nguyên khối `publishing.repositories` trong demo nếu chưa quyết định nơi lưu. Nó dùng **local file repositories**, không phải remote endpoint thực, để minh họa release/SNAPSHOT routing. Trong thực tế URL snapshot/release cần lấy từ provider đáng tin và policy server.
+**This is an alternative repository configuration**—do not paste it alongside the demo's `publishing.repositories` block without deciding where to store outputs. It uses **local file repositories**, not real remote endpoints, to illustrate release/SNAPSHOT routing. In practice, snapshot/release URLs must come from a trusted provider and follow server policy.
 
-### 10.3. Version nên tới từ đâu?
+### 10.3. Where should the version come from?
 
-Một số chiến lược hợp lệ:
+Valid strategies include:
 
-- `version = '1.2.3'` trong `build.gradle`, explicit và dễ review.
-- `version=1.2.3` trong `gradle.properties`, phù hợp nhiều modules dùng convention.
-- Một release plugin hoặc CI versioning policy lấy version từ tag/commit, nhưng phải tránh thay đổi ngoài ý muốn giữa local/CI.
-- Chỉ định publication version khác project version **khi có lý do rõ** và kiểm đúng JAR/POM output.
+- `version = '1.2.3'` in `build.gradle`, explicit and easy to review.
+- `version=1.2.3` in `gradle.properties`, convenient when multiple modules follow a convention.
+- A release plugin or CI versioning policy deriving the version from a tag/commit, while preventing unintended divergence between local and CI.
+- Specifying a publication version different from the project version **only with a clear reason** and verifying the exact JAR/POM output.
 
-Không nhét hostname, timestamp cục bộ hoặc secret vào version mà không có policy. Với release tọa độ cố định, ưu tiên reproducible build và immutable artifact.
+Do not embed hostnames, local timestamps, or secrets into the version without a policy. For releases with fixed coordinates, prioritize reproducible builds and immutable artifacts.
 
-### 10.4. Không republish release cùng coordinates
+### 10.4. Never republish a release with the same coordinates
 
-Giả sử consumer có:
+Suppose a consumer has:
 
 ~~~groovy
 implementation 'org.example.academy:greeting-api:1.2.3'
 ~~~
 
-Nếu bạn publish lại JAR khác dưới cùng tọa độ `1.2.3`, caches, metadata và checksum/signature ở các clients có thể không đồng nhất. Repository release nên ngăn overwrite. Khi sửa lỗi, hãy **tăng version** và phát hành bản mới; với artifact đã công bố công khai, không âm thầm thay bytes/POM.
+If you republish a different JAR under the same `1.2.3` coordinates, caches, metadata, and checksums/signatures on clients can become inconsistent. Release repositories should forbid overwrites. When fixing a bug, **bump the version** and publish a new release; for publicly released artifacts, never silently change bytes or POM.
 
-## 11. Xuất bản remote: credentials và bảo mật
+## 11. Remote publishing: credentials and security
 
-Demo phía trên chỉ publish vào **build/staging-repo**, không cần credentials. Với Nexus/Artifactory hoặc service khác, thường cần token hoặc username/password.
+The demo above only publishes to **build/staging-repo**, needing no credentials. With Nexus/Artifactory or other services, a token or username/password is typically required.
 
-Nguyên tắc:
+Principles:
 
-1. **Không commit secrets** vào `build.gradle`, `gradle.properties` được theo dõi bởi Git hoặc POM metadata.
-2. CI dùng secret store; developer dùng môi trường hoặc file Gradle properties nằm ngoài repository và có quyền truy cập thích hợp.
-3. Cấp token phạm vi publish tối thiểu, phân biệt snapshot vs release permissions.
-4. Sử dụng HTTPS và kiểm repository ownership/namespace trước khi gửi artifacts.
-5. Không in credentials vào logs hoặc stack traces; kiểm report/log settings.
-6. Chỉ chạy publish remote sau khi tests, POM inspection và signing/verification requirements đã pass.
+1. **Never commit secrets** in `build.gradle`, Git-tracked `gradle.properties`, or POM metadata.
+2. CI uses a secret store; developers use environment variables or an external Gradle properties file with proper file permissions.
+3. Grant tokens minimal publish scope, separating snapshot vs. release permissions.
+4. Use HTTPS and verify repository ownership/namespace before uploading artifacts.
+5. Do not print credentials into logs or stack traces; verify report/log settings.
+6. Run remote publish only after tests, POM inspection, and signing/verification requirements pass.
 
-Một **trích đoạn remote publishing riêng** để tham khảo, không phải phần demo local:
+A **separate remote publishing snippet** for reference, not part of the local demo:
 
 ~~~groovy
 publishing {
@@ -1093,19 +1093,19 @@ publishing {
 }
 ~~~
 
-Nó đòi hỏi project properties `releaseRepositoryUrl`, `releaseUser` và `releasePassword` đã được cung cấp **qua môi trường an toàn**. Nếu không có, nó sẽ fail; **đây là mẫu tích hợp**, không phải lệnh chạy được với demo local. Không dùng các URL/example.org bên trên làm đích remote thật.
+It requires `releaseRepositoryUrl`, `releaseUser`, and `releasePassword` project properties to be provided **via a secure environment**. If absent, it fails; **this is an integration pattern**, not a runnable command for the local demo. Do not use `example.org` URLs as real remote targets.
 
-Một số Gradle repositories hỗ trợ automatic credentials resolution dựa vào tên repository, ví dụ `internalReleasesUsername`/`internalReleasesPassword` qua Gradle properties khi cấu hình loại credential phù hợp. Chọn một cơ chế thống nhất và không hard-code secrets.
+Some Gradle repositories support automatic credentials resolution based on the repository name, such as `internalReleasesUsername`/`internalReleasesPassword` via Gradle properties when using the corresponding credential type. Pick one consistent mechanism and never hard-code secrets.
 
-### 11.1. Maven Central không chỉ cần một POM
+### 11.1. Maven Central requires more than just a POM
 
-Một release công khai có thể cần kiểm soát namespace/ownership, license/SCM/developer metadata, signatures, artifact integrity và quy trình staging/validation của nhà cung cấp. **`maven-publish` cung cấp khả năng publish cơ bản, không tự bảo đảm mọi yêu cầu của Maven Central đã đáp ứng.** Hãy kiểm hướng dẫn hiện hành của nhà cung cấp dịch vụ/portal phù hợp trước khi thiết kế pipeline production.
+A public release may require namespace/ownership verification, license/SCM/developer metadata, signatures, artifact integrity checks, and the provider's staging/validation workflow. **`maven-publish` provides the core publishing capability, without automatically guaranteeing every Maven Central requirement is satisfied.** Review the current guidelines of the target service/portal before designing a production pipeline.
 
-`signing` là plugin Gradle riêng nếu cần ký artifacts; không nhầm signature với checksum và không đặt private signing key trong source control.
+`signing` is a separate Gradle plugin if artifacts must be signed; do not confuse a signature with a checksum, and never store private signing keys in source control.
 
-## 12. Multi-project build: group chung, artifactId riêng, version có kế hoạch
+## 12. Multi-project build: shared group, distinct artifactId, planned versions
 
-Giả sử repository:
+Suppose a repository looks like:
 
 ~~~text
 platform/
@@ -1125,22 +1125,22 @@ rootProject.name = 'platform'
 include 'greeting-api', 'greeting-tools'
 ~~~
 
-Hai modules có thể cùng `groupId=org.example.academy` nhưng artifactIds khác nhau:
+Two modules can share `groupId=org.example.academy` while having different artifactIds:
 
 ~~~text
 org.example.academy:greeting-api:1.2.3
 org.example.academy:greeting-tools:1.2.3
 ~~~
 
-Một cách quản lý cấu hình là convention plugin dùng chung: nó apply `java-library`/`maven-publish`, chuẩn hóa POM metadata và đặt `artifactId` theo project name hoặc từ project-specific property có kiểm chứng.
+One way to manage configuration is a shared convention plugin: it applies `java-library`/`maven-publish`, standardizes POM metadata, and sets `artifactId` from the project name or a validated project-specific property.
 
-**Đừng tự áp `maven-publish` lên tất cả project kể cả root aggregator hoặc module chỉ có application/distribution.** Chỉ publish module có artifact và metadata đúng. Nếu đổi artifactId một module, phải kiểm thử consumers của module đó.
+**Do not blindly apply `maven-publish` to every project including the root aggregator or application/distribution-only modules.** Only publish modules that produce proper artifacts and metadata. If you change a module's `artifactId`, test consumers of that module.
 
-### 12.1. group và version dùng chung nhưng không ép một release cycle
+### 12.1. Shared group and version without forcing a single release cycle
 
-Nếu modules luôn release cùng nhau, `group`/`version` ở shared config có thể phù hợp. Nếu modules release độc lập, mỗi project cần nguồn version riêng và changelog/tag riêng; không gán bừa version của root lên mọi publication.
+If modules always release together, `group`/`version` in shared config can work well. If modules release independently, each project needs its own version source, changelog, and tag; do not blindly apply the root version to every publication.
 
-Ví dụ **trích đoạn per-module**:
+**Per-module snippet** example:
 
 ~~~groovy
 group = 'org.example.academy'
@@ -1156,116 +1156,116 @@ publishing {
 }
 ~~~
 
-Đoạn này cần plugin và component đúng. Đừng suy `project(':greeting-tools')` tương đương dependency từ Maven: project dependency hoạt động trên local project variants, còn published dependency cần coordinates/repository.
+This snippet requires the right plugins and component. Do not assume `project(':greeting-tools')` is equivalent to a Maven dependency: project dependencies operate on local project variants, whereas published dependencies require coordinates and a repository.
 
-### 12.2. Thay đổi artifactId cần chiến lược migration
+### 12.2. Changing artifactId requires a migration strategy
 
-Khi đổi từ `org.example.academy:greeting-old:1.2.3` sang `org.example.academy:greeting-api:2.0.0`, consumers phải cập nhật coordinates. Maven có cơ chế **relocation POM** để thông báo old/new coordinates khi một module được di chuyển. Tuy nhiên:
+When changing from `org.example.academy:greeting-old:1.2.3` to `org.example.academy:greeting-api:2.0.0`, consumers must update coordinates. Maven has a **relocation POM** mechanism to announce old/new coordinates when a module moves. However:
 
-- Relocation chỉ hữu ích nếu module vẫn tương đương về ngữ nghĩa.
-- Không phù hợp để giải thích trường hợp một artifact cũ bị chia thành hai artifacts không thay thế trực tiếp.
-- Repository có thể chứa cả old và new artifacts, dẫn tới duplicate classes nếu consumers giữ hai dependencies.
-- Cần review POM relocation và test bằng consumer, không chỉ đổi tên file ở `build/libs`.
+- Relocation is only useful if the module remains semantically equivalent.
+- It is unsuitable for explaining cases where an old artifact was split into two non-interchangeable artifacts.
+- Repositories may still contain both old and new artifacts, causing duplicate classes if consumers keep both dependencies.
+- You must review the relocation POM and test with a consumer, not merely rename the file in `build/libs`.
 
-**Relocation là một bài nâng cao**; với mục tiêu cơ bản của bài này, điều cần nhớ là **groupId/artifactId là public coordinates**, đổi chúng là thay đổi compatibility của build ecosystem.
+**Relocation is an advanced topic**; for the core goal of this lesson, remember that **`groupId`/`artifactId` are public coordinates**, and changing them is a compatibility-breaking change for the build ecosystem.
 
-## 13. Kiểm tra trước khi công bố artifact
+## 13. Pre-publication verification checklist
 
-Một checklist thực tế theo thứ tự:
+A practical checklist in order:
 
-1. `./gradlew test` hoặc `./gradlew check` — source/test code đạt yêu cầu?
-2. `./gradlew jar` — artifact có classes/resources mong đợi?
-3. `./gradlew generatePomFileForMavenJavaPublication` — POM có groupId/artifactId/version/name đúng?
-4. Mở `build/publications/mavenJava/pom-default.xml` — giấy phép, developers, SCM, URLs, dependencies có đúng?
-5. `./gradlew publishMavenJavaPublicationToPreviewRepository` — thử publish vào file repository.
-6. Kiểm đường dẫn Maven repository và filenames có tương ứng coordinates?
-7. Tạo consumer thật resolve `org.example.academy:greeting-api:1.2.3` từ preview repo.
-8. Chạy test/compile consumer và kiểm class/package/API.
-9. Nếu release public: review checksum/signature, metadata, Javadoc/sources và license files.
-10. Chỉ sau khi đủ approvals mới chạy publish remote có quyền ghi.
+1. `./gradlew test` or `./gradlew check` — do source and test code pass?
+2. `./gradlew jar` — does the artifact contain expected classes/resources?
+3. `./gradlew generatePomFileForMavenJavaPublication` — does the POM have the right `groupId`/`artifactId`/`version`/`name`?
+4. Open `build/publications/mavenJava/pom-default.xml` — are licenses, developers, SCM, URLs, and dependencies correct?
+5. `./gradlew publishMavenJavaPublicationToPreviewRepository` — test publishing to a file repository.
+6. Check the Maven repository path and filenames—do they match the coordinates?
+7. Build a real consumer resolving `org.example.academy:greeting-api:1.2.3` from the preview repo.
+8. Run consumer tests/compilation and inspect classes/packages/API.
+9. For public releases: review checksums/signatures, metadata, Javadoc/sources, and license files.
+10. Only after sufficient approvals, run the remote publish with write permissions.
 
-### 13.1. Không dùng `publish --dry-run` làm bằng chứng đã publish thành công
+### 13.1. Do not use `publish --dry-run` as proof of successful publishing
 
 ~~~bash
 ./gradlew publish --dry-run
 ~~~
 
-`--dry-run` có thể giúp **xem task graph dự kiến**, nhưng không gửi artifact lên repository và không xác minh repository credentials hay server validation. Để xác nhận khả năng publish thực sự mà không chạm remote, dùng **file Maven repository** riêng như demo.
+`--dry-run` helps **inspect the planned task graph**, but does not send artifacts to the repository and does not verify repository credentials or server validation. To verify actual publishing behavior without touching a remote server, use an isolated **file Maven repository** as in the demo.
 
-### 13.2. Không commit generated artifacts như source code nếu không có policy
+### 13.2. Do not commit generated artifacts as source code without a policy
 
-`build/publications`, `build/libs` và `build/staging-repo` thường là **generated build output**, không cần commit. Điều nên commit là:
+`build/publications`, `build/libs`, and `build/staging-repo` are usually **generated build outputs** and should not be committed. What should be committed:
 
-- `settings.gradle` và `build.gradle`/convention plugins.
+- `settings.gradle` and `build.gradle`/convention plugins.
 - Gradle Wrapper files.
-- Java source/test source, resource files.
-- License file và release metadata được quản lý có chủ đích.
-- CI workflow/tài liệu release.
+- Java source/test source and resource files.
+- License file and intentionally managed release metadata.
+- CI workflows and release documentation.
 
-Nếu repository tổ chức lưu artifact binaries có chính sách riêng, làm theo chính sách ấy, nhưng đừng copy POM generated vào source rồi chỉnh tay thành nguồn sự thật thứ hai.
+If an organization's repository has a specific policy for storing binary artifacts, follow that policy, but never copy a generated POM into source and hand-edit it into a second source of truth.
 
-## 14. Lỗi phổ biến và hướng chẩn đoán
+## 14. Common errors and diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Troubleshooting |
 | --- | --- | --- |
-| POM có artifactId là `greeting-core` | Không override artifactId; mặc định lấy project.name | Đặt `artifactId='greeting-api'` trong MavenPublication |
-| `gradlew jar` thành công nhưng không có POM | `jar` không phải publish task; `maven-publish` chưa apply | Apply plugin, tạo MavenPublication, chạy generatePom |
-| `components.java` không có | Chưa apply `java`/`java-library` đúng project | Apply plugin vào module publish |
-| `MavenPublication` không được nhận diện | Thiếu `maven-publish` hoặc sai scope | Kiểm `plugins { id 'maven-publish' }` |
-| POM groupId/version là `unspecified` hoặc sai | Project group/version chưa cấu hình/override | Đặt identity có chủ đích và kiểm output |
-| Build JAR name khác published artifact filename | artifactId khác project/archive base name | Đây có thể đúng; kiểm Maven repo path |
-| `generatePomFileForMavenJavaPublication` không tồn tại | Publication không tên `mavenJava` hoặc chưa tạo | Dùng `./gradlew tasks --all` tìm task thật |
-| `publishMavenJavaPublicationToPreviewRepository` không tồn tại | Repo name/publication name khác | Kiểm `publishing.repositories` và `publications` |
-| `publish` không tạo file trong `~/.m2` | `publish` không phải `publishToMavenLocal` | Dùng đúng task hoặc preview repo |
-| Consumer không tìm được module | Repo URL, groupId/artifactId/version không khớp | Kiểm POM và directory layout |
-| Consumer biên dịch không thấy class | Java package/API khác kỳ vọng hoặc JAR không có class | Dùng `jar tf` và kiểm imports |
-| Consumer thiếu runtime library | POM dependency metadata sai/missing | Dùng `from components.java` và kiểm scope |
-| JUnit xuất hiện như production dependency | Scope/test configuration bị mô hình sai | Dùng `testImplementation`, kiểm POM |
-| POM chứa link/example email không có thật | Demo metadata chưa được đổi trước public release | Điền metadata thật, review quyền sở hữu |
-| POM license không trùng LICENSE file | Metadata do copy paste | Đồng bộ giấy phép và quyền phát hành |
-| GitHub/SCM URL bị sai | `pom.scm` không khớp repository | Kiểm URL bằng reviewer, không dùng credential trong URL |
-| Gradle Module Metadata và POM khác nhau | Rich variants/constraints không map đầy đủ | Kiểm warnings, thử Gradle và Maven consumers |
-| Repo từ chối overwrite | Release coordinates đã tồn tại, immutable policy | Tăng version và phát hành lại đúng cách |
-| `401`/`403` khi publish | Thiếu quyền/credentials hoặc namespace ownership | Kiểm secret store, IAM/publishing token |
-| `--dry-run` thành công nhưng remote publish fail | Dry-run không gọi server | Dùng staging test/repo riêng có quyền phù hợp |
-| Snapshot version bị nhầm release repo | Repo URL/version routing sai | Kiểm `endsWith('-SNAPSHOT')` và server policy |
-| Toolchain không tìm JDK 17 | JDK thiếu và resolver chưa cấu hình | Cài/cấu hình JDK17, kiểm `./gradlew --version` |
-| HTML/Javadoc JAR không có | Chưa bật `withJavadocJar()` hoặc task fail | Kiểm Java plugin/task setup |
-| Publish thành công nhưng consumer thấy artifact cũ | Maven local/Gradle cache hoặc repo precedence | Kiểm coordinates, cache và release immutability |
+| POM has artifactId `greeting-core` | `artifactId` not overridden; defaults to `project.name` | Set `artifactId = 'greeting-api'` in `MavenPublication` |
+| `gradlew jar` succeeds but no POM | `jar` is not a publish task; `maven-publish` not applied | Apply plugin, define `MavenPublication`, run `generatePom` |
+| `components.java` missing | `java`/`java-library` not applied to that project | Apply plugin to the published module |
+| `MavenPublication` unrecognized | Missing `maven-publish` or wrong scope | Check `plugins { id 'maven-publish' }` |
+| POM `groupId`/`version` is `unspecified` or wrong | Project `group`/`version` not configured/overridden | Set identity deliberately and inspect output |
+| Build JAR name differs from published artifact filename | `artifactId` differs from project/archive base name | This can be valid; check Maven repo path |
+| `generatePomFileForMavenJavaPublication` not found | Publication not named `mavenJava` or not created | Use `./gradlew tasks --all` to find actual task |
+| `publishMavenJavaPublicationToPreviewRepository` not found | Different repo name/publication name | Check `publishing.repositories` and `publications` |
+| `publish` puts no files in `~/.m2` | `publish` is not `publishToMavenLocal` | Use the right task or preview repo |
+| Consumer cannot find module | Repo URL, `groupId`/`artifactId`/`version` mismatch | Check POM and directory layout |
+| Consumer compile cannot find class | Java package/API differs from expected or JAR lacks class | Use `jar tf` and check imports |
+| Consumer lacks runtime library | POM dependency metadata wrong/missing | Use `from components.java` and check scopes |
+| JUnit appears as production dependency | Test scope/configuration modeled wrongly | Use `testImplementation`, check POM |
+| POM contains placeholder links/example email | Demo metadata not replaced before public release | Fill real metadata, review ownership |
+| POM license does not match `LICENSE` file | Copy-pasted metadata | Synchronize license and publishing rights |
+| GitHub/SCM URL wrong | `pom.scm` does not match repository | Reviewer checks URL; never put credentials in URL |
+| Gradle Module Metadata and POM differ | Rich variants/constraints map lossily | Check warnings, test Gradle and Maven consumers |
+| Repo rejects overwrite | Release coordinates already exist, immutable policy | Bump version and release properly |
+| `401`/`403` when publishing | Missing permissions/credentials or namespace ownership | Check secret store, IAM/publishing token |
+| `--dry-run` succeeds but remote publish fails | Dry-run does not contact the server | Use a dedicated staging test/repo with proper permissions |
+| Snapshot version sent to release repo | Repo URL/version routing wrong | Check `endsWith('-SNAPSHOT')` and server policy |
+| Toolchain cannot find JDK 17 | JDK missing and resolver unconfigured | Install/configure JDK 17, check `./gradlew --version` |
+| HTML/Javadoc JAR missing | `withJavadocJar()` not enabled or task failed | Check Java plugin/task setup |
+| Publish succeeds but consumer sees stale artifact | Maven local/Gradle cache or repo precedence | Check coordinates, caches, and release immutability |
 
-### 14.1. Quy trình debug theo câu hỏi
+### 14.1. Question-driven debugging flow
 
 ~~~text
-1. Tôi đang publish đúng Gradle project nào?
+1. Which exact Gradle project am I publishing?
                      |
                      v
-2. java-library/java + maven-publish đã apply?
+2. Are java-library/java and maven-publish applied?
                      |
                      v
-3. MavenPublication có from components.java?
+3. Does MavenPublication have from components.java?
                      |
                      v
-4. groupId / artifactId / version cuối cùng là gì?
+4. What are the final groupId / artifactId / version?
                      |
                      v
-5. generatePomFile... có POM đúng?
+5. Does generatePomFile... produce the right POM?
                      |
                      v
-6. publish task có đúng repository name?
+6. Does the publish task target the right repository name?
                      |
                      v
-7. Repo path chứa artifact/POM/module đúng tọa độ?
+7. Does the repo path contain artifact/POM/module at the right coordinates?
                      |
                      v
-8. Consumer resolve đúng repository và version?
+8. Does the consumer resolve from the right repository and version?
                      |
                      v
-9. Kiểm API, dependencies, license/SCM, CI/signing policy
+9. Verify API, dependencies, license/SCM, CI/signing policy
 ~~~
 
-## 15. Bài tập thực hành kèm đáp án
+## 15. Practice exercises with answers
 
-### Bài A — suy ra coordinate mặc định
+### Exercise A — inferring the default coordinates
 
 `settings.gradle`:
 
@@ -1280,9 +1280,9 @@ group = 'org.example.academy'
 version = '2.0.0'
 ~~~
 
-Nếu publication chỉ dùng `from components.java` và không override identity, coordinate mặc định là **`org.example.academy:core-strings:2.0.0`**.
+If the publication only uses `from components.java` with no identity overrides, the default coordinate is **`org.example.academy:core-strings:2.0.0`**.
 
-### Bài B — publication name có phải artifactId không?
+### Exercise B — is the publication name the artifactId?
 
 Publication:
 
@@ -1293,82 +1293,82 @@ mavenJava(MavenPublication) {
 }
 ~~~
 
-`mavenJava` là tên Gradle publication và xuất hiện trong task `generatePomFileForMavenJavaPublication`. `greeting-api` là artifactId của published coordinate. **Không giống nhau.**
+`mavenJava` is the Gradle publication name and appears in the task `generatePomFileForMavenJavaPublication`. `greeting-api` is the published coordinate's `artifactId`. **They are not the same.**
 
-### Bài C — project JAR name và published JAR name
+### Exercise C — project JAR name vs. published JAR name
 
-Project name `greeting-core`, version `1.2.3`, artifactId `greeting-api`. File `build/libs` thường có tên `greeting-core-1.2.3.jar`, còn Maven repository lưu file `greeting-api-1.2.3.jar`. **Đây là trạng thái hợp lệ.**
+Project name `greeting-core`, version `1.2.3`, artifactId `greeting-api`. The file in `build/libs` is typically named `greeting-core-1.2.3.jar`, while the Maven repository stores `greeting-api-1.2.3.jar`. **This is a valid state.**
 
-### Bài D — thay `pom.name` có ảnh hưởng dependency string không?
+### Exercise D — does changing `pom.name` affect the dependency string?
 
-Không. Nếu `pom.name` đổi thành “Greeting Java Library” nhưng `groupId`/`artifactId`/`version` giữ nguyên, consumer vẫn khai `org.example.academy:greeting-api:1.2.3`.
+No. If `pom.name` changes to "Greeting Java Library" while `groupId`/`artifactId`/`version` remain unchanged, consumers still declare `org.example.academy:greeting-api:1.2.3`.
 
-### Bài E — làm sao xem POM trước publish?
+### Exercise E — how to inspect the POM before publishing?
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew generatePomFileForMavenJavaPublication
 ~~~
 
-Mở `build/publications/mavenJava/pom-default.xml`. Kiểm identity, license, developer, SCM và dependencies.
+Open `build/publications/mavenJava/pom-default.xml`. Verify identity, license, developer, SCM, and dependencies.
 
-### Bài F — POM có JUnit test dependency không?
+### Exercise F — does the POM include JUnit test dependencies?
 
-Trong demo, JUnit được khai qua `testImplementation` và `testRuntimeOnly`. Khi publish `components.java`, những dependencies đó **không thuộc runtime API của Java library**, nên không nên được công bố như production dependencies.
+In the demo, JUnit is declared via `testImplementation` and `testRuntimeOnly`. When publishing `components.java`, those dependencies **do not belong to the Java library's runtime API**, so they should not be published as production dependencies.
 
-### Bài G — `publish` có tự đưa lên Maven Local không?
+### Exercise G — does `publish` automatically push to Maven Local?
 
-Không. `publish` đi tới các repositories được định nghĩa trong `publishing.repositories`. Để publish Maven Local, chạy `./gradlew publishToMavenLocal`. Trong demo, `publish` đi tới `build/staging-repo`.
+No. `publish` targets repositories defined in `publishing.repositories`. To publish to Maven Local, run `./gradlew publishToMavenLocal`. In the demo, `publish` writes to `build/staging-repo`.
 
-### Bài H — release version nên đổi thế nào khi sửa lỗi?
+### Exercise H — how should a release version change for a bug fix?
 
-Nếu `1.2.3` đã publish immutable và bạn sửa một bug, phát hành **version mới** (ví dụ `1.2.4`) thay vì overwrite `1.2.3`. Cần release tag, changelog và validation theo policy.
+If `1.2.3` was published immutably and you fix a bug, publish a **new version** (for example `1.2.4`) instead of overwriting `1.2.3`. Update release tag, changelog, and validations per policy.
 
-### Bài I — khi nào cần `versionMapping`?
+### Exercise I — when is `versionMapping` needed?
 
-Khi muốn xuất bản **resolved versions** thay declared versions, ví dụ dependency locking hoặc dynamic versions đã được chọn có chủ đích. Cần kiểm generated POM và compatibility, không áp dụng vô điều kiện.
+When you want to publish **resolved versions** instead of declared versions, such as with dependency locking or intentionally selected dynamic versions. You must inspect the generated POM and check compatibility rather than applying it unconditionally.
 
-### Bài J — làm sao kiểm API của JAR mà không cần Maven consumer?
+### Exercise J — how to verify the JAR's API without a Maven consumer?
 
-Dùng `jar tf` để kiểm `Greeting.class`, hoặc compile Java consumer với `javac -cp` và chạy `java -cp` như mục 8.2. Nhưng cách này **không kiểm Maven metadata/repository resolution**; vẫn cần Gradle consumer smoke test.
+Use `jar tf` to check `Greeting.class`, or compile a Java consumer with `javac -cp` and run with `java -cp` as in section 8.2. However, this **does not verify Maven metadata/repository resolution**; a Gradle consumer smoke test is still required.
 
-### Bài K — POM licenses đủ để khẳng định có quyền publish chưa?
+### Exercise K — are POM licenses enough to prove publishing rights?
 
-Chưa. Metadata chỉ là lời khai về license. Khi công bố công khai, cần kiểm quyền tác giả, license thực, nguồn bên thứ ba và yêu cầu repository.
+No. Metadata is only a declaration of the license. When publishing publicly, verify authorship, actual license text, third-party sources, and repository requirements.
 
-### Bài L — đổi groupId có phải refactor Java package?
+### Exercise L — does changing `groupId` require refactoring Java packages?
 
-Không nhất thiết. GroupId là tọa độ publication, package là namespace Java classes. Nhưng đổi coordinate ảnh hưởng consumers và có thể cần relocation POM.
+Not necessarily. `groupId` is a publication coordinate; `package` is a Java class namespace. However, changing coordinates affects consumers and may require a relocation POM.
 
-## 16. Checklist trước khi merge cấu hình xuất bản
+## 16. Checklist before merging publishing configuration
 
-1. Đã đặt `group` và `version` đúng nguồn sự thật?
-2. Project name và Maven `artifactId` có quan hệ rõ ràng, không bị nhầm lẫn?
-3. `MavenPublication` có `from components.java` cho Java library?
-4. `groupId`, `artifactId`, `version` ở generated POM đúng thông số release?
-5. `pom.name`, `description` và `url` mô tả đúng thư viện?
-6. `licenses` trùng với giấy phép thật và file LICENSE?
-7. `developers`/`scm` là thông tin được phê duyệt, không dùng URL/email minh họa khi public?
-8. `api`/`implementation`/`testImplementation` có mapping đúng cho consumers?
-9. Nếu dùng `versionMapping`, đã review phiên bản resolved trong POM?
-10. Có sources/Javadoc artifacts phù hợp yêu cầu repository?
-11. Đã chạy `generatePomFileForMavenJavaPublication` và đọc file POM thật?
-12. Đã thử `publishMavenJavaPublicationToPreviewRepository` vào file repository an toàn?
-13. Consumer có resolve đúng coordinate và chạy được API?
-14. Release repository có quy tắc immutable, tách snapshot/release nếu cần?
-15. Remote credentials/signing keys có nằm trong secret store, không commit và không vào logs?
-16. CI chỉ publish remote sau khi tests, metadata checks và approvals hoàn tất?
+1. Are `group` and `version` set from the right source of truth?
+2. Is the relationship between project name and Maven `artifactId` clear and free of confusion?
+3. Does `MavenPublication` have `from components.java` for the Java library?
+4. Are `groupId`, `artifactId`, and `version` in the generated POM accurate for the release?
+5. Do `pom.name`, `description`, and `url` describe the library accurately?
+6. Does `licenses` match the actual license and `LICENSE` file?
+7. Are `developers`/`scm` approved real details, not illustrative URLs/emails when going public?
+8. Do `api`/`implementation`/`testImplementation` map properly for consumers?
+9. If `versionMapping` is used, have resolved versions in the POM been reviewed?
+10. Are sources/Javadoc artifacts present as required by the repository?
+11. Was `generatePomFileForMavenJavaPublication` run and the actual POM file inspected?
+12. Was `publishMavenJavaPublicationToPreviewRepository` tested against a safe file repository?
+13. Does a consumer resolve the exact coordinates and run the API?
+14. Does the release repository enforce immutability and separate snapshots/releases if needed?
+15. Are remote credentials/signing keys stored in a secret store, never committed or logged?
+16. Does CI publish remotely only after tests, metadata checks, and approvals complete?
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official references
 
-- [Gradle — The Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): `MavenPublication`, identity defaults/overrides, POM DSL, publish tasks, Maven Local, versionMapping.
-- [Gradle — Publishing a Project as Module](https://docs.gradle.org/current/userguide/publishing_setup.html): định nghĩa what/where/how to publish.
-- [Gradle — MavenPublication API](https://docs.gradle.org/current/javadoc/org/gradle/api/publish/maven/MavenPublication.html): groupId/artifactId/version, `from` component, artifacts và POM.
-- [Gradle — MavenPom API](https://docs.gradle.org/current/dsl/org.gradle.api.publish.maven.MavenPom.html): descriptive metadata và POM customization.
-- [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): `.module` và giới hạn chuyển đổi sang Maven POM.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`/`implementation` và consumer dependency semantics.
-- [Gradle — Publishing Customization](https://docs.gradle.org/current/userguide/publishing_customization.html): thêm/bỏ artifacts và variants khi xuất bản.
-- [Gradle — Signing Plugin](https://docs.gradle.org/current/userguide/signing_plugin.html): ký artifacts theo release policy.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): cấu trúc `project`, metadata và dependency scopes.
-- [Semantic Versioning 2.0.0](https://semver.org/): quy ước major/minor/patch khi đội chọn SemVer.
+- [Gradle — The Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): `MavenPublication`, identity defaults/overrides, POM DSL, publish tasks, Maven Local, `versionMapping`.
+- [Gradle — Publishing a Project as Module](https://docs.gradle.org/current/userguide/publishing_setup.html): defining what/where/how to publish.
+- [Gradle — MavenPublication API](https://docs.gradle.org/current/javadoc/org/gradle/api/publish/maven/MavenPublication.html): `groupId`/`artifactId`/`version`, `from` component, artifacts, and POM.
+- [Gradle — MavenPom API](https://docs.gradle.org/current/dsl/org.gradle.api.publish.maven.MavenPom.html): descriptive metadata and POM customization.
+- [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): `.module` and limitations of mapping to Maven POM.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`/`implementation` and consumer dependency semantics.
+- [Gradle — Publishing Customization](https://docs.gradle.org/current/userguide/publishing_customization.html): adding/removing artifacts and variants when publishing.
+- [Gradle — Signing Plugin](https://docs.gradle.org/current/userguide/signing_plugin.html): signing artifacts per release policy.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `project` structure, metadata, and dependency scopes.
+- [Semantic Versioning 2.0.0](https://semver.org/): major/minor/patch conventions when a team adopts SemVer.

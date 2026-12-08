@@ -1,22 +1,22 @@
-# Chế độ lexer trong phân tích từ vựng DSL
+# Lexer Modes in DSL Lexical Analysis
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích chế độ lexer (lexer mode) và lý do một lexer cần nhiều chế độ từ vựng.
-- Phân biệt chế độ từ vựng với trạng thái nội bộ của máy quét và với trạng thái cú pháp của parser.
-- Mô tả cách lexer chuyển giữa các chế độ khi gặp dấu phân cách hoặc cấu trúc đặc biệt.
-- Thiết kế chế độ riêng cho văn bản thường, chuỗi, chú thích, nội suy biểu thức và ngôn ngữ nhúng.
-- Hiểu cách dùng ngăn xếp chế độ để xử lý cấu trúc lồng nhau.
-- Xác định ranh giới giữa xử lý bằng lexer mode và xử lý bằng parser.
-- Thiết kế quy tắc phục hồi lỗi, giữ vị trí nguồn và kiểm thử các chuyển đổi chế độ.
+- Explain lexer modes and why a lexer needs multiple lexical modes.
+- Distinguish lexical modes from internal scanner states and parser syntactic contexts.
+- Describe how a lexer switches between modes when encountering delimiters or special constructs.
+- Design dedicated modes for plain text, strings, comments, expression interpolation, and embedded languages.
+- Understand how to use a mode stack to handle nested structures.
+- Define the boundary between handling with lexer modes and handling with the parser.
+- Design error recovery rules, preserve source positions, and test mode transitions.
 
-## 1. Chế độ lexer là gì?
+## 1. What is a Lexer Mode?
 
-Lexer (bộ phân tích từ vựng) đọc văn bản nguồn và chia văn bản thành các token như từ khóa, định danh, literal, toán tử và dấu phân cách. Với ngôn ngữ đơn giản, một bộ quy tắc từ vựng duy nhất có thể đủ. Nhưng nhiều DSL có những vùng văn bản mà cùng một ký tự lại mang ý nghĩa khác nhau tùy vị trí.
+A lexer (lexical analyzer) reads source text and divides it into tokens such as keywords, identifiers, literals, operators, and delimiters. For simple languages, a single set of lexical rules may suffice. However, many DSLs have regions of text where the exact same character carries different meanings depending on position.
 
-Ví dụ, dấu ngoặc nhọn trong DSL có thể biểu thị khối lệnh:
+For example, curly braces in a DSL might denote a statement block:
 
 ~~~text
 rule "free_shipping" {
@@ -25,63 +25,63 @@ rule "free_shipping" {
 }
 ~~~
 
-Trong khi đó, dấu ngoặc nhọn trong một chuỗi mẫu có thể chỉ là ký tự văn bản hoặc mở đầu vùng nội suy:
+Meanwhile, curly braces inside a template string might simply be text characters or open an interpolation region:
 
 ~~~text
 message "Order {order.id} is ready"
 ~~~
 
-Nếu lexer áp dụng cùng một bộ quy tắc ở mọi vị trí, nó có thể nhầm dấu ngoặc trong chuỗi với dấu ngoặc cấu trúc của DSL. Một cách giải quyết là cho lexer biết hiện tại nó đang đọc loại vùng nào.
+If the lexer applies the exact same rule set everywhere, it could mistake braces inside a string for structural braces of the DSL. One solution is to let the lexer know what kind of region it is currently reading.
 
-**Chế độ lexer (lexer mode)** là một tập hợp quy tắc nhận diện token được kích hoạt tại một thời điểm. Lexer chỉ áp dụng các quy tắc phù hợp với chế độ hiện tại. Khi gặp một dấu hiệu chuyển chế độ, nó chuyển sang bộ quy tắc khác, rồi có thể quay lại chế độ trước đó.
+A **lexer mode** is a set of token recognition rules active at a given point in time. The lexer only applies the rules belonging to the current mode. When encountering a mode-switch trigger, it transitions to another rule set and can later return to the previous mode.
 
-Ví dụ, một DSL mẫu có thể có các chế độ:
+For example, a template DSL might have the modes:
 
-- DEFAULT: đọc từ khóa, định danh, toán tử và cấu trúc DSL.
-- STRING: đọc nội dung chuỗi, escape và dấu kết thúc chuỗi.
-- INTERPOLATION: đọc biểu thức DSL bên trong vùng nội suy.
-- COMMENT: đọc nội dung chú thích cho đến khi gặp dấu kết thúc.
+- `DEFAULT`: reads keywords, identifiers, operators, and DSL structure.
+- `STRING`: reads string content, escapes, and the string terminator.
+- `INTERPOLATION`: reads a DSL expression inside an interpolation region.
+- `COMMENT`: reads comment content until reaching the end marker.
 
-Chế độ lexer giúp đặc tả rõ rằng cùng một ký tự có thể được xử lý khác nhau trong những ngữ cảnh từ vựng khác nhau.
+Lexer modes clearly specify that the same character can be handled differently in different lexical contexts.
 
-## 2. Vì sao cần nhiều chế độ từ vựng?
+## 2. Why Multiple Lexical Modes Are Needed
 
-Một lexer mode hữu ích khi cách nhận diện token phụ thuộc vào vùng mà lexer đang đọc. Những tình huống thường gặp gồm:
+A lexer mode is useful when how tokens are recognized depends on the region the lexer is reading. Common situations include:
 
-### 2.1. Chuỗi và nội dung văn bản
+### 2.1. Strings and text content
 
-Trong mã DSL, dấu nháy kép mở một literal chuỗi. Bên trong chuỗi, các từ như if, when hoặc order thường là văn bản, không phải từ khóa hay định danh của DSL.
+In DSL code, a double quote opens a string literal. Inside the string, words like `if`, `when`, or `order` are normally text, not DSL keywords or identifiers.
 
 ~~~text
 when order.status == "when"
 ~~~
 
-Từ when đầu tiên là từ khóa; từ when trong dấu nháy là nội dung chuỗi. Chế độ STRING cho phép lexer đọc phần bên trong dấu nháy theo quy tắc chuỗi, không áp dụng quy tắc từ khóa.
+The first `when` is a keyword; the `when` inside quotes is string content. The `STRING` mode lets the lexer read the interior of the quotes under string rules, without applying keyword rules.
 
-### 2.2. Nội suy biểu thức
+### 2.2. Expression interpolation
 
-Một DSL mẫu có thể cho phép nhúng biểu thức vào chuỗi:
+A template DSL may allow embedding expressions inside strings:
 
 ~~~text
 message "Hello, ${customer.name}!"
 ~~~
 
-Lexer cần đọc phần Hello, và ! như văn bản, nhưng phần customer.name như biểu thức DSL. Nó phải chuyển từ STRING sang INTERPOLATION tại dấu mở nội suy và quay lại STRING khi biểu thức kết thúc.
+The lexer needs to read `Hello, ` and `!` as text, but `customer.name` as a DSL expression. It must switch from `STRING` to `INTERPOLATION` at the interpolation opener and return to `STRING` when the expression ends.
 
-### 2.3. Chú thích
+### 2.3. Comments
 
-Trong DEFAULT, ký tự # có thể bắt đầu chú thích:
+In `DEFAULT`, `#` might start a comment:
 
 ~~~text
-# Chỉ áp dụng cho đơn hàng nội địa
+# Applies only to domestic orders
 when order.destination == "domestic"
 ~~~
 
-Sau dấu #, các từ khóa và toán tử không còn được phân loại như mã thực thi. Chế độ COMMENT có thể nhận toàn bộ nội dung cho đến cuối dòng.
+After `#`, keywords and operators are no longer classified as executable code. A `COMMENT` mode can consume everything until the end of the line.
 
-### 2.4. Ngôn ngữ nhúng
+### 2.4. Embedded languages
 
-Một DSL có thể nhúng SQL, regex, biểu thức định dạng hoặc một đoạn ngôn ngữ khác. Vùng nhúng cần quy tắc token riêng vì cú pháp của nó khác cú pháp DSL chủ.
+A DSL might embed SQL, regexes, formatting expressions, or another language snippet. Embedded regions require separate token rules because their syntax differs from the host DSL.
 
 ~~~text
 query {
@@ -93,40 +93,40 @@ query {
 }
 ~~~
 
-Trong vùng SQL, từ select hoặc where không nên bị nhận diện như từ khóa của DSL chủ. Một chế độ SQL có thể quản lý từ khóa, chuỗi và dấu chú thích của SQL.
+Inside the SQL region, `select` or `where` should not be recognized as host DSL keywords. An `SQL` mode can manage SQL keywords, strings, and comment markers.
 
-### 2.5. Cú pháp dựa trên thụt lề hoặc vùng đặc biệt
+### 2.5. Indentation-based syntax or special regions
 
-Một số DSL dùng vùng văn bản nhiều dòng, khối mã, tài liệu nhúng hoặc cú pháp kiểu heredoc. Lexer có thể cần ghi nhớ dấu kết thúc hoặc mức thụt lề để biết khi nào rời khỏi vùng đó.
+Some DSLs use multiline text regions, code blocks, embedded documents, or heredoc-style syntax. The lexer may need to remember closing delimiters or indentation levels to know when to leave that region.
 
-### 2.6. Từ khóa theo ngữ cảnh
+### 2.6. Contextual keywords
 
-Một từ có thể là từ khóa ở một vị trí nhưng là tên thông thường ở vị trí khác. Lexer mode có thể giải quyết một số trường hợp, nhưng không phải lúc nào cũng là cách tốt nhất. Nếu việc phân loại phụ thuộc cấu trúc cú pháp sâu, parser hoặc bước phân giải tên thường phù hợp hơn.
+A word may be a keyword in one position yet a regular name in another. Lexer modes can solve certain cases, though they are not always the best approach. If classification depends on deep syntactic structure, the parser or name resolution step is usually a better fit.
 
-## 3. Chế độ, trạng thái và ngữ cảnh khác nhau thế nào?
+## 3. How Do Modes, States, and Contexts Differ?
 
-Ba khái niệm này có liên quan nhưng không hoàn toàn giống nhau.
+These three concepts are related but not identical.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Lexer mode | Bộ quy tắc token đang được áp dụng | DEFAULT, STRING, COMMENT |
-| Lexer state | Thông tin nội bộ mà scanner đang ghi nhớ | Đang ở sau dấu escape, số dòng hiện tại |
-| Parser context | Vị trí cấu trúc hiện tại trong grammar | Đang phân tích tham số hàm hoặc thân rule |
+| Lexer mode | The active set of token rules | DEFAULT, STRING, COMMENT |
+| Lexer state | Internal information remembered by the scanner | Currently after an escape sign, current line number |
+| Parser context | Current structural position in the grammar | Parsing function arguments or a rule body |
 
-Một mode thường quyết định loại token nào có thể được nhận diện. State có thể ghi nhớ chi tiết trong quá trình nhận diện, chẳng hạn chuỗi có dùng dấu nháy đơn hay dấu nháy kép, hoặc một vùng nhiều dòng đang chờ delimiter nào.
+A mode usually determines which kinds of tokens can be recognized. State can track details during recognition, such as whether a string uses single or double quotes, or which delimiter a multiline region is waiting for.
 
-Parser context mô tả cấu trúc cú pháp mà parser đang xử lý. Lexer không nhất thiết biết toàn bộ cấu trúc đó. Giữ ranh giới này giúp lexer không phải trở thành một parser thứ hai.
+Parser context describes the syntactic structure the parser is processing. The lexer does not necessarily need to know that entire structure. Maintaining this boundary keeps the lexer from becoming a second parser.
 
-Ví dụ, lexer có thể biết mình đang ở chế độ STRING. Nó không cần biết chuỗi đó là đối số của hàm message, thuộc tính title hay một giá trị trong danh sách. Parser sẽ xác định vai trò cú pháp của token STRING sau đó.
+For example, the lexer can know it is in `STRING` mode. It does not need to know whether that string is an argument to `message`, a `title` property, or an item in a list. The parser determines the syntactic role of the `STRING` token afterward.
 
-## 4. Mô hình chuyển chế độ
+## 4. Mode Transition Models
 
-Lexer thường đọc nguồn từ trái sang phải. Khi gặp một token đặc biệt, lexer có thể chuyển sang chế độ khác. Khi gặp dấu kết thúc, lexer quay lại chế độ trước hoặc chuyển sang một chế độ được xác định.
+A lexer normally reads source from left to right. Upon encountering a special token, the lexer can transition to another mode. Upon encountering a closing marker, it returns to the previous mode or transitions to a specified mode.
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
-              dấu nháy mở
+              opening quote
     +------------------------------+
     |                              v
 +---------+                    +---------+
@@ -134,57 +134,57 @@ Một mô hình đơn giản:
 +---------+                    +---------+
     ^                              |
     +------------------------------+
-              dấu nháy đóng
+              closing quote
 ~~~
 
-Một lexer có thể hỗ trợ các thao tác:
+A lexer may support operations such as:
 
-- **Switch mode:** thay chế độ hiện tại bằng chế độ mới.
-- **Push mode:** lưu chế độ hiện tại vào ngăn xếp rồi chuyển sang chế độ mới.
-- **Pop mode:** lấy chế độ trước đó từ ngăn xếp và quay lại.
-- **Skip:** bỏ token hiện tại, thường dùng cho khoảng trắng hoặc chú thích không cần chuyển cho parser.
-- **Emit token:** tạo token và đưa vào luồng đầu ra.
-- **More:** tiếp tục đọc để ghép phần hiện tại với phần tiếp theo thành một token hoàn chỉnh, nếu công cụ hỗ trợ hành vi này.
+- **Switch mode:** replace the current mode with a new mode.
+- **Push mode:** save the current mode onto a stack and transition to a new mode.
+- **Pop mode:** retrieve the previous mode from the stack and return to it.
+- **Skip:** discard the current token, typically used for whitespace or comments not passed to the parser.
+- **Emit token:** create a token and send it to the output stream.
+- **More:** continue reading to merge the current match with the next into a single complete token, if the tool supports this behavior.
 
-Tên và cú pháp các thao tác tùy thư viện lexer. Điều quan trọng là hiểu ý nghĩa chuyển trạng thái và bảo đảm mọi đường vào chế độ đều có đường ra hợp lệ.
+Exact operation names and syntax depend on the lexer library. What matters is understanding the state transition semantics and ensuring every entry path into a mode has a valid exit path.
 
 ### 4.1. Switch mode
 
-Switch mode thay chế độ hiện tại bằng chế độ mới. Cách này phù hợp khi lexer biết chắc chế độ tiếp theo và không cần quay lại chế độ trước.
+Switch mode replaces the current mode with a new mode. This works well when the lexer knows the next mode with certainty and does not need to return to an arbitrary prior mode.
 
-Ví dụ, sau dấu mở một khối raw text, lexer chuyển sang chế độ RAW_TEXT. Khi gặp dấu kết thúc khối, nó chuyển thẳng về DEFAULT.
+For instance, after the opening marker of a raw text block, the lexer switches to `RAW_TEXT`. Upon encountering the block closer, it switches straight back to `DEFAULT`.
 
-### 4.2. Push và pop mode
+### 4.2. Push and pop mode
 
-Push/pop phù hợp khi một vùng có thể lồng trong vùng khác và lexer cần quay lại đúng chế độ đã tạm rời.
+Push/pop is appropriate when a region can be nested inside another region and the lexer needs to return to the exact mode it temporarily left.
 
-Ví dụ:
+Example:
 
 ~~~text
 message "Hello ${format(customer.name, "upper")}!"
 ~~~
 
-Lexer có thể đi qua:
+The lexer can traverse:
 
-1. DEFAULT đọc từ khóa message.
-2. Gặp dấu nháy, push DEFAULT và vào STRING.
-3. Gặp dấu mở nội suy, push STRING và vào INTERPOLATION.
-4. Trong biểu thức, lời gọi hàm có thể chứa một chuỗi con, nên lexer lại push INTERPOLATION và vào STRING.
-5. Khi chuỗi con đóng, pop để quay lại INTERPOLATION.
-6. Khi dấu đóng nội suy được nhận diện, pop để quay lại STRING bên ngoài.
-7. Khi chuỗi ngoài đóng, pop để quay lại DEFAULT.
+1. `DEFAULT` reads the keyword `message`.
+2. Hits a quote, pushes `DEFAULT` and enters `STRING`.
+3. Hits the interpolation opener, pushes `STRING` and enters `INTERPOLATION`.
+4. Inside the expression, the function call contains a nested string, so the lexer pushes `INTERPOLATION` and enters `STRING`.
+5. When the nested string closes, pops to return to `INTERPOLATION`.
+6. When the interpolation closer is recognized, pops to return to the outer `STRING`.
+7. When the outer string closes, pops to return to `DEFAULT`.
 
-Ngăn xếp giúp lexer quay lại đúng ngữ cảnh từ vựng, thay vì chỉ lưu một biến mode duy nhất.
+A stack lets the lexer return to the exact lexical context, rather than keeping only a single mode variable.
 
-### 4.3. Khi nào chỉ cần một biến mode?
+### 4.3. When is a single mode variable enough?
 
-Nếu ngôn ngữ không cho phép cấu trúc lồng nhau và mỗi lần chuyển mode luôn kết thúc bằng một chuyển đổi cố định, một biến mode có thể đủ. Ngăn xếp chỉ cần thiết khi phải nhớ nhiều chế độ đang tạm dừng.
+If the language does not allow nested constructs and every mode transition always ends with a fixed transition back, a single mode variable may suffice. A stack is only necessary when multiple paused modes must be remembered.
 
-Không nên thêm mode stack nếu cú pháp không cần. Cấu trúc đơn giản hơn sẽ dễ kiểm thử và dễ hiểu hơn.
+Do not add a mode stack if the syntax does not need one. A simpler structure is easier to test and understand.
 
-## 5. Ví dụ: chế độ DEFAULT và STRING
+## 5. Example: DEFAULT and STRING Modes
 
-Giả sử DSL có cú pháp:
+Suppose a DSL has the syntax:
 
 ~~~text
 rule "welcome" {
@@ -192,22 +192,22 @@ rule "welcome" {
 }
 ~~~
 
-Trong DEFAULT:
+In `DEFAULT`:
 
-- rule là token RULE.
-- welcome chưa được đọc ở DEFAULT vì nó nằm trong chuỗi.
-- { là LEFT_BRACE.
-- message là IDENTIFIER.
-- = là EQUAL.
-- dấu nháy mở bắt đầu STRING.
+- `rule` is a `RULE` token.
+- `welcome` is not read in `DEFAULT` because it is inside a string.
+- `{` is `LEFT_BRACE`.
+- `message` is `IDENTIFIER`.
+- `=` is `EQUAL`.
+- the opening quote starts `STRING`.
 
-Trong STRING:
+In `STRING`:
 
-- Hello, customer được đọc như nội dung chuỗi.
-- dấu nháy đóng kết thúc literal.
-- các từ khóa như rule, when, then nếu xuất hiện bên trong chuỗi đều là văn bản.
+- `Hello, customer` is read as string content.
+- the closing quote ends the literal.
+- keywords such as `rule`, `when`, `then`, if appearing inside the string, are plain text.
 
-Một dãy token có thể là:
+A resulting token sequence can be:
 
 ~~~text
 RULE
@@ -220,79 +220,79 @@ RIGHT_BRACE
 EOF
 ~~~
 
-Một thiết kế lexer có thể thực hiện theo hai cách:
+A lexer design can implement this in two ways:
 
-1. Đọc toàn bộ chuỗi trong một hàm scanString chuyên biệt, trong khi lexer vẫn được xem như đang xử lý token STRING.
-2. Chuyển sang mode STRING với bộ quy tắc riêng cho ký tự thường, escape và dấu đóng.
+1. Read the entire string inside a specialized `scanString` function, while conceptually treating the lexer as handling a `STRING` token.
+2. Transition to a `STRING` mode with dedicated rules for regular characters, escapes, and closing quotes.
 
-Cách thứ hai thường hữu ích khi chuỗi có nhiều tính năng như nội suy, raw text hoặc nhiều loại delimiter.
+The second approach is often helpful when strings have many features such as interpolation, raw text, or multiple delimiter types.
 
-## 6. Escape sequence trong chế độ chuỗi
+## 6. Escape Sequences in String Mode
 
-Chuỗi thường cho phép biểu diễn ký tự đặc biệt bằng escape sequence.
+Strings often allow representing special characters via escape sequences.
 
 ~~~text
 message "Line one\nLine two"
 message "A quote: \" and a slash: \\"
 ~~~
 
-Trong ví dụ này, lexer cần phân biệt:
+In this example, the lexer needs to distinguish:
 
-- Dấu nháy kết thúc chuỗi.
-- Dấu nháy được escape và thuộc nội dung.
-- Dấu gạch chéo ngược mở đầu escape.
-- Ký tự n biểu diễn newline nếu DSL định nghĩa như vậy.
+- A quote that terminates the string.
+- An escaped quote belonging to the content.
+- A backslash initiating an escape.
+- The character `n` representing a newline if defined that way by the DSL.
 
-Một thiết kế thường có các quy tắc trong STRING:
+A design typically has these rules in `STRING`:
 
-| Nội dung gặp được | Hành động |
+| Encountered input | Action |
 |---|---|
-| Dấu nháy đóng | Kết thúc chuỗi, pop hoặc switch về mode trước |
-| Dấu gạch chéo ngược | Chuyển sang xử lý escape |
-| Ký tự thường | Thêm vào nội dung chuỗi |
-| Newline không được phép | Báo lỗi chuỗi chưa đóng hoặc newline không hợp lệ |
-| Cuối tệp trước dấu đóng | Báo lỗi chuỗi chưa kết thúc |
+| Closing quote | End string, pop or switch to previous mode |
+| Backslash | Transition to escape handling |
+| Regular character | Append to string content |
+| Disallowed newline | Report unclosed string or invalid newline error |
+| End of file before closing quote | Report unterminated string error |
 
-Có thể dùng state phụ ESCAPE thay cho một mode đầy đủ nếu chỉ cần xử lý một ký tự sau dấu gạch chéo ngược. Nếu escape có cú pháp phức tạp, một mode riêng có thể rõ ràng hơn.
+A substate `ESCAPE` can be used instead of a full mode if only a single character after the backslash needs handling. If escapes have complex syntax, a separate mode can be clearer.
 
-### 6.1. Escape hợp lệ và không hợp lệ
+### 6.1. Valid and invalid escapes
 
-DSL cần xác định danh sách escape:
+The DSL needs to define its list of escapes:
 
 ~~~text
-\"  dấu nháy kép
-\\  dấu gạch chéo ngược
-\n  xuống dòng
+\"  double quote
+\\  backslash
+\n  newline
 \r  carriage return
 \t  tab
-\uXXXX  ký tự Unicode, nếu được hỗ trợ
+\uXXXX  Unicode character, if supported
 ~~~
 
-Ví dụ, nếu \q không được định nghĩa, lexer nên báo lỗi tại escape đó. Không nên âm thầm xóa dấu gạch chéo ngược và giữ lại q vì điều đó có thể che giấu lỗi đánh máy.
+For example, if `\q` is undefined, the lexer should report an error at that escape. Do not silently strip the backslash and keep `q`, as that can hide typos.
 
-### 6.2. Raw string
+### 6.2. Raw strings
 
-Raw string có thể không diễn giải escape:
+Raw strings may skip interpreting escapes:
 
 ~~~text
 path = r"C:\\temp\\orders"
 ~~~
 
-Một cách triển khai là nhận diện tiền tố r trước dấu nháy và chuyển sang RAW_STRING. Trong mode này, dấu gạch chéo ngược là ký tự thông thường; dấu đóng vẫn phải được nhận diện theo quy tắc delimiter.
+One implementation recognizes the `r` prefix before the quote and transitions to `RAW_STRING`. In this mode, backslashes are ordinary characters; the closing delimiter must still be recognized according to delimiter rules.
 
-Nếu DSL có nhiều kiểu chuỗi, cần xác định rõ tiền tố, delimiter và cách thoát delimiter trong từng kiểu.
+If a DSL has multiple string types, clearly specify the prefixes, delimiters, and how to escape delimiters in each type.
 
-## 7. Nội suy biểu thức trong chuỗi
+## 7. Expression Interpolation in Strings
 
-Nội suy cho phép chèn giá trị tính toán vào văn bản. Đây là trường hợp điển hình cần nhiều lexer mode.
+Interpolation allows inserting computed values into text. This is a classic case requiring multiple lexer modes.
 
-Ví dụ:
+Example:
 
 ~~~text
 message "Order ${order.id} belongs to ${customer.name}"
 ~~~
 
-Có thể mô hình hóa luồng token:
+The token stream can be modeled as:
 
 ~~~text
 STRING_START
@@ -311,107 +311,107 @@ INTERPOLATION_END
 STRING_END
 ~~~
 
-Tên token thực tế phụ thuộc thiết kế. Một số lexer ghép toàn bộ chuỗi thành một token có cấu trúc; một số tạo nhiều token để parser xây AST gồm các đoạn văn bản và biểu thức.
+Exact token names depend on the design. Some lexers assemble the entire string into one structured token; others produce multiple tokens so the parser builds an AST consisting of text segments and expressions.
 
-### 7.1. Các bước chuyển mode
+### 7.1. Mode transition steps
 
-Một luồng đơn giản:
+A simple flow:
 
-1. DEFAULT gặp dấu nháy mở và push STRING.
-2. STRING đọc văn bản cho đến khi gặp dấu mở nội suy.
-3. Lexer phát STRING_TEXT cho phần văn bản đã đọc.
-4. Lexer push STRING và chuyển sang INTERPOLATION.
-5. INTERPOLATION dùng bộ token của biểu thức DSL.
-6. Khi gặp delimiter đóng nội suy ở đúng cấp lồng, lexer pop về STRING.
-7. STRING tiếp tục đọc văn bản.
-8. Dấu nháy cuối cùng kết thúc chuỗi và pop về DEFAULT.
+1. `DEFAULT` encounters an opening quote and pushes `STRING`.
+2. `STRING` reads text until encountering the interpolation opener.
+3. The lexer emits `STRING_TEXT` for the text read so far.
+4. The lexer pushes `STRING` and transitions to `INTERPOLATION`.
+5. `INTERPOLATION` uses the DSL expression token set.
+6. Upon encountering the interpolation closing delimiter at the matching nesting level, the lexer pops back to `STRING`.
+7. `STRING` continues reading text.
+8. The final quote ends the string and pops back to `DEFAULT`.
 
-### 7.2. Vì sao không dùng cùng quy tắc trong cả chuỗi?
+### 7.2. Why not use the same rules throughout the string?
 
-Trong STRING, ký tự + có thể chỉ là văn bản. Trong INTERPOLATION, + có thể là toán tử cộng. Tương tự, dấu chấm có thể là ký tự trong văn bản hoặc toán tử truy cập thuộc tính. Mode xác định bộ quy tắc phù hợp.
+In `STRING`, the `+` character may just be text. In `INTERPOLATION`, `+` may be the addition operator. Likewise, a dot may be a literal character in text or a property-access operator. The mode determines which rule set applies.
 
-### 7.3. Dấu kết thúc nội suy và ngoặc lồng
+### 7.3. Interpolation closing delimiters and nested braces
 
-Giả sử dấu mở nội suy là ${ và dấu đóng là }. Bên trong biểu thức có thể có khối hoặc object literal:
+Suppose the interpolation opener is `${` and the closer is `}`. Inside the expression there may be a block or object literal:
 
 ~~~text
 message "Result: ${render({ name: customer.name })}"
 ~~~
 
-Nếu lexer kết thúc nội suy ngay tại dấu } đầu tiên, nó sẽ nhầm dấu đóng của object literal với dấu đóng nội suy. Có một số cách giải quyết:
+If the lexer ends interpolation at the very first `}`, it will mistake the closing brace of the object literal for the interpolation closer. Several solutions exist:
 
-- Theo dõi độ sâu ngoặc nhọn trong mode INTERPOLATION.
-- Dùng parser hoặc bộ quét biểu thức để xác định dấu đóng ở cấp ngoài cùng.
-- Chọn delimiter nội suy khác ít xung đột với cú pháp biểu thức.
+- Track brace depth inside `INTERPOLATION` mode.
+- Use the parser or an expression scanner to locate the outermost closing brace.
+- Choose a different interpolation delimiter that conflicts less with expression syntax.
 
-Khi gặp { trong biểu thức, tăng nesting depth; khi gặp } thì giảm depth nếu depth lớn hơn 0. Chỉ khi depth bằng 0 mới xem } là INTERPOLATION_END.
+When encountering `{` inside the expression, increment nesting depth; when encountering `}`, decrement depth if depth is greater than 0. Only when depth equals 0 is `}` treated as `INTERPOLATION_END`.
 
-### 7.4. Chuỗi lồng trong biểu thức
+### 7.4. Nested strings inside expressions
 
-Biểu thức nội suy có thể chứa literal chuỗi:
+An interpolated expression may contain string literals:
 
 ~~~text
 message "Customer: ${format(customer.name, "upper")}"
 ~~~
 
-Nếu dấu nháy trong biểu thức giống dấu nháy của chuỗi ngoài, lexer phải biết mình đang ở INTERPOLATION. Khi đó, dấu nháy mở một STRING con của biểu thức, và dấu nháy đóng STRING con không kết thúc chuỗi ngoài.
+If the quotes inside the expression match the outer string's quote style, the lexer must know it is in `INTERPOLATION`. Then, the quote opens a child `STRING` for the expression, and the closing quote of that child `STRING` does not terminate the outer string.
 
-Đây là lý do push/pop mode hữu ích: sau khi chuỗi con kết thúc, lexer quay lại đúng INTERPOLATION thay vì nhầm quay về STRING bên ngoài.
+This is why push/pop modes are useful: after the child string finishes, the lexer returns properly to `INTERPOLATION` rather than mistakenly returning to the outer `STRING`.
 
-## 8. Chế độ chú thích
+## 8. Comment Modes
 
-Chú thích thường bị bỏ qua khi tạo AST, nhưng lexer vẫn phải nhận diện chúng đúng cách.
+Comments are usually ignored when constructing the AST, yet the lexer still needs to recognize them accurately.
 
-### 8.1. Chú thích một dòng
+### 8.1. Single-line comments
 
-Giả sử dấu # mở chú thích đến hết dòng:
+Suppose `#` opens a comment until the end of the line:
 
 ~~~text
-# Miễn phí vận chuyển cho đơn lớn
+# Free shipping for large orders
 when order.total >= 500000 then order.shipping_fee = 0
 ~~~
 
-DEFAULT nhận dấu # rồi chuyển sang LINE_COMMENT. Mode này đọc đến newline hoặc EOF, sau đó quay về DEFAULT.
+`DEFAULT` recognizes `#` and transitions to `LINE_COMMENT`. This mode reads until a newline or EOF, then returns to `DEFAULT`.
 
-Nếu chú thích không cần parser, lexer có thể skip token. Nếu cần giữ chú thích để formatter hoặc editor, lexer có thể phát token COMMENT trên một channel riêng hoặc lưu nó như trivia.
+If comments are not needed by the parser, the lexer can skip the tokens. If comments must be retained for a formatter or editor, the lexer can emit `COMMENT` tokens on a separate channel or store them as trivia.
 
-### 8.2. Chú thích nhiều dòng
+### 8.2. Multiline comments
 
-Giả sử chú thích bắt đầu bằng /* và kết thúc bằng */:
+Suppose comments start with `/*` and end with `*/`:
 
 ~~~text
 /*
-  Quy tắc chỉ áp dụng trong giờ làm việc.
-  Có thể trải qua nhiều dòng.
+  Rule applies only during business hours.
+  May span multiple lines.
 */
 when order.status == "NEW"
 ~~~
 
-Sau /*, lexer vào BLOCK_COMMENT và đọc cho đến */. Khi gặp dấu kết thúc, lexer quay về mode trước.
+After `/*`, the lexer enters `BLOCK_COMMENT` and reads until `*/`. Upon hitting the closing marker, the lexer returns to the previous mode.
 
-### 8.3. Chú thích lồng nhau
+### 8.3. Nested comments
 
-Một số DSL cho phép chú thích lồng:
+Some DSLs allow nested comments:
 
 ~~~text
 /*
-  Chú thích ngoài
-  /* chú thích trong */
-  tiếp tục chú thích ngoài
+  Outer comment
+  /* inner comment */
+  continuing outer comment
 */
 ~~~
 
-Nếu hỗ trợ, lexer cần theo dõi độ sâu comment:
+If supported, the lexer needs to track comment depth:
 
-- Gặp /* thì tăng depth.
-- Gặp */ thì giảm depth.
-- Quay về mode trước khi depth trở về 0.
+- Increment depth on `/*`.
+- Decrement depth on `*/`.
+- Return to the previous mode when depth reaches 0.
 
-Nếu không hỗ trợ comment lồng, dấu /* bên trong comment có thể chỉ là văn bản và dấu */ đầu tiên sẽ kết thúc comment. Cần đặc tả rõ để tránh cách hiểu khác nhau giữa các công cụ.
+If nested comments are not supported, a `/*` inside a comment may just be text and the first `*/` closes the comment. Specify this clearly to prevent conflicting interpretations across tools.
 
-## 9. Chế độ cho ngôn ngữ nhúng
+## 9. Modes for Embedded Languages
 
-Một DSL có thể cho phép nhúng một ngôn ngữ khác để tận dụng cú pháp sẵn có. Ví dụ:
+A DSL may allow embedding another language to leverage existing syntax. For example:
 
 ~~~text
 query "orders" {
@@ -423,75 +423,75 @@ query "orders" {
 }
 ~~~
 
-Trong vùng sql, lexer cần hiểu từ khóa và chuỗi theo quy tắc SQL, không theo quy tắc DSL chủ.
+Inside the `sql` region, the lexer needs to interpret keywords and strings according to SQL rules, not host DSL rules.
 
-### 9.1. Ranh giới vùng nhúng
+### 9.1. Embedded region boundaries
 
-Trước khi thiết kế mode, cần xác định:
+Before designing the mode, determine:
 
-- Token nào bắt đầu vùng nhúng?
-- Token hoặc delimiter nào kết thúc vùng?
-- Delimiter kết thúc có thể xuất hiện bên trong chuỗi/comment của ngôn ngữ nhúng không?
-- Có cho phép vùng nhúng lồng nhau không?
-- Lexer có cần token hóa nội dung nhúng hay chỉ lưu nguyên văn?
+- Which token starts the embedded region?
+- Which token or delimiter ends the region?
+- Can the closing delimiter appear inside strings/comments of the embedded language?
+- Are nested embedded regions allowed?
+- Does the lexer need to tokenize the embedded content or store it verbatim?
 
-Nếu nội dung nhúng được xử lý bởi parser riêng, lexer chủ có thể phát một token OPAQUE_BLOCK chứa nguyên văn nội dung và vị trí. Cách này giảm việc triển khai lại toàn bộ lexer của ngôn ngữ nhúng.
+If embedded content is processed by a separate parser, the host lexer can emit an `OPAQUE_BLOCK` token containing the verbatim text and position. This avoids re-implementing the entire embedded language's lexer.
 
-### 9.2. Token hóa hay giữ nguyên văn?
+### 9.2. Tokenize or keep verbatim?
 
-| Cách tiếp cận | Phù hợp khi | Đặc điểm |
+| Approach | Suitable when | Characteristics |
 |---|---|---|
-| Token hóa bằng mode riêng | DSL cần highlight, kiểm tra hoặc phân tích nội dung nhúng | Cần quy tắc từ vựng của ngôn ngữ nhúng |
-| Giữ nguyên văn thành một token | Nội dung được chuyển cho công cụ khác xử lý | Lexer chủ chỉ cần xác định ranh giới |
-| Chuyển cho lexer/parser chuyên dụng | Ngôn ngữ nhúng phức tạp hoặc đã có công cụ | Tách trách nhiệm và tái sử dụng parser |
+| Tokenize with a dedicated mode | DSL needs highlighting, checking, or analysis of embedded content | Requires lexical rules of the embedded language |
+| Keep verbatim as a single token | Content is handed off to another engine | Host lexer only needs to locate boundaries |
+| Delegate to a specialized lexer/parser | Embedded language is complex or already has tooling | Separates responsibilities and reuses parsers |
 
-Không cần tự xây lexer SQL hoặc regex đầy đủ nếu mục tiêu của DSL chỉ là lưu và chuyển nội dung đến một engine khác.
+There is no need to build a full SQL or regex lexer yourself if the DSL's goal is merely to store and forward the content to another engine.
 
-### 9.3. Delimiter có thể xuất hiện trong nội dung
+### 9.3. Delimiters appearing inside content
 
-Nếu vùng nhúng kết thúc bằng dấu } nhưng SQL string cũng chứa }, lexer không được kết thúc vùng nhúng quá sớm. Cần biết lexer đang ở chế độ SQL string/comment hay đang ở trạng thái SQL bình thường trước khi kiểm tra delimiter của DSL chủ.
+If an embedded region ends with `}` while an SQL string also contains `}`, the lexer must not terminate the embedded region prematurely. It must know whether it is inside an SQL string/comment submode or in regular SQL state before checking the host DSL's closing delimiter.
 
-Một cách là lexer nhúng duy trì mode con cho SQL string và comment; chỉ khi ở SQL mode mặc định mới xem delimiter của DSL chủ có hiệu lực.
+One approach is for the embedded lexer to maintain submodes for SQL strings and comments; only in the default SQL mode is the host DSL's delimiter recognized.
 
-## 10. Heredoc và vùng văn bản nhiều dòng
+## 10. Heredocs and Multiline Text Regions
 
-Heredoc là cách viết literal nhiều dòng bằng delimiter mở và delimiter đóng. Ví dụ minh họa:
+A heredoc is a way to write multiline literals using opening and closing delimiters. Illustrative example:
 
 ~~~text
 description = <<END_TEXT
-Đơn hàng đã được xác nhận.
-Vui lòng chuẩn bị giao hàng.
+Order has been confirmed.
+Please prepare for delivery.
 END_TEXT
 ~~~
 
-Sau <<END_TEXT, lexer vào HEREDOC và đọc văn bản cho đến dòng delimiter đóng theo quy tắc đã định nghĩa.
+After `<<END_TEXT`, the lexer enters `HEREDOC` and reads text until the closing delimiter line according to defined rules.
 
-### 10.1. Delimiter cố định
+### 10.1. Fixed delimiter
 
-Nếu DSL luôn dùng một delimiter cố định như END, lexer chỉ cần tìm đúng dòng kết thúc. Tuy nhiên, delimiter có thể xuất hiện trong nội dung, nên cần quy định nó phải đứng riêng trên một dòng hoặc có cách escape.
+If the DSL always uses a fixed delimiter like `END`, the lexer just searches for that closing line. However, the delimiter might appear in content, so rules must specify that it stands on its own line or have an escaping mechanism.
 
-### 10.2. Delimiter do người viết chọn
+### 10.2. User-chosen delimiter
 
-Nếu người viết chọn END_TEXT, lexer phải lưu giá trị delimiter sau token mở. Khi đọc các dòng tiếp theo, nó so sánh từng dòng với delimiter đó.
+If the author chooses `END_TEXT`, the lexer must store the delimiter value after the opening token. When reading subsequent lines, it compares each line against that delimiter.
 
-Đây là ví dụ về lexer state: mode HEREDOC xác định bộ quy tắc đang dùng; biến heredocTerminator ghi nhớ delimiter cụ thể.
+This is an example of lexer state: the `HEREDOC` mode determines the active rule set; the `heredocTerminator` variable remembers the specific delimiter.
 
-### 10.3. Thụt lề
+### 10.3. Indentation
 
-Một số DSL cho phép delimiter kết thúc được thụt lề. Khi đó, lexer cần quy định:
+Some DSLs allow the closing delimiter to be indented. In that case, the lexer needs to specify:
 
-- Có bỏ thụt lề chung khỏi nội dung không?
-- Tab và dấu cách có được xem tương đương không?
-- Delimiter phải khớp chính xác hay được phép có khoảng trắng?
-- Vị trí nguồn của nội dung sau khi bỏ thụt lề được giữ thế nào?
+- Is common leading indentation stripped from the content?
+- Are tabs and spaces treated equivalently?
+- Must the delimiter match strictly, or is surrounding whitespace allowed?
+- How are source positions of the content preserved after stripping indentation?
 
-Không nên xử lý thụt lề theo cách không xác định vì nó làm thay đổi nội dung literal.
+Do not handle indentation indeterministically because it changes the literal's content.
 
-## 11. Chế độ lexer và từ khóa theo ngữ cảnh
+## 11. Lexer Modes and Contextual Keywords
 
-Từ khóa theo ngữ cảnh (contextual keyword) là từ chỉ có ý nghĩa đặc biệt ở một vị trí hoặc cấu trúc nhất định.
+A contextual keyword is a word that has special meaning only in a certain position or construct.
 
-Ví dụ, trong DSL:
+For example, in a DSL:
 
 ~~~text
 match order.status {
@@ -499,90 +499,90 @@ match order.status {
 }
 ~~~
 
-Từ match có thể là từ khóa mở đầu cấu trúc pattern matching. Nhưng ở nơi khác, người dùng có thể muốn đặt biến tên match:
+The word `match` may be a keyword initiating a pattern-matching construct. Elsewhere, a user might want to name a variable `match`:
 
 ~~~text
 let match = "exact"
 ~~~
 
-Có hai cách thiết kế:
+There are two design approaches:
 
-1. Lexer luôn phát IDENTIFIER cho match; parser nhận diện nó là từ khóa khi ở vị trí cần cấu trúc match.
-2. Lexer dùng mode hoặc trạng thái để phân loại match thành token từ khóa ở một số ngữ cảnh.
+1. The lexer always emits `IDENTIFIER` for `match`; the parser recognizes it as a keyword when in a position expecting a `match` construct.
+2. The lexer uses a mode or state to classify `match` as a keyword token in certain contexts.
 
-Cách thứ nhất thường giữ lexer đơn giản hơn vì ý nghĩa phụ thuộc grammar. Cách thứ hai có thể hữu ích nếu cú pháp có ranh giới từ vựng rõ ràng và parser cung cấp chế độ một cách kiểm soát.
+The first approach generally keeps the lexer simpler since meaning depends on grammar. The second approach can be useful if syntax has clear lexical boundaries and the parser supplies mode transitions in a controlled manner.
 
-Không nên chuyển mode dựa trên những phỏng đoán yếu như “từ trước đó có vẻ giống một từ khóa”. Điều đó dễ làm lexer và parser không nhất quán.
+Avoid switching modes based on weak heuristics like "the previous word looked like a keyword." That easily makes the lexer and parser inconsistent.
 
-## 12. Lexer mode và parser mode
+## 12. Lexer Modes vs. Parser Modes
 
-Lexer mode quyết định cách chia ký tự thành token. Parser context quyết định cách kết hợp token thành cấu trúc.
+Lexer mode decides how characters are split into tokens. Parser context decides how tokens are combined into structures.
 
-Ví dụ, trong:
+For example, in:
 
 ~~~text
 call("hello", customer.name)
 ~~~
 
-Lexer cần nhận diện dấu ngoặc, dấu phẩy, chuỗi, định danh và dấu chấm. Parser xác định đây là lời gọi hàm với hai đối số.
+The lexer needs to recognize parentheses, comma, string, identifiers, and dot. The parser determines that this is a function call with two arguments.
 
-Nếu lexer chuyển mode mỗi khi parser vào một nonterminal, thiết kế có thể trở nên phụ thuộc chặt giữa lexer và parser. Điều đó chỉ nên làm khi có lý do cụ thể, chẳng hạn cú pháp nội suy hoặc ngôn ngữ nhúng.
+If the lexer switches modes every time the parser enters a nonterminal, the design can become tightly coupled between the lexer and parser. That should only be done for concrete reasons, such as interpolation syntax or embedded languages.
 
-Một nguyên tắc hữu ích:
+A helpful rule of thumb:
 
-- Nếu khác biệt nằm ở cách đọc ký tự và delimiter, cân nhắc lexer mode.
-- Nếu khác biệt nằm ở cấu trúc token và quy tắc kết hợp, dùng parser.
-- Nếu khác biệt nằm ở ý nghĩa tên hoặc kiểu, dùng name resolution hoặc semantic analysis.
+- If the difference lies in how characters and delimiters are read, consider a lexer mode.
+- If the difference lies in token structure and combination rules, use the parser.
+- If the difference lies in name meaning or types, use name resolution or semantic analysis.
 
-## 13. Thiết kế bảng chuyển chế độ
+## 13. Designing a Mode Transition Table
 
-Trước khi viết mã, hãy liệt kê mode, điều kiện vào, điều kiện ra và hành động.
+Before writing code, list all modes, entry conditions, exit conditions, and actions.
 
-Ví dụ cho DSL có chuỗi nội suy:
+Example for a DSL with interpolated strings:
 
-| Mode hiện tại | Dấu hiệu | Hành động | Mode tiếp theo |
+| Current mode | Trigger | Action | Next mode |
 |---|---|---|---|
-| DEFAULT | Dấu nháy kép | Phát STRING_START, push mode | STRING |
-| DEFAULT | Dấu # | Phát hoặc skip comment start, push mode | LINE_COMMENT |
-| STRING | Ký tự thường | Gom vào STRING_TEXT | STRING |
-| STRING | Dấu escape | Đọc escape theo quy tắc | STRING |
-| STRING | Dấu mở nội suy | Phát INTERPOLATION_START, push mode | INTERPOLATION |
-| STRING | Dấu nháy đóng | Phát STRING_END, pop mode | DEFAULT hoặc mode trước |
-| INTERPOLATION | Dấu đóng ở depth 0 | Phát INTERPOLATION_END, pop mode | STRING |
-| INTERPOLATION | Dấu ngoặc mở trong biểu thức | Tăng độ sâu ngoặc | INTERPOLATION |
-| INTERPOLATION | Dấu ngoặc đóng khi depth > 0 | Giảm độ sâu ngoặc | INTERPOLATION |
-| LINE_COMMENT | Newline | Kết thúc comment, pop mode | DEFAULT |
+| DEFAULT | Double quote | Emit `STRING_START`, push mode | STRING |
+| DEFAULT | `#` sign | Emit or skip comment start, push mode | LINE_COMMENT |
+| STRING | Regular character | Accumulate into `STRING_TEXT` | STRING |
+| STRING | Escape character | Scan escape per rules | STRING |
+| STRING | Interpolation opener | Emit `INTERPOLATION_START`, push mode | INTERPOLATION |
+| STRING | Closing quote | Emit `STRING_END`, pop mode | DEFAULT or prior mode |
+| INTERPOLATION | Closing brace at depth 0 | Emit `INTERPOLATION_END`, pop mode | STRING |
+| INTERPOLATION | Opening brace in expression | Increment brace depth | INTERPOLATION |
+| INTERPOLATION | Closing brace when depth > 0 | Decrement brace depth | INTERPOLATION |
+| LINE_COMMENT | Newline | End comment, pop mode | DEFAULT |
 
-Bảng này giúp phát hiện các đường chuyển bị thiếu, chẳng hạn EOF xuất hiện khi lexer vẫn ở STRING hoặc INTERPOLATION.
+This table helps spot missing transitions, such as EOF occurring while the lexer is still in `STRING` or `INTERPOLATION`.
 
-### 13.1. Mỗi mode cần có điểm kết thúc
+### 13.1. Every mode needs an exit point
 
-Với mỗi mode, hãy xác định:
+For each mode, define:
 
-- Dấu hiệu bắt đầu.
-- Dấu hiệu kết thúc.
-- Các token được nhận diện bên trong.
-- Escape hoặc delimiter lồng.
-- Hành vi khi EOF xuất hiện.
-- Cách phục hồi nếu nội dung sai.
+- Start trigger.
+- End trigger.
+- Tokens recognized inside.
+- Escapes or nested delimiters.
+- Behavior when EOF occurs.
+- How to recover if content is malformed.
 
-Nếu không xác định điểm kết thúc, lexer có thể đọc nuốt phần còn lại của tệp.
+Without a defined exit point, the lexer could swallow the rest of the file.
 
-### 13.2. Mode mặc định
+### 13.2. Default mode
 
-DEFAULT thường là chế độ bắt đầu và là chế độ quay lại sau khi các vùng con kết thúc. Lexer cần đảm bảo ngăn xếp mode được khôi phục về trạng thái ban đầu sau mỗi cấu trúc hoàn chỉnh.
+`DEFAULT` is typically the starting mode and the mode returned to after nested regions end. The lexer must ensure the mode stack is restored to its initial state after every complete construct.
 
-## 14. Ngăn xếp chế độ và cấu trúc lồng nhau
+## 14. Mode Stacks and Nested Structures
 
-Một biến mode đơn chỉ lưu được một chế độ hiện tại. Khi có nhiều lớp lồng nhau, cần ngăn xếp.
+A single mode variable can only store one current mode. When there are multiple levels of nesting, a stack is required.
 
-Ví dụ:
+Example:
 
 ~~~text
 message "Outer ${format("Inner ${customer.name}")}"
 ~~~
 
-Luồng mode có thể như sau:
+The mode flow can look like:
 
 ~~~text
 DEFAULT
@@ -596,37 +596,37 @@ DEFAULT
   pop -> DEFAULT
 ~~~
 
-Ngăn xếp lưu chế độ trước mỗi lần push. Pop lấy chế độ gần nhất đã lưu và khôi phục nó.
+The stack saves the previous mode on each push. Pop retrieves the most recently saved mode and restores it.
 
-### 14.1. Giới hạn độ sâu lồng nhau
+### 14.1. Limiting nesting depth
 
-Một DSL có thể giới hạn độ sâu nội suy hoặc comment lồng nhau để giảm nguy cơ đầu vào bất thường gây tiêu tốn tài nguyên. Nếu vượt giới hạn, lexer cần báo lỗi có vị trí thay vì tràn ngăn xếp.
+A DSL can limit interpolation or nested comment depth to reduce the risk of abnormal inputs exhausting resources. If the limit is exceeded, the lexer should report a positioned error rather than overflowing the stack.
 
-### 14.2. Đảm bảo push/pop cân bằng
+### 14.2. Ensuring balanced push/pop
 
-Mỗi push cần có đường pop tương ứng. Nếu gặp EOF khi stack còn mode chưa đóng, lexer phải báo cấu trúc chưa kết thúc và cho biết vị trí bắt đầu của vùng chưa đóng.
+Every push must have a corresponding pop path. If EOF is hit while unclosed modes remain on the stack, the lexer must report an unterminated construct and indicate the start position of the unclosed region.
 
-### 14.3. Không pop nhầm mode
+### 14.3. Not popping the wrong mode
 
-Khi một mode có thể lồng cùng loại, chỉ pop khi delimiter đóng thuộc đúng cấp. Ví dụ, dấu nháy đóng của STRING con phải quay về INTERPOLATION, không được bỏ qua STRING ngoài.
+When a mode can nest the same type, only pop when the closing delimiter belongs to the right level. For instance, the closing quote of an inner `STRING` must return to `INTERPOLATION`, not skip past to exit the outer `STRING`.
 
-## 15. Token đầu ra từ các mode
+## 15. Token Outputs from Modes
 
-Một lexer mode có thể phát token theo nhiều cách.
+A lexer mode can emit tokens in several ways.
 
-### 15.1. Phát một token hoàn chỉnh
+### 15.1. Emitting a single complete token
 
-Với chuỗi đơn giản, lexer có thể phát một token STRING chứa toàn bộ giá trị đã giải mã:
+For simple strings, the lexer can emit one `STRING` token holding the entire decoded value:
 
 ~~~text
 STRING("Hello")
 ~~~
 
-Parser không cần biết chuỗi gồm những đoạn nào.
+The parser does not need to know which fragments formed the string.
 
-### 15.2. Phát nhiều token thành phần
+### 15.2. Emitting multiple component tokens
 
-Với chuỗi nội suy, lexer có thể phát:
+For interpolated strings, the lexer can emit:
 
 ~~~text
 STRING_START
@@ -639,79 +639,79 @@ INTERPOLATION_END
 STRING_END
 ~~~
 
-Parser sẽ tạo AST gồm các đoạn văn bản và biểu thức. Cách này hữu ích nếu công cụ cần phân tích, highlight hoặc kiểm tra kiểu biểu thức bên trong chuỗi.
+The parser will build an AST containing text segments and expressions. This approach is helpful if tools need to analyze, highlight, or type-check expressions inside strings.
 
-### 15.3. Kênh token (token channel)
+### 15.3. Token channels
 
-Một số framework cho phép phân loại token theo channel. Token chính được gửi cho parser; token phụ như comment hoặc whitespace có thể được giữ trên channel riêng.
+Some frameworks allow classifying tokens by channel. Primary tokens are sent to the parser; secondary tokens like comments or whitespace can be kept on separate channels.
 
-Điều này giúp vừa giữ thông tin phục vụ editor, vừa không làm grammar chính phải xử lý comment ở mọi vị trí.
+This keeps editor metadata intact without cluttering the main grammar with comments at every position.
 
-### 15.4. Skip và giữ trivia
+### 15.4. Skipping vs. preserving trivia
 
-Nếu comment chỉ dùng để giải thích cho người đọc, lexer có thể bỏ qua. Nếu cần formatter hoặc công cụ chỉnh sửa mã, nên giữ comment như trivia hoặc token phụ. Quyết định này ảnh hưởng khả năng round-trip: parse rồi in lại mà không mất nội dung không thuộc ngữ nghĩa.
+If comments are purely explanatory for human readers, the lexer can skip them. If a formatter or code-editing tool is needed, preserve comments as trivia or secondary tokens. This decision affects round-tripping: parsing and printing back without losing non-semantic content.
 
-## 16. Xử lý lỗi trong từng chế độ
+## 16. Error Handling Within Each Mode
 
-Lỗi trong mode có thể khác lỗi từ vựng ở DEFAULT.
+Errors in a mode can differ from lexical errors in `DEFAULT`.
 
-| Mode | Lỗi có thể gặp | Cách báo lỗi |
+| Mode | Possible error | How to report |
 |---|---|---|
-| DEFAULT | Ký tự không hợp lệ | Nêu ký tự và vị trí |
-| STRING | Chuỗi chưa đóng | Nêu vị trí dấu nháy mở và EOF |
-| STRING | Escape không hợp lệ | Nêu escape và quy tắc được hỗ trợ |
-| INTERPOLATION | Thiếu delimiter đóng | Nêu vị trí bắt đầu nội suy |
-| BLOCK_COMMENT | Thiếu dấu kết thúc | Nêu vị trí mở comment |
-| HEREDOC | Không tìm thấy delimiter kết thúc | Nêu delimiter mong đợi |
-| EMBEDDED | Vùng nhúng chưa đóng | Nêu vùng bắt đầu và delimiter kết thúc |
+| DEFAULT | Invalid character | Indicate character and position |
+| STRING | Unclosed string | Indicate opening quote position and EOF |
+| STRING | Invalid escape | Indicate escape and supported rules |
+| INTERPOLATION | Missing closing delimiter | Indicate interpolation start position |
+| BLOCK_COMMENT | Missing closing marker | Indicate comment start position |
+| HEREDOC | Closing delimiter not found | Indicate expected delimiter |
+| EMBEDDED | Unclosed embedded region | Indicate start region and closing delimiter |
 
-### 16.1. Lỗi EOF phụ thuộc mode
+### 16.1. Mode-dependent EOF errors
 
-EOF trong DEFAULT thường là kết thúc bình thường. EOF trong STRING có thể là lỗi chuỗi chưa đóng. EOF trong BLOCK_COMMENT có thể là lỗi comment chưa đóng. EOF trong INTERPOLATION có thể là lỗi thiếu dấu đóng nội suy.
+EOF in `DEFAULT` is usually a normal termination. EOF in `STRING` can be an unclosed string error. EOF in `BLOCK_COMMENT` can be an unclosed comment error. EOF in `INTERPOLATION` can be a missing interpolation closer error.
 
-Do đó, hành vi EOF cần được định nghĩa cho từng mode.
+Therefore, EOF behavior must be defined for every mode.
 
-### 16.2. Phục hồi sau lỗi
+### 16.2. Recovering after errors
 
-Một IDE thường muốn tiếp tục phân tích phần còn lại để hiển thị nhiều lỗi cùng lúc. Lexer có thể:
+An IDE usually wants to keep analyzing the remainder to show multiple errors at once. The lexer can:
 
-- Phát token lỗi chứa span và thông tin chẩn đoán.
-- Bỏ qua ký tự không hợp lệ rồi tiếp tục.
-- Quay lại mode an toàn khi phát hiện delimiter đóng hoặc điểm đồng bộ.
-- Giữ stack mode nhất quán sau khi phục hồi.
+- Emit an error token containing the span and diagnostic info.
+- Skip the invalid character and continue.
+- Return to a safe mode upon detecting a closing delimiter or synchronization point.
+- Keep the mode stack consistent after recovery.
 
-Đối với trình thực thi cấu hình, nếu lexer gặp lỗi trong cấu trúc quan trọng, công cụ nên ngăn thực thi cho đến khi nguồn được sửa.
+For a configuration executor, if the lexer encounters an error in a critical construct, the tool should block execution until the source is fixed.
 
-### 16.3. Không để lỗi mode tạo lỗi dây chuyền quá mức
+### 16.3. Preventing mode errors from causing excessive cascading errors
 
-Nếu chuỗi chưa đóng khiến lexer ở STRING đến EOF, parser có thể báo hàng trăm token thiếu. Một chẩn đoán gốc rõ ràng như “chuỗi bắt đầu tại dòng 4 chưa có dấu đóng” thường hữu ích hơn nhiều lỗi cú pháp phát sinh sau đó.
+If an unclosed string keeps the lexer in `STRING` until EOF, the parser could report hundreds of missing tokens. One clear root diagnostic like "string starting on line 4 has no closing quote" is much more useful than dozens of subsequent syntax errors.
 
-## 17. Vị trí nguồn và nội dung mode
+## 17. Source Positions and Mode Content
 
-Khi chuyển mode, lexer vẫn cần theo dõi offset, dòng và cột của nguồn gốc. Token được phát từ STRING_TEXT hoặc INTERPOLATION cần trỏ đúng đoạn văn bản ban đầu.
+When switching modes, the lexer must still track offsets, lines, and columns of the original source. Tokens emitted from `STRING_TEXT` or `INTERPOLATION` must point to the exact original text slice.
 
-Ví dụ:
+Example:
 
 ~~~text
 message "Order ${order.id}"
                  ^^^^^^^^^
 ~~~
 
-Token IDENTIFIER order và DOT cần giữ vị trí trong nguồn, dù chúng nằm bên trong chuỗi mẫu.
+The `IDENTIFIER` `order` and `DOT` tokens must keep their source positions, even though they lie inside a template string.
 
-Nếu lexer giải mã escape hoặc bỏ thụt lề heredoc, giá trị token có thể khác lexeme nguồn. Nên lưu cả:
+If the lexer decodes escapes or strips heredoc indentation, the token value can differ from the source lexeme. Store all of:
 
-- Span nguồn: vị trí ký tự trong tệp gốc.
-- Lexeme: phần văn bản nguyên gốc.
-- Value: nội dung đã giải mã hoặc chuẩn hóa nếu cần.
+- Source span: character positions in the original file.
+- Lexeme: raw original text.
+- Value: decoded or normalized content if needed.
 
-Không nên chỉ lưu giá trị đã giải mã nếu công cụ cần hiển thị lỗi, formatter hoặc tái tạo nguồn.
+Do not store only the decoded value if tools need to display errors, format code, or reconstruct source text.
 
-## 18. Triển khai lexer mode bằng máy trạng thái
+## 18. Implementing Lexer Modes with a State Machine
 
-Một lexer có thể được mô hình hóa như máy trạng thái hữu hạn (finite-state machine). Trạng thái hiện tại và ký tự tiếp theo quyết định hành động.
+A lexer can be modeled as a finite-state machine. The current state and next character determine the action.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~text
 DEFAULT:
@@ -733,9 +733,9 @@ LINE_COMMENT:
   EOF         -> pop or finish
 ~~~
 
-### 18.1. Vòng lặp quét tổng quát
+### 18.1. General scanning loop
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 function scanAll(source):
@@ -762,7 +762,7 @@ function scanOneUnit():
         reportUnknownMode(mode)
 ~~~
 
-### 18.2. Chuyển mode
+### 18.2. Mode transitions
 
 ~~~text
 function pushMode(nextMode):
@@ -776,9 +776,9 @@ function popMode():
         currentMode = modeStack.pop()
 ~~~
 
-Mã giả chỉ minh họa. Một framework lexer có thể tự quản lý stack và chuyển mode bằng action gắn với rule.
+The pseudocode is illustrative. A lexer framework may manage the stack and mode switches itself via actions attached to rules.
 
-### 18.3. Theo dõi độ sâu ngoặc trong nội suy
+### 18.3. Tracking brace depth in interpolation
 
 ~~~text
 function scanInterpolation():
@@ -796,11 +796,11 @@ function scanInterpolation():
         scanDefaultExpressionToken()
 ~~~
 
-Trong triển khai thật, cần chú ý rằng dấu ngoặc trong string hoặc comment bên trong biểu thức không được làm thay đổi braceDepth. Vì vậy, các mode STRING con và COMMENT con cần được xử lý riêng.
+In a real implementation, ensure braces inside nested strings or comments within the expression do not alter `braceDepth`. Therefore, child `STRING` and child `COMMENT` modes must be handled separately.
 
-## 19. Tổ chức quy tắc theo mode trong lexer generator
+## 19. Organizing Mode Rules in Lexer Generators
 
-Một số công cụ sinh lexer cho phép nhóm các quy tắc theo mode. Ý tưởng chung:
+Some lexer generators allow grouping rules by mode. General idea:
 
 ~~~text
 DEFAULT mode:
@@ -822,164 +822,164 @@ INTERPOLATION mode:
   rule operators: ...
 ~~~
 
-Đây là mô tả khái niệm, không phải cú pháp có thể sao chép nguyên văn vào mọi lexer generator. Tên directive, cách khai báo mode và hành động chuyển mode phụ thuộc công cụ.
+This is a conceptual illustration, not syntax you can copy verbatim into every lexer generator. Directive names, how modes are declared, and transition actions depend on the tool.
 
-### 19.1. Quy tắc dài hơn cần ưu tiên
+### 19.1. Longer rules need priority
 
-Trong mỗi mode, các quy tắc vẫn có thể chồng lấn. Ví dụ, trong STRING, dấu mở nội suy phải được nhận diện trước khi quy tắc ký tự thường tiêu thụ dấu $ hoặc {. Nếu quy tắc văn bản quá rộng và khớp trước, lexer có thể không bao giờ chuyển mode.
+Within each mode, rules can still overlap. For example, in `STRING`, the interpolation opener must be recognized before a general-character rule consumes `$` or `{`. If a text rule is too broad and matches first, the lexer may never switch modes.
 
-Cần xem cơ chế ưu tiên của công cụ: khớp dài nhất, thứ tự rule, hoặc cả hai.
+Check the tool's priority mechanism: longest match, rule order, or both.
 
-### 19.2. Token loại riêng theo mode
+### 19.2. Mode-specific token kinds
 
-Một ký tự có thể tạo token khác nhau tùy mode. Dấu { trong DEFAULT có thể là LEFT_BRACE; trong STRING có thể là văn bản; trong INTERPOLATION có thể tăng độ sâu ngoặc.
+A single character can produce different tokens depending on the mode. `{` in `DEFAULT` may be `LEFT_BRACE`; in `STRING` it may be text; in `INTERPOLATION` it may increase brace depth.
 
-Không nhất thiết phải dùng cùng một token kind cho mọi trường hợp. Token kind riêng giúp parser và AST biết delimiter có vai trò nào.
+You do not necessarily have to use the same token kind in every case. Separate token kinds help the parser and AST know which role a delimiter plays.
 
-## 20. Kiểm thử chế độ lexer
+## 20. Testing Lexer Modes
 
-Kiểm thử mode cần bao phủ cả token đầu ra và đường chuyển chế độ.
+Mode tests should cover both output tokens and mode transition paths.
 
-### 20.1. Kiểm thử từng mode độc lập
+### 20.1. Testing each mode independently
 
-DEFAULT:
+`DEFAULT`:
 
-- Từ khóa và định danh.
-- Literal số và chuỗi.
-- Toán tử một ký tự và nhiều ký tự.
-- Khoảng trắng và comment mở.
+- Keywords and identifiers.
+- Numeric and string literals.
+- Single-character and multi-character operators.
+- Whitespace and comment openers.
 
-STRING:
+`STRING`:
 
-- Văn bản thường.
-- Dấu nháy đóng.
-- Escape hợp lệ.
-- Escape không hợp lệ.
-- Newline được phép hoặc không được phép.
-- EOF trước dấu đóng.
+- Plain text.
+- Closing quote.
+- Valid escapes.
+- Invalid escapes.
+- Allowed or disallowed newlines.
+- EOF before closing quote.
 
-INTERPOLATION:
+`INTERPOLATION`:
 
-- Định danh và toán tử DSL.
-- Dấu đóng ở độ sâu 0.
-- Ngoặc lồng.
-- String và comment con.
-- EOF khi nội suy chưa đóng.
+- DSL identifiers and operators.
+- Closing brace at depth 0.
+- Nested braces.
+- Nested strings and comments.
+- EOF when interpolation is unclosed.
 
-### 20.2. Kiểm thử chuyển mode
+### 20.2. Testing mode transitions
 
-Ví dụ:
+Example:
 
-| Đầu vào | Đường mode mong đợi |
+| Input | Expected mode path |
 |---|---|
-| "hello" | DEFAULT → STRING → DEFAULT |
-| "a ${x} b" | DEFAULT → STRING → INTERPOLATION → STRING → DEFAULT |
-| "a ${f("b")} c" | DEFAULT → STRING → INTERPOLATION → STRING con → INTERPOLATION → STRING → DEFAULT |
-| # comment + newline | DEFAULT → LINE_COMMENT → DEFAULT |
+| `"hello"` | DEFAULT → STRING → DEFAULT |
+| `"a ${x} b"` | DEFAULT → STRING → INTERPOLATION → STRING → DEFAULT |
+| `"a ${f("b")} c"` | DEFAULT → STRING → INTERPOLATION → child STRING → INTERPOLATION → STRING → DEFAULT |
+| `# comment + newline` | DEFAULT → LINE_COMMENT → DEFAULT |
 
-### 20.3. Kiểm thử lồng nhau
+### 20.3. Nesting tests
 
-Tạo các trường hợp lồng string, interpolation, comment hoặc block. Xác nhận mỗi lần pop quay lại đúng mode và delimiter bên trong không kết thúc nhầm vùng bên ngoài.
+Create cases nesting strings, interpolations, comments, or blocks. Verify every pop returns to the proper mode and inner delimiters do not mistakenly close outer regions.
 
-### 20.4. Kiểm thử EOF
+### 20.4. EOF tests
 
-Thử kết thúc tệp khi đang ở:
+Test ending the file while in:
 
-- DEFAULT.
-- STRING.
-- INTERPOLATION.
-- BLOCK_COMMENT.
-- HEREDOC.
-- EMBEDDED.
+- `DEFAULT`.
+- `STRING`.
+- `INTERPOLATION`.
+- `BLOCK_COMMENT`.
+- `HEREDOC`.
+- `EMBEDDED`.
 
-Kết quả phải đúng với quy tắc đã định nghĩa và thông báo lỗi cần trỏ đến vị trí mở vùng chưa đóng.
+The outcome must match the defined rules, and error messages must point to the opening location of the unclosed region.
 
-### 20.5. Kiểm thử vị trí nguồn
+### 20.5. Source location tests
 
-Đặt nội suy và escape sau nhiều dòng, sau tab và cạnh ký tự Unicode. Xác nhận span của token con vẫn trỏ đến đúng vị trí trong nguồn gốc.
+Place interpolations and escapes after multiple lines, after tabs, and next to Unicode characters. Verify that child token spans still point to the exact position in the original source.
 
-### 20.6. Kiểm thử hồi quy
+### 20.6. Regression tests
 
-Khi thêm mode mới hoặc thay delimiter, chạy lại các ví dụ của mode cũ. Một quy tắc mới trong DEFAULT không nên vô tình thay đổi cách đọc nội dung STRING hoặc COMMENT.
+When adding a new mode or changing delimiters, re-run test cases for existing modes. A new rule in `DEFAULT` should not accidentally alter how `STRING` or `COMMENT` content is read.
 
-## 21. Hiệu năng và khả năng phân tích tăng dần
+## 21. Performance and Incremental Analysis
 
-Nhiều mode có thể làm lexer phức tạp hơn, nhưng không nhất thiết làm nó chậm đáng kể nếu mỗi mode có tập quy tắc rõ ràng.
+Multiple modes can make the lexer more complex, though they do not necessarily slow it down noticeably if each mode has a clear rule set.
 
-### 21.1. Giữ mỗi mode nhỏ
+### 21.1. Keep each mode small
 
-Chỉ đưa những quy tắc cần thiết vào mode. Ví dụ, STRING không cần nhận diện toàn bộ từ khóa của DSL. Tập quy tắc nhỏ giúp lexer dễ tối ưu và tránh xung đột.
+Include only the necessary rules in a mode. For instance, `STRING` does not need to recognize all DSL keywords. Small rule sets make the lexer easier to optimize and avoid conflicts.
 
-### 21.2. Tránh backtracking không cần thiết
+### 21.2. Avoid unnecessary backtracking
 
-Nếu lexer phải thử nhiều cách phân tích một vùng dài, hiệu năng có thể giảm. Thiết kế delimiter rõ ràng, ưu tiên quy tắc xác định và dùng stack mode khi cần giúp giảm việc thử lại.
+If the lexer has to try multiple ways to scan a long region, performance can degrade. Designing clear delimiters, favoring deterministic rules, and using a mode stack when needed help reduce backtracking.
 
-### 21.3. Phân tích tăng dần trong editor
+### 21.3. Incremental analysis in editors
 
-Trong editor, người dùng có thể đang gõ dở chuỗi hoặc nội suy. Lexer cần xử lý nguồn chưa hoàn chỉnh mà không treo hoặc tạo quá nhiều lỗi dây chuyền.
+In an editor, users may be mid-way through typing a string or interpolation. The lexer needs to handle incomplete source without hanging or emitting excessive cascading errors.
 
-Một editor có thể lưu checkpoint gồm:
+An editor can store checkpoints containing:
 
-- Offset nguồn.
-- Mode hiện tại.
-- Stack mode.
-- Độ sâu ngoặc hoặc comment.
-- Các biến state như heredoc delimiter.
+- Source offset.
+- Current mode.
+- Mode stack.
+- Brace or comment depth.
+- State variables such as the heredoc delimiter.
 
-Khi người dùng sửa một đoạn, lexer có thể bắt đầu lại từ checkpoint trước vùng bị ảnh hưởng. Cách này chỉ nên triển khai khi nhu cầu tương tác và kích thước nguồn đủ lớn.
+When the user edits a segment, the lexer can restart from a checkpoint before the affected region. Implement this only when interactive requirements and source sizes warrant it.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common Design Mistakes
 
-### 22.1. Dùng một mode cho mọi loại nội dung
+### 22.1. Using one mode for all content types
 
-Nếu chuỗi, comment và ngôn ngữ nhúng đều được xử lý bằng cùng quy tắc, lexer có thể nhận diện sai từ khóa, delimiter và toán tử bên trong các vùng đó. Hãy tách mode khi quy tắc từ vựng thực sự khác nhau.
+If strings, comments, and embedded languages are processed by the same rules, the lexer can misrecognize keywords, delimiters, and operators inside those regions. Separate modes when lexical rules genuinely differ.
 
-### 22.2. Tạo quá nhiều mode
+### 22.2. Creating too many modes
 
-Nếu mỗi nonterminal của parser đều có một lexer mode riêng, thiết kế trở nên khó theo dõi và phụ thuộc quá chặt vào grammar. Chỉ tạo mode khi cách đọc ký tự thay đổi.
+If every parser nonterminal gets its own lexer mode, the design becomes hard to follow and too tightly coupled to the grammar. Create modes only when how characters are read changes.
 
-### 22.3. Quên khôi phục mode trước
+### 22.3. Forgetting to restore the prior mode
 
-Nếu vào STRING bằng switch nhưng kết thúc lại dùng pop, stack có thể rỗng hoặc quay về một mode không mong muốn. Cần thống nhất cách vào và ra.
+If you enter `STRING` with a switch yet exit with a pop, the stack could be empty or return to an unexpected mode. Standardize entry and exit mechanisms.
 
-### 22.4. Nhận diện delimiter trong mọi ngữ cảnh
+### 22.4. Recognizing delimiters in all contexts
 
-Dấu } trong SQL string hoặc comment không nên đóng vùng nhúng DSL. Delimiter ngoài chỉ có hiệu lực ở những mode được xác định.
+A `}` inside an SQL string or comment must not close a DSL embedded block. Outer delimiters are only active in defined modes.
 
-### 22.5. Không xử lý cấu trúc lồng
+### 22.5. Not handling nested structures
 
-Nếu nội suy có thể chứa object literal, kết thúc tại dấu } đầu tiên sẽ sai. Cần theo dõi độ sâu hoặc dùng parser để tìm delimiter ở cấp ngoài cùng.
+If interpolation can contain an object literal, closing on the first `}` will fail. Track depth or use a parser to locate the outermost delimiter.
 
-### 22.6. Không xác định hành vi EOF
+### 22.6. Leaving EOF behavior undefined
 
-Lexer có thể kết thúc trong STRING hoặc COMMENT mà không báo lỗi phù hợp. Mỗi mode cần quy tắc EOF rõ ràng.
+The lexer might reach the end inside `STRING` or `COMMENT` without reporting an appropriate error. Every mode needs explicit EOF rules.
 
-### 22.7. Gắn logic nghiệp vụ vào lexer
+### 22.7. Embedding business logic in the lexer
 
-Lexer không nên quyết định một khách hàng có quyền hay một đơn hàng có thể hủy. Đây là công việc của semantic analysis hoặc runtime. Mode chỉ nên điều khiển việc nhận diện token.
+The lexer should not decide whether a customer has permission or whether an order can be canceled. That belongs to semantic analysis or runtime. Modes should only control token recognition.
 
-### 22.8. Dựa vào tiền tố để nhận diện từ khóa
+### 22.8. Prefix-based keyword recognition
 
-Nếu mode hoặc rule nhận diện từ khóa chỉ dựa trên tiền tố, tên như thenValue có thể bị tách sai. Hãy nhận diện toàn bộ định danh rồi tra bảng từ khóa, hoặc dùng quy tắc ranh giới tương đương.
+If a keyword mode or rule matches by prefix alone, names like `thenValue` can be split erroneously. Recognize the full identifier then look up in a keyword table, or use equivalent boundary rules.
 
-## 23. Quy trình thiết kế lexer mode cho một DSL
+## 23. Process for Designing Lexer Modes for a DSL
 
-Có thể thực hiện theo các bước:
+Follow these steps:
 
-1. Liệt kê các vùng từ vựng trong DSL: mã chính, chuỗi, comment, template, nội suy và nội dung nhúng.
-2. Với mỗi vùng, liệt kê các token có thể xuất hiện và các ký tự đặc biệt.
-3. Xác định dấu mở, dấu đóng và điều kiện chuyển mode.
-4. Xác định vùng nào có thể lồng nhau và có cần stack hay không.
-5. Quy định cách xử lý escape, delimiter xuất hiện trong nội dung và EOF.
-6. Chọn token đầu ra: một token hoàn chỉnh, nhiều token thành phần hay token trên channel phụ.
-7. Xác định phần nào thuộc lexer, phần nào thuộc parser và phần nào thuộc semantic analysis.
-8. Viết bảng chuyển mode và mã giả trước khi triển khai.
-9. Tạo kiểm thử cho từng mode, từng chuyển đổi, cấu trúc lồng và lỗi.
-10. Ghi rõ các quy tắc trong đặc tả DSL để lexer, parser, formatter và editor có cùng cách hiểu.
+1. List lexical regions in the DSL: main code, strings, comments, templates, interpolation, and embedded content.
+2. For each region, list the tokens that can appear and any special characters.
+3. Define opening markers, closing markers, and mode transition conditions.
+4. Identify which regions can nest and whether a stack is required.
+5. Specify how to handle escapes, delimiters appearing in content, and EOF.
+6. Choose token output format: single complete token, multiple component tokens, or secondary-channel tokens.
+7. Clarify what belongs to the lexer, what belongs to the parser, and what belongs to semantic analysis.
+8. Write a mode transition table and pseudocode before implementation.
+9. Create tests for each mode, each transition, nesting, and errors.
+10. Document rules clearly in the DSL specification so the lexer, parser, formatter, and editor share the same understanding.
 
-## 24. Ví dụ tổng hợp: DSL mẫu thông báo
+## 24. Comprehensive Example: Notification Template DSL
 
-Giả sử DSL hỗ trợ:
+Suppose a DSL supports:
 
 ~~~text
 template "order_notice" {
@@ -992,107 +992,107 @@ template "order_notice" {
 }
 ~~~
 
-Lexer cần hỗ trợ:
+The lexer needs to support:
 
-- DEFAULT để đọc template, subject, body và dấu ngoặc cấu trúc.
-- STRING cho chuỗi một dòng.
-- MULTILINE_STRING cho nội dung nhiều dòng.
-- INTERPOLATION cho biểu thức được nhúng.
-- STRING con bên trong biểu thức nếu formatMoney hoặc biểu thức khác có literal chuỗi.
+- `DEFAULT` for reading `template`, `subject`, `body`, and structural braces.
+- `STRING` for single-line strings.
+- `MULTILINE_STRING` for multiline content.
+- `INTERPOLATION` for embedded expressions.
+- Child `STRING` inside expressions if `formatMoney` or other expressions contain string literals.
 
-### 24.1. Một đường chuyển mode
+### 24.1. A mode transition path
 
-Với subject:
+For `subject`:
 
 ~~~text
 subject "Order ${order.id} confirmed"
 ~~~
 
-Lexer có thể:
+The lexer can:
 
-1. Ở DEFAULT, nhận SUBJECT.
-2. Gặp dấu nháy và push STRING.
-3. Nhận STRING_TEXT("Order ").
-4. Gặp dấu mở nội suy và push INTERPOLATION.
-5. Nhận IDENTIFIER(order), DOT, IDENTIFIER(id).
-6. Gặp dấu đóng nội suy ở depth 0 và pop về STRING.
-7. Nhận STRING_TEXT(" confirmed").
-8. Gặp dấu nháy cuối và pop về DEFAULT.
+1. In `DEFAULT`, recognize `SUBJECT`.
+2. Encounter the quote and push `STRING`.
+3. Recognize `STRING_TEXT("Order ")`.
+4. Encounter the interpolation opener and push `INTERPOLATION`.
+5. Recognize `IDENTIFIER(order)`, `DOT`, `IDENTIFIER(id)`.
+6. Encounter the interpolation closer at depth 0 and pop back to `STRING`.
+7. Recognize `STRING_TEXT(" confirmed")`.
+8. Encounter the closing quote and pop back to `DEFAULT`.
 
-### 24.2. Nội dung nhiều dòng
+### 24.2. Multiline content
 
-Với body, lexer vào MULTILINE_STRING. Newline được giữ như nội dung thay vì kết thúc token. Khi gặp delimiter đóng, lexer phát token hoặc chuỗi thành phần rồi quay về DEFAULT.
+For `body`, the lexer enters `MULTILINE_STRING`. Newlines are preserved as content instead of terminating the token. Upon encountering the closing delimiter, the lexer emits the token or component sequence and returns to `DEFAULT`.
 
-### 24.3. Nội suy trong nội dung nhiều dòng
+### 24.3. Interpolation in multiline content
 
-Trong MULTILINE_STRING, nội suy vẫn có thể chuyển sang INTERPOLATION. Sau khi biểu thức kết thúc, lexer quay lại MULTILINE_STRING để tiếp tục giữ văn bản và newline.
+Inside `MULTILINE_STRING`, interpolation can still transition to `INTERPOLATION`. Once the expression finishes, the lexer returns to `MULTILINE_STRING` to continue preserving text and newlines.
 
-### 24.4. Kiểm tra kiểu nằm ở bước sau
+### 24.4. Type checking happens later
 
-Lexer chỉ tạo token cho order.total và lời gọi formatMoney. Parser xây biểu thức. Name resolver và type checker mới xác định order có kiểu Order, total có kiểu Money và formatMoney nhận kiểu đối số phù hợp hay không.
+The lexer only produces tokens for `order.total` and the `formatMoney` call. The parser constructs the expression. The name resolver and type checker then determine whether `order` has type `Order`, `total` has type `Money`, and `formatMoney` accepts the appropriate argument type.
 
-Ví dụ này cho thấy lexer mode quản lý cách đọc các vùng khác nhau, còn ý nghĩa của biểu thức được xử lý ở những giai đoạn tiếp theo.
+This example shows that lexer modes manage how different regions are read, whereas expression meaning is handled in subsequent stages.
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-Check Exercises
 
-### Bài 1: Xác định mode
+### Exercise 1: Identifying modes
 
-Một DSL có cú pháp:
+A DSL has the syntax:
 
 ~~~text
 message "Hello ${customer.name}"
 ~~~
 
-Hãy liệt kê các mode cần có và mô tả thời điểm lexer chuyển giữa chúng.
+List the required modes and describe when the lexer transitions between them.
 
-### Bài 2: Phân biệt mode và parser context
+### Exercise 2: Distinguishing mode and parser context
 
-Trong lời gọi:
+In the call:
 
 ~~~text
 sendEmail(customer.email, "Welcome")
 ~~~
 
-Hãy nêu việc nào thuộc lexer và việc nào thuộc parser. Giải thích vì sao parser biết đây là lời gọi hàm có hai đối số.
+Identify which responsibilities belong to the lexer and which belong to the parser. Explain how the parser knows this is a function call with two arguments.
 
-### Bài 3: Xử lý delimiter lồng
+### Exercise 3: Handling nested delimiters
 
-Nội suy dùng ${...}, nhưng biểu thức bên trong cho phép object literal có dấu ngoặc nhọn. Hãy mô tả cách lexer xác định dấu } nào kết thúc nội suy.
+Interpolation uses `${...}`, while expressions inside allow object literals with curly braces. Describe how the lexer determines which `}` terminates the interpolation.
 
-### Bài 4: Chuỗi lồng
+### Exercise 4: Nested strings
 
-Với:
+Given:
 
 ~~~text
 message "Result: ${format("done")}"
 ~~~
 
-Hãy mô tả stack mode sau mỗi lần gặp dấu nháy và delimiter nội suy.
+Describe the mode stack after encountering each quote and interpolation delimiter.
 
-### Bài 5: Comment nhiều dòng
+### Exercise 5: Multiline comments
 
-DSL dùng /* và */ cho comment. Hãy quyết định DSL có cho phép comment lồng nhau không, rồi mô tả state cần lưu và cách xử lý EOF.
+A DSL uses `/*` and `*/` for comments. Decide whether the DSL allows nested comments, then describe the state to store and how to handle EOF.
 
-### Bài 6: Ngôn ngữ nhúng
+### Exercise 6: Embedded languages
 
-Một DSL cho phép vùng SQL kết thúc bằng dấu }. Nội dung SQL có thể chứa dấu } trong string literal. Hãy đề xuất cách tránh kết thúc vùng nhúng quá sớm.
+A DSL allows an SQL region ending with `}`. The SQL content can contain `}` inside a string literal. Propose how to prevent closing the embedded region too early.
 
-### Bài 7: Heredoc
+### Exercise 7: Heredocs
 
-Thiết kế quy tắc cho literal nhiều dòng có delimiter do người dùng chọn. Xác định cách lưu delimiter, cách so khớp dòng kết thúc và cách báo lỗi nếu không tìm thấy.
+Design rules for a multiline literal with a user-selected delimiter. Specify how to store the delimiter, how to match the closing line, and how to report an error if not found.
 
-### Bài 8: Bảng chuyển mode
+### Exercise 8: Mode transition table
 
-Hãy lập bảng chuyển mode cho DEFAULT, STRING, INTERPOLATION và LINE_COMMENT. Mỗi hàng cần có mode hiện tại, dấu hiệu, hành động và mode tiếp theo.
+Create a mode transition table for `DEFAULT`, `STRING`, `INTERPOLATION`, and `LINE_COMMENT`. Each row must include current mode, trigger, action, and next mode.
 
-### Bài 9: Kiểm thử lỗi
+### Exercise 9: Error testing
 
-Đề xuất ít nhất năm trường hợp kiểm thử EOF hoặc delimiter sai trong các mode khác nhau. Nêu thông báo lỗi mong đợi.
+Propose at least five test cases for EOF or malformed delimiters across different modes. State the expected error messages.
 
-### Bài 10: Ranh giới trách nhiệm
+### Exercise 10: Boundary of responsibilities
 
-Một biểu thức trong nội suy tham chiếu đến order.unknownField. Hãy xác định lexer, parser, name resolver và type checker chịu trách nhiệm phần nào.
+An expression inside interpolation references `order.unknownField`. Identify what the lexer, parser, name resolver, and type checker are each responsible for.
 
-## Kết luận
+## Conclusion
 
-Chế độ lexer là cách chia bộ quy tắc từ vựng theo vùng nội dung, để cùng một ký tự có thể được nhận diện khác nhau tùy ngữ cảnh. Các mode thường gặp gồm DEFAULT, STRING, COMMENT, INTERPOLATION và vùng ngôn ngữ nhúng. Lexer chuyển mode khi gặp delimiter, có thể dùng switch hoặc stack push/pop để xử lý cấu trúc lồng nhau. Thiết kế tốt cần xác định rõ dấu mở/đóng, escape, EOF, token đầu ra và cách phục hồi lỗi. Lexer mode chỉ giải quyết cách đọc ký tự thành token; parser vẫn chịu trách nhiệm tổ chức token thành cấu trúc, còn phân giải tên và kiểm tra ngữ nghĩa xác định ý nghĩa của chúng. Khi ranh giới này rõ ràng, DSL có thể hỗ trợ cú pháp phong phú mà vẫn giữ lexer dễ hiểu và kiểm thử.
+Lexer modes divide lexical rules by content region so that the same character can be recognized differently depending on context. Common modes include `DEFAULT`, `STRING`, `COMMENT`, `INTERPOLATION`, and embedded language regions. The lexer switches modes when encountering delimiters, using either direct switches or a push/pop stack to handle nested constructs. A solid design clearly specifies opening/closing markers, escapes, EOF, token outputs, and error recovery. Lexer modes only govern how characters are read into tokens; the parser remains responsible for organizing tokens into structures, while name resolution and semantic analysis determine their meaning. When this boundary is clear, a DSL can support rich syntax while keeping the lexer understandable and testable.

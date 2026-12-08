@@ -1,474 +1,474 @@
-# Khảo sát mô hình hiện có và xác định khu vực nghiệp vụ cần ưu tiên
+# Surveying the Existing Model and Identifying Priority Business Areas
 
-Khi áp dụng Domain-Driven Design (DDD) vào một hệ thống đang vận hành, điểm bắt đầu không phải là vẽ lại toàn bộ kiến trúc hay thay database. Trước hết cần hiểu hệ thống hiện tại đang hỗ trợ công việc nào, những quy tắc nghiệp vụ đang nằm ở đâu, dữ liệu được tạo và sử dụng như thế nào, các bộ phận gọi cùng một khái niệm bằng những tên gì và thay đổi ở một khu vực sẽ ảnh hưởng đến những khu vực nào.
+When applying Domain-Driven Design (DDD) to a running system, the starting point is not redrawing the entire architecture or replacing the database. First, it is necessary to understand which work the current system supports, where business rules reside, how data is created and used, what different names teams use for the same concept, and how changes in one area affect other areas.
 
-Khảo sát mô hình hiện có là hoạt động kết hợp giữa tìm hiểu nghiệp vụ và điều tra kỹ thuật. Mục tiêu là dựng được bức tranh đủ tin cậy về quy trình, thuật ngữ, dữ liệu, quy tắc, ứng dụng, tích hợp và các điểm đau. Từ bức tranh đó, đội phát triển cùng chuyên gia nghiệp vụ xác định khu vực nào cần được cải tiến trước, khu vực nào có thể giữ nguyên tạm thời và những ranh giới nào có thể dùng để tách mô hình mới khỏi hệ thống cũ.
+Surveying the existing model is an activity that combines business discovery and technical investigation. The goal is to build a sufficiently reliable picture of processes, terminology, data, rules, applications, integrations, and pain points. From that picture, the development team and domain experts determine which area should be improved first, which area can remain as-is temporarily, and which boundaries can be used to separate the new model from the legacy system.
 
-Trong DDD, ưu tiên không đồng nghĩa với chọn module có nhiều dòng code nhất hoặc công nghệ cũ nhất. Một khu vực đáng ưu tiên thường có tác động kinh doanh đáng kể, đang gây khó khăn thực tế, có khả năng cải thiện đo lường được và có phạm vi đủ rõ để thay đổi an toàn. Ngược lại, một phần hệ thống quan trọng nhưng phụ thuộc dày đặc, dữ liệu chưa hiểu rõ hoặc chưa có cách chuyển đổi an toàn có thể cần giai đoạn khảo sát và giảm rủi ro trước khi tái cấu trúc.
+In DDD, priority does not equate to picking the module with the most lines of code or the oldest technology. A high-priority area typically has significant business impact, is causing practical difficulties, has measurable improvement potential, and has a clear enough scope to change safely. Conversely, an important part of the system with dense dependencies, poorly understood data, or no safe migration path may require a discovery and risk-reduction phase before refactoring.
 
-Bài viết trình bày cách khảo sát mô hình hiện tại, thu thập bằng chứng từ nghiệp vụ và code, nhận diện ranh giới domain, đánh giá mức độ đau và giá trị, xây dựng ma trận ưu tiên, rồi chuyển kết quả thành lộ trình cải tiến theo từng bước. Ví dụ xuyên suốt là một hệ thống thương mại điện tử lâu năm có các chức năng đặt hàng, quản lý kho, thanh toán, giao vận và chăm sóc khách hàng.
+This article presents how to survey the current model, gather evidence from business and code, identify domain boundaries, evaluate pain and value, build a priority matrix, and turn the results into an incremental improvement roadmap. The running example is a long-running e-commerce system with ordering, inventory management, payment, shipping, and customer support functions.
 
-## 1. Mục tiêu và phạm vi của cuộc khảo sát
+## 1. Objectives and Scope of the Survey
 
-Khảo sát hệ thống hiện có cần trả lời một số câu hỏi thực tế:
+Surveying an existing system needs to answer several practical questions:
 
-- Doanh nghiệp đang tạo ra giá trị qua những quy trình nào?
-- Những khái niệm nghiệp vụ quan trọng là gì và các nhóm có đang dùng chúng nhất quán không?
-- Quy tắc nghiệp vụ nằm trong code, database, cấu hình, spreadsheet hay kiến thức của nhân viên?
-- Những ứng dụng và module nào đang tham gia vào một quy trình?
-- Dữ liệu nào là nguồn có thẩm quyền cho từng khái niệm?
-- Những khu vực nào thay đổi thường xuyên, gây lỗi hoặc làm chậm công việc?
-- Khu vực nào có thể tách hoặc cải tiến với rủi ro chấp nhận được?
-- Làm thế nào để biết thay đổi đã đem lại kết quả tốt hơn?
+- Through which processes is the business creating value?
+- What are the key business concepts, and are teams using them consistently?
+- Do business rules live in code, the database, configuration, spreadsheets, or staff knowledge?
+- Which applications and modules participate in a process?
+- Which data is the authoritative source for each concept?
+- Which areas change frequently, cause errors, or slow down work?
+- Which areas can be separated or improved with acceptable risk?
+- How do we know that a change has delivered better results?
 
-Không nhất thiết phải khảo sát toàn bộ hệ thống với cùng độ sâu. Bắt đầu từ mục tiêu chuyển đổi, phạm vi sản phẩm và những vấn đề doanh nghiệp muốn giải quyết. Sau đó mở rộng khảo sát tới các hệ thống phụ thuộc trực tiếp.
+It is not necessary to survey the entire system to the same depth. Start from the transformation goals, product scope, and the problems the business wants to solve. Then expand the survey to directly dependent systems.
 
-### 1.1. Phân biệt khảo sát hệ thống với kiểm kê công nghệ
+### 1.1. Distinguishing a System Survey from a Technology Inventory
 
-Kiểm kê công nghệ thường ghi lại ngôn ngữ lập trình, framework, database, server, phiên bản và hạ tầng. Đây là dữ liệu hữu ích, nhưng chưa đủ để hiểu mô hình nghiệp vụ.
+A technology inventory usually records programming languages, frameworks, databases, servers, versions, and infrastructure. This is useful data, but it is not enough to understand the business model.
 
-Ví dụ, một ứng dụng Java có thể chứa cả logic đặt hàng, tính giá, giữ hàng và gửi thông tin vận chuyển. Một ứng dụng khác có thể chỉ là màn hình gọi API. Nếu chỉ nhìn sơ đồ triển khai, ta không biết quy tắc nào thuộc Ordering, quy tắc nào thuộc Inventory và ai chịu trách nhiệm cho quyết định cuối cùng.
+For example, a Java application might contain ordering logic, pricing, stock reservation, and shipping dispatch. Another application might just be a UI calling an API. Looking only at a deployment diagram does not tell us which rules belong to Ordering, which belong to Inventory, and who is responsible for the final decision.
 
-Khảo sát DDD cần kết hợp ba góc nhìn:
+A DDD survey must combine three perspectives:
 
-| Góc nhìn | Cần tìm hiểu | Bằng chứng thường gặp |
+| Perspective | What to investigate | Common evidence |
 |---|---|---|
-| Nghiệp vụ | Mục tiêu, quy trình, quy tắc, ngoại lệ, thuật ngữ | Phỏng vấn, workshop, tài liệu vận hành, quan sát công việc |
-| Dữ liệu và mô hình | Entity, quan hệ, trạng thái, nguồn dữ liệu, lịch sử thay đổi | Schema, query, báo cáo, event, file trao đổi |
-| Kỹ thuật và vận hành | Module, API, job, tích hợp, lỗi, phụ thuộc, triển khai | Source code, log, trace, dashboard, cấu hình, sơ đồ hệ thống |
+| Business | Goals, processes, rules, exceptions, terminology | Interviews, workshops, operational docs, job shadowing |
+| Data and model | Entities, relationships, states, data sources, change history | Schemas, queries, reports, events, exchange files |
+| Technical and operational | Modules, APIs, jobs, integrations, errors, dependencies, deployment | Source code, logs, traces, dashboards, configs, system diagrams |
 
-Ba góc nhìn phải được đối chiếu. Tài liệu nói một quy tắc, nhân viên thực hiện một cách khác và code có thể chứa một cách triển khai thứ ba. Sự khác biệt đó chính là phát hiện quan trọng của khảo sát.
+The three perspectives must be cross-checked. Documentation may state one rule, staff may perform another, and code may contain a third implementation. Those discrepancies are key findings of the survey.
 
-### 1.2. Xác định câu hỏi trước khi thu thập dữ liệu
+### 1.2. Define Questions Before Collecting Data
 
-Không nên mở đầu bằng yêu cầu đọc toàn bộ codebase. Cách đó dễ tạo ra một lượng ghi chú kỹ thuật lớn nhưng thiếu câu trả lời cho vấn đề kinh doanh.
+Do not start with a request to read the entire codebase. That approach easily produces a large volume of technical notes without answering business problems.
 
-Hãy viết các câu hỏi khảo sát gắn với mục tiêu. Ví dụ:
+Write survey questions tied to goals. For example:
 
-- Vì sao việc thay đổi chính sách giá mất nhiều tuần?
-- Tại sao số lượng tồn kho trên màn hình khác số lượng có thể bán?
-- Vì sao một đơn hàng bị hủy vẫn có thể được gửi sang hệ thống giao vận?
-- Khi đổi thông tin khách hàng, bộ phận nào cần cập nhật dữ liệu và ở đâu?
-- Những thay đổi nào thường làm hỏng quy trình thanh toán?
+- Why does changing a pricing policy take weeks?
+- Why does the inventory quantity on screen differ from the sellable quantity?
+- Why can a cancelled order still be sent to the shipping system?
+- When customer information changes, which department needs to update the data and where?
+- Which changes frequently break the payment process?
 
-Câu hỏi tốt giúp xác định đúng người cần phỏng vấn, dữ liệu cần xem và code path cần điều tra.
+Good questions help identify the right people to interview, the data to inspect, and the code paths to investigate.
 
-### 1.3. Định nghĩa đầu ra của khảo sát
+### 1.3. Define the Survey Outputs
 
-Một cuộc khảo sát có ích cần tạo ra các sản phẩm cụ thể:
+A useful survey needs to produce concrete artifacts:
 
-1. Bản đồ capability hoặc quy trình nghiệp vụ ở mức phù hợp.
-2. Bảng thuật ngữ và các khái niệm đang có nhiều nghĩa.
-3. Danh sách quy tắc nghiệp vụ, ngoại lệ và nơi chúng đang được thực thi.
-4. Bản đồ ứng dụng, module, dữ liệu và tích hợp liên quan.
-5. Danh sách điểm đau có bằng chứng và ảnh hưởng.
-6. Các vùng domain hoặc bounded context giả định cần xác minh.
-7. Ma trận đánh giá và thứ tự ưu tiên đề xuất.
-8. Các rủi ro, phụ thuộc và câu hỏi còn chưa được trả lời.
-9. Lộ trình khám phá hoặc cải tiến tiếp theo với tiêu chí thành công.
+1. A business capability or process map at an appropriate level.
+2. A glossary and concepts that currently have multiple meanings.
+3. A list of business rules, exceptions, and where they are enforced.
+4. A map of related applications, modules, data, and integrations.
+5. A list of pain points with evidence and impact.
+6. Hypothesized domain areas or bounded contexts to verify.
+7. An evaluation matrix and proposed priority order.
+8. Risks, dependencies, and unanswered questions.
+9. A roadmap for further discovery or improvement with success criteria.
 
-Các đầu ra này là bản đồ làm việc, không phải chân lý bất biến. Chúng cần được cập nhật khi nhóm hiểu thêm nghiệp vụ.
+These outputs are working maps, not immutable truths. They need to be updated as the team learns more about the domain.
 
-## 2. Bắt đầu từ mục tiêu kinh doanh và capability
+## 2. Start from Business Goals and Capabilities
 
-DDD hướng sự chú ý vào domain và cách doanh nghiệp tạo giá trị. Vì vậy, hãy bắt đầu từ khả năng doanh nghiệp cần có, thay vì từ danh sách package hoặc bảng database.
+DDD directs attention to the domain and how the business creates value. Therefore, start from what capabilities the business needs, rather than from a list of packages or database tables.
 
-Business capability mô tả doanh nghiệp có khả năng làm gì, tương đối ổn định theo thời gian. Ví dụ trong thương mại điện tử:
+A business capability describes what the business is able to do and is relatively stable over time. Examples in e-commerce:
 
-- Quản lý danh mục sản phẩm.
-- Định giá và áp dụng khuyến mãi.
-- Tiếp nhận và quản lý đơn hàng.
-- Quản lý tồn kho và giữ hàng.
-- Xử lý thanh toán và hoàn tiền.
-- Tổ chức giao hàng.
-- Quản lý khách hàng và chăm sóc sau bán.
+- Product catalog management.
+- Pricing and promotion application.
+- Order intake and management.
+- Inventory and reservation management.
+- Payment and refund processing.
+- Delivery organization.
+- Customer management and post-sale support.
 
-Capability không nhất thiết tương ứng một service, một team hay một database. Đây là góc nhìn giúp tổ chức khảo sát và trao đổi với doanh nghiệp.
+A capability does not necessarily correspond one-to-one with a service, a team, or a database. It is a lens to organize the survey and communicate with the business.
 
-### 2.1. Phân biệt capability với quy trình
+### 2.1. Distinguish Capabilities from Processes
 
-Capability trả lời doanh nghiệp có khả năng gì; quy trình mô tả một chuỗi hoạt động để hoàn thành một mục tiêu.
+A capability answers what the business can do; a process describes a sequence of activities to accomplish a goal.
 
-Ví dụ:
+For example:
 
-- Capability: quản lý đơn hàng.
-- Quy trình: tiếp nhận đơn, xác nhận thông tin, kiểm tra điều kiện, giữ hàng, xác nhận đơn và theo dõi trạng thái.
+- Capability: order management.
+- Process: receive order, verify info, check conditions, reserve stock, confirm order, and track status.
 
-Một quy trình có thể đi qua nhiều capability. Việc đặt đơn có thể dùng năng lực định giá, kiểm tra tồn kho, thanh toán và giao vận. Không nên ép toàn bộ chuỗi thành một capability duy nhất.
+A process can span multiple capabilities. Placing an order may use pricing, inventory check, payment, and shipping capabilities. Do not force the entire chain into a single capability.
 
-### 2.2. Xác định capability cốt lõi và hỗ trợ
+### 2.2. Identify Core and Supporting Capabilities
 
-Có thể phân loại sơ bộ:
+A rough classification can be made:
 
-- **Core domain:** năng lực tạo lợi thế cạnh tranh hoặc quyết định cách doanh nghiệp khác biệt trên thị trường.
-- **Supporting subdomain:** năng lực cần thiết để vận hành nhưng không phải nguồn khác biệt chính.
-- **Generic subdomain:** bài toán phổ biến có thể dùng giải pháp chuẩn hoặc dịch vụ bên ngoài.
+- **Core domain:** capabilities that create competitive advantage or determine how the business differentiates itself in the market.
+- **Supporting subdomain:** capabilities necessary to operate but not a primary source of differentiation.
+- **Generic subdomain:** common problems that can use standard solutions or external services.
 
-Phân loại này phụ thuộc chiến lược doanh nghiệp, không phụ thuộc độ phức tạp code. Một hệ thống tính giá có thể là Core Domain với nhà bán lẻ có chính sách giá độc đáo, nhưng chỉ là Generic Subdomain ở doanh nghiệp dùng giá cố định.
+This classification depends on business strategy, not code complexity. A pricing system may be a Core Domain for a retailer with unique pricing policies, yet only a Generic Subdomain in a business using fixed prices.
 
-### 2.3. Dùng capability map để định hướng khảo sát
+### 2.3. Use a Capability Map to Guide the Survey
 
-Bản đồ đơn giản:
+A simple map:
 
 ```mermaid
 flowchart TB
-    A["Thương mại điện tử"]
-    A --> B["Danh mục và nội dung"]
-    A --> C["Định giá và khuyến mãi"]
-    A --> D["Đơn hàng"]
-    A --> E["Tồn kho"]
-    A --> F["Thanh toán"]
-    A --> G["Giao vận"]
-    A --> H["Khách hàng và chăm sóc"]
+    A["E-commerce"]
+    A --> B["Catalog and Content"]
+    A --> C["Pricing and Promotions"]
+    A --> D["Ordering"]
+    A --> E["Inventory"]
+    A --> F["Payment"]
+    A --> G["Shipping"]
+    A --> H["Customer and Support"]
 ```
 
-Sơ đồ này chỉ là khung ban đầu. Workshop với các bộ phận sẽ làm rõ capability thực tế, ranh giới trách nhiệm và những chỗ chồng lấn. Không nên biến một sơ đồ chung thành kiến trúc đích khi chưa có bằng chứng.
+This diagram is only an initial frame. Workshops with departments will clarify actual capabilities, responsibility boundaries, and overlaps. Do not turn a generic diagram into a target architecture before having evidence.
 
-## 3. Thu thập hiểu biết từ chuyên gia nghiệp vụ
+## 3. Gather Insights from Domain Experts
 
-Mô hình hiện tại thường chứa nhiều quy tắc không được ghi trong tài liệu. Một số quy tắc chỉ tồn tại trong cách nhân viên xử lý ngoại lệ hoặc trong thỏa thuận giữa các bộ phận.
+The current model often contains many rules that are not written in documentation. Some rules exist only in how staff handle exceptions or in agreements between departments.
 
-### 3.1. Phỏng vấn theo công việc thực tế
+### 3.1. Interview Around Real Work
 
-Thay vì hỏi chung quy trình đặt hàng hoạt động thế nào, hãy yêu cầu người tham gia kể lại một trường hợp cụ thể:
+Instead of asking generally how the ordering process works, ask participants to walk through a concrete case:
 
-- Đơn được tạo từ kênh nào?
-- Ai hoặc hệ thống nào xác nhận đơn?
-- Điều gì xảy ra nếu sản phẩm hết hàng?
-- Khi khách đổi địa chỉ sau khi thanh toán thì ai quyết định?
-- Khi payment gateway timeout, nhân viên kiểm tra điều gì?
-- Khi một phần đơn đã giao nhưng phần khác chưa giao, trạng thái được thể hiện ra sao?
+- From which channel is the order created?
+- Who or which system confirms the order?
+- What happens if a product is out of stock?
+- When a customer changes the address after payment, who decides?
+- When the payment gateway times out, what do staff check?
+- When part of an order has been delivered and another part has not, how is the status represented?
 
-Trường hợp bình thường giúp hiểu happy path; trường hợp ngoại lệ thường làm lộ quy tắc quan trọng nhất.
+Normal cases help explain the happy path; exception cases often expose the most important rules.
 
-### 3.2. Quan sát người dùng thực hiện công việc
+### 3.2. Observe Users Performing Their Work
 
-Tài liệu quy trình có thể đã lỗi thời. Quan sát nhân viên thao tác trên màn hình, spreadsheet, email và công cụ nội bộ giúp phát hiện:
+Process documentation may be outdated. Observing staff working across screens, spreadsheets, emails, and internal tools helps uncover:
 
-- Bước nào phải nhập lại dữ liệu.
-- Bước nào cần gọi điện hoặc xin phê duyệt thủ công.
-- Trạng thái nào nhân viên tự suy ra vì hệ thống không thể hiện.
-- Có file riêng được dùng làm nguồn dữ liệu thay thế không.
-- Nhân viên có workaround nào để tránh lỗi hệ thống.
+- Which steps require re-entering data.
+- Which steps require phone calls or manual approvals.
+- Which states staff infer themselves because the system does not represent them.
+- Whether separate files are used as an alternative data source.
+- What workarounds staff use to avoid system bugs.
 
-Workaround lặp đi lặp lại là tín hiệu về khoảng trống của mô hình hoặc quy trình. Không nên vội kết luận nhân viên làm sai; có thể hệ thống chưa phản ánh đúng công việc thực tế.
+Repeated workarounds are signals of gaps in the model or process. Do not rush to conclude that staff are doing it wrong; the system may not reflect actual work yet.
 
-### 3.3. Dùng ví dụ và câu chuyện thay vì chỉ hỏi định nghĩa
+### 3.3. Use Examples and Stories Instead of Only Asking for Definitions
 
-Nếu các nhóm bất đồng về nghĩa của “đơn đã xác nhận”, hãy hỏi họ đưa ra ví dụ:
+If teams disagree on the meaning of "confirmed order", ask them to give examples:
 
-- Đã kiểm tra địa chỉ nhưng chưa giữ hàng thì có phải xác nhận không?
-- Payment đã được authorize nhưng kho chưa giữ hàng thì đơn ở trạng thái nào?
-- Một phần hàng đã được giao thì đơn được coi là hoàn tất hay chưa?
+- If the address has been checked but stock has not been reserved, is it confirmed?
+- If payment has been authorized but the warehouse has not reserved stock, what state is the order in?
+- If part of the goods has been delivered, is the order considered complete?
 
-Ví dụ cụ thể giúp phân biệt các trạng thái có vẻ giống nhau và tìm ra nơi cần mô hình hóa riêng.
+Concrete examples help distinguish seemingly similar states and find places that need separate modeling.
 
-### 3.4. Ghi lại thuật ngữ, từ đồng nghĩa và từ mơ hồ
+### 3.4. Record Terms, Synonyms, and Ambiguous Words
 
-Tạo glossary ban đầu:
+Create an initial glossary:
 
-| Thuật ngữ | Nhóm sử dụng | Ý nghĩa hiện tại | Câu hỏi cần xác minh |
+| Term | Group using it | Current meaning | Question to verify |
 |---|---|---|---|
-| Đơn mới | Bán hàng | Đơn vừa được tiếp nhận | Đã kiểm tra điều kiện chưa? |
-| Đơn xác nhận | Vận hành | Có thể đang chờ giữ hàng hoặc đã giữ hàng | Xác nhận ở bước nào? |
-| Hàng giữ chỗ | Kho | Số lượng tạm dành cho đơn | Khi nào hết hạn? |
-| Thanh toán thành công | Tài chính | Có thể là authorize hoặc capture | Gateway trả trạng thái nào? |
-| Đã giao | Giao vận | Đơn vị vận chuyển báo đã giao | Có cần khách xác nhận nhận hàng? |
+| New order | Sales | Order just received | Have conditions been checked? |
+| Confirmed order | Operations | May be waiting for stock reservation or already reserved | At which step does confirmation occur? |
+| Reserved stock | Warehouse | Quantity temporarily held for an order | When does it expire? |
+| Payment succeeded | Finance | Could mean authorize or capture | Which status does the gateway return? |
+| Delivered | Shipping | Carrier reports delivered | Is customer delivery confirmation needed? |
 
-Một từ có nhiều nghĩa không nhất thiết là lỗi. Trong các Bounded Context khác nhau, cùng một từ có thể có mô hình riêng. Điều quan trọng là nhận diện và ghi rõ ngữ cảnh sử dụng.
+A word having multiple meanings is not necessarily a bug. In different Bounded Contexts, the same word can have separate models. What matters is identifying and documenting the context of use.
 
-### 3.5. Tổ chức Event Storming hoặc workshop quy trình
+### 3.5. Run Event Storming or Process Workshops
 
-Event Storming có thể giúp nhóm khám phá luồng sự kiện nghiệp vụ theo thời gian. Bắt đầu với các sự kiện đã xảy ra như OrderPlaced, StockReserved, PaymentAuthorized và ShipmentDispatched. Sau đó hỏi command nào tạo ra event, actor nào kích hoạt, policy nào phản ứng và dữ liệu nào cần có.
+Event Storming can help a team explore business event flows over time. Start with events that have occurred such as OrderPlaced, StockReserved, PaymentAuthorized, and ShipmentDispatched. Then ask which command produces the event, which actor triggers it, which policy reacts, and what data is needed.
 
-Workshop giúp tìm:
+Workshops help find:
 
-- Sự kiện quan trọng.
-- Quyết định và quy tắc.
-- Điểm chờ hoặc xử lý bất đồng bộ.
-- Hệ thống hoặc bộ phận tham gia.
-- Chỗ có nhiều cách hiểu.
-- Các bước thủ công hoặc ngoại lệ.
+- Key events.
+- Decisions and rules.
+- Waiting points or asynchronous processing.
+- Participating systems or departments.
+- Places with multiple interpretations.
+- Manual steps or exceptions.
 
-Không cần hoàn thành một bản Event Storming toàn doanh nghiệp trước khi ưu tiên. Có thể dùng workshop ngắn cho quy trình đang gây đau nhất.
+You do not need to finish a company-wide Event Storming before prioritizing. A short workshop can be used for the most painful process.
 
-## 4. Điều tra codebase và cấu trúc kỹ thuật
+## 4. Investigate the Codebase and Technical Structure
 
-Sau khi có bức tranh nghiệp vụ ban đầu, hãy truy dấu cách hệ thống hiện thực hóa các khái niệm đó.
+After having an initial business picture, trace how the system implements those concepts.
 
-### 4.1. Lần theo một use case từ đầu đến cuối
+### 4.1. Trace a Use Case End-to-End
 
-Chọn một hành động có ý nghĩa, ví dụ đặt đơn, rồi truy vết:
+Pick a meaningful action, such as placing an order, and trace:
 
-1. API hoặc giao diện nào tiếp nhận yêu cầu?
-2. Controller hoặc message handler gọi service nào?
-3. Quy tắc nằm trong Aggregate, service hay rải trong nhiều lớp?
-4. Repository nào đọc và ghi dữ liệu?
-5. Có gọi database procedure, trigger hoặc job nền không?
-6. Có gửi message hoặc gọi hệ thống bên ngoài không?
-7. Trạng thái được cập nhật ở những bảng nào?
-8. Lỗi được xử lý và retry ở đâu?
+1. Which API or UI receives the request?
+2. Which service does the controller or message handler call?
+3. Do rules live in an Aggregate, a service, or scattered across multiple layers?
+4. Which repository reads and writes the data?
+5. Are database procedures, triggers, or background jobs invoked?
+6. Are messages sent or external systems called?
+7. In which tables is state updated?
+8. Where are errors handled and retried?
 
-Một sơ đồ sequence cho đường đi thực tế có thể hữu ích hơn sơ đồ package tổng quát.
+A sequence diagram of the actual execution path can be more useful than a general package diagram.
 
-### 4.2. Tìm quy tắc bị ẩn trong code
+### 4.2. Find Hidden Rules in Code
 
-Quy tắc nghiệp vụ có thể xuất hiện dưới dạng:
+Business rules can appear as:
 
-- Điều kiện if/else trong Service.
-- SQL procedure hoặc trigger.
-- Constraint trong database.
-- Feature flag hoặc cấu hình.
-- Bảng mã trạng thái.
-- Job chạy định kỳ.
-- Quy tắc mapping trong API adapter.
-- Logic được sao chép trong nhiều module.
+- `if/else` conditions in Services.
+- SQL procedures or triggers.
+- Database constraints.
+- Feature flags or configuration.
+- Status code tables.
+- Scheduled jobs.
+- Mapping rules in API adapters.
+- Logic duplicated across multiple modules.
 
-Đừng chỉ tìm class có tên Order hoặc Inventory. Hãy tìm các điều kiện và cập nhật dữ liệu liên quan đến quy trình đã được chuyên gia mô tả.
+Do not only look for classes named Order or Inventory. Search for conditions and data updates related to the process described by experts.
 
-### 4.3. Kiểm tra schema và dữ liệu thực tế
+### 4.3. Inspect the Schema and Actual Data
 
-Schema cho biết cấu trúc lưu trữ, nhưng không luôn nói được semantics. Cần xem:
+The schema shows storage structure, but does not always express semantics. Examine:
 
-- Primary key và foreign key.
-- Unique constraint và check constraint.
-- Cột trạng thái, cột thời gian và soft-delete flag.
-- Bảng lịch sử hoặc audit.
-- Quan hệ một-nhiều và các bảng nối.
-- Dữ liệu trùng, null hoặc giá trị không hợp lệ.
-- Các cột có tên khác nhau nhưng lưu cùng khái niệm.
+- Primary keys and foreign keys.
+- Unique constraints and check constraints.
+- Status columns, timestamp columns, and soft-delete flags.
+- History or audit tables.
+- One-to-many relationships and join tables.
+- Duplicate, null, or invalid data.
+- Columns with different names storing the same concept.
 
-Dữ liệu thực tế có thể cho thấy trạng thái nào hiếm khi được dùng, field nào luôn null hoặc cùng một khách hàng có nhiều ID. Đây là manh mối để điều tra, không phải kết luận tự động về quy tắc nghiệp vụ.
+Actual data can show which states are rarely used, which fields are always null, or whether the same customer has multiple IDs. These are clues for investigation, not automatic conclusions about business rules.
 
-Khi dữ liệu có thông tin cá nhân hoặc nhạy cảm, chỉ dùng mẫu dữ liệu được phép và ẩn danh hóa theo chính sách của tổ chức. Không cần sao chép toàn bộ dữ liệu production về máy phát triển để khảo sát.
+When data contains personal or sensitive information, use only authorized data samples and anonymize according to organizational policy. There is no need to copy all production data to a developer machine for surveying.
 
-### 4.4. Lập bản đồ tích hợp và phụ thuộc
+### 4.4. Map Integrations and Dependencies
 
-Với mỗi API, message, file hoặc database link, ghi lại:
+For each API, message, file, or database link, record:
 
-- Bên gửi và bên nhận.
-- Mục đích nghiệp vụ.
-- Contract hoặc schema.
-- Tần suất và thời điểm trao đổi.
-- Cơ chế đồng bộ hay bất đồng bộ.
-- Nguồn dữ liệu có thẩm quyền.
-- Cách retry, timeout và xử lý lỗi.
-- Ai sở hữu contract và có thể thay đổi nó.
+- Sender and receiver.
+- Business purpose.
+- Contract or schema.
+- Frequency and timing of exchange.
+- Synchronous or asynchronous mechanism.
+- Authoritative data source.
+- Retry, timeout, and error-handling behavior.
+- Who owns the contract and can change it.
 
-Một module có ít code nhưng được nhiều hệ thống phụ thuộc có thể có rủi ro chuyển đổi cao. Bản đồ phụ thuộc giúp tránh đánh giá ưu tiên chỉ dựa vào kích thước hoặc mức đau.
+A module with little code but many dependent systems can carry high migration risk. A dependency map helps avoid prioritizing based only on size or pain level.
 
-### 4.5. Dùng log và trace để kiểm chứng
+### 4.5. Use Logs and Traces for Verification
 
-Log, metric và distributed trace có thể trả lời:
+Logs, metrics, and distributed traces can answer:
 
-- Một yêu cầu đi qua bao nhiêu module?
-- API nào có tỷ lệ lỗi cao?
-- Job nào thường chạy quá hạn?
-- Database nào là nút thắt?
-- Timeout xảy ra trước hay sau khi ghi dữ liệu?
-- Một thao tác có bị xử lý lặp không?
+- How many modules does a request pass through?
+- Which APIs have high error rates?
+- Which jobs frequently overrun?
+- Which database is a bottleneck?
+- Do timeouts occur before or after data writes?
+- Is an operation processed repeatedly?
 
-Dữ liệu vận hành giúp định lượng vấn đề. Nhưng log chỉ cho thấy những gì hệ thống ghi lại; nếu một quy tắc không có instrumentation, cần phỏng vấn hoặc đọc code để hiểu.
+Operational data helps quantify problems. However, logs only show what the system records; if a rule lacks instrumentation, interviews or code reading are required to understand it.
 
-## 5. Dựng bản đồ mô hình hiện có
+## 5. Build a Map of the Current Model
 
-Sau khi thu thập dữ liệu, hãy tổng hợp thành một bản đồ có thể trao đổi giữa nghiệp vụ và kỹ thuật.
+After collecting data, synthesize it into a map that business and engineering can discuss together.
 
-### 5.1. Bản đồ khái niệm và trách nhiệm
+### 5.1. Map Concepts and Responsibilities
 
-Với từng khu vực, ghi:
+For each area, record:
 
-- Mục tiêu nghiệp vụ.
-- Các khái niệm chính.
-- Hành động và trạng thái quan trọng.
-- Quy tắc quyết định.
-- Người hoặc bộ phận chịu trách nhiệm.
-- Ứng dụng và module liên quan.
-- Dữ liệu được tạo, đọc và cập nhật.
-- Các hệ thống phụ thuộc.
+- Business goal.
+- Core concepts.
+- Key actions and states.
+- Decision rules.
+- Responsible person or department.
+- Related applications and modules.
+- Data created, read, and updated.
+- Dependent systems.
 
-Ví dụ:
+Example:
 
-| Khu vực | Khái niệm chính | Quyết định quan trọng | Hệ thống hiện tại |
+| Area | Key concepts | Key decisions | Current system |
 |---|---|---|---|
-| Ordering | Order, OrderLine, OrderStatus | Có thể đặt/hủy đơn không? | Order module trong monolith |
-| Inventory | StockItem, Reservation | Có đủ hàng để giữ không? | Warehouse service và DB kho |
-| Payment | Payment, Authorization, Refund | Khoản tiền đã được authorize/capture chưa? | Payment adapter |
-| Shipping | Shipment, Tracking | Kiện hàng đang ở đâu? | Logistics integration |
+| Ordering | Order, OrderLine, OrderStatus | Can the order be placed/cancelled? | Order module in monolith |
+| Inventory | StockItem, Reservation | Is there enough stock to reserve? | Warehouse service and inventory DB |
+| Payment | Payment, Authorization, Refund | Has the amount been authorized/captured? | Payment adapter |
+| Shipping | Shipment, Tracking | Where is the parcel? | Logistics integration |
 
-Bảng này là giả thuyết ban đầu. Cần xác minh quyền sở hữu và nghĩa của từng khái niệm với các nhóm.
+This table is an initial hypothesis. Ownership and the meaning of each concept must be verified with the teams.
 
-### 5.2. Phân biệt mô hình logic với sơ đồ triển khai
+### 5.2. Distinguish the Logical Model from the Deployment Diagram
 
-Một Bounded Context có thể đang nằm trong một package của monolith, một database dùng chung hoặc nhiều ứng dụng. Ngược lại, một ứng dụng có thể chứa nhiều Bounded Context.
+A Bounded Context may reside inside a monolith package, a shared database, or multiple applications. Conversely, a single application may contain multiple Bounded Contexts.
 
-Không suy ra bounded context từ tên service, repository hoặc database schema. Ranh giới context được xác định bởi ngôn ngữ, mô hình và trách nhiệm nghiệp vụ; deployment boundary là một quyết định kỹ thuật có thể thay đổi sau.
+Do not infer bounded contexts from service, repository, or database schema names. Context boundaries are determined by language, model, and business responsibility; deployment boundaries are a technical decision that can change later.
 
-### 5.3. Nhận diện mô hình trùng lặp và mô hình dùng chung quá mức
+### 5.3. Identify Duplicated Models and Over-Shared Models
 
-Dấu hiệu thường gặp:
+Common signs:
 
-- Cùng class Customer được dùng cho bán hàng, hỗ trợ, hóa đơn và giao vận.
-- Một enum Status có quá nhiều giá trị phục vụ nhiều quy trình.
-- Một service có trách nhiệm cập nhật dữ liệu của nhiều capability.
-- Một bảng chung lưu trạng thái của nhiều loại tài nguyên.
-- Các module phải biết field nội bộ của nhau.
-- Một thay đổi nhỏ ở một khu vực buộc nhiều nhóm release cùng lúc.
+- The same `Customer` class is used for sales, support, billing, and shipping.
+- A `Status` enum has too many values serving multiple processes.
+- One service is responsible for updating data across multiple capabilities.
+- A shared table stores states for multiple resource types.
+- Modules must know each other's internal fields.
+- A small change in one area forces multiple teams to release together.
 
-Những dấu hiệu này có thể cho thấy ranh giới domain chưa rõ. Tuy nhiên, chia sẻ dữ liệu hoặc code không tự động là sai. Cần xem các nhóm có thật sự chia sẻ cùng ngôn ngữ và cùng quy tắc hay chỉ đang dùng chung một cấu trúc kỹ thuật.
+These signs may indicate unclear domain boundaries. However, sharing data or code is not automatically wrong. Check whether teams truly share the same language and rules or are merely sharing a technical structure.
 
-### 5.4. Ghi lại điểm chưa chắc chắn
+### 5.4. Record Areas of Uncertainty
 
-Mỗi phát hiện nên có trạng thái:
+Each finding should have a status:
 
-- Đã xác minh bằng nhiều nguồn.
-- Có bằng chứng nhưng cần chuyên gia xác nhận.
-- Giả thuyết cần khảo sát thêm.
-- Chưa có dữ liệu.
+- Verified by multiple sources.
+- Supported by evidence but needs expert confirmation.
+- Hypothesis requiring further investigation.
+- No data yet.
 
-Ví dụ: “Order module đang sở hữu giá bán cuối cùng” có thể được suy ra từ code, nhưng chuyên gia Pricing cần xác nhận chính sách giá và thời điểm chốt giá. Ghi rõ độ tin cậy giúp tránh biến suy đoán thành kiến trúc đích.
+For example: "The Order module owns the final selling price" may be inferred from code, but a Pricing expert must confirm the pricing policy and price-lock timing. Clearly marking confidence levels avoids turning guesses into target architecture.
 
-## 6. Nhận diện khu vực nghiệp vụ cần cải tiến
+## 6. Identify Business Areas Needing Improvement
 
-Không phải mọi khu vực có code cũ đều cần chuyển đổi trước. Ưu tiên nên dựa trên ảnh hưởng kinh doanh, mức đau, cơ hội cải thiện, độ sẵn sàng và rủi ro.
+Not every area with old code needs to be migrated first. Prioritization should be based on business impact, pain level, improvement opportunity, readiness, and risk.
 
-### 6.1. Dấu hiệu một khu vực đang gây đau
+### 6.1. Signs an Area Is Causing Pain
 
-Một khu vực có thể đáng chú ý khi:
+An area may deserve attention when:
 
-- Thay đổi chính sách mất nhiều thời gian hoặc thường xuyên gây lỗi.
-- Nhiều nhóm phải phối hợp thủ công để hoàn thành một công việc.
-- Quy tắc nghiệp vụ bị sao chép hoặc mâu thuẫn giữa các module.
-- Dữ liệu không đáng tin hoặc phải đối chiếu bằng spreadsheet.
-- Tỷ lệ lỗi, hoàn tiền hoặc xử lý thủ công cao.
-- Không thể thử nghiệm một tính năng mới mà không ảnh hưởng hệ thống khác.
-- Một nhóm chuyên gia phải giải thích lại cùng một quy tắc cho nhiều đội.
-- Hệ thống phụ thuộc vào một vài cá nhân nắm kiến thức không được ghi lại.
+- Policy changes take a long time or frequently cause bugs.
+- Multiple teams must coordinate manually to complete a task.
+- Business rules are duplicated or contradictory across modules.
+- Data is unreliable or must be reconciled with spreadsheets.
+- Error, refund, or manual handling rates are high.
+- A new feature cannot be experimented on without affecting other systems.
+- A group of experts has to re-explain the same rule to multiple teams.
+- The system depends on a few individuals holding undocumented knowledge.
 
-### 6.2. Đánh giá tác động kinh doanh
+### 6.2. Assess Business Impact
 
-Hãy gắn điểm đau với kết quả đo được hoặc hậu quả cụ thể:
+Tie pain points to measurable outcomes or concrete consequences:
 
-- Mất doanh thu do đơn không hoàn tất.
-- Chi phí nhân sự cho xử lý thủ công.
-- Thời gian đưa chính sách giá mới ra thị trường.
-- Tỷ lệ giao hàng trễ do giữ hàng sai.
-- Số lần đối soát thanh toán thất bại.
-- Thời gian cần để khắc phục một sự cố.
-- Mức độ ảnh hưởng tới khách hàng hoặc nghĩa vụ pháp lý.
+- Lost revenue due to incomplete orders.
+- Staffing cost for manual processing.
+- Time to bring a new pricing policy to market.
+- Late delivery rate due to incorrect stock reservation.
+- Number of failed payment reconciliations.
+- Time needed to resolve an incident.
+- Impact on customers or regulatory obligations.
 
-Nếu chưa có số liệu, ghi rõ đây là ước lượng và đề xuất cách đo. Không tạo số liệu giả chỉ để điền vào bảng ưu tiên.
+If metrics are not yet available, clearly mark them as estimates and propose a way to measure them. Do not fabricate numbers just to fill in a priority table.
 
-### 6.3. Phân biệt mức đau với mức ưu tiên
+### 6.3. Distinguish Pain Level from Priority Level
 
-Một module có thể rất khó chịu nhưng ít quan trọng đối với chiến lược hiện tại. Một capability khác có thể chưa phát sinh nhiều sự cố nhưng đang là nút thắt khiến doanh nghiệp không thể triển khai sản phẩm mới.
+A module may be very unpleasant to work with yet have low importance to current strategy. Another capability may not have caused many incidents yet, but is a bottleneck preventing the business from launching a new product.
 
-Ưu tiên cần xem cả:
+Prioritization needs to consider all of:
 
-- Giá trị kinh doanh nếu cải thiện.
-- Mức độ đau hiện tại.
-- Tính cấp bách hoặc nghĩa vụ bắt buộc.
-- Khả năng giải quyết bằng thay đổi có kiểm soát.
-- Phụ thuộc và rủi ro.
-- Khả năng đo kết quả.
+- Business value if improved.
+- Current pain level.
+- Urgency or mandatory obligations.
+- Solvability through controlled change.
+- Dependencies and risks.
+- Ability to measure outcomes.
 
-Không nên lấy số bug hoặc số dòng code làm đại diện duy nhất cho giá trị.
+Do not use bug count or lines of code as the sole proxy for value.
 
-## 7. Dùng ma trận để xếp thứ tự ưu tiên
+## 7. Use a Matrix to Rank Priorities
 
-Một ma trận giúp nhóm so sánh các khu vực theo tiêu chí thống nhất. Có thể dùng thang điểm 1–5, trong đó 1 là thấp và 5 là cao.
+A matrix helps the team compare areas using consistent criteria. A 1–5 scale can be used, where 1 is low and 5 is high.
 
-Ví dụ bộ tiêu chí:
+Example criteria set:
 
-| Tiêu chí | Trọng số minh họa | Câu hỏi |
+| Criterion | Illustrative weight | Question |
 |---|---:|---|
-| Giá trị chiến lược | 25% | Cải thiện khu vực này có tạo lợi thế hoặc hỗ trợ mục tiêu quan trọng không? |
-| Mức đau hiện tại | 20% | Lỗi, chi phí thủ công hoặc chậm trễ đang nghiêm trọng đến đâu? |
-| Tần suất thay đổi | 15% | Quy tắc hoặc yêu cầu ở đây thay đổi thường xuyên không? |
-| Phạm vi tác động | 15% | Bao nhiêu người dùng, quy trình hoặc capability bị ảnh hưởng? |
-| Khả năng tách và sẵn sàng | 15% | Có ranh giới, dữ liệu và người chịu trách nhiệm đủ rõ không? |
-| An toàn chuyển đổi | 10% | Có thể chuyển đổi và rollback an toàn đến mức nào? |
+| Strategic value | 25% | Does improving this area create advantage or support a key goal? |
+| Current pain level | 20% | How severe are errors, manual costs, or delays? |
+| Frequency of change | 15% | Do rules or requirements here change frequently? |
+| Impact scope | 15% | How many users, processes, or capabilities are affected? |
+| Separability and readiness | 15% | Are boundaries, data, and accountable owners clear enough? |
+| Migration safety | 10% | How safely can this be migrated and rolled back? |
 
-Với các tiêu chí thuận chiều, điểm cao nghĩa là ưu tiên cao. Riêng tiêu chí an toàn chuyển đổi, điểm cao nghĩa là rủi ro thấp hơn hoặc đã có cách giảm thiểu đáng tin cậy. Nếu tổ chức muốn chấm mức rủi ro theo chiều ngược lại, phải đảo công thức trước khi cộng điểm.
+For positively aligned criteria, higher scores mean higher priority. For migration safety specifically, a higher score means lower risk or that reliable mitigations already exist. If an organization prefers scoring risk in the opposite direction, the formula must invert it before summing.
 
-Điểm tổng có thể tính:
+The total score can be calculated as:
 
 ```text
-Điểm ưu tiên = Σ (điểm tiêu chí / 5 × trọng số)
+Priority score = Σ (criterion score / 5 × weight)
 ```
 
-Trọng số chỉ là ví dụ. Doanh nghiệp có thể thay đổi chúng theo chiến lược và nghĩa vụ trong giai đoạn hiện tại. Hãy ghi lại lý do chấm điểm và người xác nhận.
+Weights are illustrative only. The business can adjust them according to strategy and obligations in the current phase. Record the rationale for scores and who confirmed them.
 
-### 7.1. Ví dụ chấm điểm
+### 7.1. Scoring Example
 
-Giả sử nhóm khảo sát ba khu vực:
+Suppose the team surveys three areas:
 
-- Ordering: nhiều thay đổi chính sách và ảnh hưởng trực tiếp tới trải nghiệm mua.
-- Inventory: sai lệch giữ hàng gây hủy đơn, nhưng phụ thuộc nhiều thiết bị và hệ thống kho.
-- Customer Support: nhiều thao tác thủ công, phạm vi kỹ thuật tương đối tách biệt.
+- Ordering: frequent policy changes and direct impact on the buying experience.
+- Inventory: reservation discrepancies cause order cancellations, but it depends heavily on warehouse devices and systems.
+- Customer Support: many manual operations, relatively isolated technical scope.
 
-Bảng điểm giả định:
+Hypothetical score table:
 
-| Tiêu chí | Trọng số | Ordering | Inventory | Customer Support |
+| Criterion | Weight | Ordering | Inventory | Customer Support |
 |---|---:|---:|---:|---:|
-| Giá trị chiến lược | 25% | 5 | 4 | 3 |
-| Mức đau hiện tại | 20% | 4 | 5 | 4 |
-| Tần suất thay đổi | 15% | 5 | 3 | 3 |
-| Phạm vi tác động | 15% | 5 | 4 | 3 |
-| Khả năng tách và sẵn sàng | 15% | 3 | 2 | 4 |
-| An toàn chuyển đổi | 10% | 3 | 2 | 4 |
-| **Điểm tổng / 5** | **100%** | **4,25** | **3,45** | **3,40** |
+| Strategic value | 25% | 5 | 4 | 3 |
+| Current pain level | 20% | 4 | 5 | 4 |
+| Frequency of change | 15% | 5 | 3 | 3 |
+| Impact scope | 15% | 5 | 4 | 3 |
+| Separability and readiness | 15% | 3 | 2 | 4 |
+| Migration safety | 10% | 3 | 2 | 4 |
+| **Total score / 5** | **100%** | **4.25** | **3.45** | **3.40** |
 
-Với giả định trên, Ordering có điểm cao nhất và là ứng viên hợp lý để khám phá sâu hoặc làm pilot. Inventory có mức đau rất cao nhưng khả năng tách và an toàn chuyển đổi thấp; nó có thể cần một giai đoạn làm rõ luồng dữ liệu và giảm phụ thuộc trước khi chuyển đổi. Customer Support có thể là một ứng viên pilot kỹ thuật ít rủi ro hơn nếu mục tiêu là kiểm chứng quy trình triển khai.
+Under these assumptions, Ordering has the highest score and is a reasonable candidate for deep discovery or a pilot. Inventory has very high pain but low separability and migration safety; it may need a phase to clarify data flows and reduce dependencies before migration. Customer Support could be a lower-risk technical pilot candidate if the goal is to validate the deployment process.
 
-Điểm số không tự quyết định thứ tự. Nếu Inventory đang gây thất thoát lớn hoặc có nghĩa vụ kiểm soát bắt buộc, doanh nghiệp có thể ưu tiên xử lý rủi ro đó trước. Ma trận giúp cuộc thảo luận minh bạch, không thay thế quyết định của người chịu trách nhiệm.
+Scores do not automatically decide the order. If Inventory is causing major financial loss or has mandatory compliance controls, the business may prioritize addressing that risk first. The matrix makes the discussion transparent; it does not replace the decision of accountable leaders.
 
-### 7.2. Thêm điều kiện loại trừ và cờ rủi ro
+### 7.2. Add Exclusion Conditions and Risk Flags
 
-Một điểm tổng cao không có nghĩa phải bắt đầu ngay. Có thể cần điều kiện tiên quyết:
+A high total score does not mean starting immediately. Prerequisites may be needed:
 
-- Chưa có chủ sở hữu nghiệp vụ.
-- Không có dữ liệu đủ tin cậy để đối chiếu.
-- Hệ thống phụ thuộc không có môi trường test.
-- Chưa xác định được nguồn sự thật.
-- Không có kế hoạch rollback.
-- Thay đổi có nguy cơ ảnh hưởng nghĩa vụ tài chính hoặc pháp lý.
+- No business owner yet.
+- Insufficiently reliable data for reconciliation.
+- Dependent systems lack a test environment.
+- Source of truth not yet identified.
+- No rollback plan.
+- Change risks affecting financial or legal obligations.
 
-Ghi các điều kiện này riêng với điểm số. Có thể quyết định “ưu tiên khảo sát thêm” thay vì “ưu tiên triển khai”.
+Record these conditions separately from the score. A decision may be "prioritize further investigation" rather than "prioritize implementation".
 
-### 7.3. Phân biệt ưu tiên khám phá và ưu tiên chuyển đổi
+### 7.3. Distinguish Discovery Priority from Migration Priority
 
-Đây là hai quyết định khác nhau:
+These are two different decisions:
 
-- **Ưu tiên khám phá:** nơi có nhiều bất định, ảnh hưởng lớn hoặc rủi ro cần hiểu rõ.
-- **Ưu tiên chuyển đổi:** nơi có giá trị đủ lớn, phạm vi đủ rõ, khả năng kiểm chứng và kế hoạch chuyển đổi an toàn.
+- **Discovery priority:** areas with high uncertainty, high impact, or risks that must be understood clearly.
+- **Migration priority:** areas with sufficient value, clear enough scope, verifiability, and a safe transition plan.
 
-Một khu vực có thể đứng đầu danh sách khám phá nhưng chưa phải ứng viên triển khai đầu tiên.
+An area may top the discovery list without being the first implementation candidate.
 
-## 8. Xác định Bounded Context từ bằng chứng khảo sát
+## 8. Identify Bounded Contexts from Survey Evidence
 
-Sau khi hiểu capability, quy trình và ngôn ngữ, nhóm có thể đề xuất các Bounded Context. Đây là giả thuyết về ranh giới mô hình, cần được kiểm tra với nghiệp vụ.
+After understanding capabilities, processes, and language, the team can propose Bounded Contexts. These are hypotheses about model boundaries that must be validated with the business.
 
-### 8.1. Dấu hiệu các mô hình có thể thuộc những context khác nhau
+### 8.1. Signs Models May Belong to Different Contexts
 
-- Cùng một từ nhưng có ý nghĩa hoặc vòng đời khác nhau.
-- Các nhóm có quy tắc và trách nhiệm riêng.
-- Một nhóm cần thay đổi mô hình mà nhóm khác không nên bị ảnh hưởng.
-- Dữ liệu có nguồn có thẩm quyền khác nhau.
-- Các hành vi có invariant khác nhau.
-- Một mô hình dùng cho giao dịch, mô hình kia dùng cho báo cáo hoặc vận hành.
+- The same word has different meanings or lifecycles.
+- Teams have distinct rules and responsibilities.
+- One team needs to change a model without another team being affected.
+- Data has different authoritative sources.
+- Behaviors have different invariants.
+- One model is used for transactions while another is used for reporting or operations.
 
-Ví dụ, Customer trong Sales có thể tập trung vào quan hệ và phân khúc khách hàng; Customer trong Billing có thể tập trung vào thông tin pháp lý và địa chỉ hóa đơn. Không nhất thiết phải dùng chung một Customer Entity.
+For example, Customer in Sales may focus on customer relationships and segmentation; Customer in Billing may focus on legal details and billing addresses. They do not necessarily have to share a single Customer Entity.
 
-### 8.2. Không dùng team hoặc database làm ranh giới duy nhất
+### 8.2. Do Not Use Team or Database as the Sole Boundary
 
-Một nhóm hiện tại có thể sở hữu nhiều trách nhiệm do lịch sử tổ chức. Một database dùng chung có thể chứa nhiều mô hình. Một Bounded Context có thể chưa tách thành service độc lập.
+A current team may own multiple responsibilities due to organizational history. A shared database may hold multiple models. A Bounded Context may not yet be split into an independent service.
 
-Hãy xác định ranh giới theo ngôn ngữ, mô hình và trách nhiệm trước; sau đó mới chọn cách tổ chức code, dữ liệu và deployment.
+Define boundaries by language, model, and responsibility first; only then choose how to organize code, data, and deployment.
 
-### 8.3. Vẽ Context Map sơ bộ
+### 8.3. Draw a Preliminary Context Map
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -486,419 +486,418 @@ flowchart LR
     O --> S
 ```
 
-Sơ đồ chỉ biểu diễn các mối quan hệ cần điều tra, chưa khẳng định tất cả đều là lời gọi đồng bộ hoặc phụ thuộc trực tiếp. Cần bổ sung loại quan hệ, hướng dữ liệu, contract, quyền sở hữu và cách xử lý lỗi khi hiểu rõ hơn.
+The diagram only shows relationships that need investigation; it does not assert that all are synchronous calls or direct dependencies. Relationship types, data direction, contracts, ownership, and error handling must be added as understanding deepens.
 
-### 8.4. Xác định context nào đang là Core Domain
+### 8.4. Identify Which Context Is the Core Domain
 
-Không phải context nào cũng cần thiết kế riêng hoặc đầu tư như nhau. Một context hỗ trợ có thể dùng giải pháp chuẩn; một context cốt lõi có thể cần mô hình sâu, chuyên gia nghiệp vụ tham gia thường xuyên và đội ngũ ổn định.
+Not every context needs custom design or equal investment. A supporting context can use standard solutions; a core context may need a deep model, regular involvement of domain experts, and a stable team.
 
-Phân loại Core, Supporting và Generic giúp quyết định mức đầu tư. Đừng đánh đồng Core Domain với module lớn nhất hoặc có nhiều kỹ thuật phức tạp nhất.
+Classifying Core, Supporting, and Generic helps decide investment levels. Do not equate the Core Domain with the largest or most technically complex module.
 
-## 9. Phân tích phụ thuộc và mức độ sẵn sàng chuyển đổi
+## 9. Analyze Dependencies and Migration Readiness
 
-Một khu vực có thể có giá trị cao nhưng rất khó tách vì nhiều phụ thuộc ẩn. Trước khi đề xuất thay đổi, cần hiểu các đường đi vào và ra của nó.
+An area may have high value yet be very hard to separate due to many hidden dependencies. Before proposing changes, understand its incoming and outgoing paths.
 
-### 9.1. Lập dependency map
+### 9.1. Build a Dependency Map
 
-Với mỗi khu vực, ghi:
+For each area, record:
 
-- Module nào gọi vào?
-- Module nào được gọi ra?
-- Có chia sẻ database hoặc bảng không?
-- Có truy cập trực tiếp bảng của khu vực khác không?
-- Có batch job hoặc báo cáo đọc dữ liệu không?
-- Có message hoặc file trao đổi không?
-- Có client bên ngoài phụ thuộc API không?
-- Có dữ liệu lịch sử hoặc tác vụ đang chạy cần giữ nguyên không?
+- Which modules call into it?
+- Which modules does it call out to?
+- Does it share databases or tables?
+- Does it directly access tables of other areas?
+- Do batch jobs or reports read its data?
+- Are there messages or files exchanged?
+- Do external clients depend on its API?
+- Is there historical data or in-flight work that must be preserved?
 
-Sơ đồ phụ thuộc nên thể hiện cả luồng dữ liệu và luồng điều khiển. Một module có thể không gọi API trực tiếp nhưng vẫn phụ thuộc vào bảng database của module khác.
+A dependency diagram should show both data flow and control flow. A module may not call an API directly yet still depend on another module's database table.
 
-### 9.2. Đánh giá coupling và cohesion
+### 9.2. Assess Coupling and Cohesion
 
-Dấu hiệu coupling cao:
+Signs of high coupling:
 
-- Một thay đổi schema buộc nhiều module sửa cùng lúc.
-- Nhiều module cập nhật cùng một bản ghi.
-- Có truy vấn join trực tiếp bảng thuộc capability khác.
-- Dùng chung enum hoặc class domain dù semantics khác nhau.
-- Một service điều phối nhiều quy tắc không liên quan.
+- A schema change forces multiple modules to be modified together.
+- Multiple modules update the same record.
+- Queries directly join tables belonging to another capability.
+- Sharing enums or domain classes despite different semantics.
+- A service coordinates multiple unrelated rules.
 
-Dấu hiệu cohesion thấp:
+Signs of low cohesion:
 
-- Một module chứa các hành vi thuộc nhiều mục tiêu nghiệp vụ.
-- Tên module không phản ánh được trách nhiệm.
-- Thay đổi một quy tắc thường không liên quan vẫn ảnh hưởng module.
-- Một nhóm không thể giải thích rõ module phục vụ capability nào.
+- A module contains behaviors belonging to multiple business goals.
+- Module names do not reflect their responsibilities.
+- Changing an unrelated rule still affects the module.
+- A team cannot clearly explain which capability a module serves.
 
-Các chỉ số code như dependency count hoặc số module import có thể hỗ trợ, nhưng cần kết hợp hiểu biết nghiệp vụ. Không có một ngưỡng số học phổ quát để xác định bounded context tốt.
+Code metrics such as dependency count or imported module count can help, but must be combined with business understanding. There is no universal numeric threshold to define a good bounded context.
 
-### 9.3. Đánh giá khả năng quan sát và kiểm thử
+### 9.3. Assess Observability and Testability
 
-Một khu vực sẵn sàng chuyển đổi hơn khi:
+An area is more ready for migration when:
 
-- Có test bao phủ hành vi quan trọng.
-- Có log/metric để so sánh trước và sau.
-- Có dữ liệu test hoặc cách tạo dữ liệu đại diện.
-- Có thể chạy một phần hệ thống độc lập.
-- Có contract với các bên phụ thuộc.
-- Có cách đối chiếu kết quả cũ và mới.
+- Tests cover important behaviors.
+- Logs/metrics exist to compare before and after.
+- Test data or a way to generate representative data exists.
+- Part of the system can be run independently.
+- Contracts exist with dependent parties.
+- There is a way to reconcile old and new results.
 
-Nếu chưa có, việc đầu tiên có thể là bổ sung characterization test, instrumentation hoặc contract test trước khi thay đổi kiến trúc.
+If these do not exist yet, the first step may be adding characterization tests, instrumentation, or contract tests before changing architecture.
 
-## 10. Xác định chiến lược cho từng khu vực
+## 10. Determine a Strategy for Each Area
 
-Không phải mọi khu vực đều cần viết lại. Kết quả khảo sát có thể dẫn đến nhiều hướng:
+Not every area needs a rewrite. Survey findings can lead to several directions:
 
-| Lựa chọn | Khi phù hợp | Hành động |
+| Option | When appropriate | Action |
 |---|---|---|
-| Giữ nguyên | Hệ thống ổn định, giá trị cải tiến thấp | Duy trì và theo dõi |
-| Cải thiện tại chỗ | Vấn đề cục bộ, ranh giới đã đủ rõ | Refactor từng phần, bổ sung test |
-| Bao bọc hệ thống cũ | Chưa thể thay thế nhưng cần giao diện rõ | Tạo adapter hoặc façade |
-| Tách mô hình | Ngôn ngữ và trách nhiệm đã khác biệt | Xác lập context boundary và contract |
-| Thay thế từng phần | Có thể chuyển dần một capability | Strangler pattern hoặc route theo chức năng |
-| Thay thế toàn bộ | Phạm vi nhỏ, phụ thuộc ít, có đường chuyển đổi rõ | Lập kế hoạch cutover có kiểm soát |
+| Keep as-is | Stable system, low improvement value | Maintain and monitor |
+| Improve in place | Localized issues, boundaries already clear enough | Refactor incrementally, add tests |
+| Wrap legacy system | Cannot replace yet but needs a clear interface | Create adapter or façade |
+| Split model | Language and responsibilities have diverged | Establish context boundary and contract |
+| Replace incrementally | Can shift one capability at a time | Strangler pattern or route by function |
+| Replace completely | Small scope, few dependencies, clear migration path | Plan a controlled cutover |
 
-### 10.1. Bao bọc hệ thống cũ bằng Anti-Corruption Layer
+### 10.1. Wrap Legacy Systems with an Anti-Corruption Layer
 
-Nếu hệ thống cũ dùng khái niệm hoặc API không phù hợp, có thể tạo adapter chuyển đổi giữa mô hình mới và mô hình cũ.
+If the legacy system uses unsuitable concepts or APIs, an adapter can be created to translate between the new model and the old model.
 
-Ví dụ, hệ thống cũ có một trường status_code với các giá trị số và semantics không rõ. Ordering mới có thể dùng OrderStatus rõ ràng; adapter chuyển đổi giữa hai biểu diễn và tập trung xử lý các trường hợp không ánh xạ được.
+For example, the legacy system has a `status_code` field with numeric values and unclear semantics. The new Ordering context can use a clear `OrderStatus`; the adapter translates between the two representations and centralizes handling for unmappable cases.
 
-Anti-Corruption Layer bảo vệ mô hình mới khỏi bị kéo theo cấu trúc cũ. Tuy nhiên, nó không tự giải quyết mọi vấn đề dữ liệu hoặc quy tắc. Cần ghi rõ các trường hợp chuyển đổi, lỗi và giới hạn.
+An Anti-Corruption Layer protects the new model from being pulled into old structures. However, it does not automatically solve all data or rule issues. Translation cases, errors, and limitations must be documented clearly.
 
-### 10.2. Dùng Strangler Fig để chuyển đổi từng phần
+### 10.2. Use Strangler Fig for Incremental Replacement
 
-Có thể đưa chức năng mới vào một ranh giới riêng, rồi định tuyến từng use case từ hệ thống cũ sang hệ thống mới. Trong giai đoạn chuyển tiếp, một số chức năng vẫn chạy ở legacy, một số đã chuyển sang mô hình mới.
+New functionality can be placed inside a separate boundary, then use cases are routed one by one from the old system to the new system. During transition, some functions still run on legacy while others have moved to the new model.
 
-Điều cần kiểm soát:
+What needs to be controlled:
 
-- Chức năng nào đang do hệ thống nào sở hữu?
-- Dữ liệu nào là nguồn có thẩm quyền?
-- Có ghi kép không và nếu có thì cách đối soát?
-- Route nào quyết định request đi tới đâu?
-- Cách rollback khi phiên bản mới có lỗi?
-- Khi nào có thể loại bỏ đường đi cũ?
+- Which function is owned by which system?
+- Which data is the authoritative source?
+- Is there dual writing, and if so, how is reconciliation done?
+- Which route decides where requests go?
+- How to roll back if the new version has bugs?
+- When can the old path be removed?
 
-Không nên để hai hệ thống cùng là nguồn có thẩm quyền cho cùng một dữ liệu nếu không có quy tắc đồng bộ rõ.
+Do not let two systems both act as the authoritative source for the same data without clear synchronization rules.
 
-### 10.3. Không bắt đầu bằng microservices nếu ranh giới chưa rõ
+### 10.3. Do Not Start with Microservices If Boundaries Are Unclear
 
-Tách deployment khi mô hình và ownership chưa rõ có thể tạo distributed monolith: nhiều service nhưng vẫn chia sẻ database, gọi chéo dày đặc và phải release cùng nhau.
+Splitting deployments when models and ownership are unclear can create a distributed monolith: multiple services still sharing a database, making dense cross-calls, and having to release together.
 
-Có thể bắt đầu bằng modular monolith với Bounded Context được phân tách trong code và contract. Khi nhu cầu triển khai, mở rộng hoặc ownership thực sự đòi hỏi, mới cân nhắc tách service.
+You can start with a modular monolith where Bounded Contexts are separated in code and contracts. Only consider splitting services when deployment, scaling, or ownership needs genuinely demand it.
 
-## 11. Chọn pilot có giá trị và phạm vi kiểm soát được
+## 11. Choose a Valuable Pilot with Controllable Scope
 
-Pilot giúp kiểm chứng giả thuyết về domain boundary, cách làm việc và chiến lược chuyển đổi trước khi nhân rộng.
+A pilot validates hypotheses about domain boundaries, ways of working, and migration strategy before scaling out.
 
-Một pilot phù hợp thường có:
+A suitable pilot typically has:
 
-- Giá trị nghiệp vụ đủ rõ để đo.
-- Một nhóm chuyên gia sẵn sàng tham gia.
-- Phạm vi use case tương đối giới hạn.
-- Dữ liệu và hệ thống phụ thuộc có thể kiểm soát.
-- Cách chạy song song hoặc rollback.
-- Kết quả có thể quan sát trong thời gian hợp lý.
+- Business value clear enough to measure.
+- A group of domain experts ready to participate.
+- A relatively limited use case scope.
+- Controllable data and dependent systems.
+- A way to run in parallel or roll back.
+- Observable results within a reasonable timeframe.
 
-Không nhất thiết chọn khu vực đơn giản nhất. Nếu pilot quá ít ý nghĩa, nhóm không kiểm chứng được những vấn đề thật. Cũng không nên chọn khu vực quan trọng nhất nhưng chưa hiểu rủi ro nếu chưa có khả năng bảo vệ vận hành.
+It is not necessary to pick the simplest area. If the pilot is too trivial, the team cannot verify real issues. Nor should you pick the most critical area with poorly understood risks if operational safeguards are not yet in place.
 
-### 11.1. Ví dụ chọn pilot
+### 11.1. Pilot Selection Example
 
-Giả sử hệ thống thương mại điện tử đang có ba ứng viên:
+Suppose the e-commerce system has three candidates:
 
-- Customer Support: nhiều thao tác thủ công, có thể tách màn hình và truy vấn trước.
-- Pricing: chiến lược quan trọng, nhưng quy tắc khuyến mãi phức tạp và thay đổi liên tục.
-- Inventory Reservation: ảnh hưởng trực tiếp khả năng bán hàng, phụ thuộc thiết bị kho và đồng bộ nhiều hệ thống.
+- Customer Support: many manual operations; screens and queries can be separated first.
+- Pricing: strategically important, but promotion rules are complex and change continuously.
+- Inventory Reservation: directly affects ability to sell, depends on warehouse equipment and multi-system synchronization.
 
-Một lộ trình có thể là:
+A possible roadmap could be:
 
-1. Khám phá sâu Pricing để thống nhất thuật ngữ, chính sách và nguồn dữ liệu.
-2. Chọn một luồng Customer Support có phạm vi rõ để kiểm chứng cách tạo context boundary và adapter.
-3. Bổ sung contract test và đối soát cho Inventory trước khi thay đổi hành vi giữ hàng.
-4. Chuyển một quy tắc Pricing có phạm vi nhỏ khi mô hình và test đã đủ tin cậy.
+1. Deeply explore Pricing to align terminology, policies, and data sources.
+2. Choose a well-scoped Customer Support flow to validate creating a context boundary and adapter.
+3. Add contract tests and reconciliation for Inventory before changing reservation behavior.
+4. Migrate a small-scope Pricing rule once the model and tests are reliable enough.
 
-Đây chỉ là ví dụ. Lộ trình thật cần dựa vào điểm số, phụ thuộc, mức độ cấp bách và năng lực đội ngũ.
+This is only an example. A real roadmap must be based on scores, dependencies, urgency, and team capacity.
 
-### 11.2. Định nghĩa tiêu chí thành công trước khi bắt đầu
+### 11.2. Define Success Criteria Before Starting
 
-Không dùng tiêu chí mơ hồ như code sạch hơn. Hãy đo kết quả có liên hệ với vấn đề:
+Do not use vague criteria like cleaner code. Measure outcomes tied to the problems:
 
-- Thời gian thay đổi một chính sách giảm từ bao lâu xuống bao lâu.
-- Tỷ lệ lỗi do cập nhật trạng thái sai giảm bao nhiêu.
-- Số thao tác thủ công trong một quy trình giảm thế nào.
-- Thời gian triển khai một thay đổi giảm ra sao.
-- Tỷ lệ đối soát dữ liệu thành công tăng thế nào.
-- Số module bị ảnh hưởng bởi một thay đổi giảm hay không.
-- Có thể rollback trong thời gian mục tiêu không.
+- How much the time to change a policy decreases (from X to Y).
+- How much the error rate from wrong status updates decreases.
+- How the number of manual steps in a process decreases.
+- How deployment time for a change improves.
+- How data reconciliation success rate increases.
+- Whether the number of modules affected by one change decreases.
+- Whether rollback is achievable within the target time.
 
-Chỉ số cần có baseline trước khi triển khai. Nếu không có baseline, hãy đo trước ở giai đoạn khảo sát.
+Metrics need a baseline before implementation. If no baseline exists, measure it first during the survey phase.
 
-## 12. Chuyển kết quả khảo sát thành lộ trình
+## 12. Turn Survey Results into a Roadmap
 
-Lộ trình chuyển đổi nên chia theo capability hoặc use case có giá trị, không chỉ theo tầng kỹ thuật như database trước, service sau, UI cuối cùng.
+A migration roadmap should be sliced by valuable capabilities or use cases, not just by technical layers such as database first, service second, UI last.
 
-### 12.1. Tạo bản đồ trạng thái hiện tại và trạng thái mục tiêu
+### 12.1. Create a Current State and Target State Map
 
-Với mỗi khu vực, ghi:
+For each area, record:
 
-- Current state: cách làm hiện tại và vấn đề.
-- Target hypothesis: mô hình hoặc ranh giới mong muốn.
-- Gap: khác biệt về dữ liệu, quy tắc, contract và trách nhiệm.
-- Transition: các bước để đi từ hiện tại tới mục tiêu.
-- Exit criteria: điều kiện để loại bỏ cách làm cũ.
+- Current state: current practices and issues.
+- Target hypothesis: desired model or boundaries.
+- Gap: differences in data, rules, contracts, and responsibilities.
+- Transition: steps to move from current to target.
+- Exit criteria: conditions to retire the old way.
 
-Ví dụ:
+Example:
 
-| Nội dung | Hiện tại | Giả thuyết mục tiêu |
+| Item | Current | Target hypothesis |
 |---|---|---|
-| Trạng thái đơn | Enum dùng chung cho nhiều module | Ordering sở hữu OrderStatus riêng |
-| Giữ hàng | Service đặt hàng cập nhật bảng kho trực tiếp | Inventory cung cấp hành vi reserve |
-| Giá | Nhiều module tự tính lại | Pricing cung cấp báo giá có contract |
-| Giao vận | Đọc trực tiếp bảng đơn | Nhận Integration Event/contract ổn định |
+| Order status | Enum shared across multiple modules | Ordering owns a dedicated `OrderStatus` |
+| Stock reservation | Ordering service updates inventory tables directly | Inventory provides a `reserve` behavior |
+| Pricing | Multiple modules recalculate prices | Pricing provides a quote with a contract |
+| Shipping | Reads order tables directly | Receives Integration Events / stable contract |
 
-Giả thuyết mục tiêu cần được kiểm chứng. Có thể phát hiện sau khảo sát rằng một phần nên giữ nguyên hoặc dùng giải pháp chuẩn thay vì tạo mô hình mới.
+Target hypotheses need validation. Survey findings may show that a part should be kept as-is or use a standard solution instead of building a new model.
 
-### 12.2. Chia theo lát cắt dọc
+### 12.2. Slice Vertically
 
-Một lát cắt dọc đi qua giao diện, application, domain và persistence để hoàn thành một hành vi nghiệp vụ cụ thể. Ví dụ, chuyển một luồng “xem trạng thái đơn” hoặc “đổi địa chỉ giao hàng” có thể kiểm chứng toàn bộ contract.
+A vertical slice goes through UI, application, domain, and persistence to complete a specific business behavior. For example, migrating a "view order status" or "change shipping address" flow can validate the entire contract.
 
-Chuyển từng tầng riêng lẻ có thể tạo ra một khoảng thời gian dài mà không có chức năng hoàn chỉnh và khó đo giá trị. Tuy vậy, một số việc nền như chuẩn hóa dữ liệu hoặc tạo adapter có thể cần thực hiện trước.
+Migrating layer by layer can create a long period with no complete functionality and make value hard to measure. Nevertheless, some foundational work such as data normalization or creating adapters may need to happen first.
 
-### 12.3. Quản lý dữ liệu trong giai đoạn chuyển tiếp
+### 12.3. Manage Data During Transition
 
-Dữ liệu thường là phần khó nhất của migration. Cần xác định:
+Data is often the hardest part of migration. Determine:
 
-- Ai là owner của từng bảng hoặc field?
-- Có ghi kép không?
-- Đồng bộ theo event, CDC, batch hay API?
-- Làm sao phát hiện bản ghi bị thiếu hoặc trùng?
-- Có cần backfill lịch sử không?
-- Quy tắc xử lý dữ liệu không hợp lệ là gì?
-- Khi cutover, làm sao xác nhận hai phía tương đương?
-- Có thể quay lại hệ thống cũ mà không mất cập nhật không?
+- Who is the owner of each table or field?
+- Is there dual writing?
+- Is synchronization via events, CDC, batch, or API?
+- How are missing or duplicate records detected?
+- Is historical backfill required?
+- What are the rules for handling invalid data?
+- At cutover, how do we verify both sides are equivalent?
+- Can we return to the old system without losing updates?
 
-Không nên coi việc copy bảng là hoàn tất migration. Mô hình mới có thể có semantics khác, cần chuyển đổi giá trị và kiểm tra dữ liệu theo quy tắc nghiệp vụ.
+Do not treat copying tables as completing migration. The new model may have different semantics, requiring value transformation and data validation against business rules.
 
-### 12.4. Thiết kế rollback và điểm dừng
+### 12.4. Design Rollback and Stop Points
 
-Trước mỗi lần cutover, xác định:
+Before each cutover, define:
 
-- Điều kiện cho phép chuyển traffic.
-- Metric và cảnh báo theo dõi sau chuyển.
-- Ngưỡng kích hoạt rollback.
-- Ai có quyền quyết định.
-- Dữ liệu phát sinh trong thời gian chạy mới sẽ được xử lý ra sao nếu quay lại.
-- Có cần dừng ghi ngắn hạn hoặc dùng cơ chế đồng bộ bù không.
+- Conditions allowing traffic switch.
+- Metrics and alerts to monitor after switch.
+- Thresholds that trigger rollback.
+- Who has decision authority.
+- How data generated while running on the new system will be handled if reverting.
+- Whether a short write freeze or compensating synchronization is needed.
 
-Rollback của code dễ hơn rollback dữ liệu đã biến đổi. Hãy lập kế hoạch cho cả hai.
+Code rollback is easier than rolling back transformed data. Plan for both.
 
-## 13. Quản lý bất định và bằng chứng
+## 13. Managing Uncertainty and Evidence
 
-Khảo sát hệ thống cũ hiếm khi có đủ thông tin ngay từ đầu. Cần quản lý những điều chưa biết thay vì lấp bằng giả định.
+Surveying a legacy system rarely provides complete information upfront. Manage unknowns rather than filling them with assumptions.
 
-### 13.1. Dùng sổ ghi nhận phát hiện
+### 13.1. Use a Findings Register
 
-Một phát hiện nên có:
+A finding should include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| ID | Mã phát hiện |
-| Phát hiện | Điều quan sát được |
-| Bằng chứng | Người xác nhận, code path, log, query hoặc tài liệu |
-| Ảnh hưởng | Tác động tới quy trình hoặc khách hàng |
-| Độ tin cậy | Đã xác minh, có cơ sở, giả thuyết |
-| Câu hỏi mở | Điều cần điều tra tiếp |
-| Owner | Người chịu trách nhiệm xác minh |
-| Hạn xử lý | Thời điểm cần có câu trả lời |
+| ID | Finding identifier |
+| Finding | Observed fact |
+| Evidence | Confirming person, code path, log, query, or document |
+| Impact | Effect on process or customers |
+| Confidence | Verified, evidence-backed, hypothesis |
+| Open questions | What needs further investigation |
+| Owner | Person accountable for verification |
+| Due date | When an answer is needed |
 
-Ví dụ: “Cùng một đơn có thể mang trạng thái PAID ở Order DB và PENDING ở Payment DB”. Bằng chứng cần chỉ rõ thời điểm, luồng cập nhật và nguồn có thẩm quyền; nếu chỉ nhìn hai bản ghi ở hai thời điểm khác nhau, có thể đó là độ trễ bình thường chứ không phải dữ liệu sai.
+For example: "The same order can have status PAID in the Order DB and PENDING in the Payment DB". Evidence must specify the timestamp, update flow, and authoritative source; looking at two records at different times might simply reflect normal latency rather than corrupted data.
 
-### 13.2. Phân biệt triệu chứng và nguyên nhân
+### 13.2. Distinguish Symptoms from Root Causes
 
-Triệu chứng: nhân viên phải nhập lại địa chỉ giao hàng.
+Symptom: staff have to re-enter the shipping address.
 
-Các nguyên nhân có thể khác nhau:
+Possible causes differ:
 
-- Không có API chia sẻ dữ liệu.
-- Quyền truy cập không cho phép đồng bộ.
-- Hai context có semantics địa chỉ khác nhau.
-- Quy trình yêu cầu xác nhận lại địa chỉ.
-- Dữ liệu khách hàng không có nguồn có thẩm quyền.
-- Giao diện cũ không hỗ trợ chọn địa chỉ đã lưu.
+- No API to share data.
+- Access permissions prevent synchronization.
+- Two contexts have different address semantics.
+- The process requires re-confirming the address.
+- Customer data lacks an authoritative source.
+- The old UI does not support selecting a saved address.
 
-Nếu chỉ sửa thao tác nhập liệu mà không hiểu nguyên nhân, vấn đề có thể xuất hiện ở bước khác.
+If you only fix the data-entry action without understanding the root cause, the issue may reappear in another step.
 
-### 13.3. Đặt câu hỏi có thể kiểm chứng
+### 13.3. Ask Verifiable Questions
 
-Thay vì “module này coupling cao”, hãy ghi:
+Instead of "this module has high coupling", record:
 
-- Khi thay cột order_status, những ứng dụng nào bị ảnh hưởng?
-- Có bao nhiêu module đọc trực tiếp bảng orders?
-- Có những job nào cập nhật trạng thái mà không gọi Order Service?
-- Những thay đổi nào cần release đồng thời?
-- Test nào hiện đang bảo vệ các chuyển trạng thái?
+- When changing the `order_status` column, which applications are affected?
+- How many modules read the `orders` table directly?
+- Which jobs update status without calling Order Service?
+- Which changes require simultaneous release?
+- Which tests currently protect state transitions?
 
-Câu hỏi cụ thể giúp chuyển nhận xét thành công việc điều tra và bằng chứng.
+Concrete questions turn observations into actionable investigation and evidence.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Pitfalls
 
-**Bắt đầu từ công nghệ thay vì nghiệp vụ.** Nâng cấp framework hoặc tách database chưa chắc giải quyết được điểm đau. Hãy bắt đầu từ capability và quy tắc cần cải thiện.
+**Starting from technology instead of business.** Upgrading a framework or splitting a database will not necessarily solve pain points. Start from the capability and rules that need improvement.
 
-**Đọc code mà không nói chuyện với người dùng nghiệp vụ.** Code phản ánh cách triển khai, không nhất thiết phản ánh toàn bộ công việc thực tế. Kết hợp phỏng vấn, quan sát và điều tra code.
+**Reading code without talking to business users.** Code reflects implementation, not necessarily all real work. Combine interviews, observation, and code investigation.
 
-**Tin tài liệu cũ như nguồn sự thật duy nhất.** Quy trình có thể đã thay đổi. Đối chiếu tài liệu với thao tác và dữ liệu đang chạy.
+**Trusting old documentation as the sole source of truth.** Processes may have changed. Cross-check docs with live operations and data.
 
-**Suy ra Bounded Context từ package hoặc database.** Cấu trúc kỹ thuật hiện tại có thể không phản ánh ranh giới mô hình. Dựa vào ngôn ngữ, quy tắc và ownership.
+**Inferring Bounded Contexts from packages or databases.** Current technical structure may not reflect model boundaries. Base boundaries on language, rules, and ownership.
 
-**Chọn khu vực lớn nhất để làm trước.** Kích thước không đồng nghĩa với giá trị hoặc khả năng chuyển đổi. Đánh giá tác động, rủi ro và phạm vi.
+**Picking the largest area first.** Size does not equate to value or separability. Evaluate impact, risk, and scope.
 
-**Chỉ chọn khu vực dễ nhất.** Pilot quá nhỏ có thể không kiểm chứng được các giả thuyết quan trọng. Chọn phạm vi có giá trị nhưng kiểm soát được.
+**Picking only the easiest area.** A pilot that is too small may fail to validate key hypotheses. Choose a scope that is valuable yet controllable.
 
-**Dùng điểm số như quyết định tự động.** Ma trận phụ thuộc giả định và trọng số. Ghi lý do, bất định và điều kiện tiên quyết; quyết định cuối cần người có trách nhiệm xác nhận.
+**Treating scores as automatic decisions.** Matrices depend on assumptions and weights. Document rationales, uncertainties, and prerequisites; final decisions require accountable people.
 
-**Coi mức đau là ưu tiên chuyển đổi ngay.** Khu vực đau nhất có thể có rủi ro hoặc phụ thuộc lớn. Có thể ưu tiên khảo sát, instrumentation hoặc giảm rủi ro trước.
+**Treating pain level as immediate migration priority.** The most painful area may carry high risk or heavy dependencies. You may prioritize discovery, instrumentation, or risk reduction first.
 
-**Tách microservice khi ownership chưa rõ.** Điều này có thể tạo distributed monolith. Làm rõ context và contract trước khi tách deployment.
+**Splitting microservices when ownership is unclear.** This can produce a distributed monolith. Clarify contexts and contracts before splitting deployments.
 
-**Copy database rồi coi là migration xong.** Dữ liệu cần được chuyển đổi theo semantics, đối chiếu và có kế hoạch cutover/rollback.
+**Copying a database and calling migration done.** Data must be semantically transformed, reconciled, and backed by a cutover/rollback plan.
 
-**Không có baseline và tiêu chí thành công.** Không thể biết cải tiến có tạo giá trị hay không. Đo hiện trạng trước khi thay đổi.
+**Having no baseline and success criteria.** You cannot know whether improvements created value. Measure the current state before making changes.
 
-**Không ghi lại giả thuyết và câu hỏi mở.** Nhóm sau có thể coi suy đoán là sự thật. Ghi nguồn bằng chứng và độ tin cậy cho từng phát hiện.
+**Not recording hypotheses and open questions.** Later teams may mistake guesses for facts. Record evidence sources and confidence levels for each finding.
 
-## 15. Quy trình khảo sát và ưu tiên theo từng bước
+## 15. Step-by-Step Survey and Prioritization Process
 
-Một quy trình thực tế có thể gồm các bước sau:
+A practical process can include the following steps:
 
-1. **Xác định mục tiêu và phạm vi.** Chọn vấn đề kinh doanh cần giải quyết, nhóm người dùng và quy trình liên quan.
-2. **Lập capability map ban đầu.** Ghi các năng lực chính và xác định Core, Supporting, Generic ở mức giả thuyết.
-3. **Phỏng vấn và quan sát.** Thu thập câu chuyện thực tế, ngoại lệ, thuật ngữ và workaround.
-4. **Dựng glossary.** Ghi thuật ngữ, định nghĩa, nhóm sử dụng và những điểm mơ hồ.
-5. **Truy dấu use case trong hệ thống.** Từ API/UI qua service, domain, repository, database và tích hợp.
-6. **Kiểm tra dữ liệu và vận hành.** Đối chiếu schema, dữ liệu mẫu được phép, log, metric, trace và lỗi.
-7. **Vẽ mô hình và phụ thuộc hiện tại.** Ghi trách nhiệm, nguồn dữ liệu, luồng điều khiển và contract.
-8. **Đề xuất bounded context.** Dựa vào ngôn ngữ, invariant, ownership và vòng đời thay đổi.
-9. **Ghi nhận điểm đau có bằng chứng.** Định lượng ảnh hưởng hoặc ghi rõ cách đo còn thiếu.
-10. **Chấm điểm ưu tiên.** Dùng tiêu chí thống nhất, ghi lý do và cờ rủi ro.
-11. **Phân biệt ưu tiên khám phá và chuyển đổi.** Chọn việc cần hiểu thêm trước khi chọn pilot.
-12. **Định nghĩa pilot và tiêu chí thành công.** Chọn một lát cắt có giá trị, phạm vi rõ và rollback khả thi.
-13. **Lập lộ trình chuyển đổi.** Xác định adapter, dữ liệu, contract, cutover, quan sát và điều kiện loại bỏ đường cũ.
-14. **Cập nhật bản đồ theo bằng chứng mới.** Xem khảo sát là hoạt động liên tục trong quá trình chuyển đổi.
+1. **Define goals and scope.** Select the business problem to solve, user groups, and related processes.
+2. **Create an initial capability map.** List main capabilities and hypothesize Core, Supporting, and Generic classifications.
+3. **Interview and observe.** Gather real stories, exceptions, terminology, and workarounds.
+4. **Build a glossary.** Record terms, definitions, user groups, and ambiguities.
+5. **Trace use cases through the system.** From API/UI through services, domain, repositories, database, and integrations.
+6. **Inspect data and operations.** Cross-check schemas, authorized sample data, logs, metrics, traces, and errors.
+7. **Map the current model and dependencies.** Document responsibilities, data sources, control flows, and contracts.
+8. **Propose bounded contexts.** Base them on language, invariants, ownership, and change lifecycles.
+9. **Record pain points with evidence.** Quantify impact or explicitly note missing measurements.
+10. **Score priorities.** Use consistent criteria, record rationales and risk flags.
+11. **Separate discovery priority from migration priority.** Choose what needs deeper understanding before selecting a pilot.
+12. **Define the pilot and success criteria.** Choose a valuable slice with clear scope and feasible rollback.
+13. **Build a migration roadmap.** Define adapters, data, contracts, cutover, observability, and retirement conditions for old paths.
+14. **Update the map with new evidence.** Treat surveying as a continuous activity throughout migration.
 
-## 16. Ví dụ tổng hợp: khảo sát hệ thống đặt hàng lâu năm
+## 16. Comprehensive Example: Surveying a Long-Running Ordering System
 
-Một doanh nghiệp đang dùng monolith để quản lý đơn hàng. Nhân viên phản ánh việc hủy đơn đôi khi không giải phóng hàng; dashboard tồn kho không khớp số lượng có thể bán; thay đổi chính sách khuyến mãi cần sửa nhiều module.
+A business uses a monolith to manage orders. Staff report that cancelling an order sometimes fails to release stock; the inventory dashboard does not match sellable quantities; changing promotion policies requires modifying multiple modules.
 
-### 16.1. Phát hiện từ nghiệp vụ
+### 16.1. Findings from the Business
 
-Workshop cho thấy:
+Workshops reveal:
 
-- Sales gọi đơn là “đã xác nhận” ngay sau khi kiểm tra thông tin khách.
-- Kho chỉ coi hàng được giữ khi có reservation hợp lệ.
-- Tài chính gọi thanh toán là “thành công” khi gateway trả authorization, dù tiền chưa capture.
-- Chăm sóc khách hàng có thể yêu cầu hủy, nhưng kho và thanh toán xử lý các bước riêng.
-- Một số đơn được chia thành nhiều shipment.
+- Sales calls an order "confirmed" right after checking customer information.
+- Warehouse only considers stock reserved when a valid reservation exists.
+- Finance calls payment "successful" when the gateway returns authorization, even though funds have not been captured yet.
+- Customer support can request cancellation, while warehouse and payment handle separate steps.
+- Some orders are split into multiple shipments.
 
-Những thuật ngữ tưởng như thống nhất thực ra đang biểu diễn các trạng thái khác nhau. Nhóm ghi lại glossary và xác định cần làm rõ state transition giữa Ordering, Inventory, Payment và Shipping.
+Terms that seemed unified actually represent different states. The team records a glossary and identifies the need to clarify state transitions across Ordering, Inventory, Payment, and Shipping.
 
-### 16.2. Phát hiện từ code và dữ liệu
+### 16.2. Findings from Code and Data
 
-Điều tra code cho thấy:
+Code investigation shows:
 
-- OrderService cập nhật trực tiếp bảng inventory_reservation.
-- Một scheduled job giải phóng reservation quá hạn.
-- Payment adapter ghi trạng thái vào bảng dùng chung.
-- Dashboard đọc trực tiếp nhiều bảng.
-- Có ba nơi tính lại giá khuyến mãi.
-- Một trigger database tự thay đổi cờ order_status.
+- `OrderService` directly updates the `inventory_reservation` table.
+- A scheduled job releases expired reservations.
+- A payment adapter writes status into a shared table.
+- The dashboard reads directly from multiple tables.
+- Promotion pricing is recalculated in three places.
+- A database trigger automatically modifies the `order_status` flag.
 
-Nhóm truy vết thêm job và trigger vì chúng có thể thay đổi trạng thái ngoài đường đi của Application Service. Test hiện tại chỉ mock Repository nên chưa kiểm tra được hành vi database.
+The team further traces jobs and triggers because they can alter state outside Application Service paths. Existing tests only mock Repositories, so they have not verified database behavior.
 
-### 16.3. Giả thuyết về ranh giới
+### 16.3. Boundary Hypotheses
 
-Nhóm đề xuất:
+The team proposes:
 
-- Ordering sở hữu vòng đời Order và quyết định đơn có thể chuyển trạng thái nào.
-- Inventory sở hữu Stock và Reservation.
-- Payment sở hữu Authorization, Capture và Refund.
-- Shipping sở hữu Shipment và Tracking.
-- Pricing sở hữu báo giá và quy tắc khuyến mãi.
+- Ordering owns the Order lifecycle and decides which state transitions an order can make.
+- Inventory owns Stock and Reservation.
+- Payment owns Authorization, Capture, and Refund.
+- Shipping owns Shipment and Tracking.
+- Pricing owns quotes and promotion rules.
 
-Đây là giả thuyết cần chuyên gia xác nhận. Ví dụ, nếu Pricing chỉ là một tập quy tắc đơn giản và không có ownership riêng, có thể nó vẫn là một module trong Ordering. Không nên tách context chỉ để tạo đủ số service.
+These are hypotheses for experts to verify. For example, if Pricing is only a simple set of rules without separate ownership, it might remain a module inside Ordering. Do not split contexts just to reach a target number of services.
 
-### 16.4. Xếp thứ tự công việc
+### 16.4. Ordering the Work
 
-Nhóm đánh giá Ordering có giá trị chiến lược và mức đau cao, đồng thời có thể chọn một use case hủy đơn để làm lát cắt đầu tiên. Inventory cần khảo sát sâu hơn về reservation, job nền và dữ liệu tồn kho. Pricing cần thống nhất semantics của giá và khuyến mãi trước khi thay logic phân tán.
+The team evaluates Ordering as having high strategic value and high pain, and can select an order cancellation use case as the first slice. Inventory requires deeper discovery into reservations, background jobs, and stock data. Pricing needs alignment on price and promotion semantics before replacing distributed logic.
 
-Kết quả đầu tiên không nhất thiết là viết lại OrderService. Nhóm có thể:
+The first deliverable does not have to be rewriting `OrderService`. The team can:
 
-1. Bổ sung test đặc trưng cho luồng đặt và hủy đơn hiện tại.
-2. Xác định nguồn có thẩm quyền của reservation.
-3. Tạo adapter để Ordering yêu cầu Inventory giữ hoặc giải phóng hàng qua contract.
-4. Đối chiếu trạng thái cũ và mới trong một phạm vi nhỏ.
-5. Chuyển một luồng có thể rollback.
-6. Theo dõi tỷ lệ reservation bị kẹt và số đơn hủy không giải phóng hàng.
+1. Add characterization tests for the current ordering and cancellation flows.
+2. Identify the authoritative source for reservations.
+3. Create an adapter so Ordering requests Inventory to reserve or release stock via a contract.
+4. Reconcile old and new states within a small scope.
+5. Switch a flow that can be rolled back.
+6. Monitor stuck reservation rates and cancelled orders that failed to release stock.
 
-### 16.5. Đo kết quả
+### 16.5. Measuring Results
 
-Baseline có thể gồm:
+The baseline can include:
 
-- Số đơn hủy nhưng reservation còn tồn tại.
-- Thời gian trung bình để xử lý một yêu cầu hủy.
-- Số lần nhân viên phải can thiệp thủ công.
-- Tỷ lệ chênh lệch giữa dashboard và dữ liệu kho.
-- Thời gian triển khai thay đổi trạng thái.
+- Number of cancelled orders whose reservation still exists.
+- Average time to process a cancellation request.
+- Number of times staff must intervene manually.
+- Discrepancy rate between the dashboard and warehouse data.
+- Deployment lead time for status changes.
 
-Sau pilot, so sánh cùng cách đo. Nếu số lỗi giảm nhưng thao tác hủy tăng thời gian quá mức, cần điều chỉnh quy trình hoặc contract. Migration phải cải thiện kết quả tổng thể chứ không chỉ chuyển code sang vị trí khác.
+After the pilot, compare using the same measurements. If errors drop but cancellation takes excessively longer, adjust the process or contract. Migration must improve overall outcomes, not merely move code to a different place.
 
-## 17. Checklist khảo sát và lựa chọn khu vực ưu tiên
+## 17. Checklist for Surveying and Selecting Priority Areas
 
-**Mục tiêu và nghiệp vụ**
+**Goals and Business**
 
-- Vấn đề kinh doanh cần giải quyết đã được mô tả rõ chưa?
-- Capability và quy trình chính đã được xác định chưa?
-- Chuyên gia và người thực hiện công việc đã được phỏng vấn chưa?
-- Các ngoại lệ và workaround đã được ghi lại chưa?
-- Thuật ngữ mơ hồ đã được làm rõ theo ngữ cảnh chưa?
+- Is the business problem to solve clearly described?
+- Are main capabilities and processes identified?
+- Have domain experts and people doing the work been interviewed?
+- Have exceptions and workarounds been recorded?
+- Have ambiguous terms been clarified by context?
 
-**Mô hình và kỹ thuật**
+**Model and Technical**
 
-- Đã truy dấu ít nhất một use case từ đầu đến cuối chưa?
-- Quy tắc trong code, database, job và cấu hình đã được tìm chưa?
-- Schema và dữ liệu mẫu được phép đã được kiểm tra chưa?
-- Tích hợp, phụ thuộc và nguồn dữ liệu có thẩm quyền đã được ghi chưa?
-- Các giả thuyết về Bounded Context có bằng chứng và người xác nhận chưa?
+- Has at least one use case been traced end-to-end?
+- Have rules in code, database, jobs, and configuration been found?
+- Have schemas and authorized sample data been inspected?
+- Have integrations, dependencies, and authoritative data sources been recorded?
+- Do Bounded Context hypotheses have evidence and confirming stakeholders?
 
-**Điểm đau và ưu tiên**
+**Pain Points and Priority**
 
-- Điểm đau có gắn với ảnh hưởng kinh doanh không?
-- Có baseline hoặc kế hoạch đo không?
-- Giá trị chiến lược, mức đau, tần suất thay đổi và phạm vi tác động đã được xem xét chưa?
-- Khả năng tách, mức sẵn sàng và rủi ro đã được chấm riêng chưa?
-- Đã phân biệt ưu tiên khám phá với ưu tiên chuyển đổi chưa?
-- Điều kiện tiên quyết và cờ rủi ro đã được ghi chưa?
+- Are pain points tied to business impact?
+- Is there a baseline or measurement plan?
+- Have strategic value, pain level, frequency of change, and impact scope been considered?
+- Have separability, readiness, and risk been scored separately?
+- Have discovery priority and migration priority been distinguished?
+- Have prerequisites and risk flags been recorded?
 
-**Lộ trình**
+**Roadmap**
 
-- Pilot có giá trị và phạm vi đủ rõ không?
-- Có chuyên gia nghiệp vụ và owner kỹ thuật tham gia không?
-- Contract và nguồn có thẩm quyền đã được xác định chưa?
-- Có characterization test, đối soát dữ liệu và quan sát vận hành không?
-- Có kế hoạch cutover, rollback và xử lý dữ liệu phát sinh không?
-- Tiêu chí thành công có thể đo được không?
+- Does the pilot have clear value and scope?
+- Are domain experts and technical owners involved?
+- Have contracts and authoritative sources been defined?
+- Are characterization tests, data reconciliation, and operational observability in place?
+- Are cutover, rollback, and handling of newly created data planned?
+- Are success criteria measurable?
 
-**Quản lý tri thức**
+**Knowledge Management**
 
-- Mỗi phát hiện có nguồn bằng chứng và độ tin cậy không?
-- Câu hỏi mở có owner và thời hạn xác minh không?
-- Glossary, capability map, context map và dependency map có được cập nhật không?
-- Những quyết định kiến trúc có ghi rõ giả định và lý do không?
+- Does each finding have an evidence source and confidence level?
+- Do open questions have owners and verification deadlines?
+- Are the glossary, capability map, context map, and dependency map updated?
+- Do architectural decisions clearly state assumptions and rationales?
 
-## 18. Kết luận
+## 18. Conclusion
 
-Khảo sát mô hình hiện có là bước nền tảng khi đưa DDD vào một hệ thống đang vận hành. Đội phát triển cần hiểu đồng thời cách doanh nghiệp làm việc, ngôn ngữ và quy tắc nghiệp vụ, cấu trúc dữ liệu, code path, tích hợp và hành vi vận hành. Chỉ nhìn source code hoặc sơ đồ database sẽ không cho thấy đầy đủ mô hình thật.
+Surveying the existing model is the foundational step when introducing DDD into a running system. The development team must simultaneously understand how the business works, business language and rules, data structures, code paths, integrations, and operational behavior. Looking only at source code or database diagrams will not reveal the full real model.
 
-Khu vực cần ưu tiên nên được chọn dựa trên giá trị chiến lược, mức đau, tần suất thay đổi, phạm vi tác động, khả năng tách và mức an toàn chuyển đổi. Ma trận điểm giúp minh bạch hóa trao đổi, nhưng quyết định cuối cùng cần xét tới bằng chứng, bất định, phụ thuộc và nghĩa vụ kinh doanh. Đồng thời, cần phân biệt nơi nên khám phá sâu với nơi đã sẵn sàng chuyển đổi.
+Priority areas should be selected based on strategic value, pain level, change frequency, impact scope, separability, and migration safety. A scoring matrix makes trade-offs transparent, but final decisions must consider evidence, uncertainty, dependencies, and business obligations. At the same time, distinguish where deep discovery is needed from where migration is ready to begin.
 
-Kết quả khảo sát tốt không phải một bản vẽ kiến trúc thật lớn. Đó là một tập hiểu biết có thể kiểm chứng: capability và quy trình, glossary, mô hình và ranh giới giả định, điểm đau có bằng chứng, dependency map, thứ tự ưu tiên và lộ trình pilot có tiêu chí thành công. Những hiểu biết này giúp nhóm cải tiến từng phần, bảo vệ hoạt động hiện tại và dần hình thành mô hình domain phù hợp hơn với cách doanh nghiệp thực sự vận hành.
-
+Good survey output is not a massive architectural blueprint. It is a verifiable body of knowledge: capabilities and processes, a glossary, hypothesized models and boundaries, evidence-backed pain points, a dependency map, priority order, and a pilot roadmap with success criteria. This understanding enables the team to improve incrementally, protect current operations, and gradually shape a domain model that better fits how the business actually operates.

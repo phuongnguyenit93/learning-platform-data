@@ -1,18 +1,18 @@
-# Giá trị mặc định thuộc tính
+# Property Default Values
 
-Trong mô hình trừu tượng của một ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL), **giá trị mặc định thuộc tính (property default value)** là giá trị mà hệ thống sử dụng cho một thuộc tính khi người dùng không cung cấp giá trị tường minh tại thời điểm tạo hoặc cấu hình đối tượng.
+In the abstract model of a Domain-Specific Language (DSL), a **property default value** is the value that the system uses for a property when the user does not provide an explicit value at object creation or configuration time.
 
-Ví dụ, một mô hình đơn hàng có thuộc tính `currency` với giá trị mặc định là `"VND"`. Khi người dùng tạo đơn hàng mà không chỉ định tiền tệ, bộ thực thi có thể gán `"VND"` cho thuộc tính đó. Nếu người dùng cung cấp `"USD"`, giá trị được cung cấp sẽ được sử dụng theo quy tắc ưu tiên của DSL.
+For example, an order model may have a `currency` property with a default value of `"VND"`. When a user creates an order without specifying a currency, the execution engine can assign `"VND"` to that property. If the user supplies `"USD"`, the supplied value is used according to the DSL's precedence rules.
 
-Giá trị mặc định giúp mô hình ngắn gọn, giảm thao tác lặp lại và thể hiện những giả định phổ biến của miền. Tuy nhiên, nếu định nghĩa không rõ, mặc định có thể tạo ra hành vi bất ngờ, che giấu dữ liệu thiếu hoặc làm thay đổi ý nghĩa của mô hình giữa các phiên bản.
+Default values keep models concise, reduce repetitive effort, and capture common domain assumptions. However, if poorly defined, defaults can cause unexpected behavior, mask missing data, or change the meaning of a model across versions.
 
-Khi thiết kế thuộc tính có giá trị mặc định, cần xác định giá trị đó thuộc kiểu nào, được áp dụng khi nào, có thể bị ghi đè hay không, được kế thừa ra sao và cách phân biệt trường hợp không cung cấp giá trị với trường hợp cố ý cung cấp giá trị rỗng.
+When designing a property with a default value, you must determine what type that value has, when it is applied, whether it can be overridden, how it is inherited, and how to distinguish omitting a value from intentionally supplying an empty value.
 
-## 1. Khái niệm giá trị mặc định thuộc tính
+## 1. The Concept of Property Default Values
 
-Một thuộc tính mô tả một đặc điểm của khái niệm trong mô hình miền. Thuộc tính có thể có tên, kiểu dữ liệu, bội số, tính bắt buộc, khả năng thay đổi và các ràng buộc khác.
+A property describes a characteristic of a concept in a domain model. A property can have a name, data type, multiplicity, requiredness, mutability, and other constraints.
 
-Ví dụ:
+Example:
 
 ~~~text
 entity Order {
@@ -23,20 +23,20 @@ entity Order {
 }
 ~~~
 
-Trong mô hình giả định này:
+In this hypothetical model:
 
-- `id` là thuộc tính định danh và không có mặc định được khai báo.
-- `currency` có mặc định là chuỗi `"VND"`.
-- `status` có mặc định là giá trị enum `PENDING`.
-- `note` có thể không có giá trị; ký hiệu `?` biểu thị khả năng vắng mặt theo quy ước của DSL này.
+- `id` is an identifier property and has no declared default.
+- `currency` defaults to the string `"VND"`.
+- `status` defaults to the enum value `PENDING`.
+- `note` may have no value; the `?` notation indicates optional absence according to this DSL's convention.
 
-Khi tạo một Order mà không truyền `currency` hoặc `status`, hệ thống có thể áp dụng các giá trị mặc định đã khai báo. Thuộc tính `note` có thể vắng mặt mà không cần một giá trị thay thế.
+When creating an `Order` without passing `currency` or `status`, the system can apply the declared default values. The `note` property can remain absent without needing a substitute value.
 
-Cú pháp trên chỉ nhằm minh họa. Mỗi DSL cần định nghĩa rõ ký hiệu, thời điểm áp dụng và cách lưu trữ giá trị mặc định.
+The syntax above is purely illustrative. Each DSL must clearly define its notation, application timing, and how default values are stored.
 
-### 1.1. Mặc định là hành vi khi thiếu giá trị
+### 1.1. Defaults as Fallback Behavior for Missing Values
 
-Một giá trị mặc định thường được dùng khi không có giá trị tường minh. Có thể biểu diễn quy tắc cơ bản như sau:
+A default value is normally used when no explicit value is present. The basic rule can be expressed as:
 
 ~~~text
 effectiveValue =
@@ -45,42 +45,42 @@ effectiveValue =
   absent,        otherwise
 ~~~
 
-Ví dụ:
+Example:
 
-| Đầu vào | Giá trị mặc định | Giá trị hiệu lực |
+| Input | Default value | Effective value |
 | --- | --- | --- |
-| Không khai báo `currency` | `"VND"` | `"VND"` |
+| `currency` not declared | `"VND"` | `"VND"` |
 | `currency = "USD"` | `"VND"` | `"USD"` |
-| `currency = ""` | `"VND"` | Chuỗi rỗng nếu DSL cho phép |
-| `currency = null` | `"VND"` | `null` nếu DSL cho phép và định nghĩa null là giá trị tường minh |
+| `currency = ""` | `"VND"` | Empty string if allowed by the DSL |
+| `currency = null` | `"VND"` | `null` if allowed by the DSL and `null` is defined as an explicit value |
 
-Điểm quan trọng là **không cung cấp giá trị** và **cung cấp một giá trị rỗng hoặc null** có thể mang ý nghĩa khác nhau. DSL phải quy định sự khác biệt này thay vì tự động xem tất cả là “chưa có giá trị”.
+The key point is that **not supplying a value** and **supplying an empty or null value** can carry different meanings. The DSL must specify this distinction rather than automatically treating all of them as "no value yet."
 
-### 1.2. Mặc định trong mô hình trừu tượng
+### 1.2. Defaults in the Abstract Model
 
-Mô hình trừu tượng (abstract model) mô tả cấu trúc và ngữ nghĩa của DSL mà không phụ thuộc hoàn toàn vào cách người dùng viết cú pháp. Một thuộc tính trong mô hình có thể được biểu diễn bằng metadata như:
+An abstract model describes the structure and semantics of a DSL without depending entirely on how users write syntax. A property in the model can be represented by metadata such as:
 
-- Tên thuộc tính.
-- Kiểu dữ liệu.
-- Giá trị mặc định, nếu có.
-- Bội số hoặc tính tùy chọn.
-- Ràng buộc hợp lệ.
-- Quy tắc kế thừa.
-- Nguồn và thời điểm đánh giá mặc định.
+- Property name.
+- Data type.
+- Default value, if any.
+- Multiplicity or optionality.
+- Validity constraints.
+- Inheritance rules.
+- Source and evaluation timing of the default.
 
-Ví dụ, mô hình trừu tượng có thể lưu một thuộc tính `currency` với kiểu `String` và một value specification biểu diễn chuỗi `"VND"`. Parser chuyển cú pháp DSL thành cấu trúc này; bộ kiểm tra ngữ nghĩa xác minh giá trị phù hợp kiểu; bộ tạo đối tượng hoặc runtime áp dụng giá trị theo quy tắc đã định nghĩa.
+For example, the abstract model can store a `currency` property with type `String` and a value specification representing the string `"VND"`. A parser translates DSL syntax into this structure; a semantic checker verifies that the value matches the type; an object builder or runtime applies the value according to defined rules.
 
-Trong UML, một Property có thể có `defaultValue` dưới dạng ValueSpecification. Giá trị đó mô tả giá trị được sử dụng khi không cung cấp giá trị khác theo ngữ nghĩa của mô hình. Việc DSL có dùng đúng thuật ngữ hoặc cơ chế của UML hay không phụ thuộc vào metamodel của nó.
+In UML, a `Property` can have a `defaultValue` in the form of a `ValueSpecification`. That value describes the value used when no other value is provided under the model's semantics. Whether a DSL uses UML's exact terminology or mechanism depends on its metamodel.
 
-## 2. Phân biệt giá trị mặc định với các khái niệm gần giống
+## 2. Distinguishing Default Values from Similar Concepts
 
-Giá trị mặc định thường bị nhầm với giá trị khởi tạo, giá trị rỗng, giá trị bắt buộc hoặc ràng buộc. Những khái niệm này có liên quan nhưng không đồng nghĩa.
+Default values are frequently confused with initial values, empty values, required values, or constraints. These concepts are related, but they are not synonymous.
 
-### 2.1. Giá trị mặc định và giá trị tường minh
+### 2.1. Default Values vs. Explicit Values
 
-Giá trị tường minh (explicit value) là giá trị người dùng trực tiếp cung cấp trong cấu hình hoặc khi tạo đối tượng. Giá trị mặc định chỉ được xem xét khi không có giá trị tường minh theo quy tắc của DSL.
+An explicit value is a value supplied directly by the user in configuration or at object creation. A default value is only considered when no explicit value exists according to the DSL's rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 entity Report {
@@ -92,58 +92,58 @@ report MonthlySales {
 }
 ~~~
 
-Thuộc tính `format` có mặc định `"CSV"`, nhưng khai báo `MonthlySales` cung cấp `"PDF"`. Giá trị hiệu lực của thuộc tính trong instance này là `"PDF"` nếu DSL cho phép ghi đè mặc định ở cấp instance.
+The `format` property has default `"CSV"`, yet the `MonthlySales` declaration supplies `"PDF"`. The effective value of the property in this instance is `"PDF"` if the DSL allows overriding defaults at the instance level.
 
-### 2.2. Giá trị mặc định và giá trị khởi tạo
+### 2.2. Default Values vs. Initial Values
 
-Hai thuật ngữ có thể được dùng gần nhau, nhưng cần xác định chính xác trong DSL:
+The two terms may be used closely together, but must be defined precisely in the DSL:
 
-- **Giá trị mặc định:** giá trị được chọn khi người dùng không cung cấp giá trị.
-- **Giá trị khởi tạo (initial value):** giá trị mà thuộc tính hoặc đối tượng có tại một thời điểm bắt đầu cụ thể.
-- **Giá trị hiện tại (current value):** giá trị đang được giữ sau các thao tác cập nhật.
+- **Default value:** the value chosen when the user supplies no value.
+- **Initial value:** the value a property or object has at a specific starting point.
+- **Current value:** the value currently held after update operations.
 
-Ví dụ, `status` mặc định của đơn hàng mới là `PENDING`. Sau khi thanh toán, trạng thái hiện tại có thể là `PAID`. Giá trị mặc định không có nghĩa thuộc tính phải giữ nguyên giá trị đó trong toàn bộ vòng đời đối tượng.
+For example, the default `status` of a new order is `PENDING`. After payment, the current status can be `PAID`. Having a default value does not mean the property must keep that value throughout the object's entire lifecycle.
 
-Một DSL có thể áp dụng mặc định khi tạo instance, sau đó cho phép nghiệp vụ thay đổi thuộc tính. Nếu DSL chỉ mô tả cấu hình bất biến, giá trị mặc định có thể tồn tại suốt vòng đời cấu hình. Ngữ nghĩa này phải được công bố rõ.
+A DSL may apply defaults when instantiating objects and then allow business logic to mutate the property. If the DSL only describes immutable configurations, the default value may persist throughout the configuration's lifecycle. This semantics must be stated explicitly.
 
-### 2.3. Giá trị mặc định và giá trị null
+### 2.3. Default Values vs. Null Values
 
-`null` thường biểu thị không có giá trị, nhưng không phải DSL nào cũng hỗ trợ null hoặc dùng nó theo cùng một cách.
+`null` typically denotes the absence of a value, though not every DSL supports `null` or uses it in the same way.
 
-Xét thuộc tính:
+Consider the property:
 
 ~~~text
 property description: String? = "No description"
 ~~~
 
-Có thể có ba tình huống:
+There can be three situations:
 
-1. Người dùng bỏ qua `description`: hệ thống dùng `"No description"`.
-2. Người dùng cung cấp `"Seasonal report"`: hệ thống dùng chuỗi đó.
-3. Người dùng cung cấp `null`: kết quả phụ thuộc vào việc DSL có cho phép null tường minh và có xem null là giá trị ghi đè hay không.
+1. The user omits `description`: the system uses `"No description"`.
+2. The user supplies `"Seasonal report"`: the system uses that string.
+3. The user supplies `null`: the outcome depends on whether the DSL allows explicit `null` and treats `null` as an overriding value.
 
-Nếu DSL cho phép trường nullable và phân biệt null với vắng mặt, trường hợp thứ ba có thể giữ null thay vì quay về mặc định. Đây là lựa chọn thiết kế, không nên để runtime tự suy đoán.
+If the DSL allows nullable fields and distinguishes `null` from absence, the third case may retain `null` rather than falling back to the default. This is a design choice and should not be left for the runtime to guess.
 
-### 2.4. Giá trị mặc định và tính bắt buộc
+### 2.4. Default Values and Requiredness
 
-Tính bắt buộc (requiredness) quy định người dùng có phải cung cấp thuộc tính hay không. Giá trị mặc định quy định hệ thống dùng gì khi thuộc tính không được cung cấp.
+Requiredness specifies whether the user must provide the property. Default value specifies what the system uses when the property is not provided.
 
-Hai khái niệm có thể kết hợp theo nhiều cách:
+The two concepts can combine in several ways:
 
-| Khai báo | Ý nghĩa có thể có |
+| Declaration | Possible meaning |
 | --- | --- |
-| Bắt buộc, không có mặc định | Người dùng phải cung cấp giá trị |
-| Không bắt buộc, không có mặc định | Giá trị có thể vắng mặt |
-| Bắt buộc, có mặc định | Có thể coi thuộc tính là luôn có sau khi áp dụng mặc định; cần xác định yêu cầu nhập liệu có được miễn hay không |
-| Không bắt buộc, có mặc định | Khi bỏ qua thì dùng mặc định; tùy DSL, người dùng có thể vẫn để thuộc tính vắng mặt bằng cú pháp riêng |
+| Required, no default | The user must provide a value |
+| Optional, no default | The value may be absent |
+| Required, with default | The property can be treated as always present after defaults are applied; decide whether user input is waived |
+| Optional, with default | When omitted, the default is used; depending on the DSL, the user may still leave the property absent via dedicated syntax |
 
-Ví dụ, `id` thường bắt buộc và không nên tự sinh một giá trị tùy tiện nếu DSL không có cơ chế sinh định danh được định nghĩa rõ. Ngược lại, `currency` có thể có mặc định để giảm thao tác nhập.
+For example, `id` is usually required and should not have an arbitrary default generated if the DSL lacks a well-defined identifier generation mechanism. Conversely, `currency` can have a default to reduce data entry.
 
-Không nên suy luận rằng một thuộc tính có mặc định thì tự động là tùy chọn ở mọi giai đoạn. Một biểu mẫu có thể yêu cầu người dùng xác nhận trường dù hệ thống có giá trị gợi ý; một API có thể bỏ qua trường vì runtime sẽ áp dụng mặc định.
+Do not infer that a property with a default is automatically optional at every stage. A form may require users to confirm a field even when the system suggests a value; an API may omit a field because the runtime will apply the default.
 
-### 2.5. Giá trị mặc định và ràng buộc
+### 2.5. Default Values and Constraints
 
-Ràng buộc (constraint) quy định điều kiện giá trị phải thỏa mãn. Mặc định chỉ cung cấp một giá trị ứng viên; giá trị đó vẫn phải hợp lệ.
+Constraints specify conditions that values must satisfy. A default merely supplies a candidate value; that value must still be valid.
 
 ~~~text
 property retryCount: Integer = 3
@@ -151,17 +151,17 @@ constraint retryCount >= 0
 constraint retryCount <= 10
 ~~~
 
-Giá trị mặc định `3` thỏa mãn hai ràng buộc. Nếu một mô hình đặt mặc định là `20`, parser có thể vẫn đọc được cú pháp, nhưng kiểm tra ngữ nghĩa cần báo rằng mặc định vi phạm giới hạn tối đa.
+The default value `3` satisfies both constraints. If a model sets the default to `20`, the parser may still accept the syntax, but semantic checking must report that the default violates the upper bound.
 
-Một mặc định hợp lệ không làm cho mọi giá trị ghi đè trở nên hợp lệ. Mỗi giá trị tường minh cũng cần được kiểm tra.
+A valid default does not make every overriding value valid. Every explicit value must also be validated.
 
-## 3. Những loại giá trị mặc định thường gặp
+## 3. Common Kinds of Default Values
 
-DSL có thể hỗ trợ nhiều dạng mặc định, từ literal đơn giản đến biểu thức phụ thuộc ngữ cảnh.
+A DSL can support multiple kinds of defaults, from simple literals to context-dependent expressions.
 
-### 3.1. Mặc định dạng literal
+### 3.1. Literal Defaults
 
-Literal là giá trị được viết trực tiếp trong cú pháp, chẳng hạn chuỗi, số, boolean hoặc enum.
+A literal is a value written directly in syntax, such as a string, number, boolean, or enum.
 
 ~~~text
 entity ServiceConfig {
@@ -172,18 +172,18 @@ entity ServiceConfig {
 }
 ~~~
 
-Ưu điểm của literal:
+Advantages of literals:
 
-- Dễ đọc và dễ phân tích.
-- Có thể kiểm tra kiểu ngay khi phân tích mô hình.
-- Có tính xác định nếu giá trị không phụ thuộc môi trường.
-- Dễ hiển thị trong tài liệu và công cụ biên tập.
+- Easy to read and parse.
+- Can be type-checked immediately when analyzing the model.
+- Deterministic if the value does not depend on environment.
+- Easy to display in documentation and editing tools.
 
-Literal thường là lựa chọn phù hợp cho các mặc định ổn định như số lần thử lại, trạng thái ban đầu hoặc định dạng mặc định.
+Literals are usually a fitting choice for stable defaults such as retry counts, initial states, or default formats.
 
-### 3.2. Mặc định bằng biểu thức
+### 3.2. Expression Defaults
 
-Một số DSL cho phép giá trị mặc định được tính từ biểu thức:
+Some DSLs allow default values to be computed from expressions:
 
 ~~~text
 entity Invoice {
@@ -193,18 +193,18 @@ entity Invoice {
 }
 ~~~
 
-Trong ví dụ này, `total` được tính từ hai thuộc tính khác. Tuy nhiên, DSL cần xác định đây là mặc định được tính một lần khi tạo instance hay thuộc tính dẫn xuất được tính lại mỗi khi đầu vào thay đổi.
+In this example, `total` is computed from two other properties. However, the DSL must clarify whether this is a default evaluated once at instance creation or a derived property recomputed whenever inputs change.
 
-Hai cách hiểu khác nhau:
+Two distinct interpretations:
 
-- **Mặc định biểu thức:** chỉ dùng kết quả biểu thức nếu không có giá trị tường minh; kết quả có thể được lưu như giá trị ban đầu.
-- **Thuộc tính dẫn xuất (derived property):** giá trị được tính từ các thuộc tính khác theo quy tắc; có thể không được lưu độc lập và có thể thay đổi khi dữ liệu nguồn thay đổi.
+- **Expression default:** uses the expression result only if no explicit value is supplied; the result may be stored as an initial value.
+- **Derived property:** the value is computed from other properties according to rules; it may not be stored independently and can change when source data changes.
 
-Không nên dùng cú pháp mặc định để biểu diễn thuộc tính dẫn xuất nếu hai ngữ nghĩa này khác nhau trong mô hình.
+Do not use default-value syntax to represent derived properties if those two semantics differ in the model.
 
-### 3.3. Mặc định phụ thuộc ngữ cảnh
+### 3.3. Context-Dependent Defaults
 
-Một giá trị có thể được xác định từ ngữ cảnh tạo đối tượng, ví dụ người dùng hiện tại, ngày hiện tại, tổ chức hoặc môi trường:
+A value can be determined from the instantiation context, such as current user, current date, organization, or environment:
 
 ~~~text
 entity AuditRecord {
@@ -213,13 +213,13 @@ entity AuditRecord {
 }
 ~~~
 
-Các hàm `currentTime()` và `currentUser()` là ví dụ giả định. DSL cần quy định chúng có được phép dùng hay không, lấy ngữ cảnh từ đâu và được đánh giá vào thời điểm nào.
+The functions `currentTime()` and `currentUser()` are hypothetical examples. The DSL must specify whether they are allowed, where context comes from, and when they are evaluated.
 
-Mặc định phụ thuộc ngữ cảnh có thể làm cho cùng một cấu hình tạo ra kết quả khác nhau ở những thời điểm hoặc môi trường khác nhau. Điều đó có thể phù hợp với thời gian tạo bản ghi, nhưng không phù hợp với các giá trị cần tái lập chính xác.
+Context-dependent defaults can cause the same configuration to yield different results at different times or in different environments. That may suit record creation timestamps, but not values requiring exact reproducibility.
 
-### 3.4. Mặc định cho tập hợp
+### 3.4. Collection Defaults
 
-Với thuộc tính dạng danh sách hoặc tập hợp, DSL cần định nghĩa giá trị mặc định. Một lựa chọn phổ biến là tập rỗng:
+For list or set properties, the DSL must define default values. A common choice is an empty collection:
 
 ~~~text
 entity Project {
@@ -228,13 +228,13 @@ entity Project {
 }
 ~~~
 
-Tập rỗng có nghĩa là thuộc tính hiện diện với không phần tử. Nó khác với thuộc tính không tồn tại hoặc có giá trị null.
+An empty collection means the property is present with zero elements. It differs from an absent property or a `null` value.
 
-Cần xác định collection mặc định là đối tượng dùng chung hay được tạo mới cho từng instance. Nếu dùng chung một collection có thể thay đổi, việc sửa danh sách ở một instance có thể vô tình ảnh hưởng instance khác. Thông thường, mỗi instance nên nhận một collection độc lập hoặc collection bất biến.
+Specify whether a default collection is a shared object or freshly created for each instance. If a mutable collection is shared, modifying the list on one instance could accidentally affect another instance. Normally, each instance should receive an independent collection or an immutable collection.
 
-### 3.5. Mặc định được tham chiếu từ một hằng số
+### 3.5. Defaults Referenced from a Constant
 
-Để tránh lặp lại giá trị, DSL có thể cho phép khai báo hằng số:
+To avoid repeating values, a DSL can allow declaring constants:
 
 ~~~text
 constant DEFAULT_CURRENCY = "VND"
@@ -246,15 +246,15 @@ entity PaymentConfig {
 }
 ~~~
 
-Cách này giúp dùng chung một giá trị và tập trung việc thay đổi. Tuy nhiên, cần quy định phạm vi hằng số, thứ tự khai báo, khả năng tham chiếu giữa mô-đun và cách phát hiện vòng phụ thuộc.
+This enables sharing a value and centralizing changes. However, constant scope, declaration order, cross-module referencing, and dependency-cycle detection must be specified.
 
-## 4. Giá trị mặc định trong mô hình trừu tượng và metamodel
+## 4. Default Values in Abstract Models and Metamodels
 
-Trong thiết kế DSL, cú pháp chỉ là một lớp biểu diễn. Giá trị mặc định cần được lưu trong mô hình trừu tượng để các thành phần khác có thể kiểm tra và thực thi nhất quán.
+In DSL design, syntax is only one representation layer. Default values must be stored in the abstract model so other components can validate and execute them consistently.
 
-### 4.1. Mô tả thuộc tính trong metamodel
+### 4.1. Describing Properties in a Metamodel
 
-Một thuộc tính trong metamodel có thể có cấu trúc khái quát:
+A property in a metamodel can have the following general structure:
 
 ~~~text
 Property
@@ -266,48 +266,48 @@ Property
   constraints: List<Constraint>
 ~~~
 
-Trong đó:
+Where:
 
-- `name` là tên thuộc tính.
-- `type` xác định kiểu dữ liệu.
-- `multiplicity` quy định số lượng giá trị.
-- `isOptional` biểu thị thuộc tính có thể vắng mặt theo quy tắc mô hình.
-- `defaultValue` chứa mô tả giá trị mặc định hoặc không có giá trị mặc định.
-- `constraints` chứa các điều kiện bổ sung.
+- `name` is the property name.
+- `type` specifies the data type.
+- `multiplicity` regulates value counts.
+- `isOptional` indicates whether the property can be absent according to model rules.
+- `defaultValue` holds a specification of the default value, or none if no default exists.
+- `constraints` holds additional conditions.
 
-`ValueSpecification` có thể là literal, tham chiếu hằng số hoặc biểu thức. Nếu hỗ trợ biểu thức, mô hình nên giữ cấu trúc biểu thức thay vì chỉ lưu văn bản để có thể kiểm tra kiểu và tham chiếu.
+`ValueSpecification` can be a literal, constant reference, or expression. If expressions are supported, the model should preserve expression structure rather than storing plain text so type and reference checking remain possible.
 
-### 4.2. Tách khai báo khỏi giá trị đã áp dụng
+### 4.2. Separating Declarations from Applied Values
 
-Cần phân biệt metadata của thuộc tính với giá trị cụ thể của một instance.
+Distinguish property metadata from the concrete value on an instance.
 
-Ví dụ, định nghĩa:
+For example, the declaration:
 
 ~~~text
 property currency: String = "VND"
 ~~~
 
-là metadata của thuộc tính. Khi tạo hai instance:
+is property metadata. When creating two instances:
 
 ~~~text
 orderA = Order()
 orderB = Order(currency = "USD")
 ~~~
 
-giá trị hiệu lực có thể là:
+the effective values may be:
 
-| Instance | Giá trị tường minh | Mặc định trong mô hình | Giá trị hiệu lực |
+| Instance | Explicit value | Model default | Effective value |
 | --- | --- | --- | --- |
-| orderA | Không có | `"VND"` | `"VND"` |
+| orderA | None | `"VND"` | `"VND"` |
 | orderB | `"USD"` | `"VND"` | `"USD"` |
 
-Không nên sửa metadata mặc định của lớp thành `"USD"` chỉ vì một instance ghi đè. Mỗi instance có trạng thái riêng; định nghĩa thuộc tính vẫn giữ mặc định ban đầu.
+Do not mutate the class's default metadata to `"USD"` just because one instance overrides it. Each instance has its own state; the property definition retains its original default.
 
-### 4.3. Mặc định trong UML
+### 4.3. Defaults in UML
 
-Trong UML, Property có thể khai báo `defaultValue` dưới dạng ValueSpecification. Điều này cho phép mô hình biểu diễn giá trị mặc định của thuộc tính ở mức mô hình, thay vì chỉ ghi một giá trị trong mã nguồn.
+In UML, a `Property` can declare a `defaultValue` as a `ValueSpecification`. This enables the model to express property defaults at the model level instead of only hardcoding a value in source code.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Property: retryCount
@@ -315,126 +315,126 @@ Type: Integer
 DefaultValue: LiteralInteger(3)
 ~~~
 
-Khi chuyển mô hình UML hoặc metamodel tương tự sang DSL, cần bảo toàn kiểu và ngữ nghĩa của ValueSpecification. Một giá trị mặc định kiểu số không nên bị chuyển thành chuỗi văn bản `"3"` nếu kiểu thuộc tính là Integer.
+When translating a UML model or similar metamodel to a DSL, preserve the type and semantics of `ValueSpecification`. A numeric default should not be turned into the text string `"3"` if the property type is `Integer`.
 
-UML cung cấp khái niệm mô hình tổng quát; từng DSL vẫn cần quy định cách áp dụng mặc định trong runtime, đặc biệt với biểu thức, collection và giá trị phụ thuộc ngữ cảnh.
+UML supplies general modeling concepts; each DSL must still specify how defaults are applied at runtime, especially for expressions, collections, and context-dependent values.
 
-## 5. Thời điểm áp dụng giá trị mặc định
+## 5. When Default Values Are Applied
 
-Một trong những quyết định quan trọng nhất là xác định khi nào hệ thống đánh giá và áp dụng mặc định. Có nhiều thời điểm có thể lựa chọn.
+One of the most important decisions is determining when the system evaluates and applies defaults. Several timings can be chosen.
 
-### 5.1. Khi phân tích cú pháp
+### 5.1. During Parsing
 
-Parser có thể điền giá trị mặc định ngay khi đọc cấu hình. Cách này đơn giản đối với cấu hình tĩnh, nhưng có thể làm mất thông tin về việc người dùng đã bỏ qua thuộc tính hay cố ý cung cấp giá trị.
+A parser can fill in default values immediately while reading configuration. This is simple for static configurations, but loses information about whether the user omitted the property or explicitly supplied the value.
 
-Ví dụ, nếu parser tự điền `retryCount = 3`, bước sau không còn biết trường này đến từ tệp hay từ mặc định. Điều đó gây khó khăn khi cần hiển thị lại cấu hình, tạo cảnh báo hoặc phân biệt giá trị tường minh với giá trị được suy ra.
+For example, if the parser fills in `retryCount = 3`, later stages can no longer tell whether the field came from the file or from a default. That makes it difficult to re-render configurations, emit warnings, or distinguish explicit values from inferred ones.
 
-Vì vậy, parser thường nên giữ trạng thái “không được cung cấp” trong mô hình cú pháp hoặc mô hình đầu vào, rồi để bước áp dụng mặc định xử lý sau.
+Therefore, parsers should usually preserve the "not provided" state in the syntax model or input model, leaving default resolution to a subsequent step.
 
-### 5.2. Khi kiểm tra và chuẩn hóa mô hình
+### 5.2. During Model Validation and Normalization
 
-Sau khi parse, một bước chuẩn hóa có thể áp dụng mặc định và tạo mô hình đã hoàn thiện (normalized model). Đây là lựa chọn phù hợp khi các bước kiểm tra tiếp theo cần làm việc với giá trị hiệu lực.
+After parsing, a normalization step can apply defaults and produce a completed model (normalized model). This is an appropriate choice when downstream checks need to work with effective values.
 
-Quy trình:
+Workflow:
 
 ~~~text
-Văn bản DSL
+DSL text
     |
     v
 Parser
     |
     v
-Mô hình đầu vào (giữ dấu hiệu absent)
+Input model (retains absent marker)
     |
     v
-Kiểm tra kiểu và tham chiếu
+Type and reference checking
     |
     v
-Áp dụng giá trị mặc định
+Apply default values
     |
     v
-Kiểm tra ràng buộc
+Constraint validation
     |
     v
-Mô hình đã chuẩn hóa
+Normalized model
 ~~~
 
-Thứ tự kiểm tra và áp dụng mặc định cần được định nghĩa. Ví dụ, parser phải xác định trường có được cung cấp hay không; giá trị mặc định sau khi áp dụng phải được kiểm tra kiểu và ràng buộc như một giá trị bình thường.
+The order of checking and default application must be defined. For example, the parser must determine whether a field was provided; once applied, the default value must undergo type and constraint checking like any normal value.
 
-### 5.3. Khi tạo instance
+### 5.3. During Instantiation
 
-Với DSL mô tả mô hình đối tượng, mặc định có thể được áp dụng khi tạo instance.
+For DSLs describing object models, defaults can be applied when creating an instance.
 
 ~~~text
 customer = Customer(name = "Lan")
 ~~~
 
-Nếu `active` có mặc định `true`, instance có thể được tạo với `active = true`. Cách này phù hợp khi mặc định là một phần của trạng thái khởi tạo đối tượng.
+If `active` defaults to `true`, the instance can be created with `active = true`. This suits cases where defaults are part of an object's initial state.
 
-Nếu giá trị mặc định phụ thuộc ngữ cảnh, runtime cần có context tạo instance tại thời điểm đó.
+If the default depends on context, the runtime needs the instantiation context available at that time.
 
-### 5.4. Khi đọc thuộc tính
+### 5.4. On Property Read
 
-Một hệ thống có thể không lưu giá trị mặc định vào dữ liệu mà chỉ trả về mặc định khi đọc thuộc tính chưa có giá trị. Đây là kiểu fallback khi truy cập.
+A system may avoid storing defaults in data and instead return the default when reading an unset property. This is a read-time fallback style.
 
-Ví dụ, nếu cấu hình không lưu `theme`, giao diện có thể trả về `"light"` khi đọc.
+For example, if a configuration does not store `theme`, the UI can return `"light"` when read.
 
-Cách này có thể hữu ích cho cấu hình phân tầng, nhưng cần phân biệt giá trị được lưu với giá trị hiệu lực. Khi người dùng cập nhật mặc định, mọi đối tượng chưa có giá trị tường minh có thể nhận kết quả mới ngay lập tức. Điều đó khác với việc gán mặc định vào instance tại thời điểm tạo.
+This can be useful for layered configurations, though stored values must be distinguished from effective values. When a user updates the default, every object without an explicit value may immediately see the new result. That differs from assigning the default into the instance at creation time.
 
-### 5.5. So sánh thời điểm áp dụng
+### 5.5. Comparing Application Timings
 
-| Thời điểm | Đặc điểm | Cần chú ý |
+| Timing | Characteristics | Considerations |
 | --- | --- | --- |
-| Parse | Có thể đơn giản hóa mô hình đầu vào | Dễ mất dấu hiệu giá trị vắng mặt |
-| Chuẩn hóa mô hình | Tách parser khỏi chính sách mặc định | Cần định nghĩa thứ tự kiểm tra |
-| Tạo instance | Mặc định trở thành trạng thái ban đầu | Cần quản lý thời điểm và ngữ cảnh |
-| Khi đọc | Giá trị có thể thay đổi theo cấu hình hiện tại | Cần phân biệt giá trị lưu và giá trị hiệu lực |
+| Parse | Can simplify the input model | Easily loses the absent-value marker |
+| Model normalization | Decouples parser from default policy | Requires defining checking order |
+| Instantiation | Defaults become initial state | Requires managing timing and context |
+| On read | Values can vary with live configuration | Must distinguish stored values from effective values |
 
-Không có thời điểm đúng cho mọi DSL. Hãy chọn theo mục tiêu của mô hình và đảm bảo cùng một cấu hình có hành vi dự đoán được.
+No single timing fits every DSL. Choose based on the model's goals and ensure the same configuration behaves predictably.
 
-## 6. Quy tắc ưu tiên khi có nhiều nguồn giá trị
+## 6. Precedence Rules with Multiple Value Sources
 
-Trong một hệ thống lớn, giá trị của thuộc tính có thể đến từ nhiều nguồn:
+In a large system, a property's value can come from several sources:
 
-- Giá trị tường minh trong instance.
-- Giá trị khai báo ở loại hoặc lớp.
-- Giá trị mặc định của mô hình.
-- Cấu hình của môi trường.
-- Giá trị mặc định tích hợp sẵn trong runtime.
+- Explicit value on the instance.
+- Value declared on the type or class.
+- Model default value.
+- Environment configuration.
+- Built-in runtime default.
 
-Nếu không quy định thứ tự ưu tiên, cùng một thuộc tính có thể nhận các giá trị khác nhau tùy đường thực thi.
+Without defined precedence rules, the same property may receive different values depending on the execution path.
 
-Một thứ tự ưu tiên minh họa:
+An illustrative precedence order:
 
 ~~~text
-Giá trị tường minh của instance
+Explicit instance value
         >
-Giá trị cấu hình được áp dụng ở phạm vi instance
+Configuration value applied at instance scope
         >
-Giá trị mặc định của mô hình
+Model default value
         >
-Giá trị mặc định tích hợp của runtime
+Built-in runtime default
 ~~~
 
-Thứ tự này chỉ là ví dụ. Một DSL khác có thể đặt cấu hình môi trường lên trên giá trị trong mô hình, hoặc không cho phép runtime tự thêm mặc định.
+This ordering is just an example. Another DSL might place environment configuration above model values, or forbid the runtime from adding defaults on its own.
 
-### 6.1. Ví dụ về ưu tiên
+### 6.1. Precedence Example
 
-Giả sử `timeout` có giá trị mặc định của runtime là 30 giây, mô hình khai báo 20 giây và instance ghi rõ 5 giây.
+Suppose `timeout` has a runtime default of 30 seconds, the model declares 20 seconds, and the instance explicitly specifies 5 seconds.
 
-| Nguồn | Giá trị |
+| Source | Value |
 | --- | --- |
-| Runtime | 30 giây |
-| Mô hình | 20 giây |
-| Instance | 5 giây |
+| Runtime | 30 seconds |
+| Model | 20 seconds |
+| Instance | 5 seconds |
 
-Nếu quy tắc ưu tiên là instance cao hơn mô hình, mô hình cao hơn runtime, giá trị hiệu lực là 5 giây.
+If precedence puts instance above model and model above runtime, the effective value is 5 seconds.
 
-Nếu instance không cung cấp giá trị, giá trị hiệu lực sẽ là 20 giây. Nếu mô hình cũng không khai báo, runtime có thể dùng 30 giây nếu đặc tả cho phép.
+If the instance omits the value, the effective value is 20 seconds. If the model also omits it, the runtime may use 30 seconds if the specification permits.
 
-### 6.2. Tránh nhiều tầng mặc định không rõ ràng
+### 6.2. Avoiding Unclear Multi-Layer Defaults
 
-Quá nhiều lớp cấu hình có thể khiến người dùng khó biết giá trị thực tế đến từ đâu. Công cụ nên có khả năng giải thích nguồn gốc giá trị (provenance), ví dụ:
+Too many configuration layers can make it hard for users to know where the actual value came from. Tools should be able to explain value provenance, for example:
 
 ~~~text
 timeout = 5s
@@ -442,15 +442,15 @@ source = instance override
 overrode = model default (20s)
 ~~~
 
-Thông tin này hữu ích khi gỡ lỗi, kiểm tra cấu hình và giải thích vì sao một instance có hành vi khác với mặc định chung.
+This information is helpful when debugging, auditing configurations, and explaining why an instance behaves differently from the shared default.
 
-## 7. Mặc định tĩnh và mặc định động
+## 7. Static Defaults and Dynamic Defaults
 
-Một thuộc tính có thể có giá trị mặc định cố định hoặc được tính tại thời điểm chạy.
+A property can have a fixed default value or one computed at runtime.
 
-### 7.1. Mặc định tĩnh
+### 7.1. Static Defaults
 
-Mặc định tĩnh là literal hoặc biểu thức chỉ phụ thuộc vào hằng số và có kết quả xác định trước.
+A static default is a literal or an expression depending only on constants with a predetermined result.
 
 ~~~text
 property maxRetries: Integer = 3
@@ -458,52 +458,52 @@ property encoding: String = "UTF-8"
 property enabled: Boolean = true
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Dễ kiểm tra kiểu và ràng buộc trước khi chạy.
-- Có thể hiển thị rõ trong tài liệu.
-- Dễ so sánh mô hình và tái lập kết quả.
-- Ít phụ thuộc vào môi trường.
+- Easy to type-check and constraint-check before running.
+- Can be displayed clearly in documentation.
+- Easy to diff models and reproduce results.
+- Minimal environment dependence.
 
-### 7.2. Mặc định động
+### 7.2. Dynamic Defaults
 
-Mặc định động được tính khi tạo hoặc sử dụng instance, thường dựa trên thời gian, người dùng, cấu hình môi trường hoặc dữ liệu khác.
+A dynamic default is computed when creating or using an instance, typically based on time, user, environment configuration, or other data.
 
 ~~~text
 property createdAt: Instant = now()
 property owner: UserId = currentUser()
 ~~~
 
-Cần quy định:
+Must specify:
 
-- Hàm được phép gọi.
-- Dữ liệu ngữ cảnh được cung cấp.
-- Thời điểm đánh giá.
-- Có đánh giá một lần hay nhiều lần.
-- Kết quả có được lưu lại không.
-- Cách kiểm thử và tái lập kết quả.
+- Allowed functions.
+- Context data provided.
+- Evaluation timing.
+- Whether evaluated once or repeatedly.
+- Whether the result is persisted.
+- How to test and reproduce results.
 
-### 7.3. Hạn chế tác động phụ trong biểu thức mặc định
+### 7.3. Restricting Side Effects in Default Expressions
 
-Biểu thức mặc định nên có ngữ nghĩa rõ và dễ dự đoán. Nếu cho phép biểu thức gọi dịch vụ mạng, ghi tệp hoặc thay đổi trạng thái, việc tạo instance có thể gây tác động phụ bất ngờ.
+Default expressions should have clear, predictable semantics. If expressions are allowed to call network services, write files, or mutate state, instantiating an object can cause unexpected side effects.
 
-Ví dụ, một mặc định như:
+For example, a default like:
 
 ~~~text
 property customerId: CustomerId = createCustomer()
 ~~~
 
-có thể tạo một khách hàng mới chỉ vì người dùng đọc hoặc khởi tạo cấu hình. Điều đó thường khó kiểm soát.
+could create a new customer merely because someone read or initialized a configuration. That is usually hard to control.
 
-Một thiết kế an toàn hơn là chỉ cho phép biểu thức thuần (pure expression) trong mặc định, hoặc yêu cầu tác động phụ phải được mô tả bằng một bước thực thi riêng có quyền hạn và xử lý lỗi rõ ràng.
+A safer design is to allow only pure expressions in defaults, or require side effects to be modeled as a separate execution step with clear permissions and error handling.
 
-## 8. Kiểm tra kiểu và ràng buộc của giá trị mặc định
+## 8. Type and Constraint Checking for Default Values
 
-Giá trị mặc định là một giá trị của thuộc tính nên phải tuân thủ kiểu dữ liệu và các quy tắc miền giống giá trị tường minh.
+A default value is a value of the property, so it must obey the same data type and domain rules as explicit values.
 
-### 8.1. Kiểm tra kiểu dữ liệu
+### 8.1. Data Type Checking
 
-Ví dụ:
+Example:
 
 ~~~text
 property retryCount: Integer = 3
@@ -511,42 +511,42 @@ property enabled: Boolean = true
 property name: String = "Default"
 ~~~
 
-Các mặc định này phù hợp với kiểu tương ứng.
+These defaults match their respective types.
 
-Một khai báo không phù hợp:
+A mismatched declaration:
 
 ~~~text
 property retryCount: Integer = "three"
 ~~~
 
-Nếu DSL không có quy tắc chuyển đổi chuỗi sang số, parser hoặc bước kiểm tra kiểu phải báo lỗi. Không nên âm thầm ép `"three"` thành một giá trị số hoặc thay bằng 0.
+If the DSL has no rule converting strings to numbers, the parser or type-checking step must report an error. Do not silently coerce `"three"` into a number or replace it with `0`.
 
-### 8.2. Kiểm tra miền giá trị
+### 8.2. Value-Domain Checking
 
-Một giá trị có thể đúng kiểu nhưng vi phạm ràng buộc:
+A value can have the right type yet violate a constraint:
 
 ~~~text
 property retryCount: Integer = -1
 constraint retryCount >= 0
 ~~~
 
-`-1` là Integer hợp lệ về kiểu nhưng vi phạm điều kiện miền. Mô hình cần bị từ chối hoặc phát cảnh báo theo chính sách đã định nghĩa; không nên thực thi với mặc định sai.
+`-1` is a valid `Integer` by type, yet violates the domain condition. The model must be rejected or emit a warning per defined policy; it should not execute with an invalid default.
 
-### 8.3. Kiểm tra multiplicity và collection
+### 8.3. Multiplicity and Collection Checking
 
-Nếu thuộc tính có multiplicity tối thiểu là một phần tử, mặc định là collection rỗng sẽ không hợp lệ.
+If a property has a minimum multiplicity of one element, an empty collection default is invalid.
 
 ~~~text
 property approvers: List<UserId> [1..*] = []
 ~~~
 
-Mặc định `[]` chứa không phần tử, trong khi multiplicity yêu cầu ít nhất một. Kiểm tra ngữ nghĩa phải phát hiện xung đột này.
+The default `[]` contains zero elements, whereas multiplicity requires at least one. Semantic checking must detect this conflict.
 
-Nếu thuộc tính có multiplicity `0..*`, collection rỗng có thể hợp lệ. Cần xác định `null`, vắng mặt và collection rỗng có ý nghĩa khác nhau hay không.
+If a property has multiplicity `0..*`, an empty collection can be valid. Clarify whether `null`, absence, and an empty collection carry different meanings.
 
-### 8.4. Kiểm tra phụ thuộc giữa các thuộc tính
+### 8.4. Checking Dependencies Between Properties
 
-Nếu một mặc định tham chiếu thuộc tính khác, cần xác định thuộc tính nguồn đã có giá trị hay chưa và thứ tự đánh giá.
+If a default references another property, determine whether the source property already has a value and the evaluation order.
 
 ~~~text
 property unitPrice: Decimal
@@ -554,13 +554,13 @@ property quantity: Integer = 1
 property total: Decimal = quantity * unitPrice
 ~~~
 
-Nếu `unitPrice` không được cung cấp, biểu thức `total` có thể không tính được. DSL cần quy định lỗi, giá trị vắng mặt hoặc thứ tự khởi tạo. Không nên để kết quả phụ thuộc vào thứ tự duyệt thuộc tính tình cờ trong runtime.
+If `unitPrice` is not provided, the `total` expression cannot be computed. The DSL must specify whether this produces an error, an absent value, or follows an initialization order. Results must not depend on an accidental property iteration order at runtime.
 
-## 9. Mặc định trong kế thừa và tái sử dụng mô hình
+## 9. Defaults in Inheritance and Model Reuse
 
-Khi DSL hỗ trợ kế thừa, mixin hoặc tái sử dụng kiểu, một thuộc tính có thể nhận mặc định từ loại cha hoặc được loại con ghi đè.
+When a DSL supports inheritance, mixins, or type reuse, a property can inherit a default from a parent type or be overridden by a child type.
 
-Ví dụ:
+Example:
 
 ~~~text
 entity Document {
@@ -572,36 +572,36 @@ entity Spreadsheet extends Document {
 }
 ~~~
 
-Nếu DSL cho phép ghi đè thuộc tính, instance của Spreadsheet có thể dùng `"XLSX"`, còn Document thông thường dùng `"PDF"`.
+If the DSL allows property overriding, `Spreadsheet` instances can use `"XLSX"`, while ordinary `Document` instances use `"PDF"`.
 
-### 9.1. Quy tắc ghi đè
+### 9.1. Overriding Rules
 
-Cần định nghĩa:
+Define:
 
-- Loại con có được phép thay đổi mặc định không?
-- Loại con có được thay đổi kiểu thuộc tính không?
-- Có được thay đổi tính bắt buộc hoặc multiplicity không?
-- Nếu loại con không khai báo lại, có kế thừa mặc định của loại cha không?
-- Nếu nhiều mixin cung cấp cùng một thuộc tính, cách giải quyết xung đột là gì?
+- Is a child type allowed to change the default?
+- Is a child type allowed to change the property's type?
+- Can requiredness or multiplicity be changed?
+- If the child type does not redeclare the property, does it inherit the parent's default?
+- If multiple mixins provide the same property, how are conflicts resolved?
 
-Một quy tắc đơn giản có thể là: thuộc tính không bị ghi đè thì kế thừa mặc định từ loại cha; nếu loại con khai báo lại mặc định, giá trị mới áp dụng cho instance của loại con. Nhưng phải giữ tương thích kiểu và ràng buộc.
+A simple rule might be: an unoverridden property inherits the default from the parent type; if the child type redeclares the default, the new value applies to instances of the child type. Type and constraint compatibility must still be preserved.
 
-### 9.2. Xung đột giữa nhiều nguồn kế thừa
+### 9.2. Conflicts Across Multiple Inheritance Sources
 
-Giả sử hai mixin đều định nghĩa `timeout` với mặc định khác nhau. DSL cần có quy tắc rõ:
+Suppose two mixins both define `timeout` with different defaults. The DSL needs clear rules:
 
-- Cấm xung đột và yêu cầu loại con khai báo lại.
-- Ưu tiên mixin theo thứ tự đã định nghĩa.
-- Yêu cầu cấu hình tường minh tại nơi kết hợp.
-- Chỉ cho phép kế thừa nếu các giá trị tương đương.
+- Forbid conflicts and require the child type to redeclare it.
+- Prioritize mixins in their declaration order.
+- Require explicit configuration at the composition site.
+- Allow inheritance only if values are equivalent.
 
-Không nên dựa vào thứ tự nạp tệp hoặc thứ tự plugin ngẫu nhiên để chọn mặc định.
+Never rely on file load order or arbitrary plugin order to select a default.
 
-## 10. Mặc định trong cấu hình phân cấp và môi trường
+## 10. Defaults in Hierarchical and Environment Configurations
 
-DSL cấu hình thường có nhiều tầng như mặc định hệ thống, mặc định dự án, môi trường và instance.
+Configuration DSLs often have multiple layers such as system defaults, project defaults, environment, and instance.
 
-Ví dụ:
+Example:
 
 ~~~text
 defaults {
@@ -618,23 +618,23 @@ service payment {
 }
 ~~~
 
-Nếu quy tắc ưu tiên là cấu hình service cao hơn environment, environment cao hơn defaults, giá trị hiệu lực của service payment trong production có thể là:
+If precedence puts service configuration above environment, and environment above defaults, the effective values of service `payment` in `production` may be:
 
-| Thuộc tính | Giá trị hiệu lực | Nguồn |
+| Property | Effective value | Source |
 | --- | --- | --- |
 | `timeout` | `10s` | production |
 | `retryCount` | `5` | service payment |
 
-Nếu một service không ghi `retryCount`, nó nhận 2 từ defaults. DSL cần định nghĩa rõ cách hợp nhất cấu hình (configuration merge), đặc biệt với collection, map và giá trị null.
+If a service omits `retryCount`, it receives `2` from defaults. The DSL must clearly define configuration merging, especially for collections, maps, and `null` values.
 
-### 10.1. Thay thế hay hợp nhất collection?
+### 10.1. Replace or Merge Collections?
 
-Với scalar, ghi đè thường dễ hiểu. Với collection, có thể có hai chính sách:
+For scalars, overriding is usually straightforward. For collections, two common policies exist:
 
-- **Replace:** collection ở tầng sau thay toàn bộ collection trước.
-- **Merge:** hợp nhất phần tử của các tầng.
+- **Replace:** the later layer's collection replaces the entire previous collection.
+- **Merge:** elements from the layers are combined.
 
-Ví dụ:
+Example:
 
 ~~~text
 defaults {
@@ -646,19 +646,19 @@ service payment {
 }
 ~~~
 
-Theo replace, tags hiệu lực là `["critical"]`. Theo merge, tags có thể là `["managed", "internal", "critical"]`.
+Under replace, effective `tags` is `["critical"]`. Under merge, `tags` might be `["managed", "internal", "critical"]`.
 
-Hai kết quả khác nhau. DSL cần quy định theo từng loại thuộc tính hoặc cung cấp cú pháp chỉ rõ replace/merge.
+The two results differ. The DSL must specify the behavior per property kind or provide syntax indicating replace/merge explicitly.
 
-## 11. Giá trị mặc định và dữ liệu được lưu trữ
+## 11. Default Values and Persisted Data
 
-Một quyết định quan trọng là có lưu giá trị mặc định vào instance hay chỉ tính giá trị hiệu lực khi đọc.
+An important decision is whether to persist default values into instances or only compute effective values on read.
 
-### 11.1. Ghi giá trị mặc định khi tạo
+### 11.1. Writing Defaults at Creation Time
 
-Khi tạo instance, runtime có thể ghi giá trị mặc định vào dữ liệu.
+When creating an instance, the runtime can write default values into the persisted data.
 
-Ví dụ, một bản ghi được lưu:
+For example, a saved record:
 
 ~~~json
 {
@@ -668,13 +668,13 @@ Ví dụ, một bản ghi được lưu:
 }
 ~~~
 
-Ưu điểm là dữ liệu thể hiện rõ trạng thái tại thời điểm tạo. Khi mặc định của mô hình thay đổi, bản ghi cũ vẫn giữ giá trị đã lưu.
+The advantage is that data clearly captures state at creation time. When the model's default changes, old records retain their saved values.
 
-Đổi lại, dữ liệu có thể lặp lại nhiều giá trị mặc định và cần xử lý migration khi muốn thay đổi dữ liệu cũ.
+On the other hand, data may repeat default values frequently and require migration when old data needs updating.
 
-### 11.2. Chỉ áp dụng mặc định khi đọc
+### 11.2. Applying Defaults Only on Read
 
-Hệ thống có thể lưu:
+The system can store:
 
 ~~~json
 {
@@ -682,92 +682,92 @@ Hệ thống có thể lưu:
 }
 ~~~
 
-Khi đọc, runtime trả về `currency = "VND"` vì mô hình hiện tại quy định như vậy.
+On read, the runtime returns `currency = "VND"` because the current model specifies it.
 
-Ưu điểm là dữ liệu lưu gọn và thay đổi mặc định có thể áp dụng cho các bản ghi chưa có giá trị tường minh. Nhược điểm là cùng một dữ liệu cũ có thể được diễn giải khác nhau sau khi mô hình đổi mặc định.
+The advantage is compact storage and that changing defaults applies to records lacking explicit values. The drawback is that the same historical data may be interpreted differently after the model changes its default.
 
-### 11.3. So sánh hai cách
+### 11.3. Comparing the Two Approaches
 
-| Cách lưu | Khi thay đổi mặc định | Điểm cần chú ý |
+| Persistence approach | When default changes | Considerations |
 | --- | --- | --- |
-| Ghi mặc định vào instance | Giá trị cũ thường được giữ | Có thể cần migration dữ liệu |
-| Chỉ fallback khi đọc | Bản ghi thiếu trường nhận mặc định mới | Ý nghĩa dữ liệu lịch sử có thể thay đổi |
-| Lưu cả giá trị và nguồn | Có thể phân biệt tường minh với mặc định | Mô hình lưu trữ phức tạp hơn |
+| Write defaults into instances | Old values are usually preserved | May require data migration |
+| Fallback only on read | Records missing the field receive the new default | Historical data meaning can shift |
+| Store both value and provenance | Can distinguish explicit from default | More complex storage model |
 
-Với dữ liệu nghiệp vụ quan trọng như tiền tệ, thuế suất hoặc chính sách tính phí, cần cân nhắc lưu giá trị hiệu lực tại thời điểm giao dịch để giữ ý nghĩa lịch sử.
+For critical business data such as currency, tax rates, or fee policies, consider storing effective values at transaction time to preserve historical meaning.
 
-## 12. Thay đổi giá trị mặc định và tương thích phiên bản
+## 12. Changing Defaults and Version Compatibility
 
-Thay đổi giá trị mặc định có thể là thay đổi ngữ nghĩa ngay cả khi không đổi cú pháp.
+Changing a default value can be a semantic change even without changing syntax.
 
-Giả sử phiên bản 1 có:
+Suppose version 1 has:
 
 ~~~text
 property retryCount: Integer = 2
 ~~~
 
-Phiên bản 2 đổi thành:
+Version 2 changes it to:
 
 ~~~text
 property retryCount: Integer = 5
 ~~~
 
-Một cấu hình không khai báo `retryCount` có thể thực hiện số lần thử khác trước. Điều này có thể làm tăng thời gian xử lý, tải hệ thống hoặc chi phí.
+A configuration omitting `retryCount` may perform a different number of retries than before. This can increase processing time, system load, or cost.
 
-### 12.1. Những thay đổi cần đánh giá
+### 12.1. Changes Requiring Evaluation
 
-- Thay đổi literal mặc định.
-- Thay đổi biểu thức mặc định.
-- Thay đổi thứ tự ưu tiên giữa các nguồn.
-- Thay đổi thời điểm áp dụng.
-- Thay đổi cách xử lý null hoặc trường vắng mặt.
-- Thay đổi chính sách merge collection.
-- Thay đổi mặc định kế thừa từ loại cha hoặc mixin.
+- Changing a default literal.
+- Changing a default expression.
+- Changing source precedence order.
+- Changing application timing.
+- Changing handling of `null` or absent fields.
+- Changing collection merge policy.
+- Changing defaults inherited from parent types or mixins.
 
-Tất cả đều có thể làm thay đổi kết quả dù tệp DSL không thay đổi.
+All of these can alter outcomes even when DSL files remain untouched.
 
-### 12.2. Chiến lược quản lý thay đổi
+### 12.2. Change Management Strategies
 
-Có thể sử dụng các biện pháp:
+Measures to consider:
 
-1. Gắn mặc định với phiên bản mô hình hoặc schema.
-2. Ghi nhận mặc định đã áp dụng trong dữ liệu nếu cần tái lập lịch sử.
-3. Phát cảnh báo khi giá trị mặc định thay đổi.
-4. Yêu cầu cấu hình tường minh với những thuộc tính có tác động lớn.
-5. Cung cấp công cụ migration cho cấu hình hoặc dữ liệu cũ.
-6. Lưu nguồn gốc giá trị để giải thích hành vi.
+1. Tie defaults to a model or schema version.
+2. Record applied defaults in data when historical reproducibility is needed.
+3. Emit warnings when default values change.
+4. Require explicit configuration for high-impact properties.
+5. Provide migration tools for legacy configurations or data.
+6. Store value provenance to explain behavior.
 
-Không nên thay đổi mặc định nhạy cảm mà không đánh giá tác động đến cấu hình hiện có.
+Do not change sensitive defaults without evaluating the impact on existing configurations.
 
-## 13. Biểu diễn và triển khai mặc định trong DSL
+## 13. Representing and Implementing Defaults in a DSL
 
-Có nhiều cách để thể hiện mặc định trong cú pháp. Cần chọn cách phù hợp với phong cách khai báo của DSL.
+There are several ways to express defaults in syntax. Choose the style matching your DSL's declarative conventions.
 
-### 13.1. Dùng dấu bằng
+### 13.1. Using the Equals Sign
 
 ~~~text
 property enabled: Boolean = true
 property retryCount: Integer = 3
 ~~~
 
-Cú pháp ngắn, quen thuộc và dễ đọc. Tuy nhiên, nếu DSL dùng dấu bằng cho phép gán trong câu lệnh thực thi, cần xác định ngữ cảnh để tránh mơ hồ.
+This syntax is concise, familiar, and readable. However, if the DSL uses `=` for assignment in executable statements, disambiguate contexts to avoid ambiguity.
 
-### 13.2. Dùng từ khóa default
+### 13.2. Using the `default` Keyword
 
 ~~~text
 property currency: String default "VND"
 property retryCount: Integer default 3
 ~~~
 
-Cách này làm rõ ý nghĩa mặc định và có thể dễ mở rộng cho biểu thức hoặc chính sách:
+This makes the default semantics explicit and can extend naturally to expressions or policies:
 
 ~~~text
 property createdAt: Instant default now()
 ~~~
 
-Đổi lại, cú pháp dài hơn. Cần thống nhất vị trí từ khóa `default` trong khai báo.
+On the flip side, the syntax is more verbose. Keep the position of the `default` keyword consistent across declarations.
 
-### 13.3. Dùng khối cấu hình mặc định
+### 13.3. Using a Defaults Block
 
 ~~~text
 defaults {
@@ -781,11 +781,11 @@ entity Payment {
 }
 ~~~
 
-Cách này hữu ích khi nhiều thuộc tính chia sẻ một bộ mặc định. DSL cần định nghĩa phạm vi áp dụng và hành vi khi một thuộc tính không có trong khối defaults.
+This is useful when multiple properties share a set of defaults. The DSL must define the scope of application and behavior when a property is not in the `defaults` block.
 
-### 13.4. Parser và bộ áp dụng mặc định
+### 13.4. Parser and Default Resolver
 
-Một kiến trúc xử lý có thể gồm:
+A processing architecture might consist of:
 
 ~~~text
 Parser
@@ -806,17 +806,17 @@ Constraint Validator
 Normalized Model
 ~~~
 
-- Parser nhận diện cú pháp và giữ lại việc thuộc tính có được cung cấp hay không.
-- Type Checker xác minh kiểu của literal hoặc biểu thức mặc định.
-- Default Resolver xác định nguồn và giá trị hiệu lực.
-- Constraint Validator kiểm tra giá trị sau khi áp dụng mặc định.
-- Normalized Model cung cấp cấu trúc thống nhất cho bộ thực thi hoặc công cụ sinh mã.
+- The Parser recognizes syntax and preserves whether a property was supplied.
+- The Type Checker verifies the type of default literals or expressions.
+- The Default Resolver determines the source and effective value.
+- The Constraint Validator checks values after defaults are applied.
+- The Normalized Model provides a uniform structure for the execution engine or code generator.
 
-Không nên để parser tự gọi các hàm runtime có tác động phụ chỉ để lấy mặc định. Việc phân tích cú pháp và việc đánh giá biểu thức nên có ranh giới rõ.
+Do not let the parser directly invoke side-effecting runtime functions just to obtain defaults. Parsing and expression evaluation should have a clear boundary.
 
-## 14. Ví dụ triển khai trong Java
+## 14. Java Implementation Example
 
-Một cách biểu diễn đơn giản trong Java có thể dùng một đối tượng mô tả thuộc tính và một bộ giải quyết mặc định.
+A simple Java representation can use a property descriptor object and a default resolver.
 
 ~~~java
 import java.util.Optional;
@@ -841,7 +841,7 @@ static <T> T resolve(
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 var currency = new PropertyDefinition<>(
@@ -856,13 +856,13 @@ String effectiveCurrency = resolve(
 );
 ~~~
 
-`effectiveCurrency` nhận giá trị `"VND"`.
+`effectiveCurrency` receives `"VND"`.
 
-Đây là ví dụ tối giản. Trong hệ thống thật, `Optional.empty()` chỉ thể hiện không có giá trị được truyền; nếu cần phân biệt “không được cung cấp” với “được cung cấp null”, phải dùng kiểu biểu diễn trạng thái đầu vào riêng. Ngoài ra, kiểm tra `Class<T>` chưa đủ cho các kiểu generic hoặc kiểu miền phức tạp; cần hệ thống type descriptor phù hợp.
+This is a minimal example. In a real system, `Optional.empty()` only expresses that no value was passed; if you need to distinguish "not provided" from "explicitly provided `null`," use a dedicated input-state representation. In addition, checking `Class<T>` is insufficient for generic types or complex domain types; an appropriate type-descriptor system is needed.
 
-### 14.1. Phân biệt absent, null và value
+### 14.1. Distinguishing `absent`, `null`, and `value`
 
-Một mô hình đầu vào rõ ràng có thể dùng ba trạng thái:
+An explicit input model can use three states:
 
 ~~~java
 sealed interface InputValue<T> {
@@ -872,117 +872,117 @@ sealed interface InputValue<T> {
 }
 ~~~
 
-Bộ giải quyết có thể quy định:
+The resolver can specify:
 
-- Absent: dùng mặc định nếu có, nếu không thì báo thiếu hoặc giữ vắng mặt.
-- ExplicitNull: giữ null nếu kiểu và chính sách cho phép; không tự động dùng mặc định trừ khi đặc tả nói rõ.
-- Present: dùng giá trị được cung cấp sau khi kiểm tra kiểu và ràng buộc.
+- `Absent`: use the default if one exists; otherwise report missing or keep absent.
+- `ExplicitNull`: retain `null` if the type and policy permit; do not automatically apply the default unless the specification states so.
+- `Present`: use the supplied value after type and constraint checking.
 
-Cách biểu diễn này giúp tránh mất thông tin khi đọc JSON, YAML hoặc các nguồn cấu hình khác.
+This representation prevents information loss when reading JSON, YAML, or other configuration sources.
 
-## 15. Kiểm thử giá trị mặc định
+## 15. Testing Default Values
 
-Mặc định là một phần của ngữ nghĩa DSL, do đó cần có kiểm thử ở nhiều mức.
+Defaults are part of DSL semantics, so testing is needed at multiple levels.
 
-### 15.1. Kiểm thử phân tích cú pháp
+### 15.1. Parsing Tests
 
-Kiểm tra parser nhận diện đúng:
+Verify that the parser accurately recognizes:
 
-- Thuộc tính có literal mặc định.
-- Thuộc tính không có mặc định.
-- Mặc định là enum, collection hoặc biểu thức.
-- Cú pháp mặc định sai định dạng.
-- Giá trị mặc định thiếu hoặc có token không hợp lệ.
+- Properties with literal defaults.
+- Properties without defaults.
+- Enum, collection, or expression defaults.
+- Malformed default syntax.
+- Missing default values or invalid tokens.
 
-### 15.2. Kiểm thử kiểu và ràng buộc
+### 15.2. Type and Constraint Tests
 
-Kiểm tra:
+Verify:
 
-- Giá trị mặc định đúng kiểu.
-- Giá trị mặc định sai kiểu bị từ chối.
-- Giá trị mặc định thỏa mãn ràng buộc.
-- Collection mặc định thỏa multiplicity.
-- Biểu thức mặc định tham chiếu đến thuộc tính hợp lệ.
-- Vòng phụ thuộc giữa các biểu thức mặc định được phát hiện.
+- Validly typed default values pass.
+- Wrongly typed default values are rejected.
+- Default values satisfy constraints.
+- Default collections satisfy multiplicity.
+- Default expressions reference valid properties.
+- Dependency cycles among default expressions are detected.
 
-### 15.3. Kiểm thử ưu tiên và trạng thái đầu vào
+### 15.3. Precedence and Input-State Tests
 
-Với mỗi thuộc tính, nên có trường hợp:
+For each property, include cases for:
 
-| Trường hợp | Kết quả cần xác định |
+| Case | Outcome to verify |
 | --- | --- |
-| Không cung cấp | Có áp dụng mặc định không? |
-| Cung cấp giá trị bình thường | Giá trị nào thắng? |
-| Cung cấp chuỗi rỗng | Có được coi là giá trị tường minh không? |
-| Cung cấp null | Giữ null, dùng mặc định hay báo lỗi? |
-| Cung cấp sai kiểu | Báo lỗi ở bước nào? |
-| Giá trị bị ghi đè ở tầng khác | Nguồn nào có độ ưu tiên cao hơn? |
+| Not provided | Is the default applied? |
+| Normal value provided | Which value wins? |
+| Empty string provided | Is it treated as an explicit value? |
+| `null` provided | Keep `null`, apply default, or report error? |
+| Wrong type provided | At which step is the error reported? |
+| Value overridden at another layer | Which source has higher precedence? |
 
-### 15.4. Kiểm thử tương thích
+### 15.4. Compatibility Tests
 
-Khi thay đổi mặc định, cần có kiểm thử cho cấu hình cũ không khai báo thuộc tính. Kiểm tra cả giá trị hiệu lực, hành vi runtime và dữ liệu được lưu.
+When changing a default, add tests for legacy configurations that omit the property. Verify effective values, runtime behavior, and persisted data.
 
-Với mặc định động, cần cố định đồng hồ, người dùng hoặc môi trường trong kiểm thử để kết quả có thể lặp lại. Không nên phụ thuộc vào thời gian thật hoặc tài khoản thực khi chạy kiểm thử tự động.
+For dynamic defaults, fix the clock, user, or environment in tests so results are reproducible. Automated tests must not depend on real wall-clock time or live user accounts.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-**Không phân biệt vắng mặt và null.** Điều này khiến người dùng không thể yêu cầu giữ giá trị rỗng nếu runtime luôn tự thay bằng mặc định. Hãy quy định trạng thái đầu vào riêng.
+**Failing to distinguish absence from `null`.** This prevents users from requesting a null/empty state when the runtime always replaces it with a default. Define separate input states.
 
-**Đặt mặc định sai kiểu.** Giá trị mặc định phải tuân thủ type system. Không nên âm thầm ép kiểu hoặc thay bằng giá trị khác khi không hợp lệ.
+**Setting wrongly typed defaults.** Default values must obey the type system. Do not silently coerce types or substitute another value when invalid.
 
-**Dùng mặc định để che giấu dữ liệu bắt buộc bị thiếu.** Các thuộc tính định danh, quyền hạn hoặc thông tin giao dịch quan trọng thường cần được cung cấp hoặc sinh bằng cơ chế có ngữ nghĩa rõ ràng.
+**Using defaults to hide missing required data.** Identifiers, permissions, or critical transaction details normally need to be supplied or generated through a mechanism with clear semantics.
 
-**Đánh giá biểu thức mặc định nhiều lần ngoài dự kiến.** Một biểu thức thời gian có thể cho kết quả khác mỗi lần đọc. Hãy quy định rõ đánh giá một lần hay mỗi lần truy cập.
+**Evaluating default expressions unexpectedly multiple times.** A time-based expression can yield a different result on each read. Clearly specify once-only vs. per-access evaluation.
 
-**Cho phép tác động phụ trong mặc định.** Việc tạo tài nguyên hoặc gọi dịch vụ bên ngoài trong lúc khởi tạo có thể gây khó khăn cho kiểm thử và phục hồi. Nên tách tác động phụ thành bước thực thi riêng.
+**Allowing side effects in defaults.** Creating resources or calling external services during initialization complicates testing and recovery. Separate side effects into explicit execution steps.
 
-**Dùng collection mặc định có thể thay đổi chung.** Các instance có thể vô tình chia sẻ trạng thái. Hãy tạo collection riêng hoặc dùng cấu trúc bất biến.
+**Using shared mutable default collections.** Instances can accidentally share state. Create fresh collections per instance or use immutable structures.
 
-**Không quy định thứ tự ưu tiên.** Giá trị từ instance, mô hình, môi trường và runtime có thể xung đột. Cần một quy tắc hợp nhất rõ ràng.
+**Failing to specify precedence order.** Values from instance, model, environment, and runtime can collide. A clear merge rule is required.
 
-**Thay đổi mặc định mà không xét dữ liệu cũ.** Cấu hình cũ có thể thay đổi hành vi khi chạy trên phiên bản mới. Cần versioning, migration hoặc ghi lại giá trị đã áp dụng khi phù hợp.
+**Changing defaults without considering legacy data.** Legacy configurations may change behavior when run on a new version. Use versioning, migration, or record applied values where appropriate.
 
-**Nhầm mặc định với thuộc tính dẫn xuất.** Một giá trị được tính lại từ thuộc tính khác có thể là derived property chứ không phải default. Hãy chọn khái niệm đúng với vòng đời và ngữ nghĩa của dữ liệu.
+**Confusing defaults with derived properties.** A value recomputed from other properties may be a derived property rather than a default. Choose the concept that matches the data's lifecycle and semantics.
 
-## 17. Quy trình thiết kế giá trị mặc định thuộc tính
+## 17. Process for Designing Property Default Values
 
-Khi định nghĩa một thuộc tính trong metamodel hoặc DSL, có thể tiến hành theo các bước:
+When defining a property in a metamodel or DSL, follow these steps:
 
-### Bước 1: Xác định ý nghĩa nghiệp vụ
+### Step 1: Identify Business Meaning
 
-Hỏi vì sao thuộc tính cần có mặc định. Đây có phải giá trị phổ biến, giá trị an toàn, giá trị khởi tạo hay một quy ước của môi trường? Nếu không có lý do rõ ràng, có thể nên yêu cầu người dùng cung cấp giá trị.
+Ask why the property needs a default. Is it a common value, a safe value, an initial value, or an environment convention? Without a clear reason, requiring the user to provide the value may be better.
 
-### Bước 2: Xác định kiểu và tính tùy chọn
+### Step 2: Determine Type and Optionality
 
-Chọn kiểu dữ liệu, multiplicity và khả năng vắng mặt. Làm rõ thuộc tính bắt buộc có thể được đáp ứng bằng mặc định hay phải do người dùng nhập.
+Choose the data type, multiplicity, and whether absence is allowed. Clarify whether a required property can be satisfied by a default or must be entered by the user.
 
-### Bước 3: Chọn dạng mặc định
+### Step 3: Choose the Default Kind
 
-Quyết định dùng literal, hằng số, biểu thức thuần hay giá trị phụ thuộc ngữ cảnh. Hạn chế biểu thức có tác động phụ.
+Decide between literal, constant, pure expression, or context-dependent value. Avoid side-effecting expressions.
 
-### Bước 4: Xác định thời điểm áp dụng
+### Step 4: Determine Application Timing
 
-Chọn áp dụng khi chuẩn hóa, tạo instance hay đọc thuộc tính. Quyết định này ảnh hưởng đến lưu trữ, khả năng tái lập và thay đổi mặc định về sau.
+Choose between normalization, instantiation, or property read. This decision affects storage, reproducibility, and future default changes.
 
-### Bước 5: Định nghĩa ưu tiên và ghi đè
+### Step 5: Define Precedence and Overriding
 
-Xác định giá trị tường minh, mặc định của mô hình, cấu hình môi trường và runtime được ưu tiên thế nào. Làm rõ null, chuỗi rỗng và trường bị bỏ qua.
+Specify how explicit values, model defaults, environment configuration, and runtime defaults take precedence. Clarify `null`, empty strings, and omitted fields.
 
-### Bước 6: Kiểm tra kiểu và ràng buộc
+### Step 6: Validate Types and Constraints
 
-Đảm bảo mặc định hợp lệ với kiểu, multiplicity, invariant và các điều kiện miền. Phát hiện tham chiếu không tồn tại hoặc phụ thuộc vòng.
+Ensure the default is valid with respect to type, multiplicity, invariants, and domain conditions. Detect nonexistent references or circular dependencies.
 
-### Bước 7: Xem xét kế thừa và tương thích
+### Step 7: Review Inheritance and Compatibility
 
-Xác định mặc định có được kế thừa, ghi đè hoặc hợp nhất hay không. Đánh giá tác động khi thay đổi mặc định ở phiên bản sau.
+Determine whether defaults are inherited, overridden, or merged. Assess the impact of changing defaults in future versions.
 
-### Bước 8: Tài liệu hóa và kiểm thử
+### Step 8: Document and Test
 
-Ghi rõ mặc định, nguồn, thời điểm áp dụng, cách ghi đè và hành vi khi thiếu giá trị. Viết kiểm thử cho các trường hợp absent, null, explicit value và các tầng cấu hình.
+Document the default, source, application timing, overriding rules, and missing-value behavior. Write tests for `absent`, `null`, explicit values, and configuration layers.
 
-## 18. Ví dụ tổng hợp: mô hình cấu hình dịch vụ
+## 18. Comprehensive Example: Service Configuration Model
 
-Giả sử một DSL được dùng để mô tả dịch vụ ứng dụng:
+Suppose a DSL is used to describe application services:
 
 ~~~text
 entity ServiceConfig {
@@ -1003,7 +1003,7 @@ constraint ValidRetryCount {
 }
 ~~~
 
-Người dùng tạo cấu hình:
+A user writes a configuration:
 
 ~~~text
 service payment {
@@ -1012,25 +1012,24 @@ service payment {
 }
 ~~~
 
-Sau khi áp dụng mặc định, mô hình hiệu lực có thể là:
+After applying defaults, the effective model may be:
 
-| Thuộc tính | Giá trị hiệu lực | Nguồn |
+| Property | Effective value | Source |
 | --- | --- | --- |
-| `enabled` | `true` | Mặc định của ServiceConfig |
-| `port` | `9090` | Giá trị tường minh của service |
-| `timeout` | `10s` | Giá trị tường minh của service |
-| `retryCount` | `2` | Mặc định của ServiceConfig |
-| `labels` | `[]` | Mặc định của ServiceConfig |
+| `enabled` | `true` | `ServiceConfig` default |
+| `port` | `9090` | Explicit value on service |
+| `timeout` | `10s` | Explicit value on service |
+| `retryCount` | `2` | `ServiceConfig` default |
+| `labels` | `[]` | `ServiceConfig` default |
 
-Bộ kiểm tra tiếp tục xác minh `port` nằm trong khoảng hợp lệ và `retryCount` không âm. Nếu người dùng đặt `port = 70000`, giá trị tường minh ghi đè mặc định nhưng vẫn bị từ chối vì vi phạm ràng buộc.
+The validator then verifies that `port` is within the valid range and `retryCount` is non-negative. If the user sets `port = 70000`, the explicit value overrides the default yet is still rejected for violating the constraint.
 
-Nếu cấu hình môi trường production quy định `timeout = 15s`, kết quả cuối cùng phụ thuộc quy tắc ưu tiên đã công bố. Công cụ nên giải thích giá trị hiệu lực đến từ nguồn nào để người vận hành hiểu được cấu hình thực tế.
+If the `production` environment configuration specifies `timeout = 15s`, the final result depends on the published precedence rules. Tools should explain which source provided the effective value so operators understand the live configuration.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Giá trị mặc định thuộc tính mô tả giá trị được sử dụng khi người dùng không cung cấp giá trị tường minh theo quy tắc của DSL. Trong mô hình trừu tượng, mặc định là một phần của metadata thuộc tính và có thể được biểu diễn bằng literal, hằng số hoặc ValueSpecification. Runtime hoặc bước chuẩn hóa áp dụng giá trị đó tại thời điểm đã được đặc tả.
+Property default values describe the value used when the user does not supply an explicit value according to DSL rules. In an abstract model, defaults are part of property metadata and can be represented as literals, constants, or `ValueSpecification`s. The runtime or normalization step applies them at the specified timing.
 
-Khi thiết kế, cần phân biệt mặc định với giá trị khởi tạo, null, tính bắt buộc, giá trị dẫn xuất và ràng buộc. Cần định nghĩa thời điểm đánh giá, thứ tự ưu tiên, khả năng ghi đè, cách kế thừa, cách xử lý collection và tác động của thay đổi mặc định đến dữ liệu cũ.
+When designing defaults, distinguish them from initial values, `null`, requiredness, derived values, and constraints. Define evaluation timing, precedence order, overridability, inheritance behavior, collection handling, and the impact of default changes on legacy data.
 
-Một mặc định tốt làm cho mô hình ngắn gọn và dễ sử dụng mà vẫn giữ được hành vi dự đoán được. Hãy chỉ đặt mặc định khi có lý do miền rõ ràng, kiểm tra nó như mọi giá trị khác và giúp người dùng biết giá trị hiệu lực được lấy từ đâu.
-
+Well-chosen defaults make models concise and ergonomic while preserving predictable behavior. Only add defaults when there is a clear domain reason, validate them like any other value, and make it easy for users to trace where effective values originate.

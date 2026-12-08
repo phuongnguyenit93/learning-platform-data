@@ -1,28 +1,28 @@
-# Tránh gateway thành điểm nghẽn hoặc điểm lỗi đơn
+# Preventing the Gateway from Becoming a Bottleneck or Single Point of Failure
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong kiến trúc Microservices, API Gateway là cửa vào chung cho web, mobile, đối tác hoặc các client bên ngoài. Gateway thường thực hiện định tuyến, kết thúc TLS, xác thực ở biên, giới hạn tốc độ, kiểm tra kích thước request, quan sát và một số chuyển đổi giao thức. Đây là vị trí có giá trị lớn vì cung cấp **một điểm kiểm soát thống nhất**. Nhưng nếu triển khai không đúng, gateway cũng có thể trở thành **điểm nghẽn hiệu năng (bottleneck)** hoặc **điểm lỗi đơn (single point of failure, SPOF)**.
+In a Microservices architecture, the API Gateway acts as a shared entry point for web, mobile, partner, or external clients. Gateways typically handle routing, TLS termination, boundary authentication, rate limiting, request size checks, observability, and some protocol translations. This position is valuable because it provides a **unified control point**. Yet if poorly designed or operated, the gateway can also become a **performance bottleneck** or a **single point of failure (SPOF)**.
 
-Hai rủi ro cần phân biệt:
+Two risks must be distinguished:
 
-- **Điểm nghẽn:** Gateway hoặc một phụ thuộc của nó không xử lý kịp tải, làm tăng latency, queue, timeout và tỷ lệ lỗi, dù hệ thống downstream vẫn còn tài nguyên.
-- **Điểm lỗi đơn:** Chỉ một instance, một thành phần hạ tầng, một cấu hình hoặc một phụ thuộc có thể làm toàn bộ luồng truy cập bị gián đoạn khi nó lỗi.
+- **Bottleneck:** The gateway or one of its dependencies cannot keep up with traffic, driving up latency, queues, timeouts, and error rates even while downstream services still have spare capacity.
+- **Single point of failure (SPOF):** A single instance, infrastructure component, configuration, or dependency can take down all incoming traffic when it fails.
 
-Một gateway có thể **vừa là điểm nghẽn vừa là điểm lỗi đơn**. Ngược lại, ba replica gateway vẫn có thể cùng chết do cấu hình sai, Redis dùng chung bị lỗi hoặc một Load Balancer duy nhất không hoạt động. Vì vậy không thể kết luận hệ thống đã sẵn sàng cao chỉ từ số pod.
+A gateway can be **both a bottleneck and an SPOF**. Conversely, three gateway replicas can all crash together due to a bad config, a failed shared Redis, or a single downed Load Balancer. Never equate pod count alone with high availability.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Xác định nơi gateway nằm trên critical path và nhận diện các failure domain.
-2. Thiết kế nhiều replica, cân bằng tải, phân tán theo vùng lỗi và health check phù hợp.
-3. Hiểu cách scale gateway dựa vào độ trễ, connection, CPU, băng thông và lượng request.
-4. Dùng timeout, rate limit, bulkhead, circuit breaker và retry budget để tránh nghẽn dây chuyền.
-5. Giảm phụ thuộc đồng bộ và loại business logic không cần thiết khỏi gateway.
-6. Thiết kế deployment, cập nhật cấu hình, quan sát và kiểm thử lỗi để tránh gateway thành SPOF.
+1. Identify where the gateway sits on the critical path and map failure domains.
+2. Design multi-replica deployments, load balancing, failure-zone distribution, and accurate health checks.
+3. Understand how to scale gateways based on latency, connections, CPU, bandwidth, and request patterns.
+4. Apply timeouts, rate limits, bulkheads, circuit breakers, and retry budgets to stop cascading stalls.
+5. Minimize synchronous dependencies and keep unnecessary business logic out of the gateway.
+6. Design deployments, config updates, observability, and fault testing to prevent the gateway from becoming an SPOF.
 
-## 1. Gateway nằm trên đường đi quan trọng
+## 1. The Gateway Sits on the Critical Path
 
-Ví dụ:
+Example:
 
 ~~~text
 Browser / Mobile / Partners
@@ -36,53 +36,53 @@ Browser / Mobile / Partners
       DB       DB      PSP
 ~~~
 
-Một lỗi ở Catalog chỉ nên làm ảnh hưởng khả năng lấy danh mục trong phạm vi phù hợp. Nhưng nếu **gateway bị mất hoàn toàn**, những API còn khỏe mạnh cũng không được client truy cập. Tác động lan rộng theo vị trí trên đường đi, không chỉ theo kích thước source code.
+A Catalog outage should impact only catalog lookups within bounded scope. If the **gateway goes down completely**, even healthy APIs become unreachable to clients. Blast radius follows position on the request path, not source code size.
 
-Điều này đúng cả khi gateway là:
-- Reverse proxy như NGINX/Envoy.
-- Managed API Gateway trên cloud.
-- Spring Cloud Gateway hoặc service tự xây.
-- Ingress controller/Kubernetes Gateway.
-- API management platform có authentication, policy và analytics.
+This holds true whether the gateway is:
+- A reverse proxy like NGINX/Envoy.
+- A cloud-managed API Gateway.
+- Spring Cloud Gateway or a custom service.
+- An ingress controller / Kubernetes Gateway.
+- An API management platform with auth, policies, and analytics.
 
-Tên sản phẩm không tự bảo đảm availability. Điều quan trọng là **cấu trúc deployment, failure isolation, chính sách xử lý tải và phụ thuộc runtime**.
+Product names do not guarantee availability. What matters are **deployment topology, failure isolation, load-handling policies, and runtime dependencies**.
 
-### 1.1. Gateway không phải nơi duy nhất có thể trở thành SPOF
+### 1.1. The Gateway Is Not the Only Potential SPOF
 
-Các điểm chung cần kiểm tra:
+Common points to inspect:
 
-- DNS và cơ chế phân giải tên.
-- Global/regional Load Balancer.
-- TLS certificate và secret store.
-- Service discovery hoặc cấu hình route.
-- Identity provider và JWKS endpoint.
-- Redis hoặc database dùng chung cho rate limiting/session.
-- Logging/tracing collector nếu đường request đợi chúng.
-- Network egress, NAT gateway hoặc proxy outbound.
-- Control plane cấu hình và quy trình rollout.
-- Cluster/node/zone nơi tất cả replica cùng chạy.
+- DNS and name resolution.
+- Global/regional Load Balancers.
+- TLS certificates and secret stores.
+- Service discovery or route configuration.
+- Identity providers and JWKS endpoints.
+- Shared Redis or databases used for rate limiting/sessions.
+- Logging/tracing collectors if request paths block on them.
+- Network egress, NAT gateways, or outbound proxies.
+- Configuration control planes and rollout pipelines.
+- Clusters/nodes/zones hosting all replicas together.
 
-Nhiều gateway instance đặt chung một node có thể cùng chết khi node đó lỗi. Nhiều gateway instance đặt khác node nhưng cùng một Availability Zone vẫn có thể bị gián đoạn do lỗi ở mức zone.
+Multiple gateway instances placed on one node will all die if that node fails. Multiple instances on separate nodes inside a single Availability Zone can still fail together during a zone outage.
 
-### 1.2. Bottleneck không nhất thiết là CPU đạt 100%
+### 1.2. Bottlenecks Are Not Always 100% CPU
 
-Gateway có thể nghẽn vì:
-- Chạm giới hạn số kết nối hoặc file descriptor.
-- Connection pool tới một upstream quá nhỏ.
-- Worker thread bị chặn bởi thư viện blocking.
-- TLS handshake và certificate verification tốn CPU.
-- Proxy buffer chứa quá nhiều request/response lớn.
-- Network bandwidth hoặc packets-per-second bị giới hạn.
-- Rate-limit store, DNS hoặc identity provider trả chậm.
-- Queue chờ lâu dù CPU chưa cao.
-- Retry từ gateway làm downstream quá tải.
-- Một route chậm giữ tài nguyên dùng chung và làm hỏng route khác.
+A gateway can stall because:
+- Connection or file-descriptor limits are reached.
+- Upstream connection pools are too small.
+- Worker threads are blocked by synchronous libraries.
+- TLS handshakes and certificate verification saturate CPU.
+- Proxy buffers hold too many large request/response bodies.
+- Network bandwidth or packets-per-second hits a ceiling.
+- Rate-limit stores, DNS, or identity providers respond slowly.
+- Queues grow deep even while CPU stays low.
+- Gateway retries overload downstreams.
+- One slow route monopolizes shared resources and starves other routes.
 
-Vì vậy chỉ xem biểu đồ CPU của gateway là chưa đủ.
+Watching gateway CPU graphs alone is never enough.
 
-## 2. Thiết kế mục tiêu: không một instance duy nhất
+## 2. Target Design: No Single Instance
 
-Một topology cơ bản:
+A baseline topology:
 
 ~~~text
                     External clients
@@ -103,136 +103,136 @@ Một topology cơ bản:
                      Internal services
 ~~~
 
-Mục tiêu:
-- Một gateway pod/process lỗi thì request mới được chuyển sang instance khác.
-- Một node lỗi không làm mọi gateway instance biến mất.
-- Một zone lỗi không làm mất hết khả năng phục vụ, nếu hạ tầng hỗ trợ đa zone.
-- Các instance không phụ thuộc vào state cục bộ không thể chuyển giao.
-- Load Balancer nhận diện instance sẵn sàng và đưa khỏi vòng định tuyến khi cần.
+Goals:
+- If one gateway pod/process dies, new requests shift to surviving instances.
+- Losing one node does not eliminate all gateway instances.
+- Losing one zone does not wipe out service, where multi-zone infra exists.
+- Instances do not rely on unshared local state that cannot survive failover.
+- The Load Balancer detects ready instances and removes unhealthy ones from rotation.
 
-Điều kiện kỹ thuật thực sự phụ thuộc môi trường. Managed cloud Load Balancer thường có cơ chế HA của nhà cung cấp, nhưng cần xác minh phạm vi region/zone, quota và giới hạn dịch vụ thay vì mặc định nó không bao giờ lỗi.
+Exact mechanics depend on the environment. Cloud-managed Load Balancers include provider HA mechanisms, yet you must verify regional/zonal scope, quotas, and service limits rather than assuming they never fail.
 
-### 2.1. Active-active khác active-passive
+### 2.1. Active-Active vs. Active-Passive
 
-**Active-active:** Nhiều gateway instance cùng nhận traffic. Nó phân tán tải và sử dụng tài nguyên, nhưng đòi hỏi route/config/policy đồng nhất và cơ chế cân bằng tải phù hợp.
+**Active-active:** Multiple gateway instances serve traffic simultaneously. This distributes load and uses capacity efficiently, requiring synchronized routes/configs/policies and appropriate load balancing.
 
-**Active-passive:** Một instance hoặc một site làm việc; một hệ thống dự phòng nhận traffic khi primary lỗi. Cách này có thể đơn giản trong một số bối cảnh nhưng phụ thuộc vào phát hiện lỗi và chuyển đổi. Thời gian failover và rủi ro cấu hình ở standby cần được đo.
+**Active-passive:** One primary instance or site serves traffic while a standby takes over on failure. Simpler in some setups, yet relies on failure detection and failover mechanics. Failover duration and standby config drift must be measured.
 
-Ở mức instance gateway stateless, active-active thường phù hợp để vừa scale vừa chịu lỗi. Ở mức region, active-active có thể đòi hỏi dữ liệu, định tuyến toàn cầu và chính sách vận hành phức tạp hơn; active-passive đôi khi dễ quản lý hơn.
+At the stateless gateway-instance level, active-active usually fits both scaling and resilience. At the region level, active-active demands complex data synchronization, global routing, and ops policies; active-passive can sometimes be simpler to operate.
 
-### 2.2. Không đặt session hoặc routing state chỉ trong RAM của một gateway
+### 2.2. Never Store Session or Routing State Solely in One Gateway's RAM
 
-Nếu gateway lưu login session, mapping request hoặc quota quan trọng trong bộ nhớ riêng một replica, request kế tiếp đi qua replica khác có thể cho kết quả khác.
+If a gateway keeps login sessions, request mappings, or critical quotas only in one replica's local memory, subsequent requests routed to another replica see inconsistent state.
 
-Những lựa chọn:
-- Token stateless có xác minh chữ ký và thời hạn hợp lý, khi thích hợp.
-- Shared session store được thiết kế HA.
-- Idempotency/business state thuộc service sở hữu nghiệp vụ, không chỉ nằm trong gateway.
-- Cookie/session affinity nếu thực sự cần, nhưng không coi sticky session là phương án HA thay cho state sharing.
+Options:
+- Stateless signed tokens with reasonable lifetimes, where appropriate.
+- An HA-designed shared session store.
+- Idempotency/business state owned by business services, not confined to the gateway.
+- Cookie/session affinity if strictly needed, without treating sticky sessions as an HA replacement for state sharing.
 
-Giữ gateway stateless giúp thay replica, scale và failover dễ hơn. Tuy nhiên token stateless vẫn phải xử lý key rotation, revocation và authorization theo yêu cầu bảo mật.
+Keeping gateways stateless makes replica replacement, scaling, and failover far easier. Even stateless tokens still require handling key rotation, revocation, and authorization per security rules.
 
-## 3. Phân biệt health check và availability thực
+## 3. Distinguishing Health Checks from Real Availability
 
-Một pod chạy và trả 200 cho /health chưa chắc phục vụ request tốt. Có thể:
-- Event loop hoặc thread pool nghẽn.
-- Gateway không tải được route config.
-- Connection pool tới upstream cạn.
-- Bộ phận xác thực bị timeout.
-- Proxy đang trả 502 cho phần lớn client.
+A running pod returning `200` on `/health` may still fail to serve real requests. Possible causes:
+- Event loops or thread pools are wedged.
+- The gateway failed to load route configs.
+- Upstream connection pools are exhausted.
+- Authentication checks are timing out.
+- The proxy is returning 502 to most clients.
 
-Nên phân biệt:
+Distinguish:
 
-- **Liveness:** process có còn hoạt động đủ để không cần restart không?
-- **Readiness:** instance có sẵn sàng nhận request mới không?
-- **Startup:** ứng dụng đã khởi tạo đủ trước khi kiểm tra liveness/readiness chưa?
-- **End-to-end synthetic check:** người dùng có đi qua gateway và một API đại diện thành công không?
-- **Dependency health:** thông tin phụ thuộc nào đang lỗi hoặc chậm?
+- **Liveness:** Is the process healthy enough not to need a restart?
+- **Readiness:** Is the instance ready to accept new requests?
+- **Startup:** Has the app finished initializing before liveness/readiness probes start?
+- **End-to-end synthetic check:** Can a real user flow pass through the gateway and a representative API?
+- **Dependency health:** Which external dependencies are failing or degraded?
 
-### 3.1. Không để readiness bị phụ thuộc quá mức
+### 3.1. Do Not Over-Couple Readiness to Downstreams
 
-Nếu readiness gateway trả lỗi chỉ vì một service ít quan trọng đang down, Load Balancer có thể rút **tất cả gateway instance** khỏi traffic. Khi đó sự cố một downstream trở thành outage toàn hệ thống.
+If gateway readiness fails merely because a minor service is down, the Load Balancer could pull **every gateway instance** out of rotation—turning a minor downstream issue into a total outage.
 
-Readiness thường nên phản ánh năng lực cốt lõi của **chính gateway** để nhận và route request. Health của downstream có thể được quan sát riêng, dùng circuit breaker/fallback theo từng route. Nếu một dependency là điều kiện bắt buộc thực sự để gateway phục vụ an toàn, chính sách readiness cần được nêu rõ và kiểm chứng trong tình huống lỗi diện rộng.
+Readiness should generally reflect the **gateway's own core ability** to receive and route requests. Downstream health belongs in separate observability, circuit breakers, and per-route fallbacks. If a dependency truly is mandatory for safe operation, document that readiness policy explicitly and test wide-failure behavior.
 
-### 3.2. Liveness quá nhạy tạo restart storm
+### 3.2. Overly Sensitive Liveness Triggers Restart Storms
 
-Nếu liveness probe phụ thuộc vào một service ngoài đang chậm, mọi replica gateway có thể liên tục restart, làm tăng tải startup và khiến recovery khó hơn. Liveness không nên bị đồng nhất với mọi downstream health.
+If liveness probes depend on a slow external service, every gateway replica may continuously restart, adding startup load and slowing recovery. Never tie liveness directly to all downstream health.
 
-### 3.3. Cân bằng tải khi instance mất readiness
+### 3.3. Load Balancing When Instances Lose Readiness
 
-Load Balancer cần:
-- Ngừng gửi **request mới** tới instance không sẵn sàng.
-- Cho request đang xử lý thời gian hoàn tất khi rolling update hoặc shutdown, nếu contract cho phép.
-- Hỗ trợ connection draining hoặc graceful termination phù hợp.
-- Không gửi lại command có side effect một cách mù quáng chỉ vì connection bị cắt.
+The Load Balancer should:
+- Stop sending **new requests** to unready instances.
+- Give in-flight requests time to finish during rolling updates or shutdowns, per contract.
+- Support connection draining or graceful termination.
+- Never blindly replay commands with side effects just because a connection closed.
 
-Graceful shutdown không thể cam kết mọi in-flight request đều hoàn tất: vẫn cần idempotency và khả năng phục hồi ở service nghiệp vụ.
+Graceful shutdown cannot guarantee every in-flight request completes: idempotency and recovery in business services remain mandatory.
 
-## 4. Scale ngang theo năng lực xử lý thực
+## 4. Horizontal Scaling Based on Real Capacity
 
-Một replica gateway không có một giá trị RPS cố định trong mọi trường hợp. Capacity phụ thuộc:
+A gateway replica does not have one fixed RPS capacity across all workloads. Capacity depends on:
 
-- Kích thước request và response.
-- TLS, HTTP/2, WebSocket/SSE hoặc gRPC.
-- Tỷ lệ request cần xác thực/chuyển đổi.
-- Số connection mới so với keep-alive.
-- Workload parse JSON, validate schema hoặc transform headers.
-- Latency của upstream và timeout.
-- Network throughput, CPU/memory, connection pool và runtime.
-- Số tenant, policy và độ phức tạp route.
-- Tỷ lệ request bị giới hạn hoặc cache hit.
+- Request and response sizes.
+- TLS, HTTP/2, WebSocket/SSE, or gRPC usage.
+- Share of requests needing auth or transformation.
+- New connections vs. keep-alive reuse.
+- JSON parsing, schema validation, or header transformation load.
+- Upstream latency and timeouts.
+- Network throughput, CPU/memory, connection pools, and runtime overhead.
+- Tenant counts, policies, and route complexity.
+- Rate-limited or cache-hit traffic ratios.
 
-Ví dụ một gateway xử lý tốt 20.000 request/giây khi response nhỏ không có nghĩa cũng đạt mức đó khi proxy file 10 MB hoặc stream sống hàng phút.
+A gateway handling 20,000 req/s of tiny responses will not achieve 20,000 req/s when proxying 10 MB files or holding minute-long streams.
 
-### 4.1. Capacity planning theo ngân sách
+### 4.1. Budget-Driven Capacity Planning
 
-Một phương pháp:
-1. Thu thập RPS ở giờ cao điểm và peak burst.
-2. Đo phân phối kích thước request/response, không chỉ giá trị trung bình.
-3. Đo concurrent connections và thời gian tồn tại connection.
-4. Benchmark mỗi replica với cấu hình thật.
-5. Xác định vùng vận hành an toàn theo latency SLO và error budget.
-6. Giữ headroom để một instance hoặc zone có thể mất mà không quá tải instance còn lại.
-7. Test autoscaling và phục hồi trong khi traffic đang tăng.
+A structured approach:
+1. Measure peak-hour RPS and peak bursts.
+2. Measure request/response size distributions, not just averages.
+3. Measure concurrent connections and connection lifetimes.
+4. Benchmark each replica with realistic production configs.
+5. Define safe operating envelopes using latency SLOs and error budgets.
+6. Reserve headroom so losing an instance or zone does not overload survivors.
+7. Test autoscaling and recovery under rising traffic.
 
-Có thể ước lượng năng lực tối thiểu theo:
+Estimate minimum capacity across multiple constraints:
 - Peak requests per second / safe RPS per replica.
-- Connection concurrency / safe connections per replica.
+- Concurrent connections / safe connections per replica.
 - Network bytes per second / safe bandwidth per replica.
-- CPU, memory, queue hoặc event-loop saturation.
+- CPU, memory, queue, or event-loop saturation.
 
-Số replica cần đáp ứng **đồng thời các ràng buộc**, không chỉ phép chia RPS.
+Replica counts must satisfy **all constraints simultaneously**, not simply RPS division.
 
-### 4.2. Hiệu ứng khi mất một replica
+### 4.2. Impact of Losing One Replica
 
-Giả sử ba gateway chia tải gần đều. Khi một instance mất, hai instance còn lại phải nhận lại phần tải của instance đó. Nếu trước sự cố cả ba đã chạy sát công suất tối đa, lỗi một instance có thể kéo theo timeout và quá tải cho hai instance còn lại.
+Suppose three gateways split load evenly. When one instance fails, the two survivors absorb its traffic. If all three already ran near peak capacity, losing one triggers timeouts and overload across the remaining two.
 
-Do đó thiết kế HA cần **headroom** và khả năng load shedding, không chỉ có nhiều instance.
+Therefore, HA requires **headroom** and load shedding—not merely running multiple instances.
 
-### 4.3. Autoscaling không phải cơ chế chống sự cố tức thời
+### 4.3. Autoscaling Is Not Instantaneous Incident Protection
 
-HPA/KEDA hoặc các cơ chế scale khác có độ trễ đo chỉ số, ra quyết định, khởi tạo pod, warm-up và nhận traffic. Nếu traffic tăng đột ngột trong vài giây, autoscaler chưa chắc phản ứng kịp.
+HPA/KEDA and similar autoscalers lag due to metric collection, decision windows, pod scheduling, warm-up, and traffic shift. During a multi-second traffic spike, autoscalers may react too slowly.
 
-Nên:
-- Duy trì số replica tối thiểu và dự phòng đủ.
-- Scale theo tín hiệu liên quan đến bottleneck, có thể kết hợp CPU, request rate, connection và latency nếu hạ tầng hỗ trợ.
-- Cân nhắc tốc độ scale up/down và ngưỡng chống dao động.
-- Đo thời gian startup, warm-up route cache và TLS.
-- Không scale down quá nhanh khi còn stream hoặc connection dài.
+Best practices:
+- Maintain adequate minimum replicas and spare headroom.
+- Scale on signals aligned with real bottlenecks—combining CPU, RPS, connections, and latency where supported.
+- Tune scale-up/scale-down rates and stabilization windows to avoid thrashing.
+- Measure startup times, route cache warm-up, and TLS handshakes.
+- Avoid scaling down aggressively while long-lived streams or connections remain active.
 
-## 5. Ranh giới mạng và connection pool
+## 5. Network Boundaries and Connection Pools
 
-Gateway có hai phía kết nối:
+A gateway bridges two connection sides:
 - Client → Gateway.
 - Gateway → Upstream service.
 
-Một nghẽn có thể phát sinh ở bất kỳ phía nào.
+Bottlenecks can form on either side.
 
-Ví dụ:
+Example:
 
 ~~~text
-10.000 clients
+10,000 clients
        |
        v
      Gateway
@@ -242,53 +242,53 @@ Ví dụ:
    Orders service
 ~~~
 
-Nếu gateway có 50 upstream connections nhưng request chờ lâu, queue phía gateway có thể tăng mạnh dù Orders còn khả năng xử lý. Ngược lại, tăng connection pool vô hạn có thể làm Orders cạn connection và database.
+If the gateway caps upstream connections at 50 while requests take long, queues build up inside the gateway even if Orders still has capacity. Conversely, sizing connection pools unboundedly can exhaust connections and database capacity inside Orders.
 
-Các cấu hình cần đo:
-- Số upstream connections tối đa.
-- Connect timeout và response timeout.
-- Idle/keep-alive lifetime.
-- HTTP/2 multiplexing nếu được hỗ trợ.
-- Pending acquisition queue và queue timeout.
-- Số connection per host/route và global.
-- DNS caching và refresh khi service discovery đổi địa chỉ.
-- Khả năng xử lý half-open connection hoặc network reset.
+Settings to measure:
+- Maximum upstream connections.
+- Connect timeouts and response timeouts.
+- Idle/keep-alive lifetimes.
+- HTTP/2 multiplexing where supported.
+- Pending acquisition queues and queue timeouts.
+- Per-host/per-route vs. global connection limits.
+- DNS caching and refresh when service discovery updates endpoints.
+- Handling of half-open connections or network resets.
 
-### 5.1. Không chặn event-loop bằng công việc blocking
+### 5.1. Never Block the Event Loop with Synchronous Work
 
-Với các gateway dùng non-blocking I/O như Spring Cloud Gateway WebFlux, nếu gọi SDK blocking, JDBC query hoặc thực hiện CPU-heavy JSON transformation ngay trên event-loop, một số ít request chậm có thể cản trở rất nhiều request khác.
+In non-blocking gateways like Spring Cloud Gateway WebFlux, calling blocking SDKs, JDBC queries, or CPU-heavy JSON transforms on the event loop allows a handful of slow requests to stall vast numbers of unrelated requests.
 
-Không nên:
-- Gọi Thread.sleep trong filter.
-- Thực hiện network call blocking mà không có giới hạn.
-- Serialize payload lớn trên event-loop không kiểm soát.
-- Đọc toàn bộ request body vào bộ nhớ chỉ để kiểm tra một header.
+Avoid:
+- `Thread.sleep` inside filters.
+- Unbounded blocking network calls.
+- Uncontrolled large-payload serialization on the event loop.
+- Buffering entire request bodies in memory just to inspect one header.
 
-Nếu một tác vụ bắt buộc blocking, có thể cô lập nó vào executor phù hợp với giới hạn concurrency, nhưng cần đánh giá có nên để tác vụ đó ở gateway hay chuyển vào service chuyên trách.
+If blocking work is unavoidable, isolate it on a bounded executor—and ask whether it belongs in the gateway at all or in a dedicated service.
 
-## 6. Không biến gateway thành nơi chứa business logic
+## 6. Keep Business Logic Out of the Gateway
 
-Gateway nên tập trung vào **edge concerns** như:
-- Định tuyến và load balancing.
-- TLS termination và các chính sách giao thức.
-- Authentication ở biên và xác minh token.
-- Rate limiting, quota hoặc request size limit.
-- Header normalization và correlation ID.
+The gateway should focus on **edge concerns** such as:
+- Routing and load balancing.
+- TLS termination and protocol policies.
+- Boundary authentication and token verification.
+- Rate limiting, quotas, and request size limits.
+- Header normalization and correlation IDs.
 - Logging/metrics/tracing.
-- Chính sách CORS, một số bảo vệ edge và version routing.
+- CORS policies, edge protections, and version routing.
 
-Nghiệp vụ nên thuộc các service sở hữu domain:
-- Tính giá và khuyến mại.
-- Điều kiện chấp nhận đơn.
-- Giữ tồn kho.
-- Quy tắc thanh toán hoặc hoàn tiền.
-- Quản lý trạng thái giao hàng.
+Business logic belongs in domain-owning services:
+- Pricing and promotion calculation.
+- Order acceptance rules.
+- Inventory reservation.
+- Payment and refund rules.
+- Fulfillment state management.
 
-Nếu gateway phải gọi ba service để tính tổng tiền, giữ tồn và chọn chương trình khuyến mại cho mọi request, nó trở thành một orchestrator nghiệp vụ bất đắc dĩ, vừa tăng latency vừa làm mọi release phụ thuộc vào gateway.
+If the gateway calls three services per request to calculate totals, reserve stock, and pick promotions, it turns into an accidental business orchestrator—adding latency and coupling every release to the gateway.
 
-### 6.1. API composition và Backend for Frontend (BFF)
+### 6.1. API Composition and Backend for Frontend (BFF)
 
-Một số giao diện cần một endpoint tổng hợp dữ liệu từ nhiều service. Có thể dùng BFF hoặc API composition service có ownership rõ, thay vì nhét toàn bộ logic tổng hợp vào một gateway toàn cục.
+When UIs need one aggregated endpoint across services, use a dedicated BFF or API composition service with clear ownership rather than stuffing all composition into a global gateway.
 
 ~~~text
 Mobile/Web Clients
@@ -302,130 +302,130 @@ Mobile/Web Clients
 Catalog Orders Payments Profile
 ~~~
 
-Điều này không tự loại bỏ rủi ro ở BFF. Nhưng nó giúp **cô lập tải và trách nhiệm** theo client/use case. Một thay đổi ở trải nghiệm mobile không bắt buộc làm thay đổi filter chung trên đường đi của mọi API.
+This does not eliminate risks inside the BFF, yet it **isolates load and ownership** per client/use case. Changing a mobile screen no longer forces changes to shared global gateway filters.
 
-### 6.2. Hạn chế synchronous fan-out tại gateway
+### 6.2. Limit Synchronous Fan-Out at the Gateway
 
-Nếu một request gateway đồng thời gọi 10 backend, latency có thể bị chi phối bởi backend chậm nhất, và một request người dùng có thể tạo 10 request downstream. Khi fan-out kết hợp retry, hệ thống dễ gây request amplification.
+If one gateway call triggers 10 backends in parallel, latency tracks the slowest backend while multiplying downstream load by 10x. Combined with retries, request amplification escalates fast.
 
-Nếu cần fan-out:
-- Đặt deadline tổng và timeout riêng cho từng dependency.
-- Có giới hạn concurrency.
-- Phân loại dữ liệu bắt buộc so với optional.
-- Có fallback hợp lệ cho phần optional.
-- Trả partial result rõ trong API contract nếu nghiệp vụ cho phép.
-- Quan sát số downstream calls mỗi request.
+When fan-out is necessary:
+- Enforce total deadlines and per-dependency timeouts.
+- Cap concurrency.
+- Separate required data from optional data.
+- Provide valid fallbacks for optional parts.
+- Expose partial results explicitly in the contract if business allows.
+- Monitor downstream calls per incoming request.
 
-## 7. Timeout và deadline: tránh giữ request quá lâu
+## 7. Timeouts and Deadlines: Avoid Holding Requests Too Long
 
-Một request có thể đi qua:
+A request may traverse:
 
 ~~~text
 Client -> Gateway -> BFF -> Orders -> Inventory
 ~~~
 
-Nếu mỗi hop tự dùng timeout 10 giây mà không tôn trọng deadline của caller, request downstream có thể tiếp tục lâu sau khi người dùng ngừng chờ.
+If each hop configures an independent 10-second timeout ignoring the caller's deadline, downstream work continues long after the user has given up.
 
-Thiết kế tốt nên có:
-- Connect timeout phù hợp.
-- Response/idle timeout.
-- Total deadline cho toàn bộ request.
-- Propagation của correlation ID và deadline khi khả thi.
-- Thời gian dành cho từng hop đủ nhỏ trong tổng budget.
-- Giới hạn request body processing time và thời gian stream.
+Sound design includes:
+- Appropriate connect timeouts.
+- Response/idle timeouts.
+- Total request deadlines.
+- Propagating correlation IDs and deadlines where feasible.
+- Per-hop budgets sized well within the total budget.
+- Bounds on request-body processing and stream lifetimes.
 
-Không dùng một timeout cho mọi loại traffic. GET danh mục nhỏ, SSE connection dài và file download có đặc điểm khác nhau.
+Never apply a single timeout across all traffic types. Tiny catalog GETs, long-lived SSE streams, and file downloads behave completely differently.
 
-### 7.1. Timeout không chứng minh side effect thất bại
+### 7.1. Timeouts Do Not Prove Side Effects Failed
 
-Nếu gateway timeout sau khi gửi POST /payments, Payments có thể đã xử lý thành công. Gateway không được tự động phát lại request với idempotency key mới. Những API có side effect cần stable operation ID và cơ chế retry/tra cứu trạng thái do service nghiệp vụ sở hữu.
+If the gateway times out after dispatching `POST /payments`, Payments may have committed. The gateway must never auto-replay the request with a fresh idempotency key. Side-effecting APIs require stable operation IDs and business-owned retry/status-lookup contracts.
 
-Gateway có thể chuyển timeout thành lỗi chuẩn hoặc trạng thái chưa xác định theo contract, nhưng không được tự suy diễn nghiệp vụ bị từ chối.
+The gateway can translate timeouts into standardized errors or undetermined states per contract, never inferring business rejection.
 
-## 8. Retry budget: gateway không nên nhân tải vô hạn
+## 8. Retry Budgets: Prevent the Gateway from Multiplying Load
 
-Retry có ích khi lỗi ngắn hạn, nhưng là nguồn của retry storm nếu dùng thiếu kiểm soát.
+Retries help recover from brief glitches, yet fuel retry storms if unchecked.
 
-Ví dụ:
-- Client retry 3 lần.
-- Gateway retry 3 lần.
-- BFF retry 3 lần.
+Example:
+- Client retries 3 times.
+- Gateway retries 3 times.
+- BFF retries 3 times.
 
-Một request gốc có thể dẫn tới nhiều attempts ở backend. Nếu backend đã quá tải, việc nhân request càng làm nó khó phục hồi.
+One original request can trigger many backend attempts. When the backend is already overloaded, multiplied traffic prevents recovery.
 
-### 8.1. Quy tắc thiết kế retry
+### 8.1. Retry Design Rules
 
-- Quy định **tầng chịu trách nhiệm retry** cho từng loại thao tác.
-- Chỉ retry lỗi/operation có semantics an toàn, đặc biệt GET idempotent hoặc POST có idempotency được bảo vệ.
-- Dùng exponential backoff và jitter, giới hạn số attempts.
-- Giữ tổng deadline và retry budget.
-- Không retry khi client đã hết deadline mà nghiệp vụ không cần xử lý tiếp.
-- Tôn trọng Retry-After hoặc gợi ý từ backend khi phù hợp.
-- Theo dõi số retries mỗi request gốc.
-- Không retry đồng thời nhiều route nếu điều đó làm quá tải dependency dùng chung.
+- Assign **one retry-owning layer** per operation type.
+- Retry only operations/errors with safe semantics—specifically idempotent GETs or idempotency-protected POSTs.
+- Use exponential backoff and jitter, with capped attempts.
+- Honor total deadlines and retry budgets.
+- Do not retry once client deadlines expire unless business logic requires completion.
+- Respect `Retry-After` or backend hints where appropriate.
+- Track retries per original request.
+- Avoid simultaneous retries across routes that hit a shared overloaded dependency.
 
-Circuit breaker giúp tạm ngừng gọi một upstream đang lỗi để giảm tải và fail nhanh. Nó không thể thay thế idempotency hoặc trả lời liệu command trước đã thực hiện side effect chưa.
+Circuit breakers stop calling failing upstreams to save load and fail fast. They do not replace idempotency or tell whether a prior command executed its side effect.
 
-### 8.2. Hedged requests
+### 8.2. Hedged Requests
 
-Một số hệ thống gửi một yêu cầu đọc tới nhiều replica để giảm tail latency. Nhưng hedging làm tăng tải và có thể gây tác dụng phụ nếu dùng cho command. Chỉ cân nhắc với operation read-only an toàn, deadline rõ, quota chặt và bằng chứng đo được; không dùng mặc định cho tạo đơn hoặc thanh toán.
+Some systems send read requests to multiple replicas concurrently to cut tail latency. However, hedging raises load and risks side effects on commands. Consider hedging only for safe read-only operations with strict deadlines, tight quotas, and measured evidence—never by default for order creation or payments.
 
-## 9. Rate limiting và load shedding
+## 9. Rate Limiting and Load Shedding
 
-Rate limit giúp ngăn một client/tenant hoặc một burst gây nghẽn tài nguyên chung.
+Rate limits stop one client/tenant or traffic burst from saturating shared resources.
 
-Các chiều giới hạn:
-- Theo API key/user/tenant/IP đáng tin.
-- Theo route, HTTP method hoặc nhóm dịch vụ.
-- Theo RPS và burst.
-- Theo concurrent in-flight requests.
-- Theo số bytes upload/download.
-- Theo cost của thao tác, ví dụ export hoặc query nặng.
-- Theo tổng workload khi hệ thống tiến gần capacity.
+Limiting dimensions:
+- Trusted API key / user / tenant / IP.
+- Route, HTTP method, or service group.
+- RPS and bursts.
+- Concurrent in-flight requests.
+- Upload/download bytes.
+- Operation cost (e.g., exports or heavy queries).
+- Aggregate workload as the system nears capacity.
 
-Ví dụ một chính sách minh họa:
+Illustrative policy table:
 
-| Nhóm API | Chiến lược |
+| API Group | Strategy |
 | --- | --- |
-| GET public catalog | Giới hạn RPS/burst, hỗ trợ cache |
-| POST /orders | Giới hạn concurrency và idempotency |
-| POST /payments | Quota chặt, xác thực, không retry mù |
-| GET /reports/export | Ít job đồng thời, có hàng đợi |
-| SSE/WebSocket | Giới hạn số connection và lifetime |
-| Upload file lớn | Quota bytes, giới hạn concurrency và thời gian |
+| `GET` public catalog | RPS/burst limits, caching enabled |
+| `POST /orders` | Concurrency caps and idempotency |
+| `POST /payments` | Tight quotas, auth, no blind retries |
+| `GET /reports/export` | Low concurrency, queued jobs |
+| SSE / WebSocket | Connection caps and max lifetimes |
+| Large file uploads | Byte quotas, concurrency and duration limits |
 
-### 9.1. Local vs distributed rate limiter
+### 9.1. Local vs. Distributed Rate Limiters
 
-**Local limiter:** Mỗi gateway replica tự đếm quota. Dễ vận hành và ít phụ thuộc, nhưng nếu một tenant gửi request phân tán trên nhiều replica, quota toàn cụm có thể vượt ngưỡng dự kiến.
+**Local limiter:** Each gateway replica tracks quotas independently. Simple to run with few dependencies, yet distributed tenant requests across replicas can exceed cluster-wide budgets.
 
-**Distributed limiter:** Dùng shared store/service để áp quota nhất quán hơn trên toàn cụm. Nhưng chính store đó có thể thành bottleneck hoặc SPOF.
+**Distributed limiter:** Uses a shared store/service to enforce cluster-consistent quotas. However, that shared store can itself become a bottleneck or SPOF.
 
-Cần cân nhắc:
-- Độ chính xác quota cần tới mức nào.
-- Tác động khi shared limiter bị lỗi.
-- Có cache/lease quota cục bộ để giảm round trip không.
-- Khi không thể xác minh quota, **fail open** hay **fail closed** theo mức độ rủi ro.
-- Sự khác biệt giữa giới hạn bảo vệ tài nguyên và giới hạn bảo mật/tài chính.
+Evaluate:
+- How strictly accurate must quotas be?
+- What happens when the shared limiter fails?
+- Can local caching/quota leasing cut round trips?
+- When quotas cannot be verified, **fail open** or **fail closed** by risk level?
+- The distinction between resource-protection limits and security/financial limits.
 
-Với API có yêu cầu ngăn gian lận hoặc giới hạn tài chính, không nên tự chuyển sang fail open chỉ để giữ availability. Với một số endpoint public ít nhạy cảm, degraded limiter có thể chấp nhận được nếu có guardrail khác. Chính sách phải được xác nhận bởi nghiệp vụ và security.
+For fraud-prevention or financial-limit APIs, never auto-switch to fail-open purely for availability. For low-sensitivity public endpoints, degraded local limiters may be acceptable if backed by other guardrails. Policies must be signed off by business and security owners.
 
-### 9.2. Load shedding trước khi queue vô hạn
+### 9.2. Load Shedding Before Queues Grow Unbounded
 
-Nếu gateway đã vượt capacity, việc tiếp tục nhận rồi xếp hàng không giới hạn làm latency và memory tăng, khiến tất cả client chịu ảnh hưởng. Có thể:
-- Trả 429 khi client vượt quota.
-- Trả 503 khi toàn hệ thống không còn capacity.
-- Giới hạn hàng đợi và in-flight requests.
-- Ưu tiên đường xử lý trọng yếu có chính sách công bằng.
-- Cung cấp Retry-After khi đúng ngữ nghĩa.
-- Bảo vệ endpoint quan trọng khỏi batch export và request lớn.
+Once a gateway exceeds capacity, accepting requests into unbounded queues spikes latency and memory, degrading every client. Options:
+- Return 429 when callers breach quotas.
+- Return 503 when overall system capacity is exhausted.
+- Cap queue depths and in-flight requests.
+- Prioritize critical paths with explicit fairness policies.
+- Provide `Retry-After` when semantically valid.
+- Isolate critical endpoints from batch exports and oversized payloads.
 
-Trả lỗi sớm, nhất quán và có thể phục hồi thường tốt hơn cho toàn hệ thống so với timeout dây chuyền.
+Failing fast, consistently, and recoverably is far healthier system-wide than cascading timeouts.
 
-## 10. Bulkhead: một route chậm không được kéo sập mọi route
+## 10. Bulkheads: One Slow Route Must Not Sink All Routes
 
-Bulkhead là cách tách ngân sách tài nguyên theo luồng hoặc nhóm phụ thuộc. Nếu một backend xử lý chậm, không để nó chiếm hết connection/queue/thread dùng cho các backend khác.
+Bulkheads partition resource budgets by traffic stream or dependency group. When one backend slows down, prevent it from exhausting connections, queues, or threads needed by healthy backends.
 
-Ví dụ:
+Example:
 
 ~~~text
                     API Gateway
@@ -438,98 +438,98 @@ Ví dụ:
             Orders      Catalog     Reporting
 ~~~
 
-Những tài nguyên có thể cô lập:
-- Connection pool theo upstream.
-- Số request đồng thời theo route.
-- Queue limit và thời gian chờ lấy connection.
-- Thread/executor nếu có công việc blocking.
-- Memory buffer.
-- Circuit breaker và timeout policy theo upstream.
+Isolatable resources:
+- Per-upstream connection pools.
+- Per-route concurrency caps.
+- Queue bounds and connection-acquisition timeouts.
+- Dedicated threads/executors for any blocking work.
+- Memory buffers.
+- Per-upstream circuit breakers and timeout policies.
 
-Điều này giúp khi Reporting chậm hoặc export tốn bandwidth, API đặt hàng vẫn có cơ hội phục vụ trong ngân sách riêng. Mỗi pool phải được sizing theo tải thực và sự phụ thuộc hạ tầng bên dưới.
+This lets order APIs continue serving within their own budget even when Reporting lags or exports consume bandwidth. Size every pool against real load and underlying infra limits.
 
-### 10.1. Tránh shared state không cần thiết
+### 10.1. Avoid Unnecessary Shared State
 
-Một filter chung dùng lock toàn cục, một event-loop bị blocking hoặc một connection pool chung quá nhỏ có thể vô tình gắn mọi route lại với nhau. Bulkhead cần được kiểm chứng bằng load test: làm chậm một upstream và đo độ trễ của route không liên quan.
+A shared filter holding a global lock, a blocked event loop, or an undersized shared connection pool silently couples unrelated routes. Validate bulkheads with load tests: deliberately slow one upstream and measure latency on unrelated routes.
 
-## 11. Caching: giảm tải có chủ đích
+## 11. Caching: Intentional Offloading
 
-Cache có thể giảm số request phải tới backend:
-- CDN cache cho nội dung tĩnh/public.
-- Gateway cache cho GET có semantics an toàn.
-- Client cache với ETag/Cache-Control.
-- Application/service cache cho dữ liệu được sở hữu đúng nơi.
+Caching reduces backend calls:
+- CDN caching for static/public assets.
+- Gateway caching for semantically safe GETs.
+- Client caching via `ETag`/`Cache-Control`.
+- Application/service caching owned close to data.
 
-Nhưng cache ở gateway cũng mang rủi ro:
-- Cache key thiếu tenant/user làm rò rỉ dữ liệu.
-- TTL quá dài gây stale business data.
-- Thêm cache store dùng chung tạo phụ thuộc mới.
-- Cache miss đồng loạt sau deploy hoặc expiry tạo traffic spike.
-- Cache stampede khi nhiều request cùng nạp một key.
-- Không thể cache mọi command có side effect.
+Gateway caching also carries risks:
+- Keys missing tenant/user context leak private data.
+- Long TTLs serve stale business values.
+- Shared cache stores introduce new runtime dependencies.
+- Mass cache misses after deploys/expiries trigger traffic spikes.
+- Cache stampedes occur when many callers rebuild the same key simultaneously.
+- State-changing commands cannot simply be cached.
 
-Nên xác định cache key theo đủ tham số công khai, quyền truy cập và variation cần thiết; dùng TTL/invalidation có contract, cache bypass cho dữ liệu nhạy cảm nếu cần.
+Define cache keys using all relevant public parameters, access permissions, and variations; enforce contracted TTLs/invalidations and bypass caches for sensitive data where required.
 
-### 11.1. Cache không thay cho scale
+### 11.1. Caching Does Not Replace Scaling
 
-Nếu 90% GET được cache nhưng 10% miss đều đi tới một backend đã quá tải, gateway vẫn có thể nghẽn khi cache lạnh. Capacity plan cần thử cả cache-warm và cache-cold, khi store cache lỗi và khi có invalidation lớn.
+If 90% of GETs hit cache yet the 10% misses overwhelm an already-saturated backend, cold caches will stall the gateway. Capacity plans must test warm caches, cold caches, cache-store outages, and bulk invalidations.
 
-## 12. Kiểm soát request/response lớn và streaming
+## 12. Controlling Large Requests/Responses and Streaming
 
-Gateway có thể proxy file, JSON lớn, SSE, WebSocket và gRPC. Mỗi loại có rủi ro khác.
+Gateways may proxy files, large JSON payloads, SSE, WebSockets, and gRPC—each with distinct hazards:
 
-- Upload file: giới hạn body bytes, multipart size, timeout và concurrency.
-- Download lớn: tránh buffer toàn bộ file trong heap.
-- SSE/WebSocket: connection sống lâu, cần giới hạn kết nối và idle policy.
-- gRPC streaming: flow control, message size, deadline và max concurrent streams.
-- JSON lớn: tránh parse/serialize lại chỉ để đọc một trường nhỏ.
-- Nén: kiểm soát chi phí CPU và kích thước sau giải nén nếu gateway xử lý body.
+- File uploads: cap body bytes, multipart size, timeouts, and concurrency.
+- Large downloads: avoid buffering entire files on the heap.
+- SSE/WebSockets: long-lived sockets need connection limits and idle policies.
+- gRPC streaming: manage flow control, message size, deadlines, and max concurrent streams.
+- Large JSON: avoid full parse/reserialization just to inspect one small field.
+- Compression: bound CPU cost and decompressed size when the gateway inspects bodies.
 
-Một gateway non-blocking có thể vẫn hết bộ nhớ nếu filter gom toàn bộ request body vào buffer.
+Even non-blocking gateways run out of memory if filters buffer full request bodies.
 
-### 12.1. Không nên truyền file cực lớn qua gateway nếu không cần
+### 12.1. Avoid Routing Massive Files Through the Gateway When Unneeded
 
-Một giải pháp:
-1. Client yêu cầu tạo upload/download intent qua gateway.
-2. Service nghiệp vụ xác thực, kiểm tra quyền và cấp signed URL giới hạn thời hạn.
-3. Client tải trực tiếp lên/xuống object storage.
-4. Service xác minh file hoàn tất, checksum, quota và trạng thái.
+A better pattern:
+1. Client requests an upload/download intent through the gateway.
+2. Business service authenticates, checks permissions, and issues a short-lived signed URL.
+3. Client transfers directly to/from object storage.
+4. Service verifies upload completion, checksums, quotas, and state.
 
-Mô hình này giảm băng thông và thời gian giữ kết nối qua gateway, nhưng signed URL, quyền truy cập, expiry và audit cần được thiết kế an toàn.
+This keeps bandwidth and long socket holds off the gateway, provided signed URLs, permissions, expirations, and audits are securely engineered.
 
-## 13. Authentication và những phụ thuộc dễ làm gateway thành SPOF
+## 13. Authentication and Dependencies That Easily Turn Gateways into SPOFs
 
-Gateway thường xác minh JWT hoặc gọi identity provider. Nếu mỗi request phải gọi một remote identity service và service đó chậm, toàn gateway có thể bị ảnh hưởng.
+Gateways frequently verify JWTs or call identity providers. If every request makes a remote call to an identity service and that service slows down, the whole gateway stalls.
 
-Các chiến lược phù hợp tùy bảo mật:
-- Xác minh JWT ký số cục bộ dựa trên public keys được phân phối an toàn.
-- Cache JWKS/public key với TTL, rotation và fallback được thiết kế rõ.
-- Dùng bounded connection pool/timeout nếu cần introspection token.
-- Cô lập resource của đường authentication khỏi route khác khi khả thi.
-- Giám sát lỗi xác thực, key refresh và độ trễ identity provider.
+Mitigations matched to security posture:
+- Verify digitally signed JWTs locally using securely distributed public keys.
+- Cache JWKS/public keys with explicit TTLs, rotation, and fallback rules.
+- Use bounded connection pools/timeouts when token introspection is required.
+- Isolate authentication resources from unrelated routes where feasible.
+- Monitor auth errors, key refresh failures, and identity-provider latency.
 
-**Không được bỏ kiểm tra chữ ký hoặc quyền truy cập để tránh outage.** Nếu cần fail closed khi không thể xác minh token, đó là một quyết định bảo mật hợp lệ dù ảnh hưởng availability. Có thể cải thiện HA của identity provider hoặc key distribution thay vì bỏ bảo vệ.
+**Never bypass signature or permission checks just to dodge an outage.** Failing closed when tokens cannot be verified is a valid security stance even if availability drops. Improve IdP HA or key distribution instead of disabling protection.
 
-### 13.1. Gateway xác thực không thay authorization nghiệp vụ
+### 13.1. Gateway Authentication Does Not Replace Business Authorization
 
-Gateway có thể xác minh token và các quyền coarse-grained, nhưng service sở hữu resource vẫn phải thực thi authorization liên quan owner/tenant và business state. Không biến một lỗi gateway thành cơ hội truy cập thẳng service nội bộ không có bảo vệ.
+Gateways check tokens and coarse permissions, yet resource-owning services must still enforce owner/tenant and state-based authorization. Never let a gateway outage expose unprotected internal services directly.
 
-### 13.2. External dependencies phải có failure policy
+### 13.2. External Dependencies Must Have Failure Policies
 
-Những phụ thuộc như Redis, service discovery, config server, JWKS, audit collector hoặc tracing collector cần câu trả lời:
+Dependencies such as Redis, service discovery, config servers, JWKS, audit collectors, or trace collectors need clear answers:
 
-- Nếu nó chậm 5 giây, request có phải chờ 5 giây không?
-- Nếu nó down, gateway còn route được không?
-- Có cache last-known-good configuration an toàn không?
-- Có dữ liệu nào không được phép dùng cũ vì rủi ro bảo mật không?
-- Có giới hạn retry và circuit breaker không?
-- Có alert và runbook phục hồi không?
+- If it stalls for 5 seconds, do requests stall for 5 seconds?
+- If it goes down, can the gateway still route?
+- Can last-known-good configs be cached safely?
+- Which data must never be served stale for security reasons?
+- Are retry caps and circuit breakers active?
+- Do alerts and recovery runbooks exist?
 
-Không nên để gửi log/trace đồng bộ là điều kiện để trả response cho mọi API, trừ khi đó là một yêu cầu nghiệp vụ/compliance được xác định rõ.
+Never block API responses on synchronous log/trace shipping unless explicitly required for business/compliance reasons.
 
-## 14. Triển khai gateway trong Kubernetes: ví dụ minh họa
+## 14. Deploying Gateways in Kubernetes: Illustrative Example
 
-Một triển khai có thể dùng nhiều replica và phân tán theo zone/node. Ví dụ YAML rút gọn:
+Deployments can use multiple replicas spread across zones/nodes. Abbreviated YAML example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -576,73 +576,73 @@ spec:
             periodSeconds: 10
 ~~~
 
-Đây là **mẫu cấu trúc để đọc hiểu**, không phải manifest production dùng nguyên bản. Các health endpoints phụ thuộc cấu hình Spring Boot Actuator; image là placeholder. Cần cân nhắc:
-- Cluster có đủ zone và node thật không.
-- Với ScheduleAnyway, Kubernetes **cố gắng** phân tán nhưng không đảm bảo cứng ở mọi tình huống.
-- Nếu muốn ràng buộc cứng, cần hiểu hậu quả khi thiếu capacity và pod không schedule được.
-- Bổ sung PodDisruptionBudget, rolling update, autoscaling, security context và graceful shutdown phù hợp.
-- Resource requests/limits cần đo theo workload.
-- Readiness/liveness phải kiểm tra đúng loại sức khỏe, không phụ thuộc toàn bộ backend.
+This is a **structural example for study**, not a ready-to-use production manifest. Health paths assume Spring Boot Actuator; the image is a placeholder. Check:
+- Does the cluster actually span multiple zones and nodes?
+- With `ScheduleAnyway`, Kubernetes **prefers** spreading but does not strictly enforce it in all cases.
+- If strict spreading (`DoNotSchedule`) is used, understand what happens if capacity runs short and pods stay unscheduled.
+- Add `PodDisruptionBudget`, rolling updates, autoscaling, security contexts, and graceful shutdown.
+- Size resource requests/limits from real workload measurements.
+- Ensure readiness/liveness probe the right health signals without coupling to every backend.
 
-### 14.1. PodDisruptionBudget và rollout
+### 14.1. PodDisruptionBudget and Rollouts
 
-PDB giúp hạn chế số pod đồng thời bị gián đoạn trong các **voluntary disruptions** được Kubernetes hỗ trợ. Nó không ngăn được crash, mất node hoặc outage của cả zone.
+A PDB caps simultaneous pod interruptions during Kubernetes-managed **voluntary disruptions**. It does not prevent crashes, node losses, or full zone outages.
 
-Rolling update cần:
-- Số replica tối thiểu đủ.
-- maxUnavailable/maxSurge thích hợp.
-- Readiness đúng và startup time được tính.
-- Graceful termination/draining cho request đang chạy.
-- Quy trình rollback khi error rate tăng.
+Rolling updates need:
+- Sufficient minimum replicas.
+- Tuned `maxUnavailable`/`maxSurge`.
+- Accurate readiness probes accounting for startup time.
+- Graceful termination/draining for in-flight requests.
+- Rollback procedures when error rates spike.
 
-Không nên tuyên bố PDB là bằng chứng hệ thống chịu được mất một Availability Zone. Điều đó cần kiểm thử độc lập.
+Never cite a PDB as proof the system survives an Availability Zone outage—test that independently.
 
-### 14.2. HPA và metrics
+### 14.2. HPA and Metrics
 
-HPA có thể scale theo CPU hoặc các custom metrics nếu hệ thống hỗ trợ. CPU một mình chưa thể phản ánh network saturation, số connection dài hoặc queue pending. Nên đo và chọn tín hiệu scale phù hợp, tránh dao động liên tục khi request spike ngắn.
+HPAs can scale on CPU or custom metrics where supported. CPU alone misses network saturation, long-lived connection counts, and pending queues. Measure and pick appropriate scaling signals, preventing rapid flapping on brief spikes.
 
-Nếu có ba replica nhưng tất cả thường xuyên dùng 95% capacity, hệ thống chưa có nhiều dư địa chịu lỗi. Chính sách scale phải gắn với SLO và khả năng chịu mất instance/zone.
+Running three replicas each at 95% steady utilization leaves minimal fault headroom. Align scaling policies with SLOs and instance/zone-loss tolerance.
 
-## 15. Cấu hình route và rollout an toàn
+## 15. Safe Route Configuration and Rollouts
 
-Gateway có thể gặp sự cố toàn diện chỉ vì một cấu hình route sai được phân phối đồng loạt. Ví dụ:
-- Route catch-all đè lên route cụ thể.
-- RewritePath làm mọi request thành 404.
-- Global filter mới ném exception.
-- Token validation config sai làm mọi request bị 401.
-- Certificate hoặc secret hết hạn.
-- Thay đổi timeout/rate limit quá chặt.
-- Config server cung cấp file thiếu hoặc không tương thích với phiên bản app.
+A single bad route configuration pushed cluster-wide can break the whole gateway. Examples:
+- Catch-all route shadowing specific routes.
+- `RewritePath` turning all requests into 404.
+- New global filter throwing exceptions.
+- Misconfigured token validation failing all requests with 401.
+- Expired certificates or secrets.
+- Overly tight timeouts or rate limits.
+- Config server serving incomplete or version-incompatible files.
 
-Các biện pháp:
-1. Lưu cấu hình theo version và có review.
-2. Validate schema và route conflicts trước rollout.
-3. Test synthetic requests với các endpoint trọng yếu.
-4. Canary rollout trên một phần nhỏ traffic nếu hạ tầng hỗ trợ.
-5. So sánh 4xx/5xx, p95/p99 và throughput giữa bản mới/cũ.
-6. Tự động dừng hoặc rollback khi vượt ngưỡng đã định.
-7. Giữ last-known-good config khi phù hợp và an toàn.
-8. Có kế hoạch rotate TLS certificates/keys trước khi hết hạn.
+Safeguards:
+1. Version-control configs and enforce peer review.
+2. Validate schemas and detect route conflicts before rollout.
+3. Run synthetic request tests against critical endpoints.
+4. Canary rollouts on a small traffic slice where supported.
+5. Compare 4xx/5xx rates, p95/p99, and throughput between old and new versions.
+6. Auto-halt or roll back when thresholds breach.
+7. Retain last-known-good configs where safe and appropriate.
+8. Rotate TLS certificates/keys well before expiration.
 
-### 15.1. Blue-green, canary và backward compatibility
+### 15.1. Blue-Green, Canary, and Backward Compatibility
 
-Gateway có thể cùng lúc phục vụ các API/client với nhiều phiên bản. Một deployment mới cần tương thích với backend đang chạy, và backend mới cần tương thích với gateway cũ trong giai đoạn rolling update.
+A gateway often serves multiple API/client versions concurrently. New gateway releases must remain compatible with running backends, and new backends must stay compatible with older gateways during rolling updates.
 
-Nếu đổi header, path, authentication hoặc request transformation, hãy kiểm thử cả tổ hợp version trong khoảng deploy lệch, không yêu cầu tất cả service release đồng thời nếu mục tiêu là deploy độc lập.
+When changing headers, paths, auth, or request transforms, test all mixed-version combinations across rollout skew windows so independent deployments stay intact.
 
-### 15.2. Một control plane lỗi không nên làm data plane ngừng ngay
+### 15.2. A Control Plane Outage Should Not Immediately Stop the Data Plane
 
-Ở các hệ thống có control plane quản lý route/policy, cần biết:
-- Gateway có tiếp tục route theo cấu hình đã nhận khi control plane tạm thời down không?
-- Cấu hình đó có đủ mới và an toàn không?
-- Secret/certificate rotation hoạt động thế nào khi control plane lỗi?
-- Khi control plane phục hồi, các replica có nhận cùng version không?
+In gateways with a separate control plane pushing routes/policies, verify:
+- Can the data plane keep routing using its last received config if the control plane goes down temporarily?
+- Is that cached config fresh and safe enough?
+- How do secret/certificate rotations behave while the control plane is unreachable?
+- When the control plane recovers, do all replicas converge on the same version?
 
-Một data plane có khả năng tiếp tục với cấu hình đã được xác minh giúp giảm SPOF, nhưng các chính sách security có thể yêu cầu fail closed cho những trường hợp nhất định. Phải cân bằng theo risk model, không dùng fail-open bừa bãi.
+Letting the data plane continue with a verified config reduces SPOF risks, though security-critical policies may still dictate failing closed in specific scenarios. Balance via risk models rather than blindly failing open.
 
-## 16. Multi-region và disaster recovery
+## 16. Multi-Region and Disaster Recovery
 
-Nhiều replica trong một region chưa xử lý outage toàn region. Với yêu cầu availability cao, có thể cần multi-region:
+Multiple replicas inside one region do not survive a regional outage. High availability targets may demand multi-region deployments:
 
 ~~~text
                   Global traffic routing
@@ -654,327 +654,327 @@ Nhiều replica trong một region chưa xử lý outage toàn region. Với yê
                  Services A       Services B
 ~~~
 
-Những vấn đề cần quyết định:
-- RTO (thời gian phục hồi mục tiêu) và RPO (mất dữ liệu chấp nhận).
-- Active-active hay active-passive ở cấp region.
-- DNS/global load balancer và health routing có thời gian chuyển đổi bao lâu.
-- TLS certificates, secrets và config có đồng bộ hợp lệ không.
-- Các service và database có sẵn sàng ở region dự phòng không.
-- Session/token có dùng được ở region khác không.
-- Dữ liệu có yêu cầu cư trú theo địa lý không.
-- Nếu region B còn gateway nhưng Payments chỉ tồn tại ở region A, failover có thực sự phục vụ checkout được không?
+Key decisions:
+- RTO (recovery time objective) and RPO (acceptable data loss).
+- Active-active vs. active-passive at the region tier.
+- How fast DNS/global load balancers and health routing shift traffic.
+- Whether TLS certificates, secrets, and configs sync safely across regions.
+- Whether services and databases are ready in the standby region.
+- Whether sessions/tokens work across regions.
+- Whether data residency laws restrict cross-region processing.
+- If Region B has gateways yet Payments exists only in Region A, can failover actually serve checkout?
 
-**Multi-region chỉ ở gateway không tạo availability end-to-end nếu các dependency thiết yếu vẫn nằm ở một region.** Cần xác định độ sẵn sàng của toàn bộ business path.
+**Multi-region gateways alone do not deliver end-to-end availability if critical dependencies live in only one region.** Evaluate availability across the entire business path.
 
-### 16.1. DNS failover có độ trễ
+### 16.1. DNS Failover Has Latency
 
-DNS TTL, resolver caching và connection đang mở có thể làm traffic chuyển chậm hơn kỳ vọng. Không nên hứa chuyển region “ngay lập tức” nếu chưa thử thực tế. Với một số hệ thống, global load balancing có health routing và failover được quản lý phù hợp hơn DNS đơn giản.
+DNS TTLs, resolver caching, and persistent open connections can slow traffic shifts more than expected. Never promise "instant" regional failover without real testing. Global load balancing with health-based routing often handles failover more predictably than plain DNS.
 
-## 17. Graceful degradation và cô lập dịch vụ lỗi
+## 17. Graceful Degradation and Isolating Failing Services
 
-Gateway không thể tự làm một service lỗi trở lại khỏe mạnh, nhưng có thể **hạn chế ảnh hưởng sang các route khác**.
+A gateway cannot heal an unhealthy backend, yet it can **contain impact away from other routes**.
 
-Ví dụ:
-- Catalog đang lỗi: các API đặt hàng dựa trên dữ liệu đã được xác minh có thể vẫn hoạt động theo policy.
-- Reporting chậm: giới hạn concurrency/route này để Orders không bị nghẽn.
-- Recommendation service lỗi: BFF có thể bỏ qua gợi ý tùy chọn nếu API contract cho phép.
-- Payments không rõ kết quả: checkout phải giữ trạng thái PENDING/UNKNOWN phù hợp, không tự báo thành công.
+Examples:
+- Catalog failing: order APIs backed by verified data may continue operating per policy.
+- Reporting slow: cap route concurrency so Orders stays uncongested.
+- Recommendation service failing: BFF drops optional suggestions per API contract.
+- Payments outcome unknown: checkout preserves `PENDING`/`UNKNOWN` status safely instead of claiming success.
 
-Các nguyên tắc:
-- Fallback chỉ dùng khi semantics hợp lệ và có quyền sử dụng dữ liệu.
-- Một route không được chiếm hết connection/queue của route khác.
-- Error response nên chuẩn hóa nhưng giữ nguyên business error code.
-- Khi upstream lỗi diện rộng, hạn chế retries để tránh làm hồi phục khó hơn.
-- Giữ các luồng read-only hoặc ít phụ thuộc nếu nghiệp vụ cho phép.
-- Không bỏ authentication/authorization chỉ vì muốn dịch vụ tiếp tục trả 200.
+Principles:
+- Use fallbacks only when semantically valid and data access is authorized.
+- Never let one route exhaust connections/queues of other routes.
+- Standardize error envelopes while preserving business error codes.
+- Curb retries during widespread upstream outages to aid recovery.
+- Keep read-only or low-dependency flows running if business permits.
+- Never drop authentication/authorization just to keep returning 200.
 
-Graceful degradation phải được thiết kế ở cả gateway, BFF và các service sở hữu nghiệp vụ; gateway một mình không thể quyết định mọi fallback.
+Graceful degradation must be co-designed across gateways, BFFs, and domain services; the gateway cannot make every fallback call alone.
 
-## 18. Observability: tìm điểm nghẽn thật
+## 18. Observability: Finding the Real Bottleneck
 
-Những nhóm chỉ số quan trọng:
+Key metric categories:
 
-| Nhóm | Ví dụ |
+| Category | Examples |
 | --- | --- |
 | Traffic | RPS, concurrent requests, new connections/s |
 | Latency | p50/p95/p99 gateway latency, upstream latency, queue wait |
-| Errors | 4xx/5xx theo route và nguyên nhân, 502/503/504 |
+| Errors | 4xx/5xx by route and cause, 502/503/504 |
 | Resource | CPU, memory, GC, event-loop delay, thread usage |
 | Network | Throughput bytes/s, retransmits, TLS handshake time |
-| Pool | Upstream active/idle connections, pending acquisition |
-| Protection | 429, rate-limit decisions, circuit breaker state, retries |
-| Availability | Ready replicas, LB unhealthy targets, zone distribution |
-| Streaming | Active long-lived streams, bytes buffered, write stalls |
-| Dependencies | Auth/JWKS, Redis, config server, DNS latency/error rate |
+| Pool | Active/idle upstream connections, pending acquisition waits |
+| Protection | 429s, rate-limit decisions, circuit breaker state, retries |
+| Availability | Ready replicas, unhealthy LB targets, zone distribution |
+| Streaming | Active long-lived streams, buffered bytes, write stalls |
+| Dependencies | Auth/JWKS, Redis, config server, DNS latency/error rates |
 | Deployments | Config version, canary error-rate delta, rollback events |
 
-Nên gắn labels theo service, route template, upstream, region/zone và status class. Tránh dùng path có user ID hoặc order ID làm metric label vì cardinality có thể tăng không kiểm soát.
+Tag metrics by service, route template, upstream, region/zone, and status class. Avoid raw paths containing user IDs or order IDs as metric labels to prevent cardinality explosions.
 
-### 18.1. Tách độ trễ gateway và backend
+### 18.1. Separating Gateway Latency from Backend Latency
 
-Nếu request mất 900 ms:
-- Gateway xử lý 20 ms?
-- Chờ lấy connection 300 ms?
-- Backend xử lý 550 ms?
-- Network 30 ms?
+If a request takes 900 ms:
+- Gateway overhead: 20 ms?
+- Waiting for a connection: 300 ms?
+- Backend processing: 550 ms?
+- Network transit: 30 ms?
 
-Chỉ nhìn tổng latency không cho biết điểm cần cải thiện. Distributed tracing và metrics về upstream timing, queue wait giúp xác định bottleneck.
+Total latency alone hides where to optimize. Distributed tracing plus upstream timing and queue-wait metrics pinpoint the bottleneck.
 
-### 18.2. SLI và SLO
+### 18.2. SLIs and SLOs
 
-Có thể đặt mục tiêu dựa trên:
-- Success rate của request hợp lệ trên critical routes.
-- p95/p99 latency qua gateway và toàn end-to-end path.
-- Tỷ lệ request bị gateway tự tạo lỗi 5xx.
-- Tỷ lệ route phục vụ sau khi mất một instance/zone.
-- Thời gian phát hiện và phục hồi lỗi.
-- Error budget để quyết định tốc độ rollout/thay đổi.
+Targets can track:
+- Success rate of valid requests on critical routes.
+- p95/p99 latency across the gateway and end-to-end paths.
+- Rate of gateway-originated 5xx errors.
+- Route availability after losing one instance/zone.
+- Time to detect and recover from faults.
+- Error budgets governing rollout/change velocity.
 
-Mục tiêu phải phân biệt lỗi gateway với business rejection hợp lệ (ví dụ 409 do đơn không thể hủy). Không gộp toàn bộ 4xx thành outage.
+Separate gateway faults from valid business rejections (e.g., 409 because an order cannot be cancelled). Never lump all 4xx responses into outages.
 
-### 18.3. Synthetic monitoring
+### 18.3. Synthetic Monitoring
 
-Có thể gửi request định kỳ qua cùng đường client thật: DNS → LB → Gateway → một route đại diện. Điều này giúp phát hiện certificate hết hạn, route config sai hoặc LB lỗi mà dashboard CPU chưa báo.
+Send periodic probes along real client paths: DNS → LB → Gateway → representative route. Synthetic checks catch expired certs, bad route configs, and broken LBs before CPU dashboards ever react.
 
-Probe cần đủ nhẹ, không tạo side effect nghiệp vụ hoặc tải không cần thiết. Với các tuyến có yêu cầu bảo mật, synthetic identity và secret phải được quản lý an toàn.
+Keep probes lightweight without triggering business side effects or heavy load. Secure synthetic identities and credentials on protected routes.
 
-## 19. Kiểm thử tải và lỗi ở nhiều cấp
+## 19. Load and Failure Testing Across Tiers
 
-Không nên chỉ thử gateway với một endpoint Hello World. Test phải phản ánh:
-- Kích thước request/response.
-- TLS và authentication.
-- Phân phối endpoint (Catalog, Orders, Payments, Export).
-- Burst và sustained traffic.
+Never benchmark a gateway solely on a Hello World endpoint. Tests must reflect:
+- Realistic request/response sizes.
+- TLS and authentication.
+- Realistic endpoint mix (Catalog, Orders, Payments, Exports).
+- Burst and sustained traffic.
 - Long-lived connections/streams.
-- Slow clients và slow upstream.
-- Retry/backoff của client thật.
-- Number of replicas, autoscaling và LB topology.
+- Slow clients and slow upstreams.
+- Real client retry/backoff behavior.
+- Replica counts, autoscaling, and LB topology.
 
-### 19.1. Kịch bản load test
+### 19.1. Load Test Scenarios
 
-1. **Baseline:** tăng RPS tới khi latency SLO bắt đầu bị vi phạm.
-2. **Burst:** traffic tăng mạnh trong vài giây; theo dõi queue và load shedding.
-3. **Large bodies:** upload/download lớn và kiểm tra memory buffer.
-4. **Slow upstream:** một route trả chậm; đo ảnh hưởng lên route khác.
-5. **Retry storm:** upstream trả 503; bảo đảm gateway/client không nhân tải vô hạn.
-6. **Long-lived streams:** nhiều SSE/WebSocket/gRPC connections đồng thời.
-7. **Cold cache:** giảm cache hit để xem backend chịu tải không.
-8. **Uneven load balancing:** một vài replica nhận nhiều connection hơn các replica khác.
+1. **Baseline:** ramp RPS until latency SLOs begin breaching.
+2. **Burst:** sharp multi-second spikes; watch queues and load shedding.
+3. **Large bodies:** large uploads/downloads checking memory buffers.
+4. **Slow upstream:** slow down one route; measure impact on unrelated routes.
+5. **Retry storm:** upstream returns 503; verify gateway/clients do not amplify traffic unboundedly.
+6. **Long-lived streams:** many concurrent SSE/WebSocket/gRPC connections.
+7. **Cold cache:** reduce cache hits to verify backend endurance.
+8. **Uneven load balancing:** some replicas receiving far more connections than others.
 
-### 19.2. Kịch bản failure injection
+### 19.2. Failure Injection Scenarios
 
-| Sự cố giả lập | Kỳ vọng |
+| Simulated Fault | Expected Outcome |
 | --- | --- |
-| Kill một gateway pod | LB loại target lỗi, các pod còn lại đáp ứng được tải |
-| Restart/rollout liên tiếp | Graceful drain, không rớt phần lớn traffic |
-| Mất một node | Replica còn trên node khác phục vụ |
-| Mất một zone | Phục vụ trong phạm vi HA cam kết nếu hạ tầng hỗ trợ |
-| Redis rate limiter timeout | Áp chính sách fail mode đã thiết kế |
-| Identity/JWKS endpoint chậm | Không làm event-loop bị block vô hạn; giữ security |
-| Config server down | Data plane xử lý theo policy phù hợp |
-| Một upstream trả 5xx | Circuit/bulkhead bảo vệ route khác |
-| Gateway CPU hoặc memory cao | Scale/load shedding thay vì queue vô hạn |
-| Certificate lỗi/hết hạn | Alert sớm và có quy trình rotation/rollback |
-| Client đóng stream giữa chừng | Resource được cleanup và không giữ connection rò rỉ |
-| DNS/global LB failover | Traffic chuyển theo RTO đã được kiểm chứng |
+| Kill one gateway pod | LB drops unhealthy target; remaining pods handle load |
+| Rolling restarts/updates | Graceful drain without major traffic drops |
+| Node loss | Replicas on surviving nodes keep serving |
+| Zone loss | Service continues within committed HA bounds if infra supports it |
+| Redis rate limiter timeout | Configured fail mode activates cleanly |
+| Slow Identity/JWKS endpoint | Event loop never blocks indefinitely; security intact |
+| Config server down | Data plane follows designed resilience policy |
+| One upstream returning 5xx | Circuit/bulkhead shields unrelated routes |
+| High gateway CPU/memory | Scales or sheds load rather than queuing unboundedly |
+| Invalid/expired certificate | Early alerts and rotation/rollback process work |
+| Client drops stream mid-way | Resources clean up with no leaked sockets |
+| DNS / global LB failover | Traffic shifts within tested RTO |
 
-Sau mỗi test phải ghi nhận **tác động thực**, thời gian phục hồi, error rate, dữ liệu bị ảnh hưởng và bài học cấu hình. Không coi test đạt chỉ vì có ba replica được khai báo.
+Record **actual impact**, recovery time, error rates, affected data, and config lessons after every test. Never mark a test passed merely because three replicas were configured.
 
-## 20. Quy trình xử lý khi gateway là điểm nghẽn
+## 20. Playbook When the Gateway Becomes a Bottleneck
 
-Khi thấy p99 gateway tăng hoặc 502/503 nhiều, nên tiếp cận theo dữ liệu:
+When gateway p99 rises or 502/503s spike, troubleshoot with data:
 
-1. **Xác định phạm vi:** tất cả routes hay một route? Một region hay toàn hệ thống?
-2. **Tìm vị trí chờ:** event-loop, queue, TLS, connection acquisition, upstream hoặc authentication?
-3. **Kiểm tra các ngưỡng:** in-flight, CPU, memory, file descriptor, network, pool, bytes buffered.
-4. **Phân biệt nguyên nhân với hậu quả:** backend chậm có thể làm gateway queue đầy; không phải cứ tăng gateway replicas là giải quyết.
-5. **Giảm tải an toàn:** rate limit, load shedding, tắt/bớt export không thiết yếu, hạn chế retries.
-6. **Khôi phục capacity:** scale thêm nếu bottleneck nằm ở gateway và upstream còn khả năng chịu tải.
-7. **Cô lập route lỗi:** bulkhead hoặc circuit breaker theo dependency.
-8. **Rà soát cấu hình vừa thay:** route, filter, timeout, cert, pool, rate limit.
-9. **Đo sau khắc phục:** success rate, latency, số connection, retry và error budget.
-10. **Ghi bài học:** capacity headroom, alert, runbook và test regression tương ứng.
+1. **Scope the incident:** all routes or one route? One region or global?
+2. **Locate where time is spent:** event loop, queue, TLS, connection acquisition, upstream, or auth?
+3. **Inspect saturation thresholds:** in-flight counts, CPU, memory, file descriptors, network, pools, buffered bytes.
+4. **Separate cause from symptom:** slow backends fill gateway queues; blindly adding gateway replicas won't fix a slow DB.
+5. **Shed load safely:** tighten rate limits, shed load, disable non-essential exports, curb retries.
+6. **Restore capacity:** scale out only if the gateway is the bottleneck and upstreams can absorb traffic.
+7. **Isolate failing routes:** apply per-dependency bulkheads or circuit breakers.
+8. **Audit recent changes:** routes, filters, timeouts, certs, pools, rate limits.
+9. **Verify post-mitigation:** success rates, latency, connections, retries, and error budgets.
+10. **Capture follow-ups:** capacity headroom, alerts, runbooks, and regression tests.
 
-Không nên mặc định restart toàn bộ gateway nếu chưa biết nguyên nhân; restart hàng loạt có thể khiến connection đứt, cache lạnh và traffic dồn lên instance còn lại.
+Avoid blindly restarting the whole gateway fleet before identifying root cause; mass restarts drop connections, flush caches cold, and slam remaining instances.
 
-## 21. Các sai lầm thiết kế thường gặp
+## 21. Common Design Mistakes
 
-### “Đặt gateway trước mọi service là có HA”
+### "Putting a gateway in front of services gives us HA"
 
-Không đúng. Một instance gateway duy nhất là SPOF rõ ràng. Nhiều instance chưa đủ nếu cùng node/zone, dùng chung phụ thuộc bắt buộc hoặc cùng lỗi cấu hình.
+False. A single gateway instance is an obvious SPOF. Multiple instances still fail if co-located on one node/zone, sharing critical dependencies, or sharing broken configs.
 
-### “Có ba pod thì không thể outage”
+### "With three pods, we can't go down"
 
-Lỗi cùng nguyên nhân có thể làm cả ba pod chết: secret sai, route config sai, dependency dùng chung down hoặc memory leak xuất hiện khi traffic tăng. Cần phân tán failure domain và kiểm thử.
+Correlated failures wipe out all three pods at once: bad secrets, broken route configs, shared dependency outages, or traffic-triggered memory leaks. Separate failure domains and test them.
 
-### “Gateway CPU thấp nên không thể nghẽn”
+### "Gateway CPU is low, so it can't be bottlenecked"
 
-Connection pool, event-loop blocking, network quota, queue và auth provider latency có thể là bottleneck khi CPU thấp.
+Exhausted connection pools, blocked event loops, network quotas, deep queues, and slow auth providers all bottleneck gateways at low CPU.
 
-### “Retry càng nhiều càng tốt”
+### "More retries are always better"
 
-Retry có thể làm downstream đang yếu quá tải hơn. Retry cần budget, idempotency và backoff; tránh nhiều tầng retry chồng nhau.
+Retries worsen overload on struggling downstreams. Use retry budgets, idempotency, backoff, and never stack retries across tiers.
 
-### “Circuit breaker sẽ bảo đảm mọi request thành công”
+### "Circuit breakers guarantee requests succeed"
 
-Circuit breaker giúp fail nhanh và tránh gọi upstream đang lỗi, không làm backend khỏe lại; cũng không xác nhận trạng thái side effect của request đã gửi.
+Circuit breakers fail fast and spare failing upstreams; they do not heal backends or tell whether an already-sent request committed side effects.
 
-### “Global filter có thể chứa mọi business rule”
+### "Global filters can hold all business rules"
 
-Đưa logic tính giá, đặt hàng, thanh toán vào gateway làm tăng coupling và blast radius. Giữ domain rules tại service sở hữu nghiệp vụ, dùng BFF/application composition có chủ đích khi cần.
+Embedding pricing, ordering, and payment logic in the gateway expands coupling and blast radius. Keep domain rules in owning services; use purposeful BFF/application composition when needed.
 
-### “Gateway có thể cache mọi response GET”
+### "The gateway can cache every GET response"
 
-Không đúng với dữ liệu nhạy cảm, trạng thái theo user hoặc GET phụ thuộc authorization. Cache key và policy phải xét tenant/user và freshness.
+False for sensitive data, per-user state, or authorization-dependent GETs. Keys and policies must respect tenant/user identity and freshness.
 
-### “Khi Redis limiter down thì bỏ hết rate limit”
+### "If the Redis limiter goes down, disable all rate limiting"
 
-Có thể gây overload hoặc vi phạm security policy. Fail-open/fail-closed phải quyết định theo loại endpoint và threat model.
+Can cause overload or security violations. Fail-open vs. fail-closed depends on endpoint sensitivity and threat models.
 
-### “Tăng timeout giải quyết hết 504”
+### "Raising timeouts fixes all 504s"
 
-Nếu backend hoặc pool đã nghẽn, tăng timeout có thể giữ connection lâu hơn và làm queue tăng. Cần tìm nơi bị chậm và kiểm soát tài nguyên.
+If backends or pools are saturated, longer timeouts tie up connections longer and grow queues. Fix the underlying slowdown and bound resources.
 
-### “Liveness phải kiểm tra tất cả downstream”
+### "Liveness probes must check every downstream"
 
-Một downstream lỗi có thể khiến toàn bộ gateway restart. Tách readiness, liveness và dependency health theo trách nhiệm.
+One broken downstream can trigger mass gateway restarts. Keep readiness, liveness, and dependency health distinct.
 
-### “Mất một gateway instance thì LB sẽ retry POST an toàn”
+### "If one gateway instance dies, the LB safely retries POSTs"
 
-Không thể suy ra. POST có thể đã tạo side effect, nên phải có idempotency và status recovery theo nghiệp vụ.
+Unsafe assumption. POSTs may have committed side effects, demanding idempotency and business-level status recovery.
 
-### “Multi-region gateway đủ để checkout không gián đoạn”
+### "Multi-region gateways keep checkout running without interruption"
 
-Nếu Payments, Inventory hoặc dữ liệu thiết yếu chỉ nằm ở region đã lỗi, multi-region ở gateway chưa mang lại availability end-to-end.
+If Payments, Inventory, or core data exist only in the failed region, multi-region gateways alone do not provide end-to-end availability.
 
-## 22. Architecture Decision Record mẫu
+## 22. Sample Architecture Decision Record
 
 ~~~text
 Title:
-  Triển khai API Gateway active-active, phân tán multi-zone.
+  Deploy active-active API Gateway distributed across multiple zones.
 
 Context:
-  Gateway xử lý toàn bộ HTTP API của website và mobile.
-  Tăng traffic theo giờ cao điểm; một instance lỗi có thể làm gián đoạn hệ thống.
+  The gateway serves all HTTP APIs for web and mobile clients.
+  Peak-hour traffic is rising; a single-instance failure can disrupt the platform.
 
 Decision:
-  - Tối thiểu ba replica, trải trên các node/zone phù hợp.
-  - Gateway stateless với route config được version và rollout theo canary.
-  - Load Balancer dùng readiness và connection draining.
-  - Route-level concurrency limits, upstream pool limits và timeouts.
-  - Rate limit theo tenant/route; policy rõ khi limiter store lỗi.
-  - Không đưa business orchestration vào global gateway filter.
-  - Observability và synthetic monitoring qua đường vào thật.
+  - Run at least three replicas spread across appropriate nodes/zones.
+  - Keep the gateway stateless with versioned route configs and canary rollouts.
+  - Configure the Load Balancer with readiness probes and connection draining.
+  - Enforce route-level concurrency limits, upstream pool limits, and timeouts.
+  - Enforce per-tenant/route rate limits with explicit policies when the limiter store fails.
+  - Keep business orchestration out of global gateway filters.
+  - Run observability and synthetic monitoring through the real public entry path.
 
 Trade-offs:
-  - Chi phí runtime và giám sát cao hơn một instance.
-  - Distributed rate limit và route config phức tạp hơn.
-  - Có thể cần dự phòng capacity khi mất một zone.
-  - Gateway HA không thay thế HA của auth, DNS, LB và backend.
+  - Higher runtime and monitoring overhead than a single instance.
+  - Distributed rate limiting and route config management add complexity.
+  - Requires spare capacity headroom to survive losing a zone.
+  - Gateway HA does not replace HA for auth, DNS, LBs, and backends.
 
 Evidence / Revisit:
-  - Theo dõi p99, 5xx, RPS, active connections và zone health.
-  - Test mất instance, mất zone và dependency outage.
-  - Rà soát khi traffic/route/workload thay đổi đáng kể.
+  - Track p99, 5xx, RPS, active connections, and zone health.
+  - Test instance loss, zone loss, and dependency outages.
+  - Revisit when traffic, routes, or workload profiles shift significantly.
 ~~~
 
-Mẫu này chỉ minh họa cách ghi lý do kiến trúc; không áp đặt con số replica hoặc chính sách fail mode cho mọi hệ thống.
+This sample illustrates how to record architectural reasoning; do not treat its replica counts or fail modes as universal mandates.
 
-## 23. Checklist thực hành
+## 23. Practical Checklist
 
-Trước khi đưa Gateway vào production hoặc nâng mức chịu lỗi:
+Before promoting a gateway to production or raising fault-tolerance guarantees:
 
-- [ ] Có sơ đồ đầy đủ client → DNS/LB → gateway → services?
-- [ ] Đã xác định mọi dependency đồng bộ trên critical path?
-- [ ] Có ít nhất hơn một instance ở các failure domain phù hợp với mục tiêu HA?
-- [ ] Load Balancer định tuyến bằng readiness và có graceful drain?
-- [ ] Liveness không phụ thuộc vô điều kiện vào mọi downstream?
-- [ ] Gateway có state cục bộ nào khiến failover bị sai?
-- [ ] Route/config/secret/certificate được version, validate và rollback?
-- [ ] Số replica và headroom được tính theo tải khi mất một instance/zone?
-- [ ] Autoscaling dựa trên chỉ số thật và không scale down quá nhanh?
-- [ ] Connection pool, pending queue và concurrency giới hạn theo route/upstream?
-- [ ] Có timeout/deadline phù hợp và retry budget thống nhất?
-- [ ] Circuit breaker, bulkhead và load shedding được áp dụng nơi cần?
-- [ ] Có quota theo tenant, bytes và long-lived connections?
-- [ ] Shared Redis/config/JWKS/DNS có HA và failure policy rõ?
-- [ ] Không chứa domain logic phức tạp trong global gateway filters?
-- [ ] Có tránh buffer payload lớn và hỗ trợ streaming an toàn?
-- [ ] Authentication/authorization không bị bỏ qua khi dependency lỗi?
-- [ ] Có p95/p99, 5xx, pool/queue, retry, saturation và synthetic monitoring?
-- [ ] Đã thử kill pod, mất node/zone, slow upstream, Redis lỗi, config sai?
-- [ ] Có runbook và owner xử lý gateway outage/rollout failure?
+- [ ] Complete architecture diagram exists: client → DNS/LB → gateway → services?
+- [ ] All synchronous dependencies on the critical path are identified?
+- [ ] More than one instance runs across failure domains aligned with HA goals?
+- [ ] Load Balancer routes via readiness probes and supports graceful draining?
+- [ ] Liveness does not unconditionally depend on all downstreams?
+- [ ] Gateway holds no unshared local state that breaks failover?
+- [ ] Routes, configs, secrets, and certificates are versioned, validated, and rollback-ready?
+- [ ] Replica counts and headroom cover load when losing an instance or zone?
+- [ ] Autoscaling keys off real bottleneck signals without scaling down too fast?
+- [ ] Connection pools, pending queues, and concurrency are bounded per route/upstream?
+- [ ] Timeouts/deadlines are appropriate and retry budgets are coordinated?
+- [ ] Circuit breakers, bulkheads, and load shedding are applied where needed?
+- [ ] Quotas cover tenants, bytes, and long-lived connections?
+- [ ] Shared Redis/config/JWKS/DNS have HA and explicit failure policies?
+- [ ] Complex domain logic is excluded from global gateway filters?
+- [ ] Large-payload buffering is avoided and streaming works safely?
+- [ ] Authentication/authorization are never bypassed when dependencies fail?
+- [ ] p95/p99, 5xx, pool/queue, retry, saturation, and synthetic monitoring are active?
+- [ ] Pod kills, node/zone losses, slow upstreams, Redis outages, and bad configs have been tested?
+- [ ] Runbooks and owners exist for gateway outages and failed rollouts?
 
-## 24. Bài tập tình huống
+## 24. Scenario Exercises
 
-### Bài tập 1 — Gateway có ba replica nhưng cùng node
+### Exercise 1 — Three Gateway Replicas on One Node
 
-Ba gateway pod đều chạy trên một worker node. Khi node chết, API ngừng hoạt động dù các service còn khỏe mạnh.
+Three gateway pods all run on one worker node. When that node dies, the API goes completely offline even though all services remain healthy.
 
-**Câu hỏi:** Tại sao số replica không đủ? Cách khắc phục?
+**Question:** Why wasn't replica count enough? How do you fix it?
 
-**Gợi ý:** Cần anti-affinity/topology spread theo node/zone, capacity ở các node khác và test failover thực tế. Replicas chỉ bảo vệ lỗi riêng lẻ nếu failure domains thực sự tách biệt.
+**Hint:** Use node/zone anti-affinity or topology spread constraints, ensure capacity on other nodes, and test real failover. Replicas protect against single-instance failures only when failure domains are genuinely separated.
 
-### Bài tập 2 — CPU thấp nhưng p99 cao
+### Exercise 2 — Low CPU, High p99
 
-Gateway CPU 30%, nhưng latency p99 tới vài giây và queue pending connections tăng. Orders service CPU vẫn thấp.
+Gateway CPU sits at 30%, yet p99 latency climbs to several seconds and pending connection queues grow. Orders service CPU is also low.
 
-**Câu hỏi:** Bạn sẽ đo gì trước khi tăng replicas?
+**Question:** What should you measure before adding replicas?
 
-**Gợi ý:** Upstream connection pool, connection acquisition time, event-loop delay, pending queue, network throughput và timeout policy. Một pool max quá nhỏ có thể gây nghẽn khi CPU thấp.
+**Hint:** Upstream connection pools, connection acquisition time, event-loop delay, pending queues, network throughput, and timeout settings. An undersized `maxConnections` pool stalls traffic at low CPU.
 
-### Bài tập 3 — Identity provider bị timeout
+### Exercise 3 — Identity Provider Timeouts
 
-Mỗi request vào Gateway đều gọi remote introspection API. Khi identity provider chậm, tất cả route tăng latency.
+Every gateway request calls a remote token introspection API. When the identity provider slows down, latency spikes across every route.
 
-**Câu hỏi:** Các cách cải thiện có thể là gì?
+**Question:** What improvements are possible?
 
-**Gợi ý:** Xem token validation offline qua keys được phân phối an toàn, introspection pool/timeouts, JWKS cache/rotation, HA của identity provider. Không bỏ xác thực để đạt uptime.
+**Hint:** Evaluate offline token validation using securely distributed public keys, bounded introspection pools/timeouts, JWKS caching/rotation, and IdP HA. Never disable authentication to preserve uptime.
 
-### Bài tập 4 — Reporting làm Orders chậm
+### Exercise 4 — Reporting Slows Down Orders
 
-Một báo cáo lớn tạo nhiều streaming connections. Sau đó endpoint POST /orders tăng 503 dù Orders backend còn tài nguyên.
+A heavy report creates many streaming connections. Soon `POST /orders` begins returning 503 even though the Orders backend has spare resources.
 
-**Câu hỏi:** Cần bảo vệ ở đâu?
+**Question:** Where should protection be added?
 
-**Gợi ý:** Route-level connection/concurrency budgets, bytes quota, backpressure, separate export job và bulkhead. Đo network/pool usage theo route.
+**Hint:** Per-route connection/concurrency budgets, byte quotas, backpressure, async export jobs, and bulkheads. Monitor network and pool utilization by route.
 
-### Bài tập 5 — Retry storm
+### Exercise 5 — Retry Storm
 
-Client, gateway và BFF đều retry POST /payments khi response bị timeout.
+Client, gateway, and BFF all retry `POST /payments` on response timeouts.
 
-**Câu hỏi:** Rủi ro và kế hoạch sửa?
+**Question:** What are the risks and remediation plan?
 
-**Gợi ý:** Retry amplification và duplicate side effect. Dùng stable idempotency key ở Payments, một retry owner, query status, retry budget, backoff và deadline tổng.
+**Hint:** Retry amplification and duplicate side effects. Enforce a stable idempotency key in Payments, a single retry owner, status polling, retry budgets, backoff, and overall deadlines.
 
-### Bài tập 6 — Readiness phụ thuộc Catalog
+### Exercise 6 — Readiness Coupled to Catalog
 
-Readiness gateway gọi Catalog. Catalog outage làm mọi gateway pod thành NotReady, nên cả Payments API cũng không truy cập được.
+Gateway readiness pings Catalog. A Catalog outage marks every gateway pod `NotReady`, cutting off access to the Payments API too.
 
-**Câu hỏi:** Vì sao xảy ra outage diện rộng?
+**Question:** Why did a localized outage become system-wide?
 
-**Gợi ý:** Readiness đang kiểm tra sức khỏe downstream không thiết yếu. Cần tách gateway readiness khỏi dependency health và dùng route-level protection.
+**Hint:** Readiness checked a non-universal downstream dependency. Decouple gateway readiness from downstream health and enforce route-level protections instead.
 
-### Bài tập 7 — Rollout cấu hình sai
+### Exercise 7 — Faulty Config Rollout
 
-Một global filter mới gây lỗi 401 cho mọi route. Hệ thống có nhiều replica nhưng tất cả nhận cấu hình mới cùng lúc.
+A new global filter triggers 401 on every route. Despite multiple replicas, all instances receive the bad config simultaneously.
 
-**Câu hỏi:** Vì sao multi-replica không cứu được?
+**Question:** Why didn't multiple replicas save availability?
 
-**Gợi ý:** Đây là correlated failure qua config. Cần version, synthetic test, canary/blue-green, rollout control và rollback nhanh.
+**Hint:** Correlated failure via config propagation. Use versioning, synthetic validation, canary/blue-green config rollouts, rollout gates, and fast rollbacks.
 
-### Bài tập 8 — Mất cả region
+### Exercise 8 — Full Region Outage
 
-Gateway đã multi-region nhưng Inventory chỉ có ở region A. Region A mất, traffic chuyển sang region B; checkout vẫn lỗi.
+The gateway runs multi-region, while Inventory exists only in Region A. Region A fails, traffic shifts to Region B, and checkout still fails.
 
-**Câu hỏi:** Bạn sẽ thay đổi kiến trúc ra sao?
+**Question:** How would you change the architecture?
 
-**Gợi ý:** Xác định end-to-end business path và RTO/RPO. Thiết kế data/service failover phù hợp với consistency, region và compliance; không chỉ nhân bản gateway.
+**Hint:** Trace the end-to-end business path and RTO/RPO targets. Design data/service failover consistent with consistency, regional constraints, and compliance—do not replicate only the gateway.
 
-## 25. Kết luận
+## 25. Conclusion
 
-API Gateway tạo một điểm vào thống nhất nhưng cũng tập trung traffic và các phụ thuộc vào cùng vị trí. Để tránh gateway thành **điểm nghẽn**, cần kiểm soát connection, queue, event-loop, byte size, retry, concurrency và capacity bằng số liệu đo được. Để tránh nó thành **điểm lỗi đơn**, cần nhiều instance ở các failure domain phù hợp, Load Balancer/health check chính xác, state có thể chia sẻ, rollout an toàn và kế hoạch cho các phụ thuộc như auth, DNS, config, certificate và rate-limit store.
+An API Gateway provides a unified entry point while concentrating traffic and dependencies in one spot. To keep it from becoming a **bottleneck**, measure and bound connections, queues, event loops, payload sizes, retries, concurrency, and capacity. To keep it from becoming a **single point of failure**, deploy multiple instances across separated failure domains with accurate Load Balancing/health checks, shareable state, safe rollouts, and failure plans for auth, DNS, config, certificates, and rate-limit stores.
 
-Các biện pháp phải làm việc cùng nhau: **replicas mà không có headroom vẫn quá tải khi mất một instance; autoscaling mà không có load shedding vẫn có thể thua traffic burst; circuit breaker mà không có idempotency vẫn không giải quyết side effect chưa rõ; multi-region gateway mà backend không sẵn sàng vẫn không tạo availability end-to-end**.
+All safeguards must work together: **replicas without headroom still overload when one fails; autoscaling without load shedding can lose to sudden bursts; circuit breakers without idempotency cannot resolve uncertain side effects; multi-region gateways without ready backends still fail end-to-end availability**.
 
-Nguyên tắc quan trọng nhất: **Gateway nên là lớp truy cập và bảo vệ có thể thay thế, mở rộng và phục hồi, không phải nơi duy nhất nắm quy tắc nghiệp vụ hoặc tài nguyên không thể dự phòng.**
+The foremost principle: **A gateway should be a replaceable, scalable, and recoverable access-and-protection layer—never the sole keeper of business rules or an unbacked single dependency.**

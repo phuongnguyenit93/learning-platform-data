@@ -1,172 +1,172 @@
-# Kiểm chứng chất lượng trước khi coi artifact là hợp lệ
+# Quality Verification Before Treating an Artifact as Valid
 
-Một lệnh build kết thúc với mã thoát thành công cho biết các tác vụ được yêu cầu đã hoàn tất theo hợp đồng mà build tool đang biết. Điều đó chưa đủ để kết luận tệp JAR, WAR hoặc ZIP vừa tạo có thể phát hành và sử dụng an toàn. Artifact có thể thiếu tài nguyên, chứa nhầm cấu hình, bỏ sót lớp được sinh, tham chiếu thư viện không có ở môi trường chạy hoặc không tương thích với JDK mục tiêu.
+A build command exiting with a success status indicates that the requested tasks completed according to the contract known to the build tool. That is not sufficient to conclude that the newly created JAR, WAR, or ZIP file can be safely released and used. An artifact may lack resources, contain incorrect configuration, omit generated classes, reference libraries absent in the runtime environment, or be incompatible with the target JDK.
 
-Vì vậy, cần có bước **kiểm chứng artifact** trước khi coi sản phẩm build là hợp lệ. Việc kiểm chứng xác nhận rằng artifact đáp ứng các điều kiện đã định nghĩa: được tạo từ đúng nguồn và cấu hình, chứa đúng nội dung, vượt qua các kiểm thử cần thiết, có thể chạy hoặc được tiêu thụ theo mục đích, và có thông tin đủ để xác định tính toàn vẹn cũng như nguồn gốc.
+Therefore, an **artifact verification** step is needed before treating a build product as valid. Verification confirms that the artifact meets defined criteria: built from the right source and configuration, containing the right contents, passing required tests, capable of running or being consumed as intended, and accompanied by information sufficient to establish integrity and provenance.
 
-## 1. Build thành công và artifact hợp lệ là hai kết luận khác nhau
+## 1. A Successful Build and a Valid Artifact Are Two Different Conclusions
 
-Build tool thực hiện các tác vụ theo task graph hoặc lifecycle. Nếu mọi tác vụ nằm trong phạm vi lệnh chạy đều thành công, build tool có thể trả về trạng thái thành công. Phạm vi đó phụ thuộc vào lệnh được gọi và cấu hình của dự án.
+Build tools execute tasks according to a task graph or lifecycle. If every task within the command's scope succeeds, the build tool can return a success status. That scope depends on the invoked command and the project's configuration.
 
-Ví dụ:
+For example:
 
-- Một lệnh chỉ biên dịch có thể thành công dù chưa chạy kiểm thử.
-- Một lệnh đóng gói có thể tạo JAR dù chưa chạy kiểm thử tích hợp.
-- Kiểm thử có thể chạy trên class directory nhưng không phát hiện tài nguyên bị thiếu trong JAR cuối.
-- Một artifact có thể tồn tại và có kích thước lớn hơn 0 nhưng chứa nhầm cấu hình môi trường.
-- Build trên máy phát triển có thể thành công nhưng artifact không chạy được trên JRE/JDK hoặc container của môi trường đích.
+- A compile-only command can succeed even without running tests.
+- A packaging command can produce a JAR even without running integration tests.
+- Tests may run against a classes directory and fail to catch a resource missing from the final JAR.
+- An artifact may exist with a size greater than zero yet contain wrong environment configuration.
+- A build may succeed on a developer machine while the artifact fails to run on the target environment's JRE/JDK or container.
 
-Do đó, cần phân biệt ba trạng thái:
+Consequently, distinguish three states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| Build task thành công | Các tác vụ được yêu cầu đã hoàn thành mà không báo lỗi. |
-| Artifact đã được tạo | Tệp đầu ra tồn tại ở vị trí dự kiến. |
-| Artifact được xác nhận hợp lệ | Artifact vượt qua các điều kiện kiểm chứng đã định nghĩa cho mục đích sử dụng hoặc phát hành. |
+| Build tasks succeeded | The requested tasks completed without reporting errors. |
+| Artifact created | The output file exists at the expected location. |
+| Artifact confirmed valid | The artifact passed defined verification criteria for its intended use or release. |
 
-Một artifact hợp lệ luôn cần một **hợp đồng chấp nhận** (*acceptance contract*). Hợp đồng này mô tả sản phẩm cần có gì, phải tương thích với môi trường nào, phải vượt qua loại kiểm thử nào và bằng chứng nào cần được lưu lại. Không có một danh sách kiểm tra duy nhất phù hợp với mọi loại artifact: JAR thư viện, ứng dụng Spring Boot, WAR triển khai lên application server và ZIP chứa mã nguồn có các yêu cầu khác nhau.
+A valid artifact always needs an **acceptance contract**. This contract describes what the product must contain, which environments it must be compatible with, which tests it must pass, and what evidence must be preserved. No single checklist fits every artifact type: a library JAR, a Spring Boot application, a WAR deployed to an application server, and a source ZIP each have different requirements.
 
-## 2. Xác định điều kiện chấp nhận trước khi build
+## 2. Define Acceptance Criteria Before Building
 
-Trước khi chạy build, hãy xác định artifact sẽ được dùng vào việc gì và những điều kiện nào chứng minh nó sẵn sàng.
+Before running a build, determine how the artifact will be used and what criteria prove it is ready.
 
-Với một JAR ứng dụng Java, các điều kiện có thể gồm:
+For a Java application JAR, criteria may include:
 
-- Build sử dụng đúng commit, phiên bản và cấu hình được yêu cầu.
-- Mã nguồn biên dịch thành công bằng JDK phù hợp.
-- Các kiểm tra tĩnh và kiểm thử bắt buộc đều đạt.
-- JAR có manifest và entry point phù hợp nếu đây là ứng dụng chạy độc lập.
-- Các lớp, tài nguyên và metadata cần thiết có mặt trong archive.
-- Ứng dụng khởi động được trong môi trường tương đương môi trường triển khai.
-- Các phụ thuộc runtime có thể được phân giải.
-- Artifact có checksum, phiên bản và thông tin nguồn gốc để truy xuất.
+- The build uses the exact requested commit, version, and configuration.
+- Source code compiles cleanly with the appropriate JDK.
+- Mandatory static checks and tests pass.
+- The JAR has an appropriate manifest and entry point if it is a standalone runnable application.
+- Required classes, resources, and metadata are present in the archive.
+- The application starts up in an environment equivalent to the deployment environment.
+- Runtime dependencies can be resolved.
+- The artifact has a checksum, version, and provenance information for traceability.
 
-Với một thư viện Java, điều kiện có thể khác: JAR phải chứa API công khai dự kiến, không đóng gói nhầm test class, có metadata cần thiết cho consumer, và một dự án thử nghiệm độc lập phải biên dịch hoặc chạy được khi dùng thư viện đó.
+For a Java library, criteria may differ: the JAR must contain the expected public API, must not accidentally package test classes, must include metadata needed by consumers, and an independent test project must compile or run using that library.
 
-Với một ZIP mã nguồn, cần kiểm tra cấu trúc thư mục, tệp build cần thiết, phiên bản JDK mục tiêu, các thư viện nội bộ được đóng gói và khả năng build độc lập theo hợp đồng của gói.
+For a source ZIP, check the directory layout, required build files, target JDK version, bundled internal libraries, and ability to build standalone according to the package contract.
 
-Điều kiện chấp nhận nên cụ thể và có thể kiểm chứng. Câu “build phải tốt” không thể tự động hóa; câu “JAR phải có `com/example/App.class`, có manifest với `Main-Class`, và smoke test phải nhận được HTTP 200 ở endpoint health” có thể chuyển thành các bước kiểm tra rõ ràng.
+Acceptance criteria should be concrete and verifiable. "The build must be good" cannot be automated; "the JAR must contain `com/example/App.class`, have a manifest with `Main-Class`, and a smoke test must receive HTTP 200 on the health endpoint" can be translated into explicit checks.
 
-## 3. Các lớp kiểm chứng trong vòng đời build
+## 3. Verification Layers in the Build Lifecycle
 
-Một quy trình kiểm chứng thường gồm nhiều lớp. Mỗi lớp tìm một nhóm lỗi khác nhau.
+A verification pipeline typically consists of multiple layers. Each layer catches a different category of defects.
 
 ```text
-Xác định nguồn, JDK và cấu hình
+Identify source, JDK, and configuration
              |
              v
-       Biên dịch mã nguồn
+       Compile source code
              |
              v
-       Kiểm tra tĩnh
+        Static checks
              |
              v
-       Unit tests
+         Unit tests
              |
              v
-    Integration / contract tests
+   Integration / contract tests
              |
              v
-        Đóng gói artifact
+       Package artifact
              |
              v
-    Kiểm tra cấu trúc và metadata
+  Inspect structure and metadata
              |
              v
-       Runtime smoke tests
+      Runtime smoke tests
              |
              v
-  Integrity / provenance / policy
+ Integrity / provenance / policy
              |
              v
-      Chấp nhận và phát hành
+      Accept and release
 ```
 
-Không phải dự án nào cũng cần mọi lớp ở cùng mức độ. Tuy nhiên, nếu một lớp là điều kiện bắt buộc, nó phải được nối vào quy trình kiểm chứng và có khả năng làm build thất bại khi không đạt.
+Not every project requires every layer to the same degree. However, if a layer is a mandatory requirement, it must be wired into the verification process and be capable of failing the build when unmet.
 
-### Kiểm tra môi trường và đầu vào
+### Environment and Input Verification
 
-Ghi nhận commit, phiên bản ứng dụng, JDK, build tool, dependency lock hoặc dependency constraints, profile và các tham số ảnh hưởng đến sản phẩm. Nếu build phụ thuộc biến môi trường, hãy xác định biến nào là bắt buộc và cách xử lý khi thiếu.
+Record the commit, application version, JDK, build tool, dependency lock or dependency constraints, profiles, and parameters affecting the product. If the build depends on environment variables, specify which variables are mandatory and how missing values are handled.
 
-Kiểm tra đầu vào giúp tránh tình trạng build thành công từ nhầm nhánh, nhầm JDK, profile sai hoặc dữ liệu cũ còn sót trong workspace. Một artifact được tạo từ môi trường không xác định rất khó tái tạo khi có sự cố.
+Input verification helps prevent builds from succeeding off the wrong branch, wrong JDK, wrong profile, or stale workspace data. An artifact built from an unspecified environment is difficult to reproduce during an incident.
 
-### Biên dịch
+### Compilation
 
-Compiler kiểm tra cú pháp, kiểu dữ liệu, symbol và các ràng buộc ngôn ngữ. Biên dịch thành công cho thấy mã nguồn trong phạm vi compiler xử lý có thể chuyển thành bytecode với cấu hình hiện tại.
+The compiler checks syntax, types, symbols, and language constraints. Successful compilation shows that source code within the compiler's scope can be turned into bytecode under current settings.
 
-Biên dịch không chứng minh logic chạy đúng. Nó cũng không nhất thiết xác nhận tất cả tài nguyên hoặc phụ thuộc runtime đều có mặt.
+Compilation does not prove that runtime logic behaves correctly. Nor does it necessarily verify that all resources or runtime dependencies are present.
 
-### Kiểm tra tĩnh
+### Static Checks
 
-Các công cụ kiểm tra tĩnh có thể phát hiện quy ước code style, lỗi tiềm ẩn, API nguy hiểm, dependency không phù hợp hoặc lỗ hổng đã biết. Ví dụ gồm Checkstyle, PMD, SpotBugs, Error Prone và dependency vulnerability scanners.
+Static analysis tools can detect code style violations, potential bugs, dangerous APIs, disallowed dependencies, or known vulnerabilities. Examples include Checkstyle, PMD, SpotBugs, Error Prone, and dependency vulnerability scanners.
 
-Mỗi công cụ có phạm vi riêng. Checkstyle tập trung vào quy tắc định dạng và phong cách; SpotBugs phân tích bytecode để tìm một số mẫu lỗi; công cụ quét dependency đối chiếu thư viện với dữ liệu lỗ hổng. Kết quả của một công cụ không thay thế các lớp kiểm chứng khác.
+Each tool has its own scope. Checkstyle focuses on formatting and style rules; SpotBugs analyzes bytecode for certain bug patterns; dependency scanners compare libraries against vulnerability databases. One tool's results do not replace other verification layers.
 
-### Unit tests
+### Unit Tests
 
-Unit test kiểm tra các thành phần nhỏ trong điều kiện được kiểm soát. Chúng hữu ích để phát hiện lỗi logic nhanh và xác định chính xác vị trí sai.
+Unit tests verify small components under controlled conditions. They are useful for catching logic bugs quickly and pinpointing the exact fault location.
 
-Unit test thường không chứng minh ứng dụng có thể kết nối database thật, đọc cấu hình từ artifact đã đóng gói hoặc hoạt động đúng khi chạy trong container triển khai.
+Unit tests generally do not prove that the application can connect to a real database, read configuration from the packaged artifact, or behave properly when running inside a deployment container.
 
-### Integration và contract tests
+### Integration and Contract Tests
 
-Integration test xác nhận các thành phần phối hợp với nhau, ví dụ service với database, ứng dụng với message broker hoặc module với API bên ngoài. Contract test kiểm tra sự tương thích của giao tiếp giữa consumer và provider.
+Integration tests verify components working together, such as a service with a database, an application with a message broker, or a module with an external API. Contract tests check interface compatibility between consumers and providers.
 
-Các kiểm thử này cần môi trường và dữ liệu gần với điều kiện sử dụng. Nếu một dịch vụ phụ thuộc vào PostgreSQL, chạy kiểm thử trên H2 có thể không phát hiện khác biệt về SQL, transaction hoặc kiểu dữ liệu. Chọn môi trường kiểm thử theo rủi ro thực tế của ứng dụng.
+These tests need an environment and data close to actual usage conditions. If a service depends on PostgreSQL, testing against H2 may miss differences in SQL, transactions, or data types. Choose the test environment based on the application's real risks.
 
-### Kiểm chứng artifact sau đóng gói
+### Post-Packaging Artifact Verification
 
-Đây là bước quan trọng vì sản phẩm người dùng nhận được là archive cuối cùng, không phải thư mục lớp đã biên dịch trong workspace. Cần kiểm tra trực tiếp JAR/WAR/ZIP sau khi đóng gói.
+This step is critical because what users receive is the final archive, not the compiled classes directory in the workspace. Inspect the JAR/WAR/ZIP directly after packaging.
 
-### Kiểm thử runtime
+### Runtime Testing
 
-Khởi chạy artifact trong môi trường tương đương môi trường triển khai và xác nhận hành vi quan trọng. Với service HTTP, có thể kiểm tra ứng dụng khởi động, endpoint health, kết nối phụ thuộc và một luồng nghiệp vụ đại diện.
+Launch the artifact in an environment equivalent to the deployment target and verify critical behavior. For an HTTP service, you can verify startup, the health endpoint, dependency connectivity, and a representative business flow.
 
-## 4. Kiểm chứng trong Gradle: check, assemble và build
+## 4. Verification in Gradle: `check`, `assemble`, and `build`
 
-Với dự án Java dùng Gradle, Java plugin cung cấp các task lifecycle quen thuộc:
+For Java projects using Gradle, the Java plugin provides familiar lifecycle tasks:
 
-| Task | Vai trò |
+| Task | Role |
 |---|---|
-| `compileJava` | Biên dịch mã nguồn chính. |
-| `processResources` | Xử lý tài nguyên chính. |
-| `test` | Chạy unit test qua test framework được cấu hình. |
-| `check` | Task lifecycle gom các kiểm tra chất lượng được nối vào nó. |
-| `jar` | Đóng gói lớp và tài nguyên thành JAR. |
-| `assemble` | Task lifecycle dành cho việc tạo artifact. |
-| `build` | Kết hợp các bước kiểm tra và tạo artifact. |
+| `compileJava` | Compiles main source code. |
+| `processResources` | Processes main resources. |
+| `test` | Runs unit tests via the configured test framework. |
+| `check` | Lifecycle task grouping quality checks wired into it. |
+| `jar` | Packages classes and resources into a JAR. |
+| `assemble` | Lifecycle task dedicated to producing artifacts. |
+| `build` | Combines verification and artifact creation steps. |
 
-Với Java plugin, `check` phụ thuộc vào `test`. Các plugin kiểm tra bổ sung thường nối task của chúng vào `check`. `assemble` phụ thuộc vào các task tạo sản phẩm như `jar`. Task `build` kết hợp `check` và `assemble`.
+With the Java plugin, `check` depends on `test`. Additional checking plugins typically wire their tasks into `check`. `assemble` depends on product-producing tasks such as `jar`. The `build` task combines `check` and `assemble`.
 
-Điều này dẫn đến khác biệt thực tế:
+This leads to practical differences:
 
 ```powershell
 .\gradlew.bat assemble
 ```
 
-Lệnh này tạo artifact theo cấu hình nhưng không yêu cầu task lifecycle `check` chạy. Nó hữu ích khi chỉ muốn tạo sản phẩm, nhưng không đủ làm cổng chất lượng nếu kiểm thử và static checks là điều kiện bắt buộc.
+This command creates configured artifacts without requesting the `check` lifecycle task to run. It is useful when you only want to produce deliverables, but insufficient as a quality gate if tests and static checks are mandatory.
 
 ```powershell
 .\gradlew.bat check
 ```
 
-Lệnh này chạy các kiểm tra được nối vào lifecycle `check`, nhưng không nhất thiết tạo JAR cuối cùng.
+This command runs checks wired into the `check` lifecycle, but does not necessarily create the final JAR.
 
 ```powershell
 .\gradlew.bat clean build
 ```
 
-Đây thường là lệnh phù hợp cho cổng kiểm chứng cơ bản của một dự án Java dùng plugin chuẩn: xóa đầu ra cũ, chạy các kiểm tra đã được cấu hình và tạo artifact. Tuy nhiên, nó chỉ kiểm tra những task thực sự nằm trong task graph. Nếu integration test, kiểm tra archive hoặc smoke test chưa được nối vào `check`/`build`, chúng sẽ không tự chạy.
+This is usually the appropriate command for a basic verification gate on a Java project using standard plugins: clearing old outputs, running configured checks, and creating artifacts. However, it only checks tasks actually present in the task graph. If integration tests, archive inspections, or smoke tests have not been wired into `check`/`build`, they will not run automatically.
 
-Trên Linux hoặc macOS, dùng wrapper tương ứng:
+On Linux or macOS, use the corresponding wrapper:
 
 ```bash
 ./gradlew clean build
 ```
 
-### Mở rộng task `check`
+### Extending the `check` Task
 
-Giả sử dự án có một task integration test riêng. Có thể nối nó vào lifecycle `check`:
+Suppose a project has a separate integration test task. It can be wired into the `check` lifecycle:
 
 ```groovy
 sourceSets {
@@ -195,11 +195,11 @@ tasks.named('check') {
 }
 ```
 
-Đây là ví dụ rút gọn về quan hệ lifecycle. Dự án thực tế thường khai báo source set `integrationTest` riêng để tách classpath, dependency và thư mục mã nguồn của integration test khỏi unit test. Điều quan trọng là task kiểm thử bổ sung phải được đưa vào graph của `check` nếu đó là điều kiện chấp nhận bắt buộc.
+This is a condensed example of lifecycle wiring. Real projects typically declare a separate `integrationTest` source set to isolate the classpath, dependencies, and source directory of integration tests from unit tests. What matters is that additional test tasks must be brought into `check`'s graph if they are mandatory acceptance criteria.
 
-### Thêm bước kiểm tra artifact
+### Adding an Artifact Inspection Step
 
-Có thể tạo một task xác nhận JAR tồn tại, không rỗng và chứa một lớp bắt buộc. Ví dụ Groovy DSL:
+You can create a task verifying that the JAR exists, is non-empty, and contains a required class. Groovy DSL example:
 
 ```groovy
 def jarTask = tasks.named('jar', Jar)
@@ -227,13 +227,13 @@ tasks.named('check') {
 }
 ```
 
-Task này kiểm tra một điều kiện cấu trúc đơn giản. Nó không thay thế smoke test hoặc kiểm tra hành vi. Trong một dự án lớn, nên đưa logic vào custom task có kiểu rõ ràng, khai báo input/output bằng property phù hợp và kiểm tra đúng các entry theo hợp đồng artifact.
+This task checks a simple structural condition. It does not replace smoke tests or behavioral checks. In a larger project, put the logic into a strongly typed custom task, declare inputs/outputs with appropriate properties, and verify the exact entries required by the artifact contract.
 
-Không nên tạo một task kiểm tra rồi quên nối nó vào lifecycle. Nếu không có `dependsOn` hoặc quan hệ task tương đương từ task được gọi, task đó sẽ không tự chạy khi gọi `build`.
+Do not create a verification task and forget to wire it into the lifecycle. Without `dependsOn` or an equivalent task relationship from the invoked task, that task will not run automatically when calling `build`.
 
-## 5. Kiểm chứng trong Maven: package và verify
+## 5. Verification in Maven: `package` and `verify`
 
-Maven tổ chức build theo các lifecycle phase. Với default lifecycle, các phase liên quan gồm:
+Maven organizes builds by lifecycle phases. For the default lifecycle, relevant phases include:
 
 ```text
 validate
@@ -253,31 +253,31 @@ install
 deploy
 ```
 
-Khi yêu cầu một phase, Maven thực hiện các phase trước đó trong cùng lifecycle. Vì vậy, `mvn verify` đi qua compile, test, package, integration-test và verify theo các plugin execution được cấu hình.
+When requesting a phase, Maven executes preceding phases in the same lifecycle. Thus, `mvn verify` passes through compile, test, package, integration-test, and verify according to configured plugin executions.
 
 ```powershell
 mvn clean package
 ```
 
-Lệnh này chạy đến phase `package`. Nó tạo artifact và chạy các goal đã gắn vào những phase trước đó, bao gồm unit test theo cấu hình mặc định của Surefire. Các kiểm thử integration được cấu hình ở phase `integration-test` và `verify` của Maven Failsafe nằm sau `package`, nên không được bảo đảm chạy chỉ vì đã gọi `package`.
+This command runs up to the `package` phase. It creates the artifact and executes goals bound to preceding phases, including unit tests under default Surefire configuration. Integration tests configured in the `integration-test` and `verify` phases of Maven Failsafe occur after `package`, so they are not guaranteed to run merely by calling `package`.
 
 ```powershell
 mvn clean verify
 ```
 
-Đây thường là cổng kiểm chứng phù hợp hơn trước khi phát hành. Nó chạy tới phase `verify`, do đó bao gồm các goal đã được cấu hình ở `integration-test` và `verify`.
+This is generally a more suitable verification gate before release. It runs up to the `verify` phase, thus including goals configured in `integration-test` and `verify`.
 
 ```powershell
 mvn clean install
 ```
 
-Lệnh này đi tiếp qua `verify` rồi cài artifact vào local Maven repository. `install` hữu ích khi module khác trên máy cần sử dụng artifact vừa build. Việc cài vào local repository không tự chứng minh artifact đủ điều kiện phát hành lên repository dùng chung.
+This command proceeds past `verify` and installs the artifact into the local Maven repository. `install` is useful when another module on the machine needs to consume the newly built artifact. Installing into the local repository does not by itself prove the artifact qualifies for release to a shared repository.
 
-### Surefire và Failsafe
+### Surefire and Failsafe
 
-Maven Surefire thường chạy unit test ở phase `test`. Maven Failsafe thường được dùng cho integration test và có các goal `integration-test` cùng `verify`.
+Maven Surefire typically runs unit tests during the `test` phase. Maven Failsafe is typically used for integration tests and has the `integration-test` and `verify` goals.
 
-Ví dụ cấu hình Failsafe:
+Example Failsafe configuration:
 
 ```xml
 <plugin>
@@ -295,63 +295,63 @@ Ví dụ cấu hình Failsafe:
 </plugin>
 ```
 
-Failsafe được thiết kế để ghi nhận lỗi integration test trong phase `integration-test` và báo kết quả thất bại ở phase `verify`, giúp các bước teardown có cơ hội chạy. Vì vậy, nếu integration test là điều kiện phát hành, hãy gọi `mvn verify` hoặc phase cao hơn thay vì chỉ `mvn package`.
+Failsafe is designed to record integration test failures during the `integration-test` phase and report the failure status during the `verify` phase, giving teardown steps a chance to run. Therefore, if integration tests are a release condition, invoke `mvn verify` or a later phase rather than only `mvn package`.
 
-Lưu ý: `verify` chỉ chạy những kiểm tra đã được plugin hoặc dự án gắn vào lifecycle. Một dự án chưa cấu hình integration test, static analysis hoặc artifact validation thì `mvn verify` không tự phát minh ra các kiểm tra đó.
+Note: `verify` only runs checks that plugins or the project have bound to the lifecycle. If a project has not configured integration tests, static analysis, or artifact validation, `mvn verify` does not invent those checks on its own.
 
-## 6. Kiểm tra trực tiếp nội dung archive
+## 6. Inspecting Archive Contents Directly
 
-Artifact đóng gói là một cấu trúc có thể kiểm tra. Với JAR, có thể dùng `jar` để liệt kê nội dung:
+A packaged artifact is an inspectable structure. With a JAR, you can use `jar` to list contents:
 
 ```powershell
 jar tf build\libs\application.jar
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 jar tf build/libs/application.jar
 ```
 
-Một số mục nên kiểm tra:
+Items worth checking:
 
-- Lớp entry point hoặc các package bắt buộc có trong archive.
-- Tài nguyên như `application.yml`, file template, schema hoặc metadata có mặt đúng vị trí.
-- Manifest chứa các thuộc tính cần thiết.
-- Không có test class, file tạm hoặc dữ liệu môi trường phát triển không được phép phát hành.
-- Các file được sinh tự động có phiên bản hoặc nội dung đúng.
-- Dependency được đóng gói đúng theo loại artifact.
+- Entry point class or mandatory packages are present in the archive.
+- Resources such as `application.yml`, templates, schemas, or metadata are in the right locations.
+- Manifest contains required attributes.
+- No test classes, temporary files, or unauthorized development environment data are present.
+- Auto-generated files have the right version or content.
+- Dependencies are packaged properly according to artifact type.
 
-Để đọc manifest trong JAR:
+To read the manifest inside a JAR:
 
 ```powershell
 jar xf build\libs\application.jar META-INF\MANIFEST.MF
 Get-Content META-INF\MANIFEST.MF
 ```
 
-Với JAR chạy độc lập, cần xác nhận `Main-Class` hoặc cơ chế launcher tương ứng. Với Spring Boot executable JAR, cấu trúc và manifest có thể do Spring Boot Gradle/Maven plugin tạo, vì vậy cần kiểm tra theo loại archive mà plugin đó quy định. Một library JAR không nhất thiết phải có `Main-Class`.
+For a standalone runnable JAR, verify `Main-Class` or the corresponding launcher mechanism. For a Spring Boot executable JAR, structure and manifest may be generated by the Spring Boot Gradle/Maven plugin, so inspect according to the archive format prescribed by that plugin. A library JAR does not necessarily require `Main-Class`.
 
-Không chỉ kiểm tra tên tệp. Nếu một tài nguyên phải chứa giá trị cụ thể, hãy đọc nội dung sau khi giải nén và so sánh với giá trị kỳ vọng. Kiểm tra trực tiếp artifact sẽ phát hiện lỗi trong bước copy, filtering, relocation hoặc packaging mà unit test chạy từ class directory có thể bỏ sót.
+Do not inspect filenames alone. If a resource must contain specific values, read its contents after extraction and compare against expected values. Inspecting the artifact directly catches mistakes in copying, filtering, relocation, or packaging that unit tests running against a classes directory can miss.
 
-## 7. Smoke test: chạy chính artifact đã đóng gói
+## 7. Smoke Testing: Running the Packaged Artifact Itself
 
-Smoke test là một kiểm tra runtime ngắn để xác nhận sản phẩm có thể khởi động và thực hiện một số hành vi thiết yếu. Đây là lớp kiểm chứng bổ sung sau khi artifact được tạo.
+A smoke test is a brief runtime check confirming that the product can start and perform essential behaviors. It is an additional verification layer after the artifact is created.
 
-Với một JAR executable đơn giản:
+For a simple executable JAR:
 
 ```powershell
 java -jar build\libs\application.jar
 ```
 
-Nếu ứng dụng là service HTTP, quy trình có thể:
+If the application is an HTTP service, the workflow may:
 
-1. Khởi động JAR với profile kiểm thử và các dependency cần thiết.
-2. Chờ ứng dụng báo sẵn sàng.
-3. Gọi endpoint health hoặc một endpoint nghiệp vụ đại diện.
-4. Kiểm tra HTTP status và một phần response có ý nghĩa.
-5. Thu thập log khi lỗi và dừng tiến trình sau kiểm thử.
+1. Start the JAR with a test profile and required dependencies.
+2. Wait for the application to report readiness.
+3. Call a health endpoint or a representative business endpoint.
+4. Check the HTTP status and a meaningful portion of the response.
+5. Collect logs on failure and stop the process after testing.
 
-Ví dụ kiểm tra HTTP bằng PowerShell:
+Example HTTP check in PowerShell:
 
 ```powershell
 $response = Invoke-WebRequest -Uri 'http://localhost:8080/actuator/health' -UseBasicParsing
@@ -360,121 +360,121 @@ if ($response.StatusCode -ne 200) {
 }
 ```
 
-Đối với service cần database hoặc message broker, smoke test cần môi trường kiểm thử phù hợp hoặc dependency test được quản lý rõ ràng. Chỉ kiểm tra endpoint health có thể chưa đủ nếu health endpoint không xác nhận những phụ thuộc bắt buộc.
+For services requiring a database or message broker, smoke tests need an appropriate test environment or explicitly managed test dependencies. Checking a health endpoint alone may be insufficient if the health endpoint does not verify mandatory dependencies.
 
-Nếu artifact là thư viện, không dùng `java -jar` làm tiêu chí. Hãy tạo một consumer fixture độc lập, thêm artifact vào classpath hoặc dependency repository thử nghiệm, sau đó biên dịch và chạy một đoạn sử dụng API công khai. Điều này xác nhận sản phẩm có thể được tiêu thụ theo cách người dùng thư viện sẽ sử dụng.
+If the artifact is a library, do not use `java -jar` as the criterion. Create an independent consumer fixture, add the artifact to a test classpath or dependency repository, then compile and run a snippet using the public API. This confirms the product can be consumed the way library users will use it.
 
-## 8. Kiểm tra dependency và tương thích runtime
+## 8. Checking Dependencies and Runtime Compatibility
 
-Một artifact có thể biên dịch thành công nhưng thất bại khi chạy vì thiếu dependency hoặc dùng API không có trong runtime mục tiêu.
+An artifact can compile successfully yet fail at runtime due to missing dependencies or using APIs absent in the target runtime.
 
-Các câu hỏi cần xác nhận:
+Questions to verify:
 
-- Artifact có chứa dependency cần đóng gói hay yêu cầu consumer cung cấp?
-- Phiên bản dependency có tương thích với các thư viện khác trong ứng dụng không?
-- Java bytecode và API được dùng có phù hợp JDK runtime tối thiểu không?
-- Có thư viện native hoặc cấu hình hệ điều hành phụ thuộc môi trường không?
-- Có dependency nào bị loại trừ nhầm hoặc scope sai không?
+- Should the artifact bundle required dependencies or require the consumer to provide them?
+- Are dependency versions compatible with other libraries in the application?
+- Are the Java bytecode and used APIs suitable for the minimum runtime JDK?
+- Are there native libraries or OS-level configurations dependent on the environment?
+- Was any dependency accidentally excluded or given the wrong scope?
 
-Với Gradle, có thể xem dependency graph của configuration phù hợp:
+With Gradle, you can inspect the dependency graph of the relevant configuration:
 
 ```powershell
 .\gradlew.bat dependencies --configuration runtimeClasspath
 ```
 
-Hoặc xem vì sao một dependency được chọn:
+Or inspect why a dependency version was chosen:
 
 ```powershell
 .\gradlew.bat dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ```
 
-Với Maven:
+With Maven:
 
 ```powershell
 mvn dependency:tree
 ```
 
-Dependency tree giúp hiểu thư viện nào được đưa vào và thông qua nhánh phụ thuộc nào. Nó không chứng minh toàn bộ dependency đều an toàn hoặc tương thích; cần kết hợp với kiểm tra runtime, dependency policy và dữ liệu lỗ hổng phù hợp.
+The dependency tree helps explain which libraries are pulled in and via which dependency paths. It does not prove all dependencies are secure or compatible; it must be combined with runtime checks, dependency policies, and relevant vulnerability data.
 
-Đối với JAR độc lập, `jdeps` có thể hỗ trợ phân tích phụ thuộc ở mức bytecode:
+For standalone JARs, `jdeps` can assist with bytecode-level dependency analysis:
 
 ```powershell
 jdeps build\libs\application.jar
 ```
 
-Kết quả có thể chỉ ra module hoặc package được tham chiếu. Đây là bằng chứng phân tích tĩnh, không thay thế việc chạy ứng dụng trong runtime đích.
+Output can indicate referenced modules or packages. This is static analysis evidence and does not substitute for running the application in the target runtime.
 
-## 9. Kiểm tra checksum, chữ ký và nguồn gốc artifact
+## 9. Verifying Checksums, Signatures, and Artifact Provenance
 
-Kiểm tra nội dung và kiểm thử runtime trả lời câu hỏi “artifact có hoạt động theo yêu cầu không?”. Một nhóm kiểm tra khác trả lời “artifact có bị thay đổi và có đúng nguồn đã công bố không?”.
+Content inspection and runtime testing answer "does the artifact work as required?" Another group of checks answers "has the artifact been altered and does it come from the declared source?"
 
-### Checksum
+### Checksums
 
-Checksum là giá trị băm tính từ byte của tệp. Ví dụ SHA-256:
+A checksum is a hash value computed from a file's bytes. For example, SHA-256:
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash build\libs\application.jar -Algorithm SHA256
 ```
 
-Trên Linux:
+On Linux:
 
 ```bash
 sha256sum build/libs/application.jar
 ```
 
-Nếu hai bản sao có cùng SHA-256, có bằng chứng mạnh rằng nội dung byte của chúng giống nhau. Checksum hữu ích để phát hiện tệp bị hỏng khi tải lên, tải xuống hoặc sao chép.
+If two copies share the same SHA-256, there is strong evidence that their byte contents are identical. Checksums are useful for detecting file corruption during upload, download, or copying.
 
-Tuy nhiên, checksum **không chứng minh artifact an toàn, đúng chức năng hoặc do đúng tổ chức phát hành tạo ra**. Nếu kẻ tấn công thay cả artifact lẫn file checksum ở cùng một nơi không đáng tin, việc so sánh hai tệp đó không xác nhận được nguồn gốc.
+However, a checksum **does not prove the artifact is safe, functionally correct, or produced by the right releasing organization**. If an attacker replaces both the artifact and the checksum file in the same untrusted location, comparing those two files does not verify origin.
 
-### Chữ ký số
+### Digital Signatures
 
-Chữ ký số gắn với artifact hoặc checksum giúp xác nhận rằng dữ liệu được ký bởi chủ thể giữ khóa riêng tương ứng và chưa bị thay đổi kể từ khi ký. Người xác minh vẫn cần tin cậy đúng public key/certificate và kiểm tra trạng thái, phạm vi, thời hạn cũng như chính sách của khóa.
+A digital signature attached to an artifact or checksum helps confirm that the data was signed by the entity holding the corresponding private key and has not been altered since signing. Verifiers still need to trust the right public key/certificate and check key status, scope, expiration, and policy.
 
-Chữ ký chứng minh nguồn gốc theo khóa được tin cậy và tính toàn vẹn; nó không tự chứng minh mã nguồn không có lỗi hoặc không có lỗ hổng.
+A signature proves origin under a trusted key and integrity; it does not by itself prove the source code has no bugs or vulnerabilities.
 
-### Provenance và SBOM
+### Provenance and SBOM
 
-Provenance mô tả artifact được tạo từ nguồn nào, commit nào, công cụ và workflow nào, với những tham số hoặc môi trường nào. Nó giúp truy xuất đường đi từ source revision đến sản phẩm phát hành.
+Provenance describes which source, commit, tool, and workflow produced the artifact, under which parameters or environment. It enables tracing from source revision to released product.
 
-SBOM (*Software Bill of Materials*) liệt kê các thành phần phần mềm được sử dụng hoặc đóng gói trong artifact. SBOM hỗ trợ kiểm kê dependency và đối chiếu khi có thông báo lỗ hổng mới. Có SBOM không đồng nghĩa mọi dependency đều an toàn; dữ liệu cần được phân tích theo phiên bản và mức độ ảnh hưởng.
+An SBOM (*Software Bill of Materials*) lists software components used in or packaged within the artifact. SBOMs support dependency inventory and cross-referencing when new vulnerability advisories emerge. Having an SBOM does not mean all dependencies are safe; the data must be analyzed by version and impact.
 
-## 10. Tái lập build và tính nhất quán của artifact
+## 10. Reproducible Builds and Artifact Consistency
 
-Một build có thể tạo artifact khác nhau dù source code không đổi, do timestamp, thứ tự entry trong archive, phiên bản dependency không cố định, biến môi trường hoặc dữ liệu sinh từ thời điểm chạy.
+A build can produce different artifacts even when source code does not change, due to timestamps, archive entry ordering, unpinned dependency versions, environment variables, or data generated from execution time.
 
-**Reproducible build** hướng tới việc tạo ra cùng kết quả byte từ cùng đầu vào và môi trường đã xác định. Để đạt điều đó, dự án thường cần:
+A **reproducible build** aims to produce identical bytes from identical inputs and defined environments. To achieve this, projects typically need to:
 
-- Khóa hoặc cố định phiên bản dependency và plugin.
-- Xác định phiên bản JDK và build tool.
-- Sắp xếp dữ liệu theo thứ tự ổn định.
-- Chuẩn hóa timestamp trong archive nếu công cụ hỗ trợ.
-- Không đưa đường dẫn máy cá nhân hoặc dữ liệu ngẫu nhiên vào artifact.
-- Khai báo đầy đủ đầu vào ảnh hưởng đến task output.
+- Lock or pin dependency and plugin versions.
+- Specify JDK and build tool versions.
+- Sort data in a deterministic order.
+- Normalize timestamps inside archives if supported by the tool.
+- Avoid embedding personal machine paths or random data in artifacts.
+- Declare all inputs that affect task outputs.
 
-Nếu hai build độc lập từ cùng source revision và cùng điều kiện tạo ra cùng SHA-256, đó là bằng chứng mạnh về khả năng tái lập. Nếu hash khác nhau, cần điều tra khác biệt về byte; chưa thể kết luận ngay sản phẩm sai vì timestamp hoặc metadata có thể khác trong khi nội dung logic tương đương.
+If two independent builds from the same source revision and conditions yield the same SHA-256, that is strong evidence of reproducibility. If hashes differ, investigate the byte-level differences; one cannot immediately conclude the product is broken, because timestamps or metadata might differ while logical contents are equivalent.
 
-Reproducibility giúp phát hiện build phụ thuộc môi trường ẩn và hỗ trợ kiểm tra chuỗi cung ứng phần mềm. Nó là thuộc tính của quy trình tạo sản phẩm, không phải phép thử chức năng thay thế unit test hoặc integration test.
+Reproducibility helps uncover hidden environment dependencies in builds and supports software supply chain verification. It is a property of the build process, not a functional test replacing unit or integration tests.
 
-## 11. Kiểm tra bảo mật trước khi phát hành
+## 11. Security Checks Before Release
 
-Kiểm chứng chất lượng thường cần các kiểm tra bảo mật tương ứng với mức rủi ro của sản phẩm:
+Quality verification typically needs security checks commensurate with product risk:
 
-- Quét dependency để phát hiện phiên bản có lỗ hổng đã biết.
-- Kiểm tra license theo chính sách sử dụng của tổ chức.
-- Kiểm tra secret để tránh đóng gói token, password hoặc private key.
-- Kiểm tra file cấu hình để tránh phát hành thông tin môi trường nội bộ.
-- Kiểm tra quyền và nội dung của script hoặc binary được đóng gói.
-- Kiểm tra container image nếu artifact được phát hành dưới dạng image.
+- Scan dependencies to detect versions with known vulnerabilities.
+- Check licenses against organizational usage policies.
+- Scan for secrets to prevent packaging tokens, passwords, or private keys.
+- Check configuration files to avoid releasing internal environment details.
+- Check permissions and contents of packaged scripts or binaries.
+- Scan container images if the artifact is released as an image.
 
-Một lần quét không tìm thấy lỗ hổng không phải bằng chứng tuyệt đối rằng phần mềm an toàn. Cơ sở dữ liệu có thể chưa biết một lỗ hổng mới, công cụ có thể không phân tích được một dependency hoặc cấu hình scan có thể bỏ sót phạm vi.
+A scan finding zero vulnerabilities is not absolute proof that software is secure. Databases may not yet know about a new vulnerability, a tool may fail to analyze a dependency, or scan configuration may miss a scope.
 
-Nên xác định chính sách rõ ràng: mức severity nào chặn phát hành, ngoại lệ nào được phép, ai phê duyệt ngoại lệ và khi nào phải xem xét lại. Không nên chỉ in cảnh báo rồi vẫn phát hành như thể mọi kiểm tra đều đạt.
+Define a clear policy: which severity levels block release, which exceptions are permitted, who approves exceptions, and when they must be reviewed again. Do not merely print warnings and still release as if all checks passed.
 
-## 12. Cổng chất lượng trong CI/CD
+## 12. Quality Gates in CI/CD
 
-CI/CD giúp thực hiện cùng một quy trình kiểm chứng trên môi trường được kiểm soát. Một pipeline có thể được tổ chức như sau:
+CI/CD enables executing the same verification process in a controlled environment. A pipeline can be organized as follows:
 
 ```text
 Commit / Pull Request
@@ -507,26 +507,26 @@ Commit / Pull Request
  Publish the verified bytes
 ```
 
-Các bước có thể chạy trên nhiều job hoặc runner, nhưng artifact cần được truyền bằng cơ chế lưu trữ artifact có kiểm soát và xác định rõ phiên bản. Nếu job kiểm thử tạo một JAR, còn job phát hành build lại JAR từ một workspace khác, sản phẩm được phát hành có thể không phải sản phẩm đã được kiểm thử.
+Steps can run across multiple jobs or runners, but the artifact should be passed via a controlled artifact storage mechanism with explicit version identification. If a test job builds one JAR and a release job rebuilds the JAR from another workspace, the released product might not be the product that was tested.
 
-Một nguyên tắc quan trọng là **kiểm thử và phát hành cùng một artifact**. Sau khi artifact đã vượt qua các bước kiểm chứng, hãy tính digest và phát hành đúng những byte đó. Nếu phải build lại, cần chạy lại các kiểm tra tương ứng và xác nhận digest mới.
+A key principle is to **test and release the exact same artifact**. Once an artifact has passed verification steps, compute its digest and release those exact bytes. If a rebuild is required, re-run the corresponding checks and confirm the new digest.
 
-### Điều kiện chặn phát hành
+### Release-Blocking Conditions
 
-Pipeline nên dừng nếu một điều kiện bắt buộc không đạt, ví dụ:
+The pipeline should stop if a mandatory condition is not met, for example:
 
-- Compiler thất bại.
-- Unit hoặc integration test thất bại.
-- Artifact thiếu file bắt buộc hoặc manifest sai.
-- Smoke test không thể khởi động sản phẩm.
-- Dependency vi phạm chính sách bảo mật hoặc license.
-- Checksum/provenance không khớp với artifact đang chuẩn bị phát hành.
+- Compiler fails.
+- Unit or integration tests fail.
+- Artifact is missing required files or has an invalid manifest.
+- Smoke test fails to start the product.
+- Dependencies violate security or license policies.
+- Checksum/provenance does not match the artifact being prepared for release.
 
-Các kiểm tra không bắt buộc có thể được báo cáo riêng, nhưng cần phân biệt rõ `PASS`, `FAIL`, `SKIPPED` và `NOT CONFIGURED`. Một bước bị bỏ qua không được trình bày như một bước đã đạt.
+Optional checks can be reported separately, but `PASS`, `FAIL`, `SKIPPED`, and `NOT CONFIGURED` must be clearly distinguished. A skipped step must not be presented as a passed step.
 
-## 13. Ví dụ một cổng kiểm chứng tối thiểu cho JAR
+## 13. Example of a Minimal Verification Gate for a JAR
 
-Giả sử dự án Gradle tạo JAR ứng dụng. Một quy trình tối thiểu có thể gồm:
+Suppose a Gradle project produces an application JAR. A minimal process may consist of:
 
 ```powershell
 .\gradlew.bat clean build
@@ -534,15 +534,15 @@ jar tf build\libs\application.jar
 Get-FileHash build\libs\application.jar -Algorithm SHA256
 ```
 
-Ba lệnh trả lời các câu hỏi khác nhau:
+The three commands answer different questions:
 
-1. `clean build`: các task build và các kiểm tra được nối vào `build` có thành công không?
-2. `jar tf`: archive có thể đọc được và chứa những entry nào?
-3. `Get-FileHash`: digest của đúng tệp artifact là gì để lưu lại hoặc so sánh?
+1. `clean build`: did the build tasks and checks wired into `build` succeed?
+2. `jar tf`: is the archive readable and which entries does it contain?
+3. `Get-FileHash`: what is the digest of the exact artifact file for storage or comparison?
 
-Sau đó cần smoke test phù hợp với loại ứng dụng. Nếu ứng dụng là Spring Boot executable JAR, có thể khởi động bằng `java -jar` trong profile kiểm thử, chờ health endpoint sẵn sàng, kiểm tra kết quả và dừng tiến trình. Nếu đây là library JAR, thay smoke test bằng một consumer test độc lập.
+Next, an appropriate smoke test is needed for the application type. If the application is a Spring Boot executable JAR, it can be started with `java -jar` under a test profile, wait for the health endpoint to become ready, verify the response, and stop the process. If it is a library JAR, replace the smoke test with an independent consumer test.
 
-Đối với Maven:
+For Maven:
 
 ```powershell
 mvn clean verify
@@ -550,138 +550,138 @@ jar tf target\application-1.0.0.jar
 Get-FileHash target\application-1.0.0.jar -Algorithm SHA256
 ```
 
-Đường dẫn và tên artifact cần lấy theo cấu hình thực tế của dự án. Nếu dùng classifier, profile hoặc packaging khác, tên tệp sẽ thay đổi.
+Artifact paths and filenames must be taken from the project's actual configuration. If different classifiers, profiles, or packagings are used, filenames will change.
 
-Các lệnh trên là ví dụ kiểm tra, không phải cam kết rằng mọi artifact Java đều nằm ở cùng một đường dẫn hoặc có cùng tên. Hãy lấy đường dẫn từ cấu hình archive của build tool hoặc từ output được công bố bởi task.
+The commands above are verification examples, not a guarantee that every Java artifact lives at the same path or shares the same name. Obtain paths from the build tool's archive configuration or from outputs published by tasks.
 
-## 14. Phân biệt kiểm tra đã đạt với kiểm tra bị bỏ qua
+## 14. Distinguishing Passed Checks from Skipped Checks
 
-Một pipeline có thể trả về mã thoát thành công dù một số kiểm thử không chạy, ví dụ do tham số skip, task bị loại khỏi task graph, điều kiện `onlyIf` không thỏa mãn hoặc không tìm thấy test source. Vì vậy, chỉ nhìn dòng `BUILD SUCCESSFUL` hoặc `BUILD SUCCESS` là chưa đủ để biết mọi điều kiện đã được thực hiện.
+A pipeline can return a success exit code even when some tests did not run, for example due to skip parameters, tasks excluded from the task graph, unsatisfied `onlyIf` conditions, or no test sources found. Thus, looking solely at `BUILD SUCCESSFUL` or `BUILD SUCCESS` is not enough to know that every condition was executed.
 
-Trong Gradle, lệnh sau loại task `test` khỏi lần chạy:
+In Gradle, the following command excludes the `test` task from the run:
 
 ```powershell
 .\gradlew.bat build -x test
 ```
 
-Trong Maven, `-DskipTests` bỏ qua việc chạy test nhưng thường vẫn biên dịch test; `-Dmaven.test.skip=true` bỏ qua cả biên dịch và chạy test. Những tùy chọn này có thể hữu ích cho một số công việc phát triển, nhưng không nên âm thầm được dùng ở cổng phát hành nếu test là điều kiện bắt buộc.
+In Maven, `-DskipTests` skips running tests while typically still compiling test code; `-Dmaven.test.skip=true` skips both compiling and running tests. These options can be useful for certain development tasks, but should not silently be used at release gates if testing is mandatory.
 
-Hãy xem test report và trạng thái từng task/phase. Một báo cáo nên phân biệt ít nhất:
+Inspect test reports and individual task/phase statuses. A report should distinguish at least:
 
-- `PASSED`: kiểm tra đã thực thi và đạt.
-- `FAILED`: kiểm tra đã thực thi và không đạt.
-- `SKIPPED`: kiểm tra được nhận diện nhưng bị bỏ qua.
-- `NO-SOURCE` hoặc không có test: không có đầu vào kiểm thử để thực thi.
-- `NOT CONFIGURED`: dự án chưa cấu hình loại kiểm tra đó.
+- `PASSED`: check executed and passed.
+- `FAILED`: check executed and did not pass.
+- `SKIPPED`: check was recognized but skipped.
+- `NO-SOURCE` or no tests: no test inputs to execute.
+- `NOT CONFIGURED`: project has not configured that check type.
 
-Nếu điều kiện chấp nhận yêu cầu có integration test, trạng thái `SKIPPED`, `NO-SOURCE` hoặc `NOT CONFIGURED` không thể được coi là `PASSED`. Cần kiểm tra số lượng test hoặc nội dung report theo kỳ vọng của dự án, tránh trường hợp test task chạy thành công nhưng thực tế không có test nào được thực thi.
+If acceptance criteria require integration tests, statuses of `SKIPPED`, `NO-SOURCE`, or `NOT CONFIGURED` cannot be treated as `PASSED`. Check test counts or report contents against project expectations to avoid a situation where a test task completes successfully while zero tests actually ran.
 
-## 15. Báo cáo kiểm chứng cần lưu bằng chứng gì?
+## 15. What Evidence Should a Verification Report Store?
 
-Một kết quả kiểm chứng có ích cần cho người đọc biết artifact nào đã được kiểm tra và những điều kiện nào thực sự được chạy.
+A useful verification result should tell readers which artifact was checked and which conditions actually ran.
 
-Thông tin thường nên lưu:
+Information that should typically be stored:
 
-| Nhóm | Bằng chứng |
+| Category | Evidence |
 |---|---|
-| Nhận diện nguồn | Repository, commit SHA, branch/tag, phiên bản ứng dụng |
-| Môi trường | JDK/vendor/version, Gradle hoặc Maven version, OS/container image |
-| Cấu hình | Profile, tham số build, dependency lock hoặc thông tin dependency resolution |
-| Kiểm tra | Task/phase đã chạy, kết quả unit/integration/static/security checks |
-| Artifact | Tên, loại, kích thước, đường dẫn hoặc artifact identifier |
-| Nội dung | Kết quả kiểm tra archive, manifest và các entry bắt buộc |
-| Runtime | Môi trường smoke test, endpoint hoặc hành vi đã xác nhận |
-| Toàn vẹn | SHA-256, chữ ký và trạng thái xác minh nếu có |
-| Nguồn gốc | Build run, workflow, provenance hoặc liên kết đến log |
+| Source identity | Repository, commit SHA, branch/tag, application version |
+| Environment | JDK/vendor/version, Gradle or Maven version, OS/container image |
+| Configuration | Profiles, build parameters, dependency lock or dependency resolution info |
+| Checks | Executed tasks/phases, results of unit/integration/static/security checks |
+| Artifact | Name, type, size, path, or artifact identifier |
+| Contents | Results of archive inspection, manifest, and mandatory entries |
+| Runtime | Smoke test environment, verified endpoints or behaviors |
+| Integrity | SHA-256, signatures, and verification status if applicable |
+| Provenance | Build run, workflow, provenance, or links to logs |
 
-Không cần lưu mọi dòng log vào một báo cáo duy nhất. Có thể lưu report của từng công cụ và tạo một bản tổng hợp liên kết đến chúng. Điều quan trọng là có thể truy ngược từ artifact đã phát hành đến lần build và bằng chứng kiểm chứng của chính nó.
+It is not necessary to dump every log line into a single report. Individual tool reports can be saved alongside a summary linking to them. What matters is traceability from the released artifact back to its specific build run and verification evidence.
 
-## 16. Xử lý khi kiểm chứng thất bại
+## 16. Handling Verification Failures
 
-Khi một bước kiểm chứng thất bại, cần giữ lại bằng chứng đủ để tái hiện và xác định lớp bị lỗi.
+When a verification step fails, retain sufficient evidence to reproduce and identify the failing layer.
 
-Ví dụ:
+For example:
 
-- **Compile fail:** lưu compiler output, JDK và cấu hình source/target/release.
-- **Unit test fail:** lưu test report, tên test, log và dữ liệu đầu vào liên quan.
-- **Integration test fail:** lưu log ứng dụng, log dependency và thông tin môi trường test.
-- **Archive invalid:** lưu danh sách entry, manifest và đường dẫn artifact.
-- **Smoke test fail:** lưu startup log, response, exit code và cấu hình runtime.
-- **Checksum mismatch:** giữ bản gốc đáng tin cậy, bản nhận được và các digest để điều tra quá trình truyền hoặc lưu trữ.
-- **Security policy fail:** ghi rõ dependency, phiên bản, advisory, mức độ và quyết định xử lý.
+- **Compile fail:** save compiler output, JDK, and source/target/release configuration.
+- **Unit test fail:** save test reports, test names, logs, and relevant input data.
+- **Integration test fail:** save application logs, dependency logs, and test environment details.
+- **Archive invalid:** save the entry list, manifest, and artifact path.
+- **Smoke test fail:** save startup logs, responses, exit code, and runtime configuration.
+- **Checksum mismatch:** preserve the trusted original, the received copy, and digests to investigate transfer or storage.
+- **Security policy fail:** document the dependency, version, advisory, severity, and remediation decision.
 
-Không nên đổi trạng thái thành `PASS` chỉ vì một bước chạy lại thành công nếu chưa hiểu vì sao lần đầu thất bại. Nếu lỗi do môi trường tạm thời, cần ghi lại nguyên nhân và bằng chứng của lần chạy đạt sau đó. Nếu lỗi phản ánh artifact sai, cần sửa nguồn hoặc cấu hình, build lại và kiểm chứng artifact mới.
+Do not flip a status to `PASS` simply because a retry succeeded without understanding why the first run failed. If the failure was due to a transient environment issue, record the root cause and the evidence from the subsequent passing run. If the failure reflects a defective artifact, fix the source or configuration, rebuild, and verify the new artifact.
 
-Khi artifact không đạt điều kiện bắt buộc, không đưa nó vào luồng phát hành. Nếu tổ chức có cơ chế ngoại lệ, ngoại lệ phải có phạm vi, người chịu trách nhiệm, lý do và thời hạn rõ ràng.
+When an artifact fails mandatory criteria, do not let it enter the release flow. If the organization has an exception mechanism, exceptions must have a clear scope, owner, rationale, and expiration date.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| `assemble` thành công nghĩa là mọi test đã chạy | `assemble` tập trung vào tạo artifact; các task kiểm tra thuộc lifecycle `check`. |
-| `mvn package` tương đương `mvn verify` | `verify` chạy thêm các phase sau `package`, trong đó có integration-test và verify goals đã cấu hình. |
-| Unit test xanh chứng minh JAR cuối đúng | Unit test có thể chạy từ class directory; cần kiểm tra trực tiếp archive và runtime khi điều kiện yêu cầu. |
-| Tệp JAR tồn tại nghĩa là artifact hợp lệ | Tệp có thể rỗng, thiếu entry, sai manifest hoặc không khởi động được. |
-| Checksum đúng chứng minh phần mềm an toàn | Checksum xác nhận byte giống với digest được so sánh; nó không chứng minh chức năng hay nguồn gốc đáng tin nếu digest không được xác thực. |
-| Có SBOM nghĩa là không có lỗ hổng | SBOM liệt kê thành phần; cần đối chiếu advisory, phiên bản và chính sách bảo mật. |
-| Build lại ở bước release là luôn an toàn | Artifact mới có thể khác artifact đã kiểm thử; nên phát hành đúng byte đã được xác nhận. |
-| `verify` tự chạy mọi loại kiểm tra | Chỉ các goal/task đã được cấu hình và nối vào lifecycle mới chạy. |
-| Smoke test thay thế integration test | Smoke test xác nhận một số hành vi tối thiểu; integration test kiểm tra phối hợp giữa các thành phần theo phạm vi rộng hơn. |
-| Build thành công nghĩa là mọi test đã chạy | Test có thể bị skip, bị loại khỏi task graph hoặc không có source; cần đọc trạng thái và report. |
+| `assemble` succeeding means all tests ran | `assemble` focuses on artifact creation; verification tasks belong to the `check` lifecycle. |
+| `mvn package` is equivalent to `mvn verify` | `verify` runs additional phases after `package`, including configured integration-test and verify goals. |
+| Green unit tests prove the final JAR is correct | Unit tests can run from a classes directory; inspect the archive and runtime directly when required by criteria. |
+| The JAR file existing means the artifact is valid | The file could be empty, missing entries, have a wrong manifest, or fail to start. |
+| A matching checksum proves the software is safe | A checksum confirms bytes match the compared digest; it does not prove functionality or trusted origin if the digest itself is unauthenticated. |
+| Having an SBOM means zero vulnerabilities | An SBOM lists components; it must be cross-referenced against advisories, versions, and security policy. |
+| Rebuilding at the release step is always safe | A newly built artifact can differ from the tested artifact; release the exact verified bytes. |
+| `verify` automatically runs every kind of check | Only goals/tasks configured and wired into the lifecycle run. |
+| Smoke tests replace integration tests | Smoke tests verify minimal essential behaviors; integration tests check broader multi-component coordination. |
+| Build success means all tests ran | Tests could be skipped, excluded from the task graph, or lack sources; inspect statuses and reports. |
 
-## 18. Thiết kế cổng chất lượng phù hợp với từng loại artifact
+## 18. Designing Quality Gates Suited to Each Artifact Type
 
-Không phải mọi sản phẩm đều cần cùng một pipeline. Hãy chọn kiểm tra theo cách artifact sẽ được sử dụng.
+Not every product needs the same pipeline. Choose checks based on how the artifact will be used.
 
-### JAR ứng dụng độc lập
+### Standalone Application JAR
 
-- Compile và static checks.
-- Unit test và integration test cần thiết.
-- Kiểm tra manifest, main class và tài nguyên bắt buộc.
-- Khởi động bằng JDK/runtime mục tiêu.
-- Smoke test endpoint hoặc hành vi quan trọng.
-- Quét dependency, kiểm tra secret và lưu digest/provenance.
+- Compilation and static checks.
+- Required unit tests and integration tests.
+- Check manifest, main class, and mandatory resources.
+- Launch with the target JDK/runtime.
+- Smoke test key endpoints or behaviors.
+- Scan dependencies, check for secrets, and store digest/provenance.
 
-### Spring Boot executable JAR
+### Spring Boot Executable JAR
 
-- Xác nhận plugin đóng gói tạo đúng loại executable archive.
-- Kiểm tra `BOOT-INF/classes`, `BOOT-INF/lib` và manifest theo cấu trúc của Spring Boot.
-- Khởi động JAR với cấu hình kiểm thử.
-- Xác nhận ứng dụng có thể đọc resource, phân giải dependency và kết nối các dịch vụ cần thiết.
-- Chạy health check và một luồng HTTP đại diện.
+- Confirm the packaging plugin creates the right executable archive format.
+- Inspect `BOOT-INF/classes`, `BOOT-INF/lib`, and manifest per Spring Boot layout.
+- Start the JAR with test configuration.
+- Confirm the application can read resources, resolve dependencies, and connect to required services.
+- Run a health check and a representative HTTP flow.
 
 ### Library JAR
 
-- Kiểm tra API và nội dung archive.
-- Kiểm tra metadata dependency và publication descriptor nếu phát hành cho Maven/Gradle consumer.
-- Chạy consumer fixture độc lập với classpath tương tự người dùng thư viện.
-- Kiểm tra tương thích nhị phân/API nếu thư viện cần duy trì backward compatibility.
-- Xác nhận checksum và metadata phiên bản.
+- Inspect API and archive contents.
+- Check dependency metadata and publication descriptors if publishing for Maven/Gradle consumers.
+- Run an independent consumer fixture with a classpath resembling library users.
+- Check binary/API compatibility if the library must maintain backward compatibility.
+- Verify checksums and version metadata.
 
-### WAR hoặc container image
+### WAR or Container Image
 
-- Kiểm tra cấu trúc archive/image và cấu hình runtime.
-- Chạy trên application server hoặc container runtime tương đương môi trường triển khai.
-- Kiểm tra port, health endpoint, quyền filesystem và biến môi trường.
-- Quét dependency và image layers theo chính sách.
-- Ghi lại image digest hoặc artifact digest, không chỉ tag dễ thay đổi.
+- Inspect archive/image structure and runtime configuration.
+- Run on an application server or container runtime equivalent to deployment.
+- Check ports, health endpoints, filesystem permissions, and environment variables.
+- Scan dependencies and image layers against policy.
+- Record the image digest or artifact digest, not merely a mutable tag.
 
-## 19. Checklist trước khi chấp nhận artifact
+## 19. Checklist Before Accepting an Artifact
 
-Trước khi đánh dấu artifact là hợp lệ, hãy xác nhận:
+Before marking an artifact as valid, confirm:
 
-1. Đúng source revision, version và build configuration đã được sử dụng.
-2. JDK và build tool đáp ứng yêu cầu của dự án.
-3. Compile và các static checks bắt buộc đã đạt.
-4. Unit tests và integration/contract tests bắt buộc đã chạy và đạt.
-5. Artifact được tạo ở đúng loại và vị trí.
-6. Archive có các lớp, tài nguyên, manifest và metadata cần thiết.
-7. Không đóng gói nhầm test data, secret hoặc cấu hình không được phép.
-8. Artifact chạy được hoặc được consumer sử dụng thành công theo đúng mục đích.
-9. Dependency và security policy được kiểm tra theo yêu cầu phát hành.
-10. Digest, provenance và bằng chứng kiểm chứng được lưu cùng artifact.
-11. Chính artifact đã kiểm thử là artifact được đưa vào bước phát hành.
+1. The right source revision, version, and build configuration were used.
+2. JDK and build tool meet project requirements.
+3. Compilation and mandatory static checks passed.
+4. Mandatory unit tests and integration/contract tests ran and passed.
+5. The artifact was produced with the right type and at the expected location.
+6. The archive contains required classes, resources, manifest, and metadata.
+7. No test data, secrets, or unauthorized configuration were accidentally packaged.
+8. The artifact runs or is consumed successfully according to its intended purpose.
+9. Dependencies and security policies were checked per release requirements.
+10. Digest, provenance, and verification evidence are stored alongside the artifact.
+11. The exact tested artifact is the artifact passed to the release step.
 
-Trạng thái `VALID` chỉ nên được gán khi mọi điều kiện bắt buộc của hợp đồng chấp nhận đều có bằng chứng đạt. Nếu một kiểm tra bị bỏ qua, chưa cấu hình hoặc chưa có dữ liệu, báo cáo cần thể hiện chính xác trạng thái đó để người chịu trách nhiệm không nhầm lẫn giữa “chưa kiểm tra” và “đã đạt”.
+The `VALID` status should only be assigned when every mandatory condition of the acceptance contract has passing evidence. If a check was skipped, unconfigured, or lacks data, the report must reflect that exact status so decision-makers do not confuse "not checked" with "passed."
 
-Khi các điều kiện chấp nhận được xác định rõ, build lifecycle trở thành một quy trình có thể kiểm soát: mỗi bước tạo bằng chứng cho một loại chất lượng, artifact được kiểm tra trực tiếp sau khi đóng gói, và chỉ những byte đã vượt qua cổng bắt buộc mới được phát hành.
+When acceptance criteria are clearly defined, the build lifecycle becomes a controllable workflow: each step produces evidence for one aspect of quality, the artifact is inspected directly after packaging, and only bytes that have cleared mandatory gates are released.

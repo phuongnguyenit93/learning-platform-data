@@ -1,1177 +1,1177 @@
-# Kiểm tra chất lượng dữ liệu và điều kiện so sánh trước khi kết luận
+# Checking Data Quality and Comparability Conditions Before Drawing Conclusions
 
-Một nhóm phát triển nền tảng học trực tuyến công bố: **“Sau khi áp dụng Kanban, throughput tăng 50%, cycle time giảm 30%; vậy quy trình mới chắc chắn tốt hơn.”** Trên bảng thống kê, số thẻ Done mỗi tuần tăng từ 24 lên 36 và đường biểu diễn thời gian hoàn tất đi xuống rõ rệt. Lãnh đạo chuẩn bị áp dụng cách làm tương tự cho tất cả các đội.
+An online learning platform team announces: **"After adopting Kanban, throughput jumped 50% and cycle time fell 30%; the new process is definitely better."** On the chart, weekly Done cards rose from 24 to 36 and the completion-time line dropped sharply. Leadership prepares to roll the same practice out across all teams.
 
-Nhưng khi tìm hiểu cách dữ liệu được tạo ra, nhóm phát hiện:
+Yet upon inspecting how the data was produced, the team uncovers:
 
-- Ở giai đoạn đầu, **Done** nghĩa là phần mềm đã tích hợp, kiểm thử và đáp ứng Definition of Done (DoD); giai đoạn sau, một số thẻ được tính Done ngay khi code hoàn tất.
-- Một user story trước kia được ghi thành một thẻ, nay thường chia thành **UI, API, test, cấu hình** riêng và mỗi thẻ đều được tính vào throughput.
-- Báo cáo cycle time chỉ lấy những thẻ đã Done; một số thẻ khó vẫn đang bị chặn và ngày càng “già” hơn nhưng không xuất hiện trong mẫu.
-- Ngày bắt đầu của một số thẻ được nhập khi Developer bấm “In Progress”, trong khi các thẻ khác chỉ được ghi sau khi qua phân tích.
-- Đợt sau có ít tính năng tích hợp đối tác hơn và nhiều thay đổi nội dung nhỏ; loại công việc không còn giống đợt trước.
+- Earlier, **Done** meant integrated, tested, and meeting the Definition of Done (DoD); later, some cards counted Done right at code complete.
+- One user story used to be a single card, whereas now it is routinely split into separate **UI, API, test, and config** cards, each counted toward throughput.
+- Cycle time reports pulled only Done cards; several tough blocked cards kept aging in WIP yet stayed absent from the sample.
+- Start dates on some cards logged when Developers clicked "In Progress," while others logged only after analysis.
+- The later period held fewer partner-integration features and more minor content edits; the work mix was no longer comparable.
 
-Con số 24, 36 hay 30% có thể **được tính chính xác từ cơ sở dữ liệu**, nhưng **kết luận về cải thiện năng lực giao sản phẩm không còn chắc chắn**. Sai lầm không nhất thiết nằm ở công thức; nó nằm ở **chất lượng dữ liệu, định nghĩa phép đo và điều kiện so sánh**.
+The figures 24, 36, or 30% may have been **computed accurately from the database**, yet **the conclusion about improved delivery capability no longer holds**. The flaw does not necessarily lie in arithmetic; it lies in **data quality, measurement definitions, and comparability conditions**.
 
-Trong Agile, đo lường giúp đội **kiểm tra thực tế, ra quyết định và cải tiến liên tục**, không phải tạo một bảng thành tích đẹp. Vì vậy, trước mọi tuyên bố “nhanh hơn”, “tốt hơn”, “năng suất tăng” hoặc “khách hàng hài lòng hơn”, hãy kiểm tra **dữ liệu đã đại diện đúng điều muốn biết chưa**, **hai đối tượng có so sánh được không** và **có lời giải thích thay thế nào cho chênh lệch**.
+In Agile, measurement helps teams **inspect reality, decide, and improve continuously**, not assemble a pretty scoreboard. Thus, before any claim of "faster," "better," "higher productivity," or "happier customers," check **whether the data faithfully represents what we want to know**, **whether the two subjects are truly comparable**, and **what alternative explanations exist for the gap**.
 
-Bài học thuộc chương **Đo lường Agile** của module **AGILE_DEVELOPMENT**, gắn với mục tiêu hiểu giá trị, nguyên tắc Agile, nhận phản hồi sớm, giao phần mềm tăng dần, thực hành user story, backlog, Scrum, Kanban, XP và đo dòng công việc để chọn cách phối hợp phù hợp. Chủ đề này đi sâu vào **cách đọc đúng chỉ số trước khi hành động** — không dừng ở việc biết tên KPI hoặc viết được công thức.
+This lesson belongs to the **Agile Metrics** chapter of the **AGILE_DEVELOPMENT** module, connecting Agile values and principles, early feedback, incremental software delivery, user stories, backlog, Scrum, Kanban, XP, and workflow measurement to support sound collaboration. This topic goes deep into **reading metrics accurately before acting**—not stopping at knowing KPI names or formulas.
 
-> **Nguyên tắc cốt lõi:** Một phép tính đúng chưa bảo đảm một nhận định đúng. **Dữ liệu phải đáng tin, định nghĩa phải nhất quán, nhóm so sánh phải đủ tương đồng và mức độ chắc chắn phải được nói rõ** trước khi đưa ra quyết định.
+> **Core principle:** Accurate arithmetic never guarantees an accurate conclusion. **Data must be reliable, definitions must be consistent, comparison groups must be sufficiently alike, and certainty bounds must be explicit** before deciding.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **chất lượng dữ liệu**, **tính hợp lệ của phép đo**, **khả năng so sánh** và **khả năng suy luận nguyên nhân**.
-2. Kiểm tra dữ liệu Agile theo các chiều **đầy đủ, chính xác, nhất quán, kịp thời, duy nhất, hợp lệ, truy vết được và đại diện đúng phạm vi**.
-3. Tạo **metric contract**: tên chỉ số, đối tượng đo, ranh giới bắt đầu–kết thúc, đơn vị, cửa sổ, tiêu chí loại trừ, nguồn và các điều kiện xem lại.
-4. Nhận diện lỗi thường gặp với **throughput, WIP, cycle time, work item age, lead time, SLE**, cũng như các tỷ lệ về chất lượng hoặc outcome.
-5. Phát hiện khi so sánh trước–sau bị méo bởi **đổi Definition of Done, chia nhỏ ticket, thay loại việc, thay mức tải, đổi công cụ hoặc mốc thời gian**.
-6. Giải thích **selection bias, survivorship bias, Simpson's paradox, seasonality, sample size và confounding** bằng ví dụ gần với phát triển sản phẩm.
-7. Thực hiện kiểm tra dữ liệu tối thiểu, đối chiếu nguồn gốc, phân nhóm hợp lý, công bố bất định và tránh dùng biến động ngắn hạn làm bằng chứng nhân quả chắc chắn.
-8. Áp dụng một quy trình ra quyết định gồm **câu hỏi → dữ liệu → kiểm tra → so sánh → diễn giải → hành động → kiểm chứng lại**, có guardrails về chất lượng và người dùng.
+1. Distinguish **data quality**, **measurement validity**, **comparability**, and **causal inference**.
+2. Audit Agile data across dimensions of **completeness, accuracy, consistency, timeliness, uniqueness, validity, lineage, and representativeness**.
+3. Create a **metric contract**: metric name, subject, start–end boundaries, unit, window, exclusions, sources, and review conditions.
+4. Spot common errors with **throughput, WIP, cycle time, work item age, lead time, and SLE**, plus quality or outcome rates.
+5. Detect when before–after comparisons are warped by **Definition of Done changes, ticket splitting, work-mix shifts, load shifts, tooling changes, or timing**.
+6. Explain **selection bias, survivorship bias, Simpson's paradox, seasonality, sample size, and confounding** using product-development examples.
+7. Run minimal data checks, trace raw sources, segment sensibly, disclose uncertainty, and avoid treating short-term noise as firm causal proof.
+8. Apply a decision workflow of **question → data → audit → comparison → interpretation → action → re-verification**, guarded by quality and user protections.
 
-## 1. Ba câu hỏi khác nhau thường bị gộp thành một
+## 1. Three Distinct Questions Often Collapsed Into One
 
-Một dashboard cho thấy đường cycle time đi xuống. Có ít nhất **ba câu hỏi** cần trả lời riêng:
+A dashboard shows cycle time trending downward. At least **three separate questions** require distinct answers:
 
-1. **Dữ liệu đáng tin không?** Các mốc thời gian và trạng thái có đầy đủ, đúng và không trùng không?
-2. **Chỉ số có đo đúng hiện tượng không?** “Cycle time” bắt đầu/kết thúc ở cùng ranh giới workflow qua các giai đoạn không? Done có cùng ý nghĩa không?
-3. **Chênh lệch có thể quy cho thay đổi quy trình không?** Loại việc, nhân sự, tải, phụ thuộc hoặc mùa vụ có đổi đồng thời không?
+1. **Is the data trustworthy?** Are timestamps and statuses complete, accurate, and deduplicated?
+2. **Does the metric measure the intended phenomenon?** Does "cycle time" start/end at identical workflow boundaries across periods? Does Done hold the same meaning?
+3. **Can the gap be credited to the process change?** Did work types, staffing, load, dependencies, or seasonality shift concurrently?
 
-### 1.1. Bốn lớp của một kết luận dựa trên dữ liệu
+### 1.1. Four Layers of a Data-Backed Conclusion
 
-| Lớp | Câu hỏi | Ví dụ vấn đề |
+| Layer | Question | Example issue |
 |---|---|---|
-| **Dữ liệu nguồn** | Bản ghi có đúng, đủ, hợp lệ và truy vết được? | Một thẻ có hai sự kiện Done; mốc started bị thiếu |
-| **Định nghĩa chỉ số** | Quy tắc tính có phù hợp với mục tiêu đo? | Cycle time tính từ Ready ở đội A nhưng từ Development ở đội B |
-| **Thiết kế so sánh** | Những nhóm/giai đoạn có thể đối chiếu không? | Đợt trước nhiều sự cố phức tạp, đợt sau nhiều ticket tài liệu |
-| **Suy luận quyết định** | Chênh lệch phản ánh điều gì, với mức chắc chắn nào? | Có cải thiện đồng thời CI và môi trường test, không chỉ Kanban |
+| **Source data** | Are records accurate, complete, valid, and traceable? | One card has two Done events; `started` timestamp missing |
+| **Metric definition** | Do calculation rules fit the measurement goal? | Cycle time starts at Ready on Team A yet at Development on Team B |
+| **Comparison design** | Are groups/periods truly comparable? | Earlier period had complex incidents; later period had doc tickets |
+| **Decision inference** | What does the difference mean, at what certainty? | CI and test environments improved alongside Kanban |
 
-Một lớp sai có thể làm hỏng kết luận dù các lớp khác hoàn hảo. Ví dụ: phép tính trung bình cycle time hoàn toàn chính xác từ bảng event nhưng bảng event thiếu nhiều thẻ đã bắt đầu. **Chất lượng dữ liệu nguồn phải được xem trước khi chọn biểu đồ đẹp.**
+One flawed layer ruins conclusions even when the others are spotless. For example, computing average cycle time accurately from an event table whose rows omit half the started cards. **Source data quality must come before pretty charts.**
 
-### 1.2. “Đo đúng” khác “đo điều có ích”
+### 1.2. "Measuring Accurately" Differs From "Measuring What Helps"
 
-Giả sử công cụ thống kê **số lần Developer nhấn nút Save** chính xác đến từng lần. Đây là dữ liệu có thể chính xác, nhưng không trả lời **người học có nhận được phần mềm có ích hay không**.
+Suppose a tool logs **every time a Developer hits Save** with 100% precision. That data may be accurate, yet fails to answer **whether learners received useful software**.
 
-Tương tự:
+Similarly:
 
-- **Story point** là thang ước lượng tương đối của một đội khi đội dùng cách đó, không phải đơn vị năng suất phổ quát.
-- **Số commit** không cho biết phần mềm đã tích hợp an toàn hay tạo giá trị.
-- **Test pass rate** không cho biết bao nhiêu rủi ro người dùng được kiểm chứng.
-- **Ticket Done** không tự đồng nghĩa Increment đạt DoD hoặc khả năng đã được phát hành.
-- **Thời gian làm một tác vụ** không tự cho biết tác vụ có nên làm hay không.
+- **Story points** are one team's local relative estimate when used, not a universal productivity unit.
+- **Commit counts** do not tell whether software integrated safely or created value.
+- **Test pass rates** do not tell how much user risk was verified.
+- **Done tickets** do not automatically mean DoD-compliant Increments or released capabilities.
+- **Task duration** alone does not tell whether the task was worth doing.
 
-Đầu tiên phải xác định **quyết định cần hỗ trợ**. Sau đó mới chọn phép đo và kiểm tra điều kiện để nó có ý nghĩa.
+First identify **the decision needing support**. Only then pick measures and verify conditions giving them meaning.
 
-### 1.3. Một ví dụ nhỏ về kết luận quá mức
+### 1.3. A Brief Example of Overclaiming
 
-**Quan sát:** throughput tăng sau khi áp dụng WIP limit.
+**Observation:** throughput rose after introducing WIP limits.
 
-**Kết luận thận trọng:** “Trong các tuần quan sát với cách tính đã công bố, số work item được đánh dấu hoàn tất mỗi tuần tăng. Cần kiểm tra loại item, DoD, số item đang dở và thay đổi khác trước khi quy kết nguyên nhân.”
+**Measured conclusion:** "Across the observed weeks under the published calculation, weekly completed work items rose. Check item types, DoD, open items, and concurrent changes before attributing causes."
 
-**Kết luận quá mức:** “Kanban chứng minh đã giúp mỗi Developer làm việc hiệu quả hơn 50%.”
+**Overclaimed conclusion:** "Kanban proved every Developer became 50% more effective."
 
-Kết luận thứ hai tự thêm **nguyên nhân**, **đối tượng cá nhân** và **mức cải thiện năng suất** mà dữ liệu throughput đơn thuần không hỗ trợ.
+The second statement invents **causality**, **individual attribution**, and **productivity magnitude** unsupported by raw throughput counts.
 
-## 2. Các chiều chất lượng dữ liệu quan trọng với Agile metrics
+## 2. Data Quality Dimensions Critical to Agile Metrics
 
-Dữ liệu Agile thường đến từ công cụ backlog, pull request, CI/CD, hệ thống kiểm thử, monitoring, analytics sản phẩm và phản hồi hỗ trợ. Mỗi nguồn có những quy tắc và vùng thiếu dữ liệu khác nhau. Vì vậy đội cần **kiểm tra chất lượng trước khi tổng hợp**.
+Agile data flows from backlog trackers, pull requests, CI/CD, test tools, monitoring, product analytics, and support systems. Each source carries quirks and blind spots. Teams must **verify quality before aggregating**.
 
-### 2.1. Bảng kiểm tra chất lượng dữ liệu
+### 2.1. Data Quality Audit Table
 
-| Chiều chất lượng | Ý nghĩa | Ví dụ lỗi | Cách phát hiện và xử lý |
+| Quality dimension | Meaning | Example error | Detection and handling |
 |---|---|---|---|
-| **Đầy đủ (completeness)** | Các item/sự kiện trong phạm vi đều có dữ liệu cần thiết | Thiếu started_at của 20% item | Đếm tỷ lệ thiếu theo loại việc/giai đoạn; truy lại event log hoặc công bố giới hạn |
-| **Chính xác (accuracy)** | Giá trị phản ánh sự kiện thực | Người dùng bấm Done nhầm rồi chuyển lại | Kiểm tra history, đối chiếu với build/release và quy tắc trạng thái |
-| **Hợp lệ (validity)** | Tuân theo cấu trúc và quy tắc được phép | finished_at sớm hơn started_at mà không có giải thích | Ràng buộc định dạng, thứ tự thời gian, domain trạng thái |
-| **Nhất quán (consistency)** | Dữ liệu không mâu thuẫn giữa nguồn và giai đoạn | Dashboard ghi Done nhưng CI cho biết chưa tích hợp | Đối chiếu DoD, dữ liệu workflow và release/build |
-| **Duy nhất (uniqueness)** | Không đếm cùng sự kiện/item ngoài ý muốn | Một webhook Done được nhận hai lần | Khóa định danh bất biến, deduplicate theo event ID và logic |
-| **Kịp thời (timeliness)** | Dữ liệu được cập nhật đủ gần thời điểm dùng | Item đóng hôm qua chưa vào kho dữ liệu | Đo độ trễ ingest, nêu ngày chốt dữ liệu |
-| **Truy vết được (lineage)** | Biết dữ liệu đến từ đâu, được biến đổi thế nào | Không rõ tool tính cycle time từ cột nào | Lưu nguồn, phiên bản truy vấn, logic loại trừ và metric contract |
-| **Đại diện (representativeness)** | Mẫu đo bao quát đúng đối tượng muốn kết luận | Chỉ lấy các item dễ Done, bỏ item blocked | Định nghĩa population, kiểm tra coverage theo nhóm và status |
-| **Ổn định định nghĩa (semantic stability)** | Cùng tên chỉ số có cùng nghĩa qua thời gian | “Done” trước là release-ready, sau là code-complete | Ghi version của workflow/DoD, đánh dấu điểm gãy chuỗi |
+| **Completeness** | In-scope items/events contain required fields | `started_at` missing on 20% of items | Count missing share by type/period; trace event logs or state limits |
+| **Accuracy** | Values reflect real events | User misclicked Done then reverted | Inspect transition history; cross-check builds/releases and state rules |
+| **Validity** | Conforms to allowed structure and rules | `finished_at` earlier than `started_at` without explanation | Enforce format, chronological order, valid state domain |
+| **Consistency** | Data agrees across sources and periods | Dashboard says Done while CI shows unintegrated | Cross-check DoD, workflow data, and release/build logs |
+| **Uniqueness** | Avoids unintentional double counting | One Done webhook arrived twice | Immutable IDs, deduplicate by event ID and logic |
+| **Timeliness** | Data refreshes close enough to usage time | Cards closed yesterday missing from warehouse | Track ingestion lag; state data cutoff timestamp |
+| **Lineage** | Know where data came from and how it transformed | Unclear which column tool uses for cycle time | Document sources, query versions, exclusions, and metric contract |
+| **Representativeness** | Sample covers the actual target population | Only easy Done items sampled; blocked omitted | Define population; audit coverage by group and status |
+| **Semantic stability** | Same metric name means the same thing over time | "Done" meant release-ready before, code-complete after | Version workflow/DoD; mark series break points |
 
-**Đầy đủ** không có nghĩa phải có mọi thuộc tính cho mọi ticket: một câu hỏi hỗ trợ có thể không cần story points. Vấn đề là những trường **bắt buộc để tính chỉ số đã chọn** có bị thiếu một cách thiên lệch hay không.
+**Completeness** does not mean every field on every ticket: a support question needs no story points. What matters is whether fields **required for the chosen metric** go missing systematically.
 
-### 2.2. Phân biệt thiếu dữ liệu với giá trị bằng không
+### 2.2. Distinguishing Missing Data From Zero
 
-Ví dụ một item không có \`blocked_duration\`:
+Suppose an item lacks `blocked_duration`:
 
-- Có thể item chưa từng bị chặn: **0 giờ** nếu log ghi nhận đáng tin và chính sách xác nhận như vậy.
-- Có thể hệ thống không thu sự kiện block: **không biết**.
-- Có thể item chưa bắt đầu: trường blocked duration **chưa áp dụng**.
+- Maybe it was never blocked: **0 hours** if logging is reliable and policy confirms.
+- Maybe the tool fails to capture block events: **unknown**.
+- Maybe the item has not started yet: blocked duration is **not applicable**.
 
-Điền mọi ô trống bằng 0 có thể làm **thời gian chặn trung bình giảm giả tạo**. Cần phân biệt \`0\`, \`NULL\` và **không thuộc population**.
+Filling every blank with 0 can **artificially depress average blocked time**. Separate `0`, `NULL`, and **out of population**.
 
-### 2.3. Dữ liệu được tạo bởi con người mang bối cảnh công việc
+### 2.3. Human-Generated Data Carries Work Context
 
-Một thẻ có thể được:
+A ticket might be:
 
-- Tạo trước nhiều tháng nhưng chỉ được đưa vào thực hiện hôm nay.
-- Đổi loại từ “bug” thành “feature”.
-- Tách làm ba thẻ nhỏ; thẻ cha được đóng mà không có Increment mới.
-- Chuyển Done rồi Reopen.
-- Chờ đối tác nhưng vẫn hiển thị “In Progress”.
-- Được đóng vì quyết định không làm, không phải vì tạo khả năng mới.
+- Created months ago yet pulled into active work today.
+- Relabeled from "bug" to "feature."
+- Split into three sub-tickets; parent closed with no new Increment.
+- Moved Done then Reopened.
+- Waiting on a partner while still showing "In Progress."
+- Closed as won't-do rather than delivering new capability.
 
-Nếu tính tất cả thành “công việc hoàn tất có giá trị” hoặc “cycle time của việc phát triển”, dữ liệu sẽ bị méo.
+Treating all of these alike as "valuable completed work" or "development cycle time" warps the numbers.
 
-### 2.4. Chất lượng dữ liệu có thể khác nhau theo nhóm
+### 2.4. Data Quality Can Differ Across Teams
 
-Ví dụ đội bảo trì ghi mọi bug có đầy đủ lịch sử trạng thái, còn đội phát triển tính năng mới chỉ ghi ngày bắt đầu ở một phần PBI. Nếu tổng hợp hai đội rồi so trung bình, nhóm có thể vô tình **ưu ái đội ghi ít dữ liệu**.
+Suppose the maintenance team logs full state history on every bug, while a feature team logs start dates on only half its PBIs. Merging both teams and comparing averages can accidentally **reward the team with poorer logging**.
 
-Trước khi so sánh, hãy xem **tỷ lệ đầy đủ và logic nhập liệu theo từng nhóm**. Đôi khi hành động tốt nhất là **cải thiện thu thập dữ liệu** và chưa công bố bảng xếp hạng.
+Before comparing, check **completeness and entry habits per group**. Sometimes the best first action is **fixing data capture** rather than publishing leaderboards.
 
-## 3. Metric contract: định nghĩa phép đo trước khi nhìn kết quả
+## 3. Metric Contract: Define Measurements Before Viewing Results
 
-Một **metric contract** là thỏa thuận thực dụng giúp mọi bên hiểu phép đo đang trả lời câu hỏi gì, dữ liệu được lấy và biến đổi ra sao, giới hạn ở đâu và khi nào phải xem lại. Đây **không phải artifact bắt buộc của Scrum, Kanban hoặc XP**; nó là công cụ tránh tranh luận do định nghĩa mơ hồ.
+A **metric contract** is a pragmatic agreement ensuring everyone understands what question a measurement answers, how data is sourced and transformed, where its limits sit, and when to revise it. It is **not a mandatory Scrum, Kanban, or XP artifact**; it prevents arguments born of vague definitions.
 
-### 3.1. Mẫu metric contract
+### 3.1. Sample Metric Contract Template
 
 ~~~text
-TEN CHI SO:
-  [Vi du: Cycle time cua PBI da Done]
+METRIC NAME:
+  [Example: Cycle time of Done PBIs]
 
-CAU HOI / QUYET DINH:
-  [Rui ro / muc tieu nao duoc ho tro?]
+QUESTION / DECISION:
+  [Which risk / goal is supported?]
 
-DON VI QUAN SAT:
-  [PBI, bug, incident, request, cohort nguoi dung...]
+OBSERVATION UNIT:
+  [PBI, bug, incident, request, user cohort...]
 
 POPULATION:
-  [Nhung doi, luong cong viec, loai item duoc tinh]
+  [Which teams, workflows, item types count]
 
 START:
-  [Su kien bat dau + ranh gioi workflow]
+  [Start event + workflow boundary]
 
 END:
-  [Su kien Done + dieu kien chat luong]
+  [Done event + quality conditions]
 
-THOI GIAN VA DON VI:
-  [UTC, timezone hien thi, ngay lich/ngay lam viec, gio]
+TIME AND UNITS:
+  [UTC, display timezone, calendar/working days, hours]
 
-CUA SO:
-  [Tuan/chu ky/cohort nao, chot du lieu luc nao]
+WINDOW:
+  [Which week/cycle/cohort, data cutoff timing]
 
-TRU SO / MAU SO:
-  [Neu la ty le; khai bao ngay ca khi hien nhien]
+NUMERATOR / DENOMINATOR:
+  [If a ratio; state explicitly even when obvious]
 
-LOAI TRU:
-  [Cancelled, duplicate, test data, outlier... va ly do]
+EXCLUSIONS:
+  [Canceled, duplicate, test data, outliers... and rationale]
 
-SU KIEN LAP / REOPEN / MISSING:
-  [Chinh sach de-dup, viec mo lai, gia tri null]
+DUPLICATES / REOPEN / MISSING:
+  [Deduplication policy, reopenings, null handling]
 
-NGUON DU LIEU / LINEAGE:
+DATA SOURCES / LINEAGE:
   [Issue history, CI, product analytics, query version]
 
-NHOM SO SANH:
-  [Work type, size band, service, channel, doi tuong]
+COMPARISON SEGMENTS:
+  [Work type, size band, service, channel, audience]
 
-GIOI HAN VA GIA DINH:
-  [Nhung gi metric khong cho biet]
+LIMITATIONS AND ASSUMPTIONS:
+  [What the metric does not reveal]
 
 GUARDRAILS:
-  [DoD, an toan, chat luong, tinh toan ven, khoi luong]
+  [DoD, safety, quality, integrity, workload]
 
-OWNER / MOC XEM LAI:
-  [Ai bao tri dinh nghia; khi nao can doi version]
+OWNER / REVIEW MILESTONE:
+  [Who maintains definition; when to bump version]
 ~~~
 
-Không nhất thiết điền 20 trường vào mỗi báo cáo nhỏ; nhưng với chỉ số dùng để quyết định **thay đổi tổ chức, ưu tiên hoặc cam kết ngày**, độ rõ của định nghĩa rất đáng đầu tư.
+You do not need 20 fields on every minor note; yet for metrics guiding **org changes, priorities, or date forecasts**, definitional clarity pays off heavily.
 
-### 3.2. Metric contract mẫu: throughput
+### 3.2. Sample Contract: Throughput
 
-**Câu hỏi:** Trong một tuần, bao nhiêu **work item thực sự đi đến điểm hoàn tất đã thống nhất**?
+**Question:** In one week, how many **work items genuinely reached the agreed completion point**?
 
-**Ví dụ quy tắc:**
+**Example rules:**
 
-- Đối tượng: PBI và bug thuộc cùng một workflow phát triển, báo riêng theo loại.
-- Điểm Done: khi các điều kiện workflow/DoD tương ứng được đáp ứng, không tính \`Code Complete\` là Done.
-- Một item có ID ổn định được tính một lần khi vượt qua ranh giới Done theo chính sách; nếu reopen, ghi riêng và điều chỉnh theo quy tắc đã công bố.
-- Item canceled hoặc duplicate không được tính như chức năng hoàn tất; ghi chúng thành luồng khác khi có ích.
-- Cửa sổ: tuần lịch theo timezone đã thống nhất; chốt dữ liệu sau độ trễ ingest xác định.
-- Không dùng throughput **đếm PBI** để so năng suất cá nhân hoặc so các đội có cách chia PBI khác nhau.
+- Subject: PBIs and bugs in the same development workflow, reported separately by type.
+- Done point: when matching workflow/DoD criteria pass; `Code Complete` does not count as Done.
+- One stable-ID item counts once upon crossing Done per policy; if reopened, log separately and adjust under published rules.
+- Canceled or duplicate items do not count as completed capability; track in a separate stream when useful.
+- Window: calendar week in agreed timezone; freeze data after defined ingestion lag.
+- Never use **PBI-count throughput** to compare individual productivity or teams with different PBI slicing.
 
-Một biểu đồ throughput có ích khi những điều này đủ ổn định hoặc sự khác biệt được nêu rõ.
+A throughput chart works only when these remain steady or differences are disclosed.
 
-### 3.3. Metric contract mẫu: cycle time
+### 3.3. Sample Contract: Cycle Time
 
-**Câu hỏi:** Với item đã Done trong workflow này, mất bao lâu từ lúc thực sự bắt đầu tới khi hoàn tất?
+**Question:** For Done items in this workflow, how long from true start to completion?
 
-**Ví dụ quy tắc:**
+**Example rules:**
 
-- Start = chuyển vào bước đầu tiên thuộc WIP của workflow.
-- End = đạt Done theo chính sách chất lượng.
-- Đo **thời gian lịch** từ timestamp đến timestamp; thời gian chờ, blocked hoặc verification vẫn nằm trong cycle time nếu thuộc workflow.
-- Chỉ tính trên item đã hoàn tất trong cửa sổ phân tích, nhưng **cần xem work item age của item còn mở** để tránh survivorship bias.
-- Item đã reopen có chính sách rõ: ví dụ giữ nguyên start ban đầu và Done cuối nếu cùng một item chưa thực sự hoàn tất; ghi lịch sử để phân tích.
-- Báo phân phối, trung vị và percentile phù hợp; không chỉ trung bình.
-- Nếu đổi start/end hoặc DoD, **không nối chuỗi như thể không có thay đổi**.
+- Start = enters first WIP stage of workflow.
+- End = meets Done under quality policy.
+- Measure **elapsed calendar time** timestamp-to-timestamp; waiting, blocked, and verification time inside workflow remain included.
+- Compute on items finished within the analysis window, while **inspecting work item age of open items** to prevent survivorship bias.
+- Explicit reopen policy: e.g., preserve initial start and final Done when the same item hadn't truly finished; keep history for analysis.
+- Report distributions, medians, and suitable percentiles; never average alone.
+- If start/end or DoD changes, **do not splice series as though unchanged**.
 
-### 3.4. Metric contract mẫu: tỷ lệ người học vào bài đầu
+### 3.4. Sample Contract: First-Lesson Start Rate
 
-**Câu hỏi:** Có bao nhiêu học viên đủ điều kiện bắt đầu học thành công sau khi hoàn tất đăng ký?
+**Question:** How many eligible learners successfully start learning after completing enrollment?
 
-Một định nghĩa giả định:
+A hypothetical definition:
 
 \[
-\text{Tỷ lệ vào bài đầu}
+\text{First-lesson rate}
 =
-\frac{\text{Số học viên đủ điều kiện đã vào bài đầu trong 24 giờ}}
-{\text{Số học viên đủ điều kiện hoàn tất đăng ký trong cohort}}
+\frac{\text{Eligible learners entering first lesson within 24 hours}}
+{\text{Eligible learners completing enrollment in cohort}}
 \times100\%
 \]
 
-Cần xác định thêm:
+Clarify further:
 
-- “Đủ điều kiện” theo quy tắc nào? Khóa miễn phí/trả phí, tài khoản bị khóa?
-- Một học viên có nhiều khóa được tính theo **người**, **đơn** hay **lượt đăng ký**?
-- Cửa sổ 24 giờ là lựa chọn kinh doanh minh họa, **không phải chuẩn Agile**.
-- Nếu tracking event mất, có thể xác nhận hành vi bằng nguồn đáng tin khác không?
-- Các học viên đăng ký gần cuối giai đoạn đã đủ 24 giờ để quan sát chưa?
-- Những nhóm thiếu điều kiện không nên bị loại tùy tiện sau khi nhìn dữ liệu.
+- What defines "eligible"? Free/paid courses, suspended accounts?
+- Does a learner enrolling in multiple courses count by **person**, **order**, or **enrollment**?
+- 24 hours is an illustrative business choice, **not an Agile standard**.
+- If tracking events drop, can behavior be confirmed from another trusted source?
+- Have learners enrolled near period end had a full 24 hours to observe?
+- Inconvenient groups must not be dropped arbitrarily after peeking at numbers.
 
-### 3.5. Versioning khi định nghĩa đổi
+### 3.5. Versioning When Definitions Change
 
-Giả sử từ Sprint 8 đội đổi Done từ “code merged” sang “Increment đạt DoD”. Hai chuỗi không đo cùng sự kiện.
+Suppose from Sprint 8 a team shifts Done from "code merged" to "Increment meets DoD." The two series no longer measure the same event.
 
-Một báo cáo trung thực có thể chú thích:
+An honest report annotates:
 
 ~~~text
 CycleTime.v1:
   Start = In Progress
   Done = Code Merged
-  Ap dung den ngay D1
+  Applied until date D1
 
 CycleTime.v2:
   Start = Development started
   Done = Integrated + DoD achieved
-  Ap dung tu ngay D2
+  Applied from date D2
 
-SO SANH:
-  Khong tu dong tinh % cai thien xuyen D1/D2.
-  Neu can, tinh lai lich su tu event raw bang cung dinh nghia,
-  hoac chi so sanh trong tung version.
+COMPARISON:
+  Do not auto-compute % improvement across D1/D2.
+  If needed, recompute history from raw events under one definition,
+  or compare strictly within each version.
 ~~~
 
-Nếu không có lịch sử đủ để tính lại, **công bố đứt gãy chuỗi** thay vì điền số giả.
+If raw history cannot be recomputed, **mark the series break** rather than stitching fake continuity.
 
-## 4. Bốn flow metrics Kanban và những sai lệch hay gặp
+## 4. Four Kanban Flow Metrics and Common Distortions
 
-The Kanban Guide nêu bốn flow metrics tối thiểu: **WIP**, **Throughput**, **Work Item Age** và **Cycle Time**. Chúng bổ sung nhau; chỉ chọn một con số thường bỏ qua phần còn lại của hệ thống.
+The Kanban Guide lists four minimum flow metrics: **WIP**, **Throughput**, **Work Item Age**, and **Cycle Time**. They complement each other; picking just one ignores the rest of the system.
 
-### 4.1. WIP — những gì đã bắt đầu nhưng chưa Done
+### 4.1. WIP — Started Yet Unfinished
 
-**Work in Progress (WIP)** là số work item đã bắt đầu nhưng chưa hoàn tất trong ranh giới workflow. Ví dụ tại thời điểm chốt:
+**Work in Progress (WIP)** is the count of started unfinished items inside workflow boundaries. Example at cutoff:
 
 ~~~text
 Development: 3
 Verification: 2
-Blocked (van la item da bat dau): 1
-Tong WIP: 6
+Blocked (still a started item): 1
+Total WIP: 6
 ~~~
 
-Ví dụ chỉ có nghĩa khi **Blocked** là trạng thái riêng ngoài hai cột trên. Nếu blocked đã được tính trong Development hoặc Verification, cộng thêm một lần sẽ thành **đếm trùng**.
+This holds only when **Blocked** is a distinct state outside the two columns above. If blocked items already sit inside Development or Verification, adding them again **double counts**.
 
-**Sai lệch phổ biến:**
+**Common distortions:**
 
-- Chuyển item bị chặn ra bảng khác để “giảm” WIP nhưng item vẫn chưa Done.
-- Gộp item Ready chưa bắt đầu vào WIP mà không nói rõ ranh giới.
-- Đếm subtask và parent đồng thời.
-- Chỉ chụp snapshot ngày cuối tuần, bỏ qua dao động lớn trong tuần.
-- So WIP giữa các đội có workflow khác nhau rồi kết luận đội ít WIP làm tốt hơn.
+- Moving blocked items to another board to "cut" WIP while still unfinished.
+- Counting unstarted Ready items inside WIP without clarifying boundaries.
+- Counting both parent and subtasks concurrently.
+- Snapshotting only Friday evening, missing big mid-week swings.
+- Comparing WIP across teams with different workflows and claiming lower WIP wins.
 
-**Kiểm tra:** định nghĩa start/end, trạng thái blocked, ID duy nhất, snapshot timestamp và đối tượng đếm.
+**Check:** start/end definitions, blocked states, unique IDs, snapshot timestamps, and counted objects.
 
-### 4.2. Throughput — bao nhiêu item hoàn tất mỗi khoảng
+### 4.2. Throughput — Items Finished Per Interval
 
-Ví dụ một tuần có 12 PBI Done và 8 bug Done:
-
-\[
-\text{Throughput toàn bộ}=12+8=20\ \text{items/tuần}
-\]
-
-Nhưng nếu ở tuần trước nhóm tính cả 30 subtask còn tuần sau chỉ tính PBI, so **30 với 20** không phản ánh cùng đơn vị công việc. Cũng không nên kết luận số lượng PBI hoàn tất bằng số năng lực người dùng được cung cấp, vì một PBI có thể là lát cắt UI không độc lập hoặc một thay đổi cấu hình.
-
-**Kiểm tra:** loại item, chính sách Done, duplicate/reopen, cửa sổ thời gian, work mix và cách chia item.
-
-### 4.3. Work Item Age — thời gian item chưa Done đã tồn tại trong WIP
-
-**Work item age** đo thời gian từ khi một item **bắt đầu** đến **thời điểm hiện tại** khi nó vẫn chưa Done.
-
-Ví dụ một item bắt đầu từ 12 ngày trước và vẫn chờ tích hợp:
+Example: a week finishes 12 PBIs and 8 bugs:
 
 \[
-\text{Age} = 12\ \text{ngày lịch}
+\text{Total throughput}=12+8=20\ \text{items/week}
 \]
 
-Nó không có cycle time cuối cùng, vì chưa Done. Nếu đội chỉ lấy những item đã hoàn tất để báo “cycle time trung bình 4 ngày”, item 12 ngày tuổi **không xuất hiện** trong giá trị đó.
+Yet if last week counted 30 subtasks and this week counts only PBIs, comparing **30 vs. 20** mixes unequal units. Nor does finished PBI count equal delivered user capabilities, since one PBI may be an unintegrated UI slice or config edit.
 
-**Kiểm tra:** snapshot ngày nào, item còn mở hay đã Done, start boundary, thời gian chờ được tính thế nào và SLE có phù hợp loại item không.
+**Check:** item types, Done policy, duplicates/reopenings, time windows, work mix, and slicing.
 
-### 4.4. Cycle Time — phân phối của những item đã Done
+### 4.3. Work Item Age — How Long Unfinished Items Sat in WIP
 
-Giả sử 10 item tương đối cùng loại có cycle time ngày lịch đã xác minh, sắp tăng dần:
+**Work item age** measures elapsed time from an item's **start** to the **present moment** while still unfinished.
+
+Example: an item started 12 days ago and still awaits integration:
+
+\[
+\text{Age} = 12\ \text{calendar days}
+\]
+
+It has no final cycle time yet because it is not Done. Reporting only completed items as "average cycle time 4 days" keeps the 12-day item **completely invisible**.
+
+**Check:** snapshot date, open vs. Done status, start boundary, how wait time counts, and whether SLE fits the item type.
+
+### 4.4. Cycle Time — Distribution of Done Items
+
+Suppose 10 fairly comparable items have verified calendar-day cycle times, sorted ascending:
 
 ~~~text
 2, 3, 3, 4, 5, 5, 7, 8, 13, 21
 ~~~
 
-Một số mô tả:
+Summary stats:
 
-- **Trung vị:** \((5+5)/2=5\) ngày.
-- **Trung bình:** \(71/10=7{,}1\) ngày.
-- **Percentile 85 theo nearest-rank minh họa:** vị trí \(\lceil0{,}85\times10\rceil=9\), giá trị **13 ngày**.
-- **Khoảng quan sát:** từ 2 tới 21 ngày.
+- **Median:** \((5+5)/2=5\) days.
+- **Mean:** \(71/10=7{,}1\) days.
+- **Illustrative nearest-rank 85th percentile:** position \(\lceil0{,}85\times10\rceil=9\), value **13 days**.
+- **Observed range:** 2 to 21 days.
 
-**Không có một quy ước tính percentile duy nhất trong mọi công cụ.** Với mẫu nhỏ, các thuật toán nội suy có thể cho kết quả khác. Hãy nêu **phương pháp percentile**, quy mô mẫu và bối cảnh; đừng hứa chính xác rằng “85% mọi item tương lai sẽ xong trong 13 ngày” chỉ vì một mẫu 10 item như trên.
+**No single percentile formula governs every tool.** On small samples, interpolation methods produce different results. State **percentile method**, sample size, and context; never promise "85% of all future items will finish within 13 days" solely from a 10-item sample like this.
 
-### 4.5. Dùng Cycle Time và Work Item Age cùng nhau
+### 4.5. Reading Cycle Time and Work Item Age Together
 
-Giả sử bốn item Done trong tuần có cycle time **2, 3, 4, 7 ngày**; trung vị là:
+Suppose four items Done this week had cycle times **2, 3, 4, 7 days**; median is:
 
 \[
-\frac{3+4}{2}=3{,}5\text{ ngày}
+\frac{3+4}{2}=3{,}5\text{ days}
 \]
 
-Nhưng hai item đang mở có tuổi **14 và 18 ngày**. Nếu không đưa chúng lên bảng:
+Yet two open items have ages **14 and 18 days**. Without putting them on the table:
 
-> “Các item hoàn tất trong tuần có trung vị 3,5 ngày, **đồng thời còn hai item mở đã 14 và 18 ngày tuổi**; chưa có đủ cơ sở kết luận toàn bộ dòng công việc đã nhanh hơn.”
+> "Completed items this week had a median of 3.5 days, **while two open items sit at 14 and 18 days old**; there is not yet enough basis to conclude the whole workflow got faster."
 
-Đây là ví dụ của **survivorship bias/censoring**: nhóm đã Done có thể thiên về các item dễ, trong khi các item khó bị giữ ở WIP. Không nên gán cycle time tưởng tượng cho item chưa Done; hãy **báo age/blocked và dùng phương pháp phân tích dữ liệu chưa hoàn tất phù hợp** nếu cần dự báo chuyên sâu.
+This illustrates **survivorship bias/censoring**: Done items may skew toward easy work while hard items linger in WIP. Never assign imaginary cycle times to unfinished items; **report age/blocked status and use proper censoring methods** when forecasting deeply.
 
 ### 4.6. Service Level Expectation (SLE)
 
-Trong Kanban, **SLE** là kỳ vọng về thời gian một work item có thể đi qua workflow, bao gồm **thời lượng và xác suất**. Ví dụ:
+In Kanban, an **SLE** is an expectation of workflow duration combining **duration and probability**. Example:
 
-> “Với nhóm item nhỏ thuộc workflow này, dựa trên dữ liệu lịch sử đủ đại diện, chúng ta kỳ vọng khoảng **85%** item hoàn tất trong **10 ngày lịch** sau khi started.”
+> "For small items in this workflow, based on sufficiently representative history, we expect roughly **85%** of items to finish within **10 calendar days** after starting."
 
-Đây là **ví dụ chính sách**, không phải giá trị chuẩn bắt buộc. Một SLE không bao gồm xác suất hoặc chỉ lấy “cam kết 10 ngày” sẽ che sự bất định. Nếu cách chia item, loại việc và điểm Done đổi, cần **xem lại SLE**.
+This is a **policy example**, not a universal rule. An SLE omitting probability or phrasing only "10-day commitment" hides uncertainty. Whenever slicing, work types, or Done change, **revisit the SLE**.
 
-Không được dùng SLE làm cách ép Developers hạ DoD hoặc đóng item trước khi kiểm thử.
+Never use SLE to pressure Developers into lowering DoD or closing items before testing.
 
-### 4.7. Lead time là một tên dễ lệch định nghĩa
+### 4.7. Lead Time Is Easily Misaligned Across Definitions
 
-Nhiều đội đo **lead time** từ lúc người dùng/khách hàng đặt yêu cầu đến lúc khả năng được giao. Một đội khác có thể dùng “lead time” từ commit tới production theo DevOps. Vì vậy cần ghi:
+Many teams measure **lead time** from user/customer request arrival until capability delivery. Another team uses "lead time" from commit to production per DevOps. Specify clearly:
 
 ~~~text
 LeadTime.Product:
-  start = yeu cau duoc chap nhan vao he thong
-  end   = kha nang duoc cung cap theo chinh sach
+  start = request accepted into system
+  end   = capability provided per policy
 
 LeadTime.Change:
-  start = thay doi ma duoc dua vao pipeline
-  end   = thay doi duoc deploy theo pham vi da cong bo
+  start = code change enters pipeline
+  end   = change deployed within published scope
 ~~~
 
-Không tự gộp hai định nghĩa vì đều mang tên “lead time”.
+Never lump both under one unlabeled "lead time."
 
-## 5. Kiểm tra thời gian và lịch sử trạng thái trước khi tính
+## 5. Auditing Time and State History Before Calculating
 
-Dữ liệu thời gian là nguồn sai lệch rất phổ biến vì công cụ hiển thị mốc ngày “có vẻ hiển nhiên” nhưng khác múi giờ, khác giai đoạn và khác cách chuyển trạng thái.
+Time fields frequently mislead because tools display dates that look obvious yet hide differing timezones, stages, and state habits.
 
-### 5.1. Múi giờ và giờ địa phương
+### 5.1. Timezones and Local Time
 
-Ví dụ:
+Example:
 
 ~~~text
 Started: 2026-05-04 23:00 UTC
 Done:    2026-05-05 01:00 UTC
-Cycle:   2 gio
+Cycle:   2 hours
 ~~~
 
-Nếu chuyển sang giờ Việt Nam (UTC+07:00), hai sự kiện thành **06:00** và **08:00 ngày 05/05**, vẫn cách nhau **2 giờ**. Nếu hệ thống tính theo phần ngày lịch mà không chuyển đúng múi giờ, nó có thể báo qua một ngày hoặc qua hai ngày khác nhau.
+Converted to Vietnam time (UTC+07:00), both events occur at **06:00** and **08:00 on 05/05**, still **2 hours** apart. Counting raw calendar-date strings without timezone conversion can falsely report spanning two days or one day inconsistently.
 
-**Kiểm tra:**
+**Checks:**
 
-- Lưu hoặc chuẩn hóa timestamp với timezone rõ.
-- Tính duration bằng **instant** hoặc mốc thời gian có offset đúng.
-- Khi gom theo “ngày”, công bố timezone hoạt động.
-- Không nhầm \`2026-05-04\` (date-only) với một timestamp chính xác tới giờ.
-- Chú ý quy tắc daylight saving nếu đội làm việc với những vùng có chuyển giờ; Việt Nam hiện không dùng DST nhưng hệ thống toàn cầu có thể gặp.
+- Store or normalize timestamps with explicit timezones.
+- Compute durations using **instants** or offset-aware timestamps.
+- When bucketing by "day," state the operational timezone.
+- Never confuse `2026-05-04` (date-only) with hour-accurate timestamps.
+- Watch daylight saving rules for global teams; Vietnam has no DST, though global tools may.
 
-### 5.2. Ngày lịch và ngày làm việc
+### 5.2. Calendar Days vs. Working Days
 
-Một item bắt đầu 16:00 thứ Sáu, Done 10:00 thứ Hai có:
+An item started Friday 16:00 and Done Monday 10:00 has:
 
-- **Thời gian lịch:** 66 giờ (nếu không có đổi giờ địa phương trong ví dụ).
-- **Thời gian theo giờ làm việc:** phụ thuộc lịch, ngày nghỉ, giờ làm của đội, có thể rất khác.
+- **Calendar duration:** 66 hours (assuming no DST transition).
+- **Working-hours duration:** depends on team schedule, holidays, and work hours—potentially very different.
 
-Vì vậy “cycle time 3 ngày” phải trả lời:
+So "cycle time 3 days" must answer:
 
-- Có bao gồm cuối tuần và ngày lễ không?
-- Thời gian waiting/block có được tính không?
-- Đội làm ca hoặc on-call có lịch khác nhau không?
+- Are weekends and holidays included?
+- Is waiting/blocked time included?
+- Do shift workers or on-call staff follow different calendars?
 
-Trong đo flow Kanban, việc dùng **elapsed calendar time** thường giúp nhìn cả thời gian chờ. Nếu đo **working time** riêng, nên đặt tên và công bố, không tự gọi tương đương cycle time đã định nghĩa khác.
+In Kanban flow tracking, **elapsed calendar time** keeps waiting visible. If measuring **working time** separately, name and disclose it rather than treating it as equivalent to differently defined cycle times.
 
-### 5.3. History thay vì chỉ đọc trạng thái hiện tại
+### 5.3. Transition History Instead of Current Status Alone
 
-Một bản ghi chỉ có cột \`status = Done\` không cho biết:
+A row showing only `status = Done` hides:
 
-- Item đã chuyển qua các bước nào?
-- Khi nào thực sự started?
-- Có reopen không?
-- Có bị chặn bao lâu?
-- Done theo phiên bản DoD nào?
+- Which stages the item traversed?
+- When did it genuinely start?
+- Was it reopened?
+- How long was it blocked?
+- Which DoD version governed it?
 
-Nên lưu/đọc **event history** hoặc dữ liệu được xây từ history với logic nhất quán, nhất là khi phân tích cycle time và blocked time. Nếu công cụ chỉ lưu snapshot cuối, cần công bố những phân tích không thể thực hiện đáng tin.
+Store/query **event history** or derived tables built consistently from history, especially for cycle time and blocked time. If a tool keeps only final snapshots, disclose which analyses cannot be run reliably.
 
-### 5.4. Reopen và việc tính hai lần
+### 5.4. Reopenings and Double Counting
 
-Giả sử:
+Suppose:
 
 ~~~text
-Ngày 01: Started
-Ngày 03: Done
-Ngày 04: Reopened vì thiếu kiểm thử
-Ngày 08: Done thật theo DoD
+Day 01: Started
+Day 03: Done
+Day 04: Reopened for missing tests
+Day 08: Genuinely Done per DoD
 ~~~
 
-Nếu tính hai lần Done là hai item hoàn tất, throughput bị tăng giả. Nếu lấy ngày 03 làm end, cycle time bỏ qua khoảng làm lại. Một chính sách có thể là **một item chỉ được tính Done tại lần hoàn tất cuối được xác nhận** trong vòng đời đang xét; khi cần phân tích lần đóng lại, dùng metric rework riêng. Quan trọng là **chính sách được công bố và áp dụng nhất quán**, đặc biệt khi lịch sử xuất hiện sau ngày chốt báo cáo.
+Counting two Done events as two completed items inflates throughput. Using day 03 as end drops rework time. One policy is **counting an item Done only at its final confirmed completion** in the lifecycle, tracking bounces via a separate rework metric. What matters is **a published, consistent policy**, especially when reopenings arrive after reporting cutoffs.
 
-### 5.5. Canceled, split, merged và parent-child
+### 5.5. Canceled, Split, Merged, and Parent-Child Items
 
-Trong Product Backlog refinement, một item lớn có thể được tách thành các lát cắt. Nếu dùng parent-child:
+During Product Backlog refinement, big items split into slices. When using parent-child links:
 
-- Không đếm **cả parent và tất cả children** như cùng một đơn vị throughput nếu chúng cùng đại diện một phần giá trị.
-- Không coi canceled là “Done” theo nghĩa giao phần mềm nếu canceled chỉ là bỏ yêu cầu.
-- Khi merge item, cần đối chiếu nguồn gốc và tránh đếm hai lần.
-- Nếu thay cách chia item, không so số lượng mà thiếu ghi nhận điểm gãy về granularity.
+- Never count **both parent and all children** in throughput if they represent the same value delivery.
+- Never count canceled as "Done" in software-delivery terms if it merely dropped a request.
+- When merging items, reconcile sources to prevent double counting.
+- When slicing habits change, never compare raw counts without flagging the granularity break.
 
-Đặc biệt, **tăng throughput do chia ticket nhỏ hơn** không tự là gian lận: lát cắt nhỏ có thể là cải tiến thực sự giúp phản hồi sớm. Nhưng kết luận phải là **“hệ thống hoàn tất nhiều item nhỏ hơn”**, không được tự nhảy sang **“năng suất tăng tương ứng”**.
+Notably, **higher throughput from slicing smaller** is not automatically cheating: smaller slices can be genuine progress toward early feedback. Still, conclude **"the system finished more smaller items,"** rather than jumping to **"productivity rose proportionally."**
 
-## 6. Điều kiện so sánh: hai con số phải nói về cùng một hiện tượng
+## 6. Comparability Conditions: Two Numbers Must Describe the Same Phenomenon
 
-Trong một báo cáo trước–sau, câu hỏi không chỉ là **“số nào lớn hơn?”** mà là **“hai số có đo đúng cùng thứ, trong điều kiện đủ tương đồng không?”**
+In before–after reports, ask not only **"which number is bigger?"** but **"do both numbers measure the exact same thing under sufficiently similar conditions?"**
 
-### 6.1. Mười hai điều kiện nên kiểm tra
+### 6.1. Twelve Conditions to Verify
 
-| Điều kiện | Câu hỏi trước khi so sánh | Hệ quả nếu bỏ |
+| Condition | Question before comparing | Consequence if ignored |
 |---|---|---|
-| **1. Cùng đối tượng đo** | Cả hai là PBI, bug hay task? | So số PBI với số subtask |
-| **2. Cùng ranh giới workflow** | Start/Done có cùng ý nghĩa? | Cycle time giảm vì cắt thời gian chờ ra ngoài |
-| **3. Cùng DoD/chất lượng** | Done có cùng điều kiện kiểm chứng? | Ticket Done tăng khi thực chất kiểm thử bị hoãn |
-| **4. Cùng đơn vị thời gian** | Giờ, ngày lịch hay ngày làm việc? | Sai kết luận vì đổi đơn vị |
-| **5. Cùng độ dài cửa sổ** | 4 tuần so 4 tuần hay một Sprint so một tháng? | Throughput tăng vì kỳ dài hơn |
-| **6. Cùng mức đầy đủ dữ liệu** | Tỷ lệ thiếu timestamp/sự kiện tương tự? | Đội ghi thiếu trông “nhanh” hơn |
-| **7. Cùng cấu trúc loại việc** | Tỷ lệ bug, feature, spike, incident có khác nhiều? | Mẫu đợt sau dễ hơn nhưng gọi là cải tiến |
-| **8. Cùng cách chia item** | Kích thước/granularity có đổi? | Nhiều ticket nhỏ bị xem là năng suất tăng |
-| **9. Cùng điều kiện năng lực** | Nhân sự, chuyên môn, môi trường, công cụ và phụ thuộc có thay đổi? | Gán hiệu quả cho một thực hành không phải nguyên nhân duy nhất |
-| **10. Cùng mùa vụ/mức tải** | Kỳ khai giảng, campaign, sự cố lớn có xuất hiện? | So tuần cao điểm với tuần bình thường |
-| **11. Cùng dân số/cohort** | Người dùng mới/cũ, web/mobile, khóa miễn phí/trả phí có khác? | Conversion thay vì do tính năng lại do cơ cấu người dùng |
-| **12. Cùng mức trưởng thành dữ liệu** | Event có đến muộn, item còn mở, người dùng chưa hết thời gian theo dõi? | Kỳ gần nhất bị đánh giá thấp/cao vì chưa đủ quan sát |
+| **1. Same measured object** | Both PBIs, bugs, or tasks? | Comparing PBIs against subtasks |
+| **2. Same workflow boundaries** | Do Start/Done mean the same thing? | Cycle time drops merely by excluding waits |
+| **3. Same DoD/quality** | Same verification criteria for Done? | Done tickets rise while testing gets deferred |
+| **4. Same time unit** | Hours, calendar days, or working days? | Wrong verdicts from unit swaps |
+| **5. Same window length** | 4 weeks vs. 4 weeks, or Sprint vs. month? | Throughput rises simply from longer window |
+| **6. Same data completeness** | Similar missing timestamp/event rates? | Team with missing logs looks "faster" |
+| **7. Same work-type mix** | Similar shares of bugs, features, spikes, incidents? | Easier batch later gets praised as improvement |
+| **8. Same item slicing** | Did item size/granularity shift? | More small tickets mistaken for higher productivity |
+| **9. Same capacity conditions** | Did staffing, skills, environments, tools, or dependencies shift? | Crediting one practice for unrelated gains |
+| **10. Same seasonality/load** | Term starts, campaigns, or major outages present? | Comparing peak week to quiet week |
+| **11. Same population/cohort** | New vs. old users, web vs. mobile, free vs. paid changed? | Conversion shifted by user mix, not feature |
+| **12. Same data maturity** | Late events, still-open items, immature follow-up windows? | Latest period looks artificially worse/better |
 
-Không phải mọi điều kiện phải **giống hệt** mới được so. Điều cần thiết là **biết sự khác biệt, phân tích tác động hoặc giới hạn kết luận**. Ví dụ nếu số người trong đội tăng từ bốn lên tám, có thể nói tổng throughput tăng, nhưng không tự kết luận mỗi cá nhân hiệu quả hơn.
+Conditions do not have to be **100% identical** to compare. What matters is **knowing differences, analyzing impacts, or bounding conclusions**. If team size doubled from four to eight, total throughput may rise without proving each individual got faster.
 
-### 6.2. So tuần lịch với Sprint
+### 6.2. Comparing Calendar Weeks With Sprints
 
-Ví dụ đội A làm Sprint hai tuần, đội B làm Kanban với dịch vụ liên tục.
+Team A runs two-week Sprints; Team B runs continuous Kanban.
 
-- Đội A báo **40 item/Sprint**.
-- Đội B báo **24 item/tuần**.
+- Team A reports **40 items/Sprint**.
+- Team B reports **24 items/week**.
 
-Không thể so 40 với 24 trực tiếp. Nếu hai tuần thực sự tương đương, đội A có throughput trung bình thô **20 item/tuần**. Nhưng vẫn còn khác về **định nghĩa item, DoD, loại việc và tải**. Đơn vị thống nhất là **điều kiện cần, không phải điều kiện đủ**.
+Never compare 40 against 24 directly. If two weeks are comparable, Team A averages roughly **20 items/week**. Even then, **item definitions, DoD, work mix, and load** may still differ. Matching units is **necessary, not sufficient**.
 
-### 6.3. Không so velocity story point giữa các đội
+### 6.3. Do Not Compare Story Point Velocity Across Teams
 
-Đội A báo 50 story points/Sprint, đội B báo 30 points/Sprint. Story points thường là thang ước lượng **tương đối và nội bộ**, phụ thuộc cách đội hiểu độ lớn/độ phức tạp và hiệu chỉnh qua thời gian. **50 > 30 không cho phép kết luận đội A năng suất hơn**.
+Team A reports 50 story points/Sprint; Team B reports 30 points/Sprint. Story points are **relative internal** estimates calibrated to each team's history. **50 > 30 never proves Team A is more productive.**
 
-Ngay cả trong cùng một đội, nếu thay thang ước lượng hoặc chia story, velocity có thể đổi mà không có thay đổi giá trị người dùng.
+Even inside one team, changing scales or slicing habits alters velocity without changing user value.
 
-**Dùng velocity đúng bối cảnh:** hỗ trợ một đội dự báo phạm vi theo lịch sử tương đối ổn định, kèm bất định; không dùng để thưởng/phạt cá nhân hoặc so đội khác như thước đo phổ quát.
+**Use velocity in context:** help one team forecast scope from relatively steady history with stated uncertainty; never use it for individual rewards/penalties or cross-team comparisons.
 
-### 6.4. Tỷ lệ cần cùng mẫu số
+### 6.4. Ratios Need Consistent Denominators
 
-Ví dụ hai Sprint:
+Suppose two Sprints show:
 
-| | Sprint trước | Sprint sau |
+| | Prior Sprint | Later Sprint |
 |---|---:|---:|
-| Lần thử thanh toán hợp lệ | 500 | 1.000 |
-| Lần thanh toán thành công | 450 | 850 |
-| Tỷ lệ thành công | 90% | 85% |
+| Valid payment attempts | 500 | 1,000 |
+| Successful payments | 450 | 850 |
+| Success rate | 90% | 85% |
 
-Số giao dịch thành công tăng từ 450 lên 850, nhưng **tỷ lệ thành công giảm** từ 90% còn 85%. Nếu chỉ nhìn số lượng thành công, kết luận “trải nghiệm thanh toán tốt hơn” là không đủ.
+Successful transactions climbed from 450 to 850, yet **success rate dropped** from 90% to 85%. Looking only at raw successes misses the drop.
 
-Ngược lại, nếu kỳ sau có thêm nhiều người mới, kênh khác hoặc loại giao dịch khó hơn, tỷ lệ giảm cũng chưa chứng minh **code xấu đi**. Phải phân nhóm theo điều kiện.
+Conversely, if the later period brought more newcomers, different channels, or harder transactions, the rate drop still does not prove **code got worse**. Segment by conditions.
 
-### 6.5. Cohort chưa có đủ thời gian quan sát
+### 6.5. Immature Cohorts Without Enough Observation Time
 
-Nhóm đo “tỷ lệ học viên vào bài trong 24 giờ sau ghi danh”. Báo cáo chốt vào 17:00 thứ Sáu nhưng vẫn đưa người vừa đăng ký lúc 16:58 vào mẫu số. Họ mới có **2 phút** để hoàn thành hành trình, chưa phải 24 giờ.
+A team measures "share of learners entering the first lesson within 24 hours of enrollment." Friday 17:00 cutoff includes someone enrolled at 16:58 in the denominator. They had **2 minutes**, not 24 hours.
 
-Cách xử lý:
+Mitigation:
 
-- Chỉ đưa vào cohort đánh giá **những lượt đã có đủ cửa sổ 24 giờ** tính từ thời điểm đủ điều kiện.
-- Hoặc dùng phương pháp phân tích dữ liệu theo thời gian với trường hợp chưa hoàn tất/censored phù hợp.
-- Công bố **thời điểm chốt và độ trễ dữ liệu**, tránh so cohort chưa trưởng thành với cohort đã đủ thời gian.
+- Include in evaluation cohorts **only records with a full 24-hour window** from eligibility.
+- Or apply appropriate time-to-event/censoring methods.
+- Disclose **cutoff timestamps and ingestion lags**, avoiding comparing immature cohorts against mature ones.
 
-Nếu loại người chưa đủ cửa sổ, phải làm theo một **quy tắc định trước và nhất quán**, không chọn sau khi nhìn kết quả.
+Exclude immature records under a **predefined, consistent rule**, never after peeking at results.
 
-### 6.6. So khối lượng theo giá trị không chỉ số ticket
+### 6.6. Comparing Volume by Value Rather Than Ticket Count
 
-Giả sử:
+Suppose:
 
 ~~~text
-Truoc:
+Before:
   1 user story = UI + API + DB + tests + DoD
-  8 stories Done -> 8 hanh vi tich hop duoc kiem chung
+  8 stories Done -> 8 verified integrated behaviors
 
-Sau:
-  Cung mot hanh vi duoc tach thanh 4 ticket UI/API/DB/Test
-  24 tickets Done -> co the chi lien quan 6 hanh vi
+After:
+  One behavior split into 4 UI/API/DB/Test tickets
+  24 tickets Done -> may cover only 6 behaviors
 ~~~
 
-Nếu hệ thống sau chỉ đếm ticket, kết luận throughput tăng từ 8 lên 24 **không phản ánh cùng đơn vị**. Tuy nhiên, nếu team thực sự giao sáu lát cắt nhỏ có phản hồi sớm hơn, điều đó vẫn có thể là cải tiến ở chiều **flow và feedback**. Hãy đo cả **item flow** lẫn **Increment/outcome**, không ép một con số trả lời mọi câu hỏi.
+Counting only tickets claims throughput tripled from 8 to 24 **across incompatible units**. Meanwhile, if the team truly delivered six smaller slices earning faster feedback, that may still improve **flow and feedback**. Track both **item flow** and **Increments/outcomes** rather than forcing one number to answer everything.
 
-## 7. Simpson's paradox: khi xu hướng tổng ngược với xu hướng từng nhóm
+## 7. Simpson's Paradox: When Aggregate Trends Reverse Subgroup Trends
 
-Một kết luận sai rất phổ biến là nhìn **tỷ lệ tổng** rồi bỏ qua sự thay đổi về **cơ cấu các nhóm**.
+A very common mistake is reading **aggregate rates** while ignoring shifts in **subgroup composition**.
 
-### 7.1. Ví dụ hai loại yêu cầu ghi danh
+### 7.1. Example: Two Enrollment Request Types
 
-Giả sử nhóm theo dõi tỷ lệ hoàn tất hợp lệ đối với:
+Suppose a team tracks valid completion rates for:
 
-- **Nhóm đơn giản:** ghi danh khóa miễn phí theo luồng ít bước.
-- **Nhóm phức tạp:** thanh toán khóa trả phí qua đối tác và xác nhận quyền.
+- **Simple requests:** free-course enrollment with few steps.
+- **Complex requests:** paid-course checkout via partner and permission checks.
 
-Số liệu giả định:
+Hypothetical figures:
 
-| Giai đoạn | Loại yêu cầu | Thành công | Tổng đủ điều kiện | Tỷ lệ |
+| Period | Request type | Successes | Total eligible | Rate |
 |---|---|---:|---:|---:|
-| **Trước** | Đơn giản | 90 | 100 | 90% |
-| **Trước** | Phức tạp | 20 | 100 | 20% |
-| **Sau** | Đơn giản | 19 | 20 | 95% |
-| **Sau** | Phức tạp | 45 | 180 | 25% |
+| **Before** | Simple | 90 | 100 | 90% |
+| **Before** | Complex | 20 | 100 | 20% |
+| **After** | Simple | 19 | 20 | 95% |
+| **After** | Complex | 45 | 180 | 25% |
 
-Trong **từng nhóm**, tỷ lệ đều tăng:
+Inside **each subgroup**, rates rose:
 
-- Đơn giản: **90% → 95%**.
-- Phức tạp: **20% → 25%**.
+- Simple: **90% → 95%**.
+- Complex: **20% → 25%**.
 
-Nhưng tổng lại là:
+Yet overall totals are:
 
 \[
-\text{Trước}=\frac{90+20}{100+100}=\frac{110}{200}=55\%
+\text{Before}=\frac{90+20}{100+100}=\frac{110}{200}=55\%
 \]
 
 \[
-\text{Sau}=\frac{19+45}{20+180}=\frac{64}{200}=32\%
+\text{After}=\frac{19+45}{20+180}=\frac{64}{200}=32\%
 \]
 
-Tỷ lệ tổng **giảm từ 55% xuống 32%**, dù cả hai nhóm riêng đều tốt lên. Lý do là giai đoạn sau có **nhiều yêu cầu phức tạp hơn** — 180/200 so với 100/200.
+Overall rate **fell from 55% to 32%**, even though both subgroups improved. The reason is the later period held **far more complex requests**—180/200 vs. 100/200.
 
-Hiện tượng này minh họa **Simpson's paradox**: xu hướng ở dữ liệu tổng có thể khác hoặc đảo chiều khi xét những phân nhóm có cơ cấu khác nhau.
+This illustrates **Simpson's paradox**: aggregate trends can diverge from or reverse subgroup trends when group weights shift.
 
-### 7.2. Kết luận nào được hỗ trợ?
+### 7.2. Which Conclusions Hold?
 
-**Đúng với dữ liệu giả định:**
+**Supported by the hypothetical data:**
 
-> “Tỷ lệ thành công trong từng phân nhóm được định nghĩa ở đây tăng, trong khi tỷ lệ tổng giảm vì cơ cấu chuyển mạnh về các yêu cầu khó hơn.”
+> "Success rates rose inside each defined subgroup, while the overall rate fell because request mix shifted heavily toward harder requests."
 
-**Chưa đủ căn cứ:**
+**Unsupported:**
 
-> “Code chắc chắn tốt hơn ở mọi tình huống, bất kể người dùng, thời gian và tải.”
+> "Code is definitely better in all cases regardless of users, time, or load."
 
-> “Sản phẩm sau chắc chắn xấu đi vì tỷ lệ tổng giảm.”
+> "The product definitely degraded because the overall rate dropped."
 
-Để suy luận về chất lượng, còn cần xem:
+To infer quality, also inspect:
 
-- Mỗi nhóm có thực sự **cùng tiêu chuẩn thành công** ở hai kỳ không?
-- Kỳ sau có người dùng mới, thiết bị khác, đối tác khác không?
-- Số mẫu nhóm đơn giản sau chỉ có **20**, nên mức 95% khá nhạy với một vài trường hợp.
-- Có dữ liệu event mất hoặc đếm trùng trong nhóm phức tạp không?
-- Có sự cố hoặc thay đổi sản phẩm nào khác đồng thời không?
+- Did each subgroup keep the **exact same success bar** across both periods?
+- Did the later period see new users, different devices, or different partners?
+- The later simple sample is only **20**, making 95% sensitive to a couple of cases.
+- Are events missing or duplicated in the complex group?
+- Did concurrent incidents or product changes occur?
 
-### 7.3. Chuẩn hóa cơ cấu minh họa
+### 7.3. Illustrative Mix Standardization
 
-Nếu muốn so theo **cùng trọng số giả định 50% đơn giản và 50% phức tạp**, có thể tính:
+To compare under an **illustrative fixed 50% simple / 50% complex mix**, compute:
 
 \[
-R_{\text{trước, chuẩn hóa}}=0{,}5\times90\%+0{,}5\times20\%=55\%
+R_{\text{before, standardized}}=0{,}5\times90\%+0{,}5\times20\%=55\%
 \]
 
 \[
-R_{\text{sau, chuẩn hóa}}=0{,}5\times95\%+0{,}5\times25\%=60\%
+R_{\text{after, standardized}}=0{,}5\times95\%+0{,}5\times25\%=60\%
 \]
 
-Khi cố định cơ cấu 50/50, tỷ lệ tăng **55% → 60%**. Đây là phép **standardization minh họa để tách ảnh hưởng cơ cấu**, không phải tuyên bố kết quả cho dân số thực. Trọng số phải được chọn và giải thích từ population mục tiêu, không tùy chỉnh để làm báo cáo đẹp.
+Holding weights 50/50 lifts the rate **55% → 60%**. This is **illustrative standardization to isolate mix shifts**, not a claim about real-world populations. Weights must reflect target populations upfront, never tuned to flatter reports.
 
-### 7.4. Áp dụng Simpson vào Agile flow metrics
+### 7.4. Applying Simpson's Insight to Agile Flow Metrics
 
-Không chỉ conversion mới gặp hiện tượng tương tự. Ví dụ:
+Conversion is not the only place this hits. For example:
 
-- Cycle time trong từng nhóm **bug nhỏ** và **feature tích hợp** đều cải thiện.
-- Nhưng tỷ lệ feature tích hợp ở kỳ sau tăng mạnh.
-- Cycle time tổng có thể tăng do nhiều item khó hơn.
+- Cycle time inside **small bugs** and **integration features** both improved.
+- Yet integration features surged as a share of work later.
+- Overall cycle time can rise due to harder item mix.
 
-Vì vậy, trước khi đánh giá một chính sách Kanban hoặc thay đổi năng lực đội:
+Therefore, before judging a Kanban policy or team capability:
 
-1. Phân loại các item theo **luồng, loại công việc và mức độ so sánh được**.
-2. Xem cả **tổng** và **theo nhóm**.
-3. Nêu cơ cấu mỗi nhóm theo thời gian.
-4. Nếu cần, dùng trọng số cố định với giả định được công bố.
-5. Không cắt dữ liệu thành quá nhiều nhóm nhỏ khiến mẫu thiếu đáng tin.
+1. Segment items by **flow, work type, and comparability**.
+2. Read both **aggregate** and **subgroup** views.
+3. Show mix shares over time.
+4. Use fixed-weight standardization with disclosed assumptions if needed.
+5. Avoid slicing into tiny subgroups where samples lose reliability.
 
-## 8. Selection bias, survivorship bias và các sai lệch khó thấy
+## 8. Selection Bias, Survivorship Bias, and Subtle Distortions
 
-### 8.1. Chỉ chọn item đã Done
+### 8.1. Selecting Only Done Items
 
-Đội khoe cycle time trung bình 3 ngày vì 15 item dễ Done. Nhưng 5 item quan trọng bị chặn đã 20–30 ngày.
+A team boasts 3-day average cycle time from 15 easy Done items while 5 critical blocked items sit at 20–30 days.
 
-Chỉ xem item Done có thể tạo **survivorship bias**: các item khó chưa hoàn tất bị bỏ khỏi bảng. **Cách khắc phục:** luôn đi kèm work item age, WIP/blocked và phân phối các item đang mở; cần nêu giới hạn khi chỉ tính cycle time của items Done.
+Viewing only Done items introduces **survivorship bias**: hard unfinished items vanish from the table. **Fix:** pair with work item age, WIP/blocked metrics, and open-item distributions; state limits whenever reporting Done-only cycle time.
 
-### 8.2. Chỉ dùng những user truy cập thành công
+### 8.2. Sampling Only Users Who Succeeded
 
-Nhóm khảo sát mức hài lòng chỉ trên người đã vào bài đầu. Những học viên gặp lỗi thanh toán và bỏ dở bị loại khỏi khảo sát. Điểm hài lòng có thể cao trong mẫu **đã vượt qua trở ngại**, nhưng không đại diện cho toàn bộ người bắt đầu ghi danh.
+A satisfaction survey reaches only learners who entered the first lesson. Learners blocked by payment errors who abandoned drop out of the sample. Scores look high among **survivors who cleared the hurdle**, failing to represent everyone starting enrollment.
 
-**Cách khắc phục:** nêu population mục tiêu, nhóm không phản hồi, các điểm rơi của funnel và khả năng tiếp cận nhóm bị lỗi.
+**Fix:** state target population, non-respondents, funnel drop-offs, and reach into errored groups.
 
-### 8.3. Thay đổi công cụ làm thay đổi “lượng lỗi”
+### 8.3. Tool Changes Shifting "Defect Counts"
 
-Sau khi bổ sung monitoring, đội phát hiện nhiều lỗi hơn. Không thể tự kết luận chất lượng xấu đi; một phần có thể do **khả năng phát hiện tốt hơn**.
+After adding monitoring, the team catches more bugs. You cannot automatically claim quality degraded; part reflects **better detection**.
 
-Ngược lại, nếu tắt kiểm tra hoặc khiến báo bug khó hơn, số lỗi ghi nhận giảm cũng không chứng minh chất lượng tốt lên.
+Conversely, disabling checks or making bug filing harder shrinks logged defects without improving quality.
 
-**Cách khắc phục:** ghi lại thay đổi cơ chế phát hiện, xét severity và ảnh hưởng người dùng, không tối ưu KPI số bug bằng cách che tín hiệu.
+**Fix:** annotate detection changes, track severity and user impact, never game bug KPIs by suppressing signals.
 
-### 8.4. Mẫu thuận tiện và nguồn phản hồi thiên lệch
+### 8.4. Convenience Samples and Skewed Feedback
 
-Ví dụ chỉ hỏi những học viên tham gia thử nghiệm chủ động, có thiết bị mới và mạng mạnh. Không nên tự suy luận kết quả cho học viên dùng thiết bị cũ hoặc kết nối yếu.
+Surveying only opt-in beta learners on new devices and fast fiber never generalizes to learners on older phones and weak connections.
 
-**Cách khắc phục:** phân biệt exploratory feedback với đại diện thống kê, nêu đối tượng và điều kiện thử, chọn bổ sung mẫu khi quyết định đòi hỏi.
+**Fix:** separate exploratory feedback from statistical representativeness, state subjects and conditions, and expand sampling when decisions require it.
 
-### 8.5. Dữ liệu đến muộn và việc chỉnh sửa quá khứ
+### 8.5. Late-Arriving Data and Quietly Rewriting History
 
-Một hệ thống analytics có sự kiện phát sinh ngày 10 nhưng chỉ nhận được ngày 12. Nếu dashboard dùng timestamp nhận dữ liệu thay timestamp sự kiện, sự kiện có thể bị tính vào kỳ sai.
+An analytics pipeline logs an event on day 10 that arrives day 12. Dashboards grouping by ingestion timestamp assign it to the wrong period.
 
-Ngoài ra, một PBI được reopen sau ngày báo cáo có thể thay đổi cách hiểu Done của kỳ trước. Cần quyết định:
+Moreover, reopening a PBI post-cutoff shifts past Done views. Decide:
 
-- Dùng **event time** hay **ingestion time** cho phép đo?
-- Có một thời điểm **data cutoff** để chốt báo cáo không?
-- Cho phép **restatement** (tính lại số kỳ cũ) hay đóng băng và ghi điều chỉnh riêng?
-- Nếu dữ liệu thay đổi, ai được thông báo và phiên bản nào dùng cho quyết định?
+- Use **event time** or **ingestion time**?
+- Is there a **data cutoff** locking reports?
+- Allow **restatements** of prior periods or freeze and log adjustments separately?
+- When numbers change, who gets notified and which version governs decisions?
 
-Không có một quy tắc duy nhất; điều cần là **nhất quán và truy vết được**.
+No single rule fits all; what matters is **consistency and traceability**.
 
-## 9. Biến động ngẫu nhiên, kích thước mẫu và giới hạn suy luận
+## 9. Random Noise, Sample Size, and Inference Limits
 
-Đội thường nhìn một Sprint rồi tuyên bố “quy trình mới làm cycle time giảm 20%”. Nhưng Agile metrics có biến động do loại item, con người, môi trường, chờ đợi, tải và ngẫu nhiên. Cần phân biệt **tín hiệu có ý nghĩa** với dao động thông thường.
+Teams often watch one Sprint and declare "the new process cut cycle time by 20%." Yet Agile metrics fluctuate with item types, people, environments, queues, load, and chance. Separate **meaningful signals** from normal noise.
 
-### 9.1. Mẫu nhỏ rất nhạy
+### 9.1. Small Samples Are Very Sensitive
 
-Giả sử một nhóm có đúng **10 người dùng thử**, trong đó 9 hoàn tất tác vụ:
+Suppose a trial has just **10 pilot users**, of whom 9 finish the task:
 
 \[
 \text{Completion}=9/10=90\%
 \]
 
-Chỉ cần **một người** không hoàn tất, tỷ lệ thành:
+If just **one person** fails, the rate becomes:
 
 \[
 8/10=80\%
 \]
 
-Chênh lệch **10 điểm phần trăm** xuất hiện chỉ từ một quan sát. Nếu kết luận mọi người dùng tương lai sẽ đạt 90%, độ chắc chắn bị phóng đại. Cần xem quy mô, cách chọn mẫu, chất lượng tracking, điều kiện dùng và mức tác động.
+A **10-percentage-point** swing comes from one single observation. Concluding future users will hit 90% exaggerates certainty. Weigh sample size, sampling method, tracking quality, usage conditions, and effect size.
 
-### 9.2. Trend qua nhiều kỳ tốt hơn một điểm
+### 9.2. Multi-Period Trends Beat Single Points
 
-Ví dụ throughput theo tuần:
+Weekly throughput example:
 
 ~~~text
-Tuần:       W1 W2 W3 W4 W5 W6 W7 W8
-Throughput:  9 13 11  8 12 10 14  9
+Week:        W1 W2 W3 W4 W5 W6 W7 W8
+Throughput:   9 13 11  8 12 10 14  9
 ~~~
 
-Từ W4 lên W5 là 8 → 12, tăng 50% trong một tuần, nhưng chuỗi dài hơn cho thấy dao động 8–14 item/tuần. **Chỉ một bước tăng chưa chứng minh hệ thống được cải thiện bền vững**.
+From W4 to W5 is 8 → 12, a 50% one-week jump, yet the longer series fluctuates normally between 8 and 14 items/week. **One jump does not prove sustainable system improvement.**
 
-Đội có thể dùng run chart, control chart khi điều kiện phù hợp, so phân phối và quan sát đủ nhiều kỳ; cần chú thích khi policy, DoD, công cụ hoặc loại item đổi.
+Teams can use run charts, control charts when conditions hold, compare distributions, and observe enough periods—annotating policy, DoD, tool, or item-mix changes.
 
-### 9.3. Khoảng bất định và percentile
+### 9.3. Uncertainty Intervals and Percentiles
 
-Khi báo tỷ lệ thành công hoặc quantile cycle time, có thể cần:
+When reporting completion rates or cycle time quantiles, consider:
 
-- Quy mô mẫu và khoảng thời gian.
-- Phân phối/biến động theo kỳ.
-- Khoảng tin cậy hoặc bootstrap nếu phù hợp với giả định dữ liệu.
-- Phân loại item/cohort.
-- Mức độ tương quan giữa các quan sát (ví dụ cùng một người thử nhiều lần).
+- Sample size and observation span.
+- Distribution/period-to-period spread.
+- Confidence intervals or bootstrap if data assumptions hold.
+- Item/cohort segmentation.
+- Dependence across observations (e.g., one user retrying multiple times).
 
-**Không bắt buộc tính một khoảng tin cậy cho mọi stand-up.** Nhưng nếu kết quả được dùng cho quyết định lớn, cần tránh trình bày một ước lượng mỏng manh như sự thật chính xác.
+**You do not need confidence intervals at every stand-up.** Yet for high-stakes decisions, avoid presenting fragile estimates as exact truth.
 
-### 9.4. So sánh nhiều chỉ số làm tăng nguy cơ chọn “điểm sáng”
+### 9.4. Checking Many Metrics Raises Cherry-Picking Risk
 
-Nếu dashboard có 40 chỉ số, đôi khi một số sẽ biến động mạnh **chỉ do ngẫu nhiên**. Sau đó đội chỉ chọn con số tốt nhất để chứng minh một thực hành có ích là một dạng **cherry-picking**.
+Watching 40 dashboard KPIs guarantees some will spike **purely by chance**. Picking the best-looking number afterward to prove a practice worked is **cherry-picking**.
 
-**Cách giảm:** xác định trước một vài chỉ số chính và guardrails gắn với giả thuyết; báo cả tín hiệu trái chiều, không chỉ biểu đồ được chọn sau khi thấy kết quả.
+**Mitigation:** pre-specify a few primary metrics and guardrails tied to hypotheses; report unfavorable signals alongside favorable ones.
 
-### 9.5. Mùa vụ và sự kiện bất thường
+### 9.5. Seasonality and Unusual Events
 
-Nền tảng học trực tuyến có thể có:
+Online learning platforms face:
 
-- **Cao điểm khai giảng:** lượng đăng ký/khắc phục giao dịch tăng.
-- **Chiến dịch marketing:** nhiều người dùng mới, hành vi khác nhóm cũ.
-- **Tuần nghỉ lễ:** năng lực team, đối tác và lịch phản hồi thay đổi.
-- **Sự cố đối tác:** cycle time, availability và ticket khẩn tăng.
-- **Release lớn/migration:** công việc không giống chu kỳ bình thường.
+- **Term-start peaks:** surging enrollments and payment edge cases.
+- **Marketing campaigns:** influx of new users behaving differently from regulars.
+- **Holiday weeks:** team capacity, partners, and response schedules shift.
+- **Partner outages:** cycle time, availability, and urgent tickets spike.
+- **Major releases/migrations:** work deviates from normal cycles.
 
-Khi so sánh trước–sau, ghi các biến cố và thử xem cùng mùa/cùng loại việc/cùng điều kiện nếu có. Không mặc định tuần nào cũng đại diện cho tuần khác.
+When comparing before–after, log these events and match seasons/work types/conditions where possible. Never assume every week represents every other week.
 
-## 10. Tương quan, nguyên nhân và thử nghiệm cải tiến
+## 10. Correlation, Causality, and Improvement Experiments
 
-Một chỉ số thay đổi **sau** khi áp dụng thực hành mới không tự chứng minh **vì** thực hành đó.
+A metric shifting **after** adopting a new practice does not prove it shifted **because of** that practice.
 
-### 10.1. Những thay đổi đồng thời thường bị bỏ sót
+### 10.1. Concurrent Changes Frequently Overlooked
 
-Giả sử trong một tháng, đội:
+Suppose in one month a team:
 
-- Áp dụng WIP limits.
-- Nâng cấp CI để giảm thời gian chờ build.
-- Thêm một Developer giàu kinh nghiệm.
-- Loại bỏ một phụ thuộc API đã gây lỗi nhiều lần.
-- Chuyển từ các feature tích hợp lớn sang chỉnh sửa nội dung nhỏ.
+- Applies WIP limits.
+- Upgrades CI to cut build waits.
+- Adds a senior Developer.
+- Drops a flaky external API dependency.
+- Shifts from big integration features to small content edits.
 
-Cycle time giảm. **WIP limits có thể đóng góp**, nhưng dữ liệu trước–sau thuần túy không tách riêng được ảnh hưởng của từng thay đổi.
+Cycle time falls. **WIP limits may have helped**, yet raw before–after data cannot isolate each factor's share.
 
-**Kết luận phù hợp:** “Nhóm thay đổi nhiều điều và quan sát cycle time giảm; cần phân tích loại việc, WIP, độ trễ CI và phụ thuộc trước khi khẳng định phần đóng góp của từng cơ chế.”
+**Measured conclusion:** "The team changed multiple factors and observed cycle time drop; inspect work types, WIP, CI latency, and dependencies before crediting any single mechanism."
 
-### 10.2. Ba mức độ kết luận nên dùng
+### 10.2. Three Levels of Conclusion to Use
 
-| Mức | Ví dụ câu nói | Bằng chứng cần có |
+| Level | Example phrasing | Required evidence |
 |---|---|---|
-| **Mô tả** | “Median cycle time của các item Done giảm từ 8 còn 6 ngày theo định nghĩa hiện tại.” | Dữ liệu được kiểm tra, phép đo đúng |
-| **So sánh có điều kiện** | “Các PBI tương đồng giảm median cycle time trong ba kỳ sau thay đổi, không thấy chất lượng giảm theo chỉ số đang theo dõi.” | Cùng định nghĩa, phân nhóm, đủ kỳ, guardrails |
-| **Suy luận nguyên nhân** | “Giảm WIP đã góp phần làm cycle time thấp hơn.” | Thiết kế kiểm chứng tác động và loại bớt lời giải thích thay thế |
+| **Descriptive** | "Median cycle time of Done items dropped from 8 to 6 days under current definitions." | Audited data, accurate calculation |
+| **Conditional comparison** | "Comparable PBIs saw lower median cycle time over three post-change periods with no observed quality drop." | Same definition, segmentation, enough periods, guardrails |
+| **Causal inference** | "Lowering WIP contributed to shorter cycle time." | Impact-testing design ruling out alternative explanations |
 
-Không cần mọi retrospective phải chứng minh nhân quả ở mức nghiên cứu khoa học, nhưng phải **nói đúng mức chắc chắn** để tránh quyết định sai.
+Not every retrospective needs academic-grade causal proof, yet **calibrate claims to certainty** to avoid misguided decisions.
 
-### 10.3. Thử nghiệm có kiểm soát khi khả thi
+### 10.3. Controlled Trials When Feasible
 
-Nếu sản phẩm và an toàn cho phép, đội có thể thử:
+Where product and safety permit, teams can run:
 
-- **A/B testing** cho trải nghiệm người dùng, với phân bổ hợp lý và metric được định nghĩa trước.
-- **Phát hành theo cohort** để quan sát phản hồi và giảm ảnh hưởng.
-- **Thử một workflow policy** trong phạm vi dịch vụ đủ độc lập, theo dõi trước–sau có đối chứng phù hợp nếu có.
-- **Interrupted time series** hoặc run chart với chú thích sự kiện thay đổi.
+- **A/B testing** on user experiences with proper assignment and pre-defined metrics.
+- **Cohort rollouts** to inspect feedback while limiting blast radius.
+- **Policy trials** inside sufficiently independent service flows, using matched comparison groups if available.
+- **Interrupted time series** or annotated run charts marking change events.
 
-Cần cẩn trọng:
+Stay alert to pitfalls:
 
-- Đội và người dùng có thể không độc lập, tạo ảnh hưởng chéo.
-- Thời gian quan sát quá ngắn và dữ liệu quá ít không đủ kết luận.
-- Một lỗi an toàn không được đem A/B trên người dùng thật chỉ để lấy số.
-- Thay metric sau khi nhìn kết quả có thể tạo thiên lệch.
-- Thử nghiệm không tự khắc phục lỗi chất lượng dữ liệu.
+- Teams and users may spill over, breaking independence.
+- Short windows and tiny samples prove little.
+- Never A/B test withholding security fixes from real users just for numbers.
+- Swapping metrics after seeing results biases conclusions.
+- Trials cannot fix broken source data.
 
-### 10.4. Không có đối chứng vẫn có thể học, nhưng phải khiêm tốn
+### 10.4. Learning Without Controls Requires Humility
 
-Một đội nhỏ có thể không thể chạy A/B hoặc giữ một nhóm đối chứng. Họ vẫn có thể:
+Small teams often cannot run A/B tests or keep control groups. They can still:
 
-1. Nêu **giả thuyết** cụ thể trước khi thay đổi.
-2. Chọn một số tín hiệu chính và guardrails.
-3. Ghi đường cơ sở với định nghĩa nhất quán.
-4. Thực hiện thay đổi trong phạm vi nhỏ.
-5. Quan sát đủ kỳ so sánh.
-6. Tìm lời giải thích thay thế.
-7. Quyết định giữ/sửa/dừng và công bố bất định.
+1. State a specific **hypothesis** upfront.
+2. Pick a few primary signals and guardrails.
+3. Log baselines under consistent definitions.
+4. Apply changes in a small scope.
+5. Observe enough comparable periods.
+6. Hunt for alternative explanations.
+7. Decide keep/revise/stop while disclosing uncertainty.
 
-Đây là **học theo dữ liệu**, không phải phép chứng minh chắc chắn.
+This is **evidence-informed learning**, not ironclad proof.
 
-## 11. Đừng bỏ chất lượng và outcome để đổi lấy một số flow đẹp
+## 11. Never Trade Quality and Outcomes for Pretty Flow Numbers
 
-Nếu mục tiêu là giao phần mềm hữu ích và đáng tin, một cải tiến flow chỉ thực sự có ý nghĩa khi **không làm xấu các điều kiện quan trọng khác**.
+If the goal is reliable, useful software, a flow gain counts only when **other critical criteria stay healthy**.
 
-### 11.1. Bộ chỉ số cân bằng
+### 11.1. Balanced Metric Set
 
-| Nhóm | Tín hiệu có thể xem | Câu hỏi |
+| Group | Candidate signals | Question |
 |---|---|---|
-| **Flow** | WIP, throughput, work item age, cycle time, SLE | Công việc đi đến Done thế nào? |
-| **Chất lượng** | DoD đạt, lỗi hồi quy, sự cố sau release, kiểm chứng bảo mật | Done có đáng tin và an toàn không? |
-| **Outcome người dùng** | Tỷ lệ học viên vào bài đầu, lỗi tác vụ, phản hồi hỗ trợ | Sản phẩm có giải quyết vấn đề thực không? |
-| **Năng lực duy trì** | CI reliability, thời gian sửa lỗi, mức công việc khẩn, tải nhân sự | Đội có thể tiếp tục cải tiến bền vững không? |
-| **Bằng chứng dữ liệu** | Missing rate, duplicate rate, data freshness, metric version | Số liệu có đáng tin để ra quyết định không? |
+| **Flow** | WIP, throughput, work item age, cycle time, SLE | How does work reach Done? |
+| **Quality** | DoD compliance, regressions, post-release incidents, security checks | Is Done trustworthy and safe? |
+| **User outcome** | First-lesson start rate, task errors, support feedback | Does the product solve real problems? |
+| **Sustainability** | CI reliability, bug-fix time, urgent load, team strain | Can the team sustain improvement? |
+| **Data evidence** | Missing rate, duplicate rate, data freshness, metric version | Is data trustworthy enough to act? |
 
-Không nên cộng năm nhóm này thành một “Agile score 86/100” nếu không có mô hình được kiểm chứng. Một lỗi phân quyền nghiêm trọng **không thể được bù** bằng throughput cao.
+Never collapse all five into an arbitrary "Agile score 86/100" without validated models. One severe permission breach **cannot be offset** by high throughput.
 
-### 11.2. Guardrails là điều kiện quyết định
+### 11.2. Guardrails Are Decisive Boundaries
 
-Ví dụ nhóm thử chia story nhỏ hơn để giảm cycle time, nhưng:
+Suppose a team splits stories smaller to cut cycle time, yet:
 
-- Nếu các story nhỏ chỉ kết thúc ở UI chưa tích hợp, kết quả chưa đạt DoD.
-- Nếu số ticket tăng nhưng người dùng vẫn không vào được bài, output chưa thể hiện outcome.
-- Nếu bảo mật bị giảm để đẩy nhanh completion, không gọi đó là cải tiến.
-- Nếu công việc bị hủy được tính Done, throughput không còn cùng ý nghĩa.
+- Small stories stop at unintegrated UI—failing DoD.
+- Ticket count jumps while learners still fail to open lessons—output without outcome.
+- Security checks get trimmed for speed—never call that improvement.
+- Canceled work counts as Done—throughput loses meaning.
 
-**Guardrails** có thể gồm DoD, tính toàn vẹn dữ liệu, bảo mật, chất lượng kiểm thử, độ tin cậy release, quyền người dùng và nhịp làm việc bền vững.
+**Guardrails** span DoD, data integrity, security, test quality, release reliability, user permissions, and sustainable pace.
 
-### 11.3. Phân biệt chuyển việc qua cột với tạo Increment
+### 11.3. Distinguish Moving Board Cards From Creating Increments
 
-Trong Scrum, Product Backlog Item chưa đạt **Definition of Done** không thuộc Increment. Một bảng Kanban có thể ghi Done ở ranh giới dịch vụ khác nhau, nên muốn nối số item flow với Increment cần kiểm tra **ranh giới đó có bao gồm yêu cầu chất lượng hay không**.
+In Scrum, a Product Backlog Item failing the **Definition of Done** does not enter the Increment. A Kanban board may place Done at different service edges, so linking flow counts to Increments requires checking **whether that edge enforces quality bars**.
 
-Không phải mọi task nội bộ đều phải là PBI hay Increment độc lập; các thước đo cần giữ đúng đơn vị:
+Not every internal task is a standalone PBI or Increment; keep units clear:
 
-- **Task completion:** việc kỹ thuật/hoạt động đã xong.
-- **PBI completed:** hạng mục backlog đã đáp ứng điều kiện được chọn, trong Scrum cần đạt DoD để thuộc Increment.
-- **Increment/release:** phần sản phẩm có thể sử dụng theo chuẩn và điều kiện phát hành.
-- **Outcome:** người dùng đạt kết quả thực trong bối cảnh sử dụng.
+- **Task completion:** technical/activity step finished.
+- **PBI completed:** backlog item met chosen bar—in Scrum, DoD to join Increment.
+- **Increment/release:** usable product slice meeting standards and release criteria.
+- **Outcome:** users achieve real results in actual usage.
 
-So số task Done của đội này với Increment của đội khác là **so khác đối tượng**.
+Comparing one team's Done tasks to another's Increments **compares apples to oranges**.
 
-## 12. Quy trình kiểm tra dữ liệu trước khi vẽ biểu đồ
+## 12. Data Audit Workflow Before Plotting Charts
 
-Một báo cáo flow metric có thể được tạo bằng SQL, notebook, spreadsheet hoặc dashboard tool. Công cụ không thay thế **kỷ luật định nghĩa và kiểm tra**.
+Flow metric reports come from SQL, notebooks, spreadsheets, or BI tools. Tooling never replaces **definitional discipline and auditing**.
 
-### 12.1. Bản ghi tối thiểu cho một work item
+### 12.1. Minimal Analytical Record for a Work Item
 
-Một bảng phân tích minh họa có thể có:
+An illustrative analytics table might hold:
 
-| Trường | Chức năng |
+| Field | Function |
 |---|---|
-| \`item_id\` | Định danh ổn định để không đếm trùng |
-| \`work_type\` | Bug, feature/PBI, incident, spike... |
-| \`workflow_version\` | Phiên bản trạng thái và ranh giới áp dụng |
-| \`created_at\` | Lúc yêu cầu được tạo; không tự là started |
-| \`started_at\` | Lúc item thực sự bước vào WIP |
-| \`done_at\` | Lúc đạt điều kiện Done của workflow |
-| \`status_at_cutoff\` | Trạng thái tại thời điểm chốt dữ liệu |
-| \`reopened_count\` | Số lần mở lại theo chính sách |
-| \`parent_id\` | Quan hệ phân nhỏ/gộp để phát hiện đếm trùng |
-| \`service_id\` | Dòng giá trị/dịch vụ thuộc phạm vi đo |
-| \`blocked_flag\` hoặc blocked events | Trạng thái điểm chặn/độ tuổi liên quan |
-| \`data_version\` | Nguồn và lần xây dữ liệu phân tích |
+| `item_id` | Stable identifier preventing double counting |
+| `work_type` | Bug, feature/PBI, incident, spike... |
+| `workflow_version` | Active state and boundary version |
+| `created_at` | Request creation time; not automatically `started` |
+| `started_at` | Timestamp item genuinely entered WIP |
+| `done_at` | Timestamp meeting workflow Done bar |
+| `status_at_cutoff` | Status at data-freeze timestamp |
+| `reopened_count` | Count of reopenings per policy |
+| `parent_id` | Split/merge lineage to catch double counting |
+| `service_id` | Value stream/service in scope |
+| `blocked_flag` or blocked events | Blocker/aging state info |
+| `data_version` | Source and analytics build version |
 
-Nếu dữ liệu nguồn là event log, bảng này nên được **suy ra theo chính sách lịch sử** thay vì tự ý chọn timestamp ngẫu nhiên.
+When sourced from event logs, derive this table via **deterministic history rules** rather than arbitrary timestamps.
 
-### 12.2. Một bộ dữ liệu nhỏ để phát hiện lỗi
+### 12.2. Small Dataset to Spot Errors
 
-Giả sử dashboard lấy các record sau, với \`cutoff\` là một thời điểm đã thống nhất:
+Suppose a dashboard pulls these records at an agreed `cutoff`:
 
-| ID | Type | Started | Done | Status | Ghi chú |
+| ID | Type | Started | Done | Status | Notes |
 |---|---|---|---|---|---|
-| F-01 | Feature | Ngày 01 | Ngày 04 | Done | Đạt DoD |
-| F-02 | Feature | Ngày 02 | Ngày 05 | Done | Đạt DoD |
-| F-03 | Feature | Ngày 03 | — | Blocked | Vẫn trong WIP |
-| F-04 | Feature | — | Ngày 06 | Done | Thiếu start |
-| F-04 | Feature | — | Ngày 06 | Done | Dữ liệu trùng bản ghi |
-| F-05 | Feature | Ngày 07 | Ngày 06 | Done | Thời gian không hợp lệ |
-| B-01 | Bug | Ngày 04 | Ngày 05 | Canceled | Không phải Done chức năng |
+| F-01 | Feature | Day 01 | Day 04 | Done | Met DoD |
+| F-02 | Feature | Day 02 | Day 05 | Done | Met DoD |
+| F-03 | Feature | Day 03 | — | Blocked | Still in WIP |
+| F-04 | Feature | — | Day 06 | Done | Missing start |
+| F-04 | Feature | — | Day 06 | Done | Duplicate row |
+| F-05 | Feature | Day 07 | Day 06 | Done | Invalid order |
+| B-01 | Bug | Day 04 | Day 05 | Canceled | Not functional Done |
 
-Trước khi tính:
+Before computing:
 
-- **F-04** không thể cho cycle time đáng tin vì thiếu start và xuất hiện trùng.
-- **F-05** cần điều tra thứ tự timestamp hoặc timezone; không lấy duration âm.
-- **F-03** cần hiện trong WIP và work item age.
-- **B-01** không được tự tính throughput nếu chỉ là canceled.
-- **F-01/F-02** có thể được tính khi ranh giới ngày và DoD đã xác nhận.
+- **F-04** lacks valid cycle time (missing start and duplicated).
+- **F-05** needs timestamp/timezone audit; never include negative durations.
+- **F-03** belongs in WIP and work item age.
+- **B-01** must not inflate functional throughput if canceled.
+- **F-01/F-02** count once date boundaries and DoD are confirmed.
 
-**Không nên chỉ xóa mọi hàng “xấu” rồi báo kết quả tốt hơn.** Cần biết dữ liệu xấu tập trung ở loại công việc nào, vì nếu các item khó thường thiếu timestamp thì kết quả còn lại sẽ thiên lệch.
+**Never delete all "bad" rows blindly and report prettier averages.** Check which work types hold missing timestamps, because if complex items lack starts, remaining averages bias low.
 
-### 12.3. Một số phép kiểm tra tự động đơn giản
+### 12.3. Simple Automated Data Checks
 
-Ví dụ SQL minh họa trên bảng phân tích \`work_item_fact\`:
+Illustrative SQL against an analytical table `work_item_fact`:
 
 ~~~sql
--- 1. Kiem tra trung ID trong bang mong doi mot dong moi item.
+-- 1. Check duplicate IDs in a table expecting one row per item.
 SELECT item_id, COUNT(*) AS n
 FROM work_item_fact
 GROUP BY item_id
 HAVING COUNT(*) > 1;
 
--- 2. Tim item Done thieu moc thoi gian de tinh cycle time.
+-- 2. Find Done items missing timestamps needed for cycle time.
 SELECT item_id, work_type, started_at, done_at
 FROM work_item_fact
 WHERE status_at_cutoff = 'Done'
   AND (started_at IS NULL OR done_at IS NULL);
 
--- 3. Tim duration nguoc thu tu.
+-- 3. Find inverted durations.
 SELECT item_id, started_at, done_at
 FROM work_item_fact
 WHERE started_at IS NOT NULL
   AND done_at IS NOT NULL
   AND done_at < started_at;
 
--- 4. Kiem tra work_type bi thieu theo tung workflow.
+-- 4. Check missing work_type across workflows.
 SELECT workflow_version, work_type, COUNT(*) AS n
 FROM work_item_fact
 GROUP BY workflow_version, work_type
 ORDER BY workflow_version, work_type;
 ~~~
 
-**Lưu ý:** đây là SQL minh họa để người học hình dung kiểm tra dữ liệu; tên bảng/trường là giả định, không phải truy vấn dùng trực tiếp cho mọi tool. Nếu bảng chứa nhiều event cho một item, truy vấn đầu tiên không tự chứng minh lỗi: cần xây bảng **một item một dòng tại cutoff** hoặc truy vấn sự kiện với khóa phù hợp.
+**Note:** this illustrative SQL teaches data checks; table/column names are hypothetical and not plug-and-play for every tool. If a table holds multiple events per item, query 1 alone doesn't prove error—build a **one-row-per-item-at-cutoff** view or query events with appropriate keys.
 
-### 12.4. Đối chiếu nguồn dữ liệu khác nhau
+### 12.4. Reconciling Disparate Data Sources
 
-Đừng giả định trạng thái \`Done\` trong issue tool luôn có cùng nghĩa với:
+Never assume `Done` in an issue tracker equals:
 
 - Pull request merged.
 - CI checks passed.
-- Increment đáp ứng Definition of Done.
-- Tính năng đã được deploy.
-- Người dùng đã có quyền sử dụng.
+- Increment meets Definition of Done.
+- Feature deployed.
+- Users hold access.
 
-Các sự kiện khác nhau là **các mốc khác nhau**. Một bản ghi đối chiếu có thể:
+Different events mark **different milestones**. A reconciliation check might look like:
 
 ~~~text
 ITEM F-21:
   Ticket: Done 2026-05-07
   Pull Request: Merged 2026-05-06
   CI: Integration test fail 2026-05-07
-  DoD evidence: chua day du
-  Release: chua co
+  DoD evidence: incomplete
+  Release: none
 
-KET LUAN:
-  Khong tu coi ticket Done la Increment dat DoD.
-  Can kiem tra quy tac workflow va chinh sua/chu thich.
+CONCLUSION:
+  Do not treat ticket Done as a DoD-compliant Increment.
+  Check workflow rules and correct/annotate.
 ~~~
 
-Không phải mỗi PBI phải phát hành riêng ngay sau DoD; trong Scrum, Increment có thể đạt DoD mà chưa được phát hành. Cần phân biệt **Done**, **released** và **outcome** theo đúng mục tiêu đo.
+Not every PBI must ship standalone right after DoD; in Scrum, Increments can meet DoD before release. Keep **Done**, **released**, and **outcome** distinct per measurement goal.
 
-### 12.5. Phân biệt sự kiện đến muộn với thông tin được sửa
+### 12.5. Late-Arriving Events vs. Retroactive Corrections
 
-Một ETL pipeline có thể cập nhật sự kiện của tuần cũ sau khi chốt báo cáo. Đội có thể chọn:
+An ETL pipeline may receive last week's events after report cutoff. Teams choose:
 
-- **Số liệu as-of cutoff:** báo trạng thái được biết ở ngày chốt, giữ nguyên phiên bản để truy vết.
-- **Số liệu restated:** tính lại lịch sử khi biết event mới, gắn version và giải thích chênh lệch.
+- **As-of cutoff figures:** report state known at cutoff, keeping immutable snapshots for auditability.
+- **Restated figures:** recompute history once late events arrive, bumping version and explaining deltas.
 
-Chính sách nào cũng có công dụng; điều sai là **thay đổi số lịch sử im lặng** rồi dùng nó để chứng minh một quyết định trước đó là chính xác.
+Either policy works; what is wrong is **silently altering past numbers** to retroactively justify earlier decisions.
 
-### 12.6. Kiểm tra tính hợp lệ của metric pipeline bằng test
+### 12.6. Testing the Metric Pipeline Itself
 
-Một số test minh họa:
+Illustrative pipeline tests:
 
 ~~~text
 TEST-A:
-  Given item Started roi Done
+  Given item Started then Done
   Then throughput = 1, cycle time = Done - Started
 
 TEST-B:
-  Given item Started roi Blocked nhung chua Done
-  Then throughput = 0, WIP van bao gom item, Age van tang
+  Given item Started then Blocked and not Done
+  Then throughput = 0, WIP includes item, Age keeps climbing
 
 TEST-C:
-  Given mot event Done bi gui lap cung event_id
-  Then throughput khong tang hai lan
+  Given duplicate Done event with identical event_id
+  Then throughput increments only once
 
 TEST-D:
-  Given item Done roi Reopened vi khong dat DoD
-  Then chinh sach rework va Done cuoi duoc ap dung nhat quan
+  Given item Done then Reopened for missing DoD
+  Then rework and final Done policy apply consistently
 
 TEST-E:
   Given completed_at < started_at
-  Then ban ghi bi danh dau can kiem tra, khong tinh duration am
+  Then record flagged for audit, no negative duration computed
 
 TEST-F:
-  Given workflow_version doi start/end
-  Then bao cao phan biet metric version, khong noi chuoi sai
+  Given workflow_version changed start/end
+  Then report separates metric versions, never splices series
 ~~~
 
-Chất lượng của **pipeline đo lường** cũng phải được kiểm tra. Nếu metrics được tự động hóa nhưng SQL sai, cả tổ chức có thể ra quyết định dựa trên dữ liệu méo với tốc độ rất nhanh.
+**Measurement pipeline quality** needs testing too. Automated dashboards powered by buggy SQL merely broadcast distorted decisions at high speed.
 
-## 13. Tình huống xuyên suốt: “Throughput tăng 50%” ở đội ghi danh khóa học
+## 13. End-to-End Scenario: "Throughput Up 50%" in Course Enrollment
 
-> **Toàn bộ số liệu, tên item và diễn biến trong tình huống sau là giả định để học tập**, không phải số liệu vận hành thực tế hay tiêu chuẩn đánh giá một Scrum Team/Kanban team.
+> **All figures, item names, and events below are hypothetical for learning**, not actual operational records or benchmarks for Scrum/Kanban teams.
 
-Đội phát triển module ghi danh khóa học dùng Scrum với Sprint hai tuần và bổ sung các thực hành Kanban để kiểm soát WIP. Họ áp dụng TDD/CI cho logic cấp quyền và nhắm mục tiêu người học có thể đăng ký, thanh toán hợp lệ và vào bài đầu an toàn.
+A course-enrollment team runs two-week Scrum Sprints plus Kanban WIP practices. They use TDD/CI for authorization logic aiming for safe enrollment, payment, and first-lesson access.
 
-Sau một đợt cải tiến, dashboard cho thấy:
+After an improvement drive, the dashboard displays:
 
 <table>
-<tr><th>Chỉ số được báo</th><th>4 tuần trước</th><th>4 tuần sau</th></tr>
-<tr><td>Ticket Done</td><td>96</td><td>144</td></tr>
-<tr><td>Throughput trung bình</td><td>24/tuần</td><td>36/tuần</td></tr>
-<tr><td>Median cycle time (báo cáo)</td><td>8 ngày</td><td>5 ngày</td></tr>
-<tr><td>Test count</td><td>800</td><td>1.100</td></tr>
+<tr><th>Reported metric</th><th>4 weeks before</th><th>4 weeks after</th></tr>
+<tr><td>Done tickets</td><td>96</td><td>144</td></tr>
+<tr><td>Average throughput</td><td>24/week</td><td>36/week</td></tr>
+<tr><td>Median cycle time (reported)</td><td>8 days</td><td>5 days</td></tr>
+<tr><td>Test count</td><td>800</td><td>1,100</td></tr>
 </table>
 
-Lãnh đạo đọc là “50% throughput, 37,5% cycle time tốt hơn và thêm 300 test”. Nhưng nhóm kiểm tra lại các điều kiện.
+Leadership reads this as "50% more throughput, 37.5% faster cycle time, plus 300 tests." The team audits the underlying conditions.
 
-### 13.1. Phát hiện 1 — Không cùng định nghĩa Done
+### 13.1. Finding 1 — Incompatible Done Definitions
 
-Trước thay đổi:
+Before change:
 
 ~~~text
-Done = Da tich hop + kiem chung + dap ung DoD.
+Done = Integrated + verified + meets DoD.
 ~~~
 
-Sau thay đổi, một số thẻ đi qua:
+After change, several cards ran:
 
 ~~~text
-Development -> Code Complete (= Done cho dashboard)
+Development -> Code Complete (= Done on dashboard)
             -> Waiting Verification -> Actual Done
 ~~~
 
-Phần chờ Verification **biến mất khỏi cycle time được báo** dù công việc chưa đạt DoD. Số ticket Done tăng không tương đương Increment hoàn tất.
+Waiting for Verification **vanished from reported cycle time** before items met DoD. Higher Done ticket counts no longer equaled completed Increments.
 
-**Hành động:** không sửa dashboard bằng cách tự gán “chất lượng sau tăng”; trước tiên thống nhất lại điểm End và tính lại lịch sử nếu raw events cho phép.
+**Action:** never patch the story by claiming "quality rose later"; align the End boundary first and recompute history from raw events if possible.
 
-### 13.2. Phát hiện 2 — Đơn vị item thay đổi
+### 13.2. Finding 2 — Counting Units Changed
 
-Trước kỳ cải tiến, một số PBI gồm UI, API, DB và kiểm thử trong một hạng mục; kỳ sau nhóm tách subtask rồi đưa cả subtask vào throughput.
+Before improvement, PBIs bundled UI, API, DB, and tests into one item; afterward, subtasks entered throughput individually.
 
-Ví dụ kiểm kê:
+Example inventory reconciliation:
 
-| | Trước | Sau |
+| | Before | After |
 |---|---:|---:|
-| Ticket Done trên dashboard | 96 | 144 |
-| Item được xác nhận thuộc tập đơn vị **PBI/bug so sánh được** | 64 | 70 |
-| Những ticket khác (subtask, task, trạng thái khác) | 32 | 74 |
-| Số PBI thực sự đạt DoD trong kỳ (ví dụ giả định) | 18 | 20 |
+| Done tickets on dashboard | 96 | 144 |
+| Confirmed **comparable PBI/bug units** | 64 | 70 |
+| Other tickets (subtasks, tasks, other states) | 32 | 74 |
+| PBIs actually meeting DoD in period (hypothetical) | 18 | 20 |
 
-**Lưu ý:** các hàng không phải phân loại song song cùng một khái niệm ở mọi tool; bảng minh họa cách **đối chiếu đơn vị** để tránh đếm một phần việc như một kết quả độc lập. Số PBI Done **18 → 20** có thể là cải thiện, nhưng **không chứng minh năng suất tăng 50%**.
+**Note:** rows are not parallel mutually exclusive partitions across every tool; the table illustrates **unit reconciliation** to avoid counting sub-tasks as full standalone deliveries. Done PBIs moving **18 → 20** may reflect real gain, yet **never proves 50% higher productivity**.
 
-### 13.3. Phát hiện 3 — Những item khó chưa Done bị bỏ khỏi cycle time
+### 13.3. Finding 3 — Hard Unfinished Items Omitted From Cycle Time
 
-Đội sau có:
+The later period shows:
 
-- Nhiều hạng mục nhỏ đã Done nhanh.
-- Ba hạng mục tích hợp đối tác đang blocked với work item age **16, 21 và 25 ngày**.
+- Many tiny items Done quickly.
+- Three partner-integration items blocked at work item ages **16, 21, and 25 days**.
 
-Cycle time trung vị của item đã Done có thể giảm nhưng người dùng vẫn chờ khả năng cốt lõi. Nếu chỉ báo 5 ngày rồi bỏ age, dashboard tạo **tranh ảnh thiếu phần đuôi khó**.
+Median cycle time of Done items dropped while users still waited on core capabilities. Reporting 5 days without age paints **a picture missing the hard tail**.
 
-**Hành động:** thêm work item age/blocked của item mở, đặc biệt theo rủi ro, độ lớn và mục tiêu sản phẩm.
+**Action:** add work item age/blocked views for open items, segmented by risk, size, and product goal.
 
-### 13.4. Phát hiện 4 — Loại việc và tải đã khác
+### 13.4. Finding 4 — Work Mix and Capacity Shifted
 
-Đợt trước có nhiều feature tích hợp nhà cung cấp thanh toán và thay mô hình quyền; đợt sau nhiều sửa giao diện, thông báo và bug nhỏ. Số lượng item dễ Done tăng. Đồng thời CI đã được nâng cấp và hai người mới gia nhập.
+Earlier period featured payment-gateway integrations and permission model changes; later period featured UI fixes, notifications, and minor bugs. Easy-to-finish items grew. Simultaneously, CI was upgraded and two new members joined.
 
-**Hành động:** báo số theo **work type/service/cohort** với kích cỡ mẫu; ghi những thay đổi đồng thời. Không tự quy toàn bộ chênh lệch cho WIP limit.
+**Action:** report by **work type/service/cohort** with sample sizes; log concurrent changes. Do not credit the entire gap to WIP limits.
 
-### 13.5. Phát hiện 5 — Outcome chưa chắc tốt hơn
+### 13.5. Finding 5 — Outcomes Are Not Clearly Better
 
-Lãnh đạo hỏi: “Nếu ticket nhiều hơn thì học viên vào bài dễ hơn chưa?” Đội nhìn dữ liệu sản phẩm:
+Leadership asks: "With more tickets closed, are learners entering lessons easier?" Product data shows:
 
-| Tín hiệu giả định | Trước | Sau | Điều kiện cần kiểm tra |
+| Hypothetical signal | Before | After | Conditions to verify |
 |---|---:|---:|---|
-| Tỷ lệ học viên đủ điều kiện vào bài đầu | 88% | 90% | Cùng định nghĩa cohort, cửa sổ và kênh? |
-| Lỗi nghiêm trọng được xác nhận sau release | 2 | 1 | Mức ảnh hưởng, lượng người dùng và khả năng phát hiện? |
-| Số ticket hỗ trợ về thanh toán | 80 | 76 | Lượng giao dịch, thay cách ghi ticket và mức độ phức tạp? |
-| Độ trễ phản hồi trạng thái PENDING | Chưa có SLI | Có SLI | Không thể tính % cải thiện khi trước chưa đo |
+| Eligible learners entering first lesson | 88% | 90% | Same cohort, window, and channel definitions? |
+| Severe post-release defects confirmed | 2 | 1 | Impact severity, user traffic, and detection? |
+| Payment support tickets | 80 | 76 | Transaction volume, ticket tagging, complexity? |
+| PENDING status response latency | No SLI yet | Has SLI | Cannot compute % gain without baseline |
 
-Các tín hiệu có thể hữu ích, nhưng vẫn cần **mẫu số và điều kiện tương đồng**. Ví dụ ticket hỗ trợ giảm từ 80 xuống 76 không đủ kết luận trải nghiệm tốt hơn nếu số đơn giảm một nửa.
+Signals can help, yet require **matching denominators and conditions**. Support tickets dipping from 80 to 76 proves little if order volume halved.
 
-### 13.6. Một báo cáo sau kiểm tra có trách nhiệm
+### 13.6. A Responsible Post-Audit Report
 
-> **Quan sát ban đầu:** throughput ticket tăng 24 → 36/tuần, median cycle time dashboard giảm 8 → 5 ngày.
+> **Initial observation:** dashboard ticket throughput rose 24 → 36/week; median cycle time fell 8 → 5 days.
 >
-> **Kiểm tra chất lượng dữ liệu:** cách chia item và điểm Done đã thay đổi; một số ticket bị tính hoàn tất trước Verification. Có item đang mở với age 16–25 ngày.
+> **Data quality audit:** item splitting and Done marks shifted; some tickets logged Done before Verification. Open items sit at ages 16–25 days.
 >
-> **Dữ liệu so sánh lại:** số PBI đạt DoD trong các kỳ minh họa tăng 18 → 20; chưa đủ cơ sở quy đổi thành năng suất phần trăm. Các work types và năng lực/CI cũng thay đổi.
+> **Reconciled comparison:** PBIs meeting DoD across illustrative periods edged up 18 → 20; insufficient basis to convert into percentage productivity. Work mix and capacity/CI also changed.
 >
-> **Kết luận hỗ trợ được:** đội đã thay đổi cách tổ chức công việc và một số tín hiệu cải thiện; chưa thể khẳng định WIP limit tạo mức tăng 50% về khả năng giao phần mềm.
+> **Supported conclusion:** the team reorganized work and several signals improved; we cannot yet claim WIP limits alone drove a 50% delivery gain.
 >
-> **Điều cần làm:** ổn định metric contract, loại khỏi throughput các đơn vị không tương đồng, báo WIP/age/DoD/outcome, kiểm chứng phụ thuộc và xem xu hướng qua thêm chu kỳ.
+> **Next steps:** lock metric contract, strip non-comparable units from throughput, report WIP/age/DoD/outcomes, resolve dependencies, and watch multi-cycle trends.
 
-Đây là báo cáo **có ích cho lãnh đạo hơn một con số phấn khởi nhưng không tin cậy**, vì nó cho biết điều gì có thể dùng để ra quyết định và điều gì chưa thể.
+This report **serves leadership far better than an exciting yet untrustworthy number**, showing what can safely guide decisions and what cannot.
 
-### 13.7. Bảng kế hoạch cải tiến sau phân tích
+### 13.7. Post-Analysis Improvement Action Table
 
-| Vấn đề | Hành động | Bằng chứng kỳ vọng | Guardrail |
+| Issue | Action | Expected evidence | Guardrail |
 |---|---|---|---|
-| Done không nhất quán | Thống nhất DoD/End boundary và version metric | Không còn ticket “Done” khi chưa đạt điều kiện đo | Không hạ chất lượng |
-| Subtask bị đếm lẫn | Gắn loại item, parent-child; báo riêng | So sánh cùng loại item | Không xóa thông tin công việc nhỏ có ích |
-| Item blocked bị che | Hiện WIP và work item age | Hạng mục già tuổi được xử lý sớm | Không chuyển blocked khỏi WIP |
-| Work mix biến động | Phân nhóm bug/feature/integration, nêu số mẫu | Báo cáo có thể giải thích cơ cấu | Không chọn nhóm sau khi thấy số đẹp |
-| Outcome chưa đủ tin | Metric contract cho hành trình vào bài | Có tử/mẫu số, cohort, độ trễ và nguồn | Không loại người dùng gặp lỗi vô lý |
-| Cải tiến khó quy nguyên nhân | Ghi thay đổi CI, nhân lực, workflow | Có bối cảnh để đánh giá dần | Không tuyên bố nhân quả quá mức |
+| Inconsistent Done | Align DoD/End boundary and metric version | Zero "Done" tickets before criteria pass | Never lower quality |
+| Subtasks mixed in | Tag item type, parent-child; report separately | Compare identical item types | Keep useful sub-task visibility separately |
+| Blocked items hidden | Surface WIP and work item age | Aging items addressed sooner | Never exclude blocked from WIP |
+| Shifting work mix | Segment bug/feature/integration with sample counts | Reports explain composition | Never pick segments after seeing pretty numbers |
+| Weak outcome data | Metric contract for lesson-entry flow | Numerator/denominator, cohorts, lag, source | Never drop errored users unfairly |
+| Unclear causality | Log CI, staffing, and workflow edits | Context for gradual assessment | Never overclaim causality |
 
-## 14. Một quy trình tám bước để kết luận và ra quyết định
+## 14. An Eight-Step Process From Data to Decision
 
-Quy trình dưới đây là **checklist thực dụng** cho báo cáo Agile metrics quan trọng, không phải sự kiện bắt buộc của Scrum, Kanban hay XP.
+The steps below form a **pragmatic checklist** for major Agile metric reports, not a mandatory Scrum, Kanban, or XP ceremony.
 
-### Bước 1 — Nêu quyết định trước khi chọn KPI
+### Step 1 — State the Decision Before Picking KPIs
 
-Ví dụ:
+Example:
 
-> “Có nên tiếp tục dùng WIP limit hiện tại để giảm thời gian chờ Verification mà vẫn giữ Increment đạt DoD không?”
+> "Should we keep current WIP limits to cut Verification wait time while preserving DoD-compliant Increments?"
 
-Không bắt đầu bằng mục tiêu “làm cho biểu đồ xanh hơn”.
+Never start with "make the chart greener."
 
-### Bước 2 — Đọc metric contract và xác định population
+### Step 2 — Check the Metric Contract and Define Population
 
-Xác nhận:
+Confirm:
 
-- Đối tượng là PBI, bug hay item của workflow nào?
-- Start/Done ở đâu?
-- Cửa sổ quan sát và timezone nào?
-- Có item reopen/canceled/subtask không?
-- Chỉ số giúp quyết định gì và không cho biết điều gì?
+- PBIs, bugs, or items from which workflow?
+- Where are Start/Done?
+- Observation window and timezone?
+- Any reopenings/cancellations/subtasks?
+- What does the metric inform and what does it hide?
 
-Nếu không có metric contract, **viết bản tối thiểu trước khi so**.
+If no metric contract exists, **write a minimal one before comparing**.
 
-### Bước 3 — Chạy các phép kiểm tra dữ liệu
+### Step 3 — Run Data Quality Checks
 
-Kiểm tra:
+Audit:
 
-- Mốc thời gian thiếu, âm hoặc sai timezone.
-- Trùng ID/event.
-- Status không hợp lệ hoặc Done không nhất quán.
-- Số lượng item mở, blocked và late arriving data.
-- Tỷ lệ dữ liệu thiếu theo work type/cohort.
-- Nguồn và phiên bản truy vấn.
+- Missing, negative, or wrong-timezone timestamps.
+- Duplicate IDs/events.
+- Invalid statuses or inconsistent Done marks.
+- Counts of open, blocked, and late-arriving items.
+- Missing-data rates by work type/cohort.
+- Sources and query versions.
 
-Nếu tỷ lệ thiếu hoặc sai có thể làm lệch kết luận, **tạm dừng kết luận mạnh** và ghi mức ảnh hưởng.
+If missing/wrong data could flip conclusions, **hold strong claims** and state impact.
 
-### Bước 4 — Đối chiếu với nguồn và người thực hiện công việc
+### Step 4 — Reconcile With Sources and Doers
 
-Chọn một số item đại diện, kiểm tra history, CI/release, DoD và trường hợp blocked. Hỏi nhóm có thay cách dùng tool hoặc đổi quy trình nhập dữ liệu không.
+Sample representative items; trace history, CI/release, DoD, and blocks. Ask the team if tool usage or data-entry habits changed.
 
-**Không lấy trải nghiệm cá nhân làm bằng chứng thay số liệu**, nhưng dùng nó để phát hiện lỗi ngữ nghĩa trong dữ liệu.
+**Never substitute personal impressions for data**, yet use them to catch semantic data errors.
 
-### Bước 5 — Xác định điều kiện so sánh
+### Step 5 — Verify Comparability Conditions
 
-So:
+Compare:
 
-- Ranh giới workflow, Done và đơn vị.
-- Độ dài cửa sổ, lịch và seasonality.
-- Loại việc, độ lớn, mức tải, phụ thuộc.
-- Nhân sự, tool, CI/CD và chính sách.
-- Cohort, denominator và data maturity.
+- Workflow boundaries, Done bars, and units.
+- Window lengths, calendars, and seasonality.
+- Work types, sizes, load, and dependencies.
+- Staffing, tools, CI/CD, and policies.
+- Cohorts, denominators, and data maturity.
 
-Nếu không đủ tương đồng, **phân nhóm, chuẩn hóa khi có cơ sở hoặc giới hạn câu kết luận**.
+Where differences break likeness, **segment, standardize with valid weights, or narrow conclusions**.
 
-### Bước 6 — Xem phân phối, đuôi và tín hiệu trái chiều
+### Step 6 — Inspect Distributions, Tails, and Conflicting Signals
 
-Không chỉ lấy trung bình. Với flow, báo **median/percentiles (có phương pháp), WIP, item age, throughput**; với outcome, báo **tử/mẫu số, cohort và độ tin cậy đo**; với chất lượng, xem **sự cố và rủi ro còn mở**.
+Do not stop at means. For flow, report **medians/percentiles (with method), WIP, item age, throughput**; for outcomes, **numerator/denominator, cohorts, reliability**; for quality, **incidents and open risks**.
 
-Một item già tuổi hoặc lỗi an toàn nghiêm trọng cần được thấy, không bị trung bình che.
+Make aging items or critical safety flaws visible, never buried under averages.
 
-### Bước 7 — Viết kết luận theo đúng mức chắc chắn
+### Step 7 — State Conclusions Matching Actual Certainty
 
-Mẫu câu:
+Template phrasing:
 
-> “Trong khoảng A–B, với PBI loại X theo metric contract v2, median cycle time của các item Done giảm từ M xuống N. Hai kỳ có cùng DoD và ranh giới start/end; nhưng loại tích hợp và nhân lực có thay đổi, và còn K item mở đã quá SLE. Vì vậy đây là **tín hiệu để tiếp tục điều tra/cải tiến**, chưa phải bằng chứng chắc chắn rằng một thực hành đơn lẻ đã gây ra mức giảm.”
+> "Between A and B, for type-X PBIs under metric contract v2, median cycle time of Done items fell from M to N. Both periods shared DoD and start/end marks; however, integration mix and staffing shifted, and K open items exceed SLE. Thus this is a **signal to keep investigating/improving**, not firm proof a single practice caused the drop."
 
-Không cần cố nhồi nhiều thuật ngữ thống kê; cần **trung thực về điều đã đo và điều chưa biết**.
+Avoid statistical jargon stuffing; **be candid about what was measured and what remains unknown**.
 
-### Bước 8 — Chọn một hành động và mốc kiểm chứng lại
+### Step 8 — Pick One Action and Re-Verification Point
 
-Ví dụ:
+Example:
 
-> “Trong ba chu kỳ tới, đội thử giảm WIP ở Development theo năng lực Verification, giữ DoD, theo dõi work item age của item blocked và số Increment hoàn tất. Sau đó đối chiếu cùng loại việc, chất lượng và outcome để quyết định giữ hoặc điều chỉnh.”
+> "Over three cycles, limit Development WIP to match Verification capacity, preserve DoD, watch blocked item age and completed Increments. Then compare matching work types, quality, and outcomes to keep or adjust."
 
-Chỉ số chỉ tạo giá trị khi giúp **thay đổi hành vi có kiểm soát và học từ kết quả**, không phải khi chỉ tăng số biểu đồ được lưu.
+Metrics earn their keep only by **driving controlled behavior changes and learning**, not filling folders with charts.
 
-## 15. Cách viết một báo cáo Agile metrics có khả năng kiểm toán
+## 15. Writing an Auditable Agile Metrics Report
 
-### 15.1. Mẫu báo cáo ngắn
+### 15.1. Compact Report Template
 
 ~~~text
-CAU HOI CAN QUYET DINH:
-  [Vi du: WIP limit co giam blocked va tang Increment Done khong?]
+DECISION QUESTION:
+  [Example: Do WIP limits cut blocked waits and lift Done Increments?]
 
-PHAM VI / DON VI:
-  [Team/service, item type, version workflow]
+SCOPE / UNIT:
+  [Team/service, item type, workflow version]
 
-DINH NGHIA:
-  [Start, Done/DoD, cua so, timezone, ty le neu co]
+DEFINITION:
+  [Start, Done/DoD, window, timezone, ratios if any]
 
-NGUON:
+SOURCES:
   [Issue event history, CI, release, product analytics]
 
 DATA CUT-OFF:
-  [Thoi diem chot, late events, kha nang restatement]
+  [Freeze timestamp, late events, restatement rule]
 
-KIEM TRA DATA:
+DATA CHECKS:
   Missing:
   Duplicate:
   Invalid timestamps:
@@ -1179,396 +1179,396 @@ KIEM TRA DATA:
   Blocked/open age:
   Query/metric version:
 
-DIEU KIEN SO SANH:
+COMPARABILITY CONDITIONS:
   [Work mix, item granularity, capacity, seasonality, dependencies]
 
-KET QUA:
-  [Bang so + phan phoi + co cau + so mau]
+RESULTS:
+  [Tables + distributions + composition + sample counts]
 
 GUARDRAILS:
-  [DoD, regression, security, reliability, outcome]
+  [DoD, regressions, security, reliability, outcomes]
 
-KET LUAN DUOC HO TRO:
-  [Mo ta hay so sanh co dieu kien, muc chac chan]
+SUPPORTED CONCLUSIONS:
+  [Descriptive or conditional comparison, certainty level]
 
-KHONG THE KET LUAN:
-  [Nguyen nhan, nhom khac, tuong lai... neu chua co evidence]
+CANNOT CONCLUDE:
+  [Causality, other groups, future... lacking evidence]
 
-HANH DONG VA MOC XEM LAI:
-  [Quyet dinh, owner, su kien/ky danh gia]
+ACTION AND REVIEW POINT:
+  [Decision, owner, evaluation event/cycle]
 ~~~
 
-Không phải mỗi buổi Daily Scrum cần báo cáo theo mẫu này; nó phù hợp hơn với **retrospective, operational review, cải tiến hệ thống, điều chỉnh cam kết hoặc quyết định nhân rộng quy trình**.
+Not every Daily Scrum needs this template; it fits **retrospectives, operational reviews, system improvements, forecast revisions, or scaling process policies**.
 
-### 15.2. Mẫu bảng kiểm tra trước khi gửi dashboard
+### 15.2. Pre-Share Dashboard Checklist Table
 
-| Kiểm tra | Ví dụ ghi nhận |
+| Check | Example log entry |
 |---|---|
 | **Metric version** | CycleTime.v2, Done = DoD |
-| **Đơn vị** | PBI/bug riêng, không gộp subtask |
-| **Cửa sổ** | 4 tuần lịch, timezone UTC+07 |
-| **Số mẫu** | N item Done theo từng nhóm |
-| **Missing/invalid** | 2 item thiếu start; đã xác minh hoặc loại có chú thích |
-| **Open/blocked** | 5 item trong WIP, 2 vượt ngưỡng age cần xem |
-| **Reopen/canceled** | Xử lý theo chính sách, không đếm Done trùng |
-| **Work mix** | Feature 40%, bug 50%, spike 10%; so kỳ trước |
-| **Bối cảnh** | Có sự cố nhà cung cấp và thay công cụ CI |
-| **Guardrails** | DoD không đổi; security issue chưa mở rộng |
-| **Kết luận** | Mô tả được mức thay đổi, nêu giới hạn |
+| **Unit** | PBIs/bugs separated, subtasks excluded |
+| **Window** | 4 calendar weeks, UTC+07 |
+| **Sample size** | N Done items per subgroup |
+| **Missing/invalid** | 2 items missing start; verified or excluded with note |
+| **Open/blocked** | 5 items in WIP, 2 past age threshold needing look |
+| **Reopen/canceled** | Handled per policy, zero double-counted Done |
+| **Work mix** | Feature 40%, bug 50%, spike 10%; vs. prior period |
+| **Context** | Vendor outage and CI tool change occurred |
+| **Guardrails** | DoD unchanged; open security issue not yet scaled |
+| **Conclusion** | Describes shift magnitude and limits |
 
-### 15.3. Các câu hỏi người phản biện dashboard nên hỏi
+### 15.3. Questions Dashboard Reviewers Should Ask
 
-- Nếu item blocked nằm ngoài bảng, con số còn đại diện cho workflow không?
-- Vì sao chọn window này thay vì một khoảng dài hơn?
-- Nếu dùng cùng định nghĩa Done cho hai kỳ, kết quả còn như cũ không?
-- Nếu chỉ xét feature tích hợp, xu hướng còn giữ không?
-- Có chỉ số nào đổi chiều khi xét theo cohort?
-- Có thay đổi số lượng người dùng hoặc điều kiện tải?
-- Trong tổng số item, bao nhiêu item thực sự tạo Increment có thể dùng?
-- Nếu số tăng vì đo được lỗi nhiều hơn, chúng ta có đang phạt khả năng phát hiện tốt hơn?
-- Số liệu có được dùng để hỗ trợ đội hay tạo áp lực chỉnh ticket?
-- Người ra quyết định có biết điều chưa được đo không?
+- If blocked items sit off-board, do numbers still represent the workflow?
+- Why choose this window over a longer span?
+- Under identical Done criteria across both periods, would the gain survive?
+- Looking strictly at integration features, does the trend hold?
+- Does any metric reverse direction when segmented by cohort?
+- Did user counts or load conditions change?
+- Out of total items, how many produced usable Increments?
+- If counts rose from catching more bugs, are we punishing better detection?
+- Do numbers support the team or pressure ticket manipulation?
+- Do decision-makers know what remains unmeasured?
 
-### 15.4. Ngôn ngữ kết luận tránh lạm dụng
+### 15.4. Precision Language Avoiding Misuse
 
-| Tránh nói | Nên nói khi phù hợp dữ liệu |
+| Avoid saying | Say instead when data fits |
 |---|---|
-| “Đội tăng năng suất 50%” | “Số item Done/tuần tăng 50% theo metric contract đang dùng; cần kiểm tra granularity và DoD” |
-| “Cycle time giảm, mọi thứ đều nhanh hơn” | “Cycle time của các item đã Done giảm; WIP age của item mở còn cần xem” |
-| “Kanban làm hiệu quả tăng” | “Sau thay đổi chính sách và một số điều kiện khác, các chỉ số flow có tín hiệu cải thiện; chưa tách nguyên nhân” |
-| “99% test pass nghĩa là chất lượng 99%” | “99% các test được chọn chạy đạt trong build/môi trường cụ thể; một số rủi ro còn chưa kiểm tra” |
-| “Tỷ lệ ghi danh tốt hơn 10%” | “Tỷ lệ từ X lên Y theo cùng tử/mẫu số và cohort; cần xem mức sử dụng, bối cảnh” |
-| “Không có bug nên chất lượng hoàn hảo” | “Không có lỗi được ghi nhận trong cửa sổ này theo cơ chế phát hiện hiện có” |
+| "Team productivity jumped 50%" | "Done items/week rose 50% under current metric contract; check granularity and DoD" |
+| "Cycle time fell, everything is faster" | "Done-item cycle time fell; aging open WIP still needs inspection" |
+| "Kanban boosted effectiveness" | "After policy shifts and other changes, flow metrics improved; causes not yet isolated" |
+| "99% test pass means 99% quality" | "99% of selected tests passed in specific build/env; other risks unverified" |
+| "Enrollment rate improved 10%" | "Rate moved from X to Y under identical numerator/denominator and cohort; check volume and context" |
+| "Zero bugs means perfect quality" | "Zero defects logged in this window under current detection channels" |
 
-## 16. Dự báo Agile: dữ liệu lịch sử phải đủ so sánh được trước khi dự báo tương lai
+## 16. Agile Forecasting: History Must Be Comparable Before Projecting the Future
 
-Một đội thường muốn biết “chúng ta hoàn tất bao nhiêu item trong bốn tuần tới?” hoặc “hạng mục này có khả năng hoàn tất trong bao lâu?”. Có thể dùng dữ liệu throughput/cycle time làm đầu vào **dự báo**, nhưng cần nhớ **dự báo phụ thuộc điều kiện và tính đại diện của lịch sử**.
+Teams often ask "how many items will we finish in the next four weeks?" or "how long might this item take?" Historical throughput/cycle time can inform **forecasts**, provided you remember **forecasts rely on conditions and historical representativeness**.
 
-### 16.1. Vì sao một trung bình không phải cam kết?
+### 16.1. Why One Average Is Not a Commitment
 
-Giả sử throughput trong năm tuần của một luồng công việc tương đối ổn định:
+Suppose five-week throughput in a relatively steady flow is:
 
 ~~~text
-3, 5, 4, 4, 6 item/tuần
+3, 5, 4, 4, 6 items/week
 ~~~
 
-Trung bình:
+Mean:
 
 \[
-\overline{T}=\frac{3+5+4+4+6}{5}=4{,}4\text{ item/tuần}
+\overline{T}=\frac{3+5+4+4+6}{5}=4{,}4\text{ items/week}
 \]
 
-Nếu backlog còn 22 item tương đối cùng loại và không thêm việc mới:
+With 22 fairly comparable items left and zero new additions:
 
 \[
-\frac{22}{4{,}4}=5\text{ tuần}
+\frac{22}{4{,}4}=5\text{ weeks}
 \]
 
-**Năm tuần chỉ là phép chia trung bình thô**, không phải lời hứa 100% hoặc một khoảng dự báo có xác suất. Nó chưa xét:
+**Five weeks is a crude average division**, not a 100% promise or probabilistic interval. It ignores:
 
-- Sự khác biệt về độ lớn/độ phức tạp.
-- Item bị blocked hoặc phụ thuộc bên ngoài.
-- Sự cố, nghỉ phép và biến động năng lực.
-- Việc mới xuất hiện và thay đổi ưu tiên.
-- Sự thay đổi DoD, workflow hoặc cách chia item.
-- Sai lệch dữ liệu và mẫu lịch sử chỉ có năm tuần.
+- Size/complexity differences.
+- Blocked items or external dependencies.
+- Incidents, leave, and capacity swings.
+- New arrivals and priority shifts.
+- Changes in DoD, workflow, or slicing.
+- Data noise and a tiny five-week sample.
 
-**Kiểm tra:** với các item còn lại, liệu loại việc và cách chia có tương đồng với dữ liệu quá khứ? Nếu không, một phép chia đẹp không có ý nghĩa dự báo.
+**Check:** for remaining items, do work types and slicing match history? If not, clean division carries zero predictive power.
 
-### 16.2. Dự báo xác suất cần phân phối và giả định
+### 16.2. Probabilistic Forecasts Require Distributions and Assumptions
 
-Một nhóm có thể dùng mô phỏng dựa trên lịch sử throughput (ví dụ mô phỏng Monte Carlo) để ước lượng **phân phối các ngày có thể hoàn tất**, thay vì một ngày duy nhất.
+Teams can run historical throughput simulations (e.g., Monte Carlo) to project **a distribution of finish dates**, not one single date.
 
-Nhưng mô phỏng không khắc phục:
+Yet simulation cannot repair:
 
-- Lịch sử bị đếm task/parent không nhất quán.
-- Thay đổi WIP limits hoặc chính sách Done giữa các kỳ.
-- Backlog tương lai gồm các feature lớn chưa được chia nhưng lịch sử chỉ có bug nhỏ.
-- Một đối tác sắp ngừng hoạt động hoặc năng lực giảm mạnh.
-- Mẫu lịch sử quá ít hoặc bị chọn vì “trông đẹp”.
+- History mixing inconsistent tasks/parents.
+- Shifting WIP limits or Done policies across periods.
+- Future backlog full of unsplit epics while history holds tiny bugs.
+- A partner sunsetting an API or sharp staffing drops.
+- Tiny or cherry-picked historical windows.
 
-Không nên trình bày “85% hoàn tất trước ngày D” nếu mô hình và dữ liệu không có cơ sở cho mức xác suất đó. Cần nêu **cửa sổ lịch sử, population, cách lấy mẫu, điều kiện cố định và rủi ro ngoài mô hình**.
+Never declare "85% done by date D" without data and model backing that probability. State **historical window, population, sampling method, fixed assumptions, and off-model risks**.
 
-### 16.3. Little's Law là quan hệ có điều kiện, không phải phép màu
+### 16.3. Little's Law Is Conditional, Not Magic
 
-Trong hệ thống dòng công việc ổn định đủ điều kiện, **Little's Law** liên hệ trung bình WIP, throughput rate và thời gian trong hệ thống:
+In a stable workflow system meeting conditions, **Little's Law** relates average WIP, throughput rate, and time in system:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): trung bình số item trong hệ thống (WIP theo ranh giới đã chọn).
-- \(\lambda\): throughput rate trung bình trong cùng hệ thống.
-- \(W\): thời gian trung bình item ở trong hệ thống.
+- \(L\): average items in system (WIP inside chosen boundary).
+- \(\lambda\): average throughput rate in the same system.
+- \(W\): average time items spend in the system.
 
-Ví dụ minh họa nếu hệ thống đủ ổn định:
+Illustrative steady-system example:
 
 \[
-L=12\ \text{items},\quad \lambda=3\ \text{items/ngày}
+L=12\ \text{items},\quad \lambda=3\ \text{items/day}
 \]
 
 \[
-W=\frac{12}{3}=4\ \text{ngày}
+W=\frac{12}{3}=4\ \text{days}
 \]
 
-Không dùng quan hệ này để khẳng định mọi item mất đúng bốn ngày. Nó liên quan **giá trị trung bình dài hạn với các giả định phù hợp**; thực tế có phân phối và rủi ro chờ. Hơn nữa:
+Never use this to claim every item takes exactly four days. It relates **long-run averages under fitting assumptions**; reality features spread and wait risks. Furthermore:
 
-- WIP và throughput phải cùng **ranh giới workflow và loại item hợp lý**.
-- Không lấy một ảnh chụp WIP cuối ngày thay trung bình cả kỳ mà không xem sai lệch.
-- Nếu hệ thống đang tích lũy backlog/WIP không ổn định, diễn giải phải thận trọng.
-- Không dùng công thức để ép team đóng thẻ sớm hơn DoD.
+- WIP and throughput must share **identical workflow boundaries and comparable item types**.
+- Never treat one end-of-day WIP snapshot as a period average without checking bias.
+- When backlog/WIP grows unstably, interpret cautiously.
+- Never use the equation to force teams to close cards before DoD.
 
-Một phép toán đúng nhưng điều kiện áp dụng sai có thể là nguồn của dự báo tệ.
+Right math on wrong conditions yields bad forecasts.
 
-### 16.4. Cumulative Flow Diagram (CFD) và đổi chính sách
+### 16.4. Cumulative Flow Diagrams (CFD) and Policy Shifts
 
-**CFD** có thể giúp nhìn số lượng item ở các bước workflow theo thời gian và phát hiện hàng chờ tăng. Nhưng nếu đội:
+**CFDs** visualize item counts across workflow steps over time and expose growing queues. Yet if a team:
 
-- Thêm/xóa cột trạng thái.
-- Thay ranh giới Ready/Started.
-- Chuyển nhóm item blocked sang một workflow khác.
-- Nhập nhiều item lịch sử cùng lúc.
+- Adds/removes status columns.
+- Shifts Ready/Started boundaries.
+- Moves blocked items to another workflow.
+- Bulk-imports historical items at once.
 
-Biểu đồ có thể đổi hình do **cách thu thập và định nghĩa**, không hoàn toàn do dòng công việc cải thiện. Hãy gắn sự kiện đổi policy vào biểu đồ và xem lại nguyên liệu trước khi suy luận.
+The chart reshapes from **collection and definition edits**, not workflow gains. Annotate policy shifts on charts and audit raw inputs before inferring.
 
-### 16.5. Cách sử dụng dự báo có trách nhiệm
+### 16.5. Responsible Forecasting Habits
 
-Một dự báo tốt trả lời:
+A solid forecast answers:
 
-1. **Chúng ta dự báo điều gì?** Item Done, Increment đạt DoD hay khả năng người dùng nhận được?
-2. **Lịch sử nào được dùng?** Thời kỳ, loại việc, version metric, cách chia.
-3. **Điều kiện nào cần giữ?** Năng lực, phụ thuộc, WIP, DoD và phạm vi.
-4. **Mức chắc chắn là bao nhiêu?** Khoảng hoặc kịch bản nếu có cơ sở.
-5. **Khi nào cập nhật?** Khi xuất hiện thông tin mới về backlog, dữ liệu hoặc môi trường.
+1. **What are we forecasting?** Done items, DoD Increments, or user availability?
+2. **Which history was used?** Period, work types, metric version, slicing?
+3. **Which conditions must hold?** Capacity, dependencies, WIP, DoD, and scope?
+4. **How certain is it?** Ranges or scenarios where grounded?
+5. **When does it refresh?** Upon new backlog, data, or environment info?
 
-Trong Agile, dự báo để **hỗ trợ lựa chọn và phối hợp**, không phải dùng dữ liệu thô để bắt mọi điều kiện trở nên chắc chắn.
+In Agile, forecasts **support choices and coordination**, never using raw data to pretend everything is guaranteed.
 
-## 17. Hai mươi phản mẫu khi diễn giải Agile metrics
+## 17. Twenty Anti-Patterns in Interpreting Agile Metrics
 
-### 17.1. “Tính được thì chắc chắn đúng”
+### 17.1. "If It Computes, It Must Be Right"
 
-**Sai lầm:** chỉ kiểm tra công thức, bỏ qua dữ liệu thiếu/trùng/khác định nghĩa.
+**Error:** checking only formulas while ignoring missing, duplicate, or shifted-definition data.
 
-**Hướng xử lý:** kiểm tra chất lượng dữ liệu, lineage, population và metric contract trước khi xem kết quả.
+**Fix:** audit data quality, lineage, population, and metric contracts before reading outputs.
 
-### 17.2. “Cùng tên metric nghĩa là cùng định nghĩa”
+### 17.2. "Same Metric Name Means Same Definition"
 
-**Sai lầm:** cycle time từ In Progress → Code Complete được so với Started → DoD.
+**Error:** comparing cycle time from In Progress → Code Complete against Started → DoD.
 
-**Hướng xử lý:** công bố start/end/DoD, version metric và điểm đứt chuỗi.
+**Fix:** publish start/end/DoD, metric versions, and series breaks.
 
-### 17.3. “Ticket Done nhiều hơn là năng suất nhiều hơn”
+### 17.3. "More Done Tickets Means Higher Productivity"
 
-**Sai lầm:** đếm cả subtask, parent, item canceled hoặc Code Complete.
+**Error:** counting subtasks, parents, canceled work, or Code Complete together.
 
-**Hướng xử lý:** làm rõ đơn vị item, dedup, work type và Increment/outcome; báo mục tiêu tương ứng.
+**Fix:** clarify units, deduplicate, track work types and Increments/outcomes; report aligned to goals.
 
-### 17.4. “Bỏ item bị chặn thì cycle time đẹp hơn”
+### 17.4. "Drop Blocked Items for Prettier Cycle Time"
 
-**Sai lầm:** chỉ báo item Done nhanh, giấu những item đã già tuổi trong WIP.
+**Error:** reporting fast Done items while hiding aging WIP.
 
-**Hướng xử lý:** báo song song work item age, WIP và blocked, không đánh tráo population.
+**Fix:** display work item age, WIP, and blocked items alongside without swapping populations.
 
-### 17.5. “Không có timestamp nghĩa là 0 ngày”
+### 17.5. "Missing Timestamp Means Zero Days"
 
-**Sai lầm:** biến \`NULL\` thành 0 để tính trung bình.
+**Error:** converting `NULL` to 0 in averages.
 
-**Hướng xử lý:** phân biệt thiếu dữ liệu, không áp dụng và thời gian thực sự bằng 0; điều tra tính thiên lệch.
+**Fix:** separate missing data, inapplicable cases, and true zero durations; check missingness bias.
 
-### 17.6. “Reopen vẫn được cộng một Done nữa”
+### 17.6. "Reopen Counts as Another Done"
 
-**Sai lầm:** tăng throughput vì cùng một item đóng hai lần.
+**Error:** inflating throughput by closing the same item twice.
 
-**Hướng xử lý:** theo dõi lifecycle, chính sách Done cuối và rework riêng.
+**Fix:** trace lifecycles, apply final-Done rules, and track rework separately.
 
-### 17.7. “WIP trên bảng không bao gồm blocked”
+### 17.7. "Board WIP Excludes Blocked Items"
 
-**Sai lầm:** chuyển blocked sang bảng ẩn, xem như đã giải phóng năng lực.
+**Error:** shifting blocked items onto hidden boards as if capacity freed up.
 
-**Hướng xử lý:** item đã bắt đầu chưa Done vẫn thuộc WIP của workflow; chỉ thay ranh giới có chủ đích và ghi version.
+**Fix:** started unfinished items stay in workflow WIP; change boundaries only intentionally with versioning.
 
-### 17.8. “Số lỗi giảm nghĩa là chất lượng tăng”
+### 17.8. "Fewer Bugs Means Higher Quality"
 
-**Sai lầm:** ngừng logging hoặc giảm điều kiện báo lỗi, vẫn tuyên bố sản phẩm tốt hơn.
+**Error:** halting logging or tightening filing bars while claiming improvement.
 
-**Hướng xử lý:** xem cả khả năng phát hiện, mức độ nghiêm trọng, phạm vi người dùng và cửa sổ quan sát.
+**Fix:** inspect detection coverage, severity, user impact, and observation windows.
 
-### 17.9. “Đội A có velocity cao nên hơn đội B”
+### 17.9. "Team A's Higher Velocity Beats Team B"
 
-**Sai lầm:** so story points không có thang đo chung.
+**Error:** comparing story points across unrelated scales.
 
-**Hướng xử lý:** giữ velocity làm dữ liệu dự báo nội bộ khi hữu ích; không dùng so năng suất giữa đội.
+**Fix:** keep velocity for internal team forecasts when helpful; never compare productivity across teams.
 
-### 17.10. “Có một tuần tốt là quy trình mới thành công”
+### 17.10. "One Good Week Proves the New Process Works"
 
-**Sai lầm:** biến động tự nhiên được xem là cải tiến bền vững.
+**Error:** mistaking natural variance for durable improvement.
 
-**Hướng xử lý:** nhìn nhiều kỳ, phân phối, dữ liệu theo cùng định nghĩa và sự kiện bất thường.
+**Fix:** examine multiple periods, distributions, identical definitions, and anomalies.
 
-### 17.11. “Hai giai đoạn có cùng tổng mẫu nên so được”
+### 17.11. "Identical Total Sample Sizes Make Two Periods Comparable"
 
-**Sai lầm:** tổng 200 người trước/sau nhưng cơ cấu đơn giản–phức tạp đổi mạnh.
+**Error:** 200 users before/after while simple–complex mix flipped sharply.
 
-**Hướng xử lý:** kiểm tra cohort/work mix và nguy cơ Simpson's paradox.
+**Fix:** check cohorts/work mix and Simpson's paradox risk.
 
-### 17.12. “Tỷ lệ tăng vì sản phẩm tốt hơn”
+### 17.12. "Rate Rose Because the Product Improved"
 
-**Sai lầm:** mẫu số thay đổi, loại người dùng thất bại hoặc đổi tiêu chí hoàn tất.
+**Error:** denominators changed, errored users filtered out, or completion rules loosened.
 
-**Hướng xử lý:** metric contract cho tử/mẫu số, tiêu chí loại trừ và cửa sổ.
+**Fix:** enforce metric contracts for numerator/denominator, exclusions, and windows.
 
-### 17.13. “Dữ liệu từ CI và issue tool luôn giống nhau”
+### 17.13. "CI and Issue-Tracker Data Always Match"
 
-**Sai lầm:** merged, Done, released và user outcome bị xem cùng một mốc.
+**Error:** equating merged, Done, released, and user outcomes.
 
-**Hướng xử lý:** xác định rõ sự kiện từng nguồn và cơ chế đối chiếu.
+**Fix:** define events per source and build reconciliation checks.
 
-### 17.14. “Median tốt nên mọi item đều tốt”
+### 17.14. "Good Median Means Every Item Is Good"
 
-**Sai lầm:** bỏ phần đuôi dài, outlier và item còn mở.
+**Error:** ignoring long tails, outliers, and open items.
 
-**Hướng xử lý:** báo phân phối, percentile có phương pháp, age/blocked và rủi ro item quan trọng.
+**Fix:** report distributions, documented percentiles, age/blocked, and critical-item risks.
 
-### 17.15. “Đã tính Little's Law nên cam kết ngày chắc chắn”
+### 17.15. "We Ran Little's Law, So Here Is a Guaranteed Date"
 
-**Sai lầm:** dùng trung bình và giả định ổn định để hứa một ngày duy nhất.
+**Error:** turning averages and steady-state assumptions into single-date promises.
 
-**Hướng xử lý:** nêu điều kiện hệ thống, phân phối, bất định và xem lại dự báo.
+**Fix:** disclose system conditions, distributions, uncertainty, and refresh schedules.
 
-### 17.16. “Sau thay đổi nghĩa là do thay đổi”
+### 17.16. "Occurred Afterward Means Caused By It"
 
-**Sai lầm:** gán hết chênh lệch cho Kanban/XP/Scrum trong khi CI, năng lực và loại việc đổi.
+**Error:** crediting all gains to Kanban/XP/Scrum while CI, capacity, and work mix changed.
 
-**Hướng xử lý:** ghi confounders, dùng thử nghiệm/so sánh hợp lý và kết luận theo mức chắc chắn.
+**Fix:** log confounders, use valid comparisons/trials, and calibrate causal claims.
 
-### 17.17. “Chỉ số nào đẹp nhất cũng là bằng chứng”
+### 17.17. "Whichever Metric Looks Prettiest Is Proof"
 
-**Sai lầm:** theo dõi hàng chục KPI rồi chọn chỉ số tăng nhiều nhất.
+**Error:** watching dozens of KPIs and spotlighting the biggest gainer.
 
-**Hướng xử lý:** xác định trước metrics chính và guardrails; báo cả tín hiệu bất lợi.
+**Fix:** pre-specify primary metrics and guardrails; report adverse signals too.
 
-### 17.18. “Nếu số không đẹp, đổi định nghĩa Done”
+### 17.18. "If Numbers Look Bad, Redefine Done"
 
-**Sai lầm:** cải thiện báo cáo bằng cách chuyển QA ra ngoài workflow.
+**Error:** fixing dashboards by moving QA outside the workflow.
 
-**Hướng xử lý:** giữ minh bạch và chất lượng; giải quyết điểm nghẽn thực thay vì thay nhãn cột.
+**Fix:** uphold transparency and quality; clear real bottlenecks rather than renaming columns.
 
-### 17.19. “Dữ liệu kỳ gần nhất luôn đã đầy đủ”
+### 17.19. "Latest Period Data Is Always Complete"
 
-**Sai lầm:** kết luận conversion giảm vì người dùng vừa đăng ký chưa đủ thời gian hoàn tất, hoặc event đến muộn.
+**Error:** declaring conversion dropped because new signups haven't finished their window or events lag.
 
-**Hướng xử lý:** data cutoff, maturity window, late events và chính sách restatement.
+**Fix:** enforce data cutoffs, maturity windows, late-event handling, and restatement rules.
 
-### 17.20. “Mọi metric đều nên đưa vào KPI cá nhân”
+### 17.20. "Put Every Metric Into Personal KPIs"
 
-**Sai lầm:** dùng throughput, velocity hoặc defect count để xếp hạng cá nhân, tạo động lực tối ưu cục bộ.
+**Error:** using throughput, velocity, or bug counts to rank individuals, driving local gaming.
 
-**Hướng xử lý:** dùng dữ liệu để hỗ trợ **cải tiến hệ thống và quyết định sản phẩm**, không khuyến khích chỉnh số, bỏ test hoặc né item khó.
+**Fix:** use data for **system improvement and product decisions**, never incentivizing massaged numbers, skipped tests, or dodged hard items.
 
-## 18. Workshop: phản biện một dashboard trước khi quyết định
+## 18. Workshop: Critiquing a Dashboard Before Deciding
 
-Một workshop 75–90 phút có thể giúp Product Owner, Developers, Scrum Master, người phụ trách dữ liệu và người có chuyên môn kiểm thử cùng thực hành. Đây là **hoạt động học tập gợi ý**, không phải event Scrum bắt buộc.
+A 75–90 minute workshop lets the Product Owner, Developers, Scrum Master, data analyst, and testing specialist practice together. This is a **suggested learning activity**, not a mandatory Scrum event.
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Nhóm có dashboard:
+The team presents:
 
 ~~~text
 AGILE KPI DASHBOARD
-Period A: 20 ticket Done/tuần, median cycle time 9 ngày
-Period B: 34 ticket Done/tuần, median cycle time 5 ngày
+Period A: 20 Done tickets/week, median cycle time 9 days
+Period B: 34 Done tickets/week, median cycle time 5 days
 Test pass rate: 99%
 User completion: 82% -> 86%
 
-TUYEN BO:
-  "Áp dụng Kanban giúp đội nhanh hơn 70% và chất lượng tốt hơn."
+CLAIM:
+  "Adopting Kanban made the team 70% faster with higher quality."
 ~~~
 
-Người hướng dẫn phát lần lượt các thẻ thông tin:
+The facilitator deals reveal cards sequentially:
 
-- **Thẻ 1:** Ở period B, Done chuyển từ DoD sang Code Complete.
-- **Thẻ 2:** Một số PBI được tách thành bốn subtask và đều được tính.
-- **Thẻ 3:** Sáu item khó vẫn blocked hơn 20 ngày và không có trong cycle time.
-- **Thẻ 4:** Period B có chiến dịch thu hút người dùng mới; tỷ lệ khóa miễn phí/trả phí đổi.
-- **Thẻ 5:** Một số integration tests fail nhưng bị loại khỏi CI chính.
-- **Thẻ 6:** Nâng cấp CI và thay một đối tác thanh toán cũng diễn ra cùng kỳ.
+- **Card 1:** In Period B, Done shifted from DoD to Code Complete.
+- **Card 2:** Several PBIs split into four subtasks, all counted.
+- **Card 3:** Six hard items sit blocked over 20 days and are absent from cycle time.
+- **Card 4:** Period B ran a user acquisition campaign; free/paid course share shifted.
+- **Card 5:** Several failing integration tests were removed from main CI.
+- **Card 6:** CI upgrades and a payment-partner swap also happened concurrently.
 
-### 18.2. Các vòng hoạt động
+### 18.2. Workshop Rounds
 
-| Thời lượng | Hoạt động | Kết quả |
+| Duration | Activity | Output |
 |---|---|---|
-| **0–10 phút** | Nêu quyết định lãnh đạo định đưa ra | Một câu hỏi đo lường rõ |
-| **10–25 phút** | Kiểm tra metric contract, DoD, unit và dữ liệu thiếu | Danh sách lỗi định nghĩa/dữ liệu |
-| **25–40 phút** | Phân loại item, xem open WIP và age, so cohort | Bảng so sánh có điều kiện |
-| **40–55 phút** | Phân tích nguyên nhân có thể và chất lượng | Các lời giải thích thay thế/guardrails |
-| **55–70 phút** | Soạn báo cáo mới và quyết định tiếp theo | Kết luận hỗ trợ được, mức bất định |
-| **70–85 phút** | Thiết kế thử nghiệm và kế hoạch đo lại | Giả thuyết, owner, mốc kiểm tra |
-| **85–90 phút** | Tóm tắt bài học | Một hành động cải tiến dữ liệu |
+| **0–10 min** | State leadership's intended decision | One clear measurement question |
+| **10–25 min** | Audit metric contract, DoD, units, missing data | List of definition/data flaws |
+| **25–40 min** | Segment items, inspect open WIP/age, compare cohorts | Conditional comparison table |
+| **40–55 min** | Analyze candidate causes and quality | Alternative explanations / guardrails |
+| **55–70 min** | Draft revised report and next decision | Supportable conclusion, uncertainty |
+| **70–85 min** | Design trial and re-measurement plan | Hypothesis, owner, check milestone |
+| **85–90 min** | Summarize lessons | One concrete data-improvement action |
 
-### 18.3. Vai trò
+### 18.3. Roles
 
-**Product Owner:** Đưa mục tiêu người dùng và quyết định ưu tiên; hỏi liệu học viên có vào bài đầu tốt hơn không.
+**Product Owner:** brings user goals and priority choices; asks whether learners start first lessons better.
 
-**Developers:** Làm rõ ranh giới start/end và ý nghĩa Done; giải thích thay đổi cách chia PBI và tác động CI.
+**Developers:** clarify start/end edges and Done meaning; explain PBI slicing shifts and CI edits.
 
-**Scrum Master/người cải tiến flow:** Hỏi về WIP, blocked, tuổi item, nguyên nhân thực của tắc nghẽn và sự phối hợp.
+**Scrum Master / flow coach:** asks about WIP, blocks, item age, real bottleneck causes, and collaboration.
 
-**Người phân tích dữ liệu:** Kiểm tra mẫu số, dữ liệu thiếu, timestamp, trùng ID, work mix, metric version và Simpson.
+**Data analyst:** checks denominators, missingness, timestamps, duplicate IDs, work mix, metric versions, and Simpson's risk.
 
-**Người kiểm thử/vận hành:** Xác nhận điều kiện chất lượng, các test bị bỏ và lỗi người dùng chịu ảnh hưởng.
+**Testing / operations:** checks quality bars, dropped tests, and user-impacting bugs.
 
-### 18.4. Tiêu chí đánh giá bài làm
+### 18.4. Evaluation Criteria
 
-Một báo cáo tốt:
+A strong output:
 
-1. Không tự dùng throughput ticket để khẳng định năng suất cá nhân.
-2. Phát hiện Done đổi định nghĩa và phân biệt DoD với Code Complete.
-3. Kiểm tra các item mở/blocked thay vì chỉ completed items.
-4. Đối chiếu loại việc và cách chia item giữa hai kỳ.
-5. Tách dữ liệu outcome theo population/cohort hợp lý.
-6. Nêu ảnh hưởng có thể có của CI/đối tác/thay đổi khác.
-7. Giữ guardrails về bảo mật, chất lượng và người dùng.
-8. Đưa ra quyết định có giới hạn, mốc xem lại và nguồn dữ liệu cần cải thiện.
+1. Avoids using ticket throughput to claim personal productivity.
+2. Catches the Done shift and separates DoD from Code Complete.
+3. Inspects open/blocked items instead of completed ones alone.
+4. Reconciles work types and item slicing across both periods.
+5. Segments outcomes by appropriate populations/cohorts.
+6. Notes possible effects of CI, partner, and other concurrent edits.
+7. Protects guardrails on security, quality, and users.
+8. Recommends a bounded decision, review milestone, and data-quality fixes.
 
-## 19. Bài tập vận dụng
+## 19. Applied Exercises
 
-### Bài tập A — “Done” khác nhau giữa hai kỳ
+### Exercise A — Different "Done" Across Two Periods
 
-Một đội có dữ liệu:
+A team reports:
 
-| | Trước | Sau |
+| | Before | After |
 |---|---:|---:|
-| Ticket được gắn Done | 50 | 80 |
-| Định nghĩa Done | Đạt DoD | Code Complete |
-| Item còn chờ Integration/QA | 0 trong nhóm Done | 25 trong nhóm Done |
+| Tickets marked Done | 50 | 80 |
+| Done definition | Met DoD | Code Complete |
+| Items still awaiting Integration/QA | 0 in Done group | 25 in Done group |
 
-**Yêu cầu:** Có thể kết luận throughput thực sự tăng 60% không? Hãy đưa ra cách tính/diễn giải phù hợp hơn.
+**Task:** Can we conclude true throughput rose 60%? Give a better calculation and interpretation.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Không thể so 50 và 80 như cùng một throughput vì ranh giới Done thay đổi. Nếu trong 80 ticket sau có 25 chưa đạt DoD, thì số **đã đáp ứng DoD** tối đa là 55 trong giả định không còn điều kiện khác; cần xác nhận từng item và tránh đếm trùng. Nếu 55 là số hoàn tất thực, so 50 → 55 là tăng 10% về số item đạt DoD trong phạm vi được xác minh, **vẫn chưa chứng minh năng suất hoặc giá trị tăng 10%** vì còn khác granularity, loại việc và năng lực. Tốt nhất tính lại lịch sử bằng một metric contract thống nhất và báo rõ giới hạn.
+You cannot compare 50 and 80 as identical throughput because the Done boundary changed. If 25 of the 80 later tickets missed DoD, **DoD-compliant items** are at most 55 assuming no other conditions fail; verify item-by-item and avoid double counting. If 55 is confirmed complete, 50 → 55 is a 10% gain in verified DoD items—**still not proving 10% higher productivity or value** because granularity, work mix, and capacity may differ. Best is recomputing history under one unified metric contract and disclosing limits.
 
 </details>
 
-### Bài tập B — Cycle time của item Done và work item age
+### Exercise B — Cycle Time of Done Items vs. Work Item Age
 
-Trong một tuần, bốn item cùng loại đã Done có cycle time **2, 3, 4, 7 ngày**. Hai item chưa Done có work item age **14 và 18 ngày**.
+In one week, four comparable Done items had cycle times **2, 3, 4, 7 days**. Two unfinished items have work item ages **14 and 18 days**.
 
-**Yêu cầu:** Tính trung vị của các item Done. Có thể nói “toàn bộ công việc hiện mất trung vị 3,5 ngày” không? Nêu báo cáo đúng.
+**Task:** Compute the Done median. Can you say "all current work takes a median of 3.5 days"? Write an accurate report.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Trung vị của các item Done là \((3+4)/2=3{,}5\) ngày. Không thể nói toàn bộ item trong hệ thống đều có cycle time trung vị 3,5 ngày, vì hai item mở chưa có cycle time cuối và đã 14/18 ngày tuổi. Cần báo “Median cycle time của bốn item Done là 3,5 ngày; đồng thời còn hai item WIP tuổi 14 và 18 ngày, cần xem tình trạng blocked và rủi ro”. Nên dùng thêm throughput, WIP, SLE và các kỳ khác trước khi kết luận cải tiến.
+The median of Done items is \((3+4)/2=3{,}5\) days. You cannot claim all system items average or median 3.5 days because two open items lack final cycle times and already sit at 14/18 days old. Report: "Median cycle time across the four Done items is 3.5 days; meanwhile two open WIP items are aged 14 and 18 days, requiring blocker and risk review." Inspect throughput, WIP, SLE, and more periods before declaring improvement.
 
 </details>
 
-### Bài tập C — Kiểm tra trùng ID và tình trạng canceled
+### Exercise C — Checking Duplicate IDs and Canceled Status
 
-Báo cáo raw events có:
+Raw events log:
 
 ~~~text
 Item A: Started -> Done
@@ -1578,278 +1578,274 @@ Item C: Started -> Canceled
 Item D: Started -> Blocked
 ~~~
 
-**Yêu cầu:** Nếu chính sách throughput chỉ đếm item thực sự đạt Done đúng một lần và không tính canceled, throughput là bao nhiêu? WIP gồm item nào tại cutoff, giả sử các trạng thái cuối như trên?
+**Task:** Under a policy counting genuinely Done items once and excluding canceled, what is throughput? Which items sit in WIP at cutoff given those final states?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Throughput = **2 item** (A và B). B có hai Done event nhưng là một item; C bị canceled không phải item Done theo quy tắc; D đang blocked vẫn thuộc WIP nếu started và chưa Done. Nếu workflow coi canceled là đã rời hệ thống, C không còn trong WIP theo ranh giới đã công bố, nhưng cần báo riêng số canceled khi hữu ích. Không cộng cùng một work item hai lần.
+Throughput = **2 items** (A and B). B has two Done events yet is one item; C was canceled so not Done per rule; D is blocked yet still WIP if started and unfinished. If the workflow treats canceled as exited, C leaves WIP under the published boundary, though canceled counts should be tracked separately when helpful. Never count the same work item twice.
 
 </details>
 
-### Bài tập D — Dữ liệu thiếu gây thiên lệch
+### Exercise D — Missing Data Causing Bias
 
-Một đội có 40 item Done, trong đó 8 item thiếu \`started_at\`. Cả 8 item thiếu đều thuộc loại **tích hợp đối tác**, còn 32 item có dữ liệu thuộc các bug nhỏ.
+A team has 40 Done items, 8 missing `started_at`. All 8 missing belong to **partner integrations**, while the 32 complete records are minor bugs.
 
-**Yêu cầu:** Tỷ lệ thiếu là bao nhiêu? Có thể bỏ 8 item rồi báo cycle time trung bình đại diện cho cả đội không?
+**Task:** What is the missing rate? Can you drop the 8 items and report average cycle time as representative of the whole team?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Tỷ lệ thiếu là \(8/40\times100\%=20\%\). Không nên bỏ rồi kết luận cho toàn đội: missingness tập trung ở loại việc thường phức tạp, nên mẫu còn lại có thể có cycle time thấp không đại diện. Cần tìm event lịch sử để khôi phục mốc start nếu có, báo tỷ lệ thiếu theo work type và chỉ giới hạn kết luận cho 32 bug đủ dữ liệu khi phù hợp; nâng chất lượng ghi nhận trước khi so cả đội.
+Missing rate is \(8/40\times100\%=20\%\). Do not drop them and generalize to the team: missingness concentrates in typically complex work, leaving the remaining sample biased toward shorter cycle times. Recover start timestamps from event history if possible, report missingness by work type, restrict conclusions strictly to the 32 bugs if needed, and fix logging quality before generalizing.
 
 </details>
 
-### Bài tập E — Phân biệt ngày lịch và ngày làm việc
+### Exercise E — Calendar Days vs. Working Days
 
-Một item Started lúc **16:00 thứ Sáu** và Done lúc **10:00 thứ Hai**, cùng timezone và không có chuyển giờ trong khoảng đó.
+An item Started **Friday 16:00** and hit Done **Monday 10:00**, same timezone, zero DST shifts.
 
-**Yêu cầu:** Tính elapsed calendar time bằng giờ. Vì sao không thể tự quy về “1,5 ngày làm việc” mà chưa có lịch công việc?
+**Task:** Compute elapsed calendar time in hours. Why can you not auto-convert to "1.5 working days" without a work calendar?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Từ thứ Sáu 16:00 tới thứ Bảy 00:00 là 8 giờ, hai ngày cuối tuần 48 giờ, từ thứ Hai 00:00 tới 10:00 là 10 giờ; tổng \(8+48+10=66\) giờ = 2,75 ngày 24 giờ. “Ngày làm việc” phụ thuộc giờ làm, ngày nghỉ, ca kíp và định nghĩa đo. Nếu team làm 09:00–17:00, kết quả có thể khác nếu một ngày nghỉ đặc biệt hoặc on-call; không tự lấy calendar time so với working time.
+Friday 16:00 to Saturday 00:00 is 8 hours, two weekend days are 48 hours, Monday 00:00 to 10:00 is 10 hours; total \(8+48+10=66\) hours = 2.75 24-hour days. "Working days" depend on shift hours, holidays, rotations, and counting rules. For a 09:00–17:00 schedule, holidays or on-call rules change results; never mix calendar time and working time blindly.
 
 </details>
 
-### Bài tập F — Tỷ lệ tổng trái chiều theo nhóm
+### Exercise F — Aggregate Rate Reversing Subgroup Trends
 
-Giả sử:
+Suppose:
 
-| | Trước thành công/tổng | Sau thành công/tổng |
+| | Before success/total | After success/total |
 |---|---|---|
-| Đăng ký đơn giản | 90/100 | 19/20 |
-| Đăng ký phức tạp | 20/100 | 45/180 |
+| Simple enrollment | 90/100 | 19/20 |
+| Complex enrollment | 20/100 | 45/180 |
 
-**Yêu cầu:** Tính tỷ lệ tổng trước/sau; kết luận gì khi mỗi nhóm đều tăng nhưng tổng giảm?
+**Task:** Compute overall before/after rates; what do you conclude when both groups rise yet total falls?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Đơn giản tăng 90% → 95%, phức tạp tăng 20% → 25%, nhưng tổng trước \((90+20)/(100+100)=55\%\), tổng sau \((19+45)/(20+180)=32\%\). Cơ cấu sau chuyển mạnh về nhóm phức tạp nên tỷ lệ tổng giảm dù tỷ lệ mỗi nhóm tăng; đây là tình huống Simpson's paradox. Phải báo phân nhóm, cơ cấu và số mẫu; không tuyên bố sản phẩm chắc chắn xấu đi chỉ từ tỷ lệ tổng, cũng không tuyên bố mọi thứ tốt hơn dựa trên các nhóm nếu còn thay đổi khác.
+Simple rose 90% → 95%, complex rose 20% → 25%, yet overall before is \((90+20)/(100+100)=55\%\) and overall after is \((19+45)/(20+180)=32\%\). Mix shifted heavily toward complex requests so overall dropped despite subgroup gains—Simpson's paradox. Report subgroups, composition, and sample counts; neither claim the product definitely worsened solely from totals nor claim everything improved without checking other shifts.
 
 </details>
 
-### Bài tập G — Chuẩn hóa trọng số
+### Exercise G — Weight Standardization
 
-Dùng dữ liệu Bài tập F. Giả sử tổ chức muốn đánh giá hai kỳ với cơ cấu chuẩn **50% yêu cầu đơn giản, 50% yêu cầu phức tạp**.
+Using Exercise F's data, suppose the organization evaluates both periods at a standard mix of **50% simple, 50% complex**.
 
-**Yêu cầu:** Tính tỷ lệ chuẩn hóa trước/sau. Giải thích vì sao không được chọn trọng số sau khi thấy kết quả chỉ để làm số đẹp.
+**Task:** Compute standardized before/after rates. Explain why weights must never be chosen after viewing results just to flatter numbers.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Trước \(0{,}5\times90\%+0{,}5\times20\%=55\%\). Sau \(0{,}5\times95\%+0{,}5\times25\%=60\%\). Theo trọng số chuẩn đã nêu, tỷ lệ tăng 5 điểm phần trăm. Trọng số phải phản ánh population/điều kiện muốn kết luận và được công bố, không điều chỉnh tùy tiện để tạo xu hướng mong muốn. Cần lưu ý mẫu nhóm đơn giản sau chỉ 20 và còn bất định.
+Before \(0{,}5\times90\%+0{,}5\times20\%=55\%\). After \(0{,}5\times95\%+0{,}5\times25\%=60\%\). Under the stated standard weights, rate rose 5 percentage points. Weights must reflect the target population/conditions upfront and be disclosed, never tweaked afterward to craft desired trends. Note the later simple group has only 20 samples and carries uncertainty.
 
 </details>
 
-### Bài tập H — Báo cáo tỷ lệ hoàn tất của cohort chưa trưởng thành
+### Exercise H — Reporting Immature Cohorts
 
-Chỉ số đo học viên vào bài đầu trong **24 giờ sau ghi danh**. Báo cáo chốt 17:00 hôm nay nhưng đưa cả học viên ghi danh lúc 16:30 vào mẫu số “không hoàn tất trong 24 giờ”.
+A metric tracks learners opening the first lesson within **24 hours of enrollment**. Today's 17:00 cutoff includes someone enrolled at 16:30 in the denominator as "failed within 24 hours."
 
-**Yêu cầu:** Đây là lỗi gì và cách sửa hợp lý?
+**Task:** What error is this and how fix it cleanly?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Đây là lỗi **cửa sổ theo dõi chưa đủ thời gian** (immature cohort/right censoring). Học viên đăng ký lúc 16:30 mới có 30 phút, chưa đủ điều kiện kết luận không hoàn tất trong 24 giờ. Có thể chỉ tính cohort đã qua đủ 24 giờ kể từ sự kiện bắt đầu hoặc dùng phương pháp phân tích thời gian phù hợp; công bố cutoff, late events và cách loại trừ nhất quán, không loại chọn lọc sau khi thấy số.
+This is an **incomplete observation window** error (immature cohort / right censoring). The 16:30 enrollee had only 30 minutes, insufficient to judge 24-hour completion. Include only cohorts past a full 24 hours since start or apply proper time-to-event analysis; publish cutoffs, late events, and consistent exclusions upfront rather than cherry-picking afterward.
 
 </details>
 
-### Bài tập I — Dự báo 22 item từ throughput
+### Exercise I — Forecasting 22 Items From Throughput
 
-Lịch sử năm tuần: **3, 5, 4, 4, 6 item/tuần**. Backlog hiện có 22 item.
+Five-week history: **3, 5, 4, 4, 6 items/week**. Backlog holds 22 items.
 
-**Yêu cầu:** Tính throughput trung bình và dự báo chia thô. Nêu tối thiểu bốn điều kiện phải kiểm tra trước khi dùng làm kế hoạch.
+**Task:** Compute average throughput and rough forecast. List at least four conditions to verify before building a plan on it.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Trung bình \((3+5+4+4+6)/5=4{,}4\) item/tuần; 22/4,4 = **5 tuần** là dự báo trung bình thô. Phải kiểm tra loại/kích thước item, granularity, DoD/Done, nguồn và chất lượng lịch sử, WIP/blocked, năng lực nhân sự, phụ thuộc, sự cố và liệu có item mới xuất hiện. Không coi năm tuần là lời hứa; cần xem phân phối và cập nhật dự báo khi có bằng chứng mới.
+Mean \((3+5+4+4+6)/5=4{,}4\) items/week; 22/4.4 = **5 weeks** rough average forecast. Verify item types/sizes, granularity, DoD/Done, historical source quality, WIP/blocks, staffing capacity, dependencies, incidents, and whether new items arrive. Never treat five weeks as a promise; inspect distributions and update as evidence emerges.
 
 </details>
 
-### Bài tập J — Little's Law và điều kiện áp dụng
+### Exercise J — Little's Law and Applicability
 
-Một workflow có WIP trung bình **15 item** và throughput trung bình **3 item/ngày** trong một giai đoạn đủ ổn định.
+A workflow has average WIP **15 items** and average throughput **3 items/day** over a sufficiently steady period.
 
-**Yêu cầu:** Tính thời gian trung bình suy từ Little's Law; giải thích vì sao kết quả không chứng minh mỗi item sẽ hoàn tất trong đúng số ngày đó.
+**Task:** Compute average time implied by Little's Law; explain why it does not prove every item finishes in that exact number of days.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Với \(L=\lambda W\), \(W=L/\lambda=15/3=5\) ngày. Đây là quan hệ giá trị trung bình trong điều kiện hệ thống đủ ổn định và ranh giới/đơn vị đo nhất quán. Các item cụ thể có phân phối khác nhau, có thể chờ lâu hoặc bị blocked. Snapshot WIP đơn lẻ không thay trung bình thích hợp; không dùng công thức làm ngày cam kết không điều kiện.
+With \(L=\lambda W\), \(W=L/\lambda=15/3=5\) days. This relates averages under steady-state conditions and consistent boundaries/units. Individual items follow distributions, may wait long, or get blocked. Single WIP snapshots cannot substitute for proper averages; never turn the formula into unconditional delivery dates.
 
 </details>
 
-### Bài tập K — Hai giai đoạn thay đổi đồng thời nhiều thứ
+### Exercise K — Changing Multiple Things Concurrently
 
-Sau khi đội áp dụng WIP limits, họ cũng tăng nhân sự, nâng cấp CI và dừng tích hợp một API hay lỗi. Median cycle time giảm.
+After adopting WIP limits, a team also hired staff, upgraded CI, and retired a flaky API integration. Median cycle time fell.
 
-**Yêu cầu:** Có thể khẳng định WIP limits là nguyên nhân duy nhất không? Đề xuất câu kết luận và kế hoạch học tiếp.
+**Task:** Can you claim WIP limits were the sole cause? Draft a measured conclusion and learning plan.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Chưa thể quy toàn bộ thay đổi cho WIP limits vì có các confounders. Có thể nói “median cycle time giảm trong giai đoạn có nhiều cải tiến đồng thời; cần kiểm tra loại việc, DoD, WIP, CI và phụ thuộc để xem khả năng đóng góp của từng thay đổi”. Hãy cố định metric contract, quan sát nhiều kỳ, phân nhóm item, xem guardrails và thử một chính sách nhỏ trong phạm vi có thể so sánh, không tuyên bố quan hệ nhân quả quá mức.
+You cannot credit all gains to WIP limits due to confounders. State: "Median cycle time dropped during a period of multiple concurrent changes; inspect work mix, DoD, WIP, CI, and dependencies to weigh each change's contribution." Lock a metric contract, track multiple periods, segment items, watch guardrails, and trial small comparable policy tweaks without overclaiming causality.
 
 </details>
 
-### Bài tập L — Velocity khác thang đo
+### Exercise L — Velocity Across Incompatible Scales
 
-Đội A hoàn tất **50 story points/Sprint**, đội B hoàn tất **30 story points/Sprint**. Cả hai đều dùng Planning Poker nhưng tự hiệu chỉnh thang điểm theo lịch sử riêng.
+Team A finishes **50 story points/Sprint**; Team B finishes **30 story points/Sprint**. Both use Planning Poker calibrated to their own histories.
 
-**Yêu cầu:** Có thể kết luận đội A năng suất hơn 67% không? Tín hiệu nào phù hợp hơn với quyết định cải tiến?
+**Task:** Can we conclude Team A is 67% more productive? Which signals suit improvement decisions better?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Không. Story points không phải đơn vị chuẩn giữa các đội, nên tỷ lệ \(50/30\) không đo năng suất chéo đội. Nên xem mục tiêu sản phẩm, khả năng tạo Increment đạt DoD, rủi ro, chất lượng, outcome và flow trong **bối cảnh từng hệ thống**; khi so cùng một thực hành, cần kiểm tra cùng workflow, loại việc và định nghĩa. Velocity có thể dùng để hỗ trợ đội tự dự báo nếu thang nội bộ ổn định.
+No. Story points lack a shared cross-team unit, so \(50/30\) does not measure cross-team productivity. Inspect product goals, DoD-compliant Increments, risks, quality, outcomes, and flow **inside each system's context**; comparing shared practices still requires aligning workflows, work types, and definitions. Velocity aids a team's internal forecasting while its local scale holds steady.
 
 </details>
 
-### Bài tập M — Phản biện quality scorecard
+### Exercise M — Critiquing a Quality Scorecard
 
-Một báo cáo gồm:
+A report lists:
 
 ~~~text
 Test pass: 99%
 Ticket Done: +40%
 Cycle time: -25%
-Security incident: 1 loi lo du lieu chua xu ly
-Users cannot access first lesson: van con
+Security incident: 1 unresolved data-leak bug
+Users cannot access first lesson: still occurring
 ~~~
 
-Quản lý muốn lấy trung bình ba chỉ số đầu và tuyên bố Agile đạt kết quả xuất sắc.
+A manager wants to average the first three numbers and declare Agile excellence.
 
-**Yêu cầu:** Bạn sẽ phản hồi thế nào?
+**Task:** How do you respond?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Không thể bù một rủi ro dữ liệu nghiêm trọng bằng test pass hoặc throughput cao. Cần xác minh và xử lý security incident trong phạm vi có thẩm quyền; không coi 99% test pass là chất lượng 99%. Cần kiểm tra metric contract và Done cho số ticket/cycle time, đồng thời nhìn outcome người dùng chưa đạt. Báo theo guardrails, rủi ro và bằng chứng trước khi đưa ra quyết định phát hành/cải tiến.
+High test pass or throughput cannot offset a critical data risk. Verify and resolve the security incident under proper authority; never treat 99% test pass as 99% quality. Audit metric contracts and Done for ticket/cycle time figures while addressing unmet user outcomes. Report guardrails, risks, and evidence before making release/improvement calls.
 
 </details>
 
-### Bài tập N — Soạn báo cáo trung thực cho Prime/Leadership
+### Exercise N — Writing an Honest Report for Leadership
 
-Tổ chức muốn áp dụng một chính sách mới cho mọi đội vì đội thí điểm báo throughput tăng. Bạn biết đội thí điểm có:
+The organization wants to mandate a new policy across all teams because the pilot team reported rising throughput. You know the pilot team had:
 
-- 4 tuần quan sát.
-- Cách chia ticket đổi.
-- Một số item blocked vẫn chưa Done.
-- CI được cải thiện đồng thời.
-- Chưa có dữ liệu outcome đáng tin.
+- 4 weeks observed.
+- Altered ticket splitting.
+- Several open blocked items unfinished.
+- Concurrent CI upgrades.
+- No reliable outcome data yet.
 
-**Yêu cầu:** Viết một đoạn báo cáo ngắn, nêu được điều quan sát, điều chưa biết và bước tiếp theo.
+**Task:** Write a short report covering observations, unknowns, and next steps.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Một mẫu hợp lý:
+Reasonable draft:
 
-> “Trong bốn tuần thí điểm, throughput ticket theo dashboard tăng. Tuy nhiên cách chia ticket đã đổi, có các item mở bị chặn và CI được cải thiện đồng thời; dữ liệu outcome còn thiếu. Vì vậy chưa đủ bằng chứng kết luận chính sách mới làm tăng năng lực giao sản phẩm, cũng chưa đủ căn cứ nhân rộng toàn tổ chức. Đề xuất thống nhất metric contract/DoD, theo dõi WIP age, chất lượng và outcome, so cùng loại việc qua thêm các chu kỳ, rồi quyết định điều chỉnh hoặc mở rộng dựa trên tín hiệu đã kiểm chứng.”
+> "Over four pilot weeks, dashboard ticket throughput rose. However, ticket-splitting habits changed, blocked items remain open, and CI was upgraded concurrently; outcome data is still missing. Thus there is insufficient evidence that the policy boosted real delivery capability, nor grounds for org-wide rollout. Recommend locking metric contract/DoD, monitoring WIP age, quality, and outcomes, comparing matching work types over further cycles, and deciding adjustments or scaling on verified signals."
 
-Đoạn báo cáo không cần giả vờ có số liệu mà người viết không sở hữu. Sự trung thực về giới hạn là một phần của chất lượng quyết định.
+Reports need not invent missing numbers. Candor about limits is part of decision quality.
 
 </details>
 
-## 20. Checklist tự đánh giá trước khi kết luận từ Agile metrics
+## 20. Self-Assessment Checklist Before Drawing Conclusions From Agile Metrics
 
-Chọn **một kết luận có ảnh hưởng thực** — ví dụ “chu kỳ phát triển nhanh hơn”, “đội có thể nhận thêm việc”, “chất lượng đã cải thiện” — và kiểm tra:
+Pick **one high-impact conclusion**—e.g., "development cycles got faster," "team can take on more work," "quality improved"—and audit:
 
-### 20.1. Chất lượng dữ liệu
+### 20.1. Data Quality
 
-1. Có biết chính xác **nguồn dữ liệu**, lần cập nhật và phiên bản truy vấn không?
-2. Các item/sự kiện trong population có **đầy đủ** không?
-3. Trường start/end của item dùng tính duration có bị thiếu không?
-4. Có timestamp ngược thứ tự, sai timezone hoặc định dạng không hợp lệ không?
-5. Event Done có bị nhận lặp hoặc ID trùng không?
-6. Có phân biệt item canceled, duplicate, split, merged và reopen không?
-7. Tỷ lệ dữ liệu thiếu có khác nhau theo loại việc/đội/cohort không?
-8. Có trường hợp \`NULL\` bị biến thành 0 không?
-9. Có event đến muộn khiến kỳ gần nhất thiếu dữ liệu không?
-10. Có chính sách data cutoff và tính lại lịch sử khi cần không?
-11. Những giá trị bất thường đã được điều tra, không chỉ xóa cho biểu đồ đẹp?
-12. Dữ liệu có thể đối chiếu một số item thật trong event history/CI/release không?
+1. Are exact **data sources**, refresh timestamps, and query versions known?
+2. Are items/events in the population **complete**?
+3. Are start/end fields needed for durations missing?
+4. Are there inverted timestamps, wrong timezones, or invalid formats?
+5. Were Done events duplicated or IDs repeated?
+6. Are canceled, duplicate, split, merged, and reopened items separated?
+7. Do missing-data rates vary by work type, team, or cohort?
+8. Were any `NULL` values silently turned into 0?
+9. Do late-arriving events leave the latest period incomplete?
+10. Are data cutoffs and restatement policies documented?
+11. Were outlier values investigated rather than deleted for prettier charts?
+12. Can records be spot-checked against real event history, CI, or releases?
 
-### 20.2. Định nghĩa phép đo
+### 20.2. Measurement Definitions
 
-13. Câu hỏi/ra quyết định cần hỗ trợ có được nêu trước khi chọn KPI?
-14. Metric contract có định nghĩa đơn vị quan sát và population không?
-15. Ranh giới Started/Done có rõ và phù hợp workflow thực không?
-16. Done có nghĩa đạt DoD hay chỉ code complete? Có được nêu rõ không?
-17. WIP có tính những item blocked đã bắt đầu chưa Done không?
-18. Cycle time, work item age, throughput và lead time có được phân biệt đúng không?
-19. Các tỷ lệ có tử số/mẫu số và điều kiện loại trừ công khai không?
-20. Khoảng thời gian, timezone, calendar vs working time được công bố không?
-21. Percentile và các cách thống kê có ghi phương pháp, số mẫu không?
-22. Các số đo có kết nối với **Increment, chất lượng hoặc outcome** thay vì chỉ task count không?
+13. Was the supported decision/question stated before picking KPIs?
+14. Does the metric contract define observation unit and population?
+15. Are Started/Done boundaries explicit and aligned with real workflow?
+16. Does Done mean meeting DoD or merely code complete? Stated clearly?
+17. Does WIP include started unfinished blocked items?
+18. Are cycle time, work item age, throughput, and lead time separated properly?
+19. Are ratios explicit on numerator/denominator and exclusions?
+20. Are time windows, timezones, and calendar vs. working time disclosed?
+21. Do percentiles and stats state calculation methods and sample sizes?
+22. Do measures connect to **Increments, quality, or outcomes** beyond task counts?
 
-### 20.3. Điều kiện so sánh
+### 20.3. Comparability Conditions
 
-23. Hai kỳ có cùng **metric version, Done và loại item** không?
-24. Nếu workflow đổi, có khả năng tính lại hoặc phải đánh dấu điểm đứt chuỗi không?
-25. Cách chia ticket/story có thay đổi làm số item không còn so được không?
-26. Work mix (bug, feature, incident, spike, phụ thuộc đối tác) có tương đồng không?
-27. Độ dài cửa sổ, kỳ nghỉ, cao điểm hoặc mùa vụ có được xét không?
-28. Năng lực nhân sự, CI, môi trường, khách hàng và đối tác có đổi đồng thời không?
-29. Có xem cả completed items và open/blocked age để tránh survivorship bias không?
-30. Cohort người dùng có cùng điều kiện và đủ thời gian quan sát chưa?
-31. Có kiểm tra nguy cơ Simpson's paradox bằng phân nhóm phù hợp không?
-32. Trọng số chuẩn hóa hoặc điều kiện loại trừ có được chọn dựa trên mục tiêu, không chọn để làm đẹp số không?
-33. Số mẫu và biến động có đủ cho mức kết luận đang đưa ra không?
-34. Có tránh so story points/velocity khác đội như cùng đơn vị năng suất không?
+23. Do both periods share **metric version, Done bar, and item types**?
+24. When workflow changed, was history recomputed or a series break marked?
+25. Did ticket/story splitting change so item counts lost comparability?
+26. Is work mix (bugs, features, incidents, spikes, partner dependencies) alike?
+27. Were window length, holidays, peaks, or seasonality factored in?
+28. Did staffing, CI, environments, customers, or partners shift concurrently?
+29. Are both completed items and open/blocked ages shown to prevent survivorship bias?
+30. Do user cohorts share eligibility and full observation windows?
+31. Was Simpson's paradox checked via appropriate segmentation?
+32. Were standardization weights or exclusions chosen by goal rather than to beautify numbers?
+33. Do sample sizes and variance support the strength of the conclusion?
+34. Did you avoid comparing story points/velocity across teams as shared productivity?
 
-### 20.4. Diễn giải và hành động
+### 20.4. Interpretation and Action
 
-35. Kết luận đang **mô tả**, **so sánh có điều kiện** hay **khẳng định nguyên nhân**?
-36. Có lời giải thích thay thế hợp lý nào chưa được loại trừ không?
-37. Số liệu trái chiều hoặc guardrails về chất lượng/bảo mật có được nêu không?
-38. Có đang dùng một chỉ số đẹp để che một rủi ro lớn không?
-39. Dự báo có công bố lịch sử, loại item và giả định ổn định không?
-40. Các phép tính như Little's Law hoặc Monte Carlo có được dùng đúng điều kiện không?
-41. Các kết luận có ghi mức bất định và những phần chưa đo được không?
-42. Đội có một hành động cải tiến cụ thể và mốc kiểm tra lại không?
-43. Người có thẩm quyền về ưu tiên, chất lượng và tổ chức có tham gia quyết định phù hợp không?
-44. Dữ liệu có được dùng để học và cải tiến hệ thống thay vì gây động lực chỉnh số/xếp hạng cá nhân không?
+35. Is the conclusion **descriptive**, **conditional comparison**, or **causal claim**?
+36. Have plausible alternative explanations been checked?
+37. Are conflicting signals and quality/security guardrails reported?
+38. Is one pretty metric masking a major risk?
+39. Do forecasts disclose history, item types, and stability assumptions?
+40. Are Little's Law or Monte Carlo applied only where conditions hold?
+41. Do conclusions state uncertainty and unmeasured gaps?
+42. Does the team have a concrete improvement action and re-check milestone?
+43. Are people with priority, quality, and organizational authority involved?
+44. Is data driving system learning rather than number gaming or individual rankings?
 
-**Nếu chưa trả lời được nhiều câu, đừng viết “chắc chắn cải thiện”.** Có thể thay bằng “quan sát ban đầu cho thấy…”, công bố khoảng trống và ưu tiên thu thập/chuẩn hóa những dữ liệu quyết định trước.
+**If many items go unanswered, never write "definitely improved."** Write "initial observations suggest...", note gaps, and fix decisive data first.
 
-## 21. Tổng kết
+## 21. Summary
 
-- **Dữ liệu đúng công thức chưa chắc tạo ra kết luận đúng.** Phải kiểm tra dữ liệu nguồn, tính hợp lệ của phép đo, điều kiện so sánh và mức độ chắc chắn.
-- **Metric contract là nền tảng:** một đơn vị, một ranh giới Started/Done, một cửa sổ, một quy tắc loại trừ, một nguồn và một phiên bản rõ ràng.
-- **Flow metrics phải đọc cùng nhau.** Throughput nhiều hơn không tự là giá trị nhiều hơn; cycle time của item Done giảm không có nghĩa những item blocked đã hết rủi ro. Cần WIP, work item age và phân phối.
-- **Scrum, Kanban và XP không được thay bằng dashboard.** DoD và Increment phản ánh chất lượng, Kanban giúp nhìn dòng việc, XP giúp phản hồi sớm qua kỹ thuật; số lượng task/test không thay chúng.
-- **Hai kỳ phải có điều kiện so sánh được** về DoD, cách chia item, loại việc, năng lực, thời gian, cohort và cách thu dữ liệu. Nếu đổi, cần phân nhóm, tính lại hoặc công bố giới hạn.
-- **Simpson's paradox và selection bias là rủi ro thực.** Tỷ lệ tổng có thể đảo chiều khi cơ cấu công việc/người dùng thay đổi; chỉ lấy completed items dễ che phần khó còn mở.
-- **Đừng quy nguyên nhân chỉ từ trước–sau.** CI, nhân sự, mùa vụ và phụ thuộc có thể thay đổi cùng lúc. Hãy kết luận theo đúng mức bằng chứng.
-- **Dự báo cần điều kiện và bất định.** Trung bình, percentile, Little's Law hay mô phỏng không biến tương lai thành lời hứa chắc chắn.
-- **Chất lượng và outcome là guardrails.** Không thể đánh đổi an toàn, DoD hoặc khả năng người dùng hoàn tất tác vụ để tăng ticket Done.
-- **Đo lường Agile hữu ích khi thay đổi quyết định và cải thiện hệ thống**, không khi tối ưu biểu đồ hoặc xếp hạng cá nhân.
+- **Formula-correct numbers do not guarantee right conclusions.** Verify source data, measurement validity, comparability conditions, and certainty levels.
+- **Metric contracts are foundational:** one unit, one Started/Done boundary, one window, one exclusion rule, one source, and one explicit version.
+- **Flow metrics must be read together.** Higher throughput does not automatically mean more value; lower Done cycle time does not mean blocked items lost risk. Pair with WIP, work item age, and distributions.
+- **Scrum, Kanban, and XP cannot be replaced by dashboards.** DoD and Increments reflect quality, Kanban exposes workflow, XP speeds technical feedback; task/test counts never replace them.
+- **Periods must be comparable** across DoD, item slicing, work mix, capacity, time windows, cohorts, and logging rules. When changed, segment, recompute, or disclose limits.
+- **Simpson's paradox and selection bias are real threats.** Overall rates can flip when work/user composition shifts; Done-only views hide stuck hard work.
+- **Never claim causality from before–after alone.** CI, staffing, seasonality, and dependencies shift concurrently. Match conclusions to evidence strength.
+- **Forecasts carry conditions and uncertainty.** Means, percentiles, Little's Law, or simulations never turn the future into firm promises.
+- **Quality and outcomes are guardrails.** Never trade safety, DoD, or user task success to inflate Done tickets.
+- **Agile metrics earn value when changing decisions and improving systems**, not optimizing charts or ranking individuals.
 
-Trước khi gửi một biểu đồ với tiêu đề **“Hiệu suất tăng”**, hãy tự hỏi:
+Before sending a chart titled **"Performance Improved,"** ask:
 
-> **“Số liệu đã đầy đủ và đúng nguồn chưa? Hai kỳ có đang đếm cùng một điều không? Những item/người dùng nào không xuất hiện trong mẫu? Có nguyên nhân khác giải thích chênh lệch không? Người dùng và chất lượng thực nhận được gì?”**
+> **"Is the data complete and sourced accurately? Are both periods counting the exact same thing? Which items or users are missing from the sample? Could anything else explain the difference? What did users and quality actually experience?"**
 
-Nếu có thể trả lời minh bạch, dữ liệu trở thành **công cụ kiểm tra và thích ứng đáng tin**, đúng tinh thần Agile: phản hồi sớm, giao giá trị tăng dần và cải tiến liên tục.
+Answering honestly turns data into a **trustworthy instrument of inspection and adaptation**, true to Agile's spirit: early feedback, incremental value delivery, and continuous improvement.
 
-## Tài liệu tham khảo định hướng
+## Recommended References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/): các giá trị Agile về phần mềm hoạt động, tương tác, hợp tác với khách hàng và phản hồi thay đổi.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): giao phần mềm thường xuyên, coi phần mềm hoạt động là thước đo tiến triển chủ yếu và cải tiến liên tục.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): Definition of Workflow, kiểm soát WIP, bốn flow metrics và Service Level Expectation.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Product Goal, Sprint Goal, Definition of Done, Increment, Scrum events và cơ chế minh bạch–kiểm tra–thích ứng.
-- [Scrum.org — Evidence-Based Management](https://www.scrum.org/resources/evidence-based-management): góc nhìn thực nghiệm về giá trị, khả năng giao giá trị và cải thiện tổ chức; cần xem ngữ cảnh khi lựa chọn phép đo.
-- [DORA](https://dora.dev/): nghiên cứu và tài liệu về năng lực giao phần mềm, thay đổi và vận hành; cần dùng định nghĩa chính thức của từng metric.
-- **Daniel S. Vacanti — _Actionable Agile Metrics for Predictability_**: quản lý dòng công việc qua cycle time, age, throughput, WIP và dự báo dựa trên dữ liệu.
-- **Douglas W. Hubbard — _How to Measure Anything_**: tư duy về bất định, định nghĩa phép đo và cách dùng dữ liệu khi ra quyết định.
-- **Donald T. Campbell & Julian C. Stanley — _Experimental and Quasi-Experimental Designs for Research_**: các mối đe dọa đối với suy luận nguyên nhân–kết quả; tham khảo khi thiết kế so sánh trước–sau hoặc thử nghiệm.
-- [Google SRE Book — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): cách định nghĩa chỉ số dịch vụ và mục tiêu chất lượng khi liên kết với kết quả vận hành.
-- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/): đặc tả hành vi bằng ví dụ, hữu ích để phân biệt điều kiện chấp nhận với bằng chứng test đã chạy.
-
-
-
-
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/): Agile values on working software, interaction, customer collaboration, and responding to change.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): frequent delivery, working software as primary progress measure, and continuous improvement.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): Definition of Workflow, controlling WIP, four flow metrics, and Service Level Expectation.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Product Goal, Sprint Goal, Definition of Done, Increment, Scrum events, and transparency–inspection–adaptation.
+- [Scrum.org — Evidence-Based Management](https://www.scrum.org/resources/evidence-based-management): empirical view of value, delivery capability, and organizational improvement; select measures contextually.
+- [DORA](https://dora.dev/): research and guidance on software delivery performance, changes, and operations; apply each metric's formal definition.
+- **Daniel S. Vacanti — _Actionable Agile Metrics for Predictability_**: managing workflow via cycle time, age, throughput, WIP, and data-driven forecasting.
+- **Douglas W. Hubbard — _How to Measure Anything_**: thinking about uncertainty, measurement definitions, and decision-making under data.
+- **Donald T. Campbell & Julian C. Stanley — _Experimental and Quasi-Experimental Designs for Research_**: threats to causal validity; useful when designing before–after comparisons or trials.
+- [Google SRE Book — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): defining service indicators and quality targets tied to operational outcomes.
+- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/): specification by example, helpful for distinguishing acceptance criteria from executed test evidence.

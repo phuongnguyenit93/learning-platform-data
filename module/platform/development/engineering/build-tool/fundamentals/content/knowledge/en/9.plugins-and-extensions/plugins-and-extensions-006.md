@@ -1,78 +1,78 @@
-# Tạo bước tự động hóa nhỏ với đầu vào, đầu ra và lỗi rõ ràng
+# Building Small Automation Steps with Explicit Inputs, Outputs, and Errors
 
-Build tool không chỉ biên dịch mã nguồn và chạy test. Ta còn có thể mở rộng quy trình build bằng những bước tự động hóa nhỏ, chẳng hạn sinh file cấu hình, kiểm tra tài nguyên, tạo chỉ mục tài liệu, chuyển đổi dữ liệu, tạo mã nguồn hoặc tổng hợp báo cáo. Một bước nhỏ được thiết kế tốt giúp nhóm thực hiện công việc lặp lại bằng cùng một lệnh trên máy cá nhân và CI.
+Build tools do more than compile source code and run tests. You can also extend the build workflow with small automation steps, such as generating configuration files, validating resources, indexing documentation, transforming data, generating source code, or aggregating reports. A well-designed small step lets a team run repetitive work with the exact same command on local machines and CI.
 
-Điều quan trọng nhất khi tạo bước tự động hóa là xác định rõ **đầu vào**, **đầu ra** và **cách báo lỗi**. Build tool cần biết công việc đọc dữ liệu nào, tạo ra file nào và phải dừng ra sao khi dữ liệu không hợp lệ. Những thông tin này giúp bước build dễ sử dụng, dễ chẩn đoán, có thể chạy lại an toàn và có thể tham gia vào quy trình incremental build khi phù hợp.
+The most important part of building an automation step is clearly defining its **inputs**, **outputs**, and **error reporting**. The build tool needs to know what data the job reads, what files it produces, and how it should fail when data is invalid. These details make the build step easy to use, easy to diagnose, safe to re-run, and eligible to participate in incremental builds when appropriate.
 
-Bài học sử dụng một ví dụ xuyên suốt: tạo file chỉ mục Markdown từ các tài liệu trong `src/docs`, rồi ghi kết quả vào `build/generated/docs/index.md`. Ví dụ tập trung vào Gradle custom task vì Gradle có mô hình input/output tường minh. Cuối bài sẽ liên hệ cách tổ chức tương tự với Maven plugin goal và Ant target.
+This lesson uses a running example: generating a Markdown index file from documents in `src/docs` and writing the result to `build/generated/docs/index.md`. The example focuses on a Gradle custom task because Gradle has an explicit input/output model. The end of the lesson relates the same organization to Maven plugin goals and Ant targets.
 
-## 1. Khi nào cần tạo bước tự động hóa riêng?
+## 1. When Should You Create a Custom Automation Step?
 
-Hãy cân nhắc tạo một bước build khi công việc:
+Consider creating a build step when the work:
 
-- được lặp lại trong nhiều lần build;
-- cần chạy theo cùng một quy tắc trên máy phát triển và CI;
-- tạo ra file hoặc dữ liệu mà bước build khác sẽ sử dụng;
-- cần kiểm tra điều kiện trước khi đóng gói hoặc phát hành;
-- có thể được mô tả bằng đầu vào và đầu ra xác định;
-- không phù hợp để thực hiện thủ công trong IDE hoặc terminal mỗi lần.
+- repeats across many builds;
+- must run under the same rules on developer machines and CI;
+- produces files or data used by another build step;
+- must validate conditions before packaging or publishing;
+- can be described with deterministic inputs and outputs;
+- is unsuitable to perform manually in an IDE or terminal every time.
 
-Ví dụ thực tế:
+Practical examples:
 
-| Công việc | Đầu vào | Đầu ra hoặc kết quả |
+| Task | Inputs | Output or Result |
 |---|---|---|
-| Tạo chỉ mục tài liệu | Các file Markdown và tiêu đề | Một file `index.md` tổng hợp |
-| Kiểm tra file cấu hình | `application.properties` và quy tắc bắt buộc | Báo build thành công hoặc lỗi có vị trí rõ ràng |
-| Sinh mã nguồn | Schema, template và phiên bản generator | Thư mục mã Java được sinh |
-| Tạo manifest | Danh sách artifact và phiên bản phát hành | File manifest có thể đóng gói |
-| Kiểm tra license | Dependency graph và chính sách license | Báo cáo hoặc lỗi nếu có dependency không được phép |
-| Chuẩn bị resource | Ảnh, file dịch và cấu hình | Resource đã chuyển đổi trong thư mục build |
+| Generate documentation index | Markdown files and title | One aggregated `index.md` file |
+| Validate configuration files | `application.properties` and required rules | Reports build success or failure with a clear location |
+| Generate source code | Schema, templates, and generator version | Directory of generated Java sources |
+| Create manifest | Artifact list and release version | Packageable manifest file |
+| License checking | Dependency graph and license policy | Report or error if disallowed dependencies are present |
+| Prepare resources | Images, translation files, and configuration | Transformed resources in the build directory |
 
-Không phải mọi lệnh tiện ích đều cần trở thành build task. Nếu một công việc chỉ được thực hiện một lần hoặc không liên quan đến kết quả build, một script riêng có thể đơn giản hơn. Khi công việc trở thành một phần của quy trình chuẩn, cần được gọi lặp lại và có đầu ra được task khác tiêu thụ, tích hợp vào build tool thường hữu ích hơn.
+Not every utility command needs to become a build task. If a job is performed once or is unrelated to build outputs, a standalone script may be simpler. Once work becomes part of the standard workflow, must run repeatedly, and produces outputs consumed by other tasks, integrating it into the build tool is usually beneficial.
 
-## 2. Thiết kế hợp đồng trước khi viết mã
+## 2. Design the Contract Before Writing Code
 
-Một bước tự động hóa nên có hợp đồng ngắn gọn, có thể mô tả bằng bảng.
+An automation step should have a concise contract that can be summarized in a table.
 
-Với ví dụ tạo chỉ mục tài liệu:
+For the documentation index example:
 
-| Thành phần | Quy ước |
+| Element | Specification |
 |---|---|
-| Tên công việc | `generateDocsIndex` |
-| Mục đích | Tạo một trang chỉ mục từ các file Markdown |
-| Đầu vào file | Các file `*.md` trong `src/docs` |
-| Đầu vào giá trị | Tiêu đề trang, ví dụ `Project documentation` |
-| Đầu ra | `build/generated/docs/index.md` |
-| Định dạng | UTF-8, thứ tự tài liệu theo đường dẫn tương đối |
-| Điều kiện lỗi | Thư mục nguồn không tồn tại, không có Markdown, tiêu đề rỗng hoặc không đọc/ghi được file |
-| Điều kiện thành công | Tạo đầy đủ file chỉ mục ở đúng vị trí |
+| Task name | `generateDocsIndex` |
+| Purpose | Generate an index page from Markdown files |
+| File inputs | `*.md` files in `src/docs` |
+| Value inputs | Page title, e.g., `Project documentation` |
+| Output | `build/generated/docs/index.md` |
+| Format | UTF-8, documents ordered by relative path |
+| Error conditions | Missing source directory, no Markdown files, blank title, or inability to read/write files |
+| Success condition | Complete index file created at the expected location |
 
-Hợp đồng trả lời ba nhóm câu hỏi:
+The contract answers three groups of questions:
 
-1. **Input:** task cần đọc những gì và giá trị nào có thể làm thay đổi kết quả?
-2. **Output:** task tạo hoặc cập nhật file nào, ở đâu, theo định dạng nào?
-3. **Failure:** điều kiện nào làm task thất bại, thông báo lỗi cần giúp người dùng biết phải sửa gì?
+1. **Input:** what must the task read, and which values can alter the result?
+2. **Output:** which files does the task create or update, where, and in what format?
+3. **Failure:** which conditions cause the task to fail, and what should the error message tell the user to fix?
 
-Ngoài ra, cần xác định quan hệ với các bước khác. Nếu task tạo file mà một task đóng gói sẽ sử dụng, build graph phải biết task đóng gói cần chờ output đó.
+In addition, define relationships with other steps. If the task generates a file that a packaging task will consume, the build graph must know the packaging task must wait for that output.
 
-### 2.1. Đầu vào phải đầy đủ
+### 2.1. Inputs Must Be Complete
 
-Đầu vào không chỉ là file. Nó có thể gồm:
+Inputs are not only files. They can include:
 
-- file hoặc thư mục;
-- chuỗi, số, boolean và danh sách tùy chọn;
-- phiên bản công cụ hoặc schema;
-- classpath và dependency;
-- biến môi trường nếu chúng thực sự ảnh hưởng kết quả;
-- cấu hình và template được đọc trong lúc thực thi.
+- files or directories;
+- strings, numbers, booleans, and option lists;
+- tool or schema versions;
+- classpaths and dependencies;
+- environment variables if they actually affect output;
+- configurations and templates read during execution.
 
-Nếu tiêu đề trang thay đổi thì nội dung chỉ mục thay đổi, do đó tiêu đề phải được khai báo là input. Nếu task sử dụng phiên bản generator để sinh mã, phiên bản đó cũng ảnh hưởng output và cần được phản ánh trong hợp đồng.
+If the page title changes, the index content changes; thus, the title must be declared as an input. If a task uses a generator version to produce code, that version also affects the output and must be reflected in the contract.
 
-Không nên âm thầm đọc dữ liệu ngoài hợp đồng, chẳng hạn file trong thư mục home, biến môi trường không được khai báo, thời gian hệ thống hoặc nội dung tải từ API. Build tool sẽ không thể xác định chính xác khi nào kết quả cũ cần được tạo lại nếu một yếu tố ảnh hưởng kết quả bị giấu đi.
+Do not silently read data outside the contract, such as files in a user's home directory, undeclared environment variables, system time, or content fetched from an API. The build tool cannot accurately decide when stale outputs need regeneration if a factor affecting the output is hidden.
 
-### 2.2. Đầu ra cần có vị trí riêng
+### 2.2. Outputs Need a Dedicated Location
 
-Đặt file được sinh trong thư mục build, ví dụ:
+Place generated files inside the build directory, for example:
 
 ```text
 project/
@@ -86,49 +86,49 @@ project/
             └── index.md
 ```
 
-Thư mục `build/` chứa kết quả có thể tạo lại. Khi chạy clean, công cụ có thể xóa output rồi sinh lại từ source. Không nên ghi file sinh tự động cạnh file nguồn nếu không có lý do đặc biệt, vì file cũ có thể bị commit nhầm hoặc che giấu lỗi thiếu bước generate.
+The `build/` directory holds reproducible outputs. Running `clean` lets the tool delete outputs and regenerate them from sources. Avoid writing generated files alongside source files without a special reason, as stale generated files can be accidentally committed or mask missing generation steps.
 
-Một output nên có một task sở hữu. Nếu hai task cùng ghi một file, kết quả có thể phụ thuộc thứ tự thực thi hoặc bị ghi đè khi build chạy song song.
+Each output should have a single owning task. If two tasks write to the same file, the result can depend on execution order or get overwritten during parallel builds.
 
-### 2.3. Lỗi cần có hành động sửa rõ ràng
+### 2.3. Errors Must Provide Actionable Fixes
 
-Thông báo lỗi tốt nên nêu:
+A good error message should state:
 
-- công việc nào thất bại;
-- file hoặc giá trị nào có vấn đề;
-- vì sao dữ liệu không hợp lệ hoặc thao tác không thực hiện được;
-- người dùng nên kiểm tra hoặc sửa điều gì.
+- which task failed;
+- which file or value has a problem;
+- why the data is invalid or the operation could not complete;
+- what the user should inspect or fix.
 
-Ví dụ, `Build failed` không đủ thông tin. `Cannot generate docs index: source directory 'src/docs' does not exist. Create the directory and add at least one Markdown file.` giúp người dùng biết chính xác cần làm gì.
+For example, `Build failed` is insufficiently informative. `Cannot generate docs index: source directory 'src/docs' does not exist. Create the directory and add at least one Markdown file.` tells the user exactly what to do.
 
-Không nên bắt lỗi rồi bỏ qua. Nếu task không tạo được output nhưng build vẫn báo thành công, bước đóng gói phía sau có thể tạo artifact thiếu dữ liệu.
+Do not catch errors and silently ignore them. If a task fails to produce its output yet the build still reports success, downstream packaging steps may produce an incomplete artifact.
 
-## 3. Chọn điểm mở rộng phù hợp
+## 3. Choose the Appropriate Extension Point
 
-Mỗi build tool có cách mở rộng riêng.
+Each build tool has its own extension mechanism.
 
-| Công cụ | Điểm mở rộng thường dùng | Vai trò |
+| Tool | Common Extension Point | Role |
 |---|---|---|
-| Gradle | Custom task và plugin | Định nghĩa công việc, input/output, dependency và cách thực thi |
-| Maven | Plugin goal (Mojo) | Bổ sung công việc và gắn nó vào lifecycle phase hoặc gọi trực tiếp |
-| Ant | Target và task | Ghép các thao tác thành quy trình có tên và khai báo thứ tự |
+| Gradle | Custom tasks and plugins | Defines work, inputs/outputs, dependencies, and execution logic |
+| Maven | Plugin goals (Mojos) | Adds work and binds it to a lifecycle phase or runs it directly |
+| Ant | Targets and tasks | Composes operations into named workflows with declared ordering |
 
-Với một automation nhỏ trong dự án Gradle, có thể bắt đầu bằng custom task. Nếu nhiều dự án cần dùng lại cùng task và cấu hình, nên đóng gói thành plugin hoặc convention plugin. Với Maven, công việc có thể được triển khai thành plugin goal. Với Ant, thường bắt đầu từ target sử dụng các task có sẵn; nếu logic phức tạp hoặc được dùng lại nhiều nơi, có thể viết custom Ant task.
+For small automation in a Gradle project, you can start with a custom task. If multiple projects need to reuse the same task and configuration, package it into a plugin or convention plugin. In Maven, work can be implemented as a plugin goal. In Ant, you typically start with targets using built-in tasks; if logic becomes complex or widely reused, you can write a custom Ant task.
 
-## 4. Ví dụ chính: tạo chỉ mục Markdown bằng Gradle
+## 4. Main Example: Generating a Markdown Index with Gradle
 
-Ta sẽ tạo task `generateDocsIndex` với các quy tắc:
+We will build the `generateDocsIndex` task with these rules:
 
-- đọc tất cả file Markdown trong `src/docs`;
-- sắp xếp file theo đường dẫn tương đối để kết quả ổn định;
-- ghi tiêu đề và nội dung từng tài liệu vào một file chỉ mục;
-- sử dụng UTF-8;
-- báo lỗi nếu thư mục không tồn tại, không có file Markdown hoặc tiêu đề rỗng;
-- ghi output qua file tạm rồi thay thế file đích sau khi hoàn tất, giảm nguy cơ để lại file dở dang.
+- read all Markdown files in `src/docs`;
+- sort files by relative path for deterministic output;
+- write each document's heading and content into a single index file;
+- use UTF-8;
+- fail with an error if the directory does not exist, contains no Markdown files, or the title is blank;
+- write output via a temporary file and replace the destination upon completion to reduce the risk of leaving a partial file.
 
-### 4.1. Tạo task type
+### 4.1. Creating the Task Type
 
-Trong dự án dùng Kotlin DSL, đặt task type trong file `buildSrc/src/main/kotlin/GenerateDocsIndex.kt`. `buildSrc` là build logic được Gradle biên dịch và đưa vào classpath của build chính. Với dự án lớn hoặc nhiều build dùng chung logic, có thể chuyển task sang convention plugin trong included build `build-logic`.
+In a project using Kotlin DSL, place the task type in `buildSrc/src/main/kotlin/GenerateDocsIndex.kt`. `buildSrc` is build logic compiled by Gradle and placed onto the main build's classpath. For large projects or multiple builds sharing logic, you can move the task into a convention plugin inside an included build `build-logic`.
 
 ```kotlin
 import org.gradle.api.DefaultTask
@@ -261,23 +261,23 @@ abstract class GenerateDocsIndex : DefaultTask() {
 }
 ```
 
-Đoạn mã cho thấy từng phần của hợp đồng:
+The code illustrates every part of the contract:
 
-- `sourceDirectory` là đường dẫn tương đối đến thư mục nguồn. Nó được khai báo bằng `@Input` vì vị trí thư mục được dùng để xác định các đường dẫn tương đối trong output.
-- `markdownFiles` là tập file đầu vào. `@InputFiles` và `@PathSensitive(RELATIVE)` cho Gradle theo dõi nội dung file cùng đường dẫn tương đối.
-- `pageTitle` là giá trị đầu vào. Thay tiêu đề sẽ làm thay đổi kết quả.
-- `outputFile` là file do task tạo. `@OutputFile` giúp Gradle theo dõi sự tồn tại và trạng thái của output.
-- `@CacheableTask` cho phép Gradle sử dụng build cache khi task thực sự có tính xác định và mọi đầu vào ảnh hưởng kết quả đều được khai báo.
+- `sourceDirectory` is the relative path to the source directory. It is annotated with `@Input` because the directory's location is used to compute relative paths in the output.
+- `markdownFiles` is the input file collection. `@InputFiles` and `@PathSensitive(RELATIVE)` tell Gradle to track file contents along with their relative paths.
+- `pageTitle` is a value input. Changing the title changes the output.
+- `outputFile` is the file generated by the task. `@OutputFile` enables Gradle to track the existence and state of the output.
+- `@CacheableTask` allows Gradle to use the build cache when the task is genuinely deterministic and every input affecting the output is declared.
 
-Task sắp xếp danh sách file trước khi tạo nội dung, nhờ đó kết quả không phụ thuộc vào thứ tự file hệ thống trả về. File được đọc và ghi bằng UTF-8. Nếu không đọc được đầu vào hoặc không ghi được output, task ném `GradleException` kèm thông tin giúp tìm nguyên nhân.
+The task sorts the file list before generating content so the result does not depend on the order returned by the filesystem. Files are read and written in UTF-8. If reading inputs or writing the output fails, the task throws `GradleException` with details to locate the cause.
 
-Việc ghi qua file tạm giúp output đích chỉ được thay thế sau khi nội dung đã được tạo và ghi xong. Nếu filesystem không hỗ trợ thao tác đổi tên nguyên tử, code dùng phương án thay thế thông thường. Đây là biện pháp giảm rủi ro file dở dang; nó không thay thế backup hoặc xử lý lỗi ở cấp hệ thống lưu trữ.
+Writing via a temporary file ensures the target output is replaced only after the content has been fully constructed and written. If the filesystem does not support atomic rename, the code falls back to a regular move. This mitigates the risk of partial files; it does not replace backups or storage-level error handling.
 
-Ví dụ này dùng `Files.readString` và `Files.writeString`, nên build logic cần được biên dịch và chạy bằng Java 11 trở lên. Thuộc tính `projectDirectory` được đánh dấu `@Internal` và gán khi đăng ký task để action không truy cập trực tiếp vào đối tượng `Project` trong lúc thực thi. Đường dẫn tương đối cùng tập file thực tế vẫn được khai báo riêng làm input.
+This example uses `Files.readString` and `Files.writeString`, so build logic must be compiled and executed on Java 11 or higher. The `projectDirectory` property is marked `@Internal` and assigned at task registration so the action does not access the `Project` object directly during execution. Both the relative path and actual file set are still declared separately as inputs.
 
-### 4.2. Đăng ký task trong `build.gradle.kts`
+### 4.2. Registering the Task in `build.gradle.kts`
 
-Trong file `build.gradle.kts` của project:
+In the project's `build.gradle.kts`:
 
 ```kotlin
 val docsDirectory = layout.projectDirectory.dir("src/docs")
@@ -300,14 +300,14 @@ tasks.register<GenerateDocsIndex>("generateDocsIndex") {
 }
 ```
 
-Ở đây:
+Here:
 
-- `fileTree` chọn các file Markdown bên trong `src/docs`;
-- `docsTitle` có thể được truyền từ dòng lệnh hoặc dùng giá trị mặc định;
-- output luôn nằm dưới `build/generated/docs`;
-- các giá trị được gán qua provider/property để Gradle quản lý cấu hình task.
+- `fileTree` selects Markdown files inside `src/docs`;
+- `docsTitle` can be passed from the command line or fall back to the default value;
+- the output always lives under `build/generated/docs`;
+- values are assigned via providers/properties so Gradle manages task configuration.
 
-Task type được đặt trong `buildSrc`, vì vậy build chính có thể tham chiếu `GenerateDocsIndex` khi đăng ký task. Dự án `buildSrc` cần được cấu hình để biên dịch Kotlin DSL, thường dùng plugin `kotlin-dsl` trong `buildSrc/build.gradle.kts`:
+Because the task type resides in `buildSrc`, the main build can reference `GenerateDocsIndex` when registering the task. The `buildSrc` project must be configured to compile Kotlin DSL, typically using the `kotlin-dsl` plugin in `buildSrc/build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -319,56 +319,56 @@ repositories {
 }
 ```
 
-### 4.3. Chạy task
+### 4.3. Running the Task
 
-Trên macOS/Linux:
+On macOS/Linux:
 
 ```bash
 ./gradlew generateDocsIndex
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat generateDocsIndex
 ```
 
-Muốn thay tiêu đề:
+To override the title:
 
 ```bash
 ./gradlew generateDocsIndex -PdocsTitle="Product documentation"
 ```
 
-Kết quả nằm tại:
+The output is written to:
 
 ```text
 build/generated/docs/index.md
 ```
 
-Task chỉ tạo file chỉ mục. Nếu file đó cần được đóng gói vào JAR hoặc một archive khác, cần nối output với task tiêu thụ hoặc đăng ký nó như resource đầu vào của bước đóng gói.
+The task only generates the index file. If that file needs to be packaged into a JAR or another archive, wire the output to the consuming task or register it as an input resource to the packaging step.
 
-## 5. Hiểu cách task báo lỗi
+## 5. Understanding How Tasks Report Errors
 
-Task nên phân biệt lỗi đầu vào, lỗi dữ liệu và lỗi hệ thống.
+Tasks should distinguish input errors, data errors, and system errors.
 
-| Loại lỗi | Ví dụ | Thông báo nên cung cấp |
+| Error Type | Example | What the Message Should Provide |
 |---|---|---|
-| Thiếu đầu vào | `src/docs` không tồn tại | Đường dẫn bị thiếu và cách tạo thư mục |
-| Không có dữ liệu | Không tìm thấy file `.md` | Thư mục đã tìm và loại file được yêu cầu |
-| Giá trị không hợp lệ | Tiêu đề rỗng | Tên thuộc tính và cách truyền giá trị hợp lệ |
-| Dữ liệu không đọc được | File không có quyền đọc hoặc encoding không hợp lệ | Đường dẫn file và nguyên nhân I/O |
-| Không ghi được output | Thư mục đích không có quyền ghi hoặc ổ đĩa gặp lỗi | Đường dẫn output và lỗi hệ thống |
-| Lỗi logic | File có cấu trúc không được hỗ trợ | File và vị trí dữ liệu nếu có thể xác định |
+| Missing input | `src/docs` does not exist | The missing path and how to create the directory |
+| No data | No `.md` files found | The directory searched and required file extension |
+| Invalid value | Blank title | Property name and how to pass a valid value |
+| Unreadable data | Missing read permission or invalid encoding | File path and I/O cause |
+| Unwritable output | Destination lacks write permission or disk error | Output path and system error |
+| Logic/format error | File has unsupported structure | File and data location if identifiable |
 
-### 5.1. Không dùng log thay cho lỗi
+### 5.1. Do Not Use Logs Instead of Failures
 
-`logger.warn()` hoặc `logger.error()` chỉ ghi thông tin. Nếu task bắt buộc phải tạo output mà không làm được, nó cần ném exception để build tool đánh dấu task thất bại. Nếu chỉ ghi log rồi kết thúc bình thường, task phía sau có thể tiếp tục với file thiếu hoặc file cũ.
+`logger.warn()` or `logger.error()` only records messages. If a task is required to produce an output and cannot do so, it must throw an exception so the build tool marks the task as failed. If it merely logs and exits normally, downstream tasks may continue with missing or stale files.
 
-Có thể ghi log thông tin khi công việc hoàn tất, ví dụ số file đã xử lý và đường dẫn output. Nhưng trạng thái thất bại phải được truyền qua exception hoặc cơ chế lỗi tương ứng của build tool.
+You can log informational messages upon completion, such as the count of processed files and the output path. However, failure state must be communicated via exceptions or the build tool's error mechanism.
 
-### 5.2. Không bắt lỗi quá rộng rồi bỏ qua
+### 5.2. Do Not Catch Overly Broad Exceptions and Swallow Them
 
-Mẫu không nên dùng:
+Pattern to avoid:
 
 ```kotlin
 try {
@@ -378,61 +378,61 @@ try {
 }
 ```
 
-Đoạn mã này biến lỗi thành cảnh báo và có thể khiến build báo thành công dù output không hợp lệ. Chỉ bắt những loại exception mà task có thể xử lý hoặc bổ sung ngữ cảnh rồi ném lại lỗi. Với lỗi không thể khôi phục, hãy dừng build.
+This turns a failure into a warning and can cause the build to report success despite invalid output. Catch only exception types the task can genuinely handle, or add context and rethrow. For unrecoverable errors, stop the build.
 
-### 5.3. Phân biệt lỗi người dùng và lỗi lập trình
+### 5.3. Distinguish User Errors from Programmer Bugs
 
-Lỗi như thiếu thư mục nguồn hoặc tiêu đề rỗng là lỗi cấu hình/đầu vào mà người dùng có thể sửa. Lỗi như `NullPointerException` do task tự viết sai là lỗi implementation. Thông báo nên giữ stack trace khi cần để người phát triển plugin chẩn đoán, nhưng không nên buộc người dùng đọc stack trace mới biết file đầu vào nào bị thiếu.
+Errors such as a missing source directory or blank title are configuration/input errors that users can fix. Errors such as a `NullPointerException` from buggy task code are implementation bugs. Messages should preserve stack traces when needed so plugin developers can diagnose issues, without forcing users to read a stack trace just to figure out which input file is missing.
 
-## 6. Đảm bảo task chạy lại đúng lúc
+## 6. Ensuring the Task Re-Runs at the Right Time
 
-Gradle theo dõi input và output đã khai báo để quyết định task có cần thực thi hay không. Với task ví dụ:
+Gradle tracks declared inputs and outputs to decide whether a task needs to execute. For our example task:
 
-| Thay đổi | Hành vi mong đợi |
+| Change | Expected Behavior |
 |---|---|
-| Sửa nội dung một file Markdown | Task cần chạy lại |
-| Thêm file Markdown | Task cần chạy lại |
-| Xóa file Markdown | Task cần chạy lại để loại nội dung cũ |
-| Thay đổi `docsTitle` | Task cần chạy lại |
-| Xóa file output | Task cần tạo lại output |
-| Sửa file Java không liên quan | Task thường có thể được đánh dấu up-to-date |
+| Edit a Markdown file's content | Task must re-run |
+| Add a Markdown file | Task must re-run |
+| Delete a Markdown file | Task must re-run to remove stale content |
+| Change `docsTitle` | Task must re-run |
+| Delete output file | Task must regenerate output |
+| Edit an unrelated Java file | Task can usually be marked up-to-date |
 
-Có thể dùng các lệnh sau để quan sát hành vi:
+You can use these commands to observe behavior:
 
 ```bash
-# Chạy task và xem log chi tiết
+# Run task and inspect detailed logs
 ./gradlew generateDocsIndex --info
 
-# Yêu cầu task thực thi lại cho mục đích chẩn đoán
+# Force task execution for diagnostic purposes
 ./gradlew generateDocsIndex --rerun-tasks
 
-# Xem task dự kiến chạy mà không thực thi action
+# Preview planned task execution without executing actions
 ./gradlew generateDocsIndex --dry-run
 ```
 
-`--rerun-tasks` hữu ích khi kiểm tra implementation, nhưng không nên dùng như cách khắc phục lâu dài cho một hợp đồng input/output sai. `--dry-run` giúp xem task graph, không xác nhận nội dung output được tạo đúng.
+`--rerun-tasks` is helpful when testing an implementation, but should not be used as a permanent workaround for a broken input/output contract. `--dry-run` inspects the task graph; it does not verify that generated output content is correct.
 
-### 6.1. Vì sao task cần tính xác định?
+### 6.1. Why Must Tasks Be Deterministic?
 
-Với cùng tập input, task nên tạo cùng output. Tránh đưa timestamp hiện tại, số ngẫu nhiên không có seed, đường dẫn tuyệt đối của máy phát triển hoặc dữ liệu tải trực tiếp từ Internet vào output nếu các yếu tố đó không được quản lý.
+Given the same inputs, a task should produce the same output. Avoid embedding current timestamps, unseeded random numbers, developer machine absolute paths, or live Internet downloads into outputs unless those factors are managed.
 
-Nếu output phụ thuộc vào biến môi trường, hãy khai báo giá trị đó như một input. Nếu output phụ thuộc phiên bản formatter hoặc generator, phiên bản đó cũng phải là một input. Nếu không thể mô tả đầy đủ dữ liệu ảnh hưởng kết quả, không nên bật cache cho task.
+If output depends on an environment variable, declare that value as an input. If output depends on a formatter or generator version, that version must also be an input. If you cannot completely model all data affecting the output, do not enable caching for the task.
 
-### 6.2. Khi nào không nên bật cache?
+### 6.2. When Should Caching Not Be Enabled?
 
-Không phải mọi task đều phù hợp với `@CacheableTask`. Cần cân nhắc khi task:
+Not every task is suited for `@CacheableTask`. Think carefully when a task:
 
-- gửi request hoặc cập nhật hệ thống bên ngoài;
-- gửi thông báo hoặc tạo side effect cần xảy ra ở mỗi lần gọi;
-- đọc dữ liệu thay đổi từ mạng mà không có snapshot được quản lý;
-- phụ thuộc trạng thái máy hoặc secret không được mô tả;
-- tạo output không xác định.
+- sends requests or updates external systems;
+- sends notifications or creates side effects expected on every invocation;
+- reads changing data over the network without a managed snapshot;
+- depends on machine state or undescribed secrets;
+- produces non-deterministic outputs.
 
-Với task tạo file thuần túy như ví dụ, cache có thể phù hợp nếu hợp đồng đầy đủ và implementation xác định. Với task publish artifact lên repository, hành động publish thường nên được tách khỏi task tạo artifact và quản lý riêng.
+For pure file-producing tasks like this example, caching can fit well if the contract is complete and the implementation is deterministic. For tasks publishing artifacts to repositories, the publish action should usually be separated from the cacheable artifact-building task and managed independently.
 
-## 7. Nối output với bước build tiếp theo
+## 7. Wiring Outputs to Downstream Build Steps
 
-Một task tạo file chỉ hữu ích khi bước sau biết cách sử dụng nó. Ví dụ, muốn đóng gói chỉ mục vào ZIP, có thể khai báo:
+A task that creates a file is only useful when downstream steps know how to consume it. For example, to package the index into a ZIP archive:
 
 ```kotlin
 val generateDocsIndex = tasks.named<GenerateDocsIndex>("generateDocsIndex")
@@ -444,17 +444,17 @@ tasks.register<Zip>("packageDocsIndex") {
 }
 ```
 
-`from(generateDocsIndex.flatMap { it.outputFile })` truyền output provider từ task tạo sang task đóng gói. Gradle có thể suy ra task tạo phải chạy trước task đóng gói.
+`from(generateDocsIndex.flatMap { it.outputFile })` passes the output provider from the producer task to the packaging task. Gradle automatically infers that the producer task must run before the packaging task.
 
-Nếu chỉ viết một đường dẫn file cứng trong `from(...)` mà không nối nó với task tạo, Gradle có thể không biết file đó cần được tạo bởi task nào. Build có thể chạy trên máy đã có file cũ nhưng thất bại trong clean build hoặc CI.
+If you hardcode a file path inside `from(...)` without linking it to the producer task, Gradle may not know which task must create that file. The build might appear to work on a machine with stale files yet fail in a clean build or on CI.
 
-Với generated source/resource, cần đăng ký thư mục output vào source set hoặc resource set phù hợp. Với artifact cuối, cần nối output với packaging hoặc publishing task. Không nên giả định file nằm trong `build/` là tự động được đóng gói.
+For generated sources/resources, register the output directory with the appropriate source set or resource set. For final artifacts, wire the output into packaging or publishing tasks. Never assume a file sitting inside `build/` is packaged automatically.
 
-## 8. Cách làm tương tự trong Maven
+## 8. The Equivalent Approach in Maven
 
-Trong Maven, một bước tự động hóa riêng thường được triển khai thành plugin goal (Mojo). Goal có thể nhận tham số qua `@Parameter`, dùng `MavenProject` để truy cập thông tin project, tạo file trong `${project.build.directory}` và ném `MojoExecutionException` khi không thể hoàn thành công việc.
+In Maven, a custom automation step is typically implemented as a plugin goal (Mojo). A goal can receive parameters via `@Parameter`, use `MavenProject` to access project information, write files under `${project.build.directory}`, and throw `MojoExecutionException` when it cannot complete its work.
 
-Ví dụ cấu trúc một Mojo:
+Example Mojo skeleton:
 
 ```java
 @Mojo(
@@ -490,9 +490,9 @@ public class GenerateIndexMojo extends AbstractMojo {
 }
 ```
 
-Đây là khung cấu trúc; phần đọc file và tạo nội dung cần được triển khai theo hợp đồng của plugin. `defaultPhase` cho biết phase mặc định mà goal có thể được gắn vào. Nó không tự mô tả đầy đủ input/output hoặc bảo đảm file được đóng gói.
+This is a structural skeleton; reading files and generating content must be implemented according to the plugin's contract. `defaultPhase` specifies the default phase to which the goal can bind. It does not automatically describe complete inputs/outputs or guarantee the file gets packaged.
 
-Trong POM của project sử dụng plugin:
+In the POM of a project using the plugin:
 
 ```xml
 <plugin>
@@ -516,13 +516,13 @@ Trong POM của project sử dụng plugin:
 </plugin>
 ```
 
-Nếu file được sinh ra là resource cần đóng gói, plugin phải đăng ký thư mục resource đó với Maven project hoặc dùng cơ chế plugin phù hợp để các phase sau nhận biết. Chỉ ghi file vào `target/` không tự động làm file đó được đưa vào JAR/WAR.
+If the generated file is a resource that must be packaged, the plugin must register that resource directory with the Maven project or use an appropriate plugin mechanism so subsequent phases recognize it. Merely writing a file into `target/` does not automatically include it in the JAR/WAR.
 
-Lỗi đầu vào hoặc I/O cần được chuyển thành `MojoExecutionException` với thông tin cụ thể. Không nên chỉ log cảnh báo rồi kết thúc bình thường nếu output là bắt buộc.
+Input or I/O errors should be converted into `MojoExecutionException` with concrete details. Do not merely log a warning and return normally if the output is required.
 
-## 9. Cách làm tương tự trong Ant
+## 9. The Equivalent Approach in Ant
 
-Với Ant, có thể bắt đầu bằng target sử dụng các task có sẵn:
+In Ant, you can start with targets using built-in tasks:
 
 ```xml
 <project name="docs-build" default="generate-index">
@@ -546,112 +546,112 @@ Với Ant, có thể bắt đầu bằng target sử dụng các task có sẵn:
 </project>
 ```
 
-Target `validate-docs-input` kiểm tra thư mục nguồn và dùng task `fail` để dừng build với thông báo rõ ràng nếu thiếu thư mục. Target `generate-index` phụ thuộc target kiểm tra, tạo thư mục output rồi nối nội dung các file Markdown.
+The `validate-docs-input` target checks the source directory and uses the `fail` task to abort the build with a clear message if the directory is missing. The `generate-index` target depends on the validation target, creates the output directory, and concatenates the Markdown files.
 
-Đây là ví dụ tối giản. Với yêu cầu đầu ra có thứ tự ổn định, kiểm tra trường hợp không có file Markdown, xử lý encoding nghiêm ngặt hoặc ghi file tạm rồi thay thế, có thể cần custom Ant task hoặc script chuyên biệt. Ant target `depends` mô tả thứ tự thực thi; người viết build file chịu trách nhiệm xác định input/output và logic kiểm tra output cũ.
+This is a minimal example. For requirements needing deterministic output ordering, checking for zero Markdown files, strict encoding handling, or writing via a temporary file before replacing, a custom Ant task or dedicated script may be required. Ant target `depends` describes execution order; the build file author is responsible for defining inputs/outputs and staleness checks.
 
-## 10. So sánh cách báo lỗi và mở rộng
+## 10. Comparing Error Reporting and Extensibility
 
-| Công cụ | Cách báo lỗi thường dùng | Cách nối với build tiếp theo |
+| Tool | Common Error Reporting | How to Wire to Subsequent Steps |
 |---|---|---|
-| Gradle | Ném `GradleException` hoặc exception phù hợp; task thất bại và build báo lỗi | Task dependency, provider input/output, source set hoặc resource set |
-| Maven | Ném `MojoExecutionException` cho lỗi thực thi; dùng lỗi cấu hình phù hợp cho tham số không hợp lệ | Gắn goal vào lifecycle phase, đăng ký generated source/resource hoặc công bố artifact |
-| Ant | Task `fail`, exception từ task hoặc script/task trả lỗi | Target `depends`, property/path và output được task sau tham chiếu |
+| Gradle | Throw `GradleException` or suitable exception; task fails and build aborts | Task dependencies, provider inputs/outputs, source sets or resource sets |
+| Maven | Throw `MojoExecutionException` for execution errors; use proper config errors for invalid parameters | Bind goal to a lifecycle phase, register generated sources/resources, or attach artifacts |
+| Ant | `fail` task, exceptions from tasks, or script/task error return | Target `depends`, properties/paths, and outputs referenced by subsequent targets |
 
-Điểm chung là lỗi bắt buộc phải được truyền về build tool. Nếu task không tạo được output nhưng build vẫn tiếp tục như thành công, artifact sau cùng có thể không đáng tin cậy.
+The common rule is that mandatory failures must propagate back to the build tool. If a task fails to produce its output yet the build continues as successful, the final artifact cannot be trusted.
 
-## 11. Kiểm tra bước tự động hóa sau khi viết
+## 11. Testing an Automation Step After Writing It
 
-Một task nhỏ vẫn cần được thử trong các điều kiện thực tế. Hãy kiểm tra hành vi đầu vào, đầu ra và lỗi theo từng trường hợp.
+Even a small task should be tested under realistic conditions. Verify input, output, and error behavior case by case.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Thư mục nguồn tồn tại và có Markdown hợp lệ | Task tạo output ở đúng đường dẫn |
-| Thay đổi nội dung một file nguồn | Task chạy lại và output phản ánh nội dung mới |
-| Thêm file Markdown | File mới xuất hiện trong chỉ mục |
-| Xóa file Markdown | Nội dung tương ứng biến mất sau lần chạy lại |
-| Thư mục nguồn không tồn tại | Build thất bại với đường dẫn và hướng xử lý rõ ràng |
-| Không có file Markdown | Build thất bại theo hợp đồng đã chọn |
-| Tiêu đề rỗng | Build thất bại và nêu thuộc tính cần sửa |
-| Không có quyền ghi output | Build thất bại và nêu đường dẫn output |
-| Chạy task lần thứ hai khi không có thay đổi | Gradle có thể đánh dấu up-to-date hoặc dùng cache nếu điều kiện phù hợp |
-| Chạy clean rồi chạy lại | Output được tạo lại từ source |
+| Source directory exists with valid Markdown | Task produces output at the expected path |
+| Modify content of a source file | Task re-runs and output reflects new content |
+| Add a Markdown file | New file appears in the index |
+| Delete a Markdown file | Corresponding content disappears on next run |
+| Source directory does not exist | Build fails with clear path and remediation instructions |
+| No Markdown files present | Build fails according to chosen contract |
+| Blank title | Build fails identifying the property to fix |
+| Output lacks write permissions | Build fails identifying the output path |
+| Run task a second time with no changes | Gradle marks it up-to-date or hits cache if conditions match |
+| Run `clean` then run again | Output is regenerated from source |
 
-Các lệnh Gradle hữu ích:
+Useful Gradle commands:
 
 ```bash
-# Chạy task
+# Run the task
 ./gradlew generateDocsIndex
 
-# Xem log chi tiết
+# Inspect detailed logs
 ./gradlew generateDocsIndex --info
 
-# Chạy lại task để kiểm tra action
+# Re-run the task to test action execution
 ./gradlew generateDocsIndex --rerun-tasks
 
-# Xóa output rồi tạo lại
+# Delete outputs and regenerate
 ./gradlew clean generateDocsIndex
 ```
 
-Không cần chạy task trong mọi tình huống bằng `--rerun-tasks`. Hãy kiểm tra cả trạng thái up-to-date để biết hợp đồng input/output hoạt động như dự kiến. Khi task không chạy lại sau khi thay đổi dữ liệu ảnh hưởng kết quả, hãy kiểm tra thuộc tính input trước khi tìm cách ép task chạy.
+Do not run the task with `--rerun-tasks` in every situation. Verify up-to-date status as well to confirm the input/output contract works as intended. When a task fails to re-run after changing data that affects the result, inspect input properties before forcing the task to execute.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-### 12.1. Đầu vào bị giấu
+### 12.1. Hidden Inputs
 
-Task đọc file cấu hình trong thư mục home nhưng không khai báo. Khi file thay đổi, build tool không biết kết quả cần được tạo lại.
+The task reads a configuration file from the user's home directory without declaring it. When the file changes, the build tool does not know outputs need regeneration.
 
-**Cách xử lý:** đưa file hoặc giá trị cấu hình vào input. Nếu đó là trạng thái máy cá nhân, cân nhắc loại bỏ sự phụ thuộc hoặc truyền giá trị qua cấu hình được quản lý.
+**Fix:** declare the file or configuration value as an input. If it reflects personal machine state, consider removing the dependency or passing the value through managed configuration.
 
-### 12.2. Đầu vào khai báo quá rộng
+### 12.2. Overly Broad Inputs
 
-Task chỉ cần file Markdown nhưng lại theo dõi toàn bộ repository. Mỗi lần sửa mã Java, task tài liệu cũng chạy lại.
+The task only needs Markdown files yet watches the entire repository. Every Java source edit triggers the documentation task to re-run.
 
-**Cách xử lý:** thu hẹp file collection hoặc thư mục input theo đúng dữ liệu task sử dụng.
+**Fix:** narrow the input file collection or directory to the exact data the task uses.
 
-### 12.3. Output nằm trong thư mục nguồn
+### 12.3. Outputs Placed Inside Source Directories
 
-File sinh tự động được ghi cạnh file do lập trình viên quản lý. Output cũ có thể bị commit nhầm và khó phân biệt với source.
+Generated files are written alongside developer-managed sources. Stale outputs can be committed accidentally and become hard to distinguish from source code.
 
-**Cách xử lý:** đặt output trong `build/` hoặc `target/` và khai báo nơi sở hữu rõ ràng.
+**Fix:** place outputs under `build/` or `target/` and declare ownership explicitly.
 
-### 12.4. Chỉ log lỗi rồi tiếp tục
+### 12.4. Logging Errors and Continuing
 
-Task không tạo được file nhưng chỉ ghi warning. Build tiếp tục và task đóng gói có thể lấy file cũ.
+The task fails to create a file yet only logs a warning. The build continues and packaging tasks may pick up a stale file.
 
-**Cách xử lý:** ném exception khi không thể hoàn thành công việc bắt buộc. Chỉ dùng warning cho tình huống thực sự có thể tiếp tục an toàn.
+**Fix:** throw an exception when mandatory work cannot complete. Reserve warnings only for situations genuinely safe to continue.
 
-### 12.5. Output ghi dở khi có lỗi
+### 12.5. Partially Written Outputs on Failure
 
-Task ghi trực tiếp lên file đích rồi gặp lỗi giữa chừng. File đích bị cắt hoặc chỉ chứa một phần dữ liệu.
+The task writes directly to the destination file and fails partway through. The destination file is left truncated or containing partial data.
 
-**Cách xử lý:** tạo nội dung trước, ghi vào file tạm và thay thế output sau khi ghi hoàn tất.
+**Fix:** assemble content first, write to a temporary file, and replace the destination only after writing finishes.
 
-### 12.6. Hai task cùng ghi một file
+### 12.6. Two Tasks Writing the Same File
 
-Build song song làm một task ghi đè output của task khác.
+Parallel builds cause one task to overwrite another task's output.
 
-**Cách xử lý:** mỗi output chỉ có một task sở hữu. Nếu cần biến đổi nhiều lần, dùng output trung gian riêng cho từng bước.
+**Fix:** each output must have a single owning task. If multiple transformations are needed, use separate intermediate outputs for each step.
 
-### 12.7. Bật cache khi task có side effect
+### 12.7. Enabling Cache on Tasks with Side Effects
 
-Task publish hoặc gửi thông báo bị đánh dấu cacheable. Lần sau build tool dùng lại trạng thái cũ và bỏ qua hành động cần thực hiện.
+A publish or notification task is marked cacheable. Next time, the build tool reuses cached state and skips the action that needed to occur.
 
-**Cách xử lý:** tách phần tạo artifact có thể cache khỏi hành động publish/deploy. Chỉ cache task tạo output xác định và không có side effect cần lặp lại.
+**Fix:** separate cacheable artifact generation from publish/deploy actions. Only cache tasks that produce deterministic outputs with no repeatable side effects.
 
-## 13. Đưa logic dùng chung thành plugin
+## 13. Extracting Shared Logic into a Plugin
 
-Một custom task đặt trực tiếp trong build logic phù hợp khi chỉ một project cần dùng. Khi nhiều module hoặc nhiều repository cần cùng một quy tắc, nên đóng gói logic thành plugin.
+Placing a custom task directly in build logic works well when only one project needs it. When multiple modules or repositories need the same rule, package the logic into a plugin.
 
-Plugin có thể:
+A plugin can:
 
-- đăng ký task với tên và kiểu rõ ràng;
-- cung cấp extension để người dùng cấu hình input, output và tùy chọn;
-- áp dụng convention chung cho nhiều project;
-- kết nối task với lifecycle hoặc task graph phù hợp;
-- quản lý phiên bản và kiểm thử build logic tập trung.
+- register tasks with clear names and types;
+- provide extensions so users can configure inputs, outputs, and options;
+- apply shared conventions across multiple projects;
+- wire tasks into the appropriate lifecycle or task graph;
+- manage versions and test build logic centrally.
 
-Ví dụ, thay vì mỗi module tự viết:
+For example, instead of each module writing:
 
 ```kotlin
 tasks.register<GenerateDocsIndex>("generateDocsIndex") {
@@ -660,40 +660,40 @@ tasks.register<GenerateDocsIndex>("generateDocsIndex") {
 }
 ```
 
-ta có thể tạo convention plugin tên `com.example.docs-index` để đăng ký task và áp dụng quy ước mặc định. Mỗi module chỉ cần cấu hình những giá trị khác biệt.
+you can create a convention plugin named `com.example.docs-index` to register the task and apply default conventions. Each module only configures differing values.
 
-Không nên tạo plugin quá sớm cho một đoạn script rất nhỏ chỉ được dùng một lần. Bắt đầu từ task có hợp đồng rõ, sau đó tách thành plugin khi cần tái sử dụng, kiểm soát phiên bản hoặc chia sẻ giữa các project.
+Do not create a plugin prematurely for a tiny script used only once. Start with a task that has a clear contract, then extract it into a plugin once reuse, version control, or cross-project sharing becomes necessary.
 
-## 14. Quy trình thực hiện một automation nhỏ
+## 14. Step-by-Step Workflow for a Small Automation Task
 
-Khi nhận yêu cầu tự động hóa, có thể đi theo thứ tự:
+When given an automation requirement, follow this sequence:
 
-1. **Mô tả mục đích:** task tạo ra giá trị gì và bước nào sẽ sử dụng kết quả?
-2. **Xác định input:** file, thư mục, tham số, dependency và môi trường nào ảnh hưởng kết quả?
-3. **Xác định output:** file hoặc thư mục nào được tạo, ai sở hữu và có thể xóa/tạo lại không?
-4. **Xác định lỗi:** đầu vào bắt buộc, trường hợp rỗng, lỗi đọc/ghi và điều kiện dừng build.
-5. **Chọn extension point:** Gradle task, Maven plugin goal hay Ant target/task.
-6. **Viết implementation:** xử lý dữ liệu theo thứ tự ổn định và ghi output an toàn.
-7. **Kết nối build graph:** bảo đảm task tiêu thụ output chờ task tạo output.
-8. **Quyết định incremental/cache:** chỉ bật khi input/output đầy đủ và công việc có thể tái sử dụng an toàn.
-9. **Thử trường hợp thành công và thất bại:** kiểm tra file thiếu, dữ liệu rỗng, quyền đọc/ghi và thay đổi đầu vào.
-10. **Thử clean build:** xác nhận toàn bộ output được tạo lại từ source được quản lý.
+1. **Describe the goal:** what value does the task produce and which downstream step consumes the result?
+2. **Identify inputs:** which files, directories, parameters, dependencies, and environment factors affect the result?
+3. **Identify outputs:** which files or directories are created, who owns them, and can they be deleted and regenerated?
+4. **Define failures:** required inputs, empty cases, read/write failures, and build-abort conditions.
+5. **Select the extension point:** Gradle task, Maven plugin goal, or Ant target/task.
+6. **Write the implementation:** process data in deterministic order and write outputs safely.
+7. **Wire the build graph:** ensure tasks consuming the output wait for the producer task.
+8. **Decide incremental/cache behavior:** enable only when inputs/outputs are complete and work can be safely reused.
+9. **Test success and failure cases:** verify missing files, empty data, read/write permissions, and input changes.
+10. **Test clean builds:** confirm all outputs regenerate cleanly from managed sources.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Khi nào nên đưa một script thành bước build tự động?
-2. Vì sao cần xác định input và output trước khi viết task?
-3. Một tham số cấu hình như tiêu đề có thể ảnh hưởng đến output như thế nào?
-4. Vì sao file được sinh nên nằm trong thư mục build?
-5. Thông báo lỗi tốt cần cung cấp những thông tin gì?
-6. Vì sao task không nên chỉ ghi log rồi kết thúc khi output bắt buộc chưa được tạo?
-7. Gradle dùng annotation nào để khai báo input files và output file?
-8. `@CacheableTask` đòi hỏi task đáp ứng điều kiện gì?
-9. Vì sao nên ghi output qua file tạm khi công việc có thể thất bại giữa chừng?
-10. Làm thế nào nối output provider của task tạo với task đóng gói?
-11. Maven plugin goal khác Gradle task ở cách tích hợp lifecycle và khai báo input/output ra sao?
-12. Ant target `depends` mô tả điều gì?
-13. Khi nào nên tách custom task thành plugin dùng chung?
-14. Vì sao task publish thường cần được tách khỏi task tạo artifact có thể cache?
+1. When should a script become an automated build step?
+2. Why should you define inputs and outputs before writing a task?
+3. How can a configuration parameter such as a page title affect the output?
+4. Why should generated files reside inside the build directory?
+5. What information should a good error message provide?
+6. Why should a task not simply log and finish when a required output has not been generated?
+7. Which Gradle annotations declare input files and an output file?
+8. What conditions does `@CacheableTask` require a task to satisfy?
+9. Why write output via a temporary file when work might fail midway?
+10. How do you wire a producer task's output provider into a packaging task?
+11. How do Maven plugin goals differ from Gradle tasks in lifecycle integration and input/output declarations?
+12. What does Ant target `depends` describe?
+13. When should a custom task be extracted into a shared plugin?
+14. Why should publish tasks usually be separated from cacheable artifact-building tasks?
 
-Khi trả lời được các câu hỏi này, bạn có thể bắt đầu từ một automation nhỏ nhưng có cấu trúc rõ ràng: input được khai báo, output có chủ sở hữu, lỗi được truyền về build tool và task được nối đúng vào quy trình. Đây là nền tảng để mở rộng build logic mà vẫn giữ build dễ hiểu và đáng tin cậy.
+Once you can answer these questions, you can start with a small automation step that has clear structure: declared inputs, owned outputs, errors propagated to the build tool, and tasks properly wired into the workflow. This is the foundation for scaling build logic while keeping builds understandable and reliable.

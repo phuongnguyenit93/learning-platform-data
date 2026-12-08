@@ -1,98 +1,98 @@
-# Express Connect và đường truyền riêng
+# Express Connect and Dedicated Circuits
 
-Khi một doanh nghiệp chạy hệ thống tại trung tâm dữ liệu riêng (on-premises IDC) và đồng thời triển khai ứng dụng trên Alibaba Cloud, hai môi trường cần trao đổi dữ liệu ổn định, có kiểm soát. Ví dụ, dịch vụ xử lý đơn hàng trên **Elastic Compute Service (ECS)** cần kết nối tới hệ thống ERP đang đặt tại IDC; nhóm dữ liệu đồng bộ cơ sở dữ liệu từ on-premises lên cloud; hoặc doanh nghiệp sử dụng **Container Service for Kubernetes (ACK)** tại Alibaba Cloud nhưng vẫn cần truy cập một số API nội bộ. Nếu tất cả kết nối đi qua Internet công cộng, tổ chức có thể khó kiểm soát biến động độ trễ, chất lượng đường truyền, đường đi và khả năng vận hành.
+When an enterprise runs systems in an on-premises data center (IDC) while simultaneously deploying applications on Alibaba Cloud, the two environments need reliable, controlled data exchange. For instance, an order-processing service on **Elastic Compute Service (ECS)** needs to connect to an ERP hosted in the IDC; a data team synchronizes databases from on-premises to the cloud; or an enterprise uses **Container Service for Kubernetes (ACK)** on Alibaba Cloud yet still needs access to internal APIs. If all connectivity traverses the public Internet, the organization may struggle to control latency jitter, line quality, routing paths, and operational predictability.
 
-**Express Connect** của Alibaba Cloud cho phép kết nối mạng tại IDC với mạng Alibaba Cloud qua **đường truyền chuyên dụng (Express Connect circuit)**, sau đó chuyển tiếp traffic giữa **thiết bị mạng khách hàng**, **Virtual Border Router (VBR)** và các **Virtual Private Cloud (VPC)** bằng các thành phần kết nối phù hợp, thường là **Express Connect Router (ECR)** và/hoặc **Cloud Enterprise Network (CEN) Transit Router (TR)**.
+Alibaba Cloud **Express Connect** connects an IDC network to Alibaba Cloud over a **dedicated circuit (Express Connect circuit)**, then forwards traffic between **customer network equipment**, **Virtual Border Routers (VBR)**, and **Virtual Private Clouds (VPC)** via appropriate connectivity components—typically **Express Connect Router (ECR)** and/or **Cloud Enterprise Network (CEN) Transit Router (TR)**.
 
-Bài này thuộc chương **Kết nối lai và liên vùng** của module **CLOUD_PROVIDERS_ALIBABA**. Người học sẽ xây dựng mô hình mạng hybrid để triển khai và vận hành ứng dụng Alibaba Cloud từ RAM/VPC/ECS/OSS/cơ sở dữ liệu đến container, serverless, giám sát và kiểm soát chi phí. Mục tiêu là thiết kế được **một kết nối riêng có routing, bảo mật, khả năng dự phòng và quy trình kiểm thử rõ ràng**.
+This lesson belongs to the **Hybrid and Inter-Region Connectivity** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Learners will design hybrid network models for deploying and operating Alibaba Cloud applications—from RAM/VPC/ECS/OSS/databases to containers, serverless, monitoring, and cost control. The objective is to design **a dedicated connection with clear routing, security, redundancy, and verification procedures**.
 
-> Các địa chỉ IP, VLAN, ASN, tên tài nguyên và cấu hình trong ví dụ là dữ liệu giả lập dành cho học tập. Việc tạo **physical connection**, ký hợp đồng đường truyền và bật các kết nối liên vùng có thể phát sinh chi phí thực tế; trong lab có thể thực hiện đầy đủ phần thiết kế/kiểm chứng trên giấy trước khi triển khai.
+> IP addresses, VLANs, ASNs, resource names, and configurations in the examples are simulated data for learning purposes. Provisioning a **physical connection**, signing carrier circuit contracts, and enabling inter-region links can incur real charges; in a lab, the design and verification exercises can be completed fully on paper prior to deployment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt kết nối qua Internet, **IPsec VPN**, **đường truyền Express Connect dedicated** và **hosted/shared connection**.
-2. Giải thích vai trò của **access point**, **physical connection**, **CPE**, **VBR**, **VLAN**, **BGP**, **ECR**, **CEN** và **Transit Router** trong mạng hybrid.
-3. Thiết kế địa chỉ IP, liên kết point-to-point, route chiều đi/chiều về và chính sách lọc prefix để tránh xung đột.
-4. Trình bày các bước từ đăng ký port, **Letter of Authorization (LOA)**, phối hợp nhà mạng, kích hoạt circuit đến cấu hình VBR và kết nối VPC.
-5. Xây dựng mô hình **hai đường truyền độc lập**, BGP/BFD, active/standby hoặc cân bằng tải và phương án kiểm thử failover.
-6. Kiểm soát truy cập, mã hóa khi cần, giám sát CloudMonitor/ActionTrail và tính chi phí vận hành.
-7. Điều tra tình huống đường truyền `Up` nhưng ứng dụng vẫn không kết nối được từ ECS đến IDC.
+1. Distinguish connectivity over the Internet, **IPsec VPN**, **Express Connect dedicated circuits**, and **hosted/shared connections**.
+2. Explain the roles of **access point**, **physical connection**, **CPE**, **VBR**, **VLAN**, **BGP**, **ECR**, **CEN**, and **Transit Router** in hybrid networking.
+3. Design IP addressing, point-to-point links, forward/return routes, and prefix filtering policies to avoid conflicts.
+4. Walk through the end-to-end provisioning steps from port application, **Letter of Authorization (LOA)**, carrier coordination, and circuit activation to VBR setup and VPC attachment.
+5. Build a model with **two independent circuits**, BGP/BFD, active/standby or load sharing, and failover test plans.
+6. Control access, add encryption where required, monitor with CloudMonitor/ActionTrail, and estimate operating costs.
+7. Investigate situations where the circuit shows `Up` yet applications still fail to connect from ECS to IDC.
 
-## 2. Vì sao cần đường truyền riêng trong kiến trúc hybrid?
+## 2. Why Use a Dedicated Circuit in Hybrid Cloud Architecture?
 
-Một doanh nghiệp có thể có bốn loại lưu lượng chính:
+An enterprise typically has four main types of traffic:
 
-| Lưu lượng | Ví dụ | Yêu cầu vận hành |
+| Traffic Type | Example | Operational Requirement |
 |---|---|---|
-| **Ứng dụng → ứng dụng** | ECS/ACK gọi API ERP tại IDC | Độ trễ có thể dự đoán, route đối xứng, bảo mật |
-| **Đồng bộ dữ liệu** | Sao chép dữ liệu RDS hoặc hệ thống backup | Thông lượng, băng thông và tốc độ phục hồi |
-| **Quản trị** | Máy bastion tại IDC truy cập hệ thống nội bộ cloud | Giới hạn nguồn, xác thực, audit |
-| **Kết nối nhiều vùng** | IDC kết nối VPC Singapore và vùng thứ hai | Định tuyến liên vùng, phân vùng lỗi, chi phí |
+| **App → App** | ECS/ACK calling an ERP API in the IDC | Predictable latency, symmetric routing, security |
+| **Data synchronization** | Replicating RDS data or backup systems | Throughput, bandwidth, and recovery speed |
+| **Administration** | Bastion hosts in the IDC accessing internal cloud systems | Source restriction, authentication, auditing |
+| **Multi-region connectivity** | IDC connecting to a Singapore VPC and a second region | Inter-region routing, fault isolation, cost control |
 
-Điều doanh nghiệp mua khi dùng Express Connect không chỉ là “một dây cáp đến cloud”. Kiến trúc thực tế gồm nhiều lớp:
+What an enterprise buys with Express Connect is not just "a cable to the cloud." A real-world architecture spans multiple layers:
 
-- **Lớp vật lý:** đường truyền từ IDC qua nhà mạng tới access point, port, cáp và thiết bị đầu cuối.
-- **Lớp liên kết:** Ethernet, VLAN tagging và khả năng tương thích cổng.
-- **Lớp IP/routing:** IP hai đầu kết nối, VBR, BGP hoặc static route, route propagation.
-- **Lớp bảo mật:** security group, network ACL, firewall, lọc route, mã hóa dữ liệu nếu cần.
-- **Lớp vận hành:** giám sát, cấu hình dự phòng, kiểm tra failover, SLA và phân bổ chi phí.
+- **Physical layer:** circuit from the IDC through the carrier to the access point, port, fiber, and termination hardware.
+- **Link layer:** Ethernet, VLAN tagging, and port compatibility.
+- **IP/routing layer:** link-side IPs, VBR, BGP or static routes, route propagation.
+- **Security layer:** security groups, network ACLs, firewalls, route filtering, and data encryption where required.
+- **Operations layer:** monitoring, redundancy setup, failover testing, SLAs, and cost allocation.
 
-Một đường truyền vật lý đang **Up** chỉ chứng minh một phần của chuỗi này hoạt động. Nó không bảo đảm VPC đã biết route về mạng IDC hoặc ứng dụng đã mở đúng cổng.
+A physical circuit showing **Up** proves only part of this chain works. It does not guarantee the VPC knows the route back to the IDC or that applications have opened the required ports.
 
-### So sánh các phương án kết nối
+### Comparing Connectivity Options
 
-| Phương án | Đường đi | Tình huống phù hợp | Cần lưu ý |
+| Option | Path | Suitable Scenario | Things to Watch |
 |---|---|---|---|
-| **Internet + TLS** | Mạng Internet công cộng | Public API, lưu lượng nhỏ, triển khai nhanh | Latency/jitter phụ thuộc Internet; endpoint cần kiểm soát truy cập |
-| **IPsec VPN** | Tunnel mã hóa thường qua Internet | Lab, kết nối giai đoạn đầu, mạng dự phòng | Băng thông và chất lượng phụ thuộc tunnel/Internet; cần quản lý khóa |
-| **Express Connect dedicated** | Circuit chuyên dụng tới port riêng tại access point Alibaba Cloud | Workload cần private connectivity ổn định, băng thông cao, chính sách quản lý rõ | Thời gian triển khai vật lý, cam kết với carrier, phí port và phí lưu lượng |
-| **Express Connect hosted/shared** | Kết nối qua đối tác đã có đường vào access point | IDC gần đối tác, muốn giảm thời gian kéo tuyến/cổng | Phụ thuộc năng lực, hợp đồng và băng thông đã phân bổ bởi đối tác |
-| **Express Connect + CEN/TR/ECR** | Circuit riêng cộng với thành phần kết nối nhiều VPC/vùng | Hybrid có nhiều ứng dụng/account/region | Route propagation, giới hạn, quyền kết nối và phí mạng bổ sung |
+| **Internet + TLS** | Public Internet | Public APIs, low traffic, rapid rollout | Latency/jitter depend on Internet; endpoints need access control |
+| **IPsec VPN** | Encrypted tunnel usually over the Internet | Labs, initial connectivity, backup paths | Bandwidth and quality depend on tunnels/Internet; requires key management |
+| **Express Connect dedicated** | Dedicated circuit to a dedicated port at an Alibaba Cloud access point | Workloads needing stable private connectivity, high bandwidth, clear governance | Physical lead time, carrier commitment, port fees, and outbound traffic fees |
+| **Express Connect hosted/shared** | Connection through a partner already linked to an access point | IDC near a partner, aiming to shorten cable/port provisioning | Dependent on partner capacity, contract, and allocated bandwidth |
+| **Express Connect + CEN/TR/ECR** | Dedicated circuit plus multi-VPC/multi-region fabric | Hybrid with many apps/accounts/regions | Route propagation, quotas, connection permissions, and extra network fees |
 
-**Đường riêng không tự có mã hóa đầu-cuối.** Express Connect giúp traffic tránh Internet công cộng trên phần circuit được triển khai; nếu yêu cầu bí mật dữ liệu cao, cần bổ sung TLS, IPsec overlay hoặc MACsec theo tính năng/đầu cuối hỗ trợ. Không dùng “private” đồng nghĩa với “encrypted”.
+**A dedicated link does not provide end-to-end encryption by itself.** Express Connect keeps traffic off the public Internet along the provisioned circuit; if high data confidentiality is required, add TLS, IPsec overlay, or MACsec where endpoints/ports support it. Never equate "private" with "encrypted."
 
-## 3. Các thành phần trong mạng Express Connect
+## 3. Components in an Express Connect Network
 
-### 3.1. Physical connection và access point
+### 3.1. Physical Connection and Access Point
 
-**Physical connection** là kết nối vật lý giữa thiết bị/router tại IDC và **Alibaba Cloud access point**. Access point là vị trí vật lý có thiết bị mạng của Alibaba Cloud, được nhà mạng hoặc đối tác cung cấp tuyến cáp kết nối.
+A **Physical connection** is the physical link between an IDC router/device and an **Alibaba Cloud access point**. An access point is a physical facility housing Alibaba Cloud network equipment, reached via fiber provisioned by carriers or partners.
 
-Có hai hình thức thường gặp:
+Two common provisioning models exist:
 
-- **Dedicated connection:** khách hàng thuê tuyến từ IDC đến access point và sử dụng **port vật lý riêng** tại điểm kết nối Alibaba Cloud. Thời gian triển khai có thể kéo dài khoảng **1–3 tháng**, tùy địa điểm, nhà mạng, quy trình LOA và thi công.
-- **Hosted connection:** khách hàng dùng kết nối của **network service provider/Express Connect partner** đã nối sẵn tới Alibaba Cloud; bên đối tác phân bổ kết nối cho khách hàng. Thời gian có thể ngắn hơn, nhưng phụ thuộc vùng và khả năng của đối tác.
+- **Dedicated connection:** the customer leases a line from the IDC to the access point and uses a **dedicated physical port** at the Alibaba Cloud access point. Deployment can take around **1–3 months**, depending on location, carrier, LOA processing, and cabling work.
+- **Hosted connection:** the customer uses a connection from a **network service provider / Express Connect partner** already connected to Alibaba Cloud; the partner allocates a sub-connection to the customer. Provisioning can be faster, depending on region and partner capacity.
 
-**Port status = Up** thường biểu thị mức kết nối vật lý đã sẵn sàng sau các bước kích hoạt/thanh toán phù hợp. Nó không xác nhận mọi route và chính sách firewall đều đúng.
+**Port status = Up** typically indicates the physical connection is ready following activation/billing steps. It does not verify that all routes and firewall rules are correct.
 
 ### 3.2. Customer Premises Equipment (CPE)
 
-**CPE** là router hoặc thiết bị mạng tại IDC. CPE phải hỗ trợ cấu hình cổng, VLAN, IP point-to-point và định tuyến phù hợp. Trước khi đăng ký circuit, đội mạng cần kiểm tra:
+**CPE** is the router or network appliance at the IDC. The CPE must support port configuration, VLANs, point-to-point IPs, and required routing. Before applying for a circuit, the network team should verify:
 
-- Loại optical port/module và khả năng ghép nối với nhà mạng.
-- Tốc độ cổng và băng thông yêu cầu.
-- BGP hoặc static routing, BGP MD5 nếu dùng xác thực peer.
-- MTU, VLAN tagging và khả năng giám sát interface.
-- Thiết kế HA cho router, nguồn điện, firewall và đường truyền của IDC.
+- Optical port/transceiver type and carrier handoff compatibility.
+- Port speed and required bandwidth.
+- BGP or static routing, plus BGP MD5 if using peer authentication.
+- MTU, VLAN tagging, and interface monitoring capabilities.
+- HA design for IDC routers, power, firewalls, and transport links.
 
 ### 3.3. Virtual Border Router (VBR)
 
-**VBR** là router ảo của Alibaba Cloud gắn với circuit để trao đổi route với CPE tại IDC. VBR cung cấp lớp chuyển tiếp ở biên kết nối; có bảng định tuyến, cấu hình VLAN, IP gateway hai bên và hỗ trợ **BGP dynamic routing**.
+**VBR** is Alibaba Cloud's virtual router attached to a circuit to exchange routes with the IDC's CPE. The VBR provides the border forwarding layer; it maintains its own route table, VLAN configuration, peer gateway IPs, and supports **BGP dynamic routing**.
 
-VBR không phải VPC, không thay thế security group và không mặc định cấp quyền truy cập mọi tài nguyên cloud. Sau khi tạo VBR, cần **kết nối VBR với VPC qua ECR, CEN/TR hoặc mô hình được Alibaba Cloud hỗ trợ** và xác minh routes theo hai chiều.
+A VBR is not a VPC, does not replace security groups, and does not grant default access to all cloud resources. After creating a VBR, you must **connect the VBR to VPCs via ECR, CEN/TR, or an Alibaba Cloud–supported model** and verify bidirectional routes.
 
-### 3.4. ECR, CEN và Transit Router
+### 3.4. ECR, CEN, and Transit Router
 
-**Express Connect Router (ECR)** cung cấp khả năng kết nối hiệu năng cao giữa IDC, VBR và các tài nguyên VPC/TR được hỗ trợ. **Cloud Enterprise Network (CEN)** là mạng kết nối các VPC và mạng hybrid; **Transit Router (TR)** là điểm trung chuyển/phân phối route giữa các network attachment.
+**Express Connect Router (ECR)** provides high-performance connectivity among IDCs, VBRs, and supported VPC/TR resources. **Cloud Enterprise Network (CEN)** interconnects VPCs and hybrid networks; **Transit Router (TR)** acts as the hub forwarding/distributing routes among network attachments.
 
-Có thể gặp các mô hình khác nhau:
+Different topologies may be used:
 
-1. **VBR → CEN/TR → VPC:** mô hình phổ biến để kết nối IDC với một hoặc nhiều VPC.
-2. **VBR → ECR → VPC:** dùng ECR để quản lý luồng mạng riêng tới VPC theo khả năng hỗ trợ.
-3. **VBR → ECR → TR → VPC:** phù hợp một số kiến trúc có ECR làm lớp quản lý circuit và TR kết nối nhiều VPC/region.
+1. **VBR → CEN/TR → VPC:** common model connecting an IDC to one or more VPCs.
+2. **VBR → ECR → VPC:** uses ECR to manage dedicated-line flows to VPCs where supported.
+3. **VBR → ECR → TR → VPC:** suits architectures using ECR as the circuit management layer and TR to connect multiple VPCs/regions.
 
-Không giả định mọi trường hợp cần có đồng thời ECR và CEN. Cách chọn phụ thuộc sản phẩm, region, loại route, khả năng hỗ trợ, quyền cross-account và yêu cầu network governance.
+Do not assume every deployment needs both ECR and CEN simultaneously. The choice depends on product capabilities, region, route types, supported features, cross-account permissions, and network governance requirements.
 
 ~~~mermaid
 flowchart LR
@@ -104,209 +104,209 @@ flowchart LR
     CPE --> CARRIER["Carrier / leased line"]
     CARRIER --> POP["Alibaba Cloud Access Point"]
     POP --> VBR["Virtual Border Router"]
-    VBR --> ECR["ECR (nếu sử dụng)"]
+    VBR --> ECR["ECR (if used)"]
     VBR --> TR["CEN Transit Router"]
     ECR --> TR
     TR --> VPC["VPC: 10.60.0.0/16"]
     VPC --> ECS["ECS / ACK / Services"]
 ~~~
 
-*Sơ đồ thể hiện các lựa chọn kết nối; không cần triển khai cả hai đường VBR → TR và VBR → ECR → TR trong cùng hệ thống. Chọn một nhánh tương ứng với cấu hình thực tế.*
+*The diagram illustrates connectivity options; you do not deploy both VBR → TR and VBR → ECR → TR simultaneously in the same path. Pick one branch matching your actual configuration.*
 
-## 4. Bài toán mẫu: IDC kết nối VPC ở Singapore
+## 4. Sample Scenario: IDC Connecting to a Singapore VPC
 
-Giả sử một doanh nghiệp có hệ thống ERP trong IDC và ứng dụng xử lý đơn hàng ở Singapore:
+Suppose an enterprise runs an ERP in its IDC and an order-processing application in Singapore:
 
-| Thành phần | Địa chỉ/giá trị mẫu | Vai trò |
+| Component | Sample Address / Value | Role |
 |---|---|---|
-| CIDR mạng IDC | `172.20.0.0/16` | Hệ thống nội bộ |
-| Máy ERP tại IDC | `172.20.10.20` | API/database phía on-prem |
-| VPC Singapore | `10.60.0.0/16` | Mạng cloud |
-| vSwitch ứng dụng | `10.60.1.0/24` | Subnet ứng dụng |
-| ECS ứng dụng | `10.60.1.20` | Client gửi yêu cầu tới ERP |
-| Circuit A | `pc-example-a` | Đường thuê riêng thứ nhất |
-| VBR A | `vbr-example-a` | Biên Alibaba Cloud của circuit A |
-| VLAN ID A | `101` | Định danh subinterface trên circuit |
-| Liên kết point-to-point A | `172.31.255.0/30` | IP CPE và IP VBR |
-| VBR gateway | `172.31.255.1` | IP Alibaba Cloud ở link A |
-| CPE gateway | `172.31.255.2` | IP IDC ở link A |
-| ASN VBR/ECR | `45104` trong ví dụ | ASN mẫu theo cấu hình mặc định tương ứng |
-| ASN CPE | `65010` | Private ASN của IDC |
-| Cổng nghiệp vụ | TCP `443` | HTTPS từ ECS đến ERP |
+| IDC network CIDR | `172.20.0.0/16` | Internal systems |
+| IDC ERP server | `172.20.10.20` | On-prem API/database |
+| Singapore VPC | `10.60.0.0/16` | Cloud network |
+| App vSwitch | `10.60.1.0/24` | Application subnet |
+| App ECS | `10.60.1.20` | Client sending requests to ERP |
+| Circuit A | `pc-example-a` | First dedicated circuit |
+| VBR A | `vbr-example-a` | Alibaba Cloud border for circuit A |
+| VLAN ID A | `101` | Subinterface identifier on the circuit |
+| Point-to-point link A | `172.31.255.0/30` | CPE IP and VBR IP |
+| VBR gateway | `172.31.255.1` | Alibaba Cloud IP on link A |
+| CPE gateway | `172.31.255.2` | IDC IP on link A |
+| VBR/ECR ASN | `45104` in example | Sample default ASN per corresponding config |
+| CPE ASN | `65010` | IDC private ASN |
+| Business port | TCP `443` | HTTPS from ECS to ERP |
 
-Hai CIDR `172.20.0.0/16` và `10.60.0.0/16` **không chồng lấp**. Dải point-to-point `172.31.255.0/30` cũng không trùng mạng IDC/VPC. Tài liệu Express Connect khuyến cáo **không dùng `100.64.0.0/10` cho mạng IDC hoặc IP kết nối VBR**, vì dải này được Alibaba Cloud dành cho mục đích nội bộ.
+The two CIDRs `172.20.0.0/16` and `10.60.0.0/16` **do not overlap**. The point-to-point range `172.31.255.0/30` also avoids colliding with the IDC/VPC networks. Express Connect documentation advises **not using `100.64.0.0/10` for IDC networks or VBR interconnect IPs**, as this block is reserved by Alibaba Cloud for internal use.
 
-Đây chỉ là sơ đồ học tập. Khi triển khai phải lấy **IP, prefix length, ASN, VLAN và đặc tính port thật từ đơn đăng ký và cấu hình đã xác nhận**. Mỗi đầu phải gán đúng IP, mask, tagging và peer.
+This is a learning diagram only. In production, use **real IPs, prefix lengths, ASNs, VLANs, and port specs from your approved order and confirmed config**. Both ends must match IP, mask, tagging, and peer settings.
 
-### Luồng gói tin kỳ vọng
+### Expected Packet Flow
 
 ~~~text
 ECS 10.60.1.20
-  -> route 172.20.0.0/16 qua VPC attachment / TR
+  -> route 172.20.0.0/16 via VPC attachment / TR
   -> VBR A
   -> Express Connect circuit A
-  -> CPE tại IDC
+  -> CPE at IDC
   -> ERP 172.20.10.20:443
 
 ERP 172.20.10.20
-  -> route 10.60.0.0/16 qua CPE / circuit A
+  -> route 10.60.0.0/16 via CPE / circuit A
   -> VBR A
   -> TR / VPC attachment
   -> ECS 10.60.1.20
 ~~~
 
-**Hai chiều phải có route.** Nếu ECS gửi packet tới IDC thành công nhưng IDC không có route trở lại `10.60.0.0/16`, ứng dụng vẫn timeout. Router có route cũng chưa đủ nếu security group, network ACL hoặc firewall ở IDC từ chối traffic.
+**Routes must exist in both directions.** If the ECS delivers packets to the IDC successfully yet the IDC lacks a return route to `10.60.0.0/16`, the application still times out. Even with valid routes, security groups, network ACLs, or IDC firewalls can still block traffic.
 
-## 5. Lập kế hoạch trước khi đăng ký đường truyền
+## 5. Planning Before Ordering a Circuit
 
-Đây là bước quyết định phần lớn sự ổn định của dự án: sai địa chỉ IP, thiếu carrier hoặc chọn access point không hợp lý có thể gây chậm triển khai hàng tuần.
+This step largely determines project stability: wrong IP addressing, missing carrier support, or a poor access point choice can delay deployment by weeks.
 
-### 5.1. Chọn access point và nhà mạng
+### 5.1. Selecting an Access Point and Carrier
 
-Cần đối chiếu:
+Verify:
 
-- **Vị trí địa lý:** access point gần IDC thường giúp giảm chiều dài tuyến và độ trễ, nhưng không thay thế đánh giá tuyến cáp thực tế.
-- **Khả năng cung cấp:** địa điểm, nhà mạng, port speed, optical interface, phạm vi hỗ trợ region.
-- **Ranh giới lỗi:** carrier có dùng chung tuyến cáp/thiết bị với đường dự phòng không?
-- **Lộ trình thi công:** hợp đồng, kéo cáp, cross-connect, LOA, lịch vào phòng máy, nghiệm thu.
-- **Chi phí:** phí cáp từ IDC, phí in-building cabling, port resource và lưu lượng chiều ra.
-- **Tính sẵn sàng:** khả năng đặt hai circuit ở **hai access point khác nhau** nếu SLA/HA đòi hỏi.
+- **Geographic proximity:** an access point near the IDC typically reduces fiber length and latency, though it does not replace checking actual fiber routing.
+- **Availability:** location, carrier options, port speeds, optical interfaces, and regional support.
+- **Fault isolation:** does the carrier share fiber conduits or hardware with the backup line?
+- **Construction timeline:** contract, fiber pulling, cross-connect, LOA, data center access schedules, acceptance testing.
+- **Cost:** carrier loop from IDC, in-building cabling fees, port resources, and outbound data transfer.
+- **Availability/HA:** ability to place two circuits at **two different access points** if SLA/HA demands it.
 
-Không chọn chỉ theo giá port: một đường rẻ nhưng chung tuyến với đường dự phòng có thể làm mất cả hai kết nối khi sự cố đào cáp hoặc thiết bị xảy ra.
+Do not select purely on port price: a cheaper line sharing the same physical path as your backup can knock out both links during a single fiber cut or hardware failure.
 
-### 5.2. Quy hoạch địa chỉ IP và VLAN
+### 5.2. IP Address and VLAN Planning
 
-| Kiểm tra | Vì sao cần |
+| Check | Why It Matters |
 |---|---|
-| CIDR IDC và VPC không trùng | Route không thể phân biệt hai đích có cùng prefix theo cách dự kiến |
-| Không dùng `100.64.0.0/10` cho IDC/link | Tránh xung đột dải dành cho Alibaba Cloud |
-| Link subnet point-to-point không đè lên route nghiệp vụ | Dễ quản trị BGP peer và chẩn đoán |
-| VLAN trên CPE và VBR khớp | Sai VLAN có thể gây trạng thái vật lý Up nhưng không trao đổi IP |
-| MTU thống nhất theo giới hạn dịch vụ | Tránh packet lớn bị drop/fragment sai |
-| Định danh rõ source/target trong firewall | Chặn đúng hướng, giữ phạm vi tối thiểu |
-| Dự phòng route khi IDC có nhiều site | Tránh quảng bá prefix quá rộng và loop |
+| IDC and VPC CIDRs do not overlap | Routers cannot disambiguate identical destination prefixes as intended |
+| Avoid `100.64.0.0/10` for IDC/link | Prevents collision with Alibaba Cloud reserved space |
+| Point-to-point link subnet separate from app CIDRs | Simplifies BGP peering and diagnostics |
+| VLAN matches on CPE and VBR | VLAN mismatch can leave physical status Up with zero IP exchange |
+| Consistent MTU within service limits | Prevents oversized packets from dropping or fragmenting badly |
+| Clear source/target identification in firewalls | Restricts direction and enforces least privilege |
+| Route summarization when IDC has multiple sites | Prevents overly broad prefix leaks and loops |
 
-Nếu CIDR đã chồng lấp do lịch sử công ty, không nên tự đưa toàn bộ dải chồng lấp vào CEN. Có thể cần tái đánh số mạng, phân vùng route, NAT hoặc kiến trúc riêng; mỗi phương án đều ảnh hưởng đến ứng dụng và quan sát mạng.
+If historical CIDRs already overlap, never push overlapping ranges blindly into CEN. Consider renumbering, route partitioning, NAT, or a separate architecture—noting every option impacts applications and observability.
 
-### 5.3. Băng thông và độ trễ mục tiêu
+### 5.3. Target Bandwidth and Latency
 
-Tính nhu cầu theo traffic **cao điểm**, không chỉ trung bình. Nếu ứng dụng cần 300 Mbps giờ cao điểm, backup đồng bộ cần 200 Mbps và có khoảng 30% dự phòng, công thức tham khảo:
+Size for **peak** traffic, not just averages. If applications need 300 Mbps at peak, synchronous backups need 200 Mbps, and you keep 30% headroom, a reference formula is:
 
 \[
 B_{\mathrm{required}} = (B_{\mathrm{app}} + B_{\mathrm{backup}}) \times (1 + h)
 \]
 
-Với `B_app = 300 Mbps`, `B_backup = 200 Mbps`, `h = 0,3`:
+With `B_app = 300 Mbps`, `B_backup = 200 Mbps`, `h = 0.3`:
 
 \[
 B_{\mathrm{required}} = (300 + 200) \times 1.3 = 650\,\mathrm{Mbps}
 \]
 
-Con số này chỉ là **ước tính capacity**. Cần thêm overhead, burst, giới hạn port/VBR/ECR/TR, chiều inbound/outbound, định tuyến khi failover và số circuit hoạt động song song. Một circuit 1 Gbps không bảo đảm ứng dụng luôn đạt throughput 1 Gbps nếu hệ thống khác giới hạn.
+This figure is only a **capacity estimate**. Also account for protocol overhead, bursts, port/VBR/ECR/TR caps, inbound vs. outbound asymmetry, failover routing, and active parallel circuits. A 1 Gbps circuit does not guarantee an application always achieves 1 Gbps throughput if downstream systems cap it.
 
-### 5.4. Phân biệt nhu cầu liên vùng
+### 5.4. Distinguishing Inter-Region Requirements
 
-Nếu IDC nối vào Singapore nhưng ứng dụng có VPC ở vùng khác, phần **IDC → VBR** chỉ là đường vào một region. Để đi tới region thứ hai, kiến trúc thường cần **CEN/TR inter-region connection** và cấu hình băng thông/chi phí liên vùng phù hợp.
+If the IDC connects in Singapore while applications have VPCs in another region, **IDC → VBR** only enters the first region. Reaching a second region generally requires a **CEN/TR inter-region connection** with appropriate inter-region bandwidth and billing configuration.
 
-Đừng giả định dùng Express Connect tới một region nghĩa là các region Alibaba Cloud tự động kết nối với nhau hoặc có lưu lượng miễn phí.
+Never assume Express Connect into one region automatically interconnects all Alibaba Cloud regions or provides free cross-region transfer.
 
-## 6. Quy trình triển khai dedicated physical connection
+## 6. Dedicated Physical Connection Provisioning Process
 
-Việc triển khai vật lý cần phối hợp **khách hàng**, **nhà mạng/ISP**, **đơn vị vận hành IDC** và **Alibaba Cloud**. Không thể hoàn thành toàn bộ quy trình chỉ bằng lệnh CLI trên máy cá nhân.
+Physical provisioning requires coordination among **the customer**, **the carrier/ISP**, **the IDC operator**, and **Alibaba Cloud**. It cannot be completed solely with CLI commands from a laptop.
 
-### Bước 1 — Lựa chọn access point
+### Step 1 — Select an Access Point
 
-Từ **Express Connect Console**, xác định region, access point, phương thức kết nối và port specification. Kiểm tra phạm vi hỗ trợ, điều kiện mở dịch vụ, quota và yêu cầu phê duyệt/đăng ký. Nếu xây dựng HA, lựa chọn access point/circuit theo thiết kế dự phòng trước khi mua.
+In the **Express Connect Console**, choose the region, access point, connection method, and port specification. Verify support scope, service enablement terms, quotas, and approval/registration requirements. For HA, pick access points/circuits matching your redundancy design before ordering.
 
-### Bước 2 — Tạo yêu cầu physical connection
+### Step 2 — Submit a Physical Connection Application
 
-Trong mục **Physical Connection**, lựa chọn một trong các phương thức tạo được hỗ trợ như classic/high reliability và gửi yêu cầu. Khai báo thông tin kết nối, access point, loại port, thông tin IDC và tùy chọn năng lực nâng cao nếu cần (ví dụ BFD, MPBGP, QoS, MACsec, VBR-HA) theo hàng tồn kho và hỗ trợ.
+Under **Physical Connection**, select a supported creation mode such as classic or high-reliability and submit the request. Specify connection info, access point, port type, IDC details, and advanced options if needed (e.g., BFD, MPBGP, QoS, MACsec, VBR-HA) subject to inventory and support.
 
-**Phí có thể bắt đầu theo trạng thái và chu kỳ thanh toán của từng thành phần**, vì vậy cần đọc điều khoản port, dữ liệu chiều ra và thời điểm tính tiền.
+**Billing may begin depending on component status and billing cycle**, so review port terms, outbound data rates, and billing start triggers carefully.
 
-### Bước 3 — Xin Letter of Authorization (LOA)
+### Step 3 — Request a Letter of Authorization (LOA)
 
-**LOA** là giấy cho phép nhà mạng/đơn vị thi công thực hiện công việc tại access point. Sau khi yêu cầu được xét duyệt, người triển khai nhận LOA và chuyển cho đơn vị kéo cáp theo quy trình.
+An **LOA** authorizes the carrier/cabling contractor to perform cross-connect work at the access point. Once the application is approved, download the LOA and pass it to the cabling vendor per procedure.
 
-Theo tài liệu chính thức, một số bước xét duyệt LOA có thời gian xử lý theo ngày làm việc; lịch vào phòng máy và lắp đặt có thể thay đổi vì kỳ nghỉ hoặc lịch hạn chế bảo trì. Với dedicated circuit, **thời gian tổng thể có thể khoảng 1–3 tháng**, nên cần chuẩn bị trước cửa sổ chuyển đổi ứng dụng.
+Per official docs, LOA review steps take business days; facility access and installation windows can shift due to holidays or maintenance freezes. For dedicated circuits, **total lead time can be around 1–3 months**, so plan well ahead of application cutover windows.
 
-### Bước 4 — Thi công và nghiệm thu tuyến
+### Step 4 — Cabling and Line Acceptance
 
-Nhà mạng kéo cáp/kết nối đến port tại access point; đội vận hành kiểm tra thông số vật lý và báo hoàn tất thi công. Phía Alibaba Cloud thực hiện các bước kích hoạt tương ứng. Kiểm tra **cổng Up**, công suất quang/counters (theo thiết bị), tốc độ negotiated, lỗi CRC hoặc packet drop trước khi đi tiếp.
+The carrier pulls fiber/connects to the access point port; field engineers verify physical parameters and report completion. Alibaba Cloud performs corresponding activation steps. Verify **port Up**, optical power/counters (per hardware), negotiated speed, and absence of CRC errors or packet drops before proceeding.
 
-**Không xem trạng thái port Up là điều kiện nghiệm thu ứng dụng**: đây mới là xác minh lớp vật lý.
+**Never treat port Up as application acceptance**: this verifies only the physical layer.
 
-### Bước 5 — Tạo VBR
+### Step 5 — Create a VBR
 
-Tạo VBR liên kết với physical connection, điền VLAN (nếu dùng tagged subinterface), IP gateway phía Alibaba Cloud, IP gateway phía IDC và subnet mask. VBR có bảng route riêng; cấu hình phải khớp với CPE.
+Create a VBR bound to the physical connection, entering the VLAN ID (if using tagged subinterfaces), Alibaba Cloud–side gateway IP, customer-side gateway IP, and subnet mask. The VBR has its own route table; settings must match the CPE.
 
-Trong ví dụ:
+In our example:
 
-| VBR A | Giá trị minh họa |
+| VBR A | Illustrative Value |
 |---|---|
 | Physical connection | `pc-example-a` |
 | VLAN ID | `101` |
 | Alibaba Cloud side IPv4 address | `172.31.255.1` |
 | Customer side IPv4 address | `172.31.255.2` |
 | Subnet mask | `255.255.255.252` |
-| Routing mode | BGP sau khi kiểm tra L3 |
-| VBR ARN/ID | Ghi lại từ Console, không dùng ID ví dụ |
+| Routing mode | BGP after L3 verification |
+| VBR ARN/ID | Record from Console; do not use example IDs |
 
-Nếu hai đầu nhập nhầm gateway địa chỉ hoặc mask, **ARP/IP connectivity** có thể lỗi dù port vật lý Up. Cần kiểm tra khả năng reachability giữa CPE và VBR trước khi mở route nghiệp vụ.
+If either side enters the wrong gateway IP or subnet mask, **ARP/IP reachability** fails even while the physical port stays Up. Verify L3 reachability between CPE and VBR before opening business routes.
 
-### Bước 6 — Cấu hình routing giữa IDC và VBR
+### Step 6 — Configure Routing Between IDC and VBR
 
-Chọn **static route** hoặc **BGP** theo thiết kế. Với BGP, tạo BGP group/peer trên VBR, cấu hình AS number, peer address, authentication và phép lọc prefix phù hợp trên CPE. Chỉ quảng bá các mạng được phép.
+Choose **static routes** or **BGP** per design. With BGP, create BGP groups/peers on the VBR, configure AS numbers, peer addresses, authentication, and matching prefix filters on the CPE. Advertise only authorized networks.
 
-### Bước 7 — Kết nối VBR đến VPC
+### Step 7 — Connect the VBR to VPCs
 
-Tùy kiến trúc, attach VBR và VPC vào **CEN Transit Router** hoặc sử dụng **ECR** để kết nối. Kiểm tra **route tables của cả VBR, TR/ECR, VPC và CPE**. Quyền RAM và cross-account authorization cần được thiết lập nếu tài nguyên thuộc account khác nhau.
+Depending on architecture, attach the VBR and VPCs to a **CEN Transit Router** or connect via **ECR**. Inspect **route tables across VBR, TR/ECR, VPC, and CPE**. Configure RAM permissions and cross-account authorization if resources span accounts.
 
-### Bước 8 — Kiểm tra end-to-end và nghiệm thu
+### Step 8 — End-to-End Testing and Acceptance
 
-Từ host trong IDC, thử kết nối tới endpoint trong VPC; từ ECS thử kết nối ngược lại. Kiểm tra:
+From an IDC host, test reaching a VPC endpoint; from an ECS, test the reverse direction. Verify:
 
-- Route chiều đi và chiều về, policy security group/NACL/firewall.
-- MTU, packet loss, latency, tốc độ thực tế so với thiết kế.
-- BGP neighbor, advertised/received prefixes và trạng thái failover nếu có dự phòng.
-- Monitoring/alerting và thời gian phản ứng của các bên khi circuit Down.
+- Forward and return routes, security groups/NACLs/firewalls.
+- MTU, packet loss, latency, and live throughput against design targets.
+- BGP neighbors, advertised/received prefixes, and failover behavior if redundant.
+- Monitoring/alerting and team response times when a circuit goes Down.
 
-Chỉ sau khi các phép thử vượt qua tiêu chí nghiệm thu, đội dự án mới chuyển lưu lượng production sang đường truyền này.
+Only after tests pass acceptance criteria should production traffic shift onto the circuit.
 
-## 7. Định tuyến: VBR, BGP và static route
+## 7. Routing: VBR, BGP, and Static Routes
 
-### 7.1. Static route đơn giản nhưng có giới hạn
+### 7.1. Static Routes Are Simple but Limited
 
-Có thể bắt đầu bằng static route trong lab hoặc mạng nhỏ:
+You can start with static routes in labs or small networks:
 
-- Phía CPE: route `10.60.0.0/16` đến next hop `172.31.255.1`.
-- Phía VBR/cloud: route `172.20.0.0/16` về next hop `172.31.255.2`, đồng thời bảo đảm route được phân phối sang VPC theo mô hình ECR/TR.
-- VPC subnet chứa ECS phải có route/route propagation hợp lệ về IDC.
-- Firewall ở IDC phải cho phép traffic nguồn `10.60.0.0/16` theo port nghiệp vụ.
+- On the CPE: route `10.60.0.0/16` to next hop `172.31.255.1`.
+- On the VBR/cloud: route `172.20.0.0/16` to next hop `172.31.255.2`, and ensure the route distributes to the VPC via ECR/TR.
+- The ECS VPC subnet must have valid routes/route propagation to the IDC.
+- IDC firewalls must permit traffic from source `10.60.0.0/16` on required business ports.
 
-**Static route không tự phát hiện lỗi end-to-end.** Khi đường vật lý mất nhưng route còn hiệu lực, traffic có thể bị blackhole cho đến khi người quản trị thay route hoặc một cơ chế theo dõi next-hop tác động.
+**Static routes do not detect end-to-end failures automatically.** If the physical path breaks while the route stays installed, traffic blackholes until an administrator updates the route or a next-hop tracker intervenes.
 
-### 7.2. BGP cho mạng hybrid thay đổi
+### 7.2. BGP for Evolving Hybrid Networks
 
-**Border Gateway Protocol (BGP)** là giao thức định tuyến động trao đổi các prefix giữa CPE và VBR. Theo hướng dẫn Express Connect, BGP trên VBR hỗ trợ giao tiếp với peer phía IDC; ASN mặc định thường thấy ở phía Alibaba Cloud là **45104** (ECR có thể được cấu hình ASN phù hợp theo tính năng và ràng buộc sản phẩm).
+**Border Gateway Protocol (BGP)** dynamically exchanges prefixes between the CPE and VBR. Per Express Connect guides, BGP on VBR supports peering with the IDC; the commonly seen default Alibaba Cloud ASN is **45104** (ECR can be configured with an appropriate ASN per product features and constraints).
 
-Ví dụ các thông số:
+Example parameters:
 
-| Thông số BGP | Mẫu |
+| BGP Parameter | Sample |
 |---|---|
-| VBR/Alibaba side peer | `172.31.255.1` |
-| CPE/on-premises peer | `172.31.255.2` |
+| VBR / Alibaba-side peer | `172.31.255.1` |
+| CPE / on-premises peer | `172.31.255.2` |
 | VBR ASN | `45104` |
 | CPE ASN | `65010` |
-| Prefix CPE quảng bá | `172.20.0.0/16` |
-| Prefix cloud được nhận | `10.60.0.0/16` hoặc subset theo thiết kế |
-| Xác thực | BGP MD5 nếu cấu hình/thiết bị hỗ trợ |
-| Chính sách | Chỉ accept/advertise danh sách prefix được duyệt |
+| Prefix advertised by CPE | `172.20.0.0/16` |
+| Cloud prefix received | `10.60.0.0/16` or subset per design |
+| Authentication | BGP MD5 if supported by config/hardware |
+| Policy | Accept/advertise only approved prefix lists |
 
-Khung cấu hình **giả mã** dưới đây diễn đạt ý nghĩa, không phải cú pháp triển khai có thể dán vào mọi router:
+The **pseudocode** snippet below illustrates intent, not vendor-specific CLI syntax you can paste into any router:
 
 ~~~yaml
-# Minh họa thiết kế BGP trên CPE, KHÔNG phải config vendor-specific.
+# Illustrative BGP design on CPE, NOT vendor-specific config.
 bgp:
   local_asn: 65010
   neighbor: 172.31.255.1
@@ -317,43 +317,43 @@ bgp:
   import_only:
     - 10.60.0.0/16
   authentication:
-    md5_secret: "<sử dụng kho bí mật của tổ chức, không đưa vào Git>"
+    md5_secret: "<use organization secret vault, never commit to Git>"
 ~~~
 
-BGP không tự định nghĩa quyền truy cập ứng dụng. Nó chỉ quyết định **prefix nào có thể đi qua next hop nào**. Nếu quảng bá nhầm `0.0.0.0/0` hoặc một CIDR quá rộng, có thể hút lưu lượng ngoài dự kiến, gây mất kết nối hoặc lộ đường đi mạng. Cần **prefix filtering** ở cả hai phía.
+BGP does not define application access permissions. It decides only **which prefixes flow through which next hop**. Accidentally advertising `0.0.0.0/0` or an overly broad CIDR can attract unintended traffic, causing outages or unintended paths. Apply **prefix filtering** on both ends.
 
-### 7.3. Kiểm tra BGP theo tầng
+### 7.3. Checking BGP Layer by Layer
 
-1. **Link:** port ở hai đầu Up và đúng VLAN.
-2. **Layer 3:** hai IP point-to-point reachability hợp lệ.
-3. **BGP session:** neighbor ở trạng thái `Established`, ASN/MD5/địa chỉ peer đúng.
-4. **Route import/export:** prefix cần thiết được gửi và được phía còn lại chấp nhận.
-5. **Route installation:** prefix nằm trong route table được dùng để chuyển gói, không chỉ tồn tại trong BGP table.
-6. **Data plane:** gói tin đi đúng next hop, qua security group/NACL/firewall và có hồi đáp.
+1. **Link:** both ports Up on the right VLAN.
+2. **Layer 3:** point-to-point IPs can reach each other.
+3. **BGP session:** neighbor is `Established` with matching ASN/MD5/peer IP.
+4. **Route import/export:** needed prefixes are advertised and accepted by the peer.
+5. **Route installation:** prefixes are installed in the forwarding route table, not merely sitting in the BGP table.
+6. **Data plane:** packets take the right next hop, pass security groups/NACLs/firewalls, and get replies.
 
-Ví dụ BGP neighbor `Established` nhưng router IDC không nhận `10.60.0.0/16`: cần điều tra route advertisement/import policy và attachment TR/ECR. Không nên khắc phục bằng cách tắt toàn bộ route filtering.
+For example, if the BGP neighbor is `Established` yet the IDC router does not receive `10.60.0.0/16`, inspect route advertisement/import policies and TR/ECR attachments. Do not troubleshoot by disabling all route filtering.
 
-### 7.4. BFD và hội tụ route
+### 7.4. BFD and Route Convergence
 
-**Bidirectional Forwarding Detection (BFD)** giúp phát hiện lỗi đường đi nhanh hơn các khoảng kiểm tra BGP thông thường, hỗ trợ chuyển tuyến dự phòng. Tuy nhiên tốc độ failover thực tế phụ thuộc thiết bị, network topology, cấu hình route và tính năng hỗ trợ trên circuit/VBR/ECR.
+**Bidirectional Forwarding Detection (BFD)** detects link failures faster than standard BGP timers, aiding backup switchover. Actual failover speed still depends on hardware, network topology, route configuration, and feature support on the circuit/VBR/ECR.
 
-Một số cấu hình **VBR failover group** được thiết kế để hội tụ dưới giây trong điều kiện hỗ trợ BFD, nhưng cần **đo thực tế bằng phép thử có kiểm soát**, không lấy mục tiêu sản phẩm làm thời gian đảm bảo cho mọi ứng dụng.
+Certain **VBR failover group** setups target sub-second convergence when BFD is supported, yet you must **measure in controlled tests** rather than treating product targets as guaranteed SLAs for every application.
 
-## 8. Kết nối tới nhiều VPC và nhiều region
+## 8. Connecting to Multiple VPCs and Multiple Regions
 
-### 8.1. Một IDC, nhiều VPC trong cùng region
+### 8.1. One IDC, Multiple VPCs in the Same Region
 
-Giả sử doanh nghiệp có các VPC:
+Suppose an enterprise has these VPCs:
 
-| VPC | CIDR | Mục đích |
+| VPC | CIDR | Purpose |
 |---|---|---|
-| `vpc-app` | `10.60.0.0/16` | ECS/ACK ứng dụng |
-| `vpc-data` | `10.61.0.0/16` | Dịch vụ dữ liệu |
+| `vpc-app` | `10.60.0.0/16` | Application ECS/ACK |
+| `vpc-data` | `10.61.0.0/16` | Data services |
 | `vpc-shared` | `10.62.0.0/16` | DNS, bastion, logging |
 
-Dùng **CEN Transit Router** để kết nối VBR vào cùng fabric với các VPC có thể giúp tập trung quản trị route thay vì tạo từng kết nối point-to-point. Nhưng mỗi attachment có route table và chính sách propagation riêng; kết nối tất cả vào một TR **không đồng nghĩa mọi segment phải được truy cập lẫn nhau**.
+Using **CEN Transit Router** to connect the VBR to the same fabric as the VPCs centralizes route governance instead of building point-to-point connections for each VPC. Each attachment still maintains its own route table and propagation rules; attaching everything to one TR **does not mean every segment should reach every other segment**.
 
-Mô hình kiến trúc:
+Architecture model:
 
 ~~~mermaid
 flowchart LR
@@ -364,11 +364,11 @@ flowchart LR
     TR --> SP["VPC shared: 10.62.0.0/16"]
 ~~~
 
-Nên xác định **bộ prefix được IDC phép nhận** theo nhu cầu nghiệp vụ. Ví dụ IDC chỉ cần đi tới `vpc-app` và `vpc-shared`, không tự động nhận route tới toàn bộ `vpc-data`.
+Define the **exact set of prefixes the IDC is allowed to receive** based on business needs. For instance, the IDC might only reach `vpc-app` and `vpc-shared`, without automatically receiving routes to all of `vpc-data`.
 
-### 8.2. IDC đến VPC ở region khác
+### 8.2. IDC to a VPC in Another Region
 
-Muốn nối IDC Singapore sang VPC ở vùng thứ hai, mô hình có thể gồm:
+To connect a Singapore IDC to a VPC in a second region, the path may look like:
 
 ~~~text
 IDC -> Express Connect circuit -> VBR Singapore
@@ -378,212 +378,212 @@ IDC -> Express Connect circuit -> VBR Singapore
     -> VPC region B
 ~~~
 
-Với các mô hình sản phẩm khác nhau, loại attachment và route propagation có thể khác. **Kết nối liên vùng cần cấu hình năng lực mạng và phí riêng theo mô hình CEN/TR đang dùng**; không đồng nhất với phí port Express Connect. Kiểm tra vị trí dữ liệu và yêu cầu tuân thủ trước khi tạo đường truyền liên vùng.
+Across different product modes, attachment types and route propagation behavior can differ. **Inter-region connectivity requires separate capacity settings and billing under the active CEN/TR model**; do not confuse it with Express Connect port fees. Check data residency and compliance rules before enabling inter-region paths.
 
-### 8.3. Nhiều Alibaba Cloud account
+### 8.3. Multiple Alibaba Cloud Accounts
 
-Một số tổ chức giữ hạ tầng mạng ở **network account**, ứng dụng ở **application account** và audit ở **security account**. Khi VBR/ECR/TR và VPC nằm ở các account khác nhau, phải thực hiện **cross-account authorization** theo tài liệu sản phẩm và phân quyền RAM tối thiểu.
+Some organizations keep networking in a **network account**, workloads in **application accounts**, and auditing in a **security account**. When VBR/ECR/TR and VPCs reside in different accounts, complete **cross-account authorization** per product docs and apply least-privilege RAM policies.
 
-Nếu một physical connection dùng chung cho nhiều account, cần thêm chính sách công bằng băng thông và giới hạn route. Sự tồn tại của một đường truyền riêng **không thay thế phân vùng an ninh** giữa application accounts.
+If one physical connection is shared across accounts, enforce bandwidth fairness and route boundaries. Sharing a dedicated line **does not eliminate security isolation** between application accounts.
 
-## 9. Dự phòng và khả năng sẵn sàng cao
+## 9. Redundancy and High Availability
 
-### 9.1. Vì sao một circuit là điểm lỗi đơn?
+### 9.1. Why Is a Single Circuit a Single Point of Failure?
 
-Một đường truyền duy nhất có thể ngừng hoạt động do đứt cáp, lỗi quang, cổng, router, POP, thay đổi routing hoặc sự cố nhà mạng. Dù Alibaba Cloud có thiết bị dự phòng tại access point, một circuit riêng vẫn có đường đi và hợp đồng vận hành nhất định.
+A single circuit can go down due to fiber cuts, optical transceiver faults, port failures, router issues, POP events, routing errors, or carrier incidents. Even though Alibaba Cloud uses redundant hardware inside an access point, a single circuit still follows a specific physical route and operational contract.
 
-Với ứng dụng quan trọng, cần thiết kế **hai circuit độc lập**:
+For critical workloads, design **two independent circuits**:
 
 ~~~mermaid
 flowchart TB
-    IDC["IDC / Hai CPE hoặc router HA"]
+    IDC["IDC / Two CPEs or HA routers"]
     IDC --> A["Carrier A / Circuit A"]
     IDC --> B["Carrier B / Circuit B"]
     A --> PA["Access Point A"]
     B --> PB["Access Point B"]
     PA --> VA["VBR A"]
     PB --> VB["VBR B"]
-    VA --> E["ECR hoặc CEN/TR"]
+    VA --> E["ECR or CEN/TR"]
     VB --> E
-    E --> VPC["VPC / ứng dụng Alibaba Cloud"]
+    E --> VPC["VPC / Alibaba Cloud applications"]
 ~~~
 
-**Hai circuit ở hai access point khác nhau** cung cấp ranh giới lỗi tốt hơn hai cổng tại một access point. Nếu có thể, dùng khác nhà mạng và khác tuyến cáp vật lý. Ngoài cloud, phải loại bỏ điểm lỗi đơn ở CPE, switch, điện và firewall tại IDC.
+**Two circuits terminating at two different access points** provide a far better fault boundary than two ports at the same access point. Whenever possible, use different carriers and diverse fiber paths. Beyond the cloud, eliminate single points of failure in IDC CPEs, switches, power feeds, and firewalls.
 
-### 9.2. Active/standby và active/active
+### 9.2. Active/Standby vs. Active/Active
 
-| Kiến trúc | Cách chạy | Ưu điểm | Điểm cần kiểm tra |
+| Architecture | Behavior | Advantages | Items to Check |
 |---|---|---|---|
-| **Active/standby** | Một đường ưu tiên; đường còn lại sẵn sàng nhận traffic khi lỗi | Đơn giản trong vận hành, dễ giới hạn tuyến chính | Ưu tiên BGP/route map, khả năng chuyển tuyến, công suất backup |
-| **Active/active/ECMP** | Lưu lượng phân phối qua nhiều đường hợp lệ | Tận dụng băng thông, tăng khả năng chịu lỗi | Bất đối xứng, hashing theo flow, stateful firewall, QoS |
-| **Dedicated + IPsec VPN dự phòng** | Circuit là đường chính; VPN làm backup nếu thiết kế hỗ trợ | Có kênh đi khác hạ tầng vật lý | Failover phức tạp hơn, latency/băng thông khác biệt, bảo mật/routing |
+| **Active/standby** | One preferred path; secondary stands ready on failure | Simple operations, easy primary path control | BGP/route-map preference, failover speed, backup capacity |
+| **Active/active / ECMP** | Traffic distributes across multiple equal-cost paths | Utilizes aggregate bandwidth, improves fault tolerance | Asymmetry, per-flow hashing, stateful firewalls, QoS |
+| **Dedicated + IPsec VPN backup** | Dedicated circuit as primary; VPN as backup if supported | Physically independent backup transport | More complex failover, differing latency/bandwidth, security/routing |
 
-Khi dùng **VBR failover group**, theo tài liệu Alibaba Cloud, nhóm gồm **hai VBR** ở cùng region, có **BFD**, gắn cùng ECR hoặc CEN, và cần thỏa điều kiện hỗ trợ cụ thể. Đội vận hành phải kiểm chứng chế độ active/standby hoặc load balancing thực sự đã cấu hình.
+When using a **VBR failover group**, per Alibaba Cloud documentation, the group combines **two VBRs** in the same region, with **BFD**, attached to the same ECR or CEN, meeting specific product prerequisites. Operations must test and confirm whether active/standby or load balancing is actually taking effect.
 
-### 9.3. Kiểm tra failover trước production
+### 9.3. Testing Failover Before Production
 
-Một kịch bản kiểm chứng cần đo và ghi lại:
+A verification drill should measure and record:
 
-1. BGP neighbor ở trạng thái ổn định trên cả đường (nếu dùng).
-2. Traffic normal đi theo tuyến dự kiến; app có chỉ số latency/error baseline.
-3. Được phê duyệt, ngắt một circuit hoặc mô phỏng lỗi từ phía có quyền thao tác trong maintenance window.
-4. Kiểm tra BFD/BGP detect Down, route mới được chọn và traffic khôi phục qua đường còn lại.
-5. Đo **RTO thực tế**, packet loss và số request thất bại; xác nhận backup đủ bandwidth.
-6. Khôi phục circuit và theo dõi trạng thái quay về; kiểm tra có route flapping hoặc luồng TCP bị gián đoạn thêm không.
+1. BGP neighbors stable across both paths (if used).
+2. Normal traffic taking the expected path; baseline app latency/error metrics recorded.
+3. With approval, shut down one circuit or simulate a failure from an authorized endpoint during a maintenance window.
+4. Confirm BFD/BGP detects Down, selects the alternate route, and restores traffic via the remaining link.
+5. Measure **actual RTO**, packet loss, and failed requests; verify backup bandwidth suffices.
+6. Restore the primary circuit and observe failback; check for route flapping or dropped TCP sessions.
 
-**Không thử rút cáp/ngắt production circuit chỉ để học lab.** Nếu không có quyền thực thi, sử dụng sơ đồ và bảng route mô phỏng để đánh giá đường đi.
+**Never unplug cables or shut down live production circuits just for lab practice.** Without execution privileges, use simulated diagrams and route tables to evaluate paths.
 
-## 10. Bảo mật trên đường truyền riêng
+## 10. Security on Dedicated Circuits
 
-Express Connect **đưa traffic qua đường riêng** nhưng lớp chuyển mạch/định tuyến vẫn phải kiểm soát quyền và vùng tin cậy. Các biện pháp thiết kế:
+Express Connect **carries traffic over a dedicated path**, yet switching/routing layers still require access and trust-zone controls. Design measures:
 
-| Lớp | Kiểm soát | Vì sao |
+| Layer | Control | Why |
 |---|---|---|
-| **Routing** | Prefix allowlist, không quảng bá default route tùy tiện, kiểm soát import/export | Tránh route leak và nối hai mạng ngoài dự kiến |
-| **VPC/ECS** | Security group, network ACL, host firewall | Chỉ mở IP/port nghiệp vụ |
-| **IDC** | Firewall nội bộ, segment, IDS/IPS khi phù hợp | Hạn chế lateral movement từ môi trường này sang môi trường khác |
-| **Encryption** | TLS/mTLS, IPsec overlay hoặc MACsec nếu được hỗ trợ/cấu hình | Đảm bảo bảo mật dữ liệu trên đường truyền |
-| **IAM/RAM** | Tách quyền tạo/sửa circuit, VBR, ECR/TR và quyền đọc monitor | Giảm sai sót thay đổi cấu hình |
-| **Observability** | ActionTrail, CloudMonitor, log ứng dụng/Network Intelligence Service | Đối chiếu ai đổi route, khi nào xảy ra lỗi |
-| **Operations** | Change review, secrets management, định kỳ thử failover | Duy trì khả năng phục hồi và tuân thủ |
+| **Routing** | Prefix allowlists, no arbitrary default route ads, import/export filtering | Prevents route leaks and unintended bridging |
+| **VPC/ECS** | Security groups, network ACLs, host firewalls | Opens only business IPs/ports |
+| **IDC** | Internal firewalls, segmentation, IDS/IPS where appropriate | Limits lateral movement across environments |
+| **Encryption** | TLS/mTLS, IPsec overlay, or MACsec where supported/configured | Protects data confidentiality in transit |
+| **IAM/RAM** | Separate privileges for circuits/VBR/ECR/TR edits from read-only monitoring | Reduces misconfiguration risk |
+| **Observability** | ActionTrail, CloudMonitor, app/Network Intelligence Service logs | Tracks who edited routes and when faults began |
+| **Operations** | Change review, secrets management, periodic failover drills | Sustains resilience and compliance |
 
-### 10.1. MACsec và giới hạn cần hiểu
+### 10.1. MACsec and Its Limitations
 
-Alibaba Cloud hỗ trợ **MACsec** cho một số **physical connection/port** đáp ứng điều kiện năng lực. MACsec là mã hóa **Layer 2** theo chuẩn IEEE 802.1AE trên liên kết được hỗ trợ; endpoint cần dùng khóa/cấu hình tương ứng.
+Alibaba Cloud supports **MACsec** on eligible **physical connections/ports**. MACsec provides **Layer 2** encryption per IEEE 802.1AE across the supported link; the peer endpoint requires matching keys and settings.
 
-Tài liệu MACsec nêu **must-encrypt mode**: nếu việc thương lượng khóa với CPE thất bại, kết nối có thể bị gián đoạn và traffic bị chặn. Trong các điều kiện hiện hành, MACsec cần chọn **khi tạo cổng mới** và không thể bật trực tiếp như một tính năng tùy ý trên mọi port cũ. Cần kiểm tra model CPE, khả năng encryption, bảo quản khóa và quy trình thay đổi.
+MACsec documentation notes **must-encrypt mode**: if key negotiation with the CPE fails, the link goes down and traffic is blocked. Under current constraints, MACsec must be selected **when creating a new port** and cannot be toggled arbitrarily onto every legacy port. Verify CPE hardware support, encryption capacity, key storage, and rotation procedures.
 
-Ngay cả khi bật MACsec, **TLS/mTLS giữa ứng dụng** vẫn hữu ích để bảo vệ lưu lượng qua toàn bộ các chặng mạng, load balancer hoặc điểm trung gian. Không lấy tính năng mã hóa ở một đoạn circuit làm chứng cứ rằng mọi hop end-to-end đều được bảo vệ.
+Even with MACsec enabled, **application-level TLS/mTLS** remains valuable to protect traffic end-to-end across intermediate hops, load balancers, and proxies. Never treat link-layer encryption on one circuit segment as proof that every hop end-to-end is encrypted.
 
-### 10.2. Ví dụ policy ở tầng ứng dụng
+### 10.2. Application-Layer Policy Example
 
-Ứng dụng ECS chỉ cần gọi ERP `172.20.10.20:443`. Chính sách hợp lý:
+Suppose an ECS app only needs to call ERP `172.20.10.20:443`. A sound policy includes:
 
-- Security group phía ECS cho outbound tới IP ERP/port TCP 443 theo mức chi tiết hỗ trợ.
-- Firewall ở IDC cho phép inbound từ subnet ứng dụng `10.60.1.0/24` tới IP ERP/port TCP 443.
-- DNS nội bộ giải quyết tên ERP đúng IP của IDC.
-- TLS server identity được kiểm tra và bảo vệ bằng certificate phù hợp.
-- IAM của backend chỉ cấp quyền cloud cần thiết; kết nối riêng không tự biến yêu cầu mạng thành quyền truy cập API Alibaba Cloud.
+- ECS security group permits outbound to the ERP IP / TCP port 443 at supported granularity.
+- IDC firewall permits inbound from the app subnet `10.60.1.0/24` to the ERP IP / TCP port 443.
+- Internal DNS resolves the ERP hostname to the right IDC IP.
+- TLS server identity is validated with trusted certificates.
+- Backend IAM grants only required cloud permissions; private circuit connectivity never converts network requests into Alibaba Cloud API authorization.
 
-**Cần cho phép traffic phản hồi tương ứng** theo semantics stateful/stateless của từng thành phần; network ACL hoặc firewall không theo dõi session có thể cần rule chiều về riêng.
+**Corresponding return traffic must be allowed** per stateful/stateless semantics of each device; stateless network ACLs or firewalls may need explicit return rules.
 
-## 11. Giám sát hoạt động và truy vết sự cố
+## 11. Operational Monitoring and Fault Tracing
 
-### 11.1. Các chỉ số nên theo dõi
+### 11.1. Signals to Track
 
-| Nguồn quan sát | Thông tin | Phản ứng vận hành |
+| Telemetry Source | Information | Operational Action |
 |---|---|---|
-| **Express Connect Console** | Physical connection Port Status/đặc tính port | Phát hiện Down, kiểm tra tiến độ repair |
-| **VBR Console** | Trạng thái VBR/route | Phân biệt physical với L3/routing |
-| **CloudMonitor** | Băng thông, trạng thái circuit/VBR, cảnh báo theo hỗ trợ | Theo dõi lỗi, saturation và xu hướng |
-| **BGP peer/event monitoring** | Peer Up/Down, thay đổi route count | Phát hiện mất route hoặc route leak |
-| **ActionTrail** | Ai cập nhật physical connection/VBR/CEN và lúc nào | Xem thay đổi cấu hình trước sự cố |
-| **ECS/VPC network telemetry** | Reachability, Flow Log, counters | Điều tra packet có đến ENI không |
-| **Ứng dụng** | Error rate, latency, timeout, TLS/DB errors | Đánh giá tác động đến người dùng |
-| **Carrier/NOC** | Interface counter, optical levels, carrier ticket | Xử lý lỗi vật lý ngoài Alibaba Cloud |
+| **Express Connect Console** | Physical connection Port Status / port attributes | Detect Down events, track repair progress |
+| **VBR Console** | VBR / route status | Separate physical faults from L3/routing faults |
+| **CloudMonitor** | Bandwidth, circuit/VBR state, supported alarms | Track faults, saturation, and trends |
+| **BGP peer/event monitoring** | Peer Up/Down, route count changes | Detect route loss or route leaks |
+| **ActionTrail** | Who updated physical connections/VBR/CEN and when | Audit pre-incident config changes |
+| **ECS/VPC network telemetry** | Reachability, Flow Logs, counters | Check whether packets reach ENIs |
+| **Application** | Error rates, latency, timeouts, TLS/DB errors | Measure end-user impact |
+| **Carrier/NOC** | Interface counters, optical power, carrier tickets | Resolve physical faults outside Alibaba Cloud |
 
-Cảnh báo chỉ phát sinh khi port `Down` là chưa đủ. Một VBR/BGP session có thể ngừng trao đổi route khi port vật lý vẫn Up; hoặc traffic vẫn được phép nhưng backup bị nghẽn khi failover.
+Alerting only when a port goes `Down` is insufficient. A VBR/BGP session can stop exchanging routes while the physical port stays Up, or traffic may survive failover only to saturate an undersized backup link.
 
-### 11.2. Một bộ ngưỡng vận hành ví dụ
+### 11.2. Sample Operational Thresholds
 
-- Cảnh báo **critical** nếu cả hai circuit dự phòng đều mất, hoặc mọi route đến IDC biến mất.
-- Cảnh báo **warning** khi BGP peer một đường Down, traffic chỉ còn chạy qua backup.
-- Cảnh báo **capacity** khi bandwidth liên tục sát mức giới hạn đã thiết kế, không đợi đến lúc packet drop.
-- Theo dõi **BGP flapping**, quá nhiều lần thay đổi route trong một khoảng thời gian.
-- Cảnh báo **configuration change** khi route, VBR, ECR hoặc TR bị thay đổi ngoài lịch bảo trì.
+- **Critical** alert if both redundant circuits drop, or all routes to the IDC vanish.
+- **Warning** alert when one BGP peer drops and traffic runs solely on backup.
+- **Capacity** alert when bandwidth nears designed caps, before packet drops start.
+- Monitor **BGP flapping**—excessive route updates over a short window.
+- **Configuration change** alert whenever routes, VBR, ECR, or TR change outside maintenance windows.
 
-Các ngưỡng số cụ thể phải dựa vào baseline thực tế, có tính đến tốc độ cổng, băng thông mua, mùa vụ traffic, chế độ active/standby và RTO mục tiêu.
+Exact numeric thresholds must come from real baselines considering port speeds, subscribed bandwidth, traffic seasonality, active/standby mode, and target RTO.
 
-## 12. Quy trình điều tra: Port Up nhưng ECS không gọi được ERP
+## 12. Investigation Runbook: Port Up Yet ECS Cannot Call ERP
 
-**Sự cố giả định:** sau khi carrier xác nhận circuit A Up, ECS `10.60.1.20` gọi `https://erp.internal.example` nhưng bị timeout.
+**Hypothetical incident:** after the carrier confirms circuit A is Up, ECS `10.60.1.20` calls `https://erp.internal.example` and times out.
 
-Đừng kết luận “Express Connect hỏng” chỉ từ một HTTP timeout. Đi theo từng lớp:
+Do not jump to "Express Connect is broken" from a single HTTP timeout. Walk through layer by layer:
 
-### Bước 1 — Xác minh DNS và endpoint
+### Step 1 — Verify DNS and Endpoint
 
-Trên ECS được phép kiểm tra:
+On an authorized ECS:
 
 ~~~bash
-# Chỉ tra cứu, không thay đổi hệ thống
+# Read-only lookup, changes nothing
 getent hosts erp.internal.example
 
-# Kiểm thử kết nối ứng dụng có giới hạn thời gian
+# Time-bounded application connectivity check
 curl --connect-timeout 5 --max-time 10 -vk https://erp.internal.example/
 ~~~
 
-`-k` trong ví dụ chỉ phục vụ kiểm tra transport/TLS trong môi trường test, **bỏ `-k` khi kiểm tra chứng chỉ đúng cách ở production**. Nếu DNS trả IP công cộng hoặc IP sai, cần sửa DNS/split-horizon, không chỉnh route Express Connect vô căn cứ.
+`-k` here is strictly for transport/TLS troubleshooting in test environments; **omit `-k` when validating certificates properly in production**. If DNS returns a public IP or wrong IP, fix DNS/split-horizon rather than altering Express Connect routes blindly.
 
-### Bước 2 — Kiểm tra route ở tất cả thiết bị
+### Step 2 — Check Routes on Every Device
 
-| Thiết bị/lớp | Cần thấy |
+| Device / Layer | Expected State |
 |---|---|
-| ECS/VPC route table | Route `172.20.0.0/16` có next hop hợp lệ về mạng hybrid |
-| TR/ECR | Đường đi đến VBR được chọn và được phép phân phối |
-| VBR | Route về IDC có next hop/BGP peer hợp lệ |
-| CPE | Route ngược `10.60.0.0/16` về circuit/VBR |
-| Firewall ở IDC | Cho phép lưu lượng từ subnet ECS đến ERP/port 443 và chiều phản hồi |
+| ECS/VPC route table | Route `172.20.0.0/16` has a valid next hop toward the hybrid path |
+| TR/ECR | Path to VBR is selected and permitted for distribution |
+| VBR | Route to IDC has a valid next hop / BGP peer |
+| CPE | Return route `10.60.0.0/16` points toward the circuit/VBR |
+| IDC Firewall | Permits traffic from the ECS subnet to ERP/port 443 and return replies |
 
-**Lỗi thường gặp:** route về IDC có trong bảng BGP của VBR nhưng không được import/propagate sang TR; hoặc IDC nhận route mạng khác nhưng thiếu `10.60.0.0/16`.
+**Common pitfall:** the IDC route exists in the VBR's BGP table yet is not imported/propagated into the TR; or the IDC learns other prefixes while missing `10.60.0.0/16`.
 
-### Bước 3 — Kiểm tra peer và liên kết vật lý
+### Step 3 — Check Peers and Physical Link
 
-Xem port `Up`, BGP `Established`, các prefix nhận/gửi, counters và lỗi vật lý. Trạng thái link và BGP là hai lớp riêng biệt. Nếu BGP không Established, kiểm tra địa chỉ/ASN/MD5/VLAN/mask và firewall cho TCP/179 theo môi trường.
+Verify port `Up`, BGP `Established`, advertised/received prefixes, interface counters, and physical errors. Link status and BGP status are distinct layers. If BGP is not Established, verify IPs/ASN/MD5/VLAN/mask and any firewall blocking TCP/179 in your environment.
 
-### Bước 4 — Kiểm tra security policy và data plane
+### Step 4 — Check Security Policies and Data Plane
 
-Nếu route hai chiều hợp lệ nhưng traffic timeout:
+If bidirectional routes are valid yet traffic times out:
 
-- Kiểm tra security group của ECS, network ACL của vSwitch, host firewall.
-- Kiểm tra firewall/NAT ở IDC và liệu địa chỉ nguồn thực tế có bị đổi.
-- Đối chiếu VPC Flow Log trên ENI ECS nếu có thu thập, để nhận biết traffic ra vào có bị ACCEPT/REJECT ở điểm quan sát.
-- Kiểm tra ERP đang lắng nghe TCP 443, TLS hợp lệ và log ứng dụng trên server IDC.
+- Check ECS security groups, vSwitch network ACLs, and host firewalls.
+- Check IDC firewalls/NAT and whether source IPs are being translated unexpectedly.
+- Inspect VPC Flow Logs on the ECS ENI if enabled to see whether flows are `ACCEPT` or `REJECT` at the observation point.
+- Verify the ERP listens on TCP 443, has valid TLS, and check application logs on the IDC server.
 
-**Flow Log `ACCEPT` không chứng minh ứng dụng nhận HTTP 200.** Cũng không nên diễn giải không thấy Flow Log là bằng chứng đã drop nếu phạm vi log hoặc khoảng thời gian chưa đúng.
+**Flow Log `ACCEPT` does not prove the app returned HTTP 200.** Likewise, missing Flow Log entries do not prove drops if log scope or time windows are mismatched.
 
-### Bước 5 — Thu thập bằng chứng và xác định chủ sở hữu
+### Step 5 — Gather Evidence and Route to the Right Owner
 
-Ghi mốc UTC, trạng thái port, circuit/VBR ID, BGP peer, bảng route, số lần lỗi, IP nguồn/đích, ticket carrier và tác động. Phân loại:
+Record UTC timestamps, port state, circuit/VBR IDs, BGP peer state, route tables, error counts, source/destination IPs, carrier ticket IDs, and impact. Triage by domain:
 
-- Lỗi **carrier/physical** → xử lý cùng nhà mạng và IDC.
-- Lỗi **VBR/BGP/route** → đội mạng cloud và mạng IDC phối hợp.
-- Lỗi **SG/NACL/firewall/DNS** → đội sở hữu policy hoặc ứng dụng.
-- Lỗi **TLS/API/database** → đội ứng dụng và hệ thống đích.
+- **Carrier/physical** faults → work with carrier and IDC ops.
+- **VBR/BGP/route** faults → cloud network and IDC network teams together.
+- **SG/NACL/firewall/DNS** faults → policy or application platform owners.
+- **TLS/API/database** faults → application and target system owners.
 
-## 13. Các vấn đề thường gặp và cách cô lập
+## 13. Common Issues and Isolation Guide
 
-| Triệu chứng | Nguyên nhân có thể | Bước tiếp theo |
+| Symptom | Possible Cause | Next Step |
 |---|---|---|
-| Physical port `Down` | Chưa hoàn tất kích hoạt/thanh toán, lỗi cáp/optical module/carrier | Kiểm tra trạng thái đơn, ticket ISP và tín hiệu cổng |
-| Port `Up` nhưng không ping point-to-point | Sai VLAN, IP/mask, interface hoặc thiết bị chặn ICMP | Đối chiếu cấu hình link, peer và counters |
-| Không tạo được BGP peer | ASN, peer IP, MD5 hoặc định tuyến TCP/179 sai | Đối chiếu BGP group và cấu hình CPE |
-| BGP Established nhưng không có route IDC | CPE không advertise, prefix bị filter | Kiểm tra advertised/received routes, prefix policy |
-| Có route VBR nhưng VPC không thấy IDC | Thiếu VBR/VPC attachment, propagation hoặc association TR/ECR | Kiểm tra các route table và trạng thái attachment |
-| IDC không trả được traffic về ECS | Thiếu route ngược, firewall hoặc NAT không đúng | Kiểm tra route `10.60.0.0/16` trên CPE, firewall |
-| Kết nối một chiều thành công | Asymmetric route, ACL stateless, firewall session | Trace theo hai chiều, đặc biệt khi có 2 circuit |
-| Mạng hoạt động nhưng tải lớn bị chậm | Băng thông giới hạn, congestion, MTU, QoS | Quan sát utilization/drop, chạy test có kiểm soát |
-| Hai circuit nhưng failover không hoạt động | Cùng failure domain, thiếu BFD/health check hoặc route preference | Kiểm tra path thực, test failover và route selection |
-| Region B không truy cập IDC | Chưa có inter-region attachment/capacity hoặc route propagation | Kiểm tra CEN/TR và phí/liên kết liên vùng |
-| ERP trả 401/403 | Xác thực ứng dụng, IAM hoặc policy API | Xem log ứng dụng/authorization thay vì thay physical link |
+| Physical port `Down` | Activation/billing incomplete, fiber/SFP/carrier fault | Check order status, ISP ticket, and optical port levels |
+| Port `Up` but point-to-point ping fails | Wrong VLAN, IP/mask, interface, or device blocks ICMP | Verify link config, peer IPs, and interface counters |
+| BGP peer fails to establish | Wrong ASN, peer IP, MD5, or TCP/179 blocked | Verify BGP group settings and CPE config |
+| BGP Established yet no IDC routes | CPE not advertising, or prefixes filtered | Check advertised/received routes and prefix policies |
+| VBR has routes yet VPC cannot see IDC | Missing VBR/VPC attachment, propagation, or TR/ECR association | Inspect route tables and attachment statuses |
+| IDC cannot send replies back to ECS | Missing return route, firewall block, or wrong NAT | Verify route `10.60.0.0/16` on CPE and firewall |
+| Works in one direction only | Asymmetric routing, stateless ACL, firewall session mismatch | Trace both directions, especially with 2 circuits |
+| Network works yet large transfers crawl | Bandwidth cap, congestion, MTU, QoS | Monitor utilization/drops and run controlled tests |
+| Two circuits yet failover fails | Shared failure domain, missing BFD/health checks, or route preference | Inspect real paths, test failover and route selection |
+| Region B cannot reach IDC | Missing inter-region attachment/capacity or route propagation | Inspect CEN/TR and inter-region links/fees |
+| ERP returns 401/403 | Application auth, IAM, or API policy | Inspect app/auth logs instead of changing physical links |
 
-## 14. Thiết kế chi phí và kế hoạch triển khai
+## 14. Cost Design and Rollout Planning
 
-Express Connect có các khoản phí ở nhiều tầng. Theo tài liệu billing hiện hành, **đường dedicated có thể phát sinh phí bên thứ ba và phí Alibaba Cloud**, gồm:
+Express Connect has charges across multiple layers. Per current billing docs, **dedicated lines can incur third-party and Alibaba Cloud fees**, including:
 
-| Nhóm phí | Khoản phí cần dự toán | Ai thường thu |
+| Fee Category | Cost Item to Budget | Typically Billed By |
 |---|---|---|
-| **Đường truyền từ IDC tới POP** | Thuê circuit, kéo cáp, thi công | Carrier/ISP hoặc đối tác |
-| **In-building cross-connect** | Kết nối trong IDC/access point, phí rack/đường nội bộ | Data center/third party |
-| **Port resource** | Cổng Express Connect theo cấu hình và thời hạn | Alibaba Cloud |
-| **Outbound data transfer** | Traffic **từ Alibaba Cloud về IDC** đi qua circuit theo bảng giá | Alibaba Cloud |
-| **Hosted service** | Phí chia sẻ/thuê dịch vụ từ NSP, cộng phí cloud áp dụng | Partner/Alibaba Cloud theo hợp đồng |
-| **ECR/CEN/TR và liên vùng** | Attachment, xử lý/forwarding, inter-region bandwidth/data transfer theo mô hình | Alibaba Cloud |
-| **Giám sát/log** | SLS, CloudMonitor tùy dịch vụ, lưu log | Alibaba Cloud |
-| **Dự phòng** | Circuit/port thứ hai, carrier độc lập, CPE phụ | Carrier/Alibaba Cloud/doanh nghiệp |
+| **Line from IDC to POP** | Circuit lease, fiber pulling, installation | Carrier/ISP or partner |
+| **In-building cross-connect** | Cabling inside IDC/access point, rack/patch fees | Data center / third party |
+| **Port resource** | Express Connect port by speed and term | Alibaba Cloud |
+| **Outbound data transfer** | Traffic **from Alibaba Cloud to IDC** over the circuit per tariff | Alibaba Cloud |
+| **Hosted service** | Shared/leased service fee from NSP, plus applicable cloud fees | Partner / Alibaba Cloud per contract |
+| **ECR/CEN/TR and inter-region** | Attachments, processing/forwarding, inter-region bandwidth/data transfer per mode | Alibaba Cloud |
+| **Monitoring/logging** | SLS, CloudMonitor per service, log retention | Alibaba Cloud |
+| **Redundancy** | Second circuit/port, independent carrier, backup CPE | Carrier / Alibaba Cloud / enterprise |
 
-Không giả định “đường truyền riêng” có nghĩa **truyền dữ liệu miễn phí**, hoặc chỉ có phí một lần khi lắp đặt. Cần kiểm tra bảng giá theo account/region/circuit, chiều traffic, gói thuê và chi phí đối tác.
+Never assume "dedicated circuit" means **free data transfer** or a one-time installation fee. Check tariffs by account/region/circuit, traffic direction, subscription package, and partner agreements.
 
-### Ví dụ lập dự toán không dùng đơn giá giả
+### Budgeting Formula Without Invented Unit Prices
 
 \[
 C_{\text{month}} \approx
@@ -595,37 +595,37 @@ C_{\text{ECR/CEN}} +
 C_{\text{monitoring}}
 \]
 
-Trong đó:
+Where:
 
-- `C_carrier` và `C_crossconnect` lấy từ hợp đồng nhà mạng/IDC.
-- `C_ports` dựa vào tốc độ, số port và chu kỳ thuê.
-- `C_outbound` phụ thuộc lượng dữ liệu từ cloud về IDC và đơn giá theo region.
-- `C_ECR/CEN` tính thêm chi phí tính năng/đường liên vùng nếu sử dụng.
-- `C_monitoring` phụ thuộc lượng log/metric và thời gian lưu.
+- `C_carrier` and `C_crossconnect` come from carrier/IDC contracts.
+- `C_ports` depends on port speed, port count, and lease term.
+- `C_outbound` depends on cloud-to-IDC data volume and regional unit rates.
+- `C_ECR/CEN` adds feature and inter-region link fees if used.
+- `C_monitoring` depends on log/metric volume and retention.
 
-Để có quyết định chính xác, cần so sánh **TCO 12–36 tháng**, kể cả thời gian triển khai, downtime do sự cố và chi phí dự phòng. Một circuit giá thấp chưa chắc tốt nếu mất nhiều tháng khắc phục khi sự cố hoặc không đủ băng thông khi backup chạy.
+For sound decisions, compare **12–36 month TCO**, factoring in provisioning lead time, outage downtime cost, and redundancy overhead. A cheaper circuit is poor value if repairs take months or backups saturate during failover.
 
-### Kế hoạch triển khai theo giai đoạn
+### Phased Rollout Plan
 
-1. **Thiết kế:** sơ đồ mạng, IP/CIDR, băng thông, vùng kết nối, routing và bảo mật.
-2. **Phê duyệt/mua:** carrier, access point, LOA, SLA, ngân sách và chủ sở hữu.
-3. **Provision:** circuit/port, VBR, ECR/TR/CEN, route và permissions.
-4. **Kiểm thử:** L1/L2, BGP, route, security, HTTP/TCP, throughput và failover.
-5. **Cutover:** chuyển một phần nhỏ traffic, quan sát, có rollback về đường cũ.
-6. **Vận hành:** dashboard/alert, ticket carrier, runbook, capacity/chi phí và định kỳ review.
+1. **Design:** network diagram, IPs/CIDRs, bandwidth, regions, routing, and security.
+2. **Approve/procure:** carrier, access point, LOA, SLA, budget, and owners.
+3. **Provision:** circuits/ports, VBRs, ECR/TR/CEN, routes, and permissions.
+4. **Verify:** L1/L2, BGP, routes, security, HTTP/TCP, throughput, and failover.
+5. **Cutover:** shift a small share of traffic, monitor, keep rollback ready to legacy path.
+6. **Operate:** dashboards/alerts, carrier tickets, runbooks, capacity/cost reviews.
 
-## 15. Thực hành thiết kế: kết nối hybrid hai đường
+## 15. Design Exercise: Dual-Circuit Hybrid Connectivity
 
-**Tình huống:** hệ thống đơn hàng đang chạy ECS trong VPC Singapore `10.60.0.0/16`, ERP tại IDC `172.20.0.0/16`. Dịch vụ phải dùng kết nối riêng, khôi phục được nếu một circuit lỗi và không cho phép toàn bộ máy IDC truy cập tự do vào mọi ECS.
+**Scenario:** an order system runs ECS inside Singapore VPC `10.60.0.0/16`, with an ERP in the IDC at `172.20.0.0/16`. The service requires dedicated connectivity, must recover if one circuit fails, and must prevent arbitrary IDC hosts from freely accessing every ECS.
 
-### Phần A — Hoàn thành bảng địa chỉ và topology
+### Part A — Complete the Addressing Table and Topology
 
-Sử dụng thông số giả lập:
+Use these simulated parameters:
 
-| Thành phần | Circuit A | Circuit B |
+| Component | Circuit A | Circuit B |
 |---|---|---|
 | Carrier | ISP A | ISP B |
-| Access point | POP A | POP B, khác POP A |
+| Access point | POP A | POP B, distinct from POP A |
 | VBR | VBR A | VBR B |
 | VLAN | `101` | `102` |
 | Link subnet | `172.31.255.0/30` | `172.31.255.4/30` |
@@ -635,86 +635,86 @@ Sử dụng thông số giả lập:
 | CPE ASN | `65010` | `65010` |
 | Mode | Active | Standby |
 
-Vẽ sơ đồ **IDC → 2 CPE/circuit → 2 VBR → ECR hoặc TR → VPC → ECS**. Nếu chỉ có một router IDC, ghi rõ **single point of failure** còn tồn tại.
+Draw the diagram **IDC → 2 CPEs/circuits → 2 VBRs → ECR or TR → VPC → ECS**. If only one IDC router exists, explicitly mark the remaining **single point of failure**.
 
-### Phần B — Đề xuất bảng route
+### Part B — Propose the Route Table
 
-| Nơi xét route | Destination | Next hop / cách nhận route | Kỳ vọng |
+| Where Checked | Destination | Next Hop / How Learned | Expected Behavior |
 |---|---|---|---|
-| CPE A | `10.60.0.0/16` | BGP qua VBR A | Ưu tiên đường A |
-| CPE B | `10.60.0.0/16` | BGP qua VBR B | Dự phòng |
-| VBR A | `172.20.0.0/16` | BGP từ CPE A | Được chuyển đến TR/ECR |
-| VBR B | `172.20.0.0/16` | BGP từ CPE B | Backup route |
-| VPC/TR | `172.20.0.0/16` | VBR/attachment hợp lệ | ECS gửi được sang IDC |
-| IDC firewall | `10.60.0.0/16` | Đúng route từ CPE | Cho phép phản hồi |
+| CPE A | `10.60.0.0/16` | BGP via VBR A | Preferred path A |
+| CPE B | `10.60.0.0/16` | BGP via VBR B | Standby |
+| VBR A | `172.20.0.0/16` | BGP from CPE A | Forwarded to TR/ECR |
+| VBR B | `172.20.0.0/16` | BGP from CPE B | Backup route |
+| VPC/TR | `172.20.0.0/16` | Valid VBR/attachment | ECS can send to IDC |
+| IDC firewall | `10.60.0.0/16` | Exact route from CPE | Permits replies |
 
-Lưu ý đây là **mô hình logic**: nơi thiết lập route, association, propagation và preference cụ thể phụ thuộc chế độ ECR/CEN/TR. Không áp cùng một bảng route vào mọi thành phần mà không đối chiếu tài liệu.
+Note this is a **logical model**: exact route placement, association, propagation, and preference depend on ECR/CEN/TR modes. Never copy one identical route table across all components without consulting product docs.
 
-### Phần C — Viết checklist kiểm thử
+### Part C — Write a Test Checklist
 
-Với hai tình huống, ghi **dự kiến và bằng chứng sẽ thu thập**:
+For both scenarios, record **expectations and evidence to collect**:
 
-**Tình huống 1: hoạt động bình thường.** Port A/B Up, BGP A/B Established, ECS truy cập `172.20.10.20:443` thành công, route A được ưu tiên, monitoring không có cảnh báo.
+**Scenario 1: normal operation.** Ports A/B Up, BGP A/B Established, ECS connects to `172.20.10.20:443` successfully, path A preferred, monitoring reports zero alerts.
 
-**Tình huống 2: circuit A lỗi.** BFD/BGP và monitoring báo lỗi đường A; route chuyển sang B, ứng dụng có thể bị gián đoạn ngắn nhưng khôi phục theo mục tiêu RTO. Kiểm tra backup đủ throughput, route chiều về cũng chuyển và firewall cho phép.
+**Scenario 2: circuit A failure.** BFD/BGP and monitoring detect path A down; routes shift to B, app sees brief disruption at most and recovers within RTO. Verify backup handles throughput, return routes also shift, and firewalls allow it.
 
-Điền kết quả:
+Fill in results:
 
-| Hạng mục kiểm thử | Kết quả mong đợi | Quan sát thực tế / bằng chứng |
+| Test Item | Expected Result | Actual Observation / Evidence |
 |---|---|---|
-| Port A và B | `Up` trước thử | … |
-| BGP peer A và B | `Established` | … |
-| BGP advertised/received routes | Chỉ đúng prefix cho phép | … |
-| ECS → ERP TCP 443 | Kết nối thành công | … |
-| Circuit A down | Đường B nhận traffic | … |
-| RTO khi failover | Trong mục tiêu thiết kế | … |
-| Security group/firewall | Chặn các cổng ngoài allowlist | … |
-| Alert và ActionTrail | Có trạng thái thay đổi/record liên quan | … |
-| Chi phí dự toán | Có port/carrier/outbound/CEN | … |
+| Ports A and B | `Up` before test | … |
+| BGP peers A and B | `Established` | … |
+| BGP advertised/received routes | Only approved prefixes | … |
+| ECS → ERP TCP 443 | Connection succeeds | … |
+| Circuit A down | Path B carries traffic | … |
+| Failover RTO | Within design target | … |
+| Security groups/firewalls | Block ports outside allowlist | … |
+| Alerts and ActionTrail | State changes/events recorded | … |
+| Cost estimate | Covers ports/carrier/outbound/CEN | … |
 
-### Phần D — Câu hỏi phân tích
+### Part D — Analysis Questions
 
-1. Tại sao hai circuit cùng nhà mạng và cùng một access point có thể vẫn là một điểm lỗi chung?
-2. Vì sao chỉ route `172.20.0.0/16` ở VPC mà không có route `10.60.0.0/16` ở CPE sẽ gây timeout?
-3. Port `Up` và BGP `Established` đã đủ để kết luận ứng dụng ERP hoạt động chưa?
-4. Một CPE nhận quá nhiều prefix không nằm trong thiết kế: nên kiểm tra policy nào?
-5. Đường chính 1 Gbps, đường dự phòng 200 Mbps, traffic peak 650 Mbps: khi failover có thể xảy ra điều gì?
-6. Vì sao traffic Express Connect dedicated vẫn cần TLS hoặc mã hóa phù hợp?
-7. Nếu IDC Singapore truy cập VPC tại một region khác, cần thêm những thành phần và chi phí nào?
-8. Khi API trả 403 dù TCP kết nối tốt, lớp nào cần kiểm tra tiếp?
+1. Why can two circuits with the same carrier and same access point still form a shared point of failure?
+2. Why does having `172.20.0.0/16` in the VPC without `10.60.0.0/16` on the CPE cause timeouts?
+3. Are Port `Up` and BGP `Established` enough to conclude the ERP application works?
+4. A CPE receives too many unintended prefixes: which policy should be inspected?
+5. Primary is 1 Gbps, backup is 200 Mbps, peak traffic is 650 Mbps: what can happen during failover?
+6. Why does traffic over dedicated Express Connect still need TLS or appropriate encryption?
+7. If a Singapore IDC accesses a VPC in another region, what extra components and fees are required?
+8. When the API returns 403 despite clean TCP connectivity, which layer should be checked next?
 
-**Tiêu chí hoàn thành:** bài lab có sơ đồ hai đường độc lập, CIDR không chồng lấp, mô tả rõ routing hai chiều, quyền truy cập giới hạn, phép thử failover đo được và bảng dự toán tất cả thành phần chính.
+**Completion criteria:** the lab includes an independent dual-path diagram, non-overlapping CIDRs, clear bidirectional routing, restricted access controls, measurable failover tests, and a budget covering every major component.
 
-## 16. Các ngộ nhận cần tránh
+## 16. Misconceptions to Avoid
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 |---|---|
-| “Express Connect là VPN qua Internet.” | Express Connect sử dụng circuit riêng; IPsec VPN là một giải pháp tunnel khác. |
-| “Port Up nghĩa là ECS kết nối được IDC.” | Còn cần VLAN, IP, VBR, route hai chiều, firewall và ứng dụng. |
-| “Private link thì luôn được mã hóa.” | Mã hóa cần cấu hình TLS/IPsec/MACsec nếu kiến trúc yêu cầu. |
-| “Một VBR chính là VPC.” | VBR là router biên của circuit; VPC là mạng tài nguyên cloud. |
-| “BGP Established nghĩa là prefix đã đi vào VPC.” | Route còn cần được phép quảng bá/nhận, install và propagate qua TR/ECR. |
-| “Hai port là tự động HA.” | Cần đường đi độc lập, health check, route preference, capacity backup và kiểm thử. |
-| “Đường thuê riêng có băng thông vô hạn.” | Còn giới hạn port, VBR, CEN/TR, QoS và contract carrier. |
-| “Kết nối một region sẽ tự kết nối mọi region.” | Kết nối liên vùng cần attachment/routing và phí riêng theo cấu hình. |
-| “Dùng riêng đường truyền là đủ để cho mọi subnet truy cập.” | Security group/firewall, phân quyền và phân vùng mạng vẫn cần thiết. |
-| “Xóa circuit là hết mọi khoản phí ngay.” | Phải kiểm tra trạng thái port subscription, hợp đồng carrier và dịch vụ liên quan. |
+| "Express Connect is an Internet VPN." | Express Connect uses dedicated circuits; IPsec VPN is a separate tunneling solution. |
+| "Port Up means ECS can reach the IDC." | You still need VLANs, IPs, VBR, bidirectional routes, firewalls, and the application. |
+| "A private link is always encrypted." | Encryption requires configuring TLS/IPsec/MACsec if required by architecture. |
+| "A VBR is a VPC." | VBR is the circuit border router; VPC is the cloud resource network. |
+| "BGP Established means prefixes reached the VPC." | Routes still need advertisement/import acceptance, installation, and propagation through TR/ECR. |
+| "Two ports automatically give HA." | You need diverse paths, health checks, route preference, backup capacity, and testing. |
+| "A leased line has unlimited bandwidth." | Limits still apply at ports, VBRs, CEN/TR, QoS, and carrier contracts. |
+| "Connecting one region connects all regions." | Inter-region connectivity requires separate attachments/routing and billing. |
+| "Using a dedicated circuit suffices to allow all subnets." | Security groups/firewalls, permissions, and network segmentation are still mandatory. |
+| "Deleting a circuit stops all fees immediately." | Check port subscription status, carrier contracts, and related services. |
 
-## 17. Tài liệu chính thức và ứng dụng tiếp theo
+## 17. Official References and Next Steps
 
-**Nguồn Alibaba Cloud để đối chiếu khi triển khai thực tế:**
+**Alibaba Cloud sources to cross-check during live deployment:**
 
-- [What is Express Connect](https://www.alibabacloud.com/help/en/express-connect/product-overview/what-is-express-connect/): vai trò của physical connection, VBR và ECR trong mạng hybrid.
-- [Physical Connection](https://www.alibabacloud.com/help/en/express-connect/user-guide/what-is-a-physical-connection/): dedicated connection và hosted connection.
-- [Dedicated connection provisioning process](https://www.alibabacloud.com/help/en/express-connect/user-guide/process-of-creating-a-dedicated-physical-connection/): đăng ký port, LOA, phối hợp carrier, nghiệm thu và tạo VBR.
-- [Create and manage VBRs](https://www.alibabacloud.com/help/en/express-connect/user-guide/create-and-manage-a-vbr): VLAN, IP gateway, VBR routing.
-- [Configure and manage BGP](https://www.alibabacloud.com/help/en/express-connect/user-guide/configure-and-manage-bgp): ASN, peer, cấu hình BGP.
-- [Connect to a VPC](https://www.alibabacloud.com/help/en/express-connect/user-guide/connect-to-a-vpc): kết nối VBR, CEN và VPC.
-- [Create and manage ECR](https://www.alibabacloud.com/help/en/express-connect/user-guide/create-and-manage-the-leased-line-gateway-ecr): kết nối qua Express Connect Router và điều kiện ASN.
-- [Active/standby Express Connect circuits](https://www.alibabacloud.com/help/en/express-connect/use-cases/create-active-or-standby-physical-connections): mô hình hai circuit và failover.
-- [Configure a VBR failover group](https://www.alibabacloud.com/help/en/express-connect/user-guide/configure-a-failover-group): BFD, điều kiện nhóm VBR, quy trình cấu hình.
-- [MACsec](https://www.alibabacloud.com/help/en/express-connect/user-guide/macsec): mã hóa Layer 2 và hạn chế.
-- [Billing overview](https://www.alibabacloud.com/help/en/express-connect/product-overview/billing-overview/): cước nhà mạng, port và outbound data transfer.
-- [Monitor and create alerts for physical connections](https://www.alibabacloud.com/help/en/express-connect/user-guide/monitoring-and-alerting-for-connections-over-express-connect-circuits): giám sát port và cảnh báo.
+- [What is Express Connect](https://www.alibabacloud.com/help/en/express-connect/product-overview/what-is-express-connect/): roles of physical connections, VBR, and ECR in hybrid networks.
+- [Physical Connection](https://www.alibabacloud.com/help/en/express-connect/user-guide/what-is-a-physical-connection/): dedicated connections and hosted connections.
+- [Dedicated connection provisioning process](https://www.alibabacloud.com/help/en/express-connect/user-guide/process-of-creating-a-dedicated-physical-connection/): port application, LOA, carrier coordination, acceptance, and VBR creation.
+- [Create and manage VBRs](https://www.alibabacloud.com/help/en/express-connect/user-guide/create-and-manage-a-vbr): VLANs, gateway IPs, VBR routing.
+- [Configure and manage BGP](https://www.alibabacloud.com/help/en/express-connect/user-guide/configure-and-manage-bgp): ASNs, peers, BGP configuration.
+- [Connect to a VPC](https://www.alibabacloud.com/help/en/express-connect/user-guide/connect-to-a-vpc): connecting VBR, CEN, and VPCs.
+- [Create and manage ECR](https://www.alibabacloud.com/help/en/express-connect/user-guide/create-and-manage-the-leased-line-gateway-ecr): connecting via Express Connect Router and ASN rules.
+- [Active/standby Express Connect circuits](https://www.alibabacloud.com/help/en/express-connect/use-cases/create-active-or-standby-physical-connections): dual-circuit model and failover.
+- [Configure a VBR failover group](https://www.alibabacloud.com/help/en/express-connect/user-guide/configure-a-failover-group): BFD, VBR group prerequisites, configuration workflow.
+- [MACsec](https://www.alibabacloud.com/help/en/express-connect/user-guide/macsec): Layer 2 encryption and constraints.
+- [Billing overview](https://www.alibabacloud.com/help/en/express-connect/product-overview/billing-overview/): carrier, port, and outbound data transfer fees.
+- [Monitor and create alerts for physical connections](https://www.alibabacloud.com/help/en/express-connect/user-guide/monitoring-and-alerting-for-connections-over-express-connect-circuits): port monitoring and alerting.
 
-Express Connect là nền tảng của nhiều kiến trúc **hybrid cloud** và **liên vùng**: IDC có thể trao đổi với ECS/ACK và dịch vụ dữ liệu trên VPC, trong khi CEN/TR/ECR phục vụ việc phân phối route, mở rộng nhiều VPC, account hoặc region. Khi đưa hệ thống thật vào vận hành, hãy luôn xác nhận **địa chỉ và route hai chiều, quyền truy cập, nguồn mã hóa, tính độc lập của đường dự phòng, monitoring và chi phí**. Các thông số sản phẩm, quota, phí và tính năng thay đổi theo region và thời điểm, nên dùng tài liệu chính thức và Console để kiểm tra trước khi mua hoặc cutover.
+Express Connect underpins many **hybrid cloud** and **inter-region** architectures: an IDC can interact with ECS/ACK and data services inside VPCs while CEN/TR/ECR handle route distribution and scaling across multiple VPCs, accounts, or regions. When taking real systems into production, always verify **addressing and bidirectional routes, access controls, encryption sources, backup link independence, monitoring, and costs**. Product specs, quotas, fees, and features vary by region and over time, so consult official docs and the Console before purchasing or cutting over.

@@ -1,77 +1,77 @@
-# Lỗi và phục hồi
+# Errors and Recovery
 
-## Phân loại lỗi dữ liệu, lỗi nghiệp vụ và lỗi hạ tầng
+## Classifying Data Errors, Business Errors, and Infrastructure Errors
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi một pipeline thất bại, bước đầu tiên để chọn cách phục hồi đúng là hiểu lỗi thuộc loại nào. Lỗi dữ liệu, lỗi nghiệp vụ và lỗi hạ tầng có thể cùng xuất hiện dưới dạng `onError`, nhưng nguyên nhân và cách xử lý của chúng rất khác nhau.
+In the **REACTIVE_PROGRAMMING** module, we learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. When a pipeline fails, the first step in choosing the right recovery approach is understanding what kind of error it is. Data errors, business errors, and infrastructure errors may all appear as `onError`, yet their causes and handling strategies are very different.
 
-Một payload sai định dạng thường cần được từ chối hoặc đưa vào hàng đợi xử lý lỗi. Một yêu cầu vi phạm quy tắc nghiệp vụ cần trả lời rõ lý do từ chối cho caller. Một dịch vụ cơ sở dữ liệu tạm thời không khả dụng có thể cần retry có giới hạn hoặc chuyển sang cơ chế dự phòng. Nếu gom tất cả thành một lỗi chung rồi retry, hệ thống có thể lặp lại công việc vô ích, làm tăng tải hoặc che mất vấn đề dữ liệu.
+A malformed payload typically needs to be rejected or routed to an error-handling queue. A request that violates a business rule needs to return a clear rejection reason to the caller. A temporarily unavailable database service may require bounded retries or switching to a fallback mechanism. Grouping everything into one generic error and retrying can make the system repeat useless work, increase load, or mask underlying data issues.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi dữ liệu, lỗi nghiệp vụ và lỗi hạ tầng theo nguyên nhân và ý nghĩa.
-- Xác định lỗi nào nên được biểu diễn thành giá trị kết quả và lỗi nào nên đi qua tín hiệu `onError`.
-- Thiết kế kiểu exception và thông tin lỗi giúp tầng gọi chọn cách xử lý.
-- Dùng các toán tử Reactor như `onErrorMap`, `onErrorResume` và `doOnError` ở đúng ranh giới.
-- Chỉ retry lỗi hạ tầng có khả năng phục hồi và giới hạn tổng số lần thử.
-- Xử lý lỗi riêng cho từng phần tử trong `Flux` mà không vô tình dừng cả luồng.
-- Kiểm thử việc phân loại và truyền lỗi bằng `StepVerifier`.
+- Distinguish data errors, business errors, and infrastructure errors by cause and semantics.
+- Identify which errors should be modeled as result values and which should travel via the `onError` signal.
+- Design exception types and error metadata that help the calling layer choose how to handle failures.
+- Use Reactor operators such as `onErrorMap`, `onErrorResume`, and `doOnError` at the right boundaries.
+- Retry only recoverable infrastructure errors and bound the total number of attempts.
+- Handle errors per element in a `Flux` without accidentally terminating the entire stream.
+- Test error classification and propagation with `StepVerifier`.
 
-## 1. Vì sao cần phân loại lỗi?
+## 1. Why Classify Errors?
 
-Một lỗi kỹ thuật chỉ cho biết một thao tác không hoàn tất như mong đợi. Để quyết định bước tiếp theo, ứng dụng cần biết điều gì đã xảy ra và ai có thể khắc phục.
+A technical error only indicates that an operation did not complete as expected. To decide the next step, the application needs to know what went wrong and who can fix it.
 
-Ví dụ, cùng một API tạo đơn hàng có thể thất bại vì:
+For example, the same order-creation API may fail because:
 
-- JSON thiếu trường bắt buộc hoặc trường ngày tháng không hợp lệ.
-- Khách hàng không đủ hạn mức hoặc đơn hàng không thể chuyển từ trạng thái hiện tại.
-- Cơ sở dữ liệu tạm thời mất kết nối.
-- Dịch vụ thanh toán hết thời gian chờ.
-- Một message bị hỏng do phiên bản schema không tương thích.
+- The JSON is missing a required field or has an invalid date field.
+- The customer lacks sufficient credit limit, or the order cannot transition from its current state.
+- The database temporarily loses connectivity.
+- The payment service times out.
+- A message is corrupted due to an incompatible schema version.
 
-Những trường hợp này không nên được xử lý như nhau. Payload không hợp lệ không trở nên hợp lệ sau khi gọi lại cùng một request. Một giao dịch bị từ chối theo quy tắc nghiệp vụ cũng không nên được retry vô hạn. Ngược lại, lỗi kết nối tạm thời có thể thành công nếu thử lại sau một khoảng nghỉ.
+These cases should not be handled the same way. An invalid payload will not become valid by resending the same request. A transaction rejected by a business rule should not be retried indefinitely either. Conversely, a transient connection error may succeed if retried after a delay.
 
 ~~~mermaid
 flowchart TD
-    E[Lỗi trong pipeline] --> C{Phân loại theo nguyên nhân và ngữ nghĩa}
-    C --> D[Lỗi dữ liệu]
-    C --> B[Lỗi nghiệp vụ]
-    C --> I[Lỗi hạ tầng]
-    D --> D1[Từ chối / sửa dữ liệu / DLQ]
-    B --> B1[Trả kết quả hoặc lỗi nghiệp vụ]
-    I --> I1[Retry có giới hạn / fallback / báo lỗi]
+    E[Error in pipeline] --> C{Classify by cause and semantics}
+    C --> D[Data error]
+    C --> B[Business error]
+    C --> I[Infrastructure error]
+    D --> D1[Reject / fix data / DLQ]
+    B --> B1[Return result or business error]
+    I --> I1[Bounded retry / fallback / report error]
 ~~~
 
-Phân loại nên dựa trên hai câu hỏi:
+Classification should be guided by two questions:
 
-1. **Điều gì đã sai?** Dữ liệu đầu vào, quy tắc của miền nghiệp vụ hay một thành phần kỹ thuật?
-2. **Ai hoặc điều gì có thể làm thao tác thành công?** Caller sửa payload, nghiệp vụ thay đổi trạng thái hoặc hệ thống hạ tầng phục hồi?
+1. **What went wrong?** The input data, a domain rule, or a technical component?
+2. **Who or what can make the operation succeed?** The caller fixing the payload, the business changing state, or the infrastructure recovering?
 
-Nguồn phát sinh là một manh mối, nhưng ngữ nghĩa mới quyết định cách xử lý. Ví dụ, lỗi unique constraint ở cơ sở dữ liệu có thể đại diện cho xung đột nghiệp vụ như mã đơn đã tồn tại; lỗi schema hoặc tablespace đầy lại là vấn đề dữ liệu/hạ tầng khác. Không nên phân loại chỉ bằng tên lớp exception.
+The origin of the error is a clue, but semantics determine the handling strategy. For instance, a database unique constraint violation may represent a business conflict such as a duplicate order ID, whereas a schema mismatch or full tablespace is a different data/infrastructure issue. Do not classify errors solely by exception class name.
 
-## 2. Lỗi dữ liệu: đầu vào hoặc bản ghi không đáp ứng hợp đồng
+## 2. Data Errors: Input or Records Do Not Meet the Contract
 
-Lỗi dữ liệu xảy ra khi dữ liệu không thể được đọc, giải mã, xác thực cấu trúc hoặc sử dụng theo hợp đồng dữ liệu mà ứng dụng yêu cầu.
+A data error occurs when data cannot be read, decoded, structurally validated, or used according to the data contract required by the application.
 
-Các ví dụ thường gặp:
+Common examples:
 
-- JSON/XML sai cú pháp hoặc không giải mã được.
-- Trường bắt buộc bị thiếu, sai kiểu hoặc sai định dạng.
-- Giá trị nằm ngoài miền hợp lệ về cấu trúc, chẳng hạn số lượng âm khi schema yêu cầu số không âm.
-- Bản ghi lưu trữ bị thiếu trường bắt buộc hoặc vi phạm invariant dữ liệu.
-- Message không tương thích schema mà consumer đang hỗ trợ.
+- Malformed or undecodable JSON/XML.
+- Missing required fields, wrong types, or invalid formats.
+- Values outside the structurally valid domain, such as a negative quantity when the schema requires a non-negative number.
+- Stored records missing required fields or violating data invariants.
+- A message incompatible with the schema supported by the consumer.
 
-Có thể chia lỗi dữ liệu thành hai nhóm để chọn hướng xử lý:
+Data errors can be split into two groups to choose the right handling approach:
 
-| Nhóm | Ví dụ | Hướng xử lý thường gặp |
+| Group | Examples | Common Handling |
 |---|---|---|
-| Lỗi đầu vào từ caller | JSON sai, email sai định dạng, thiếu trường | Trả lỗi validation, yêu cầu caller sửa |
-| Lỗi dữ liệu đã lưu hoặc message | Bản ghi hỏng, schema không tương thích, message không giải mã được | Cách ly, ghi nhận, sửa dữ liệu hoặc chuyển DLQ |
+| Caller input errors | Invalid JSON, malformed email, missing field | Return a validation error and ask the caller to fix it |
+| Stored data or message errors | Corrupted record, incompatible schema, undecodable message | Quarantine, record, repair data, or send to DLQ |
 
-### Xác thực dữ liệu trước khi thực hiện nghiệp vụ
+### Validate Data Before Executing Business Logic
 
-Không nên để dữ liệu sai đi sâu vào các bước ghi hoặc gọi dịch vụ bên ngoài. Có thể xác thực ngay khi giải mã hoặc tại ranh giới ứng dụng:
+Invalid data should not travel deep into write steps or external service calls. Validate immediately upon decoding or at the application boundary:
 
 ~~~java
 Mono<CreateOrderCommand> validate(CreateOrderRequest request) {
@@ -94,34 +94,34 @@ Mono<CreateOrderCommand> validate(CreateOrderRequest request) {
 }
 ~~~
 
-Nếu kiểm tra là đồng bộ và thuần túy, có thể dùng `map` để biến đổi và ném exception khi dữ liệu sai; Reactor sẽ chuyển exception phát sinh trong toán tử thành tín hiệu lỗi. Dùng `Mono.error` như trên giúp thể hiện rõ hợp đồng trả về Publisher.
+If validation is synchronous and pure, you can use `map` to transform and throw an exception when the data is invalid; Reactor converts exceptions thrown inside the operator into error signals. Returning `Mono.error` as shown above makes the Publisher-returning contract explicit.
 
-Với nhiều lỗi validation, thường hữu ích hơn nếu thu thập danh sách vi phạm và trả về cùng lúc, thay vì dừng ở lỗi đầu tiên. Điều đó giúp caller sửa dữ liệu trong một lần gửi lại.
+When there are multiple validation errors, it is often more useful to collect the list of violations and return them together instead of stopping at the first error. This allows the caller to fix the data in a single resubmission.
 
-### Không phải mọi giá trị bất thường đều là lỗi dữ liệu
+### Not Every Unusual Value Is a Data Error
 
-Một giá trị có định dạng đúng vẫn có thể không được nghiệp vụ chấp nhận. Ví dụ, số dư là số thập phân hợp lệ nhưng nhỏ hơn số tiền cần thanh toán. Đây thường là lỗi nghiệp vụ, không phải lỗi cấu trúc dữ liệu.
+A structurally well-formed value can still be unacceptable to the business. For example, a balance is a valid decimal number, yet smaller than the payment amount. This is usually a business error, not a data structure error.
 
-Tương tự, một bản ghi không tìm thấy có thể có ý nghĩa khác nhau: nếu caller gửi ID sai thì đó là lỗi yêu cầu; nếu bản ghi được kỳ vọng phải tồn tại theo invariant nội bộ thì có thể là lỗi nhất quán dữ liệu. Cần xác định hợp đồng của từng use case.
+Similarly, a record not found can have different meanings: if the caller sent an invalid ID, it is a request error; if the record is expected to exist by an internal invariant, it may be a data consistency error. Define the contract for each use case clearly.
 
-## 3. Lỗi nghiệp vụ: yêu cầu không thể được chấp nhận theo quy tắc miền
+## 3. Business Errors: The Request Cannot Be Accepted Under Domain Rules
 
-Lỗi nghiệp vụ xảy ra khi dữ liệu có thể hợp lệ về mặt cấu trúc, nhưng hành động được yêu cầu vi phạm quy tắc của miền ứng dụng hoặc trạng thái hiện tại.
+A business error occurs when the data may be structurally valid, yet the requested action violates application domain rules or the current state.
 
-Ví dụ:
+Examples:
 
-- Tài khoản không đủ số dư để chuyển tiền.
-- Đơn hàng đã bị hủy nên không thể giao hàng.
-- Khách hàng vượt hạn mức tín dụng.
-- Mã khuyến mãi đã hết hiệu lực.
-- Một thao tác chuyển trạng thái không được phép trong state machine.
-- Một yêu cầu tạo tài nguyên trùng với tài nguyên đã tồn tại theo quy tắc nghiệp vụ.
+- An account has insufficient balance for a transfer.
+- An order has already been cancelled, so it cannot be shipped.
+- A customer exceeds their credit limit.
+- A promo code has expired.
+- A state transition is disallowed in the state machine.
+- A request to create a resource conflicts with an existing resource according to business rules.
 
-Các lỗi này thường không được giải quyết bằng retry cùng một dữ liệu. Caller hoặc người dùng cần thay đổi yêu cầu, hoặc trạng thái miền cần thay đổi trước khi thao tác có thể thành công.
+These errors are generally not resolved by retrying with the same data. The caller or user must change the request, or domain state must change before the operation can succeed.
 
-### Biểu diễn kết quả nghiệp vụ dự kiến
+### Modeling Expected Business Outcomes
 
-Không phải mọi trường hợp nghiệp vụ không được chấp nhận đều phải là exception. Nếu việc từ chối là một kết quả bình thường mà caller cần xử lý như một nhánh của quy trình, có thể biểu diễn thành kiểu kết quả:
+Not every unaccepted business case must be represented as an exception. If rejection is a normal outcome that the caller needs to handle as a workflow branch, it can be modeled as a result type:
 
 ~~~java
 sealed interface PaymentDecision {
@@ -146,9 +146,9 @@ Mono<PaymentDecision> authorize(PaymentCommand command) {
 }
 ~~~
 
-Trong ví dụ, quyết định từ chối là một giá trị hợp lệ của `PaymentDecision`. Pipeline vẫn hoàn tất bình thường bằng `onNext` và `onComplete`; caller có thể hiển thị thông báo hoặc thực hiện nhánh nghiệp vụ tương ứng.
+In this example, the rejection decision is a valid value of `PaymentDecision`. The pipeline still completes normally via `onNext` and `onComplete`; the caller can display a message or take the corresponding business branch.
 
-Nếu việc từ chối đại diện cho một điều kiện bất thường ở ranh giới use case, có thể dùng exception nghiệp vụ có kiểu cụ thể:
+If rejection represents an exceptional condition at the use case boundary, a typed business exception can be used:
 
 ~~~java
 final class BusinessRuleViolationException extends RuntimeException {
@@ -165,7 +165,7 @@ final class BusinessRuleViolationException extends RuntimeException {
 }
 ~~~
 
-Ví dụ dùng exception:
+Example using an exception:
 
 ~~~java
 Mono<Receipt> authorize(PaymentCommand command) {
@@ -191,38 +191,38 @@ Mono<Receipt> authorize(PaymentCommand command) {
 }
 ~~~
 
-Chọn giữa giá trị kết quả và exception dựa trên hợp đồng. Nếu caller thường xuyên cần phân nhánh theo quyết định nghiệp vụ, kiểu kết quả tường minh thường dễ hiểu và ít phụ thuộc vào exception. Nếu thao tác không thể tiếp tục và use case xem đó là thất bại, exception có kiểu cụ thể có thể phù hợp.
+Choosing between a result value and an exception depends on the contract. If the caller frequently branches on business decisions, an explicit result type is usually clearer and relies less on exceptions. If the operation cannot continue and the use case treats that as a failure, a typed exception can be appropriate.
 
-## 4. Lỗi hạ tầng: thành phần kỹ thuật không thể hoàn thành công việc
+## 4. Infrastructure Errors: A Technical Component Cannot Complete Its Work
 
-Lỗi hạ tầng xuất hiện khi ứng dụng không thể tương tác bình thường với tài nguyên hoặc dịch vụ kỹ thuật.
+Infrastructure errors occur when the application cannot interact normally with a technical resource or service.
 
-Ví dụ:
+Examples:
 
-- Database hoặc connection pool tạm thời không khả dụng.
-- HTTP client gặp lỗi kết nối, DNS hoặc timeout.
-- Message broker từ chối kết nối hoặc consumer bị mất session.
-- Một dịch vụ phụ thuộc trả HTTP 503 hoặc 429.
-- Thread pool, bộ nhớ hoặc giới hạn tài nguyên bị cạn.
-- Lỗi TLS, cấu hình endpoint hoặc chứng thực dịch vụ.
+- The database or connection pool is temporarily unavailable.
+- An HTTP client encounters a connection, DNS, or timeout error.
+- A message broker refuses a connection or a consumer loses its session.
+- A dependent service returns HTTP 503 or 429.
+- A thread pool, memory, or resource limit is exhausted.
+- TLS errors, endpoint misconfiguration, or service authentication failures.
 
-Không phải mọi lỗi hạ tầng đều tạm thời. Timeout hoặc connection reset có thể phục hồi; sai chứng thư, sai credentials hoặc endpoint cấu hình sai thường không tự hết khi retry. Vì vậy, cần phân biệt **transient** (có khả năng tạm thời) và **permanent/configuration** (cần sửa cấu hình hoặc vận hành).
+Not all infrastructure errors are transient. Timeouts or connection resets may recover; invalid certificates, wrong credentials, or misconfigured endpoints generally will not resolve themselves on retry. Therefore, distinguish **transient** (potentially temporary) from **permanent/configuration** (requiring configuration or operational fixes).
 
-| Tình huống | Có thể retry? | Điều kiện |
+| Situation | Retryable? | Conditions |
 |---|---|---|
-| Connection reset, lỗi mạng thoáng qua | Có thể | Giới hạn số lần, backoff, jitter |
-| HTTP 503 từ dịch vụ phụ thuộc | Có thể | Tôn trọng Retry-After nếu có và deadline tổng |
-| HTTP 429 | Có thể | Điều tiết tốc độ và tuân thủ thời gian chờ phía server |
-| Timeout khi đọc dữ liệu | Có thể | Request có thể lặp an toàn và còn ngân sách thời gian |
-| Sai credentials hoặc TLS config | Thường không | Cần sửa cấu hình hoặc chứng thư |
-| Database schema không tương thích | Không nên retry liên tục | Cần triển khai/sửa schema |
-| Hết bộ nhớ hoặc quá tải kéo dài | Không nên retry mù quáng | Cần giảm tải hoặc phục hồi tài nguyên |
+| Connection reset, transient network error | Possibly | Bounded attempts, backoff, jitter |
+| HTTP 503 from a dependent service | Possibly | Respect `Retry-After` if present and overall deadline |
+| HTTP 429 | Possibly | Rate-limit requests and honor server wait time |
+| Timeout while reading data | Possibly | Request is safe to repeat and time budget remains |
+| Invalid credentials or TLS config | Usually no | Requires fixing configuration or certificates |
+| Incompatible database schema | Do not retry continuously | Requires schema deployment/fix |
+| Out of memory or prolonged overload | Do not retry blindly | Requires load shedding or resource recovery |
 
-Một lỗi HTTP 404 cũng không tự động là lỗi hạ tầng; thường nó có ý nghĩa nghiệp vụ hoặc yêu cầu. Một lỗi database constraint cũng cần được diễn giải theo constraint và use case cụ thể.
+An HTTP 404 is also not automatically an infrastructure error; it often carries business or request semantics. A database constraint error likewise must be interpreted according to the specific constraint and use case.
 
-## 5. Thiết kế hệ phân loại lỗi trong Java
+## 5. Designing an Error Taxonomy in Java
 
-Có thể xây dựng các lớp exception riêng để giữ ngữ nghĩa qua các tầng:
+Dedicated exception classes can be built to preserve semantics across layers:
 
 ~~~java
 abstract class ApplicationException extends RuntimeException {
@@ -259,11 +259,11 @@ final class DependencyUnavailableException extends ApplicationException {
 }
 ~~~
 
-Lớp exception giữ mã lỗi ổn định cho hệ thống, message có thể đọc được và nguyên nhân gốc khi chuyển đổi từ exception thư viện. Tránh đưa thông tin nhạy cảm như token, mật khẩu, dữ liệu thanh toán hoặc query chứa dữ liệu cá nhân vào message/log.
+Exception classes retain a stable error code for the system, a human-readable message, and the original cause when translated from library exceptions. Avoid putting sensitive information such as tokens, passwords, payment details, or queries containing personal data into messages/logs.
 
-### Phân loại gần ranh giới phát sinh lỗi
+### Classifying Near the Error-Originating Boundary
 
-Ví dụ một client gọi dịch vụ tồn kho có thể chuyển exception kỹ thuật của thư viện thành lỗi ứng dụng:
+For example, a client calling an inventory service can translate a technical library exception into an application error:
 
 ~~~java
 Mono<Stock> loadStock(String sku) {
@@ -275,9 +275,9 @@ Mono<Stock> loadStock(String sku) {
 }
 ~~~
 
-`onErrorMap` chuyển lỗi đi qua pipeline thành một loại lỗi có ý nghĩa trong ứng dụng, đồng thời giữ exception gốc làm cause. Không nên chuyển mọi exception thành `DependencyUnavailableException`: lỗi decode payload có thể là lỗi dữ liệu, còn lỗi 4xx có thể là từ chối nghiệp vụ hoặc lỗi yêu cầu.
+`onErrorMap` translates the error flowing through the pipeline into a meaningful application error type while keeping the original exception as the cause. Do not translate every exception into `DependencyUnavailableException`: a payload decoding error may be a data error, while a 4xx error may be a business rejection or request error.
 
-Nếu thư viện phát nhiều loại lỗi, hãy phân loại có điều kiện:
+If the library emits multiple error types, classify conditionally:
 
 ~~~java
 Mono<Stock> loadStock(String sku) {
@@ -296,23 +296,23 @@ Mono<Stock> loadStock(String sku) {
 }
 ~~~
 
-Đây chỉ là ví dụ minh họa. Trong ứng dụng thực tế, lỗi decode có thể cần một exception riêng giữ cause; lớp `InvalidDataException` ở trên đơn giản hóa constructor để làm rõ cách phân loại. Hãy giữ đủ thông tin kỹ thuật cho log nội bộ nhưng chỉ trả chi tiết an toàn cho caller.
+This is only an illustrative example. In a real application, a decoding error might need a dedicated exception preserving the cause; the `InvalidDataException` class above simplifies the constructor to highlight classification. Keep sufficient technical details for internal logs, but return only safe details to the caller.
 
-## 6. Tín hiệu onError và cách xử lý trong Reactor
+## 6. The `onError` Signal and Handling It in Reactor
 
-Reactive Streams có ba tín hiệu chính từ Publisher tới Subscriber: `onNext`, `onError` và `onComplete`. `onError` là tín hiệu kết thúc; sau khi một Publisher phát lỗi, nó không tiếp tục phát thêm phần tử trên cùng subscription.
+Reactive Streams defines three main signals from Publisher to Subscriber: `onNext`, `onError`, and `onComplete`. `onError` is a terminal signal; once a Publisher emits an error, it does not emit further elements on that subscription.
 
-Reactor cung cấp các toán tử để quan sát, chuyển đổi hoặc phục hồi lỗi:
+Reactor provides operators to observe, transform, or recover from errors:
 
-| Toán tử | Vai trò | Dùng khi |
+| Operator | Role | When to Use |
 |---|---|---|
-| `doOnError` | Quan sát lỗi, không thay thế lỗi | Ghi metric, log, tracing |
-| `onErrorMap` | Chuyển exception thành exception khác | Chuẩn hóa lỗi ở ranh giới tầng |
-| `onErrorResume` | Chuyển sang Publisher thay thế | Fallback hoặc ánh xạ lỗi thành kết quả |
-| `onErrorReturn` | Trả một giá trị thay thế | Giá trị mặc định thực sự hợp lệ |
-| `retryWhen` | Subscribe lại khi lỗi thỏa điều kiện | Lỗi tạm thời và thao tác an toàn khi lặp |
+| `doOnError` | Observe an error without replacing it | Recording metrics, logs, tracing |
+| `onErrorMap` | Transform an exception into another exception | Normalizing errors at layer boundaries |
+| `onErrorResume` | Switch to an alternative Publisher | Fallbacks or mapping an error into a result |
+| `onErrorReturn` | Return a fallback value | Truly valid default values |
+| `retryWhen` | Resubscribe when an error matches a condition | Transient errors and safe-to-repeat operations |
 
-Ví dụ kết hợp quan sát và chuẩn hóa:
+Example combining observation and normalization:
 
 ~~~java
 Mono<Customer> customer =
@@ -324,17 +324,17 @@ Mono<Customer> customer =
         );
 ~~~
 
-`doOnError` được đặt trước `onErrorMap`, vì vậy nó quan sát exception từ repository. Nếu cần metric theo loại lỗi đã chuẩn hóa, có thể đặt một callback quan sát khác sau `onErrorMap`.
+`doOnError` is placed before `onErrorMap`, so it observes the repository exception. If metrics per normalized error type are needed, another observation callback can be placed after `onErrorMap`.
 
-Không nên dùng `doOnError` để phục hồi. Callback này chỉ chạy khi lỗi đi qua; nó không biến lỗi thành giá trị và không làm pipeline tiếp tục.
+Do not use `doOnError` for recovery. This callback only runs as the error passes through; it does not turn the error into a value or allow the pipeline to continue.
 
-## 7. Chọn recovery theo loại lỗi
+## 7. Choosing Recovery by Error Type
 
-Một chính sách phục hồi tốt phải dựa trên loại lỗi, tính an toàn khi lặp và yêu cầu của caller.
+A sound recovery policy must be based on error type, safety when repeated, and caller requirements.
 
-### Lỗi dữ liệu: từ chối hoặc cách ly
+### Data Errors: Reject or Quarantine
 
-Với payload sai, retry cùng dữ liệu thường không có ích. Có thể trả lỗi validation ở API hoặc chuyển message hỏng vào dead-letter queue (DLQ) để kiểm tra sau:
+For malformed payloads, retrying with the same data is usually pointless. You can return a validation error at the API or route corrupted messages to a dead-letter queue (DLQ) for later inspection:
 
 ~~~java
 Mono<Order> createOrder(CreateOrderRequest request) {
@@ -343,11 +343,11 @@ Mono<Order> createOrder(CreateOrderRequest request) {
 }
 ~~~
 
-Nếu validation thất bại, pipeline kết thúc trước khi gọi service tạo đơn. Với consumer xử lý message, cần ghi nhận ID message, mã lỗi và thông tin chẩn đoán an toàn trước khi ack hoặc chuyển DLQ theo semantics của broker. Không được âm thầm bỏ message quan trọng.
+If validation fails, the pipeline terminates before calling the order-creation service. For message consumers, record the message ID, error code, and safe diagnostic information before acking or routing to a DLQ according to broker semantics. Never silently drop important messages.
 
-### Lỗi nghiệp vụ: trả kết quả có ý nghĩa
+### Business Errors: Return a Meaningful Outcome
 
-Nếu việc từ chối là một kết quả được dự kiến, trả một kiểu kết quả như `PaymentDecision.Rejected`. Nếu dùng exception, có thể ánh xạ nó thành phản hồi phù hợp ở tầng API:
+If rejection is an expected outcome, return a result type such as `PaymentDecision.Rejected`. If using exceptions, map them into an appropriate response at the API layer:
 
 ~~~java
 Mono<ServerResponse> handlePayment(PaymentCommand command) {
@@ -365,11 +365,11 @@ Mono<ServerResponse> handlePayment(PaymentCommand command) {
 }
 ~~~
 
-Mã HTTP cụ thể phụ thuộc hợp đồng API. Ví dụ, dữ liệu không hợp lệ có thể là 400 hoặc 422; tài nguyên không tồn tại có thể là 404; xung đột trạng thái có thể là 409. Hãy nhất quán và không để exception nội bộ bị trả nguyên văn cho client.
+The specific HTTP status code depends on the API contract. For example, invalid data may be 400 or 422; a missing resource may be 404; a state conflict may be 409. Stay consistent and never leak raw internal exceptions to clients.
 
-### Lỗi hạ tầng tạm thời: retry có giới hạn hoặc fallback
+### Transient Infrastructure Errors: Bounded Retry or Fallback
 
-Với lỗi mạng tạm thời, có thể retry bằng backoff:
+For transient network errors, you can retry with backoff:
 
 ~~~java
 Mono<Stock> stock =
@@ -382,9 +382,9 @@ Mono<Stock> stock =
         );
 ~~~
 
-Trong ví dụ, có tối đa ba lần retry sau lần gọi ban đầu. Khoảng nghỉ tăng dần, có giới hạn tối đa và jitter để giảm nguy cơ nhiều client cùng retry tại một thời điểm. Chỉ lỗi đã phân loại là dịch vụ phụ thuộc không khả dụng mới được retry.
+In this example, there are at most three retries after the initial attempt. The wait interval grows exponentially, with a maximum cap and jitter to reduce the risk of multiple clients retrying at the same instant. Only errors classified as dependency unavailable are retried.
 
-Nếu dịch vụ dự phòng có dữ liệu phù hợp, có thể dùng `onErrorResume` có điều kiện:
+If a backup source has suitable data, conditional `onErrorResume` can be used:
 
 ~~~java
 Mono<Stock> stock =
@@ -395,25 +395,25 @@ Mono<Stock> stock =
         );
 ~~~
 
-Fallback cần được đánh giá theo độ mới và độ chính xác dữ liệu. Dữ liệu cache cũ có thể phù hợp cho hiển thị nhưng không phù hợp để quyết định bán một sản phẩm cuối cùng trong kho.
+Fallbacks must be evaluated for data freshness and accuracy. Stale cached data may be suitable for display, but unsuitable for deciding whether to sell the last item in stock.
 
-## 8. Retry không phải là cách xử lý chung cho mọi lỗi
+## 8. Retry Is Not a Universal Fix for Every Error
 
-Retry subscribe lại Publisher nguồn. Nếu nguồn thực hiện tác dụng phụ, mỗi lần thử có thể lặp thao tác. Vì vậy, trước khi retry cần trả lời:
+Retry resubscribes to the source Publisher. If the source performs side effects, each attempt may repeat the operation. Therefore, before retrying, answer:
 
-- Lỗi có khả năng tạm thời không?
-- Thao tác có idempotent không?
-- Server có thể đã commit trước khi client nhận timeout không?
-- Số lần retry và backoff có nằm trong deadline của request không?
-- Retry có làm tăng tải lên dịch vụ đang quá tải không?
+- Is the error likely transient?
+- Is the operation idempotent?
+- Could the server have committed before the client received a timeout?
+- Do the retry count and backoff fit within the request deadline?
+- Will retries amplify load on an already overloaded service?
 
-Không retry lỗi dữ liệu như JSON sai, lỗi nghiệp vụ như thiếu số dư hoặc sai trạng thái, hay lỗi cấu hình như credentials không hợp lệ. Retry có thể phù hợp với connection reset hoặc lỗi 503 thoáng qua, nhưng phải có giới hạn.
+Do not retry data errors like invalid JSON, business errors like insufficient balance or invalid state, or configuration errors like invalid credentials. Retry may fit connection resets or transient 503 errors, but it must be bounded.
 
-Với thao tác ghi, sử dụng idempotency key ổn định cho cùng một lệnh qua các lần retry. Nếu không thể bảo đảm tính idempotent, hãy truy vấn trạng thái trước khi gửi lại hoặc để workflow đối soát kết quả không xác định.
+For write operations, use a stable idempotency key for the same command across retries. If idempotency cannot be guaranteed, query state before resending or let a reconciliation workflow resolve ambiguous outcomes.
 
-## 9. Lỗi trong Flux: dừng toàn luồng hay xử lý từng phần tử?
+## 9. Errors in `Flux`: Stop the Whole Stream or Handle Per Element?
 
-Với `Flux`, lỗi không được xử lý thường kết thúc cả subscription. Giả sử một nguồn chứa nhiều bản ghi:
+With `Flux`, an unhandled error normally terminates the entire subscription. Suppose a source contains multiple records:
 
 ~~~java
 Flux<EnrichedOrder> enriched =
@@ -422,9 +422,9 @@ Flux<EnrichedOrder> enriched =
     );
 ~~~
 
-Nếu Publisher con của một đơn phát lỗi, lỗi có thể kết thúc luồng kết quả và các inner còn lại do toán tử quản lý có thể bị hủy. Điều này phù hợp nếu một lỗi làm hỏng toàn bộ batch, nhưng không phù hợp nếu mỗi bản ghi độc lập và cần tiếp tục xử lý các bản ghi khác.
+If one order's inner Publisher emits an error, that error can terminate the resulting stream and the remaining inner Publishers managed by the operator may be cancelled. This is appropriate if one failure invalidates the entire batch, but not if each record is independent and other records should continue processing.
 
-Nếu muốn cách ly lỗi theo từng phần tử, đặt recovery bên trong mapper:
+To isolate errors per element, place recovery inside the mapper:
 
 ~~~java
 Flux<ProcessingOutcome> outcomes =
@@ -438,15 +438,15 @@ Flux<ProcessingOutcome> outcomes =
     );
 ~~~
 
-Mỗi lỗi của một đơn được chuyển thành một kết quả thất bại; các đơn khác vẫn tiếp tục. `classify(error)` nên trả một mã lỗi an toàn và ổn định, không đưa stack trace hoặc thông tin nhạy cảm vào kết quả nghiệp vụ.
+Each order's error is turned into a failure outcome; other orders continue. `classify(error)` should return a safe, stable error code without putting stack traces or sensitive data into business outcomes.
 
-Nếu cần xử lý tuần tự, có thể dùng `concatMap` với recovery bên trong mapper. Khi inner lỗi đã được chuyển thành giá trị kết quả và hoàn tất bình thường, toán tử tiếp tục phần tử tiếp theo.
+If sequential processing is needed, use `concatMap` with recovery inside the mapper. Once an errored inner Publisher is converted into a result value and completes normally, the operator proceeds to the next element.
 
-Không nên dùng `onErrorContinue` như một cách tổng quát để bỏ qua lỗi. Hành vi của nó phụ thuộc toán tử upstream hỗ trợ và có thể làm khó xác định phần tử nào đã bị bỏ. Recovery theo từng phần tử với `onErrorResume` thường rõ ràng hơn.
+Do not use `onErrorContinue` as a generic way to skip errors. Its behavior depends on upstream operator support and can make it hard to tell which elements were skipped. Per-element recovery with `onErrorResume` is usually clearer.
 
-## 10. Giữ ngữ cảnh lỗi khi đi qua nhiều tầng
+## 10. Preserving Error Context Across Layers
 
-Khi một lỗi được chuyển đổi qua nhiều lớp, đừng làm mất nguyên nhân gốc. Ví dụ, tầng repository có thể ném exception driver, tầng ứng dụng chuyển thành `DependencyUnavailableException`, còn tầng API ánh xạ thành phản hồi 503. Chuỗi cause giúp người vận hành tìm ra lỗi kỹ thuật ban đầu.
+When an error is translated across layers, do not lose the root cause. For example, the repository layer may throw a driver exception, the application layer translates it into `DependencyUnavailableException`, and the API layer maps it to a 503 response. The cause chain helps operators trace the original technical failure.
 
 ~~~java
 Mono<Profile> loadProfile(String id) {
@@ -457,7 +457,7 @@ Mono<Profile> loadProfile(String id) {
 }
 ~~~
 
-Ở ranh giới HTTP, chỉ trả mã và thông điệp phù hợp với client:
+At the HTTP boundary, return only an appropriate code and message to the client:
 
 ~~~java
 Mono<ServerResponse> handleProfile(String id) {
@@ -475,21 +475,21 @@ Mono<ServerResponse> handleProfile(String id) {
 }
 ~~~
 
-Log nội bộ có thể ghi exception cùng cause, trace ID và dependency liên quan. Không trả trực tiếp `error.getMessage()` của exception driver hoặc HTTP client ra ngoài vì nó có thể chứa host, query, thông tin xác thực hoặc dữ liệu nhạy cảm.
+Internal logs can capture the exception along with its cause, trace ID, and involved dependency. Do not return raw `error.getMessage()` from driver or HTTP client exceptions externally, as it may expose hosts, queries, credentials, or sensitive data.
 
-Một lỗi nên có các thông tin hữu ích:
+An error should carry useful diagnostic information:
 
-- Mã lỗi ổn định để caller và dashboard phân loại.
-- Loại lỗi và dependency liên quan.
-- Correlation/trace ID để liên kết log giữa các dịch vụ.
-- Cause gốc để điều tra kỹ thuật.
-- ID nghiệp vụ hoặc message ID nếu được phép ghi nhận an toàn.
+- A stable error code for callers and dashboards to categorize failures.
+- The error category and involved dependency.
+- A correlation/trace ID to link logs across services.
+- The original cause for technical investigation.
+- A business ID or message ID if safely loggable.
 
-## 11. Kiểm thử phân loại và phục hồi
+## 11. Testing Classification and Recovery
 
-`StepVerifier` cho phép xác minh tín hiệu lỗi, kiểu exception, fallback và hành vi tiếp tục của luồng.
+`StepVerifier` allows verifying error signals, exception types, fallbacks, and continuation behavior in streams.
 
-### Kiểm thử lỗi dữ liệu
+### Testing Data Errors
 
 ~~~java
 Mono<Order> invalidOrder =
@@ -500,9 +500,9 @@ StepVerifier.create(invalidOrder)
     .verify();
 ~~~
 
-Test xác nhận dữ liệu không hợp lệ kết thúc bằng loại lỗi được thiết kế. Có thể kiểm tra thêm mã lỗi hoặc nội dung danh sách vi phạm.
+The test verifies that invalid data terminates with the designed error type. You can also assert the error code or list of violations.
 
-### Kiểm thử lỗi nghiệp vụ
+### Testing Business Errors
 
 ~~~java
 Mono<Receipt> rejected =
@@ -520,9 +520,9 @@ StepVerifier.create(rejected)
     .verify();
 ~~~
 
-Test xác nhận lỗi nghiệp vụ giữ mã ổn định để tầng API có thể ánh xạ đúng phản hồi.
+The test confirms that the business error retains a stable code so the API layer can map the response accurately.
 
-### Kiểm thử retry cho lỗi hạ tầng tạm thời
+### Testing Retries for Transient Infrastructure Errors
 
 ~~~java
 AtomicInteger attempts = new AtomicInteger();
@@ -551,9 +551,9 @@ StepVerifier.withVirtualTime(() ->
 assertThat(attempts.get()).isEqualTo(3);
 ~~~
 
-Nguồn thất bại hai lần rồi thành công ở lần thứ ba. Thời gian ảo giúp kiểm thử backoff mà không phải chờ thật. Trong test thực tế, nên tạo Publisher bên trong supplier của `withVirtualTime` khi cần scheduler ảo được cài trước khi lắp ráp các toán tử thời gian.
+The source fails twice and succeeds on the third attempt. Virtual time allows testing backoff without waiting in real time. In real tests, create the Publisher inside the `withVirtualTime` supplier when the virtual scheduler needs to be installed before assembling time-based operators.
 
-### Kiểm thử cách ly lỗi từng phần tử
+### Testing Per-Element Error Isolation
 
 ~~~java
 Flux<ProcessingOutcome> outcomes =
@@ -573,40 +573,40 @@ StepVerifier.create(outcomes)
     .verifyComplete();
 ~~~
 
-Test xác nhận lỗi của một phần tử được biểu diễn thành kết quả thất bại và các phần tử sau vẫn được xử lý. Nếu dùng `flatMap`, thứ tự phát kết quả có thể không theo nguồn; nếu test cần xác nhận thứ tự đầu vào, dùng nguồn đồng bộ phù hợp hoặc `concatMap`.
+The test confirms that an element's error is represented as a failure outcome and subsequent elements are still processed. With `flatMap`, emission order may differ from the source; if a test needs to assert input order, use an appropriate synchronous source or `concatMap`.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-- **Mọi exception đều là lỗi hạ tầng:** exception chỉ là biểu diễn kỹ thuật; cần xét ngữ nghĩa và nguyên nhân thực tế.
-- **Lỗi dữ liệu có thể retry:** gửi lại cùng payload sai thường cho cùng kết quả; caller phải sửa dữ liệu hoặc message cần được cách ly.
-- **Lỗi nghiệp vụ là lỗi hệ thống:** từ chối do thiếu số dư hoặc sai trạng thái có thể là kết quả nghiệp vụ dự kiến.
-- **Lỗi database luôn là lỗi hạ tầng:** unique constraint có thể thể hiện xung đột nghiệp vụ; schema mismatch có thể là lỗi triển khai hoặc dữ liệu.
-- **HTTP 5xx luôn retry an toàn:** một số lỗi 5xx xảy ra sau khi server đã thực hiện tác dụng phụ; cần idempotency và phân loại theo hợp đồng.
-- **`doOnError` phục hồi pipeline:** nó chỉ quan sát lỗi; dùng `onErrorResume` hoặc toán tử recovery khác để thay thế luồng.
-- **Một lỗi trong Flux chỉ ảnh hưởng một phần tử:** theo mặc định, `onError` kết thúc subscription; muốn cách ly phải recovery bên trong mapper.
-- **Fallback luôn tốt hơn báo lỗi:** fallback dữ liệu cũ hoặc giá trị mặc định sai có thể gây quyết định nghiệp vụ nguy hiểm.
-- **Chuyển exception thành lỗi chung là đủ:** giữ mã lỗi, cause và ngữ cảnh giúp các tầng xử lý đúng và vận hành dễ điều tra.
+- **Every exception is an infrastructure error:** an exception is only a technical representation; examine its actual semantics and cause.
+- **Data errors can be retried:** resending the same malformed payload usually yields the same result; the caller must fix the data or the message must be quarantined.
+- **Business errors are system errors:** rejection due to insufficient balance or invalid state may be an expected business outcome.
+- **Database errors are always infrastructure errors:** a unique constraint violation may indicate a business conflict; a schema mismatch may be a deployment or data error.
+- **HTTP 5xx is always safe to retry:** some 5xx errors occur after the server has performed side effects; idempotency and contract-based classification are required.
+- **`doOnError` recovers the pipeline:** it only observes the error; use `onErrorResume` or another recovery operator to replace the stream.
+- **An error in `Flux` affects only one element:** by default, `onError` terminates the subscription; to isolate it, place recovery inside the mapper.
+- **Fallback is always better than reporting an error:** falling back to stale data or a wrong default value can cause dangerous business decisions.
+- **Translating exceptions into a generic error is enough:** preserving the error code, cause, and context helps layers handle failures properly and aids operational debugging.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercise
 
-Một consumer nhận message tạo đơn hàng. Trong quá trình xử lý, hệ thống có thể gặp ba tình huống:
+A consumer receives order-creation messages. During processing, the system may encounter three situations:
 
-1. Message có JSON sai định dạng hoặc thiếu `customerId`.
-2. Dữ liệu đúng định dạng nhưng khách hàng đã bị khóa nên không được tạo đơn.
-3. Dịch vụ khách hàng tạm thời không kết nối được.
+1. A message has malformed JSON or is missing `customerId`.
+2. The data is well-formed, but the customer is blocked and cannot create orders.
+3. The customer service is temporarily unreachable.
 
-Hãy thiết kế chính sách:
+Design a policy:
 
-1. Phân loại từng trường hợp thành lỗi dữ liệu, lỗi nghiệp vụ hay lỗi hạ tầng.
-2. Trường hợp nào nên trả lỗi validation, trường hợp nào nên trả kết quả từ chối nghiệp vụ?
-3. Trường hợp nào có thể retry? Cần giới hạn và backoff ra sao?
-4. Nếu message lỗi dữ liệu không thể xử lý, nên ghi nhận và chuyển DLQ ở thời điểm nào?
-5. Nếu consumer xử lý một batch bằng `Flux.flatMap`, làm sao để lỗi của một message không vô tình kết thúc toàn bộ batch?
-6. Những thông tin nào nên được ghi vào log/metric để điều tra mà không làm lộ dữ liệu nhạy cảm?
-7. Nếu dịch vụ khách hàng timeout, làm sao xác định request tạo đơn có thể retry an toàn?
+1. Classify each case as a data error, business error, or infrastructure error.
+2. Which case should return a validation error, and which should return a business rejection outcome?
+3. Which case can be retried? What limits and backoff should apply?
+4. If a data-error message cannot be processed, when should it be recorded and sent to the DLQ?
+5. If the consumer processes a batch with `Flux.flatMap`, how do you prevent one message's error from accidentally terminating the whole batch?
+6. What information should be recorded in logs/metrics for investigation without exposing sensitive data?
+7. If the customer service times out, how do you determine whether the order-creation request can be retried safely?
 
-**Gợi ý:** message sai định dạng cần được cách ly hoặc DLQ; khách hàng bị khóa là kết quả nghiệp vụ từ chối và không retry cùng dữ liệu; lỗi kết nối tạm thời có thể retry có giới hạn nếu thao tác an toàn khi lặp. Với batch, đặt recovery bên trong mapper cho từng message và biểu diễn kết quả thành công/thất bại rõ ràng. Với thao tác ghi, dùng idempotency key hoặc đối soát trước khi retry.
+**Hint:** malformed messages need to be quarantined or sent to a DLQ; a blocked customer is a business rejection outcome and should not be retried with the same data; transient connection errors can be retried with bounds if the operation is safe to repeat. For batches, place recovery inside the mapper per message and model success/failure outcomes explicitly. For write operations, use an idempotency key or reconcile state before retrying.
 
-## Kết luận
+## Conclusion
 
-Lỗi dữ liệu cho biết đầu vào hoặc bản ghi không đáp ứng hợp đồng; lỗi nghiệp vụ cho biết yêu cầu không thể được chấp nhận theo quy tắc miền; lỗi hạ tầng cho biết một thành phần kỹ thuật không thể hoàn thành công việc. Dù cả ba có thể xuất hiện dưới dạng `onError`, chính sách đúng khác nhau: sửa hoặc cách ly dữ liệu, trả quyết định nghiệp vụ có ý nghĩa, hoặc retry/fallback lỗi hạ tầng có khả năng phục hồi. Trong Reactor, hãy chuẩn hóa lỗi bằng `onErrorMap`, phục hồi có điều kiện bằng `onErrorResume`, quan sát bằng `doOnError` và cách ly lỗi từng phần tử ở đúng vị trí trong `Flux`. Giữ nguyên cause, mã lỗi và ngữ cảnh cần thiết, rồi kiểm thử các nhánh bằng `StepVerifier` để pipeline dễ dự đoán và vận hành an toàn.
+Data errors indicate that input or records do not meet the contract; business errors indicate that a request cannot be accepted under domain rules; infrastructure errors indicate that a technical component cannot complete its work. Although all three can surface as `onError`, the right policies differ: fix or quarantine data, return a meaningful business decision, or retry/fall back on recoverable infrastructure errors. In Reactor, normalize errors with `onErrorMap`, conditionally recover with `onErrorResume`, observe with `doOnError`, and isolate per-element errors at the right place in `Flux`. Preserve the cause, error code, and necessary context, then test every branch with `StepVerifier` so pipelines stay predictable and safe to operate.

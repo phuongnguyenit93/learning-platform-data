@@ -1,130 +1,130 @@
-# Chuỗi cung ứng công cụ cho DSL
+# Tooling Supply Chain for a DSL
 
-Một dự án DSL (*Domain-Specific Language*) không chỉ gồm grammar và mã nguồn compiler. Để tạo ra, kiểm thử, đóng gói và phân phối một phiên bản DSL, nhóm phát triển còn phụ thuộc vào parser generator, compiler, build system, package manager, thư viện, plugin, container image, CI runner, artifact registry và nhiều công cụ khác.
+A DSL (*Domain-Specific Language*) project consists of more than a grammar and compiler source code. To create, test, package, and distribute a DSL release, the development team also depends on parser generators, compilers, build systems, package managers, libraries, plugins, container images, CI runners, artifact registries, and many other tools.
 
-**Chuỗi cung ứng công cụ** (*tooling supply chain*) là toàn bộ con người, quy trình, hệ thống và artifact tham gia vào việc xây dựng, kiểm tra, đóng gói, ký, phân phối và triển khai phần mềm. Trong dự án DSL, chuỗi này bao gồm cả công cụ tạo ngôn ngữ lẫn các dependency mà compiler và runtime sử dụng.
+The **tooling supply chain** encompasses all people, processes, systems, and artifacts involved in building, testing, packaging, signing, distributing, and deploying software. In a DSL project, this chain includes both the language-creation tools and the dependencies used by the compiler and runtime.
 
-Một lỗ hổng trong parser generator, một plugin build bị chiếm quyền, một package giả mạo hoặc một artifact bị thay thế sau khi build đều có thể làm ảnh hưởng tới compiler và các chương trình DSL được thực thi. Vì vậy, bảo mật DSL cần xem xét cả source code lẫn công cụ đã biến source thành artifact chạy được.
+A vulnerability in a parser generator, a hijacked build plugin, a spoofed package, or an artifact replaced after build can compromise the compiler and all executed DSL programs. Therefore, DSL security must examine both the source code and the tools that turn source into runnable artifacts.
 
-Ví dụ, pipeline có thể tạo parser từ grammar, biên dịch compiler, đóng gói runtime và phát hành SDK. Nếu một phiên bản generator không đáng tin cậy được tải trong lúc build, mã parser được sinh ra có thể chứa hành vi ngoài dự kiến dù grammar và source code của dự án không thay đổi.
+For example, a pipeline may generate a parser from a grammar, compile the compiler, package the runtime, and publish an SDK. If an untrusted generator version is downloaded during build, the generated parser code may contain unexpected behavior even though the project's grammar and source code never changed.
 
-Bảo vệ chuỗi cung ứng công cụ có mục tiêu bảo đảm rằng artifact được phát hành đến từ source và dependency đã được xác định, được tạo bởi quy trình có thể tin cậy, không bị thay thế và có thể truy vết về nguồn gốc.
+Protecting the tooling supply chain aims to ensure that released artifacts originate from verified sources and dependencies, are built by trustworthy processes, have not been tampered with, and can be traced back to their origin.
 
-## 1. Thành phần của chuỗi cung ứng DSL
+## 1. Components of a DSL Supply Chain
 
-Một chuỗi cung ứng DSL thường trải qua nhiều lớp:
+A DSL supply chain typically spans multiple layers:
 
-- Source repository chứa grammar, compiler, runtime, schema, plugin và test.
-- Công cụ phát triển như IDE, formatter, linter và parser generator.
-- Build system và package manager.
-- Dependency registry và artifact repository.
-- CI runner, build worker và container image.
-- Công cụ kiểm tra lỗ hổng, license và chất lượng.
-- Hệ thống tạo SBOM, provenance và chữ ký.
-- Kênh phân phối compiler, runtime, SDK và extension.
-- Môi trường triển khai và cập nhật.
+- Source repositories containing grammars, compiler, runtime, schemas, plugins, and tests.
+- Development tools such as IDEs, formatters, linters, and parser generators.
+- Build systems and package managers.
+- Dependency registries and artifact repositories.
+- CI runners, build workers, and container images.
+- Vulnerability, license, and quality scanners.
+- Systems generating SBOMs, provenance, and signatures.
+- Distribution channels for compilers, runtimes, SDKs, and extensions.
+- Deployment and update environments.
 
-Có thể nhìn chuỗi này theo luồng:
+This chain can be viewed as a flow:
 
 ```mermaid
 flowchart LR
-    A["Source và grammar"] --> B["Toolchain và dependencies"]
+    A["Source and grammar"] --> B["Toolchain and dependencies"]
     B --> C["Build / Generate"]
-    C --> D["Test và scan"]
+    C --> D["Test and scan"]
     D --> E["Package"]
-    E --> F["SBOM và provenance"]
+    E --> F["SBOM and provenance"]
     F --> G["Sign artifact"]
     G --> H["Artifact registry"]
-    H --> I["Verify và deploy"]
-    I --> J["Runtime DSL"]
+    H --> I["Verify and deploy"]
+    I --> J["DSL Runtime"]
 ```
 
-Mỗi bước nhận đầu vào, tạo đầu ra và dựa vào một tập quyền nhất định. Bảo mật cần bao phủ cả tính toàn vẹn của dữ liệu, danh tính công cụ, quyền thực thi và khả năng truy vết.
+Each stage receives inputs, produces outputs, and relies on a specific set of permissions. Security must cover data integrity, tool identity, execution privileges, and traceability.
 
-## 2. Vì sao chuỗi cung ứng DSL có rủi ro đặc thù?
+## 2. Why Does a DSL Supply Chain Have Specific Risks?
 
-Một compiler hoặc runtime DSL có thể thực thi logic do người dùng cung cấp. Nếu toolchain bị xâm phạm, tác động có thể lan từ quá trình build tới mọi chương trình DSL chạy trên nền tảng.
+A DSL compiler or runtime may execute user-supplied logic. If the toolchain is compromised, the impact can spread from the build process to every DSL program running on the platform.
 
-Một số ví dụ:
+Examples:
 
-- Parser generator bị sửa có thể tạo parser chứa mã độc.
-- Plugin compiler có thể đọc source, secret hoặc dữ liệu build.
-- Package runtime giả mạo có thể thay đổi semantics của DSL.
-- CI runner bị chiếm quyền có thể đánh cắp signing key.
-- Artifact registry bị ghi đè có thể phân phối compiler không đúng.
-- Extension package có thể thực thi mã trong runtime có quyền rộng.
-- Container image không được xác minh có thể chứa binary hoặc công cụ bị cài cắm.
+- A tampered parser generator can emit a parser containing malicious code.
+- A compiler plugin can read source, secrets, or build data.
+- A spoofed runtime package can alter DSL semantics.
+- A hijacked CI runner can steal signing keys.
+- An overwritten artifact registry can serve the wrong compiler.
+- An extension package can execute code in a runtime with broad privileges.
+- An unverified container image can include planted binaries or tools.
 
-DSL thường có thêm các thành phần sinh mã, schema registry và plugin ecosystem. Vì vậy, nhóm cần quản lý không chỉ dependency runtime mà cả công cụ tạo parser, compiler, language server, code generator và các artifact được sinh ra.
+DSLs often include code-generation components, schema registries, and plugin ecosystems. Consequently, the team must manage not only runtime dependencies, but also parser-generation tools, compilers, language servers, code generators, and generated artifacts.
 
-## 3. Threat model và tài sản cần bảo vệ
+## 3. Threat Model and Assets to Protect
 
-Trước khi áp dụng biện pháp kỹ thuật, cần xác định tài sản và ranh giới tin cậy.
+Before applying technical controls, identify assets and trust boundaries.
 
-Tài sản quan trọng gồm:
+Critical assets include:
 
-- Source code và lịch sử commit.
-- Grammar, schema và API contract.
-- Build scripts và generator templates.
-- Dependency manifests và lockfiles.
-- CI credentials và signing keys.
-- Build artifacts và package metadata.
-- SBOM, provenance và attestations.
-- Release permissions và deployment credentials.
-- DSL programs, extension packages và runtime configuration.
+- Source code and commit history.
+- Grammars, schemas, and API contracts.
+- Build scripts and generator templates.
+- Dependency manifests and lockfiles.
+- CI credentials and signing keys.
+- Build artifacts and package metadata.
+- SBOMs, provenance, and attestations.
+- Release permissions and deployment credentials.
+- DSL programs, extension packages, and runtime configurations.
 
-Các đối tượng có thể gây rủi ro:
+Actors that can pose risks:
 
-- Attacker bên ngoài gửi pull request độc hại.
-- Package maintainer bị chiếm tài khoản.
-- Dependency bị takeover hoặc typo-squatting.
-- Plugin có quyền vượt quá nhu cầu.
-- CI runner dùng chung bị compromise.
-- Insider có quyền ghi artifact hoặc ký release.
-- Artifact mirror hoặc registry bị thay thế.
-- Build script độc hại được đưa vào source.
+- External attackers submitting malicious pull requests.
+- Compromised package maintainer accounts.
+- Dependency takeovers or typosquatting.
+- Plugins with excessive privileges.
+- Compromised shared CI runners.
+- Insiders with write access to artifacts or release signing.
+- Replaced artifact mirrors or registries.
+- Malicious build scripts introduced into source.
 
-Threat model nên xác định attacker có thể đọc, sửa, thực thi hoặc phát hành thành phần nào. Từ đó thiết kế quyền tối thiểu và kiểm soát độc lập ở mỗi bước.
+The threat model should determine what an attacker can read, modify, execute, or publish, and from there design least privilege and independent controls at every step.
 
-## 4. Inventory công cụ và dependency
+## 4. Tooling and Dependency Inventory
 
-Không thể bảo vệ thành phần mà nhóm không biết đang sử dụng.
+You cannot protect components the team does not know it uses.
 
-Một inventory tốt nên liệt kê:
+A good inventory should list:
 
-- Tên công cụ và nhà cung cấp.
-- Phiên bản.
-- Nguồn tải.
-- Checksum hoặc chữ ký nếu có.
-- Mục đích sử dụng.
-- Build task hoặc runtime component phụ thuộc.
-- Chủ sở hữu và người chịu trách nhiệm cập nhật.
+- Tool name and vendor.
+- Version.
+- Download source.
+- Checksum or signature if available.
+- Intended purpose.
+- Dependent build tasks or runtime components.
+- Owner and party responsible for updates.
 - License.
-- Mức độ quan trọng.
-- Cách thay thế hoặc cập nhật.
+- Criticality level.
+- Replacement or update procedure.
 
-Với DSL, inventory cần bao gồm parser generator, grammar compiler, annotation processor, code generator, formatter, language server framework, plugin, schema compiler và test engine.
+For a DSL, the inventory must include parser generators, grammar compilers, annotation processors, code generators, formatters, language server frameworks, plugins, schema compilers, and test engines.
 
-### Dependency graph
+### Dependency Graph
 
-Build system có thể tạo đồ thị dependency trực tiếp và bắc cầu. Một package được khai báo trực tiếp có thể kéo theo hàng chục dependency khác. Rủi ro không chỉ nằm ở package mà developer chủ động thêm.
+Build systems create graphs of direct and transitive dependencies. A single declared package can pull in dozens of additional dependencies. Risk does not reside solely in packages developers explicitly add.
 
-Nên có khả năng trả lời:
+You should be able to answer:
 
-- Package nào được đưa vào compiler?
-- Package nào chỉ dùng trong test?
-- Dependency nào đi vào runtime artifact?
-- Plugin nào được thực thi trong build?
-- Phiên bản nào được dùng trong release?
-- Thành phần nào cần cập nhật khi phát hiện lỗ hổng?
+- Which packages are bundled into the compiler?
+- Which packages are used only in tests?
+- Which dependencies enter the runtime artifact?
+- Which plugins execute during the build?
+- Which versions are used in releases?
+- Which components need updating when a vulnerability is disclosed?
 
-## 5. Pinning phiên bản và lockfile
+## 5. Version Pinning and Lockfiles
 
-Dependency version cần được kiểm soát để build không tự động nhận phiên bản mới ngoài ý muốn.
+Dependency versions must be controlled so builds do not unexpectedly pull in new versions.
 
-Một khai báo range rộng có thể khiến hai lần build cùng source nhận dependency khác nhau. Lockfile ghi nhận phiên bản cụ thể và thường cả thông tin nguồn hoặc checksum.
+Wide version ranges can cause two builds of the same source to pull different dependencies. Lockfiles record exact versions and typically source or checksum details.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 dependencies:
@@ -138,440 +138,440 @@ dependencies:
     checksum: sha256:...
 ```
 
-Cú pháp trên chỉ mang tính khái niệm. Mỗi package manager có định dạng lockfile riêng.
+The syntax above is conceptual. Each package manager has its own lockfile format.
 
-Pinning giúp build tái lập hơn nhưng không có nghĩa phiên bản đã pin luôn an toàn. Khi dependency có lỗ hổng, nhóm cần cập nhật có chủ đích, review thay đổi và chạy lại các kiểm tra liên quan.
+Pinning improves build reproducibility, yet does not mean a pinned version stays safe forever. When a dependency has a vulnerability, the team must deliberately update, review changes, and re-run relevant checks.
 
-### Tránh dependency trôi nổi
+### Avoid Floating Dependencies
 
-Không nên dùng dependency không có version rõ ràng, branch mặc định hoặc tag có thể bị di chuyển trong release build. Nếu phải dùng source repository, nên pin commit hash bất biến và xác minh repository thuộc tổ chức đáng tin cậy.
+Never use unversioned dependencies, default branches, or movable tags in release builds. If referencing a source repository, pin an immutable commit hash and verify the repository belongs to a trusted organization.
 
-## 6. Package registry và nguồn tải đáng tin cậy
+## 6. Package Registries and Trusted Sources
 
-Package manager thường tải dependency từ registry công khai hoặc nội bộ. Nếu nguồn tải không được kiểm soát, attacker có thể đưa package giả mạo hoặc thay đổi package đã phát hành.
+Package managers often fetch dependencies from public or internal registries. If download sources are uncontrolled, attackers can introduce spoofed packages or alter published packages.
 
-Các biện pháp:
+Controls:
 
-- Dùng registry được phê duyệt.
-- Cấu hình namespace và scope rõ ràng.
-- Chặn hoặc kiểm soát repository không đáng tin cậy.
-- Xác minh checksum hoặc chữ ký khi package manager hỗ trợ.
-- Dùng proxy hoặc mirror nội bộ có audit.
-- Giới hạn ai có quyền publish package.
-- Bảo vệ tên package quan trọng khỏi takeover.
-- Kiểm tra dependency confusion giữa package nội bộ và package công khai.
+- Use approved registries.
+- Configure explicit namespaces and scopes.
+- Block or gate untrusted repositories.
+- Verify checksums or signatures where supported by the package manager.
+- Use audited internal proxies or mirrors.
+- Restrict who can publish packages.
+- Protect critical package names against takeover.
+- Guard against dependency confusion between internal and public packages.
 
-### Dependency confusion
+### Dependency Confusion
 
-Nếu ứng dụng tìm package theo tên mà không phân biệt registry, attacker có thể publish một package công khai trùng tên package nội bộ. Package manager có thể tải nhầm package có version cao hơn hoặc nguồn ưu tiên sai.
+If tooling looks up packages by name without distinguishing registries, an attacker can publish a public package sharing an internal package name. The package manager may mistakenly download the higher-versioned or misprioritized public package.
 
-Cần cấu hình scope và registry mapping để package nội bộ chỉ được lấy từ nguồn đã định. Không dựa vào tên package đơn thuần để xác định độ tin cậy.
+Configure scopes and registry mappings so internal packages resolve strictly from designated sources. Never rely on package names alone to establish trust.
 
-## 7. Bảo vệ parser generator và compiler toolchain
+## 7. Protecting Parser Generators and the Compiler Toolchain
 
-Parser generator và compiler là thành phần đặc biệt quan trọng vì chúng biến grammar hoặc DSL source thành executable code.
+Parser generators and compilers are especially critical because they transform grammars or DSL source into executable code.
 
-Cần kiểm soát:
+Controls needed:
 
-- Nguồn binary hoặc package.
-- Phiên bản và checksum.
-- Chữ ký của nhà phát hành nếu có.
-- Plugin hoặc extension được nạp.
-- Template sinh mã.
-- Environment mà generator được chạy.
-- Quyền đọc source và ghi output.
-- Cách cập nhật và rollback toolchain.
+- Binary or package origin.
+- Version and checksum.
+- Publisher signature if available.
+- Loaded plugins or extensions.
+- Code-generation templates.
+- Environment in which the generator runs.
+- Permissions to read source and write outputs.
+- Toolchain update and rollback procedures.
 
-Nếu có thể, build nên dùng toolchain đã được đóng gói trong image bất biến hoặc được tải từ registry nội bộ đã xác minh.
+Whenever possible, builds should use toolchains packaged in immutable images or fetched from verified internal registries.
 
-### Generated code cũng là artifact
+### Generated Code Is Also an Artifact
 
-Mã được sinh từ grammar có thể được commit hoặc đóng gói. Nếu parser generator bị xâm phạm, generated source có thể chứa hành vi độc hại. Vì vậy, thay đổi generated code cần có diff review và provenance về generator version cùng input grammar.
+Code generated from grammars may be committed or packaged. If the parser generator is compromised, generated source can contain malicious behavior. Therefore, changes to generated code require diff reviews and provenance linking generator version and input grammar.
 
-## 8. Build scripts và plugin
+## 8. Build Scripts and Plugins
 
-Build scripts thường có quyền truy cập filesystem, network, environment variables và credentials của runner. Plugin có thể thực thi mã trong cùng process build.
+Build scripts typically access the filesystem, network, environment variables, and runner credentials. Plugins may execute code inside the same build process.
 
-Một plugin build không đơn thuần là cấu hình. Nó là executable dependency.
+A build plugin is not mere configuration; it is an executable dependency.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ dùng plugin từ nguồn được phê duyệt.
-- Pin version plugin.
-- Review thay đổi build script.
-- Giới hạn quyền của build job.
-- Không cấp signing credential cho job không cần.
-- Không chạy script không đáng tin cậy trong môi trường có secrets.
-- Kiểm tra plugin có tải thêm binary hoặc script từ network hay không.
-- Theo dõi hành vi plugin khi nâng cấp.
+- Use plugins only from approved sources.
+- Pin plugin versions.
+- Review build script changes.
+- Restrict build job permissions.
+- Never grant signing credentials to jobs that do not need them.
+- Never run untrusted scripts in environments holding secrets.
+- Check whether plugins download additional binaries or scripts from the network.
+- Monitor plugin behavior upon upgrades.
 
-### Build logic từ pull request
+### Build Logic from Pull Requests
 
-Pull request có thể sửa build script hoặc plugin declaration. Nếu CI chạy mã đó với token có quyền ghi registry, attacker có thể lấy credential hoặc phát hành artifact giả.
+Pull requests can modify build scripts or plugin declarations. If CI runs that code with registry write tokens, an attacker can exfiltrate credentials or publish counterfeit artifacts.
 
-Build và test cho pull request không đáng tin cậy nên chạy với quyền tối thiểu, không có secrets release và không có quyền ghi vào cache hoặc registry đáng tin cậy.
+Builds and tests for untrusted pull requests must run with minimal privileges, no release secrets, and no write access to trusted caches or registries.
 
-## 9. CI runner và build isolation
+## 9. CI Runners and Build Isolation
 
-CI runner là môi trường thực thi source và build scripts. Nếu runner dùng chung nhiều job mà không được reset đúng cách, dữ liệu hoặc credential có thể rò giữa các job.
+CI runners are the execution environment for source and build scripts. If a runner is shared across jobs without proper resets, data or credentials can leak between jobs.
 
-Các biện pháp:
+Controls:
 
-- Dùng runner ephemeral hoặc workspace sạch.
-- Tách job build/test khỏi job release/sign.
-- Không chạy untrusted code trên runner giữ credential lâu dài.
-- Giới hạn network egress khi có thể.
-- Chạy dưới user không có quyền quản trị.
-- Dùng container image đã pin theo digest.
-- Xóa workspace và temporary credentials sau job.
-- Cập nhật runner và host OS.
-- Theo dõi hành vi bất thường.
+- Use ephemeral runners or clean workspaces.
+- Separate build/test jobs from release/sign jobs.
+- Never run untrusted code on runners holding long-lived credentials.
+- Restrict network egress where possible.
+- Run under non-administrative users.
+- Use container images pinned by digest.
+- Wipe workspaces and temporary credentials after jobs.
+- Keep runners and host OS patched.
+- Monitor anomalous behavior.
 
-### Build isolation
+### Build Isolation
 
-Có thể dùng container, VM hoặc sandbox để giới hạn filesystem và network. Container giúp đóng gói môi trường nhưng không tự động là ranh giới bảo mật tuyệt đối; quyền của container, kernel, mounted volumes và credentials vẫn cần kiểm soát.
+Containers, VMs, or sandboxes can restrict filesystems and networking. Containers package environments but are not automatically absolute security boundaries; container privileges, kernel, mounted volumes, and credentials still require control.
 
-Nếu build cần network để tải dependency, nên giới hạn endpoint và dùng dependency proxy. Build hermetic có thể giảm phụ thuộc network trong lúc thực thi task.
+If builds require network access to fetch dependencies, restrict endpoints and use a dependency proxy. Hermetic builds reduce network dependence during task execution.
 
-## 10. Hermetic build
+## 10. Hermetic Builds
 
-**Hermetic build** là build chỉ phụ thuộc vào những đầu vào được khai báo và kiểm soát, không dựa vào trạng thái ngầm của máy chạy.
+A **hermetic build** depends solely on declared and controlled inputs rather than implicit state on the build machine.
 
-Các nguồn không xác định thường gặp:
+Common sources of non-determinism:
 
-- Tool được tìm qua PATH.
-- Environment variable tùy máy.
-- Package tải động.
-- Locale và timezone.
-- Timestamp hiện tại.
-- File ngoài workspace.
-- Network response.
-- Dependency không pin.
-- Cache từ nguồn không rõ.
+- Tools discovered via `PATH`.
+- Machine-specific environment variables.
+- Dynamically downloaded packages.
+- Locale and timezone.
+- Current timestamp.
+- Files outside the workspace.
+- Network responses.
+- Unpinned dependencies.
+- Caches from unknown origins.
 
-Để build hermetic hơn:
+To make builds more hermetic:
 
-1. Khóa toolchain và dependency.
-2. Đưa mọi input vào build graph.
-3. Dùng môi trường build xác định.
-4. Giới hạn network access.
-5. Chuẩn hóa encoding, locale và timezone.
-6. Không dùng file ngoài workspace nếu chưa khai báo.
-7. Tạo output trong thư mục riêng.
-8. Ghi lại cấu hình build và version.
+1. Lock toolchains and dependencies.
+2. Declare all inputs in the build graph.
+3. Use deterministic build environments.
+4. Restrict network access.
+5. Normalize encoding, locale, and timezone.
+6. Prohibit undeclared files outside the workspace.
+7. Emit outputs into dedicated directories.
+8. Record build configurations and versions.
 
-Hermeticity giúp tái lập kết quả và giảm cơ hội attacker thay đổi đầu vào từ môi trường bên ngoài.
+Hermeticity aids reproducibility and reduces opportunities for attackers to inject inputs from the external environment.
 
-## 11. Reproducible build
+## 11. Reproducible Builds
 
-**Reproducible build** là khả năng tạo artifact giống nhau từ cùng source, dependency và toolchain trong điều kiện đã xác định.
+A **reproducible build** is the ability to produce identical artifacts from the same source, dependencies, and toolchain under defined conditions.
 
-Hai build độc lập có thể so sánh checksum artifact để xác nhận output giống nhau. Nếu khác nhau, cần điều tra timestamp, path, random seed, thứ tự file hoặc môi trường.
+Two independent builds can compare artifact checksums to confirm identical outputs. If they differ, investigate timestamps, paths, random seeds, file ordering, or environment factors.
 
-Với DSL, reproducibility có thể áp dụng cho:
+For a DSL, reproducibility can apply to:
 
-- Parser được sinh.
-- Compiler binary.
-- Language server.
-- Runtime package.
-- SDK và generated client/server code.
-- Plugin package.
-- Container image.
+- Generated parsers.
+- Compiler binaries.
+- Language servers.
+- Runtime packages.
+- SDKs and generated client/server code.
+- Plugin packages.
+- Container images.
 
-Reproducible build hỗ trợ xác minh artifact, nhưng không chứng minh source ban đầu an toàn. Một source độc hại vẫn có thể được build lặp lại chính xác. Cần kết hợp review, scanning, provenance và policy.
+Reproducible builds assist artifact verification, yet do not prove the original source is safe. Malicious source can still be built reproducibly. Combine them with code review, scanning, provenance, and policy.
 
-## 12. Artifact provenance
+## 12. Artifact Provenance
 
-**Provenance** là thông tin mô tả nguồn gốc và quá trình tạo ra artifact.
+**Provenance** is information describing the origin and creation process of an artifact.
 
-Một provenance statement có thể ghi:
+A provenance statement may record:
 
-- Repository và commit source.
-- Build workflow và job identity.
-- Builder image hoặc runner identity.
+- Source repository and commit.
+- Build workflow and job identity.
+- Builder image or runner identity.
 - Toolchain versions.
 - Dependency materials.
 - Build parameters.
-- Thời điểm build.
+- Build timestamp.
 - Artifact digest.
-- Quan hệ giữa input và output.
+- Relationship between inputs and outputs.
 
-Provenance giúp người nhận xác minh artifact được tạo từ source nào và bởi quy trình nào.
+Provenance lets recipients verify which source and which process produced an artifact.
 
 ### Attestation
 
-Attestation là một tuyên bố có cấu trúc về artifact hoặc quá trình tạo artifact, thường được ký bởi một identity đáng tin cậy. Consumer có thể xác minh chữ ký, subject digest và predicate trước khi chấp nhận artifact.
+An attestation is a structured claim about an artifact or its build process, typically signed by a trusted identity. Consumers can verify the signature, subject digest, and predicate before accepting an artifact.
 
-Một attestation chỉ có giá trị khi trust policy xác định rõ ai được phép phát hành và builder nào được tin cậy.
+An attestation is only meaningful when trust policy clearly defines who is allowed to publish and which builders are trusted.
 
-## 13. SBOM – danh mục thành phần phần mềm
+## 13. SBOM — Software Bill of Materials
 
-**Software Bill of Materials (SBOM)** là danh sách các thành phần phần mềm có trong một artifact hoặc sản phẩm.
+A **Software Bill of Materials (SBOM)** is an inventory of software components contained in an artifact or product.
 
-SBOM có thể bao gồm:
+An SBOM may include:
 
 - Package name.
 - Version.
 - Package identifier.
-- Supplier hoặc origin.
+- Supplier or origin.
 - Dependency relationships.
 - License.
-- Hash hoặc reference.
-- Metadata của artifact chứa thành phần.
+- Hash or reference.
+- Metadata of the containing artifact.
 
-Đối với DSL, SBOM có thể liệt kê compiler dependencies, runtime libraries, parser generator components, plugins và các package đi kèm SDK.
+For a DSL, an SBOM can list compiler dependencies, runtime libraries, parser generator components, plugins, and packages bundled with the SDK.
 
-SBOM giúp nhóm trả lời nhanh khi có lỗ hổng trong một dependency: sản phẩm nào đang dùng package đó, ở version nào và dependency đi vào thành phần nào.
+An SBOM helps teams respond rapidly when a dependency vulnerability is disclosed: which products use that package, at which version, and which components pull it in.
 
-### SBOM không phải chứng nhận an toàn
+### An SBOM Is Not a Security Certification
 
-SBOM chỉ mô tả thành phần theo dữ liệu được thu thập. Nó không chứng minh package không có lỗ hổng, không có mã độc hoặc được build an toàn. Cần kết hợp vulnerability scanning, provenance và policy.
+An SBOM only describes components based on collected data. It does not prove packages are vulnerability-free, malware-free, or securely built. Pair it with vulnerability scanning, provenance, and policy.
 
-## 14. Chữ ký artifact và xác minh
+## 14. Artifact Signing and Verification
 
-Sau khi build và package, artifact có thể được ký số. Chữ ký giúp người nhận xác minh artifact không bị thay đổi và được ký bởi một identity có thể tin cậy.
+After building and packaging, artifacts can be digitally signed. Signatures let recipients verify the artifact has not been altered and was signed by a trusted identity.
 
-Quy trình khái niệm:
+Conceptual flow:
 
 ```mermaid
 flowchart TD
-    A["Build artifact"] --> B["Tính digest"]
-    B --> C["Tạo provenance và SBOM"]
-    C --> D["Ký artifact / attestation"]
-    D --> E["Publish registry"]
-    E --> F["Consumer tải artifact"]
-    F --> G["Verify signature và digest"]
-    G --> H{"Trust policy đạt?"}
-    H -->|Có| I["Cho phép cài đặt hoặc deploy"]
-    H -->|Không| J["Từ chối và cảnh báo"]
+    A["Build artifact"] --> B["Compute digest"]
+    B --> C["Generate provenance and SBOM"]
+    C --> D["Sign artifact / attestation"]
+    D --> E["Publish to registry"]
+    E --> F["Consumer downloads artifact"]
+    F --> G["Verify signature and digest"]
+    G --> H{"Trust policy satisfied?"}
+    H -->|Yes| I["Allow install or deploy"]
+    H -->|No| J["Reject and alert"]
 ```
 
-Chữ ký không mã hóa artifact. Nó cung cấp bằng chứng về tính toàn vẹn và danh tính signer. Nếu private signing key bị đánh cắp, attacker có thể ký artifact độc hại. Vì vậy, key management quan trọng không kém việc bật signing.
+Signing does not encrypt the artifact. It provides proof of integrity and signer identity. If the private signing key is stolen, an attacker can sign malicious artifacts. Therefore, key management is as important as enabling signing.
 
 ### Digest
 
-Digest là hash của nội dung artifact. Consumer nên xác minh digest sau khi tải để phát hiện hỏng hoặc thay thế. Digest cũng giúp định danh artifact bất biến.
+A digest is a hash of the artifact's contents. Consumers should verify digests after downloading to detect corruption or replacement. Digests also identify immutable artifacts.
 
-## 15. Quản lý signing keys và identity
+## 15. Managing Signing Keys and Identities
 
-Signing key là tài sản có giá trị cao. Nếu key bị lộ, attacker có thể tạo artifact được xác minh như thể đến từ tổ chức.
+Signing keys are high-value assets. If a key is compromised, an attacker can produce artifacts that verify as coming from the organization.
 
-Biện pháp quản lý:
+Management controls:
 
-- Lưu private key trong KMS hoặc HSM phù hợp.
-- Hạn chế ai và job nào được phép yêu cầu ký.
-- Dùng identity ngắn hạn hoặc workload identity khi có thể.
-- Không lưu key trong source, image hoặc log.
-- Tách quyền build khỏi quyền sign.
-- Có rotation và revocation procedure.
-- Audit mỗi lần ký.
-- Xác định cách xử lý artifact đã ký bằng key bị thu hồi.
+- Store private keys in appropriate KMS or HSMs.
+- Restrict who and which jobs may request signing.
+- Use short-lived identities or workload identities where possible.
+- Never store keys in source, images, or logs.
+- Separate build permissions from signing permissions.
+- Maintain rotation and revocation procedures.
+- Audit every signing operation.
+- Define how to handle artifacts signed with a revoked key.
 
-### Keyless signing
+### Keyless Signing
 
-Một số hệ thống dùng identity của CI workflow thay vì lưu private key dài hạn. Signing service xác thực danh tính workload và phát hành chữ ký ngắn hạn.
+Some systems use CI workflow identities instead of storing long-lived private keys. A signing service authenticates workload identity and issues short-lived signatures.
 
-Mô hình này giảm rủi ro quản lý secret nhưng vẫn cần policy xác định repository, branch, workflow và builder nào được phép ký.
+This model reduces secret-management risk while still requiring policies defining which repositories, branches, workflows, and builders are permitted to sign.
 
-## 16. SLSA và mức độ bảo đảm chuỗi cung ứng
+## 16. SLSA and Supply-Chain Assurance Levels
 
-SLSA (*Supply-chain Levels for Software Artifacts*) là một khung thực hành giúp tăng độ tin cậy của quá trình build và provenance.
+SLSA (*Supply-chain Levels for Software Artifacts*) is a framework of practices for strengthening build integrity and provenance trust.
 
-Các khái niệm thường gặp gồm:
+Common concepts include:
 
-- Build process được xác định.
-- Builder identity có thể xác minh.
-- Provenance được tạo tự động.
-- Build isolation và quyền hạn phù hợp.
-- Source và dependency được kiểm soát.
-- Artifact được liên kết với quá trình tạo ra nó.
+- Defined build process.
+- Verifiable builder identity.
+- Automatically generated provenance.
+- Appropriate build isolation and permissions.
+- Controlled source and dependencies.
+- Artifacts bound to the process that built them.
 
-Không nên xem một nhãn mức SLSA như chứng nhận rằng phần mềm không có lỗ hổng. Nó mô tả một số bảo đảm về cách artifact được tạo và provenance được cung cấp. Nhóm cần xác định yêu cầu phù hợp với rủi ro và hệ thống build thực tế.
+Never treat a SLSA level label as proof that software has no vulnerabilities. It describes assurances about how artifacts were built and what provenance is provided. Teams must define requirements suited to real risks and build systems.
 
-## 17. Vulnerability scanning và quản lý lỗ hổng
+## 17. Vulnerability Scanning and Management
 
-Dependency scanner so sánh các package đã phát hiện với cơ sở dữ liệu lỗ hổng và advisory.
+Dependency scanners compare discovered packages against vulnerability databases and advisories.
 
-Có thể scan ở nhiều thời điểm:
+Scanning can happen at multiple points:
 
-- Khi thêm dependency.
-- Theo lịch định kỳ.
-- Trước merge.
-- Khi tạo release.
-- Khi SBOM hoặc advisory mới được công bố.
+- When adding dependencies.
+- On a recurring schedule.
+- Before merging.
+- When cutting a release.
+- When new SBOMs or advisories are published.
 
-Kết quả cần có package, version, vulnerability ID, severity, affected range và đường dependency.
+Results should report package, version, vulnerability ID, severity, affected range, and dependency path.
 
-### Không chỉ dựa vào severity
+### Do Not Rely Only on Severity
 
-Một lỗ hổng critical trong package không được thực thi có thể có mức rủi ro khác với lỗ hổng high trong parser được dùng trên input không tin cậy. Cần xem xét:
+A critical vulnerability in an unexecuted package carries a different risk than a high-severity bug in a parser processing untrusted input. Evaluate:
 
-- Thành phần có nằm trong artifact không.
-- Code vulnerable có reachable không.
-- DSL input có thể kích hoạt không.
-- Có mitigation hoặc bản vá không.
-- Có exploit thực tế hoặc advisory bổ sung không.
+- Is the component included in the artifact?
+- Is the vulnerable code reachable?
+- Can DSL inputs trigger it?
+- Are mitigations or patches available?
+- Are there active exploits or additional advisories?
 
-Policy có thể chặn release theo ngưỡng, nhưng cần có quy trình exception được ghi nhận, người phê duyệt và thời hạn xử lý.
+Policies can block releases past thresholds, provided a documented exception process exists with approvers and remediation deadlines.
 
-## 18. License và nguồn gốc pháp lý
+## 18. Licenses and Legal Provenance
 
-Dependency có thể mang license với điều kiện phân phối khác nhau. Một artifact thương mại có thể cần thông báo license, source offer hoặc tuân thủ nghĩa vụ khác tùy license và cách sử dụng.
+Dependencies can carry licenses with varying distribution terms. A commercial artifact may require license notices, source offers, or other obligations depending on the license and usage.
 
-CI có thể:
+CI can:
 
-- Thu thập license metadata.
-- Phát hiện license không được phê duyệt.
-- Tạo third-party notices.
-- Kiểm tra package bị cấm.
-- Ghi nhận exception và lý do.
+- Collect license metadata.
+- Detect unapproved licenses.
+- Generate third-party notices.
+- Check prohibited packages.
+- Record exceptions and justifications.
 
-Không nên suy luận chỉ từ tên package hoặc một file license duy nhất nếu metadata không rõ. License compliance cần policy và review phù hợp.
+Avoid inferring licenses solely from package names or a single file when metadata is ambiguous. License compliance requires explicit policies and reviews.
 
-## 19. Plugin ecosystem và extension packages
+## 19. Plugin Ecosystem and Extension Packages
 
-DSL có thể cho phép người dùng cài plugin mở rộng grammar, builtin function, formatter hoặc runtime behavior. Plugin làm tăng bề mặt tấn công vì chúng có thể được thực thi trong quá trình build hoặc runtime.
+A DSL may let users install plugins extending grammars, built-in functions, formatters, or runtime behavior. Plugins expand the attack surface because they can execute during builds or at runtime.
 
-Một hệ thống plugin nên xác định:
+A plugin system must define:
 
-- Manifest và plugin identity.
-- Version và dependency.
+- Manifests and plugin identities.
+- Versions and dependencies.
 - API/ABI compatibility.
-- Quyền được yêu cầu.
-- Nguồn phân phối.
-- Signature và provenance.
+- Requested permissions.
+- Distribution sources.
+- Signatures and provenance.
 - Sandbox model.
-- Update và revocation.
-- Chính sách tương thích.
+- Updates and revocation.
+- Compatibility policies.
 
-### Least privilege cho plugin
+### Least Privilege for Plugins
 
-Plugin formatter chỉ cần đọc source và trả text đã định dạng. Nó không cần quyền truy cập database production hoặc network tùy ý.
+A formatter plugin only needs to read source and return formatted text. It does not need production database access or arbitrary networking.
 
-Plugin runtime có thể cần capability cụ thể. Host nên hiển thị quyền cần thiết và từ chối quyền không được policy cho phép.
+Runtime plugins may require specific capabilities. The host should display requested permissions and deny permissions not permitted by policy.
 
-### Plugin signing
+### Plugin Signing
 
-Registry có thể yêu cầu plugin được ký bởi publisher đã xác minh. Client kiểm tra signature và compatibility trước khi cài. Signature không thay thế việc review plugin hoặc sandbox execution.
+Registries can require plugins to be signed by verified publishers. Clients verify signatures and compatibility before installation. Signatures do not replace plugin reviews or sandboxed execution.
 
-## 20. Bảo vệ schema registry và generated artifacts
+## 20. Protecting Schema Registries and Generated Artifacts
 
-DSL thường phụ thuộc schema, grammar package hoặc API contract được chia sẻ. Nếu schema registry bị sửa, compiler có thể chấp nhận hoặc từ chối chương trình theo semantics sai.
+DSLs often rely on shared schemas, grammar packages, or API contracts. If the schema registry is tampered with, the compiler may accept or reject programs under wrong semantics.
 
-Cần kiểm soát:
+Controls needed:
 
-- Ai được publish schema.
-- Schema revision có bất biến không.
-- Consumer có pin revision không.
-- Compatibility được kiểm tra trước publish không.
-- Artifact sinh từ schema có provenance không.
-- Cache được invalidation khi schema thay đổi không.
+- Who may publish schemas.
+- Are schema revisions immutable?
+- Do consumers pin revisions?
+- Is compatibility checked before publishing?
+- Do schema-generated artifacts have provenance?
+- Are caches invalidated when schemas change?
 
-Generated parser, client SDK và server stubs cũng cần gắn với source contract, generator version và options. Nếu generated artifact được phát hành riêng, nên có digest và provenance như các package khác.
+Generated parsers, client SDKs, and server stubs must also link to their source contract, generator version, and options. If generated artifacts are published separately, they need digests and provenance just like other packages.
 
-## 21. Bảo vệ container images và toolchain images
+## 21. Protecting Container Images and Toolchain Images
 
-CI thường chạy build trong container image chứa JDK, parser generator, package manager và các công cụ scan.
+CI commonly runs builds inside container images holding the JDK, parser generator, package manager, and scanning tools.
 
-Image cần được:
+Images must be:
 
-- Lấy từ registry được phê duyệt.
-- Pin theo digest thay vì chỉ tag mutable.
-- Scan dependency và OS packages.
-- Ký và xác minh nếu quy trình hỗ trợ.
-- Cập nhật định kỳ.
-- Build từ Dockerfile hoặc recipe được review.
-- Chạy với quyền tối thiểu.
-- Loại bỏ compiler cache hoặc credential không cần thiết.
+- Pulled from approved registries.
+- Pinned by digest rather than mutable tags alone.
+- Scanned for dependency and OS package vulnerabilities.
+- Signed and verified if supported by the process.
+- Updated regularly.
+- Built from reviewed Dockerfiles or recipes.
+- Run with minimal privileges.
+- Free of leftover compiler caches or unnecessary credentials.
 
-Tag như latest có thể trỏ tới image khác giữa hai lần build. Pin digest giúp xác định chính xác image được sử dụng.
+Tags like `latest` can point to different images between builds. Digest pinning identifies the exact image in use.
 
-Không nên đưa signing key, registry password hoặc secret vào image layer. Xóa secret ở layer sau không đảm bảo secret biến mất khỏi image history.
+Never place signing keys, registry passwords, or secrets into image layers. Deleting a secret in a later layer does not remove it from image history.
 
-## 22. Secure release pipeline
+## 22. Secure Release Pipeline
 
-Build, test, package, sign và deploy nên là các bước có quyền riêng.
+Build, test, package, sign, and deploy should be distinct steps with separate permissions.
 
-Một release pipeline có thể:
+A release pipeline might:
 
-1. Checkout commit đã được review.
-2. Xác minh branch, tag và commit policy.
-3. Khôi phục dependencies từ registry tin cậy.
-4. Build trong môi trường đã pin.
-5. Chạy tests và security scans.
-6. Tạo SBOM và provenance.
-7. Tính digest và ký artifact.
-8. Publish vào registry có kiểm soát.
-9. Xác minh artifact sau publish.
-10. Deploy artifact theo digest đã xác minh.
+1. Check out a reviewed commit.
+2. Verify branch, tag, and commit policies.
+3. Restore dependencies from trusted registries.
+4. Build in a pinned environment.
+5. Run tests and security scans.
+6. Generate SBOM and provenance.
+7. Compute digests and sign artifacts.
+8. Publish to a controlled registry.
+9. Verify artifacts after publishing.
+10. Deploy artifacts by verified digest.
 
-Job pull request thường không cần quyền publish hoặc sign. Job release nên dùng protected environment, approval và workload identity có scope hẹp.
+Pull-request jobs generally need neither publish nor signing privileges. Release jobs should use protected environments, approvals, and narrowly scoped workload identities.
 
-### Immutable release
+### Immutable Releases
 
-Sau khi phát hành, không nên ghi đè cùng một version tag bằng artifact khác. Dùng version bất biến và digest để consumer biết chính xác binary nào đang được cài.
+Once published, never overwrite the same version tag with a different artifact. Use immutable versions and digests so consumers know precisely which binary is installed.
 
-## 23. Artifact registry và package distribution
+## 23. Artifact Registries and Package Distribution
 
-Registry lưu artifact và metadata. Nó cũng là ranh giới tin cậy giữa publisher và consumer.
+Registries store artifacts and metadata. They also form a trust boundary between publishers and consumers.
 
-Các kiểm soát:
+Controls:
 
-- Authentication và authorization cho pull/push.
-- Namespace theo project hoặc organization.
-- Quyền publish hạn chế.
-- Immutable version policy.
-- Retention và deletion policy.
-- Audit log.
-- Replication có xác minh digest.
-- Malware và vulnerability scanning nếu có.
-- Kiểm tra signature và provenance khi tải.
+- Authentication and authorization for pull/push.
+- Namespaces by project or organization.
+- Restricted publish permissions.
+- Immutable version policies.
+- Retention and deletion policies.
+- Audit logs.
+- Replication with digest verification.
+- Malware and vulnerability scanning where available.
+- Signature and provenance checks on download.
 
-Nếu có mirror hoặc proxy, cần bảo đảm mirror không âm thầm thay package. Digest và signature giúp consumer kiểm tra nội dung độc lập với nơi tải.
+If mirrors or proxies exist, ensure mirrors cannot silently swap packages. Digests and signatures let consumers verify contents independently of the download location.
 
-## 24. Consumer-side verification
+## 24. Consumer-Side Verification
 
-Bảo vệ publisher là chưa đủ. Máy developer, CI downstream hoặc production deployment cũng cần xác minh artifact trước khi sử dụng.
+Protecting the publisher is not enough. Developer workstations, downstream CI, and production deployments must also verify artifacts before use.
 
-Consumer có thể kiểm tra:
+Consumers can check:
 
-- Artifact digest khớp metadata.
-- Signature hợp lệ.
-- Signer thuộc trust policy.
-- Provenance trỏ tới repository và workflow được phép.
-- Source commit thuộc branch hoặc release tag hợp lệ.
-- Builder image và toolchain được chấp nhận.
-- SBOM không vi phạm policy.
-- Artifact version tương thích với runtime.
+- Artifact digest matches metadata.
+- Signature is valid.
+- Signer satisfies trust policy.
+- Provenance points to an authorized repository and workflow.
+- Source commit belongs to a valid branch or release tag.
+- Builder image and toolchain are accepted.
+- SBOM does not violate policy.
+- Artifact version is compatible with the runtime.
 
-Nếu bất kỳ kiểm tra bắt buộc nào thất bại, installer hoặc deployment controller nên từ chối artifact hoặc yêu cầu quy trình exception rõ ràng.
+If any mandatory check fails, the installer or deployment controller must reject the artifact or require an explicit exception workflow.
 
-## 25. Incident response cho chuỗi cung ứng
+## 25. Supply-Chain Incident Response
 
-Khi phát hiện dependency, plugin hoặc toolchain bị xâm phạm, nhóm cần xác định phạm vi ảnh hưởng.
+When a dependency, plugin, or toolchain is found compromised, the team must determine the blast radius.
 
-Các bước thường gặp:
+Common steps:
 
-1. Xác định package, version, digest và khoảng thời gian bị ảnh hưởng.
-2. Tìm các build, artifact và release đã sử dụng thành phần đó.
-3. Kiểm tra provenance, CI logs và signer identity.
-4. Cô lập credential hoặc runner có nguy cơ.
-5. Thu hồi hoặc đánh dấu artifact không còn được tin cậy.
-6. Tạo build sạch với dependency đã xác minh.
-7. Ký và phát hành lại artifact.
-8. Thông báo cho consumer theo quy trình.
-9. Kiểm tra runtime hoặc DSL program có bị ảnh hưởng không.
-10. Lưu bằng chứng và cập nhật policy để ngăn tái diễn.
+1. Identify the affected package, version, digest, and time window.
+2. Find builds, artifacts, and releases that used that component.
+3. Inspect provenance, CI logs, and signer identities.
+4. Isolate at-risk credentials or runners.
+5. Revoke or mark affected artifacts untrusted.
+6. Produce clean builds with verified dependencies.
+7. Re-sign and re-release artifacts.
+8. Notify consumers per procedure.
+9. Check whether runtimes or DSL programs were affected.
+10. Preserve evidence and update policies to prevent recurrence.
 
-### Revocation và rebuild
+### Revocation and Rebuild
 
-Chỉ xóa package khỏi registry không đủ nếu artifact đã được tải về hoặc cài đặt. Cần biết digest nào bị ảnh hưởng, nơi nào đang chạy và cách cập nhật hoặc rollback.
+Deleting a package from a registry is insufficient if artifacts have already been downloaded or installed. You must know which digests were affected, where they are running, and how to update or roll back.
 
-Nếu signing key bị compromise, cần revoke key, cập nhật trust store và xác định artifact nào đã được ký trong khoảng thời gian không tin cậy.
+If a signing key is compromised, revoke the key, update trust stores, and identify every artifact signed during the untrusted window.
 
-## 26. Ví dụ manifest nguồn gốc artifact
+## 26. Example Artifact Provenance Manifest
 
-Một manifest đơn giản có thể ghi nhận metadata build:
+A simple manifest can record build metadata:
 
 ```json
 {
@@ -602,94 +602,93 @@ Một manifest đơn giản có thể ghi nhận metadata build:
 }
 ```
 
-Đây là ví dụ khái niệm, không thay thế schema provenance chuẩn. Trong hệ thống thực tế, nên dùng định dạng attestation được công cụ và consumer hỗ trợ, có chữ ký và subject digest.
+This is a conceptual example, not a substitute for standard provenance schemas. In real systems, use an attestation format supported by tools and consumers, complete with signature and subject digest.
 
-## 27. Chính sách cho developer workstation
+## 27. Developer Workstation Policies
 
-Chuỗi cung ứng bắt đầu từ máy lập trình viên. Workstation có thể chứa source, token registry, SSH key và signing access.
+The supply chain starts on developer machines. Workstations may hold source, registry tokens, SSH keys, and signing access.
 
-Các thực hành hữu ích:
+Useful practices:
 
-- Dùng toolchain version được quản lý.
-- Không chạy script từ dependency không rõ nguồn.
-- Bật MFA cho source control và package registry.
-- Dùng credential ngắn hạn.
-- Giữ OS và IDE/plugin cập nhật.
-- Tách tài khoản công việc và cá nhân.
-- Không lưu signing key production trên máy developer nếu không cần.
-- Xác minh package trước khi cài.
-- Review thay đổi build script và dependency.
-- Báo cáo package hoặc extension đáng ngờ.
+- Use managed toolchain versions.
+- Never run scripts from unknown-origin dependencies.
+- Enable MFA for source control and package registries.
+- Use short-lived credentials.
+- Keep OS and IDEs/plugins updated.
+- Separate work and personal accounts.
+- Avoid storing production signing keys on developer machines unless required.
+- Verify packages before installing.
+- Review build script and dependency changes.
+- Report suspicious packages or extensions.
 
-Developer không cần tự mình kiểm tra mọi dependency bằng tay. Nền tảng nên tự động hóa inventory, policy và cảnh báo để giảm thao tác thủ công.
+Developers should not have to verify every dependency manually. Platforms should automate inventory, policy enforcement, and alerts to minimize manual steps.
 
-## 28. Những lỗi bảo mật thường gặp
+## 28. Common Security Mistakes
 
-**Chỉ scan source code.** Parser generator, plugin, dependency và build image cũng có thể bị xâm phạm. Cần inventory toàn bộ toolchain.
+**Scanning source code only.** Parser generators, plugins, dependencies, and build images can also be compromised. Inventory the entire toolchain.
 
-**Dùng version range rộng trong release.** Build có thể nhận dependency khác nhau giữa các lần chạy. Pin version và dùng lockfile.
+**Using wide version ranges in releases.** Builds can pull different dependencies across runs. Pin versions and use lockfiles.
 
-**Tin registry vì tên miền quen thuộc.** Package có thể bị takeover hoặc dependency confusion. Xác minh namespace, source, digest và publisher.
+**Trusting registries because of familiar names.** Packages can suffer takeovers or dependency confusion. Verify namespaces, sources, digests, and publishers.
 
-**Cho pull request quyền ghi cache hoặc registry.** Mã không đáng tin cậy có thể thay artifact được release sử dụng. Tách trust boundary và quyền writer.
+**Granting pull requests write access to caches or registries.** Untrusted code can replace artifacts used by releases. Separate trust boundaries and writer privileges.
 
-**Dùng runner lâu dài có secrets.** Một job bị compromise có thể lấy credential còn sót. Ưu tiên runner ephemeral và secret ngắn hạn.
+**Using long-lived runners holding secrets.** One compromised job can steal leftover credentials. Prefer ephemeral runners and short-lived secrets.
 
-**Không tạo provenance.** Khó xác định artifact được tạo từ commit và builder nào. Tạo attestation gắn với digest.
+**Omitting provenance.** Hard to trace which commit and builder created an artifact. Emit attestations bound to digests.
 
-**Chỉ ký mà không xác minh.** Chữ ký không giúp gì nếu consumer không kiểm tra signer và policy. Bắt buộc verify trước khi cài hoặc deploy.
+**Signing without verifying.** Signatures do nothing if consumers do not check signers and policies. Enforce verification before installing or deploying.
 
-**Để signing key trong CI variables dài hạn.** Token có thể bị lộ qua log hoặc job độc hại. Dùng KMS/HSM hoặc workload identity và tách quyền.
+**Leaving signing keys in long-lived CI variables.** Tokens can leak via logs or malicious jobs. Use KMS/HSM or workload identities and separate permissions.
 
-**Không pin container image.** Tag mutable có thể đổi nội dung. Pin digest và xác minh image.
+**Not pinning container images.** Mutable tags can change contents. Pin digests and verify images.
 
-**Coi SBOM là bằng chứng an toàn.** SBOM chỉ liệt kê thành phần. Kết hợp scanning, provenance, review và policy.
+**Treating SBOMs as proof of safety.** SBOMs only list components. Combine scanning, provenance, review, and policies.
 
-**Không kiểm soát plugin.** Plugin có thể thực thi code với quyền của build hoặc runtime. Pin, ký, giới hạn capability và sandbox.
+**Leaving plugins uncontrolled.** Plugins can run code with build or runtime privileges. Pin, sign, restrict capabilities, and sandbox.
 
-**Không có quy trình thu hồi artifact.** Artifact độc hại đã tải có thể tiếp tục được dùng. Theo dõi digest, revoke và rebuild.
+**Lacking artifact revocation procedures.** Downloaded malicious artifacts can keep running. Track digests, revoke, and rebuild.
 
-## 29. Quy trình bảo vệ chuỗi cung ứng công cụ
+## 29. Process for Securing the Tooling Supply Chain
 
-Có thể triển khai theo trình tự:
+Implementation can follow this sequence:
 
-1. Lập inventory source, grammar, compiler, parser generator, plugin, dependency, build image và artifact.
-2. Xây dựng dependency graph và xác định thành phần nào đi vào release.
-3. Chọn registry và namespace được phê duyệt.
-4. Pin toolchain và dependency; quản lý lockfile.
-5. Review build scripts, plugin và workflow changes.
-6. Dùng runner sạch, ephemeral và quyền tối thiểu.
-7. Làm build hermetic và deterministic trong phạm vi có thể.
-8. Quét dependency, container image và license theo policy.
-9. Tạo SBOM cho artifact phát hành.
-10. Tạo provenance và attestation gắn với artifact digest.
-11. Ký artifact bằng identity được quản lý an toàn.
-12. Publish vào registry có quyền và audit.
-13. Xác minh signature, provenance và policy ở phía consumer.
-14. Theo dõi advisory và cập nhật dependency có kiểm soát.
-15. Thiết lập quy trình incident response, revoke và rebuild.
-16. Kiểm tra định kỳ khả năng tái lập build và phục hồi sau compromise.
+1. Inventory source, grammars, compilers, parser generators, plugins, dependencies, build images, and artifacts.
+2. Build dependency graphs and identify which components enter releases.
+3. Select approved registries and namespaces.
+4. Pin toolchains and dependencies; maintain lockfiles.
+5. Review build scripts, plugins, and workflow changes.
+6. Use clean, ephemeral, least-privileged runners.
+7. Make builds hermetic and deterministic as far as possible.
+8. Scan dependencies, container images, and licenses per policy.
+9. Generate SBOMs for released artifacts.
+10. Generate provenance and attestations bound to artifact digests.
+11. Sign artifacts using securely managed identities.
+12. Publish to registries with access control and auditing.
+13. Verify signatures, provenance, and policies on the consumer side.
+14. Monitor advisories and update dependencies under control.
+15. Establish incident response, revocation, and rebuild procedures.
+16. Periodically test build reproducibility and recovery from compromise.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-1. Chuỗi cung ứng công cụ là gì và bao gồm những thành phần nào trong dự án DSL?
-2. Vì sao parser generator và compiler toolchain là thành phần cần bảo vệ đặc biệt?
-3. Dependency inventory và dependency graph giúp điều tra lỗ hổng như thế nào?
-4. Pinning version và lockfile hỗ trợ reproducibility ra sao?
-5. Dependency confusion xảy ra trong trường hợp nào?
-6. Build plugin có thể gây rủi ro gì cho CI runner?
-7. Vì sao pull request không đáng tin cậy không nên nhận signing hoặc publish credentials?
-8. Hermetic build khác reproducible build như thế nào?
-9. Provenance và attestation cung cấp bằng chứng gì về artifact?
-10. SBOM giúp xác định phạm vi ảnh hưởng của vulnerability ra sao?
-11. Vì sao chữ ký artifact cần được kết hợp với key management?
-12. SLSA tập trung vào những bảo đảm nào của quá trình build?
-13. Dependency scanning cần xét reachability và context ra sao?
-14. Plugin ecosystem của DSL cần kiểm soát identity, permission và version như thế nào?
-15. Container image cần được pin và xác minh bằng cách nào?
-16. Consumer nên kiểm tra những gì trước khi cài hoặc deploy artifact?
-17. Nếu parser generator bị compromise, nhóm cần truy vết và xử lý các artifact nào?
-18. Hãy thiết kế release pipeline an toàn cho compiler DSL, từ commit đến package registry và deployment, nêu rõ quyền của từng job.
+1. What is the tooling supply chain and which components does it include in a DSL project?
+2. Why do parser generators and compiler toolchains require special protection?
+3. How do dependency inventories and dependency graphs aid vulnerability investigations?
+4. How do version pinning and lockfiles support reproducibility?
+5. Under what circumstances does dependency confusion occur?
+6. What risks can build plugins pose to CI runners?
+7. Why should untrusted pull requests not receive signing or publish credentials?
+8. How does a hermetic build differ from a reproducible build?
+9. What evidence do provenance and attestations provide about an artifact?
+10. How does an SBOM help scope vulnerability impact?
+11. Why must artifact signing be paired with key management?
+12. What build assurances does SLSA focus on?
+13. How should dependency scanning account for reachability and context?
+14. How should a DSL plugin ecosystem control identity, permissions, and versions?
+15. How should container images be pinned and verified?
+16. What should consumers verify before installing or deploying an artifact?
+17. If a parser generator is compromised, which artifacts must the team trace and remediate?
+18. Design a secure release pipeline for a DSL compiler, from commit to package registry and deployment, specifying each job's permissions.
 
-Chuỗi cung ứng công cụ quyết định source và dependency nào được biến thành compiler, runtime và extension mà người dùng thực sự cài đặt. Khi toolchain được pin, build được cô lập, artifact có SBOM và provenance, chữ ký được xác minh và quyền release được giới hạn, dự án DSL có thể giảm nguy cơ một thành phần bị xâm phạm lan tới toàn bộ hệ sinh thái.
-
+The tooling supply chain determines which source and dependencies become the compiler, runtime, and extensions users actually install. When toolchains are pinned, builds are isolated, artifacts carry SBOMs and provenance, signatures are verified, and release privileges are restricted, a DSL project reduces the risk that a single compromised component spreads across the entire ecosystem.

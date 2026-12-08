@@ -1,52 +1,52 @@
-# Vai trò của settings.xml và ranh giới với pom.xml trong Maven
+# The Role of settings.xml and Its Boundary with pom.xml in Maven
 
-Trong Maven, **`pom.xml` mô tả dự án cần xây dựng**, còn **`settings.xml` mô tả cách Maven hoạt động trong một môi trường cụ thể**. Hai tệp có thể cùng ảnh hưởng kết quả build, nhưng không thay thế chức năng của nhau.
+In Maven, **`pom.xml` describes the project to be built**, while **`settings.xml` describes how Maven operates in a specific environment**. Both files can affect build results, but they do not replace each other's roles.
 
-- `pom.xml` trả lời: dự án có tọa độ gì, dùng những dependency/plugin nào, biên dịch ra sao, tạo JAR/WAR gì và cấu hình lifecycle nào được áp dụng.
-- `settings.xml` trả lời: Maven lưu cache ở đâu, tải artifact qua repository manager/mirror hoặc proxy nào, dùng thông tin xác thực nào và profile môi trường nào đang được kích hoạt.
-- Settings có thể gián tiếp làm thay đổi build (ví dụ repository/profile/property), nhưng **không phải một bản POM thứ hai** để khai báo dependencies, build plugins hoặc project version.
+- `pom.xml` answers: what coordinates the project has, which dependencies/plugins it uses, how it compiles, what JAR/WAR it produces, and which lifecycle configuration is applied.
+- `settings.xml` answers: where Maven stores its cache, which repository manager/mirror or proxy it uses to download artifacts, which credentials it uses, and which environment profiles are activated.
+- Settings can indirectly alter a build (for example via repositories/profiles/properties), but it is **not a second POM** for declaring dependencies, build plugins, or project versions.
 
-Bài học sử dụng những cú pháp thông dụng với Maven 3.9.x và POM model 4.0.0; với Maven 4, nên đối chiếu tài liệu theo phiên bản vì cơ chế settings và bảo mật repository có thể có bổ sung.
+This lesson uses syntax common to Maven 3.9.x and POM model 4.0.0; for Maven 4, consult the version-specific documentation because settings mechanisms and repository security may have additions.
 
-## 1. Bảng phân biệt trách nhiệm
+## 1. Responsibility Comparison Table
 
-| Nội dung | `pom.xml` | `settings.xml` |
+| Topic | `pom.xml` | `settings.xml` |
 | --- | --- | --- |
-| Phạm vi | Dự án/module cụ thể | Máy, người dùng, CI hoặc Maven installation |
-| Root XML | `<project>` | `<settings>` |
-| Nơi lưu thường gặp | Thư mục gốc project, version control | `~/.m2/settings.xml` hoặc Maven installation |
-| Tọa độ artifact | `groupId`, `artifactId`, `version`, `packaging` | Không định danh artifact dự án |
-| Dependency | `<dependencies>`, `<dependencyManagement>` | Không định nghĩa trực tiếp project dependencies |
-| Plugin/lifecycle | `<build><plugins>`, `<pluginManagement>`, `<executions>` | Không cho phép tùy ý thêm plugin execution vào settings |
-| Repository tải về | Có thể khai báo `repositories`, `pluginRepositories` | Mirror, proxy, và repositories qua settings profiles |
-| Repository deploy | `<distributionManagement>` định nghĩa đích publish | `<servers>` chứa cấu hình đăng nhập theo ID |
-| Cấu hình cá nhân | Hạn chế đặt vào POM dùng chung | `localRepository`, `proxies`, `offline`, `interactiveMode` |
-| Bí mật | Không đặt mật khẩu/token trong Git/POM | Quản lý qua settings được bảo vệ và CI secret store |
-| Chia sẻ | Thường commit, review, phát hành cùng dự án | Chỉ chia sẻ template an toàn, không chia sẻ credentials thật |
+| Scope | Specific project/module | Machine, user, CI, or Maven installation |
+| XML root | `<project>` | `<settings>` |
+| Common location | Project root directory, version control | `~/.m2/settings.xml` or Maven installation |
+| Artifact coordinates | `groupId`, `artifactId`, `version`, `packaging` | Does not identify project artifacts |
+| Dependencies | `<dependencies>`, `<dependencyManagement>` | Does not directly define project dependencies |
+| Plugins/lifecycle | `<build><plugins>`, `<pluginManagement>`, `<executions>` | Does not allow arbitrarily adding plugin executions to settings |
+| Download repositories | Can declare `repositories`, `pluginRepositories` | Mirrors, proxies, and repositories via settings profiles |
+| Deploy repositories | `<distributionManagement>` defines publish destination | `<servers>` holds login configuration by ID |
+| Personal config | Avoid placing in shared POM | `localRepository`, `proxies`, `offline`, `interactiveMode` |
+| Secrets | Never put passwords/tokens in Git/POM | Managed via protected settings and CI secret store |
+| Sharing | Usually committed, reviewed, and released with project | Share only safe templates, never real credentials |
 
-Ví dụ cùng một `pom.xml` khai báo `org.junit.jupiter:junit-jupiter:5.11.0`. Máy cá nhân có thể tải từ Central; CI doanh nghiệp tải qua Nexus/Artifactory nội bộ. **Dependency vẫn do POM xác định**; settings quyết định tuyến kết nối, quyền và môi trường Maven.
+For example, the same `pom.xml` declares `org.junit.jupiter:junit-jupiter:5.11.0`. A personal machine may download it from Central; enterprise CI downloads it through an internal Nexus/Artifactory. **The dependency is still determined by the POM**; settings decides the connection route, permissions, and Maven environment.
 
-## 2. Vị trí global settings và user settings
+## 2. Locations of Global Settings and User Settings
 
-Hai đường dẫn tiêu chuẩn:
+Two standard paths:
 
 ```text
 Global settings: ${maven.home}/conf/settings.xml
 User settings:   ${user.home}/.m2/settings.xml
 ```
 
-- Trên Linux/macOS, user settings thường là `~/.m2/settings.xml`.
-- Trên Windows, thường là `C:\Users\<user>\.m2\settings.xml`.
-- Maven có thể chạy mà không cần tự tạo user settings; khi đó sử dụng default/global settings.
-- Khi cả hai tồn tại, Maven **merge** chúng và user settings có ưu tiên ở những trường trùng/được ghi đè. Các collection như servers, mirrors, profiles còn có quy tắc merge theo ID.
+- On Linux/macOS, user settings is typically `~/.m2/settings.xml`.
+- On Windows, it is typically `C:\Users\<user>\.m2\settings.xml`.
+- Maven can run without creating user settings manually; in that case it uses default/global settings.
+- When both exist, Maven **merges** them and user settings takes precedence on overlapping/overridden fields. Collections such as servers, mirrors, and profiles also have merge rules by ID.
 
-Ví dụ chọn settings thay thế cho một lệnh:
+Examples of selecting alternative settings for a single command:
 
 ```bash
-# Linux/macOS: đường dẫn ví dụ, file phải tồn tại
+# Linux/macOS: example path, file must exist
 mvn -s /home/dev/.m2/corporate-settings.xml clean verify
 
-# Chỉ định global settings khác nếu có yêu cầu vận hành
+# Specify a different global settings if operationally required
 mvn -gs /opt/maven/conf/global-settings.xml validate
 ```
 
@@ -55,13 +55,13 @@ mvn -gs /opt/maven/conf/global-settings.xml validate
 mvn.cmd -s "C:\Users\dev\.m2\corporate-settings.xml" clean verify
 ```
 
-`-s`/`--settings` chọn **user settings**; `-gs`/`--global-settings` chọn **global settings**. Chọn POM dự án khác dùng `-f`/`--file`, không phải `-s`.
+`-s`/`--settings` selects **user settings**; `-gs`/`--global-settings` selects **global settings**. Selecting a different project POM uses `-f`/`--file`, not `-s`.
 
-Nếu chạy bằng Maven Wrapper, ví dụ `./mvnw -s /path/to/settings.xml verify`, các tùy chọn `-s` được chuyển cho Maven sau khi Wrapper khởi động. Wrapper có thể cần tải **Maven distribution ZIP trước khi Maven được chạy**; việc tải này không mặc nhiên tuân theo mirrors trong settings.
+When running with Maven Wrapper, for example `./mvnw -s /path/to/settings.xml verify`, `-s` options are passed to Maven after the Wrapper starts. The Wrapper may need to download the **Maven distribution ZIP before Maven is run**; this download does not automatically follow mirrors in settings.
 
-## 3. Cấu trúc settings.xml: root, schema và các thành phần
+## 3. Structure of settings.xml: Root, Schema, and Elements
 
-Ví dụ một file settings độc lập, hợp lệ về cấu trúc:
+Example of a standalone, structurally valid settings file:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -75,43 +75,43 @@ Ví dụ một file settings độc lập, hợp lệ về cấu trúc:
 </settings>
 ```
 
-Namespace `.../SETTINGS/1.2.0` và XSD `settings-1.2.0.xsd` **khác** POM namespace `.../POM/4.0.0`. Không copy root `<project>` hoặc `modelVersion` từ POM sang settings: đó là hai loại XML với schema khác nhau.
+The namespace `.../SETTINGS/1.2.0` and XSD `settings-1.2.0.xsd` are **different** from the POM namespace `.../POM/4.0.0`. Do not copy `<project>` root or `modelVersion` from a POM to settings: they are two different XML types with different schemas.
 
-Những phần tử settings thường gặp:
+Common settings elements:
 
-| Phần tử | Công dụng | Điều cần nhớ |
+| Element | Purpose | Things to remember |
 | --- | --- | --- |
-| `localRepository` | Thư mục lưu dependency/plugin đã tải | Mặc định `${user.home}/.m2/repository` |
-| `interactiveMode` | Maven có hỏi input tương tác hay không | CLI `-B` thường dùng ở CI |
-| `offline` | Maven Resolver không truy cập remote repositories | Offline cần cache đầy đủ |
-| `pluginGroups` | GroupId được tìm khi gọi plugin bằng tên rút gọn | Không tự tải plugin nào |
-| `servers` | Credentials và cấu hình server theo ID | Không commit secrets |
-| `mirrors` | Ánh xạ repository ID sang endpoint khác | Có thể ảnh hưởng plugin và dependency |
-| `proxies` | Thiết lập proxy mạng cho Maven | Không phải repository |
-| `profiles` | Repository/property/activation cho môi trường | Tập phần tử ít hơn POM profile |
-| `activeProfiles` | Những profile được bật | Ảnh hưởng effective POM/build |
+| `localRepository` | Directory storing downloaded dependencies/plugins | Defaults to `${user.home}/.m2/repository` |
+| `interactiveMode` | Whether Maven prompts for interactive input | CLI `-B` is commonly used in CI |
+| `offline` | Maven Resolver does not access remote repositories | Offline requires a complete cache |
+| `pluginGroups` | GroupIds searched when invoking a plugin by short prefix | Does not download plugins by itself |
+| `servers` | Server credentials and configuration by ID | Never commit secrets |
+| `mirrors` | Maps a repository ID to another endpoint | Can affect both plugins and dependencies |
+| `proxies` | Network proxy configuration for Maven | Not a repository |
+| `profiles` | Repositories/properties/activation for environments | Smaller element set than POM profiles |
+| `activeProfiles` | Profiles that are enabled | Affects effective POM/build |
 
-Có thể đổi local repository chỉ cho một lần chạy bằng CLI, không cần sửa file toàn máy:
+You can change the local repository for a single run via CLI without editing the machine-wide file:
 
 ```bash
 mvn -Dmaven.repo.local=/tmp/maven-repo -B verify
 ```
 
-`/tmp/maven-repo` chỉ là đường dẫn ví dụ trên Unix. Nếu thư mục chưa có plugin/dependency, lần build online sẽ phải tải chúng; offline có thể thất bại.
+`/tmp/maven-repo` is just a Unix example path. If the directory does not yet contain plugins/dependencies, an online build will have to download them; offline mode may fail.
 
-### Nội suy biến trong settings.xml
+### Variable Interpolation in settings.xml
 
-Maven settings hỗ trợ các tham chiếu như:
+Maven settings supports references such as:
 
-- `${user.home}`: system property của JVM;
-- `${env.MAVEN_REPO_USER}`: biến môi trường chứa tên đăng nhập;
-- `${env.MAVEN_REPO_PASSWORD}`: biến môi trường chứa bí mật xác thực.
+- `${user.home}`: JVM system property;
+- `${env.MAVEN_REPO_USER}`: environment variable containing the username;
+- `${env.MAVEN_REPO_PASSWORD}`: environment variable containing the authentication secret.
 
-Điểm cần nhớ từ Settings Reference: **properties được khai báo bên trong settings profiles không được dùng để nội suy chính file settings theo cách của system properties/environment variables**. Khi cần cấu hình tham số, dùng biến môi trường, CI templates hoặc cơ chế được Maven version hỗ trợ, thay vì suy đoán một property mới luôn nội suy được mọi chỗ.
+Key point from the Settings Reference: **properties declared inside settings profiles are not used to interpolate the settings file itself the way system properties/environment variables are**. When parameterizing configuration, use environment variables, CI templates, or mechanisms supported by your Maven version rather than assuming a new property interpolates everywhere.
 
-## 4. POM vẫn là nơi mô tả dự án và build
+## 4. The POM Remains the Place to Describe the Project and Build
 
-POM tối thiểu:
+Minimal POM:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -130,19 +130,19 @@ POM tối thiểu:
 </project>
 ```
 
-POM quản lý tọa độ artifact, dependency graph, parent/BOM, source layout, plugin goals, lifecycle, testing và packaging. Trên đây, `<modelVersion>4.0.0</modelVersion>` là phiên bản mô hình POM, không phải phiên bản Maven binary hay `<version>1.0.0</version>` của ứng dụng.
+The POM manages artifact coordinates, dependency graph, parent/BOM, source layout, plugin goals, lifecycle, testing, and packaging. Above, `<modelVersion>4.0.0</modelVersion>` is the POM model version, not the Maven binary version or the application's `<version>1.0.0</version>`.
 
-**Ví dụ ranh giới:** muốn thêm JUnit thì khai báo nó trong `<dependencies>` ở POM (hoặc kế thừa dependency từ parent), có thể quản lý version qua `<dependencyManagement>`. Chỉ thêm URL repository chứa JUnit vào settings **không thêm JUnit vào classpath của project**.
+**Boundary example:** to add JUnit, declare it in `<dependencies>` in the POM (or inherit the dependency from a parent), optionally managing its version via `<dependencyManagement>`. Simply adding a repository URL containing JUnit to settings **does not add JUnit to the project's classpath**.
 
-Muốn chạy Checkstyle ở phase `verify` thì khai báo plugin/execution trong POM hoặc parent POM. Đặt `<build><plugins>` vào `settings.xml` là sai mô hình settings, không làm Maven chấp nhận cấu hình build đó.
+To run Checkstyle in the `verify` phase, declare the plugin/execution in the POM or parent POM. Putting `<build><plugins>` into `settings.xml` violates the settings model and will not make Maven accept that build configuration.
 
-POM có thể chỉ định repositories, nhưng thông tin mạng/credentials cá nhân nên tách khỏi POM dùng chung. Khi có chính sách repository manager, settings mirror thường thích hợp hơn việc chép URL nội bộ vào mọi dự án.
+A POM may specify repositories, but personal network settings/credentials should be kept separate from shared POMs. When a repository manager policy is in place, settings mirrors are generally preferable to copying internal URLs into every project.
 
-## 5. Mirrors, servers và proxies không đồng nghĩa
+## 5. Mirrors, Servers, and Proxies Are Not Synonymous
 
-### 5.1. `mirrors`: chuyển endpoint tải artifact
+### 5.1. `mirrors`: Redirecting the Artifact Download Endpoint
 
-Đoạn XML trong `<settings>`:
+XML snippet inside `<settings>`:
 
 ```xml
 <mirrors>
@@ -155,19 +155,19 @@ POM có thể chỉ định repositories, nhưng thông tin mạng/credentials c
 </mirrors>
 ```
 
-`repo.example.org` là hostname **minh họa**, phải thay bằng repository manager thật của tổ chức.
+`repo.example.org` is an **illustrative** hostname and must be replaced with your organization's real repository manager.
 
-- `mirrorOf=central` khớp **ID repository gốc**, không phải URL hoặc tên dependency.
-- `company-mirror` là ID **đích mới** Maven kết nối.
-- Mirror có thể được dùng để tải cả dependencies và plugin artifacts, tùy repository mapping.
-- `mirrorOf=*` chuyển mọi repository request phù hợp sang một endpoint. Endpoint đó phải chứa hoặc proxy được mọi artifact cần thiết; bản thân Maven **không gộp nhiều mirror thành một repository ảo**.
-- Các pattern như `external:*` hoặc `*,!internal` có ý nghĩa riêng; nếu cấu hình nhiều mirrors, Maven xét direct ID matching và các quy tắc matching theo tài liệu.
+- `mirrorOf=central` matches the **original repository ID**, not a URL or dependency name.
+- `company-mirror` is the **new target** ID Maven connects to.
+- A mirror can be used to download both dependencies and plugin artifacts, depending on repository mapping.
+- `mirrorOf=*` redirects all matching repository requests to one endpoint. That endpoint must host or proxy every required artifact; Maven itself **does not merge multiple mirrors into a virtual repository**.
+- Patterns such as `external:*` or `*,!internal` have specific meanings; if multiple mirrors are configured, Maven evaluates direct ID matching and matching rules per documentation.
 
-Không đặt `<mirrorOf>company-mirror</mirrorOf>` bằng chính ID mirror khi thực tế muốn mirror `central`. Không chọn `mirrorOf=*` nếu repository manager nội bộ chưa được chuẩn bị đầy đủ: việc đó có thể khiến một dự án không tải được artifact vốn có sẵn ở repository khác.
+Do not set `<mirrorOf>company-mirror</mirrorOf>` to the mirror's own ID when you actually want to mirror `central`. Do not choose `mirrorOf=*` if the internal repository manager is not fully prepared: doing so can prevent a project from downloading artifacts available in other repositories.
 
-### 5.2. `servers`: credentials theo ID endpoint thực tế
+### 5.2. `servers`: Credentials by Actual Endpoint ID
 
-Nếu mirror bên trên cần đăng nhập, thông tin xác thực tương ứng có dạng:
+If the mirror above requires login, the corresponding authentication configuration looks like:
 
 ```xml
 <servers>
@@ -179,17 +179,17 @@ Nếu mirror bên trên cần đăng nhập, thông tin xác thực tương ứn
 </servers>
 ```
 
-Đây là đoạn XML **đặt trong settings**, không phải file độc lập và không có tài khoản/mật khẩu thật. Các biến môi trường phải được cung cấp bởi máy/CI.
+This is an XML snippet **placed inside settings**, not a standalone file, and contains no real username/password. Environment variables must be supplied by the machine/CI.
 
-**Lưu ý quan trọng về ID:** Maven kết nối mirror `company-mirror`, vì vậy thông thường server credentials phải có `<id>company-mirror</id>`. ID `central` là repository được mirror, không phải tên tài khoản đăng nhập. Trường hợp truy cập repository deploy riêng cần server ID riêng theo `distributionManagement` trong POM.
+**Important note on ID:** Maven connects to the mirror `company-mirror`, so server credentials normally need `<id>company-mirror</id>`. The ID `central` is the mirrored repository, not the login account name. Accessing a separate deployment repository requires its own server ID matching `distributionManagement` in the POM.
 
-Ở những Maven version mới, credential matching còn có thể ràng buộc scheme/host/port để ngăn gửi thông tin đăng nhập sang repository trùng ID nhưng khác nguồn gốc. Khi gặp lỗi quyền, hãy kiểm tra **ID + URL thật + chính sách phiên bản Maven**, không chỉ ID.
+In newer Maven versions, credential matching may also bind scheme/host/port to prevent sending credentials to a repository with the same ID but a different origin. When encountering permission errors, check **ID + real URL + Maven version policy**, not just the ID.
 
-Không commit mật khẩu/token vào Git, kể cả trong `settings.xml` mẫu. Secrets nên lấy từ CI secret store hoặc cấu hình người dùng được bảo vệ. Nếu dùng tính năng password encryption, phải tuân theo cơ chế chính xác của Maven version và quản trị khóa; mã hóa không tự thay thế chính sách phân quyền.
+Never commit passwords/tokens to Git, even in template `settings.xml` files. Secrets should come from a CI secret store or protected user configuration. If using password encryption, follow the exact mechanism for your Maven version and manage keys properly; encryption alone does not replace access control policies.
 
-### 5.3. `proxies`: đường đi mạng
+### 5.3. `proxies`: Network Routing Path
 
-Cấu hình proxy HTTP minh họa trong settings:
+Illustrative HTTP proxy configuration in settings:
 
 ```xml
 <proxies>
@@ -204,31 +204,31 @@ Cấu hình proxy HTTP minh họa trong settings:
 </proxies>
 ```
 
-Proxy cho phép Maven đi qua mạng yêu cầu proxy; nó **không** chỉ định version artifact, không thay thế mirror và không giải quyết lỗi thiếu dependency declaration trong POM. Nếu cần proxy authentication, quản lý secrets bằng cơ chế được tổ chức phê duyệt.
+A proxy lets Maven traverse a network that requires a proxy; it **does not** specify artifact versions, replace a mirror, or fix missing dependency declarations in the POM. If proxy authentication is needed, manage secrets using an organization-approved mechanism.
 
-Bảng chọn nhanh:
+Quick lookup table:
 
-| Vấn đề | Sửa ở đâu trước? |
+| Issue | Where to fix first? |
 | --- | --- |
-| Muốn download Maven Central thông qua kho nội bộ | `settings.xml` `<mirrors>` |
-| HTTP 401 từ mirror | `settings.xml` `<servers>` ID mirror, kiểm tra credentials |
-| HTTP 407 từ proxy | `settings.xml` `<proxies>`/chính sách xác thực mạng |
-| Dependency còn thiếu trong project | `pom.xml` `<dependencies>` |
-| Muốn tăng Java compiler release | `pom.xml` hoặc parent POM; đồng thời chuẩn bị JDK |
-| Maven plugin không chạy goal | POM `<build><plugins><executions>` |
-| Muốn cache Maven ở chỗ khác | `localRepository` trong settings hoặc `-Dmaven.repo.local` |
+| Download Maven Central through internal repository | `settings.xml` `<mirrors>` |
+| HTTP 401 from mirror | `settings.xml` `<servers>` mirror ID, check credentials |
+| HTTP 407 from proxy | `settings.xml` `<proxies>` / network authentication policy |
+| Missing dependency in project | `pom.xml` `<dependencies>` |
+| Raise Java compiler release | `pom.xml` or parent POM; also provision matching JDK |
+| Maven plugin goal not executing | POM `<build><plugins><executions>` |
+| Cache Maven in a different location | `localRepository` in settings or `-Dmaven.repo.local` |
 
-## 6. Profile trong settings khác profile của POM
+## 6. Profiles in Settings Differ from Profiles in POM
 
-**Settings profiles** chỉ hỗ trợ một tập phần tử hướng về môi trường:
+**Settings profiles** support only an environment-oriented subset of elements:
 
-- `<activation>`: điều kiện bật profile;
-- `<repositories>` và `<pluginRepositories>`: nguồn dependency và plugin;
-- `<properties>`: các property được đưa vào môi trường build.
+- `<activation>`: conditions enabling the profile;
+- `<repositories>` and `<pluginRepositories>`: dependency and plugin sources;
+- `<properties>`: properties injected into the build environment.
 
-Ngược lại, **POM profiles** có thể định nghĩa các cấu phần dự án như `dependencies`, `build`, `plugins`, `executions` mà model Maven cho phép. Vì vậy không copy một POM profile chứa `<build>` vào settings profile.
+Conversely, **POM profiles** can define project components such as `dependencies`, `build`, `plugins`, and `executions` permitted by the Maven model. Therefore, do not copy a POM profile containing `<build>` into a settings profile.
 
-Ví dụ **settings.xml đầy đủ** dùng một repository nội bộ theo profile (các URL giả định):
+Example of a **complete settings.xml** using an internal repository via a profile (URLs are hypothetical):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -268,18 +268,18 @@ Ví dụ **settings.xml đầy đủ** dùng một repository nội bộ theo pr
 </settings>
 ```
 
-`<activeProfiles>` bật profile theo ID; có thể dùng `-P` để bật profile tương ứng khi được cấu hình. Property `organization.environment` có thể được dùng trong POM khi profile active. Đó là lý do hai máy có `pom.xml` giống hệt nhau nhưng settings khác nhau vẫn có thể cho effective POM/build khác nhau.
+`<activeProfiles>` enables a profile by ID; `-P` can be used to enable the corresponding profile when configured. The property `organization.environment` can be used in the POM when the profile is active. This is why two machines with identical `pom.xml` files but different settings can still produce different effective POMs/builds.
 
-Một số điều cần tránh:
+Things to avoid:
 
-1. `activeProfiles` không tự tạo repositories khi profile chưa khai báo.
-2. Tên profile trùng giữa settings và POM có quy tắc ưu tiên/kích hoạt riêng; không coi đó là một phép merge vô điều kiện.
-3. Không dùng settings profile cho mọi biến đổi của build; những quy tắc thuộc bản chất project nên đặt ở POM để có thể review/version hóa.
-4. Nếu repository/pluginRepository cần xác thực, xác định đúng server ID và origin, không chỉ kích hoạt profile.
+1. `activeProfiles` does not create repositories when a profile has not declared them.
+2. Duplicate profile names between settings and POM have specific precedence/activation rules; do not treat them as an unconditional merge.
+3. Do not use settings profiles for every build variation; rules belonging to the project's nature should live in the POM so they can be reviewed and versioned.
+4. If a repository/pluginRepository requires authentication, verify the right server ID and origin, not just profile activation.
 
-## 7. Thực hành Java 17: một POM, hai cách truy cập repository
+## 7. Java 17 Practice: One POM, Two Ways to Access Repositories
 
-Tạo cấu trúc:
+Create the structure:
 
 ```text
 settings-boundary/
@@ -290,7 +290,7 @@ settings-boundary/
             └── vn/example/settings/App.java
 ```
 
-Nội dung `pom.xml`:
+Contents of `pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -341,7 +341,7 @@ Nội dung `pom.xml`:
 </project>
 ```
 
-Nội dung `src/main/java/vn/example/settings/App.java`:
+Contents of `src/main/java/vn/example/settings/App.java`:
 
 ```java
 package vn.example.settings;
@@ -356,7 +356,7 @@ public final class App {
 }
 ```
 
-Với JDK 17+, Maven tương thích, có thể kết nối một Maven repository hợp lệ (thường Central khi không có mirror):
+With JDK 17+, a compatible Maven installation, and connectivity to a valid Maven repository (typically Central when no mirror is configured):
 
 ```bash
 java -version
@@ -365,18 +365,18 @@ mvn -B clean package
 java -cp target/settings-boundary-1.0.0.jar vn.example.settings.App
 ```
 
-Output **chính xác của lệnh Java cuối cùng**:
+**Exact output of the final Java command**:
 
 ```text
 Maven settings boundary OK
 ```
 
-Không dùng output trên để khẳng định log Maven chỉ có một dòng. Build Maven thực tế còn in log plugin/lifecycle, có thể tải plugin lần đầu. POM không có runtime dependencies bên ngoài JDK, nhưng vẫn cần các Maven plugins đã khai báo để compile/package.
+Do not use the output above to claim Maven's log is a single line. An actual Maven build also prints plugin/lifecycle logs and may download plugins on the first run. The POM has no runtime dependencies outside the JDK, yet still needs the declared Maven plugins to compile and package.
 
-Cùng một POM này, khi tổ chức bắt buộc đi qua repository manager nội bộ, tạo settings có `<mirror>`/`<server>` phù hợp ở máy/CI rồi chạy:
+With this same POM, when an organization mandates routing through an internal repository manager, create settings with the appropriate `<mirror>`/`<server>` on the machine/CI and run:
 
 ```bash
-# File settings và repository phải thực sự tồn tại
+# Settings file and repository must actually exist
 mvn -s /path/to/corporate-settings.xml -B clean package
 ```
 
@@ -385,11 +385,11 @@ mvn -s /path/to/corporate-settings.xml -B clean package
 mvn.cmd -s "C:\path\to\corporate-settings.xml" -B clean package
 ```
 
-Kết quả JAR và stdout chương trình không cần thay đổi chỉ vì tuyến tải artifacts đổi. Tuy nhiên, nếu mirror nội bộ thiếu plugin hoặc credentials sai, build sẽ lỗi. Các URL `repo.example.org` và đường dẫn `/path/to/...` ở trên là ví dụ, **không phải endpoint dùng được nếu chưa cấu hình thật**.
+The resulting JAR and program stdout do not need to change merely because the artifact download route changed. However, if the internal mirror lacks plugins or has invalid credentials, the build will fail. The `repo.example.org` URLs and `/path/to/...` paths above are examples, **not usable endpoints without real configuration**.
 
-## 8. Publish artifact: phân biệt distributionManagement và servers
+## 8. Publishing Artifacts: Distinguishing distributionManagement and servers
 
-Khi muốn publish artifact JAR/POM lên repository của tổ chức, `<distributionManagement>` thuộc **POM**:
+When publishing JAR/POM artifacts to an organization's repository, `<distributionManagement>` belongs in the **POM**:
 
 ```xml
 <distributionManagement>
@@ -404,9 +404,9 @@ Khi muốn publish artifact JAR/POM lên repository của tổ chức, `<distrib
 </distributionManagement>
 ```
 
-Đây là **đoạn XML đặt bên trong root `<project>`**, không phải file POM độc lập. Nó cho biết nơi triển khai artifact nhưng không nên mang credentials.
+This is an **XML snippet placed inside the `<project>` root**, not a standalone POM file. It specifies where artifacts are deployed, but should not carry credentials.
 
-Trong **settings** của người chạy deploy:
+In the **settings** of the user/agent running deploy:
 
 ```xml
 <servers>
@@ -423,36 +423,36 @@ Trong **settings** của người chạy deploy:
 </servers>
 ```
 
-Đây chỉ là đoạn settings minh họa, không chứa secrets. Với version release như `1.0.0`, Maven deploy plugin thường dùng repository release; với `1.0.0-SNAPSHOT`, thường dùng snapshotRepository. `mvn package` tạo artifact cục bộ trong `target`, `mvn install` cài local repository, còn `mvn deploy` mới publish lên remote khi đã cấu hình đúng.
+This is only an illustrative settings snippet without secrets. For a release version like `1.0.0`, the Maven Deploy Plugin normally uses the release repository; for `1.0.0-SNAPSHOT`, it normally uses `snapshotRepository`. `mvn package` produces local artifacts in `target`, `mvn install` installs into the local repository, and `mvn deploy` publishes to the remote repository when properly configured.
 
-Ba ID cần phân biệt rõ: `company-mirror` dùng cho **download qua mirror**, `company-releases` dùng để **deploy release**, `company-snapshots` dùng để **deploy snapshot**. Không có một `<server><id>` duy nhất luôn đúng cho mọi trường hợp.
+Three IDs must be clearly distinguished: `company-mirror` is for **downloading through a mirror**, `company-releases` is for **deploying releases**, and `company-snapshots` is for **deploying snapshots**. There is no single `<server><id>` that is always right for every case.
 
-## 9. Tính tái lập, CI và vấn đề bảo mật
+## 9. Reproducibility, CI, and Security Considerations
 
-Cùng một Git revision và POM, build vẫn có thể khác vì:
+With the exact same Git revision and POM, builds can still differ because:
 
-- Global/user settings khác nhau hoặc CLI `-s` chọn một file khác.
-- Repository mirror cung cấp phiên bản/plugin/cache khác.
-- Credentials, proxy, certificate CA hoặc firewall khác.
-- Settings profiles active khác nhau làm thay đổi properties/repositories.
-- Local repository khác, bản SNAPSHOT hoặc metadata khác nhau.
-- Maven Wrapper/JDK/Maven version và CLI flags khác nhau.
+- Global/user settings differ, or CLI `-s` selects a different file.
+- Repository mirrors serve different versions/plugins/caches.
+- Credentials, proxies, CA certificates, or firewalls differ.
+- Different active settings profiles alter properties/repositories.
+- Local repositories differ, or SNAPSHOT artifacts/metadata differ.
+- Maven Wrapper/JDK/Maven versions and CLI flags differ.
 
-Quy tắc triển khai:
+Implementation rules:
 
-1. Version hóa **POM, parent/BOM, plugin versions, Maven Wrapper** và chính sách JDK.
-2. Quản lý settings máy/CI bằng **template không có secrets**, với ID mirror/server rõ ràng.
-3. Inject credentials từ secret store tại runtime; hạn chế hiển thị secrets trong log và giữ file settings tạm đúng vòng đời.
-4. Nếu tổ chức quản lý repository qua Nexus/Artifactory, cấu hình mirror để mọi developer dùng cùng nguồn đáng tin.
-5. Ghi nhận các profile đang active, effective POM và phiên bản JDK khi debug sự khác nhau giữa môi trường.
-6. Tránh đặt `<offline>true</offline>` ở user settings lâu dài nếu chưa có mục đích: sẽ ảnh hưởng mọi project của user; nếu chỉ test một lần, dùng `mvn -o`.
-7. Không cho rằng tính năng mã hóa password trong Maven đủ để chia sẻ settings chứa secrets công khai; kiểm soát cả khóa, permissions, credential scope và CI.
+1. Version-control the **POM, parent/BOM, plugin versions, Maven Wrapper**, and JDK policy.
+2. Manage machine/CI settings via **secret-free templates**, with clear mirror/server IDs.
+3. Inject credentials from a secret store at runtime; avoid exposing secrets in logs and scope temporary settings files properly.
+4. If the organization manages repositories through Nexus/Artifactory, configure mirrors so all developers use the same trusted source.
+5. Record active profiles, effective POM, and JDK version when debugging differences across environments.
+6. Avoid leaving `<offline>true</offline>` in user settings long-term without a reason: it affects all projects for that user; for a one-off test, use `mvn -o`.
+7. Do not assume Maven's password encryption feature makes it safe to share settings containing secrets publicly; control keys, permissions, credential scopes, and CI access as well.
 
-**Lưu ý:** Maven settings chỉ điều khiển Maven và các thành phần tôn trọng cấu hình đó. Plugin/ứng dụng tự gửi HTTP ngoài Maven Resolver có thể có cơ chế proxy/TLS khác; Wrapper downloader cũng có thể chạy trước khi settings được áp dụng.
+**Note:** Maven settings only controls Maven and components that respect that configuration. Plugins or applications making their own HTTP requests outside Maven Resolver may use different proxy/TLS mechanisms; the Wrapper downloader may also run before settings take effect.
 
-## 10. Chẩn đoán effective settings và effective POM
+## 10. Diagnosing Effective Settings and Effective POM
 
-Ba lệnh hỗ trợ điều tra:
+Three commands that assist investigation:
 
 ```bash
 mvn help:effective-settings
@@ -460,67 +460,67 @@ mvn help:effective-pom -Doutput=effective-pom.xml
 mvn help:active-profiles
 ```
 
-- `help:effective-settings` cho biết cấu hình settings sau merge, hữu ích để xác nhận mirror, repository, profile và các lựa chọn môi trường.
-- `help:effective-pom` cho biết cấu hình project sau parent/profile/defaults, giúp kiểm tra dependency/plugin/lifecycle.
-- `help:active-profiles` cho biết profiles đang được kích hoạt.
+- `help:effective-settings` shows settings configuration after merging, useful for verifying mirrors, repositories, profiles, and environment options.
+- `help:effective-pom` shows project configuration after parent/profiles/defaults, helping inspect dependencies/plugins/lifecycle.
+- `help:active-profiles` shows which profiles are currently activated.
 
-Các goal này thuộc Maven Help Plugin, có thể phải tải plugin lần đầu. **Kết quả effective settings và log debug được coi là có thể nhạy cảm**, không đăng nguyên bản lên issue công khai hoặc CI artifact không hạn chế, kể cả khi một số trường mật khẩu được che.
+These goals belong to the Maven Help Plugin, which may need to be downloaded on the first run. **Effective settings output and debug logs should be treated as potentially sensitive**; do not post them verbatim to public issues or unrestricted CI artifacts, even when some password fields are masked.
 
-Khi nghi sai file settings:
+When suspecting the wrong settings file:
 
 ```bash
 mvn -s /path/to/corporate-settings.xml help:effective-settings
 mvn -s /path/to/corporate-settings.xml -B validate
 ```
 
-`validate` chỉ kiểm tra sớm ở mô hình/lifecycle, chưa chứng minh các goals build đều có thể tải plugin và dependency. `mvn -X verify` có thể cung cấp thông tin debug nhưng cần lọc log vì nó có thể tiết lộ metadata hạ tầng và URLs.
+`validate` only checks the model/lifecycle early and does not prove build goals can download plugins and dependencies. `mvn -X verify` can provide debug information, but logs must be scrubbed because they can reveal infrastructure metadata and URLs.
 
-Một quy trình xử lý lỗi:
+A troubleshooting workflow:
 
-1. **POM không parse được:** kiểm tra XML, `<project>`, `modelVersion`, tags và tọa độ parent. Settings không sửa một POM sai cú pháp.
-2. **Dependency, parent hoặc plugin không resolve:** kiểm tra tọa độ/phiên bản POM rồi kiểm tra mirror, repository IDs, proxy, auth, offline/cache trong effective settings.
-3. **HTTP 401/403:** xem endpoint Maven đang kết nối (mirror hay deploy repository), server ID tương ứng, credential scope và quyền tài khoản.
-4. **HTTP 407:** kiểm tra proxy, không vội đổi dependency.
-5. **Plugin goal không chạy:** kiểm tra POM `<build><executions>`, không tìm nơi đặt goal trong settings.
-6. **Build khác giữa hai máy:** đối chiếu Maven/JDK, settings, profiles, effective POM, local repository và options CLI.
-7. **Wrapper chưa tải xong Maven distribution:** kiểm tra script/URL/downloader của Wrapper; Maven settings chưa chắc đã có hiệu lực ở bước bootstrap.
+1. **POM cannot be parsed:** check XML, `<project>`, `modelVersion`, tags, and parent coordinates. Settings cannot fix a syntactically invalid POM.
+2. **Dependency, parent, or plugin cannot be resolved:** verify coordinates/versions in the POM, then check mirrors, repository IDs, proxies, auth, and offline/cache in effective settings.
+3. **HTTP 401/403:** check which endpoint Maven is connecting to (mirror or deploy repository), matching server ID, credential scope, and account permissions.
+4. **HTTP 407:** check proxy configuration before rushing to change dependencies.
+5. **Plugin goal does not run:** check POM `<build><plugins><executions>`, rather than looking for where to put goals in settings.
+6. **Build differs between two machines:** compare Maven/JDK, settings, profiles, effective POM, local repository, and CLI options.
+7. **Wrapper fails to download Maven distribution:** check the Wrapper script/URL/downloader; Maven settings may not apply during the bootstrap step.
 
-## 11. Những hiểu nhầm phổ biến
+## 11. Common Misconceptions
 
-| Hiểu nhầm | Sửa cách hiểu |
+| Misconception | Correction |
 | --- | --- |
-| “`settings.xml` là POM phụ.” | Nó có root/schema/cấu phần riêng về môi trường, không phải cấu hình project thứ hai. |
-| “Settings profile thêm `<dependencies>` và `<build>`.” | Cấu trúc này thuộc POM/profile dự án; settings profile giới hạn hơn. |
-| “Có repository JUnit trong settings thì tự có JUnit dependency.” | Phải khai báo dependency trong POM hoặc kế thừa từ parent. |
-| “Mirror là proxy mạng.” | Mirror đổi Maven repository endpoint; proxy là đường kết nối HTTP(S). |
-| “`mirrorOf=central` thì server ID phải là central.” | Nếu thực tế kết nối `company-mirror`, credentials thường dùng ID của mirror. |
-| “`mirrorOf=*` tự gộp toàn bộ repositories.” | Chỉ thay endpoint; repository manager phải tự proxy/tổng hợp nguồn. |
-| “Một ID server dùng được cho download và mọi deploy.” | ID phải khớp endpoint thực tế, và có chính sách origin ở Maven version mới. |
-| “User settings thay thế hoàn toàn global settings.” | Maven merge, user settings ưu tiên theo quy tắc model. |
-| “Hai máy giống POM thì chắc chắn cùng effective build.” | Settings, profile, JDK, Maven version và cache vẫn có thể làm khác. |
-| “`-s` chọn file POM.” | `-s` chọn settings; `-f` chọn POM. |
-| “Có `<offline>true</offline>` thì Maven sẽ tải được dependencies thiếu.” | Offline **không tải từ remote**, yêu cầu cache đủ. |
-| “Có thể đăng effective-settings để debug mà không xem trước.” | Có thể lộ cấu hình hạ tầng hoặc bí mật; phải rà soát trước. |
+| "`settings.xml` is a secondary POM." | It has its own environment-focused root/schema/elements, not a second project configuration. |
+| "Settings profiles add `<dependencies>` and `<build>`." | Those structures belong in a POM/project profile; settings profiles are more restricted. |
+| "Having a JUnit repository in settings automatically gives the JUnit dependency." | You must declare the dependency in the POM or inherit it from a parent. |
+| "A mirror is a network proxy." | A mirror changes the Maven repository endpoint; a proxy is an HTTP(S) network hop. |
+| "With `mirrorOf=central`, the server ID must be `central`." | If Maven actually connects to `company-mirror`, credentials normally use the mirror's ID. |
+| "`mirrorOf=*` automatically merges all repositories." | It only redirects endpoints; the repository manager must proxy/aggregate sources itself. |
+| "One server ID works for downloads and all deploys." | The ID must match the actual endpoint, and newer Maven versions enforce origin policies. |
+| "User settings completely replaces global settings." | Maven merges them, with user settings taking precedence per model rules. |
+| "Two machines with the same POM guarantee the same effective build." | Settings, profiles, JDK, Maven version, and cache can still cause differences. |
+| "`-s` selects the POM file." | `-s` selects settings; `-f` selects the POM. |
+| "With `<offline>true</offline>`, Maven will download missing dependencies." | Offline mode **does not download from remote** and requires a sufficient cache. |
+| "You can post effective-settings for debugging without reviewing it first." | It can expose infrastructure configuration or secrets; review and redact first. |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Một dự án đã khai báo JUnit đúng trong POM nhưng CI không được truy cập Central, chỉ được phép đi qua repository manager nội bộ. Nên sửa đâu?
+**Question 1.** A project properly declares JUnit in its POM, but CI cannot reach Central and may only go through an internal repository manager. Where should you make changes?
 
-**Đáp án:** Dùng settings mirror/repository policy của CI để điều hướng tải artifact; không đổi `groupId/artifactId/version` chỉ vì thay đường mạng. Repository manager phải chứa hoặc proxy được artifact cần thiết.
+**Answer:** Use CI's settings mirror/repository policy to route artifact downloads; do not change `groupId/artifactId/version` just because the network path changed. The repository manager must host or proxy the required artifacts.
 
-**Câu 2.** Đội muốn mọi project dùng Java release 17 và compiler plugin phiên bản cố định. Có nên đặt `<build><plugins>` trong settings?
+**Question 2.** The team wants every project to use Java release 17 and a pinned compiler plugin version. Should `<build><plugins>` be placed in settings?
 
-**Đáp án:** Không. Đặt chính sách trong POM hoặc parent POM, đồng thời bảo đảm môi trường cung cấp JDK phù hợp.
+**Answer:** No. Put that policy in the POM or parent POM, and ensure the environment provides a matching JDK.
 
-**Câu 3.** Mirror có `id=company-mirror`, `mirrorOf=central` và nhận 401. Cần kiểm tra server ID nào đầu tiên?
+**Question 3.** A mirror has `id=company-mirror`, `mirrorOf=central`, and receives HTTP 401. Which server ID should be checked first?
 
-**Đáp án:** `company-mirror` và URL/credentials tương ứng, vì Maven kết nối tới mirror; đồng thời xét cơ chế credential security của Maven version đang dùng.
+**Answer:** `company-mirror` and its corresponding URL/credentials, because Maven connects to the mirror; also check the credential security mechanism of your Maven version.
 
-**Câu 4.** Hai máy dùng cùng POM nhưng một máy build lỗi `Non-resolvable parent POM`. Bạn kiểm tra gì?
+**Question 4.** Two machines use the same POM, but one fails with `Non-resolvable parent POM`. What do you check?
 
-**Đáp án:** Tọa độ parent và `relativePath` trong POM; sau đó kiểm tra settings/mirror/repositories, credentials, profile, network và cache ở từng máy. Không kết luận ngay là mã Java hoặc plugin compile lỗi.
+**Answer:** Parent coordinates and `relativePath` in the POM; then check settings/mirrors/repositories, credentials, profiles, network, and cache on each machine. Do not immediately conclude the Java code or compiler plugin is broken.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Apache Maven — Settings Reference](https://maven.apache.org/settings.html)
 - [Apache Maven — Configuring Maven](https://maven.apache.org/guides/mini/guide-configuring-maven.html)

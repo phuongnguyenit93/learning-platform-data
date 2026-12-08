@@ -1,74 +1,74 @@
-# Super POM và nguồn của các giá trị mặc định trong Maven
+# Super POM and the Sources of Default Values in Maven
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Khi bắt đầu một dự án Maven, bạn có thể tạo `pom.xml` chỉ vài dòng mà vẫn thấy Maven nhận diện `src/main/java`, tạo `target/`, tìm dependency ở Maven Central, biên dịch và đóng gói JAR. Những hành vi này **không có nghĩa tất cả cấu hình đều nằm trong tệp `pom.xml` bạn đang mở**. Maven xây dựng một mô hình dự án hiệu lực từ nhiều lớp cấu hình và cơ chế mặc định.
+When starting a Maven project, you can create a `pom.xml` with just a few lines and still see Maven recognize `src/main/java`, create `target/`, look up dependencies on Maven Central, compile, and package a JAR. These behaviors **do not mean all configuration lives inside the `pom.xml` file you currently have open**. Maven builds an effective project model from multiple configuration layers and default mechanisms.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-- Giải thích **Super POM** là gì, quan hệ của nó với POM dự án và parent POM.
-- Nhận diện các mặc định quan trọng: repository `central`, thư mục nguồn/đích, tài nguyên và nơi xuất báo cáo.
-- **Phân biệt nguồn của mặc định**: Super POM, model Maven, parent POM, profile, packaging/lifecycle binding, plugin, `settings.xml` và lệnh chạy.
-- Dùng `mvn help:effective-pom`, `help:effective-settings` và log Maven để tìm giá trị cuối cùng thay vì đoán.
-- Thực hành Java 17 với POM tối thiểu rồi thêm cấu hình build có chủ đích.
+- Explain what the **Super POM** is and how it relates to a project POM and a parent POM.
+- Identify key defaults: the `central` repository, source/output directories, resources, and report output locations.
+- **Distinguish the sources of defaults**: the Super POM, Maven model, parent POM, profiles, packaging/lifecycle bindings, plugins, `settings.xml`, and command-line invocations.
+- Use `mvn help:effective-pom`, `help:effective-settings`, and Maven logs to find the final value instead of guessing.
+- Practice with Java 17 starting from a minimal POM and then adding deliberate build configuration.
 
-**Phạm vi:** chủ yếu minh họa Maven 3.x và mô hình POM 4.0.0 quen thuộc. Chi tiết chính xác của Super POM, phiên bản plugin mặc định và cơ chế phân giải có thể thay đổi giữa các bản Maven; khi phân tích dự án thực tế, phải quan sát **chính phiên bản Maven đang chạy**.
+**Scope:** primarily illustrates Maven 3.x and the familiar POM 4.0.0 model. Exact details of the Super POM, default plugin versions, and resolution mechanisms may vary across Maven versions; when analyzing a real project, you must observe **the exact Maven version currently running**.
 
-## 2. Super POM là gì?
+## 2. What Is the Super POM?
 
-**Super POM** là POM nền tảng do Maven cung cấp. Trong Maven 3, mọi dự án POM đều kế thừa các giá trị từ Super POM theo cơ chế dựng model, kể cả khi tệp `pom.xml` của dự án **không khai báo `<parent>`**. Bạn không cần và cũng không nên thêm một thẻ `<parent>` trỏ đến Super POM.
+The **Super POM** is the base POM provided by Maven. In Maven 3, every project POM inherits values from the Super POM through the model-building mechanism, even when the project's `pom.xml` **does not declare `<parent>`**. You do not need to—and should not—add a `<parent>` tag pointing to the Super POM.
 
-Có thể hình dung quan hệ:
+You can visualize the relationship as follows:
 
 ~~~text
-Super POM (được Maven cung cấp)
+Super POM (provided by Maven)
          │
          ▼
-Parent POM của công ty/framework (nếu dự án khai báo)
+Company/framework Parent POM (if declared by the project)
          │
          ▼
-pom.xml hiện tại
+Current pom.xml
          │
-         ├── các profile đang hoạt động / giá trị được nội suy
+         ├── active profiles / interpolated values
          ▼
-Effective POM: mô hình POM đã hợp nhất dùng cho build
+Effective POM: the merged POM model used for the build
          │
          ├── packaging + lifecycle bindings
-         ├── plugin goals và tham số plugin
-         └── settings / repositories / môi trường thực thi
+         ├── plugin goals and plugin parameters
+         └── settings / repositories / execution environment
                     ↓
-              Hành vi build thực tế
+              Actual build behavior
 ~~~
 
-Sơ đồ là **mô hình tư duy**, không phải thuật toán ưu tiên tuyến tính cho mọi trường. `settings.xml` chẳng hạn không phải một parent POM được trộn nguyên văn vào POM; nó tác động đến các khía cạnh như mirror, proxy, server và profile cấu hình. Tương tự, các goal được kích hoạt bởi loại packaging không đơn thuần là một chuỗi XML được sao chép từ Super POM.
+The diagram is a **mental model**, not a linear precedence algorithm for every field. `settings.xml`, for example, is not a parent POM merged verbatim into the POM; it affects aspects such as mirrors, proxies, servers, and configuration profiles. Similarly, the goals triggered by a packaging type are not simply an XML block copied from the Super POM.
 
-Với POM có parent do bạn khai báo, chuỗi kế thừa thường đi từ Super POM lên các parent tới POM hiện tại. Những trường có thể kế thừa hoặc hợp nhất bao gồm `properties`, `dependencies`, `dependencyManagement`, `build`, cấu hình plugin và `repositories`. Quy tắc ghép danh sách, plugin và các thuộc tính đặc biệt phức tạp hơn quy tắc “con luôn ghi đè cha” đơn giản.
+For a POM with a user-declared parent, the inheritance chain typically runs from the Super POM through the parent(s) down to the current POM. Fields that can be inherited or merged include `properties`, `dependencies`, `dependencyManagement`, `build`, plugin configuration, and `repositories`. Rules for merging lists, plugins, and special properties are more complex than a simple "child always overrides parent" rule.
 
-**Không được nhầm:**
+**Do not confuse:**
 
-- `<modelVersion>4.0.0</modelVersion>` là phiên bản **mô hình POM**, không phải Maven CLI 4.0.
-- “Super POM của Maven 3.x” không phải một artifact parent do bạn thêm vào `<dependencies>`.
-- Super POM khác “parent POM của Spring Boot/công ty” và khác POM của một dự án đa module.
+- `<modelVersion>4.0.0</modelVersion>` is the **POM model** version, not Maven CLI 4.0.
+- The "Super POM of Maven 3.x" is not a parent artifact that you add to `<dependencies>`.
+- The Super POM is different from a "Spring Boot/company parent POM" and different from the POM of a multi-module project.
 
-## 3. Các giá trị thường được Super POM cung cấp
+## 3. Values Commonly Provided by the Super POM
 
-Maven 3.x Super POM có các thiết lập nền thường gặp. Bảng dưới mô tả **giá trị điển hình trong Maven 3**, không cam kết mọi phiên bản Maven đều có XML y hệt.
+The Maven 3.x Super POM contains common foundational settings. The table below describes **typical values in Maven 3**, without guaranteeing that every Maven version has identical XML.
 
-| Nhóm | Giá trị thường gặp | Ý nghĩa |
+| Group | Common Value | Meaning |
 | --- | --- | --- |
-| `repositories` | Repository tên `central`, URL `https://repo.maven.apache.org/maven2` | Nguồn tải dependency mặc định. |
-| `pluginRepositories` | Repository plugin tên `central` | Nguồn tải Maven plugin mặc định. |
-| `build.directory` | `${project.basedir}/target` | Thư mục sản phẩm build. |
-| `build.outputDirectory` | `${project.build.directory}/classes` | Nơi đặt lớp Java đã biên dịch và resource chính. |
-| `build.testOutputDirectory` | `${project.build.directory}/test-classes` | Nơi đặt lớp/tài nguyên test. |
-| `build.sourceDirectory` | `${project.basedir}/src/main/java` | Nguồn Java chính. |
-| `build.testSourceDirectory` | `${project.basedir}/src/test/java` | Nguồn Java test. |
-| `build.resources` | `${project.basedir}/src/main/resources` | Tài nguyên của ứng dụng. |
-| `build.testResources` | `${project.basedir}/src/test/resources` | Tài nguyên cho test. |
-| `build.finalName` | `${project.artifactId}-${project.version}` | Phần tên cơ sở của sản phẩm build. |
-| `reporting.outputDirectory` | `${project.build.directory}/site` | Thư mục kết quả site/báo cáo. |
+| `repositories` | Repository named `central`, URL `https://repo.maven.apache.org/maven2` | Default source for downloading dependencies. |
+| `pluginRepositories` | Plugin repository named `central` | Default source for downloading Maven plugins. |
+| `build.directory` | `${project.basedir}/target` | Build output directory. |
+| `build.outputDirectory` | `${project.build.directory}/classes` | Location for compiled Java classes and main resources. |
+| `build.testOutputDirectory` | `${project.build.directory}/test-classes` | Location for test classes/resources. |
+| `build.sourceDirectory` | `${project.basedir}/src/main/java` | Main Java sources. |
+| `build.testSourceDirectory` | `${project.basedir}/src/test/java` | Test Java sources. |
+| `build.resources` | `${project.basedir}/src/main/resources` | Application resources. |
+| `build.testResources` | `${project.basedir}/src/test/resources` | Test resources. |
+| `build.finalName` | `${project.artifactId}-${project.version}` | Base name of the build artifact. |
+| `reporting.outputDirectory` | `${project.build.directory}/site` | Output directory for site/reports. |
 
-Ví dụ, với tọa độ:
+For example, with coordinates:
 
 ~~~xml
 <groupId>org.example.learning</groupId>
@@ -76,7 +76,7 @@ Ví dụ, với tọa độ:
 <version>1.0-SNAPSHOT</version>
 ~~~
 
-kết hợp cấu hình build mặc định, bạn thường thấy:
+combined with the default build configuration, you will typically see:
 
 ~~~text
 super-pom-demo/
@@ -89,54 +89,54 @@ super-pom-demo/
     └── super-pom-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Cây `target/` trên **chỉ là minh họa khi các bước build tương ứng đã chạy**. Super POM không tự tạo các tệp/thư mục này ngay lúc mở POM. Plugin trong những phase liên quan mới thực hiện biên dịch, copy tài nguyên và đóng gói.
+The `target/` tree above is **only an illustration after the corresponding build steps have run**. The Super POM does not create these files or directories simply upon opening the POM. Plugins in the relevant phases perform compilation, resource copying, and packaging.
 
-### Repository `central` có ý nghĩa gì?
+### What Does the `central` Repository Mean?
 
-Super POM của Maven 3 khai báo repository tải dependency và plugin mặc định. Đó là lý do POM chỉ có GAV vẫn có thể sử dụng plugin hoặc dependency công khai sau khi Maven phân giải chúng.
+The Maven 3 Super POM declares the default repository for downloading dependencies and plugins. That is why a POM with only GAV coordinates can still use public plugins or dependencies once Maven resolves them.
 
-Nhưng:
+However:
 
-- `central` không phải `~/.m2/repository`. `central` là **repository từ xa**; `~/.m2/repository` là **repository cục bộ/cache** theo cấu hình Maven.
-- `settings.xml` có thể chứa `<mirrors>` chuyển yêu cầu tới repository proxy của tổ chức, dù effective POM còn hiển thị `central`.
-- Snapshot có thể bị vô hiệu trên cấu hình Central mặc định; muốn dùng snapshot phải có repository phù hợp và chính sách cho phép.
-- `<repositories>` phục vụ **dependency**, còn `<pluginRepositories>` phục vụ **plugin**. Repository upload sản phẩm dự án thuộc cấu hình phân phối khác, không phải tự động upload lên Central.
+- `central` is not `~/.m2/repository`. `central` is a **remote repository**; `~/.m2/repository` is the **local repository/cache** according to Maven's configuration.
+- `settings.xml` may contain `<mirrors>` that redirect requests to an organization's proxy repository, even though the effective POM still shows `central`.
+- Snapshots may be disabled in the default Central configuration; to use snapshots, you must have an appropriate repository and an enabled policy.
+- `<repositories>` serves **dependencies**, whereas `<pluginRepositories>` serves **plugins**. The repository for uploading project artifacts belongs to a different distribution configuration, not automatic uploads to Central.
 
-Không suy luận URL Maven vừa kết nối thực tế chỉ từ `repositories` trên effective POM; cần xem `settings.xml` hiệu lực và log phân giải artifact.
+Do not infer the actual URL Maven just connected to solely from `repositories` in the effective POM; inspect the effective `settings.xml` and the artifact resolution logs.
 
-### Những gì *có thể* khác theo bản Maven
+### What *Can* Differ Across Maven Versions
 
-Các phiên bản Maven Core có thể điều chỉnh Super POM, bao gồm một số mục `pluginManagement`, profile lịch sử cho release hoặc property mặc định. Ví dụ các bản Maven 3 có thể quản lý một số phiên bản plugin trong Super POM; **không nên ghi nhớ cứng plugin version trong một bài học nền tảng**. Dùng `mvn --version` và tài liệu của phiên bản Maven được sử dụng để đối chiếu.
+Maven Core versions may adjust the Super POM, including certain `pluginManagement` entries, historical release profiles, or default properties. For instance, Maven 3 versions may manage some plugin versions in the Super POM; **you should not hard-memorize plugin versions in a foundational lesson**. Use `mvn --version` and the documentation for the Maven version in use for reference.
 
-Một số giá trị nhìn như “mặc định Maven” lại được cung cấp bởi **model builder, lifecycle mapping hoặc plugin**, không nhất thiết là XML xuất hiện trong Super POM. Đó là điểm mấu chốt của phần tiếp theo.
+Some values that look like "Maven defaults" are actually supplied by the **model builder, lifecycle mapping, or plugins**, not necessarily as XML appearing in the Super POM. That is the key point of the next section.
 
-## 4. Nguồn của các giá trị mặc định: đừng quy hết về Super POM
+## 4. Sources of Default Values: Do Not Attribute Everything to the Super POM
 
-Để tìm đúng nguyên nhân của một hành vi, hãy xác định nó thuộc lớp nào.
+To find the exact cause of a behavior, identify which layer it belongs to.
 
-| Nguồn | Ví dụ | Cách nhận diện |
+| Source | Example | How to Identify |
 | --- | --- | --- |
-| **Super POM** | `repositories`/`pluginRepositories` mặc định, thư mục build, resources | Xem Super POM tương ứng và `help:effective-pom`. |
-| **Model Maven / POM descriptor** | `packaging` mặc định là `jar` nếu không khai báo | Xem POM reference và giá trị `project.packaging`. |
-| **Parent POM người dùng khai báo** | `maven.compiler.release`, `pluginManagement`, dependency versions | Xem `<parent>`, POM parent và effective POM. |
-| **POM hiện tại** | `<build><directory>build-output</directory>` | Tìm khai báo trực tiếp trong `pom.xml`. |
-| **Profile đang hoạt động** | Property, repository hoặc plugin tùy môi trường | Xem `help:active-profiles` và effective POM theo đúng lệnh chạy. |
-| **Packaging/lifecycle binding** | `jar:jar` gắn vào phase `package` đối với packaging `jar` | Kiểm tra packaging, tài liệu lifecycle binding và log plugin thực thi. |
-| **Plugin descriptor / plugin configuration** | Encoding, timeout, includes, tham số của compiler plugin | Xem tài liệu/`help:describe` cho đúng goal và phiên bản plugin. |
-| **`settings.xml`** | Mirror, proxy, repository credentials, profile bên ngoài | Xem `help:effective-settings`; xử lý bí mật cẩn thận. |
-| **Dòng lệnh và môi trường** | `-D...`, `-P...`, `-s ...`, `JAVA_HOME`, `mvnw` | Ghi lại invocation, active profiles, phiên bản Maven và Java. |
+| **Super POM** | Default `repositories`/`pluginRepositories`, build directories, resources | Inspect the corresponding Super POM and `help:effective-pom`. |
+| **Maven Model / POM descriptor** | Default `packaging` is `jar` if undeclared | Check the POM reference and the value of `project.packaging`. |
+| **User-declared Parent POM** | `maven.compiler.release`, `pluginManagement`, dependency versions | Inspect `<parent>`, the parent POM, and the effective POM. |
+| **Current POM** | `<build><directory>build-output</directory>` | Look up direct declarations in `pom.xml`. |
+| **Active Profiles** | Environment-specific properties, repositories, or plugins | Check `help:active-profiles` and the effective POM for the exact command run. |
+| **Packaging/lifecycle bindings** | `jar:jar` bound to the `package` phase for `jar` packaging | Check packaging, lifecycle binding docs, and plugin execution logs. |
+| **Plugin descriptor / plugin configuration** | Encoding, timeout, includes, compiler plugin parameters | Check docs/`help:describe` for the exact goal and plugin version. |
+| **`settings.xml`** | Mirrors, proxies, repository credentials, external profiles | Check `help:effective-settings`; handle secrets carefully. |
+| **Command line and environment** | `-D...`, `-P...`, `-s ...`, `JAVA_HOME`, `mvnw` | Record the invocation, active profiles, Maven version, and Java version. |
 
-### 4.1. `packaging=jar` không phải bằng chứng của một thẻ Super POM
+### 4.1. `packaging=jar` Is Not Proof of a Super POM Tag
 
-Với Maven POM 4.0.0, nếu không khai báo `<packaging>`, giá trị mặc định là **`jar`**. Điều này được quy định bởi mô hình Maven. Không cần tự tìm cho bằng được một dòng `<packaging>jar</packaging>` trong Super POM.
+In Maven POM 4.0.0, if `<packaging>` is omitted, the default value is **`jar`**. This is defined by the Maven model. There is no need to hunt for a `<packaging>jar</packaging>` line inside the Super POM.
 
-Tương tự, một số thông số mặc định của plugin không nhất thiết được lưu trong Super POM. Thí dụ `maven-compiler-plugin` có cấu hình `release`/`source`/`target` và phiên bản plugin cụ thể; nếu dự án không chốt phiên bản và mục tiêu Java, **đừng mặc định compiler sẽ nhắm Java 17** chỉ vì bạn đang chạy Maven bằng JDK 17.
+Similarly, several plugin default parameters are not necessarily stored in the Super POM. For example, `maven-compiler-plugin` has `release`/`source`/`target` settings and a specific plugin version; if a project does not pin the plugin version and Java target, **do not assume the compiler will target Java 17** just because you are running Maven with JDK 17.
 
-### 4.2. Packaging quyết định goal được gắn vào phase
+### 4.2. Packaging Determines Which Goals Are Bound to Phases
 
-Với dự án có `<packaging>jar</packaging>`, các binding mặc định thường bao gồm:
+For a project with `<packaging>jar</packaging>`, default bindings typically include:
 
-| Phase default lifecycle | Goal điển hình |
+| Default Lifecycle Phase | Typical Goal |
 | --- | --- |
 | `process-resources` | `maven-resources-plugin:resources` |
 | `compile` | `maven-compiler-plugin:compile` |
@@ -145,13 +145,13 @@ Với dự án có `<packaging>jar</packaging>`, các binding mặc định thư
 | `test` | `maven-surefire-plugin:test` |
 | `package` | `maven-jar-plugin:jar` |
 
-Các binding này gắn với **loại packaging/lifecycle mapping**, không phải suy ra chỉ từ `<build><plugins>` trong POM. Dự án `war` có goal đóng gói khác; dự án `pom` không đương nhiên tạo JAR ứng dụng. Plugin cấu hình thêm có thể làm thay đổi tập goal được chạy.
+These bindings belong to the **packaging type/lifecycle mapping**, rather than being inferred solely from `<build><plugins>` in the POM. A `war` project has a different packaging goal; a `pom` project does not automatically produce an application JAR. Additional configured plugins can alter the set of goals executed.
 
-**Phase và goal là hai khái niệm khác nhau:** `mvn package` đi qua các phase trước đó trong default lifecycle, còn `mvn jar:jar` là gọi trực tiếp goal đóng gói và không bảo đảm các bước biên dịch trước đó đã được chạy.
+**Phases and goals are two different concepts:** `mvn package` walks through the preceding phases in the default lifecycle, whereas `mvn jar:jar` invokes the packaging goal directly and does not guarantee that earlier compilation steps have run.
 
-### 4.3. Parent POM không giống Super POM
+### 4.3. A Parent POM Is Not the Same as the Super POM
 
-Một dự án có thể thêm:
+A project may add:
 
 ~~~xml
 <parent>
@@ -161,20 +161,20 @@ Một dự án có thể thêm:
 </parent>
 ~~~
 
-Đây là **parent POM do dự án chọn**. Maven cần resolve artifact parent này từ đường dẫn tương đối/repository theo quy tắc thích hợp. Nó có thể khai báo `properties`, `dependencyManagement` và `pluginManagement` mà POM con thừa kế.
+This is a **project-chosen parent POM**. Maven must resolve this parent artifact from a relative path or repository according to the appropriate rules. It can declare `properties`, `dependencyManagement`, and `pluginManagement` that the child POM inherits.
 
-Super POM thì do Maven cung cấp **ngầm định**, không cần resolve bằng tọa độ trên. Hai cơ chế có liên quan trong cây kế thừa nhưng không đồng nhất. Không phải dự án nào cũng có parent tự khai báo; **mọi dự án Maven 3 vẫn dựa trên Super POM**.
+The Super POM, by contrast, is provided **implicitly** by Maven and does not need to be resolved via the coordinates above. The two mechanisms are related within the inheritance tree, but they are not identical. Not every project has a user-declared parent; **every Maven 3 project still relies on the Super POM**.
 
-## 5. Thực hành A — POM tối thiểu để quan sát giá trị được thừa hưởng
+## 5. Practice A — Minimal POM to Observe Inherited Values
 
-Tạo thư mục `super-pom-demo` và chỉ một tệp `pom.xml`:
+Create a `super-pom-demo` directory with only a single `pom.xml` file:
 
 ~~~text
 super-pom-demo/
 └── pom.xml
 ~~~
 
-Nội dung `pom.xml` tối thiểu:
+Contents of the minimal `pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -188,9 +188,9 @@ Nội dung `pom.xml` tối thiểu:
 </project>
 ~~~
 
-Đây là POM hợp lệ để **quan sát model**. Nó không có lớp Java nên không dùng để minh họa một chương trình thực thi; đồng thời vì **chưa chỉ rõ cấu hình Java compiler**, không nên lấy `mvn package` trên POM tối thiểu này làm chuẩn bảo đảm build mã Java 17.
+This is a valid POM for **inspecting the model**. It contains no Java classes, so it is not used to demonstrate an executable program; furthermore, because **no Java compiler configuration is specified**, you should not treat `mvn package` on this minimal POM as a guarantee of building Java 17 code.
 
-Kiểm tra Maven/JDK đang được dùng tại terminal:
+Check the Maven/JDK currently in use in the terminal:
 
 ~~~bash
 mvn --version
@@ -198,16 +198,16 @@ java -version
 javac -version
 ~~~
 
-Chạy trong thư mục có `pom.xml`:
+Run inside the directory containing `pom.xml`:
 
 ~~~bash
 mvn validate
 mvn help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-`validate` kiểm tra tính cơ bản của project model; `help:effective-pom` ghi mô hình POM hiệu lực ra tệp `effective-pom.xml`. File này được yêu cầu tạo ở **thư mục hiện tại** nhờ `-Doutput=effective-pom.xml`; không cần giả định thư mục `target/` đã tồn tại.
+`validate` checks basic project model validity; `help:effective-pom` writes the effective POM model to `effective-pom.xml`. This file is instructed to be created in the **current directory** thanks to `-Doutput=effective-pom.xml`; there is no need to assume that `target/` already exists.
 
-Mở file đã sinh, tìm những nhóm sau:
+Open the generated file and locate the following sections:
 
 ~~~text
 <packaging>jar</packaging>
@@ -223,40 +223,40 @@ Mở file đã sinh, tìm những nhóm sau:
 <reporting>
 ~~~
 
-Các thẻ/đường dẫn được hiển thị có thể đã **được nội suy thành đường dẫn tuyệt đối** và không giống cú pháp biến `${project.basedir}` trong tài liệu Super POM. Không suy luận khác nhau về string hiển thị đồng nghĩa khác nhau về vị trí vật lý.
+The displayed tags/paths may have **been interpolated into absolute paths** and will not look like the `${project.basedir}` variable syntax shown in Super POM documentation. Do not infer that a difference in displayed string means a difference in physical location.
 
-Những câu hỏi cần trả lời sau khi xem:
+Questions to answer after inspecting it:
 
-1. Tại sao `packaging` có giá trị `jar` dù POM nguồn không viết thẻ này?
-2. Vì sao `build.directory` và `sourceDirectory` xuất hiện?
-3. Maven lấy URL `central` từ đâu?
-4. POM có parent do bạn khai báo không? Nếu không, vì sao effective POM vẫn có rất nhiều trường?
+1. Why does `packaging` have the value `jar` even though the source POM does not declare this tag?
+2. Why do `build.directory` and `sourceDirectory` appear?
+3. Where does Maven get the `central` URL?
+4. Does the POM have a parent you declared? If not, why does the effective POM still contain so many fields?
 
-**Không chỉnh sửa `effective-pom.xml` để thay cấu hình dự án.** Đây là báo cáo kết quả model, sẽ được tạo lại; nơi chỉnh là POM/parent/profile/settings thích hợp.
+**Do not edit `effective-pom.xml` to change project configuration.** It is a model output report that will be regenerated; the proper place to edit is the appropriate POM, parent, profile, or settings file.
 
-## 6. Truy vết nguồn bằng verbose effective POM
+## 6. Tracing Sources with the Verbose Effective POM
 
-Maven Help Plugin hỗ trợ in nhận xét về vị trí nguồn của các phần tử:
+The Maven Help Plugin supports printing comments about the source location of elements:
 
 ~~~bash
 mvn help:effective-pom -Dverbose=true -Doutput=effective-pom-verbose.xml
 ~~~
 
-Trong file xuất ra, plugin có thể đưa comment XML mô tả **nguồn gốc khai báo** của từng phần tử (POM hiện tại, parent hoặc nguồn model) theo khả năng của phiên bản plugin. Điều này đặc biệt có ích khi một giá trị như `<directory>` hoặc phiên bản plugin đã được định nghĩa trong parent mà người đọc không nhìn thấy.
+In the generated file, the plugin can insert XML comments describing the **origin of declaration** for each element (the current POM, parent, or model source) depending on the plugin version's capabilities. This is especially useful when a value such as `<directory>` or a plugin version was defined in a parent that the reader cannot immediately see.
 
-Để có kết quả dễ tái hiện hơn trong CI, có thể **chốt phiên bản Maven Help Plugin** được chọn thay vì phụ thuộc việc phân giải prefix `help`. Ví dụ lệnh dạng đầy đủ:
+For more reproducible results in CI, you can **pin the chosen Maven Help Plugin version** rather than relying on `help` prefix resolution. Example using the full coordinates:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-pom-verbose.xml
 ~~~
 
-Bản plugin `3.5.2` được dùng như ví dụ phiên bản cụ thể; việc tải plugin có thể cần mạng nếu cache chưa có. Khi cần kiểm tra một dự án sử dụng Maven 3 cũ, hãy xác minh phiên bản plugin Help tương thích.
+Plugin version `3.5.2` is used as a concrete version example; downloading the plugin may require network access if it is not yet cached. When inspecting a project using an older Maven 3 release, verify a compatible Help Plugin version.
 
-**Giới hạn:** Không phải mọi hành vi build đều hiện thành trường có comment chỉ rõ nguồn. Packaging lifecycle binding, plugin parameters, user properties và ảnh hưởng từ Maven settings có thể phải điều tra qua kênh khác. `help:effective-pom` là **mô hình cấu hình hiệu lực**, không phải transcript toàn bộ hoạt động Maven đã thực thi.
+**Limitation:** Not every build behavior appears as a field with a source-identifying comment. Packaging lifecycle bindings, plugin parameters, user properties, and effects from Maven settings may need to be investigated through other channels. `help:effective-pom` is the **effective configuration model**, not a transcript of all Maven runtime activity.
 
-## 7. Thực hành B — từ mặc định sang cấu hình Java 17 rõ ràng
+## 7. Practice B — From Defaults to Explicit Java 17 Configuration
 
-Bây giờ bổ sung lớp Java chạy được và cấu hình compiler vào cùng dự án. Cây thư mục:
+Now add a runnable Java class and compiler configuration to the same project. Directory tree:
 
 ~~~text
 super-pom-demo/
@@ -270,7 +270,7 @@ super-pom-demo/
                         └── App.java
 ~~~
 
-**Thay toàn bộ `pom.xml` tối thiểu ở bước A** bằng phiên bản đầy đủ:
+**Replace the entire minimal `pom.xml` from step A** with the complete version:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -299,9 +299,9 @@ super-pom-demo/
 </project>
 ~~~
 
-**Vì sao POM này vẫn không liệt kê thư mục nguồn, `jar`, repositories, mọi plugin?** Những mặc định còn phù hợp tiếp tục được Maven xử lý qua Super POM, model và binding. Người dùng chỉ khai báo **điều cần cố định**: release 17, UTF-8 và phiên bản compiler plugin.
+**Why does this POM still omit source directories, `jar`, repositories, and all other plugins?** Defaults that remain appropriate continue to be handled by Maven through the Super POM, model, and bindings. The user only declares **what needs to be pinned**: release 17, UTF-8, and the compiler plugin version.
 
-Tạo `src/main/java/org/example/learning/App.java`:
+Create `src/main/java/org/example/learning/App.java`:
 
 ~~~java
 package org.example.learning;
@@ -316,41 +316,41 @@ public final class App {
 }
 ~~~
 
-Đây là chương trình Java 17 độc lập. Tên file, package và tên class đều khớp nhau. Chạy:
+This is a standalone Java 17 program. The file name, package, and class name all match. Run:
 
 ~~~bash
 mvn clean package
 java -cp target/super-pom-demo-1.0-SNAPSHOT.jar org.example.learning.App
 ~~~
 
-**Stdout chính xác của lệnh Java thứ hai:**
+**Exact stdout of the second Java command:**
 
 ~~~text
 Super POM demo: 6
 ~~~
 
-Lệnh Maven thường in `BUILD SUCCESS` khi build thành công; log chi tiết có thể khác theo plugin và môi trường. JAR ở `target/super-pom-demo-1.0-SNAPSHOT.jar` là hệ quả của `packaging=jar` và `finalName` mặc định, còn nội dung bytecode được sinh nhờ compiler goal chạy qua lifecycle binding.
+The Maven command usually prints `BUILD SUCCESS` when the build succeeds; detailed logs may vary by plugin and environment. The JAR at `target/super-pom-demo-1.0-SNAPSHOT.jar` is the result of the default `packaging=jar` and `finalName`, while the bytecode contents are generated by the compiler goal running via lifecycle binding.
 
-Không sử dụng `java -jar` với ví dụ này: POM chưa cấu hình thuộc tính `Main-Class` trong manifest JAR. `java -cp ... org.example.learning.App` là cách chạy phù hợp.
+Do not use `java -jar` with this example: the POM has not configured a `Main-Class` attribute in the JAR manifest. `java -cp ... org.example.learning.App` is the appropriate way to run it.
 
-Muốn đối chiếu trực tiếp compiler Java với JDK, có thể thử riêng ở thư mục dự án (không dùng Maven):
+If you want to compare the Java compiler directly with the JDK, you can try compiling manually in the project directory (without Maven):
 
 ~~~bash
 javac --release 17 -d manual-classes src/main/java/org/example/learning/App.java
 java -cp manual-classes org.example.learning.App
 ~~~
 
-Stdout lệnh Java vẫn là:
+The stdout of the Java command is still:
 
 ~~~text
 Super POM demo: 6
 ~~~
 
-Lệnh `javac` là **cách biên dịch thủ công**, không chứng minh rằng Maven đã gọi cùng đúng tham số; để xem Maven thực sự gọi compiler plugin ra sao, kiểm tra POM, phiên bản plugin và log `mvn -X compile`. Thư mục `manual-classes` không phải `target/classes` mặc định của Maven.
+The `javac` command is a **manual compilation method** and does not prove that Maven passed the exact same arguments; to see how Maven actually invokes the compiler plugin, inspect the POM, the plugin version, and the `mvn -X compile` log. The `manual-classes` directory is not Maven's default `target/classes`.
 
-## 8. Thực hành C — ghi đè một mặc định có chủ đích
+## 8. Practice C — Deliberately Overriding a Default
 
-Giả sử bạn muốn output Maven trong `build-output` thay vì `target`. Trong `pom.xml` của bước B, **thay phần `<build>` cũ** bằng:
+Suppose you want Maven output inside `build-output` instead of `target`. In `pom.xml` from step B, **replace the old `<build>` section** with:
 
 ~~~xml
 <build>
@@ -365,16 +365,16 @@ Giả sử bạn muốn output Maven trong `build-output` thay vì `target`. Tro
 </build>
 ~~~
 
-Đây là **mảnh XML thay thế cho thẻ `<build>`**, không phải một POM XML độc lập. Đừng tạo hai thẻ `<build>` cấp dự án.
+This is a **replacement XML snippet for the `<build>` tag**, not a standalone POM XML. Do not create two project-level `<build>` tags.
 
-Sau đó:
+Then run:
 
 ~~~bash
 mvn clean package
 mvn help:evaluate -Dexpression=project.build.directory -q -DforceStdout
 ~~~
 
-Giá trị của `project.build.directory` sẽ trỏ tới `build-output` trong thư mục dự án (có thể hiển thị dạng đường dẫn tuyệt đối). Các đầu ra khác, khi còn dùng biến `${project.build.directory}`, cũng thay đổi theo, ví dụ:
+The value of `project.build.directory` will point to `build-output` in the project directory (possibly displayed as an absolute path). Other outputs, when still using `${project.build.directory}`, also change accordingly, for example:
 
 ~~~text
 build-output/
@@ -382,7 +382,7 @@ build-output/
 └── super-pom-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Cây trên tiếp tục là minh họa giản lược. Chạy ứng dụng theo đường dẫn **mới**:
+The tree above remains a simplified illustration. Run the application from the **new** path:
 
 ~~~bash
 java -cp build-output/super-pom-demo-1.0-SNAPSHOT.jar org.example.learning.App
@@ -394,13 +394,13 @@ java -cp build-output/super-pom-demo-1.0-SNAPSHOT.jar org.example.learning.App
 Super POM demo: 6
 ~~~
 
-`target` cũ từ bước trước có thể vẫn nằm trên đĩa vì bạn đã đổi `build.directory`. `mvn clean` trong cấu hình mới dọn output được cấu hình **hiện tại**, không có trách nhiệm rà quét tự động mọi thư mục build lịch sử. Nếu cần dọn `target` cũ, xác nhận đó là thư mục chỉ chứa output của dự án trước khi thao tác thủ công; không xóa mù.
+The old `target` from the previous step may still remain on disk because you changed `build.directory`. `mvn clean` under the new configuration cleans the **currently configured** output directory; it is not responsible for automatically scanning and deleting every historical build directory. If you need to remove the old `target`, verify that it only contains project outputs before removing it manually; do not delete blindly.
 
-Từ thí nghiệm này, hãy phân biệt: Super POM đặt mặc định, còn POM hiện tại có thể thay đổi nó; các giá trị phụ thuộc `project.build.directory` sẽ đi theo cấu hình hiệu lực.
+From this experiment, distinguish: the Super POM sets defaults, whereas the current POM can change them; values depending on `project.build.directory` follow the effective configuration.
 
-## 9. Parent POM và thứ tự cấu hình: ví dụ dễ kiểm chứng
+## 9. Parent POM and Configuration Order: An Easily Verifiable Example
 
-Trong dự án thật, parent POM thường quản lý phiên bản plugin và thuộc tính Java dùng chung. Ví dụ **tệp parent** ở `parent-demo/pom.xml`:
+In real projects, a parent POM typically manages shared plugin versions and Java properties. Example **parent file** at `parent-demo/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -432,7 +432,7 @@ Trong dự án thật, parent POM thường quản lý phiên bản plugin và t
 </project>
 ~~~
 
-**Tệp con** ở `parent-demo/child/pom.xml`:
+**Child file** at `parent-demo/child/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -451,9 +451,9 @@ Trong dự án thật, parent POM thường quản lý phiên bản plugin và t
 </project>
 ~~~
 
-Parent phải có `packaging=pom`. Child không khai báo `groupId`, `version` và thuộc tính compiler riêng nhưng có thể **kế thừa** chúng từ parent. Vì child đóng gói `jar`, compiler goal được lifecycle binding gọi, và phiên bản compiler plugin có thể được lấy từ `pluginManagement` kế thừa ở parent. `pluginManagement` **quản lý cấu hình/phiên bản**, không tự khiến mọi plugin trong danh sách chạy nếu không có binding/khai báo sử dụng tương ứng.
+The parent must have `packaging=pom`. The child does not declare its own `groupId`, `version`, or compiler properties, yet it can **inherit** them from the parent. Because the child uses `jar` packaging, the compiler goal is invoked by lifecycle binding, and the compiler plugin version can be picked up from the `pluginManagement` inherited from the parent. `pluginManagement` **manages configuration/versions**; it does not automatically cause every plugin in the list to run without a corresponding binding or usage declaration.
 
-Từ thư mục `parent-demo/child`, thử:
+From `parent-demo/child`, try:
 
 ~~~bash
 mvn help:evaluate -Dexpression=project.groupId -q -DforceStdout
@@ -462,7 +462,7 @@ mvn help:evaluate -Dexpression=maven.compiler.release -q -DforceStdout
 mvn help:effective-pom -Dverbose=true -Doutput=child-effective-pom.xml
 ~~~
 
-Kết quả các giá trị chính kỳ vọng lần lượt là:
+The expected results for the three main values are, respectively:
 
 ~~~text
 org.example.learning
@@ -470,9 +470,9 @@ org.example.learning
 17
 ~~~
 
-Đây là **ba giá trị từ ba invocation riêng**, không phải toàn bộ stdout gộp trong một lệnh. Mỗi dòng có thể có log khác nếu môi trường/plugin không dùng chế độ quiet như ví dụ.
+These are **three values from three separate invocations**, not combined stdout from a single command. Each line may contain different log output if the environment or plugin does not use quiet mode as in the example.
 
-Nếu thêm trong POM con:
+If you add to the child POM:
 
 ~~~xml
 <properties>
@@ -480,13 +480,13 @@ Nếu thêm trong POM con:
 </properties>
 ~~~
 
-thì property Java release do child khai báo thường thay property `17` của parent đối với model hiệu lực, **nhưng cần JDK hỗ trợ release 21 để build**. Đây chỉ là **mảnh XML minh họa** thêm vào cấp `project` của child; đừng áp dụng thay đổi đó trong ví dụ Java 17 nếu JDK máy bạn chưa đáp ứng.
+then the Java release property declared by the child typically replaces the parent's `17` in the effective model, **but building requires a JDK that supports release 21**. This is only an **illustrative XML snippet** added at the child's `project` level; do not apply that change in the Java 17 example if your local JDK does not support it.
 
-Đối với một dự án thật, các thành phần dependency management, plugin executions, resources và một số cấu trúc XML được **merge** theo khóa/cơ chế riêng; không phải chỉ “ghi đè cả thẻ”. Khi có bất ngờ, dùng `effective-pom` của đúng module để kiểm tra.
+For a real project, components such as dependency management, plugin executions, resources, and certain XML structures are **merged** by key or specific rules rather than simply "overwriting the whole tag." When surprised, use the `effective-pom` of the specific module to inspect.
 
-## 10. Profiles, properties và dòng lệnh tác động thế nào?
+## 10. How Do Profiles, Properties, and the Command Line Affect Behavior?
 
-POM hiệu lực phụ thuộc **bối cảnh chạy Maven**, không chỉ nội dung file. Ví dụ một profile trong `pom.xml`:
+The effective POM depends on the **Maven execution context**, not just file contents. Example of a profile in `pom.xml`:
 
 ~~~xml
 <profiles>
@@ -499,151 +499,151 @@ POM hiệu lực phụ thuộc **bối cảnh chạy Maven**, không chỉ nội
 </profiles>
 ~~~
 
-Đây là mảnh cấu hình đặt trực tiếp trong `<project>`, tách khỏi `<build>`. Khi kích hoạt:
+This is a configuration snippet placed directly inside `<project>`, separate from `<build>`. When activated:
 
 ~~~bash
 mvn -Pci help:evaluate -Dexpression=build.label -q -DforceStdout
 ~~~
 
-Giá trị `build.label` được profile `ci` cung cấp là:
+The `build.label` value provided by the `ci` profile is:
 
 ~~~text
 ci-run
 ~~~
 
-Nếu không kích hoạt profile và không có nguồn nào khác khai báo property đó, giá trị không được định nghĩa trong model. Nói “mặc định project luôn có `build.label`” là sai.
+If the profile is not activated and no other source declares that property, the value is undefined in the model. Saying "by default the project always has `build.label`" is incorrect.
 
-### Property interpolation
+### Property Interpolation
 
-Maven hỗ trợ một số nhóm biểu thức như:
+Maven supports several expression namespaces, such as:
 
-- `${project.version}`: lấy version của model dự án.
-- `${project.basedir}`: đường dẫn gốc dự án.
-- `${env.JAVA_HOME}`: giá trị biến môi trường khi được truy cập qua nhóm `env`.
-- `${java.home}`: Java system property của JVM chạy Maven.
-- `${my.property}`: property được khai báo ở `<properties>`/profile hoặc được cung cấp theo cách thích hợp.
+- `${project.version}`: retrieves the version of the project model.
+- `${project.basedir}`: the root directory path of the project.
+- `${env.JAVA_HOME}`: value of the environment variable when accessed via the `env` prefix.
+- `${java.home}`: Java system property of the JVM running Maven.
+- `${my.property}`: property declared in `<properties>`/profiles or supplied via an appropriate mechanism.
 
-Không nhầm **tên property** với một **trường model**. Ví dụ `-Dproject.build.directory=xyz` không phải cách có tính tổng quát được bảo đảm để ghi đè mọi trường `<build><directory>`; Maven xử lý biểu thức, user properties và cấu hình plugin theo cơ chế tương ứng. Muốn thay thư mục build một cách rõ ràng, nên cấu hình `<build><directory>...</directory>` hoặc một property tự định nghĩa được tham chiếu hợp lệ.
+Do not confuse a **property name** with a **model field**. For instance, `-Dproject.build.directory=xyz` is not a generally guaranteed way to override every `<build><directory>` field; Maven processes expressions, user properties, and plugin configurations according to their respective mechanisms. To change the build directory cleanly, configure `<build><directory>...</directory>` or a custom property that is properly referenced.
 
-Lệnh `-Dkey=value` có thể cung cấp user property; `-Pprofile-id` kích hoạt profile; `-s path/to/settings.xml` chọn user settings thay vì mặc định; Maven Wrapper `./mvnw` có thể chọn bản Maven khác với lệnh `mvn` toàn cục. **Lệnh thực tế** là một phần của việc giải thích nguồn mặc định.
+The flag `-Dkey=value` can supply a user property; `-Pprofile-id` activates a profile; `-s path/to/settings.xml` selects a user settings file instead of the default; Maven Wrapper `./mvnw` may select a different Maven version than the global `mvn` command. The **actual command invoked** is part of explaining the source of defaults.
 
-### `settings.xml` không phải POM parent
+### `settings.xml` Is Not a Parent POM
 
-Hai vị trí settings thường gặp là:
+Two common settings locations are:
 
 ~~~text
 <MAVEN_HOME>/conf/settings.xml
 ~/.m2/settings.xml
 ~~~
 
-Tùy cài đặt, hệ điều hành và cách gọi Maven, đường dẫn thực tế có thể khác; đây là hai vị trí điển hình cho *global settings* và *user settings*. Settings có thể cung cấp:
+Depending on the installation, operating system, and how Maven is invoked, the actual paths may differ; these are the two typical locations for *global settings* and *user settings*. Settings can provide:
 
-- `mirrors`, ví dụ repository proxy nội bộ thay vì truy cập Central trực tiếp.
-- `proxies` cho kết nối mạng.
-- `servers` chứa thông tin xác thực cho repository.
-- `profiles`/`activeProfiles` với các property và repository theo môi trường.
-- `localRepository` nếu không dùng vị trí cache mặc định.
+- `mirrors`, such as an internal proxy repository instead of connecting directly to Central.
+- `proxies` for network connections.
+- `servers` containing authentication credentials for repositories.
+- `profiles`/`activeProfiles` with environment-specific properties and repositories.
+- `localRepository` if not using the default cache location.
 
-Dùng:
+Use:
 
 ~~~bash
 mvn help:effective-settings
 mvn help:active-profiles
 ~~~
 
-**Cảnh báo bảo mật:** `settings.xml` hoặc đầu ra của `effective-settings` có thể liên quan tới thông tin môi trường và credential; tùy plugin/phiên bản, một số giá trị được che nhưng không nên mặc định mọi bí mật luôn được xử lý an toàn. Đừng tải file, log debug hay output chứa token/password lên nơi công cộng. Chỉ chia sẻ phần đã rà soát và ẩn thông tin nhạy cảm.
+**Security warning:** `settings.xml` or the output of `effective-settings` may involve environment details and credentials; depending on the plugin/version, some values may be masked, but you should not assume all secrets are always handled safely. Do not upload files, debug logs, or outputs containing tokens/passwords to public places. Share only what has been reviewed and redacted of sensitive information.
 
-## 11. Khi POM hiệu lực và hành vi thực tế khác nhau
+## 11. When the Effective POM and Actual Behavior Differ
 
-Giả sử chạy:
+Suppose you run:
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-và nhìn thấy `https://repo.maven.apache.org/maven2` ở `repositories`. Nhưng log Maven lại báo tải dependency từ một mirror nội bộ. Không có mâu thuẫn: **mô hình POM chứa repository logic**, còn mirror được áp dụng ở lớp repository resolution từ settings.
+and see `https://repo.maven.apache.org/maven2` under `repositories`. Yet the Maven log reports downloading dependencies from an internal mirror. There is no contradiction: **the POM model contains the logical repository**, while mirrors are applied at the repository resolution layer from settings.
 
-Tương tự, bạn có thể thấy cấu hình compiler plugin trong `effective-pom.xml` nhưng khi chạy `mvn package` lỗi:
+Similarly, you might see compiler plugin configuration in `effective-pom.xml`, yet running `mvn package` fails with:
 
 ~~~text
 release version 17 not supported
 ~~~
 
-Lỗi này thường liên quan **JDK/compiler thực thi** không hỗ trợ `--release 17` hoặc cấu hình compiler/toolchain khác với kỳ vọng, chứ không phải Super POM “đã biến Java thành phiên bản 17”. Hãy so sánh `mvn --version`, `javac -version`, POM hiệu lực và toolchains nếu có.
+This error usually relates to the **executing JDK/compiler** not supporting `--release 17` or a compiler/toolchain configuration differing from expectations, rather than the Super POM "turning Java into version 17." Compare `mvn --version`, `javac -version`, the effective POM, and toolchains if configured.
 
-Hay `mvn package` tạo JAR dù POM không có `maven-jar-plugin` trong `<build><plugins>` do **packaging binding**. Ngược lại, khai báo `pluginManagement` chưa chắc khiến goal chạy nếu không có binding hoặc execution được kích hoạt.
+Or `mvn package` produces a JAR even though the POM has no `maven-jar-plugin` in `<build><plugins>` due to **packaging bindings**. Conversely, declaring `pluginManagement` does not guarantee a goal will run unless there is a binding or an activated execution.
 
-Một cách phân tích hệ thống:
+A systematic way to analyze:
 
 ~~~text
-Giá trị/hành vi bất ngờ
+Unexpected value or behavior
         ↓
-Đọc POM hiện tại, <parent> và profile
+Read the current POM, <parent>, and profiles
         ↓
-Xem effective POM + verbose origin
+Inspect effective POM + verbose origins
         ↓
-Xem packaging và các goal thực sự chạy trong log
+Inspect packaging and the goals actually executed in the logs
         ↓
-Kiểm tra effective settings, mirror, Java/Maven version
+Check effective settings, mirrors, Java/Maven versions
         ↓
-Xác định đúng nơi sửa, rồi chạy lại để kiểm chứng
+Identify the right layer to fix, then re-run to verify
 ~~~
 
-Không sửa ngay `~/.m2/repository` hoặc xóa cache vì thấy phiên bản plugin lạ. Trước tiên phải xác định nguồn resolution và plugin version đó.
+Do not immediately edit `~/.m2/repository` or delete the cache when you see an unfamiliar plugin version. First determine the source of resolution and that plugin version.
 
-## 12. Lệnh chẩn đoán quan trọng
+## 12. Essential Diagnostic Commands
 
-| Lệnh | Trả lời câu hỏi | Lưu ý |
+| Command | Question Answered | Notes |
 | --- | --- | --- |
-| `mvn --version` | Maven và JVM nào đang chạy lệnh? | Đặc biệt quan trọng nếu có Maven Wrapper/IDE/CI. |
-| `mvn help:effective-pom` | Model POM hợp nhất hiện tại ra sao? | Kế thừa, profile đang hoạt động và interpolation. |
-| `mvn help:effective-pom -Dverbose=true` | Những khai báo có nguồn từ đâu? | Comment nguồn tùy phiên bản plugin; không thay được log. |
-| `mvn help:evaluate -Dexpression=project.packaging -q -DforceStdout` | Packaging hiệu lực là gì? | Với POM không khai báo packaging, thường nhận `jar`. |
-| `mvn help:evaluate -Dexpression=project.build.directory -q -DforceStdout` | Output directory đã resolve là gì? | Thường `target` hoặc đường dẫn đã override. |
-| `mvn help:active-profiles` | Profile nào đang active? | Profile là nguyên nhân phổ biến của khác biệt môi trường. |
-| `mvn help:effective-settings` | Settings được Maven tính toán như thế nào? | Không chia sẻ công khai trước khi kiểm tra thông tin nhạy cảm. |
-| `mvn -X package` | Maven thực thi những goal nào và dùng môi trường gì? | Log dài; xem cả lỗi và tránh lộ thông tin hệ thống. |
-| `mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin -Ddetail` | Plugin cung cấp goal/parameter nào? | Có thể cần plugin Help hoặc plugin đích được tải vào cache. |
+| `mvn --version` | Which Maven and JVM are running the command? | Especially important with Maven Wrapper/IDE/CI. |
+| `mvn help:effective-pom` | What does the merged POM model look like right now? | Inheritance, active profiles, and interpolation. |
+| `mvn help:effective-pom -Dverbose=true` | Where do these declarations originate? | Origin comments depend on plugin version; does not replace logs. |
+| `mvn help:evaluate -Dexpression=project.packaging -q -DforceStdout` | What is the effective packaging? | For a POM without declared packaging, typically yields `jar`. |
+| `mvn help:evaluate -Dexpression=project.build.directory -q -DforceStdout` | What is the resolved output directory? | Typically `target` or an overridden path. |
+| `mvn help:active-profiles` | Which profiles are active? | Profiles are a common cause of environment differences. |
+| `mvn help:effective-settings` | How does Maven compute settings? | Do not share publicly before checking for sensitive data. |
+| `mvn -X package` | Which goals does Maven execute and in what environment? | Verbose log; inspect errors and avoid exposing system info. |
+| `mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin -Ddetail` | Which goals/parameters does the plugin provide? | May require Help Plugin or target plugin to be cached. |
 
-Nếu một lệnh `help` thất bại khi không có mạng, có thể do Maven Help Plugin chưa được cache, proxy/mirror thiếu cấu hình, hoặc repository không truy cập được. Đây không phải bằng chứng rằng project không kế thừa Super POM.
+If a `help` command fails offline, it may be because the Maven Help Plugin is not cached, proxy/mirror configuration is missing, or the repository is unreachable. This is not evidence that the project does not inherit the Super POM.
 
-## 13. Những lỗi hiểu nhầm phổ biến
+## 13. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách hiểu/kiểm tra đúng |
+| Misconception | Why It Is Wrong | Correct Understanding / Verification |
 | --- | --- | --- |
-| “Không có `<parent>` nên không dùng Super POM.” | Super POM được Maven 3 đưa vào model ngầm định. | Xem effective POM trên một dự án tối thiểu. |
-| “Mọi mặc định đều từ Super POM.” | Model builder, packaging lifecycle và plugin cũng có mặc định riêng. | Phân nhóm nguồn trước khi suy luận. |
-| “`modelVersion=4.0.0` nghĩa là tôi đang chạy Maven 4.” | Đây là phiên bản mô hình POM XML. | Dùng `mvn --version`. |
-| “POM không viết `<packaging>` thì Maven không biết tạo gì.” | Mặc định của model là `jar`. | `help:evaluate` với `project.packaging`. |
-| “Thấy `central` trong effective POM thì Maven phải kết nối trực tiếp Central.” | Mirror/proxy trong settings có thể chuyển endpoint thực tế. | So effective settings và log phân giải. |
-| “`pluginManagement` làm mọi plugin chạy.” | Đây là nơi quản lý cấu hình/phiên bản; cần binding hoặc invocation phù hợp. | Xem packaging, execution và log. |
-| “Dùng JDK 17 thì compiler mặc định luôn build bytecode Java 17.” | Target Java do compiler plugin/configuration/toolchain quyết định. | Khai báo `maven.compiler.release=17` và plugin tương thích. |
-| “`mvn clean` dọn toàn bộ file sinh ra bởi mọi cấu hình cũ.” | Clean gắn với output directory hiện tại và plugin config. | Kiểm tra đường dẫn hiệu lực trước khi xóa file. |
-| “Có `src/main/resources` nên luôn copy resource vào mọi artifact.” | Plugin/resources phase và packaging mới quyết định sản phẩm. | Xem `target/classes` và nội dung JAR. |
-| “Sửa `effective-pom.xml` sẽ thay build.” | Đây chỉ là đầu ra để xem model. | Sửa đúng POM/parent/profile/settings. |
-| “POM trong IDE giống terminal nên kết quả chắc chắn giống.” | IDE, CLI hoặc CI có thể dùng JDK/Maven/settings/profile khác. | Ghi nhận chính xác môi trường và invocation. |
-| “Cùng một project mà plugin version phải giống mọi máy.” | Super POM, Maven Core, parent, profile và version resolution có thể khác. | Chốt plugin version quan trọng và kiểm tra effective POM/log. |
+| "There is no `<parent>`, so the Super POM is not used." | Maven 3 incorporates the Super POM into the model implicitly. | Inspect the effective POM on a minimal project. |
+| "Every default comes from the Super POM." | The model builder, packaging lifecycle, and plugins also have their own defaults. | Categorize the source before drawing conclusions. |
+| "`modelVersion=4.0.0` means I am running Maven 4." | That is the POM XML model version. | Use `mvn --version`. |
+| "A POM without `<packaging>` doesn't tell Maven what to build." | The model default is `jar`. | Run `help:evaluate` for `project.packaging`. |
+| "Seeing `central` in the effective POM means Maven must connect directly to Central." | Mirrors/proxies in settings can redirect the actual endpoint. | Compare effective settings and resolution logs. |
+| "`pluginManagement` makes all plugins run." | It manages configuration/versions; an appropriate binding or invocation is needed. | Check packaging, executions, and logs. |
+| "Using JDK 17 means the compiler always builds Java 17 bytecode by default." | The Java target is determined by the compiler plugin/configuration/toolchain. | Declare `maven.compiler.release=17` and a compatible plugin. |
+| "`mvn clean` deletes all files generated by every old configuration." | Clean applies to the current output directory and plugin config. | Verify the effective path before deleting files. |
+| "Having `src/main/resources` always copies resources into every artifact." | The resources plugin/phase and packaging determine the artifact contents. | Check `target/classes` and JAR contents. |
+| "Editing `effective-pom.xml` changes the build." | It is only an output for viewing the model. | Edit the proper POM/parent/profile/settings. |
+| "The POM in the IDE matches the terminal, so results must be identical." | IDE, CLI, or CI may use different JDK/Maven/settings/profiles. | Record the exact environment and invocation. |
+| "The same project must have the same plugin versions on every machine." | Super POM, Maven Core, parent, profiles, and version resolution may differ. | Pin critical plugin versions and check effective POM/logs. |
 
-## 14. Bài thực hành tự kiểm tra
+## 14. Self-Check Practice Exercises
 
-Thực hiện đúng thứ tự, không cần repository ngoài dự án demo:
+Follow in order; no repositories outside the demo project are needed:
 
-1. Tạo POM tối thiểu `super-pom-demo` ở mục 5; chạy `mvn validate` và `mvn help:effective-pom`. Ghi lại `packaging`, `repositories`, `build.directory`, `sourceDirectory`.
-2. Bật `-Dverbose=true` khi chạy Help Plugin; so sánh những giá trị do file POM nguồn khai báo và những giá trị nhận từ model/kế thừa.
-3. Thay POM như mục 7, tạo `App.java` và chạy `mvn clean package` cùng `java -cp ... org.example.learning.App`. Đối chiếu chính xác chuỗi `Super POM demo: 6`.
-4. Đổi `build.directory` thành `build-output`, chạy build, kiểm tra JAR mới ở thư mục mới. Giải thích tại sao file trong `target` cũ không nhất thiết tự mất.
-5. Dùng `help:evaluate` để tìm `project.packaging` và `project.build.directory`. Nêu một giá trị đến từ model default và một giá trị đến từ override POM.
-6. Đọc ví dụ parent/child ở mục 9 và giải thích vì sao `maven.compiler.release` được kế thừa dù POM con không khai báo trực tiếp.
-7. Nếu môi trường có mirror, kiểm tra sự khác nhau giữa repository trong effective POM và địa chỉ thực tế trong log (không đăng nội dung settings nhạy cảm).
-8. Trả lời: tại sao Java 17 cần được chốt chủ đích? Vì sao `mvn package` có thể tạo JAR mà bạn không viết `jar:jar` trong POM? Và vì sao Super POM không thay thế được thông tin từ `settings.xml`?
+1. Create the minimal `super-pom-demo` POM in section 5; run `mvn validate` and `mvn help:effective-pom`. Record `packaging`, `repositories`, `build.directory`, and `sourceDirectory`.
+2. Enable `-Dverbose=true` when running the Help Plugin; compare the values declared in the source POM file against those inherited from the model/inheritance.
+3. Replace the POM as in section 7, create `App.java`, and run `mvn clean package` followed by `java -cp ... org.example.learning.App`. Verify the exact string `Super POM demo: 6`.
+4. Change `build.directory` to `build-output`, run the build, and check the new JAR in the new directory. Explain why files in the old `target` do not necessarily disappear automatically.
+5. Use `help:evaluate` to inspect `project.packaging` and `project.build.directory`. Name one value coming from model defaults and one value coming from a POM override.
+6. Read the parent/child example in section 9 and explain why `maven.compiler.release` is inherited even though the child POM does not declare it directly.
+7. If your environment uses a mirror, inspect the difference between the repository in the effective POM and the actual address in the logs (do not publish sensitive settings contents).
+8. Answer: why should Java 17 be pinned intentionally? Why can `mvn package` produce a JAR without writing `jar:jar` in the POM? And why can the Super POM not replace information from `settings.xml`?
 
-### Ghi nhớ cuối bài
+### Key Takeaways
 
-**Super POM cung cấp cấu hình nền** để nhiều dự án Maven có thể bắt đầu bằng POM rất ngắn. Nhưng “mặc định Maven” là kết quả của **nhiều lớp có vai trò khác nhau**: model POM, chuỗi kế thừa, profile, plugin/lifecycle binding, settings, lệnh gọi và môi trường.
+**The Super POM provides baseline configuration** so many Maven projects can start with a very short POM. However, "Maven defaults" are the result of **multiple layers with distinct roles**: the POM model, inheritance chain, profiles, plugin/lifecycle bindings, settings, command invocation, and environment.
 
-Khi có hành vi không như mong đợi, hãy dùng nguyên tắc: **tìm giá trị hiệu lực → xác định nguồn cung cấp → đối chiếu goal và môi trường thực thi → sửa đúng lớp cấu hình**. `mvn help:effective-pom` là công cụ trọng tâm để bắt đầu, không phải lời giải duy nhất cho mọi khác biệt.
+When behavior is unexpected, follow the principle: **find the effective value → identify its source → cross-check executed goals and environment → fix the right configuration layer**. `mvn help:effective-pom` is a central starting tool, not the sole answer for every discrepancy.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - Apache Maven — Introduction to the POM: https://maven.apache.org/guides/introduction/introduction-to-the-pom.html
 - Apache Maven — POM Reference (Super POM, inheritance, packaging): https://maven.apache.org/pom.html

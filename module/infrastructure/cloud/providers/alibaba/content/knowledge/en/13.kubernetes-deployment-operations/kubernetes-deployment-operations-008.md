@@ -1,96 +1,96 @@
-# Triển khai cấu hình và bí mật cho workload Kubernetes trên Alibaba Cloud ACK
+# Managing Configuration and Secrets for Kubernetes Workloads on Alibaba Cloud ACK
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong chương **Triển khai và vận hành Kubernetes** của module **CLOUD_PROVIDERS_ALIBABA**, các ứng dụng thường chạy dưới dạng Deployment, StatefulSet, Job hoặc CronJob trên **Container Service for Kubernetes (ACK)**. Một ứng dụng Spring Boot có thể cần địa chỉ ApsaraDB RDS, tên bucket OSS, endpoint nội bộ, ngưỡng timeout, feature flags và mật khẩu database. Nếu đóng tất cả vào image, mỗi lần chỉnh cấu hình phải build lại image; nếu đưa tất cả vào ConfigMap thì vô tình làm lộ thông tin nhạy cảm.
+In the **Kubernetes Deployment and Operations** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, applications typically run as Deployments, StatefulSets, Jobs, or CronJobs on **Container Service for Kubernetes (ACK)**. A Spring Boot application may require an ApsaraDB RDS address, OSS bucket name, internal endpoints, timeouts, feature flags, and database passwords. Baking everything into the container image forces a rebuild on every config tweak; dumping everything into a ConfigMap risks exposing sensitive credentials.
 
-Kubernetes tách cấu hình khỏi container image bằng các tài nguyên như **ConfigMap** và **Secret**, sau đó đưa giá trị vào Pod qua **environment variables**, **files/volumes** hoặc cơ chế tích hợp với hệ thống quản lý bí mật. Alibaba Cloud bổ sung bối cảnh vận hành qua **ACK**, **Resource Access Management (RAM)**, **Key Management Service (KMS)** và các phương án Secret Manager/integration tùy phiên bản, region và điều kiện sản phẩm.
+Kubernetes separates configuration from container images using resources like **ConfigMap** and **Secret**, injecting values into Pods via **environment variables**, **files/volumes**, or secret-management integrations. Alibaba Cloud complements this operational model with **ACK**, **Resource Access Management (RAM)**, **Key Management Service (KMS)**, and Secrets Manager integrations depending on version, region, and product support.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-1. Phân loại dữ liệu nên nằm trong image, ConfigMap, Secret, Secret Manager hoặc trong hệ thống dữ liệu nghiệp vụ.
-2. Hiểu cách ConfigMap/Secret được tạo, đặt tên, giới hạn theo namespace và tham chiếu trong Deployment/Pod.
-3. Triển khai cấu hình dạng **env**, **envFrom**, **valueFrom**, **ConfigMap volume**, **Secret volume** và **projected volume**.
-4. Giải thích tác động của thay đổi cấu hình: vì sao env không tự cập nhật, volume có thể cập nhật có độ trễ và **subPath** có ngoại lệ.
-5. Bảo vệ Secret bằng RBAC, phân quyền cloud, mã hóa khi lưu trữ, quản lý khóa, giới hạn Pod/namespace và kiểm soát log.
-6. Thiết kế quy trình **secret rotation**, rollout, kiểm tra ứng dụng đã nhận phiên bản mới và rollback.
-7. So sánh Secret nội bộ Kubernetes với cách đồng bộ/mount bí mật từ KMS hoặc kho bí mật bên ngoài khi ACK hỗ trợ.
-8. Vận hành cấu hình qua CI/CD, Helm, Kustomize hoặc GitOps mà không commit plaintext secret.
-9. Chẩn đoán lỗi Pod do thiếu key, sai namespace, quyền volume, cấu hình ứng dụng và token hết hạn.
-10. Thực hành với workload Spring Boot kết nối database/OSS, dùng config không nhạy cảm và credentials tách riêng.
+1. Classify data that belongs in images, ConfigMaps, Secrets, external secret managers, or business data stores.
+2. Understand how ConfigMaps and Secrets are created, named, namespace-scoped, and referenced in Deployments/Pods.
+3. Inject configuration via **env**, **envFrom**, **valueFrom**, **ConfigMap volumes**, **Secret volumes**, and **projected volumes**.
+4. Explain configuration update behavior: why env vars do not auto-refresh, why volumes update with latency, and the **`subPath`** exception.
+5. Protect Secrets using RBAC, cloud permissions, encryption at rest, key management, Pod/namespace boundaries, and log hygiene.
+6. Design workflows for **secret rotation**, rollouts, verifying apps pick up new values, and rollbacks.
+7. Compare native Kubernetes Secrets against syncing/mounting secrets from KMS or external secret stores when supported by ACK.
+8. Operate config via CI/CD, Helm, Kustomize, or GitOps without committing plaintext secrets.
+9. Diagnose Pod failures caused by missing keys, wrong namespaces, file permissions, app config issues, and expired tokens.
+10. Practice with a Spring Boot workload connecting to a database/OSS using non-sensitive config and separated credentials.
 
-**Phạm vi:** Các mẫu YAML dùng Kubernetes API ổn định phổ biến; tính năng ACK/KMS, tên add-on, cách tích hợp, quota và chi phí cần xác nhận theo **phiên bản ACK, region, loại cluster và tài khoản** tại thời điểm triển khai. Ví dụ không chứa credential thật và không được xem là cấu hình production có thể áp dụng nguyên trạng.
+**Scope:** YAML examples use standard stable Kubernetes APIs; ACK/KMS features, add-on names, integrations, quotas, and costs must be verified for your **ACK version, region, cluster type, and account** at deployment time. Examples contain no real credentials and are not drop-in production configs.
 
-## 2. Tại sao cấu hình phải tách khỏi image?
+## 2. Why Separate Configuration from Images?
 
-Image nên chứa **code, runtime và dependency** được phát hành bất biến; môi trường triển khai cung cấp thông tin thay đổi theo nơi chạy.
+Images should package immutable **code, runtime, and dependencies**, while each deployment environment supplies environment-specific parameters.
 
-| Loại dữ liệu | Ví dụ | Nơi lưu phù hợp | Lý do |
-| --- | --- | --- | --- |
-| Giá trị build bất biến | JAR, thư viện, cấu hình mặc định không nhạy cảm | Image | Tái lập được |
-| Cấu hình triển khai không bí mật | Log level, timeout, feature flags, tên endpoint nội bộ | ConfigMap hoặc cấu hình triển khai | Thay đổi theo môi trường |
-| Thông tin xác thực | DB password, API key, token ký, private key | Secret hoặc kho bí mật được quản lý | Cần hạn chế đọc, rotate và audit |
-| Credential tạm cho dịch vụ cloud | Quyền truy cập OSS qua workload identity | RAM role/RRSA nếu hỗ trợ | Hạn chế AccessKey dài hạn |
-| Dữ liệu nghiệp vụ | Hồ sơ người dùng, giao dịch, cấu hình tenant lớn | Database/OSS hoặc dịch vụ phù hợp | Không phải config tĩnh của Pod |
-| Chứng thư công khai | CA bundle/public certificate | ConfigMap hoặc cơ chế trust quản trị | Không cần coi mọi certificate là secret |
-| TLS private key | Key ký TLS | Secret kiểu TLS hoặc external secret manager | Mất key gây sự cố nghiêm trọng |
+| Data Category | Examples | Suitable Storage | Reason |
+|---|---|---|---|
+| Immutable build artifacts | JAR, libraries, non-sensitive defaults | Container image | Reproducible builds |
+| Non-secret deployment config | Log level, timeouts, feature flags, internal endpoint names | ConfigMap or deployment config | Varies per environment |
+| Authentication credentials | DB passwords, API keys, signing tokens, private keys | Secret or managed secret store | Requires strict read controls, rotation, and audit |
+| Temporary cloud service credentials | OSS access via workload identity | RAM role / RRSA where supported | Eliminates long-lived AccessKeys |
+| Business data | User profiles, orders, large tenant configs | Database / OSS / business service | Not static Pod configuration |
+| Public certificates | CA bundles / public certificates | ConfigMap or managed trust store | Not all certificates are secrets |
+| TLS private keys | TLS signing keys | TLS Secret or external secret manager | Key leakage causes severe compromise |
 
-Tách cấu hình giúp dùng **một image digest** cho dev, staging và production, nhưng cần kiểm soát không cho môi trường staging đọc credential production. Cùng một image không có nghĩa mọi môi trường có cùng quyền.
+Separating config lets you promote **one immutable image digest** across dev, staging, and production while preventing staging from reading production credentials. Running the same image does not grant every environment the same permissions.
 
-### 2.1. Những câu hỏi cần tự hỏi trước khi lưu một giá trị
+### 2.1. Questions to Ask Before Storing Any Value
 
-- Ai cần đọc giá trị: ứng dụng, operator, CI, node hay toàn bộ namespace?
-- Nếu lộ giá trị, kẻ tấn công có thể làm gì?
-- Giá trị có cần đổi nóng không? Ứng dụng có đọc lại được không?
-- Có hạn sử dụng/rotation không?
-- Kích thước và tần suất cập nhật có phù hợp ConfigMap/Secret không?
-- Cần version, audit, rollback và quy trình phê duyệt ra sao?
-- Có thể dùng RAM role/identity thay cho lưu token tĩnh không?
+- Who needs to read it: the app, operators, CI, nodes, or the entire namespace?
+- If leaked, what could an attacker do?
+- Does it need hot reloading, and can the app reload it?
+- Does it have an expiry or rotation policy?
+- Do its size and update frequency fit ConfigMap/Secret limits?
+- What versioning, auditing, rollback, and approval rules apply?
+- Can a RAM role/workload identity replace static tokens?
 
-**Không dùng ConfigMap cho mật khẩu chỉ vì nó dễ tạo. Không dùng Secret làm kho chứa file lớn hoặc database ứng dụng.**
+**Never put passwords in a ConfigMap just because it is convenient. Never abuse Secrets as a blob store for large files or application databases.**
 
-## 3. Tổng quan ConfigMap và Secret
+## 3. ConfigMap and Secret Overview
 
-**ConfigMap** lưu các cặp key/value cho dữ liệu **không nhạy cảm**. Các giá trị có thể là chuỗi đơn hoặc nội dung file cấu hình dưới một key.
+**ConfigMaps** store key/value pairs for **non-sensitive** data—either single strings or full configuration file contents under a key.
 
-**Secret** có API gần giống nhưng dành cho dữ liệu nhạy cảm. Kubernetes hỗ trợ những kiểu Secret khác nhau, ví dụ **Opaque**, **kubernetes.io/tls** và **kubernetes.io/dockerconfigjson**.
+**Secrets** share a similar API shape but are intended for sensitive data. Kubernetes supports multiple Secret types, such as **Opaque**, **`kubernetes.io/tls`**, and **`kubernetes.io/dockerconfigjson`**.
 
-| Thuộc tính | ConfigMap | Secret |
-| --- | --- | --- |
-| Mục đích | Cấu hình không bí mật | Credential, token, private key |
-| Phạm vi | Namespaced | Namespaced |
-| Dữ liệu thường dùng | data, binaryData | data, stringData khi ghi |
-| Giá trị dạng data | Chuỗi UTF-8 | Base64 trong biểu diễn API YAML/JSON |
-| Có thể đưa vào env? | Có | Có |
-| Có thể mount thành file? | Có | Có |
-| Tự cập nhật env trong container đang chạy? | Không | Không |
-| Volume có thể nhận cập nhật? | Có độ trễ với điều kiện hỗ trợ | Có độ trễ với điều kiện hỗ trợ |
-| Tự động mã hóa toàn vẹn khi lưu? | Không có bảo đảm đó | Không mặc định chỉ vì là Secret |
-| Cần Kubernetes RBAC? | Có | Đặc biệt chặt |
-| Dung lượng phù hợp | Nhỏ; ConfigMap thông thường tối đa 1 MiB | Nhỏ; một Secret thông thường tối đa 1 MiB |
+| Property | ConfigMap | Secret |
+|---|---|---|
+| Purpose | Non-secret configuration | Credentials, tokens, private keys |
+| Scope | Namespaced | Namespaced |
+| Data fields | `data`, `binaryData` | `data`, `stringData` (on write) |
+| Format in `data` | UTF-8 strings | Base64-encoded in API YAML/JSON |
+| Injectable as env vars? | Yes | Yes |
+| Mountable as files? | Yes | Yes |
+| Auto-updates env in running containers? | No | No |
+| Volume receives updates? | With delay under supported setups | With delay under supported setups |
+| Automatically encrypted strongly at rest? | No such guarantee | Not by default solely from being a Secret |
+| Requires Kubernetes RBAC? | Yes | Especially strict |
+| Recommended size | Small; typically max 1 MiB | Small; typically max 1 MiB |
 
-### 3.1. Secret không đồng nghĩa dữ liệu đã được bảo vệ tuyệt đối
+### 3.1. Secret Does Not Automatically Mean Fully Protected
 
-**data** trong Secret manifest là **base64**, không phải thuật toán mã hóa. Người có thể đọc Secret value thường giải mã được nội dung. Kubernetes Secret cần nhiều lớp bảo vệ:
+**`data`** in a Secret manifest uses **Base64**, not encryption. Anyone authorized to read the Secret value can easily decode it. Kubernetes Secrets require defense in depth:
 
-- Quyền truy cập Kubernetes API và **RBAC**.
-- **Encryption at rest** cho dữ liệu Secret trong etcd nếu được cấu hình trên control plane/ACK.
-- Bảo vệ đường truyền qua TLS và danh tính node/kubelet.
-- Quyền đọc Secret đối với Pod và người triển khai.
-- Quản lý Secret ngoài Git, audit, rotation và revoke.
-- Bảo vệ process environment, memory, file mount và log ứng dụng.
+- Kubernetes API access controls and **RBAC**.
+- **Encryption at rest** in etcd when configured on the control plane/ACK.
+- Transport security via TLS and node/kubelet identities.
+- Strict Secret-access permissions for Pods and deployers.
+- Keeping Secrets out of Git, with auditing, rotation, and revocation.
+- Hardening process environments, memory, mounted files, and application logs.
 
-Việc bật một tùy chọn mã hóa ở control plane **không ngăn** Pod được phép truy cập Secret đọc được giá trị; mã hóa at rest giải quyết một lớp rủi ro khác.
+Enabling control-plane encryption at rest **does not stop** an authorized Pod from reading its mounted Secret; encryption at rest protects a different threat layer.
 
-### 3.2. Kích thước giới hạn và phạm vi namespace
+### 3.2. Size Limits and Namespace Scope
 
-ConfigMap và Secret nên chứa cấu hình nhỏ. Mặc dù giới hạn tối đa phổ biến là khoảng **1 MiB mỗi tài nguyên**, không nên đợi chạm trần vì mỗi lần cập nhật và watch cũng tiêu tốn tài nguyên API server/etcd/node.
+ConfigMaps and Secrets are meant for small configs. Even with the ~**1 MiB per object** limit, avoid approaching the ceiling because frequent updates and watches strain API server, etcd, and node memory.
 
-ConfigMap trong namespace **team-a** không tự được mount bởi Pod trong namespace **team-b**. Secret cũng vậy. Nếu nhiều namespace cần chung cấu hình, nên có pipeline quản trị/phân phối và review chứ không coi Secret ở **default** là toàn cluster.
+A ConfigMap in namespace **`team-a`** cannot be mounted by a Pod in **`team-b`**, and the same holds for Secrets. When multiple namespaces need shared config, manage distribution through governed pipelines rather than dumping shared Secrets into `default`.
 
-## 4. Cấu trúc ConfigMap và ví dụ
+## 4. ConfigMap Structure and Examples
 
-Một ConfigMap đơn giản:
+A simple ConfigMap:
 
 ~~~yaml
 apiVersion: v1
@@ -108,11 +108,11 @@ data:
   OSS_BUCKET_NAME: "shop-assets-sandbox"
 ~~~
 
-Các giá trị trong **data** là chuỗi. Đừng ghi boolean hoặc số không đặt trong dấu nháy với kỳ vọng Kubernetes tự coi là kiểu đó; khi ứng dụng đọc env, giá trị luôn là **chuỗi**, cần parse sang boolean/integer đúng cách.
+Values under **`data`** are strings. Never leave booleans or numbers unquoted expecting Kubernetes to preserve native types; inside container env vars, everything arrives as a **string** that the app must parse cleanly.
 
-### 4.1. Lưu cấu hình theo file
+### 4.1. Storing File-Style Configuration
 
-Một key trong ConfigMap có thể chứa cả một file YAML:
+One ConfigMap key can hold an entire YAML file:
 
 ~~~yaml
 apiVersion: v1
@@ -138,73 +138,73 @@ data:
         request-timeout: 10s
 ~~~
 
-Địa chỉ database trên là **placeholder**, không phải endpoint ApsaraDB RDS thật. Nếu một endpoint chứa thông tin hạ tầng nhạy cảm theo chính sách tổ chức, cũng cần xem xét phạm vi bảo vệ thích hợp. **Username/password** không xuất hiện trong ConfigMap này.
+The database URL above is a **placeholder**, not a real ApsaraDB RDS endpoint. If internal infrastructure hostnames are considered sensitive under your policies, guard access appropriately. **Usernames/passwords** are intentionally excluded from this ConfigMap.
 
-Khi mount volume ở đường dẫn **/etc/shop/config**, key **application.yaml** trở thành file **/etc/shop/config/application.yaml**, sau đó ứng dụng có thể được cấu hình để đọc file đó.
+When mounted at **`/etc/shop/config`**, the **`application.yaml`** key becomes **`/etc/shop/config/application.yaml`**, which Spring Boot can be configured to read.
 
-### 4.2. Những kiểu key cần lưu ý
+### 4.2. Key Naming Considerations
 
-- Key trong **data** thường dùng làm tên file; cần tuân quy tắc Kubernetes về tên key.
-- Nếu dùng **envFrom**, key không hợp lệ dưới dạng tên environment variable sẽ bị bỏ qua hoặc sinh Event cảnh báo theo phiên bản.
-- File cấu hình có dấu chấm như **application.yaml** phù hợp volume, nhưng không nên tùy tiện đưa nguyên nó qua envFrom như một tên biến môi trường.
-- Cần phân biệt key viết hoa có gạch dưới dùng cho env với key file YAML/JSON có dấu chấm.
+- Keys in **`data`** often become filenames; follow valid Kubernetes key rules.
+- With **`envFrom`**, keys invalid as environment variable names are skipped (or emit warning Events depending on version).
+- Dotted filenames like **`application.yaml`** work well for volume mounts, but should not be blindly fed through `envFrom` as env var names.
+- Keep uppercase underscore-separated keys for env vars distinct from dotted YAML/JSON filenames.
 
-## 5. Tạo, xem và cập nhật ConfigMap
+## 5. Creating, Inspecting, and Updating ConfigMaps
 
-Các lệnh sau minh họa trong **namespace sandbox**, không được chạy trên production nếu chưa có phê duyệt.
+The commands below target a **sandbox namespace**; never run them on production without approval.
 
 ~~~bash
-# Bảo đảm namespace test đã được cấp quyền quản trị phù hợp
+# Ensure the test namespace has appropriate admin permissions
 kubectl create namespace shop-lab
 
-# Xem các ConfigMap trong namespace
+# List ConfigMaps in the namespace
 kubectl -n shop-lab get configmaps
 
-# Sau khi áp dụng manifest do đội vận hành duyệt:
+# After applying an operations-approved manifest:
 kubectl -n shop-lab get configmap shop-api-settings
 kubectl -n shop-lab describe configmap shop-api-settings
 ~~~
 
-Trong triển khai thực tế, lưu manifest ConfigMap **không bí mật** trong Git và dùng **kubectl apply -f**, Helm, Kustomize hoặc GitOps. Ví dụ:
+In real deployments, store **non-secret** ConfigMap manifests in Git and deploy via **`kubectl apply -f`**, Helm, Kustomize, or GitOps:
 
 ~~~bash
-# Giả định file được tạo bởi pipeline cấu hình, không phải file bí mật.
+# Assumes the file was generated by a config pipeline without secrets.
 kubectl apply -f shop-api-configmap.yaml
 kubectl -n shop-lab get configmap shop-spring-config
 ~~~
 
-### 5.1. Dùng lệnh tạo từ file
+### 5.1. Creating from Files via CLI
 
 ~~~bash
-# Chỉ tham khảo cú pháp, file application.yaml phải không chứa password/token.
+# Syntax reference only; application.yaml must contain no passwords or tokens.
 kubectl -n shop-lab create configmap shop-spring-config \
   --from-file=application.yaml=./application.yaml
 ~~~
 
-Lệnh **create** sẽ lỗi nếu ConfigMap cùng tên đã tồn tại, đó là điều kiện cần xử lý chứ không nên xóa tài nguyên đang dùng. Với GitOps, ưu tiên manifest định nghĩa và reconcile có kiểm soát.
+`create` fails if the ConfigMap already exists—handle that cleanly rather than deleting live ConfigMaps. With GitOps, prefer declarative manifests with controlled reconciliation.
 
-### 5.2. binaryData không phải secret
+### 5.2. `binaryData` Is Not a Secret
 
-ConfigMap có **binaryData** cho dữ liệu dạng byte mã hóa base64 trong biểu diễn API. Đừng nhầm nó là phương án mã hóa bí mật: ai có quyền đọc ConfigMap vẫn có thể giải mã. Với private key hoặc credential, chọn Secret hoặc kho bí mật chuyên dụng.
+ConfigMaps support **`binaryData`** for Base64-encoded binary payloads in the API. Never mistake it for encryption: anyone with ConfigMap read rights can decode it. Use Secrets or a dedicated secret store for private keys or credentials.
 
-## 6. Secret: kiểu dữ liệu và vòng đời
+## 6. Secret: Types and Lifecycle
 
-Các kiểu Kubernetes Secret thường gặp:
+Common Kubernetes Secret types:
 
-| Secret type | Dùng cho | Ghi chú |
-| --- | --- | --- |
-| **Opaque** | DB password, API token, khóa ứng dụng | Loại thông dụng cho dữ liệu tùy ý |
-| **kubernetes.io/tls** | TLS certificate và private key | Có key như tls.crt, tls.key; phải quản lý rotation |
-| **kubernetes.io/dockerconfigjson** | Xác thực pull private container image | Dùng qua imagePullSecrets; không phải app database password |
-| **kubernetes.io/basic-auth** | username/password cơ bản | Cấu trúc được quy ước |
-| **kubernetes.io/ssh-auth** | SSH private key | Bảo vệ đặc biệt và hạn chế nhu cầu |
-| **bootstrap.kubernetes.io/token** | Bootstrap token theo quy trình cụ thể | Không dùng như một kho credential tùy ý |
+| Secret Type | Purpose | Notes |
+|---|---|---|
+| **Opaque** | DB passwords, API tokens, app keys | General-purpose arbitrary key/value secrets |
+| **`kubernetes.io/tls`** | TLS certificate and private key | Keys `tls.crt`, `tls.key`; manage rotation |
+| **`kubernetes.io/dockerconfigjson`** | Private registry image pulls | Referenced via `imagePullSecrets`; not for app DB passwords |
+| **`kubernetes.io/basic-auth`** | Basic username/password | Standardized key names |
+| **`kubernetes.io/ssh-auth`** | SSH private key | Needs special protection and minimal usage |
+| **`bootstrap.kubernetes.io/token`** | Cluster bootstrap tokens | Not for general application credentials |
 
-**ServiceAccount token** ngày nay thường được cấp bằng **projected, time-bound tokens** qua TokenRequest API. Không nên mặc định tạo thủ công Secret dạng legacy **kubernetes.io/service-account-token** cho mọi Pod.
+Modern **ServiceAccount tokens** are usually issued as **projected, time-bound tokens** via the TokenRequest API. Avoid manually creating legacy **`kubernetes.io/service-account-token`** Secrets for every Pod.
 
-### 6.1. Cách thể hiện data và stringData
+### 6.1. `data` vs. `stringData`
 
-Secret ví dụ với giá trị minh họa:
+Illustrative Secret with placeholder values:
 
 ~~~yaml
 apiVersion: v1
@@ -218,32 +218,32 @@ stringData:
   password: "REPLACE_FROM_APPROVED_SECRET_SOURCE"
 ~~~
 
-**Cảnh báo:** Manifest trên chỉ dùng giải thích. **Không commit plaintext production secret** vào Git, ticket, log hoặc ví dụ. Trường **stringData** được API server chuyển thành **data** khi tiếp nhận và không nên xem là trường bền vững trả lại như đã nhập. **stringData** còn có những hạn chế khi dùng server-side apply; cần đọc Kubernetes docs nếu lựa chọn công cụ đó.
+**Warning:** This manifest is purely illustrative. **Never commit plaintext production secrets** to Git, tickets, logs, or docs. The **`stringData`** field is converted into **`data`** by the API server on ingestion and is not returned verbatim on reads. **`stringData`** also has caveats with server-side apply; check Kubernetes docs if using SSA.
 
-Đối với dữ liệu **data**, các giá trị biểu diễn bằng base64. Đừng tự tưởng một giá trị base64 che được password khỏi người đọc manifest hoặc log.
+In **`data`**, values are Base64-encoded. Never assume Base64 hides passwords from anyone reading manifests or logs.
 
-### 6.2. Tạo Secret trong hệ thống thật bằng cách nào?
+### 6.2. How Should Secrets Be Created in Real Systems?
 
-Những phương án nên cân nhắc theo độ nhạy cảm và khả năng nền tảng:
+Options depending on sensitivity and platform support:
 
-1. Secret do **secret management controller** đồng bộ từ kho bí mật ngoài cluster.
-2. Mount bí mật trực tiếp qua **CSI Secrets Store** hoặc integration hỗ trợ để giảm việc lưu Secret lâu dài trong Kubernetes API.
-3. CI/CD lấy secret từ kho được phê duyệt và tạo/cập nhật Kubernetes Secret qua kênh bảo mật, không viết plaintext vào Git/log.
-4. Secret được cấp bởi platform team với RBAC rất hẹp và vòng đời rotation.
+1. Secrets synced by an **external secret management controller** from an out-of-cluster vault.
+2. Mounting secrets directly via **CSI Secrets Store** or supported integrations to avoid long-lived copies in the Kubernetes API.
+3. CI/CD fetching secrets from an approved vault and creating/updating Kubernetes Secrets securely without logging plaintext or committing to Git.
+4. Platform-provisioned Secrets with tightly scoped RBAC and rotation schedules.
 
-Một ví dụ không nên làm ở production là:
+An anti-pattern to avoid in production:
 
 ~~~text
 kubectl create secret generic shop-db --from-literal=password=REAL_PASSWORD
 ~~~
 
-Cách này có thể làm lộ giá trị qua shell history, process arguments hoặc log CI, nên chỉ được nêu như **anti-pattern**. Nên đưa credential qua secret manager/identity và cơ chế Secret delivery đã được duyệt.
+This leaks values into shell history, process arguments, and CI logs—listed here strictly as an **anti-pattern**. Deliver credentials via approved secret managers or workload identities.
 
-## 7. Đưa ConfigMap/Secret vào Pod qua environment variables
+## 7. Injecting ConfigMaps/Secrets into Pods via Environment Variables
 
-Đây là cách thuận tiện khi ứng dụng hỗ trợ cấu hình bằng env.
+Convenient when applications accept env-based configuration.
 
-### 7.1. Một biến từ một key
+### 7.1. One Env Var per Key
 
 ~~~yaml
 apiVersion: apps/v1
@@ -282,9 +282,9 @@ spec:
                   key: password
 ~~~
 
-Image domain, resource name và password là **placeholder**; manifest không thể chạy nếu chưa tạo đủ tài nguyên, chưa thay image bằng bản có thật và chưa đáp ứng điều kiện cluster.
+Image domain, resource names, and passwords are **placeholders**; this manifest will not run without provisioning valid resources, a real image, and cluster prerequisites.
 
-### 7.2. envFrom để nhập nhiều key
+### 7.2. `envFrom` for Importing Multiple Keys
 
 ~~~yaml
 envFrom:
@@ -294,51 +294,51 @@ envFrom:
       name: shop-runtime-flags
 ~~~
 
-Trong ví dụ, key hợp lệ trở thành environment variables trong container. Dùng envFrom cần tránh **trùng tên key**: thứ tự nguồn và những biến được khai báo tường minh có quy tắc ưu tiên của Kubernetes, nên phải kiểm tra PodSpec và kết quả thực, không dựa vào may rủi. Với Secrets, import toàn bộ các key có thể tiết lộ dữ liệu ứng dụng không cần dùng.
+Valid keys become container environment variables. When using `envFrom`, guard against **key collisions**: source ordering and explicit `env` entries follow Kubernetes precedence rules, so verify the resulting PodSpec and live behavior rather than guessing. Importing an entire Secret via `envFrom` may also expose keys the container does not need.
 
-**Ưu tiên secretKeyRef cho từng key cần thiết** nếu muốn giới hạn mức dữ liệu được expose và dễ review.
+**Prefer `secretKeyRef` for individual required keys** to minimize exposure and simplify audits.
 
-### 7.3. optional không thay được quy trình quản trị
+### 7.3. `optional` Does Not Replace Governance
 
-Có thể cấu hình **optional: true** cho tham chiếu key/ConfigMap/Secret trong những trường hợp thiếu cấu hình vẫn cho phép ứng dụng chạy. Nhưng không nên dùng optional để che việc thiếu password bắt buộc: ứng dụng có thể khởi động với default không an toàn hoặc lỗi muộn khi có traffic.
+You can set **`optional: true`** on key/ConfigMap/Secret references when missing config is genuinely safe to ignore. Never mark mandatory passwords `optional: true`: the app could boot with insecure defaults or fail later under live traffic.
 
-## 8. Thay đổi ConfigMap/Secret có làm env tự đổi không?
+## 8. Does Editing a ConfigMap/Secret Automatically Update Env Vars?
 
-**Không.** Environment variables của container được thiết lập khi tiến trình được tạo. Nếu bạn sửa ConfigMap hoặc Secret trong Kubernetes API, những biến đã đưa vào Pod/container đang chạy thường **không được cập nhật tự động**.
+**No.** Container environment variables are fixed at process creation. Editing a ConfigMap or Secret in the Kubernetes API **does not automatically refresh** env vars inside already-running containers.
 
-Ví dụ:
+Example:
 
 ~~~text
 10:00  ConfigMap LOG_LEVEL=INFO
-10:05  Pod A khởi chạy, nhận APP_LOG_LEVEL=INFO
-10:10  ConfigMap đổi LOG_LEVEL=DEBUG
-10:11  Pod A vẫn nhìn thấy APP_LOG_LEVEL=INFO
-10:15  Tạo Pod B mới, nếu tham chiếu đúng: APP_LOG_LEVEL=DEBUG
+10:05  Pod A starts, receives APP_LOG_LEVEL=INFO
+10:10  ConfigMap updated to LOG_LEVEL=DEBUG
+10:11  Pod A still sees APP_LOG_LEVEL=INFO
+10:15  New Pod B starts, receives APP_LOG_LEVEL=DEBUG if referenced properly
 ~~~
 
-Muốn ứng dụng nhận env mới, phải **tạo lại container/Pod**, thường bằng rollout Deployment.
+For an application to read new env vars, you must **recreate containers/Pods**, typically via a Deployment rollout.
 
-### 8.1. Rollout restart
+### 8.1. Rollout Restart
 
 ~~~bash
-# Chỉ dùng sau khi đã đánh giá tác động rollout và có quyền thay đổi
+# Run only after assessing rollout impact and verifying write permissions
 kubectl -n shop-lab rollout restart deployment/shop-api-env-demo
 kubectl -n shop-lab rollout status deployment/shop-api-env-demo --timeout=180s
 ~~~
 
-Các lệnh này cần được chạy trên **cluster và namespace đã xác minh**, không phải một cluster shared production mặc định. Nếu database secret mới chưa hoạt động, restart toàn bộ Pod có thể khiến dịch vụ mất kết nối; cần chuẩn bị rotation trước.
+Run these only on a **verified cluster and namespace**, never blindly against shared production. If a new database secret hasn't been activated yet, restarting every Pod can sever DB access; stage rotation steps first.
 
-### 8.2. Đừng ngầm dựa vào restart ngẫu nhiên
+### 8.2. Never Rely on Accidental Restarts
 
-Nếu config/secret thay đổi nhưng Pod không được rollout, hai phiên bản Pod có thể dùng cấu hình khác nhau. Một đợt node replacement khiến Pod mới lấy config mới còn Pod cũ vẫn dùng config cũ, dẫn đến lỗi khó tái hiện.
+If config/secrets change without rolling Pods, two Pods in the same Deployment run with diverging settings. A subsequent node replacement gives new Pods the new config while older Pods keep stale config, creating hard-to-reproduce bugs.
 
-Hãy thiết kế rõ: **ai chịu trách nhiệm trigger rollout khi config thay đổi** và có gate kiểm tra thế nào.
+Define clearly **who/what triggers rollouts when config changes** and what verification gates apply.
 
-## 9. Mount ConfigMap và Secret dưới dạng files
+## 9. Mounting ConfigMaps and Secrets as Files
 
-Mount volume phù hợp khi ứng dụng đọc file cấu hình như **application.yaml**, truststore, chứng chỉ TLS hoặc secret dạng file.
+Volume mounts fit applications reading config files like **`application.yaml`**, truststores, TLS certificates, or file-based secrets.
 
-### 9.1. ConfigMap volume
+### 9.1. ConfigMap Volume
 
 ~~~yaml
 apiVersion: apps/v1
@@ -369,9 +369,9 @@ spec:
             name: shop-spring-config
 ~~~
 
-Sau khi mount, container có thể thấy **/etc/shop/config/application.yaml**. Ứng dụng vẫn cần biết đường dẫn và cách đọc file; Kubernetes không tự yêu cầu Spring Boot nạp một file bất kỳ nếu không cấu hình đúng.
+Once mounted, the container sees **`/etc/shop/config/application.yaml`**. The application must still be pointed at that path; Kubernetes does not force Spring Boot to load arbitrary files without configuration.
 
-### 9.2. Secret volume
+### 9.2. Secret Volume
 
 ~~~yaml
 apiVersion: v1
@@ -394,11 +394,11 @@ spec:
         defaultMode: 288
 ~~~
 
-Ở đây **defaultMode: 288** là dạng thập phân của quyền file **0440** trong Unix. Đó chỉ là một lựa chọn minh họa; chủ sở hữu tệp và nhóm tiến trình trong container phải được xem xét để ứng dụng **thực sự đọc được** mà không mở quyền quá rộng. Trạng thái mount readOnly không có nghĩa container khác cùng Pod không thể đọc secret nếu nó cũng được mount.
+Here **`defaultMode: 288`** is the decimal representation of Unix mode **`0440`**. This is an illustrative choice; verify container UID/GID ownership so the process **can actually read the file** without granting overly broad permissions. A `readOnly` mount does not prevent another container in the same Pod from reading the Secret if it also mounts that volume.
 
-### 9.3. Chỉ mount key được phép
+### 9.3. Mounting Only Allowed Keys
 
-Có thể dùng **items** để chọn key và tên file:
+Use **`items`** to select specific keys and filenames:
 
 ~~~yaml
 volumes:
@@ -410,15 +410,15 @@ volumes:
           path: db-password
 ~~~
 
-Như vậy chỉ key được chọn xuất hiện trong volume tương ứng. Nếu key bắt buộc không tồn tại, Pod có thể không mount thành công; **optional** chỉ dùng nếu ứng dụng được thiết kế để thiếu giá trị.
+Only the selected key appears inside the volume. If a required key is missing, the mount fails; use **`optional`** only when the app explicitly handles missing files.
 
-## 10. Đưa Secret vào cấu hình Spring Boot
+## 10. Feeding Secrets into Spring Boot Configuration
 
-Spring Boot có nhiều cách lấy cấu hình từ env, file và config tree. Nên chọn **một hợp đồng cấu hình có thể test**, tránh cùng lúc khai báo trùng giá trị ở nhiều nguồn.
+Spring Boot supports env vars, config files, and config trees. Pick **one testable configuration contract** rather than scattering duplicate keys across multiple overlapping sources.
 
-### 10.1. Mẫu phổ biến dùng env cho password
+### 10.1. Common Pattern Using Env Vars for Passwords
 
-Ví dụ Spring Boot có thể nhận:
+For example, Spring Boot receives:
 
 ~~~text
 SPRING_DATASOURCE_URL=jdbc:mysql://db.example.internal:3306/shop
@@ -426,14 +426,14 @@ SPRING_DATASOURCE_USERNAME=<from-secretKeyRef>
 SPRING_DATASOURCE_PASSWORD=<from-secretKeyRef>
 ~~~
 
-Địa chỉ database có thể đến từ ConfigMap, username/password từ Secret. Điểm yếu là giá trị env **không đổi trong tiến trình**, vì vậy rotation thường đòi rollout/restart và kiểm thử database connections.
+The DB URL can come from a ConfigMap, with username/password from a Secret. The drawback is that env values **never change inside a running process**, so rotation requires rolling/restarting Pods and verifying new DB connections.
 
-### 10.2. Config tree từ Secret volume
+### 10.2. Config Tree from a Secret Volume
 
-Với Spring Boot phiên bản hỗ trợ **configtree**, có thể mount Secret thành file có tên là property key, sau đó import thư mục như một nguồn cấu hình:
+On Spring Boot versions supporting **`configtree`**, mount a Secret where each key is a property name and import the directory:
 
 ~~~yaml
-# Chỉ là phần liên quan trong container của Deployment đã có
+# Container snippet inside an existing Deployment
 env:
   - name: SPRING_CONFIG_IMPORT
     value: "optional:configtree:/run/app-secrets/"
@@ -447,26 +447,26 @@ volumes:
       secretName: shop-spring-db-secret
 ~~~
 
-Một Secret tương ứng có thể chứa các key tên **spring.datasource.username** và **spring.datasource.password**. Tài liệu Spring Boot phiên bản dùng trong ứng dụng quyết định cách import/precedence. Việc file Secret thay đổi **không bảo đảm** DataSource/JDBC pool tự kết nối bằng mật khẩu mới: ứng dụng có thể chỉ đọc config một lần lúc startup.
+The corresponding Secret contains keys named **`spring.datasource.username`** and **`spring.datasource.password`**. Check your Spring Boot version docs for import syntax and precedence. Note that updating the Secret file **does not automatically make a DataSource/JDBC pool reconnect with the new password**: apps often read datasource credentials once at startup.
 
-### 10.3. Ưu và nhược điểm env so với files
+### 10.3. Pros and Cons: Env vs. File-Mounted Secrets
 
-| Tiêu chí | Env secret | File-mounted secret |
-| --- | --- | --- |
-| Dễ dùng với nhiều framework | Cao | Cần app hiểu path hoặc config import |
-| Giá trị tự đổi trong process | Không | File có thể đổi nhưng app phải đọc lại |
-| Nguy cơ lộ qua crash dump/process diagnostics | Có | Có nguy cơ khác qua filesystem/debug |
-| Có thể hạn chế key được mount | Qua secretKeyRef | Qua items |
-| Quyền file Unix | Không áp dụng | Cần defaultMode/ownership/fsGroup |
-| Khả năng ứng dụng đọc thay đổi | Thường cần restart | Có thể reload nếu ứng dụng hỗ trợ |
-| Secret cũ trong memory | Có thể còn đến hết process | Cũng có thể còn trong app/cache |
-| Phù hợp key/cert nhiều dòng | Khó đọc/escape hơn | Thường thuận tiện |
+| Criterion | Env Secret | File-Mounted Secret |
+|---|---|---|
+| Framework compatibility | High | App must support file paths or `configtree` |
+| Auto-updates in running process | No | File updates, yet app must reload it |
+| Exposure via crash dumps / env inspection | Possible | Different exposure risks via filesystem/debug |
+| Key filtering | Via `secretKeyRef` | Via `items` |
+| Unix file permissions | Not applicable | Requires `defaultMode`/ownership/`fsGroup` |
+| App reload capability | Typically needs restart | Can reload if app implements file watching |
+| Stale secret lingering in memory | May persist until process exits | Can also persist in app/caches |
+| Multi-line keys/certificates | Awkward escaping | Usually cleaner |
 
-Không khẳng định volume mặc nhiên an toàn hơn trong mọi tình huống: Pod đã bị compromise có thể đọc Secret mà nó có quyền truy cập, dù Secret được đưa qua env hay file.
+Never claim volume mounts are universally safer: a compromised Pod can read any Secret it has access to, whether injected via env or file.
 
-## 11. Volume update, kubelet sync và ngoại lệ subPath
+## 11. Volume Updates, Kubelet Sync, and the `subPath` Exception
 
-Với ConfigMap/Secret volume thông thường, Kubernetes **có thể cập nhật nội dung file sau khi nguồn thay đổi**, nhưng việc cập nhật **không tức thời**. Kubelet cần nhận cập nhật và đồng bộ volume; độ trễ phụ thuộc chiến lược watch/cache/sync.
+For standard ConfigMap/Secret directory mounts, Kubernetes **can propagate updates to mounted files** after the source changes, though **not instantaneously**. Kubelet receives changes via watch/cache and syncs the volume with a delay.
 
 ~~~mermaid
 sequenceDiagram
@@ -474,19 +474,19 @@ sequenceDiagram
     participant A as Kubernetes API
     participant K as Kubelet
     participant V as ConfigMap/Secret volume
-    participant P as Process ứng dụng
-    O->>A: Update ConfigMap hoặc Secret
-    A-->>K: Watch/cache cập nhật theo cơ chế
-    K->>V: Đồng bộ file volume có độ trễ
-    P->>V: Đọc lại file khi ứng dụng hỗ trợ
-    V-->>P: Nội dung mới
+    participant P as App process
+    O->>A: Update ConfigMap or Secret
+    A-->>K: Watch/cache notification
+    K->>V: Sync volume files with delay
+    P->>V: Re-read file if app supports reload
+    V-->>P: Updated content
 ~~~
 
-**Điều kiện:** App phải **chủ động đọc lại file** hoặc có file-watch/reload mechanism. Nếu ứng dụng nạp config một lần lúc start, file có thay đổi cũng không khiến logic áp dụng ngay.
+**Requirement:** The application must **actively reload files** or run a file-watch mechanism. If it reads config once on startup, updated files on disk will not change runtime behavior.
 
-### 11.1. subPath thường không nhận cập nhật tự động
+### 11.1. `subPath` Does Not Receive Automatic Updates
 
-Ví dụ:
+Example:
 
 ~~~yaml
 volumeMounts:
@@ -496,15 +496,15 @@ volumeMounts:
     readOnly: true
 ~~~
 
-**ConfigMap/Secret được mount bằng subPath không nhận các bản cập nhật tự động như mount volume thông thường.** Đây là lỗi vận hành hay gặp: operator sửa ConfigMap nhưng file trong Pod không đổi. Khi cần reload động, ưu tiên mount thư mục hoặc thiết kế rollout Pod rõ ràng.
+**ConfigMaps or Secrets mounted with `subPath` do not receive automatic updates like normal directory mounts.** This is a common operational surprise: an operator updates a ConfigMap, yet the file inside the Pod stays unchanged. When dynamic reload is needed, mount a directory or trigger explicit Pod rollouts.
 
-### 11.2. Ứng dụng theo dõi file cũng cần xử lý an toàn
+### 11.2. File Watchers Must Handle Atomic Symlink Swaps
 
-Kubernetes có thể thay đổi symlink/target file theo cơ chế atomic writer của projected volumes. Một file watcher chỉ theo dõi inode cũ có thể không thấy bản mới. Hãy kiểm thử cơ chế reload trên đúng container runtime và thư viện; không mặc định mọi library FileWatchService đều tương đương.
+Kubernetes updates projected volume files using atomic symlink swaps. A naive watcher tracking only the old inode may miss updates. Test reload behavior on your exact container runtime and library rather than assuming every `FileWatchService` behaves identically.
 
-## 12. Projected volumes và lựa chọn cấu hình nhiều nguồn
+## 12. Projected Volumes and Multi-Source Configuration
 
-**Projected volume** cho phép kết hợp dữ liệu từ nhiều nguồn được Kubernetes hỗ trợ trong một volume, ví dụ ConfigMap, Secret và Downward API.
+**Projected volumes** combine multiple supported sources—such as ConfigMap, Secret, and Downward API—into a single mount point.
 
 ~~~yaml
 apiVersion: v1
@@ -541,146 +541,146 @@ spec:
                     fieldPath: metadata.name
 ~~~
 
-Projected volume có thể thuận tiện cho sidecar và ứng dụng cần một cây thư mục cấu hình, nhưng cần cân nhắc **trùng path** và quyền file. Khi hai nguồn cùng muốn tạo một đường dẫn, kết quả phải theo quy tắc Kubernetes và không nên thiết kế dựa vào overwrite mơ hồ.
+Projected volumes are handy for sidecars or apps expecting a unified directory tree, though watch out for **path collisions** and file permissions. Avoid relying on ambiguous path overwrites across sources.
 
-### 12.1. Downward API không phải kho secret
+### 12.1. Downward API Is Not a Secret Store
 
-Downward API cung cấp metadata của Pod như tên Pod, namespace, một số labels/annotations và thông tin tài nguyên được hỗ trợ. Nó không phải cơ chế lấy DB password hay API key.
+The Downward API exposes Pod metadata such as Pod name, namespace, selected labels/annotations, and resource fields. It is not a mechanism for delivering DB passwords or API keys.
 
-### 12.2. ServiceAccount projected token
+### 12.2. ServiceAccount Projected Tokens
 
-Projected volumes còn có khả năng cung cấp **serviceAccountToken** với thời hạn và audience, phục vụ gọi Kubernetes API hoặc tích hợp workload identity theo cấu hình. Token này khác với **imagePullSecret** dùng để kéo private image trước khi container khởi chạy.
+Projected volumes can also project time-bound, audience-scoped **`serviceAccountToken`** files for Kubernetes API calls or supported workload identity integrations. This token differs from **`imagePullSecrets`**, which kubelet uses to pull private images before the container starts.
 
-Không tự cho rằng token Kubernetes có thể gọi Alibaba Cloud OSS/ACR hoặc KMS nếu chưa có cơ chế RRSA/federation/identity tương thích được cấu hình.
+Never assume a Kubernetes token can call Alibaba Cloud OSS, ACR, or KMS unless a compatible RRSA/federation/identity integration is configured.
 
-## 13. Mã hóa Secret và quản lý khóa trong ACK
+## 13. Secret Encryption and Key Management in ACK
 
-### 13.1. Ba lớp cần bảo vệ khác nhau
+### 13.1. Three Distinct Protection Layers
 
-Một Kubernetes Secret có thể đi qua những nơi sau:
+A Kubernetes Secret traverses several components:
 
 ~~~mermaid
 flowchart TD
-    Source["Kho bí mật hoặc CI có quyền"] --> API["Kubernetes API Server"]
-    API --> ETCD["Dữ liệu lưu trữ control plane / etcd"]
-    API --> KUBELET["Kubelet của node chạy Pod"]
-    KUBELET --> VOL["Secret volume hoặc env khi container start"]
-    VOL --> APP["Ứng dụng trong Pod"]
-    APP --> TARGET["ApsaraDB RDS / dịch vụ khác"]
+    Source["Secret vault or authorized CI"] --> API["Kubernetes API Server"]
+    API --> ETCD["Control plane / etcd storage"]
+    API --> KUBELET["Worker node kubelet"]
+    KUBELET --> VOL["Secret volume or env on container start"]
+    VOL --> APP["Application in Pod"]
+    APP --> TARGET["ApsaraDB RDS / external service"]
 ~~~
 
-Chính sách bảo vệ cần xét:
+Mitigations across surfaces:
 
-| Bề mặt | Mối nguy | Biện pháp |
-| --- | --- | --- |
-| Git/CI | Plaintext secret bị commit hoặc xuất ra logs | Secret manager, CI masking, quy trình review |
-| Kubernetes API | Người dùng/automation đọc Secret trái quyền | RBAC, admission policy, audit |
-| Control plane storage | Dữ liệu at-rest bị truy cập | Encryption at rest, quản trị khóa KMS |
-| Node/kubelet | Credential nằm trên node phục vụ Pod | Harden node, giới hạn quyền, patching |
-| Pod volume/env | App hoặc tiến trình bị xâm nhập đọc credential | Least privilege, file permissions, Pod isolation |
-| Log/debug | Secret in qua env dump, stack trace, crash dump | Redaction, hạn chế exec/debug, retention |
-| Network | Truyền Secret hoặc kết nối backend bị nghe lén | TLS, certificate verification, network rules |
-| Downstream | Token bị lộ vẫn có quyền quá rộng | Short TTL, rotation, revoke, DB account scope |
+| Surface | Threat | Control |
+|---|---|---|
+| Git/CI | Plaintext secrets committed or printed in logs | Secret manager, CI masking, code review |
+| Kubernetes API | Unauthorized Secret reads | RBAC, admission policies, audit logs |
+| Control plane storage | Unauthorized access to at-rest data | Encryption at rest, KMS key governance |
+| Node/kubelet | Credentials cached on worker nodes | Node hardening, minimal access, patching |
+| Pod volume/env | Compromised app/process reads credentials | Least privilege, file modes, Pod isolation |
+| Logs/debug | Secrets leaked via env dumps, stack traces, crash dumps | Redaction, restrict `exec`/debug, retention |
+| Network | Sniffing Secrets or backend traffic | TLS, certificate verification, network policies |
+| Downstream | Leaked token has excessive scope | Short TTLs, rotation, revocation, scoped DB accounts |
 
-**Mã hóa at rest không thay thế kiểm soát người có quyền đọc qua API.** Một Pod được phép dùng Secret vẫn có thể đọc nội dung Secret qua volume/env.
+**Encryption at rest does not replace API/Pod access control.** A Pod authorized to mount a Secret can still read its plaintext content from its volume or env.
 
-### 13.2. Kubernetes encryption at rest và Alibaba Cloud KMS
+### 13.2. Kubernetes Encryption at Rest and Alibaba Cloud KMS
 
-Vanilla Kubernetes hỗ trợ **EncryptionConfiguration** của API server để mã hóa những tài nguyên được chọn khi lưu trong etcd. Trên ACK managed cluster, cấu hình control plane do dịch vụ quản lý; các lựa chọn mã hóa Secret và liên kết **Alibaba Cloud Key Management Service (KMS)** phải tuân theo khả năng chính thức của loại cluster.
+Vanilla Kubernetes supports API server **`EncryptionConfiguration`** to encrypt selected resources in etcd. On ACK managed clusters, control-plane configuration is cloud-managed; Secret encryption at rest and **Alibaba Cloud Key Management Service (KMS)** integration depend on official support for your cluster type.
 
-Quy trình kiểm tra:
+Verification checklist:
 
-1. Xác định loại ACK cluster, phiên bản Kubernetes và region.
-2. Kiểm tra tài liệu/Console về **Secret encryption at rest** và integration KMS được hỗ trợ.
-3. Xác định key ownership, IAM/RAM, key policy, rotation, backup/restore và chi phí.
-4. Bật tính năng qua **phương thức quản trị được ACK hỗ trợ**, không tự sửa file encryption config trên control plane managed.
-5. Xác minh trạng thái mã hóa, audit API/KMS và phương án rollback/khôi phục.
-6. Xem ảnh hưởng nếu KMS/key unavailable hoặc key bị disabled/deleted.
+1. Identify ACK cluster type, Kubernetes version, and region.
+2. Check official docs/Console for supported **Secret encryption at rest** and KMS integration.
+3. Clarify key ownership, IAM/RAM, key policies, rotation, backup/restore, and costs.
+4. Enable encryption only through **ACK-supported administrative paths**—never edit managed control-plane files manually.
+5. Verify encryption status, API/KMS audit logs, and recovery plans.
+6. Assess the blast radius if KMS becomes unreachable or a key is disabled/deleted.
 
-**Không khẳng định rằng mọi ACK cluster đã bật mã hóa Secret bằng KMS theo mặc định.** Trạng thái phải được xác minh trên cluster thực tế.
+**Never assume every ACK cluster enables KMS Secret encryption by default.** Verify directly on your live cluster.
 
-### 13.3. Hai loại rotation khác nhau
+### 13.3. Two Distinct Types of Rotation
 
-- **Rotate encryption key:** thay/đổi khóa dùng để mã hóa dữ liệu at rest hoặc cơ chế envelope encryption. Điều này **không đồng nghĩa** password database thay đổi.
-- **Rotate application credential:** đổi DB password/API token/TLS private key thực tế, cập nhật nơi ứng dụng lấy Secret và kiểm tra kết nối.
+- **Rotate encryption key:** Changes the key encrypting data at rest or envelope keys. This **does not change** application database passwords.
+- **Rotate application credential:** Changes the actual DB password, API token, or TLS private key, updates where apps read Secrets, and validates connectivity.
 
-Có thể cần cả hai, nhưng thứ tự và tác động hoàn toàn khác. Không tắt key cũ trước khi dữ liệu được giải mã/chuyển đổi theo quy trình KMS được hỗ trợ.
+Both may be required, yet their sequencing and impact differ completely. Never disable an old KMS key before encrypted data has been re-encrypted per supported KMS procedures.
 
-## 14. Kho bí mật bên ngoài: KMS Secrets Manager, CSI và controller
+## 14. External Secret Stores: KMS Secrets Manager, CSI, and Controllers
 
-Với hệ thống nhiều cluster hoặc cần policy, audit và rotation trung tâm, có thể sử dụng một kho bí mật chuyên dụng thay vì tạo mọi credential thủ công trong Kubernetes API.
+For multi-cluster setups or centralized policies, auditing, and rotation, use a dedicated secret store rather than managing every credential manually in the Kubernetes API.
 
-Các mô hình tổng quát:
+General patterns:
 
-| Mô hình | Luồng dữ liệu | Ưu điểm | Trách nhiệm/rủi ro |
-| --- | --- | --- | --- |
-| Kubernetes Secret thuần | Platform tạo Secret qua API | Đơn giản, Kubernetes native | Phải quản lý mã hóa, RBAC và rotation |
-| External secret sync controller | Controller đọc secret manager → tạo/cập nhật Kubernetes Secret | App dùng env/Secret volume thông thường | Credential vẫn tồn tại trong Kubernetes API/etcd |
-| CSI Secrets Store | CSI provider lấy secret ngoài → mount file vào Pod | Có thể không cần Kubernetes Secret dài hạn cho dữ liệu mount | Tính năng driver/provider, update semantics, node permissions |
-| Workload identity + trực tiếp gọi secret manager | App dùng token tạm để đọc secret runtime | Tránh mirror toàn bộ secret vào Kubernetes | App tích hợp SDK/cache/refresh/availability |
-| IaC/CI secret injection | Pipeline lấy secret và tạo Secret | Phù hợp quy trình triển khai tập trung | Cần giữ pipeline/logs an toàn, token không bị lưu lâu |
+| Pattern | Data Flow | Pros | Responsibilities / Risks |
+|---|---|---|---|
+| Native Kubernetes Secret | Platform creates Secret via API | Simple, Kubernetes-native | Must manage encryption, RBAC, and rotation |
+| External secret sync controller | Controller reads vault → creates/updates K8s Secret | Apps use standard env/Secret volumes | Credentials still live in K8s API/etcd |
+| CSI Secrets Store | CSI provider fetches external secret → mounts into Pod | Can avoid storing long-lived Secrets in K8s API | Driver/provider support, refresh semantics, node permissions |
+| Workload identity + direct vault SDK | App uses temporary token to fetch secret at runtime | Avoids mirroring secrets into Kubernetes | App must handle SDK, caching, refresh, and availability |
+| IaC/CI secret injection | Pipeline fetches secret and creates K8s Secret | Fits centralized deploy pipelines | Keep pipeline/logs clean; avoid long-lived tokens |
 
-### 14.1. ACK và KMS Secrets Manager
+### 14.1. ACK and KMS Secrets Manager
 
-Alibaba Cloud có dịch vụ quản lý khóa/bí mật và các cách tích hợp container tùy sản phẩm. Trước khi lựa chọn một add-on hoặc CSI provider:
+Alibaba Cloud offers key/secret management services and container integrations depending on product tier. Before choosing an add-on or CSI provider:
 
-- Xác minh **đúng tên integration** được ACK/KMS hỗ trợ ở region/cluster version.
-- Xác định cơ chế identity: node RAM role, Pod identity/RRSA hoặc controller identity.
-- Kiểm tra Secret nào được mount, ai có quyền đọc và phạm vi RAM policy.
-- Xem tần suất refresh, retry, caching và hành vi khi KMS không khả dụng.
-- Kiểm tra có hay không tùy chọn **sync as Kubernetes Secret**.
-- Kiểm tra rotation có làm thay file/Secret hiện có và app có reload được không.
-- Xem chi phí API calls, key/secret storage và khả năng rate limiting.
+- Verify the **exact integration name** supported for your ACK version and region.
+- Identify the auth mechanism: node RAM role, Pod identity/RRSA, or controller identity.
+- Audit which Secrets can be mounted, who can read them, and RAM policy scope.
+- Check refresh intervals, retries, caching, and behavior during KMS outages.
+- Verify whether **sync as Kubernetes Secret** is enabled or avoided.
+- Test whether rotation updates mounted files/Secrets and whether the app reloads them.
+- Account for API call costs, key/secret fees, and rate limits.
 
-**Không giả định một tài nguyên SecretProviderClass hay một tên add-on sẽ hoạt động trên mọi ACK cluster.** Chỉ dùng manifest tương ứng sau khi cài driver/provider được hỗ trợ và xem tài liệu phiên bản cụ thể.
+**Never assume a `SecretProviderClass` or add-on name works identically across all ACK clusters.** Deploy manifests only after installing a supported driver/provider and checking version-specific docs.
 
-### 14.2. Mô hình mount qua CSI
+### 14.2. CSI Mount Flow
 
 ~~~mermaid
 sequenceDiagram
     participant P as Pod
     participant K as Kubelet / CSI
-    participant M as Provider tích hợp
+    participant M as Integration Provider
     participant SM as Secret Manager / KMS
-    K->>M: Mount yêu cầu Secret được cho phép
-    M->>SM: Authenticate theo identity hợp lệ
-    SM-->>M: Secret data qua kênh bảo vệ
-    M-->>K: Cung cấp dữ liệu cho mounted volume
-    K-->>P: Mount file được phép đọc
-    P->>P: Nạp cấu hình và khởi chạy
+    K->>M: Mount requested authorized Secret
+    M->>SM: Authenticate with valid identity
+    SM-->>M: Return secret data over secure channel
+    M-->>K: Populate mounted volume
+    K-->>P: Expose readable file
+    P->>P: Load config and start
 ~~~
 
-Đây là **sơ đồ logic**, không phải mô tả rằng mọi CSI driver giao tiếp/ghi dữ liệu giống nhau. Một số driver lưu file trên node, cache hoặc đồng bộ thành Kubernetes Secret; bảo vệ node và provider cũng quan trọng.
+This is a **logical diagram**, not a claim that all CSI drivers store or sync data identically. Some drivers write node-local caches or sync to Kubernetes Secrets; securing nodes and providers remains critical.
 
-### 14.3. Giới hạn và tình huống sự cố
+### 14.3. Limitations and Failure Modes
 
-- Secret manager tạm lỗi có thể ảnh hưởng Pod mới hoặc lần refresh.
-- Nếu identity hết hạn/mất quyền, mount hoặc reconcile có thể fail.
-- Khi kubelet/CSI chưa sẵn sàng, Pod báo lỗi volume thay vì lỗi application.
-- Nếu refresh file nhưng ứng dụng không reload, credential cũ vẫn còn trong process.
-- Nếu đồng bộ thành Kubernetes Secret, dữ liệu vẫn chịu rủi ro RBAC/etcd như Secret thông thường.
-- Nếu một Pod có quyền gọi secret manager trực tiếp, SDK/cache/token cũng phải bảo vệ.
+- Secret manager outages can block new Pod startups or refreshes.
+- Expired or revoked identities break mounts or reconciliation.
+- When kubelet/CSI fails, Pods report volume errors rather than application errors.
+- If mounted files refresh without app reload, processes keep using old credentials.
+- If synced into Kubernetes Secrets, etcd/RBAC exposure risks still apply.
+- If Pods call the secret manager directly, secure the SDK, caches, and tokens.
 
-**Một giải pháp external secret tốt cần có kiểm thử khi provider lỗi**, không chỉ kiểm thử happy path.
+**A sound external-secret design must test provider failure scenarios**, not just the happy path.
 
-## 15. Kubernetes RBAC, RAM và quyền truy cập bí mật
+## 15. Kubernetes RBAC, RAM, and Secret Access Control
 
-### 15.1. Đừng đồng nhất các loại danh tính
+### 15.1. Do Not Conflate Identity Types
 
-| Danh tính | Hệ thống xác thực | Quyền điển hình |
-| --- | --- | --- |
-| Developer/Operator | Kubernetes API RBAC | Tạo/sửa Deployment, ConfigMap theo vai trò |
-| CI/GitOps controller | Kubernetes RBAC + CI identity | Apply manifests trong namespace được phép |
-| Kubelet/node | Kubernetes node identity | Nhận PodSpec, lấy Secret phục vụ Pod |
-| Pod ServiceAccount | Kubernetes token/RRSA nếu cấu hình | Gọi Kubernetes API hoặc Alibaba Cloud APIs theo policy |
-| RAM role | Alibaba Cloud IAM/RAM | Truy cập OSS, KMS, RDS API và dịch vụ khác |
-| DB user | Database IAM/account | Kết nối và thao tác dữ liệu DB |
+| Identity | Auth System | Typical Permissions |
+|---|---|---|
+| Developer / Operator | Kubernetes API RBAC | Create/edit Deployments, ConfigMaps per role |
+| CI / GitOps controller | Kubernetes RBAC + CI identity | Apply manifests in authorized namespaces |
+| Kubelet / node | Kubernetes node identity | Read PodSpecs, fetch Secrets bound to scheduled Pods |
+| Pod ServiceAccount | Kubernetes token / RRSA (if configured) | Call Kubernetes API or Alibaba Cloud APIs per policy |
+| RAM role | Alibaba Cloud IAM/RAM | Access OSS, KMS, RDS APIs, etc. |
+| DB user | Database auth/account | Connect and query database tables |
 
-**Kubernetes RBAC get Secret không phải điều kiện mà application ServiceAccount mặc định phải có để kubelet mount Secret vào Pod.** Kubelet lấy giá trị theo quyền/luồng của node, trong khi app chỉ đọc file/env do PodSpec cấp.
+**An application ServiceAccount does not need Kubernetes RBAC `get` on Secrets just for kubelet to mount a Secret into its Pod.** Kubelet fetches Secrets via node-level flows while the app reads the mounted file or env.
 
-### 15.2. Role giới hạn một Secret cụ thể
+### 15.2. Role Scoped to a Single Secret
 
-Mẫu RBAC cho một principal/operator chuyên quản trị Secret (không dành cho mọi app Pod):
+RBAC example for a dedicated secret-audit principal (not for regular app Pods):
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -709,42 +709,42 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Mẫu RoleBinding giả định **secret-audit-operator** là ServiceAccount đã được tổ chức cấp và có nhiệm vụ được phép xem Secret đó. Khi có quyền **get**, principal có thể đọc giá trị Secret, nên cần đánh giá kỹ chủ sở hữu, logging và mục đích sử dụng. Với nhiều yêu cầu audit, nên **đọc metadata/audit log** thay vì đọc plaintext secret.
+This assumes **`secret-audit-operator`** is an authorized organizational ServiceAccount. Granting **`get`** lets the principal read the Secret's data, so audit ownership and usage carefully. For routine compliance checks, prefer **reading metadata/audit logs** instead of plaintext Secrets.
 
-Không cấp **list/watch secrets** toàn namespace chỉ để lấy trạng thái một Secret, vì các quyền đó có thể mở khả năng đọc rộng. Khi muốn hạn chế theo **resourceNames**, hành vi list/watch còn có yêu cầu field selector đặc thù.
+Never grant namespace-wide **`list`/`watch` on Secrets** just to check one Secret's existence, as those verbs expose Secret contents broadly. Scoping by **`resourceNames`** also has special field-selector behavior for `list`/`watch`.
 
-### 15.3. Quyền tạo Pod cũng có thể dẫn tới lộ Secret
+### 15.3. Pod Creation Rights Can Still Expose Secrets
 
-Ngay cả khi người dùng không có RBAC **get secrets**, nếu họ có thể tạo Pod trong cùng namespace với một Secret, họ có thể triển khai Pod tham chiếu Secret đó, rồi khiến workload đọc/exfiltrate nội dung. Vì vậy:
+Even without RBAC **`get` on Secrets**, any user permitted to create Pods in a namespace containing a Secret can launch a Pod that mounts that Secret and exfiltrates it. Therefore:
 
-- Không xem việc tắt get secrets là đủ để cô lập dữ liệu khi cho phép tạo Pod tùy ý.
-- Phân tách namespace/ServiceAccount theo ranh giới tin cậy.
-- Dùng admission policy kiểm soát image, Secret references, host access và security context khi phù hợp.
-- Hạn chế người có quyền exec, ephemeral debug container hoặc sửa Deployment/Pod trong namespace nhạy cảm.
-- Dùng network policy/egress controls để giảm đường exfiltration, dù chúng không thay thế RBAC.
-- Audit mọi thao tác tạo workload và thay đổi Secret references.
+- Do not treat revoking `get secrets` as complete protection if arbitrary Pod creation is allowed.
+- Separate namespaces and ServiceAccounts along trust boundaries.
+- Use admission policies to restrict images, Secret references, host access, and `securityContext`.
+- Restrict `exec`, ephemeral debug containers, and Deployment/Pod edits in sensitive namespaces.
+- Add NetworkPolicies/egress controls to limit exfiltration paths alongside RBAC.
+- Audit all workload creations and Secret reference edits.
 
-### 15.4. RAM/RRSA đối với Alibaba Cloud
+### 15.4. RAM/RRSA on Alibaba Cloud
 
-Đối với ứng dụng cần gọi **OSS** hoặc KMS API, cân nhắc **RAM role/ RRSA hoặc cơ chế workload identity tương thích của ACK** để nhận credential tạm thay vì đưa **AccessKey Secret** cố định vào Kubernetes Secret.
+For apps calling **OSS** or KMS APIs, evaluate **RAM roles / RRSA or ACK-supported workload identities** to issue short-lived credentials instead of storing static **AccessKey Secrets** inside Kubernetes Secrets.
 
-Nhưng không nhầm:
-- RAM role cho cloud APIs **không mặc định** là Kubernetes RBAC.
-- RRSA/workload identity không tự thay DB username/password nếu database chỉ dùng SQL credentials.
-- Danh tính ứng dụng đã chạy khác với **imagePullSecrets** phục vụ kubelet tải container image trước khi start.
-- Khi dùng CSI provider, xác định provider dùng **node identity hay Pod identity** và giới hạn policy đúng principal.
+Avoid common confusions:
+- A cloud RAM role **is not** Kubernetes RBAC by default.
+- RRSA/workload identity does not replace SQL username/passwords if the database uses SQL auth.
+- Running-Pod workload identity differs from **`imagePullSecrets`**, which kubelet uses before container launch.
+- With CSI providers, check whether the provider authenticates using **node identity or Pod identity** and scope RAM policies tightly.
 
-## 16. Đưa cấu hình vào Deployment Spring Boot một cách nhất quán
+## 16. Consistently Wiring Configuration into a Spring Boot Deployment
 
-Ta có một Spring Boot API chạy trên ACK, kết nối ApsaraDB RDS để lưu thông tin và OSS để ghi dữ liệu đối tượng. Giả sử ứng dụng cần:
+Consider a Spring Boot API on ACK using ApsaraDB RDS for transactions and OSS for objects:
 
-- URL database, request timeout, log level và tên bucket: **không lưu password trong ConfigMap**.
-- Database username/password: **Secret được tạo từ nguồn an toàn**.
-- Quyền OSS: **RAM role/workload identity** nếu môi trường hỗ trợ, không hard-code static AccessKey.
-- Image: lấy từ registry được cấp quyền theo imagePullSecrets hoặc ACK–ACR integration.
-- Health probes, resources và rollout strategy để cập nhật an toàn.
+- Database URL, request timeout, log level, and bucket name: **no passwords in ConfigMaps**.
+- Database username/password: **Secret provisioned from a secure source**.
+- OSS permissions: **RAM role / workload identity** if supported, avoiding hardcoded static AccessKeys.
+- Container image: pulled from an authorized registry via `imagePullSecrets` or ACK–ACR integration.
+- Health probes, resource specs, and rollout strategy for safe updates.
 
-### 16.1. ConfigMap cho cấu hình không nhạy cảm
+### 16.1. ConfigMap for Non-Sensitive Settings
 
 ~~~yaml
 apiVersion: v1
@@ -775,11 +775,11 @@ data:
         timeout: 10s
 ~~~
 
-Phải thay URL và bucket bằng tài nguyên sandbox thực tế. Đây là ví dụ cấu hình logic Spring Boot; DB driver, JDK, profile và cấu hình OSS SDK cần được ứng dụng cài đặt tương ứng.
+Replace the URL and bucket with real sandbox resources. This illustrates logical Spring Boot configuration; ensure your app includes the right DB driver, JDK, profiles, and OSS SDK config.
 
-### 16.2. Secret cần được provision riêng
+### 16.2. Secret Provisioned Separately
 
-Bài thực hành giả định platform đã tạo một Secret:
+The lab assumes the platform already provisioned a Secret:
 
 ~~~text
 Namespace: shop-lab
@@ -787,13 +787,13 @@ Secret name: shop-db-credentials
 Required keys:
   username
   password
-Nguồn: secret manager/pipeline được duyệt
-Không lưu password trong file manifests của bài
+Source: approved secret manager / pipeline
+Do not store passwords in the lesson manifest files
 ~~~
 
-Nếu Secret chưa tồn tại, Pod tham chiếu key bắt buộc sẽ không chạy. Đây là hành vi đúng: tránh khởi động với password trống.
+If the Secret is missing, Pods referencing required keys will refuse to start—preventing silent boots with blank passwords.
 
-### 16.3. Deployment tích hợp ConfigMap và Secret
+### 16.3. Deployment Integrating ConfigMap and Secret
 
 ~~~yaml
 apiVersion: apps/v1
@@ -870,357 +870,357 @@ spec:
             name: shop-api-config-v1
 ~~~
 
-**Yêu cầu trước khi apply:**
+**Prerequisites before applying:**
 
-- Namespace, ConfigMap, Secret và ServiceAccount **shop-api** phải tồn tại.
-- Image phải được thay bằng image thật từ registry có quyền pull và đúng architecture; domain ví dụ không tồn tại.
-- Health endpoints yêu cầu Spring Boot Actuator/config hoạt động; nếu không, probes cần điều chỉnh.
-- Database và OSS phải có kết nối mạng/RAM phù hợp.
-- Mức CPU/RAM, ngưỡng readiness, shutdown và rollout phải phù hợp với SLO/capacity thực.
+- Namespace, ConfigMap, Secret, and ServiceAccount **`shop-api`** must exist.
+- Replace the placeholder image with a real, pullable image of matching architecture; `.invalid` does not exist.
+- Health endpoints require Spring Boot Actuator configured; adjust probes otherwise.
+- Database and OSS network routes and RAM roles must be ready.
+- CPU/RAM, readiness timing, shutdown grace, and rollout settings must fit real SLOs/capacity.
 
-Không copy manifest vào production rồi mong đủ các điều kiện. Đây là một **khung tham chiếu** để giải thích hợp đồng cấu hình.
+Never copy this blindly to production expecting all prerequisites to exist; it is a **reference skeleton** illustrating the configuration contract.
 
-### 16.4. Vì sao không lưu AccessKey OSS trong Secret nếu có thể tránh?
+### 16.4. Why Avoid Storing OSS AccessKeys in Secrets When Possible?
 
-Nếu ứng dụng chạy trên ACK với một cơ chế workload identity được Alibaba Cloud hỗ trợ, nó có thể nhận **temporary credentials** theo RAM role để gọi OSS. Cách này tránh phân phối AccessKey Secret dài hạn vào nhiều Pod, giảm công việc rotate thủ công và hạn chế phạm vi nếu policy đúng.
+When an app on ACK uses Alibaba Cloud-supported workload identity, it receives **short-lived temporary credentials** tied to a RAM role for OSS calls. This eliminates distributing static AccessKey Secrets across Pods, lowers manual rotation toil, and narrows blast radius with tight RAM policies.
 
-Nếu môi trường chưa hỗ trợ phương án đó, cần một thiết kế Secret/refresh an toàn; không vì tiện mà chép AccessKey của tài khoản chính vào deployment.yaml.
+If your environment lacks workload identity support, build a secure Secret/refresh pipeline rather than pasting a primary account's AccessKey into `deployment.yaml`.
 
-## 17. Chiến lược cập nhật cấu hình và rollout không gián đoạn
+## 17. Configuration Update Strategies and Zero-Downtime Rollouts
 
-Một ConfigMap/Secret mới chưa đủ. Phải biết **container nào sẽ nhận phiên bản nào** và làm sao dừng/rollback nếu giá trị mới khiến ứng dụng lỗi.
+Creating a new ConfigMap or Secret is not enough. You must know **which containers receive which version** and how to halt or roll back if bad values break the app.
 
-### 17.1. Ba chiến lược phổ biến
+### 17.1. Three Common Strategies
 
-| Chiến lược | Cách thực hiện | Phù hợp |
-| --- | --- | --- |
-| **Update in place + app reload** | Cập nhật ConfigMap/Secret mounted volume; ứng dụng đọc lại | Cấu hình có hỗ trợ dynamic reload, không phụ thuộc env |
-| **Update + rollout restart** | Cập nhật nguồn rồi tạo Pod mới | Env variables, SDK/framework chỉ nạp lúc startup |
-| **Immutable/versioned resource** | Tạo ConfigMap/Secret tên có version/hash, sửa PodSpec tham chiếu | Muốn xác định chính xác cấu hình theo release và rollback |
+| Strategy | Execution | Best Fit |
+|---|---|---|
+| **Update in place + app reload** | Update mounted ConfigMap/Secret volume; app reloads | Dynamically reloadable config without env dependencies |
+| **Update + rollout restart** | Update source, then spawn fresh Pods | Env vars and SDKs/frameworks that only read config on startup |
+| **Immutable/versioned resources** | Create versioned/hashed ConfigMap/Secret names, update PodSpec ref | Exact per-release config tracking and clean rollbacks |
 
-### 17.2. Versioned ConfigMap và tham chiếu rõ ràng
+### 17.2. Versioned ConfigMaps and Explicit References
 
 ~~~text
 shop-api-config-v1  -> Deployment revision A
 shop-api-config-v2  -> Deployment revision B
 
-Khi release B:
-  Tạo ConfigMap v2
-  Review diff không chứa secrets
-  Sửa template Deployment dùng v2
-  RollingUpdate với readiness
-  Quan sát logs/metrics/SLO
-  Nếu fail -> rollback về template v1
+When releasing B:
+  Create ConfigMap v2
+  Review diff (no secrets)
+  Update Deployment template to reference v2
+  RollingUpdate with readiness
+  Monitor logs/metrics/SLOs
+  If broken -> roll back to template v1
 ~~~
 
-**Không xóa ConfigMap v1 ngay** nếu còn Pod revision A hoặc kế hoạch rollback. Khi tất cả workload đã xác nhận chuyển sang v2 và retention cho phép, mới dọn v1.
+**Do not delete ConfigMap `v1` immediately** while revision A Pods or rollback windows remain active. Clean up `v1` only once all workloads run `v2` and retention allows.
 
-### 17.3. Rollout bằng thay đổi Pod template
+### 17.3. Triggering Rollouts via Pod Template Changes
 
-Kubernetes Deployment tạo ReplicaSet mới khi **Pod template** đổi, ví dụ thay reference ConfigMap tên v1→v2 hoặc cập nhật một annotation trong template.
+Kubernetes Deployments spawn a new ReplicaSet when the **Pod template** changes—for instance, switching a ConfigMap reference `v1`→`v2` or bumping a template annotation.
 
-Một lệnh thủ công có thể dùng trong sandbox:
+Manual sandbox trigger:
 
 ~~~bash
-# Sau khi ConfigMap/Secret đã được áp dụng và kiểm tra nguồn
+# After applying and verifying the updated ConfigMap/Secret
 kubectl -n shop-lab rollout restart deployment/shop-api
 kubectl -n shop-lab rollout status deployment/shop-api --timeout=180s
 
-# Nếu lỗi và điều kiện cho phép rollback revision trước
+# If broken and rollback to previous revision is safe:
 kubectl -n shop-lab rollout history deployment/shop-api
 kubectl -n shop-lab rollout undo deployment/shop-api
 ~~~
 
-**Cảnh báo:** Rollback Deployment **không tự hoàn nguyên** nội dung của Secret/ConfigMap đã bị sửa tại cùng tên. Muốn rollback cấu hình, cần giữ phiên bản cũ hoặc có hệ thống quản lý lịch sử an toàn. Với credential đã thu hồi, quay về Pod template cũ không làm password cũ tự có hiệu lực.
+**Warning:** Rolling back a Deployment **does not revert** the contents of a Secret or ConfigMap modified in place under the same name. To roll back config cleanly, keep versioned objects or proper history management. Likewise, if an old credential was already revoked, reverting the Pod template will not revive that password.
 
-### 17.4. Kustomize, Helm và GitOps
+### 17.4. Kustomize, Helm, and GitOps
 
-- **Kustomize configMapGenerator** có thể tạo tên gắn hash nội dung và cập nhật reference trong manifests phù hợp, khiến thay đổi config dẫn đến Pod template change.
-- **Helm** thường dùng checksum annotation từ ConfigMap/Secret templates để kích hoạt rollout khi nội dung đổi, nhưng phải bảo đảm không làm lộ plaintext secret vào Git/artifact.
-- **GitOps controller** có thể reconcile trạng thái mong muốn; Secret được quản lý qua nguồn mã hóa hoặc controller bí mật riêng.
-- Nếu secret được rotate ngoài Git, cơ chế Helm/GitOps dựa vào checksum template cũ **có thể không tự phát hiện** thay đổi; cần phối hợp secret controller và restart/reload strategy.
+- **Kustomize `configMapGenerator`** appends content hashes to resource names and updates references automatically, forcing Pod template changes on config edits.
+- **Helm** often uses checksum annotations on ConfigMap/Secret templates to trigger rollouts when values change—ensure plaintext secrets never enter Git or chart artifacts.
+- **GitOps controllers** reconcile desired state; Secrets are managed via encrypted sources or dedicated external-secret controllers.
+- If a secret rotates outside Git, Helm/GitOps checksum annotations based on templates **will not detect** the rotation automatically; coordinate secret controllers with reload/restart triggers.
 
-Không dùng Secret generator từ file password plaintext đã commit vào repository. Nếu dùng công cụ mã hóa manifest như SOPS/Sealed Secrets hay tương đương, phải quản trị key, quyền giải mã, phạm vi và audit; **ciphertext trong Git không thay RBAC/Secret policy ở cluster**.
+Never run Secret generators against plaintext password files committed to Git. When using encrypted manifest tools like SOPS or Sealed Secrets, govern key access, decryption scope, and auditing; **ciphertext in Git does not replace cluster RBAC or Secret policies**.
 
-## 18. Xoay vòng mật khẩu, API token và chứng chỉ an toàn
+## 18. Safely Rotating Passwords, API Tokens, and Certificates
 
-Secret rotation là một **quy trình nghiệp vụ có trạng thái**, không chỉ là thay một key trong Kubernetes API.
+Secret rotation is a **stateful operational workflow**, not merely overwriting a key in the Kubernetes API.
 
-### 18.1. Quy trình hai pha khi backend hỗ trợ nhiều credential
+### 18.1. Two-Phase Workflow When Backends Support Overlapping Credentials
 
-Ví dụ backend cho phép **cả credential cũ và mới** hoạt động trong một khoảng ngắn:
+Suppose the backend allows **both old and new credentials** to work briefly:
 
 ~~~mermaid
 sequenceDiagram
     participant O as Operator/Secret Manager
-    participant B as DB hoặc dịch vụ đích
+    participant B as DB or target service
     participant K as Kubernetes Secret/CSI
     participant D as Deployment Pods
-    O->>B: Tạo credential mới, giữ credential cũ còn hiệu lực
-    O->>K: Cập nhật bí mật mới
-    O->>D: Rollout/reload ứng dụng
-    D->>B: Xác nhận kết nối bằng credential mới
-    O->>B: Thu hồi credential cũ
-    O->>O: Audit và kiểm tra service health
+    O->>B: Create new credential, keep old credential valid
+    O->>K: Update Kubernetes Secret
+    O->>D: Rollout/reload application
+    D->>B: Verify connections succeed with new credential
+    O->>B: Revoke old credential
+    O->>O: Audit and verify service health
 ~~~
 
-Các bước:
+Steps:
 
-1. Xác định credential đang được dùng bởi bao nhiêu workload/cluster.
-2. Cấp credential mới với quyền tối thiểu; chưa revoke credential cũ.
-3. Phân phối qua Secret Manager/CSI/Kubernetes Secret an toàn.
-4. Trigger rollout nếu env hoặc ứng dụng không reload.
-5. Kiểm tra kết nối thật, health, error rate và dependency logs.
-6. Chờ mọi Pod cũ dùng credential cũ được thay hoặc hết nhu cầu.
-7. Revoke credential cũ, xác minh không còn truy cập trái phép.
-8. Đóng incident/change ticket và theo dõi.
+1. Identify how many workloads/clusters share the credential.
+2. Issue the new credential with least privilege; leave the old one active.
+3. Distribute securely via Secret Manager, CSI, or Kubernetes Secret.
+4. Trigger a rollout if env vars are used or the app does not hot-reload.
+5. Verify live connections, health checks, error rates, and dependency logs.
+6. Wait until every old Pod using the old credential has exited.
+7. Revoke the old credential and verify unauthorized calls fail.
+8. Close the change/incident ticket and continue monitoring.
 
-Nếu backend **chỉ cho phép một password duy nhất**, phải thiết kế giao thức thay đổi có downtime/rolling compatibility tương ứng. Không giả định mọi ApsaraDB RDS instance hoặc API đều cho hai password đồng thời; kiểm tra sản phẩm và kế hoạch tương thích.
+If the backend **only permits one active password at a time**, design an explicit maintenance/rolling-compatibility plan. Never assume every ApsaraDB RDS instance or API supports dual simultaneous passwords without checking product capabilities.
 
-### 18.2. Vấn đề connection pool
+### 18.2. Connection Pool Caveats
 
-Ngay cả sau khi Secret được cập nhật, một JDBC connection pool có thể giữ các connection được mở bằng credential cũ. Nếu password cũ bị revoke trong khi Pod chưa thay connection, có thể xảy ra:
-- Connection cũ còn hoạt động một thời gian rồi thất bại.
-- Mọi connection mới đều lỗi authentication.
-- Readiness vẫn trả OK nếu health check không thử đường DB thực.
+Even after a Secret updates, a JDBC pool may hold open connections authenticated under the old credential. If the old password is revoked before Pods cycle connections:
+- Existing connections keep working briefly, then fail.
+- All new connection attempts fail authentication.
+- Readiness may stay green if health checks don't exercise real DB queries.
 
-Cần kiểm thử **tạo connection mới** sau rotation và điều chỉnh lifecycle/rolling strategy, không chỉ xem Secret object đã có generation mới.
+Verify **brand-new connection creation** after rotation and align pool lifetimes with rollout strategy, rather than checking only the Secret's generation number.
 
-### 18.3. TLS certificate rotation
+### 18.3. TLS Certificate Rotation
 
-Khi đổi certificate/key:
-- Xác định ứng dụng/Ingress/controller nào thực sự sử dụng Secret TLS.
-- Đảm bảo certificate mới có hostname/SAN và chain hợp lệ.
-- Chuyển trust anchor theo thời gian overlap khi thay CA.
-- Kiểm tra thời hạn, mTLS handshake, certificate cache và reload support.
-- Có cảnh báo trước ngày hết hạn.
-- Không xuất private key qua logs hoặc API response.
+When rotating certificates/keys:
+- Identify every app, Ingress, or controller consuming the TLS Secret.
+- Verify the new certificate has valid hostnames/SANs and trust chains.
+- Overlap trust anchors during CA transitions.
+- Check expiration dates, mTLS handshakes, certificate caching, and reload behavior.
+- Alert well ahead of expiry.
+- Never print private keys in logs or API responses.
 
-Một Ingress controller có thể tự reload Secret theo tính năng của nó, trong khi một ứng dụng Java đọc key-store lúc startup có thể yêu cầu restart. **Đọc hành vi thành phần cụ thể**, không gộp mọi TLS Secret thành một cách xử lý.
+An Ingress controller may auto-reload TLS Secrets dynamically, whereas a Java app loading a keystore at startup may require a restart. **Verify each component's actual behavior** instead of treating all TLS Secrets identically.
 
-### 18.4. Rollback khi credential cũ đã bị thu hồi
+### 18.4. Rollback When Old Credentials Are Already Revoked
 
-Nếu đã revoke token cũ, **không rollback bằng cách khôi phục giá trị cũ không còn hợp lệ**. Rollback lúc đó phải dùng một credential mới hợp lệ, hoặc giữ khả năng tương thích khi thiết kế để tránh downtime. Việc phục hồi Secret manifest cũ từ Git/backup có thể còn gây rủi ro bảo mật nếu token đã bị lộ.
+Once an old token is revoked, **do not roll back by restoring the dead credential**. Roll back using a valid alternative credential or maintain overlap compatibility during rollout windows. Restoring old Secret manifests from Git/backups can also reintroduce compromised tokens.
 
-## 19. Quan sát cấu hình và bí mật mà không làm lộ chúng
+## 19. Observing Config and Secrets Without Leaking Them
 
-### 19.1. Những thông số cần theo dõi
+### 19.1. Signals to Monitor
 
-| Nhóm | Metric/event cần chú ý |
-| --- | --- |
+| Area | Metrics / Events to Watch |
+|---|---|
 | Deployment | Desired/updated/available replicas, rollout duration, restarts |
-| Pod | Pending, CreateContainerConfigError, CrashLoopBackOff, FailedMount |
+| Pod | `Pending`, `CreateContainerConfigError`, `CrashLoopBackOff`, `FailedMount` |
 | Config references | Missing ConfigMap/Secret, missing key, invalid env key |
-| Secret sync | Controller error, provider auth failure, last sync success |
-| Expiry | Token/secret/certificate expiry hoặc tuổi credential |
-| Runtime | Auth failures, TLS handshakes, DB connect errors, config parse failures |
-| Security | Kubernetes Secret get/list attempts, unexpected updates, RAM/KMS audit |
-| Network | Secret Manager/KMS endpoint latency/timeout khi Pod lấy secret |
+| Secret sync | Controller errors, provider auth failures, last sync timestamp |
+| Expiry | Token/secret/certificate expiration or credential age |
+| Runtime | Auth failures, TLS handshakes, DB connect errors, config parse errors |
+| Security | Kubernetes Secret `get`/`list` attempts, unexpected edits, RAM/KMS audits |
+| Network | Secret Manager/KMS endpoint latency/timeouts during Pod fetch |
 | SLO | p95/p99 latency, HTTP 5xx, readiness failures |
-| Cost | KMS API calls, external secret requests, node/pod restart overhead |
+| Cost | KMS API calls, external secret requests, Pod/node restart overhead |
 
-### 19.2. Không ghi log giá trị nhạy cảm
+### 19.2. Never Log Sensitive Values
 
-Không nên:
-- Log toàn bộ environment variables khi startup.
-- Ghi password vào exception/trace.
-- Dùng lệnh kubectl get secret -o yaml trong ticket/chat.
-- In payload của Secret Manager request/response.
-- Đặt giá trị secret vào Pod annotations/labels, Helm notes hoặc config checksum được tính sai cách.
+Avoid:
+- Dumping all environment variables on startup.
+- Including passwords in exceptions or stack traces.
+- Pasting `kubectl get secret -o yaml` into tickets or chat.
+- Printing Secret Manager request/response payloads.
+- Putting secret values into Pod annotations/labels, Helm notes, or reversible checksums.
 
-Nên:
-- Log **tên tài nguyên, namespace, key name, version/hash không khôi phục giá trị, request ID**, trạng thái và thời gian.
-- Mask token/password trong CI.
-- Dùng audit log có policy, retention và kiểm soát người đọc.
-- Tách logging config không nhạy cảm khỏi giá trị bí mật.
+Do:
+- Log **resource names, namespaces, key names, non-reversible versions/hashes, request IDs**, statuses, and durations.
+- Mask tokens/passwords in CI logs.
+- Protect audit logs with strict retention and access controls.
+- Keep non-sensitive logging configs separated from secret values.
 
-### 19.3. Cảnh báo có chủ đích
+### 19.3. Purposeful Alerts
 
-Ví dụ:
-- Deployment không có available replica đủ trong hơn X phút sau rollout.
-- Secret sync thất bại nhiều lần hoặc token sắp hết hạn.
-- Container CreateContainerConfigError do secretRef missing.
-- FailedMount từ CSI Secret Store/volume không thể lấy dữ liệu.
-- DB authentication failures tăng ngay sau một đợt rotation.
-- Kubernetes Secret được sửa bởi principal lạ.
-- KMS key bị disabled hoặc secret manager không phản hồi trong luồng cần thiết.
+Examples:
+- Deployment lacks expected available replicas for > X minutes post-rollout.
+- Secret sync repeatedly fails or tokens near expiration.
+- Container `CreateContainerConfigError` due to missing `secretRef`.
+- `FailedMount` from CSI Secrets Store failing to fetch data.
+- DB authentication failures spiking immediately after rotation.
+- Kubernetes Secret modified by an unexpected principal.
+- KMS key disabled or secret manager unreachable during startup paths.
 
-Không thiết lập alarm chỉ theo “Secret age đã 30 ngày” nếu không biết TTL/policy; cần so ngày hết hạn thực tế và quy định của tổ chức.
+Avoid naive alarms like "Secret age > 30 days" without knowing actual TTLs/policies; track real expiration timestamps and organizational policies.
 
-## 20. Troubleshooting khi Pod không đọc được cấu hình
+## 20. Troubleshooting When Pods Fail to Read Configuration
 
-### 20.1. Bảng triệu chứng
+### 20.1. Symptom Matrix
 
-| Triệu chứng | Giả thuyết | Hướng kiểm tra |
-| --- | --- | --- |
-| **CreateContainerConfigError** | Secret/ConfigMap/key bắt buộc không tồn tại | Describe Pod/Events, tên và namespace |
-| **FailedMount** | Volume reference sai, provider lỗi hoặc không lấy được Secret | Events và trạng thái Secret/CSI driver |
-| Env không có giá trị mong muốn | Nhầm key, sai name, envFrom invalid key, Pod chưa rollout | PodSpec, ConfigMap/Secret metadata, restart plan |
-| ConfigMap đã đổi nhưng ứng dụng vẫn cũ | Env không cập nhật tự động | Rollout Pod mới hoặc dùng file reload |
-| File mount không đổi sau update | subPath hoặc kubelet sync/app file watcher | Kiểm tra volumeMount, chờ sync và cơ chế reload |
-| Container lỗi permission denied khi đọc file | UID/GID, defaultMode/fsGroup | Container securityContext và file permissions |
-| Spring Boot không đọc application.yaml | Mount path hoặc config import/location sai | Kiểm tra mount, Spring profile và startup diagnostics |
-| Spring Boot đọc được nhưng config sai | Precedence source, env override | Kiểm tra thứ tự cấu hình mà không log password |
-| Database 1045/authentication failure | Secret value cũ/sai, DB user/host restriction | Test credential qua đường quản trị an toàn |
-| Token hết hạn sau vài giờ | External credential không refresh | Secret manager/CSI/controller TTL và logs |
-| Pod chạy nhưng dùng Secret tenant khác | Namespace/ServiceAccount/Pod references sai | Review RBAC, admission, Secret access |
-| ImagePullBackOff | Registry auth/network, imagePullSecret | Không nhầm với DB Secret của container |
-| FailedMount trên Pod mới sau nâng cấp ACK | CSI driver/provider/node plugin không tương thích | Phiên bản addon, node identity, logs và quota |
-| Rotation làm toàn bộ Pod không Ready | Revoke quá sớm hoặc rollout thiếu headroom | Compatibility window, probes và rollback |
-| ConfigMap quá lớn | Vượt API object size limit | Chuyển file lớn sang OSS/NAS/khác theo mục đích |
+| Symptom | Hypothesis | Investigation |
+|---|---|---|
+| **`CreateContainerConfigError`** | Missing Secret/ConfigMap or required key | Describe Pod/Events; check names and namespace |
+| **`FailedMount`** | Bad volume ref, provider error, or failed Secret fetch | Inspect Events and Secret/CSI driver status |
+| Env var lacks expected value | Typo in key/name, invalid `envFrom` key, Pod not rolled | Inspect PodSpec, ConfigMap/Secret metadata, restart plan |
+| ConfigMap changed yet app uses old values | Env vars never auto-update | Roll Pods or implement file reload |
+| Mounted file unchanged after update | `subPath` mount, kubelet sync lag, or app file watcher | Check `volumeMount`, wait for sync, check reload logic |
+| Container gets permission denied reading file | UID/GID mismatch, `defaultMode`/`fsGroup` | Inspect container `securityContext` and file modes |
+| Spring Boot ignores `application.yaml` | Wrong mount path or `config.import`/location | Verify mount path, Spring profiles, startup diagnostics |
+| Spring Boot loads file yet uses wrong value | Property precedence or env override | Check config precedence without logging passwords |
+| Database 1045 / auth failure | Stale/wrong Secret value, DB user/host allowlist | Test credentials via secure admin channel |
+| Token expires after a few hours | External credential not refreshing | Check Secret Manager/CSI/controller TTLs and logs |
+| Pod runs yet reads wrong tenant's Secret | Misconfigured namespace/ServiceAccount/Pod ref | Audit RBAC, admission, and Secret references |
+| `ImagePullBackOff` | Registry auth/network, `imagePullSecret` | Do not confuse with app DB Secrets |
+| `FailedMount` on new Pods post-ACK upgrade | CSI driver/provider/node plugin incompatibility | Check add-on versions, node identity, logs, quotas |
+| Rotation breaks all Pods' readiness | Old password revoked too soon or no surge capacity | Check overlap window, probes, and rollback plan |
+| ConfigMap too large | Exceeds API object size limit | Move large payloads to OSS/NAS/appropriate store |
 
-### 20.2. Lệnh chẩn đoán an toàn
+### 20.2. Safe Diagnostic Commands
 
 ~~~bash
-# Chỉ xem metadata và trạng thái; không xuất plaintext Secret
+# Inspect metadata and status only; never print plaintext Secrets
 kubectl -n shop-lab get pods -o wide
 kubectl -n shop-lab get configmaps
 kubectl -n shop-lab get secrets
 kubectl -n shop-lab get deployments
 kubectl -n shop-lab get events --sort-by=.metadata.creationTimestamp
 
-# Với Pod name lấy được từ kết quả trên:
+# Using an actual Pod name from above:
 POD_NAME="REPLACE_WITH_ACTUAL_POD_NAME"
 kubectl -n shop-lab describe pod "$POD_NAME"
 
-# Xem ServiceAccount được tham chiếu
+# Check referenced ServiceAccounts
 kubectl -n shop-lab get serviceaccounts
 ~~~
 
-Trên môi trường nhạy cảm, ngay cả **describe pod** cũng có thể tiết lộ tên key/endpoint/annotation nội bộ; cần tuân chính sách tổ chức. Không chạy **printenv** hoặc cat Secret volumes để chia sẻ output lên ticket.
+In sensitive environments, even **`describe pod`** can reveal internal key names, endpoints, or annotations; follow organizational handling rules. Never run **`printenv`** or `cat` Secret mounts into support tickets.
 
-### 20.3. Luồng khoanh vùng
+### 20.3. Isolation Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Pod lỗi sau thay config/secret"] --> B{"Pod bị Pending/ConfigError/FailedMount?"}
-    B -->|Có| C["Kiểm tra references, namespace, key, CSI/Secret sync"]
-    B -->|Không| D{"Container start nhưng app lỗi?"}
-    D -->|Có| E["Kiểm tra config precedence, mount path, DB auth/TLS"]
-    D -->|Không| F{"App chạy nhưng vẫn dùng giá trị cũ?"}
-    F -->|Có| G["Env vs volume, subPath, reload/rollout"]
-    F -->|Không| H["Đo SLO, dependency health và audit"]
-    C --> I["Sửa nguyên nhân đúng lớp, rollout có kiểm soát"]
+    A["Pod fails after config/secret change"] --> B{"Pod Pending/ConfigError/FailedMount?"}
+    B -->|Yes| C["Check references, namespace, keys, CSI/Secret sync"]
+    B -->|No| D{"Container starts yet app errors?"}
+    D -->|Yes| E["Check config precedence, mount path, DB auth/TLS"]
+    D -->|No| F{"App runs yet still uses old values?"}
+    F -->|Yes| G["Env vs. volume, subPath, reload/rollout"]
+    F -->|No| H["Measure SLOs, dependency health, and audit"]
+    C --> I["Fix root cause at right layer, controlled rollout"]
     E --> I
     G --> I
 ~~~
 
-### 20.4. Nếu việc sửa Secret làm hết lỗi tạm thời
+### 20.4. When a Quick Secret Fix Temporarily Clears Errors
 
-Đừng dừng tại trạng thái xanh. Kiểm tra:
-- Secret được cấp từ nguồn nào?
-- Có controller khác sẽ ghi đè vào giá trị cũ không?
-- Cơ chế rotation có bị kẹt?
-- Credential được dùng bởi bao nhiêu replica/cluster?
-- Pod mới trong node pool mới có mount/đọc được không?
-- Còn plaintext lộ trong commit/CI/log không?
-- Có cần revoke credential từng bị lộ hoặc cập nhật quyền RAM?
+Do not stop just because probes turn green. Verify:
+- Where was the Secret sourced from?
+- Will another controller overwrite it back to the old value?
+- Is the rotation pipeline jammed?
+- How many replicas/clusters share this credential?
+- Can new Pods on new node pools mount/read it?
+- Did any plaintext leak into commits, CI logs, or app logs?
+- Must any exposed credentials be revoked or RAM policies tightened?
 
-## 21. Bài thực hành A: ConfigMap và env/file
+## 21. Lab A: ConfigMap and Env/File Injection
 
-**Môi trường:** ACK sandbox hoặc Kubernetes test cluster được phê duyệt. Không thao tác trên production namespace. Nếu không có cluster, có thể phân tích manifests và mô phỏng thay đổi theo mô hình.
+**Environment:** Approved ACK sandbox or Kubernetes test cluster. Never run in production namespaces. Without a live cluster, trace the manifests and simulate changes conceptually.
 
-### 21.1. Yêu cầu
+### 21.1. Requirements
 
-Một ứng dụng demo nhận:
-- **LOG_LEVEL** và **REQUEST_TIMEOUT_SECONDS** từ ConfigMap qua env.
-- **application.yaml** từ một ConfigMap khác qua file.
-- Không có Secret plaintext trong Git.
+A demo app receives:
+- **`LOG_LEVEL`** and **`REQUEST_TIMEOUT_SECONDS`** from a ConfigMap via env vars.
+- **`application.yaml`** from another ConfigMap via volume mount.
+- Zero plaintext Secrets in Git.
 
-### 21.2. Các bước
+### 21.2. Steps
 
-1. Tạo namespace **shop-lab** nếu được phép.
-2. Áp dụng ConfigMap shop-api-settings và shop-spring-config từ các manifest ở phần trước.
-3. Tạo Deployment demo tham chiếu env/file config, dùng image ứng dụng test thật đã được cấp quyền pull.
-4. Kiểm tra Pod tạo thành công và ứng dụng nhận đúng log level/timeout theo telemetry không nhạy cảm.
-5. Đổi LOG_LEVEL từ INFO sang DEBUG.
-6. Chứng minh rằng Pod cũ **không tự nhận env mới**.
-7. Rollout restart và chứng minh Pod mới có giá trị mới.
-8. Thử thay application.yaml trên ConfigMap volume và quan sát sự khác biệt giữa **file được cập nhật** và **ứng dụng đã reload**.
-9. Tạo một Pod test dùng subPath và ghi nhận ngoại lệ không cập nhật file.
-10. Khôi phục mức log trước khi kết thúc.
+1. Create the **`shop-lab`** namespace if authorized.
+2. Apply ConfigMaps `shop-api-settings` and `shop-spring-config` from earlier examples.
+3. Deploy the demo Deployment referencing env/file configs using a real, authorized test image.
+4. Verify Pods start and reflect the expected log level/timeout via non-sensitive telemetry.
+5. Change `LOG_LEVEL` from `INFO` to `DEBUG`.
+6. Prove that existing Pods **do not automatically pick up the new env var**.
+7. Run a rollout restart and verify new Pods receive the updated value.
+8. Edit `application.yaml` in the ConfigMap volume and observe the gap between **file updated on disk** vs. **application reloaded**.
+9. Create a test Pod using `subPath` and confirm the file does not auto-update.
+10. Restore log level before concluding.
 
-### 21.3. Câu hỏi đánh giá
+### 21.3. Evaluation Questions
 
-- Vì sao sửa ConfigMap không đủ để env đổi?
-- Mount thư mục và subPath khác nhau ra sao?
-- Nếu ConfigMap chứa key **application.yaml**, nên dùng envFrom hay file mount?
-- Vì sao log level DEBUG có thể mang rủi ro lộ dữ liệu trong production?
-- Lúc rollout, vì sao cần readiness probe và đủ replica/capacity?
+- Why isn't editing a ConfigMap enough to update env vars?
+- How do directory mounts and `subPath` mounts differ?
+- If a ConfigMap contains **`application.yaml`**, should you use `envFrom` or a file mount?
+- Why can `DEBUG` logging risk leaking sensitive data in production?
+- During rollouts, why are readiness probes and spare replica/node capacity essential?
 
-## 22. Bài thực hành B: cấp Secret và rotation an toàn
+## 22. Lab B: Safe Secret Provisioning and Rotation
 
-**Môi trường:** Chỉ dùng tài khoản DB sandbox/test và Secret manager hoặc pipeline đã được cấp quyền. Không dùng mật khẩu thật trong tài liệu bài tập.
+**Environment:** Use only sandbox/test DB accounts and an authorized secret manager or pipeline. Never embed real passwords in lab write-ups.
 
-### 22.1. Tình huống
+### 22.1. Scenario
 
-Spring Boot API cần kết nối database qua username/password. Platform team cấp:
-- Secret **shop-db-credentials** trong namespace **shop-lab**.
-- Hai key **username** và **password**.
-- Quy trình rotation và điều kiện rollback.
-- Quyền truy cập RDS network qua VPC/Security Group được cấu hình riêng.
+A Spring Boot API connects to a database using username/password. The platform team provisions:
+- Secret **`shop-db-credentials`** in namespace **`shop-lab`**.
+- Keys **`username`** and **`password`**.
+- A rotation workflow and rollback criteria.
+- RDS network access configured separately via VPC/Security Groups.
 
-### 22.2. Các bước
+### 22.2. Steps
 
-1. Kiểm tra Secret tồn tại bằng tên/type/metadata, **không xuất data**.
-2. Tham chiếu username/password qua secretKeyRef trong Deployment.
-3. Kiểm tra Pod đã chạy, readiness đạt và API thực hiện được truy vấn test.
-4. Tạo credential mới bằng quy trình được phê duyệt; nếu backend hỗ trợ, giữ tạm credential cũ.
-5. Cập nhật Secret qua controller/kho bí mật.
-6. Rollout Pod theo kế hoạch; theo dõi sự kiện và tỷ lệ DB authentication failures.
-7. Kiểm tra **connection mới** thực sự dùng credential mới.
-8. Revoke credential cũ sau khi tất cả workload đã chuyển.
-9. Nếu phải rollback, xác minh credential còn hiệu lực thay vì khôi phục một token đã thu hồi.
-10. Ghi bằng chứng kết nối/health, không ghi giá trị password.
+1. Confirm Secret existence by name/type/metadata **without dumping data**.
+2. Reference `username`/`password` via `secretKeyRef` in the Deployment.
+3. Verify Pods run, pass readiness, and execute a test DB query.
+4. Issue a new credential via approved workflows; keep the old credential temporarily valid if supported.
+5. Update the Secret via the vault/controller.
+6. Roll out Pods per plan; monitor events and DB auth failure counts.
+7. Verify **new connections** actively authenticate with the new credential.
+8. Revoke the old credential once all workloads have rotated.
+9. If rolling back, verify the target credential is still active rather than reverting to a revoked token.
+10. Record connectivity/health evidence without recording password values.
 
-### 22.3. Bảng quan sát
+### 22.3. Observation Table
 
-| Bước | Secret version/timestamp | Pod revision | Readiness | DB auth failures | Kết luận |
-| --- | --- | --- | --- | --- | --- |
-| Trước đổi | ... | ... | ... | ... | ... |
-| Sau cấp secret mới | ... | ... | ... | ... | ... |
-| Sau rollout | ... | ... | ... | ... | ... |
-| Sau revoke cũ | ... | ... | ... | ... | ... |
+| Step | Secret Version / Timestamp | Pod Revision | Readiness | DB Auth Failures | Conclusion |
+|---|---|---|---|---|---|
+| Before change | ... | ... | ... | ... | ... |
+| After issuing new secret | ... | ... | ... | ... | ... |
+| After rollout | ... | ... | ... | ... | ... |
+| After revoking old | ... | ... | ... | ... | ... |
 
-**Tiêu chí hoàn thành:** Không có plaintext secret trong Git/log, không mất toàn bộ replica phục vụ, kiểm tra được kết nối mới sau rotation, và có kế hoạch phục hồi nếu điều kiện không đạt.
+**Completion criteria:** Zero plaintext secrets in Git/logs, zero loss of all serving replicas, verified new connections post-rotation, and a documented recovery plan if checks fail.
 
-## 23. Bài thực hành C: lỗi có chủ đích và tìm nguyên nhân
+## 23. Lab C: Intentional Fault Injection and Root Cause Analysis
 
-Chỉ dùng namespace sandbox và resources riêng. Không vô hiệu hóa mã hóa, không xóa Secret production, không dùng token thật trong output.
+Run only in your sandbox namespace with isolated resources. Never disable encryption, delete production Secrets, or expose real tokens in output.
 
-| Test | Điều kiện tạo lỗi | Kỳ vọng |
-| --- | --- | --- |
-| C1 | Pod trỏ Secret chưa tồn tại | CreateContainerConfigError hoặc FailedMount tùy cách tham chiếu |
-| C2 | secretKeyRef có key sai | Container không khởi chạy vì thiếu key bắt buộc |
-| C3 | ConfigMap có key envFrom không hợp lệ | Event/skip key theo Kubernetes version |
-| C4 | Secret volume file mode quá chặt với non-root | App lỗi đọc file |
-| C5 | Cập nhật env secret nhưng không rollout | Pod cũ vẫn dùng env cũ |
-| C6 | ConfigMap volume mount bằng subPath | File không nhận cập nhật như volume thường |
-| C7 | External secret sync/provider bị ngắt trong sandbox | Pod mới/reconcile báo lỗi phù hợp |
-| C8 | DB credential cũ bị thu hồi trong môi trường test | Auth failure, cảnh báo/rollout theo runbook |
-| C9 | ImagePullSecret không đúng | ImagePullBackOff, phân biệt với app Secret |
-| C10 | Secret được cấp nhầm namespace | Pod namespace khác không thấy Secret |
+| Test | Fault Condition | Expected Result |
+|---|---|---|
+| C1 | Pod references nonexistent Secret | `CreateContainerConfigError` or `FailedMount` depending on ref type |
+| C2 | `secretKeyRef` points to wrong key | Container fails to start due to missing required key |
+| C3 | ConfigMap has invalid env var key for `envFrom` | Warning Event / skipped key per Kubernetes version |
+| C4 | Secret volume file mode too restrictive for non-root | App fails reading file with permission denied |
+| C5 | Secret env updated without rollout | Old Pods continue running with old env |
+| C6 | ConfigMap mounted via `subPath` | Mounted file does not receive updates |
+| C7 | External secret sync/provider disrupted in sandbox | New Pods / reconcile report provider error |
+| C8 | Old DB credential revoked in test environment | Auth failure, alerts/rollout per runbook |
+| C9 | Invalid `imagePullSecret` | `ImagePullBackOff` (distinguish from app Secrets) |
+| C10 | Secret created in wrong namespace | Pods in another namespace cannot access it |
 
-Ghi **Events, resource metadata, container restart status, log đã redact** và giải thích nguyên nhân theo lớp. Một test không được xem là thành công chỉ vì lỗi đã biến mất sau khi cấp quyền cluster-admin.
+Capture **Events, resource metadata, container restart status, and redacted logs**, explaining root cause by layer. Never consider a test "fixed" merely because granting `cluster-admin` made the error vanish.
 
-## 24. Chi phí, hiệu năng và tác động đến độ sẵn sàng
+## 24. Cost, Performance, and Availability Impact
 
-ConfigMap và Secret thông thường là tài nguyên Kubernetes API, nhưng việc lưu/đồng bộ và tích hợp cloud có chi phí vận hành:
+ConfigMaps and Secrets are native Kubernetes API objects, yet storing, syncing, and integrating with cloud vaults incurs operational costs:
 
-| Yếu tố | Tác động |
-| --- | --- |
-| Số lượng ConfigMap/Secret | Tăng áp lực API watch/etcd nếu dùng quá nhiều hoặc cập nhật liên tục |
-| KMS/Secret Manager | Có thể phát sinh phí key, secrets, API operations theo sản phẩm |
-| CSI/controller refresh | Pod mount/sync latency, API calls, retries và rate limits |
-| Rolling restart | Tiêu thụ capacity tạm, thời gian cold start và load lên DB |
-| Credentials có TTL rất ngắn | Tăng tần suất refresh và phụ thuộc độ sẵn sàng của provider |
-| Secret quá lớn | Lãng phí API storage; có thể vượt giới hạn resource |
-| Rollout hàng loạt | Tăng image pulls, connection churn và database saturation |
-| Backup/audit | Retention, encryption, logging và compliance costs |
+| Factor | Impact |
+|---|---|
+| Count of ConfigMaps/Secrets | Increases API watch/etcd load when huge or churned frequently |
+| KMS / Secrets Manager | May incur per-key, per-secret, and API call fees per product pricing |
+| CSI / controller refreshes | Adds mount/sync latency, API calls, retries, and rate-limit exposure |
+| Rolling restarts | Consumes surge capacity, cold-start time, and DB connection churn |
+| Ultra-short credential TTLs | Increases refresh frequency and dependence on provider uptime |
+| Oversized Secrets | Wastes API storage and risks hitting object size limits |
+| Fleet-wide simultaneous rollouts | Spikes image pulls, connection churn, and DB load |
+| Backups / audits | Storage retention, encryption, logging, and compliance overhead |
 
-### 24.1. Dự phòng replica khi đổi secret
+### 24.1. Replica Headroom During Secret Updates
 
-Một API có hai replica và cấu hình rollout:
+Suppose an API has two replicas and rollout config:
 
 ~~~yaml
 strategy:
@@ -1230,69 +1230,69 @@ strategy:
     maxUnavailable: 0
 ~~~
 
-Có thể giữ các Pod cũ phục vụ trong lúc Pod mới khởi động, **nếu** cluster còn tài nguyên, scheduler cho phép và readiness phản ánh ứng dụng thật. Không có bảo đảm không downtime khi:
-- DB password cũ bị revoke quá sớm.
-- Mọi Pod mới cùng có cấu hình sai.
-- Cluster hết tài nguyên, không tạo được Pod mới.
-- Readiness trả OK dù các dependency quan trọng đã lỗi.
-- PodTerminationGracePeriod hoặc connection draining không phù hợp.
+Old Pods can keep serving while a new Pod boots **only if** the cluster has spare capacity, the scheduler permits placement, and readiness reflects real app health. Zero downtime fails when:
+- The old DB password is revoked prematurely.
+- All new Pods ship broken configuration.
+- The cluster lacks capacity to schedule surge Pods.
+- Readiness reports OK despite broken critical dependencies.
+- `terminationGracePeriodSeconds` or connection draining is misconfigured.
 
-### 24.2. Tách trách nhiệm bảo mật và hiệu năng
+### 24.2. Balancing Security and Performance
 
-Không tối ưu bằng cách xóa toàn bộ Secret checks, tắt TLS hoặc bỏ KMS chỉ vì startup chậm. Cần đo:
-- Time-to-mount secret.
+Never strip Secret checks, disable TLS, or remove KMS just because startup feels slow. Instead measure:
+- Time-to-mount secrets.
 - Time-to-ready.
-- Provider/KMS call latency và error rate.
-- Auth success sau rotation.
-- Memory/CPU overhead của agent/controller.
-- Chi phí tương ứng theo region và workload.
+- Provider/KMS call latency and error rates.
+- Auth success post-rotation.
+- Memory/CPU overhead of secret agents/controllers.
+- Regional and per-workload costs.
 
-## 25. Checklist triển khai production
+## 25. Production Deployment Checklist
 
-- [ ] Đã phân loại rõ config không nhạy cảm và bí mật.
-- [ ] Không đưa DB password, AccessKey, API token, private key vào ConfigMap.
-- [ ] Không commit plaintext Secret/stringData vào Git, Helm values hoặc CI logs.
-- [ ] Secret được provision bằng nguồn và quy trình đã được phê duyệt.
-- [ ] Namespaces, Secret names, key names và Pod references khớp.
-- [ ] Secret nhỏ, có thời hạn/owner/rotation policy; không dùng làm kho file lớn.
-- [ ] Kubernetes RBAC giới hạn get/list/watch Secret và quyền tạo/sửa Pod.
-- [ ] Đã xem trạng thái encryption at rest và KMS integration của ACK.
-- [ ] Có audit cho đọc/sửa Secret, thay RBAC/RAM và thay Pod references.
-- [ ] Nếu dùng KMS/CSI/external controller, đã kiểm tra addon/region/identity/refresh.
-- [ ] Không dùng static cloud AccessKey nếu có workload identity được hỗ trợ.
-- [ ] Application dùng env hoặc file volume theo hợp đồng cấu hình rõ.
-- [ ] Đã biết env không tự đổi khi Secret/ConfigMap được cập nhật.
-- [ ] Đã kiểm tra subPath, file mode, UID/GID và khả năng reload.
-- [ ] Với config tree/volume, đã test app thực sự đọc đúng path và source precedence.
-- [ ] Đã thiết kế rollout/rollback tương ứng config version và secret rotation.
-- [ ] Có readiness/liveness probes và đủ capacity cho rolling update.
-- [ ] Có kiểm tra DB connection mới sau khi rotate credential.
-- [ ] Có cơ chế revoke credential cũ, phát hiện token/cert sắp hết hạn.
-- [ ] Logs/Events/dashboard không tiết lộ password hoặc signed tokens.
-- [ ] Có test thiếu key/Secret, provider unavailable, node replacement và wrong namespace.
-- [ ] Có kế hoạch KMS key recovery, secret manager availability và ngân sách.
-- [ ] Đã lập owner, tài liệu runbook và kỳ rà soát security/cost.
+- [ ] Non-sensitive config and secrets are clearly classified.
+- [ ] Zero DB passwords, AccessKeys, API tokens, or private keys inside ConfigMaps.
+- [ ] Zero plaintext Secrets/`stringData` committed to Git, Helm values, or CI logs.
+- [ ] Secrets provisioned via approved sources and pipelines.
+- [ ] Namespaces, Secret names, key names, and Pod references match.
+- [ ] Secrets kept small with owners, expiries, and rotation policies—never used as bulk file stores.
+- [ ] Kubernetes RBAC restricts `get`/`list`/`watch` on Secrets and Pod creation/modification.
+- [ ] ACK encryption at rest and KMS integration status verified.
+- [ ] Auditing enabled for Secret reads/writes, RBAC/RAM changes, and Pod reference edits.
+- [ ] If using KMS/CSI/external controllers, add-on, region, identity, and refresh behavior verified.
+- [ ] Static cloud AccessKeys avoided wherever workload identity is supported.
+- [ ] Application uses env or file volumes per an explicit config contract.
+- [ ] Team understands env vars do not update automatically on ConfigMap/Secret edits.
+- [ ] `subPath`, file modes, UID/GID, and reload mechanics verified.
+- [ ] For `configtree`/volumes, verified app reads expected paths and precedence order.
+- [ ] Rollout/rollback aligned with config versioning and secret rotation.
+- [ ] Readiness/liveness probes and `maxSurge` capacity verified.
+- [ ] Brand-new DB connections verified after credential rotation.
+- [ ] Old credentials revoked properly; expiring tokens/certs monitored.
+- [ ] Logs, Events, and dashboards never leak passwords or signed tokens.
+- [ ] Tested missing keys/Secrets, provider outages, node replacements, and wrong-namespace guards.
+- [ ] KMS key recovery, secret manager HA, and budget plans documented.
+- [ ] Owners, runbooks, and periodic security/cost reviews established.
 
-## 26. Tài liệu chính thức cần đối chiếu
+## 26. Official Documentation References
 
-Bài này xây dựng trên khái niệm Kubernetes ổn định và các dịch vụ Alibaba Cloud trong phạm vi **CLOUD_PROVIDERS_ALIBABA**. Khi triển khai, cần dùng tài liệu hiện hành của **đúng phiên bản Kubernetes/ACK/region** cho các chủ đề:
+This lesson builds on stable Kubernetes concepts and Alibaba Cloud services in **CLOUD_PROVIDERS_ALIBABA**. Always consult current documentation for your **exact Kubernetes/ACK version and region**:
 
-1. **Kubernetes – ConfigMaps:** dữ liệu, env/volume, immutable ConfigMaps, giới hạn và propagation.
-2. **Kubernetes – Secrets:** Secret types, data/stringData, bảo vệ RBAC, at-rest encryption, kích thước và projected updates.
-3. **Kubernetes – Distribute credentials securely using Secrets:** patterns env và volume, tác động khi Secret thay đổi.
-4. **Kubernetes – Configure a Pod to use a ConfigMap:** configMapKeyRef, envFrom, file mounting, subPath.
-5. **Kubernetes – Projected Volumes:** ConfigMap/Secret/Downward API/serviceAccountToken.
-6. **Kubernetes – RBAC:** Role, RoleBinding, resourceNames, hạn chế get/list/watch secrets.
-7. **Kubernetes – Deployments/RollingUpdate:** Pod template changes, rollout, history/undo, readiness.
-8. **Alibaba Cloud ACK – Cluster security / Secret encryption:** hỗ trợ KMS encryption, kiểm soát control plane và hành vi của từng cluster type.
-9. **Alibaba Cloud KMS / Secrets Manager:** phân quyền RAM, vòng đời secrets, key management, API quotas và giá.
-10. **ACK – Secret management integrations/CSI drivers:** tên add-on/provider, identity, refresh và sync behavior được hỗ trợ.
-11. **ACK – RRSA và workload identity:** quyền cloud cho Pod mà không dùng AccessKey Secret tĩnh.
-12. **Alibaba Cloud ApsaraDB RDS/OSS:** quyền, network, rotation và dependency SLO.
-13. **Spring Boot – Externalized Configuration và Config Data:** env precedence, configtree, profiles và behavior khi update.
-14. **Helm/Kustomize/GitOps tools:** generated resource names, checksum, secret ciphertext và sync policies.
+1. **Kubernetes – ConfigMaps:** data, env/volumes, immutable ConfigMaps, size limits, and propagation.
+2. **Kubernetes – Secrets:** Secret types, `data`/`stringData`, RBAC protection, encryption at rest, size limits, and projected updates.
+3. **Kubernetes – Distribute credentials securely using Secrets:** env and volume patterns, Secret update behavior.
+4. **Kubernetes – Configure a Pod to use a ConfigMap:** `configMapKeyRef`, `envFrom`, file mounting, `subPath`.
+5. **Kubernetes – Projected Volumes:** ConfigMap/Secret/Downward API/`serviceAccountToken`.
+6. **Kubernetes – RBAC:** Role, RoleBinding, `resourceNames`, restricting `get`/`list`/`watch` on Secrets.
+7. **Kubernetes – Deployments/RollingUpdate:** Pod template edits, rollouts, history/undo, readiness.
+8. **Alibaba Cloud ACK – Cluster security / Secret encryption:** KMS encryption support, control plane controls, cluster-type differences.
+9. **Alibaba Cloud KMS / Secrets Manager:** RAM permissions, secret lifecycles, key management, API quotas, pricing.
+10. **ACK – Secret management integrations/CSI drivers:** supported add-on/provider names, identities, refresh, and sync behavior.
+11. **ACK – RRSA and workload identity:** Pod cloud permissions without static AccessKey Secrets.
+12. **Alibaba Cloud ApsaraDB RDS/OSS:** permissions, networking, rotation, dependency SLOs.
+13. **Spring Boot – Externalized Configuration and Config Data:** env precedence, `configtree`, profiles, reload behavior.
+14. **Helm/Kustomize/GitOps tools:** generated resource names, checksums, encrypted manifests, sync policies.
 
-Trang khởi đầu để kiểm tra:
+Starting links:
 
 - Kubernetes ConfigMaps: https://kubernetes.io/docs/concepts/configuration/configmap/
 - Kubernetes Secrets: https://kubernetes.io/docs/concepts/configuration/secret/
@@ -1303,6 +1303,6 @@ Trang khởi đầu để kiểm tra:
 - Alibaba Cloud KMS: https://www.alibabacloud.com/help/en/kms/
 - Spring Boot Externalized Configuration: https://docs.spring.io/spring-boot/reference/features/external-config.html
 
-Tính năng, giá, quota và các API cụ thể của ACK/KMS phải kiểm tra lại trên sản phẩm thật. Những ví dụ Secret, registry, endpoint và identity trong bài chỉ mô tả **mẫu thiết kế an toàn**, không phải credential hoặc tài nguyên có thật.
+Verify specific ACK/KMS features, pricing, quotas, and APIs against your live environment. Secret, registry, endpoint, and identity examples here illustrate **safe design patterns**, not real credentials or live resources.
 
-**Kết luận:** Triển khai cấu hình Kubernetes tốt không đơn giản là đặt password vào Secret và chỉnh LOG_LEVEL trong ConfigMap. Cần phân biệt loại dữ liệu, lựa chọn env hoặc file, hiểu thời điểm ứng dụng đọc cấu hình, dùng RBAC và mã hóa theo khả năng ACK, quản trị external secrets nếu cần, **xoay vòng credential theo quy trình tương thích** và kiểm thử rollout trên Pod mới. Khi kết hợp những thực hành đó với RAM, KMS, VPC, ApsaraDB RDS, OSS và giám sát trên Alibaba Cloud, workload trở nên dễ tái lập, đáng tin cậy và có thể vận hành an toàn qua nhiều môi trường.
+**Conclusion:** Good Kubernetes configuration management is more than dropping passwords in a Secret and setting `LOG_LEVEL` in a ConfigMap. Classify data carefully, choose deliberately between env vars and files, understand when apps read config, enforce RBAC and ACK encryption, integrate external secret managers where warranted, **rotate credentials with overlap compatibility**, and verify rollouts on fresh Pods. Combined with RAM, KMS, VPC, ApsaraDB RDS, OSS, and Alibaba Cloud observability, workloads become reproducible, resilient, and safe to operate across environments.

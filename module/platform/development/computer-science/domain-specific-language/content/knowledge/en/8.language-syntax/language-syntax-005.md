@@ -1,103 +1,103 @@
-# Tính nhất quán
+# Consistency
 
-Tính nhất quán là một nguyên tắc thiết kế quan trọng của ngôn ngữ chuyên biệt theo miền (Domain-Specific Language — DSL). Một DSL nhất quán giúp người dùng dự đoán cách viết biểu thức, hiểu ý nghĩa của cấu trúc và áp dụng điều đã học ở phần này sang phần khác. Khi một quy tắc cú pháp hoặc ngữ nghĩa đã được sử dụng, người dùng có thể dựa vào nó để đọc và viết các biểu thức mới mà không phải học lại một ngoại lệ cho mỗi tính năng.
+Consistency is a core design principle of a Domain-Specific Language (DSL). A consistent DSL helps users predict how to write expressions, understand the meaning of constructs, and apply what they learned in one area to another. Once a syntactic or semantic rule is established, users can rely on it to read and write new expressions without learning a new exception for every feature.
 
-Tính nhất quán không chỉ là làm cho mã có vẻ đẹp hoặc định dạng giống nhau. Nó bao gồm sự thống nhất giữa từ vựng, cấu trúc cú pháp, ý nghĩa, kiểu dữ liệu, thông báo lỗi, tài liệu và cách ngôn ngữ thay đổi theo thời gian. Nếu cùng một từ khóa mang hai ý nghĩa không liên quan, hoặc hai cấu trúc trông giống nhau nhưng được xử lý khác nhau mà không có lý do rõ ràng, người dùng sẽ khó dự đoán hành vi của DSL.
+Consistency is not just making code look pretty or identically formatted. It spans alignment across vocabulary, syntactic structure, meaning, data types, error messages, documentation, and how the language evolves over time. If the same keyword carries two unrelated meanings, or two similar-looking constructs are handled differently without a clear reason, users will struggle to predict DSL behavior.
 
-## 1. Tính nhất quán trong DSL là gì?
+## 1. What Is Consistency in a DSL?
 
-Một DSL nhất quán là ngôn ngữ mà các quy tắc thiết kế được áp dụng có hệ thống trên toàn bộ phạm vi của nó. Người dùng có thể nhận ra những mẫu quen thuộc và suy luận từ chúng. Ví dụ, nếu mọi điều kiện đều dùng `when`, mọi hành động đều dùng `then`, và mọi phép so sánh đều có cùng quy tắc kiểu, người đọc sẽ dễ hiểu một quy tắc mới hơn.
+A consistent DSL is a language whose design rules are applied systematically across its entire scope. Users can recognize familiar patterns and reason from them. For example, if every condition uses `when`, every action uses `then`, and every comparison follows the same type rules, readers understand new rules much more easily.
 
-Có thể xem tính nhất quán qua các câu hỏi:
+Consistency can be examined through these questions:
 
-- Cùng một khái niệm miền có được gọi bằng cùng một thuật ngữ ở mọi nơi không?
-- Những cấu trúc có cùng vai trò có dùng cùng hình thức cú pháp không?
-- Một toán tử có giữ nguyên ý nghĩa giữa các kiểu dữ liệu và ngữ cảnh không?
-- Quy tắc về kiểu, giá trị thiếu, phạm vi và thứ tự ưu tiên có thống nhất không?
-- Cùng một loại lỗi có được phát hiện và giải thích theo cách tương tự không?
-- Tài liệu, ví dụ và công cụ có phản ánh đúng cùng một quy tắc không?
+- Is the same domain concept named with the same term everywhere?
+- Do constructs serving the same role share the same syntactic form?
+- Does an operator retain its meaning across data types and contexts?
+- Are rules for types, missing values, scope, and precedence uniform?
+- Are similar errors detected and explained in similar ways?
+- Do documentation, examples, and tools reflect the exact same rules?
 
-Tính nhất quán làm giảm số lượng quy tắc người dùng phải ghi nhớ. Thay vì học từng tính năng như một trường hợp riêng, người dùng học được một số mẫu chung và áp dụng chúng trong nhiều tình huống.
+Consistency reduces the number of rules users must memorize. Instead of learning each feature as an isolated case, users learn a handful of general patterns and apply them across many scenarios.
 
-## 2. Vì sao tính nhất quán quan trọng?
+## 2. Why Consistency Matters
 
-### 2.1. Giảm gánh nặng học tập
+### 2.1. Reduces Learning Overhead
 
-Người mới học DSL thường bắt đầu bằng một vài cấu trúc cơ bản. Nếu các cấu trúc khác tuân theo cùng mẫu, kiến thức ban đầu có thể được tái sử dụng. Ví dụ, khi đã hiểu cách viết điều kiện trong một quy tắc, người dùng có thể nhận ra cách viết điều kiện tương tự trong bộ lọc hoặc chính sách.
+New DSL users typically start with a few basic constructs. If other constructs follow the same pattern, initial knowledge transfers cleanly. For instance, once users understand how to write conditions in a rule, they recognize how to write similar conditions in filters or policies.
 
-Ngược lại, nếu mỗi phần của ngôn ngữ dùng một từ khóa và cách đặt dấu khác nhau cho cùng một ý niệm, người dùng phải ghi nhớ nhiều quy tắc rời rạc. Việc học trở nên chậm và dễ nhầm lẫn.
+Conversely, if each part of the language uses a different keyword and punctuation style for the same idea, users must memorize fragmented rules. Learning becomes slow and error-prone.
 
-### 2.2. Giúp dự đoán hành vi
+### 2.2. Makes Behavior Predictable
 
-Người dùng không thể biết trước mọi tính năng của DSL. Nhưng nếu các tính năng tuân theo nguyên tắc chung, họ có thể dự đoán cách một biểu thức mới hoạt động. Chẳng hạn, nếu `==` luôn biểu thị so sánh bằng và `and` luôn kết hợp điều kiện theo logic Boolean, người dùng không phải tra cứu lại ý nghĩa của chúng trong từng loại quy tắc.
+Users cannot know every feature of a DSL in advance. However, if features follow shared principles, users can predict how a new expression works. For example, if `==` always means equality comparison and `and` always combines conditions with boolean logic, users do not need to look up their meanings in every rule type.
 
-### 2.3. Giảm lỗi và chi phí bảo trì
+### 2.3. Reduces Bugs and Maintenance Costs
 
-Những cấu trúc không nhất quán thường tạo ra lỗi khó nhận ra: biểu thức vẫn hợp lệ nhưng mang ý nghĩa khác với dự định. Quy ước thống nhất giúp người viết, người xem xét và công cụ phát hiện điểm bất thường dễ hơn.
+Inconsistent constructs often cause subtle bugs: an expression remains syntactically valid yet carries a different meaning than intended. Uniform conventions make it easier for authors, reviewers, and tools to spot anomalies.
 
-Khi nhóm phát triển bổ sung tính năng, một hệ thống quy tắc rõ ràng cũng giúp họ biết nên mở rộng theo mẫu nào. Điều này hạn chế việc mỗi tính năng mới tự tạo cú pháp, kiểu dữ liệu hoặc thông báo lỗi riêng.
+When a development team adds features, a clear rule system shows them which pattern to follow when extending the language. This curbs the tendency for each new feature to invent its own syntax, data types, or error messages.
 
-### 2.4. Hỗ trợ công cụ và tự động hóa
+### 2.4. Supports Tooling and Automation
 
-Formatter, parser, trình soạn thảo, bộ kiểm tra và trình sinh tài liệu đều dựa vào các quy tắc của DSL. Nếu quy tắc thống nhất, các công cụ có thể hoạt động nhất quán và ít cần ngoại lệ. Ví dụ, một formatter có thể áp dụng cùng quy tắc xuống dòng cho tất cả khối `rule`, `entity` và `workflow` nếu chúng dùng một cấu trúc khai báo tương tự.
+Formatters, parsers, editors, validators, and documentation generators all rely on the DSL's rules. When rules are consistent, tools behave uniformly with fewer special cases. For instance, a formatter can apply the same line-breaking rules to all `rule`, `entity`, and `workflow` blocks if they share a similar declaration structure.
 
-## 3. Các lớp tính nhất quán
+## 3. Layers of Consistency
 
-Tính nhất quán nên được xem xét ở nhiều lớp liên kết với nhau.
+Consistency should be considered across multiple interconnected layers.
 
-| Lớp | Nội dung cần thống nhất | Ví dụ vấn đề khi thiếu nhất quán |
+| Layer | What Needs to Be Unified | Example Issue When Lacking Consistency |
 |---|---|---|
-| Từ vựng | Tên khái niệm, từ khóa, cách viết tên | Cùng một khái niệm lúc gọi `customer`, lúc gọi `client` mà không phân biệt |
-| Cú pháp | Cấu trúc câu lệnh, dấu phân cách, cách lồng khối | Một loại khai báo dùng `{}`, loại khác dùng `begin/end` không có lý do |
-| Ngữ nghĩa | Ý nghĩa của từ khóa, toán tử và biểu thức | `and` có lúc là logic AND, lúc lại ghép chuỗi |
-| Kiểu dữ liệu | Chuyển kiểu, so sánh, đơn vị và giá trị thiếu | Hai kiểu tiền tệ được cộng trực tiếp dù khác mã tiền |
-| Phạm vi và thứ tự | Scope, precedence, ưu tiên quy tắc | Cùng biểu thức có kết quả khác nhau vì thứ tự đánh giá không rõ |
-| Định dạng | Thụt lề, xuống dòng, dấu cách và quy ước trình bày | Formatter và tài liệu dùng hai phong cách khác nhau |
-| Lỗi và chẩn đoán | Phân loại lỗi, vị trí và cách diễn giải | Cùng một lỗi kiểu lúc báo lỗi biên dịch, lúc âm thầm chuyển kiểu |
-| Tài liệu và công cụ | Ví dụ, hướng dẫn, formatter, IDE và phiên bản | Tài liệu dùng cú pháp đã bị loại bỏ |
+| Vocabulary | Concept names, keywords, naming style | Calling the same concept `customer` in one place and `client` in another without distinction |
+| Syntax | Statement structure, delimiters, block nesting | One declaration type using `{}` while another uses `begin/end` with no reason |
+| Semantics | Meaning of keywords, operators, and expressions | `and` acting as logical AND in one place and string concatenation in another |
+| Data types | Type coercion, comparison, units, missing values | Directly adding two monetary types despite different currency codes |
+| Scope and ordering | Scope, precedence, rule priority | The same expression yielding different results due to unclear evaluation order |
+| Formatting | Indentation, newlines, spacing, layout conventions | Formatter and documentation using two different styles |
+| Errors and diagnostics | Error categorization, location, explanation | The same type error failing compilation in one context and silently coercing in another |
+| Docs and tooling | Examples, guides, formatter, IDE, versioning | Documentation using deprecated syntax |
 
-Các lớp này không tách rời. Ví dụ, một thuật ngữ không nhất quán trong từ vựng có thể dẫn đến hai tên thuộc tính khác nhau, khiến hệ thống kiểu và thông báo lỗi cũng trở nên khó hiểu.
+These layers are not isolated. For example, inconsistent vocabulary terms can produce two different property names, making the type system and error messages harder to follow.
 
-## 4. Nhất quán về từ vựng và cách đặt tên
+## 4. Consistency in Vocabulary and Naming
 
-Từ vựng là phần người dùng nhìn thấy đầu tiên. Một DSL nên có bảng thuật ngữ chuẩn cho khái niệm miền, từ khóa, kiểu dữ liệu và thao tác.
+Vocabulary is what users notice first. A DSL should establish a canonical glossary for domain concepts, keywords, data types, and operations.
 
-### 4.1. Một khái niệm, một tên gọi rõ ràng
+### 4.1. One Concept, One Clear Name
 
-Giả sử miền bán hàng dùng khái niệm khách hàng. Nếu DSL lúc dùng `customer`, lúc dùng `client`, lúc dùng `buyer` cho cùng một khái niệm mà không phân biệt vai trò, người đọc có thể tưởng rằng đây là ba loại đối tượng khác nhau.
+Suppose a sales domain uses the concept of customer. If the DSL alternates among `customer`, `client`, and `buyer` for the same concept without distinguishing roles, readers may assume these are three distinct object types.
 
 ```text
-// Không rõ các tên có cùng ý nghĩa hay không
+// Unclear whether these names refer to the same entity
 customer.email
 client.email
 buyer.email
 ```
 
-Nên chọn một tên chuẩn, ví dụ `customer`, và dùng nhất quán. Nếu miền thực sự có `buyer` khác `customer` — chẳng hạn người mua và chủ tài khoản là hai vai trò riêng — mô hình phải định nghĩa sự khác biệt thay vì ép chúng thành một thuật ngữ.
+Choose one canonical name, such as `customer`, and use it consistently. If the domain genuinely distinguishes `buyer` from `customer`—for instance, purchaser vs. account holder—the model must define that distinction rather than collapsing them into one term.
 
-### 4.2. Thống nhất quy tắc đặt tên
+### 4.2. Standardize Naming Rules
 
-Quy ước đặt tên có thể quy định:
+Naming conventions can specify:
 
-- Kiểu và khái niệm dùng `PascalCase`, ví dụ `Order`, `CustomerId`.
-- Thuộc tính và biến dùng `camelCase`, ví dụ `orderDate`, `totalAmount`.
-- Hằng số hoặc giá trị enum dùng một kiểu viết thống nhất, ví dụ `PENDING`, `APPROVED`.
-- Từ khóa của ngôn ngữ dùng một dạng viết thống nhất, tránh trộn `when`, `WHEN` và `When` nếu không có mục đích.
-- Tên đơn vị, tiền tệ và thời gian dùng ký hiệu hoặc kiểu miền đã được định nghĩa.
+- Types and concepts use `PascalCase`, e.g., `Order`, `CustomerId`.
+- Properties and variables use `camelCase`, e.g., `orderDate`, `totalAmount`.
+- Constants or enum values use one consistent casing, e.g., `PENDING`, `APPROVED`.
+- Language keywords use one casing form, avoiding mixing `when`, `WHEN`, and `When` unnecessarily.
+- Units, currencies, and durations use defined symbols or domain types.
 
-Đây là ví dụ về một quy ước có thể chọn; không có một kiểu chữ bắt buộc cho mọi DSL. Điều quan trọng là lựa chọn được ghi lại, áp dụng đều và phù hợp với người dùng.
+This is one example convention; no single casing style is mandatory for every DSL. What matters is that the choice is documented, applied evenly, and suited to the audience.
 
-### 4.3. Phân biệt từ đồng nghĩa và khái niệm khác nhau
+### 4.3. Distinguish Synonyms from Distinct Concepts
 
-Trong ngôn ngữ tự nhiên, nhiều từ có thể gần nghĩa. Trong DSL, mỗi tên cần có phạm vi ý nghĩa rõ. Nếu hai thuật ngữ thật sự khác nhau, hãy giữ hai tên và định nghĩa quan hệ. Nếu chúng là từ đồng nghĩa trong nghiệp vụ, hãy chọn tên chuẩn và có thể ghi tên thay thế trong tài liệu hoặc metadata.
+In natural language, many words have overlapping meanings. In a DSL, every name needs a sharp semantic boundary. If two terms truly differ, keep both names and define their relationship. If they are business synonyms, choose one canonical name and record aliases in documentation or metadata if helpful.
 
-## 5. Nhất quán về cú pháp
+## 5. Consistency in Syntax
 
-Cú pháp quy định cách kết hợp từ khóa, tên, biểu thức, dấu phân cách và khối lệnh. Một DSL có thể chọn phong cách khai báo, phong cách giống biểu thức hoặc phong cách gần với ngôn ngữ tự nhiên. Sau khi chọn, cần áp dụng có hệ thống.
+Syntax dictates how keywords, names, expressions, delimiters, and blocks combine. A DSL may adopt a declarative style, an expression-oriented style, or a near-natural-language style. Once chosen, apply it systematically.
 
-### 5.1. Cùng loại cấu trúc nên có cùng hình thức
+### 5.1. Same Construct Type, Same Form
 
-Ví dụ, DSL có thể dùng mẫu `rule ... { ... }` cho mọi quy tắc:
+For example, a DSL can use the `rule ... { ... }` pattern for all rules:
 
 ```text
 rule freeShipping {
@@ -111,25 +111,25 @@ rule remoteSurcharge {
 }
 ```
 
-Cả hai quy tắc dùng cùng cách khai báo tên, mở khối, viết điều kiện và hành động. Người đọc học mẫu một lần rồi áp dụng cho các quy tắc khác.
+Both rules share the same declaration header, block opening, condition syntax, and action syntax. Readers learn the pattern once and apply it to every rule.
 
-Nếu một cấu trúc khác biệt về bản chất, cú pháp có thể khác. Ví dụ, khai báo kiểu dữ liệu và khai báo một quy tắc có mục tiêu khác nhau, nên không cần ép chúng dùng cùng từ khóa. Tính nhất quán không đồng nghĩa với việc mọi thứ phải có hình thức giống hệt nhau.
+If constructs differ fundamentally in nature, their syntax may differ. For instance, declaring a data type and declaring a rule have different goals, so they need not be forced into the same keyword. Consistency does not mean everything must look identical.
 
-### 5.2. Thống nhất dấu phân cách và cách lồng khối
+### 5.2. Standardize Delimiters and Block Nesting
 
-Một DSL nên xác định rõ:
+A DSL should clearly establish:
 
-- Khối được mở và đóng bằng `{}` hay bằng từ khóa như `begin` và `end`.
-- Có cần dấu chấm phẩy cuối câu lệnh hay không.
-- Dấu phẩy dùng để phân tách tham số, phần tử hoặc thuộc tính ở đâu.
-- Cách lồng danh sách, biểu thức và khối con.
-- Cách xuống dòng khi biểu thức dài.
+- Whether blocks open and close with `{}` or keywords like `begin` and `end`.
+- Whether semicolons are required at the end of statements.
+- Where commas separate parameters, elements, or properties.
+- How lists, expressions, and sub-blocks nest.
+- How long expressions wrap across lines.
 
-Ví dụ, nếu DSL chọn `{}` cho các khối, hãy dùng nó thống nhất trong `entity`, `rule` và `workflow`. Nếu một cấu trúc cần dạng đặc biệt, tài liệu phải giải thích lý do.
+For example, if the DSL chooses `{}` for blocks, use it consistently across `entity`, `rule`, and `workflow`. If one construct requires a special form, documentation must explain why.
 
-### 5.3. Nhất quán trong cách biểu đạt biểu thức
+### 5.3. Consistency in Expressing Conditions
 
-Giả sử DSL hỗ trợ điều kiện lọc. Nên chọn một cách viết chuẩn:
+Suppose a DSL supports filter conditions. Choose one canonical style:
 
 ```text
 where order.status == PAID
@@ -137,7 +137,7 @@ where order.total >= 500_000
 where customer.region in ["north", "central"]
 ```
 
-Không nên trộn nhiều mẫu không cần thiết cho cùng mục đích:
+Avoid mixing unnecessary variations for the same goal:
 
 ```text
 where order.status == PAID
@@ -145,89 +145,89 @@ filter order.total >= 500_000
 only customer.region in ["north", "central"]
 ```
 
-`where`, `filter` và `only` có thể là ba từ khóa khác nhau nếu DSL định nghĩa ba loại thao tác khác nhau. Nhưng nếu chúng chỉ là ba cách viết cho cùng một bộ lọc, sự đa dạng đó làm tăng gánh nặng học tập.
+`where`, `filter`, and `only` could be three distinct keywords if the DSL defines three distinct operations. If they are merely three ways to write the same filter, such variety adds learning burden without benefit.
 
-## 6. Nhất quán về ngữ nghĩa
+## 6. Consistency in Semantics
 
-Ngữ nghĩa xác định một biểu thức hợp lệ có ý nghĩa gì và được xử lý ra sao. Cú pháp giống nhau nhưng ngữ nghĩa thay đổi tùy ngữ cảnh có thể nguy hiểm hơn cú pháp khác nhau, vì người dùng dễ nghĩ rằng hai biểu thức có cùng hành vi.
+Semantics defines what a valid expression means and how it is processed. Identical syntax whose semantics shift by context can be more dangerous than differing syntax, because users naturally assume two similar expressions behave the same way.
 
-### 6.1. Một toán tử, một ý nghĩa có thể dự đoán
+### 6.1. One Operator, One Predictable Meaning
 
-Nếu `==` biểu thị so sánh bằng, nó nên giữ ý nghĩa đó trong các ngữ cảnh được hỗ trợ. Với các kiểu khác nhau, DSL có thể từ chối phép so sánh hoặc định nghĩa cách so sánh cụ thể, nhưng không nên âm thầm thay đổi `==` thành phép gán hay so khớp mẫu.
+If `==` denotes equality comparison, it should preserve that meaning across supported contexts. For incompatible types, the DSL can reject the comparison or define specific comparison semantics, but it must never silently turn `==` into assignment or pattern matching.
 
-| Toán tử | Ý nghĩa đề xuất |
+| Operator | Suggested Meaning |
 |---|---|
-| `==` | So sánh bằng |
-| `!=` | So sánh khác |
-| `<`, `<=` | So sánh thứ tự |
-| `>`, `>=` | So sánh thứ tự |
-| `and` | Kết hợp hai điều kiện Boolean |
-| `or` | Tuyển giữa hai điều kiện Boolean |
-| `not` | Phủ định điều kiện Boolean |
+| `==` | Equality comparison |
+| `!=` | Inequality comparison |
+| `<`, `<=` | Ordering comparison |
+| `>`, `>=` | Ordering comparison |
+| `and` | Conjunction of two boolean conditions |
+| `or` | Disjunction of two boolean conditions |
+| `not` | Negation of a boolean condition |
 
-Nếu DSL dùng từ khóa thay cho ký hiệu, vẫn cần giữ một ngữ nghĩa thống nhất. Cùng một toán tử không nhất thiết phải áp dụng được cho mọi kiểu; tính nhất quán nằm ở việc quy tắc áp dụng và ngoại lệ được xác định rõ.
+If the DSL uses keywords instead of symbols, keep semantics equally uniform. An operator does not have to support every type; consistency lies in clearly defined applicability rules and exceptions.
 
-### 6.2. Không thay đổi ý nghĩa ngầm theo ngữ cảnh
+### 6.2. Do Not Silently Alter Meaning by Context
 
-Ví dụ, `+` có thể được dùng để cộng số, cộng tiền cùng loại tiền tệ hoặc nối chuỗi nếu ngôn ngữ hỗ trợ các phép toán đó. Nhưng nếu cùng cú pháp `+` ở một ngữ cảnh khác lại có nghĩa “thêm điều kiện” hoặc “kích hoạt quy tắc”, người dùng sẽ khó dự đoán.
+For example, `+` can add numbers, add money values of the same currency, or concatenate strings if the language supports those operations. Yet if `+` in another context means "append condition" or "trigger rule," users will struggle to predict behavior.
 
-Khi cần overload toán tử, phải xác định các kiểu được hỗ trợ và bảo đảm ý nghĩa gần với kỳ vọng thông thường. Nếu ý nghĩa khác biệt nhiều, một hàm có tên rõ ràng thường tốt hơn.
+When overloading an operator, specify supported types and ensure the meaning aligns with common expectations. When meanings diverge significantly, a clearly named function is usually better.
 
-### 6.3. Nhất quán về thứ tự ưu tiên
+### 6.3. Consistency in Precedence
 
-DSL phải quy định thứ tự ưu tiên của toán tử và cách nhóm biểu thức. Ví dụ, với điều kiện:
+A DSL must define operator precedence and expression grouping. For instance, in:
 
 ```text
 not A or B and C
 ```
 
-Người dùng cần biết `and` được tính trước `or` hay biểu thức được đánh giá từ trái sang phải. Một cách an toàn là định nghĩa bảng precedence rõ ràng và khuyến khích dùng ngoặc khi biểu thức phức tạp:
+users need to know whether `and` binds tighter than `or` or if expressions evaluate left-to-right. A safe approach is documenting a clear precedence table and encouraging parentheses for complex expressions:
 
 ```text
 (not A) or (B and C)
 ```
 
-Không nên để thứ tự ưu tiên khác nhau giữa biểu thức điều kiện của `rule` và biểu thức lọc của `query`, trừ khi có lý do chuyên biệt được giải thích rõ.
+Avoid having different precedence orders between a `rule` condition and a `query` filter unless a specialized reason is explicitly documented.
 
-### 6.4. Nhất quán về giá trị thiếu và Boolean
+### 6.4. Consistency for Missing Values and Booleans
 
-Khi dữ liệu thiếu, biểu thức Boolean có thể cần xử lý trạng thái chưa biết. DSL phải xác định một phép so sánh với giá trị thiếu trả về `false`, `null`, `unknown` hay phát sinh lỗi. Nếu dùng logic ba giá trị, cần giải thích cách `and`, `or` và `not` hoạt động với `unknown`.
+When data is missing, boolean expressions may need to handle unknown states. The DSL must specify whether comparing against a missing value yields `false`, `null`, `unknown`, or an error. If three-valued logic is used, explain how `and`, `or`, and `not` behave with `unknown`.
 
-Ví dụ, `customer.email == "a@example.com"` khi email chưa được cung cấp cần có kết quả rõ ràng. Nếu một phần của DSL coi điều kiện thiếu là `false` còn phần khác coi là lỗi, người dùng có thể nhận kết quả không nhất quán.
+For example, `customer.email == "a@example.com"` when email is absent must yield a well-defined result. If one part of the DSL treats missing values as `false` and another raises an error, users will encounter inconsistent outcomes.
 
-## 7. Nhất quán về kiểu dữ liệu và đơn vị
+## 7. Consistency in Data Types and Units
 
-Kiểu dữ liệu là một phần của ngữ nghĩa. Một DSL nên áp dụng cùng quy tắc kiểu ở mọi nơi, bao gồm khai báo thuộc tính, biểu thức, tham số hàm và giá trị trả về.
+Data types are part of semantics. A DSL should apply the same type rules everywhere: property declarations, expressions, function parameters, and return values.
 
-### 7.1. Tránh chuyển kiểu ngầm không rõ ràng
+### 7.1. Avoid Ambiguous Implicit Coercions
 
-Ví dụ, không nên tự động coi chuỗi `"100"` là số nguyên trong một phép so sánh số mà không có quy tắc chuyển đổi rõ ràng. Chuyển đổi ngầm có thể khiến dữ liệu sai định dạng đi qua kiểm tra hoặc cho kết quả khác nhau tùy ngữ cảnh.
+For example, do not automatically treat the string `"100"` as an integer in a numeric comparison without explicit conversion rules. Implicit coercion can let malformed data slip past checks or behave differently depending on context.
 
 ```text
-// Rõ ràng hơn nếu DSL yêu cầu kiểu số
+// Clearer when the DSL enforces numeric types
 order.total >= 100
 
-// Không nên âm thầm diễn giải chuỗi thành số
+// Avoid silently interpreting strings as numbers
 order.total >= "100"
 ```
 
-Nếu hỗ trợ ép kiểu, DSL nên cung cấp hàm chuyển đổi tường minh và xác định cách xử lý khi chuyển đổi thất bại.
+If type casting is supported, provide explicit conversion functions and define behavior when conversion fails.
 
-### 7.2. Nhất quán về đơn vị
+### 7.2. Consistency in Units
 
-Các giá trị số có đơn vị không thể được xem như những con số thuần túy. `5 kg` và `500 g` có thể so sánh sau khi quy đổi; `5 USD` và `500 VND` cần tỷ giá và thời điểm quy đổi.
+Numeric values with units cannot be treated as bare numbers. `5 kg` and `500 g` can be compared after unit conversion; `5 USD` and `500 VND` require an exchange rate and valuation timestamp.
 
-DSL nên dùng kiểu miền hoặc metadata đơn vị để ngăn phép toán không hợp lệ. Quy tắc so sánh, cộng, trừ và làm tròn cần nhất quán trong mọi biểu thức.
+The DSL should use domain types or unit metadata to block invalid operations. Rules for comparison, addition, subtraction, and rounding should be uniform across all expressions.
 
-### 7.3. Nhất quán về ngày giờ
+### 7.3. Consistency in Dates and Times
 
-Phân biệt ngày lịch, thời điểm tuyệt đối và giờ địa phương. Nếu một thuộc tính là `Date`, không nên tự động so sánh với `Instant` mà không có quy tắc chuyển đổi. Múi giờ, độ chính xác và quy tắc làm tròn thời gian cần được xác định thống nhất.
+Distinguish calendar dates, absolute instants, and local times. If a property is a `Date`, do not compare it implicitly with an `Instant` without conversion rules. Time zones, precision, and rounding rules must be defined consistently.
 
-## 8. Nhất quán về phạm vi và quy tắc áp dụng
+## 8. Consistency in Scope and Evaluation Rules
 
-Phạm vi (scope) xác định tên hoặc biến nào có thể được tham chiếu tại một vị trí. Một DSL cần có quy tắc rõ về phạm vi module, entity, rule, lambda và khối lồng nhau.
+Scope determines which names or variables can be referenced at a given location. A DSL needs clear rules for module, entity, rule, lambda, and nested block scopes.
 
-Ví dụ:
+For example:
 
 ```text
 entity Order {
@@ -240,15 +240,15 @@ entity Order {
 }
 ```
 
-Trong khối `rule`, `status` có thể được hiểu là `Order.status` do phạm vi của entity. Nếu cùng tên xuất hiện trong một khối lồng khác, DSL cần quy định rõ cách phân giải tên và cách tham chiếu tường minh khi có xung đột.
+Inside the `rule` block, `status` can resolve to `Order.status` via entity scope. If the same name appears inside another nested block, the DSL must specify name resolution order and explicit qualification rules when conflicts arise.
 
-Quy tắc ưu tiên cũng cần nhất quán. Nếu nhiều rule cùng áp dụng, DSL phải xác định chúng chạy theo thứ tự khai báo, theo độ ưu tiên, theo nhóm hay độc lập. Không nên để thứ tự thực thi phụ thuộc ngẫu nhiên vào thứ tự duyệt cấu trúc nội bộ.
+Execution priority rules must also be consistent. When multiple rules match, the DSL must define whether they run in declaration order, by priority, by group, or independently. Execution order must never depend accidentally on internal traversal order of data structures.
 
-## 9. Nhất quán về định dạng và phong cách trình bày
+## 9. Consistency in Formatting and Presentation Style
 
-Định dạng không thay thế ngữ nghĩa, nhưng ảnh hưởng lớn đến khả năng đọc. DSL nên có quy ước chuẩn cho thụt lề, khoảng trắng, xuống dòng, dấu phẩy và cách trình bày biểu thức dài.
+Formatting does not replace semantics, yet it strongly affects readability. A DSL should establish standard conventions for indentation, spacing, line breaks, commas, and wrapping long expressions.
 
-Ví dụ phong cách định dạng:
+Example formatting style:
 
 ```text
 rule freeShipping {
@@ -258,31 +258,31 @@ rule freeShipping {
 }
 ```
 
-Các quy ước có thể bao gồm:
+Conventions can cover:
 
-- Một mức thụt lề cố định cho mỗi cấp khối.
-- Một cách thống nhất để xuống dòng giữa điều kiện và hành động.
-- Khoảng trắng nhất quán quanh toán tử nhị phân.
-- Cách viết danh sách nhiều phần tử, dấu phẩy cuối và biểu thức nhiều dòng.
-- Cách sắp xếp thuộc tính trong khai báo khi thứ tự có ý nghĩa hoặc không có ý nghĩa.
-- Cách đặt chú thích và tài liệu ngay cạnh phần tử liên quan.
+- Fixed indent width per block level.
+- Consistent line-breaking between conditions and actions.
+- Consistent spacing around binary operators.
+- Layout of multi-element lists, trailing commas, and multi-line expressions.
+- Property ordering inside declarations when order is significant or insignificant.
+- Placement of comments and docstrings next to relevant elements.
 
-Nên có formatter tự động nếu DSL được sử dụng thường xuyên. Formatter cần tạo ra một dạng chuẩn (canonical format), để cùng một biểu thức không bị trình bày thành nhiều phong cách khác nhau trong kho mã.
+Provide an automated formatter if the DSL is used regularly. The formatter should produce a canonical format so the same expression does not appear in disparate styles across the repository.
 
-## 10. Nhất quán trong thông báo lỗi
+## 10. Consistency in Error Messages
 
-Người dùng cần nhận được thông tin lỗi có cấu trúc và có thể hành động. Một DSL nhất quán nên phân loại lỗi theo nhóm, chỉ rõ vị trí, biểu thức gây lỗi và cách sửa nếu có thể.
+Users need structured, actionable error reporting. A consistent DSL categorizes errors, pinpoints locations, identifies offending expressions, and suggests fixes when possible.
 
-| Nhóm lỗi | Ví dụ | Thông tin nên cung cấp |
+| Error Category | Example | Information to Provide |
 |---|---|---|
-| Lỗi cú pháp | Thiếu `}` hoặc thiếu toán hạng | Vị trí lỗi, cấu trúc đang chờ |
-| Lỗi tên | Tham chiếu `order.staus` không tồn tại | Tên sai, tên hợp lệ gần giống nếu có |
-| Lỗi kiểu | So sánh `Money` với `Date` | Kiểu thực tế và kiểu được yêu cầu |
-| Lỗi ngữ nghĩa | Hai trạng thái chuyển đổi không hợp lệ | Quy tắc bị vi phạm và ngữ cảnh |
-| Lỗi cấu hình | Thiếu thuộc tính bắt buộc | Thuộc tính và cách cung cấp giá trị |
-| Lỗi thực thi | Không truy cập được nguồn dữ liệu | Thao tác thất bại và mã lỗi liên quan |
+| Syntax error | Missing `}` or missing operand | Error location, expected construct |
+| Name error | Reference `order.staus` does not exist | Invalid name, close valid suggestions if available |
+| Type error | Comparing `Money` with `Date` | Actual type and required type |
+| Semantic error | Invalid transition between two states | Violated rule and context |
+| Configuration error | Missing required property | Property name and how to supply a value |
+| Runtime error | Unable to reach data source | Failed operation and associated error code |
 
-Ví dụ thông báo lỗi tốt:
+Example of a good error message:
 
 ```text
 row: 12, column: 18
@@ -290,40 +290,40 @@ Unknown property: order.staus
 Did you mean: order.status?
 ```
 
-Thông báo lỗi nên dùng thuật ngữ thống nhất với tài liệu. Nếu tài liệu gọi một khái niệm là `OrderStatus`, lỗi cũng nên dùng đúng tên đó, thay vì gọi lúc là “state”, lúc là “phase” mà không phân biệt.
+Error messages should use terminology consistent with documentation. If documentation names a concept `OrderStatus`, error messages should use that exact name rather than alternating loosely between "state" and "phase."
 
-## 11. Nhất quán giữa cú pháp, ngữ nghĩa và tài liệu
+## 11. Consistency Between Syntax, Semantics, and Documentation
 
-Một DSL có thể được định nghĩa tốt trong mã nguồn nhưng vẫn gây khó hiểu nếu tài liệu dùng ví dụ khác, hoặc công cụ xử lý không thực hiện đúng quy tắc đã công bố.
+A DSL can be well-defined in code yet still confuse users if documentation uses outdated examples or tools fail to enforce published rules.
 
-Để duy trì sự thống nhất:
+To maintain alignment:
 
-1. Có tài liệu từ vựng và thuật ngữ chuẩn.
-2. Định nghĩa ngữ pháp hoặc cấu trúc hợp lệ cho từng thành phần.
-3. Mô tả ngữ nghĩa của từ khóa, toán tử, kiểu, scope và thứ tự thực thi.
-4. Dùng cùng ví dụ trong tài liệu, hướng dẫn, test và thông báo lỗi.
-5. Để formatter và validator dựa trên cùng một định nghĩa ngôn ngữ.
-6. Cập nhật tài liệu và ví dụ khi thay đổi cú pháp hoặc ngữ nghĩa.
+1. Maintain a canonical vocabulary and glossary.
+2. Define formal grammar or valid structure for every component.
+3. Document semantics for keywords, operators, types, scope, and execution order.
+4. Use consistent examples across docs, tutorials, tests, and error messages.
+5. Base the formatter and validator on the same language definition.
+6. Update documentation and examples whenever syntax or semantics change.
 
-Ví dụ, nếu `optional` có nghĩa là thuộc tính có thể vắng mặt trong khai báo entity, tài liệu, parser, bộ kiểm tra kiểu và công cụ sinh schema phải hiểu nó theo cùng một cách.
+For instance, if `optional` means a property may be omitted in an entity declaration, documentation, parser, type checker, and schema generator must all interpret it the exact same way.
 
-## 12. Tính nhất quán và khả năng mở rộng
+## 12. Consistency and Extensibility
 
-DSL thường phát triển bằng cách bổ sung kiểu, từ khóa, toán tử và cấu trúc mới. Mỗi phần mở rộng đều có nguy cơ tạo ra ngoại lệ làm giảm tính nhất quán.
+DSLs commonly grow by adding new types, keywords, operators, and constructs. Every extension risks introducing exceptions that erode consistency.
 
-Khi thêm tính năng, nên đặt câu hỏi:
+When adding a feature, ask:
 
-- Tính năng mới có thể dùng lại một cấu trúc đã tồn tại không?
-- Nó có giới thiệu từ khóa trùng hoặc gần nghĩa với từ khóa hiện có không?
-- Ngữ nghĩa có phù hợp với quy tắc chung của toán tử và kiểu dữ liệu không?
-- Có tạo ra ngoại lệ trong precedence, scope hoặc cách xử lý lỗi không?
-- Tính năng có làm cú pháp trở nên khó dự đoán hoặc có nhiều cách viết tương đương không?
+- Can the new feature reuse an existing construct?
+- Does it introduce a keyword that overlaps or sounds synonymous with an existing one?
+- Do its semantics align with general rules for operators and data types?
+- Does it create exceptions in precedence, scope, or error handling?
+- Does it make syntax less predictable or introduce redundant equivalent forms?
 
-Không phải mọi ngoại lệ đều xấu. Một miền có thể cần cấu trúc đặc biệt để mô tả một khái niệm thật sự khác biệt. Nhưng ngoại lệ cần có lý do rõ, phạm vi hẹp và được ghi trong tài liệu.
+Not every exception is bad. A domain may need a special construct to express a genuinely distinct concept. Still, exceptions require clear justification, narrow scope, and explicit documentation.
 
-### 12.1. Tránh nhiều cách viết tương đương không cần thiết
+### 12.1. Avoid Unnecessary Equivalent Forms
 
-Giả sử DSL cho phép ba cách viết cùng một điều kiện:
+Suppose a DSL permits three ways to write the same condition:
 
 ```text
 where order.total > 100
@@ -331,50 +331,50 @@ filter order.total > 100
 only order.total > 100
 ```
 
-Nếu cả ba có cùng ngữ nghĩa, người dùng phải nhớ ba từ khóa mà không nhận được lợi ích. Nên chọn một dạng chuẩn, hoặc định nghĩa rõ các dạng này khác nhau ở đâu.
+If all three share identical semantics, users must memorize three keywords for zero gain. Choose one canonical form, or clearly specify how these forms differ.
 
-### 12.2. Quản lý thay đổi phá vỡ tương thích
+### 12.2. Managing Breaking Changes
 
-Khi thay đổi cú pháp hoặc ngữ nghĩa, cần xác định ảnh hưởng đến các biểu thức đã tồn tại. Có thể dùng version của DSL, cảnh báo deprecated, công cụ migration hoặc hỗ trợ song song hai phiên bản trong một khoảng thời gian.
+When modifying syntax or semantics, assess the impact on existing expressions. Use DSL versioning, deprecation warnings, migration tools, or parallel support for two versions over a transition window.
 
-Ví dụ, nếu phiên bản mới thay đổi cách `and` và `or` được nhóm, biểu thức cũ có thể cho kết quả khác dù vẫn phân tích được. Thay đổi ngữ nghĩa như vậy cần được xem là thay đổi tương thích nghiêm trọng và có kế hoạch chuyển đổi rõ ràng.
+For example, if a new version alters how `and` and `or` associate, existing expressions may still parse yet produce different results. Such semantic changes must be treated as serious compatibility breaks with an explicit migration plan.
 
-## 13. Cách xây dựng và duy trì tính nhất quán
+## 13. How to Build and Maintain Consistency
 
-### 13.1. Tạo bộ quy ước ngôn ngữ
+### 13.1. Create a Language Style and Design Specification
 
-Trước khi triển khai nhiều tính năng, nhóm nên lập một tài liệu quy ước ngôn ngữ gồm:
+Before implementing many features, establish a language conventions document covering:
 
-- Bảng thuật ngữ và tên chuẩn của các khái niệm miền.
-- Quy tắc đặt tên và viết từ khóa.
-- Mẫu cú pháp cho entity, rule, query, workflow hoặc cấu trúc tương ứng.
-- Bảng toán tử, precedence và associativity.
-- Quy tắc kiểu dữ liệu, ép kiểu, đơn vị và giá trị thiếu.
-- Quy tắc scope, tham chiếu tên và thứ tự thực thi.
-- Quy ước định dạng, chú thích và thông báo lỗi.
-- Chính sách versioning, deprecation và migration.
+- Glossary and canonical names of domain concepts.
+- Naming conventions and keyword casing.
+- Syntax templates for `entity`, `rule`, `query`, `workflow`, or corresponding constructs.
+- Operator table with precedence and associativity.
+- Rules for data types, casting, units, and missing values.
+- Scope rules, name resolution, and execution order.
+- Formatting, commenting, and error-message conventions.
+- Versioning, deprecation, and migration policies.
 
-### 13.2. Tạo ví dụ chuẩn và bộ kiểm thử conformance
+### 13.2. Build Canonical Examples and a Conformance Suite
 
-Mỗi quy tắc quan trọng nên có ví dụ hợp lệ và không hợp lệ. Bộ kiểm thử conformance giúp bảo đảm parser, validator, interpreter và formatter cùng tuân theo một định nghĩa.
+Every critical rule should have valid and invalid examples. A conformance test suite ensures the parser, validator, interpreter, and formatter all adhere to a single definition.
 
-Ví dụ, nếu DSL định nghĩa `and` có precedence cao hơn `or`, cần có test chứng minh biểu thức không có ngoặc được phân tích theo đúng quy tắc. Nếu thuộc tính `Money` chỉ so sánh với `Money` cùng currency, cần có test cho trường hợp cùng tiền tệ và khác tiền tệ.
+For instance, if the DSL specifies `and` has higher precedence than `or`, include tests proving unparenthesized expressions parse accordingly. If `Money` only compares with `Money` of the same currency, include tests for both matching and mismatched currencies.
 
-### 13.3. Dùng formatter và validator chung
+### 13.3. Share Formatter and Validator Core Logic
 
-Formatter chuẩn hóa cách trình bày. Validator kiểm tra cấu trúc, tên, kiểu và ràng buộc. Hai công cụ nên dùng cùng nguồn định nghĩa hoặc cùng thư viện lõi để tránh trường hợp formatter chấp nhận biểu thức mà validator từ chối, hoặc ngược lại.
+The formatter standardizes layout. The validator checks structure, names, types, and constraints. Both tools should derive from the same language definition or core library so the formatter never accepts an expression the validator rejects, or vice versa.
 
-### 13.4. Review tính năng theo nguyên tắc hiện có
+### 13.4. Review New Features Against Existing Principles
 
-Khi thêm một từ khóa hoặc cấu trúc mới, người thiết kế cần xem xét nó trong toàn bộ hệ thống quy tắc. Một tính năng có thể hợp lệ riêng lẻ nhưng phá vỡ sự nhất quán chung nếu dùng thuật ngữ khác, precedence khác hoặc thông báo lỗi khác.
+When adding a new keyword or construct, evaluate it within the entire rule system. A feature may look reasonable in isolation yet undermine overall consistency if it uses different terminology, different precedence, or inconsistent error messages.
 
-### 13.5. Thu thập phản hồi từ người dùng
+### 13.5. Gather User Feedback
 
-Quan sát cách người dùng viết và đọc DSL để tìm những điểm họ thường hỏi lại, viết sai hoặc hiểu khác nhau. Nếu một cấu trúc liên tục gây nhầm lẫn, có thể vấn đề nằm ở tên gọi, cú pháp, ngữ nghĩa hoặc tài liệu. Thay đổi cần được cân nhắc cùng khả năng tương thích của biểu thức cũ.
+Observe how users write and read the DSL to spot places where they frequently ask questions, make mistakes, or interpret rules differently. If a construct repeatedly causes confusion, the issue may lie in its name, syntax, semantics, or documentation. Weigh any changes against backward compatibility for existing expressions.
 
-## 14. Ví dụ tổng hợp: một DSL nhất quán và không nhất quán
+## 14. Combined Example: Consistent vs. Inconsistent DSL
 
-Giả sử DSL mô tả quy tắc vận chuyển đơn hàng. Một thiết kế thiếu nhất quán có thể trông như sau:
+Suppose a DSL describes order shipping rules. An inconsistent design might look like:
 
 ```text
 rule freeShipping {
@@ -389,9 +389,9 @@ policy remoteArea:
 filter paidOrders where order.status == PAID
 ```
 
-Các cấu trúc dùng `rule`, `policy`, `filter`, `when`, `if`, `then`, `do` và dấu phân cách khác nhau. Nếu chúng đại diện cho các khái niệm khác nhau thì cần định nghĩa; nếu chỉ là các cách viết tùy tiện cho cùng một loại quy tắc thì thiết kế này làm tăng số quy ước phải học.
+These constructs mix `rule`, `policy`, `filter`, `when`, `if`, `then`, `do`, and differing delimiters. If they represent distinct concepts, those concepts must be defined; if they are arbitrary ways to write the same kind of rule, this design multiplies the conventions users must learn.
 
-Một cách thống nhất hơn có thể là:
+A more unified approach:
 
 ```text
 rule freeShipping {
@@ -410,24 +410,24 @@ rule paidOrder {
 }
 ```
 
-Cả ba quy tắc đều dùng một cấu trúc khai báo. Nếu DSL cần truy vấn hoặc lọc dữ liệu, có thể có một cấu trúc riêng vì mục đích của nó khác với khai báo hành động. Tính nhất quán yêu cầu phân biệt rõ vai trò, không ép mọi tác vụ vào một mẫu duy nhất.
+All three rules use one declaration structure. If the DSL needs data querying or filtering, it can provide a separate construct because its purpose differs from declaring actions. Consistency demands distinguishing roles clearly rather than forcing every task into a single template.
 
-## 15. Cân bằng tính nhất quán với sự linh hoạt
+## 15. Balancing Consistency with Flexibility
 
-Thiết kế quá cứng nhắc có thể làm DSL khó biểu đạt những khái niệm thực sự khác biệt. Ngược lại, cho phép quá nhiều cách viết khiến ngôn ngữ trở nên khó học và khó duy trì.
+An overly rigid design can make it hard to express genuinely distinct domain concepts. Conversely, allowing too many ways to write things makes the language hard to learn and maintain.
 
-Có thể áp dụng nguyên tắc:
+Apply these guidelines:
 
-- Thống nhất mạnh đối với các khái niệm và thao tác phổ biến.
-- Cho phép khác biệt khi miền có ý nghĩa hoặc cấu trúc thực sự khác.
-- Không thêm cú pháp chỉ để tạo phong cách riêng nếu một cấu trúc hiện có đã diễn đạt rõ.
-- Nếu cần ngoại lệ, giải thích rõ lý do và phạm vi.
-- Ưu tiên khả năng dự đoán hơn sự ngắn gọn nhất thời.
+- Enforce strong uniformity for common concepts and operations.
+- Allow differences when the domain meaning or structure truly differs.
+- Do not add syntax solely for stylistic variety when an existing construct expresses the idea clearly.
+- When exceptions are necessary, explain the rationale and scope clearly.
+- Favor predictability over temporary brevity.
 
-Ví dụ, một DSL có thể dùng `rule` cho quy tắc điều kiện-hành động, `entity` cho cấu trúc dữ liệu và `workflow` cho quy trình nhiều bước. Ba từ khóa khác nhau là hợp lý vì chúng đại diện cho ba loại khái niệm khác nhau. Nhưng tất cả vẫn có thể dùng cùng quy tắc tên, dấu ngoặc khối, thụt lề, chú thích và thông báo lỗi.
+For example, a DSL can use `rule` for condition-action rules, `entity` for data structures, and `workflow` for multi-step processes. Three distinct keywords are justified because they represent three distinct concept categories. Yet all three can share the same naming rules, block braces, indentation, comments, and error messages.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Tính nhất quán giúp DSL có một hệ thống quy tắc dễ học, dễ dự đoán và dễ bảo trì. Nó cần được bảo đảm xuyên suốt từ vựng, cú pháp, ngữ nghĩa, kiểu dữ liệu, scope, định dạng, thông báo lỗi, tài liệu và cách mở rộng ngôn ngữ.
+Consistency equips a DSL with a system of rules that is easy to learn, predictable, and maintainable. It must be upheld across vocabulary, syntax, semantics, data types, scope, formatting, error diagnostics, documentation, and language evolution.
 
-Một DSL nhất quán không buộc mọi cấu trúc phải giống nhau. Nó bảo đảm rằng những cấu trúc có cùng vai trò tuân theo cùng nguyên tắc, còn những khác biệt thật sự của miền được biểu đạt rõ ràng và có lý do. Khi thiết kế hoặc mở rộng DSL, hãy ưu tiên các mẫu có thể tái sử dụng, quy tắc ngữ nghĩa ổn định, công cụ dùng chung và khả năng tương thích có kiểm soát.
+A consistent DSL does not force every construct to look identical. It ensures that constructs serving the same role follow the same principles, while genuine domain differences are expressed clearly and purposefully. When designing or extending a DSL, prioritize reusable patterns, stable semantic rules, shared tooling, and controlled compatibility.

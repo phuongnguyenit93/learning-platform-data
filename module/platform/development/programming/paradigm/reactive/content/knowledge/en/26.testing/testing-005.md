@@ -1,49 +1,49 @@
-# Kiểm thử hủy đăng ký và dọn dẹp tài nguyên
+# Testing Unsubscription and Resource Cleanup
 
-Trong **REACTIVE_PROGRAMMING**, `Mono` và `Flux` quản lý dữ liệu bất đồng bộ theo hợp đồng `Publisher–Subscriber`. Subscriber có thể hủy `Subscription` khi không còn cần dữ liệu, chẳng hạn người dùng đóng trang, request HTTP hết thời gian hoặc một toán tử như `take` đã nhận đủ phần tử. Cancellation là một phần bình thường của vòng đời reactive, vì vậy pipeline phải giải phóng listener, timer, connection, file handle, buffer và công việc nền khi subscription kết thúc theo cách này.
+In **REACTIVE_PROGRAMMING**, `Mono` and `Flux` manage asynchronous data under the `Publisher–Subscriber` contract. A Subscriber can cancel a `Subscription` when it no longer needs data—for instance, a user closes a page, an HTTP request times out, or an operator such as `take` has received enough elements. Cancellation is a normal part of the reactive lifecycle, so pipelines must release listeners, timers, connections, file handles, buffers, and background work when a subscription ends this way.
 
-Kiểm thử chỉ xác nhận giá trị phát ra và `onComplete`/`onError` là chưa đủ. Một pipeline có thể trả đúng dữ liệu nhưng vẫn để lại subscription, giữ tài nguyên hoặc tiếp tục công việc sau khi caller đã rời đi. Bài này trình bày cách kiểm tra tín hiệu cancellation, xác minh nó được truyền upstream và bảo đảm cleanup chạy đúng trong các đường complete, error và cancel.
+Tests that verify only emitted values and `onComplete`/`onError` are not enough. A pipeline might return the right data yet still leave subscriptions open, hold onto resources, or keep running work after the caller has gone away. This lesson explains how to test cancellation signals, verify they propagate upstream, and ensure cleanup runs properly across completion, error, and cancel paths.
 
-## 1. Cancellation là tín hiệu điều khiển riêng
+## 1. Cancellation Is a Separate Control Signal
 
-Trong Reactive Streams, Subscriber hủy bằng `Subscription.cancel()`. Sau khi hủy, Publisher được yêu cầu ngừng phát tín hiệu cho subscription đó và giải phóng tài nguyên liên quan nếu có thể.
+In Reactive Streams, a Subscriber cancels by calling `Subscription.cancel()`. After cancellation, the Publisher is expected to stop emitting signals for that subscription and release associated resources if possible.
 
-Cancellation khác với hai tín hiệu kết thúc còn lại:
+Cancellation differs from the other two termination paths:
 
-| Tín hiệu | Ai khởi tạo? | Ý nghĩa | Subscriber nhận tín hiệu kết thúc? |
+| Signal | Who Initiates? | Meaning | Does Subscriber Receive a Terminal Signal? |
 |---|---|---|---|
-| `onComplete` | Publisher | Nguồn hoàn tất bình thường | Có |
-| `onError` | Publisher | Nguồn kết thúc do lỗi | Có |
-| `cancel()` | Subscriber | Downstream không còn cần dữ liệu | Không có `onComplete` hoặc `onError` chỉ vì cancel |
+| `onComplete` | Publisher | Source completed normally | Yes |
+| `onError` | Publisher | Source terminated due to error | Yes |
+| `cancel()` | Subscriber | Downstream no longer needs data | No `onComplete` or `onError` solely due to cancel |
 
-Cancellation là yêu cầu hợp tác. Một Publisher tuân thủ hợp đồng sẽ ngừng phát dữ liệu sau khi nhận cancel, nhưng một tác vụ blocking hoặc một API bên ngoài có thể không dừng ngay lập tức. Vì vậy, cần kiểm tra cả việc tín hiệu hủy được truyền đi và hành vi thực tế của tài nguyên hoặc tác vụ bên dưới.
+Cancellation is a cooperative request. A contract-compliant Publisher stops emitting data after receiving cancel, though a blocking task or external API might not stop instantaneously. Therefore, test both that the cancel signal propagates and the actual behavior of the underlying resource or task.
 
-Cancellation cũng không đồng nghĩa rollback một side effect đã commit. Nếu server đã ghi database trước khi client hủy request, subscription bị hủy không thể tự hoàn tác giao dịch đó. Muốn hoàn tác nghiệp vụ cần transaction hoặc hành động bù riêng.
+Cancellation also does not mean rolling back an already committed side effect. If the server has already written to a database before the client cancels the request, a cancelled subscription cannot automatically undo that transaction. Business rollback requires a separate transaction or compensating action.
 
-## 2. Những trường hợp thường kích hoạt cancellation
+## 2. Situations That Commonly Trigger Cancellation
 
-Cancellation có thể xuất hiện trong nhiều tình huống bình thường:
+Cancellation can arise in many normal scenarios:
 
-- Client HTTP đóng kết nối hoặc người dùng rời trang.
-- `timeout` hết hạn và hủy upstream.
-- `take(n)` đã nhận đủ số phần tử cần thiết.
-- `takeUntil` nhận tín hiệu dừng.
-- Một subscriber chủ động gọi `dispose()` trên `Disposable` của Reactor hoặc RxJava adapter.
-- Một pipeline phía trên hủy vì không còn nhu cầu hoặc vì một nhánh khác đã quyết định kết quả.
-- Ứng dụng shutdown trong khi stream vẫn hoạt động.
+- An HTTP client closes the connection or a user leaves the page.
+- `timeout` expires and cancels upstream.
+- `take(n)` has received the required number of elements.
+- `takeUntil` receives a stop signal.
+- A subscriber explicitly calls `dispose()` on a Reactor `Disposable` or RxJava adapter.
+- An upstream pipeline cancels because demand vanished or another branch decided the outcome.
+- The application shuts down while streams are still active.
 
-Ví dụ, `take(3)` chỉ cần ba phần tử:
+For example, `take(3)` needs only three elements:
 
 ```java
 Flux<Long> firstThree = Flux.interval(Duration.ofMillis(100))
     .take(3);
 ```
 
-Sau khi nhận phần tử thứ ba, `take` hoàn tất downstream và hủy subscription upstream. Nguồn interval không cần tiếp tục phát các tick còn lại cho subscription đó.
+After receiving the third element, `take` completes downstream and cancels the upstream subscription. The interval source does not need to keep emitting remaining ticks for that subscription.
 
-## 3. Quan sát cancellation bằng doOnCancel và doFinally
+## 3. Observing Cancellation with doOnCancel and doFinally
 
-Reactor cung cấp các callback quan sát vòng đời:
+Reactor provides lifecycle observation callbacks:
 
 ```java
 Flux<Event> events = eventSource()
@@ -51,20 +51,20 @@ Flux<Event> events = eventSource()
     .doFinally(signal -> log.info("Event stream ended: {}", signal));
 ```
 
-`doOnCancel` chỉ chạy khi subscription bị hủy. `doFinally` chạy sau khi luồng kết thúc bằng complete, error hoặc cancel; tham số `SignalType` cho biết loại kết thúc.
+`doOnCancel` runs only when the subscription is cancelled. `doFinally` runs after the stream ends via completion, error, or cancellation; the `SignalType` parameter indicates the termination kind.
 
-| Toán tử | Complete | Error | Cancel | Mục đích |
+| Operator | Complete | Error | Cancel | Purpose |
 |---|---:|---:|---:|---|
-| `doOnComplete` | Có | Không | Không | Quan sát hoàn tất bình thường |
-| `doOnError` | Không | Có | Không | Quan sát lỗi |
-| `doOnCancel` | Không | Không | Có | Quan sát yêu cầu hủy |
-| `doFinally` | Có | Có | Có | Ghi nhận mọi đường kết thúc |
+| `doOnComplete` | Yes | No | No | Observe normal completion |
+| `doOnError` | No | Yes | No | Observe errors |
+| `doOnCancel` | No | No | Yes | Observe cancellation requests |
+| `doFinally` | Yes | Yes | Yes | Record every termination path |
 
-Không dùng `doOnComplete` làm callback cleanup duy nhất nếu tài nguyên cũng cần đóng khi lỗi hoặc cancel. `doFinally` phù hợp với cleanup đồng bộ, ngắn như dừng timer hoặc ghi metrics. Với tài nguyên có API đóng bất đồng bộ, dùng `usingWhen` để Reactor quản lý Publisher cleanup.
+Do not use `doOnComplete` as the sole cleanup callback if a resource must also close on error or cancel. `doFinally` suits short, synchronous cleanup such as stopping a timer or recording metrics. For resources with asynchronous close APIs, use `usingWhen` so Reactor manages the cleanup Publisher.
 
-## 4. Kiểm thử cancellation bằng StepVerifier
+## 4. Testing Cancellation with StepVerifier
 
-`StepVerifier` có bước `thenCancel()` để hủy subscription tại một thời điểm xác định. Có thể kết hợp bộ đếm để xác nhận callback được gọi:
+`StepVerifier` has a `thenCancel()` step to cancel the subscription at a chosen point. You can combine it with a counter to confirm the callback runs:
 
 ```java
 AtomicInteger cancelCount = new AtomicInteger();
@@ -84,9 +84,9 @@ assertEquals(1, cancelCount.get());
 assertEquals(SignalType.CANCEL, finalSignal.get());
 ```
 
-Test nhận tick đầu tiên rồi chủ động cancel. Hai assertion xác minh cancellation đã đến vị trí đặt `doOnCancel` và `doFinally` ghi nhận `SignalType.CANCEL`.
+The test receives the first tick and then actively cancels. Two assertions verify that cancellation reached the `doOnCancel` placement and that `doFinally` recorded `SignalType.CANCEL`.
 
-Nếu cần kiểm thử thời gian, dùng virtual time thay vì `Thread.sleep`:
+If you need to test time, use virtual time instead of `Thread.sleep`:
 
 ```java
 AtomicInteger cancelCount = new AtomicInteger();
@@ -104,11 +104,11 @@ StepVerifier.withVirtualTime(() ->
 assertEquals(1, cancelCount.get());
 ```
 
-Supplier truyền vào `withVirtualTime` tạo pipeline trong môi trường scheduler ảo. Cách này làm test nhanh và có thể lặp lại, đồng thời tránh phụ thuộc độ trễ của máy chạy test.
+The supplier passed to `withVirtualTime` creates the pipeline in a virtual scheduler environment. This keeps the test fast and repeatable while avoiding dependence on test-machine delays.
 
-## 5. Xác minh cancellation được truyền đến upstream
+## 5. Verifying Cancellation Propagates Upstream
 
-Một toán tử hoặc adapter có thể nhận cancellation từ downstream nhưng không truyền đúng đến nguồn nếu có lỗi trong tích hợp. Reactor Test cung cấp `TestPublisher` để kiểm tra việc subscribe, request và cancel.
+An operator or adapter might receive cancellation from downstream yet fail to forward it properly to the source if an integration bug exists. Reactor Test provides `TestPublisher` to inspect subscribe, request, and cancel events.
 
 ```java
 TestPublisher<Integer> upstream = TestPublisher.create();
@@ -128,13 +128,13 @@ upstream.assertCancelled();
 assertEquals(1, cancelled.get());
 ```
 
-`TestPublisher.assertCancelled()` xác nhận nguồn test đã nhận cancellation. Điều này đặc biệt hữu ích khi pipeline có operator tùy chỉnh, adapter callback hoặc wrapper Publisher do ứng dụng tự viết.
+`TestPublisher.assertCancelled()` confirms that the test source received cancellation. This is especially helpful when the pipeline contains custom operators, callback adapters, or application-written Publisher wrappers.
 
-Với một nguồn ngoài thực tế, hãy xác minh hành động tương đương: listener đã được gỡ, request HTTP đã bị hủy, consumer đã dừng fetch hoặc task đã nhận tín hiệu dừng. `TestPublisher` chứng minh hợp đồng giữa các Publisher trong test; nó không chứng minh server từ xa đã rollback hoặc dừng side effect.
+With a real external source, verify the equivalent action: the listener was removed, the HTTP request was aborted, the consumer stopped fetching, or the task received a stop signal. `TestPublisher` proves the contract between Publishers in a test; it does not prove that a remote server rolled back or stopped side effects.
 
-## 6. Quản lý tài nguyên đồng bộ bằng using
+## 6. Managing Synchronous Resources with using
 
-Khi tài nguyên được tạo riêng cho mỗi subscription và có thao tác cleanup đồng bộ, dùng `using` để gắn vòng đời tài nguyên với Publisher:
+When a resource is created per subscription and has a synchronous cleanup operation, use `using` to tie resource lifecycle to the Publisher:
 
 ```java
 Mono<String> read = Mono.using(
@@ -144,9 +144,9 @@ Mono<String> read = Mono.using(
 );
 ```
 
-Supplier tạo tài nguyên khi subscribe; hàm thứ hai sử dụng tài nguyên và trả về Publisher; hàm cleanup được gọi khi Publisher kết thúc hoặc bị cancel. Mỗi subscription có resource scope riêng.
+The supplier creates the resource upon subscription; the second function uses the resource and returns a Publisher; the cleanup function is called when the Publisher terminates or is cancelled. Each subscription gets its own resource scope.
 
-Ví dụ kiểm thử cleanup khi cancel:
+Example testing cleanup on cancel:
 
 ```java
 AtomicInteger opened = new AtomicInteger();
@@ -173,13 +173,13 @@ assertEquals(1, opened.get());
 assertEquals(1, closed.get());
 ```
 
-Publisher bên trong là `Mono.never()`, nên không tự complete hoặc error. Test hủy subscription và xác nhận resource được mở đúng một lần rồi đóng đúng một lần.
+The inner Publisher is `Mono.never()`, so it does not complete or error on its own. The test cancels the subscription and verifies that the resource was opened once and closed once.
 
-Nếu tài nguyên cần được đóng bất đồng bộ, `using` không thể chờ một Publisher cleanup. Khi đó dùng `usingWhen`.
+If the resource needs to be closed asynchronously, `using` cannot await a cleanup Publisher. In that case, use `usingWhen`.
 
-## 7. Quản lý cleanup bất đồng bộ bằng usingWhen
+## 7. Managing Asynchronous Cleanup with usingWhen
 
-`usingWhen` cho phép định nghĩa Publisher cleanup riêng cho ba đường kết thúc: complete, error và cancel.
+`usingWhen` lets you define separate cleanup Publishers for all three termination paths: complete, error, and cancel.
 
 ```java
 Mono<Result> result = Mono.usingWhen(
@@ -193,9 +193,9 @@ Mono<Result> result = Mono.usingWhen(
 );
 ```
 
-Trong ví dụ, connection được cấp theo subscription. Khi query hoàn tất bình thường, connection được đóng. Khi query lỗi hoặc downstream cancel, transaction được rollback rồi connection được đóng. Các hàm cleanup trả về `Publisher`, nên Reactor có thể phối hợp với công việc cleanup bất đồng bộ.
+In the example, a connection is acquired per subscription. When the query completes normally, the connection is closed. When the query fails or downstream cancels, the transaction is rolled back and then the connection is closed. The cleanup functions return a `Publisher`, so Reactor can coordinate asynchronous cleanup work.
 
-Ví dụ kiểm thử cleanup trên đường cancel:
+Example testing cleanup on the cancel path:
 
 ```java
 AtomicInteger cancelCleanup = new AtomicInteger();
@@ -219,45 +219,45 @@ StepVerifier.create(operation)
 assertEquals(1, cancelCleanup.get());
 ```
 
-Ví dụ dùng Publisher cleanup đồng bộ để kiểm tra nhánh cancellation. Với cleanup thực sự bất đồng bộ, hãy xác minh Publisher cleanup hoàn tất bằng tín hiệu hoặc latch phù hợp trong test; không giả định việc gọi `cancel()` đồng nghĩa thao tác đóng từ xa đã hoàn tất ngay lập tức.
+The example uses synchronous cleanup Publishers to check the cancellation branch. For truly asynchronous cleanup, verify that the cleanup Publisher finishes using an appropriate signal or latch in the test; do not assume calling `cancel()` means remote closing has finished immediately.
 
-## 8. Kiểm thử riêng ba đường complete, error và cancel
+## 8. Testing Complete, Error, and Cancel Paths Separately
 
-Một resource scope đúng cần cleanup trong cả ba trường hợp. Có thể tạo ba test độc lập để tránh nhầm lẫn giữa các đường kết thúc:
+A proper resource scope needs cleanup across all three cases. You can create three independent tests to avoid mixing up termination paths:
 
 ```java
-// Complete: cleanup chạy khi nguồn hoàn tất bình thường.
+// Complete: cleanup runs when the source completes normally.
 StepVerifier.create(resourceOperation(Mono.just("ok")))
     .expectNext("ok")
     .verifyComplete();
 
-// Error: cleanup chạy khi nguồn phát lỗi.
+// Error: cleanup runs when the source emits an error.
 StepVerifier.create(resourceOperation(
         Mono.error(new IllegalStateException("failed"))
     ))
     .expectErrorMessage("failed")
     .verify();
 
-// Cancel: cleanup chạy khi downstream hủy.
+// Cancel: cleanup runs when downstream cancels.
 StepVerifier.create(resourceOperation(Mono.never()))
     .expectSubscription()
     .thenCancel()
     .verify();
 ```
 
-`resourceOperation` trong ví dụ là factory test tạo Publisher bằng `using` hoặc `usingWhen` và ghi nhận số lần cleanup. Mỗi test cần khởi tạo resource và bộ đếm mới để không chia sẻ trạng thái giữa các trường hợp.
+`resourceOperation` in the example is a test factory creating a Publisher with `using` or `usingWhen` and recording cleanup counts. Each test should initialize fresh resources and counters so state is not shared across cases.
 
-Các assertion nên kiểm tra:
+Assertions should check:
 
-- Resource được tạo đúng số lần.
-- Cleanup tương ứng được gọi đúng một lần cho mỗi resource.
-- Cleanup complete/error/cancel không gọi nhầm nhánh.
-- Lỗi gốc vẫn có thể chẩn đoán khi cleanup cũng thất bại.
-- Không còn listener, timer, subscription hoặc connection bị giữ sau khi test kết thúc.
+- The resource was created the expected number of times.
+- The corresponding cleanup was called once per resource.
+- Complete/error/cancel cleanups did not invoke the wrong branch.
+- The original error remains diagnosable even if cleanup also fails.
+- No listeners, timers, subscriptions, or connections remain held after the test finishes.
 
-## 9. Kiểm thử phần tử bị discard khi cancel hoặc bị loại bỏ
+## 9. Testing Elements Discarded on Cancel or Filtering
 
-Một phần tử có thể đã được upstream phát nhưng chưa đến `doOnNext` cuối pipeline. Ví dụ, `filter` loại bỏ phần tử không phù hợp. Với tài nguyên như pooled buffer, cần cleanup phần tử bị loại bởi operator có hỗ trợ discard.
+An element may have been emitted by upstream without reaching the final `doOnNext` of the pipeline. For example, `filter` drops non-matching elements. For resources like pooled buffers, dropped elements must be cleaned up by operators that support discard hooks.
 
 ```java
 AtomicInteger discarded = new AtomicInteger();
@@ -273,15 +273,15 @@ StepVerifier.create(values)
 assertEquals(3, discarded.get());
 ```
 
-`doOnDiscard` phải được đặt downstream của operator có thể discard và chỉ có tác dụng với operator hỗ trợ discard. Trong ứng dụng, callback có thể gọi `release()` cho `DataBuffer` hoặc `ByteBuf` nếu pipeline sở hữu phần tử đó. Không dùng discard hook như một callback tổng quát cho mọi phần tử không được quan sát ở downstream.
+`doOnDiscard` must be placed downstream of operators that can discard and applies only to operators with discard support. In an application, the callback might call `release()` on a `DataBuffer` or `ByteBuf` if the pipeline owns that element. Do not treat the discard hook as a general callback for every element not observed downstream.
 
-Đối với queue nội bộ của operator, cancellation có thể làm các phần tử đã prefetch bị loại bỏ. Hãy kiểm tra discard support của đúng operator và phiên bản Reactor đang dùng. Không nên dựa vào giả định rằng mọi queue đều gọi hook giống nhau.
+For internal operator queues, cancellation can cause prefetched elements to be discarded. Check the discard support of the specific operator and Reactor version you are using. Do not rely on the assumption that every queue invokes the hook identically.
 
-## 10. Cleanup phải an toàn khi có race giữa cancel và tín hiệu cuối
+## 10. Cleanup Must Be Safe Under Races Between Cancel and Terminal Signals
 
-Cancellation có thể xảy ra gần thời điểm nguồn complete hoặc error. Khi một tín hiệu kết thúc đã thắng cuộc đua, đường cleanup tương ứng có thể là complete/error thay vì cancel. Không nên viết test dựa trên timing ngẫu nhiên để kỳ vọng luôn chạy một nhánh cụ thể.
+Cancellation can happen close to the moment a source completes or errors. When a terminal signal wins the race, the corresponding cleanup path may be complete/error rather than cancel. Do not write tests based on random timing that expect a specific branch to always run.
 
-Hãy dùng nguồn kiểm thử có thể điều khiển tín hiệu:
+Use a test source capable of controlling signals:
 
 ```java
 TestPublisher<String> source = TestPublisher.create();
@@ -302,44 +302,44 @@ assertEquals(0, completed.get());
 assertEquals(1, cancelled.get());
 ```
 
-Test chủ động phát một phần tử rồi cancel trước khi nguồn complete. Nhờ vậy, đường cancellation được xác định rõ. Một test khác có thể gọi `source.complete()` để xác minh nhánh complete.
+The test actively emits one element and then cancels before the source completes. Thus, the cancellation path is deterministic. Another test can call `source.complete()` to verify the completion branch.
 
-Cleanup nên được bảo vệ để không giải phóng cùng resource hai lần nếu nhiều đường điều khiển cùng có thể yêu cầu dọn dẹp. Cách tốt nhất vẫn là giao ownership cho một cơ chế quản lý vòng đời như `using`/`usingWhen`, thay vì tự ghép nhiều callback cleanup độc lập.
+Cleanup should be guarded against releasing the same resource twice if multiple control paths could request cleanup. The best approach remains delegating ownership to a lifecycle mechanism such as `using`/`usingWhen`, rather than manually wiring several independent cleanup callbacks.
 
-## 11. Tài nguyên blocking không nhất thiết dừng ngay khi cancel
+## 11. Blocking Resources Do Not Necessarily Stop Immediately on Cancel
 
-Hủy subscription không thể buộc mọi API blocking dừng tức thời. Một lời gọi JDBC đồng bộ, đọc file blocking hoặc thư viện cũ có thể tiếp tục chạy cho đến khi API trả về hoặc timeout của chính nó hết hạn.
+Cancelling a subscription cannot force every blocking API to stop instantaneously. A synchronous JDBC call, blocking file read, or legacy library may keep running until the API returns or its own timeout expires.
 
-Ví dụ, đưa lời gọi blocking lên bounded elastic giúp không chặn event loop:
+For instance, moving a blocking call onto bounded elastic prevents blocking the event loop:
 
 ```java
 Mono<Result> result = Mono.fromCallable(() -> legacyClient.call())
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Điều này không tự bảo đảm `legacyClient.call()` có thể bị ngắt khi subscription bị hủy. Cần dùng timeout/socket timeout của client, API có cơ chế interrupt/cancel nếu có, hoặc đóng resource underlying theo hợp đồng thư viện. Không nên giả định `doOnCancel` đã chạy nghĩa là tác vụ blocking đã dừng.
+This does not automatically guarantee `legacyClient.call()` can be interrupted when the subscription is cancelled. You need client timeouts/socket timeouts, an interrupt/cancel-aware API if available, or closing the underlying resource according to the library's contract. Do not assume that `doOnCancel` running means the blocking task has stopped.
 
-Với HTTP reactive như WebClient, cancellation có thể được truyền xuống connector để ngừng đọc hoặc hủy request. Tuy nhiên, server từ xa có thể đã thực hiện side effect trước khi nhận biết disconnect. Kiểm thử client cần xác minh request bị cancel và resource cục bộ được giải phóng; kiểm thử server cần xác minh hành vi disconnect riêng.
+With reactive HTTP such as WebClient, cancellation can propagate down to the connector to stop reading or abort the request. However, the remote server may have already executed side effects before detecting the disconnect. Client tests should verify that the request is cancelled and local resources are freed; server tests should verify disconnect handling separately.
 
-## 12. Kiểm thử cleanup lỗi
+## 12. Testing Cleanup Failures
 
-Cleanup cũng có thể thất bại: đóng connection trả lỗi, rollback không thành công hoặc xóa file tạm bị từ chối. Không nên âm thầm bỏ qua các lỗi này.
+Cleanup can also fail: closing a connection returns an error, rollback fails, or deleting a temporary file is denied. Do not silently ignore these errors.
 
-Với cleanup đồng bộ trong `using`, nếu cleanup ném exception, lỗi có thể ảnh hưởng đến tín hiệu kết thúc của Publisher. Với `usingWhen`, Publisher cleanup có thể phát lỗi; cần định nghĩa cách ghi log, metrics, retry cleanup nếu an toàn hoặc đưa resource vào quy trình phục hồi.
+With synchronous cleanup in `using`, if cleanup throws an exception, the error can affect the Publisher's terminal signal. With `usingWhen`, the cleanup Publisher can emit an error; define how to log, record metrics, retry cleanup if safe, or route the resource to a recovery workflow.
 
-Một số nguyên tắc:
+Several principles:
 
-- Giữ lại nguyên nhân lỗi chính và thông tin lỗi cleanup để chẩn đoán.
-- Không retry vô hạn thao tác cleanup.
-- Cleanup phải có timeout nếu nó phụ thuộc mạng hoặc dịch vụ bên ngoài.
-- Không đánh dấu resource đã giải phóng nếu thao tác đóng chưa thành công.
-- Có cơ chế phát hiện resource rò rỉ hoặc transaction còn mở sau test.
+- Preserve the primary error cause alongside cleanup failure details for diagnosis.
+- Do not retry cleanup operations infinitely.
+- Cleanup must have a timeout if it depends on a network or external service.
+- Do not mark a resource as released if the close operation has not succeeded.
+- Have a mechanism to detect leaked resources or open transactions after tests.
 
-Test cleanup lỗi nên xác minh tín hiệu quan sát được theo semantics của API đang dùng, thay vì chỉ kiểm tra callback đã được gọi. Với tài nguyên có trạng thái, hãy kiểm tra trạng thái đóng/rollback thực tế.
+Tests for cleanup failures should verify observable signals according to the semantics of the API in use, rather than checking only that the callback ran. For stateful resources, inspect the actual closed/rolled-back state.
 
-## 13. Dọn dẹp listener và callback nguồn nóng
+## 13. Cleaning Up Hot-Source Listeners and Callbacks
 
-Khi bọc API callback bằng `Flux.create` hoặc `Mono.create`, đăng ký listener khi subscribe và gỡ listener khi cancel/dispose:
+When wrapping a callback API with `Flux.create` or `Mono.create`, register the listener upon subscription and unregister it upon cancel/dispose:
 
 ```java
 Flux<SensorReading> readings = Flux.create(sink -> {
@@ -350,9 +350,9 @@ Flux<SensorReading> readings = Flux.create(sink -> {
 });
 ```
 
-`onDispose` chạy khi sink bị dispose do cancellation hoặc kết thúc; nó phù hợp để gỡ listener đồng bộ. Nếu việc gỡ đăng ký là bất đồng bộ, cần chuyển sang mô hình resource cleanup trả Publisher hoặc quản lý lifecycle ở lớp tích hợp tương ứng.
+`onDispose` runs when the sink is disposed due to cancellation or termination; it is suitable for synchronous listener removal. If unregistration is asynchronous, switch to a resource-cleanup pattern that returns a Publisher or manage the lifecycle at the corresponding integration layer.
 
-Kiểm thử listener:
+Testing the listener:
 
 ```java
 AtomicInteger registered = new AtomicInteger();
@@ -372,23 +372,23 @@ assertEquals(1, registered.get());
 assertEquals(1, unregistered.get());
 ```
 
-Trong test thực tế, thay bộ đếm bằng sensor fake có thể xác minh đúng listener instance đã được đăng ký và gỡ bỏ. Cũng cần kiểm tra trường hợp source complete hoặc error để listener không bị giữ lại.
+In real tests, replace counters with a fake sensor that can verify the exact listener instance was registered and removed. Also test source completion and error cases so listeners are not left behind.
 
-## 14. Checklist kiểm thử cancellation và resource cleanup
+## 14. Checklist for Testing Cancellation and Resource Cleanup
 
-Trước khi xem pipeline là an toàn, hãy kiểm tra:
+Before considering a pipeline safe, check:
 
-1. Có những tình huống nào kích hoạt cancel: caller, timeout, `take`, disconnect hay shutdown?
-2. Cancellation có truyền đến Publisher nguồn hoặc adapter callback không?
-3. Listener, timer, task, connection và resource scope được đóng ở đâu?
-4. Cleanup chạy trên complete, error và cancel hay chỉ trên một đường?
-5. Tài nguyên đồng bộ dùng `using`; cleanup bất đồng bộ dùng `usingWhen` khi phù hợp chưa?
-6. Phần tử bị filter/drop/discard hoặc còn trong queue có được giải phóng không?
-7. Có nguy cơ double release hoặc cleanup nhiều lần không?
-8. Tác vụ blocking có timeout hoặc cơ chế dừng riêng không?
-9. Cleanup error có được quan sát và xử lý không?
-10. Test có dùng `StepVerifier`, `TestPublisher` và virtual time để điều khiển tín hiệu một cách xác định không?
-11. Test có xác minh trạng thái tài nguyên sau khi hủy, không chỉ xác minh callback đã chạy không?
-12. Có test riêng cho race, disconnect và shutdown khi công việc đang hoạt động không?
+1. Which scenarios trigger cancel: caller, timeout, `take`, disconnect, or shutdown?
+2. Does cancellation propagate to the source Publisher or callback adapter?
+3. Where are listeners, timers, tasks, connections, and resource scopes closed?
+4. Does cleanup run across complete, error, and cancel, or only on one path?
+5. Do synchronous resources use `using`, and asynchronous cleanups use `usingWhen` where appropriate?
+6. Are elements filtered/dropped/discarded or remaining in queues properly released?
+7. Is there any risk of double release or repeated cleanup?
+8. Do blocking tasks have their own timeouts or stopping mechanisms?
+9. Are cleanup errors observed and handled?
+10. Do tests use `StepVerifier`, `TestPublisher`, and virtual time to control signals deterministically?
+11. Do tests verify resource state after cancellation, not merely that a callback ran?
+12. Are there dedicated tests for races, disconnects, and shutdown while work is active?
 
-Cancellation là một đường kết thúc bình thường của pipeline reactive và phải được kiểm thử như complete và error. `StepVerifier.thenCancel()` giúp chủ động tạo tình huống hủy; `TestPublisher` xác minh cancellation truyền đến upstream; `doOnCancel` và `doFinally` quan sát tín hiệu; `using` và `usingWhen` gắn cleanup với vòng đời subscription. Khi kiểm tra thêm discard, listener, tác vụ blocking và lỗi cleanup, ta có thể phát hiện sớm resource leak và công việc tiếp tục chạy sau khi downstream không còn cần dữ liệu.
+Cancellation is a normal termination path of a reactive pipeline and must be tested just like completion and errors. `StepVerifier.thenCancel()` helps actively trigger cancellation; `TestPublisher` verifies cancellation propagation upstream; `doOnCancel` and `doFinally` observe signals; `using` and `usingWhen` tie cleanup to the subscription lifecycle. When you also verify discards, listeners, blocking tasks, and cleanup errors, you can catch resource leaks early and prevent work from continuing after downstream no longer needs data.

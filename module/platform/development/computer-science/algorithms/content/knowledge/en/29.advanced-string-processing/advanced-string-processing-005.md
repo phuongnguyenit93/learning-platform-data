@@ -1,50 +1,50 @@
-# Truy vấn đoạn chung bằng LCP và cực tiểu trên đoạn
+# Common Segment Queries with LCP and Range Minimum Query
 
-Trong **xử lý chuỗi nâng cao**, nhiều bài toán hỏi hai đoạn của cùng một chuỗi giống nhau bao nhiêu ký tự ở phần đầu, hoặc hai hậu tố bắt đầu ở hai vị trí bất kỳ có **tiền tố chung dài nhất** (*Longest Common Prefix – LCP*) dài bao nhiêu. Nếu so ký tự từ đầu cho từng truy vấn, một câu hỏi có thể tốn O(n) thời gian; với hàng chục nghìn câu hỏi, tổng chi phí có thể rất lớn.
+In **advanced string processing**, many problems ask how many leading characters two slices of the same string share, or how long the **longest common prefix** (*LCP*) is between two suffixes starting at arbitrary positions. Comparing characters from scratch for every query can take O(n) time per question; across tens of thousands of queries, the total cost becomes huge.
 
-Một cách giải nền tảng là xây **mảng hậu tố** (*suffix array – SA*), tính **LCP của hai hậu tố kề nhau trong thứ tự từ điển**, rồi giải bài toán cực tiểu trên một đoạn (**Range Minimum Query – RMQ**). Công thức then chốt:
+A foundational approach is to build the **suffix array** (*SA*), compute the **LCP of adjacent suffixes in lexicographic order**, and then solve a **Range Minimum Query (RMQ)** problem. The key formula is:
 
 ~~~text
-Cho hai vị trí bắt đầu i,j khác nhau:
+Given two distinct starting positions i, j:
 ri = rank[i], rj = rank[j].
-a = min(ri,rj), b = max(ri,rj).
+a = min(ri, rj), b = max(ri, rj).
 
-LCE(i,j) = min LCP[k] với k = a+1 .. b.
+LCE(i, j) = min LCP[k] for k = a+1 .. b.
 ~~~
 
-Trong đó LCE (*Longest Common Extension*) là độ dài tiền tố chung của hai suffix bất kỳ. Nếu dùng **sparse table** cho RMQ, mỗi truy vấn có thể trả lời **O(1)** sau bước tiền xử lý. Đây là bài Knowledge trực tiếp **“Truy vấn đoạn chung bằng LCP và cực tiểu trên đoạn”** thuộc nhóm **Xử lý chuỗi nâng cao** trong Computer Science Algorithms.
+Here LCE (*Longest Common Extension*) is the length of the common prefix of any two suffixes. Using a **sparse table** for RMQ, each query can be answered in **O(1)** after preprocessing. This is the direct Knowledge lesson **“Common Segment Queries with LCP and Range Minimum Query”** under **Advanced String Processing** in Computer Science Algorithms.
 
-Bài sẽ giải thích công thức và chứng minh, các quy ước chỉ số dễ nhầm, cách dựng SA bằng **doubling**, tính LCP kề nhau bằng **Kasai**, dựng sparse table RMQ, ứng dụng cho hai đoạn hữu hạn, so sánh đoạn con, số lượng substring phân biệt và substring lặp dài nhất. Phần Java 17+ có thể chạy độc lập, đối chiếu với oracle ngây thơ trên **9.841 chuỗi vét cạn và 800 chuỗi có seed**, cùng kiểm tra chuỗi lặp 5.000 đơn vị và Unicode UTF-16.
+This lesson explains the formula and its proof, commonly confused indexing conventions, SA construction via **doubling**, adjacent LCP calculation via **Kasai**, sparse table RMQ construction, applications to two finite segments, substring comparisons, distinct substring counts, and longest repeated substrings. The **Java 17+** code runs standalone and cross-checks against naive oracles on **9,841 exhaustive strings and 800 seeded strings**, plus a 5,000-unit repeated string and UTF-16 Unicode cases.
 
-## 1. Phát biểu hai kiểu truy vấn thường gặp
+## 1. Two Frequently Encountered Query Types
 
-Giả sử S có độ dài n, đánh chỉ số 0-based.
+Suppose S has length n, 0-indexed.
 
-**Kiểu A – hai hậu tố:** cho i,j trong [0,n), hỏi bao nhiêu ký tự đầu tiên của S[i..n) và S[j..n) bằng nhau.
+**Type A – two suffixes:** given i,j in `[0,n)`, ask how many leading characters `S[i..n)` and `S[j..n)` share.
 
 ~~~text
-LCE(i,j) = max k sao cho
+LCE(i,j) = max k such that
 S[i..i+k) == S[j..j+k).
 
 0 <= k <= min(n-i, n-j).
 ~~~
 
-**Kiểu B – hai đoạn hữu hạn:** cho [a,a+lenA) và [b,b+lenB), hỏi chúng có bao nhiêu ký tự đầu giống nhau. Khi đó không được so quá cuối một trong hai đoạn:
+**Type B – two finite segments:** given `[a,a+lenA)` and `[b,b+lenB)`, ask how many leading characters they share. We must not compare past the end of either segment:
 
 ~~~text
 CommonPrefixSegments =
     min(LCE(a,b), lenA, lenB).
 ~~~
 
-**Truy vấn bằng nhau:** hai đoạn cùng độ dài len có cùng nội dung khi và chỉ khi LCE(a,b)≥len, sau khi đã kiểm tra các đoạn nằm trong S.
+**Equality query:** two segments of the same length `len` have identical content if and only if `LCE(a,b)≥len`, after validating that both segments lie inside S.
 
-Ví dụ S="banana": hai suffix bắt đầu ở 1 và 3 là "anana" và "ana", có phần đầu chung "ana" dài 3. Nhưng nếu hỏi hai đoạn [1,3)="an" và [3,6)="ana", tiền tố chung của **hai đoạn hữu hạn** chỉ dài 2.
+For example, `S="banana"`: the two suffixes starting at 1 and 3 are `"anana"` and `"ana"`, sharing common prefix `"ana"` of length 3. However, if we ask about two finite segments `[1,3)="an"` and `[3,6)="ana"`, the common prefix of **the two finite segments** is only length 2.
 
-## 2. Hậu tố, tiền tố và thứ tự từ điển
+## 2. Suffixes, Prefixes, and Lexicographic Order
 
-Một **suffix/hậu tố** tại vị trí i là đoạn S[i..n). Với n>0 có đúng n hậu tố **không rỗng**, bắt đầu lần lượt ở 0..n−1. Có thể xét thêm hậu tố rỗng S[n..n), nhưng bài này quy định rõ **không đưa hậu tố rỗng vào suffix array**.
+A **suffix** at position i is the slice `S[i..n)`. For `n>0`, there are exactly n **nonempty** suffixes, starting at `0..n−1`. One could consider the empty suffix `S[n..n)`, yet this lesson explicitly stipulates **excluding the empty suffix from the suffix array**.
 
-Ví dụ S="banana":
+For `S="banana"`:
 
 ~~~text
 i=0: banana
@@ -55,7 +55,7 @@ i=4: na
 i=5: a
 ~~~
 
-Thứ tự **từ điển (lexicographic)** so ký tự đầu tiên khác nhau; nếu một chuỗi là tiền tố của chuỗi kia, chuỗi ngắn hơn đứng trước. Theo thứ tự từ điển trên đơn vị char UTF-16 của Java, các suffix của "banana" sắp như sau:
+**Lexicographic order** compares at the first differing character; if one string is a prefix of the other, the shorter string comes first. Under Java's UTF-16 `char` lexicographic order, the suffixes of `"banana"` sort as:
 
 ~~~text
 a
@@ -66,13 +66,13 @@ na
 nana
 ~~~
 
-Tính đúng của công thức RMQ sẽ dựa chính vào việc **tất cả chuỗi có cùng một tiền tố cố định tạo thành một khoảng liên tiếp** khi sắp theo từ điển.
+The correctness of the RMQ formula relies directly on the fact that **all strings sharing a fixed prefix form a contiguous interval** when sorted lexicographically.
 
-## 3. Suffix array lưu điều gì?
+## 3. What Does the Suffix Array Store?
 
-**Suffix array SA** là hoán vị của các vị trí 0..n−1, trong đó SA[r] là **vị trí bắt đầu suffix đứng thứ r** theo thứ tự từ điển.
+The **suffix array SA** is a permutation of positions `0..n−1`, where `SA[r]` is the **starting position of the r-th suffix** in lexicographic order.
 
-Với "banana":
+For `"banana"`:
 
 | Rank r | SA[r] | Suffix S[SA[r]..n) |
 | ---: | ---: | --- |
@@ -83,58 +83,58 @@ Với "banana":
 | 4 | 4 | na |
 | 5 | 2 | nana |
 
-Do đó:
+Thus:
 
 ~~~text
 SA = [5,3,1,0,4,2].
 ~~~
 
-**Rank array** là hoán vị ngược của SA:
+The **Rank array** is the inverse permutation of SA:
 
 ~~~text
 rank[SA[r]] = r.
-rank[i] = vị trí của suffix S[i..n) trong SA.
+rank[i] = position of suffix S[i..n) in SA.
 
-Với banana:
+For banana:
 rank = [3,2,5,1,4,0].
 ~~~
 
-Khi truy vấn hai vị trí gốc i,j, ta tra rank[i],rank[j] trong **O(1)** để biết chúng nằm ở đâu trong dãy các suffix đã sắp.
+When querying two original positions i,j, we look up `rank[i],rank[j]` in **O(1)** to locate them in the sorted suffix list.
 
-## 4. Dựng SA bằng thuật toán doubling
+## 4. Building SA with the Doubling Algorithm
 
-Mã Java sử dụng phương pháp **doubling** dễ kiểm chứng. Ban đầu ta biết thứ tự của suffix theo ký tự đầu tiên (nhóm có cùng ký tự được gán cùng lớp/rank tạm). Với bước độ dài d=1,2,4,8,..., so hai vị trí i,j bằng **cặp lớp**:
+The Java code uses the easily verifiable **doubling** method. Initially, we know suffix order by the first character (groups sharing a character receive the same temporary class/rank). For step lengths `d=1,2,4,8,...`, compare two positions i,j using **class pairs**:
 
 ~~~text
-(class[i], class[i+d] nếu i+d<n, ngược lại -1)
-so với
-(class[j], class[j+d] nếu j+d<n, ngược lại -1).
+(class[i], class[i+d] if i+d<n, else -1)
+compared with
+(class[j], class[j+d] if j+d<n, else -1).
 ~~~
 
-Cặp này biểu diễn thứ tự của hai chuỗi con có độ dài tới **2d**. Sau khi sắp, nén lại thành lớp mới 0,1,2...; mỗi vòng làm độ dài phân biệt được **gấp đôi**. Khi mọi suffix có lớp riêng (n lớp) thì dừng sớm.
+This pair represents the order of two substrings of length up to **2d**. After sorting, compress into new classes `0,1,2...`; each round **doubles** the distinguished length. Once every suffix has its own class (n classes), stop early.
 
-Tại sao dùng giá trị **−1** cho vị trí ngoài cuối chuỗi? Vì suffix ngắn hơn phải đứng trước nếu phần trước đã giống nhau. Mọi mã UTF-16 của ký tự thật không âm, nên sentinel −1 được xếp trước ký tự thật.
+Why use **−1** for positions past the end of the string? Because a shorter suffix must come first if the preceding part matches. All real UTF-16 character codes are nonnegative, so sentinel −1 sorts before every real character.
 
-Cách minh họa này dùng Integer[] và Arrays.sort với comparator so cặp lớp, mỗi vòng O(n log n) và số vòng O(log n). Vì vậy tổng thời gian dựng SA của **bản cài cụ thể** là O(n log² n), không phải O(n log n). Các bản dùng counting/radix sort trên lớp nguyên có thể xây SA theo O(n log n); có thuật toán sâu hơn đạt O(n) trong những mô hình thích hợp.
+This illustrative code uses `Integer[]` and `Arrays.sort` with a class-pair comparator, taking O(n log n) per round across O(log n) rounds. Hence the total SA build time of **this specific implementation** is O(n log² n), not O(n log n). Implementations using counting/radix sort on integer classes can build SA in O(n log n); deeper algorithms achieve O(n) in suitable models.
 
-## 5. Mảng LCP kề nhau: quy ước cực quan trọng
+## 5. Adjacent LCP Array: Crucial Convention
 
-Sau khi có SA, định nghĩa:
+After building SA, define:
 
 ~~~text
 LCP[0] = 0.
 
-Với r = 1..n-1:
-LCP[r] = LCP của suffix SA[r-1] và SA[r].
+For r = 1..n-1:
+LCP[r] = LCP of suffixes SA[r-1] and SA[r].
 ~~~
 
-Nghĩa là **LCP[r] đứng giữa suffix tại rank r−1 và rank r**. Không dùng LCP[r] cho hai suffix tại rank r và rank r+1 trong quy ước bài này.
+That means **`LCP[r]` sits between the suffixes at rank r−1 and rank r**. Do not use `LCP[r]` for ranks r and r+1 under this lesson's convention.
 
-Với "banana":
+For `"banana"`:
 
-| r | Suffix trước | Suffix hiện tại | LCP[r] |
+| r | Previous suffix | Current suffix | LCP[r] |
 | ---: | --- | --- | ---: |
-| 0 | Không có | a | 0 |
+| 0 | None | a | 0 |
 | 1 | a | ana | 1 |
 | 2 | ana | anana | 3 |
 | 3 | anana | banana | 0 |
@@ -145,13 +145,13 @@ Với "banana":
 LCP = [0,1,3,0,0,2].
 ~~~
 
-Có tài liệu dùng mảng khác với LCP[r] so SA[r] và SA[r+1]. **Cả hai cách đều hợp lệ**, nhưng công thức vùng RMQ phải thay đổi tương ứng. Trong chương trình này, luôn dùng **LCP[0]=0, LCP[r]=lcp(SA[r−1],SA[r])**.
+Some references use a different array where `LCP[r]` compares `SA[r]` and `SA[r+1]`. **Both conventions are valid**, but the RMQ interval formula must adjust accordingly. In this program, always use **`LCP[0]=0, LCP[r]=lcp(SA[r−1],SA[r])`**.
 
-## 6. Kasai tính mảng LCP trong O(n)
+## 6. Kasai Computes the LCP Array in O(n)
 
-Cách đơn giản là so từng cặp suffix kề nhau từ đầu, nhưng có thể mất O(n²) nếu chuỗi có nhiều ký tự giống nhau. Thuật toán **Kasai** tận dụng phần đã khớp giữa các vị trí bắt đầu liên tiếp.
+A naive method compares each adjacent pair of suffixes from scratch, taking up to O(n²) if the string has many identical characters. **Kasai's algorithm** exploits matches already found across consecutive starting positions.
 
-Ý tưởng:
+Idea:
 
 ~~~text
 h = 0
@@ -172,23 +172,23 @@ for i = 0..n-1:
     if h > 0: h--
 ~~~
 
-Mỗi vòng bắt đầu từ vị trí văn bản i thay vì đi tuần tự theo rank trong SA. Mảng rank giúp tìm ngay suffix đứng trước S[i..n) trong thứ tự từ điển.
+Each iteration starts from text position i rather than stepping sequentially through SA ranks. The `rank` array immediately locates the suffix preceding `S[i..n)` in lexicographic order.
 
-**Giải thích h--:** khi bỏ ký tự đầu tiên của hai suffix bắt đầu ở i và j, nếu chúng từng khớp h ký tự thì các suffix bắt đầu ở i+1 và j+1 còn khớp ít nhất h−1 ký tự. Tiền nhiệm theo từ điển của suffix i+1 (nếu có) cung cấp cận dưới không tệ hơn trong lập luận Kasai; vì vậy không cần so lại toàn bộ h−1 ký tự ở mỗi bước.
+**Explaining `h--`:** upon dropping the first character of the two suffixes starting at i and j, if they previously matched h characters, the suffixes starting at i+1 and j+1 still match at least h−1 characters. The lexicographic predecessor of suffix i+1 (if any) provides a lower bound no worse than this in Kasai's argument; thus we need not re-compare all h−1 characters at every step.
 
-## 7. Chứng minh tính tuyến tính của Kasai
+## 7. Proof of Kasai's Linearity
 
-Trong vòng lặp ngoài có n vị trí i. Biến h chỉ tăng khi phép so trong while thành công và giảm nhiều nhất 1 ở cuối mỗi vòng. Vì h luôn không âm và không vượt n, tổng số lần tăng h trên toàn bộ n vòng là O(n): trực giác là mỗi lần tăng có thể “trả” bằng một lần giảm ở vòng sau hoặc phần tăng cuối cùng còn lại tối đa n.
+There are n positions i in the outer loop. Variable h increases only when a comparison inside `while` succeeds, and decreases by at most 1 at the end of each iteration. Because h is always nonnegative and never exceeds n, the total number of increments of h across all n iterations is O(n): intuitively, each increment is either “paid for” by a decrement in a later iteration or remains as part of the final value at most n.
 
-Mỗi lần while thất bại tạo tối đa một phép so bổ sung cho mỗi i. Phần ngoài while chỉ truy cập mảng O(1). Do đó **tổng thời gian Kasai O(n)**, thêm O(n) bộ nhớ cho rank và LCP.
+Each failed `while` check causes at most one extra comparison per i. Outside `while`, there are only O(1) array accesses. Hence **total Kasai time is O(n)**, with O(n) extra space for `rank` and `LCP`.
 
-Điểm then chốt không phải mọi cặp suffix kề nhau chỉ cần O(1) phép so **riêng lẻ**. Một suffix cụ thể vẫn có thể so nhiều ký tự, nhưng tổng phần so thêm sau khi tái sử dụng h qua toàn bộ vòng chạy là tuyến tính.
+The key point is not that every single adjacent suffix pair takes O(1) comparisons **individually**. One specific suffix may still compare many characters, yet total extra comparisons after reusing h across the whole run are linear.
 
-Nếu rank[i]=0, suffix tại i đứng đầu thứ tự, không có suffix kề trước; quy ước LCP[0]=0 và đặt h=0. Không nên truy cập SA[−1] hay giữ h cũ ở trường hợp ấy.
+If `rank[i]=0`, the suffix at i comes first in order and has no preceding neighbor; by convention `LCP[0]=0` and we set `h=0`. Do not access `SA[−1]` or carry over the old h in that case.
 
-## 8. Định lý cầu nối: LCE bất kỳ thành RMQ trên LCP
+## 8. Bridge Theorem: Arbitrary LCE as RMQ on LCP
 
-Giả sử hai hậu tố cần so bắt đầu ở i và j, khác nhau. Đặt:
+Suppose the two suffixes to compare start at distinct positions i and j. Set:
 
 ~~~text
 a = min(rank[i], rank[j]).
@@ -196,43 +196,43 @@ b = max(rank[i], rank[j]).
 a < b.
 ~~~
 
-Định lý:
+Theorem:
 
 ~~~text
 LCE(i,j) = min(LCP[a+1], LCP[a+2], ..., LCP[b]).
 ~~~
 
-Ký hiệu **min trên đoạn [a+1,b] bao gồm cả hai đầu**, trong khi các đoạn substring của Java thường là **nửa mở [start,end)**. Cần ghi rõ quy ước để không sai một ô.
+The notation **min over `[a+1,b]` is inclusive on both ends**, whereas Java substring slices are usually **half-open `[start,end)`**. State the convention explicitly to avoid off-by-one errors.
 
-Nếu i=j thì hai suffix giống hệt, vì vậy:
+If `i=j`, both suffixes are identical, so:
 
 ~~~text
 LCE(i,i) = n-i.
 ~~~
 
-Trường hợp này **không dùng RMQ trên đoạn rỗng**. Nếu hai vị trí có rank bằng nhau trong một SA là hoán vị, chúng chính là cùng một vị trí i=j. Phải kiểm tra riêng, nếu không việc lấy log2(0) hoặc đọc sparse table sẽ sai.
+This case **must not invoke RMQ over an empty interval**. Since SA is a permutation, two positions have equal rank only when `i=j`. You must check this separately; otherwise computing `log2(0)` or reading the sparse table will fail.
 
-## 9. Vì sao lấy cực tiểu của nhiều LCP kề nhau?
+## 9. Why Take the Minimum of Multiple Adjacent LCPs?
 
-Đặt k là độ dài tiền tố chung của **hai suffix ở hai đầu** SA[a] và SA[b]. Trong thứ tự từ điển, mọi suffix nằm giữa chúng phải có cùng k ký tự đầu ấy: nếu một suffix trung gian khác ở một ký tự trước vị trí k, nó buộc phải nằm **ngoài khoảng** sắp xếp giữa hai đầu, mâu thuẫn.
+Let k be the common prefix length of the **two endpoint suffixes** `SA[a]` and `SA[b]`. In lexicographic order, every suffix lying between them must share those same k leading characters: if an intermediate suffix differed before position k, it would have to lie **outside** the sorted interval between the two endpoints, a contradiction.
 
-Vì thế mọi cặp suffix kề nhau từ rank a tới b cùng khớp **ít nhất k ký tự**; suy ra:
+Thus every adjacent suffix pair from rank a to b shares **at least k characters**; hence:
 
 ~~~text
 min LCP[a+1..b] >= k.
 ~~~
 
-Ngược lại, gọi q là giá trị nhỏ nhất trong các LCP kề nhau đó. Vì **mỗi** cặp suffix liên tiếp trong chuỗi rank a,a+1,...,b có chung **ít nhất q ký tự đầu**, ta có thể suy theo tính bắc cầu của “cùng q ký tự đầu”: tất cả suffix trong khoảng đều cùng một prefix dài q. Đặc biệt hai suffix ở hai đầu khớp ít nhất q ký tự:
+Conversely, let q be the minimum value among those adjacent LCPs. Since **each** consecutive suffix pair in ranks `a,a+1,...,b` shares **at least q leading characters**, transitivity of “sharing q leading characters” implies all suffixes in the range share a common prefix of length q. In particular, the two endpoint suffixes match at least q characters:
 
 ~~~text
 k >= min LCP[a+1..b].
 ~~~
 
-Kết hợp hai bất đẳng thức, k bằng đúng **cực tiểu LCP trong đoạn rank**. Đây là lý do **Range Minimum Query**, chứ không phải maximum hay tổng LCP, trả kết quả LCE.
+Combining both inequalities, k equals the exact **minimum LCP in the rank interval**. This is why **Range Minimum Query**, not maximum or sum of LCPs, yields LCE.
 
-## 10. Truy vết công thức trên "banana"
+## 10. Tracing the Formula on "banana"
 
-Ta có:
+We have:
 
 ~~~text
 SA  = [5,3,1,0,4,2].
@@ -242,7 +242,7 @@ rank[1] = 2 ("anana").
 rank[3] = 1 ("ana").
 ~~~
 
-Đoạn LCP cần lấy là:
+The LCP range to query is:
 
 ~~~text
 a=1, b=2.
@@ -250,7 +250,7 @@ LCP[a+1..b] = LCP[2..2] = [3].
 LCE(1,3) = 3 ("ana").
 ~~~
 
-Thử hai suffix khác:
+Try two other suffixes:
 
 ~~~text
 i=1 ("anana"), rank=2.
@@ -262,7 +262,7 @@ min = 1.
 LCE(1,5) = 1 ("a").
 ~~~
 
-Thử các suffix "nana" và "na":
+Try `"nana"` and `"na"`:
 
 ~~~text
 i=2, rank=5.
@@ -272,46 +272,46 @@ LCP[5] = 2.
 LCE(2,4)=2 ("na").
 ~~~
 
-Việc **tra rank rồi lấy min** thay cho so từng ký tự theo hai suffix là bước biến đổi quan trọng nhất của bài.
+**Looking up ranks and taking the minimum** instead of comparing characters across two suffixes is the central transformation of this lesson.
 
-## 11. RMQ là gì và chọn cấu trúc nào?
+## 11. What Is RMQ and Which Structure Should You Choose?
 
-**RMQ (Range Minimum Query)** nhận một mảng A cố định và trả:
+**RMQ (Range Minimum Query)** takes a fixed array A and returns:
 
 ~~~text
 RMQ(l,r) = min(A[l], A[l+1], ..., A[r]), l<=r.
 ~~~
 
-Các cấu trúc thường gặp:
+Common structures:
 
-| Cấu trúc | Tiền xử lý | Truy vấn min | Khi nào thích hợp |
+| Structure | Preprocessing | Min query | When appropriate |
 | --- | --- | --- | --- |
-| Quét trực tiếp | O(1) | O(r−l+1) | Ít truy vấn, bài nhỏ |
-| Prefix min thông thường | O(n) | Không đủ cho đoạn bất kỳ | Prefix min không thể “trừ” để ra min đoạn |
-| Segment tree | O(n) | O(log n) | Cần cập nhật giá trị |
-| Sparse table | O(n log n) | **O(1)** | Mảng cố định, phép min idempotent |
-| Cartesian tree + RMQ chuyên dụng | Có thể O(n) | Có thể O(1) | Các triển khai nâng cao cần tối ưu bộ nhớ/thời gian |
+| Direct scan | O(1) | O(r−l+1) | Few queries, small problems |
+| Standard prefix min | O(n) | Insufficient for arbitrary ranges | Prefix min cannot “subtract” to get a range min |
+| Segment tree | O(n) | O(log n) | Value updates needed |
+| Sparse table | O(n log n) | **O(1)** | Static array, idempotent `min` |
+| Cartesian tree + specialized RMQ | Possible O(n) | Possible O(1) | Advanced implementations optimizing space/time |
 
-Ở bài này S cố định, SA và LCP cố định, không có yêu cầu cập nhật ký tự. Vì vậy **sparse table** là giải pháp đơn giản để đạt O(1) cho nhiều truy vấn. Nếu thay đổi ký tự trong S, cả SA và các LCP có thể thay đổi trên diện rộng, nên **chỉ cập nhật segment tree trên LCP cũ là không đủ** để giữ index đúng.
+In this lesson S is static, so SA and LCP are static with no character updates required. Therefore, a **sparse table** is a simple solution achieving O(1) across many queries. If characters in S change, both SA and LCP values can shift globally, so **merely updating a segment tree over the old LCP is insufficient** to keep the index valid.
 
-## 12. Dựng sparse table cực tiểu
+## 12. Building the Minimum Sparse Table
 
-Đặt:
+Define:
 
 ~~~text
 st[k][i] =
-    min của LCP[i..i+2^k-1].
+    min of LCP[i..i+2^k-1].
 ~~~
 
-Chỉ lưu những ô mà đoạn dài 2^k **nằm trọn trong [0,n)**.
+Store only cells whose length-`2^k` block **fits entirely inside `[0,n)`**.
 
-Khởi tạo:
+Initialization:
 
 ~~~text
 st[0][i] = LCP[i].
 ~~~
 
-Chuyển tiếp:
+Transition:
 
 ~~~text
 st[k][i] =
@@ -319,78 +319,78 @@ st[k][i] =
         st[k-1][i+2^(k-1)]).
 ~~~
 
-Mỗi khối dài 2^k là hợp của **hai nửa liên tiếp** dài 2^(k−1), nên công thức đúng. Với k=1, ta có min của hai phần tử; với k=2, min của bốn; v.v.
+Each block of length `2^k` is the union of **two consecutive halves** of length `2^(k−1)`, so the recurrence holds. For k=1, we get the min of two elements; for k=2, the min of four; and so on.
 
-Số mức khoảng floor(log2(n))+1 khi n>0; mỗi mức có O(n) ô, nên tiền xử lý **O(n log n)** thời gian và **O(n log n)** bộ nhớ.
+The number of levels is roughly `floor(log2(n))+1` for `n>0`; each level has O(n) entries, so preprocessing takes **O(n log n)** time and **O(n log n)** space.
 
-Mã Java tính thêm log2[len] bằng:
+The Java code precomputes `log2[len]` via:
 
 ~~~text
 log2[1] = 0.
-log2[len] = log2[len/2]+1 với len>=2.
+log2[len] = log2[len/2]+1 for len>=2.
 ~~~
 
-Giá trị này là floor(log2(len)) mà không cần gọi log số thực, tránh sai số khi len là một lũy thừa 2.
+This yields `floor(log2(len))` without floating-point logarithm calls, avoiding precision issues when `len` is a power of 2.
 
-## 13. Trả RMQ trong O(1) bằng hai khối phủ
+## 13. Answering RMQ in O(1) Using Two Overlapping Blocks
 
-Cho đoạn [l,r] **bao gồm hai đầu**, len=r−l+1>0. Đặt k=floor(log2(len)), block=2^k.
+Given an **inclusive** range `[l,r]`, `len=r−l+1>0`. Set `k=floor(log2(len))`, `block=2^k`.
 
-Hai khối:
+Two blocks:
 
 ~~~text
-Khối 1: [l, l+block-1].
-Khối 2: [r-block+1, r].
+Block 1: [l, l+block-1].
+Block 2: [r-block+1, r].
 ~~~
 
-Mỗi khối dài block và **hợp hai khối phủ cả đoạn [l,r]**. Hai khối có thể **chồng lên nhau**, nhưng phép min có tính chất idempotent: min(x,x)=x, nên việc một phần tử được xét hai lần không làm thay đổi đáp án.
+Each block has length `block`, and **their union covers all of `[l,r]`**. The two blocks may **overlap**, yet `min` is idempotent: `min(x,x)=x`, so considering an element twice does not alter the answer.
 
-Công thức:
+Formula:
 
 ~~~text
 RMQ(l,r) =
     min(st[k][l], st[k][r-block+1]).
 ~~~
 
-Không được áp dụng thủ thuật hai khối chồng nhau cho **tổng đoạn** một cách trực tiếp: cộng hai khối sẽ đếm trùng các phần tử nằm trong vùng chồng, trong khi min không bị vấn đề ấy.
+Never apply the two-overlapping-blocks trick directly to **range sums**: adding two blocks double-counts elements in the overlapping region, whereas `min` has no such issue.
 
-LCE(i,j) với i≠j dùng RMQ(lowRank+1, highRank), nên sau xây SA, LCP và sparse table, **mỗi truy vấn LCE mất O(1)**.
+`LCE(i,j)` with `i≠j` calls `RMQ(lowRank+1, highRank)`, so after building SA, LCP, and the sparse table, **each LCE query takes O(1)**.
 
-## 14. Quy ước chỉ số nửa mở và inclusive
+## 14. Half-Open vs. Inclusive Indexing Conventions
 
-Trong String Java và mô tả substring, dùng:
+In Java `String` and substring descriptions, we use:
 
 ~~~text
-S[start..end) có các vị trí start, ..., end-1.
-Chiều dài = end-start.
+S[start..end) has positions start, ..., end-1.
+Length = end-start.
 ~~~
 
-Trong RMQ nội bộ của chương trình, dùng:
+In the program's internal RMQ, we use:
 
 ~~~text
 rangeMinimum(left,right)
-bao gồm left và right.
-Chiều dài = right-left+1.
+inclusive of left and right.
+Length = right-left+1.
 ~~~
 
-Do LCP[r] là LCP giữa SA[r−1] và SA[r], với low<high:
+Because `LCP[r]` is the LCP between `SA[r−1]` and `SA[r]`, for `low<high`:
 
 ~~~text
 LCE = min LCP[low+1 .. high], inclusive.
-Số phần tử = high-low.
+Number of elements = high-low.
 ~~~
 
-Một lỗi rất phổ biến là gọi RMQ(low,high−1) do quen quy ước LCP[r] so SA[r] với SA[r+1] ở tài liệu khác. Công thức đó **không đúng với mảng của bài này**. Hãy thử ngay "banana" với rank(1)=2, rank(3)=1, LCP[2]=3 để phát hiện việc lệch một vị trí.
+A very common error is calling `RMQ(low,high−1)` out of habit from references where `LCP[r]` compares `SA[r]` with `SA[r+1]`. That formula is **wrong for this lesson's array**. Test `"banana"` immediately with `rank(1)=2, rank(3)=1, LCP[2]=3` to spot an off-by-one error.
 
-Đặc biệt, suffix tại vị trí n là **suffix rỗng** và được API lce hỗ trợ để tiện xử lý biên, nhưng **không xuất hiện trong SA/rank**. Nếu i=n hoặc j=n, tiền tố chung bằng 0; nếu cùng i=j=n, kết quả cũng 0.
+Specifically, the suffix at position n is the **empty suffix** and is supported by the `lce` API for boundary convenience, even though it **does not appear in SA/rank**. If `i=n` or `j=n`, the common prefix is 0; if `i=j=n`, the result is also 0.
 
-## 15. Truy vấn LCE(i,j) từng bước
+## 15. Step-by-Step LCE(i,j) Query
 
-Sau tiền xử lý một lần:
+After one-time preprocessing:
 
 ~~~text
 function LCE(i,j):
-    yêu cầu 0<=i,j<=n.
+    require 0<=i,j<=n.
 
     if i == j:
         return n-i.
@@ -405,29 +405,29 @@ function LCE(i,j):
     return RMQ(low+1,high).
 ~~~
 
-Giải thuật này **không so trực tiếp ký tự** trong mỗi truy vấn. Thời gian chỉ gồm hai lần tra rank, một lần lấy min/max, một lần tra log2 và hai ô sparse table.
+This algorithm performs **no direct character comparisons** per query. Execution consists solely of two rank lookups, one min/max, one `log2` lookup, and two sparse table reads.
 
-Đối với API chỉ nhận suffix **không rỗng**, có thể giới hạn i,j trong [0,n−1] và xóa hai nhánh n. Chương trình minh họa chọn phép mở rộng hợp lý cho suffix rỗng vì truy vấn các đoạn hữu hạn thường gặp [n,n).
+For an API accepting only **nonempty** suffixes, `i,j` can be restricted to `[0,n−1]` and the two n-branches removed. The demo program chooses a sensible extension to the empty suffix because finite-segment queries commonly reach `[n,n)`.
 
-**Đoạn khi i=j:** LCE(i,i)=n−i. Nếu quên trường hợp đó và dùng RMQ(low+1,high) với low=high, đoạn rỗng sẽ gây lỗi log2(0), truy cập vùng không hợp lệ hoặc trả một giá trị vô nghĩa.
+**Handling `i=j`:** `LCE(i,i)=n−i`. Forgetting this case and calling `RMQ(low+1,high)` when `low=high` passes an empty interval, causing `log2(0)` errors, invalid indexing, or garbage output.
 
-## 16. Hai đoạn hữu hạn có tiền tố chung dài bao nhiêu?
+## 16. How Long Is the Common Prefix of Two Finite Segments?
 
-Giả sử hai đoạn được biểu diễn bằng **vị trí đầu và độ dài**:
+Suppose two segments are given by **start position and length**:
 
 ~~~text
 A = S[a .. a+lenA).
 B = S[b .. b+lenB).
 ~~~
 
-Cho dù các suffix S[a..) và S[b..) khớp rất dài, chúng ta **không được vượt qua cuối một đoạn hữu hạn**. Vì vậy:
+Even if the suffixes `S[a..)` and `S[b..)` match much further, we **must not cross the end of either finite segment**. Therefore:
 
 ~~~text
 CommonPrefixSegments(a,lenA,b,lenB)
     = min(LCE(a,b), lenA, lenB).
 ~~~
 
-Ví dụ S="banana":
+Example `S="banana"`:
 
 ~~~text
 A = S[1..5) = "anan", lenA=4.
@@ -437,22 +437,22 @@ LCE(1,3)=3.
 CommonPrefixSegments=min(3,4,3)=3.
 ~~~
 
-Nếu đổi A thành [1,3)="an", kết quả còn min(3,2,3)=2.
+If A changes to `[1,3)="an"`, the result becomes `min(3,2,3)=2`.
 
-Mã kiểm tra **a,lenA,b,lenB hợp lệ** bằng điều kiện position∈[0,n], length≥0 và length≤n−position. Trừ n−position trước khi so tránh nguy cơ overflow của biểu thức position+length khi đối số là số nguyên không đáng tin.
+The code validates **a,lenA,b,lenB** via `position∈[0,n]`, `length≥0`, and `length≤n−position`. Subtracting `n−position` before comparing prevents integer overflow on `position+length` with untrusted integer arguments.
 
-## 17. Truy vấn hai đoạn bằng nhau
+## 17. Segment Equality Queries
 
-Hai đoạn cùng độ dài d, bắt đầu ở a,b, bằng nhau chính xác khi:
+Two segments of equal length d, starting at a and b, are equal precisely when:
 
 ~~~text
 S[a..a+d) == S[b..b+d)
 ⇔ LCE(a,b) >= d.
 ~~~
 
-Điều kiện cần là **cả hai đoạn hợp lệ**, tức a+d≤n và b+d≤n.
+A prerequisite is that **both segments are valid**, i.e., `a+d≤n` and `b+d≤n`.
 
-Ví dụ:
+Example:
 
 ~~~text
 S = "banana".
@@ -464,61 +464,61 @@ LCE(1,3)=3>=3.
 => true.
 ~~~
 
-Nếu d=4 cho b=3 thì đoạn [3,7) vượt độ dài n=6, vì vậy **input không hợp lệ**, chứ không phải trả false do không khớp.
+If `d=4` for `b=3`, segment `[3,7)` exceeds length n=6, so it is **invalid input**, not a `false` mismatch result.
 
-Với d=0, cả hai đoạn rỗng nên luôn bằng nhau nếu vị trí hợp lệ. Trên API, d=0 được cho phép kể cả a=n hay b=n. Kiểu truy vấn này đặc biệt hữu ích trong những bài toán cần so hai substring nhiều lần mà vẫn muốn **kết quả chính xác**, không phụ thuộc xác suất va chạm như rolling hash.
+When `d=0`, both segments are empty and thus equal as long as positions are valid. In the API, `d=0` is allowed even at `a=n` or `b=n`. This query type is especially useful in problems comparing two substrings repeatedly while demanding **exact results** free from rolling-hash collision probability.
 
-## 18. Ứng dụng: substring lặp dài nhất
+## 18. Application: Longest Repeated Substring
 
-Một substring xuất hiện **ít nhất hai lần** khi tồn tại hai hậu tố có chung một tiền tố bằng substring đó. Vì mọi cặp suffix có chung prefix dài k sẽ có một cặp suffix kề nhau trong đoạn rank liên quan có LCP≥k, độ dài substring lặp dài nhất bằng:
+A substring occurs **at least twice** when two suffixes share a prefix equal to that substring. Because any pair of suffixes sharing a length-k prefix implies an adjacent suffix pair in the corresponding rank interval with `LCP≥k`, the longest repeated substring length equals:
 
 ~~~text
-max(LCP[r]) với r=1..n-1.
+max(LCP[r]) for r=1..n-1.
 ~~~
 
-Nếu n<2 hoặc mọi LCP bằng 0, không có substring không rỗng nào lặp lại; hàm demo trả chuỗi rỗng.
+If `n<2` or all LCPs are 0, no nonempty substring repeats; the demo function returns the empty string.
 
-Với "banana":
+For `"banana"`:
 
 ~~~text
 LCP = [0,1,3,0,0,2].
 max=3.
 Longest repeated substring = "ana".
-Nó có ở vị trí 1 và 3.
+It appears at positions 1 and 3.
 ~~~
 
-Hai lần xuất hiện **được phép chồng lấn**. Chẳng hạn "aaaaa" có substring "aaaa" xuất hiện ở vị trí 0 và 1; đó là hai occurrence hợp lệ theo định nghĩa này dù chúng chia sẻ ký tự.
+Two occurrences **are allowed to overlap**. For example, `"aaaaa"` has substring `"aaaa"` at positions 0 and 1; those are two valid occurrences under this definition even though they share characters.
 
-Nếu bài yêu cầu hai occurrence **không chồng lấn**, lấy max LCP là **chưa đủ**; phải thêm điều kiện về khoảng cách hai vị trí và thường cần phương pháp khác, chẳng hạn tìm kiếm nhị phân độ dài kết hợp kiểm tra vị trí suffix. Không áp dụng công thức trên sai phạm vi.
+If a problem requires two **non-overlapping** occurrences, taking max LCP is **insufficient**; you must also constrain the distance between the two positions, typically using another approach such as binary search on length paired with checking suffix positions. Do not apply the formula above outside its scope.
 
-## 19. Ứng dụng: đếm các substring phân biệt
+## 19. Application: Counting Distinct Substrings
 
-Chuỗi độ dài n có tổng cộng n(n+1)/2 đoạn con **không rỗng** khi tính cả trùng nội dung: với độ dài 1 có n đoạn, độ dài 2 có n−1 đoạn,..., độ dài n có 1 đoạn.
+A string of length n has `n(n+1)/2` **nonempty** substrings when counting duplicate contents separately: n of length 1, n−1 of length 2, ..., 1 of length n.
 
-Sau khi sắp suffix, suffix SA[r] có độ dài n−SA[r], tạo ra ngần ấy prefix (tức substring bắt đầu tại vị trí SA[r]). Tuy nhiên **LCP[r] prefix đầu tiên** của suffix này đã xuất hiện như prefix của suffix đứng trước trong thứ tự từ điển.
+Once suffixes are sorted, suffix `SA[r]` has length `n−SA[r]`, generating that many prefixes (substrings starting at `SA[r]`). However, its **first `LCP[r]` prefixes** already appeared as prefixes of earlier suffixes in lexicographic order.
 
-Vậy số substring **mới** do suffix SA[r] đóng góp là:
+Hence the number of **new** substrings contributed by suffix `SA[r]` is:
 
 ~~~text
 (n - SA[r]) - LCP[r].
 ~~~
 
-Cộng mọi suffix:
+Summing over all suffixes:
 
 ~~~text
 DistinctNonemptySubstrings
     = n(n+1)/2 - Σ LCP[r], r=0..n-1.
 ~~~
 
-Với "banana": n=6, tổng tất cả substring có vị trí là 6·7/2=21. Tổng LCP=0+1+3+0+0+2=6, nên số **substring có nội dung phân biệt** bằng 21−6=15.
+For `"banana"`: n=6, total positional substrings is `6·7/2=21`. Sum of LCP is `0+1+3+0+0+2=6`, so the number of **distinct substrings by content** equals `21−6=15`.
 
-Cần dùng kiểu **long** cho n(n+1)/2 vì kết quả có thể vượt int khi n đủ lớn. Mã ép (long)n trước phép nhân.
+Use type **`long`** for `n(n+1)/2` because the result can exceed `int` when n is large. The code casts `(long)n` before multiplying.
 
-## 20. Chứng minh công thức đếm không đếm trùng nhiều lần
+## 20. Proof That the Counting Formula Never Double-Counts
 
-Tại rank r, xét những prefix của suffix SA[r] theo chiều dài tăng dần 1,2,...,n−SA[r]. Các substring có tiền tố dài ≤LCP[r] trùng với các prefix của suffix ngay trước; vì suffix được sắp theo từ điển, mọi substring đã xuất hiện trong những suffix ở rank <r mà là prefix của suffix hiện tại sẽ có mặt trong **suffix kề trước** ít nhất đến chiều dài ấy.
+At rank r, examine prefixes of suffix `SA[r]` in increasing lengths `1,2,...,n−SA[r]`. Substrings of length `≤LCP[r]` match prefixes of the immediately preceding suffix; since suffixes are sorted lexicographically, any substring appearing in earlier suffixes at rank `<r` that is a prefix of the current suffix must appear in the **immediately preceding suffix** at least up to that length.
 
-Nếu tồn tại suffix rank q<r có tiền tố chung với suffix r dài k, định lý RMQ cho:
+If some suffix at rank `q<r` shares a common prefix of length k with suffix r, the RMQ theorem gives:
 
 ~~~text
 LCE(SA[q],SA[r])
@@ -526,68 +526,68 @@ LCE(SA[q],SA[r])
     <= LCP[r].
 ~~~
 
-Vậy không suffix đứng trước nào có thể chia sẻ **nhiều ký tự đầu hơn LCP[r]** với suffix hiện tại. Tất cả prefix dài hơn LCP[r] là nội dung mới, còn toàn bộ prefix ngắn hơn hoặc bằng độ dài ấy đã được đếm.
+Thus no earlier suffix can share **more leading characters than `LCP[r]`** with the current suffix. Every prefix longer than `LCP[r]` is new content, while every prefix shorter than or equal to that length has already been counted.
 
-Do đó đóng góp mới chính xác bằng (n−SA[r])−LCP[r], không chỉ là một phép trừ đoán mò. Chứng minh dựa trực tiếp vào tính chất **LCE của cặp bất kỳ là cực tiểu trên đoạn LCP**, liên hệ hai ứng dụng quan trọng của bài.
+Hence the new contribution is strictly `(n−SA[r])−LCP[r]`, not merely a heuristic subtraction. The proof follows directly from **arbitrary-pair LCE being the minimum over the LCP interval**, connecting the lesson's two key applications.
 
-## 21. Độ phức tạp của toàn bộ pipeline
+## 21. Complexity of the Entire Pipeline
 
-Gọi n là số **đơn vị UTF-16** của văn bản cố định và Q là số truy vấn.
+Let n be the number of **UTF-16 units** in the fixed text and Q be the number of queries.
 
-| Thành phần | Thời gian | Bộ nhớ bổ sung |
+| Component | Time | Extra memory |
 | --- | --- | --- |
-| SA doubling + Arrays.sort comparator | O(n log² n) | O(n) cho các lớp, chỉ số và sort |
-| Rank đảo | O(n) | O(n) |
+| SA doubling + `Arrays.sort` comparator | O(n log² n) | O(n) for classes, indices, and sort |
+| Inverse rank | O(n) | O(n) |
 | Kasai adjacent LCP | O(n) | O(n) |
 | Sparse table RMQ | O(n log n) | O(n log n) |
-| Một LCE(i,j) | **O(1)** | O(1) ngoài dữ liệu đã lưu |
-| Một common-prefix hai đoạn hữu hạn | **O(1)** | O(1) |
-| So hai đoạn cùng độ dài bằng nhau | **O(1)** | O(1) |
-| Đếm substring phân biệt | O(n) khi duyệt LCP | O(1) |
-| Tìm substring lặp dài nhất | O(n) quét LCP, thêm chi phí tạo String | O(1) ngoài kết quả |
+| Single `LCE(i,j)` | **O(1)** | O(1) beyond stored data |
+| Single common-prefix of two finite segments | **O(1)** | O(1) |
+| Equality of two equal-length segments | **O(1)** | O(1) |
+| Count distinct substrings | O(n) scanning LCP | O(1) |
+| Find longest repeated substring | O(n) scanning LCP, plus String creation | O(1) beyond result |
 
-Vì vậy tổng tiền xử lý của **chương trình giáo khoa này** là O(n log² n), bộ nhớ O(n log n), còn Q truy vấn LCE tốn **O(Q)** sau tiền xử lý. Không nên tuyên bố toàn pipeline là O(n log n) nếu phần SA vẫn dùng sort comparator O(n log n) **mỗi vòng**.
+Thus total preprocessing of **this textbook program** is O(n log² n) time and O(n log n) space, while Q LCE queries take **O(Q)** after preprocessing. Do not claim the entire pipeline is O(n log n) when the SA part still runs an O(n log n) comparator sort **each round**.
 
-Nếu Q rất nhỏ, xây sparse table O(n log n) có thể không đáng; dùng segment tree O(n) build và O(log n) query, hoặc thậm chí so trực tiếp cho bài nhỏ, có thể tiết kiệm thời gian thực và bộ nhớ.
+If Q is very small, building an O(n log n) sparse table may not pay off; a segment tree with O(n) build and O(log n) query, or even direct comparison for tiny cases, can save real time and memory.
 
-Nếu n lớn và Q lớn, mảng hậu tố/ LCP/ RMQ trở thành một chỉ mục hữu ích. Tuy nhiên O(n log n) **số nguyên** cho sparse table có thể chiếm nhiều RAM; khi cần bộ nhớ chặt hơn nên cân nhắc RMQ tuyến tính hoặc các cấu trúc chuyên dụng.
+When both n and Q are large, SA/LCP/RMQ becomes a useful index. Still, O(n log n) **integers** for a sparse table can take considerable RAM; under tighter memory constraints, consider linear RMQ or specialized structures.
 
-## 22. Chi tiết Java và quy ước Unicode
+## 22. Java Details and Unicode Conventions
 
-Java String lưu văn bản bằng chuỗi **đơn vị UTF-16**; String.length và charAt đều làm việc ở cấp **char**. Vì vậy SA và rank cũng đánh số bằng offset UTF-16. Một ký tự hiển thị như emoji 😊 thường chiếm **hai** char (surrogate pair), nên một suffix có thể bắt đầu tại **nửa sau** của cặp surrogate. Điều này hợp lệ theo mô hình chuỗi char của mã, nhưng không phải mô hình “mỗi đỉnh là một Unicode code point” trong một ứng dụng xử lý ngôn ngữ tự nhiên.
+Java `String` stores text as sequences of **UTF-16 units**; `String.length` and `charAt` operate at the **`char`** level. Consequently, SA and rank are also indexed by UTF-16 offsets. A displayed character such as emoji 😊 typically uses **two** `char`s (a surrogate pair), so a suffix can begin at the **second half** of a surrogate pair. That is valid under the code's `char`-sequence model, though not an “each element is a Unicode code point” model in natural language processing.
 
-Ví dụ:
+Example:
 
 ~~~text
 S = "A😊B😊".
-Các offset UTF-16: 
-A ở 0; emoji thứ nhất bắt đầu 1 (chiếm 1,2);
-B ở 3; emoji thứ hai bắt đầu 4 (chiếm 4,5).
+UTF-16 offsets: 
+A at 0; first emoji starts at 1 (occupies 1,2);
+B at 3; second emoji starts at 4 (occupies 4,5).
 
-LCE(1,4)=2 đơn vị UTF-16.
+LCE(1,4)=2 UTF-16 units.
 ~~~
 
-Nếu cần chỉ số code point/grapheme, hãy chuyển văn bản thành mảng Unicode code point và dùng phép so của loại phần tử đó, rồi duy trì ánh xạ offset về String gốc nếu cần. Không nên lấy kết quả LCE theo UTF-16 và gọi nó là số **ký tự người dùng nhìn thấy**.
+If code-point or grapheme indices are needed, convert text into an array of Unicode code points, use comparisons for that element type, and maintain an offset map back to the original `String` if necessary. Do not take a UTF-16 LCE result and call it the number of **user-perceived characters**.
 
-Các chuỗi hiển thị giống nhau do **Unicode normalization** khác nhau (ví dụ ký tự é dựng sẵn so với e + dấu tổ hợp) không bắt buộc có chung các đơn vị UTF-16. Nếu bài yêu cầu so theo dạng chuẩn hóa, phải **chuẩn hóa trước khi xây index**, nêu cách diễn giải offset sau chuẩn hóa, và tái xây index khi văn bản thay đổi.
+Visually identical strings with different **Unicode normalization** (e.g., precomposed `é` vs. `e` + combining mark) need not share UTF-16 units. If normalized matching is desired, **normalize before building the index**, document how normalized offsets are interpreted, and rebuild the index whenever the text changes.
 
-## 23. Java 17+: chương trình hoàn chỉnh
+## 23. Java 17+: Complete Program
 
-Lưu mã dưới đây vào file **SuffixLcpRmq.java** và chạy với **JDK 17+**. Chương trình thực hiện:
+Save the code below into **`SuffixLcpRmq.java`** and run with **JDK 17+**. The program implements:
 
-1. **buildSuffixArray:** doubling và Arrays.sort theo hai lớp rank của các đoạn dài d.
-2. **buildKasaiLcp:** xây LCP[r] giữa SA[r−1] và SA[r] trong O(n).
-3. **Sparse table min:** tiền xử lý RMQ trên mảng LCP cố định; không có cập nhật.
-4. **lce(i,j):** tra rank, lấy RMQ của LCP từ low+1 tới high, xử lý i=j và suffix rỗng.
-5. **commonPrefixOfSegments:** trả min(LCE,lenA,lenB), sau khi xác nhận hai đoạn nằm trong chuỗi.
-6. **equalSegments:** kiểm tra LCE≥len cho hai đoạn cùng độ dài, gồm đoạn rỗng.
-7. **countDistinctNonemptySubstrings:** công thức n(n+1)/2−ΣLCP bằng long.
-8. **longestRepeatedSubstring:** chọn một cặp suffix kề có LCP lớn nhất rồi lấy substring tương ứng.
-9. **Bộ QA:** so với các oracle độc lập: sắp suffix bằng String.substring().compareTo(), so LCP từng ký tự, đếm distinct bằng HashSet substring, và tìm độ dài lặp lớn nhất bằng thử mọi cặp vị trí.
+1. **buildSuffixArray:** doubling and `Arrays.sort` by two rank classes of length-d blocks.
+2. **buildKasaiLcp:** builds `LCP[r]` between `SA[r−1]` and `SA[r]` in O(n).
+3. **Sparse table min:** RMQ preprocessing on the static LCP array; no updates.
+4. **lce(i,j):** looks up ranks, takes RMQ of LCP from `low+1` to `high`, handling `i=j` and the empty suffix.
+5. **commonPrefixOfSegments:** returns `min(LCE,lenA,lenB)` after validating both segments lie within the string.
+6. **equalSegments:** checks `LCE≥len` for two equal-length segments, including empty segments.
+7. **countDistinctNonemptySubstrings:** formula `n(n+1)/2−ΣLCP` using `long`.
+8. **longestRepeatedSubstring:** picks an adjacent suffix pair with maximum LCP and extracts the corresponding substring.
+9. **QA suite:** compares against independent oracles: sorting suffixes with `String.substring().compareTo()`, character-by-character LCP, counting distinct substrings via `HashSet`, and finding max repeat length by trying all position pairs.
 
-**Hợp đồng input:** constructor chỉ nhận String không null; vị trí query i,j trong **[0,n]**, với vị trí n đại diện suffix rỗng và không thuộc SA; độ dài đoạn không âm, không vượt n−vị trí. Không hỗ trợ chỉnh sửa S sau khi xây. Mảng SA và LCP trả qua bản sao để người gọi không vô tình thay đổi trạng thái index.
+**Input contract:** constructor accepts only non-null `String`; query positions `i,j` in **`[0,n]`**, where position n represents the empty suffix and is excluded from SA; segment lengths nonnegative and at most `n−position`. Modifying S after construction is unsupported. SA and LCP getters return copies so callers cannot accidentally mutate index state.
 
-**Mô hình trùng lặp:** longestRepeatedSubstring cho phép occurrence chồng lấn. Nếu không có nội dung lặp không rỗng, trả ""; nếu text rỗng, SA/LCP rỗng và lce(0,0)=0. Mã thực thi chính xác trên các **đơn vị UTF-16**, gồm cả chuỗi có emoji và dấu tổ hợp.
+**Repetition model:** `longestRepeatedSubstring` allows overlapping occurrences. If no nonempty repeated content exists, it returns `""`; for empty text, SA/LCP are empty and `lce(0,0)=0`. The code executes strictly on **UTF-16 units**, including strings with emoji and combining marks.
 
 ~~~java
 import java.util.*;
@@ -946,14 +946,14 @@ public final class SuffixLcpRmq {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac SuffixLcpRmq.java
 java SuffixLcpRmq
 ~~~
 
-**Stdout chính xác quan sát được từ chương trình Java:**
+**Exact stdout observed from the Java program:**
 
 ~~~text
 banana SA: [5, 3, 1, 0, 4, 2]
@@ -973,104 +973,104 @@ Long repeated string n=5000: PASS
 Unicode and invalid-index checks: PASS
 ~~~
 
-Chú ý dòng SA/LCP của "banana" cùng các truy vấn LCE, common-prefix đoạn hữu hạn, equality, distinct count và longest repeat. Các dòng PASS cuối là kết quả so sánh với oracle trên hàng nghìn chuỗi, không chỉ một bản in giá trị mẫu.
+Note the SA/LCP lines for `"banana"` along with the LCE, finite-segment common-prefix, equality, distinct count, and longest repeat queries. The final `PASS` lines reflect comparisons against oracles across thousands of strings, not merely printing a single sample value.
 
-## 24. Bộ kiểm thử độc lập và vét cạn
+## 24. Independent and Exhaustive Test Suite
 
-Để phát hiện lỗi chỉ số, Kasai và sparse table, chương trình **không** so một phiên bản RMQ khác của cùng bảng rồi kết luận đúng. Nó so với các hàm **brute force dùng trực tiếp chuỗi gốc**:
+To catch indexing, Kasai, and sparse table bugs, the program does **not** compare against another RMQ implementation over the same table and declare victory. It compares against **brute-force functions operating directly on the original string**:
 
-- **SA oracle:** sắp các vị trí theo phép String.substring(i).compareTo(String.substring(j)).
-- **LCP oracle:** so hai suffix từng đơn vị char cho tới mismatch hoặc hết chuỗi.
-- **Distinct oracle:** duyệt tất cả substring không rỗng, đưa vào HashSet, đếm số phần tử khác nhau.
-- **Longest repeat oracle:** so tất cả cặp vị trí i<j, lấy max của naive LCP.
-- **Path/segment:** với mọi cặp i,j hợp lệ, kiểm tra lce và commonPrefixOfSegments với đoạn dài tới cuối chuỗi; kiểm tra equality cho một độ dài nhỏ hợp lệ.
-- **Biên:** kiểm tra bản sao SA không bị sửa từ bên ngoài; vị trí âm, vị trí vượt n, đoạn dài quá cuối, độ dài âm phải bị từ chối.
+- **SA oracle:** sorts positions using `String.substring(i).compareTo(String.substring(j))`.
+- **LCP oracle:** compares two suffixes one `char` unit at a time until mismatch or end of string.
+- **Distinct oracle:** iterates over all nonempty substrings, inserts them into a `HashSet`, and counts distinct entries.
+- **Longest repeat oracle:** compares all pairs `i<j` and takes max naive LCP.
+- **Path/segment:** for all valid pairs `i,j`, checks `lce` and `commonPrefixOfSegments` for segments reaching the end of the string; checks equality for a small valid length.
+- **Bounds:** verifies SA copies cannot be mutated externally; negative positions, positions exceeding n, segments running past the end, and negative lengths must be rejected.
 
-Sinh tất cả chuỗi trên bảng chữ cái {a,b,c}, với độ dài n=0..8:
+Generate all strings over `{a,b,c}` with lengths `n=0..8`:
 
 ~~~text
-Số chuỗi = Σ 3^n với n từ 0 tới 8
-         = (3^9-1)/(3-1)
-         = (19683-1)/2
-         = 9841.
+String count = Σ 3^n for n from 0 to 8
+             = (3^9-1)/(3-1)
+             = (19683-1)/2
+             = 9841.
 ~~~
 
-Mỗi chuỗi được kiểm tra toàn bộ cặp vị trí [0,n]×[0,n], nên bao phủ i=j, một vị trí là n, suffix kề rank, suffix xa nhau và chuỗi rỗng. Tập vét cạn gồm chuỗi toàn một ký tự, chuỗi xen kẽ, không có ký tự trùng, và cấu trúc lặp nhiều cấp.
+Each string is tested across every position pair `[0,n]×[0,n]`, covering `i=j`, one position equal to n, adjacent ranks, distant ranks, and the empty string. The exhaustive set includes single-character-repeated strings, alternating strings, strings with no repeated characters, and multi-level repetition structures.
 
-## 25. Bộ thử có seed và dữ liệu biên
+## 25. Seeded Suite and Boundary Data
 
-Chương trình dùng **Random(3832026L)** tạo 800 chuỗi độ dài 0..35 trên bảng ký tự {'a','b','X','é','0'}. Với mỗi chuỗi, lặp lại toàn bộ phép so với oracle như trên, không dựa vào kết quả một lần chạy của chính index để làm đáp án tham chiếu.
+The program uses **`Random(3832026L)`** to generate 800 strings of length `0..35` over the character set `{'a','b','X','é','0'}`. For each string, it repeats the full oracle comparison above, never relying on a single run of the index itself as reference ground truth.
 
-Các trường hợp bổ sung:
+Additional cases:
 
-- "banana": SA, LCP, LCE, substring trùng và số substring phân biệt.
-- "mississippi": nhiều hậu tố có tiền tố chung.
-- "aaaaa": LCE(0,1)=4, count distinct=5, substring lặp dài nhất được phép chồng lấn.
-- "A😊B😊": hai suffix ở offset UTF-16 1 và 4 khớp dài 2 đơn vị.
-- "e" kết hợp dấu Unicode: kiểm tra quy ước char thay vì tự chuẩn hóa.
-- Chuỗi emoji lặp.
-- **"a" lặp 5.000 lần:** LCE(0,1)=4.999, số substring phân biệt=5.000, độ dài substring lặp lớn nhất=4.999.
-- Constructor null, vị trí ngoài [0,n], đoạn vượt cuối và độ dài âm đều bị từ chối.
+- `"banana"`: SA, LCP, LCE, repeated substrings, and distinct substring count.
+- `"mississippi"`: many suffixes sharing prefixes.
+- `"aaaaa"`: `LCE(0,1)=4`, distinct count = 5, longest repeated substring allows overlap.
+- `"A😊B😊"`: two suffixes at UTF-16 offsets 1 and 4 match for 2 units.
+- `"e"` with combining Unicode accent: verifies `char`-level convention without automatic normalization.
+- Repeated emoji string.
+- **`"a"` repeated 5,000 times:** `LCE(0,1)=4,999`, distinct substrings = 5,000, longest repeated substring length = 4,999.
+- Null constructor, positions outside `[0,n]`, out-of-bounds segments, and negative lengths are all rejected.
 
-Kết quả test được in nguyên văn trong stdout. Dù kiểm thử 9.841+800 chuỗi có thể phát hiện lỗi tinh vi trong SA/Kasai/RMQ, tính đúng tổng quát vẫn dựa vào **chứng minh** về thứ tự suffix, Kasai và cực tiểu trên đoạn, không phải chỉ dựa vào số lượng mẫu PASS.
+Test results are printed verbatim to stdout. While testing 9,841 + 800 strings catches subtle bugs in SA/Kasai/RMQ, general correctness still rests on the **proofs** of suffix ordering, Kasai, and range minimums, not solely on the count of passing test cases.
 
-## 26. Những lỗi dễ gặp và cách phòng tránh
+## 26. Common Pitfalls and How to Prevent Them
 
-1. **Nhầm suffix array với mảng vị trí theo thứ tự văn bản:** SA sắp suffix theo nội dung, không sắp index tăng dần.
-2. **Không tạo rank ngược:** phải tra rank[i] và rank[j] trước khi tìm đoạn trên LCP.
-3. **Dùng mảng LCP theo quy ước sai:** LCP[r] ở đây nối SA[r−1] với SA[r], LCP[0]=0.
-4. **Lấy RMQ trên [low,high−1]** thay vì [low+1,high] với đúng quy ước vừa nêu.
-5. **Lấy maximum LCP trong đoạn rank** thay vì minimum; công thức cốt lõi là **cực tiểu**.
-6. **Không xử lý i=j:** lce(i,i)=n−i, không được truy vấn đoạn RMQ rỗng.
-7. **Lấy prefix chung của hai đoạn hữu hạn bằng LCE trực tiếp:** phải chặn thêm lenA và lenB.
-8. **Không kiểm tra đoạn nằm trong chuỗi** trước khi trả equalSegments, làm truy cập vượt n.
-9. **Dùng prefix minimum rồi trừ hai đầu** như prefix sum; phép min không có phép trừ như vậy.
-10. **Dùng hai khối sparse table chồng nhau cho phép sum** mà không bù trừ, đếm lặp vùng giao.
-11. **Không dùng sentinel nhỏ hơn mọi ký tự thật** trong doubling, sắp suffix ngắn sai vị trí.
-12. **Comparator so rank[] đang bị thay đổi trong lúc sort:** cần chụp biến currentRank ổn định cho mỗi vòng.
-13. **Quên nén lớp sau từng vòng doubling**, khiến lớp cũ không phản ánh thứ tự đoạn 2d.
-14. **Quên đặt h=0 khi rank[i]=0** trong Kasai.
-15. **Không giảm h tối đa 1 ở cuối vòng Kasai**, có thể làm sai LCP và phá cận tuyến tính.
-16. **Dùng int cho n(n+1)/2** trong distinct count dù kết quả lớn.
-17. **Tính longest repeat bằng max LCP mà khẳng định hai occurrence không chồng lấn**; định nghĩa trong bài cho phép overlap.
-18. **Không hỗ trợ chuỗi rỗng/suffix rỗng theo hợp đồng**; truy cập sparse[0] khi n=0.
-19. **Nhầm offset UTF-16 với code point hay grapheme**, nhất là emoji và dấu tổ hợp.
-20. **Cho rằng normalize Unicode không ảnh hưởng vị trí**, trong khi chuẩn hóa có thể đổi độ dài char.
-21. **Cập nhật S nhưng giữ nguyên SA/LCP/RMQ**, làm mọi truy vấn về sau không còn đáng tin.
-22. **Gọi String.substring để so trực tiếp trong mỗi query** dù đã xây index; đó là bỏ qua lợi ích O(1).
-23. **Báo O(n log n) cho SA dùng Arrays.sort comparator mỗi vòng**, bỏ mất một nhân tử log n.
-24. **Không thử chuỗi toàn ký tự trùng**, nơi adjacent LCP dài và index dễ sai.
-25. **Kiểm tra chỉ SA mà không so mọi cặp LCE với oracle**; lỗi RMQ có thể tồn tại dù SA đúng.
-26. **Coi trả về một substring lặp dài nhất là duy nhất**; có thể có nhiều chuỗi khác nhau cùng độ dài tối ưu.
+1. **Confusing the suffix array with a text-order position array:** SA sorts suffixes by content, not by ascending index.
+2. **Not building inverse rank:** you must look up `rank[i]` and `rank[j]` before finding the interval on LCP.
+3. **Using an LCP array with the wrong convention:** here `LCP[r]` links `SA[r−1]` with `SA[r]`, and `LCP[0]=0`.
+4. **Querying RMQ on `[low,high−1]`** instead of `[low+1,high]` under the stated convention.
+5. **Taking maximum LCP in the rank interval** instead of minimum; the core formula uses **minimum**.
+6. **Failing to handle `i=j`:** `lce(i,i)=n−i`; never query RMQ on an empty range.
+7. **Computing the common prefix of two finite segments directly as LCE:** you must also cap by `lenA` and `lenB`.
+8. **Not checking that segments lie within the string** before returning `equalSegments`, causing out-of-bounds reads past n.
+9. **Using prefix minimums and subtracting endpoints** like prefix sums; `min` has no inverse subtraction.
+10. **Using two overlapping sparse table blocks for `sum`** without adjusting for overlap, double-counting the intersection.
+11. **Not using a sentinel smaller than all real characters** in doubling, misplacing short suffixes.
+12. **Comparator reading `rank[]` while it is mutated during sort:** capture a stable `currentRank` per round.
+13. **Forgetting to compress classes after each doubling round**, leaving old classes unreflective of 2d-length order.
+14. **Forgetting to set `h=0` when `rank[i]=0`** in Kasai.
+15. **Not decrementing `h` by at most 1 at the end of each Kasai iteration**, corrupting LCP and breaking linearity.
+16. **Using `int` for `n(n+1)/2`** in distinct count when the product overflows.
+17. **Computing longest repeat via max LCP while claiming two occurrences cannot overlap**; this lesson's definition permits overlap.
+18. **Not supporting empty string / empty suffix per contract**; accessing `sparse[0]` when n=0.
+19. **Confusing UTF-16 offsets with code points or graphemes**, especially with emoji and combining marks.
+20. **Assuming Unicode normalization does not affect positions**, whereas normalization can alter `char` length.
+21. **Mutating S while keeping old SA/LCP/RMQ**, making subsequent queries unreliable.
+22. **Calling `String.substring` to compare directly on every query** despite having built the index, throwing away the O(1) benefit.
+23. **Reporting O(n log n) for SA built with an `Arrays.sort` comparator each round**, dropping a `log n` factor.
+24. **Not testing all-identical-character strings**, where adjacent LCPs are long and off-by-one bugs surface easily.
+25. **Testing only SA without checking all LCE pairs against an oracle**; RMQ bugs can hide even when SA is right.
+26. **Assuming a returned longest repeated substring is unique**; multiple distinct strings can share the optimal length.
 
-## 27. Bài tập tự luyện
+## 27. Self-Practice Exercises
 
-**Bài 1:** Với S="banana", tự sắp sáu hậu tố, viết SA và rank. Đối chiếu SA=[5,3,1,0,4,2].
+**Exercise 1:** For `S="banana"`, manually sort the six suffixes and write SA and rank. Verify `SA=[5,3,1,0,4,2]`.
 
-**Bài 2:** Tính LCP[r] cho từng cặp suffix kề nhau, dùng quy ước LCP[0]=0. Kiểm tra [0,1,3,0,0,2].
+**Exercise 2:** Compute `LCP[r]` for each adjacent suffix pair using `LCP[0]=0`. Verify `[0,1,3,0,0,2]`.
 
-**Bài 3:** Dùng rank và RMQ trả LCE(1,3), LCE(1,5), LCE(2,4), LCE(0,0). Giải thích tại sao truy vấn cuối không dùng RMQ.
+**Exercise 3:** Using rank and RMQ, compute `LCE(1,3)`, `LCE(1,5)`, `LCE(2,4)`, `LCE(0,0)`. Explain why the last query bypasses RMQ.
 
-**Bài 4:** Với hai đoạn [1,5) và [3,6) của "banana", tính tiền tố chung dài nhất. Thử rút ngắn đoạn đầu thành [1,3) để thấy công thức min(LCE,lenA,lenB).
+**Exercise 4:** For two segments `[1,5)` and `[3,6)` of `"banana"`, compute their longest common prefix. Shorten the first segment to `[1,3)` to see `min(LCE,lenA,lenB)` in action.
 
-**Bài 5:** Kiểm tra S[1..4) và S[3..6) bằng nhau bằng cách dùng LCE≥3. Nêu điều kiện input nếu độ dài yêu cầu vượt cuối văn bản.
+**Exercise 5:** Check whether `S[1..4)` and `S[3..6)` are equal using `LCE≥3`. State the input check if the requested length runs past the end of the text.
 
-**Bài 6:** Xây sparse table cho LCP "banana" ở mức k=0,1,2. Thử RMQ(1,2) bằng hai khối dài 2; thử RMQ(1,3) bằng hai khối dài 2 có chồng lấn.
+**Exercise 6:** Build the sparse table for `"banana"`'s LCP at levels `k=0,1,2`. Evaluate `RMQ(1,2)` using two length-2 blocks; evaluate `RMQ(1,3)` using two overlapping length-2 blocks.
 
-**Bài 7:** Chứng minh lại định lý LCE(SA[a],SA[b])=min LCP[a+1..b] bằng tính chất khoảng liên tiếp của các chuỗi có cùng prefix trong thứ tự từ điển.
+**Exercise 7:** Re-prove the theorem `LCE(SA[a],SA[b])=min LCP[a+1..b]` using the contiguous-interval property of strings sharing a prefix in lexicographic order.
 
-**Bài 8:** Với "aaaaa", tính SA, LCP, LCE(0,1), số substring phân biệt và substring lặp dài nhất. Giải thích các occurrence chồng lấn.
+**Exercise 8:** For `"aaaaa"`, compute SA, LCP, `LCE(0,1)`, distinct substring count, and longest repeated substring. Explain overlapping occurrences.
 
-**Bài 9:** Từ công thức n(n+1)/2−ΣLCP, tự tính distinct substring count của "banana" là 15. Chứng minh vì sao LCP[r] chính là số prefix bị trùng với các suffix đứng trước.
+**Exercise 9:** Using `n(n+1)/2−ΣLCP`, compute `"banana"`'s distinct substring count as 15. Prove why `LCP[r]` equals the number of prefixes duplicated in earlier suffixes.
 
-**Bài 10:** Đổi sparse table sang segment tree RMQ. So O(n) build/O(log n) query với sparse O(n log n) build/O(1) query khi số truy vấn Q nhỏ và rất lớn.
+**Exercise 10:** Swap the sparse table for a segment tree RMQ. Compare O(n) build / O(log n) query against sparse table O(n log n) build / O(1) query for small vs. very large query counts Q.
 
-**Bài 11:** Viết oracle naiveLcp so char từng ký tự, sinh mọi chuỗi trên {a,b,c} với n≤8 và thử tất cả cặp vị trí. So với SA+Kasai+RMQ.
+**Exercise 11:** Write a `naiveLcp` oracle comparing char-by-char, generate all strings over `{a,b,c}` with `n≤8`, and test every pair of positions against `SA+Kasai+RMQ`.
 
-**Bài 12:** Giải thích chỉ số UTF-16 cho "A😊B😊", so suffix tại offset 1 và 4. Nếu ứng dụng yêu cầu code-point positions, nêu bước cần thay đổi khi tạo index.
+**Exercise 12:** Explain UTF-16 indices for `"A😊B😊"`, comparing suffixes at offsets 1 and 4. If an application requires code-point positions, describe what changes when constructing the index.
 
-**Bài 13:** Xây SA bằng doubling dùng counting sort theo hai lớp rank để cải thiện từ O(n log² n) về O(n log n). Giữ nguyên Kasai và sparse table rồi so toàn bộ đáp án cũ.
+**Exercise 13:** Build SA via doubling using two-key counting sort on rank classes to improve from O(n log² n) to O(n log n). Keep Kasai and the sparse table unchanged and verify all previous answers match.
 
-**Bài 14:** Thiết kế một hệ thống nhiều truy vấn so sánh substring; nêu rõ chuỗi có được cập nhật không, ký tự tính theo UTF-16 hay code point, và ngưỡng bộ nhớ cho sparse table. Chỉ sau đó mới chọn kiến trúc.
+**Exercise 14:** Design a system handling many substring comparison queries; specify whether the string is mutable, whether characters are measured in UTF-16 or code points, and the memory budget for the sparse table before selecting the architecture.
 
-**Kết luận:** Để trả lời **tiền tố chung dài nhất của hai hậu tố bất kỳ**, ta không cần so từng ký tự cho mỗi truy vấn. Hãy sắp suffix bằng **SA**, xây **rank**, tính **LCP của hai suffix kề nhau** bằng Kasai, rồi dùng định lý **LCE(i,j)=RMQ-min của LCP giữa hai rank**. Với sparse table, một truy vấn chỉ cần O(1). Cho đoạn hữu hạn, chặn kết quả bởi hai độ dài; để so hai đoạn bằng nhau, kiểm tra LCE≥len. Cùng nền tảng ấy còn tính được substring lặp dài nhất và số substring phân biệt. Các quy ước **inclusive/nửa mở**, suffix rỗng và **UTF-16 offsets** cần được ghi rõ để tránh sai dù công thức cốt lõi đúng.
+**Conclusion:** To answer **the longest common prefix of any two suffixes**, we do not need to compare character-by-character on every query. Sort suffixes via **SA**, build **rank**, compute **adjacent suffix LCPs** via Kasai, and apply the theorem **`LCE(i,j)=RMQ-min` of LCP between the two ranks**. With a sparse table, each query takes O(1). For finite segments, bound the result by both lengths; to test segment equality, check `LCE≥len`. On the same foundation, you can compute the longest repeated substring and distinct substring count. **Inclusive/half-open** conventions, the empty suffix, and **UTF-16 offsets** must be documented clearly to prevent off-by-one or encoding bugs even when the core formula is right.

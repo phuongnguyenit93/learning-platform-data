@@ -1,140 +1,140 @@
-# Sandbox boundary: Ranh giới cách ly trong trình duyệt
+# Sandbox Boundary: Isolation Boundaries in the Browser
 
-Trong bảo mật ứng dụng web, **sandbox boundary** là ranh giới giới hạn những gì một tài liệu, đoạn JavaScript hoặc ngữ cảnh duyệt web được phép đọc, sửa, gọi và điều khiển. Trình duyệt sử dụng nhiều lớp ranh giới cùng lúc: **origin**, **Same-Origin Policy (SOP)**, quyền hạn của `<iframe sandbox>`, chính sách truy cập tài nguyên, quyền đối với cookie và bộ nhớ, cũng như một số cơ chế cách ly ở mức tiến trình.
+In web application security, a **sandbox boundary** is a boundary restricting what a document, JavaScript snippet, or browsing context is allowed to read, modify, call, and control. Browsers enforce multiple boundary layers simultaneously: **origin**, the **Same-Origin Policy (SOP)**, `<iframe sandbox>` capabilities, resource access policies, cookie and storage permissions, as well as certain process-level isolation mechanisms.
 
-Chủ đề này nằm trong chương **Mô hình bảo mật web** của mô-đun **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Hiểu đúng sandbox boundary giúp xác định khi nào mã bên thứ ba có thể tác động đến ứng dụng, vì sao CORS không thay thế SOP, và cách phối hợp CSP, Trusted Types, security headers với phòng vệ XSS, CSRF và clickjacking.
+This topic belongs to the **Web Security Model** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. Understanding the sandbox boundary accurately helps determine when third-party code can affect an application, why CORS does not replace SOP, and how to combine CSP, Trusted Types, and security headers with XSS, CSRF, and clickjacking defenses.
 
-## 1. Mục tiêu học tập và mô hình đe dọa
+## 1. Learning Objectives and Threat Model
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **origin**, **site**, **browsing context** và **sandbox**; xác định ranh giới truy cập giữa trang cha, iframe và API.
-2. Giải thích một tài liệu bị sandbox có thể và không thể làm gì, kể cả khi được cấp các token `allow-*`.
-3. Thiết kế luồng giao tiếp xuyên origin bằng `postMessage` với kiểm tra người gửi và dữ liệu.
-4. Phân biệt giới hạn của SOP, CORS, CSP và cookie để tránh dùng sai cơ chế phòng vệ.
-5. Kiểm chứng hành vi thực tế của ranh giới bằng trình duyệt và DevTools.
+1. Distinguish **origin**, **site**, **browsing context**, and **sandbox**; identify access boundaries across parent pages, iframes, and APIs.
+2. Explain what a sandboxed document can and cannot do, including when `allow-*` tokens are granted.
+3. Design cross-origin communication flows using `postMessage` with sender and data validation.
+4. Distinguish the limits of SOP, CORS, CSP, and cookies to avoid misusing defensive mechanisms.
+5. Verify actual boundary behavior using the browser and DevTools.
 
-Xét ứng dụng `https://app.example.com` tích hợp widget từ `https://widget.example.net` và gọi API tại `https://api.example.com`. Widget có thể chứa mã bị xâm nhập hoặc thuộc đơn vị ít được tin cậy hơn. Câu hỏi thiết kế là: **widget có được đọc DOM, token hoặc cookie của ứng dụng không; có được gửi thông điệp, mở cửa sổ mới, gửi yêu cầu HTTP hay đổi hướng trang cha không?**
+Consider application `https://app.example.com` integrating a widget from `https://widget.example.net` and calling an API at `https://api.example.com`. The widget may contain compromised code or belong to a less-trusted party. The design question is: **can the widget read the application's DOM, tokens, or cookies; can it send messages, open new windows, issue HTTP requests, or redirect the parent page?**
 
-Một sandbox boundary hữu ích phải trả lời **quyền cụ thể nào bị chặn**, chứ không chỉ khẳng định chung rằng nội dung “đã được sandbox”.
+A useful sandbox boundary must answer **which specific capabilities are blocked**, rather than vaguely asserting that content "has been sandboxed".
 
-## 2. Origin là ranh giới nền tảng
+## 2. Origin Is the Foundational Boundary
 
-Một **origin** gồm bộ ba **scheme + hostname + port**. Hai URL cùng origin khi cả ba thành phần trùng nhau (có tính đến cổng mặc định của giao thức).
+An **origin** consists of the tuple **scheme + hostname + port**. Two URLs are same-origin when all three components match (accounting for protocol default ports).
 
-| URL so với `https://app.example.com` | Cùng origin? | Giải thích |
+| URL compared to `https://app.example.com` | Same origin? | Explanation |
 | --- | --- | --- |
-| `https://app.example.com/home` | Có | Khác đường dẫn nhưng cùng scheme, host, port mặc định 443 |
-| `https://app.example.com:443/api` | Có | Cổng 443 là cổng mặc định của HTTPS |
-| `https://api.example.com/data` | Không | Khác hostname |
-| `http://app.example.com/home` | Không | Khác scheme |
-| `https://app.example.com:8443/home` | Không | Khác port |
-| `https://widget.example.net` | Không | Khác hostname và khác site |
+| `https://app.example.com/home` | Yes | Different path, yet same scheme, host, and default port 443 |
+| `https://app.example.com:443/api` | Yes | Port 443 is the default port for HTTPS |
+| `https://api.example.com/data` | No | Different hostname |
+| `http://app.example.com/home` | No | Different scheme |
+| `https://app.example.com:8443/home` | No | Different port |
+| `https://widget.example.net` | No | Different hostname and cross-site |
 
-**Site** phục vụ các quy tắc như `SameSite` cookie, thường dựa trên scheme và *registrable domain* (ví dụ `example.com`), **không** dựa trên port. Vì vậy `https://app.example.com` và `https://api.example.com` thường **cùng site nhưng khác origin**. Tương tự, `http://localhost:3000` và `http://localhost:4000` khác origin dù port không tạo ra khác biệt về site. Không được đồng nhất “cross-origin” với “cross-site”.
+**Site** serves rules such as `SameSite` cookies and is typically based on scheme and *registrable domain* (e.g., `example.com`), **not** on port. Therefore `https://app.example.com` and `https://api.example.com` are usually **same-site yet cross-origin**. Similarly, `http://localhost:3000` and `http://localhost:4000` are cross-origin even though differing ports do not create a site difference. Never equate "cross-origin" with "cross-site".
 
-Một số URL có quy tắc origin đặc biệt. Chẳng hạn tài liệu `data:` thường có **opaque origin** (origin không trùng origin thông thường), trong khi `about:blank` có thể kế thừa origin từ ngữ cảnh tạo ra nó. Vì vậy phải xem cách tài liệu được tạo và chính sách sandbox thực tế, thay vì chỉ suy luận từ chuỗi URL.
+Some URLs follow special origin rules. For instance, `data:` documents typically receive an **opaque origin** (an origin not matching any standard origin), whereas `about:blank` may inherit the origin of its creator context. Therefore, examine how the document is created and the active sandbox policy rather than inferring solely from the URL string.
 
-### SOP hạn chế điều gì?
+### What Does SOP Restrict?
 
-**Same-Origin Policy** ngăn JavaScript tại một origin tùy ý đọc hoặc sửa dữ liệu nhạy cảm của origin khác, như DOM của một iframe khác origin, nội dung phản hồi `fetch` chưa được cấp quyền CORS, hoặc `localStorage` của origin kia.
+The **Same-Origin Policy** prevents JavaScript at one origin from arbitrarily reading or modifying sensitive data of another origin, such as the DOM of a cross-origin iframe, the response body of a `fetch` without CORS permission, or the other origin's `localStorage`.
 
-SOP **không** có nghĩa là mọi tương tác cross-origin đều bị chặn. Trình duyệt vẫn có thể tải ảnh, nhúng iframe, gửi form, tạo một số yêu cầu HTTP và trao đổi thông điệp bằng `postMessage` theo các quy tắc tương ứng. Một yêu cầu mạng được gửi đi **khác** với việc JavaScript được phép đọc phản hồi của yêu cầu đó.
+SOP **does not** mean every cross-origin interaction is blocked. The browser can still load images, embed iframes, submit forms, generate certain HTTP requests, and exchange messages via `postMessage` under their respective rules. Sending a network request is **different** from allowing JavaScript to read that request's response.
 
 ```mermaid
 flowchart LR
-    A["Trang ứng dụng<br/>app.example.com"] -->|"nhúng iframe"| B["Widget<br/>widget.example.net"]
-    A <-->|"postMessage (xác thực nguồn + dữ liệu)"| B
-    A -->|"fetch: kiểm soát đọc bằng CORS"| C["API<br/>api.example.com"]
-    B -->|"có thể khởi tạo request;<br/>máy chủ vẫn phải xác thực"| C
-    B -. "SOP chặn đọc DOM trang cha" .-> A
+    A["Application page<br/>app.example.com"] -->|"embeds iframe"| B["Widget<br/>widget.example.net"]
+    A <-->|"postMessage (validate origin + data)"| B
+    A -->|"fetch: reads governed by CORS"| C["API<br/>api.example.com"]
+    B -->|"can initiate requests;<br/>server must still authenticate"| C
+    B -. "SOP blocks reading parent DOM" .-> A
 ```
 
-## 3. Những lớp ranh giới khác nhau
+## 3. Different Layers of Boundaries
 
-| Cơ chế | Ranh giới hoặc quyền được kiểm soát | Không tự bảo đảm |
+| Mechanism | Boundary or permission controlled | Does not guarantee by itself |
 | --- | --- | --- |
-| **SOP** | Đọc/ghi DOM và dữ liệu giữa các origin; giới hạn đọc phản hồi mạng | Không chặn tuyệt đối việc phát yêu cầu cross-origin |
-| **`iframe sandbox`** | Giảm khả năng script, form, popup, navigation, origin identity… tùy token | Không là tường lửa mạng hoặc cơ chế xác thực máy chủ |
-| **CORS** | Máy chủ cho phép JavaScript ở origin nào **đọc phản hồi** cross-origin | Không phải biện pháp chống CSRF; không mở quyền truy cập DOM iframe |
-| **CSP** | Giới hạn nguồn script, kết nối, iframe, đối tượng nhúng, ancestor…; có directive `sandbox` | Không sửa được logic phân quyền API; không loại bỏ mọi XSS |
-| **Trusted Types** | Giảm rủi ro đưa chuỗi không tin cậy vào một số DOM sink nguy hiểm | Không thay thế việc kiểm tra đầu vào, mã hóa đầu ra và CSP |
-| **Cookie attributes** | Khi nào cookie được gửi/được JavaScript đọc; ràng buộc site, domain và đường truyền | Không thay thế CSRF token và kiểm tra phân quyền |
-| **COOP / COEP / CORP** | Một số quan hệ giữa cửa sổ và việc nhúng tài nguyên cross-origin | Không thay thế `iframe sandbox` hoặc SOP |
-| **Site Isolation** | Tăng cách ly trang giữa các tiến trình trình duyệt trên hệ thống hỗ trợ | Không phải hợp đồng API cho logic ứng dụng; mô hình tiến trình có thể thay đổi |
+| **SOP** | Cross-origin DOM/data reading and writing; restricts reading network responses | Absolute blocking of cross-origin request emission |
+| **`iframe sandbox`** | Reduces script, form, popup, navigation, origin identity capabilities… depending on tokens | Network firewall or server authentication mechanism |
+| **CORS** | Server specifies which origins' JavaScript may **read cross-origin responses** | CSRF protection; opening iframe DOM access |
+| **CSP** | Restricts script sources, connections, iframes, embedded objects, ancestors…; includes `sandbox` directive | Fixing API authorization logic; eliminating all XSS |
+| **Trusted Types** | Reduces risk of passing untrusted strings into dangerous DOM sinks | Replacing input validation, output encoding, and CSP |
+| **Cookie attributes** | When cookies are sent/read by JavaScript; binds site, domain, and transport | Replacing CSRF tokens and authorization checks |
+| **COOP / COEP / CORP** | Certain window relationships and cross-origin resource embedding | Replacing `iframe sandbox` or SOP |
+| **Site Isolation** | Strengthens page separation across browser processes on supported systems | Application logic API contract; process model may vary |
 
-**Cách hiểu đúng:** các lớp này bổ sung cho nhau. Browser sandbox giới hạn quyền của ngữ cảnh chạy mã; origin và SOP quản lý truy cập dữ liệu; CORS quyết định khả năng lộ phản hồi qua API trình duyệt; máy chủ vẫn chịu trách nhiệm cuối cùng về xác thực, phân quyền, chống CSRF và kiểm soát nghiệp vụ.
+**Correct mental model:** these layers complement each other. The browser sandbox limits privileges of the code execution context; origin and SOP govern data access; CORS determines response exposure through browser APIs; the server remains ultimately responsible for authentication, authorization, CSRF protection, and business-logic controls.
 
-## 4. `iframe sandbox`: cấp đúng năng lực cần thiết
+## 4. `iframe sandbox`: Granting Only Necessary Capabilities
 
-HTML cho phép trang cha giảm quyền hạn của một iframe:
+HTML lets a parent page reduce an iframe's capabilities:
 
 ```html
 <iframe
   src="https://widget.example.net/embed"
   sandbox=""
-  title="Widget bên thứ ba"
+  title="Third-party widget"
   loading="lazy">
 </iframe>
 ```
 
-Sự có mặt của thuộc tính `sandbox` với giá trị rỗng **bật tập hạn chế mặc định**: script, form, popup, một số kiểu điều hướng và các khả năng khác bị chặn; tài liệu cũng bị đưa vào **opaque origin** trừ khi cho phép giữ origin. **Không có thuộc tính `sandbox`** là trường hợp khác hoàn toàn với `sandbox=""`.
+The presence of the `sandbox` attribute with an empty value **enables the default restriction set**: scripts, forms, popups, certain navigations, and other capabilities are blocked; the document is also placed in an **opaque origin** unless permitted to keep its origin. **Omitting the `sandbox` attribute** is completely different from `sandbox=""`.
 
-Có thể nới từng năng lực bằng token. Một số token thường gặp:
+Individual capabilities can be re-enabled with tokens. Some common tokens:
 
-| Token | Tác dụng chính | Điều cần cân nhắc |
+| Token | Main effect | Considerations |
 | --- | --- | --- |
-| `allow-scripts` | Cho phép script bên trong iframe chạy | Script vẫn có thể khởi tạo request hoặc gửi `postMessage` |
-| `allow-same-origin` | Không ép tài liệu vào opaque origin; giữ origin thật của tài liệu | Không đồng nghĩa với “cho cùng origin với cha”; nguy hiểm khi kết hợp script trên nội dung thật sự cùng origin với cha |
-| `allow-forms` | Cho phép gửi form | Có thể tạo tác động đến hệ thống nhận; cần chống CSRF phía máy chủ |
-| `allow-popups` | Cho phép mở popup theo điều kiện trình duyệt | Tăng bề mặt điều hướng, lừa đảo |
-| `allow-popups-to-escape-sandbox` | Cho phép popup mới không kế thừa các hạn chế sandbox | Chỉ cấp khi nhu cầu đã được đánh giá |
-| `allow-top-navigation-by-user-activation` | Cho phép điều hướng top-level khi có kích hoạt từ người dùng | Giảm giới hạn chống chuyển hướng không mong muốn |
-| `allow-downloads` | Cho phép tải xuống trong các tình huống được hỗ trợ | Có thể tạo tải xuống ngoài ý muốn nếu nội dung không đáng tin |
+| `allow-scripts` | Allows scripts inside the iframe to run | Scripts can still initiate requests or send `postMessage` |
+| `allow-same-origin` | Does not force the document into an opaque origin; keeps the document's real origin | Does not mean "make same-origin with parent"; dangerous when combined with scripts on content genuinely same-origin with parent |
+| `allow-forms` | Allows form submission | Can impact receiving systems; requires server-side CSRF protection |
+| `allow-popups` | Allows opening popups per browser rules | Increases navigation and phishing surface |
+| `allow-popups-to-escape-sandbox` | Allows newly opened popups not to inherit sandbox restrictions | Grant only after evaluating the need |
+| `allow-top-navigation-by-user-activation` | Allows top-level navigation when user activation occurs | Reduces protection against unwanted redirects |
+| `allow-downloads` | Allows downloads in supported scenarios | Can trigger unwanted downloads if content is untrusted |
 
-Danh sách này không bao gồm mọi token hoặc mọi khác biệt triển khai giữa các trình duyệt. **Nguyên tắc là cấp tối thiểu** và thử đúng tính năng cần thiết trên các trình duyệt mục tiêu.
+This list does not cover every token or every implementation difference across browsers. **The principle is least privilege** and testing the exact required features on target browsers.
 
-Ví dụ nếu widget chỉ cần hiển thị giao diện động, nhưng không cần form, popup hoặc điều hướng top-level:
+For example, if a widget only needs to render dynamic UI without forms, popups, or top-level navigation:
 
 ```html
 <iframe
   src="https://widget.example.net/embed"
   sandbox="allow-scripts"
   referrerpolicy="no-referrer"
-  title="Bảng thông tin">
+  title="Dashboard">
 </iframe>
 ```
 
-Với cấu hình này, script của widget được chạy nhưng tài liệu iframe thường có **opaque origin**. Trang cha vẫn không thể tùy tiện đọc DOM của iframe, và chính widget cũng không được quyền đọc DOM trang cha. Giá trị `event.origin` của thông điệp từ một iframe opaque-origin thường là chuỗi `"null"`.
+With this configuration, the widget's scripts can run, yet the iframe document typically has an **opaque origin**. The parent page still cannot arbitrarily read the iframe's DOM, and the widget itself lacks permission to read the parent's DOM. The `event.origin` value of messages from an opaque-origin iframe is typically the string `"null"`.
 
-### Vì sao `allow-scripts allow-same-origin` cần xem xét kỹ?
+### Why Does `allow-scripts allow-same-origin` Require Careful Review?
 
-Xét trường hợp **nguy hiểm**: iframe trỏ đến nội dung thực sự **cùng origin với trang cha**, rồi được cấp cả `allow-scripts` và `allow-same-origin`. Mã trong iframe có thể tiếp cận DOM cùng origin, gỡ thuộc tính `sandbox` khỏi phần tử iframe của chính nó qua trang cha và tải lại; việc này làm vô hiệu mục tiêu giới hạn sandbox. **Không dùng cặp quyền này để cô lập tài liệu không đáng tin cậy nhưng cùng origin với ứng dụng.**
+Consider a **dangerous** case: an iframe points to content genuinely **same-origin with the parent page**, and is granted both `allow-scripts` and `allow-same-origin`. Code inside the iframe can access the same-origin DOM, remove the `sandbox` attribute from its own iframe element via the parent, and reload; this nullifies the sandbox restriction goal. **Never use this token pair to isolate untrusted content that shares an origin with the application.**
 
-Khi iframe nằm ở **origin khác** (tốt hơn là một site riêng, không dùng chung cookie), cặp token đó có thể được dùng có chủ đích nếu widget cần origin thật cho storage, CORS và giao tiếp xác thực bằng origin. Khi đó SOP vẫn ngăn iframe truy cập DOM trang cha, còn các hạn chế sandbox khác tiếp tục áp dụng theo token. Tuy nhiên việc giữ origin thật đồng nghĩa widget có quyền với tài nguyên tại **origin của chính nó**, nên phải đánh giá rủi ro ở bên đó.
+When the iframe lives on a **different origin** (ideally a separate site that does not share cookies), that token pair may be used intentionally if the widget needs its real origin for storage, CORS, and origin-verified communication. In that case, SOP still prevents the iframe from accessing the parent DOM, while other sandbox restrictions continue applying per the tokens. However, keeping its real origin means the widget holds privileges over resources at **its own origin**, so risks on that side must be evaluated.
 
-Nếu nội dung là HTML do người dùng tải lên, một lựa chọn tốt là phục vụ nó từ **origin riêng** và cấp rất ít token, có thể chỉ `allow-scripts` nếu cần. Không đặt nội dung không đáng tin cậy trên cùng origin với ứng dụng chính rồi xem sandbox là lớp bảo vệ duy nhất.
+If content consists of user-uploaded HTML, a good option is serving it from a **dedicated origin** and granting minimal tokens, possibly only `allow-scripts` if needed. Never host untrusted content on the same origin as the main application and treat sandboxing as the sole defense.
 
-**Lưu ý:** ngay cả iframe bị sandbox vẫn có thể tải một số tài nguyên hoặc tạo request theo khả năng được phép. Đây không phải cơ chế chặn toàn bộ kết nối mạng. Khi cần khống chế điểm đến, xem thêm `connect-src`, `img-src`, `form-action` trong CSP thích hợp và kiểm tra phía máy chủ.
+**Note:** even a sandboxed iframe can still load certain resources or issue requests per its allowed capabilities. It is not a blanket network blocker. When destinations must be constrained, also consider `connect-src`, `img-src`, and `form-action` in an appropriate CSP alongside server-side checks.
 
-## 5. Giao tiếp qua boundary bằng `postMessage`
+## 5. Communicating Across Boundaries with `postMessage`
 
-Khi hai frame khác origin cần trao đổi dữ liệu, dùng `window.postMessage` để gửi thông điệp có cấu trúc. Quy tắc an toàn của bên nhận gồm:
+When two cross-origin frames need to exchange data, use `window.postMessage` to send structured messages. Safe receiver rules include:
 
-- Kiểm tra `event.origin` đúng origin dự kiến nếu origin đó không opaque.
-- Kiểm tra `event.source` đúng đối tượng cửa sổ/iframe dự kiến.
-- Kiểm tra loại thông điệp, kiểu dữ liệu, phạm vi giá trị; bỏ qua loại lạ.
-- Dùng `targetOrigin` **cụ thể** ở bên gửi thay vì `"*"` nếu biết origin đích.
-- Không coi nội dung thông điệp là HTML đáng tin, lệnh thực thi hoặc bằng chứng đã được cấp quyền nghiệp vụ.
+- Verify `event.origin` matches the expected origin if that origin is not opaque.
+- Verify `event.source` matches the expected window/iframe object.
+- Validate message type, data types, and value ranges; ignore unknown types.
+- Use a **specific** `targetOrigin` on the sender side instead of `"*"` when the target origin is known.
+- Never treat message contents as trusted HTML, executable commands, or proof of business-level authorization.
 
-Ví dụ trang ứng dụng `https://app.example.com` nhúng widget ở **site riêng** `https://widget.example.net`. Widget cần script và origin thật nên cấu hình có chủ ý:
+For example, application page `https://app.example.com` embeds a widget on a **separate site** `https://widget.example.net`. The widget needs scripts and its real origin, so it is configured intentionally:
 
 ```html
 <iframe
   id="partner-widget"
   src="https://widget.example.net/embed"
   sandbox="allow-scripts allow-same-origin"
-  title="Widget đối tác">
+  title="Partner widget">
 </iframe>
 
 <script>
@@ -156,7 +156,7 @@ Ví dụ trang ứng dụng `https://app.example.com` nhúng widget ở **site r
 </script>
 ```
 
-Bên widget gửi thông điệp:
+The widget side sends the message:
 
 ```javascript
 window.parent.postMessage(
@@ -165,23 +165,23 @@ window.parent.postMessage(
 );
 ```
 
-Ở đây `event.source` khóa đúng instance iframe, `event.origin` khóa origin của widget, kiểm tra cấu trúc khóa ý nghĩa thông điệp và giới hạn 200–800 px tránh dữ liệu chiều cao bất thường. Trong thực tế, với thông điệp có tác động quan trọng hơn (ví dụ thanh toán), máy chủ cần xác thực trạng thái giao dịch thay vì tin vào `postMessage` từ phía client.
+Here `event.source` pins the exact iframe instance, `event.origin` pins the widget's origin, structural validation pins the message semantics, and the 200–800 px range prevents abnormal height values. In practice, for messages with higher impact (such as payments), the server must verify transaction state rather than trusting client-side `postMessage`.
 
-**Trường hợp iframe có opaque origin:** nếu dùng `sandbox="allow-scripts"` mà bỏ `allow-same-origin`, `event.origin` có thể là `"null"`. Không được coi `"null"` là một origin đáng tin, vì nhiều tài liệu opaque origin khác cũng có cùng chuỗi biểu diễn này. Hãy ràng buộc `event.source` với iframe đã tạo, kiểm tra dữ liệu nghiêm ngặt, và dùng nonce/khả năng phiên hoặc kênh `MessageChannel` khi giao thức yêu cầu tin cậy mạnh hơn. Khi gửi **đến** một cửa sổ opaque origin, có trường hợp phải dùng `targetOrigin="*"` vì không thể biểu diễn origin đích cụ thể; chỉ gửi dữ liệu ít nhạy cảm trong một luồng đã kiểm soát, tuyệt đối không phát rộng bí mật.
+**Case of an opaque-origin iframe:** if `sandbox="allow-scripts"` is used without `allow-same-origin`, `event.origin` can be `"null"`. Never treat `"null"` as a trusted origin, because many other opaque-origin documents share this exact string representation. Bind `event.source` to the created iframe, validate data strictly, and use nonces/session capabilities or a `MessageChannel` when stronger protocol trust is required. When sending **to** an opaque-origin window, `targetOrigin="*"` may be necessary because no concrete target origin can be expressed; only send low-sensitivity data within a controlled flow, and never broadcast secrets.
 
-## 6. Ranh giới liên quan đến cookie, API và tài nguyên
+## 6. Boundaries Related to Cookies, APIs, and Resources
 
-### Cookie đi theo quy tắc của cookie, không đi theo khả năng đọc DOM
+### Cookies Follow Cookie Rules, Not DOM Readability
 
-`HttpOnly` chặn JavaScript đọc cookie qua `document.cookie`, nhưng trình duyệt vẫn có thể đính kèm cookie vào **yêu cầu HTTP phù hợp**. `Secure` yêu cầu kênh bảo mật (với những ngoại lệ phát triển cục bộ được trình duyệt quy định). `SameSite=Lax/Strict/None` ảnh hưởng việc gửi cookie trong ngữ cảnh cross-site; `SameSite=None` thường yêu cầu `Secure`. `Path` và `Domain` quy định phạm vi cookie, nhưng **Path không phải ranh giới bảo mật mạnh giữa các ứng dụng cùng origin**.
+`HttpOnly` blocks JavaScript from reading cookies via `document.cookie`, yet the browser can still attach cookies to **eligible HTTP requests**. `Secure` requires a secure channel (with browser-defined local development exceptions). `SameSite=Lax/Strict/None` affects cookie transmission in cross-site contexts; `SameSite=None` normally requires `Secure`. `Path` and `Domain` define cookie scope, yet **Path is not a strong security boundary between applications on the same origin**.
 
-Ví dụ `app.example.com` và `api.example.com` là hai origin nhưng thường cùng site. Nếu cookie dùng `Domain=example.com`, nhiều subdomain có thể nhận cookie đó tùy điều kiện; cần tránh cấp phạm vi rộng không cần thiết. Khi thích hợp, ưu tiên cookie host-only, tên tiền tố `__Host-` và các thuộc tính an toàn tương ứng.
+For example, `app.example.com` and `api.example.com` are two origins yet typically same-site. If a cookie uses `Domain=example.com`, multiple subdomains can receive that cookie under qualifying conditions; avoid granting unnecessarily broad scope. When appropriate, prefer host-only cookies, the `__Host-` name prefix, and corresponding secure attributes.
 
-Không được suy luận rằng khác origin thì mọi cookie tự động bị tách biệt. Ngược lại, **CORS không quyết định cookie có được gửi hay không**; cookie do chính sách cookie, chế độ credentials của yêu cầu và các cơ chế bảo vệ trình duyệt khác quyết định.
+Never infer that being cross-origin automatically isolates all cookies. Conversely, **CORS does not decide whether cookies are sent**; cookies are governed by cookie policy, request credentials mode, and other browser protections.
 
-### CORS kiểm soát đọc phản hồi, không ngăn CSRF
+### CORS Controls Response Reading, Not CSRF
 
-Giả sử mã ở `https://app.example.com` gọi `fetch("https://api.example.com/profile")`. Vì API ở origin khác, trình duyệt áp dụng CORS cho việc JavaScript có được đọc phản hồi hay không. API có thể trả về:
+Suppose code at `https://app.example.com` calls `fetch("https://api.example.com/profile")`. Because the API is cross-origin, the browser applies CORS to decide whether JavaScript may read the response. The API may return:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -189,40 +189,40 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Nếu dùng cookie cross-origin, client phải chọn `credentials` phù hợp (ví dụ `credentials: "include"`) và server phải cho phép credentials đúng cách. **Không** dùng `Access-Control-Allow-Origin: *` cùng phản hồi có credentials. Request không đáp ứng CORS vẫn có thể đã đến máy chủ trong một số trường hợp; với các yêu cầu có preflight, trình duyệt có thể chặn gửi yêu cầu chính nếu preflight không đạt.
+If cross-origin cookies are used, the client must choose an appropriate `credentials` mode (e.g., `credentials: "include"`) and the server must permit credentials properly. **Never** use `Access-Control-Allow-Origin: *` alongside credentialed responses. Requests failing CORS can still reach the server in some cases; for preflighted requests, the browser can block sending the main request if the preflight fails.
 
-Vì vậy:
+Therefore:
 
-- **Chống đọc dữ liệu cross-origin:** SOP + CORS chính xác.
-- **Chống tác động trái phép do trình duyệt tự đính kèm cookie:** CSRF token, kiểm tra `Origin`/`Referer` phù hợp, `SameSite` và xác thực/phân quyền phía server.
-- **Chống thao tác API vượt quyền:** kiểm tra quyền trên từng endpoint, bất kể origin và header CORS.
+- **Preventing cross-origin data reads:** SOP + accurate CORS.
+- **Preventing unauthorized side effects from browser-attached cookies:** CSRF tokens, appropriate `Origin`/`Referer` checks, `SameSite`, and server-side authentication/authorization.
+- **Preventing unauthorized API operations:** permission checks on every endpoint, regardless of origin and CORS headers.
 
-### Resource isolation và cửa sổ mới
+### Resource Isolation and New Windows
 
-`Cross-Origin-Resource-Policy (CORP)` cho tài nguyên chỉ định giới hạn tải kiểu `no-cors` từ site/origin khác. `Cross-Origin-Embedder-Policy (COEP)` tạo điều kiện kiểm soát tài nguyên được nhúng; `Cross-Origin-Opener-Policy (COOP)` có thể tách nhóm browsing context giữa các cửa sổ để giảm tương tác qua `window.opener`. Các header này quan trọng khi ứng dụng cần **cross-origin isolation** và một số API nhạy cảm, nhưng cấu hình quá chặt có thể làm hỏng widget, ảnh hoặc thư viện hợp lệ.
+`Cross-Origin-Resource-Policy (CORP)` lets resources specify limits on `no-cors` loads from other sites/origins. `Cross-Origin-Embedder-Policy (COEP)` enforces conditions on embedded resources; `Cross-Origin-Opener-Policy (COOP)` can isolate browsing context groups between windows to reduce interaction via `window.opener`. These headers matter when an application requires **cross-origin isolation** and certain sensitive APIs, though overly strict settings can break valid widgets, images, or libraries.
 
-Với liên kết mở tab mới, nên dùng `rel="noopener"` (và `noreferrer` nếu muốn ẩn referrer). Không xem một popup là an toàn chỉ vì nó mở trong cửa sổ khác.
+For links opening new tabs, use `rel="noopener"` (and `noreferrer` if hiding the referrer is desired). Do not assume a popup is safe merely because it opens in a separate window.
 
-## 7. Sandbox không sửa được XSS, CSRF và clickjacking trong ứng dụng chính
+## 7. Sandboxing Does Not Fix XSS, CSRF, or Clickjacking in the Main Application
 
-Một lỗi **XSS chạy ngay trong `app.example.com`** mang quyền của chính origin ứng dụng. SOP không bảo vệ ứng dụng khỏi **mã đã chạy bên trong origin của nó**. Tương tự, nhúng JavaScript đối tác bằng `<script src="https://third-party.example/script.js">` khiến mã đó thực thi trong origin **trang nhúng**, chứ không tự sinh sandbox cho script.
+An **XSS flaw executing directly in `app.example.com`** carries the privileges of the application's own origin. SOP does not protect an application from **code already running inside its own origin**. Likewise, embedding partner JavaScript via `<script src="https://third-party.example/script.js">` executes that code inside the **embedding page's** origin, without automatically sandboxing the script.
 
-Với dữ liệu không đáng tin cậy, ưu tiên hiển thị như text:
+For untrusted data, prefer rendering as text:
 
 ```javascript
-// Dữ liệu nhập từ người dùng:
+// User-supplied input:
 const displayName = userInput;
 
-// Tốt: không diễn giải displayName là HTML.
+// Good: does not interpret displayName as HTML.
 element.textContent = displayName;
 
-// Nguy hiểm nếu userInput chưa được xử lý đúng:
+// Dangerous if userInput has not been properly processed:
 // element.innerHTML = displayName;
 ```
 
-Nếu ứng dụng cần HTML phong phú, dùng bộ lọc HTML được duy trì tốt và áp dụng **Trusted Types** tại các DOM sink hỗ trợ; CSP giúp hạn chế đường thực thi script nhưng không thay thế thiết kế dữ liệu an toàn. Hỗ trợ Trusted Types khác nhau giữa các trình duyệt, nên cần kiểm chứng tương thích và triển khai theo giai đoạn.
+If the application requires rich HTML, use a well-maintained HTML sanitizer and apply **Trusted Types** on supported DOM sinks; CSP helps restrict script execution paths without replacing safe data design. Trusted Types support varies across browsers, requiring compatibility testing and phased rollout.
 
-Các header điển hình cho **trang ứng dụng chính**:
+Typical headers for a **main application page**:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-src https://widget.example.net; frame-ancestors 'none'
@@ -231,57 +231,57 @@ Referrer-Policy: strict-origin-when-cross-origin
 X-Frame-Options: DENY
 ```
 
-Ý nghĩa các directive quan trọng:
+Meaning of key directives:
 
-| Cấu hình | Mục đích |
+| Configuration | Purpose |
 | --- | --- |
-| `frame-src https://widget.example.net` | Trang ứng dụng được phép **nhúng** frame từ origin này |
-| `frame-ancestors 'none'` | Trang ứng dụng **không cho website khác nhúng chính nó**; là phòng vệ clickjacking |
-| `X-Frame-Options: DENY` | Tầng tương thích với trình duyệt cũ cho chống framing; CSP `frame-ancestors` là cơ chế linh hoạt hơn |
-| `object-src 'none'`, `base-uri 'self'` | Giảm những điểm tải nội dung hoặc sửa base URL ngoài ý muốn |
-| `script-src 'self'` | Chặn nhiều nguồn script không được phép; cấu hình CSP thực tế có thể cần nonce/hash để tránh script inline |
-| `require-trusted-types-for 'script'` | Có thể bổ sung trong CSP để kiểm soát một số điểm nhận dữ liệu DOM nguy hiểm trên trình duyệt hỗ trợ |
+| `frame-src https://widget.example.net` | The application page is allowed to **embed** frames from this origin |
+| `frame-ancestors 'none'` | The application page **does not allow other websites to embed it**; a clickjacking defense |
+| `X-Frame-Options: DENY` | Legacy browser compatibility layer for anti-framing; CSP `frame-ancestors` is the more flexible mechanism |
+| `object-src 'none'`, `base-uri 'self'` | Reduces unexpected content-loading points or base URL tampering |
+| `script-src 'self'` | Blocks many unauthorized script sources; real CSP deployments may need nonces/hashes to avoid inline scripts |
+| `require-trusted-types-for 'script'` | Can be added in CSP to control certain dangerous DOM data-injection sinks on supported browsers |
 
-Đây là **mẫu định hướng**, không phải header copy dùng nguyên xi cho mọi ứng dụng. Ví dụ `script-src 'self'` sẽ chặn script inline khi không có nonce/hash, và `frame-ancestors 'none'` không phù hợp nếu chính trang ứng dụng phải được nhúng hợp lệ. Header chống clickjacking phải được gửi trên **phản hồi của trang muốn bảo vệ**, không chỉ trên trang cha. Ngoài ra, có thể đặt directive `sandbox` trong **CSP response** để áp giới hạn lên tài liệu nhận phản hồi khi được hỗ trợ; cần hiểu riêng cơ chế này với thuộc tính `sandbox` của iframe.
+This is a **guiding template**, not headers to copy verbatim for every application. For example, `script-src 'self'` blocks inline scripts without nonces/hashes, and `frame-ancestors 'none'` is unsuitable if the application page itself must be legitimately embedded. Anti-clickjacking headers must be sent on the **response of the page being protected**, not solely on a parent page. In addition, the `sandbox` directive can be placed in a **CSP response** to restrict the document receiving the response where supported; understand this mechanism separately from the iframe `sandbox` attribute.
 
-Liên hệ đe dọa:
+Threat mapping:
 
-| Đe dọa | Điều sandbox boundary giúp ích | Phòng vệ vẫn phải có |
+| Threat | What the sandbox boundary helps with | Defenses still required |
 | --- | --- | --- |
-| Widget bị XSS | Iframe origin riêng + sandbox giới hạn khả năng chạm đến trang cha | Kiểm tra thông điệp; CSP, xử lý đầu vào và phân quyền cho từng origin |
-| XSS ở ứng dụng chính | Cách ly widget **không chữa** XSS ở origin chính | Output encoding, tránh DOM sink nguy hiểm, CSP, Trusted Types |
-| CSRF | SameSite có thể giảm một số request cross-site | Token, xác minh nguồn và quyền trên server |
-| Clickjacking | Hạn chế điều hướng của iframe widget | `frame-ancestors` hoặc `X-Frame-Options` trên trang cần bảo vệ |
-| API đọc trái phép | SOP/CORS hạn chế JavaScript đọc kết quả | CORS allowlist, xác thực và kiểm tra quyền trên API |
+| Widget suffers XSS | Dedicated iframe origin + sandbox limits reach into the parent page | Validate messages; CSP, input handling, and authorization per origin |
+| XSS in main application | Isolating the widget **does not cure** XSS in the main origin | Output encoding, avoiding dangerous DOM sinks, CSP, Trusted Types |
+| CSRF | SameSite can reduce certain cross-site requests | Tokens, source verification, and server-side permissions |
+| Clickjacking | Restricts navigation of the widget iframe | `frame-ancestors` or `X-Frame-Options` on the protected page |
+| Unauthorized API reads | SOP/CORS restrict JavaScript from reading responses | CORS allowlist, authentication, and permission checks on the API |
 
-## 8. Lab: quan sát boundary thực tế bằng DevTools
+## 8. Lab: Observing Actual Boundaries with DevTools
 
-Thí nghiệm sau chỉ dùng Node.js có sẵn, không cần thư viện ngoài. Nó tạo **hai origin khác nhau** bằng hai port: ứng dụng ở `http://localhost:3000` và widget ở `http://localhost:4000`. Hai origin này phục vụ thử SOP, sandbox, CORS; **không phù hợp để kết luận hành vi cross-site của SameSite cookie**, vì thay đổi port không đồng nghĩa thay đổi site.
+The following experiment uses only built-in Node.js, requiring no external libraries. It creates **two different origins** via two ports: the app at `http://localhost:3000` and the widget at `http://localhost:4000`. These two origins serve to test SOP, sandbox, and CORS; **they are not suitable for concluding cross-site behavior of SameSite cookies**, because changing ports does not change the site.
 
-Tạo file `lab.mjs`:
+Create file `lab.mjs`:
 
 ```javascript
 import { createServer } from "node:http";
 
 const appPage = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <meta charset="utf-8">
 <title>App - localhost:3000</title>
-<h1>Ứng dụng chính</h1>
+<h1>Main Application</h1>
 <iframe id="widget" src="http://localhost:4000/"
         sandbox="allow-scripts" title="Widget"></iframe>
-<p><button id="check">Thử đọc DOM của iframe</button></p>
+<p><button id="check">Try reading iframe DOM</button></p>
 <script>
   const frame = document.querySelector("#widget");
   document.querySelector("#check").onclick = () => {
     try {
-      console.log("DOM iframe:", frame.contentWindow.document.body.textContent);
+      console.log("Iframe DOM:", frame.contentWindow.document.body.textContent);
     } catch (error) {
-      console.log("SOP/sandbox chặn đọc DOM:", error.name);
+      console.log("SOP/sandbox blocked DOM read:", error.name);
     }
   };
   window.addEventListener("message", event => {
-    // Chỉ ghi log quan sát; không tin dữ liệu để ra quyết định.
+    // Log for observation only; do not trust data for decisions.
     if (event.source === frame.contentWindow) {
       console.log("Widget message:", event.origin, event.data);
     }
@@ -289,17 +289,17 @@ const appPage = `<!doctype html>
   fetch("http://localhost:4000/data")
     .then(response => response.text())
     .then(body => console.log("API result:", body))
-    .catch(error => console.log("Fetch bị CORS chặn đọc:", error.name));
+    .catch(error => console.log("Fetch read blocked by CORS:", error.name));
 </script>
 </html>`;
 
 const widgetPage = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <meta charset="utf-8">
 <title>Widget - localhost:4000</title>
-<h2>Widget khác origin</h2>
+<h2>Cross-origin Widget</h2>
 <script>
-  console.log("Widget script đã chạy");
+  console.log("Widget script executed");
   parent.postMessage({ type: "widget:ready" }, "http://localhost:3000");
 </script>
 </html>`;
@@ -314,63 +314,62 @@ createServer((req, res) => {
 }).listen(3000, () => console.log("App: http://localhost:3000"));
 
 createServer((req, res) => {
-  console.log("Widget server nhận:", req.method, req.url);
+  console.log("Widget server received:", req.method, req.url);
   if (req.url === "/data") {
-    send(res, "text/plain; charset=utf-8", "Du lieu tu API");
+    send(res, "text/plain; charset=utf-8", "Data from API");
     return;
   }
   send(res, "text/html; charset=utf-8", widgetPage);
 }).listen(4000, () => console.log("Widget: http://localhost:4000"));
 ```
 
-Chạy `node lab.mjs`, mở `http://localhost:3000`, sau đó mở **DevTools → Console / Network**. Dự kiến:
+Run `node lab.mjs`, open `http://localhost:3000`, then open **DevTools → Console / Network**. Expected results:
 
-1. Console trong iframe cho thấy **script đã chạy** vì có `allow-scripts`.
-2. Trang cha nhận `widget:ready`; `event.origin` được in ra thường là `"null"` vì iframe bị ép vào opaque origin.
-3. Nhấn **Thử đọc DOM của iframe**: truy cập `frame.contentWindow.document.body` bị chặn (thường là `SecurityError`), dù ứng dụng nhúng iframe thành công.
-4. Yêu cầu `/data` xuất hiện trên Network/server log, nhưng JS không đọc được nội dung phản hồi do endpoint chưa gửi `Access-Control-Allow-Origin`. Đây là khác biệt giữa **gửi request** và **đọc response**.
+1. Console inside the iframe shows **script executed** because `allow-scripts` is present.
+2. The parent page receives `widget:ready`; printed `event.origin` is typically `"null"` because the iframe is forced into an opaque origin.
+3. Click **Try reading iframe DOM**: accessing `frame.contentWindow.document.body` is blocked (typically `SecurityError`), even though the app successfully embedded the iframe.
+4. The `/data` request appears in Network/server logs, yet JS cannot read the response body because the endpoint has not sent `Access-Control-Allow-Origin`. This is the difference between **sending a request** and **reading a response**.
 
-Chỉnh **một yếu tố mỗi lần**, tải lại trang (trong lab, sửa chuỗi HTML trong `lab.mjs` rồi chạy lại chương trình):
+Change **one factor at a time**, reload the page (in the lab, edit the HTML string in `lab.mjs` and restart the program):
 
-| Thay đổi | Dự kiến quan sát | Kết luận |
+| Change | Expected observation | Conclusion |
 | --- | --- | --- |
-| `sandbox=""` | Script widget không chạy; không có `widget:ready` | Sandbox mặc định chặn script |
-| `sandbox="allow-scripts"` | Script chạy; `event.origin` có thể là `"null"` | Script được phép nhưng origin bị opaque |
-| `sandbox="allow-scripts allow-same-origin"` | Script chạy; `event.origin` là `http://localhost:4000`; cha vẫn không đọc được DOM widget | Giữ origin thật **không** làm hai port thành cùng origin |
-| Bỏ hẳn thuộc tính `sandbox` | Script chạy; SOP vẫn chặn đọc DOM từ app tới widget | SOP và sandbox là hai lớp khác nhau |
-| Thêm `Access-Control-Allow-Origin: http://localhost:3000` vào phản hồi `/data` | JS tại app có thể đọc phản hồi `/data` | CORS cho đọc API, không cấp quyền truy cập DOM iframe |
+| `sandbox=""` | Widget script does not run; no `widget:ready` | Default sandbox blocks scripts |
+| `sandbox="allow-scripts"` | Script runs; `event.origin` may be `"null"` | Scripts are allowed yet origin is opaque |
+| `sandbox="allow-scripts allow-same-origin"` | Script runs; `event.origin` is `http://localhost:4000`; parent still cannot read widget DOM | Keeping real origin **does not** make two ports same-origin |
+| Remove `sandbox` attribute altogether | Script runs; SOP still blocks DOM reading from app to widget | SOP and sandbox are two distinct layers |
+| Add `Access-Control-Allow-Origin: http://localhost:3000` to `/data` response | JS in app can read `/data` response | CORS grants API read access, not iframe DOM access |
 
-Khi thử header CORS, chỉ thêm header trên **phản hồi API `/data`**, không cần bật đại trà mọi endpoint. Lab không chứa phiên đăng nhập hoặc dữ liệu nhạy cảm và phần nhận message chỉ ghi log; hãy dùng bộ kiểm tra origin, source và payload ở mục 5 cho ứng dụng thật.
+When testing CORS headers, add the header only to the **`/data` API response**; there is no need to enable it broadly on all endpoints. The lab contains no login sessions or sensitive data and the message listener only logs; apply the origin, source, and payload validators from section 5 for real applications.
 
-## 9. Những ngộ nhận dễ gây lỗ hổng
+## 9. Misconceptions That Easily Cause Vulnerabilities
 
-**“Khác origin là không gửi được request.”** Sai: nhiều kiểu request vẫn được gửi. Cần phân biệt quyền **gửi**, quyền **đọc** và tác động của request trên server.
+**"Cross-origin means requests cannot be sent."** False: many request types are still sent. Distinguish permission to **send**, permission to **read**, and the request's side effects on the server.
 
-**“Bật CORS là widget có quyền đọc DOM trang cha.”** Sai: CORS áp dụng cho nhiều luồng truy cập phản hồi tài nguyên, không mở quyền DOM qua iframe.
+**"Enabling CORS gives the widget permission to read the parent page's DOM."** False: CORS applies to various resource-response access flows, not opening DOM access across iframes.
 
-**“Mọi script tải từ domain đối tác đều bị cô lập.”** Sai: script tải bằng `<script src>` thực thi trong ngữ cảnh của trang nhúng; muốn giảm quyền phải chọn kiến trúc cô lập như iframe riêng origin.
+**"Every script loaded from a partner domain is isolated."** False: scripts loaded via `<script src>` execute inside the embedding page's context; reducing privileges requires an isolating architecture such as a separate-origin iframe.
 
-**“Có sandbox là chặn mọi request, mọi hành vi nguy hiểm.”** Sai: sandbox là tập các hạn chế theo năng lực, không thay thế CSP, xác thực và bảo vệ API.
+**"Having a sandbox blocks all requests and all dangerous behavior."** False: sandboxing is a capability-based restriction set, not a replacement for CSP, authentication, and API protection.
 
-**“`allow-same-origin` làm iframe cùng origin với trang cha.”** Sai: token này giữ origin **vốn có** của tài liệu; nếu widget ở origin khác thì vẫn khác. Rủi ro đặc biệt xuất hiện khi tài liệu cùng origin với cha và đồng thời được phép chạy script.
+**"`allow-same-origin` makes the iframe same-origin with the parent page."** False: this token preserves the document's **inherent** origin; if the widget is at another origin, it remains cross-origin. Risk arises specifically when the document is same-origin with the parent and simultaneously permitted to run scripts.
 
-**“`event.origin === 'null'` chứng minh message đến từ đúng iframe.”** Sai: nhiều opaque origin đều hiện thành `"null"`. Cần kiểm tra `event.source` và giao thức bổ sung.
+**"`event.origin === 'null'` proves the message came from the right iframe."** False: many opaque origins render as `"null"`. Verify `event.source` and additional protocol checks.
 
-**“`SameSite=Lax` hoặc CORS đã loại bỏ CSRF.”** Sai: phải thiết kế phòng vệ CSRF, kiểm tra nguồn yêu cầu và phân quyền trên server phù hợp với từng hành động.
+**"`SameSite=Lax` or CORS eliminates CSRF."** False: design CSRF protection, origin validation, and server-side authorization appropriate to each action.
 
-## 10. Checklist thiết kế và tự kiểm tra
+## 10. Design and Self-Check Checklist
 
-Trước khi nhúng nội dung của một bên ít được tin cậy, tự trả lời:
+Before embedding content from a less-trusted party, answer:
 
-1. Nội dung chạy bằng `<script>` trong ứng dụng chính hay chạy trong iframe có **origin riêng**?
-2. Iframe thật sự cần những token sandbox nào? Có đang cấp `allow-scripts allow-same-origin` cho tài liệu cùng origin với cha?
-3. Những thông điệp `postMessage` nào được phép? Đã ràng buộc **origin**, **source**, cấu trúc và giới hạn dữ liệu chưa?
-4. Cookie/session có bị dùng chung qua `Domain` hoặc các subdomain không mong muốn không? Request có được bảo vệ khỏi CSRF?
-5. API đang dùng CORS để cấp quyền **đọc phản hồi** đúng cho origin cần thiết hay đang mở `*` tùy tiện?
-6. Ứng dụng có CSP, xử lý dữ liệu HTML an toàn, Trusted Types nếu hỗ trợ, và header chống clickjacking trên **đúng phản hồi** không?
-7. Đã xác nhận hành vi trên DevTools và các trình duyệt mục tiêu chưa, nhất là thay đổi sandbox và điều hướng?
+1. Does the content run via `<script>` in the main app or inside an iframe with a **separate origin**?
+2. Which sandbox tokens does the iframe genuinely need? Are we granting `allow-scripts allow-same-origin` to a document same-origin with the parent?
+3. Which `postMessage` messages are allowed? Have **origin**, **source**, structure, and data bounds been constrained?
+4. Are cookies/sessions shared across `Domain` or unintended subdomains? Are requests protected from CSRF?
+5. Is the API using CORS to grant **response read** permission strictly to needed origins, or carelessly opening `*`?
+6. Does the application have CSP, safe HTML handling, Trusted Types if supported, and anti-clickjacking headers on the **right responses**?
+7. Has behavior been verified in DevTools and target browsers, especially sandbox changes and navigations?
 
-**Tự đánh giá:** Nếu `https://app.example.com` nhúng `https://widget.example.net` bằng `sandbox="allow-scripts"`, widget có thể gửi `postMessage` cho cha nhưng không tự có quyền đọc DOM cha. Nếu đổi thành `sandbox="allow-scripts allow-same-origin"`, widget giữ origin `https://widget.example.net`, **không** trở thành cùng origin với `app.example.com`. Nếu máy chủ API bật CORS, điều đó chỉ có thể cho phép một số JavaScript đọc phản hồi API; mọi thay đổi dữ liệu quan trọng vẫn phải được server xác thực và phân quyền.
+**Self-assessment:** If `https://app.example.com` embeds `https://widget.example.net` with `sandbox="allow-scripts"`, the widget can send `postMessage` to the parent yet cannot automatically read the parent DOM. Changing it to `sandbox="allow-scripts allow-same-origin"` keeps the widget's origin at `https://widget.example.net`, **not** making it same-origin with `app.example.com`. If the API server enables CORS, that can only allow certain JavaScript to read API responses; all important data mutations must still be authenticated and authorized by the server.
 
-Điểm cốt lõi của **sandbox boundary** là quản lý **năng lực ở đúng ranh giới**: origin quyết định phạm vi tin cậy cơ bản; sandbox giới hạn khả năng của tài liệu; `postMessage` là giao thức đi qua ranh giới; CORS và cookie điều tiết những luồng dữ liệu khác nhau; CSP, Trusted Types và phòng vệ phía server giúp giảm hậu quả khi một lớp bị vượt qua.
-
+The core of the **sandbox boundary** is governing **capabilities at the right boundaries**: origin determines basic trust scope; sandbox restricts document capabilities; `postMessage` is a cross-boundary protocol; CORS and cookies regulate different data flows; CSP, Trusted Types, and server-side defenses mitigate damage when a layer is bypassed.

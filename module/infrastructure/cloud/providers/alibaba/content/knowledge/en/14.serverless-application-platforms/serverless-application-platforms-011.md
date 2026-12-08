@@ -1,28 +1,28 @@
-# EDAS và lựa chọn nền tảng quản lý ứng dụng doanh nghiệp trên Alibaba Cloud
+# EDAS and Choosing an Enterprise Application Management Platform on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một doanh nghiệp thương mại điện tử có các dịch vụ **shop-api**, **order-service**, **inventory-service**, **payment-adapter** và worker xử lý dữ liệu. Những dịch vụ này có thể được viết bằng **Spring Boot, Spring Cloud, Apache Dubbo**, được đóng gói thành **JAR/WAR** hoặc container image, chạy trên **ECS** hoặc **ACK**. Khi số dịch vụ tăng, nhóm phát triển phải giải quyết nhiều vấn đề ngoài việc viết code: triển khai bản mới, cấu hình môi trường, tìm service, cân bằng lưu lượng, kiểm soát lỗi dây chuyền, quan sát tracing, phân quyền và rollback.
+An e-commerce company operates **shop-api**, **order-service**, **inventory-service**, **payment-adapter**, and data workers. These services may be built in **Spring Boot, Spring Cloud, or Apache Dubbo**, packaged as **JAR/WAR** or container images, running on **ECS** or **ACK**. As service counts grow, developers must solve challenges beyond writing code: shipping new releases, managing environment configs, service discovery, traffic balancing, preventing cascading failures, distributed tracing, access control, and rollbacks.
 
-**Enterprise Distributed Application Service (EDAS)** là nền tảng **Platform as a Service (PaaS)** giúp quản lý vòng đời và quản trị microservices trên hạ tầng Alibaba Cloud. EDAS có thể hỗ trợ vận hành một danh mục ứng dụng doanh nghiệp, nhưng **không phải một loại máy chủ hay runtime serverless thay thế mọi sản phẩm compute**.
+**Enterprise Distributed Application Service (EDAS)** is a **Platform as a Service (PaaS)** managing application lifecycles and microservice governance on Alibaba Cloud infrastructure. EDAS streamlines running an enterprise application portfolio, yet **is not a server type or serverless runtime replacing every compute product**.
 
-Bài **“EDAS và lựa chọn nền tảng quản lý ứng dụng doanh nghiệp”** thuộc chương **Serverless và nền tảng ứng dụng**, trong mô-đun **CLOUD_PROVIDERS_ALIBABA**. Mục tiêu là áp dụng kiến thức của mô-đun về tài khoản, RAM, VPC, ECS, OSS, RDS, container, serverless, xử lý sự kiện, monitoring và chi phí để ra quyết định kiến trúc có cơ sở.
+This lesson, **"EDAS and Choosing an Enterprise Application Management Platform,"** sits in **Serverless and Application Platforms** within **CLOUD_PROVIDERS_ALIBABA**. The goal is applying module knowledge—accounts, RAM, VPC, ECS, OSS, RDS, containers, serverless, eventing, monitoring, and cost—to make evidence-based architectural choices.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vị trí của **EDAS** trong hệ sinh thái Alibaba Cloud và phân biệt **PaaS quản lý ứng dụng** với **IaaS/Kubernetes/serverless compute**.
-2. So sánh **EDAS trên ECS**, **EDAS trên ACK**, **Serverless App Engine (SAE)**, **ACK dùng trực tiếp**, **ECS tự vận hành**, **Function Compute** và vai trò **Microservices Engine (MSE)**.
-3. Chọn môi trường phù hợp cho **Spring Cloud, Dubbo, HSF** và ứng dụng đa ngôn ngữ, dựa trên nhu cầu thực.
-4. Thiết kế kiến trúc gồm **microservice namespace, runtime cluster, RAM roles, VPC, RDS, OSS, ACR, ARMS/SLS**.
-5. Mô tả quy trình triển khai JAR/WAR hoặc image, phát hành canary, rollback, mở rộng instances và giám sát dịch vụ.
-6. Hiểu nguyên tắc tính phí EDAS **theo số application instances** bên cạnh chi phí ECS/ACK/cloud resources.
-7. Nhận biết rủi ro cấu hình tập trung, đặc biệt là **ACM cũ đã ngừng hoạt động và cần chuyển sang MSE Nacos**.
-8. Lập bảng lựa chọn nền tảng cho tình huống doanh nghiệp, có tiêu chí SLO, security, khả năng vận hành, lock-in và tổng chi phí.
-9. Thực hành một luồng thử nghiệm có giám sát, rollback và dọn tài nguyên, không làm thay đổi hệ thống production.
+1. Explain where **EDAS** fits in Alibaba Cloud's ecosystem and separate **application-management PaaS** from **IaaS/Kubernetes/serverless compute**.
+2. Compare **EDAS on ECS**, **EDAS on ACK**, **Serverless App Engine (SAE)**, **direct ACK**, **self-managed ECS**, **Function Compute**, and **Microservices Engine (MSE)**.
+3. Select suitable environments for **Spring Cloud, Dubbo, HSF**, and polyglot apps based on real needs.
+4. Design architectures spanning **microservice namespaces, runtime clusters, RAM roles, VPC, RDS, OSS, ACR, and ARMS/SLS**.
+5. Describe JAR/WAR or image deployment flows, canary releases, rollbacks, scaling instances, and service monitoring.
+6. Understand EDAS pricing **per application instance** alongside underlying ECS/ACK/cloud resource charges.
+7. Recognize centralized-config risks—specifically that **legacy ACM has been taken offline and workloads must migrate to MSE Nacos**.
+8. Build a platform selection matrix for enterprise scenarios weighing SLOs, security, operability, lock-in, and total cost.
+9. Run a monitored sandbox trial with rollback and cleanup without touching production systems.
 
-## 2. EDAS là gì và giải quyết vấn đề nào?
+## 2. What Is EDAS and Which Problems Does It Solve?
 
-EDAS cung cấp một mặt phẳng quản lý ứng dụng gồm **deploy, configure, scale, traffic governance, service governance, logs, metrics, release history và troubleshooting**. Ứng dụng vẫn chạy trên tài nguyên compute được cấp bởi ECS hoặc Kubernetes/ACK trong mô hình tương ứng.
+EDAS provides an application management plane covering **deployment, configuration, scaling, traffic governance, service governance, logs, metrics, release history, and troubleshooting**. Applications still execute on compute provisioned by ECS or Kubernetes/ACK under the chosen model.
 
 ~~~mermaid
 flowchart TB
@@ -34,186 +34,187 @@ flowchart TB
     RELEASE --> ACK["ACK cluster: JAR/WAR/image\nJava + polyglot"]
     ECS --> DB["RDS / Redis / OSS"]
     ACK --> DB
-    GOV --> REG["Service registry / MSE Nacos\nkhi được cấu hình"]
+    GOV --> REG["Service registry / MSE Nacos\nwhen configured"]
 ~~~
 
-EDAS giúp tránh việc mỗi nhóm tự tạo một bộ scripts rời rạc để SSH vào VM, copy JAR, restart ứng dụng, kiểm tra lỗi hoặc sửa từng Kubernetes Deployment. Tính năng quản trị microservices giúp tìm service, triển khai từng nhóm instance, kiểm soát lưu lượng và xử lý suy giảm có điều kiện.
+EDAS replaces ad-hoc scripts that SSH into VMs, copy JARs, restart processes, hunt logs, or hand-edit individual Kubernetes Deployments. Microservice governance adds service discovery, phased rollouts across instance groups, traffic shaping, and controlled degradation.
 
-### 2.1. EDAS không thay thế những thành phần nào?
+### 2.1. What Does EDAS Not Replace?
 
-| Thành phần | EDAS hỗ trợ ở mức nào? | Vẫn cần người dùng quyết định |
+| Component | How much EDAS helps | Still requires user decisions |
 |---|---|---|
-| ECS VM / ACK cluster | Chọn, import và quản lý ứng dụng chạy trên đó | Kích cỡ compute, region/zone, node lifecycle, chi phí hạ tầng |
-| VPC/vSwitch/Security Group | Tích hợp với network tài nguyên | CIDR, route, inbound/outbound access, NAT và cô lập |
-| RDS/Redis/OSS | Ứng dụng gọi các dịch vụ này | Schema, credentials, backup, latency, permissions |
-| ACR registry | Có thể dùng để triển khai image trên ACK | Image provenance, pull credentials, digest, scan |
-| CI/CD | Có API/console/plugins/luồng tích hợp | Build/test/security gates/rollback policy |
-| Service discovery và config | Cung cấp hoặc kết nối cơ chế governance | Quy hoạch namespace, registry/config service và version |
-| Observability | Tích hợp ARMS, SLS, event center | SLO, tracing, log retention, alerts, phản ứng sự cố |
-| Cluster security | Cung cấp mô hình quyền quản trị ứng dụng | RAM least privilege, Kubernetes RBAC, secret/key management |
+| ECS VM / ACK cluster | Selects, imports, and manages apps running atop them | Compute sizing, region/zone, node lifecycle, infrastructure billing |
+| VPC/vSwitch/Security Group | Integrates with resource networking | CIDRs, routes, inbound/outbound rules, NAT, isolation |
+| RDS/Redis/OSS | Apps consume these services | Schemas, credentials, backups, latency, permissions |
+| ACR registry | Used for image deployments on ACK | Image provenance, pull credentials, digests, scans |
+| CI/CD | Offers APIs/console/plugins/integration flows | Build/test/security gates/rollback policies |
+| Service discovery and config | Provides or integrates governance mechanisms | Namespace planning, registry/config services, versioning |
+| Observability | Integrates ARMS, SLS, event center | SLOs, tracing, log retention, alerts, incident response |
+| Cluster security | Provides application-level management roles | Least-privilege RAM, Kubernetes RBAC, secret/key management |
 
-**Điểm then chốt:** **EDAS không phải “serverless compute” chỉ vì nó nằm trong chương Serverless.** Nếu ứng dụng EDAS chạy trên ECS, bạn vẫn trả tiền và quản trị máy ECS; nếu ứng dụng chạy trên ACK, vẫn cần hiểu cluster, Pod và tài nguyên underlying. **SAE** mới là lựa chọn quản lý ứng dụng với runtime và autoscaling được trừu tượng hóa ở mức serverless.
+**Core point:** **EDAS is not "serverless compute" merely because it sits in the Serverless chapter.** If EDAS apps run on ECS, you still pay for and manage ECS machines; if on ACK, you still must understand clusters, Pods, and underlying nodes. **SAE** is the platform that abstracts runtime and autoscaling to a serverless application tier.
 
-### 2.2. Các năng lực chính của EDAS
+### 2.2. Core EDAS Capabilities
 
-- **Application lifecycle:** tạo, deploy, cập nhật, restart, scale, rollback và xóa ứng dụng.
-- **Microservice governance:** service discovery, query, service authentication, traffic routing, canary/phased release, throttling, degradation, outlier ejection, graceful shutdown theo framework/tier hỗ trợ.
-- **Environment isolation:** microservice namespaces tách dev, staging, production hoặc nhóm ứng dụng.
-- **Operation visibility:** application overview, change records, events, logs, metrics và distributed tracing qua các tích hợp.
-- **Deployment environments:** ECS cluster, ACK Kubernetes cluster, một số Kubernetes/hybrid environments được đăng ký và nhập đúng quy trình.
-- **Java-centric productivity:** hỗ trợ Spring Cloud, Dubbo và High-speed Service Framework (HSF); trên ACK có thể hỗ trợ cả Node.js, Go, Python qua container/service mesh.
+- **Application lifecycle:** create, deploy, update, restart, scale, roll back, and delete applications.
+- **Microservice governance:** service discovery, querying, service authentication, traffic routing, canary/phased releases, throttling, degradation, outlier ejection, and graceful shutdown per supported frameworks/tiers.
+- **Environment isolation:** microservice namespaces separating dev, staging, production, or app groups.
+- **Operational visibility:** application overviews, change records, events, logs, metrics, and distributed tracing via integrations.
+- **Deployment environments:** ECS clusters, ACK Kubernetes clusters, and properly registered/imported Kubernetes/hybrid environments.
+- **Java-centric productivity:** supports Spring Cloud, Dubbo, and High-speed Service Framework (HSF); on ACK, also supports Node.js, Go, and Python via containers/service mesh.
 
-**Không có nghĩa mọi tính năng đều miễn phí hoặc hỗ trợ mọi framework như nhau**: một số tính năng phụ thuộc edition, Java agent/service mesh, loại cluster, version SDK, trạng thái các dịch vụ liên quan và gói ARMS/MSE được dùng.
+**Not every feature is free or uniform across all frameworks**: capabilities depend on edition, Java agents/service meshes, cluster types, SDK versions, integrated service states, and active ARMS/MSE plans.
 
-## 3. Các khái niệm cần phân biệt trước khi lựa chọn
+## 3. Terms to Distinguish Before Choosing
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Application** | Đơn vị ứng dụng được EDAS quản lý | order-service |
-| **Application instance** | Bản chạy của ứng dụng | 1 ECS có ứng dụng, hoặc 1 Pod trong ACK |
-| **Microservice namespace** | Phạm vi cô lập môi trường/quản lý dịch vụ trong EDAS | shop-prod, shop-staging |
-| **EDAS ECS cluster** | Nhóm ECS instances phục vụ runtime EDAS | Cụm VM cho Java JAR |
-| **EDAS Kubernetes cluster** | ACK/K8s cluster đã được import vào EDAS | ACK prod cluster |
-| **Kubernetes namespace** | Phân vùng tài nguyên K8s | commerce-prod |
-| **Service registry** | Nơi provider đăng ký endpoint và consumer tìm service | MSE Nacos, framework registry thích hợp |
-| **Application configuration** | Tham số môi trường/feature flags/service dependencies | JDBC URL, timeouts, giới hạn retry |
-| **Release strategy** | Cách phiên bản mới thay thế phiên bản cũ | Canary, phased, at-a-time |
-| **ARMS** | Application Real-Time Monitoring Service | Traces, latency, errors, alert |
-| **MSE** | Microservices Engine, Nacos và service governance components | Registry/config, API Gateway khi được chọn |
-| **SAE** | Serverless App Engine, dịch vụ hosting ứng dụng không cần tự quản cluster | Spring Cloud API auto-scale |
+| **Application** | Application unit managed by EDAS | order-service |
+| **Application instance** | Running instance of an app | 1 ECS running the app, or 1 Pod in ACK |
+| **Microservice namespace** | Logical environment/service-governance isolation scope in EDAS | shop-prod, shop-staging |
+| **EDAS ECS cluster** | Group of ECS instances serving EDAS runtime | VM cluster for Java JARs |
+| **EDAS Kubernetes cluster** | ACK/K8s cluster imported into EDAS | ACK prod cluster |
+| **Kubernetes namespace** | Resource partition inside K8s | commerce-prod |
+| **Service registry** | Store where providers register endpoints and consumers discover them | MSE Nacos, compatible framework registries |
+| **Application configuration** | Environment params/feature flags/service settings | JDBC URLs, timeouts, retry limits |
+| **Release strategy** | How a new version replaces an old one | Canary, phased, at-a-time |
+| **ARMS** | Application Real-Time Monitoring Service | Traces, latency, errors, alerts |
+| **MSE** | Microservices Engine, Nacos, and governance components | Registry/config, API Gateway when selected |
+| **SAE** | Serverless App Engine, app hosting without managing clusters | Auto-scaling Spring Cloud APIs |
 
-### 3.1. Namespace EDAS khác Kubernetes namespace
+### 3.1. EDAS Namespace vs. Kubernetes Namespace
 
-Hai khái niệm tên giống nhau nhưng mục đích và API khác nhau:
+Despite similar names, their purposes and APIs differ:
 
-- **EDAS microservice namespace** cô lập phạm vi quản trị dịch vụ và config/service discovery theo cơ chế EDAS.
-- **Kubernetes namespace** phân tách các resources như Pods, Secrets, Services và ConfigMaps trong một ACK cluster.
-- **ACR namespace** nhóm repositories chứa container images và có quyền truy cập riêng.
+- **EDAS microservice namespace** isolates service governance, discovery, and config management within EDAS.
+- **Kubernetes namespace** separates K8s resources like Pods, Secrets, Services, and ConfigMaps inside an ACK cluster.
+- **ACR namespace** groups container image repositories with separate access permissions.
 
-Một EDAS application có thể được gán microservice namespace **prod**, chạy trong ACK Kubernetes namespace **commerce-prod**, dùng image từ ACR namespace **shop**. **Không tự suy ra** ba namespace phải trùng tên hoặc tự tạo cho nhau quyền RAM/Kubernetes.
+An EDAS app can sit in microservice namespace **prod**, run inside ACK Kubernetes namespace **commerce-prod**, and pull images from ACR namespace **shop**. **Never assume** the three namespaces must match names or grant each other RAM/Kubernetes permissions automatically.
 
-### 3.2. ECS EDAS và Kubernetes EDAS
+### 3.2. ECS EDAS vs. Kubernetes EDAS
 
-Theo tài liệu sản phẩm:
+Per product documentation:
 
-- Trên **ECS cluster**, mỗi ECS instance chạy **một EDAS application instance**. Đây là cách triển khai phù hợp Java JAR/WAR và nhóm đang quen vận hành VM.
-- Trên **Kubernetes cluster**, mỗi Pod là một **application instance** được EDAS quản lý; nhiều Pods có thể chạy trên một ECS node. K8s hỗ trợ deployment bằng JAR/WAR hoặc OCI image tùy runtime.
-- Trên **Kubernetes**, EDAS có thể quản lý ứng dụng đa ngôn ngữ qua service mesh theo tính năng đang hỗ trợ, trong khi mô hình **ECS cluster chủ yếu cho Java microservices**.
-- **Swarm cluster** của EDAS đang được loại bỏ dần và không dành cho khách hàng bắt đầu mới. Không chọn Docker Swarm trên EDAS để triển khai một sản phẩm mới.
+- On an **ECS cluster**, each ECS instance runs **one EDAS application instance**. This fits Java JAR/WAR apps and VM-oriented teams.
+- On a **Kubernetes cluster**, each Pod is one **application instance** managed by EDAS; multiple Pods share one ECS node. K8s supports JAR/WAR or OCI images per runtime.
+- On **Kubernetes**, EDAS supports polyglot apps via service mesh where supported, whereas the **ECS cluster model primarily targets Java microservices**.
+- EDAS **Swarm clusters** have been phased out and are not for new adoption. Never start a new project on EDAS Docker Swarm.
 
-Hệ quả: với **30 Pods EDAS chạy trên 5 ECS worker nodes**, số application instances để tính phí PaaS có thể là **30**, không phải 5. Với **30 ECS instances chạy ứng dụng EDAS**, là **30 application instances**, ngoài chi phí máy.
+Billing implication: with **30 EDAS Pods running across 5 ECS worker nodes**, the PaaS billable application instance count can be **30**, not 5. With **30 ECS instances running EDAS apps**, it is **30 application instances**, on top of VM costs.
 
-## 4. So sánh EDAS, SAE, ACK, ECS, Function Compute và MSE
+## 4. Comparing EDAS, SAE, ACK, ECS, Function Compute, and MSE
 
-Bảng này chọn **nền tảng quản lý/triển khai**, không phải bảng so sánh thông số phần cứng:
+This table compares **management/deployment platforms**, not raw hardware specs:
 
-| Nền tảng | Nhóm workload phù hợp | Quản lý compute | Đặc điểm cần cân nhắc |
+| Platform | Best-fit workloads | Compute management | Key trade-offs |
 |---|---|---|---|
-| **EDAS trên ECS** | Java legacy, Spring Cloud/Dubbo/HSF cần governance và release | Team vẫn quản ECS capacity | PaaS theo instance + phí VM; quen với JAR/WAR |
-| **EDAS trên ACK** | Java/polyglot apps cần EDAS governance trên Kubernetes đã có | Team quản hoặc dùng managed ACK/node pools | EDAS + ACK + node/Pod costs; cần phối hợp hai control planes |
-| **SAE (Serverless App Engine)** | Web/API/microservices muốn ít quản hạ tầng, autoscale nhanh | Runtime do cloud quản | Theo application instances/resources; kiểm tra edition, min replicas và feature |
-| **ACK Kubernetes trực tiếp** | Team Kubernetes mạnh, Helm/GitOps/operator/network policy chuyên sâu | Team quản cluster/node pools hoặc chọn serverless compute | Linh hoạt, nhiều trách nhiệm platform |
-| **ECS tự quản** | VM-based apps, OS access, middleware đặc thù | Team quản VM/OS, deploy, patch, monitor | Toàn quyền nhưng O&M nặng |
-| **Function Compute** | Event-driven, request handlers, tác vụ ngắn/không thường xuyên | Cloud quản theo function | Giới hạn duration/concurrency/network; không mặc định phù hợp monolith dài hạn |
-| **MSE (Microservices Engine)** | Service registry/config/governance/API gateway | Quản lý từng năng lực middleware | **Không phải hệ thống chạy toàn bộ ứng dụng** thay EDAS/SAE/ACK |
-| **Serverless/container compute (ACS/ECI)** | Pod-based batch/burst, chạy Kubernetes without dedicated nodes | Cloud quản runtime Pod | Vẫn cần orchestration/traffic/application lifecycle phù hợp |
+| **EDAS on ECS** | Legacy Java, Spring Cloud/Dubbo/HSF needing governance and releases | Team manages ECS capacity | Per-instance PaaS + VM costs; familiar JAR/WAR workflow |
+| **EDAS on ACK** | Java/polyglot apps wanting EDAS governance on existing Kubernetes | Team manages or uses managed ACK/node pools | EDAS + ACK + node/Pod costs; two control planes to coordinate |
+| **SAE (Serverless App Engine)** | Web/APIs/microservices wanting low infra ops and fast autoscaling | Cloud manages runtime | App instances/resource billing; check edition, min replicas, feature support |
+| **Direct ACK Kubernetes** | Strong K8s teams using Helm/GitOps/operators/network policies | Team manages clusters/node pools or serverless compute | Maximum flexibility, higher platform responsibility |
+| **Self-managed ECS** | VM-based apps, OS access, custom middleware | Team manages VM/OS, deploys, patches, monitoring | Full control, heavy O&M |
+| **Function Compute** | Event-driven handlers, short/infrequent tasks | Cloud manages per function | Duration/concurrency/network limits; poor fit for long-lived monoliths |
+| **MSE (Microservices Engine)** | Service registry/config/governance/API gateway | Managed middleware components | **Not an application hosting runtime** replacing EDAS/SAE/ACK |
+| **Serverless container compute (ACS/ECI)** | Pod-based batch/burst, K8s without dedicated nodes | Cloud manages Pod runtime | Still needs orchestration/traffic/app lifecycle tooling |
 
-### 4.1. Chọn EDAS thay SAE khi nào?
+### 4.1. When to Choose EDAS Over SAE?
 
-**EDAS có lợi** khi:
+**EDAS shines** when:
 
-- Đã đầu tư vào **Spring Cloud/Dubbo/HSF** và muốn quản trị tập trung trên **ECS/ACK/hybrid** có sẵn.
-- Có tiêu chuẩn enterprise về **canary, phased release, change records, service governance** và cần dùng cùng mô hình qua nhiều cluster.
-- Muốn **giữ quyền quyết định ECS/ACK runtime**, network topology, node pools, middleware và cách cấp compute.
-- Đội có quy trình vận hành hạ tầng riêng và muốn **tăng tính thống nhất ở lớp application PaaS** mà không đổi hết runtime.
+- Heavily invested in **Spring Cloud/Dubbo/HSF** and wanting unified governance across existing **ECS/ACK/hybrid** fleets.
+- Enterprise standards mandate unified **canary, phased releases, change records, and service governance** across clusters.
+- You want **direct control over ECS/ACK runtimes**, network topologies, node pools, middleware, and compute provisioning.
+- You already have an infrastructure team wanting **stronger PaaS governance** without abandoning current runtimes.
 
-**SAE có lợi** khi:
+**SAE shines** when:
 
-- Muốn deploy **JAR/WAR/image** nhưng **không muốn trực tiếp quản lý ECS node pool hoặc Kubernetes cluster**.
-- Ứng dụng stateless, cần autoscale theo CPU/QPS/latency hoặc lịch, tải biến động lớn.
-- Nhóm phát triển nhỏ, chi phí platform engineering cao so với quản một ứng dụng.
-- Chấp nhận các giới hạn của SAE đối với networking, runtime, instance sizing, scale policies và integrations.
+- You want to deploy **JAR/WAR/images** **without managing ECS node pools or Kubernetes clusters**.
+- Apps are stateless, traffic fluctuates widely, and CPU/QPS/latency/scheduled autoscaling fits well.
+- The team is small and platform engineering overhead is high relative to app size.
+- SAE's networking, runtime, sizing, scaling, and integration limits fit the app.
 
-**Không giả định EDAS và SAE miễn phí giống nhau**. EDAS có phí quản lý theo application instances và hạ tầng tính riêng; SAE có bảng giá theo compute/runtime/edition của SAE, không phải phí EDAS áp dụng cho một ứng dụng đang ở SAE.
+**Never assume EDAS and SAE cost the same.** EDAS charges management fees per application instance on top of underlying infrastructure; SAE bills per SAE's compute/runtime/edition model, not EDAS's instance fee.
 
-### 4.2. EDAS so với tự cài MSE/Nacos trên ACK
+### 4.2. EDAS vs. Self-Assembled MSE/Nacos on ACK
 
-Một kiến trúc có thể dùng **ACK + MSE Nacos + ARMS + GitOps** để đạt nhiều năng lực tương tự EDAS; nhưng platform team phải tích hợp lifecycle, RBAC, release strategy, monitoring, trace và incident workflow riêng. **EDAS** đem đến một trải nghiệm quản lý ứng dụng thống nhất, song có thể làm đội phụ thuộc thêm vào API/console/quy tắc EDAS.
+An architecture can combine **ACK + MSE Nacos + ARMS + GitOps** for similar capabilities, yet the platform team must wire lifecycles, RBAC, release strategies, monitoring, tracing, and incident workflows manually. **EDAS** delivers an integrated app-management experience, at the cost of coupling workflows to EDAS APIs/console/conventions.
 
-Câu hỏi quyết định: chi phí license/instance EDAS có nhỏ hơn **công vận hành, rủi ro triển khai và chi phí tích hợp** của nền tảng tự xây không? Trả lời bằng các kịch bản deploy, rollback, incident và cost, không chỉ danh sách feature.
+Deciding question: does the EDAS license/instance cost beat the **engineering effort, integration risk, and operational overhead** of a DIY platform? Answer with concrete deploy, rollback, incident, and cost scenarios—not feature checklists alone.
 
-## 5. Ma trận lựa chọn nhanh theo bối cảnh doanh nghiệp
+## 5. Quick Selection Matrix by Enterprise Scenario
 
-| Tình huống | Hướng nên thử nghiệm | Vì sao |
+| Scenario | Starting option to evaluate | Why |
 |---|---|---|
-| 5 Spring Boot services chạy JAR trên ECS, cần đổi bản theo batch | **EDAS trên ECS** | Giảm SSH/script release; quản trị Java microservices |
-| 60 services đã chạy ACK, team biết Kubernetes và có GitOps | **ACK trực tiếp** hoặc **EDAS trên ACK** | So năng lực governance, bảo trì và phí instance |
-| 3 Spring Cloud APIs tăng tải theo giờ, không có đội vận hành K8s | **SAE** | Runtime managed và autoscaling |
-| Dịch vụ HSF truyền thống cần roadmap cloud, chưa chuyển container | **EDAS trên ECS** | Hỗ trợ runtime Java tương ứng |
-| 1 webhook chuyển object OSS thành thumbnail | **Function Compute** hoặc **SAE/ECI Job** | Mô hình event-driven, không cần VM 24/7 |
-| Công ty cần dùng Nacos cho app trên ECS/ACK/SAE | **MSE Nacos** kết hợp runtime thích hợp | Registry/config độc lập với hosting |
-| Python/Go/Node.js container có governance và service mesh | **ACK/EDAS K8s** nếu tính năng phù hợp | Phải kiểm tra mesh, admission và network |
-| Monolith cần root/OS-specific daemon trên VM | **ECS tự quản** hoặc **EDAS ECS** nếu runtime tương thích | Giữ khả năng truy cập host |
-| 1000 Pods batch ngắn từ queue, không cần service discovery | **ACK Jobs/ACS/ECI** hơn là EDAS theo mọi Pod | Tránh overhead quản lý ứng dụng không cần thiết |
+| 5 Spring Boot JAR services on ECS needing batched rollouts | **EDAS on ECS** | Replaces SSH/script deploys; Java microservice governance |
+| 60 services on ACK with K8s-skilled team and GitOps | **Direct ACK** or **EDAS on ACK** | Weigh governance gains against control-plane overlap and instance fees |
+| 3 Spring Cloud APIs spiking by hour, no K8s ops team | **SAE** | Managed runtime and autoscaling |
+| Legacy HSF services migrating to cloud, not yet containerized | **EDAS on ECS** | Supports matching Java runtime |
+| 1 webhook resizing OSS objects into thumbnails | **Function Compute** or **SAE/ECI Job** | Event-driven, avoids 24/7 VMs |
+| Company needs Nacos across ECS/ACK/SAE apps | **MSE Nacos** paired with chosen runtime | Registry/config decoupled from hosting |
+| Node.js/Python/Go containers needing governance and mesh | **ACK/EDAS K8s** if features match | Verify mesh, admission, and network costs |
+| Monolith needing root/OS-specific host daemons | **Self-managed ECS** or **EDAS ECS** if runtime fits | Keeps host-level access |
+| 1,000 short queue-driven batch Pods needing no discovery | **ACK Jobs/ACS/ECI** over EDAS per Pod | Avoids unneeded per-instance PaaS overhead |
 
-**Lưu ý:** mọi hướng đề xuất là **điểm bắt đầu kiểm chứng**; cần xem account/region, gói sản phẩm, framework/version và chính sách bảo mật trước khi chốt.
-## 6. EDAS Standard, Professional và Platinum: chọn đúng edition
+**Note:** Every recommendation is a **starting hypothesis**; verify account/region, plan availability, framework/version compatibility, and security policies before committing.
 
-Theo tài liệu EDAS cập nhật tháng 03/2026, EDAS có **Standard Edition**, **Professional Edition** và **Platinum Edition**. Không có một bản “EDAS Enterprise miễn phí tất cả chức năng” chung cho mọi khách hàng.
+## 6. EDAS Standard, Professional, and Platinum: Choosing the Right Edition
 
-| Khía cạnh | Standard | Professional | Platinum |
+Per EDAS documentation updated March 2026, EDAS offers **Standard Edition**, **Professional Edition**, and **Platinum Edition**. There is no universal "free all-features EDAS Enterprise" tier.
+
+| Aspect | Standard | Professional | Platinum |
 |---|---|---|---|
-| Định vị | Năng lực quản lý microservices tiêu chuẩn | Microservice traffic management/advanced operations | Năng lực Professional và hỗ trợ VIP theo gói |
-| Thanh toán | **Pay-as-you-go hoặc subscription** | **Chỉ subscription** | **Chỉ subscription** |
-| Framework | Hỗ trợ theo ma trận framework | Năng lực chuyên sâu hơn cho Spring Cloud/Dubbo/HSF | Theo chính sách edition/feature |
-| Release/governance | Có các năng lực cơ bản theo edition | Nhiều chính sách canary, traffic và capacity tinh chỉnh | Cần kiểm tra chính xác entitlement |
-| Hỗ trợ sản phẩm | Theo gói dịch vụ | Theo gói | VIP support theo điều kiện |
-| Có chạy ứng dụng thay ECS/ACK? | **Không** | **Không** | **Không** |
-| Cách chọn | Sandbox, ứng dụng đơn giản, giới hạn ngân sách | Production nhiều microservices cần governance mạnh | Tổ chức cần hỗ trợ/hợp đồng nâng cao |
+| Positioning | Standard microservice management | Advanced microservice traffic/operations | Professional features + VIP support per package |
+| Billing | **Pay-as-you-go or subscription** | **Subscription only** | **Subscription only** |
+| Frameworks | Per framework support matrix | Deeper capabilities for Spring Cloud/Dubbo/HSF | Per edition/feature policy |
+| Release/governance | Core edition capabilities | Fine-grained canary, traffic, and capacity controls | Verify exact entitlements |
+| Product support | Per service tier | Per service tier | VIP support under terms |
+| Replaces ECS/ACK compute? | **No** | **No** | **No** |
+| When to pick | Sandboxes, simple apps, tight budgets | Multi-microservice production needing deep governance | Enterprises needing advanced contracts/support |
 
-**Không tự khẳng định một feature cụ thể chỉ có ở edition nào** nếu chưa xem bản cập nhật mục **Product series/Edtions** của EDAS. Một số chức năng được cung cấp qua **ARMS, AHAS, SchedulerX, MSE hoặc ASM** có điều kiện bật và phí riêng.
+**Never assume which edition holds a specific feature** without checking current **Product series/Editions** docs. Several features integrate via **ARMS, AHAS, SchedulerX, MSE, or ASM**, carrying separate activation and billing terms.
 
-### 6.1. Phí theo application instance không phải theo application name
+### 6.1. Billed by Application Instance, Not Application Name
 
-EDAS tính phí quản lý theo **số application instances**:
+EDAS bills management fees by **application instance count**:
 
-- **ECS EDAS:** một ECS instance đang chứa ứng dụng = một application instance; mô hình ECS EDAS quy định một ứng dụng trên mỗi ECS instance.
-- **Kubernetes EDAS:** một Pod của ứng dụng = một application instance; nhiều Pods trên một ECS node vẫn tạo nhiều application instances.
-- **Pay-as-you-go Standard:** tính theo **số instance cao nhất đang chạy trong ngày**, không cộng mỗi lần restart một instance mới.
-- **Subscription:** trả trước cho hạn mức application instances; số instance vượt gói có thể phát sinh phí pay-as-you-go theo điều kiện hợp đồng.
-- **Tài nguyên nền** như ECS, ACK, ALB/CLB, EIP, NAT, RDS, OSS, registry, logging và ARMS được tính **riêng**.
+- **ECS EDAS:** one ECS instance running an app = one application instance; the ECS EDAS model runs one app per ECS instance.
+- **Kubernetes EDAS:** one app Pod = one application instance; multiple Pods on one ECS node count as multiple application instances.
+- **Pay-as-you-go Standard:** bills by the **peak concurrent instances running during the day**, not adding every restart as a new instance.
+- **Subscription:** prepays for an application instance quota; overages can incur pay-as-you-go charges per contract terms.
+- **Underlying infrastructure**—ECS, ACK, ALB/CLB, EIP, NAT, RDS, OSS, registries, logs, ARMS—is billed **separately**.
 
-Một ứng dụng tên **order-service** có **10 Pod replicas** không phải là “một application được tính một phí duy nhất”. Việc HPA tăng từ 10 lên 100 Pods trong vài giờ có thể làm **đỉnh ngày** tăng lên 100 instances và ảnh hưởng PaaS bill cả ngày.
+An application named **order-service** with **10 Pod replicas** is not "one app paying one fee." If HPA bursts from 10 to 100 Pods for a few hours, the **daily peak** hits 100 instances and bills the PaaS tier accordingly for that day.
 
-### 6.2. Ví dụ tính phí Standard Pay-as-you-go
+### 6.2. Standard Pay-as-You-Go Pricing Example
 
-Tài liệu tháng 03/2026 mô tả một chương trình khuyến mại: **5 application instances đầu tiên miễn phí** trong Standard pay-as-you-go, phần vượt mức này được niêm yết **0,31 USD/application instance/ngày** tại thời điểm tài liệu. **Chương trình khuyến mại, giá và điều kiện có thể thay đổi**, nên không dùng con số đó thay bảng giá lúc đặt mua.
+March 2026 docs describe a promotional tier where the **first 5 application instances are free** in Standard pay-as-you-go, with excess billed at **0.31 USD/application instance/day** at doc time. **Promotions, rates, and terms change**, so never treat those numbers as a live quote at purchase time.
 
-Giả sử theo mức giá minh họa trên, một ngày có:
+Using those illustrative rates for one day:
 
-| Kịch bản | Đỉnh replicas/ngày | Số instances tính tiền theo khuyến mại | EDAS management phí ước tính |
+| Scenario | Daily peak replicas | Billable instances after promo | Estimated EDAS management fee |
 |---|---:|---:|---:|
 | Dev sandbox | 3 | 0 | 0 USD |
-| API thường ngày | 8 | 3 | 0,93 USD/ngày |
-| Flash sale | 50 | 45 | 13,95 USD/ngày |
-| Flash sale chỉ 20 phút, sau giảm xuống 8 | 50 | 45 | 13,95 USD/ngày |
+| Regular API | 8 | 3 | 0.93 USD/day |
+| Flash sale | 50 | 45 | 13.95 USD/day |
+| Flash sale lasting 20 min, then dropping to 8 | 50 | 45 | 13.95 USD/day |
 
-Đây chỉ là **ví dụ phép tính phí quản lý EDAS**, **không phải chi phí toàn hệ thống**. Nếu chạy 50 Pods trên ACK, vẫn trả phí compute và dịch vụ phụ trợ theo thực tế. Việc scale down ngay sau đỉnh tải làm giảm compute cho thời gian sau, nhưng **không đảo ngược peak application instance count đã ghi nhận cho ngày đó** trong mô hình billing này.
+This is an **EDAS management fee illustration only**, **not total system cost**. Running 50 Pods on ACK still incurs compute and supporting service fees. Scaling back down right after the peak cuts subsequent compute usage, yet **does not undo the daily peak application instance count already recorded** under this billing rule.
 
-### 6.3. Khi Stop khác Delete
+### 6.3. When Stop Differs from Delete
 
-Theo hướng dẫn billing EDAS:
+Per EDAS billing guides:
 
-- Một ECS đã Stop trong ECS cluster **có thể vẫn phát sinh EDAS management fee nếu chưa hết hạn và chưa được xóa khỏi cluster**, dù compute/billing của ECS có thể áp dụng stop mode riêng.
-- Ứng dụng ECS đã tạo nhưng **không có ECS instance** có thể không tạo EDAS instance fee theo điều kiện.
-- Để **dừng phí PaaS pay-as-you-go cho ứng dụng**, tài liệu hướng dẫn **xóa application**; việc này khác dừng app tạm thời và phải có backup/rollback data plan.
-- Xóa EDAS application không tự động xóa mọi resource phụ trợ như ALB, RDS, VPC, OSS, snapshot, log hoặc image.
+- A stopped ECS inside an ECS cluster **can still incur EDAS management fees if unexpired and not removed from the cluster**, even if ECS applies its own stop billing mode.
+- A created ECS app with **zero ECS instances** may incur zero EDAS instance fees under policy terms.
+- To **stop pay-as-you-go PaaS fees for an app**, docs instruct **deleting the application**; this differs from temporarily stopping it and requires a backup/rollback data plan.
+- Deleting an EDAS app does not automatically remove supporting resources like ALB, RDS, VPC, OSS, snapshots, logs, or images.
 
-**Đừng xóa ứng dụng production chỉ để thử xem hóa đơn có giảm hay không.** Cần xem lịch sử hóa đơn, instance counts, quyền rollback và ảnh hưởng dependency.
+**Never delete a production application just to test if the bill drops.** Inspect billing history, instance counts, rollback rights, and dependencies first.
 
-## 7. Kiến trúc tham chiếu cho doanh nghiệp dùng EDAS
+## 7. Enterprise Reference Architecture Using EDAS
 
-Giả sử một nền tảng bán hàng có **shop-api**, **order-service**, **inventory-service** và **notification-worker**. Một phương án triển khai:
+Suppose an e-commerce platform runs **shop-api**, **order-service**, **inventory-service**, and **notification-worker**:
 
 ~~~mermaid
 flowchart TB
@@ -239,17 +240,17 @@ flowchart TB
     OBS -.-> WORK
 ~~~
 
-Ở kiến trúc này:
+In this architecture:
 
-1. **ACK/ECS là data plane** thực thi ứng dụng; EDAS quản lý lifecycle và governance.
-2. **VPC** cô lập traffic nội bộ, điều phối Security Groups/route cho RDS, MSE, OSS, ACR và Load Balancer.
-3. **MSE Nacos** cung cấp registry/config theo cấu hình, không phải một database cho dữ liệu giao dịch.
-4. **RDS/OSS** giữ dữ liệu bền vững; ứng dụng được thiết kế stateless để tăng/giảm instances không làm mất đơn hàng.
-5. **Message Queue** tách job gửi email/notification khỏi request HTTP, hỗ trợ retry và idempotency.
-6. **ARMS/SLS/CloudMonitor** cung cấp tín hiệu hoạt động, nhưng đội vận hành vẫn cần đặt SLO, alert và quy trình incident.
-7. **RAM/STS** quy định quyền platform, deploy, secret access và quyền của từng service tới tài nguyên cloud.
+1. **ACK/ECS is the data plane** running apps; EDAS manages lifecycles and governance.
+2. **VPC** isolates internal traffic and regulates Security Groups/routes for RDS, MSE, OSS, ACR, and Load Balancers.
+3. **MSE Nacos** handles registry/config as configured, not transactional business storage.
+4. **RDS/OSS** store durable state; apps stay stateless so scaling instances drops no orders.
+5. **Message Queues** decouple email/notification jobs from HTTP requests, enabling retries and idempotency.
+6. **ARMS/SLS/CloudMonitor** supply telemetry, while ops teams still define SLOs, alerts, and incident workflows.
+7. **RAM/STS** govern platform, deployment, secret access, and per-service cloud permissions.
 
-### 7.1. Tách các môi trường
+### 7.1. Separating Environments
 
 ~~~mermaid
 flowchart LR
@@ -261,80 +262,80 @@ flowchart LR
     OBS -->|Regressions| ROLLBACK["Rollback known-good version"]
 ~~~
 
-Tách **microservice namespaces, IAM permissions, VPC/sensitive resources** theo môi trường, không chỉ đặt nhãn “prod” trong tên app. Hạn chế cho dev credentials truy cập production RDS hoặc sửa EDAS prod app. Với ACK, còn cần phân chia **Kubernetes namespaces, ServiceAccounts và ResourceQuota**.
+Isolate **microservice namespaces, IAM permissions, and VPC/sensitive resources** per environment rather than just naming apps "prod." Prevent dev credentials from touching production RDS or editing EDAS prod apps. On ACK, also split **Kubernetes namespaces, ServiceAccounts, and ResourceQuotas**.
 
-### 7.2. EDAS và Service Mesh/MSE khác nhau ra sao?
+### 7.2. How Do EDAS and Service Mesh/MSE Differ?
 
-- **EDAS**: mặt phẳng quản trị ứng dụng, release, troubleshooting, policy ở mức microservices.
-- **MSE Nacos**: service discovery và centralized configuration, có thể phục vụ ứng dụng chạy ngoài EDAS.
-- **MSE Microservices Governance**: traffic/governance capabilities có thể được EDAS hoặc nền tảng khác tích hợp theo loại framework/gói.
-- **ASM (Alibaba Cloud Service Mesh)**: service mesh điều khiển traffic/services trong môi trường Kubernetes theo phiên bản được hỗ trợ.
-- **ARMS**: application monitoring và tracing/diagnostics; không thay cho deployment manager.
+- **EDAS**: application management plane for lifecycles, releases, troubleshooting, and microservice policies.
+- **MSE Nacos**: service discovery and centralized configuration, usable by apps running outside EDAS too.
+- **MSE Microservices Governance**: traffic/governance capabilities integrated by EDAS or other platforms per framework/plan.
+- **ASM (Alibaba Cloud Service Mesh)**: Kubernetes service mesh managing traffic/services per supported versions.
+- **ARMS**: application performance monitoring and tracing/diagnostics; not a deployment manager.
 
-Cần phân biệt **tính năng tích hợp** với **tính năng được tính phí trong một SKU**: việc nhìn thấy menu Service Governance trong EDAS chưa đảm bảo tất cả policy/trace features đã được mua hoặc bật.
+Distinguish **UI-integrated features** from **licensed SKUs**: seeing a Service Governance menu in EDAS does not guarantee every policy/trace capability is licensed or enabled.
 
-## 8. Chuẩn bị EDAS: identity, VPC, runtime và ứng dụng
+## 8. Preparing EDAS: Identity, VPC, Runtime, and Applications
 
-### 8.1. Checklist preflight
+### 8.1. Preflight Checklist
 
-| Nhóm | Điều cần xác nhận | Lỗi nếu thiếu |
+| Area | What to confirm | Failure if missing |
 |---|---|---|
-| Account/billing | EDAS đã được activate, edition/billing/instance quota | Không tạo app hoặc vượt số instance đăng ký |
-| RAM | EDAS service-linked roles, quyền import ACK/ECS, ACR/MSE nếu cần | 403 hoặc không thấy tài nguyên |
-| Region | EDAS/ACK/ECS, registry và RDS đặt hợp lý | Không import được cluster, tăng network latency |
-| VPC/vSwitch | CIDR, route, SG, NAT/OSS endpoint và available IPs | App không gọi RDS/Nacos/registry |
-| Runtime ECS | ECS instances, EDAS Agent, OS/JDK runtime hợp lệ | Deploy JAR/WAR thất bại |
-| Runtime ACK | ACK cluster đã chạy, kubeconfig/quyền platform, node pool | Pods Pending, không schedule |
-| Artifact | JAR/WAR/image đúng OS/Java/framework/version | CrashLoop hoặc thiếu class/runtime |
-| Service registry | MSE Nacos hoặc service discovery được chọn | Spring Cloud provider không đăng ký/consumer không thấy |
-| Config/Secret | Mật khẩu DB, timeouts, environment config | App khởi động lỗi hoặc lộ secret |
-| Monitoring | ARMS, SLS, events/alert policies | Không biết rollout làm tăng 5xx |
-| DR/rollback | Artifact trước đó, dữ liệu backup, migration policy | Không thể trở lại phiên bản ổn định |
+| Account/billing | EDAS activated, edition/billing/instance quota | Cannot create apps or exceeds registered instance limit |
+| RAM | EDAS service-linked roles, ACK/ECS import rights, ACR/MSE if needed | 403 errors or invisible resources |
+| Region | EDAS/ACK/ECS, registry, and RDS placed consistently | Cluster import fails; high cross-region latency |
+| VPC/vSwitch | CIDRs, routes, SGs, NAT/OSS endpoints, free IPs | Apps fail reaching RDS/Nacos/registries |
+| ECS runtime | ECS instances, EDAS Agent, compatible OS/JDK | JAR/WAR deploy fails |
+| ACK runtime | Running ACK cluster, kubeconfig/platform rights, node pools | Pods stuck Pending, unschedulable |
+| Artifacts | JAR/WAR/image matching OS/Java/framework/version | CrashLoops or missing classes/runtimes |
+| Service registry | MSE Nacos or chosen discovery service | Spring Cloud providers fail to register / consumers miss them |
+| Config/Secrets | DB passwords, timeouts, environment settings | Boot errors or secret leaks |
+| Monitoring | ARMS, SLS, event/alert policies | Blind to 5xx spikes during rollouts |
+| DR/rollback | Prior artifacts, data backups, migration policies | Unable to revert to a stable version |
 
-**Đừng cấp RAM FullAccess toàn account chỉ để deploy thành công lần đầu.** Dùng role theo chức năng, cấp quyền thử trong sandbox, sau đó thu hẹp theo resource/namespace/region thực tế.
+**Never grant account-wide RAM FullAccess just to get your first deploy green.** Use task-scoped roles, verify in sandbox, then tighten scopes by resource/namespace/region.
 
-### 8.2. Kích hoạt EDAS và phạm vi quyền
+### 8.2. Activating EDAS and Permission Scope
 
-Thông thường:
+Typical flow:
 
-1. Đăng nhập Alibaba Cloud bằng account đủ quyền và hoàn tất real-name verification nếu được yêu cầu.
-2. Mở **EDAS product/buy page**, chọn edition/phương thức thanh toán.
-3. Nếu đây là lần đầu, thực hiện **cloud resource access authorization** để EDAS được phép quản lý các cloud resources theo service role được cấp.
-4. Tạo hoặc kiểm tra **microservice namespace** như **shop-staging**.
-5. Xác minh RAM user triển khai có quyền EDAS/ACK/ACR cần thiết, không phải chủ tài khoản root.
-6. Xem các dịch vụ được EDAS tích hợp **ARMS, MSE, SchedulerX** có cần activate/mua riêng không.
+1. Sign in with an appropriately privileged Alibaba Cloud account and complete real-name verification if prompted.
+2. Open the **EDAS product/purchase page** and pick edition/payment mode.
+3. On first setup, complete **cloud resource access authorization** so EDAS receives its service role to manage linked cloud resources.
+4. Create or inspect **microservice namespaces** such as **shop-staging**.
+5. Confirm the deploying RAM user holds required EDAS/ACK/ACR permissions, avoiding the root account.
+6. Check whether integrated **ARMS, MSE, SchedulerX** services require separate activation/purchasing.
 
-Không “tự chữa lỗi” bằng cách cấp credential master vào container image hoặc đặt AccessKey trong file config.
+Never "fix errors" by baking master credentials into container images or pasting AccessKeys into config files.
 
-### 8.3. Cần tách ba loại credentials
+### 8.3. Separating Three Credential Types
 
-| Credential | Mục đích | Ai giữ? |
+| Credential | Purpose | Held by |
 |---|---|---|
-| RAM user/role cho EDAS admin/CI | Gọi API deploy, quản ứng dụng | CI platform/DevOps được cấp quyền |
-| Registry credentials ACR | Pull/push OCI image khi deploy ACK | CI hoặc ACK image pull identity/helper |
-| Application secrets | Gọi RDS/Redis/OSS, third-party APIs | Workload identity/secret manager/runtime |
+| RAM user/role for EDAS admin/CI | Call deploy APIs, manage apps | Authorized CI platform/DevOps |
+| ACR registry credentials | Pull/push OCI images on ACK | CI or ACK image-pull identity/helper |
+| Application secrets | Access RDS/Redis/OSS, third-party APIs | Workload identity/secret manager/runtime |
 
-Một lần triển khai thành công **không chứng minh ứng dụng được cấp quyền RDS/OSS đúng**; ứng dụng có thể Running mà readiness fail. Ngược lại, một Pod có quyền đọc OSS đúng nhưng không kéo được image vì ACR policy/network thì không thể khởi động.
+A green deploy **does not prove the app has valid RDS/OSS permissions**; the app can be Running yet fail readiness. Conversely, a Pod with valid OSS rights cannot even start if ACR policies/networking block image pulls.
 
-## 9. Quy hoạch framework và phiên bản trước khi triển khai
+## 9. Planning Frameworks and Versions Before Deploying
 
-| Framework/ứng dụng | EDAS trên ECS | EDAS trên ACK | Lưu ý |
+| Framework/app | EDAS on ECS | EDAS on ACK | Notes |
 |---|---|---|---|
-| **Spring Cloud** | JAR/WAR Java | JAR/WAR/image | Có thể dùng service discovery/config và microservice governance |
-| **Apache Dubbo** | JAR/WAR Java | JAR/WAR/image | Cần kiểm tra registry, protocol, Dubbo/JDK compatibility |
-| **HSF (Alibaba framework)** | HSF WAR/FatJar/runtime tương ứng | HSF EDAS-Container theo hỗ trợ | Ràng buộc Ali-Tomcat/Pandora/runtime; không áp canary giống Spring |
-| **Spring Boot REST không dùng microservices** | JAR/WAR Java | JAR/WAR/image | Có thể không cần EDAS governance, so sánh SAE/ACK |
-| **Node.js/Python/Go** | Không phải hướng ECS Java truyền thống | Container image + service mesh khi hỗ trợ | Cần xác nhận mesh/agent/limits và chi phí |
-| **Batch/Job không phục vụ HTTP** | Có thể dùng ECS app runtime nhưng cần workflow | ACK Job hoặc platform phù hợp | Không nhất thiết cần EDAS cho mỗi Job Pod |
+| **Spring Cloud** | Java JAR/WAR | JAR/WAR/image | Supports service discovery/config and microservice governance |
+| **Apache Dubbo** | Java JAR/WAR | JAR/WAR/image | Verify registry, protocol, and Dubbo/JDK compatibility |
+| **HSF (Alibaba framework)** | HSF WAR/FatJar/matching runtime | HSF EDAS-Container as supported | Bound to Ali-Tomcat/Pandora/runtime; canary differs from Spring |
+| **Plain Spring Boot REST (non-microservice)** | Java JAR/WAR | JAR/WAR/image | May not need EDAS governance; compare SAE/ACK |
+| **Node.js/Python/Go** | Not traditional ECS Java path | Container image + service mesh if supported | Verify mesh, agent limits, and fees |
+| **Non-HTTP Batch/Jobs** | Possible on ECS runtime with workflow | ACK Jobs or suited platform | Often avoids per-Pod EDAS overhead |
 
-Tài liệu EDAS đưa ra ma trận version Java/Dubbo/HSF/Nacos cụ thể. Ví dụ **OpenJDK 17 với Dubbo cũ** có thể không tương thích nếu framework/agent chưa hỗ trợ. **Không chọn JDK mới nhất theo mặc định** cho hệ thống legacy; kiểm tra compatibility matrix và chạy integration test.
+EDAS documentation publishes explicit Java/Dubbo/HSF/Nacos compatibility matrices. For example, **OpenJDK 17 with older Dubbo** may fail if the framework or agent lacks support. **Never pick the newest JDK blindly** for legacy systems; check the matrix and run integration tests.
 
-### 9.1. Giữ ứng dụng sẵn sàng khi container thay đổi
+### 9.1. Keeping Apps Available When Containers Cycle
 
-Trong Java/Spring Boot nên cân nhắc:
+In Java/Spring Boot, consider:
 
 ~~~properties
-# Ví dụ cho Spring Boot có Actuator, không chứa secrets.
+# Spring Boot Actuator example, containing no secrets.
 server.port=8080
 server.shutdown=graceful
 spring.lifecycle.timeout-per-shutdown-phase=30s
@@ -342,12 +343,13 @@ management.endpoint.health.probes.enabled=true
 management.endpoints.web.exposure.include=health,info
 ~~~
 
-Phải phối hợp **graceful shutdown timeout** với lifecycle hook/termination grace trong EDAS/ACK/SLB; nếu application stop trong 30 giây nhưng load balancer cắt kết nối ngay, vẫn có request lỗi. Với Dubbo, kiểm tra thời gian deregister/retry và quy trình drain trước khi thay instance.
-## 10. Triển khai EDAS trên ECS: Java JAR/WAR có quản lý vòng đời
+Align **graceful shutdown timeout** with EDAS/ACK/SLB lifecycle hooks and termination grace periods; if the app takes 30 seconds to drain yet the load balancer drops connections immediately, requests fail. With Dubbo, check deregistration timing, retries, and draining before replacing instances.
 
-Tình huống: doanh nghiệp đang chạy **order-service.jar** trên một nhóm ECS VM và không muốn triển khai toàn bộ Kubernetes ngay. EDAS có thể quản lý vòng đời Java service trên ECS cluster, nhưng **vẫn cần trả tiền và vận hành ECS instances** theo cấu hình đã duyệt.
+## 10. Deploying EDAS on ECS: Managed Lifecycle for Java JAR/WAR
 
-### 10.1. Quy trình tổng thể
+Scenario: an enterprise runs **order-service.jar** on ECS VMs and does not want full Kubernetes adoption yet. EDAS manages Java service lifecycles across ECS clusters, while **you still pay for and operate the underlying ECS instances**.
+
+### 10.1. Overall Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -360,41 +362,41 @@ sequenceDiagram
     DEV->>DEV: Build & test JAR/WAR
     DEV->>EDAS: Deploy application version
     EDAS->>ECS: Deploy package, start runtime
-    ECS->>REG: Register service (theo framework)
-    ECS->>ARM: Metrics, trace, application logs
+    ECS->>REG: Register service (per framework)
+    ECS->>ARM: Metrics, traces, application logs
     EDAS-->>DEV: Change record / deployment status
-    DEV->>ECS: Smoke test qua endpoint phù hợp
+    DEV->>ECS: Smoke test via authorized endpoint
 ~~~
 
-### 10.2. Các bước triển khai trên Console
+### 10.2. Console Deployment Steps
 
-1. Trong **ECS Console**, tạo VM thử nghiệm đúng region/VPC/vSwitch và Security Group. Chọn OS/JDK runtime tương thích.
-2. Trong **EDAS Console → Resource Management**, tạo hoặc chọn **microservice namespace** cho môi trường.
-3. Tạo **ECS cluster** hoặc chọn cluster hợp lệ, nhập ECS instances thuộc quyền sở hữu phù hợp.
-4. Cài/kiểm tra **EDAS Agent** và runtime theo tài liệu. Đảm bảo agent truy cập dịch vụ quản lý theo network đã cấu hình.
-5. Build JAR/WAR đã qua test, gắn version truy ra commit/build ID.
-6. Vào **Application Management → Applications**, tạo ứng dụng và chọn **ECS cluster**, framework/runtime (**Java, Tomcat, HSF-specific**), cluster, instances.
-7. Cấp JAR/WAR hoặc package URL an toàn; cấu hình port, JVM options, env, health và release settings.
-8. Deploy, theo dõi **Application Overview, Instances, Change Records và Logs**.
-9. Xác minh health, service registration, kết nối RDS/OSS và load balancer.
-10. Sau khi smoke test thành công mới cho traffic production; ghi release version, instance inventory và rollback target.
+1. In **ECS Console**, provision test VMs in the right region/VPC/vSwitch and Security Group with compatible OS/JDK runtimes.
+2. In **EDAS Console → Resource Management**, create or pick an environment **microservice namespace**.
+3. Create an **ECS cluster** or choose an eligible one and import owned ECS instances.
+4. Install/verify the **EDAS Agent** and runtime per docs, confirming network connectivity to EDAS management endpoints.
+5. Build a tested JAR/WAR tagged with commit/build ID.
+6. Go to **Application Management → Applications**, create an app picking **ECS cluster**, framework/runtime (**Java, Tomcat, HSF-specific**), cluster, and instances.
+7. Supply the JAR/WAR or secure package URL; set ports, JVM options, env vars, health checks, and release options.
+8. Deploy and watch **Application Overview, Instances, Change Records, and Logs**.
+9. Verify health, service registration, RDS/OSS links, and load balancer routing.
+10. Open production traffic only after smoke tests pass; record release version, instance inventory, and rollback target.
 
-**Không mặc định ECS EDAS zero downtime.** Nếu chỉ có một instance, restart/update có thể gián đoạn. Cần nhiều instances, phased release, health check và connection draining để hạn chế mất request.
+**Never assume ECS EDAS gives zero downtime automatically.** With a single instance, restarts/updates interrupt traffic. Use multiple instances, phased releases, health checks, and connection draining to prevent dropped requests.
 
-### 10.3. JAR, WAR và HSF runtime
+### 10.3. JAR, WAR, and HSF Runtimes
 
-- **Executable JAR:** thường cho Spring Boot embedded server hoặc Java worker.
-- **WAR:** khi ứng dụng cần servlet container/Tomcat tương thích.
-- **HSF:** có thể đòi **WAR/FatJar, Ali-Tomcat/Pandora hoặc EDAS-Container runtime** phù hợp.
-- **JDK 17/21:** phải kiểm tra compatibility matrix của Spring Cloud/Dubbo/HSF, Java agent và container.
+- **Executable JAR:** typical for embedded Spring Boot servers or Java workers.
+- **WAR:** when apps need an external servlet container/Tomcat.
+- **HSF:** may require **WAR/FatJar, Ali-Tomcat/Pandora, or matching EDAS-Container runtimes**.
+- **JDK 17/21:** verify compatibility matrices for Spring Cloud/Dubbo/HSF, Java agents, and containers.
 
-Không đổi tên JAR thành WAR rồi kỳ vọng ứng dụng tự chạy trong container khác. Package format, entrypoint, dependencies và runtime version là phần của thiết kế phát hành.
+Never rename a JAR to WAR expecting it to run in a different container. Package format, entrypoint, dependencies, and runtime version are part of release design.
 
-## 11. Triển khai EDAS trên ACK: JAR/WAR hoặc OCI image
+## 11. Deploying EDAS on ACK: JAR/WAR or OCI Images
 
-Với **ACK cluster** đã tồn tại, EDAS quản lý Kubernetes applications và cung cấp workflow release, governance, change records và quan sát ứng dụng.
+With an existing **ACK cluster**, EDAS manages Kubernetes apps and adds release workflows, governance, change records, and monitoring views.
 
-### 11.1. Mối quan hệ control plane
+### 11.1. Control-Plane Relationship
 
 ~~~mermaid
 flowchart LR
@@ -410,38 +412,38 @@ flowchart LR
     EDAS -. "ARMS/governance components" .-> ACK
 ~~~
 
-**ACK** quản Kubernetes API, namespaces, nodes, scheduling, Ingress/Services/CSI; **EDAS** quản application/release theo workflow riêng. Nếu Helm/GitOps cùng lúc trực tiếp thay Deployment do EDAS quản, có thể phát sinh **configuration drift và control-plane contention**. Phải quy định một **nguồn chuẩn** cho từng resource/field.
+**ACK** manages Kubernetes APIs, namespaces, nodes, scheduling, Ingress/Services/CSI; **EDAS** manages apps/releases via its own workflow. If Helm/GitOps simultaneously edits a Deployment managed by EDAS, **configuration drift and control-plane contention** occur. Designate a single **source of truth** per resource/field.
 
-### 11.2. Import ACK cluster vào EDAS
+### 11.2. Importing an ACK Cluster into EDAS
 
-1. Kiểm tra ACK Running, region, Kubernetes version, node capacity, VPC, RAM role.
-2. Trong **EDAS Console → Resource Management → Container Service Kubernetes Clusters**, chọn **Synchronize** rồi **Import** cluster phù hợp.
-3. Chọn **microservice namespace**, kiểm tra precheck, cấu hình service mesh nếu thực sự cần.
-4. Xem danh sách components được cài, quyền và chi phí; không import shared production cluster khi chưa được duyệt.
-5. Đợi cluster hiển thị Running/Imported trong EDAS.
-6. Kiểm tra ACK Console và danh sách add-ons để xác nhận cluster không phát sinh lỗi.
+1. Verify ACK is Running with valid region, Kubernetes version, node capacity, VPC, and RAM roles.
+2. In **EDAS Console → Resource Management → Container Service Kubernetes Clusters**, click **Synchronize** then **Import** the target cluster.
+3. Choose the **microservice namespace**, inspect prechecks, and enable service mesh only if genuinely needed.
+4. Review installed components, permissions, and billing; never import shared production clusters without approval.
+5. Wait until the cluster reports Running/Imported in EDAS.
+6. Check ACK Console and add-ons to confirm zero cluster errors.
 
-Theo hướng dẫn nhập cluster, EDAS có thể cài **ack-ahas-sentinel-pilot, ack-arms-pilot, ack-arms-prometheus**. Phải xác minh components thực sự được cài theo phiên bản và tác động tới memory/CPU, permissions, ARMS/SLS billing. **Import cluster không phải thao tác chỉ đọc**.
+Per cluster-import docs, EDAS may install **`ack-ahas-sentinel-pilot`**, **`ack-arms-pilot`**, and **`ack-arms-prometheus`**. Check exact components installed for your version along with memory/CPU overhead, permissions, and ARMS/SLS billing. **Cluster import is not a read-only action.**
 
-### 11.3. Tạo ứng dụng Java trên ACK EDAS
+### 11.3. Creating a Java Application on ACK EDAS
 
-1. Chọn **Application Management → Applications → Create Application**, đúng region và microservice namespace.
-2. Chọn **Kubernetes Cluster** và cluster đã import; chọn Kubernetes namespace ứng dụng.
-3. Chọn runtime **Java/Tomcat/EDAS-Container (HSF)** phù hợp framework/version.
-4. Chọn **JAR/WAR**: upload hoặc URL package; EDAS tạo/quản runtime container theo khả năng được hỗ trợ.
-5. Hoặc chọn **Container Image**: OCI image từ **ACR**, nhập đúng registry/repository/tag hoặc digest.
-6. Khai báo **Pods/replicas, CPU/memory, env, ports, probes, runtime args, time zone**, volumes và scheduling khi cần.
-7. Kiểm tra ACR credential, VPC network, IAM, service registry và rollout options.
-8. Deploy; theo dõi Pods trong ACK và application/change records trong EDAS.
-9. Smoke test tới RDS/OSS, service discovery và API frontend; ghi image digest/package version.
-10. Ghi rollback target và triển khai production qua pipeline được duyệt.
+1. Open **Application Management → Applications → Create Application** in the right region and microservice namespace.
+2. Choose **Kubernetes Cluster**, the imported cluster, and the target Kubernetes namespace.
+3. Select **Java/Tomcat/EDAS-Container (HSF)** runtime matching your framework/version.
+4. Choose **JAR/WAR**: upload or provide a package URL; EDAS builds/manages runtime containers as supported.
+5. Or choose **Container Image**: OCI image from **ACR**, entering registry/repository/tag or digest.
+6. Set **Pods/replicas, CPU/memory, env vars, ports, probes, runtime args, time zone**, volumes, and scheduling.
+7. Verify ACR pull credentials, VPC networking, IAM, service registry, and rollout settings.
+8. Deploy; watch Pods in ACK alongside app/change records in EDAS.
+9. Smoke-test RDS/OSS, service discovery, and frontend APIs; record image digest/package version.
+10. Record rollback target and promote to production through approved pipelines.
 
-Với **ACR Enterprise Edition** cần VPC access và giải pháp image pull như **aliyun-acr-credential-helper** hoặc phương án được hỗ trợ; CI push image thành công chưa chứng minh ACK có quyền pull.
+**ACR Enterprise Edition** requires VPC connectivity and image-pull helpers like **`aliyun-acr-credential-helper`** or supported auth; CI pushing an image does not guarantee ACK has pull permissions.
 
-### 11.4. Ví dụ Dockerfile Spring Boot
+### 11.4. Spring Boot Dockerfile Example
 
 ~~~dockerfile
-# Kiểm tra nguồn, digest, CVE và license trước khi dùng production.
+# Verify source, digest, CVEs, and licenses before production use.
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 COPY build/libs/order-service.jar app.jar
@@ -450,9 +452,9 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Nếu build Maven, artifact thường nằm ở **target/** thay vì **build/libs/**. Image phải tương thích JDK, hệ điều hành/CPU architecture, file permissions và health endpoints; **không đưa JDBC password/API keys vào Dockerfile hoặc layer**.
+In Maven builds, artifacts live under **`target/`** rather than **`build/libs/`**. Ensure images match JDK, OS/CPU architecture, file permissions, and health endpoints; **never put JDBC passwords or API keys in Dockerfiles or layers**.
 
-### 11.5. Kubernetes manifest để đọc hiểu kết quả, không quản song song
+### 11.5. Reference Kubernetes Manifest for Reading State, Not Co-Managing
 
 ~~~yaml
 apiVersion: apps/v1
@@ -489,24 +491,25 @@ spec:
             periodSeconds: 5
 ~~~
 
-Đây là **mẫu Kubernetes mang tính minh họa**, không phải YAML do EDAS xuất ra. Khi EDAS là đơn vị sở hữu application resources, sửa từ EDAS/API theo đúng ownership thay vì để GitOps controller và EDAS cùng ghi một Deployment.
-## 12. Service governance và quản lý cấu hình tập trung
+This is an **illustrative Kubernetes sample**, not YAML exported from EDAS. When EDAS owns application resources, apply edits through EDAS/API rather than letting GitOps and EDAS fight over the same Deployment.
 
-Với nhiều microservices, ứng dụng **Running** nhưng mất kết nối service discovery hoặc bị lỗi downstream vẫn có thể làm người dùng nhận 5xx. EDAS cung cấp năng lực governance theo framework/tier, song cần **ứng dụng thiết kế đúng timeout, idempotency và transaction boundaries**.
+## 12. Service Governance and Centralized Configuration Management
 
-### 12.1. Registry và service discovery
+Even when microservices show **Running**, broken service discovery or failing downstreams still return 5xx to users. EDAS provides governance features per framework/tier, while **applications still need sound timeouts, idempotency, and transaction boundaries**.
 
-- **Spring Cloud** có thể tìm provider qua registry (ví dụ MSE Nacos) thay vì hardcode IP.
-- **Apache Dubbo** dùng service registry/protocol riêng; cần version và serialization tương thích.
-- **HSF** có runtime/agent tích hợp riêng và điều kiện EDAS-specific; không coi HSF là một tên khác của Dubbo.
-- Ứng dụng Kubernetes đa ngôn ngữ có thể sử dụng **Kubernetes Services** hoặc **service mesh** theo cấu hình.
-- **MSE Nacos** là một dịch vụ registry/config trung tâm, có thể dùng cho ứng dụng chạy trên EDAS, SAE hoặc ACK ngoài EDAS.
+### 12.1. Registry and Service Discovery
 
-Quy trình đặt service name nên thống nhất giữa code, registry và EDAS app name. Tách **staging/prod namespaces** hoặc registry instances, tránh việc một service staging ngẫu nhiên gọi provider production vì cùng service name.
+- **Spring Cloud** locates providers via a registry (e.g., MSE Nacos) instead of hardcoded IPs.
+- **Apache Dubbo** uses its own registry/protocols; match versions and serialization formats.
+- **HSF** uses dedicated agents/runtimes and EDAS-specific requirements; never treat HSF as just another name for Dubbo.
+- Polyglot Kubernetes apps can use **Kubernetes Services** or a configured **service mesh**.
+- **MSE Nacos** serves as a centralized registry/config service usable across EDAS, SAE, and standalone ACK.
 
-### 12.2. Cấu hình mẫu Spring Cloud theo MSE Nacos
+Keep service names consistent across code, registry, and EDAS app names. Separate **staging/prod namespaces** or registry instances so a staging caller never accidentally hits a production provider sharing the same service name.
 
-Ví dụ dưới chỉ thể hiện **cấu trúc** của Spring Cloud Alibaba trong một dự án tương thích. Giá trị cụ thể (bootstrap/config import, discovery namespace, config refresh) phụ thuộc version starter:
+### 12.2. Spring Cloud Configuration Sample for MSE Nacos
+
+The snippet below illustrates only the **structure** of Spring Cloud Alibaba in a compatible project. Exact keys (bootstrap/config import, discovery namespace, config refresh) vary by starter version:
 
 ~~~yaml
 spring:
@@ -525,108 +528,108 @@ server:
   port: 8080
 ~~~
 
-**Endpoint và namespace đều là placeholder**, không phải hostname thực. Không hardcode credentials, service tokens hoặc mật khẩu trong source repo. Với Spring Boot/Spring Cloud Alibaba mới, cần kiểm tra **spring.config.import**, bootstrap compatibility và security authentication theo tài liệu phiên bản đang dùng.
+**Endpoints and namespaces are placeholders**, not real hostnames. Never hardcode credentials, service tokens, or passwords in source repos. On newer Spring Boot/Spring Cloud Alibaba versions, check **`spring.config.import`**, bootstrap compatibility, and authentication per version docs.
 
-**Không thêm Nacos client thứ hai** nếu ứng dụng HSF hoặc EDAS runtime đã sử dụng registry khác mà chưa có kế hoạch chuyển đổi. Registry split-brain khiến client không tìm được provider hoặc gọi sai môi trường.
+**Never add a second Nacos client** if HSF or EDAS runtime already uses another registry without a migration plan. Split-brain registries prevent clients from finding providers or route calls across environments.
 
-### 12.3. ACM cũ đã ngừng hoạt động
+### 12.3. Legacy ACM Has Been Taken Offline
 
-Tài liệu EDAS về Application Configuration Management (ACM) nêu **ACM đã offline** và khuyến nghị **di chuyển sang MSE Nacos**. Với hệ thống tồn tại từ lâu:
+EDAS docs on Application Configuration Management (ACM) state **ACM is offline** and recommend **migrating to MSE Nacos**. For legacy systems:
 
-1. Kiểm kê **Data ID, Group, namespace, config versions, refresh behavior, ACL**.
-2. Xác định service nào dùng ACM endpoints/libraries cũ, service nào đã dùng MSE Nacos.
-3. Migrate config tới MSE instance đúng region/VPC, lập quyền và chính sách bảo vệ secrets.
-4. Deploy canary vài service, kiểm tra **service discovery, config load, hot reload và restart-required settings**.
-5. Ghi rollback plan cho config, không chỉ rollback JAR/image.
-6. Sau khi tất cả consumers đổi sang nguồn mới, mới decommission kết nối cũ và cập nhật tài liệu.
+1. Inventory **Data IDs, Groups, namespaces, config versions, refresh behavior, and ACLs**.
+2. Identify which services still hit legacy ACM endpoints/libraries vs. MSE Nacos.
+3. Migrate configs to an MSE instance in the right region/VPC with proper permissions and secret protection.
+4. Canary a few services to verify **discovery, config loading, hot reloads, and restart-required keys**.
+5. Keep config rollback plans, not just JAR/image rollbacks.
+6. Only decommission old connections and update docs once all consumers have switched.
 
-Đừng xây bài lab mới dựa trên khả năng tạo ACM cũ. Nacos cũng **không phải secret store mặc định an toàn cho tất cả passwords**; dữ liệu nhạy cảm cần secret manager/KMS, quyền riêng và logging redaction.
+Never build new labs around creating legacy ACM configs. Also, Nacos **is not a default secure secret store for all passwords**; sensitive credentials belong in Secrets Manager/KMS with dedicated permissions and log redaction.
 
-### 12.4. Chặn lỗi dây chuyền bằng governance
+### 12.4. Stopping Cascading Failures with Governance
 
-| Cơ chế | Giảm rủi ro | Điều kiện |
+| Mechanism | Risk reduced | Requirement |
 |---|---|---|
-| **Timeout** | Không giữ connection/thread mãi | Mức timeout theo SLO và downstream |
-| **Bounded retry** | Khắc phục lỗi transient | Giới hạn số lần, exponential backoff, jitter |
-| **Circuit breaker/degradation** | Không tiếp tục gọi dependency đang suy sụp | Threshold lỗi, reset policy, fallback |
-| **Throttling** | Bảo vệ backend và RDS khi quá tải | Per-service/method, fairness |
-| **Outlier ejection** | Tránh provider instance lỗi | Health và số mẫu đủ tin cậy |
-| **Service authentication** | Không cho service không tin cậy gọi RPC | Identity, rules và certificate/secret lifecycle |
-| **Graceful shutdown** | Giảm rớt request khi deploy | Drain, deregistration, termination timeouts |
-| **Canary traffic management** | Giới hạn ảnh hưởng của version mới | Routing thực được xác minh, metrics và rollback |
+| **Timeouts** | Stops threads/connections hanging indefinitely | Align timeouts with SLOs and downstreams |
+| **Bounded retries** | Recovers transient errors | Cap attempts, exponential backoff, jitter |
+| **Circuit breaker/degradation** | Stops hammering failing dependencies | Error thresholds, reset policies, fallbacks |
+| **Throttling** | Shields backends and RDS under overload | Per-service/method limits, fairness |
+| **Outlier ejection** | Evicts unhealthy provider instances | Health signals and reliable sample size |
+| **Service authentication** | Blocks untrusted RPC callers | Identities, rules, cert/secret lifecycles |
+| **Graceful shutdown** | Reduces dropped requests on deploys | Draining, deregistration, termination timeouts |
+| **Canary traffic management** | Limits new-version blast radius | Verified routing, metrics, rollback |
 
-**Không mặc định governance tự xử lý đúng nghiệp vụ**: các thao tác **POST /orders**, thanh toán, giữ hàng phải có **idempotency**, transactional outbox hoặc cơ chế compensation khi thích hợp. Một retry kỹ thuật có thể làm phát sinh đơn trùng nếu business contract không hỗ trợ chạy lại.
+**Do not assume governance handles business correctness automatically**: **`POST /orders`**, payments, and stock reservations still need **idempotency**, transactional outboxes, or compensating actions. Technical retries create duplicate orders if business contracts are not idempotent.
 
-## 13. Release strategies: Canary, phased release và rollback
+## 13. Release Strategies: Canary, Phased Releases, and Rollbacks
 
-Trong EDAS có thể cập nhật toàn bộ instances cùng lúc, chia theo batch hoặc canary theo version theo từng loại application/tier hỗ trợ.
+EDAS supports all-at-once updates, batched phased releases, or versioned canaries depending on application type and tier.
 
-### 13.1. Lựa chọn theo mức rủi ro
+### 13.1. Choosing by Risk Level
 
-| Chiến lược | Cách thực hiện | Phù hợp | Rủi ro |
+| Strategy | Execution | Best fit | Risk |
 |---|---|---|---|
-| **At-a-time release** | Cập nhật toàn bộ instances theo thao tác | Sandbox, demo | Toàn bộ service dễ bị gián đoạn cùng lúc |
-| **Phased release** | Cập nhật từng batch với validation giữa các batch | Production nhiều instances | Cần đủ capacity và traffic routing đúng |
-| **Canary release** | Một subset instances chạy version mới, kiểm tra metrics rồi promote | Microservice thay đổi quan trọng | Traffic không đi vào canary như dự kiến nếu topology sai |
-| **Blue/green** | Tạo hai môi trường, switch traffic | Thay runtime lớn, migration | Tốn tài nguyên song song, DB schema compatibility |
+| **At-a-time release** | Updates all instances at once | Sandboxes, demos | Entire service disrupted together |
+| **Phased release** | Updates batch by batch with validation between batches | Multi-instance production | Needs spare capacity and clean traffic routing |
+| **Canary release** | Subset runs new version, check metrics, then promote | High-risk microservice changes | Traffic may miss canary if topology bypasses rules |
+| **Blue/green** | Run two environments, switch traffic | Major runtime changes, migrations | Double resource cost, DB schema compatibility |
 
-### 13.2. Sơ đồ phát hành canary có kiểm tra
+### 13.2. Gated Canary Release Flow
 
 ~~~mermaid
 flowchart TD
     BUILD["CI test + scan + release artifact"] --> PRE["Preflight: capacity, DB schema, SLO"]
     PRE --> CANARY["EDAS deploy canary subset"]
-    CANARY --> HEALTH{"Error rate, p95, traces,\nconsumer compatibility đạt?"}
-    HEALTH -->|Không| ROLL["Rollback canary\nvà điều tra"]
-    HEALTH -->|Có| APPROVE["Phê duyệt promotion"]
-    APPROVE --> PHASE["Phased rollout đến remaining instances"]
-    PHASE --> CHECK{"Smoke test + SLO đạt?"}
-    CHECK -->|Không| ROLL
-    CHECK -->|Có| DONE["Record version + monitor"]
+    CANARY --> HEALTH{"Error rate, p95, traces,\nconsumer compatibility OK?"}
+    HEALTH -->|No| ROLL["Rollback canary\nand investigate"]
+    HEALTH -->|Yes| APPROVE["Approve promotion"]
+    APPROVE --> PHASE["Phased rollout to remaining instances"]
+    PHASE --> CHECK{"Smoke test + SLO OK?"}
+    CHECK -->|No| ROLL
+    CHECK -->|Yes| DONE["Record version + monitor"]
 ~~~
 
-**Quan trọng với EDAS 2026:**
+**Important for EDAS 2026:**
 
-- Theo hướng dẫn **Kubernetes canary** trên EDAS, phần canary cần **phê duyệt thủ công trước khi promote các batch còn lại**; không giả định EDAS tự động đẩy 100% ngay khi metrics tốt.
-- **Dubbo** được hỗ trợ canary theo điều kiện tài liệu.
-- **HSF** được tài liệu canary Kubernetes nêu là **không hỗ trợ** ở chức năng này; chọn phased/alternative strategy phù hợp.
-- **Spring Cloud** hỗ trợ nhưng có hạn chế: ứng dụng sử dụng **Deployment.Metadata.Name/Uid** để xác định tính năng có thể hành xử không đúng khi canary, phải kiểm tra.
-- Với **Ingress/SLB traffic**, một SLB forwarding trực tiếp vào application **không nhất thiết tuân theo canary rule** ở tầng EDAS governance. Có thể cần client/server split hoặc routing solution được hỗ trợ.
+- Per EDAS **Kubernetes canary** guides, promoting remaining batches after canary **requires manual approval**; never assume EDAS auto-pushes to 100% solely because metrics look green.
+- **Dubbo** supports canary per documented conditions.
+- **HSF** is listed in Kubernetes canary docs as **unsupported** for that feature; use phased or alternative strategies.
+- **Spring Cloud** is supported with caveats: apps relying on **`Deployment.Metadata.Name/Uid`** may misbehave during canary and must be checked.
+- With **Ingress/SLB traffic**, an SLB forwarding directly to an application **does not necessarily honor EDAS governance canary rules**. Client/server splits or supported routing layers may be required.
 
-Không gọi release là canary chỉ vì còn 1 Pod mới; phải **chứng minh phiên bản mới nhận đúng lượng traffic mong muốn** bằng tracing/metrics/version headers trong môi trường thử.
+Never call a deploy a canary just because one new Pod exists; **prove the new version receives the intended traffic share** via traces/metrics/version headers in testing.
 
-### 13.3. Checklist trước canary
+### 13.3. Pre-Canary Checklist
 
-1. Có **ít nhất hai healthy instances** hoặc capacity đủ để không mất toàn bộ API khi thay.
-2. Có known-good artifact/digest, rollback action và người duyệt.
-3. Database schema migration tương thích cũ/mới trong rollout window.
-4. Client/server protocol, JSON fields, Dubbo serialization và feature flags có khả năng tương thích.
-5. Load balancer/Ingress/MSE routing rules đúng với topology.
-6. ARMS/SLS traces có thể phân biệt version canary và stable.
-7. Định nghĩa SLO p95 latency, 5xx, business conversion và ngưỡng tự hoặc thủ công rollback.
-8. Kiểm tra upload/download OSS, RDS connections và job queue trong cả hai version.
+1. At least **two healthy instances** or enough spare capacity to survive instance replacement.
+2. Known-good artifact/digest, rollback procedure, and designated approver.
+3. Database schema migrations backward-compatible across both versions during rollout.
+4. Client/server protocols, JSON fields, Dubbo serialization, and feature flags compatible.
+5. Load balancer/Ingress/MSE routing rules aligned with topology.
+6. ARMS/SLS traces able to separate canary vs. stable versions.
+7. Explicit SLO thresholds for p95 latency, 5xx, business conversion, and auto/manual rollback triggers.
+8. Verified OSS uploads/downloads, RDS connections, and job queues under both versions.
 
-### 13.4. Rollback không tự đảo ngược database changes
+### 13.4. Rollback Does Not Undo Database Changes
 
-Nếu phiên bản mới ghi schema/data theo format không còn tương thích với code cũ, EDAS rollback JAR/image **không phục hồi** dữ liệu. Nên dùng migration pattern **expand–migrate–contract**, tách schema addition khỏi breaking removal và kiểm thử rollback với dữ liệu có thật trong staging.
+If a new version writes incompatible schemas or data formats, rolling back the JAR/image in EDAS **will not fix** the data. Follow **expand–migrate–contract**, decouple additive columns from breaking drops, and test rollbacks against realistic staging data.
 
-Cũng cần kiểm tra những phiên bản image cũ còn tồn tại ở ACR theo retention, service registry/config vẫn tương thích và scheduler jobs không xử lý trùng khi restart.
+Also ensure older images stay retained in ACR, registry/configs stay compatible, and scheduled jobs do not duplicate work on restarts.
 
-## 14. Observability: ARMS, SLS, event center và trách nhiệm on-call
+## 14. Observability: ARMS, SLS, Event Center, and On-Call Ownership
 
-EDAS tích hợp các công cụ quan sát, nhưng nền tảng chỉ hữu ích nếu có **mục tiêu, metrics và phản ứng**.
+EDAS integrates observability tools, yet tools only pay off when paired with **clear targets, metrics, and responses**.
 
-### 14.1. Bốn lớp theo dõi
+### 14.1. Four Monitoring Layers
 
-| Lớp | Metric/log | Quyết định |
+| Layer | Metrics/logs | Decision |
 |---|---|---|
-| **User experience** | HTTP 5xx, p95/p99, success rate, login/checkout success | Có rollback hay không |
-| **Application** | JVM heap, GC pause, thread pool, exceptions, Pod restarts | Thiếu resources hay lỗi code |
-| **Microservices** | RPC latency, timeout, service registration, error edges | Dependency nào bị lỗi |
-| **Infrastructure** | ECS CPU/RAM/disk, ACK Pod Pending/Ready, ALB targets, VPC/DNS | Cluster/network có phải root cause |
-| **Cost** | Peak EDAS instances, ECS/ACK hours, ARMS/SLS usage | Dự toán và tối ưu bill |
+| **User experience** | HTTP 5xx, p95/p99, success rate, login/checkout success | Whether to roll back |
+| **Application** | JVM heap, GC pauses, thread pools, exceptions, Pod restarts | Resource shortage vs. code bug |
+| **Microservices** | RPC latency, timeouts, registration, error edges | Which dependency failed |
+| **Infrastructure** | ECS CPU/RAM/disk, ACK Pod Pending/Ready, ALB targets, VPC/DNS | Whether cluster/network is root cause |
+| **Cost** | Peak EDAS instances, ECS/ACK hours, ARMS/SLS usage | Budget tracking and optimization |
 
-### 14.2. Tracing một request checkout
+### 14.2. Tracing a Checkout Request
 
 ~~~mermaid
 sequenceDiagram
@@ -645,35 +648,35 @@ sequenceDiagram
     API-->>C: HTTP response
 ~~~
 
-**ARMS** có thể cung cấp APM/tracing tương ứng agent và framework đã bật; **SLS** lưu log ứng dụng/containers và các nguồn log khác theo cấu hình. Đặt **trace ID, request ID, service name, release version, tenant ID đã ẩn danh**, status code và latency trong structured logs. Không ghi raw auth token, AccessKey, card data hoặc PII không cần thiết.
+**ARMS** delivers APM/tracing depending on enabled agents and frameworks; **SLS** stores application/container and platform logs as configured. Include **trace ID, request ID, service name, release version, anonymized tenant ID**, status code, and latency in structured logs. Never log raw auth tokens, AccessKeys, card numbers, or unnecessary PII.
 
-### 14.3. SLO và alert gợi ý
+### 14.3. Suggested SLOs and Alerts
 
-- **Availability SLO:** ví dụ 99,9% successful checkout requests theo cách đo nội bộ.
-- **Latency SLO:** p95 checkout dưới 600 ms trong điều kiện tải đo được.
-- **Error budget:** giới hạn 5xx theo cửa sổ 5–30 phút cho cảnh báo release.
-- **Deployment SLO:** canary phải healthy và smoke test pass trước promotion.
-- **Governance alert:** circuit breaker mở bất thường hoặc retry rate tăng nhanh.
-- **Infra alert:** instance/Pod không Ready, RDS connection pool gần giới hạn, queue backlog tăng.
+- **Availability SLO:** e.g., 99.9% successful checkout requests as measured internally.
+- **Latency SLO:** p95 checkout under 600 ms under benchmarked load.
+- **Error budget:** 5xx rate caps over 5–30 minute windows for release alerting.
+- **Deployment SLO:** canary must be healthy and pass smoke tests before promotion.
+- **Governance alerts:** abnormal circuit-breaker trips or retry-rate spikes.
+- **Infra alerts:** unready instances/Pods, RDS connection pool nearing saturation, growing queue backlogs.
 
-Các giá trị chỉ để minh họa, **không phải SLA được Alibaba Cloud cam kết cho ứng dụng**. Một cảnh báo “CPU > 80%” không đủ khi p95 latency/checkout errors có thể bị nghẽn ở RDS hoặc service discovery.
+All figures are illustrative, **not Alibaba Cloud SLAs**. A single "CPU > 80%" alert misses p95 latency or checkout failures caused by RDS or service discovery stalls.
 
-### 14.4. Incident runbook theo lớp
+### 14.4. Layered Incident Runbook
 
-1. Xác nhận **release/version/region/EDAS application/namespace** đang bị ảnh hưởng.
-2. Kiểm tra change record có deploy, config update hay scale mới nào đúng thời điểm lỗi không.
-3. Xem EDAS application instances; trên ACK kiểm tra Pod readiness/Events, trên ECS kiểm tra agent/runtime.
-4. Xem ARMS trace để tìm span/endpoint gây lỗi, SLS logs và dependency RDS/Nacos/OSS.
-5. Phân biệt vấn đề **discovery, traffic governance, app code, network, resource exhaustion**.
-6. Khi lỗi do release mới, quay về known-good version theo EDAS release workflow; nếu lỗi nằm ở registry/MSE, có thể cần khôi phục registry/config trước.
-7. Kiểm tra user journey sau rollback và theo dõi 5xx/latency, tránh tuyên bố hết lỗi chỉ vì Pod Running.
-8. Ghi postmortem và guardrail để tránh tái diễn.
+1. Confirm affected **release/version/region/EDAS application/namespace**.
+2. Check change records for recent deploys, config updates, or scaling events coinciding with errors.
+3. Inspect EDAS app instances: ACK Pod readiness/Events, or ECS agent/runtime health.
+4. Trace in ARMS to find failing spans/endpoints, plus SLS logs and RDS/Nacos/OSS health.
+5. Distinguish **discovery, traffic governance, app code, network, and resource exhaustion**.
+6. If caused by a new release, roll back to the known-good version via EDAS release workflows; if caused by registry/MSE, restore registry/config first.
+7. Verify real user journeys, 5xx, and latency post-rollback instead of declaring victory just because Pods show Running.
+8. Write a postmortem and add guardrails against recurrence.
 
-## 15. Tự động hóa và CI/CD: EDAS làm phần nào?
+## 15. Automation and CI/CD: What Part Does EDAS Handle?
 
-EDAS có Console/API và công cụ tích hợp, nhưng **EDAS không thay thế pipeline test/scan build artifact**.
+EDAS provides Console/API/integration tools, yet **EDAS does not replace CI pipelines that test, scan, and build artifacts**.
 
-Một pipeline release hợp lý:
+Reasonable release pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -689,92 +692,93 @@ flowchart LR
     MON -->|Regression| ROLL["EDAS rollback"]
 ~~~
 
-### 15.1. Trách nhiệm từng thành phần
+### 15.1. Responsibilities per Component
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| CI runner | Build/test/scan artifact, lưu provenance |
-| ACR/Artifact store | Lưu release artifact và digest/version bất biến |
-| EDAS API/Console | Deploy, release strategies, app scale, change record |
-| ACK/ECS runtime | Start application instances, networking và storage |
-| MSE Nacos | Registry/config khi được chọn |
-| ARMS/SLS | Observability và alert theo entitlement |
-| Operator/on-call | Approve/reject, rollback, incident ownership |
-| Billing governance | Track instance peak, ancillary charges và budget |
+| CI runner | Build/test/scan artifacts, archive provenance |
+| ACR/Artifact store | Hold immutable release artifacts and digests/versions |
+| EDAS API/Console | Deployments, release strategies, app scaling, change records |
+| ACK/ECS runtime | Run application instances, networking, storage |
+| MSE Nacos | Registry/config where chosen |
+| ARMS/SLS | Observability and alerting per entitlement |
+| Operator/on-call | Approve/reject, roll back, own incidents |
+| Billing governance | Track peak instances, ancillary charges, budgets |
 
-### 15.2. Chống thay đổi trùng hoặc sai môi trường
+### 15.2. Preventing Conflicting or Cross-Environment Deploys
 
-- Ghi **pipeline run ID, artifact digest, EDAS app ID, environment, change ticket**.
-- Chỉ một pipeline được deploy một app/environment tại một thời điểm hoặc có lock.
-- RAM deploy identity chỉ có quyền trong môi trường/danh mục được ủy quyền.
-- Validate region và microservice namespace trước khi gọi EDAS API.
-- Không dùng tag **latest** như nguồn xác định release production.
-- Đặt **manual approval** khi promote canary/phased vào production.
-- Tự động kiểm tra smoke/ARMS metrics rồi thông báo, không giả định API success chứng minh production khỏe.
-- Không retry lệnh deploy một cách mù quáng khi HTTP timeout; kiểm tra **change record** xem yêu cầu cũ đã thực hiện chưa.
+- Log **pipeline run ID, artifact digest, EDAS app ID, environment, and change ticket**.
+- Serialize deploys per app/environment using locks.
+- Scope RAM deploy identities strictly to authorized environments/apps.
+- Validate region and microservice namespace before calling EDAS APIs.
+- Never use the **`latest`** tag to identify production releases.
+- Require **manual approval** before promoting canary/phased rollouts into production.
+- Automate smoke/ARMS checks and notifications; never treat a 200 API response as proof production is healthy.
+- Never blindly retry a deploy command after an HTTP timeout; check **change records** first to see if the prior call went through.
 
-### 15.3. API scripts và IaC
+### 15.3. API Scripts and IaC
 
-Có thể tích hợp EDAS APIs với CI theo chức năng hỗ trợ, ví dụ tạo app, deploy bản mới, đọc change records, scale instances. **Không bịa tên API/CLI và tham số theo trí nhớ**: dùng tài liệu EDAS OpenAPI đúng API version cho account/region, SDK tương ứng và ký request qua RAM role/STS.
+CI can call EDAS APIs where supported to create apps, deploy versions, read change records, and scale instances. **Never invent API/CLI names or parameters from memory**: check exact EDAS OpenAPI docs for your API version, SDK, and RAM/STS signing.
 
-Với hạ tầng, dùng Terraform/ROS để quản lý ECS/ACK/VPC/ALB/RDS theo khả năng provider hiện có, nhưng không tự coi chúng là nguồn quản lý tất cả field EDAS nếu provider không hỗ trợ. Ghi **ownership matrix** để tránh UI và IaC cùng sửa tài nguyên không đồng bộ.
-## 16. Vận hành production: high availability, data integrity và bảo mật
+For underlying infrastructure, use Terraform/ROS for ECS/ACK/VPC/ALB/RDS per provider support, without assuming they manage every EDAS-internal field. Maintain an **ownership matrix** so UI edits and IaC never overwrite each other.
 
-**EDAS quản lý ứng dụng, không tự bảo đảm SLO của cả hệ thống**. Kết quả phụ thuộc số replicas/instances, network, storage, database, API traffic và runbook.
+## 16. Production Operations: High Availability, Data Integrity, and Security
 
-### 16.1. Năng lực phục hồi
+**EDAS manages applications; it does not automatically guarantee end-to-end system SLOs.** Outcomes depend on replica counts, networking, storage, databases, traffic patterns, and runbooks.
 
-| Rủi ro | Kế hoạch |
+### 16.1. Resilience Planning
+
+| Risk | Mitigation |
 |---|---|
-| ECS VM chết hoặc ACK node bị lỗi | Nhiều application instances/replicas, scale/replace, sức chứa dự phòng |
-| Mất một zone | Distribute theo zones khi runtime hỗ trợ; ALB health và data layer HA |
-| Registry MSE/Nacos không sẵn sàng | Multi-AZ/HA theo service tier, registry client cache/retry hợp lý |
-| RDS bị quá connection | Connection pool limits, backpressure, timeout, capacity |
-| OSS lỗi 403/latency | RAM role, endpoint và retry có giới hạn |
-| Image không pull được | ACR private pull identity, VPC endpoint, known-good digest |
-| API/Java startup chậm | Readiness/startup checks, JVM tuning, warm-up |
-| Deployment gây lỗi | Canary/phased, manual approval, rollback |
-| Config thay đổi gây lỗi | Versioned config, staged rollout, config rollback |
-| DR sang region khác | Artifact replication, networking, RDS/OSS data replication, DNS failover test |
+| ECS VM crash or ACK node failure | Multiple app instances/replicas, auto-replacement, headroom |
+| Zone outage | Spread across zones where runtime supports; ALB health and HA data layer |
+| MSE/Nacos registry unavailability | Multi-AZ/HA per service tier, sensible client caching/retries |
+| RDS connection exhaustion | Connection pool caps, backpressure, timeouts, capacity |
+| OSS 403/latency errors | Scoped RAM roles, endpoints, bounded retries |
+| Image pull failure | Private ACR pull identity, VPC endpoints, known-good digests |
+| Slow API/Java startup | Readiness/startup checks, JVM tuning, warm-up |
+| Bad deployment | Canary/phased rollouts, manual approvals, rollbacks |
+| Bad config change | Versioned configs, staged rollouts, config rollbacks |
+| Cross-region DR | Artifact replication, networking, RDS/OSS replication, DNS failover drills |
 
-### 16.2. Thành phần stateless và stateful
+### 16.2. Stateless vs. Stateful Components
 
-Nên giữ **application instances càng stateless càng phù hợp**: session lưu ở Redis/session store hoặc token strategy; file upload nằm trên OSS, transaction data ở RDS. Khi EDAS tăng/giảm instances, ứng dụng không mất trạng thái người dùng hoặc file đang được xử lý chỉ vì một ECS/Pod biến mất.
+Keep **application instances as stateless as possible**: store sessions in Redis/session stores or tokens, uploads in OSS, and transactions in RDS. When EDAS scales instances up/down, users lose no sessions or in-progress files when an ECS VM or Pod disappears.
 
-**Không được diễn giải stateless thành “không cần idempotency”**. Order API vẫn cần unique transaction identifiers, retry semantics và ghi RDS nhất quán.
+**Never equate stateless with "no idempotency needed."** Order APIs still need unique transaction IDs, clean retry semantics, and atomic RDS writes.
 
-### 16.3. Quyền RAM và cô lập môi trường
+### 16.3. RAM Permissions and Environment Isolation
 
-- **Platform admin** có quyền activate EDAS, import cluster, quản lý billing/instances theo role.
-- **CI deploy role** được phép sửa app trong staging/prod được duyệt, không có wildcard delete account-wide.
-- **Developer** có thể xem logs/metrics test nhưng không đọc production secrets.
-- **Workload role** được phép đọc đúng prefix OSS, sử dụng queue hoặc tác vụ cloud cụ thể; không kế thừa toàn bộ quyền EDAS admin.
-- **Security team** xem audit/scan/exception và đưa policy trước release.
-- **Kubernetes RBAC** và **EDAS microservice namespace authorization** phải cùng được kiểm soát; cấp quyền ở một lớp không tự động giới hạn lớp còn lại.
+- **Platform admin:** activates EDAS, imports clusters, manages billing/instances per role.
+- **CI deploy role:** modifies apps only in approved staging/prod scopes; no account-wide wildcard deletes.
+- **Developer:** inspects test logs/metrics without reading production secrets.
+- **Workload role:** reads exact OSS prefixes, queues, or cloud APIs needed; never inherits EDAS admin rights.
+- **Security team:** reviews audits/scans/exceptions and enforces pre-release policies.
+- **Kubernetes RBAC** and **EDAS microservice namespace permissions** must both be governed; locking down one layer does not restrict the other.
 
-**Không đặt AccessKey Secret** trong Git, JAR resources, Docker image, configuration center plaintext hoặc log. Dùng RAM role, STS, Secrets Manager/KMS và network ACL theo môi trường khi được hỗ trợ.
+**Never store AccessKey Secrets** in Git, JAR resources, Docker images, plaintext config centers, or logs. Use RAM roles, STS, Secrets Manager/KMS, and environment network ACLs as supported.
 
-### 16.4. Network và TLS
+### 16.4. Networking and TLS
 
-Một kiến trúc có thể cần các đường:
+An architecture typically requires these paths:
 
 ~~~mermaid
 flowchart LR
-    WEB["Client HTTPS"] --> LB["ALB / CLB"]
+    WEB["HTTPS Client"] --> LB["ALB / CLB"]
     LB --> API["EDAS application instances"]
-    API --> NACOS["MSE Nacos private"]
-    API --> RDS["RDS private"]
+    API --> NACOS["Private MSE Nacos"]
+    API --> RDS["Private RDS"]
     API --> OSS["OSS endpoint"]
     API -. "logs/traces" .-> SLS["ARMS / SLS"]
     CI["CI build runner"] -->|"deploy APIs"| EDAS["EDAS management API"]
     EDAS -. "control" .-> API
 ~~~
 
-Không mở **0.0.0.0/0** tới RPC ports hoặc registry chỉ để khắc phục lỗi service discovery. Với ECS/ACK VPC, kiểm tra Security Group, NetworkPolicy, NAT/Internet outbound, DNS private zone và certificate trust. TLS/mTLS và service authentication cần theo chính sách của runtime/framework; đừng nhầm **HTTPS từ client đến ALB** với **mTLS giữa microservices**.
+Never open **`0.0.0.0/0`** on RPC ports or registries just to work around discovery bugs. Across ECS/ACK VPCs, check Security Groups, NetworkPolicies, NAT/outbound Internet, PrivateZone DNS, and certificate trust. Enforce TLS/mTLS and service auth per runtime/framework policies; never confuse **client-to-ALB HTTPS** with **microservice-to-microservice mTLS**.
 
-## 17. Tổng chi phí sở hữu: EDAS fee + infrastructure + operations
+## 17. Total Cost of Ownership: EDAS Fees + Infrastructure + Operations
 
-Giá quản lý EDAS là **một trong các hạng mục**, không phải toàn bộ bill ứng dụng:
+EDAS management fees are **one line item**, not the whole application bill:
 
 \[
 C_{\mathrm{total}}=
@@ -787,184 +791,185 @@ C_{\mathrm{registry/config}}+
 C_{\mathrm{operations}}
 \]
 
-Trong đó:
+Where:
 
-- **EDAS:** subscription license/capacity hoặc pay-as-you-go theo peak application instances.
-- **Compute:** ECS VM hoặc ACK/ECI/ACS Pod underlying resource.
-- **Network/LB:** ALB/CLB, NAT, EIP, cross-region data transfer, DNS.
-- **Data:** RDS, Redis, OSS, NAS/cloud disk, backup.
-- **Monitoring:** ARMS, SLS, CloudMonitor, retention và tracing sampling.
-- **Registry/config:** ACR, MSE Nacos/other governance components, khả năng license riêng.
-- **Operations:** giờ công platform/on-call, incident recovery, compliance và công cụ CI/CD.
+- **EDAS:** subscription capacity/licenses or pay-as-you-go by daily peak application instances.
+- **Compute:** ECS VMs or ACK/ECI/ACS underlying Pod resources.
+- **Network/LB:** ALB/CLB, NAT, EIP, cross-region transfer, DNS.
+- **Data:** RDS, Redis, OSS, NAS/cloud disks, backups.
+- **Monitoring:** ARMS, SLS, CloudMonitor, retention, tracing sampling.
+- **Registry/config:** ACR, MSE Nacos/governance components, optional licenses.
+- **Operations:** platform/on-call engineering hours, incident recovery, compliance, CI/CD tooling.
 
-### 17.1. Ví dụ TCO giả định cho shop-api
+### 17.1. Hypothetical TCO Example for `shop-api`
 
-Giả sử ba phương án chạy cùng workload, cần đáp ứng **p95 dưới 500 ms, 99,9% thành công, 2 instances tối thiểu**. Các mức giá dưới đây **hoàn toàn giả định**, không phải đơn giá Alibaba Cloud.
+Suppose three options run the same workload meeting **p95 < 500 ms, 99.9% success, 2 instances minimum**. All figures below are **purely hypothetical**, not Alibaba Cloud rates.
 
-| Hạng mục/tháng | EDAS + ECS | EDAS + ACK | SAE |
+| Monthly item | EDAS + ECS | EDAS + ACK | SAE |
 |---|---:|---:|---:|
 | Compute | 400 USD | 360 USD | 300 USD |
-| Application platform | 100 USD | 120 USD | Đã phản ánh theo mô hình giả định SAE |
+| Application platform | 100 USD | 120 USD | Reflected in hypothetical SAE model |
 | Cluster management | 0 USD | 80 USD | 0 USD |
 | Networking/shared dependencies | 140 USD | 140 USD | 140 USD |
 | Monitoring/config | 60 USD | 60 USD | 60 USD |
-| **Tổng cloud cost giả định** | **700 USD** | **760 USD** | **500 USD** |
-| Phí nhân sự O&M/tiêu chí quan trọng | Ít Kubernetes, còn VM | K8s và EDAS cùng cần kiểm soát | Ít node O&M, phụ thuộc giới hạn SAE |
+| **Hypothetical cloud total** | **700 USD** | **760 USD** | **500 USD** |
+| O&M staffing / key criteria | Less K8s, still VMs | Both K8s and EDAS to govern | Minimal node O&M; bound by SAE limits |
 
-Không dùng bảng giả định để kết luận **SAE luôn rẻ hơn**. Trong tổ chức đã có ACK nodes được sử dụng gần hết capacity, chi phí compute cận biên cho một ứng dụng nhỏ có thể thấp; ngược lại nếu ít người quản Kubernetes, công vận hành ACK/EDAS có thể lớn.
+Never use this hypothetical table to conclude **SAE is always cheaper**. If an enterprise already has underutilized ACK nodes, marginal compute for a small service can be low; conversely, lacking Kubernetes staff makes ACK/EDAS operations costly.
 
-Để so thật cần:
+To compare fairly:
 
-1. Chạy **cùng image/code, dữ liệu và request rate** trong một khung so sánh.
-2. Tính **EDAS peak instances/ngày**, đừng chỉ lấy số trung bình.
-3. Đo ECS/ACK actual hours, requests/limits, node packing và downtime.
-4. Ghi **load balancer, NAT, RDS, OSS, ACR, ARMS/MSE** và traffic.
-5. Tính phần **chi phí nhân lực vận hành/incident**, chi phí migration và yêu cầu compliance.
-6. Kiểm tra khả năng scale tới tải cao điểm, không chỉ bill tải bình thường.
+1. Benchmark the **identical image/code, dataset, and request rate**.
+2. Count **daily peak EDAS instances**, not average instances.
+3. Measure actual ECS/ACK hours, requests/limits, node packing, and downtime.
+4. Add **load balancers, NAT, RDS, OSS, ACR, ARMS/MSE**, and transfer.
+5. Factor in **ops/incident engineering time**, migration costs, and compliance.
+6. Test scaling at peak load, not just steady baselines.
 
-### 17.2. Rủi ro khi scale-out và billing EDAS
+### 17.2. Scale-Out Risks and EDAS Billing
 
-Tình huống: app có 10 Pods thường xuyên, HPA tăng lên 80 Pods trong 30 phút flash sale, sau đó trở lại 10 Pods.
+Scenario: an app normally runs 10 Pods, HPA bursts to 80 Pods during a 30-minute flash sale, then scales back to 10.
 
-- **Kubernetes compute bill** phụ thuộc mức CPU/node/pod và thời gian thực thi theo mô hình.
-- **EDAS Standard pay-as-you-go bill** phụ thuộc **đỉnh số application instances trong ngày** theo tài liệu, nên peak 80 có thể trở thành mức tính phí của ngày.
-- **MSE/ARMS/SLB và log** có thể tăng usage/traffic/requests.
-- **RDS connection storm** từ 70 Pods mới có thể gây downtime nếu không đặt pool quotas.
+- **Kubernetes compute bill** reflects CPU/node/pod usage over duration.
+- **EDAS Standard pay-as-you-go bill** reflects **daily peak application instances** per docs, so the 80-Pod spike sets the day's PaaS billing peak.
+- **MSE/ARMS/SLB and logs** rise with traffic and requests.
+- **RDS connection storms** from 70 new Pods can cause outages without pool caps.
 
-Đặt **maxReplicas, rate limiting, capacity guards và budget alerts**, xem xét pre-warm một nhóm Pods có giới hạn khi cần. Giảm instances sau peak là tốt cho compute bill, nhưng không thể “xóa lịch sử đỉnh instance” khi tính EDAS của ngày đã diễn ra.
+Set **`maxReplicas`**, rate limits, capacity guards, and budget alerts, pre-warming bounded Pod pools when needed. Scaling down quickly after peaks saves compute for the rest of the day, yet **cannot erase the day's recorded peak instance count** in EDAS billing.
 
-### 17.3. Khi nào EDAS là đầu tư tốt?
+### 17.3. When Is EDAS a Sound Investment?
 
-Không chỉ đo giá EDAS instance. Giá trị tăng khi EDAS giúp:
+Look beyond per-instance PaaS pricing. EDAS pays off when it:
 
-- Giảm số lần deployment failures và thời gian phục hồi (MTTR).
-- Thống nhất release/rollback nhiều ứng dụng và môi trường.
-- Giảm code tùy chỉnh để quản service governance, routing và observability.
-- Cho team Java legacy nâng năng lực cloud native từng bước mà không đổi toàn bộ sang K8s.
-- Cung cấp audit, phân quyền và control plane nhất quán theo chính sách.
+- Cuts deployment failures and mean time to recovery (MTTR).
+- Standardizes releases/rollbacks across many apps and environments.
+- Eliminates custom glue code for service governance, routing, and observability.
+- Lets legacy Java teams adopt cloud-native practices incrementally without jumping straight into raw K8s.
+- Enforces consistent auditing, permissions, and control planes per policy.
 
-Nếu một ứng dụng web độc lập dùng **một Docker image**, không có governance đặc biệt, có autoscaling đơn giản, chi phí và độ phức tạp EDAS có thể **không đáng** so với SAE hoặc ACK trực tiếp.
+For a standalone web app running **one Docker image** with simple autoscaling and no governance requirements, EDAS's cost and complexity may **not be worthwhile** compared to SAE or direct ACK.
 
-## 18. Quy trình quyết định nền tảng theo trọng số và hard gates
+## 18. Platform Decision Process Using Weights and Hard Gates
 
-Trước khi cộng điểm, phải vượt các **điều kiện loại trừ**:
+Before scoring candidates, screen against **hard exclusion gates**:
 
-- Có hỗ trợ **framework/JDK/runtime/OS/device** đang dùng không?
-- Có chạy được ở **region, VPC, tenancy và data residency** yêu cầu không?
-- Có đáp ứng **SLA/SLO, RTO/RPO và audit** tối thiểu không?
-- Có thể cấp IAM/Secrets mà không cấp quyền quá rộng không?
-- Có đủ quota, capacity, licensing và đội ngũ để vận hành không?
-- Có đường **rollback/migration** hợp lệ với database schema và sự phụ thuộc?
+- Supports required **frameworks/JDKs/runtimes/OS/devices**?
+- Runs in required **regions, VPCs, tenancy, and data residency**?
+- Meets minimum **SLAs/SLOs, RTO/RPO, and audit** rules?
+- Supports least-privilege IAM/Secrets without overbroad roles?
+- Sufficient quotas, capacity, licensing, and team skills to operate?
+- Valid **rollback/migration** paths for DB schemas and dependencies?
 
-Sau đó mới chấm điểm cho 4–6 phương án trong phạm vi có thể triển khai.
+Only then score the 4–6 feasible options:
 
-| Tiêu chí | Trọng số gợi ý | Cách thu thập bằng chứng |
+| Criterion | Suggested weight | Evidence gathering |
 |---|---:|---|
-| Availability/SLO và thời gian khôi phục | 25% | Load test, failure drill, canary rollback |
-| Total cost tháng (cloud + O&M) | 25% | Billing estimate, usage và staffing |
-| Thời gian triển khai/khả năng release | 20% | Deploy một version, rollback và change audit |
-| Microservice governance | 15% | Demo traffic split, circuit, service auth, Nacos |
-| Security/compliance | 10% | IAM scope, secrets, audit, data handling |
-| Portability/lock-in | 5% | Khả năng redeploy image/JAR sang ACK/SAE/ECS |
+| Availability/SLOs and recovery time | 25% | Load tests, failure drills, canary rollbacks |
+| Monthly total cost (cloud + O&M) | 25% | Billing estimates, usage, staffing |
+| Deployment speed/release governance | 20% | Deploying a version, rollback, change audits |
+| Microservice governance | 15% | Traffic splitting, circuit breaking, auth, Nacos demos |
+| Security/compliance | 10% | IAM scoping, secrets, auditing, data handling |
+| Portability/lock-in | 5% | Redeploying images/JARs across ACK/SAE/ECS |
 
-**Điểm = tổng (trọng số × điểm chuẩn hóa)**, nhưng không để điểm số cao bù cho hard gate thất bại, ví dụ HSF runtime không được hỗ trợ hoặc không thể phân quyền production đúng.
+**Score = sum(weight × normalized score)**, never letting high points override a failed hard gate (such as unsupported HSF runtime or broken production IAM isolation).
 
-### 18.1. Ví dụ shortlist
+### 18.1. Shortlist Comparison
 
-| Câu hỏi | EDAS trên ECS | EDAS trên ACK | SAE | ACK trực tiếp |
+| Question | EDAS on ECS | EDAS on ACK | SAE | Direct ACK |
 |---|---|---|---|---|
-| Team quen Linux/VM, chưa biết Kubernetes | Dễ chấp nhận | Cần học ACK | Khá thuận lợi | Cần học |
-| Có nhiều Java microservices cần governance | Phù hợp | Phù hợp | Phù hợp nếu tính năng đủ | Cần tự tích hợp MSE/mesh |
-| Có Kubernetes/GitOps chuẩn hóa sẵn | Ít tận dụng | Có nhưng phải quy hoạch ownership | Không dùng trực tiếp K8s | Phù hợp |
-| Workload có tải tăng/giảm nhanh | Scale ECS có thể chậm hơn | HPA + node pool | Managed autoscale | HPA + node pool/ECI |
-| Cần root access, daemon riêng | ECS có quyền kiểm soát | Có trên ECS nodes nếu policy cho | Hạn chế | ACK ECS nodes phù hợp |
-| Muốn giảm server/cluster O&M | Vẫn quản VM | Vẫn quản ACK | Nhiều ưu thế | Team quản K8s |
-| Chi phí tính theo Pod peak | ECS count + EDAS | Pod count + EDAS | Theo SAE SKU/model | Không có EDAS PaaS fee |
+| Team knows Linux/VMs, new to K8s | Easy adoption | Must learn ACK | Fairly smooth | Must learn K8s |
+| Many Java microservices needing governance | Fits well | Fits well | Fits if features suffice | Must integrate MSE/mesh manually |
+| Standardized Kubernetes/GitOps already exists | Underutilized | Works if ownership aligned | No direct K8s control | Fits well |
+| Rapidly fluctuating traffic | ECS scaling slower | HPA + node pools | Managed autoscale | HPA + node pools/ECI |
+| Needs root access / host daemons | Full ECS control | Available on ECS nodes if allowed | Restricted | ACK ECS nodes fit |
+| Minimize server/cluster O&M | Still manages VMs | Still manages ACK | Strong advantage | Team manages K8s |
+| Pod-peak billing exposure | ECS count + EDAS | Pod count + EDAS | Per SAE SKU/model | Zero EDAS PaaS fee |
 
-Điều quan trọng là **đánh giá từ workload hiện hữu**, không chọn theo thương hiệu hay xu hướng serverless. Nếu mục tiêu chuyển hệ thống HSF legacy lên cloud, EDAS trên ECS có thể giảm rủi ro chuyển đổi; nếu mục tiêu giảm gánh K8s cho app đơn giản, SAE có thể hợp hơn.
+Evaluate **from actual workloads**, never hype or serverless buzzwords. Migrating legacy HSF to cloud may justify EDAS on ECS to lower risk; minimizing K8s ops on simple apps favors SAE.
 
-## 19. Kế hoạch migration và chống lock-in
+## 19. Migration Planning and Avoiding Lock-In
 
-### 19.1. Từ ECS scripts sang EDAS ECS
+### 19.1. From ECS Scripts to EDAS ECS
 
-1. Kiểm kê các VM, runtime JDK/Tomcat, cách deploy, ports, configs, cron jobs và state trên disk.
-2. Chuẩn hóa JAR/WAR, health checks, startup/shutdown, logging và application version.
-3. Tạo EDAS staging cluster với máy thử, import ECS/agent đúng hướng dẫn.
-4. Ghi registry/config hiện tại, chạy application vào EDAS nhưng **không cho traffic thật ngay**.
-5. Kiểm tra service discovery, dependency RDS/OSS, throughput, logging và chi phí.
-6. Canaries/phased release với đường traffic hợp lệ, chuyển từng nhóm instance.
-7. Dừng scripts SSH cũ, nhưng giữ đường rollback tới artifact/VM known-good.
-8. Đào tạo on-call và cập nhật quyền RAM/monitoring.
+1. Inventory VMs, JDK/Tomcat versions, deploy mechanics, ports, configs, cron jobs, and local disk state.
+2. Standardize JAR/WAR builds, health checks, startup/shutdown, logging, and app versioning.
+3. Spin up an EDAS staging cluster with test VMs and install the EDAS Agent per docs.
+4. Wire registry/configs and launch the app in EDAS **without live traffic first**.
+5. Verify service discovery, RDS/OSS links, throughput, logging, and costs.
+6. Canary/phased cutover on authorized traffic, group by group.
+7. Retire old SSH scripts while keeping rollback paths to known-good artifacts/VMs.
+8. Train on-call teams and update RAM/monitoring permissions.
 
-### 19.2. Từ EDAS ECS sang EDAS ACK
+### 19.2. From EDAS ECS to EDAS ACK
 
-1. Đóng gói ứng dụng thành image hoặc dùng JAR/WAR managed runtime được EDAS hỗ trợ.
-2. Đưa config/secret/dữ liệu ra ngoài VM; không phụ thuộc hostPath hoặc file local.
-3. Chuẩn hóa **readiness/liveness/startup probes**, CPU/memory, graceful termination.
-4. Đưa images lên **ACR private** và xác minh ACK image pull identity/VPC.
-5. Tạo/import ACK staging cluster, xác minh add-ons và quyền EDAS.
-6. Deploy cùng version và chạy integration tests/DR drill.
-7. Chuyển traffic theo phased/blue-green, theo dõi tracing và DB metrics.
-8. Chỉ retire ECS cluster khi data migration, rollback window và billing đã được đối soát.
+1. Package apps as container images or EDAS-supported JAR/WAR managed runtimes.
+2. Externalize configs, secrets, and state from VMs; drop `hostPath` or local file dependencies.
+3. Standardize **readiness/liveness/startup probes**, CPU/memory limits, and graceful termination.
+4. Push images to **private ACR** and verify ACK image-pull identities/VPC links.
+5. Provision/import an ACK staging cluster; verify add-ons and EDAS permissions.
+6. Deploy matching versions and run integration tests/DR drills.
+7. Shift traffic via phased/blue-green cutovers while monitoring traces and DB metrics.
+8. Retire ECS clusters only after data migrations, rollback windows, and billing reconcile.
 
-### 19.3. Từ EDAS sang SAE hoặc ACK trực tiếp
+### 19.3. From EDAS to SAE or Direct ACK
 
-**EDAS → SAE:** cần kiểm tra framework/runtime, registry/config, gateway, scaling semantics, IAM, logging/tracing và chi phí theo SAE. Không thể chỉ “Export EDAS app rồi nhập SAE” như một thao tác chung cho mọi loại app. Trên SAE, không quản ACK cluster trực tiếp, nhưng phải điều chỉnh quy trình release, service discovery và networking.
+**EDAS → SAE:** verify framework/runtime support, registry/config, gateways, scaling semantics, IAM, logging/tracing, and SAE pricing. There is no universal "Export EDAS app → Import SAE" button. You leave direct ACK management behind and adapt release, discovery, and network workflows.
 
-**EDAS → ACK trực tiếp:** có thể tận dụng OCI images, Kubernetes namespaces, Service/Ingress và GitOps. Phải thay EDAS-specific governance/config/agent bằng **MSE, ARMS, ASM, K8s controllers hoặc công cụ đã chọn**, bảo toàn SLO và audit.
+**EDAS → Direct ACK:** leverage existing OCI images, Kubernetes namespaces, Services/Ingresses, and GitOps. Replace EDAS-specific governance/config/agents with **MSE, ARMS, ASM, K8s controllers, or chosen tools** while preserving SLOs and audits.
 
-**MSE Nacos portability:** một ứng dụng dùng các APIs Nacos tiêu chuẩn có thể chuyển runtime linh hoạt hơn so với gắn chặt vào scripts/vendor-specific APIs, nhưng vẫn cần kiểm tra auth/endpoint/version và client compatibility.
+**MSE Nacos portability:** apps built on standard Nacos APIs move across runtimes more smoothly than code coupled to bespoke scripts/vendor APIs, though auth, endpoints, versions, and client compatibility still require validation.
 
-### 19.4. Quy tắc dữ liệu và rollback
+### 19.4. Data and Rollback Rules
 
-- Chọn **expand–migrate–contract** khi đổi schema RDS để hai version app cùng chạy.
-- Không đổi đồng thời **runtime, schema và registry/config** trong một ngày nếu không có migration plan.
-- Giữ biết bao nhiêu traffic vẫn qua phiên bản cũ; không dùng DNS TTL như bảo đảm hết kết nối tức thời.
-- Đảm bảo queue consumers có **idempotency**, không chạy double workers gây event duplication trong cutover.
-- Giữ artifact/digest và configuration snapshots đủ cho RTO/RPO đã cam kết.
-- Lập chứng cứ test, điều kiện rollback và người duyệt trước khi tắt môi trường gốc.
-## 20. Ma trận xử lý sự cố EDAS và microservices
+- Use **expand–migrate–contract** on RDS schema changes so two app versions run concurrently.
+- Never change **runtime, schema, and registry/config** all on the same day without a migration plan.
+- Measure how much traffic still hits the old version; never rely on DNS TTL as an instant cutover guarantee.
+- Enforce **idempotency** on queue consumers so parallel cutover workers never duplicate events.
+- Retain artifact digests and config snapshots covering committed RTO/RPO windows.
+- Capture test evidence, rollback triggers, and sign-offs before tearing down source environments.
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+## 20. EDAS and Microservices Troubleshooting Matrix
+
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Không tạo được ứng dụng EDAS | EDAS chưa activate, edition/instance quota, RAM permissions | EDAS account, edition, quota và authorization |
-| Không thấy ECS/ACK cluster | Sai region/microservice namespace, chưa synchronize/import, thiếu RAM role | Resource Management, cluster trạng thái, quyền |
-| EDAS ECS deploy lỗi | Agent chưa chạy, JDK/Tomcat/HSF runtime sai, package lỗi | EDAS Agent, instance logs, deployment records |
-| ACK import lỗi | Cluster version/role, add-on conflict, network/quota | Import precheck, ACK cluster status, components |
-| ACK Pod Pending | Thiếu node/vSwitch IP, quota/ResourceQuota, scheduling, PVC | kubectl describe Pod/Events, node/CSI status |
-| ACK Pod ImagePullBackOff | ACR private credentials, helper, VPC, image ref | Registry domain, IAM, Events, ACR metadata |
-| Java app CrashLoopBackOff | Main class sai, JVM flags, memory, missing secrets | App logs, container exit code, memory/OOM |
-| App Running nhưng 503 | Readiness fail, dependency RDS/MSE unreachable, LB backend unhealthy | ARMS traces, probes, network, RDS connections |
-| Spring Cloud provider không hiển thị | Nacos namespace/registry endpoint, authentication, service name | MSE service list, config, agent logs |
-| Canary không nhận traffic | SLB/Ingress path bypass rule, sai service governance, framework limits | Routing topology, trace version, EDAS canary limits |
-| HSF canary không khả dụng | Tính năng canary EDAS K8s không hỗ trợ HSF | Chọn phased/blue-green có kiểm tra |
-| Timeout nhiều khi release | Graceful shutdown/drain thiếu, retries bùng nổ | EDAS change record, traces, request logs |
-| Phát hiện config sai | ACM cũ, MSE namespace/group, chưa reload | Config version, endpoint, MSE audit, restart policy |
-| HPA scale tăng nhưng app vẫn lỗi | RDS pool/ALB/not-ready Pods, image cold start | Healthy instances, DB connections, readiness |
-| EDAS bill tăng dù traffic đã giảm | Peak application instances/ngày | Billing, daily peak, subscription overage |
-| Chi phí còn khi ECS stopped | EDAS ECS instance chưa bị xóa khỏi cluster; phí disk/EIP độc lập | EDAS inventory, ECS billing, resource retention |
-| Logs thiếu dữ liệu | ARMS agent, SLS collection, region, license hoặc retention | EDAS add-ons, SLS project/logstore, ARMS subscription |
-| Rollback version cũ lỗi | Image/JAR đã xóa, config/schema không tương thích | Artifact registry, MSE config, RDS migration history |
+| Cannot create EDAS app | EDAS unactivated, edition/instance quota, missing RAM rights | EDAS account, edition, quotas, authorization |
+| ECS/ACK cluster missing | Wrong region/microservice namespace, un-synchronized/un-imported, missing RAM role | Resource Management, cluster status, permissions |
+| EDAS ECS deploy fails | Agent stopped, wrong JDK/Tomcat/HSF runtime, broken package | EDAS Agent, instance logs, deployment records |
+| ACK import fails | Cluster version/role, add-on conflict, network/quotas | Import prechecks, ACK cluster status, components |
+| ACK Pod Pending | Out of node/vSwitch IPs, ResourceQuota, scheduling, PVC | `kubectl describe Pod/Events`, node/CSI status |
+| ACK Pod ImagePullBackOff | Private ACR credentials, helper, VPC, image ref | Registry domain, IAM, Events, ACR metadata |
+| Java app CrashLoopBackOff | Wrong main class, JVM flags, memory, missing secrets | App logs, container exit codes, memory/OOM |
+| App Running yet 503 | Readiness fails, RDS/MSE unreachable, LB backend unhealthy | ARMS traces, probes, networking, RDS connections |
+| Spring Cloud provider missing | Nacos namespace/registry endpoint, auth, service name | MSE service list, config, agent logs |
+| Canary gets zero traffic | SLB/Ingress path bypasses rules, wrong governance, framework limits | Routing topology, version traces, EDAS canary limits |
+| HSF canary unavailable | EDAS K8s canary does not support HSF | Switch to verified phased/blue-green |
+| Timeouts during releases | Missing graceful shutdown/draining, retry bursts | EDAS change records, traces, request logs |
+| Stale/wrong config loaded | Legacy ACM, wrong MSE namespace/group, unrefreshed | Config version, endpoint, MSE audit, restart policy |
+| HPA scales up yet errors persist | RDS pool/ALB/unready Pods, image cold starts | Healthy instances, DB connections, readiness |
+| EDAS bill high after traffic drops | Daily peak application instances | Billing, daily peaks, subscription overages |
+| Charges remain after ECS stopped | EDAS ECS instance still in cluster; independent disk/EIP fees | EDAS inventory, ECS billing, resource retention |
+| Missing logs | ARMS agent, SLS collection, region, license, retention | EDAS add-ons, SLS project/logstore, ARMS subscription |
+| Rollback to old version fails | Deleted image/JAR, incompatible config/schema | Artifact registry, MSE config, RDS migration history |
 
-### 20.1. Trình tự điều tra khi có lỗi sau deploy
+### 20.1. Post-Deploy Incident Investigation Sequence
 
-1. **Xác định phạm vi:** EDAS app ID, region, microservice namespace, ECS/ACK cluster, runtime version và giờ xảy ra lỗi.
-2. **Xem change record:** deploy, scale, restart, configuration change nào vừa diễn ra.
-3. **Kiểm tra runtime:** ECS Agent/Java process hoặc Kubernetes Pods/Events/containers.
-4. **Kiểm tra artifact:** JAR version/digest, ACR image pull, JDK/memory và configuration.
-5. **Kiểm tra registry/config:** MSE Nacos có healthy, service registered và đúng namespace/group.
-6. **Kiểm tra request path:** ALB/Ingress/Gateway → application → downstream RPC → RDS/OSS.
-7. **Kiểm tra ARMS tracing và SLS logs:** nhận diện lỗi code, timeouts và network.
-8. **Đánh giá rollback:** nếu lỗi do release và data schema tương thích, quay về known-good artifact; nếu lỗi registry/network thì sửa dependency tương ứng.
-9. **Xác minh lại:** readiness, healthy backend, smoke test, p95 latency và tỷ lệ 5xx.
-10. **Ghi postmortem:** nguyên nhân gốc, service impact, chi phí phát sinh và hành động phòng ngừa.
+1. **Scope:** record EDAS app ID, region, microservice namespace, ECS/ACK cluster, runtime version, and failure start time.
+2. **Check change records:** inspect recent deploys, scales, restarts, or config edits.
+3. **Check runtime:** ECS Agent/Java process or Kubernetes Pods/Events/containers.
+4. **Check artifacts:** JAR version/digest, ACR image pulls, JDK/memory, configs.
+5. **Check registry/config:** MSE Nacos health, service registration, right namespace/group.
+6. **Check request path:** ALB/Ingress/Gateway → app → downstream RPC → RDS/OSS.
+7. **Check ARMS traces and SLS logs:** isolate code bugs, timeouts, and network errors.
+8. **Evaluate rollback:** if caused by a release with compatible data schemas, revert to known-good artifact; if registry/network, fix the dependency.
+9. **Re-verify:** readiness, healthy backends, smoke tests, p95 latency, 5xx rates.
+10. **Write postmortem:** root cause, service impact, cost impact, preventive actions.
 
-Tránh “chữa cháy” bằng cách tăng toàn bộ CPU/RAM hoặc mở Security Group 0.0.0.0/0 khi chưa biết lỗi. Điều này có thể tăng phí và tạo lỗ hổng mà không sửa đúng nguyên nhân.
+Avoid "firefighting" by blindly bumping all CPU/RAM or opening Security Groups to `0.0.0.0/0` before diagnosing—this wastes money and opens holes without fixing the root cause.
 
-### 20.2. Một số lệnh quan sát trong ACK (chỉ đọc)
+### 20.2. Read-Only Kubernetes Inspection Commands in ACK
 
 ~~~bash
-# Thực hiện trên đúng Kubernetes context/namespace được cấp.
+# Run against the authorized Kubernetes context/namespace only.
 kubectl config current-context
 kubectl -n commerce-staging get deployments,pods,services -o wide
 kubectl -n commerce-staging get events --sort-by=.lastTimestamp
@@ -973,163 +978,163 @@ kubectl -n commerce-staging logs <POD_NAME> --tail=100
 kubectl -n commerce-staging get deployment order-service -o yaml
 ~~~
 
-Đây là lệnh để **đọc hiện trạng Kubernetes**, không phải thao tác deploy EDAS. Nếu EDAS là owner, không dùng **kubectl set image/scale** song song với EDAS API khi chưa có cơ chế ownership rõ ràng.
+These commands **inspect Kubernetes state only**, not deploy via EDAS. Where EDAS owns resources, avoid running **`kubectl set image/scale`** alongside EDAS APIs without explicit ownership rules.
 
-## 21. Bài thực hành sandbox: chọn EDAS cho một ứng dụng Java
+## 21. Sandbox Lab: Choosing EDAS for a Java Application
 
-**Bối cảnh:** có ứng dụng Spring Boot **order-service** phụ thuộc RDS thử nghiệm và một endpoint OSS mock. Nhóm có lựa chọn sử dụng ECS cluster hoặc ACK cluster đã được cấp và muốn so sánh với SAE. **Mục tiêu học tập là hiểu PaaS decision, không bắt buộc tạo hạ tầng có phí.**
+**Scenario:** A Spring Boot **order-service** depends on a test RDS and a mock OSS endpoint. The team has access to a sandbox ECS or ACK cluster and wants to compare against SAE. **The learning objective is mastering the PaaS decision—creating paid infrastructure is optional.**
 
-### 21.1. Điều kiện an toàn
+### 21.1. Safe Preconditions
 
-- Tài khoản thử nghiệm đã được cấp quyền và hạn mức chi phí; không sử dụng credentials production.
-- Có quyền EDAS **Standard** hoặc gói phù hợp, một cluster ECS/ACK sandbox với owner rõ ràng.
-- Có package JAR/WAR hoặc OCI image demo **không chứa secrets**.
-- RDS/OSS sử dụng dữ liệu giả; user không thực hiện thanh toán thật hoặc gửi email khách hàng thật.
-- Có công cụ quan sát logs/metrics trong phạm vi cho phép.
-- Nếu thiếu account/quota/budget, làm **thiết kế trên giấy**, không tự mua EDAS Professional/Platinum hoặc tạo ACK cluster.
+- Authorized test account with budget caps; zero production credentials.
+- Access to EDAS **Standard** or eligible tier, and an owned sandbox ECS/ACK cluster.
+- Demo JAR/WAR or OCI image containing **no secrets**.
+- Mock RDS/OSS data only; never process real payments or email real customers.
+- Permitted log/metric viewing tools.
+- If lacking accounts/quotas/budgets, complete as a **paper architecture exercise** without purchasing EDAS Professional/Platinum or spinning up ACK clusters unapproved.
 
-### Phần A — Lập bảng chọn EDAS, SAE và ACK
+### Part A — Building the EDAS, SAE, and ACK Decision Table
 
-1. Ghi input: **framework/version, JDK, CPU/RAM, replicas, QPS peak, SLO, storage, external dependencies**.
-2. Chọn ba phương án thử: **EDAS ECS**, **EDAS ACK** và **SAE** (hoặc ACK trực tiếp nếu team đã có Kubernetes).
-3. Với mỗi phương án, viết **quyền IAM, VPC route, registry/config, health checks, deployment format**.
-4. Đánh giá sản phẩm theo hard gates và bảng trọng số mục 18.
-5. Nêu rõ tiêu chí sẽ khiến phương án không hợp lệ, ví dụ HSF runtime không tương thích hoặc team không được quản ACK.
-6. Dự toán **EDAS instance peak/ngày** và compute riêng.
+1. Record inputs: **framework/version, JDK, CPU/RAM, replicas, peak QPS, SLOs, storage, external dependencies**.
+2. Evaluate three options: **EDAS ECS**, **EDAS ACK**, and **SAE** (or direct ACK if team already runs Kubernetes).
+3. For each option, specify **IAM permissions, VPC routes, registry/config, health checks, deployment format**.
+4. Score options against hard gates and Section 18 weights.
+5. State disqualifying criteria, e.g., incompatible HSF runtime or team unpermitted to manage ACK.
+6. Estimate **daily peak EDAS instances** plus separate compute costs.
 
-**Sản phẩm cần nộp:** bảng decision matrix có lý do, không cần chọn EDAS nếu cơ sở dữ liệu chứng minh SAE/ACK hợp hơn.
+**Deliverable:** reasoned decision matrix—do not force EDAS if evidence favors SAE/ACK.
 
-### Phần B — Triển khai một phiên bản baseline
+### Part B — Deploying One Baseline Version
 
-Chọn **một** môi trường EDAS sandbox đang được cấp:
+Pick **one** authorized EDAS sandbox environment:
 
-1. Xác minh **EDAS activation, edition, microservice namespace**, cluster region và quota.
-2. Nếu trên ECS, xác nhận EDAS Agent, ECS instance có quyền và package JAR tương thích.
-3. Nếu trên ACK, xác nhận cluster đã import và có quyền ACR private image pull nếu dùng OCI image.
-4. Tạo application **order-service-lab**, version **1.0.0**, replicas/instances tối thiểu phù hợp ngân sách (ví dụ 1 ở sandbox, không coi là production HA).
-5. Deploy qua EDAS Console/API theo hướng dẫn phiên bản.
-6. Quan sát trạng thái, health endpoint, logs, service discovery và connection tới fake RDS/OSS.
-7. Ghi metadata về version, environment, cluster, compute specs, image digest/package checksum và change record ID.
+1. Verify **EDAS activation, edition, microservice namespace**, cluster region, and quotas.
+2. If on ECS, verify EDAS Agent, ECS permissions, and compatible JAR.
+3. If on ACK, verify imported cluster and private ACR image-pull permissions if using OCI images.
+4. Create app **order-service-lab**, version **1.0.0**, minimal budget-safe replicas (e.g., 1 in sandbox, noting it is not production HA).
+5. Deploy via EDAS Console/API per version guide.
+6. Inspect status, health endpoint, logs, service discovery, and test RDS/OSS links.
+7. Record version, environment, cluster, compute specs, image digest/package checksum, and change record ID.
 
-**Không in** AccessKey, RDS password, registry credentials hoặc signed OSS URLs trong bài nộp.
+**Never print** AccessKeys, RDS passwords, registry credentials, or signed OSS URLs in submissions.
 
-### Phần C — Thực hành service governance
+### Part C — Practicing Service Governance
 
-1. Thêm một **inventory-service-lab** hoặc sử dụng mock downstream.
-2. Cho order-service gọi inventory-service qua service discovery được hỗ trợ.
-3. Tạo tình huống downstream trả lỗi 5xx hoặc tăng latency giả lập trong sandbox.
-4. So sánh behavior trước/sau khi cấu hình **timeout, bounded retry hoặc circuit breaker** (nếu edition/tính năng cho phép).
-5. Đo tỷ lệ lỗi, response latency và số retries, xác minh không có đơn hàng giả bị tạo trùng.
-6. Ghi ARMS trace/service name cho request thử, hoặc mô tả cách ghi nếu không có entitlement.
+1. Add **`inventory-service-lab`** or a mock downstream.
+2. Have `order-service` call `inventory-service` via supported service discovery.
+3. Inject simulated downstream 5xx errors or latency in the sandbox.
+4. Compare behavior before and after configuring **timeouts, bounded retries, or circuit breakers** (where edition/features permit).
+5. Measure error rates, response latency, and retry counts, confirming zero duplicate mock orders.
+6. Capture ARMS trace/service names for test calls, or document how it would be instrumented if unlicensed.
 
-**Tiêu chí:** chứng minh policy thực sự tác động traffic; chỉ bật menu governance không được tính là hoàn tất bài.
+**Pass criterion:** prove the policy changed traffic behavior; merely opening governance menus does not pass.
 
-### Phần D — Canary/phased release
+### Part D — Canary/Phased Release
 
-1. Build version **1.1.0** trả thêm response header như **X-App-Version: 1.1.0**, không đổi schema dữ liệu.
-2. Chuẩn bị release record và tiêu chí rollback, giữ artifact 1.0.0.
-3. Nếu framework và edition hỗ trợ, dùng **canary/phased release** để cập nhật subset instances.
-4. Kiểm tra request thực nhận version mới ở đúng tỷ lệ hoặc route được yêu cầu, ARMS error/latency không tăng.
-5. **Phê duyệt thủ công** trước khi promote các batch còn lại theo workflow.
-6. Trong sandbox, giả lập một lỗi không nguy hiểm ở canary và rollback về 1.0.0.
-7. Ghi tình huống **HSF/SLB direct traffic** nếu chức năng canary bị hạn chế; không ép chạy canary sai cách.
+1. Build version **1.1.0** adding a response header such as **`X-App-Version: 1.1.0`**, with unchanged data schema.
+2. Prepare a release record and rollback criteria, retaining artifact 1.0.0.
+3. If framework and edition support it, use **canary/phased release** on a subset of instances.
+4. Verify live requests hit the new version at expected proportions/routes without raising ARMS errors/latency.
+5. Execute **manual approval** before promoting remaining batches per workflow.
+6. In the sandbox, simulate a harmless canary error and roll back to 1.0.0.
+7. Document **HSF/SLB direct-traffic** caveats if canary is constrained; never force invalid canary configs.
 
-Nếu chỉ có một instance trong lab, không chứng minh được traffic splitting có ý nghĩa; có thể thực hiện **phased release giả lập trên giấy** thay vì mua nhiều instances.
+If your lab has only one instance, meaningful traffic splitting cannot run live; model a **paper phased-release simulation** rather than buying extra instances.
 
-### Phần E — Cost and cleanup
+### Part E — Cost and Cleanup
 
-1. Đối chiếu số ECS instances/ACK Pods và **EDAS application instances**.
-2. Ước lượng peak trong ngày theo Standard pay-as-you-go, cộng compute và các dịch vụ phụ trợ.
-3. Ghi ARMS/SLS/MSE/ALB/NAT/RDS/OSS có phí riêng hay không.
-4. Đưa service về version known-good hoặc dừng lab theo quy trình.
-5. Chỉ xóa **EDAS application lab và compute resources do lab sở hữu** khi đã kiểm tra dependency và quyền; không xóa shared ACK cluster, VPC, MSE Nacos hoặc namespace team khác.
-6. Kiểm tra các resource phụ như EIP, SLB, disk, ACR images, logs còn tồn tại theo retention.
-7. Theo dõi hóa đơn sau khi có dữ liệu settlement; ghi những nguồn phí chưa ngừng.
+1. Reconcile ECS instances/ACK Pods vs. **EDAS application instances**.
+2. Estimate daily peak under Standard pay-as-you-go plus compute and supporting services.
+3. Itemize whether ARMS/SLS/MSE/ALB/NAT/RDS/OSS incur separate fees.
+4. Revert to the known-good version or stop the lab per procedure.
+5. Delete only **lab-owned EDAS apps and compute resources** after checking dependencies/permissions; never delete shared ACK clusters, VPCs, MSE Nacos, or other teams' namespaces.
+6. Check for lingering EIPs, SLBs, disks, ACR images, or retained logs.
+7. Verify post-settlement billing to confirm all lab charges stopped.
 
-**Tiêu chí đạt:** lựa chọn nền tảng có lý do, một lần deploy có health/log, một kiểm thử governance, kế hoạch canary/rollback, bảng phí EDAS + hạ tầng và cleanup checklist.
+**Pass criteria:** justified platform choice, verified baseline deploy with health/logs, governance test, canary/rollback plan, EDAS + infra cost sheet, and cleanup checklist.
 
-## 22. Tình huống lựa chọn cho doanh nghiệp thực tế
+## 22. Real-World Enterprise Selection Scenarios
 
-### 22.1. Công ty A — Di chuyển microservices Java truyền thống
+### 22.1. Company A — Migrating Traditional Java Microservices
 
-**Hiện trạng:** 15 Spring Cloud và Dubbo services chạy trên ECS VM, mỗi nhóm dùng script SSH khác nhau, lỗi thường do cấu hình môi trường và release không đồng bộ. Nhóm chưa có kỹ sư Kubernetes chuyên sâu.
+**Current state:** 15 Spring Cloud and Dubbo services on ECS VMs using inconsistent SSH scripts, causing config drift and rocky releases. Team lacks deep Kubernetes engineers.
 
-**Hướng đánh giá:** **EDAS trên ECS** vì giữ runtime Linux/JAR quen thuộc, nâng cấp governance và release có giám sát. Chuẩn bị riêng migration registry/config cũ sang MSE Nacos, chuẩn hóa Java version, ARMS tracing, CI pipeline và quyền RAM.
+**Evaluation path:** **EDAS on ECS** preserves familiar Linux/JAR runtimes while standardizing governance and monitored releases. Plan separately to migrate legacy registries/configs to MSE Nacos, standardize Java versions, add ARMS tracing, CI pipelines, and RAM scoping.
 
-**Khi nào đổi lựa chọn?** Nếu team không muốn tiếp tục patch/manage VM và workload phù hợp SAE, so sánh **SAE** với EDAS ECS về chi phí/giới hạn trước khi cam kết lâu dài.
+**When to reconsider?** If the team wants out of OS patching/VM management and workloads fit SAE, weigh **SAE** against EDAS ECS on cost and feature limits before locking in.
 
-### 22.2. Công ty B — Kubernetes đã chuẩn hóa GitOps
+### 22.2. Company B — Standardized Kubernetes with GitOps
 
-**Hiện trạng:** 70 services Java/Go/Node.js chạy trên ACK, có Helm, GitOps, MSE Nacos, ARMS và admission policies. Platform team đã quản release theo digest và traffic policy.
+**Current state:** 70 Java/Go/Node.js services on ACK with Helm, GitOps, MSE Nacos, ARMS, and admission policies. Platform engineers already ship by digest and traffic policy.
 
-**Hướng đánh giá:** **ACK trực tiếp** có thể phù hợp vì không cần thêm EDAS control plane để lặp lại những quy trình đã có. **EDAS trên ACK** vẫn đáng thử nếu nhóm muốn cải thiện unified service governance, canary/tracing và enterprise support; cần chứng minh không xung đột ownership với GitOps.
+**Evaluation path:** **Direct ACK** likely fits better without adding an EDAS control plane duplicating existing workflows. **EDAS on ACK** remains worth testing only if unified service governance, canary UX, and enterprise support add clear value without fighting GitOps ownership.
 
-**Hard gate:** nếu EDAS import cluster thay đổi components/roles hoặc làm automation hiện hữu không hoạt động, chưa nên nhập production cluster.
+**Hard gate:** if importing the cluster alters existing components/roles or breaks current automation, do not import the production cluster.
 
-### 22.3. Công ty C — Ứng dụng SaaS nhỏ có tải dao động
+### 22.3. Company C — Small SaaS App with Variable Traffic
 
-**Hiện trạng:** 3 Spring Boot APIs, tải thấp ban đêm, đỉnh cao trong 30–60 phút, không có người trực K8s toàn thời gian.
+**Current state:** 3 Spring Boot APIs, quiet overnight, peaking for 30–60 minutes daily, no full-time K8s ops staff.
 
-**Hướng đánh giá:** **SAE** vì runtime managed, tự scale và đơn giản vận hành. So sánh CPU/RAM instance sizing, phí khi luôn giữ min replicas, cold start, ARMS/governance entitlements, ALB/NAT/RDS costs với EDAS/ACK.
+**Evaluation path:** **SAE** provides managed runtimes, autoscaling, and minimal ops. Compare CPU/RAM sizing, min-replica costs, cold starts, ARMS/governance entitlements, and ALB/NAT/RDS bills against EDAS/ACK.
 
-**Hard gate:** nếu ứng dụng cần quyền truy cập host/kernel hoặc daemon riêng, SAE có thể không phù hợp; cân nhắc ECS/ACK.
+**Hard gate:** if the app requires host/kernel privileges or custom daemons, SAE will not fit; evaluate ECS/ACK.
 
-### 22.4. Công ty D — HSF và hợp đồng doanh nghiệp
+### 22.4. Company D — HSF and Enterprise Contracts
 
-**Hiện trạng:** Hệ thống HSF lâu năm, nhiều nhóm nghiệp vụ, có yêu cầu audit, phân quyền mạnh và hỗ trợ enterprise. Có kế hoạch chuyển dần sang Dubbo/Spring Cloud.
+**Current state:** Long-standing HSF estate across multiple business teams requiring strict auditing, access controls, and enterprise support, planning gradual migration to Dubbo/Spring Cloud.
 
-**Hướng đánh giá:** EDAS edition phù hợp cho HSF runtime hiện có, nhưng **không giả định HSF dùng được Kubernetes canary giống Dubbo**. Lập kế hoạch phased deployment, registry migration, OpenJDK compatibility và kiểm thử migration từng domain. So sánh Professional/Platinum theo hỗ trợ/hợp đồng, không mua gói cao chỉ vì tên “enterprise”.
+**Evaluation path:** An eligible EDAS edition supports existing HSF runtimes, **yet never assume HSF supports Kubernetes canary like Dubbo**. Plan phased deployments, registry migration, OpenJDK compatibility checks, and domain-by-domain testing. Evaluate Professional/Platinum based on concrete support/contract terms rather than buying solely for the "enterprise" label.
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-Assessment Questions
 
-1. EDAS là PaaS quản lý ứng dụng hay runtime serverless tương đương SAE?
-2. Tại sao EDAS trên ECS vẫn cần đội quản ECS capacity, OS và network?
-3. EDAS trên Kubernetes khác EDAS trên ECS ở định nghĩa một application instance như thế nào?
-4. Spring Cloud/Dubbo/HSF có khả năng triển khai khác nhau trên ECS và ACK ra sao?
-5. EDAS microservice namespace có cùng nghĩa với ACK Kubernetes namespace và ACR namespace không?
-6. Khi nào dùng EDAS thay vì chỉ ACK + MSE + ARMS + GitOps?
-7. Khi nào SAE tốt hơn EDAS cho web API?
-8. MSE Nacos giải quyết bài toán nào? Tại sao không coi MSE là môi trường chạy ứng dụng?
-9. ACM legacy đã có thay đổi gì và nên chuyển cấu hình tập trung sang đâu?
-10. Theo tài liệu Standard pay-as-you-go EDAS, một ngày HPA tăng lên 100 Pods trong 20 phút có ảnh hưởng PaaS fee thế nào?
-11. Vì sao cần tính **EDAS fee** và **ECS/ACK compute fee** thành hai hạng mục riêng?
-12. Khi nhập ACK cluster vào EDAS, cần quan tâm add-ons, RAM và các ứng dụng đang chạy thế nào?
-13. Sự khác nhau giữa Java JAR/WAR trên ECS và container image trên ACK là gì?
-14. Tại sao canary có thể không nhận đúng traffic khi SLB chuyển trực tiếp vào ứng dụng?
-15. Theo tài liệu EDAS, Kubernetes canary có giới hạn gì với HSF?
-16. Khi rollback JAR/image, database schema có tự quay về version cũ không?
-17. Một microservice trả 5xx nhiều, vì sao không chỉ tăng số replicas?
-18. Nên dùng thông số nào ngoài CPU để kết luận một canary thành công?
-19. Vì sao app Running nhưng user vẫn nhận 503?
-20. Có thể để EDAS Console và GitOps cùng quản một Deployment không?
-21. Cần đưa những gì vào một release record để audit và rollback?
-22. Khi nào tự xây platform trên ACK có thể kinh tế hơn dùng EDAS?
-23. Những quyền nào cần tách giữa CI deploy role, runtime role và ACR pull identity?
-24. Khi xóa EDAS app lab, những cloud resources nào còn có thể tiếp tục phát sinh phí?
+1. Is EDAS an application-management PaaS or a serverless runtime equivalent to SAE?
+2. Why does EDAS on ECS still require managing ECS capacity, OSes, and networking?
+3. How does EDAS on Kubernetes differ from EDAS on ECS in defining one application instance?
+4. How do Spring Cloud/Dubbo/HSF deployment capabilities differ between ECS and ACK?
+5. Does an EDAS microservice namespace mean the same thing as an ACK Kubernetes namespace or ACR namespace?
+6. When should you choose EDAS over ACK + MSE + ARMS + GitOps alone?
+7. When is SAE better than EDAS for a web API?
+8. What problem does MSE Nacos solve, and why isn't MSE an app-hosting runtime?
+9. What changed with legacy ACM, and where should centralized configs migrate?
+10. Per EDAS Standard pay-as-you-go docs, how does an HPA burst to 100 Pods for 20 minutes affect that day's PaaS fee?
+11. Why calculate **EDAS fees** and **ECS/ACK compute fees** as separate line items?
+12. When importing an ACK cluster into EDAS, what add-ons, RAM impacts, and running apps must you watch?
+13. How do Java JAR/WAR on ECS and container images on ACK differ?
+14. Why can a canary miss expected traffic when SLB forwards straight to the app?
+15. Per EDAS docs, what limitation does Kubernetes canary have with HSF?
+16. When rolling back a JAR/image, does the database schema revert automatically?
+17. When a microservice spikes 5xx errors, why shouldn't you blindly raise replicas?
+18. Which metrics beyond CPU prove a canary succeeded?
+19. Why can an app be Running yet return 503 to users?
+20. Can EDAS Console and GitOps co-manage one Deployment simultaneously without rules?
+21. What belongs in a release record for auditing and rollback?
+22. When is building a custom platform on ACK more economical than EDAS?
+23. Which permissions must be separated across CI deploy role, runtime role, and ACR pull identity?
+24. After deleting a lab EDAS app, which cloud resources can keep accruing charges?
 
-**Gợi ý:** (1) EDAS là application PaaS, SAE là managed serverless hosting; (2) compute vẫn chạy ECS; (3) ECS instance so với K8s Pod; (4) framework/runtime/mesh và image support khác nhau; (5) không; (6) khi unified governance/release đáng giá; (7) cần ít O&M/elasticity và không cần K8s control; (8) service registry/config, không chạy code; (9) ACM offline, chuyển MSE Nacos; (10) peak application instances/ngày; (11) hai lớp phí khác nhau; (12) import có thể cài agent/add-ons; (13) OS/agent so với K8s runtime; (14) bypass governance routing; (15) HSF không hỗ trợ Kubernetes canary của EDAS; (16) không; (17) bottleneck ở DB/registry/network; (18) latency, errors, tracing, business metrics; (19) readiness/dependency; (20) không nên nếu không phân ownership; (21) commit/digest/version, config, approver, rollback; (22) đã có GitOps/MSE/ARMS/kỹ sư platform; (23) least privilege; (24) ECS/ACK, RDS, ALB, NAT, disk, OSS, ACR, logs.
+**Hints:** (1) EDAS is app PaaS, SAE is managed serverless hosting; (2) compute still runs on ECS; (3) ECS instance vs. K8s Pod; (4) framework/runtime/mesh and image support differ; (5) no; (6) when unified governance/release value outweighs cost; (7) want minimal O&M/elasticity without K8s control; (8) service registry/config, does not host app code; (9) ACM is offline, move to MSE Nacos; (10) daily peak application instances; (11) two distinct billing layers; (12) import can install agents/add-ons; (13) OS/agent vs. K8s runtime; (14) bypasses governance routing; (15) HSF unsupported in EDAS Kubernetes canary; (16) no; (17) bottleneck may be DB/registry/network; (18) latency, errors, traces, business metrics; (19) readiness/dependencies; (20) avoid without strict ownership split; (21) commit/digest/version, config, approver, rollback; (22) already have GitOps/MSE/ARMS/platform engineers; (23) least privilege; (24) ECS/ACK, RDS, ALB, NAT, disks, OSS, ACR, logs.
 
-## 24. Tài liệu chính thức Alibaba Cloud
+## 24. Official Alibaba Cloud Documentation
 
-Tài liệu công khai dưới đây được dùng để kiểm tra đặc điểm EDAS/SAE **theo các trang cập nhật năm 2026**. Giao diện, region, edition, phí và điều kiện feature có thể thay đổi; trước triển khai production cần đối chiếu cùng account/tier tại thời điểm triển khai.
+Public docs below were used to verify EDAS/SAE characteristics **per 2026 updates**. UIs, regions, editions, prices, and feature terms change; verify against your live account/tier before production deployment.
 
-- [What is EDAS?](https://www.alibabacloud.com/help/en/edas/product-overview/what-is-edas) — định nghĩa PaaS, framework và môi trường ECS/ACK/hybrid.
-- [EDAS terms and concepts](https://www.alibabacloud.com/help/en/edas/product-overview/terms) — ECS cluster, Kubernetes cluster, microservice namespace và Swarm phasing out.
-- [EDAS editions](https://www.alibabacloud.com/help/en/edas/product-overview/editions) — Standard/Professional/Platinum và billing availability.
-- [EDAS billing overview](https://www.alibabacloud.com/help/en/edas/product-overview/billing-overview-1) — phí theo application instances, peak theo ngày, hạ tầng tính riêng.
-- [EDAS billable items](https://www.alibabacloud.com/help/en/edas/product-overview/what-are-the-billable-items-for-edas) — quota subscription và pay-as-you-go overage.
-- [EDAS workflow](https://www.alibabacloud.com/help/en/edas/getting-started/use-edas-to-create-applications) — tạo cluster, import, create app và monitoring.
-- [Choose ECS or Kubernetes deployment environments](https://www.alibabacloud.com/help/en/edas/getting-started/select-an-environment-to-deploy-applications) — khác biệt Java/polyglot.
-- [EDAS ECS application management](https://www.alibabacloud.com/help/en/edas/user-guide/overview-10) — JAR/WAR deployment và lifecycle.
-- [EDAS Kubernetes application types](https://www.alibabacloud.com/help/en/edas/user-guide/overview-16) — Java agent, polyglot service mesh và artifact methods.
-- [Deploy Java JAR/WAR on EDAS ACK](https://www.alibabacloud.com/help/en/edas/user-guide/use-a-jar-or-war-package-to-deploy-an-application-in-an-ack-cluster) — import ACK và runtime/monitoring add-ons.
-- [EDAS application O&M](https://www.alibabacloud.com/help/en/edas/user-guide/overview-7) — lifecycle, scale, logs, events và traffic.
-- [EDAS Kubernetes canary releases](https://www.alibabacloud.com/help/en/edas/user-guide/use-the-edas-console-to-implement-canary-releases-of-applications-in-kubernetes-clusters) — manual approval, framework/Ingress limitations.
-- [EDAS application configuration](https://www.alibabacloud.com/help/en/edas/user-guide/overview-1) — ACM đã offline, chuyển MSE Nacos.
+- [What is EDAS?](https://www.alibabacloud.com/help/en/edas/product-overview/what-is-edas) — PaaS definition, frameworks, and ECS/ACK/hybrid environments.
+- [EDAS terms and concepts](https://www.alibabacloud.com/help/en/edas/product-overview/terms) — ECS clusters, Kubernetes clusters, microservice namespaces, Swarm phase-out.
+- [EDAS editions](https://www.alibabacloud.com/help/en/edas/product-overview/editions) — Standard/Professional/Platinum and billing availability.
+- [EDAS billing overview](https://www.alibabacloud.com/help/en/edas/product-overview/billing-overview-1) — per-application-instance billing, daily peak, separate infrastructure fees.
+- [EDAS billable items](https://www.alibabacloud.com/help/en/edas/product-overview/what-are-the-billable-items-for-edas) — subscription quotas and pay-as-you-go overages.
+- [EDAS workflow](https://www.alibabacloud.com/help/en/edas/getting-started/use-edas-to-create-applications) — cluster creation, import, app creation, monitoring.
+- [Choose ECS or Kubernetes deployment environments](https://www.alibabacloud.com/help/en/edas/getting-started/select-an-environment-to-deploy-applications) — Java/polyglot differences.
+- [EDAS ECS application management](https://www.alibabacloud.com/help/en/edas/user-guide/overview-10) — JAR/WAR deployments and lifecycles.
+- [EDAS Kubernetes application types](https://www.alibabacloud.com/help/en/edas/user-guide/overview-16) — Java agent, polyglot service mesh, artifact methods.
+- [Deploy Java JAR/WAR on EDAS ACK](https://www.alibabacloud.com/help/en/edas/user-guide/use-a-jar-or-war-package-to-deploy-an-application-in-an-ack-cluster) — ACK import and runtime/monitoring add-ons.
+- [EDAS application O&M](https://www.alibabacloud.com/help/en/edas/user-guide/overview-7) — lifecycle, scaling, logs, events, traffic.
+- [EDAS Kubernetes canary releases](https://www.alibabacloud.com/help/en/edas/user-guide/use-the-edas-console-to-implement-canary-releases-of-applications-in-kubernetes-clusters) — manual approvals, framework/Ingress limitations.
+- [EDAS application configuration](https://www.alibabacloud.com/help/en/edas/user-guide/overview-1) — ACM offline, migrating to MSE Nacos.
 - [EDAS cloud service integrations](https://www.alibabacloud.com/help/en/edas/user-guide/cloud-service-integration) — VPC, ACK, ARMS, SchedulerX.
-- [EDAS application development](https://www.alibabacloud.com/help/en/edas/developer-reference/overview-of-application-development) — Spring Cloud, Dubbo, HSF và governance.
-- [What is SAE?](https://www.alibabacloud.com/help/en/sae/product-overview/what-is-serverless-app-engine) — application serverless managed hosting và autoscaling.
-- [SAE hosting](https://www.alibabacloud.com/help/en/sae/application-deployment-overview) — deploy JAR/WAR/OCI images không cần quản K8s node.
-- [SAE scenarios](https://www.alibabacloud.com/help/en/sae/product-overview/scenarios) — Spring Cloud/Dubbo, traffic peaks và CI/CD.
+- [EDAS application development](https://www.alibabacloud.com/help/en/edas/developer-reference/overview-of-application-development) — Spring Cloud, Dubbo, HSF, governance.
+- [What is SAE?](https://www.alibabacloud.com/help/en/sae/product-overview/what-is-serverless-app-engine) — managed serverless app hosting and autoscaling.
+- [SAE hosting](https://www.alibabacloud.com/help/en/sae/application-deployment-overview) — deploying JAR/WAR/OCI images without managing K8s nodes.
+- [SAE scenarios](https://www.alibabacloud.com/help/en/sae/product-overview/scenarios) — Spring Cloud/Dubbo, traffic peaks, CI/CD.
 
-**Kết luận:** **EDAS phù hợp khi doanh nghiệp cần một mặt phẳng vận hành và quản trị microservices trên ECS/ACK/hybrid**, nhất là với hệ thống Java hiện hữu. **SAE** thường phù hợp hơn nếu mục tiêu là giảm mạnh quản lý hạ tầng để chỉ tập trung vào application, còn **ACK trực tiếp** phù hợp khi đội platform đã làm chủ Kubernetes/GitOps. Quyết định cuối phải dựa trên **SLO, framework compatibility, dữ liệu và bảo mật, quản trị release, quyền vận hành, phí application instances EDAS cộng hạ tầng và kế hoạch migration/rollback**.
+**Conclusion:** **EDAS fits enterprises needing a unified application operations and microservice governance plane across ECS/ACK/hybrid**, especially for existing Java estates. **SAE** usually fits better when heavily minimizing infrastructure operations to focus purely on apps, while **direct ACK** fits platform teams who already master Kubernetes/GitOps. Base final decisions on **SLOs, framework compatibility, data and security, release governance, operational ownership, EDAS per-instance fees plus infrastructure, and migration/rollback plans**.

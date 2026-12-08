@@ -1,35 +1,35 @@
-# Đa hình tham số, kiểu con và tái sử dụng theo hợp đồng
+# Parametric Polymorphism, Subtyping, and Reuse by Contract
 
-Một thư viện cho nền tảng học tập cần xử lý danh sách bài học, học viên, kết quả kiểm tra và thông báo. Ta có nên viết một hàm tìm phần tử đầu tiên cho **mỗi loại dữ liệu**, hay có thể tạo một hàm tổng quát mà vẫn giữ thông tin kiểu? Nếu hai lớp đều có phương thức `save()`, một dịch vụ có thể dùng chúng thay thế nhau không? Và liệu việc một lớp **kế thừa** lớp khác đã đủ bảo đảm mọi chương trình sử dụng lớp cha đều chạy đúng?
+A learning platform library needs to process lists of lessons, learners, quiz results, and notifications. Should we write a separate function to get the first element for **each data type**, or can we write one generic function while preserving type information? If two classes both have a `save()` method, can a service use them interchangeably? And is having one class **inherit** from another enough to guarantee every program using the parent class still works?
 
-Ba khái niệm giúp trả lời là **đa hình tham số** (*parametric polymorphism*), **kiểu con** (*subtyping*) và **tái sử dụng theo hợp đồng** (*contract-based reuse*).
+Three concepts answer these questions: **parametric polymorphism**, **subtyping**, and **contract-based reuse**.
 
-- **Đa hình tham số** giúp viết thuật toán hoặc cấu trúc dữ liệu một lần cho nhiều kiểu, đồng thời bảo toàn những quan hệ kiểu cần thiết giữa đầu vào và đầu ra.
-- **Đa hình kiểu con** cho phép mã làm việc với một giao diện trừu tượng và nhận những hiện thực tương thích của giao diện đó.
-- **Hợp đồng hành vi** xác định **điều gì phải đúng**, không chỉ **phương thức có tên gì**. Một hiện thực thay thế phải đáp ứng các kỳ vọng mà người gọi đã được hứa.
+- **Parametric polymorphism** lets us write an algorithm or data structure once for many types while preserving necessary type relationships between inputs and outputs.
+- **Subtype polymorphism** lets code operate against an abstract interface and accept compatible implementations of that interface.
+- **Behavioral contracts** define **what must hold**, not just **what methods are named**. A substitute implementation must satisfy the expectations callers were promised.
 
-Bài thuộc chương **Ngôn ngữ lập trình** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Phạm vi module là xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; đồng thời kết nối kiến thức với chương trình trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế. Phần mã minh họa sử dụng **Python 3.10+** và cách diễn đạt kiểu tĩnh của `typing`; các nguyên tắc về thay thế và hợp đồng còn áp dụng cho nhiều ngôn ngữ khác.
+This lesson belongs to the **Programming Languages** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. The module builds computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity, while connecting knowledge to programs interacting with operating systems, networks, databases, and real-world problems. Code examples use **Python 3.10+** and `typing` static type annotations; the principles of substitution and contracts also apply across many other languages.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **đa hình tham số**, **đa hình kiểu con** và **đa hình theo nạp chồng** (*ad-hoc/overloading*).
-2. Viết hàm generic bằng `TypeVar`, `Generic`, `Sequence` và giữ được quan hệ giữa kiểu phần tử đầu vào với kiểu kết quả.
-3. Giải thích sự khác nhau giữa `Any`, `object`, `T` và một **kiểu hợp/union**; tránh làm mất thông tin kiểu không cần thiết.
-4. Phân biệt **kế thừa**, **kiểu con danh nghĩa** (*nominal subtyping*) và **kiểu con cấu trúc** (*structural subtyping*).
-5. Tạo và sử dụng `Protocol`, lớp trừu tượng và các giao diện chỉ có những thao tác thực sự cần.
-6. Hiểu **hiệp biến**, **nghịch biến**, **bất biến** của tham số kiểu; biết vì sao container mutable thường không hiệp biến.
-7. Diễn giải **nguyên lý thay thế Liskov** (LSP): không thắt chặt tiền điều kiện, không làm yếu hậu điều kiện, bảo toàn bất biến và quy ước lỗi/tác động phụ.
-8. Phát hiện thiết kế “đúng chữ ký nhưng sai hành vi” bằng phản ví dụ, phép thử hợp đồng và thay thế dependency.
-9. Thiết kế một repository generic và nhiều adapter để tái sử dụng logic tiến độ học tập.
-10. Phân biệt bảo đảm của bộ kiểm tra kiểu tĩnh với kiểm chứng khi chạy và với các thuộc tính của hệ thống như giao dịch, đồng thời, hiệu năng.
+1. Distinguish **parametric polymorphism**, **subtype polymorphism**, and **ad-hoc / overloading polymorphism**.
+2. Write generic functions using `TypeVar`, `Generic`, and `Sequence` while preserving relationships between input element types and output types.
+3. Explain the differences between `Any`, `object`, `T`, and a **union type**, avoiding unnecessary loss of type information.
+4. Distinguish **inheritance**, **nominal subtyping**, and **structural subtyping**.
+5. Create and use `Protocol`, abstract base classes, and minimal interfaces containing only actually needed operations.
+6. Understand **covariance**, **contravariance**, and **invariance** of type parameters, and why mutable containers are normally invariant.
+7. Interpret the **Liskov Substitution Principle** (LSP): do not strengthen preconditions, do not weaken postconditions, and preserve invariants and error/side-effect rules.
+8. Catch "right signature, wrong behavior" designs via counterexamples, contract tests, and dependency substitution.
+9. Design a generic repository and multiple adapters to reuse learning-progress logic.
+10. Distinguish static type-checker guarantees from runtime verification and system-level properties such as transactions, concurrency, and performance.
 
-## 2. Tại sao chương trình cần đa hình?
+## 2. Why Do Programs Need Polymorphism?
 
-**Đa hình** (*polymorphism*) là khả năng một giao diện hoặc một biểu thức chương trình được dùng trong nhiều ngữ cảnh kiểu hay nhiều hiện thực phù hợp. Mục đích không chỉ là tránh lặp mã: đa hình giúp biểu diễn **một quy tắc chung** mà không gắn chặt với các chi tiết không liên quan.
+**Polymorphism** is the ability for an interface or program expression to operate across multiple type contexts or compatible implementations. Its purpose goes beyond avoiding duplicated code: polymorphism lets us express a **general rule** without tying it to irrelevant details.
 
-Giả sử có hai hàm:
+Suppose we have two functions:
 
 ```python
 def first_lesson(values: list[str]) -> str:
@@ -40,9 +40,9 @@ def first_score(values: list[int]) -> int:
     return values[0]
 ```
 
-Hai hàm có cùng thuật toán: lấy phần tử ở chỉ số 0. Điểm khác nhau chỉ là **kiểu phần tử**. Nếu có hàng chục loại dữ liệu, viết mỗi kiểu một bản không tạo thêm tri thức thuật toán mà tăng chi phí bảo trì.
+Both functions share the exact same algorithm: retrieve the element at index 0. They differ only in **element type**. With dozens of data types, duplicating one copy per type adds no algorithmic knowledge while raising maintenance cost.
 
-Với **đa hình tham số**, ta có thể mô tả một hàm duy nhất:
+With **parametric polymorphism**, we express a single function:
 
 ```python
 from collections.abc import Sequence
@@ -53,7 +53,7 @@ T = TypeVar("T")
 
 def first(values: Sequence[T]) -> T:
     if not values:
-        raise ValueError("Cần ít nhất một phần tử")
+        raise ValueError("At least one element is required")
     return values[0]
 
 
@@ -64,44 +64,44 @@ assert lesson == "logic"
 assert score == 70
 ```
 
-Tham số kiểu `T` có ý nghĩa quan trọng: **đầu ra là cùng kiểu phần tử mà `values` chứa**, chứ không chỉ là “một đối tượng bất kỳ”. Nếu đầu vào là `Sequence[str]`, công cụ phân tích kiểu có thể suy luận kết quả là `str`.
+Type parameter `T` carries an important meaning: **the output has the same element type contained in `values`**, not just "some arbitrary object". When passed `Sequence[str]`, type analysis tools infer the return value is `str`.
 
-### 2.1. Tổng quát nhưng không vô điều kiện
+### 2.1. General, Yet Not Unconditional
 
-Hàm trên giả định đầu vào hỗ trợ `len` hoặc kiểm tra rỗng và truy cập phần tử bằng chỉ số 0. Nó **không** nhận mọi đối tượng chỉ vì tên `T` xuất hiện: `Sequence[T]` là một **ràng buộc giao diện**.
+This function assumes the input supports emptiness/length checks and indexing at position 0. It does **not** accept every object merely because `T` appears: `Sequence[T]` is an **interface constraint**.
 
-Ngoài ra, hàm chỉ đáp ứng hợp đồng với dãy **không rỗng**. Sự tổng quát về kiểu phần tử **không làm biến mất tiền điều kiện**.
+Moreover, the function only satisfies its contract for **non-empty** sequences. Generality over element types **does not eliminate preconditions**.
 
-## 3. Ba hình thức đa hình thường gặp
+## 3. Three Common Forms of Polymorphism
 
-| Hình thức | Ý tưởng | Ví dụ |
+| Form | Idea | Example |
 | --- | --- | --- |
-| **Đa hình tham số** | Một định nghĩa dùng tham số kiểu, không cần biết trước kiểu cụ thể | `first(Sequence[T]) -> T` |
-| **Đa hình kiểu con** | Đối tượng của kiểu con được dùng nơi yêu cầu kiểu/giao diện cha | `notify(sender: Sender)` nhận nhiều adapter |
-| **Đa hình theo nạp chồng / ad-hoc** | Cùng tên thao tác được định nghĩa theo những kiểu hoặc phép toán cụ thể | Phép `+` trên số và chuỗi có ý nghĩa khác nhau |
+| **Parametric polymorphism** | One definition uses type parameters without knowing concrete types upfront | `first(Sequence[T]) -> T` |
+| **Subtype polymorphism** | Subtype objects are used where a supertype/interface is required | `notify(sender: Sender)` accepts multiple adapters |
+| **Ad-hoc / overloading polymorphism** | Same operation name has distinct implementations for specific types | `+` behaves differently on numbers vs. strings |
 
-Chúng có thể cùng xuất hiện. Một hàm generic có thể yêu cầu phần tử thỏa một giao diện, và một toán tử bên trong có thể có nhiều hiện thực tùy loại dữ liệu.
+These forms can coexist. A generic function can constrain elements to satisfy an interface, and an operator inside may have type-specific implementations.
 
-### 3.1. Nạp chồng cú pháp và nạp chồng hàm không hoàn toàn giống nhau
+### 3.1. Syntactic Overloading and Function Overloading Are Not Identical
 
-Trong Python:
+In Python:
 
 ```python
 assert 2 + 3 == 5
 assert "a" + "b" == "ab"
 ```
 
-Ký hiệu `+` được hiện thực khác nhau theo kiểu toán hạng. Đây là ví dụ **ad-hoc polymorphism** ở góc nhìn ngữ nghĩa. Ở những ngôn ngữ như Java, tên phương thức còn có thể được **overload** theo danh sách tham số. Python không tự chọn giữa nhiều `def` cùng tên dựa trên chữ ký theo cách Java làm; định nghĩa tên lại thông thường **ghi đè liên kết tên trước đó**.
+The `+` symbol is implemented differently depending on operand types. That is an example of **ad-hoc polymorphism** semantically. In languages like Java, method names can also be **overloaded** by parameter lists. Standard Python does not dispatch between multiple same-named `def` definitions by signature the way Java does; redefining a name simply **rebinds that name to the later definition**.
 
-### 3.2. Đừng đồng nhất mọi đa hình với kế thừa lớp
+### 3.2. Do Not Equate All Polymorphism with Class Inheritance
 
-Một hàm `first[T]` không cần phân cấp lớp `Animal → Dog → Cat`. Ngược lại, một dịch vụ sử dụng `Protocol` có thể nhận đối tượng từ những lớp **không kế thừa cùng một lớp cơ sở**. Tính tái sử dụng có thể đến từ **quan hệ kiểu**, **giao diện** hoặc **ràng buộc hành vi**, không nhất thiết từ việc chia sẻ mã trong lớp cha.
+`first[T]` needs no `Animal → Dog → Cat` class hierarchy. Conversely, a service using `Protocol` can accept objects from classes that **do not inherit from any shared base class**. Reuse can stem from **type relationships**, **interfaces**, or **behavioral constraints**, not necessarily from sharing parent-class code.
 
-## 4. Đa hình tham số: quan hệ kiểu được giữ qua hàm
+## 4. Parametric Polymorphism: Type Relationships Preserved Across Functions
 
-Một hàm generic thường có những phần không phụ thuộc kiểu phần tử: lấy phần tử, đổi vị trí, đếm, ánh xạ hoặc quản lý một container. Tham số kiểu giúp phát biểu những **quan hệ cần giữ**, thay vì chỉ nói “đầu vào có thể là bất cứ thứ gì”.
+A generic function encapsulates logic independent of element type: extracting elements, swapping, counting, mapping, or managing containers. Type parameters state **which relationships must hold**, rather than saying "input can be anything".
 
-### 4.1. Chọn phần tử cuối của dãy
+### 4.1. Selecting the Last Element of a Sequence
 
 ```python
 from collections.abc import Sequence
@@ -112,7 +112,7 @@ T = TypeVar("T")
 
 def last(items: Sequence[T]) -> T:
     if len(items) == 0:
-        raise ValueError("Dãy phải không rỗng")
+        raise ValueError("Sequence must be non-empty")
     return items[-1]
 
 
@@ -120,9 +120,9 @@ assert last(["cs-01", "logic-01"]) == "logic-01"
 assert last((4, 8, 12)) == 12
 ```
 
-Không có nhánh `if isinstance(items[0], str)` hoặc phân loại theo kiểu cụ thể, bởi thuật toán **không cần biết** phần tử là chuỗi, số hay một bản ghi.
+There is no `if isinstance(items[0], str)` or type-specific branching, because the algorithm **does not care** whether elements are strings, integers, or records.
 
-### 4.2. Đổi vị trí hai phần tử
+### 4.2. Swapping the First Two Elements
 
 ```python
 from collections.abc import Sequence
@@ -133,7 +133,7 @@ T = TypeVar("T")
 
 def swap_first_two(items: Sequence[T]) -> tuple[T, T]:
     if len(items) < 2:
-        raise ValueError("Cần ít nhất hai phần tử")
+        raise ValueError("At least two elements are required")
     return items[1], items[0]
 
 
@@ -141,9 +141,9 @@ assert swap_first_two([1, 2]) == (2, 1)
 assert swap_first_two(["A", "B"]) == ("B", "A")
 ```
 
-Kết quả giữ mối liên hệ: **cả hai phần tử vẫn có kiểu T của dãy đầu vào**. Hàm không sửa `items` và chỉ trả cặp mới; tổng quát về kiểu không đòi hỏi đối tượng đầu vào khả biến.
+The output preserves the link: **both elements still share the input sequence's element type `T`**. The function does not mutate `items` and returns a new pair; generality over types does not require mutable inputs.
 
-### 4.3. `map` biến đầu vào kiểu T thành đầu ra kiểu U
+### 4.3. `map` Transforms Input Type `T` into Output Type `U`
 
 ```python
 from collections.abc import Callable, Iterable
@@ -173,21 +173,21 @@ labels: list[str] = map_values(
 assert labels == ["lesson-1", "lesson-2", "lesson-3"]
 ```
 
-Hàm `map_values` diễn đạt quan hệ **T đầu vào, U đầu ra**. Nếu chỉ ghi `object` cho cả hai, ta không nói được dữ liệu kết quả phụ thuộc kiểu trả của `transform` như thế nào.
+`map_values` expresses the relationship **input `T`, output `U`**. Using `object` for both would fail to express how the output type depends on `transform`'s return type.
 
-## 5. `T`, `object`, `Any` và union có nghĩa khác nhau
+## 5. `T`, `object`, `Any`, and Unions Have Different Meanings
 
-Các kiểu rộng không phải là từ đồng nghĩa.
+Broad types are not synonyms.
 
-| Cách ghi | Ý nghĩa trọng tâm | Hệ quả |
+| Notation | Core Meaning | Consequence |
 | --- | --- | --- |
-| `object` | Bất kỳ đối tượng Python nào | Không giả định đối tượng có thuộc tính chuyên biệt |
-| `Any` | Vùng bỏ qua đáng kể kiểm tra kiểu tĩnh | Linh hoạt nhưng dễ che giấu lỗi |
-| `T = TypeVar("T")` | Một biến kiểu được ràng buộc nhất quán ở các vị trí dùng T | Giữ quan hệ giữa đầu vào và đầu ra |
-| `Union[int, str]` | Giá trị thuộc một trong các kiểu được nêu | Cần xử lý phù hợp từng trường hợp |
-| `Sequence[T]` | Dãy có giao diện đọc theo chỉ số, phần tử kiểu T | Không cần biết kiểu container cụ thể |
+| `object` | Any Python object | Cannot assume specialized attributes exist |
+| `Any` | Significant opt-out from static type checking | Flexible, yet easily hides bugs |
+| `T = TypeVar("T")` | A type variable bound consistently across uses of `T` | Preserves input–output type relationships |
+| `Union[int, str]` | Value belongs to one of the listed types | Requires appropriate handling per case |
+| `Sequence[T]` | Indexable read sequence with elements of type `T` | Abstracts away concrete container class |
 
-### 5.1. Một hàm trả `object` mất quan hệ kiểu
+### 5.1. Returning `object` Loses Type Relationships
 
 ```python
 from collections.abc import Sequence
@@ -200,9 +200,9 @@ def first_as_object(values: Sequence[object]) -> object:
 value: object = first_as_object(["a", "b"])
 ```
 
-Người gọi biết `value` là một đối tượng, nhưng không biết **tĩnh** rằng nó là chuỗi nếu chỉ dựa vào chữ ký của hàm. Ngược lại, `first(Sequence[T]) -> T` cho phép giữ mối quan hệ kiểu qua lời gọi.
+The caller knows `value` is an object, yet does not know **statically** that it is a string from the function's signature alone. By contrast, `first(Sequence[T]) -> T` preserves the type relationship across the call.
 
-### 5.2. `Any` là công cụ thoát kiểm tra, không phải tham số generic
+### 5.2. `Any` Is a Type-Check Escape Hatch, Not a Generic Parameter
 
 ```python
 from typing import Any
@@ -212,9 +212,9 @@ def identity_any(value: Any) -> Any:
     return value
 ```
 
-Chữ ký trên không diễn đạt chặt chẽ rằng kiểu trả phải **trùng với kiểu đầu vào** đối với bộ kiểm tra kiểu. Nó cho phép nhiều thao tác có thể sai mà kiểm tra tĩnh không phát hiện.
+This signature does not enforce to a type checker that the return type **matches the input type**. It permits mismatched downstream operations without static warnings.
 
-Một hàm generic diễn đạt rõ hơn:
+A generic function states it accurately:
 
 ```python
 from typing import TypeVar
@@ -230,7 +230,7 @@ assert identity("abc") == "abc"
 assert identity(123) == 123
 ```
 
-### 5.3. Union là tập lựa chọn, không phải lời hứa “cùng kiểu”
+### 5.3. Union Is a Set of Alternatives, Not a "Same-Type" Promise
 
 ```python
 def normalize_id(value: int | str) -> str:
@@ -241,11 +241,11 @@ assert normalize_id(12) == "12"
 assert normalize_id("12") == "12"
 ```
 
-Đầu vào chấp nhận số hoặc chuỗi, nhưng đầu ra **luôn là chuỗi**. Đây không phải hàm `T -> T`. Nếu thay union bằng TypeVar mà không xét điều hàm thực sự làm, chữ ký sẽ gây hiểu nhầm.
+Input accepts either an integer or a string, while output is **always a string**. This is not a `T -> T` function. Replacing the union with a `TypeVar` without reflecting what the function does would produce a misleading signature.
 
-## 6. Generics cho cấu trúc dữ liệu: `Generic[T]`
+## 6. Generics for Data Structures: `Generic[T]`
 
-Tham số kiểu không chỉ xuất hiện trong hàm. Ta cũng có thể viết một container lưu các giá trị cùng một kiểu T, rồi dùng T trong những thao tác đọc và ghi.
+Type parameters are not limited to functions. A container can store values of a consistent type `T` and use `T` across read and write operations.
 
 ```python
 from typing import Generic, TypeVar
@@ -262,7 +262,7 @@ class Stack(Generic[T]):
 
     def pop(self) -> T:
         if not self._items:
-            raise IndexError("Stack rỗng")
+            raise IndexError("Empty stack")
         return self._items.pop()
 
     def __len__(self) -> int:
@@ -282,30 +282,30 @@ numbers.push(2)
 assert numbers.pop() == 2
 ```
 
-Thuật toán `push/pop` giống nhau; kiểu T cho phép phân biệt **Stack[str]** với **Stack[int]** ở tầng công cụ phân tích kiểu. Cơ chế kiểm tra kiểu tĩnh có thể cảnh báo khi gọi `strings.push(42)`, nhưng Python **không tự kiểm tra tất cả tham số kiểu ở runtime**.
+The `push/pop` algorithm is identical; `T` lets static type analyzers distinguish **`Stack[str]`** from **`Stack[int]`**. Static checkers warn on `strings.push(42)`, yet Python **does not enforce all type parameters automatically at runtime**.
 
-### 6.1. Phân tích độ phức tạp
+### 6.1. Complexity Analysis
 
-Với `list` của Python:
+Backed by Python `list`:
 
-- `push` thường `O(1)` khấu hao cho thao tác thêm cuối.
-- `pop` ở cuối thường `O(1)`.
-- `len` thường `O(1)`.
-- Bộ nhớ lưu trữ `O(n)` khi có n phần tử.
+- `push` is typically amortized `O(1)` at the end.
+- `pop` at the end is typically `O(1)`.
+- `len` is typically `O(1)`.
+- Storage space is `O(n)` for n elements.
 
-Việc thêm `Generic[T]` hoặc annotation **không biến thuật toán thành nhanh hơn về mặt tiệm cận**. Chi phí phụ thuộc vào cấu trúc dữ liệu và cách hiện thực; tham số kiểu chủ yếu giúp **mô hình hóa và kiểm tra giao diện**.
+Adding `Generic[T]` or annotations **does not make an algorithm asymptotically faster**. Cost depends on data structures and implementation; type parameters primarily help **model and check interfaces**.
 
-### 6.2. Đừng dùng generics nếu kiểu không thực sự biến thiên
+### 6.2. Do Not Use Generics If Types Never Vary
 
-Nếu lớp chỉ quản lý các bài học có `lesson_id: str` và không có nhu cầu thay thế kiểu đối tượng khác, một lớp thông thường có trường rõ ràng có thể dễ hiểu hơn `Generic[T]` với T không cần thiết.
+If a class only manages lessons with `lesson_id: str` and never swaps in other item types, a concrete class with explicit fields is clearer than an unnecessary `Generic[T]`.
 
-Một tham số generic có ích khi **quan hệ kiểu của nó xuất hiện trong nhiều vị trí** hoặc ứng dụng thực sự cần nhiều loại hiện thực cùng một thuật toán/giao diện.
+A generic parameter earns its place when **its type relationship spans multiple positions** or when genuinely varied types share the same algorithm/interface.
 
-## 7. Ràng buộc tham số kiểu: thao tác nào được phép?
+## 7. Constraining Type Parameters: Which Operations Are Allowed?
 
-Hàm `first` có thể nhận phần tử bất kỳ vì chỉ cần lấy phần tử ra. Nhưng một hàm gọi `close()` hoặc `read()` trên phần tử phải yêu cầu **khả năng tương ứng**.
+`first` accepts arbitrary elements because it only retrieves an item. Yet a function calling `close()` or `read()` on its input must require the **corresponding capability**.
 
-### 7.1. Giới hạn kiểu theo giao diện bằng `Protocol`
+### 7.1. Bounding Types to an Interface via `Protocol`
 
 ```python
 from typing import Protocol, TypeVar
@@ -339,13 +339,13 @@ assert same_stream is stream
 assert stream.closed is True
 ```
 
-`TClosable` giữ kiểu cụ thể của đầu vào ở kết quả, còn `bound=Closable` bảo đảm **theo mô hình kiểu tĩnh** rằng đối tượng cung cấp phương thức `close()` phù hợp. Một đối tượng không có `close()` không đáp ứng giao diện.
+`TClosable` preserves the concrete input type in the return value, while `bound=Closable` guarantees **in the static type model** that the object provides a matching `close()` method. An object lacking `close()` does not satisfy the interface.
 
-Lưu ý: tên `close_and_return` chỉ minh họa khả năng gọi phương thức. Trong chương trình thật, **gọi `close()` có tác động phụ** và không phải tài nguyên nào cũng cho phép thao tác khác sau khi đóng. Hợp đồng của tài nguyên cần quy định điều đó.
+Note: `close_and_return` only illustrates method invocation. In real programs, **calling `close()` has side effects** and not every resource permits further operations afterward. The resource's contract must specify that lifecycle.
 
-### 7.2. Ràng buộc theo tập kiểu lựa chọn
+### 7.2. Constraining to a Choice of Types
 
-Một `TypeVar` cũng có thể nêu các kiểu được phép:
+A `TypeVar` can also list allowed types:
 
 ```python
 from typing import TypeVar
@@ -361,11 +361,11 @@ assert mirror("ab") == "abab"
 assert mirror(b"ab") == b"abab"
 ```
 
-Điều này minh họa một tập lựa chọn kiểu **str hoặc bytes** với quan hệ giữ kiểu kết quả. Tuy nhiên, thiết kế và khả năng suy luận TypeVar có giới hạn ở các trường hợp phức tạp, ví dụ các kiểu con đặc biệt; khi API có những chế độ hoạt động riêng, đôi khi **overload** hoặc các hàm có tên khác nhau rõ hơn.
+This illustrates a constrained choice between **`str` or `bytes`** preserving the output type. However, constrained `TypeVar`s have inference limits in complex scenarios such as subclasses; when an API has distinct behavioral modes, **overloads** or separate named functions can be clearer.
 
-## 8. Kiểu con là quan hệ thay thế trong ngữ cảnh kiểu
+## 8. Subtyping Is Substitutability in Type Contexts
 
-Nếu `Dog` là kiểu con của `Animal` theo hệ thống kiểu đang xét, một biểu thức có kiểu `Dog` có thể được dùng ở vị trí yêu cầu `Animal` (miễn tuân thủ các quy tắc kiểu và hợp đồng).
+If `Dog` is a subtype of `Animal` in the active type system, an expression of type `Dog` can appear wherever `Animal` is expected (provided type rules and contracts are honored).
 
 ```python
 class Animal:
@@ -375,43 +375,43 @@ class Animal:
 
 class Dog(Animal):
     def speak(self) -> str:
-        return "gâu"
+        return "woof"
 
 
 class Cat(Animal):
     def speak(self) -> str:
-        return "meo"
+        return "meow"
 
 
 def animal_sound(animal: Animal) -> str:
     return animal.speak()
 
 
-assert animal_sound(Dog()) == "gâu"
-assert animal_sound(Cat()) == "meo"
+assert animal_sound(Dog()) == "woof"
+assert animal_sound(Cat()) == "meow"
 ```
 
-`animal_sound` chỉ phụ thuộc vào **giao diện `speak() -> str`** của `Animal`. Nó không cần kiểm tra `if type(animal) is Dog` để quyết định phương thức nào được gọi; cơ chế điều phối phương thức của đối tượng thực hiện điều đó.
+`animal_sound` depends only on `Animal`'s **`speak() -> str` interface**. It needs no `if type(animal) is Dog` dispatch; object method dispatch handles it.
 
-### 8.1. “Kiểu con” và “lớp con” không phải từ đồng nghĩa tuyệt đối
+### 8.1. "Subtype" and "Subclass" Are Not Absolute Synonyms
 
-- **Kế thừa lớp** là cơ chế tổ chức mã và quan hệ lớp của một ngôn ngữ.
-- **Kiểu con** là quan hệ mà hệ thống kiểu chấp nhận cho việc sử dụng đối tượng ở một vị trí yêu cầu kiểu khác.
-- **Thay thế hành vi** là yêu cầu mạnh hơn: đối tượng thay thế phải đáp ứng những kỳ vọng người gọi có quyền dựa vào.
+- **Class inheritance** is a language mechanism for code reuse and class hierarchies.
+- **Subtyping** is a relation accepted by the type system allowing an object to substitute for another type.
+- **Behavioral substitutability** is a stricter requirement: the substitute must satisfy every expectation callers are entitled to rely upon.
 
-Một lớp con có thể kế thừa tên phương thức nhưng thực hiện theo cách **vi phạm hợp đồng**. Ngược lại, hai lớp không kế thừa nhau vẫn có thể đáp ứng cùng **giao diện cấu trúc**.
+A subclass can inherit method names while implementing them in ways that **violate the contract**. Conversely, two unrelated classes with no shared parent can still satisfy the same **structural interface**.
 
-### 8.2. Không giả định mọi ngôn ngữ xử lý subtyping như nhau
+### 8.2. Do Not Assume Every Language Handles Subtyping Identically
 
-Một số ngôn ngữ nhấn mạnh **nominal subtyping** (quan hệ được khai báo thông qua `extends/implements`), số khác hỗ trợ **structural subtyping** (dựa vào hình dạng giao diện). Quy tắc về kế thừa, visibility, generics và variance cũng khác nhau. Bài sẽ dùng Python `Protocol` để minh họa kiểu con cấu trúc, không khẳng định đây là mô hình duy nhất.
+Some languages emphasize **nominal subtyping** (explicit `extends`/`implements`), while others support **structural subtyping** (based on interface shape). Rules for inheritance, visibility, generics, and variance also differ. This lesson uses Python `Protocol` to illustrate structural subtyping, not as a claim that it is the only model.
 
-## 9. Kiểu con danh nghĩa và cấu trúc
+## 9. Nominal and Structural Subtyping
 
-### 9.1. Kiểu con danh nghĩa (*nominal subtyping*)
+### 9.1. Nominal Subtyping
 
-Một lớp được xem là hiện thực giao diện vì nó **khai báo quan hệ** với giao diện/lớp cha, tùy quy tắc ngôn ngữ.
+A class counts as implementing an interface because it **declares its relationship** with the parent class/interface, per language rules.
 
-Trong Python, kế thừa một lớp cơ sở là một cách tạo quan hệ danh nghĩa:
+In Python, inheriting from a base class creates a nominal relationship:
 
 ```python
 class NotificationSender:
@@ -424,9 +424,9 @@ class ConsoleSender(NotificationSender):
         print(f"To {recipient}: {message}")
 ```
 
-`ConsoleSender` kế thừa rõ ràng `NotificationSender`. Nhưng việc lớp cha có một phương thức ném lỗi ở runtime là **một quy ước thủ công**, không phải một cơ chế kiểm tra trừu tượng chặt chẽ.
+`ConsoleSender` explicitly subclasses `NotificationSender`. Yet raising `NotImplementedError` at runtime in the parent is a **manual convention**, not a strict abstract enforcement mechanism.
 
-### 9.2. Kiểu con cấu trúc với `Protocol`
+### 9.2. Structural Subtyping with `Protocol`
 
 ```python
 from typing import Protocol
@@ -454,22 +454,22 @@ def notify(
 
 
 fake = RecordingSender()
-notify(fake, "sv-01", "Bạn đã hoàn thành bài học")
+notify(fake, "sv-01", "You completed the lesson")
 
 assert fake.sent == [
-    ("sv-01", "Bạn đã hoàn thành bài học")
+    ("sv-01", "You completed the lesson")
 ]
 ```
 
-`RecordingSender` **không cần kế thừa `Sender`** để đáp ứng `Protocol` ở tầng kiểm tra kiểu cấu trúc, miễn là phương thức có chữ ký tương thích.
+`RecordingSender` **does not need to inherit from `Sender`** to satisfy `Protocol` in structural type checking, so long as its method signature matches.
 
-### 9.3. Duck typing khi chạy khác với static structural typing
+### 9.3. Runtime Duck Typing Differs from Static Structural Typing
 
-Python thường dùng nguyên tắc “nếu đối tượng cung cấp hành vi cần thiết thì dùng”. Trong runtime, `notify` gọi `sender.send(...)`; nếu đối tượng không có phương thức đó, sẽ phát sinh lỗi thích hợp.
+Python normally follows "if the object provides the needed behavior, use it". At runtime, `notify` calls `sender.send(...)`; if the object lacks that method, a runtime error is raised.
 
-`Protocol` mang lại **tài liệu hóa và khả năng kiểm tra tĩnh**, không tự bảo đảm kiểm tra sâu mọi tham số và hậu điều kiện lúc chạy. **Duck typing** là cách viết mã dựa vào hành vi sẵn có; **structural typing** là cách mô hình quan hệ kiểu bằng giao diện cấu trúc.
+`Protocol` adds **documentation and static checkability**, without automatically verifying deep parameter constraints or runtime postconditions. **Duck typing** is a coding style relying on available runtime behavior; **structural typing** models type compatibility via interface shape.
 
-### 9.4. `@runtime_checkable` không phải kiểm thử hợp đồng
+### 9.4. `@runtime_checkable` Is Not Contract Testing
 
 ```python
 from typing import Protocol, runtime_checkable
@@ -489,11 +489,11 @@ class SocketLike:
 assert isinstance(SocketLike(), HasClose)
 ```
 
-Kiểm tra runtime đối với protocol kiểu này chủ yếu xác nhận **sự hiện diện của thành viên**; không kiểm tra đầy đủ kiểu tham số, kiểu trả về hoặc ngữ nghĩa `close()`. Đừng dùng `isinstance(obj, HasClose)` để kết luận đối tượng **đóng tài nguyên đúng, an toàn luồng hay không thất bại**.
+Runtime checking on this kind of protocol mainly checks **member presence**; it does not check full parameter types, return types, or `close()` semantics. Never use `isinstance(obj, HasClose)` to conclude an object **closes resources properly, is thread-safe, or never fails**.
 
-## 10. Lớp trừu tượng, Protocol và lựa chọn giao diện
+## 10. Abstract Classes, Protocols, and Interface Design
 
-Python hỗ trợ lớp trừu tượng bằng `abc.ABC` và `@abstractmethod`:
+Python supports abstract classes via `abc.ABC` and `@abstractmethod`:
 
 ```python
 from abc import ABC, abstractmethod
@@ -520,40 +520,40 @@ storage: Storage = InMemoryStorage()
 assert isinstance(storage, Storage)
 ```
 
-`ABC` có thể yêu cầu các lớp con triển khai những phương thức trừu tượng **trước khi khởi tạo**, trong khi `Protocol` thuận tiện cho các đối tượng từ lớp độc lập chỉ cần khớp giao diện. Nhưng cả hai **không chứng minh được hợp đồng nghiệp vụ** chỉ bằng chữ ký.
+`ABC` requires subclasses to implement abstract methods **before instantiation**, whereas `Protocol` suits independent classes that simply match a shape. Yet neither **proves business contracts** from signatures alone.
 
-### 10.1. Chọn công cụ theo nhu cầu
+### 10.1. Choosing the Right Tool for the Need
 
-| Nhu cầu | Một lựa chọn có thể phù hợp | Lưu ý |
+| Need | Suitable Option | Notes |
 | --- | --- | --- |
-| Chỉ cần hành vi đọc dữ liệu | `Protocol` nhỏ có `read` | Không kéo cả API ghi/xóa nếu không cần |
-| Các lớp con có logic chung và kiểm soát họ lớp | `ABC` và kế thừa | Có thể tạo coupling với triển khai cha |
-| Hàm tổng quát chỉ giữ phần tử | `TypeVar` và `Sequence[T]` | Không cần tạo class hierarchy |
-| Cần nhiều hiện thực có thể thay thế | Protocol/ABC + kiểm thử hợp đồng | Chữ ký đúng chưa đủ |
-| Chỉ có một hiện thực đơn giản, ít thay đổi | Một hàm/lớp cụ thể | Tránh tạo nhiều lớp trừu tượng vô ích |
+| Only need read behavior | Small `Protocol` with `read` | Do not drag in write/delete APIs unnecessarily |
+| Subclasses share base logic in a controlled family | `ABC` and inheritance | Can introduce coupling to parent implementation |
+| Generic function preserving element type | `TypeVar` and `Sequence[T]` | No class hierarchy needed |
+| Need multiple interchangeable implementations | `Protocol`/`ABC` + contract tests | Matching signatures alone are insufficient |
+| Single simple implementation, rarely changing | Concrete function or class | Avoid pointless abstraction layers |
 
-### 10.2. Giao diện hẹp giảm giả định
+### 10.2. Narrow Interfaces Reduce Assumptions
 
-Nếu một hàm chỉ cần `read(key)`, đừng yêu cầu interface toàn diện bao gồm `delete`, `commit`, `rollback`, `replicate`. Một interface hẹp giúp:
+If a function only needs `read(key)`, do not demand a bloated interface containing `delete`, `commit`, `rollback`, and `replicate`. Narrow interfaces:
 
-- Viết fake cho kiểm thử nhanh hơn.
-- Dễ tạo adapter từ nhiều hệ thống.
-- Giảm số hành vi mà mọi hiện thực phải hỗ trợ.
-- Giảm khả năng một lớp “giả hỗ trợ” bằng cách ném `NotImplementedError` cho những thao tác bắt buộc.
+- Make writing test fakes much faster.
+- Make building adapters over diverse systems easier.
+- Reduce the surface area every implementation must support.
+- Avoid classes "faking compliance" by raising `NotImplementedError` for unimplemented methods.
 
-Tính tái sử dụng **tăng** khi hợp đồng vừa đủ cho nhu cầu, chứ không phải khi giao diện phình ra để chứa mọi khả năng có thể tưởng tượng.
+Reusability **increases** when contracts fit actual needs tightly, not when interfaces bloat to include every conceivable operation.
 
-## 11. Động lực của hiệp biến, nghịch biến và bất biến
+## 11. Motivation for Covariance, Contravariance, and Invariance
 
-Cho `Dog` là kiểu con của `Animal`. Câu hỏi: có thể xem `Container[Dog]` như `Container[Animal]` không?
+Suppose `Dog` is a subtype of `Animal`. Question: can `Container[Dog]` be treated as `Container[Animal]`?
 
-Đáp án phụ thuộc **Container sử dụng tham số kiểu T như thế nào**.
+The answer depends on **how `Container` uses its type parameter `T`**.
 
-- **Hiệp biến** (*covariant*): nếu Dog là kiểu con của Animal, `Container[Dog]` cũng là kiểu con của `Container[Animal]`.
-- **Nghịch biến** (*contravariant*): quan hệ bị đảo chiều; kiểu nhận đầu vào rộng hơn có thể dùng ở nơi cần xử lý đầu vào hẹp hơn.
-- **Bất biến** (*invariant*): `Container[Dog]` và `Container[Animal]` không được coi là thay thế cho nhau chỉ vì Dog <: Animal.
+- **Covariant:** if `Dog <: Animal`, then `Container[Dog] <: Container[Animal]`.
+- **Contravariant:** direction reverses; a handler accepting broader input works where a handler for narrower input is needed.
+- **Invariant:** `Container[Dog]` and `Container[Animal]` cannot substitute for each other merely because `Dog <: Animal`.
 
-### 11.1. Vì sao danh sách khả biến thường bất biến theo kiểu phần tử?
+### 11.1. Why Are Mutable Lists Usually Invariant in Element Type?
 
 ```python
 class Animal:
@@ -562,7 +562,7 @@ class Animal:
 
 class Dog(Animal):
     def bark(self) -> str:
-        return "gâu"
+        return "woof"
 
 
 class Cat(Animal):
@@ -575,18 +575,18 @@ def add_cat(animals: list[Animal]) -> None:
 
 dogs: list[Dog] = [Dog()]
 
-# Bộ kiểm tra kiểu tĩnh đúng đắn không chấp nhận:
+# A sound static type checker rejects this:
 # add_cat(dogs)
 #
-# Nếu vẫn cho phép, dogs sẽ có một Cat trong khi được
-# công bố là danh sách chỉ chứa Dog.
+# If allowed, dogs would contain a Cat while declared
+# as a list containing only Dog.
 ```
 
-Nếu `list[Dog]` được tự động xem là `list[Animal]`, hàm `add_cat` sẽ có quyền thêm một Cat vào danh sách được người gọi cam kết chỉ chứa Dog. Điều đó làm hỏng bảo đảm kiểu và có thể khiến mã gọi `dog.bark()` trên Cat.
+If `list[Dog]` were automatically treated as `list[Animal]`, `add_cat` could insert a `Cat` into a list promised to hold only `Dog`. That breaks type safety and could crash code calling `dog.bark()` on a `Cat`.
 
-Vì vậy `list[T]` của Python được các công cụ kiểu tĩnh coi là **bất biến** đối với T. Runtime Python vẫn cho phép những thao tác nhất định nếu người lập trình bỏ qua type checker: **annotation không phải hàng rào an toàn lúc chạy**.
+Thus Python's `list[T]` is treated by static checkers as **invariant** in `T`. Python runtime still permits operations if type checking is ignored: **annotations are not runtime safety fences**.
 
-### 11.2. Tại sao giao diện chỉ đọc có thể hiệp biến?
+### 11.2. Why Can Read-Only Interfaces Be Covariant?
 
 ```python
 from collections.abc import Sequence
@@ -599,7 +599,7 @@ class Animal:
 
 class Dog(Animal):
     def speak(self) -> str:
-        return "gâu"
+        return "woof"
 
 
 def chorus(animals: Sequence[Animal]) -> list[str]:
@@ -607,35 +607,35 @@ def chorus(animals: Sequence[Animal]) -> list[str]:
 
 
 dogs: list[Dog] = [Dog(), Dog()]
-assert chorus(dogs) == ["gâu", "gâu"]
+assert chorus(dogs) == ["woof", "woof"]
 ```
 
-`Sequence[Animal]` chỉ công bố khả năng **đọc** các phần tử như Animal, không có thao tác thêm một Cat vào danh sách người gọi. Vì vậy `Sequence` được mô hình là **hiệp biến** trong kiểu phần tử: `Sequence[Dog]` có thể thay `Sequence[Animal]`.
+`Sequence[Animal]` exposes only **reading** elements as `Animal`, offering no method to append a `Cat` into the caller's list. Therefore `Sequence` is modeled as **covariant** in its element type: `Sequence[Dog]` substitutes for `Sequence[Animal]`.
 
-Điều này nói về **giao diện được cấp** cho hàm, không khẳng định đối tượng gốc ngoài đời bất biến sâu hoặc không thể bị nơi khác sửa đồng thời.
+This describes the **granted interface** to the function, not a claim that the underlying real-world object is deeply immutable or unshared.
 
-### 11.3. Bảng quy tắc
+### 11.3. Variance Rules Table
 
-| Khái niệm | Chiều quan hệ giả định Dog <: Animal | Trực giác |
+| Concept | Subtyping direction assuming `Dog <: Animal` | Intuition |
 | --- | --- | --- |
-| Hiệp biến | `ReadOnly[Dog] <: ReadOnly[Animal]` | Nơi cần đọc Animal có thể nhận Dog |
-| Nghịch biến | `Consumer[Animal] <: Consumer[Dog]` | Bộ xử lý mọi Animal chắc chắn xử lý được Dog |
-| Bất biến | `MutableBox[Dog]` không tự thay `MutableBox[Animal]` | Đọc/ghi cả hai chiều có thể phá bảo đảm kiểu |
+| Covariant | `ReadOnly[Dog] <: ReadOnly[Animal]` | Places reading `Animal` can accept `Dog` |
+| Contravariant | `Consumer[Animal] <: Consumer[Dog]` | A processor of any `Animal` handles `Dog` safely |
+| Invariant | `MutableBox[Dog]` cannot replace `MutableBox[Animal]` | Reading and writing in both directions breaks type safety |
 
-Ký hiệu `<:` ở đây biểu diễn **quan hệ kiểu con** về mặt khái niệm, không phải toán tử của Python.
+The symbol `<:` here denotes **conceptual subtyping**, not a Python operator.
 
-## 12. Hàm nhận tham số và trả kết quả: chiều variance
+## 12. Function Parameters and Return Types: Variance Directions
 
-Kiểu hàm có hai vai trò:
+Function types have two roles:
 
-- **Đầu vào** là thứ hàm phải **chấp nhận**.
-- **Đầu ra** là thứ hàm cam kết **cung cấp**.
+- **Input** is what the function must **accept**.
+- **Output** is what the function promises to **provide**.
 
-Một hàm xử lý **mọi Animal** chắc chắn xử lý được Dog. Do đó, nếu người gọi chỉ cần một bộ xử lý Dog, ta có thể cung cấp hàm rộng hơn nhận Animal.
+A function handling **any `Animal`** can surely handle a `Dog`. Hence, where a processor of `Dog` is needed, we can supply the broader function accepting `Animal`.
 
-Ngược lại, nơi mong một hàm xử lý **mọi Animal** không thể chỉ nhận hàm chỉ biết xử lý Dog, vì người gọi có thể đưa Cat tới.
+Conversely, a site expecting a handler for **any `Animal`** cannot accept a function that only handles `Dog`, because the caller might pass a `Cat`.
 
-### 12.1. Ví dụ `Callable`
+### 12.1. `Callable` Example
 
 ```python
 from collections.abc import Callable
@@ -650,11 +650,11 @@ class Dog(Animal):
 
 
 def describe_any_animal(animal: Animal) -> str:
-    return "Động vật"
+    return "Animal"
 
 
 def describe_dog(dog: Dog) -> str:
-    return "Chó"
+    return "Dog"
 
 
 def show_dog(
@@ -664,33 +664,33 @@ def show_dog(
     return describe(dog)
 
 
-assert show_dog(Dog(), describe_any_animal) == "Động vật"
-assert show_dog(Dog(), describe_dog) == "Chó"
+assert show_dog(Dog(), describe_any_animal) == "Animal"
+assert show_dog(Dog(), describe_dog) == "Dog"
 ```
 
-Tham số `describe` trong `show_dog` được gọi **chỉ với Dog**. Cả hai hàm nhận Animal và nhận Dog đều có thể được dùng.
+Parameter `describe` in `show_dog` is invoked **only with `Dog`**. Both a function taking `Animal` and one taking `Dog` work safely.
 
-### 12.2. Quy tắc tổng quát cho kiểu hàm
+### 12.2. General Rule for Function Types
 
-Xét hai kiểu hàm `A -> R` và `B -> S`. Khi `A` rộng hơn `B` và `S` hẹp hơn `R` một cách phù hợp, một hàm nhận A/trả S có thể thay hàm chỉ cần nhận B/trả R:
+Consider two function types `A -> R` and `B -> S`. When `A` is broader than `B` and `S` is narrower than `R` appropriately, a function taking `A` and returning `S` can substitute where one taking `B` and returning `R` is expected:
 
-**Tham số đầu vào nghịch biến; kiểu kết quả hiệp biến.**
+**Parameter types are contravariant; return types are covariant.**
 
-Ví dụ một bộ hiển thị cần:
+For instance, if a display module expects:
 
 ```text
 Dog -> Animal
 ```
 
-Ta có thể thay bằng:
+we can supply:
 
 ```text
 Animal -> Dog
 ```
 
-vì hàm thay thế **chấp nhận nhiều loại đầu vào hơn** và **trả một loại đầu ra cụ thể hơn**. Điều này là quy tắc kiểu hàm trong bối cảnh nhất định; ngôn ngữ có thể có các ngoại lệ cho method, callback hoặc cơ chế tương thích lịch sử.
+because the substitute **accepts more inputs** and **returns a more specific output**. This is the standard function-type rule; languages may still have exceptions for methods, callbacks, or historical compatibility.
 
-### 12.3. Ví dụ về kiểu đầu ra
+### 12.3. Output Type Example
 
 ```python
 from collections.abc import Callable
@@ -708,13 +708,13 @@ animal: Animal = take_factory(make_dog)
 assert isinstance(animal, Dog)
 ```
 
-Người gọi chỉ cần Animal; factory trả Dog là **lời hứa mạnh hơn** về kết quả, nên được dùng ở vị trí này.
+The caller only requires `Animal`; a factory returning `Dog` makes a **stronger guarantee** about its output and fits cleanly.
 
-## 13. Khai báo variance trong generic interface
+## 13. Declaring Variance in Generic Interfaces
 
-Trong Python 3.10, `TypeVar` có tham số `covariant=True` hoặc `contravariant=True` cho các cấu trúc generic tự định nghĩa.
+In Python 3.10, `TypeVar` accepts `covariant=True` or `contravariant=True` for user-defined generic interfaces.
 
-### 13.1. Giao diện đọc hiệp biến
+### 13.1. Covariant Read Interface
 
 ```python
 from typing import Generic, TypeVar
@@ -730,7 +730,7 @@ class ReadBox(Generic[T_co]):
         return self._item
 ```
 
-Một `ReadBox[Dog]` có thể được dùng ở nơi cần `ReadBox[Animal]`, vì khách hàng chỉ được **đọc kết quả kiểu Animal**, không có phương thức công khai để đưa một Cat vào hộp Dog.
+A `ReadBox[Dog]` can be used where `ReadBox[Animal]` is expected, because callers can only **read an `Animal`**, with no public method to put a `Cat` into the dog box.
 
 ```python
 box_of_dogs: ReadBox[Dog] = ReadBox(Dog())
@@ -739,9 +739,9 @@ box_of_animals: ReadBox[Animal] = box_of_dogs
 assert isinstance(box_of_animals.get(), Animal)
 ```
 
-Đoạn mã giả sử `Animal` và `Dog` đã được định nghĩa như ở mục 12. **Hiệp biến là bảo đảm của giao diện kiểu tĩnh**; nếu mã lén sửa `_item` bằng cách vượt qua API công khai, có thể phá giả định thiết kế.
+This snippet assumes `Animal` and `Dog` are defined as in section 12. **Covariance is a static interface guarantee**; sneaking around the public API to mutate `_item` breaks that design assumption.
 
-### 13.2. Giao diện ghi nghịch biến
+### 13.2. Contravariant Write Interface
 
 ```python
 from typing import Generic, TypeVar
@@ -759,9 +759,9 @@ dog_consumer: Consumer[Dog] = any_animal_consumer
 dog_consumer.consume(Dog())
 ```
 
-Vì `Consumer[Animal]` có thể nhận mọi Animal, nó đáp ứng nơi cần `Consumer[Dog]`. Hướng gán này là **nghịch biến**, ngược với `ReadBox`.
+Since `Consumer[Animal]` handles every `Animal`, it satisfies `Consumer[Dog]`. Assignment goes in the **contravariant** direction, opposite `ReadBox`.
 
-### 13.3. Container vừa đọc vừa ghi thường bất biến
+### 13.3. Read-Write Containers Are Usually Invariant
 
 ```python
 from typing import Generic, TypeVar
@@ -780,57 +780,57 @@ class MutableBox(Generic[T]):
         self.item = item
 ```
 
-Một `MutableBox[Dog]` vừa **trả Dog**, vừa **cho thay phần tử bằng Dog**. Nếu xem nó như `MutableBox[Animal]`, ai đó có thể `set(Cat())`; nếu xem nó theo chiều ngược lại, `get()` không còn bảo đảm Dog. Vì vậy, thiết kế an toàn thường chọn **bất biến**.
+A `MutableBox[Dog]` both **returns `Dog`** and **allows replacing its contents with `Dog`**. Treating it as `MutableBox[Animal]` would allow `set(Cat())`; going the reverse way breaks `get()` returning `Dog`. Hence safe design keeps it **invariant**.
 
-### 13.4. Phân biệt variance với giá trị dữ liệu bất biến
+### 13.4. Distinguish Type Invariance from Program Invariants
 
-Từ tiếng Anh *invariant* xuất hiện trong hai ngữ cảnh:
+The word *invariant* appears in two distinct contexts:
 
-1. **Type invariance:** quan hệ kiểu của `Container[T]` không thay đổi theo quan hệ kiểu con giữa các T.
-2. **Program invariant:** một mệnh đề phải được bảo toàn qua các trạng thái chương trình.
+1. **Type invariance:** the type of `Container[T]` does not vary with subtyping on `T`.
+2. **Program invariant:** a property that must remain true across valid program states.
 
-Hai khái niệm không giống nhau. `MutableBox[T]` bất biến theo **tham số kiểu** nhưng dữ liệu bên trong vẫn **mutable**. Một tuple có thể là dữ liệu bất biến ở lớp ngoài nhưng có những quy tắc variance riêng cho kiểu phần tử.
+These are different concepts. `MutableBox[T]` is invariant in its **type parameter**, yet its stored value is **mutable**. Conversely, a tuple is immutable at its outer layer while having specific variance rules for element types.
 
-## 14. Nguyên lý thay thế Liskov (LSP)
+## 14. Liskov Substitution Principle (LSP)
 
-**LSP — Liskov Substitution Principle** thường được diễn đạt: nếu S thực sự là kiểu con thích hợp của T, chương trình chỉ dựa vào **hợp đồng của T** vẫn phải hoạt động đúng khi thay một đối tượng T bằng đối tượng S.
+The **Liskov Substitution Principle (LSP)** states: if `S` is truly a proper subtype of `T`, code relying only on **`T`'s contract** must still behave correctly when any `T` object is replaced with an `S` object.
 
-Đây là yêu cầu về **hành vi quan sát được**, không chỉ về cú pháp hoặc danh sách phương thức. Một subclass có đủ các method như lớp cha nhưng thực hiện chúng trái đặc tả thì **không phải sự thay thế an toàn** cho những người dùng dựa vào hợp đồng.
+This is a requirement on **observable behavior**, not just syntax or method lists. A subclass having all parent methods yet violating the parent's specification is **not a safe substitute** for callers relying on the contract.
 
-### 14.1. Nhìn từ phía người gọi
+### 14.1. From the Caller's Perspective
 
-Giả sử một hàm yêu cầu `Repository` với hợp đồng:
+Suppose a function requires `Repository` with contract:
 
 ```text
 get(key):
-    - Trả bản ghi tương ứng nếu tồn tại.
-    - Báo NotFound nếu không tồn tại.
-    - Không làm thay đổi bản ghi chỉ do thao tác đọc.
+    - Return the matching record if it exists.
+    - Raise NotFound if it does not exist.
+    - Do not mutate records merely by reading.
 
 save(key, value):
-    - Nếu thành công, lần đọc tiếp theo trong phạm vi nhất quán
-      được cam kết sẽ quan sát giá trị vừa ghi.
-    - Nếu thất bại, báo lỗi theo hợp đồng; không giả thành công.
+    - On success, subsequent reads within the promised consistency
+      scope will observe the written value.
+    - On failure, raise an error per contract; never fake success.
 ```
 
-Một adapter lưu trong bộ nhớ, một adapter SQLite hoặc một adapter gọi API từ xa có thể cung cấp **chữ ký giống nhau**. Nhưng nếu adapter thứ hai âm thầm bỏ qua `save` mà vẫn báo thành công, nó **vi phạm hậu điều kiện**, khiến dịch vụ nghiệp vụ bị sai.
+An in-memory adapter, SQLite adapter, and remote API adapter may share the **exact same method signatures**. Yet if one adapter silently ignores `save` while returning success, it **violates the postcondition**, breaking business logic.
 
-### 14.2. Bốn nhóm điều kiện quan trọng
+### 14.2. Four Key Contract Dimensions
 
-| Khía cạnh hợp đồng | Yêu cầu ở hiện thực thay thế |
+| Contract aspect | Requirement on substitute implementation |
 | --- | --- |
-| **Tiền điều kiện** | Không yêu cầu điều kiện **mạnh hơn** so với hợp đồng gốc |
-| **Hậu điều kiện** | Không bảo đảm **ít hơn** so với hợp đồng gốc |
-| **Bất biến** | Không phá những tính chất người gọi được phép dựa vào |
-| **Lỗi/tác động phụ quan sát được** | Không đưa ra kiểu thất bại hay tác động trái với cam kết |
+| **Preconditions** | Cannot require **stronger** conditions than the original contract |
+| **Postconditions** | Cannot guarantee **less** than the original contract |
+| **Invariants** | Cannot break properties callers are entitled to rely upon |
+| **Observable errors/side effects** | Cannot introduce failure modes or effects contrary to promises |
 
-Quy tắc “không làm mạnh tiền điều kiện, không làm yếu hậu điều kiện” là một cách kiểm tra thông dụng về **behavioral subtyping**. Các hệ thống thực tế còn có hợp đồng liên quan đến thời gian, tài nguyên, thứ tự, đồng thời hoặc độ bền khi chúng được **đặc tả** và khách hàng có quyền dựa vào.
+The rule "do not strengthen preconditions, do not weaken postconditions" is a standard test for **behavioral subtyping**. Real systems also have contracts covering timing, resources, ordering, concurrency, or durability whenever **specified** and relied upon by callers.
 
-## 15. Phản ví dụ: hình vuông và hình chữ nhật mutable
+## 15. Counterexample: Mutable Square and Mutable Rectangle
 
-Một hình vuông là hình chữ nhật theo hình học, nhưng **một đối tượng Square mutable** không nhất thiết là kiểu con hành vi phù hợp của **Rectangle mutable** với hai phép gán chiều rộng và chiều cao độc lập.
+Geometrically, every square is a rectangle, yet a **mutable `Square` object** is not necessarily a valid behavioral subtype of a **mutable `Rectangle`** with independent width and height setters.
 
-### 15.1. Hợp đồng của Rectangle
+### 15.1. `Rectangle`'s Contract
 
 ```python
 class Rectangle:
@@ -859,9 +859,9 @@ def resize_then_area(rect: Rectangle) -> int:
 assert resize_then_area(Rectangle(1, 1)) == 20
 ```
 
-Người gọi dựa vào hợp đồng: **cài width không làm đổi height** và **cài height không làm đổi width**.
+The caller relies on the contract: **setting `width` preserves `height`**, and **setting `height` preserves `width`**.
 
-### 15.2. Square giữ bất biến cạnh bằng nhau nhưng phá hợp đồng cha
+### 15.2. `Square` Preserves Equal Sides by Breaking the Parent Contract
 
 ```python
 class Square(Rectangle):
@@ -883,11 +883,11 @@ square.set_height(4)
 assert (square.width, square.height) == (4, 4)
 ```
 
-Hàm `resize_then_area(square)` không đáp ứng khẳng định `width==5` như ở Rectangle; hậu điều kiện kỳ vọng của người gọi bị phá. **Kế thừa cú pháp vẫn tồn tại, nhưng thay thế hành vi không đúng.**
+`resize_then_area(square)` fails `assert rect.width == 5` expected for `Rectangle`; the caller's postcondition is broken. **Syntactic inheritance holds, yet behavioral substitution fails.**
 
-### 15.3. Cách mô hình phù hợp hơn
+### 15.3. A Better Model
 
-Định nghĩa giao diện **hình có diện tích** thay vì cố buộc Square kế thừa một Rectangle có thao tác sửa hai chiều độc lập:
+Define an interface for **shapes with area** instead of forcing `Square` to inherit a `Rectangle` with independent dimension setters:
 
 ```python
 from dataclasses import dataclass
@@ -926,17 +926,17 @@ assert total_area([
 ]) == 29
 ```
 
-Hai lớp **không cần là lớp con của nhau**. Chúng chia sẻ hợp đồng **`area() -> int`**, đáp ứng nhu cầu thực của `total_area` mà không gây nhầm lẫn về phép thay đổi chiều rộng/chiều cao.
+These two classes **do not need to subclass one another**. They share the **`area() -> int`** contract, satisfying `total_area` without confusion over independent width/height mutation.
 
-**Lưu ý:** ví dụ đơn giản dùng số nguyên và chưa kiểm tra chiều dài phải không âm. Nếu hợp đồng `Shape` yêu cầu diện tích không âm, các lớp hiện thực cần **xác thực kích thước** để bảo toàn bảo đảm đó.
+**Note:** this simple example uses integers without validating non-negative dimensions. If `Shape`'s contract requires non-negative area, implementing classes must **validate dimensions** to preserve that guarantee.
 
-## 16. Tiền điều kiện và hậu điều kiện trong thực tế
+## 16. Preconditions and Postconditions in Practice
 
-Một loại vi phạm thường thấy là lớp con **thắt chặt tiền điều kiện**.
+A frequent violation is a subtype **tightening preconditions**.
 
-### 16.1. Từ chối đầu vào vốn hợp lệ ở lớp cha
+### 16.1. Rejecting Inputs That Were Valid on the Parent
 
-Giả sử một bộ ghi `Writer` cam kết nhận **chuỗi bất kỳ**, bao gồm chuỗi rỗng:
+Suppose a `Writer` interface promises to accept **any string**, including the empty string:
 
 ```python
 from typing import Protocol
@@ -944,55 +944,55 @@ from typing import Protocol
 
 class Writer(Protocol):
     def write(self, text: str) -> None:
-        """Chấp nhận mọi chuỗi; chuỗi rỗng là tác vụ hợp lệ."""
+        """Accept any string; empty string is a valid no-op."""
         ...
 ```
 
-Một hiện thực:
+An implementation:
 
 ```python
 class RejectEmptyWriter:
     def write(self, text: str) -> None:
         if not text:
-            raise ValueError("Không nhận chuỗi rỗng")
+            raise ValueError("Empty strings not accepted")
 ```
 
-có chữ ký phù hợp nhưng **vi phạm tiền điều kiện** của Writer: người gọi được hứa rằng `write("")` hợp lệ, còn hiện thực lại từ chối. Bộ kiểm tra kiểu tĩnh không thể tự nhìn ra sự mâu thuẫn từ tên phương thức và type hint.
+has a matching signature yet **violates `Writer`'s precondition**: callers were promised `write("")` works, while this implementation rejects it. Static type checkers cannot detect that contradiction from method names and type hints.
 
-Một cách sửa là **thay hợp đồng gốc** nếu nghiệp vụ thực sự không cho chuỗi rỗng, hoặc sửa hiện thực để chấp nhận chuỗi rỗng theo hợp đồng. Không nên âm thầm thay đổi ý nghĩa đầu vào khi viết adapter mới.
+One fix is **revising the base contract** if business rules forbid empty strings, or fixing the implementation to allow empty strings per contract. Never silently alter input rules when adding a new adapter.
 
-### 16.2. Hậu điều kiện bị làm yếu
+### 16.2. Weakening Postconditions
 
-Giả sử hợp đồng `save(value)` bảo đảm sau khi thành công, `get()` trả giá trị đã ghi. Một `NoOpRepository` thực hiện `save` bằng `pass` rồi báo thành công là **thay thế sai**, dù có đủ method.
+Suppose `save(value)` promises that after success, `get()` returns the written value. A `NoOpRepository` whose `save` simply runs `pass` and reports success is a **broken substitute**, despite having the right methods.
 
-Nếu hệ thống cung cấp **ghi bất đồng bộ** và kết quả chỉ chắc chắn xuất hiện sau một tín hiệu xác nhận, hợp đồng phải nói đúng về **thời điểm** và **mức nhất quán**. Khi đó, các adapter được so sánh dựa trên hợp đồng đã được công bố, không phải trên giả định riêng của người lập trình.
+If a system provides **asynchronous writes** where results appear only after confirmation, the contract must state **timing** and **consistency level** accurately. Adapters are compared against the published contract, not private assumptions.
 
-### 16.3. Lỗi và tác động phụ cũng là hành vi
+### 16.3. Errors and Side Effects Are Also Behavior
 
-Một adapter `read` bất ngờ **xóa dữ liệu sau khi đọc**, hoặc `get` biến mọi lỗi DB thành `None` “không tồn tại”, có thể phá logic người gọi.
+A `read` adapter that unexpectedly **deletes data after reading**, or a `get` that turns every DB outage into `None` ("not found"), can break caller logic.
 
-Ngược lại, một implementation cho thêm **khả năng tùy chọn** thường không phá LSP nếu những thao tác **đã được cam kết** vẫn giữ nguyên ngữ nghĩa. Cần phân biệt thêm tính năng ở giao diện riêng với sửa đổi hành vi của giao diện gốc.
+Conversely, an implementation adding **extra optional capabilities** usually does not violate LSP so long as **promised operations** keep their semantics. Distinguish adding features on a separate interface from changing behavior of the base interface.
 
-## 17. Phân biệt kiểu con tĩnh với đúng hợp đồng động
+## 17. Distinguishing Static Subtyping from Dynamic Contract Compliance
 
-Bộ kiểm tra kiểu tĩnh thường trả lời: một giá trị **có dạng giao diện và quan hệ kiểu phù hợp không?** Nó khó chứng minh:
+Static type checkers answer: does a value **have a compatible interface shape and type relationship?** They rarely prove:
 
-- `sort` thật sự trả dãy **đã sắp xếp**.
-- `save` thật sự lưu bền vững trước khi trả thành công.
-- `withdraw` không làm số dư âm ngoài chính sách.
-- `send` không gửi thông báo trùng khi retry.
-- `read` có tuân thủ giới hạn quyền truy cập không.
+- `sort` actually returns a **sorted** sequence.
+- `save` durably persists data before returning success.
+- `withdraw` never leaves balance negative outside policy.
+- `send` avoids duplicate notifications on retry.
+- `read` enforces authorization boundaries.
 
-### 17.1. Hai tầng kiểm chứng
+### 17.1. Two Verification Layers
 
-| Tầng | Công cụ thường dùng | Khả năng |
+| Layer | Typical tools | Capabilities |
 | --- | --- | --- |
-| **Tương thích kiểu/giao diện** | Type checker, `Protocol`, `ABC` | Phát hiện thiếu method, sai nhiều kiểu tham số/kết quả |
-| **Tương thích hành vi** | Đặc tả, bất biến, kiểm thử hợp đồng, chứng minh, integration test | Kiểm tra đúng kết quả, lỗi, thay đổi trạng thái và tác động phụ |
+| **Type/interface compatibility** | Type checker, `Protocol`, `ABC` | Catches missing methods and parameter/return type mismatches |
+| **Behavioral compatibility** | Specifications, invariants, contract tests, proofs, integration tests | Verifies actual outputs, errors, state transitions, and side effects |
 
-Hai tầng **bổ sung nhau**. Một đoạn mã có thể “type-check PASS” nhưng sai nghiệp vụ; cũng có thể chạy được trên một số đầu vào nhưng **không được kiểm tra tĩnh** khi thiếu annotation hoặc dùng `Any`.
+Both layers **complement each other**. Code can pass type checking yet break business logic; or run on test inputs yet go **unchecked statically** due to missing annotations or `Any`.
 
-### 17.2. Mã chạy được không có nghĩa lời hứa kiểu đúng
+### 17.2. Runnable Code Does Not Mean Type Promises Hold
 
 ```python
 from typing import Any
@@ -1002,15 +1002,15 @@ def risky_first(data: Any) -> Any:
     return data[0]
 ```
 
-Với list không rỗng, có thể hoạt động. Với một số nguyên, dict không có khóa 0 hoặc list rỗng, có thể lỗi. Dùng `Any` giúp biểu diễn mã linh hoạt, nhưng **không biến mọi đầu vào thành hợp lệ**.
+For a non-empty list, this works. For an integer, a dict without key `0`, or an empty list, it fails. Using `Any` adds flexibility yet **does not make arbitrary inputs valid**.
 
-Đừng thay toàn bộ interface bằng `Any` để “giải quyết” một thông báo type checker. Hãy xác định giao diện chính xác, kiểu dữ liệu thực, hoặc điều kiện kiểm tra trước khi dùng giá trị.
+Never replace an entire interface with `Any` just to silence a type checker. Define the exact interface, real data types, or runtime checks before using values.
 
-## 18. Phép thử hợp đồng cho nhiều hiện thực
+## 18. Contract Tests Across Multiple Implementations
 
-Khi một giao diện có nhiều adapter, có thể dùng **cùng bộ phép thử** cho mỗi adapter để kiểm tra những kỳ vọng chung.
+When an interface has multiple adapters, run the **same contract test suite** against every adapter to check shared expectations.
 
-### 18.1. Ví dụ giao diện tập hợp đơn giản
+### 18.1. Simple Set Interface Example
 
 ```python
 from typing import Protocol
@@ -1027,14 +1027,14 @@ class StringSet(Protocol):
 def check_string_set_contract(store: StringSet) -> None:
     store.add("cs-01")
     assert store.contains("cs-01")
-    store.add("cs-01")  # Thêm trùng không làm mất phần tử.
+    store.add("cs-01")  # Adding a duplicate does not lose the element.
     assert store.contains("cs-01")
     store.add("logic-01")
     assert store.contains("logic-01")
     assert store.contains("cs-01")
 ```
 
-Một hiện thực bằng tập Python:
+An implementation backed by a Python set:
 
 ```python
 class PythonStringSet:
@@ -1051,26 +1051,26 @@ class PythonStringSet:
 check_string_set_contract(PythonStringSet())
 ```
 
-Một adapter khác có thể dùng cơ sở dữ liệu, miễn **đáp ứng cùng hợp đồng**. Khi chạy trên DB thật, bộ thử cần tạo dữ liệu riêng, dọn dữ liệu sau thử, bảo đảm transaction và kiểm tra lỗi hạ tầng; không thể coi một unit test trong RAM chứng minh mọi hành vi của DB.
+Another adapter might use a database, provided it **satisfies the same contract**. Against a real DB, the suite must isolate test data, clean up afterward, handle transactions, and test infrastructure errors; an in-memory unit test cannot prove database behavior.
 
-### 18.2. Kiểm thử hợp đồng cần đủ mạnh
+### 18.2. Contract Tests Must Be Thorough Enough
 
-Nếu bộ thử chỉ xác nhận `contains("A")` trả True sau một lần `add("A")`, một adapter có thể hard-code True mà vẫn qua. Vì vậy nên có:
+If tests only check `contains("A")` is `True` right after `add("A")`, a stub hard-coding `return True` would pass. Include:
 
-- Trạng thái ban đầu trống hoặc đã xác định.
-- Nhiều giá trị phân biệt.
-- Thao tác lặp, thao tác cạnh biên.
-- Kỳ vọng khi không có phần tử.
-- Tác động phụ và tính ổn định sau các chuỗi thao tác.
-- Trường hợp lỗi/timeout/xung đột nếu thuộc hợp đồng.
+- Initial empty or known state.
+- Multiple distinct values.
+- Repeated operations and edge cases.
+- Expected behavior on absent items.
+- Side effects and stability across operation sequences.
+- Failure, timeout, and conflict cases if part of the contract.
 
-Kiểm thử không thể bao phủ mọi trạng thái vô hạn. Với hợp đồng quan trọng, nên kết hợp **phân tích bất biến**, kiểm thử property-based và kiểm thử tích hợp.
+Testing cannot exhaust infinite states. For critical contracts, pair tests with **invariant analysis**, property-based tests, and integration tests.
 
-## 19. Tách khả năng đọc và ghi: ảnh hưởng lên kiểu con và thiết kế
+## 19. Separating Read and Write Capabilities: Impact on Subtyping and Design
 
-Một repository thường có cả `get` và `put`. Nhưng những hàm chỉ **đọc dữ liệu** không nhất thiết cần quyền ghi.
+Repositories typically offer both `get` and `put`. Yet functions that only **read data** should not demand write access.
 
-### 19.1. Reader hiệp biến, Writer nghịch biến
+### 19.1. Covariant `Reader`, Contravariant `Writer`
 
 ```python
 from typing import Protocol, TypeVar
@@ -1089,14 +1089,14 @@ class Writer(Protocol[T_contra]):
         ...
 ```
 
-- `Reader[Dog]` có thể phục vụ người chỉ cần `Reader[Animal]` nếu Dog là kiểu con Animal.
-- `Writer[Animal]` có thể phục vụ nơi chỉ cần `Writer[Dog]`.
+- `Reader[Dog]` can serve code needing `Reader[Animal]` if `Dog <: Animal`.
+- `Writer[Animal]` can serve code needing `Writer[Dog]`.
 
-Khi một giao diện vừa đọc vừa ghi cùng một T, tính an toàn thường dẫn đến **bất biến**, như trường hợp `MutableBox[T]`.
+When one interface both reads and writes `T`, safety usually requires **invariance**, just like `MutableBox[T]`.
 
-### 19.2. Quyền truy cập tối thiểu và tính kiểm thử
+### 19.2. Least Privilege and Testability
 
-Một hàm báo cáo:
+A reporting function:
 
 ```python
 from collections.abc import Iterable
@@ -1114,15 +1114,15 @@ def count_records(source: Supplier[Iterable[object]]) -> int:
     return sum(1 for _ in source.get())
 ```
 
-Hàm chỉ cần **lấy iterable và đếm**. Nó không nên được cấp thêm một adapter có quyền xóa dữ liệu nếu không cần. Cấp interface tối thiểu còn có lợi khi kiểm thử vì có thể cung cấp một fake rất nhỏ.
+only needs to **obtain an iterable and count**. It should not receive an adapter capable of deleting records needlessly. Minimal interfaces also simplify testing by requiring only tiny fakes.
 
-**Lưu ý:** `Iterable` có thể chỉ tiêu thụ được một lần và có thể vô hạn; hàm đếm trên không tự dừng trong trường hợp vô hạn. Sự tương thích kiểu **không tự bảo đảm tính dừng**.
+**Note:** an `Iterable` might be single-pass or infinite; `count_records` does not terminate on infinite iterables. Type compatibility **does not guarantee termination**.
 
-## 20. Tái sử dụng mã khác tái sử dụng hành vi
+## 20. Code Reuse Differs from Behavioral Reuse
 
-Kế thừa đôi khi được dùng để **chia sẻ mã hiện thực**. Nhưng **tái sử dụng hành vi** cần giao diện và hợp đồng đủ rõ để người gọi độc lập với hiện thực cụ thể.
+Inheritance is sometimes used to **share implementation code**. Yet **behavioral reuse** requires interfaces and contracts clear enough for callers to remain independent of concrete implementations.
 
-### 20.1. Kế thừa để dùng chung một thuật toán
+### 20.1. Inheriting to Share an Algorithm
 
 ```python
 class BaseExporter:
@@ -1134,11 +1134,11 @@ class CsvExporter(BaseExporter):
     pass
 ```
 
-Ví dụ này tái sử dụng phương thức `export` bằng kế thừa; nhưng `CsvExporter` không có xử lý dấu phẩy, dấu nháy hoặc escaping chuẩn CSV, nên tên lớp **gây hiểu nhầm về hợp đồng**. Chỉ chia sẻ một implementation không tạo ra một exporter CSV đúng.
+This reuses `export` via inheritance, yet `CsvExporter` lacks comma/quote escaping required for CSV, making its class name **misleading about its contract**. Inheriting code alone does not produce a compliant CSV exporter.
 
-### 20.2. Thành phần và composition
+### 20.2. Composition and Parameterized Behavior
 
-Thay vì buộc mọi exporter kế thừa thuật toán chung, ta có thể tổ chức:
+Instead of forcing every exporter to subclass a shared implementation, organize it as:
 
 ```python
 from collections.abc import Callable, Iterable
@@ -1158,91 +1158,91 @@ assert export_lines(
 ) == "a\nb"
 ```
 
-Hàm nhận một **hành vi xử lý từng bản ghi** theo tham số; mỗi định dạng thực tế vẫn cần xác định quy tắc encode đúng. Cách này tái sử dụng **quy trình duyệt và ghép**, trong khi chính sách mã hóa được truyền từ ngoài.
+The function accepts a **per-record encoding behavior** parameter; real formats still specify exact encoding rules. This reuses the **traversal and joining flow** while injecting encoding policy externally.
 
-### 20.3. Chọn giữa kế thừa và composition
+### 20.3. Choosing Between Inheritance and Composition
 
-| Kế thừa | Composition / truyền hành vi |
+| Inheritance | Composition / Passing behavior |
 | --- | --- |
-| Tốt khi có quan hệ kiểu và hợp đồng cha rõ ràng | Tốt khi chỉ cần dùng chung một khả năng |
-| Có thể chia sẻ mã hoặc hooks nội bộ | Dễ thay đổi thành phần tại runtime |
-| Dễ tạo quan hệ cha–con khó thay đổi | Thường giảm phụ thuộc vào chi tiết lớp cha |
-| Cần kiểm tra LSP thật kỹ | Vẫn cần kiểm tra hợp đồng thành phần được truyền |
+| Fits clear subtyping relationships and parent contracts | Fits sharing a focused capability |
+| Can share code or internal hooks | Easy to swap components at runtime |
+| Can lock in rigid parent–child hierarchies | Usually reduces coupling to parent internals |
+| Requires careful LSP verification | Still requires verifying the passed component's contract |
 
-**Composition không tự bảo đảm đúng**; nó chỉ tránh một số ràng buộc kế thừa không cần thiết. Nếu callback được truyền vào thực hiện sai, kết quả vẫn sai.
+**Composition does not automatically make code right**; it avoids unnecessary inheritance coupling. If an injected callback misbehaves, outputs still fail.
 
-## 21. Mối quan hệ với dependency injection
+## 21. Connection to Dependency Injection
 
-**Dependency injection** cung cấp dependency cho một thành phần từ bên ngoài, thường qua tham số hàm hoặc constructor. **Subtype polymorphism** và **Protocol** giúp thành phần nhận nhiều hiện thực dependency theo một giao diện thống nhất.
+**Dependency injection** supplies a component's dependencies from outside, typically via function parameters or constructors. **Subtype polymorphism** and **`Protocol`** let the component accept varied dependency implementations behind a unified interface.
 
 ```mermaid
 flowchart TD
     Entry["Composition root"] --> Service["CompletionService"]
-    Service --> Port["Repository[Progress] — hợp đồng"]
-    Memory["MemoryRepository[Progress]"] -. thực hiện .-> Port
-    Database["DatabaseRepository[Progress]"] -. thực hiện .-> Port
-    Test["Kiểm thử hợp đồng"] --> Memory
+    Service --> Port["Repository[Progress] — contract"]
+    Memory["MemoryRepository[Progress]"] -. implements .-> Port
+    Database["DatabaseRepository[Progress]"] -. implements .-> Port
+    Test["Contract tests"] --> Memory
     Test --> Database
 ```
 
-Điều cần đạt không phải “có nhiều lớp” mà là:
+The objective is not "more classes", but ensuring:
 
-1. Logic nghiệp vụ chỉ gọi **những thao tác cần thiết**.
-2. Mỗi adapter **đáp ứng cùng hợp đồng** về kết quả và lỗi.
-3. Nơi khởi động chọn **adapter thật** hoặc **fake** theo môi trường.
-4. Kiểm thử dùng **giao diện chung**, không phụ thuộc vào sự may mắn của một implementation.
+1. Business logic calls only **needed operations**.
+2. Each adapter **satisfies the same contract** for outputs and errors.
+3. Startup wiring selects the **real adapter** or **fake** per environment.
+4. Tests verify against the **shared interface**, not accidental quirks of one implementation.
 
-### 21.1. Vì sao cần cả generics và subtyping?
+### 21.1. Why Do We Need Both Generics and Subtyping?
 
-Một repository có thể lưu:
+A repository may store:
 
-- `Progress` cho trạng thái học viên.
-- `Lesson` cho danh mục bài.
-- `Attempt` cho lượt làm bài.
+- `Progress` for learner status.
+- `Lesson` for the lesson catalog.
+- `Attempt` for submission attempts.
 
-**Generic `Repository[T]`** giữ thông tin kiểu bản ghi T. **Subtyping qua `Protocol`** cho phép nhiều adapter khác nhau lưu cùng kiểu T. Hai chiều này **độc lập nhưng bổ trợ**.
+**Generic `Repository[T]`** preserves record type `T`. **Subtyping via `Protocol`** lets multiple adapters store the same `T`. These two dimensions are **orthogonal and complementary**.
 
-Ví dụ:
+For example:
 
 ```text
 Repository[Progress]
-   ^ có thể được đáp ứng bởi:
+   ^ can be satisfied by:
    +-- MemoryRepository[Progress]
    +-- SQLiteProgressRepository
    +-- FakeProgressRepository
 
 Repository[Lesson]
-   ^ cũng có thể dùng:
+   ^ can also use:
    +-- MemoryRepository[Lesson]
-   +-- Adapter dành cho Lesson
+   +-- Lesson-specific adapter
 ```
 
-Không phải mọi backend hỗ trợ mọi loại bản ghi như nhau. Nếu schema hoặc ràng buộc lưu trữ khác nhau, một generic repository **không tự tạo khả năng lưu mọi T**; hợp đồng và adapter cần công bố giới hạn đúng.
+Not every backend supports all record types identically. If schemas or storage constraints differ, a generic repository **does not magically enable storing every `T`**; contracts and adapters must document limits clearly.
 
-## 22. Case study: repository generic và logic hoàn thành bài
+## 22. Case Study: Generic Repository and Lesson Completion Logic
 
-Ta thiết kế một repository **đọc/ghi một loại bản ghi T**. Mục tiêu là giữ quan hệ kiểu và cho phép thay adapter khi **hành vi tương đương theo hợp đồng**.
+We design a repository for **reading and writing records of type `T`**. The goal is preserving type relationships and allowing adapter substitution when **behavior matches the contract**.
 
-### 22.1. Đặc tả repository
+### 22.1. Repository Specification
 
-Giao diện minh họa có hai phương thức:
+Our illustrative interface has two methods:
 
 ```text
 read(key: str) -> T
-    - Nếu key tồn tại, trả đối tượng mang giá trị đã lưu.
-    - Nếu key không tồn tại, ném KeyError.
-    - Không xóa bản ghi chỉ vì đọc.
+    - If key exists, return the stored object value.
+    - If key does not exist, raise KeyError.
+    - Reading must not delete or modify the record.
 
 write(key: str, value: T) -> None
-    - Khi trả về thành công, read(key) tiếp theo trong cùng
-      phạm vi nhất quán trả giá trị đã ghi.
-    - Ghi thay thế giá trị gắn với key.
-    - Nếu có lỗi phải báo, không trả thành công giả.
+    - Upon returning normally, a subsequent read(key) within the same
+      consistency scope returns the written value.
+    - Overwrites the value associated with key.
+    - On failure, raise an error rather than reporting false success.
 ```
 
-**Giới hạn của hợp đồng ví dụ:** chưa cam kết lưu bền sau mất điện, an toàn cập nhật đồng thời, kiểm tra phiên bản hay transaction đa bản ghi. Những yêu cầu đó cần hợp đồng bổ sung và adapter phù hợp.
+**Scope limits of this example contract:** does not yet promise crash durability, concurrent update safety, version checks, or multi-record transactions. Those require expanded contracts and corresponding adapters.
 
-### 22.2. Kiểu tổng quát, bản ghi nghiệp vụ và adapter bộ nhớ
+### 22.2. Generic Interface, Domain Record, and In-Memory Adapter
 
 ```python
 from __future__ import annotations
@@ -1256,11 +1256,11 @@ T = TypeVar("T")
 
 class Repository(Protocol[T]):
     def read(self, key: str) -> T:
-        """KeyError nếu key chưa tồn tại."""
+        """KeyError if key does not exist."""
         ...
 
     def write(self, key: str, value: T) -> None:
-        """Ghi thay thế; đọc ngay sau đó phải thấy giá trị mới."""
+        """Overwrite; immediate subsequent read must observe new value."""
         ...
 
 
@@ -1281,11 +1281,11 @@ class Progress:
     completed: frozenset[str]
 ```
 
-`MemoryRepository[T]` là generic; nó lưu Progress, Lesson hoặc một loại bản ghi khác nếu người gọi chọn đúng T. `Repository[T]` là **Protocol**, nên class MemoryRepository không phải kế thừa Protocol mới có thể phù hợp với nó.
+`MemoryRepository[T]` is generic; it stores `Progress`, `Lesson`, or other record types chosen by the caller. Because `Repository[T]` is a **`Protocol`**, `MemoryRepository` does not have to inherit from `Repository` to be compatible.
 
-**Bất biến của repository:** phương thức `read` và `write` dùng **cùng T**. Vì T xuất hiện ở vị trí kết quả và đầu vào, giao diện này thường **bất biến** theo T. Không nên giả định `Repository[Dog]` có thể dùng như `Repository[Animal]` khi cho phép ghi.
+**Repository invariance:** `read` and `write` both use **`T`**. Since `T` appears in both output and input positions, this interface is **invariant** in `T`. Never assume `Repository[Dog]` can act as `Repository[Animal]` when writes are allowed.
 
-### 22.3. Hàm nghiệp vụ chỉ phụ thuộc vào hợp đồng
+### 22.3. Business Function Depending Only on the Contract
 
 ```python
 def complete_lesson(
@@ -1296,15 +1296,15 @@ def complete_lesson(
     catalog: frozenset[str],
 ) -> Progress:
     if not learner_id:
-        raise ValueError("learner_id không được rỗng")
+        raise ValueError("learner_id cannot be empty")
     if not lesson_id or lesson_id not in catalog:
-        raise ValueError("lesson_id không thuộc danh mục")
+        raise ValueError("lesson_id not in catalog")
 
     current = repository.read(learner_id)
     if current.learner_id != learner_id:
-        raise ValueError("Repository trả sai học viên")
+        raise ValueError("Repository returned mismatched learner")
     if not current.completed <= catalog:
-        raise ValueError("Dữ liệu tiến độ không hợp lệ")
+        raise ValueError("Invalid progress data")
 
     if lesson_id in current.completed:
         return current
@@ -1317,17 +1317,17 @@ def complete_lesson(
     return updated
 ```
 
-Hàm hoàn thành bài:
+This function:
 
-1. Xác thực yêu cầu.
-2. Đọc tiến độ qua giao diện.
-3. Giữ nguyên trạng thái nếu bài đã hoàn thành.
-4. Tạo giá trị `Progress` mới với tập hoàn thành mở rộng.
-5. Yêu cầu lưu qua `Repository[Progress]` và trả kết quả.
+1. Validates request arguments.
+2. Reads progress through the interface.
+3. Leaves state untouched if the lesson is already completed.
+4. Builds a new `Progress` value with the expanded completion set.
+5. Persists via `Repository[Progress]` and returns the updated value.
 
-Hàm không quan tâm dữ liệu nằm ở dict, SQLite hay dịch vụ HTTP. **Nhưng muốn thay adapter an toàn, mọi adapter phải đáp ứng cùng hợp đồng đọc–ghi** về dữ liệu, lỗi và nhất quán.
+It does not care whether records live in a dict, SQLite, or HTTP service. **Yet for safe adapter swapping, every adapter must uphold the same read–write contract** for values, errors, and consistency.
 
-### 22.4. Chạy với repository trong bộ nhớ
+### 22.4. Running with the In-Memory Repository
 
 ```python
 catalog = frozenset({"cs-01", "logic-01", "db-01"})
@@ -1360,11 +1360,11 @@ again = complete_lesson(
 assert again is after
 ```
 
-Mã trên giả định các định nghĩa ở mục 22.2 và 22.3 nằm cùng module/ngữ cảnh. Bản ghi `Progress` chứa `frozenset` giúp bảo vệ trạng thái cũ khỏi **mutation tại chỗ qua trường completed**.
+This snippet assumes definitions from 22.2 and 22.3 are in scope. Using `frozenset` inside `Progress` protects prior snapshots from **in-place mutation via `completed`**.
 
-### 22.5. Adapter giả để quan sát tác động phụ
+### 22.5. Fake Adapter to Observe Side Effects
 
-Muốn chứng minh **không ghi lại nếu bài đã hoàn thành**, ta có thể tạo fake đếm lời gọi ghi:
+To verify **no write occurs if the lesson is already completed**, use a counting fake:
 
 ```python
 class CountingRepository(MemoryRepository[Progress]):
@@ -1389,14 +1389,14 @@ assert fake.writes == 1
 complete_lesson(
     fake, "sv-01", "logic-01", catalog=catalog
 )
-assert fake.writes == 1  # Không ghi khi không có thay đổi.
+assert fake.writes == 1  # No write when nothing changed.
 ```
 
-Fake này phục vụ **unit test** của hợp đồng nghiệp vụ. Nó không chứng minh adapter thật an toàn khi truy cập đồng thời; muốn có bảo đảm đó phải thiết kế và kiểm thử riêng.
+This fake supports **unit testing** of business contracts. It does not prove a real adapter is safe under concurrent access; that requires dedicated design and testing.
 
-## 23. Dùng cùng bộ kiểm thử cho nhiều repository
+## 23. Running the Same Contract Tests Against Multiple Repositories
 
-Để thật sự thay adapter, nên có bộ **contract tests** chạy được trên mọi hiện thực của giao diện. Bộ thử dưới đây kiểm tra một số hậu điều kiện của repository đơn giản.
+To swap adapters safely, maintain **contract tests** executable against any implementation of the interface. The suite below checks basic repository postconditions.
 
 ```python
 from collections.abc import Callable
@@ -1412,7 +1412,7 @@ def check_repository_contract(
     except KeyError:
         pass
     else:
-        raise AssertionError("read thiếu key phải báo KeyError")
+        raise AssertionError("read on missing key must raise KeyError")
 
     repo.write("a", "first")
     assert repo.read("a") == "first"
@@ -1429,50 +1429,50 @@ def check_repository_contract(
 check_repository_contract(lambda: MemoryRepository[str]())
 ```
 
-### 23.1. Vì sao không chỉ thử method có tồn tại?
+### 23.1. Why Not Just Check Method Existence?
 
-Một adapter có thể có đủ `read` và `write` nhưng:
+An adapter can have both `read` and `write` yet:
 
-- `write` không lưu dữ liệu.
-- `read` trả giá trị của khóa khác.
-- `write("b",...)` vô tình xóa khóa "a".
-- `read` trả `None` thay vì `KeyError` cho khóa thiếu.
+- `write` drops data silently.
+- `read` returns a value for the wrong key.
+- `write("b", ...)` accidentally deletes key `"a"`.
+- `read` returns `None` instead of `KeyError` for missing keys.
 
-Tất cả đều có thể **đúng chữ ký** mà **sai hợp đồng**. Kiểm thử các chuỗi thao tác giúp quan sát hành vi thực tế.
+All of those **match the signatures** yet **violate the contract**. Testing operation sequences reveals actual behavior.
 
-### 23.2. Bộ thử chưa chứng minh đầy đủ
+### 23.2. What These Tests Still Do Not Verify
 
-Những ca trên không xác minh:
+These cases do not test:
 
-- Độ bền dữ liệu sau khi khởi động lại.
-- Điều kiện race giữa nhiều thread/process.
-- Tính nguyên tử khi ghi.
-- Lỗi mạng, giới hạn dung lượng, phân quyền.
-- Khả năng serialization của các kiểu T.
+- Data durability across restarts.
+- Race conditions across threads or processes.
+- Write atomicity.
+- Network faults, storage quotas, or permissions.
+- Serialization support for arbitrary `T`.
 
-Nếu thêm yêu cầu vào hợp đồng, phải bổ sung kiểm thử cho các thuộc tính đó. Không nên gọi adapter “có thể thay thế hoàn toàn” nếu chỉ kiểm tra vài thao tác trên đường thành công.
+Whenever a contract expands, expand tests for those properties. Never call adapters "fully interchangeable" after testing only a few happy-path calls.
 
-## 24. Nâng cấp hợp đồng để tránh mất cập nhật
+## 24. Upgrading the Contract to Prevent Lost Updates
 
-Một repository đọc–ghi đơn giản dễ gặp **lost update** khi hai tiến trình cùng đọc trạng thái cũ.
+A plain read–write repository is vulnerable to **lost updates** when two processes read stale state concurrently:
 
 ```text
-Ban đầu:
+Initially:
   {cs-01}, version=4
 
-Yêu cầu A đọc version 4, đề xuất thêm logic-01.
-Yêu cầu B đọc version 4, đề xuất thêm db-01.
+Request A reads version 4, proposes adding logic-01.
+Request B reads version 4, proposes adding db-01.
 
-A ghi đề xuất của mình.
-B ghi đề xuất của mình từ version cũ.
+A writes its proposal.
+B writes its proposal based on the old version.
 
-Kết quả:
-  B có thể ghi đè, làm mất logic-01.
+Result:
+  B can overwrite A, losing logic-01.
 ```
 
-Một hợp đồng mới cần thao tác **ghi có điều kiện theo phiên bản**. Đó không chỉ là đổi tên method; đó là **thêm cam kết về tính nhất quán**.
+A stronger contract requires **version-conditioned writes**. That is not merely renaming a method; it **adds a consistency guarantee**.
 
-### 24.1. Interface cho cập nhật có phiên bản
+### 24.1. Interface for Versioned Updates
 
 ```python
 from typing import Protocol, TypeVar
@@ -1482,7 +1482,7 @@ T = TypeVar("T")
 
 class VersionedRepository(Protocol[T]):
     def read(self, key: str) -> tuple[T, int]:
-        """Trả dữ liệu và version hiện hành."""
+        """Return data and current version."""
         ...
 
     def compare_and_write(
@@ -1492,52 +1492,52 @@ class VersionedRepository(Protocol[T]):
         *,
         expected_version: int,
     ) -> int:
-        """Ghi nguyên tử nếu version khớp; trả version mới.
+        """Atomically write if version matches; return new version.
 
-        Nếu không khớp phải báo VersionConflict.
+        Must raise VersionConflict on mismatch.
         """
         ...
 ```
 
-Một adapter SQL có thể dùng điều kiện `WHERE version = :expected_version` trong **câu lệnh UPDATE nguyên tử**, rồi kiểm tra số dòng thực sự cập nhật. Ứng dụng muốn thử lại phải **đọc phiên bản mới và tính lại phép chuyển trạng thái**. Ghi đè vô điều kiện là vi phạm hợp đồng mới.
+A SQL adapter can enforce `WHERE version = :expected_version` inside an **atomic `UPDATE` statement** and verify the affected row count. On conflict, the application must **re-read the newer version and recompute the transition**. Unconditional overwriting violates the upgraded contract.
 
-### 24.2. Không ép adapter cũ “hỗ trợ” bằng no-op
+### 24.2. Never Force an Old Adapter to "Comply" via a No-Op
 
-Nếu một adapter cũ không có khả năng compare-and-swap nguyên tử, việc thêm method `compare_and_write` nhưng **bỏ qua expected_version** không biến nó thành VersionedRepository đúng hành vi. Đây là trường hợp điển hình của **“fake interface compliance”**.
+If a legacy adapter lacks atomic compare-and-swap, adding `compare_and_write` that **ignores `expected_version`** does not make it a compliant `VersionedRepository`. That is classic **"fake interface compliance"**.
 
-Các cách hợp lệ có thể là:
+Legitimate choices include:
 
-- Đổi adapter hoặc bổ sung cơ chế đồng bộ thực sự.
-- Cung cấp một giao diện nhỏ hơn, chỉ cam kết đọc/ghi tuần tự.
-- Thay kiến trúc để có **một tác nhân duy nhất** công bố trạng thái trong phạm vi đã thiết kế.
+- Replacing the adapter or adding real synchronization.
+- Defining a narrower interface promising only sequential read/write.
+- Changing architecture so a **single writer actor** serializes state updates within scope.
 
-### 24.3. Sự phụ thuộc vào môi trường không thể được giải quyết chỉ bằng kiểu
+### 24.3. Environmental Dependencies Cannot Be Solved by Types Alone
 
-Trong hệ thống thật, một repository có thể phụ thuộc:
+In production systems, a repository depends on:
 
-- Transaction, isolation level, schema và chỉ mục của DB.
-- Retry sau timeout.
-- Quy tắc khử sự kiện trùng.
-- Kết nối bị cắt trước khi nhận ACK.
-- Chính sách nhất quán giữa các bản sao dữ liệu.
+- DB transactions, isolation levels, schemas, and indexes.
+- Retries after timeouts.
+- Duplicate-event deduplication rules.
+- Connections dropping before receiving an ACK.
+- Replication consistency policies.
 
-Generics và Protocol giúp **hiển lộ ranh giới và hợp đồng cần thiết**, nhưng không thể tự hiện thực những bảo đảm đó. Cần thuật toán giao dịch, kiểm thử tích hợp và giám sát hoạt động.
+Generics and `Protocol` **expose the needed boundaries and contracts**, yet cannot implement those guarantees by themselves. Transaction algorithms, integration tests, and operational monitoring are still required.
 
-## 25. Generics trong các ngôn ngữ: ý tưởng chung, runtime khác nhau
+## 25. Generics Across Languages: Shared Concepts, Different Runtimes
 
-Các ngôn ngữ có cách thực hiện đa hình tham số khác nhau:
+Languages implement parametric polymorphism differently:
 
-| Ngôn ngữ / cơ chế | Cách biểu diễn khái niệm | Lưu ý |
+| Language / Mechanism | How the concept is expressed | Notes |
 | --- | --- | --- |
-| **Python `typing.TypeVar`, `Generic`** | Kiểu tổng quát được mô tả cho checker/IDE | Annotation không tự cưỡng chế kiểu phần tử ở runtime |
-| **Java generics** | `List<String>`, tham số kiểu với ràng buộc | Thường sử dụng **type erasure** ở runtime |
-| **C++ templates** | `template<typename T>` | Thường sinh/biên dịch mã tương ứng các kiểu được dùng; mô hình khác Java |
-| **TypeScript generics** | `function identity<T>(x:T):T` | Kiểu chủ yếu được kiểm tra lúc biên dịch rồi xóa trong JavaScript phát hành |
-| **Rust generics/traits** | `fn f<T: Trait>(...)` | Ràng buộc bằng trait, thường monomorphization cho generic tĩnh |
+| **Python `typing.TypeVar`, `Generic`** | Generic types for static checkers/IDEs | Annotations do not enforce element types at runtime |
+| **Java generics** | `List<String>`, bounded type parameters | Normally uses **type erasure** at runtime |
+| **C++ templates** | `template<typename T>` | Typically generates/compiles code per used type; distinct model from Java |
+| **TypeScript generics** | `function identity<T>(x:T):T` | Checked statically, then erased in emitted JavaScript |
+| **Rust generics/traits** | `fn f<T: Trait>(...)` | Trait-bounded, typically monomorphized for static generics |
 
-Đây là so sánh ở mức định hướng. Từng ngôn ngữ có cơ chế khác như interface object, dynamic dispatch, specialization, reified generics ở một số hệ sinh thái, hoặc tối ưu của trình biên dịch.
+This is an orientation overview. Specific languages also offer trait objects, dynamic dispatch, specialization, reified generics in some ecosystems, or compiler optimizations.
 
-### 25.1. Ví dụ Java (không dùng để chạy trong Python)
+### 25.1. Java Example (Not Runnable in Python)
 
 ```java
 static <T> T first(List<T> items) {
@@ -1548,9 +1548,9 @@ static <T> T first(List<T> items) {
 }
 ```
 
-`<T>` ở chữ ký giới thiệu tham số kiểu, còn `List<T>` và kiểu trả T giữ quan hệ kiểu của phần tử.
+`<T>` introduces the type parameter, while `List<T>` and return type `T` preserve the element-type relationship.
 
-### 25.2. Ví dụ TypeScript
+### 25.2. TypeScript Example
 
 ```typescript
 function first<T>(values: readonly T[]): T {
@@ -1563,21 +1563,21 @@ function first<T>(values: readonly T[]): T {
 const name: string = first(["logic", "algorithm"]);
 ```
 
-`readonly T[]` mô tả không sửa mảng **qua giao diện này**, không bảo đảm một tham chiếu khác không thể sửa cùng mảng ở runtime JavaScript. Khái niệm đó tương tự phân biệt **read-only view** với **bất biến sâu**.
+`readonly T[]` forbids mutating the array **through this interface**, without guaranteeing another reference cannot mutate the same array at JS runtime. This mirrors distinguishing a **read-only view** from **deep immutability**.
 
-### 25.3. Mô hình thực thi không giống nhau
+### 25.3. Execution Models Differ
 
-Không nên suy ra từ chữ `generic` rằng mọi ngôn ngữ tạo một bản mã riêng cho từng kiểu hoặc mọi runtime biết kiểu phần tử chính xác. Chẳng hạn:
+Do not assume from the word `generic` that every language emits separate code per type or knows exact element types at runtime. Specifically:
 
-- Java thường xóa nhiều thông tin tham số kiểu khi chạy.
-- C++ templates thường được biên dịch dựa trên các kiểu được sử dụng.
-- Python typing thường phục vụ phân tích tĩnh và introspection có giới hạn, không tự kiểm tra các phần tử `list[str]` khi `append`.
+- Java erases most type-argument metadata at runtime.
+- C++ templates are instantiated and compiled for concrete types used.
+- Python typing supports static analysis and limited introspection, without checking elements of `list[str]` on `append`.
 
-Việc chọn kỹ thuật tối ưu hiệu năng phải dựa trên **ngôn ngữ, cấu trúc dữ liệu và trình biên dịch/runtime cụ thể**.
+Performance optimization must be grounded in the **specific language, data structures, and compiler/runtime**.
 
-## 26. Python generics không tự là bộ xác thực dữ liệu runtime
+## 26. Python Generics Are Not Runtime Data Validators
 
-Trong Python:
+In Python:
 
 ```python
 from typing import TypeVar
@@ -1593,9 +1593,9 @@ assert identity(5) == 5
 assert identity("hello") == "hello"
 ```
 
-`TypeVar` cung cấp cách mô tả quan hệ kiểu cho công cụ kiểm tra, nhưng hàm `identity` chỉ đơn giản trả đúng đối tượng được truyền vào lúc chạy.
+`TypeVar` expresses type relationships for static tools, while `identity` simply returns the passed object at runtime.
 
-### 26.1. Chú thích kiểu list không kiểm tra mọi phần tử
+### 26.1. List Type Hints Do Not Check Every Element
 
 ```python
 def sum_scores(scores: list[int]) -> int:
@@ -1605,9 +1605,9 @@ def sum_scores(scores: list[int]) -> int:
 assert sum_scores([2, 3, 5]) == 10
 ```
 
-Nếu một chương trình bỏ qua type checker và truyền `["a","b"]` vào `sum_scores`, annotation `list[int]` **không** tự chặn lời gọi. Lỗi có thể xảy ra trong phép tính `sum`. Vì vậy, ở ranh giới nhận dữ liệu JSON, DB hoặc API, cần **parse và xác thực cấu trúc/miền dữ liệu** theo hợp đồng.
+If code bypasses the type checker and passes `["a","b"]` to `sum_scores`, the `list[int]` hint **does not** stop the call. The failure surfaces inside `sum`. At JSON, DB, or API boundaries, you must **parse and validate structure/domains** per contract.
 
-### 26.2. `isinstance` với generics có giới hạn
+### 26.2. `isinstance` with Generics Has Limits
 
 ```python
 values = ["a", "b"]
@@ -1618,19 +1618,19 @@ try:
 except TypeError:
     pass
 else:
-    raise AssertionError("Parameterized generic không là check runtime này")
+    raise AssertionError("Parameterized generics do not support this runtime check")
 ```
 
-`isinstance(values, list[str])` không phải cách kiểm tra runtime thông thường để xác nhận **mọi phần tử đều là str**. Trong Python 3.10, phép kiểm tra kiểu đối tượng tham số hóa kiểu này phát sinh `TypeError`. Nếu cần xác thực danh sách mã bài, hãy kiểm tra **container, từng phần tử và quy tắc nghiệp vụ**.
+`isinstance(values, list[str])` is not a standard runtime check to confirm **all elements are `str`**. In Python 3.10, checking against a parameterized generic alias raises `TypeError`. To validate a list of lesson IDs, check **the container, every element, and business rules**.
 
-### 26.3. Runtime validation là nghĩa vụ khác
+### 26.3. Runtime Validation Is a Separate Responsibility
 
 ```python
 def parse_lesson_ids(value: object) -> list[str]:
     if not isinstance(value, list):
-        raise ValueError("Cần danh sách")
+        raise ValueError("Expected a list")
     if not all(isinstance(x, str) and x for x in value):
-        raise ValueError("Mỗi mã bài phải là chuỗi không rỗng")
+        raise ValueError("Every lesson ID must be a non-empty string")
     return value.copy()
 
 
@@ -1639,36 +1639,36 @@ assert parse_lesson_ids(["cs-01", "logic-01"]) == [
 ]
 ```
 
-Trả `value.copy()` giúp caller nhận danh sách cấp ngoài tách khỏi list gốc. Vì các phần tử ở đây là **chuỗi bất biến**, bản sao nông đủ để tránh mutation của container gốc tác động lên danh sách kết quả. Đối với cấu trúc lồng mutable, cần thiết kế cô lập sâu hơn.
+Returning `value.copy()` isolates the caller's outer list from the input list. Because elements here are **immutable strings**, a shallow copy suffices to prevent container mutations from leaking. Nested mutable structures require deeper isolation.
 
-## 27. Những hiểu nhầm thường gặp
+## 27. Common Misconceptions
 
-| Nhầm lẫn | Vì sao chưa đúng? | Cách hiểu đúng |
+| Misconception | Why it is wrong | Accurate understanding |
 | --- | --- | --- |
-| Generic nghĩa là “chấp nhận mọi thứ không kiểm tra” | Generic còn có quan hệ và ràng buộc kiểu | Dùng `TypeVar`, Protocol/Sequence phù hợp |
-| `Any` và `TypeVar` tương đương | `Any` làm mất nhiều kiểm tra, T giữ liên hệ kiểu | Dùng T khi quan hệ kiểu có ý nghĩa |
-| Có kế thừa là chắc chắn thay thế được | Subclass có thể phá tiền/hậu điều kiện | Kiểm tra behavioral subtyping/LSP |
-| Có đủ tên method là hợp đồng đã đúng | Chữ ký không kiểm chứng kết quả và lỗi | Kiểm thử hợp đồng và bất biến |
-| Mọi generic container đều hiệp biến | Mutable container cho ghi làm mất an toàn | Phân biệt đọc, ghi và variance |
-| `list[Dog]` luôn thay `list[Animal]` | Có thể thêm Cat vào list Dog | Dùng `Sequence` khi chỉ đọc |
-| Callback nhận Dog có thể xử lý mọi Animal | Cat có thể không được callback hỗ trợ | Đầu vào hàm nghịch biến |
-| Kết quả trả kiểu con cụ thể là nguy hiểm | Kiểu con có thể cung cấp nhiều bảo đảm hơn | Đầu ra hàm hiệp biến khi hợp đồng giữ |
-| `@runtime_checkable` xác minh toàn bộ chữ ký | Thường chỉ kiểm tra sự hiện diện thành viên | Kết hợp type checker và behavioral tests |
-| ABC bảo đảm tính đúng nghiệp vụ | Nó chỉ đặt ràng buộc hiện thực phương thức | Cần đặc tả hành vi riêng |
-| Fake repository đúng thì DB thật cũng đúng | Đồng thời, transaction và lỗi mạng khác | Test tích hợp và điều kiện nhất quán |
-| DI tự biến adapter thành tương đương | Dependency được truyền rõ vẫn có thể sai | Dựa vào hợp đồng và validation |
-| Interface càng lớn càng tái sử dụng tốt | Các hiện thực phải giả hỗ trợ nhiều method | Chọn giao diện hẹp |
-| Generic làm chương trình tự nhanh hơn | Thời gian phụ thuộc thuật toán và runtime | Phân tích độ phức tạp riêng |
-| Type hints bảo đảm dữ liệu API hợp lệ | Python không tự xác thực mọi annotation | Parse/validate tại biên |
-| Cùng tên `save` nghĩa là cùng durability | Hệ thống có mức nhất quán/độ bền khác | Nêu thời điểm và mức bảo đảm |
+| Generics mean "accept anything without checking" | Generics preserve relationships and constraints | Use `TypeVar`, `Protocol`/`Sequence` appropriately |
+| `Any` and `TypeVar` are equivalent | `Any` drops checks; `T` links positions | Use `T` when type relationships matter |
+| Inheritance guarantees substitutability | Subclasses can break pre/postconditions | Verify behavioral subtyping / LSP |
+| Having matching method names means the contract holds | Signatures do not verify outputs or errors | Write contract tests and check invariants |
+| Every generic container is covariant | Mutable containers allow writes that break safety | Separate reading, writing, and variance |
+| `list[Dog]` can always substitute for `list[Animal]` | A `Cat` could be appended into the `Dog` list | Use `Sequence` for read-only views |
+| A callback taking `Dog` handles any `Animal` | `Cat` might not be supported by the callback | Function inputs are contravariant |
+| Returning a narrower subtype is dangerous | Subtypes can offer stronger guarantees | Function outputs are covariant when contract holds |
+| `@runtime_checkable` verifies full signatures | Checks member presence primarily | Pair type checkers with behavioral tests |
+| `ABC` guarantees business correctness | Only enforces method implementation | Requires explicit behavioral specs |
+| If a fake repository passes, the real DB works too | Concurrency, transactions, and network errors differ | Run integration tests and check consistency |
+| DI automatically makes adapters equivalent | Injected dependencies can still misbehave | Rely on contracts and validation |
+| Larger interfaces are more reusable | Implementations must stub unneeded methods | Prefer narrow interfaces |
+| Generics make code faster automatically | Speed depends on algorithms and runtimes | Analyze complexity separately |
+| Type hints validate API payloads automatically | Python does not enforce all hints at runtime | Parse and validate at boundaries |
+| Identical `save` names mean identical durability | Consistency and durability guarantees differ | Specify timing and durability explicitly |
 
-## 28. Bài tập vận dụng có đáp án
+## 28. Practice Exercises with Answers
 
-### Bài 1 — Đa hình tham số
+### Exercise 1 — Parametric Polymorphism
 
-**Đề:** Viết một hàm lấy phần tử cuối của dãy có kiểu phần tử T, không làm mất quan hệ kiểu của kết quả.
+**Prompt:** Write a function returning the last element of a sequence of element type `T`, preserving the result's type relationship.
 
-**Đáp án:**
+**Answer:**
 
 ```python
 from collections.abc import Sequence
@@ -1679,7 +1679,7 @@ T = TypeVar("T")
 
 def last_item(items: Sequence[T]) -> T:
     if not items:
-        raise ValueError("Dãy rỗng")
+        raise ValueError("Empty sequence")
     return items[-1]
 
 
@@ -1687,158 +1687,158 @@ assert last_item(["A", "B"]) == "B"
 assert last_item((1, 2, 3)) == 3
 ```
 
-Truyền `Sequence[T]` và trả T giữ kiểu phần tử qua lời gọi.
+Taking `Sequence[T]` and returning `T` preserves element type across calls.
 
-### Bài 2 — `object` và `T`
+### Exercise 2 — `object` vs. `T`
 
-**Đề:** Tại sao `def first(items: Sequence[object]) -> object` không diễn đạt rõ bằng `def first(items: Sequence[T]) -> T`?
+**Prompt:** Why is `def first(items: Sequence[object]) -> object` less expressive than `def first(items: Sequence[T]) -> T`?
 
-**Đáp án:** Cách dùng `object` chỉ bảo đảm đầu ra là một đối tượng, mất quan hệ cụ thể giữa kiểu phần tử của `items` và kiểu kết quả. `T` cho biết kết quả mang **cùng kiểu phần tử** mà người gọi cung cấp, giúp bộ kiểm tra kiểu suy luận chính xác hơn.
+**Answer:** Using `object` only promises the output is some object, losing the exact link between `items`'s element type and the return type. `T` ensures the return shares the caller's element type, allowing accurate static inference.
 
-### Bài 3 — Hiệp biến và list mutable
+### Exercise 3 — Covariance and Mutable Lists
 
-**Đề:** Có `Dog <: Animal`. Vì sao không cho phép tự động gán `list[Dog]` vào biến `list[Animal]`?
+**Prompt:** Given `Dog <: Animal`, why can't `list[Dog]` be assigned automatically to `list[Animal]`?
 
-**Đáp án:** Qua biến `list[Animal]`, chương trình có thể thêm Cat. Khi đó danh sách gốc vốn công bố là `list[Dog]` có chứa Cat, phá bảo đảm kiểu. `list` bất biến theo T trong typing Python.
+**Answer:** Through `list[Animal]`, code could append a `Cat`. The original `list[Dog]` would then contain a `Cat`, breaking type safety. `list` is invariant in `T` in Python typing.
 
-### Bài 4 — Giao diện chỉ đọc
+### Exercise 4 — Read-Only Interface
 
-**Đề:** Một hàm chỉ duyệt Dog/Animal và gọi `speak()`, không thêm phần tử. Nên nhận `list[Animal]` hay `Sequence[Animal]` để chấp nhận cả `list[Dog]`?
+**Prompt:** A function iterates over `Dog`/`Animal` items and calls `speak()`, without adding items. Should it accept `list[Animal]` or `Sequence[Animal]` to allow `list[Dog]`?
 
-**Đáp án:** `Sequence[Animal]` phù hợp hơn vì nó công bố giao diện đọc, hiệp biến trong kiểu phần tử. Người gọi có thể truyền `list[Dog]` mà hàm không có quyền thêm một Cat qua API này.
+**Answer:** `Sequence[Animal]` is better because it declares a read interface, covariant in element type. Callers can pass `list[Dog]` while the function cannot append a `Cat`.
 
-### Bài 5 — Nghịch biến của callback
+### Exercise 5 — Contravariance of Callbacks
 
-**Đề:** Hàm `process_dog` cần `Callable[[Dog], str]`. Một callback nhận `Animal` và trả str có thể được dùng không?
+**Prompt:** `process_dog` requires `Callable[[Dog], str]`. Can a callback accepting `Animal` and returning `str` be passed?
 
-**Đáp án:** Có. Callback biết xử lý **mọi Animal** đương nhiên xử lý được Dog. Chiều kiểu đầu vào của hàm là **nghịch biến**.
+**Answer:** Yes. A callback handling **any `Animal`** can certainly handle a `Dog`. Function input parameters are **contravariant**.
 
-### Bài 6 — Hiệp biến của kết quả
+### Exercise 6 — Covariance of Return Types
 
-**Đề:** Hàm cần `Callable[[], Animal]`. Có thể truyền một factory trả `Dog` không?
+**Prompt:** A function expects `Callable[[], Animal]`. Can a factory returning `Dog` be passed?
 
-**Đáp án:** Có, nếu Dog là kiểu con Animal. Người gọi chỉ kỳ vọng Animal, còn kết quả Dog thỏa kỳ vọng mạnh hơn. Kiểu kết quả của hàm là **hiệp biến**.
+**Answer:** Yes, if `Dog` is a subtype of `Animal`. The caller expects an `Animal`, and a `Dog` fulfills a stronger guarantee. Function outputs are **covariant**.
 
-### Bài 7 — Kế thừa nhưng sai LSP
+### Exercise 7 — Inheritance Violating LSP
 
-**Đề:** Một lớp `Square` kế thừa `Rectangle` và tự sửa cả chiều cao khi `set_width` được gọi. Nếu hợp đồng Rectangle yêu cầu chỉ đổi chiều rộng, điều gì sai?
+**Prompt:** `Square` subclasses `Rectangle` and updates height inside `set_width`. If `Rectangle`'s contract says `set_width` changes only width, what breaks?
 
-**Đáp án:** Square vi phạm **hậu điều kiện** của `set_width` theo hợp đồng Rectangle, vì chiều cao không còn được giữ nguyên. Nên mô hình cả hai qua giao diện như `Shape.area()` nếu người gọi chỉ cần diện tích.
+**Answer:** `Square` breaks `set_width`'s **postcondition** under `Rectangle`'s contract, since height is not preserved. Model both via an interface like `Shape.area()` if callers only need area.
 
-### Bài 8 — Thắt chặt tiền điều kiện
+### Exercise 8 — Strengthening Preconditions
 
-**Đề:** Một interface `parse(text: str)` hứa chấp nhận mọi chuỗi kể cả chuỗi rỗng và trả kết quả hợp lệ đặc biệt. Adapter mới ném lỗi khi chuỗi rỗng. Có thay thế an toàn không?
+**Prompt:** `parse(text: str)` promises to accept all strings including empty strings and return a special valid result. A new adapter raises an error on empty strings. Is it a safe substitute?
 
-**Đáp án:** Không. Adapter mới yêu cầu **tiền điều kiện mạnh hơn** so với interface gốc; người gọi hợp lệ theo hợp đồng cũ có thể thất bại.
+**Answer:** No. The new adapter demands a **stronger precondition** than the base interface; valid callers under the original contract can fail.
 
-### Bài 9 — Làm yếu hậu điều kiện
+### Exercise 9 — Weakening Postconditions
 
-**Đề:** `Repository.write` hứa ghi thành công sẽ được quan sát bởi `read` ngay sau đó. Adapter mới ghi vào queue bất đồng bộ rồi trả `None` ngay, không chờ xác nhận. Có thể thay trực tiếp không?
+**Prompt:** `Repository.write` promises written values are immediately visible to `read`. A new adapter queues writes asynchronously and returns `None` immediately without waiting for persistence. Can it swap in directly?
 
-**Đáp án:** Không nếu không có bảo đảm đọc ngay thấy giá trị vừa ghi. Hợp đồng adapter mới yếu hơn. Có thể thay **giao diện/hợp đồng** thành phiên bản ghi bất đồng bộ có xác nhận riêng, rồi cập nhật người gọi phù hợp.
+**Answer:** No if immediate read-your-writes visibility is promised. The new adapter's guarantee is weaker. Either revise the **interface/contract** into an async queued write with separate confirmation, or wait for persistence before returning.
 
-### Bài 10 — Protocol cấu trúc
+### Exercise 10 — Structural `Protocol`
 
-**Đề:** Lớp `RecordingSender` có phương thức `send(recipient: str, message: str) -> None` nhưng không kế thừa `Sender(Protocol)`. Nó có thể đáp ứng giao diện không?
+**Prompt:** `RecordingSender` defines `send(recipient: str, message: str) -> None` without inheriting from `Sender(Protocol)`. Can it satisfy the interface?
 
-**Đáp án:** Có, theo **structural typing** của `Protocol` nếu chữ ký tương thích. Dù vậy, việc method có thực sự gửi/ghi đúng hợp đồng vẫn phải được kiểm chứng hành vi.
+**Answer:** Yes, under `Protocol`'s **structural typing** if signatures match. Even so, verifying whether `send` behaves per contract still requires behavioral tests.
 
-### Bài 11 — ABC và Protocol
+### Exercise 11 — `ABC` vs. `Protocol`
 
-**Đề:** Khi nào nên dùng `ABC` thay vì Protocol?
+**Prompt:** When should `ABC` be chosen over `Protocol`?
 
-**Đáp án:** `ABC` phù hợp khi muốn một họ lớp có quan hệ kế thừa tường minh, có thể chia sẻ hiện thực và ràng buộc phương thức trừu tượng lúc khởi tạo. `Protocol` phù hợp khi chỉ cần nhiều lớp độc lập cùng cung cấp hành vi, đặc biệt ở ranh giới các adapter.
+**Answer:** `ABC` fits when you want an explicit class family sharing implementation or enforcing abstract methods on instantiation. `Protocol` fits when independent classes merely need to supply matching capabilities, especially at adapter boundaries.
 
-### Bài 12 — Thiết kế API nhỏ
+### Exercise 12 — Narrow API Design
 
-**Đề:** Hàm chỉ đọc tên bài học theo mã; tại sao không nên bắt nó nhận interface gồm đọc, ghi, xóa, backup, migrate và quản lý transaction?
+**Prompt:** A function only looks up a lesson title by ID; why shouldn't it take an interface exposing read, write, delete, backup, migration, and transaction controls?
 
-**Đáp án:** Interface quá rộng làm tăng phụ thuộc và khó tạo adapter/fake; hàm có thể vô tình nhận nhiều quyền hơn cần thiết. Một interface **chỉ đọc** như `get_lesson(id)` phù hợp hơn với trách nhiệm.
+**Answer:** Overly broad interfaces inflate coupling and hinder creating fakes/adapters; the function also receives far more power than needed. A **read-only** interface like `get_lesson(id)` matches its responsibility.
 
-### Bài 13 — Repository generic
+### Exercise 13 — Generic Repository
 
-**Đề:** Giải thích vai trò `T` trong `Repository[T]` với `read(key) -> T` và `write(key,value: T)`.
+**Prompt:** Explain the role of `T` in `Repository[T]` with `read(key) -> T` and `write(key,value: T)`.
 
-**Đáp án:** T ràng buộc **kiểu bản ghi được đọc và được ghi là cùng một kiểu**. Nếu chọn `Repository[Progress]`, người gọi biết `read` trả Progress và `write` nhận Progress; không trộn nhầm bản ghi Lesson nếu công cụ kiểm tra kiểu được dùng đúng cách.
+**Answer:** `T` binds **both read and written records to the same type**. Choosing `Repository[Progress]` informs callers `read` returns `Progress` and `write` expects `Progress`, preventing accidental `Lesson` writes when type-checked.
 
-### Bài 14 — Kiểm thử hợp đồng
+### Exercise 14 — Contract Testing
 
-**Đề:** Một fake luôn trả `True` cho `contains`. Nó qua thử nghiệm chỉ kiểm tra sau `add("A")` có `contains("A")`. Cần thử thêm gì?
+**Prompt:** A fake always returns `True` from `contains`. It passes a test that only runs `add("A")` then checks `contains("A")`. What more must be tested?
 
-**Đáp án:** Trạng thái ban đầu chưa có "A" phải trả False, nhiều khóa phân biệt, thêm trùng, xóa nếu hợp đồng cho phép, và chuỗi thao tác hỗn hợp. Kiểm thử nên đủ sức phát hiện implementation **hard-code** thay vì thực sự lưu tập.
+**Answer:** Initial empty state must return `False`, multiple distinct keys, duplicate adds, deletions if supported, and interleaved operation sequences. Tests should expose **hard-coded** stubs instead of real storage.
 
-### Bài 15 — Giới hạn kiểm tra kiểu Python
+### Exercise 15 — Python Type-Check Limits
 
-**Đề:** Vì sao không thể dùng `isinstance(values, list[str])` trong Python 3.10 để xác thực toàn bộ danh sách chuỗi?
+**Prompt:** Why can't `isinstance(values, list[str])` validate an entire list of strings in Python 3.10?
 
-**Đáp án:** Parameterized generic `list[str]` không được hỗ trợ làm đối số kiểm tra `isinstance` theo cách đó; có thể gây TypeError. Hãy kiểm tra `isinstance(values,list)` rồi kiểm tra phần tử và ràng buộc dữ liệu.
+**Answer:** Parameterized `list[str]` is not supported as an `isinstance` target and raises `TypeError`. Check `isinstance(values, list)` and then validate each element and domain rule.
 
-### Bài 16 — Dependency injection
+### Exercise 16 — Dependency Injection
 
-**Đề:** Một dịch vụ hoàn thành bài học dùng `Repository[Progress]`. Lợi ích của việc truyền repository vào constructor thay vì tạo kết nối DB trong mọi phương thức?
+**Prompt:** A lesson completion service takes `Repository[Progress]`. What are the benefits of injecting the repository via parameter/constructor rather than opening DB connections inside every method?
 
-**Đáp án:** Chữ ký làm dependency rõ ràng, có thể thay fake/adapter, cấu hình vòng đời ở nơi khởi động, giảm phụ thuộc nghiệp vụ vào hạ tầng. Tuy nhiên, adapter vẫn phải thỏa **hợp đồng hành vi**, không chỉ có đủ method.
+**Answer:** Dependencies become explicit in signatures, fakes/adapters swap easily, lifecycles are configured at startup, and core logic decouples from infrastructure. Still, adapters must satisfy **behavioral contracts**, not just method signatures.
 
-### Bài 17 — Tính đồng thời
+### Exercise 17 — Concurrency
 
-**Đề:** A và B cùng đọc `version=4` rồi ghi hai tập bài hoàn thành khác nhau. `Repository[T]` chỉ có `read/write` đủ tránh mất cập nhật không?
+**Prompt:** A and B both read `version=4` and write distinct completion sets. Is `Repository[T]` with plain `read/write` enough to prevent lost updates?
 
-**Đáp án:** Không. Cần thêm hợp đồng về **atomic compare-and-write**, kiểm soát transaction hoặc một cơ chế đồng bộ có hiệu lực, và có thể phải đọc lại rồi thử cập nhật sau xung đột.
+**Answer:** No. You need an **atomic compare-and-write** contract, transaction control, or effective synchronization, plus conflict handling that re-reads and retries.
 
-### Bài 18 — Tái sử dụng qua hợp đồng
+### Exercise 18 — Reuse via Contract
 
-**Đề:** Hai adapter `MemoryRepository` và `DatabaseRepository` đều có `read/write`. Điều kiện nào để thay nhau an toàn?
+**Prompt:** `MemoryRepository` and `DatabaseRepository` both provide `read/write`. Under what conditions can they swap safely?
 
-**Đáp án:** Chúng cần cùng **chữ ký kiểu phù hợp**, đồng thời đáp ứng **ngữ nghĩa** về khóa không tồn tại, ghi thay thế, thời điểm quan sát dữ liệu, lỗi và các bảo đảm khác đã công bố. Nên chạy **cùng bộ contract tests** và kiểm thử tích hợp cho đặc tính của DB.
+**Answer:** They need **compatible type signatures** and must match **semantics** for missing keys, overwrites, read visibility, errors, and all published guarantees. Run **the same contract test suite** plus DB-specific integration tests.
 
-## 29. Checklist thiết kế giao diện có thể tái sử dụng
+## 29. Checklist for Designing Reusable Interfaces
 
-1. **Mục tiêu tái sử dụng:** cần dùng cùng thuật toán với nhiều kiểu, hay nhiều hiện thực của một giao diện?
-2. **Quan hệ kiểu:** T xuất hiện ở đầu vào, đầu ra hay cả hai? Có thật sự cần TypeVar không?
-3. **Ràng buộc tối thiểu:** thuật toán chỉ cần Iterable, Sequence, Callable, Protocol hay một lớp cụ thể?
-4. **Không làm mất thông tin:** có đang dùng Any/object không cần thiết thay vì T?
-5. **Đọc hay ghi:** container có cho thay phần tử không? Variance nên là gì?
-6. **Subtyping:** lớp con theo ngôn ngữ có phải thực sự thay thế được về hành vi không?
-7. **Giao diện:** có công bố những phương thức không thực sự cần hoặc không thể bảo đảm?
-8. **Tiền điều kiện:** adapter mới có từ chối trường hợp vốn được phép ở giao diện cũ không?
-9. **Hậu điều kiện:** adapter mới có trả thành công nhưng không thực hiện cam kết không?
-10. **Bất biến:** các thao tác có bảo toàn quan hệ dữ liệu và trạng thái không?
-11. **Lỗi:** có phân biệt không tìm thấy, đầu vào sai, lỗi mạng và xung đột không?
-12. **Tác động phụ:** thao tác “đọc” có vô tình thay đổi hệ thống ngoài phạm vi hứa không?
-13. **Kiểm thử hợp đồng:** có cùng bộ thử cho nhiều adapter, gồm cả đầu vào biên không?
-14. **Runtime validation:** dữ liệu JSON/DB không tin cậy có được xác thực ngoài type hints không?
-15. **Đồng thời:** repository có công bố rõ atomicity, isolation và xử lý retry không?
-16. **Vòng đời:** dependency kết nối mạng/DB có được tạo và đóng ở ranh giới phù hợp không?
-17. **Hiệu năng:** thay adapter có làm số truy vấn, sao chép hoặc cấp phát khác đáng kể không?
-18. **Tính đơn giản:** có thể dùng một hàm generic/Protocol nhỏ thay vì cả phân cấp kế thừa không?
+1. **Reuse goal:** do you need one algorithm over many types, or multiple implementations behind one interface?
+2. **Type relationships:** does `T` appear in inputs, outputs, or both? Is a `TypeVar` actually needed?
+3. **Minimal constraints:** does the algorithm only need `Iterable`, `Sequence`, `Callable`, `Protocol`, or a concrete class?
+4. **Preserve type info:** are you using `Any`/`object` unnecessarily instead of `T`?
+5. **Read vs. write:** can the container mutate elements? What should its variance be?
+6. **Subtyping:** is a language subclass truly behaviorally substitutable?
+7. **Interface size:** does it declare unneeded methods or guarantees it cannot uphold?
+8. **Preconditions:** could a new adapter reject inputs valid under the old contract?
+9. **Postconditions:** could a new adapter report success without fulfilling its promise?
+10. **Invariants:** do operations preserve data and state invariants?
+11. **Errors:** does it distinguish not-found, bad input, network failures, and version conflicts?
+12. **Side effects:** could a "read" operation mutate state unexpectedly?
+13. **Contract tests:** does one shared suite test all adapters, including edge cases?
+14. **Runtime validation:** is untrusted JSON/DB data validated beyond type hints?
+15. **Concurrency:** does the repository state atomicity, isolation, and retry rules explicitly?
+16. **Lifecycle:** are network/DB connections created and closed at proper boundaries?
+17. **Performance:** could swapping adapters significantly alter query counts, copies, or allocations?
+18. **Simplicity:** would a small generic function or `Protocol` work better than an inheritance hierarchy?
 
-### Bảng ghi nhớ
+### Glossary Table
 
-| Thuật ngữ | Ý chính |
+| Term | Brief Meaning |
 | --- | --- |
-| **Parametric polymorphism** | Cùng thuật toán/cấu trúc dùng các tham số kiểu khác nhau |
-| **TypeVar** | Giữ quan hệ kiểu qua nhiều vị trí trong chữ ký |
-| **Generic[T]** | Lớp/giao diện có tham số kiểu T |
-| **Subtype polymorphism** | Dùng kiểu con tại vị trí yêu cầu giao diện cha phù hợp |
-| **Nominal typing** | Quan hệ được khai báo theo tên/kế thừa/implements |
-| **Structural typing** | Phù hợp dựa trên cấu trúc giao diện |
-| **Protocol** | Khai báo giao diện cấu trúc phục vụ typing Python |
-| **ABC** | Lớp cơ sở trừu tượng với phương thức trừu tượng |
-| **Covariance** | Giữ chiều quan hệ kiểu con khi tham số kiểu thay đổi |
-| **Contravariance** | Đảo chiều quan hệ kiểu con đối với tham số kiểu |
-| **Invariance** | Không tự cho thay theo hai chiều chỉ từ quan hệ kiểu con |
-| **LSP** | Kiểu thay thế phải giữ hợp đồng hành vi của kiểu được yêu cầu |
-| **Precondition** | Điều kiện người gọi phải thỏa trước thao tác |
-| **Postcondition** | Điều được cam kết sau thao tác thành công |
-| **Program invariant** | Tính chất phải được duy trì qua các trạng thái hợp lệ |
-| **Contract test** | Bộ thử kiểm tra mọi hiện thực dựa trên cùng yêu cầu hành vi |
-| **Dependency injection** | Cung cấp thành phần phụ thuộc từ ngoài qua giao diện |
-| **Adapter** | Hiện thực giao diện bằng một công nghệ/tài nguyên cụ thể |
+| **Parametric polymorphism** | Same algorithm/structure parameterized across different type arguments |
+| **TypeVar** | Preserves type relationships across multiple positions in a signature |
+| **Generic[T]** | Class or interface parameterized by type `T` |
+| **Subtype polymorphism** | Using a subtype where a compatible supertype/interface is expected |
+| **Nominal typing** | Compatibility declared explicitly via name/inheritance/`implements` |
+| **Structural typing** | Compatibility determined by interface member structure |
+| **Protocol** | Structural interface declaration for Python typing |
+| **ABC** | Abstract base class with abstract methods |
+| **Covariance** | Preserves subtyping direction as type arguments vary |
+| **Contravariance** | Reverses subtyping direction for type arguments |
+| **Invariance** | Disallows substitution in either direction from element subtyping alone |
+| **LSP** | Substitutes must uphold the behavioral contract of the expected type |
+| **Precondition** | Condition callers must satisfy before invoking an operation |
+| **Postcondition** | Guarantee ensured upon successful completion of an operation |
+| **Program invariant** | Property preserved across all valid states |
+| **Contract test** | Test suite verifying multiple implementations against the same behavior |
+| **Dependency injection** | Supplying dependencies externally through interfaces |
+| **Adapter** | Implementing an interface using a specific technology or storage |
 
-## 30. Kết luận
+## 30. Conclusion
 
-**Đa hình tham số** giải quyết việc viết cùng một thuật toán hay cấu trúc cho nhiều kiểu mà vẫn giữ được những liên hệ quan trọng giữa kiểu đầu vào và kiểu kết quả. **Đa hình kiểu con** cho phép mã phụ thuộc vào giao diện và sử dụng các hiện thực khác nhau. Chúng không phải hai cách gọi của cùng một thứ: generics trả lời **“thuật toán tổng quát trên kiểu nào?”**, còn subtyping trả lời **“đối tượng nào đáp ứng giao diện đang được yêu cầu?”**
+**Parametric polymorphism** solves writing one algorithm or structure for multiple types while preserving crucial input–output type links. **Subtype polymorphism** lets code depend on an interface and swap implementations. They are not two names for the same idea: generics answer **"which types can this general algorithm work over?"**, whereas subtyping answers **"which objects satisfy the required interface?"**
 
-Khả năng tái sử dụng **an toàn** không dừng ở tên lớp, kế thừa hay việc một `Protocol` được type-checker chấp nhận. Người gọi còn dựa vào **tiền điều kiện, hậu điều kiện, bất biến, quy tắc lỗi và tác động phụ**. Nguyên lý thay thế Liskov nhắc chúng ta rằng một adapter hay lớp con chỉ thật sự thay thế được khi nó giữ những lời hứa đó; **đủ chữ ký không bảo đảm đúng hành vi**.
+**Safe** reuse goes beyond class names, inheritance, or a `Protocol` passing a type checker. Callers also rely on **preconditions, postconditions, invariants, error rules, and side effects**. The Liskov Substitution Principle reminds us that an adapter or subclass is truly substitutable only when it keeps those promises; **matching signatures never guarantee matching behavior**.
 
-Trong phần mềm thực tế, một `Repository[T]` cho phép dùng chung giao diện trên nhiều loại bản ghi, còn `Protocol` cho phép thay repository bộ nhớ bằng adapter DB hoặc fake kiểm thử. Nhưng generic và DI không tự bảo đảm **giao dịch, đồng thời, độ bền, phân quyền hay hiệu năng**. Khi chọn interface nhỏ, variance đúng, hợp đồng rõ và kiểm thử theo cùng tiêu chuẩn, người học có thể xây dựng những thành phần dễ mở rộng, dễ kiểm chứng và đáng tin cậy hơn trong thuật toán, ngôn ngữ lập trình, hệ điều hành, mạng và cơ sở dữ liệu.
+In real software, `Repository[T]` shares one interface across record types, and `Protocol` lets an in-memory store swap with a DB adapter or test fake. Yet generics and DI alone never guarantee **transactions, concurrency safety, durability, authorization, or performance**. By choosing narrow interfaces, accurate variance, clear contracts, and shared contract tests, you can build extensible, verifiable, and reliable components across algorithms, programming languages, operating systems, networks, and databases.

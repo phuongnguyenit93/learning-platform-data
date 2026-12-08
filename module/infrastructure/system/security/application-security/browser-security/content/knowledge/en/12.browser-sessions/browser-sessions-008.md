@@ -1,145 +1,145 @@
 # Session theft
 
-> **Chương:** Session trên browser  
-> **Học phần:** Application Security — Browser Security (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`)
+> **Chapter:** Browser Sessions  
+> **Module:** Application Security — Browser Security (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`)
 
-Khi người dùng đăng nhập, browser thường giữ một cookie hoặc credential để chứng minh những request tiếp theo thuộc về phiên đã xác thực. Nếu kẻ tấn công lấy được credential này, họ có thể sử dụng nó để mạo danh người dùng mà không cần biết mật khẩu. Đây là **session theft**: đánh cắp thông tin đại diện cho một phiên đã được xác thực.
+When a user logs in, the browser typically holds a cookie or credential to prove that subsequent requests belong to an authenticated session. If an attacker obtains this credential, they can use it to impersonate the user without knowing the password. This is **session theft**: stealing the information that represents an authenticated session.
 
-Session theft đặc biệt nguy hiểm vì nó có thể vượt qua bước đăng nhập ban đầu. Nếu phiên đã được xác thực bằng mật khẩu và MFA, kẻ tấn công sở hữu một session token còn hiệu lực có thể tiếp tục sử dụng phiên đó theo quyền mà server cấp. `HttpOnly`, `Secure`, `SameSite`, CSP và các cơ chế browser giúp giảm một số đường tấn công, nhưng mỗi cơ chế chỉ bảo vệ một phần. Phòng vệ đầy đủ cần kết hợp bảo vệ credential, quản lý vòng đời session, kiểm soát quyền, phát hiện bất thường và khả năng thu hồi nhanh ở server.
+Session theft is particularly dangerous because it bypasses the initial login step. If a session was authenticated with a password and MFA, an attacker possessing a still-valid session token can continue using that session with whatever privileges the server grants. `HttpOnly`, `Secure`, `SameSite`, CSP, and browser mechanisms mitigate specific attack vectors, yet each protects only part of the picture. Comprehensive defense requires combining credential protection, session lifecycle management, authorization controls, anomaly detection, and rapid server-side revocation.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích session theft và mô hình bearer credential.
-2. Phân biệt session theft với session fixation, CSRF, credential phishing và account takeover.
-3. Nhận diện các nguồn làm lộ cookie/session token trong browser, ứng dụng và hạ tầng.
-4. Giải thích giới hạn của `HttpOnly`, `Secure`, `SameSite`, CSP và việc ràng buộc session theo IP/user-agent.
-5. Thiết kế session ID, cookie, timeout, rotation, revocation và logout an toàn.
-6. Đề xuất cơ chế phát hiện, xử lý và điều tra khi session có dấu hiệu bị đánh cắp.
-7. Kiểm chứng các giả định bảo mật bằng dữ liệu giả trong môi trường lab.
+1. Explain session theft and the bearer credential model.
+2. Distinguish session theft from session fixation, CSRF, credential phishing, and account takeover.
+3. Identify sources that leak cookies/session tokens in the browser, application, and infrastructure.
+4. Explain the limitations of `HttpOnly`, `Secure`, `SameSite`, CSP, and binding sessions to IP/User-Agent.
+5. Design secure session IDs, cookies, timeouts, rotation, revocation, and logout.
+6. Propose mechanisms for detecting, responding to, and investigating suspected session theft.
+7. Verify security assumptions using dummy data in a lab environment.
 
-## 2. Session theft là gì?
+## 2. What is session theft?
 
-Trong mô hình phổ biến, server phát hành một **session identifier** sau khi người dùng đăng nhập. Browser lưu identifier trong cookie và gửi nó trong các request phù hợp. Server dùng giá trị đó để tra cứu phiên đã xác thực.
+In the common model, the server issues a **session identifier** after the user logs in. The browser stores the identifier in a cookie and sends it on matching requests. The server uses that value to look up the authenticated session.
 
-Nếu session identifier hoạt động như một **bearer credential**, bên nào sở hữu giá trị hợp lệ có thể sử dụng nó cho tới khi session hết hạn, bị thu hồi hoặc bị ràng buộc bởi một cơ chế xác minh bổ sung. Vì vậy, session ID phải được xem như một bí mật tương đương credential đăng nhập trong thời gian nó còn hiệu lực.
+When a session identifier acts as a **bearer credential**, whoever holds a valid value can use it until the session expires, is revoked, or is constrained by additional verification mechanisms. Therefore, a session ID must be treated as a secret equivalent to login credentials for as long as it remains valid.
 
 ```mermaid
 flowchart TD
-    A["Người dùng đăng nhập"] --> B["Server tạo session ID"]
-    B --> C["Browser lưu credential"]
-    C --> D["Browser gửi credential trong request"]
-    D --> E["Server xác minh session"]
-    E --> F["Cho phép hành động theo quyền"]
-    C --> G["Credential bị lộ"]
-    G --> H["Kẻ tấn công phát lại credential"]
+    A["User logs in"] --> B["Server generates session ID"]
+    B --> C["Browser stores credential"]
+    C --> D["Browser sends credential in requests"]
+    D --> E["Server validates session"]
+    E --> F["Allows actions per permissions"]
+    C --> G["Credential exposed"]
+    G --> H["Attacker replays credential"]
     H --> E
 ```
 
-Điểm mấu chốt: kẻ tấn công không nhất thiết phải lấy mật khẩu hoặc vượt qua MFA lần nữa. Nếu session đang hoạt động và server chỉ dựa vào possession của bearer token, token bị đánh cắp có thể đủ để truy cập.
+Key takeaway: the attacker does not necessarily need to obtain the password or bypass MFA again. If the session is active and the server relies solely on possession of the bearer token, the stolen token can suffice for access.
 
-## 3. Phân biệt session theft với các khái niệm gần nhau
+## 3. Distinguishing session theft from related concepts
 
-| Khái niệm | Điều xảy ra | Điểm phân biệt |
+| Concept | What happens | Key distinction |
 | --- | --- | --- |
-| **Session theft / hijacking** | Kẻ tấn công lấy credential của phiên hợp lệ và sử dụng nó | Trọng tâm là credential phiên bị lộ hoặc bị chiếm quyền sử dụng |
-| **Session fixation** | Kẻ tấn công khiến nạn nhân đăng nhập bằng một session ID mà kẻ tấn công đã biết/kiểm soát | Session ID được thiết lập hoặc giữ nguyên sai cách trước/sau đăng nhập; không nhất thiết phải đánh cắp ID sau khi đăng nhập |
-| **CSRF** | Browser của nạn nhân gửi request có cookie tới ứng dụng mà người dùng không chủ ý | Kẻ tấn công có thể không biết cookie và không đọc được response |
-| **Credential phishing** | Nạn nhân bị lừa cung cấp mật khẩu, OTP hoặc thông tin xác thực | Có thể dẫn đến đăng nhập trái phép rồi tạo session mới |
-| **Account takeover (ATO)** | Kẻ tấn công kiểm soát tài khoản | Là kết quả rộng hơn; có thể bắt nguồn từ session theft, phishing, reset mật khẩu hoặc lỗ hổng khác |
-| **Token replay** | Credential/token đã lấy được được gửi lại để sử dụng | Là kỹ thuật thường gặp trong session theft nếu token chưa hết hạn hoặc chưa bị thu hồi |
+| **Session theft / hijacking** | Attacker obtains a valid session credential and uses it | Focuses on an exposed or hijacked session credential |
+| **Session fixation** | Attacker makes the victim log in using a session ID the attacker already knows/controls | Session ID is set or preserved improperly before/after login; does not require stealing the ID post-login |
+| **CSRF** | Victim's browser sends a cookie-bearing request to the app without the user's intent | Attacker may not know the cookie value and cannot read the response |
+| **Credential phishing** | Victim is tricked into providing passwords, OTPs, or authentication credentials | Can lead to unauthorized login that creates a new session |
+| **Account takeover (ATO)** | Attacker gains control of the account | Broader outcome; may stem from session theft, phishing, password reset flaws, or other vulnerabilities |
+| **Token replay** | An obtained credential/token is re-sent for use | Common technique in session theft while the token remains unexpired and unrevoked |
 
-CSRF không phải session theft: trong CSRF, browser tự gửi cookie mà kẻ tấn công không cần biết giá trị. Ngược lại, session theft thường liên quan tới việc lấy hoặc sử dụng credential ngoài ngữ cảnh browser ban đầu. Hai rủi ro có thể cùng tồn tại trong một ứng dụng.
+CSRF is not session theft: in CSRF, the browser automatically sends cookies without the attacker needing to know their value. Conversely, session theft typically involves obtaining or using the credential outside the original browser context. Both risks can coexist in the same application.
 
-## 4. Những loại credential có thể bị đánh cắp
+## 4. Types of credentials that can be stolen
 
-Không phải ứng dụng nào cũng dùng một cookie session đơn giản. Credential đại diện cho phiên có thể gồm:
+Not every application uses a simple session cookie. Credentials representing a session may include:
 
-- **Opaque session ID:** chuỗi ngẫu nhiên trỏ tới session record phía server.
-- **Access token:** token bearer ngắn hạn, thường được gửi qua `Authorization: Bearer ...` hoặc cookie tùy kiến trúc.
-- **Refresh token:** credential có thời hạn dài hơn, dùng để lấy access token mới; cần bảo vệ và quản lý rotation/revocation nghiêm ngặt.
-- **Remember-me token:** credential giúp duy trì đăng nhập lâu dài; nếu có thể dùng độc lập để xác thực thì cần được bảo vệ như credential mạnh.
-- **Federated login/session artifact:** token hoặc cookie trong luồng OAuth/OIDC/SAML; phải tuân theo quy tắc lưu trữ, audience, issuer, redirect và thời hạn của giao thức.
+- **Opaque session ID:** a random string pointing to a server-side session record.
+- **Access token:** a short-lived bearer token, typically sent via `Authorization: Bearer ...` or cookies depending on architecture.
+- **Refresh token:** a longer-lived credential used to obtain new access tokens; requires strict protection and rotation/revocation management.
+- **Remember-me token:** a credential maintaining long-term login; if usable standalone for authentication, it must be protected like a strong credential.
+- **Federated login/session artifact:** tokens or cookies in OAuth/OIDC/SAML flows; must obey protocol rules for storage, audience, issuer, redirects, and lifetimes.
 
-Không đưa token vào URL query hoặc fragment nếu có thể tránh. URL có thể xuất hiện trong browser history, server/proxy log, analytics, ảnh chụp, clipboard hoặc `Referer` tùy chính sách. Token trong URL cũng dễ bị chia sẻ nhầm.
+Avoid placing tokens in URL query strings or fragments whenever possible. URLs can appear in browser history, server/proxy logs, analytics, screenshots, clipboards, or `Referer` depending on policy. Tokens in URLs are also easily shared accidentally.
 
-## 5. Các con đường dẫn tới session theft
+## 5. Pathways leading to session theft
 
-### 5.1 XSS và đọc cookie không có HttpOnly
+### 5.1 XSS and reading cookies without HttpOnly
 
-Nếu session cookie không có `HttpOnly`, script chạy trong origin ứng dụng có thể đọc cookie qua `document.cookie` khi cookie phù hợp với API đó. Nếu script XSS lấy được giá trị và đưa ra khỏi origin, kẻ tấn công có thể phát lại credential.
+If a session cookie lacks `HttpOnly`, scripts running within the application's origin can read the cookie via `document.cookie` when accessible to that API. If an XSS script grabs the value and exfiltrates it from the origin, an attacker can replay the credential.
 
 ```js
-// Ví dụ chỉ để nhận diện rủi ro trong mã nguồn:
+// Example strictly to identify the risk in source code:
 const readableCookies = document.cookie;
 ```
 
-Đoạn mã không phải biện pháp kiểm tra hợp lệ trên tài khoản thật. Trong ứng dụng an toàn, cookie xác thực thường cần `HttpOnly`; tuy nhiên, XSS vẫn có thể dùng browser để gọi API như người dùng. Vì vậy, HttpOnly giảm nguy cơ **đọc và mang session ID đi**, không triệt tiêu khả năng session riding.
+This snippet is not a valid check to run against real accounts. In secure applications, authentication cookies generally require `HttpOnly`; however, XSS can still use the browser to call APIs as the user. Thus, `HttpOnly` reduces the risk of **reading and exfiltrating the session ID**, without eliminating session riding.
 
-### 5.2 Malware hoặc thiết bị người dùng bị xâm nhập
+### 5.2 Malware or compromised user devices
 
-Malware chạy với quyền trên thiết bị có thể tiếp cận dữ liệu browser, bộ nhớ, clipboard, profile hoặc điều khiển phiên đang mở tùy quyền được cấp. Khi thiết bị bị kiểm soát, các thuộc tính cookie không thể bảo vệ hoàn toàn credential khỏi chính môi trường đang sử dụng nó.
+Malware running with privileges on a device can access browser data, memory, clipboards, profiles, or control open sessions depending on its privileges. Once a device is compromised, cookie attributes cannot fully protect credentials from the environment actively using them.
 
-Phòng vệ gồm bảo vệ endpoint, cập nhật browser/OS, giới hạn quyền phần mềm, mã hóa thiết bị, quản lý thiết bị doanh nghiệp và phát hiện hành vi bất thường. Không nên tuyên bố `HttpOnly` có thể chống malware đọc dữ liệu browser ở cấp hệ điều hành.
+Defenses include endpoint protection, browser/OS updates, software privilege restriction, device encryption, enterprise device management, and anomaly detection. Never claim `HttpOnly` prevents malware from reading browser data at the OS level.
 
-### 5.3 Browser extension có quyền cao
+### 5.3 High-privilege browser extensions
 
-Một extension được cấp quyền đọc/ghi trang hoặc truy cập dữ liệu website có thể nhìn thấy nội dung trang, can thiệp request hoặc đọc dữ liệu theo phạm vi quyền của nó. Extension độc hại hoặc bị chiếm quyền cập nhật có thể vượt ra ngoài giả định bảo vệ của JavaScript thông thường.
+An extension granted permissions to read/write pages or access website data can observe page content, intercept requests, or read data within its permission scope. A malicious extension or one compromised via an update can operate outside normal JavaScript security assumptions.
 
-Đối với môi trường nhạy cảm, chỉ cài extension được phê duyệt, rà soát quyền, quản lý danh sách extension và sử dụng browser profile riêng cho công việc có mức độ rủi ro cao.
+For sensitive environments, install only approved extensions, audit permissions, enforce extension allowlists, and use dedicated browser profiles for high-risk tasks.
 
-### 5.4 Mạng không an toàn hoặc thiếu HTTPS
+### 5.4 Insecure networks or missing HTTPS
 
-Nếu ứng dụng truyền phiên qua HTTP, kẻ có khả năng quan sát hoặc sửa lưu lượng trên đường truyền có thể tìm cách lấy credential. Thuộc tính `Secure` yêu cầu browser chỉ gửi cookie qua kết nối bảo mật phù hợp; HTTPS bảo vệ dữ liệu trên đường truyền tới điểm kết thúc TLS tin cậy.
+If an application transmits sessions over HTTP, an attacker able to observe or modify traffic in transit can attempt to capture credentials. The `Secure` attribute instructs the browser to send the cookie only over appropriate secure connections; HTTPS protects data in transit up to a trusted TLS termination point.
 
-HTTPS không cứu được ứng dụng nếu TLS kết thúc tại proxy bị xâm nhập, certificate validation bị vô hiệu hóa hoặc endpoint sau TLS làm lộ credential. Cần bảo vệ toàn bộ đường đi, cấu hình TLS, proxy và hệ thống log.
+HTTPS cannot save an application if TLS terminates at a compromised proxy, certificate validation is disabled, or backend endpoints behind TLS leak credentials. Protect the entire path, TLS configuration, proxies, and logging systems.
 
-### 5.5 Log, telemetry, crash dump và công cụ hỗ trợ
+### 5.5 Logs, telemetry, crash dumps, and support tools
 
-Cookie, bearer token hoặc header `Authorization` có thể vô tình bị ghi vào:
+Cookies, bearer tokens, or `Authorization` headers can accidentally be recorded in:
 
-- Log ứng dụng, reverse proxy, API gateway hoặc WAF.
-- APM, tracing, analytics và công cụ ghi lại request/response.
-- Crash dump, debug snapshot, HAR file hoặc ảnh chụp DevTools.
-- Ticket hỗ trợ, chat, email hoặc tài liệu hướng dẫn có chứa credential.
-- Backup, bản export hoặc dữ liệu staging được sao chép từ production.
+- Application logs, reverse proxies, API gateways, or WAFs.
+- APM, tracing, analytics, and request/response recording tools.
+- Crash dumps, debug snapshots, HAR files, or DevTools screenshots.
+- Support tickets, chats, emails, or documentation guides containing credentials.
+- Backups, exports, or staging data copied from production.
 
-Không log nguyên giá trị `Cookie`, `Set-Cookie`, `Authorization` hoặc refresh token. Nếu cần tương quan sự kiện, dùng mã định danh session đã băm hoặc một fingerprint không thể dùng để xác thực; giới hạn quyền truy cập và thời gian lưu log.
+Never log raw `Cookie`, `Set-Cookie`, `Authorization`, or refresh token values. To correlate events, use a hashed session identifier or a non-replayable fingerprint; restrict access and retention windows on logs.
 
-### 5.6 Phishing và reverse proxy giả mạo
+### 5.6 Phishing and adversary-in-the-middle reverse proxies
 
-Trang đăng nhập giả có thể đánh cắp mật khẩu và OTP. Một số hình thức phishing trung gian có thể chuyển tiếp phiên xác thực để lấy session sau khi nạn nhân hoàn tất đăng nhập, kể cả khi MFA đã được sử dụng. MFA làm giảm nguy cơ chiếm tài khoản bằng mật khẩu bị lộ, nhưng không tự bảo đảm session đã phát hành không thể bị đánh cắp.
+Fake login pages can steal passwords and OTPs. Certain intermediary phishing setups can proxy the authentication session to capture the resulting session after the victim finishes logging in, even when MFA was used. MFA reduces account takeover via stolen passwords, yet does not automatically guarantee issued sessions cannot be stolen.
 
-Các biện pháp giảm rủi ro gồm phishing-resistant MFA (ví dụ WebAuthn/passkeys), kiểm tra domain, bảo vệ luồng xác thực, giới hạn session, và cơ chế xác minh bổ sung cho thao tác nhạy cảm. Không dùng OTP SMS/email làm bằng chứng duy nhất rằng mọi session sau đó đều an toàn.
+Mitigations include phishing-resistant MFA (such as WebAuthn/passkeys), domain protections, protecting authentication flows, limiting sessions, and additional verification for sensitive actions. Never treat SMS/email OTP as sole proof that all subsequent sessions are safe.
 
-### 5.7 Shared device, profile và thao tác hỗ trợ
+### 5.7 Shared devices, profiles, and support workflows
 
-Trên máy tính dùng chung, người dùng có thể quên logout, để browser mở khóa hoặc lưu phiên trên profile không được bảo vệ. Người dùng hỗ trợ kỹ thuật cũng có thể vô tình chia sẻ HAR file, cookie hoặc ảnh chụp chứa thông tin xác thực.
+On shared computers, users may forget to log out, leave browsers unlocked, or save logins in unprotected profiles. Support staff and users may also accidentally share HAR files, cookies, or screenshots containing credentials.
 
-Nên dùng profile riêng, khóa màn hình, không lưu đăng nhập trên thiết bị công cộng, logout và thu hồi phiên sau khi sử dụng, đồng thời che credential trước khi gửi dữ liệu chẩn đoán.
+Use separate profiles, lock screens, never save logins on public devices, log out and revoke sessions after use, and redact credentials before sending diagnostic data.
 
-## 6. HttpOnly, Secure và SameSite bảo vệ phần nào?
+## 6. What do HttpOnly, Secure, and SameSite protect?
 
-Ba thuộc tính cookie quan trọng thường được dùng cùng nhau:
+Three essential cookie attributes are often combined:
 
 ```http
 Set-Cookie: __Host-session=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-| Attribute | Giảm rủi ro | Không ngăn được |
+| Attribute | Reduces risk of | Does not prevent |
 | --- | --- | --- |
-| `HttpOnly` | JavaScript trang không đọc trực tiếp giá trị cookie | XSS gọi API bằng phiên hiện tại; malware/extension có quyền cao; server log lộ token |
-| `Secure` | Browser không gửi cookie qua HTTP thông thường | Lộ credential ở endpoint/proxy/log bị xâm nhập; XSS dùng cookie qua HTTPS |
-| `SameSite` | Giảm gửi cookie trong nhiều ngữ cảnh cross-site | Session theft qua credential đã lấy; request same-site từ subdomain khác origin; mọi dạng CSRF |
+| `HttpOnly` | Page JavaScript directly reading the cookie value | XSS calling APIs using the active session; high-privilege malware/extensions; server logs leaking tokens |
+| `Secure` | Browser sending the cookie over plain HTTP | Credential leaks at compromised endpoints/proxies/logs; XSS using the cookie over HTTPS |
+| `SameSite` | Sending cookies in many cross-site contexts | Session theft via already-obtained credentials; same-site requests from different-origin subdomains; all forms of CSRF |
 
-`__Host-` prefix (trong browser hỗ trợ) yêu cầu `Secure`, `Path=/` và không có `Domain`, giúp giới hạn cookie vào host phát hành. Đây là biện pháp giảm phạm vi cookie, không phải cơ chế chống replay.
+The `__Host-` prefix (in supporting browsers) enforces `Secure`, `Path=/`, and no `Domain`, helping confine the cookie to the issuing host. This narrows cookie scope rather than preventing replay.
 
-Không có thuộc tính cookie nào biến session ID bearer thành credential không thể bị sử dụng lại. Nếu một bên có được giá trị cookie hợp lệ bằng con đường khác, server vẫn có thể chấp nhận nó cho tới khi phiên bị hết hạn/thu hồi hoặc có thêm ràng buộc xác minh.
+No cookie attribute turns a bearer session ID into an un-replayable credential. If another party obtains a valid cookie value through another path, the server can still accept it until the session expires, is revoked, or additional verification constraints apply.
 
-## 7. Tại sao HttpOnly không chặn session riding?
+## 7. Why doesn't HttpOnly block session riding?
 
-Giả sử XSS chạy trong `https://app.example.com` và session cookie có `HttpOnly`. Script không đọc được cookie, nhưng có thể gọi:
+Suppose XSS executes on `https://app.example.com` and the session cookie has `HttpOnly`. The script cannot read the cookie, yet it can call:
 
 ```js
 const response = await fetch("/api/profile");
@@ -147,241 +147,241 @@ const profile = await response.json();
 console.log(profile);
 ```
 
-Browser tự đính kèm cookie phù hợp. Nếu endpoint không có kiểm soát khác, script có thể đọc response mà trang cùng origin được phép đọc. Điều tương tự có thể xảy ra với request thay đổi trạng thái.
+The browser automatically attaches the matching cookie. If the endpoint lacks other controls, the script can read responses accessible to the same origin. The same applies to state-changing requests.
 
-Do đó:
+Therefore:
 
-- HttpOnly giúp ngăn lấy **giá trị session cookie qua API JavaScript**.
-- CSRF token và SameSite giúp giảm việc **website khác** lợi dụng browser gửi request.
-- CSP, Trusted Types, output encoding và DOM API an toàn giúp giảm khả năng **script độc hại chạy trong origin**.
-- Authorization và kiểm tra nghiệp vụ ở server giới hạn **hành động mà phiên có thể thực hiện**.
+- `HttpOnly` helps prevent retrieving **the session cookie value via JavaScript APIs**.
+- CSRF tokens and `SameSite` help reduce **external websites** abusing the browser to send requests.
+- CSP, Trusted Types, output encoding, and safe DOM APIs help reduce the chance of **malicious scripts running in the origin**.
+- Server-side authorization and business-logic checks limit **the actions a session can perform**.
 
-Các lớp này xử lý những vấn đề khác nhau và cần phối hợp.
+These layers address different problems and must work together.
 
-## 8. Token replay và giới hạn của bearer session
+## 8. Token replay and limits of bearer sessions
 
-Với bearer credential, server chấp nhận token nếu token hợp lệ, chưa hết hạn và chưa bị thu hồi. Kẻ tấn công có token có thể gửi lại từ client khác. Đây là **replay**.
+With bearer credentials, the server accepts a token if it is valid, unexpired, and unrevoked. An attacker holding the token can resend it from another client. This is **replay**.
 
-Để giảm thời gian và phạm vi sử dụng credential bị lộ:
+To shrink the window and scope of exposed credentials:
 
-- Dùng access token ngắn hạn khi kiến trúc phù hợp.
-- Bảo vệ refresh token chặt hơn, xoay refresh token sau mỗi lần sử dụng và phát hiện reuse theo thiết kế.
-- Với server-side session, lưu trạng thái active/revoked và có khả năng thu hồi ngay.
-- Xoay session ID sau đăng nhập, nâng quyền hoặc sự kiện xác thực quan trọng.
-- Thu hồi các phiên cũ khi phát hiện credential bị lộ.
-- Cân nhắc sender-constrained token hoặc proof-of-possession như DPoP/mTLS trong kiến trúc hỗ trợ, hiểu rõ chi phí và giới hạn triển khai.
+- Use short-lived access tokens where architecture permits.
+- Protect refresh tokens more strictly, rotate them on every use, and detect reuse per design.
+- For server-side sessions, track active/revoked status and support immediate revocation.
+- Rotate session IDs after login, privilege elevation, or critical authentication events.
+- Revoke older sessions when credential exposure is detected.
+- Consider sender-constrained tokens or proof-of-possession such as DPoP/mTLS in supporting architectures, understanding their deployment costs and limits.
 
-Ràng buộc token với thiết bị hoặc khóa có thể làm replay khó hơn, nhưng không phải giải pháp phổ quát. Browser không tự cung cấp một khóa phần cứng đáng tin cho mọi ứng dụng; DPoP và các cơ chế tương tự cần thiết kế đúng ở client/server và không loại bỏ XSS có khả năng điều khiển client đang hoạt động.
+Binding tokens to devices or keys makes replay harder, though it is not a universal cure. Browsers do not automatically provide a trusted hardware key for every app; DPoP and similar mechanisms require proper client/server design and do not eliminate XSS controlling an active client.
 
-## 9. Thiết kế session ID khó đoán và khó khai thác
+## 9. Designing unpredictable and resilient session IDs
 
-Session ID cần:
+A session ID must:
 
-- Được tạo bằng cryptographically secure random number generator.
-- Có entropy đủ lớn; với session ID ngẫu nhiên, thiết kế hiện đại thường dùng tối thiểu khoảng 128 bit entropy trở lên.
-- Không chứa username, email, role, timestamp hoặc dữ liệu nhạy cảm có thể suy ra.
-- Không tái sử dụng giữa người dùng hoặc giữa các phiên.
-- Được truyền qua HTTPS và đặt trong cookie với thuộc tính phù hợp.
-- Được server xác minh trạng thái, thời hạn và khả năng thu hồi.
+- Be generated by a cryptographically secure random number generator.
+- Have high entropy; for random session IDs, modern designs typically use at least roughly 128 bits of entropy or higher.
+- Contain no username, email, role, timestamp, or inferable sensitive data.
+- Never be reused across users or sessions.
+- Be transmitted over HTTPS and stored in a cookie with proper attributes.
+- Have its status, lifetime, and revocation state verified by the server.
 
-Ví dụ dạng cookie (giá trị chỉ là placeholder):
+Cookie format example (placeholder value):
 
 ```http
 Set-Cookie: __Host-session=<random-opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-Không tự tạo session ID bằng `Math.random()`, timestamp, UUID không có nguồn ngẫu nhiên phù hợp hoặc chuỗi tuần tự. Dùng thư viện/framework session đã được kiểm chứng và kiểm tra cấu hình entropy, rotation, storage và revocation.
+Never generate session IDs with `Math.random()`, timestamps, UUIDs without a proper random source, or sequential strings. Use well-vetted session libraries/frameworks and verify configuration for entropy, rotation, storage, and revocation.
 
-## 10. Vòng đời session và thu hồi
+## 10. Session lifecycle and revocation
 
-Session theft trở nên nghiêm trọng hơn khi credential bị đánh cắp có thể dùng trong thời gian dài. Một hệ thống cần chính sách vòng đời rõ ràng.
+Session theft becomes far more severe when stolen credentials remain usable for a long time. Systems need clear lifecycle policies.
 
-| Cơ chế | Mục đích | Gợi ý thiết kế |
+| Mechanism | Purpose | Design guidance |
 | --- | --- | --- |
-| Idle timeout | Giới hạn phiên không hoạt động | Hết hạn sau khoảng không hoạt động theo mức nhạy cảm của ứng dụng |
-| Absolute timeout | Giới hạn tổng thời gian sống | Bắt buộc xác thực lại sau thời gian tối đa kể từ khi tạo |
-| Rotation | Thay credential cũ bằng credential mới | Sau login, MFA, nâng quyền hoặc sự kiện quan trọng |
-| Revocation | Vô hiệu hóa credential bị lộ | Server-side revoke, logout all sessions, thu hồi refresh token |
-| Step-up authentication | Xác nhận lại người dùng cho hành động rủi ro cao | Mật khẩu, WebAuthn/passkey hoặc yếu tố phù hợp |
-| Device/session management | Cho người dùng xem và kết thúc phiên | Hiển thị thời gian, thiết bị/ước lượng vị trí và khả năng revoke |
+| Idle timeout | Limits inactive sessions | Expire after an inactivity period suited to application sensitivity |
+| Absolute timeout | Caps total lifetime | Force re-authentication after a maximum duration since creation |
+| Rotation | Replaces old credentials with new ones | After login, MFA, privilege elevation, or key events |
+| Revocation | Invalidates exposed credentials | Server-side revoke, log out all sessions, revoke refresh tokens |
+| Step-up authentication | Re-verifies the user for high-risk actions | Password, WebAuthn/passkey, or appropriate factor |
+| Device/session management | Lets users inspect and end sessions | Display time, device/approximate location, and revoke action |
 
-Thời hạn cụ thể phụ thuộc loại ứng dụng, mức độ nhạy cảm và quy định áp dụng. Không có một con số timeout phù hợp cho mọi hệ thống. Hệ thống thanh toán, quản trị và dữ liệu y tế thường cần kiểm soát chặt hơn một website nội dung công khai.
+Exact lifetimes depend on application type, sensitivity, and applicable regulations. No single timeout number fits every system. Payment systems, admin portals, and healthcare data typically demand tighter controls than a public content site.
 
-### 10.1 Logout và logout all sessions
+### 10.1 Logout and log out all sessions
 
-Logout an toàn cần:
+Safe logout requires:
 
-1. Kiểm tra request logout hợp lệ, có CSRF protection nếu dùng cookie tự gửi.
-2. Vô hiệu hóa session ở server hoặc thu hồi token theo kiến trúc.
-3. Xóa cookie ở browser với đúng tên và phạm vi `Path`/`Domain`.
-4. Xóa trạng thái UI tạm và điều hướng về trạng thái chưa đăng nhập.
-5. Xử lý các tab khác khi request tiếp theo nhận `401`/`403`.
+1. Validate the logout request, with CSRF protection if auto-sent cookies are used.
+2. Invalidate the session on the server or revoke tokens per architecture.
+3. Delete the browser cookie with matching name and `Path`/`Domain` scope.
+4. Clear temporary UI state and transition to the logged-out state.
+5. Handle other tabs when subsequent requests receive `401`/`403`.
 
-Xóa cookie mà không thu hồi session phía server không bảo đảm token bị đánh cắp ở nơi khác mất hiệu lực. Chức năng “logout all sessions” nên thu hồi mọi phiên thuộc tài khoản, bao gồm refresh token hoặc credential dài hạn liên quan.
+Deleting a cookie without revoking the server session does not guarantee stolen tokens elsewhere become invalid. A "log out all sessions" feature should revoke every session belonging to the account, including associated refresh tokens or long-lived credentials.
 
-## 11. Phòng vệ theo từng nguồn rò rỉ
+## 11. Defenses mapped by leak source
 
-| Nguồn rò rỉ | Biện pháp chính |
+| Leak source | Primary mitigations |
 | --- | --- |
-| XSS đọc cookie | HttpOnly; sửa XSS bằng encoding, DOM API an toàn, sanitizer; CSP và Trusted Types |
-| XSS dùng phiên | Giảm bề mặt XSS, authorization chặt, step-up cho thao tác nhạy cảm, session lifetime phù hợp |
-| HTTP không mã hóa | HTTPS toàn site, cookie Secure, HSTS, TLS/proxy đúng cấu hình |
-| Malware/endpoint compromise | Endpoint protection, cập nhật, device management, profile riêng, thu hồi phiên và điều tra thiết bị |
-| Extension độc hại | Extension allowlist, rà soát quyền, browser profile tách biệt |
-| Log/APM/HAR lộ token | Redact Cookie/Authorization/Set-Cookie, hạn chế truy cập và thời gian lưu, dùng session fingerprint đã băm |
-| Phishing/AiTM | WebAuthn/passkeys, domain protection, bảo vệ luồng đăng nhập, session monitoring và step-up |
-| Shared device | Không lưu đăng nhập, khóa thiết bị, logout và revoke, dùng browser profile riêng |
-| Token replay | TTL ngắn, rotation, revocation, reuse detection và sender-constrained token khi phù hợp |
-| Session fixation | Tạo ID mới sau xác thực/nâng quyền; vô hiệu hóa ID cũ |
+| XSS reading cookies | `HttpOnly`; fix XSS via encoding, safe DOM APIs, sanitizers; CSP and Trusted Types |
+| XSS riding the session | Shrink XSS surface, strict authorization, step-up for sensitive actions, suitable session lifetimes |
+| Unencrypted HTTP | Site-wide HTTPS, `Secure` cookies, HSTS, proper TLS/proxy configuration |
+| Malware/endpoint compromise | Endpoint protection, updates, device management, dedicated profiles, session revocation, and device investigation |
+| Malicious extensions | Extension allowlists, permission audits, isolated browser profiles |
+| Logs/APM/HAR leaking tokens | Redact `Cookie`/`Authorization`/`Set-Cookie`, restrict access and retention, use hashed session fingerprints |
+| Phishing/AiTM | WebAuthn/passkeys, domain protections, protecting login flows, session monitoring, and step-up |
+| Shared devices | Do not save logins, lock devices, log out and revoke, use separate browser profiles |
+| Token replay | Short TTLs, rotation, revocation, reuse detection, and sender-constrained tokens where appropriate |
+| Session fixation | Generate new ID after auth/privilege elevation; invalidate old ID |
 
-## 12. Phát hiện session theft
+## 12. Detecting session theft
 
-Không có một dấu hiệu đơn lẻ chứng minh session bị đánh cắp. Hệ thống nên kết hợp nhiều tín hiệu và đánh giá theo ngữ cảnh.
+No single indicator proves a session was stolen. Systems should combine multiple signals and evaluate them in context.
 
-Các tín hiệu có thể đáng chú ý:
+Notable signals can include:
 
-- Cùng session fingerprint xuất hiện từ hai vùng mạng hoặc thiết bị khác biệt trong thời gian ngắn.
-- Thay đổi user-agent hoặc đặc điểm client đột ngột, nhất là đi cùng hành vi lạ.
-- Chuỗi hành động nhạy cảm sau một lần đăng nhập hoặc khôi phục phiên bất thường.
-- Refresh token bị sử dụng lại sau khi đã xoay và vô hiệu hóa theo chính sách.
-- Session tiếp tục hoạt động sau sự kiện người dùng logout/revoke mà server kỳ vọng phải chặn.
-- Tăng đột biến request export dữ liệu, đổi thông tin tài khoản, tạo API key hoặc thay đổi MFA.
-- Token xuất hiện trong log, ticket hoặc hệ thống giám sát ngoài vùng được phép.
+- The same session fingerprint appearing from two distinct networks or devices within a short timeframe.
+- Sudden changes in User-Agent or client characteristics, especially alongside unusual behavior.
+- A burst of sensitive actions following an anomalous login or session restore.
+- A refresh token reused after having been rotated and invalidated per policy.
+- Continued session activity after a user logout/revocation event that the server expected to block.
+- Spikes in data export requests, account detail changes, API key creation, or MFA modifications.
+- Tokens appearing in logs, tickets, or monitoring systems outside permitted boundaries.
 
-IP address và user-agent là tín hiệu yếu: người dùng có thể đổi mạng, dùng VPN, roaming hoặc browser update; nhiều người dùng có thể chia sẻ NAT. Không tự động khóa tài khoản chỉ vì IP thay đổi. Dùng điểm rủi ro kết hợp hành vi, device signal, thời gian, loại thao tác và xác minh bổ sung.
+IP addresses and User-Agents are weak signals: users switch networks, use VPNs, roam, or update browsers; multiple users can share NAT. Never automatically lock accounts solely on IP change. Use risk scoring combining behavior, device signals, timing, action sensitivity, and additional verification.
 
-### 12.1 Ghi log mà không làm lộ session
+### 12.1 Logging without exposing sessions
 
-Không ghi nguyên session ID, cookie hoặc bearer token. Có thể dùng HMAC/fingerprint với secret log riêng để liên kết sự kiện cùng phiên mà không lưu credential có thể phát lại. Bảo vệ khóa HMAC, giới hạn quyền truy cập log và tránh đưa fingerprint vào nơi công khai.
+Never log raw session IDs, cookies, or bearer tokens. An HMAC/fingerprint using a dedicated logging secret can correlate events within the same session without storing replayable credentials. Protect the HMAC key, restrict log access, and keep fingerprints out of public places.
 
-Các trường log hữu ích có thể gồm:
+Useful log fields can include:
 
-- Session fingerprint đã băm.
-- User/account ID nội bộ theo chính sách dữ liệu.
-- Thời điểm, endpoint, hành động và kết quả authorization.
-- Client/device signal ở mức cần thiết.
-- Kết quả rotation, revocation, refresh-token reuse và step-up.
-- Correlation/request ID không chứa credential.
+- Hashed session fingerprint.
+- Internal user/account ID per data policy.
+- Timestamp, endpoint, action, and authorization result.
+- Client/device signals at necessary granularity.
+- Rotation, revocation, refresh-token reuse, and step-up outcomes.
+- Non-credential correlation/request IDs.
 
-## 13. Ứng phó khi nghi ngờ session bị đánh cắp
+## 13. Responding to suspected session theft
 
-Khi có dấu hiệu session theft, ưu tiên ngăn credential tiếp tục được sử dụng và giữ bằng chứng cần thiết.
+When signs of session theft appear, prioritize halting further credential use while preserving necessary evidence.
 
-1. **Xác minh tín hiệu:** xác định account, session fingerprint, endpoint, thời điểm và hành động đáng ngờ.
-2. **Thu hồi phiên liên quan:** revoke server session hoặc token; nếu chưa xác định được phạm vi, cân nhắc logout all sessions theo chính sách.
-3. **Thu hồi refresh token:** đánh dấu token family bị xâm phạm và ngăn phát hành access token mới từ credential đó.
-4. **Yêu cầu xác thực lại:** buộc người dùng đăng nhập lại; dùng step-up/WebAuthn cho hành động nhạy cảm khi phù hợp.
-5. **Kiểm tra thay đổi tài khoản:** email, mật khẩu, MFA, phương thức khôi phục, thông tin thanh toán, API key và dữ liệu đã export.
-6. **Tìm nguồn rò rỉ:** XSS, extension, thiết bị, log/APM, phishing, proxy, backup hoặc quy trình hỗ trợ.
-7. **Giữ bằng chứng:** bảo toàn log và timeline theo quy trình ứng phó; không sao chép token thô vào ticket.
-8. **Thông báo và khôi phục:** liên hệ người dùng theo quy trình, hỗ trợ đặt lại credential khi cần và theo dõi hành vi sau khôi phục.
-9. **Khắc phục nguyên nhân:** sửa XSS, cấu hình cookie/TLS, quy trình log, endpoint hoặc kiểm soát thiết bị đã gây rò rỉ.
+1. **Verify signals:** identify the account, session fingerprint, endpoints, timestamps, and suspicious actions.
+2. **Revoke affected sessions:** revoke server sessions or tokens; if scope is uncertain, consider logging out all sessions per policy.
+3. **Revoke refresh tokens:** mark compromised token families and stop issuing new access tokens from those credentials.
+4. **Require re-authentication:** force re-login; use step-up/WebAuthn for sensitive actions where appropriate.
+5. **Audit account changes:** email, password, MFA, recovery methods, payment details, API keys, and exported data.
+6. **Find the leak source:** XSS, extensions, devices, logs/APM, phishing, proxies, backups, or support workflows.
+7. **Preserve evidence:** retain logs and timelines per incident response; never copy raw tokens into tickets.
+8. **Notify and recover:** contact the user per procedure, assist with credential resets as needed, and monitor post-recovery activity.
+9. **Fix root causes:** patch XSS, cookie/TLS configurations, logging pipelines, endpoints, or device controls that caused the leak.
 
-Chỉ đổi mật khẩu không nhất thiết thu hồi mọi session đã phát hành. Hệ thống cần có cơ chế server-side revoke session và refresh token độc lập. Với token tự chứa khó thu hồi, cần cân nhắc TTL, denylist, token version hoặc chiến lược rotation phù hợp.
+Changing a password alone does not necessarily revoke all issued sessions. Systems need independent server-side session and refresh-token revocation. For hard-to-revoke self-contained tokens, consider short TTLs, denylists, token versioning, or appropriate rotation strategies.
 
-## 14. Các hiểu nhầm thường gặp
+## 14. Common misconceptions
 
-| Nhận định sai | Hiểu đúng |
+| False claim | Reality |
 | --- | --- |
-| “Có HttpOnly là không thể bị session theft.” | HttpOnly chỉ ngăn script thông thường đọc cookie; malware, extension, log leak và session riding vẫn là rủi ro. |
-| “Có Secure thì cookie không thể bị đánh cắp.” | Secure giảm gửi qua HTTP; credential vẫn có thể lộ ở endpoint, browser, log hoặc XSS. |
-| “SameSite=Strict chống session hijacking.” | SameSite điều chỉnh gửi cookie theo site; không ngăn replay token đã lấy được. |
-| “MFA đã bật nên session không thể bị chiếm.” | MFA bảo vệ quá trình xác thực; session sau xác thực vẫn có thể bị lấy hoặc replay. |
-| “Đóng tab là session hết.” | Cookie thường dùng chung giữa tab; server session có vòng đời riêng. |
-| “Logout xóa cookie là đủ.” | Cần thu hồi session/token ở server; cookie bị sao chép vẫn có thể tồn tại nơi khác. |
-| “IP đổi là chắc chắn session bị đánh cắp.” | VPN, roaming và NAT khiến IP là tín hiệu yếu; cần đánh giá nhiều yếu tố. |
-| “Xóa cookie bị lộ là hết rủi ro.” | Cần revoke phía server và điều tra nguồn rò rỉ, token liên quan, hành động đã thực hiện. |
-| “CORS ngăn kẻ tấn công gọi API.” | CORS kiểm soát browser chia sẻ response với JavaScript; client khác vẫn có thể gọi API. |
+| "`HttpOnly` makes session theft impossible." | `HttpOnly` only stops ordinary scripts from reading cookies; malware, extensions, log leaks, and session riding remain risks. |
+| "`Secure` means cookies cannot be stolen." | `Secure` reduces HTTP transmission; credentials can still leak via compromised endpoints, browsers, logs, or XSS. |
+| "`SameSite=Strict` prevents session hijacking." | `SameSite` governs site-scoped cookie sending; it does not stop replay of already-stolen tokens. |
+| "MFA is enabled so sessions cannot be hijacked." | MFA protects the login step; post-auth sessions can still be stolen or replayed. |
+| "Closing a tab ends the session." | Cookies are typically shared across tabs; server sessions have their own lifecycle. |
+| "Deleting cookies on logout is enough." | Sessions/tokens must be revoked on the server; copied cookies may still exist elsewhere. |
+| "An IP change proves the session was stolen." | VPNs, roaming, and NAT make IP a weak signal; evaluate multiple factors. |
+| "Clearing an exposed cookie eliminates the risk." | Must revoke server-side and investigate the leak source, related tokens, and actions taken. |
+| "CORS prevents attackers from calling APIs." | CORS controls whether browsers share responses with JavaScript; other clients can still call APIs. |
 
-## 15. Thực hành kiểm chứng trong môi trường lab
+## 15. Lab verification exercises
 
-Chỉ dùng ứng dụng local, tài khoản lab và session ID giả do bạn tự tạo. Không lấy cookie từ website thật, không phát lại session của người khác và không gửi credential ra bên ngoài.
+Use only local applications, lab accounts, and dummy session IDs you create yourself. Never extract cookies from real websites, replay another person's session, or send credentials externally.
 
-### Bài thử A — Quan sát cookie HttpOnly và cookie có thể đọc
+### Lab A — Observing `HttpOnly` vs. readable cookies
 
-Tạo hai cookie thử nghiệm từ server:
+Set two test cookies from the server:
 
 ```http
 Set-Cookie: lab_visible=demo-a; Path=/; Secure; SameSite=Lax
 Set-Cookie: lab_protected=demo-b; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Trong Console:
+In the Console:
 
 ```js
 console.log(document.cookie);
 ```
 
-**Kỳ vọng:** Cookie `lab_visible` có thể xuất hiện; `lab_protected` không xuất hiện. Trong DevTools → Application/Storage, cả hai có thể vẫn hiển thị cùng thuộc tính tương ứng.
+**Expected:** `lab_visible` may appear; `lab_protected` does not appear. In DevTools → Application/Storage, both still appear with their respective attributes.
 
-### Bài thử B — Chứng minh browser tự gửi HttpOnly cookie
+### Lab B — Demonstrating the browser auto-sends `HttpOnly` cookies
 
-Tạo endpoint `/api/lab-session` chỉ trả dữ liệu giả. Gọi từ trang cùng origin:
+Create an endpoint `/api/lab-session` returning dummy data only. Call it from a same-origin page:
 
 ```js
 const response = await fetch("/api/lab-session");
 console.log(response.status, await response.json());
 ```
 
-Quan sát Network và server log đã redacted.
+Inspect Network and redacted server logs.
 
-**Kỳ vọng:** Browser gửi cookie phù hợp dù JavaScript không đọc được giá trị. Server nhận diện phiên lab và trả dữ liệu giả.
+**Expected:** The browser sends the matching cookie even though JavaScript cannot read its value. The server identifies the lab session and returns dummy data.
 
-### Bài thử C — Thu hồi session ở server
+### Lab C — Server-side session revocation
 
-1. Đăng nhập tài khoản lab ở hai tab cùng browser profile.
-2. Ghi nhận rằng hai tab có thể dùng cùng authentication session qua cookie.
-3. Dùng chức năng logout/revoke để vô hiệu hóa session ở server.
-4. Gọi endpoint yêu cầu đăng nhập từ tab còn lại.
+1. Log into a lab account in two tabs within the same browser profile.
+2. Observe that both tabs share the authentication session via the cookie.
+3. Use logout/revocation to invalidate the session on the server.
+4. Call an authenticated endpoint from the remaining tab.
 
-**Kỳ vọng:** Request sau khi revoke bị từ chối dù tab thứ hai vẫn mở và có thể còn giao diện cũ. Điều này chứng minh quyết định phiên hợp lệ nằm ở server.
+**Expected:** Requests after revocation are rejected even though the second tab remains open and may still display old UI. This proves session validity is decided on the server.
 
-### Bài thử D — Session replay bằng token giả trong lab
+### Lab D — Session replay with dummy tokens in the lab
 
-Trong một ứng dụng local tối giản, tạo session ID giả có vòng đời ngắn và lưu trạng thái active trong session store. Dùng hai client thử nghiệm do bạn quản lý để gửi cùng một giá trị giả tới endpoint lab. Sau đó revoke record và gửi lại.
+In a minimal local app, create a short-lived dummy session ID and mark it active in the session store. Use two test clients you control to send the same dummy value to a lab endpoint. Then revoke the record and send again.
 
-**Kỳ vọng:** Khi session active, server nhận diện hai request theo cùng credential bearer; sau khi revoke, cả hai client đều bị từ chối. Không dùng cookie/token production hoặc tài khoản thật trong bài thử này.
+**Expected:** While the session is active, the server treats both requests as the same bearer credential; after revocation, both clients are rejected. Never use production cookies/tokens or real accounts in this exercise.
 
-### Bài thử E — Timeout và rotation
+### Lab E — Timeouts and rotation
 
-Thiết lập idle timeout và absolute timeout ngắn trong lab. Đăng nhập, kiểm tra session ID thay đổi sau một sự kiện xác thực lại hoặc nâng quyền, rồi thử dùng ID cũ. Để phiên không hoạt động vượt idle timeout và thử lại.
+Configure short idle and absolute timeouts in the lab. Log in, verify the session ID changes after a re-authentication or privilege-elevation event, then try reusing the old ID. Leave the session idle past the idle timeout and retry.
 
-**Kỳ vọng:** ID cũ bị vô hiệu hóa sau rotation theo thiết kế; server từ chối session đã hết hạn dù cookie vẫn còn trong browser.
+**Expected:** The old ID is invalidated after rotation per design; the server rejects expired sessions even though the cookie remains in the browser.
 
-## 16. Checklist bảo vệ session
+## 16. Session protection checklist
 
-- [ ] Session ID được tạo bằng CSPRNG, có entropy đủ mạnh, opaque và không chứa dữ liệu người dùng.
-- [ ] Session cookie dùng `HttpOnly`, `Secure`, `SameSite` phù hợp.
-- [ ] Cookie được giới hạn host/path; cân nhắc host-only và `__Host-`.
-- [ ] HTTPS được áp dụng toàn bộ luồng; HSTS và TLS/proxy được cấu hình phù hợp.
-- [ ] XSS được phòng vệ bằng encoding, DOM API an toàn, CSP, Trusted Types và quản lý dependency.
-- [ ] CSRF protection được thiết kế riêng cho request dùng cookie.
-- [ ] Session ID được rotate sau login, nâng quyền và sự kiện xác thực quan trọng.
-- [ ] Có idle timeout, absolute timeout và server-side revocation.
-- [ ] Logout và logout all sessions vô hiệu hóa credential ở server.
-- [ ] Refresh token có rotation/reuse detection khi kiến trúc sử dụng refresh token.
-- [ ] Credential không xuất hiện trong URL, log, APM, HAR, ticket hoặc analytics.
-- [ ] Log dùng fingerprint không thể replay thay vì session ID thô.
-- [ ] Có giám sát hành vi bất thường và quy trình xử lý session theft.
-- [ ] Thao tác nhạy cảm có step-up authentication phù hợp.
-- [ ] Có kiểm thử multi-tab, timeout, revoke, rotation và replay trong lab.
+- [ ] Session IDs are generated by a CSPRNG, have strong entropy, are opaque, and contain no user data.
+- [ ] Session cookies use appropriate `HttpOnly`, `Secure`, and `SameSite` attributes.
+- [ ] Cookies are scoped by host/path; consider host-only and `__Host-`.
+- [ ] HTTPS is enforced across all flows; HSTS and TLS/proxies are configured properly.
+- [ ] XSS is mitigated via encoding, safe DOM APIs, sanitizers, CSP, Trusted Types, and dependency management.
+- [ ] CSRF protection is explicitly designed for cookie-authenticated requests.
+- [ ] Session IDs rotate after login, privilege elevation, and key authentication events.
+- [ ] Idle timeouts, absolute timeouts, and server-side revocation are enforced.
+- [ ] Logout and log-out-all-sessions invalidate credentials on the server.
+- [ ] Refresh tokens implement rotation and reuse detection when used in the architecture.
+- [ ] Credentials never appear in URLs, logs, APM, HAR files, tickets, or analytics.
+- [ ] Logs use non-replayable fingerprints instead of raw session IDs.
+- [ ] Anomaly monitoring and session-theft incident response workflows are in place.
+- [ ] Sensitive actions require appropriate step-up authentication.
+- [ ] Multi-tab, timeout, revocation, rotation, and replay scenarios are tested in the lab.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Vì sao session ID thường được xem như bearer credential?
-2. Session theft khác session fixation và CSRF ở điểm nào?
-3. HttpOnly ngăn được con đường đánh cắp nào, và vì sao XSS vẫn có thể sử dụng phiên?
-4. Vì sao MFA không tự bảo vệ session đã phát hành khỏi replay?
-5. Những nguồn nào ngoài `document.cookie` có thể làm lộ session token?
-6. Tại sao logout cần thu hồi session ở server thay vì chỉ xóa cookie?
-7. Idle timeout và absolute timeout giải quyết hai rủi ro nào?
-8. Vì sao IP address/user-agent không nên là bằng chứng duy nhất để kết luận session bị đánh cắp?
-9. Khi nghi ngờ refresh token bị reuse, hệ thống nên thu hồi những credential nào?
-10. Làm thế nào ghi log để điều tra session theft mà không lưu credential có thể replay?
+1. Why is a session ID commonly treated as a bearer credential?
+2. How does session theft differ from session fixation and CSRF?
+3. Which theft path does `HttpOnly` block, and why can XSS still abuse the session?
+4. Why does MFA not automatically protect issued sessions from replay?
+5. What sources besides `document.cookie` can expose session tokens?
+6. Why must logout revoke the session on the server rather than merely clearing the cookie?
+7. What two distinct risks do idle timeout and absolute timeout address?
+8. Why should IP address/User-Agent not be the sole evidence for concluding a session was stolen?
+9. When refresh-token reuse is suspected, which credentials should the system revoke?
+10. How can logs support investigating session theft without storing replayable credentials?
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-Session theft xảy ra khi kẻ tấn công lấy hoặc chiếm quyền sử dụng credential đại diện cho phiên đã xác thực. Session ID bearer bị lộ có thể bị replay cho tới khi hết hạn hoặc bị thu hồi. XSS, malware, extension, phishing trung gian, đường truyền không an toàn, log và thiết bị dùng chung đều có thể là nguồn rò rỉ.
+Session theft occurs when an attacker steals or hijacks credentials representing an authenticated session. An exposed bearer session ID can be replayed until it expires or is revoked. XSS, malware, extensions, intermediary phishing, insecure transport, logs, and shared devices can all serve as leak sources.
 
-Hãy bảo vệ cookie/token ngay từ nơi phát hành và lưu trữ; dùng HTTPS, `Secure`, `HttpOnly`, `SameSite` phù hợp; phòng vệ XSS/CSRF; tạo session ID ngẫu nhiên; rotate, timeout và revoke ở server; giám sát bất thường; và xác minh lại cho thao tác nhạy cảm. **Cookie attributes giảm một số đường lấy credential; server-side lifecycle và authorization quyết định credential bị lộ còn sử dụng được hay không.**
+Protect cookies and tokens from issuance through storage: use HTTPS, appropriate `Secure`, `HttpOnly`, and `SameSite`; defend against XSS and CSRF; generate random session IDs; enforce rotation, timeouts, and server-side revocation; monitor for anomalies; and re-verify sensitive actions. **Cookie attributes mitigate certain credential-extraction paths; server-side lifecycle and authorization decide whether an exposed credential remains usable.**

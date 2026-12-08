@@ -1,45 +1,45 @@
-# Document, field, index, shard, replica, node và cluster trong Elasticsearch
+# Document, Field, Index, Shard, Replica, Node, and Cluster in Elasticsearch
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Trong chương **Tổng quan** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, chúng ta xây dựng mô hình tư duy về cách Elasticsearch lưu trữ và tìm kiếm dữ liệu. Đây là nền tảng để học lập chỉ mục, tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp với Java hoặc Spring Data Elasticsearch.
+In the **Overview** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, we build a mental model of how Elasticsearch stores and searches data. This forms the foundation for learning indexing, full-text search, mapping, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard management, query optimization, security, backups, and integration with Java or Spring Data Elasticsearch.
 
-Giả sử một sàn thương mại điện tử cần tìm sản phẩm theo tên, lọc theo danh mục và thống kê số sản phẩm của từng thương hiệu. Dữ liệu có thể gồm các sản phẩm như “Tai nghe Bluetooth không dây” với tên, mô tả, thương hiệu, giá và trạng thái còn hàng. Elasticsearch biểu diễn từng sản phẩm thành **document**, mỗi thuộc tính là **field**, nhóm document trong một **index**; index được chia thành các **shard**. Các shard có thể có **replica** và được phân bổ lên những **node** trong một **cluster**.
+Suppose an e-commerce platform needs to search products by name, filter by category, and count products per brand. Data might include products like “Tai nghe Bluetooth không dây” with name, description, brand, price, and in-stock status. Elasticsearch represents each product as a **document**, each attribute as a **field**, groups documents in an **index**, and divides an index into **shards**. Shards can have **replicas** and are allocated across **nodes** in a **cluster**.
 
-Mối quan hệ cần nhớ:
+Relationships to remember:
 
 ```text
-Cluster (cụm Elasticsearch)
-  ├── Node A (một tiến trình Elasticsearch)
-  │     └── Các bản shard được phân bổ tại node A
+Cluster (Elasticsearch cluster)
+  ├── Node A (an Elasticsearch process)
+  │     └── Shard copies allocated on Node A
   ├── Node B
-  │     └── Các bản shard được phân bổ tại node B
+  │     └── Shard copies allocated on Node B
   └── Node C
-        └── Các bản shard được phân bổ tại node C
+        └── Shard copies allocated on Node C
 
-Index (khái niệm logic, trải trên một hay nhiều node)
+Index (logical concept spanning one or more nodes)
   ├── Primary shard 0 ── Replica shard 0
   └── Primary shard 1 ── Replica shard 1
-        └── Mỗi primary chứa một phần document của index
+        └── Each primary holds a partition of the index's documents
 ```
 
-Không nên hiểu index là một thư mục nằm trọn trên một node: **index là tập dữ liệu logic; các bản shard của nó mới là đơn vị được phân bổ trên các node**.
+Do not think of an index as a folder residing entirely on a single node: **an index is a logical dataset; its shard copies are the units distributed across nodes**.
 
-## 2. Bảy khái niệm cốt lõi
+## 2. Seven Core Concepts
 
-| Khái niệm | Bản chất | Ví dụ trong hệ thống sản phẩm |
+| Concept | Nature | Example in Product System |
 |---|---|---|
-| **Document** | Đơn vị dữ liệu được lập chỉ mục và truy xuất, thường được biểu diễn bằng một đối tượng JSON. | Một sản phẩm `p001`. |
-| **Field** | Thuộc tính trong document; mapping quyết định kiểu dữ liệu và cách lập chỉ mục của field. | `title`, `brand`, `price_vnd`. |
-| **Index** | Tập hợp logic các document với mapping, settings và hệ thống shard tương ứng. | `catalog-products`. |
-| **Shard** | Phân vùng vật lý và đơn vị phân phối dữ liệu của một index; mỗi shard là một Lucene index. | Shard 0 chứa một phần sản phẩm. |
-| **Replica** | Bản sao của một primary shard, chứa cùng tập document của primary đó. | Replica 0 là bản sao của primary 0. |
-| **Node** | Một tiến trình Elasticsearch tham gia cluster, có thể lưu shard và đảm nhiệm các vai trò khác. | `es-data-01`. |
-| **Cluster** | Tập hợp node phối hợp dưới cùng một cluster, quản lý metadata, phân bổ shard và xử lý yêu cầu phân tán. | `search-prod`. |
+| **Document** | Unit of data indexed and retrieved, typically represented as a JSON object. | A product `p001`. |
+| **Field** | Attribute inside a document; mapping defines the field's data type and how it is indexed. | `title`, `brand`, `price_vnd`. |
+| **Index** | Logical collection of documents with corresponding mapping, settings, and shard layout. | `catalog-products`. |
+| **Shard** | Physical partition and unit of data distribution for an index; each shard is a Lucene index. | Shard 0 holds a subset of products. |
+| **Replica** | Copy of a primary shard containing the same set of documents as that primary. | Replica 0 is a copy of primary 0. |
+| **Node** | An Elasticsearch process participating in the cluster, capable of holding shards and performing other roles. | `es-data-01`. |
+| **Cluster** | Collection of nodes coordinating together under one cluster, managing metadata, shard allocation, and distributed requests. | `search-prod`. |
 
-### 2.1. Document: một thực thể được tìm kiếm
+### 2.1. Document: A Searchable Entity
 
-Một document có thể biểu diễn sản phẩm, bài viết, nhật ký truy cập, hồ sơ hay sự kiện. Ví dụ phần dữ liệu do ứng dụng gửi lên:
+A document can represent a product, article, access log, profile, or event. Example payload sent by an application:
 
 ```json
 {
@@ -54,71 +54,71 @@ Một document có thể biểu diễn sản phẩm, bài viết, nhật ký tru
 }
 ```
 
-Khi lưu bằng Document API, Elasticsearch còn quản lý metadata như `_index` (index chứa document) và `_id` (định danh duy nhất **trong phạm vi index**). Dữ liệu JSON gốc thường được lưu ở `_source` theo cấu hình mặc định; các cấu trúc phục vụ tìm kiếm là biểu diễn được lập chỉ mục riêng. Vì vậy, **lưu trong `_source` không đồng nghĩa với việc field luôn có thể tìm kiếm, sắp xếp hoặc aggregation**.
+When stored via the Document API, Elasticsearch also manages metadata such as `_index` (the index containing the document) and `_id` (a unique identifier **within the scope of that index**). The original JSON data is usually stored in `_source` by default; the structures serving search are separate indexed representations. Therefore, **being stored in `_source` does not mean a field is always searchable, sortable, or aggregatable**.
 
-Hai document khác index có thể có cùng `_id`. Nếu gửi lại document với cùng `_id` vào cùng một index bằng thao tác index, nội dung document tại ID đó được thay thế. Document không có cấu trúc cột cố định như một hàng trong bảng quan hệ, nhưng vẫn chịu ràng buộc của mapping.
+Two documents in different indexes can have the same `_id`. Resubmitting a document with the same `_id` to the same index via an index operation replaces the document content at that ID. Documents do not have a fixed column schema like a row in a relational table, though they are still governed by mapping rules.
 
-### 2.2. Field: thuộc tính và cách dữ liệu được hiểu
+### 2.2. Field: Attributes and How Data Is Interpreted
 
-Field là đường dẫn tới một giá trị trong document, chẳng hạn `title`, `price_vnd` hoặc `manufacturer.country`. Kiểu field quyết định những phép toán Elasticsearch có thể thực hiện:
+A field is a path to a value inside a document, such as `title`, `price_vnd`, or `manufacturer.country`. The field type determines which operations Elasticsearch can execute:
 
-| Kiểu field | Phù hợp cho | Lưu ý |
+| Field Type | Suitable For | Notes |
 |---|---|---|
-| `text` | Tìm kiếm toàn văn trên tên, mô tả, nội dung. | Thường qua analyzer để tạo token; kết quả có thể được chấm điểm liên quan. |
-| `keyword` | Lọc chính xác, nhóm, sắp xếp theo nhãn hoặc mã. | Thích hợp với thương hiệu, mã sản phẩm, trạng thái dạng chuỗi. |
-| `long`, `integer`, `float`... | Số lượng, giá, điểm, phép lọc khoảng. | Chọn kiểu theo miền giá trị; ví dụ giá VND nguyên có thể dùng `long`. |
-| `date` | Thời điểm, lọc khoảng thời gian, thống kê theo ngày. | Cần gửi giá trị theo định dạng được mapping chấp nhận. |
-| `boolean` | Thuộc tính đúng/sai. | Ví dụ `in_stock`. |
-| `object`, `nested` | Dữ liệu có cấu trúc lồng nhau. | Mảng object thông thường có thể bị làm phẳng khi lập chỉ mục; dùng `nested` khi cần giữ tương quan giữa các trường của từng phần tử. |
+| `text` | Full-text search on names, descriptions, content. | Usually passes through an analyzer to produce tokens; results can be scored for relevance. |
+| `keyword` | Exact filtering, grouping, sorting by labels or codes. | Suitable for brands, product codes, string statuses. |
+| `long`, `integer`, `float`... | Quantities, prices, scores, range filters. | Choose type according to value domain; e.g., integer VND prices can use `long`. |
+| `date` | Timestamps, time-range filtering, daily statistics. | Values must be sent in a format accepted by the mapping. |
+| `boolean` | True/false attributes. | E.g., `in_stock`. |
+| `object`, `nested` | Nested structured data. | Regular object arrays can be flattened during indexing; use `nested` when preserving correlations between fields within each element. |
 
-Elasticsearch không có kiểu `array` riêng cho các giá trị thông thường: ví dụ `tags` có thể chứa nhiều giá trị `keyword` của cùng một field. Một field cũng có thể được lập chỉ mục theo nhiều cách qua **multi-fields**: `title` kiểu `text` để tìm toàn văn và `title.raw` kiểu `keyword` để sắp xếp hoặc gom nhóm theo toàn bộ tên.
+Elasticsearch has no separate `array` type for ordinary values: for example, `tags` can contain multiple `keyword` values for the same field. A field can also be indexed in multiple ways via **multi-fields**: `title` as `text` for full-text search and `title.raw` as `keyword` for sorting or grouping by the entire name.
 
-**Mapping** mô tả kiểu dữ liệu và một số hành vi lập chỉ mục. Nếu dựa vào dynamic mapping mà không kiểm soát, Elasticsearch có thể suy luận kiểu field không phù hợp với mục đích sử dụng. Thay kiểu của field đã tồn tại thường đòi hỏi tạo index có mapping mới rồi reindex dữ liệu.
+**Mapping** describes data types and indexing behaviors. Relying on dynamic mapping without control can cause Elasticsearch to infer field types unsuited to your use case. Changing the type of an existing field typically requires creating an index with the new mapping and reindexing the data.
 
-### 2.3. Index: không gian logic của một tập document
+### 2.3. Index: Logical Namespace for a Document Set
 
-Index được gọi bằng tên, ví dụ `catalog-products`. Khi tạo index, ta thiết lập mapping và settings, trong đó có số primary shard và số replica cho mỗi primary. Một yêu cầu tìm kiếm hướng vào index sẽ được Elasticsearch phân phối tới các shard thích hợp.
+An index is referenced by name, such as `catalog-products`. When creating an index, you configure its mapping and settings, including the number of primary shards and replicas per primary. A search request targeting the index is distributed by Elasticsearch to the appropriate shards.
 
-Có thể liên tưởng **document gần giống một hàng dữ liệu** và **index gần giống một bảng**, nhưng đó chỉ là phép so sánh ban đầu. Elasticsearch tối ưu cho lập chỉ mục và truy vấn tìm kiếm, có cơ chế phân mảnh và đồng bộ riêng; document không mang đầy đủ các ràng buộc quan hệ của cơ sở dữ liệu SQL.
+You can loosely analogize **a document to a data row** and **an index to a table**, though that is only an initial mental bridge. Elasticsearch is optimized for indexing and search queries with its own sharding and synchronization mechanisms; documents do not carry the full relational constraints of a SQL database.
 
-### 2.4. Shard: phân vùng dữ liệu của index
+### 2.4. Shard: Data Partition of an Index
 
-Mỗi **primary shard** chứa một phần document của index và là một Lucene index độc lập. Khi ghi document, Elasticsearch xác định primary shard đích dựa trên cơ chế routing (mặc định gắn với `_id`, hoặc theo `_routing` nếu được chỉ định). Một document thuộc **một primary shard** tại thời điểm ghi; các replica của primary đó giữ những bản sao tương ứng.
+Each **primary shard** holds a subset of the index's documents and is an independent Lucene index. When writing a document, Elasticsearch determines the target primary shard via routing (by default tied to `_id`, or using `_routing` if specified). A document belongs to **one primary shard** at write time; replicas of that primary maintain corresponding copies.
 
-Phân shard giúp dữ liệu được phân phối qua nhiều node và cho phép xử lý truy vấn phân tán. Tuy nhiên, shard cũng tốn bộ nhớ, tài nguyên quản lý, file và chi phí phối hợp truy vấn. **Nhiều shard hơn không tự động nhanh hơn**; index nhỏ bị chia quá nhiều shard có thể chậm và tốn tài nguyên.
+Sharding enables data distribution across multiple nodes and distributed query execution. However, shards also consume memory, management resources, file handles, and query coordination overhead. **More shards does not automatically mean faster**; a small index split across too many shards can become slow and waste resources.
 
-`index.number_of_shards` là số **primary shard**. Đây là setting tĩnh đặt khi tạo index; không thể sửa trực tiếp trên index đang có. Khi thật sự cần thay đổi bố cục primary shard, thường phải lập kế hoạch reindex hoặc sử dụng API split/shrink với các điều kiện tương ứng.
+`index.number_of_shards` is the number of **primary shards**. This is a static setting set at index creation; it cannot be changed directly on an existing index. When changing primary shard layout is truly necessary, you typically plan a reindex or use the split/shrink APIs under their respective constraints.
 
-### 2.5. Replica: bản sao để tăng khả năng sẵn sàng
+### 2.5. Replica: Copies to Improve Availability
 
-Mỗi primary shard có thể có `0`, `1` hoặc nhiều **replica shard**. Replica chứa cùng dữ liệu logic với primary và có thể phục vụ truy vấn tìm kiếm. Replica cũng giúp khôi phục tính sẵn sàng khi node lưu primary gặp sự cố: một replica hợp lệ có thể được thăng thành primary.
+Each primary shard can have `0`, `1`, or more **replica shards**. Replicas hold the same logical data as the primary and can serve search queries. Replicas also help restore availability when a node hosting a primary fails: an eligible replica can be promoted to primary.
 
-Elasticsearch không phân bổ primary và replica **của cùng một shard** lên cùng một node. Vì vậy một cluster chỉ có một node dữ liệu, khi index yêu cầu một replica, replica đó thường ở trạng thái `UNASSIGNED`. Bản sao shard không phải bản backup lịch sử: xóa nhầm hoặc cập nhật sai dữ liệu vẫn có thể lan sang replica; muốn phục hồi theo thời điểm cần dùng snapshot/backup thích hợp.
+Elasticsearch does not allocate a primary and a replica **of the same shard** onto the same node. Therefore, on a cluster with only one data node, when an index requests one replica, that replica will usually remain `UNASSIGNED`. Shard copies are not historical backups: accidental deletes or bad updates still replicate to replicas; point-in-time recovery requires proper snapshots/backups.
 
-`index.number_of_replicas` là số bản replica **trên mỗi primary shard**, không phải tổng số replica của cả index. Có thể điều chỉnh setting này trong quá trình vận hành; tăng replica có thể cải thiện năng lực phục vụ một số tải đọc nhưng làm tăng nhu cầu lưu trữ, tài nguyên đồng bộ và số bản sao phải duy trì khi ghi.
+`index.number_of_replicas` is the number of replicas **per primary shard**, not the total replicas for the entire index. This setting can be adjusted operationally; increasing replicas can improve capacity for certain read loads but increases storage usage, synchronization overhead, and the number of copies maintained on writes.
 
-### 2.6. Node: tiến trình thực thi các vai trò trong cluster
+### 2.6. Node: Process Executing Cluster Roles
 
-Node là một tiến trình Elasticsearch. Một máy có thể chạy nhiều node, nhưng cần hiểu rằng **tách node không nhất thiết tương đương với tách máy vật lý hoặc vùng lỗi**. Trong hệ thống thật, vị trí node trên máy, rack hay availability zone ảnh hưởng tới khả năng chịu lỗi.
+A node is an Elasticsearch process. A single machine can run multiple nodes, though remember that **separating nodes does not necessarily equate to separating physical machines or failure domains**. In real systems, node placement across machines, racks, or availability zones affects fault tolerance.
 
-Các vai trò thường gặp:
+Common roles:
 
-- **Data node:** giữ các shard và thực hiện phần việc đọc/ghi, tìm kiếm trên dữ liệu cục bộ.
-- **Master-eligible node:** có thể tham gia bầu chọn node điều phối quản lý cluster; node được bầu chịu trách nhiệm về metadata và quyết định phân bổ shard.
-- **Ingest node:** xử lý document qua ingest pipeline trước khi lập chỉ mục.
-- **Coordinating node:** nhận yêu cầu, chuyển tới shard thích hợp và tổng hợp kết quả; mọi node đều có khả năng phối hợp yêu cầu, kể cả node chuyên điều phối không giữ dữ liệu.
+- **Data node:** holds shards and performs local reads/writes and searches on data.
+- **Master-eligible node:** can participate in electing the cluster coordination node; the elected node manages metadata and shard allocation decisions.
+- **Ingest node:** processes documents through ingest pipelines before indexing.
+- **Coordinating node:** receives requests, forwards them to appropriate shards, and aggregates results; every node can coordinate requests, including dedicated coordinating nodes that hold no data.
 
-Vai trò có thể được kết hợp tùy cấu hình. Node không phải là một index và cũng không sở hữu vĩnh viễn một shard: Elasticsearch có thể phân bổ lại các bản shard khi cluster thay đổi.
+Roles can be combined depending on configuration. A node is not an index and does not permanently own a shard: Elasticsearch can reallocate shard copies when the cluster changes.
 
-### 2.7. Cluster: ranh giới phối hợp toàn hệ thống
+### 2.7. Cluster: System-Wide Coordination Boundary
 
-Cluster quản lý các node thành viên, trạng thái index, mapping, settings và việc phân bổ shard. Một cluster có thể gồm một node để thực hành hoặc nhiều node để phân tán dữ liệu và cải thiện khả năng sẵn sàng. Khi node gia nhập hoặc rời cluster, Elasticsearch có thể khôi phục và cân bằng lại các bản shard theo chính sách phân bổ, dung lượng và ràng buộc vị trí.
+A cluster manages member nodes, index state, mappings, settings, and shard allocation. A cluster can consist of one node for practice or multiple nodes to distribute data and improve availability. When nodes join or leave the cluster, Elasticsearch can recover and rebalance shard copies based on allocation policies, disk space, and placement constraints.
 
-Không phải mọi node đều cần chứa dữ liệu; cluster cũng không nhất thiết có một index duy nhất. Một data node thường chứa nhiều shard thuộc nhiều index khác nhau.
+Not every node needs to store data; nor is a cluster limited to a single index. A data node commonly holds many shards belonging to multiple different indexes.
 
-## 3. Minh họa cách index trải trên nhiều node
+## 3. Illustrating How an Index Spans Multiple Nodes
 
-Giả sử index `catalog-products` được cấu hình:
+Suppose the `catalog-products` index is configured with:
 
 ```json
 {
@@ -127,14 +127,14 @@ Giả sử index `catalog-products` được cấu hình:
 }
 ```
 
-Kết quả về mặt logic có **2 primary shard** (`P0`, `P1`) và **2 replica shard** (`R0`, `R1`), tức **4 bản shard**. Tổng số bản shard tính theo công thức:
+Logically this results in **2 primary shards** (`P0`, `P1`) and **2 replica shards** (`R0`, `R1`), totaling **4 shard copies**. The total number of shard copies follows the formula:
 
 ```text
-Tổng số bản shard = Số primary shard × (1 + Số replica mỗi primary)
+Total shard copies = Primary shards × (1 + Replicas per primary)
                    = 2 × (1 + 1) = 4
 ```
 
-Giả sử cluster có ba data node và Elasticsearch phân bổ như sau (chỉ là một phương án minh họa):
+Suppose the cluster has three data nodes and Elasticsearch allocates them as follows (just one illustrative layout):
 
 ```mermaid
 flowchart TB
@@ -150,49 +150,49 @@ flowchart TB
             R1["Replica shard 1 (R1)"]
         end
     end
-    P0 -. "Sao chép dữ liệu" .-> R0
-    P1 -. "Sao chép dữ liệu" .-> R1
+    P0 -. "Replicate data" .-> R0
+    P1 -. "Replicate data" .-> R1
 ```
 
-Nếu `P0` chứa các document `p001`, `p004`, thì `R0` cũng chứa những document thuộc cùng phân vùng đó. `P1` và `R1` chứa một nhóm document khác. Replica **không làm tăng số document logic** của index và **không phải phân vùng dữ liệu mới**.
+If `P0` holds documents `p001` and `p004`, then `R0` also holds the documents belonging to that same partition. `P1` and `R1` hold another group of documents. Replicas **do not increase the logical document count** of the index and **are not new data partitions**.
 
-Nếu Node A ngừng hoạt động, cluster có thể thăng `R0` trên Node B thành primary mới, rồi tái tạo bản replica khi điều kiện phân bổ cho phép. Trong giai đoạn phục hồi, trạng thái sức khỏe có thể thay đổi. Khả năng tiếp tục hoạt động phụ thuộc vào bản shard còn sẵn, số node, cấu hình và loại sự cố; replica không bảo đảm an toàn tuyệt đối trước mọi hỏng hóc.
+If Node A goes down, the cluster can promote `R0` on Node B to be the new primary, and then recreate a replica when allocation conditions allow. During recovery, cluster health status may change. Continued operation depends on available shard copies, node count, configuration, and failure type; replicas do not guarantee absolute safety against all failures.
 
-## 4. Điều gì xảy ra khi ghi và tìm kiếm?
+## 4. What Happens During Writes and Searches?
 
-### Luồng ghi document
+### Document Write Flow
 
-1. Ứng dụng gửi yêu cầu lập chỉ mục một document đến một node nhận request.
-2. Elasticsearch xác định primary shard đích dựa trên routing của document.
-3. Primary shard xử lý ghi; các replica của shard đó được phối hợp để duy trì bản sao nhất quán theo cơ chế replication.
-4. Sau khi ghi thành công, document có thể truy xuất bằng ID; việc xuất hiện trong kết quả **search** còn phụ thuộc vào chu kỳ **refresh** vì Elasticsearch là hệ thống tìm kiếm gần thời gian thực (*near real-time*).
+1. The application sends an index request for a document to a receiving node.
+2. Elasticsearch determines the target primary shard based on the document's routing.
+3. The primary shard processes the write; replicas of that shard are coordinated to maintain consistent copies according to the replication mechanism.
+4. Once written successfully, the document can be retrieved by ID; appearing in **search** results also depends on the **refresh** cycle because Elasticsearch is a *near real-time* search engine.
 
-### Luồng tìm kiếm document
+### Document Search Flow
 
-1. Ứng dụng gửi truy vấn tới một node; node này đóng vai trò **coordinator** cho request.
-2. Coordinator xác định các shard liên quan của index. Thông thường một truy vấn toàn index cần xử lý trên mỗi nhóm primary shard, dùng một bản shard khả dụng (primary **hoặc** replica) cho mỗi nhóm.
-3. Các shard thực hiện tìm kiếm trên dữ liệu cục bộ và trả về kết quả trung gian.
-4. Coordinator tổng hợp, sắp xếp kết quả, hợp nhất các phần aggregation nếu có, rồi phản hồi ứng dụng. Với truy vấn thông thường, Elasticsearch còn thực hiện bước lấy nội dung các document trúng tuyển từ shard.
+1. The application sends a query to a node; this node acts as the **coordinator** for the request.
+2. The coordinator identifies the relevant shards of the index. Typically, a full-index query needs to execute on each primary shard group, using one available shard copy (primary **or** replica) per group.
+3. The shards execute the search against their local data and return intermediate results.
+4. The coordinator merges, sorts results, merges any aggregation parts, and responds to the application. For standard queries, Elasticsearch also performs a fetch phase to retrieve the matching documents' contents from the shards.
 
-Sơ đồ tối giản:
+Minimal diagram:
 
 ```mermaid
 flowchart LR
-    App["Ứng dụng"] --> Coord["Node điều phối"]
-    Coord --> S0["Một bản shard 0"]
-    Coord --> S1["Một bản shard 1"]
-    S0 --> Reduce["Hợp nhất kết quả"]
+    App["Application"] --> Coord["Coordinating node"]
+    Coord --> S0["One copy of shard 0"]
+    Coord --> S1["One copy of shard 1"]
+    S0 --> Reduce["Merge results"]
     S1 --> Reduce
     Reduce --> App
 ```
 
-Điều này giải thích vì sao cả **số lượng shard**, **vị trí phân bổ shard**, **số replica**, **loại truy vấn** và **năng lực của các node** đều có thể ảnh hưởng tới độ trễ truy vấn.
+This explains why **shard count**, **shard placement**, **replica count**, **query type**, and **node capacity** can all affect query latency.
 
-## 5. Thực hành với một index sản phẩm
+## 5. Practice with a Product Index
 
-Các lệnh dưới đây dùng cú pháp HTTP của **Kibana Dev Tools Console** (cũng có thể chuyển thành yêu cầu REST tương ứng). Cần một Elasticsearch cluster đang chạy và tài khoản có quyền tạo index, ghi document, tìm kiếm, xem trạng thái cluster. Tên index trong ví dụ là dữ liệu thực hành; không chạy lên index sản xuất có cùng tên.
+The commands below use **Kibana Dev Tools Console** HTTP syntax (they can also be converted to equivalent REST requests). You need a running Elasticsearch cluster and an account with permissions to create indexes, write documents, search, and view cluster status. The index name in this example is for practice data; do not run against a production index with the same name.
 
-### Bước 1: Tạo index, chỉ định mapping và số shard
+### Step 1: Create the Index, Specifying Mapping and Shard Count
 
 ```http
 PUT /catalog-products
@@ -221,9 +221,9 @@ PUT /catalog-products
 }
 ```
 
-Ở đây `title` cho phép tìm kiếm toàn văn; `title.raw` lưu một dạng `keyword` để sắp xếp/gom nhóm theo tên đầy đủ. `brand` và `category` là nhãn dùng để lọc chính xác. Chúng ta khai báo hai primary shard để quan sát phân bổ dữ liệu; số shard phù hợp cho hệ thống thật cần dựa trên kích thước index và tải thực tế.
+Here `title` enables full-text search; `title.raw` stores a `keyword` form for sorting/grouping by full title. `brand` and `category` are labels for exact filtering. We declare two primary shards to observe data distribution; the right shard count for a real system must be based on index size and actual load.
 
-### Bước 2: Lập chỉ mục hai document
+### Step 2: Index Two Documents
 
 ```http
 PUT /catalog-products/_doc/p001
@@ -251,25 +251,25 @@ PUT /catalog-products/_doc/p002
 }
 ```
 
-Đọc trực tiếp một document theo ID:
+Read a document directly by ID:
 
 ```http
 GET /catalog-products/_doc/p001
 ```
 
-Phản hồi thông thường có `_index`, `_id`, `_version`, `found` và `_source`. Hai document có thể nằm trên hai primary shard khác nhau **hoặc cùng một primary shard**; không thể kết luận shard đích chỉ từ thứ tự chèn.
+A typical response includes `_index`, `_id`, `_version`, `found`, and `_source`. The two documents may reside on different primary shards **or on the same primary shard**; you cannot deduce the target shard simply from insertion order.
 
-### Bước 3: Tìm kiếm và aggregation
+### Step 3: Search and Aggregation
 
-Trong bài thực hành, có thể chủ động refresh để kết quả vừa ghi xuất hiện trong search:
+In this exercise, you can explicitly refresh so newly written results appear in search:
 
 ```http
 POST /catalog-products/_refresh
 ```
 
-Thao tác refresh thủ công liên tục có chi phí; ứng dụng thực tế nên dựa vào chiến lược refresh thích hợp thay vì gọi sau mọi lượt ghi.
+Frequent manual refreshes carry overhead; real applications should rely on an appropriate refresh strategy rather than calling it after every write.
 
-Tìm sản phẩm có nội dung liên quan đến “tai nghe”:
+Search for products related to “tai nghe”:
 
 ```http
 GET /catalog-products/_search
@@ -282,9 +282,9 @@ GET /catalog-products/_search
 }
 ```
 
-Truy vấn `match` trên field `text` được phân tích thành token theo analyzer hiện có. Kết quả chứa các hit cùng điểm `_score` (trong truy vấn có tính điểm); analyzer mặc định không đồng nghĩa với việc hỗ trợ tốt mọi đặc thù tiếng Việt. Thiết kế analyzer tiếng Việt sẽ được xem xét riêng khi học về phân tích văn bản.
+The `match` query on a `text` field analyzes the query into tokens using the active analyzer. Results include hits with `_score` (for scored queries); the default analyzer does not automatically handle every Vietnamese linguistic nuance well. Vietnamese analyzer design will be studied separately when covering text analysis.
 
-Lọc chính xác theo danh mục và đếm sản phẩm theo thương hiệu:
+Filter exactly by category and count products by brand:
 
 ```http
 GET /catalog-products/_search
@@ -301,9 +301,9 @@ GET /catalog-products/_search
 }
 ```
 
-`term` phù hợp cho `category` kiểu `keyword`; `terms` aggregation nhóm trên `brand` cũng là `keyword`. Với dữ liệu mẫu và sau khi refresh, bucket `Acme Audio` có `doc_count` bằng **2**. `size: 0` giúp chỉ nhận kết quả aggregation thay vì danh sách hit.
+`term` fits `category` of type `keyword`; the `terms` aggregation groups on `brand`, which is also `keyword`. With the sample data and after refresh, the `Acme Audio` bucket has `doc_count` equal to **2**. `size: 0` returns only the aggregation results without the hit list.
 
-### Bước 4: Quan sát index, shard, node và sức khỏe cluster
+### Step 4: Observe Index, Shards, Nodes, and Cluster Health
 
 ```http
 GET /catalog-products/_mapping
@@ -314,13 +314,13 @@ GET /_cat/nodes?v
 GET /_cluster/health/catalog-products?pretty
 ```
 
-Với `_cat/shards`, hãy xem cột `shard`, `prirep`, `state` và `node`:
+In `_cat/shards`, look at the `shard`, `prirep`, `state`, and `node` columns:
 
-- `prirep = p` nghĩa là bản **primary**; `prirep = r` nghĩa là bản **replica**.
-- `STARTED` cho thấy bản shard đang hoạt động; `UNASSIGNED` nghĩa là bản shard chưa được gán vào node.
-- Các dòng có cùng số shard và khác `prirep` thể hiện primary/replica của **cùng một phân vùng logic**.
+- `prirep = p` means a **primary** copy; `prirep = r` means a **replica** copy.
+- `STARTED` indicates the shard copy is active; `UNASSIGNED` means the shard copy has not been assigned to a node.
+- Rows with the same shard number and different `prirep` represent the primary and replica of **the same logical partition**.
 
-Một **cluster một data node** với index có `number_of_replicas: 1` thường báo `yellow`, vì replica không thể được đặt trên cùng node với primary của nó. Chỉ trong môi trường thực hành một node, nếu muốn không còn replica chưa gán, có thể đặt:
+A **single-data-node cluster** with an index set to `number_of_replicas: 1` commonly reports `yellow`, because a replica cannot be placed on the same node as its primary. Only in a single-node practice environment, if you want no unassigned replicas, you can set:
 
 ```http
 PUT /catalog-products/_settings
@@ -331,63 +331,63 @@ PUT /catalog-products/_settings
 }
 ```
 
-Đặt `0` replica **làm giảm khả năng chịu lỗi**; đây không phải cấu hình mặc định nên sao chép vào môi trường sản xuất. Muốn có bản sao thực sự, cần đủ data node và đáp ứng các điều kiện phân bổ.
+Setting `0` replicas **reduces fault tolerance**; this is not a default configuration to copy into production. To actually have redundant copies, you need enough data nodes and satisfied allocation conditions.
 
-## 6. Đọc trạng thái sức khỏe cluster
+## 6. Reading Cluster Health Status
 
-| Trạng thái | Ý nghĩa về shard | Hướng kiểm tra |
+| Status | Meaning for Shards | What to Check |
 |---|---|---|
-| **green** | Tất cả primary và replica shard cần thiết đều được gán. | Kiểm tra tải, dung lượng và tình trạng node như bình thường. |
-| **yellow** | Các primary đều được gán nhưng còn ít nhất một replica chưa được gán. | Kiểm tra số data node, giới hạn phân bổ, dung lượng đĩa và replica. |
-| **red** | Ít nhất một primary shard chưa được gán, có thể khiến một phần dữ liệu không truy cập được. | Ưu tiên xác định primary thiếu và nguyên nhân qua allocation diagnostics. |
+| **green** | All required primary and replica shards are assigned. | Monitor load, disk capacity, and node health as normal. |
+| **yellow** | All primaries are assigned, but at least one replica is unassigned. | Check data node count, allocation limits, disk space, and replica settings. |
+| **red** | At least one primary shard is unassigned, potentially making part of the data inaccessible. | Prioritize identifying missing primaries and causes via allocation diagnostics. |
 
-Màu sức khỏe là cái nhìn về **việc phân bổ shard**, không phải một phép đo trực tiếp cho tốc độ truy vấn, chất lượng relevance, bảo mật hay tính toàn vẹn của backup. `green` cũng không có nghĩa ứng dụng không còn lỗi.
+Health color is a view of **shard allocation**, not a direct measure of query speed, relevance quality, security, or backup integrity. `green` also does not mean the application is free of bugs.
 
-Khi gặp shard chưa gán, có thể bắt đầu từ:
+When encountering unassigned shards, you can start with:
 
 ```http
 GET /_cat/shards/catalog-products?v&h=index,shard,prirep,state,node,unassigned.reason
 ```
 
-Với một shard cụ thể chưa được phân bổ, API `/_cluster/allocation/explain` giúp giải thích nguyên nhân. Quyết định đặt shard còn phụ thuộc vào dung lượng đĩa, tier, điều kiện phân bổ và chính sách tách bản sao ra những vùng lỗi khác nhau.
+For a specific unassigned shard, the `/_cluster/allocation/explain` API helps explain the cause. Shard placement decisions also depend on disk capacity, tiers, allocation filters, and policies separating copies across failure zones.
 
-## 7. Chọn shard và replica theo nhu cầu
+## 7. Choosing Shards and Replicas Based on Needs
 
-| Quyết định | Lợi ích tiềm năng | Chi phí hoặc rủi ro cần cân nhắc |
+| Decision | Potential Benefit | Costs or Risks to Consider |
 |---|---|---|
-| Tăng **primary shard** khi thiết kế index mới | Có thể phân phối tập dữ liệu và tải tìm kiếm lớn sang nhiều node. | Nhiều shard nhỏ gây overhead; số primary không sửa trực tiếp trên index đang có. |
-| Tăng **replica** | Có thêm bản sao để phục vụ tải đọc và tăng khả năng sẵn sàng khi mất một số node. | Tăng dung lượng lưu trữ, công đồng bộ và chi phí vận hành. |
-| Thêm **data node** | Có thêm tài nguyên và vị trí để phân bố shard. | Phải xét cân bằng tài nguyên, network, allocation và vùng lỗi. |
-| Giảm số shard/index không cần thiết | Giảm overhead quản lý và chi phí fan-out. | Cần đo khối lượng dữ liệu, tốc độ tăng trưởng và nhu cầu truy vấn trước khi thay đổi. |
+| Increase **primary shards** when designing a new index | Can distribute a large dataset and search load across more nodes. | Many small shards cause overhead; primary count cannot be modified directly on an existing index. |
+| Increase **replicas** | Extra copies to serve read load and increase availability if some nodes are lost. | Increases storage usage, replication work, and operational cost. |
+| Add **data nodes** | More resources and locations to distribute shards. | Must evaluate resource balance, network, allocation, and failure zones. |
+| Reduce unnecessary shards/indexes | Lowers management overhead and fan-out cost. | Must measure data volume, growth rate, and query needs before changing. |
 
-Không có một giá trị shard tối ưu cho mọi hệ thống. Hãy dựa trên kích thước shard thực tế, tốc độ tăng dữ liệu, số node, số request, độ trễ mong muốn, thời gian khôi phục và phép đo benchmark. Các bản shard thuộc những index khác nhau cùng sử dụng tài nguyên cluster, nên cần xem xét **toàn cụm**, không chỉ một index.
+There is no single optimal shard count for every system. Base your choice on actual shard size, data growth rate, node count, request rate, target latency, recovery time, and benchmark measurements. Shards from different indexes share cluster resources, so consider the **entire cluster**, not just one index.
 
-Replica hỗ trợ tính sẵn sàng nhưng không thay thế snapshot. Để chống mất dữ liệu trước thao tác xóa sai, lỗi ứng dụng hoặc sự cố nhiều vùng, cần có chiến lược backup/snapshot và kiểm tra khả năng khôi phục.
+Replicas support availability but do not replace snapshots. To protect against data loss from accidental deletion, application bugs, or multi-zone incidents, you need a backup/snapshot strategy and recovery testing.
 
-## 8. Các nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-| Nhận định dễ nhầm | Hiểu đúng |
+| Common Misconception | Correct Understanding |
 |---|---|
-| “Index chính là một shard.” | Một index có một hoặc nhiều **primary shard**; mỗi primary có thể có replica. |
-| “Replica chứa thêm document mới.” | Replica là **bản sao** của cùng phân vùng dữ liệu, không tạo thêm document logic. |
-| “Mỗi node chỉ chứa một index.” | Một data node có thể chứa nhiều shard của nhiều index. |
-| “Tạo nhiều shard thì tìm kiếm luôn nhanh hơn.” | Quá nhiều shard có thể tăng chi phí phân phối, tài nguyên và tổng hợp kết quả. |
-| “Có replica thì không cần backup.” | Replica đồng bộ thay đổi, kể cả thay đổi sai; snapshot giải quyết nhu cầu khôi phục lịch sử. |
-| “Ghi thành công là search thấy ngay.” | Search gần thời gian thực và phụ thuộc vào refresh; đọc trực tiếp bằng ID có hành vi khác search. |
-| “Cluster `yellow` luôn có nghĩa primary mất dữ liệu.” | `yellow` nghĩa là primary vẫn được gán, nhưng có replica chưa được gán. |
+| “An index is a single shard.” | An index has one or more **primary shards**; each primary may have replicas. |
+| “Replicas hold additional new documents.” | Replicas are **copies** of the same data partition and do not create more logical documents. |
+| “Each node holds only one index.” | A data node can hold many shards from many indexes. |
+| “Creating more shards always makes search faster.” | Too many shards can increase distribution, resource, and result-merging overhead. |
+| “Having replicas means no backups are needed.” | Replicas synchronize changes, including bad ones; snapshots solve historical recovery needs. |
+| “Successful write means immediately searchable.” | Search is near real-time and depends on refresh; direct ID reads behave differently from search. |
+| “A `yellow` cluster always means primary data loss.” | `yellow` means all primaries are assigned, though some replicas are unassigned. |
 
-## 9. Tự kiểm tra kiến thức
+## 9. Self-Check Knowledge
 
-1. Index có `3` primary shard và `2` replica mỗi primary sẽ có bao nhiêu bản shard? **Đáp án:** `3 × (1 + 2) = 9` bản shard, gồm 3 primary và 6 replica.
-2. Khi truy vấn toàn index, Elasticsearch có cần hỏi cả primary **lẫn** replica của từng shard để được kết quả đầy đủ không? **Không.** Thông thường một bản khả dụng của mỗi nhóm primary shard là đủ cho một lượt tìm kiếm; replica là các bản thay thế cùng dữ liệu logic.
-3. Vì sao một cluster chỉ có một data node thường `yellow` khi index đặt một replica? **Vì** replica không được nằm trên cùng node với primary tương ứng, nên replica chưa có nơi phân bổ.
-4. Muốn lọc chính xác `brand = "Acme Audio"`, nên chọn field `text` hay `keyword`? **`keyword`**, vì đây là nhãn cần khớp chính xác.
-5. Vì sao đổi số replica thường đơn giản hơn đổi số primary shard? **Vì** số replica là setting có thể điều chỉnh, còn số primary shard của index là setting tĩnh và liên quan tới cách chia dữ liệu.
+1. An index with `3` primary shards and `2` replicas per primary will have how many shard copies? **Answer:** `3 × (1 + 2) = 9` shard copies, consisting of 3 primaries and 6 replicas.
+2. When querying an entire index, does Elasticsearch need to query both the primary **and** the replica of each shard to get complete results? **No.** Normally one available copy from each primary shard group is sufficient for a search pass; replicas are alternative copies holding the same logical data.
+3. Why does a cluster with only one data node usually show `yellow` when an index specifies one replica? **Because** a replica cannot reside on the same node as its corresponding primary, leaving the replica with nowhere to be allocated.
+4. To filter exactly on `brand = "Acme Audio"`, should you choose a `text` or `keyword` field? **`keyword`**, because it is a label requiring exact matching.
+5. Why is changing the replica count usually simpler than changing the primary shard count? **Because** replica count is a dynamic setting that can be adjusted, whereas an index's primary shard count is a static setting tied to how data is partitioned.
 
-Khi đã phân biệt được **document/field** (mô hình dữ liệu), **index/shard/replica** (tổ chức và sao chép dữ liệu) và **node/cluster** (hạ tầng thực thi), bạn sẽ dễ đọc mapping, giải thích đường đi của truy vấn, đánh giá cấu hình và chẩn đoán các sự cố phân bổ shard trong những phần Elasticsearch tiếp theo.
+Once you clearly distinguish **document/field** (data model), **index/shard/replica** (data organization and replication), and **node/cluster** (execution infrastructure), it becomes much easier to read mappings, trace query paths, evaluate configurations, and diagnose shard allocation issues in subsequent Elasticsearch lessons.
 
-### Tài liệu tham khảo
+### References
 
-- [Elastic — General index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules): `number_of_shards`, `number_of_replicas` và đặc tính tĩnh/động của settings.
-- [Elastic — Cluster-level shard allocation and routing settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings): quy tắc phân bổ và di chuyển shard.
-- [Elastic — Get the cluster health status](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-health): ý nghĩa trạng thái `green`, `yellow`, `red`.
+- [Elastic — General index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules): `number_of_shards`, `number_of_replicas`, and static/dynamic characteristics of settings.
+- [Elastic — Cluster-level shard allocation and routing settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings): rules for shard allocation and movement.
+- [Elastic — Get the cluster health status](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-health): meanings of `green`, `yellow`, and `red` statuses.

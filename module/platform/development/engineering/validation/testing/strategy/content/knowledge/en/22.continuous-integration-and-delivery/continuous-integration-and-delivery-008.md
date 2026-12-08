@@ -1,484 +1,484 @@
-# Thiết kế cách xử lý timeout, hủy và dọn tài nguyên
+# Designing Timeout, Cancellation, and Resource Cleanup Policies
 
-Một pipeline CI/CD có thể khởi chạy nhiều công việc: build, kiểm thử, đóng gói, triển khai, migration, tạo môi trường tạm và gửi yêu cầu đến dịch vụ bên ngoài. Một bước có thể bị treo, chạy lâu hơn dự kiến hoặc không còn cần thiết sau khi một bước khác thất bại. Nếu không có chính sách timeout và hủy rõ ràng, runner có thể bị chiếm dụng, tiến trình con tiếp tục chạy, môi trường tạm bị bỏ lại và các lần chạy sau bị ảnh hưởng bởi tài nguyên cũ. Ngược lại, hủy quá sớm hoặc dọn tài nguyên khi công việc vẫn đang sử dụng chúng có thể làm mất dữ liệu, để lại trạng thái triển khai không nhất quán hoặc che giấu nguyên nhân thất bại.
+A CI/CD pipeline can launch numerous tasks: building, testing, packaging, deploying, running migrations, provisioning temporary environments, and calling external services. A step may hang, run longer than expected, or become obsolete once another step fails. Without clear timeout and cancellation policies, runners stay occupied, child processes linger, temporary environments get abandoned, and subsequent runs suffer from leftover resources. Conversely, cancelling too early or cleaning up resources still in active use can corrupt data, leave inconsistent deployment states, or obscure failure root causes.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, thiết kế cách xử lý timeout, hủy và dọn tài nguyên là một phần của chiến lược xác thực và vận hành pipeline. Mục tiêu là giới hạn thời gian chờ, truyền tín hiệu hủy đúng cách, bảo đảm các bước dừng an toàn và thu hồi tài nguyên trong phạm vi được phép. Chính sách cần áp dụng từ một lệnh test đơn lẻ đến toàn bộ workflow, bao gồm runner, tiến trình con, container, môi trường tạm, dữ liệu, queue và dịch vụ ngoài.
+Within **VALIDATION_TESTING_STRATEGY**, designing timeout, cancellation, and resource cleanup policies is part of pipeline validation and operations strategy. The goal is to bound wait times, propagate cancellation signals properly, ensure safe task termination, and reclaim resources within authorized boundaries. Policies must span from individual test commands up to entire workflows, covering runners, child processes, containers, temporary environments, data, queues, and external services.
 
-## 1. Phân biệt timeout, hủy và cleanup
+## 1. Distinguishing Timeouts, Cancellation, and Cleanup
 
-### Timeout là giới hạn thời gian
+### Timeout Is a Time Limit
 
-Timeout xác định khoảng thời gian tối đa mà một thao tác, bước hoặc workflow được phép chờ hay thực thi trước khi hệ thống áp dụng hành động đã định. Timeout có thể được đặt cho:
+A timeout defines the maximum duration an operation, step, or workflow may wait or execute before the system triggers a defined action. Timeouts can apply to:
 
-- Kết nối đến dịch vụ.
-- Thời gian chờ phản hồi.
-- Một lệnh hoặc test case.
-- Một job hoặc stage trong pipeline.
-- Toàn bộ workflow.
-- Một thao tác triển khai hoặc migration.
-- Thời gian chờ một tác vụ bất đồng bộ đạt trạng thái cuối.
+- Service connections.
+- Response wait times.
+- A single command or test case.
+- A pipeline job or stage.
+- An entire workflow.
+- A deployment or migration operation.
+- Waiting for an asynchronous task to reach a terminal state.
 
-Timeout là cơ chế giới hạn, không tự giải quyết mọi trạng thái dở dang. Khi hết thời gian, hệ thống cần xác định có gửi tín hiệu hủy, chờ tác vụ dừng, kết thúc cưỡng bức hay chuyển sang xử lý phục hồi.
+A timeout is a bounding mechanism, not an automatic fix for partial states. Upon expiration, the system must decide whether to emit a cancellation signal, wait for graceful shutdown, force-kill, or hand off to recovery.
 
-### Hủy là yêu cầu dừng công việc
+### Cancellation Is a Request to Stop Work
 
-Hủy (cancellation) là việc yêu cầu một tác vụ không tiếp tục thực hiện công việc. Tín hiệu hủy có thể xuất phát từ:
+Cancellation instructs a task to stop continuing its work. Cancellation signals can originate from:
 
-- Người dùng hoặc người vận hành nhấn Cancel.
-- Một bước phụ thuộc thất bại.
-- Workflow bị thay thế bởi lần chạy mới.
-- Điều kiện chất lượng không đạt.
-- Hết timeout.
-- Một chính sách tài nguyên hoặc an toàn được kích hoạt.
+- A user or operator clicking Cancel.
+- Failure of a dependent step.
+- A workflow being superseded by a newer run.
+- Failing a quality condition.
+- Timeout expiration.
+- Triggering a resource or safety policy.
 
-Hủy thường cần được truyền từ workflow đến job, process, thread, container và các tác vụ con. Một tín hiệu hủy không bảo đảm mọi thành phần dừng ngay lập tức. Thành phần cần có điểm kiểm tra hủy và hành vi kết thúc phù hợp.
+Cancellation must typically propagate from workflow to job, process, thread, container, and subtasks. A cancellation signal does not guarantee every component halts instantaneously; components need cancellation checkpoints and proper shutdown behavior.
 
-### Cleanup là thu hồi tài nguyên
+### Cleanup Is Resource Reclamation
 
-Cleanup là hoạt động giải phóng hoặc đưa tài nguyên về trạng thái được quản lý sau khi công việc kết thúc, thất bại hoặc bị hủy. Tài nguyên có thể gồm:
+Cleanup releases or returns resources to a managed state after work finishes, fails, or is cancelled. Resources can include:
 
-- Runner, process và container.
-- Workspace, file tạm và artifact chưa cần giữ.
-- Database, schema, tenant hoặc namespace tạm.
-- Queue, message, worker và subscription.
-- Cloud resource, máy ảo hoặc môi trường preview.
-- Lock, lease, port và credential tạm.
-- Giao dịch sandbox, webhook và dữ liệu ở nhà cung cấp ngoài.
+- Runners, processes, and containers.
+- Workspaces, temp files, and unneeded artifacts.
+- Temporary databases, schemas, tenants, or namespaces.
+- Queues, messages, workers, and subscriptions.
+- Cloud resources, VMs, or preview environments.
+- Locks, leases, ports, and temporary credentials.
+- Sandbox transactions, webhooks, and external provider data.
 
-Cleanup có thể chạy sau thành công, thất bại, timeout hoặc hủy. Một số tài nguyên cần giữ để điều tra; vì vậy cleanup phải phân biệt tài nguyên tạm với bằng chứng cần lưu theo retention.
+Cleanup may run after success, failure, timeout, or cancellation. Some resources must be retained for investigation, so cleanup must separate temporary resources from evidence governed by retention policies.
 
-### Ba hoạt động có quan hệ nhưng không thay thế nhau
+### Three Related Activities That Do Not Replace Each Other
 
-| Hoạt động | Câu hỏi chính | Kết quả cần đạt |
+| Activity | Core Question | Desired Outcome |
 |---|---|---|
-| Timeout | Công việc được phép chạy hoặc chờ bao lâu? | Không chờ vô hạn; có hành động khi quá hạn |
-| Hủy | Làm thế nào yêu cầu công việc dừng? | Công việc ngừng an toàn hoặc được ghi nhận không thể dừng |
-| Cleanup | Làm thế nào thu hồi tài nguyên sau đó? | Không còn tài nguyên tạm ngoài chính sách giữ lại |
+| Timeout | How long is work allowed to run or wait? | No infinite waits; defined action on expiration |
+| Cancellation | How is work instructed to stop? | Work halts safely or is recorded as unstoppable |
+| Cleanup | How are resources reclaimed afterward? | No temporary resources remain outside retention policy |
 
-Đặt timeout mà không xử lý hủy có thể để lại tiến trình chạy nền. Hủy mà không cleanup có thể để lại database hoặc container. Cleanup khi chưa xác minh tác vụ đã dừng có thể xóa tài nguyên mà tác vụ vẫn đang sử dụng.
+Setting a timeout without handling cancellation leaves background processes running. Cancelling without cleanup strands databases or containers. Running cleanup before confirming tasks stopped deletes resources still actively in use.
 
-## 2. Xác định phạm vi và mục tiêu timeout
+## 2. Defining Timeout Scope and Targets
 
-### Phân cấp timeout
+### Hierarchical Timeouts
 
-Không nên chỉ có một timeout duy nhất cho cả pipeline. Hãy phân cấp theo ranh giới công việc:
+Never rely on one global timeout for the entire pipeline. Layer timeouts along work boundaries:
 
-| Cấp | Ví dụ | Mục tiêu |
+| Level | Example | Objective |
 |---|---|---|
-| Kết nối | Kết nối database, registry hoặc API | Tránh chờ kết nối vô hạn |
-| Request | Gọi API hoặc nhà cung cấp | Giới hạn thời gian chờ phản hồi |
-| Hoạt động | Build, test, migration hoặc upload | Giới hạn một thao tác cụ thể |
-| Job | Một job trên runner | Thu hồi runner bị treo |
-| Stage | Một nhóm job có quan hệ | Ngăn một giai đoạn chặn toàn workflow |
-| Workflow | Toàn bộ pipeline | Bảo đảm thời gian kết thúc tổng thể |
-| Cleanup | Thu hồi container, schema hoặc môi trường | Giới hạn thời gian dọn nhưng vẫn ghi nhận phần còn sót |
+| Connection | Connecting to database, registry, or API | Avoid hanging indefinitely on connects |
+| Request | Calling an API or external provider | Bound response wait times |
+| Activity | Build, test, migration, or upload | Bound a specific operation |
+| Job | Single job on a runner | Reclaim hung runners |
+| Stage | Group of related jobs | Prevent one stage from blocking the workflow |
+| Workflow | Entire pipeline | Guarantee overall completion bound |
+| Cleanup | Reclaiming containers, schemas, or environments | Bound cleanup while logging leftovers |
 
-Timeout ở cấp thấp nên ngắn hơn hoặc được tính trong ngân sách của cấp cao hơn. Nếu request có timeout 10 phút nhưng job chỉ còn 2 phút, cần có quy tắc rõ để request không bị cắt đột ngột mà không lưu kết quả.
+Lower-level timeouts should be shorter than or fit within higher-level budgets. If a request allows 10 minutes while the job has only 2 minutes left, clear rules are needed so the request is not abruptly severed without saving results.
 
-### Chọn timeout theo mục tiêu và dữ liệu lịch sử
+### Choosing Timeouts from Targets and Historical Data
 
-Timeout nên dựa trên:
+Base timeouts on:
 
-- Thời gian chạy bình thường và phân vị p95/p99.
-- Mức biến động giữa các runner và môi trường.
-- Thời gian khởi tạo, tải dependency và setup.
-- Kích thước dataset và số lượng test.
-- Độ trễ của dịch vụ phụ thuộc.
-- Thời gian cần để hoàn thành thao tác an toàn.
-- Ngân sách thời gian của stage và workflow.
-- Hậu quả nếu thao tác bị ngắt ở từng thời điểm.
+- Normal runtimes and p95/p99 percentiles.
+- Variance across runners and environments.
+- Initialization, dependency download, and setup times.
+- Dataset size and test count.
+- Dependent service latency.
+- Time needed to complete an operation safely.
+- Stage and workflow time budgets.
+- Consequences of interrupting work at each phase.
 
-Không đặt timeout quá sát p50 vì một biến động nhỏ có thể gây hủy giả. Cũng không đặt quá dài chỉ để che giấu tác vụ treo. Theo dõi timeout rate và thời gian thực tế để điều chỉnh.
+Avoid setting timeouts too tight around p50 where normal jitter triggers false cancellations. Also avoid inflating timeouts merely to mask hung jobs. Track timeout rates and actual runtimes to tune limits.
 
-### Phân biệt thời gian thực thi với thời gian chờ
+### Separating Execution Time from Wait Time
 
-Một bước có thể tiêu tốn thời gian ở nhiều giai đoạn:
+A step spends time across several phases:
 
-- Chờ runner.
-- Provision môi trường.
-- Tải image hoặc dependency.
-- Chạy lệnh.
-- Chờ job bất đồng bộ.
-- Thu thập artifact.
+- Waiting for a runner.
+- Provisioning the environment.
+- Pulling images or dependencies.
+- Executing commands.
+- Waiting on asynchronous jobs.
+- Collecting artifacts.
 - Cleanup.
 
-Nếu chỉ đo thời gian lệnh, nhóm có thể bỏ qua thời gian chờ runner hoặc provisioning. Mỗi ranh giới cần timestamp để xác định nơi ngân sách bị tiêu thụ.
+Measuring command runtime alone hides runner queue wait or provisioning time. Timestamp every boundary to pinpoint where budget is spent.
 
-### Định nghĩa hành vi khi quá hạn
+### Defining Expiration Behavior
 
-Với mỗi timeout, xác định:
+For every timeout, specify:
 
-1. Tín hiệu hoặc bộ đếm nào xác định quá hạn?
-2. Tác vụ đang ở trạng thái nào?
-3. Có thể dừng mềm hay phải dừng cưỡng bức?
-4. Có cần hoàn tất transaction, rollback hoặc lưu checkpoint không?
-5. Cần giữ lại bằng chứng nào?
-6. Cleanup nào được phép chạy?
-7. Nếu cleanup cũng timeout, ai hoặc tiến trình nào xử lý phần còn lại?
-8. Pipeline kết thúc với trạng thái nào?
+1. Which signal or timer detects expiration?
+2. What state is the task currently in?
+3. Can it stop gracefully or must it be force-killed?
+4. Must open transactions commit, roll back, or save checkpoints?
+5. Which evidence must be preserved?
+6. Which cleanup steps are permitted to run?
+7. If cleanup itself times out, who or what handles leftovers?
+8. What terminal status does the pipeline report?
 
-Không để mỗi script tự xử lý timeout theo cách riêng mà không có quy ước chung.
+Never let individual scripts handle timeouts ad hoc without shared conventions.
 
-## 3. Thiết kế timeout theo loại công việc
+## 3. Designing Timeouts by Workload Type
 
-### Timeout cho kết nối và request
+### Connection and Request Timeouts
 
-Đối với kết nối mạng, nên phân biệt:
+For network calls, distinguish:
 
-- **Connect timeout:** thời gian tối đa để thiết lập kết nối.
-- **Read timeout:** thời gian tối đa chờ dữ liệu phản hồi.
-- **Write timeout:** thời gian tối đa gửi dữ liệu.
-- **Overall deadline:** giới hạn tổng thời gian của cả thao tác, bao gồm retry và các lần gọi phụ.
+- **Connect timeout:** max time to establish a connection.
+- **Read timeout:** max time waiting for response bytes.
+- **Write timeout:** max time sending request bytes.
+- **Overall deadline:** total end-to-end budget including retries and sub-calls.
 
-Một request có thể có read timeout ngắn nhưng nhiều lần retry khiến tổng thời gian vượt ngân sách. Vì vậy, cần có deadline tổng và truyền deadline hoặc thời gian còn lại đến các dịch vụ con khi có thể.
+A request with a short read timeout can still blow the budget across multiple retries. Enforce an overall deadline and propagate deadlines or remaining time budgets downstream whenever possible.
 
-### Timeout cho test và test suite
+### Test and Test Suite Timeouts
 
-Timeout của test cần phản ánh mục tiêu kiểm tra. Một unit test thường có giới hạn ngắn; một E2E đi qua nhiều dịch vụ cần thời gian lớn hơn nhưng phải có giới hạn.
+Test timeouts must reflect verification goals. Unit tests need short bounds; multi-service E2E tests need larger yet still bounded limits.
 
-Nên quy định:
+Define:
 
-- Timeout mặc định theo cấp test.
-- Timeout riêng cho test có lý do.
-- Timeout cho từng bước bất đồng bộ.
-- Timeout tổng cho suite.
-- Thông tin trạng thái cuối khi hết hạn.
-- Quy tắc retry và cách lưu kết quả lần đầu.
+- Default timeouts per test layer.
+- Explicit per-test overrides with rationale.
+- Timeouts for individual asynchronous awaits.
+- Overall suite timeout.
+- Terminal status details on expiration.
+- Retry rules and preservation of first-attempt results.
 
-Không tăng timeout của toàn suite để xử lý một test chậm. Tìm nguyên nhân ở test hoặc phụ thuộc cụ thể trước.
+Never raise the whole suite timeout just to accommodate one sluggish test. Investigate the specific test or dependency first.
 
-### Timeout cho migration và triển khai
+### Migration and Deployment Timeouts
 
-Migration hoặc deploy có thể thay đổi trạng thái lâu dài. Khi đặt timeout, cần tính đến:
+Migrations and deployments mutate long-lived state. When sizing timeouts, account for:
 
-- Thời gian khóa hoặc chờ lock.
-- Kích thước dữ liệu và thời gian backfill.
-- Tính tương thích giữa phiên bản cũ và mới.
-- Khả năng tiếp tục từ checkpoint.
-- Khả năng rollback hoặc chạy bước bù.
-- Trạng thái khi tiến trình bị dừng giữa chừng.
+- Lock acquisition or wait times.
+- Data volume and backfill duration.
+- Compatibility between old and new versions.
+- Resumability from checkpoints.
+- Rollback or compensating step capability.
+- Mid-flight interruption state.
 
-Không giả định rằng timeout có nghĩa migration đã rollback. Có thể một phần thay đổi đã commit hoặc tác vụ bên ngoài đã hoàn tất. Cần kiểm tra trạng thái thực tế trước khi chạy lại.
+Never assume a timeout means a migration rolled back. Partial changes may have committed or external tasks may have completed. Inspect actual state before re-running.
 
-### Timeout cho cleanup
+### Cleanup Timeouts
 
-Cleanup cũng phải có ngân sách. Nếu cleanup không có timeout, runner có thể tiếp tục bị giữ sau khi test đã kết thúc. Nếu timeout quá ngắn, tài nguyên có thể bị bỏ lại mà không được ghi nhận.
+Cleanup needs a budget too. Without a timeout, cleanup can lock up runners long after tests finish. Too short a timeout abandons resources untracked.
 
-Khi cleanup hết hạn:
+When cleanup expires:
 
-- Lưu danh sách tài nguyên còn tồn tại.
-- Ghi nguyên nhân và bước cleanup cuối cùng.
-- Đánh dấu run cần dọn tiếp.
-- Chuyển phần việc còn lại cho janitor hoặc quy trình vận hành.
-- Không báo môi trường sạch nếu chưa xác minh.
+- Record remaining resources.
+- Log the cause and last executed cleanup step.
+- Flag the run as needing follow-up cleanup.
+- Hand leftovers off to a janitor or operational workflow.
+- Never report the environment clean without verification.
 
-## 4. Truyền và xử lý tín hiệu hủy
+## 4. Propagating and Handling Cancellation Signals
 
-### Hủy theo tầng
+### Cascading Cancellation
 
-Một workflow thường có cây công việc: workflow chứa stage, stage chứa job, job khởi chạy process và process tạo tiến trình con hoặc container. Tín hiệu hủy cần được truyền xuống các tầng liên quan.
+A workflow forms a work tree: workflow spawns stages, stages spawn jobs, jobs launch processes, and processes spawn child processes or containers. Cancellation must cascade down relevant layers.
 
 ~~~mermaid
 flowchart TD
-    A["Hủy workflow"] --> B["Hủy các stage chưa hoàn tất"]
-    B --> C["Hủy job đang chạy"]
-    C --> D["Gửi tín hiệu dừng đến process"]
-    D --> E["Dừng task con và container"]
-    E --> F["Chờ kết thúc trong grace period"]
-    F --> G{"Đã dừng?"}
-    G -->|Có| H["Chạy cleanup và lưu bằng chứng"]
-    G -->|Không| I["Kết thúc cưỡng bức theo chính sách"]
-    I --> J["Ghi tài nguyên còn sót và giao janitor"]
+    A["Cancel workflow"] --> B["Cancel incomplete stages"]
+    B --> C["Cancel running jobs"]
+    C --> D["Send stop signal to processes"]
+    D --> E["Stop child tasks and containers"]
+    E --> F["Wait within grace period"]
+    F --> G{"Stopped?"}
+    G -->|Yes| H["Run cleanup and preserve evidence"]
+    G -->|No| I["Force-terminate per policy"]
+    I --> J["Log leftover resources and hand off to janitor"]
 ~~~
 
-Sơ đồ là mô hình khái quát. Nền tảng CI có thể dùng cơ chế hủy khác nhau, vì vậy cần kiểm tra cách runner truyền tín hiệu đến process con và container thực tế.
+This diagram shows a general model. CI platforms vary in cancellation mechanics, so verify how your runner actually forwards signals to child processes and containers.
 
-### Hủy mềm và hủy cưỡng bức
+### Graceful vs. Forced Cancellation
 
-Hủy mềm yêu cầu tác vụ dừng tại điểm an toàn. Tác vụ có thể:
+Graceful cancellation requests tasks to stop at a safe boundary. Tasks can:
 
-- Ngừng nhận công việc mới.
-- Hoàn tất hoặc rollback phần đang xử lý nếu có thể.
-- Flush log và trạng thái cần thiết.
-- Đóng kết nối.
-- Thu hồi lock hoặc lease.
-- Ghi trạng thái cancelled.
+- Stop accepting new work.
+- Finish or roll back in-flight work if feasible.
+- Flush logs and necessary state.
+- Close connections cleanly.
+- Release locks or leases.
+- Record a `cancelled` status.
 
-Hủy cưỡng bức kết thúc process khi thời gian chờ dừng mềm đã hết hoặc tác vụ không phản hồi. Đây là biện pháp cuối cùng vì có thể để lại trạng thái dở dang. Sau hủy cưỡng bức, cần kiểm tra tài nguyên và trạng thái nghiệp vụ trước khi tiếp tục.
+Forced cancellation terminates processes once the grace period expires or tasks stop responding. It is a last resort because it risks leaving partial state. After forced termination, inspect resources and business state before continuing.
 
-### Grace period
+### Grace Periods
 
-Grace period là khoảng thời gian dành cho tác vụ thực hiện shutdown an toàn sau khi nhận tín hiệu hủy. Khoảng này cần đủ cho các bước cần thiết nhưng không dài đến mức vô hiệu hóa timeout tổng.
+A grace period gives tasks time to shut down safely after receiving cancellation. Size it to cover essential shutdown steps without nullifying the overall timeout.
 
-Quy định rõ:
+Specify clearly:
 
-- Tác vụ nào được hoàn tất trong grace period.
-- Công việc mới có bị ngừng tiếp nhận không.
-- Transaction đang mở được commit hay rollback.
-- Message đã nhận nhưng chưa xử lý được xử lý ra sao.
-- Log và artifact nào phải flush.
-- Hết grace period thì hành động nào được thực hiện.
+- Which operations may finish during the grace period.
+- Whether new work stops immediately.
+- Whether open transactions commit or roll back.
+- How received-but-unprocessed messages are handled.
+- Which logs and artifacts must flush.
+- What action triggers when the grace period expires.
 
-### Hủy các tiến trình con
+### Cancelling Child Processes
 
-Một lệnh build hoặc test có thể khởi chạy shell, browser, driver, server, worker và container. Chỉ kết thúc process cha chưa chắc đã dừng toàn bộ process con.
+A build or test command can spawn shells, browsers, drivers, servers, workers, and containers. Killing only the parent process does not guarantee child processes exit.
 
-Cần kiểm tra:
+Verify:
 
-- Runner có quản lý process tree không?
-- Process con có nhận tín hiệu hủy không?
-- Container có được stop và remove không?
-- Browser hoặc driver có bị bỏ lại không?
-- Background service có PID hoặc handle để dừng không?
-- Có cơ chế xác minh process đã kết thúc không?
+- Does the runner track process trees?
+- Do child processes receive the cancellation signal?
+- Are spawned containers stopped and removed?
+- Are browsers or drivers left orphaned?
+- Do background services expose PIDs or handles to terminate?
+- Is there verification that processes actually exited?
 
-Không dùng thao tác kill theo tên process rộng nếu có thể ảnh hưởng đến job khác trên cùng máy. Ưu tiên quản lý theo process group, job object, container ID hoặc định danh thuộc run.
+Avoid broad process-name kills that could disrupt unrelated jobs on the same host. Target by process group, job object, container ID, or run-scoped identifiers.
 
-### Hủy tác vụ bất đồng bộ
+### Cancelling Asynchronous Tasks
 
-Một job có thể đã được đưa vào queue khi runner nhận tín hiệu hủy. Việc dừng runner không tự động thu hồi message hoặc dừng worker. Cần xác định:
+A job may already be enqueued when a runner receives cancellation. Stopping the runner does not automatically recall queued messages or stop remote workers. Determine:
 
-- Có thể hủy job bằng job ID không?
-- Nếu message đã được nhận, worker có kiểm tra cancellation token không?
-- Tác vụ có idempotent khi bị gửi lại không?
-- Có cần đánh dấu trạng thái cancelled trong nguồn có thẩm quyền không?
-- Tác dụng phụ đã xảy ra có cần bù hoặc đối soát không?
-- Nếu không thể hủy, có thể để tác vụ hoàn tất và chỉ dọn sau không?
+- Can the job be cancelled by job ID?
+- Once consumed, do workers check cancellation tokens?
+- Is the task idempotent if re-dispatched?
+- Must `cancelled` status be recorded in the authoritative store?
+- Do committed side effects need compensation or reconciliation?
+- If unstoppable, can the task finish and get cleaned up afterward?
 
-Hủy một request không có nghĩa tác dụng phụ đã được đảo ngược. Ví dụ, request thanh toán timeout có thể đã được nhà cung cấp xử lý. Phải truy vấn hoặc đối soát trạng thái trước khi thử lại hay cleanup dữ liệu liên quan.
+Cancelling a request does not undo side effects. A timed-out payment request may still succeed at the provider. Query or reconcile state before retrying or cleaning up related records.
 
-## 5. Thiết kế shutdown an toàn cho các loại công việc
+## 5. Designing Safe Shutdown Across Workload Types
 
-### Build và test
+### Builds and Tests
 
-Khi build hoặc test bị hủy:
+When builds or tests cancel:
 
-- Ngừng nhận test hoặc task mới.
-- Lưu kết quả test đã hoàn tất.
-- Ghi rõ test đang chạy bị cancelled.
-- Thu thập log và artifact hữu ích.
-- Dừng process con, browser và container.
-- Cleanup dữ liệu theo run ID.
-- Không đánh dấu suite là pass nếu một phần bị hủy.
+- Stop dispatching new tests or tasks.
+- Save results of completed tests.
+- Mark in-flight tests explicitly as cancelled.
+- Collect useful logs and artifacts.
+- Terminate child processes, browsers, and containers.
+- Clean up data scoped by run ID.
+- Never mark a partially cancelled suite as passed.
 
-Trạng thái cancelled cần khác passed, failed và skipped. Báo cáo phải nêu rõ phạm vi nào chưa được thực thi.
+Keep `cancelled` distinct from `passed`, `failed`, and `skipped`. Reports must state clearly which scope never executed.
 
-### Migration database
+### Database Migrations
 
-Khi migration bị timeout hoặc hủy:
+When a migration times out or cancels:
 
-1. Ngăn bắt đầu migration mới trên cùng phạm vi.
-2. Kiểm tra migration đang ở bước nào.
-3. Xác minh transaction hoặc lock còn tồn tại không.
-4. Kiểm tra schema và dữ liệu thực tế.
-5. Chọn tiếp tục, rollback hoặc chạy bước phục hồi theo thiết kế.
-6. Ghi lại version migration và checkpoint.
-7. Chỉ giải phóng môi trường khi trạng thái đã rõ.
+1. Block starting new migrations on the same scope.
+2. Inspect which step the migration reached.
+3. Check for active transactions or lingering locks.
+4. Inspect actual schema and data state.
+5. Resume, roll back, or run recovery steps per design.
+6. Record the migration version and checkpoint.
+7. Release the environment only once state is clear.
 
-Migration dài nên được thiết kế theo bước có thể tiếp tục hoặc có chiến lược expand-and-contract khi phù hợp. Không xóa database test ngay nếu cần bằng chứng để xác định migration đã áp dụng một phần.
+Long migrations should support resumable steps or expand-and-contract patterns where appropriate. Never wipe test databases immediately if evidence is needed to diagnose partial migration state.
 
-### Triển khai và môi trường tạm
+### Deployments and Ephemeral Environments
 
-Khi deploy bị hủy:
+When a deployment cancels:
 
-- Ngừng các bước chưa bắt đầu.
-- Xác định phiên bản nào đang phục vụ.
-- Kiểm tra tài nguyên đã tạo hoặc thay đổi.
-- Hoàn tất bước chuyển trạng thái an toàn hoặc rollback theo runbook.
-- Không xóa tài nguyên đang được traffic sử dụng.
-- Ghi lại trạng thái release và các bước chưa hoàn tất.
-- Chỉ cleanup preview environment sau khi xác nhận không còn phụ thuộc.
+- Halt steps that have not started.
+- Identify which version is currently serving traffic.
+- Inspect created or modified resources.
+- Complete a safe state transition or roll back per runbook.
+- Never delete resources actively serving traffic.
+- Log release status and incomplete steps.
+- Clean up preview environments only after confirming zero active dependencies.
 
-Một lệnh deploy bị hủy không bảo đảm môi trường quay về phiên bản trước. Cần kiểm tra health, routing, database compatibility và trạng thái rollout.
+Cancelling a deploy command does not guarantee the environment reverted cleanly. Verify health, routing, database compatibility, and rollout state.
 
-### Performance và resilience test
+### Performance and Resilience Tests
 
-Các bài tải hoặc fault injection có thể gây tác động kéo dài. Khi bị hủy:
+Load or fault-injection tests can leave lasting impacts. When cancelled:
 
-- Dừng phát sinh tải mới.
-- Dừng injector và tác nhân tạo lỗi.
-- Chờ request đang xử lý kết thúc trong giới hạn.
-- Khôi phục cấu hình hoặc dependency đã thay đổi.
-- Xác minh hệ thống trở lại baseline.
-- Thu thập metric và trace trước khi reset.
-- Dọn dữ liệu và tài nguyên test sau khi an toàn.
+- Halt new load generation.
+- Stop fault injectors and chaos agents.
+- Allow in-flight requests to drain within bounds.
+- Restore altered configs or dependencies.
+- Verify the system returns to baseline.
+- Collect metrics and traces before resetting.
+- Clean up test data and resources once safe.
 
-Nếu không thể xác minh hệ thống đã trở lại trạng thái bình thường, không tự động bắt đầu test tiếp theo trên cùng môi trường.
+If you cannot confirm the system returned to normal, do not automatically start the next test on that environment.
 
-## 6. Thiết kế cleanup đáng tin cậy
+## 6. Designing Reliable Cleanup
 
-### Ghi nhận tài nguyên ngay khi tạo
+### Registering Resources Upon Creation
 
-Cleanup chỉ có thể thu hồi chính xác khi biết tài nguyên nào thuộc lần chạy. Ngay sau khi tạo tài nguyên, ghi nhận:
+Cleanup can only reclaim resources accurately when it knows what belongs to the run. Immediately upon creating a resource, record:
 
-- Run ID và job ID.
-- Loại tài nguyên và ID của nó.
-- Môi trường và namespace.
-- Chủ sở hữu hoặc suite tạo.
-- Thời điểm tạo và thời điểm hết hạn.
-- Trạng thái hiện tại.
-- Quan hệ phụ thuộc nếu cần.
+- Run ID and job ID.
+- Resource type and identifier.
+- Environment and namespace.
+- Creating owner or suite.
+- Creation and expiration timestamps.
+- Current state.
+- Dependency relationships, if needed.
 
-Có thể lưu registry tài nguyên ở nơi runner và janitor có thể truy cập theo quyền được cấp. Registry không nên chứa secret hoặc payload nhạy cảm.
+Store resource registries where both runners and janitors have authorized access. Keep secrets and sensitive payloads out of registries.
 
-### Cleanup theo thứ tự phụ thuộc
+### Dependency-Ordered Cleanup
 
-Tài nguyên được tạo theo quan hệ cha-con thường cần được dọn theo thứ tự ngược hoặc theo quy tắc riêng. Ví dụ:
+Resources with parent-child links generally require reverse-order or rule-based cleanup, such as:
 
-- Dừng worker trước khi xóa queue namespace.
-- Hủy job hoặc xác minh job đã kết thúc trước khi xóa dữ liệu đầu vào.
-- Thu hồi token và phiên trước khi xóa tài khoản.
-- Xóa file hoặc object trước khi xóa metadata tham chiếu nếu hợp đồng yêu cầu.
-- Xóa bản ghi con trước bản ghi cha khi không có cascade an toàn.
+- Stopping workers before deleting queue namespaces.
+- Cancelling jobs or confirming completion before deleting input data.
+- Revoking tokens and sessions before deleting accounts.
+- Deleting files or objects before deleting referencing metadata if required by contract.
+- Deleting child records before parent records when safe cascades are absent.
 
-Thứ tự thực tế phải dựa trên kiến trúc. Không áp dụng một thứ tự chung nếu hệ thống có audit, retention hoặc tác dụng phụ không thể đảo ngược.
+Follow your actual architecture rather than a generic order when audit, retention, or irreversible side effects apply.
 
-### Cleanup phải idempotent
+### Cleanup Must Be Idempotent
 
-Một cleanup idempotent có thể chạy nhiều lần mà vẫn đưa tài nguyên về trạng thái mục tiêu. Điều này quan trọng khi:
+Idempotent cleanup can run multiple times and converge on the intended state. This matters when:
 
-- Runner bị ngắt giữa cleanup.
-- Một API xóa timeout nhưng yêu cầu có thể đã thành công.
-- Janitor chạy lại tài nguyên cũ.
-- Nhiều bước teardown cùng phát hiện một tài nguyên.
+- A runner interrupts mid-cleanup.
+- A delete API times out even though deletion succeeded.
+- A janitor sweeps older resources.
+- Multiple teardown hooks detect the same resource.
 
-Trước khi xóa, kiểm tra quyền sở hữu và phạm vi. Nếu tài nguyên đã không tồn tại, ghi nhận kết quả phù hợp thay vì coi đó là lỗi nghiêm trọng. Nếu tài nguyên thuộc run khác, dừng và báo lỗi.
+Verify ownership and scope before deleting. If a resource is already gone, handle gracefully instead of throwing a critical error. If it belongs to another run, halt and raise an error.
 
-### Tách cleanup bắt buộc và cleanup best-effort
+### Separating Mandatory vs. Best-Effort Cleanup
 
-Một số bước cleanup là bắt buộc để bảo đảm an toàn, ví dụ thu hồi credential tạm hoặc dừng load generator. Một số bước có thể best-effort, ví dụ xóa screenshot tạm đã hết hạn.
+Some cleanup steps are mandatory for safety—revoking temporary credentials or stopping load generators. Others are best-effort—deleting expired temporary screenshots.
 
-Phân loại rõ:
+Classify clearly:
 
-- **Bắt buộc:** nếu thất bại, run phải báo cleanup failure và có thể cần chặn tái sử dụng môi trường.
-- **Best-effort:** có thể giao janitor xử lý sau nếu có TTL và không gây rủi ro tức thời.
-- **Giữ lại có chủ đích:** artifact hoặc dữ liệu cần cho điều tra, theo retention.
-- **Không thể tự xóa:** tài nguyên nhà cung cấp cần quy trình hoặc thời gian tự hết hạn.
+- **Mandatory:** failures must surface as `cleanup failed` and may block environment reuse.
+- **Best-effort:** can defer to a janitor if governed by TTL and posing no immediate risk.
+- **Intentionally retained:** artifacts or data preserved for investigation per retention policy.
+- **Non-deletable:** provider resources governed by process or natural expiration.
 
-Không gộp mọi lỗi cleanup thành cảnh báo không quan trọng. Một credential chưa thu hồi hoặc load generator còn chạy có thể gây hậu quả lớn hơn file tạm chưa xóa.
+Never lump all cleanup failures into ignorable warnings. An unrevoked credential or runaway load generator carries far higher risk than a leftover temp file.
 
-### Cleanup khi setup chỉ hoàn thành một phần
+### Cleanup After Partial Setup
 
-Setup có thể tạo tenant thành công nhưng thất bại khi tạo user hoặc queue. Registry cần được cập nhật từng bước để cleanup biết những tài nguyên nào đã tồn tại.
+Setup might create a tenant successfully yet fail creating a user or queue. Update the registry incrementally so cleanup knows what already exists.
 
-Mỗi thao tác setup nên:
+Each setup step should:
 
-1. Tạo một tài nguyên.
-2. Ghi ID và trạng thái vào registry.
-3. Xác minh tài nguyên có thể truy cập.
-4. Tiếp tục tạo phụ thuộc tiếp theo.
+1. Create one resource.
+2. Record its ID and state in the registry.
+3. Verify the resource is reachable.
+4. Proceed to the next dependency.
 
-Nếu ghi registry thất bại sau khi tài nguyên đã được tạo, cần có cách tìm và đối soát tài nguyên mồ côi, ví dụ marker ownership và TTL.
+If registry writes fail after creation, rely on ownership markers and TTLs to locate and reconcile orphaned resources.
 
-## 7. Bảo đảm cleanup khi runner hoặc workflow bị gián đoạn
+## 7. Guaranteeing Cleanup When Runners or Workflows Crash
 
-### Không phụ thuộc duy nhất vào finally hoặc teardown
+### Never Rely Solely on `finally` or Teardown Hooks
 
-Khối finally, hook teardown hoặc bước always hữu ích khi tiến trình có cơ hội kết thúc bình thường. Tuy nhiên, chúng có thể không chạy khi:
+`finally` blocks, teardown hooks, and `always` steps help when processes exit normally. However, they fail to run when:
 
-- Máy runner bị mất điện hoặc bị thu hồi.
-- Container bị kill cưỡng bức.
-- Workflow bị hủy ở cấp nền tảng.
-- Process bị crash hoặc hết bộ nhớ.
-- Mất kết nối trước khi gửi lệnh cleanup.
-- Nền tảng CI dừng job vượt giới hạn.
+- A runner loses power or gets preempted.
+- A container is force-killed.
+- The workflow is cancelled at the platform layer.
+- A process crashes or hits OOM.
+- Connectivity drops before cleanup commands send.
+- The CI platform terminates a job exceeding hard limits.
 
-Do đó, cần kết hợp cleanup tại chỗ với cơ chế độc lập như TTL, janitor, lease và registry tài nguyên.
+Combine in-line cleanup with independent safeguards: TTLs, janitors, leases, and resource registries.
 
-### Lease và heartbeat
+### Leases and Heartbeats
 
-Lease là quyền sử dụng tài nguyên có thời hạn. Một run có thể gia hạn lease khi còn hoạt động. Nếu heartbeat ngừng và lease hết hạn, janitor có thể xem tài nguyên là ứng viên cleanup sau khi kiểm tra ownership và trạng thái.
+A lease grants time-bounded resource ownership. An active run renews its lease via heartbeats. If heartbeats cease and the lease expires, a janitor marks the resource eligible for cleanup after checking ownership and state.
 
-Cần xác định:
+Specify:
 
-- Thời hạn lease và khoảng heartbeat.
-- Cách gia hạn và xử lý lỗi gia hạn.
-- Cách phân biệt run chậm với run đã chết.
-- Điều kiện an toàn trước khi thu hồi tài nguyên.
-- Cách tránh janitor xóa tài nguyên đang được run hợp lệ sử dụng.
+- Lease duration and heartbeat interval.
+- Renewal logic and renewal failure handling.
+- How slow runs are distinguished from dead runs.
+- Safety preconditions before reclaiming resources.
+- Safeguards preventing janitors from deleting resources used by valid active runs.
 
-Không dựa chỉ vào việc heartbeat vắng mặt trong một khoảng ngắn để xóa tài nguyên quan trọng. Dùng lease, run status và xác minh trạng thái kết hợp.
+Never delete critical resources based purely on a brief heartbeat gap. Combine leases, run statuses, and live state verification.
 
-### Janitor hoặc sweeper
+### Janitors or Sweepers
 
-Một tiến trình độc lập có thể quét tài nguyên quá hạn hoặc thuộc run đã kết thúc. Janitor nên:
+An independent process scans expired resources or resources tied to finished runs. A janitor should:
 
-- Chỉ xử lý tài nguyên có marker và registry hợp lệ.
-- Kiểm tra môi trường và owner.
-- Xác minh run không còn hoạt động hoặc lease đã hết.
-- Áp dụng thứ tự cleanup.
-- Retry lỗi tạm thời với giới hạn.
-- Ghi audit và kết quả.
-- Đưa trường hợp không rõ quyền sở hữu vào hàng đợi điều tra.
-- Không xóa dữ liệu cần giữ theo retention.
+- Touch only resources bearing valid ownership markers and registry entries.
+- Verify environment and owner.
+- Confirm the run is inactive or its lease expired.
+- Follow dependency-ordered cleanup.
+- Retry transient errors with bounded limits.
+- Emit audit logs and outcomes.
+- Route ambiguous-ownership cases to an investigation queue.
+- Respect retention locks on preserved evidence.
 
-Janitor cần được kiểm thử riêng vì lỗi của nó có thể xóa tài nguyên ngoài phạm vi.
+Test the janitor independently—a bug here can wipe out active or out-of-scope resources.
 
-### TTL như lớp bảo vệ cuối
+### TTL as a Last Line of Defense
 
-Mọi tài nguyên tạm nên có thời hạn tối đa phù hợp. TTL giúp tránh tài nguyên tồn tại vô hạn khi runner biến mất. Tuy nhiên, TTL không thay thế cleanup ngay sau khi kết thúc và không nên xóa tài nguyên đang được một run hợp lệ sử dụng.
+Every temporary resource should carry an appropriate maximum TTL. TTL prevents orphaned resources from living forever if runners vanish. Yet TTL never replaces immediate post-run cleanup and must not purge resources held by valid running jobs.
 
-Cần phân biệt thời điểm hết hiệu lực với thời điểm xóa vật lý. Với artifact phục vụ điều tra, retention có thể dài hơn TTL của môi trường test nhưng vẫn phải có giới hạn.
+Distinguish logical expiration from physical deletion. Investigation artifacts may carry retention periods exceeding the test environment TTL while still remaining bounded.
 
-## 8. Xử lý retry, chạy lại và hủy đồng thời
+## 8. Handling Retries, Reruns, and Concurrent Cancellation
 
-### Retry sau timeout
+### Retrying After Timeouts
 
-Trước khi retry, cần xác định thao tác trước có thể đã hoàn tất hay chưa. Đây là điều đặc biệt quan trọng với:
+Before retrying, check whether the prior attempt might have succeeded. This is vital for:
 
-- Tạo đơn hoặc giao dịch.
-- Gửi email hoặc webhook.
-- Tạo môi trường cloud.
-- Áp dụng migration.
-- Phát message hoặc tạo job.
-- Thay đổi routing hoặc deploy.
+- Creating orders or financial transactions.
+- Sending emails or webhooks.
+- Provisioning cloud environments.
+- Applying migrations.
+- Publishing messages or spawning jobs.
+- Modifying routing or deployments.
 
-Dùng idempotency key, operation ID hoặc truy vấn trạng thái để tránh lặp tác dụng phụ. Nếu không thể xác định kết quả, chuyển sang trạng thái cần đối soát thay vì retry mù.
+Use idempotency keys, operation IDs, or state queries to prevent duplicate side effects. When outcomes are indeterminable, transition to reconciliation instead of blind retries.
 
-### Retry cleanup
+### Retrying Cleanup
 
-Cleanup có thể được retry nếu thao tác có tính idempotent và vẫn nằm trong phạm vi được phép. Cần:
+Cleanup can retry when operations are idempotent and within authorized scope. Ensure:
 
-- Giới hạn số lần và khoảng chờ.
-- Lưu kết quả từng lần.
-- Phân biệt lỗi tạm thời với lỗi quyền hoặc tài nguyên không tồn tại.
-- Không retry vô hạn.
-- Đưa tài nguyên chưa dọn vào registry hoặc hàng đợi xử lý.
-- Có cảnh báo khi vượt thời hạn cleanup.
+- Bounded retry counts and backoff intervals.
+- Recorded outcomes per attempt.
+- Distinction between transient failures and permission or not-found errors.
+- No infinite retries.
+- Unreclaimed resources logged back into the registry or follow-up queue.
+- Alerts triggered when cleanup deadlines breach.
 
-### Hủy trùng hoặc hủy đồng thời
+### Duplicate or Concurrent Cancellation
 
-Người dùng có thể nhấn Cancel đồng thời với timeout hoặc một stage thất bại. Hệ thống cần xử lý các tín hiệu lặp mà không chạy cleanup xung đột.
+A user may click Cancel right as a timeout fires or a stage fails. Handle duplicate signals without triggering conflicting cleanups.
 
-Quy định:
+Enforce:
 
-- Một trạng thái kết thúc có thẩm quyền cho run.
-- Chuyển trạng thái có tính nguyên tử hoặc kiểm soát đồng thời.
-- Cleanup chỉ có một owner hoặc dùng lease/lock phù hợp.
-- Các yêu cầu hủy lặp được xem là idempotent.
-- Lý do hủy đầu tiên và các tín hiệu tiếp theo được ghi lại.
-- Không chuyển một run đã hoàn tất thành cancelled nếu trạng thái hoàn tất đã được xác nhận.
+- One authoritative terminal state for the run.
+- Atomic state transitions or concurrency locks.
+- Single cleanup owner via leases or locks.
+- Idempotent handling of repeated cancel signals.
+- Logging of the initial cancel reason alongside subsequent signals.
+- Never flipping a confirmed completed run to `cancelled`.
 
-### Phân biệt cancelled, timed out và failed
+### Distinguishing `cancelled`, `timed out`, and `failed`
 
-Các trạng thái này mang ý nghĩa khác nhau:
+These states carry distinct meanings:
 
-| Trạng thái | Ý nghĩa | Hành động tiếp theo |
+| Status | Meaning | Next Action |
 |---|---|---|
-| Passed | Các bước bắt buộc hoàn tất và đạt | Lưu bằng chứng, cleanup |
-| Failed | Có bước thực thi vi phạm tiêu chí hoặc lỗi không xử lý được | Lưu lỗi, cleanup và điều tra |
-| Timed out | Một deadline hết hạn trước khi đạt trạng thái cuối | Gửi hủy, xác minh trạng thái, cleanup |
-| Cancelled | Có yêu cầu dừng chủ động hoặc do workflow | Dừng công việc và cleanup |
-| Cleanup failed | Công việc chính đã kết thúc nhưng thu hồi tài nguyên không hoàn tất | Giao janitor, cảnh báo và giữ trạng thái |
-| Incomplete/Unknown | Không xác định được kết quả do runner hoặc hệ thống mất liên lạc | Đối soát trước khi retry hoặc xóa |
+| Passed | Mandatory steps completed and met criteria | Store evidence, clean up |
+| Failed | Execution step violated criteria or hit unhandled error | Preserve error, clean up, and investigate |
+| Timed out | A deadline expired before terminal state | Send cancel, verify state, clean up |
+| Cancelled | Explicit user or workflow stop request | Halt work and clean up |
+| Cleanup failed | Primary work ended yet resource reclamation did not complete | Hand off to janitor, alert, retain state |
+| Incomplete/Unknown | Outcome indeterminable due to lost runner or system | Reconcile before retrying or deleting |
 
-Một run có thể có kết quả chính là timed out và kết quả teardown là cleanup failed. Không ghi đè nguyên nhân ban đầu bằng lỗi cleanup.
+A run can have a primary outcome of `timed out` alongside a teardown outcome of `cleanup failed`. Never overwrite the primary failure cause with a secondary cleanup error.
 
-## 9. Thiết kế trạng thái và báo cáo của pipeline
+## 9. Designing Pipeline States and Reporting
 
-### Dùng mô hình trạng thái rõ ràng
+### Using a Clear State Model
 
-Một workflow có thể theo dõi các trạng thái:
+A workflow can track states such as:
 
 - Queued.
 - Running.
@@ -491,201 +491,200 @@ Một workflow có thể theo dõi các trạng thái:
 - Cleanup failed.
 - Completed with retained artifacts.
 
-Không phải nền tảng nào cũng hỗ trợ đúng các trạng thái này. Có thể biểu diễn bằng trạng thái chính và trường kết quả cleanup riêng, miễn là báo cáo không làm mất thông tin.
+Not every CI platform exposes these exact labels natively. Represent them via a primary status plus a dedicated cleanup result field so reporting never drops information.
 
-### Báo cáo deadline và bước gây timeout
+### Reporting Deadlines and Timed-Out Steps
 
-Khi timeout, báo cáo nên có:
+On timeout, reports should capture:
 
-- Workflow, stage, job và step ID.
-- Deadline được cấu hình.
-- Thời điểm bắt đầu và thời điểm hết hạn.
-- Thời gian thực thi và thời gian chờ.
-- Trạng thái tác vụ cuối cùng quan sát được.
-- Tín hiệu hủy đã gửi và thời gian chờ grace period.
-- Process hoặc resource còn tồn tại.
-- Bằng chứng log/trace liên quan.
-- Trạng thái cleanup và hành động tiếp theo.
+- Workflow, stage, job, and step IDs.
+- Configured deadline.
+- Start and expiration timestamps.
+- Execution time vs. wait time.
+- Last observed task state.
+- Emitted cancel signals and grace period elapsed.
+- Surviving processes or resources.
+- Relevant log/trace evidence.
+- Cleanup status and next action.
 
-Không chỉ ghi “job timed out”. Người điều tra cần biết công việc đã bị kẹt ở đâu và tài nguyên nào còn hoạt động.
+Avoid merely printing "job timed out". Investigators need to see where execution stalled and which resources remain active.
 
-### Lưu bằng chứng trước khi cleanup
+### Saving Evidence Before Cleanup
 
-Cleanup có thể xóa dữ liệu cần để điều tra. Trước khi xóa, xác định artifact cần giữ:
+Cleanup can wipe data needed for debugging. Before deleting, capture required artifacts:
 
-- Log và trace trong khoảng thời gian liên quan.
-- Test report và kết quả từng test.
-- Seed, fixture ID và run metadata.
-- Screenshot/video nếu có ích.
-- Trạng thái migration hoặc deployment.
-- ID giao dịch hoặc message cần đối soát.
+- Logs and traces spanning the relevant window.
+- Test reports and per-test outcomes.
+- Seeds, fixture IDs, and run metadata.
+- Screenshots/videos when helpful.
+- Migration or deployment state.
+- Transaction or message IDs needing reconciliation.
 
-Artifact phải được khử dữ liệu nhạy cảm và lưu theo retention. Không giữ toàn bộ dữ liệu môi trường chỉ vì có thể cần điều tra.
+Scrub sensitive data from artifacts and govern them by retention. Never preserve entire environment dumps just in case.
 
-## 10. Kiểm thử chính sách timeout, hủy và cleanup
+## 10. Testing Timeout, Cancellation, and Cleanup Policies
 
-### Kiểm thử timeout
+### Testing Timeouts
 
-Tạo tình huống có thể kiểm soát:
+Simulate controlled scenarios:
 
-- Request không phản hồi.
-- Test vượt deadline.
-- Job bất đồng bộ không đạt trạng thái cuối.
-- Cleanup bị chậm.
-- Runner không nhận được heartbeat.
-- Migration chờ lock lâu hơn ngưỡng.
+- Unresponsive requests.
+- Tests exceeding deadlines.
+- Asynchronous jobs never reaching terminal state.
+- Slow cleanup execution.
+- Runners dropping heartbeats.
+- Migrations blocked on locks past threshold.
 
-Xác minh timeout được phát hiện đúng cấp, báo cáo có deadline và trạng thái cuối, hành động hủy được kích hoạt và không có retry mù.
+Verify timeouts trigger at the intended level, reports log deadlines and final states, cancellations fire properly, and blind retries do not occur.
 
-### Kiểm thử hủy mềm và hủy cưỡng bức
+### Testing Graceful and Forced Cancellation
 
-Xác minh:
+Verify:
 
-- Tín hiệu hủy được truyền đến process con.
-- Tác vụ ngừng nhận công việc mới.
-- Transaction hoặc message được xử lý theo quy tắc.
-- Grace period được áp dụng.
-- Process không phản hồi được kết thúc theo chính sách.
-- Không để lại container hoặc worker ngoài dự kiến.
-- Trạng thái run phản ánh đúng phần việc chưa hoàn tất.
+- Cancel signals propagate to child processes.
+- Tasks stop accepting new work.
+- Transactions or messages follow defined rules.
+- Grace periods are honored.
+- Unresponsive processes terminate per policy.
+- No orphaned containers or workers remain.
+- Run status accurately reflects unexecuted scope.
 
-Thử nghiệm cần chạy trong môi trường kiểm soát để không gây ảnh hưởng đến người dùng hoặc tài nguyên ngoài phạm vi.
+Run tests in controlled environments to prevent impacting external users or resources.
 
-### Kiểm thử cleanup và janitor
+### Testing Cleanup and Janitors
 
-Các tình huống nên gồm:
+Cover scenarios including:
 
-- Cleanup sau pass.
-- Cleanup sau fail.
-- Cleanup sau timeout.
-- Cleanup sau cancel.
-- Runner bị kill trước teardown.
-- Setup chỉ tạo được một phần.
-- API xóa timeout nhưng tài nguyên đã bị xóa.
-- Tài nguyên thuộc run khác.
-- Lease hết hạn trong khi run đang hoạt động.
-- Janitor gặp lỗi quyền hoặc phụ thuộc.
+- Cleanup after pass.
+- Cleanup after fail.
+- Cleanup after timeout.
+- Cleanup after cancel.
+- Runner killed prior to teardown.
+- Setup completes only partially.
+- Delete API times out after resource already vanished.
+- Resources belonging to another run.
+- Lease expires while a run is still active.
+- Janitor hits permission or dependency errors.
 
-Xác minh không xóa nhầm tài nguyên, có thể retry an toàn và mọi phần còn sót đều được ghi nhận.
+Verify zero cross-run deletions, safe retries, and complete tracking of leftovers.
 
-### Kiểm thử race condition
+### Testing Race Conditions
 
-Có thể xảy ra race giữa:
+Races can occur between:
 
-- Job hoàn tất và người dùng nhấn Cancel.
-- Timeout và phản hồi thành công đến cùng lúc.
-- Cleanup và worker đang xử lý.
-- Janitor và run đang gia hạn lease.
-- Retry và request ban đầu chưa xác định kết quả.
+- Job completion and user clicking Cancel.
+- Timeout firing simultaneously with a success response.
+- Cleanup running while a worker is still processing.
+- Janitor sweeping while an active run renews its lease.
+- Retry firing while original request state is uncertain.
 
-Cần xác định trạng thái có thẩm quyền và kiểm tra các chuyển trạng thái đồng thời. Chạy lại các tình huống với lịch sự kiện khác nhau để tìm lỗi cạnh tranh.
+Define authoritative state ownership and exercise concurrent transitions. Replay scenarios across varied event schedules to surface race bugs.
 
-## 11. Ví dụ: pipeline CI/CD triển khai môi trường preview
+## 11. Example: CI/CD Pipeline Deploying Ephemeral Preview Environments
 
-Giả sử một pull request tạo môi trường preview gồm ứng dụng, database tạm, queue, worker và domain riêng. Pipeline chạy migration, smoke test và E2E, sau đó xóa môi trường khi kết thúc.
+Suppose pull requests spin up preview environments comprising an app, temp database, queue, worker, and dedicated domain. The pipeline runs migrations, smoke tests, and E2E tests, then tears down the environment.
 
-### Quy tắc timeout
+### Timeout Rules
 
-- Provision có deadline riêng.
-- Migration có deadline theo kích thước dữ liệu và bước thực thi.
-- Smoke test và E2E có timeout riêng.
-- Toàn workflow có deadline tổng.
-- Cleanup có ngân sách riêng và thời gian retry giới hạn.
+- Provisioning carries a dedicated deadline.
+- Migrations carry deadlines scaled to data size and step count.
+- Smoke and E2E suites carry separate timeouts.
+- The workflow enforces an overall deadline.
+- Cleanup carries its own budget and bounded retries.
 
-Các giá trị cần dựa trên số liệu thực tế. Deadline tổng phải bao gồm cả cleanup cần thiết hoặc quy định rõ phần cleanup tiếp tục qua janitor.
+Base numbers on real metrics. The workflow deadline must include required cleanup time or explicitly delegate continuation to a janitor.
 
-### Quy tắc hủy
+### Cancellation Rules
 
-Khi pull request bị đóng hoặc người dùng nhấn Cancel:
+When a pull request closes or a user clicks Cancel:
 
-1. Đánh dấu run là Cancelling.
-2. Ngừng stage chưa bắt đầu.
-3. Gửi tín hiệu hủy cho test runner.
-4. Dừng process con, browser và worker tạm.
-5. Chờ grace period.
-6. Kiểm tra migration và trạng thái triển khai.
-7. Nếu không dừng được, kết thúc cưỡng bức theo chính sách và ghi lại phần chưa rõ.
-8. Chuyển sang cleanup.
+1. Mark the run `Cancelling`.
+2. Prevent unstarted stages from launching.
+3. Send cancellation to the test runner.
+4. Stop child processes, browsers, and temporary workers.
+5. Wait through the grace period.
+6. Inspect migration and deployment state.
+7. If unstopped, force-terminate per policy and log undetermined state.
+8. Transition to cleanup.
 
-Nếu một deployment đã chuyển traffic hoặc migration đã commit, phải chạy bước phục hồi hoặc giữ môi trường để điều tra theo runbook. Không xóa database ngay chỉ vì pipeline đã bị hủy.
+If a deployment already shifted traffic or a migration committed, run recovery steps or preserve the environment for investigation per runbook. Never wipe a database blindly merely because the pipeline cancelled.
 
-### Quy tắc cleanup
+### Cleanup Rules
 
-Mỗi tài nguyên có run ID và expiresAt:
+Every resource carries `runId` and `expiresAt`:
 
-- Domain và routing record.
+- Domain and routing records.
 - Application deployment.
 - Database/schema.
-- Queue và worker.
-- Secret hoặc credential tạm.
-- Object storage và artifact.
-- Test account và dữ liệu E2E.
+- Queues and workers.
+- Temporary secrets or credentials.
+- Object storage and artifacts.
+- Test accounts and E2E data.
 
-Cleanup dừng worker trước, xử lý queue và tác vụ còn tồn, thu hồi secret, xóa dữ liệu và hạ tầng theo dependency graph. Artifact cần điều tra được giữ riêng theo retention.
+Cleanup stops workers first, drains or cancels pending queues/tasks, revokes secrets, and tears down data and infrastructure following the dependency graph. Investigation artifacts remain stored under retention.
 
-### Xác minh kết quả
+### Verifying Outcomes
 
-Pipeline chỉ báo cleanup thành công khi:
+The pipeline reports cleanup success only when:
 
-- Tài nguyên thuộc run đã được xóa hoặc được giữ lại có chủ đích.
-- Không còn worker hoặc process phục vụ preview.
-- Credential tạm đã bị thu hồi.
-- Routing không còn trỏ đến môi trường đã xóa.
-- Registry được cập nhật.
-- Tài nguyên chưa dọn được giao janitor và có cảnh báo.
+- Run-scoped resources are deleted or intentionally retained.
+- No preview workers or processes remain active.
+- Temporary credentials are revoked.
+- Routing no longer points to deleted environments.
+- The resource registry is updated.
+- Unreclaimed resources are handed to the janitor with alerts.
 
-Nếu cleanup thất bại, báo cáo trạng thái Cleanup failed hoặc trạng thái tương đương; không đánh dấu môi trường sạch.
+If cleanup fails, report `Cleanup failed` or equivalent; never mark the environment clean.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Pitfalls
 
-- **Chỉ đặt timeout cho workflow:** một request hoặc process con có thể chờ vô hạn.
-- **Timeout mà không gửi tín hiệu hủy:** công việc nền tiếp tục chạy sau khi job kết thúc.
-- **Chỉ kill process cha:** browser, worker hoặc container con vẫn tồn tại.
-- **Hủy ngay không có grace period:** transaction hoặc trạng thái triển khai có thể dở dang.
-- **Cleanup trước khi tác vụ dừng:** worker tiếp tục sử dụng dữ liệu đã bị xóa.
-- **Dựa duy nhất vào finally hoặc teardown:** runner bị kill có thể không chạy cleanup.
-- **Không ghi registry tài nguyên:** không biết chính xác thứ gì cần thu hồi.
-- **Cleanup theo tên hoặc pattern rộng:** có thể xóa tài nguyên của run khác.
-- **Retry sau timeout mà không đối soát:** tạo giao dịch hoặc tác dụng phụ trùng.
-- **Đặt timeout quá dài để che tác vụ treo:** chiếm runner và trì hoãn phát hiện lỗi.
-- **Đặt timeout quá ngắn:** tạo hủy giả khi môi trường biến động bình thường.
-- **Không tách lỗi chính và lỗi cleanup:** mất nguyên nhân ban đầu.
-- **Không có TTL hoặc janitor:** tài nguyên mồ côi tồn tại vô thời hạn.
-- **Xóa artifact trước khi lưu bằng chứng:** làm mất khả năng điều tra.
-- **Coi cleanup best-effort là luôn thành công:** không phát hiện credential hoặc worker còn sót.
-- **Không kiểm thử race giữa timeout và completion:** trạng thái cuối có thể bị ghi sai.
+- **Setting timeouts only at the workflow level:** individual requests or child processes hang indefinitely.
+- **Timing out without sending cancellation:** background work keeps running after the job finishes.
+- **Killing only the parent process:** child browsers, workers, or containers survive.
+- **Cancelling immediately with zero grace period:** leaves transactions or deployments half-baked.
+- **Cleaning up before tasks stop:** active workers operate against deleted data.
+- **Relying solely on `finally` or teardown hooks:** killed runners skip cleanup.
+- **Skipping a resource registry:** no exact inventory of what must be reclaimed.
+- **Cleaning up by broad name or wildcard patterns:** risks wiping another run's resources.
+- **Retrying after timeout without reconciliation:** triggers duplicate transactions or side effects.
+- **Inflating timeouts to mask hung jobs:** hogs runners and delays defect detection.
+- **Setting timeouts too tight:** causes false cancellations under normal jitter.
+- **Conflating primary errors with cleanup errors:** obscures root causes.
+- **Lacking TTLs or janitors:** orphaned resources persist forever.
+- **Deleting artifacts before capturing evidence:** destroys investigation data.
+- **Treating best-effort cleanup as always succeeding:** misses leaked credentials or stray workers.
+- **Failing to test races between timeout and completion:** corrupts terminal run states.
 
-## 13. Đầu ra cần có trước khi chốt chính sách timeout, hủy và cleanup
+## 13. Deliverables Required Before Finalizing Policies
 
-Một thiết kế đủ dùng nên có:
+A complete design should include:
 
-1. **Ma trận timeout:** connect, request, activity, job, stage, workflow và cleanup.
-2. **Ngân sách thời gian:** baseline, phân vị, grace period và deadline tổng.
-3. **Mô hình hủy:** nguồn tín hiệu, cách truyền, hủy mềm, hủy cưỡng bức và trạng thái cuối.
-4. **Quy tắc theo loại công việc:** build, test, migration, deploy, performance và resilience.
-5. **Danh mục tài nguyên:** owner, run ID, namespace, thời hạn và dependency.
-6. **Registry tài nguyên:** cách ghi nhận, cập nhật và truy vấn tài nguyên đã tạo.
-7. **Chiến lược cleanup:** thứ tự, idempotency, phân loại bắt buộc/best-effort và xử lý lỗi.
-8. **Cơ chế dự phòng:** lease, heartbeat, TTL và janitor khi runner bị gián đoạn.
-9. **Chính sách retry:** idempotency, đối soát và giới hạn retry sau timeout.
-10. **Mô hình trạng thái và báo cáo:** phân biệt failed, timed out, cancelled và cleanup failed.
-11. **Quy tắc bằng chứng:** artifact cần lưu, khử dữ liệu nhạy cảm và retention.
-12. **Kế hoạch kiểm thử:** timeout, hủy, cleanup, runner interruption và race condition.
+1. **Timeout matrix:** connect, request, activity, job, stage, workflow, and cleanup.
+2. **Time budgets:** baselines, percentiles, grace periods, and overall deadlines.
+3. **Cancellation model:** signal sources, propagation, graceful vs. forced termination, and final states.
+4. **Workload-specific rules:** build, test, migration, deploy, performance, and resilience.
+5. **Resource catalog:** owners, run IDs, namespaces, TTLs, and dependencies.
+6. **Resource registry:** how created resources are logged, updated, and queried.
+7. **Cleanup strategy:** ordering, idempotency, mandatory vs. best-effort split, and error handling.
+8. **Fallback mechanisms:** leases, heartbeats, TTLs, and janitors for interrupted runners.
+9. **Retry policy:** idempotency, reconciliation, and post-timeout retry caps.
+10. **State and reporting model:** distinguishing `failed`, `timed out`, `cancelled`, and `cleanup failed`.
+11. **Evidence rules:** required artifacts, sensitive data scrubbing, and retention.
+12. **Verification plan:** testing timeouts, cancellation, cleanup, runner interruption, and race conditions.
 
-Trước khi đưa vào pipeline, hãy rà soát:
+Before rolling out to pipelines, review:
 
-- Mỗi thao tác có timeout phù hợp và deadline tổng không?
-- Hành vi khi quá hạn có được xác định rõ không?
-- Tín hiệu hủy có truyền đến process con, container và tác vụ bất đồng bộ không?
-- Có grace period và hành vi kết thúc cưỡng bức không?
-- Trạng thái migration hoặc deploy có được xác minh trước khi cleanup không?
-- Mọi tài nguyên được ghi nhận theo run ID và owner không?
-- Cleanup có idempotent, giới hạn phạm vi và có thể chạy lại không?
-- Có cơ chế xử lý khi runner bị kill hoặc teardown không chạy không?
-- TTL và janitor có thể thu hồi tài nguyên mồ côi an toàn không?
-- Retry có kiểm tra kết quả thao tác trước để tránh tác dụng phụ trùng không?
-- Báo cáo có tách lỗi chính, timeout, cancel và cleanup failure không?
-- Bằng chứng điều tra có được giữ theo retention mà không lộ dữ liệu nhạy cảm không?
+- Does every operation have an appropriate timeout and overall deadline?
+- Is expiration behavior explicitly defined?
+- Do cancellation signals reach child processes, containers, and async tasks?
+- Are grace periods and forced-termination policies defined?
+- Are migration or deploy states verified before cleanup?
+- Are all resources tagged with `runId` and owner?
+- Is cleanup idempotent, tightly scoped, and safely re-runnable?
+- Are runner kills or skipped teardowns handled?
+- Can TTLs and janitors safely reclaim orphaned resources?
+- Do retries check prior operation outcomes to avoid duplicate side effects?
+- Do reports separate primary failures, timeouts, cancellations, and cleanup failures?
+- Is investigation evidence retained per policy without leaking sensitive data?
 
-Thiết kế timeout, hủy và cleanup giúp pipeline kết thúc có kiểm soát ngay cả khi công việc chậm, thất bại hoặc bị dừng giữa chừng. Khi deadline rõ, tín hiệu hủy được truyền đúng tầng, trạng thái dở dang được đối soát và tài nguyên được thu hồi theo ownership, nhóm có thể duy trì môi trường CI/CD ổn định và kết quả xác thực đáng tin cậy. Hãy kiểm tra lại chính sách khi thời gian chạy, kiến trúc pipeline, loại tài nguyên hoặc yêu cầu vận hành thay đổi.
-
+Designing timeouts, cancellation, and cleanup allows pipelines to terminate predictably even when tasks lag, fail, or stop mid-flight. With clear deadlines, layered cancellation propagation, reconciled partial states, and ownership-driven reclamation, teams keep CI/CD environments stable and validation results trustworthy. Revisit policies whenever runtimes, pipeline topology, resource types, or operational requirements change.

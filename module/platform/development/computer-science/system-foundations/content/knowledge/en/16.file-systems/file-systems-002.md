@@ -1,68 +1,68 @@
-# Tên tệp, metadata, inode và cách phân giải đường dẫn
+# Filenames, Metadata, Inodes, and Path Resolution
 
-Khi một chương trình mở `/home/linh/report.txt`, hệ điều hành phải biến chuỗi đường dẫn thành đối tượng tệp cụ thể. Nó lần lượt tìm từng thành phần tên trong các thư mục, kiểm tra quyền truy cập, xử lý liên kết và điểm gắn hệ thống tệp, rồi trả về một file descriptor để chương trình đọc hoặc ghi. Nội dung tệp, tên tệp và metadata là những phần thông tin liên quan nhưng được quản lý theo cách khác nhau.
+When a program opens `/home/linh/report.txt`, the operating system must turn the path string into a concrete file object. It looks up each name component in the directories one by one, checks access permissions, handles links and file system mount points, and returns a file descriptor so the program can read or write. File contents, filename, and metadata are related pieces of information, but they are managed differently.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học này kết nối hệ thống tệp với lưu trữ, bộ nhớ, tiến trình và cơ chế bảo vệ của hệ điều hành. Hiểu tên tệp, inode và path resolution giúp giải thích vì sao hai tên có thể trỏ đến cùng một đối tượng, vì sao đổi tên không nhất thiết thay đổi inode, vì sao một tệp đã bị xóa vẫn có thể được tiến trình đang mở sử dụng, và vì sao quyền truy cập có thể thất bại ở một thư mục cha dù tệp đích cho phép đọc.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson connects file systems to storage, memory, processes, and operating system protection mechanisms. Understanding filenames, inodes, and path resolution explains why two names can point to the same object, why renaming does not necessarily change the inode, why a deleted file can still be used by an already-open process, and why access permission can fail at a parent directory even when the target file allows reading.
 
-## 1. Ba lớp thông tin: tên, đối tượng và nội dung
+## 1. Three layers of information: name, object, and content
 
-Một cách nhìn hữu ích về hệ thống tệp kiểu Unix là tách ba khái niệm:
+A useful way to view Unix-like file systems is to separate three concepts:
 
-1. **Tên (name):** thành phần tên xuất hiện trong một thư mục, chẳng hạn `report.txt`.
-2. **Đối tượng tệp (file object):** đối tượng được nhận diện trong hệ thống tệp, thường được mô tả bằng inode.
-3. **Nội dung (data):** byte mà chương trình đọc hoặc ghi, được hệ thống tệp quản lý trong các block hoặc extent.
+1. **Name:** the name component appearing in a directory, such as `report.txt`.
+2. **File object:** the object identified within the file system, typically described by an inode.
+3. **Content (data):** the bytes a program reads or writes, managed by the file system in blocks or extents.
 
-Tên thường được lưu trong thư mục dưới dạng một directory entry ánh xạ tên sang số inode. Inode giữ metadata và thông tin để tìm dữ liệu. Nội dung thực tế nằm trong các vùng dữ liệu do hệ thống tệp quản lý. Cấu trúc trên là mô hình khái niệm phổ biến của Unix; chi tiết lưu trữ vật lý phụ thuộc hệ thống tệp như ext4, XFS, Btrfs hoặc hệ thống tệp khác.
+The name is usually stored in a directory as a directory entry mapping the name to an inode number. The inode holds metadata and information for locating the data. The actual content resides in data regions managed by the file system. The structure above is the common Unix conceptual model; physical storage details depend on the file system such as ext4, XFS, Btrfs, or another file system.
 
 ```mermaid
 flowchart TD
-    P["Đường dẫn /home/linh/report.txt"] --> D1["Thư mục /"]
-    D1 -->|"home"| D2["Thư mục /home"]
-    D2 -->|"linh"| D3["Thư mục /home/linh"]
-    D3 -->|"report.txt"| E["Directory entry: tên → inode"]
-    E --> I["Inode: metadata và tham chiếu dữ liệu"]
-    I --> B["Các block/extent chứa byte của tệp"]
+    P["Path /home/linh/report.txt"] --> D1["Directory /"]
+    D1 -->|"home"| D2["Directory /home"]
+    D2 -->|"linh"| D3["Directory /home/linh"]
+    D3 -->|"report.txt"| E["Directory entry: name → inode"]
+    E --> I["Inode: metadata and data references"]
+    I --> B["Blocks/extents containing file bytes"]
 ```
 
-Điều quan trọng là tên `report.txt` không phải bản thân inode, và inode cũng không phải nội dung tệp. Một đối tượng có thể có nhiều tên; một tên có thể bị xóa trong khi đối tượng vẫn còn được sử dụng thông qua một file descriptor đang mở.
+Importantly, the name `report.txt` is not the inode itself, and the inode is not the file contents. One object can have multiple names; a name can be deleted while the object remains in use through an open file descriptor.
 
-## 2. Tên tệp và thành phần đường dẫn
+## 2. Filenames and path components
 
-Tên tệp là nhãn dùng để tìm một directory entry. Trên hệ thống tệp kiểu Unix, thành phần tên thông thường có thể chứa nhiều byte, ngoại trừ byte NUL và dấu `/` vì NUL kết thúc chuỗi còn `/` phân cách các thành phần đường dẫn. Tên `.` và `..` có ý nghĩa đặc biệt trong việc duyệt thư mục.
+A filename is a label used to look up a directory entry. On Unix-like file systems, a regular name component can contain many bytes, except the NUL byte and `/` because NUL terminates strings and `/` separates path components. The names `.` and `..` have special meanings during directory traversal.
 
-Một số điểm cần nhớ:
+Several points to remember:
 
-- Phần mở rộng như `.txt`, `.jpg` hoặc `.c` thường chỉ là quy ước đặt tên. Kernel không dựa vào phần mở rộng để xác định nội dung hay loại tệp.
-- Tên bắt đầu bằng dấu chấm, ví dụ `.config`, thường được công cụ Unix xem là tên ẩn theo quy ước hiển thị; đó không phải một loại inode riêng.
-- Trên nhiều hệ thống tệp Linux, tên phân biệt chữ hoa và chữ thường, nên `Report.txt` và `report.txt` là hai tên khác nhau. Một số hệ thống tệp hoặc cấu hình có chế độ không phân biệt hoa thường.
-- Linux thường xử lý tên như chuỗi byte; ứng dụng và môi trường người dùng thường thống nhất dùng UTF-8. Chuẩn hóa Unicode và cách so sánh tên có thể khác giữa các hệ thống tệp hoặc nền tảng.
-- Giới hạn độ dài một thành phần tên thường được thể hiện qua `NAME_MAX`; giới hạn độ dài đường dẫn có thể phụ thuộc hệ thống, API và cách ứng dụng xây dựng đường dẫn. Không nên giả định một con số cố định áp dụng cho mọi hệ thống.
+- Extensions such as `.txt`, `.jpg`, or `.c` are usually just naming conventions. The kernel does not rely on the extension to determine file content or file type.
+- Names starting with a dot, such as `.config`, are commonly treated by Unix tools as hidden names by display convention; that is not a separate inode type.
+- On many Linux file systems, names are case-sensitive, so `Report.txt` and `report.txt` are two distinct names. Some file systems or configurations have a case-insensitive mode.
+- Linux typically treats names as byte strings; applications and user environments usually standardize on UTF-8. Unicode normalization and name comparison rules can differ across file systems or platforms.
+- The length limit for a single name component is typically expressed via `NAME_MAX`; path length limits can depend on the system, API, and how the application constructs paths. Do not assume a single fixed number applies to every system.
 
-Đường dẫn là chuỗi gồm nhiều thành phần được phân cách bằng `/`. Ví dụ:
+A path is a sequence of components separated by `/`. For example:
 
 ```text
 /home/linh/projects/app/config.json
 ```
 
-Các thành phần trong ví dụ lần lượt là `home`, `linh`, `projects`, `app` và `config.json`. Mỗi bước tra cứu thư mục dẫn đến đối tượng thư mục tiếp theo, cho đến khi thành phần cuối cùng được tìm thấy.
+The components in the example are `home`, `linh`, `projects`, `app`, and `config.json` in order. Each directory lookup step leads to the next directory object until the final component is found.
 
-## 3. Đường dẫn tuyệt đối và tương đối
+## 3. Absolute and relative paths
 
-Đường dẫn **tuyệt đối** bắt đầu bằng `/`, được phân giải từ thư mục gốc của tiến trình. Đường dẫn **tương đối** không bắt đầu bằng `/`, được phân giải từ thư mục làm việc hiện tại (current working directory, CWD) của tiến trình, hoặc từ một thư mục được chỉ định bởi API như `openat`.
+An **absolute** path starts with `/` and is resolved from the process's root directory. A **relative** path does not start with `/` and is resolved from the process's current working directory (CWD), or from a directory specified by an API such as `openat`.
 
-| Đường dẫn | Cách bắt đầu phân giải | Ý nghĩa |
+| Path | How resolution starts | Meaning |
 |---|---|---|
-| `/var/log/app.log` | Từ `/` | Đường dẫn tuyệt đối |
-| `reports/annual.txt` | Từ CWD | Tìm `reports` bên trong thư mục hiện tại |
-| `../shared/data.csv` | Từ CWD, đi lên một cấp qua `..` | Tìm `shared/data.csv` ở thư mục cha |
-| `./run.sh` | Từ CWD qua `.` | Tệp `run.sh` trong thư mục hiện tại |
+| `/var/log/app.log` | From `/` | Absolute path |
+| `reports/annual.txt` | From CWD | Look up `reports` inside the current directory |
+| `../shared/data.csv` | From CWD, moving up one level via `..` | Look up `shared/data.csv` in the parent directory |
+| `./run.sh` | From CWD via `.` | File `run.sh` in the current directory |
 
-Hai thành phần đặc biệt thường gặp:
+Two commonly encountered special components:
 
-- `.` biểu thị thư mục hiện tại trong quá trình phân giải.
-- `..` biểu thị thư mục cha theo cấu trúc thư mục được hệ thống tệp trình bày. Ở thư mục gốc `/`, việc đi lên bằng `..` vẫn ở `/`.
+- `.` denotes the current directory during resolution.
+- `..` denotes the parent directory according to the directory structure presented by the file system. At the root directory `/`, going up via `..` stays at `/`.
 
-Thư mục làm việc hiện tại thuộc trạng thái của tiến trình. Hai tiến trình có thể có CWD khác nhau nên cùng một đường dẫn tương đối có thể trỏ đến hai đối tượng khác nhau. Lệnh `pwd` cho biết CWD của shell hiện tại; `pwd -P` yêu cầu hiển thị đường dẫn vật lý sau khi xử lý liên kết tượng trưng theo cách của công cụ.
+The current working directory belongs to process state. Two processes can have different CWDs, so the same relative path can point to two different objects. The `pwd` command reports the current shell's CWD; `pwd -P` requests displaying the physical path after handling symbolic links according to the tool's behavior.
 
 ```bash
 pwd
@@ -71,101 +71,101 @@ cd /var/log
 ls -la
 ```
 
-Đường dẫn tuyệt đối cũng được phân giải trong ngữ cảnh root của tiến trình. Root này thường là `/`, nhưng có thể bị thay đổi bởi cơ chế như `chroot` hoặc mount namespace. Vì vậy, cùng chuỗi `/etc/config` có thể nhìn thấy nội dung khác nhau trong hai môi trường container hoặc namespace khác nhau.
+Absolute paths are also resolved in the context of the process's root. This root is normally `/`, but it can be changed by mechanisms such as `chroot` or mount namespaces. Thus, the same string `/etc/config` can see different contents in two different containers or namespaces.
 
-## 4. Thư mục và directory entry
+## 4. Directories and directory entries
 
-Thư mục là một loại đối tượng tệp đặc biệt, có nhiệm vụ tổ chức các tên con. Trong mô hình Unix, dữ liệu của thư mục chứa các directory entry, mỗi entry liên kết một tên với inode tương ứng. Ví dụ, thư mục `/home/linh` có thể có các entry như:
+A directory is a special kind of file object responsible for organizing child names. In the Unix model, directory data contains directory entries, each linking a name to its corresponding inode. For example, the `/home/linh` directory might have entries such as:
 
-| Tên trong thư mục | Inode được tham chiếu | Loại đối tượng thường gặp |
+| Name in directory | Referenced inode | Common object type |
 |---|---:|---|
-| `report.txt` | 41025 | Tệp thường |
-| `projects` | 41080 | Thư mục |
-| `latest` | 41102 | Liên kết tượng trưng |
+| `report.txt` | 41025 | Regular file |
+| `projects` | 41080 | Directory |
+| `latest` | 41102 | Symbolic link |
 
-Số inode trong bảng chỉ minh họa; số thật do hệ thống tệp cấp phát. Thư mục cũng có inode của chính nó. Khi tìm `/home/linh/report.txt`, hệ thống lần lượt tra entry `home` trong `/`, `linh` trong `/home`, rồi `report.txt` trong `/home/linh`.
+The inode numbers in the table are illustrative; real numbers are allocated by the file system. A directory also has its own inode. When looking up `/home/linh/report.txt`, the system looks up the `home` entry in `/`, `linh` in `/home`, and then `report.txt` in `/home/linh`.
 
-Các thư mục `.` và `..` thường được thể hiện như những liên kết tới chính thư mục và thư mục cha. Một số hệ thống tệp hiện đại có thể tối ưu cách lưu trữ hoặc không biểu diễn chúng như hai entry vật lý theo cách cũ, nhưng ngữ nghĩa khi phân giải vẫn được duy trì.
+The `.` and `..` directories are typically represented as links to the directory itself and its parent directory. Some modern file systems optimize storage or do not represent them as two physical entries in the traditional way, but the semantics during resolution are preserved.
 
-Có thể liệt kê tên và inode trên Linux:
+You can list names and inodes on Linux:
 
 ```bash
 ls -li /home/linh
 ```
 
-Tùy chọn `-i` hiển thị số inode. `ls -l` hiển thị metadata ở dạng dễ đọc hơn. Khi liệt kê thư mục, công cụ cần quyền đọc thư mục để lấy danh sách tên; việc truy cập một đường dẫn cụ thể còn cần quyền tìm kiếm trên các thư mục trong đường dẫn.
+The `-i` option displays inode numbers. `ls -l` displays metadata in a more readable form. When listing a directory, the tool needs read permission on the directory to retrieve the list of names; accessing a specific path also requires search permission on the directories along the path.
 
-## 5. Inode và metadata của tệp
+## 5. Inodes and file metadata
 
-Inode (index node) là cấu trúc dữ liệu đại diện cho một đối tượng trong nhiều hệ thống tệp kiểu Unix. Inode thường chứa metadata và thông tin định vị dữ liệu; tên tệp thường nằm trong directory entry chứ không nằm trong inode.
+An inode (index node) is the data structure representing an object in many Unix-like file systems. An inode typically holds metadata and data-location information; the filename typically resides in the directory entry rather than in the inode.
 
-Metadata thường bao gồm:
+Metadata typically includes:
 
-| Trường metadata | Ý nghĩa |
+| Metadata field | Meaning |
 |---|---|
-| File type và mode | Loại đối tượng và quyền truy cập, ví dụ tệp thường, thư mục, symlink, quyền đọc/ghi/thực thi |
-| UID, GID | Chủ sở hữu người dùng và nhóm |
-| Size | Kích thước logic của nội dung, tính bằng byte |
-| Link count | Số hard link đang trỏ đến inode |
-| Timestamps | Thời điểm truy cập, sửa nội dung, thay đổi metadata; một số hệ thống còn lưu thời điểm tạo |
-| Block count | Thông tin về dung lượng lưu trữ đã cấp phát, thường tính theo đơn vị block của hệ thống |
-| Data pointers/extents | Thông tin giúp hệ thống tệp tìm các vùng dữ liệu của đối tượng |
-| Extended attributes | Các thuộc tính bổ sung như nhãn bảo mật hoặc dữ liệu ứng dụng |
+| File type and mode | Object type and access permissions, e.g., regular file, directory, symlink, read/write/execute permissions |
+| UID, GID | User owner and group owner |
+| Size | Logical size of the content, measured in bytes |
+| Link count | Number of hard links currently pointing to the inode |
+| Timestamps | Times of access, content modification, metadata change; some systems also store creation time |
+| Block count | Information on allocated storage space, usually measured in system block units |
+| Data pointers/extents | Information helping the file system locate the object's data regions |
+| Extended attributes | Additional attributes such as security labels or application data |
 
-Không phải mọi hệ thống tệp đều lưu đúng cùng tập trường hoặc cùng cấu trúc vật lý. POSIX quy định giao diện metadata quan sát được qua các API như `stat`, còn cách tổ chức inode bên dưới phụ thuộc triển khai.
+Not every file system stores the exact same set of fields or the same physical structures. POSIX defines the metadata interface observable through APIs such as `stat`, while how inodes are organized underneath depends on the implementation.
 
-### Các mốc thời gian quan trọng
+### Important timestamps
 
-Trên Linux/POSIX, các timestamp thường gặp gồm:
+On Linux/POSIX, common timestamps include:
 
-- **atime (access time):** thời điểm nội dung tệp được truy cập lần gần nhất theo quy tắc cập nhật của hệ thống. Tùy mount option như `noatime`, `relatime` hoặc chính sách hệ thống, atime có thể không được cập nhật ở mọi lần đọc.
-- **mtime (modification time):** thời điểm nội dung tệp thay đổi lần gần nhất. Ghi byte vào tệp thường cập nhật mtime.
-- **ctime (status change time):** thời điểm metadata của inode thay đổi gần nhất, ví dụ đổi quyền, chủ sở hữu, link count hoặc nội dung. `ctime` không phải creation time.
-- **birth time / btime:** thời điểm tạo, nếu hệ thống tệp và API hỗ trợ. Trường này không có sẵn hoặc không được cung cấp đồng nhất trên mọi hệ thống.
+- **atime (access time):** the time when the file's contents were last accessed according to the system's update rules. Depending on mount options such as `noatime`, `relatime`, or system policy, atime may not be updated on every read.
+- **mtime (modification time):** the time when the file's contents were last modified. Writing bytes to the file typically updates mtime.
+- **ctime (status change time):** the time when the inode's metadata last changed, such as changing permissions, owner, link count, or content. `ctime` is not creation time.
+- **birth time / btime:** creation time, if supported by the file system and API. This field is not available or uniformly provided across all systems.
 
-Ví dụ: sửa nội dung thường làm thay đổi mtime và ctime; đổi quyền bằng `chmod` làm thay đổi ctime nhưng không nhất thiết đổi mtime; đọc tệp có thể cập nhật atime theo chính sách mount.
+For example: modifying content usually changes mtime and ctime; changing permissions with `chmod` changes ctime but does not necessarily change mtime; reading a file may update atime according to the mount policy.
 
-### Xem metadata bằng `stat`
+### Viewing metadata with `stat`
 
 ```bash
 stat report.txt
 stat -c 'inode=%i links=%h mode=%A owner=%U:%G size=%s' report.txt
 ```
 
-`stat` hiển thị metadata của đối tượng được phân giải qua đường dẫn. Các trường định dạng trong lệnh thứ hai lần lượt in inode, link count, quyền dạng ký hiệu, chủ sở hữu và kích thước. Trên GNU/Linux, `stat` mặc định mô tả chính symlink; thêm `-L` để theo link và mô tả đối tượng đích. Lệnh `stat` của GNU có các tùy chọn riêng; trên BSD/macOS cú pháp có thể khác.
+`stat` displays the metadata of the object resolved through the path. The format fields in the second command print the inode, link count, symbolic permissions, owner, and size, respectively. On GNU/Linux, `stat` describes the symlink itself by default; add `-L` to follow the link and describe the target object. GNU `stat` has its own options; on BSD/macOS the syntax can differ.
 
-Trên Linux, có thể xem thông tin hệ thống tệp chứa một đường dẫn:
+On Linux, you can view information about the file system containing a path:
 
 ```bash
 df -T report.txt
 findmnt -T report.txt
 ```
 
-`df -T` hiển thị loại hệ thống tệp và dung lượng; `findmnt -T` xác định mount chứa đường dẫn. Hai tệp có cùng số inode nhưng nằm trên hai filesystem khác nhau không nhất thiết là cùng một đối tượng; khi so sánh định danh, cần xem cả thiết bị/filesystem (`st_dev`) và inode (`st_ino`).
+`df -T` shows the file system type and capacity; `findmnt -T` identifies the mount containing the path. Two files with the same inode number residing on two different file systems are not necessarily the same object; when comparing identity, check both the device/file system (`st_dev`) and the inode (`st_ino`).
 
-## 6. Loại tệp và quyền truy cập
+## 6. File types and access permissions
 
-Trên hệ thống kiểu Unix, trường mode chứa loại đối tượng cùng các bit quyền. Những loại phổ biến gồm:
+On Unix-like systems, the mode field contains the object type along with permission bits. Common types include:
 
-| Ký tự đầu trong `ls -l` | Loại đối tượng |
+| First character in `ls -l` | Object type |
 |---|---|
-| `-` | Tệp thường (regular file) |
-| `d` | Thư mục (directory) |
-| `l` | Liên kết tượng trưng (symbolic link) |
-| `c` | Thiết bị ký tự (character device) |
-| `b` | Thiết bị khối (block device) |
+| `-` | Regular file |
+| `d` | Directory |
+| `l` | Symbolic link |
+| `c` | Character device |
+| `b` | Block device |
 | `p` | FIFO / named pipe |
 | `s` | Unix domain socket |
 
-Ba nhóm quyền cơ bản áp dụng cho owner, group và others:
+Three basic permission groups apply to owner, group, and others:
 
-- `r` (read): đọc nội dung tệp; với thư mục, cho phép liệt kê tên trong thư mục.
-- `w` (write): sửa nội dung tệp; với thư mục, cho phép thay đổi các entry như tạo, xóa hoặc đổi tên, khi kết hợp với quyền tìm kiếm phù hợp.
-- `x` (execute/search): thực thi tệp nếu đó là chương trình phù hợp; với thư mục, cho phép đi qua/tìm kiếm tên bên trong thư mục.
+- `r` (read): read file contents; for directories, allows listing names inside the directory.
+- `w` (write): modify file contents; for directories, allows changing entries such as creating, deleting, or renaming when combined with appropriate search permission.
+- `x` (execute/search): execute the file if it is a valid program; for directories, allows traversing/searching for names inside the directory.
 
-Quyền trên thư mục thường gây nhầm lẫn. Để mở `/a/b/file.txt`, tiến trình cần quyền tìm kiếm (`x`) trên các thư mục `/`, `/a` và `/a/b`, cùng quyền phù hợp trên tệp. Để liệt kê tên trong `/a/b`, thường cần `r` và `x` trên thư mục đó. Có quyền đọc tệp không có nghĩa là có thể tìm đến tệp nếu một thư mục cha thiếu quyền `x`.
+Permissions on directories often cause confusion. To open `/a/b/file.txt`, a process needs search permission (`x`) on the directories `/`, `/a`, and `/a/b`, along with appropriate permissions on the file. To list names inside `/a/b`, `r` and `x` on that directory are typically required. Having read permission on a file does not mean you can reach the file if a parent directory lacks `x` permission.
 
-Ví dụ:
+Examples:
 
 ```bash
 ls -l report.txt
@@ -174,17 +174,17 @@ chmod u+x run.sh
 chown linh:developers report.txt
 ```
 
-`640` tương ứng owner có `rw-`, group có `r--`, others không có quyền. `chmod` thay đổi mode; `chown` thay đổi chủ sở hữu và nhóm, thường cần quyền quản trị phù hợp.
+`640` corresponds to owner having `rw-`, group having `r--`, and others having no permissions. `chmod` changes the mode; `chown` changes the owner and group, typically requiring appropriate administrative privileges.
 
-Ngoài mode truyền thống, hệ thống có thể dùng ACL để cấp quyền chi tiết cho người dùng/nhóm bổ sung, extended attributes, SELinux hoặc AppArmor để bổ sung kiểm soát truy cập. Kết quả cuối cùng còn phụ thuộc credential của tiến trình, ACL, chính sách bảo mật và mount option.
+Besides traditional mode bits, systems can use ACLs to grant granular permissions to additional users/groups, extended attributes, SELinux, or AppArmor for additional access control. The final outcome also depends on process credentials, ACLs, security policies, and mount options.
 
-Thư mục có sticky bit, thường thấy ở `/tmp`, hạn chế việc xóa hoặc đổi tên entry: trong thư mục sticky, chỉ chủ sở hữu tệp, chủ sở hữu thư mục hoặc tiến trình có đặc quyền phù hợp mới có thể xóa/đổi tên entry. Vì vậy, quyền ghi và tìm kiếm trên `/tmp` không đồng nghĩa mọi người có thể xóa tệp của nhau.
+Directories with the sticky bit, commonly seen on `/tmp`, restrict deleting or renaming entries: in a sticky directory, only the file owner, the directory owner, or a process with appropriate privileges can delete/rename an entry. Thus, write and search permissions on `/tmp` do not mean everyone can delete one another's files.
 
-## 7. Hard link: nhiều tên cho cùng một inode
+## 7. Hard links: multiple names for the same inode
 
-Hard link là một directory entry mới trỏ đến cùng inode với một tên khác. Hai tên hard link là hai đường dẫn khác nhau nhưng cùng nhận diện một đối tượng tệp. Chúng chia sẻ nội dung và metadata vì cùng trỏ đến một inode.
+A hard link is a new directory entry pointing to the same inode as another name. Two hard link names are two different paths that identify the same file object. They share content and metadata because both point to one inode.
 
-Tạo và kiểm tra hard link:
+Create and inspect hard links:
 
 ```bash
 printf 'shared data\n' > original.txt
@@ -194,24 +194,24 @@ stat original.txt
 stat alias.txt
 ```
 
-Hai đường dẫn thường có cùng số inode và link count tăng lên. Sửa nội dung qua `alias.txt` sẽ thấy thay đổi khi đọc `original.txt`, vì cả hai tên cùng dẫn đến một đối tượng.
+Both paths will usually have the same inode number, and the link count increases. Modifying content through `alias.txt` will be visible when reading `original.txt`, because both names lead to one object.
 
-Xóa một tên hard link:
+Delete one hard link name:
 
 ```bash
 rm alias.txt
 cat original.txt
 ```
 
-Lệnh `rm` xóa directory entry `alias.txt` và giảm link count. Dữ liệu vẫn còn vì `original.txt` vẫn trỏ đến inode. Khi link count về 0, dữ liệu có thể được thu hồi sau khi không còn tiến trình nào giữ đối tượng đang mở và hệ thống tệp hoàn tất các tham chiếu cần thiết.
+The `rm` command removes the `alias.txt` directory entry and decrements the link count. The data remains because `original.txt` still points to the inode. When the link count drops to 0, the data can be reclaimed after no process holds the object open and the file system finishes any required references.
 
-Hard link thông thường không vượt qua ranh giới filesystem, vì inode được định danh trong phạm vi filesystem. Người dùng thường không được tạo hard link tới thư mục để tránh tạo chu trình trong cây thư mục; thao tác này bị hạn chế bởi công cụ và kernel.
+Regular hard links cannot cross file system boundaries because inodes are identified within the scope of a single file system. Users are generally not permitted to create hard links to directories to avoid creating cycles in the directory tree; this operation is restricted by tools and the kernel.
 
-## 8. Symbolic link: một tệp chứa đường dẫn đích
+## 8. Symbolic links: a file containing a target path
 
-Symbolic link (symlink) là một đối tượng tệp riêng có nội dung lưu chuỗi đường dẫn đích. Khi path resolution gặp symlink và cần đi theo nó, hệ thống thay thế thành phần symlink bằng đường dẫn đích rồi tiếp tục phân giải.
+A symbolic link (symlink) is a separate file object whose content stores a target path string. When path resolution encounters a symlink and needs to follow it, the system replaces the symlink component with the target path and continues resolution.
 
-Tạo symlink:
+Create a symlink:
 
 ```bash
 ln -s original.txt shortcut.txt
@@ -221,65 +221,65 @@ stat shortcut.txt
 stat -L shortcut.txt
 ```
 
-Symlink có inode riêng; số inode của `shortcut.txt` thường khác `original.txt`. `readlink` in chuỗi đích mà symlink lưu. `stat` không theo symlink trên GNU/Linux sẽ mô tả chính symlink; `stat -L` theo link và mô tả đối tượng đích.
+A symlink has its own inode; the inode number of `shortcut.txt` typically differs from `original.txt`. `readlink` prints the target string stored by the symlink. `stat` without following symlinks on GNU/Linux describes the symlink itself; `stat -L` follows the link and describes the target object.
 
-Đường dẫn đích có thể là tuyệt đối hoặc tương đối:
+The target path can be absolute or relative:
 
-- Nếu đích bắt đầu bằng `/`, quá trình phân giải bắt đầu từ root của tiến trình.
-- Nếu đích là đường dẫn tương đối, nó được hiểu tương đối với thư mục chứa symlink, không phải CWD của tiến trình.
+- If the target starts with `/`, resolution starts from the process's root.
+- If the target is a relative path, it is interpreted relative to the directory containing the symlink, not the process's CWD.
 
-Symlink có thể trỏ đến tên chưa tồn tại (dangling symlink). Khi đó, chính symlink vẫn tồn tại nhưng thao tác theo link thường thất bại vì không tìm thấy đích. Symlink cũng có thể tạo vòng lặp; kernel giới hạn số lần đi theo symlink trong một lần phân giải và trả lỗi khi phát hiện hoặc vượt giới hạn.
+A symlink can point to a nonexistent name (a dangling symlink). In that case, the symlink itself still exists, but operations following the link usually fail because the target is not found. Symlinks can also form loops; the kernel limits how many symlinks are followed in a single resolution and returns an error when a loop is detected or the limit is exceeded.
 
-Hard link và symlink khác nhau ở bản chất:
+Hard links and symlinks differ fundamentally:
 
-| Đặc điểm | Hard link | Symbolic link |
+| Characteristic | Hard link | Symbolic link |
 |---|---|---|
-| Đối tượng được lưu trong directory entry | Inode của đối tượng đích | Inode riêng của symlink |
-| Nội dung link | Không có chuỗi đích riêng; cùng đối tượng | Chuỗi đường dẫn tới đích |
-| Qua filesystem | Thông thường không | Có thể |
-| Đích bị xóa | Các hard link còn lại vẫn truy cập nội dung | Link trở thành dangling nếu đường dẫn đích không còn hợp lệ |
-| Liên kết thư mục | Bị hạn chế nghiêm ngặt | Có thể trỏ tới thư mục |
+| Object stored in directory entry | Target object's inode | Symlink's own inode |
+| Link content | No separate target string; same object | Path string to target |
+| Cross file system | Normally no | Possible |
+| Target deleted | Remaining hard links still access content | Link becomes dangling if target path is no longer valid |
+| Linking directories | Strictly restricted | Can point to a directory |
 
-## 9. Quá trình phân giải đường dẫn
+## 9. The path resolution process
 
-Khi ứng dụng gọi `open`, `stat`, `unlink` hoặc một system call liên quan, kernel phân giải đường dẫn theo ngữ cảnh của tiến trình và mount namespace. Mô hình khái quát:
+When an application calls `open`, `stat`, `unlink`, or a related system call, the kernel resolves the path in the context of the process and mount namespace. General model:
 
-1. Xác định điểm bắt đầu: root đối với đường dẫn tuyệt đối, CWD hoặc directory file descriptor được chỉ định đối với đường dẫn tương đối.
-2. Tách đường dẫn thành các thành phần theo dấu `/`; xử lý thành phần rỗng, `.` và `..` theo quy tắc.
-3. Với mỗi thư mục hiện tại, kiểm tra quyền tìm kiếm và tra tên thành phần trong thư mục.
-4. Nếu entry là symlink và thao tác yêu cầu đi theo link, đọc chuỗi đích, ghép với phần đường dẫn còn lại và tiếp tục phân giải.
-5. Khi đi qua mount point, tiếp tục tra cứu trong filesystem được gắn tại điểm đó.
-6. Khi đến thành phần cuối, áp dụng quy tắc riêng của system call, chẳng hạn có theo symlink cuối hay không, có tạo mới nếu chưa tồn tại hay không.
+1. Determine the starting point: root for an absolute path, CWD or a specified directory file descriptor for a relative path.
+2. Split the path into components by `/`; handle empty components, `.`, and `..` according to the rules.
+3. For each current directory, check search permission and look up the component name in the directory.
+4. If the entry is a symlink and the operation requires following links, read the target string, combine it with the remaining path, and continue resolution.
+5. When crossing a mount point, continue lookup in the file system mounted at that point.
+6. Upon reaching the final component, apply rules specific to the system call, such as whether to follow a trailing symlink or create a new entry if it does not exist.
 
-Trong Linux, VFS (Virtual Filesystem) cung cấp lớp giao diện chung cho nhiều loại filesystem. Các cấu trúc như dentry cache giúp ghi nhớ quan hệ giữa tên và đối tượng trong quá trình tra cứu; inode trong VFS đại diện đối tượng tệp theo giao diện chung; filesystem cụ thể cung cấp cách tìm và lưu dữ liệu riêng. Đây là chi tiết triển khai Linux, còn mô hình tên–đối tượng–nội dung có thể dùng để hiểu rộng hơn.
+In Linux, VFS (Virtual Filesystem) provides a common interface layer for many file system types. Structures such as the dentry cache remember name-to-object relationships during lookups; VFS inodes represent file objects under a common interface; specific file systems provide their own ways to locate and store data. This is a Linux implementation detail, while the name–object–content model can be used more broadly.
 
-### Ví dụ lần theo một đường dẫn
+### Example tracing a path
 
-Giả sử CWD là `/home/linh`, và người dùng chạy:
+Suppose the CWD is `/home/linh`, and the user runs:
 
 ```bash
 cat projects/app/current/config.json
 ```
 
-Hệ thống bắt đầu từ `/home/linh`, tìm `projects`, sau đó `app`, rồi `current`. Nếu `current` là symlink trỏ đến `releases/v3`, đường dẫn đích tương đối được hiểu từ thư mục `/home/linh/projects/app`, vì đó là thư mục chứa symlink. Quá trình phân giải tiếp tục qua `releases`, `v3`, rồi `config.json`.
+The system starts at `/home/linh`, finds `projects`, then `app`, then `current`. If `current` is a symlink pointing to `releases/v3`, the relative target path is interpreted from the directory `/home/linh/projects/app`, because that is the directory containing the symlink. Resolution continues through `releases`, `v3`, and then `config.json`.
 
 ```mermaid
 flowchart TD
     A["CWD: /home/linh"] --> B["projects"]
     B --> C["app"]
-    C --> D["current là symlink"]
+    C --> D["current is a symlink"]
     D -->|"releases/v3"| E["app/releases/v3"]
     E --> F["config.json"]
-    F --> G["Inode của tệp đích"]
+    F --> G["Inode of target file"]
 ```
 
-Nếu `current` là symlink tuyệt đối trỏ đến `/srv/app/releases/v3`, bước tiếp theo bắt đầu từ root thay vì thư mục chứa symlink. Đây là lý do cùng một symlink tương đối có thể hoạt động khi cây thư mục được di chuyển cùng nhau, trong khi symlink tuyệt đối thường phụ thuộc vị trí cố định trong cây.
+If `current` is an absolute symlink pointing to `/srv/app/releases/v3`, the next step starts from root instead of the directory containing the symlink. This is why a relative symlink can keep working when a directory tree is moved together, whereas an absolute symlink often depends on a fixed location in the tree.
 
-### Quy tắc với thành phần cuối
+### Rules for the final component
 
-Không phải system call nào cũng xử lý symlink cuối giống nhau. `open()` thường theo symlink cuối để mở đối tượng đích; `lstat()` lấy metadata của chính symlink; `unlink()` xóa directory entry của symlink chứ không xóa đối tượng đích. Một số API có cờ như `O_NOFOLLOW` để yêu cầu không đi theo symlink cuối trong trường hợp được hỗ trợ.
+Not every system call handles a trailing symlink the same way. `open()` normally follows a trailing symlink to open the target object; `lstat()` retrieves metadata of the symlink itself; `unlink()` removes the symlink's directory entry rather than deleting the target object. Some APIs provide flags such as `O_NOFOLLOW` to request not following a trailing symlink where supported.
 
-Các công cụ sau giúp quan sát chuỗi phân giải:
+The following tools help observe the resolution chain:
 
 ```bash
 namei -l /var/log
@@ -287,22 +287,22 @@ readlink -f /path/to/link
 realpath /path/to/file
 ```
 
-`namei -l` hiển thị từng thành phần và quyền của đường dẫn trên Linux. `readlink -f` và `realpath` cố gắng tạo đường dẫn tuyệt đối đã phân giải; cách xử lý đường dẫn không tồn tại hoặc symlink lỗi phụ thuộc tùy chọn và phiên bản công cụ.
+`namei -l` displays each component and permissions along the path on Linux. `readlink -f` and `realpath` attempt to produce a resolved absolute path; how nonexistent paths or broken symlinks are handled depends on options and tool versions.
 
-## 10. Mount point và nhiều filesystem
+## 10. Mount points and multiple file systems
 
-Một cây thư mục có thể kết hợp nhiều filesystem. Mount point là thư mục trong cây nơi một filesystem khác được gắn vào. Khi phân giải đường dẫn đi đến mount point, kernel tiếp tục tra cứu trong filesystem được mount tại đó.
+A directory tree can combine multiple file systems. A mount point is a directory in the tree where another file system is attached. When path resolution reaches a mount point, the kernel continues lookup in the file system mounted there.
 
-Ví dụ, một máy Linux có thể có:
+For example, a Linux machine might have:
 
 ```text
-/                 filesystem gốc
-/home             filesystem riêng cho dữ liệu người dùng
-/boot             filesystem chứa tệp khởi động
-/mnt/backup       ổ lưu trữ được gắn khi cần
+/                 root file system
+/home             separate file system for user data
+/boot             file system containing boot files
+/mnt/backup       storage drive mounted when needed
 ```
 
-Đối với tiến trình, các mount point xuất hiện như những thư mục trong một cây thống nhất. Lệnh `findmnt` giúp quan sát cấu trúc mount:
+To a process, mount points appear as directories in a unified tree. The `findmnt` command helps inspect the mount structure:
 
 ```bash
 findmnt
@@ -311,26 +311,26 @@ mount
 df -hT
 ```
 
-Mount namespace cho phép các tiến trình hoặc nhóm tiến trình nhìn thấy những cây mount khác nhau. Container thường dùng namespace để có một góc nhìn filesystem riêng, dù kernel và một số filesystem bên dưới vẫn được chia sẻ với host. Do đó, đường dẫn tuyệt đối giống nhau trong hai container không nhất thiết chỉ đến cùng đối tượng.
+Mount namespaces allow processes or groups of processes to see different mount trees. Containers commonly use namespaces to get a separate file system view, even though the kernel and some underlying file systems remain shared with the host. Consequently, the same absolute path in two containers does not necessarily refer to the same object.
 
-Hard link không thể liên kết giữa hai filesystem khác nhau vì inode được quản lý trong phạm vi một filesystem. Symlink có thể chứa đường dẫn đi qua mount point khác, nên có thể trỏ qua filesystem nếu đường dẫn đích hợp lệ trong namespace của tiến trình.
+Hard links cannot link across two different file systems because inodes are managed within the scope of one file system. Symlinks can contain paths that cross another mount point, so they can point across file systems if the target path is valid in the process's namespace.
 
-## 11. Từ đường dẫn đến file descriptor
+## 11. From path to file descriptor
 
-Khi chương trình gọi `open()` thành công, kernel trả về một file descriptor (FD), thường là số nguyên nhỏ như `3`, `4` hoặc `5`. FD là chỉ số trong bảng file descriptor của tiến trình, không phải inode và cũng không phải địa chỉ bộ nhớ.
+When a program calls `open()` successfully, the kernel returns a file descriptor (FD), usually a small integer such as `3`, `4`, or `5`. An FD is an index into the process's file descriptor table, not an inode and not a memory address.
 
-Mô hình khái quát:
+Conceptual model:
 
 ```mermaid
 flowchart LR
-    A["FD 3 trong tiến trình"] --> B["Open file description"]
-    B --> C["Đối tượng tệp / inode"]
-    C --> D["Dữ liệu trên filesystem"]
+    A["FD 3 in process"] --> B["Open file description"]
+    B --> C["File object / inode"]
+    C --> D["Data on file system"]
 ```
 
-Open file description (trên Linux gắn với cấu trúc file trong kernel) giữ trạng thái của lần mở, chẳng hạn offset hiện tại và một số trạng thái/cờ của việc mở. Nhiều FD được tạo bằng `dup()` hoặc được thừa kế qua `fork()` có thể cùng tham chiếu một open file description, nên chia sẻ offset. Hai lần gọi `open()` riêng thường tạo hai open file description riêng, dù cùng mở một inode.
+An open file description (on Linux tied to a kernel `file` structure) holds the state of an open instance, such as the current offset and certain open status/flags. Multiple FDs created by `dup()` or inherited across `fork()` can reference the same open file description, thus sharing the offset. Two separate calls to `open()` usually create two separate open file descriptions, even when opening the same inode.
 
-Ví dụ C:
+C example:
 
 ```c
 #include <fcntl.h>
@@ -358,32 +358,32 @@ int main(void) {
 }
 ```
 
-`open()` thực hiện phân giải đường dẫn và trả FD; `read()` dùng FD để lấy byte; `write()` ghi byte ra stdout; `close()` giải phóng tham chiếu FD trong tiến trình. Các lời gọi hệ thống có thể thất bại vì quyền, đường dẫn, giới hạn tài nguyên hoặc lỗi thiết bị lưu trữ.
+`open()` performs path resolution and returns an FD; `read()` uses the FD to retrieve bytes; `write()` writes bytes to stdout; `close()` releases the FD reference in the process. System calls can fail due to permissions, path errors, resource limits, or storage device errors.
 
-### Vì sao tệp đã xóa vẫn có thể được đọc?
+### Why can a deleted file still be read?
 
-Giả sử tiến trình A mở `report.txt`, nhận FD 3. Một tiến trình B thực hiện `rm report.txt`. `rm` xóa directory entry (hard link) khỏi thư mục. Nếu không còn tên nào trỏ đến inode, link count có thể về 0, nhưng FD của A vẫn giữ tham chiếu đến đối tượng đang mở. A tiếp tục đọc/ghi qua FD theo quyền và mode lúc mở. Dữ liệu chỉ được thu hồi khi không còn hard link và không còn tham chiếu đang mở hoặc tham chiếu nội bộ cần thiết khác.
+Suppose process A opens `report.txt`, receiving FD 3. Process B runs `rm report.txt`. `rm` removes the directory entry (hard link) from the directory. If no names remain pointing to the inode, the link count can drop to 0, yet A's FD still holds a reference to the open object. A continues reading/writing through the FD according to the permissions and mode at open time. Data is only reclaimed when there are no remaining hard links and no open references or other required internal references.
 
-Đây cũng là lý do `df` có thể cho thấy dung lượng vẫn bị chiếm sau khi một tệp lớn đã bị xóa: một tiến trình vẫn đang giữ FD mở. Trên Linux có thể tìm các tệp đã xóa nhưng còn mở bằng công cụ như `lsof +L1` (nếu được cài và có quyền quan sát).
+This is also why `df` can show space still occupied after a large file has been deleted: a process is still holding an open FD. On Linux, you can find deleted files that are still open using a tool such as `lsof +L1` (if installed and you have permission to inspect).
 
-Đổi tên một tệp trong cùng filesystem thường cập nhật directory entry, không cần sao chép toàn bộ nội dung và không nhất thiết thay đổi inode. Các FD đã mở vẫn tham chiếu cùng đối tượng qua thao tác đổi tên. Di chuyển giữa hai filesystem thường phải thực hiện theo cơ chế sao chép rồi xóa, vì `rename()` không thể chuyển một inode trực tiếp qua ranh giới filesystem.
+Renaming a file within the same file system typically updates directory entries, without copying all the contents and without necessarily changing the inode. Already-open FDs continue referencing the same object across a rename operation. Moving between two file systems typically has to follow a copy-then-delete mechanism, because `rename()` cannot move an inode directly across file system boundaries.
 
-## 12. Các API an toàn hơn khi làm việc với đường dẫn
+## 12. Safer APIs when working with paths
 
-Chương trình không nên giả định CWD luôn cố định hoặc ghép đường dẫn từ chuỗi tùy ý mà không kiểm tra. Những API dựa trên directory FD giúp thao tác tương đối với một thư mục đã mở:
+Programs should not assume the CWD is always fixed or concatenate paths from arbitrary strings without checking. APIs based on directory FDs allow operations relative to an already-opened directory:
 
-- `openat(dirfd, path, flags, ...)` phân giải đường dẫn tương đối từ `dirfd` khi `path` không tuyệt đối.
-- `fstat(fd, ...)` lấy metadata của đối tượng đang mở, tránh phải phân giải lại một đường dẫn có thể đã thay đổi.
-- `fstatat(dirfd, path, ..., flags)` lấy metadata tương đối từ một directory FD, với cờ điều khiển việc theo symlink.
-- `readlinkat(dirfd, path, ...)` đọc chuỗi đích của symlink tương đối với directory FD.
+- `openat(dirfd, path, flags, ...)` resolves a relative path from `dirfd` when `path` is not absolute.
+- `fstat(fd, ...)` retrieves metadata of an already-open object, avoiding re-resolving a path that might have changed.
+- `fstatat(dirfd, path, ..., flags)` retrieves metadata relative to a directory FD, with flags controlling symlink following.
+- `readlinkat(dirfd, path, ...)` reads a symlink's target string relative to a directory FD.
 
-Các API này hữu ích cho phần mềm quản lý tệp, daemon và chương trình xử lý thư mục do người dùng cung cấp. Chúng giúp giảm phụ thuộc vào CWD và cho phép giới hạn thao tác trong một cây thư mục theo thiết kế. Tuy vậy, cần chọn cờ và kiểm tra symlink cẩn thận; chỉ ghép chuỗi đường dẫn rồi kiểm tra trước không tự động loại bỏ mọi race condition giữa kiểm tra và sử dụng.
+These APIs are useful for file management software, daemons, and programs handling user-supplied directories. They help reduce dependence on the CWD and make it possible to confine operations within a directory tree by design. Even so, flags and symlinks must be checked carefully; simply concatenating path strings and checking beforehand does not automatically eliminate every race condition between check and use.
 
-Trên Linux, các API mới hơn như `openat2()` có thể áp dụng ràng buộc phân giải, chẳng hạn không đi ra ngoài một thư mục gốc đã chỉ định hoặc không theo symlink. Đây là giao diện đặc thù Linux, không phải API POSIX phổ quát.
+On Linux, newer APIs such as `openat2()` can enforce resolution constraints, such as not escaping a specified root directory or not following symlinks. This is a Linux-specific interface, not a universal POSIX API.
 
-## 13. Thực hành quan sát tên, inode và đường dẫn
+## 13. Practice observing names, inodes, and paths
 
-Thực hiện trong một thư mục thử nghiệm riêng để tránh thay đổi dữ liệu thật:
+Perform this in a separate test directory to avoid modifying real data:
 
 ```bash
 mkdir -p fs-lab/subdir
@@ -393,7 +393,7 @@ ln note.txt note-hard.txt
 ln -s note.txt note-soft.txt
 ```
 
-Quan sát tên và inode:
+Observe names and inodes:
 
 ```bash
 ls -li
@@ -401,20 +401,20 @@ stat note.txt note-hard.txt note-soft.txt
 readlink note-soft.txt
 ```
 
-Kết quả cần nhận ra:
+Results to recognize:
 
-- `note.txt` và `note-hard.txt` có cùng inode và link count phản ánh hai tên hard link.
-- `note-soft.txt` có inode riêng; nội dung symlink là chuỗi `note.txt`.
-- `stat note-soft.txt` mô tả symlink trên GNU/Linux, còn `stat -L note-soft.txt` mô tả đối tượng đích.
+- `note.txt` and `note-hard.txt` have the same inode and a link count reflecting two hard link names.
+- `note-soft.txt` has its own inode; the symlink's content is the string `note.txt`.
+- `stat note-soft.txt` describes the symlink on GNU/Linux, while `stat -L note-soft.txt` describes the target object.
 
-Thử sửa qua một hard link và đọc qua tên còn lại:
+Try modifying through one hard link and reading through the other name:
 
 ```bash
 printf 'second version\n' >> note-hard.txt
 cat note.txt
 ```
 
-Tiếp theo, đổi tên và theo dõi inode:
+Next, rename and watch the inode:
 
 ```bash
 mv note.txt renamed.txt
@@ -422,9 +422,9 @@ ls -li
 cat note-soft.txt
 ```
 
-Symlink `note-soft.txt` lưu đích tương đối `note.txt`; sau khi đổi tên đích, symlink có thể trở thành dangling. Hard link `note-hard.txt` vẫn trỏ đến cùng inode nên nội dung vẫn truy cập được. Đây là khác biệt quan trọng giữa liên kết theo đối tượng và liên kết theo tên đường dẫn.
+The symlink `note-soft.txt` stores the relative target `note.txt`; after renaming the target, the symlink can become dangling. The hard link `note-hard.txt` still points to the same inode, so the contents remain accessible. This is an important difference between linking to an object and linking to a path name.
 
-Kiểm tra đường dẫn và mount:
+Inspect paths and mounts:
 
 ```bash
 namei -l "$PWD/note-hard.txt"
@@ -432,37 +432,37 @@ findmnt -T "$PWD/note-hard.txt"
 df -hT "$PWD/note-hard.txt"
 ```
 
-Cuối cùng, xóa thư mục thử nghiệm khi không còn cần dữ liệu:
+Finally, delete the test directory when the data is no longer needed:
 
 ```bash
 cd ..
 rm -rf fs-lab
 ```
 
-## 14. Những lỗi thường gặp và cách phân tích
+## 14. Common errors and how to analyze them
 
-| Thông báo hoặc triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Message or symptom | Possible causes | How to check |
 |---|---|---|
-| `No such file or directory` | Thiếu thành phần đường dẫn, sai CWD, symlink đích không tồn tại hoặc thành phần cha không tồn tại | `pwd`, `namei -l`, `readlink` |
-| `Not a directory` | Một thành phần trung gian là tệp thường thay vì thư mục | Kiểm tra từng thành phần bằng `namei -l` và `stat` |
-| `Permission denied` | Thiếu quyền tìm kiếm trên thư mục cha, quyền đọc/ghi trên tệp, ACL hoặc chính sách bảo mật | `namei -l`, `stat`, `getfacl` và kiểm tra credential |
-| `Too many levels of symbolic links` | Symlink tạo vòng lặp hoặc chuỗi link quá dài | `readlink`, `namei -l` và kiểm tra các link liên quan |
-| `Invalid cross-device link` | Thử tạo hard link hoặc rename trực tiếp qua hai filesystem | `findmnt -T` cho hai đường dẫn |
-| Tên hiển thị giống nhau nhưng không tìm được | Khác chữ hoa/thường, byte UTF-8 hoặc dạng chuẩn hóa Unicode | Dùng `ls -lb`, `printf '%q\n'` hoặc công cụ hiển thị byte |
-| Tệp đã xóa nhưng dung lượng chưa giảm | Một tiến trình vẫn giữ file descriptor mở | `lsof +L1`, kiểm tra FD trong `/proc/<PID>/fd` |
+| `No such file or directory` | Missing path component, wrong CWD, nonexistent symlink target, or nonexistent parent component | `pwd`, `namei -l`, `readlink` |
+| `Not a directory` | An intermediate component is a regular file instead of a directory | Check each component with `namei -l` and `stat` |
+| `Permission denied` | Missing search permission on parent directory, read/write permission on file, ACL, or security policy | `namei -l`, `stat`, `getfacl`, and check credentials |
+| `Too many levels of symbolic links` | Symlinks form a loop or a link chain is too long | `readlink`, `namei -l`, and inspect related links |
+| `Invalid cross-device link` | Attempted to create a hard link or rename directly across two file systems | `findmnt -T` for both paths |
+| Names look identical but cannot be found | Differences in letter case, UTF-8 bytes, or Unicode normalization form | Use `ls -lb`, `printf '%q\n'`, or byte-inspection tools |
+| File deleted but space has not decreased | A process still holds an open file descriptor | `lsof +L1`, inspect FDs in `/proc/<PID>/fd` |
 
-Một lỗi path resolution có thể xảy ra trước khi hệ thống kiểm tra quyền của tệp cuối. Ví dụ, nếu `/home/linh` không có quyền search cho tiến trình, thì dù `report.txt` có mode cho phép đọc, đường dẫn vẫn không thể được phân giải tới tệp. Khi chẩn đoán, hãy kiểm tra từ root hoặc CWD qua từng thành phần, không chỉ nhìn `ls -l` của tệp cuối.
+A path resolution error can occur before the system even checks permissions on the final file. For example, if `/home/linh` lacks search permission for the process, then even if `report.txt` has a mode allowing reading, the path still cannot be resolved to the file. When diagnosing, inspect from root or CWD through every component, rather than only looking at `ls -l` on the final file.
 
-## 15. Kết nối với lưu trữ, bộ nhớ và hệ điều hành
+## 15. Connecting to storage, memory, and the operating system
 
-Tên tệp là lớp định danh mà người dùng và ứng dụng thao tác. Directory entry ánh xạ tên đến inode; inode cung cấp metadata và tham chiếu dữ liệu; filesystem quyết định cách tổ chức byte trên thiết bị lưu trữ. Khi ứng dụng mở đường dẫn, VFS và filesystem phân giải từng thành phần rồi tạo tham chiếu mở mà tiến trình sử dụng thông qua file descriptor.
+Filenames are the identifier layer that users and applications manipulate. Directory entries map names to inodes; inodes provide metadata and data references; the file system decides how bytes are organized on the storage device. When an application opens a path, the VFS and file system resolve each component and create an open reference that the process uses via a file descriptor.
 
-Sự tách biệt này giải thích nhiều hành vi quan trọng:
+This separation explains several important behaviors:
 
-- Một inode có thể có nhiều hard link, nên nhiều đường dẫn cùng truy cập một đối tượng.
-- Symlink là đối tượng riêng lưu đường dẫn, nên đích có thể thay đổi hoặc biến mất mà symlink vẫn còn.
-- Rename và unlink chủ yếu thay đổi quan hệ tên trong thư mục; vòng đời dữ liệu còn phụ thuộc link count và tham chiếu đang mở.
-- Quyền tìm kiếm trên thư mục kiểm soát khả năng đi qua cây đường dẫn; quyền trên tệp kiểm soát thao tác với nội dung.
-- Mount namespace và CWD khiến cách phân giải một chuỗi đường dẫn phụ thuộc ngữ cảnh tiến trình.
+- An inode can have multiple hard links, so multiple paths access the same object.
+- A symlink is a separate object storing a path, so the target can change or disappear while the symlink remains.
+- Rename and unlink mainly change name relationships in directories; data lifetime also depends on the link count and open references.
+- Search permission on directories controls the ability to traverse the path tree; permissions on the file control operations on its contents.
+- Mount namespaces and CWD make how a path string resolves depend on process context.
 
-Khi làm việc với tệp, hãy phân biệt ba câu hỏi: **tên nào đang được tra cứu**, **tên đó dẫn đến inode/đối tượng nào**, và **tiến trình đang giữ tham chiếu mở nào tới đối tượng đó**. Các công cụ `namei`, `stat`, `ls -i`, `readlink`, `findmnt`, `/proc/<PID>/fd` và `lsof` cung cấp bằng chứng ở những lớp khác nhau để trả lời các câu hỏi này.
+When working with files, distinguish three questions: **which name is being looked up**, **which inode/object that name leads to**, and **which open references processes hold to that object**. Tools such as `namei`, `stat`, `ls -i`, `readlink`, `findmnt`, `/proc/<PID>/fd`, and `lsof` provide evidence at different layers to answer these questions.

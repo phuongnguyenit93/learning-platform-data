@@ -1,12 +1,12 @@
-# Biến đổi mô hình
+# Model Transformation
 
-## 1. Biến đổi mô hình trong DSL là gì?
+## 1. What Is Model Transformation in DSLs?
 
-Trong phát triển ngôn ngữ chuyên biệt miền (*Domain-Specific Language — DSL*), mô hình thường được tạo từ văn bản nguồn sau các bước lexing, parsing và semantic analysis. Mô hình biểu diễn các khái niệm miền, thuộc tính và quan hệ ở mức trừu tượng hơn cú pháp văn bản.
+In *Domain-Specific Language (DSL)* development, a model is typically constructed from source text after lexing, parsing, and semantic analysis. The model represents domain concepts, properties, and relationships at a higher level of abstraction than textual syntax.
 
-**Biến đổi mô hình (*model transformation*)** là quá trình nhận một mô hình đầu vào, áp dụng một tập quy tắc hoặc thuật toán để tạo ra mô hình khác, cập nhật mô hình hiện tại hoặc chuyển mô hình sang một biểu diễn mới. Mô hình nguồn và mô hình đích có thể tuân theo cùng một meta-model hoặc hai meta-model khác nhau.
+**Model transformation** is the process of taking an input model and applying a set of rules or algorithms to produce another model, update an existing model, or convert a model into a new representation. The source model and target model may conform to the same metamodel or two different metamodels.
 
-Ví dụ, một DSL mô tả workflow:
+For example, a DSL describing a workflow:
 
 ~~~text
 workflow "order-fulfillment" {
@@ -17,7 +17,7 @@ workflow "order-fulfillment" {
 }
 ~~~
 
-Sau khi parser tạo workflow model, một phép biến đổi có thể chuyển mô hình này thành execution plan:
+After the parser builds a workflow model, a transformation can convert it into an execution plan:
 
 ~~~text
 ExecutionPlan {
@@ -31,19 +31,19 @@ ExecutionPlan {
 }
 ~~~
 
-Mục tiêu của phép biến đổi là bảo toàn ý nghĩa cần thiết của workflow trong biểu diễn đích. Execution plan phải thể hiện đúng thứ tự bước, điều kiện, dependency và các hành vi được quy định bởi DSL.
+The goal of the transformation is to preserve the essential meaning of the workflow in the target representation. The execution plan must accurately reflect step ordering, conditions, dependencies, and behaviors specified by the DSL.
 
-Biến đổi mô hình là một phần quan trọng của model-driven engineering. Nó giúp tách mô hình miền khỏi chi tiết nền tảng thực thi, hỗ trợ sinh code, chuyển đổi phiên bản, đồng bộ các biểu diễn và tái sử dụng mô hình ở nhiều giai đoạn của toolchain.
+Model transformation is a core part of model-driven engineering. It decouples domain models from execution platform details and supports code generation, version migration, synchronizing multiple representations, and reusing models across multiple toolchain stages.
 
-## 2. Những khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Model và metamodel
+### 2.1. Model and Metamodel
 
-**Model** là một biểu diễn cụ thể của hệ thống hoặc miền. Ví dụ một workflow, sơ đồ lớp, cấu hình triển khai hoặc mô hình dữ liệu là một model.
+A **model** is a concrete representation of a system or domain. For example, a workflow, class diagram, deployment configuration, or data model is a model.
 
-**Metamodel** định nghĩa cấu trúc mà model được phép có: các loại phần tử, thuộc tính, quan hệ, kiểu và ràng buộc. Có thể hiểu model là một instance tuân theo metamodel.
+A **metamodel** defines the valid structure a model may have: element types, properties, relationships, types, and constraints. A model can be understood as an instance conforming to a metamodel.
 
-Ví dụ metamodel rút gọn cho workflow:
+Example simplified metamodel for a workflow:
 
 ~~~text
 Workflow
@@ -57,112 +57,112 @@ Step
 - next: Step [0..*]
 ~~~
 
-Một model workflow cụ thể là tập instance của Workflow và Step tuân theo cấu trúc trên.
+A concrete workflow model is a set of instances of `Workflow` and `Step` conforming to the structure above.
 
-### 2.2. Source model và target model
+### 2.2. Source Model and Target Model
 
-- **Source model:** mô hình đầu vào của phép biến đổi.
-- **Target model:** mô hình được tạo ra hoặc cập nhật.
-- **Source metamodel:** định nghĩa cấu trúc hợp lệ của source model.
-- **Target metamodel:** định nghĩa cấu trúc hợp lệ của target model.
+- **Source model:** the input model to the transformation.
+- **Target model:** the model created or updated.
+- **Source metamodel:** defines the valid structure of the source model.
+- **Target metamodel:** defines the valid structure of the target model.
 
-Nếu hai metamodel giống nhau, phép biến đổi có thể chuẩn hóa hoặc tái cấu trúc mô hình. Nếu chúng khác nhau, phép biến đổi cần ánh xạ khái niệm giữa hai ngôn ngữ mô hình.
+If the two metamodels are identical, the transformation may normalize or refactor the model. If they differ, the transformation must map concepts between the two modeling languages.
 
-### 2.3. Transformation rule
+### 2.3. Transformation Rule
 
-Transformation rule mô tả cách nhận diện một phần của source model và tạo hoặc thay đổi phần tương ứng trong target model.
+A transformation rule describes how to recognize part of the source model and create or modify the corresponding part in the target model.
 
-Một rule thường gồm:
-- **Source pattern:** mẫu node và quan hệ cần tìm.
-- **Guard:** điều kiện để rule được áp dụng.
-- **Target pattern:** node và quan hệ cần tạo hoặc cập nhật.
-- **Binding:** cách gán thuộc tính và liên kết từ nguồn sang đích.
-- **Trace:** thông tin liên hệ giữa phần tử nguồn và phần tử đích.
+A rule typically consists of:
+- **Source pattern:** pattern of nodes and relationships to match.
+- **Guard:** condition under which the rule applies.
+- **Target pattern:** nodes and relationships to create or update.
+- **Binding:** how properties and links are assigned from source to target.
+- **Trace:** link information connecting source elements and target elements.
 
 ### 2.4. Mapping
 
-Mapping mô tả quan hệ tương ứng giữa phần tử nguồn và phần tử đích. Ví dụ:
-- Workflow tương ứng với ExecutionPlan.
-- Workflow Step tương ứng với ExecutionNode.
-- Action trong source tương ứng với Operation trong target.
-- Quan hệ next trong source tương ứng với cạnh điều khiển trong target.
+A mapping describes the correspondence between source elements and target elements. For example:
+- `Workflow` corresponds to `ExecutionPlan`.
+- `Workflow Step` corresponds to `ExecutionNode`.
+- `Action` in source corresponds to `Operation` in target.
+- `next` relationship in source corresponds to control edges in target.
 
-Mapping có thể là một-một, một-nhiều, nhiều-một hoặc phụ thuộc ngữ cảnh. Không nên giả định mỗi source node luôn tạo đúng một target node.
+Mappings can be one-to-one, one-to-many, many-to-one, or context-dependent. One should never assume each source node always creates exactly one target node.
 
-## 3. Vì sao cần biến đổi mô hình?
+## 3. Why Is Model Transformation Needed?
 
-Một mô hình miền thường dễ hiểu với chuyên gia nghiệp vụ nhưng chưa đủ chi tiết để thực thi trực tiếp. Biến đổi mô hình giúp chuyển từ cách diễn đạt gần miền sang biểu diễn phù hợp cho một mục tiêu kỹ thuật.
+A domain model is often easy for domain experts to understand, yet lacks sufficient detail for direct execution. Model transformation bridges domain-oriented expression to representations suited for a technical goal.
 
-Các mục đích phổ biến:
+Common purposes:
 
-1. **Sinh mã:** chuyển mô hình thiết kế thành code, schema, cấu hình hoặc artifact.
-2. **Chuyển mức trừu tượng:** chuyển mô hình độc lập nền tảng thành mô hình phụ thuộc nền tảng.
-3. **Chuyển ngôn ngữ mô hình:** ánh xạ từ DSL này sang DSL khác.
-4. **Chuẩn hóa:** làm mô hình nhất quán theo một cấu trúc chuẩn.
-5. **Tối ưu:** biến đổi mô hình để cải thiện hiệu năng hoặc khả năng triển khai.
-6. **Di trú:** chuyển model từ metamodel hoặc phiên bản DSL cũ sang phiên bản mới.
-7. **Đồng bộ:** giữ nhiều biểu diễn liên quan nhất quán với nhau.
-8. **Phân tích:** tạo graph, dependency model hoặc biểu diễn trung gian để kiểm tra.
-9. **Tái sử dụng:** chuyển một mô hình miền sang nhiều nền tảng hoặc runtime khác nhau.
+1. **Code generation:** converting design models into code, schemas, configurations, or artifacts.
+2. **Changing abstraction levels:** converting platform-independent models into platform-specific models.
+3. **Model language translation:** mapping from one DSL to another DSL.
+4. **Normalization:** making a model consistent under a canonical structure.
+5. **Optimization:** transforming models to improve performance or deployability.
+6. **Migration:** upgrading models from an older metamodel or DSL version to a newer one.
+7. **Synchronization:** keeping multiple related representations consistent with each other.
+8. **Analysis:** building graphs, dependency models, or intermediate representations for verification.
+9. **Reuse:** translating one domain model to multiple different platforms or runtimes.
 
-Ví dụ, cùng một workflow model có thể được biến đổi thành:
-- Execution plan cho runtime nội bộ.
-- Kubernetes workflow hoặc cấu hình orchestration.
-- Sơ đồ trực quan cho người vận hành.
-- Bộ test scenario.
-- Tài liệu mô tả quy trình.
+For example, the same workflow model can be transformed into:
+- An execution plan for an internal runtime.
+- A Kubernetes workflow or orchestration configuration.
+- A visual diagram for operators.
+- A suite of test scenarios.
+- Process documentation.
 
-Một source model có thể có nhiều target model nếu mỗi target phục vụ một mục đích riêng.
+One source model can have multiple target models when each target serves a distinct purpose.
 
-## 4. Phân loại phép biến đổi mô hình
+## 4. Classification of Model Transformations
 
-### 4.1. Endogenous và exogenous transformation
+### 4.1. Endogenous and Exogenous Transformations
 
-**Endogenous transformation** biến đổi một mô hình sang mô hình khác tuân theo cùng metamodel. Ví dụ chuẩn hóa AST hoặc đổi tên và tái cấu trúc các phần tử trong cùng DSL.
+**Endogenous transformation** transforms a model into another model conforming to the same metamodel. Examples include AST normalization or renaming and restructuring elements within the same DSL.
 
-**Exogenous transformation** chuyển từ một metamodel sang metamodel khác. Ví dụ chuyển workflow DSL thành execution model hoặc chuyển class model thành relational schema.
+**Exogenous transformation** translates from one metamodel to a different metamodel. Examples include converting a workflow DSL into an execution model or a class model into a relational schema.
 
-| Loại | Source metamodel | Target metamodel | Ví dụ |
+| Type | Source metamodel | Target metamodel | Example |
 |---|---|---|---|
-| Endogenous | Giống target | Giống source | Chuẩn hóa, refactoring |
-| Exogenous | Khác target | Khác source | DSL sang code model, UML sang database model |
+| Endogenous | Same as target | Same as source | Normalization, refactoring |
+| Exogenous | Different from target | Different from source | DSL to code model, UML to database model |
 
-Phân loại này nói về quan hệ metamodel, không nói phép biến đổi có cập nhật tại chỗ hay tạo model mới.
+This classification describes metamodel relationships, not whether the transformation mutates in place or builds a new model.
 
-### 4.2. In-place và out-of-place transformation
+### 4.2. In-Place and Out-of-Place Transformations
 
-- **In-place:** thay đổi trực tiếp source model.
-- **Out-of-place:** tạo target model riêng, source vẫn được giữ lại.
+- **In-place:** modifies the source model directly.
+- **Out-of-place:** creates a separate target model while keeping the source intact.
 
-In-place phù hợp với refactoring hoặc cập nhật một mô hình đang sở hữu. Out-of-place phù hợp khi cần giữ source làm dữ liệu gốc, tạo nhiều target hoặc so sánh kết quả trước khi thay thế.
+In-place suits refactoring or updating an owned model. Out-of-place suits keeping the source as authoritative data, generating multiple targets, or comparing results before replacing.
 
-### 4.3. Horizontal và vertical transformation
+### 4.3. Horizontal and Vertical Transformations
 
-- **Horizontal transformation:** chuyển đổi giữa các mô hình ở mức trừu tượng tương đương, ví dụ từ một DSL nghiệp vụ sang DSL nghiệp vụ khác.
-- **Vertical transformation:** chuyển giữa các mức trừu tượng khác nhau, ví dụ từ mô hình phân tích sang mô hình thiết kế, rồi sang code hoặc deployment model.
+- **Horizontal transformation:** transforms between models at an equivalent level of abstraction, such as from one business DSL to another business DSL.
+- **Vertical transformation:** transforms between different levels of abstraction, such as from an analysis model to a design model, then to code or a deployment model.
 
-### 4.4. Unidirectional và bidirectional transformation
+### 4.4. Unidirectional and Bidirectional Transformations
 
-**Unidirectional transformation** có một chiều chính từ source sang target. Target được tạo hoặc cập nhật theo source.
+**Unidirectional transformation** has one primary direction from source to target. The target is generated or updated from the source.
 
-**Bidirectional transformation** duy trì quan hệ giữa hai mô hình theo cả hai hướng. Thay đổi ở một phía có thể được truyền sang phía còn lại theo quy tắc đồng bộ.
+**Bidirectional transformation** maintains relationships between two models in both directions. Changes on one side can be propagated to the other according to synchronization rules.
 
-Biến đổi hai chiều khó hơn vì cần xác định cách xử lý thay đổi xung đột, thông tin bị mất và nhiều trạng thái có thể tương ứng với cùng một kết quả.
+Bidirectional transformation is harder because one must define how to handle conflicting edits, lost information, and multiple states corresponding to the same output.
 
-### 4.5. Model-to-model, model-to-text và text-to-model
+### 4.5. Model-to-Model, Model-to-Text, and Text-to-Model
 
-| Dạng | Đầu vào | Đầu ra | Ví dụ |
+| Form | Input | Output | Example |
 |---|---|---|---|
-| Model-to-model (M2M) | Model | Model | Workflow model sang execution model |
-| Model-to-text (M2T) | Model | Văn bản/code | Class model sang Java |
-| Text-to-model (T2M) | Văn bản | Model | DSL source sang AST/model |
-| Model-to-graph | Model | Graph | Model sang dependency graph |
+| Model-to-model (M2M) | Model | Model | Workflow model to execution model |
+| Model-to-text (M2T) | Model | Text/code | Class model to Java |
+| Text-to-model (T2M) | Text | Model | DSL source to AST/model |
+| Model-to-graph | Model | Graph | Model to dependency graph |
 
-Model-to-text thường được gọi là code generation khi target là mã nguồn hoặc cấu hình văn bản. Parser của DSL là một dạng chuyển từ văn bản sang model, nhưng thường được xem là front-end parsing hơn là transformation nghiệp vụ.
+Model-to-text is commonly called code generation when the target is source code or textual configuration. A DSL parser is a form of text-to-model conversion, though it is typically considered front-end parsing rather than domain transformation.
 
-## 5. Quy trình tổng quát của model transformation
+## 5. General Workflow of Model Transformation
 
-Một pipeline biến đổi mô hình có thể gồm các bước:
+A model transformation pipeline can consist of the following steps:
 
 ~~~text
 Source DSL
@@ -189,50 +189,50 @@ Target validation
 Serialization / code generation / execution
 ~~~
 
-### 5.1. Nạp source model
+### 5.1. Loading the Source Model
 
-Source model có thể được tạo từ parser, nạp từ file model hoặc nhận từ một repository. Trước khi biến đổi, cần biết:
-- Metamodel và version của source.
-- Root model và phạm vi được biến đổi.
-- Các module hoặc model phụ thuộc.
-- Các reference đã được resolve hay chưa.
-- Source có hợp lệ theo những ràng buộc bắt buộc không.
+The source model can be created from a parser, loaded from a model file, or fetched from a repository. Before transforming, one must know:
+- The source metamodel and version.
+- The root model and transformation scope.
+- Dependent modules or models.
+- Whether references have been resolved.
+- Whether the source satisfies mandatory constraints.
 
-### 5.2. Kiểm tra source
+### 5.2. Validating the Source
 
-Không phải mọi model đều có thể biến đổi an toàn. Source validation có thể kiểm tra:
-- Cấu trúc và multiplicity.
+Not every model can be safely transformed. Source validation can check:
+- Structure and multiplicity.
 - Reference integrity.
-- Kiểu và constraint.
-- Những thuộc tính bắt buộc cho target.
-- Các điều kiện tiền đề của transformation.
+- Types and constraints.
+- Properties required by the target.
+- Transformation preconditions.
 
-Nếu source vi phạm precondition, engine nên phát diagnostic và quyết định rõ có dừng, bỏ qua phần tử hay tiếp tục với phần độc lập.
+If the source violates a precondition, the engine should emit diagnostics and explicitly decide whether to stop, skip the element, or proceed with independent parts.
 
-### 5.3. Áp dụng transformation rules
+### 5.3. Applying Transformation Rules
 
-Engine tìm các source pattern, kiểm tra guard, rồi tạo hoặc cập nhật target elements. Quy tắc có thể được áp dụng một lần, theo thứ tự hoặc lặp đến khi không còn thay đổi.
+The engine locates source patterns, evaluates guards, and creates or updates target elements. Rules can be applied once, in sequence, or repeatedly until no further changes occur.
 
-### 5.4. Kiểm tra target
+### 5.4. Validating the Target
 
-Target model cần được validate theo target metamodel và các invariant riêng. Một phép biến đổi hoàn tất về mặt thuật toán nhưng tạo ra target model không hợp lệ vẫn là thất bại.
+The target model must be validated against the target metamodel and its own invariants. A transformation that finishes algorithmically yet produces an invalid target model is still a failure.
 
-### 5.5. Lưu kết quả
+### 5.5. Saving Results
 
-Target có thể được:
-- Lưu thành model file.
-- Chuyển thành AST hoặc IR.
-- Sinh code hoặc cấu hình.
-- Gửi đến compiler/runtime khác.
-- So sánh với target trước đó để tạo delta.
+The target can be:
+- Saved as a model file.
+- Converted into an AST or IR.
+- Used to generate code or configuration.
+- Sent to another compiler/runtime.
+- Compared with a previous target to compute a delta.
 
-Nên lưu metadata về source version, transformation version và target metamodel version để có thể tái tạo kết quả.
+Record metadata on source version, transformation version, and target metamodel version so results remain reproducible.
 
-## 6. Thiết kế transformation rules
+## 6. Designing Transformation Rules
 
-### 6.1. Mẫu rule cơ bản
+### 6.1. Basic Rule Pattern
 
-Một rule có thể được mô tả khái niệm như sau:
+A rule can be expressed conceptually as follows:
 
 ~~~text
 rule StepToExecutionNode {
@@ -246,34 +246,34 @@ rule StepToExecutionNode {
 }
 ~~~
 
-Rule tìm các WorkflowStep được bật, tạo ExecutionNode tương ứng, sao chép ID và ánh xạ action.
+The rule matches enabled `WorkflowStep` elements, creates corresponding `ExecutionNode` elements, copies the ID, and maps the action.
 
-Cú pháp trên là pseudocode minh họa, không phải cú pháp bắt buộc của một framework cụ thể.
+The syntax above is illustrative pseudocode, not required syntax of a specific framework.
 
-### 6.2. Source pattern
+### 6.2. Source Pattern
 
-Source pattern xác định loại node, thuộc tính và quan hệ cần khớp. Pattern càng cụ thể thì rule càng dễ hiểu, nhưng quá nhiều điều kiện có thể làm rule khó tái sử dụng.
+The source pattern specifies the node kinds, properties, and relationships to match. More specific patterns make rules easier to understand, though excessive conditions can reduce rule reusability.
 
-Ví dụ:
-- Một Workflow có Step.
-- Step có action thuộc loại ServiceCall.
-- Step có thuộc tính retryCount lớn hơn 0.
-- Step có dependency đến một Step khác.
+Examples:
+- A `Workflow` containing a `Step`.
+- A `Step` with an action of kind `ServiceCall`.
+- A `Step` whose `retryCount` property is greater than `0`.
+- A `Step` with a dependency on another `Step`.
 
-### 6.3. Guard condition
+### 6.3. Guard Conditions
 
-Guard là điều kiện Boolean quyết định rule có được áp dụng cho một match hay không.
+A guard is a Boolean condition deciding whether a rule applies to a match.
 
-Ví dụ:
-- Chỉ biến đổi step có enabled = true.
-- Chỉ tạo database index nếu thuộc tính được đánh dấu indexed.
-- Chỉ sinh transaction wrapper khi operation có side effect.
+Examples:
+- Transform only steps where `enabled = true`.
+- Create a database index only if the property is marked `indexed`.
+- Generate a transaction wrapper only when an operation has side effects.
 
-Guard nên thuần nếu có thể. Nếu guard thay đổi source hoặc gọi dịch vụ ngoài, kết quả match có thể phụ thuộc thứ tự thực thi và khó tái lập.
+Guards should be pure whenever possible. If a guard mutates the source or calls external services, match outcomes can depend on execution order and become hard to reproduce.
 
-### 6.4. Target pattern và binding
+### 6.4. Target Pattern and Binding
 
-Target pattern định nghĩa node cần tạo. Binding gán giá trị từ source hoặc từ context:
+The target pattern defines the nodes to create. Bindings assign values from the source or context:
 
 ~~~text
 target.id = source.id
@@ -281,29 +281,29 @@ target.timeout = source.timeout ?? defaultTimeout
 target.kind = mapKind(source.kind)
 ~~~
 
-Cần quy định cách xử lý:
-- Thuộc tính thiếu hoặc null.
-- Giá trị mặc định.
-- Chuyển kiểu.
-- Collection và thứ tự phần tử.
-- Reference đến target element khác.
-- Giá trị không thể biểu diễn trong target metamodel.
+Policies must specify how to handle:
+- Missing or null properties.
+- Default values.
+- Type conversions.
+- Collections and element ordering.
+- References to other target elements.
+- Values unrepresentable in the target metamodel.
 
-### 6.5. Mapping quan hệ
+### 6.5. Mapping Relationships
 
-Biến đổi không chỉ tạo node mà còn phải tái tạo quan hệ. Nếu source có hai step A và B với A.next = B, target cần có cạnh tương ứng sau khi cả hai target node được tạo.
+Transformations do not merely create nodes; they must also reconstruct relationships. If the source has two steps `A` and `B` with `A.next = B`, the target needs a corresponding edge once both target nodes exist.
 
-Điều này tạo ra dependency giữa các rule. Có thể dùng hai phase:
-1. Tạo target node và ghi trace mapping.
-2. Tạo edge/reference dựa trên mapping đã có.
+This introduces dependencies between rules. A two-phase approach can be used:
+1. Create target nodes and record trace mappings.
+2. Create edges/references using the recorded mappings.
 
-Cách này tránh yêu cầu target node phải tồn tại trước khi source relation được xử lý.
+This avoids requiring target nodes to exist before source relations are processed.
 
-## 7. Ví dụ: biến đổi Workflow DSL thành Execution Model
+## 7. Example: Transforming Workflow DSL into Execution Model
 
-### 7.1. Source metamodel
+### 7.1. Source Metamodel
 
-Giả sử source metamodel gồm:
+Suppose the source metamodel consists of:
 
 ~~~text
 Workflow
@@ -322,7 +322,7 @@ Action
 - parameters: Map<String, Value>
 ~~~
 
-### 7.2. Target metamodel
+### 7.2. Target Metamodel
 
 Target execution model:
 
@@ -342,18 +342,18 @@ Operation
 - arguments: Map<String, Value>
 ~~~
 
-### 7.3. Mapping table
+### 7.3. Mapping Table
 
-| Source | Target | Quy tắc |
+| Source | Target | Rule |
 |---|---|---|
-| Workflow | ExecutionPlan | Tạo một plan cùng tên |
-| Step | ExecutionNode | Tạo node cho mỗi step được bật |
-| Step.id | ExecutionNode.id | Sao chép ID |
-| Step.action | ExecutionNode.operation | Ánh xạ action sang operation |
-| Step.next | ExecutionNode.successors | Ánh xạ qua trace map |
-| Workflow.start | ExecutionPlan.entryNode | Resolve node đích tương ứng |
+| `Workflow` | `ExecutionPlan` | Create a plan with the same name |
+| `Step` | `ExecutionNode` | Create a node for each enabled step |
+| `Step.id` | `ExecutionNode.id` | Copy ID |
+| `Step.action` | `ExecutionNode.operation` | Map action to operation |
+| `Step.next` | `ExecutionNode.successors` | Map via trace map |
+| `Workflow.start` | `ExecutionPlan.entryNode` | Resolve corresponding target node |
 
-### 7.4. Transformation rules
+### 7.4. Transformation Rules
 
 ~~~text
 rule WorkflowToPlan:
@@ -382,17 +382,17 @@ rule EntryPoint:
     p.entryNode = trace[workflow.start]
 ~~~
 
-### 7.5. Điều kiện hợp lệ và lỗi
+### 7.5. Validity Conditions and Errors
 
-Nếu Workflow.start trỏ đến một Step bị disabled và target không cho phép entry node bị thiếu, transformation phải báo lỗi. Nếu Step A.next trỏ đến Step B bị disabled, cần có chính sách rõ:
-- Báo lỗi vì cạnh đích không tồn tại.
-- Bỏ cạnh nếu semantics cho phép bỏ qua step.
-- Nối A đến successor kế tiếp của B nếu DSL định nghĩa cách rút gọn.
-- Tạo một node no-op thay thế.
+If `Workflow.start` points to a disabled `Step` and the target disallows a missing entry node, the transformation must report an error. If `Step A.next` points to a disabled `Step B`, an explicit policy is needed:
+- Report an error because the target edge destination does not exist.
+- Drop the edge if semantics allow skipping steps.
+- Connect `A` to `B`'s successors if the DSL defines shortcut semantics.
+- Generate a replacement no-op node.
 
-Không nên tự chọn một trong các hành vi trên nếu đặc tả DSL chưa quy định. Mỗi lựa chọn có thể làm thay đổi ý nghĩa workflow.
+Never pick one of these behaviors arbitrarily if the DSL specification does not define it. Each option can alter workflow meaning.
 
-### 7.6. Kết quả mẫu
+### 7.6. Sample Output
 
 Source:
 
@@ -434,21 +434,21 @@ ExecutionPlan("checkout") {
 }
 ~~~
 
-Target model cần giữ đúng thứ tự điều khiển và các tham số action được ánh xạ. Ví dụ minh họa bỏ qua chi tiết serialization và kiểu tham số cụ thể.
+The target model must preserve control ordering and mapped action parameters. This illustrative example omits serialization details and concrete parameter types.
 
-## 8. Traceability giữa source và target
+## 8. Traceability Between Source and Target
 
-### 8.1. Trace link
+### 8.1. Trace Links
 
-Traceability là khả năng truy ngược quan hệ giữa phần tử nguồn và phần tử đích. Một trace link có thể lưu:
+Traceability is the ability to trace relationships between source elements and target elements. A trace link can store:
 - Source element ID.
 - Target element ID.
-- Transformation rule đã tạo liên kết.
+- Transformation rule that created the link.
 - Mapping version.
 - Source location.
-- Các tham số hoặc quyết định liên quan.
+- Relevant parameters or decisions.
 
-Ví dụ:
+For example:
 
 ~~~text
 TraceLink {
@@ -458,52 +458,52 @@ TraceLink {
 }
 ~~~
 
-### 8.2. Vì sao traceability quan trọng?
+### 8.2. Why Traceability Matters
 
-Traceability hỗ trợ:
-- Giải thích target node được sinh từ đâu.
-- Hiển thị source khi debug execution model.
-- Cập nhật target khi source thay đổi.
-- Xác định phần target bị ảnh hưởng bởi một thay đổi.
-- Hỗ trợ audit và migration.
-- Báo lỗi target validation tại vị trí source có liên quan.
+Traceability supports:
+- Explaining where a target node was generated from.
+- Displaying source locations when debugging the execution model.
+- Updating targets when the source changes.
+- Identifying which target parts are impacted by a change.
+- Auditing and migration.
+- Reporting target validation errors at the corresponding source location.
 
-### 8.3. Mapping cardinality
+### 8.3. Mapping Cardinality
 
-Một source node có thể tạo nhiều target node. Ví dụ một transaction block có thể tạo:
-- BeginTransaction node.
-- Các operation node.
-- Commit node.
-- Rollback handler.
+A single source node can produce multiple target nodes. For example, a transaction block might create:
+- A `BeginTransaction` node.
+- Operation nodes.
+- A `Commit` node.
+- A `Rollback` handler.
 
-Ngược lại, nhiều source node có thể được gộp thành một target node, ví dụ nhiều khai báo cấu hình cùng nhóm thành một deployment resource.
+Conversely, multiple source nodes can be merged into one target node—for instance, multiple configuration declarations grouped into one deployment resource.
 
-Trace model cần hỗ trợ một-nhiều và nhiều-một, không nên chỉ lưu một target ID cho mỗi source ID.
+The trace model must support one-to-many and many-to-one relationships, rather than storing only a single target ID per source ID.
 
-### 8.4. Traceability không phải source code generation mapping
+### 8.4. Traceability Is Not Source Code Generation Mapping
 
-Trace link giữa model elements có thể tồn tại ngay cả khi chưa sinh code. Khi tiếp tục model-to-text, cần thêm mapping từ target model node đến đoạn code hoặc artifact tương ứng. Hai lớp mapping này có thể được nối với nhau để truy từ code về source DSL.
+Trace links between model elements can exist even before code generation. When continuing to model-to-text, an additional mapping is needed from target model nodes to generated code snippets or artifacts. These two mapping layers can be chained to trace from generated code back to the DSL source.
 
-## 9. Các chiến lược thực thi transformation
+## 9. Transformation Execution Strategies
 
-### 9.1. Declarative transformation
+### 9.1. Declarative Transformation
 
-Cách khai báo mô tả quan hệ giữa source pattern và target pattern, để engine tìm match và áp dụng rule.
+Declarative approaches describe relationships between source patterns and target patterns, letting the engine find matches and apply rules.
 
-Ưu điểm:
-- Rule gần với mapping cần thể hiện.
-- Có thể tách khỏi thuật toán duyệt.
-- Phù hợp với nhiều mapping độc lập.
-- Có thể phân tích hoặc kiểm tra rule ở mức khai báo.
+Pros:
+- Rules closely mirror the intended mappings.
+- Can be decoupled from traversal algorithms.
+- Well suited to many independent mappings.
+- Rules can be analyzed or verified declaratively.
 
-Hạn chế:
-- Khó biểu diễn một số thuật toán phức tạp.
-- Thứ tự áp dụng và conflict resolution cần được định nghĩa.
-- Debug có thể khó nếu engine tự động tìm nhiều match.
+Cons:
+- Hard to express certain complex algorithms.
+- Rule application order and conflict resolution must be defined.
+- Debugging can be difficult if the engine automatically matches many patterns.
 
-### 9.2. Imperative transformation
+### 9.2. Imperative Transformation
 
-Cách mệnh lệnh dùng code hoặc thao tác tuần tự:
+Imperative approaches use sequential code or explicit operations:
 
 ~~~java
 ExecutionPlan transform(Workflow workflow) {
@@ -544,159 +544,159 @@ ExecutionPlan transform(Workflow workflow) {
 }
 ~~~
 
-Đây là mã Java minh họa. Nó thể hiện hai lượt: tạo node và sau đó nối cạnh. Một triển khai thực tế cần diagnostics có source location, validation, transaction và chính sách xử lý step bị disabled.
+This is illustrative Java code showing two passes: creating nodes, then wiring edges. A production implementation needs diagnostics with source locations, validation, transactions, and a policy for disabled steps.
 
-Ưu điểm:
-- Dễ dùng thuật toán tổng quát và logic điều kiện phức tạp.
-- Dễ tích hợp thư viện host.
-- Luồng xử lý tường minh.
+Pros:
+- Easy to write general-purpose algorithms and complex conditional logic.
+- Easy integration with host libraries.
+- Explicit execution flow.
 
-Hạn chế:
-- Logic mapping có thể bị trộn với code điều khiển.
-- Khó phân tích mapping tự động.
-- Dễ tạo phụ thuộc thứ tự nếu không thiết kế phase cẩn thận.
+Cons:
+- Mapping logic can get entangled with control-flow code.
+- Hard to analyze mappings automatically.
+- Prone to ordering dependencies if phases are not designed carefully.
 
-### 9.3. Hybrid transformation
+### 9.3. Hybrid Transformation
 
-Một hệ thống có thể khai báo mapping cơ bản và dùng code cho các bước đặc biệt. Ví dụ:
-- Rule declarative tạo node.
-- Helper imperative chuyển kiểu hoặc chuẩn hóa dữ liệu.
-- Graph pass nối reference.
-- Validation pass xác nhận target.
+A system can declare basic mappings while using imperative code for specialized steps. For example:
+- Declarative rules create nodes.
+- Imperative helpers convert types or normalize data.
+- A graph pass connects references.
+- A validation pass verifies the target.
 
-Hybrid thường phù hợp với DSL transformation có cả mapping lặp lại và logic miền phức tạp.
+Hybrid approaches often suit DSL transformations that combine repetitive mappings with complex domain logic.
 
-## 10. Phân loại và áp dụng transformation rules
+## 10. Classification and Application of Transformation Rules
 
-### 10.1. One-to-one mapping
+### 10.1. One-to-One Mapping
 
-Một source element tạo một target element.
+One source element produces one target element.
 
-Ví dụ mỗi Step tạo một ExecutionNode. Đây là mapping đơn giản nhất, nhưng vẫn cần trace link và xử lý duplicate ID.
+For example, each `Step` produces one `ExecutionNode`. This is the simplest mapping, though it still needs trace links and duplicate-ID handling.
 
-### 10.2. One-to-many mapping
+### 10.2. One-to-Many Mapping
 
-Một source element tạo nhiều target elements.
+One source element produces multiple target elements.
 
-Ví dụ một transaction trong source tạo begin, body, commit và rollback nodes trong target.
+For example, a `transaction` in source produces `begin`, `body`, `commit`, and `rollback` nodes in target.
 
-### 10.3. Many-to-one mapping
+### 10.3. Many-to-One Mapping
 
-Nhiều source elements được gộp thành một target element.
+Multiple source elements are merged into one target element.
 
-Ví dụ các property trong source được gom thành một target configuration object.
+For example, multiple source properties are grouped into one target configuration object.
 
-### 10.4. Many-to-many mapping
+### 10.4. Many-to-Many Mapping
 
-Một nhóm source node có thể tạo một nhóm target node. Ví dụ class model với inheritance, association và method có thể được chuyển thành nhiều bảng, khóa ngoại và constraint.
+A group of source nodes can produce a group of target nodes. For instance, a class model with inheritance, associations, and methods can be transformed into multiple tables, foreign keys, and constraints.
 
-Mapping phức tạp thường cần match pattern trên cả nhóm node, không thể chỉ viết một rule độc lập cho từng node.
+Complex mappings often require matching patterns across an entire group of nodes rather than writing independent single-node rules.
 
-### 10.5. Rule ordering
+### 10.5. Rule Ordering
 
-Nếu nhiều rule cùng match một phần tử, cần quy định:
-- Có áp dụng tất cả rule không?
-- Có priority không?
-- Rule nào tạo node trước?
-- Rule sau có nhìn thấy kết quả của rule trước không?
-- Có thể áp dụng lại một rule không?
-- Điều gì xảy ra nếu hai rule ghi cùng target property?
+If multiple rules match the same element, policies must define:
+- Do all matching rules apply?
+- Are there priorities?
+- Which rule creates nodes first?
+- Do later rules observe results of earlier rules?
+- Can a rule apply more than once?
+- What happens if two rules write the same target property?
 
-Không có chính sách ordering rõ ràng, kết quả có thể phụ thuộc thứ tự duyệt hoặc implementation.
+Without a clear ordering policy, output may depend on traversal order or implementation details.
 
-## 11. Match, guard và conflict resolution
+## 11. Matching, Guards, and Conflict Resolution
 
-### 11.1. Pattern matching
+### 11.1. Pattern Matching
 
-Engine tìm các tập node phù hợp source pattern. Một match có thể bao gồm một node hoặc một tuple node cùng quan hệ.
+The engine locates node sets matching the source pattern. A match can be a single node or a tuple of nodes with relationships.
 
-Ví dụ pattern:
-- Một Step.
-- Step có action kiểu ServiceCall.
-- Step có next đến một Step khác.
-- Hai step thuộc cùng Workflow.
+Example patterns:
+- A `Step`.
+- A `Step` whose action has kind `ServiceCall`.
+- A `Step` with a `next` edge to another `Step`.
+- Two steps belonging to the same `Workflow`.
 
-### 11.2. Guard
+### 11.2. Guards
 
-Sau khi tìm match, engine đánh giá guard để quyết định áp dụng rule. Guard nên:
-- Có kết quả xác định.
-- Không thay đổi model nếu có thể.
-- Có diagnostics khi thiếu dữ liệu bắt buộc.
-- Được đánh giá trong context đã xác định.
+After finding a match, the engine evaluates the guard to decide whether to apply the rule. Guards should:
+- Produce deterministic results.
+- Avoid mutating the model whenever possible.
+- Emit diagnostics when required data is missing.
+- Be evaluated in a well-defined context.
 
-### 11.3. Conflict
+### 11.3. Conflicts
 
-Hai rule có thể cùng tạo hoặc cập nhật một target element. Các chiến lược thường gặp:
-- Từ chối conflict và phát lỗi.
-- Dùng priority.
-- Gộp thay đổi nếu các binding tương thích.
-- Chọn một rule theo chính sách rõ ràng.
-- Yêu cầu người dùng giải quyết.
+Two rules may both try to create or update the same target element. Common strategies:
+- Reject the conflict and raise an error.
+- Use priorities.
+- Merge changes if bindings are compatible.
+- Pick one rule under an explicit policy.
+- Ask the user to resolve.
 
-Không nên giải quyết conflict bằng cách tùy tiện lấy rule chạy cuối cùng nếu điều đó không được đặc tả.
+Never resolve conflicts arbitrarily by taking whichever rule happened to run last unless explicitly specified.
 
-## 12. Tính kết thúc, tính xác định và tính hợp lưu
+## 12. Termination, Determinism, and Confluence
 
 ### 12.1. Termination
 
-Một transformation kết thúc nếu engine hoàn thành sau số bước hữu hạn. Nếu rule được áp dụng lặp đến khi không còn match, có thể xảy ra vòng lặp vô hạn.
+A transformation terminates if the engine completes in a finite number of steps. If rules are applied repeatedly until no matches remain, infinite loops can occur.
 
-Ví dụ rule liên tục thêm một node mới mà node đó lại thỏa điều kiện để thêm node khác. Cần bảo đảm một trong các điều kiện:
-- Mỗi rule chỉ áp dụng một lần trên mỗi match.
-- Có measure giảm nghiêm ngặt sau mỗi lần áp dụng.
-- Có giới hạn số lượt hoặc số node.
-- Có cơ chế phát hiện trạng thái lặp.
-- Transformation được chứng minh kết thúc theo semantics của nó.
+For example, a rule continuously adds a new node that itself satisfies the condition to add another node. Guarantee at least one of the following conditions:
+- Each rule applies at most once per match.
+- There is a strictly decreasing measure after each rule application.
+- There is a pass count or node count limit.
+- Repeated-state detection is in place.
+- The transformation is proven to terminate by its semantics.
 
 ### 12.2. Determinism
 
-Transformation có tính xác định nếu cùng source model, cùng context và cùng version rules tạo cùng target model quan sát được.
+A transformation is deterministic if the same source model, context, and rule version produce the same observable target model.
 
-Nguồn gây không xác định:
-- Duyệt collection không có thứ tự.
-- Nhiều rule có thể áp dụng theo thứ tự khác nhau.
-- Giá trị thời gian hoặc random.
-- Truy vấn dữ liệu ngoài thay đổi.
-- Conflict được giải quyết không ổn định.
-- Sinh ID dựa trên thời điểm hoặc số ngẫu nhiên.
+Sources of non-determinism:
+- Traversing unordered collections.
+- Multiple rules eligible to apply in different orders.
+- Timestamps or random values.
+- Querying mutable external data.
+- Unstable conflict resolution.
+- Generating IDs from timestamps or random numbers.
 
-Nếu cần reproducibility, hãy quy định thứ tự, cố định input ngoài, dùng ID ổn định và lưu transformation version.
+If reproducibility is needed, fix traversal order, pin external inputs, use deterministic IDs, and record transformation versions.
 
 ### 12.3. Confluence
 
-Một hệ thống rule có tính hợp lưu (*confluence*) nếu các thứ tự áp dụng khác nhau vẫn có thể dẫn đến cùng một kết quả chuẩn hóa hoặc kết quả tương đương theo định nghĩa.
+A rule system exhibits *confluence* if different application orders still lead to the same canonical or defined equivalent result.
 
-Confluence giúp giảm phụ thuộc vào scheduling của engine. Tuy nhiên, không phải transformation nào cũng cần confluence; có thể thay bằng thứ tự rule xác định và công bố rõ.
+Confluence reduces dependence on engine scheduling. However, not every transformation needs confluence; deterministic, documented rule ordering can be used instead.
 
 ### 12.4. Idempotence
 
-Transformation T là idempotent nếu áp dụng nhiều lần không làm thay đổi kết quả sau lần đầu:
+A transformation `T` is idempotent if applying it multiple times does not change the result after the first run:
 
 ~~~text
 T(T(M)) = T(M)
 ~~~
 
-Tính chất này hữu ích khi pipeline có thể retry hoặc chạy lại sau lỗi. Một transformation tạo thêm node mới mỗi lần chạy mà không nhận diện node đã tồn tại sẽ không idempotent và có thể làm target bị nhân đôi.
+This property is useful when pipelines may retry or re-run after failures. A transformation that creates fresh nodes every run without recognizing existing ones is non-idempotent and may duplicate target elements.
 
-Để đạt idempotence, có thể dùng stable IDs, trace map, upsert theo khóa hoặc so sánh target hiện tại trước khi tạo phần tử mới.
+To achieve idempotence, use stable IDs, trace maps, key-based upserts, or target comparisons before creating new elements.
 
-## 13. Bảo toàn ngữ nghĩa và consistency
+## 13. Semantic Preservation and Consistency
 
-### 13.1. Semantic preservation
+### 13.1. Semantic Preservation
 
-Một phép biến đổi đúng cần bảo toàn những hành vi mà đặc tả yêu cầu. Ví dụ, chuyển workflow DSL sang execution model phải giữ:
-- Điểm bắt đầu.
-- Quan hệ thứ tự.
-- Điều kiện chuyển tiếp.
-- Tham số hành động.
-- Hành vi lỗi và retry.
-- Các side effect quan sát được.
+A valid transformation must preserve behaviors required by the specification. For instance, translating a workflow DSL to an execution model must preserve:
+- Entry point.
+- Ordering relations.
+- Transition conditions.
+- Action parameters.
+- Error and retry behavior.
+- Observable side effects.
 
-Không nhất thiết mọi chi tiết source đều xuất hiện nguyên dạng trong target. Một số thông tin có thể được loại bỏ nếu không cần cho mục tiêu đích, nhưng việc mất thông tin phải được xác định.
+Not every source detail must appear verbatim in the target. Some information may be discarded if unneeded for the target goal, provided information loss is explicit.
 
-### 13.2. Preconditions và postconditions
+### 13.2. Preconditions and Postconditions
 
-Có thể mô tả transformation bằng hợp đồng:
+A transformation can be specified as a contract:
 
 ~~~text
 Precondition:
@@ -712,160 +712,160 @@ Postcondition:
     all target edges reference existing target nodes
 ~~~
 
-Precondition xác định source cần thỏa điều gì. Postcondition xác định target và trace cần thỏa điều gì sau biến đổi.
+Preconditions define what the source must satisfy. Postconditions define what the target and trace must satisfy afterward.
 
-### 13.3. Consistency giữa nhiều model
+### 13.3. Consistency Across Multiple Models
 
-Một source model và target model có thể phải duy trì quan hệ consistency. Ví dụ, nếu source step được bật thì target execution node tương ứng phải tồn tại; nếu source action đổi loại, target operation phải được cập nhật.
+A source model and target model may need to maintain consistency relations. For example, if a source step is enabled, its corresponding target execution node must exist; if a source action changes kind, the target operation must be updated.
 
-Consistency rule có thể được đánh giá:
-- Sau mỗi transformation.
-- Sau mỗi thay đổi source.
-- Trước khi publish target.
-- Theo chu kỳ trong hệ thống đồng bộ.
+Consistency rules can be evaluated:
+- After every transformation.
+- After every source edit.
+- Before publishing the target.
+- Periodically in a synchronization system.
 
-### 13.4. Lossy transformation
+### 13.4. Lossy Transformations
 
-Một phép biến đổi có thể làm mất thông tin. Ví dụ target SQL schema không có khái niệm tương ứng với một số constraint nghiệp vụ trong source DSL.
+A transformation may lose information. For example, a target SQL schema may lack concepts corresponding to certain business constraints in the source DSL.
 
-Cần:
-- Ghi rõ thông tin nào bị loại bỏ.
-- Phát warning hoặc error khi mất thông tin quan trọng.
-- Lưu trace hoặc annotation nếu cần truy ngược.
-- Không tuyên bố hai mô hình tương đương nếu chỉ bảo toàn một phần semantics.
+One should:
+- Document which information is dropped.
+- Emit warnings or errors when critical information is lost.
+- Retain traces or annotations if backtracking is needed.
+- Never claim two models are equivalent if only partial semantics are preserved.
 
-## 14. Bidirectional transformation và model synchronization
+## 14. Bidirectional Transformations and Model Synchronization
 
-### 14.1. Bài toán hai chiều
+### 14.1. The Bidirectional Problem
 
-Giả sử một DSL có model nghiệp vụ và model triển khai. Người dùng có thể sửa source hoặc target. Hệ thống cần cập nhật phía còn lại để duy trì consistency.
+Suppose a DSL has a business model and a deployment model. Users can edit either the source or the target. The system needs to update the other side to maintain consistency.
 
-Ví dụ:
-- Source định nghĩa timeout là 5 giây.
-- Target deployment model cũng lưu timeout 5 giây.
-- Người dùng đổi timeout trong target thành 10 giây.
-- Hệ thống cần quyết định có cập nhật source, từ chối thay đổi hay tạo conflict.
+For example:
+- Source defines timeout as 5 seconds.
+- Target deployment model also stores timeout as 5 seconds.
+- User changes timeout in the target to 10 seconds.
+- The system must decide whether to update the source, reject the change, or raise a conflict.
 
-### 14.2. View và source
+### 14.2. Views and Sources
 
-Một cách mô hình hóa là xem target như view được tạo từ source. Bidirectional transformation thường có hai thao tác khái niệm:
-- **Get:** tạo view từ source.
-- **Put:** cập nhật source dựa trên source cũ và view đã chỉnh sửa.
+One way to model this is treating the target as a view derived from the source. Bidirectional transformations typically have two conceptual operations:
+- **Get:** produce the view from the source.
+- **Put:** update the source given the old source and the modified view.
 
-Để tránh thay đổi không mong muốn, Put cần biết source trước đó, view cũ và view mới. Nếu chỉ có view mới, có thể không đủ thông tin để suy ra thay đổi cần áp dụng.
+To avoid unintended changes, `Put` needs the previous source, old view, and new view. With only the new view, there may not be enough information to infer the exact updates required.
 
-### 14.3. Lens laws
+### 14.3. Lens Laws
 
-Trong lý thuyết bidirectional transformation, một số luật thường được dùng để mô tả tính nhất quán của get/put. Hai luật trực giác:
+In bidirectional transformation theory, several laws describe `get`/`put` consistency. Two intuitive laws:
 
-- **Get-Put:** nếu tạo view rồi ghi lại chính view đó, source không nên thay đổi.
-- **Put-Get:** nếu cập nhật source bằng view mới, tạo view lại phải cho kết quả view mới theo phạm vi được hỗ trợ.
+- **Get-Put:** producing a view and putting that exact view back should leave the source unchanged.
+- **Put-Get:** updating the source with a new view and computing the view again should yield that new view within the supported scope.
 
-Các luật cụ thể phụ thuộc mô hình lens và cách xử lý phần thông tin không xuất hiện trong view.
+Exact laws depend on the lens model and how information omitted from the view is handled.
 
-### 14.4. Conflict resolution
+### 14.4. Conflict Resolution
 
-Khi source và target cùng thay đổi, có thể:
-- Ưu tiên source.
-- Ưu tiên target.
-- Từ chối tự động và yêu cầu giải quyết.
-- Merge nếu các thay đổi độc lập.
-- Áp dụng policy theo thuộc tính hoặc loại node.
+When both source and target change concurrently, options include:
+- Preferring the source.
+- Preferring the target.
+- Rejecting automatically and requiring manual resolution.
+- Merging if edits are independent.
+- Applying policies per property or node type.
 
-Cần lưu provenance và version để xác định thay đổi nào xảy ra trước và phần nào do người dùng sửa.
+Provenance and versions must be tracked to determine which edit occurred first and which parts were user-modified.
 
-## 15. Incremental model transformation
+## 15. Incremental Model Transformation
 
-Với model lớn, chạy lại toàn bộ transformation sau mỗi thay đổi có thể tốn kém. Incremental transformation chỉ cập nhật phần target bị ảnh hưởng.
+For large models, re-running the entire transformation after every edit can be expensive. Incremental transformation updates only the affected parts of the target.
 
-### 15.1. Dependency tracking
+### 15.1. Dependency Tracking
 
-Engine cần biết:
-- Target element được tạo từ source element nào.
-- Rule nào đã tạo hoặc cập nhật element.
-- Guard phụ thuộc vào thuộc tính source nào.
-- Relation nào ảnh hưởng mapping.
-- Thay đổi metamodel hoặc rule version làm mất hiệu lực phần nào.
+The engine needs to know:
+- Which source elements created which target elements.
+- Which rule created or updated each element.
+- Which source properties a guard depends on.
+- Which relationships affect mappings.
+- Which parts are invalidated by metamodel or rule version changes.
 
-Trace links là một phần quan trọng của dependency tracking.
+Trace links are a key part of dependency tracking.
 
-### 15.2. Quy trình cập nhật incremental
+### 15.2. Incremental Update Workflow
 
-1. Nhận source change event.
-2. Xác định source node và thuộc tính bị thay đổi.
-3. Tìm transformation rules phụ thuộc vào thay đổi.
-4. Tìm target elements liên quan qua trace map.
-5. Tính toán phần target cần xóa, cập nhật hoặc tạo mới.
-6. Kiểm tra các reference và invariant bị ảnh hưởng.
-7. Commit target delta nếu hợp lệ.
-8. Cập nhật trace và dependency index.
+1. Receive a source change event.
+2. Identify modified source nodes and properties.
+3. Find transformation rules depending on the change.
+4. Locate related target elements via the trace map.
+5. Compute target elements to delete, update, or create.
+6. Verify affected references and invariants.
+7. Commit the target delta if valid.
+8. Update traces and dependency indices.
 
 ### 15.3. Invalidation
 
-Nếu đổi tên một Step, có thể cần cập nhật:
-- Target node ID.
-- Các edge trỏ đến node đó.
-- Entry point nếu step là start.
-- Trace mapping.
-- Diagnostics và source mapping.
+Renaming a `Step` might require updating:
+- The target node ID.
+- Edges pointing to that node.
+- The entry point if the step is `start`.
+- Trace mappings.
+- Diagnostics and source mappings.
 
-Không chỉ cập nhật target node mang tên cũ. Cần invalidation các phụ thuộc có thể bị ảnh hưởng.
+Do not update only the target node carrying the old name; invalidate all dependent artifacts that may be affected.
 
-### 15.4. Khi nào nên dùng incremental transformation?
+### 15.4. When to Use Incremental Transformation
 
-Nó phù hợp với editor, model repository lớn hoặc hệ thống đồng bộ liên tục. Với model nhỏ hoặc transformation chạy ít lần, chạy lại toàn bộ có thể đơn giản và đáng tin cậy hơn.
+It suits interactive editors, large model repositories, or continuous synchronization systems. For small models or infrequent runs, re-running the full transformation can be simpler and more reliable.
 
-Incremental transformation làm tăng độ phức tạp cache và dependency. Nên có full transformation làm cách tham chiếu để so sánh kết quả incremental khi cần.
+Incremental transformation increases cache and dependency complexity. Maintain a full transformation as a reference baseline to compare incremental outputs when needed.
 
-## 16. Validation và diagnostics trong transformation
+## 16. Validation and Diagnostics in Transformation
 
-### 16.1. Source validation
+### 16.1. Source Validation
 
-Kiểm tra:
+Check:
 - Source model conforms to metamodel.
-- Reference đã resolve.
-- Các constraint cần thiết được thỏa.
-- Các thuộc tính bắt buộc cho target có giá trị.
-- Transformation preconditions đúng.
+- References are resolved.
+- Necessary constraints are satisfied.
+- Properties required by the target have values.
+- Transformation preconditions hold.
 
-### 16.2. Transformation diagnostics
+### 16.2. Transformation Diagnostics
 
-Lỗi có thể xảy ra khi:
-- Không tìm thấy mapping cho source node.
-- Hai rule tạo cùng target key.
-- Guard thiếu dữ liệu.
-- Một source value không chuyển được sang target type.
-- Target reference trỏ đến phần tử chưa tạo.
-- Transformation gặp cycle hoặc không kết thúc.
-- Một quan hệ source không có biểu diễn trong target.
+Errors can occur when:
+- No mapping is found for a source node.
+- Two rules produce the same target key.
+- A guard lacks required data.
+- A source value cannot convert to the target type.
+- A target reference points to an uncreated element.
+- A transformation hits a cycle or fails to terminate.
+- A source relationship has no representation in the target.
 
-Diagnostic nên chứa:
+Diagnostics should include:
 - Transformation rule ID.
-- Source element và source location.
-- Target element nếu đã được tạo.
-- Mã lỗi và severity.
-- Nguyên nhân và gợi ý sửa.
-- Trace link hoặc match context liên quan.
+- Source element and source location.
+- Target element if already created.
+- Error code and severity.
+- Root cause and suggested fix.
+- Relevant trace link or match context.
 
-### 16.3. Target validation
+### 16.3. Target Validation
 
-Sau khi biến đổi, target cần được kiểm tra độc lập:
-- Đúng metamodel.
-- Reference target tồn tại.
-- Cardinality hợp lệ.
-- Constraint và invariant được thỏa.
-- Không còn node hoặc edge dở dang.
-- Entry point và dependency graph hợp lệ.
+After transformation, independently validate the target:
+- Conforms to target metamodel.
+- Target references exist.
+- Cardinalities are valid.
+- Constraints and invariants are satisfied.
+- No dangling nodes or edges remain.
+- Entry points and dependency graphs are valid.
 
-### 16.4. Partial result
+### 16.4. Partial Results
 
-Một engine có thể hỗ trợ partial result để hiển thị phần đã biến đổi thành công dù một số rule thất bại. Tuy nhiên, partial target không nên được publish hoặc thực thi như target hoàn chỉnh nếu chưa thỏa các điều kiện cần thiết.
+An engine may support partial results to display successfully transformed parts even if some rules failed. However, a partial target must not be published or executed as a complete target if essential conditions are unmet.
 
-Cần đánh dấu rõ trạng thái partial và các vùng bị ảnh hưởng bởi lỗi.
+Clearly mark partial status and error-affected regions.
 
-## 17. Tổ chức kiến trúc transformation engine
+## 17. Transformation Engine Architecture
 
-Một kiến trúc khái niệm:
+A conceptual architecture:
 
 ~~~text
 Transformation Request
@@ -897,191 +897,190 @@ Target Validator
 Serializer / Next Tool
 ~~~
 
-Các thành phần có thể gồm:
+Components may include:
 
-- **Model loader:** đọc model và metamodel.
-- **Validator:** kiểm tra source và target.
-- **Rule registry:** quản lý rule và version.
-- **Matcher:** tìm các match trong source graph.
-- **Executor:** áp dụng rule.
-- **Trace store:** lưu quan hệ source-target.
-- **Target builder:** tạo và cập nhật target.
-- **Diagnostic collector:** thu thập lỗi và warning.
-- **Serializer:** lưu hoặc chuyển model sang công cụ tiếp theo.
+- **Model loader:** reads models and metamodels.
+- **Validator:** validates source and target.
+- **Rule registry:** manages rules and versions.
+- **Matcher:** finds matches in the source graph.
+- **Executor:** applies rules.
+- **Trace store:** stores source-target relationships.
+- **Target builder:** creates and updates the target.
+- **Diagnostic collector:** gathers errors and warnings.
+- **Serializer:** saves or passes the model to the next tool.
 
-Không nhất thiết mỗi thành phần phải là service riêng. Một thư viện nhỏ có thể triển khai tất cả trong một process nhưng vẫn nên giữ trách nhiệm rõ.
+Each component does not need to be a separate service. A small library can run everything in one process while maintaining clear separation of responsibilities.
 
-## 18. Các công nghệ và ngôn ngữ transformation
+## 18. Transformation Technologies and Languages
 
 ### 18.1. ATL
 
-ATL (*Atlas Transformation Language*) là một ngôn ngữ dùng cho model-to-model transformation trong hệ sinh thái model-driven engineering. Cách tiếp cận ATL thường mô tả source và target metamodel, rule ánh xạ và các binding tạo target elements.
+ATL (*Atlas Transformation Language*) is a language for model-to-model transformations in the model-driven engineering ecosystem. The ATL approach typically specifies source and target metamodels, mapping rules, and bindings that instantiate target elements.
 
-Khi tìm hiểu hoặc sử dụng ATL, cần xác định phiên bản, runtime và môi trường metamodel cụ thể. Ví dụ và cú pháp phải khớp toolchain đang dùng.
+When learning or using ATL, identify the specific version, runtime, and metamodel environment. Examples and syntax must match the toolchain in use.
 
 ### 18.2. QVT
 
-QVT (*Query/View/Transformation*) là họ đặc tả của OMG cho truy vấn, view và biến đổi mô hình. Các hướng như Relations, Core và Operational có mục tiêu và phong cách khác nhau.
+QVT (*Query/View/Transformation*) is an OMG family of specifications for querying, viewing, and transforming models. Approaches such as Relations, Core, and Operational serve different goals and styles.
 
-QVT có thể hỗ trợ cách tiếp cận declarative hoặc operational tùy ngôn ngữ con. Việc lựa chọn cần cân nhắc khả năng tool, mức hỗ trợ metamodel và yêu cầu transformation cụ thể.
+QVT supports declarative or operational approaches depending on the sub-language. Choosing one requires considering tool support, metamodel compatibility, and specific transformation needs.
 
-### 18.3. ETL và transformation framework
+### 18.3. ETL and Transformation Frameworks
 
-Một số framework cung cấp ngôn ngữ hoặc API để:
-- Khai báo source/target model.
-- Viết rule.
-- Duyệt graph.
-- Tạo target element.
-- Quản lý trace.
-- Chạy validation.
+Several frameworks provide languages or APIs to:
+- Declare source/target models.
+- Write rules.
+- Traverse graphs.
+- Create target elements.
+- Manage traces.
+- Run validations.
 
-Có thể dùng framework có sẵn hoặc viết transformation bằng Java, Kotlin, Python hay ngôn ngữ host. Lựa chọn phụ thuộc hệ sinh thái metamodel, hiệu năng và khả năng bảo trì.
+One can use an existing framework or write transformations in Java, Kotlin, Python, or a host language. The choice depends on the metamodel ecosystem, performance, and maintainability.
 
-### 18.4. Code generation templates
+### 18.4. Code Generation Templates
 
-Nếu target là văn bản hoặc code, template engine có thể sinh output từ model. Tuy nhiên, template generation thường là model-to-text. Khi cần biến đổi cấu trúc model trước khi sinh code, nên có bước model-to-model riêng để logic không bị rải trong template.
+When the target is text or code, a template engine can generate output from a model. However, template generation is normally model-to-text. When structural model transformation is needed prior to code generation, keep a separate model-to-model step so transformation logic does not scatter across templates.
 
-## 19. Hiệu năng và khả năng mở rộng
+## 19. Performance and Scalability
 
-Chi phí transformation phụ thuộc số node, số edge, số rule, số match và cách lookup.
+Transformation cost depends on node counts, edge counts, rule counts, match counts, and lookup strategies.
 
-Các điểm thiết kế:
-- Dùng index theo ID hoặc tên để resolve nhanh.
-- Tránh quét toàn bộ model cho từng source node nếu có thể index.
-- Dùng adjacency list cho graph thưa.
-- Cache match khi dependency không thay đổi.
-- Tách tạo node và nối reference nếu target dependency phức tạp.
-- Dùng batch creation khi model API hỗ trợ.
-- Giới hạn số match hoặc độ sâu đệ quy khi input không tin cậy.
-- Đo memory của source, target và trace store.
+Design considerations:
+- Use indices by ID or name for fast resolution.
+- Avoid scanning the whole model per source node when indexing is possible.
+- Use adjacency lists for sparse graphs.
+- Cache matches when dependencies have not changed.
+- Separate node creation from reference wiring when target dependencies are complex.
+- Use batch creation when supported by the model API.
+- Cap match counts or recursion depth on untrusted inputs.
+- Measure memory consumption of source, target, and trace store.
 
-Với N node và E edge, một số bước graph traversal có thể chạy O(N + E). Tuy nhiên, pattern matching phức tạp có thể có số match tăng rất nhanh; không nên mặc định toàn bộ transformation là tuyến tính.
+With `N` nodes and `E` edges, some graph traversals run in `O(N + E)`. However, complex pattern matching can see match counts grow rapidly; never assume an entire transformation is linear by default.
 
-## 20. Tính nguyên tử và quản lý lỗi
+## 20. Atomicity and Error Management
 
-Nếu transformation cập nhật model tại chỗ, lỗi giữa chừng có thể để lại trạng thái dở dang.
+If a transformation mutates a model in place, mid-way errors can leave an inconsistent partial state.
 
-Các chiến lược:
-- Tạo target mới rồi chỉ thay thế khi validation thành công.
-- Dùng transaction nếu model repository hỗ trợ.
-- Ghi thay đổi vào staging area rồi commit.
-- Dùng immutable model và tạo phiên bản mới.
-- Có rollback hoặc compensation cho các side effect ngoài model.
+Strategies:
+- Build a new target and replace only after validation succeeds.
+- Use transactions if supported by the model repository.
+- Write changes to a staging area, then commit.
+- Use immutable models and produce new versions.
+- Provide rollback or compensation for external side effects.
 
-Với out-of-place transformation, có thể xây target tạm và chỉ publish khi hoàn tất. Với in-place transformation, cần xác định rõ ranh giới transaction và hành vi khi một rule thất bại.
+With out-of-place transformations, a temporary target can be built and published only on completion. With in-place transformations, define explicit transaction boundaries and failure behavior when a rule fails.
 
-Transformation nên tách các side effect như ghi file, gọi API hoặc cập nhật database khỏi phần tạo model nếu có thể. Điều này giúp chạy thử, kiểm thử và rollback dễ hơn.
+Transformations should separate side effects—such as file writes, API calls, or database updates—from model construction wherever possible. This simplifies dry runs, testing, and rollback.
 
-## 21. Versioning và migration metamodel
+## 21. Metamodel Versioning and Migration
 
-Khi DSL thay đổi, source metamodel hoặc target metamodel có thể thay đổi theo.
+When a DSL changes, the source or target metamodel may change as well.
 
-Ví dụ:
-- Field timeout được đổi tên thành executionTimeout.
-- Step được tách thành Action và Trigger.
-- Một trạng thái mới được thêm.
-- Cardinality từ 0..1 thành 1.
-- Một kiểu cũ bị loại bỏ.
+Examples:
+- Field `timeout` is renamed to `executionTimeout`.
+- `Step` is split into `Action` and `Trigger`.
+- A new state is added.
+- Cardinality changes from `0..1` to `1`.
+- An old type is removed.
 
-Migration transformation cần:
-1. Nhận diện metamodel version nguồn.
-2. Chọn transformation tương ứng.
-3. Ánh xạ các field cũ sang cấu trúc mới.
-4. Xử lý dữ liệu không còn tương thích.
-5. Giữ trace hoặc migration report.
-6. Validate model sau migration.
-7. Lưu version đích.
+Migration transformations must:
+1. Detect the source metamodel version.
+2. Select the corresponding transformation.
+3. Map old fields to new structures.
+4. Handle incompatible data.
+5. Keep traces or a migration report.
+6. Validate the model after migration.
+7. Record the target version.
 
-Không nên chạy migration không xác định version vì cùng một tên field có thể mang ý nghĩa khác nhau giữa các phiên bản.
+Never run migrations without identifying versions, as the same field name may carry different meanings across versions.
 
-## 22. Kiểm thử model transformation
+## 22. Testing Model Transformations
 
-### 22.1. Unit tests cho rule
+### 22.1. Unit Tests for Rules
 
-Mỗi rule cần test:
-- Source match hợp lệ.
-- Guard đúng và sai.
-- Target element tạo đúng.
-- Binding và chuyển kiểu chính xác.
-- Trace link được tạo.
-- Lỗi khi thiếu thuộc tính hoặc reference.
+Each rule should test:
+- Valid source matches.
+- True and false guards.
+- Correct target element creation.
+- Accurate bindings and type conversions.
+- Trace link creation.
+- Errors on missing properties or references.
 
-### 22.2. Integration tests
+### 22.2. Integration Tests
 
-Kiểm tra toàn pipeline:
+Test the full pipeline:
 - Load source.
 - Validate.
-- Chạy transformation.
+- Run transformation.
 - Validate target.
-- Serialize và nạp lại nếu cần.
+- Serialize and reload if applicable.
 
-### 22.3. Golden model tests
+### 22.3. Golden Model Tests
 
-Lưu source model và target model kỳ vọng. Sau khi chạy transformation, so sánh cấu trúc model thay vì chỉ so sánh chuỗi serialization nếu thứ tự hoặc formatting không mang ý nghĩa.
+Save source models and expected target models. After running the transformation, compare model structures rather than raw serialized strings if ordering or formatting is non-semantic.
 
-### 22.4. Property-based tests
+### 22.4. Property-Based Tests
 
-Có thể kiểm tra các thuộc tính chung:
-- Mọi target reference đều trỏ đến target element tồn tại.
-- Mọi enabled source step có mapping nếu rule quy định.
-- ID target là duy nhất.
-- Source không bị thay đổi với out-of-place transformation.
-- Chạy lại transformation idempotent không tạo node trùng nếu contract yêu cầu.
-- Target luôn conforms to target metamodel khi transformation báo thành công.
+Check general invariants:
+- Every target reference points to an existing target element.
+- Every enabled source step has a mapping if required by rules.
+- Target IDs are unique.
+- The source remains unmodified in out-of-place transformations.
+- Re-running an idempotent transformation creates no duplicate nodes if specified by the contract.
+- The target always conforms to the target metamodel whenever the transformation succeeds.
 
-### 22.5. Round-trip và bidirectional tests
+### 22.5. Round-Trip and Bidirectional Tests
 
-Với transformation hai chiều, kiểm tra các luật consistency như Get-Put và Put-Get theo phạm vi được hỗ trợ. Cần có test cho thay đổi xung đột, phần thông tin không được biểu diễn và merge.
+For bidirectional transformations, verify consistency laws like `Get-Put` and `Put-Get` within the supported scope. Include tests for conflicting edits, unrepresented data, and merges.
 
-### 22.6. Performance tests
+### 22.6. Performance Tests
 
-Dùng model nhỏ, trung bình và lớn. Đo:
-- Thời gian match.
-- Thời gian tạo target.
-- Thời gian trace.
-- Thời gian validation.
-- Peak memory.
-- Chi phí incremental update.
+Use small, medium, and large models. Measure:
+- Matching time.
+- Target creation time.
+- Tracing overhead.
+- Validation time.
+- Peak memory usage.
+- Incremental update cost.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-1. **Bỏ qua metamodel:** rule được viết mà không xác định rõ cấu trúc và version source/target.
-2. **Chỉ ánh xạ node, quên edge:** target có đủ phần tử nhưng quan hệ bị mất hoặc trỏ sai.
-3. **Không lưu traceability:** khó cập nhật incremental và truy nguồn target.
-4. **Không kiểm tra target:** transformation chạy xong nhưng target vi phạm metamodel.
-5. **Rule phụ thuộc thứ tự ngầm:** kết quả khác nhau theo thứ tự duyệt.
-6. **Không xử lý conflict:** nhiều rule ghi cùng target property.
-7. **Transformation không idempotent:** chạy lại tạo node hoặc edge trùng.
-8. **Không xác định thông tin mất:** source semantics bị loại bỏ âm thầm.
-9. **Trộn mapping với side effect:** khó test và rollback.
-10. **Không version transformation:** cùng source model nhưng runtime rule mới tạo kết quả khác mà không truy vết được.
-11. **Incremental cache sai:** source thay đổi nhưng target phụ thuộc không được cập nhật.
-12. **Coi mọi cycle là lỗi:** một số state machine và workflow cần vòng lặp hợp lệ.
+1. **Ignoring the metamodel:** rules are written without clearly defining source/target structures and versions.
+2. **Mapping nodes only, forgetting edges:** the target has all elements, but relationships are missing or misdirected.
+3. **Not storing traceability:** makes incremental updates and source backtracking difficult.
+4. **Skipping target validation:** the transformation completes, yet the target violates the metamodel.
+5. **Implicit rule ordering dependencies:** output varies based on traversal order.
+6. **Ignoring conflicts:** multiple rules overwrite the same target property.
+7. **Non-idempotent transformations:** re-running creates duplicate nodes or edges.
+8. **Undocumented information loss:** source semantics are silently dropped.
+9. **Mixing mappings with side effects:** hard to test and roll back.
+10. **Unversioned transformations:** the same source model yields different results under newer rules with no audit trail.
+11. **Stale incremental caches:** source changes fail to update dependent target parts.
+12. **Treating every cycle as an error:** some state machines and workflows legitimately require cycles.
 
-## 24. Quy trình thiết kế và triển khai biến đổi mô hình
+## 24. Process for Designing and Implementing Model Transformations
 
-Có thể áp dụng quy trình sau:
+The following workflow can be used:
 
-1. **Xác định mục tiêu:** sinh code, chuyển metamodel, chuẩn hóa, tối ưu, migration hay đồng bộ.
-2. **Chọn source và target metamodel:** xác định version và phạm vi model.
-3. **Xác định mapping:** liệt kê node, thuộc tính, quan hệ và cardinality tương ứng.
-4. **Viết preconditions:** source cần hợp lệ theo điều kiện nào.
-5. **Thiết kế transformation rules:** source pattern, guard, target pattern và binding.
-6. **Quy định rule ordering và conflict:** bảo đảm kết quả xác định.
-7. **Thiết kế traceability:** lưu source-target mapping và transformation version.
-8. **Xác định semantics preservation:** hành vi nào phải được giữ, thông tin nào có thể mất.
-9. **Chọn execution strategy:** declarative, imperative hoặc hybrid.
-10. **Xây target và validate:** kiểm tra metamodel, reference và invariant.
-11. **Quản lý transaction và lỗi:** xác định rollback, partial result và publish boundary.
-12. **Viết kiểm thử:** unit, integration, golden, property-based, round-trip và performance.
-13. **Quản lý version:** version metamodel, transformation rules và target artifacts.
-14. **Đo hiệu năng và vận hành:** theo dõi thời gian, bộ nhớ, trace và diagnostics.
+1. **Define the goal:** code generation, metamodel conversion, normalization, optimization, migration, or synchronization.
+2. **Select source and target metamodels:** establish versions and model scopes.
+3. **Define mappings:** list corresponding nodes, properties, relationships, and cardinalities.
+4. **Write preconditions:** specify what makes a source valid.
+5. **Design transformation rules:** source patterns, guards, target patterns, and bindings.
+6. **Define rule ordering and conflict handling:** guarantee deterministic results.
+7. **Design traceability:** record source-target mappings and transformation versions.
+8. **Define semantic preservation:** which behaviors must hold and which information may be dropped.
+9. **Choose an execution strategy:** declarative, imperative, or hybrid.
+10. **Build and validate target:** check metamodel conformance, references, and invariants.
+11. **Manage transactions and errors:** define rollback, partial results, and publish boundaries.
+12. **Write tests:** unit, integration, golden, property-based, round-trip, and performance tests.
+13. **Manage versioning:** version metamodels, transformation rules, and target artifacts.
+14. **Measure performance and operate:** monitor timings, memory, traces, and diagnostics.
 
-Một transformation tốt có mapping dễ giải thích, quy tắc xác định, traceability đầy đủ, target hợp lệ và hành vi có thể tái lập.
+A well-designed transformation has explainable mappings, deterministic rules, complete traceability, valid targets, and reproducible behavior.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Biến đổi mô hình chuyển một model thành model khác hoặc cập nhật model hiện tại bằng cách áp dụng các quy tắc ánh xạ. Trong DSL, nó thường nối mô hình miền với biểu diễn phục vụ phân tích, sinh code, thực thi, triển khai hoặc migration.
+Model transformation converts one model into another or updates an existing model by applying mapping rules. In DSLs, it commonly bridges domain models to representations for analysis, code generation, execution, deployment, or migration.
 
-Thiết kế transformation cần xác định source/target metamodel, mapping node và quan hệ, guard, thứ tự rule, traceability, precondition và postcondition. Các thuộc tính như termination, determinism, idempotence, semantic preservation và consistency giúp bảo đảm kết quả đáng tin cậy. Khi kết hợp validation, diagnostics, transaction, versioning và kiểm thử phù hợp, model transformation trở thành một phần có thể kiểm soát và bảo trì của toolchain DSL.
-
+Designing a transformation requires defining source/target metamodels, node and relation mappings, guards, rule ordering, traceability, preconditions, and postconditions. Properties such as termination, determinism, idempotence, semantic preservation, and consistency help ensure reliable results. Combined with validation, diagnostics, transactions, versioning, and thorough testing, model transformation becomes a controllable, maintainable part of the DSL toolchain.

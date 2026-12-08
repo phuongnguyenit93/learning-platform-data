@@ -1,131 +1,131 @@
-# Bất đồng bộ
+# Asynchronous Programming
 
-## Độ trễ, thông lượng và khả năng đáp ứng dưới tải
+## Latency, Throughput, and Responsiveness Under Load
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta xây dựng tư duy reactive quanh các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; ta thực hành với `Mono`, `Flux`, các toán tử kết hợp, scheduler, xử lý lỗi và kiểm thử pipeline. Để thiết kế những pipeline này chạy ổn định, cần hiểu hệ thống phản ứng thế nào khi số sự kiện đến tăng lên. Ba khái niệm cần theo dõi là **độ trễ (latency)**, **thông lượng (throughput)** và **khả năng đáp ứng (responsiveness)**.
+In the **REACTIVE_PROGRAMMING** module, we build reactive thinking around asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; we practice with `Mono`, `Flux`, composition operators, schedulers, error handling, and pipeline testing. To design these pipelines for stability, we need to understand how a system behaves as incoming event rates rise. Three key metrics to monitor are **latency**, **throughput**, and **responsiveness**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt độ trễ, thông lượng và khả năng đáp ứng khi tải thay đổi.
-- Đọc các phân vị p50, p95, p99 và nhận ra hiện tượng độ trễ đuôi tăng.
-- Dùng định luật Little để liên hệ số yêu cầu đang xử lý, thông lượng và thời gian phản hồi.
-- Giải thích vì sao hàng đợi tăng làm hệ thống chậm dần, dù từng thao tác xử lý không thay đổi.
-- Chọn cách giới hạn đồng thời, điều tiết nhu cầu và xử lý quá tải trong pipeline Reactor.
-- Thiết kế phép thử tải và đọc các chỉ số đủ để tìm nút thắt.
+- Distinguish latency, throughput, and responsiveness as load changes.
+- Read p50, p95, and p99 percentiles and recognize rising tail latency.
+- Apply Little's Law to relate in-flight work, throughput, and response time.
+- Explain why growing queues slow a system down even when individual processing steps remain unchanged.
+- Choose ways to bound concurrency, regulate demand, and handle overload in a Reactor pipeline.
+- Design load tests and read sufficient metrics to locate bottlenecks.
 
-## 1. Ba đại lượng mô tả hiệu năng
+## 1. Three Quantities Describing Performance
 
-Ba đại lượng có liên hệ với nhau nhưng trả lời những câu hỏi khác nhau.
+The three quantities are interrelated yet answer different questions.
 
-| Đại lượng | Câu hỏi | Cách đo thường gặp |
+| Quantity | Question | Common Measurement |
 |---|---|---|
-| Độ trễ | Một yêu cầu hoặc sự kiện mất bao lâu để có kết quả? | mili giây, giây; p50, p95, p99 |
-| Thông lượng | Hệ thống hoàn thành được bao nhiêu công việc trong một đơn vị thời gian? | yêu cầu/giây, sự kiện/giây, bản ghi/giây |
-| Khả năng đáp ứng | Hệ thống có tiếp tục phản hồi trong giới hạn thời gian và lỗi đã đặt ra khi tải thay đổi không? | SLO độ trễ, tỷ lệ thành công, timeout, tỷ lệ từ chối |
+| Latency | How long does one request or event take to produce a result? | milliseconds, seconds; p50, p95, p99 |
+| Throughput | How much work does the system complete per unit of time? | requests/sec, events/sec, records/sec |
+| Responsiveness | Does the system continue responding within defined time and error bounds as load changes? | Latency SLOs, success rate, timeouts, rejection rate |
 
-### Độ trễ
+### Latency
 
-Độ trễ là khoảng thời gian từ một mốc bắt đầu đã xác định đến khi hệ thống tạo ra kết quả tương ứng. Với một API, ta thường đo từ lúc nhận yêu cầu tại biên dịch vụ đến lúc gửi xong phản hồi. Với một pipeline sự kiện, có thể đo từ lúc sự kiện được nhận đến lúc kết quả xử lý được phát ra hoặc xác nhận lưu thành công.
+Latency is the time elapsed from a defined start point until the system produces the corresponding outcome. For an API, we usually measure from when a request arrives at the service boundary until the response finishes sending. For an event pipeline, it may be measured from when an event arrives until its processed result is emitted or durably persisted.
 
-Độ trễ đầu cuối thường gồm nhiều phần:
+End-to-end latency typically comprises multiple parts:
 
-- Thời gian chờ trong hàng đợi trước khi được xử lý.
-- Thời gian thực thi logic ứng dụng.
-- Thời gian chờ I/O, kết nối hoặc phản hồi từ dịch vụ phụ thuộc.
-- Thời gian truyền dữ liệu và các bước chuyển tiếp giữa scheduler.
+- Queue wait time before processing begins.
+- Application logic execution time.
+- Time waiting on I/O, connections, or responses from dependent services.
+- Data transfer time and handoffs across schedulers.
 
-Cần chọn cùng một ranh giới đo khi so sánh các lần chạy. Nếu lần đo này bắt đầu ở gateway còn lần đo kia bắt đầu bên trong service, kết quả không thể so sánh trực tiếp.
+Use the same measurement boundary when comparing runs. If one measurement starts at the gateway and another starts inside the service, the numbers cannot be compared directly.
 
-Không nên chỉ xem độ trễ trung bình. Ví dụ, p95 = 250 ms có nghĩa là 95% mẫu có độ trễ không vượt quá 250 ms; 5% mẫu còn lại chậm hơn. p99 giúp nhìn thấy nhóm yêu cầu chậm nhất. Một hệ thống có trung bình 80 ms nhưng p99 lên tới 3 giây vẫn có thể gây trải nghiệm kém cho một phần người dùng.
+Do not look only at average latency. For example, p95 = 250 ms means 95% of samples have latency at or below 250 ms; the remaining 5% are slower. p99 highlights the slowest group of requests. A system averaging 80 ms while p99 reaches 3 seconds can still deliver a poor experience for a segment of users.
 
-- **p50 (median):** mô tả yêu cầu ở giữa phân bố.
-- **p95:** cho thấy mức chậm mà khoảng 5% yêu cầu tệ hơn phải chịu.
-- **p99:** nhạy với các đợt chậm hiếm gặp, thường hữu ích khi theo dõi tail latency.
+- **p50 (median):** describes the midpoint of the latency distribution.
+- **p95:** shows the delay experienced by the slowest ~5% of requests.
+- **p99:** sensitive to rare latency spikes, helpful when tracking tail latency.
 
-Các phân vị cần được tính từ histogram hoặc tập mẫu đủ lớn trong một cửa sổ thời gian phù hợp. Không nên lấy trung bình của các p95 theo từng máy để suy ra p95 toàn hệ thống.
+Percentiles must be computed from histograms or sufficiently large sample sets over an appropriate time window. Never average per-host p95 values to infer a system-wide p95.
 
-### Thông lượng
+### Throughput
 
-Thông lượng là số đơn vị công việc hoàn tất trong một khoảng thời gian. Với API, đơn vị có thể là phản hồi thành công mỗi giây; với consumer, có thể là sự kiện được xử lý và xác nhận mỗi giây.
+Throughput is the number of completed work units per unit of time. For an API, the unit may be successful responses per second; for a consumer, processed and acknowledged events per second.
 
-Cần phân biệt:
+Distinguish among:
 
-- **Offered load:** tốc độ nguồn gửi công việc đến.
-- **Accepted load:** tốc độ hệ thống chấp nhận công việc.
-- **Completed throughput:** tốc độ công việc hoàn tất.
-- **Successful throughput:** tốc độ công việc hoàn tất thành công.
+- **Offered load:** rate at which the source submits work.
+- **Accepted load:** rate at which the system accepts work.
+- **Completed throughput:** rate at which work finishes.
+- **Successful throughput:** rate at which work finishes successfully.
 
-Khi hệ thống còn dư năng lực, thông lượng hoàn tất thường tăng theo tải đầu vào. Khi một tài nguyên đạt giới hạn, thông lượng có thể chững lại dù offered load tiếp tục tăng. Phần chênh lệch khi đó thường tích tụ thành hàng đợi, timeout hoặc lỗi từ chối.
+While spare capacity remains, completed throughput usually scales with incoming load. Once a resource hits its limit, throughput may plateau even as offered load climbs. The excess typically accumulates in queues, timeouts, or rejection errors.
 
-### Khả năng đáp ứng
+### Responsiveness
 
-Khả năng đáp ứng thể hiện việc hệ thống có thể tiếp nhận, xử lý và phản hồi trong giới hạn thời gian đã cam kết hay không. Nó không chỉ là tốc độ tối đa. Một dịch vụ có thể đạt thông lượng cao nhưng vẫn thiếu khả năng đáp ứng nếu nhiều yêu cầu phải đợi quá lâu hoặc thường xuyên timeout.
+Responsiveness reflects whether a system can accept, process, and respond within committed time limits. It is not merely peak speed. A service can achieve high throughput yet lack responsiveness if many requests wait too long or time out frequently.
 
-Một SLO minh họa có thể là: 99% yêu cầu đọc hoàn tất trong 500 ms trong cửa sổ 10 phút, đồng thời tỷ lệ lỗi dưới một ngưỡng đã chọn. Giá trị thực tế phải dựa trên nhu cầu sản phẩm và đặc tính nghiệp vụ.
+An illustrative SLO might state: 99% of read requests complete within 500 ms over a 10-minute window, with error rate below a chosen threshold. Concrete targets must reflect product needs and domain characteristics.
 
-## 2. Điều gì xảy ra khi tải tăng?
+## 2. What Happens When Load Increases?
 
-Một yêu cầu thường đi qua nhiều thành phần: bộ nhận dữ liệu, hàng đợi, worker, scheduler, connection pool và dịch vụ phụ thuộc. Mỗi thành phần có năng lực hữu hạn. Nút thắt có thể là CPU, bộ nhớ, số kết nối, giới hạn của dịch vụ bên ngoài, khóa tranh chấp hoặc một scheduler bị chiếm bởi tác vụ blocking.
+A request typically traverses several components: ingress receivers, queues, workers, schedulers, connection pools, and downstream dependencies. Each component has finite capacity. Bottlenecks can be CPU, memory, connection counts, external service limits, lock contention, or a scheduler occupied by blocking tasks.
 
-Khi tải còn thấp, phần lớn yêu cầu được xử lý ngay nên hàng đợi ngắn. Khi tốc độ đến gần năng lực xử lý, thời gian chờ bắt đầu tăng nhanh. Sau khi nút thắt bão hòa, thêm yêu cầu thường làm hàng đợi dài hơn thay vì làm hệ thống hoàn thành nhiều việc hơn.
+At low load, most requests are processed right away so queues stay short. As arrival rate approaches processing capacity, wait time begins rising rapidly. Once the bottleneck saturates, additional requests usually lengthen queues rather than increasing completed work.
 
-Ví dụ, một consumer xử lý ổn định khoảng 200 sự kiện mỗi giây. Nếu nguồn gửi 150 sự kiện mỗi giây, consumer có thể theo kịp. Nếu nguồn tăng lên 300 sự kiện mỗi giây trong khi năng lực xử lý vẫn là 200, khoảng 100 sự kiện mỗi giây sẽ tích tụ hoặc phải bị từ chối. Nếu hàng đợi chứa tối đa 1.000 sự kiện, hàng đợi có thể đầy sau khoảng 10 giây trong điều kiện đơn giản này. Khi đó hệ thống cần một chính sách rõ ràng: giảm tốc nguồn, từ chối sớm, bỏ sự kiện theo quy tắc nghiệp vụ, hoặc chuyển phần việc sang một cơ chế lưu trữ bền vững.
+For example, suppose a consumer steadily handles about 200 events per second. If the source sends 150 events/s, the consumer keeps up. If the source rises to 300 events/s while processing capacity remains 200, roughly 100 events/s accumulate or must be rejected. If a queue holds at most 1,000 events, it fills in roughly 10 seconds under this simplified model. The system then needs a clear policy: slow the source, reject early, drop events per business rules, or spill work to durable storage.
 
-Hàng đợi không làm tăng năng lực xử lý. Nó chỉ hấp thụ chênh lệch tạm thời giữa tốc độ đến và tốc độ xử lý. Hàng đợi không giới hạn có thể khiến heap tăng, thời gian GC kéo dài và độ trễ tăng đến mức yêu cầu hết hạn trước khi được xử lý.
+Queues do not increase processing capacity. They only absorb temporary mismatches between arrival and processing rates. Unbounded queues can expand the heap, lengthen GC pauses, and push latency high enough that requests expire before being processed.
 
-## 3. Định luật Little: liên hệ tải đang xử lý và độ trễ
+## 3. Little's Law: Relating In-Flight Load and Latency
 
-Trong một hệ thống ổn định, định luật Little mô tả quan hệ:
+In a stable system, Little's Law describes the relationship:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(L\) là số lượng công việc trung bình đang ở trong hệ thống, bao gồm công việc đang xử lý và đang chờ.
-- \(\lambda\) là thông lượng trung bình, tính bằng công việc mỗi giây.
-- \(W\) là thời gian trung bình một công việc ở trong hệ thống, tính bằng giây.
+- \(L\) is the average number of work items in the system, including both items being processed and items waiting.
+- \(\lambda\) is the average throughput, in work items per second.
+- \(W\) is the average time a work item spends in the system, in seconds.
 
-Ví dụ, một dịch vụ hoàn tất trung bình 200 yêu cầu mỗi giây và mỗi yêu cầu mất trung bình 0,25 giây từ lúc vào đến lúc ra:
+For instance, a service completes an average of 200 requests per second and each request takes an average of 0.25 seconds from entry to exit:
 
 \[
-L = 200 \times 0{,}25 = 50
+L = 200 \times 0.25 = 50
 \]
 
-Như vậy, trung bình có khoảng 50 yêu cầu đang nằm trong hệ thống. Nếu cùng thông lượng 200 yêu cầu/giây nhưng thời gian trong hệ thống tăng lên 2 giây, số yêu cầu đang tồn tại trung bình tăng thành 400.
+Thus, an average of around 50 requests are inside the system. If throughput stays 200 requests/s while time in the system grows to 2 seconds, average in-flight requests rise to 400.
 
-Đây là lý do độ trễ tăng có thể kéo theo nhiều yêu cầu đồng thời hơn, tiêu thụ thêm bộ nhớ và kết nối, rồi làm độ trễ tăng tiếp. Vòng lặp này có thể dẫn đến quá tải dây chuyền.
+This explains why rising latency pulls more concurrent requests into the system, consuming extra memory and connections, which further increases latency. This feedback loop can lead to cascading overload.
 
-Định luật Little áp dụng cho hệ thống ổn định và các đại lượng phải dùng cùng một ranh giới đo. Khi hàng đợi đang tăng liên tục vì đầu vào vượt năng lực, hệ thống chưa ở trạng thái ổn định; không nên dùng công thức này để khẳng định năng lực tối đa.
+Little's Law applies to stable systems and all quantities must share the same measurement boundary. When queues are growing steadily because input exceeds capacity, the system is not in steady state; do not apply this formula to claim maximum capacity.
 
-## 4. Backpressure giúp pipeline reactive đối phó với tải
+## 4. How Backpressure Helps Reactive Pipelines Cope with Load
 
-Trong Reactive Streams, Subscriber thể hiện nhu cầu bằng `request(n)`. Publisher chỉ phát tối đa số phần tử đã được yêu cầu theo hợp đồng. Nhu cầu đi ngược chiều dữ liệu, giúp áp lực từ phía tiêu thụ có thể truyền về phía phát dữ liệu.
+In Reactive Streams, the Subscriber expresses demand via `request(n)`. The Publisher emits at most the requested number of elements under the contract. Demand flows opposite to data flow, letting pressure from the consumer propagate back toward the producer.
 
 ~~~mermaid
 flowchart LR
-    P[Publisher] --> O[Toán tử trong pipeline]
+    P[Publisher] --> O[Pipeline operators]
     O --> S[Subscriber]
-    S -. request(n) .-> O
-    O -. request(n) .-> P
+    S -. "request(n)" .-> O
+    O -. "request(n)" .-> P
 ~~~
 
-Backpressure giúp các thành phần phối hợp theo nhu cầu thực tế, nhưng không tự tạo thêm năng lực CPU, I/O hay kết nối. Nó cũng không thể tự điều khiển một nguồn nóng (hot source) vốn không thể tạm dừng. Với loại nguồn này, adapter phải chọn chính sách cụ thể như buffer có giới hạn, bỏ phần tử cũ/mới, giữ phần tử mới nhất hoặc báo lỗi khi tràn.
+Backpressure helps components coordinate around actual demand, yet it does not create extra CPU, I/O, or connection capacity. Nor can it directly slow down a hot source that cannot pause. For such sources, adapters must choose explicit policies such as bounded buffering, dropping old/new items, keeping only the latest item, or failing on overflow.
 
-Một số toán tử Reactor có vai trò khác nhau:
+Several Reactor operators play distinct roles:
 
-- `limitRate(n)` chia nhỏ các yêu cầu upstream thành những đợt có kích thước được kiểm soát. Nó điều tiết nhu cầu theo lô, không phải bộ giới hạn số yêu cầu mỗi giây.
-- `flatMap(mapper, concurrency)` giới hạn số Publisher con được subscribe đồng thời. Đây là cách kiểm soát số thao tác bất đồng bộ đang chạy cùng lúc.
-- `concatMap(mapper)` xử lý Publisher con tuần tự, giữ thứ tự nhưng có thể giảm thông lượng nếu mỗi thao tác chờ I/O lâu.
-- `flatMapSequential(mapper, concurrency)` cho phép xử lý đồng thời nhưng phát kết quả theo thứ tự nguồn; kết quả hoàn tất sớm có thể phải chờ kết quả trước đó.
-- Buffer cần có giới hạn và chính sách khi đầy. Buffer không giới hạn chỉ trì hoãn thời điểm quá tải xuất hiện.
+- `limitRate(n)` splits upstream requests into controlled batch sizes. It regulates demand in chunks, not as a requests-per-second rate limiter.
+- `flatMap(mapper, concurrency)` caps how many inner Publishers are subscribed to concurrently. This controls concurrent in-flight asynchronous operations.
+- `concatMap(mapper)` processes inner Publishers sequentially, preserving order at the cost of lower throughput if each operation waits long on I/O.
+- `flatMapSequential(mapper, concurrency)` runs inner Publishers concurrently while emitting results in source order; early completions may wait behind earlier items.
+- Buffers must have bounds and overflow policies. Unbounded buffers merely delay when overload surfaces.
 
-### Giới hạn đồng thời cho lời gọi bất đồng bộ
+### Bounding Concurrency for Asynchronous Calls
 
-Giả sử mỗi sự kiện cần gọi một dịch vụ từ xa và hàm `remoteClient.call(event)` trả về `Mono<Result>`. Ta có thể giới hạn số lời gọi đang hoạt động:
+Suppose each event must call a remote service where `remoteClient.call(event)` returns `Mono<Result>`. You can limit how many calls remain active simultaneously:
 
 ~~~java
 Flux<Result> results = incomingEvents
@@ -138,89 +138,89 @@ Flux<Result> results = incomingEvents
     .doOnError(metrics::recordFailure);
 ~~~
 
-Trong ví dụ, `flatMap` cho phép tối đa 32 Publisher con hoạt động đồng thời. Timeout đặt giới hạn thời gian chờ cho từng lời gọi. Pipeline được trả về để thành phần gọi quyết định cách subscribe hoặc ghép tiếp với luồng xử lý.
+In this example, `flatMap` allows at most 32 active inner Publishers concurrently. Timeout bounds wait time for each call. The pipeline is returned so the caller decides how to subscribe or compose it further.
 
-Con số 32 chỉ là giá trị minh họa. Nếu đặt quá thấp, tài nguyên có thể bị bỏ phí và thông lượng giảm. Nếu đặt quá cao, ứng dụng có thể tạo quá nhiều kết nối đồng thời, gây áp lực lên dịch vụ phụ thuộc hoặc làm tăng số yêu cầu đang chờ. Hãy chọn giới hạn dựa trên thử nghiệm tải, giới hạn connection pool và năng lực của hệ thống phía sau.
+The number 32 is merely illustrative. Setting it too low leaves resources underutilized and reduces throughput. Setting it too high can open too many concurrent connections, pressuring downstream dependencies or swelling in-flight queues. Choose limits based on load tests, connection pool caps, and downstream capacity.
 
-Nếu cần điều tiết tốc độ theo yêu cầu mỗi giây, hãy dùng cơ chế rate limiting phù hợp ở ranh giới tiếp nhận. `limitRate` điều khiển lượng demand theo đợt, còn `flatMap` với concurrency giới hạn số tác vụ đồng thời; hai cơ chế này không thay thế nhau.
+If you need requests-per-second throttling, use a proper rate limiter at the ingress boundary. `limitRate` controls batched demand, while `flatMap` concurrency caps in-flight tasks; the two do not substitute for each other.
 
-### Scheduler và tác động của tác vụ blocking
+### Schedulers and the Impact of Blocking Tasks
 
-Một pipeline reactive có thể bị chậm dù dùng API bất đồng bộ nếu một đoạn xử lý blocking chiếm thread cần thiết cho các tín hiệu khác. Tác vụ blocking nên được cô lập trên scheduler phù hợp, thường là `Schedulers.boundedElastic()`, đồng thời cần đặt giới hạn tài nguyên và timeout cho I/O. Không nên chuyển mọi đoạn xử lý sang scheduler khác theo thói quen: chuyển thread có chi phí và không làm một dịch vụ phụ thuộc chậm trở nên nhanh hơn.
+A reactive pipeline can still slow down despite asynchronous APIs if a blocking section occupies threads needed by other signals. Blocking tasks should be isolated on a suitable scheduler, typically `Schedulers.boundedElastic()`, alongside resource bounds and I/O timeouts. Avoid shifting every step onto another scheduler out of habit: thread switching has overhead and does not make a slow downstream dependency faster.
 
-## 5. Nhận biết và xử lý quá tải
+## 5. Detecting and Handling Overload
 
-Khi độ trễ tăng, hãy kiểm tra cả hàng đợi và tài nguyên thay vì chỉ tăng số thread hoặc concurrency. Một số tín hiệu hữu ích:
+When latency climbs, inspect both queues and resources rather than blindly raising thread counts or concurrency. Useful signals include:
 
-| Nhóm | Chỉ số cần quan sát | Dấu hiệu cần điều tra |
+| Category | Metrics to Observe | Signs Requiring Investigation |
 |---|---|---|
-| Lưu lượng | offered, accepted và completed requests/s | Đầu vào tăng nhưng hoàn tất không tăng |
-| Độ trễ | p50, p95, p99; thời gian chờ hàng đợi | p95/p99 tăng nhanh hơn p50 |
-| Đồng thời | số yêu cầu in-flight, số inner subscription | Công việc đang tồn tại tăng liên tục |
-| Hàng đợi | queue depth, tuổi phần tử cũ nhất | Hàng đợi tăng hoặc phần tử chờ quá hạn |
-| Tài nguyên | CPU, heap, GC, thread, connection pool | Một tài nguyên chạm giới hạn |
-| Chất lượng | tỷ lệ lỗi, timeout, retry, dropped event | Retry hoặc timeout tăng cùng lúc với tải |
+| Traffic | offered, accepted, and completed requests/s | Input climbs while completions flatten |
+| Latency | p50, p95, p99; queue wait time | p95/p99 grows faster than p50 |
+| Concurrency | in-flight requests, active inner subscriptions | Active work climbs continuously |
+| Queues | queue depth, age of oldest item | Queues grow or items wait past expiration |
+| Resources | CPU, heap, GC, threads, connection pools | Any resource approaches saturation |
+| Quality | error rate, timeouts, retries, dropped events | Retries or timeouts rise alongside load |
 
-Một số biện pháp thường phối hợp với nhau:
+Several mitigations commonly work together:
 
-1. **Đặt giới hạn cho công việc đang chờ và đang chạy.** Giới hạn concurrency, buffer và connection pool để hệ thống không nhận nhiều việc hơn khả năng kiểm soát.
-2. **Áp dụng timeout theo ngân sách thời gian.** Một yêu cầu không nên chờ lâu hơn thời hạn nghiệp vụ. Cần tính cả thời gian chờ hàng đợi và thời gian gọi dịch vụ phụ thuộc.
-3. **Từ chối hoặc giảm tải sớm.** Khi đã chạm ngưỡng, phản hồi quá tải có kiểm soát thường tốt hơn việc giữ yêu cầu trong hàng đợi đến khi tất cả cùng timeout.
-4. **Dùng bulkhead và circuit breaker khi phù hợp.** Cô lập một dịch vụ phụ thuộc đang chậm để nó không chiếm hết tài nguyên của các luồng khác.
-5. **Giới hạn retry.** Retry có thể hữu ích với lỗi tạm thời, nhưng retry dồn dập khi hệ thống đang quá tải sẽ nhân số lời gọi và làm sự cố nặng hơn. Dùng backoff, jitter và ngân sách retry.
-6. **Đặt chính sách cho sự kiện không thể phát chậm lại.** Chọn lưu bền vững, bỏ theo quy tắc nghiệp vụ, hoặc báo lỗi khi buffer đầy; ghi nhận số sự kiện bị bỏ hay từ chối.
+1. **Bound queued and in-flight work.** Cap concurrency, buffers, and connection pools so the system never admits more work than it can manage.
+2. **Enforce time-budget timeouts.** A request should not wait longer than its business deadline. Account for both queue wait time and downstream call time.
+3. **Reject or shed load early.** Once thresholds are hit, controlled overload responses are usually better than queuing requests until all of them time out.
+4. **Use bulkheads and circuit breakers where appropriate.** Isolate a slow dependency so it cannot exhaust resources for other flows.
+5. **Limit retries.** Retries help with transient faults, yet aggressive retrying during overload multiplies traffic and worsens outages. Use backoff, jitter, and retry budgets.
+6. **Set policies for unstoppable event sources.** Choose durable persistence, domain-valid dropping, or failing when buffers fill; record counts of dropped or rejected events.
 
-Không có một con số concurrency tối ưu cho mọi môi trường. Mức phù hợp phụ thuộc thời gian I/O, kích thước dữ liệu, số kết nối, năng lực dịch vụ phụ thuộc và mục tiêu độ trễ.
+No single concurrency number is optimal across every environment. Appropriate limits depend on I/O duration, payload size, connection counts, downstream capacity, and latency goals.
 
-## 6. Kiểm thử hiệu năng dưới tải
+## 6. Performance Testing Under Load
 
-Một phép thử có ích phải tái tạo gần đúng cách hệ thống nhận và xử lý công việc trong thực tế. Hãy dùng dữ liệu, kích thước payload, tỷ lệ cache hit, thời gian phản hồi của dịch vụ phụ thuộc và cấu hình connection pool tương tự môi trường dự kiến.
+A useful test must approximate how the system receives and processes work in production. Use realistic data, payload sizes, cache-hit ratios, downstream response latencies, and connection pool configurations matching the target environment.
 
-Các kiểu thử nghiệm thường dùng:
+Common test types:
 
-- **Smoke test:** gửi tải nhỏ để xác nhận pipeline hoạt động và số liệu được ghi nhận đúng.
-- **Ramp-up test:** tăng dần tốc độ gửi để quan sát điểm độ trễ bắt đầu tăng nhanh và thông lượng bắt đầu chững.
-- **Sustained/soak test:** giữ tải ổn định trong thời gian dài để phát hiện rò rỉ bộ nhớ, tăng trưởng hàng đợi hoặc suy giảm dần.
-- **Spike test:** tăng tải đột ngột để kiểm tra khả năng hấp thụ biến động và phục hồi.
-- **Stress test:** tiếp tục tăng tải đến khi hệ thống không còn đáp ứng SLO, nhằm xác định hành vi tại giới hạn và chính sách quá tải.
+- **Smoke test:** apply light load to verify the pipeline works and metrics record accurately.
+- **Ramp-up test:** gradually raise request rate to observe where latency begins climbing steeply and throughput flattens.
+- **Sustained/soak test:** hold steady load over a long period to uncover memory leaks, queue growth, or gradual degradation.
+- **Spike test:** introduce sudden bursts to test shock absorption and recovery.
+- **Stress test:** keep increasing load until the system misses its SLOs, revealing behavior at limits and overload policies.
 
-Cần phân biệt hai cách tạo tải:
+Distinguish two load-generation styles:
 
-- **Open-loop:** bộ tạo tải phát yêu cầu theo tốc độ định trước, ít phụ thuộc vào thời gian phản hồi. Cách này phù hợp để kiểm tra hệ thống có đáp ứng được một arrival rate mục tiêu hay không.
-- **Closed-loop:** mỗi virtual user đợi phản hồi rồi mới gửi yêu cầu tiếp theo. Khi hệ thống chậm, tốc độ gửi tự giảm; vì vậy kết quả có thể che khuất mức tải mà hệ thống thực sự phải chịu.
+- **Open-loop:** the load generator sends requests at a scheduled rate largely independent of response time. Suitable for testing whether the system meets a target arrival rate.
+- **Closed-loop:** each virtual user waits for a response before sending the next request. When the system slows down, send rate drops automatically; results can hide the true load the system was supposed to sustain.
 
-Trong mỗi lần chạy, ghi lại tốc độ gửi, tốc độ hoàn tất, p50/p95/p99, tỷ lệ lỗi, số yêu cầu đang chạy, queue depth và tài nguyên. Thử nhiều mức concurrency và arrival rate, thay đổi từng yếu tố một, rồi so sánh với SLO. Đừng chỉ ghi nhận thông lượng cực đại: mức tải có ý nghĩa vận hành là mức hệ thống duy trì được chất lượng phản hồi và tỷ lệ thành công trong thời gian đủ dài.
+In each run, record send rate, completion rate, p50/p95/p99, error rate, active request count, queue depth, and resource usage. Test multiple concurrency levels and arrival rates, changing one variable at a time, and compare against SLOs. Do not record only peak throughput: operationally meaningful load is the level where response quality and success rate hold steady over time.
 
-### Cách đọc một kết quả thử tải
+### Reading a Load Test Result
 
-Giả sử khi tăng tải từ 100 lên 200 yêu cầu/giây, thông lượng thành công tăng gần tương ứng và p95 gần như ổn định. Khi tăng tiếp lên 300 yêu cầu/giây, thông lượng chỉ tăng rất ít nhưng p95 tăng từ 180 ms lên 1,4 giây, queue depth tăng liên tục và timeout xuất hiện. Điều này cho thấy hệ thống đã tiến gần hoặc vượt năng lực của một thành phần.
+Suppose increasing load from 100 to 200 requests/s raises successful throughput proportionally while p95 stays nearly flat. Raising load further to 300 requests/s barely lifts throughput while p95 jumps from 180 ms to 1.4 s, queue depth climbs continuously, and timeouts appear. This shows the system has approached or exceeded the capacity of a component.
 
-Bước tiếp theo là xác định thành phần bão hòa bằng các chỉ số: CPU có đầy không, connection pool có hết kết nối không, dịch vụ phụ thuộc có tăng thời gian phản hồi không, hay scheduler có bị chặn bởi tác vụ blocking không. Sau khi xác định nút thắt, điều chỉnh giới hạn concurrency, giảm công việc không cần thiết, cải thiện thành phần phụ thuộc hoặc thay đổi chính sách tiếp nhận. Chạy lại cùng kịch bản để xác nhận p95/p99, thông lượng và tỷ lệ lỗi cùng cải thiện.
+The next step is identifying the saturated component via metrics: is CPU full, is a connection pool exhausted, is a downstream service taking longer to reply, or is a scheduler blocked by blocking calls? Once the bottleneck is found, adjust concurrency bounds, cut unnecessary work, improve the dependency, or update admission policies. Re-run the same scenario to confirm p95/p99, throughput, and error rates improve together.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common Misconceptions
 
-- **Thông lượng cao đồng nghĩa độ trễ thấp:** không đúng. Hệ thống có thể hoàn tất nhiều yêu cầu mỗi giây nhưng vẫn có một hàng đợi dài khiến từng yêu cầu chờ lâu.
-- **Tăng concurrency luôn tăng thông lượng:** chỉ đúng khi còn tài nguyên nhàn rỗi. Sau điểm bão hòa, tăng concurrency có thể làm tăng tranh chấp, context switching và số yêu cầu in-flight.
-- **Buffer lớn giải quyết được quá tải:** buffer chỉ trì hoãn thời điểm đầy. Nếu tốc độ đến luôn cao hơn tốc độ xử lý, mọi buffer hữu hạn cuối cùng cũng đầy.
-- **Backpressure bảo đảm mọi nguồn đều chậm lại:** chỉ đúng khi nguồn hỗ trợ cơ chế demand. Nguồn nóng hoặc hệ thống bên ngoài không hỗ trợ Reactive Streams cần chính sách adapter riêng.
-- **Độ trễ trung bình đủ để đánh giá trải nghiệm:** trung bình có thể che mất nhóm yêu cầu rất chậm. Hãy theo dõi phân vị và tỷ lệ yêu cầu vượt ngưỡng.
-- **Retry luôn tăng khả năng thành công:** retry không giới hạn có thể tạo thêm tải đúng lúc hệ thống yếu nhất.
+- **High throughput means low latency:** false. A system can finish many requests per second while keeping a long queue that forces each request to wait a long time.
+- **Raising concurrency always increases throughput:** true only while idle resources remain. Past saturation, higher concurrency increases contention, context switching, and in-flight requests.
+- **Large buffers solve overload:** buffers only delay when capacity runs out. If arrival rate persistently exceeds processing rate, every finite buffer eventually fills.
+- **Backpressure guarantees every source slows down:** true only when the source supports demand signaling. Hot sources or external systems without Reactive Streams support require dedicated adapter policies.
+- **Average latency suffices to evaluate user experience:** averages hide a very slow tail. Track percentiles and the share of requests breaching thresholds.
+- **Retries always improve success rate:** unbounded retries inject extra traffic right when the system is weakest.
 
-## 8. Bài tập vận dụng
+## 8. Applied Exercise
 
-Một pipeline nhận sự kiện đơn hàng. Mỗi sự kiện gọi một dịch vụ kiểm tra tồn kho rồi ghi kết quả. Trong thử nghiệm, nguồn phát 250 sự kiện/giây; consumer hoàn tất 180 sự kiện/giây; queue depth tăng đều; p99 tăng từ 400 ms lên 5 giây.
+A pipeline receives order events. Each event calls an inventory-check service and persists the result. During testing, the source emits 250 events/s; the consumer completes 180 events/s; queue depth climbs steadily; p99 rises from 400 ms to 5 seconds.
 
-Hãy trả lời:
+Answer the following:
 
-1. Offered load và completed throughput đang chênh nhau bao nhiêu sự kiện mỗi giây?
-2. Vì sao tăng kích thước buffer chỉ trì hoãn vấn đề?
-3. Bạn sẽ kiểm tra những chỉ số nào để xác định dịch vụ kiểm tra tồn kho hay consumer là nút thắt?
-4. Nếu dùng Reactor, bạn sẽ chọn giới hạn concurrency cho lời gọi tồn kho như thế nào và dựa vào bằng chứng nào?
-5. Khi hàng đợi đầy, nghiệp vụ đơn hàng cho phép những chính sách nào: lưu bền vững, từ chối, retry có giới hạn hay bỏ sự kiện? Vì sao?
-6. Bạn sẽ thiết kế ramp-up test ra sao để tìm mức tải mà p95/p99 vẫn đáp ứng SLO?
+1. By how many events per second do offered load and completed throughput differ?
+2. Why does increasing buffer size only postpone the problem?
+3. Which metrics would you inspect to determine whether the inventory service or the consumer is the bottleneck?
+4. If using Reactor, how would you choose a concurrency limit for the inventory call and based on what evidence?
+5. When the queue fills, which policies does an order workflow permit: durable storage, rejection, bounded retry, or dropping events? Why?
+6. How would you design a ramp-up test to find the load level where p95/p99 still meet SLOs?
 
-**Gợi ý:** chênh lệch đầu vào và hoàn tất là 70 sự kiện/giây. Hãy bắt đầu bằng việc xác định năng lực và thời gian phản hồi của dịch vụ kiểm tra tồn kho, quan sát queue depth cùng số lời gọi đang chạy, sau đó thử các giới hạn concurrency khác nhau. Chọn chính sách khi buffer đầy theo yêu cầu đảm bảo không mất đơn hàng của nghiệp vụ.
+**Hint:** the gap between input and completions is 70 events/s. Start by determining the capacity and response time of the inventory-check service, observe queue depth alongside active calls, then test different concurrency bounds. Pick a buffer-full policy matching the business requirement not to lose orders.
 
-## Kết luận
+## Conclusion
 
-Độ trễ cho biết mỗi công việc phải chờ bao lâu, thông lượng cho biết hệ thống hoàn tất được bao nhiêu công việc, còn khả năng đáp ứng cho biết chất lượng phản hồi có được duy trì khi tải thay đổi hay không. Khi xây dựng pipeline reactive, hãy kết hợp đo p95/p99, quan sát hàng đợi và tài nguyên, giới hạn công việc đồng thời, truyền demand bằng backpressure ở nơi nguồn hỗ trợ, và xác định chính sách quá tải rõ ràng. Các phép thử tải lặp lại với cùng ranh giới đo giúp chọn cấu hình `Mono`, `Flux`, scheduler và concurrency dựa trên dữ liệu vận hành.
+Latency tells how long each unit of work waits, throughput tells how much work the system completes, and responsiveness tells whether response quality holds as load changes. When building reactive pipelines, combine p95/p99 measurement, queue and resource observation, bounded concurrency, backpressure demand propagation where sources support it, and explicit overload policies. Repeated load tests using consistent measurement boundaries help tune `Mono`, `Flux`, schedulers, and concurrency from operational evidence.

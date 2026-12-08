@@ -1,913 +1,913 @@
-# Sai lầm thường gặp: Thực hiện đủ nghi thức nhưng không có phản hồi và thích ứng
+# Common Mistake: Performing All Ceremonies Without Feedback and Adaptation
 
-Một nhóm phát triển nền tảng đăng ký workshop tổ chức Sprint Planning đều đặn, Daily Scrum đủ 15 phút, Sprint Review có slide đẹp, Sprint Retrospective ghi nhiều ý kiến và một bảng Kanban đầy đủ cột. Tuy nhiên, sau ba Sprint, học viên vẫn hiểu nhầm nhãn “Đang chờ xác nhận” thành “Đã được giữ chỗ”. Support ghi nhận khiếu nại, các Developers đã nhìn thấy lỗi trong demo, nhưng Product Backlog không thay đổi, acceptance criteria không bổ sung và Sprint sau vẫn triển khai kế hoạch cũ. Trong Retrospective, nhóm tiếp tục ghi “cải thiện giao tiếp” như kỳ trước, không có người thực hiện hay bằng chứng kiểm tra.
+A team building a workshop registration platform holds Sprint Planning regularly, runs 15-minute Daily Scrums, presents polished slides at Sprint Review, collects lots of notes in Sprint Retrospective, and maintains a full-column Kanban board. Yet after three Sprints, learners still mistake the label “Pending Confirmation” for “Seat Reserved.” Support logs complaints, Developers saw the confusion during demos, yet the Product Backlog stays unchanged, no acceptance criteria are added, and the next Sprint follows the old plan. In Retrospective, the team again writes “improve communication,” with no owner or verification evidence.
 
-Nhóm **có nghi thức Agile nhưng thiếu phản hồi dẫn tới thích ứng**. Các cuộc họp đã diễn ra; những quyết định tạo giá trị và hành động học hỏi thì chưa. Vấn đề không phải cuộc họp nào đó thiếu vui vẻ, cũng không thể giải bằng cách thêm một dashboard hay tổ chức nhiều workshop hơn. Cần khôi phục một vòng lặp có thể quan sát:
+The team **has Agile ceremonies but lacks feedback leading to adaptation**. Meetings happened; value-creating decisions and learning actions did not. The issue is not that a meeting wasn’t fun enough, nor can it be solved by adding a dashboard or holding more workshops. An observable loop must be restored:
 
-**Làm rõ mục tiêu → tạo Increment/kiểm tra cách làm → thu bằng chứng → hiểu chênh lệch → quyết định điều chỉnh → thực hiện thay đổi → đo lại.**
+**Clarify goal → build Increment/inspect practice → gather evidence → understand gaps → decide adjustment → execute change → re-measure.**
 
-Bài này thuộc chương **Sai lầm thường gặp** của mô-đun **AGILE_DEVELOPMENT**. Mô-đun hướng tới các giá trị và nguyên tắc Agile: phát triển phần mềm thích ứng qua phản hồi sớm, bàn giao sản phẩm tăng dần và cải tiến liên tục; thực hành user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc để chọn cách phối hợp phù hợp. Chủ đề trực tiếp là **“Thực hiện đủ nghi thức nhưng không có phản hồi và thích ứng”**: cách nhận diện, phân tích nguyên nhân và sửa một hệ thống làm việc chỉ “diễn Agile” nhưng chưa thực sự **inspect and adapt**.
+This lesson belongs to the **Common Mistakes** chapter of the **AGILE_DEVELOPMENT** module. The module focuses on Agile values and principles: adaptive software development via early feedback, incremental product delivery, and continuous improvement; practicing user stories, backlogs, Scrum, Kanban, XP, and workflow measurement to choose fitting coordination. The direct topic here is **“Performing all ceremonies without feedback and adaptation”**: how to recognize, diagnose, and fix a work system that merely “performs Agile” without genuinely practicing **inspect and adapt**.
 
-Ví dụ, số liệu, lịch thí nghiệm và nhãn trạng thái trong bài là **giả định để học**, không mô tả một doanh nghiệp thật. Scrum, Kanban, XP có nền tảng và quy tắc riêng; bài này phân biệt mục đích chính thức của chúng với những đề xuất thực hành có thể điều chỉnh theo bối cảnh.
+Examples, numbers, experiment schedules, and status labels in this lesson are **hypothetical for learning**, not descriptions of a real company. Scrum, Kanban, and XP have distinct foundations and rules; this lesson distinguishes their official purposes from adaptable practical suggestions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa **thực hiện nghi thức**, **nhận phản hồi**, **kiểm tra dựa trên bằng chứng** và **thực sự thích ứng**.
-2. Nhận diện dấu hiệu **cargo-cult Agile**: có lịch họp, vai trò, bảng công việc và báo cáo nhưng hành vi/quyết định không đổi.
-3. Phân biệt **feedback về sản phẩm**, **feedback về chất lượng kỹ thuật** và **feedback về luồng/cách phối hợp**.
-4. Giải thích cách các sự kiện Scrum hỗ trợ **transparency, inspection, adaptation** thay vì chỉ báo cáo tình trạng.
-5. Viết một user story và acceptance criteria có thể kiểm chứng, rồi nối phản hồi người dùng tới thay đổi Product Backlog.
-6. Nhận biết vòng lặp bị đứt ở đâu: không thu bằng chứng, không xử lý, thiếu quyền quyết, không thực thi hay không đo lại.
-7. Chọn chỉ số **outcome, quality, flow và learning** phù hợp; tránh tối ưu velocity, số cuộc họp hoặc số action items.
-8. Tạo một **thử nghiệm cải tiến nhỏ** từ Retrospective có giả thuyết, owner, mốc xem lại, guardrails và điều kiện dừng.
-9. Kết hợp Kanban, WIP, cycle time, work item age, CI, TDD và XP để rút ngắn vòng phản hồi mà không hạ chất lượng.
-10. Xử lý bất đồng, tín hiệu tiêu cực, dữ liệu ít và sự thay đổi ưu tiên một cách minh bạch.
-11. Đọc một tình huống xuyên suốt về nền tảng đăng ký workshop và tính các kết quả cơ bản.
-12. Sử dụng biểu mẫu và checklist để chuyển “chúng ta đã họp” thành “chúng ta đã học và thay đổi điều gì?”.
+1. Explain the difference between **performing rituals**, **receiving feedback**, **evidence-based inspection**, and **genuine adaptation**.
+2. Recognize signs of **cargo-cult Agile**: schedules, roles, boards, and reports exist while behaviors and decisions never change.
+3. Distinguish **product feedback**, **technical quality feedback**, and **flow/coordination feedback**.
+4. Explain how Scrum events support **transparency, inspection, and adaptation** instead of mere status reporting.
+5. Write verifiable user stories and acceptance criteria, connecting user feedback directly to Product Backlog changes.
+6. Identify where a loop breaks: not gathering evidence, not processing it, lacking decision rights, failing to execute, or not re-measuring.
+7. Choose appropriate **outcome, quality, flow, and learning** metrics; avoid optimizing velocity, meeting count, or action-item count.
+8. Craft a **small improvement experiment** from a Retrospective with a hypothesis, owner, review date, guardrails, and stop criteria.
+9. Combine Kanban, WIP, cycle time, work item age, CI, TDD, and XP to shorten feedback loops without lowering quality.
+10. Handle disagreements, negative signals, sparse data, and changing priorities transparently.
+11. Analyze an end-to-end workshop registration scenario and compute basic results.
+12. Use templates and checklists to shift from “we met” to “what did we learn and change?”
 
-## 2. Nghi thức chỉ có ý nghĩa khi phục vụ kiểm tra và thích ứng
+## 2. Ceremonies Only Matter When They Serve Inspection and Adaptation
 
-### 2.1. Nghi thức, tín hiệu và kết quả là ba thứ khác nhau
+### 2.1. Rituals, Signals, and Outcomes Are Three Different Things
 
-- **Nghi thức/hình thức:** một sự kiện diễn ra đúng lịch, có người dự, có báo cáo hoặc bảng biểu.
-- **Phản hồi/tín hiệu:** thông tin có thể cho biết sản phẩm, giả định hay cách làm đang khác kỳ vọng.
-- **Kiểm tra (inspection):** nhóm cùng xem tín hiệu trong bối cảnh, đối chiếu với mục tiêu và nhận diện điều cần điều tra.
-- **Thích ứng (adaptation):** nhóm **đổi một quyết định hoặc cách làm** dựa trên điều học được và kiểm tra ảnh hưởng của thay đổi đó.
-- **Kết quả:** người dùng nhận được giá trị, chất lượng được bảo vệ hoặc nhóm phối hợp tốt hơn.
+- **Ritual/form:** an event happens on schedule with attendees, reports, or boards.
+- **Feedback/signal:** information indicating the product, assumptions, or way of working differs from expectations.
+- **Inspection:** the team examines signals in context against goals and identifies what needs investigation.
+- **Adaptation:** the team **changes a decision or practice** based on what was learned and checks that change’s impact.
+- **Outcome:** users receive value, quality is protected, or the team coordinates better.
 
-Một Sprint Review có 40 người tham dự **không chứng minh** sản phẩm đáp ứng nhu cầu. Một Retrospective có 30 sticky notes **không chứng minh** quy trình đã cải thiện. Một biểu đồ burn-down đẹp **không chứng minh** phần mềm đạt Definition of Done.
+A Sprint Review with 40 attendees **does not prove** the product meets user needs. A Retrospective with 30 sticky notes **does not prove** the process improved. A neat burn-down chart **does not prove** software meets the Definition of Done.
 
-### 2.2. Scrum dựa trên thực nghiệm, không chỉ dựa lịch sự kiện
+### 2.2. Scrum Relies on Empiricism, Not Just Event Calendars
 
-Scrum Guide 2020 mô tả Scrum dựa trên **empiricism** và tư duy Lean; ba trụ cột của empirical process control là **transparency, inspection, adaptation**.
+The 2020 Scrum Guide states Scrum is founded on **empiricism** and lean thinking; the three pillars of empirical process control are **transparency, inspection, and adaptation**.
 
-- **Transparency:** những người cần quyết định có thể thấy trạng thái thật, mục tiêu, chất lượng, trở ngại và kết quả.
-- **Inspection:** thường xuyên kiểm tra các artifact và tiến triển hướng mục tiêu, nhưng không kiểm tra nhiều tới mức cản công việc.
-- **Adaptation:** điều chỉnh quy trình hoặc sản phẩm **sớm nhất có thể** khi điều kiểm tra cho thấy kết quả lệch khỏi mong đợi hay có cách làm tốt hơn.
+- **Transparency:** those who need to decide can see true status, goals, quality, impediments, and results.
+- **Inspection:** frequently checking artifacts and progress toward goals, without inspecting so heavily that work is obstructed.
+- **Adaptation:** adjusting the process or product **as soon as possible** when inspection reveals deviations from expectations or better ways forward.
 
-Nếu không có transparency, nhóm có thể tranh luận trên dữ liệu sai. Nếu không có inspection, tổ chức nhìn dashboard nhưng không học. Nếu không có adaptation, các buổi họp trở thành thủ tục.
+Without transparency, teams argue over faulty data. Without inspection, organizations stare at dashboards without learning. Without adaptation, meetings become empty formalities.
 
-### 2.3. Phân biệt cải tiến thực với hành động tượng trưng
+### 2.3. Distinguishing Real Improvement from Symbolic Action
 
-| Hình thức nhìn thấy | Tín hiệu có ích | Thích ứng có thể kiểm tra |
+| Visible Form | Useful Signal | Testable Adaptation |
 | --- | --- | --- |
-| Daily Scrum diễn ra đúng giờ | Ba story đang bị blocked bởi Review | Developers điều chỉnh kế hoạch và cùng hỗ trợ Review |
-| Sprint Review có demo | Học viên nhầm PENDING với CONFIRMED | Product Owner cập nhật Product Backlog và AC, nhóm thử nhãn khác |
-| Retrospective có ghi ý kiến | CI đỏ lặp lại, ảnh hưởng Sprint Goal | Có owner sửa pipeline và theo dõi lỗi/lưu lượng chạy test |
-| Bảng Kanban có màu sắc | Review band liên tục dày lên | Nhóm thử WIP policy và đo age/cycle time |
-| Báo cáo velocity đều đặn | Increment chưa Done vì thiếu integration | Đầu tư kiểm thử tích hợp sớm, không tăng points danh nghĩa |
-| Có quy trình “lessons learned” | Cùng lỗi production lặp lại | Action phòng ngừa, test và cảnh báo được triển khai |
+| Daily Scrum runs on time | Three stories are blocked in Review | Developers adjust the plan and help clear Review |
+| Sprint Review has a demo | Learners confuse PENDING with CONFIRMED | Product Owner updates Product Backlog and AC; team tests clearer label |
+| Retrospective collects notes | Repeated red CI threatens Sprint Goal | Owner assigned to fix pipeline and monitor test failures/throughput |
+| Colorful Kanban board | Review band keeps widening | Team tests WIP policy and tracks age/cycle time |
+| Steady velocity reports | Increment not Done due to missing integration | Invest in early integration tests instead of inflating nominal points |
+| “Lessons learned” process exists | Same production bug recurs | Preventive actions, tests, and alerts are implemented |
 
-**Phản hồi có giá trị khi dẫn tới lựa chọn có trách nhiệm**, kể cả lựa chọn tạm thời **không đổi** vì dữ liệu chưa đủ, với điều kiện có lý do và mốc kiểm lại. Thích ứng không phải thay đổi lung tung sau mọi ý kiến.
+**Feedback is valuable when it leads to responsible choices**, including intentionally **making no change** due to insufficient evidence—provided rationale and a review checkpoint exist. Adaptation is not reacting chaotically to every comment.
 
-## 3. Bản đồ một vòng phản hồi hoàn chỉnh
+## 3. Mapping a Complete Feedback Loop
 
-### 3.1. Từ giả thuyết đến thay đổi
+### 3.1. From Hypothesis to Change
 
 ~~~mermaid
 flowchart TD
-    A[Product Goal / vấn đề của người dùng] --> B[Giả thuyết và tiêu chí thành công]
-    B --> C[User story / Increment nhỏ đạt DoD]
-    C --> D[Demo, phát hành có kiểm soát, quan sát và đo lường]
-    D --> E[Phản hồi: outcome, chất lượng, dòng công việc]
-    E --> F{Có đủ bằng chứng để ra quyết định?}
-    F -->|Chưa| G[Đặt câu hỏi, thu dữ liệu hoặc thử nhỏ hơn]
+    A[Product Goal / user problem] --> B[Hypothesis and success criteria]
+    B --> C[Small user story / Increment meeting DoD]
+    C --> D[Demo, controlled release, observation and measurement]
+    D --> E[Feedback: outcome, quality, workflow]
+    E --> F{Enough evidence to decide?}
+    F -->|Not yet| G[Ask questions, gather data, or test smaller]
     G --> D
-    F -->|Có| H{Cần thay đổi gì?}
-    H -->|Sản phẩm| I[Cập nhật Product Backlog / mục tiêu / AC]
-    H -->|Kỹ thuật| J[Thay test, thiết kế, CI, DoD hoặc release policy]
-    H -->|Cách làm| K[Thay WIP, phối hợp, dependency hoặc working agreement]
-    H -->|Giữ hiện trạng| L[Ghi lý do, điều kiện theo dõi]
-    I --> M[Owner, hành động, mốc kiểm]
+    F -->|Yes| H{What needs changing?}
+    H -->|Product| I[Update Product Backlog / goal / AC]
+    H -->|Technical| J[Adjust tests, design, CI, DoD, or release policy]
+    H -->|Way of working| K[Adjust WIP, coordination, dependencies, or working agreement]
+    H -->|Keep current state| L[Record rationale, monitoring conditions]
+    I --> M[Owner, action, check date]
     J --> M
     K --> M
     L --> M
-    M --> N[Thực thi và quan sát kết quả]
+    M --> N[Execute and observe results]
     N --> A
 ~~~
 
-Sơ đồ là **mô hình học**, không bắt buộc mọi phản hồi phải đi qua toàn bộ các bước hoặc phải lập tài liệu lớn. Sự cố dữ liệu nghiêm trọng cần hành động ngay theo runbook; sau đó mới học và cập nhật hệ thống. Một câu hỏi nhỏ có thể được giải quyết trong vài phút nếu đúng người có quyền quyết và bằng chứng đủ rõ.
+This diagram is a **learning model**; not every piece of feedback must pass through all steps or heavy documentation. Critical data incidents demand immediate action per runbooks; learning and system updates follow. Small questions can be resolved in minutes when the right decision-maker and clear evidence are present.
 
-### 3.2. Sáu điểm mà vòng lặp thường bị đứt
+### 3.2. Six Points Where Loops Commonly Break
 
-| Điểm đứt | Biểu hiện | Câu hỏi chẩn đoán |
+| Breakpoint | Symptom | Diagnostic Question |
 | --- | --- | --- |
-| **1. Mục tiêu không rõ** | Họp đầy đủ nhưng không biết đang tối ưu điều gì | Product Goal, Sprint Goal hoặc kết quả mong muốn là gì? |
-| **2. Không có Increment kiểm chứng** | Chỉ có slide, mockup, code nhánh chưa tích hợp | Điều gì đã đạt DoD và có thể đánh giá đáng tin? |
-| **3. Phản hồi thiếu/đến muộn** | Không có người dùng, CI chậm, chỉ hỏi quản lý | Ai/cái gì có thể cung cấp bằng chứng sớm hơn? |
-| **4. Phản hồi không được diễn giải** | Mọi ý kiến được ghi thành danh sách không phân biệt | Điều nào là quan sát, giả thuyết, mong muốn hoặc rủi ro? |
-| **5. Không có quyền/owner quyết định** | “Ghi nhận ý kiến” nhưng không ai đổi backlog/chính sách | Ai có quyền chốt, ai thực hiện và đến lúc nào? |
-| **6. Không đóng vòng kiểm tra** | Action tồn nhiều Sprint, không đo lại kết quả | Thay đổi đã triển khai chưa, tác động đo bằng gì? |
+| **1. Unclear goals** | Full meeting calendar, unclear what is being optimized | What are the Product Goal, Sprint Goal, or desired outcomes? |
+| **2. No verifiable Increment** | Only slides, mockups, unintegrated branches | What meets DoD and can be evaluated reliably? |
+| **3. Missing/late feedback** | No real users, slow CI, asking managers only | Who or what can provide evidence sooner? |
+| **4. Uninterpreted feedback** | Comments dumped into an undifferentiated list | Which are observations, hypotheses, wishes, or risks? |
+| **5. No decision authority/owner** | “Feedback noted” yet nobody changes backlog or policy | Who decides, who acts, and by when? |
+| **6. Unclosed verification loop** | Actions linger for Sprints without re-measurement | Was the change deployed, and what measures its effect? |
 
-Thay vì thêm một cuộc họp mới, hãy tìm **điểm đứt sớm nhất** trong chuỗi. Nếu nhóm chưa có Increment kiểm thử được thì “thu thật nhiều survey” chưa chắc giải quyết. Nếu ý kiến người dùng đầy đủ nhưng mọi quyết định chờ hội đồng, vấn đề không nằm ở công cụ khảo sát.
+Instead of adding another meeting, locate the **earliest breakpoint** in the chain. If the team lacks a testable Increment, “collecting lots of surveys” may not help. If user input is plentiful yet decisions await a committee, the issue is not the survey tool.
 
-### 3.3. Bản chất vòng phản hồi là quyết định thay đổi
+### 3.3. The Essence of Feedback Loops Is Changing Decisions
 
-Ví dụ ngắn:
-- **Giả thuyết:** dùng nhãn “Đang chờ xác nhận” sẽ khiến học viên ít hiểu nhầm trạng thái hơn.
-- **Thử:** tạo một lát cắt giao diện, có test quyền và nghiệp vụ, triển khai có kiểm soát.
-- **Quan sát:** học viên vẫn cho rằng họ đã được giữ chỗ.
-- **Kiểm tra:** phỏng vấn và xem hành vi trong ngữ cảnh; có thể do nhãn, vị trí hiển thị hoặc chính sách nghiệp vụ.
-- **Thích ứng:** thêm giải thích “Chưa được giữ chỗ” và kiểm thử lại, không mặc định sửa chữ sẽ luôn giải quyết.
-- **Đo lại:** xem tỷ lệ hiểu đúng, lỗi nghiệp vụ, support requests và tác dụng phụ.
+Short example:
+- **Hypothesis:** using “Pending Confirmation” will reduce learner status confusion.
+- **Test:** build a UI slice with authorization and business tests; deploy under control.
+- **Observation:** learners still assume their seat is reserved.
+- **Inspection:** interview and observe in context; confusion may come from wording, placement, or business policy.
+- **Adaptation:** add “Seat not yet reserved” explanation and retest, rather than assuming wording tweaks always solve it.
+- **Re-measure:** check comprehension rate, business errors, support requests, and side effects.
 
-Vòng lặp có thể kết thúc bằng **đổi phương án hoặc dừng phát triển một giả thuyết sai**. Đó vẫn là tiến triển nếu giúp tránh lãng phí và bảo vệ người dùng.
+A loop can end by **switching approaches or halting a false hypothesis**. That is still progress if it prevents waste and protects users.
 
-## 4. Dấu hiệu “Agile trên lịch, Waterfall trong quyết định”
+## 4. Signs of “Agile on the Calendar, Waterfall in Decisions”
 
-### 4.1. Những triệu chứng có thể quan sát
+### 4.1. Observable Symptoms
 
-- Sprint Planning chỉ đọc lại kế hoạch cố định nhiều tháng, không có cơ hội thương lượng trên capacity và bằng chứng mới.
-- Daily Scrum thành buổi báo cáo từng người cho manager; blockers không được gỡ.
-- Sprint Review biến thành trình chiếu thành tích hoặc cổng ký duyệt, không có tương tác thực chất với stakeholder.
-- Sprint Retrospective lặp “cần giao tiếp tốt hơn” nhiều Sprint nhưng không có hành động.
-- Product Backlog đầy ticket, không có Product Goal hoặc không được sắp thứ tự theo giá trị.
-- Nhóm tăng story points để thể hiện tiến bộ, nhưng Increment chưa đạt DoD.
-- Khách hàng phản hồi lỗi quan trọng nhưng Product Owner không thể điều chỉnh backlog.
-- Công việc đã bắt đầu bị chặn, nhưng vẫn kéo thêm việc mới.
-- Test chỉ được chạy cuối Sprint; lỗi phát hiện quá muộn để thích ứng.
-- Mọi số liệu đều báo màu xanh, trong khi Support và người dùng kể câu chuyện khác.
-- “Đã nhận phản hồi” được hiểu nhầm là “đã xử lý”.
-- Một experiment có kết quả không như kỳ vọng bị xem là thất bại cá nhân nên không ai dám báo bằng chứng bất lợi.
+- Sprint Planning merely reads a multi-month fixed plan without negotiating on capacity or new evidence.
+- Daily Scrum becomes individual reporting to a manager; blockers go unresolved.
+- Sprint Review turns into a showcase or sign-off gate without substantive stakeholder interaction.
+- Sprint Retrospective repeats “we need better communication” for Sprints with no concrete action.
+- Product Backlog overflows with tickets, lacking a Product Goal or value ordering.
+- The team inflates story points to show progress while Increments miss DoD.
+- Customers report critical bugs yet the Product Owner cannot adjust the backlog.
+- Started work stays blocked while new work keeps getting pulled.
+- Tests run only at Sprint end; bugs surface too late to adapt.
+- Every metric reports green while Support and users tell a different story.
+- “Feedback received” is mistaken for “handled.”
+- Disconfirming experiments are treated as personal failure, deterring honest unfavorable evidence.
 
-### 4.2. Không phán xét chỉ từ số nghi thức
+### 4.2. Do Not Judge by Ceremony Count Alone
 
-Một nhóm ít cuộc họp nhưng thường xuyên bàn giao Increment, kiểm tra feedback và điều chỉnh nhanh **có thể học hiệu quả**. Tuy vậy, nếu tự nhận **đang áp dụng Scrum**, nhóm cần tôn trọng mục đích, trách nhiệm và những sự kiện Scrum theo framework, không gọi một tập status messages rời rạc là Daily Scrum đầy đủ mà không có kiểm tra/thích ứng chung.
+A team with few meetings that frequently delivers Increments, inspects feedback, and adjusts quickly **can learn effectively**. However, if claiming **Scrum adoption**, the team must respect Scrum’s purposes, accountabilities, and events rather than calling scattered status messages a complete Daily Scrum lacking shared inspection/adaptation.
 
-Ngược lại, đủ Scrum events **không bảo đảm** có empirical process control. Cần xem **đầu ra và thay đổi hành vi** của các sự kiện, không chỉ sự hiện diện.
+Conversely, holding all Scrum events **does not guarantee** empirical process control. Inspect **outputs and behavioral changes** from events, not mere attendance.
 
-### 4.3. Các câu hỏi “chạm vào thực tế”
+### 4.3. Reality-Check Questions
 
-Hãy chọn hai Sprint gần nhất và hỏi:
-1. Phản hồi người dùng quan trọng nhất là gì?
-2. Quyết định nào thay đổi vì phản hồi ấy?
-3. Product Backlog đã đổi ra sao, vào ngày nào, bởi ai?
-4. Thực hành kỹ thuật nào thay đổi vì CI, lỗi hoặc sự cố?
-5. Một action Retrospective đã được làm chưa? Kết quả ra sao?
-6. Một item đang già nhất bị chặn tại đâu và ai đang hỗ trợ?
-7. Sprint Goal/DoD có thật sự hướng lựa chọn công việc không?
-8. Những gì nhóm **quyết định không làm** sau khi học là gì?
+Pick the two most recent Sprints and ask:
+1. What was the most important user feedback?
+2. Which decision changed because of that feedback?
+3. How did the Product Backlog change, on what date, and by whom?
+4. Which technical practice changed due to CI, bugs, or incidents?
+5. Was one Retrospective action carried out? What resulted?
+6. Where is the oldest active item blocked and who is helping?
+7. Did the Sprint Goal/DoD genuinely guide work selection?
+8. What did the team **decide not to do** after learning?
 
-Nếu nhóm chỉ trả lời được “chúng ta đã họp đầy đủ”, đó là tín hiệu để **điều tra vòng học**, không phải lời buộc tội mọi thành viên.
+If the team can only reply “we held all our meetings,” that signals a need to **investigate the learning loop**, not accuse individuals.
 
-## 5. Sprint Planning: lập kế hoạch là một dự báo có khả năng điều chỉnh
+## 5. Sprint Planning: Planning Is an Adaptable Forecast
 
-### 5.1. Planning bị biến thành nghi thức giao task
+### 5.1. Planning Turned Into a Task-Assignment Ritual
 
-Một Sprint Planning thất bại về mục đích khi:
-- Manager đem danh sách task đã chia theo từng người và yêu cầu xác nhận.
-- Developers không thể nêu khả năng thực hiện hay rủi ro.
-- Sprint Goal chỉ là một câu nhãn sau khi đã chọn hết item.
-- Nghỉ phép, support, bug và phụ thuộc bị bỏ khỏi capacity.
-- Item quá lớn chưa rõ AC vẫn bị đưa vào để “đủ points”.
-- Mỗi thay đổi nhỏ đều cần manager phê duyệt dù nhóm có bối cảnh.
+Sprint Planning fails its purpose when:
+- A manager brings pre-assigned individual task lists demanding confirmation.
+- Developers cannot raise feasibility limits or risks.
+- The Sprint Goal is an afterthought label written after picking all items.
+- Leave, support, bugs, and dependencies are excluded from capacity.
+- Oversized items lacking clear AC are forced in to “fill points.”
+- Every minor shift requires manager sign-off despite team context.
 
-Theo Scrum, Sprint Planning do **cả Scrum Team** cộng tác để xác định **Why, What, How**: tại sao Sprint có giá trị, có thể hoàn tất những gì, và cách Developers lên kế hoạch thực hiện. Sprint Goal là cam kết với Sprint Backlog, không phải bảng điểm task cá nhân.
+In Scrum, Sprint Planning is collaborative across **the entire Scrum Team** addressing **Why, What, How**: why the Sprint is valuable, what can be Done, and how Developers plan the work. The Sprint Goal is the commitment of the Sprint Backlog, not an individual task scoreboard.
 
-### 5.2. Dấu hiệu inspection/adaptation đúng
+### 5.2. Signs of Proper Inspection and Adaptation
 
-Trong Planning, nhóm có thể nói:
-- “Từ Sprint trước, item có nhiều phụ thuộc tích hợp thường không Done; Sprint này chọn lát cắt nhỏ hơn.”
-- “Kỳ tới có lịch support nên không nên nhận cùng lượng work.”
-- “Người dùng đang hiểu sai trạng thái; mục tiêu Sprint nên tập trung vào tín hiệu xác nhận đúng trước khi thêm animation.”
-- “Chúng ta thiếu dữ liệu cho lựa chọn A/B, nên trước tiên cần một experiment nhỏ.”
+During Planning, a team might say:
+- “Last Sprint, items with heavy integration dependencies missed Done; let’s pick smaller slices this time.”
+- “Next Sprint has support rotation, so we shouldn’t take the same volume.”
+- “Users misread status; the Sprint Goal should focus on accurate confirmation signals before adding animations.”
+- “We lack data on option A vs. B, so let’s run a small experiment first.”
 
-Sau Planning, Developers có kế hoạch đủ rõ để bắt đầu; khi học được điều mới, họ có thể điều chỉnh Sprint Backlog. **Không âm thầm thay Sprint Goal bằng một danh sách ưu tiên khác**. Nếu phạm vi cần thương lượng, Product Owner và Developers trao đổi minh bạch với nhau.
+After Planning, Developers have a clear enough plan to start; as they learn, they adapt the Sprint Backlog. **Do not silently swap the Sprint Goal for a different priority list.** If scope needs negotiation, Product Owner and Developers discuss openly.
 
-### 5.3. Câu hỏi kiểm tra ngay cuối Planning
+### 5.3. End-of-Planning Verification Questions
 
-| Câu hỏi | Nếu chưa trả lời được |
+| Question | If Still Unanswered |
 | --- | --- |
-| Sprint Goal tạo giá trị gì? | Làm rõ mục tiêu, tránh chỉ ghép ticket |
-| Chúng ta dựa dữ liệu/giả định nào? | Ghi mức bất định và cần học gì |
-| Item nào cần hợp đồng/AC bổ sung? | Refinement hoặc chọn lát cắt khác |
-| Capacity và nguy cơ gián đoạn đã được tính? | Điều chỉnh phạm vi dự kiến |
-| Điều kiện Done và cách chứng minh? | Làm rõ test, integration, yêu cầu an toàn |
-| Khi xuất hiện thông tin mới, ai có thể điều chỉnh? | Phân quyền và kênh trao đổi minh bạch |
+| What value does the Sprint Goal deliver? | Clarify the goal; avoid merely bundling tickets |
+| Which data/assumptions are we relying on? | Record uncertainty and what needs learning |
+| Which items need added contracts/AC? | Refine or select a different slice |
+| Are capacity and interruption risks factored in? | Adjust expected scope |
+| What are Done conditions and proof? | Clarify tests, integration, safety requirements |
+| When new information arrives, who can adapt? | Clarify authority and transparent communication |
 
-Planning tốt không phải **hứa chắc một lượng points** mà là tạo dự báo hợp lý, mục tiêu chung và khả năng thích ứng.
+Good planning is not **guaranteeing a point total**; it creates a reasonable forecast, shared goal, and capacity to adapt.
 
-## 6. Daily Scrum: từ báo cáo cá nhân sang điều chỉnh kế hoạch
+## 6. Daily Scrum: From Individual Reporting to Plan Adaptation
 
-### 6.1. Dấu hiệu Daily Scrum “đủ nghi thức nhưng rỗng”
+### 6.1. Signs of a “Ceremonially Complete but Hollow” Daily Scrum
 
-Một nhóm họp đều 15 phút, mỗi người kể hôm qua/hôm nay, nhưng:
-- Không ai xem tiến triển đến Sprint Goal.
-- Các items bị blocked vẫn đứng yên.
-- Không ai đề xuất hỗ trợ review/test.
-- Manager quyết định từng task thay vì Developers điều chỉnh kế hoạch.
-- Mọi người chỉ muốn nói xong lượt để quay lại làm.
-- Các phụ thuộc mới không được phản ánh vào Sprint Backlog.
+A team meets promptly for 15 minutes, everyone recites yesterday/today, yet:
+- Nobody checks progress toward the Sprint Goal.
+- Blocked items sit unmoved.
+- Nobody offers review or testing help.
+- A manager assigns daily tasks instead of Developers adapting the plan.
+- Everyone rushes through their turn to get back to solo work.
+- New dependencies never update the Sprint Backlog.
 
-Scrum Guide 2020 quy định Daily Scrum là sự kiện **15 phút dành cho Developers**, với mục đích kiểm tra tiến triển tới Sprint Goal và điều chỉnh Sprint Backlog theo cần thiết. Developers có thể chọn cấu trúc/hình thức phù hợp; **không bắt buộc trả lời ba câu hỏi cố định**.
+The 2020 Scrum Guide defines the Daily Scrum as a **15-minute event for Developers** to inspect progress toward the Sprint Goal and adapt the Sprint Backlog as necessary. Developers may choose any structure or technique; **answering three fixed questions is not mandatory**.
 
-### 6.2. Một Daily Scrum có tác dụng
+### 6.2. An Effective Daily Scrum
 
-Giả sử bảng việc cuối ngày:
-- Story A: gần Done nhưng chờ review.
-- Story B: đang làm, chưa có integration test.
-- Story C: được đề xuất bắt đầu mới.
-- Sprint Goal: “Học viên xem trạng thái đăng ký đáng tin”.
+Suppose the end-of-day board shows:
+- Story A: near Done, awaiting review.
+- Story B: in progress, lacking integration tests.
+- Story C: proposed to start next.
+- Sprint Goal: “Learners see reliable registration status.”
 
-Trong Daily Scrum, Developers có thể quyết:
-1. Hai người cùng review A trước.
-2. Một người hỗ trợ test B.
-3. **Chưa kéo C** cho đến khi A/B tiến tới Done.
-4. Nếu có rủi ro không đạt mục tiêu, làm rõ với Product Owner sau Daily Scrum.
-5. Thống nhất ai thực hiện và cập nhật bảng để đồng nghiệp thấy.
+In Daily Scrum, Developers might decide:
+1. Two people review A first.
+2. One person pairs on testing B.
+3. **Hold off pulling C** until A/B advance toward Done.
+4. If goal risk remains, align with the Product Owner right after Daily Scrum.
+5. Agree on who does what and update the board so teammates see it.
 
-Điều cần thay đổi là **kế hoạch và phối hợp**, không phải số người đã báo trạng thái.
+What must change is **the plan and coordination**, not the count of people who reported status.
 
-### 6.3. Chi tiết kỹ thuật nên thảo luận đúng nơi
+### 6.3. Discuss Technical Details in the Right Place
 
-Nếu cần debug CI 40 phút, không phải kéo Daily Scrum thành cuộc họp dài. Developers có thể xác nhận vấn đề và nhóm người cần xử lý, sau đó tổ chức **huddle/pairing** ngay sau sự kiện. Tính ngắn của Daily Scrum giúp tập trung; tính hiệu quả đến từ **quyết định thích ứng**.
+If debugging CI takes 40 minutes, do not stretch Daily Scrum into a long meeting. Developers can flag the problem and align on who should tackle it, then hold a **huddle/pairing session** right after. Daily Scrum’s brevity keeps focus; its value comes from **adaptive decisions**.
 
-### 6.4. Khi nhóm phân tán múi giờ
+### 6.4. Across Distributed Time Zones
 
-Cập nhật async trước sự kiện có thể giúp mọi người thấy blockers, nhưng không biến một chuỗi cập nhật một chiều thành tương tác inspect/adapt chung theo mục đích Daily Scrum. Nếu lịch nhóm không cho phép phối hợp bền vững, cần xem lại cách tổ chức nhóm và các điều kiện làm việc, thay vì mặc định thành viên phải tham gia ngoài giờ mỗi ngày.
+Async updates beforehand can surface blockers, yet one-way status posts cannot substitute for shared inspect/adapt interaction fulfilling the Daily Scrum’s purpose. If team schedules block sustainable coordination, revisit team topology and working conditions rather than expecting daily out-of-hours attendance.
 
-## 7. Sprint Review: không chỉ demo, mà là học và điều chỉnh Product Backlog
+## 7. Sprint Review: Not Just a Demo, but Learning and Adapting the Product Backlog
 
-### 7.1. Sai lầm: Review = trình diễn slide để được khen
+### 7.1. Mistake: Review = Slide Showcase for Praise
 
-Một Sprint Review bị rỗng khi:
-- Chỉ chiếu danh sách PBI “đã hoàn thành” dù nhiều item chưa đạt DoD.
-- Stakeholders chủ yếu nghe báo cáo, không được cùng xem Increment.
-- Không có câu hỏi về mục tiêu sản phẩm hoặc phản hồi thật.
-- Ý kiến được ghi nhưng không có người quyết định thay đổi backlog.
-- Review thành **cổng phê duyệt release** bắt buộc cho mọi Increment thay vì kiểm tra/thích ứng.
-- Nhóm tránh demo tình huống lỗi vì sợ mất điểm.
-- Người dùng thật không xuất hiện trong bất kỳ kênh phản hồi nào.
+A Sprint Review is hollow when:
+- It only displays “completed” PBIs despite many missing DoD.
+- Stakeholders mainly listen to reports without examining the Increment.
+- No questions probe product goals or real feedback.
+- Comments are logged with nobody authorized to update the backlog.
+- Review acts as a mandatory **release sign-off gate** rather than inspection/adaptation.
+- The team hides edge-case failures to avoid looking bad.
+- Real users never appear in any feedback channel.
 
-Sprint Review trong Scrum là **working session** để Scrum Team và stakeholders cùng kiểm tra outcome của Sprint và xác định thích ứng tiếp theo; **không nên bị giới hạn thành một bài thuyết trình**.
+Sprint Review in Scrum is a **working session** where the Scrum Team and stakeholders inspect Sprint outcomes and determine next adaptations; **it should not be reduced to a one-way presentation**.
 
-### 7.2. Đề xuất cấu trúc Review theo câu hỏi
+### 7.2. Question-Driven Review Structure
 
-1. **Nhắc Product Goal và bối cảnh đã đổi:** khách hàng, thị trường, rủi ro mới.
-2. **Minh bạch Increment:** phần nào đạt DoD, phần nào chưa; không gắn nhãn “Done” cho tính năng chưa tích hợp.
-3. **Cho người liên quan dùng hoặc xem tình huống thật:** màn hình trạng thái, dữ liệu, ràng buộc nghiệp vụ.
-4. **Đặt câu hỏi kiểm chứng:** học viên hiểu gì? Có bằng chứng khác kỳ vọng không?
-5. **Thảo luận lựa chọn:** giữ, đổi, thu hẹp, dừng hoặc thử thêm; cần dữ liệu nào?
-6. **Product Owner cập nhật Product Backlog** phù hợp và ghi những quyết định chưa thể chốt.
-7. **Theo dõi:** ai xác minh kết quả, mốc review hoặc feedback tiếp theo.
+1. **Revisit Product Goal and changed context:** users, market, new risks.
+2. **Make Increment transparent:** what meets DoD, what does not; never label unintegrated features “Done.”
+3. **Let stakeholders use or observe real scenarios:** status screens, real data rules, business constraints.
+4. **Ask validating questions:** what do learners understand? Does evidence differ from expectations?
+5. **Discuss options:** keep, change, narrow, stop, or test further; what data is needed?
+6. **Product Owner updates the Product Backlog** appropriately and notes open decisions.
+7. **Follow-up:** who verifies outcomes, next review or feedback checkpoint.
 
-Điều này không bắt buộc Sprint Review phải diễn ra với đúng một agenda. **Mục đích là cùng inspect/adapt**, không tạo thêm một checklist cứng.
+This does not force a single rigid agenda. **The aim is joint inspection and adaptation**, not another checklist ritual.
 
-### 7.3. Ví dụ thực hành
+### 7.3. Practice Example
 
-Giả sử nhóm demo bản v2:
-- API trả **PENDING** hoặc **CONFIRMED** chính xác.
-- UI hiển thị “Đang chờ xác nhận” với PENDING.
-- Trong buổi thử, một số người vẫn nói “vậy tôi chắc đã có chỗ”.
+Suppose the team demos v2:
+- API returns **PENDING** or **CONFIRMED** accurately.
+- UI renders “Pending Confirmation” for PENDING.
+- During trials, several users still say “so I’ve probably got a seat.”
 
-Phản hồi cần được chuyển thành:
-- **Quan sát:** người dùng hiểu sai.
-- **Giả thuyết:** thiếu lời giải thích “chưa được giữ chỗ” hoặc luồng quá giống bước xác nhận.
-- **Lựa chọn:** thêm giải thích, thay vị trí hiển thị, thử nội dung khác.
-- **Quyết định:** Product Owner ưu tiên một PBI cải thiện; Developers bổ sung AC và test.
-- **Cách kiểm lại:** bài thử hiểu đúng trạng thái, support requests và lỗi xác nhận.
+Feedback should become:
+- **Observation:** users misinterpret status.
+- **Hypothesis:** missing “seat not yet reserved” phrasing or flow looks too similar to final confirmation.
+- **Options:** add explanation, change placement, test alternate copy.
+- **Decision:** Product Owner prioritizes an improvement PBI; Developers add AC and tests.
+- **Re-verification:** comprehension check, support request volume, confirmation errors.
 
-Nếu Review kết thúc bằng “cảm ơn ý kiến, Sprint sau làm theo kế hoạch cũ” mà không cân nhắc tác động, thì dù demo rất đẹp, **vòng phản hồi đã bị ngắt**.
+If Review ends with “thanks for the notes, next Sprint keeps the old plan” without weighing impact, even a great demo means **the feedback loop broke**.
 
-### 7.4. Phản hồi stakeholder không phải mọi ý kiến đều thành PBI
+### 7.4. Not Every Stakeholder Comment Becomes a PBI
 
-Một stakeholder có thể yêu cầu đổi màu nút; người dùng khác gặp lỗi nghiêm trọng với sức chứa. Product Owner phải **đánh giá giá trị, rủi ro, mức tin cậy, chi phí và Product Goal**. Thích ứng không có nghĩa mọi yêu cầu được đưa vào Sprint ngay.
+One stakeholder may want a button color changed; other users hit a severe capacity bug. The Product Owner must **weigh value, risk, confidence, cost, and the Product Goal**. Adapting does not mean shoving every request into the next Sprint.
 
-Đầu ra tốt của Review có thể là:
-- Một PBI được ưu tiên lại.
-- Một giả thuyết cần experiment thêm.
-- Một rủi ro được đưa vào hàng xử lý đúng quy tắc.
-- Một ý kiến được **từ chối có lý do**.
-- Một Product Goal được điều chỉnh khi bối cảnh thay đổi đủ lớn.
+Good Review outputs include:
+- A reordered PBI.
+- A hypothesis needing further experiment.
+- A risk routed through proper resolution rules.
+- A suggestion **declined with rationale**.
+- A revised Product Goal when context shifts substantially.
 
-**Ghi rõ lựa chọn và lý do** là điều giúp nhóm không xem việc thu phản hồi như hình thức.
+**Recording choices and reasons** keeps feedback collection from becoming performative.
 
-## 8. Sprint Retrospective: không dừng ở “cải thiện giao tiếp”
+## 8. Sprint Retrospective: Do Not Stop at “Improve Communication”
 
-### 8.1. Một danh sách ý kiến không phải kế hoạch cải tiến
+### 8.1. A Wishlist Is Not an Improvement Plan
 
-Retrospective thường bị rỗng khi:
-- Cùng một vấn đề được nhắc qua nhiều Sprint.
-- Action viết chung chung (“làm tốt hơn”, “giao tiếp rõ hơn”).
-- Có 20 actions nhưng không ai có capacity để làm.
-- Không có owner, thời điểm kiểm tra hoặc điều kiện thành công.
-- Nhóm chỉ bàn những vấn đề nhỏ vì không có quyền thay governance/WIP.
-- Dữ liệu về lỗi, chờ và chất lượng không được đem vào.
-- Không xem các actions từ kỳ trước.
-- Có văn hóa đổ lỗi khiến không ai nêu vấn đề thật.
+Retrospectives ring hollow when:
+- The same complaint recurs for Sprints.
+- Actions are vague (“do better,” “communicate more clearly”).
+- 20 actions get written with zero capacity to execute.
+- Owners, check dates, or success conditions are absent.
+- The team picks minor tweaks because they lack authority over governance/WIP.
+- Defect, wait, and quality data never enter the room.
+- Prior Sprint actions are never reviewed.
+- Blame culture keeps real issues unspoken.
 
-Mục đích Sprint Retrospective là **lên kế hoạch cải thiện chất lượng và tính hiệu quả**. Những cải tiến tác động lớn có thể được thực hiện sớm nhất có thể, kể cả được đưa vào Sprint Backlog kế tiếp khi phù hợp.
+Sprint Retrospective’s purpose is **to plan ways to increase quality and effectiveness**. High-impact improvements can be enacted as soon as possible, including adding them to the next Sprint Backlog when appropriate.
 
-### 8.2. Chuyển lời phàn nàn thành giả thuyết có thể kiểm
+### 8.2. Turn Complaints Into Testable Hypotheses
 
-Câu mơ hồ:
+Vague statement:
 
-> “Review chậm, mọi người cố gắng phản hồi nhanh hơn.”
+> “Reviews are slow; everyone try to respond faster.”
 
-Câu có thể thử:
+Testable statement:
 
-> “Trong ba Sprint gần đây, các story ở trạng thái Review có age tăng và năm item chờ reviewer trên hai ngày làm việc. Nếu hạn chế kéo thêm Doing khi Review đầy và tổ chức pairing 20 phút cho PR khó, số item chờ Review lâu sẽ giảm, trong khi Definition of Done và lỗi sau release không xấu đi.”
+> “Over the past three Sprints, stories in Review showed rising age, with five items waiting for reviewers over two working days. If we limit pulling new Doing items when Review is full and pair for 20 minutes on complex PRs, long Review waits will drop while Definition of Done and post-release bugs do not worsen.”
 
-Phải nêu rõ **baseline thuộc hệ thống nào, có bao nhiêu item, đơn vị và cách đếm**, không dùng một ảnh chụp đơn lẻ như bằng chứng chắc chắn.
+State **which system the baseline belongs to, item count, units, and counting rules**; never treat one snapshot as definitive proof.
 
-### 8.3. Mẫu một action có trách nhiệm
+### 8.3. Responsible Action Template
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 | --- | --- |
-| **Vấn đề** | PR chờ Review làm story không hoàn tất trước Sprint Goal |
-| **Quan sát** | Review queue age cao ở các item có cùng kiểu phụ thuộc |
-| **Giả thuyết** | Hỗ trợ review trước khi kéo việc mới sẽ giảm tồn chờ |
-| **Can thiệp** | Thử WIP policy và huddle ngắn cho PR phức tạp |
-| **Owner** | Developers thống nhất người theo dõi chính sách |
-| **Thời hạn thử** | Một Sprint, sau đó xem thêm nếu mẫu nhỏ |
-| **Dữ liệu** | Review wait, work item age, throughput và defects |
-| **Guardrail** | Không bỏ test/DoD, không ép làm ngoài giờ |
-| **Mốc review** | Retrospective kế tiếp và trong Sprint nếu có tín hiệu xấu |
-| **Quyết định tiếp** | Giữ, chỉnh hoặc dừng theo bằng chứng |
+| **Problem** | PRs waiting in Review prevent stories finishing before Sprint Goal |
+| **Observation** | Review queue age high on items sharing the same dependency |
+| **Hypothesis** | Helping review before pulling new work will shrink waiting backlog |
+| **Intervention** | Trial WIP policy and short huddles for complex PRs |
+| **Owner** | Developers agree who tracks policy |
+| **Trial window** | One Sprint, extend if sample size is small |
+| **Data** | Review wait, work item age, throughput, and defects |
+| **Guardrail** | No skipping tests/DoD, no forced overtime |
+| **Review point** | Next Retrospective and mid-Sprint if adverse signals appear |
+| **Next decision** | Keep, adjust, or stop based on evidence |
 
-**Không cần mọi action có nhiều trường như bảng này.** Nhưng ít nhất phải biết **ai làm gì và kiểm bằng cách nào**.
+**Not every action needs all ten fields.** Yet at minimum know **who does what and how it is verified**.
 
-### 8.4. Đừng chờ Retro mới dám thích ứng
+### 8.4. Do Not Wait for Retro to Adapt
 
-Scrum diễn ra trong các Sprint, nhưng inspection/adaptation không bị khóa ở cuối Sprint. Developers có thể điều chỉnh kế hoạch hằng ngày; PO có thể làm rõ hoặc sắp lại Product Backlog khi có bằng chứng; lỗi nghiêm trọng cần xử lý ngay.
+Scrum runs in Sprints, yet inspection/adaptation is not locked to Sprint end. Developers can adapt plans daily; the PO can clarify or reorder the Product Backlog on new evidence; critical bugs demand immediate action.
 
-Retrospective giúp nhìn **mẫu hình hệ thống và khả năng cải tiến lâu dài**, không phải “ngày duy nhất được sửa quy trình”.
+Retrospective reveals **systemic patterns and long-term capability improvements**, rather than being the “one day allowed to fix process.”
 
-## 9. Product Backlog: phản hồi không được biến thành kho ý kiến bất động
+## 9. Product Backlog: Feedback Must Not Become a Static Idea Warehouse
 
-### 9.1. Backlog lớn không có nghĩa nhóm học nhiều
+### 9.1. A Huge Backlog Does Not Mean High Learning
 
-Một Product Backlog có hàng trăm ý kiến từ Sprint Review nhưng không có phân loại, thứ tự và quyết định:
-- Có thể làm che khuất Product Goal.
-- Tạo ảo tưởng mọi yêu cầu đều đã được “tiếp nhận”.
-- Khiến stakeholders không biết kết quả phản hồi.
-- Gây nhiều công việc cũ/trùng lặp.
-- Làm Developers chạy theo ticket thay vì câu hỏi giá trị.
+A Product Backlog holding hundreds of uncategorized, unordered, undecided comments from Sprint Reviews:
+- Obscures the Product Goal.
+- Creates the illusion every request was “accepted.”
+- Leaves stakeholders unaware of outcomes.
+- Accumulates stale or duplicate work.
+- Turns Developers into ticket chasers instead of value seekers.
 
-**Backlog là công cụ quản lý lựa chọn**, không phải nơi chứa mọi thông điệp mà tổ chức không muốn từ chối.
+**A backlog is a decision-management tool**, not a holding bin for messages the organization fears declining.
 
-### 9.2. Luồng xử lý phản hồi minh họa
+### 9.2. Illustrative Feedback Intake Flow
 
 ~~~text
 Feedback arrives
-    -> Triage: đây là bug, rủi ro, quan sát hay yêu cầu?
-    -> Xác minh bối cảnh, tác động và độ tin cậy
-    -> Gắn Product Goal / outcome / quyết định cần có
-    -> Product Owner cân nhắc thứ tự hoặc thí nghiệm
-    -> Thực hiện/đo hoặc từ chối có lý do
-    -> Thông báo kết quả cho người liên quan
-    -> Cập nhật dữ liệu và học tiếp
+    -> Triage: bug, risk, observation, or request?
+    -> Verify context, impact, and reliability
+    -> Link to Product Goal / outcome / needed decision
+    -> Product Owner considers ordering or experiment
+    -> Execute/measure or decline with rationale
+    -> Communicate result to relevant parties
+    -> Update data and continue learning
 ~~~
 
-Với incident gây hại đang xảy ra, **không đợi cuộc họp backlog thông thường**; dùng đường xử lý khẩn và báo ảnh hưởng.
+For active harmful incidents, **never wait for routine backlog meetings**; use urgent response paths and report impact.
 
-### 9.3. Ví dụ user story và acceptance criteria
+### 9.3. User Story and Acceptance Criteria Example
 
 **User story:**
 
-> Là **học viên** đang đăng ký workshop, tôi muốn **biết yêu cầu của mình chưa hay đã được xác nhận**, để **không hiểu nhầm việc đăng ký thành công khi chưa được giữ chỗ**.
+> As a **learner** registering for a workshop, I want **to know whether my request is unconfirmed or confirmed**, so that **I do not mistakenly assume registration succeeded before a seat is reserved**.
 
-**Acceptance criteria ví dụ:**
+**Example acceptance criteria:**
 
-1. Với trạng thái **PENDING**, UI hiển thị “Đang chờ xác nhận” và giải thích rõ **chưa được giữ chỗ**.
-2. Với trạng thái **CONFIRMED**, UI chỉ hiển thị xác nhận sau khi hệ thống có dữ liệu nghiệp vụ có thẩm quyền.
-3. Khi lấy trạng thái gặp lỗi/timeout, UI không tự suy đoán CONFIRMED.
-4. Người dùng không được xem dữ liệu đăng ký của người khác.
-5. Test phù hợp xác minh các trạng thái và quyền truy cập.
-6. Khi có thay đổi về nội dung, kiểm tra lại người dùng có hiểu đúng trong bối cảnh sử dụng.
+1. For **PENDING**, UI displays “Pending Confirmation” and explicitly states **seat not yet reserved**.
+2. For **CONFIRMED**, UI displays confirmation only after receiving authoritative business state.
+3. On status fetch error/timeout, UI never assumes CONFIRMED.
+4. Users cannot view another user’s registration data.
+5. Appropriate tests verify status states and access permissions.
+6. When wording changes, re-verify user comprehension in usage context.
 
-Các tiêu chí này nối **feedback → thay đổi yêu cầu → bằng chứng kiểm tra**, không chỉ “sửa chữ cho xong”.
+These criteria link **feedback → requirement update → verification evidence**, rather than “just changing text.”
 
-### 9.4. “Không làm” cũng là một quyết định sản phẩm
+### 9.4. “Not Doing” Is Also a Product Decision
 
-Đôi khi Product Owner không đưa phản hồi vào ưu tiên ngay vì:
-- Mẫu quá ít hoặc có cách giải thích khác.
-- Vấn đề ít ảnh hưởng so với lỗi an toàn hiện tại.
-- Một giải pháp tốn kém có thể được kiểm bằng experiment nhỏ hơn.
-- Ý kiến không phục vụ Product Goal.
-- Yêu cầu trùng một PBI đã có.
-- Nhu cầu đã thay đổi và giải pháp cũ không còn hợp lý.
+Sometimes a Product Owner rightly refrains from prioritizing feedback immediately because:
+- Sample size is tiny or alternative explanations exist.
+- Impact is minor compared to current safety defects.
+- An expensive idea can be tested via a smaller experiment.
+- Input does not serve the Product Goal.
+- Request duplicates an existing PBI.
+- Needs shifted, making the old solution irrelevant.
 
-Hãy ghi **lý do, người quyết và điều kiện xem lại** khi tác động đáng kể. Không bắt đội phải thay đổi kế hoạch sau từng lời bình; đó là **phản ứng tùy hứng**, không phải thích ứng theo bằng chứng.
+Record **rationale, decision-maker, and revisit triggers** for meaningful impacts. Never force teams to rewrite plans after every remark; that is **knee-jerk reaction**, not evidence-based adaptation.
 
-## 10. Ba vòng phản hồi phải liên kết với nhau
+## 10. Three Feedback Loops Must Connect to One Another
 
-### 10.1. Phản hồi về **sản phẩm**
+### 10.1. **Product** Feedback
 
-**Câu hỏi:** “Người dùng nhận được giá trị gì, có hiểu và sử dụng đúng không?”
+**Question:** “What value do users receive, and do they understand and use it properly?”
 
-Nguồn có thể có:
-- Quan sát người dùng thực hiện tác vụ.
-- Phỏng vấn về trải nghiệm và nhu cầu.
-- Phản hồi trong Sprint Review.
-- Support tickets và hành vi sử dụng sản phẩm.
-- Telemetry với mẫu số và quyền riêng tư phù hợp.
-- Kết quả thử nghiệm giao diện/feature flags theo cohort.
-- Dữ liệu nghiệp vụ như tỷ lệ đăng ký hợp lệ, không xác nhận vượt sức chứa.
+Possible sources:
+- Task observation with real users.
+- Experience and needs interviews.
+- Sprint Review feedback.
+- Support tickets and product usage behavior.
+- Telemetry with clear denominators and privacy controls.
+- Cohort/feature-flag UI test results.
+- Business data such as valid registration rates and zero overbooking.
 
-**Quyết định:** sửa Product Backlog, mục tiêu, cách thiết kế, phạm vi phát hành hoặc thí nghiệm.
+**Decisions:** adjust Product Backlog, goals, design, release scope, or experiments.
 
-### 10.2. Phản hồi về **chất lượng kỹ thuật**
+### 10.2. **Technical Quality** Feedback
 
-**Câu hỏi:** “Increment có đúng, an toàn và có thể tiếp tục thay đổi không?”
+**Question:** “Is the Increment correct, safe, and sustainably changeable?”
 
-Nguồn:
+Sources:
 - Unit/integration/contract tests, TDD.
-- CI pipeline, build failures.
-- Code review và pairing.
-- Lỗi production, monitoring, cảnh báo.
-- Kiểm tra bảo mật/quyền truy cập.
-- Recovery/rollback drills khi phù hợp.
-- Test coverage theo rủi ro và lỗi lặp lại.
+- CI pipelines, build failures.
+- Code reviews and pairing.
+- Production errors, monitoring, alerts.
+- Security/authorization checks.
+- Recovery/rollback drills when appropriate.
+- Risk-based coverage and recurring-defect tests.
 
-**Quyết định:** bổ sung regression tests, refactoring, sửa contract, kiểm soát rollout, cải thiện CI, khôi phục dịch vụ hoặc cập nhật DoD.
+**Decisions:** add regression tests, refactor, fix contracts, control rollout, improve CI, restore services, or update DoD.
 
-### 10.3. Phản hồi về **luồng và phối hợp**
+### 10.3. **Flow and Coordination** Feedback
 
-**Câu hỏi:** “Công việc đang mắc kẹt ở đâu, chính sách nào gây chờ và nhóm có thể hoàn tất đều đặn không?”
+**Question:** “Where does work get stuck, which policies cause waiting, and can the team finish steadily?”
 
-Nguồn:
-- WIP và work item age.
-- Throughput và cycle time distribution.
-- CFD dải Doing/Review/Verify.
-- Blocked reasons và thời gian chờ review.
-- Lịch sử phụ thuộc liên nhóm.
-- Feedback từ Developers, PO và stakeholders.
-- Dữ liệu về công việc ngoài luồng và mức gián đoạn.
+Sources:
+- WIP and work item age.
+- Throughput and cycle time distribution.
+- CFD Doing/Review/Verify bands.
+- Blocked reasons and review wait times.
+- Cross-team dependency history.
+- Feedback from Developers, PO, and stakeholders.
+- Unplanned work and interruption data.
 
-**Quyết định:** giới hạn WIP, đổi cách handoff, nâng khả năng review, cải thiện phân quyền, điều chỉnh capacity và làm rõ Working Agreement.
+**Decisions:** limit WIP, adjust handoffs, boost review capacity, clarify permissions, tune capacity, and refine Working Agreements.
 
-### 10.4. Không dùng một vòng thay cho vòng khác
+### 10.4. Never Substitute One Loop for Another
 
-| Nếu chỉ có… | Nhóm có thể bỏ lỡ… |
+| With Only… | The Team May Miss… |
 | --- | --- |
-| **Feedback người dùng** | Lỗi kỹ thuật chưa phát lộ, hàng chờ và khả năng vận hành |
-| **CI/test xanh** | Sản phẩm đúng kỹ thuật nhưng giải sai nhu cầu |
-| **Cycle time giảm** | Chất lượng bị hạ hoặc người dùng không còn giá trị |
-| **Velocity tăng** | Công việc Done không được tích hợp hoặc không phù hợp Product Goal |
-| **Retrospective vui vẻ** | Những hành động chưa thực hiện hoặc chất lượng tồi |
-| **Báo cáo incident** | Cải tiến lâu dài chưa được thực hiện |
-| **Khảo sát hài lòng** | Hành vi thực khác với câu trả lời khảo sát |
+| **User feedback** | Hidden technical bugs, queues, and operability issues |
+| **Green CI/tests** | Technically correct product solving the wrong need |
+| **Lower cycle time** | Eroded quality or lost user value |
+| **Higher velocity** | Unintegrated Done work or drift from Product Goal |
+| **Happy Retrospectives** | Unexecuted actions or poor quality |
+| **Incident reports** | Missing long-term preventive changes |
+| **Satisfaction surveys** | Actual behavior differing from survey claims |
 
-**Agile hiệu quả đòi hỏi nhiều vòng phản hồi tương hỗ**. Không thể nói nhóm thực sự thích ứng chỉ vì một chỉ số có xu hướng đẹp.
+**Effective Agile requires mutually reinforcing feedback loops.** A team cannot claim true adaptability just because one chart trends favorably.
 
-## 11. Kanban: nhìn dòng việc thật, không chỉ bảng thẻ đầy màu
+## 11. Kanban: See Real Flow, Not Just Colorful Card Boards
 
-### 11.1. Bảng cột không đồng nghĩa quản lý flow
+### 11.1. A Columned Board Does Not Equal Flow Management
 
-Có thể có một bảng Kanban rất đẹp mà:
-- Hàng chờ Review dài.
-- WIP bị đẩy ngày càng nhiều.
-- Người phụ trách chỉ đổi màu thẻ cho kịp báo cáo.
-- Item đang blocked được chuyển về Ready để không tính WIP.
-- Không ai xem age của các item rất cũ.
-- Không có chính sách pull hay thời điểm xem lại.
+A Kanban board can look pristine while:
+- Review queues stretch long.
+- WIP keeps growing.
+- Assignees only recolor cards before reports.
+- Blocked items get pushed back to Ready to hide WIP.
+- Nobody checks ages of very old items.
+- Pull policies and review cadences are absent.
 
-Kanban nhấn mạnh **định nghĩa workflow, trực quan hóa, quản lý WIP, đo flow và cải tiến qua bằng chứng**. Cách đặt cột không phải mục tiêu cuối.
+Kanban emphasizes **workflow definition, visualization, WIP management, flow measurement, and evidence-based improvement**. Column naming is not the end goal.
 
-### 11.2. Định nghĩa flow trước khi đo
+### 11.2. Define Flow Before Measuring
 
 ~~~text
 Ready -> Doing -> Review -> Verify -> Done
           ^ STARTED                 ^ FINISHED
 
-WIP(t) = Số item đã Started nhưng chưa Finished tại thời điểm t
-Throughput(kỳ) = Số item Finished trong kỳ
-Cycle time(item Done) = Finished_at - Started_at
-Work item age(item chưa Done) = now - Started_at
+WIP(t) = Number of items Started but not yet Finished at time t
+Throughput(period) = Number of items Finished during period
+Cycle time(Done item) = Finished_at - Started_at
+Work item age(open item) = now - Started_at
 ~~~
 
-Nếu blocked xảy ra sau Started thì **thời gian chờ vẫn thuộc flow** theo ranh giới này. Muốn cải thiện, nhóm cần nhìn được nó, không giấu vào trạng thái “không tính”.
+If blocking occurs after Started, **waiting time still belongs to flow** under this boundary. To improve, teams must see it rather than hiding it in an “uncounted” state.
 
-### 11.3. CFD và cycle time cho biết nơi kiểm tra
+### 11.3. CFD and Cycle Time Point Where to Inspect
 
-Giả sử:
-- Trong ba tuần, số item ở Review tăng từ 3 lên 9.
-- Throughput theo tuần gần như không đổi.
-- Cycle time p85 của các story tương đồng tăng từ 6 lên 10 ngày.
-- Năm item đang mở đã già hơn thời gian nhóm thường thấy.
+Suppose:
+- Over three weeks, Review items grew from 3 to 9.
+- Weekly throughput remained roughly flat.
+- p85 cycle time of comparable stories rose from 6 to 10 days.
+- Five open items aged beyond typical team history.
 
-Những quan sát này **gợi ý có hàng chờ**, nhưng không chứng minh một reviewer làm chậm. Cần kiểm:
-- Item có quá lớn?
-- Thiếu test và bối cảnh?
-- Có một chuyên gia duy nhất?
-- CI/môi trường có chặn?
-- Quy tắc sắp thứ tự có khiến nhóm bắt đầu nhiều việc mới?
-- Dữ liệu có đổi Started/Finished trong kỳ?
+These observations **suggest a growing queue**, yet do not prove a reviewer is slow. Check:
+- Are items oversized?
+- Are tests and context missing?
+- Is there only one specialist?
+- Is CI or an environment blocking?
+- Do ordering rules trigger starting too many new items?
+- Did Started/Finished rules change mid-period?
 
-Phản hồi trở thành thích ứng khi nhóm **chọn một can thiệp nhỏ** và đo lại các tín hiệu ấy, đồng thời giữ quality guardrails.
+Feedback becomes adaptation when the team **picks one small intervention** and re-measures these signals while upholding quality guardrails.
 
-### 11.4. SLE hữu ích khi có dữ liệu phù hợp
+### 11.4. SLE Helps When Grounded in Suitable Data
 
-Một Service Level Expectation có thể phát biểu:
+A Service Level Expectation may state:
 
-> “Dựa trên lịch sử các story cùng loại, khoảng 85% item hoàn tất trong 8 ngày lịch hoặc ít hơn kể từ Started.”
+> “Based on historical similar stories, roughly 85% of items finish in 8 calendar days or less from Started.”
 
-Đây là **kỳ vọng có điều kiện**, không phải deadline chắc chắn. Cần công bố ranh giới, loại item, cỡ mẫu, phương pháp percentile và thay đổi workflow. Không dùng nó để quy lỗi cho người đang có item age 9 ngày; hãy dùng như tín hiệu **hỗ trợ item bị chặn** và cập nhật forecast.
+This is a **conditional expectation**, not a hard deadline. Disclose boundaries, item types, sample sizes, percentile methods, and workflow changes. Never use it to blame someone holding a 9-day item; use it to **help blocked items** and update forecasts.
 
-## 12. XP và phản hồi kỹ thuật nhanh: đừng đợi cuối Sprint mới biết mã sai
+## 12. XP and Rapid Technical Feedback: Do Not Wait Until Sprint End to Learn Code Fails
 
-### 12.1. “Có kiểm thử” chưa chắc vòng phản hồi tốt
+### 12.1. “Tested” Does Not Guarantee a Good Feedback Loop
 
-Một nhóm có thể báo “mọi PBI đều được QA kiểm thử” nhưng chỉ đưa mã sang QA ngày cuối Sprint, rồi mất thêm một tuần để sửa integration. Nghi thức bàn giao đã đủ, **phản hồi đến quá muộn để điều chỉnh kế hoạch kịp thời**.
+A team can report “every PBI was QA tested” while handing code to QA on the Sprint’s final day and spending another week fixing integration. The handover ritual occurred, yet **feedback arrived too late for timely plan adaptation**.
 
-Các thực hành kỹ thuật như **TDD, continuous integration (CI), pair programming, refactoring, small releases** tạo tín hiệu sớm khi được áp dụng có chất lượng:
-- **TDD:** chu trình test đỏ → mã đủ cho test xanh → refactor; vẫn cần test tích hợp, quyền dữ liệu và kiểm chứng sản phẩm.
-- **CI:** tích hợp thay đổi nhỏ thường xuyên, chạy kiểm tra tự động, phát hiện lỗi khi ngữ cảnh còn mới.
-- **Pair programming:** xử lý hiểu nhầm hoặc quyết định khó ngay lúc làm, đồng thời chia sẻ kiến thức.
-- **Refactoring:** cải thiện thiết kế dưới mạng kiểm tra đáng tin để giữ khả năng thay đổi.
-- **Small releases:** giảm kích thước lô và tạo cơ hội học từ người dùng sớm hơn.
+Technical practices like **TDD, continuous integration (CI), pair programming, refactoring, and small releases** generate early signals when applied with quality:
+- **TDD:** red test → minimal code for green → refactor; still requires integration, data-access, and product verification.
+- **CI:** integrating small changes frequently, running automated checks, catching errors while context is fresh.
+- **Pair programming:** resolving misunderstandings or tough decisions in the moment while spreading knowledge.
+- **Refactoring:** improving design under a reliable test net to preserve changeability.
+- **Small releases:** shrinking batch sizes to learn from users sooner.
 
-### 12.2. Vòng phản hồi kỹ thuật
+### 12.2. Technical Feedback Loop
 
 ~~~text
-Ví dụ nghiệp vụ -> Test mô tả hành vi -> Thay đổi mã nhỏ
+Business example -> Behavior-describing test -> Small code change
      -> Code review / pairing -> CI / contract / integration tests
-     -> Phản hồi lỗi sớm -> Sửa và refactor -> Increment đạt DoD
-     -> Quan sát trong sử dụng thật -> Cập nhật yêu cầu và test
+     -> Early error feedback -> Fix and refactor -> Increment meets DoD
+     -> Observe in real usage -> Update requirements and tests
 ~~~
 
-**Test xanh không chứng minh người dùng nhận giá trị.** Nó chỉ cung cấp bằng chứng về những điều đã được kiểm. Nếu test không bao phủ rủi ro chính, báo cáo “CI xanh” dễ tạo cảm giác an toàn giả.
+**Green tests do not prove users receive value.** They only supply evidence about what was tested. If tests miss major risks, “green CI” breeds false confidence.
 
-### 12.3. Đặc tả minh họa cho workshop
+### 12.3. Illustrative Workshop Specification
 
 ~~~gherkin
-Tính năng: Trạng thái đăng ký workshop
+Feature: Workshop registration status
 
-  Tình huống: Yêu cầu đang chờ chưa được giữ chỗ
-    Cho trước đăng ký có trạng thái PENDING
-    Khi học viên mở trang trạng thái
-    Thì hệ thống hiển thị "Đang chờ xác nhận"
-    Và giải thích rõ "Chưa được giữ chỗ"
+  Scenario: Pending request has no seat reserved
+    Given registration has status PENDING
+    When learner opens status page
+    Then system displays "Pending Confirmation"
+    And clearly explains "Seat not yet reserved"
 
-  Tình huống: API trạng thái bị timeout
-    Cho trước API lấy trạng thái không phản hồi
-    Khi giao diện hiển thị thông báo
-    Thì giao diện không tự suy đoán trạng thái CONFIRMED
+  Scenario: Status API times out
+    Given status lookup API fails to respond
+    When UI renders notification
+    Then UI does not assume status CONFIRMED
 
-  Tình huống: Không tiết lộ đăng ký của người khác
-    Cho trước một đăng ký thuộc học viên A
-    Khi học viên B truy cập đường dẫn của đăng ký A
-    Thì hệ thống không tiết lộ dữ liệu cá nhân của A
+  Scenario: Do not expose another user's registration
+    Given a registration belongs to learner A
+    When learner B accesses A's registration URL
+    Then system does not disclose A's personal data
 ~~~
 
-Đây là **ví dụ đặc tả**, không phải xác nhận hệ thống thực đã an toàn. Nhóm cần test transaction, concurrency, phân quyền, môi trường tích hợp và hành vi thực của người dùng khi phù hợp.
+This is an **illustrative specification**, not confirmation a real system is secure. Teams still need transaction, concurrency, authorization, integration environment, and real user behavior verification as appropriate.
 
-### 12.4. “Nhanh hơn” không được đổi bằng bỏ chất lượng
+### 12.4. “Faster” Cannot Be Bought by Dropping Quality
 
-Nếu sau Review khách hàng muốn sửa gấp, một phản ứng sai là giảm test, bypass review vùng rủi ro, đánh dấu Done trước integration hoặc release không có observability/rollback. Khi ấy “thích ứng nhanh” thực chất **chuyển chi phí sang người dùng và vận hành**. Mục tiêu là rút ngắn vòng học **trong guardrails về tính đúng, an toàn và khả năng phục hồi**.
+If a customer requests urgent fixes after Review, a wrong reaction is cutting tests, bypassing high-risk reviews, marking Done before integration, or releasing without observability/rollback. Then “fast adaptation” actually **shifts costs onto users and operations**. The goal is shortening learning loops **within correctness, safety, and recoverability guardrails**.
 
-## 13. Phản hồi đáng tin cần bối cảnh, mẫu số và câu hỏi quyết định
+## 13. Reliable Feedback Needs Context, Denominators, and Decision Questions
 
-### 13.1. Không phải feedback nào cũng giống nhau
+### 13.1. Not All Feedback Is Equal
 
-| Nguồn | Ví dụ | Giúp biết gì | Giới hạn |
+| Source | Example | What It Reveals | Limitations |
 | --- | --- | --- | --- |
-| **Quan sát tác vụ** | 8/12 học viên không biết PENDING nghĩa gì | Người dùng thực sự hiểu thế nào | Mẫu nhỏ và cách tuyển người |
-| **Phỏng vấn** | Học viên nghĩ nút “Gửi” xác nhận chỗ ngay | Cách suy nghĩ và nhu cầu | Lời nói có thể khác hành vi |
-| **Telemetry** | Nhiều người mở lại trang trạng thái | Mẫu hành vi ở quy mô rộng | Không tự suy nguyên nhân |
-| **Support** | Nhiều câu hỏi về xác nhận chỗ | Vấn đề xuất hiện trong vận hành | Chỉ phản ánh người liên hệ Support |
-| **Logs/incident** | Timeout khiến giao diện hiển thị sai | Lỗi kỹ thuật/độ tin cậy | Cần xét severity, traffic |
-| **Flow metrics** | Cycle time tăng, Review band dày | Gợi ý hàng chờ | Không kết luận ai gây chậm |
-| **Stakeholder** | Người tổ chức muốn SMS | Mục tiêu vận hành và kỳ vọng | Đề xuất chưa chắc giải đúng nhu cầu |
+| **Task observation** | 8/12 learners don’t understand PENDING | How users actually comprehend | Small samples and recruitment bias |
+| **Interviews** | Learners think “Submit” confirms a seat | Mental models and needs | Stated words can differ from behavior |
+| **Telemetry** | Many reopen the status page | Behavioral patterns at scale | Cannot infer causes directly |
+| **Support** | Frequent questions on seat confirmation | Issues surfacing in operations | Reflects only those who contact Support |
+| **Logs/incidents** | Timeouts cause wrong UI display | Technical/reliability flaws | Must weigh severity and traffic |
+| **Flow metrics** | Rising cycle time, thick Review band | Suggests queues | Does not pinpoint who slowed down |
+| **Stakeholders** | Organizers want SMS | Operational goals and expectations | Proposed solutions may miss root needs |
 
-### 13.2. Phân biệt quan sát, giả thuyết, đề xuất, quyết định
+### 13.2. Separating Observation, Hypothesis, Proposal, and Decision
 
-- **Quan sát:** “5 trong 10 học viên thử nghĩ PENDING có nghĩa được giữ chỗ.”
-- **Giả thuyết:** “Dòng chữ ‘Đăng ký thành công’ ở bước trước có thể tạo hiểu nhầm.”
-- **Đề xuất:** “Thêm câu ‘chưa được giữ chỗ’.”
-- **Quyết định:** “Thử hai cách hiển thị và kiểm tra tỷ lệ hiểu đúng; tuyệt đối không khẳng định CONFIRMED khi chưa có dữ liệu có thẩm quyền.”
-- **Hành động:** “PO cập nhật AC; Developers sửa/test; người nghiên cứu thu kết quả.”
+- **Observation:** “5 of 10 test learners thought PENDING meant seat reserved.”
+- **Hypothesis:** “The phrase ‘Registration submitted’ on the prior step may mislead.”
+- **Proposal:** “Add ‘seat not yet reserved.’”
+- **Decision:** “Test two displays and verify comprehension rate; never show CONFIRMED without authoritative data.”
+- **Action:** “PO updates AC; Developers fix/test; researcher gathers results.”
 
-Phản hồi của người dùng thường cho biết **vấn đề**, không nhất thiết cho biết **giải pháp tốt nhất**. “Tôi muốn SMS” có thể biểu thị nhu cầu được biết kết quả; email, trang trạng thái hoặc thông báo trong ứng dụng cũng cần được cân nhắc.
+User feedback usually indicates **the problem**, not necessarily **the best solution**. “I want SMS” may reflect needing certainty on results; email, status pages, or in-app notices should also be weighed.
 
-### 13.3. Số liệu không có định nghĩa dễ dẫn tới thích ứng sai
+### 13.3. Undefined Metrics Lead to Wrong Adaptations
 
-Nếu báo cáo “95% đăng ký thành công” nhưng:
-- Mẫu số chỉ gồm HTTP 200.
-- Những người bỏ dở trước khi gửi API bị loại.
-- PENDING bị đếm như CONFIRMED.
-- Retry tạo event trùng lặp.
-- Hai giai đoạn dùng định nghĩa thành công khác nhau.
+If a report claims “95% registration success” while:
+- Denominator includes only HTTP 200.
+- Drop-offs before sending the API call are excluded.
+- PENDING is counted alongside CONFIRMED.
+- Retries log duplicate events.
+- Two periods use different success definitions.
 
-thì metric có thể **không trả lời đúng nhu cầu sản phẩm**. Trước khi quyết định phải ghi định nghĩa, thời gian, nguồn, mẫu số, dữ liệu thiếu và độ tin cậy.
+then the metric may **fail to answer product needs**. Before deciding, document definition, timeframe, source, denominator, missing data, and reliability.
 
-### 13.4. Cần bảo vệ dữ liệu và sự đồng ý
+### 13.4. Protect Data and Consent
 
-Khi thu feedback người dùng, chỉ truy cập dữ liệu cần thiết, tuân thủ quy tắc đồng ý và lưu trữ của tổ chức. Đừng đưa email, số điện thoại, nội dung đăng ký nhạy cảm vào dashboard công khai để “minh bạch hơn”. Transparency trong Agile **không đồng nghĩa mọi người được xem mọi dữ liệu cá nhân**.
+When gathering user feedback, access only necessary data, obeying organizational consent and retention rules. Never dump emails, phone numbers, or sensitive registration details onto public dashboards for “more transparency.” Agile transparency **never means everyone can view all personal data**.
 
-## 14. Khi nào thích ứng, khi nào tiếp tục hoặc kiểm tra thêm?
+## 14. When to Adapt, Continue, or Test Further?
 
-### 14.1. Thích ứng không đồng nghĩa đổi hướng theo mọi lời bình
+### 14.1. Adapting Does Not Mean Changing Course on Every Remark
 
-Một nhóm có thể mắc lỗi đối nghịch: mọi stakeholder đưa ý kiến là backlog đổi, chưa hoàn tất thử nghiệm trước đã chạy sang việc khác. Điều đó không phải empiricism mà là **phản ứng tùy hứng**.
+A team can make the opposite mistake: every stakeholder remark alters the backlog, abandoning prior experiments mid-flight. That is not empiricism; it is **whimsical reaction**.
 
-Đặt bảy câu hỏi trước quyết định:
-1. **Mức ảnh hưởng:** có gây hại, mất giá trị lớn hay chỉ là sở thích?
-2. **Độ tin cậy:** dữ kiện có đủ phù hợp, cần kiểm chứng thêm?
-3. **Mức khẩn:** chờ tới vòng kiểm tra sau có rủi ro không thể chấp nhận?
-4. **Khả năng đảo ngược:** có thể thử nhỏ trên một cohort hoặc qua feature flag?
-5. **Cost of delay:** chờ thêm làm mất cơ hội gì?
-6. **Phụ thuộc và guardrails:** an toàn, dữ liệu, pháp lý, SLA, compatibility?
-7. **Cam kết đang có:** Sprint Goal, DoD, capacity và nghĩa vụ vận hành?
+Ask seven questions before deciding:
+1. **Impact:** does it cause harm, major value loss, or mere preference?
+2. **Confidence:** is evidence reliable enough, or does it need verification?
+3. **Urgency:** does waiting until the next inspection carry unacceptable risk?
+4. **Reversibility:** can we test small on a cohort or behind a feature flag?
+5. **Cost of delay:** what opportunity is lost by waiting?
+6. **Dependencies & guardrails:** safety, data, legal, SLA, compatibility?
+7. **Existing commitments:** Sprint Goal, DoD, capacity, operational duties?
 
-### 14.2. Bốn loại quyết định có trách nhiệm
+### 14.2. Four Responsible Decision Types
 
-| Quyết định | Khi hợp lý | Điều cần ghi |
+| Decision | When Appropriate | What to Record |
 | --- | --- | --- |
-| **Hành động ngay** | Sự cố sản xuất gây hại hoặc dữ liệu sai | Incident process, mitigation và kiểm chứng |
-| **Điều chỉnh** | Bằng chứng đủ rõ, giải pháp và rủi ro phù hợp | Backlog/AC/working agreement, owner |
-| **Thử thêm** | Chưa rõ nguyên nhân hoặc hai giải pháp có đánh đổi | Giả thuyết, thí nghiệm, metric, thời hạn |
-| **Giữ nguyên có lý do** | Chưa phù hợp Product Goal hoặc chứng cứ yếu | Lý do, điều kiện xem lại, thông báo |
+| **Act immediately** | Harmful production incident or corrupted data | Incident process, mitigation, and verification |
+| **Adjust** | Clear evidence, sound solution and risk profile | Backlog/AC/working agreement, owner |
+| **Test further** | Unclear cause or two options with trade-offs | Hypothesis, experiment, metrics, timebox |
+| **Hold with rationale** | Poor Product Goal fit or weak evidence | Rationale, revisit triggers, communication |
 
-**Không đổi** cũng có thể là kết quả kiểm tra nghiêm túc, khác với bỏ qua feedback. Điều quan trọng là **ra quyết định có lý do và theo dõi khi điều kiện đổi**.
+**Making no change** can also be a rigorous inspection result, distinct from ignoring feedback. What matters is **deciding with reasons and monitoring when conditions shift**.
 
-### 14.3. Decision log ngắn
+### 14.3. Short Decision Log
 
 ~~~text
 Feedback/PBI ID:
-Product Goal liên quan:
-Quan sát và nguồn:
-Giả định cần xác minh:
-Lựa chọn khả thi:
-Rủi ro/cost of delay:
-Quyết định: làm / thử / giữ / dừng
-Người có quyền quyết:
-Hành động và owner:
-Test/metric kiểm chứng:
-Guardrails, điều kiện đảo:
-Mốc xem lại và người cần biết:
+Related Product Goal:
+Observation and source:
+Assumptions to verify:
+Viable options:
+Risk/cost of delay:
+Decision: build / test / keep / stop
+Decision authority:
+Action and owner:
+Verification test/metric:
+Guardrails, rollback triggers:
+Review date and audience:
 ~~~
 
-Mẫu không bắt buộc cho mọi đổi chữ nhỏ; quyết định có rủi ro và phụ thuộc lớn cần hồ sơ tương xứng.
+Templates are unnecessary for minor copy edits; high-risk or cross-dependency decisions warrant proportional records.
 
-## 15. Ai biến phản hồi thành quyết định và hành động?
+## 15. Who Turns Feedback Into Decisions and Actions?
 
-### 15.1. Feedback ownership phải rõ
+### 15.1. Feedback Ownership Must Be Clear
 
-- **Product Owner:** tối đa hóa giá trị, quản lý Product Backlog và sự thích ứng về ưu tiên sản phẩm.
-- **Developers:** tạo Increment, bảo vệ chất lượng/DoD, tự điều chỉnh kế hoạch kỹ thuật và phối hợp.
-- **Scrum Master:** cải thiện tính hiệu quả Scrum, giúp tổ chức tháo trở ngại trong inspect/adapt.
-- **Stakeholders và người dùng:** cung cấp bối cảnh, quan sát, ràng buộc và phản hồi.
-- **Lãnh đạo/đơn vị liên quan:** ngân sách, quyền ngoài phạm vi team và kiểm soát bắt buộc.
+- **Product Owner:** maximizes value, manages the Product Backlog and product priority adaptations.
+- **Developers:** build Increments, protect quality/DoD, self-adapt technical and coordination plans.
+- **Scrum Master:** improves Scrum effectiveness, helps remove impediments to inspect/adapt.
+- **Stakeholders and users:** provide context, observations, constraints, and feedback.
+- **Leadership/related units:** budgets, cross-team authority, and mandatory controls.
 
-Trách nhiệm chung **không có nghĩa mọi người cùng có quyền chốt mọi thứ**. Thiếu decision owner có thể khiến feedback đi vòng quanh trong chat.
+Shared accountability **does not mean everyone approves everything**. Missing decision owners leave feedback bouncing around chat threads.
 
-### 15.2. Ví dụ phân trách nhiệm
+### 15.2. Sample Accountability Split
 
-| Feedback | Người chủ trì quyết định | Đầu ra kiểm chứng |
+| Feedback | Primary Decision Lead | Verifiable Output |
 | --- | --- | --- |
-| Học viên hiểu sai PENDING | Product Owner về ưu tiên và hành vi; Developers thực thi | PBI/AC, test và kết quả dùng thử |
-| CI đỏ sau thay đổi | Developers và người sở hữu pipeline | Test/rào chắn được sửa, build có chất lượng |
-| Review queue tăng | Developers và nhóm quản lý luồng | Chính sách WIP thử, age/cycle time xem lại |
-| Lỗi quyền dữ liệu | Incident lead và owners theo policy | Mitigation, security test, hậu kiểm |
-| Product Goal không phù hợp | Product Owner với stakeholders, lãnh đạo nếu vượt thẩm quyền | Backlog/mục tiêu được cập nhật |
-| Nhóm thường xuyên thiếu năng lực | Lãnh đạo có quyền phân bổ, cùng PO/Developers | Capacity và ưu tiên có trade-off rõ |
+| Learners misread PENDING | Product Owner on priority/behavior; Developers execute | PBI/AC, tests, and trial outcomes |
+| Red CI after change | Developers and pipeline owner | Tests/guards fixed, healthy build |
+| Growing Review queue | Developers and flow managers | WIP policy trial, age/cycle time review |
+| Data permission flaw | Incident lead and owners per policy | Mitigation, security tests, post-incident review |
+| Product Goal misaligned | Product Owner with stakeholders, leadership if beyond scope | Updated backlog/goal |
+| Chronic under-capacity | Leadership with allocation rights, plus PO/Developers | Capacity and priorities with explicit trade-offs |
 
-Bảng mang tính **minh họa**, không thay trách nhiệm pháp lý hay chính sách thực của tổ chức.
+This table is **illustrative**, not a substitute for real legal responsibilities or company policies.
 
-### 15.3. Đóng vòng với người cung cấp phản hồi
+### 15.3. Closing the Loop with Feedback Providers
 
-Quy trình đơn giản:
-1. **Acknowledged:** xác nhận đã nhận ý kiến.
-2. **Triage:** phân loại và hiểu bối cảnh.
-3. **Decision:** làm, thử, dừng hay không làm cùng lý do.
-4. **Execution:** PBI/test/chính sách được thay.
-5. **Verification:** kiểm chứng hiệu quả hoặc rủi ro mới.
-6. **Communication:** thông báo kết quả cho bên liên quan.
+A simple workflow:
+1. **Acknowledged:** confirm receipt of input.
+2. **Triage:** classify and understand context.
+3. **Decision:** build, test, stop, or decline with rationale.
+4. **Execution:** PBI/tests/policies updated.
+5. **Verification:** confirm effectiveness or new risks.
+6. **Communication:** share results with relevant parties.
 
-**Acknowledged không phải resolved.** Ticket không nên bị đóng chỉ vì đã sao chép nội dung sang backlog mà chưa có trách nhiệm xử lý tiếp.
+**Acknowledged is not resolved.** Tickets should not be closed merely because text was copied into a backlog without follow-through.
 
-## 16. Khi có nhiều nhóm hoặc nhiều tầng quyết định, feedback dễ thất lạc
+## 16. Across Multiple Teams or Layers, Feedback Easily Gets Lost
 
-### 16.1. Hoàn thành cục bộ không đồng nghĩa hoàn thành sản phẩm
+### 16.1. Local Completion Does Not Equal Product Completion
 
-Một feedback về trạng thái đăng ký có thể đi:
-- Support đưa vào backlog UX.
-- UX chờ API contract từ nhóm backend.
-- Backend chờ thay đổi dữ liệu.
-- QA phát hiện hợp đồng không đúng khi tích hợp cuối kỳ.
-- Mỗi team có Review riêng báo việc “đã hoàn thành”, nhưng chưa có Increment sử dụng được.
+Feedback on registration status can travel through:
+- Support logs it into UX’s backlog.
+- UX waits on backend’s API contract.
+- Backend waits on data changes.
+- QA catches contract mismatches during end-of-cycle integration.
+- Each team holds its own Review claiming “completed,” yet no usable Increment exists.
 
-Mọi team có thể đã họp đầy đủ, còn **vòng phản hồi cấp sản phẩm vẫn bị đứt qua các ranh giới**.
+Every team held every meeting, yet **the product-level feedback loop broke across boundaries**.
 
-### 16.2. Các câu hỏi cần trả lời ở cấp sản phẩm
+### 16.2. Product-Level Questions to Answer
 
-- Ranh giới sản phẩm là gì và Product Goal chung nào định hướng?
-- Ai chịu trách nhiệm về Product Backlog?
-- Definition of Done cho Increment tích hợp là gì?
-- Một feedback có owner end-to-end hay bị chia vào ba hàng chờ?
-- Có cơ hội kiểm tra Increment thực với stakeholder không?
-- Bao nhiêu thời gian chờ do hợp đồng/phê duyệt, không do triển khai?
-- Khi bất đồng liên nhóm, ai có quyền ra quyết định trước mốc quan trọng?
-- Quyết định và bằng chứng lưu ở nguồn nào?
+- What are the product boundaries and guiding Product Goal?
+- Who is accountable for the Product Backlog?
+- What is the Definition of Done for an integrated Increment?
+- Does feedback have an end-to-end owner, or split into three queues?
+- Are real Increments inspected with stakeholders?
+- How much delay stems from contracts/approvals vs. coding?
+- When teams disagree, who decides before key milestones?
+- Where are decisions and evidence stored as shared truth?
 
-Theo Scrum Guide 2020, khi nhiều Scrum Teams cùng làm **một sản phẩm**, họ chia sẻ **Product Goal, Product Backlog và Product Owner**, và cùng tuân thủ một Definition of Done. Các sản phẩm khác nhau cần xác định ranh giới khác nhau, không áp cơ học cho toàn công ty.
+Per the 2020 Scrum Guide, when multiple Scrum Teams work on **one product**, they share **one Product Goal, Product Backlog, and Product Owner**, and follow a single Definition of Done. Separate products require separate boundaries, not mechanical company-wide uniformity.
 
-### 16.3. Đừng thêm meeting khi vấn đề là ownership
+### 16.3. Do Not Add Meetings When the Problem Is Ownership
 
-Một phiên điều phối liên team có thể giúp giải quyết dependency, nhưng một “Scrum of Scrums” chỉ để các nhóm đọc lại status có thể thành nghi thức mới. **Scrum of Scrums không phải event bắt buộc trong Scrum Guide 2020.**
+A cross-team sync can help clear dependencies, yet a “Scrum of Scrums” where teams just read status becomes another hollow ritual. **Scrum of Scrums is not a mandatory event in the 2020 Scrum Guide.**
 
-Trước khi thêm cuộc họp:
-- Làm rõ Product Backlog và ownership.
-- Ghi feedback/decision trong nguồn sự thật chung.
-- Thử contract tests và CI.
-- Pairing ở vùng phụ thuộc khó.
-- Giảm WIP và ưu tiên hoàn tất.
-- Có đường escalation và mốc quyết.
-- Xem lại ranh giới nhóm nếu mọi story đều phải qua nhiều backlog.
+Before adding a meeting:
+- Clarify Product Backlog and ownership.
+- Record feedback/decisions in a shared source of truth.
+- Try contract tests and CI.
+- Pair across tricky dependency boundaries.
+- Lower WIP and prioritize finishing.
+- Set escalation paths and decision deadlines.
+- Revisit team boundaries if every story crosses three backlogs.
 
-### 16.4. An toàn tâm lý hỗ trợ sự minh bạch
+### 16.4. Psychological Safety Enables Transparency
 
-Nếu người nêu rủi ro bị trừng phạt, nhóm có thể:
-- Chỉ demo trường hợp thành công.
-- Giấu blocker hoặc lỗi.
-- Đóng ticket sớm để báo cáo.
-- Tránh thí nghiệm có thể không đạt.
-- Đẩy phản hồi tiêu cực vào chat riêng.
+If raising risks triggers punishment, teams may:
+- Demo only happy paths.
+- Hide blockers or defects.
+- Close tickets early for reports.
+- Avoid experiments that could fail.
+- Push negative feedback into private chats.
 
-Vẫn cần accountability, bảo vệ người dùng và đánh giá năng lực có bằng chứng, nhưng **không tạo văn hóa đổ lỗi cho việc nêu dữ kiện bất lợi**. Sự thật phải được chia sẻ thì nhóm mới inspect/adapt được.
+Accountability, user protection, and evidence-based evaluation remain essential, yet **never foster a blame culture for surfacing unfavorable facts**. Reality must be shared so teams can inspect and adapt.
 
-## 17. Tình huống xuyên suốt: ba Sprint đầy nghi thức nhưng người dùng vẫn hiểu sai
+## 17. End-to-End Scenario: Three Sprints of Full Ceremonies While Users Still Misunderstand
 
 ### 17.1. Product Goal
 
-Một team phát triển nền tảng đăng ký workshop có Product Goal:
+A workshop platform team’s Product Goal:
 
-> “Học viên đăng ký và biết trạng thái chính xác, không được xác nhận vượt số chỗ.”
+> “Learners register and know exact status, never overbooking seats.”
 
-User story trọng tâm: học viên phân biệt PENDING và CONFIRMED.
+Central user story: learners distinguish PENDING from CONFIRMED.
 
-Nhóm có Planning, Daily Scrum, Review, Retro, Kanban board và CI. Tuy nhiên, test chỉ kiểm API trả trạng thái, không kiểm người dùng có hiểu nhãn giao diện. Support liên tục nhận câu hỏi “Tôi đã có chỗ chưa?”.
+The team runs Planning, Daily Scrum, Review, Retro, a Kanban board, and CI. However, tests check only API status codes, not whether users grasp UI labels. Support keeps receiving “Do I have a seat?”
 
-### 17.2. Sprint 1 – nghi thức đã làm, vòng học đứt
+### 17.2. Sprint 1 – Ceremonies Held, Learning Loop Broken
 
-- **Planning:** chọn làm giao diện mới nhưng Sprint Goal chỉ là “hoàn thiện giao diện”, khó liên hệ outcome.
-- **Daily Scrum:** mọi người báo task, item chờ review không được hỗ trợ.
-- **Review:** trình diễn nhãn “Đang chờ xác nhận”; stakeholder nêu có thể hiểu nhầm; ý kiến được chép vào tài liệu.
-- **Retrospective:** ghi “cần giao tiếp tốt hơn” nhưng thiếu owner, deadline, dữ liệu.
-- **Kết quả:** code được merge nhưng test trải nghiệm chưa có, chưa thấy quyết định Product Backlog từ feedback.
+- **Planning:** picked new UI polish, yet Sprint Goal was “finish UI,” weakly linked to outcomes.
+- **Daily Scrum:** members reported tasks; items stuck in review got no help.
+- **Review:** demoed “Pending Confirmation”; stakeholder noted possible confusion; note stayed in a doc.
+- **Retrospective:** wrote “communicate better” without owner, deadline, or data.
+- **Result:** code merged without comprehension tests; zero Product Backlog changes from feedback.
 
-### 17.3. Sprint 2 – phản hồi lặp lại, kế hoạch vẫn nguyên
+### 17.3. Sprint 2 – Feedback Repeats, Plan Stays Frozen
 
-- Support có thêm ví dụ thực tế.
-- Product Backlog vẫn ưu tiên animation theo kế hoạch cũ, không có giải thích.
-- Các Developers hoàn tất task cục bộ, integration ở cuối.
-- Retrospective nhắc lại cùng lời khuyên.
-- Review không trình bày các điều chưa hiểu rõ hoặc dữ liệu mới.
+- Support supplies real examples.
+- Product Backlog still prioritizes animations per the old plan without explanation.
+- Developers close local tasks, integrating late.
+- Retrospective repeats the same advice.
+- Review avoids presenting open uncertainties or fresh data.
 
-Không nhất thiết phải thực hiện mọi lời phàn nàn, nhưng **không triage, không ghi quyết định và không giao ai kiểm chứng** là dấu hiệu vòng học đã bị bỏ qua.
+Not every complaint must be acted upon, yet **no triage, no recorded decision, and no verification assignment** proves the learning loop is broken.
 
-### 17.4. Đổi sang giả thuyết có thể kiểm chứng
+### 17.4. Switching to a Testable Hypothesis
 
-Product Owner, Developers và người hỗ trợ học viên thống nhất:
+Product Owner, Developers, and learner support align:
 
-> “Nếu hiển thị ‘Đang chờ xác nhận – chưa được giữ chỗ’ và giải thích khi nào có CONFIRMED, học viên sẽ hiểu đúng trạng thái hơn mà không tăng lỗi hiển thị/đăng ký.”
+> “If we display ‘Pending Confirmation – Seat not yet reserved’ and explain when CONFIRMED applies, comprehension will rise without increasing display or booking errors.”
 
-Nhóm:
-1. Đổi thứ tự backlog: tạm lùi animation để kiểm vấn đề nghiệp vụ quan trọng.
-2. Tạo vertical slice nhỏ với acceptance criteria và test về quyền/trạng thái.
-3. Triển khai thử trên môi trường/cohort phù hợp, tránh gây hại người dùng.
-4. Đo tỷ lệ người tham gia **trả lời đúng** “đã được giữ chỗ chưa?” sau tác vụ thật.
-5. Theo dõi lỗi dữ liệu, thông báo sai, quyền truy cập và performance.
-6. Chỉ định owner thu kết quả và thời điểm Product Owner quyết định tiếp.
+The team:
+1. Reorders the backlog: defers animations to test the core business risk.
+2. Builds a small vertical slice with acceptance criteria and permission/status tests.
+3. Deploys safely to an appropriate environment/cohort to avoid harming users.
+4. Measures the share of participants **answering accurately** “is your seat reserved?” after real tasks.
+5. Monitors data errors, wrong alerts, access permissions, and performance.
+6. Assigns an owner to gather results and a checkpoint for the Product Owner’s next decision.
 
-### 17.5. Sprint 3 – thay đổi đã xảy ra, có bằng chứng để kiểm lại
+### 17.5. Sprint 3 – Change Executed, Evidence Available to Re-Inspect
 
-Giả sử phép thử **minh họa** với hai mẫu người dùng:
+Suppose an **illustrative** trial tests two user samples:
 
-| Tín hiệu | Trước | Sau |
+| Signal | Before | After |
 | --- | ---: | ---: |
-| Số người thử | 30 | 30 |
-| Hiểu đúng PENDING | 20/30 | 24/30 |
-| Tỷ lệ hiểu đúng | 66,7% | 80,0% |
-| Trả lời sai | 10/30 | 6/30 |
-| Lỗi nghiêm trọng quan sát được trong phép thử | 0 | 0 |
+| Participants tested | 30 | 30 |
+| Understood PENDING correctly | 20/30 | 24/30 |
+| Comprehension rate | 66.7% | 80.0% |
+| Answered wrongly | 10/30 | 6/30 |
+| Severe defects observed in trial | 0 | 0 |
 
 ~~~text
-Trước = 20 / 30 = 66,7% (làm tròn)
-Sau   = 24 / 30 = 80,0%
+Before = 20 / 30 = 66.7% (rounded)
+After  = 24 / 30 = 80.0%
 
-Chênh lệch tuyệt đối = 80,0 − 66,7 ≈ 13,3 điểm phần trăm
-Mức tăng tương đối = (24/20) − 1 = 20%
+Absolute difference = 80.0 - 66.7 ≈ 13.3 percentage points
+Relative increase   = (24/20) - 1 = 20%
 ~~~
 
-**Không nói “tăng 13,3%” khi muốn nói 13,3 điểm phần trăm.** Và không khẳng định tính năng gây toàn bộ cải thiện: hai mẫu nhỏ có thể không tương đồng, cách hỏi thay đổi hoặc có biến gây nhiễu.
+**Do not say “increased 13.3%” when meaning 13.3 percentage points.** Nor claim the wording caused the whole gain: two small samples may differ, prompting may vary, or confounders may exist.
 
-Không quan sát thấy lỗi nghiêm trọng trong 30 lượt **không chứng minh không tồn tại lỗi**. Chất lượng dữ liệu, test tích hợp và monitoring tiếp tục là guardrails.
+Observing zero severe bugs in 30 tries **does not prove zero bugs exist**. Data quality, integration tests, and monitoring remain guardrails.
 
-### 17.6. Cần học tiếp điều gì?
+### 17.6. What Else Remains to Learn?
 
-- Vì sao 6/30 người vẫn hiểu nhầm?
-- Câu chữ, vị trí, thiết bị hay bước trước gây hiểu sai?
-- Người thử có giống học viên thực tế?
-- Support requests và lỗi thực có giảm không?
-- Có item cũ bị chặn vì thay đổi ưu tiên không?
-- Có hành vi nào khác xấu đi sau rollout?
-- Có cần mở rộng mẫu hoặc giữ feature flag để đổi tiếp?
+- Why did 6/30 still misunderstand?
+- Did wording, placement, device, or prior steps cause confusion?
+- Do trial participants resemble actual learners?
+- Did real support requests and errors drop?
+- Were older items stalled by reprioritization?
+- Did any other behavior worsen after rollout?
+- Should we expand samples or keep a feature flag to iterate?
 
-Nhóm có thể **giữ cải tiến có điều kiện và tiếp tục thu bằng chứng**, thay vì tuyên bố thành công hoàn toàn.
+The team can **keep the improvement conditionally and continue gathering evidence**, rather than declaring complete victory.
 
-### 17.7. Thay đổi của từng sự kiện
+### 17.7. How Each Event Changed
 
-| Nghi thức | Trước | Sau khi nối vòng học |
+| Ritual | Before | After Connecting the Learning Loop |
 | --- | --- | --- |
-| Planning | Chọn task theo roadmap cũ | Sprint Goal/PBI phản ánh giả thuyết cần kiểm |
-| Daily Scrum | Báo cáo cá nhân | Điều chỉnh phối hợp để item đạt Done |
-| Review | Demo/ghi ý kiến | Cùng kiểm Increment, chọn hành động backlog |
-| Retro | Lặp khẩu hiệu | Chọn thử nghiệm có owner và review point |
-| Backlog | Kho lưu mọi ý kiến | Quyết định giá trị, làm/thử/không làm có lý do |
-| CI/test | Kiểm API tồn tại | Kiểm quy tắc/timeout/quyền và AC cập nhật |
-| Kanban | Chuyển trạng thái để báo | Theo WIP, tuổi item và hàng chờ |
-| Người dùng | Chỉ đoán mức hiểu | Dùng thử, đo và điều chỉnh |
+| Planning | Pick tasks off old roadmap | Sprint Goal/PBIs reflect hypotheses to test |
+| Daily Scrum | Individual reporting | Coordinate work so items reach Done |
+| Review | Demo and take notes | Co-inspect Increment, drive backlog actions |
+| Retro | Repeat slogans | Pick experiments with owners and review points |
+| Backlog | Warehouse of every wish | Value decisions: build/test/decline with reasons |
+| CI/tests | Check API existence | Check rules/timeouts/permissions and updated AC |
+| Kanban | Flip statuses to report | Watch WIP, item age, and queues |
+| Users | Guess comprehension | Trial, measure, and adapt |
 
-**Bài học không phải “mỗi Sprint đều phải có metric tăng”.** Bằng chứng không như kỳ vọng vẫn có giá trị nếu giúp tránh đầu tư sai hoặc sửa rủi ro sớm.
+**The lesson is not “every Sprint must push metrics up.”** Disconfirming evidence is equally valuable if it prevents wasted spend or catches risk early.
 
-## 18. Thử nghiệm Retrospective về hàng chờ review: ví dụ đầy đủ
+## 18. Retrospective Experiment on Review Queues: Full Example
 
-### 18.1. Baseline minh họa
+### 18.1. Illustrative Baseline
 
-Một nhóm quan sát trong bốn tuần:
-- 14 item từng vào Review.
-- 6 trong 14 item đã hoàn tất Review với thời gian chờ **trên hai ngày làm việc**.
-- 5 item đã Started còn chưa Finished ở cuối kỳ.
-- Developers vẫn kéo việc mới khi Review đầy.
-- Chưa chắc nguyên nhân là thiếu reviewer, item quá lớn hay CI không ổn.
+A team observes four weeks:
+- 14 items entered Review.
+- 6 of 14 finished Review after waiting **over two working days**.
+- 5 Started items remained un-Finished at period end.
+- Developers kept pulling new work while Review was full.
+- Unclear whether the cause was reviewer scarcity, oversized items, or flaky CI.
 
-**6/14 là một tín hiệu**, không phải kết luận nguyên nhân.
+**6/14 is a signal**, not causal proof.
 
-### 18.2. Giả thuyết có thể thử
+### 18.2. Testable Hypothesis
 
-> “Nếu hạn chế kéo item mới khi Review đầy và tổ chức pairing ngắn cho PR khó, số item Review wait vượt hai ngày làm việc sẽ giảm, trong khi Definition of Done và lỗi sau release không xấu đi.”
+> “If we restrict pulling new items when Review is full and pair briefly on hard PRs, the share of items waiting over two working days in Review will drop, without worsening Definition of Done or post-release bugs.”
 
-| Thuộc tính | Minh họa |
+| Attribute | Illustration |
 | --- | --- |
-| **Can thiệp** | Xem item gần Done trước khi kéo thêm Doing; pairing cho PR khó |
-| **Owner** | Developers thống nhất người theo dõi chính sách |
-| **Primary signal** | Tỷ lệ item có Review wait vượt hai ngày làm việc |
+| **Intervention** | Check near-Done items before pulling Doing; pair on hard PRs |
+| **Owner** | Developers agree on policy tracker |
+| **Primary signal** | Share of items with Review wait > 2 working days |
 | **Secondary signals** | WIP, work item age, throughput, cycle time |
-| **Guardrails** | Test/DoD, lỗi quyền/dữ liệu, CI, giờ làm |
-| **Timebox** | Một Sprint để bắt đầu học, có thể thêm khi mẫu nhỏ |
-| **Review point** | Trong Sprint nếu bất lợi; Retrospective kế tiếp |
-| **Stop/change trigger** | Test bị bỏ, lỗi tăng, queue chỉ chuyển sang Verify |
+| **Guardrails** | Tests/DoD, permission/data bugs, CI, working hours |
+| **Timebox** | One Sprint to start learning; extend if sample is small |
+| **Review point** | Mid-Sprint if adverse; next Retrospective |
+| **Stop/change trigger** | Tests skipped, bugs rise, queue simply shifts to Verify |
 
-### 18.3. Kết quả giả định
+### 18.3. Hypothetical Result
 
-Giả sử trong kỳ thử có 15 item đã hoàn tất Review, 3 item chờ trên hai ngày làm việc:
+Suppose during the trial, 15 items finished Review, with 3 waiting over two working days:
 
 ~~~text
-Trước: 6/14 ≈ 42,9%
-Sau:   3/15 = 20,0%
-Chênh lệch = 20,0 − 42,9 ≈ −22,9 điểm phần trăm
+Before: 6/14 ≈ 42.9%
+After:  3/15 = 20.0%
+Difference = 20.0 - 42.9 ≈ -22.9 percentage points
 ~~~
 
-Cần kiểm thêm:
-- Có item còn đang ở Review và chưa có thời gian chờ cuối cùng không?
-- Item sau có nhỏ hơn hoặc ít phụ thuộc hơn không?
-- Review nhanh nhưng Verify chậm hơn?
-- CI có lỗi phát sinh chưa được ghi?
-- Thời gian chờ có bị chuyển về Ready trước Started?
+Check further:
+- Are items still sitting in Review without final wait times?
+- Were later items smaller or less coupled?
+- Did Review speed up while Verify slowed down?
+- Did unlogged CI bugs appear?
+- Was wait time pushed back into Ready before Started?
 
-Nếu các điều kiện đo không tương đồng, **không tuyên bố thử nghiệm chắc chắn làm giảm wait 22,9 điểm phần trăm**. Có thể giữ thử thêm, chỉnh policy hoặc dừng theo kết quả và guardrails.
+If conditions were non-comparable, **do not claim the trial certainly cut waits by 22.9 percentage points**. Keep testing, tune the policy, or stop based on outcomes and guardrails.
 
-### 18.4. Điểm khác giữa action thật và khẩu hiệu
+### 18.4. Difference Between Real Actions and Slogans
 
-Một action thực sự có:
-- Vấn đề và tín hiệu.
-- Giả thuyết.
-- Can thiệp được thực thi.
-- Owner và khoảng thử.
-- Cách đo tác động.
+A real action contains:
+- Problem and signal.
+- Hypothesis.
+- Executed intervention.
+- Owner and trial window.
+- Impact measurement.
 - Guardrails.
-- Quyết định tiếp theo từ bằng chứng.
+- Next evidence-based decision.
 
-Thiếu những thành phần ấy, câu “Tập trung review nhiều hơn” chỉ là **mong muốn** được ghi trong biên bản.
+Without those, “Focus more on reviews” is merely a **wish** written in meeting minutes.
 
-## 19. Đo vòng học mà không biến nó thành KPI nghi thức mới
+## 19. Measuring Learning Loops Without Turning Them Into New Ritual KPIs
 
-### 19.1. Hỏi điều gì cần biết trước khi chọn chỉ số
+### 19.1. Ask What You Need to Know Before Picking Metrics
 
-| Câu hỏi | Tín hiệu có thể dùng | Giới hạn cần nhớ |
+| Question | Possible Signal | Limit to Remember |
 | --- | --- | --- |
-| Phản hồi đến đủ sớm chưa? | Từ release/thử nghiệm đến tín hiệu hữu ích | Nhiều feedback không có nghĩa tốt hơn |
-| Nhóm đã quyết theo bằng chứng chưa? | Các quyết định quan trọng có nguồn, giả thuyết và owner | Đừng đếm decision logs để lấy điểm |
-| Action đã thay đổi điều gì? | Kết quả của can thiệp sau Retro | Đóng action không đồng nghĩa cải thiện |
-| Luồng công việc có bớt nghẽn? | WIP, throughput, cycle time, aging WIP | Không dùng để xếp hạng cá nhân |
-| Người dùng tốt hơn? | Hoàn tất tác vụ, hiểu đúng, lỗi nghiệp vụ, support | Cần mẫu số, bối cảnh, kiểm biến gây nhiễu |
-| Chất lượng được giữ? | CI reliability, defects, incident, recovery | Lỗi hiếm không thể chứng minh an toàn qua mẫu nhỏ |
-| Mọi người có thể nói thật? | Blocker được nêu sớm, feedback từ nhóm an toàn | Giữ kín thông tin nhạy cảm |
-| Đầu tư có thích ứng? | Quyết định tiếp tục, dừng hoặc đổi hướng có lý do | Không đổi ngân sách theo một tuần dữ liệu |
+| Does feedback arrive early enough? | Time from release/trial to useful signal | More feedback doesn’t mean better |
+| Does the team decide on evidence? | Key decisions carry sources, hypotheses, owners | Never count decision logs for points |
+| What did actions change? | Outcomes of post-Retro interventions | Closing actions does not equal improvement |
+| Is workflow unclogging? | WIP, throughput, cycle time, aging WIP | Never rank individuals |
+| Are users better off? | Task completion, comprehension, business errors, support | Needs denominators, context, confounders |
+| Is quality preserved? | CI reliability, defects, incidents, recovery | Rare bugs aren’t disproven by small samples |
+| Can people speak truth? | Blockers raised early, safe team feedback | Protect sensitive information |
+| Does investment adapt? | Reasoned continue, stop, or pivot calls | Don’t swing budgets on one week’s noise |
 
-### 19.2. Nhìn độ trễ của vòng phản hồi
+### 19.2. Watching Feedback Loop Latency
 
-Có thể ghi các mốc:
-1. **Signal:** lúc phản hồi hoặc sự kiện được ghi.
-2. **Understood:** lúc vấn đề, phạm vi và thông tin cần quyết đã rõ.
-3. **Decision:** lúc người có quyền chọn phương án.
-4. **Changed:** lúc Increment/chính sách được thay đổi.
-5. **Verified:** lúc có dữ liệu kiểm tra ảnh hưởng.
+Track milestones:
+1. **Signal:** when feedback or event is logged.
+2. **Understood:** when problem, scope, and needed facts become clear.
+3. **Decision:** when authorized person picks an option.
+4. **Changed:** when Increment/policy updates.
+5. **Verified:** when impact data arrives.
 
 ~~~text
 Signal -> Understood -> Decision -> Changed -> Verified
@@ -915,402 +915,402 @@ Signal -> Understood -> Decision -> Changed -> Verified
        +-- wait A ---+-- wait B --+-- wait C --+
 ~~~
 
-Không nhất thiết phải giảm tất cả khoảng chờ bằng mọi giá: quyết định bảo mật hoặc dữ liệu có thể cần kiểm soát kỹ. Nhưng nếu “Decision → Changed” đứng yên ba Sprint vì không có capacity, **tổ chức cần sửa cơ chế ưu tiên/thực thi**, không thêm một cuộc họp thu feedback.
+Not every wait must be eliminated at all costs: security or data choices may warrant careful checks. Yet if “Decision → Changed” stalls for three Sprints due to zero capacity, **the organization must fix prioritization/execution**, not add another feedback meeting.
 
-### 19.3. Tại sao “mỗi Retro đóng 10 action” là KPI tệ?
+### 19.3. Why “Close 10 Actions Every Retro” Is a Bad KPI
 
-Khi số action là mục tiêu:
-- Người ta chọn action dễ, không giải nút thắt chính.
-- Action khó bị tách thành nhiều task để đạt chỉ tiêu.
-- Các mối nguy governance bị tránh vì vượt quyền team.
-- Việc chưa làm bị xóa khỏi bảng.
-- Không ai xem outcome của action.
+When action count becomes a target:
+- People pick trivial actions leaving main bottlenecks untouched.
+- Hard actions get split into tiny tasks to meet quotas.
+- Governance risks get avoided as out-of-scope.
+- Unfinished work gets deleted from the board.
+- Nobody checks action outcomes.
 
-Một thí nghiệm có ý nghĩa được làm và học lại thường có giá trị hơn nhiều action trang trí. **Đo tác dụng, không chỉ số thao tác.**
+One meaningful experiment carried out and learned from beats ten decorative actions. **Measure effect, not motion.**
 
-### 19.4. Xử lý feedback mâu thuẫn
+### 19.4. Handling Conflicting Feedback
 
-Support muốn giảm cuộc gọi, Marketing muốn nhiều người đăng ký, Operations muốn ổn định capacity, còn học viên muốn biết chắc mình có chỗ. Không thể chỉ “lấy trung bình các ý kiến” để ra quyết định.
+Support wants fewer calls, Marketing wants more signups, Operations wants stable load, and learners want certainty on seats. You cannot just “average everyone’s opinions.”
 
-Hãy công bố Product Goal, các bất biến không được vi phạm, những đánh đổi, nguồn dữ liệu, người có quyền quyết, cách thử an toàn nếu còn bất định và mốc phải chốt nếu cost of delay tăng.
+Publish the Product Goal, inviolable invariants, trade-offs, data sources, decision owners, safe experiments under uncertainty, and decision deadlines when cost of delay climbs.
 
-## 20. Những sai lầm lặp lại và cách sửa
+## 20. Recurring Mistakes and Fixes
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why Dangerous | Fix |
 | --- | --- | --- |
-| Dùng attendance để đo Agile | Họp đủ nhưng chưa tạo giá trị | Xem evidence, quyết định và outcome |
-| Daily Scrum là báo cáo cho manager | Không inspect Sprint Goal | Developers điều chỉnh kế hoạch |
-| Planning chỉ chia task đã định | Bỏ khả năng điều chỉnh theo capacity | Why–What–How, Sprint Goal, DoD |
-| Review chỉ là demo slide | Không có kiểm chứng Increment và người dùng | Working session với stakeholder |
-| Review thành cổng release approval | Trộn mục đích feedback và governance | Tách kiểm soát bắt buộc khỏi inspect/adapt |
-| Retro chỉ ghi “giao tiếp tốt hơn” | Không thể hành động hay kiểm chứng | Giả thuyết, owner, mốc thử |
-| Retrospective tạo quá nhiều action | Capacity không đủ, việc dang dở | Chọn 1–2 thay đổi có ý nghĩa |
-| Không xem lại action kỳ trước | Không đóng vòng học | Kiểm trước/sau, giữ/chỉnh/dừng |
-| Product Backlog là kho ý kiến | Phản hồi không dẫn tới quyết định | Triage, priority, rationale |
-| Thay mọi thứ theo feedback mới | Rework, mất tập trung | Đánh giá mức ảnh hưởng và độ tin cậy |
-| Im lặng bị xem là đồng ý | Quyết định có thể chưa được xác nhận | Decision rights rõ |
-| Coi mọi mong muốn là giải pháp | Xây sai nhu cầu | Tìm mục tiêu người dùng và kiểm giả thuyết |
-| Gọi merge là Done | Increment thiếu integration/DoD | Chất lượng chung, kiểm chứng sản phẩm |
-| CI xanh nghĩa người dùng hài lòng | Test không bao phủ outcome | Product feedback song song kỹ thuật |
-| Chỉ test cuối Sprint | Phản hồi quá muộn | CI, TDD, contract tests sớm |
-| Bỏ test để giao nhanh | Dời rủi ro sang production | Guardrails và small releases |
-| Velocity tăng = giá trị tăng | Metrics dễ bị méo | Outcome, quality và flow |
-| Chỉ xem item Done | Bỏ việc rất già đang kẹt | Aging WIP và cycle time |
-| Đổi nhãn blocked để giảm WIP | Che nghẽn | Định nghĩa started/finished trung thực |
-| Percentile như deadline chắc chắn | Dự báo sai, đổ lỗi | SLE có tỷ lệ và giới hạn |
-| Mỗi team báo Done riêng | Không có Increment cấp sản phẩm | Product ownership/DoD phù hợp |
-| Thêm họp khi thiếu quyền quyết | Tăng chi phí, feedback vẫn đứng | Decision owner và escalation |
-| Khẳng định nhân quả từ hai mẫu nhỏ | Suy luận thiếu cơ sở | Nêu bối cảnh và biến gây nhiễu |
-| Không phân biệt % và điểm phần trăm | Báo sai mức thay đổi | Tính đúng và ghi đơn vị |
-| Ép experiment nào cũng thành công | Giấu bằng chứng bất lợi | Ghi nhận việc học có trách nhiệm |
-| Phạt người nêu blocker | Transparency mất | Chống đổ lỗi, cải tiến hệ thống |
-| Chờ Retro mới sửa lỗi nghiêm trọng | Kéo dài nguy cơ | Incident response ngay |
-| Thưởng theo số action đóng | Khuyến khích nghi thức rỗng mới | Đo tác dụng thực của action |
-| Tự chủ nhưng thiếu thẩm quyền | Feedback không thành thay đổi | Quyền quyết và nguồn lực rõ |
-| Agile đồng nghĩa không cần kế hoạch | Không quản lý rủi ro và capacity | Forecast thích ứng, guardrails |
+| Measuring Agile by attendance | Meetings full, value absent | Inspect evidence, decisions, outcomes |
+| Daily Scrum as manager report | Sprint Goal uninspected | Developers adapt the plan |
+| Planning assigns fixed tasks | Loses capacity adaptability | Why–What–How, Sprint Goal, DoD |
+| Review is slide-only demo | No Increment/user check | Stakeholder working session |
+| Review as release gate | Mixes feedback and governance | Separate mandatory controls from inspect/adapt |
+| Retro writes “better communication” | Untestable, unactionable | Hypothesis, owner, trial window |
+| Retro produces too many actions | Capacity overloaded, work abandoned | Pick 1–2 meaningful changes |
+| Never revisiting past actions | Learning loop stays open | Check before/after, keep/tune/stop |
+| Product Backlog as wish dump | Feedback yields no decisions | Triage, ordering, rationale |
+| Swinging everything on latest feedback | Rework, lost focus | Weigh impact and reliability |
+| Silence taken as agreement | Unconfirmed decisions | Clear decision rights |
+| Treating every wish as a solution | Building wrong thing | Find user need and test hypotheses |
+| Calling merge Done | Missing integration/DoD | Shared quality, product verification |
+| Green CI means happy users | Tests miss outcomes | Product feedback alongside engineering |
+| Testing only at Sprint end | Feedback arrives too late | Early CI, TDD, contract tests |
+| Skipping tests to ship fast | Shifts risk to production | Guardrails and small releases |
+| Velocity up = value up | Metrics easily distorted | Outcomes, quality, and flow |
+| Watching Done items only | Old stuck items vanish | Aging WIP and cycle time |
+| Relabeling blocked to lower WIP | Hides bottlenecks | Honest started/finished rules |
+| Treating percentiles as hard deadlines | Bad forecasts, blame | SLE with probabilities and limits |
+| Teams report local Done separately | No product Increment | Shared product ownership/DoD |
+| Adding meetings when lacking authority | Higher cost, stalled feedback | Decision owners and escalation |
+| Claiming causality from small samples | Baseless inference | State context and confounders |
+| Confusing % and percentage points | Misstates magnitude | Compute accurately with units |
+| Requiring every experiment to succeed | Hides adverse evidence | Reward responsible learning |
+| Punishing blocker reporters | Transparency dies | Blameless system improvement |
+| Waiting for Retro to fix critical bugs | Prolonged harm | Immediate incident response |
+| Rewarding closed action count | Encourages empty rituals | Measure real action impact |
+| Autonomy without authority | Feedback never changes plans | Clear authority and capacity |
+| Agile equals no planning | Fails to manage risk/capacity | Adaptive forecasts, guardrails |
 
-## 21. Bài thực hành có đáp án định hướng
+## 21. Guided Practice Exercises
 
-### 21.1. Bài A – Tìm nơi vòng phản hồi bị đứt (10 phút)
+### 21.1. Exercise A – Locate the Breakpoint (10 min)
 
-Một nhóm:
-- Planning đủ lịch, có Sprint Goal.
-- Sprint Review ghi ba ý kiến quan trọng về sai trạng thái.
-- Ý kiến lưu trong slide, không thành PBI hoặc quyết định.
-- Sprint sau vẫn theo kế hoạch cũ.
-- Retrospective ghi “cần xử lý feedback tốt hơn”.
+A team:
+- Holds scheduled Planning with a Sprint Goal.
+- Logs three critical status-confusion notes at Sprint Review.
+- Keeps notes in slides, never converting them into PBIs or decisions.
+- Next Sprint keeps the old plan.
+- Retrospective notes “handle feedback better.”
 
-Hãy chỉ ra điểm đứt, người cần quyết, dữ liệu cần kiểm và một action cụ thể.
+Identify the breakpoint, decision owner, data to inspect, and one concrete action.
 
-**Đáp án định hướng:** điểm đứt ở **triage/decision → backlog/action**. Product Owner cần cân nhắc giá trị và thứ tự; Developers giúp xác minh tính đúng và triển khai. Action nên chỉ rõ loại feedback, PBI/owner và ngày xem lại, không chỉ viết khẩu hiệu.
+**Suggested answer:** Breakpoint sits at **triage/decision → backlog/action**. Product Owner weighs value and ordering; Developers verify correctness and implement. Action should specify feedback type, PBI/owner, and review date instead of a slogan.
 
-### 21.2. Bài B – Daily Scrum hướng vào Sprint Goal (10 phút)
+### 21.2. Exercise B – Goal-Focused Daily Scrum (10 min)
 
-Story A đang ở Review thiếu reviewer, B ở Verify có CI đỏ, C ở Ready. Sprint Goal yêu cầu giao luồng trạng thái đúng.
+Story A waits in Review lacking reviewers, B sits in Verify with red CI, C sits in Ready. Sprint Goal requires accurate status flow.
 
-Viết ba quyết định Developers có thể đưa ra và một huddle kỹ thuật phù hợp **sau Daily Scrum**.
+Write three decisions Developers can make and an appropriate technical huddle **after Daily Scrum**.
 
-**Đáp án:** hỗ trợ review A, gỡ CI cho B, chưa kéo C khi bottleneck còn đầy; sắp huddle với người liên quan để debug pipeline và cập nhật bảng. Mục tiêu là điều chỉnh kế hoạch, không phải hoàn thành vòng báo cáo cá nhân.
+**Answer:** help review A, fix CI on B, hold pulling C while bottleneck is full; set a targeted huddle to debug pipeline and update board. Purpose is plan adaptation, not finishing individual recitations.
 
-### 21.3. Bài C – Sprint Review có phản hồi (15 phút)
+### 21.3. Exercise C – Sprint Review Feedback (15 min)
 
-Stakeholder nói “demo ổn”, nhưng 4/10 học viên thử hiểu sai PENDING. Viết:
-1. Hai câu hỏi tìm hiểu cách hiểu của người dùng.
-2. Sự kiện quan sát và giả thuyết khác nhau thế nào.
-3. Hai cách kiểm chứng thay đổi.
-4. Ai cân nhắc thứ tự Product Backlog.
-5. Guardrails về quyền và nghiệp vụ.
+Stakeholder says “demo looks fine,” yet 4/10 test learners misread PENDING. Write:
+1. Two questions probing user understanding.
+2. How observations differ from hypotheses.
+3. Two ways to test a change.
+4. Who considers Product Backlog order.
+5. Guardrails on permissions and business rules.
 
-**Gợi ý:** không tự triển khai giải pháp đầu tiên người góp ý nêu. Đánh giá ngữ cảnh người dùng, thử giải thích/trình bày, giữ quy tắc CONFIRMED có thẩm quyền và không lộ dữ liệu.
+**Hint:** Do not blindly build the first suggested fix. Assess user context, test wording/layout, uphold authoritative CONFIRMED rules and privacy.
 
-### 21.4. Bài D – Viết Retrospective action (15 phút)
+### 21.4. Exercise D – Writing a Retrospective Action (15 min)
 
-Viết lại “Review chậm nên phải giao tiếp tốt hơn” thành:
-- Tín hiệu và mẫu số.
-- Giả thuyết nguyên nhân.
-- Can thiệp nhỏ.
+Rewrite “Reviews are slow so communicate better” with:
+- Signal and denominator.
+- Causal hypothesis.
+- Small intervention.
 - Owner/timebox.
-- Metric và guardrails.
-- Điều kiện dừng hoặc điều chỉnh.
+- Metrics and guardrails.
+- Stop or adjust triggers.
 
-**Gợi ý:** thử WIP policy hoặc pairing, xem review queue age, item age, throughput và defects. Không yêu cầu reviewer trực chat 24/7.
+**Hint:** trial WIP policy or pairing; track review queue age, item age, throughput, defects. Do not demand 24/7 reviewer chat availability.
 
-### 21.5. Bài E – Tính tỷ lệ và diễn giải cẩn trọng (10 phút)
+### 21.5. Exercise E – Careful Rate Calculation and Interpretation (10 min)
 
-Phép thử giả định: 20/30 người hiểu đúng trước, 24/30 sau.
+Hypothetical trial: 20/30 understood correctly before, 24/30 after.
 
-1. Tỷ lệ trước/sau?
-2. Chênh lệch điểm phần trăm?
-3. Mức tăng tương đối so với trước?
-4. Có thể kết luận nhãn mới gây cải thiện không?
-5. Nêu biến gây nhiễu.
+1. Before/after rates?
+2. Percentage-point change?
+3. Relative increase over before?
+4. Can you conclude the new label caused the gain?
+5. Name confounders.
 
-**Đáp án:** **66,7% → 80,0%**, khoảng **+13,3 điểm phần trăm**; tăng tương đối **(24/20−1)×100% = 20%**. Không chứng minh nhân quả khi mẫu nhỏ, chưa kiểm nhóm người, cách hỏi, thiết bị, thời điểm.
+**Answer:** **66.7% → 80.0%**, **+13.3 percentage points**; relative gain **(24/20−1)×100% = 20%**. Causality unproven with small sample without checking user mix, prompting, devices, and timing.
 
-### 21.6. Bài F – Đọc Kanban và work item age (15 phút)
+### 21.6. Exercise F – Reading Kanban and Work Item Age (15 min)
 
-Cuối ngày: Started cộng dồn = 40; Finished cộng dồn = 25; Doing = 4, Review = 8, Verify = 3. Năm item còn mở có age cao.
+End of day: cumulative Started = 40; cumulative Finished = 25; Doing = 4, Review = 8, Verify = 3. Five open items show high age.
 
-1. Tính WIP hai cách.
-2. Dải nào dày nhất?
-3. Có thể kết luận reviewer gây chậm không?
-4. Nêu dữ liệu cần thêm.
-5. Thử chính sách cải tiến nào?
+1. Compute WIP two ways.
+2. Which band is widest?
+3. Can you conclude reviewers cause delays?
+4. What extra data is needed?
+5. Which policy change would you trial?
 
-**Đáp án:** WIP = **40−25 = 15** = **4+8+3**. Review có 8 item tại snapshot; chưa chứng minh nguyên nhân. Kiểm queue age, item history, blocked reasons, CI, size; thử hỗ trợ review trước khi kéo mới.
+**Answer:** WIP = **40−25 = 15** = **4+8+3**. Review holds 8 items at snapshot; cause unproven. Check queue age, item history, blocked reasons, CI, sizes; trial helping review before pulling new work.
 
-### 21.7. Bài G – CI xanh nhưng giá trị chưa có (15 phút)
+### 21.7. Exercise G – Green CI Without Value (15 min)
 
-CI và API tests đều xanh; học viên vẫn hiểu nhầm trạng thái, một số request timeout.
+CI and API tests are green; learners still misread status and some requests time out.
 
-Hãy:
-- Nêu giới hạn của CI.
-- Viết một AC về PENDING.
-- Viết một test về timeout.
-- Chọn phương thức phản hồi người dùng.
-- Nêu cách liên kết product feedback vào regression tests.
+Tasks:
+- State CI’s limits.
+- Write an AC for PENDING.
+- Write a timeout test.
+- Choose a user feedback method.
+- Explain how product feedback feeds regression tests.
 
-**Gợi ý:** test chỉ bảo vệ những quy tắc đã được mô tả; thêm tình huống không xác nhận giả, bảo mật và quan sát người dùng thực.
+**Hint:** tests only guard specified rules; add checks preventing false confirmation, security tests, and real user observation.
 
-### 21.8. Bài H – Phân loại feedback và trách nhiệm (15 phút)
+### 21.8. Exercise H – Feedback Triage and Ownership (15 min)
 
-Có bốn tín hiệu:
-1. “Chúng tôi muốn SMS.”
-2. “PENDING hiển thị như đã được giữ chỗ.”
-3. “Pipeline đỏ với mọi PR.”
-4. “Ba story chờ review quá hai ngày.”
+Four signals arrive:
+1. “We want SMS.”
+2. “PENDING displays like seat reserved.”
+3. “Pipeline fails on every PR.”
+4. “Three stories waited in review >2 days.”
 
-Chọn product/technical/flow feedback, cách kiểm chứng, owner, mức khẩn và guardrail.
+Assign product/technical/flow category, verification, owner, urgency, and guardrails.
 
-**Gợi ý:** lời đề xuất SMS không tự quyết giải pháp; vấn đề trạng thái sai có thể cần bảo vệ người dùng ngay; CI đỏ cần gỡ chặn; Review dày cần điều tra workflow.
+**Hint:** SMS request doesn’t dictate solution; wrong status may need immediate user protection; red CI needs unblocking; thick Review needs workflow inquiry.
 
-### 21.9. Bài I – Dọn Product Backlog theo feedback (20 phút)
+### 21.9. Exercise I – Cleaning a Feedback-Driven Product Backlog (20 min)
 
-Có 60 mục gồm 12 bug đã xác minh, 8 mục trùng, 20 ý kiến thiếu bối cảnh, 10 yêu cầu không phù hợp Product Goal, 10 giả thuyết có khả năng thử.
+60 items: 12 verified bugs, 8 duplicates, 20 contextless comments, 10 out-of-goal wishes, 10 testable hypotheses.
 
-Thiết kế quy trình:
-- Phân loại mức độ nghiêm trọng và đường incident.
-- Gộp trùng mà vẫn lưu nguồn.
-- Tìm dữ liệu cho ý kiến thiếu bối cảnh.
-- Từ chối có lý do.
-- Chọn thí nghiệm nhỏ và mốc kiểm chứng.
-- Phản hồi cho bên gửi ý kiến.
+Design a workflow:
+- Triage severity and incident path.
+- Merge duplicates while retaining sources.
+- Gather context on vague notes.
+- Decline with rationale.
+- Select small experiments and checkpoints.
+- Notify contributors.
 
-Không tự động đưa cả 60 item vào Sprint kế tiếp.
+Do not dump all 60 items into the next Sprint.
 
-### 21.10. Bài J – Thiết kế vòng học hai Sprint (25 phút)
+### 21.10. Exercise J – Designing a Two-Sprint Learning Loop (25 min)
 
-Chọn một vấn đề: story không đạt DoD, Review band dày, người dùng không có mặt trong Review hoặc action Retro lặp qua ba Sprint.
+Pick one issue: stories missing DoD, thick Review band, absent users at Review, or Retro actions repeating three Sprints.
 
-Hãy lập:
-1. Mục tiêu và baseline.
-2. Một giả thuyết.
-3. Một thay đổi nhỏ có owner.
-4. Feedback về sản phẩm, kỹ thuật và flow.
+Draft:
+1. Goal and baseline.
+2. One hypothesis.
+3. One small change with owner.
+4. Product, technical, and flow feedback.
 5. Guardrails.
-6. Điều kiện giữ/chỉnh/dừng.
-7. Biến gây nhiễu và cách báo kết quả.
+6. Keep/adjust/stop triggers.
+7. Confounders and reporting.
 
-**Đáp án định hướng:** có **thay đổi thực và đo lại**, không chỉ định lịch họp mới.
+**Guidance:** include **real changes and re-measurement**, not just another recurring meeting.
 
-### 21.11. Bài K – Phản biện dashboard “Agile 100%” (20 phút)
+### 21.11. Exercise K – Critiquing a “100% Agile” Dashboard (20 min)
 
-Dashboard ghi:
-- 100% Scrum events tổ chức.
-- 98% người tham dự.
-- 120 story points hoàn tất.
-- 25 Retrospective actions “đã đóng”.
+Dashboard shows:
+- 100% Scrum events held.
+- 98% attendance.
+- 120 story points finished.
+- 25 Retrospective actions “closed.”
 
-Nhưng chưa có dữ liệu người dùng, sáu item rất già chưa Done, CI thiếu integration tests, lỗi production tăng.
+Yet zero user data exists, six aging items remain un-Done, CI lacks integration tests, and production defects rise.
 
-Viết nhận xét công bằng:
-- Vì sao số liệu nghi thức chưa đủ?
-- Những metric cần xem thêm?
-- Ai có quyền thay backlog hoặc WIP?
-- Hai hành động nên ưu tiên trước?
+Write a fair critique:
+- Why ceremony numbers are insufficient?
+- Which metrics to add?
+- Who holds authority over backlog or WIP?
+- Two top actions to prioritize?
 
-**Gợi ý:** không đổ lỗi vì họp đủ; chỉ rõ thiếu evidence → decision → action → verification.
+**Hint:** avoid blaming attendance; highlight missing evidence → decision → action → verification.
 
-### 21.12. Bài L – Báo tin không như kỳ vọng cho stakeholder (15 phút)
+### 21.12. Exercise L – Communicating Disconfirming News to Stakeholders (15 min)
 
-Nhóm giao Increment đạt DoD nhưng giả thuyết sản phẩm bị dữ liệu người dùng bác bỏ. Lãnh đạo muốn báo “thành công” vì tất cả task đã đóng.
+The team shipped a DoD-compliant Increment, yet user data disproved the product hypothesis. Leadership wants to report “success” because all tasks closed.
 
-Viết một thông điệp nêu:
-- Increment và chất lượng đã đạt.
-- Bằng chứng người dùng.
-- Điều đã học.
-- Quyết định Product Backlog.
-- Rủi ro và kế hoạch kiểm chứng tiếp.
-- Giá trị của việc phát hiện giả thuyết sai sớm.
+Write an update covering:
+- Increment and quality achieved.
+- User evidence.
+- What was learned.
+- Product Backlog decision.
+- Risks and next validation plan.
+- Value of catching a false hypothesis early.
 
-### 21.13. Thang tự đánh giá
+### 21.13. Self-Assessment Rubric
 
-| Năng lực | Chưa đạt | Đạt | Vững |
+| Capability | Not Yet | Competent | Strong |
 | --- | --- | --- | --- |
-| **Nhận diện nghi thức rỗng** | Chỉ đếm họp | Hiểu mục đích mỗi Scrum event | Chỉ ra chính xác chỗ feedback bị đứt |
-| **Thu phản hồi** | Chỉ hỏi ý kiến chung | Có bằng chứng, ngữ cảnh | Kết hợp user, technical và flow feedback |
-| **Quyết định** | Ghi nhận rồi để đó | Có owner, lý do, mốc | Biết khi nào thử/giữ/đổi/dừng |
-| **Thực thi cải tiến** | Action chung chung | Can thiệp nhỏ và đo lại | Kiểm guardrails, tác dụng phụ |
-| **Đọc dữ liệu** | Chỉ nhìn velocity/attendance | Outcome, WIP, age, chất lượng | Hiểu mẫu, chênh lệch điểm %, confounders |
-| **Cộng tác** | Đổ lỗi cá nhân | Quan tâm hệ thống | Bảo vệ transparency và accountability |
-| **Empiricism** | Chỉ làm đúng lịch | Kiểm tra và điều chỉnh | Có vòng học bền vững qua nhiều Sprint |
+| **Spotting empty rituals** | Counts meetings | Knows each Scrum event’s purpose | Pinpoints exact feedback breaks |
+| **Gathering feedback** | Asks general opinions | Uses evidence and context | Combines user, technical, and flow signals |
+| **Decisions** | Logs and forgets | Assigns owner, rationale, date | Knows when to test/keep/change/stop |
+| **Executing improvements** | Vague actions | Small intervention and re-measure | Checks guardrails and side effects |
+| **Reading data** | Watches velocity/attendance | Watches outcome, WIP, age, quality | Understands samples, % points, confounders |
+| **Collaboration** | Blames individuals | Focuses on systems | Protects transparency and accountability |
+| **Empiricism** | Follows calendar | Inspects and adjusts | Runs sustainable multi-Sprint learning loops |
 
-## 22. Biểu mẫu có thể dùng ngay
+## 22. Ready-to-Use Templates
 
-### 22.1. Phiếu tìm điểm đứt vòng phản hồi
+### 22.1. Feedback Breakpoint Finder Sheet
 
 ~~~text
-Sản phẩm / Product Goal:
-Hạng mục / Increment:
-Giả thuyết và tiêu chí thành công:
-Quan sát, nguồn, mẫu và thời điểm:
-Phản hồi thuộc product / technical / flow:
-Điểm đứt: thu thập / diễn giải / quyết định / thực hiện / đo lại
-Điều đã biết và giả định:
+Product / Product Goal:
+Item / Increment:
+Hypothesis and success criteria:
+Observation, source, sample, and time:
+Feedback domain: product / technical / flow:
+Breakpoint: gather / interpret / decide / execute / re-measure
+Known facts and assumptions:
 Decision owner:
-Hành động, owner, deadline:
+Action, owner, deadline:
 Guardrails:
-Mốc kiểm chứng:
-Cách đóng vòng với bên góp ý:
+Verification milestone:
+How to close the loop with contributors:
 ~~~
 
-### 22.2. Phiếu Sprint Review hướng vào thích ứng
+### 22.2. Adaptation-Focused Sprint Review Sheet
 
 ~~~text
 Product Goal:
-Increment thật sự Done:
-Những thứ chưa Done và rủi ro:
-Bối cảnh hoặc nhu cầu thay đổi:
-Feedback người dùng/stakeholder:
-Bằng chứng và điều chưa biết:
-Các phương án:
-Quyết định Product Owner:
-PBI thêm/chỉnh/đổi thứ tự/dừng:
-Ý kiến chưa làm và lý do:
-Người kiểm chứng, mốc:
-Nơi thông báo kết quả:
+Truly Done Increment:
+Not-Done items and risks:
+Changed context or needs:
+User/stakeholder feedback:
+Evidence and unknowns:
+Options:
+Product Owner decision:
+PBIs added/edited/reordered/stopped:
+Declined ideas and rationale:
+Verifier, milestone:
+Where results are shared:
 ~~~
 
-### 22.3. Phiếu Retrospective action
+### 22.3. Retrospective Action Sheet
 
 ~~~text
-Vấn đề hệ thống:
-Baseline và định nghĩa metric:
-Giả thuyết nguyên nhân:
-Can thiệp nhỏ:
-Owner và người hỗ trợ:
-Thời hạn thử:
+Systemic problem:
+Baseline and metric definition:
+Causal hypothesis:
+Small intervention:
+Owner and supporters:
+Trial window:
 Primary metric:
 Secondary metrics:
 Quality/user/people guardrails:
-Biến gây nhiễu:
-Điều kiện dừng/chỉnh:
-Mốc xem lại:
-Kết quả thực và giới hạn:
-Quyết định giữ/chỉnh/dừng:
+Confounding factors:
+Stop/adjust triggers:
+Review date:
+Actual results and limits:
+Decision (keep/adjust/stop):
 ~~~
 
-### 22.4. Phiếu phản hồi người dùng
+### 22.4. User Feedback Sheet
 
 ~~~text
-Bối cảnh tác vụ và nhóm người dùng:
-Họ muốn làm gì:
-Hành vi quan sát được:
-Phản hồi đã được phép ghi:
-Nhu cầu, không chỉ giải pháp đề xuất:
-Nguồn dữ liệu bổ sung:
-Mức ảnh hưởng/rủi ro:
-Giả thuyết nhóm:
-Cách thử an toàn:
+Task context and user group:
+What they wanted to accomplish:
+Observed behavior:
+Authorized recorded feedback:
+Underlying need, not just proposed solution:
+Supporting data sources:
+Impact/risk level:
+Team hypothesis:
+Safe way to test:
 Decision owner:
-Kết quả và thông báo:
-Nguyên tắc bảo vệ dữ liệu:
+Outcome and communication:
+Data protection rules:
 ~~~
 
-### 22.5. Decision log ngắn
+### 22.5. Short Decision Log
 
 ~~~text
 Decision ID:
-Feedback/PBI liên quan:
-Mục tiêu:
-Sự kiện đã biết:
-Giả định:
-Phương án:
-Đánh đổi/rủi ro:
-Người quyết:
-Lý do:
+Related Feedback/PBI:
+Goal:
+Known facts:
+Assumptions:
+Options:
+Trade-offs/risks:
+Decision-maker:
+Rationale:
 Action/owner/deadline:
-Metric hoặc test kiểm chứng:
+Verification metric or test:
 Review trigger:
-Bên cần thông báo:
+Who needs notification:
 ~~~
 
-### 22.6. Dashboard kiểm tra vòng học
+### 22.6. Learning-Loop Inspection Dashboard
 
 ~~~text
-Khoảng dữ liệu, định nghĩa item và mục tiêu:
-Increment Done:
-Outcome từ người dùng:
-Các feedback quan trọng và nguồn:
-Quyết định đã thay do phản hồi:
-Retrospective actions đã làm và kết quả:
+Data window, item definition, and goal:
+Done Increments:
+User outcomes:
+Key feedback and sources:
+Decisions changed due to feedback:
+Retrospective actions executed and outcomes:
 WIP, throughput, cycle time distribution:
-Work item age và blocked reasons:
-CI/test, defects và incidents:
-Những dữ liệu thiếu hoặc thay đổi trong kỳ:
-Điều chưa thể kết luận:
-Lựa chọn tiếp: giữ / thử / đổi / dừng
-Owner và ngày xem lại:
+Work item age and blocked reasons:
+CI/tests, defects, and incidents:
+Missing data or definition changes in window:
+What cannot yet be concluded:
+Next choice: keep / test / change / stop
+Owner and review date:
 ~~~
 
-**Biểu mẫu không phải nghi thức mới bắt buộc.** Chỉ giữ thông tin đủ để hiểu, quyết định và học. Phản hồi nhỏ có thể xử lý trong ticket; quyết định liên quan bảo mật/dữ liệu cần quy trình và bằng chứng tương xứng.
+**Templates are not new mandatory rituals.** Keep only enough information to understand, decide, and learn. Small feedback fits in a ticket; security/data decisions require proportional process and evidence.
 
-## 23. Checklist: nhóm có thực sự kiểm tra và thích ứng?
+## 23. Checklist: Is the Team Truly Inspecting and Adapting?
 
-**Mục tiêu và minh bạch**
+**Goals and transparency**
 
-- [ ] Product Goal và nhu cầu người dùng được nêu rõ.
-- [ ] Sprint Goal hoặc mục tiêu luồng có ý nghĩa chứ không chỉ tên task.
-- [ ] Item chưa đạt DoD không bị báo là Increment Done.
-- [ ] Blocker, WIP, item age và lỗi được ghi trung thực.
-- [ ] Metric có định nghĩa, mẫu số và kỳ quan sát.
-- [ ] Người nêu rủi ro có thể báo thật, không bị đổ lỗi.
+- [ ] Product Goal and user needs are stated clearly.
+- [ ] Sprint Goal or flow goal is meaningful, not just a task name.
+- [ ] Items missing DoD are never reported as Done Increments.
+- [ ] Blockers, WIP, item age, and bugs are recorded honestly.
+- [ ] Metrics specify definitions, denominators, and observation windows.
+- [ ] People raising risks can report honestly without blame.
 
-**Planning và Daily Scrum**
+**Planning and Daily Scrum**
 
-- [ ] Planning dùng dữ liệu, capacity và feedback kỳ trước.
-- [ ] Developers được tham gia kiểm tra khả năng thực hiện.
-- [ ] Sprint Goal định hướng lựa chọn, không phải nhãn trang trí.
-- [ ] Daily Scrum giúp Developers điều chỉnh kế hoạch hướng mục tiêu.
-- [ ] Blocker dẫn tới người hỗ trợ, không chỉ được nhắc lại.
-- [ ] Thảo luận kỹ thuật chi tiết chuyển sang nơi phù hợp.
-- [ ] Thông tin mới dẫn đến điều chỉnh minh bạch, không giao task ngầm.
+- [ ] Planning uses data, capacity, and prior feedback.
+- [ ] Developers participate in checking feasibility.
+- [ ] Sprint Goal guides choices rather than decorating boards.
+- [ ] Daily Scrum helps Developers adapt plans toward the goal.
+- [ ] Blockers lead to support rather than merely being repeated.
+- [ ] Deep technical debates move to appropriate follow-ups.
+- [ ] New facts trigger transparent adjustments instead of covert tasking.
 
-**Sprint Review và Product Backlog**
+**Sprint Review and Product Backlog**
 
-- [ ] Review kiểm tra Increment và hướng Product Goal.
-- [ ] Stakeholder/người dùng được tiếp cận để đưa feedback thực chất.
-- [ ] Phân biệt sự kiện, giả thuyết, mong muốn và giải pháp.
-- [ ] Feedback quan trọng có người tiếp nhận và quyết định.
-- [ ] Product Backlog đổi, thử hoặc giữ có lý do.
-- [ ] Có cách kiểm chứng kết quả sản phẩm sau thay đổi.
-- [ ] Không nhầm Review với cổng phê duyệt release.
+- [ ] Review inspects Increments and progress toward the Product Goal.
+- [ ] Stakeholders/users can give substantive feedback.
+- [ ] Facts, hypotheses, wishes, and solutions are separated.
+- [ ] Important feedback has an intake owner and decision path.
+- [ ] Product Backlog changes, experiments, or stays put with rationale.
+- [ ] Product outcomes are verified after changes.
+- [ ] Review is not confused with a release-approval gate.
 
-**Retrospective và phản hồi kỹ thuật**
+**Retrospective and technical feedback**
 
-- [ ] Action kỳ trước được kiểm trước khi tạo action mới.
-- [ ] Có ít nhất một cải tiến cụ thể với giả thuyết, owner, mốc thử.
-- [ ] Không tạo nhiều action vượt capacity.
-- [ ] Vấn đề vượt quyền team có đường escalation.
-- [ ] CI/tests cung cấp feedback kỹ thuật đủ sớm.
-- [ ] Không bỏ test/DoD, bảo mật hoặc khả năng khôi phục để chạy KPI.
-- [ ] WIP, age và item chưa Done được xem cùng cycle time completed items.
-- [ ] Lỗi nghiêm trọng được xử lý ngay theo incident process.
+- [ ] Prior actions are checked before creating new ones.
+- [ ] At least one concrete improvement has a hypothesis, owner, and trial window.
+- [ ] Actions do not exceed capacity.
+- [ ] Issues beyond team authority have escalation paths.
+- [ ] CI/tests provide timely technical feedback.
+- [ ] Tests/DoD, security, or recoverability are never dropped to hit KPIs.
+- [ ] WIP, age, and un-Done items are watched alongside completed cycle times.
+- [ ] Critical defects trigger immediate incident processes.
 
-**Quyết định và vòng học**
+**Decisions and learning loop**
 
-- [ ] Acknowledgment không bị coi là resolution.
-- [ ] Không phải mọi đề xuất đều thành công việc; có triage/prioritization.
-- [ ] Nhóm biết khi nào cần thử thêm và khi nào cần xử lý ngay.
-- [ ] Có guardrails và điều kiện dừng/đảo thử nghiệm.
-- [ ] Outcome, quality, flow và learning được nhìn cùng nhau.
-- [ ] Không khẳng định nhân quả từ mẫu ngắn hoặc chỉ số đơn lẻ.
-- [ ] Đã kiểm các khác biệt về loại item, quy tắc đo và bối cảnh.
-- [ ] Feedback quan trọng đi qua các nhóm mà không mất Product Goal/DoD.
-- [ ] Người góp ý được thông báo quyết định và kết quả khi phù hợp.
-- [ ] Nhóm nêu được **một quyết định đã đổi nhờ feedback**.
-- [ ] Sau hành động có dữ liệu kiểm kết quả hoặc kế hoạch thu tiếp.
+- [ ] Acknowledgment is never mistaken for resolution.
+- [ ] Not every proposal becomes work; triage/prioritization operates.
+- [ ] The team knows when to test further vs. act immediately.
+- [ ] Guardrails and stop/rollback criteria exist for trials.
+- [ ] Outcome, quality, flow, and learning are inspected together.
+- [ ] Causality is never claimed from small samples or isolated metrics.
+- [ ] Differences in item types, measurement rules, and context are checked.
+- [ ] Key feedback crosses team boundaries without losing Product Goal/DoD.
+- [ ] Contributors receive updates on decisions and outcomes when appropriate.
+- [ ] The team can name **one decision changed by feedback**.
+- [ ] Post-action verification data or a follow-up plan exists.
 
-## 24. Tổng kết: thành công không nằm ở số nghi thức đã làm
+## 24. Summary: Success Does Not Lie in the Number of Ceremonies Held
 
-Một đội có thể tổ chức đúng lịch Sprint Planning, Daily Scrum, Sprint Review, Sprint Retrospective và cập nhật Kanban mỗi ngày nhưng vẫn **không học hiệu quả** nếu giả định về người dùng không được kiểm chứng, lỗi kỹ thuật được phát hiện quá muộn, hàng chờ bị che, feedback không đi vào backlog, hoặc action Retro không thực hiện được.
+A team can run Sprint Planning, Daily Scrum, Sprint Review, Sprint Retrospective on schedule and update Kanban daily while still **failing to learn effectively** if user assumptions go untested, technical bugs surface late, queues stay hidden, feedback never updates the backlog, or Retro actions go unexecuted.
 
-Hãy hỏi năm câu:
+Ask five questions:
 
-1. **Increment nào đã thực sự Done và tạo giá trị hoặc bằng chứng học tập?**
-2. **Tín hiệu mới nào khác kỳ vọng của chúng ta?**
-3. **Quyết định nào đã đổi, được giữ có lý do hoặc cần thử thêm?**
-4. **Ai thực hiện điều đó, khi nào và với guardrails nào?**
-5. **Sau thay đổi, kết quả đã được kiểm lại ra sao?**
+1. **Which Increment is truly Done and produced value or learning evidence?**
+2. **Which new signals differ from our expectations?**
+3. **Which decisions changed, held with rationale, or need further testing?**
+4. **Who executes this, when, and under what guardrails?**
+5. **After the change, how were results re-verified?**
 
-**Nghi thức tạo cơ hội kiểm tra; phản hồi tạo thông tin; quyết định và hành động tạo thích ứng.** Khi nối được các vòng sản phẩm, kỹ thuật và dòng công việc, nhóm có thể dùng Scrum, Kanban và XP đúng mục đích: **phản hồi sớm, giao phần mềm có giá trị tăng dần, bảo vệ chất lượng và cải tiến liên tục dựa trên bằng chứng**.
+**Ceremonies create inspection opportunities; feedback supplies information; decisions and actions create adaptation.** When product, technical, and workflow loops connect, teams use Scrum, Kanban, and XP for their true purpose: **early feedback, incremental delivery of valuable software, quality protection, and continuous evidence-based improvement**.

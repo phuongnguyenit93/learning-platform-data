@@ -1,102 +1,102 @@
-# Tránh truy cập Project, trạng thái toàn cục và dữ liệu không được theo dõi lúc thực thi trong Gradle
+# Avoiding Access to Project, Global State, and Untracked Data at Execution Time in Gradle
 
-## 1. Mục tiêu bài học và bối cảnh
+## 1. Lesson goal and context
 
-Gradle không chỉ chạy tuần tự các lệnh trong `build.gradle`. Nó xây dựng một **mô hình cấu hình**, chọn những tasks cần thiết, rồi kiểm tra inputs/outputs để quyết định task có cần thực thi hay có thể dùng lại kết quả. Khi bật **Configuration Cache**, Gradle còn có thể lưu lại trạng thái cấu hình để tái sử dụng ở lần chạy tiếp theo. Khi bật **Build Cache**, Gradle có thể khôi phục outputs của một task cacheable từ lần build trước, thậm chí từ một workspace khác.
+Gradle does not simply execute commands sequentially in `build.gradle`. It builds a **configuration model**, selects the required tasks, and then checks inputs/outputs to decide whether a task needs to execute or can reuse existing results. When **Configuration Cache** is enabled, Gradle can also persist configuration state for reuse in subsequent runs. When **Build Cache** is enabled, Gradle can restore outputs of a cacheable task from an earlier build, even from a different workspace.
 
-Ba cơ chế này chỉ an toàn khi task **không dựa vào trạng thái ẩn**. Một task có thể chạy đúng lần đầu nhưng sai ở lần thứ hai nếu bên trong `@TaskAction` hoặc `doLast` nó:
+These three mechanisms are only safe when tasks **do not rely on hidden state**. A task may work on the first run yet fail on the second if inside `@TaskAction` or `doLast` it:
 
-- Truy cập `Project` để đọc `project.version`, `project.file(...)`, `project.configurations`, `project.rootDir`, hoặc gọi `project.copy`/`project.exec`.
-- Đọc hoặc thay đổi `static` fields, singleton mutable maps/counters, global variables hoặc state trong Gradle Daemon.
-- Gọi `System.getenv`, `System.getProperty`, `Instant.now`, `Random`, filesystem/API/network mà không biến những dữ liệu ảnh hưởng output thành **task inputs**.
-- Tạo files ngoài `@OutputFile`/`@OutputDirectory`, hoặc đọc files không khai `@InputFile`/`@InputDirectory`.
-- Dựa vào working directory, absolute path, locale, timezone hoặc tool version không được mô hình hóa.
-- Gọi subprocess có kết quả ảnh hưởng outputs mà không công bố đầy đủ executable, arguments, input files, environment và expected outputs.
-- Che triệu chứng bằng cách tắt cache hoặc ép `outputs.upToDateWhen { false }`, thay vì sửa contracts.
+- Accesses `Project` to read `project.version`, `project.file(...)`, `project.configurations`, `project.rootDir`, or calls `project.copy`/`project.exec`.
+- Reads or mutates `static` fields, singleton mutable maps/counters, global variables, or state inside the Gradle Daemon.
+- Calls `System.getenv`, `System.getProperty`, `Instant.now`, `Random`, filesystem/API/network without turning output-affecting data into **task inputs**.
+- Creates files outside `@OutputFile`/`@OutputDirectory`, or reads files without declaring `@InputFile`/`@InputDirectory`.
+- Depends on an unmodeled working directory, absolute path, locale, timezone, or tool version.
+- Launches a subprocess whose result affects outputs without declaring the full executable, arguments, input files, environment, and expected outputs.
+- Hides symptoms by disabling caching or forcing `outputs.upToDateWhen { false }` instead of fixing task contracts.
 
-Bài thuộc chủ đề **Các lớp cache** trong **Build Tool Gradle**, với đề bài **“Tránh truy cập Project, trạng thái toàn cục và dữ liệu không được theo dõi lúc thực thi”**. Nội dung không chỉ giới thiệu cú pháp Gradle mà giải thích **vì sao** lỗi xảy ra, **thay thế bằng API nào**, **phân biệt các lớp cache**, **cách kiểm chứng bằng lệnh và bài test**, và **khi nào thực sự không nên cache task**.
+This lesson belongs to **Cache layers** under **Build Tool Gradle**, titled **"Avoiding access to Project, global state, and untracked data at execution time."** Rather than just showing Gradle syntax, it explains **why** errors occur, **which APIs replace them**, **how the cache layers differ**, **how to verify with commands and tests**, and **when a task truly should not be cached**.
 
-### Kết quả cần đạt
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt giai đoạn configuration và execution; biết lúc nào dùng `Project` hợp lệ.
-2. Hiểu vì sao truy cập `Project` trong task action vi phạm yêu cầu của Configuration Cache.
-3. Khai dữ liệu task phụ thuộc bằng `@Input`, `@InputFile`, `@InputDirectory`, `@Classpath`, `@OutputFile`, `@OutputDirectory` và `@PathSensitive` khi phù hợp.
-4. Dùng `Property<T>`, `RegularFileProperty`, `DirectoryProperty` và `ProviderFactory` để truyền giá trị từ configuration sang task execution.
-5. Tránh mutable static/global state, chia sẻ tài nguyên qua **Gradle Build Services** nếu thật sự cần.
-6. Phân biệt **task up-to-date checks**, **Build Cache**, **Configuration Cache** và **dependency cache**.
-7. Tự làm ví dụ Java 17 + Groovy DSL có task `@CacheableTask` tạo file UTF-8 từ input file và environment provider, không chạm `Project` trong `@TaskAction`.
-8. Thử input thay đổi, cache hits, missing outputs và Configuration Cache reuse mà không phỏng đoán kết quả.
-9. Chẩn đoán cache không an toàn bằng `--configuration-cache`, `--build-cache`, `--info`, task validation và TestKit.
-10. Biết nhận diện tác vụ có side effects, secrets hoặc thời gian thực nên **không** được cache outputs như một công việc thuần túy.
+1. Distinguish the configuration and execution phases, and know when using `Project` is valid.
+2. Understand why accessing `Project` inside a task action violates Configuration Cache requirements.
+3. Declare task data dependencies using `@Input`, `@InputFile`, `@InputDirectory`, `@Classpath`, `@OutputFile`, `@OutputDirectory`, and `@PathSensitive` where appropriate.
+4. Use `Property<T>`, `RegularFileProperty`, `DirectoryProperty`, and `ProviderFactory` to pass values from configuration to task execution.
+5. Avoid mutable static/global state and share resources via **Gradle Build Services** when genuinely needed.
+6. Distinguish **task up-to-date checks**, **Build Cache**, **Configuration Cache**, and **dependency cache**.
+7. Build a Java 17 + Groovy DSL example with a `@CacheableTask` generating a UTF-8 file from an input file and environment provider without touching `Project` in `@TaskAction`.
+8. Test input changes, cache hits, missing outputs, and Configuration Cache reuse without guessing results.
+9. Diagnose unsafe caching using `--configuration-cache`, `--build-cache`, `--info`, task validation, and TestKit.
+10. Recognize operations with side effects, secrets, or real-time behavior whose outputs should **not** be cached like pure transforms.
 
-**Môi trường thực hành:** Gradle Wrapper hợp lệ, bản Gradle tương thích Java 17, JDK 17, Maven Central khi cần tải JUnit. Lệnh Unix dùng `./gradlew`; Windows PowerShell dùng `.\gradlew.bat`. Các ví dụ dùng Gradle Groovy DSL; Kotlin DSL sẽ có bản đối chiếu ngắn ở phần sau.
+**Practice environment:** A valid Gradle Wrapper, a Java 17-compatible Gradle version, JDK 17, and Maven Central when downloading JUnit. Unix commands use `./gradlew`; Windows PowerShell uses `.\gradlew.bat`. Examples use Gradle Groovy DSL; a brief Kotlin DSL comparison appears later.
 
-## 2. Bốn lớp cache/khả năng tránh làm lại việc: không được trộn lẫn
+## 2. Four cache/work-avoidance layers: do not mix them up
 
-| Cơ chế | Tái sử dụng cái gì? | Điều kiện chủ chốt | Kết quả có thể thấy |
+| Mechanism | What does it reuse? | Key condition | Observable result |
 | --- | --- | --- | --- |
-| **Configuration Cache** | Kết quả configuration: task graph/configured task state | Build scripts, plugin code, configuration inputs và compatibility hợp lệ | Thông báo tái sử dụng configuration cache |
-| **Task up-to-date checks** | Output đã có trong **cùng workspace** | Inputs/outputs và local execution history phù hợp | `UP-TO-DATE` |
-| **Build Cache** | Task outputs đã được lưu theo cache key | Task cacheable, inputs đủ và cùng nội dung/implementation | `FROM-CACHE` |
-| **Dependency cache** | External modules/JARs/metadata đã tải | Repository resolution/caching policies | Tránh tải dependency lặp lại; không phải task output reuse |
+| **Configuration Cache** | Configuration result: task graph/configured task state | Valid build scripts, plugin code, configuration inputs, and compatibility | Configuration cache reuse message |
+| **Task up-to-date checks** | Outputs already present in the **same workspace** | Matching inputs/outputs and local execution history | `UP-TO-DATE` |
+| **Build Cache** | Task outputs stored by cache key | Cacheable task, complete inputs, and identical content/implementation | `FROM-CACHE` |
+| **Dependency cache** | Downloaded external modules/JARs/metadata | Repository resolution/caching policies | Avoids repeated dependency downloads; not task output reuse |
 
-Bốn cơ chế có quan hệ nhưng khác mục tiêu:
+The four mechanisms are related yet serve different purposes:
 
 ~~~text
 Gradle invocation
        |
        v
 Configuration Cache?
-       |    cache hit -> khôi phục configured task graph
-       |    cache miss -> chạy configuration và lưu graph nếu hợp lệ
+       |    cache hit -> restore configured task graph
+       |    cache miss -> run configuration and store graph if valid
        v
 Task graph
        |
-       +--> Task A: UP-TO-DATE? ------> không chạy action
+       +--> Task A: UP-TO-DATE? ------> skip action
        |
-       +--> Task B: Build Cache hit? -> FROM-CACHE, khôi phục outputs
+       +--> Task B: Build Cache hit? -> FROM-CACHE, restore outputs
        |
-       +--> Task C: cần chạy -------> @TaskAction / doLast
+       +--> Task C: must run ---------> @TaskAction / doLast
        |
        v
-Artifact dependencies dùng dependency cache khi resolution cần thiết
+Artifact dependencies use the dependency cache when resolution is needed
 ~~~
 
-**Không đồng nhất các signal:**
+**Do not equate these signals:**
 
-- `UP-TO-DATE` là kết quả local history và outputs hiện tại, không phải đồng nghĩa `FROM-CACHE`.
-- `FROM-CACHE` cho biết output được lấy từ Build Cache, không chứng minh Configuration Cache hit.
-- Configuration Cache hit **không bảo đảm** tasks đều up-to-date: thay một task input có thể khiến task chạy lại dù configuration state được tái sử dụng.
-- Task không có outputs vẫn có thể được cấu hình cache-friendly nhưng **không có artifact hữu ích để Build Cache tái sử dụng**.
-- Dependency cache có thể giúp không tải lại JUnit nhưng hoàn toàn không bảo đảm `test` hoặc task tùy chỉnh đã pass.
+- `UP-TO-DATE` reflects local history and existing outputs, not `FROM-CACHE`.
+- `FROM-CACHE` indicates outputs were retrieved from Build Cache, not proving a Configuration Cache hit.
+- A Configuration Cache hit **does not guarantee** tasks are up-to-date: changing a task input can make a task run even when configuration state is reused.
+- A task with no outputs can still be configuration-cache friendly, yet **has no useful artifact for Build Cache reuse**.
+- The dependency cache can avoid re-downloading JUnit, yet proves nothing about whether `test` or custom tasks passed.
 
-**Điểm an toàn cần nhớ:** Configuration Cache quan tâm đến **khả năng lưu và tái tạo mô hình cấu hình**; Build Cache/up-to-date quan tâm đến **tính đầy đủ và ổn định của quan hệ input → output**. Một task có thể tương thích Configuration Cache nhưng **sai Build Cache** nếu có input ẩn.
+**Key safety point:** Configuration Cache cares about **storing and reconstructing the configuration model**; Build Cache/up-to-date checks care about **completeness and determinism of the input -> output relationship**. A task can be Configuration Cache compatible yet **broken for Build Cache** if it has a hidden input.
 
-## 3. Hai giai đoạn và ranh giới của Project API
+## 3. Two phases and the boundary of the Project API
 
-Gradle có hai giai đoạn thường được nhắc tới:
+Gradle has two commonly discussed phases:
 
-1. **Configuration phase:** đánh giá `settings.gradle`/`build.gradle`, apply plugins, đăng ký/configure tasks, nối providers và task dependencies.
-2. **Execution phase:** chạy các actions của tasks đã được chọn, có thể chạy song song và có thể không chạy nếu up-to-date/cache hit.
+1. **Configuration phase:** evaluates `settings.gradle`/`build.gradle`, applies plugins, registers/configures tasks, and wires providers and task dependencies.
+2. **Execution phase:** runs the actions of selected tasks, possibly in parallel and possibly skipped on up-to-date/cache hits.
 
-Task class được tạo và cấu hình trong build script. Trong configuration, **truy cập `Project` là hợp lệ và thường cần thiết** để xác định:
+Task classes are instantiated and configured in build scripts. During configuration, **accessing `Project` is valid and often necessary** to determine:
 
-- `project.version`, `project.group` hoặc project directory.
-- `project.layout`, `project.providers` và các extension.
-- `tasks.register` hoặc `tasks.named`.
-- Java toolchain, configurations và dependency declarations.
-- Input providers được nối vào task properties.
+- `project.version`, `project.group`, or project directories.
+- `project.layout`, `project.providers`, and extensions.
+- `tasks.register` or `tasks.named`.
+- Java toolchains, configurations, and dependency declarations.
+- Input providers wired into task properties.
 
-**Giới hạn quan trọng:** không truy cập đối tượng `Project` từ **`@TaskAction`**, `doFirst`, `doLast` hay task property bị serialize vào Configuration Cache. Task nên nhận **những giá trị đã được mô hình hóa** và dịch vụ được Gradle inject, thay vì đi tìm lại Project khi chạy.
+**Critical boundary:** do not access the `Project` object from **`@TaskAction`**, `doFirst`, `doLast`, or task properties serialized into Configuration Cache. Tasks should receive **modeled values** and Gradle-injected services rather than reaching back into `Project` at runtime.
 
-### 3.1. Anti-pattern: đọc Project.version từ task action
+### 3.1. Anti-pattern: reading Project.version from a task action
 
 ~~~groovy
 tasks.register('badVersionReport') {
     doLast {
-        // KHÔNG NÊN: Project được truy cập trong execution.
+        // DO NOT DO THIS: Project is accessed during execution.
         def currentVersion = project.version
         def destination = project.file("$buildDir/version.txt")
         destination.parentFile.mkdirs()
@@ -105,19 +105,19 @@ tasks.register('badVersionReport') {
 }
 ~~~
 
-Vì sao sai?
+Why is this wrong?
 
-1. `project.version` là truy cập Project mutable model khi task chạy, không phù hợp yêu cầu Configuration Cache.
-2. `project.file` và `buildDir` gắn task action với Project/build script state.
-3. Version **không được khai là task input**, nên up-to-date/Build Cache có thể coi hai lần build khác version là giống nhau.
-4. File đầu ra **không được khai là `@OutputFile`**, nên Gradle không biết cần kiểm tra/restore output nào.
-5. Task dùng closure capture Gradle model trong `doLast`, dễ gây lỗi serialization khi bật Configuration Cache.
+1. `project.version` accesses the mutable `Project` model while the task runs, violating Configuration Cache requirements.
+2. `project.file` and `buildDir` couple the task action to `Project`/build script state.
+3. Version is **not declared as a task input**, so up-to-date/Build Cache may treat two builds with different versions as identical.
+4. The output file is **not declared as `@OutputFile`**, so Gradle does not know which output to check/restore.
+5. The task uses a closure capturing the Gradle model inside `doLast`, easily causing serialization errors when Configuration Cache is enabled.
 
-Ngay cả khi hôm nay task tạo đúng file, đó chưa phải bằng chứng task đáng tin khi cache, chạy song song hoặc chạy trong CI.
+Even if the task creates the right file today, that does not prove it is reliable under caching, parallel execution, or CI.
 
-### 3.2. Cách đúng: chuyển giá trị thành declared input
+### 3.2. The right way: turn values into declared inputs
 
-Bản dùng typed task:
+Typed task version:
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -147,25 +147,25 @@ abstract class WriteVersionTask extends DefaultTask {
 }
 
 tasks.register('writeVersion', WriteVersionTask) {
-    // Truy cập project.version trong CONFIGURATION để wire @Input.
+    // Access project.version during CONFIGURATION to wire @Input.
     releaseVersion.set(project.version.toString())
     destination.set(layout.buildDirectory.file('version.txt'))
 }
 ~~~
 
-Đây là **trích đoạn task type** khi đặt trong `build.gradle` Groovy, không phải phần của demo chính ở mục 8. Sự chuyển đổi cốt lõi:
+This is a **task type excerpt** for a Groovy `build.gradle`, not part of the main demo in section 8. Key transformations:
 
-- `Project` được đọc trong **configuration** để nối `releaseVersion`.
-- Task action chỉ đọc `releaseVersion.get()` và `destination.get()` của **chính task**.
-- `@Input` làm version tham gia input snapshot.
-- `@OutputFile` công bố artifact được tạo.
-- `Files.writeString` làm I/O theo đường dẫn đầu ra đã được cấu hình.
+- `Project` is read during **configuration** to wire `releaseVersion`.
+- The task action reads only `releaseVersion.get()` and `destination.get()` from the **task itself**.
+- `@Input` includes the version in the input snapshot.
+- `@OutputFile` declares the generated artifact.
+- `Files.writeString` performs I/O against the configured output path.
 
-**Nuance:** đọc trực tiếp một số Gradle project properties hoặc file/environment ở configuration time có thể trở thành **configuration inputs** được Gradle theo dõi. Tuy nhiên task output vẫn cần **task inputs riêng** để up-to-date/Build Cache biết giá trị nào quyết định output. Đừng dựa vào Configuration Cache auto-tracking để thay khai input của task.
+**Nuance:** reading certain Gradle project properties or files/environment variables directly at configuration time can become **configuration inputs** tracked by Gradle. However, task outputs still need **explicit task inputs** so up-to-date/Build Cache know which values determine the output. Do not rely on Configuration Cache auto-tracking to replace task input declarations.
 
-### 3.3. Project.getLogger khác Task.getLogger
+### 3.3. Project.getLogger vs. Task.getLogger
 
-Không cần `project.logger` trong task action. `DefaultTask` đã có `logger`:
+There is no need for `project.logger` inside a task action. `DefaultTask` already provides `logger`:
 
 ~~~groovy
 @TaskAction
@@ -174,28 +174,28 @@ void run() {
 }
 ~~~
 
-Đây là đoạn method minh họa bên trong một task type. Tương tự, thay vì `project.file('...')`, hãy truyền `RegularFileProperty`/`DirectoryProperty` từ configuration. Thay vì `project.exec`, hãy inject `ExecOperations` khi thực sự cần chạy subprocess.
+This is an illustrative method inside a task type. Similarly, instead of `project.file('...')`, pass a `RegularFileProperty`/`DirectoryProperty` from configuration. Instead of `project.exec`, inject `ExecOperations` when a subprocess is genuinely needed.
 
-## 4. Các biểu hiện của lỗi Project-at-execution
+## 4. Symptoms of Project-at-execution errors
 
-| Code trong task action | Vấn đề | Thiết kế thay thế |
+| Code in task action | Problem | Alternative design |
 | --- | --- | --- |
-| `project.version` | Đọc mutable Gradle Project model | `@Input Property<String>` nối tại configuration |
-| `project.file('config.txt')` | Lấy path qua Project khi execution | `@InputFile RegularFileProperty` |
-| `project.buildDir` | Dựa vào Project/buildDir mutable state | `@OutputFile` hoặc `@OutputDirectory` từ `layout.buildDirectory` |
-| `project.configurations.runtimeClasspath` | Truy cập dependency model sai giai đoạn | `@Classpath ConfigurableFileCollection` được wire trước |
-| `project.copy { }` | File operation thông qua Project | `FileSystemOperations.copy` được service inject |
-| `project.exec { }` | External process qua Project | `ExecOperations.exec` hoặc task `Exec` |
-| `project.rootProject` | Đụng mutable model của project khác | Inputs/file locations do consumer wire, không cross-project lookup |
-| `tasks.getByName(...)` trong action | Lôi task model khi execution | Declare task output/provider dependency trong configuration |
-| `afterEvaluate` để cất Project vào static map | Vừa mutable state vừa lifecycle fragile | Typed provider/task input, convention plugin |
-| Closure `doLast` capture `Project`/`Task` khác | Khó serialization, Configuration Cache violation | Custom typed task, chỉ capture immutable/serializable values nếu cần |
+| `project.version` | Reads mutable Gradle `Project` model | `@Input Property<String>` wired at configuration |
+| `project.file('config.txt')` | Resolves path via `Project` at execution | `@InputFile RegularFileProperty` |
+| `project.buildDir` | Relies on mutable `Project`/`buildDir` state | `@OutputFile` or `@OutputDirectory` from `layout.buildDirectory` |
+| `project.configurations.runtimeClasspath` | Accesses dependency model in wrong phase | `@Classpath ConfigurableFileCollection` wired beforehand |
+| `project.copy { }` | File operation via `Project` | Injected `FileSystemOperations.copy` service |
+| `project.exec { }` | External process via `Project` | `ExecOperations.exec` or `Exec` task |
+| `project.rootProject` | Touches another project's mutable model | Inputs/file locations wired by consumers; no cross-project lookup |
+| `tasks.getByName(...)` in action | Pulls task model at execution | Declare task output/provider dependency during configuration |
+| `afterEvaluate` stashing `Project` in static map | Both mutable state and fragile lifecycle | Typed provider/task input, convention plugin |
+| `doLast` closure capturing `Project`/another `Task` | Hard to serialize, Configuration Cache violation | Custom typed task; capture only immutable/serializable values if needed |
 
-Không phải tất cả truy cập `Task` đều bị cấm trong task action: sử dụng **chính task** qua `logger`, getters của task inputs/outputs và những injected services được hỗ trợ là bình thường. Ranh giới là **Project model và live mutable state không thể tái dựng đúng từ cached task graph**, cùng các APIs Gradle không cho phép khi execution.
+Not every `Task` access is forbidden inside a task action: using **the task itself** via `logger`, task input/output getters, and supported injected services is normal. The boundary is the **Project model and live mutable state that cannot be reconstructed cleanly from the cached task graph**, plus Gradle APIs disallowed at execution time.
 
-### 4.1. Vì sao một bản sửa “capture Project vào biến cục bộ” chưa chắc đúng?
+### 4.1. Why "capturing Project into a local variable" is still wrong
 
-Ví dụ:
+Example:
 
 ~~~groovy
 def p = project
@@ -206,13 +206,13 @@ tasks.register('stillWrong') {
 }
 ~~~
 
-Đổi tên `project` thành `p` chỉ đổi cách capture. Closure vẫn giữ một tham chiếu đến **Project object**, khiến task action không phù hợp Configuration Cache. Cần capture một **giá trị tách rời**, và nếu output phụ thuộc giá trị đó, khai nó thành input.
+Renaming `project` to `p` only changes the variable name. The closure still holds a reference to the **`Project` object**, making the task action incompatible with Configuration Cache. You must capture a **detached value**, and if the output depends on that value, declare it as an input.
 
-Một cách khắc phục có thể là đọc `project.version.toString()` lúc configuration và truyền string vào task property. Nhưng đừng chỉ capture string vào `doLast` mà quên khai `@Input`: task sẽ không có hợp đồng đầy đủ về dữ liệu nó sử dụng.
+One fix is reading `project.version.toString()` at configuration time and passing that string into a task property. Never merely capture a string into `doLast` without declaring `@Input`: the task would lack a complete contract for the data it uses.
 
-## 5. Trạng thái toàn cục: vì sao static/singleton không phải nguồn sự thật của task?
+## 5. Global state: why static/singletons are not a task's source of truth
 
-Gradle Daemon có thể tồn tại qua nhiều invocations. Tasks có thể thực thi song song; Configuration Cache có thể khôi phục task graph trong một vòng đời JVM khác; Build Cache có thể chuyển outputs giữa CI agents. Do đó **static mutable state** hoặc một singleton giữ thông tin từ tasks trước không phải dữ liệu đáng tin để quyết định outputs.
+The Gradle Daemon can persist across multiple invocations. Tasks can execute in parallel; Configuration Cache can restore the task graph in a different JVM lifecycle; Build Cache can transfer outputs across CI agents. Therefore, **mutable static state** or singletons holding information from earlier tasks are not reliable sources for determining outputs.
 
 Anti-pattern:
 
@@ -229,38 +229,38 @@ tasks.register('badCounter') {
 }
 ~~~
 
-Lệnh chạy lần một có thể in `1`, lần sau trong cùng Daemon có thể in giá trị khác; nhưng nếu Gradle khởi tạo classloader mới, dùng daemon khác hoặc Configuration Cache reuse theo cơ chế khác, giá trị cũng có thể quay về `1`. **Không có hợp đồng bảo đảm** static counter được duy trì giữa builds.
+The first run may print `1`, and a subsequent run in the same Daemon may print another value; yet if Gradle spawns a new classloader, uses another daemon, or reuses Configuration Cache differently, the value can reset to `1`. **There is no contract guaranteeing** static counters persist across builds.
 
-Nếu một task cacheable dùng counter đó để tạo file nhưng không khai input đại diện cho counter, cùng cache key có thể sinh outputs khác nhau. Đây là **vi phạm tính deterministic**; không thể sửa bằng cách đánh dấu `@CacheableTask`.
+If a cacheable task uses that counter to generate a file without declaring an input representing it, the same cache key can produce different outputs. This is a **determinism violation**; adding `@CacheableTask` will not fix it.
 
-### 5.1. Những nguồn global state khác cũng nguy hiểm
+### 5.1. Other dangerous sources of global state
 
-- Mutable singleton maps, arrays hoặc caches chia sẻ giữa tasks.
-- `System.setProperty` để giao tiếp giữa tasks.
-- Thay `user.dir`, global locale hoặc timezone của process.
-- Biến static giữ một kết nối HTTP/database/socket.
-- Java `ThreadLocal` giả định task luôn chạy trên một thread cố định.
-- `Random` không seed cố định, `UUID.randomUUID()` và thời gian hiện tại khi output phải reproducible.
-- Thông tin host name, PID, temporary directory, absolute workspace path có thể khác máy.
-- Reading mutable service state mà task output phụ thuộc nhưng không khai tracked inputs.
+- Mutable singleton maps, arrays, or caches shared across tasks.
+- `System.setProperty` used to communicate between tasks.
+- Mutating `user.dir`, global locale, or process timezone.
+- Static variables holding an HTTP/database/socket connection.
+- Java `ThreadLocal` assuming a task always runs on a fixed thread.
+- Unseeded `Random`, `UUID.randomUUID()`, and current wall-clock time when outputs must be reproducible.
+- Hostnames, PIDs, temporary directories, or absolute workspace paths that vary by machine.
+- Reading mutable service state on which task outputs depend without declaring tracked inputs.
 
-Không đồng nghĩa mọi static **constant** đều sai: một `static final String SUFFIX = '!'` bất biến có thể an toàn. Vấn đề là **trạng thái thay đổi ảnh hưởng kết quả và không nằm trong input contract**, nhất là khi nhiều tasks và nhiều Gradle invocations.
+Not every static **constant** is wrong: an immutable `static final String SUFFIX = '!'` can be safe. The problem is **mutable state affecting outputs outside the input contract**, especially across multiple tasks and Gradle invocations.
 
-### 5.2. Khi cần chia sẻ tài nguyên: dùng Gradle Build Services
+### 5.2. When resources must be shared: use Gradle Build Services
 
-Nếu nhiều tasks phải dùng chung **một tài nguyên tại execution** (rate limiter, HTTP client có giới hạn kết nối, expensive scanner, coordination lock), Gradle có **shared build services**:
+If multiple tasks must share **a runtime resource** (rate limiter, connection-limited HTTP client, expensive scanner, coordination lock), Gradle provides **shared build services**:
 
-1. Viết class implements `BuildService<Parameters>`.
-2. Đăng ký qua `gradle.sharedServices.registerIfAbsent(...)` trong configuration.
-3. Nối service provider đến task qua property được hỗ trợ, thường `@ServiceReference` hoặc `@Internal`.
-4. Có thể cấu hình `maxParallelUsages` để giới hạn số tasks đồng thời.
-5. Để Gradle quản lý lifecycle và tạo lại service khi cần, kể cả trên Configuration Cache hit.
+1. Write a class implementing `BuildService<Parameters>`.
+2. Register it via `gradle.sharedServices.registerIfAbsent(...)` during configuration.
+3. Connect the service provider to tasks via a supported property, typically `@ServiceReference` or `@Internal`.
+4. Optionally configure `maxParallelUsages` to cap concurrent tasks.
+5. Let Gradle manage the lifecycle and recreate the service when needed, including on Configuration Cache hits.
 
-Build Service **không phải** cách thay task inputs. Nếu service đọc dữ liệu ảnh hưởng output (ví dụ version của database schema), task vẫn cần một **giá trị đầu vào được theo dõi**. Một service được dùng để chia sẻ kết nối hoặc đồng bộ có thể không cần là task input; dữ liệu nó trả về mà làm đổi artifact thì cần được mô hình hóa theo quy tắc cache.
+A Build Service is **not** a substitute for task inputs. If a service reads data affecting outputs (such as a database schema version), the task still needs a **tracked input value**. A service used purely for sharing a connection or synchronization may not need to be a task input, whereas any data it returns that changes artifacts must be modeled according to cache rules.
 
-### 5.3. Ví dụ Build Service có giới hạn đồng thời
+### 5.3. Example Build Service with concurrency limit
 
-Mẫu kiến trúc minh họa, không thuộc demo chạy đầy đủ:
+Illustrative architecture snippet, not part of the full runnable demo:
 
 ~~~groovy
 import org.gradle.api.services.BuildService
@@ -272,7 +272,7 @@ abstract class ApiPermitService
         implements BuildService<BuildServiceParameters.None>, AutoCloseable {
     @Override
     void close() {
-        // Đóng tài nguyên ngoài nếu đã mở, không phụ thuộc task ordering.
+        // Close external resource if opened, independent of task ordering.
     }
 }
 
@@ -283,11 +283,11 @@ def permit = gradle.sharedServices.registerIfAbsent(
 }
 ~~~
 
-Task consumer cần property dùng annotation `@ServiceReference` hoặc `@Internal` theo API; việc gắn provider và tạo HTTP client phụ thuộc triển khai. **Không** lấy một static `ApiPermitService.INSTANCE` làm “cache” dùng chung. Nếu service được dùng cho network side effects, task gọi API thường **không phù hợp Build Cache** trừ khi được chứng minh là thuần túy và inputs/outputs đầy đủ.
+Consumer tasks need a property annotated with `@ServiceReference` or `@Internal` per the API; wiring the provider and creating the HTTP client depend on your implementation. **Do not** grab a static `ApiPermitService.INSTANCE` as a shared "cache." If a service performs network side effects, tasks calling that API are generally **unsuitable for Build Cache** unless proven pure with complete inputs/outputs.
 
-## 6. Dữ liệu không được theo dõi: lỗi correctness, không chỉ lỗi performance
+## 6. Untracked data: a correctness bug, not just a performance bug
 
-Một task cacheable có thể được mô hình hóa như:
+A cacheable task can be modeled as:
 
 ~~~text
 Output = f(
@@ -300,22 +300,22 @@ Output = f(
 )
 ~~~
 
-Nếu task thật sự đọc thêm dữ liệu `hiddenInput`:
+If the task actually reads extra data `hiddenInput`:
 
 ~~~text
 Output = f(declaredInputs, hiddenInput)
 ~~~
 
-nhưng cache key chỉ tính `declaredInputs`, **hai lần chạy có cùng cache key nhưng output khác nhau**. Khi Gradle lấy lại kết quả cũ từ Build Cache hoặc đánh dấu UP-TO-DATE, artifact có thể sai và không có exception nào xuất hiện.
+while the cache key hashes only `declaredInputs`, **two runs share the same cache key yet have different outputs**. When Gradle restores the old result from Build Cache or marks the task `UP-TO-DATE`, the artifact can be wrong with no exception raised.
 
-### 6.1. Anti-pattern: đọc environment variable trực tiếp trong action
+### 6.1. Anti-pattern: reading an environment variable directly inside an action
 
 ~~~groovy
 tasks.register('badEnvReport') {
     outputs.file(layout.buildDirectory.file('env.txt'))
 
     doLast {
-        // Không được khai như một task input.
+        // Not declared as a task input.
         def value = System.getenv('REPORT_LABEL') ?: 'local'
         def result = layout.buildDirectory.file('env.txt').get().asFile
         result.parentFile.mkdirs()
@@ -324,108 +324,108 @@ tasks.register('badEnvReport') {
 }
 ~~~
 
-Đây là **anti-pattern** vì có thể capture Project `layout` vào action và đọc `REPORT_LABEL` không được công bố là input. Khi thay env nhưng source files không đổi, cơ chế up-to-date có thể quyết định task không cần chạy.
+This is an **anti-pattern** because it may capture Project `layout` in the action and read `REPORT_LABEL` without declaring it as an input. When the env var changes while source files do not, up-to-date checks may decide the task does not need to run.
 
-**Cách đúng:** nối giá trị qua `providers.environmentVariable('REPORT_LABEL').orElse('local')` trong **configuration**, đặt vào `@Input Property<String>` của task. Task action chỉ gọi `label.get()`. Khi label đổi, input snapshot đổi, task chạy lại hoặc cache key khác.
+**The right way:** wire the value via `providers.environmentVariable('REPORT_LABEL').orElse('local')` during **configuration** into a task's `@Input Property<String>`. The task action only calls `label.get()`. When the label changes, the input snapshot changes, causing the task to re-run or use a different cache key.
 
-### 6.2. Đọc environment tại configuration không luôn bị cấm
+### 6.2. Reading environment variables at configuration time is not always forbidden
 
-Điểm dễ nhầm: Gradle Configuration Cache có thể theo dõi **đọc environment variables và system properties tại configuration time**, kể cả qua một số Java/Groovy APIs, nhờ instrumentation. Khi giá trị đổi, configuration cache có thể bị invalidated.
+A common misconception: Gradle Configuration Cache can track **reads of environment variables and system properties at configuration time**, even via certain Java/Groovy APIs, through instrumentation. When the value changes, the configuration cache can be invalidated.
 
-Nhưng cách này **thường kém tối ưu** khi environment chỉ ảnh hưởng output của một task:
+However, that approach is **often suboptimal** when an environment variable only affects one task's output:
 
 ~~~groovy
-// Eager, có thể biến env thành configuration input:
+// Eager, may turn env into a configuration input:
 def label = System.getenv('REPORT_LABEL') ?: 'local'
 ~~~
 
-Tốt hơn:
+Better:
 
 ~~~groovy
-// Lazy provider được nối vào @Input của task:
+// Lazy provider wired to the task's @Input:
 def labelProvider = providers.environmentVariable('REPORT_LABEL')
     .orElse('local')
 ~~~
 
-Khi provider được wire và **chỉ đọc tại execution**, thay env có thể chỉ làm task input đổi mà **không cần invalidated toàn bộ Configuration Cache**. Việc Gradle quản lý configuration-time reads không thay thế input declaration của task.
+When the provider is wired and **read only at execution time**, changing the env var can change only the task input **without invalidating the entire Configuration Cache**. Gradle's tracking of configuration-time reads does not replace task input declarations.
 
-### 6.3. Anti-pattern: đọc file ngoài input files
+### 6.3. Anti-pattern: reading files outside input files
 
 ~~~groovy
 @TaskAction
 void generate() {
     def config = new File('/tmp/custom-tool/config.txt').text
-    // Kết quả file output phụ thuộc config nhưng config không được khai input.
+    // Output file depends on config, yet config is not declared as an input.
 }
 ~~~
 
-Ví dụ minh họa đoạn method, không chạy độc lập. Nếu file bên ngoài đổi, Gradle không biết output cần tái tạo. Giải pháp: khai `@InputFile` với `RegularFileProperty` hoặc `@InputDirectory`/`ConfigurableFileCollection` cho mọi files có ảnh hưởng. Với file optional, dùng `@Optional` theo đúng semantics và phải thiết kế rõ khi file không tồn tại.
+This illustrates a method snippet, not standalone code. If the external file changes, Gradle does not know the output needs regeneration. Solution: declare `@InputFile` with `RegularFileProperty` or `@InputDirectory`/`ConfigurableFileCollection` for every influencing file. For optional files, use `@Optional` with proper semantics and explicitly handle missing files.
 
-### 6.4. Anti-pattern: timestamp/randomness trong artifact reproducible
+### 6.4. Anti-pattern: timestamps/randomness in reproducible artifacts
 
 ~~~groovy
 @TaskAction
 void generate() {
     def id = java.util.UUID.randomUUID()
-    // Dùng id để ghi output nhưng không khai input.
+    // Uses id to write output without declaring an input.
 }
 ~~~
 
-Task output khác mỗi lần dù declared inputs giống nhau. Nếu thực sự cần artifact reproducible, đưa seed/identifier thành `@Input` và dùng thuật toán xác định. Nếu output cố ý là timestamp/session ID không cache được, **không đánh dấu `@CacheableTask`** và không giả định up-to-date.
+Task output differs every run despite identical declared inputs. If reproducible artifacts are truly required, promote the seed/identifier to `@Input` and use a deterministic algorithm. If the output is intentionally a non-cacheable timestamp/session ID, **do not annotate `@CacheableTask`** and do not assume up-to-date reuse.
 
-### 6.5. Subprocess và network
+### 6.5. Subprocesses and network
 
-Dùng service `ExecOperations` để chạy lệnh bên ngoài là cách thân thiện hơn với Gradle APIs so với `project.exec` trong task action. Nhưng **ExecOperations không tự làm dữ liệu bên ngoài được theo dõi**:
+Using the `ExecOperations` service to launch external commands is far more Gradle-API-friendly than `project.exec` inside a task action. However, **`ExecOperations` does not automatically track external data**:
 
-- Executable path/version cần được xác định rõ.
-- Arguments/environment variables ảnh hưởng output cần được khai `@Input`.
-- Input files/directories cần `@InputFiles`/`@InputDirectory`.
-- Output artifacts cần `@OutputFile`/`@OutputDirectory`.
-- Đọc network state không ổn định khó cache an toàn; nên cân nhắc task non-cacheable hoặc snapshot external data thành artifact input có phiên bản.
+- Executable path/version must be clearly identified.
+- Arguments/environment variables affecting output must be declared `@Input`.
+- Input files/directories need `@InputFiles`/`@InputDirectory`.
+- Output artifacts need `@OutputFile`/`@OutputDirectory`.
+- Reading unstable network state is hard to cache safely; consider making the task non-cacheable or snapshotting external data into a versioned input artifact.
 
-Một task gọi service trả dữ liệu mới mỗi invocation nhưng coi kết quả là cacheable theo cùng key sẽ sai, dù code không đụng `Project`.
+A task calling a service that returns fresh data every invocation yet treating the result as cacheable under the same key will be wrong, even if the code never touches `Project`.
 
-## 7. Task contract: input/output properties và annotations
+## 7. Task contract: input/output properties and annotations
 
-Gradle custom task nên có một **khai báo tường minh** về những gì nó dùng và tạo. Các annotations thông dụng:
+A custom Gradle task should provide an **explicit declaration** of what it consumes and produces. Common annotations:
 
-| Annotation | Ý nghĩa | Ví dụ |
+| Annotation | Meaning | Example |
 | --- | --- | --- |
-| `@Input` | Scalar/serializable value mà output phụ thuộc | `Property<String>` version, mode, flags |
-| `@InputFile` | Một file nguồn | YAML/JSON config, template |
-| `@InputFiles` | Tập các files | Source files, templates, dependency files |
-| `@InputDirectory` | Thư mục đầu vào | Assets tree |
-| `@Classpath` | File collection được normalized theo semantics classpath | Tool/library classpath |
-| `@CompileClasspath` | Classpath input được normalized theo ABI Java compile khi phù hợp | Java compiler-related classpath |
-| `@OutputFile` | Một file sinh ra | `build/generated/result.txt` |
-| `@OutputDirectory` | Một thư mục output | `build/generated/pages` |
-| `@Optional` | Input property được phép không có giá trị | Optional config file |
-| `@PathSensitive` | Cách path ảnh hưởng input identity | `RELATIVE`, `NAME_ONLY`, `NONE`, `ABSOLUTE` |
-| `@IgnoreEmptyDirectories` | Bỏ qua empty dirs khi xác định input file set | File trees |
-| `@SkipWhenEmpty` | Bỏ task nếu collection input không có source files phù hợp | Source-processing tasks |
-| `@Internal` | Property không phải task input/output | Injected service/implementation detail |
-| `@LocalState` | File/directory state cục bộ không phải portable output | Local working cache |
-| `@Destroys` | Vị trí bị xóa bởi task | Clean-like task |
+| `@Input` | Scalar/serializable value output depends on | `Property<String>` version, mode, flags |
+| `@InputFile` | A single source file | YAML/JSON config, template |
+| `@InputFiles` | A collection of files | Source files, templates, dependency files |
+| `@InputDirectory` | Input directory | Assets tree |
+| `@Classpath` | File collection normalized with classpath semantics | Tool/library classpath |
+| `@CompileClasspath` | Classpath input normalized by Java compile ABI where appropriate | Java compiler-related classpath |
+| `@OutputFile` | A single generated file | `build/generated/result.txt` |
+| `@OutputDirectory` | An output directory | `build/generated/pages` |
+| `@Optional` | Input property allowed to have no value | Optional config file |
+| `@PathSensitive` | How paths affect input identity | `RELATIVE`, `NAME_ONLY`, `NONE`, `ABSOLUTE` |
+| `@IgnoreEmptyDirectories` | Ignore empty directories when fingerprinting file sets | File trees |
+| `@SkipWhenEmpty` | Skip task if input collection has no matching source files | Source-processing tasks |
+| `@Internal` | Property is neither task input nor output | Injected service/implementation detail |
+| `@LocalState` | Local file/directory state, not a portable output | Local working cache |
+| `@Destroys` | Location deleted by the task | Clean-like task |
 
-**Cảnh báo về `@Internal`:** nếu một giá trị **thực sự quyết định output**, gắn `@Internal` là khai sai hợp đồng. `@Internal` không phải cách che input để Gradle “bớt theo dõi” nhưng vẫn cache đúng.
+**Warning about `@Internal`:** if a value **genuinely determines the output**, marking it `@Internal` breaks the contract. `@Internal` is not a trick to hide inputs from Gradle "for less tracking" while expecting correct caching.
 
-### 7.1. File path normalization ảnh hưởng remote Build Cache
+### 7.1. File path normalization affects remote Build Cache
 
-Một input file ở:
+An input file at:
 
 ~~~text
 /home/alice/work/demo/src/message/name.txt
 ~~~
 
-và một file tương đương ở:
+and an equivalent file at:
 
 ~~~text
 C:\ci\agent\demo\src\message\name.txt
 ~~~
 
-có cùng nội dung nhưng absolute path khác nhau. Nếu task cache key phụ thuộc absolute path, hai build có thể không dùng chung cache, dù semantics giống hệt.
+have identical contents yet different absolute paths. If the task cache key depends on the absolute path, two builds cannot share cache entries despite identical semantics.
 
-Với input file nằm trong project và chỉ nội dung/relative location có ý nghĩa, thường dùng:
+For an input file inside the project where only content/relative location matters, typically use:
 
 ~~~groovy
 @InputFile
@@ -433,48 +433,48 @@ Với input file nằm trong project và chỉ nội dung/relative location có 
 abstract RegularFileProperty getNameFile()
 ~~~
 
-Khi path tương đối trong input snapshot được giữ ổn định, Build Cache có cơ hội reuse qua workspace khác. Nhưng **RELATIVE không phải luôn đúng**: nếu bản thân absolute location là kết quả cần tạo, phải đánh giá lại tính relocatable; không cố “ẩn” thông tin path thực sự ảnh hưởng output.
+When the relative path in the input snapshot stays stable, Build Cache has a chance to reuse across workspaces. However, **`RELATIVE` is not always right**: if the absolute location itself is part of the required output, re-evaluate relocatability rather than "hiding" path info that genuinely affects output.
 
-### 7.2. Vì sao @Classpath có semantics riêng?
+### 7.2. Why does @Classpath have special semantics?
 
-Classpath jar files thường có metadata ZIP, tên file và thứ tự ảnh hưởng Java linkage theo những cách khác một input file tùy ý. `@Classpath` dùng normalization tương ứng, giúp loại bớt một số thay đổi không ảnh hưởng semantics. `@CompileClasspath` được thiết kế cho ABI-sensitive classpath inputs khi phù hợp.
+Classpath JAR files contain ZIP metadata, filenames, and ordering that affect Java linkage differently from arbitrary input files. `@Classpath` applies corresponding normalization, filtering out certain changes irrelevant to semantics. `@CompileClasspath` is designed for ABI-sensitive classpath inputs where appropriate.
 
-Không gắn `@Classpath` vào mọi folder tùy ý: nếu task đọc một JSON template, dùng `@InputFile`/`@PathSensitive` rõ ràng. Nếu task dùng tool JARs, Java classpath thực sự, `@Classpath` mới phù hợp.
+Do not attach `@Classpath` to arbitrary folders: if a task reads a JSON template, use explicit `@InputFile`/`@PathSensitive`. Only use `@Classpath` when the task consumes tool JARs or actual Java classpaths.
 
-### 7.3. Đừng khai output chồng lấn
+### 7.3. Do not declare overlapping outputs
 
-Nếu hai tasks cùng ghi:
+If two tasks both write to:
 
 ~~~text
 build/generated/result.txt
 ~~~
 
-Gradle khó xác định task nào sở hữu output và trạng thái up-to-date/caching có thể không đúng hoặc bị vô hiệu hóa. Nên cấp output riêng từng task:
+Gradle struggles to tell which task owns the output, and up-to-date/caching states can become wrong or disabled. Give each task its own outputs:
 
 ~~~text
 build/generated/taskA/result.txt
 build/generated/taskB/result.txt
 ~~~
 
-Nếu task B cần output task A, wire **Provider của output task A** làm input của B thay vì dùng path hard-coded và tự phỏng đoán thứ tự chạy.
+If task B needs task A's output, wire **the `Provider` of task A's output** as B's input instead of hardcoding paths and guessing execution order.
 
-### 7.4. Default không đồng nghĩa tracking
+### 7.4. Default does not mean tracking
 
-Task `DefaultTask` có thể chạy action mà không khai inputs/outputs. Nó không tự trở thành cacheable. `@CacheableTask` là **opt-in** cho custom task type, chỉ nên dùng khi output hoàn toàn xác định bởi các inputs được khai và task implementation.
+A `DefaultTask` can run an action without declaring inputs/outputs. It does not automatically become cacheable. `@CacheableTask` is an **opt-in** for custom task types, used only when outputs are fully determined by declared inputs and task implementation.
 
-Đặt `@CacheableTask` khi input thiếu thường nguy hiểm hơn không đặt: Gradle có thể khôi phục **output sai một cách “thành công”**. Một số built-in tasks không cacheable mặc định do side effects/cost profile. `@DisableCachingByDefault` hoặc một task non-cacheable rõ lý do có thể là lựa chọn đúng.
+Applying `@CacheableTask` when inputs are missing is usually worse than omitting it: Gradle can restore **the wrong output "successfully."** Some built-in tasks are non-cacheable by default due to side effects/cost profiles. `@DisableCachingByDefault` or an intentionally non-cacheable task can be the right choice.
 
-## 8. Demo thực hành: Java 17 + Groovy DSL + cacheable custom task
+## 8. Hands-on demo: Java 17 + Groovy DSL + cacheable custom task
 
-Ta xây **một Gradle project chạy được** trong đó custom task tạo file lời chào từ:
+We build **a runnable Gradle project** whose custom task generates a greeting file from:
 
 - Input file `src/message/name.txt`.
-- Environment variable `GREETING_SUFFIX` (nếu vắng, dùng `!`).
+- Environment variable `GREETING_SUFFIX` (defaults to `!` if absent).
 - Output file `build/generated/greeting.txt`.
 
-Task action **không truy cập Project**, không dùng static state và không đọc env trực tiếp. Các nguồn quyết định output được khai qua `@InputFile`/`@Input`, output khai `@OutputFile`. Một class Java 17 riêng đọc file kết quả và in stdout. JUnit test kiểm hàm đọc file, còn Gradle commands kiểm cache behavior.
+The task action **does not access `Project`**, uses no static state, and does not read env vars directly. Sources affecting output are declared via `@InputFile`/`@Input`, and the output via `@OutputFile`. A separate Java 17 class reads the result file and prints to stdout. A JUnit test verifies the file-reading function, while Gradle commands verify cache behavior.
 
-### 8.1. Cấu trúc project
+### 8.1. Project structure
 
 ~~~text
 cache-safe-lab/
@@ -493,10 +493,10 @@ cache-safe-lab/
 │   │   └── java/demo/ReadGreeting.java
 │   └── test/
 │       └── java/demo/ReadGreetingTest.java
-└── build/             (được Gradle tạo; không commit)
+└── build/             (created by Gradle; do not commit)
 ~~~
 
-**Gradle Wrapper** phải được tạo hợp lệ bằng Gradle; `gradlew`, `gradlew.bat`, `gradle-wrapper.jar` và `gradle-wrapper.properties` không được thay bằng file rỗng. Chọn Gradle distribution tương thích Java 17 và JDK 17 toolchain hiện có.
+**Gradle Wrapper** must be properly generated by Gradle; `gradlew`, `gradlew.bat`, `gradle-wrapper.jar`, and `gradle-wrapper.properties` must not be replaced by empty files. Choose a Gradle distribution compatible with Java 17 and an available JDK 17 toolchain.
 
 ### 8.2. `settings.gradle`
 
@@ -504,7 +504,7 @@ cache-safe-lab/
 rootProject.name = 'cache-safe-lab'
 ~~~
 
-### 8.3. `build.gradle` hoàn chỉnh
+### 8.3. Complete `build.gradle`
 
 ~~~groovy
 import java.nio.charset.StandardCharsets
@@ -601,20 +601,20 @@ tasks.register('generateGreeting', GenerateGreeting) {
 }
 ~~~
 
-**Điểm chủ chốt ở file này:**
+**Key points in this file:**
 
-1. `plugins { id 'java' }` cung cấp Java compile/test lifecycle cho Java 17 reader/test. Custom task không buộc phải là Java compile task.
-2. `@CacheableTask` đánh dấu task type đủ điều kiện lưu/khôi phục outputs qua Build Cache nếu mọi hợp đồng đúng.
-3. `@InputFile` chỉ ra source file; `@PathSensitive(RELATIVE)` tránh đưa absolute workspace root vào input identity khi path tương đối mới là điều quan trọng.
-4. `@Input Property<String> suffix` chỉ ra biến môi trường có ảnh hưởng thực sự đến output.
-5. `@OutputFile RegularFileProperty outputFile` công bố file được tạo.
-6. `@TaskAction` dùng `nameFile.get()`, `suffix.get()`, `outputFile.get()` — **chỉ task properties**, không gọi `project.file` hoặc `project.layout`.
-7. `Files.readString`/`Files.writeString` dùng explicit UTF-8; output dùng ký tự `\n` cố định để ổn định giữa các OS.
-8. `layout.projectDirectory`/`layout.buildDirectory`/`providers.environmentVariable` được dùng trong **configuration action** của `tasks.register` để wire input/output providers, không bị truy cập trong task action.
-9. `orElse('!')` tạo kết quả xác định khi `GREETING_SUFFIX` vắng mặt.
-10. Không có network, timestamp, random hay global mutable state ảnh hưởng output.
+1. `plugins { id 'java' }` provides the Java compile/test lifecycle for the Java 17 reader/test. Custom tasks do not have to be Java compilation tasks.
+2. `@CacheableTask` marks the task type eligible to store/restore outputs via Build Cache if all contracts hold.
+3. `@InputFile` identifies the source file; `@PathSensitive(RELATIVE)` avoids putting the absolute workspace root into input identity when only the relative path matters.
+4. `@Input Property<String> suffix` declares the environment variable that genuinely affects output.
+5. `@OutputFile RegularFileProperty outputFile` declares the generated file.
+6. `@TaskAction` uses `nameFile.get()`, `suffix.get()`, and `outputFile.get()` — **task properties only**, never calling `project.file` or `project.layout`.
+7. `Files.readString`/`Files.writeString` use explicit UTF-8; output uses a fixed `\n` character for cross-OS consistency.
+8. `layout.projectDirectory`/`layout.buildDirectory`/`providers.environmentVariable` are used inside the **configuration action** of `tasks.register` to wire input/output providers, never accessed inside the task action.
+9. `orElse('!')` ensures deterministic results when `GREETING_SUFFIX` is absent.
+10. No network, timestamp, randomness, or global mutable state affects the output.
 
-**Giới hạn:** Demo xử lý một input file duy nhất. Trong công việc thực tế, nếu task còn đọc template files, plugin configuration file hoặc tool executable, **mỗi nguồn đó phải được khai thêm**. Đừng suy một task luôn cache-correct chỉ vì class có ba annotations.
+**Limitation:** The demo processes a single input file. In real work, if a task also reads template files, plugin configuration files, or tool executables, **each of those sources must also be declared**. Never assume a task is always cache-correct merely because its class has three annotations.
 
 ### 8.4. `src/message/name.txt`
 
@@ -622,7 +622,7 @@ tasks.register('generateGreeting', GenerateGreeting) {
 Linh
 ~~~
 
-File có thể kết thúc bằng newline thông thường. `String.strip()` loại whitespace đầu/cuối, nên input `Linh` hoặc `Linh\n` đều dẫn tới tên `Linh`.
+The file may end with a standard newline. `String.strip()` strips leading/trailing whitespace, so both `Linh` and `Linh\n` yield the name `Linh`.
 
 ### 8.5. `src/main/java/demo/ReadGreeting.java`
 
@@ -655,7 +655,7 @@ public final class ReadGreeting {
 }
 ~~~
 
-`ReadGreeting` dùng Java 17 standard library, đọc file output và bỏ newline phía sau trước khi in. Nó **không phải custom Gradle task**, nên không có `Project` hoặc Gradle APIs trong Java source. Đường dẫn file được truyền qua CLI argument, giúp chứng minh output của task đã thực sự tồn tại.
+`ReadGreeting` uses the Java 17 standard library, reads the output file, and strips the trailing newline before printing. It is **not a custom Gradle task**, so there is no `Project` or Gradle API in the Java source. Passing the file path as a CLI argument proves the task output actually exists.
 
 ### 8.6. `src/test/java/demo/ReadGreetingTest.java`
 
@@ -693,11 +693,11 @@ class ReadGreetingTest {
 }
 ~~~
 
-Đây là JUnit Jupiter test kiểm hàm Java đọc UTF-8, **không phải** một Gradle TestKit test. Việc `test` pass không đủ chứng minh `GenerateGreeting` khai đúng mọi inputs hoặc Configuration Cache reuse; các phần sau bổ sung những phép kiểm đó.
+This is a JUnit Jupiter test checking the Java UTF-8 reading function, **not** a Gradle TestKit test. Passing `test` does not prove `GenerateGreeting` declares all inputs properly or supports Configuration Cache reuse; later sections add those checks.
 
-### 8.7. Chạy project lần đầu
+### 8.7. Running the project for the first time
 
-Nếu biến môi trường `GREETING_SUFFIX` chưa được đặt:
+When the `GREETING_SUFFIX` environment variable is unset:
 
 ~~~bash
 ./gradlew clean classes test generateGreeting \
@@ -710,38 +710,38 @@ PowerShell:
 .\gradlew.bat clean classes test generateGreeting --configuration-cache --build-cache --info
 ~~~
 
-Lệnh đầu có nhiều tasks (clean, compileJava, test, generateGreeting). `generateGreeting` đọc file `src/message/name.txt` và tạo:
+The first command runs multiple tasks (`clean`, `compileJava`, `test`, `generateGreeting`). `generateGreeting` reads `src/message/name.txt` and creates:
 
 ~~~text
 build/generated/greeting.txt
 ~~~
 
-Nội dung file **chính xác**:
+**Exact** file content:
 
 ~~~text
 Xin chào, Linh!
 ~~~
 
-Do trong code task thêm `\n`, file kết thúc bằng một ký tự line feed. Từ terminal Linux/macOS có thể đọc file bằng `cat build/generated/greeting.txt`; trên PowerShell dùng `Get-Content build/generated/greeting.txt`.
+Because the task code appends `\n`, the file ends with one line feed character. On Linux/macOS terminals you can inspect the file with `cat build/generated/greeting.txt`; on PowerShell use `Get-Content build/generated/greeting.txt`.
 
-### 8.8. Chạy Java 17 reader để xác minh artifact
+### 8.8. Running the Java 17 reader to verify the artifact
 
 ~~~bash
 java -cp build/classes/java/main demo.ReadGreeting \
     build/generated/greeting.txt
 ~~~
 
-Stdout Java main:
+Java main stdout:
 
 ~~~text
 Xin chào, Linh!
 ~~~
 
-Lệnh `java` chỉ chạy reader class đã được `./gradlew classes` compile, **không tự gọi `generateGreeting`**. Nếu output chưa có, lệnh Java sẽ ném IOException; trước đó phải chạy task tạo file.
+The `java` command only runs the reader class compiled by `./gradlew classes`; it **does not invoke `generateGreeting`**. If the output does not exist yet, Java throws `IOException`; run the generating task beforehand.
 
-### 8.9. Kiểm Java bằng `javac`/`java` độc lập
+### 8.9. Checking Java independently with `javac`/`java`
 
-Nếu không muốn dùng Gradle JavaCompile để kiểm chính Java source:
+If you want to verify the Java source itself without Gradle `JavaCompile`:
 
 ~~~bash
 mkdir -p manual-classes
@@ -753,30 +753,30 @@ java -cp manual-classes demo.ReadGreeting \
     build/generated/greeting.txt
 ~~~
 
-Stdout vẫn là:
+Stdout remains:
 
 ~~~text
 Xin chào, Linh!
 ~~~
 
-**Lưu ý:** `javac`/`java` không thực thi custom task. Đây chỉ là kiểm Java 17 reader. Output `build/generated/greeting.txt` vẫn cần được tạo bởi Gradle task trước. Trên Windows PowerShell, thay line continuation cho phù hợp và dùng đường dẫn Windows nếu muốn; riêng command Java này chỉ dùng một classpath entry nên không phải sửa dấu phân cách nhiều entries.
+**Note:** `javac`/`java` do not run custom tasks. This only verifies the Java 17 reader. Output `build/generated/greeting.txt` still must be generated by the Gradle task first. On Windows PowerShell, adjust line continuations and use Windows paths if desired; this Java command has only one classpath entry so no multi-entry separator adjustments are needed.
 
-### 8.10. Bật/tắt suffix và kiểm input được theo dõi
+### 8.10. Toggling suffix to test tracked inputs
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 GREETING_SUFFIX='!!!' ./gradlew generateGreeting \
     --configuration-cache --build-cache --info
 ~~~
 
-Task output khi `GREETING_SUFFIX=!!!`:
+Task output when `GREETING_SUFFIX=!!!`:
 
 ~~~text
 Xin chào, Linh!!!
 ~~~
 
-Ở Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 $env:GREETING_SUFFIX = "!!!"
@@ -785,82 +785,82 @@ Get-Content build/generated/greeting.txt
 Remove-Item Env:GREETING_SUFFIX
 ~~~
 
-Khi suffix đổi từ `!` sang `!!!`, `@Input suffix` đổi, do đó task không được coi là có cùng input snapshot. Gradle sẽ chạy lại hoặc khôi phục đúng cached output cho **key của suffix mới** nếu đã có. Không buộc Configuration Cache phải invalidated chỉ vì value của execution-time provider thay đổi.
+When `suffix` changes from `!` to `!!!`, `@Input suffix` changes, so the task does not share the same input snapshot. Gradle re-runs or restores the cached output for **the new suffix key** if already present. Configuration Cache does not have to invalidate just because an execution-time provider value changed.
 
-Sau khi gỡ env var, chạy:
+After removing the env var, run:
 
 ~~~bash
 ./gradlew generateGreeting --configuration-cache --build-cache --info
 ~~~
 
-Output quay về `Xin chào, Linh!` nếu Gradle chạy hoặc restore đúng key. **Không được hứa task action chắc chắn chạy lại**: khi Build Cache đã lưu đúng output cho suffix `!`, Gradle có thể khôi phục nhanh mà vẫn đúng.
+Output returns to `Xin chào, Linh!` whether Gradle executes or restores the matching key. **Never promise the task action definitely re-runs**: if Build Cache already stored the output for suffix `!`, Gradle can restore it quickly and still be right.
 
-### 8.11. Thay input file để chứng minh task không bỏ sót dữ liệu
+### 8.11. Changing the input file to prove no data is missed
 
-Sửa `src/message/name.txt` thành:
+Edit `src/message/name.txt` to:
 
 ~~~text
 Mai
 ~~~
 
-Rồi chạy:
+Then run:
 
 ~~~bash
 ./gradlew generateGreeting --configuration-cache --build-cache --info
 ~~~
 
-Với suffix vắng mặt, nội dung mong đợi:
+With suffix absent, expected content:
 
 ~~~text
 Xin chào, Mai!
 ~~~
 
-Vì `@InputFile` snapshot nội dung file đã thay, task không được dùng lại output `Linh` khi chưa có cache key tương ứng `Mai`. Trường hợp đã từng có cache entry cho `Mai` thì `FROM-CACHE` vẫn có thể xuất hiện, nhưng file đúng phải là `Mai`.
+Because `@InputFile` snapshots the changed file contents, the task cannot reuse `Linh`'s output unless there is a cache key for `Mai`. If a cache entry for `Mai` already existed, `FROM-CACHE` can still appear, yet the file must correctly say `Mai`.
 
-### 8.12. Phân biệt `UP-TO-DATE` và `FROM-CACHE` trên chính demo
+### 8.12. Distinguishing `UP-TO-DATE` and `FROM-CACHE` in this demo
 
-Lần đầu một input configuration chưa có output/history:
-
-~~~bash
-./gradlew generateGreeting --build-cache --info
-~~~
-
-Task thường chạy action, tạo file và có thể store cache entry.
-
-Chạy **lại đúng cùng inputs** trong cùng workspace:
+First time an input configuration has no existing output/history:
 
 ~~~bash
 ./gradlew generateGreeting --build-cache --info
 ~~~
 
-Kết quả thường là `UP-TO-DATE` vì outputs đã tồn tại và inputs không đổi.
+The task normally executes its action, writes the file, and may store a cache entry.
 
-Nếu xóa **chỉ generated output** hoặc chạy `clean`, rồi chạy lại cùng input:
+Run **again with identical inputs** in the same workspace:
+
+~~~bash
+./gradlew generateGreeting --build-cache --info
+~~~
+
+The result is usually `UP-TO-DATE` because outputs already exist and inputs have not changed.
+
+If you delete **only the generated output** or run `clean`, then run again with the same inputs:
 
 ~~~bash
 ./gradlew clean generateGreeting --build-cache --info
 ~~~
 
-Gradle có thể lấy outputs qua Build Cache và báo `FROM-CACHE`, miễn task thật sự cacheable, cache enabled, cache entry tồn tại và không có yếu tố làm cache key thay đổi. Nếu miss, task action có thể chạy. Không suy `clean` làm Configuration Cache bắt buộc hit hoặc miss; việc thay command-line target còn có thể dẫn đến cache entry configuration khác.
+Gradle can retrieve outputs via Build Cache and report `FROM-CACHE`, provided the task is truly cacheable, caching is enabled, the cache entry exists, and nothing changed the cache key. On a miss, the task action runs. Do not assume `clean` forces Configuration Cache to hit or miss; changing command-line targets can select a different configuration cache entry.
 
-**Thông điệp:** `UP-TO-DATE`/`FROM-CACHE` đều là các cách **không chạy action**, nhưng dựa trên hai cơ chế khác nhau. Test correctness bằng **nội dung output**, không chỉ bằng status.
+**Takeaway:** `UP-TO-DATE` and `FROM-CACHE` are both ways to **avoid running the action**, yet rely on two different mechanisms. Verify correctness by **output contents**, not just status labels.
 
-## 9. Một ví dụ sai và đúng về môi trường, file và output
+## 9. Wrong and right examples for environment, files, and outputs
 
-### 9.1. Cách sai: đủ để chạy lần đầu, nhưng input ẩn
+### 9.1. Wrong way: works on the first run, yet has hidden inputs
 
 ~~~groovy
 tasks.register('badGreeting') {
     outputs.file(layout.buildDirectory.file('bad/greeting.txt'))
 
     doLast {
-        // Sai: Đọc environment trực tiếp lúc execution.
+        // Wrong: reading environment directly at execution time.
         String suffix = System.getenv('GREETING_SUFFIX') ?: '!'
 
-        // Sai: Đọc file nguồn nhưng không khai inputs.file.
+        // Wrong: reading a source file without declaring inputs.file.
         String name = new File('src/message/name.txt').text.strip()
 
-        // Sai: dùng project/buildDir trong execution.
+        // Wrong: using project/buildDir at execution time.
         def output = project.file("$buildDir/bad/greeting.txt")
         output.parentFile.mkdirs()
         output.text = 'Xin chào, ' + name + suffix
@@ -868,11 +868,11 @@ tasks.register('badGreeting') {
 }
 ~~~
 
-Ngay cả khi `outputs.file` có khai output, Gradle **không biết** việc đổi `name.txt` hoặc `GREETING_SUFFIX` có ảnh hưởng tới output, vì chưa khai chúng là inputs. `Project` trong `doLast` còn không tương thích Configuration Cache.
+Even though `outputs.file` declares the output, Gradle **does not know** that changing `name.txt` or `GREETING_SUFFIX` affects the output because they were not declared as inputs. Using `Project` inside `doLast` is also incompatible with Configuration Cache.
 
-### 9.2. Cách đúng: task action thuần theo inputs/outputs
+### 9.2. Right way: pure task action driven by inputs/outputs
 
-Ở `GenerateGreeting`:
+In `GenerateGreeting`:
 
 ~~~groovy
 @InputFile
@@ -886,7 +886,7 @@ abstract Property<String> getSuffix()
 abstract RegularFileProperty getOutputFile()
 ~~~
 
-và:
+and:
 
 ~~~groovy
 tasks.register('generateGreeting', GenerateGreeting) {
@@ -896,19 +896,19 @@ tasks.register('generateGreeting', GenerateGreeting) {
 }
 ~~~
 
-Task action chỉ đọc typed properties. Toàn bộ những dữ liệu làm đổi output ở demo đã được khai. Nếu sau này thêm một template hoặc CLI flag, phải bổ sung input property cho nó.
+The task action reads only typed properties. Every piece of data affecting output in the demo has been declared. If you later add a template or CLI flag, you must add an input property for it.
 
-### 9.3. Khi đọc file configuration tại configuration time có thật sự sai?
+### 9.3. Is reading a config file at configuration time always wrong?
 
-Gradle hiện đại dùng instrumentation để theo dõi nhiều **configuration-time file reads**. Ví dụ:
+Modern Gradle uses instrumentation to track many **configuration-time file reads**. For example:
 
 ~~~groovy
 def flags = file('tool.conf').text
 ~~~
 
-nếu nằm trong configuration, có thể được ghi nhận là một **configuration input**, khiến Configuration Cache invalidated khi file đổi. Điều này khác với đọc file ngầm trong task action mà không khai input. Tuy nhiên đọc file cấu hình thường xuyên đổi tại configuration có thể làm reconfiguration không cần thiết.
+if placed in configuration, can be recorded as a **configuration input**, invalidating Configuration Cache when the file changes. This differs from secretly reading a file inside a task action without declaring an input. However, reading a frequently changing config file during configuration can trigger unnecessary reconfiguration.
 
-Với text file đơn giản, dùng:
+For a simple text file, use:
 
 ~~~groovy
 def contentProvider = providers.fileContents(
@@ -916,44 +916,44 @@ def contentProvider = providers.fileContents(
 ).asText
 ~~~
 
-Nếu provider được wire vào `@Input Property<String>` của một task và chỉ đọc khi execution, thay file có thể chỉ ảnh hưởng task đó mà không bắt cả build reconfigure. Nhưng hãy xác định đúng file type, encoding và liệu đầu vào nên là `@InputFile` (giữ file identity/path/content) hay `@Input` (giữ text value) theo semantics thực tế.
+If the provider is wired into a task's `@Input Property<String>` and read only at execution time, changing the file can affect only that task without reconfiguring the whole build. Still, determine the proper file type, encoding, and whether the input should be `@InputFile` (preserving file identity/path/content) or `@Input` (holding the text value) according to real semantics.
 
-## 10. Trạng thái có thể thay đổi ngoài task: nguồn gây cache sai khó nhận ra
+## 10. Mutable external state: hard-to-spot causes of wrong cache hits
 
-Không phải mọi dữ liệu task đọc đều đến từ một file tĩnh. Các nguồn sau thường bị bỏ sót:
+Not all data read by a task comes from a static file. The following sources are often overlooked:
 
-| Nguồn | Rủi ro | Hướng làm đúng |
+| Source | Risk | Right approach |
 | --- | --- | --- |
-| `System.getenv('MODE')` trong action | Env đổi nhưng input key không đổi | `providers.environmentVariable` → `@Input` |
-| `System.getProperty('region')` | JVM property của Daemon không ổn định qua environments | `providers.systemProperty` → `@Input` |
-| `Instant.now()` | Mỗi lần có timestamp mới | Input build-time có chủ đích hoặc task non-cacheable |
-| `UUID.randomUUID()` | Output nondeterministic | Seed/ID đã khai hoặc không cache |
-| `Locale.getDefault()` | Formatting khác CI/máy dev | Dùng `Locale.ROOT`/locale như `@Input` |
-| `ZoneId.systemDefault()` | Date/time khác timezone | Cố định zone hoặc khai zone input |
-| OS line separator | Byte output khác Windows/Linux | Explicit `\n` nếu artifact cần identical bytes |
-| Absolute project dir | Build Cache không relocatable | `PathSensitivity.RELATIVE` và tránh ghi absolute path |
-| Network response | Remote dữ liệu thay đổi ngoài Gradle | Snapshot versioned input hoặc non-cacheable fetch |
-| External CLI tool | Executable/version/output có thể thay | Khai executable/version/args/files/env; kiểm reproducibility |
-| Working directory | Task phụ thuộc nơi shell được gọi | Resolve input/output từ `ProjectLayout` tại configuration |
-| File existence check | Input file tree thay nhưng không được theo dõi | Declare file collection/dir input với đúng semantics |
-| System temp files | Task khác/OS có thể đổi dữ liệu | Dùng task-owned temporary dirs/local state |
-| Shared mutable map | Parallel tasks đua nhau ghi | Typed task properties/BuildService đúng mục đích |
+| `System.getenv('MODE')` in action | Env changes while input key stays unchanged | `providers.environmentVariable` -> `@Input` |
+| `System.getProperty('region')` | Daemon JVM property unstable across environments | `providers.systemProperty` -> `@Input` |
+| `Instant.now()` | New timestamp every run | Intentional build-time input or non-cacheable task |
+| `UUID.randomUUID()` | Non-deterministic output | Declared seed/ID or do not cache |
+| `Locale.getDefault()` | Formatting differs between CI and dev machines | Use `Locale.ROOT` or declare locale as `@Input` |
+| `ZoneId.systemDefault()` | Date/time differs across timezones | Fix zone or declare zone input |
+| OS line separator | Output bytes differ between Windows and Linux | Explicit `\n` if artifact needs identical bytes |
+| Absolute project dir | Build Cache not relocatable | `PathSensitivity.RELATIVE` and avoid writing absolute paths |
+| Network response | Remote data changes outside Gradle | Versioned input snapshot or non-cacheable fetch |
+| External CLI tool | Executable/version/output can vary | Declare executable/version/args/files/env; verify reproducibility |
+| Working directory | Task depends on where shell ran | Resolve inputs/outputs from `ProjectLayout` at configuration |
+| File existence check | Input file tree changes untracked | Declare file collection/dir input with matching semantics |
+| System temp files | Other tasks/OS can alter data | Use task-owned temporary dirs/local state |
+| Shared mutable map | Parallel tasks race on writes | Typed task properties/dedicated `BuildService` |
 
-### 10.1. Dữ liệu môi trường trong task output có thể là thông tin nhạy cảm
+### 10.1. Environment data in task outputs can be sensitive
 
-Không đưa token/password vào task output, logs hoặc shared Build Cache. Dù `providers.environmentVariable('TOKEN')` giúp đọc lazy, nếu nó được gắn `@Input` vào một **cacheable task**, dữ liệu nhạy cảm vẫn có thể tham gia input fingerprinting, các reports/cache metadata và được dùng trong execution. Điều đó không tự đảm bảo an toàn thông tin.
+Never put tokens/passwords into task outputs, logs, or a shared Build Cache. Even though `providers.environmentVariable('TOKEN')` provides lazy reading, if wired as `@Input` on a **cacheable task**, sensitive data can still enter input fingerprinting, reports/cache metadata, and execution outputs. That does not guarantee information security.
 
-Với task publish/deploy gọi service và dùng credentials:
+For publish/deploy tasks calling services with credentials:
 
-- Giữ secrets trong CI secret store hoặc Gradle credentials APIs phù hợp.
-- Tránh in, serialize hoặc lưu token vào generated artifact.
-- Chỉ tạo side effect khi được chọn, không cache output “đã publish” như một pure transform.
-- Không coi `@CacheableTask` là lựa chọn mặc định cho upload/release/network mutation.
-- Phân biệt task input dùng cho tính toán artifact với runtime credential dùng để gửi artifact.
+- Keep secrets in a CI secret store or appropriate Gradle credentials APIs.
+- Avoid printing, serializing, or storing tokens inside generated artifacts.
+- Trigger side effects only when selected; do not cache "published" outputs as pure transforms.
+- Never treat `@CacheableTask` as the default for upload/release/network mutation tasks.
+- Separate task inputs used to compute artifacts from runtime credentials used to deliver artifacts.
 
-### 10.2. Không dùng một biến `static` để giao dữ liệu giữa hai tasks
+### 10.2. Never use a `static` variable to pass data between two tasks
 
-Task A ghi vào static map, task B đọc map là coupling ẩn:
+Task A writing to a static map and task B reading from it creates hidden coupling:
 
 ~~~groovy
 class Holder {
@@ -961,26 +961,26 @@ class Holder {
 }
 ~~~
 
-Nếu Gradle chạy task B mà không chạy A vì `UP-TO-DATE`/`FROM-CACHE`, map có thể trống. Nếu chạy song song, tasks có thể tranh chấp. Nếu Configuration Cache restore, static map không đại diện cho task output đã được cache.
+If Gradle runs task B without running A because A was `UP-TO-DATE`/`FROM-CACHE`, the map can be empty. Under parallel execution, tasks can race. On Configuration Cache restoration, static maps do not represent cached task outputs.
 
-Đúng hơn, để A tạo `@OutputFile`, B nhận `@InputFile` từ provider output của A. Gradle sẽ suy ra task dependency phù hợp và kiểm files để xác định inputs. Nếu cần chia sẻ kết nối, BuildService là mục đích khác và phải giới hạn concurrency/lifecycle.
+Instead, have A produce `@OutputFile` and B consume `@InputFile` from A's output provider. Gradle infers the proper task dependency and inspects files to fingerprint inputs. When sharing connections, `BuildService` serves a different purpose and must manage concurrency/lifecycles.
 
-## 11. Task dependency qua file provider thay vì Project lookup
+## 11. Task dependencies via file providers instead of Project lookup
 
-Giả sử task `generateGreeting` tạo output file, task `verifyGreeting` cần dùng nó. Đừng viết:
+Suppose task `generateGreeting` produces an output file and `verifyGreeting` needs it. Do not write:
 
 ~~~groovy
 tasks.register('badVerify') {
     doLast {
-        // Sai: truy cập Project/tasks trong execution.
+        // Wrong: accessing Project/tasks during execution.
         def producer = project.tasks.getByName('generateGreeting')
-        // Sai: hard-code đường dẫn và dependency thủ công không đủ.
+        // Wrong: hardcoded path and missing automatic dependency wiring.
         logger.quiet(new File('build/generated/greeting.txt').text)
     }
 }
 ~~~
 
-Thay vì lấy task object tại execution, tạo một consumer task có `@InputFile` và wire provider output trong configuration:
+Instead of looking up the task object at execution time, define a consumer task with `@InputFile` and wire the output provider during configuration:
 
 ~~~groovy
 import org.gradle.api.file.RegularFileProperty
@@ -1012,27 +1012,27 @@ tasks.register('printGreeting', PrintGreetingTask) {
 }
 ~~~
 
-**Đây là đoạn mở rộng** có thể thêm vào `build.gradle` demo đã định nghĩa `GenerateGreeting`. Nó khai provider của file output từ producer là input của consumer. Vì producer task output provider được wire đúng, Gradle có thể suy task dependency và kiểm dataflow, không cần gọi `dependsOn('generateGreeting')` nếu model này đã được thiết lập đúng.
+**This is an extension snippet** that can be added to the demo `build.gradle` where `GenerateGreeting` is already defined. It wires the producer's output file provider as the consumer's input. Because the producer's output provider is wired properly, Gradle infers the task dependency and checks dataflow without manually calling `dependsOn('generateGreeting')` once this model is in place.
 
-Điểm quan trọng: `PrintGreetingTask` chỉ đọc file được declare `@InputFile`; task không gọi `project.tasks` trong `@TaskAction`. Nó **không** đánh dấu cacheable vì không tạo output artifact, chỉ in stdout.
+Key point: `PrintGreetingTask` reads only its declared `@InputFile`; it never calls `project.tasks` inside `@TaskAction`. It is **not** marked cacheable because it creates no output artifact, only printing to stdout.
 
-Với đoạn mở rộng đã áp dụng, có thể chạy:
+With this extension applied, you can run:
 
 ~~~bash
 ./gradlew -q printGreeting
 ~~~
 
-Nếu input là `Linh` và suffix mặc định, task in:
+With input `Linh` and the default suffix, the task prints:
 
 ~~~text
 Xin chào, Linh!
 ~~~
 
-Task producer có thể là `UP-TO-DATE`/`FROM-CACHE`/executed; consumer vẫn nhận đúng file nhờ provider wiring.
+The producer task may be `UP-TO-DATE`, `FROM-CACHE`, or executed; the consumer still receives the right file via provider wiring.
 
-## 12. Khi phải thực hiện file operations hoặc external command
+## 12. When file operations or external commands are required
 
-### 12.1. Tránh `project.copy` trong task action
+### 12.1. Avoid `project.copy` inside a task action
 
 Anti-pattern:
 
@@ -1046,9 +1046,9 @@ void copyFiles() {
 }
 ~~~
 
-Dù tính năng copy hợp lệ khi gọi ở configuration/build scripts, truy cập Project từ task action không phù hợp Configuration Cache. Cũng không khai input/output của task.
+Even though copying works when invoked in configuration/build scripts, accessing `Project` inside a task action is incompatible with Configuration Cache and omits task input/output declarations.
 
-Thay thế có thể là một task type `Copy`/`Sync` chuẩn, được cấu hình:
+An alternative is a standard `Copy`/`Sync` task type configured directly:
 
 ~~~groovy
 tasks.register('copyAssets', Copy) {
@@ -1057,9 +1057,9 @@ tasks.register('copyAssets', Copy) {
 }
 ~~~
 
-Đây là **mẫu riêng**: chỉ chạy được khi đã có thư mục source hoặc việc không có source được xử lý theo hành vi Copy task. Task `Copy` có semantics file operation riêng, không tự biến nó thành một cacheable transform; thường việc copy đơn thuần không cần dùng remote Build Cache.
+This is a **separate sample**: it runs only when the source directory exists or missing sources are handled by `Copy` task semantics. The `Copy` task has its own file-operation semantics and is not automatically a cacheable transform; simple copying usually does not need remote Build Cache.
 
-Nếu custom task thực sự cần copy/sync khi execution, có thể dùng injected `FileSystemOperations` thay vì `Project.copy`:
+If a custom task truly needs to copy/sync during execution, inject `FileSystemOperations` instead of using `Project.copy`:
 
 ~~~groovy
 import javax.inject.Inject
@@ -1071,15 +1071,15 @@ abstract class MyFileTask extends DefaultTask {
 
     @TaskAction
     void act() {
-        // Dùng fileSystemOperations.copy { ... }
-        // với paths lấy từ @InputFiles/@OutputDirectory đã khai.
+        // Use fileSystemOperations.copy { ... }
+        // with paths from declared @InputFiles/@OutputDirectory.
     }
 }
 ~~~
 
-Đây là **khung code**: muốn chạy thì phải khai đầy đủ typed input/output properties và implementation copy tương ứng. Injection service không thay cho hợp đồng tracking.
+This is a **code skeleton**: to run, it needs complete typed input/output properties and matching copy logic. Service injection does not replace the tracking contract.
 
-### 12.2. Tránh `project.exec` trong task action
+### 12.2. Avoid `project.exec` inside a task action
 
 Anti-pattern:
 
@@ -1092,7 +1092,7 @@ void runExternalTool() {
 }
 ~~~
 
-Hướng phù hợp hơn cho custom task:
+Better approach for a custom task:
 
 ~~~groovy
 import javax.inject.Inject
@@ -1105,186 +1105,186 @@ abstract class MyExecTask extends DefaultTask {
     @TaskAction
     void act() {
         // execOperations.exec { commandLine(...) }
-        // Dùng @Input cho executable/version/args/env và
-        // @InputFiles/@OutputFile cho các file liên quan.
+        // Use @Input for executable/version/args/env and
+        // @InputFiles/@OutputFile for involved files.
     }
 }
 ~~~
 
-**Không biến ví dụ khung trên thành một custom task hoàn chỉnh** nếu chưa cung cấp inputs/outputs. `ExecOperations` giúp gọi process đúng API service từ task action, nhưng một process bất kỳ có thể nondeterministic hoặc có side effects. Nếu mục tiêu chỉ chạy executable theo Gradle lifecycle, dùng built-in `Exec`/`JavaExec` task khi phù hợp.
+**Do not treat this skeleton as a complete custom task** without providing inputs/outputs. `ExecOperations` invokes external processes through the proper service API inside a task action, yet arbitrary processes can still be non-deterministic or have side effects. When the sole goal is running an executable in the Gradle lifecycle, use the built-in `Exec`/`JavaExec` task when appropriate.
 
-### 12.3. Process chạy trong configuration khác execution
+### 12.3. Processes run in configuration vs. execution
 
-Với Configuration Cache, Gradle khuyên **không gọi trực tiếp** `ProcessBuilder`, `Runtime.exec`, Groovy `execute()` hoặc `ExecOperations.exec` tại configuration time để tính ra configuration state. Các API đó có thể không cung cấp input tracking phù hợp.
+With Configuration Cache, Gradle advises **against directly calling** `ProcessBuilder`, `Runtime.exec`, Groovy `execute()`, or `ExecOperations.exec` at configuration time to compute configuration state. Those APIs may not provide proper input tracking.
 
-Khi cần lấy stdout từ lệnh nhanh như `git rev-parse` để quyết định configuration, cân nhắc `providers.exec(...)` hoặc một `ValueSource`. Nếu value được đọc tại configuration, Gradle có thể coi nó là configuration input và phải xác định lại value ở những build tiếp theo để kiểm cache validity. Vì vậy đừng dùng một process cực chậm để đọc version nếu có thể dùng file property/CI-provided property ổn định.
+When you need stdout from a fast command like `git rev-parse` to decide configuration, consider `providers.exec(...)` or a `ValueSource`. If a value is read at configuration time, Gradle treats it as a configuration input and must re-evaluate it on subsequent builds to verify cache validity. Never run a slow process to read a version if a file property or CI-provided property can be used instead.
 
-**Phân biệt:** `ExecOperations.exec` trong **task action** với inputs/outputs được khai là mẫu thực thi công việc; `providers.exec`/`ValueSource` giải quyết bài toán **configuration-time computed value**. Chúng không có cùng mục đích.
+**Distinction:** `ExecOperations.exec` inside a **task action** with declared inputs/outputs is the pattern for doing task work; `providers.exec`/`ValueSource` solves **configuration-time computed values**. They do not serve the same purpose.
 
-## 13. Configuration Cache: lưu task graph chứ không lưu Project object
+## 13. Configuration Cache: stores the task graph, not Project objects
 
-Configuration Cache lưu kết quả cấu hình để Gradle có thể bỏ qua việc chạy lại toàn bộ configuration trong invocation tương thích. Để có thể serialize/restore graph:
+Configuration Cache persists the configuration result so Gradle can skip re-running configuration on compatible invocations. To serialize/restore the graph cleanly:
 
-- Task actions không được truy cập các Gradle model objects không hỗ trợ ở execution như `Project` hoặc `Settings`.
-- Task fields không nên giữ live JVM resources như `Thread`, `Socket`, `ClassLoader`, `OutputStream`, locks và mutable process state.
-- Những nguồn cấu hình bên ngoài cần được theo dõi như **configuration inputs**.
-- Build logic nên tránh listeners/callbacks hoặc work patterns không được Configuration Cache hỗ trợ.
-- Task actions cần phụ thuộc vào chính typed task properties, providers và injected services phù hợp.
+- Task actions must not access unsupported Gradle model objects at execution time such as `Project` or `Settings`.
+- Task fields should not hold live JVM resources like `Thread`, `Socket`, `ClassLoader`, `OutputStream`, locks, or mutable process state.
+- External configuration sources must be tracked as **configuration inputs**.
+- Build logic should avoid listeners/callbacks or patterns unsupported by Configuration Cache.
+- Task actions must depend solely on typed task properties, providers, and appropriate injected services.
 
-### 13.1. “Configuration Cache enabled” không đồng nghĩa sẽ hit
+### 13.1. "Configuration Cache enabled" does not guarantee a hit
 
-Lệnh:
+Running:
 
 ~~~bash
 ./gradlew generateGreeting --configuration-cache --info
 ~~~
 
-có thể lưu cache entry sau lần đầu, nhưng lần sau chỉ hit nếu build logic/configuration inputs/selection tương ứng và môi trường phù hợp. Những thay đổi có thể invalidate:
+can store a cache entry on the first run, yet subsequent runs hit only if build logic, configuration inputs, task selection, and environment match. Changes that can invalidate it include:
 
-- `settings.gradle`/`build.gradle` hoặc included build plugin code.
-- Gradle init scripts, `gradle.properties`, version catalogs/dependency verification configs khi liên quan.
-- File/environment/system property được đọc ở configuration.
-- Gradle distribution/Daemon JVM hoặc một số yếu tố môi trường.
-- Task selection hoặc CLI options làm thay đổi cấu hình cần lưu.
+- `settings.gradle`/`build.gradle` or included build plugin code.
+- Gradle init scripts, `gradle.properties`, or relevant version catalogs/dependency verification configs.
+- Files/environment/system properties read during configuration.
+- Gradle distribution/Daemon JVM or certain environment factors.
+- Task selection or CLI options altering the configuration to be stored.
 
-Nếu lần thứ hai bị cache miss, đó chưa chắc là lỗi của `GenerateGreeting`: đọc configuration cache report để xác định nguyên nhân.
+If the second run misses, it is not automatically a bug in `GenerateGreeting`: check the configuration cache report to see why.
 
-### 13.2. Bản thân Configuration Cache có thể nhận diện một số file/env reads
+### 13.2. Configuration Cache itself detects some file/env reads
 
-Không nên nói “Gradle không bao giờ biết bạn đọc `System.getenv` hoặc `new File(...).text` khi configuration”. Gradle hiện đại instrument nhiều reads này và liệt kê chúng như configuration inputs. Nhưng:
+Do not claim "Gradle never knows if you read `System.getenv` or `new File(...).text` during configuration." Modern Gradle instruments many of these reads and lists them as configuration inputs. However:
 
-1. Tracking có giới hạn và phụ thuộc cách đọc; lệnh/process tùy ý có thể thoát khỏi tracking.
-2. Eager configuration reads có thể làm invalidate toàn bộ configuration khi chỉ một task cần thay đổi.
-3. Task outputs vẫn cần **declared task inputs/outputs** riêng.
-4. Security cần lưu ý: cache state có thể chứa dữ liệu nhạy cảm đã đọc ở configuration.
+1. Tracking has limits and depends on how the read occurs; arbitrary commands/processes can escape tracking.
+2. Eager configuration reads can invalidate the entire configuration when only a single task needed the change.
+3. Task outputs still require separate **declared task inputs/outputs**.
+4. Watch security: cached state can contain sensitive data read during configuration.
 
-Với file text simple, `providers.fileContents(...).asText` là một lựa chọn lazy. Với env, `providers.environmentVariable(...)`; với system property, `providers.systemProperty(...)`. Với complex read/process, `ValueSource` có thể là lựa chọn đúng.
+For simple text files, `providers.fileContents(...).asText` is a lazy option. For env vars, use `providers.environmentVariable(...)`; for system properties, `providers.systemProperty(...)`. For complex reads/processes, `ValueSource` can be the right choice.
 
-### 13.3. Không dựa vào serialization tình cờ của Groovy closures
+### 13.3. Do not rely on accidental serialization of Groovy closures
 
-Một `doLast` capture một `Project`, `Task` khác, arbitrary classloader hoặc static singleton có thể thất bại khi Gradle lưu task graph. Ngay cả khi một build script pass hiện tại, Gradle version mới hoặc parallel execution có thể bộc lộ lỗi.
+A `doLast` closure capturing `Project`, another `Task`, an arbitrary classloader, or a static singleton can fail when Gradle stores the task graph. Even if a build script happens to pass today, a newer Gradle version or parallel execution can expose the bug.
 
-Thực hành tốt hơn là **plugin task classes riêng** với Gradle managed properties. Trong demo, class `GenerateGreeting` nằm trong `build.gradle` để người mới dễ copy thực hành; khi policy/caching behavior quan trọng cho nhiều modules, đưa task type sang **build-logic plugin project** và test riêng để tránh trộn code dài vào main script.
+Better practice is **dedicated plugin task classes** with Gradle-managed properties. In the demo, `GenerateGreeting` lives in `build.gradle` so beginners can copy and run it easily; when caching policies matter across multiple modules, move task types into a **`build-logic` plugin project** and test them separately instead of mixing long code into the main script.
 
-## 14. Cacheable không phải luôn đúng: xác định tính thuần và side effects
+## 14. Cacheable is not always right: identifying purity and side effects
 
-Một task nên xem xét `@CacheableTask` khi:
+Consider `@CacheableTask` when:
 
-1. Có **ít nhất một output artifact hữu ích** đã khai.
-2. Với cùng inputs/task implementation/toolchain dependencies, output **lặp lại được**.
-3. Không có ngoại tác cần xảy ra ở mỗi invocation.
-4. Những dữ liệu khác máy (paths, locale, env, OS/tool versions) đã được normalize hoặc khai input.
-5. Task không viết vào file ngoài vùng output đã khai.
-6. Việc restore output từ Build Cache hoàn toàn thay thế được việc chạy task action.
+1. There is **at least one useful declared output artifact**.
+2. Given the same inputs, task implementation, and toolchain dependencies, outputs are **repeatable**.
+3. No side effects must occur on every invocation.
+4. Machine-varying factors (paths, locale, env, OS/tool versions) are normalized or declared as inputs.
+5. The task writes nothing outside declared outputs.
+6. Restoring outputs from Build Cache completely replaces running the task action.
 
-### 14.1. Những task thường không nên cache như pure transform
+### 14.1. Tasks that usually should not be cached like pure transforms
 
-- Publish/release/upload artifact tới remote repository.
-- Deploy application lên server, restart service hoặc gửi email.
-- Task thực hiện migration database.
-- Task có side effect ghi hệ thống bên ngoài mà không thể phục hồi chỉ bằng output files.
-- Task đo live metrics/time, sinh UUID ngẫu nhiên để tạo định danh session.
-- Task chỉ in log hoặc thực hiện cleanup.
-- Task dùng token/credentials hoặc network state không có snapshot inputs đủ.
+- Publishing/releasing/uploading artifacts to a remote repository.
+- Deploying applications to servers, restarting services, or sending emails.
+- Database migration tasks.
+- Tasks with side effects mutating external systems that cannot be restored from output files alone.
+- Tasks measuring live metrics/time or generating random UUIDs as session identifiers.
+- Tasks that only print logs or perform cleanup.
+- Tasks using tokens/credentials or network state without complete input snapshots.
 
-Đừng bọc chúng trong `@CacheableTask` chỉ để CI “nhanh hơn”. Nếu Build Cache hit khiến action không chạy, side effect quan trọng có thể **không xảy ra**. Một task non-cacheable với mô tả rõ có thể là thiết kế đúng hơn.
+Do not wrap them in `@CacheableTask` just to make CI "faster." If a Build Cache hit skips the action, essential side effects **will not happen**. A clearly documented non-cacheable task is the better design.
 
-### 14.2. Up-to-date checking cũng có thể cần tắt có chủ đích
+### 14.2. Up-to-date checking may also need intentional disabling
 
-Một task upload có thể không có outputs Gradle quản lý; không nên giả định file local marker `uploaded.txt` là bằng chứng remote state đã đúng mãi mãi. Có trường hợp cần task luôn chạy khi được chọn hoặc kiểm remote state qua API có chủ đích.
+An upload task may have no Gradle-managed outputs; never assume a local `uploaded.txt` marker file proves remote state is valid forever. Some tasks must always run when selected or explicitly check remote state via an API.
 
-Tuy nhiên `outputs.upToDateWhen { false }`/`@UntrackedTask` không nên trở thành biện pháp “sửa” mọi task chưa khai inputs. Chúng làm mất tối ưu hóa và có thể che thiếu sót correctness. Chỉ dùng khi thật sự có side-effect hoặc dữ liệu không thể mô hình hóa một cách đáng tin cậy, và document rõ lý do.
+However, `outputs.upToDateWhen { false }` / `@UntrackedTask` should never become a "fix" for tasks that simply forgot to declare inputs. They disable optimizations and hide correctness bugs. Use them only for genuine side effects or data that cannot be reliably modeled, and document why.
 
-## 15. Tối ưu cache không làm mất correctness
+## 15. Optimizing caching without sacrificing correctness
 
 ### 15.1. Relocatable builds
 
-Một task có thể cacheable nhưng không **relocatable** nếu output chứa:
+A task can be cacheable yet not **relocatable** if its output contains:
 
 ~~~text
 /home/worker-01/repo
 ~~~
 
-ở máy A, còn máy B phải có:
+on machine A, while machine B needs:
 
 ~~~text
 D:\ci\repo
 ~~~
 
-Trong ví dụ `GenerateGreeting`, output chỉ phụ thuộc nội dung file và suffix, **không chứa absolute path**. `@PathSensitive(RELATIVE)` giúp cho input file có semantics tương đối theo workspace. Nếu cần in path tuyệt đối vào output, path đó trở thành dữ liệu ngữ nghĩa và phải được khai, hoặc chấp nhận task không remote-cache-friendly.
+In `GenerateGreeting`, output depends only on file contents and suffix, **containing no absolute paths**. `@PathSensitive(RELATIVE)` gives the input file workspace-relative semantics. If an absolute path must be printed into output, that path becomes semantic data and must be declared, or accept that the task is not remote-cache friendly.
 
-### 15.2. Cross-platform newline/encoding
+### 15.2. Cross-platform newlines/encoding
 
-Nếu task dùng `System.lineSeparator()`, cùng input có thể sinh CRLF trên Windows và LF trên Linux. Nếu Build Cache chia sẻ giữa các OS, artifact bytes khác nhau có thể gây sai hoặc cache misses.
+If a task uses `System.lineSeparator()`, identical inputs can produce CRLF on Windows and LF on Linux. When sharing a Build Cache across OSes, differing artifact bytes can cause bugs or cache misses.
 
-Trong demo:
+In the demo:
 
 ~~~groovy
 String result = 'Xin chào, ' + name + suffix.get() + '\n'
 Files.writeString(destination, result, StandardCharsets.UTF_8)
 ~~~
 
-chọn rõ LF/UTF-8, nên bytes ổn định cho nội dung này. Không mặc định dùng `File.text` với encoding hệ thống khi artifact cần reproducible across CI/developer environments.
+explicitly selects LF/UTF-8, keeping bytes stable for this content. Never rely on `File.text` with system-default encoding when artifacts must be reproducible across CI/developer environments.
 
-### 15.3. Toolchain và thư viện ngoài
+### 15.3. Toolchains and external libraries
 
-Nếu task gọi compiler/analyzer khác phiên bản giữa dev/CI, cùng source files chưa chắc sinh output giống nhau. Những tools do Gradle quản lý có thể có tracking/toolchain integration chuyên biệt. Với custom task, bạn phải xác định version/executable flags phù hợp làm inputs. Nếu dependency chỉ được lưu trong static map “current tool version”, Build Cache không biết thay đổi ấy.
+If a task invokes a compiler/analyzer whose version differs between dev and CI, identical source files may not yield identical outputs. Gradle-managed tools can have dedicated tracking/toolchain integration. For custom tasks, model the appropriate version/executable flags as inputs. If a dependency is merely stored in a static "current tool version" map, Build Cache will not detect changes.
 
-### 15.4. Output directory và local state
+### 15.4. Output directories and local state
 
-Chỉ khai thư mục `build/generated` làm một output chung cho nhiều tasks dễ gây overlap. Nếu một tool tạo temporary cache cục bộ không portable, có thể khai `@LocalState` và không coi nó là published output. Gradle có cơ chế dọn local state khi restore cached outputs. Không đọc những temporary files như input ẩn nếu chúng làm thay đổi generated artifacts.
+Declaring `build/generated` as a shared output across multiple tasks invites overlap. If a tool maintains non-portable local temporary cache state, declare it with `@LocalState` instead of treating it as a published output. Gradle cleans local state when restoring cached outputs. Never read such temporary files as hidden inputs if they alter generated artifacts.
 
-## 16. Testing: chứng minh task đúng khi reuse, không chỉ pass lần đầu
+## 16. Testing: prove tasks stay accurate on reuse, not just on the first pass
 
-### 16.1. Bộ kiểm tra bằng CLI
+### 16.1. CLI verification suite
 
-| Mục tiêu | Cách kiểm | Điều mong đợi |
+| Goal | How to test | Expected result |
 | --- | --- | --- |
-| First run đúng | `generateGreeting` | Output UTF-8 đúng tên/suffix |
-| Unchanged inputs | Chạy lại cùng lệnh | Thường `UP-TO-DATE` |
-| Restore build output | `clean generateGreeting --build-cache` | Có thể `FROM-CACHE` nếu entry hợp lệ |
-| Input file changed | Sửa `src/message/name.txt` | Output phản ánh tên mới |
-| Env var changed | Đặt `GREETING_SUFFIX=!!!` | Output phản ánh suffix mới |
-| No Project at execution | `--configuration-cache` | Không có configuration-cache problem tương ứng |
-| Configuration Cache reuse | Chạy hai lần cùng goal | Có thể reuse nếu build compatibility hợp lệ |
-| Portable output | Chạy trong copy/moved workspace | Nội dung giống với cùng inputs |
-| Output ownership | Xóa generated file, chạy lại | Gradle tái tạo hoặc restore đúng file |
-| Cache disabling | `--no-build-cache` | Output vẫn đúng khi action chạy |
-| Test suite | `./gradlew test` | JUnit tests pass, không phụ thuộc generated file nếu test không dùng nó |
+| First run correct | `generateGreeting` | UTF-8 output with correct name/suffix |
+| Unchanged inputs | Re-run same command | Usually `UP-TO-DATE` |
+| Restore build output | `clean generateGreeting --build-cache` | Can be `FROM-CACHE` if valid entry exists |
+| Input file changed | Edit `src/message/name.txt` | Output reflects new name |
+| Env var changed | Set `GREETING_SUFFIX=!!!` | Output reflects new suffix |
+| No Project at execution | `--configuration-cache` | No corresponding configuration-cache problems |
+| Configuration Cache reuse | Run same goal twice | Can reuse if build compatibility holds |
+| Portable output | Run in copied/moved workspace | Identical content for identical inputs |
+| Output ownership | Delete generated file, re-run | Gradle recreates or restores exact file |
+| Cache disabling | `--no-build-cache` | Output remains accurate when action executes |
+| Test suite | `./gradlew test` | JUnit tests pass, independent of generated file if unused by tests |
 
-### 16.2. Cách quan sát chi tiết
+### 16.2. Detailed observation
 
 ~~~bash
 ./gradlew generateGreeting \
     --configuration-cache --build-cache --info --stacktrace
 ~~~
 
-Xem:
+Inspect:
 
-- Thông báo store/reuse Configuration Cache.
-- Task execution history và lý do task not up-to-date.
-- `UP-TO-DATE` hay `FROM-CACHE` nếu có.
+- Configuration Cache store/reuse messages.
+- Task execution history and reasons a task was not up-to-date.
+- `UP-TO-DATE` or `FROM-CACHE` if present.
 - Task validation warnings/errors.
-- Report HTML khi có Configuration Cache problems.
-- Output file thực tế có nội dung đúng hay không.
+- HTML report when Configuration Cache problems occur.
+- Whether the actual output file contains the right content.
 
-`--info` giúp tìm nguyên nhân, nhưng **không nên parser log text như API ổn định**: Gradle version có thể đổi wording. Với automated regression tests, Gradle TestKit `TaskOutcome` là API tốt hơn khi kiểm task states.
+`--info` helps find causes, yet **do not parse log text as a stable API**: Gradle versions may change wording. For automated regression tests, Gradle TestKit `TaskOutcome` is the proper API for checking task states.
 
-### 16.3. TestKit dùng để kiểm caching behavior
+### 16.3. TestKit for testing caching behavior
 
-Một Gradle plugin hoặc custom task được chia sẻ qua nhiều modules nên có **functional tests**. Một chiến lược TestKit:
+A Gradle plugin or custom task shared across modules should have **functional tests**. A TestKit strategy:
 
-1. Tạo fixture build trong `@TempDir`.
-2. Áp plugin có task type cần test.
-3. Tạo input file và chạy task bằng `GradleRunner`.
-4. Assert output file bytes và task outcome sau lần đầu.
-5. Chạy lại cùng inputs, assert `TaskOutcome.UP_TO_DATE` khi phù hợp.
-6. Xóa output, chạy lại với `--build-cache`, assert correctness và kiểm `FROM_CACHE` nếu cache enabled/entry được lưu trong fixture.
-7. Đổi input file/env và chạy lại, assert output đổi đúng.
-8. Di chuyển fixture sang root path khác để kiểm relocatable caching.
-9. Test `--configuration-cache` hai lần và không có compatibility problems.
+1. Create a fixture build in `@TempDir`.
+2. Apply the plugin providing the task type under test.
+3. Create input files and run the task with `GradleRunner`.
+4. Assert output file bytes and task outcome after the first run.
+5. Re-run with unchanged inputs, asserting `TaskOutcome.UP_TO_DATE` where applicable.
+6. Delete outputs, re-run with `--build-cache`, assert correctness and check `FROM-CACHE` if cache is enabled and entry was stored in the fixture.
+7. Change input file/env and re-run, asserting outputs update properly.
+8. Move the fixture to another root path to verify relocatable caching.
+9. Test `--configuration-cache` twice with zero compatibility problems.
 
-Trích đoạn **Java 17 TestKit** minh họa core assertions (đặt trong một plugin test project có `gradleTestKit()` và JUnit Jupiter; cần fixture tạo plugin/task và inputs đúng):
+**Java 17 TestKit** snippet illustrating core assertions (placed inside a plugin test project with `gradleTestKit()` and JUnit Jupiter; requires fixture files setting up plugin/task and inputs):
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1319,211 +1319,211 @@ class ExampleTestKitAssertion {
 }
 ~~~
 
-**Đoạn trên là một helper minh họa, không phải standalone JUnit test class**: phải tạo đúng fixture files, copy task/plugin implementation, cung cấp JDK17 và kiểm lệnh được hỗ trợ. `TaskOutcome.FROM_CACHE` có thể dùng cho test sau khi xóa outputs với cache entry hợp lệ, nhưng không nên assert nó nếu chưa setup cache store/restore rõ.
+**The snippet above is an illustrative helper, not a standalone JUnit test class**: you must create valid fixture files, supply the task/plugin implementation, provide JDK 17, and invoke supported commands. `TaskOutcome.FROM_CACHE` can be used in tests after deleting outputs with a valid cache entry, though do not assert it without explicitly setting up cache store/restore.
 
-### 16.4. Đừng chỉ assert task outcome
+### 16.4. Do not assert task outcome alone
 
-Một task sai có thể `UP-TO-DATE` dù file output chứa nội dung cũ, vì inputs bị khai thiếu. Vì vậy TestKit phải assert cả **file contents** sau khi đổi inputs. Chẳng hạn đặt suffix `!!!`, đọc `build/generated/greeting.txt` và xác nhận là `Xin chào, Linh!!!`; không chỉ thấy `SUCCESS` rồi coi là đúng.
+A buggy task can report `UP-TO-DATE` even when the output file holds stale content because inputs were missing. Therefore, TestKit tests must also assert **file contents** after changing inputs. For instance, set suffix `!!!`, read `build/generated/greeting.txt`, and verify `Xin chào, Linh!!!` rather than trusting `SUCCESS` alone.
 
-### 16.5. Tránh flaky tests với environment/daemon
+### 16.5. Avoiding flaky tests with environment/daemon
 
-Khi TestKit test environment variables, sử dụng cơ chế cấu hình fixture/process environment được GradleRunner version hỗ trợ, tránh sửa `System.getenv` toàn JVM hoặc dựa vào host environment không kiểm soát. Nếu dùng shared Build Cache trong CI, cần tách cache namespaces/test fixtures để test không vô tình lấy một artifact cùng key từ người khác rồi làm assertion về execution count sai.
+When TestKit tests environment variables, use fixture/process environment configuration supported by your `GradleRunner` version instead of mutating process-wide `System.getenv` or relying on uncontrolled host environments. When using a shared Build Cache in CI, isolate test cache namespaces/fixtures so tests do not accidentally pull an artifact with the same key from another run and break execution-count assertions.
 
-## 17. Những lỗi phổ biến và hướng xử lý
+## 17. Common errors and fixes
 
-| Triệu chứng | Nguyên nhân có thể | Giải pháp |
+| Symptom | Possible cause | Solution |
 | --- | --- | --- |
-| Configuration Cache báo `invocation of Task.project at execution time` | Task action đọc Project | Đưa giá trị vào typed `@Input` khi configuration |
-| Project bị capture trong `doLast` | Closure giữ tham chiếu Gradle model | Dùng custom task type với managed properties |
-| `project.file`/`project.copy` trong `@TaskAction` | Gọi Project API ở execution | `RegularFileProperty`/`FileSystemOperations` |
-| `project.exec` trong action | Project API không hợp lệ ở execution | `ExecOperations` hoặc built-in `Exec` |
-| Task `UP-TO-DATE` dù env đã đổi | Env không được khai task input | `providers.environmentVariable` → `@Input` |
-| Task không chạy lại khi template file đổi | Thiếu `@InputFile`/`@InputFiles` | Khai đúng files và path normalization |
-| Build Cache restore output “của người khác” | Cache key thiếu inputs/implementation không deterministic | Sửa contract, vô hiệu hóa cache đến khi an toàn |
-| Static counter khác giữa invocations | JVM/classloader/Daemon lifecycle không ổn định | Không dùng static state làm output input |
-| Parallel tasks gây race trên global map | State shared không được đồng bộ/mô hình hóa | BuildService cho tài nguyên; file producer/consumer providers cho dữ liệu |
-| Output khác Windows và Linux | Encoding/line endings/locale/timezone | Cố định hoặc khai input môi trường |
-| Remote cache thường MISS | Absolute path trong input fingerprint | `@PathSensitive(RELATIVE)` khi semantics phù hợp |
-| Task có output nhưng Gradle không restore | Chưa `@CacheableTask`, cache disabled hoặc cache miss | Kiểm annotations, `--build-cache --info` |
-| Task không cacheable mặc dù annotated | Input validation fail/overlapping outputs hoặc cache disabled | Sửa task properties/outputs và warnings |
-| `@Input` trên file path string nhưng file content không được track | Chỉ khai path scalar | Dùng `@InputFile`/`@InputDirectory` |
-| `@Internal` che dữ liệu quan trọng | Property quyết định output nhưng bị loại khỏi key | Chuyển về `@Input` hoặc đúng file annotation |
-| Configuration Cache miss thường xuyên | Eager config input thay đổi hoặc build logic đổi | Dùng lazy providers, xem configuration inputs report |
-| Build logic chạy external command tại configuration | Process APIs không theo dõi đúng | `providers.exec` hoặc `ValueSource` khi phù hợp |
-| Task action tự ghi file ngoài outputs | Undeclared output/side effects | Khai đúng `@OutputFile`/`@OutputDirectory` hoặc non-cacheable |
-| Publish task bị skip vì cache | Side-effect task bị đánh dấu cacheable sai | Không dùng Build Cache cho deploy/upload semantics |
-| Task cần JDK17 nhưng Gradle dùng JVM khác | Toolchain/Daemon/CLI Java khác nhau | Kiểm Gradle `--version`, Java toolchain và task runtime |
-| TestKit báo plugin/task không thấy | Fixture thiếu plugin source/ID | Setup plugin-under-test classpath và files đúng |
-| Configuration Cache chỉ báo lỗi khi bật flag | Vi phạm vốn đã có nhưng trước đó không được kiểm | Xem problems report và sửa build logic |
-| Files đã bị xóa nhưng marker local còn | “Manual success flag” không phải real output | Khai output thật, không thay Gradle tracking bằng sentinel |
+| Configuration Cache reports `invocation of Task.project at execution time` | Task action reads `Project` | Pass values into typed `@Input` at configuration time |
+| `Project` captured in `doLast` | Closure holds Gradle model reference | Use custom task type with managed properties |
+| `project.file`/`project.copy` in `@TaskAction` | Calling `Project` API at execution | `RegularFileProperty`/`FileSystemOperations` |
+| `project.exec` in action | Invalid `Project` API at execution | `ExecOperations` or built-in `Exec` |
+| Task `UP-TO-DATE` despite env change | Env not declared as task input | `providers.environmentVariable` -> `@Input` |
+| Task skips re-running when template file changes | Missing `@InputFile`/`@InputFiles` | Declare files and path normalization |
+| Build Cache restores "someone else's" output | Cache key missing inputs/non-deterministic implementation | Fix contract; disable caching until safe |
+| Static counter differs across invocations | Unstable JVM/classloader/Daemon lifecycle | Never use static state as output input |
+| Parallel tasks race on global map | Unsynchronized/unmodeled shared state | `BuildService` for resources; file producer/consumer providers for data |
+| Output differs between Windows and Linux | Encoding/line endings/locale/timezone | Pin or declare environmental inputs |
+| Remote cache misses frequently | Absolute path in input fingerprint | `@PathSensitive(RELATIVE)` when semantically valid |
+| Task produces outputs yet Gradle never restores | Missing `@CacheableTask`, cache disabled, or cache miss | Check annotations, `--build-cache --info` |
+| Task not cacheable despite annotation | Input validation failure/overlapping outputs or cache disabled | Fix task properties/outputs and warnings |
+| `@Input` on file path string yet contents untracked | Declared only scalar path | Use `@InputFile`/`@InputDirectory` |
+| `@Internal` hides critical data | Output-determining property excluded from key | Change back to `@Input` or proper file annotation |
+| Configuration Cache misses frequently | Changing eager config input or build logic | Use lazy providers; inspect configuration inputs report |
+| Build logic runs external command at config time | Untracked process APIs | `providers.exec` or `ValueSource` where appropriate |
+| Task action writes files outside declared outputs | Undeclared output/side effects | Declare proper `@OutputFile`/`@OutputDirectory` or mark non-cacheable |
+| Publish task skipped due to cache | Side-effect task wrongly marked cacheable | Do not use Build Cache for deploy/upload semantics |
+| Task needs JDK 17 yet Gradle uses another JVM | Toolchain/Daemon/CLI Java mismatch | Check Gradle `--version`, Java toolchains, and task runtime |
+| TestKit reports plugin/task not found | Fixture missing plugin source/ID | Configure plugin-under-test classpath and files properly |
+| Configuration Cache fails only when flag enabled | Pre-existing violation previously unchecked | Inspect problems report and fix build logic |
+| Files deleted yet local marker remains | "Manual success flag" is not a real output | Declare real outputs; never replace Gradle tracking with sentinels |
 
-### 17.1. Một chuỗi debug có thể áp dụng ngay
+### 17.1. A debugging flow you can apply immediately
 
 ~~~text
-Task cho output không như kỳ vọng?
+Task produces unexpected output?
              |
              v
-Trong task action có truy cập Project/Settings/Task khác?
+Does the task action access Project/Settings/other Tasks?
              |
       +------+------+
       |             |
-     Có            Không
+     Yes            No
       |             |
       v             v
-Chuyển sang      So danh sách nguồn dữ liệu thực tế:
+Switch to        Compare real data sources:
 typed inputs     files/env/system props/time/CLI/tool/network
       |             |
       +------+------+
              |
              v
-Mọi nguồn quyết định output đã là @Input/@InputFile/...?
+Are all output-determining sources @Input/@InputFile/...?
              |
              v
-Mọi file được tạo đã có @OutputFile/@OutputDirectory?
+Do all created files have @OutputFile/@OutputDirectory?
              |
              v
-Task có deterministic, relocatable, side-effect-free?
+Is the task deterministic, relocatable, side-effect-free?
              |
              v
-Chạy --configuration-cache --build-cache --info
+Run --configuration-cache --build-cache --info
              |
              v
-Đổi từng input và assert nội dung output, rồi TestKit
+Change each input and assert output contents, then TestKit
 ~~~
 
-### 17.2. Những điều không nên làm để “chữa” cache
+### 17.2. Things NOT to do to "fix" caching
 
-- Không tắt toàn bộ Configuration Cache chỉ vì một `doLast` đọc `project.version` — sửa task action.
-- Không xóa `~/.gradle` liên tục: đó có thể làm lệnh chậm và không chữa khai thiếu input.
-- Không gắn `@CacheableTask` lên upload/deploy chỉ để có trạng thái FROM-CACHE.
-- Không đánh dấu `@Internal` lên mọi property để qua task validation.
-- Không tự đặt `outputs.upToDateWhen { false }` lên mọi task rồi tuyên bố vấn đề đã giải quyết.
-- Không dùng `afterEvaluate` để sửa một vi phạm **execution-time**.
-- Không sửa vào build output của task khác; dùng task/provider wiring.
-- Không coi một log “BUILD SUCCESSFUL” là bằng chứng outputs được tạo từ đúng inputs.
+- Do not disable Configuration Cache globally just because one `doLast` reads `project.version` — fix the task action.
+- Do not repeatedly delete `~/.gradle`: it slows down builds and does not fix missing input declarations.
+- Do not attach `@CacheableTask` to upload/deploy tasks just to see `FROM-CACHE`.
+- Do not slap `@Internal` onto every property just to pass task validation.
+- Do not add `outputs.upToDateWhen { false }` to every task and declare the problem solved.
+- Do not use `afterEvaluate` to fix an **execution-time** violation.
+- Do not mutate another task's build outputs; use task/provider wiring.
+- Do not treat a `BUILD SUCCESSFUL` log as proof that outputs were produced from the right inputs.
 
-## 18. Bài tập thực hành kèm đáp án
+## 18. Practice exercises with answers
 
-### Bài 1 — Khi nào Project API được phép?
+### Exercise 1 — When is the Project API allowed?
 
-**Câu hỏi:** Có thể viết `tasks.register('x') { outputFile.set(layout.buildDirectory.file('x.txt')) }` không?
+**Question:** Can you write `tasks.register('x') { outputFile.set(layout.buildDirectory.file('x.txt')) }`?
 
-**Đáp án:** Có. Trong configuration, dùng ProjectLayout để wire task output là cách phù hợp. Tránh gọi `project.layout` trong `@TaskAction` để tìm output.
+**Answer:** Yes. During configuration, using `ProjectLayout` to wire task outputs is proper. Avoid calling `project.layout` inside `@TaskAction` to locate outputs.
 
-### Bài 2 — Vì sao `project.version` trong doLast có thể fail?
+### Exercise 2 — Why can `project.version` in `doLast` fail?
 
-Nó truy cập Gradle Project model ở execution, không phù hợp Configuration Cache. Hơn nữa nếu output phụ thuộc version mà không khai `@Input`, cache key sai. Chuyển version thành `Property<String>` có `@Input`, wire ở configuration.
+It accesses the Gradle `Project` model at execution time, which violates Configuration Cache. Moreover, if the output depends on the version without declaring `@Input`, the cache key is wrong. Turn version into an `@Input Property<String>` wired during configuration.
 
-### Bài 3 — Static counter có đáng tin sau cache hit không?
+### Exercise 3 — Is a static counter reliable after a cache hit?
 
-Không. Static mutable state không phải Gradle task output hay persisted contract. Task có thể không chạy khi `UP-TO-DATE`/`FROM-CACHE`, Daemon/classloader cũng có thể thay đổi.
+No. Mutable static state is neither a Gradle task output nor a persisted contract. A task may skip running on `UP-TO-DATE`/`FROM-CACHE`, and the Daemon/classloader can also change.
 
-### Bài 4 — Environment đổi mà task UP-TO-DATE?
+### Exercise 4 — Environment changes yet task is `UP-TO-DATE`?
 
-Đó là dấu hiệu một input bị bỏ sót nếu env thật sự ảnh hưởng output. Dùng `providers.environmentVariable('GREETING_SUFFIX')` và `@Input Property<String>`.
+That signals a missed input if the env var actually affects the output. Use `providers.environmentVariable('GREETING_SUFFIX')` and `@Input Property<String>`.
 
-### Bài 5 — Vì sao cần PathSensitivity.RELATIVE?
+### Exercise 5 — Why is `PathSensitivity.RELATIVE` needed?
 
-Nếu input identity chỉ phụ thuộc relative location/content, absolute paths khác nhau trên máy dev/CI không nên tạo cache keys khác. `RELATIVE` giúp việc cache reuse across workspaces khi task outputs thật sự relocatable.
+If input identity depends only on relative location/content, differing absolute paths on dev/CI machines should not yield different cache keys. `RELATIVE` enables cache reuse across workspaces when task outputs are genuinely relocatable.
 
-### Bài 6 — Có thể dùng `@Internal` để “tắt tracking” một file mà task cần không?
+### Exercise 6 — Can `@Internal` be used to "disable tracking" on a file a task needs?
 
-Không nếu file ảnh hưởng output. `@Internal` loại property khỏi task input/output model, làm cache/up-to-date checks sai.
+Not if the file affects the output. `@Internal` removes the property from the task input/output model, breaking caching/up-to-date checks.
 
-### Bài 7 — Configuration Cache hit có bảo đảm task không chạy?
+### Exercise 7 — Does a Configuration Cache hit guarantee tasks will not run?
 
-Không. Nó chỉ reuse configuration. Task vẫn chạy hoặc restore outputs theo input/output snapshot và task history/Build Cache.
+No. It only reuses configuration. Tasks still execute or restore outputs based on input/output snapshots, task history, and Build Cache.
 
-### Bài 8 — Build Cache hit khác UP-TO-DATE?
+### Exercise 8 — How does a Build Cache hit differ from `UP-TO-DATE`?
 
-`UP-TO-DATE` là reuse local output/history trong workspace; `FROM-CACHE` là restore cached outputs theo key. Cả hai có thể tránh chạy action nhưng không có nghĩa giống nhau.
+`UP-TO-DATE` reuses local outputs/history in the workspace; `FROM-CACHE` restores cached outputs by key. Both avoid running the action, yet mean different things.
 
-### Bài 9 — Task dùng Instant.now để ghi artifact?
+### Exercise 9 — Task uses `Instant.now()` to write an artifact?
 
-Nếu timestamp phải thay ở mỗi invocation, output không deterministic theo static inputs; không nên cache. Nếu timestamp là build version cố định, đưa nó thành declared `@Input` và kiểm policy về reproducibility.
+If the timestamp must change on every invocation, output is not deterministic from static inputs; do not cache it. If the timestamp is a fixed build version, declare it as `@Input` and review reproducibility policies.
 
-### Bài 10 — Khi nào dùng Gradle BuildService?
+### Exercise 10 — When should Gradle `BuildService` be used?
 
-Khi nhiều tasks cần chia sẻ resource/session/permit, nhất là giới hạn concurrency. Nhưng state trả về làm đổi output vẫn phải được khai tracked input, không dùng service để che dependency.
+When multiple tasks must share a resource/session/permit, especially with concurrency limits. Any returned state that changes outputs must still be declared as a tracked input; never use a service to hide dependencies.
 
-### Bài 11 — Dùng ExecOperations có tự khai inputs không?
+### Exercise 11 — Does using `ExecOperations` automatically declare inputs?
 
-Không. Nó là service thực thi external process, không tự đoán executable version, args, env hay files nào quyết định output. Phải khai hoặc không cache khi không thể khai đầy đủ.
+No. It is a service for running external processes; it does not infer which executable version, args, env, or files determine outputs. Declare them explicitly or avoid caching if they cannot be modeled completely.
 
-### Bài 12 — Tại sao file output cần được công bố?
+### Exercise 12 — Why must output files be declared?
 
-Gradle phải biết file nào thuộc task để up-to-date check, dọn/restores outputs và phát hiện ownership/overlap. Tự ghi `build/generated/x.txt` mà không có `@OutputFile` làm tracking thiếu.
+Gradle must know which files belong to a task for up-to-date checks, cleaning/restoring outputs, and detecting ownership/overlap. Writing `build/generated/x.txt` without `@OutputFile` leaves tracking incomplete.
 
-### Bài 13 — TestKit phải assert điều gì?
+### Exercise 13 — What must TestKit assert?
 
-Không chỉ task outcome. Cần kiểm output file contents khi source/env thay, `UP_TO_DATE` khi inputs không đổi, cache restore nếu có setup, và chạy với `--configuration-cache` để phát hiện unsupported Gradle model references.
+Not just task outcomes. Verify output file contents when sources/env change, `UP_TO_DATE` when inputs are unchanged, cache restoration if configured, and run with `--configuration-cache` to catch unsupported Gradle model references.
 
-### Bài 14 — Secrets có nên đưa vào cacheable @Input không?
+### Exercise 14 — Should secrets go into cacheable `@Input`s?
 
-Cẩn trọng. Provider lazy giúp giảm việc serialize raw value ở configuration, nhưng task vẫn có thể có input fingerprint/log/output dính thông tin nhạy cảm. Upload/deploy dùng secrets thường không phải cacheable pure transform; bảo vệ tokens và dùng cơ chế credential phù hợp.
+Be careful. Lazy providers avoid serializing raw values during configuration, yet tasks can still expose sensitive data in input fingerprints/logs/outputs. Upload/deploy tasks using secrets are generally not pure cacheable transforms; protect tokens and use proper credential mechanisms.
 
-### Bài 15 — Một custom task đọc config file khi configuration có tuyệt đối bị cấm?
+### Exercise 15 — Is a custom task reading a config file at configuration time strictly forbidden?
 
-Không. Gradle có thể theo dõi configuration-time file read, nhưng điều đó có thể làm invalidate toàn bộ Configuration Cache. Với dữ liệu chỉ cần cho task, nên wire lazy input provider hoặc `@InputFile` để thay đổi chỉ ảnh hưởng task.
+No. Gradle can track configuration-time file reads, though doing so can invalidate the entire Configuration Cache. For data needed only by one task, wire a lazy input provider or `@InputFile` so changes affect only that task.
 
-### Bài 16 — Chạy `clean` rồi không thấy FROM-CACHE có phải lỗi?
+### Exercise 16 — Running `clean` and not seeing `FROM-CACHE` is an error?
 
-Không nhất thiết. Cache có thể disabled, chưa có entry, task implementation/input key đã đổi, cache eviction hoặc Gradle task không cacheable. Xem `--info` và xác nhận file output đúng.
+Not necessarily. Caching may be disabled, no entry exists yet, task implementation/input keys changed, the entry was evicted, or the task is not cacheable. Check `--info` and verify output files are accurate.
 
-### Bài 17 — Vì sao dùng UTF-8 và LF cố định?
+### Exercise 17 — Why use fixed UTF-8 and LF?
 
-Để cùng inputs sinh cùng output bytes trên Windows/Linux, giúp reproducibility và cache sharing. Nếu output cần format theo locale/OS, biến ảnh hưởng phải được khai input.
+So identical inputs yield identical output bytes across Windows and Linux, enabling reproducibility and cache sharing. If outputs must vary by locale/OS, declare the influencing variable as an input.
 
-### Bài 18 — Một task chỉ in logger.quiet có nên @CacheableTask?
+### Exercise 18 — Should a task that only prints `logger.quiet` have `@CacheableTask`?
 
-Không có artifact output có ích để restore; caching task action chỉ in stdout có thể làm mất log ở cache hit. Giữ non-cacheable task phù hợp và không giả mạo output.
+There is no useful artifact output to restore; caching an action that only prints stdout would drop the log on a cache hit. Keep such tasks appropriately non-cacheable and do not fabricate fake outputs.
 
-### Bài 19 — Consumer có thể dùng Project.tasks.getByName từ action để tìm producer không?
+### Exercise 19 — Can a consumer use `Project.tasks.getByName` inside an action to find its producer?
 
-Không nên. Wire provider output của producer vào input của consumer **ở configuration**, tránh Project lookup tại execution và cho Gradle biết task dependency/dataflow.
+Do not do this. Wire the producer's output provider into the consumer's input **at configuration time**, avoiding `Project` lookup at execution and informing Gradle of task dependencies/dataflow.
 
-### Bài 20 — Configuration Cache báo Project access, nên dùng afterEvaluate?
+### Exercise 20 — Configuration Cache reports `Project` access; should you use `afterEvaluate`?
 
-Không. `afterEvaluate` là lifecycle hook configuration và không chữa việc task action đọc Project. Cần chuyển dữ liệu sang typed task properties/services phù hợp.
+No. `afterEvaluate` is a configuration lifecycle hook and does not fix an **execution-time** `Project` read inside a task action. Move the data into typed task properties/services.
 
-## 19. Checklist QA cho Gradle task trước khi bật Build Cache
+## 19. QA checklist for a Gradle task before enabling Build Cache
 
-1. Task có mô tả rõ **đầu vào, đầu ra và side effects** không?
-2. Mọi task action chỉ đọc task properties/injected services, không truy cập `Project`?
-3. Không có closure `doLast`/`doFirst` capture `Project`/`Settings`/Gradle model không hỗ trợ?
-4. Scalar config/version/mode được khai `@Input`?
-5. Input files/directories được khai `@InputFile`/`@InputFiles`/`@InputDirectory`?
-6. Classpaths được normalized bằng `@Classpath`/`@CompileClasspath` khi phù hợp?
-7. File/directory outputs được khai `@OutputFile`/`@OutputDirectory`?
-8. Task input path sensitivity đã chọn đúng để có thể relocatable?
-9. Env/system properties ảnh hưởng output được đưa vào Provider/`@Input`?
-10. Không đọc time/random/locale/host/network state như hidden inputs?
-11. Không dùng static mutable state để trao đổi dữ liệu giữa tasks?
-12. Nếu cần shared resource, có BuildService và limit concurrency phù hợp?
-13. Custom task không ghi file ngoài outputs; local state có khai `@LocalState` khi cần?
-14. Không có overlapping output directories/files giữa tasks?
-15. Nếu gọi external tool, executable/version/flags/files/env được mô hình hóa?
-16. Cùng inputs ở hai clean workspaces có sinh byte-identical outputs?
-17. Task có thật sự đáng cache (không phải deploy/publish/email/cleanup)?
-18. Đã chạy `--configuration-cache` và kiểm report?
-19. Đã chạy `--build-cache --info`, kiểm UP-TO-DATE/FROM-CACHE khi phù hợp?
-20. Đã thử thay từng input và assert **nội dung output**, không chỉ success status?
-21. Nếu shared cache dùng trong CI, đã kiểm không có secrets/unsafe artifact leaks?
-22. Có functional TestKit tests để chống tái phát lỗi khi sửa build logic?
+1. Does the task clearly specify its **inputs, outputs, and side effects**?
+2. Do all task actions read only task properties/injected services without accessing `Project`?
+3. Are there zero `doLast`/`doFirst` closures capturing `Project`/`Settings`/unsupported Gradle models?
+4. Are scalar configs/versions/modes declared with `@Input`?
+5. Are input files/directories declared with `@InputFile`/`@InputFiles`/`@InputDirectory`?
+6. Are classpaths normalized with `@Classpath`/`@CompileClasspath` where appropriate?
+7. Are file/directory outputs declared with `@OutputFile`/`@OutputDirectory`?
+8. Is task input path sensitivity chosen properly for relocatability?
+9. Are output-affecting env/system properties wired via Providers/`@Input`?
+10. Are time/randomness/locale/host/network state never read as hidden inputs?
+11. Is mutable static state avoided for passing data between tasks?
+12. If a shared resource is needed, is a `BuildService` used with an appropriate concurrency limit?
+13. Does the custom task avoid writing files outside declared outputs, using `@LocalState` for local state when needed?
+14. Are there zero overlapping output directories/files across tasks?
+15. If external tools are invoked, are executable/version/flags/files/env modeled?
+16. Do identical inputs in two clean workspaces produce byte-identical outputs?
+17. Is the task genuinely worth caching (not deploy/publish/email/cleanup)?
+18. Have you run `--configuration-cache` and inspected any reports?
+19. Have you run `--build-cache --info` and verified `UP-TO-DATE`/`FROM-CACHE` where applicable?
+20. Have you changed each input and asserted **output contents**, not just success status?
+21. If a shared CI cache is used, have you verified no secrets/unsafe artifacts leak?
+22. Are there functional TestKit tests to prevent regressions when build logic changes?
 
-## 20. Nguồn tài liệu Gradle chính thức
+## 20. Official Gradle documentation sources
 
-- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): tránh truy cập `Project` trong task execution, chuyển Project values thành typed inputs.
-- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): những Gradle model types, live JVM state và external process operations bị giới hạn; theo dõi environment/file/system properties; Providers/ValueSource.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration inputs, cache invalidation, serialization và reports.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cache key, `@CacheableTask`, output reuse và điều kiện cacheable.
+- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): avoiding `Project` access during task execution, turning `Project` values into typed inputs.
+- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): restricted Gradle model types, live JVM state, and external process operations; tracking environment/file/system properties; Providers/`ValueSource`.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration inputs, cache invalidation, serialization, and reports.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cache keys, `@CacheableTask`, output reuse, and cacheability conditions.
 - [Gradle — Build Cache Concepts](https://docs.gradle.org/current/userguide/build_cache_concepts.html): repeatable outputs, relocatable inputs, cache misses/hits.
-- [Gradle — Common Build Cache Problems](https://docs.gradle.org/current/userguide/common_caching_problems.html): undeclared inputs, environment, line endings, timezone, overlapping outputs và non-repeatable results.
+- [Gradle — Common Build Cache Problems](https://docs.gradle.org/current/userguide/common_caching_problems.html): undeclared inputs, environment, line endings, timezone, overlapping outputs, and non-repeatable results.
 - [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): task classes, annotations, Inputs/Outputs APIs.
 - [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): up-to-date checking, declared input/output semantics.
-- [Gradle — Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html): sharing resources giữa tasks, lifecycle và `@ServiceReference`.
-- [Gradle — Services and Service Injection](https://docs.gradle.org/current/userguide/service_injection.html): `ExecOperations`, `FileSystemOperations`, `ProviderFactory` và supported services.
-- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): `Property<T>`, `Provider<T>`, typed task properties và provider wiring.
-- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named` và configuration avoidance.
+- [Gradle — Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html): sharing resources across tasks, lifecycle, and `@ServiceReference`.
+- [Gradle — Services and Service Injection](https://docs.gradle.org/current/userguide/service_injection.html): `ExecOperations`, `FileSystemOperations`, `ProviderFactory`, and supported services.
+- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): `Property<T>`, `Provider<T>`, typed task properties, and provider wiring.
+- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named`, and configuration avoidance.
 - [Gradle — TestKit](https://docs.gradle.org/current/userguide/test_kit.html): functional tests, `GradleRunner`/`TaskOutcome`.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): JDK selection cho Java 17 tasks.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): JDK selection for Java 17 tasks.

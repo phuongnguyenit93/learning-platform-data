@@ -1,20 +1,20 @@
-# Kiểm tra nội dung target và chạy artifact đã đóng gói bằng Maven
+# Inspecting target Contents and Running Packaged Maven Artifacts
 
-## 1. Mục tiêu và các khái niệm cần phân biệt
+## 1. Goal and Concepts to Distinguish
 
-Sau khi hoàn tất dự án Java đầu tiên bằng Maven, bạn cần xác nhận **Maven đã tạo ra file gì**, **artifact chứa những gì** và **cách chạy nó trong terminal**, thay vì chỉ dừng ở dòng `BUILD SUCCESS`. Bài thực hành này đi theo luồng: build sạch → xem `target/` → kiểm tra JAR và manifest → chạy ứng dụng → xử lý lỗi.
+After finishing your first Java project with Maven, you should verify **what files Maven produced**, **what the artifact contains**, and **how to run it from the terminal**, rather than stopping at the `BUILD SUCCESS` line. This practice lesson follows the flow: clean build → inspect `target/` → inspect JAR and manifest → run the application → troubleshoot errors.
 
-- **`target/`:** thư mục output mặc định của Maven, nằm cạnh `pom.xml` của module.
-- **`target/classes/`:** chứa bytecode `.class` đã biên dịch từ `src/main/java` và các resource lấy từ `src/main/resources`.
-- **Artifact:** sản phẩm của phase `package`; với `<packaging>jar</packaging>` thường là file `.jar` trong `target/`. Dự án `war` thường tạo `.war`; loại `pom` không mặc định tạo JAR.
-- **Manifest:** tập tin `META-INF/MANIFEST.MF` bên trong JAR, có thể khai báo `Main-Class` để `java -jar` biết class nào có hàm `main`.
-- **Thin JAR và fat JAR:** JAR thông thường của Maven chứa class/resource của dự án nhưng không tự gom hết dependency vào trong; fat/uber JAR là sản phẩm đóng gói mở rộng khi ứng dụng có thư viện ngoài.
+- **`target/`:** Maven's default output directory, located alongside the module's `pom.xml`.
+- **`target/classes/`:** holds compiled `.class` bytecode from `src/main/java` and resources copied from `src/main/resources`.
+- **Artifact:** the output of the `package` phase; with `<packaging>jar</packaging>`, it is normally a `.jar` file in `target/`. A `war` project typically produces `.war`; `pom` packaging does not produce a JAR by default.
+- **Manifest:** the `META-INF/MANIFEST.MF` file inside a JAR, which can declare `Main-Class` so `java -jar` knows which class holds `main`.
+- **Thin JAR vs. fat JAR:** a standard Maven JAR contains the project's own classes and resources without bundling all dependencies inside; a fat/uber JAR is an extended package used when an application relies on external libraries.
 
-Các ví dụ dùng **JDK 17+**, Maven 3.x và Java tiêu chuẩn, không có dependency ngoài. Cú pháp `mvn`, `java`, `jar` hoạt động trên Windows, Linux và macOS nếu JDK/Maven đã được cài và có trong `PATH`. Riêng các lệnh xem thư mục sẽ được tách theo hệ điều hành.
+The examples use **JDK 17+**, Maven 3.x, and standard Java, with no external dependencies. The `mvn`, `java`, and `jar` commands work across Windows, Linux, and macOS as long as JDK and Maven are installed and on `PATH`. Directory-listing commands are shown separately per operating system.
 
-## 2. Build đúng phase để có artifact
+## 2. Building the Right Phase to Produce an Artifact
 
-Mở terminal **tại thư mục chứa `pom.xml`**; kiểm tra công cụ rồi build:
+Open a terminal **in the directory containing `pom.xml`**; check the tools and build:
 
 ~~~bash
 java -version
@@ -23,25 +23,25 @@ mvn -version
 mvn clean package
 ~~~
 
-`clean` thuộc clean lifecycle, thường xóa `target/` cũ. `package` chạy default lifecycle đến phase đóng gói: xử lý resource, compile code, compile/chạy test theo cấu hình, rồi đóng gói. Lệnh `mvn package` không tự chạy `clean`; với bài này, `mvn clean package` giúp tránh nhầm file còn sót từ lần build trước.
+`clean` belongs to the clean lifecycle and normally deletes the old `target/` directory. `package` runs the default lifecycle up to the packaging phase: processing resources, compiling code, compiling/running tests if configured, and packaging. Running `mvn package` does not automatically run `clean`; in this lesson, `mvn clean package` prevents confusion with leftover files from an earlier build.
 
-Trong log hãy tìm `BUILD SUCCESS` và thông tin plugin đóng gói artifact. Nếu là `BUILD FAILURE`, đọc nguyên nhân lỗi ở phase/plugin đang chạy trước khi xử lý file trong `target`; không mặc định rằng đã có JAR mới. Lần chạy đầu có thể cần mạng để Maven tải plugin/dependency.
+In the log, look for `BUILD SUCCESS` and messages from the packaging plugin. If you see `BUILD FAILURE`, read the error cause in the failing phase/plugin before inspecting files in `target`; do not assume a fresh JAR was created. The first run may require network access for Maven to download plugins/dependencies.
 
-Với Maven packaging `jar` và POM không sửa tên output, quy tắc thường là:
+With Maven `jar` packaging and a POM that does not override output naming, the standard naming convention is:
 
 ~~~text
 target/<artifactId>-<version>.jar
 ~~~
 
-Ví dụ `artifactId=demo-artifact`, `version=1.0.0` tạo `target/demo-artifact-1.0.0.jar`. Cấu hình `<build><finalName>...</finalName></build>` có thể đổi tên tệp. Với dự án đa module, mỗi module có thể có `target/` riêng; cần xác định đúng module tạo artifact.
+For example, `artifactId=demo-artifact` and `version=1.0.0` produce `target/demo-artifact-1.0.0.jar`. Configuring `<build><finalName>...</finalName></build>` can change the filename. In a multi-module project, each module can have its own `target/` directory; identify the exact module producing the artifact.
 
-**Đừng nhầm các phase:** `mvn compile` chỉ đủ để tạo output compile trong `target/classes`; `mvn test` chạy đến phase test nhưng chưa nhất thiết tạo JAR; `mvn package` mới thực hiện đóng gói; `mvn install` còn chép artifact vào Maven repository cục bộ sau khi hoàn tất các phase trước. Không cần `install` chỉ để chạy JAR từ `target`.
+**Do not confuse the phases:** `mvn compile` only goes far enough to create compiled output in `target/classes`; `mvn test` runs through the test phase without necessarily creating a JAR; `mvn package` performs packaging; `mvn install` additionally copies the artifact into your local Maven repository after completing earlier phases. You do not need `install` just to run a JAR from `target`.
 
-## 3. Ví dụ tự kiểm tra: một JAR ứng dụng hoàn chỉnh
+## 3. Self-Check Example: A Complete Application JAR
 
-Để có tên file, manifest và stdout nhất quán, hãy dùng ví dụ Java 17 sau.
+To have consistent filenames, manifest, and stdout, use the following Java 17 example.
 
-### 3.1. Cấu trúc dự án trước khi build
+### 3.1. Project Structure Before Building
 
 ~~~text
 demo-artifact/
@@ -56,9 +56,9 @@ demo-artifact/
             └── app.properties
 ~~~
 
-Đặt file `App.java` trong thư mục package tương ứng với `package org.example;`. File `app.properties` nằm ở root của `src/main/resources` nên được copy vào root của classpath trong bước `process-resources`.
+Place `App.java` in the package directory corresponding to `package org.example;`. Placing `app.properties` at the root of `src/main/resources` causes it to be copied to the root of the classpath during `process-resources`.
 
-### 3.2. Nội dung `pom.xml`
+### 3.2. Contents of `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -102,9 +102,9 @@ demo-artifact/
 </project>
 ~~~
 
-`groupId`/`artifactId`/`version` xác định tọa độ artifact. `maven.compiler.release=17` nhắm tới Java 17 (cần JDK chạy build hỗ trợ release 17). Compiler Plugin biên dịch Java; JAR Plugin đóng gói và ghi `Main-Class: org.example.App` vào manifest. Ghim phiên bản plugin giúp build ổn định hơn giữa các máy; các phiên bản trong ví dụ là bản đã phát hành, không phải bắt buộc mọi dự án dùng giống hệt.
+`groupId`/`artifactId`/`version` define the artifact coordinates. `maven.compiler.release=17` targets Java 17 (requires a build JDK supporting release 17). The Compiler Plugin compiles Java; the JAR Plugin packages the archive and writes `Main-Class: org.example.App` into the manifest. Pinning plugin versions makes builds more consistent across machines; the versions in this example are released versions, not a mandate that every project use those exact numbers.
 
-### 3.3. Nội dung `src/main/java/org/example/App.java`
+### 3.3. Contents of `src/main/java/org/example/App.java`
 
 ~~~java
 package org.example;
@@ -129,36 +129,36 @@ public class App {
 }
 ~~~
 
-Ứng dụng đọc resource từ **classpath**, nên khi file `app.properties` nằm trong JAR, chương trình vẫn tìm thấy resource mà không phụ thuộc vào thư mục đang đứng. `try-with-resources` đóng stream; kiểm tra `null` giúp phát hiện resource thiếu rõ ràng.
+The application reads the resource from the **classpath**, so when `app.properties` is inside the JAR, the program still locates it regardless of the current working directory. `try-with-resources` closes the stream; the `null` check makes a missing resource fail clearly.
 
-### 3.4. Nội dung `src/main/resources/app.properties`
+### 3.4. Contents of `src/main/resources/app.properties`
 
 ~~~properties
 message=Hello from packaged JAR!
 ~~~
 
-### 3.5. Build và chạy
+### 3.5. Build and Run
 
-Tại root `demo-artifact/`:
+From the `demo-artifact/` root:
 
 ~~~bash
 mvn clean package
 java -jar target/demo-artifact-1.0.0.jar
 ~~~
 
-Kết quả **stdout từ ứng dụng** khi chạy thành công:
+Expected **stdout from the application** on success:
 
 ~~~text
 Hello from packaged JAR!
 ~~~
 
-Các log Maven khi build khác theo phiên bản và môi trường nên không coi chúng là stdout cố định của chương trình. `java -jar` sẽ dùng `Main-Class` đã cấu hình trong manifest. Trên Windows, dấu `/` trong đường dẫn tương đối trên vẫn được Java và Maven nhận; bạn cũng có thể dùng `target\demo-artifact-1.0.0.jar`.
+Maven's build logs vary by version and environment, so do not treat them as fixed program stdout. `java -jar` uses the `Main-Class` configured in the manifest. On Windows, `/` in the relative path above is still accepted by Java and Maven; you may also write `target\demo-artifact-1.0.0.jar`.
 
-Nếu dự án cung cấp Maven Wrapper, dùng `./mvnw clean package` trên Linux/macOS hoặc `.\mvnw.cmd clean package` trong PowerShell Windows để chạy bằng bản Maven mà dự án cấu hình. Wrapper không thay thế yêu cầu cài JDK phù hợp.
+If a project provides a Maven Wrapper, run `./mvnw clean package` on Linux/macOS or `.\mvnw.cmd clean package` in Windows PowerShell to use the project-configured Maven version. The wrapper does not replace the need for an appropriate JDK.
 
-## 4. Phân tích cấu trúc `target/`
+## 4. Analyzing the `target/` Structure
 
-Sau build thành công, các mục tiêu biểu có dạng:
+After a successful build, typical items look like:
 
 ~~~text
 target/
@@ -169,23 +169,23 @@ target/
 │           └── App.class
 ├── maven-archiver/
 │   └── pom.properties
-├── maven-status/                  # có thể có metadata compile
-└── demo-artifact-1.0.0.jar        # artifact đã đóng gói
+├── maven-status/                  # may contain compile metadata
+└── demo-artifact-1.0.0.jar        # packaged artifact
 ~~~
 
-Maven có thể tạo thêm `generated-sources/`, `test-classes/`, `surefire-reports/` hay mục khác tùy plugin và bài test. Đây là cây **những mục cần hiểu**, không phải danh sách chắc chắn giống hệt trên mọi máy.
+Maven may also generate `generated-sources/`, `test-classes/`, `surefire-reports/`, or other directories depending on plugins and tests. This tree shows **the key items to understand**, not a guarantee that every machine has the exact same directory list.
 
-| Đường dẫn | Nguồn gốc / ý nghĩa | Cần xác minh |
+| Path | Origin / Meaning | What to Verify |
 | --- | --- | --- |
-| `target/classes/org/example/App.class` | Bytecode sau compile của `App.java` | Có đúng package và class không? |
-| `target/classes/app.properties` | Resource từ `src/main/resources` | Có resource mà chương trình cần không? |
-| `target/demo-artifact-1.0.0.jar` | Artifact của phase package | Có tồn tại, không rỗng và mở được không? |
-| `target/maven-archiver/` | Metadata Maven dùng khi đóng gói archive | Đây không phải file thực thi |
-| `target/test-classes/` | Class/resource test nếu test được compile | Không có nếu ví dụ không tạo test |
-| `target/surefire-reports/` | Kết quả unit test của Surefire khi có test chạy | Xem `.txt`, `.xml` nếu được tạo |
-| `target/generated-sources/`, `target/maven-status/` | File phụ trợ của một số plugin | Không phải artifact phân phối chính |
+| `target/classes/org/example/App.class` | Compiled bytecode of `App.java` | Are the package and class name right? |
+| `target/classes/app.properties` | Resource from `src/main/resources` | Are the resources the program expects present? |
+| `target/demo-artifact-1.0.0.jar` | Artifact of the `package` phase | Does it exist, is it non-empty, and can it be opened? |
+| `target/maven-archiver/` | Maven metadata used when packaging the archive | This is not an executable file |
+| `target/test-classes/` | Test classes/resources if tests were compiled | Absent if the example has no tests |
+| `target/surefire-reports/` | Surefire unit test results when tests ran | Inspect `.txt` and `.xml` if generated |
+| `target/generated-sources/`, `target/maven-status/` | Auxiliary files from plugins | Not the main deliverable artifact |
 
-Cách xem output trên **Linux/macOS (Bash/Zsh)**:
+Viewing outputs on **Linux/macOS (Bash/Zsh)**:
 
 ~~~bash
 ls -la target
@@ -193,7 +193,7 @@ ls -R target/classes
 ls -lh target/demo-artifact-1.0.0.jar
 ~~~
 
-Trên **Windows PowerShell**:
+On **Windows PowerShell**:
 
 ~~~powershell
 Get-ChildItem .\target
@@ -201,7 +201,7 @@ Get-ChildItem .\target\classes -Recurse
 Get-Item .\target\demo-artifact-1.0.0.jar
 ~~~
 
-Trên **Windows Command Prompt**:
+On **Windows Command Prompt**:
 
 ~~~bat
 dir target
@@ -209,17 +209,17 @@ dir target\classes /s
 dir target\demo-artifact-1.0.0.jar
 ~~~
 
-Nếu chỉ có `target/classes` mà chưa có `.jar`, có thể bạn mới chạy `compile`. Nếu không có `target`, kiểm tra vị trí `pom.xml` và tình trạng build. Nếu có nhiều file `.jar` (ví dụ plugin shade hoặc plugin của framework), kiểm tra log đóng gói và cấu hình plugin để chọn đúng artifact.
+If only `target/classes` exists without a `.jar`, you likely only ran `compile`. If `target` does not exist at all, check the directory of `pom.xml` and the build status. If multiple `.jar` files exist (for example, from a shade plugin or framework plugin), inspect the packaging logs and plugin configuration to select the right artifact.
 
-## 5. Kiểm tra file *bên trong* JAR và manifest
+## 5. Inspecting Files *Inside* the JAR and the Manifest
 
-JAR là archive tương thích ZIP. JDK có lệnh `jar tf` liệt kê entry mà không giải nén. Trên cả ba hệ điều hành:
+A JAR is a ZIP-compatible archive. The JDK provides `jar tf` to list entries without extracting. Across all three operating systems:
 
 ~~~bash
 jar tf target/demo-artifact-1.0.0.jar
 ~~~
 
-Trong danh sách, cần tìm ít nhất:
+In the list, look for at least:
 
 ~~~text
 META-INF/
@@ -228,23 +228,23 @@ org/example/App.class
 app.properties
 ~~~
 
-Thứ tự entry và metadata khác có thể thay đổi. File `App.java` thường không nằm trong JAR ứng dụng thông thường: ở đây Maven đóng gói file `.class`, resource và metadata, không đóng gói mã nguồn Java theo mặc định.
+Entry order and other metadata can vary. `App.java` is normally absent from a regular application JAR: here Maven packages `.class` files, resources, and metadata, not Java source code by default.
 
-Để đọc manifest trên **Linux/macOS** nếu có `unzip`:
+To read the manifest on **Linux/macOS** if `unzip` is available:
 
 ~~~bash
 unzip -p target/demo-artifact-1.0.0.jar META-INF/MANIFEST.MF
 ~~~
 
-Trong nội dung cần có một dòng:
+Inside the contents, look for the line:
 
 ~~~text
 Main-Class: org.example.App
 ~~~
 
-Cấu hình `mainClass` của JAR Plugin đã tạo dòng này. `Main-Class` dùng **tên đầy đủ của class** (`org.example.App`), không dùng đường dẫn file `App.java`, `App.class` hoặc tên artifact. Nếu thiếu, `java -jar` sẽ báo `no main manifest attribute` dù JAR đã tạo thành công.
+The JAR Plugin's `mainClass` setting generated this line. `Main-Class` takes the **fully qualified class name** (`org.example.App`), not a file path like `App.java`, `App.class`, or the artifact name. If omitted, `java -jar` fails with `no main manifest attribute` even though the JAR was built successfully.
 
-Trên **Windows**, ngoài `jar tf`, có thể trích riêng manifest ra thư mục kiểm tra để đọc bằng PowerShell:
+On **Windows**, besides `jar tf`, you can extract just the manifest into an inspection directory to read in PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force .\manifest-check | Out-Null
@@ -254,83 +254,83 @@ Get-Content .\META-INF\MANIFEST.MF
 Set-Location ..
 ~~~
 
-`manifest-check` là thư mục kiểm tra thủ công, không phải một phần mặc định của `target`. Công cụ `jar` đi kèm JDK; nếu terminal không tìm thấy lệnh, kiểm tra JDK và `PATH`.
+`manifest-check` is a manual inspection directory, not a default part of `target`. The `jar` tool comes with the JDK; if the terminal cannot find the command, check your JDK installation and `PATH`.
 
-## 6. Chạy `java -jar`, `java -cp` và `target/classes` đúng mục đích
+## 6. Using `java -jar`, `java -cp`, and `target/classes` for the Right Purpose
 
-### 6.1. `java -jar`: thực thi theo manifest
+### 6.1. `java -jar`: Running via the Manifest
 
 ~~~bash
 java -jar target/demo-artifact-1.0.0.jar
 ~~~
 
-JVM mở archive, đọc `META-INF/MANIFEST.MF`, lấy `Main-Class` và gọi `public static void main(String[] args)`. Với ví dụ trên, output là `Hello from packaged JAR!`. Một JAR **không có Main-Class** vẫn có thể là thư viện hợp lệ: không phải mọi artifact JAR đều chạy được bằng `java -jar`.
+The JVM opens the archive, reads `META-INF/MANIFEST.MF`, retrieves `Main-Class`, and invokes `public static void main(String[] args)`. With the example above, the output is `Hello from packaged JAR!`. A JAR **without a `Main-Class`** can still be a valid library: not every JAR artifact is meant to be run with `java -jar`.
 
-### 6.2. `java -cp`: tự chỉ định class có main
+### 6.2. `java -cp`: Specifying the Main Class Explicitly
 
 ~~~bash
 java -cp target/demo-artifact-1.0.0.jar org.example.App
 ~~~
 
-Lệnh này cũng in:
+This command also prints:
 
 ~~~text
 Hello from packaged JAR!
 ~~~
 
-`-cp` (hay `-classpath`) cung cấp nơi JVM tìm class và resource, còn `org.example.App` là main class. Không cần khai báo `Main-Class` trong manifest. Vì ví dụ chỉ dùng JDK, classpath một JAR là đủ.
+`-cp` (or `-classpath`) tells the JVM where to search for classes and resources, while `org.example.App` specifies the main class. No `Main-Class` entry is required in the manifest. Because the example only uses the JDK, a single JAR on the classpath suffices.
 
-### 6.3. Chạy từ output compile để so sánh
+### 6.3. Running from Compiled Output for Comparison
 
 ~~~bash
 mvn compile
 java -cp target/classes org.example.App
 ~~~
 
-Cách này chạy bytecode và resource **chưa đóng gói**, hữu ích để so sánh output trước/sau build. Nó **không chứng minh JAR chứa đủ file**, do đó phải dùng `jar tf` và chạy file JAR sau `mvn package`.
+This runs **unpackaged** bytecode and resources, which is helpful for comparing outputs before and after packaging. It **does not prove the JAR contains all required files**, so always inspect with `jar tf` and run the JAR itself after `mvn package`.
 
-### 6.4. Nếu ứng dụng có thư viện dependency
+### 6.4. What If the Application Has Library Dependencies?
 
-Maven JAR Plugin bình thường tạo **thin JAR**: chứa code/resource của dự án, nhưng không tự đưa tất cả dependency vào archive. Ví dụ trong bài chạy được vì chỉ dùng class của JDK. Khi thêm thư viện runtime bên ngoài, build có thể `BUILD SUCCESS` nhưng chạy `java -jar` báo `NoClassDefFoundError`.
+The Maven JAR Plugin normally produces a **thin JAR**: it contains the project's own code and resources without bundling every dependency into the archive. This lesson's example runs because it uses only JDK classes. Once external runtime libraries are added, the build may report `BUILD SUCCESS` while `java -jar` throws `NoClassDefFoundError`.
 
-Các cách đúng tùy dự án: phân phối dependency cùng JAR và cấu hình classpath/manifest hợp lệ; dùng Maven Shade Plugin (hoặc plugin đóng gói tương ứng) tạo *fat/uber JAR* chứa dependency; hoặc dùng launcher riêng của framework (ví dụ Spring Boot repackaging). Không tự giả định rằng file `.jar` nào cũng là fat JAR.
+Appropriate solutions depend on the project: distribute dependencies alongside the JAR and configure a valid classpath/manifest; use the Maven Shade Plugin (or a corresponding packaging plugin) to build a *fat/uber JAR* containing dependencies; or use a framework-specific launcher (such as Spring Boot repackaging). Never assume every `.jar` file is a fat JAR.
 
-Đừng viết `java -jar app.jar -cp library.jar` với kỳ vọng Java launcher thêm thư viện: sau `-jar`, phần sau là argument của ứng dụng. Nếu cần `java -cp` với nhiều thư viện, dấu phân cách classpath trên Windows là `;` và trên Linux/macOS là `:`; phải đảm bảo mọi thư viện cần thiết đều có mặt trong classpath hoặc manifest/packaging theo cách tương ứng.
+Do not write `java -jar app.jar -cp library.jar` expecting the Java launcher to add libraries: after `-jar`, everything following the JAR path is passed as application arguments. When specifying multiple libraries with `java -cp`, the classpath separator is `;` on Windows and `:` on Linux/macOS; every required library must be present on the classpath or handled via manifest/packaging accordingly.
 
-## 7. Checklist xác minh artifact trước khi bàn giao
+## 7. Artifact Verification Checklist Before Handoff
 
-1. **Đúng chỗ:** đang ở thư mục/module chứa `pom.xml` cần build.
-2. **Build thành công:** `mvn clean package` trả về `BUILD SUCCESS`; nếu có test, xác nhận test thực sự chạy và pass.
-3. **Đúng file:** `target/demo-artifact-1.0.0.jar` tồn tại, có dung lượng và khớp tọa độ artifact/tên output thực tế.
-4. **Đúng nội dung:** `jar tf` có `org/example/App.class`, `app.properties` và `META-INF/MANIFEST.MF`.
-5. **Đúng entry point:** manifest có `Main-Class: org.example.App` nếu artifact cần chạy bằng `java -jar`.
-6. **Đúng runtime:** `java -version` trên máy thực thi là 17+, phù hợp với `maven.compiler.release`.
-7. **Chạy thành công:** lệnh `java -jar ...` hiển thị đúng `Hello from packaged JAR!` và thoát bình thường.
-8. **Đúng dependency:** khi dự án có thư viện ngoài, đã xác minh chúng được phân phối/đóng gói và có trên runtime classpath.
+1. **Right place:** you are in the directory/module containing the `pom.xml` you intend to build.
+2. **Build passed:** `mvn clean package` returned `BUILD SUCCESS`; if tests exist, confirm tests actually ran and passed.
+3. **Right file:** `target/demo-artifact-1.0.0.jar` exists, is non-empty, and matches the actual artifact coordinates/output name.
+4. **Right contents:** `jar tf` shows `org/example/App.class`, `app.properties`, and `META-INF/MANIFEST.MF`.
+5. **Right entry point:** the manifest contains `Main-Class: org.example.App` if the artifact must be runnable via `java -jar`.
+6. **Right runtime:** `java -version` on the target machine is 17+, matching `maven.compiler.release`.
+7. **Runs cleanly:** `java -jar ...` prints the exact `Hello from packaged JAR!` output and exits normally.
+8. **Right dependencies:** if external libraries are used, confirm they are distributed/packaged and present on the runtime classpath.
 
-Nếu cần bàn giao artifact cho máy khác, kiểm tra nguồn file và checksum/chữ ký theo quy trình nhóm. Không chạy JAR đến từ nguồn không đáng tin cậy chỉ để xem nó hoạt động hay không.
+When handing off an artifact to another machine, verify file provenance and checksums/signatures per team policy. Never run a JAR from an untrusted source just to see whether it works.
 
-## 8. Các lỗi thường gặp
+## 8. Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| Không có `target/` | Chạy Maven sai thư mục hoặc lệnh build chưa thành công | Đứng tại module chứa `pom.xml`, chạy `mvn clean package` và đọc log |
-| Có `.class` nhưng không có JAR | Mới chạy `mvn compile`, packaging khác hoặc build dừng sớm | Chạy đến `package`; kiểm tra `packaging`, `finalName` và log |
-| `Unable to access jarfile` | Sai tên JAR/đường dẫn hoặc file không tồn tại | Liệt kê `target`; dùng đường dẫn thực tế, đặt đường dẫn có khoảng trắng trong dấu nháy |
-| `no main manifest attribute` | JAR thiếu `Main-Class` | Xem manifest; cấu hình JAR Plugin rồi build lại, hoặc dùng `java -cp ... MainClass` |
-| `Could not find or load main class` | Tên package/class sai hoặc classpath không chứa class | So sánh tên class với `jar tf`; dùng `org.example.App` thay vì chỉ `App` |
-| `NoClassDefFoundError` | Runtime thiếu dependency hoặc class | Kiểm tra JAR, thư viện kèm theo, manifest và chiến lược đóng gói |
-| `UnsupportedClassVersionError` | Java runtime cũ hơn release dùng để compile | So sánh `mvn -version`, `java -version`, `maven.compiler.release`; dùng runtime đủ mới |
-| `Invalid or corrupt jarfile` | Archive lỗi/hỏng, file truyền thiếu, build không hoàn tất | Thử `jar tf`, build sạch hoặc tải artifact lại kèm kiểm tra checksum |
-| `Missing app.properties` | Resource không được copy vào archive hoặc đường dẫn resource sai | Xác nhận `src/main/resources/app.properties`, `target/classes/app.properties` và entry trong JAR |
-| Chạy trong IDE được nhưng `java -jar` lỗi | IDE bổ sung classpath/dependency/config riêng | Kiểm tra manifest, dependency và phiên bản Java khi chạy ngoài IDE |
-| Không thấy `surefire-reports` | Dự án chưa có test, test bị skip hoặc plugin test chưa chạy | Đọc log phase `test` và cấu hình plugin; không khẳng định test pass khi chưa có bằng chứng |
+| No `target/` directory | Maven ran in the wrong directory or the build failed | Run from the module containing `pom.xml`, execute `mvn clean package`, and read the log |
+| `.class` files exist but no JAR | Only `mvn compile` ran, packaging is different, or build stopped early | Run up to `package`; check `packaging`, `finalName`, and logs |
+| `Unable to access jarfile` | Wrong JAR name/path or file does not exist | List `target`; use the actual path and quote paths containing spaces |
+| `no main manifest attribute` | JAR lacks `Main-Class` | Inspect manifest; configure JAR Plugin and rebuild, or run `java -cp ... MainClass` |
+| `Could not find or load main class` | Wrong package/class name or class missing from classpath | Compare class name against `jar tf`; pass `org.example.App` instead of just `App` |
+| `NoClassDefFoundError` | Missing dependency or class at runtime | Check the JAR, accompanying libraries, manifest, and packaging strategy |
+| `UnsupportedClassVersionError` | Java runtime is older than the compiled release target | Compare `mvn -version`, `java -version`, and `maven.compiler.release`; use a newer runtime |
+| `Invalid or corrupt jarfile` | Broken/corrupted archive, incomplete transfer, or unfinished build | Test with `jar tf`, run a clean build, or re-download and verify checksums |
+| `Missing app.properties` | Resource not copied into archive or wrong resource path | Verify `src/main/resources/app.properties`, `target/classes/app.properties`, and JAR entries |
+| Works in IDE but fails via `java -jar` | IDE supplies extra classpath/dependencies/configuration | Check manifest, dependencies, and Java version outside the IDE |
+| No `surefire-reports` visible | Project has no tests, tests were skipped, or test plugin did not run | Check `test` phase logs and plugin config; never claim tests passed without evidence |
 
-Khi `BUILD FAILURE`, kiểm tra plugin/phase ngay trước lỗi để phân biệt lỗi compile, unit test, package hoặc tải dependency. Có thể dùng `mvn -e clean package` để xem stack trace khi cần; `mvn -X` cung cấp log debug chi tiết hơn. Đừng mặc định dùng `-DskipTests` để bỏ qua lỗi test: `-DskipTests` thường skip chạy test nhưng vẫn compile test; `-Dmaven.test.skip=true` có thể skip cả compile và chạy test. Các lựa chọn này chỉ hữu ích để điều tra, không thay thế yêu cầu test pass khi nghiệm thu.
+On `BUILD FAILURE`, inspect the plugin/phase right before the error to distinguish compile, unit test, package, or dependency download failures. You can run `mvn -e clean package` for stack traces when needed; `mvn -X` provides detailed debug logging. Do not default to `-DskipTests` to bypass test failures: `-DskipTests` usually skips test execution while still compiling tests; `-Dmaven.test.skip=true` can skip both compilation and execution. These flags are only for investigation, never a substitute for passing tests on sign-off.
 
-## 9. Điều `BUILD SUCCESS` chưa chứng minh
+## 9. What `BUILD SUCCESS` Does Not Prove
 
-`BUILD SUCCESS` nghĩa là Maven hoàn thành các goal/phase đã được kích hoạt và không gặp lỗi làm build thất bại. Nó không tự chứng minh JAR có main class, dependency runtime được đóng gói đủ, ứng dụng chạy trên Java của máy đích hay hành vi runtime đúng. Quy trình kiểm tra chuẩn cho ví dụ:
+`BUILD SUCCESS` means Maven completed the triggered goals/phases without a build-stopping error. It does not by itself prove the JAR has a main class, runtime dependencies are bundled, the application runs on the target machine's Java version, or runtime behavior is correct. Standard verification flow for the example:
 
 ~~~text
 pom.xml + src/main/java + src/main/resources
@@ -342,15 +342,15 @@ pom.xml + src/main/java + src/main/resources
       target/classes + target/*.jar
                      |
                      v
-    jar tf <artifact>.jar + xem manifest
+    jar tf <artifact>.jar + inspect manifest
                      |
                      v
          java -jar <artifact>.jar
                      |
                      v
-       xác minh stdout và exit status
+       verify stdout and exit status
 ~~~
 
-Với dự án mẫu, bằng chứng thành công đầy đủ là: tồn tại `target/demo-artifact-1.0.0.jar`, archive có `App.class` và `app.properties`, manifest có `Main-Class: org.example.App`, và `java -jar` in chính xác `Hello from packaged JAR!`. Với dự án lớn hơn, bổ sung kiểm tra test, dependency, cấu hình môi trường và loại packaging cho đúng thực tế.
+For the sample project, full evidence of success is: `target/demo-artifact-1.0.0.jar` exists, the archive contains `App.class` and `app.properties`, the manifest declares `Main-Class: org.example.App`, and `java -jar` prints `Hello from packaged JAR!` accurately. For larger projects, extend checks to include tests, dependencies, environment config, and the actual packaging type.
 
-**Tài liệu tham khảo chính thức:** [Maven Getting Started](https://maven.apache.org/guides/getting-started/) · [Maven Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) · [Maven Java Version](https://maven.apache.org/guides/mini/guide-java-target.html) · [Maven JAR Plugin — Manifest](https://maven.apache.org/plugins/maven-jar-plugin/examples/manifest-customization.html) · [Maven Archiver — Classpath/Main-Class](https://maven.apache.org/shared/maven-archiver/examples/classpath.html).
+**Official references:** [Maven Getting Started](https://maven.apache.org/guides/getting-started/) · [Maven Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) · [Maven Java Version](https://maven.apache.org/guides/mini/guide-java-target.html) · [Maven JAR Plugin — Manifest](https://maven.apache.org/plugins/maven-jar-plugin/examples/manifest-customization.html) · [Maven Archiver — Classpath/Main-Class](https://maven.apache.org/shared/maven-archiver/examples/classpath.html).

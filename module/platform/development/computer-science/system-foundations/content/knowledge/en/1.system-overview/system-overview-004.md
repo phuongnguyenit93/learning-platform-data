@@ -1,88 +1,88 @@
-# Hành trình một chương trình: từ mã nguồn đến tiến trình đang chạy
+# Journey of a Program: From Source Code to a Running Process
 
-Một tệp mã nguồn chưa phải là chương trình đang chạy. Trước khi CPU thực thi được lệnh, mã nguồn phải được xử lý theo ngôn ngữ lập trình, chuyển thành mã máy, liên kết với các thành phần cần thiết, được hệ điều hành nạp vào bộ nhớ và khởi tạo thành một tiến trình. Sau đó, CPU mới thực thi các lệnh của chương trình dưới sự quản lý của hệ điều hành.
+A source code file is not yet a running program. Before the CPU can execute instructions, source code must be processed according to the programming language, translated into machine code, linked with required components, loaded into memory by the operating system, and initialized as a process. Only then does the CPU execute the program's instructions under the management of the operating system.
 
-Có thể xem hành trình này như một chuỗi chuyển đổi:
+You can view this journey as a chain of transformations:
 
-**Mã nguồn → tiền xử lý → biên dịch → hợp dịch → liên kết → tệp thực thi → nạp chương trình → khởi tạo runtime → tiến trình đang chạy.**
+**Source code → preprocessing → compilation → assembly → linking → executable → program loading → runtime startup → running process.**
 
-Mỗi giai đoạn có nhiệm vụ và loại lỗi riêng. Lỗi cú pháp thường xuất hiện khi biên dịch; lỗi thiếu symbol có thể xuất hiện khi liên kết; lỗi thiếu thư viện có thể xảy ra khi nạp; còn lỗi truy cập bộ nhớ hoặc logic thường chỉ xuất hiện khi chương trình thực thi. Hiểu chuỗi này giúp người học đọc được thông báo lỗi, biết công cụ nào cần dùng và giải thích cách một ứng dụng trở thành tiến trình được CPU lập lịch.
+Each stage has its own responsibilities and error classes. Syntax errors usually appear during compilation; missing symbol errors can appear during linking; missing library errors can occur during loading; memory access or logic errors often appear only during execution. Understanding this chain helps learners read error messages, choose the right diagnostic tools, and explain how an application becomes a process scheduled on the CPU.
 
-Bài học dùng chương trình C trên Linux/ELF làm ví dụ xuyên suốt vì có thể quan sát rõ các bước bằng GCC, binutils và giao diện của hệ điều hành. Các khái niệm tổng quát cũng áp dụng cho nhiều ngôn ngữ và nền tảng, dù tên tệp, định dạng thực thi và runtime có thể khác.
+This lesson uses a C program on Linux/ELF as a running example because every step can be observed clearly with GCC, binutils, and OS interfaces. The general concepts apply across many languages and platforms, even when file names, executable formats, and runtimes differ.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt mã nguồn, mã máy, tệp đối tượng, tệp thực thi và tiến trình.
-2. Mô tả các giai đoạn tiền xử lý, biên dịch, hợp dịch và liên kết.
-3. Giải thích vai trò của symbol, relocation, thư viện tĩnh và thư viện động.
-4. Nhận diện cấu trúc cơ bản của tệp ELF và phân biệt section với segment.
-5. Mô tả cách hệ điều hành nạp chương trình, thiết lập không gian địa chỉ và khởi tạo stack.
-6. Giải thích vai trò của dynamic linker, runtime startup và hàm `main`.
-7. Lần theo cách chương trình gọi system call để sử dụng tài nguyên kernel.
-8. Phân biệt tệp thực thi với tiến trình, đồng thời mô tả lập lịch và vòng đời tiến trình.
-9. Dùng một số công cụ Linux để quan sát tệp thực thi và tiến trình đang chạy.
+1. Distinguish source code, machine code, object files, executables, and processes.
+2. Describe the preprocessing, compilation, assembly, and linking stages.
+3. Explain the roles of symbols, relocations, static libraries, and shared libraries.
+4. Identify the basic structure of an ELF file and distinguish sections from segments.
+5. Describe how the operating system loads a program, sets up its address space, and initializes its stack.
+6. Explain the roles of the dynamic linker, runtime startup, and `main`.
+7. Trace how a program invokes system calls to use kernel resources.
+8. Distinguish an executable file from a process, and describe scheduling and process lifecycles.
+9. Use Linux tools to inspect executables and running processes.
 
-## 1. Từ mã nguồn đến chương trình đang chạy
+## 1. From Source Code to a Running Program
 
-### 1.1. Các khái niệm không nên nhầm lẫn
+### 1.1. Concepts Not to Confuse
 
-| Khái niệm | Là gì? | Ví dụ |
+| Concept | What Is It? | Example |
 | --- | --- | --- |
-| **Mã nguồn (source code)** | Văn bản được viết theo một ngôn ngữ lập trình | `hello.c`, `main.cpp` |
-| **Mã trung gian (intermediate representation)** | Biểu diễn trung gian mà compiler dùng để phân tích/tối ưu | LLVM IR, GIMPLE |
-| **Mã hợp dịch (assembly)** | Dạng văn bản gần với lệnh máy của kiến trúc | `hello.s` |
-| **Tệp đối tượng (object file)** | Mã máy và metadata chưa nhất thiết được liên kết hoàn chỉnh | `hello.o` |
-| **Tệp thực thi (executable)** | Tệp có cấu trúc để hệ điều hành hoặc runtime nạp và chạy | ELF executable trên Linux |
-| **Tiến trình (process)** | Một lần thực thi được hệ điều hành quản lý, có trạng thái và tài nguyên | PID 2450 |
-| **Luồng (thread)** | Đơn vị thực thi được lập lịch bên trong tiến trình hoặc theo mô hình runtime | Main thread của ứng dụng |
+| **Source code** | Text written in a programming language | `hello.c`, `main.cpp` |
+| **Intermediate representation (IR)** | Intermediate form used by compilers for analysis/optimization | LLVM IR, GIMPLE |
+| **Assembly** | Textual form close to architectural machine instructions | `hello.s` |
+| **Object file** | Machine code and metadata not necessarily fully linked | `hello.o` |
+| **Executable** | Structured file for the OS or runtime to load and run | ELF executable on Linux |
+| **Process** | A managed execution instance with state and resources | PID 2450 |
+| **Thread** | A schedulable execution unit within a process or runtime model | Application main thread |
 
-Một tệp thực thi có thể được chạy nhiều lần để tạo nhiều tiến trình. Các tiến trình có thể dùng chung một tệp thực thi trên đĩa nhưng có trạng thái, không gian địa chỉ và PID riêng. Ngược lại, một tiến trình có thể tạo thêm luồng để thực hiện nhiều công việc trong cùng không gian địa chỉ.
+An executable file can be run multiple times to create multiple processes. Processes can share the same executable file on disk while having separate states, address spaces, and PIDs. Conversely, a process can create multiple threads to perform tasks within the same address space.
 
-### 1.2. Bức tranh tổng thể
+### 1.2. The Overall Picture
 
 ~~~mermaid
 flowchart TD
-    A["Mã nguồn .c / .cpp"] --> B["Tiền xử lý"]
-    B --> C["Biên dịch"]
-    C --> D["Hợp dịch"]
-    D --> E["Tệp đối tượng .o"]
-    E --> F["Liên kết"]
-    F --> G["Tệp thực thi"]
-    G --> H["Shell / runtime yêu cầu chạy"]
-    H --> I["execve và bộ nạp của kernel"]
-    I --> J["Ánh xạ bộ nhớ, stack, thư viện"]
+    A["Source code .c / .cpp"] --> B["Preprocessing"]
+    B --> C["Compilation"]
+    C --> D["Assembly"]
+    D --> E["Object file .o"]
+    E --> F["Linking"]
+    F --> G["Executable file"]
+    G --> H["Shell / runtime requests execution"]
+    H --> I["execve and kernel loader"]
+    I --> J["Memory mappings, stack, libraries"]
     J --> K["Runtime startup"]
     K --> L["main()"]
-    L --> M["Tiến trình thực thi"]
+    L --> M["Running process"]
 ~~~
 
-Các bước có thể được công cụ gộp lại. Ví dụ, lệnh `gcc hello.c -o hello` thường gọi tiền xử lý, compiler, assembler và linker trong một lần chạy. Việc hiểu từng bước giúp ta tách quy trình khi cần kiểm tra lỗi hoặc nghiên cứu kết quả trung gian.
+Tools can combine these steps. For example, `gcc hello.c -o hello` typically invokes the preprocessor, compiler, assembler, and linker in a single run. Understanding each step lets us separate the pipeline when troubleshooting errors or inspecting intermediate outputs.
 
-### 1.3. Biên dịch và thông dịch
+### 1.3. Compilation vs. Interpretation
 
-Không phải mọi ngôn ngữ đều tạo ra một tệp mã máy độc lập theo cùng cách:
+Not every language produces a standalone machine-code file in the same way:
 
-- **Biên dịch native:** mã nguồn được biên dịch thành mã máy cho kiến trúc đích, thường được liên kết thành executable hoặc thư viện.
-- **Thông dịch:** runtime đọc và thực hiện chương trình theo một mô hình thông dịch.
-- **Bytecode và virtual machine:** mã nguồn được biên dịch thành bytecode; runtime/VM thực thi hoặc biên dịch tiếp.
-- **JIT (Just-in-Time compilation):** một phần mã được biên dịch thành mã máy trong lúc chương trình chạy, thường dựa trên hành vi thực tế.
+- **Native compilation:** source code is compiled into machine code for the target architecture, usually linked into an executable or library.
+- **Interpretation:** a runtime reads and executes the program under an interpretation model.
+- **Bytecode and virtual machines:** source code is compiled to bytecode; a runtime/VM executes or further compiles it.
+- **JIT (Just-in-Time compilation):** parts of code are compiled to machine code while the program runs, often guided by observed runtime behavior.
 
-Một ứng dụng Java thường được biên dịch thành bytecode rồi JVM nạp và thực thi; JavaScript engine có thể thông dịch và JIT; C thường được biên dịch thành mã máy native. Tuy nhiên, các mô hình có thể kết hợp: runtime của ngôn ngữ thông dịch cũng có thể dùng mã máy native cho các thư viện hoặc đoạn mã đã tối ưu.
+A Java application is typically compiled to bytecode and loaded/executed by the JVM; JavaScript engines may interpret and JIT-compile; C is typically compiled to native machine code. However, models can mix: runtimes for interpreted languages may still rely on native machine code for libraries or optimized paths.
 
-## 2. Tiền xử lý (preprocessing)
+## 2. Preprocessing
 
-### 2.1. Tiền xử lý làm gì?
+### 2.1. What Does Preprocessing Do?
 
-Trong C/C++, tiền xử lý xử lý các chỉ thị bắt đầu bằng dấu `#` trước khi compiler phân tích cú pháp chính. Những công việc phổ biến:
+In C/C++, preprocessing handles directives starting with `#` before the compiler parses the main syntax. Common tasks include:
 
-- Mở rộng macro bằng `#define`.
-- Chèn nội dung header qua `#include`.
-- Chọn nhánh biên dịch bằng `#if`, `#ifdef`, `#ifndef`.
-- Xử lý một số chỉ thị như `#pragma` theo compiler.
+- Expanding macros with `#define`.
+- Inserting header contents via `#include`.
+- Selecting compilation branches with `#if`, `#ifdef`, `#ifndef`.
+- Handling certain compiler-specific directives such as `#pragma`.
 
-Ví dụ:
+Example:
 
 ~~~c
 #include <stdio.h>
@@ -95,44 +95,44 @@ int main(void) {
 }
 ~~~
 
-Sau tiền xử lý, nội dung header được đưa vào đơn vị biên dịch và macro `GREETING` được thay bằng chuỗi tương ứng. File kết quả thường lớn hơn mã nguồn ban đầu rất nhiều vì header có thể bao gồm nhiều khai báo và header khác.
+After preprocessing, header contents are inserted into the translation unit and the macro `GREETING` is replaced with the corresponding string. The output file is usually much larger than the original source because headers can include numerous declarations and nested headers.
 
-### 2.2. Quan sát kết quả tiền xử lý
+### 2.2. Inspecting Preprocessed Output
 
-Với GCC:
+With GCC:
 
 ~~~sh
 gcc -E hello.c -o hello.i
 ~~~
 
-- `-E` yêu cầu dừng sau tiền xử lý.
-- `hello.i` chứa mã đã mở rộng macro và chèn header.
-- Compiler chưa tạo mã máy ở bước này.
+- `-E` stops after preprocessing.
+- `hello.i` contains code with macros expanded and headers included.
+- The compiler does not generate machine code at this step.
 
-Không nên sửa trực tiếp file tiền xử lý để thay đổi logic ứng dụng trừ khi có mục đích thử nghiệm. Đây là sản phẩm trung gian hữu ích để kiểm tra macro, include path và nhánh điều kiện.
+Do not edit preprocessed files directly to change application logic except for experiments. They are useful intermediate artifacts for checking macros, include paths, and conditional branches.
 
-### 2.3. Header không phải bản thân thư viện
+### 2.3. A Header Is Not the Library Itself
 
-Một header thường cung cấp khai báo hàm, kiểu dữ liệu, macro và giao diện cần thiết khi biên dịch. Nó không nhất thiết chứa phần triển khai thực tế của hàm.
+A header typically provides function declarations, data types, macros, and interfaces needed at compile time. It does not necessarily contain the actual function implementations.
 
-Ví dụ `stdio.h` khai báo giao diện như `printf`; phần triển khai của thư viện C được cung cấp bởi thư viện được liên kết vào chương trình. Vì vậy, việc compiler tìm thấy header không bảo đảm linker tìm được thư viện tương ứng.
+For example, `stdio.h` declares interfaces such as `printf`; the C library implementation is provided by the library linked into the program. Thus, the compiler finding a header does not guarantee the linker will find the corresponding library.
 
-## 3. Biên dịch (compilation)
+## 3. Compilation
 
-### 3.1. Compiler phân tích và chuyển đổi mã
+### 3.1. The Compiler Analyzes and Transforms Code
 
-Sau tiền xử lý, compiler thường thực hiện các công việc:
+After preprocessing, the compiler typically performs:
 
-1. **Lexical analysis:** chia chuỗi ký tự thành token như từ khóa, tên biến, toán tử và hằng số.
-2. **Parsing:** kiểm tra cấu trúc cú pháp và xây dựng cây cú pháp.
-3. **Semantic analysis:** kiểm tra kiểu dữ liệu, khai báo, phạm vi tên và các quy tắc ngữ nghĩa.
-4. **Intermediate representation:** chuyển chương trình sang một dạng trung gian thuận tiện cho phân tích và tối ưu.
-5. **Optimization:** biến đổi mã để giảm công việc hoặc tận dụng kiến trúc đích mà vẫn giữ semantics được yêu cầu.
-6. **Code generation:** tạo mã hợp dịch hoặc mã máy cho kiến trúc đích.
+1. **Lexical analysis:** breaks character streams into tokens such as keywords, variable names, operators, and constants.
+2. **Parsing:** checks grammatical structure and builds syntax trees.
+3. **Semantic analysis:** checks data types, declarations, scoping, and semantic rules.
+4. **Intermediate representation:** translates the program into an intermediate form suited for analysis and optimization.
+5. **Optimization:** transforms code to reduce work or leverage the target architecture while preserving required semantics.
+6. **Code generation:** emits assembly or machine code for the target architecture.
 
-Tên gọi và thứ tự chi tiết thay đổi theo compiler. Một compiler có thể có nhiều IR, nhiều vòng tối ưu và các bước đặc thù cho kiến trúc.
+Exact names and order vary across compilers. A compiler may have multiple IRs, multiple optimization passes, and architecture-specific stages.
 
-### 3.2. Ví dụ lỗi ở giai đoạn biên dịch
+### 3.2. Example Compilation Errors
 
 ~~~c
 int main(void) {
@@ -141,9 +141,9 @@ int main(void) {
 }
 ~~~
 
-Dòng khai báo thiếu dấu chấm phẩy. Compiler có thể báo lỗi cú pháp và không tạo được tệp đối tượng hợp lệ. Đây là lỗi khác với lỗi linker không tìm thấy hàm được khai báo.
+The declaration line is missing a semicolon. The compiler reports a syntax error and cannot produce a valid object file. This differs from a linker error failing to find a declared function.
 
-Ví dụ khác:
+Another example:
 
 ~~~c
 int main(void) {
@@ -151,46 +151,46 @@ int main(void) {
 }
 ~~~
 
-Compiler có thể phát cảnh báo hoặc lỗi về khai báo hàm tùy chuẩn C và chế độ compiler; nếu vẫn tạo object trong trường hợp cho phép, linker sau đó có thể báo không tìm thấy định nghĩa symbol. Trong C hiện đại, gọi hàm không có khai báo phù hợp không phải cách viết hợp lệ.
+Depending on the C standard and compiler mode, the compiler may emit a warning or error about the missing declaration; if it still generates an object file in permissive modes, the linker may later report an undefined symbol definition. In modern C, calling an undeclared function is invalid.
 
-### 3.3. Tạo mã hợp dịch
+### 3.3. Generating Assembly Code
 
-Có thể yêu cầu GCC dừng ở mã hợp dịch:
+You can instruct GCC to stop at assembly code:
 
 ~~~sh
 gcc -S hello.c -o hello.s
 ~~~
 
-File `hello.s` là văn bản assembly theo kiến trúc và cú pháp mà compiler lựa chọn. Có thể thấy các lệnh tải, lưu, cộng, nhảy, gọi hàm và các chỉ thị dữ liệu.
+`hello.s` is assembly text matching the architecture and syntax chosen by the compiler. You can see load, store, add, jump, and function-call instructions along with data directives.
 
-Assembly giúp quan sát compiler đã chuyển biểu thức cấp cao thành lệnh máy như thế nào. Nhưng không nên kỳ vọng mỗi dòng C tương ứng đúng một dòng assembly: tối ưu hóa có thể loại bỏ biến, gộp biểu thức, inline hàm hoặc thay đổi thứ tự lệnh trong phạm vi được phép.
+Assembly lets you inspect how the compiler translated high-level expressions into machine instructions. However, do not expect every line of C to map to a single assembly line: optimizations may eliminate variables, fold expressions, inline functions, or reorder instructions within allowed bounds.
 
-### 3.4. Tối ưu hóa và tính đúng
+### 3.4. Optimization and Correctness
 
-Compiler có thể áp dụng tối ưu hóa ở mức `-O0`, `-O1`, `-O2`, `-O3` hoặc các cấu hình khác. Tối ưu hóa có thể làm:
+Compilers can apply optimization levels such as `-O0`, `-O1`, `-O2`, `-O3`, or custom profiles. Optimizations can:
 
-- Loại bỏ phép tính không ảnh hưởng kết quả.
-- Inline một số hàm.
-- Tối ưu vòng lặp.
-- Phân bổ biến vào thanh ghi.
-- Sắp xếp lại lệnh khi semantics cho phép.
-- Vectorize một số vòng lặp để xử lý nhiều phần tử trong một lệnh SIMD.
+- Eliminate computations that do not affect results.
+- Inline certain functions.
+- Optimize loops.
+- Allocate variables to registers.
+- Reorder instructions when semantics permit.
+- Vectorize loops to process multiple elements in a single SIMD instruction.
 
-Tối ưu hóa không được phép tùy tiện thay đổi hành vi được ngôn ngữ bảo đảm. Tuy nhiên, hành vi không xác định (undefined behavior) trong C/C++ có thể khiến compiler giả định rằng tình huống đó không xảy ra và tạo ra kết quả bất ngờ nếu chương trình vi phạm quy tắc ngôn ngữ.
+Optimizations are not allowed to arbitrarily alter language-guaranteed behavior. However, undefined behavior in C/C++ allows compilers to assume that situation never occurs, producing unexpected results if the program violates language rules.
 
-## 4. Hợp dịch (assembly)
+## 4. Assembly
 
-### 4.1. Assembly thành mã máy
+### 4.1. Assembly to Machine Code
 
-Assembler chuyển assembly thành mã máy và tạo **tệp đối tượng**. Tệp object thường chứa:
+The assembler translates assembly into machine code and creates an **object file**. An object file typically contains:
 
-- Các byte lệnh máy.
-- Dữ liệu tĩnh và dữ liệu khởi tạo.
-- Bảng symbol.
-- Thông tin relocation.
-- Metadata định dạng tệp và tùy chọn debug.
+- Machine instruction bytes.
+- Static and initialized data.
+- A symbol table.
+- Relocation records.
+- File-format metadata and optional debug information.
 
-Trên Linux, object file phổ biến có định dạng ELF relocatable (ET_REL). Nó chưa nhất thiết có thể chạy trực tiếp như một chương trình hoàn chỉnh vì địa chỉ cuối cùng và một số symbol còn phải được linker xử lý.
+On Linux, common object files use the ELF relocatable format (ET_REL). It cannot normally be executed directly as a complete program because final addresses and external symbols still need resolution by the linker.
 
 ~~~sh
 gcc -c hello.c -o hello.o
@@ -198,41 +198,41 @@ file hello.o
 readelf -h hello.o
 ~~~
 
-Lệnh `-c` yêu cầu biên dịch và hợp dịch nhưng không liên kết thành executable.
+The `-c` flag compiles and assembles without linking into an executable.
 
-### 4.2. Symbol là gì?
+### 4.2. What Is a Symbol?
 
-**Symbol** là tên được dùng để đại diện cho một thực thể trong chương trình, chẳng hạn:
+A **symbol** is a name representing an entity in a program, such as:
 
-- Hàm `main`.
-- Hàm `printf` được tham chiếu từ thư viện.
-- Biến toàn cục.
-- Một đối tượng hoặc hàm được định nghĩa trong tệp object khác.
+- Function `main`.
+- Function `printf` referenced from a library.
+- A global variable.
+- An object or function defined in another object file.
 
-Symbol có thể được định nghĩa trong object hiện tại, được khai báo là cần tìm ở nơi khác, hoặc bị loại bỏ/ẩn theo quy tắc liên kết. Linker dùng bảng symbol để kết nối các tham chiếu với định nghĩa tương ứng.
+A symbol can be defined in the current object, declared as needing resolution elsewhere, or hidden/stripped according to linkage rules. The linker uses symbol tables to match references with their definitions.
 
 ### 4.3. Relocation
 
-Khi assembler tạo object, nó có thể chưa biết địa chỉ cuối cùng của một hàm hoặc biến ở executable. Nó để lại thông tin **relocation** để linker hoặc dynamic loader cập nhật tham chiếu khi biết vị trí phù hợp.
+When the assembler creates an object file, it may not yet know the final address of a function or variable in the executable. It leaves **relocation** entries so the linker or dynamic loader can patch references once final locations are known.
 
-Ví dụ object A gọi hàm `calculate` được định nghĩa trong object B. Khi tạo object A, địa chỉ cuối cùng của `calculate` chưa chắc đã biết. Linker kết hợp hai object, tìm symbol và áp dụng relocation để lệnh gọi trỏ đúng vị trí.
+For example, object A calls `calculate` defined in object B. When assembling object A, the final address of `calculate` may be unknown. The linker combines both objects, locates the symbol, and applies relocations so the call instruction targets the right address.
 
-Relocation cũng quan trọng với executable PIE và thư viện dùng chung, vì chúng có thể được nạp tại địa chỉ khác nhau giữa các lần chạy.
+Relocation is also critical for PIE executables and shared libraries because they can be loaded at different addresses across runs.
 
-## 5. Liên kết (linking)
+## 5. Linking
 
-### 5.1. Linker làm gì?
+### 5.1. What Does the Linker Do?
 
-**Linker** kết hợp các tệp object và thư viện thành một executable hoặc thư viện mới. Các nhiệm vụ thường gồm:
+The **linker** combines object files and libraries into an executable or a new library. Common tasks include:
 
-- Kết hợp các section tương ứng.
-- Tìm và giải quyết symbol giữa nhiều object.
-- Xử lý relocation.
-- Tạo segment và metadata cần cho loader.
-- Ghi entry point và thông tin phụ thuộc thư viện.
-- Áp dụng các lựa chọn như static linking, dynamic linking và PIE.
+- Merging corresponding sections.
+- Finding and resolving symbols across multiple objects.
+- Processing relocations.
+- Creating segments and metadata needed by the loader.
+- Recording the entry point and library dependencies.
+- Applying choices such as static linking, dynamic linking, and PIE.
 
-Ví dụ chương trình gồm hai tệp:
+Example program spanning two files:
 
 ~~~c
 /* main.c */
@@ -253,7 +253,7 @@ int add(int a, int b) {
 }
 ~~~
 
-Biên dịch riêng rồi liên kết:
+Compile separately and link:
 
 ~~~sh
 gcc -c main.c -o main.o
@@ -262,261 +262,261 @@ gcc main.o math.o -o calculator
 ./calculator
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 9
 ~~~
 
-Nếu bỏ `math.o` khỏi lệnh liên kết, linker sẽ không tìm thấy định nghĩa symbol `add` và thường báo lỗi undefined reference.
+If `math.o` is omitted from the link command, the linker will not find the definition of `add` and will typically report an undefined reference error.
 
-### 5.2. Thư viện tĩnh
+### 5.2. Static Libraries
 
-Thư viện tĩnh (static library) thường là tập hợp object file được đóng gói, ví dụ archive `.a` trên Linux. Linker lấy các object cần thiết từ thư viện và đưa mã liên quan vào executable.
+A static library is typically a packaged collection of object files, such as `.a` archives on Linux. The linker extracts the needed objects from the library and embeds the relevant code into the executable.
 
-Ưu điểm:
+Advantages:
 
-- Không cần tìm đúng shared library tương ứng lúc chạy cho phần mã đã liên kết tĩnh.
-- Dễ triển khai trong một số môi trường hạn chế thư viện runtime.
-- Phiên bản mã thư viện được đóng vào executable tại thời điểm liên kết.
+- No need to locate the matching shared library at runtime for statically linked code.
+- Easier deployment in environments with restricted runtime libraries.
+- Library code versions are fixed into the executable at link time.
 
-Hạn chế:
+Limitations:
 
-- Executable thường lớn hơn.
-- Nếu thư viện được cập nhật, chương trình đã liên kết tĩnh thường cần build lại để nhận bản sửa.
-- Nhiều executable có thể chứa các bản sao của cùng mã thư viện.
+- Executables are typically larger.
+- If a library is updated, statically linked programs generally must be rebuilt to receive fixes.
+- Multiple executables may duplicate copies of the same library code.
 
-Liên kết tĩnh hoàn toàn với mọi thành phần hệ thống không phải lúc nào cũng đơn giản; một số thư viện hoặc chức năng có thể vẫn phụ thuộc môi trường runtime.
+Fully static linking with every system component is not always straightforward; some libraries or features may still depend on the runtime environment.
 
-### 5.3. Thư viện động
+### 5.3. Shared Libraries
 
-Thư viện động (shared library) được nạp và dùng trong lúc chương trình chạy. Trên Linux thường gặp tên `.so`; trên Windows là `.dll`; trên macOS là `.dylib`.
+A shared (dynamic) library is loaded and used while a program runs. On Linux they are commonly `.so`; on Windows `.dll`; on macOS `.dylib`.
 
-Ưu điểm:
+Advantages:
 
-- Nhiều tiến trình có thể dùng chung các trang mã thư viện trong RAM.
-- Có thể cập nhật thư viện độc lập với từng executable nếu tương thích ABI.
-- Executable thường nhỏ hơn so với nhúng toàn bộ mã thư viện.
+- Multiple processes can share library code pages in RAM.
+- Libraries can be updated independently of executables when ABI compatibility is preserved.
+- Executables are typically smaller than when embedding all library code.
 
-Hạn chế:
+Limitations:
 
-- Khi chạy cần tìm được đúng thư viện và phiên bản tương thích.
-- Thay đổi ABI hoặc thiếu thư viện có thể làm chương trình không khởi động.
-- Quá trình nạp, relocation và symbol resolution có chi phí.
+- Compatible libraries and versions must be found at runtime.
+- ABI changes or missing libraries can prevent the program from starting.
+- Loading, relocation, and symbol resolution carry startup/runtime overhead.
 
-### 5.4. Dynamic linker/loader
+### 5.4. Dynamic Linker/Loader
 
-Với executable ELF liên kết động, tệp thường có một mục `PT_INTERP` chỉ đường dẫn đến dynamic linker/loader, ví dụ một loader của glibc trên Linux. Khi kernel nạp executable, nó có thể nạp loader này; loader tiếp tục tìm shared library, ánh xạ chúng, xử lý relocation và chuẩn bị chuyển điều khiển tới chương trình.
+For dynamically linked ELF executables, the file typically has a `PT_INTERP` entry specifying the path to the dynamic linker/loader, such as glibc's loader on Linux. When the kernel loads the executable, it can load this loader; the loader then locates shared libraries, maps them, processes relocations, and prepares control transfer to the program.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Static linker:** chạy trong quá trình build, tạo executable hoặc thư viện từ object và thư viện.
-- **Dynamic linker/loader:** chạy lúc khởi động chương trình, nạp shared library và xử lý các liên kết động cần thiết.
+- **Static linker:** runs during the build, producing an executable or library from objects and libraries.
+- **Dynamic linker/loader:** runs at program startup, loading shared libraries and resolving needed dynamic bindings.
 
-Tên “linker” đôi khi được dùng cho cả hai, nhưng chúng hoạt động ở hai giai đoạn khác nhau.
+The word "linker" is sometimes used for both, yet they operate in different stages.
 
-### 5.5. Kiểm tra phụ thuộc thư viện
+### 5.5. Inspecting Library Dependencies
 
-Trên Linux:
+On Linux:
 
 ~~~sh
 readelf -d calculator
 ~~~
 
-Có thể thấy các mục dynamic như `NEEDED`, chỉ ra thư viện mà executable yêu cầu. Để xem đường dẫn interpreter:
+You can view dynamic entries such as `NEEDED`, showing which libraries the executable requires. To see the interpreter path:
 
 ~~~sh
 readelf -l calculator
 ~~~
 
-Tìm segment `INTERP`. Công cụ `ldd` cũng thường được dùng để hiển thị thư viện động được phân giải trên một hệ thống, nhưng không nên chạy `ldd` với executable không đáng tin cậy; tùy nền tảng/cách triển khai, việc kiểm tra có thể kích hoạt mã. Với tệp không đáng tin, ưu tiên đọc metadata bằng `readelf` hoặc công cụ phân tích tĩnh phù hợp.
+Look for the `INTERP` segment. The `ldd` tool is also commonly used to print resolved shared libraries on a system, though `ldd` should not be run on untrusted executables; depending on platform and implementation, inspection can trigger code execution. For untrusted files, prefer reading metadata with `readelf` or appropriate static analysis tools.
 
-## 6. Tệp thực thi ELF trên Linux
+## 6. ELF Executables on Linux
 
-### 6.1. ELF là gì?
+### 6.1. What Is ELF?
 
-**ELF (Executable and Linkable Format)** là định dạng nhị phân được dùng phổ biến trên Linux cho executable, object file, shared library và core dump.
+**ELF (Executable and Linkable Format)** is the standard binary format on Linux for executables, object files, shared libraries, and core dumps.
 
-ELF header cho biết các thông tin như:
+The ELF header reports information such as:
 
-- Kiểu tệp: relocatable, executable, shared object hoặc core.
-- Kiến trúc đích và class 32/64 bit.
+- File type: relocatable, executable, shared object, or core.
+- Target architecture and 32/64-bit class.
 - Endianness.
 - Entry point.
-- Vị trí và kích thước program header table.
-- Vị trí và kích thước section header table.
+- Offset and size of the program header table.
+- Offset and size of the section header table.
 
-Có thể xem ELF header bằng:
+Inspect the ELF header with:
 
 ~~~sh
 readelf -h calculator
 ~~~
 
-Không phải mọi nền tảng đều dùng ELF. Windows thường dùng PE/COFF; macOS dùng Mach-O. Các khái niệm object, symbol, segment, relocation và loader vẫn có thể xuất hiện dưới tên/định dạng tương ứng.
+Not all platforms use ELF. Windows typically uses PE/COFF; macOS uses Mach-O. Concepts like objects, symbols, segments, relocations, and loaders still appear under corresponding names and formats.
 
-### 6.2. Section và segment khác nhau thế nào?
+### 6.2. How Do Sections Differ from Segments?
 
-Đây là điểm quan trọng khi đọc ELF:
+This is a key distinction when reading ELF files:
 
-- **Section** phục vụ góc nhìn liên kết và phân tích: `.text`, `.rodata`, `.data`, `.bss`, symbol table, relocation và debug information.
-- **Segment** phục vụ góc nhìn nạp chương trình: program header mô tả các vùng cần ánh xạ vào bộ nhớ cùng quyền truy cập và kích thước.
+- **Sections** serve the linking and analysis view: `.text`, `.rodata`, `.data`, `.bss`, symbol tables, relocations, and debug information.
+- **Segments** serve the program-loading view: program headers describe regions to map into memory along with access permissions and sizes.
 
-Một segment có thể chứa nhiều section. Kernel loader thường dựa vào program headers, đặc biệt các segment `PT_LOAD`, để ánh xạ executable vào không gian địa chỉ. Không nên cho rằng kernel phải nạp từng section riêng lẻ.
+One segment can contain multiple sections. The kernel loader relies primarily on program headers—especially `PT_LOAD` segments—to map an executable into an address space. Do not assume the kernel loads each section individually.
 
-| Section thường gặp | Nội dung |
+| Common Section | Contents |
 | --- | --- |
-| `.text` | Lệnh máy |
-| `.rodata` | Dữ liệu chỉ đọc như chuỗi hằng |
-| `.data` | Biến toàn cục/static đã khởi tạo |
-| `.bss` | Biến toàn cục/static chưa khởi tạo hoặc khởi tạo zero |
-| `.symtab` | Bảng symbol đầy đủ nếu được giữ lại |
-| `.strtab` | Chuỗi tên symbol |
-| `.debug_*` | Thông tin debug nếu build có tạo |
+| `.text` | Machine instructions |
+| `.rodata` | Read-only data such as string literals |
+| `.data` | Initialized global/static variables |
+| `.bss` | Uninitialized or zero-initialized global/static variables |
+| `.symtab` | Full symbol table if retained |
+| `.strtab` | Symbol name strings |
+| `.debug_*` | Debug info if generated by the build |
 
-`.bss` thường không cần lưu toàn bộ byte zero trong tệp. Metadata của section/segment mô tả kích thước cần cấp phát; loader thiết lập phần bộ nhớ tương ứng ở trạng thái zero theo quy tắc định dạng.
+`.bss` normally does not store all those zero bytes in the file. Section/segment metadata states the allocation size needed; the loader ensures the corresponding memory is zero-initialized per format rules.
 
-### 6.3. Quyền của segment
+### 6.3. Segment Permissions
 
-Các segment nạp vào bộ nhớ thường có quyền như:
+Mapped segments typically carry permissions such as:
 
-- Read (R): đọc.
-- Write (W): ghi.
-- Execute (X): thực thi lệnh.
+- Read (R): readable.
+- Write (W): writable.
+- Execute (X): executable as instructions.
 
-Phân quyền giúp giảm nguy cơ dữ liệu bị thực thi như mã hoặc mã bị sửa ngoài ý muốn. Một vùng code thường được ánh xạ đọc/thực thi, còn vùng data thường đọc/ghi và không thực thi. Chính sách cụ thể phụ thuộc executable, loader, kernel và kiến trúc.
+Permission separation reduces the risk of data being executed as code or code being modified unintentionally. Code regions are typically mapped read/execute, while data regions are read/write and non-executable. Exact policies depend on the executable, loader, kernel, and architecture.
 
-## 7. Hệ điều hành nạp chương trình
+## 7. The Operating System Loads the Program
 
-### 7.1. Shell yêu cầu chạy một lệnh
+### 7.1. The Shell Requests Command Execution
 
-Khi người dùng nhập:
+When a user enters:
 
 ~~~sh
 ./calculator 12 30
 ~~~
 
-Shell phân tích lệnh, tách tên chương trình và tham số, tìm executable theo đường dẫn hoặc biến môi trường PATH nếu không có đường dẫn tường minh, rồi yêu cầu hệ điều hành chạy chương trình.
+The shell parses the command, separates the program name and arguments, locates the executable via path or `PATH` if no explicit path is given, and asks the operating system to run it.
 
-Một shell thông thường có thể tạo tiến trình con bằng `fork` hoặc cơ chế tương đương, rồi tiến trình con gọi `execve` để thay thế image hiện tại bằng chương trình mới. Shell cha thường chờ tiến trình con hoàn tất nếu lệnh chạy foreground; với lệnh background, shell có thể tiếp tục nhận lệnh khác.
+A typical shell may create a child process via `fork` or an equivalent mechanism, and the child calls `execve` to replace its current image with the new program. The parent shell normally waits for the child to finish for foreground commands; for background commands, the shell can continue accepting other commands.
 
-Không phải mọi lệnh shell đều tạo tiến trình mới. Lệnh built-in như `cd` thường được shell thực hiện ngay trong tiến trình shell vì thay đổi thư mục làm việc của một tiến trình con sẽ không thay đổi thư mục của shell cha.
+Not every shell command spawns a new process. Built-in commands like `cd` are usually executed directly inside the shell process because changing a child process's working directory would not change the parent shell's directory.
 
-### 7.2. execve làm gì?
+### 7.2. What Does `execve` Do?
 
-Trên Unix/Linux, `execve(path, argv, envp)` yêu cầu kernel thay thế chương trình đang chạy trong tiến trình gọi bằng một chương trình mới.
+On Unix/Linux, `execve(path, argv, envp)` asks the kernel to replace the running program in the calling process with a new program.
 
-Các điểm quan trọng:
+Key points:
 
-- `execve` thường không tạo PID mới; tiến trình gọi giữ PID của nó.
-- Không gian địa chỉ cũ được thay bằng image mới nếu exec thành công.
-- Kernel kiểm tra quyền thực thi và định dạng tệp.
-- Kernel thiết lập các mapping cần thiết, stack ban đầu và thông tin truyền cho chương trình.
-- Descriptor được đánh dấu close-on-exec sẽ được đóng; các descriptor khác có thể tiếp tục tồn tại theo quy tắc.
-- Nếu exec thành công, luồng điều khiển không quay lại dòng lệnh sau lời gọi exec trong image cũ.
+- `execve` generally does not create a new PID; the calling process keeps its PID.
+- The old address space is replaced with the new image if exec succeeds.
+- The kernel checks execute permissions and file format.
+- The kernel sets up required mappings, the initial stack, and startup info passed to the program.
+- Descriptors marked close-on-exec are closed; other descriptors may remain open according to rules.
+- If exec succeeds, control never returns to instructions after the exec call in the old image.
 
-Nếu shell đã fork một tiến trình con rồi child gọi execve, PID của child được giữ nguyên trong suốt việc thay image. Đó là lý do process ID hiển thị trong công cụ quản lý tiến trình tương ứng với tiến trình con được tạo trước khi chương trình mới chạy.
+If the shell forked a child process and the child called `execve`, the child's PID stays the same across the image replacement. That is why the process ID shown by process tools matches the child created before the new program ran.
 
-### 7.3. Kernel ánh xạ executable vào bộ nhớ
+### 7.3. The Kernel Maps the Executable into Memory
 
-Với executable ELF, kernel đọc header và program headers để xác định các segment cần nạp. Các vùng `PT_LOAD` được ánh xạ vào không gian địa chỉ ảo với quyền thích hợp. Một số trang có thể được nạp theo cơ chế demand paging: chúng chỉ được đưa vào RAM vật lý khi tiến trình truy cập.
+For an ELF executable, the kernel reads the ELF header and program headers to identify segments to load. `PT_LOAD` regions are mapped into the virtual address space with appropriate permissions. Some pages may be loaded using demand paging: they are only brought into physical RAM when accessed by the process.
 
-Kernel cũng cần thiết lập:
+The kernel also sets up:
 
-- Stack ban đầu chứa tham số dòng lệnh, biến môi trường và auxiliary vector.
-- Vùng dữ liệu zero-initialized tương ứng với phần memory size lớn hơn file size của segment.
-- Entry point để bắt đầu thực thi.
-- Trạng thái tiến trình và luồng ban đầu.
-- Dynamic linker nếu executable yêu cầu `PT_INTERP`.
+- The initial stack containing command-line arguments, environment variables, and the auxiliary vector.
+- Zero-initialized data regions where a segment's memory size exceeds its file size.
+- The entry point to begin execution.
+- Initial process and thread state.
+- The dynamic linker if the executable specifies `PT_INTERP`.
 
-Không phải toàn bộ executable luôn được đọc hết vào RAM ngay lúc khởi động. Memory mapping và demand paging cho phép hệ thống nạp trang theo nhu cầu.
+The entire executable is not necessarily read into RAM immediately at startup. Memory mapping and demand paging allow the system to load pages on demand.
 
-### 7.4. Stack ban đầu, argv và envp
+### 7.4. Initial Stack, `argv`, and `envp`
 
-Chương trình C nhận tham số qua:
+A C program receives arguments via:
 
 ~~~c
 int main(int argc, char *argv[])
 ~~~
 
-- `argc`: số phần tử trong mảng đối số.
-- `argv`: mảng con trỏ tới chuỗi đối số; `argv[0]` thường là tên/đường dẫn được dùng để gọi chương trình.
-- Biến môi trường được truyền qua môi trường tiến trình và có thể truy cập bằng `getenv` hoặc thông qua `envp` ở một số giao diện runtime.
+- `argc`: number of elements in the argument array.
+- `argv`: array of pointers to argument strings; `argv[0]` is usually the name/path used to invoke the program.
+- Environment variables are passed via the process environment and can be accessed with `getenv` or via `envp` in some runtime interfaces.
 
-Kernel chuẩn bị các chuỗi và con trỏ ban đầu trên stack theo ABI của nền tảng. Runtime C thiết lập các cấu trúc cần thiết trước khi gọi `main`.
+The kernel prepares the initial strings and pointers on the stack following the platform ABI. The C runtime sets up required structures before calling `main`.
 
-## 8. Không gian địa chỉ của tiến trình
+## 8. Process Address Space
 
-### 8.1. Các vùng bộ nhớ thường gặp
+### 8.1. Common Memory Regions
 
-Một tiến trình native thường có nhiều vùng ánh xạ:
+A native process typically has several mapped regions:
 
 ~~~text
-Không gian địa chỉ ảo của một tiến trình (mô hình khái quát)
+Virtual address space of a process (conceptual model)
 
-Địa chỉ cao
+High addresses
 ┌──────────────────────────────────────┐
-│ Stack của luồng chính                │
-│ argv, envp và khung gọi hàm           │
+│ Main thread stack                    │
+│ argv, envp, and call frames          │
 ├──────────────────────────────────────┤
-│ Vùng mmap / shared libraries         │
-│ dynamic linker và các mapping khác   │
+│ mmap region / shared libraries       │
+│ dynamic linker and other mappings    │
 ├──────────────────────────────────────┤
 │ Heap                                 │
-│ cấp phát động, ví dụ malloc          │
+│ dynamic allocations, e.g. malloc     │
 ├──────────────────────────────────────┤
 │ BSS                                  │
-│ biến toàn cục/static chưa khởi tạo   │
+│ uninitialized global/static vars     │
 ├──────────────────────────────────────┤
 │ Data                                 │
-│ biến toàn cục/static đã khởi tạo     │
+│ initialized global/static vars       │
 ├──────────────────────────────────────┤
 │ Text / code                          │
-│ lệnh máy của chương trình            │
+│ program machine instructions         │
 └──────────────────────────────────────┘
-Địa chỉ thấp
+Low addresses
 ~~~
 
-Sơ đồ không thể hiện tỷ lệ thật và thứ tự chính xác có thể thay đổi theo kiến trúc, ABI, ASLR, linker và runtime. Stack thường phát triển theo hướng địa chỉ giảm trên nhiều kiến trúc phổ biến; heap có cách quản lý riêng và không phải lúc nào cũng là một vùng liên tục đơn giản.
+This diagram is not to scale, and exact ordering can vary by architecture, ABI, ASLR, linker, and runtime. The stack usually grows toward lower addresses on many common architectures; the heap has its own management and is not always a single simple contiguous region.
 
 ### 8.2. ASLR
 
-**ASLR (Address Space Layout Randomization)** làm ngẫu nhiên một số vị trí vùng nhớ khi chương trình được nạp, chẳng hạn vị trí stack, mmap, thư viện và executable PIE. Mục tiêu là khiến kẻ tấn công khó đoán địa chỉ chính xác của mã hoặc dữ liệu.
+**ASLR (Address Space Layout Randomization)** randomizes certain memory region locations when a program is loaded, such as the stack, mmap region, libraries, and PIE executables. The goal is to make it harder for attackers to guess exact addresses of code or data.
 
-ASLR không thay thế kiểm tra biên, memory-safe programming hay các cơ chế bảo vệ khác. Nó là một lớp giảm khả năng khai thác; hiệu quả phụ thuộc entropy, cấu hình, loại executable và việc có rò rỉ địa chỉ hay không.
+ASLR does not replace bounds checking, memory-safe programming, or other protections. It is an exploitation-mitigation layer; effectiveness depends on entropy, configuration, executable type, and whether address leaks occur.
 
-### 8.3. Heap và stack không giống nhau
+### 8.3. Heap and Stack Are Different
 
-- **Stack:** thường chứa khung gọi hàm, biến cục bộ có thời gian sống gắn với lời gọi và địa chỉ trả về. Việc cấp phát/thu hồi thường tự động theo quy tắc gọi hàm.
-- **Heap:** dùng cho đối tượng cấp phát động; chương trình hoặc allocator quản lý vòng đời thông qua các API như malloc/free.
+- **Stack:** typically holds call frames, local variables tied to call lifetimes, and return addresses. Allocation and deallocation usually happen automatically per function-call rules.
+- **Heap:** used for dynamically allocated objects; the program or allocator manages lifetimes via APIs such as `malloc`/`free`.
 
-Không phải mọi biến cục bộ đều chắc chắn nằm trên stack: compiler có thể đặt giá trị trong thanh ghi hoặc tối ưu loại bỏ. Tương tự, heap có thể gồm nhiều vùng do allocator quản lý và không nhất thiết chỉ có một mapping.
+Not every local variable necessarily lives on the stack: the compiler can keep values in registers or optimize them away. Similarly, the heap can span multiple regions managed by an allocator rather than a single mapping.
 
-## 9. Dynamic loader và runtime startup
+## 9. Dynamic Loader and Runtime Startup
 
-### 9.1. Dynamic loader chạy trước main
+### 9.1. The Dynamic Loader Runs Before `main`
 
-Với executable liên kết động, kernel nạp dynamic linker được chỉ định trong `PT_INTERP`. Dynamic linker có thể:
+For dynamically linked executables, the kernel loads the dynamic linker specified in `PT_INTERP`. The dynamic linker can:
 
-1. Đọc danh sách thư viện cần thiết.
-2. Tìm thư viện theo quy tắc tìm kiếm của hệ thống.
-3. Ánh xạ các shared library vào không gian địa chỉ.
-4. Xử lý relocation và symbol resolution.
-5. Chuẩn bị các cấu trúc runtime cần thiết.
-6. Chuyển quyền điều khiển sang điểm khởi đầu của chương trình.
+1. Read the list of required libraries.
+2. Locate libraries using system search rules.
+3. Map shared libraries into the address space.
+4. Perform relocations and symbol resolution.
+5. Prepare required runtime structures.
+6. Transfer control to the program's entry point.
 
-Các cơ chế như lazy binding hoặc immediate binding ảnh hưởng thời điểm một số symbol được giải quyết. Chi tiết phụ thuộc ABI, linker, loader và cấu hình.
+Mechanisms like lazy binding or immediate binding affect when certain symbols are resolved. Details depend on the ABI, linker, loader, and configuration.
 
-### 9.2. Vì sao main không phải lệnh đầu tiên?
+### 9.2. Why Is `main` Not the First Instruction?
 
-Trong chương trình C native trên Linux, điểm vào của executable thường là symbol như `_start`, không phải `main`. Mã khởi động từ C runtime (CRT) thiết lập môi trường chạy, xử lý một số khởi tạo thư viện và global constructor theo nền tảng, sau đó gọi `main`.
+In a native C program on Linux, the executable's entry point is typically a symbol such as `_start`, not `main`. Startup code from the C runtime (CRT) sets up the execution environment, runs platform-specific library initializers and global constructors, and then calls `main`.
 
-Khi `main` trả về, runtime thường chuyển giá trị trả về thành mã thoát của tiến trình và gọi cơ chế kết thúc phù hợp. Vì vậy, `main` là điểm vào ở mức ngôn ngữ C mà lập trình viên thường viết, còn `_start` là điểm vào ở mức executable/ABI.
+When `main` returns, the runtime normally converts its return value into the process exit code and invokes appropriate termination routines. Thus, `main` is the C-language entry point written by the developer, while `_start` is the executable/ABI-level entry point.
 
 ~~~text
-Kernel nạp executable
+Kernel loads executable
         │
         ▼
-Dynamic linker (nếu cần)
+Dynamic linker (if needed)
         │
         ▼
 Entry point: _start
@@ -524,8 +524,8 @@ Entry point: _start
         ▼
 C runtime startup
         │
-        ├── chuẩn bị môi trường runtime
-        ├── chạy các khởi tạo cần thiết
+        ├── prepares runtime environment
+        ├── runs required initializers
         ▼
       main()
         │
@@ -533,151 +533,151 @@ C runtime startup
   return / exit()
         │
         ▼
-Kernel thu hồi tài nguyên
+Kernel reclaims resources
 ~~~
 
-Executable viết bằng ngôn ngữ khác có thể dùng entry point và runtime startup khác. Ví dụ JVM khởi tạo runtime và class loader trước khi gọi phương thức main của ứng dụng Java.
+Executables written in other languages may use different entry points and runtime startups. For instance, the JVM initializes its runtime and class loaders before calling a Java application's `main` method.
 
-## 10. Khi chương trình chạy: CPU, thư viện và kernel
+## 10. While the Program Runs: CPU, Libraries, and Kernel
 
-### 10.1. CPU thực thi lệnh máy
+### 10.1. The CPU Executes Machine Instructions
 
-Sau khi runtime chuyển điều khiển đến chương trình, CPU thực hiện chu trình lấy lệnh, giải mã và thực thi theo kiến trúc. Bộ đếm chương trình (program counter/instruction pointer) xác định vị trí lệnh tiếp theo; thanh ghi giữ toán hạng và trạng thái tạm.
+Once the runtime transfers control to the program, the CPU runs the fetch-decode-execute cycle per its architecture. The program counter (instruction pointer) tracks the next instruction; registers hold operands and temporary state.
 
-Lệnh có thể:
+Instructions can:
 
-- Tính toán số học/logic trong ALU.
-- Đọc hoặc ghi bộ nhớ qua hệ thống cache và MMU.
-- Rẽ nhánh hoặc gọi hàm.
-- Thực hiện lệnh đặc biệt để chuyển sang kernel hoặc xử lý ngắt.
+- Perform arithmetic/logic operations in the ALU.
+- Read or write memory through caches and the MMU.
+- Branch or call functions.
+- Execute special instructions to trap into the kernel or handle interrupts.
 
-Mã máy được thực thi trên CPU; hệ điều hành không cần diễn giải từng dòng C sau khi chương trình native đã được nạp.
+Machine code runs directly on the CPU; the OS does not interpret C lines one by one once a native program is loaded.
 
-### 10.2. User mode và kernel mode
+### 10.2. User Mode and Kernel Mode
 
-Ứng dụng thông thường chạy ở **user mode**, nơi quyền truy cập phần cứng và vùng nhớ bị giới hạn. Kernel chạy ở **kernel mode** với quyền cao hơn để quản lý bộ nhớ, tiến trình, thiết bị và tài nguyên hệ thống.
+Ordinary applications run in **user mode**, where hardware and memory access is restricted. The kernel runs in **kernel mode** with higher privileges to manage memory, processes, devices, and system resources.
 
-Khi chương trình cần đọc tệp, tạo socket hoặc yêu cầu bộ nhớ từ kernel, nó dùng system call hoặc API runtime dẫn đến system call. CPU chuyển sang chế độ đặc quyền theo cơ chế kiến trúc; kernel xác minh tham số, thực hiện thao tác rồi trả kết quả.
+When a program needs to read a file, create a socket, or request memory from the kernel, it uses a system call or a runtime API that triggers a system call. The CPU switches to privileged mode per architectural rules; the kernel validates arguments, performs the operation, and returns results.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng (user mode)
-    participant Lib as Thư viện/runtime
+    participant App as Application (user mode)
+    participant Lib as Library / runtime
     participant Kernel as Kernel (kernel mode)
-    participant Dev as Thiết bị / filesystem
-    App->>Lib: gọi API đọc dữ liệu
-    Lib->>Kernel: system call read
-    Kernel->>Kernel: kiểm tra descriptor và quyền
-    Kernel->>Dev: yêu cầu dữ liệu nếu cần
-    Dev-->>Kernel: dữ liệu / trạng thái
-    Kernel-->>Lib: trả số byte hoặc lỗi
-    Lib-->>App: trả kết quả API
+    participant Dev as Device / filesystem
+    App->>Lib: call data-read API
+    Lib->>Kernel: read system call
+    Kernel->>Kernel: validate descriptor and permissions
+    Kernel->>Dev: request data if needed
+    Dev-->>Kernel: data / status
+    Kernel-->>Lib: return byte count or error
+    Lib-->>App: return API result
 ~~~
 
-Không phải mọi lời gọi hàm thư viện đều tạo system call. Ví dụ, một số thao tác chuỗi hoặc phép tính chỉ chạy trong user space. Một API như `printf` có thể định dạng và buffer dữ liệu ở user space, sau đó mới gọi `write` để chuyển dữ liệu xuống kernel.
+Not every library call produces a system call. For instance, string operations or math can run purely in user space. An API like `printf` may format and buffer data in user space before calling `write` to push data down to the kernel.
 
-### 10.3. File descriptor và tài nguyên
+### 10.3. File Descriptors and Resources
 
-Trên Unix/Linux, tiến trình dùng file descriptor để tham chiếu tệp, pipe, socket và một số đối tượng I/O. Các số phổ biến ban đầu:
+On Unix/Linux, processes use file descriptors to reference open files, pipes, sockets, and certain I/O objects. Common standard descriptors:
 
 - 0: standard input (stdin).
 - 1: standard output (stdout).
 - 2: standard error (stderr).
 
-Khi chương trình gọi `open`, kernel tạo hoặc tìm đối tượng mở phù hợp và trả descriptor. Khi gọi `read` hoặc `write`, kernel dùng descriptor để xác định đối tượng và kiểm tra quyền. Descriptor thuộc bảng của tiến trình; đối tượng kernel phía sau có thể được tham chiếu bởi nhiều descriptor hoặc nhiều tiến trình theo quy tắc hệ điều hành.
+When a program calls `open`, the kernel creates or locates the corresponding open object and returns a descriptor. On `read` or `write`, the kernel uses the descriptor to look up the object and verify permissions. Descriptors belong to the process's table; underlying kernel objects can be referenced by multiple descriptors or processes per OS rules.
 
 ### 10.4. Buffered I/O
 
-Hàm `printf` thuộc thư viện C. Nó có thể ghi dữ liệu vào buffer trong user space và chỉ gọi `write` khi buffer đầy, khi flush hoặc khi chương trình kết thúc bình thường. Vì vậy, một lời gọi `printf` không nhất thiết tương ứng đúng một system call `write`.
+`printf` belongs to the C library. It can write data into a user-space buffer and only call `write` when the buffer fills, when flushed, or when the program exits normally. Therefore, one `printf` call does not necessarily correspond to one `write` system call.
 
-Điều này quan trọng khi quan sát bằng `strace`: số lần system call có thể ít hơn số lần gọi hàm thư viện. Khi chương trình bị dừng bất thường, dữ liệu còn nằm trong buffer user space có thể không được flush.
+This matters when observing with `strace`: syscall counts can be smaller than library call counts. If a program terminates abnormally, data sitting in user-space buffers may never be flushed.
 
-## 11. Tiến trình được lập lịch như thế nào?
+## 11. How Are Processes Scheduled?
 
-### 11.1. Process không chiếm CPU liên tục
+### 11.1. Processes Do Not Monopolize the CPU Continuously
 
-Hệ điều hành quản lý nhiều tiến trình và luồng nhưng số lõi CPU hữu hạn. **Scheduler** quyết định luồng nào được chạy trên lõi nào và trong khoảng thời gian nào.
+The OS manages many processes and threads with a finite number of CPU cores. The **scheduler** decides which thread runs on which core and for how long.
 
-Các trạng thái tiến trình/luồng thường được mô tả khái quát:
+Process/thread states are commonly summarized as:
 
-- **Running:** đang thực thi trên CPU.
-- **Runnable/Ready:** sẵn sàng chạy, đang chờ được cấp CPU.
-- **Blocked/Waiting:** đang chờ I/O, sự kiện hoặc tài nguyên.
-- **Stopped:** bị tạm dừng theo cơ chế hệ điều hành.
-- **Zombie (trên Unix/Linux):** tiến trình đã kết thúc nhưng còn thông tin trạng thái chờ tiến trình cha thu nhận.
+- **Running:** currently executing on a CPU.
+- **Runnable/Ready:** ready to run, waiting to be assigned a CPU.
+- **Blocked/Waiting:** waiting for I/O, an event, or a resource.
+- **Stopped:** paused by an OS mechanism.
+- **Zombie (on Unix/Linux):** terminated, yet retaining exit status until collected by the parent process.
 
-Tên trạng thái và mô hình chi tiết phụ thuộc hệ điều hành. Trên Linux, công cụ `ps` hiển thị các trạng thái như R, S, D, T, Z theo quy ước của nó.
+Exact state names and models vary by OS. On Linux, `ps` displays states like R, S, D, T, Z by its conventions.
 
-### 11.2. Context switch
+### 11.2. Context Switch
 
-Khi chuyển CPU từ luồng này sang luồng khác, kernel lưu trạng thái cần thiết của luồng hiện tại và khôi phục trạng thái của luồng tiếp theo. Công việc này gọi là **context switch**.
+When switching the CPU from one thread to another, the kernel saves necessary state of the current thread and restores state of the next thread. This operation is a **context switch**.
 
-Trạng thái có thể gồm:
+Saved state may include:
 
-- Thanh ghi CPU và instruction pointer.
+- CPU registers and instruction pointer.
 - Stack pointer.
-- Thông tin scheduling.
-- Thông tin không gian địa chỉ và trạng thái bảo vệ.
-- Trạng thái liên quan đến floating point/SIMD khi cần.
+- Scheduling metadata.
+- Address space and protection state.
+- Floating-point/SIMD state when needed.
 
-Context switch có chi phí: thời gian kernel, ảnh hưởng cache/TLB và mất locality. Nhiều luồng hơn không tự động làm chương trình nhanh hơn; quá nhiều luồng runnable có thể tăng tranh chấp CPU và chi phí chuyển đổi.
+Context switches have costs: kernel time, cache/TLB impacts, and loss of locality. More threads do not automatically make a program faster; too many runnable threads can increase CPU contention and switching overhead.
 
-### 11.3. Khi nào tiến trình chờ?
+### 11.3. When Does a Process Wait?
 
-Một tiến trình có thể chuyển sang blocked khi:
+A process or thread can become blocked when:
 
-- Chờ đọc dữ liệu từ ổ đĩa hoặc mạng.
-- Chờ một mutex/condition variable.
-- Chờ tiến trình con kết thúc.
-- Chờ timer hoặc sự kiện.
-- Chờ buffer hoặc tài nguyên chưa sẵn sàng.
+- Waiting to read data from disk or network.
+- Waiting on a mutex or condition variable.
+- Waiting for a child process to exit.
+- Waiting on a timer or event.
+- Waiting for a buffer or resource not yet ready.
 
-Khi sự kiện hoàn tất, kernel đưa luồng về trạng thái runnable. Scheduler sẽ cấp CPU khi phù hợp. Đây là cách hệ điều hành chia sẻ CPU giữa các chương trình trong khi chúng chờ I/O hoặc phối hợp với nhau.
+When the event completes, the kernel moves the thread back to runnable. The scheduler assigns a CPU when appropriate. This is how the OS shares CPUs across programs while they wait on I/O or coordinate.
 
-## 12. Vòng đời một tiến trình
+## 12. Process Lifecycle
 
-Một vòng đời phổ biến trên Unix/Linux:
+A common lifecycle on Unix/Linux:
 
 ~~~text
-Shell / tiến trình cha
+Shell / parent process
        │
-       ├── fork() hoặc posix_spawn()
+       ├── fork() or posix_spawn()
        │       │
        │       ▼
-       │    Tiến trình con
+       │    Child process
        │       │
-       │       ├── execve() nạp chương trình mới
+       │       ├── execve() loads new program
        │       │
        │       ▼
        │    Running / Runnable
        │       │
-       │       ├── chờ I/O / sự kiện ──> Blocked
-       │       │                         │
-       │       │                         └── sự kiện xong ──> Runnable
+       │       ├── wait for I/O / event ──> Blocked
+       │       │                              │
+       │       │                              └── event done ──> Runnable
        │       │
-       │       ├── kết thúc
+       │       ├── exit
        │       ▼
-       │    Exit / Zombie (tạm thời)
+       │    Exit / Zombie (temporary)
        │       │
-       └── wait()/waitpid() thu nhận trạng thái
+       └── wait()/waitpid() reaps status
                │
                ▼
-          Tài nguyên được thu hồi
+          Resources reclaimed
 ~~~
 
-Các ý cần nhớ:
+Key points to remember:
 
-- `fork` tạo tiến trình con trên Unix/Linux; `execve` thay image chương trình trong tiến trình gọi.
-- Một tiến trình có thể kết thúc bình thường bằng mã thoát hoặc do tín hiệu/lỗi.
-- Tiến trình cha có thể dùng `wait`/`waitpid` để thu nhận trạng thái tiến trình con.
-- Kernel thu hồi phần lớn tài nguyên khi tiến trình kết thúc; trạng thái zombie giữ lại một phần thông tin đến khi được thu nhận.
-- Trên Windows, API tạo tiến trình và quản lý vòng đời có mô hình riêng; không nên áp dụng nguyên xi thuật ngữ fork/exec cho mọi nền tảng.
+- `fork` creates a child process on Unix/Linux; `execve` replaces the program image in the calling process.
+- A process can terminate normally with an exit code or due to a signal/error.
+- The parent process can use `wait`/`waitpid` to reap the child's exit status.
+- The kernel reclaims most resources upon termination; the zombie state keeps minimal metadata until reaped.
+- On Windows, process creation and lifecycle APIs follow their own model; do not apply fork/exec terminology verbatim to every platform.
 
-## 13. Ví dụ thực hành xuyên suốt
+## 13. End-to-End Practical Example
 
-### 13.1. Mã nguồn C
+### 13.1. C Source Code
 
-Lưu nội dung sau vào `hello.c`:
+Save the following into `hello.c`:
 
 ~~~c
 #include <stdio.h>
@@ -713,34 +713,34 @@ int main(int argc, char *argv[]) {
 }
 ~~~
 
-Chương trình minh họa PID, tham số dòng lệnh, biến môi trường và một số địa chỉ biến. Địa chỉ in ra thay đổi giữa các lần chạy nếu ASLR hoạt động; bố cục cũng phụ thuộc compiler và kiến trúc. Không dùng các địa chỉ này để suy ra layout cố định của mọi tiến trình.
+This program demonstrates PID, command-line arguments, environment variables, and several variable addresses. Printed addresses change between runs when ASLR is enabled; layout also depends on compiler and architecture. Do not infer a fixed layout for all processes from these values.
 
-### 13.2. Tách các giai đoạn build
+### 13.2. Separating Build Stages
 
 ~~~sh
-# 1. Tiền xử lý
+# 1. Preprocessing
 gcc -E hello.c -o hello.i
 
-# 2. Biên dịch thành assembly
+# 2. Compilation to assembly
 gcc -S hello.c -o hello.s
 
-# 3. Hợp dịch thành object
+# 3. Assembly to object
 gcc -c hello.c -o hello.o
 
-# 4. Liên kết thành executable
+# 4. Linking to executable
 gcc hello.o -o hello
 
-# 5. Chạy và truyền tham số
+# 5. Run with arguments
 ./hello first second
 ~~~
 
-Lệnh GCC driver tự chọn compiler, assembler và linker phù hợp. Các file `.i`, `.s`, `.o` giúp quan sát từng sản phẩm trung gian. Nếu chỉ cần build thông thường, có thể dùng một lệnh:
+The GCC driver selects the appropriate compiler, assembler, and linker. `.i`, `.s`, and `.o` files let you inspect each intermediate artifact. For regular builds, a single command works:
 
 ~~~sh
 gcc -Wall -Wextra -O2 hello.c -o hello
 ~~~
 
-### 13.3. Quan sát định dạng và symbol
+### 13.3. Inspecting Format and Symbols
 
 ~~~sh
 file hello
@@ -752,38 +752,38 @@ nm hello
 objdump -d hello
 ~~~
 
-- `file`: nhận diện loại tệp, kiến trúc và một số đặc điểm.
-- `readelf -h`: đọc ELF header.
-- `readelf -l`: xem program headers/segments.
-- `readelf -S`: xem section headers.
-- `readelf -d`: xem dynamic section nếu có.
-- `nm`: liệt kê symbol theo khả năng thông tin còn giữ.
-- `objdump -d`: disassemble mã máy thành assembly.
+- `file`: identifies file type, architecture, and key traits.
+- `readelf -h`: prints the ELF header.
+- `readelf -l`: inspects program headers/segments.
+- `readelf -S`: inspects section headers.
+- `readelf -d`: inspects the dynamic section if present.
+- `nm`: lists symbols based on retained information.
+- `objdump -d`: disassembles machine code into assembly.
 
-Executable đã strip có thể không còn đầy đủ symbol/debug information; kết quả `nm` vì thế có thể ít hơn object file.
+Stripped executables may lack full symbol/debug information; `nm` output can therefore be smaller than on object files.
 
-### 13.4. Quan sát system call
+### 13.4. Observing System Calls
 
-Trên Linux có thể dùng `strace` để theo dõi system call của chương trình:
+On Linux, `strace` traces system calls made by a program:
 
 ~~~sh
 strace -f -e trace=execve,openat,mmap,brk,read,write,close ./hello first
 ~~~
 
-Có thể thấy các hoạt động như:
+You can observe activities such as:
 
-- `execve`: nạp image chương trình.
-- `openat`: mở tệp, chẳng hạn shared library hoặc cấu hình.
-- `mmap`: ánh xạ vùng nhớ, thư viện hoặc file.
-- `brk`: điều chỉnh một phần vùng heap truyền thống trên Linux.
-- `read`/`write`: đọc/ghi qua kernel.
-- `close`: đóng descriptor.
+- `execve`: loads the program image.
+- `openat`: opens files, such as shared libraries or configs.
+- `mmap`: maps memory regions, libraries, or files.
+- `brk`: adjusts part of the traditional heap region on Linux.
+- `read`/`write`: reads/writes via the kernel.
+- `close`: closes descriptors.
 
-Không phải mọi lần cấp phát heap đều gọi `brk`; allocator có thể dùng `mmap` hoặc tái sử dụng vùng đã cấp. Cũng không phải mọi lời gọi thư viện đều tạo system call.
+Not every heap allocation calls `brk`; allocators may use `mmap` or reuse existing regions. Nor does every library call trigger a system call.
 
-### 13.5. Quan sát tiến trình khi nó đang chạy
+### 13.5. Inspecting a Running Process
 
-Để tiến trình tồn tại đủ lâu cho việc quan sát, có thể thêm một khoảng chờ ngắn vào ví dụ hoặc chạy một chương trình thử nghiệm có vòng chờ. Sau đó dùng:
+To keep a process alive long enough to inspect, you can add a brief sleep to the example or run a test program with a wait loop. Then run:
 
 ~~~sh
 ps -o pid,ppid,stat,comm,args -p 12345
@@ -793,132 +793,132 @@ cat /proc/12345/maps
 readlink /proc/12345/exe
 ~~~
 
-Thay `12345` bằng PID thực tế.
+Replace `12345` with the actual PID.
 
-- `status`: trạng thái, PID/PPID, số luồng và thông tin bộ nhớ.
-- `cmdline`: tham số khởi chạy, được phân tách bằng byte NUL.
-- `maps`: các vùng địa chỉ ảo và quyền ánh xạ.
-- `exe`: liên kết tới executable mà tiến trình đang dùng.
+- `status`: state, PID/PPID, thread count, and memory info.
+- `cmdline`: launch arguments separated by NUL bytes.
+- `maps`: virtual address regions and mapping permissions.
+- `exe`: link to the executable used by the process.
 
-Giao diện `/proc` là đặc trưng của Linux. Quyền đọc một số tệp có thể bị hạn chế bởi user, namespace hoặc chính sách bảo mật.
+The `/proc` interface is Linux-specific. Read permissions on some files may be restricted by user, namespace, or security policy.
 
-## 14. Các lỗi thường gặp theo từng giai đoạn
+## 14. Common Errors by Stage
 
-| Giai đoạn | Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Stage | Symptom | Possible Cause | What to Check |
 | --- | --- | --- | --- |
-| Tiền xử lý | `fatal error: header.h: No such file` | Thiếu header hoặc include path sai | Kiểm tra package/header và tùy chọn `-I` |
-| Biên dịch | Syntax error, type error | Cú pháp hoặc kiểu dữ liệu không hợp lệ | Đọc dòng lỗi đầu tiên và kiểm tra khai báo |
-| Hợp dịch | Lệnh/kiến trúc không được hỗ trợ | Assembly không phù hợp target hoặc assembler | Kiểm tra target compiler và toolchain |
-| Liên kết | `undefined reference` | Thiếu định nghĩa symbol hoặc thư viện | Kiểm tra object, thứ tự thư viện và linker flags |
-| Nạp | `No such file or directory` dù executable tồn tại | Có thể thiếu dynamic loader được ghi trong PT_INTERP | Dùng `readelf -l` kiểm tra interpreter |
-| Nạp thư viện | `error while loading shared libraries` | Thiếu hoặc không tìm thấy shared library | Kiểm tra NEEDED, library path và phiên bản |
-| Khởi tạo runtime | Lỗi trước khi vào main | Runtime, constructor, loader hoặc cấu hình môi trường | Dùng debugger/log loader phù hợp |
-| Thực thi | Segmentation fault | Truy cập bộ nhớ sai, use-after-free, stack overflow | Debugger, core dump, sanitizer |
-| I/O | Permission denied hoặc lỗi đọc/ghi | Quyền, descriptor, filesystem hoặc thiết bị | Kiểm tra errno, quyền và log kernel |
-| Hiệu năng | CPU thấp nhưng chương trình chậm | Chờ I/O, lock, scheduler hoặc mạng | Đo thời gian chờ, system call và profile |
+| Preprocessing | `fatal error: header.h: No such file` | Missing header or wrong include path | Check packages/headers and `-I` flags |
+| Compilation | Syntax error, type error | Invalid syntax or data types | Read the first error line and check declarations |
+| Assembly | Unsupported instruction/architecture | Assembly mismatches target or assembler | Check compiler target and toolchain |
+| Linking | `undefined reference` | Missing symbol definition or library | Check objects, library order, and linker flags |
+| Loading | `No such file or directory` even when executable exists | Possibly missing dynamic loader in `PT_INTERP` | Run `readelf -l` to check interpreter |
+| Library Loading | `error while loading shared libraries` | Missing or unlocated shared library | Check `NEEDED`, library paths, and versions |
+| Runtime Startup | Crash before `main` | Runtime, constructor, loader, or env config | Use debugger or loader logging |
+| Execution | Segmentation fault | Invalid memory access, use-after-free, stack overflow | Debugger, core dump, sanitizers |
+| I/O | Permission denied or read/write error | Permissions, descriptor, filesystem, or device | Check `errno`, permissions, and kernel logs |
+| Performance | Low CPU yet program runs slowly | Waiting on I/O, locks, scheduler, or network | Measure wait time, system calls, and profile |
 
-Một thông báo “No such file or directory” khi chạy executable không nhất thiết có nghĩa bản thân tệp executable không tồn tại. Với ELF liên kết động, kernel có thể không tìm thấy interpreter được chỉ định trong `PT_INTERP`. Đây là một ví dụ cho thấy đọc metadata executable có thể tiết kiệm thời gian chẩn đoán.
+A "No such file or directory" message when launching an executable does not necessarily mean the executable itself is missing. For dynamically linked ELF files, the kernel may be unable to locate the interpreter named in `PT_INTERP`. This illustrates how reading executable metadata saves diagnostic time.
 
-## 15. Những khác biệt giữa các nền tảng và ngôn ngữ
+## 15. Differences Across Platforms and Languages
 
-Chuỗi build và load trên Linux/C giúp làm rõ khái niệm, nhưng mỗi hệ sinh thái có thể tổ chức khác:
+The Linux/C build and load pipeline clarifies core concepts, though each ecosystem organizes details differently:
 
-| Nền tảng/ngôn ngữ | Tệp hoặc mã trung gian | Runtime/loader |
+| Platform / Language | Artifact or Intermediate Code | Runtime / Loader |
 | --- | --- | --- |
-| C/C++ trên Linux | Object ELF, executable ELF, shared object | Kernel ELF loader, dynamic linker, C/C++ runtime |
-| Windows native | COFF object, PE executable/DLL | Windows loader và runtime tương ứng |
-| macOS native | Mach-O object/executable/dylib | dyld và runtime |
-| Java | Bytecode trong class/JAR | JVM, class loader, JIT |
-| .NET | IL trong assembly | CLR, JIT hoặc cơ chế AOT |
-| Python | Mã nguồn và bytecode tùy phiên bản/runtime | Python interpreter và runtime native |
+| C/C++ on Linux | ELF object, ELF executable, shared object | Kernel ELF loader, dynamic linker, C/C++ runtime |
+| Windows native | COFF object, PE executable/DLL | Windows loader and corresponding runtime |
+| macOS native | Mach-O object/executable/dylib | dyld and runtime |
+| Java | Bytecode in class/JAR | JVM, class loader, JIT |
+| .NET | IL in assemblies | CLR, JIT, or AOT mechanisms |
+| Python | Source code and bytecode depending on version/runtime | Python interpreter and native runtime |
 
-Ngay cả khi hai ngôn ngữ cùng tạo mã native, ABI, calling convention, định dạng object, cách quản lý exception và runtime startup vẫn có thể khác. Vì vậy, công cụ như `readelf` chỉ phù hợp với ELF; với PE hoặc Mach-O cần công cụ tương ứng.
+Even when two languages produce native code, ABIs, calling conventions, object formats, exception handling, and runtime startup can differ. Thus, tools like `readelf` apply only to ELF; PE or Mach-O require their own tools.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài 1: phân biệt tệp và tiến trình
+### Exercise 1: Distinguishing Files and Processes
 
-Một tệp `server` được chạy hai lần. Có thể có hai tiến trình cùng chạy từ một tệp không? Chúng có cùng PID không?
+A `server` file is launched twice. Can two processes run from the same file? Do they share the same PID?
 
-**Gợi ý:** Có thể có hai tiến trình cùng dùng một executable trên đĩa. Mỗi tiến trình có PID riêng và trạng thái thực thi riêng.
+**Hint:** Two processes can run from the same executable on disk. Each process has its own PID and separate execution state.
 
-### Bài 2: xác định giai đoạn lỗi
+### Exercise 2: Pinpointing the Error Stage
 
-Compiler đã tạo `main.o`, nhưng lệnh liên kết báo `undefined reference to calculate`. Lỗi nằm ở giai đoạn nào và nên kiểm tra gì?
+The compiler generated `main.o`, yet the link step reports `undefined reference to calculate`. Which stage failed and what should be checked?
 
-**Gợi ý:** Lỗi liên kết. Kiểm tra object/library chứa định nghĩa `calculate`, symbol name, linkage và lệnh linker có đưa đúng object/thư viện vào hay không.
+**Hint:** Linking error. Check the object/library containing `calculate`, symbol naming, linkage, and whether the linker command includes that object/library.
 
-### Bài 3: header và library
+### Exercise 3: Headers vs. Libraries
 
-Compiler tìm thấy `stdio.h`, nhưng linker không tìm thấy một thư viện tùy chỉnh. Vì sao hai kết quả này không mâu thuẫn?
+The compiler finds `stdio.h`, yet the linker cannot find a custom library. Why is there no contradiction?
 
-**Gợi ý:** Header cung cấp khai báo để compiler kiểm tra lời gọi; thư viện chứa phần triển khai để linker liên kết. Hai loại tệp được tìm ở các đường dẫn/cơ chế khác nhau.
+**Hint:** Headers supply declarations for the compiler to check calls; libraries hold implementations for the linker to bind. The two file types are searched via different paths and mechanisms.
 
-### Bài 4: main có phải entry point?
+### Exercise 4: Is `main` the Entry Point?
 
-Vì sao chương trình C thường bắt đầu thực thi ở `_start` trước khi gọi `main`?
+Why does a C program typically begin execution at `_start` before calling `main`?
 
-**Gợi ý:** Runtime startup cần thiết lập môi trường, xử lý khởi tạo và chuẩn bị đối số trước khi chuyển điều khiển tới hàm `main`.
+**Hint:** Runtime startup must set up the environment, run initializers, and prepare arguments before transferring control to `main`.
 
-### Bài 5: section và segment
+### Exercise 5: Sections and Segments
 
-`.text` là section hay segment? Kernel ELF loader thường dựa vào cấu trúc nào để biết vùng cần ánh xạ?
+Is `.text` a section or a segment? Which structure does the kernel ELF loader typically use to know what regions to map?
 
-**Gợi ý:** `.text` là section. Loader thường dùng program headers và các segment `PT_LOAD` để ánh xạ executable.
+**Hint:** `.text` is a section. Loaders typically rely on program headers and `PT_LOAD` segments to map executables.
 
-### Bài 6: static và dynamic linking
+### Exercise 6: Static and Dynamic Linking
 
-Một chương trình liên kết động không chạy được vì thiếu shared library. Vì sao chương trình liên kết tĩnh có thể tránh được lỗi tìm thư viện đó cho phần mã đã liên kết tĩnh?
+A dynamically linked program fails to run because a shared library is missing. Why can a statically linked program avoid that library-lookup failure for statically linked code?
 
-**Gợi ý:** Mã thư viện cần thiết đã được đưa vào executable khi build. Tuy nhiên, một chương trình “static” vẫn có thể phụ thuộc một số thành phần runtime hoặc tài nguyên ngoài tùy cấu hình.
+**Hint:** Required library code was embedded into the executable at build time. However, a "static" program may still depend on certain runtime components or external resources depending on configuration.
 
-### Bài 7: execve và PID
+### Exercise 7: `execve` and PID
 
-Một tiến trình con gọi `execve` thành công. PID có đổi không? Không gian địa chỉ thay đổi ra sao?
+A child process successfully calls `execve`. Does its PID change? How does its address space change?
 
-**Gợi ý:** PID thường giữ nguyên; image chương trình và không gian địa chỉ được thay bằng executable mới. Các descriptor không có cờ close-on-exec có thể tiếp tục tồn tại.
+**Hint:** The PID typically remains unchanged; the program image and address space are replaced with the new executable. Descriptors without close-on-exec may remain open.
 
-### Bài 8: system call
+### Exercise 8: System Calls
 
-Một chương trình gọi `printf` mười lần nhưng `strace` chỉ thấy một system call `write`. Có thể giải thích thế nào?
+A program calls `printf` ten times, yet `strace` shows only one `write` system call. How can this be explained?
 
-**Gợi ý:** `printf` có thể buffer dữ liệu ở user space; nhiều lần gọi được gom lại trước khi thư viện gọi `write`.
+**Hint:** `printf` can buffer output in user space; multiple calls are batched before the library invokes `write`.
 
-### Bài 9: địa chỉ thay đổi giữa các lần chạy
+### Exercise 9: Addresses Changing Between Runs
 
-Cùng một executable in địa chỉ hàm hoặc biến khác nhau ở hai lần chạy. Nguyên nhân nào có thể giải thích?
+The same executable prints different function or variable addresses across two runs. What causes can explain this?
 
-**Gợi ý:** ASLR và PIE có thể làm vị trí mapping thay đổi. Runtime, loader và bố cục bộ nhớ cũng ảnh hưởng.
+**Hint:** ASLR and PIE can randomize mapping locations. Runtime, loader, and memory layout also affect addresses.
 
-### Bài 10: chương trình chậm nhưng CPU ít bận
+### Exercise 10: Slow Program with Low CPU Usage
 
-Những nguyên nhân nào có thể khiến tiến trình chạy lâu trong khi CPU utilization thấp?
+What causes can make a process take a long time while CPU utilization stays low?
 
-**Gợi ý:** Tiến trình có thể blocked chờ I/O, mạng, khóa hoặc sự kiện; cũng có thể bị giới hạn bởi tài nguyên bên ngoài. Cần quan sát trạng thái, system call, thời gian chờ và profile.
+**Hint:** The process may be blocked waiting on I/O, network, locks, or events; it may also be throttled by external resources. Inspect process state, system calls, wait times, and profiles.
 
-## 17. Thuật ngữ cốt lõi
+## 17. Core Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Source code** | Mã nguồn do lập trình viên viết |
-| **Preprocessor** | Thành phần xử lý macro và include trong C/C++ |
-| **Compiler** | Thành phần phân tích, tối ưu và chuyển mã nguồn thành biểu diễn thấp hơn |
-| **Assembler** | Chuyển assembly thành mã máy/object |
-| **Object file** | Tệp chứa mã máy, dữ liệu, symbol và relocation chưa nhất thiết liên kết xong |
-| **Linker** | Kết hợp object và thư viện, giải quyết symbol/relocation |
-| **Static library** | Thư viện object được liên kết vào executable khi build |
-| **Shared library** | Thư viện được nạp và dùng chung lúc chạy |
-| **Dynamic linker/loader** | Thành phần nạp shared library và xử lý liên kết động lúc chạy |
-| **ELF** | Định dạng executable/object/shared library phổ biến trên Linux |
-| **Section / segment** | Đơn vị tổ chức cho linker/debug / đơn vị ánh xạ khi nạp |
-| **Symbol** | Tên đại diện cho hàm, biến hoặc thực thể liên kết |
-| **Relocation** | Thông tin để cập nhật tham chiếu địa chỉ/symbol khi liên kết hoặc nạp |
-| **Entry point / _start** | Điểm bắt đầu ở mức executable/ABI |
-| **Runtime** | Môi trường hỗ trợ chương trình trong lúc chạy |
-| **System call** | Giao diện yêu cầu kernel thực hiện dịch vụ |
-| **Process / thread** | Thực thể thực thi được quản lý / đơn vị thực thi trong tiến trình |
-| **Context switch** | Chuyển CPU từ một luồng sang luồng khác |
-| **ASLR** | Ngẫu nhiên hóa vị trí vùng nhớ để giảm khả năng đoán địa chỉ |
-| **Demand paging** | Nạp trang vào RAM khi cần truy cập |
+| **Source code** | Human-written code in a programming language |
+| **Preprocessor** | Component handling macros and includes in C/C++ |
+| **Compiler** | Component analyzing, optimizing, and lowering source code |
+| **Assembler** | Translates assembly into machine code / objects |
+| **Object file** | File holding machine code, data, symbols, and relocations not yet fully linked |
+| **Linker** | Combines objects and libraries, resolving symbols and relocations |
+| **Static library** | Library of objects linked into an executable at build time |
+| **Shared library** | Library loaded and shared at runtime |
+| **Dynamic linker/loader** | Component loading shared libraries and resolving dynamic bindings at runtime |
+| **ELF** | Executable/object/shared-library format common on Linux |
+| **Section / segment** | Organizational unit for linking/debugging / mapping unit for loading |
+| **Symbol** | Name representing a function, variable, or linkable entity |
+| **Relocation** | Metadata for patching address/symbol references during linking or loading |
+| **Entry point / `_start`** | Executable/ABI-level starting point |
+| **Runtime** | Environment supporting a program while running |
+| **System call** | Interface requesting a service from the kernel |
+| **Process / thread** | Managed execution instance / execution unit within a process |
+| **Context switch** | Switching the CPU from one thread to another |
+| **ASLR** | Randomizing memory region locations to reduce address predictability |
+| **Demand paging** | Loading pages into RAM only when accessed |
 
-Một chương trình chỉ trở thành tiến trình chạy được sau khi nhiều lớp phối hợp: compiler tạo mã phù hợp, linker giải quyết các tham chiếu, định dạng executable mô tả cách nạp, kernel thiết lập không gian địa chỉ và trạng thái tiến trình, runtime chuẩn bị môi trường, rồi CPU thực thi lệnh. Khi chương trình cần tệp, mạng hoặc tài nguyên hệ thống, nó đi qua API và system call để yêu cầu kernel. Nắm được từng ranh giới giúp ta xác định lỗi xuất hiện ở lúc build, lúc nạp hay trong lúc chạy, đồng thời hiểu vì sao **tệp thực thi là sản phẩm trên đĩa còn tiến trình là một lần thực thi đang được hệ điều hành quản lý**.
+A program only becomes a running process after multiple layers cooperate: the compiler generates valid code, the linker resolves references, the executable format describes loading, the kernel sets up the address space and process state, the runtime prepares the environment, and the CPU executes instructions. When the program needs files, networking, or system resources, it passes through APIs and system calls to ask the kernel. Understanding each boundary lets us pinpoint whether a bug occurs at build time, load time, or runtime, and makes clear why **an executable file is an artifact on disk while a process is a live execution managed by the operating system**.

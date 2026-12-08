@@ -1,51 +1,51 @@
-# Che giấu quyết định dễ thay đổi sau hợp đồng ổn định
+# Hiding Volatile Decisions Behind Stable Contracts
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Cấu trúc và phụ thuộc** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu một nguyên tắc thiết kế quan trọng: **đặt những quyết định có khả năng thay đổi phía sau một hợp đồng đủ ổn định để phần còn lại của hệ thống không phải thay đổi theo**.
+In the **Structure and Dependencies** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we explore an important design principle: **place decisions that are likely to change behind a sufficiently stable contract so the rest of the system does not have to change alongside them**.
 
-Module hướng đến việc hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Nguyên tắc này góp phần đạt cả ba mục tiêu: giảm số nơi phải sửa khi yêu cầu đổi, làm rõ trách nhiệm của từng phần và tạo ranh giới có thể kiểm thử.
+The module aims to understand the properties that determine whether source code is **reliable, understandable, and easy to change**. This principle contributes to all three goals: reducing the number of places to edit when requirements change, clarifying each part's responsibility, and creating testable boundaries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **quyết định có khả năng thay đổi** với **hợp đồng ổn định** trong một ngữ cảnh nghiệp vụ cụ thể.
-- Giải thích cách che giấu chi tiết triển khai giúp hạn chế ảnh hưởng dây chuyền giữa các thành phần.
-- Thiết kế một ví dụ Java mà nhiều chính sách phí vận chuyển có thể được thay thế mà không sửa dịch vụ tính tổng đơn hàng.
-- Kiểm tra xem hợp đồng có thực sự bảo toàn ý nghĩa nghiệp vụ, đồng thời nhận diện các tình huống phải thay đổi hợp đồng.
-- Tránh tạo quá nhiều interface hoặc tầng trung gian khi bài toán chưa có nhu cầu biến đổi rõ ràng.
+- Distinguish **decisions likely to change** from **stable contracts** within a concrete business context.
+- Explain how hiding implementation details limits ripple effects across components.
+- Design a Java example where multiple shipping fee policies can be swapped without modifying the order-total calculation service.
+- Verify whether a contract genuinely preserves business semantics, while recognizing situations where the contract itself must change.
+- Avoid creating excessive interfaces or indirection layers when the problem has no clear variation need yet.
 
-## 2. Quyết định dễ thay đổi là gì?
+## 2. What Is a Volatile Decision?
 
-Trong một ứng dụng, không phải mọi phần mã đều thay đổi vì cùng một lý do.
+In an application, not every piece of code changes for the same reason.
 
-Ví dụ với chức năng tính tổng tiền khi thanh toán:
+Take calculating the checkout total as an example:
 
-- **Quy tắc phí vận chuyển** có thể thay đổi theo chiến dịch, loại khách hàng hoặc chính sách cửa hàng.
-- **Cách tích hợp nhà vận chuyển** có thể thay đổi khi đối tác sửa API, phương thức xác thực hoặc định dạng phản hồi.
-- **Cách tính tổng tiền** thường vẫn là một ý nghĩa nghiệp vụ có thể phát biểu ổn định hơn: tổng phải trả bằng tổng tiền hàng cộng các khoản phí áp dụng, theo một hợp đồng tiền tệ đã xác định.
+- **Shipping fee rules** may change by promotional campaign, customer tier, or store policy.
+- **Carrier integration details** may change when a partner updates its API, authentication method, or response format.
+- **How the grand total is calculated** usually remains a more stable business meaning: total payable equals merchandise subtotal plus applicable fees, under a defined currency contract.
 
-Các quyết định về ngưỡng miễn phí, mức phí thành viên hay tên trường HTTP là những **chi tiết có lý do thay đổi riêng**. Nếu chúng xuất hiện rải rác trong màn hình, controller, service thanh toán và mã tích hợp, mỗi lần đổi chính sách sẽ đòi hỏi tìm và sửa nhiều nơi.
+Decisions about free-shipping thresholds, member fee tiers, or HTTP field names are **details with their own reasons to change**. If they appear scattered across UI screens, controllers, checkout services, and integration code, every policy update requires finding and editing many places.
 
-**Che giấu quyết định (information hiding)** nghĩa là để phần khác của hệ thống biết **năng lực cần dùng và kết quả được bảo đảm**, nhưng không phải biết **chi tiết nào tạo ra kết quả đó**. Đây không phải việc giấu mã cho khó nhìn: phần chi tiết vẫn phải rõ ràng với người chịu trách nhiệm bảo trì nó.
+**Information hiding** means letting other parts of the system know **the required capability and guaranteed outcomes**, without needing to know **which details produce those outcomes**. This does not mean hiding code to make it obscure: the details must still remain clear to whoever maintains them.
 
-### Hợp đồng ổn định gồm những gì?
+### What Does a Stable Contract Consist Of?
 
-**Hợp đồng (contract)** không chỉ là tên interface hoặc chữ ký phương thức. Nó gồm:
+A **contract** is more than an interface name or method signature. It includes:
 
-| Thành phần hợp đồng | Câu hỏi cần làm rõ |
+| Contract Component | Question to Clarify |
 | --- | --- |
-| Ý nghĩa nghiệp vụ | Phương thức trả lời câu hỏi nào, ví dụ “phí vận chuyển áp dụng cho đơn này là bao nhiêu”? |
-| Đầu vào, đầu ra | Cần dữ liệu nào; đơn vị tiền và kiểu dữ liệu là gì? |
-| Điều kiện hợp lệ | Có chấp nhận số âm, `null` hoặc đối tượng thiếu thông tin không? |
-| Hành vi được bảo đảm | Kết quả có không âm, nhất quán cho cùng dữ liệu đầu vào hay không? |
-| Trường hợp lỗi | Khi không thể tính phí, bên gọi nhận lỗi gì; có được trả giá trị mặc định không? |
-| Tác dụng phụ | Phương thức chỉ tính toán hay còn lưu dữ liệu, gửi yêu cầu mạng? |
+| Business meaning | Which question does the method answer, e.g., "what is the applicable shipping fee for this order?" |
+| Inputs and outputs | Which data is required; what are the currency units and data types? |
+| Validity conditions | Are negative numbers, `null`, or incomplete objects accepted? |
+| Guaranteed behavior | Is the result guaranteed non-negative and consistent for the same input? |
+| Error cases | When the fee cannot be computed, what error does the caller receive; may a default be returned? |
+| Side effects | Does the method only compute, or does it also save data or make network requests? |
 
-Một hợp đồng được xem là **tương đối ổn định** khi ý nghĩa trên có cơ sở tồn tại qua những thay đổi dự kiến của cách triển khai. Không có hợp đồng nào được bảo đảm bất biến mãi mãi: khi yêu cầu nghiệp vụ cốt lõi đổi, chính hợp đồng cũng có thể cần sửa.
+A contract is considered **relatively stable** when the above meaning reasonably holds across anticipated implementation changes. No contract is guaranteed immutable forever: when core business requirements change, the contract itself may need editing.
 
-## 3. Vì sao cần một ranh giới?
+## 3. Why Is a Boundary Needed?
 
-Xét đoạn mã tưởng tượng:
+Consider this hypothetical code:
 
 ```java
 public long checkoutTotal(long subtotalVnd, boolean member) {
@@ -61,41 +61,41 @@ public long checkoutTotal(long subtotalVnd, boolean member) {
 }
 ```
 
-Nếu đây là nơi duy nhất xử lý phí, đoạn mã có thể hoàn toàn đủ cho một sản phẩm nhỏ. Nhưng khi tính phí vận chuyển còn được dùng trong trang giỏ hàng, bản xem trước đơn, API đặt hàng và xử lý hoàn tiền, việc sao chép cùng các ngưỡng và mức phí sang những nơi đó tạo nguy cơ **các chỗ không còn thống nhất**.
+If this is the only place handling fees, the snippet may be completely adequate for a small product. Yet once shipping fee calculation is also used in the cart page, order preview, checkout API, and refund processing, duplicating the same thresholds and fee amounts across those places creates the risk of **inconsistency**.
 
-Nếu mọi thay đổi chiến dịch lại bắt nhóm sửa `CheckoutService`, các controller và nhiều bài kiểm thử không liên quan, phần logic tính tổng đã **phụ thuộc vào một quyết định có vòng đời biến đổi nhanh hơn nó**.
+If every campaign change forces the team to edit `CheckoutService`, controllers, and unrelated tests, the total-calculation logic has **become dependent on a decision whose lifecycle changes faster than it does**.
 
-Ta muốn người dùng chức năng chỉ cần biết:
+We want consumers of the feature to only need to know:
 
-> “Với thông tin đơn hàng hợp lệ, hãy tính phí vận chuyển bằng VND; kết quả không âm.”
+> "Given valid order information, calculate the shipping fee in VND; the result is non-negative."
 
-Những ngưỡng và mức phí cụ thể được quản lý tập trung ở phần hiện thực chính sách.
+Concrete thresholds and fee tiers are managed centrally inside the policy implementation.
 
 ```mermaid
 flowchart TD
-    A[CheckoutService: tính tổng đơn] --> B[ShippingFeePolicy: hợp đồng phí]
+    A[CheckoutService: compute order total] --> B[ShippingFeePolicy: fee contract]
     C[StandardShippingFeePolicy] --> B
     D[CampaignShippingFeePolicy] --> B
-    E[Composition root: chọn chính sách] --> A
+    E[Composition root: select policy] --> A
     E --> C
     E -.-> D
 ```
 
-Mũi tên liền thể hiện phụ thuộc vào kiểu/hợp đồng; phần cấu hình ở điểm khởi tạo chọn hiện thực cụ thể. Dịch vụ tính tổng chỉ phụ thuộc vào năng lực **tính phí**, không phụ thuộc vào tên chiến dịch hoặc ngưỡng của một hiện thực.
+Solid arrows represent type/contract dependencies; configuration at the startup point selects the concrete implementation. The total-calculation service depends solely on the **fee calculation** capability, not on campaign names or thresholds of a specific implementation.
 
-## 4. Ví dụ Java 17: che giấu quy tắc phí vận chuyển
+## 4. Java 17 Example: Hiding Shipping Fee Rules
 
-Giả sử cửa hàng xác nhận hai chính sách:
+Suppose a store defines two policies:
 
-| Điều kiện | Chính sách thường | Chính sách chiến dịch |
+| Condition | Standard Policy | Campaign Policy |
 | --- | --- | --- |
-| Miễn phí vận chuyển | Tổng tiền hàng từ **500.000 VND** | Tổng tiền hàng từ **350.000 VND** |
-| Phí dưới ngưỡng cho thành viên | **15.000 VND** | **10.000 VND** |
-| Phí dưới ngưỡng cho khách thường | **30.000 VND** | **30.000 VND** |
+| Free shipping | Subtotal from **500,000 VND** | Subtotal from **350,000 VND** |
+| Fee below threshold for members | **15,000 VND** | **10,000 VND** |
+| Fee below threshold for regular guests | **30,000 VND** | **30,000 VND** |
 
-Trong cả hai chính sách, đầu vào gồm tổng tiền hàng tính bằng VND và thông tin thành viên. Kết quả là **phí vận chuyển không âm, tính bằng VND**. Việc chọn chính sách áp dụng cho một đơn diễn ra trước khi tính tổng đơn hàng.
+In both policies, inputs consist of merchandise subtotal in VND and membership flag. The result is a **non-negative shipping fee in VND**. Selecting which policy applies to an order occurs before calculating the order total.
 
-### 4.1. Đặt hợp đồng theo ý nghĩa nghiệp vụ
+### 4.1. Defining the Contract by Business Meaning
 
 ```java
 // ShippingRequest.java
@@ -113,17 +113,17 @@ public record ShippingRequest(long subtotalVnd, boolean member) {
 // ShippingFeePolicy.java
 @FunctionalInterface
 public interface ShippingFeePolicy {
-    // Trả phí vận chuyển không âm, đơn vị VND, cho đầu vào hợp lệ.
-    // Phương thức tính toán; không ghi đơn hàng hoặc gửi yêu cầu mạng.
+    // Returns a non-negative shipping fee in VND for valid input.
+    // Pure calculation; does not persist orders or make network requests.
     long feeVnd(ShippingRequest request);
 }
 ```
 
-Tên `ShippingFeePolicy` thể hiện ý nghĩa mà `CheckoutService` cần, không chứa `Standard`, `Campaign2026`, tên đối tác hay tham số ngưỡng cụ thể. Kiểu `ShippingRequest` đảm bảo không truyền tổng tiền âm. Trong các hiện thực, `request` phải khác `null` và phí trả về phải không âm theo hợp đồng.
+The name `ShippingFeePolicy` conveys the meaning `CheckoutService` needs, without embedding `Standard`, `Campaign2026`, partner names, or concrete threshold parameters. `ShippingRequest` ensures negative subtotals cannot be passed. Across implementations, `request` must be non-null and the returned fee must be non-negative per the contract.
 
-**Hợp đồng dạng interface chỉ quy định điều các bên đã thống nhất.** Java không tự chứng minh giá trị trả về luôn không âm hay phương thức không có tác dụng phụ; cần hiện thực đúng, kiểm thử và rà soát. Đặc điểm “không lưu dữ liệu, không gọi mạng” là quy ước hành vi của hợp đồng trong ví dụ này.
+**An interface contract only specifies what the parties agree on.** Java does not automatically prove the returned value is always non-negative or that the method has no side effects; proper implementation, testing, and code review are required. "No data writes, no network calls" is a behavioral convention of the contract in this example.
 
-### 4.2. Tách hai quyết định có khả năng thay đổi
+### 4.2. Isolating Two Decisions Likely to Change
 
 ```java
 // StandardShippingFeePolicy.java
@@ -167,11 +167,11 @@ public final class CampaignShippingFeePolicy implements ShippingFeePolicy {
 }
 ```
 
-Hai lớp có cùng hợp đồng nhưng khác **quy tắc biến đổi**. Khi thay ngưỡng chiến dịch hoặc mức phí thành viên, nơi tự nhiên để sửa là `CampaignShippingFeePolicy` và các kiểm thử của chính sách đó.
+Both classes share the same contract while differing in **volatile rules**. When changing the campaign threshold or member fee tier, the natural place to edit is `CampaignShippingFeePolicy` and that policy's tests.
 
-Trong một dự án có nhiều bộ giá trị khác nhau nhưng cùng **một thuật toán**, phương án đơn giản hơn có thể là **một** `ThresholdShippingFeePolicy` nhận cấu hình ngưỡng/phí trong constructor thay vì tạo một lớp cho mỗi bộ giá trị. Hai lớp được tách ở đây để biểu diễn rõ cách thay thế hiện thực; không nên nhân bản thuật toán khi khác biệt chỉ nằm ở dữ liệu cấu hình.
+In a project that has many value sets sharing the **exact same algorithm**, a simpler option may be **one** `ThresholdShippingFeePolicy` receiving threshold/fee configuration in its constructor rather than creating a class per value set. Two classes are separated here to clearly demonstrate implementation substitution; do not duplicate an algorithm when the only difference lies in configuration data.
 
-### 4.3. Dịch vụ tính tổng chỉ biết hợp đồng
+### 4.3. Total Service Knows Only the Contract
 
 ```java
 // CheckoutQuote.java
@@ -207,11 +207,11 @@ public final class CheckoutService {
 }
 ```
 
-`CheckoutService` có trách nhiệm đơn giản: hỏi chính sách về phí, kiểm tra bất biến được mong đợi và cộng tiền an toàn với `Math.addExact`. Lớp này **không có** điều kiện `subtotalVnd >= 500_000` hoặc `member ? 15_000 : 30_000`.
+`CheckoutService` has a simple responsibility: ask the policy for the fee, verify the expected invariant, and add amounts safely using `Math.addExact`. This class **contains no** `subtotalVnd >= 500_000` or `member ? 15_000 : 30_000` conditions.
 
-Việc kiểm tra phí âm bảo vệ ranh giới khi một hiện thực vi phạm hợp đồng. `Math.addExact` phát hiện tràn số nguyên `long` thay vì âm thầm làm sai tổng tiền. Trong hệ thống xử lý tiền, cần chọn kiểu và chính sách làm tròn phù hợp với yêu cầu; ví dụ dùng `long` để biểu diễn **số VND nguyên** theo giả định đã nêu.
+Checking for a negative fee protects the boundary if an implementation violates the contract. `Math.addExact` detects `long` integer overflow instead of silently producing a wrong total. In systems handling money, choose data types and rounding policies suited to requirements; here `long` represents **integer VND** under the stated assumption.
 
-### 4.4. Chọn hiện thực ở điểm khởi tạo
+### 4.4. Choosing the Implementation at Startup
 
 ```java
 // ShopApplication.java
@@ -224,7 +224,7 @@ public final class ShopApplication {
                 new ShippingRequest(420_000, true));
         System.out.println(quote.totalVnd()); // 435000
 
-        // Khi chạy chiến dịch, cấu hình ở điểm tạo phụ thuộc đổi:
+        // When running a campaign, configuration at the wiring point changes:
         CheckoutService campaignCheckout =
                 new CheckoutService(new CampaignShippingFeePolicy());
         System.out.println(campaignCheckout.quote(
@@ -233,19 +233,19 @@ public final class ShopApplication {
 }
 ```
 
-Đoạn khởi tạo trên được gọi là **composition root**: nơi ứng dụng lắp ghép các đối tượng và quyết định hiện thực nào được sử dụng. Trong dự án sử dụng framework dependency injection, công việc tương đương có thể nằm tại lớp cấu hình hoặc điểm tạo thành phần. Mục tiêu vẫn là tránh để từng phương thức nghiệp vụ tự `new` các hiện thực phụ thuộc vào một chiến dịch.
+This initialization section is called the **composition root**: where the application assembles objects and decides which implementations are used. In a project using a dependency injection framework, equivalent work may reside in a configuration class or bean creation point. The goal remains preventing individual business methods from calling `new` on campaign-dependent implementations themselves.
 
-Thay chính sách áp dụng sẽ **cố ý thay đổi** số tiền người dùng nhận được trong trường hợp phù hợp, nhưng không đòi hỏi thay mã nguồn `CheckoutService`. Cần kiểm thử chính sách mới và toàn bộ luồng thanh toán trước khi đưa vào sử dụng; hợp đồng ổn định không tự chứng minh quy tắc mới đúng.
+Swapping the active policy will **intentionally change** the amount the user receives where appropriate, yet requires no edits to `CheckoutService` source code. The new policy and entire checkout flow must still be tested before rollout; a stable contract does not automatically prove a new rule is correct.
 
-## 5. Kiểm chứng được gì nhờ ranh giới này?
+## 5. What Can Be Verified Thanks to This Boundary?
 
-Tách phụ thuộc tạo điều kiện kiểm thử theo từng trách nhiệm:
+Separating dependencies enables testing by responsibility:
 
-1. **Kiểm thử chính sách:** xác nhận các ngưỡng và mức phí, đặc biệt tại giá trị ranh giới.
-2. **Kiểm thử dịch vụ tính tổng:** xác nhận dịch vụ dùng kết quả từ hợp đồng, không tự tính lại chính sách.
-3. **Kiểm thử tích hợp:** xác nhận ứng dụng lắp đúng chính sách theo cấu hình và luồng thanh toán dùng đúng dữ liệu.
+1. **Policy tests:** verify thresholds and fee amounts, especially at boundary values.
+2. **Total service tests:** verify the service uses the contract result without reimplementing policy logic.
+3. **Integration tests:** verify the application wires the right policy per configuration and the checkout flow uses the right data.
 
-Ví dụ JUnit 5, giả sử các lớp ở trên nằm trong cùng package của mã kiểm thử:
+JUnit 5 example, assuming the classes above reside in the same package as the test code:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -300,102 +300,102 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Các phép kiểm thử này minh họa sự phân chia trách nhiệm: khi ngưỡng của chiến dịch thay đổi, các kiểm thử chính sách cần cập nhật theo **yêu cầu mới**, trong khi các kiểm thử về quy tắc cộng tổng vẫn có thể giữ nguyên. Nếu một thay đổi về chính sách làm test ở `CheckoutService` thất bại, đó có thể là dấu hiệu lớp này vẫn vô tình phụ thuộc vào chi tiết của chính sách.
+These tests illustrate separation of responsibilities: when the campaign threshold changes, policy tests must be updated to match **the new requirement**, whereas total-summing tests can stay untouched. If a policy change breaks tests in `CheckoutService`, that may be a sign this class still unintentionally depends on policy details.
 
-Để tránh hiểu nhầm, kiểm thử dùng fake như `request -> 12_000` chỉ chứng minh cách `CheckoutService` sử dụng hợp đồng; **không** chứng minh ứng dụng sản xuất đã chọn đúng chính sách. Phần lắp ghép phải được xác minh riêng.
+To avoid misunderstanding, tests using a fake such as `request -> 12_000` only prove how `CheckoutService` consumes the contract; they **do not** prove the production application selects the right policy. Wiring must be verified separately.
 
-## 6. Chọn đúng thứ cần che giấu
+## 6. Choosing the Right Things to Hide
 
-Không nên tạo interface trước rồi mới đi tìm ý nghĩa cho nó. Hãy bắt đầu từ **những lý do thay đổi có thật hoặc có cơ sở**:
+Do not create an interface first and then look for a meaning for it. Start from **real or well-grounded reasons to change**:
 
-| Quyết định có thể thay đổi | Hợp đồng nên hướng đến | Chi tiết nên giữ phía sau |
+| Decision Likely to Change | What the Contract Should Aim At | Details to Keep Behind It |
 | --- | --- | --- |
-| Chính sách phí vận chuyển | Tính phí cho thông tin đơn hàng hợp lệ | Ngưỡng, mức phí, cách chọn chiến dịch |
-| Nhà cung cấp gửi thông báo | Gửi thông báo với kết quả rõ ràng | HTTP endpoint, tên header, định dạng payload đối tác |
-| Cách lưu phiên làm việc | Đọc/ghi trạng thái phiên theo hợp đồng | Redis, database, bộ nhớ, cách serialize |
-| Cách tính điểm xét duyệt | Đánh giá kết quả dựa trên dữ liệu được định nghĩa | Trọng số, ngưỡng, thuật toán nội bộ |
-| Đồng hồ phục vụ kiểm thử | Lấy thời điểm hiện tại | Đồng hồ hệ thống hoặc đồng hồ cố định trong test |
+| Shipping fee policy | Calculate fee for valid order info | Thresholds, fee rates, campaign selection |
+| Notification provider | Send notification with clear outcome | HTTP endpoints, header names, partner payload formats |
+| Session storage mechanism | Read/write session state per contract | Redis, database, memory, serialization format |
+| Approval scoring method | Evaluate outcome based on defined data | Weights, thresholds, internal algorithms |
+| Clock for testing | Obtain current instant | System clock or fixed test clock |
 
-Điểm chung là **người gọi có nhu cầu ổn định hơn chi tiết thực hiện**. Nếu tên phương thức là `sendWithProviderX`, kiểu trả về chứa mã lỗi HTTP chỉ có ở một nhà cung cấp, hoặc `CheckoutService` đọc trực tiếp ngưỡng chiến dịch, quyết định dễ thay đổi đã **lọt qua ranh giới**.
+The common thread is that **the caller has a more stable need than the implementation details**. If a method name is `sendWithProviderX`, the return type exposes HTTP error codes specific to one vendor, or `CheckoutService` reads campaign thresholds directly, a volatile decision has **leaked across the boundary**.
 
-Một ranh giới tốt nên dịch sự khác biệt của công nghệ thành ý nghĩa mà bên gọi thực sự cần. Ví dụ, adapter có thể chuyển phản hồi nhà cung cấp thành `NotificationResult` với trạng thái nghiệp vụ nhất quán, thay vì buộc mọi caller hiểu mã trạng thái và chuỗi lỗi riêng của từng API.
+A good boundary should translate technological differences into the meaning the caller genuinely needs. For example, an adapter can translate a provider response into a `NotificationResult` with consistent business statuses instead of forcing every caller to understand each API's custom status codes and error strings.
 
-Tuy nhiên, **không phải mọi sự khác biệt đều có thể che giấu một cách trung thực**. Hai nhà cung cấp có thể có bảo đảm giao hàng, khả năng hủy hoặc cơ chế đồng bộ khác nhau. Nếu hợp đồng đang hứa một năng lực mà một hiện thực không đáp ứng, chỉ thêm adapter sẽ tạo cảm giác tương thích giả. Khi đó cần điều chỉnh hợp đồng, tách năng lực hoặc thay đổi yêu cầu.
+However, **not all differences can be hidden honestly**. Two providers may differ in delivery guarantees, cancellation capabilities, or synchronization models. If a contract promises a capability that one implementation cannot fulfill, adding an adapter alone creates an illusion of compatibility. In that case, adjust the contract, split capabilities, or revise requirements.
 
-## 7. Ranh giới thay đổi và hướng phụ thuộc
+## 7. Change Boundaries and Dependency Direction
 
-Một nguyên tắc liên quan là **phụ thuộc vào sự trừu tượng phù hợp với nhu cầu của bên dùng**, không để phần nghiệp vụ bị khóa vào chi tiết của thành phần thay đổi nhanh. Trong ví dụ, `CheckoutService` cần một phép tính phí; nó không cần biết các lớp chiến dịch.
+A related principle is **depending on an abstraction aligned with the consumer's needs**, avoiding locking business logic to details of a fast-changing component. In our example, `CheckoutService` needs a fee calculation; it does not need to know campaign classes.
 
-Có thể đánh giá chất lượng ranh giới bằng các câu hỏi sau:
+Boundary quality can be evaluated with these questions:
 
-- **Độ lan truyền thay đổi:** đổi ngưỡng chiến dịch cần sửa những file nào? Nếu controller, màn hình và dịch vụ tổng tiền đều phải đổi, quy tắc có thể đang bị phân tán.
-- **Ý nghĩa hợp đồng:** tên, đầu vào, đầu ra có mô tả nhu cầu của bên dùng, hay chỉ sao chép chi tiết hiện thực?
-- **Chiều phụ thuộc:** thành phần nghiệp vụ có import kiểu của một nhà cung cấp bên ngoài hay không? Một lớp hiện thực có thể phụ thuộc vào interface; bên dùng không cần import lớp hiện thực.
-- **Khả năng kiểm thử:** có thể truyền fake phù hợp và kiểm tra hành vi mà không khởi tạo cơ sở dữ liệu hoặc mạng không?
-- **Độ phức tạp tạo thêm:** có nhiều lớp chỉ gọi chuyền nhau mà không che giấu quyết định hay tạo ra hợp đồng có ý nghĩa không?
+- **Change propagation:** which files must be edited to change a campaign threshold? If controllers, UI screens, and the total service all have to change, the rule may be scattered.
+- **Contract semantics:** do names, inputs, and outputs describe the consumer's need, or merely copy implementation details?
+- **Dependency direction:** does the business component import types from an external vendor? An implementation class can depend on the interface; the consumer need not import the implementation class.
+- **Testability:** can an appropriate fake be supplied to test behavior without booting a database or network?
+- **Added complexity:** are there many classes merely forwarding calls without hiding any decision or establishing a meaningful contract?
 
-Một thay đổi hợp lý thường giúp phạm vi sửa tập trung hơn và khiến **lý do phải sửa** dễ nhận biết. Tuy vậy, số lượng file thay đổi nhỏ không tự động chứng minh thiết kế tốt; một sửa đổi sai nhưng chỉ nằm trong một file vẫn có thể gây lỗi nghiệp vụ nghiêm trọng.
+A sound change usually makes edit scope more localized and makes **the reason for editing** easier to spot. Still, a small number of changed files does not automatically prove a good design; a wrong edit contained in a single file can still cause a serious business bug.
 
-### Phân biệt đóng gói và bất biến
+### Distinguishing Encapsulation from Immutability
 
-**Đóng gói** giúp giới hạn những chi tiết mà bên ngoài phụ thuộc vào. **Bất biến** giúp một số trạng thái không bị sửa ngoài dự kiến. Chúng hỗ trợ nhau, nhưng không tương đương: một lớp có trường private vẫn có thể làm lộ quy tắc nội bộ qua getter chi tiết; một cấu trúc bất biến vẫn có thể mang tên và ngữ nghĩa rối.
+**Encapsulation** limits which details outsiders depend on. **Immutability** prevents state from being modified unexpectedly. They support each other yet are not equivalent: a class with private fields can still expose internal rules through granular getters; an immutable structure can still have confusing names and semantics.
 
-Điểm cần che giấu ở đây là **quyết định** và **lý do thay đổi**, không nhất thiết là tất cả dữ liệu. Hợp đồng nên cung cấp đủ thông tin để người gọi sử dụng an toàn, đồng thời giữ các tùy chọn triển khai riêng ở bên trong.
+What needs hiding here are **decisions** and **reasons to change**, not necessarily all data. A contract should provide enough information for callers to use safely while keeping implementation choices private inside.
 
-## 8. Khi nào hợp đồng cũng phải thay đổi?
+## 8. When Must the Contract Itself Change?
 
-Thiết kế không thể dự đoán chính xác mọi tương lai. Chẳng hạn, chính sách ban đầu tính phí theo tổng tiền và quyền thành viên; sau đó cửa hàng bắt buộc tính thêm **địa chỉ giao hàng**, kích thước kiện hoặc khung giờ giao. Khi đó `ShippingRequest` có thể cần mở rộng và các caller phải cung cấp dữ liệu bổ sung. Đây không nhất thiết là dấu hiệu thiết kế cũ thất bại: **bài toán và hợp đồng nghiệp vụ đã thay đổi**.
+Design cannot predict every future accurately. For instance, an initial policy calculates fees from subtotal and membership; later the store must also factor in **delivery address**, package dimensions, or delivery time slots. Then `ShippingRequest` may need extending and callers must supply additional data. This does not necessarily mean the old design failed: **the problem and business contract evolved**.
 
-Tránh hai phản ứng cực đoan:
+Avoid two extreme reactions:
 
-1. **Cố giữ chữ ký bằng mọi giá:** thêm các giá trị mặc định, đọc trạng thái toàn cục hoặc diễn giải sai một trường hiện có để khỏi sửa interface. Điều này làm hợp đồng khó hiểu và có thể dẫn đến kết quả sai.
-2. **Dự đoán quá xa:** đưa sẵn mọi loại địa chỉ, loại tiền tệ, bảng chiến dịch, nhà vận chuyển và hàng chục cờ tùy chọn trước khi có yêu cầu. Điều đó làm người đọc khó phân biệt dữ liệu bắt buộc và dữ liệu chưa dùng.
+1. **Clinging to the signature at all costs:** adding default values, reading global state, or misinterpreting an existing field just to avoid modifying the interface. This makes the contract hard to understand and can produce wrong results.
+2. **Over-anticipating the future:** putting every address type, currency, campaign table, carrier, and dozens of optional flags upfront before any requirement exists. That makes it hard for readers to distinguish required data from unused fields.
 
-Khi yêu cầu mới xuất hiện, hãy làm rõ dữ liệu đầu vào, ngữ nghĩa đầu ra và tính tương thích. Có thể chọn mở rộng một hợp đồng, tạo phiên bản mới hoặc tách năng lực nếu thực sự có hai cách sử dụng khác nhau. Mục tiêu là **thay đổi có kiểm soát và phản ánh đúng nghiệp vụ**, không phải bảo tồn tên interface bằng mọi giá.
+When new requirements arise, clarify input data, output semantics, and compatibility. You may choose to extend a contract, create a new version, or split capabilities if two genuinely distinct usages exist. The goal is **controlled change that accurately reflects the business**, not preserving an interface name at all costs.
 
-## 9. Những đánh đổi và ngộ nhận thường gặp
+## 9. Common Trade-offs and Misconceptions
 
-| Ngộ nhận hoặc vấn đề | Hệ quả | Cách cân nhắc |
+| Misconception or Issue | Consequence | How to Reason About It |
 | --- | --- | --- |
-| “Lớp nào cũng cần interface.” | Tăng số khái niệm và file phải đọc, dù chỉ có một trách nhiệm đơn giản. | Trước tiên xác định biến thể, ranh giới phụ thuộc hoặc nhu cầu kiểm thử cụ thể. |
-| “Dùng dependency injection thì mã tự dễ bảo trì.” | Wiring phức tạp, điều kiện chọn hiện thực khó tìm. | Kiểm tra hợp đồng có ý nghĩa và nơi cấu hình có dễ truy vết không. |
-| “Giữ chữ ký phương thức là giữ được hợp đồng.” | Có thể thay đổi âm thầm đơn vị, ý nghĩa kết quả hoặc trường hợp lỗi. | Ghi rõ ngữ nghĩa, bất biến và kiểm thử ở ranh giới. |
-| “Ẩn mọi chi tiết bằng một lớp tổng quát.” | Lớp chứa quá nhiều điều kiện, cờ tùy chọn và trách nhiệm. | Chọn ranh giới theo lý do thay đổi; tách khi có nhóm hành vi khác nhau thật. |
-| “Refactor xong là chính sách mới đúng.” | Mã tổ chức tốt nhưng quy tắc tính phí vẫn sai. | Xác nhận yêu cầu và kiểm thử các trường hợp biên của hiện thực. |
-| “Có interface thì đổi nhà cung cấp dễ dàng.” | Bảo đảm về trạng thái, timeout hoặc ngữ nghĩa dữ liệu có thể khác nhau. | Kiểm chứng khả năng tương đương trước khi hứa có thể hoán đổi. |
+| "Every class needs an interface." | Increases concepts and files to read, even for one simple responsibility. | First identify variation, dependency boundaries, or concrete testing needs. |
+| "Using dependency injection makes code automatically maintainable." | Complex wiring; conditions selecting implementations are hard to find. | Check whether the contract is meaningful and configuration is easy to trace. |
+| "Keeping the method signature preserves the contract." | Units, result semantics, or error cases can silently change. | Document semantics, invariants, and test at the boundary. |
+| "Hide all details in one generic class." | Class accumulates too many conditions, optional flags, and responsibilities. | Draw boundaries by reasons to change; split when genuinely distinct behavior groups exist. |
+| "Once refactored, the new policy is correct." | Well-organized code can still have wrong fee rules. | Confirm requirements and test boundary cases of the implementation. |
+| "Having an interface makes swapping providers effortless." | State guarantees, timeouts, or data semantics may differ. | Verify behavioral equivalence before promising interchangeability. |
 
-**Đánh đổi chính** là giữa khả năng cô lập thay đổi và độ phức tạp của lớp trừu tượng. Một ứng dụng nhỏ chỉ có một chính sách ít thay đổi có thể dùng một lớp cụ thể, tập trung quy tắc và kiểm thử đầy đủ. Khi xuất hiện nhiều biến thể hoặc nhiều bên dùng phụ thuộc vào cùng năng lực, một hợp đồng riêng bắt đầu có giá trị.
+**The core trade-off** is between isolating change and the complexity of an abstraction layer. A small application with one rarely changing policy can use a concrete class, centralize rules, and test thoroughly. Once multiple variants appear or multiple consumers depend on the same capability, a separate contract begins paying off.
 
-Quyết định dựa trên **mức biến động, chi phí sửa đổi và rủi ro nghiệp vụ**, không dựa trên số lượng interface hay số tầng kiến trúc.
+Base decisions on **volatility, modification cost, and business risk**, not on the count of interfaces or architectural layers.
 
-## 10. Cách áp dụng khi review thiết kế
+## 10. How to Apply During Design Review
 
-Trước khi thêm một abstraction hoặc tách lớp, có thể dùng quy trình sau:
+Before adding an abstraction or splitting a class, you can use this workflow:
 
-1. **Ghi lại hành vi ổn định:** bên gọi cần kết quả gì; điều kiện hợp lệ và quy tắc lỗi nào phải giữ?
-2. **Liệt kê lý do thay đổi:** ngưỡng giá, đối tác, cấu hình, cách lưu trữ hay mô hình dữ liệu có thay đổi độc lập với nhau không?
-3. **Đặt tên hợp đồng theo nhu cầu của bên dùng:** ưu tiên `ShippingFeePolicy.feeVnd(request)` thay vì tên lộ thông tin chiến dịch hoặc vendor.
-4. **Giữ biến thể trong ranh giới phù hợp:** không phân tán cùng một quyết định sang nhiều caller; không đẩy thêm trách nhiệm khác vào lớp chính sách.
-5. **Đặt quyết định lắp ghép ở vị trí rõ ràng:** việc chọn hiện thực theo môi trường/chiến dịch cần truy vết và kiểm thử được.
-6. **Viết kiểm thử ở cả hai phía:** kiểm thử bất biến của contract, quy tắc từng hiện thực, rồi xác nhận ứng dụng dùng đúng hiện thực.
-7. **Thử một thay đổi giả định có thật:** ví dụ từ ngưỡng 500.000 sang 350.000 VND. Xem việc sửa lan tới đâu, tên gọi còn chính xác không và có phát sinh cấu hình phức tạp không.
+1. **Record stable behavior:** what result does the caller need; which validity conditions and error rules must hold?
+2. **List reasons to change:** do price thresholds, partners, configuration, storage mechanisms, or data models change independently of one another?
+3. **Name the contract after the consumer's need:** prefer `ShippingFeePolicy.feeVnd(request)` over names exposing campaign or vendor details.
+4. **Keep variants within the right boundary:** do not scatter the same decision across callers; do not push unrelated responsibilities into the policy class.
+5. **Place wiring decisions clearly:** choosing implementations by environment/campaign should be traceable and testable.
+6. **Write tests on both sides:** test contract invariants, individual implementation rules, and confirm the application wires the right implementation.
+7. **Test a realistic hypothetical change:** e.g., changing the threshold from 500,000 to 350,000 VND. See how far edits spread, whether names remain accurate, and whether complex configuration arises.
 
-Nếu một thay đổi chỉ làm sửa nơi chứa quyết định và các kiểm thử liên quan, trong khi hợp đồng vẫn đúng nghĩa, ranh giới đang phát huy tác dụng. Nếu thay đổi vẫn lan khắp nơi, hãy kiểm tra xem contract có lộ chi tiết, có nhiều bản sao quy tắc hoặc có trách nhiệm bị đặt sai nơi không.
+If a change only edits the decision owner and its related tests while the contract retains its meaning, the boundary is working. If edits still spread everywhere, check whether the contract leaks details, rules are duplicated, or responsibilities are misplaced.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Một controller gọi `new CampaignShippingFeePolicy()` ở ba điểm và tự đọc các ngưỡng chiến dịch trước khi trả kết quả. Những quyết định nào đang bị lộ ra ngoài ranh giới?
+**Question 1.** A controller calls `new CampaignShippingFeePolicy()` in three places and reads campaign thresholds directly before returning responses. Which decisions are leaking outside the boundary?
 
-**Câu 2.** Nếu `ShippingFeePolicy.feeVnd` trả về đơn vị **đồng VND** trong một hiện thực nhưng **nghìn đồng** trong hiện thực khác, cả hai vẫn biên dịch. Vì sao hợp đồng đã bị phá vỡ?
+**Question 2.** If `ShippingFeePolicy.feeVnd` returns **VND** in one implementation yet **thousands of VND** in another, both still compile. Why is the contract broken?
 
-**Câu 3.** Nhóm có một hàm tính phí duy nhất, ngắn, ổn định và chỉ một nơi gọi. Có nên tạo bốn lớp để “chuẩn bị cho mọi tương lai” không?
+**Question 3.** A team has a single short, stable fee calculation function with only one caller. Should they create four classes to "prepare for every future"?
 
-**Câu 4.** Khi chính sách mới bắt buộc phải biết tỉnh/thành giao hàng, có nên lén dùng biến toàn cục để giữ nguyên `ShippingRequest` không?
+**Question 4.** When a new policy requires knowing the delivery province/city, should you secretly use a global variable to leave `ShippingRequest` untouched?
 
-**Câu 5.** Kiểm thử `CheckoutService` bằng fake chính sách có thể xác nhận điều gì? Nó còn thiếu bằng chứng gì để tin rằng bản triển khai thật tính tiền đúng?
+**Question 5.** What can testing `CheckoutService` with a fake policy verify? What evidence is still missing to trust that the real deployment charges accurately?
 
-**Gợi ý:** (1) Lựa chọn hiện thực và các ngưỡng phí nằm ngoài lớp chính sách; hãy tập trung quyết định và lắp ghép ở chỗ phù hợp. (2) Ý nghĩa đơn vị tiền là một phần hợp đồng, biên dịch thành công không chứng minh tương thích hành vi. (3) Chưa chắc; chi phí trừu tượng có thể lớn hơn lợi ích nếu không có biến thể hoặc rủi ro rõ ràng. (4) Không; yêu cầu đã đổi nên cần sửa hợp đồng minh bạch và cập nhật bên gọi. (5) Fake giúp xác nhận tổng đơn phụ thuộc đúng vào kết quả chính sách; còn phải kiểm thử hiện thực, trường hợp biên và cấu hình chọn chính sách trong ứng dụng.
+**Hints:** (1) Implementation selection and fee thresholds sit outside the policy class; centralize decisions and wiring in the appropriate place. (2) Currency unit semantics are part of the contract; successful compilation does not prove behavioral compatibility. (3) Probably not; abstraction cost can exceed benefit without clear variation or risk. (4) No; the requirement changed so update the contract transparently and update callers. (5) The fake verifies the order total depends properly on the policy output; you still must test concrete implementations, boundary cases, and policy selection configuration in the application.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Che giấu quyết định dễ thay đổi sau hợp đồng ổn định** là cách tổ chức mã theo **lý do phải thay đổi**. Bên sử dụng chỉ biết một năng lực có ý nghĩa và các bảo đảm của nó; các ngưỡng, thuật toán, đối tác hoặc chi tiết lưu trữ nằm tại nơi có trách nhiệm duy trì chúng. Thiết kế này giúp giảm ảnh hưởng dây chuyền và cho phép kiểm chứng từng phần, nhưng chỉ có giá trị khi hợp đồng diễn đạt đúng nghiệp vụ, các hiện thực thật sự tuân thủ hợp đồng và mức trừu tượng phù hợp với bối cảnh. Chất lượng mã được nâng lên khi người phát triển có thể **tìm đúng nơi cần sửa, hiểu tác động và thay đổi an toàn**.
+**Hiding volatile decisions behind stable contracts** is a way of organizing code around **reasons to change**. Consumers know only a meaningful capability and its guarantees; thresholds, algorithms, partners, or storage details reside where maintenance responsibility belongs. This design reduces ripple effects and allows piecewise verification, yet only has value when contracts express business logic accurately, implementations truly honor contracts, and abstraction levels fit the context. Code quality improves when developers can **find the right place to edit, understand impact, and change safely**.

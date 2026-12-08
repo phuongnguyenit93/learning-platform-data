@@ -1,210 +1,210 @@
-# Deque bằng mảng vòng hoặc các khối liên kết
+# Deque Using a Circular Array or Linked Blocks
 
-## 1. Vì sao deque cần một cách biểu diễn riêng?
+## 1. Why Does a Deque Need a Dedicated Representation?
 
-**Deque** (*double-ended queue*, hàng đợi hai đầu) là cấu trúc dữ liệu cho phép **thêm và lấy phần tử ở cả đầu trái lẫn đầu phải**. Nó mở rộng khả năng của queue FIFO (thêm cuối, lấy đầu) và cũng có thể dùng như stack LIFO (thêm cuối, lấy cuối).
+A **deque** (*double-ended queue*) is a data structure supporting **inserting and removing elements at both the left (front) and right (back) ends**. It extends the capabilities of a FIFO queue (add at back, remove at front) and can also act as a LIFO stack (add at back, remove at back).
 
-Ví dụ, một bộ xử lý công việc có thể lấy tác vụ thường từ đầu hàng đợi, nhưng thỉnh thoảng cần đưa tác vụ khẩn cấp vào đầu; một thuật toán **sliding window** vừa loại phần tử cũ ở đầu, vừa thêm phần tử mới vào cuối; một lịch sử xử lý có thể thêm hoặc hoàn tác ở cả hai biên.
+For instance, a job processor may pull normal tasks from the front of the queue yet occasionally push urgent tasks to the front; a **sliding window** algorithm drops expired items from the front while adding new items at the back; an edit history may append or undo at either boundary.
 
-Nếu cài deque bằng **mảng động thông thường** rồi thực hiện `insert(0, x)` và `pop(0)`, mỗi thao tác ở đầu có thể cần dịch chuyển `O(n)` tham chiếu. Hai cách cài đặt được nghiên cứu trong bài này khắc phục điểm yếu đó:
+If you implement a deque using a **standard dynamic array** with `insert(0, x)` and `pop(0)`, each front operation may shift `O(n)` references. The two implementations studied in this lesson overcome that weakness:
 
-1. **Mảng vòng** (*circular array/ring buffer*): tái sử dụng các ô đầu–cuối theo phép chia lấy dư, không phải dời cả dãy sau mỗi thao tác.
-2. **Các khối liên kết** (*linked blocks/segmented deque*): chia dữ liệu thành nhiều khối chứa nhiều phần tử, nối các khối để mở rộng ở hai đầu mà không cần sao chép toàn bộ dãy sang một mảng lớn.
+1. **Circular array** (*ring buffer*): reuses front and back slots via modulo arithmetic, avoiding shifting the whole sequence after every operation.
+2. **Linked blocks** (*segmented deque*): splits data across multiple fixed-size blocks holding several elements each, linking blocks to grow at both ends without copying the entire sequence into a single larger array.
 
-Trong chương **Hàng đợi và deque** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta sẽ phân tích **bất biến, thao tác, thời gian và bộ nhớ** của hai cách biểu diễn. Kiến thức này giúp lựa chọn cấu trúc phù hợp trong hệ sinh thái mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị.
+In the **Queues and Deques** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we analyze the **invariants, operations, time, and memory** of both representations. This helps select the right structure across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Mô tả chính xác các thao tác và bất biến của deque.
-- Cài đặt deque bằng mảng vòng có `head`, `size` và `capacity`, kể cả khi chỉ số quay vòng.
-- Hiểu cách tăng dung lượng, chuẩn hóa vị trí logic và phân tích thời gian *amortized*.
-- Xây dựng deque bằng các khối liên kết hai chiều, theo dõi vùng phần tử hợp lệ trong mỗi khối.
-- So sánh hai biểu diễn theo bộ nhớ, tính cục bộ cache, cấp phát, truy cập ngẫu nhiên và nhu cầu ứng dụng.
+- Accurately describe deque operations and invariants.
+- Implement a circular-array deque using `head`, `size`, and `capacity`, including wrap-around indexing.
+- Understand capacity growth, logical position normalization, and *amortized* time analysis.
+- Build a deque using doubly linked blocks, tracking active element ranges inside each block.
+- Compare both representations in terms of memory, cache locality, allocations, random access, and application fit.
 
-## 2. Đặc tả trừu tượng và bất biến L/R
+## 2. Abstract Specification and L/R Invariants
 
-Deque là **kiểu dữ liệu trừu tượng** (*ADT*). Đặc tả nói **có thể làm gì**, chưa quy định phải sử dụng mảng hay nút liên kết nào.
+A deque is an **abstract data type** (*ADT*). Its specification defines **what it can do**, without prescribing which array or linked nodes must back it.
 
-| Thao tác | Ý nghĩa | Dãy logic sau thao tác |
+| Operation | Meaning | Logical sequence after operation |
 | --- | --- | --- |
-| `append(x)` / `push_right(x)` | Thêm vào phải | `[a, b] → [a, b, x]` |
-| `appendleft(x)` / `push_left(x)` | Thêm vào trái | `[a, b] → [x, a, b]` |
-| `pop()` / `pop_right()` | Lấy và xóa cuối phải | `[a, b, x] → [a, b]`, trả `x` |
-| `popleft()` / `pop_left()` | Lấy và xóa đầu trái | `[x, a, b] → [a, b]`, trả `x` |
-| `peekleft()`, `peekright()` | Xem hai đầu mà không xóa | Dãy giữ nguyên |
-| `is_empty()`, `size()` | Kiểm tra rỗng và số phần tử | Không làm thay đổi dãy |
+| `append(x)` / `push_right(x)` | Insert on the right | `[a, b] → [a, b, x]` |
+| `appendleft(x)` / `push_left(x)` | Insert on the left | `[a, b] → [x, a, b]` |
+| `pop()` / `pop_right()` | Retrieve and remove right end | `[a, b, x] → [a, b]`, returns `x` |
+| `popleft()` / `pop_left()` | Retrieve and remove left end | `[x, a, b] → [a, b]`, returns `x` |
+| `peekleft()`, `peekright()` | Inspect either end without removing | Sequence unchanged |
+| `is_empty()`, `size()` | Check emptiness and element count | Does not alter sequence |
 
-Mỗi thao tác lấy/xem đầu phải kiểm tra **không rỗng**. Trật tự các phần tử còn lại phải được giữ nguyên nếu không có thao tác sắp xếp hoặc yêu cầu đặc biệt nào khác.
+Every end removal/inspection must check **non-empty**. Relative order of remaining elements must be preserved unless special ordering or custom rules dictate otherwise.
 
-Ví dụ:
+Example:
 
 ```text
-Khởi tạo       []
+Initialize     []
 append("B")    [B]
 appendleft("A") [A, B]
 append("C")    [A, B, C]
-popleft()      [B, C]       trả A
-pop()          [B]          trả C
+popleft()      [B, C]       returns A
+pop()          [B]          returns C
 ```
 
-**Bất biến logic:** sau mọi thao tác thành công, nếu duyệt từ trái sang phải, ta gặp đúng `n` phần tử đang có, không bỏ sót, không lặp, không đổi thứ tự của những phần tử không bị xóa.
+**Logical invariant:** after every successful operation, traversing from left to right visits the exact `n` active elements—none missing, none duplicated, and no relative reordering among unremoved elements.
 
-### Deque khác queue, stack và priority queue thế nào?
+### How Does a Deque Differ from a Queue, Stack, and Priority Queue?
 
-| Cấu trúc | Thứ tự xử lý | Đầu được phép thao tác |
+| Structure | Processing order | Permitted ends |
 | --- | --- | --- |
-| **Stack** | LIFO | Thường chỉ một đầu |
-| **Queue** | FIFO | Thêm một đầu, lấy đầu còn lại |
-| **Deque** | Quyết định ở mỗi lần thêm/lấy | Cả hai đầu |
-| **Priority queue/heap** | Theo khóa ưu tiên | Theo ưu tiên, không nhất thiết theo thời điểm vào |
+| **Stack** | LIFO | Typically one end only |
+| **Queue** | FIFO | Insert at one end, remove at the other |
+| **Deque** | Determined at each insert/remove | Both ends |
+| **Priority queue/heap** | By priority key | By priority, not necessarily insertion time |
 
-Deque **không phải** cấu trúc tự giữ các phần tử có ưu tiên cao ở đầu. Việc `appendleft` có nghĩa là **người gọi chủ động chọn** đặt phần tử vào đầu. Muốn tự lấy phần tử có ưu tiên nhỏ nhất/lớn nhất từ tập tác vụ bất kỳ, heap thường thích hợp hơn.
+A deque is **not** a structure that automatically keeps high-priority elements at the front. Calling `appendleft` means **the caller explicitly chooses** to place an element at the front. To automatically extract the minimum/maximum priority task from arbitrary submissions, a heap is usually more suitable.
 
-## 3. Cách 1: mảng vòng
+## 3. Approach 1: Circular Array
 
-### 3.1. Vì sao gọi là “vòng”?
+### 3.1. Why Is It Called "Circular"?
 
-Một **mảng vòng** vẫn có một vùng chứa vật lý với các ô đánh số `0, 1, ..., c-1`. “Vòng” là **cách diễn giải chỉ số**: sau ô `c-1`, vị trí kế tiếp về mặt logic quay lại ô `0`.
+A **circular array** still occupies a physical region with slots numbered `0, 1, ..., c-1`. "Circular" refers to **how indices wrap**: after slot `c-1`, the next logical position wraps back to slot `0`.
 
 ```text
-Vùng chứa vật lý có capacity c = 5:
+Physical storage with capacity c = 5:
 
-  Chỉ số       0    1    2    3    4
+  Index        0    1    2    3    4
              ┌────┬────┬────┬────┬────┐
   buffer     │ C  │ ·  │ ·  │ A  │ B  │
              └────┴────┴────┴────┴────┘
                                   ↑    ↑
                                  head  |
 
-Dãy logic: [A, B, C]
+Logical sequence: [A, B, C]
 
-Đi từ head = 3:
+Stepping from head = 3:
     3 → 4 → 0 → 1 → 2 → 3 → ...
 ```
 
-Chỉ số **logic** của phần tử khác với chỉ số **vật lý** trong buffer. Không phải lúc nào phần tử đầu cũng nằm ở ô `0`.
+An element's **logical** index differs from its **physical** index in the buffer. The front element need not sit at slot `0`.
 
-### 3.2. Ba biến quản lý chính
+### 3.2. Three Core Management Variables
 
-Một mảng vòng động có thể duy trì:
+A dynamic circular array can maintain:
 
-- `buffer`: vùng chứa có `capacity = c > 0` ô.
-- `head`: chỉ số vật lý của **phần tử logic đầu tiên**, hoặc một vị trí quy ước khi rỗng.
-- `size = n`: số phần tử hợp lệ, với `0 ≤ n ≤ c`.
+- `buffer`: storage with `capacity = c > 0` slots.
+- `head`: physical index of the **first logical element**, or a conventional index when empty.
+- `size = n`: count of valid elements, with `0 ≤ n ≤ c`.
 
-Khi `n > 0`, phần tử logic ở vị trí `i` (`0 ≤ i < n`) nằm tại:
+When `n > 0`, the logical element at position `i` (`0 ≤ i < n`) sits at:
 
 \[
 \operatorname{physical}(i)=(head+i)\bmod c
 \]
 
-Chỉ số nơi sẽ **thêm bên phải** nếu còn chỗ là:
+The index where a **right-end addition** writes if space exists is:
 
 \[
 tail_{\text{slot}}=(head+n)\bmod c
 \]
 
-**Chú ý:** `tail_slot` là **ô trống để thêm mới**, không phải chỉ số của phần tử cuối cùng. Phần tử cuối, nếu `n > 0`, nằm tại `(head+n-1) mod c`.
+**Note:** `tail_slot` is the **next free write slot**, not the index of the last element. The last element, if `n > 0`, sits at `(head+n-1) mod c`.
 
-### 3.3. Bất biến biểu diễn
+### 3.3. Representation Invariants
 
 1. `capacity > 0`; `0 ≤ size ≤ capacity`.
 2. `0 ≤ head < capacity`.
-3. Các phần tử logic là đúng `size` ô tại chỉ số `(head+i) mod capacity` với `i=0..size-1`.
-4. Không có hai vị trí logic hợp lệ khác nhau trỏ vào cùng một ô vật lý khi `size ≤ capacity`.
-5. Các ô nằm ngoài dãy logic **không được xem là phần tử**, kể cả khi tình cờ còn dữ liệu cũ.
+3. Logical elements are the exact `size` slots at `(head+i) mod capacity` for `i=0..size-1`.
+4. No two distinct valid logical positions map to the same physical slot when `size ≤ capacity`.
+5. Slots outside the logical sequence **must not be treated as elements**, even if leftover data happens to sit there.
 
-Vì có biến `size`, ta phân biệt được **rỗng** (`size == 0`) và **đầy** (`size == capacity`), dù biểu thức `(head+size) mod capacity` có thể bằng `head` trong **cả hai trạng thái**.
+Because `size` is tracked, we distinguish **empty** (`size == 0`) from **full** (`size == capacity`), even though `(head+size) mod capacity` equals `head` in **both states**.
 
-> Một số cách cài queue vòng không lưu `size` mà dành riêng **một ô không dùng** để phân biệt rỗng/đầy. Đó là một bất biến khác. Không trộn lẫn công thức của hai thiết kế.
+> Some circular-queue implementations omit `size` and intentionally reserve **one unused slot** to tell empty from full. That is a different invariant. Never mix formulas across those two designs.
 
-## 4. Thao tác ở hai đầu mảng vòng
+## 4. Operations at Both Ends of a Circular Array
 
-Giả sử đã còn ít nhất một ô dự phòng. Tất cả thao tác này chỉ tính một vài chỉ số và ghi/đọc tối đa một ô.
+Assume at least one spare slot remains. All these operations compute a few indices and read/write at most one slot.
 
-### 4.1. Thêm bên phải: `append(x)`
+### 4.1. Add on the Right: `append(x)`
 
 ```text
-Yêu cầu: size < capacity
+Requires: size < capacity
 slot = (head + size) mod capacity
 buffer[slot] = x
 size = size + 1
 ```
 
-Không cần dịch những phần tử đang có. Nếu `head + size` vượt `capacity - 1`, phép modulo đưa vị trí về đầu vùng chứa.
+No shifting of existing elements is needed. If `head + size` exceeds `capacity - 1`, modulo wraps it back to the start of the buffer.
 
-### 4.2. Thêm bên trái: `appendleft(x)`
+### 4.2. Add on the Left: `appendleft(x)`
 
 ```text
-Yêu cầu: size < capacity
+Requires: size < capacity
 head = (head - 1 + capacity) mod capacity
 buffer[head] = x
 size = size + 1
 ```
 
-Vì thay `head` trước khi ghi, phần tử mới trở thành đầu logic. Công thức `(head-1+capacity) mod capacity` giữ chỉ số không âm trong môi trường sử dụng số nguyên không dấu. Trong Python, có thể viết `(head - 1) % capacity`.
+Because `head` updates before writing, the new element becomes the logical front. `(head-1+capacity) mod capacity` keeps the index non-negative when using unsigned integers. In Python, `(head - 1) % capacity` suffices.
 
-### 4.3. Lấy bên trái: `popleft()`
+### 4.3. Remove from the Left: `popleft()`
 
 ```text
-Yêu cầu: size > 0
+Requires: size > 0
 value = buffer[head]
-xóa tham chiếu ở buffer[head] nếu cần
+clear reference at buffer[head] if needed
 head = (head + 1) mod capacity
 size = size - 1
 return value
 ```
 
-**Không cần dời** các phần tử còn lại về đầu buffer: ta chỉ đổi vị trí `head` để bỏ qua ô vừa lấy.
+**No shifting** of remaining elements toward the buffer start is required: we simply advance `head` past the removed slot.
 
-### 4.4. Lấy bên phải: `pop()`
+### 4.4. Remove from the Right: `pop()`
 
 ```text
-Yêu cầu: size > 0
+Requires: size > 0
 slot = (head + size - 1) mod capacity
 value = buffer[slot]
-xóa tham chiếu ở buffer[slot] nếu cần
+clear reference at buffer[slot] if needed
 size = size - 1
 return value
 ```
 
-Phần tử cuối nằm tại `(head+size-1) mod capacity`, nên việc `pop()` không làm thay đổi `head`, trừ khi ta chọn **đặt lại `head = 0` khi rỗng** để thuận tiện kiểm thử.
+The last element sits at `(head+size-1) mod capacity`, so `pop()` leaves `head` unchanged unless you choose to **reset `head = 0` when empty** for easier testing.
 
-### 4.5. Minh họa toàn bộ quá trình quay vòng
+### 4.5. Tracing a Complete Wrap-Around
 
-Giả sử `c = 5`, `head = 3`, `size = 3` và dãy logic là `[A, B, C]`:
+Suppose `c = 5`, `head = 3`, `size = 3`, and the logical sequence is `[A, B, C]`:
 
-| Bước | Thao tác | `head` | `size` | Dãy logic từ trái sang phải |
+| Step | Operation | `head` | `size` | Logical sequence from left to right |
 | --- | --- | ---: | ---: | --- |
-| 0 | Ban đầu | 3 | 3 | `[A, B, C]` |
-| 1 | `append(D)`, ghi vào ô 1 | 3 | 4 | `[A, B, C, D]` |
-| 2 | `appendleft(X)`, ghi vào ô 2 | 2 | 5 | `[X, A, B, C, D]` |
-| 3 | `popleft()`, trả X | 3 | 4 | `[A, B, C, D]` |
-| 4 | `pop()`, trả D | 3 | 3 | `[A, B, C]` |
+| 0 | Start | 3 | 3 | `[A, B, C]` |
+| 1 | `append(D)`, writes slot 1 | 3 | 4 | `[A, B, C, D]` |
+| 2 | `appendleft(X)`, writes slot 2 | 2 | 5 | `[X, A, B, C, D]` |
+| 3 | `popleft()`, returns X | 3 | 4 | `[A, B, C, D]` |
+| 4 | `pop()`, returns D | 3 | 3 | `[A, B, C]` |
 
-Sau bước 2, vùng chứa **vật lý** là:
+After Step 2, the **physical** buffer is:
 
 ```text
-Chỉ số       0    1    2    3    4
+Index        0    1    2    3    4
 buffer      [C,   D,   X,   A,   B]
-                        ↑
-                      head=2
+                       ↑
+                     head=2
 
-Dãy logic: X → A → B → C → D
-            2   3   4   0   1    (chỉ số vật lý)
+Logical sequence: X → A → B → C → D
+                  2   3   4   0   1    (physical indices)
 ```
 
-Đây là lý do không được chỉ in `buffer[0:size]` để thu được dãy logic khi có wrap-around.
+This is why you cannot simply print `buffer[0:size]` to recover the logical sequence once wrapped around.
 
-## 5. Cài mảng vòng động bằng Python
+## 5. Implementing a Dynamic Circular Array in Python
 
-Mô hình giáo dục sau dùng `list` làm **buffer vật lý** với capacity do lớp tự quản lý. Chính `list` Python đã có cơ chế cấp phát riêng; mục đích ở đây là minh họa công thức chỉ số và bất biến, không phải khẳng định cách cài này tiết kiệm RAM hơn `collections.deque`.
+This educational model uses a `list` as a **physical buffer** whose capacity the class manages explicitly. Python's `list` already handles its own allocation; the goal here is illustrating index formulas and invariants, not claiming this beats `collections.deque` in RAM usage.
 
 ```python
 class CircularDeque:
     def __init__(self, initial_capacity=4):
         if initial_capacity <= 0:
-            raise ValueError("capacity phải dương")
+            raise ValueError("capacity must be positive")
         self._buffer = [None] * initial_capacity
         self._head = 0
         self._size = 0
@@ -227,7 +227,7 @@ class CircularDeque:
         new_capacity = max(2, 2 * old_capacity)
         new_buffer = [None] * new_capacity
 
-        # Chép theo thứ tự LOGIC, kể cả khi vòng đang bị chia đôi.
+        # Copy in LOGICAL order, even if wrapped into two segments.
         for i in range(self._size):
             new_buffer[i] = self._buffer[self._physical(i)]
 
@@ -250,7 +250,7 @@ class CircularDeque:
 
     def popleft(self):
         if self._size == 0:
-            raise IndexError("popleft từ deque rỗng")
+            raise IndexError("popleft from empty deque")
         value = self._buffer[self._head]
         self._buffer[self._head] = None
         self._head = (self._head + 1) % self.capacity
@@ -261,7 +261,7 @@ class CircularDeque:
 
     def pop(self):
         if self._size == 0:
-            raise IndexError("pop từ deque rỗng")
+            raise IndexError("pop from empty deque")
         slot = self._physical(self._size - 1)
         value = self._buffer[slot]
         self._buffer[slot] = None
@@ -272,16 +272,16 @@ class CircularDeque:
 
     def peekleft(self):
         if self._size == 0:
-            raise IndexError("peekleft từ deque rỗng")
+            raise IndexError("peekleft from empty deque")
         return self._buffer[self._head]
 
     def peekright(self):
         if self._size == 0:
-            raise IndexError("peekright từ deque rỗng")
+            raise IndexError("peekright from empty deque")
         return self._buffer[self._physical(self._size - 1)]
 
     def __iter__(self):
-        # Giả định deque không bị sửa trong khi đang duyệt.
+        # Assumes deque is not modified during iteration.
         for i in range(self._size):
             yield self._buffer[self._physical(i)]
 
@@ -289,7 +289,7 @@ class CircularDeque:
 d = CircularDeque(2)
 d.append("B")
 d.appendleft("A")
-d.append("C")                 # Kích hoạt tăng capacity
+d.append("C")                 # Triggers capacity growth
 print(list(d))                # ['A', 'B', 'C']
 print(d.peekleft(), d.peekright())  # A C
 print(d.capacity)             # 4
@@ -300,149 +300,149 @@ print(d.pop())                # C
 print(list(d))                # ['X', 'B']
 ```
 
-**Ý nghĩa của việc gán `None` sau pop:** buffer ở ví dụ chứa tham chiếu Python; khi bỏ một phần tử khỏi dãy logic, xóa tham chiếu tại ô cũ giúp nó không bị buffer giữ sống ngoài ý muốn. `None` vẫn có thể là **giá trị dữ liệu hợp lệ** vì việc xác định ô hợp lệ phụ thuộc `size`, **không phụ thuộc giá trị ô**.
+**Why assign `None` after pop:** the buffer in this example holds Python references; clearing the old slot when removing an element ensures the buffer does not keep it alive unintentionally. `None` can still be a **valid data value** because valid slots are determined by `size`, **not by slot values**.
 
-### 5.1. Bất biến sau mỗi thao tác
+### 5.1. Invariants After Every Operation
 
-Sau `append`, `appendleft`, `pop` hoặc `popleft`:
+After `append`, `appendleft`, `pop`, or `popleft`:
 
 1. `0 ≤ _size ≤ capacity`.
 2. `0 ≤ _head < capacity`.
-3. Duyệt `i=0.._size-1` bằng `_physical(i)` cho đúng thứ tự dữ liệu.
-4. Không cần dời một đoạn phần tử chỉ vì thêm/lấy ở hai đầu, khi vẫn còn chỗ.
-5. Các ô đã xóa không được tính trong dãy logic.
+3. Iterating `i=0.._size-1` via `_physical(i)` produces the exact data order.
+4. No bulk shifting occurs for end additions/removals when space remains.
+5. Removed slots are excluded from the logical sequence.
 
-Ví dụ này **không tự thu hẹp** capacity khi deque ít phần tử. Thu hẹp có thể tiết kiệm bộ nhớ ổn định nhưng cần một chính sách tránh liên tục tăng–giảm dung lượng khi `size` dao động quanh ngưỡng.
+This example **does not automatically shrink** capacity when few elements remain. Shrinking can save steady-state memory, yet requires hysteresis to avoid repeated grow–shrink cycles when `size` oscillates around a threshold.
 
-## 6. Khi mảng vòng đầy: mở rộng mà vẫn bảo toàn thứ tự
+## 6. When the Circular Array Is Full: Growing While Preserving Order
 
-Với `size == capacity`, không thể thêm vào bất cứ đầu nào nếu không thay đổi cách lưu. Một **deque có capacity cố định** có thể từ chối thao tác hoặc áp dụng chính sách ghi đè có chủ đích. Một **deque động** thông thường sẽ mở rộng vùng chứa.
+When `size == capacity`, neither end can accept another element without changing storage. A **fixed-capacity deque** rejects or overwrites per policy; a **dynamic deque** typically grows its container.
 
-Quy trình mở rộng:
+Growth steps:
 
-1. Cấp phát vùng mới có capacity `c_{\text{new}} > c_{\text{old}}`.
-2. Duyệt `i = 0..n-1` và chép phần tử logic thứ `i` ở `old[(head+i) mod c_old]` sang `new[i]`.
-3. Đổi buffer sang vùng mới, đặt `head = 0`; giữ nguyên `size = n`.
-4. Thêm phần tử mới bằng công thức thao tác ở đầu hoặc cuối.
+1. Allocate a new region of capacity `c_{\text{new}} > c_{\text{old}}`.
+2. Iterate `i = 0..n-1` and copy the `i`-th logical element from `old[(head+i) mod c_old]` to `new[i]`.
+3. Switch buffer to the new region, set `head = 0`, and keep `size = n`.
+4. Insert the new element using the front or back formula.
 
 ```text
-Mảng cũ đầy (capacity = 4, head = 2):
+Old full array (capacity = 4, head = 2):
 
-Chỉ số:      0    1    2    3
+Index:       0    1    2    3
 old        [C,   D,   A,   B]
-Dãy logic:  A → B → C → D
+Logical:    A → B → C → D
 
-Mảng mới (capacity = 8):
+New array (capacity = 8):
 
-Chỉ số:      0    1    2    3    4    5    6    7
+Index:       0    1    2    3    4    5    6    7
 new        [A,   B,   C,   D,   ·,   ·,   ·,   ·]
 head = 0, size = 4
 ```
 
-**Lỗi dễ gặp:** sao chép một đoạn vật lý từ `old[0]` thay vì theo `head` sẽ biến `[A, B, C, D]` thành `[C, D, A, B]`, làm hỏng **thứ tự logic** dù toàn bộ phần tử vẫn còn.
+**Common mistake:** copying a physical slice from `old[0]` instead of starting at `head` turns `[A, B, C, D]` into `[C, D, A, B]`, corrupting **logical order** even though every element is still present.
 
-### 6.1. Thời gian amortized
+### 6.1. Amortized Time
 
-Nếu `capacity` tăng theo một hệ số cố định lớn hơn 1 (chẳng hạn gấp đôi), chuỗi nhiều lần thêm ở hai đầu có tổng chi phí sao chép do resize được phân bổ cho các lần thêm. Khi đó:
+If `capacity` grows by a constant factor > 1 (such as doubling), total copy work from resizing across repeated insertions at both ends amortizes over those insertions. Thus:
 
-- Thêm trái/phải **khi còn chỗ**: `O(1)`.
-- Một lần thêm đúng lúc phải resize: có thể `O(n)`.
-- Thêm trái/phải **amortized** qua chuỗi thao tác với chính sách tăng hợp lý: `O(1)`.
-- Xóa trái/phải khi không thu hẹp: `O(1)`.
+- Add left/right **when space remains**: `O(1)`.
+- A single addition triggering resize: may cost `O(n)`.
+- Add left/right **amortized** over a sequence under a sound growth policy: `O(1)`.
+- Remove left/right without shrinking: `O(1)`.
 
-Không nên phát biểu “mọi lần thêm đều `O(1)`” nếu implementation có thể sao chép `n` phần tử ở lần resize.
+Do not claim "every insertion is `O(1)`" if the implementation may copy `n` elements on resize.
 
-### 6.2. Bộ nhớ và đỉnh cấp phát
+### 6.2. Memory and Allocation Peak
 
-Nếu mỗi ô vật lý lưu `s` byte và capacity là `c`, phần vùng chứa cần xấp xỉ `c × s` byte, chưa tính header, padding hoặc đối tượng được tham chiếu.
+If each physical slot takes `s` bytes and capacity is `c`, the array takes roughly `c × s` bytes, excluding headers, padding, or referenced objects.
 
-Trong lúc mở rộng, nếu vùng cũ và vùng mới cùng tồn tại, bộ nhớ đỉnh của **hai vùng chứa** có thể xấp xỉ:
+During growth, if old and new buffers coexist temporarily, **peak container memory** is roughly:
 
 \[
 M_{\text{peak, buffers}} \approx (c_{\text{old}} + c_{\text{new}})\,s
 \]
 
-Ví dụ buffer 1.024 ô được nhân đôi thành 2.048 ô, mỗi ô 8 byte: hai buffer có thể đồng thời chiếm `(1024+2048) × 8 = 24.576` byte, trong khi sau mở rộng buffer mới chỉ cần `16.384` byte. Đây là **ước lượng trong mô hình** và không tính dữ liệu đối tượng ngoài buffer.
+For instance, a 1,024-slot buffer doubling to 2,048 slots at 8 bytes per slot uses roughly `(1024+2048) × 8 = 24,576` bytes simultaneously during copying, whereas the new buffer alone uses `16,384` bytes afterward. This is a **model estimate** excluding external object payloads.
 
-Một số allocator có thể mở rộng tại chỗ, nhưng mô hình copy-to-new-buffer là cách dễ giải thích và kiểm chứng cho deque vòng.
+Some allocators can expand in place, yet copy-to-new-buffer is the cleanest model to explain and verify for a circular deque.
 
-### 6.3. Dùng phép AND thay modulo?
+### 6.3. Using Bitwise AND Instead of Modulo?
 
-Nếu `capacity` luôn là lũy thừa của 2, phép `i % capacity` trên chỉ số nguyên không âm có thể viết tương đương thành `i & (capacity - 1)`. Một số thư viện/biên dịch có thể tối ưu biểu thức này.
+If `capacity` is always a power of 2, `i % capacity` on non-negative integers is equivalent to `i & (capacity - 1)`. Some compilers or libraries optimize this expression.
 
-**Không được thay `% capacity` bằng `& (capacity - 1)` nếu capacity không phải lũy thừa của 2**. Ưu tiên mã dễ hiểu trước, sau đó đo thực tế nếu cần tối ưu.
+**Never replace `% capacity` with `& (capacity - 1)` unless capacity is guaranteed to be a power of 2**. Favor readable code first, and measure before optimizing.
 
-## 7. Cách 2: deque bằng các khối liên kết
+## 7. Approach 2: Deque Using Linked Blocks
 
-Mảng vòng động cần **một vùng chứa lớn**, và việc mở rộng có thể di chuyển toàn bộ các phần tử sang vùng mới. Một hướng khác là **chia dãy thành nhiều khối kích cỡ cố định hoặc gần cố định**, mỗi khối chứa nhiều phần tử. Các khối nối với nhau bằng liên kết `prev`/`next`.
+A dynamic circular array requires **one large contiguous region**, and resizing may relocate all elements into a new region. An alternative is **splitting the sequence into multiple fixed- or near-fixed-size blocks**, each storing multiple elements and linked via `prev`/`next`.
 
-Ví dụ mỗi khối có tối đa `B = 4` ô:
+Example where each block holds up to `B = 4` slots:
 
 ```text
-Đầu trái                                                  Đầu phải
+Left end                                                  Right end
    │                                                         │
    ▼                                                         ▼
 ┌──────────────┐       ┌──────────────┐       ┌──────────────┐
 │ · │ A │ B │ C│ ◄───► │ D │ E │ F │ G│ ◄───► │ H │ I │ · │ ·│
 └──────────────┘       └──────────────┘       └──────────────┘
-  head_block                  khối giữa              tail_block
+  head_block                 middle block             tail_block
 
-Dãy logic: [A, B, C, D, E, F, G, H, I]
+Logical sequence: [A, B, C, D, E, F, G, H, I]
 ```
 
-Trong mô hình đơn giản này, mỗi khối có mảng `values` cùng **hai chỉ số nửa mở**:
+In this simple model, each block holds a `values` array and **two half-open indices**:
 
-- `lo`: vị trí phần tử đầu trong khối.
-- `hi`: vị trí ngay sau phần tử cuối trong khối.
-- Các phần tử hợp lệ trong khối ở đoạn `values[lo:hi]`.
+- `lo`: index of the first active element in the block.
+- `hi`: index immediately past the last active element in the block.
+- Active elements in the block occupy `values[lo:hi]`.
 - `0 ≤ lo ≤ hi ≤ B`.
 
-Chỉ **đầu và cuối của toàn deque** mới nhận thêm hoặc mất phần tử qua API thông thường. Không cần dời dữ liệu của những khối giữa khi mở rộng hai đầu.
+Only the **leftmost and rightmost ends of the deque** gain or lose elements via the standard API. Middle blocks never shift data when growing at either end.
 
-### 7.1. Bất biến của chuỗi khối
+### 7.1. Block-Chain Invariants
 
-1. Deque duy trì tham chiếu tới `first_block` và `last_block`.
-2. Mỗi khối có `prev`/`next`, nối đúng chiều; khối đầu có `prev is None`, khối cuối có `next is None`.
-3. Trong mỗi khối, phần tử hợp lệ nằm liên tiếp ở `[lo, hi)`.
-4. Duyệt từ `first_block` qua `next` đến `last_block`, rồi qua các phần tử mỗi khối từ `lo` đến `hi - 1`, thu được đúng dãy logic và đúng `size` phần tử.
-5. Các khối ở giữa không được rỗng. Khi một khối ở đầu hoặc cuối đã hết phần tử, nếu deque còn phần tử ở khối khác thì tháo khối rỗng khỏi chuỗi.
-6. Khi deque rỗng, có thể giữ **một khối rỗng** để sẵn sàng thêm mới, hoặc không giữ khối nào và dùng sentinel/`None`; phải chọn một quy ước nhất quán.
+1. The deque maintains references to `first_block` and `last_block`.
+2. Each block has `prev`/`next` linked consistently; the first block has `prev is None`, the last block has `next is None`.
+3. Within each block, active elements lie contiguously in `[lo, hi)`.
+4. Traversing from `first_block` via `next` to `last_block`, and elements `lo` through `hi - 1` in each block, yields the exact logical sequence of `size` elements.
+5. Interior blocks must never be empty. When an end block empties while other blocks still hold elements, unlink that empty block from the chain.
+6. When the deque is empty, either keep **one empty block** ready for insertions or keep zero blocks with sentinel/`None`; stick to one convention consistently.
 
-**Lưu ý:** khối liên kết không giống danh sách liên kết từng phần tử. Mỗi khối chứa **nhiều** phần tử, nên giảm số lần cấp phát và số liên kết cần có so với mô hình mỗi phần tử một nút, đồng thời cải thiện tính cục bộ bên trong từng khối.
+**Note:** linked blocks differ from a per-element linked list. Each block stores **multiple** elements, reducing allocations and pointer overhead compared to one node per element while improving spatial locality within each block.
 
-### 7.2. Thêm và lấy ở đầu trái
+### 7.2. Inserting and Removing at the Left End
 
-Giả sử `first_block` đang có `lo > 0`:
+Suppose `first_block` has `lo > 0`:
 
 ```text
 APPENDLEFT(x):
-    nếu first_block.lo == 0:
-        tạo khối mới bên trái (lo = hi = B)
-        nối khối mới vào đầu
+    if first_block.lo == 0:
+        create new block on the left (lo = hi = B)
+        link new block at the front
     first_block.lo = first_block.lo - 1
     first_block.values[first_block.lo] = x
     size = size + 1
 ```
 
-Nếu khối đầu đã chạm mép trái (`lo = 0`), ta **cấp phát khối mới** và nối về phía trước. Khối mới có `lo = hi = B`, sau đó giảm `lo` và ghi một phần tử ở vị trí `B - 1`. Khi lấy đầu, tăng `lo`; nếu khối đầu trở nên rỗng, tháo nó ra nếu còn khối phía sau.
+If the front block hits its left edge (`lo = 0`), **allocate a new block** and prepend it. The new block starts with `lo = hi = B`, then decrements `lo` to write at position `B - 1`. On `popleft`, increment `lo`; if the front block empties and a subsequent block exists, unlink it.
 
-### 7.3. Thêm và lấy ở đầu phải
+### 7.3. Inserting and Removing at the Right End
 
-Tương tự, nếu `last_block.hi < B`, ghi `x` vào `values[hi]` rồi tăng `hi`. Khi `hi == B`, tạo khối mới bên phải với `lo = hi = 0`.
+Symmetrically, if `last_block.hi < B`, write `x` at `values[hi]` and increment `hi`. When `hi == B`, allocate a new block on the right with `lo = hi = 0`.
 
-`pop()` giảm `hi` và lấy phần tử ở vị trí đó; nếu khối cuối trở nên rỗng và còn khối phía trước, tháo khối rỗng. **Không phải dời toàn bộ dãy** từ một khối sang khối khác.
+`pop()` decrements `hi` and returns that element; if the rear block empties while a prior block exists, unlink it. **No shifting of the whole sequence** across blocks is needed.
 
-### 7.4. Trường hợp biên cần xử lý
+### 7.4. Edge Cases to Handle
 
-- **Deque rỗng:** hai đầu trỏ về một khối rỗng hoặc cùng ở trạng thái rỗng được quy định; không được `pop`/`popleft`.
-- **Deque có một phần tử:** xóa từ bất kỳ đầu nào phải đưa cấu trúc về trạng thái rỗng hợp lệ.
-- **Một khối đầy ở một đầu:** thêm phần tử ở đầu đó có thể tạo khối mới, ngay cả khi một khối khác còn ô dư không nằm ở biên đang thao tác.
-- **Vừa tháo một khối:** cập nhật đúng cả `prev` và `next` để không giữ chuỗi khối bị đứt hoặc tham chiếu thừa.
-- **Giá trị `None` hợp lệ:** số phần tử được xác định bằng `lo`, `hi` và `size`, không phải bằng cách tìm ô có giá trị khác `None`.
+- **Empty deque:** both ends reference a single empty block or follow the designated empty state; disallow `pop`/`popleft`.
+- **Single-element deque:** removing from either end must restore a valid empty state.
+- **One end block full:** adding at that end allocates a new block even if the opposite end block still has spare slots.
+- **Unlinking a block:** update both `prev` and `next` properly to avoid broken chains or lingering references.
+- **Valid `None` values:** element counts come from `lo`, `hi`, and `size`, never from scanning for non-`None` slots.
 
-## 8. Cài đặt minh họa deque theo khối bằng Python
+## 8. Python Illustration of a Block-Based Deque
 
-Đoạn mã sau dùng danh sách liên kết đôi giữa các khối. Để dễ quan sát và kiểm thử, khi deque trở về rỗng, nó tạo lại **một khối rỗng đặt ở giữa**, để lần thêm tiếp theo có thể bắt đầu ở cả hai hướng.
+The code below uses a doubly linked list of blocks. For clarity and easy testing, when the deque empties, it resets to **one empty block centered in the middle**, ready for insertions in either direction.
 
 ```python
 class _Block:
@@ -459,7 +459,7 @@ class _Block:
 class BlockDeque:
     def __init__(self, block_size=8):
         if block_size < 2:
-            raise ValueError("block_size phải ít nhất là 2")
+            raise ValueError("block_size must be at least 2")
         self._block_size = block_size
         self._size = 0
         self._reset_empty()
@@ -505,7 +505,7 @@ class BlockDeque:
 
     def popleft(self):
         if self._size == 0:
-            raise IndexError("popleft từ deque rỗng")
+            raise IndexError("popleft from empty deque")
 
         block = self._first
         value = block.values[block.lo]
@@ -525,7 +525,7 @@ class BlockDeque:
 
     def pop(self):
         if self._size == 0:
-            raise IndexError("pop từ deque rỗng")
+            raise IndexError("pop from empty deque")
 
         block = self._last
         block.hi -= 1
@@ -544,7 +544,7 @@ class BlockDeque:
         return value
 
     def __iter__(self):
-        # Chỉ dùng khi không có thao tác sửa deque đồng thời.
+        # Use only when deque is not mutated concurrently.
         block = self._first
         while block is not None:
             for i in range(block.lo, block.hi):
@@ -555,10 +555,10 @@ class BlockDeque:
 d = BlockDeque(block_size=4)
 d.append("A")
 d.append("B")
-d.append("C")          # Có thể tạo khối mới bên phải
+d.append("C")          # May allocate a new block on the right
 d.appendleft("X")
 d.appendleft("Y")
-d.appendleft("Z")      # Có thể tạo khối mới bên trái
+d.appendleft("Z")      # May allocate a new block on the left
 print(list(d))         # ['Z', 'Y', 'X', 'A', 'B', 'C']
 
 print(d.popleft())     # Z
@@ -566,56 +566,56 @@ print(d.pop())         # C
 print(list(d))         # ['Y', 'X', 'A', 'B']
 ```
 
-**Giới hạn của mô hình:** dữ liệu nằm trong các list Python và mỗi khối là đối tượng Python riêng, nên byte thực tế không tương đương một deque theo khối viết bằng C/C++. Cách cài này cũng chưa có tối ưu *pool* tái sử dụng khối, API chèn/xóa giữa deque, indexing hiệu quả hay bảo vệ truy cập đa luồng.
+**Model limitations:** elements live inside Python lists and each block is a separate Python object, so actual memory footprint does not match a C/C++ block deque. This implementation also lacks block-recycling *pools*, middle insert/erase APIs, fast indexing, or multi-threaded synchronization.
 
-### 8.1. Vì sao thao tác hai đầu vẫn nhanh?
+### 8.1. Why Are End Operations Still Fast?
 
-- Khi khối đầu/cuối còn chỗ, một thao tác chỉ sửa một vị trí và một chỉ số: `O(1)`.
-- Khi cần khối mới, cấp phát một khối cố định `B` ô và nối bằng số lượng hữu hạn con trỏ. Với **`B` được chọn là hằng số**, mỗi lần thêm/lấy ở hai đầu có chi phí `O(1)` theo mô hình thao tác và allocator thông thường.
-- Trong mô hình có kích thước khối `B` được xem là biến, việc **khởi tạo một khối mới `B` ô** có thể mất `O(B)`; điều đó không mâu thuẫn với tính hằng số khi `B` được cố định từ thiết kế.
-- Không có bước **sao chép tất cả `n` phần tử** khi deque tăng thêm một khối. Đổi lại, nhiều khối gây thêm header, liên kết, cấp phát và một số ô chưa dùng ở hai đầu.
+- When the front/back block has room, an operation updates just one slot and one index: `O(1)`.
+- When a new block is needed, it allocates a fixed-size `B`-slot block and updates a constant number of pointers. With **`B` chosen as a constant**, each end insertion/removal costs `O(1)` under standard operation and allocator models.
+- In models treating block size `B` as a parameter, **initializing a new `B`-slot block** can cost `O(B)`; that does not contradict constant time once `B` is fixed by design.
+- There is no **copying of all `n` elements** when adding a block. In exchange, multiple blocks incur headers, links, allocations, and partially unused end slots.
 
-Một số thư viện thực tế dùng **bảng tham chiếu đến các khối** thay vì liên kết `prev`/`next` trực tiếp, nhằm tăng khả năng truy cập theo chỉ số. Cụm từ *segmented deque* bao gồm nhiều biến thể; thuật toán chính xác phụ thuộc thiết kế thư viện.
+Some real-world libraries use a **block directory/index table** instead of direct `prev`/`next` links to speed up random indexing. The term *segmented deque* covers several variants; exact algorithms depend on library design.
 
-## 9. So sánh mảng vòng với các khối liên kết
+## 9. Comparing Circular Array vs. Linked Blocks
 
-Giả sử deque đang giữ `n` phần tử, sức chứa mảng vòng là `c ≥ n`, mỗi khối lưu tối đa `B` phần tử.
+Suppose a deque holds `n` elements, circular array capacity is `c ≥ n`, and each block holds up to `B` elements.
 
-| Tiêu chí | Mảng vòng động | Các khối liên kết |
+| Criterion | Dynamic circular array | Linked blocks |
 | --- | --- | --- |
-| Bố trí dữ liệu | Một buffer liên tục về mặt vùng chứa | Nhiều buffer nhỏ nối với nhau |
-| Thêm/lấy hai đầu | `O(1)` khi còn chỗ; thêm amortized `O(1)` | `O(1)` điển hình với `B` cố định, cấp phát khối khi cần |
-| Mở rộng | Có thể sao chép `O(n)` phần tử sang buffer mới | Thường chỉ cấp phát và nối khối mới |
-| Bộ nhớ dành sẵn | `c-n` ô trống, có thể đáng kể sau resize | Ô dư trong các khối và metadata liên kết |
-| Bộ nhớ đỉnh khi tăng | Có thể giữ cả buffer cũ và mới | Thường chỉ cần thêm một khối, ngoài overhead allocator |
-| Tính cục bộ cache | Thường tốt khi duyệt theo các đoạn vật lý | Tốt trong từng khối, kém liên tục giữa các khối |
-| Truy cập theo chỉ số `i` | `O(1)` bằng modulo | Có thể `O(số khối phải đi qua)` nếu chỉ có liên kết khối |
-| Vị trí phần tử khi tăng | Resize có thể di chuyển các ô chứa phần tử | Thêm khối mới không cần di chuyển các phần tử ở khối cũ |
-| Số lần cấp phát | Thưa hơn với hệ số tăng capacity | Thường phát sinh khi vượt ranh giới khối |
-| Độ phức tạp mã | Quản lý chỉ số vòng và resize | Quản lý liên kết khối, các đoạn `lo/hi` và vòng đời khối |
+| Data layout | One contiguous container buffer | Multiple small buffers linked together |
+| Add/remove at both ends | `O(1)` when space exists; amortized `O(1)` adds | Typical `O(1)` for fixed `B`, allocating blocks as needed |
+| Resizing | May copy `O(n)` elements to a new buffer | Typically allocates and links a new block |
+| Reserved unused memory | `c-n` empty slots, potentially large after resize | Spare slots inside end blocks plus link metadata |
+| Peak memory on growth | May hold both old and new buffers simultaneously | Typically needs just one extra block plus allocator overhead |
+| Cache locality | Usually good when scanning physical segments | Good within each block, less contiguous across blocks |
+| Indexing by position `i` | `O(1)` via modulo | Can be `O(blocks traversed)` with only block links |
+| Element addresses on growth | Resize can relocate element slots | Adding a new block leaves existing elements in place |
+| Allocation frequency | Sparser with geometric capacity growth | Occurs whenever crossing block boundaries |
+| Code complexity | Manage circular indices and resizing | Manage block links, `lo/hi` ranges, and block lifetimes |
 
-**Không có một người thắng tuyệt đối.** Mảng vòng dễ dự đoán vị trí và thường thuận lợi cho quét liên tục. Deque theo khối tránh đỉnh sao chép cả dãy khi mở rộng, nhưng cần quản lý nhiều khối và liên kết phức tạp hơn.
+**There is no universal winner.** Circular arrays have predictable locations and favor linear scanning. Block deques avoid peak full-sequence copies on growth at the cost of managing multiple blocks and links.
 
-### 9.1. Ước lượng bộ nhớ theo mô hình đơn giản
+### 9.1. Simple Memory Modeling
 
-Nếu mỗi ô phần tử chiếm `s` byte:
+If each element slot occupies `s` bytes:
 
-- **Mảng vòng:** `M ≈ c × s + metadata_container`.
-- **Các khối liên kết:** `M ≈ K × (B × s + metadata_block) + metadata_container`, với `K` là số khối đang cấp phát.
+- **Circular array:** `M ≈ c × s + metadata_container`.
+- **Linked blocks:** `M ≈ K × (B × s + metadata_block) + metadata_container`, where `K` is the number of allocated blocks.
 
-Trong `metadata_block` có thể có `prev`, `next`, `lo`, `hi`, header cấp phát và căn chỉnh. Với mô hình liên kết mỗi phần tử riêng, mỗi phần tử lại cần ít nhất một hoặc hai liên kết, nên chi phí có thể cao hơn khi số phần tử rất lớn.
+`metadata_block` includes `prev`, `next`, `lo`, `hi`, allocator headers, and alignment padding. In per-element linked lists, every element needs one or two pointers, yielding higher overhead for very large counts.
 
-Không nên chỉ lấy `n × s` để so RAM: cần tính **capacity dự phòng**, các khối ít phần tử, overhead đối tượng, hiệu ứng allocator và bộ nhớ đỉnh. Trong Python, `list` còn chứa tham chiếu đến các đối tượng phần tử, không nhất thiết lưu trực tiếp giá trị trong cùng một khối.
+Never compare RAM using `n × s` alone: account for **spare capacity**, partially filled blocks, object overhead, allocator effects, and peak memory. In Python, `list` stores object references rather than inline values inside a single flat block.
 
-### 9.2. Truy cập theo chỉ số trong deque khối
+### 9.2. Indexing in a Block Deque
 
-Với cấu trúc chỉ có `first_block/last_block` và liên kết khối, để truy cập phần tử thứ `i` có thể cần đi qua nhiều khối và tính tổng số phần tử đã gặp. Trong trường hợp xấu nhất, duyệt đến giữa deque vẫn tốn thời gian tuyến tính theo số khối hoặc số phần tử.
+With only `first_block/last_block` and block links, accessing the `i`-th element requires walking blocks and summing element counts. In the worst case, reaching the middle of the deque takes time linear in the number of blocks or elements.
 
-Một triển khai dùng **bảng chỉ mục khối** có thể xác định khối chứa phần tử theo chỉ số nhanh hơn, nhưng sẽ cần thêm metadata và cơ chế cập nhật bảng khi số khối thay đổi. **Không được suy ra deque nào cũng hỗ trợ `a[i]` trong `O(1)` chỉ vì các phần tử nằm trong từng mảng con.**
+An implementation adding a **block index table** can locate the target block faster, at the cost of extra metadata and maintaining that table as blocks come and go. **Never assume every deque supports `a[i]` in `O(1)` merely because elements sit inside sub-arrays.**
 
-## 10. Dùng `collections.deque` của Python
+## 10. Using Python's `collections.deque`
 
-Khi viết ứng dụng Python thông thường, nên dùng `collections.deque` thay vì tự xây deque chỉ để có hai thao tác đầu nhanh:
+In typical Python applications, use `collections.deque` instead of rolling your own deque just for fast front operations:
 
 ```python
 from collections import deque
@@ -631,16 +631,16 @@ print(tasks.pop())        # normal-2
 print(list(tasks))        # ['normal-1']
 ```
 
-Trong **CPython**, `collections.deque` sử dụng các khối liên kết ở cấp cài đặt, nhưng **kích thước khối, chiến lược tái sử dụng và chi tiết nội bộ không phải hợp đồng API cố định** cho mọi phiên bản hoặc mọi interpreter Python.
+In **CPython**, `collections.deque` uses linked blocks internally, though **block size, block-reuse policies, and internal details are not fixed API contracts** across Python versions or interpreters.
 
-Những điểm nên nhớ:
+Key points to remember:
 
-- `append`, `appendleft`, `pop`, `popleft` được thiết kế để thao tác ở hai đầu nhanh, với chi phí `O(1)` điển hình.
-- Truy cập theo chỉ số ở gần hai đầu thường thuận lợi, còn truy cập một phần tử **ở giữa** có thể tốn `O(n)`; nếu thường xuyên cần random access, `list` hoặc mảng là ứng viên tốt hơn.
-- `deque(maxlen=k)` là deque **có giới hạn độ dài**: khi đã đầy, thêm vào một đầu có thể **tự động loại phần tử ở đầu đối diện**. Đây là ngữ nghĩa API khác với deque động không giới hạn.
-- Một số thao tác đơn lẻ của `collections.deque` có bảo đảm thread-safety theo tài liệu, nhưng **chuỗi nhiều thao tác phụ thuộc nhau không tự trở thành giao dịch nguyên tử**. Không nên kết luận mọi quy trình concurrent đều an toàn chỉ vì dùng deque.
+- `append`, `appendleft`, `pop`, `popleft` are designed for fast end operations, typically `O(1)`.
+- Indexing near either end is fast, while accessing an element **in the middle** can cost `O(n)`; if random access is frequent, `list` or arrays are better candidates.
+- `deque(maxlen=k)` is a **bounded-length** deque: when full, adding at one end **automatically discards an element from the opposite end**. That differs semantically from an unbounded dynamic deque.
+- Individual operations on `collections.deque` provide documented thread-safety guarantees, yet **multi-step dependent sequences do not automatically form atomic transactions**. Never assume entire concurrent workflows are safe simply because they use `deque`.
 
-### 10.1. Dùng deque có độ dài tối đa
+### 10.1. Using a Max-Length Deque
 
 ```python
 from collections import deque
@@ -654,18 +654,18 @@ recent.appendleft("X")
 print(list(recent))       # ['X', 'B', 'C']
 ```
 
-Điều này phù hợp cho **lưu tối đa `k` sự kiện gần nhất** mà không phải viết logic loại phần tử cũ bằng tay. Nhưng nếu mất dữ liệu cũ là không chấp nhận được, không nên chọn `maxlen` chỉ để giới hạn RAM mà chưa xác định chính sách xử lý khi đầy.
+This neatly **keeps at most the `k` most recent events** without manual eviction logic. However, if dropping old data is unacceptable, never use `maxlen` solely to cap RAM without defining the full-buffer policy.
 
-## 11. Ứng dụng deque trong thuật toán và hệ thống
+## 11. Deque Applications in Algorithms and Systems
 
-### 11.1. Sliding window maximum: deque đơn điệu
+### 11.1. Sliding Window Maximum: Monotonic Deque
 
-Cho dãy `values` và độ dài cửa sổ `k`, ta cần giá trị **lớn nhất** trong từng đoạn liên tiếp dài `k`.
+Given a sequence `values` and window length `k`, find the **maximum** in every contiguous window of length `k`.
 
-Nếu dùng vòng lặp tính `max` cho từng cửa sổ, thời gian có thể là `O(nk)`. Một **deque đơn điệu** lưu **chỉ số** ứng viên theo hai bất biến:
+Scanning `max` per window takes `O(nk)` time. A **monotonic deque** stores candidate **indices** under two invariants:
 
-1. Chỉ số trong deque tăng dần từ trái sang phải, và mọi chỉ số đều thuộc cửa sổ hiện tại sau bước loại bỏ phần tử quá cũ.
-2. Giá trị tại các chỉ số trong deque **giảm dần nghiêm ngặt** từ trái sang phải trong phiên bản dưới đây.
+1. Indices in the deque increase strictly from left to right, and all belong to the current window after expiring stale indices.
+2. Values at the stored indices **decrease strictly** from left to right in the implementation below.
 
 ```python
 from collections import deque
@@ -673,17 +673,17 @@ from collections import deque
 def window_max(values, k):
     n = len(values)
     if not 1 <= k <= n:
-        raise ValueError("Cần 1 <= k <= len(values)")
+        raise ValueError("Require 1 <= k <= len(values)")
 
-    candidates = deque()  # Chỉ số, không phải giá trị.
+    candidates = deque()  # Indices, not values.
     answer = []
 
     for i, value in enumerate(values):
-        # Bỏ các ứng viên đã ra khỏi cửa sổ [i-k+1, i].
+        # Drop candidates outside the window [i-k+1, i].
         while candidates and candidates[0] <= i - k:
             candidates.popleft()
 
-        # Ứng viên ở đuôi không tốt hơn giá trị mới.
+        # Trailing candidates no better than the new value.
         while candidates and values[candidates[-1]] <= value:
             candidates.pop()
 
@@ -698,24 +698,24 @@ def window_max(values, k):
 print(window_max([2, 1, 5, 3, 4, 6], 3))  # [5, 5, 5, 6]
 ```
 
-**Vì sao đúng?** Chỉ số ở đầu luôn thuộc cửa sổ và có giá trị lớn nhất trong các ứng viên còn lại. Một chỉ số ở cuối có giá trị `≤ value` mới sẽ không bao giờ tốt hơn chỉ số mới trong các cửa sổ tương lai mà cả hai cùng tồn tại, nên có thể bỏ nó đi.
+**Why is this correct?** The front index always lies in the window and holds the largest value among remaining candidates. Any trailing index with value `≤` the new `value` can never beat the new index in any future window containing both, so it can safely be discarded.
 
-Mỗi chỉ số được **append tối đa một lần**, và bị lấy ra khỏi deque **tối đa một lần**, ở đầu hoặc cuối. Vì thế tổng thời gian là `O(n)` và bộ nhớ phụ `O(k)` trong trường hợp xấu nhất. Đây là lợi ích của deque: **đầu trái** loại phần tử quá cũ, **đầu phải** loại phần tử ứng viên kém.
+Each index is **appended at most once** and removed from the deque **at most once**, from either end. Hence total time is `O(n)` and worst-case auxiliary space is `O(k)`. This showcases the strength of a deque: the **left end** drops expired items, while the **right end** prunes dominated candidates.
 
-### 11.2. BFS và 0–1 BFS
+### 11.2. BFS and 0–1 BFS
 
-**BFS** của đồ thị không trọng số dùng queue FIFO. Deque cũng thực hiện đúng queue khi chỉ dùng `append` và `popleft`.
+Unweighted-graph **BFS** uses a FIFO queue. A deque implements a queue cleanly using only `append` and `popleft`.
 
-Với **0–1 BFS** trên đồ thị mà mọi cạnh có trọng số **0 hoặc 1**, có thể dùng deque để ưu tiên những đỉnh được cải thiện khoảng cách qua cạnh trọng số 0 bằng `appendleft`, còn cạnh trọng số 1 bằng `append`:
+In **0–1 BFS** on graphs whose edge weights are strictly **0 or 1**, a deque prioritizes vertices improved via weight-0 edges using `appendleft`, and weight-1 edges using `append`:
 
 ```python
 from collections import deque
 
 def zero_one_bfs(graph, source):
-    # graph[u] = [(v, weight)], weight chỉ có 0 hoặc 1.
+    # graph[u] = [(v, weight)], weight is strictly 0 or 1.
     n = len(graph)
     if not 0 <= source < n:
-        raise IndexError("Đỉnh nguồn không hợp lệ")
+        raise IndexError("Invalid source vertex")
 
     inf = float("inf")
     dist = [inf] * n
@@ -726,7 +726,7 @@ def zero_one_bfs(graph, source):
         u = dq.popleft()
         for v, weight in graph[u]:
             if weight not in (0, 1):
-                raise ValueError("0-1 BFS chỉ hỗ trợ trọng số 0 hoặc 1")
+                raise ValueError("0-1 BFS only supports weights 0 or 1")
             new_dist = dist[u] + weight
             if new_dist < dist[v]:
                 dist[v] = new_dist
@@ -747,77 +747,77 @@ graph = [
 print(zero_one_bfs(graph, 0))    # [0, 0, 0, 1]
 ```
 
-Trong phiên bản đơn giản này, một đỉnh có thể xuất hiện nhiều lần trong deque khi khoảng cách cải thiện. Với điều kiện trọng số 0/1 và thao tác deque phù hợp, thuật toán 0–1 BFS có thể đạt `O(V+E)` thời gian trên danh sách kề; các hiện thực cần duy trì bất biến khoảng cách và kiểm soát dữ liệu đầu vào hợp lệ. **Không sử dụng 0–1 BFS cho trọng số bất kỳ**; với trọng số không âm tổng quát, thuật toán Dijkstra dùng priority queue thường phù hợp hơn.
+In this simple version, a vertex can enter the deque multiple times as its distance improves. With 0/1 weights and proper deque operations, 0–1 BFS can achieve `O(V+E)` time on adjacency lists; production implementations should maintain distance invariants and validate inputs. **Never use 0–1 BFS for arbitrary weights**; for general non-negative weights, Dijkstra's algorithm with a priority queue is appropriate.
 
-### 11.3. Các trường hợp khác
+### 11.3. Other Use Cases
 
-- **Lịch sử sự kiện gần đây:** deque giới hạn `maxlen` có thể tự loại các sự kiện cũ nhất.
-- **Hàng công việc hai đầu:** tác vụ thông thường thêm bên phải, tác vụ ưu tiên tức thời thêm bên trái, nếu chính sách nghiệp vụ chấp nhận.
-- **Tìm kiếm hai đầu:** một số thuật toán có thể thêm/lấy ở cả hai phía để quản lý biên tìm kiếm.
-- **Undo/redo có thứ tự đặc biệt:** deque hữu ích nếu cần thao tác hai biên, nhưng với undo đơn giản một stack thường đủ và dễ giữ bất biến hơn.
+- **Recent event history:** a bounded `deque(maxlen)` automatically discards the oldest events.
+- **Double-ended task queues:** routine jobs append on the right, immediate-priority jobs push on the left, when business policy permits.
+- **Bidirectional search:** certain algorithms add/remove at both ends to manage search frontiers.
+- **Special-order undo/redo:** a deque helps when mutating both ends, though for simple undo a single stack is usually simpler and easier to keep invariant-safe.
 
-Việc deque hỗ trợ cả hai đầu không có nghĩa mọi bài toán cần deque. Chọn theo **mẫu truy cập chủ đạo**, không phải chỉ vì API có nhiều thao tác hơn.
+Just because a deque supports both ends does not mean every problem needs one. Choose based on the **dominant access pattern**, not simply because an API offers more methods.
 
-## 12. Lỗi thường gặp và cách phòng tránh
+## 12. Common Mistakes and How to Prevent Them
 
-### Lỗi 1 — Nhầm `tail_slot` với phần tử cuối
+### Mistake 1 — Confusing `tail_slot` with the Last Element
 
-Trong mảng vòng, `(head+size) mod capacity` là ô **dành cho lần append tiếp theo** khi chưa đầy. Phần tử cuối thực tế nằm ở `(head+size-1) mod capacity`. Dùng sai công thức có thể đọc một ô trống hoặc ghi đè phần tử.
+In a circular array, `(head+size) mod capacity` is the **next write slot** when not full. The actual last element lies at `(head+size-1) mod capacity`. Mixing these up reads an empty slot or overwrites an element.
 
-### Lỗi 2 — Không phân biệt rỗng và đầy
+### Mistake 2 — Failing to Distinguish Empty from Full
 
-Nếu chỉ có `head` và `tail` mà không lưu `size` hoặc không dành một ô đặc biệt, hai trạng thái có thể cùng cho `head == tail`. Cần chọn **một bất biến rõ ràng** để phân biệt.
+With only `head` and `tail` and neither `size` nor a reserved slot, both states yield `head == tail`. Pick **one clear invariant** to tell them apart.
 
-### Lỗi 3 — Sao chép buffer vật lý thay vì dãy logic khi resize
+### Mistake 3 — Copying the Physical Buffer Instead of Logical Sequence on Resize
 
-Khi `head != 0`, dãy logic có thể nằm ở hai đoạn vật lý. Phải chép theo thứ tự `(head+i) mod capacity` rồi đặt `head=0`.
+When `head != 0`, the logical sequence can span two physical segments. Copy in order `(head+i) mod capacity` and reset `head=0`.
 
-### Lỗi 4 — Không xử lý deque rỗng
+### Mistake 4 — Not Handling an Empty Deque
 
-`pop` và `popleft` trên deque rỗng cần lỗi hoặc kết quả thất bại rõ ràng. Không được đọc một ô buffer cũ và coi đó là phần tử hợp lệ.
+`pop` and `popleft` on an empty deque require an explicit error or failure return. Never read a stale buffer slot as valid data.
 
-### Lỗi 5 — Dùng `None` làm tiêu chí ô hợp lệ
+### Mistake 5 — Using `None` as the Valid-Slot Criterion
 
-`None` có thể là dữ liệu thực. **`size` và chỉ số** mới quyết định phần tử thuộc deque. Xóa tham chiếu `None` sau khi lấy ra chỉ là bước dọn vùng chứa của ví dụ Python.
+`None` can be real user data. **`size` and indices** determine which elements belong to the deque. Setting popped slots to `None` is strictly container reference cleanup in Python.
 
-### Lỗi 6 — Tháo khối mà không nối hai chiều
+### Mistake 6 — Unlinking a Block Without Maintaining Both Directions
 
-Với deque khối, nếu khối đầu rỗng và bị bỏ, phải đặt `next_block.prev = None`; nếu khối cuối rỗng, phải đặt `prev_block.next = None`. Quên một chiều có thể làm giữ khối cũ hoặc phá bất biến.
+In a block deque, when the front block empties and is removed, set `next_block.prev = None`; when the rear block empties, set `prev_block.next = None`. Forgetting either link leaves dangling blocks or corrupts invariants.
 
-### Lỗi 7 — Quên khôi phục trạng thái rỗng hợp lệ
+### Mistake 7 — Forgetting to Restore a Valid Empty State
 
-Sau khi lấy phần tử cuối cùng, `first_block` và `last_block` phải tuân theo cùng một quy ước, chẳng hạn cùng trỏ đến một khối rỗng ở giữa. Không được để một đầu trỏ khối đã giải phóng, đầu kia trỏ sang khối khác.
+After removing the final element, `first_block` and `last_block` must obey the same convention, such as pointing to one centered empty block. Never leave one end pointing to a discarded block and the other elsewhere.
 
-### Lỗi 8 — Cho rằng deque nào cũng hỗ trợ truy cập giữa nhanh
+### Mistake 8 — Assuming Every Deque Supports Fast Middle Indexing
 
-Deque khối chỉ liên kết khối không có bảng chỉ mục có thể phải đi qua nhiều khối để tới phần tử ở giữa. Đừng suy từ `O(1)` ở **hai đầu** thành `O(1)` cho **mọi chỉ số**.
+A block deque linked without a directory table may walk multiple blocks to reach a middle element. Never generalize `O(1)` at **both ends** to `O(1)` at **all indices**.
 
-### Lỗi 9 — Lẫn lộn chi phí thời gian với bộ nhớ đỉnh
+### Mistake 9 — Confusing Time Cost with Peak Memory
 
-Mảng vòng dùng `O(c)` vùng chứa, nhưng trong lúc resize có thể cần đồng thời cả buffer cũ và mới. Deque khối không cần một bản sao toàn dãy khi mở rộng, nhưng có thể dùng nhiều header/khối nhỏ, gây overhead bộ nhớ.
+A circular array uses `O(c)` container space, yet during resizing it may hold both old and new buffers simultaneously. A block deque avoids a full-sequence copy on growth, yet incurs multiple block headers/allocations.
 
-### Lỗi 10 — Nhầm deque với cấu trúc thread-safe hoặc lock-free
+### Mistake 10 — Mistaking a Deque for a Thread-Safe or Lock-Free Structure
 
-Một deque bất kỳ **không tự an toàn khi nhiều luồng cập nhật đồng thời**. Cần đọc hợp đồng API của thư viện hoặc thiết kế đồng bộ hóa phù hợp; không dùng tính chất L/R để suy ra hành vi concurrent.
+Any deque is **not automatically safe for concurrent multi-threaded updates**. Read the library's API contract or design proper synchronization; never infer concurrency safety from L/R properties.
 
-## 13. Kiểm thử bất biến hai cách cài đặt
+## 13. Testing Invariants of Both Implementations
 
-### 13.1. Bộ kiểm thử thao tác căn bản
+### 13.1. Core Operation Test Suite
 
-Với cả hai biểu diễn, kiểm tra:
+For both representations, verify:
 
-1. Khởi tạo rỗng: `len(d) == 0`, cả `pop` và `popleft` phải xử lý rỗng.
-2. Thêm một phần tử từ trái và từ phải; lấy ra từ cả hai đầu.
-3. Nhiều lần `appendleft` làm head quay qua ô `0` trong mảng vòng.
-4. Nhiều lần `popleft` rồi `append` để tái sử dụng các ô vật lý đã giải phóng.
-5. Thêm khi mảng vòng đầy: resize phải giữ **đúng thứ tự logic**.
-6. Vượt ranh giới khối trái/phải: cấp khối mới, tháo khối rỗng và cập nhật liên kết hai chiều.
-7. Thêm/xóa xen kẽ cho đến rỗng rồi thêm lại.
-8. Chèn phần tử có giá trị `None` và các phần tử trùng nhau; không nhầm với ô trống.
+1. Empty initialization: `len(d) == 0`, both `pop` and `popleft` handle emptiness.
+2. Add one item on left and right; remove from both ends.
+3. Multiple `appendleft` calls causing `head` to wrap past slot `0` in a circular array.
+4. Repeated `popleft` then `append` reusing freed physical slots.
+5. Add when circular array is full: resize must preserve **exact logical order**.
+6. Cross left/right block boundaries: allocate new block, unlink empty block, update bidirectional links.
+7. Interleave adds/removals down to empty, then refill.
+8. Insert `None` and duplicate values; never confuse with empty slots.
 
-### 13.2. Kiểm tra kết quả với một mô hình tham chiếu
+### 13.2. Verifying Results Against a Reference Model
 
-Khi phát triển một deque tự cài, một cách kiểm thử tốt là dùng **list đơn giản làm mô hình đúng** và thực hiện cùng chuỗi thao tác. Việc `list.insert(0, ...)` có thể chậm không quan trọng trong bài kiểm thử nhỏ; nó giúp so sánh kết quả logic sau mỗi bước.
+When developing a custom deque, test against a **plain list as an oracle** executing the same operations. Even if `list.insert(0, ...)` is slow, it is ideal in small tests to verify logical state after every step.
 
 ```python
 def assert_deque_matches(d, expected):
@@ -852,62 +852,62 @@ for deque_type in (CircularDeque, BlockDeque):
     assert_deque_matches(d, [])
 ```
 
-Đoạn kiểm thử này giả định cả hai lớp ở các phần trước **đã được định nghĩa trong cùng chương trình**. Nó chỉ là kiểm tra minh họa; mã sản xuất nên có thêm kiểm thử ngẫu nhiên có hạt giống tái lập, tình huống lỗi cấp phát, stress test và chính sách sửa trong lúc duyệt nếu có hỗ trợ.
+This test assumes both classes from earlier sections **are defined in the same program**. It is an illustrative test; production code should add reproducible seeded randomized tests, allocation-failure scenarios, stress tests, and concurrent-modification policies if supported.
 
-### 13.3. Các lỗi cần phát hiện bằng bất biến
+### 13.3. Bugs Caught by Invariant Checks
 
-Đối với **CircularDeque**, sau mỗi thao tác phải có:
+For **`CircularDeque`**, after every operation:
 
 \[
 0 \le size \le capacity,\qquad 0\le head < capacity.
 \]
 
-Với mỗi `i` hợp lệ, `buffer[(head+i) mod capacity]` bằng đúng phần tử logic thứ `i`.
+For every valid `i`, `buffer[(head+i) mod capacity]` matches the `i`-th logical element.
 
-Đối với **BlockDeque**, đi từ khối đầu qua `next` phải đến khối cuối, không lặp khối; các liên kết `prev/next` đối xứng, và tổng `hi-lo` trên các khối bằng `size`. Không được còn khối rỗng ở giữa khi `size > 0`.
+For **`BlockDeque`**, walking from `first_block` via `next` must reach `last_block` without cycles; `prev/next` links are symmetric, and the sum of `hi-lo` across blocks equals `size`. No empty interior blocks may exist when `size > 0`.
 
-Hàm kiểm tra toàn bộ các bất biến có thể tốn `O(n)` hoặc `O(K)` theo số khối, nên thích hợp chạy trong chế độ debug/kiểm thử, không nhất thiết sau từng thao tác trên đường thực thi tối ưu.
+Full invariant verification can take `O(n)` or `O(K)` in block count, making it suitable for debug/test suites rather than every hot-path operation.
 
-## 14. Quy trình chọn biểu diễn cho bài toán
+## 14. Process for Selecting a Representation
 
-1. **Chốt yêu cầu thao tác:** chỉ FIFO, chỉ LIFO, cả hai đầu, hay thực sự cần truy cập theo chỉ số hoặc ưu tiên?
-2. **Xem dung lượng và mức dao động:** `n` gần như cố định hay tăng/giảm mạnh? Có giới hạn cứng hay cho phép mở rộng?
-3. **Đánh giá bộ nhớ đỉnh:** resize mảng vòng có thể cần đồng thời hai buffer; deque khối cần thêm metadata và cấp phát nhiều khối.
-4. **Đánh giá tính cục bộ:** quét nhiều phần tử liên tiếp thường hưởng lợi từ buffer liên tục; deque khối giữ locality trong từng khối.
-5. **Xác định độ phức tạp được chấp nhận:** các thao tác hai đầu thường `O(1)` hoặc amortized `O(1)`, nhưng truy cập giữa và thao tác resize có chi phí khác.
-6. **Kiểm soát bất biến:** mảng vòng cần modulo và phân biệt đầy/rỗng; deque khối cần liên kết hai chiều và vùng hợp lệ của từng khối.
-7. **Ưu tiên thư viện chuẩn nếu phù hợp:** trong Python dùng `collections.deque`; chỉ tự cài khi cần học thuật hoặc có yêu cầu đặc biệt đã được đo.
+1. **Lock down required operations:** FIFO only, LIFO only, both ends, or genuine random indexing / priority?
+2. **Inspect capacity and fluctuation:** is `n` nearly fixed or wildly varying? Hard limit or dynamically growing?
+3. **Evaluate peak memory:** circular array resizing may require two buffers temporarily; block deques add metadata and per-block allocations.
+4. **Evaluate locality:** sequential scans benefit from contiguous buffers; block deques retain locality within each block.
+5. **Determine acceptable complexity:** end operations are typically `O(1)` or amortized `O(1)`, while middle access and resizing behave differently.
+6. **Control invariants:** circular arrays require modulo and full/empty checks; block deques require bidirectional links and per-block active ranges.
+7. **Prefer the standard library when suitable:** in Python use `collections.deque`; build your own only for study or measured specialized needs.
 
-**Kết luận lựa chọn:** dùng **mảng vòng** khi muốn thiết kế gọn, dữ liệu có tính cục bộ cao, truy cập vị trí logic thuận tiện và chấp nhận resize; dùng **các khối liên kết** khi cần mở rộng hai đầu mà không di chuyển toàn bộ phần tử, chấp nhận chi phí khối và quản lý liên kết; dùng **cấu trúc khác** nếu bài toán yêu cầu ưu tiên, tra cứu khóa hoặc thay đổi phần tử ở giữa thường xuyên.
+**Selection takeaway:** use a **circular array** for compact design, strong cache locality, easy logical indexing, and acceptable resizing; use **linked blocks** when growing at both ends without relocating existing elements and accepting block management overhead; use **another structure** if priority ordering, keyed lookup, or frequent middle mutations are central.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài 1 — Ánh xạ chỉ số.** Một mảng vòng có `capacity = 7`, `head = 5`, `size = 4` và các phần tử logic `[A, B, C, D]`. Xác định chỉ số vật lý của từng phần tử, ô sẽ ghi khi `append(E)` và `head` sau `appendleft(X)` (giả sử vẫn còn chỗ theo từng thao tác độc lập).
+**Exercise 1 — Index Mapping.** A circular array has `capacity = 7`, `head = 5`, `size = 4`, logical elements `[A, B, C, D]`. Find each element's physical index, the write slot for `append(E)`, and `head` after `appendleft(X)` (each evaluated independently from the initial state).
 
-**Bài 2 — Phân biệt đầy và rỗng.** Vì sao chỉ so sánh `head == tail_slot` là không đủ khi cả hai chỉ số được tính modulo `capacity`? Nêu hai cách khác nhau để phân biệt hai trạng thái.
+**Exercise 2 — Distinguishing Full and Empty.** Why is comparing `head == tail_slot` insufficient when both are computed modulo `capacity`? Name two ways to distinguish the two states.
 
-**Bài 3 — Resize giữ đúng thứ tự.** Buffer có `capacity = 4` và nội dung vật lý `[C, D, A, B]`, với `head = 2`, `size = 4`. Vẽ buffer mới có capacity 8 sau khi chuẩn hóa; giải thích vì sao chép thẳng `buffer[0:4]` là sai.
+**Exercise 3 — Order-Preserving Resize.** A buffer has `capacity = 4` and physical contents `[C, D, A, B]`, with `head = 2`, `size = 4`. Sketch the normalized capacity-8 buffer; explain why copying `buffer[0:4]` verbatim is wrong.
 
-**Bài 4 — Theo dấu khối.** Trong deque khối `B = 4`, khối đầu có `lo = 0` và khối cuối có `hi = 4`. Khi lần lượt `appendleft(X)` và `append(Y)`, cấu trúc phải tạo những khối nào? Các chỉ số `lo/hi` ban đầu của khối mới là gì?
+**Exercise 4 — Tracking Blocks.** In a block deque with `B = 4`, the front block has `lo = 0` and the rear block has `hi = 4`. On `appendleft(X)` followed by `append(Y)`, which blocks are allocated? What are their initial `lo/hi` indices?
 
-**Bài 5 — Bất biến rỗng.** Với mô hình `BlockDeque` trong bài, cần làm gì khi `pop()` xóa phần tử cuối cùng? Vì sao không thể chỉ giảm `size` mà bỏ qua các tham chiếu khối?
+**Exercise 5 — Empty Invariant.** In `BlockDeque`, what must happen when `pop()` removes the final element? Why isn't decrementing `size` alone sufficient?
 
-**Bài 6 — Phân tích độ phức tạp.** So sánh `list.pop(0)`, `CircularDeque.popleft()` và `BlockDeque.popleft()` về thời gian, cấp phát và tính cục bộ bộ nhớ. Nêu rõ giả định `B` là hằng số.
+**Exercise 6 — Complexity Analysis.** Compare `list.pop(0)`, `CircularDeque.popleft()`, and `BlockDeque.popleft()` in time, allocations, and memory locality. State the assumption that `B` is constant.
 
-**Bài 7 — Sliding window.** Với `values = [2, 1, 5, 3, 4, 6]` và `k = 3`, viết các giá trị lớn nhất của từng cửa sổ và giải thích vì sao mỗi chỉ số chỉ bị thêm và xóa khỏi deque tối đa một lần.
+**Exercise 7 — Sliding Window.** Given `values = [2, 1, 5, 3, 4, 6]` and `k = 3`, write the window maxima and explain why each index is added and removed at most once.
 
-**Bài 8 — Chọn cấu trúc.** Một hệ thống cần xử lý tác vụ FIFO, một hệ thống cần tự động chọn tác vụ có độ ưu tiên cao nhất, và một hệ thống có tác vụ khẩn được đưa trực tiếp vào đầu. Chọn queue, heap/priority queue hoặc deque cho từng trường hợp và nêu bất biến thứ tự cần giữ.
+**Exercise 8 — Choosing a Structure.** System 1 processes jobs FIFO, System 2 automatically picks the highest-priority job, and System 3 pushes urgent jobs straight to the front. Match queue, heap/priority queue, or deque to each and state its ordering invariant.
 
-**Bài 9 — Đánh đổi bộ nhớ.** Với `n = 100.000` phần tử, mảng vòng có `capacity = 131.072` ô, mỗi ô 8 byte. Hãy tính byte của vùng chứa và số ô dự phòng. Với deque khối `B = 64`, hãy liệt kê các thành phần bộ nhớ cần tính trước khi kết luận phương án nào ít RAM hơn.
+**Exercise 9 — Memory Trade-Offs.** With `n = 100,000` elements, a circular array has `capacity = 131,072` slots at 8 bytes per slot. Compute container bytes and spare slots. For a block deque with `B = 64`, list the memory components needed before concluding which uses less RAM.
 
-### Gợi ý đáp án chọn lọc
+### Selected Answer Hints
 
-- **Bài 1:** `A, B, C, D` lần lượt ở ô `5, 6, 0, 1`. `append(E)` vào ô `2`; `appendleft(X)` trên trạng thái ban đầu làm `head = 4`. Đây là **hai thao tác độc lập từ trạng thái đầu**, không phải cùng một chuỗi.
-- **Bài 2:** dùng `size` trong `[0, capacity]`, hoặc cố ý để trống một ô và xác định đầy khi vị trí kế tiếp của đuôi trùng đầu.
-- **Bài 3:** mảng mới có `[A, B, C, D, ·, ·, ·, ·]`, `head = 0`, `size = 4`.
-- **Bài 7:** kết quả `[5, 5, 5, 6]`; chỉ số bị loại vì hết hạn hoặc vì có giá trị mới tốt hơn nên không quay lại deque.
-- **Bài 9:** `131.072 × 8 = 1.048.576` byte vùng chứa, `31.072` ô dự phòng; với các khối phải tính số khối, ô trống từng khối, con trỏ `prev/next`, `lo/hi`, header và cấp phát.
+- **Exercise 1:** `A, B, C, D` sit at slots `5, 6, 0, 1`. `append(E)` writes slot `2`; `appendleft(X)` from the initial state sets `head = 4`. These are **two independent operations from the initial state**, not sequential steps.
+- **Exercise 2:** store `size` in `[0, capacity]`, or reserve one empty slot and define full when the tail's next position meets head.
+- **Exercise 3:** new array holds `[A, B, C, D, ·, ·, ·, ·]`, `head = 0`, `size = 4`.
+- **Exercise 7:** output `[5, 5, 5, 6]`; indices leave when expired or dominated by a better newer value and never re-enter.
+- **Exercise 9:** `131,072 × 8 = 1,048,576` container bytes, `31,072` spare slots; for linked blocks, include block count, empty slots per end block, `prev/next` pointers, `lo/hi`, object headers, and allocator overhead.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Deque** hỗ trợ thêm và lấy ở **cả hai đầu**. **Mảng vòng** giữ `head`, `size`, `capacity` và ánh xạ phần tử logic `i` tới `(head+i) mod capacity`, nhờ đó thao tác hai đầu không cần dời dãy; khi đầy, resize có thể sao chép `O(n)` phần tử nhưng việc thêm vẫn `O(1)` amortized với chính sách tăng hợp lý. **Deque bằng các khối liên kết** lưu nhiều phần tử trong mỗi khối, nối khối ở hai đầu để tránh sao chép toàn dãy khi mở rộng; đổi lại phải quản lý liên kết, vùng ô hợp lệ và overhead cấp phát. Chọn theo **bất biến, mẫu thao tác, bộ nhớ đỉnh, khả năng truy cập và độ phức tạp triển khai**, không chỉ nhìn tên cấu trúc.
+A **deque** supports inserting and removing at **both ends**. A **circular array** tracks `head`, `size`, and `capacity`, mapping logical index `i` to `(head+i) mod capacity` so end operations require no bulk shifting; when full, resizing copies `O(n)` elements yet insertions remain amortized `O(1)` under a sound growth policy. A **linked-block deque** stores multiple elements per block and links blocks at either end to avoid full-sequence copies on growth, trading off link management and allocation overhead. Select based on **invariants, operation patterns, peak memory, indexing needs, and implementation complexity**, not merely the structure's name.

@@ -1,39 +1,39 @@
-# Đánh giá thiết kế bằng một thay đổi cụ thể
+# Evaluating a Design Through a Concrete Change
 
-Một cấu trúc có thể trông gọn, nhiều interface và tuân theo các quy tắc đặt tên, nhưng điều đó chưa chứng minh nó dễ thay đổi. Cách kiểm tra thực tế hơn là đặt ra **một yêu cầu thay đổi rõ ràng**, lần theo các nơi bị tác động rồi xem thiết kế giúp hay cản trở việc thực hiện yêu cầu.
+A structure can look tidy, feature many interfaces, and follow naming conventions, yet that alone does not prove it is easy to change. A more practical test is posing **a concrete change request**, tracing affected places, and seeing whether the design helps or hinders implementing that request.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chất lượng mã liên quan đến việc mã có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Với chủ đề **Cấu trúc và phụ thuộc**, câu hỏi quan trọng là: **“Khi một yêu cầu cụ thể xuất hiện, chúng ta phải sửa những trách nhiệm nào, vì sao và có thể kiểm chứng thay đổi an toàn không?”**
+In the **CODE_QUALITY_FUNDAMENTALS** module, code quality relates to whether code is **reliable, understandable, and easy to change**. Under the topic **Structure and Dependencies**, the key question is: **"When a concrete requirement arrives, which responsibilities must we edit, why, and can we verify the change safely?"**
 
-Bài học sử dụng một tình huống xuyên suốt trong ứng dụng bán hàng: **thêm kênh SMS vào hệ thống thông báo xác nhận đơn**, vốn mới hỗ trợ email. Từ đó, chúng ta đánh giá mức độ kết dính, ghép nối, hướng phụ thuộc, khả năng định vị hành vi, phạm vi thay đổi và chi phí kiểm thử.
+This lesson uses a running scenario in a retail application: **adding an SMS channel to an order confirmation notification system** that previously supported only email. From there, we evaluate cohesion, coupling, dependency direction, behavior discoverability, change scope, and testing cost.
 
-## 1. Bắt đầu từ yêu cầu có tiêu chí kiểm chứng
+## 1. Starting from a Requirement with Verifiable Criteria
 
-Giả sử hệ thống hiện tại xác nhận đơn hàng và gửi email cho khách. Sản phẩm đưa ra yêu cầu mới:
+Suppose the system currently confirms orders and sends email to customers. Product introduces a new requirement:
 
-> Sau khi đơn được xác nhận thành công, gửi thông báo bằng **email hoặc SMS** theo lựa chọn của khách hàng. Nếu dịch vụ gửi thông báo gặp sự cố, đơn đã xác nhận không bị tự ý chuyển về trạng thái trước đó. Sự cố gửi phải được ghi nhận để có thể xử lý lại an toàn.
+> After an order is successfully confirmed, send a notification via **email or SMS** according to the customer's preference. If the notification service fails, the confirmed order must not silently revert to a prior state. Delivery failures must be recorded so they can be retried safely.
 
-Yêu cầu này có ít nhất bốn phần khác nhau:
+This requirement contains at least four distinct parts:
 
-| Phần của yêu cầu | Điều cần xác định | Ai nên chịu trách nhiệm chính? |
+| Part of Requirement | What Must Be Specified | Who Should Bear Primary Responsibility? |
 | --- | --- | --- |
-| **Xác nhận đơn** | Khi nào đơn đủ điều kiện chuyển sang CONFIRMED? | Nghiệp vụ đơn hàng. |
-| **Chọn kênh** | Khách đã chọn email hay SMS? Mặc định khi chưa có lựa chọn là gì? | Chính sách và dữ liệu tùy chọn thông báo. |
-| **Gửi thông báo** | Làm sao gửi nội dung qua từng nhà cung cấp? | Adapter cho email/SMS. |
-| **Xử lý lỗi** | Nếu gửi thất bại, trạng thái đơn và cơ chế thử lại ra sao? | Luồng điều phối, lưu sự kiện và worker gửi. |
+| **Order confirmation** | When is an order eligible to move to CONFIRMED? | Order domain / business logic. |
+| **Channel selection** | Did the customer choose email or SMS? What is the default when unset? | Notification preference policy and data. |
+| **Sending notification** | How is payload sent through each provider? | Adapters for email/SMS. |
+| **Error handling** | If sending fails, what happens to order state and retry mechanics? | Orchestration flow, event persistence, and delivery worker. |
 
-Để đánh giá thiết kế công bằng, trước hết phải xác định các **bất biến**:
+To evaluate the design fairly, first establish the **invariants**:
 
-- Đơn chỉ được xác nhận khi quy tắc xác nhận và cập nhật dữ liệu thành công.
-- Thông báo được gửi tới đúng người nhận và đúng kênh đã được phép sử dụng.
-- Lỗi nhà cung cấp SMS không được biến thành lỗi “đơn hàng không hợp lệ”.
-- Một yêu cầu gửi lại không được tạo tác dụng phụ lặp ngoài chính sách đã chấp nhận.
-- Đường xử lý phải đủ quan sát được để tìm nguyên nhân khi có sự cố.
+- An order is confirmed only when confirmation rules and data persistence succeed.
+- Notifications are sent to the right recipient via an authorized channel.
+- SMS provider errors must not turn into "invalid order" errors.
+- A retry request must not cause duplicate side effects beyond accepted policy.
+- Processing paths must be observable enough to diagnose root causes during incidents.
 
-Nếu chưa có hợp đồng rõ ràng cho các tình huống này, việc thêm interface chưa giúp bảo đảm hệ thống tốt hơn. **Chất lượng thiết kế chỉ có ý nghĩa khi đối chiếu với hành vi mong muốn.**
+Without clear contracts for these situations, adding interfaces does not automatically make the system better. **Design quality is meaningful only when measured against desired behavior.**
 
-## 2. Thiết kế ban đầu: kết nối trực tiếp với email
+## 2. Initial Design: Direct Coupling to Email
 
-Một phiên bản tối giản của ứng dụng có thể viết:
+A minimal initial version might look like:
 
 ~~~java
 final class OrderService {
@@ -52,9 +52,9 @@ final class OrderService {
 }
 ~~~
 
-Trong ví dụ này, **OrderRepository** và **EmailClient** là các kiểu được giả định đã tồn tại; mã chỉ minh họa cấu trúc phụ thuộc.
+In this example, **OrderRepository** and **EmailClient** are assumed to exist; the code only illustrates dependency structure.
 
-Sơ đồ phụ thuộc trực tiếp:
+Direct dependency diagram:
 
 ~~~mermaid
 flowchart LR
@@ -64,70 +64,70 @@ flowchart LR
     E --> P["Email provider"]
 ~~~
 
-Thiết kế này đủ đơn giản để hiểu khi yêu cầu chỉ có một kênh email. Nhưng khi thêm SMS, các quyết định bắt đầu chồng lên nhau trong OrderService:
+This design is simple enough to understand when only one email channel exists. Yet once SMS is added, decisions begin piling up inside OrderService:
 
-- Làm sao xác định kênh mà khách chọn?
-- Với SMS phải lấy số điện thoại đã xác thực ở đâu?
-- Service có cần biết API và lỗi riêng của nhà cung cấp SMS không?
-- Nếu email thành công nhưng cập nhật đơn thất bại, hoặc ngược lại, hệ thống xử lý ra sao?
-- Ai chịu trách nhiệm retry và ngăn gửi trùng?
+- How do we determine which channel the customer selected?
+- For SMS, where do we fetch the verified phone number?
+- Does the service need to know the SMS provider's API and specific errors?
+- If email succeeds while order update fails—or vice versa—how does the system recover?
+- Who owns retries and duplicate-send prevention?
 
-Nếu thêm tất cả bằng những nhánh **if** ngay trong OrderService, một ca sử dụng đơn hàng dễ trở thành nơi chứa cả **quy tắc xác nhận** và **chi tiết gửi thông báo**.
+Adding all of this through **if** branches straight inside OrderService easily turns an order use case into a container for both **confirmation rules** and **notification delivery details**.
 
-Lưu ý: đoạn code ban đầu cũng chưa đảm bảo an toàn khi một thao tác thành công và thao tác kia thất bại. Đây là **vấn đề thiết kế đã tồn tại**, và yêu cầu mới làm nó lộ rõ hơn.
+Note: the initial code also lacked safety when one operation succeeded and the other failed. That was a **pre-existing design gap**, and the new requirement exposes it.
 
-## 3. Đánh giá thiết kế qua bản đồ tác động thay đổi
+## 3. Evaluating Design Through a Change Impact Map
 
-Trước khi sửa, hãy lập **change impact map**: những phần có lý do hợp lệ để thay đổi và những phần đáng lẽ không cần biết về kênh SMS.
+Before editing, draw a **change impact map**: parts with a legitimate reason to change versus parts that ought not to know about SMS at all.
 
-| Thành phần | Có khả năng cần đổi? | Lý do |
+| Component | Likely Needs Editing? | Reason |
 | --- | :---: | --- |
-| Dữ liệu lựa chọn kênh của khách | Có | Cần biểu diễn giá trị EMAIL/SMS và xử lý dữ liệu hiện có. |
-| Giao diện/API thay đổi lựa chọn kênh | Có, nếu chưa hỗ trợ | Người dùng cần cách chọn và xác nhận thông tin liên hệ. |
-| Nội dung thông báo | Có thể | SMS có giới hạn độ dài và định dạng khác email. |
-| Adapter kết nối nhà cung cấp SMS | Có | Đây là năng lực mới. |
-| Cấu hình kênh, phụ thuộc và giám sát | Có | Cần cấu hình nhà cung cấp, ghi nhận lỗi và vận hành. |
-| Quy tắc xác nhận đơn hàng | Thông thường không | Điều kiện CONFIRMED không thay đổi chỉ vì thêm cách thông báo. |
-| Cách lưu dữ liệu đơn hàng cốt lõi | Thông thường không | Không có yêu cầu mới về trạng thái hoặc cấu trúc đơn. |
-| Quy tắc tính giá, thuế, tồn kho | Không theo yêu cầu này | Chúng không quyết định kênh gửi xác nhận. |
+| Customer channel preference data | Yes | Must represent EMAIL/SMS values and handle existing records. |
+| UI/API to update channel preference | Yes, if unsupported | Users need a way to pick and confirm contact info. |
+| Notification message content | Possibly | SMS has length limits and formatting distinct from email. |
+| SMS provider integration adapter | Yes | This is the new capability. |
+| Channel config, dependencies, and monitoring | Yes | Need provider settings, failure tracking, and operations. |
+| Order confirmation rules | Usually no | CONFIRMED eligibility does not change just because a notification channel was added. |
+| Core order data persistence | Usually no | No new requirements on order states or structure. |
+| Pricing, tax, and inventory rules | No under this requirement | They do not decide confirmation delivery channels. |
 
-Bảng là **phân tích giả định của tình huống học tập**, không phải kết quả đo từ một repository cụ thể. Thiết kế thực tế có thể khiến các phần khác cần sửa vì ràng buộc dữ liệu hoặc tích hợp đang tồn tại.
+This table is a **hypothetical analysis of a learning scenario**, not measurements from a specific repository. In a real system, other parts might still need edits because of existing data constraints or coupling.
 
-Nếu một thay đổi thêm SMS buộc phải sửa **PriceCalculator**, **StockService** và nhiều quy tắc đơn hàng không liên quan, đó là tín hiệu cần xem lại cách phụ thuộc đã lan rộng. Ngược lại, thay đổi dữ liệu khách hàng và cấu hình gửi là phạm vi có thể hợp lý.
+If adding SMS forces edits to **PriceCalculator**, **StockService**, and unrelated order rules, that signals dependencies have spread too far. Conversely, updating customer preferences and delivery config is a reasonable scope.
 
-### Đường lan truyền thay đổi
+### Change Propagation Path
 
-Một cách đặt câu hỏi hữu ích:
+A helpful sequence of questions:
 
-1. **Điểm bắt đầu:** yêu cầu có tính chất mới ở đâu?
-2. **Nơi sở hữu quyết định:** ai quyết định kênh, nội dung và điều kiện gửi?
-3. **Nơi chịu tác động kỹ thuật:** cần cập nhật hợp đồng hoặc adapter nào?
-4. **Người tiêu thụ hợp đồng:** caller nào phải đổi chữ ký hoặc dữ liệu?
-5. **Điểm kết thúc:** thay đổi lan tới đâu thì dừng?
+1. **Origin:** where does the requirement introduce new behavior?
+2. **Decision owner:** who decides channel, content, and sending conditions?
+3. **Technical impact site:** which contracts or adapters need updating?
+4. **Contract consumers:** which callers must update signatures or data?
+5. **Stopping point:** where does change propagation halt?
 
-Thiết kế tốt tạo ra một **ranh giới dừng hợp lý**. Thay đổi nhà cung cấp SMS có thể cần sửa adapter SMS, nhưng không cần sửa quy tắc xác nhận đơn nếu hợp đồng gửi thông báo vẫn giữ nguyên.
+Good design creates a **sensible stopping boundary**. Changing the SMS provider may edit the SMS adapter, yet should not edit order confirmation rules while the notification contract holds.
 
-## 4. Tại sao phạm vi thay đổi phản ánh chất lượng thiết kế?
+## 4. Why Change Scope Reflects Design Quality
 
-Một số khía cạnh cần đánh giá:
+Key dimensions to evaluate:
 
-| Thuộc tính | Khi thiết kế hỗ trợ thay đổi tốt | Dấu hiệu cần xem lại |
+| Property | When Design Supports Change Well | Signs to Re-examine |
 | --- | --- | --- |
-| **Cohesion – tính kết dính** | Mỗi thành phần tập trung vào một nhóm trách nhiệm có liên quan. | OrderService vừa quyết định trạng thái đơn, vừa điều khiển SMS API và định dạng email. |
-| **Coupling – mức ghép nối** | Một thành phần biết vừa đủ về hợp đồng mà nó sử dụng. | Nghiệp vụ nhập trực tiếp kiểu dữ liệu từ SDK của nhà cung cấp SMS. |
-| **Hướng phụ thuộc** | Quy tắc ổn định phụ thuộc vào hợp đồng phù hợp, chi tiết kỹ thuật phụ thuộc vào hoặc triển khai hợp đồng đó. | Thay đổi thư viện gửi SMS buộc thay đổi ca sử dụng xác nhận đơn. |
-| **Change amplification** | Một yêu cầu mới dẫn đến số nơi sửa có lý do rõ ràng. | Phải chỉnh nhiều wrapper chỉ để truyền thêm một tham số. |
-| **Khả năng khám phá hành vi** | Dễ tìm nơi chọn kênh, nơi gửi và nơi xử lý lỗi. | Quyết định nằm rải rác qua controller, entity, helper và interceptor. |
-| **Khả năng kiểm thử** | Có thể kiểm tra quy tắc độc lập với lỗi mạng và nhà cung cấp. | Mọi test nghiệp vụ đều phải gọi dịch vụ email/SMS thật. |
-| **Khả năng quan sát** | Thất bại có mã lỗi, ngữ cảnh và nơi chịu trách nhiệm rõ. | Lỗi gửi bị nuốt hoặc bị báo nhầm thành lỗi xác nhận đơn. |
+| **Cohesion** | Each component focuses on one group of related responsibilities. | OrderService both decides order state, drives SMS APIs, and formats emails. |
+| **Coupling** | A component knows just enough of the contracts it consumes. | Business logic directly imports data types from the SMS vendor SDK. |
+| **Dependency direction** | Stable rules depend on fitting contracts; technical details depend on or implement them. | Swapping the SMS library forces editing the order-confirmation use case. |
+| **Change amplification** | A new requirement hits a clear, justifiable set of places. | Multiple wrapper layers must be edited just to thread one parameter. |
+| **Behavior discoverability** | Easy to find where channels are picked, messages sent, and errors handled. | Decisions scatter across controllers, entities, helpers, and interceptors. |
+| **Testability** | Rules can be verified independently of network and providers. | Every business test must call live email/SMS services. |
+| **Observability** | Failures carry clear error codes, context, and owners. | Delivery errors are swallowed or misreported as order confirmation errors. |
 
-**Đánh giá dựa trên lý do của thay đổi**, chứ không đơn giản đếm file: một thay đổi hợp lý có thể cần cập nhật nhiều lớp đúng trách nhiệm (API, dữ liệu, adapter, kiểm thử). Ít file hơn không luôn đồng nghĩa tốt hơn nếu bạn phải trộn nhiều mối quan tâm vào một class.
+**Judge by the reasons for change**, rather than simply counting files: a sensible change may rightly touch multiple focused classes (API, data, adapter, tests). Fewer files is not always better if it forces mixing unrelated concerns into one class.
 
-## 5. Hai hướng giải quyết và đánh đổi
+## 5. Two Approaches and Their Trade-offs
 
-### Phương án A — Giữ logic trong một service
+### Approach A — Keep Logic in One Service
 
-Nếu sản phẩm rất nhỏ, chỉ có email và SMS, nhà cung cấp ổn định và không có yêu cầu mở rộng khác, một cách viết tường minh có thể đủ:
+If the product is very small, supports only email and SMS, uses stable providers, and has no further expansion needs, an explicit branch may suffice:
 
 ~~~java
 void sendConfirmation(Channel channel, String destination, String message) {
@@ -141,13 +141,13 @@ void sendConfirmation(Channel channel, String destination, String message) {
 }
 ~~~
 
-Ưu điểm là ít thành phần và dễ lần theo với hai lựa chọn. Đổi lại, service phụ thuộc trực tiếp vào cả hai client, biết chi tiết gửi và có thể phải sửa mỗi lần thêm kênh. Cũng cần xác định cách xử lý ngoại lệ của từng nhà cung cấp.
+Pros: fewer components and easy to trace for two choices. Cons: the service depends directly on both clients, knows delivery details, and likely changes whenever a channel is added. Exception handling for each provider must also be defined.
 
-Phương án này **không tự động sai**. Nó có thể là lựa chọn hợp lý nếu độ phức tạp nhỏ, các phụ thuộc được cách ly đủ tốt và phần xử lý không kéo theo nhiều trách nhiệm khác.
+This approach is **not automatically wrong**. It can be sensible when complexity is low, dependencies are adequately isolated, and handling does not pull in unrelated responsibilities.
 
-### Phương án B — Tách hợp đồng gửi và adapter theo kênh
+### Approach B — Separate Sending Contract and Per-Channel Adapters
 
-Khi các nhà cung cấp có SDK, cách xác thực, lỗi và chu kỳ thay đổi khác nhau, một hợp đồng gửi ổn định có ích:
+When providers differ in SDKs, authentication, error semantics, and change cadence, a stable sending contract helps:
 
 ~~~mermaid
 flowchart LR
@@ -160,26 +160,26 @@ flowchart LR
     B --> S["SMS provider"]
 ~~~
 
-Trong thiết kế này, ca sử dụng xác nhận chỉ tạo ra yêu cầu thông báo; worker đảm nhiệm việc phát đi; router chọn adapter; adapter xử lý chi tiết nhà cung cấp. Các ranh giới cần có **hợp đồng và trách nhiệm rõ**. Không cần tạo thêm tầng manager, facade hoặc handler nếu chúng chỉ chuyển nguyên lời gọi.
+In this design, the confirmation use case only records a notification request; a worker dispatches it; the router picks an adapter; each adapter handles vendor specifics. Boundaries need **clear contracts and responsibilities**. Avoid extra manager, facade, or handler layers if they merely forward calls verbatim.
 
-Việc dùng **outbox** ở đây nhằm minh họa nhu cầu giữ sự kiện gửi khi hệ thống gặp lỗi sau khi xác nhận đơn. Để bảo đảm an toàn thực tế, ghi trạng thái đơn và bản ghi outbox phải nằm trong **một giao dịch lưu trữ phù hợp**, worker cần cơ chế claim/retry, và nhà cung cấp có thể không hỗ trợ giao hàng đúng một lần. Đây là các quyết định đáng kể, cần cân nhắc theo độ tin cậy yêu cầu.
+Using an **outbox** here illustrates the need to preserve delivery intent if the system fails after confirming an order. For real safety, saving order state and the outbox record must occur inside **one suitable storage transaction**, the worker needs claim/retry mechanics, and providers may not support exactly-once delivery. These are substantive decisions to weigh against required reliability.
 
-### So sánh theo tình huống
+### Situational Comparison
 
-| Tiêu chí | A: Nhánh trực tiếp | B: Hợp đồng + adapter |
+| Criterion | A: Direct Branching | B: Contract + Adapters |
 | --- | --- | --- |
-| **Số thành phần ban đầu** | Ít. | Nhiều hơn. |
-| **Thêm kênh thứ ba** | Thường sửa nhánh điều phối và thêm client. | Thêm adapter và đăng ký kênh; router có thể giữ nguyên. |
-| **Thay SDK của SMS** | Có thể chạm service nếu SDK nằm trong đó. | Chủ yếu nằm ở adapter SMS. |
-| **Kiểm thử lựa chọn kênh** | Có thể mock cả hai client trong service. | Kiểm tra định tuyến bằng sender giả; kiểm tra adapter riêng. |
-| **Tác dụng phụ và lỗi nhà cung cấp** | Dễ bị trộn với xử lý đơn nếu đặt cùng service. | Có vị trí rõ để xử lý và giám sát gửi thông báo. |
-| **Rủi ro trừu tượng hóa quá mức** | Thấp hơn ban đầu. | Có nếu hợp đồng chung bị ép che các khác biệt quan trọng. |
+| **Initial component count** | Few. | More. |
+| **Adding a third channel** | Typically edits orchestrator branch and adds client. | Adds adapter and registers channel; router can remain unchanged. |
+| **Swapping SMS SDK** | May touch service if SDK lives there. | Mostly isolated to SMS adapter. |
+| **Testing channel selection** | Can mock both clients in service. | Tests routing with tiny fake senders; tests adapters separately. |
+| **Side effects and vendor errors** | Easily mixed with order handling if kept in same service. | Clear place to handle and monitor delivery. |
+| **Over-abstraction risk** | Lower initially. | Present if shared contract tries to hide critical differences. |
 
-**Không chọn phương án B chỉ vì có nhiều interface.** Chọn khi yêu cầu thực sự cần ranh giới thay đổi, kiểm thử độc lập và khả năng phục hồi; chọn A khi nó vẫn bảo đảm hành vi với chi phí hiểu phù hợp.
+**Never choose Approach B just for more interfaces.** Choose it when requirements genuinely demand change isolation, independent testing, and resilience; choose A when it preserves behavior at lower cognitive cost.
 
-## 6. Ví dụ Java 17: một hợp đồng định tuyến thông báo
+## 6. Java 17 Example: A Notification Routing Contract
 
-Sau đây là **ví dụ tự chứa** thể hiện cách tách quy tắc định tuyến khỏi SDK email/SMS. Hai adapter thật triển khai cùng interface Sender nhưng có thể xử lý endpoint, xác thực và lỗi của riêng mình.
+Below is a **self-contained example** showing how routing rules are separated from email/SMS SDKs. Real adapters implement the same Sender interface while handling their own endpoints, auth, and errors.
 
 ~~~java
 import java.util.Map;
@@ -209,7 +209,7 @@ public final class ConfirmationRouter {
     private final Map<Channel, Sender> senders;
 
     public ConfirmationRouter(Map<Channel, Sender> senders) {
-        // Bản sao bất biến để cấu hình không bị đổi ngầm từ bên ngoài.
+        // Immutable copy so configuration cannot be mutated silently outside.
         this.senders = Map.copyOf(Objects.requireNonNull(senders));
     }
 
@@ -227,16 +227,16 @@ public final class ConfirmationRouter {
 }
 ~~~
 
-Việc lắp ghép diễn ra ở **composition root** (nơi cấu hình phụ thuộc):
+Wiring occurs in the **composition root** (dependency configuration point):
 
 ~~~java
 ConfirmationRouter.Sender emailSender = message -> {
-    // Adapter email thật sẽ gọi email provider.
+    // Real email adapter calls the email provider.
     System.out.println("EMAIL: " + message.destination());
 };
 
 ConfirmationRouter.Sender smsSender = message -> {
-    // Adapter SMS thật sẽ gọi SMS provider.
+    // Real SMS adapter calls the SMS provider.
     System.out.println("SMS: " + message.destination());
 };
 
@@ -250,23 +250,23 @@ router.send(
                 "order-42", "+84900000000", "Order 42 confirmed"));
 ~~~
 
-Trong đoạn lắp ghép, **System.out.println** chỉ là minh họa thay cho tích hợp bên ngoài. Không dùng nó như cơ chế gửi thật. Router không cần biết email sử dụng SMTP, HTTP hay SDK nào; nó chỉ biết **hợp đồng Sender**.
+In the wiring snippet, **System.out.println** merely stands in for external integration. Never use it as a real delivery mechanism. The router needs no knowledge of whether email uses SMTP, HTTP, or an SDK; it knows only the **Sender contract**.
 
-Đánh giá một thay đổi tiếp theo: nếu thêm **PUSH**, chúng ta cần bổ sung cách biểu diễn kênh, adapter PUSH và đăng ký trong cấu hình. Bản thân thuật toán tra cứu Sender trong router không cần viết thêm nhánh if. Tuy nhiên, API sở thích người dùng và mô hình lưu dữ liệu có thể phải cập nhật tùy hợp đồng: **thay đổi được cô lập, không biến mất**.
+Evaluate the next change: if adding **PUSH**, we must add the channel representation, PUSH adapter, and configuration registration. The router's Sender lookup logic itself needs no new `if` branches. However, user preference APIs and storage models may still need updating depending on contracts: **change is localized, not eliminated**.
 
-### Điều không nên giấu trong interface chung
+### What Not to Hide Inside a Shared Interface
 
-Email và SMS có yêu cầu khác nhau:
+Email and SMS have differing requirements:
 
-- Email có địa chỉ email, subject, HTML và khả năng đính kèm.
-- SMS có số điện thoại, giới hạn độ dài và nhiều ràng buộc riêng từ nhà cung cấp.
-- Thời điểm gửi, sự đồng ý nhận thông báo và chính sách retry có thể khác nhau.
+- Email has email addresses, subjects, HTML, and attachments.
+- SMS has phone numbers, length limits, and carrier-specific constraints.
+- Delivery timing, user consent, and retry policies may differ.
 
-Một Message chung đơn giản có thể đủ để dạy ý tưởng định tuyến, nhưng hệ thống thật nên làm rõ **địa chỉ nhận**, **nội dung theo kênh**, **validation** và **chính sách nhà cung cấp**. Nếu interface khiến mọi adapter phải nhận vô số trường không liên quan, thiết kế trừu tượng đang che một khác biệt có ý nghĩa.
+A simple shared Message can suffice to teach routing, yet real systems should clarify **recipient addressing**, **per-channel content**, **validation**, and **vendor policies**. If an interface forces every adapter to accept dozens of irrelevant fields, the abstraction is hiding meaningful differences.
 
-## 7. Kiểm chứng bằng test: lỗi ở đâu và thay đổi có lan rộng không?
+## 7. Verifying with Tests: Where Are Failures Caught and Do Changes Spread?
 
-Tách adapter có giá trị nếu chúng ta có thể kiểm tra định tuyến độc lập với mạng. Ví dụ JUnit 5:
+Separating adapters pays off when routing can be verified independently of the network. JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -311,62 +311,62 @@ class ConfirmationRouterTest {
 }
 ~~~
 
-Hai test trên chỉ xác minh **hợp đồng định tuyến**: đúng sender được gọi và thiếu cấu hình được báo rõ. Chúng **không chứng minh** tin nhắn đã đến điện thoại, không kiểm tra độ hợp lệ của số điện thoại và không bảo đảm retry an toàn. Những điều đó cần kiểm thử adapter, tích hợp với dịch vụ ngoài và luồng outbox/worker tùy yêu cầu.
+These two tests only verify the **routing contract**: the right sender is invoked and missing configuration is clearly reported. They **do not prove** the message reached a phone, validate phone numbers, or guarantee safe retries. Those require adapter tests, external-sandbox integration tests, and outbox/worker flow tests per requirements.
 
-Đối với thay đổi từ email sang hỗ trợ SMS, có thể lập ma trận kiểm tra:
+For moving from email-only to SMS support, build a test matrix:
 
-| Trường hợp | Bằng chứng cần có |
+| Case | Required Evidence |
 | --- | --- |
-| Khách chọn email | Đi đúng email adapter; nội dung/email đích hợp lệ. |
-| Khách chọn SMS | Đi đúng SMS adapter; nội dung/số nhận hợp lệ. |
-| Chưa có kênh trong dữ liệu cũ | Áp dụng mặc định đã được xác nhận trong yêu cầu; không suy đoán. |
-| Kênh không hỗ trợ hoặc cấu hình thiếu | Báo lỗi có ý nghĩa, không gửi nhầm sang kênh khác. |
-| Nhà cung cấp SMS timeout | Kết quả gửi được ghi nhận là chưa chắc chắn; retry theo chính sách an toàn. |
-| Worker xử lý cùng sự kiện lần nữa | Không tạo tác dụng phụ lặp ngoài mức được chấp nhận; kiểm tra idempotency hoặc đối soát. |
-| Lỗi gửi sau khi đơn đã được xác nhận | Không làm mất trạng thái đơn; có tín hiệu để xử lý gửi thất bại. |
-| Khách không đồng ý nhận kênh đã chọn | Chặn gửi và phản hồi theo chính sách đã xác định. |
+| Customer chooses email | Routes to email adapter; valid recipient email/content. |
+| Customer chooses SMS | Routes to SMS adapter; valid recipient number/content. |
+| No channel set on legacy data | Applies confirmed requirement default; no guessing. |
+| Unsupported channel or missing config | Fails meaningfully without misrouting to another channel. |
+| SMS provider times out | Outcome recorded as indeterminate; retried per safe policy. |
+| Worker processes same event again | No duplicate side effects beyond accepted tolerance; verify idempotency or reconciliation. |
+| Send fails after order is confirmed | Order status preserved; failure signaled for follow-up. |
+| Customer has not consented to selected channel | Blocks delivery and responds per defined policy. |
 
-### Không nhầm “test nhiều” với “thiết kế dễ thay đổi”
+### Do Not Confuse "Many Tests" with "Change-Friendly Design"
 
-Nếu một ca test đơn hàng phải biết đối tượng request của nhà cung cấp SMS, đó có thể là dấu hiệu phụ thuộc hạ tầng đã lan vào nghiệp vụ. Nếu test router có thể dùng các sender giả rất nhỏ, ranh giới đã giúp **kiểm tra riêng hành vi định tuyến**.
+If an order test must construct SMS vendor request objects, infrastructure dependencies have likely leaked into business logic. If router tests can use tiny fake senders, the boundary helps **verify routing behavior in isolation**.
 
-Nhưng đừng tạo interface chỉ để mock: đôi khi một lớp với dependency injection thông thường đã đủ kiểm thử. Giá trị kiến trúc cần được giải thích bằng **trách nhiệm và thay đổi thực tế**.
+Still, never create interfaces purely to mock: sometimes a class with plain dependency injection is already testable enough. Architectural value must be justified by **responsibilities and actual change**.
 
-## 8. Vấn đề transaction và độ tin cậy khi thêm SMS
+## 8. Transaction and Reliability Issues Exposed by Adding SMS
 
-Một thay đổi về kênh gửi có thể bộc lộ vấn đề cũ:
+A channel change can expose pre-existing gaps:
 
 ~~~java
-// Minh họa nguy cơ mất thông báo.
+// Illustration of risk of lost notifications.
 orders.markConfirmed(orderId);
 smsSender.send(message);
 ~~~
 
-Nếu dòng đầu thành công nhưng tiến trình dừng trước dòng sau, đơn đã xác nhận mà không có thông báo. Nếu dòng gửi xảy ra trước cập nhật đơn, khách có thể nhận thông báo cho đơn chưa được xác nhận.
+If the first line succeeds yet the process crashes before the second line, the order is confirmed with no notification. If sending occurs before updating the order, customers may receive confirmation for an unconfirmed order.
 
-Một giải pháp phù hợp với yêu cầu gửi đáng tin cậy là **transactional outbox**:
+A suitable solution for reliable delivery is a **transactional outbox**:
 
 ~~~text
-Trong cùng một transaction của kho dữ liệu:
-  1. Cập nhật trạng thái đơn thành CONFIRMED
-  2. Lưu bản ghi thông báo cần gửi vào outbox
+Inside the same data-store transaction:
+  1. Update order status to CONFIRMED
+  2. Insert notification-to-send record into outbox
   3. Commit
 
-Ngoài transaction:
-  4. Worker đọc bản ghi chưa gửi, chọn adapter
-  5. Thực hiện gửi và ghi kết quả
-  6. Retry có giới hạn, theo dõi thất bại
+Outside the transaction:
+  4. Worker reads unsent records, selects adapter
+  5. Executes delivery and records outcome
+  6. Bounded retries, failure monitoring
 ~~~
 
-Cách này giúp tránh khoảng trống giữa việc commit đơn và lưu **ý định gửi**, khi cùng một cơ sở dữ liệu hỗ trợ transaction thích hợp. Nó **không tự bảo đảm gửi đúng một lần**: worker có thể gửi thành công rồi gặp lỗi trước khi đánh dấu hoàn tất. Cần cơ chế idempotency của nhà cung cấp (nếu có), chống xử lý lặp hoặc đối soát phù hợp với kỳ vọng nghiệp vụ.
+This closes the gap between committing the order and recording **delivery intent**, when the same database supports appropriate transactions. It **does not guarantee exactly-once delivery on its own**: the worker might send successfully and crash before marking completion. You need provider idempotency keys (if supported), deduplication, or reconciliation matching business expectations.
 
-Điều rút ra về thiết kế: yêu cầu mới có thể làm rõ những ranh giới **thật sự cần có**. Thêm outbox là thay đổi lớn hơn việc thêm một interface, nhưng có cơ sở khi hành vi thất bại phải đáng tin cậy.
+Design takeaway: new requirements can reveal boundaries that **truly need to exist**. Adding an outbox is a bigger change than adding an interface, yet is justified when failure handling must be reliable.
 
-## 9. Đánh giá mức độ ghép nối bằng hướng phụ thuộc
+## 9. Evaluating Coupling via Dependency Direction
 
-Một thay đổi ở SDK gửi SMS có nên buộc sửa nghiệp vụ xác nhận đơn không?
+Should a change in the SMS SDK force edits to order confirmation logic?
 
-Nếu **OrderService** nhập trực tiếp các class từ SMS SDK, đường phụ thuộc là:
+If **OrderService** directly imports classes from the SMS SDK, the dependency path is:
 
 ~~~mermaid
 flowchart LR
@@ -374,9 +374,9 @@ flowchart LR
     B --> C["SMS provider"]
 ~~~
 
-Khi chuyển sang một nhà cung cấp khác, thay đổi kỹ thuật có thể lan vào logic nghiệp vụ.
+When switching providers, technical changes can spill into business logic.
 
-Với ranh giới thích hợp:
+With appropriate boundaries:
 
 ~~~mermaid
 flowchart LR
@@ -386,103 +386,103 @@ flowchart LR
     C --> D["SMS provider"]
 ~~~
 
-Nghiệp vụ và luồng điều phối phụ thuộc vào **hợp đồng ổn định**, adapter chịu trách nhiệm với chi tiết dễ thay đổi. Điều này liên quan đến nguyên tắc **đảo chiều phụ thuộc (Dependency Inversion)**: logic ở mức cao không bị ràng buộc bởi implementation kỹ thuật cụ thể, và thành phần chi tiết có thể triển khai hợp đồng đã định nghĩa.
+Business logic and orchestration depend on a **stable contract**, while adapters handle volatile details. This relates to **Dependency Inversion**: high-level logic is not bound to concrete technical implementations, and detail components implement the defined contract.
 
-Không cần áp dụng cơ học cho mọi class. Hợp đồng chỉ có ý nghĩa nếu nó mô tả khả năng mà các bên sử dụng thực sự cần. Interface có hàng chục phương thức đặc thù SMS rồi bắt email adapter triển khai các phương thức không dùng là tín hiệu ranh giới trừu tượng hóa chưa đúng.
+Do not apply this mechanically to every class. A contract has value only if it describes capabilities consumers genuinely need. An interface packed with dozens of SMS-specific methods forcing the email adapter to stub unused methods indicates an improper abstraction boundary.
 
-## 10. Dùng một thay đổi để đánh giá: quy trình thực hành
+## 10. Evaluating Through a Change: A Practical Workflow
 
-Để đánh giá một thiết kế đang có, hãy chọn **một thay đổi đại diện** và đi theo quy trình:
+To evaluate an existing design, choose **one representative change** and follow this process:
 
-1. **Viết yêu cầu dưới dạng hành vi quan sát được.** Ai thực hiện? Đầu vào, kết quả, giới hạn và trường hợp thất bại là gì?
-2. **Liệt kê bất biến.** Điều gì tuyệt đối không được sai trước, trong và sau thay đổi?
-3. **Vẽ đường đi hiện tại.** Từ điểm vào tới quy tắc, nơi lưu dữ liệu, phụ thuộc ngoài và phản hồi.
-4. **Dự đoán phạm vi ảnh hưởng.** Ghi các thành phần đáng lẽ phải sửa và lý do. Sau đó so với thay đổi thực tế.
-5. **Đánh giá ranh giới.** Mỗi lớp có trách nhiệm rõ không? Các phụ thuộc có đi qua hợp đồng phù hợp không?
-6. **Thực hiện thay đổi đủ nhỏ để kiểm tra.** Ưu tiên chỉnh nơi sở hữu hành vi; tránh nhân bản cùng quy tắc.
-7. **Kiểm chứng.** Kiểm thử thành công, thất bại, tác dụng phụ, khả năng tương thích dữ liệu và tình huống triển khai.
-8. **Đọc lại bản thay đổi.** Người review có thể chỉ ra nơi nào đổi và vì sao, hay phải lần qua nhiều file không liên quan?
+1. **Write the requirement as observable behavior.** Who acts? What are inputs, outcomes, limits, and failure cases?
+2. **List invariants.** What must absolutely remain true before, during, and after the change?
+3. **Trace current paths.** From entry point to rules, persistence, external dependencies, and responses.
+4. **Predict blast radius.** Write down components that ought to change and why. Then compare against actual edits.
+5. **Assess boundaries.** Does each class have a clear responsibility? Do dependencies cross fitting contracts?
+6. **Make a minimal testable change.** Prefer editing the behavior owner; avoid duplicating rules.
+7. **Verify.** Test success, failure, side effects, data compatibility, and deployment scenarios.
+8. **Re-read the diff.** Can reviewers immediately tell what changed and why, or must they wade through unrelated files?
 
-Đánh giá tốt phải dẫn đến câu trả lời có căn cứ: **thay đổi nào lan rộng không cần thiết, ranh giới nào bảo vệ được phần ổn định và sửa ở đâu sẽ giảm rủi ro lần sau**.
+A sound evaluation produces an evidence-backed conclusion: **which changes spread needlessly, which boundaries protect stable parts, and where refactoring will reduce future risk**.
 
-### Bảng ghi nhận khi review
+### Review Checklist Table
 
-| Câu hỏi đánh giá | Bằng chứng nên đưa ra |
+| Evaluation Question | Evidence to Present |
 | --- | --- |
-| “Chỉnh kênh SMS có đụng logic xác nhận đơn không?” | Diff, call graph, loại dependency được import. |
-| “Muốn đổi nhà cung cấp SMS cần sửa đâu?” | Vị trí SDK, adapter, cấu hình và contract test. |
-| “Thêm PUSH có làm sửa mọi service không?” | Nơi định tuyến và điểm đăng ký adapter. |
-| “Lỗi gửi có ảnh hưởng trạng thái đơn?” | Transaction boundary, outbox và test lỗi. |
-| “Có làm hỏng dữ liệu cũ không?” | Quy tắc default, migration và test tương thích. |
-| “Có quá nhiều lớp gián tiếp không?” | Những lớp chỉ chuyển tiếp, lý do tồn tại và hành vi ẩn. |
+| "Does editing SMS touch order confirmation logic?" | Diff, call graph, imported dependency types. |
+| "Where must edits happen to swap SMS providers?" | SDK sites, adapter, configuration, and contract tests. |
+| "Does adding PUSH edit every service?" | Routing table and adapter registration point. |
+| "Do send failures affect order status?" | Transaction boundary, outbox, and failure tests. |
+| "Does it break legacy data?" | Defaulting rules, migration, and compatibility tests. |
+| "Are there too many indirection classes?" | Pass-through classes, justification for existence, and hidden behavior. |
 
-## 11. Đọc các chỉ số đúng cách
+## 11. Reading Metrics Properly
 
-Có thể quan sát một số dấu hiệu, nhưng không nên coi chúng là điểm chất lượng tuyệt đối:
+Signals can be observed, yet never treat them as absolute quality scores:
 
-- **Số file phải sửa:** Hữu ích để thấy phạm vi, nhưng nhiều file đúng trách nhiệm có thể tốt hơn một file khổng lồ.
-- **Số module phụ thuộc một class:** Gợi ý mức ảnh hưởng khi class thay đổi; cần xem chúng phụ thuộc vào hợp đồng ổn định hay chi tiết cụ thể.
-- **Số lần trùng quy tắc:** Một chính sách bị sao chép ở nhiều nơi dễ sửa thiếu; nhưng các biểu thức giống nhau về cú pháp chưa chắc cùng ý nghĩa nghiệp vụ.
-- **Số lớp chuyển tiếp:** Quá nhiều lớp không thêm trách nhiệm làm tăng chi phí điều hướng; một số lớp có thể tồn tại vì transaction hoặc tương thích API.
-- **Độ bao phủ kiểm thử:** Giúp tìm đường chưa chạy, nhưng không chứng minh kết quả đúng nếu thiếu assertion và ca thất bại.
-- **Thời gian review/sửa lỗi:** Có thể phản ánh khả năng hiểu, nhưng cũng chịu ảnh hưởng bởi kinh nghiệm nhóm và mức độ quen thuộc với hệ thống.
+- **Files changed:** Useful for seeing scope, though multiple properly scoped files can be better than one giant file.
+- **Modules depending on a class:** Suggests blast radius when that class changes; check whether they depend on a stable contract or concrete details.
+- **Rule duplication count:** A policy copied in multiple places risks incomplete edits; syntactically similar expressions may not share business semantics.
+- **Pass-through layers:** Too many layers adding no responsibility increase navigation cost; some layers exist for transactions or API compatibility.
+- **Test coverage:** Helps spot unexecuted paths, yet proves nothing about correctness without assertions and failure cases.
+- **Review/fix time:** Can reflect understandability, though also influenced by team experience and codebase familiarity.
 
-Thay vì dùng một con số duy nhất, hãy ghép **bằng chứng từ diff, đường phụ thuộc, test và hành vi thực tế**.
+Instead of relying on a single number, combine **evidence from diffs, dependency paths, tests, and real behavior**.
 
-## 12. Ba sai lầm khi đánh giá thiết kế bằng một thay đổi
+## 12. Three Mistakes When Evaluating Design via a Change
 
-### Sai lầm 1 — Đếm class mà không xét trách nhiệm
+### Mistake 1 — Counting Classes Without Examining Responsibilities
 
-“Sau refactor còn ba class thay vì sáu, nên chắc chắn tốt hơn” là kết luận thiếu căn cứ. Nếu gộp cả kiểm tra quyền, gửi SMS và SQL vào OrderController, số class ít đi nhưng trách nhiệm bị trộn.
+"After refactoring there are three classes instead of six, so it must be better" lacks evidence. Cramming authorization, SMS sending, and SQL into OrderController reduces class count while mixing responsibilities.
 
-**Cách tốt hơn:** giải thích vì sao mỗi ranh giới được giữ hoặc bỏ, và kiểm tra khả năng đổi riêng các phần.
+**Better approach:** explain why each boundary is kept or removed, and verify whether parts can change independently.
 
-### Sai lầm 2 — Đòi mọi thay đổi chỉ sửa một tệp
+### Mistake 2 — Demanding Every Change Edit Only One File
 
-Thêm SMS **hợp lý phải** chạm tới cấu hình, adapter, kiểm thử và có thể cả dữ liệu sở thích của khách. Cố giấu toàn bộ vào một file có thể làm code khó hiểu hoặc vi phạm hợp đồng các lớp.
+Adding SMS **rightly** touches configuration, an adapter, tests, and potentially customer preference data. Trying to cram everything into one file can make code cryptic or break class contracts.
 
-**Cách tốt hơn:** phân biệt **thay đổi cần thiết theo trách nhiệm** với **thay đổi lan truyền chỉ vì phụ thuộc sai**.
+**Better approach:** distinguish **changes required by responsibility** from **changes spreading solely due to wrong dependencies**.
 
-### Sai lầm 3 — Xem thử chạy thành công là đủ
+### Mistake 3 — Treating One Happy-Path Run as Enough
 
-Gửi một SMS thành công chưa chứng minh hệ thống xử lý được timeout, duplicate, thiếu cấu hình, người dùng chưa đồng ý, hay mất tiến trình sau khi xác nhận đơn.
+Sending one SMS successfully does not prove the system handles timeouts, duplicates, missing config, unconsented users, or process crashes after order confirmation.
 
-**Cách tốt hơn:** dùng ma trận hành vi và bất biến làm tiêu chí; đánh giá cả đường thất bại và khả năng vận hành.
+**Better approach:** use a behavior and invariant matrix as criteria; evaluate failure paths and operational resilience too.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập A — Thêm kênh PUSH
+### Exercise A — Adding a PUSH Channel
 
-Hệ thống đã hỗ trợ email và SMS qua ConfirmationRouter. Sản phẩm yêu cầu thêm PUSH cho khách dùng ứng dụng di động.
+The system already supports email and SMS via ConfirmationRouter. Product asks to add PUSH for mobile app users.
 
-**Câu hỏi:** Những phần nào nên thay đổi và phần nào nên giữ nguyên?
+**Question:** Which parts should change and which should stay unchanged?
 
-**Gợi ý:** Thêm cách biểu diễn kênh, adapter PUSH, cấu hình, dữ liệu thiết bị/đồng ý nhận thông báo, nội dung phù hợp và kiểm thử. Quy tắc xác nhận đơn, tính giá và tồn kho không nên đổi nếu nghiệp vụ của chúng không thay đổi.
+**Hint:** Add channel representation, PUSH adapter, configuration, device token/consent data, channel-appropriate content, and tests. Order confirmation rules, pricing, and inventory should stay unchanged if their business rules did not change.
 
-### Bài tập B — Một class làm quá nhiều việc
+### Exercise B — A Class Doing Too Much
 
-Lớp **OrderService** đang chứa các phương thức: confirmOrder, calculateTax, sendEmail, sendSms, buildSmsPayload, saveOrderToDatabase và refundPayment.
+**OrderService** currently holds methods: confirmOrder, calculateTax, sendEmail, sendSms, buildSmsPayload, saveOrderToDatabase, and refundPayment.
 
-**Câu hỏi:** Dựa vào yêu cầu “thêm PUSH”, bạn tìm dấu hiệu kết dính thấp ở đâu?
+**Question:** Using the "add PUSH" requirement, where do you see signs of low cohesion?
 
-**Gợi ý:** Class chứa cả quy tắc đơn, thuế, lưu trữ, thanh toán và chi tiết nhà cung cấp. Những trách nhiệm thay đổi vì lý do khác nhau đang nằm chung. Cần phân ranh giới theo hành vi thật, không đơn giản chuyển mỗi method sang một class mới.
+**Hint:** The class holds order rules, tax, persistence, payments, and vendor details together. Responsibilities that change for different reasons are bundled. Draw boundaries around real behavior, rather than mechanically turning every method into a new class.
 
-### Bài tập C — Một interface cho mọi thao tác
+### Exercise C — One Interface for All Operations
 
-Một interface NotificationProvider có hàng chục method chuyên email (sendHtmlEmail, attachFile, setReplyTo) và một method sendSms. Mọi implementation bị bắt triển khai tất cả method.
+A NotificationProvider interface has a dozen email-heavy methods (sendHtmlEmail, attachFile, setReplyTo) and one sendSms method. Every implementation must implement all methods.
 
-**Câu hỏi:** Điều gì xảy ra khi thêm PUSH?
+**Question:** What happens when adding PUSH?
 
-**Gợi ý:** Interface chung trở nên quá rộng, adapter phải biết các năng lực không liên quan. Nên định nghĩa hợp đồng theo khả năng thực sự dùng chung hoặc tách các hợp đồng đặc thù có ý nghĩa.
+**Hint:** The shared interface becomes bloated, forcing adapters to know unrelated capabilities. Define contracts around genuinely shared capabilities or split meaningful channel-specific contracts.
 
-### Bài tập D — Nhà cung cấp SMS không phản hồi
+### Exercise D — Unresponsive SMS Provider
 
-Đơn đã ghi CONFIRMED. Worker gửi SMS nhưng bị timeout; người dùng ấn xác nhận lại.
+An order is recorded as CONFIRMED. A worker sends SMS and hits a timeout; the user clicks confirm again.
 
-**Câu hỏi:** Thiết kế tốt cần cho thấy điều gì trước khi gọi lại?
+**Question:** What must a sound design make explicit before retrying?
 
-**Gợi ý:** Phải phân biệt tình trạng xác nhận đơn với kết quả gửi; có bản ghi yêu cầu gửi, khóa định danh, trạng thái xử lý và chính sách chống lặp. Timeout không chứng minh phía nhận chưa gửi tin.
+**Hint:** Distinguish order confirmation status from delivery outcome; record delivery requests, identifier keys, processing states, and deduplication policy. A timeout does not prove the recipient never received the message.
 
 ---
 
-**Ghi nhớ:** Đánh giá cấu trúc và phụ thuộc có sức thuyết phục nhất khi dựa trên **một thay đổi cụ thể**. Hãy xem thay đổi đi qua những thành phần nào, có chạm các trách nhiệm không liên quan hay không, ranh giới nào giữ ổn định hợp đồng và cách kiểm thử chứng minh hành vi vẫn đúng. Thiết kế tốt không hứa rằng mọi thay đổi đều nhỏ; nó giúp **đưa thay đổi đến đúng nơi, giới hạn tác động ngoài ý muốn và làm kết quả dễ kiểm chứng**.
+**Key Takeaway:** Evaluating structure and dependencies is most convincing when anchored in **a concrete change**. Observe which components the change touches, whether unrelated responsibilities get hit, which boundaries preserve stable contracts, and how tests prove behavior remains right. Good design does not promise every change is small; it **routes changes to the right place, limits unintended impact, and makes outcomes easy to verify**.

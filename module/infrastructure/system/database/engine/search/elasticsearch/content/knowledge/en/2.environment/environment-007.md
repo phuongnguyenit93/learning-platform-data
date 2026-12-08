@@ -1,73 +1,73 @@
-# Sử dụng Kibana Dev Tools và curl để gửi yêu cầu đến Elasticsearch
+# Using Kibana Dev Tools and curl to Send Requests to Elasticsearch
 
-## 1. Mục tiêu và vị trí của bài học
+## 1. Objectives and Lesson Context
 
-Trong chương **Môi trường** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, chúng ta thực hành gửi yêu cầu trực tiếp đến Elasticsearch bằng **Kibana Dev Tools Console** và **curl**. Đây là hai công cụ nền tảng để kiểm tra kết nối, tạo index, lập chỉ mục document, thử Query DSL, xem aggregation và chẩn đoán lỗi trước khi tích hợp Java hoặc Spring Data Elasticsearch.
+In the **Environment** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, we practice sending requests directly to Elasticsearch using **Kibana Dev Tools Console** and **curl**. These are the two foundational tools for checking connectivity, creating indices, indexing documents, testing Query DSL, viewing aggregations, and troubleshooting errors before integrating Java or Spring Data Elasticsearch.
 
-Lộ trình học Elasticsearch còn bao gồm mapping, analyzer, relevance scoring, vector search, tối ưu truy vấn, quản trị shard, bảo mật và sao lưu. Khi đã biết gửi và đọc một HTTP request, bạn có thể tái sử dụng cách làm trong các phần sau mà không cần viết ứng dụng Java cho từng thử nghiệm nhỏ.
+The Elasticsearch learning path also covers mappings, analyzers, relevance scoring, vector search, query optimization, shard administration, security, and backups. Once you know how to send and read an HTTP request, you can reuse the exact same workflow in later lessons without writing a Java application for every small experiment.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt điểm truy cập vào **Kibana** và endpoint **Elasticsearch REST API**.
-2. Gửi các request `GET`, `PUT`, `POST`, `DELETE` bằng Console và curl.
-3. Viết body JSON, xác thực và kiểm tra HTTPS/TLS khi gọi Elasticsearch.
-4. Đọc mã HTTP, nội dung phản hồi và xử lý lỗi cấu hình thường gặp.
-5. Thực hiện một quy trình nhỏ: tạo index → ghi document → tìm kiếm → aggregation → kiểm tra kết quả.
+1. Distinguish the **Kibana** entry point from the **Elasticsearch REST API** endpoint.
+2. Send `GET`, `PUT`, `POST`, and `DELETE` requests using Console and curl.
+3. Write JSON request bodies, supply authentication, and handle HTTPS/TLS verification when calling Elasticsearch.
+4. Read HTTP status codes, response payloads, and resolve common configuration errors.
+5. Execute a complete mini-workflow: create index → write documents → search → aggregate → verify results.
 
-## 2. Hiểu đúng vai trò của Kibana, Console và curl
+## 2. Understanding the Roles of Kibana, Console, and curl
 
-**Elasticsearch** cung cấp các HTTP REST API, thường thông qua endpoint như `https://localhost:9200` ở môi trường cài đặt trực tiếp. **Kibana** là ứng dụng web kết nối tới Elasticsearch, có thể được truy cập qua địa chỉ riêng, chẳng hạn `http://localhost:5601` ở môi trường phát triển. Những địa chỉ và cổng này chỉ là ví dụ phổ biến; hãy dùng endpoint thực tế được cấp cho môi trường của bạn.
+**Elasticsearch** exposes HTTP REST APIs, typically through an endpoint such as `https://localhost:9200` in direct installations. **Kibana** is a web application that connects to Elasticsearch and may be accessed at its own address, such as `http://localhost:5601` in development environments. These addresses and ports are only common examples; always use the actual endpoints provided for your environment.
 
-**Dev Tools Console** là giao diện trong Kibana để viết và chạy API request bằng cú pháp HTTP rút gọn. **curl** là công cụ dòng lệnh gửi HTTP request trực tiếp đến endpoint Elasticsearch và thường được sử dụng trong terminal, script hoặc quy trình kiểm tra tự động.
+**Dev Tools Console** is an interface inside Kibana for writing and executing API requests using a concise HTTP syntax. **curl** is a command-line tool that sends HTTP requests directly to the Elasticsearch endpoint and is commonly used in terminals, scripts, or automated checks.
 
-| Tiêu chí | Kibana Dev Tools Console | curl |
+| Criterion | Kibana Dev Tools Console | curl |
 |---|---|---|
-| Nơi sử dụng | Trình duyệt, bên trong Kibana. | Terminal trên Linux, macOS, Windows hoặc môi trường chạy script. |
-| Cú pháp chính | `GET /_cluster/health` | `curl -X GET "https://...:9200/_cluster/health"` |
-| URL | Thường ghi **đường dẫn API tương đối** vì Console đã biết kết nối đến cluster. | Cần **URL đầy đủ** gồm giao thức, host, cổng và đường dẫn. |
-| Xác thực | Thông qua phiên làm việc và quyền của người dùng trong Kibana. | Tự cung cấp credential hoặc API key theo cấu hình Elasticsearch. |
-| Body và header | Editor hỗ trợ JSON, gợi ý cú pháp và định dạng. | Truyền `-H` và `--data-binary`, hoặc đọc body từ file/STDIN. |
-| Điểm mạnh | Thử API, đối chiếu JSON và đọc phản hồi nhanh. | Dễ gọi từ CLI, tài liệu tái lập, script và môi trường không có Kibana. |
+| Where used | Web browser, inside Kibana. | Terminal on Linux, macOS, Windows, or script runners. |
+| Primary syntax | `GET /_cluster/health` | `curl -X GET "https://...:9200/_cluster/health"` |
+| URL | Usually takes **relative API paths** because Console already knows how to reach the cluster. | Requires the **full URL** including protocol, host, port, and path. |
+| Authentication | Handled via your Kibana session and user privileges. | Supplied explicitly via credentials or API key per Elasticsearch configuration. |
+| Body and headers | Editor provides JSON formatting, syntax hints, and autocomplete. | Passed with `-H` and `--data-binary`, or read from file/STDIN. |
+| Strengths | Fast API experimentation, JSON editing, and response inspection. | Easy CLI invocation, reproducible docs, scripting, and headless environments without Kibana. |
 
 ```mermaid
 flowchart LR
-    B["Trình duyệt"] --> K["Kibana / Dev Tools Console"]
+    B["Browser"] --> K["Kibana / Dev Tools Console"]
     K --> E["Elasticsearch REST API"]
     T["Terminal / curl"] --> E
-    E --> I["Index và các shard"]
+    E --> I["Indices and shards"]
 ```
 
-Các request trong Console như `GET /_search` mặc định hướng đến **Elasticsearch API**. Console cũng có thể gọi **Kibana API** bằng tiền tố `kbn:`, ví dụ `GET kbn:/api/...`; API Kibana và API Elasticsearch là hai nhóm endpoint khác nhau. Không lấy URL trang Kibana trên cổng `5601` thay cho URL Elasticsearch trên cổng `9200` khi chuyển request Elasticsearch sang curl.
+Requests in Console such as `GET /_search` target the **Elasticsearch API** by default. Console can also invoke **Kibana APIs** via the `kbn:` prefix, e.g., `GET kbn:/api/...`; Kibana APIs and Elasticsearch APIs are two separate endpoint sets. Do not copy Kibana's web URL on port `5601` in place of Elasticsearch's API URL on port `9200` when converting Elasticsearch requests to curl.
 
-## 3. Chuẩn bị môi trường và kết nối
+## 3. Preparing the Environment and Connection
 
-### 3.1. Điều kiện thực hành
+### 3.1. Practice Prerequisites
 
-Cần có:
+You need:
 
-- Một Elasticsearch cluster đang chạy và có endpoint HTTP(S) truy cập được từ máy thực hành.
-- Kibana kết nối tới cluster nếu thực hành với Console; tài khoản có quyền sử dụng Dev Tools và gọi API tương ứng.
-- `curl` trong terminal nếu thực hành CLI. Kiểm tra bằng `curl --version` (trên Windows PowerShell nên dùng `curl.exe --version`).
-- Thông tin xác thực phù hợp, chẳng hạn tên người dùng/mật khẩu hoặc API key; nếu Elasticsearch dùng HTTPS với CA riêng thì cần **CA certificate** được tin cậy.
-- Quyền tạo index và ghi document nếu muốn chạy ví dụ có thao tác thay đổi dữ liệu.
+- A running Elasticsearch cluster with an HTTP(S) endpoint reachable from your practice machine.
+- Kibana connected to that cluster if practicing with Console, plus an account authorized to use Dev Tools and call the corresponding APIs.
+- `curl` in your terminal if practicing CLI commands. Verify with `curl --version` (on Windows PowerShell, use `curl.exe --version`).
+- Appropriate credentials, such as username/password or an API key; if Elasticsearch uses HTTPS with a private CA, you need a trusted **CA certificate**.
+- Privileges to create indices and write documents if running examples that modify data.
 
-Với nhiều bản cài Elasticsearch tự quản lý từ phiên bản 8 trở lên, cơ chế tự cấu hình bảo mật khi khởi tạo lần đầu sẽ bật xác thực và TLS cho HTTP, tạo mật khẩu ban đầu và chứng chỉ CA, thường có tên `http_ca.crt`. Một số cách cài đặt hoặc cấu hình có thể khác, vì vậy cần dựa vào endpoint, credential và CA **thực tế** của cluster đang học.
+In many self-managed Elasticsearch installations starting from version 8, automatic security setup at initial startup enables authentication and HTTP TLS, generates an initial password, and creates a CA certificate typically named `http_ca.crt`. Other install methods or configurations may differ, so always verify the **actual** endpoint, credentials, and CA of the cluster you are studying.
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| Elasticsearch URL | `https://localhost:9200` | Đích REST API của Elasticsearch. |
-| Kibana URL | `http://localhost:5601` | Giao diện web nơi mở Dev Tools. |
-| CA certificate | `./http_ca.crt` | File để curl xác minh chứng chỉ HTTPS do CA của cluster ký. |
-| User | `elastic` | Tài khoản quản trị thường có trong môi trường lab mới cài; nên dùng tài khoản có quyền tối thiểu cho ứng dụng thật. |
-| Index thực hành | `lab-env-007-products` | Index riêng của bài, tránh ghi nhầm vào dữ liệu thật. |
+| Elasticsearch URL | `https://localhost:9200` | Target Elasticsearch REST API. |
+| Kibana URL | `http://localhost:5601` | Web interface where Dev Tools is opened. |
+| CA certificate | `./http_ca.crt` | File allowing curl to verify HTTPS certificates signed by the cluster's CA. |
+| User | `elastic` | Admin account commonly created in fresh lab installs; use least-privilege accounts for real apps. |
+| Practice index | `lab-env-007-products` | Dedicated index for this lesson to avoid modifying real data. |
 
-**Lưu ý:** `localhost` chỉ máy đang chạy lệnh. Khi curl chạy trong container, máy ảo hoặc máy khác với Elasticsearch, `localhost:9200` có thể là địa chỉ sai; cần thay bằng DNS/IP và cổng đã được công bố đúng cách.
+**Note:** `localhost` refers only to the machine running the command. When `curl` runs inside a container, VM, or separate machine from Elasticsearch, `localhost:9200` may be the wrong address; replace it with the properly exposed DNS/IP and port.
 
-### 3.2. Kiểm tra bằng Kibana Dev Tools
+### 3.2. Checking Connectivity with Kibana Dev Tools
 
-1. Mở Kibana và đăng nhập.
-2. Tìm **Dev Tools** từ menu điều hướng hoặc thanh tìm kiếm toàn cục, rồi mở **Console**.
-3. Nhập một request đơn giản và bấm nút chạy hoặc tổ hợp `Ctrl + Enter` (`Cmd + Enter` trên macOS) khi con trỏ đặt trong request.
+1. Open Kibana and log in.
+2. Locate **Dev Tools** in the navigation menu or global search bar, and open **Console**.
+3. Type a simple request and click the run icon or press `Ctrl + Enter` (`Cmd + Enter` on macOS) with the cursor inside the request.
 
 ```http
 GET /
@@ -75,9 +75,9 @@ GET /
 GET /_cluster/health?pretty
 ```
 
-Console nhận nhiều request trong cùng editor; hãy chọn hoặc đặt con trỏ đúng request cần chạy. Request `GET /` thường trả thông tin tên node, cluster và phiên bản Elasticsearch. `GET /_cluster/health` trả thông tin sức khỏe cluster, bao gồm `status` (`green`, `yellow` hoặc `red`) và số shard ở các trạng thái liên quan.
+Console accepts multiple requests in the same editor; make sure your cursor or selection sits on the request you want to execute. `GET /` normally returns the node name, cluster name, and Elasticsearch version. `GET /_cluster/health` returns cluster health details including `status` (`green`, `yellow`, or `red`) and shard counts by state.
 
-Một phản hồi minh họa **được rút gọn**, không phải giá trị phải xuất hiện y hệt:
+An **abbreviated** illustrative response (exact values will vary):
 
 ```json
 {
@@ -89,54 +89,54 @@ Một phản hồi minh họa **được rút gọn**, không phải giá trị 
 }
 ```
 
-`yellow` không tự động có nghĩa dịch vụ không hoạt động: trong cluster một data node, replica thường chưa thể được phân bổ vì không được đặt cùng node với primary tương ứng. Trạng thái thực tế phải được đọc từ phản hồi của **cluster của bạn**.
+`yellow` does not automatically mean the service is broken: in a single-data-node cluster, replicas normally remain unassigned because Elasticsearch will not place a replica on the same node as its primary. Always read the real status from **your cluster's** response.
 
-### 3.3. Kiểm tra bằng curl với HTTPS
+### 3.3. Checking Connectivity with curl over HTTPS
 
-Ví dụ cho **Bash, Zsh, Git Bash hoặc WSL**, giả sử endpoint và file CA ở đúng vị trí sau:
+Example for **Bash, Zsh, Git Bash, or WSL**, assuming the endpoint and CA file match these paths:
 
 ```bash
 ES_URL='https://localhost:9200'
 ES_CA='./http_ca.crt'
 
-# curl hỏi mật khẩu của người dùng elastic thay vì ghi mật khẩu trực tiếp trong lệnh.
+# curl prompts for the elastic user's password instead of placing it directly in the command.
 curl --cacert "$ES_CA" --user elastic "$ES_URL/"
 
 curl --cacert "$ES_CA" --user elastic \
   "$ES_URL/_cluster/health?pretty"
 ```
 
-`--cacert` giúp curl tin cậy CA ký chứng chỉ HTTP của Elasticsearch; `--user elastic` yêu cầu Basic authentication và thông thường sẽ nhắc nhập mật khẩu khi chưa được truyền kèm. Nếu CA đã nằm trong kho chứng chỉ mà curl sử dụng, tùy môi trường có thể không cần chỉ định `--cacert`.
+`--cacert` tells curl to trust the CA that signed Elasticsearch's HTTP certificate; `--user elastic` uses Basic authentication and normally prompts for the password if omitted. Depending on the environment, `--cacert` may be unnecessary if the CA is already in the system truststore used by curl.
 
-Với cluster cấu hình HTTP không mã hóa chỉ dành cho môi trường nội bộ đã chủ đích tắt TLS, địa chỉ có thể là `http://...`. Không tự động đổi `https` thành `http` khi kết nối thất bại: cần xác nhận cấu hình thực tế. Không dùng `-k`/`--insecure` làm cách khắc phục mặc định cho lỗi chứng chỉ.
+For clusters configured with unencrypted HTTP strictly for an isolated internal lab where TLS was intentionally disabled, the URL may be `http://...`. Never switch `https` to `http` blindly when a connection fails—verify the actual configuration. Never use `-k`/`--insecure` as a default workaround for certificate errors.
 
-## 4. Cú pháp request trong Kibana Console
+## 4. Request Syntax in Kibana Console
 
-Một request trong Console có dạng:
+A Console request has the form:
 
 ```http
-METHOD /duong-dan-api?query_parameter=value
+METHOD /api-path?query_parameter=value
 {
   "field": "value"
 }
 ```
 
-- `METHOD` là phương thức HTTP như `GET`, `PUT`, `POST`, `DELETE`.
-- `/duong-dan-api` là đường dẫn, ví dụ `/_search`, `/_cluster/health`, `/ten-index/_doc/id`.
-- Phần `?query_parameter=value` là tham số URL; không phải JSON body.
-- JSON body xuất hiện ngay dưới dòng phương thức/đường dẫn khi API yêu cầu nội dung.
-- Trong Console có thể viết comment bằng `#` hoặc `//`. Khi chuyển nguyên văn JSON sang curl/file `.json`, phải bỏ comment vì JSON chuẩn không cho phép comment.
+- `METHOD` is the HTTP verb such as `GET`, `PUT`, `POST`, or `DELETE`.
+- `/api-path` is the endpoint path, e.g., `/_search`, `/_cluster/health`, `/index-name/_doc/id`.
+- `?query_parameter=value` is a URL query parameter, not part of the JSON body.
+- The JSON body appears immediately beneath the method/path line whenever the API accepts content.
+- In Console, you can add comments using `#` or `//`. When copying JSON literally into curl or a `.json` file, remove comments because standard JSON does not allow them.
 
-Ví dụ:
+Examples:
 
 ```http
-# Xem sức khỏe cluster
+# Check cluster health
 GET /_cluster/health?pretty
 
-# Xem index và số document
+# List indices and document counts
 GET /_cat/indices?v
 
-# Chạy search với JSON body
+# Run search with JSON body
 GET /_search
 {
   "query": {
@@ -146,13 +146,13 @@ GET /_search
 }
 ```
 
-Console hỗ trợ gợi ý API, tự căn chỉnh nội dung, lịch sử request và xem phản hồi gồm **HTTP status**, JSON response cùng thời gian thực thi. Chức năng **Copy as → cURL** có thể xuất một request thành lệnh curl; khi chạy lệnh đã sao chép bên ngoài Kibana, thường vẫn phải bổ sung xác thực, URL và CA phù hợp với môi trường thực tế.
+Console supports API autocomplete, auto-formatting, request history, and viewing responses alongside **HTTP status**, JSON payload, and execution time. **Copy as → cURL** exports a request into a curl command; when running the copied command outside Kibana, you will still typically need to add authentication, the full URL, and the appropriate CA option for your environment.
 
-## 5. Thực hành hoàn chỉnh bằng Dev Tools
+## 5. End-to-End Practice in Dev Tools
 
-Tình huống: một cửa hàng muốn lập chỉ mục sản phẩm và tìm kiếm theo tiêu đề, lọc theo danh mục, đồng thời thống kê số sản phẩm theo thương hiệu. Ta dùng index `lab-env-007-products` để tách khỏi dữ liệu thật. Mỗi đoạn bên dưới là một request có thể thực hiện trong Console.
+Scenario: a store wants to index products, search by title, filter by category, and aggregate product counts by brand. We use the `lab-env-007-products` index to stay isolated from real data. Each block below is a request you can run in Console.
 
-### Bước 1: Tạo index và mapping
+### Step 1: Create Index and Mapping
 
 ```http
 PUT /lab-env-007-products
@@ -173,15 +173,15 @@ PUT /lab-env-007-products
 }
 ```
 
-Ý nghĩa:
+Explanation:
 
-- `PUT /lab-env-007-products` tạo index mới; thông thường phản hồi thành công có `acknowledged: true` và `index` là tên vừa tạo.
-- `title` kiểu `text` dành cho tìm kiếm toàn văn; `brand`, `category` kiểu `keyword` dành cho lọc và aggregation chính xác.
-- `number_of_shards: 1` tạo một primary shard; `number_of_replicas: 0` phù hợp **chỉ cho lab một data node** để không có replica chờ phân bổ. Hệ thống cần chịu lỗi phải có thiết kế replica, node và snapshot phù hợp.
+- `PUT /lab-env-007-products` creates a new index; a successful response typically contains `acknowledged: true` and `index` with the created name.
+- `title` as `text` supports full-text search; `brand` and `category` as `keyword` support exact filtering and aggregations.
+- `number_of_shards: 1` creates one primary shard; `number_of_replicas: 0` is appropriate **only for a single-data-node lab** so no replica sits unassigned. Fault-tolerant systems must design replicas, nodes, and snapshots appropriately.
 
-Nếu index đã tồn tại, Elasticsearch có thể trả lỗi `resource_already_exists_exception`; dùng index tên mới hoặc chủ động kiểm tra index hiện có, không tự động xóa dữ liệu để chạy lại ví dụ.
+If the index already exists, Elasticsearch may return `resource_already_exists_exception`; use a new index name or inspect existing indices deliberately rather than blindly deleting data to rerun an example.
 
-### Bước 2: Ghi hai document với ID tự chọn
+### Step 2: Write Two Documents with Explicit IDs
 
 ```http
 PUT /lab-env-007-products/_doc/p001
@@ -203,25 +203,25 @@ PUT /lab-env-007-products/_doc/p002
 }
 ```
 
-Ở đây `_doc` là đường dẫn Document API, `p001` và `p002` là ID được ứng dụng gán. Nếu `PUT` cùng ID thêm lần nữa, nội dung document ở ID đó sẽ được ghi đè. Phản hồi thành công thường có `_index`, `_id`, `_version` và `result` (`created` hoặc `updated`).
+Here `_doc` is the Document API endpoint and `p001`/`p002` are application-assigned IDs. Sending `PUT` again with the same ID overwrites the document at that ID. A successful response typically includes `_index`, `_id`, `_version`, and `result` (`created` or `updated`).
 
-Xem lại document cụ thể:
+Retrieve a specific document:
 
 ```http
 GET /lab-env-007-products/_doc/p001
 ```
 
-Phản hồi chứa `_source` với JSON đã gửi nếu tính năng lưu `_source` đang bật. Đọc theo ID và tìm kiếm toàn văn có đặc điểm thời điểm nhìn thấy dữ liệu khác nhau: Elasticsearch là hệ thống **near real-time search**.
+The response includes `_source` with the submitted JSON if `_source` storage is enabled. Reading by ID and full-text searching have different visibility timing: Elasticsearch is a **near real-time search** engine.
 
-### Bước 3: Refresh rồi tìm kiếm
+### Step 3: Refresh and Search
 
-Để bài lab có thể thấy document vừa ghi trong kết quả tìm kiếm mà không phải chờ refresh tự động:
+To make newly written documents visible to search immediately in this lab without waiting for automatic refresh:
 
 ```http
 POST /lab-env-007-products/_refresh
 ```
 
-Chỉ gọi refresh thủ công có chủ đích khi học hoặc khi nghiệp vụ thực sự yêu cầu; gọi sau mọi document gây tốn tài nguyên. Tìm document chứa từ `Bluetooth` trong tiêu đề:
+Only trigger manual refreshes intentionally during learning or when business requirements strictly demand it; refreshing after every write consumes heavy resources. Search for documents containing `Bluetooth` in the title:
 
 ```http
 GET /lab-env-007-products/_search
@@ -234,9 +234,9 @@ GET /lab-env-007-products/_search
 }
 ```
 
-Với hai document mẫu, ta dự kiến nhận **hai hit** trong `hits.hits`, có `_id` là `p001` và `p002`. Field `title` được phân tích bằng analyzer; `match` là truy vấn toàn văn, khác với so khớp chính xác của `term` trên `keyword`.
+With the two sample documents, you should receive **two hits** in `hits.hits` with `_id` values `p001` and `p002`. The `title` field is analyzed by its analyzer; `match` is a full-text query, unlike exact matching with `term` on `keyword`.
 
-Lọc danh mục và thống kê thương hiệu:
+Filter by category and aggregate by brand:
 
 ```http
 GET /lab-env-007-products/_search
@@ -257,9 +257,9 @@ GET /lab-env-007-products/_search
 }
 ```
 
-Với dữ liệu vừa tạo, bucket `Acme Audio` trong `aggregations.by_brand.buckets` có `doc_count: 2`. `size: 0` chỉ bỏ danh sách hit trong phản hồi, không bỏ bước tính aggregation.
+With the created documents, the `Acme Audio` bucket inside `aggregations.by_brand.buckets` reports `doc_count: 2`. `size: 0` omits the hit list from the response without skipping aggregation computation.
 
-### Bước 4: Xem thông tin index và shard
+### Step 4: Inspect Index and Shard Metadata
 
 ```http
 GET /lab-env-007-products/_mapping
@@ -268,16 +268,16 @@ GET /_cat/indices/lab-env-007-products?v
 GET /_cat/shards/lab-env-007-products?v
 ```
 
-`_mapping` cho biết kiểu field; `_settings` cho biết các cấu hình index; `_cat/indices` và `_cat/shards` hữu ích khi quan sát số document, shard, replica và trạng thái phân bổ. CAT API chủ yếu phục vụ người vận hành đọc dữ liệu; với chương trình tự động, ưu tiên API JSON ổn định hơn khi thích hợp.
+`_mapping` shows field types; `_settings` shows index settings; `_cat/indices` and `_cat/shards` help inspect document counts, shards, replicas, and allocation status. CAT APIs are primarily meant for human inspection; automated programs should prefer structured JSON APIs where appropriate.
 
-## 6. Gửi các request tương đương bằng curl
+## 6. Sending Equivalent Requests with curl
 
-Trong curl, bạn phải diễn đạt đầy đủ phương thức, URL, xác thực, TLS và header. Những lệnh dưới đây dành cho **Bash/Zsh/Git Bash/WSL**, giả định các biến `ES_URL`, `ES_CA` đã được khai báo như mục 3 và index bài lab đã được tạo.
+In curl, you must specify the HTTP method, full URL, authentication, TLS settings, and headers explicitly. The commands below target **Bash/Zsh/Git Bash/WSL**, assuming `ES_URL` and `ES_CA` are set as in Section 3 and the lab index already exists.
 
-### 6.1. Đọc thông tin cluster và một document
+### 6.1. Reading Cluster Status and a Document
 
 ```bash
-# GET mặc định, không cần -X GET.
+# GET is the default, so -X GET is not required.
 curl --cacert "$ES_CA" --user elastic \
   "$ES_URL/_cluster/health?pretty"
 
@@ -285,11 +285,11 @@ curl --cacert "$ES_CA" --user elastic \
   "$ES_URL/lab-env-007-products/_doc/p001?pretty"
 ```
 
-`?pretty` chỉ định dạng JSON phản hồi dễ đọc, không làm thay đổi kết quả nghiệp vụ. Trước khi so sánh hai công cụ, xác nhận rằng Console và curl đang trỏ **cùng một cluster** và người dùng có quyền tương ứng.
+`?pretty` merely formats the JSON response for readability without changing behavior. Before comparing outputs across tools, verify that Console and curl point to the **exact same cluster** and use accounts with matching permissions.
 
-### 6.2. Ghi document bằng PUT và body JSON
+### 6.2. Writing a Document with PUT and a JSON Body
 
-Lệnh sau thêm document `p003` vào index thực hành:
+The following command adds document `p003` to the practice index:
 
 ```bash
 curl --cacert "$ES_CA" --user elastic \
@@ -305,22 +305,22 @@ curl --cacert "$ES_CA" --user elastic \
   }'
 ```
 
-Giải thích các phần:
+Breakdown of options:
 
-| Phần lệnh | Vai trò |
+| Flag / Part | Role |
 |---|---|
-| `--request PUT` / `-X PUT` | Chọn phương thức HTTP. |
-| `--header 'Content-Type: application/json'` / `-H ...` | Thông báo body gửi đi là JSON. |
-| `--data-binary '...'` | Chuyển nguyên nội dung body theo chuỗi hoặc file; phù hợp khi muốn bảo toàn nội dung JSON. |
-| `--cacert "$ES_CA"` | Kiểm tra chứng chỉ TLS từ CA tin cậy của cluster. |
-| `--user elastic` / `-u elastic` | Dùng Basic authentication; khi không cung cấp mật khẩu, curl có thể nhắc nhập. |
-| `?refresh=wait_for` | Chờ một đợt refresh thích hợp để document đã ghi có thể thấy trong search trước khi request ghi kết thúc. |
+| `--request PUT` / `-X PUT` | Selects the HTTP method. |
+| `--header 'Content-Type: application/json'` / `-H ...` | Declares that the request payload is JSON. |
+| `--data-binary '...'` | Sends the exact payload string or file unmodified; ideal for preserving JSON formatting. |
+| `--cacert "$ES_CA"` | Verifies the server TLS certificate against the cluster's trusted CA. |
+| `--user elastic` / `-u elastic` | Uses Basic authentication; prompts for password when omitted. |
+| `?refresh=wait_for` | Waits for a suitable refresh so the written document is searchable before the write request returns. |
 
-Tài liệu JSON phải dùng encoding **UTF-8**. Cú pháp dấu nháy đơn bao trùm JSON trong ví dụ này được thiết kế cho Bash/Zsh; **không thể giả định cách quote tương tự hoạt động y hệt trong Windows PowerShell**.
+JSON payloads must use **UTF-8** encoding. Single-quote wrapping around JSON in this example is written for Bash/Zsh; **do not assume identical quoting works in Windows PowerShell**.
 
-### 6.3. Gửi truy vấn Query DSL
+### 6.3. Sending a Query DSL Request
 
-Console cho phép `GET` kèm body. Với curl ta có thể dùng `POST /_search` (API search hỗ trợ cả `GET` và `POST`) để biểu diễn dễ dàng request có JSON body:
+Console permits `GET` with a body. With curl, you can use `POST /_search` (the search API accepts both `GET` and `POST`) to pass a JSON body cleanly:
 
 ```bash
 curl --cacert "$ES_CA" --user elastic \
@@ -334,9 +334,9 @@ curl --cacert "$ES_CA" --user elastic \
   }'
 ```
 
-Do đã thêm `p003`, kết quả ví dụ này dự kiến có **ba hit** (`p001`, `p002`, `p003`) sau khi đã refresh các document cũ. Việc sử dụng `--data-binary` hoặc `--data` với curl mà không chỉ định `--request` sẽ khiến curl mặc định thực hiện **POST** trong nhiều tình huống; vì thế phải kiểm tra đúng phương thức mà endpoint cho phép.
+With `p003` added, this query is expected to return **three hits** (`p001`, `p002`, `p003`) once previous documents have refreshed. Passing `--data-binary` or `--data` to curl without specifying `--request` makes curl default to **POST** in many cases; always confirm which HTTP method the target endpoint allows.
 
-Đối với dữ liệu dài, có thể lưu body JSON vào file trên máy đang chạy curl rồi gửi bằng `--data-binary @request.json`. Cách này giảm rủi ro lỗi dấu nháy khi viết lệnh dài:
+For larger payloads, save the JSON body to a file on the machine running curl and send it via `--data-binary @request.json`. This eliminates quoting errors on long commands:
 
 ```bash
 curl --cacert "$ES_CA" --user elastic \
@@ -346,11 +346,11 @@ curl --cacert "$ES_CA" --user elastic \
   --data-binary @request.json
 ```
 
-Ở ví dụ cuối, `request.json` phải được người học tạo trước, chứa một JSON body hợp lệ tương tự truy vấn phía trên; đây không phải một file có sẵn trong module.
+In this last example, you must create `request.json` beforehand with a valid JSON body similar to the query above; it is not a pre-existing file in the module.
 
-### 6.4. Trường hợp dùng API key
+### 6.4. Using an API Key
 
-Nếu môi trường cấp một API key có quyền phù hợp, Elasticsearch nhận header `Authorization: ApiKey ...`. Ví dụ với biến môi trường `ES_API_KEY` đã được nạp an toàn trước đó và chứa **encoded API key**:
+If your environment provides an appropriately scoped API key, Elasticsearch accepts the `Authorization: ApiKey ...` header. Example using an `ES_API_KEY` environment variable loaded securely beforehand containing the **encoded API key**:
 
 ```bash
 curl --cacert "$ES_CA" \
@@ -358,13 +358,13 @@ curl --cacert "$ES_CA" \
   "$ES_URL/_cluster/health?pretty"
 ```
 
-Không ghi API key thật vào bài giảng, commit Git, log terminal hoặc ảnh chụp màn hình. Không nhầm **encoded API key** với cặp `id` và `api_key` tách rời trong phản hồi tạo key. Quyền của key phải vừa đủ cho endpoint đang gọi; nhiều API quản trị cluster yêu cầu quyền khác API đọc index.
+Never place real API keys into course notes, Git commits, terminal logs, or screenshots. Do not confuse the **encoded API key** with the separate `id` and `api_key` fields in the key creation response. Ensure the key holds the right permissions for the endpoint being called; many cluster admin APIs require different privileges than reading an index.
 
-## 7. Dùng curl trên Windows PowerShell
+## 7. Using curl on Windows PowerShell
 
-Trong **Windows PowerShell 5.1**, từ `curl` có thể là alias của `Invoke-WebRequest` thay vì chương trình curl thực. Dùng **`curl.exe`** khi muốn chắc chắn chạy curl theo đúng các tùy chọn trong bài. Trong PowerShell, các biến được tham chiếu bằng `$env:...` hoặc `$tenBien`, và ký tự xuống dòng của Bash (`\`) không phải cú pháp nối lệnh của PowerShell.
+In **Windows PowerShell 5.1**, `curl` may be an alias for `Invoke-WebRequest` rather than the actual curl binary. Invoke **`curl.exe`** to guarantee running real curl with the flags shown here. In PowerShell, variables use `$env:...` or `$varName`, and Bash's line-continuation backslash (`\`) is not PowerShell syntax.
 
-Ví dụ kiểm tra cluster bằng PowerShell (chạy trên máy có `curl.exe`):
+Example checking cluster health in PowerShell (on a machine with `curl.exe`):
 
 ```powershell
 $esUrl = 'https://localhost:9200'
@@ -373,7 +373,7 @@ $esCa = '.\http_ca.crt'
 curl.exe --cacert $esCa --user elastic "$esUrl/_cluster/health?pretty"
 ```
 
-Khi cần body JSON có nhiều dấu nháy và ký tự tiếng Việt, cách ít phụ thuộc vào quy tắc quote của từng phiên bản PowerShell là viết body ra file **UTF-8 không BOM**, sau đó dùng `--data-binary @file`:
+When sending JSON bodies with nested quotes and Vietnamese characters, the approach least sensitive to PowerShell version quoting quirks is writing the body to a **UTF-8 without BOM** file and passing `--data-binary @file`:
 
 ```powershell
 $json = @'
@@ -391,11 +391,11 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 curl.exe --cacert $esCa --user elastic --request POST "$esUrl/lab-env-007-products/_search" --header 'Content-Type: application/json' --data-binary '@es-search-request.json'
 ```
 
-Lệnh này tạo file `es-search-request.json` **trên máy của người học** ở thư mục PowerShell hiện hành; có thể xóa file thực hành sau khi chạy. Với PowerShell 7, thao tác UTF-8 mặc định khác PowerShell 5.1, nhưng cách viết file không BOM ở trên vẫn biểu đạt rõ encoding yêu cầu.
+This creates `es-search-request.json` **on your machine** in the current PowerShell directory; you can remove the scratch file afterward. PowerShell 7 has different UTF-8 defaults than PowerShell 5.1, yet explicitly writing UTF-8 without BOM works reliably across both.
 
-## 8. Cách đọc phản hồi và chẩn đoán lỗi
+## 8. Reading Responses and Diagnosing Errors
 
-Một HTTP response gồm **status code**, **header** và **body**. Elasticsearch thường phản hồi JSON có cấu trúc mô tả kết quả thành công hoặc lỗi, ví dụ:
+An HTTP response consists of a **status code**, **headers**, and a **body**. Elasticsearch usually responds with structured JSON describing success or error details, such as:
 
 ```json
 {
@@ -407,9 +407,9 @@ Một HTTP response gồm **status code**, **header** và **body**. Elasticsearc
 }
 ```
 
-Đây là hình dạng phản hồi minh họa rút gọn, không phải cấu trúc lỗi đầy đủ của mọi phiên bản.
+This is a simplified illustration, not the complete error structure across every version.
 
-Trong Console, xem status bên cạnh khung phản hồi. Với curl, có thể xem cả header bằng `-i`, chỉ in header bằng `-I` **khi endpoint hỗ trợ phương thức HEAD**, hoặc thêm `-w` để in mã HTTP:
+In Console, check the status shown beside the response pane. With curl, include response headers with `-i`, print headers only with `-I` **when the endpoint supports HEAD**, or append `-w` to display the HTTP code:
 
 ```bash
 curl --cacert "$ES_CA" --user elastic \
@@ -418,62 +418,62 @@ curl --cacert "$ES_CA" --user elastic \
   "$ES_URL/_cluster/health?pretty"
 ```
 
-`--silent --show-error` giảm thông tin tiến trình nhưng vẫn hiện lỗi mạng; không tự khiến curl báo exit code khác 0 cho mọi HTTP 4xx/5xx. Khi tự động hóa, cần kiểm tra cả mã HTTP hoặc chọn cờ xử lý lỗi phù hợp với phiên bản curl đang dùng.
+`--silent --show-error` suppresses progress bars while still displaying network errors; it does not automatically cause curl to return a non-zero exit code on every HTTP 4xx/5xx. In automation, check the HTTP status code or choose appropriate failure flags for your curl version.
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| `curl: (7) Failed to connect` / connection refused | Elasticsearch chưa chạy, sai host/cổng, endpoint chưa được mở. | Kiểm tra dịch vụ, URL, network hoặc port mapping container. |
-| `curl: (60) SSL certificate problem` | CA chưa được tin cậy, thiếu CA hoặc certificate/hostname không hợp lệ. | Dùng CA đúng, kiểm tra tên host trên chứng chỉ và cấu hình TLS. |
-| Lỗi HTTP/HTTPS, ví dụ server từ chối plaintext | Đang gọi `http://` vào endpoint chỉ cho phép HTTPS, hoặc ngược lại. | Xác nhận protocol từ cấu hình/deployment thực tế. |
-| HTTP `400` | Body JSON sai cú pháp hoặc tham số API không hợp lệ. | Đọc `error.type` và `error.reason`; kiểm tra dấu ngoặc, dấu phẩy, kiểu dữ liệu, `Content-Type`. |
-| HTTP `401` | Chưa gửi xác thực hoặc credential không hợp lệ. | Kiểm tra tài khoản/mật khẩu, API key, header `Authorization`. |
-| HTTP `403` | Đã xác thực nhưng thiếu quyền để thực hiện thao tác. | Kiểm tra quyền tài khoản hoặc role/API key tương ứng API. |
-| HTTP `404` | Index hoặc đường dẫn API không tồn tại, tùy request. | So lại tên index, ID, endpoint và phương thức. |
-| HTTP `405` | Phương thức HTTP không được endpoint hỗ trợ. | Đối chiếu REST API; ví dụ `POST /_search` khi gửi body từ curl. |
-| HTTP `409` | Xung đột thao tác, phiên bản hoặc tài nguyên tùy API. | Đọc chi tiết lỗi trước khi thử lại. |
-| HTTP `429` / `503` | Cluster từ chối/tạm thời không thể xử lý do tải, trạng thái hoặc tài nguyên. | Kiểm tra sức khỏe, tải, log và chính sách retry có giới hạn. |
+| `curl: (7) Failed to connect` / connection refused | Elasticsearch is not running, wrong host/port, port not exposed. | Check service status, URL, network, or container port mapping. |
+| `curl: (60) SSL certificate problem` | CA not trusted, missing CA, or invalid certificate/hostname. | Provide the right CA, check certificate hostname and TLS config. |
+| HTTP/HTTPS error, e.g. server rejects plaintext | Calling `http://` against an HTTPS-only endpoint, or vice versa. | Verify the actual protocol from cluster/deployment config. |
+| HTTP `400` | Malformed JSON body or invalid API parameters. | Read `error.type` and `error.reason`; check braces, commas, data types, and `Content-Type`. |
+| HTTP `401` | Missing or invalid authentication credentials. | Check username/password, API key, and `Authorization` header. |
+| HTTP `403` | Authenticated, but lacks permission for the operation. | Check account roles or API key privileges for the target API. |
+| HTTP `404` | Index or API path does not exist, depending on request. | Re-check index name, document ID, endpoint path, and HTTP method. |
+| HTTP `405` | HTTP method not supported by the endpoint. | Consult REST API docs; e.g., use `POST /_search` when sending a body with curl. |
+| HTTP `409` | Operation, version, or resource conflict depending on API. | Read error details before retrying. |
+| HTTP `429` / `503` | Cluster rejected or temporarily unavailable due to load, state, or resources. | Check health, load, logs, and bounded retry policies. |
 
-### Quy trình xử lý một request lỗi
+### Workflow for Debugging a Failed Request
 
-1. Xác nhận **đích** đang gọi là Elasticsearch hay Kibana, có đúng scheme/host/port không.
-2. Với curl, kiểm tra kết nối và chứng chỉ TLS trước khi kiểm tra Query DSL.
-3. Xem **HTTP status** và `error.type`, `error.reason` trong JSON phản hồi.
-4. Kiểm tra phương thức HTTP, tên index, đường dẫn, query parameters, JSON và `Content-Type`.
-5. Kiểm tra quyền của credential/API key, sau đó mới xem các yếu tố shard/cluster nếu lỗi liên quan tới dữ liệu.
+1. Confirm the **target** is Elasticsearch rather than Kibana, with the correct scheme, host, and port.
+2. With curl, verify network connectivity and TLS certificates before debugging Query DSL.
+3. Read the **HTTP status** along with `error.type` and `error.reason` in the JSON response.
+4. Check the HTTP method, index name, path, query parameters, JSON syntax, and `Content-Type`.
+5. Check credential/API key privileges, then inspect shard/cluster state if the error relates to data availability.
 
-Hãy thử thay `GET /lab-env-007-products/_doc/p001` thành `GET /lab-env-007-products/_doc/unknown` để quan sát ý nghĩa `found: false` và HTTP `404` khi document không tồn tại; sau đó so sánh với lỗi index không tồn tại (`GET /unknown-index/_search`). Cả hai có thể cùng mã `404` nhưng ý nghĩa khác nhau.
+Try changing `GET /lab-env-007-products/_doc/p001` to `GET /lab-env-007-products/_doc/unknown` to observe `found: false` with HTTP `404` for a missing document, and compare it with a missing index (`GET /unknown-index/_search`). Both can return `404` while meaning different things.
 
-## 9. Thói quen vận hành an toàn khi thực hành
+## 9. Safe Operational Habits While Practicing
 
-- **Luôn chọn đúng cluster và index:** tên index `lab-env-007-products` trong bài chỉ là dữ liệu mẫu; `PUT`, `POST` và `DELETE` có thể thay đổi dữ liệu thật nếu trỏ sai môi trường.
-- **Giữ bí mật credential:** không đưa mật khẩu vào URL, file được commit, transcript hoặc screenshot; ưu tiên tài khoản và API key có quyền tối thiểu. Lệnh `curl -u elastic` với mật khẩu được nhập tương tác phù hợp cho lab nhỏ.
-- **Duy trì kiểm tra TLS:** dùng CA tin cậy, kiểm tra hostname và dùng HTTPS cho đường truyền có thông tin nhạy cảm.
-- **Giữ request tái lập được:** ghi rõ phương thức, URL, JSON, header cần thiết, phiên bản API và điều kiện đầu vào. Console có History và chức năng Copy as để tiện thử nghiệm.
-- **Hiểu tác động của refresh:** dữ liệu vừa ghi có thể đọc theo ID trước khi xuất hiện trong tìm kiếm; `?refresh=wait_for` hoặc refresh thủ công chỉ nên dùng khi có lý do.
-- **Chỉ xóa khi chủ động:** muốn dọn index thực hành, phải chắc chắn rằng đây là index riêng của bạn rồi mới chạy request dưới đây. Lệnh này xóa toàn bộ document và cấu hình của index đó:
+- **Always double-check target cluster and index:** `lab-env-007-products` is only sample data; `PUT`, `POST`, and `DELETE` can alter real data if pointed at the wrong environment.
+- **Protect credentials:** never paste passwords into URLs, committed files, transcripts, or screenshots; prefer least-privilege accounts and API keys. `curl -u elastic` with interactive password prompts suits small labs.
+- **Keep TLS verification enabled:** use trusted CAs, verify hostnames, and use HTTPS for connections carrying sensitive data.
+- **Keep requests reproducible:** document HTTP method, URL, JSON payload, required headers, API version, and preconditions. Console provides History and Copy as to streamline experimentation.
+- **Understand refresh behavior:** newly indexed data can be fetched by ID before appearing in searches; use `?refresh=wait_for` or manual refresh only when justified.
+- **Delete only deliberately:** to clean up the practice index, confirm it is your own lab index before running the command below, which deletes all documents and settings of that index:
 
 ```http
-# CHỈ dùng sau khi đã xác nhận đúng index của bài lab.
+# ONLY run after confirming this is your lab index.
 DELETE /lab-env-007-products
 ```
 
-Không chạy lệnh xóa trước khi hoàn thành các ví dụ truy vấn và đối chiếu kết quả.
+Do not run the delete command before completing the query examples and verifying results.
 
-## 10. Bài tập củng cố
+## 10. Reinforcement Exercises
 
-1. Trong Dev Tools, dùng `GET /` và `GET /_cluster/health?pretty` để ghi nhận tên cluster, phiên bản Elasticsearch và trạng thái hiện tại. Chạy lệnh curl tương đương và so sánh phản hồi.
-2. Tạo index `lab-env-007-products`, thêm `p001` và `p002`; giải thích vì sao `title` chọn `text` nhưng `brand` chọn `keyword`.
-3. Gửi truy vấn `match` từ cả Console và curl; xác nhận `_id` và số hit sau refresh. Sau khi thêm `p003`, giải thích vì sao số hit tăng từ 2 lên 3.
-4. Gửi `term` query với `category: audio` và một `terms` aggregation trên `brand`; dự đoán và kiểm tra `doc_count` của từng bucket sau khi có đủ ba document.
-5. Cố tình gọi một document ID không tồn tại và một index không tồn tại. So sánh HTTP status và JSON body, phân biệt lỗi với tình trạng dữ liệu không có kết quả.
-6. Giải thích vì sao lệnh `curl` chạy được trên máy host nhưng lỗi khi thay `localhost` và chạy trong một container khác.
+1. In Dev Tools, run `GET /` and `GET /_cluster/health?pretty` to record the cluster name, Elasticsearch version, and current status. Run equivalent curl commands and compare responses.
+2. Create index `lab-env-007-products`, add `p001` and `p002`, and explain why `title` uses `text` while `brand` uses `keyword`.
+3. Run the `match` query from both Console and curl; verify `_id` values and hit count after refresh. After adding `p003`, explain why hit count rises from 2 to 3.
+4. Run the `term` query with `category: audio` and a `terms` aggregation on `brand`; predict and verify `doc_count` for each bucket once all three documents exist.
+5. Intentionally query a nonexistent document ID and a nonexistent index. Compare HTTP status and JSON bodies, distinguishing errors from empty search results.
+6. Explain why a `curl` command that works on the host fails when run with `localhost` inside a different container.
 
-**Tự kiểm tra kết quả mong đợi:** trước khi thêm `p003`, truy vấn `match` theo `Bluetooth` có 2 hit và bucket `Acme Audio` có 2 document; sau khi thêm `p003`, truy vấn `match` có 3 hit, `Acme Audio` vẫn có 2 và `Demo Brand` có 1. Các số liệu này đúng khi chỉ có ba document mẫu trong index và quá trình ghi/refresh đã hoàn tất.
+**Expected self-check numbers:** before adding `p003`, the `match` query for `Bluetooth` returns 2 hits and the `Acme Audio` bucket has 2 documents; after adding `p003`, the `match` query returns 3 hits, `Acme Audio` still has 2, and `Demo Brand` has 1. These counts hold when only the three sample documents exist in the index and indexing/refresh has completed.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [Elastic — Run API requests with Console](https://www.elastic.co/docs/explore-analyze/query-filter/tools/console): cú pháp, cách chạy request, comment, lịch sử, Copy as và các chức năng của Console.
-- [Elastic — Elasticsearch API conventions](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/api-conventions): giao thức HTTP, yêu cầu `Content-Type` và UTF-8 cho JSON.
-- [Elastic — Automatic security setup](https://www.elastic.co/docs/deploy-manage/security/self-auto-setup): cách bảo mật được cấu hình tự động và chứng chỉ `http_ca.crt`.
-- [Elastic — Set up security in self-managed deployments](https://www.elastic.co/docs/deploy-manage/security/self-setup): lưu ý khi bật xác thực, TLS và cấu hình Kibana.
-- [curl — Everything curl](https://everything.curl.dev/): cách dùng phương thức HTTP, header, body, chứng chỉ và mã lỗi trong curl.
+- [Elastic — Run API requests with Console](https://www.elastic.co/docs/explore-analyze/query-filter/tools/console): syntax, running requests, comments, history, Copy as, and Console features.
+- [Elastic — Elasticsearch API conventions](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/api-conventions): HTTP semantics, `Content-Type`, and UTF-8 requirements for JSON.
+- [Elastic — Automatic security setup](https://www.elastic.co/docs/deploy-manage/security/self-auto-setup): how security is configured automatically and the `http_ca.crt` certificate.
+- [Elastic — Set up security in self-managed deployments](https://www.elastic.co/docs/deploy-manage/security/self-setup): notes on enabling authentication, TLS, and configuring Kibana.
+- [curl — Everything curl](https://everything.curl.dev/): HTTP methods, headers, bodies, certificates, and curl exit codes.

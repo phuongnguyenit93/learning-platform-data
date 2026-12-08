@@ -1,51 +1,51 @@
-# Mở rộng consumer theo phân vùng và đặc điểm công việc
+# Scaling Consumers by Partitions and Workload Characteristics
 
-## 1. Bối cảnh: tăng số consumer không luôn tăng thông lượng
+## 1. Context: Adding Consumers Does Not Always Increase Throughput
 
-Trong microservices, một producer có thể phát hàng nghìn sự kiện mỗi giây vào Kafka, RabbitMQ, Amazon SQS hoặc một nền tảng streaming khác. Consumer xử lý sự kiện để lưu trạng thái, gửi thông báo, tính toán báo cáo, đồng bộ dữ liệu hoặc gọi API bên ngoài. Khi lưu lượng tăng, phản xạ quen thuộc là tăng số replica của consumer từ 2 lên 10.
+In microservices, a producer can publish thousands of events per second into Kafka, RabbitMQ, Amazon SQS, or another streaming platform. Consumers process events to persist state, send notifications, compute reports, synchronize data, or call external APIs. When traffic climbs, the reflexive response is scaling consumer replicas from 2 to 10.
 
-Nhưng số instance không phải biến duy nhất quyết định năng lực xử lý. Với Kafka, **số partition trong một consumer group giới hạn số consumer có thể chủ động đọc song song** từ topic đó. Với RabbitMQ hoặc SQS, cơ chế phân phối và ordering khác: một queue có thể được chia cho nhiều worker, nhưng prefetch, visibility timeout, FIFO message group và downstream capacity vẫn giới hạn thông lượng thực tế.
+However, instance count is not the sole variable governing processing capacity. In Kafka, **the number of partitions in a consumer group bounds how many consumers can actively read in parallel** from that topic. In RabbitMQ or SQS, distribution and ordering mechanics differ: a queue can be shared across multiple workers, yet prefetch, visibility timeouts, FIFO message groups, and downstream capacity still limit real throughput.
 
-Một số tình huống:
-- Topic Kafka có 6 partition, deploy 12 consumer cùng group: thông thường chỉ tối đa 6 member được giao partition; các member còn lại nhàn rỗi.
-- Topic có 24 partition và 24 consumer, nhưng 70% sự kiện cùng một customer key: partition chứa key nóng bị nghẽn trong khi phần lớn partition khác nhẹ.
-- Tăng từ 4 lên 16 consumer khiến database có 16 lần số connection và write concurrency: consumer nhanh hơn trong vài giây rồi database quá tải, timeout và retry tăng.
-- Consumer tính toán CPU nặng không tăng throughput vì CPU limit của pod quá thấp.
-- Consumer gọi API có rate limit 100 requests/giây; tăng replica chỉ khiến nhận nhiều 429 hơn.
-- Consumer xử lý batch chậm hơn `max.poll.interval.ms` và bị rebalance lặp, tạo lag tăng dù đã scale.
+Common scenarios:
+- A Kafka topic has 6 partitions, 12 consumers deployed in the same group: typically at most 6 members receive partition assignments; the remaining members sit idle.
+- A topic has 24 partitions and 24 consumers, yet 70% of events share one customer key: the partition holding the hot key bottlenecks while most other partitions sit lightly loaded.
+- Scaling from 4 to 16 consumers multiplies database connections and write concurrency by 4x: consumers run faster for a few seconds until the database overloads, raising timeouts and retries.
+- CPU-heavy consumers fail to gain throughput because pod CPU limits are too low.
+- Consumers call an API rate-limited to 100 requests/second; adding replicas only produces more 429s.
+- Consumers process batches slower than `max.poll.interval.ms` and suffer repeated rebalances, growing lag despite scaling.
 
-**Mục tiêu bài học:** chọn mức song song dựa trên **phân vùng dữ liệu, loại công việc, giới hạn downstream, yêu cầu ordering và hành vi khi lỗi**, thay vì chỉ tăng replica theo cảm tính.
+**Lesson objective:** choose parallelism based on **data partitioning, workload type, downstream limits, ordering requirements, and failure behavior**, rather than blindly scaling replicas.
 
-Sau bài học, bạn có thể:
-1. Giải thích mối quan hệ giữa topic partition, consumer group và worker concurrency.
-2. Phân biệt mở rộng theo partition và song song bên trong một consumer.
-3. Lựa chọn partition key để cân bằng load mà không phá ordering nghiệp vụ.
-4. Ước lượng năng lực xử lý, thời gian xả backlog và điểm nghẽn.
-5. Tối ưu cho workload CPU-bound, I/O-bound, DB-bound và external API-bound.
-6. Thiết kế autoscaling theo consumer lag, age và giới hạn tài nguyên.
-7. Xử lý offset commit, rebalance, idempotency, retry, DLQ và backpressure.
-8. Áp dụng đúng mô hình cho Kafka, Kafka Streams, RabbitMQ, SQS và Kinesis.
+After this lesson, you will be able to:
+1. Explain the relationship between topic partitions, consumer groups, and worker concurrency.
+2. Distinguish partition-level scaling from intra-consumer concurrency.
+3. Choose partition keys to balance load without breaking business ordering.
+4. Estimate processing capacity, backlog drain times, and bottlenecks.
+5. Optimize for CPU-bound, I/O-bound, DB-bound, and external API-bound workloads.
+6. Design autoscaling based on consumer lag, message age, and resource limits.
+7. Handle offset commits, rebalances, idempotency, retries, DLQs, and backpressure.
+8. Apply appropriate models to Kafka, Kafka Streams, RabbitMQ, SQS, and Kinesis.
 
-## 2. Phân biệt bốn loại song song
+## 2. Distinguishing Four Levels of Parallelism
 
-Trong kiến trúc event-driven, thường có ít nhất bốn cấp:
+In event-driven architectures, there are typically at least four levels:
 
-| Cấp | Đơn vị song song | Ai điều phối? | Hạn chế quan trọng |
+| Level | Parallelism Unit | Coordinated By | Key Constraint |
 | --- | --- | --- | --- |
-| **Partition/shard** | Những tập bản ghi có thứ tự riêng | Broker/stream platform | Số partition, key distribution và thứ tự |
-| **Consumer instance/member** | Tiến trình/pod tham gia cùng group | Group coordinator / consumer framework | Mỗi partition thường do một member trong group xử lý |
-| **Processing worker/thread** | Tác vụ xử lý business logic | Ứng dụng hoặc framework | Ordering, offset commit, CPU, thread safety |
-| **Downstream operation** | DB connection, HTTP request, transaction | Pool, limiter, database/API | Quota, locking, connection limits, latency |
+| **Partition/shard** | Independently ordered record streams | Broker/stream platform | Partition count, key distribution, and ordering |
+| **Consumer instance/member** | Processes/pods sharing a group | Group coordinator / consumer framework | Each partition is normally handled by one member in a group |
+| **Processing worker/thread** | Tasks executing business logic | Application or framework | Ordering, offset commits, CPU, thread safety |
+| **Downstream operation** | DB connections, HTTP requests, transactions | Pools, limiters, database/API | Quotas, locking, connection limits, latency |
 
-Tăng số worker thread trong một consumer có thể tăng xử lý song song nhưng không tạo thêm partition. Ngược lại, tăng partition không tự tăng throughput nếu consumer pool hoặc downstream đã đạt giới hạn.
+Adding worker threads inside a consumer can increase concurrent processing, but does not create extra partitions. Conversely, adding partitions does not boost throughput if consumer pools or downstream systems are already saturated.
 
-**Khả năng song song có ích** là mức nhỏ nhất trong những giới hạn có ý nghĩa ở từng giai đoạn của pipeline. Ví dụ 32 partition, 16 consumer, mỗi consumer một worker, nhưng database chỉ chịu được 40 writes/giây: 16 consumer không thể biến DB thành 160 writes/giây.
+**Useful parallelism** is the minimum among the meaningful limits at every stage of the pipeline. For instance, 32 partitions, 16 consumers, 1 worker per consumer, yet a database sustaining only 40 writes/second: 16 consumers cannot turn the DB into 160 writes/second.
 
-Vì vậy phải lập **capacity budget từ đầu đến cuối** chứ không chỉ đo số message được `poll`.
+Therefore, build an **end-to-end capacity budget** rather than only measuring how many messages get `poll`ed.
 
-## 3. Kafka partition và consumer group hoạt động thế nào?
+## 3. How Do Kafka Partitions and Consumer Groups Work?
 
-Kafka lưu bản ghi theo thứ tự tăng dần của offset **bên trong từng partition**. Không có thứ tự toàn cục đơn giản giữa tất cả partition của một topic.
+Kafka stores records in monotonically increasing offset order **within each partition**. There is no simple global order across all partitions of a topic.
 
 ```text
 Topic orders.events: 6 partitions
@@ -58,31 +58,31 @@ P4: [o10]           ----> Consumer B
 P5: [o11]           ----> Consumer C
 
 Consumer group: order-projection
-  A, B, C  (mỗi partition gán cho một member tại một thời điểm)
+  A, B, C  (each partition assigned to one member at a time)
 ```
 
-Với mô hình consumer group subscribe topic theo cách thông thường:
-- Các member **cùng `group.id`** chia nhau các partition.
-- Một partition được gán cho một member trong group tại một thời điểm; một member có thể được gán nhiều partition.
-- Các group khác nhau đọc độc lập và có offset riêng. Ví dụ `order-projection` và `order-audit` đều có thể đọc toàn bộ topic.
-- Khi member tham gia/rời group hoặc topology thay đổi, coordinator có thể **rebalance** phân chia lại partition.
-- Partition count giới hạn số member có việc hữu ích khi topic chỉ có một tập partition cố định.
+In a standard consumer group subscription:
+- Members **sharing `group.id`** divide the partitions among themselves.
+- A partition is assigned to one member in the group at a time; one member can receive multiple partitions.
+- Different groups read independently with separate offsets. For example, `order-projection` and `order-audit` can both read the entire topic.
+- When members join/leave or topology changes, the coordinator may **rebalance** partition assignments.
+- Partition count bounds the number of usefully active members when subscribing to a single fixed-partition topic.
 
-Ví dụ với 8 partition:
-- 1 member có thể nhận 8 partition.
-- 4 member có thể mỗi member nhận khoảng 2 partition.
-- 8 member có thể mỗi member nhận 1 partition.
-- 12 member thường có 4 member không được gán partition của topic này.
+Example with 8 partitions:
+- 1 member can receive 8 partitions.
+- 4 members can each receive ~2 partitions.
+- 8 members can each receive 1 partition.
+- 12 members typically leave 4 members with no partitions assigned for this topic.
 
-Đây là quy tắc phổ biến cho một topic của một group. Nếu group subscribe nhiều topic, assignment thực tế phụ thuộc tổng các partition, assignor, subscription pattern và chính sách phân phối; không thể chỉ lấy partition count của một topic rồi kết luận mọi member sẽ nhàn rỗi.
+This is the common rule for one topic and one group. If a group subscribes to multiple topics, actual assignment depends on total partitions, the assignor, subscription patterns, and distribution policies; you cannot look at a single topic's partition count and assume extra members are always idle.
 
-**Không nhầm consumer group với subscription “mỗi replica đều cần nhận tất cả event”.** Nếu mỗi replica có group.id khác nhau, tất cả có thể đọc toàn bộ topic, tạo side effect trùng, không phải tăng capacity cho một logical consumer.
+**Do not confuse consumer groups with "every replica needs every event" subscriptions.** Giving each replica a distinct `group.id` makes every replica read the entire topic, duplicating side effects rather than scaling capacity for one logical consumer.
 
-## 4. Partition key là quyết định kiến trúc nghiệp vụ
+## 4. Partition Keys Are a Business Architecture Decision
 
-Kafka dùng partitioner để chọn partition. Khi cung cấp key ổn định, các record cùng key thường đi tới một partition theo chính sách partitioner hiện hành. Điều này cho phép duy trì thứ tự của một chuỗi sự kiện liên quan khi producer gửi đúng thứ tự và delivery semantics được xử lý phù hợp.
+Kafka uses a partitioner to select a partition. Providing a consistent key generally routes records with the same key to the same partition under the active partitioner policy. This preserves order for related event sequences when producers emit in order and delivery semantics are handled properly.
 
-Ví dụ:
+Example:
 
 ```text
 Event key: orderId
@@ -90,314 +90,314 @@ Event key: orderId
   order-77 -> P5: Created, Cancelled
 ```
 
-Key nên đại diện cho **đơn vị cần bảo toàn thứ tự**, thường là aggregate ID như `orderId`, `accountId` hoặc `shipmentId`. Chọn key ngẫu nhiên cho mọi event giúp phân tải nhưng có thể làm các event của cùng aggregate rơi vào những partition khác nhau, từ đó khó đảm bảo state machine xử lý theo thứ tự.
+The key should represent **the unit requiring ordering**, typically an aggregate ID such as `orderId`, `accountId`, or `shipmentId`. Choosing random keys for every event spreads load, but scatters events of the same aggregate across partitions, making ordered state-machine processing difficult.
 
-Đặt key ở mức quá rộng cũng nguy hiểm:
-- Key bằng `tenantId` khiến một tenant lớn dồn tất cả event về một partition.
-- Key bằng một giá trị cố định `billing` khiến topic nhiều partition nhưng chỉ một partition có tải.
-- Key bằng timestamp giây có thể gây skew và không phản ánh ordering nghiệp vụ.
-- Key bằng entity ID nhưng một entity quá nóng có thể bão hòa một partition.
+Overly broad keys are also dangerous:
+- Keying by `tenantId` funnels all events of a large tenant onto one partition.
+- Keying by a constant value `billing` puts all load onto one partition despite having many.
+- Keying by second-level timestamps causes skew and ignores business ordering.
+- Keying by entity ID when one entity is extremely hot can saturate a partition.
 
-### Quy tắc chọn key
+### Key Selection Rules
 
-1. Xác định phạm vi ordering thật sự cần: per order, per account, per customer hay không cần.
-2. Đo phân phối cardinality và traffic theo key, không chỉ số lượng key.
-3. Đảm bảo producer gửi key đúng, nhất quán giữa tất cả nơi phát event.
-4. Xác định hành vi khi key null, thay serializer, thay partitioner hoặc tăng số partition.
-5. Không giả định per-key ordering nếu các producer khác nhau phát event cạnh tranh mà không có sequence/version.
-6. Với key cực nóng, xem xét phân tách workload hoặc đổi mô hình aggregate khi nghiệp vụ cho phép.
+1. Identify the truly required ordering scope: per order, per account, per customer, or none.
+2. Measure key cardinality and traffic distribution, not just key count.
+3. Ensure producers send keys accurately and consistently across all event emitters.
+4. Define behavior for null keys, serializer changes, partitioner changes, or partition count increases.
+5. Never assume per-key ordering if competing producers emit events without sequences/versions.
+6. For extreme hot keys, evaluate workload splitting or aggregate model changes when business rules permit.
 
-**Không có cách chia một chuỗi bắt buộc xử lý tuần tự của một aggregate thành nhiều partition mà vẫn tự động giữ nguyên thứ tự.** Nếu xử lý song song trên cùng aggregate, cần thêm cơ chế sequence, optimistic concurrency, reconciliation hoặc thay đổi mô hình nghiệp vụ.
+**There is no automatic way to split a strictly sequential aggregate stream across multiple partitions while preserving order.** Parallelizing the same aggregate requires sequences, optimistic concurrency, reconciliation, or domain model adjustments.
 
-## 5. Số partition: giới hạn song song nhưng không phải nút tăng tốc vô hạn
+## 5. Partition Count: A Parallelism Bound, Not an Infinite Speed Dial
 
-Tăng partition count có thể nâng trần số consumer active, nhưng mỗi partition có chi phí metadata, file handles, scheduling, network, replication và vận hành. Partition quá nhiều làm tăng overhead của broker và consumer, trong khi partition quá ít khóa trần horizontal scaling.
+Increasing partition counts raises the ceiling on active consumers, yet each partition carries metadata, file handles, scheduling, networking, replication, and operational overhead. Too many partitions inflate broker and consumer overhead, while too few lock down horizontal scaling.
 
-Khi thiết kế ban đầu, cần hỏi:
-- Throughput event/giây hiện tại và dự báo đỉnh là bao nhiêu?
-- Mỗi event cần bao nhiêu CPU, I/O, database writes, external requests?
-- Có ordering theo key nào bắt buộc không?
-- Một partition xử lý ổn định bao nhiêu event/giây với workload này?
-- Dự kiến mở rộng tới bao nhiêu consumer instances/processing slots?
-- Có bao nhiêu topic/consumer group, retention và replication factor?
-- Broker cluster có đủ capacity cho partition count đó không?
+At initial design time, ask:
+- What are current and projected peak events/second?
+- How much CPU, I/O, database writes, and external requests does each event require?
+- Is any per-key ordering mandatory?
+- How many events/second can one partition sustain for this workload?
+- Up to how many consumer instances/processing slots do we expect to scale?
+- How many topics/consumer groups, retention periods, and replication factors exist?
+- Does the broker cluster have capacity for that partition count?
 
-Một cách ước lượng sơ bộ:
+A rough initial estimate:
 
 ```text
 required_partitions ≳ ceil(peak_rate / sustainable_rate_per_partition)
 ```
 
-Ví dụ peak 12.000 event/giây, một partition có thể xử lý ổn định 500 event/giây ở workload đã đo: cần tối thiểu khoảng 24 partition **nếu phân phối key tương đối đều và downstream chịu được tổng throughput**. Kết quả chỉ là điểm khởi đầu; cần headroom và benchmark, không phải “đảm bảo 24 partition sẽ đạt mục tiêu”.
+For example, peak 12,000 events/second with one partition sustaining 500 events/second under measured workload: at least ~24 partitions **assuming relatively even key distribution and sufficient downstream throughput capacity**. This is only a starting point; add headroom and benchmark rather than assuming "24 partitions guarantees hitting the target."
 
-### Tăng partition trên topic đang chạy
+### Increasing Partitions on a Live Topic
 
-Với Kafka, tăng số partition của một topic có thể khiến key được ánh xạ vào partition khác khi partitioner dựa trên hash modulo partition count. Trong giai đoạn chuyển, các event cũ của key nằm ở partition trước, event mới có thể ở partition mới, dẫn đến việc **không còn bảo đảm thứ tự theo key xuyên lịch sử/cutover** theo giả định cũ.
+In Kafka, increasing a topic's partition count can alter key-to-partition mappings when partitioners hash modulo partition count. During the transition, older events for a key sit in the old partition while newer ones land in a new partition, breaking **historical/cutover per-key ordering guarantees** under the old assumption.
 
-Bởi vậy, **không tăng partition count trên production mà không đánh giá yêu cầu ordering và consumer state**. Lựa chọn gồm:
-- Chỉ tăng khi workload không cần strict per-key ordering qua thời điểm chuyển.
-- Dùng topic version mới với partition count khác và migration được thiết kế.
-- Áp dụng routing/partitioning policy có kiểm soát và cutover theo key.
-- Dùng sequence/version per aggregate, conditional writes hoặc cơ chế ordering ở domain.
-- Dừng/điều phối producer-consumer theo một kế hoạch có giới hạn khi hợp đồng yêu cầu.
+Therefore, **do not increase partition counts in production without assessing ordering requirements and consumer state**. Options include:
+- Increasing only when the workload needs no strict per-key ordering across the transition.
+- Introducing a versioned new topic with a different partition count and planned migration.
+- Applying controlled routing/partitioning policies and per-key cutovers.
+- Using per-aggregate sequences/versions, conditional writes, or domain-level ordering.
+- Pausing/coordinating producers and consumers on a bounded plan when contracts require.
 
-Nếu topic nhiều consumer group, tất cả group và Kafka Streams/stateful processing cần được đánh giá. Partition change là quyết định về **contract lưu trữ và routing**, không chỉ chỉnh một tham số throughput.
+If multiple consumer groups read the topic, evaluate all groups and Kafka Streams/stateful processors. Partition changes are **storage and routing contract decisions**, not mere throughput tuning knobs.
 
-## 6. Workload CPU-bound: giới hạn bởi năng lực tính toán
+## 6. CPU-Bound Workloads: Limited by Compute Capacity
 
-CPU-bound gồm:
-- Parse và kiểm tra payload nặng.
-- Mã hóa/giải mã, nén, hashing hoặc chuyển đổi dữ liệu.
-- Tính toán giá, tính điểm, analytics hoặc xử lý ảnh.
-- Validation phức tạp trên record lớn.
+CPU-bound work includes:
+- Heavy payload parsing and validation.
+- Encryption/decryption, compression, hashing, or data transformation.
+- Pricing calculations, scoring, analytics, or image processing.
+- Complex validation over large records.
 
-Dấu hiệu:
-- CPU usage và throttling cao.
-- Poll/consumer lag tăng trong khi network/DB không bão hòa.
-- Latency xử lý mỗi record tăng khi số worker vượt CPU quota.
-- Thêm replica hữu ích tới khi CPU cluster hoặc partition concurrency đạt giới hạn.
+Symptoms:
+- High CPU usage and throttling.
+- Growing poll/consumer lag while network/DB remain unsaturated.
+- Per-record processing latency rises when worker threads exceed CPU quota.
+- Adding replicas helps until cluster CPU or partition concurrency hits its limit.
 
-Hướng xử lý:
-1. Profile CPU trước khi scale để tránh tối ưu nhầm.
-2. Đo chi phí xử lý trung bình và p95/p99 theo loại event.
-3. Giữ số worker phù hợp số CPU thực được cấp; tránh tạo hàng trăm thread tranh vài CPU core.
-4. Tăng replica nếu còn partition và capacity cluster.
-5. Nếu mỗi record rất nặng, cân nhắc batch/vectorization hoặc tách workload theo stage.
-6. Ghi rõ nếu xử lý bất đồng bộ bên trong consumer, cách theo dõi hoàn tất theo offset phải an toàn.
+Remediation:
+1. Profile CPU before scaling to avoid optimizing the wrong thing.
+2. Measure average and p95/p99 processing cost per event type.
+3. Size worker threads to actual allocated CPU; avoid spawning hundreds of threads competing for a few cores.
+4. Scale replicas if partitions and cluster capacity allow.
+5. For very heavy records, consider batching/vectorization or multi-stage splitting.
+6. If processing asynchronously inside the consumer, document how offset completion is safely tracked.
 
-Ví dụ container được cấp 1 vCPU nhưng tạo thread pool 32 worker để tính hash CPU-bound: throughput có thể không tăng mà context switching, GC và throttling tăng. Cần benchmark ở CPU limits thực tế.
+For instance, a container allocated 1 vCPU spawning a 32-worker pool for CPU-bound hashing may gain zero throughput while worsening context switching, GC, and throttling. Benchmark under realistic CPU limits.
 
-## 7. Workload I/O-bound: giới hạn bởi latency và concurrency
+## 7. I/O-Bound Workloads: Limited by Latency and Concurrency
 
-I/O-bound gồm gọi HTTP API, query database, đọc object storage hoặc chờ network. Một worker dành nhiều thời gian chờ nên concurrency có thể tăng throughput, **nhưng chỉ tới khi downstream và connection pools chạm ngưỡng**.
+I/O-bound work includes calling HTTP APIs, querying databases, reading object storage, or waiting on networks. Workers spend most of their time waiting, so concurrency can boost throughput—**only up to where downstream services and connection pools saturate**.
 
-Mô hình xấp xỉ:
+Approximate model:
 
 ```text
 throughput ≈ in_flight_operations / average_latency
 ```
 
-Nếu mỗi request tới downstream mất trung bình 200 ms, 10 request in-flight lý thuyết tương đương khoảng 50 request/giây trong điều kiện không lỗi và không có overhead khác. Nếu downstream chỉ cho phép 30 request/giây, tăng lên 100 in-flight không tạo thêm quyền quota.
+If each downstream request averages 200 ms, 10 in-flight requests theoretically yield ~50 requests/second assuming zero errors or overhead. If downstream only permits 30 requests/second, increasing to 100 in-flight does not grant more quota.
 
-Cần giới hạn:
-- Max concurrent requests theo provider/tenant.
-- HTTP connection pool per route, timeout và retry budget.
-- DB connection pool và transaction concurrency.
-- Memory buffer của request đang chờ.
-- Deadline toàn operation và thời gian còn lại khi dequeue.
-- Token bucket/rate limiter ở consumer thay vì để upstream tạo 429 liên tục.
+Bound:
+- Max concurrent requests per provider/tenant.
+- HTTP connection pools per route, timeouts, and retry budgets.
+- DB connection pools and transaction concurrency.
+- Memory buffers for pending requests.
+- End-to-end operation deadlines and remaining time upon dequeue.
+- Token buckets/rate limiters in the consumer rather than triggering constant upstream 429s.
 
-Một consumer I/O-bound có thể dùng async I/O hoặc worker pool theo kiểu bounded concurrency. Tuy nhiên, **KafkaConsumer API thông thường không thread-safe**; poll, assignment, commit và seek cần một mô hình sở hữu rõ, không chia sẻ cùng instance KafkaConsumer để nhiều thread gọi bừa.
+An I/O-bound consumer can use async I/O or bounded-concurrency worker pools. However, **standard `KafkaConsumer` APIs are not thread-safe**; `poll`, assignment, `commit`, and `seek` need a clear ownership model rather than sharing one `KafkaConsumer` arbitrarily across threads.
 
-## 8. DB-bound: tăng consumer có thể làm giảm throughput
+## 8. DB-Bound Workloads: Adding Consumers Can Reduce Throughput
 
-Một pipeline consumer thường ghi database:
+A consumer pipeline commonly writes to a database:
 
 ```text
 Kafka partitions → Consumer workers → DB connection pool → PostgreSQL
 ```
 
-Nếu DB đã bão hòa CPU, IOPS, locks hoặc connection limit:
-- Tăng replicas tạo thêm connections và transactions.
-- Lock contention làm p99 latency tăng.
-- Retry sau deadlock/timeout phát sinh thêm tải.
-- Consumer lag tăng vì mỗi message mất nhiều thời gian hơn.
-- Thậm chí throughput thực tế giảm.
+If the DB is already saturated on CPU, IOPS, locks, or connections:
+- Adding replicas opens more connections and transactions.
+- Lock contention drives up p99 latency.
+- Retries after deadlocks/timeouts add extra load.
+- Consumer lag grows because every message takes longer.
+- Actual throughput can even drop.
 
-Hướng xử lý:
-- Batch write hợp lý, dùng prepared statements hoặc upsert có điều kiện.
-- Kiểm tra schema/index và các transaction giữ khóa lâu.
-- Giới hạn concurrent writes theo DB capacity, không theo partition count.
-- Phân vùng bảng hoặc tách workload lưu trữ khi thật sự phù hợp.
-- Tách những event chỉ đọc khỏi event ghi nặng bằng topics/consumer groups khác nếu cần SLA riêng.
-- Theo dõi `connection_pool_active/pending`, lock waits, deadlocks, IOPS, WAL/redo và DB p95 latency.
+Remediation:
+- Batch writes appropriately using prepared statements or conditional upserts.
+- Inspect schemas/indexes and long-lock transactions.
+- Cap concurrent writes by DB capacity, not partition count.
+- Partition tables or separate storage workloads when truly appropriate.
+- Separate read-heavy events from write-heavy events into different topics/consumer groups if separate SLAs are needed.
+- Monitor `connection_pool_active/pending`, lock waits, deadlocks, IOPS, WAL/redo, and DB p95 latency.
 
-**Partition giúp phân chia nguồn công việc, không phân chia tự động khả năng ghi của một database chung.**
+**Partitions divide the work stream; they do not automatically partition a shared database's write capacity.**
 
-## 9. External API-bound: quota và idempotency quyết định tốc độ
+## 9. External API-Bound Workloads: Quotas and Idempotency Dictate Speed
 
-Ví dụ consumer xử lý `ShipmentRequested` bằng cách gọi API vận chuyển. Provider cho phép 100 request/giây, nhưng Kafka có 48 partition và team tăng consumer lên 48 pod.
+Suppose a consumer processes `ShipmentRequested` by calling a shipping API. The provider allows 100 requests/second, while Kafka has 48 partitions and the team scales consumers to 48 pods.
 
-Nếu mỗi pod tự áp rate limit 100 request/giây, tổng lưu lượng có thể trở thành 4.800 request/giây và provider trả hàng loạt 429. Hạn mức thường áp cho **account/client/tenant**, không phải cho mỗi pod.
+If each pod enforces a local 100 requests/second rate limit, aggregate traffic can hit 4,800 requests/second and draw massive 429s. Quotas usually apply per **account/client/tenant**, not per pod.
 
-Thiết kế đúng:
-1. Xác định quota toàn cục theo credential/tenant/provider.
-2. Dùng rate limiter phân tán hoặc phân bổ quota có kiểm soát cho các consumer.
-3. Tôn trọng `Retry-After` và backoff/jitter phù hợp.
-4. Không retry mọi lỗi 4xx; phân loại transient vs permanent.
-5. Gắn idempotency key/operation ID cho API có side effect, nếu provider hỗ trợ.
-6. Khi timeout không biết kết quả, thực hiện reconciliation thay vì tạo thao tác mới không cùng identity.
-7. Có DLQ/manual review cho trường hợp không thể hoàn tất trong retry budget.
-8. Giữ consumer concurrency dưới giới hạn gây nghẽn của provider, kể cả khi Kafka partitions nhiều.
+Proper design:
+1. Identify global quotas per credential/tenant/provider.
+2. Use a distributed rate limiter or controlled quota allocation across consumers.
+3. Respect `Retry-After` and appropriate backoff/jitter.
+4. Do not retry all 4xx errors; separate transient from permanent failures.
+5. Attach idempotency keys/operation IDs to side-effecting APIs where supported.
+6. When timeouts leave outcomes unknown, reconcile instead of issuing new operations without shared identity.
+7. Maintain DLQs/manual review for failures exhausting retry budgets.
+8. Keep consumer concurrency below provider congestion limits, even with many Kafka partitions.
 
-Với provider rate limit nghiêm ngặt, consumer count thường phải dựa trên **quota** trước rồi mới dựa trên partition count.
+With strict provider rate limits, consumer counts must usually be sized by **quota** first, then by partition count.
 
-## 10. Workload không đồng đều: lag bình quân có thể che partition nóng
+## 10. Skewed Workloads: Average Lag Can Hide a Hot Partition
 
-Giả sử topic có 8 partition, tổng lag là 80.000 messages. Phân bố:
+Suppose a topic has 8 partitions and total lag is 80,000 messages. Distribution:
 
 ```text
-P0: 70.000  #############################  HOT
-P1:  2.000  ##
-P2:  2.000  ##
-P3:  1.500  #
-P4:  1.500  #
-P5:  1.000  #
-P6:  1.000  #
-P7:  1.000  #
+P0: 70,000  #############################  HOT
+P1:  2,000  ##
+P2:  2,000  ##
+P3:  1,500  #
+P4:  1,500  #
+P5:  1,000  #
+P6:  1,000  #
+P7:  1,000  #
 ```
 
-Tổng lag lớn không có nghĩa chỉ cần thêm consumer. Nếu P0 bị nóng do key duy nhất và yêu cầu xử lý tuần tự, việc tăng từ 8 lên 16 consumer **không làm P0 được đọc đồng thời bởi 2 member cùng group**.
+Large total lag does not automatically mean add consumers. If P0 is hot due to a single key requiring sequential handling, scaling from 8 to 16 consumers **will not let 2 members of the same group read P0 concurrently**.
 
-Các nguyên nhân phổ biến:
-- Một tenant/customer chiếm phần lớn event.
-- Event key quá ít giá trị, không phân phối đều.
-- Một loại event có processing time lớn.
-- Poison message lặp lại ở một offset gây chặn partition.
-- Một partition dùng downstream khóa riêng hoặc shard DB đã nóng.
-- Consumer assignment không đều vì nhiều topics, partition sizes hoặc cấu hình assignor.
+Common causes:
+- One tenant/customer generates most events.
+- Low-cardinality event keys that distribute unevenly.
+- One event type has heavy processing time.
+- A poison message repeating at an offset blocks the partition.
+- One partition hits a locked downstream key or hot DB shard.
+- Uneven consumer assignment across multiple topics, partition sizes, or assignor settings.
 
-Giải pháp phải đúng nguyên nhân:
-- Đo lag và throughput **theo partition**, kèm processing latency theo event type.
-- Thay key hoặc tách tenant lớn thành luồng riêng nếu nghiệp vụ cho phép.
-- Tách công việc nặng thành pipeline/topic với pool khác.
-- Tối ưu hot handler, batch hoặc cách truy cập DB.
-- Xử lý poison message có giới hạn thay vì retry vô hạn.
-- Chỉ tăng partition/replicas khi còn parallelism hợp lệ và đủ capacity.
+Fixes must target the cause:
+- Measure lag and throughput **per partition**, plus processing latency per event type.
+- Change keys or isolate large tenants onto dedicated flows if business rules permit.
+- Split heavy work into separate pipelines/topics with separate pools.
+- Optimize hot handlers, batching, or DB access patterns.
+- Bound poison message retries rather than retrying forever.
+- Increase partitions/replicas only when valid parallelism and capacity exist.
 
-Không tự thay key thành random UUID nếu domain cần đảm bảo ordering cho cùng order/account.
+Never arbitrarily replace keys with random UUIDs if the domain requires ordering per order/account.
 
-## 11. Song song bên trong một partition: lợi ích và cái giá
+## 11. Parallelism Within a Partition: Benefits and Costs
 
-Kafka chỉ có một member nhận một partition trong một group, nhưng ứng dụng có thể **đọc batch rồi dispatch các record sang worker pool**. Điều này có thể tăng tốc khi xử lý độc lập hoặc I/O-bound, nhưng làm offset commit và ordering phức tạp.
+Kafka assigns each partition to one member in a group, yet the app can **poll batches and dispatch records to a worker pool**. This can accelerate independent or I/O-bound work, at the cost of complex offset commits and ordering.
 
-Ví dụ:
+Example:
 
 ```text
 P2 offsets: 100, 101, 102, 103
 
 Consumer poll:
-  100 -> worker A (chậm)
-  101 -> worker B (xong)
-  102 -> worker C (xong)
-  103 -> worker D (xong)
+  100 -> worker A (slow)
+  101 -> worker B (done)
+  102 -> worker C (done)
+  103 -> worker D (done)
 
-Không được commit offset 104 nếu 100 chưa hoàn tất
-mà ứng dụng không có cơ chế replay/transaction riêng.
+Do not commit offset 104 if 100 has not finished
+unless the app has its own replay/transaction mechanism.
 ```
 
-Nếu commit offset cao trước khi tác vụ có offset thấp thành công, consumer restart có thể bỏ qua record chưa xử lý: **mất công việc**. Nếu giữ offset nhưng cho các event cùng aggregate xử lý đảo thứ tự, state machine có thể sai.
+Committing a higher offset before lower-offset tasks succeed means consumer restarts can skip unprocessed records: **lost work**. Holding the offset while letting same-aggregate events run out of order can corrupt state machines.
 
-Các chiến lược:
-- **Tuần tự theo partition:** dễ nhất để giữ order/commit, nhưng giới hạn throughput.
-- **Parallel per independent key:** route cùng key tới cùng worker lane, xử lý tuần tự trong lane, song song giữa các key; vẫn cần commit liên tục theo offset đã hoàn tất.
-- **Batch với bounded concurrency:** chờ hoàn thành toàn bộ batch rồi commit offset hợp lệ; cần timeout/backpressure và có thể ảnh hưởng latency.
-- **Outbox/inbox local durable handoff:** consumer ghi công việc vào durable store theo hợp đồng rồi mới ack nguồn; worker độc lập xử lý phía sau.
-- **Kafka Streams/processors:** dùng framework đã quản lý partition ownership/state thay vì tự triển khai offset logic thiếu kiểm chứng.
+Strategies:
+- **Sequential per partition:** easiest for preserving order and commits, though limits throughput.
+- **Parallel per independent key:** route same-key records to the same worker lane, sequential within a lane, parallel across keys; still commit only contiguous completed offsets.
+- **Bounded-concurrency batching:** wait for the whole batch to finish before committing valid offsets; requires timeouts/backpressure and may affect latency.
+- **Outbox/inbox local durable handoff:** consumer persists work to a durable store per contract before acking the source; independent workers process downstream.
+- **Kafka Streams/processors:** use frameworks that manage partition ownership/state rather than hand-rolling fragile offset bookkeeping.
 
-**Không commit theo “offset lớn nhất đã hoàn thành” một cách mù quáng.** Phải commit **ranh giới liên tục** mà mọi offset trước đó đã được xử lý hoặc được chuyển sang trạng thái bền vững theo hợp đồng.
+**Never blindly commit the "highest completed offset."** Commit the **contiguous boundary** up to which all prior offsets have completed or been durably handed off per contract.
 
-## 12. Tính toán sơ bộ throughput và thời gian xả backlog
+## 12. Preliminary Throughput and Backlog Drain Calculations
 
-Một mô hình công suất đơn giản:
+A simple capacity model:
 
-- `P`: số partition có công việc.
-- `C`: consumer members trong một group.
-- `R`: thông lượng xử lý bền vững của một partition-worker với loại event hiện tại.
-- `λ` (lambda): tốc độ sự kiện đến trung bình/đỉnh.
-- `μ` (mu): năng lực xử lý tổng có thể duy trì.
+- `P`: partitions with work.
+- `C`: consumer members in a group.
+- `R`: sustainable throughput of one partition-worker for the current event type.
+- `λ` (lambda): average/peak event arrival rate.
+- `μ` (mu): total sustainable processing capacity.
 
-Nếu mỗi consumer xử lý tuần tự trên partition được giao, có thể ước lượng trần sơ bộ:
+If each consumer processes assigned partitions sequentially, estimate a rough ceiling:
 
 ```text
 effective_parallel_slots ≤ min(P, C × slots_per_consumer)
 μ ≈ effective_parallel_slots × R
 ```
 
-Nhưng khi một member nhận nhiều partition, overhead poll, CPU, batch và cách handler chạy khiến “slots” không đơn giản bằng số partition; cần benchmark. Ngoài ra trần thực là mức nhỏ hơn giữa consumer-side capacity và downstream capacity.
+When one member owns multiple partitions, poll overhead, CPU, batching, and handler behavior mean "slots" do not map trivially to partition count; benchmark it. Moreover, the true ceiling is the lesser of consumer-side capacity and downstream capacity.
 
-Ví dụ:
-- P = 12 partition, C = 6 members.
-- Mỗi partition có thể xử lý bền vững khoảng 150 event/giây dưới workload hiện tại.
-- Nếu cả 12 partition thực sự được xử lý song song và downstream đủ khỏe, trần ước lượng là khoảng 1.800 event/giây.
-- Producer ghi 2.200 event/giây: lag sẽ tăng khoảng 400 event/giây theo mô hình ổn định này.
+Example:
+- P = 12 partitions, C = 6 members.
+- Each partition sustainably processes ~150 events/second under current workload.
+- If all 12 partitions actually run in parallel and downstream is healthy, estimated ceiling is ~1,800 events/second.
+- Producer writes 2,200 events/second: lag grows by ~400 events/second under this steady model.
 
-Nếu ingest giảm còn 1.000 event/giây và processing vẫn 1.800:
-- Năng lực xử lý backlog ròng ≈ 800 event/giây.
-- Với backlog 80.000 event, lý thuyết mất khoảng 100 giây để đuổi kịp.
-- Thực tế sẽ lâu hơn do skew, rebalances, spikes, retry, consumer startup và hạn chế downstream.
+If ingest drops to 1,000 events/second while processing remains 1,800:
+- Net backlog drain rate ≈ 800 events/second.
+- With an 80,000-event backlog, theoretical catch-up time is ~100 seconds.
+- Real time will be longer due to skew, rebalances, spikes, retries, consumer startup, and downstream limits.
 
-Một hệ thống được scale đúng cần **μ lớn hơn λ đỉnh có ý nghĩa trong thời gian đủ dài** hoặc có chính sách chấp nhận backlog/độ trễ hoàn tất. Khi năng lực thấp hơn lưu lượng đến liên tục, chỉ tối ưu retry hoặc tăng queue buffer sẽ không làm lag tự giảm.
+A properly scaled system needs **μ meaningfully above peak λ for sustained durations** or an explicit policy tolerating backlog/completion latency. When capacity stays below continuous arrivals, tuning retries or enlarging queue buffers will not clear lag on its own.
 
-### Little's Law như công cụ bổ sung
+### Little's Law as a Complementary Tool
 
-Với hệ ổn định, số work items đang xử lý trung bình gần bằng arrival rate nhân thời gian ở hệ thống:
+In a steady system, average in-flight work items roughly equal arrival rate times system residence time:
 
 ```text
 L ≈ λ × W
 ```
 
-Nếu 100 operations/giây có thời gian end-to-end 0,2 giây, trung bình có khoảng 20 operations đang in-flight theo giả định của công thức. Con số này giúp thiết kế bounded concurrency, nhưng không thay thế đo latency tail và ràng buộc downstream.
+If 100 operations/second take 0.2 seconds end-to-end, roughly 20 operations are in-flight on average under the formula's assumptions. This helps size bounded concurrency, without replacing tail-latency measurement and downstream constraints.
 
-## 13. Poll loop, thời gian xử lý và rebalance
+## 13. Poll Loop, Processing Time, and Rebalances
 
-Kafka consumer cần tiếp tục tham gia group và đáp ứng các giới hạn liveness. Nếu poll loop bị chặn quá lâu bởi business logic, consumer có thể vượt `max.poll.interval.ms`; group coi member không còn tiến hành xử lý bình thường và partition có thể bị giao cho member khác, dẫn tới replay và duplication.
+Kafka consumers must keep participating in the group and satisfy liveness bounds. If the poll loop blocks too long in business logic, the consumer can exceed `max.poll.interval.ms`; the group treats the member as stalled and reassigns partitions to other members, causing replays and duplicates.
 
-Những cấu hình cần hiểu:
-- `max.poll.records`: số record tối đa trả về từ một lần `poll`; **không** phải giới hạn kích thước toàn bộ dữ liệu đã fetch.
-- `max.poll.interval.ms`: giới hạn thời gian giữa những lần `poll` được chấp nhận trước khi group xử lý member như không tiến triển.
-- `session.timeout.ms` và heartbeat: quyết định phát hiện thành viên mất kết nối theo protocol/config.
-- `fetch.min.bytes` / `fetch.max.wait.ms`: ảnh hưởng batch/network tradeoff.
-- `max.partition.fetch.bytes` và `fetch.max.bytes`: ảnh hưởng kích thước fetch/memory.
-- `enable.auto.commit`: quyết định offset tự động; nếu processing có side effect lâu, cần hiểu rõ thời điểm commit.
+Key settings to understand:
+- `max.poll.records`: max records returned per `poll`; **not** a byte-size cap on fetched data.
+- `max.poll.interval.ms`: max allowed interval between `poll` calls before the group evicts the member for lack of progress.
+- `session.timeout.ms` and heartbeats: govern member disconnect detection per protocol/config.
+- `fetch.min.bytes` / `fetch.max.wait.ms`: govern batching/network tradeoffs.
+- `max.partition.fetch.bytes` and `fetch.max.bytes`: govern fetch sizes and memory.
+- `enable.auto.commit`: controls automatic offset commits; for slow side effects, understand exact commit timing.
 
-Thực hành:
-1. Không khóa poll thread để chờ external API hàng phút nếu không kiểm soát deadline/interval.
-2. Giới hạn batch hoặc offload xử lý sang worker queue có capacity hữu hạn.
-3. Dùng `pause` partition khi queue đầy và `resume` khi có chỗ; tiếp tục `poll` ở mô hình phù hợp để duy trì membership.
-4. Commit offset theo kết quả đã hoàn tất, có xử lý khi revoke partition.
-5. Xử lý shutdown/rebalance an toàn: ngừng nhận thêm việc, drain trong deadline, commit phần hoàn tất, cho phép replay phần chưa chắc chắn.
-6. Đo số rebalances và thời gian không xử lý, thay vì chỉ lag.
+Practices:
+1. Do not block the poll thread waiting minutes on external APIs without controlling deadlines/intervals.
+2. Bound batch sizes or offload processing to a bounded-capacity worker queue.
+3. Use `pause` on partitions when queues fill and `resume` when space frees; keep `poll`ing appropriately to maintain membership.
+4. Commit offsets for completed work, handling partition revocations.
+5. Handle shutdown/rebalances safely: stop taking new work, drain within deadlines, commit completed work, and allow replay of uncertain items.
+6. Measure rebalance counts and downtime, not just lag.
 
-Các protocol/assignor hiện đại có thể giảm mức độ gián đoạn rebalance, nhưng **không thay thế** thiết kế xử lý duplicate, offset và in-flight records an toàn.
+Modern protocols/assignors reduce rebalance disruption, but **never replace** safe duplicate handling, offset bookkeeping, and in-flight record management.
 
-## 14. Cooperative rebalance và static membership
+## 14. Cooperative Rebalance and Static Membership
 
-Khi nhóm consumer scale lên/xuống hoặc rolling deploy, Kafka có thể cần chuyển partition ownership. Rebalance thường xuyên làm ngắt xử lý, tạo lag tạm thời và kích hoạt replay của record chưa được commit.
+When scaling consumer groups up/down or during rolling deploys, Kafka may reassign partition ownership. Frequent rebalances interrupt processing, create temporary lag, and trigger replays of uncommitted records.
 
-Hai hướng tối ưu:
-- **Cooperative/incremental rebalancing** với assignor hỗ trợ giúp giảm số partition bị revoke cùng lúc trong một số tình huống.
-- **Static membership** với `group.instance.id` ổn định giúp tránh churn membership không cần thiết khi instance khởi động lại nhanh trong những điều kiện được hỗ trợ.
+Two optimizations:
+- **Cooperative/incremental rebalancing** with supported assignors reduces how many partitions are revoked simultaneously in certain scenarios.
+- **Static membership** with stable `group.instance.id` avoids unnecessary membership churn during quick restarts under supported conditions.
 
-Không nên copy cùng `group.instance.id` cho hai replica đang chạy; member identity phải duy nhất trong group. Nếu dùng Kubernetes, cần gắn instance identity với pod/slot ổn định và hiểu lifecycle/rollout của workload.
+Never share the same `group.instance.id` across two concurrently running replicas; member identity must be unique within the group. In Kubernetes, bind instance identity to a stable pod/slot and understand workload lifecycle/rollouts.
 
-Các chi tiết còn phụ thuộc Kafka client/broker version, group protocol và assignor; cấu hình phải được kiểm chứng trên hệ đang chạy. Một rollout hợp lý có readiness, preStop/shutdown deadline và giới hạn tốc độ thay replica để không tạo rebalance liên tiếp.
+Exact details depend on Kafka client/broker versions, group protocols, and assignors; validate configs on your live setup. Proper rollouts include readiness, `preStop`/shutdown deadlines, and paced replica replacement to avoid cascading rebalances.
 
-Đo ít nhất:
-- Rebalance count/time.
-- Partition assignments/member.
-- Commit latency/failure.
-- Lag theo partition sau rollout.
-- Tỷ lệ record được xử lý lặp sau revoke/crash.
+Measure at least:
+- Rebalance count/duration.
+- Partition assignments per member.
+- Commit latency/failures.
+- Per-partition lag after rollouts.
+- Duplicate processing rate after revocations/crashes.
 
-## 15. Offset, acknowledgment và bảo đảm giao hàng
+## 15. Offsets, Acknowledgments, and Delivery Guarantees
 
-Trong Kafka, “đã fetch record” không đồng nghĩa “đã thực hiện side effect thành công”. Offset commit quyết định nơi consumer tiếp tục đọc sau restart.
+In Kafka, "fetched record" does not mean "side effect completed." Offset commits determine where a consumer resumes after restart.
 
-Một số semantics:
-- **At-most-once:** commit trước rồi xử lý; nếu crash sau commit có thể mất công việc.
-- **At-least-once:** xử lý rồi commit; nếu crash sau side effect nhưng trước commit, record có thể được xử lý lại.
-- **Exactly-once trong phạm vi hỗ trợ:** có thể dùng transaction Kafka để liên kết ghi kết quả ra Kafka và commit offset, hoặc thiết kế idempotent/transactional ở hệ đích. Không nên suy rộng “exactly once Kafka” thành “HTTP/DB/email bên ngoài tự đúng một lần”.
+Delivery semantics:
+- **At-most-once:** commit first, then process; crashes after commit can lose work.
+- **At-least-once:** process, then commit; crashes after side effect but before commit can reprocess records.
+- **Exactly-once within supported scope:** Kafka transactions can atomically link Kafka output writes with offset commits, or target systems can be idempotent/transactional. Never extrapolate "Kafka exactly-once" to mean "external HTTP/DB/email automatically happens once."
 
-Với side effect ở PostgreSQL, cách phổ biến:
-1. Nhận event có `eventId` / `operationId` bền vững.
-2. Trong một DB transaction, kiểm tra/ghi idempotency record với unique constraint.
-3. Thực thi cập nhật nghiệp vụ và ghi nhận event đã xử lý cùng transaction.
-4. Commit DB thành công.
-5. Sau đó commit offset Kafka thích hợp.
-6. Nếu crash ở khoảng giữa, record được replay nhưng DB phát hiện đã xử lý, không nhân đôi side effect.
+For PostgreSQL side effects, a common pattern:
+1. Receive an event carrying a stable `eventId` / `operationId`.
+2. Inside one DB transaction, check/insert an idempotency record with a unique constraint.
+3. Execute the business update and record the processed event in the same transaction.
+4. Commit the DB transaction successfully.
+5. Then commit the Kafka offset appropriately.
+6. On mid-flight crashes, the record replays, the DB detects prior processing, and side effects are not duplicated.
 
-Ví dụ mô hình inbox:
+Example inbox schema:
 
 ```sql
 CREATE TABLE processed_events (
@@ -408,29 +408,29 @@ CREATE TABLE processed_events (
 );
 ```
 
-Đây là cấu trúc minh họa. Cần đặt logic dedup và business write trong transaction phù hợp và kiểm soát xử lý cạnh tranh để tránh race. Nếu sự kiện gọi external payment API, DB unique constraint không tự ngăn provider nhận hai yêu cầu khi crash ở cửa sổ không xác định; dùng provider idempotency key và reconciliation.
+This structure is illustrative. Place deduplication and business writes inside an appropriate transaction and guard concurrent handling against races. If an event calls an external payment API, a DB unique constraint does not prevent the provider from receiving two requests if a crash occurs in the uncertainty window; use provider idempotency keys and reconciliation.
 
-**Scale consumer chỉ an toàn khi duplicate/replay đã được tính vào thiết kế.**
+**Scaling consumers is only safe when duplicates/replays are already accounted for in the design.**
 
-## 16. Các pattern xử lý concurrency phổ biến
+## 16. Common Concurrency Processing Patterns
 
-### Pattern A — Một poll loop, xử lý đồng bộ theo record
+### Pattern A — Single Poll Loop, Synchronous Per-Record Processing
 
 ```text
 KafkaConsumer.poll()
-    -> record 1: xử lý xong
-    -> record 2: xử lý xong
-    -> record 3: xử lý xong
+    -> record 1: finish processing
+    -> record 2: finish processing
+    -> record 3: finish processing
     -> commit completed offsets
-    -> poll tiếp
+    -> next poll
 ```
 
-Ưu điểm: đơn giản, thứ tự theo partition dễ giữ, commit dễ hiểu. Hạn chế: một record chậm có thể kéo dài poll interval, chặn các partition khác cùng được giao. Hợp với workload nhanh, ổn định hoặc khi ordering là ưu tiên cao.
+Pros: simple, preserves per-partition ordering, straightforward commits. Cons: one slow record extends the poll interval and stalls other assigned partitions. Suits fast, steady workloads or high-ordering requirements.
 
-### Pattern B — Poll thread + bounded worker pool
+### Pattern B — Poll Thread + Bounded Worker Pool
 
 ```text
-Poll thread (owner của KafkaConsumer)
+Poll thread (owner of KafkaConsumer)
        |
        +--> bounded queue / per-key lanes
                     |
@@ -442,9 +442,9 @@ Poll thread (owner của KafkaConsumer)
        +--> commit only contiguous completed offsets
 ```
 
-Ưu điểm: dùng tốt CPU và I/O concurrency. Hạn chế: nhiều state quản lý, cần pause/resume, xử lý cancel/revoke, tránh commit nhảy cóc. Nếu cùng key cần ordered processing, route theo key hoặc dùng lane tuần tự.
+Pros: leverages CPU and I/O concurrency. Cons: complex state tracking, requires pause/resume, cancellation/revocation handling, and avoiding out-of-order offset leaps. If same-key ordering is needed, route by key or use sequential lanes.
 
-### Pattern C — Consumer ghi vào inbox/task store bền vững
+### Pattern C — Consumer Persists to Durable Inbox/Task Store
 
 ```text
 Kafka → Ingest Consumer → Durable Inbox DB
@@ -454,13 +454,13 @@ Kafka → Ingest Consumer → Durable Inbox DB
                                    +→ downstream
 ```
 
-Ingest consumer có thể commit Kafka sau khi công việc đã được lưu bền vững thành công theo giao kèo. Worker pool scale theo tốc độ xử lý và DB/job state. Tradeoff là thêm storage, transaction, cleanup và hai cấp retry. Phù hợp khi business task rất lâu, cần workflow state hoặc strict control over retries.
+The ingest consumer can commit Kafka offsets once work is durably stored per contract. Worker pools scale independently by processing speed and DB/job state. Tradeoffs include extra storage, transactions, cleanup, and two retry tiers. Fits very slow business tasks, stateful workflows, or strict retry control.
 
-### Pattern D — Kafka Streams hoặc stream processing framework
+### Pattern D — Kafka Streams or Stream Processing Frameworks
 
-Framework quản lý assignment, processing topology, state stores và recovery; phù hợp aggregation, join, transformation hoặc per-key stateful logic. Nhưng partitioning, repartition topics, state restore và topology compatibility phải được hiểu đúng. Không giả định framework tự loại bỏ skew hoặc giới hạn của downstream API.
+The framework manages assignments, processing topologies, state stores, and recovery; well-suited to aggregations, joins, transformations, or per-key stateful logic. However, partitioning, repartition topics, state restoration, and topology compatibility must be well understood. Do not assume a framework automatically eliminates skew or downstream API limits.
 
-### Pattern E — Tách workload nặng sang topic riêng
+### Pattern E — Split Heavy Workloads to Separate Topics
 
 ```text
 RawEvents
@@ -472,16 +472,16 @@ RawEvents
    +--> ExternalDeliveryTopic → RateLimitedWorkers
 ```
 
-Cách này giúp mỗi workload có retry, concurrency, timeout và SLO riêng. Nhưng cần hợp đồng event, idempotency và xác định thứ tự của các bước.
+This lets each workload have its own retries, concurrency, timeouts, and SLOs, while requiring clear event contracts, idempotency, and step ordering.
 
-## 17. Pseudocode Kafka poll loop với bounded processing
+## 17. Pseudocode: Kafka Poll Loop with Bounded Processing
 
-Ví dụ kiến trúc minh họa (không phải class hoàn chỉnh có thể copy chạy ngay):
+Illustrative architectural example (not a complete drop-in runnable class):
 
 ```java
-// Một thread duy nhất sở hữu KafkaConsumer.
-// Worker pool xử lý payload; poll-thread là nơi duy nhất
-// thay đổi assignment, pause/resume, seek và commit.
+// A single thread owns KafkaConsumer.
+// Worker pool processes payloads; poll-thread is the sole place
+// modifying assignment, pause/resume, seek, and commit.
 
 while (running) {
     ConsumerRecords<String, OrderEvent> batch =
@@ -493,8 +493,8 @@ while (running) {
 
         if (!inFlight.tryAcquire(partition)) {
             consumer.pause(Set.of(partition));
-            // Record cần giữ trong bounded buffer/queue có ownership rõ;
-            // không được bỏ record vừa poll rồi commit vượt nó.
+            // Record must be held in a bounded buffer/queue with clear ownership;
+            // never drop a polled record and commit past it.
             buffer.defer(record);
             continue;
         }
@@ -511,24 +511,24 @@ while (running) {
         });
     }
 
-    // Kiểm tra những offset liên tục đã hoàn thành trên poll-thread.
+    // Inspect contiguous completed offsets on the poll-thread.
     // Commit offset = highest contiguous processed offset + 1.
     Map<TopicPartition, OffsetAndMetadata> safeOffsets =
         completions.contiguousCommitPositions();
     consumer.commitSync(safeOffsets);
 
-    // Resume khi buffer còn chỗ, theo trạng thái assignment thực tế.
+    // Resume when buffer has space, respecting actual assignment state.
     flowControl.resumePartitionsWithCapacity(consumer);
 }
 ```
 
-Đây là **pseudocode thiết kế**, các lớp `buffer`, `completions`, `inFlight`, `flowControl` chưa được định nghĩa. Cần triển khai riêng logic không mất record, retry/requeue, revoke callback, shutdown, duplicate completion và assignor. `KafkaConsumer` không an toàn để nhiều worker cùng gọi `commit` hoặc `pause`; thao tác đó phải đặt ở thread sở hữu consumer.
+This is **design pseudocode**; `buffer`, `completions`, `inFlight`, and `flowControl` are undefined here. Dedicated logic is needed for zero record loss, retry/requeue, revoke callbacks, shutdown, duplicate completions, and assignors. `KafkaConsumer` is not thread-safe for worker threads calling `commit` or `pause`; keep those on the consumer-owning thread.
 
-Nếu đội chưa có kinh nghiệm với offset bookkeeping, hãy ưu tiên framework/processing model đã kiểm chứng thay vì tự xây executor queue phức tạp từ đầu.
+If your team lacks experience with offset bookkeeping, prefer proven frameworks/processing models over building complex executor queues from scratch.
 
-## 18. Spring Kafka: concurrency không vượt qua partition ceiling
+## 18. Spring Kafka: Concurrency Does Not Exceed Partition Ceiling
 
-Với Spring Kafka, listener container có thể quản lý nhiều consumer instances và cung cấp cấu hình `concurrency`. Ví dụ minh họa:
+In Spring Kafka, listener containers can manage multiple consumer instances and expose a `concurrency` setting. Illustrative example:
 
 ```java
 @KafkaListener(
@@ -541,15 +541,15 @@ public void onOrderEvent(OrderEvent event) {
 }
 ```
 
-Ý nghĩa:
-- Container có thể tạo nhiều consumer delegates để đọc partitions.
-- Effective parallelism vẫn bị giới hạn bởi tổng partition được gán cho group.
-- Nếu topic có 3 partition, đặt concurrency 16 không tạo 16 partition active.
-- Trong multi-topic/container setup, assignment phụ thuộc subscription và configuration.
-- Handler phải chịu được duplicate delivery, rebalance và concurrent calls đến shared dependencies.
-- Khi code cần manual ack, transaction, batch listener hoặc async processing, phải cấu hình và xử lý theo đúng cơ chế listener container; không suy luận từ method đơn giản.
+Meaning:
+- The container can spin up multiple consumer delegates to read partitions.
+- Effective parallelism remains bounded by total partitions assigned to the group.
+- If the topic has 3 partitions, setting `concurrency = 16` does not create 16 active partitions.
+- In multi-topic/container setups, assignment depends on subscriptions and configuration.
+- Handlers must tolerate duplicate delivery, rebalances, and concurrent calls to shared dependencies.
+- When code requires manual acks, transactions, batch listeners, or async processing, configure and handle them per listener container mechanics; do not extrapolate from simple methods.
 
-Ví dụ cấu hình minh họa:
+Illustrative YAML config:
 
 ```yaml
 spring:
@@ -562,15 +562,15 @@ spring:
       concurrency: 4
 ```
 
-Cấu hình thực tế phụ thuộc phiên bản Spring Boot/Spring Kafka và acknowledgement mode; đặt `enable-auto-commit: false` **không tự làm xử lý exactly once**. Bản thân `max-poll-records` phải phù hợp với processing time, memory và deadline. Nếu mỗi record lâu, batch 200 có thể khiến poll interval quá hạn dù consumer count có vẻ hợp lý.
+Actual properties depend on Spring Boot/Spring Kafka versions and acknowledgment modes; setting `enable-auto-commit: false` **does not automatically make processing exactly-once**. `max-poll-records` itself must match processing time, memory, and deadlines. If each record is slow, a batch of 200 can breach the poll interval even if consumer count looks reasonable.
 
-Với batch processing, error handler và DLQ cần xác định rõ phần nào của batch đã hoàn tất, có thể retry và được commit.
+For batch processing, error handlers and DLQs must clearly identify which parts of a batch succeeded, can be retried, and should be committed.
 
-## 19. Backpressure: khi không thể xử lý kịp, phải giới hạn đầu vào
+## 19. Backpressure: When You Cannot Keep Up, Limit Intake
 
-Khi producer nhanh hơn consumer, Kafka lưu backlog. Điều này giúp tách thời gian phát/đọc trong giới hạn retention và storage, nhưng không có nghĩa consumer có thể giữ vô hạn công việc trong memory.
+When producers outpace consumers, Kafka buffers the backlog. This decouples production and consumption within retention and storage bounds, but does not mean consumers can hold unbounded work in memory.
 
-Một thiết kế ổn định:
+A stable design:
 
 ```text
 Broker backlog
@@ -591,50 +591,50 @@ Downstream limiter
 Ack/commit after durable completion
 ```
 
-Không nên:
-- Poll 10.000 messages rồi enqueue không giới hạn vào heap.
-- Dùng thread pool có unbounded queue, khiến backlog chuyển từ broker bền vững sang JVM memory dễ mất.
-- Tăng concurrency không giới hạn khi downstream 429/503.
-- Commit offset ngay lúc enqueue công việc **chưa bền vững** rồi tin rằng nó chắc chắn hoàn thành.
-- Tắt consumer vì queue đầy nhưng không tính rebalance, shutdown và retry.
+Avoid:
+- Polling 10,000 messages and enqueueing them unboundedly on the heap.
+- Using thread pools with unbounded queues, moving backlog from durable broker storage into volatile JVM memory.
+- Raising concurrency without limit while downstream returns 429/503.
+- Committing offsets immediately upon **non-durable** enqueueing and assuming completion.
+- Shutting down consumers on full queues without accounting for rebalances, shutdown, and retries.
 
-Nên:
-1. Đặt max in-flight theo memory và latency budget.
-2. Giới hạn queue length và worker concurrency.
-3. Pause các partition đầy, resume theo low watermark.
-4. Vẫn duy trì poll/heartbeats theo client protocol.
-5. Từ chối hoặc trì hoãn work theo hợp đồng, không âm thầm bỏ record.
-6. Có flow control xuống DB/API và giới hạn retries.
-7. Giám sát age của record cũ nhất, không chỉ tổng lag.
+Do:
+1. Bound max in-flight items by memory and latency budgets.
+2. Bound queue length and worker concurrency.
+3. Pause saturated partitions, resuming on a low watermark.
+4. Maintain polling/heartbeats per client protocol.
+5. Defer or reject work per contract; never silently drop records.
+6. Apply flow control toward DBs/APIs and cap retries.
+7. Monitor the age of the oldest record, not just total lag.
 
-Backpressure thực sự là cách quản lý **tốc độ tiêu thụ tương ứng năng lực hoàn tất công việc**, không đơn giản là tạo thêm thread.
+True backpressure aligns **consumption rate with work-completion capacity**, rather than merely spawning more threads.
 
-## 20. Batching và record size: không tối ưu chỉ bằng số lượng record
+## 20. Batching and Record Size: Do Not Optimize by Record Count Alone
 
-Batching có thể giảm overhead network/DB round trips, nhưng tạo tradeoff latency, memory và fault isolation.
+Batching reduces network/DB round-trip overhead, but introduces latency, memory, and fault-isolation tradeoffs.
 
-Ví dụ consumer nhận 200 bản ghi:
-- Với DB insert theo batch, throughput có thể cao hơn 200 transaction nhỏ.
-- Nhưng một bản ghi lỗi có thể làm rollback cả batch, buộc chiến lược chia/lọc phù hợp.
-- Bản ghi lớn 5 MB không tương đương bản ghi JSON 1 KB; `max.poll.records` không kiểm soát hết memory.
-- Batch lớn khiến consumer giữ partition lâu và thời gian ack kéo dài.
-- Nếu ordering cần theo key, batch parallelization phải giữ ranh giới hợp đồng.
+Suppose a consumer receives 200 records:
+- Batch DB inserts can outperform 200 tiny transactions.
+- Yet one bad record can roll back the whole batch, requiring splitting/filtering strategies.
+- A 5 MB record is not equivalent to a 1 KB JSON record; `max.poll.records` alone does not bound memory.
+- Large batches hold partitions longer and stretch ack times.
+- If per-key ordering is required, batch parallelization must preserve contract boundaries.
 
-Những câu hỏi:
-1. Có thể gộp side effect an toàn không?
-2. Từ mỗi record có idempotency key riêng không?
-3. Nếu lỗi một record, có thể xác định và retry riêng không?
-4. Có ràng buộc transaction size, locks hoặc WAL/redo không?
-5. Latency p99 của batch có làm vi phạm SLA không?
-6. Consumer có giữ poll interval và memory limit không?
+Questions to ask:
+1. Can side effects be safely batched?
+2. Does every record carry its own idempotency key?
+3. If one record fails, can it be isolated and retried individually?
+4. Are there transaction-size, lock, or WAL/redo constraints?
+5. Does batch p99 latency breach SLAs?
+6. Does the consumer stay within poll intervals and memory limits?
 
-Không mặc định batch lớn luôn nhanh hơn; benchmark với payload và downstream thực tế. Tối ưu throughput phải đi cùng xác nhận correctness và thời gian hoàn tất.
+Never assume bigger batches are always faster; benchmark with realistic payloads and downstream systems. Throughput optimization must preserve correctness and completion deadlines.
 
-## 21. Autoscaling theo lag: khi nào nên tăng replica?
+## 21. Autoscaling on Lag: When Should Replicas Increase?
 
-HPA dựa trên CPU là một tín hiệu hữu ích cho CPU-bound consumer, nhưng không đủ khi I/O wait hoặc backlog tăng mà CPU thấp. Các hệ thống autoscaling như KEDA có thể dùng Kafka lag hoặc chỉ số tùy chỉnh để đề xuất replicas, tùy cấu hình trigger/scaler và môi trường.
+CPU-based HPA is helpful for CPU-bound consumers, but insufficient when I/O waits or backlogs grow while CPU stays low. Autoscalers like KEDA can use Kafka lag or custom metrics to propose replicas, depending on trigger/scaler config and environment.
 
-Ý tưởng điều khiển:
+Control flow idea:
 
 ```text
 Lag / oldest message age / processing rate
@@ -655,398 +655,398 @@ Consumer group rebalance
 Effective throughput measured
 ```
 
-Cần giới hạn thực tế:
-- `maxReplicas` không nên vượt quá parallelism có ích khi chỉ subscribe một topic có P partition, trừ lý do khác đã được chứng minh.
-- Downstream có quota/concurrency budget; autoscaling không được vượt budget đó.
-- Startup/rebalance mất thời gian; quá nhạy theo lag có thể tạo scale oscillation.
-- Một partition nóng không được giải quyết bằng việc thêm member nhàn rỗi.
-- Workload async rất lâu có thể cần scale theo in-flight tasks và age thay vì chỉ lag đầu nguồn.
-- Khi scale down, phải drain an toàn và commit offset đã xử lý, tránh replay không kiểm soát.
-- Có min replicas phù hợp yêu cầu recovery và availability.
+Practical constraints:
+- `maxReplicas` should not exceed useful parallelism when subscribing to one P-partition topic, absent other proven reasons.
+- Downstream has quota/concurrency budgets; autoscaling must not breach those budgets.
+- Startup/rebalances take time; overly sensitive lag triggers cause scaling oscillation.
+- A hot partition is not solved by adding idle members.
+- Very long async workloads may need scaling on in-flight tasks and age rather than upstream lag alone.
+- On scale-down, drain safely and commit processed offsets to avoid uncontrolled replays.
+- Keep `minReplicas` aligned with recovery and availability needs.
 
-### Lag count khác message age
+### Lag Count Differs from Message Age
 
-10.000 messages lag có thể:
-- Chỉ cần 10 giây để xử lý nếu records nhẹ và parallelism lớn.
-- Cần 3 giờ nếu mỗi record gọi provider chậm và rate-limited.
+10,000 messages of lag could take:
+- Just 10 seconds to clear if records are lightweight with high parallelism.
+- 3 hours if every record calls a slow, rate-limited provider.
 
-Vì vậy hãy theo dõi cả:
+Therefore monitor:
 - `records-lag-max` / lag per partition/group.
-- **Age of oldest unprocessed record** hoặc end-to-end event-to-effect latency.
-- Incoming rate và completed processing rate.
-- Per-record processing time theo loại event.
-- Rebalance downtime, error/retry rate.
+- **Age of oldest unprocessed record** or end-to-end event-to-effect latency.
+- Incoming rate and completed processing rate.
+- Per-record processing time by event type.
+- Rebalance downtime, error/retry rates.
 - Downstream saturation.
 
-Autoscaler tốt dựa vào **mục tiêu độ trễ hoàn tất**, không chỉ phản ứng với số message chưa đọc.
+Good autoscalers target **completion-latency goals**, not just unread message counts.
 
-## 22. Autoscale có kiểm soát và chống thrashing
+## 22. Controlled Autoscaling and Anti-Thrashing
 
-Khi consumer scale liên tục 4 → 10 → 4 → 10:
-- Kafka group rebalances lặp lại.
-- Tasks in-flight bị dừng/đọc lại.
-- Connection pools liên tục mở/đóng.
-- Cache không kịp warm, throughput thực giảm.
-- Hệ thống hiểu lag tăng là cần scale thêm, tạo vòng lặp xấu.
+When consumers oscillate 4 → 10 → 4 → 10:
+- Kafka consumer groups repeatedly rebalance.
+- In-flight tasks get interrupted/re-read.
+- Connection pools repeatedly open/close.
+- Caches never warm up, cutting real throughput.
+- Rising lag tricks the system into scaling further, creating a vicious cycle.
 
-Hướng kiểm soát:
-1. Dùng polling interval và smoothing window phù hợp.
-2. Có stabilization window/cooldown cho scale down.
-3. Giới hạn bước thay replica mỗi lần.
-4. Đo **sustainable throughput after rebalance**, không chỉ số pod đang Running.
-5. Giữ replica tối thiểu phù hợp các service critical.
-6. Giảm rate/concurrency nếu DB/provider bão hòa dù lag tăng.
-7. Quản lý graceful shutdown/revocation; không kill pod vô điều kiện khi còn side effect chưa hoàn tất.
-8. Có override trong incident để giới hạn retry storms.
+Controls:
+1. Use appropriate polling intervals and smoothing windows.
+2. Set scale-down stabilization windows/cooldowns.
+3. Cap replica step changes per scaling cycle.
+4. Measure **sustainable throughput after rebalance**, not just Running pod counts.
+5. Maintain suitable minimum replicas for critical services.
+6. Throttle rate/concurrency if DB/providers saturate even as lag rises.
+7. Manage graceful shutdown/revocation; never force-kill pods with unfinished side effects.
+8. Keep incident overrides ready to curb retry storms.
 
-Các tham số cụ thể của Kubernetes HPA, KEDA trigger và Kafka scaler phải dựa vào phiên bản/cấu hình thực tế; bài học này không áp một manifest mặc định cho mọi hệ thống.
+Exact Kubernetes HPA, KEDA trigger, and Kafka scaler parameters depend on live versions/configs; this lesson does not prescribe a single default manifest for all systems.
 
-## 23. Kafka so với RabbitMQ, SQS và Kinesis
+## 23. Kafka vs. RabbitMQ, SQS, and Kinesis
 
-Không thể áp nguyên quy tắc `consumer_count ≤ partition_count` của Kafka cho mọi message queue.
+You cannot copy Kafka's `consumer_count ≤ partition_count` rule verbatim to every message queue.
 
-| Nền tảng | Đơn vị song song chính | Thứ tự và giới hạn |
+| Platform | Primary Parallelism Unit | Ordering and Limits |
 | --- | --- | --- |
-| **Kafka** | Partitions được chia trong consumer group | Thứ tự theo partition; group member assignment giới hạn số consumer active |
-| **Kafka Streams** | Tasks/partitions của topology, có thể kèm state stores | Số partition nguồn/repartition tác động task parallelism và state recovery |
-| **RabbitMQ** | Queue có nhiều competing consumers, prefetch và ack | Không có “Kafka partition ceiling” tương đương; ordering với nhiều consumers/acks có thể phức tạp |
-| **Amazon SQS Standard** | Message được worker nhận theo cơ chế queue, visibility timeout | At-least-once, có thể duplicate và không bảo đảm strict ordering |
-| **Amazon SQS FIFO** | Message groups và cơ chế FIFO | Trong một message group, xử lý tuần tự theo contract; nhiều groups cho phép song song |
-| **Amazon Kinesis Data Streams** | Shards, partition keys và consumer models | Thứ tự theo shard; shard throughput/limits và split/merge ảnh hưởng scaling |
+| **Kafka** | Partitions divided within a consumer group | Per-partition order; group member assignment caps active consumers |
+| **Kafka Streams** | Topology tasks/partitions, optionally with state stores | Source/repartition partitions affect task parallelism and state recovery |
+| **RabbitMQ** | Queues with competing consumers, prefetch, and acks | No equivalent "Kafka partition ceiling"; ordering with multiple consumers/acks can be tricky |
+| **Amazon SQS Standard** | Messages received by workers via queue mechanics, visibility timeouts | At-least-once, duplicates possible, strict ordering not guaranteed |
+| **Amazon SQS FIFO** | Message groups and FIFO mechanics | Sequential per message group per contract; multiple groups allow parallelism |
+| **Amazon Kinesis Data Streams** | Shards, partition keys, and consumer models | Per-shard order; shard throughput/limits and split/merge affect scaling |
 
 ### RabbitMQ
 
-Một queue có thể có nhiều competing consumers nhận messages; prefetch giới hạn số messages chưa ack chuyển tới từng consumer hoặc channel tùy cấu hình/cơ chế broker. Quá nhiều unacked messages có thể làm tăng memory và gây xử lý lệch tải. Việc thêm consumers giúp tới khi queue, broker, application hoặc downstream đạt trần. Với workload cần strict order, dùng single-active-consumer/thiết kế tuần tự tương ứng hoặc thay mô hình xử lý thay vì giả định nhiều worker luôn giữ FIFO end-to-end.
+One queue can have multiple competing consumers pulling messages; prefetch bounds unacknowledged messages delivered per consumer or channel depending on broker config/mechanics. Too many unacked messages inflate memory and skew load. Adding consumers helps until queue, broker, app, or downstream limits hit. For strict order, use single-active-consumer/sequential design or adjust the processing model instead of assuming multiple workers maintain end-to-end FIFO.
 
 ### SQS Standard
 
-Tăng workers có thể tăng concurrency nhưng cần:
-- Visibility timeout đủ cho processing hoặc extend khi cần.
-- Idempotency vì duplicate delivery có thể xảy ra.
-- DLQ và giới hạn số lần receive.
-- Concurrency budget theo downstream.
-- Long polling/batching để kiểm soát cost/throughput.
+Adding workers increases concurrency, but requires:
+- Visibility timeouts long enough for processing, or extensions when needed.
+- Idempotency because duplicate deliveries can happen.
+- DLQs and receive-count limits.
+- Downstream-aligned concurrency budgets.
+- Long polling/batching to manage cost/throughput.
 
 ### SQS FIFO
 
-Message group ID là đơn vị serialization có ý nghĩa. Nếu tất cả messages dùng một `MessageGroupId`, throughput concurrency bị giới hạn dù queue có nhiều workers. Tách nhiều group chỉ hợp lý nếu các group có thể xử lý độc lập. Cần hiểu deduplication và ordering của provider.
+`MessageGroupId` is the meaningful serialization unit. If all messages share one `MessageGroupId`, throughput concurrency stays bounded regardless of worker count. Splitting across groups is only valid if groups can process independently. Understand provider deduplication and ordering semantics.
 
 ### Kinesis
 
-Partition key quyết định shard routing; shard có throughput/quota hữu hạn. Tăng shard có thể tăng capacity nhưng cần xem consumer fan-out, checkpoint, shard lifecycle và ordering khi reshard. Các con số quota thay đổi theo service mode và nhà cung cấp, vì vậy không nên sao chép trực tiếp giá trị từ Kafka.
+Partition keys govern shard routing; shards have bounded throughput/quotas. Adding shards raises capacity, though consumer fan-out, checkpointing, shard lifecycles, and ordering during resharding must be handled. Quotas vary by service mode and provider, so do not copy Kafka values blindly.
 
-**Thông điệp chung:** tìm đúng đơn vị phân phối công việc và giới hạn concurrency của hệ broker đang dùng, sau đó kết hợp với loại workload và ordering nghiệp vụ.
+**Core message:** identify the work-distribution unit and concurrency boundaries of your broker, then combine them with workload type and business ordering.
 
-## 24. Xử lý poison message và retry mà không khóa cả partition
+## 24. Handling Poison Messages and Retries Without Blocking Partitions
 
-Một record có schema sai hoặc dữ liệu vi phạm invariant có thể gây exception mỗi lần xử lý. Nếu consumer liên tục retry cùng offset mà không có giới hạn, partition có thể ngừng tiến triển dù các record phía sau hoàn toàn hợp lệ.
+A record with malformed schema or invariant violations can throw an exception every time it is processed. If a consumer retries the same offset endlessly, the partition stalls even though subsequent records are completely valid.
 
-Cần phân biệt:
-- **Transient:** timeout, 503, broker/network temporary; có thể retry với deadline/budget.
-- **Permanent:** schema không hỗ trợ, dữ liệu sai không thể xử lý; cần báo lỗi/DLQ hoặc quy trình sửa dữ liệu.
-- **Unknown outcome:** external operation có thể đã thành công nhưng response mất; cần reconciliation/idempotency.
+Distinguish:
+- **Transient:** timeouts, 503s, temporary broker/network glitches; retry within a deadline/budget.
+- **Permanent:** unsupported schema, invalid unprocessable data; route to errors/DLQ or data-repair workflow.
+- **Unknown outcome:** external operation may have succeeded with lost response; reconcile/deduplicate.
 
-Một chính sách:
-1. Kiểm tra schema và phân loại lỗi.
-2. Với transient, retry ít lần có backoff/jitter; tránh giữ poll loop bị chặn quá `max.poll.interval.ms`.
-3. Nếu cần chờ dài, chuyển qua retry topic/task store có lịch thực thi và đủ metadata để không mất quan hệ nghiệp vụ.
-4. Với permanent, đưa record vào DLQ cùng error class, original topic/partition/offset, event ID và correlation ID không nhạy cảm.
-5. Commit/advance offset nguồn chỉ sau khi cơ chế lưu DLQ hoặc xử lý thay thế đã **bền vững** theo hợp đồng.
-6. Có owner kiểm tra DLQ, cảnh báo age, replay process và quy tắc dữ liệu nhạy cảm.
-7. Khi replay, idempotency phải chống side effects trùng.
+A policy:
+1. Validate schema and classify errors.
+2. For transient errors, retry briefly with backoff/jitter; avoid blocking the poll loop past `max.poll.interval.ms`.
+3. For longer waits, offload to a retry topic/task store with scheduled execution and enough metadata to preserve business context.
+4. For permanent errors, send the record to a DLQ with error class, original topic/partition/offset, event ID, and non-sensitive correlation ID.
+5. Commit/advance the source offset only after DLQ persistence or alternative handling is **durable** per contract.
+6. Assign owners to monitor DLQs, age alerts, replay procedures, and sensitive-data rules.
+7. During replays, idempotency must block duplicate side effects.
 
-Lưu ý: đẩy record lỗi sang DLQ rồi xử lý tiếp có thể phá strict ordering của aggregate nếu record sau được xử lý trước record lỗi. Khi ordering là bắt buộc, cần **block/lane quarantine** hoặc workflow recovery giữ thứ tự, thay vì DLQ toàn cục rồi chạy tiếp vô điều kiện.
+Note: moving a bad record to a DLQ and continuing can break strict aggregate ordering if later records run ahead of the failed one. When ordering is mandatory, use **per-key/lane quarantine** or ordered recovery workflows rather than a global DLQ that skips ahead unconditionally.
 
-## 25. Metrics và dashboards dành cho consumer scaling
+## 25. Metrics and Dashboards for Consumer Scaling
 
-Một dashboard hữu ích nên có cả **traffic, tiến độ xử lý, tài nguyên và chất lượng nghiệp vụ**.
+A useful dashboard covers **traffic, processing progress, resources, and business quality**.
 
-| Nhóm | Chỉ số | Dùng để quyết định |
+| Group | Metrics | Decision Supported |
 | --- | --- | --- |
-| Input | `records_in_per_second` / bytes in | Producer tăng tải thật hay burst tạm thời? |
-| Backlog | Lag theo group/topic/partition | Partition nào đang ùn? |
-| Backlog age | Oldest unprocessed message age | SLO xử lý trễ bao nhiêu? |
-| Output | Successful completed events per second | Scale có tăng **completion throughput** không? |
-| Processing | Handler p50/p95/p99, time by event type | CPU, IO, lock hay payload nặng? |
-| Consumers | Members assigned, partitions per member | Consumer nhàn rỗi vì trần partition? |
-| Rebalance | Count/duration, partitions revoked | Scale gây downtime hay churn? |
-| Offset | Commit latency/error, replay/duplicate rate | Độ an toàn và tiến độ processing |
-| Failures | Retry rate, DLQ rate, poison event counts | Lỗi transient hay permanent? |
-| Memory | In-flight queue length, heap/GC, OOM | Backpressure có hiệu lực? |
-| CPU | CPU usage, throttling, quota | Workload CPU-bound? |
-| Database | Connection pool active/pending, latency, locks | Downstream đã bão hòa? |
-| External API | 429/503, timeout, quota remaining | Scale có vượt rate limit? |
-| Business | Event-to-effect latency, pending workflows | Người dùng có đạt kết quả đúng hạn? |
+| Input | `records_in_per_second` / bytes in | Sustained producer surge or brief burst? |
+| Backlog | Lag per group/topic/partition | Which partition is backing up? |
+| Backlog age | Oldest unprocessed message age | How far behind is the processing SLO? |
+| Output | Successfully completed events per second | Did scaling boost **completion throughput**? |
+| Processing | Handler p50/p95/p99, time by event type | CPU, I/O, locks, or heavy payloads? |
+| Consumers | Assigned members, partitions per member | Are consumers idle due to partition ceiling? |
+| Rebalance | Count/duration, partitions revoked | Is scaling causing downtime or churn? |
+| Offset | Commit latency/errors, replay/duplicate rate | Safety and progress of processing |
+| Failures | Retry rate, DLQ rate, poison event counts | Transient or permanent failures? |
+| Memory | In-flight queue length, heap/GC, OOM | Is backpressure taking effect? |
+| CPU | CPU usage, throttling, quota | Is workload CPU-bound? |
+| Database | Connection pool active/pending, latency, locks | Is downstream saturated? |
+| External API | 429/503, timeouts, remaining quota | Did scaling breach rate limits? |
+| Business | Event-to-effect latency, pending workflows | Are users receiving timely outcomes? |
 
-Nhãn metric cần được thiết kế tránh cardinality bùng nổ. Không đưa raw `orderId`, `customerId`, API secret hoặc payload vào time-series labels. Có thể đo theo event type, topic, partition, consumer group và service, với số nhãn được kiểm soát.
+Design metric labels to avoid cardinality explosions. Never put raw `orderId`, `customerId`, API secrets, or payloads into time-series labels. Break down by event type, topic, partition, consumer group, and service with bounded label sets.
 
-### Hai câu hỏi quan trọng
+### Two Essential Questions
 
-- **Scale hiệu quả chưa?** Sau tăng từ 4 lên 8 members, completion rate có tăng, lag age có giảm và downstream có còn headroom không?
-- **Scale đúng chỗ chưa?** Lag có tập trung ở một partition/key, một event type hay một backend giới hạn công suất không?
+- **Did scaling work?** After growing from 4 to 8 members, did completion rate climb, lag age drop, and downstream retain headroom?
+- **Did we scale the right thing?** Is lag concentrated in one partition/key, one event type, or a capacity-limited backend?
 
-Một dashboard chỉ vẽ “number of pods” và “total lag” không đủ để trả lời.
+A dashboard plotting only "pod count" and "total lag" cannot answer either question.
 
-## 26. Phân tích bottleneck theo trình tự
+## 26. Sequential Bottleneck Analysis
 
-Khi lag tăng, một quy trình điều tra:
+When lag climbs, an investigation tree:
 
 ```text
-Lag tăng?
+Lag rising?
    |
-   +→ Producer rate tăng hay processing rate giảm?
+   +→ Did producer rate rise or processing rate drop?
    |
-   +→ Lag phân bố đều hay một partition/key nóng?
+   +→ Is lag spread evenly or on one hot partition/key?
    |      |
-   |      +→ Một partition nóng: key skew / poison / heavy record
-   |      +→ Nhiều partition nóng: capacity hoặc downstream
+   |      +→ One hot partition: key skew / poison / heavy record
+   |      +→ Many partitions hot: capacity or downstream
    |
-   +→ CPU throttling cao?
-   |      +→ CPU-bound: profile, tăng CPU/slots có ích
+   +→ High CPU throttling?
+   |      +→ CPU-bound: profile, adding CPU/slots helps
    |
-   +→ DB/API latency hoặc 429 tăng?
-   |      +→ Downstream-bound: giới hạn concurrency, tối ưu backend
+   +→ Rising DB/API latency or 429s?
+   |      +→ Downstream-bound: cap concurrency, optimize backend
    |
-   +→ Rebalance count tăng?
+   +→ Rising rebalance count?
    |      +→ Membership/poll interval/rolling deploy issue
    |
-   +→ In-flight queue đầy?
-          +→ Backpressure cần thiết; xử lý backlog có kế hoạch
+   +→ In-flight queue full?
+          +→ Backpressure needed; plan backlog handling
 ```
 
-Ở mỗi nhánh, ưu tiên đo **completion throughput**. Consumer tăng tốc poll nhưng không hoàn tất side effect có thể chỉ chuyển backlog từ Kafka sang memory hoặc task store, không cải thiện SLO.
+On every branch, prioritize measuring **completion throughput**. Consumers polling faster without finishing side effects only shift backlog from Kafka into memory or task stores without improving SLOs.
 
-Thử nghiệm scale nên có một biến chính (replicas, worker concurrency hoặc DB pool) và tải đủ đại diện. Đừng tăng tất cả cùng lúc rồi không biết yếu tố nào tạo lợi ích.
+Scaling experiments should vary one main variable at a time (replicas, worker concurrency, or DB pool) under representative load. Do not change everything at once and lose visibility into what actually helped.
 
-## 27. Bài toán thực tế: Order Projection và Shipment API
+## 27. Practical Scenario: Order Projection and Shipment API
 
-Giả sử hệ thống có hai consumer groups khác nhau trên cùng event stream:
+Suppose a system runs two distinct consumer groups over the same event stream:
 
 ```text
 orders.events (24 partitions, key=orderId)
        |
        +--> order-projection group
-       |      ghi read model PostgreSQL
-       |      mục tiêu: < 3s event-to-view
+       |      writes PostgreSQL read model
+       |      goal: < 3s event-to-view
        |
        +--> shipment-request group
-              gọi shipping partner API
+              calls shipping partner API
               quota: 120 requests/second
-              mục tiêu: < 2 phút để tạo shipment
+              goal: < 2 minutes to create shipment
 ```
 
 ### Consumer A: Order Projection
 
-Đặc điểm:
-- Ghi database, nhiều record nhỏ.
-- Cần ordering per orderId.
-- Dễ batch và dùng upsert version-aware nếu hợp đồng cho phép.
+Characteristics:
+- Database writes, many small records.
+- Requires per-`orderId` ordering.
+- Easy to batch and use version-aware upserts where contract allows.
 
-Thiết kế:
-- Dùng key `orderId`, 24 partition cho khả năng chia công việc.
-- Benchmark số writes/giây, CPU/IOPS/locking DB.
-- Chọn số consumer ≤ partition capacity hữu ích và DB connection budget.
-- Tránh xử lý cùng orderId song song rồi ghi state cũ đè state mới.
-- Dùng inbox/idempotency key, kiểm tra optimistic sequence/version.
-- Đo max lag và age per partition, database p99 và duplicate handling.
+Design:
+- Key by `orderId`, 24 partitions for work distribution.
+- Benchmark writes/second, DB CPU/IOPS/locking.
+- Choose consumer count ≤ useful partition capacity and DB connection budget.
+- Avoid parallelizing the same `orderId` and overwriting newer state with older state.
+- Use inbox/idempotency keys and optimistic sequence/version checks.
+- Track max lag and age per partition, database p99, and duplicate handling.
 
 ### Consumer B: Shipment Request
 
-Đặc điểm:
-- Gọi HTTP API bên ngoài với quota 120 req/giây.
-- Latency mỗi request có thể dài; kết quả timeout đôi khi không xác định.
-- Cần idempotency, retry budget và reconciliation.
+Characteristics:
+- Calls external HTTP API with 120 req/s quota.
+- Per-request latency can be high; timeout outcomes sometimes uncertain.
+- Needs idempotency, retry budgets, and reconciliation.
 
-Thiết kế:
-- Consumer group riêng có offset/lag riêng.
-- Bounded concurrency tính từ quota, latency và thời gian xử lý, không scale bằng cách cho mỗi pod 120 req/giây.
-- Limiter toàn cục hoặc phân quota có kiểm soát cho mọi replicas.
-- Nếu partner 429, giảm sending rate và giữ backlog an toàn.
-- Sử dụng `shipmentOperationId` làm idempotency key tại provider khi có hỗ trợ.
-- DLQ/manual intervention cho lỗi permanent; không phá ordering của lifecycle shipment.
-- Theo dõi age của request cũ nhất và số shipment pending.
+Design:
+- Separate consumer group with independent offsets/lag.
+- Bounded concurrency derived from quota, latency, and processing time—never give every pod 120 req/s.
+- Global limiter or controlled quota allocation across all replicas.
+- On partner 429s, slow sending rate and retain backlog safely.
+- Pass `shipmentOperationId` as provider idempotency key where supported.
+- DLQ/manual intervention for permanent failures without breaking shipment lifecycle order.
+- Monitor oldest request age and pending shipment count.
 
-**Điểm học được:** cùng 24 Kafka partitions không có nghĩa hai consumer groups nên có cùng số replicas hoặc worker threads. Một group giới hạn bởi PostgreSQL throughput và ordering; group kia giới hạn bởi API quota và latency.
+**Lesson learned:** sharing 24 Kafka partitions does not mean two consumer groups should share the same replica or worker-thread counts. One group is bounded by PostgreSQL throughput and ordering; the other is bounded by API quota and latency.
 
-## 28. Bài toán tính quy mô minh họa
+## 28. Illustrative Sizing Problem
 
-Hệ thống có:
-- Topic 16 partitions; group đang có 4 consumer pods.
-- Mỗi pod xử lý trung bình 400 events/giây khi downstream khỏe và các partition được phân phối hợp lý.
-- Producer tăng lên 2.400 events/giây.
-- Database có năng lực bền vững 2.000 writes/giây.
-- Mỗi event yêu cầu một DB write.
+System parameters:
+- Topic with 16 partitions; group currently runs 4 consumer pods.
+- Each pod averages 400 events/second when downstream is healthy and partitions are balanced.
+- Producer ramps to 2,400 events/second.
+- Database sustains 2,000 writes/second.
+- Each event requires one DB write.
 
-Nhận định:
-1. Với 4 pods, năng lực consumer lý thuyết 1.600 events/giây: lag tăng ~800/giây.
-2. Tăng lên 6 pods, consumer-side lý thuyết 2.400/giây; nhưng database chỉ đủ 2.000/giây.
-3. Khi đó tổng **completed events** không thể bền vững đạt 2.400/giây nếu chưa cải thiện DB hoặc thay mô hình writes.
-4. Tăng tới 16 pods sẽ không khắc phục giới hạn DB; có thể gây lock/connection contention và giảm throughput.
-5. Cần tối ưu batch, query/index, partitioning dữ liệu hoặc cách dùng DB, đồng thời kiểm soát ingress/backlog/age SLO.
+Analysis:
+1. With 4 pods, theoretical consumer capacity is 1,600 events/second: lag grows ~800/second.
+2. Scaling to 6 pods gives theoretical consumer-side 2,400/second; yet the database only sustains 2,000/second.
+3. Thus total **completed events** cannot sustainably reach 2,400/second without improving the DB or changing the write model.
+4. Scaling to 16 pods will not bypass the DB limit; it can trigger lock/connection contention and cut throughput.
+5. Optimize batching, queries/indexes, data partitioning, or DB usage while managing ingress/backlog/age SLOs.
 
-Các giả định số học chỉ dùng để hướng dẫn capacity reasoning, không là benchmark cho Kafka hoặc PostgreSQL. Khi quyết định production cần đo steady-state, p99 latency, spikes, retries, skew và headroom.
+These numeric assumptions only illustrate capacity reasoning, not Kafka or PostgreSQL benchmarks. Production decisions require measuring steady-state, p99 latency, spikes, retries, skew, and headroom.
 
-## 29. Kiểm thử load, rebalance và fault tolerance
+## 29. Testing Load, Rebalances, and Fault Tolerance
 
-Một chiến lược kiểm tra trước khi tăng scale:
+A testing strategy before scaling up:
 
-**Tình huống A — Cân bằng phân vùng**
-- Tạo test data có phân phối key gần production.
-- Kiểm tra assignment, lag/throughput từng partition.
-- So sánh 2, 4, 8 consumer members và tìm điểm diminishing returns.
+**Scenario A — Partition balance**
+- Generate test data with production-like key distribution.
+- Inspect assignments and per-partition lag/throughput.
+- Compare 2, 4, 8 consumer members and identify diminishing returns.
 
-**Tình huống B — Hot key**
-- Cho 60–80% lưu lượng dùng một key/tenant.
-- Xác định partition nóng, backlog age và memory.
-- Kiểm tra việc tăng replicas có thực sự làm giảm age của key đó không.
-- Đề xuất shard key mới chỉ khi không phá ordering nghiệp vụ.
+**Scenario B — Hot key**
+- Route 60–80% of traffic to one key/tenant.
+- Identify the hot partition, backlog age, and memory usage.
+- Verify whether adding replicas actually lowers that key's age.
+- Propose a new shard key only if it preserves business ordering.
 
-**Tình huống C — CPU-bound**
-- Tăng payload complexity trong khi giữ input rate.
-- Quan sát CPU throttling, GC, processing time và lag.
-- Benchmark workers/CPU limit cùng nhau.
+**Scenario C — CPU-bound**
+- Increase payload complexity at constant input rate.
+- Monitor CPU throttling, GC, processing time, and lag.
+- Benchmark workers and CPU limits together.
 
-**Tình huống D — DB/provider-bound**
-- Giới hạn DB writes hoặc HTTP quota có kiểm soát.
-- Scale replicas và xác nhận rate limiter/backpressure giới hạn tải.
-- Kiểm tra retries không tạo bão 429/503.
+**Scenario D — DB/provider-bound**
+- Constrain DB writes or HTTP quotas under controlled conditions.
+- Scale replicas and confirm rate limiters/backpressure cap load.
+- Verify retries do not cause 429/503 storms.
 
-**Tình huống E — Rebalance/rolling deploy**
-- Thêm/rút members khi đang xử lý event.
-- Kill một member ở thời điểm side effect đã commit nhưng offset chưa commit.
-- Xác minh replay không tạo duplicate side effect.
-- Đo thời gian rebalance và tiến độ hồi phục.
+**Scenario E — Rebalance/rolling deploy**
+- Add/remove members while actively processing events.
+- Kill a member after side-effect commit but before offset commit.
+- Verify replay creates zero duplicate side effects.
+- Measure rebalance duration and recovery progress.
 
-**Tình huống F — Poison message**
-- Một record sai schema, rồi các record hợp lệ.
-- Kiểm tra DLQ/retry budget, không mất bản ghi và policy ordering.
-- Nếu pause partition, bảo đảm alarm/owner có khả năng xử lý.
+**Scenario F — Poison message**
+- Inject one malformed record followed by valid records.
+- Verify DLQ/retry budget, zero record loss, and ordering policy.
+- If pausing partitions, ensure alarms/owners can respond.
 
-**Tình huống G — Backlog recovery**
-- Tạm ngưng downstream, cho backlog tích tụ.
-- Mở lại downstream và đo thời gian catch-up.
-- Kiểm tra retention, pending age, connection pool và DLQ backlog.
+**Scenario G — Backlog recovery**
+- Pause downstream briefly to build a backlog.
+- Re-enable downstream and measure catch-up time.
+- Inspect retention, pending age, connection pools, and DLQ backlog.
 
-Test cần môi trường được phép và workload đại diện. Không mặc định bắn lưu lượng gây quá tải production; nếu dùng chaos/load canary trong production phải có quy trình phê duyệt và giới hạn an toàn.
+Test in authorized environments with representative workloads. Never arbitrarily inject overload traffic into production; any production chaos/load canary requires formal approval and safety limits.
 
-## 30. Những anti-pattern phổ biến
+## 30. Common Anti-Patterns
 
-**“Lag tăng thì tăng pod.”** Nếu partition ceiling hoặc downstream đã bão hòa, chỉ tăng chi phí, rebalance và connection contention.
+**"Lag is growing, so add pods."** When partition ceilings or downstream limits are saturated, adding pods only adds cost, rebalances, and connection contention.
 
-**“Có 100 partitions thì chắc chắn đạt 100 lần throughput.”** Broker, CPU, DB, network, key skew và consumer implementation có thể đặt trần thấp hơn nhiều.
+**"100 partitions guarantees 100x throughput."** Brokers, CPU, DBs, networks, key skew, and consumer logic can set a far lower ceiling.
 
-**“Một consumer group cho mỗi replica để mọi replica có việc.”** Điều này khiến mỗi replica đọc toàn bộ event và có thể nhân side effects, không phải scale một logical consumer.
+**"Give every replica its own consumer group so all replicas stay busy."** That makes every replica read every event and duplicate side effects, rather than scaling one logical consumer.
 
-**“Commit ngay sau poll.”** Nếu record chưa được xử lý bền vững, crash có thể làm mất công việc.
+**"Commit right after poll."** If records are not yet durably processed, crashes lose work.
 
-**“Dùng worker pool nhưng commit offset lớn nhất đã xong.”** Một offset thấp còn pending có thể bị bỏ qua sau restart.
+**"Use a worker pool and commit the highest completed offset."** A still-pending lower offset can be skipped after restart.
 
-**“Tất cả messages dùng key=tenantId.”** Tenant lớn trở thành hot partition; cần xác định ordering thật sự theo tenant hay aggregate nhỏ hơn.
+**"Key all messages by `tenantId`."** Large tenants create hot partitions; determine whether ordering is truly per-tenant or per smaller aggregate.
 
-**“Tăng partition count không ảnh hưởng business semantics.”** Mapping theo key có thể thay đổi, ảnh hưởng per-key ordering trong migration.
+**"Increasing partition counts has no effect on business semantics."** Key mappings can change, impacting per-key ordering during migration.
 
-**“Async là không có giới hạn.”** Queue chỉ trì hoãn áp lực, backlog có retention và chi phí; downstream quota vẫn tồn tại.
+**"Async has no limits."** Queues only defer pressure; backlogs have retention limits and costs, and downstream quotas remain.
 
-**“Retry lỗi nào cũng được.”** Permanent lỗi không tự hết; retry không giới hạn khóa partition và làm hệ thống thêm tải.
+**"Retry every error."** Permanent errors never self-heal; unbounded retries block partitions and add load.
 
-**“Exactly once chỉ cần bật flag Kafka.”** Side effect với DB, email, HTTP vẫn cần idempotency/transaction/reconciliation tùy ranh giới.
+**"Exactly-once only takes a Kafka flag."** Side effects in DBs, email, or HTTP still need idempotency/transactions/reconciliation across boundaries.
 
-**“Chỉ đo total lag.”** Một hot partition có thể quyết định SLO của nhóm sự kiện quan trọng dù tổng lag không quá cao.
+**"Track only total lag."** One hot partition can breach SLOs for critical events even while total lag looks moderate.
 
-**“Tối đa hóa số message được poll.”** Poll rate không đồng nghĩa số event xử lý thành công.
+**"Maximize polled message count."** Poll rate does not equal successfully processed events.
 
-**“Đặt concurrency=100 khi chỉ có 8 partition sẽ giải quyết lag.”** Concurrency hữu ích bị giới hạn bởi partition assignment và workload; cùng một member có thể nhận nhiều partition nhưng không tự nhân bản capacity.
+**"Setting `concurrency=100` with 8 partitions will clear lag."** Useful concurrency is bounded by partition assignment and workload; one member can own multiple partitions without multiplying capacity.
 
-## 31. Checklist thiết kế consumer scaling
+## 31. Consumer Scaling Design Checklist
 
-Trước khi quyết định tăng replica/concurrency, xác nhận:
+Before increasing replicas/concurrency, verify:
 
-### Dữ liệu và ordering
-- [ ] Partition/shard/message-group key phản ánh đúng đơn vị ordering nghiệp vụ.
-- [ ] Cardinality và traffic distribution theo key đã được đo.
-- [ ] Đã biết tác động của việc tăng số partition/reshard tới key mapping và consumer state.
-- [ ] Handler chịu được duplicate, replay và sự kiện sai thứ tự ở mức hợp đồng cho phép.
+### Data and Ordering
+- [ ] Partition/shard/message-group keys reflect true business ordering boundaries.
+- [ ] Key cardinality and traffic distribution have been measured.
+- [ ] Impact of increasing partitions/resharding on key mapping and consumer state is understood.
+- [ ] Handlers tolerate duplicates, replays, and out-of-order events per contract.
 
 ### Capacity
-- [ ] Có số đo input rate, completion rate, peak và backlog age.
-- [ ] Đã phân loại bottleneck CPU, I/O, DB, external API hay skew.
-- [ ] Có benchmark per partition/worker và giới hạn downstream.
-- [ ] Có max in-flight, queue, connection pool, rate limit và retry budget.
-- [ ] Các replica mới thực sự nhận partition/workload có ích.
+- [ ] Measured input rate, completion rate, peaks, and backlog age.
+- [ ] Classified bottleneck as CPU, I/O, DB, external API, or skew.
+- [ ] Benchmarked per-partition/worker rates and downstream limits.
+- [ ] Set max in-flight, queue, connection pool, rate limit, and retry budgets.
+- [ ] New replicas actually receive useful partitions/work.
 
-### Độ an toàn xử lý
-- [ ] Offset/ack chỉ được xác nhận khi công việc hoàn thành bền vững.
-- [ ] Worker concurrency không phá ordering hoặc có cơ chế xử lý rõ.
-- [ ] Shutdown/rebalance drain và revoke callbacks đã được kiểm thử.
-- [ ] Poison/retry/DLQ policy có owner và không tạo bế tắc vô hạn.
-- [ ] Idempotency key phù hợp với business operation.
+### Processing Safety
+- [ ] Offsets/acks confirm only after durable completion.
+- [ ] Worker concurrency preserves ordering or explicitly handles reordering.
+- [ ] Tested shutdown/rebalance draining and revoke callbacks.
+- [ ] Poison/retry/DLQ policies have owners and avoid infinite stalls.
+- [ ] Idempotency keys match business operations.
 
-### Vận hành
-- [ ] Autoscaling có cooldown và trần dựa trên khả năng thật.
-- [ ] Dashboard thể hiện per-partition lag, oldest age, p95/p99, rebalances và backend saturation.
-- [ ] Có kịch bản catch-up sau downtime và kế hoạch khi lag vượt retention.
-- [ ] Có runbook giới hạn concurrency khi downstream bị quá tải.
-- [ ] Có owner theo consumer group, topic, broker và downstream.
+### Operations
+- [ ] Autoscaling has cooldowns and caps aligned with real capacity.
+- [ ] Dashboards show per-partition lag, oldest age, p95/p99, rebalances, and backend saturation.
+- [ ] Downtime catch-up scenarios and retention-breach plans exist.
+- [ ] Runbooks exist to throttle concurrency when downstream overloads.
+- [ ] Ownership assigned for consumer groups, topics, brokers, and downstream services.
 
-## 32. Bài tập thực hành
+## 32. Practical Exercises
 
-### Bài 1 — Trần song song
+### Exercise 1 — Parallelism Ceiling
 
-Topic `orders.events` có 12 partitions. Consumer group `order-projection` chạy 3, sau đó 6, 12 và 18 pods. Mô tả sự phân công partition điển hình, số consumer có việc và tại sao 18 pods không mặc định tốt hơn 12.
+Topic `orders.events` has 12 partitions. Consumer group `order-projection` runs 3, then 6, 12, and 18 pods. Describe typical partition assignments, active consumers, and why 18 pods is not inherently better than 12.
 
-### Bài 2 — Chọn partition key
+### Exercise 2 — Choosing a Partition Key
 
-Events gồm `OrderCreated`, `OrderReserved` và `OrderPaid`. Nghiệp vụ phải áp dụng trạng thái theo thứ tự cho mỗi order. So sánh key `orderId`, `tenantId` và random UUID; giải thích ưu/nhược về load skew và ordering.
+Events are `OrderCreated`, `OrderReserved`, and `OrderPaid`. Business rules require applying state transitions in order per order. Compare keys `orderId`, `tenantId`, and random UUID; explain pros/cons regarding load skew and ordering.
 
-### Bài 3 — Catch-up time
+### Exercise 3 — Catch-Up Time
 
-Producer ghi 1.800 event/giây; consumer xử lý bền vững 2.200 event/giây; backlog hiện 120.000 events. Tính thời gian lý thuyết để xả backlog nếu các tốc độ giữ ổn định. Nêu ba yếu tố khiến thực tế lâu hơn.
+Producers write 1,800 events/second; consumers sustainably process 2,200 events/second; current backlog is 120,000 events. Calculate theoretical backlog drain time at constant rates. List three factors making real catch-up slower.
 
-### Bài 4 — Async offset commit
+### Exercise 4 — Async Offset Commit
 
-Một partition có offsets 100, 101, 102. Worker hoàn thành 101 và 102 trước 100. Hãy quyết định offset nào có thể commit an toàn theo quy tắc contiguous completion và giải thích khi consumer restart.
+A partition has offsets 100, 101, 102. Workers finish 101 and 102 before 100. Decide which offset can be safely committed under the contiguous completion rule and explain what happens on consumer restart.
 
-### Bài 5 — Workload-bound scale
+### Exercise 5 — Workload-Bound Scaling
 
-Có 16 partitions, 8 consumer pods, API provider chỉ cho 80 requests/giây. Mỗi pod tự đặt limiter 80 requests/giây. Giải thích vấn đề, đề xuất cơ chế hạn mức tổng và metrics kiểm chứng.
+There are 16 partitions, 8 consumer pods, and an API provider capped at 80 requests/second. Each pod sets a local limiter of 80 requests/second. Explain the problem, propose a total cap mechanism, and specify verification metrics.
 
-### Bài 6 — Rebalance khi xử lý lâu
+### Exercise 6 — Rebalancing During Slow Processing
 
-Handler mất 7 phút nhưng `max.poll.interval.ms` là 5 phút trong cấu hình minh họa. Thiết kế lại poll/processing hoặc task handoff để không liên tục rebalance và vẫn tránh mất record.
+A handler takes 7 minutes while `max.poll.interval.ms` is 5 minutes in an illustrative setup. Redesign polling/processing or task handoff to avoid continuous rebalances without dropping records.
 
-### Bài 7 — Poison event và order
+### Exercise 7 — Poison Events and Ordering
 
-Một event thiếu field bắt buộc ở offset 400, các event sau là update cùng order. Hãy thiết kế retry, DLQ/quarantine, offset policy và cách bảo đảm trạng thái order không bị xử lý vượt event lỗi.
+An event missing a required field sits at offset 400, followed by updates to the same order. Design retries, DLQ/quarantine, offset policy, and how to prevent order state from advancing past the broken event.
 
-### Bài 8 — So sánh broker
+### Exercise 8 — Broker Comparison
 
-Cùng workload gửi thông báo, xác định cơ chế song song khi dùng Kafka partitions, RabbitMQ competing consumers, SQS Standard và SQS FIFO message groups. Những ràng buộc nào khác nhau về ordering/duplicate?
+For the same notification-sending workload, identify parallelism mechanics across Kafka partitions, RabbitMQ competing consumers, SQS Standard, and SQS FIFO message groups. What constraints differ for ordering/duplicates?
 
-### Bài 9 — Autoscaling
+### Exercise 9 — Autoscaling
 
-Thiết kế chính sách scale từ 2 tới 12 pods dựa trên oldest unprocessed age và completion throughput. Bổ sung cooldown, maxReplicas theo partition count, DB capacity và cách drain an toàn khi scale xuống.
+Design a scaling policy from 2 to 12 pods based on oldest unprocessed age and completion throughput. Include cooldowns, `maxReplicas` aligned with partition counts, DB capacity, and safe draining on scale-down.
 
-### Bài 10 — Luồng nghiệp vụ cuối
+### Exercise 10 — End-to-End Business Flow
 
-Consumer nhận `PaymentCaptured` rồi ghi database và gọi service gửi hóa đơn. Mô tả inbox/idempotency, transactional boundaries và tình huống crash giữa DB commit, gửi invoice và offset commit.
+A consumer receives `PaymentCaptured`, updates a database, and calls an invoicing service. Describe inbox/idempotency, transactional boundaries, and crash scenarios between DB commit, invoice call, and offset commit.
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-- **Số partition/shard/message group và phân phối key giới hạn parallelism thực, không phải số pod duy nhất.**
-- **Kafka consumer group thường phân mỗi partition cho một member; scale vượt số partition không tạo throughput chỉ vì có thêm replica.**
-- **Partition key là quyết định về ordering và hot-key risk**, cần dựa trên aggregate boundary và traffic distribution.
-- **CPU-bound, I/O-bound, DB-bound, external API-bound cần chiến lược concurrency khác nhau.**
-- **Đo completed processing rate và message age**, không chỉ poll rate hoặc total lag.
-- **Tăng consumer có thể làm downstream nghẽn hơn** nếu không có connection/rate/concurrency budget.
-- **Poll/commit/rebalance là phần của correctness**: ack sai thời điểm có thể mất công việc, xử lý song song sai có thể phá thứ tự.
-- **Backpressure phải giữ buffer hữu hạn và lưu backlog tại nơi bền vững phù hợp**, không chuyển vô hạn vào heap.
-- **Idempotency và reconciliation là điều kiện vận hành khi có replay/duplicate**; không suy rộng exactly-once qua các side effects bên ngoài.
-- **Autoscaling cần tính cả partition ceiling, skew, rebalance, startup và shutdown**, không scale chỉ theo một biểu đồ lag.
-- **Mỗi nền tảng queue/stream có ngữ nghĩa khác nhau**: không sao chép mù các quy tắc Kafka sang RabbitMQ, SQS FIFO hoặc Kinesis.
+- **Partition/shard/message-group counts and key distribution bound true parallelism, not pod count alone.**
+- **Kafka consumer groups normally assign each partition to one member; scaling past partition counts yields no throughput from extra replicas alone.**
+- **Partition keys are ordering and hot-key risk decisions**, based on aggregate boundaries and traffic distribution.
+- **CPU-bound, I/O-bound, DB-bound, and external API-bound workloads require distinct concurrency strategies.**
+- **Measure completed processing rates and message age**, not only poll rates or total lag.
+- **Adding consumers can worsen downstream congestion** without connection/rate/concurrency budgets.
+- **Polling/committing/rebalancing are part of correctness**: premature acks lose work, while improper parallelization breaks order.
+- **Backpressure must bound buffers and keep backlogs in durable storage**, not shift them unboundedly onto the heap.
+- **Idempotency and reconciliation are operational prerequisites under replays/duplicates**; never assume Kafka exactly-once covers external side effects.
+- **Autoscaling must account for partition ceilings, skew, rebalances, startup, and shutdown**, rather than reacting blindly to one lag chart.
+- **Each queue/stream platform has distinct semantics**: never blindly copy Kafka rules to RabbitMQ, SQS FIFO, or Kinesis.
 
-Một consumer architecture có khả năng mở rộng tốt **không chỉ đọc nhanh hơn**, mà còn **hoàn tất đúng nhiều công việc hơn trong giới hạn tài nguyên và hợp đồng nghiệp vụ**, đồng thời biết giảm tốc, hồi phục và xử lý trùng khi điều kiện vận hành thay đổi.
+A well-scaled consumer architecture **does not just read faster**—it **correctly completes more work within resource limits and business contracts**, while knowing how to slow down, recover, and handle duplicates when operating conditions shift.
 
-### Tài liệu tham khảo
+### References
 
 - Apache Kafka — Consumer Configuration: https://kafka.apache.org/documentation/#consumerconfigs
 - Apache Kafka — Design and Consumer Groups: https://kafka.apache.org/documentation/#design
@@ -1059,4 +1059,4 @@ Một consumer architecture có khả năng mở rộng tốt **không chỉ đ�
 - KEDA — Kafka Scaler: https://keda.sh/docs/latest/scalers/apache-kafka/
 - Google SRE Book — Addressing Cascading Failures: https://sre.google/sre-book/addressing-cascading-failures/
 
-Các ví dụ, công thức và cấu hình trong bài dùng để suy luận kiến trúc. Cần kiểm chứng phiên bản Kafka client, Spring Kafka, broker, plugin autoscaler và đặc điểm workload thực tế trước khi áp dụng vào production.
+Examples, formulas, and configurations in this lesson support architectural reasoning. Verify Kafka client, Spring Kafka, broker, autoscaler plugin versions, and real workload traits before applying to production.

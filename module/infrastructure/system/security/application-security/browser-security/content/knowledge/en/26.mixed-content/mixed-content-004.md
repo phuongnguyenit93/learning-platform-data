@@ -1,67 +1,67 @@
 # HTTP image
 
-> **Chương:** Mixed content  
-> **Chủ đề:** HTTP image  
-> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly. Thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Mixed content  
+> **Topic:** HTTP image  
+> **Module:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — analyze the security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms. Practice defending against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and real-world behavior verification.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao ảnh tải qua HTTP trong một trang HTTPS là mixed content.
-2. Phân biệt ảnh mixed content với các loại nội dung chủ động như script, stylesheet, iframe và Fetch/XHR.
-3. Mô tả cách browser hiện đại tự nâng cấp URL ảnh từ HTTP sang HTTPS và điều gì xảy ra khi endpoint HTTPS không phục vụ ảnh.
-4. Kiểm tra ảnh được khai báo qua img, srcset, picture, CSS và JavaScript.
-5. Phân biệt browser auto-upgrade, CSP upgrade-insecure-requests và HSTS.
-6. Chẩn đoán lỗi ảnh không hiển thị bằng DevTools và Network.
-7. Thực hành kiểm tra mixed content bằng một lab local có hai hostname và TLS certificate tin cậy.
+1. Explain why an image loaded over HTTP inside an HTTPS page is mixed content.
+2. Distinguish image mixed content from active content types such as scripts, stylesheets, iframes, and Fetch/XHR.
+3. Describe how modern browsers auto-upgrade image URLs from HTTP to HTTPS and what happens when the HTTPS endpoint does not serve the image.
+4. Inspect images declared via `img`, `srcset`, `picture`, CSS, and JavaScript.
+5. Distinguish browser auto-upgrade, CSP `upgrade-insecure-requests`, and HSTS.
+6. Diagnose broken image errors using DevTools and Network.
+7. Practice testing mixed content using a local lab with two hostnames and a trusted TLS certificate.
 
-## 1. HTTP image trong trang HTTPS là gì?
+## 1. What is an HTTP image in an HTTPS page?
 
-Một trang web được tải qua HTTPS có kênh kết nối được mã hóa và xác thực với origin của trang. Nhưng nếu HTML của trang tham chiếu tới một ảnh qua HTTP, browser phải tải ảnh qua một kết nối không có TLS:
+A web page loaded over HTTPS has an encrypted and authenticated connection channel to the page's origin. However, if the page's HTML references an image over HTTP, the browser must load the image over a connection without TLS:
 
 ```html
 <!doctype html>
 <html lang="vi">
 <body>
-  <h1>Trang bảo mật</h1>
+  <h1>Secure page</h1>
   <img src="http://images.example.test/banner.jpg" alt="Banner">
 </body>
 </html>
 ```
 
-Giả sử trang được mở tại https://shop.example.test, còn ảnh được lấy từ http://images.example.test/banner.jpg. Đây là một request mixed content: document được bảo vệ bằng HTTPS nhưng một tài nguyên của nó được yêu cầu qua HTTP.
+Suppose the page is opened at `https://shop.example.test`, while the image is fetched from `http://images.example.test/banner.jpg`. This is a mixed content request: the document is protected by HTTPS, yet one of its resources is requested over HTTP.
 
-HTTP không bảo đảm tính bí mật hoặc toàn vẹn trên đường truyền. Một bên có khả năng can thiệp mạng có thể quan sát request, thay đổi bytes ảnh hoặc thay ảnh bằng nội dung khác trước khi browser nhận được. Việc thay hình ảnh có thể gây giả mạo thương hiệu, thay đổi chỉ dẫn hiển thị, tạo thông tin sai hoặc theo dõi người truy cập.
+HTTP does not guarantee confidentiality or integrity in transit. A party capable of intercepting network traffic can observe the request, alter the image bytes, or swap the image for different content before the browser receives it. Replacing images can cause brand spoofing, altered visual instructions, misinformation, or visitor tracking.
 
-Ảnh thường không thực thi JavaScript trong context của trang khi được tải bằng img, nhưng vẫn có rủi ro về quyền riêng tư, tính toàn vẹn và nội dung người dùng nhìn thấy. Ngoài ra, URL ảnh không được kiểm soát có thể bị dùng để theo dõi lượt xem hoặc tiết lộ metadata của request.
+Images typically do not execute JavaScript in the page's context when loaded via `img`, yet they still carry risks regarding privacy, integrity, and what users see. Furthermore, uncontrolled image URLs can be used to track views or leak request metadata.
 
-## 2. Browser xử lý HTTP image như thế nào?
+## 2. How do browsers handle HTTP images?
 
-Trước đây, ảnh, audio và video thường được gọi là **passive/optionally blockable mixed content**, vì chúng không có khả năng điều khiển document giống script. Cách phân loại này không có nghĩa browser hiện đại luôn cho phép tải chúng qua HTTP.
+Previously, images, audio, and video were commonly called **passive/optionally blockable mixed content** because they cannot control the document the way scripts do. That classification does not mean modern browsers always allow loading them over HTTP.
 
-Các browser hiện đại thường **tự nâng cấp** những request tài nguyên dạng ảnh từ HTTP sang HTTPS trước khi tải. Ví dụ:
+Modern browsers typically **auto-upgrade** image resource requests from HTTP to HTTPS before loading. Example:
 
 ```text
-Trang:        https://shop.example.test
-HTML khai báo: http://images.example.test/banner.jpg
-Request được nâng cấp thành:
-              https://images.example.test/banner.jpg
+Page:          https://shop.example.test
+HTML declares: http://images.example.test/banner.jpg
+Request upgraded to:
+               https://images.example.test/banner.jpg
 ```
 
-Nếu server ảnh hỗ trợ HTTPS và trả về tài nguyên hợp lệ, ảnh có thể hiển thị mà không cần thay đổi HTML ngay lập tức. Nếu HTTPS endpoint không tồn tại, certificate không hợp lệ, kết nối TLS lỗi hoặc đường dẫn HTTPS không phục vụ tài nguyên, browser chặn request. Browser không nên hạ cấp trở lại HTTP để tải ảnh.
+If the image server supports HTTPS and returns a valid resource, the image can display without immediately changing the HTML. If the HTTPS endpoint does not exist, the certificate is invalid, the TLS connection fails, or the HTTPS path does not serve the resource, the browser blocks the request. The browser should not downgrade back to HTTP to load the image.
 
-Hành vi chi tiết có thể khác theo browser, phiên bản, loại request và cấu hình chính sách. Vì vậy, cần kiểm tra request thực tế trong ma trận browser của sản phẩm. Cách sửa bền vững vẫn là đổi URL nguồn sang HTTPS và bảo đảm máy chủ ảnh phục vụ TLS đúng cách.
+Detailed behavior may differ by browser, version, request type, and policy configuration. Therefore, test actual requests across your product's browser matrix. The sustainable fix remains switching source URLs to HTTPS and ensuring the image server serves TLS properly.
 
-### 2.1. Ảnh là nội dung có thể được nâng cấp
+### 2.1. Images are upgradeable content
 
-Ví dụ ảnh trực tiếp:
+Direct image example:
 
 ```html
-<img src="http://cdn.example.test/product.jpg" alt="Sản phẩm">
+<img src="http://cdn.example.test/product.jpg" alt="Product">
 ```
 
-Ví dụ ảnh responsive:
+Responsive image example:
 
 ```html
 <picture>
@@ -71,13 +71,13 @@ Ví dụ ảnh responsive:
   <img
     src="http://cdn.example.test/small.jpg"
     srcset="http://cdn.example.test/small-2x.jpg 2x"
-    alt="Ảnh sản phẩm">
+    alt="Product image">
 </picture>
 ```
 
-Browser chọn candidate phù hợp từ src, srcset hoặc source trong picture, rồi áp dụng cơ chế mixed-content cho URL được chọn. Chỉ sửa src mà quên srcset có thể khiến một số thiết bị vẫn phát sinh request HTTP.
+The browser picks an appropriate candidate from `src`, `srcset`, or `source` inside `picture`, and then applies mixed-content handling to the chosen URL. Fixing only `src` while forgetting `srcset` can leave some devices still generating HTTP requests.
 
-Ảnh CSS cũng cần kiểm tra:
+CSS images must also be checked:
 
 ```css
 .hero {
@@ -85,7 +85,7 @@ Browser chọn candidate phù hợp từ src, srcset hoặc source trong picture
 }
 ```
 
-Và ảnh được tạo bằng JavaScript:
+And images created with JavaScript:
 
 ```js
 const image = new Image();
@@ -93,212 +93,212 @@ image.src = 'http://cdn.example.test/avatar.png';
 document.querySelector('#avatar').replaceWith(image);
 ```
 
-Không chỉ rà soát các thẻ img trong HTML. URL có thể được ghép từ CSS, component framework, API response, CMS hoặc code chạy sau khi trang tải.
+Do not audit only `img` tags in HTML. URLs can be assembled from CSS, component frameworks, API responses, CMS, or code running after page load.
 
-### 2.2. Không phải mọi request HTTP đều được xử lý giống ảnh
+### 2.2. Not all HTTP requests are handled like images
 
-Script, stylesheet, iframe, font và các request Fetch/XHR thường thuộc nhóm mixed content bị chặn. Browser không thể mặc định nâng cấp và cho phép mọi request chủ động như ảnh.
+Scripts, stylesheets, iframes, fonts, and Fetch/XHR requests generally belong to the blocked mixed content group. Browsers cannot by default upgrade and permit all active requests the way they do images.
 
-| Loại tài nguyên | Ví dụ | Hành vi thường gặp trên HTTPS page |
+| Resource type | Example | Common behavior on an HTTPS page |
 |---|---|---|
-| Ảnh | img src HTTP | Browser hiện đại thường tự nâng cấp sang HTTPS; nếu tải HTTPS thất bại thì request bị chặn |
-| CSS background image | url HTTP | Được xử lý như request ảnh và thường được nâng cấp |
-| Audio/video | audio, video HTTP | Có thể được browser tự nâng cấp; kiểm tra theo browser |
-| JavaScript | script src HTTP | Mixed content chủ động, thường bị chặn |
-| Stylesheet | link rel=stylesheet HTTP | Thường bị chặn |
-| Font | font-face từ HTTP | Thường bị chặn |
-| Iframe | iframe src HTTP | Thường bị chặn trong trang HTTPS |
-| Fetch/XHR | fetch HTTP | Bị chặn như mixed content |
+| Image | `img src` HTTP | Modern browsers typically auto-upgrade to HTTPS; if HTTPS load fails, request is blocked |
+| CSS background image | HTTP url | Treated as an image request and usually upgraded |
+| Audio/video | `audio`, `video` HTTP | May be auto-upgraded by browsers; verify per browser |
+| JavaScript | `script src` HTTP | Active mixed content, usually blocked |
+| Stylesheet | `link rel=stylesheet` HTTP | Usually blocked |
+| Font | `font-face` from HTTP | Usually blocked |
+| Iframe | `iframe src` HTTP | Usually blocked inside an HTTPS page |
+| Fetch/XHR | HTTP `fetch` | Blocked as mixed content |
 
-Vì vậy, không thể lấy kết quả ảnh vẫn hiển thị để kết luận các tài nguyên HTTP khác cũng an toàn hoặc được nâng cấp theo cách tương tự.
+Therefore, you cannot use the fact that an image still displays to conclude that other HTTP resources are also safe or upgraded in the same way.
 
-## 3. Điều gì xảy ra khi HTTPS image endpoint không hoạt động?
+## 3. What happens when the HTTPS image endpoint does not work?
 
-Browser có thể nâng URL ảnh HTTP lên HTTPS, nhưng không bảo đảm server đích có cấu hình TLS đúng.
+The browser can upgrade an HTTP image URL to HTTPS, but it cannot guarantee the target server has valid TLS configured.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-1. **Không lắng nghe HTTPS:** host chỉ mở cổng HTTP, không phục vụ TLS trên endpoint HTTPS.
-2. **Certificate không hợp lệ:** certificate hết hạn, hostname không khớp, chain thiếu hoặc CA không được tin cậy.
-3. **HTTPS path không tồn tại:** server HTTPS hoạt động nhưng đường dẫn ảnh chỉ được cấu hình ở virtual host HTTP.
-4. **Redirect về HTTP:** HTTPS endpoint trả redirect tới URL HTTP; browser tiếp tục áp dụng kiểm tra mixed-content và có thể chặn request cuối.
-5. **CDN hoặc reverse proxy sai cấu hình:** TLS kết thúc ở proxy nhưng origin/path hoặc cache rule làm response khác nhau.
-6. **IP literal hoặc môi trường đặc biệt:** một số browser có quy tắc nâng cấp khác với hostname thông thường; không dựa vào auto-upgrade để xử lý URL IP.
+1. **Not listening on HTTPS:** the host only opens an HTTP port and does not serve TLS on the HTTPS endpoint.
+2. **Invalid certificate:** expired certificate, mismatched hostname, incomplete chain, or untrusted CA.
+3. **HTTPS path does not exist:** the HTTPS server works, but the image path is only configured on the HTTP virtual host.
+4. **Redirect back to HTTP:** the HTTPS endpoint returns a redirect to an HTTP URL; the browser continues applying mixed-content checks and may block the final request.
+5. **Misconfigured CDN or reverse proxy:** TLS terminates at the proxy, but origin/path or cache rules produce different responses.
+6. **IP literals or special environments:** some browsers have upgrade rules different from normal hostnames; do not rely on auto-upgrade to handle IP URLs.
 
-Không nên cấu hình server để redirect mọi request HTTPS về HTTP chỉ nhằm làm ảnh hiển thị. Điều đó đưa tài nguyên trở lại kết nối không an toàn và không giải quyết được mixed content.
+Do not configure a server to redirect all HTTPS requests back to HTTP just to make images display. That pushes the resource back onto an insecure connection and does not resolve mixed content.
 
-### 3.1. Không có fallback HTTP an toàn
+### 3.1. No safe HTTP fallback
 
-Nếu request http://cdn.example.test/photo.jpg được nâng thành https://cdn.example.test/photo.jpg và HTTPS trả 404, browser không nên tự thử lại URL HTTP. Fallback như vậy sẽ làm mất mục tiêu bảo vệ: attacker trên mạng có thể ép browser dùng kết nối không mã hóa.
+If the request `http://cdn.example.test/photo.jpg` is upgraded to `https://cdn.example.test/photo.jpg` and HTTPS returns 404, the browser should not retry the HTTP URL. Such a fallback would defeat the protection goal: an on-path attacker could force the browser onto an unencrypted connection.
 
-Ứng dụng cần sửa nguồn ảnh, cấu hình TLS hoặc chuyển ảnh sang CDN HTTPS khác đã được kiểm soát. Nếu một tài nguyên không có phiên bản HTTPS, hãy thay thế hoặc loại bỏ tài nguyên đó.
+The application needs to fix the image source, configure TLS, or move images to another controlled HTTPS CDN. If a resource has no HTTPS version, replace or remove that resource.
 
-### 3.2. Redirect cần được kiểm tra đến URL cuối
+### 3.2. Redirects must be checked through to the final URL
 
-Không chỉ kiểm tra URL đầu tiên trong HTML. Một ảnh có thể được tải từ HTTPS endpoint nhưng redirect sang HTTP:
+Do not inspect only the first URL in HTML. An image may be loaded from an HTTPS endpoint that redirects to HTTP:
 
 ```text
 https://cdn.example.test/image
   -> 302 Location: http://legacy.example.test/image.jpg
 ```
 
-Browser vẫn phải áp dụng mixed-content check cho URL đích sau redirect. Trong DevTools Network, bật Preserve log để xem chuỗi redirect và xác định response nào dẫn tới lỗi.
+The browser must still apply mixed-content checks to the destination URL after the redirect. In DevTools Network, enable Preserve log to inspect the redirect chain and identify which response leads to the error.
 
-## 4. Browser auto-upgrade, CSP và HSTS khác nhau thế nào?
+## 4. How do browser auto-upgrade, CSP, and HSTS differ?
 
-Ba cơ chế này có liên quan nhưng không đồng nhất:
+These three mechanisms are related but not identical:
 
-| Cơ chế | Nơi áp dụng | Tác dụng |
+| Mechanism | Where applied | Effect |
 |---|---|---|
-| Browser mixed-content auto-upgrade | Browser khi xử lý một số request HTTP từ secure document | Tự chuyển một số request ảnh/audio/video sang HTTPS |
-| CSP upgrade-insecure-requests | Document có CSP directive | Yêu cầu browser nâng các URL tài nguyên insecure trong document lên HTTPS trước khi gửi request |
-| HSTS | Browser ghi nhớ chính sách của host từ response HSTS hoặc preload list | Nâng điều hướng và request tới host đó từ HTTP lên HTTPS theo policy HSTS |
+| Browser mixed-content auto-upgrade | Browser when handling certain HTTP requests from a secure document | Automatically switches certain image/audio/video requests to HTTPS |
+| CSP `upgrade-insecure-requests` | Document with the CSP directive | Instructs the browser to upgrade insecure resource URLs in the document to HTTPS before sending requests |
+| HSTS | Browser remembers the host's policy from an HSTS response or preload list | Upgrades navigations and requests to that host from HTTP to HTTPS per HSTS policy |
 
 ### 4.1. CSP upgrade-insecure-requests
 
-Server có thể gửi:
+The server can send:
 
 ```http
 Content-Security-Policy: upgrade-insecure-requests
 ```
 
-Directive này yêu cầu browser nâng URL tài nguyên insecure trong document lên HTTPS. Nó hữu ích khi cần chuyển dần một website có nhiều URL HTTP cũ. Tuy nhiên:
+This directive instructs the browser to upgrade insecure resource URLs in the document to HTTPS. It is useful when gradually migrating a website with many legacy HTTP URLs. However:
 
-- Nó không làm server HTTP có TLS.
-- Nó không bảo đảm đường dẫn HTTPS tồn tại.
-- Nó không tạo fallback an toàn về HTTP khi HTTPS thất bại.
-- Nó không thay việc cập nhật URL trong database, CMS, template và source code.
-- Nó không nên được xem là biện pháp sửa lỗi lâu dài cho nguồn ảnh bên thứ ba.
+- It does not give an HTTP server TLS.
+- It does not guarantee that the HTTPS path exists.
+- It does not create a safe fallback to HTTP when HTTPS fails.
+- It does not replace updating URLs in databases, CMS, templates, and source code.
+- It should not be treated as a long-term fix for third-party image sources.
 
-upgrade-insecure-requests cũng có thể tác động tới các tài nguyên khác, không chỉ ảnh. Trước khi bật trên production, cần kiểm tra mọi endpoint HTTP đang được ứng dụng sử dụng.
+`upgrade-insecure-requests` can also affect other resources, not only images. Before enabling it in production, test every HTTP endpoint used by the application.
 
 ### 4.2. CSP img-src
 
-img-src kiểm soát nguồn ảnh được phép tải:
+`img-src` controls which image sources are allowed to load:
 
 ```http
 Content-Security-Policy: img-src 'self' https://cdn.example.test data:
 ```
 
-Directive này là allowlist nguồn ảnh. Nó không tự nâng URL HTTP sang HTTPS. Ví dụ img-src https://cdn.example.test cho phép ảnh từ origin HTTPS đã nêu; một URL HTTP không tự trở thành HTTPS chỉ vì có img-src.
+This directive is an image source allowlist. It does not automatically upgrade HTTP URLs to HTTPS. For example, `img-src https://cdn.example.test` permits images from the stated HTTPS origin; an HTTP URL does not become HTTPS simply because `img-src` is present.
 
-Nếu policy có default-src 'self' mà không khai báo img-src, ảnh sẽ dùng fallback tương ứng. Để dễ kiểm tra và giới hạn quyền, nên khai báo img-src rõ ràng theo nguồn ảnh thực tế.
+If a policy has `default-src 'self'` without declaring `img-src`, images use the corresponding fallback. For easier auditing and least privilege, declare `img-src` explicitly based on actual image sources.
 
 ### 4.3. HSTS
 
-Server HTTPS có thể gửi:
+An HTTPS server can send:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Browser ghi nhớ rằng host phải được truy cập bằng HTTPS trong khoảng thời gian max-age. includeSubDomains mở rộng policy tới subdomain. Chỉ bật includeSubDomains khi mọi subdomain liên quan đã sẵn sàng HTTPS.
+The browser remembers that the host must be accessed over HTTPS for the duration of `max-age`. `includeSubDomains` extends the policy to subdomains. Only enable `includeSubDomains` when all relevant subdomains are HTTPS-ready.
 
-HSTS hữu ích để ngăn kết nối HTTP tới host đã có policy, nhưng có giới hạn:
+HSTS is helpful for preventing HTTP connections to a host with the policy, but it has limitations:
 
-- Trình duyệt cần nhận policy từ một kết nối HTTPS hợp lệ trước, trừ khi host nằm trong preload list.
-- HSTS không sửa URL hardcode trong nội dung và không thay thế kiểm thử mixed content.
-- HSTS của một host không tự bảo vệ một host ảnh khác không có HSTS.
-- HSTS không cứu được endpoint HTTPS có certificate sai hoặc không phục vụ tài nguyên.
+- The browser must first receive the policy over a valid HTTPS connection, unless the host is on the preload list.
+- HSTS does not fix hardcoded URLs in content and does not replace mixed content testing.
+- HSTS on one host does not automatically protect another image host that lacks HSTS.
+- HSTS cannot rescue an HTTPS endpoint with a wrong certificate or one that fails to serve the resource.
 
-### 4.4. Không dùng block-all-mixed-content như giải pháp chính
+### 4.4. Do not use block-all-mixed-content as the primary solution
 
-Directive CSP block-all-mixed-content từng được dùng để yêu cầu browser chặn mixed content. Trong các browser hiện đại, cơ chế này đã lỗi thời/không còn cần thiết vì mixed-content handling và auto-upgrade đã được tích hợp. Không dựa vào directive này để thay thế việc sửa URL, cấu hình HTTPS và dùng CSP hiện hành.
+The CSP directive `block-all-mixed-content` used to tell browsers to block mixed content. In modern browsers, this mechanism is obsolete/no longer needed because mixed-content handling and auto-upgrade are built in. Do not rely on this directive instead of fixing URLs, configuring HTTPS, and using current CSP.
 
-## 5. Rủi ro bảo mật của HTTP image
+## 5. Security risks of HTTP images
 
-Ảnh không giống script, nhưng tải ảnh qua HTTP vẫn có các tác động đáng kể:
+Images are not like scripts, yet loading images over HTTP still has significant impacts:
 
-- **Mất toàn vẹn nội dung:** bên can thiệp mạng có thể thay ảnh bằng thông tin giả, hình ảnh lừa đảo hoặc nội dung gây hiểu nhầm.
-- **Mất quyền riêng tư:** server ảnh có thể nhận IP, thời điểm truy cập, user-agent và các header phù hợp với chính sách referrer/browser.
-- **Theo dõi người dùng:** URL ảnh duy nhất hoặc query parameter có thể dùng để liên kết lượt xem với một người hoặc một phiên.
-- **Giảm độ tin cậy giao diện:** logo, giá, QR code, hướng dẫn hoặc ảnh sản phẩm có thể bị thay đổi.
-- **Khác biệt giữa browser:** một client cũ hoặc môi trường nhúng có thể xử lý mixed content khác browser desktop mới.
-- **Khó chẩn đoán:** ảnh có thể biến mất chỉ ở một browser, một thiết bị hoặc một biến thể srcset.
+- **Loss of content integrity:** an on-path network interceptor can replace images with fake information, phishing visuals, or misleading content.
+- **Loss of privacy:** the image server can receive IP addresses, access timestamps, user-agents, and headers permitted by referrer/browser policies.
+- **User tracking:** unique image URLs or query parameters can correlate views with a person or a session.
+- **Reduced interface trustworthiness:** logos, prices, QR codes, instructions, or product photos can be altered.
+- **Cross-browser differences:** older clients or embedded environments may handle mixed content differently from modern desktop browsers.
+- **Harder diagnosis:** images may disappear only in a particular browser, device, or `srcset` variant.
 
-HTTPS bảo vệ kênh tới server đã xác thực, không chứng minh bản thân ảnh là nội dung đúng về mặt nghiệp vụ. Ứng dụng vẫn cần kiểm soát nguồn ảnh, quyền upload và nội dung được phép hiển thị.
+HTTPS protects the channel to the authenticated server; it does not prove that the image itself is business-valid content. Applications still need controls over image sources, upload permissions, and displayable content.
 
-## 6. Cách tìm HTTP image trong ứng dụng
+## 6. How to find HTTP images in an application
 
-Kiểm tra toàn bộ nơi URL ảnh có thể được định nghĩa:
+Check everywhere image URLs may be defined:
 
-### 6.1. HTML và template
+### 6.1. HTML and templates
 
-- img[src]
-- img[srcset]
-- source[srcset] trong picture
-- video[poster]
-- link rel=preload as=image
-- HTML được server render và HTML được tạo sau hydration
+- `img[src]`
+- `img[srcset]`
+- `source[srcset]` inside `picture`
+- `video[poster]`
+- `link rel=preload as=image`
+- Server-rendered HTML and post-hydration generated HTML
 
 ### 6.2. CSS
 
-- background-image
-- border-image
-- list-style-image
-- content: url(...)
-- image-set(...)
-- CSS từ thư viện hoặc theme bên ngoài
+- `background-image`
+- `border-image`
+- `list-style-image`
+- `content: url(...)`
+- `image-set(...)`
+- CSS from external libraries or themes
 
-### 6.3. JavaScript và dữ liệu
+### 6.3. JavaScript and data
 
-- new Image().src
-- setAttribute('src', ...)
-- Component nhận URL từ API
-- CMS lưu URL ảnh cũ
-- Cấu hình theme, email preview hoặc trang quản trị
-- URL được ghép động từ hostname và path
+- `new Image().src`
+- `setAttribute('src', ...)`
+- Components receiving URLs from APIs
+- CMS storing legacy image URLs
+- Theme configurations, email previews, or admin pages
+- URLs dynamically concatenated from hostnames and paths
 
-Tìm chuỗi http:// trong repository là bước đầu hữu ích, nhưng không đủ. URL có thể được ghép từ nhiều biến, nhận từ backend hoặc được tạo bởi dependency. Cần kết hợp static search với Network trace khi chạy ứng dụng.
+Searching for `http://` strings in the repository is a useful first step, but insufficient. URLs can be assembled from variables, received from the backend, or generated by dependencies. Combine static search with Network traces while running the application.
 
-### 6.4. Cẩn thận với protocol-relative URL
+### 6.4. Watch out for protocol-relative URLs
 
-URL dạng:
+URLs of the form:
 
 ```html
-<img src="//cdn.example.test/photo.jpg" alt="Ảnh">
+<img src="//cdn.example.test/photo.jpg" alt="Photo">
 ```
 
-thừa hưởng scheme của document. Trên trang HTTPS, browser sẽ yêu cầu HTTPS; trên trang HTTP, nó có thể yêu cầu HTTP. Vì vậy, protocol-relative URL không cố định ở HTTPS. Với ứng dụng yêu cầu HTTPS, nên dùng URL https:// rõ ràng.
+inherit the document's scheme. On an HTTPS page, the browser requests HTTPS; on an HTTP page, it may request HTTP. Thus, protocol-relative URLs are not pinned to HTTPS. For applications requiring HTTPS, use explicit `https://` URLs.
 
-## 7. Quy trình khắc phục HTTP image
+## 7. HTTP image remediation workflow
 
-Khi phát hiện ảnh HTTP trên trang HTTPS:
+When an HTTP image is discovered on an HTTPS page:
 
-1. Xác định URL ảnh cuối cùng trong Network, gồm mọi redirect.
-2. Mở trực tiếp URL HTTPS tương ứng và kiểm tra certificate, status code, content type và response body.
-3. Cập nhật src, mọi candidate trong srcset, CSS URL và dữ liệu CMS sang HTTPS.
-4. Nếu server ảnh chưa hỗ trợ HTTPS, cấu hình TLS ở CDN/reverse proxy hoặc chuyển sang nhà cung cấp ảnh hỗ trợ HTTPS.
-5. Kiểm tra redirect không quay về HTTP và không đổi sang hostname ngoài dự kiến.
-6. Cập nhật CSP img-src để chỉ cho phép origin ảnh cần thiết.
-7. Cân nhắc CSP upgrade-insecure-requests trong giai đoạn chuyển đổi, sau khi kiểm tra tác động tới mọi tài nguyên.
-8. Kiểm thử lại trên browser/thiết bị được hỗ trợ và theo dõi mixed-content violation.
+1. Identify the final image URL in Network, including all redirects.
+2. Open the corresponding HTTPS URL directly and verify the certificate, status code, content type, and response body.
+3. Update `src`, all `srcset` candidates, CSS URLs, and CMS data to HTTPS.
+4. If the image server does not support HTTPS, configure TLS on the CDN/reverse proxy or migrate to an image provider that supports HTTPS.
+5. Verify that redirects do not loop back to HTTP or switch to an unexpected hostname.
+6. Update CSP `img-src` to allow only necessary image origins.
+7. Consider CSP `upgrade-insecure-requests` during the transition period, after checking its impact on all resources.
+8. Retest across supported browsers/devices and monitor mixed-content violations.
 
-Không thay URL HTTP bằng HTTPS theo kiểu find-and-replace mà không xác minh host/path. Một số dịch vụ dùng host HTTP riêng, cổng riêng hoặc endpoint không hỗ trợ TLS; việc thay scheme mù quáng có thể làm mất ảnh hoặc trỏ tới một dịch vụ khác.
+Do not replace HTTP URLs with HTTPS via find-and-replace without verifying the host/path. Some services use dedicated HTTP hosts, separate ports, or endpoints without TLS support; blindly changing the scheme can break images or point to a different service.
 
-### 7.1. Tiêu chí xác minh ảnh đã an toàn
+### 7.1. Criteria for verifying images are secure
 
-- URL trong HTML/CSS/API data dùng HTTPS rõ ràng.
-- Request cuối cùng trong Network dùng HTTPS.
-- Certificate hợp lệ cho hostname ảnh và chain được browser tin cậy.
-- Response trả đúng image content type và status thành công.
-- Không có redirect cuối về HTTP.
-- Các biến thể srcset, breakpoint, theme và lazy-load đều được kiểm tra.
-- CSP img-src cho phép đúng nguồn và không cần wildcard rộng.
-- Không còn mixed-content error trên các workflow quan trọng.
+- URLs in HTML/CSS/API data explicitly use HTTPS.
+- The final request in Network uses HTTPS.
+- The certificate is valid for the image hostname and the chain is trusted by the browser.
+- The response returns the proper image content type and a successful status.
+- No final redirect back to HTTP exists.
+- `srcset` variants, breakpoints, themes, and lazy-loading are all tested.
+- CSP `img-src` allows the exact sources without needing broad wildcards.
+- No mixed-content errors remain on critical workflows.
 
-## 8. Thực hành: lab HTTP image với Node.js
+## 8. Practice: HTTP image lab with Node.js
 
-Lab tạo một trang HTTPS và một host ảnh có cả HTTP lẫn HTTPS. Browser được yêu cầu tải hai ảnh qua HTTP:
+The lab creates an HTTPS page and an image host serving both HTTP and HTTPS. The browser is instructed to load two images over HTTP:
 
-- auto-ok.svg: có mặt trên cả HTTP và HTTPS. Browser hiện đại sẽ nâng request ảnh lên HTTPS và hiển thị ảnh.
-- http-only.svg: chỉ có ở HTTP; endpoint HTTPS trả 404. Browser nâng request lên HTTPS rồi thất bại, không quay lại HTTP.
+- `auto-ok.svg`: present on both HTTP and HTTPS. Modern browsers will upgrade the image request to HTTPS and display the image.
+- `http-only.svg`: present only on HTTP; the HTTPS endpoint returns 404. The browser upgrades the request to HTTPS and then fails, without falling back to HTTP.
 
-Để lab kiểm tra đúng mixed content, không dùng localhost làm hostname của ảnh. Browser xem loopback/localhost là nguồn có thể tin cậy trong một số secure-context check; dùng hai hostname .test riêng giúp mô phỏng hai origin rõ ràng.
+For the lab to properly test mixed content, do not use `localhost` as the image hostname. Browsers treat loopback/localhost as a potentially trustworthy source in certain secure-context checks; using two separate `.test` hostnames simulates two distinct origins cleanly.
 
-### Bước 1 — Tạo hostname local
+### Step 1 — Create local hostnames
 
-Trên Windows, mở Notepad bằng quyền Administrator và thêm hai dòng vào file:
+On Windows, open Notepad as Administrator and add two lines to the file:
 
 ```text
 C:\Windows\System32\drivers\etc\hosts
@@ -307,20 +307,20 @@ C:\Windows\System32\drivers\etc\hosts
 127.0.0.1 mixed-image.test
 ```
 
-Lưu file hosts. Hai hostname sẽ trỏ về máy local nhưng vẫn là hostname riêng trong browser.
+Save the hosts file. Both hostnames will point to the local machine while remaining distinct hostnames in the browser.
 
-### Bước 2 — Tạo certificate local
+### Step 2 — Create local certificates
 
-Cài và dùng mkcert để tạo CA local được browser tin cậy:
+Install and use `mkcert` to create a locally browser-trusted CA:
 
 ```sh
 mkcert -install
 mkcert -cert-file local.pem -key-file local-key.pem secure-content.test mixed-image.test
 ```
 
-Hai file certificate/key cần nằm cùng thư mục với file lab. Không dùng certificate này cho production.
+Both certificate/key files need to be in the same directory as the lab file. Do not use these certificates in production.
 
-### Bước 3 — Tạo file mixed-content-image-lab.cjs
+### Step 3 — Create mixed-content-image-lab.cjs
 
 ```js
 const http = require('node:http');
@@ -335,17 +335,17 @@ const page = [
   '<html lang="vi"><head><meta charset="utf-8">',
   '<meta name="viewport" content="width=device-width, initial-scale=1">',
   '<title>Mixed content image lab</title></head><body>',
-  '<h1>HTTP image trong HTTPS page</h1>',
-  '<p>Ảnh đầu có HTTPS endpoint; ảnh thứ hai chỉ có HTTP endpoint.</p>',
+  '<h1>HTTP image in HTTPS page</h1>',
+  '<p>The first image has an HTTPS endpoint; the second image only has an HTTP endpoint.</p>',
   '<figure>',
   '  <img id="auto-ok" width="240" height="100"',
   '    src="http://mixed-image.test/auto-ok.svg" alt="HTTPS endpoint available">',
-  '  <figcaption>HTTP URL được nâng cấp; HTTPS trả ảnh.</figcaption>',
+  '  <figcaption>HTTP URL upgraded; HTTPS returns image.</figcaption>',
   '</figure>',
   '<figure>',
   '  <img id="http-only" width="240" height="100"',
   '    src="http://mixed-image.test/http-only.svg" alt="HTTPS endpoint missing">',
-  '  <figcaption>HTTP có ảnh nhưng HTTPS trả 404.</figcaption>',
+  '  <figcaption>HTTP has image, but HTTPS returns 404.</figcaption>',
   '</figure>',
   '</body></html>',
 ].join('\n');
@@ -427,119 +427,119 @@ httpsServer.listen(443, '0.0.0.0', () => {
 });
 ```
 
-### Bước 4 — Chạy lab
+### Step 4 — Run the lab
 
-Mở terminal có quyền phù hợp để bind cổng 80 và 443, chuyển tới thư mục chứa certificate và file JavaScript, sau đó chạy:
+Open a terminal with appropriate privileges to bind ports 80 and 443, navigate to the directory containing the certificates and JavaScript file, then run:
 
 ```sh
 node mixed-content-image-lab.cjs
 ```
 
-Mở browser tại https://secure-content.test/. Certificate phải được browser tin cậy; nếu xuất hiện cảnh báo certificate, dừng và xử lý CA/hostname trước khi kiểm thử.
+Open the browser at `https://secure-content.test/`. The certificate must be trusted by the browser; if a certificate warning appears, stop and resolve the CA/hostname issue before testing.
 
-### Bước 5 — Quan sát kết quả
+### Step 5 — Observe results
 
-Mở DevTools → Network, bật Preserve log và tải lại trang:
+Open DevTools → Network, enable Preserve log, and reload the page:
 
-1. auto-ok.svg được khai báo bằng HTTP nhưng request thực tế phải chuyển sang https://mixed-image.test/auto-ok.svg; ảnh hiển thị dòng “HTTPS upgraded image”.
-2. http-only.svg cũng được nâng sang HTTPS, nhưng HTTPS endpoint trả 404 nên ảnh không hiển thị.
-3. Browser không nên gửi request HTTP để fallback cho ảnh thứ hai. Terminal thường ghi request ở HTTPS server; nếu thấy request HTTP, kiểm tra browser/version và URL thực tế.
-4. Console có thể hiển thị thông báo auto-upgrade hoặc lỗi tải ảnh; nội dung thông báo khác nhau theo browser.
+1. `auto-ok.svg` is declared over HTTP, but the actual request must switch to `https://mixed-image.test/auto-ok.svg`; the image displays "HTTPS upgraded image".
+2. `http-only.svg` is also upgraded to HTTPS, yet the HTTPS endpoint returns 404 so the image fails to display.
+3. The browser should not send an HTTP request as a fallback for the second image. The terminal usually logs requests at the HTTPS server; if an HTTP request appears, check your browser/version and the actual URL.
+4. The Console may display auto-upgrade messages or image load errors; exact message text varies by browser.
 
-Kết quả mong đợi:
+Expected results:
 
-| Ảnh | Có ở HTTP | Có ở HTTPS | Kết quả |
+| Image | Available on HTTP | Available on HTTPS | Result |
 |---|---:|---:|---|
-| auto-ok.svg | Có | Có | Browser nâng cấp và ảnh hiển thị |
-| http-only.svg | Có | Không | Browser nâng cấp, HTTPS trả 404 và ảnh thất bại |
+| `auto-ok.svg` | Yes | Yes | Browser upgrades and image displays |
+| `http-only.svg` | Yes | No | Browser upgrades, HTTPS returns 404, and image fails |
 
-Lab minh họa rằng browser có thể tự nâng cấp HTTP image và không tự hạ cấp lại khi HTTPS endpoint không phục vụ tài nguyên.
+The lab illustrates that browsers can auto-upgrade HTTP images and do not auto-downgrade back when the HTTPS endpoint does not serve the resource.
 
-### Bước 6 — Thử CSP upgrade-insecure-requests
+### Step 6 — Test CSP upgrade-insecure-requests
 
-Thêm directive sau vào header CSP của HTTPS page:
+Add the following directive to the CSP header of the HTTPS page:
 
 ```http
 Content-Security-Policy: upgrade-insecure-requests; default-src 'self'; img-src 'self' https://mixed-image.test
 ```
 
-Tải lại trang và quan sát Network. Các URL tài nguyên HTTP trong document được yêu cầu nâng lên HTTPS theo CSP. Ảnh http-only.svg vẫn thất bại vì HTTPS endpoint trả 404; directive không tạo bản sao ảnh hoặc fallback HTTP.
+Reload the page and observe Network. HTTP resource URLs in the document are requested to be upgraded to HTTPS per CSP. The `http-only.svg` image still fails because the HTTPS endpoint returns 404; the directive does not create image copies or an HTTP fallback.
 
-Sau khi thử nghiệm, bỏ directive nếu không cần cho lab và giữ policy theo cấu hình mong muốn.
+After testing, remove the directive if not needed for the lab and keep the policy matching your intended configuration.
 
-## 9. Chẩn đoán lỗi HTTP image
+## 9. Troubleshooting HTTP image errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Ảnh không hiển thị trên HTTPS page | HTTPS endpoint không có ảnh hoặc TLS lỗi | Mở URL HTTPS trực tiếp, kiểm tra Network status và certificate |
-| Một số ảnh hiển thị, một số ảnh mất | srcset, CSS hoặc CMS dùng host khác | Kiểm tra request URL cuối và từng candidate |
-| Ảnh tải được trên HTTP page nhưng không tải trên HTTPS page | Mixed content auto-upgrade thất bại hoặc request bị chặn | Đọc Console và xem scheme thực tế trong Network |
-| Ảnh chuyển sang URL HTTPS rồi 404 | Server chỉ cấu hình route trên HTTP | Cấu hình route HTTPS hoặc thay nguồn ảnh |
-| Ảnh chuyển hướng sang HTTP | CDN/legacy host redirect sai | Bật Preserve log, kiểm tra redirect chain |
-| Chỉ browser cũ gặp lỗi | Hành vi mixed-content khác phiên bản | Kiểm thử browser matrix, cập nhật URL nguồn sang HTTPS |
-| CSP báo vi phạm img-src | Host ảnh không nằm trong allowlist | Xác minh host cần thiết rồi thêm origin chính xác |
-| Ảnh vẫn tải qua HTTP trong môi trường cũ | Browser không auto-upgrade hoặc môi trường có ngoại lệ | Cập nhật nguồn ảnh và cân nhắc CSP upgrade-insecure-requests |
+| Image does not display on HTTPS page | HTTPS endpoint lacks the image or TLS fails | Open the HTTPS URL directly, inspect Network status and certificate |
+| Some images display, some are missing | `srcset`, CSS, or CMS uses a different host | Check final request URL and each candidate |
+| Image loads on HTTP page but fails on HTTPS page | Mixed content auto-upgrade failed or request blocked | Read Console and check actual scheme in Network |
+| Image switches to HTTPS URL then 404s | Server only configured route on HTTP | Configure HTTPS route or replace image source |
+| Image redirects to HTTP | CDN/legacy host misconfigured redirect | Enable Preserve log, inspect redirect chain |
+| Fails only in older browsers | Version-specific mixed-content behavior | Test browser matrix, update source URLs to HTTPS |
+| CSP reports `img-src` violation | Image host not in allowlist | Verify required host and add exact origin |
+| Image still loads over HTTP in legacy environment | Browser does not auto-upgrade or environment has exception | Update image source and consider CSP `upgrade-insecure-requests` |
 
-### 9.1. Dùng Network thay vì chỉ xem HTML
+### 9.1. Use Network rather than only inspecting HTML
 
-HTML source có thể vẫn chứa URL HTTP ngay cả khi browser đã nâng cấp request. Để xác định trạng thái thật:
+HTML source may still contain HTTP URLs even when the browser has upgraded the requests. To determine the true status:
 
-- Xem Request URL trong Network.
-- Kiểm tra redirect chain và response cuối.
-- Xem Initiator để biết request đến từ img, CSS, script hay framework.
-- Bật Disable cache khi thử nghiệm.
-- Xem Console để biết request bị mixed-content block, CSP block hay lỗi TLS/HTTP.
-- Lặp lại trên viewport khác để kích hoạt candidate srcset khác.
+- Inspect Request URL in Network.
+- Inspect the redirect chain and final response.
+- Inspect Initiator to see whether the request came from `img`, CSS, script, or framework.
+- Enable Disable cache while testing.
+- Check Console to see whether the request was blocked by mixed-content, CSP, or TLS/HTTP errors.
+- Repeat across different viewports to trigger different `srcset` candidates.
 
-Đừng nhầm lỗi mixed content với lỗi CORS. Ảnh hiển thị qua img thường không cần CORS nếu chỉ render; CORS chỉ liên quan khi ứng dụng cần truy cập pixel qua canvas hoặc dùng các tính năng cross-origin khác. Một request có thể bị chặn vì mixed content trước khi vấn đề CORS có ý nghĩa.
+Do not confuse mixed content errors with CORS errors. Images displayed via `img` generally do not require CORS just to render; CORS only applies when the application needs pixel access via canvas or other cross-origin features. A request can be blocked by mixed content before CORS becomes relevant.
 
-## 10. Checklist bảo vệ ảnh trên HTTPS
+## 10. Checklist for securing images over HTTPS
 
-- [ ] Trang chính được phục vụ qua HTTPS với certificate hợp lệ.
-- [ ] Mọi img[src] và candidate trong srcset dùng HTTPS.
-- [ ] Các URL trong picture/source, CSS background, image-set và JavaScript đã được rà soát.
-- [ ] Ảnh từ CMS/API không trả URL HTTP cũ.
-- [ ] HTTPS endpoint của CDN/host ảnh trả đúng nội dung và status.
-- [ ] Không có redirect cuối về HTTP.
-- [ ] Không dùng wildcard rộng trong CSP img-src nếu chỉ cần một vài host.
-- [ ] upgrade-insecure-requests chỉ được bật sau khi đánh giá toàn bộ tài nguyên.
-- [ ] HSTS chỉ được bật khi host và subdomain đã sẵn sàng HTTPS.
-- [ ] Network không còn request ảnh HTTP trên các workflow quan trọng.
-- [ ] Đã kiểm tra browser, thiết bị, breakpoint và lazy-loaded image.
-- [ ] Có quy trình rà soát URL ảnh mới khi nhập nội dung hoặc triển khai CDN.
+- [ ] The main page is served over HTTPS with a valid certificate.
+- [ ] Every `img[src]` and `srcset` candidate uses HTTPS.
+- [ ] URLs in `picture/source`, CSS backgrounds, `image-set`, and JavaScript have been audited.
+- [ ] Images from CMS/APIs do not return legacy HTTP URLs.
+- [ ] CDN/image host HTTPS endpoints return the right content and status.
+- [ ] No final redirects back to HTTP exist.
+- [ ] Broad wildcards are not used in CSP `img-src` when only a few hosts are needed.
+- [ ] `upgrade-insecure-requests` is only enabled after evaluating all resources.
+- [ ] HSTS is only enabled when the host and subdomains are HTTPS-ready.
+- [ ] Network has no remaining HTTP image requests on critical workflows.
+- [ ] Tested across browsers, devices, breakpoints, and lazy-loaded images.
+- [ ] A review process exists for new image URLs when importing content or deploying CDNs.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-**1.** Vì sao HTTP image trong HTTPS page là mixed content?  
-**Trả lời:** Document được tải qua HTTPS nhưng một tài nguyên của document được yêu cầu qua kết nối HTTP không có TLS.
+**1.** Why is an HTTP image in an HTTPS page mixed content?  
+**Answer:** The document is loaded over HTTPS, yet one of the document's resources is requested over an HTTP connection without TLS.
 
-**2.** Browser hiện đại thường xử lý HTTP image như thế nào?  
-**Trả lời:** Thường tự nâng request sang HTTPS; nếu HTTPS endpoint không hoạt động hoặc không có tài nguyên, browser chặn request thay vì fallback về HTTP.
+**2.** How do modern browsers typically handle HTTP images?  
+**Answer:** They usually auto-upgrade the request to HTTPS; if the HTTPS endpoint does not work or lacks the resource, the browser blocks the request rather than falling back to HTTP.
 
-**3.** Vì sao không thể kết luận HTTP image luôn an toàn vì nó không chạy JavaScript?  
-**Trả lời:** Nội dung ảnh vẫn có thể bị sửa, dùng để theo dõi hoặc làm sai lệch thông tin người dùng nhìn thấy.
+**3.** Why can't we conclude an HTTP image is always safe because it doesn't run JavaScript?  
+**Answer:** Image content can still be altered, used for tracking, or used to distort information the user sees.
 
-**4.** srcset và picture tạo thêm yêu cầu kiểm thử nào?  
-**Trả lời:** Browser có thể chọn URL khác theo viewport/density; cần kiểm tra mọi candidate chứ không chỉ img.src.
+**4.** What additional testing requirements do `srcset` and `picture` introduce?  
+**Answer:** Browsers may select different URLs depending on viewport/density; all candidates must be tested, not just `img.src`.
 
-**5.** CSP img-src có tự nâng URL HTTP sang HTTPS không?  
-**Trả lời:** Không. img-src giới hạn nguồn ảnh; upgrade-insecure-requests mới yêu cầu nâng URL tài nguyên insecure.
+**5.** Does CSP `img-src` automatically upgrade HTTP URLs to HTTPS?  
+**Answer:** No. `img-src` restricts image sources; `upgrade-insecure-requests` is what instructs upgrading insecure resource URLs.
 
-**6.** Nếu HTTP image được nâng lên HTTPS nhưng HTTPS trả 404, browser có nên thử HTTP lại không?  
-**Trả lời:** Không. Fallback HTTP sẽ làm mất bảo vệ toàn vẹn và bí mật của kết nối.
+**6.** If an HTTP image is upgraded to HTTPS and HTTPS returns 404, should the browser retry HTTP?  
+**Answer:** No. An HTTP fallback would defeat integrity and confidentiality protection of the connection.
 
-**7.** HSTS khác browser mixed-content auto-upgrade ở đâu?  
-**Trả lời:** HSTS ghi nhớ yêu cầu dùng HTTPS cho một host; mixed-content auto-upgrade xử lý một số request HTTP phát sinh từ secure document.
+**7.** How does HSTS differ from browser mixed-content auto-upgrade?  
+**Answer:** HSTS remembers the requirement to use HTTPS for a host; mixed-content auto-upgrade handles certain HTTP requests originating from a secure document.
 
-**8.** Vì sao cần kiểm tra redirect chain?  
-**Trả lời:** URL ban đầu có thể là HTTPS nhưng server redirect tới HTTP, khiến request cuối vẫn không an toàn và có thể bị browser chặn.
+**8.** Why is it necessary to inspect the redirect chain?  
+**Answer:** The initial URL may be HTTPS while the server redirects to HTTP, leaving the final request insecure and potentially blocked by the browser.
 
-**9.** Vì sao không nên chỉ tìm chuỗi http:// trong HTML source?  
-**Trả lời:** URL có thể nằm trong CSS, JavaScript, CMS/API hoặc được tạo động; Network trace mới cho biết request cuối thực tế.
+**9.** Why shouldn't you only search for `http://` strings in HTML source?  
+**Answer:** URLs can be in CSS, JavaScript, CMS/APIs, or generated dynamically; Network traces reveal the actual final requests.
 
-**10.** Có nên bật block-all-mixed-content để giải quyết vấn đề không?  
-**Trả lời:** Không nên dựa vào directive đã lỗi thời này; hãy cập nhật URL sang HTTPS, cấu hình TLS và dùng CSP hiện hành.
+**10.** Should you enable `block-all-mixed-content` to solve the problem?  
+**Answer:** Do not rely on this obsolete directive; update URLs to HTTPS, configure TLS, and use current CSP.
 
-## Tổng kết
+## Summary
 
-HTTP image trong trang HTTPS là một dạng mixed content. Browser hiện đại thường tự nâng request ảnh lên HTTPS; nếu endpoint HTTPS không phục vụ ảnh hoặc TLS lỗi, request thất bại và không được hạ cấp về HTTP. Hãy rà soát img src, srcset, picture, CSS và URL tạo động; kiểm tra request cuối trong Network; cấu hình CDN/TLS đúng và khai báo CSP img-src theo nguồn cần thiết. upgrade-insecure-requests và HSTS có thể hỗ trợ quá trình chuyển đổi, nhưng cách xử lý bền vững là phục vụ mọi ảnh qua HTTPS ngay từ nguồn dữ liệu.
+An HTTP image inside an HTTPS page is a form of mixed content. Modern browsers typically auto-upgrade image requests to HTTPS; if the HTTPS endpoint fails to serve the image or TLS fails, the request fails and is not downgraded to HTTP. Audit `img src`, `srcset`, `picture`, CSS, and dynamically generated URLs; verify final requests in Network; configure CDN/TLS properly; and declare CSP `img-src` according to required sources. `upgrade-insecure-requests` and HSTS can assist the transition, but the sustainable approach is to serve all images over HTTPS straight from the data source.

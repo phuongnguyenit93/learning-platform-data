@@ -1,51 +1,51 @@
-# Connector và bộ xử lý giao thức của Coyote
+# Connector and the Coyote Protocol Handler
 
-Trong Apache Tomcat, **Connector** là điểm tiếp nhận kết nối từ client và chuyển dữ liệu giao thức thành request/response mà container có thể xử lý. Phần lớn công việc mạng và HTTP được thực hiện bởi tầng **Coyote**. Coyote quản lý endpoint, socket, bộ xử lý giao thức và kết nối với Catalina thông qua một adapter. Catalina sau đó định tuyến request qua Engine, Host, Context và pipeline của ứng dụng web.
+In Apache Tomcat, the **Connector** is the entry point that accepts client connections and converts protocol data into requests/responses that the container can process. Most of the networking and HTTP work is performed by the **Coyote** layer. Coyote manages endpoints, sockets, protocol handlers, and connects to Catalina through an adapter. Catalina then routes the request through Engine, Host, Context, and the web application's pipeline.
 
-Hiểu ranh giới giữa Connector, Coyote và Catalina giúp bạn đọc đúng cấu hình `server.xml`, giải thích được một request đi qua Tomcat như thế nào, và khoanh vùng sự cố ở tầng mạng, giao thức, thread pool hay ứng dụng.
+Understanding the boundary between Connector, Coyote, and Catalina helps you read `server.xml` configurations accurately, explain how a request traverses Tomcat, and isolate issues at the network, protocol, thread pool, or application layer.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của Connector, ProtocolHandler, Endpoint, Processor, Adapter và Catalina.
-- Mô tả đường đi của một kết nối TCP và một HTTP request trong Tomcat.
-- Giải thích cách NIO Endpoint dùng Acceptor, Poller và Executor để phục vụ nhiều kết nối.
-- Đọc các thuộc tính quan trọng như `maxThreads`, `maxConnections`, `acceptCount`, `connectionTimeout` và `keepAliveTimeout`.
-- Nhận biết sự khác nhau giữa HTTP/1.1, HTTP/2 và các giao thức được nâng cấp trên cùng connector.
-- Dùng log, JMX và số liệu hệ điều hành để tìm điểm nghẽn của connector.
+- Distinguish the roles of Connector, ProtocolHandler, Endpoint, Processor, Adapter, and Catalina.
+- Describe the path of a TCP connection and an HTTP request inside Tomcat.
+- Explain how the NIO Endpoint uses Acceptor, Poller, and Executor to serve many connections.
+- Read key attributes such as `maxThreads`, `maxConnections`, `acceptCount`, `connectionTimeout`, and `keepAliveTimeout`.
+- Recognize the differences between HTTP/1.1, HTTP/2, and upgraded protocols on the same connector.
+- Use logs, JMX, and operating system metrics to locate connector bottlenecks.
 
-## 1. Connector, Coyote và Catalina có vai trò gì?
+## 1. What Roles Do Connector, Coyote, and Catalina Play?
 
-Tomcat có thể được nhìn thành hai vùng lớn: tầng kết nối/giao thức ở phía trước và servlet container ở phía sau. Connector là thành phần cấu hình tại ranh giới giữa hai vùng này.
+Tomcat can be viewed as two major areas: the connection/protocol layer in front and the servlet container behind. Connector is the configuration component sitting at the boundary between these two areas.
 
-| Thành phần | Vai trò | Ví dụ hoặc tên lớp |
+| Component | Role | Example or Class Name |
 |---|---|---|
-| Connector | Cấu hình một điểm tiếp nhận kết nối và kết nối tầng giao thức với container | `org.apache.catalina.connector.Connector` |
-| ProtocolHandler | Điều phối cách giao thức được khởi tạo, chạy và dừng | `org.apache.coyote.ProtocolHandler` |
-| Endpoint | Quản lý socket và cơ chế I/O của transport | NIO Endpoint, NIO2 Endpoint |
-| Processor | Phân tích và xử lý dữ liệu theo giao thức cụ thể | `Http11Processor` |
-| Coyote Request/Response | Biểu diễn request và response ở tầng giao thức nội bộ | `org.apache.coyote.Request`, `Response` |
-| Adapter | Chuyển request/response Coyote sang đối tượng mà Catalina sử dụng | `CoyoteAdapter` |
-| Catalina | Định tuyến và thực thi pipeline của container, filter và servlet | Engine, Host, Context, Wrapper |
+| Connector | Configures a connection entry point and links the protocol layer to the container | `org.apache.catalina.connector.Connector` |
+| ProtocolHandler | Coordinates how a protocol is initialized, started, and stopped | `org.apache.coyote.ProtocolHandler` |
+| Endpoint | Manages sockets and transport I/O mechanisms | NIO Endpoint, NIO2 Endpoint |
+| Processor | Parses and processes data according to a specific protocol | `Http11Processor` |
+| Coyote Request/Response | Internal protocol-layer representation of request and response | `org.apache.coyote.Request`, `Response` |
+| Adapter | Converts Coyote request/response to objects used by Catalina | `CoyoteAdapter` |
+| Catalina | Routes and executes container pipelines, filters, and servlets | Engine, Host, Context, Wrapper |
 
-Một Connector thường có một ProtocolHandler. ProtocolHandler sử dụng Endpoint để nhận và theo dõi kết nối; khi dữ liệu sẵn sàng, một Processor xử lý byte theo giao thức. Sau khi tạo được request, Coyote gọi Adapter để đưa request vào Catalina.
+A Connector normally has one ProtocolHandler. The ProtocolHandler uses an Endpoint to accept and monitor connections; when data is ready, a Processor handles bytes according to the protocol. After constructing a request, Coyote invokes the Adapter to pass the request into Catalina.
 
 ```text
 Client
   |
-  | TCP socket (và TLS nếu có)
+  | TCP socket (and TLS if present)
   v
-Connector (cấu hình cổng, giao thức, giới hạn)
+Connector (configures port, protocol, limits)
   |
   v
 ProtocolHandler
   |
-  +--> Endpoint: accept socket, theo dõi I/O
+  +--> Endpoint: accepts socket, monitors I/O
           |
-          | sự kiện socket được dispatch
+          | socket event dispatched
           v
-       Processor: phân tích HTTP / xử lý stream
+       Processor: parses HTTP / handles stream
           |
           v
        Coyote Request / Response
@@ -57,107 +57,107 @@ Adapter (CoyoteAdapter)
 Catalina: Engine -> Host -> Context -> Wrapper
   |
   v
-Filter -> Servlet -> ứng dụng
+Filter -> Servlet -> application
   |
   v
-Response đi ngược qua Adapter và Coyote tới socket
+Response returns through Adapter and Coyote to socket
 ```
 
-Sơ đồ mô tả các ranh giới chính. Chi tiết dispatch socket, số lượng Processor và cách tái sử dụng đối tượng nội bộ phụ thuộc phiên bản Tomcat và loại ProtocolHandler.
+The diagram illustrates the main boundaries. Details of socket dispatch, Processor counts, and internal object reuse depend on the Tomcat version and ProtocolHandler type.
 
-### 1.1. Connector không phải là một thread hay một socket
+### 1.1. A Connector is not a thread or a socket
 
-Một Connector là đối tượng cấu hình và điều phối. Nó không tương đương với một thread phục vụ request, cũng không tương đương với một kết nối TCP duy nhất. Một Connector có thể quản lý rất nhiều kết nối đồng thời thông qua Endpoint và Executor.
+A Connector is a configuration and coordination object. It is neither equivalent to a request-serving thread nor equivalent to a single TCP connection. A single Connector can manage many concurrent connections through its Endpoint and Executor.
 
-Một Tomcat Service có thể có nhiều Connector, ví dụ một connector HTTP nội bộ và một connector HTTPS công khai. Các connector này có thể dùng chung Engine/Host/Context ở phía Catalina nhưng có cổng, TLS, timeout và giới hạn tài nguyên khác nhau.
+A Tomcat Service can have multiple Connectors, for example an internal HTTP connector and a public HTTPS connector. These connectors can share the Engine/Host/Context tree on the Catalina side while having different ports, TLS settings, timeouts, and resource limits.
 
-## 2. Vòng đời của Connector và ProtocolHandler
+## 2. Lifecycle of Connector and ProtocolHandler
 
-Khi Tomcat khởi động, cấu hình `server.xml` được đọc và các thành phần trong Server/Service được tạo. Connector tạo hoặc nhận ProtocolHandler tương ứng với thuộc tính `protocol`. Trong vòng đời của container, Connector gọi các thao tác khởi tạo và khởi chạy ProtocolHandler; khi Tomcat dừng, connector ngừng nhận kết nối mới và giải phóng tài nguyên.
+When Tomcat starts up, `server.xml` is parsed and components within Server/Service are created. The Connector creates or obtains the ProtocolHandler corresponding to the `protocol` attribute. During the container lifecycle, Connector invokes initialization and startup operations on the ProtocolHandler; when Tomcat stops, the connector stops accepting new connections and releases resources.
 
-Các bước khái quát:
+High-level steps:
 
-1. **Khởi tạo cấu hình:** Tomcat tạo Connector và gắn Adapter kết nối Coyote với Catalina.
-2. **Khởi tạo giao thức:** ProtocolHandler tạo hoặc cấu hình Endpoint, connection handler, processor cache và các thành phần liên quan.
-3. **Mở endpoint:** Endpoint mở server socket tại địa chỉ và cổng được cấu hình.
-4. **Nhận kết nối:** Acceptor nhận kết nối mới; Endpoint đăng ký hoặc đưa socket vào cơ chế xử lý I/O.
-5. **Xử lý request:** Processor đọc dữ liệu, phân tích giao thức, tạo Coyote Request/Response và gọi Adapter.
-6. **Dừng:** ProtocolHandler dừng acceptor/poller hoặc cơ chế I/O tương ứng, đóng kết nối theo quy trình shutdown và giải phóng thread/tài nguyên.
+1. **Configuration initialization:** Tomcat creates the Connector and attaches the Adapter linking Coyote with Catalina.
+2. **Protocol initialization:** ProtocolHandler creates or configures the Endpoint, connection handler, processor cache, and related components.
+3. **Opening the endpoint:** Endpoint opens the server socket on the configured address and port.
+4. **Accepting connections:** Acceptor accepts new connections; Endpoint registers or feeds the socket into the I/O processing mechanism.
+5. **Processing requests:** Processor reads data, parses the protocol, builds Coyote Request/Response, and invokes the Adapter.
+6. **Stopping:** ProtocolHandler stops the acceptor/poller or corresponding I/O mechanism, closes connections per the shutdown procedure, and releases threads/resources.
 
-Các thao tác lifecycle thực tế còn có trạng thái lỗi. Ví dụ, nếu cổng đã được tiến trình khác sử dụng hoặc địa chỉ bind không hợp lệ, Endpoint có thể không khởi động được và Connector không phục vụ được request. Vì vậy, log startup là nơi đầu tiên cần kiểm tra khi connector không mở cổng.
+Real lifecycle operations also include error states. For example, if the port is already used by another process or the bind address is invalid, the Endpoint may fail to start and the Connector cannot serve requests. Therefore, startup logs are the first place to check when a connector fails to open its port.
 
-## 3. ProtocolHandler và Endpoint
+## 3. ProtocolHandler and Endpoint
 
-### 3.1. ProtocolHandler lựa chọn giao thức
+### 3.1. ProtocolHandler selects the protocol
 
-ProtocolHandler xác định cách Tomcat xử lý một giao thức trên một endpoint. Với HTTP/1.1, một implementation phổ biến là `org.apache.coyote.http11.Http11NioProtocol`. ProtocolHandler phối hợp connection handler để gắn trạng thái xử lý với socket và chọn Processor phù hợp.
+ProtocolHandler determines how Tomcat handles a protocol on an endpoint. For HTTP/1.1, a common implementation is `org.apache.coyote.http11.Http11NioProtocol`. ProtocolHandler works with the connection handler to associate processing state with a socket and pick the appropriate Processor.
 
-Thuộc tính `protocol` trong Connector có thể dùng tên giao thức rút gọn như `HTTP/1.1` hoặc tên lớp ProtocolHandler tường minh. Dạng rút gọn được ánh xạ theo mặc định của phiên bản Tomcat và runtime đang chạy. Khi cần biết chắc implementation nào được sử dụng, hãy kiểm tra cấu hình hiệu lực, log khởi động và tài liệu đúng phiên bản; không suy ra implementation chỉ từ tên rút gọn.
+The `protocol` attribute on Connector can use a shorthand protocol name like `HTTP/1.1` or an explicit ProtocolHandler class name. Shorthand names are mapped to defaults based on the Tomcat version and active runtime. When you need certainty about which implementation is used, inspect the effective configuration, startup logs, and documentation for that exact version; do not infer the implementation solely from the shorthand name.
 
-Các implementation thường gặp trong tài liệu Tomcat gồm:
+Implementations commonly seen in Tomcat documentation include:
 
-- **NIO:** dùng Java NIO và selector để theo dõi nhiều socket.
-- **NIO2:** dùng Java NIO.2 với cơ chế I/O bất đồng bộ và completion handler.
-- **Native/APR:** các lựa chọn native từng được cung cấp qua thư viện Tomcat Native; khả năng, tên implementation và mức hỗ trợ phụ thuộc phiên bản Tomcat, hệ điều hành và thư viện native.
+- **NIO:** uses Java NIO and selectors to monitor multiple sockets.
+- **NIO2:** uses Java NIO.2 with asynchronous I/O and completion handlers.
+- **Native/APR:** native options historically provided via the Tomcat Native library; availability, implementation names, and support levels depend on the Tomcat version, OS, and native library.
 
-Không nên chọn connector chỉ dựa trên suy nghĩ rằng một tên implementation luôn nhanh hơn tên khác. Hãy kiểm tra khả năng hỗ trợ của phiên bản đang dùng và benchmark trên workload thực tế.
+Do not pick a connector based on the assumption that one implementation name is always faster than another. Verify support in your target version and benchmark against real workloads.
 
-### 3.2. Endpoint quản lý socket
+### 3.2. Endpoint manages sockets
 
-Endpoint là tầng transport. Với NIO Endpoint, các thành phần thường được nhắc tới là:
+Endpoint is the transport layer. With the NIO Endpoint, commonly referenced components are:
 
-- **Acceptor:** chấp nhận kết nối TCP mới trên server socket.
-- **Poller:** dùng selector theo dõi trạng thái sẵn sàng đọc/ghi của các socket đã đăng ký.
-- **SocketProcessor:** đóng gói công việc xử lý một sự kiện socket và chuyển nó tới executor phù hợp.
-- **Executor:** cung cấp thread thực thi công việc xử lý kết nối/request.
+- **Acceptor:** accepts new TCP connections on the server socket.
+- **Poller:** uses selectors to track read/write readiness on registered sockets.
+- **SocketProcessor:** wraps the work of handling a socket event and hands it off to the appropriate executor.
+- **Executor:** provides threads to execute connection/request processing work.
 
-Acceptor không phân tích HTTP. Nó nhận kết nối ở tầng socket. Poller cũng không thực thi servlet; nó theo dõi sự kiện I/O để biết khi nào socket có thể đọc hoặc ghi. Processor của giao thức mới hiểu request line, header, frame và quy tắc của HTTP.
+Acceptor does not parse HTTP. It accepts connections at the socket layer. Poller does not execute servlets either; it watches I/O events to know when a socket is readable or writable. The protocol's Processor is what understands request lines, headers, frames, and HTTP rules.
 
-Với NIO, một thread Poller có thể theo dõi nhiều socket đang chờ I/O. Điều này khác mô hình tạo một thread riêng cho mọi kết nối. Khi dữ liệu sẵn sàng, công việc xử lý được đưa tới executor; một worker thread thực hiện phần công việc cần CPU hoặc tương tác với container. NIO2 có mô hình completion khác, vì vậy tên và chi tiết các thành phần nội bộ không hoàn toàn giống NIO.
+With NIO, a single Poller thread can monitor many sockets waiting on I/O. This differs from dedicating a separate thread to every connection. When data is ready, processing work is dispatched to the executor; a worker thread performs the CPU work or container interaction. NIO2 uses a different completion model, so internal component names and details are not identical to NIO.
 
-### 3.3. TLS nằm ở đâu?
+### 3.3. Where does TLS live?
 
-Với HTTPS, TLS được xử lý ở tầng kết nối/socket trước khi byte HTTP đã giải mã được đưa vào bộ phân tích giao thức. Connector cấu hình chứng thư, giao thức TLS và các tham số SSL thông qua cấu hình SSL của Tomcat. Sau khi TLS handshake thành công, dữ liệu HTTP đi tới Processor tương ứng.
+For HTTPS, TLS is handled at the connection/socket layer before decrypted HTTP bytes reach the protocol parser. The Connector configures certificates, TLS protocols, and SSL parameters through Tomcat's SSL configuration. Once the TLS handshake succeeds, HTTP data passes to the corresponding Processor.
 
-Trong HTTPS, ALPN có thể được dùng để thương lượng giao thức ứng dụng, ví dụ `h2` hoặc `http/1.1`. Nếu TLS kết thúc tại reverse proxy, việc thương lượng này xảy ra ở proxy; connector phía Tomcat có thể chỉ nhận một kết nối HTTP nội bộ khác. Khi điều tra, luôn xác định TLS kết thúc tại đâu và giao thức được dùng trên từng chặng.
+In HTTPS, ALPN can be used to negotiate the application protocol, such as `h2` or `http/1.1`. If TLS terminates at a reverse proxy, this negotiation happens at the proxy; Tomcat's connector behind it may simply receive another internal HTTP connection. When investigating, always confirm where TLS terminates and which protocol is spoken on each hop.
 
-## 4. Processor xử lý HTTP như thế nào?
+## 4. How Does Processor Handle HTTP?
 
-Processor là thành phần xử lý dữ liệu theo giao thức cụ thể. Với HTTP/1.1, `Http11Processor` chịu trách nhiệm diễn giải byte thành request và tạo dữ liệu response theo quy tắc HTTP/1.1.
+Processor is the component that handles data for a specific protocol. For HTTP/1.1, `Http11Processor` is responsible for interpreting bytes into a request and generating response data according to HTTP/1.1 rules.
 
-Một lượt xử lý HTTP/1.1 có thể mô tả như sau:
+An HTTP/1.1 processing pass can be described as follows:
 
-1. Processor đọc request line, ví dụ `GET /orders/42 HTTP/1.1`.
-2. Processor phân tích header, kiểm tra cú pháp và xác định cách đọc body nếu request có nội dung.
-3. Coyote Request được điền các trường như method, URI, protocol, header và thông tin body.
-4. Processor gọi Adapter để chuyển request sang Catalina.
-5. Catalina chọn Host/Context/Wrapper và chạy pipeline của ứng dụng.
-6. Khi ứng dụng hoàn tất, trạng thái response được chuyển về Coyote Response.
-7. Processor mã hóa status line, header và body rồi ghi dữ liệu qua Endpoint.
+1. Processor reads the request line, e.g., `GET /orders/42 HTTP/1.1`.
+2. Processor parses headers, validates syntax, and determines how to read the body if the request has content.
+3. Coyote Request is populated with fields such as method, URI, protocol, headers, and body information.
+4. Processor calls Adapter to hand the request over to Catalina.
+5. Catalina selects Host/Context/Wrapper and runs the application pipeline.
+6. When the application completes, the response state is transferred back to Coyote Response.
+7. Processor encodes the status line, headers, and body, then writes bytes out through the Endpoint.
 
-Đối tượng Coyote Request/Response là biểu diễn nội bộ ở tầng giao thức. Catalina Request/Response là lớp mà ứng dụng Servlet nhìn thấy qua API Servlet. Adapter là ranh giới chuyển đổi giữa hai mô hình này.
+Coyote Request/Response objects are internal protocol-layer representations. Catalina Request/Response are the layer that Servlet applications see via the Servlet API. Adapter is the conversion boundary between these two models.
 
-### 4.1. Keep-Alive và tái sử dụng kết nối
+### 4.1. Keep-Alive and connection reuse
 
-HTTP/1.1 hỗ trợ persistent connection. Sau khi response hoàn tất, nếu message và cấu hình cho phép giữ kết nối, socket có thể được dùng cho request kế tiếp. Connector không cần tạo một TCP connection mới cho từng request. Connection handler quản lý trạng thái kết nối và Processor có thể được tái sử dụng theo cơ chế nội bộ của Tomcat.
+HTTP/1.1 supports persistent connections. After a response finishes, if the message and configuration permit keeping the connection open, the socket can be reused for the next request. The Connector does not need to establish a new TCP connection for every request. The connection handler tracks connection state, and Processors can be reused according to Tomcat's internal mechanisms.
 
-Giữ kết nối giúp giảm chi phí bắt tay TCP/TLS, nhưng socket nhàn rỗi vẫn tiêu thụ tài nguyên. Vì vậy cần điều chỉnh `keepAliveTimeout`, `maxKeepAliveRequests` và giới hạn kết nối phù hợp với kiểu client và tải thực tế.
+Keeping connections open reduces TCP/TLS handshake overhead, yet idle sockets still consume resources. Tune `keepAliveTimeout`, `maxKeepAliveRequests`, and connection limits to match client patterns and actual traffic.
 
-### 4.2. HTTP/2 có mô hình Processor khác
+### 4.2. HTTP/2 has a different Processor model
 
-HTTP/2 không xử lý một connection như chuỗi request/response HTTP/1.1 tuần tự. Một connection HTTP/2 có nhiều stream; frame của các stream có thể xen kẽ. Tomcat cần bộ xử lý HTTP/2 để giải mã frame, quản lý stream và tạo request tương ứng cho Adapter/container khi header đã được phân tích.
+HTTP/2 does not process a connection as a sequential series of HTTP/1.1 request/response pairs. One HTTP/2 connection carries multiple streams; frames from different streams can interleave. Tomcat needs an HTTP/2 processor to decode frames, manage streams, and construct corresponding requests for the Adapter/container once headers are parsed.
 
-HTTP/2 thường được đăng ký trên connector bằng `UpgradeProtocol` và có thể được chọn qua ALPN khi dùng TLS. Vì HTTP/2 và HTTP/1.1 có framing khác nhau, không thể giả định `Http11Processor` trực tiếp phân tích các frame HTTP/2. Khi header của một stream đã đủ để tạo request, bộ xử lý HTTP/2 có thể dispatch request qua Adapter; body tiếp tục được đọc theo cơ chế stream khi ứng dụng tiêu thụ. Số stream đồng thời cũng không đồng nghĩa với số worker thread cố định: mỗi stream tiêu thụ tài nguyên khi được xử lý, còn cách dispatch phụ thuộc triển khai và trạng thái ứng dụng.
+HTTP/2 is typically registered on a connector using `UpgradeProtocol` and can be selected via ALPN when using TLS. Because HTTP/2 and HTTP/1.1 use different framing, you cannot assume `Http11Processor` parses HTTP/2 frames directly. Once a stream's headers suffice to create a request, the HTTP/2 handler can dispatch the request via Adapter; the body continues to be read in streaming fashion as the application consumes it. Concurrent stream counts also do not equate to a fixed number of worker threads: each stream consumes resources while actively processed, while dispatch depends on implementation and application state.
 
-### 4.3. Upgrade và WebSocket
+### 4.3. Upgrade and WebSocket
 
-HTTP có cơ chế Upgrade cho một số giao thức chuyển tiếp trên kết nối hiện có. WebSocket là ví dụ quen thuộc: client gửi yêu cầu handshake HTTP/1.1 với header Upgrade; khi handshake hợp lệ, kết nối chuyển sang giao thức WebSocket và không tiếp tục được xử lý như chuỗi request HTTP thông thường.
+HTTP provides an Upgrade mechanism for switching protocols over an existing connection. WebSocket is a familiar example: the client sends an HTTP/1.1 handshake request with an Upgrade header; when the handshake succeeds, the connection switches to the WebSocket protocol and is no longer processed as ordinary HTTP requests.
 
-Tomcat có cơ chế đăng ký protocol handler/upgrade protocol để chuyển cách diễn giải dữ liệu của kết nối. Sau khi nâng cấp, dữ liệu đi theo giao thức mới và vòng đời kết nối có thể dài hơn request HTTP thông thường. Vì vậy, khi vận hành WebSocket cần theo dõi số kết nối mở, timeout, giới hạn tài nguyên và cơ chế đóng kết nối.
+Tomcat provides mechanisms to register protocol handlers/upgrade protocols to switch how data on the connection is interpreted. After upgrading, traffic follows the new protocol and connection lifetimes can be much longer than typical HTTP requests. When operating WebSocket, monitor open connections, timeouts, resource limits, and connection-closing behavior.
 
-## 5. Cấu hình Connector trong server.xml
+## 5. Connector Configuration in server.xml
 
-Một cấu hình HTTP/1.1 dùng NIO có thể có dạng:
+An HTTP/1.1 configuration using NIO can look like this:
 
 ```xml
 <Connector
@@ -171,24 +171,24 @@ Một cấu hình HTTP/1.1 dùng NIO có thể có dạng:
     redirectPort="8443" />
 ```
 
-Đây là ví dụ để minh họa các nhóm thuộc tính. Các giá trị cần được kiểm thử và điều chỉnh theo phiên bản Tomcat, số client, tải và năng lực của ứng dụng.
+This is an example illustrating attribute groups. Values must be tested and tuned for your Tomcat version, client counts, workload, and application capacity.
 
-| Thuộc tính | Ý nghĩa vận hành |
+| Attribute | Operational Meaning |
 |---|---|
-| `port` | Cổng TCP mà connector bind để nhận kết nối |
-| `protocol` | ProtocolHandler hoặc tên giao thức được ánh xạ tới implementation mặc định |
-| `connectionTimeout` | Thời gian chờ ở giai đoạn nhận request ban đầu theo quy tắc connector |
-| `keepAliveTimeout` | Thời gian chờ request tiếp theo trên persistent connection |
-| `maxKeepAliveRequests` | Giới hạn số request được phục vụ trên một kết nối keep-alive |
-| `maxConnections` | Giới hạn số kết nối mà endpoint quản lý đồng thời |
-| `acceptCount` | Kích thước backlog cho các yêu cầu kết nối đang chờ được accept; khi backlog đầy, hành vi từ chối hoặc timeout phụ thuộc hệ điều hành và trạng thái endpoint |
-| `redirectPort` | Cổng HTTPS dùng khi ứng dụng yêu cầu chuyển hướng kết nối bảo mật theo cấu hình bảo mật của container |
+| `port` | TCP port the connector binds to accept connections |
+| `protocol` | ProtocolHandler or shorthand protocol name mapped to a default implementation |
+| `connectionTimeout` | Wait time during initial request reception according to connector rules |
+| `keepAliveTimeout` | Wait time for the next request on a persistent connection |
+| `maxKeepAliveRequests` | Limit on requests served over a single keep-alive connection |
+| `maxConnections` | Limit on connections the endpoint manages simultaneously |
+| `acceptCount` | Backlog size for connection requests waiting to be accepted; when the backlog is full, refusal or timeout behavior depends on OS and endpoint state |
+| `redirectPort` | HTTPS port used when the application requests redirection to a secure connection per container security settings |
 
-Không phải thuộc tính nào cũng điều khiển cùng một loại tài nguyên. `maxConnections` giới hạn socket/kết nối; `maxThreads` giới hạn worker thread của executor; `acceptCount` liên quan tới hàng đợi chấp nhận kết nối. Đặt một giá trị lớn cho một thuộc tính không tự động làm tăng năng lực của hai thuộc tính còn lại.
+Not every attribute controls the same resource. `maxConnections` caps sockets/connections; `maxThreads` caps executor worker threads; `acceptCount` relates to the connection acceptance queue. Setting a high value for one attribute does not automatically increase the capacity of the other two.
 
-### 5.1. Dùng Executor dùng chung
+### 5.1. Using a shared Executor
 
-Khi có nhiều connector hoặc nhiều thành phần cần chia sẻ thread pool, có thể khai báo Executor trong Service rồi tham chiếu nó từ Connector:
+When multiple connectors or components need to share a thread pool, an Executor can be declared in Service and referenced by Connectors:
 
 ```xml
 <Service name="Catalina">
@@ -205,49 +205,49 @@ Khi có nhiều connector hoặc nhiều thành phần cần chia sẻ thread po
         maxConnections="10000"
         acceptCount="100" />
 
-    <!-- Engine và các thành phần khác của Service -->
+    <!-- Engine and other Service components -->
 </Service>
 ```
 
-Khi Connector tham chiếu Executor, các thuộc tính thread pool của Executor là nơi cần xem xét để điều chỉnh số worker. Không nên đồng thời giả định `maxThreads` trên Connector sẽ điều khiển một Executor dùng chung. Hãy đọc log cấu hình và tài liệu phiên bản Tomcat để biết thuộc tính nào có hiệu lực trong cấu hình thực tế.
+When a Connector references an Executor, the Executor's thread pool attributes are where worker counts are tuned. Do not simultaneously assume `maxThreads` on the Connector will govern a shared Executor. Check configuration logs and Tomcat version documentation to see which attributes take effect in your configuration.
 
-### 5.2. Đọc đúng ba giới hạn thường bị nhầm
+### 5.2. Reading three commonly confused limits correctly
 
-| Giới hạn | Đang giới hạn điều gì? | Khi chạm giới hạn |
+| Limit | What Is Being Limited? | When the Limit Is Reached |
 |---|---|---|
-| `maxThreads` | Số worker thread xử lý công việc đồng thời trong executor của connector | Công việc mới phải chờ worker rảnh hoặc chờ trong hàng đợi nội bộ phù hợp |
-| `maxConnections` | Số kết nối đồng thời endpoint quản lý | Kết nối mới có thể phải chờ accept backlog hoặc bị từ chối tùy trạng thái endpoint/hệ điều hành |
-| `acceptCount` | Số yêu cầu kết nối tối đa có thể chờ trong backlog của socket lắng nghe | Khi backlog đầy, client có thể gặp timeout hoặc lỗi kết nối tùy hệ điều hành |
+| `maxThreads` | Number of worker threads processing tasks concurrently in the connector's executor | New work must wait for a free worker or wait in the appropriate internal queue |
+| `maxConnections` | Number of concurrent connections managed by the endpoint | New connections may wait in the accept backlog or be refused depending on endpoint/OS state |
+| `acceptCount` | Maximum connection requests allowed to wait in the listening socket's backlog | When the backlog is full, clients may hit timeouts or connection errors depending on OS |
 
-Với NIO, một kết nối keep-alive đang nhàn rỗi không nhất thiết giữ một worker thread suốt thời gian chờ. Do đó số kết nối mở có thể lớn hơn số request đang được xử lý đồng thời. Ngược lại, một ứng dụng có request chạy lâu hoặc chờ I/O đồng bộ có thể làm cạn worker dù số kết nối chưa đạt `maxConnections`.
+With NIO, an idle keep-alive connection does not necessarily hold a worker thread throughout its wait. Therefore, open connections can exceed the number of actively executing requests. Conversely, an application with long-running or synchronous I/O-bound requests can exhaust workers even before connections reach `maxConnections`.
 
-## 6. Từ request đến thread: synchronous và asynchronous
+## 6. From Request to Thread: Synchronous and Asynchronous
 
-Với Servlet xử lý đồng bộ, một worker thread thực hiện pipeline của request cho tới khi response hoàn tất. Nếu servlet gọi cơ sở dữ liệu hoặc dịch vụ bên ngoài và chờ kết quả, worker thread vẫn bị chiếm trong thời gian chờ đó.
+With synchronous Servlet processing, a single worker thread executes the request pipeline until the response completes. If the servlet queries a database or external service and blocks waiting for the result, the worker thread remains occupied for that wait duration.
 
-Với Servlet asynchronous, ứng dụng gọi `request.startAsync()` để tạm kết thúc lượt xử lý đồng bộ ban đầu. Container có thể trả worker thread về pool trong lúc ứng dụng chờ sự kiện hoặc kết quả bất đồng bộ. Khi ứng dụng gọi `complete()` hoặc dispatch lại, container tiếp tục hoàn tất response theo vòng đời async. Async giúp giảm việc giữ worker trong thời gian chờ, nhưng không tự biến mã blocking thành non-blocking và không làm biến mất nhu cầu quản lý timeout, callback hay lỗi.
+With asynchronous Servlets, the application calls `request.startAsync()` to end the initial synchronous dispatch early. The container can return the worker thread to the pool while the application awaits an asynchronous event or result. When the application calls `complete()` or dispatches again, the container finishes the response per the async lifecycle. Async avoids tying up workers during waits, but it does not magically convert blocking code into non-blocking code or eliminate the need to manage timeouts, callbacks, and errors.
 
-HTTP/2 có thể giữ nhiều stream trên một kết nối, nhưng mỗi request vẫn đi qua cơ chế dispatch và pipeline của container. Đừng đặt giới hạn stream cực cao nếu thread pool, database pool hoặc dịch vụ downstream không đủ khả năng phục vụ lượng công việc đó.
+HTTP/2 can multiplex many streams on one connection, yet each request still traverses the container's dispatch and pipeline mechanisms. Do not set extremely high stream limits if the thread pool, database pool, or downstream services cannot handle that volume of work.
 
-## 7. Ví dụ lần theo một request thực tế
+## 7. Example Tracing a Real Request
 
-Giả sử trình duyệt gửi `GET /catalog/items/42` tới Tomcat ở cổng 8080:
+Suppose a browser sends `GET /catalog/items/42` to Tomcat on port 8080:
 
-1. Hệ điều hành hoàn tất việc thiết lập TCP connection với server socket của connector.
-2. Acceptor nhận socket mới. Endpoint đăng ký socket vào cơ chế theo dõi I/O.
-3. Khi dữ liệu có thể đọc, NIO Poller phát hiện sự kiện và đưa công việc xử lý socket tới executor.
-4. ProtocolHandler chọn Processor HTTP/1.1 phù hợp. Processor đọc request line và header, sau đó xây dựng Coyote Request.
-5. Processor gọi CoyoteAdapter. Adapter tạo/điền đối tượng request/response phía Catalina và gọi container pipeline.
-6. Engine chọn Host theo tên máy chủ; Host chọn Context theo ứng dụng; Context chọn Wrapper chứa servlet đích.
-7. Filter chain và servlet xử lý request. Servlet ghi status, header và body vào response.
-8. Adapter chuyển kết quả về Coyote. Processor mã hóa HTTP response và Endpoint ghi byte ra socket.
-9. Nếu response cho phép keep-alive, kết nối có thể chờ request kế tiếp; nếu không, kết nối được đóng theo quy tắc giao thức.
+1. The OS completes the TCP connection handshake with the connector's server socket.
+2. Acceptor accepts the new socket. Endpoint registers the socket in its I/O monitoring mechanism.
+3. When data becomes readable, the NIO Poller detects the event and dispatches socket processing work to the executor.
+4. ProtocolHandler selects an appropriate HTTP/1.1 Processor. Processor reads the request line and headers, then builds Coyote Request.
+5. Processor calls CoyoteAdapter. Adapter creates/populates Catalina request/response objects and invokes the container pipeline.
+6. Engine selects Host by server name; Host selects Context by application; Context selects the Wrapper holding the target servlet.
+7. The Filter chain and servlet process the request. The servlet writes status, headers, and body to the response.
+8. Adapter passes the result back to Coyote. Processor encodes the HTTP response and Endpoint writes bytes to the socket.
+9. If the response allows keep-alive, the connection can wait for the next request; otherwise, the connection closes per protocol rules.
 
 ```text
-Socket được accept
+Socket accepted
       |
       v
-Endpoint theo dõi I/O
+Endpoint monitors I/O
       |
       v
 ProtocolHandler / Processor
@@ -268,62 +268,62 @@ Filter chain -> Servlet
 Coyote Response -> Processor -> Endpoint -> Client
 ```
 
-Nếu request bị treo, hãy xác định nó đang dừng ở giai đoạn nào. Kết nối chưa vào được endpoint, socket đã nhận nhưng chưa có worker, worker đang parse request, ứng dụng đang chờ database, hay response đang bị chặn khi ghi ra client là những tình huống khác nhau và cần số liệu khác nhau.
+If a request hangs, identify which stage it stopped at. A connection failing to enter the endpoint, an accepted socket without a worker, a worker parsing the request, the application waiting on a database, or the response stalling while writing to the client are different failure modes requiring different metrics.
 
-## 8. Giám sát Connector và chẩn đoán sự cố
+## 8. Monitoring Connector and Diagnosing Issues
 
-### 8.1. Log khởi động và log truy cập
+### 8.1. Startup logs and access logs
 
-Khi connector không khởi động, đọc log Catalina từ thời điểm Tomcat start. Tìm lỗi bind port, lỗi khởi tạo ProtocolHandler, lỗi đọc keystore/chứng thư hoặc lỗi cấu hình thuộc tính. Một dòng log cho biết connector đã khởi động thành công cũng hữu ích để xác nhận cổng và implementation thực tế.
+When a connector fails to start, read the Catalina log from Tomcat startup. Look for port bind errors, ProtocolHandler initialization errors, keystore/certificate loading errors, or attribute configuration errors. A log line confirming the connector started is also helpful to verify the actual port and implementation.
 
-Access Log Valve ghi lại request đã đi tới tầng xử lý truy cập của container. Nó hữu ích để xem URI, status, thời gian xử lý và địa chỉ client theo cấu hình. Tuy nhiên, request bị từ chối trước khi được đưa vào pipeline hoặc kết nối không thiết lập được có thể không xuất hiện trong access log. Khi đó cần xem log connector, proxy và hệ điều hành.
+Access Log Valve records requests that reached the container's access-processing layer. It is useful for checking URI, status, processing time, and client address as configured. However, requests rejected before entering the pipeline or connections that fail to establish may not appear in the access log. In those cases, inspect connector, proxy, and OS logs.
 
-### 8.2. JMX và số liệu connector
+### 8.2. JMX and connector metrics
 
-Tomcat cung cấp các MBean liên quan tới thread pool và GlobalRequestProcessor. Tùy phiên bản và tên connector, có thể quan sát các số liệu như:
+Tomcat exposes MBeans related to thread pools and `GlobalRequestProcessor`. Depending on the version and connector name, you can observe metrics such as:
 
-- Số request đã xử lý và số lỗi.
-- Tổng byte nhận/gửi.
-- Thời gian xử lý tích lũy, thời gian lớn nhất và thông tin thời gian request.
-- Số worker đang hoạt động, số worker tối đa và số kết nối hiện tại nếu MBean tương ứng cung cấp.
+- Requests processed and error counts.
+- Total bytes received/sent.
+- Cumulative processing time, max processing time, and request timing details.
+- Active worker count, max workers, and current connection count if exposed by the corresponding MBean.
 
-Tên ObjectName và thuộc tính cụ thể phụ thuộc phiên bản, loại connector và cấu hình JMX. Hãy kiểm tra MBean thực tế thay vì sao chép cứng một ObjectName từ môi trường khác.
+Exact `ObjectName` strings and attributes depend on version, connector type, and JMX configuration. Inspect actual MBeans rather than hard-copying an `ObjectName` from another environment.
 
-### 8.3. Một số triệu chứng phổ biến
+### 8.3. Common symptoms
 
-**Tomcat báo không bind được cổng:** kiểm tra cổng đã bị tiến trình khác sử dụng, địa chỉ IP bind, quyền của tài khoản chạy service và cấu hình connector trùng cổng.
+**Tomcat reports unable to bind port:** check whether another process already occupies the port, IP bind address, service account permissions, and duplicate port configurations across connectors.
 
-**Số thread đang hoạt động luôn sát giới hạn:** kiểm tra thời gian xử lý Servlet, truy vấn database, gọi HTTP downstream, deadlock và các đoạn code blocking. Thread dump giúp xác định worker đang chờ ở đâu. Tăng `maxThreads` chỉ hữu ích nếu CPU, heap và các pool phụ thuộc còn đủ năng lực.
+**Active threads constantly near the limit:** check Servlet execution times, slow database queries, downstream HTTP calls, deadlocks, and blocking code. Thread dumps help pinpoint where workers are waiting. Raising `maxThreads` helps only if CPU, heap, and dependent pools still have spare capacity.
 
-**Kết nối mới timeout khi tải tăng:** xem số kết nối hiện tại, `maxConnections`, `acceptCount`, số file descriptor, backlog của hệ điều hành và giới hạn tại reverse proxy. Kiểm tra cả thời gian handshake TLS và khả năng client tái sử dụng kết nối.
+**New connections time out under rising load:** check current connections, `maxConnections`, `acceptCount`, file descriptor limits, OS backlog, and reverse proxy limits. Also inspect TLS handshake times and client connection reuse.
 
-**Nhiều kết nối keep-alive nhưng ít request:** xem `keepAliveTimeout`, `maxKeepAliveRequests` và hành vi client. Kết nối nhàn rỗi có thể chiếm slot kết nối dù không giữ worker thread liên tục.
+**Many keep-alive connections but few active requests:** check `keepAliveTimeout`, `maxKeepAliveRequests`, and client behavior. Idle connections can consume connection slots without holding worker threads continuously.
 
-**Request lớn hoặc gửi chậm làm giữ tài nguyên lâu:** xem timeout đọc request, giới hạn header/body, giới hạn upload và cấu hình proxy. Timeout quá dài có thể giữ kết nối không cần thiết; timeout quá ngắn có thể làm gián đoạn client hợp lệ trên mạng chậm.
+**Large or slow-sending requests tie up resources for long periods:** check request read timeouts, header/body limits, upload limits, and proxy settings. Overly long timeouts retain connections unnecessarily; overly short timeouts can break legitimate clients on slow networks.
 
-**HTTPS hoạt động nhưng HTTP/2 không được dùng:** xác minh TLS endpoint, ALPN, giao thức mà client thương lượng và cấu hình `UpgradeProtocol`. Nếu TLS kết thúc ở proxy, kiểm tra giao thức frontend và backend riêng biệt.
+**HTTPS works but HTTP/2 is not used:** verify the TLS endpoint, ALPN, the protocol negotiated by the client, and `UpgradeProtocol` configuration. If TLS terminates at a proxy, check frontend and backend protocols separately.
 
-**Ứng dụng chậm dù connector còn thread:** kiểm tra CPU, GC, lock, database pool, cache và dịch vụ phụ thuộc. Connector chỉ là cửa nhận và chuyển request; tăng thread không thể sửa một truy vấn SQL chậm hoặc một downstream bị nghẽn.
+**Application is slow despite free connector threads:** inspect CPU, GC, locks, database pools, caches, and dependent services. The Connector is just the doorway accepting and forwarding requests; adding threads cannot fix a slow SQL query or a congested downstream service.
 
-## 9. Quy trình kiểm tra khi tối ưu connector
+## 9. Verification Process When Tuning a Connector
 
-Khi cần thay đổi connector trong production, nên thực hiện theo trình tự có thể đo lường:
+When changing connector settings in production, follow a measurable sequence:
 
-1. **Xác định đường đi:** client kết nối trực tiếp Tomcat hay qua load balancer/reverse proxy; TLS kết thúc ở đâu; giao thức từng chặng là gì.
-2. **Đo trạng thái ban đầu:** thu thập throughput, p95/p99 latency, error rate, active threads, connection count, CPU, heap/GC và mức sử dụng database pool.
-3. **Tìm tài nguyên bão hòa:** xác định giới hạn nằm ở worker, số kết nối, backlog, file descriptor, CPU hay dịch vụ downstream.
-4. **Thay đổi một nhóm tham số có liên quan:** ví dụ timeout/keep-alive, thread pool hoặc connection limit; ghi lại giá trị cũ và lý do thay đổi.
-5. **Kiểm thử tải và lỗi:** thử tải bình thường, tải đỉnh, request chậm, client ngắt kết nối và tình huống downstream lỗi.
-6. **So sánh và hoàn tác nếu cần:** đối chiếu cùng loại workload, theo dõi p95/p99 và error rate, giữ lại cấu hình tốt đã được kiểm chứng.
+1. **Map the path:** determine whether clients connect directly to Tomcat or through a load balancer/reverse proxy; where TLS terminates; and which protocol runs on each hop.
+2. **Measure baseline state:** collect throughput, p95/p99 latency, error rate, active threads, connection count, CPU, heap/GC, and database pool utilization.
+3. **Locate the saturated resource:** identify whether the bottleneck is workers, connection count, backlog, file descriptors, CPU, or downstream services.
+4. **Adjust one related group of parameters:** e.g., timeout/keep-alive, thread pool, or connection limit; record old values and rationale.
+5. **Run load and failure tests:** test normal load, peak load, slow requests, client disconnects, and downstream failures.
+6. **Compare and roll back if needed:** compare equivalent workloads, monitor p95/p99 and error rates, and retain only verified configurations.
 
-Không dùng một con số cố định cho mọi hệ thống. Ví dụ, `maxThreads=500` có thể làm tăng số request chạy đồng thời nhưng cũng làm tăng áp lực lên heap, CPU và database. Nếu database chỉ chịu được 50 truy vấn đồng thời, thread pool lớn hơn có thể chỉ tạo thêm hàng đợi ở tầng database.
+Never apply a single magic number to every system. For example, `maxThreads=500` can raise concurrent request execution, yet also increase pressure on heap, CPU, and the database. If the database can only handle 50 concurrent queries, a larger thread pool may simply build up queues at the database layer.
 
-## 10. Những điểm cần nhớ
+## 10. Key Takeaways
 
-- Connector là điểm cấu hình tiếp nhận kết nối; Coyote thực hiện transport và giao thức; Catalina xử lý pipeline của servlet container.
-- Endpoint quản lý socket. ProtocolHandler điều phối giao thức. Processor phân tích dữ liệu giao thức. Adapter chuyển request/response giữa Coyote và Catalina.
-- Với NIO, Acceptor nhận kết nối, Poller theo dõi I/O và Executor chạy công việc xử lý. Một kết nối nhàn rỗi không nhất thiết giữ một worker thread riêng.
-- `maxConnections`, `maxThreads` và `acceptCount` điều khiển ba loại giới hạn khác nhau; cần đọc số liệu trước khi thay đổi.
-- HTTP/2, TLS ALPN và WebSocket có thể làm thay đổi cách một kết nối được xử lý sau khi tiếp nhận. Luôn kiểm tra giao thức thực tế trên từng chặng.
+- Connector is the configuration point accepting connections; Coyote handles transport and protocols; Catalina processes the servlet container pipeline.
+- Endpoint manages sockets. ProtocolHandler coordinates the protocol. Processor parses protocol data. Adapter translates requests/responses between Coyote and Catalina.
+- With NIO, Acceptor accepts connections, Poller monitors I/O, and Executor executes processing work. An idle connection does not necessarily hold a dedicated worker thread.
+- `maxConnections`, `maxThreads`, and `acceptCount` govern three distinct limits; inspect metrics before changing them.
+- HTTP/2, TLS ALPN, and WebSocket change how a connection is handled after acceptance. Always verify the actual protocol used on each hop.
 
-Khi hiểu được các ranh giới này, bạn có thể lần theo request từ socket tới servlet, đọc cấu hình connector có cơ sở và phân biệt sự cố ở transport, protocol processor, executor hay chính ứng dụng web.
+Understanding these boundaries enables you to trace a request from socket to servlet, read connector configurations with solid grounding, and distinguish issues in transport, protocol processor, executor, or the web application itself.

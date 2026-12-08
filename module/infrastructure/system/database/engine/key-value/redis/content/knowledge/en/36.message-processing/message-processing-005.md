@@ -1,69 +1,69 @@
-# Thử lại có giới hạn và thời gian chờ tăng dần
+# Bounded Retries and Exponential Backoff
 
-## 1. Retry là một chính sách cấp ngân sách
+## 1. Retries Are a Budgeting Policy
 
-Một worker đọc yêu cầu gửi email từ Redis Streams rồi gọi nhà cung cấp bên ngoài. Nhà cung cấp trả lỗi tạm thời hoặc worker hết thời gian chờ. Thử lại ngay có thể thành công, nhưng cũng có thể làm dịch vụ đang quá tải chịu thêm hàng nghìn yêu cầu cùng lúc.
+A worker reads an email-sending request from Redis Streams and calls an external provider. The provider returns a transient error or the worker times out. Retrying immediately might succeed, yet can also hit an overloaded service with thousands of simultaneous requests.
 
-**Retry có giới hạn** đặt ra số lần thực thi tối đa, khoảng chờ giữa các lần, thời hạn toàn bộ công việc và hành động khi hết ngân sách. **Exponential backoff** tăng khoảng chờ sau những lần thất bại liên tiếp. **Jitter** phân tán thời điểm thử lại để nhiều worker không đồng loạt quay lại dịch vụ phụ thuộc.
+**Bounded retries** establish the maximum execution attempts, wait intervals between attempts, overall job deadline, and action upon budget exhaustion. **Exponential backoff** grows the wait interval after consecutive failures. **Jitter** spreads retry timestamps so workers do not stampede back into a dependency together.
 
-Trong Redis, consumer group giúp theo dõi thông điệp chưa xác nhận, nhưng không tự định nghĩa đầy đủ chính sách retry của nghiệp vụ. Ứng dụng vẫn phải quản lý ngân sách, lịch chạy lại, tính lặp an toàn và các trường hợp kết quả chưa biết.
+In Redis, consumer groups track unacknowledged messages, but do not on their own define a full business retry policy. The application must still manage budgets, retry schedules, safe repeatability, and unknown-outcome cases.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân loại lỗi trước khi quyết định thử lại.
-- Định nghĩa chính xác “tối đa N lần” và giữ giới hạn qua restart hoặc chuyển worker.
-- Tính backoff có trần, jitter và deadline.
-- Phối hợp Redis Streams với Sorted Set để chờ mà không giữ một luồng worker ngủ.
-- Tránh mất công việc khi chuyển từ thông điệp lỗi sang lịch retry.
-- Xử lý hết ngân sách và quan sát được retry đang cứu hệ thống hay làm nó quá tải.
+- Classify errors before deciding to retry.
+- Define "maximum N attempts" precisely and preserve limits across restarts or worker transfers.
+- Compute capped backoff, jitter, and deadlines.
+- Combine Redis Streams with a Sorted Set to wait without sleeping a worker thread.
+- Avoid losing work when transitioning from a failed message to a retry schedule.
+- Handle budget exhaustion and observe whether retries are saving the system or overloading it.
 
-## 2. Không phải thất bại nào cũng nên thử lại
+## 2. Not Every Failure Should Be Retried
 
-| Tình huống | Cách xử lý ban đầu | Lý do |
+| Situation | Initial Handling | Reason |
 | --- | --- | --- |
-| Kết nối bị từ chối trong một sự cố ngắn | Có thể thử lại theo ngân sách | Dịch vụ có thể phục hồi |
-| Đối tác báo quá tải hoặc giới hạn lưu lượng | Chờ theo chính sách và tín hiệu từ đối tác | Thử lại ngay thường tăng áp lực |
-| Payload thiếu trường bắt buộc | Chuyển lỗi cuối cùng hoặc hàng chờ xử lý lỗi | Cùng dữ liệu sẽ tiếp tục thất bại |
-| Không còn quyền truy cập | Kiểm tra cấu hình/quyền, không lặp vô hạn | Thời gian chờ không tự sửa thông tin xác thực |
-| Mã nghiệp vụ đã hoàn tất | Trả hoặc đối soát kết quả đã có | Thực hiện lần nữa có thể tạo tác dụng phụ trùng |
-| Timeout sau khi đã gửi yêu cầu | Xem là kết quả chưa biết | Bên kia có thể đã thực hiện thành công |
+| Connection refused during a brief incident | Can retry within budget | Service may recover |
+| Partner reports overload or rate limit | Wait per policy and partner signals | Immediate retry usually increases pressure |
+| Payload missing required field | Move to terminal failure or error queue | Same data will keep failing |
+| Access permission revoked | Check config/credentials, do not loop indefinitely | Waiting does not fix credentials |
+| Business operation already completed | Return or reconcile existing outcome | Running again may create duplicate side effects |
+| Timeout after sending request | Treat as unknown outcome | Downstream may already have succeeded |
 
-Phân loại cần dựa vào hợp đồng của dịch vụ, mã lỗi và ngữ cảnh. Không dùng một nhánh `catch (Exception)` rồi thử lại mọi thứ. Một lỗi dữ liệu có thể là vĩnh viễn; một lỗi kết nối cũng có thể kéo dài đến quá deadline nghiệp vụ.
+Classification must rely on service contracts, error codes, and context. Never write a single `catch (Exception)` branch that retries everything. A data error can be permanent; a connection error can also outlast the business deadline.
 
-Đặc biệt, timeout không chứng minh yêu cầu chưa được thực hiện. Nếu gửi email đã thành công nhưng phản hồi bị mất, retry có thể gửi email lần nữa. Cần một khóa idempotency ổn định theo công việc, hoặc một API đối soát kết quả, trước khi cho phép retry thao tác có tác dụng phụ.
+In particular, a timeout does not prove the request was not executed. If sending an email succeeded while the response was lost, retrying can send the email again. A job-stable idempotency key or outcome-reconciliation API is required before retrying operations with side effects.
 
-## 3. Định nghĩa lần thử và ngân sách cho rõ
+## 3. Define Attempts and Budgets Clearly
 
-Có hai cách gọi phổ biến:
+Two common conventions exist:
 
-- `maxAttempts = 5`: tổng cộng tối đa 5 lần, gồm lần đầu và 4 lần thử lại.
-- `maxRetries = 5`: sau lần đầu còn được thử lại 5 lần, tổng cộng tối đa 6 lần.
+- `maxAttempts = 5`: up to 5 executions total, consisting of the initial attempt plus 4 retries.
+- `maxRetries = 5`: after the initial attempt, up to 5 retries remain, totaling 6 executions.
 
-Bài này dùng **attempt bắt đầu từ 1** và `maxAttempts = 5`.
+This lesson uses **1-based attempts** and `maxAttempts = 5`.
 
 ```text
-Attempt 1 thất bại → chờ → Attempt 2
-Attempt 2 thất bại → chờ → Attempt 3
-Attempt 3 thất bại → chờ → Attempt 4
-Attempt 4 thất bại → chờ → Attempt 5
-Attempt 5 thất bại → kết thúc tự động, chuyển xử lý lỗi
+Attempt 1 fails → wait → Attempt 2
+Attempt 2 fails → wait → Attempt 3
+Attempt 3 fails → wait → Attempt 4
+Attempt 4 fails → wait → Attempt 5
+Attempt 5 fails → stop automatically, route to failure handling
 ```
 
-Cần ba ngân sách độc lập:
+Three independent budgets are needed:
 
-| Ngân sách | Ví dụ | Bảo vệ điều gì? |
+| Budget | Example | What It Protects |
 | --- | --- | --- |
-| Tổng lần thực thi | Tối đa 5 lần cho một `jobId` | Một công việc không chiếm tài nguyên mãi |
-| Tổng tuổi công việc | Hết hạn sau 60 giây | Không thực hiện tác vụ đã mất ý nghĩa |
-| Tốc độ và mức song song | Tối đa R lần retry/giây, C request đang chạy | Sự cố diện rộng không gây bão retry |
+| Total executions | Max 5 attempts per `jobId` | Prevents one job from occupying resources forever |
+| Total job age | Expires after 60 seconds | Avoids executing tasks that have lost relevance |
+| Rate and concurrency | Max R retries/sec, C in-flight requests | Prevents widespread outages from causing retry storms |
 
-Backoff không thay thế giới hạn tốc độ. Nếu một triệu công việc cùng cần thử lại, dù mỗi công việc chỉ còn một lần retry thì tổng tải vẫn có thể rất lớn.
+Backoff does not replace rate limiting. If one million jobs all need a retry, even one remaining retry each produces massive total load.
 
-### 3.1. Bộ đếm phải sống lâu hơn tiến trình
+### 3.1. Counters Must Outlive the Process
 
-Không đặt ngân sách duy nhất trong biến cục bộ của worker. Khi worker chết hoặc thông điệp chuyển sang consumer khác, bộ đếm cục bộ mất và công việc có thể lại được cấp đủ 5 lần.
+Do not store the budget solely in a worker's local variable. When a worker dies or a message transfers to another consumer, the local counter vanishes and the job could get another full 5 attempts.
 
-Một trạng thái công việc có thể chứa:
+A job state record may contain:
 
 ```json
 {
@@ -78,59 +78,59 @@ Một trạng thái công việc có thể chứa:
 }
 ```
 
-Các mốc trên là ví dụ epoch mili giây. `generation` phân biệt các vòng xử lý của cùng công việc; `jobId` ổn định xuyên suốt để nhận diện nghiệp vụ và chống tác dụng phụ trùng.
+Timestamps above are example epoch milliseconds. `generation` distinguishes processing cycles of the same job; `jobId` stays stable throughout for business recognition and duplicate-side-effect prevention.
 
-Để giới hạn số lần thực thi qua cả trường hợp crash, worker cần **xin một lượt thực thi bằng thao tác nguyên tử trước khi gọi nghiệp vụ**. Thao tác đó kiểm tra trạng thái, thời hạn, quyền sở hữu và tăng `attemptsUsed`. Nếu worker chết ngay sau khi được cấp lượt nhưng chưa kịp gọi dịch vụ, lượt đó có thể bị tiêu hao. Đây là lựa chọn thận trọng để không cấp ngân sách vô hạn khi không biết lần trước đã chạy tới đâu.
+To enforce execution counts across crashes, the worker should **atomically request an execution slot before calling business logic**. That operation checks status, deadline, and ownership, and increments `attemptsUsed`. If the worker dies right after receiving a slot before calling the service, that attempt may be consumed. This conservative choice avoids granting unlimited budget when how far the prior attempt progressed is unknown.
 
-Nếu chỉ tăng bộ đếm sau khi bắt được exception, một worker liên tục crash trước nhánh exception có thể chạy lại mãi mà không tiêu hao ngân sách. Khi phục hồi một lần chạy có kết quả chưa biết, phải đối soát hoặc cấp lượt mới có tính vào ngân sách, không tự đặt số lần về 0.
+If you only increment the counter after catching an exception, a worker repeatedly crashing before the exception handler can loop forever without consuming budget. When recovering an attempt with an unknown outcome, reconcile or allocate a new budgeted attempt rather than resetting the count to 0.
 
-### 3.2. Giới hạn nghiệp vụ khác với số lần truyền qua mạng
+### 3.2. Business Limit Differs from Network Transmissions
 
-Một lần gọi trong mã ứng dụng có thể chứa nhiều retry ẩn trong HTTP client hoặc SDK. Nếu worker cho 5 lần và SDK cho 3 lần truyền mỗi lần gọi, dịch vụ bên ngoài có thể nhận tới 15 lần truyền.
+A single call in application code can hide multiple retries inside an HTTP client or SDK. If the worker allows 5 attempts and the SDK performs 3 transmissions per call, the external service can receive up to 15 transmissions.
 
-Cần xác định giới hạn đang áp dụng cho số lượt nghiệp vụ hay số request thực tế. Nếu muốn giới hạn cứng số request ra ngoài, mọi tầng retry phải dùng chung ngân sách hoặc tắt retry tự động ở các tầng không kiểm soát được.
+Specify whether limits govern business attempts or actual outbound requests. To enforce a hard cap on outbound requests, all retry layers must share a budget or disable automatic retries in uncontrolled layers.
 
-## 4. Exponential backoff có trần
+## 4. Capped Exponential Backoff
 
-Sau lần thất bại thứ `a`, tính cửa sổ chờ:
+After the `a`-th failure, compute the wait window:
 
 ```text
 window(a) = min(cap, base × 2^(a - 1))
 ```
 
-Ví dụ `base = 1 giây`, `cap = 8 giây`, `maxAttempts = 5`:
+Example with `base = 1 second`, `cap = 8 seconds`, `maxAttempts = 5`:
 
-| Lần vừa thất bại | Còn được thử lại? | Cửa sổ chờ trước lần tiếp theo |
+| Failed Attempt | Retries Remaining? | Wait Window Before Next Attempt |
 | --- | --- | --- |
-| 1 | Có, chạy lần 2 | 1 giây |
-| 2 | Có, chạy lần 3 | 2 giây |
-| 3 | Có, chạy lần 4 | 4 giây |
-| 4 | Có, chạy lần 5 | 8 giây |
-| 5 | Không | Không tạo thêm lịch retry |
+| 1 | Yes, run attempt 2 | 1 second |
+| 2 | Yes, run attempt 3 | 2 seconds |
+| 3 | Yes, run attempt 4 | 4 seconds |
+| 4 | Yes, run attempt 5 | 8 seconds |
+| 5 | No | Do not schedule another retry |
 
-Trần tránh thời gian chờ tăng vô hạn. Tuy nhiên, đạt trần không có nghĩa được thử mãi ở khoảng chờ đó; giới hạn tổng lần vẫn áp dụng.
+The cap prevents wait times from growing unbounded. However, reaching the cap does not mean retrying forever at that interval; the total attempt limit still applies.
 
-Trong triển khai tổng quát, cần tránh tràn số khi nhân `base × 2^(a - 1)`. Có thể nhân đôi có kiểm tra cho tới khi chạm trần, thay vì dịch bit trực tiếp với một số lần thử không được kiểm soát.
+In general implementations, avoid integer overflow when computing `base × 2^(a - 1)`. You can double with bounds checking until hitting the cap rather than bit-shifting directly with an unchecked attempt count.
 
-## 5. Jitter phân tán thời điểm quay lại
+## 5. Jitter Spreads Re-Execution Times
 
-Nếu 10.000 thông điệp cùng thất bại lúc 10:00:00 và đều chờ đúng 1, 2, 4 giây, chúng vẫn đồng loạt quay lại. Đường tải bị dời sang thời điểm khác chứ chưa được phân tán.
+If 10,000 messages fail together at 10:00:00 and all wait exactly 1, 2, or 4 seconds, they still return in unison. The load spike is merely shifted in time rather than spread out.
 
-Với **full jitter**:
+With **full jitter**:
 
 ```text
-delay(a) được chọn ngẫu nhiên đều trong [0, window(a)]
+delay(a) is chosen uniformly at random in [0, window(a)]
 ```
 
-Sau lần lỗi thứ 3, cửa sổ là 4 giây. Các công việc có thể nhận độ trễ 0,3; 1,8; 2,6 hoặc 3,9 giây thay vì cùng chờ đúng 4 giây.
+After the 3rd failure, the window is 4 seconds. Jobs may receive delays of 0.3, 1.8, 2.6, or 3.9 seconds instead of all waiting exactly 4 seconds.
 
-Full jitter có thể chọn giá trị rất gần 0. Nếu hệ thống cần khoảng nghỉ tối thiểu, có thể chọn một biến thể như ngẫu nhiên đều trong `[100 ms, window]`, với điều kiện cửa sổ không nhỏ hơn mức sàn. Phải mô tả đúng biến thể đang dùng để tính ngân sách thời gian và kiểm thử.
+Full jitter can pick values very close to 0. If the system needs a minimum pause, pick a variant such as uniform random in `[100 ms, window]`, provided the window is not below the floor. Document the exact variant used for time budgeting and testing.
 
-Jitter không bảo đảm khoảng cách tối thiểu giữa hai request bất kỳ của toàn hệ thống. Nhiều giá trị ngẫu nhiên vẫn có thể gần nhau; giới hạn tốc độ và mức song song tiếp tục cần thiết. Động cơ sử dụng timeout, backoff và jitter được trình bày trong [Amazon Builders’ Library](https://d1.awsstatic.com/builderslibrary/pdfs/timeouts-retries-and-backoff-with-jitter.pdf).
+Jitter does not guarantee a minimum spacing between any two requests system-wide. Random draws can still cluster; rate and concurrency limits remain necessary. The rationale for timeouts, backoff, and jitter is presented in the [Amazon Builders’ Library](https://d1.awsstatic.com/builderslibrary/pdfs/timeouts-retries-and-backoff-with-jitter.pdf).
 
-### 5.1. Ví dụ chính sách trong Java
+### 5.1. Policy Example in Java
 
-Đoạn mã sau chỉ tính độ trễ; không ngủ trên luồng consumer và không thực hiện lệnh Redis:
+The snippet below only calculates delays; it does not sleep on the consumer thread and executes no Redis commands:
 
 ```java
 import java.util.OptionalLong;
@@ -151,7 +151,7 @@ final class RetryPolicy {
 
         long window = BASE_MS;
         for (int a = 1; a < failedAttempt; a++) {
-            // Các hằng số nhỏ ở đây bảo đảm phép nhân không tràn.
+            // Small constants here ensure multiplication does not overflow.
             window = Math.min(CAP_MS, window * 2);
         }
 
@@ -161,78 +161,78 @@ final class RetryPolicy {
 }
 ```
 
-`OptionalLong.empty()` nghĩa là không còn lượt tự động; nó khác với `OptionalLong.of(0)`, vốn là một lần retry hợp lệ được chọn không có độ trễ bổ sung.
+`OptionalLong.empty()` means no automatic attempts remain; it differs from `OptionalLong.of(0)`, which is a valid retry chosen with zero extra delay.
 
-Trong mã sản phẩm, nên cho phép truyền nguồn ngẫu nhiên và đồng hồ vào để kiểm thử các biên mà không phải chờ theo thời gian thực. Các giá trị chính sách cần được cấu hình theo loại lỗi và dịch vụ phụ thuộc, không sao chép nguyên hằng số cho mọi tác vụ.
+In production code, allow injecting the random source and clock so edge cases can be tested without real-time waiting. Policy parameters should be configurable by error type and dependency, rather than copying identical constants across every task.
 
-## 6. Deadline bao phủ cả chờ, xử lý và lịch chạy
+## 6. Deadlines Cover Waiting, Processing, and Scheduling
 
-Giới hạn lần thử không giới hạn tổng thời gian nếu từng request không có timeout. Ngược lại, timeout từng request không giới hạn tổng tuổi công việc nếu được thử lại mãi.
+Capping attempts does not cap total duration if individual requests lack timeouts. Conversely, per-request timeouts do not bound total job age if retried indefinitely.
 
-Đặt:
+Define:
 
 ```text
-tổng thời gian ≈ tổng thời gian thực thi
-               + tổng khoảng chờ retry
-               + thời gian xếp hàng và điều phối
+total time ≈ total execution time
+           + total retry wait time
+           + queuing and scheduling time
 ```
 
-Với 5 lần thực thi, mỗi lần tối đa 5 giây, các cửa sổ chờ 1, 2, 4, 8 giây có tổng tối đa 15 giây. Phần thực thi và backoff có thể tiêu tốn tới khoảng 40 giây, chưa tính độ trễ hàng đợi, lịch poll và sự cố hạ tầng. Full jitter làm tổng chờ kỳ vọng nhỏ hơn tổng cửa sổ, nhưng không nên dùng kỳ vọng làm giới hạn cứng của deadline.
+With 5 executions of up to 5 seconds each, wait windows of 1, 2, 4, and 8 seconds sum to at most 15 seconds. Execution and backoff alone can consume roughly 40 seconds, excluding queue delays, poll cadence, and infrastructure incidents. Full jitter lowers expected total wait time below the window sum, yet expectations should not serve as hard deadline bounds.
 
-Trước khi tạo lịch tiếp theo:
+Before scheduling the next attempt:
 
-1. Kiểm tra còn lượt thực thi hay không.
-2. Tính `dueAt = now + delay`.
-3. Kiểm tra `dueAt` có còn trước deadline nghiệp vụ không.
-4. Khi thông điệp thật sự được lấy ra chạy, kiểm tra deadline một lần nữa.
-5. Giới hạn timeout lời gọi bằng thời gian còn lại thích hợp.
+1. Check whether execution budget remains.
+2. Compute `dueAt = now + delay`.
+3. Check whether `dueAt` is still before the business deadline.
+4. When the message is actually dequeued to run, check the deadline again.
+5. Cap the outbound call timeout to an appropriate remaining budget.
 
-Một lịch có `dueAt` trước deadline vẫn có thể bị chạy muộn vì scheduler dừng hoặc worker bão hòa. Do đó không chỉ kiểm tra thời hạn khi ghi lịch.
+A schedule with `dueAt` before the deadline can still run late if the scheduler stalls or workers saturate. Therefore, do not check the deadline only at scheduling time.
 
-Nếu dịch vụ phụ thuộc trả hướng dẫn chờ, hãy xử lý theo hợp đồng đã thống nhất. Không giảm một khoảng chờ bắt buộc của đối tác xuống chỉ vì backoff của ứng dụng có trần nhỏ hơn. Nếu thời gian cần chờ vượt deadline, chuyển sang kết quả hết hạn hoặc quy trình xử lý riêng.
+If a dependency returns a wait directive, follow the agreed contract. Never shorten a partner-mandated wait just because application backoff has a smaller cap. If required wait time exceeds the deadline, transition to an expired outcome or dedicated handling flow.
 
-Đối với deadline nằm trong Redis, nên dùng cùng nguồn thời gian máy chủ để ghi và đọc các score. Với phép đo thời gian chờ I/O trong JVM, dùng cơ chế timeout/đồng hồ đơn điệu phù hợp; không nhầm thời gian đo khoảng với epoch dùng cho lịch lưu trữ.
+For deadlines stored in Redis, use the same server time source when writing and reading scores. For I/O timeout measurement in the JVM, use an appropriate monotonic clock/timeout mechanism; do not confuse elapsed duration measurements with epoch timestamps used for persisted schedules.
 
-## 7. PEL giúp phục hồi giao nhận, không tự tạo lịch exponential backoff
+## 7. PEL Helps Delivery Recovery, Not Per-Attempt Exponential Backoff
 
-Consumer group ghi nhận thông điệp đã giao nhưng chưa được xác nhận trong Pending Entries List, thường gọi là PEL. `XREADGROUP` với `>` đọc thông điệp chưa giao trước đó; nó không tự phát lại mọi pending entry. Khi xử lý xong, `XACK` loại thông điệp khỏi PEL của group. Xem [XREADGROUP](https://redis.io/docs/latest/commands/xreadgroup/) và [XACK](https://redis.io/docs/latest/commands/xack/).
+Consumer groups record delivered, unacknowledged messages in the Pending Entries List, commonly called the PEL. `XREADGROUP` with `>` reads previously undelivered messages; it does not automatically replay all pending entries. Upon completion, `XACK` removes the message from the group's PEL. See [XREADGROUP](https://redis.io/docs/latest/commands/xreadgroup/) and [XACK](https://redis.io/docs/latest/commands/xack/).
 
-Ví dụ luồng đọc cơ bản:
+Basic read flow example:
 
 ```redis
 XGROUP CREATE jobs:{mail:p03}:ready mail-workers 0 MKSTREAM
 XREADGROUP GROUP mail-workers worker-7 COUNT 10 BLOCK 2000 STREAMS jobs:{mail:p03}:ready >
 ```
 
-Lệnh tạo group dành cho bước khởi tạo; khi group đã có, không tạo lại theo mỗi vòng poll.
+Group creation is for initialization; once the group exists, do not recreate it on every poll cycle.
 
-Khi consumer chết, consumer khác có thể dùng `XAUTOCLAIM` để nhận lại entry pending đã đủ idle. Tuy nhiên:
+When a consumer dies, another consumer can use `XAUTOCLAIM` to take over pending entries idle long enough. However:
 
-- `min-idle-time` là điều kiện giao nhận lại, không phải lịch backoff riêng cho mọi lần lỗi.
-- Claim thay đổi quyền sở hữu entry, không chứng minh worker cũ đã dừng thực thi.
-- Thời gian idle tăng trong khi một request chậm nhưng vẫn đang chạy.
-- Số lần giao của PEL không đồng nhất với số lần nghiệp vụ đã thật sự bắt đầu.
+- `min-idle-time` is a redelivery condition, not a per-failure exponential backoff schedule.
+- Claiming changes entry ownership without proving the old worker stopped executing.
+- Idle time advances while a slow request is still running.
+- The PEL delivery count does not equate to the number of business attempts actually started.
 
-Thông thường claim làm tăng delivery count; `JUSTID` có hành vi khác và không tăng bộ đếm này. Thông tin này hữu ích để phát hiện thông điệp bất thường, nhưng không nên thay thế sổ ngân sách nghiệp vụ. Xem [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/).
+Normally claiming increments the delivery count; `JUSTID` behaves differently and does not increment this counter. That information is useful for spotting anomalous messages, but should not replace the business budget ledger. See [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/).
 
-Nếu dùng một thiết kế chỉ giữ lỗi trong PEL, cần thêm metadata để biết entry nào đến hạn thử lại, đã dùng bao nhiêu lượt và đã quá deadline chưa. Cứ claim mọi pending entry sau một ngưỡng cố định sẽ không tự tạo ra chuỗi chờ 1, 2, 4, 8 giây.
+In a design keeping failures solely in the PEL, extra metadata is needed to know which entries are due for retry, how many attempts were used, and whether the deadline passed. Blindly claiming every pending entry after a fixed threshold does not create a 1, 2, 4, 8 second schedule.
 
-## 8. Tách thông điệp sẵn sàng và lịch chờ retry
+## 8. Separating Ready Messages from the Retry Schedule
 
-Một cách rõ ràng là dùng Streams cho công việc sẵn sàng và Sorted Set cho lịch đến hạn.
+A clean approach uses Streams for ready work and a Sorted Set for scheduled due times.
 
-| Khóa theo partition | Kiểu | Nội dung |
+| Per-Partition Key | Type | Contents |
 | --- | --- | --- |
-| `jobs:{mail:p03}:ready` | Stream | Envelope sẵn sàng cho consumer |
-| `jobs:{mail:p03}:retry` | Sorted Set | Member là `retryId`, score là `dueAt` |
-| `jobs:{mail:p03}:retry-data` | Hash | Field `retryId` chứa envelope chờ |
-| `jobs:{mail:p03}:state` | Hash hoặc trạng thái tương đương | Ngân sách và vòng đời theo `jobId` |
-| `jobs:{mail:p03}:settled` | Hash hoặc kho dấu xử lý | Quyết định đã bàn giao của entry nguồn |
-| `jobs:{mail:p03}:dead` | Stream | Công việc cần đối soát/xử lý lỗi cuối |
+| `jobs:{mail:p03}:ready` | Stream | Envelopes ready for consumers |
+| `jobs:{mail:p03}:retry` | Sorted Set | Member is `retryId`, score is `dueAt` |
+| `jobs:{mail:p03}:retry-data` | Hash | Field `retryId` holds waiting envelope |
+| `jobs:{mail:p03}:state` | Hash or equivalent state | Per-`jobId` budget and lifecycle |
+| `jobs:{mail:p03}:settled` | Hash or processed marker store | Handoff decision of source entry |
+| `jobs:{mail:p03}:dead` | Stream | Jobs needing reconciliation/terminal error handling |
 
-Tất cả khóa có tag `{mail:p03}` để các chuyển trạng thái nhiều khóa trong partition có thể chạy trong cùng slot Redis Cluster. Mỗi partition khác có tag khác để phân tải. Một tag duy nhất cho mọi email sẽ giới hạn khả năng phân phối tải.
+All keys share tag `{mail:p03}` so multi-key state transitions in the partition execute in the same Redis Cluster slot. Different partitions use different tags to spread load. A single tag for all emails would limit load distribution.
 
-Envelope retry có thể chứa:
+A retry envelope may contain:
 
 ```json
 {
@@ -244,58 +244,58 @@ Envelope retry có thể chứa:
 }
 ```
 
-`afterAttempt` mô tả lịch được tạo sau lượt nào; nó không tự cấp quyền chạy lượt mới. Worker vẫn xin một lượt từ trạng thái authoritative. `retryId` ổn định cho một quyết định retry giúp đối soát và chống ghi lặp lịch đó.
+`afterAttempt` describes after which run the schedule was created; it does not grant permission to run the new attempt. The worker still requests an attempt from authoritative state. A `retryId` stable for a given retry decision enables reconciliation and prevents duplicate schedule writes.
 
 ```text
-Ready Stream → Consumer → Thực thi
-                         ├── Thành công → ghi kết quả → ACK
-                         ├── Lỗi cuối / hết ngân sách → Dead → ACK
-                         └── Lỗi tạm thời → Retry Sorted Set → ACK nguồn
-                                                ↓ đến hạn
-                                           Ready Stream mới
+Ready Stream → Consumer → Execute
+                         ├── Success → record outcome → ACK
+                         ├── Terminal error / budget exhausted → Dead → ACK
+                         └── Transient error → Retry Sorted Set → ACK source
+                                                ↓ when due
+                                           New Ready Stream entry
 ```
 
-Không dùng TTL hoặc keyspace notification làm bộ hẹn giờ chính xác cho từng công việc. Score deadline cho phép scheduler chủ động tìm công việc đã đến hạn và đọc lại sau khi khởi động lại.
+Do not use TTL or keyspace notifications as a precise per-job timer. Deadline scores let the scheduler actively find due jobs and re-read them after restarts.
 
-## 9. Bàn giao retry an toàn trước khi ACK
+## 9. Safe Retry Handoff Before ACK
 
-Cách sai dễ gặp:
+A common mistake:
 
 ```text
-XACK entry nguồn
-tiến trình chết
-chưa ghi lịch retry
+XACK source entry
+process dies
+retry schedule not yet written
 ```
 
-Kết quả là group đã hết trách nhiệm phục hồi entry trong khi công việc tiếp theo chưa tồn tại.
+As a result, the group dropped recovery responsibility for the entry while the next job does not yet exist.
 
-Đảo thứ tự thành “ghi retry rồi ACK” cải thiện nguy cơ mất nhưng vẫn có cửa sổ ghi lặp: tiến trình chết sau khi ghi lịch và trước ACK, entry nguồn được nhận lại rồi tạo lịch lần nữa.
+Reordering to "write retry then ACK" reduces loss risk yet leaves a duplicate-write window: if the process dies after writing the schedule and before ACK, the source entry is reclaimed and scheduled again.
 
-Một thao tác bàn giao nên có hợp đồng như sau:
+A handoff operation should enforce a contract like:
 
 ```text
-Trong một chuyển trạng thái nguyên tử ở cùng partition:
-  1. Kiểm tra dấu settled của entry nguồn; đã có thì trả quyết định cũ.
-  2. Kiểm tra jobId, generation/owner, ngân sách và deadline.
-  3. Ghi trạng thái WAITING_RETRY và nextAttemptAt.
-  4. Ghi envelope vào retry-data và dueAt vào retry Sorted Set.
-  5. Ghi dấu settled gắn với group + entry nguồn.
-  6. XACK entry nguồn.
+In one atomic transition within the same partition:
+  1. Check settled marker for source entry; if present, return previous decision.
+  2. Check jobId, generation/owner, budget, and deadline.
+  3. Record status WAITING_RETRY and nextAttemptAt.
+  4. Write envelope to retry-data and dueAt to retry Sorted Set.
+  5. Record settled marker tied to group + source entry.
+  6. XACK source entry.
 ```
 
-Đây là giả mã mô tả yêu cầu, chưa phải một script hoàn chỉnh có thể dùng trực tiếp. Lua hoặc Redis Functions có thể ghép các thao tác này; tất cả khóa phải được truyền rõ ràng và nằm trong phạm vi slot cho phép.
+This is pseudocode specifying requirements, not a complete ready-to-run script. Lua or Redis Functions can combine these steps; all keys must be explicitly passed and satisfy slot constraints.
 
-Dấu settled quan trọng hơn việc chỉ dùng `ZADD NX`. Nếu scheduler đã chuyển retry thành entry mới rồi xóa member khỏi Sorted Set, một yêu cầu bàn giao cũ bị phát lại có thể tạo lại lịch đó. Dấu đã quyết định giữ được ký ức rằng entry nguồn đã được xử lý, kể cả khi lịch đã chạy xong.
+The settled marker matters more than merely using `ZADD NX`. Once the scheduler moves a retry into a new entry and removes the member from the Sorted Set, a replayed handoff request could recreate that schedule. The settled marker preserves memory that the source entry was already handled, even after the schedule ran.
 
-Dấu này phải được giữ đủ lâu so với cửa sổ replay, phục hồi và thời gian lưu entry nguồn. Nếu xóa dấu và trạng thái ngân sách quá sớm trong khi thông điệp cũ vẫn có thể được đọc lại, công việc có thể được cấp ngân sách mới ngoài ý muốn.
+This marker must be retained long enough relative to replay, recovery, and source-entry retention windows. Deleting markers and budget state too early while old messages can still be re-read can unintentionally grant a job fresh budget.
 
-Tính nguyên tử của script là không có lệnh client khác chen giữa, không phải transaction có rollback cho mọi lỗi chạy. Cần kiểm tra đầu vào/kiểu dữ liệu trước khi ghi, xử lý lỗi vận hành và có đối soát cho trạng thái dở dang. Các nguyên tắc này được giải thích trong [hướng dẫn thực thi Lua của Redis](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+Script atomicity means no other client commands interleave, not a transaction with rollback for every runtime error. Validate inputs and key types before writing, handle operational errors, and provide reconciliation for partial states. These principles are explained in [Redis Lua execution guide](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
-## 10. Scheduler chuyển công việc đến hạn trở lại Stream
+## 10. Scheduler Moves Due Jobs Back to the Stream
 
-Scheduler poll theo chu kỳ ngắn, lấy một số lượng có giới hạn công việc `dueAt <= now`, rồi đưa chúng vào Stream. Việc lựa chọn và di chuyển cần nguyên tử để hai scheduler không cùng chuyển một member.
+The scheduler polls on a short period, fetches a bounded batch of jobs with `dueAt <= now`, and moves them into the Stream. Selection and movement must be atomic so two schedulers do not move the same member simultaneously.
 
-Ví dụ dưới đây minh họa **một bước chuyển một envelope** trong điều kiện schema đúng. Nó chưa bao gồm toàn bộ trạng thái công việc và hợp đồng bàn giao ở phần trước.
+The example below illustrates **one step moving one envelope** assuming valid schema. It does not include full job state and the earlier handoff contract.
 
 ```lua
 -- KEYS[1]: jobs:{mail:p03}:retry
@@ -316,7 +316,7 @@ end
 local retryId = ids[1]
 local envelope = redis.call('HGET', KEYS[2], retryId)
 if not envelope then
-    -- Không âm thầm xóa lịch bị thiếu dữ liệu.
+    -- Do not silently delete a schedule missing its data.
     return redis.error_reply('MISSING_RETRY_ENVELOPE')
 end
 
@@ -333,116 +333,116 @@ redis.call('HDEL', KEYS[2], retryId)
 return {1, entryId}
 ```
 
-Không làm ba việc “lấy ra khỏi ZSET, trả về ứng dụng, rồi mới `XADD`” mà không có cơ chế phục hồi. Scheduler có thể chết trong khoảng trống và làm biến mất công việc. Trong ví dụ, dữ liệu chỉ bị loại khỏi lịch sau khi đã thêm entry mới ở cùng script.
+Never perform three separate steps—"pop from ZSET, return to app, then `XADD`"—without recovery. The scheduler can die in the gap and vanish the job. In the example, data is removed from the schedule only after adding the new entry in the same script.
 
-Nếu scheduler chết sau khi script thành công nhưng trước khi nhận response, member đã bị loại và lần gọi tiếp không tự chuyển lại member đó. Tuy nhiên, thiết kế vẫn phải chịu được mất dữ liệu do failover theo cấu hình lưu bền/replication, lỗi một phần khi script lỗi và thông điệp đã được tạo ở những đường khác. Consumer không được bỏ cơ chế idempotency.
+If the scheduler dies after the script succeeds but before receiving the response, the member is already removed and the next call will not move it again. However, the design must still tolerate failover data loss per persistence/replication settings, partial errors on script failure, and messages generated on other paths. Consumers must never drop idempotency.
 
-Khi script báo thiếu envelope, cần cảnh báo và đưa bản ghi hỏng vào quy trình xử lý riêng có lưu vết. Nếu chỉ gọi lại y nguyên mãi, member lỗi đứng đầu có thể ngăn những công việc đến hạn khác được xử lý.
+When the script reports a missing envelope, alert and route the corrupt record to a dedicated tracked handling flow. Retrying the exact same call forever lets a corrupt leading member block other due jobs from being processed.
 
-### 10.1. Đến hạn không đồng nghĩa chạy đúng thời điểm
+### 10.1. Due Does Not Mean Executed at the Exact Moment
 
-Với chu kỳ poll `P`, một công việc thường được chuyển sau deadline lịch từ 0 tới gần `P`, cộng độ trễ xử lý và xếp hàng. Nếu scheduler ngừng hoạt động, sự chậm trễ có thể lớn hơn nhiều.
+With poll period `P`, a job typically transfers between 0 and nearly `P` after its scheduled deadline, plus processing and queuing latency. If the scheduler stops, delay can be much larger.
 
 ```text
-retry_lag = thời điểm thực sự chuyển vào ready - dueAt
+retry_lag = actual time moved into ready - dueAt
 ```
 
-Đây là chỉ số cần quan sát. Backoff là thời điểm sớm nhất cho phép chạy lại, không phải cam kết thời gian thực cứng.
+This is a metric to monitor. Backoff specifies the earliest allowed retry time, not a hard real-time execution guarantee.
 
-Scheduler nên xử lý theo lô nhỏ hoặc nhiều bước ngắn. Một script quét và chuyển hàng trăm nghìn công việc có thể chặn Redis và làm chính hệ thống retry gây suy giảm độ trễ.
+Schedulers should process in small batches or short steps. A script scanning and moving hundreds of thousands of jobs can block Redis and cause the retry system itself to degrade latency.
 
-## 11. Khi worker crash, phải phục hồi cả quyền chạy và ngân sách
+## 11. When a Worker Crashes, Recover Both Execution Rights and Budget
 
-Xét các điểm chết khác nhau:
+Consider different crash points:
 
-| Điểm crash | Trạng thái cần phục hồi |
+| Crash Point | State to Recover |
 | --- | --- |
-| Trước khi được cấp lượt | Entry có thể được giao lại; chưa tiêu hao lượt nghiệp vụ |
-| Sau khi được cấp lượt, trước request | Lượt có thể đã tiêu hao dù chưa có tác dụng phụ |
-| Sau khi gửi request, chưa có kết quả | Kết quả chưa biết; cần đối soát hoặc retry có idempotency |
-| Sau thành công, trước ACK | Entry có thể được giao lại nhưng không được thực hiện tác dụng phụ lần nữa |
-| Sau ghi lịch retry, trước nhận response | Cần dấu settled để nhận ra bàn giao đã hoàn tất |
+| Before slot allocation | Entry can be redelivered; business attempt not yet consumed |
+| After slot allocation, before request | Attempt may be consumed despite no side effect |
+| After sending request, before outcome | Outcome unknown; reconcile or retry idempotently |
+| After success, before ACK | Entry may be redelivered, yet side effect must not run again |
+| After writing retry schedule, before response | Settled marker needed to detect handoff already completed |
 
-Một cơ chế claim chỉ thay đổi chủ sở hữu entry trong Redis. Worker cũ có thể bị treo rồi tiếp tục chạy khi worker mới đã bắt đầu. Vì thế trạng thái nên có lease/generation cho lượt chạy và dùng điều kiện kiểm tra generation trước khi ghi quyết định thành công, retry hoặc dead.
+A claim mechanism only changes entry ownership in Redis. An old worker may stall and resume after a new worker starts. Therefore, state should carry a lease/generation per attempt and check generation before recording success, retry, or dead outcomes.
 
-Điều kiện đó ngăn worker cũ sửa trạng thái Redis sau khi mất quyền, nhưng không tự ngăn một request bên ngoài đã bay đi. Đích xử lý vẫn cần idempotency hoặc hỗ trợ fencing phù hợp. Không thể ghép một giao dịch Redis với tác dụng phụ của API bất kỳ thành “đúng một lần” chỉ bằng Lua.
+That check stops an old worker from mutating Redis state after losing ownership, yet does not stop an external request already in flight. The target still needs idempotency or appropriate fencing. You cannot turn an arbitrary API side effect plus a Redis update into "exactly once" with Lua alone.
 
-Ngưỡng reclaim cần tương thích với thời gian xử lý dự kiến và cơ chế gia hạn quyền xử lý. Ngưỡng quá thấp làm nhiều worker cùng chạy; ngưỡng quá cao kéo dài thời gian phát hiện worker chết. Khi có retry có lịch, đường phục hồi pending entry cũng phải đọc trạng thái job để không bỏ qua `nextAttemptAt`.
+The reclaim threshold must align with expected processing time and lease-extension mechanics. Too low a threshold causes concurrent workers; too high prolongs dead-worker detection. When scheduled retries exist, pending recovery paths must also read job state so they do not bypass `nextAttemptAt`.
 
-## 12. Hết ngân sách là một kết quả cần quản lý
+## 12. Budget Exhaustion Is a Managed Outcome
 
-Khi lỗi vĩnh viễn, hết lượt hoặc quá deadline, công việc cần một trạng thái cuối rõ ràng. Có thể ghi vào Dead Letter Stream với:
+On permanent errors, exhausted attempts, or exceeded deadlines, jobs need an explicit terminal state. Write to a Dead Letter Stream with:
 
-- `jobId`, phiên bản payload hoặc tham chiếu payload.
-- Tổng lượt đã cấp và thời gian từ lúc tạo.
-- Phân loại lỗi cuối, mã dịch vụ và thông tin đối soát.
-- Nguyên nhân kết thúc: `PERMANENT_ERROR`, `ATTEMPTS_EXHAUSTED`, `DEADLINE_EXCEEDED` hoặc kết quả chưa biết cần đối soát.
-- Mã tương quan để nối log, trace và request bên ngoài.
+- `jobId`, payload version, or payload reference.
+- Total attempts granted and elapsed time since creation.
+- Final error classification, service code, and reconciliation details.
+- Termination reason: `PERMANENT_ERROR`, `ATTEMPTS_EXHAUSTED`, `DEADLINE_EXCEEDED`, or unknown outcome needing reconciliation.
+- Correlation ID linking logs, traces, and external requests.
 
-Không ghi mật khẩu, access token hay toàn bộ dữ liệu nhạy cảm vào thông điệp lỗi chỉ để tiện debug. Cần có chính sách lưu giữ và quyền đọc phù hợp.
+Never log passwords, access tokens, or full sensitive data into error messages just for debugging convenience. Enforce appropriate retention and read permissions.
 
-Chuyển vào dead và ACK nguồn cũng cần một bàn giao có chống lặp. Nếu ACK trước rồi chưa kịp ghi dead, công việc có thể mất dấu. Nếu ghi dead lặp do timeout, hệ thống xử lý lỗi cần nhận biết các bản ghi cùng quyết định.
+Moving to dead and ACKing the source also need a deduplicated handoff. ACKing before writing dead can lose the job. Writing dead twice on timeout requires the error-handling system to recognize records sharing the same decision.
 
-Nếu lần cuối timeout, không khẳng định nghiệp vụ chắc chắn thất bại. Trạng thái cuối có thể là “hết ngân sách tự động, cần đối soát” vì bên ngoài có thể đã thành công.
+If the final attempt times out, do not assert the business action definitely failed. The terminal state may be "automatic budget exhausted, reconciliation required" because the external call may have succeeded.
 
-Replay từ dead là một quyết định vận hành mới: xác nhận nguyên nhân đã được sửa, kiểm tra tác dụng phụ đã có, chọn giữ hay cấp lại ngân sách một cách có lưu vết và giới hạn tốc độ replay. Không tự hút toàn bộ dead trở lại ready theo vòng lặp vô hạn.
+Replaying from dead is a new operational decision: confirm root cause is fixed, verify existing side effects, choose whether to keep or re-grant budget with audit trails, and rate-limit replay. Never automatically vacuum all dead entries back into ready in an infinite loop.
 
-## 13. Ngăn retry khuếch đại sự cố
+## 13. Preventing Retries from Amplifying Incidents
 
-Một hệ thống có ba tầng, mỗi tầng thử tối đa 3 lần, có thể tạo tới 27 lời gọi ở tầng cuối cho một yêu cầu ban đầu nếu các tầng nhân lẫn nhau. Đưa chính sách về một điểm điều phối rõ ràng thường giúp kiểm soát tốt hơn.
+A three-tier system where each tier retries up to 3 times can generate up to 27 calls at the bottom tier for a single initial request if layers multiply. Centralizing policy at a clear coordination point usually provides better control.
 
-Các biện pháp bổ sung:
+Additional safeguards:
 
-- **Giới hạn retry budget toàn cục hoặc theo đối tác:** chỉ cho một phần tải được dùng để thử lại.
-- **Giới hạn song song:** không để các lần retry chiếm hết kết nối tới dịch vụ.
-- **Circuit breaker:** khi dịch vụ đang lỗi nặng, dừng gọi dồn dập và chỉ mở lại theo cơ chế kiểm tra có giới hạn.
-- **Chia công bằng:** tránh một khách hàng hoặc một loại tác vụ lỗi chiếm hết worker.
-- **Tách ưu tiên:** cân bằng thông điệp mới và retry để một loại không làm loại kia chờ vô hạn.
-- **Quan sát bộ nhớ:** lịch chờ tăng nhanh cũng tiêu thụ Redis, dù các worker không ngủ.
+- **Global or per-partner retry budget:** dedicate only a fraction of load to retries.
+- **Concurrency limits:** keep retries from exhausting all connections to a service.
+- **Circuit breaker:** when a service fails heavily, halt rapid calls and reopen only under bounded probing.
+- **Fair sharing:** prevent one tenant or failing task type from monopolizing workers.
+- **Priority separation:** balance new messages and retries so neither starves the other indefinitely.
+- **Memory monitoring:** a rapidly growing wait schedule still consumes Redis memory, even though workers are not sleeping.
 
-Nếu tốc độ lỗi đưa vào retry lớn hơn tốc độ xử lý có ích, hàng đợi sẽ tăng. Backoff chỉ phân bố thời gian, không tạo thêm năng lực cho dịch vụ phụ thuộc. Khi đó cần giảm nhận việc, tăng năng lực thực tế hoặc thay đổi hợp đồng xử lý.
+If failure inflow into retries exceeds useful completion rate, queues grow. Backoff only spreads time; it creates no extra dependency capacity. In that case, shed load, scale real capacity, or adjust the processing contract.
 
-Redis replication và persistence cũng là một phần của độ tin cậy. Một lệnh được primary chấp nhận không tự chứng minh mọi replica hay đĩa đã có dữ liệu đó. Cần lựa chọn cấu hình, cơ chế xác nhận và đối soát theo yêu cầu mất dữ liệu của công việc; xem [replication của Redis](https://redis.io/docs/latest/manual/replication/). Script nguyên tử không thay thế chính sách lưu bền.
+Redis replication and persistence are also part of reliability. A command accepted by the primary does not prove every replica or disk holds that data. Select configuration, confirmation, and reconciliation per the job's loss tolerance; see [Redis replication](https://redis.io/docs/latest/manual/replication/). Atomic scripts do not replace persistence policy.
 
-## 14. Chỉ số và thực hành kiểm chứng
+## 14. Metrics and Verification Practice
 
-Các chỉ số nên tách theo loại công việc và dịch vụ phụ thuộc:
+Metrics should be broken down by job type and dependency:
 
-| Chỉ số | Câu hỏi vận hành |
+| Metric | Operational Question |
 | --- | --- |
-| Tỷ lệ thành công theo attempt | Retry lần 4–5 có còn mang lại lợi ích? |
-| Số retry được tạo mỗi giây | Hệ thống có đang khuếch đại lỗi? |
-| `retry_lag` và tuổi công việc lớn nhất | Scheduler hoặc worker có đang tụt lại? |
-| Số lượng ready, pending, retry, dead | Công việc đang tích tụ ở giai đoạn nào? |
-| Lượt đã dùng, claim và generation bị từ chối | Có crash loop hoặc tranh chấp quyền chạy? |
-| Timeout và lỗi theo phân loại | Chính sách có đang retry lỗi vĩnh viễn? |
-| Số tác dụng phụ bị chống trùng | Có cửa sổ response mất hoặc worker chạy đồng thời? |
-| Số công việc hết deadline | Retry có còn phù hợp với thời hạn sản phẩm? |
+| Success rate by attempt | Do retries 4–5 still yield useful value? |
+| Retries created per second | Is the system amplifying failures? |
+| `retry_lag` and oldest job age | Are schedulers or workers falling behind? |
+| Ready, pending, retry, dead counts | Which stage is accumulating work? |
+| Attempts used, claims, rejected generations | Is there a crash loop or ownership contention? |
+| Timeouts and errors by category | Is policy retrying permanent failures? |
+| Deduplicated side effects | Are response-loss windows or concurrent workers occurring? |
+| Jobs exceeding deadline | Does retry still fit product SLAs? |
 
-Bài thực hành nên dùng một dịch vụ giả lập và thực hiện các kịch bản sau:
+Practice exercises should use a mock service and verify these scenarios:
 
-1. **Lỗi tạm thời hai lần rồi thành công:** tổng lượt là 3; hai lịch đầu thuộc đúng cửa sổ backoff.
-2. **Luôn thất bại:** với `maxAttempts = 5`, không tạo lượt thứ 6 và có trạng thái cuối kiểm tra được.
-3. **Lỗi dữ liệu ngay lần đầu:** không tạo retry nếu được phân loại vĩnh viễn.
-4. **Timeout nhưng tác dụng phụ đã thành công:** lần sau dùng cùng idempotency key và không tạo tác dụng phụ thứ hai.
-5. **Worker chết sau cấp lượt:** ngân sách không reset khi consumer khác nhận lại entry.
-6. **Mất response bàn giao:** gọi lại quyết định không tạo thêm một lịch sau khi retry cũ đã được dispatch.
-7. **Hai scheduler cùng poll:** mỗi member đến hạn chỉ được chuyển một lần trong hoạt động bình thường của script.
-8. **Scheduler dừng quá deadline:** khi chạy lại, worker không thực hiện tác vụ đã quá hạn chỉ vì nó có mặt trong ready.
-9. **Nhiều thông điệp lỗi đồng thời:** jitter làm thời điểm phân tán, còn giới hạn tốc độ giữ lưu lượng trong ngân sách.
-10. **Hỏng một envelope:** scheduler cảnh báo và có đường xử lý bản ghi hỏng thay vì âm thầm mất việc hoặc chặn toàn bộ lịch.
+1. **Two transient errors then success:** total attempts = 3; first two schedules fall within the right backoff windows.
+2. **Always fails:** with `maxAttempts = 5`, no 6th attempt is created and a verifiable terminal state exists.
+3. **Data error on first run:** no retry created if classified permanent.
+4. **Timeout yet side effect succeeded:** next attempt uses the same idempotency key and creates no second side effect.
+5. **Worker dies after slot allocation:** budget does not reset when another consumer reclaims the entry.
+6. **Lost handoff response:** re-invoking the decision does not create an extra schedule after the old retry was already dispatched.
+7. **Two schedulers polling concurrently:** each due member moves once during normal script operation.
+8. **Scheduler paused past deadline:** upon restart, workers do not execute expired tasks simply because they appear in ready.
+9. **Many concurrent failing messages:** jitter spreads timestamps while rate limits keep traffic within budget.
+10. **Corrupt envelope:** scheduler alerts and routes the corrupt record rather than silently losing work or blocking the entire schedule.
 
-Để kiểm tra thuật toán, dùng đồng hồ và nguồn ngẫu nhiên điều khiển được. Để kiểm tra cửa sổ crash, chủ động dừng tiến trình ở các điểm bàn giao. Chỉ kiểm tra kết quả cuối “có gửi được email” sẽ bỏ sót phần lớn lỗi về số lần thực thi, mất việc và tác dụng phụ trùng.
+To test algorithms, use a controllable clock and random source. To test crash windows, deliberately stop processes at handoff points. Checking only the final outcome "was the email sent" misses most bugs around execution counts, lost work, and duplicate side effects.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. `maxAttempts = 5` khác `maxRetries = 5` ở đâu?
-2. Vì sao tăng `attemptsUsed` chỉ trong nhánh bắt exception không đủ giới hạn một crash loop?
-3. Với `base = 1 giây`, `cap = 8 giây`, sau lần thất bại thứ 4 full jitter chọn delay trong khoảng nào?
-4. Vì sao `XAUTOCLAIM` sau 30 giây không tự tạo được exponential backoff theo từng công việc?
-5. Điều gì xảy ra nếu ACK nguồn trước khi ghi lịch retry?
-6. Vì sao `ZADD NX` một mình chưa đủ chống việc phát lại quyết định retry sau khi scheduler đã xóa member?
-7. Redis Lua nguyên tử có làm API gửi email và ACK trở thành một giao dịch đúng một lần không?
-8. Nếu hết lượt sau một timeout, vì sao cần trạng thái “cần đối soát” thay vì luôn ghi “chưa gửi”?
+1. How does `maxAttempts = 5` differ from `maxRetries = 5`?
+2. Why is incrementing `attemptsUsed` only inside the exception catch block insufficient to bound a crash loop?
+3. With `base = 1 second` and `cap = 8 seconds`, after the 4th failure what range does full jitter select delays from?
+4. Why does `XAUTOCLAIM` after 30 seconds not automatically create per-job exponential backoff?
+5. What happens if you ACK the source before writing the retry schedule?
+6. Why is `ZADD NX` alone insufficient to block replaying a retry decision after the scheduler has already removed the member?
+7. Does atomic Redis Lua turn an email API call and ACK into an exactly-once transaction?
+8. If attempts exhaust after a timeout, why record "reconciliation needed" instead of always recording "not sent"?
 
-Một chính sách retry hoàn chỉnh phải trả lời được: công việc nào được thử lại, ai cấp lượt, chờ tới khi nào, chờ ở đâu, giữ trách nhiệm phục hồi bằng cách nào và khi nào dừng tự động. Backoff và jitter chỉ phát huy tác dụng khi các câu trả lời đó thống nhất qua cả đường thành công lẫn đường crash.
+A complete retry policy must answer: which jobs are retried, who grants attempts, until when to wait, where to wait, how recovery responsibility is retained, and when to stop automatically. Backoff and jitter only pay off when those answers hold consistently across both success and crash paths.

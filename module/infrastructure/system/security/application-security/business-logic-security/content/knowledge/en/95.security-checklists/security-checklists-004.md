@@ -1,140 +1,140 @@
 # New integration security checklist
 
-## 1. Mục đích: bảo vệ quy tắc nghiệp vụ qua ranh giới hệ thống
+## 1. Purpose: protecting business rules across system boundaries
 
-Một tích hợp mới mở thêm đường để dữ liệu và lệnh đi vào hệ thống. Đường đó có thể là API thanh toán, webhook giao hàng, đồng bộ khách hàng, dịch vụ cấp quyền, hàng đợi sự kiện hoặc tác vụ import. Nếu chỉ kiểm tra kết nối thành công và chữ ký hợp lệ, ứng dụng vẫn có thể giao hàng khi chưa thu tiền, ghi nhận giao dịch vào sai tổ chức hoặc hoàn tiền nhiều lần sau timeout.
+A new integration opens another path for data and commands to enter the system. That path may be a payment API, shipping webhook, customer sync, entitlement service, event queue, or batch import job. Checking only that connections succeed and signatures are valid still lets the application ship goods without payment, record transactions under the wrong organization, or refund multiple times after timeouts.
 
-Trong **Business Logic Security**, câu hỏi trung tâm là:
+In **Business Logic Security**, the central question is:
 
-> Khi hệ thống khác gửi dữ liệu, nhận lệnh, xử lý chậm, gửi trùng hoặc báo trạng thái không nhất quán, những quy tắc nghiệp vụ nào vẫn phải được giữ?
+> When another system sends data, receives commands, responds slowly, sends duplicates, or reports inconsistent states, which business rules must still hold?
 
-Checklist này giúp thiết kế và kiểm tra một tích hợp mới theo các quy tắc đó. Nó tập trung vào business invariants, state machine, quyền theo đối tượng, transaction, idempotency và tình huống tấn công logic. Kết nối được xác thực là điều kiện cần; mỗi dữ liệu được xác thực còn phải có ý nghĩa hợp lệ đối với giao dịch cụ thể.
+This checklist helps design and verify a new integration against those rules. It focuses on business invariants, state machines, object-level authorization, transactions, idempotency, and logic attack scenarios. Authenticated connectivity is a prerequisite; every authenticated datum must also have valid semantics for the specific transaction.
 
-### 1.1. Khi nào dùng checklist?
+### 1.1. When to use the checklist?
 
-- Trước khi tích hợp một đối tác hoặc dịch vụ nội bộ mới.
-- Khi thêm webhook, tác vụ nền hoặc đường đồng bộ có thể đổi trạng thái nghiệp vụ.
-- Khi đổi phiên bản API, tài khoản merchant, mô hình tenant hoặc chính sách retry.
-- Khi bổ sung quyền ghi vào tích hợp vốn chỉ đọc dữ liệu.
-- Khi dùng lại một tích hợp cho hành động có hậu quả lớn hơn, chẳng hạn từ truy vấn giá sang tạo giao dịch.
+- Before integrating a new external partner or internal service.
+- When adding webhooks, background jobs, or sync paths capable of changing business state.
+- When changing API versions, merchant accounts, tenant models, or retry policies.
+- When adding write permissions to a previously read-only integration.
+- When reusing an integration for a higher-impact action, such as moving from price lookup to transaction creation.
 
-Mỗi mục cần được đánh dấu theo một trong ba trạng thái: `[ ]` chưa hoàn tất, `[x]` đã có bằng chứng, hoặc `N/A — lý do và người xác nhận`. Không đánh dấu hoàn tất chỉ vì tài liệu đối tác có nhắc đến khả năng tương ứng; phải xác định cấu hình và hành vi mà hệ thống thực sự sử dụng.
+Each item must be marked with one of three statuses: `[ ]` incomplete, `[x]` backed by evidence, or `N/A — reason and approver`. Do not mark complete solely because partner documentation mentions a capability; verify the actual configuration and behavior your system uses.
 
-## 2. Hồ sơ tối thiểu của tích hợp
+## 2. Minimum integration profile
 
-Trước khi chọn cơ chế kỹ thuật, cần ghi rõ tích hợp được phép tạo ra thay đổi gì.
+Before choosing technical mechanisms, clearly state what changes the integration is permitted to make.
 
-| Nội dung | Điều cần xác định |
+| Item | What to define |
 |---|---|
-| Mục đích | Thu tiền, hoàn tiền, giao hàng, cấp quyền, đồng bộ hồ sơ hay mục đích khác? |
-| Chủ sở hữu | Ai chịu trách nhiệm nghiệp vụ, vận hành và liên hệ đối tác? |
-| Chiều dữ liệu | Gửi lệnh, nhận webhook, polling, đọc hàng đợi hay nhập theo lô? |
-| Tài sản | Tiền, tồn kho, quyền sử dụng, thông tin khách hàng hoặc hạn mức nào có thể bị ảnh hưởng? |
-| Chủ thể | Người dùng nào khởi tạo; dịch vụ nào thực thi; tenant và tài khoản đối tác nào liên quan? |
-| Nguồn có thẩm quyền | Hệ thống nào quyết định giá, quyền, trạng thái thanh toán và trạng thái giao hàng? |
-| Định danh | ID nội bộ, ID đối tác, merchant, môi trường và phiên bản được ánh xạ thế nào? |
-| Cam kết xử lý | Đối tác hỗ trợ chống trùng, tra cứu kết quả và lưu khóa trong bao lâu? |
-| Thất bại | Timeout, sự kiện mất, sai thứ tự hoặc trạng thái chưa rõ được giải quyết ra sao? |
-| Dữ liệu và quyền | Tích hợp cần những trường, phạm vi credential và thời hạn truy cập nào? |
-| Giới hạn | Giới hạn giao dịch, thời gian xử lý, lưu dữ liệu và phạm vi hỗ trợ đã được thống nhất? |
+| Purpose | Collection, refund, fulfillment, entitlement granting, profile sync, or another purpose? |
+| Owners | Who owns business rules, operations, and partner communication? |
+| Data direction | Outbound commands, inbound webhooks, polling, queue consumption, or batch import? |
+| Assets | Which funds, inventory, entitlements, customer records, or limits can be affected? |
+| Actors | Which user initiates; which service executes; which tenant and partner account are involved? |
+| Authoritative source | Which system determines price, permissions, payment state, and delivery state? |
+| Identifiers | How are internal IDs, partner IDs, merchants, environments, and versions mapped? |
+| Processing guarantees | What deduplication, outcome lookup, and key retention window does the partner support? |
+| Failures | How are timeouts, lost events, out-of-order events, or unknown outcomes resolved? |
+| Data and permissions | Which fields, credential scopes, and access durations does the integration need? |
+| Limits | Are transaction limits, processing windows, data retention, and support scope agreed upon? |
 
-Một sơ đồ tối thiểu nên biểu diễn được cả đường ra lẫn đường vào:
+A minimum diagram should show both outbound and inbound paths:
 
 ```text
-Người dùng
+User
    |
    v
-API nghiệp vụ --> CSDL nội bộ + outbox --> Worker --> API đối tác
+Business API --> Internal DB + outbox --> Worker --> Partner API
                       ^                                |
                       |                                v
-                 Bộ xử lý sự kiện <-- inbox <-- Webhook
+               Event processor <-- inbox <-- Webhook
                       ^
                       |
-                  Đối soát chủ động
+               Active reconciliation
 ```
 
-Outbox lưu ý định gửi lệnh cùng transaction dữ liệu nội bộ. Inbox lưu sự kiện đã nhận để xử lý có kiểm soát. Cả hai đều không tự biến nhiều hệ thống độc lập thành một transaction duy nhất.
+The outbox stores outbound command intent in the same transaction as internal data. The inbox stores received events for controlled processing. Neither automatically turns multiple independent systems into a single transaction.
 
-## 3. Ví dụ xuyên suốt: thanh toán đơn hàng và cấp quyền sử dụng
+## 3. Running example: order payment and entitlement activation
 
-Giả sử người dùng mua một gói dịch vụ. Ứng dụng tạo đơn hàng, gọi đối tác thanh toán và cấp quyền sử dụng sau khi xác nhận tiền đã được thu theo hợp đồng tích hợp.
+Suppose a user buys a service plan. The application creates an order, calls a payment partner, and grants service entitlement after confirming funds were collected per the integration contract.
 
-Một bộ bất biến mẫu:
+A sample set of invariants:
 
-1. Giá và quyền lợi của đơn hàng được xác định ở máy chủ, gắn với phiên bản đã chốt.
-2. Giao dịch thanh toán thuộc đúng đơn hàng, tenant, tài khoản merchant và môi trường.
-3. Chỉ trạng thái xác nhận đã thu tiền mới đủ điều kiện cấp quyền; tạo phiên thanh toán hoặc giữ tiền chưa mặc nhiên tương đương đã thu.
-4. Số tiền và tiền tệ xác nhận phải khớp chính sách của đơn hàng.
-5. Một giao dịch ngoài không được dùng để thanh toán cho nhiều đơn hàng trái quy tắc.
-6. Một đơn hàng không được cấp trùng cùng một quyền lợi do retry hoặc webhook trùng.
-7. Đơn hàng bị hủy, hết hạn hoặc có thanh toán muộn phải theo luồng xử lý đã định nghĩa.
-8. Tác vụ hoàn tiền không được vượt số đã thu sau khi tính cả phần đã hoàn và đang giữ chỗ.
+1. Order price and entitlements are determined on the server, bound to a locked version.
+2. Payment transaction belongs to the exact order, tenant, merchant account, and environment.
+3. Only a state confirming captured funds qualifies for entitlement; creating a payment session or holding funds is not automatically equivalent to capture.
+4. Confirmed amount and currency must match the order policy.
+5. One external transaction must not pay for multiple orders against the rules.
+6. One order must not receive duplicate grants of the same entitlement due to retries or duplicate webhooks.
+7. Canceled, expired, or late-paid orders must follow a defined handling flow.
+8. Refund jobs must not exceed captured funds after accounting for already refunded and reserved amounts.
 
-Checklist phải làm rõ giả định. Ví dụ dưới đây giả sử một đơn được thanh toán toàn bộ bằng một giao dịch, cùng một tiền tệ. Nếu sản phẩm cho phép trả thiếu, trả nhiều lần, thanh toán dư hoặc nhiều tiền tệ, cần mô hình phân bổ riêng thay vì ép mọi trường hợp vào một phép so sánh bằng.
+Checklists must clarify assumptions. The example below assumes one order is paid in full by one transaction in one currency. If the product allows underpayment, installments, overpayment, or multiple currencies, use a dedicated allocation model instead of forcing every case into an equality check.
 
-### 3.1. Phân biệt các loại định danh
+### 3.1. Distinguish identifier types
 
-| Định danh | Ý nghĩa | Không được mặc nhiên coi là |
+| Identifier | Meaning | Do not assume it is |
 |---|---|---|
-| `orderId` | Đơn hàng nội bộ | Bằng chứng thanh toán |
-| `paymentAttemptId` | Một lần thử thanh toán | Toàn bộ lịch sử của đơn hàng |
-| `providerPaymentId` | Giao dịch của đối tác | ID duy nhất trên mọi merchant và môi trường |
-| `providerEventId` | Một sự kiện được gửi | ID duy nhất của tác động nghiệp vụ |
-| `commandId` | Một lệnh nghiệp vụ ổn định | Mã sinh mới cho mỗi lần retry |
-| `idempotencyKey` | Khóa xử lý lặp trong phạm vi cam kết | Quyền thực hiện giao dịch |
-| `correlationId` | Liên kết quan sát, truy vết | Ràng buộc chống trùng có hiệu lực dữ liệu |
+| `orderId` | Internal order | Proof of payment |
+| `paymentAttemptId` | A single payment attempt | The full history of the order |
+| `providerPaymentId` | Partner transaction | Globally unique across all merchants and environments |
+| `providerEventId` | A delivered event | Unique ID of the business effect |
+| `commandId` | A stable business command | An ID regenerated on every retry |
+| `idempotencyKey` | Replay-handling key within retention | Permission to execute the transaction |
+| `correlationId` | Observability and tracing link | A data-enforced deduplication constraint |
 
-Cùng một giao dịch có thể sinh nhiều sự kiện khác ID. Vì vậy, chống trùng theo `providerEventId` chưa đủ để ngăn việc cấp hai lần cùng một quyền lợi.
+The same transaction can emit multiple events with different IDs. Thus, deduplicating by `providerEventId` is insufficient to prevent granting the same entitlement twice.
 
-## 4. Checklist về nguồn tin cậy và hợp đồng dữ liệu
+## 4. Trust sources and data contract checklist
 
-- [ ] Đã phân loại từng trường theo nguồn có thẩm quyền và mục đích sử dụng.
-- [ ] Dữ liệu từ trình duyệt, redirect hoặc ứng dụng di động không tự trở thành bằng chứng thu tiền.
-- [ ] Phản hồi API và webhook được hiểu theo đúng ý nghĩa trạng thái của đối tác.
-- [ ] Trường không biết, enum lạ, dữ liệu thiếu và phiên bản không hỗ trợ có chính sách xử lý rõ ràng.
-- [ ] Đã xác định đơn vị tiền, độ chính xác, cách làm tròn, múi giờ và cách diễn giải thời hạn.
-- [ ] Dữ liệu được chuẩn hóa và kiểm tra trước khi dùng vào so sánh hoặc tính toán nghiệp vụ.
-- [ ] ID ngoài được ánh xạ trong đúng phạm vi đối tác, merchant và môi trường.
-- [ ] Callback có chữ ký hợp lệ vẫn được kiểm tra quan hệ với lệnh nội bộ.
-- [ ] Các thay đổi hợp đồng dữ liệu quan trọng được kiểm thử trước khi chấp nhận.
-- [ ] Khi chưa thể xác minh điều kiện tạo giá trị, tích hợp không mặc nhiên cho phép giao hàng, cấp quyền hoặc chi tiền.
+- [ ] Categorized every field by authoritative source and intended use.
+- [ ] Data from browsers, redirects, or mobile apps never becomes proof of payment on its own.
+- [ ] API responses and webhooks are interpreted strictly according to the partner's state semantics.
+- [ ] Unknown fields, unfamiliar enums, missing data, and unsupported versions have explicit handling policies.
+- [ ] Currency units, precision, rounding, time zones, and expiration interpretation are defined.
+- [ ] Data is normalized and validated before being used in business comparisons or calculations.
+- [ ] External IDs are mapped within the exact scope of partner, merchant, and environment.
+- [ ] Callbacks with valid signatures are still checked for relationship to internal commands.
+- [ ] Significant data contract changes are tested before acceptance.
+- [ ] When value-creating conditions cannot be verified, the integration does not default to fulfilling, granting access, or paying out.
 
-### 4.1. Bảng nguồn có thẩm quyền mẫu
+### 4.1. Sample authoritative source table
 
-| Dữ liệu | Nguồn quyết định | Kiểm tra cần có |
+| Data | Authoritative source | Required checks |
 |---|---|---|
-| Giá bán và quyền lợi | Danh mục hoặc báo giá nội bộ được chốt | Đúng phiên bản, chủ thể và thời hạn |
-| Người sở hữu đơn | Ngữ cảnh xác thực và dữ liệu nội bộ | Đúng tenant, đúng quyền |
-| Số tiền thực tế đã thu | Kết quả đối tác đã xác minh | Khớp giao dịch, merchant, tiền tệ và chính sách |
-| Trạng thái đơn hàng | State machine nội bộ | Chuyển trạng thái hợp lệ từ trạng thái hiện tại |
-| Quyền sử dụng đã cấp | Dịch vụ quản lý quyền | Ràng buộc duy nhất và quan hệ với nguồn cấp |
-| Ghi chú hoặc metadata ngoài | Dữ liệu tham chiếu | Không dùng một mình để cấp quyền hoặc chọn tenant |
+| Price and entitlements | Locked internal catalog or quote | Matching version, actor, and expiration |
+| Order owner | Authentication context and internal data | Correct tenant, valid permission |
+| Actual collected amount | Verified partner outcome | Matches transaction, merchant, currency, and policy |
+| Order state | Internal state machine | Valid state transition from current state |
+| Granted entitlements | Entitlement management service | Unique constraint and link to issuing source |
+| Notes or external metadata | Reference data | Never used alone to grant access or select tenant |
 
-Ví dụ, một callback trả `status=success` có thể chỉ cho biết bước khởi tạo đã thành công. Cần ánh xạ trạng thái theo hợp đồng cụ thể; không đặt luật chung rằng chuỗi “success” luôn nghĩa là tiền đã được thu.
+For example, a callback returning `status=success` might only indicate initiation succeeded. Map states according to the exact contract; never adopt a blanket rule that "success" always means funds were captured.
 
-Nếu đối tác trả số tiền theo đơn vị nhỏ nhất, ứng dụng phải chuyển đổi theo quy ước tiền tệ của tích hợp. Không giả định mọi tiền tệ đều có hai chữ số thập phân. Biểu diễn tiền cần độ chính xác phù hợp, chẳng hạn số nguyên theo đơn vị đã thống nhất hoặc kiểu thập phân với quy tắc làm tròn rõ ràng.
+If a partner returns amounts in minor units, convert according to the integration's currency conventions. Never assume every currency has two decimal places. Money representations need appropriate precision, such as integers in agreed units or decimal types with explicit rounding rules.
 
-## 5. Checklist về danh tính, tenant và quyền thực thi
+## 5. Identity, tenant, and execution permission checklist
 
-Một tích hợp có credential hợp lệ vẫn có thể bị lợi dụng để hành động thay cho người không đủ quyền. Khi đó, dịch vụ có đặc quyền đang thực hiện một lệnh mà chủ thể khởi tạo không được phép yêu cầu.
+An integration holding valid credentials can still be abused to act on behalf of an unauthorized user. In that case, a privileged service executes a command that the initiating actor had no permission to request.
 
-- [ ] Người khởi tạo có quyền trên đúng đơn hàng, tài khoản, khách hàng hoặc tài nguyên.
-- [ ] Quyền tạo lệnh được kiểm tra trước khi gọi hệ thống ngoài.
-- [ ] Worker chỉ thực thi các lệnh đã được tạo qua luồng hợp lệ và còn đáp ứng điều kiện nghiệp vụ cần thiết.
-- [ ] Tenant không được chọn chỉ từ trường tùy ý trong body, query, header hoặc metadata webhook.
-- [ ] Ánh xạ tenant sang merchant và credential được quản lý ở máy chủ.
-- [ ] Không lấy credential của tenant này để xử lý giao dịch thuộc tenant khác.
-- [ ] Các endpoint đọc kết quả, retry, hủy và hoàn tiền cũng kiểm tra quyền theo đối tượng.
-- [ ] Quyền tích hợp chỉ bao gồm các thao tác cần thiết; quyền đọc không mặc nhiên bao gồm tạo hoặc hoàn giao dịch.
-- [ ] Luồng thay đổi credential, merchant và điểm nhận callback có quyền quản trị thích hợp.
-- [ ] Thao tác cần phê duyệt có kiểm tra khác người tạo, đúng phiên bản và đúng nội dung.
-- [ ] Đã xác định việc thu hồi quyền ảnh hưởng thế nào đến lệnh đã được chấp thuận và lệnh chưa được chấp thuận.
+- [ ] Initiator has permission on the exact order, account, customer, or resource.
+- [ ] Command creation permission is checked before calling external systems.
+- [ ] Workers execute only commands created through valid flows that still satisfy required business conditions.
+- [ ] Tenant is not selected solely from arbitrary fields in body, query, headers, or webhook metadata.
+- [ ] Tenant-to-merchant and credential mappings are managed on the server.
+- [ ] One tenant's credentials are never used to process another tenant's transactions.
+- [ ] Endpoints for reading outcomes, retrying, canceling, and refunding also enforce object-level permissions.
+- [ ] Integration credentials include only necessary operations; read access does not implicitly include creating or refunding transactions.
+- [ ] Flows changing credentials, merchants, and callback endpoints have appropriate administrative authorization.
+- [ ] Operations requiring approval check requester separation, matching version, and matching content.
+- [ ] Defined how permission revocation affects already-approved vs. unapproved commands.
 
-Không có một quy tắc chung rằng mọi job phải dùng lại quyền tương tác hiện tại của người khởi tạo. Có lệnh đã được chấp thuận và phải hoàn tất theo cam kết nghiệp vụ; có lệnh phải dừng khi quyền bị thu hồi. Cần phân loại rõ, lưu căn cứ chấp thuận và kiểm tra đúng chính sách tại bước thực thi.
+There is no universal rule that every job must re-check the initiator's current interactive permissions. Some commands are already approved and must finish per business commitment; others must stop when permissions are revoked. Classify clearly, store the basis of approval, and enforce the right policy at execution time.
 
-### 5.1. Ràng buộc giao dịch vào phạm vi đúng
+### 5.1. Bind transactions to the right scope
 
-Một ánh xạ có thể cần các trường:
+A mapping may require these fields:
 
 ```text
 tenantId
@@ -149,348 +149,348 @@ currency
 orderVersion
 ```
 
-Khi nhận webhook, phải đối chiếu với ánh xạ được thiết lập từ luồng tạo giao dịch hợp lệ. Không chỉ đọc `orderId` do bên ngoài gửi rồi cập nhật đơn mang ID đó.
+When receiving a webhook, cross-check it against the mapping established during valid transaction creation. Never read an externally supplied `orderId` alone and update that order.
 
-Ràng buộc duy nhất nên phản ánh phạm vi ID mà đối tác cam kết, chẳng hạn `(provider, environment, merchantAccountId, providerPaymentId)`. Phạm vi thực tế cần lấy từ hợp đồng tích hợp, không suy đoán rằng ID là duy nhất toàn cục.
+Unique constraints should reflect the ID scope guaranteed by the partner, such as `(provider, environment, merchantAccountId, providerPaymentId)`. Determine actual scope from the integration contract rather than guessing IDs are globally unique.
 
-## 6. Checklist về lệnh gửi ra ngoài
+## 6. Outbound command checklist
 
-- [ ] Lệnh được tạo từ dữ liệu nghiệp vụ đã xác minh và phiên bản đã chốt.
-- [ ] Client không thể tùy ý chọn số tiền, trạng thái, người hưởng hoặc tài khoản merchant có thẩm quyền.
-- [ ] Mỗi lệnh có `commandId` ổn định qua các lần gửi lại.
-- [ ] Các trường ảnh hưởng tác động được giữ nhất quán khi retry.
-- [ ] Đã xác định cách tra cứu lệnh cũ trước khi tạo lệnh thay thế.
-- [ ] Điểm đến và credential được chọn từ cấu hình tin cậy.
-- [ ] URL do người dùng cung cấp, nếu tính năng cần hỗ trợ, có chính sách đích đến, redirect và truy cập mạng phù hợp.
-- [ ] Không chuyển tiếp credential sang host khác ngoài phạm vi được phép khi theo redirect.
-- [ ] Thời gian chờ, retry và giới hạn tần suất phù hợp với cả khả năng đối tác lẫn quy tắc nghiệp vụ.
-- [ ] Không coi lỗi mạng hoặc mã lỗi tạm thời là bằng chứng lệnh chưa được thực hiện.
-- [ ] Dữ liệu nhạy cảm gửi ra ngoài được giới hạn theo nhu cầu của thao tác.
+- [ ] Commands are constructed from verified business data and locked versions.
+- [ ] Clients cannot arbitrarily select authoritative amounts, statuses, beneficiaries, or merchant accounts.
+- [ ] Every command carries a `commandId` that remains stable across retries.
+- [ ] Side-effect-affecting fields stay consistent across retries.
+- [ ] Defined how to look up an existing command before creating a replacement.
+- [ ] Destinations and credentials are chosen from trusted configuration.
+- [ ] User-supplied URLs, if required by a feature, enforce destination, redirect, and network access policies.
+- [ ] Credentials are never forwarded to unauthorized hosts when following redirects.
+- [ ] Timeouts, retries, and rate limits fit both partner capabilities and business rules.
+- [ ] Network errors or transient status codes are never treated as proof that the command did not execute.
+- [ ] Sensitive outbound data is minimized to what the operation needs.
 
-### 6.1. Khóa nội dung sau phê duyệt
+### 6.1. Lock content after approval
 
-Với một lệnh hoàn tiền, quyết định phê duyệt nên ràng buộc với yêu cầu và phiên bản có các dữ liệu ảnh hưởng quyết định: số tiền, tiền tệ, giao dịch gốc và người hưởng nếu nghiệp vụ cho phép chọn người hưởng.
+For a refund command, the approval decision should bind to the request and version containing all decision-affecting fields: amount, currency, original transaction, and beneficiary if the business allows choosing a beneficiary.
 
-Nếu dữ liệu này đổi sau phê duyệt, phải từ chối thay đổi hoặc yêu cầu phê duyệt lại. Một worker chỉ thấy `approved=true` nhưng lấy số tiền mới nhất từ bản ghi có thể thực thi số tiền chưa từng được duyệt.
+If these change post-approval, reject the change or require re-approval. A worker seeing only `approved=true` and reading the latest amount from the record could execute an amount that was never approved.
 
-### 6.2. Điểm đến cũng là một phần ranh giới tin cậy
+### 6.2. Destination is also part of the trust boundary
 
-Nếu một dịch vụ nhận URL tùy ý rồi gửi request bằng quyền mạng nội bộ hoặc credential mạnh, người gọi có thể điều khiển dịch vụ truy cập đích ngoài dự kiến. Cần xác định đích được phép và xác minh theo mô hình triển khai; không chỉ kiểm tra URL bắt đầu bằng một chuỗi tên miền.
+If a service accepts arbitrary URLs and issues requests using internal network access or strong credentials, callers can steer the service to unintended targets. Define allowed destinations and verify them per deployment model; do not merely check that a URL starts with a domain string.
 
-Bảo vệ đường kết nối hỗ trợ bảo vệ nghiệp vụ: một lệnh hoàn tiền đúng số tiền nhưng gửi đến sai tài khoản hoặc sai môi trường vẫn là sai lệnh.
+Protecting connection paths reinforces business protection: a refund command with the right amount sent to the wrong account or environment is still a wrong command.
 
-## 7. Checklist về webhook và xác minh sự kiện
+## 7. Webhooks and event verification checklist
 
-Một webhook hợp lệ về mật mã chỉ chứng minh nguồn gửi theo cơ chế đang dùng. Nó chưa chứng minh giao dịch thuộc đơn hàng nào, có được phép thay đổi trạng thái hiện tại hay có đúng số tiền phải thu hay không.
+A cryptographically valid webhook only proves sender identity under the mechanism used. It does not prove which order the transaction belongs to, whether changing the current state is allowed, or whether the amount matches what is due.
 
-- [ ] Cơ chế xác thực webhook được triển khai theo hợp đồng đối tác, bao gồm dữ liệu ký và thuật toán được chấp nhận.
-- [ ] Nếu chữ ký dựa trên raw body, hệ thống giữ đúng chuỗi byte cần xác minh trước khi biến đổi JSON.
-- [ ] Key ID, tài khoản gửi và cấu hình tích hợp được ánh xạ vào nguồn khóa tin cậy; không lấy khóa xác minh từ URL tùy ý do request chỉ định.
-- [ ] Nếu giao thức có timestamp và cửa sổ chấp nhận, đã kiểm tra chúng theo đúng ý nghĩa của giao thức.
-- [ ] Có chống phát lại và chống trùng; timestamp không được dùng thay cho ràng buộc tác động nghiệp vụ.
-- [ ] Mã giao dịch, merchant, môi trường, số tiền và tiền tệ được đối chiếu với lệnh nội bộ.
-- [ ] Sự kiện chưa ánh xạ được không làm ứng dụng tự tạo đơn hàng hoặc cấp quyền.
-- [ ] Loại sự kiện và phiên bản không hỗ trợ không bị diễn giải thành thành công.
-- [ ] Giới hạn kích thước, định dạng và chi phí xử lý của endpoint đã được xác định.
-- [ ] Đã phân biệt nhận sự kiện bền vững với xử lý nghiệp vụ hoàn tất.
-- [ ] Chỉ xác nhận đã nhận theo hợp đồng sau khi sự kiện hợp lệ được lưu hoặc giao vào cơ chế bền vững phù hợp.
-- [ ] Có cách phát hiện và xử lý sự kiện đã nhận nhưng chưa xử lý được.
+- [ ] Webhook authentication is implemented per partner contract, including signed payload and accepted algorithms.
+- [ ] If signatures rely on raw bodies, the system preserves exact byte sequences before JSON parsing/mutation.
+- [ ] Key IDs, sender accounts, and integration configs map to trusted key sources; never fetch verification keys from arbitrary request-specified URLs.
+- [ ] If the protocol uses timestamps and tolerance windows, they are verified strictly per protocol semantics.
+- [ ] Replay protection and deduplication exist; timestamps do not replace business-effect constraints.
+- [ ] Transaction ID, merchant, environment, amount, and currency match internal commands.
+- [ ] Unmapped events do not cause the application to auto-create orders or grant entitlements.
+- [ ] Unsupported event types and versions are not interpreted as success.
+- [ ] Payload size, format, and endpoint processing cost limits are defined.
+- [ ] Durable event receipt is distinguished from completed business processing.
+- [ ] Acknowledge receipt per contract only after valid events are persisted or handed to a durable mechanism.
+- [ ] Mechanism exists to detect and process received-but-unprocessed events.
 
-### 7.1. Không nhầm các loại thời gian
+### 7.1. Do not confuse different timestamps
 
-Một sự kiện có thể chứa thời điểm giao dịch xảy ra, thời điểm tạo sự kiện và timestamp của lần gửi webhook. Các giá trị này không nhất thiết giống nhau.
+An event may contain transaction occurrence time, event creation time, and webhook delivery timestamp. These values are not necessarily equal.
 
-Sự kiện nghiệp vụ cũ có thể được gửi lại hợp lệ. Cần xác định timestamp nào được ký, timestamp nào phục vụ chống phát lại và trường nào chỉ mô tả thời điểm nghiệp vụ. Không tự loại mọi giao dịch cũ chỉ vì thời điểm phát sinh nằm ngoài cửa sổ dành cho lần truyền request.
+Old business events can be legitimately redelivered. Identify which timestamp is signed, which guards against replay, and which merely describes business timing. Do not reject valid older transactions solely because their occurrence time falls outside the request transmission window.
 
-Ngược lại, một webhook vừa đến cũng có thể mô tả trạng thái cũ. Thứ tự nhận không tự chứng minh thứ tự thay đổi tại đối tác.
+Conversely, a newly arrived webhook might describe an older state. Arrival order does not prove change order at the partner.
 
-### 7.2. Hai lớp chống trùng cần tách biệt
+### 7.2. Two deduplication layers to separate
 
-| Lớp | Mục tiêu | Ví dụ cơ chế |
+| Layer | Goal | Mechanism example |
 |---|---|---|
-| Tiếp nhận sự kiện | Không tạo nhiều bản ghi cùng một sự kiện trong cùng phạm vi | Unique key theo đối tác, tài khoản, môi trường và event ID |
-| Tác động nghiệp vụ | Không cấp quyền hoặc ghi nhận tiền nhiều lần cho cùng căn cứ | Chuyển trạng thái có điều kiện và unique key theo định danh nghiệp vụ |
+| Event intake | Avoid creating multiple records for the same event in the same scope | Unique key on partner, account, environment, and event ID |
+| Business effect | Avoid granting entitlements or recording funds multiple times for the same basis | Conditional state transition and unique key on business identifier |
 
-Một bản ghi inbox có thể ở `RECEIVED`, `PROCESSING`, `PROCESSED` hoặc trạng thái lỗi cần xử lý. Tên trạng thái tùy hệ thống, nhưng phải phân biệt được “đã nhận” với “đã áp dụng”.
+An inbox record may be `RECEIVED`, `PROCESSING`, `PROCESSED`, or an error state needing attention. State names depend on the system, but "received" and "applied" must be kept distinct.
 
-Nếu webhook đến lần đầu được lưu rồi worker lỗi, lần gửi lại không được biến việc tìm thấy inbox thành kết luận rằng nghiệp vụ đã xong. Hệ thống cần tiếp tục xử lý bản ghi đang chờ hoặc có cơ chế phục hồi riêng.
+If a webhook arrives first, gets saved, and then the worker fails, a redelivery must not turn finding the inbox row into a conclusion that business processing is finished. The system must continue processing the pending row or have a dedicated recovery mechanism.
 
-## 8. Checklist về state machine và sự kiện đến sai thứ tự
+## 8. State machine and out-of-order events checklist
 
-- [ ] Trạng thái của đối tác được ánh xạ sang trạng thái nghiệp vụ có ý nghĩa rõ ràng.
-- [ ] Trạng thái thanh toán, đơn hàng, cấp quyền và hoàn tiền được phân biệt khi chúng mô tả các vòng đời khác nhau.
-- [ ] Mỗi chuyển trạng thái có điều kiện về trạng thái nguồn, giao dịch, số tiền và phiên bản liên quan.
-- [ ] Không có API cho phép client gán trực tiếp trạng thái như `PAID`, `FULFILLED` hoặc `REFUNDED`.
-- [ ] Kết quả trùng trở thành thao tác không làm thay đổi thêm dữ liệu khi đúng cùng căn cứ nghiệp vụ.
-- [ ] Sự kiện cũ không làm lùi trạng thái trái quy tắc.
-- [ ] Sự kiện mâu thuẫn được giữ làm bằng chứng và đưa vào luồng xác minh.
-- [ ] Đã định nghĩa thanh toán muộn, thanh toán hai lần và kết quả đến sau hủy.
-- [ ] Đã xác định khi nào phải truy vấn lại đối tác thay vì tin trực tiếp vào một sự kiện.
-- [ ] Worker tạo tác động tiếp theo chỉ thực thi khi điều kiện của bước đó còn hợp lệ hoặc đã được chốt theo chính sách.
+- [ ] Partner states map clearly to meaningful business states.
+- [ ] Payment, order, entitlement, and refund states are separated when they describe distinct lifecycles.
+- [ ] Every transition has conditions on source state, transaction, amount, and related version.
+- [ ] No API allows clients to directly set states such as `PAID`, `FULFILLED`, or `REFUNDED`.
+- [ ] Duplicate outcomes become no-ops when matching the exact same business basis.
+- [ ] Older events do not illegally roll back state.
+- [ ] Conflicting events are preserved as evidence and routed to a verification workflow.
+- [ ] Late payments, double payments, and post-cancellation arrivals are defined.
+- [ ] Defined when to actively query the partner instead of trusting a single event directly.
+- [ ] Workers creating downstream effects execute only when step conditions remain valid or were locked per policy.
 
-### 8.1. Bảng phản ứng mẫu
+### 8.1. Sample reaction table
 
-| Dữ liệu nhận được | Điều kiện nội bộ | Hành vi mẫu |
+| Received data | Internal condition | Sample behavior |
 |---|---|---|
-| Đã tạo phiên thanh toán | Đơn đang chờ thanh toán | Lưu tham chiếu; chưa cấp quyền |
-| Đã giữ tiền, chưa xác nhận thu | Theo mô hình tách giữ và thu tiền | Ghi trạng thái giữ tiền; chưa coi là đã thu |
-| Đã thu đủ tiền | Khớp đơn, tenant, merchant, tiền tệ, phiên bản và đơn còn được phép nhận thanh toán | Ghi nhận thanh toán; tạo ý định cấp quyền nguyên tử |
-| Cùng kết quả thu tiền đến lại | Giao dịch đó đã được ghi nhận | Không tạo thêm cấp quyền |
-| Kết quả thất bại cũ đến sau thành công | Chưa có căn cứ đảo giao dịch | Không hạ trạng thái thành chưa thanh toán chỉ theo thứ tự đến |
-| Đã thu tiền sau khi đơn bị hủy | Luồng thanh toán thông thường không còn hợp lệ | Ghi nhận sự thật đã thu; áp dụng luồng thanh toán muộn hoặc đối soát |
-| Hai lần thử khác nhau cùng thu tiền | Đơn chỉ cho phép thanh toán một lần | Ghi nhận đủ cả hai giao dịch; xử lý khoản thừa theo chính sách |
-| Hoàn tiền hoặc đảo giao dịch | Đã có giao dịch thu tiền tương ứng | Áp dụng vòng đời hoàn hoặc điều chỉnh riêng |
+| Payment session created | Order awaiting payment | Save reference; do not grant entitlement |
+| Funds held, capture unconfirmed | Under separate auth/capture model | Record hold state; do not treat as captured |
+| Full funds captured | Matches order, tenant, merchant, currency, version, and order eligible for payment | Record payment; create entitlement intent atomically |
+| Same capture result arrives again | Transaction already recorded | Create no additional entitlement |
+| Older failure arrives after success | No reversal basis | Do not downgrade to unpaid based solely on arrival order |
+| Captured after order canceled | Normal payment flow no longer valid | Record actual captured fact; follow late-payment or reconciliation flow |
+| Two different attempts both capture | Order allows single payment only | Record both transactions accurately; handle surplus per policy |
+| Refund or reversal | Corresponding capture exists | Apply separate refund or adjustment lifecycle |
 
-Cần bảo toàn sự thật tài chính ngay cả khi không thể áp dụng đường đi thông thường của đơn hàng. Nếu đối tác đã thu tiền cho đơn bị hủy, chỉ bỏ qua webhook sẽ che giấu một khoản tiền thực tế cần xử lý.
+Preserve financial truth even when the normal order path can no longer apply. If the partner collected money for a canceled order, merely ignoring the webhook hides real money requiring handling.
 
-Tương tự, sự kiện báo hoàn tiền không nên đơn giản đưa thanh toán về trạng thái “chưa từng thanh toán”. Lịch sử thu và hoàn cần đủ dữ liệu để đối soát và xác định các quyền lợi đã cấp.
+Similarly, a refund event should not simply revert payment status to "never paid." Collection and refund history must remain rich enough to reconcile and determine already-granted entitlements.
 
-### 8.2. Tranh chấp giữa cấp quyền và hủy đơn
+### 8.2. Races between entitlement granting and order cancellation
 
-Nếu việc cấp quyền nằm ở dịch vụ khác, sự kiện `OrderPaid` không tự giải quyết được cuộc đua với lệnh hủy. Cần có chính sách về thời điểm chốt quyền thực hiện:
+If entitlement granting lives in another service, an `OrderPaid` event alone does not resolve races with cancellation commands. A policy is needed for when execution authority is locked:
 
-- Hủy chỉ được chấp nhận trước một chuyển trạng thái nhất định, được kiểm tra nguyên tử.
-- Hoặc dịch vụ cấp quyền phải xác nhận điều kiện hiện tại và từ chối lệnh đã bị vô hiệu hóa.
-- Hoặc hệ thống chấp nhận thực hiện trước rồi có thao tác thu hồi theo quy tắc bù đã thiết kế.
+- Cancellation is accepted only before a specific state transition, checked atomically.
+- Or the entitlement service must verify current conditions and reject invalidated commands.
+- Or the system permits execution first and revokes via designed compensation rules.
 
-Đây là các lựa chọn thiết kế cần phân tích theo sản phẩm. Không thể giải quyết bằng việc thêm một lần đọc trạng thái rồi vẫn để thay đổi xảy ra không phối hợp sau lần đọc đó.
+These are product-specific design choices requiring analysis. Adding a status read beforehand while still allowing uncoordinated changes afterward solves nothing.
 
-## 9. Checklist về transaction, outbox và cập nhật đồng thời
+## 9. Transaction, outbox, and concurrent updates checklist
 
-- [ ] Việc ghi nhận kết quả ngoài, đổi trạng thái và tạo ý định bước tiếp theo có phạm vi transaction rõ ràng.
-- [ ] Không có khoảng hở khiến trạng thái đã cập nhật nhưng lệnh tiếp theo bị mất khi tiến trình dừng.
-- [ ] Các worker cạnh tranh không cùng áp dụng một chuyển trạng thái hoặc cùng tiêu một hạn mức.
-- [ ] Có cơ chế khóa, cập nhật có điều kiện hoặc kiểm soát phiên bản thích hợp với bất biến.
-- [ ] Các đường ghi từ webhook, polling, API quản trị và job đều dùng cùng cơ chế bảo vệ.
-- [ ] Việc đánh dấu inbox đã xử lý gắn nguyên tử với các cập nhật cục bộ cần bảo vệ.
-- [ ] Outbox được ghi cùng transaction với thay đổi nghiệp vụ tạo ra nó.
-- [ ] Consumer của outbox chịu được việc nhận trùng và tiến trình dừng giữa các bước.
-- [ ] Đã xác định cách khôi phục công việc đang xử lý khi worker chết hoặc lease hết hạn.
-- [ ] Không coi khóa trong một tiến trình đơn lẻ là bảo vệ đủ cho nhiều instance.
+- [ ] Recording external outcomes, transitioning state, and creating next-step intent have clear transaction boundaries.
+- [ ] No gap exists where state updates while the next command is lost if a process stops.
+- [ ] Competing workers cannot jointly apply the same transition or consume the same limit.
+- [ ] Locking, conditional updates, or version controls match the invariant.
+- [ ] Write paths from webhooks, polling, admin APIs, and jobs share the same protections.
+- [ ] Marking inbox processed commits atomically with protected local updates.
+- [ ] Outbox entries are written in the same transaction as the business changes that produced them.
+- [ ] Outbox consumers tolerate duplicate delivery and mid-step crashes.
+- [ ] Defined recovery for in-flight jobs when a worker dies or its lease expires.
+- [ ] Single-process locks are not treated as sufficient protection across multiple instances.
 
-### 9.1. Luồng xử lý inbox minh họa
+### 9.1. Illustrative inbox processing flow
 
-Đây là mã giả cho phần cập nhật cục bộ; không phải mã triển khai hoàn chỉnh:
+This is pseudocode for local updates; it is not complete implementation code:
 
 ```text
-Khi nhận webhook:
-    xác thực nguồn gửi theo cấu hình tin cậy
-    phân tích và kiểm tra envelope
-    trong transaction tiếp nhận:
-        thêm inbox bằng định danh sự kiện có ràng buộc duy nhất
-        nếu đã tồn tại, giữ trạng thái xử lý hiện có
-    trả phản hồi theo hợp đồng sau khi tiếp nhận bền vững
+On receiving webhook:
+    authenticate sender via trusted config
+    parse and validate envelope
+    in intake transaction:
+        insert inbox by event ID with unique constraint
+        if already exists, keep existing processing state
+    return acknowledgement per contract after durable intake
 
-Khi worker xử lý inbox:
-    trong transaction nghiệp vụ:
-        khóa bản ghi inbox hoặc sử dụng cơ chế nhận việc tương đương
-        nếu đã PROCESSED: kết thúc, không áp dụng lại
+When worker processes inbox:
+    in business transaction:
+        lock inbox record or use equivalent work-claiming mechanism
+        if already PROCESSED: finish, do not re-apply
 
-        đọc và phối hợp khóa các bản ghi nghiệp vụ theo thứ tự thống nhất
-        kiểm tra merchant, tenant, ánh xạ giao dịch, số tiền và tiền tệ
-        đánh giá chuyển trạng thái từ trạng thái hiện tại
+        read and coordinate locks on business records in consistent order
+        check merchant, tenant, transaction mapping, amount, and currency
+        evaluate state transition from current state
 
-        nếu dữ liệu không hợp lệ hoặc có mâu thuẫn:
-            lưu kết quả từ chối hoặc yêu cầu đối soát
-            không tạo tác động nghiệp vụ chưa được cho phép
-        nếu chuyển trạng thái mới được chấp nhận:
-            ghi nhận giao dịch và trạng thái mới
-            ghi outbox cho tác động tiếp theo nếu cần
+        if data invalid or conflicting:
+            save rejection outcome or reconciliation request
+            create no unauthorized business effects
+        if new state transition accepted:
+            record transaction and new state
+            write outbox for downstream effect if needed
 
-        đánh dấu kết quả xử lý inbox trong cùng transaction
+        mark inbox processing outcome in the same transaction
 ```
 
-Mọi tác vụ cấp quyền ở dịch vụ khác diễn ra sau transaction này. Tác vụ đó phải có định danh nghiệp vụ ổn định và cơ chế chống trùng riêng; việc đánh dấu inbox `PROCESSED` chưa chứng minh quyền đã được cấp ở dịch vụ ngoài.
+Any entitlement task in another service happens after this transaction. That task must carry a stable business ID and its own deduplication; marking the inbox `PROCESSED` does not prove the entitlement was granted externally.
 
-Nếu cần gọi đối tác để xác minh thêm, tránh giữ khóa dữ liệu trong suốt thời gian chờ mạng. Có thể lấy kết quả xác minh trước, rồi vào transaction để kiểm tra lại trạng thái và phiên bản hiện tại trước khi áp dụng.
+If calling the partner for further verification, avoid holding data locks during network waits. Fetch verification first, then enter a transaction to re-check current state and version before applying.
 
-### 9.2. Hạn mức vẫn phải được bảo vệ nguyên tử
+### 9.2. Limits must still be protected atomically
 
-Với hoàn tiền, một bất biến thường là:
+For refunds, a typical invariant is:
 
 ```text
 refundedAmount + reservedRefundAmount <= capturedAmount
 ```
 
-Mỗi lệnh mới phải chiếm hạn mức trong cùng phạm vi nguyên tử với việc tạo lệnh. Khi thành công, chuyển khoản giữ chỗ sang đã hoàn. Khi thất bại dứt điểm, giải phóng khoản giữ chỗ. Khi kết quả chưa xác định, không trả hạn mức chỉ vì request đã timeout.
+Each new command must claim limit in the same atomic scope as creating the command. On success, move reservation to refunded. On definitive failure, release reservation. When outcome is unknown, do not return limit just because the request timed out.
 
-Hai lệnh khác ID vẫn có thể cùng vượt hạn mức nếu mỗi lệnh chỉ đọc số dư rồi ghi riêng. Chống trùng sự kiện hoặc chống trùng theo ID không thay thế việc bảo vệ bất biến cộng dồn.
+Two commands with different IDs can still jointly exceed the limit if each reads the balance and writes independently. Event deduplication or ID deduplication does not replace protecting cumulative invariants.
 
-## 10. Checklist về idempotency và retry xuyên hệ thống
+## 10. Cross-system idempotency and retry checklist
 
-- [ ] Đã xác định một “thao tác nghiệp vụ” là gì và khi nào người dùng thực sự yêu cầu thao tác mới.
-- [ ] Khóa idempotency có phạm vi rõ ràng theo tenant, client hoặc chủ thể, loại thao tác và tài khoản đối tác khi cần.
-- [ ] Cùng khóa được ràng buộc với cùng nội dung nghiệp vụ; nội dung khác bị từ chối.
-- [ ] Khóa gửi sang đối tác được giữ ổn định khi retry cùng một lệnh.
-- [ ] Các request đồng thời cùng khóa được phối hợp bằng ràng buộc dữ liệu, không chỉ bằng kiểm tra trước khi insert.
-- [ ] Đã xác định phản hồi khi thao tác đang chạy, đã xong, lỗi dứt điểm hoặc chưa rõ kết quả.
-- [ ] Retry chỉ áp dụng cho nhóm lỗi và thời điểm được phép theo hợp đồng.
-- [ ] Có giới hạn số lần, khoảng chờ và mức tải; retry không tạo đợt yêu cầu dồn dập khi đối tác phục hồi.
-- [ ] Thời hạn lưu khóa nội bộ và thời hạn chống trùng của đối tác được ghi rõ.
-- [ ] Không tự tạo khóa mới khi chưa biết lệnh cũ đã tạo tác động hay chưa.
-- [ ] Truy xuất kết quả theo khóa vẫn kiểm tra quyền hiện tại.
-- [ ] Ràng buộc nghiệp vụ độc lập ngăn người gọi đổi khóa để vượt quy tắc.
+- [ ] Defined what constitutes a single "business operation" and when a user actually requests a new operation.
+- [ ] Idempotency keys have clear scope by tenant, client or actor, operation type, and partner account when needed.
+- [ ] Same key binds to same business content; different content is rejected.
+- [ ] Keys sent to partners remain stable across retries of the same command.
+- [ ] Concurrent requests with the same key are coordinated by data constraints, not merely pre-insert checks.
+- [ ] Defined responses when an operation is running, finished, definitively failed, or has unknown outcome.
+- [ ] Retries apply only to error classes and timings permitted by contract.
+- [ ] Bounded attempts, backoff, and load limits exist; retries do not create thundering herds when partners recover.
+- [ ] Internal key retention and partner deduplication TTLs are explicitly documented.
+- [ ] Never auto-generate a new key when it is unknown whether the old command produced side effects.
+- [ ] Retrieving outcomes by key still checks current authorization.
+- [ ] Independent business constraints stop callers from rotating keys to bypass rules.
 
-### 10.1. Một tình huống timeout nguy hiểm
-
-```text
-Ứng dụng gửi lệnh hoàn tiền R1 với khóa K1
-Đối tác thực hiện hoàn tiền
-Phản hồi bị mất
-Ứng dụng tự tạo R2 với khóa K2
-Đối tác coi R2 là lệnh mới và hoàn thêm lần nữa
-```
-
-Cách xử lý cần giữ lệnh `R1` và định danh ổn định của nó. Hệ thống tra cứu theo tham chiếu được hỗ trợ hoặc gửi lại với cùng khóa trong phạm vi cam kết của đối tác. Nếu không có cơ chế an toàn để kết luận, chuyển sang đối soát thay vì đoán rằng chưa thực hiện.
-
-Chính sách phải tính cả trường hợp thời hạn lưu khóa của đối tác đã hết. Gửi lại cùng chuỗi khóa sau thời hạn đó có thể không còn được chống trùng. Không tuyên bố hiệu lực vô thời hạn chỉ vì cơ sở dữ liệu nội bộ còn giữ bản ghi.
-
-### 10.2. Idempotency không đồng nghĩa với “exactly once”
-
-Một mô hình phổ biến là vận chuyển có thể lặp, kết hợp chống trùng tại các điểm tạo tác động. Điều này đòi hỏi cơ chế ở từng ranh giới:
-
-| Ranh giới | Điều cần phối hợp |
-|---|---|
-| Client tới API | Khóa, dấu vân tay nội dung, quyền và thao tác đã ghi nhận |
-| CSDL tới outbox | Ý định gửi và thay đổi nghiệp vụ cùng transaction |
-| Worker tới đối tác | Command ID, khóa ổn định và khả năng tra cứu |
-| Webhook tới inbox | Định danh sự kiện, tiếp nhận bền vững và trạng thái xử lý |
-| Sự kiện tới cấp quyền | Định danh quyền lợi và điều kiện tạo duy nhất |
-
-Ví dụ, unique key theo `(tenantId, orderId, benefitType)` có thể phù hợp nếu mỗi đơn chỉ cấp một quyền lợi loại đó. Nếu đơn có nhiều dòng hoặc nhiều đơn vị được cấp riêng, phải chọn định danh phản ánh đúng đơn vị nghiệp vụ, không sao chép khóa mẫu một cách máy móc.
-
-Dấu vân tay request cần bao gồm các trường ảnh hưởng tác động sau khi chuẩn hóa hợp lệ, chẳng hạn số tiền, tiền tệ, đơn hàng và người hưởng. Nó không thay thế việc kiểm tra quyền hoặc hạn mức.
-
-## 11. Checklist về lỗi từng phần, đối soát và xử lý bù
-
-- [ ] Đã phân biệt lệnh chưa gửi, đã gửi, đã xác nhận thành công, thất bại dứt điểm và chưa rõ kết quả.
-- [ ] Mỗi tình huống lỗi có hành động tiếp theo, chủ sở hữu và thời hạn cần xem xét.
-- [ ] Có truy vấn hoặc nguồn dữ liệu đối soát độc lập với webhook nếu nghiệp vụ cần.
-- [ ] Kết quả đối soát đi qua cùng cơ chế kiểm tra trạng thái và bất biến với các đường vào khác.
-- [ ] Không dùng polling để ghi đè trực tiếp trạng thái vừa được webhook cập nhật.
-- [ ] Đã xác định cách xử lý khoản tiền, tồn kho hoặc quyền lợi bị giữ quá lâu.
-- [ ] Xử lý bù là hành động có quyền hạn, điều kiện, định danh và audit riêng.
-- [ ] Tác vụ chạy lại hoặc replay không bỏ qua kiểm tra chỉ vì do người vận hành khởi tạo.
-- [ ] Đã có quy trình cho giao dịch không ánh xạ được, thanh toán thừa và sai lệch giữa hai hệ thống.
-
-| Tình huống | Rủi ro | Hành vi cần thiết kế |
-|---|---|---|
-| Đối tác nhận lệnh nhưng phản hồi mất | Tạo lại tác động | Giữ định danh, đánh dấu chưa rõ và tra cứu |
-| Nội bộ đã commit nhưng worker chưa gửi | Ý định bị bỏ quên | Outbox và cơ chế phục hồi công việc chờ |
-| Đã nhận webhook nhưng xử lý lỗi | Mất cập nhật nghiệp vụ | Inbox bền vững, retry và theo dõi tồn đọng |
-| Đã cấp quyền nhưng ghi nhận kết quả bị mất | Cấp trùng khi chạy lại | Định danh nguồn cấp và chống trùng ở dịch vụ quyền |
-| Đã thu tiền nhưng không thể cung cấp dịch vụ | Giữ tiền sai chính sách | Đối soát và xử lý bù được chấp thuận |
-| Hoàn tiền timeout | Vừa hoàn trùng vừa giải phóng sai hạn mức | Giữ khoản chờ phù hợp đến khi có kết luận |
-
-Xử lý bù không phải rollback tức thời của một transaction phân tán. Một khoản hoàn tiền có thể thất bại, mất thời gian hoặc không thu hồi được quyền lợi đã sử dụng. Cần mô hình hóa cả tiến trình và kết quả của thao tác bù.
-
-Khi chưa rõ kết quả, hành động an toàn tùy tài sản cần bảo vệ: tạm giữ hạn mức, dừng cấp quyền mới, cho phép tra cứu hoặc chuyển xử lý thủ công. Phải lưu bằng chứng và có lộ trình giải quyết, tránh để trạng thái “chờ” tồn tại không người phụ trách.
-
-## 12. Checklist về credential, quan sát và vòng đời tích hợp
-
-- [ ] Credential được lưu và cấp cho đúng thành phần; không đưa vào mã client hoặc log.
-- [ ] Môi trường thử nghiệm và thật được tách theo cấu hình, tài khoản và dữ liệu cần thiết.
-- [ ] Việc xoay khóa có kế hoạch xử lý các request hoặc webhook còn đang trên đường truyền.
-- [ ] Có thể thu hồi credential bị lộ mà vẫn giữ dữ liệu phục vụ đối soát.
-- [ ] Log liên kết được tenant, đơn hàng, command ID, giao dịch đối tác và event ID.
-- [ ] Audit ghi rõ ai tạo, ai duyệt, phiên bản nào được thực thi và kết quả nào đã xác minh.
-- [ ] Không ghi toàn bộ token, chữ ký dùng như bí mật hoặc dữ liệu nhạy cảm không cần thiết.
-- [ ] Có chỉ số cho webhook không hợp lệ, sự kiện trùng, lệnh chưa rõ kết quả, backlog và sai lệch đối soát.
-- [ ] Có cách tạm dừng tác động mới mà vẫn tiếp nhận bằng chứng cần thiết và xử lý giao dịch đang dở.
-- [ ] Khi gỡ tích hợp, đã xét webhook muộn, command chờ, khoản giữ chỗ và nghĩa vụ dữ liệu còn lại.
-
-Ví dụ, tắt worker gửi lệnh mới không nên đồng nghĩa xóa toàn bộ inbox hoặc bỏ theo dõi các khoản thanh toán đã gửi. Một tích hợp ngừng tiếp nhận giao dịch mới vẫn có thể cần xử lý kết quả, hoàn tiền và đối soát của giao dịch cũ.
-
-Rate limit và hạn mức nghiệp vụ cần được tách rõ. Giới hạn số request mỗi phút giúp kiểm soát tải; quy tắc “mỗi đơn chỉ cấp quyền một lần” hay “tổng hoàn không vượt tiền đã thu” vẫn cần ràng buộc độc lập.
-
-## 13. Ma trận kiểm thử tình huống tấn công logic
-
-Kiểm thử tích hợp cần chứng minh kết quả nghiệp vụ, không chỉ chứng minh endpoint trả HTTP thành công. Với mỗi tình huống, kiểm tra cả dữ liệu, trạng thái, khoản giữ chỗ, số lệnh ngoài và quyền lợi thực tế được cấp.
-
-| Tình huống | Thao tác thử | Kết quả cần quan sát |
-|---|---|---|
-| Giả kết quả từ trình duyệt | Sửa tham số redirect thành đã thanh toán | Không cấp quyền từ dữ liệu trình duyệt |
-| Sai chữ ký | Gửi body bị sửa hoặc chữ ký không hợp lệ | Không tạo cập nhật nghiệp vụ |
-| Sai tenant | Dùng sự kiện hợp lệ về xác thực nhưng ánh xạ sang tenant khác | Từ chối quan hệ; không đổi đơn sai tenant |
-| Sai merchant hoặc môi trường | Dùng giao dịch của tài khoản hoặc môi trường khác | Không nhận làm thanh toán của đơn đang xét |
-| Sai số tiền hoặc tiền tệ | Gửi kết quả không khớp chính sách thanh toán | Không đi theo luồng đã thu đủ tiền; lưu ngoại lệ phù hợp |
-| Giữ tiền chưa thu | Gửi trạng thái chỉ thể hiện authorization | Chưa cấp quyền theo giả định của ví dụ |
-| Bỏ phê duyệt | Gọi thẳng lệnh hoàn tiền từ yêu cầu chưa được duyệt | Không gửi lệnh ra ngoài |
-| Sửa sau phê duyệt | Đổi số tiền hoặc giao dịch gốc trước khi worker chạy | Không thực thi nội dung chưa được duyệt |
-| Trùng event ID | Gửi cùng sự kiện nhiều lần và đồng thời | Không áp dụng tác động thêm lần nữa |
-| Khác event ID, cùng kết quả | Gửi hai sự kiện cùng xác nhận một giao dịch | Chỉ một căn cứ cấp cùng quyền lợi |
-| Sai thứ tự | Cho trạng thái đang xử lý đến sau đã thu | Không làm lùi trạng thái trái quy tắc |
-| Webhook và polling cùng cập nhật | Chạy hai đường xử lý trên cùng giao dịch | Một chuyển trạng thái và một ý định cấp quyền |
-| Thu tiền sau hủy | Nhận thành công khi đơn đã bị hủy | Ghi nhận tiền thực tế; theo luồng thanh toán muộn |
-| Hai lần thử cùng thành công | Xác nhận hai giao dịch cho một đơn | Không cấp trùng; khoản thu thừa được theo dõi |
-| Cùng khóa, khác nội dung | Retry nhưng đổi số tiền hoặc người hưởng | Từ chối xung đột; không tạo lệnh khác dưới khóa cũ |
-| Đổi khóa để lặp nghiệp vụ | Gửi nhiều khóa cho cùng yêu cầu chỉ được thực thi một lần | Ràng buộc nghiệp vụ vẫn giữ |
-| Timeout sau tác động | Làm mất phản hồi sau khi đối tác đã xử lý | Không tự sinh lệnh mới; tra cứu bằng định danh cũ |
-| Lỗi sau tiếp nhận | Dừng worker sau khi inbox đã được lưu | Sự kiện được khôi phục xử lý, không bị coi nhầm đã xong |
-| Lỗi quanh commit | Dừng trước hoặc sau commit thay đổi và outbox | Không có trạng thái đã đổi nhưng mất ý định cần gửi |
-| Hết thời hạn khóa | Mô phỏng retry khi đối tác không còn chống trùng | Áp dụng chính sách tra cứu hoặc xử lý ngoại lệ |
-| Tranh hạn mức hoàn | Hai lệnh hợp lệ riêng lẻ nhưng tổng vượt tiền đã thu | Tổng giữ chỗ và đã hoàn không vượt giới hạn |
-| Chạy lại tác vụ vận hành | Replay inbox, outbox hoặc batch cũ | Không bỏ qua quyền và không tạo tác động trùng |
-
-Để kiểm tra quyền theo đối tượng và kiểm tra số tiền, cần đi qua lớp xác thực thành công trong môi trường kiểm thử rồi đưa vào dữ liệu sai quan hệ hoặc sai nghiệp vụ. Nếu mọi request đều bị chặn do sai chữ ký, bài kiểm thử mới chứng minh lớp chữ ký, chưa chứng minh các lớp phía sau.
-
-### 13.1. Kịch bản cạnh tranh tối thiểu
-
-Với đơn hàng chưa được cấp quyền:
-
-1. Chuẩn bị một giao dịch đã thu tiền, khớp đầy đủ với đơn hàng.
-2. Tạo hai sự kiện khác ID cùng phản ánh kết quả đó.
-3. Gửi đồng thời qua hai tác vụ hoặc kết nối độc lập; có thể chạy thêm polling.
-4. Đợi các worker xử lý và consumer cấp quyền hoàn tất.
-5. Xác nhận chỉ có một lần chuyển trạng thái có hiệu lực và một quyền lợi theo đơn vị nghiệp vụ.
-6. Xác nhận các lần nhận còn lại được ghi nhận đúng, không tạo outbox hoặc lệnh cấp quyền thừa.
-
-Kiểm thử này cần kết hợp với ràng buộc duy nhất và cơ chế transaction đã thiết kế. Một lần chạy không gặp lỗi không chứng minh mọi cách xen kẽ đều an toàn.
-
-### 13.2. Những thuộc tính nên kiểm tra sau mỗi chuỗi sự kiện
+### 10.1. A dangerous timeout scenario
 
 ```text
-Không có cấp quyền từ thanh toán chưa được xác minh.
-Mỗi giao dịch ngoài được gắn vào đúng phạm vi tích hợp và đơn hàng.
-Mỗi chuyển trạng thái được phép bởi state machine.
-Không có tác động trùng ngoài cam kết xử lý lặp.
-Tổng đã hoàn + đang giữ chỗ không vượt tiền đã thu.
-Kết quả chưa rõ vẫn có định danh, bằng chứng và đường đối soát.
-Sự kiện sai hoặc mâu thuẫn không làm mất lịch sử cần điều tra.
+Application sends refund command R1 with key K1
+Partner executes refund
+Response is lost
+Application generates R2 with key K2
+Partner treats R2 as a new command and refunds again
 ```
 
-Có thể sinh các chuỗi gồm gửi trùng, đảo thứ tự, retry, hủy và nhận kết quả muộn để kiểm tra các thuộc tính này. Ưu tiên những chuỗi có thể tạo tiền, quyền lợi hoặc thay đổi tài nguyên thuộc tenant khác.
+Handling must retain command `R1` and its stable identifier. The system looks it up via supported reference or resends with the same key within the partner's commitment window. If no safe mechanism exists to conclude, route to reconciliation rather than guessing it was not executed.
 
-## 14. Mẫu bằng chứng cho một mục checklist
+Policy must account for partner key expiration. Resending the same key string after that window may no longer be deduplicated. Never claim indefinite protection merely because the internal database retains the row.
 
-| Trường | Ví dụ |
+### 10.2. Idempotency does not mean "exactly once"
+
+A common model is at-least-once delivery combined with deduplication at side-effecting points. This requires coordination at every boundary:
+
+| Boundary | What to coordinate |
 |---|---|
-| Mã kiểm soát | `INT-PAYMENT-01` |
-| Quy tắc | Một đơn chỉ cấp một quyền lợi theo loại và đơn vị đã xác định |
-| Giả định hợp đồng | Đã xác định trạng thái thực sự nghĩa là thu tiền thành công |
-| Nguồn dữ liệu | Ánh xạ payment attempt nội bộ và kết quả đối tác đã xác minh |
-| Điểm cưỡng chế | Transaction áp dụng kết quả; unique key tại dịch vụ cấp quyền |
-| Các đường vào | Webhook, polling và đối soát thủ công |
-| Bằng chứng | Hai sự kiện khác ID và polling chạy đồng thời; kiểm tra số quyền được cấp |
-| Quan sát vận hành | Số xung đột chống trùng, backlog cấp quyền và giao dịch chưa rõ |
-| Chủ sở hữu | Nhóm nghiệp vụ thanh toán cùng nhóm quản lý quyền |
-| Giới hạn còn lại | Phạm vi chống trùng và những điều kiện cần xử lý ngoại lệ |
+| Client to API | Key, content fingerprint, permissions, and recorded operation |
+| DB to outbox | Send intent and business change in the same transaction |
+| Worker to partner | Command ID, stable key, and lookup capability |
+| Webhook to inbox | Event ID, durable intake, and processing state |
+| Event to entitlement | Entitlement ID and unique creation conditions |
 
-Mỗi mục chưa hoàn tất cần ghi rõ hệ quả, người phụ trách và cách xử lý. Mục `N/A` cần giải thích vì sao không có tác động tương ứng; ví dụ tích hợp chỉ đọc danh mục có thể không cần cơ chế hoàn tiền, nhưng vẫn phải kiểm tra nguồn giá nếu dữ liệu đó được dùng để bán hàng.
+For example, a unique key on `(tenantId, orderId, benefitType)` may fit if each order grants one entitlement of that type. If an order has multiple line items or independently provisioned units, choose an identifier reflecting the exact business unit rather than copying a sample key mechanically.
 
-## 15. Điều kiện hoàn tất checklist của tích hợp mới
+Request fingerprints should cover normalized effect-bearing fields after valid parsing, such as amount, currency, order, and beneficiary. Fingerprints do not replace permission or limit checks.
 
-- [ ] Hợp đồng trạng thái, định danh, đơn vị dữ liệu và nguồn có thẩm quyền đã rõ.
-- [ ] Người khởi tạo và dịch vụ thực thi có đúng quyền trên đúng đối tượng, tenant và tài khoản đối tác.
-- [ ] Giá trị nhạy cảm không được quyết định trực tiếp từ client hoặc metadata ngoài.
-- [ ] Chuyển trạng thái và quy tắc phê duyệt được cưỡng chế cho mọi đường vào.
-- [ ] Các cập nhật liên quan hạn mức và quyền lợi được bảo vệ trước thao tác đồng thời.
-- [ ] Retry, idempotency và chống replay có phạm vi cùng thời hạn được ghi rõ.
-- [ ] Có đường xử lý sự kiện trùng, sai thứ tự, mất phản hồi và kết quả chưa xác định.
-- [ ] Inbox, outbox và consumer có cơ chế phục hồi không tạo tác động thừa.
-- [ ] Có bằng chứng kiểm thử cả lỗi xác thực lẫn lỗi nghiệp vụ sau xác thực.
-- [ ] Có quan sát, đối soát, tạm dừng, xử lý bù và chủ sở hữu cho sai lệch.
-- [ ] Đã xem xét tác động khi đổi khóa, đổi API hoặc ngừng tích hợp.
-- [ ] Các giới hạn còn lại được ghi nhận cùng quyết định xử lý của người có trách nhiệm.
+## 11. Partial failures, reconciliation, and compensation checklist
 
-Một tích hợp bảo vệ được logic nghiệp vụ khi mọi dữ liệu và lệnh đi qua ranh giới hệ thống đều được gắn đúng danh tính, đúng tài nguyên, đúng trạng thái và đúng tác động được phép; việc gửi lại hoặc thất bại từng phần không tạo thêm quyền lợi ngoài quy tắc.
+- [ ] Distinguished unsent, sent, confirmed success, definitive failure, and unknown-outcome commands.
+- [ ] Every failure case has a next action, owner, and review deadline.
+- [ ] Queries or reconciliation data sources independent of webhooks exist if required by business.
+- [ ] Reconciliation results flow through the same state and invariant checks as other entry points.
+- [ ] Polling never directly overwrites a state just updated by a webhook.
+- [ ] Defined how long-held funds, inventory, or entitlements are handled.
+- [ ] Compensation is an action with its own permissions, conditions, ID, and audit.
+- [ ] Reruns or replays do not bypass checks merely because an operator initiated them.
+- [ ] Processes exist for unmapped transactions, overpayments, and cross-system discrepancies.
+
+| Scenario | Risk | Behavior to design |
+|---|---|---|
+| Partner received command but response lost | Recreating the effect | Keep identifier, mark unknown, and query |
+| Internal commit done but worker not yet sent | Forgotten intent | Outbox and pending-work recovery mechanism |
+| Webhook received but processing errored | Lost business update | Durable inbox, retries, and backlog monitoring |
+| Entitlement granted but result save lost | Duplicate grant on rerun | Source ID and deduplication at entitlement service |
+| Funds captured but service cannot be provided | Holding funds against policy | Reconciliation and approved compensation |
+| Refund timed out | Both double-refunding and prematurely releasing limit | Keep appropriate reservation until conclusive outcome |
+
+Compensation is not an instant rollback of a distributed transaction. A refund can fail, take time, or fail to claw back already-consumed entitlements. Model both the progress and outcome of compensation actions.
+
+When outcome is unknown, the safe action depends on the asset protected: hold limits, pause new entitlement grants, allow lookups, or escalate to manual handling. Store evidence and define resolution paths so "pending" states never sit unowned.
+
+## 12. Credentials, observability, and integration lifecycle checklist
+
+- [ ] Credentials are stored and provisioned only to right components; never placed in client code or logs.
+- [ ] Test and live environments are separated by config, accounts, and data as required.
+- [ ] Key rotation plans handle in-flight requests and webhooks.
+- [ ] Compromised credentials can be revoked while retaining data for reconciliation.
+- [ ] Logs link tenant, order, command ID, partner transaction, and event ID.
+- [ ] Audits clearly record who created, who approved, which version executed, and which outcome was verified.
+- [ ] Never log full tokens, secret signing keys, or unnecessary sensitive data.
+- [ ] Metrics exist for invalid webhooks, duplicate events, unknown-outcome commands, backlogs, and reconciliation mismatches.
+- [ ] Ability to pause new side effects while still receiving necessary evidence and resolving in-flight transactions.
+- [ ] When retiring an integration, accounted for late webhooks, pending commands, reservations, and remaining data obligations.
+
+For example, disabling the worker sending new commands should not mean deleting the inbox or abandoning tracking of already-sent payments. An integration no longer accepting new transactions may still need to process outcomes, refunds, and reconciliation for old ones.
+
+Rate limits and business limits must be kept separate. Requests-per-minute caps control load; rules like "one entitlement per order" or "total refunds cannot exceed captured funds" still need independent constraints.
+
+## 13. Logic attack test scenario matrix
+
+Integration tests must prove business outcomes, not just that endpoints return HTTP success. For each scenario, inspect data, state, reservations, outbound call counts, and actual granted entitlements.
+
+| Scenario | Test action | Observed outcome required |
+|---|---|---|
+| Spoofed browser result | Alter redirect params to paid | No entitlement granted from browser data |
+| Bad signature | Send tampered body or invalid signature | No business updates created |
+| Wrong tenant | Use cryptographically valid event mapped to another tenant | Relationship rejected; wrong tenant's order unchanged |
+| Wrong merchant or environment | Use transaction from another account or environment | Not accepted as payment for target order |
+| Wrong amount or currency | Send result mismatching payment policy | Does not follow paid-in-full path; saved as exception |
+| Held not captured | Send status representing authorization only | No entitlement granted under example assumption |
+| Skip approval | Call refund execute directly on unapproved request | No outbound command sent |
+| Edit post-approval | Change amount or source transaction before worker runs | Unapproved content not executed |
+| Duplicate event ID | Send same event multiple times concurrently | Effect not applied again |
+| Different event IDs, same outcome | Send two events confirming the same transaction | Only one basis grants the entitlement |
+| Out-of-order | Deliver processing state after captured | State does not roll back illegally |
+| Webhook and polling race | Run both update paths on same transaction | One state transition and one entitlement intent |
+| Capture post-cancel | Receive success after order was canceled | Record actual funds; follow late-payment flow |
+| Two attempts both capture | Confirm two transactions for one order | No duplicate grant; surplus tracked |
+| Same key, different content | Retry while changing amount or beneficiary | Conflict rejected; no different command under old key |
+| Key rotation for business replay | Send multiple keys for an execute-once request | Business constraints still hold |
+| Post-effect timeout | Drop response after partner processed | Do not auto-generate new command; query using old ID |
+| Post-intake failure | Stop worker after inbox saved | Event recovery resumes; not mistakenly marked done |
+| Failure around commit | Stop before or after committing changes and outbox | No state change with lost send intent |
+| Expired key | Simulate retry when partner no longer deduplicates | Lookup or exception policy applied |
+| Refund limit race | Two individually valid commands exceed captured total | Reserved plus refunded stays within limit |
+| Operational rerun | Replay inbox, outbox, or old batches | Never skips authorization or creates duplicate effects |
+
+To test object-level authorization and amount checks, pass authentication successfully in a test environment first and then supply mismatched relationships or invalid business values. If every request is rejected at signature verification, the test only proves the signature layer, not the downstream layers.
+
+### 13.1. Minimum concurrency scenario
+
+For an order not yet granted entitlement:
+
+1. Prepare a captured transaction matching the order completely.
+2. Create two events with different IDs reflecting that same outcome.
+3. Send them concurrently via two tasks or independent connections; optionally run polling alongside.
+4. Wait for workers and entitlement consumers to finish.
+5. Verify only one effective state transition and one entitlement per business unit.
+6. Verify remaining deliveries are recorded properly without creating extra outbox entries or grant commands.
+
+This test must be paired with unique constraints and designed transaction mechanics. One error-free run does not prove all interleavings are safe.
+
+### 13.2. Properties to verify after every event sequence
+
+```text
+No entitlement granted from unverified payment.
+Each external transaction binds to exact integration scope and order.
+Every state transition is permitted by the state machine.
+No duplicate effects beyond replay contract.
+Total refunded + reserved does not exceed captured amount.
+Unknown outcomes retain identifiers, evidence, and reconciliation path.
+Invalid or conflicting events do not destroy history needed for investigation.
+```
+
+Generate sequences combining duplicates, reorderings, retries, cancellations, and late outcomes to verify these properties. Prioritize sequences capable of creating money, entitlements, or altering cross-tenant resources.
+
+## 14. Evidence template for a checklist item
+
+| Field | Example |
+|---|---|
+| Control ID | `INT-PAYMENT-01` |
+| Rule | An order grants one entitlement per defined type and unit |
+| Contract assumption | Identified which status truly means capture succeeded |
+| Data source | Internal payment attempt mapping and verified partner outcome |
+| Enforcement point | Outcome application transaction; unique key in entitlement service |
+| Entry points | Webhooks, polling, and manual reconciliation |
+| Evidence | Two distinct event IDs and polling run concurrently; verified grant count |
+| Operational signals | Deduplication conflicts, entitlement backlog, and unknown transactions |
+| Owner | Payment business team with entitlement management team |
+| Remaining limitations | Deduplication scope and conditions needing exception handling |
+
+Every incomplete item must state impact, owner, and resolution plan. `N/A` items must explain why there is no corresponding effect; for instance, a read-only catalog sync may not need a refund mechanism, yet must still verify price sources if that data is used to sell items.
+
+## 15. Completion criteria for a new integration checklist
+
+- [ ] State contracts, identifiers, data units, and authoritative sources are clear.
+- [ ] Initiators and execution services have proper permissions on exact objects, tenants, and partner accounts.
+- [ ] Sensitive values are not determined directly from client or external metadata.
+- [ ] State transitions and approval rules are enforced across every entry point.
+- [ ] Updates involving limits and entitlements are protected against concurrent operations.
+- [ ] Retries, idempotency, and replay protection have documented scope and retention windows.
+- [ ] Handling exists for duplicate events, out-of-order events, lost responses, and unknown outcomes.
+- [ ] Inbox, outbox, and consumers have recovery paths creating no extra effects.
+- [ ] Test evidence covers both authentication failures and post-authentication business failures.
+- [ ] Observability, reconciliation, pausing, compensation, and discrepancy ownership exist.
+- [ ] Considered impact of key rotation, API upgrades, or retiring the integration.
+- [ ] Remaining limitations are recorded alongside accountable sign-off decisions.
+
+An integration protects business logic when every piece of data and command crossing system boundaries is bound to the right identity, resource, state, and permitted effect, and retries or partial failures never manufacture unauthorized entitlements.

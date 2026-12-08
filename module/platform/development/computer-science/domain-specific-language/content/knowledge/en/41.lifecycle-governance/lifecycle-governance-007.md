@@ -1,124 +1,124 @@
-# Chỉ số sử dụng
+# Usage Metrics
 
-## 1. Chỉ số sử dụng trong quản trị vòng đời DSL
+## 1. Usage metrics in DSL lifecycle governance
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) thường được phát triển và vận hành qua nhiều giai đoạn: thiết kế, thử nghiệm, phát hành, áp dụng, mở rộng, bảo trì và đôi khi ngừng hỗ trợ. Trong suốt vòng đời đó, nhóm phát triển cần biết ngôn ngữ đang được sử dụng như thế nào, tính năng nào có giá trị, phiên bản nào còn hoạt động, lỗi xuất hiện ở đâu và người dùng gặp trở ngại gì.
+A Domain-Specific Language (DSL) is typically developed and operated across multiple phases: design, experimentation, release, adoption, extension, maintenance, and sometimes retirement. Throughout that lifecycle, the team needs to know how the language is being used, which features deliver value, which versions remain active, where errors occur, and what friction users experience.
 
-**Chỉ số sử dụng (usage metrics)** là các đại lượng được thu thập và tổng hợp để mô tả mức độ áp dụng, cách sử dụng và kết quả sử dụng DSL theo thời gian. Chúng có thể phản ánh số workspace, project, file, compile job, workflow execution, feature adoption, syntax deprecated, error rate hoặc mức độ hoàn tất một quy trình.
+**Usage metrics** are quantities collected and aggregated to describe adoption levels, usage patterns, and DSL outcomes over time. They can reflect counts of workspaces, projects, files, compile jobs, workflow executions, feature adoption, deprecated syntax usage, error rates, or completion rates for a process.
 
-Ví dụ, một nhóm phát triển DSL có thể muốn trả lời:
+For example, a DSL team might want to answer:
 
-- Có bao nhiêu project đang dùng DSL trong tháng này?
-- Bao nhiêu project đã nâng lên language version mới?
-- Những feature nào được sử dụng thường xuyên?
-- Có bao nhiêu source còn dùng syntax deprecated?
-- Parser error hoặc type error tăng sau release nào?
-- Runtime execution có ổn định và đáp ứng latency mục tiêu không?
-- Người dùng thường dừng ở bước nào trong quá trình tạo hoặc triển khai DSL?
-- Một tính năng mới có được áp dụng sau khi phát hành không?
+- How many projects are using the DSL this month?
+- How many projects have upgraded to the new language version?
+- Which features are used frequently?
+- How many sources still use deprecated syntax?
+- After which release did parser errors or type errors spike?
+- Is runtime execution stable and meeting target latency?
+- At which step do users typically drop off while authoring or deploying DSL code?
+- Was a newly released feature actually adopted?
 
-Chỉ số giúp đưa ra quyết định dựa trên bằng chứng. Tuy nhiên, số liệu chỉ có ý nghĩa khi định nghĩa rõ đối tượng đo, đơn vị, thời gian, nguồn dữ liệu và giới hạn diễn giải.
+Metrics enable evidence-based decisions. However, numbers are only meaningful when the measured subject, unit, timeframe, data source, and interpretation limits are clearly defined.
 
-## 2. Mục tiêu của việc đo lường
+## 2. Measurement objectives
 
-Không nên thu thập mọi event chỉ vì có thể đo. Mỗi metric cần gắn với một câu hỏi quản trị hoặc quyết định cụ thể.
+Do not collect every event merely because it is measurable. Every metric must tie to a concrete governance question or decision.
 
-### 2.1. Đo adoption
+### 2.1. Measuring adoption
 
-Xác định DSL đã được áp dụng tới đâu trong các team, project, tenant hoặc môi trường.
+Determine how widely the DSL has been adopted across teams, projects, tenants, or environments.
 
-### 2.2. Đo feature usage
+### 2.2. Measuring feature usage
 
-Tìm feature được sử dụng nhiều, ít hoặc chưa được khám phá để ưu tiên cải tiến documentation, UX và roadmap.
+Identify heavily used, rarely used, or undiscovered features to prioritize documentation, UX, and roadmap improvements.
 
-### 2.3. Đo version adoption
+### 2.3. Measuring version adoption
 
-Biết project đang dùng language version, compiler version hoặc runtime version nào để lập kế hoạch deprecation và migration.
+Know which language versions, compiler versions, or runtime versions projects are running in order to plan deprecations and migrations.
 
-### 2.4. Đo quality
+### 2.4. Measuring quality
 
-Theo dõi compile failure, diagnostic, runtime error, migration failure và các vấn đề làm người dùng không hoàn thành công việc.
+Track compile failures, diagnostics, runtime errors, migration failures, and obstacles preventing users from completing work.
 
-### 2.5. Đo reliability và performance
+### 2.5. Measuring reliability and performance
 
-Đánh giá compiler service, language server và runtime về latency, throughput, availability, resource usage và error rate.
+Evaluate the compiler service, language server, and runtime for latency, throughput, availability, resource utilization, and error rates.
 
-### 2.6. Đo lifecycle health
+### 2.6. Measuring lifecycle health
 
-Phát hiện feature cũ không còn được dùng, dependency sắp hết hỗ trợ hoặc syntax deprecated vẫn còn phổ biến.
+Detect legacy features no longer used, dependencies approaching end-of-support, or deprecated syntax that remains widespread.
 
-### 2.7. Hỗ trợ quyết định đầu tư
+### 2.7. Supporting investment decisions
 
-Kết hợp usage với chi phí bảo trì để quyết định giữ, cải tiến, thay thế hoặc loại bỏ một feature.
+Combine usage data with maintenance costs to decide whether to retain, improve, replace, or remove a feature.
 
-### 2.8. Đo lường không phải giám sát cá nhân
+### 2.8. Measurement is not individual surveillance
 
-Mục tiêu thường là hiểu adoption và sức khỏe của sản phẩm. Không nên biến usage metrics thành công cụ theo dõi năng suất cá nhân hoặc xếp hạng người dùng.
+The goal is understanding product adoption and health. Never turn usage metrics into tools for tracking individual developer productivity or ranking users.
 
-## 3. Phân biệt metric, event, log và trace
+## 3. Distinguishing metrics, events, logs, and traces
 
-Các loại dữ liệu quan sát có vai trò khác nhau.
+Different types of observability data serve different roles.
 
-### 3.1. Event
+### 3.1. Events
 
-Event ghi nhận một việc xảy ra tại một thời điểm, ví dụ project_created, compile_completed, feature_used hoặc migration_started. Event thường có timestamp và một số thuộc tính.
+An event records an occurrence at a specific point in time, such as `project_created`, `compile_completed`, `feature_used`, or `migration_started`. Events typically carry a timestamp and several attributes.
 
-### 3.2. Metric
+### 3.2. Metrics
 
-Metric là số liệu được tổng hợp theo thời gian hoặc chiều phân loại, ví dụ số compile mỗi giờ, tỷ lệ compile thành công hoặc p95 latency.
+A metric is a numeric value aggregated over time or across dimensions, such as compiles per hour, compile success rate, or p95 latency.
 
-### 3.3. Log
+### 3.3. Logs
 
-Log ghi chi tiết một sự kiện hoặc lỗi để điều tra. Log có thể chứa message và context, nhưng cần tránh dữ liệu nhạy cảm.
+Logs capture detailed records of events or errors for investigation. Logs may contain messages and context, though sensitive data must be avoided.
 
-### 3.4. Trace
+### 3.4. Traces
 
-Trace nối nhiều operation thành một luồng, ví dụ request từ editor đi qua language server, compiler service và artifact store.
+Traces connect multiple operations across a single flow—for example, a request moving from editor through the language server, compiler service, and artifact store.
 
-### 3.5. Relationship
+### 3.5. Relationships
 
-Event có thể là nguồn để tính metric; log và trace giúp giải thích nguyên nhân khi metric thay đổi. Không nên dùng metric có cardinality cao để thay thế log hoặc trace.
+Events can serve as the source for computing metrics; logs and traces help explain root causes when metrics shift. Never use high-cardinality metrics as a substitute for logs or traces.
 
-## 4. Các nhóm usage metrics
+## 4. Categories of usage metrics
 
-Một hệ thống quản trị DSL có thể chia chỉ số thành các nhóm.
+A DSL governance system can organize metrics into clear groups.
 
-| Nhóm | Câu hỏi chính | Ví dụ |
+| Group | Core Question | Examples |
 |---|---|---|
-| Adoption | Ai đang sử dụng? | Active projects, active workspaces |
-| Activity | Sử dụng thường xuyên đến đâu? | Compile count, execution count |
-| Feature | Dùng khả năng nào? | Feature adoption, syntax frequency |
-| Version | Đang dùng phiên bản nào? | Version distribution |
-| Quality | Có gặp trở ngại không? | Compile success rate, diagnostics |
-| Performance | Hệ thống nhanh và ổn định không? | Latency, throughput, memory |
-| Lifecycle | Feature nào cần bảo trì hoặc loại bỏ? | Deprecated usage, migration progress |
-| Outcome | Công việc có hoàn thành không? | Workflow completion, task success |
+| Adoption | Who is using it? | Active projects, active workspaces |
+| Activity | How frequently is it used? | Compile count, execution count |
+| Feature | Which capabilities are used? | Feature adoption, syntax frequency |
+| Version | Which versions are in use? | Version distribution |
+| Quality | Are users hitting friction? | Compile success rate, diagnostics |
+| Performance | Is the system fast and stable? | Latency, throughput, memory |
+| Lifecycle | What needs maintenance or removal? | Deprecated usage, migration progress |
+| Outcome | Are tasks succeeding? | Workflow completion, task success |
 
-Các nhóm có thể liên hệ với nhau. Ví dụ adoption tăng nhưng compile success giảm có thể cho thấy onboarding hoặc documentation chưa theo kịp lượng người dùng mới.
+Groups can correlate with one another. For example, rising adoption alongside falling compile success may indicate onboarding or documentation is lagging behind new user growth.
 
 ## 5. Adoption metrics
 
-Adoption đo mức độ DSL được đưa vào sử dụng trong tổ chức hoặc sản phẩm.
+Adoption measures how extensively the DSL is put into use across an organization or product.
 
 ### 5.1. Registered projects
 
-Số project đã đăng ký DSL. Đây là chỉ số quy mô tiềm năng, nhưng project được tạo chưa chắc đang hoạt động.
+The number of projects registered with the DSL. This indicates potential scale, though a created project is not necessarily active.
 
 ### 5.2. Active projects
 
-Số project có hoạt động được định nghĩa trong một khoảng thời gian, chẳng hạn ít nhất một compile thành công hoặc một workflow execution.
+The number of projects exhibiting defined activity within a time window, such as at least one successful compile or workflow execution.
 
 ### 5.3. Active workspaces
 
-Số workspace có người mở hoặc chỉnh sửa DSL. Cần định nghĩa rõ activity để không tính một workspace chỉ mở nền là active.
+The number of workspaces where users open or edit DSL files. Define activity precisely so workspaces simply left open in the background are not counted as active.
 
 ### 5.4. Active users
 
-Có thể đo người dùng hoạt động theo ngày, tuần hoặc tháng nếu việc đo phù hợp chính sách privacy. Nên ưu tiên aggregate theo team hoặc tenant khi không cần định danh cá nhân.
+Daily, weekly, or monthly active users can be measured if compliant with privacy policy. Prefer aggregating by team or tenant when individual identification is unnecessary.
 
 ### 5.5. Adoption rate
 
-Tỷ lệ project sử dụng DSL trong tập project đủ điều kiện:
+The proportion of eligible projects using the DSL:
 
 \[
 Adoption\ Rate =
@@ -126,123 +126,123 @@ Adoption\ Rate =
 \times 100\%
 \]
 
-Mẫu số cần được định nghĩa. Nếu chỉ tính project đã được cấp quyền dùng DSL, metric khác với tỷ lệ trên toàn tổ chức.
+The denominator must be defined. Counting only projects granted DSL access yields a very different ratio than measuring across the entire organization.
 
 ### 5.6. New adoption
 
-Số project bắt đầu dùng DSL lần đầu trong một kỳ. Cần phân biệt project mới tạo và project cũ bắt đầu áp dụng.
+The number of projects beginning to use the DSL for the first time during a period. Distinguish newly created projects from existing projects adopting the DSL.
 
 ### 5.7. Retention
 
-Retention đo tỷ lệ project tiếp tục sử dụng sau một khoảng thời gian kể từ lần đầu áp dụng. Có thể dùng cohort theo tháng bắt đầu.
+Retention measures the percentage of projects continuing usage after a given interval following initial adoption. Cohorts grouped by starting month work well here.
 
 ### 5.8. Churn
 
-Churn đo project ngừng hoạt động hoặc rời khỏi DSL. Cần phân biệt ngừng tạm thời, archive, migration sang giải pháp khác và project đã hoàn tất vòng đời.
+Churn measures projects becoming inactive or leaving the DSL. Distinguish temporary pauses, intentional archiving, migration to alternatives, and completed project lifecycles.
 
 ## 6. Activity metrics
 
-Activity metrics mô tả cường độ sử dụng theo thời gian.
+Activity metrics describe usage intensity over time.
 
 ### 6.1. Compile count
 
->Số lần compiler được gọi. Nên tách interactive compile, CI compile, batch compile và compile do automation.
+>Number of times the compiler is invoked. Separate interactive compiles, CI compiles, batch compiles, and automated compiles.
 
 ### 6.2. Execution count
 
->Số lần DSL runtime thực thi workflow, rule set hoặc configuration.
+>Number of times the DSL runtime executes workflows, rule sets, or configurations.
 
 ### 6.3. Source changes
 
->Số lần lưu hoặc thay đổi source có thể cho biết mức độ chỉnh sửa, nhưng không phải thước đo trực tiếp của năng suất.
+>Number of saves or edits can indicate editing volume, though it is not a direct measure of productivity.
 
 ### 6.4. Build frequency
 
->Tần suất build project dùng DSL. Có thể phản ánh hoạt động phát triển hoặc CI.
+>How often projects using the DSL are built. This reflects development or CI cadence.
 
 ### 6.5. Session duration
 
->Thời gian một phiên editor hoặc language server hoạt động. Cần tránh suy diễn rằng phiên dài luôn có nghĩa người dùng thành công.
+>Active duration of an editor or language server session. Avoid assuming longer sessions always equate to user success.
 
 ### 6.6. Successful workflow count
 
->Số workflow hoàn tất theo trạng thái nghiệp vụ được định nghĩa, không chỉ số lần runtime được gọi.
+>Number of workflows reaching defined business completion states, not merely runtime invocation counts.
 
 ### 6.7. Activity distribution
 
->Phân tích theo giờ, ngày, team, environment hoặc operation có thể giúp lập capacity plan. Không thu dimension chi tiết hơn nhu cầu.
+>Breakdowns by hour, day, team, environment, or operation aid capacity planning. Never collect dimensions more granular than needed.
 
 ## 7. Feature usage metrics
 
-Feature usage cho biết người dùng sử dụng khả năng cụ thể nào của DSL.
+Feature usage reveals which specific DSL capabilities users rely on.
 
 ### 7.1. Feature adoption
 
->Tỷ lệ project đang sử dụng một feature trong nhóm project có thể sử dụng feature đó.
+>Percentage of projects using a given feature out of projects eligible to use it.
 
 ### 7.2. Feature invocation
 
->Số lần một operation hoặc construct được thực thi. Cần phân biệt source declaration với runtime invocation.
+>Number of times an operation or construct is executed. Distinguish source declarations from runtime invocations.
 
 ### 7.3. Syntax frequency
 
->Có thể đo số lần xuất hiện của một syntax construct trong source, chẳng hạn retry block, pattern match hoặc typed duration. Thường nên aggregate theo project và version thay vì lưu raw source.
+>Counts occurrences of a syntax construct in source code, such as `retry` blocks, pattern matching, or typed durations. Aggregate by project and version rather than storing raw source.
 
 ### 7.4. Feature depth
 
->Một feature có thể được dùng ở mức cơ bản hoặc nâng cao. Có thể đo các capability cụ thể, nhưng định nghĩa phải rõ và không tạo quá nhiều metric.
+>A feature may be used at basic or advanced levels. Specific capabilities can be tracked, provided definitions are clear and do not cause metric explosion.
 
 ### 7.5. Feature discovery
 
->Đo số người mở documentation, completion hoặc sample liên quan có thể giúp hiểu khả năng được khám phá. Lượt xem tài liệu không chứng minh feature đã được áp dụng.
+>Measuring views of documentation, autocomplete suggestions, or related samples helps gauge discoverability. Documentation views do not prove the feature was adopted.
 
 ### 7.6. Feature outcome
 
->Đo kết quả sau khi sử dụng feature, ví dụ tỷ lệ workflow thành công khi dùng retry policy. Cần tránh kết luận nhân quả nếu nhóm dùng feature có workload khác nhóm không dùng.
+>Measures results after using a feature, such as workflow success rate when using a retry policy. Avoid claiming causality when groups using the feature have different workloads than non-users.
 
-### 7.7. Low-usage feature
+### 7.7. Low-usage features
 
->Feature ít dùng có thể không cần thiết, khó tìm, khó hiểu, chỉ dành cho use case hiếm hoặc mới phát hành. Cần kết hợp dữ liệu và phản hồi trước khi loại bỏ.
+>Infrequently used features might be unnecessary, hard to find, confusing, meant for rare cases, or newly released. Combine quantitative data with qualitative feedback before removing anything.
 
-## 8. Version adoption và migration metrics
+## 8. Version adoption and migration metrics
 
-Trong quản trị vòng đời, biết source đang dùng version nào là điều kiện để nâng cấp an toàn.
+In lifecycle governance, knowing which versions source files target is essential for safe upgrades.
 
 ### 8.1. Version distribution
 
->Tỷ lệ project theo language version, compiler version và runtime version. Không nên gộp ba loại version thành một metric.
+>Share of projects across language versions, compiler versions, and runtime versions. Never collapse these three version dimensions into a single metric.
 
 ### 8.2. Upgrade rate
 
->Tỷ lệ project chuyển từ version cũ sang version mới trong một khoảng thời gian.
+>Percentage of projects migrating from an older version to a newer version over a given period.
 
 ### 8.3. Time to upgrade
 
->Thời gian từ khi version mới được phát hành đến khi project nâng cấp.
+>Elapsed time from a new version's release until projects complete upgrading.
 
 ### 8.4. Deprecated syntax usage
 
->Số project hoặc source unit còn dùng construct đã deprecated. Nên đo theo construct ID và language version.
+>Number of projects or source units still using deprecated constructs. Track by construct ID and language version.
 
 ### 8.5. Migration completion
 
->Tỷ lệ project đã hoàn thành migration trên tổng số project cần migration.
+>Percentage of completed migrations out of total projects requiring migration.
 
 ### 8.6. Migration failure rate
 
->Tỷ lệ migration job thất bại hoặc cần manual intervention. Phân loại theo rule, source construct và version để tìm nguyên nhân.
+>Percentage of migration jobs failing or requiring manual intervention. Categorize by rule, source construct, and version to pinpoint causes.
 
 ### 8.7. Compatibility mode usage
 
->Số project vẫn bật compatibility flag. Metric này giúp biết liệu có thể gỡ flag hay cần kéo dài support window.
+>Number of projects keeping compatibility flags enabled. This metric indicates whether a flag can be safely retired or if the support window must be extended.
 
-### 8.8. Unsupported version
+### 8.8. Unsupported versions
 
->Số compile hoặc runtime request dùng version đã hết hỗ trợ. Cần phân biệt lỗi do source và request từ tool cũ.
+>Number of compile or runtime requests targeting end-of-support versions. Distinguish source issues from outdated tool invocations.
 
 ## 9. Quality metrics
 
-Quality metrics phản ánh trải nghiệm và độ tin cậy của source DSL.
+Quality metrics reflect the experience and reliability of DSL source code.
 
 ### 9.1. Compile success rate
 
@@ -252,307 +252,307 @@ Compile\ Success\ Rate =
 \times 100\%
 \]
 
-Cần quy định có tính compile bị cancel, timeout hoặc syntax error vào mẫu số hay không.
+Specify whether canceled compiles, timeouts, or syntax errors are included in the denominator.
 
 ### 9.2. Diagnostic rate
 
->Số diagnostic trên mỗi compile hoặc trên mỗi source unit. Cần tách warning, error và informational message.
+>Number of diagnostics per compile or per source unit. Separate warnings, errors, and informational messages.
 
 ### 9.3. First-pass success
 
->Tỷ lệ source compile thành công ngay lần đầu trong một workflow authoring hoặc onboarding. Cần định nghĩa cửa sổ và session boundary.
+>Rate at which source compiles cleanly on the first attempt during authoring or onboarding workflows. Define clear time windows and session boundaries.
 
 ### 9.4. Runtime success rate
 
->Tỷ lệ execution hoàn tất thành công trên tổng execution đủ điều kiện.
+>Percentage of executions finishing successfully out of all eligible executions.
 
 ### 9.5. Error category distribution
 
->Phân loại syntax, type, semantic, dependency, permission, timeout và runtime error để tìm điểm gây cản trở.
+>Classify syntax, type, semantic, dependency, permission, timeout, and runtime errors to spot friction points.
 
 ### 9.6. Recovery rate
 
->Tỷ lệ lỗi được khắc phục trong cùng session hoặc trong khoảng thời gian quy định. Đây là chỉ số trải nghiệm, không phải bằng chứng duy nhất về chất lượng compiler.
+>Percentage of errors resolved within the same session or a defined timeframe. This serves as an experience signal, not sole proof of compiler quality.
 
 ### 9.7. Regression rate
 
->Số lỗi mới được phát hiện sau một release hoặc tỷ lệ source trước đó thành công nhưng thất bại sau nâng cấp.
+>Count of newly surfaced defects after a release, or the rate of previously passing sources failing post-upgrade.
 
 ### 9.8. Support burden
 
->Số ticket, incident hoặc yêu cầu hỗ trợ liên quan đến DSL. Nên chuẩn hóa theo số project hoặc active user để tránh so sánh sai khi adoption tăng.
+>Count of tickets, incidents, or support requests tied to the DSL. Normalize by active projects or users to avoid skewed comparisons as adoption grows.
 
-## 10. Performance và reliability metrics
+## 10. Performance and reliability metrics
 
-Usage metrics nên đi cùng số liệu vận hành vì hoạt động tăng có thể làm hệ thống chịu tải khác.
+Usage metrics should pair with operational metrics because higher activity changes system load.
 
 ### 10.1. Compile latency
 
->Đo thời gian compile theo percentile như p50, p90 và p95. Trung bình có thể che giấu tail latency.
+>Track compile durations via percentiles such as p50, p90, and p95. Averages can mask severe tail latency.
 
 ### 10.2. Runtime latency
 
->Đo thời gian thực thi DSL theo workflow type hoặc operation class. Không dùng customer ID làm metric label.
+>Measure DSL execution duration by workflow type or operation class. Never use customer IDs as metric labels.
 
 ### 10.3. Throughput
 
->Số compile hoặc execution hoàn tất trong một đơn vị thời gian.
+>Number of compiles or executions completed per unit of time.
 
 ### 10.4. Queue time
 
->Thời gian job chờ trước khi được xử lý. Queue time tăng có thể cho thấy capacity hoặc scheduling bottleneck.
+>Duration jobs wait prior to processing. Rising queue times point to capacity or scheduling bottlenecks.
 
 ### 10.5. Memory usage
 
->Theo dõi heap, RSS, allocation rate, peak memory và số job đồng thời. Phân loại theo workload size nếu cần.
+>Monitor heap, RSS, allocation rates, peak memory, and concurrent jobs. Categorize by workload size where helpful.
 
 ### 10.6. CPU utilization
 
->CPU theo compiler phase hoặc runtime worker giúp nhận ra workload nặng, nhưng cần gắn với throughput để diễn giải.
+>CPU by compiler phase or runtime worker spots heavy workloads, though it must be paired with throughput for proper interpretation.
 
 ### 10.7. Availability
 
->Tỷ lệ thời gian service compiler hoặc runtime có thể phục vụ request theo SLI đã định nghĩa.
+>Percentage of time the compiler or runtime service successfully handles requests under defined SLIs.
 
 ### 10.8. Saturation
 
->Quan sát thread pool, queue, connection pool, memory headroom và rate limit để nhận ra service sắp quá tải.
+>Watch thread pools, queues, connection pools, memory headroom, and rate limits to spot approaching overload.
 
 ## 11. Outcome metrics
 
-Activity cao không tự động chứng minh DSL tạo ra giá trị. Cần đo kết quả công việc.
+High activity does not automatically prove the DSL creates value. Measure actual work outcomes.
 
 ### 11.1. Workflow completion
 
->Tỷ lệ workflow đạt terminal state mong muốn.
+>Percentage of workflows reaching desired terminal states.
 
 ### 11.2. Time to completion
 
->Thời gian từ lúc bắt đầu đến lúc hoàn thành một tác vụ nghiệp vụ. Cần tách thời gian chờ external dependency và thời gian xử lý DSL.
+>Elapsed time from start to finish of a business task. Separate external dependency wait times from DSL processing time.
 
 ### 11.3. Automation coverage
 
->Tỷ lệ quy trình đủ điều kiện đã được mô hình hóa hoặc tự động hóa bằng DSL.
+>Percentage of eligible processes modeled or automated with the DSL.
 
 ### 11.4. Manual intervention
 
->Số lần workflow cần con người can thiệp hoặc tỷ lệ execution chuyển sang manual review.
+>Count of workflows needing human intervention or percentage of executions routed to manual review.
 
 ### 11.5. Rework rate
 
->Tỷ lệ quy trình phải chạy lại do cấu hình hoặc rule sai. Cần định nghĩa rõ nguyên nhân và loại trừ retry tự động hợp lệ.
+>Percentage of processes requiring re-execution due to bad configurations or rules. Define causes clearly and exclude legitimate automated retries.
 
-### 11.6. Business outcome
+### 11.6. Business outcomes
 
->Tùy miền, có thể đo thời gian xử lý giảm, lỗi nghiệp vụ giảm hoặc độ nhất quán tăng. Chỉ sử dụng metric có định nghĩa và nguồn dữ liệu đáng tin cậy.
+>Depending on the domain, measure reduced processing times, fewer business errors, or higher consistency. Only use metrics with reliable definitions and data sources.
 
 ### 11.7. Attribution
 
->Nếu nhiều thay đổi cùng tác động outcome, không nên quy toàn bộ cải thiện cho DSL. Có thể dùng cohort, baseline hoặc controlled rollout để phân tích thận trọng.
+>When multiple changes contribute to an outcome, avoid crediting all gains solely to the DSL. Use cohorts, baselines, or controlled rollouts for careful analysis.
 
-## 12. Metric definition và data contract
+## 12. Metric definitions and data contracts
 
-Metric cần được định nghĩa thống nhất trước khi instrument.
+Metrics must be defined consistently before instrumenting.
 
 ### 12.1. Name
 
->Tên metric nên ngắn, có ý nghĩa và theo convention chung. Tránh nhiều metric tên khác nhau nhưng cùng đo một khái niệm.
+>Metric names should be concise, meaningful, and follow shared conventions. Avoid multiple differently named metrics measuring the exact same concept.
 
 ### 12.2. Unit
 
->Ghi rõ count, bytes, milliseconds, ratio hoặc percentage. Không trộn đơn vị trong cùng một chuỗi dữ liệu.
+>Explicitly state count, bytes, milliseconds, ratio, or percentage. Never mix units within the same time series.
 
-### 12.3. Event boundary
+### 12.3. Event boundaries
 
->Xác định chính xác thời điểm bắt đầu và kết thúc. Ví dụ compile duration có bao gồm queue time không?
+>Specify exact start and stop points. For instance, does compile duration include queue time?
 
-### 12.4. Denominator
+### 12.4. Denominators
 
->Với rate, xác định tập request đủ điều kiện. Loại bỏ cancelled hoặc invalid event phải được ghi trong định nghĩa.
+>For rates, define the set of eligible requests. Exclusions for canceled or invalid events must be documented in the definition.
 
 ### 12.5. Dimensions
 
->Dimension thường gồm service, operation, environment, language version, compiler version, outcome và error category.
+>Common dimensions include service, operation, environment, language version, compiler version, outcome, and error category.
 
 ### 12.6. Cardinality
 
->Giới hạn số giá trị dimension. User ID, project ID, file path hoặc request ID thường có cardinality cao và phù hợp hơn với log/trace có kiểm soát.
+>Bound dimension values. User IDs, project IDs, file paths, or request IDs produce high cardinality and belong in controlled logs/traces instead.
 
 ### 12.7. Ownership
 
->Mỗi metric quan trọng nên có owner, mục đích, nguồn, retention và dashboard hoặc alert sử dụng nó.
+>Every key metric needs an owner, purpose, source, retention policy, and dashboards or alerts that consume it.
 
 ### 12.8. Schema version
 
->Event schema cũng cần versioning. Consumer phải xử lý field mới hoặc thay đổi tương thích theo contract.
+>Event schemas require versioning. Consumers must handle new fields or compatible changes per contract.
 
-## 13. Instrumentation và telemetry
+## 13. Instrumentation and telemetry
 
-Instrumentation là việc thêm khả năng phát event hoặc metric vào compiler, runtime và tooling.
+Instrumentation is adding capabilities to emit events or metrics inside the compiler, runtime, and tooling.
 
 ### 13.1. Instrumentation points
 
->Các điểm thường hữu ích:
+>Commonly useful hooks:
 
-- Project hoặc workspace được mở.
-- Source được parse hoặc compile.
-- Compile thành công hoặc thất bại.
-- Feature hoặc operation được sử dụng.
-- Workflow bắt đầu, hoàn tất hoặc lỗi.
-- Migration bắt đầu, hoàn tất hoặc cần can thiệp.
-- Runtime hoặc compiler service gặp timeout.
+- Project or workspace opened.
+- Source parsed or compiled.
+- Compilation succeeded or failed.
+- Feature or operation invoked.
+- Workflow started, completed, or failed.
+- Migration started, completed, or requiring intervention.
+- Runtime or compiler service timed out.
 
 ### 13.2. Event schema
 
->Một event có thể chứa event name, timestamp, schema version, environment, language version, operation và outcome. Không cần gửi toàn bộ source.
+>An event may contain event name, timestamp, schema version, environment, language version, operation, and outcome. There is no need to transmit full source code.
 
-### 13.3. Local và remote telemetry
+### 13.3. Local vs. remote telemetry
 
->Telemetry có thể được tổng hợp tại máy rồi gửi aggregate, hoặc gửi event đã giảm dữ liệu. Lựa chọn phụ thuộc privacy, độ chính xác và yêu cầu vận hành.
+>Telemetry can aggregate locally before sending summaries, or emit stripped-down events. Choices depend on privacy, precision, and operational needs.
 
 ### 13.4. Sampling
 
->Sampling giảm volume bằng cách chỉ giữ một phần event. Với error hoặc rare event, có thể áp dụng sampling riêng để không bỏ mất tín hiệu quan trọng.
+>Sampling lowers volume by keeping only a fraction of events. Errors or rare events can use separate sampling rules so critical signals are not dropped.
 
 ### 13.5. Buffering
 
->Client có thể buffer event khi offline và gửi sau. Buffer cần giới hạn, retry policy và xử lý duplicate.
+>Clients can buffer events while offline and flush later. Buffers need size limits, retry policies, and duplicate handling.
 
 ### 13.6. Delivery semantics
 
->Telemetry có thể được gửi at-least-once nên event có thể trùng. Dùng event ID hoặc aggregation window để deduplicate khi cần.
+>Telemetry often uses at-least-once delivery, meaning duplicates can occur. Use event IDs or aggregation windows to deduplicate where needed.
 
 ### 13.7. Instrumentation overhead
 
->Đo chi phí CPU, memory và latency do telemetry tạo ra. Instrumentation không nên làm thay đổi semantics hoặc gây chậm đáng kể cho compile path.
+>Measure CPU, memory, and latency added by telemetry. Instrumentation must never alter semantics or significantly slow the compile path.
 
-## 14. Privacy, security và data minimization
+## 14. Privacy, security, and data minimization
 
-Usage metrics có thể phản ánh hành vi làm việc hoặc chứa metadata nhạy cảm. Cần xác định rõ dữ liệu nào được thu thập và vì sao.
+Usage metrics can reveal work habits or contain sensitive metadata. Clarify exactly what is collected and why.
 
 ### 14.1. Data minimization
 
->Chỉ thu thập field cần cho câu hỏi đo lường. Thường không cần gửi raw DSL source, literal value hoặc request payload.
+>Collect only fields needed for the measurement question. Raw DSL source, literal values, or request payloads are rarely needed.
 
 ### 14.2. Pseudonymous identifiers
 
->Nếu cần theo dõi cohort, dùng identifier giả danh hoặc aggregate theo tenant/team thay vì định danh cá nhân trực tiếp.
+>If cohort tracking is needed, use pseudonymous identifiers or aggregate by tenant/team rather than direct personal identities.
 
 ### 14.3. Sensitive content
 
->Không đưa secret, token, personal data, source literal hoặc payload nghiệp vụ vào metric label.
+>Never put secrets, tokens, personal data, source literals, or business payloads into metric labels.
 
 ### 14.4. Access control
 
->Dashboard và raw event store cần quyền truy cập theo vai trò. Dữ liệu aggregate cũng có thể nhạy cảm khi tenant hoặc nhóm quá nhỏ.
+>Dashboards and raw event stores need role-based access control. Even aggregated data can be sensitive when tenants or groups are very small.
 
 ### 14.5. Retention
 
->Đặt thời hạn lưu raw event, aggregate và trace. Raw data thường cần retention ngắn hơn số liệu tổng hợp.
+>Set retention periods for raw events, aggregates, and traces. Raw data usually requires shorter retention than aggregated series.
 
-### 14.6. Opt-in và policy
+### 14.6. Opt-in and policy
 
->Telemetry trong developer tool cần tuân chính sách tổ chức, consent hoặc opt-in khi phù hợp. Người dùng cần biết loại dữ liệu và mục đích sử dụng.
+>Telemetry in developer tools must comply with organizational policies, consent, or opt-in requirements. Users must know what is collected and for what purpose.
 
 ### 14.7. Regional processing
 
->Nếu event được gửi tới hệ thống analytics, xác định vùng lưu trữ và xử lý dữ liệu theo yêu cầu tổ chức.
+>When forwarding events to analytics systems, define storage and processing regions per organizational requirements.
 
-## 15. Aggregation và cohort analysis
+## 15. Aggregation and cohort analysis
 
-Aggregation biến event chi tiết thành chỉ số có thể dùng để quản trị.
+Aggregation transforms raw events into actionable governance metrics.
 
-### 15.1. Time window
+### 15.1. Time windows
 
->Chọn cửa sổ phút, giờ, ngày, tuần hoặc tháng tùy câu hỏi. Alert vận hành cần window ngắn; adoption trend thường cần window dài hơn.
+>Pick minute, hour, day, week, or month windows based on the question. Operational alerts need short windows; adoption trends usually need longer windows.
 
-### 15.2. Cohort
+### 15.2. Cohorts
 
->Nhóm project theo thời điểm bắt đầu dùng DSL, version đầu tiên hoặc thời điểm migration. Cohort giúp so sánh retention và upgrade behavior.
+>Group projects by adoption start date, initial version, or migration date. Cohorts enable comparing retention and upgrade behavior cleanly.
 
-### 15.3. Rolling window
+### 15.3. Rolling windows
 
->Rolling 7-day hoặc 30-day active giúp giảm ảnh hưởng của lịch làm việc và ngày nghỉ.
+>Rolling 7-day or 30-day active counts smooth out workweek and holiday variations.
 
-### 15.4. Distinct count
+### 15.4. Distinct counts
 
->Đếm project hoặc workspace duy nhất cần định nghĩa identity và xử lý rename, fork hoặc archive.
+>Counting unique projects or workspaces requires clear identity rules and handling renames, forks, or archival.
 
-### 15.5. Percentile
+### 15.5. Percentiles
 
->Latency nên được tổng hợp bằng percentile thay vì chỉ mean. Cần đủ sample size để percentile có ý nghĩa.
+>Aggregate latencies via percentiles rather than relying only on means. Ensure sufficient sample sizes for meaningful percentiles.
 
-### 15.6. Normalize
+### 15.6. Normalization
 
->So sánh error count giữa project có quy mô rất khác nhau có thể gây hiểu nhầm. Có thể dùng error rate trên compile hoặc execution.
+>Comparing raw error counts across vastly different project sizes misleads. Use error rates per compile or execution instead.
 
-### 15.7. Small cohort
+### 15.7. Small cohorts
 
->Nhóm có ít project dễ bị nhận diện hoặc dao động mạnh. Có thể gộp nhóm hoặc ẩn số liệu dưới ngưỡng phù hợp.
+>Groups with very few projects risk re-identification or heavy noise. Merge groups or suppress values below a safe threshold.
 
-## 16. Dashboard cho quản trị DSL
+## 16. Dashboards for DSL governance
 
-Dashboard nên trả lời một nhóm câu hỏi cụ thể, không gom mọi metric vào một màn hình.
+Dashboards should answer focused sets of questions rather than cramming every metric onto one screen.
 
 ### 16.1. Adoption dashboard
 
->Hiển thị active projects, adoption rate, new projects, retention và churn theo thời gian.
+>Displays active projects, adoption rate, new projects, retention, and churn over time.
 
 ### 16.2. Feature dashboard
 
->Hiển thị feature adoption, frequency, version và mức sử dụng syntax deprecated.
+>Displays feature adoption, frequency, versions, and deprecated syntax usage.
 
 ### 16.3. Version dashboard
 
->Hiển thị distribution, upgrade progress, migration failure và số project còn ở version hết hỗ trợ.
+>Displays distribution, upgrade progress, migration failures, and projects remaining on unsupported versions.
 
 ### 16.4. Quality dashboard
 
->Hiển thị compile success, diagnostic rate, runtime success và nhóm lỗi phổ biến.
+>Displays compile success, diagnostic rates, runtime success, and top error categories.
 
 ### 16.5. Reliability dashboard
 
->Hiển thị latency percentile, throughput, availability, memory, queue và saturation.
+>Displays latency percentiles, throughput, availability, memory, queue depth, and saturation.
 
 ### 16.6. Outcome dashboard
 
->Hiển thị workflow completion, time to completion, manual intervention và rework.
+>Displays workflow completion, time to completion, manual interventions, and rework.
 
 ### 16.7. Context
 
->Mỗi chart cần có timeframe, unit, denominator, filter và link tới định nghĩa metric. Không hiển thị percentage mà không nói mẫu số là gì.
+>Every chart needs a timeframe, unit, denominator, filters, and a link to its metric definition. Never display percentages without stating the denominator.
 
-## 17. SLI, SLO và alerting
+## 17. SLIs, SLOs, and alerting
 
-Usage metrics có thể hỗ trợ vận hành bằng Service Level Indicator (SLI) và Service Level Objective (SLO).
+Usage metrics support operations through Service Level Indicators (SLIs) and Service Level Objectives (SLOs).
 
 ### 17.1. SLI
 
->SLI là chỉ số đo một khía cạnh dịch vụ, ví dụ tỷ lệ compile request thành công hoặc p95 compile latency.
+>An SLI measures a specific service aspect, such as the proportion of successful compile requests or p95 compile latency.
 
 ### 17.2. SLO
 
->SLO là mục tiêu nội bộ cho SLI trong một khoảng thời gian. Ví dụ 99.5% compile request đủ điều kiện hoàn tất trong thời hạn đã định.
+>An SLO sets an internal target for an SLI over a period—for example, 99.5% of eligible compile requests completing within the target latency.
 
-### 17.3. Error budget
+### 17.3. Error budgets
 
->Error budget là phần lỗi được phép theo SLO. Khi budget tiêu nhanh, nhóm có thể ưu tiên reliability trước khi phát hành feature mới.
+>An error budget is the permissible margin of failure under the SLO. When the budget burns rapidly, teams can prioritize reliability before shipping new features.
 
-### 17.4. Alert threshold
+### 17.4. Alert thresholds
 
->Alert nên dựa trên ảnh hưởng và xu hướng, không chỉ một spike ngắn. Kết hợp absolute threshold, rate và duration.
+>Alerts should trigger on sustained impact and trends rather than brief spikes. Combine absolute thresholds, rates, and durations.
 
-### 17.5. Adoption alert
+### 17.5. Adoption alerts
 
->Có thể cảnh báo khi usage deprecated không giảm trước sunset date hoặc migration progress chậm hơn kế hoạch.
+>Fire alerts if deprecated usage fails to drop ahead of sunset dates or migration progress falls behind schedule.
 
 ### 17.6. Alert fatigue
 
->Quá nhiều alert không hành động được làm giảm hiệu quả. Mỗi alert cần owner, runbook và điều kiện clear.
+>Too many unactionable alerts degrade effectiveness. Every alert needs an owner, runbook, and clear resolution conditions.
 
-## 18. Ví dụ instrumentation bằng Java
+## 18. Instrumentation example in Java
 
-Ví dụ sau minh họa cách ghi nhận compile duration và outcome bằng một interface metrics nhỏ. Đây là mô hình khái niệm, không phụ thuộc một thư viện telemetry cụ thể.
+The following example illustrates recording compile duration and outcome using a small metrics interface. It is a conceptual pattern independent of any specific telemetry library.
 
 ### 18.1. Metric interface
 
@@ -568,7 +568,7 @@ public interface DslMetrics {
 }
 ~~~
 
-### 18.2. Instrument compiler boundary
+### 18.2. Instrumenting the compiler boundary
 
 ~~~java
 import java.time.Duration;
@@ -603,23 +603,23 @@ public final class InstrumentedCompiler {
 }
 ~~~
 
-Trong implementation thực tế, cần phân biệt syntax error, cancellation, timeout và internal failure. Không đưa source text hoặc exception message có thể chứa dữ liệu nhạy cảm vào metric label.
+In production implementations, distinguish syntax errors, cancellations, timeouts, and internal failures. Never place source text or exception messages that might contain sensitive data into metric labels.
 
-### 18.3. Counter và histogram
+### 18.3. Counters and histograms
 
-Một backend metrics có thể dùng counter cho compile count và histogram cho duration. Counter tăng theo event; histogram hỗ trợ phân tích phân bố latency.
+A metrics backend can use counters for compile counts and histograms for durations. Counters increment per event; histograms enable latency distribution analysis.
 
 ### 18.4. Low-cardinality labels
 
-Label phù hợp có thể là language version, compiler version, operation class và outcome. Project ID, file path hoặc user ID không nên dùng làm label metric mặc định.
+Suitable labels include language version, compiler version, operation class, and outcome. Project IDs, file paths, or user IDs should not be default metric labels.
 
 ### 18.5. Event aggregation
 
-Nếu client offline, event có thể được buffer và gửi theo batch. Cần có giới hạn kích thước, retry và deduplication.
+When clients are offline, events can be buffered and flushed in batches. Enforce size caps, retries, and deduplication.
 
-## 19. Ví dụ định nghĩa event cho DSL usage
+## 19. Example event definition for DSL usage
 
-Một event compile có thể được biểu diễn như sau:
+A compile event can be represented as:
 
 ~~~json
 {
@@ -634,134 +634,134 @@ Một event compile có thể được biểu diễn như sau:
 }
 ~~~
 
-Đây là payload minh họa. Event production cần tuân schema registry hoặc data contract của hệ thống analytics.
+This is an illustrative payload. Production events must follow the analytics system's schema registry or data contract.
 
-### 19.1. Không gửi source
+### 19.1. Do not send source code
 
->Event không cần chứa toàn bộ DSL file. Nếu cần biết feature nào được dùng, có thể gửi feature ID đã được allowlist và aggregate.
+>Events do not need the full DSL file. To track feature usage, send allowlisted feature IDs and aggregates.
 
 ### 19.2. Schema evolution
 
->Thêm field optional thường dễ tương thích hơn đổi type hoặc xóa field. Consumer cần xử lý event version theo contract.
+>Adding optional fields is generally more compatible than changing types or dropping fields. Consumers must handle event versions per contract.
 
 ### 19.3. Deduplication
 
->Thêm event ID hoặc idempotency key nếu transport có thể gửi lặp.
+>Include an event ID or idempotency key if the transport can redeliver events.
 
 ### 19.4. Timestamp semantics
 
->Phân biệt event time, processing time và ingestion time để tránh phân tích sai khi client offline rồi gửi event muộn.
+>Distinguish event time, processing time, and ingestion time to prevent misanalysis when offline clients flush delayed events.
 
-## 20. Data quality và metric governance
+## 20. Data quality and metric governance
 
-Metric sai hoặc thiếu nhất quán có thể dẫn đến quyết định sai.
+Inaccurate or inconsistent metrics lead to bad decisions.
 
 ### 20.1. Missing events
 
->Client có thể tắt telemetry, offline hoặc bị crash trước khi gửi. Không diễn giải event count thấp là usage thấp nếu collection coverage chưa rõ.
+>Clients might disable telemetry, go offline, or crash before sending. Never interpret low event counts as low usage when collection coverage is unclear.
 
 ### 20.2. Duplicate events
 
->Retry hoặc replay có thể tạo event trùng. Deduplicate theo event ID hoặc quy tắc aggregation.
+>Retries or replays can produce duplicate events. Deduplicate by event ID or aggregation rules.
 
 ### 20.3. Clock skew
 
->Đồng hồ client không đồng bộ có thể làm event order sai. Ghi cả event timestamp và ingestion timestamp.
+>Unsynchronized client clocks can scramble event ordering. Record both event timestamps and ingestion timestamps.
 
 ### 20.4. Version drift
 
->Producer và consumer có thể dùng schema version khác nhau. Theo dõi unknown field, parse failure và compatibility.
+>Producers and consumers may use mismatched schema versions. Monitor unknown fields, parse failures, and compatibility.
 
 ### 20.5. Metric ownership
 
->Mỗi metric cần owner, định nghĩa, nguồn dữ liệu, unit, retention và mục đích.
+>Every metric needs an owner, definition, data source, unit, retention, and clear purpose.
 
 ### 20.6. Change review
 
->Thay đổi công thức hoặc denominator có thể làm trend đứt đoạn. Ghi metric definition version và chú thích trên dashboard.
+>Changing formulas or denominators breaks historical trends. Version metric definitions and annotate dashboards.
 
 ### 20.7. Data lineage
 
->Biết metric được tính từ event nào, pipeline nào và transformation nào giúp audit và sửa sai.
+>Knowing which events, pipelines, and transformations compute a metric simplifies auditing and troubleshooting.
 
-## 21. Những sai lầm thường gặp
+## 21. Common pitfalls
 
-### 21.1. Đếm mọi request thành active usage
+### 21.1. Counting every request as active usage
 
->Health check, retry và automation có thể làm activity tăng giả. Định nghĩa active event theo mục đích.
+>Health checks, retries, and automation can artificially inflate activity. Define active events purposefully.
 
-### 21.2. Dùng user count làm thước đo duy nhất
+### 21.2. Relying solely on user counts
 
->Một user có thể sở hữu nhiều project; một project có nhiều contributor. Chọn unit phù hợp với câu hỏi.
+>One user may own many projects; one project may have many contributors. Pick units matching the question.
 
-### 21.3. Không định nghĩa denominator
+### 21.3. Failing to define denominators
 
->Hai dashboard có thể báo adoption rate khác nhau vì dùng tập project đủ điều kiện khác nhau.
+>Two dashboards can report conflicting adoption rates if they use different sets of eligible projects.
 
-### 21.4. Thu raw source để đo feature
+### 21.4. Collecting raw source to measure features
 
->Raw source có thể chứa bí mật hoặc dữ liệu nghiệp vụ. Ưu tiên feature ID và aggregate.
+>Raw source may contain secrets or business data. Prefer feature IDs and aggregates.
 
-### 21.5. Metric label có cardinality cao
+### 21.5. High-cardinality metric labels
 
->File path hoặc identifier tạo quá nhiều time series, tăng chi phí và làm dashboard chậm.
+>File paths or identifiers explode time-series counts, raise costs, and slow dashboards.
 
-### 21.6. Coi correlation là causation
+### 21.6. Confusing correlation with causation
 
->Feature adoption và outcome tốt có thể cùng tăng do nhóm người dùng hoặc workload khác nhau. Cần phân tích thận trọng.
+>Feature adoption and positive outcomes may rise together due to differing user groups or workloads. Analyze cautiously.
 
-### 21.7. Chỉ đo adoption, không đo quality
+### 21.7. Measuring adoption without quality
 
->Usage tăng trong khi compile failure hoặc runtime error cũng tăng có thể là dấu hiệu rollout có vấn đề.
+>Rising usage paired with rising compile failures or runtime errors can signal a troubled rollout.
 
-### 21.8. Không phân biệt source version và compiler version
+### 21.8. Conflating source versions and compiler versions
 
->Không thể lập kế hoạch migration chính xác nếu hai loại version bị gộp.
+>Accurate migration planning is impossible if those two version types are merged.
 
-### 21.9. Không tính telemetry overhead
+### 21.9. Ignoring telemetry overhead
 
->Instrumentation có thể làm chậm compile hoặc tăng memory. Đo chi phí và có sampling/buffering hợp lý.
+>Instrumentation can slow compiles or raise memory consumption. Measure overhead and apply sensible sampling/buffering.
 
-### 21.10. Dashboard không có owner
+### 21.10. Dashboards without owners
 
->Metric không gắn với quyết định hoặc người chịu trách nhiệm thường trở thành số liệu không được sử dụng.
+>Metrics disconnected from decisions or accountable owners become ignored numbers.
 
-## 22. Quy trình xây dựng hệ thống usage metrics
+## 22. Process for building a usage metrics system
 
-1. **Xác định quyết định cần hỗ trợ.** Ví dụ ưu tiên feature, lên kế hoạch migration hoặc phát hiện reliability regression.
-2. **Chọn đơn vị đo.** Project, workspace, compile, execution, feature hoặc workflow.
-3. **Định nghĩa metric.** Nêu công thức, unit, denominator, timeframe và dimension.
-4. **Thiết kế event contract.** Chọn event name, schema version, timestamp và field tối thiểu.
-5. **Chọn instrumentation point.** Compiler, language server, runtime, migration tool hoặc platform.
-6. **Áp dụng privacy.** Data minimization, pseudonymization, access control và retention.
-7. **Thiết kế pipeline.** Buffer, transport, deduplication, aggregation và schema validation.
-8. **Tạo dashboard.** Chia theo adoption, feature, version, quality, reliability và outcome.
-9. **Đặt SLI/SLO khi phù hợp.** Xác định mục tiêu dịch vụ và alert có hành động.
-10. **Kiểm tra data quality.** Theo dõi missing event, duplicate, clock skew và schema drift.
-11. **Đánh giá overhead.** Đo CPU, memory, latency và network do telemetry tạo ra.
-12. **Gán ownership.** Mỗi metric và alert có owner, runbook và lịch review.
-13. **Diễn giải thận trọng.** Ghi rõ giới hạn, bias và những gì metric không thể kết luận.
-14. **Điều chỉnh theo lifecycle.** Cập nhật metric khi DSL thêm feature, đổi version hoặc chuyển sang giai đoạn maintenance.
+1. **Identify supported decisions.** E.g., prioritizing features, planning migrations, or spotting reliability regressions.
+2. **Select measurement units.** Project, workspace, compile, execution, feature, or workflow.
+3. **Define metrics.** Specify formulas, units, denominators, timeframes, and dimensions.
+4. **Design event contracts.** Choose event names, schema versions, timestamps, and minimal fields.
+5. **Select instrumentation points.** Compiler, language server, runtime, migration tools, or platform.
+6. **Apply privacy controls.** Data minimization, pseudonymization, access control, and retention.
+7. **Build pipelines.** Buffering, transport, deduplication, aggregation, and schema validation.
+8. **Create dashboards.** Separate by adoption, features, versions, quality, reliability, and outcomes.
+9. **Set SLIs/SLOs where fitting.** Define service targets and actionable alerts.
+10. **Monitor data quality.** Watch for missing events, duplicates, clock skew, and schema drift.
+11. **Evaluate overhead.** Measure CPU, memory, latency, and network cost of telemetry.
+12. **Assign ownership.** Every metric and alert has an owner, runbook, and review schedule.
+13. **Interpret cautiously.** Document limits, biases, and what metrics cannot prove.
+14. **Adapt across lifecycle.** Update metrics as the DSL adds features, changes versions, or enters maintenance.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-check questions
 
-1. Chỉ số sử dụng có vai trò gì trong quản trị vòng đời DSL?
-2. Phân biệt event, metric, log và trace.
-3. Adoption rate cần định nghĩa numerator và denominator như thế nào?
-4. Active project, retention và churn có thể được đo ra sao?
-5. Feature adoption khác feature invocation và feature outcome như thế nào?
-6. Version distribution và migration completion hỗ trợ quyết định deprecation ra sao?
-7. Compile success rate cần xác định các loại attempt đủ điều kiện thế nào?
-8. Performance metrics nào nên được theo dõi cho compiler và runtime?
-9. Vì sao cần đo outcome bên cạnh activity?
-10. Một metric definition nên có name, unit, event boundary và dimensions nào?
-11. Instrumentation points nào phù hợp cho editor, compiler và runtime?
-12. Sampling, buffering và deduplication giải quyết vấn đề gì?
-13. Làm thế nào giảm privacy risk khi thu thập feature usage?
-14. Cohort analysis giúp hiểu adoption và retention như thế nào?
-15. Dashboard nên tách các nhóm metric nào?
-16. SLI, SLO và error budget liên hệ ra sao với DSL service?
-17. Vì sao metric labels có cardinality cao gây vấn đề?
-18. Làm thế nào phát hiện schema drift hoặc telemetry bị thiếu?
-19. Hãy thiết kế event schema cho một migration job, gồm trạng thái bắt đầu, hoàn tất và cần can thiệp.
-20. Hãy đề xuất bộ metrics để quyết định khi nào có thể loại bỏ một syntax đã deprecated.
+1. What role do usage metrics play in DSL lifecycle governance?
+2. Distinguish events, metrics, logs, and traces.
+3. How should an adoption rate define its numerator and denominator?
+4. How can active projects, retention, and churn be measured?
+5. How does feature adoption differ from feature invocation and feature outcome?
+6. How do version distribution and migration completion guide deprecation decisions?
+7. How should compile success rate define eligible attempts?
+8. Which performance metrics should be monitored for the compiler and runtime?
+9. Why is it important to measure outcomes alongside activity?
+10. What name, unit, event boundary, and dimensions should a metric definition specify?
+11. Which instrumentation points fit editors, compilers, and runtimes?
+12. What problems do sampling, buffering, and deduplication solve?
+13. How do you minimize privacy risk when collecting feature usage?
+14. How does cohort analysis clarify adoption and retention?
+15. Which metric groups should dashboards separate?
+16. How do SLIs, SLOs, and error budgets relate to DSL services?
+17. Why do high-cardinality metric labels cause problems?
+18. How can schema drift or missing telemetry be detected?
+19. Design an event schema for a migration job covering started, completed, and manual intervention required states.
+20. Propose a metric set to decide when a deprecated syntax construct can safely be removed.

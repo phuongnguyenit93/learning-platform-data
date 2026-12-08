@@ -1,14 +1,14 @@
-# Tài liệu hóa target công khai, đầu vào, đầu ra và điều kiện chạy
+# Documenting Public Targets, Inputs, Outputs, and Execution Conditions
 
-Trong dự án dùng **Apache Ant**, `build.xml` là nơi khai báo các tác vụ tự động hóa, đồng thời là một giao diện để lập trình viên, CI/CD và công cụ khác gọi build. Một lệnh như `ant package` có vẻ đơn giản, nhưng người gọi cần biết: target này phụ thuộc target nào, phải có file và công cụ gì, đầu ra nằm đâu, có ghi đè dữ liệu không, điều kiện nào khiến nó chạy hoặc bỏ qua và khi thất bại phải xử lý thế nào.
+In a project using **Apache Ant**, `build.xml` is where automation tasks are declared, and it also serves as an interface for developers, CI/CD, and other tools to invoke builds. A command like `ant package` looks simple, yet callers need to know: which targets it depends on, what files and tools must be present, where outputs are written, whether data gets overwritten, what conditions cause it to run or skip, and how failures should be handled.
 
-Khi dự án phát triển, các target có thể được tách sang file khác, thêm `depends`, thêm thuộc tính `if`/`unless`, thay thư mục output hoặc gọi công cụ ngoài qua `<exec>`. Nếu không cập nhật tài liệu, tên target vẫn giống cũ nhưng hành vi đã khác. Điều này làm tăng chi phí bảo trì và dễ gây lỗi vận hành, đặc biệt với target có tác dụng phụ như `clean`, `publish` hoặc `deploy`.
+As a project grows, targets may be split into other files, gain `depends`, add `if`/`unless` attributes, change output directories, or invoke external tools via `<exec>`. If documentation is not updated, target names stay the same while behavior changes. This raises maintenance costs and easily causes operational errors, especially for targets with side effects such as `clean`, `publish`, or `deploy`.
 
-Mục tiêu của bài này thuộc nhóm **Bảo trì** là biến các target Ant được hỗ trợ gọi trực tiếp thành **hợp đồng build rõ ràng**: mô tả lệnh công khai, đầu vào, đầu ra, điều kiện chạy, lỗi và tác dụng phụ; giữ thông tin ngắn ngay trong `build.xml` và giải thích chi tiết trong tài liệu dự án.
+The goal of this **Maintenance** lesson is to turn Ant targets supported for direct invocation into **explicit build contracts**: documenting public commands, inputs, outputs, execution conditions, failure modes, and side effects; keeping concise notes right in `build.xml` and explaining full details in project documentation.
 
-## 1. Target công khai là giao diện sử dụng của build
+## 1. Public Targets Are the Build's User Interface
 
-Một project có thể có hàng chục target nhưng người dùng thường chỉ cần một nhóm lệnh ổn định:
+A project may contain dozens of targets, but users typically rely on a small set of stable commands:
 
 ~~~bash
 ant -projecthelp
@@ -18,224 +18,224 @@ ant package
 ant clean
 ~~~
 
-Có thể phân biệt:
+We can distinguish:
 
-| Loại target | Vai trò | Ví dụ |
+| Target kind | Role | Examples |
 |---|---|---|
-| **Công khai** | Người dùng, pipeline hoặc automation được hướng dẫn gọi trực tiếp | `help`, `compile`, `test`, `package`, `clean` |
-| **Nội bộ** | Bước triển khai để target khác tái sử dụng | `internal.validate-inputs`, `internal.prepare-dirs`, `internal.resolve-classpath` |
-| **Có tác dụng ngoài môi trường build** | Cần quy tắc quyền và điều kiện chạy bổ sung | `publish`, `deploy`, `db-migrate` |
+| **Public** | Users, pipelines, or automation are instructed to call them directly | `help`, `compile`, `test`, `package`, `clean` |
+| **Internal** | Implementation steps reused by other targets | `internal.validate-inputs`, `internal.prepare-dirs`, `internal.resolve-classpath` |
+| **With external side effects** | Require additional permission rules and run conditions | `publish`, `deploy`, `db-migrate` |
 
-Ant không áp dụng hệ thống truy cập `public/private` giống Java cho mọi target. Việc bỏ `description` chỉ giúp target không xuất hiện trong danh sách lệnh được quảng bá bởi `ant -projecthelp`; một target nội bộ có tên như `internal.prepare-dirs` vẫn có thể được gọi nếu người dùng biết tên. Vì vậy cần **quy ước về API được hỗ trợ**, không xem việc ẩn mô tả là một rào chắn bảo mật.
+Ant does not enforce a Java-style `public/private` access system for targets. Omitting `description` only keeps a target out of the promoted command list printed by `ant -projecthelp`; an internal target like `internal.prepare-dirs` can still be invoked if a user knows its name. Therefore you need a **supported API convention**, rather than treating a hidden description as a security boundary.
 
-Một target công khai nên có tên dễ đoán, công dụng nhất quán và tài liệu phản ánh chính xác hành vi. Nếu các script bên ngoài đã gọi `ant package` thì thay đổi tên hoặc ngữ nghĩa của target có thể là thay đổi phá vỡ tương thích, ngay cả khi `build.xml` vẫn hợp lệ.
+A public target should have a predictable name, consistent purpose, and documentation that accurately reflects its behavior. If external scripts already invoke `ant package`, changing its name or semantics can be a breaking change even when `build.xml` remains valid.
 
-### Hợp đồng tối thiểu cần công bố
+### Minimum Contract to Publish
 
-Mỗi target được hỗ trợ trực tiếp nên trả lời:
+Each target supported for direct invocation should answer:
 
-1. **Mục đích:** target giải quyết công việc gì, khi nào nên dùng?
-2. **Cách gọi:** CLI, target và các tham số được hỗ trợ là gì?
-3. **Đầu vào:** file, thư mục, property, biến môi trường, dependency, công cụ hoặc dịch vụ nào cần thiết?
-4. **Đầu ra:** artifact, báo cáo, log hay trạng thái từ xa được tạo ở đâu?
-5. **Điều kiện chạy:** target phụ thuộc vào gì; khi nào chạy, skip hoặc fail trước khi thực thi?
-6. **Tác dụng phụ:** có ghi đè/xóa file, thay cache, gọi mạng, cập nhật database hay upload không?
-7. **Kết quả và lỗi:** dấu hiệu thành công, lỗi có thể gặp và khả năng chạy lại thế nào?
+1. **Purpose:** what work does the target solve, and when should it be used?
+2. **Invocation:** what are the CLI command, target name, and supported parameters?
+3. **Inputs:** what files, directories, properties, environment variables, dependencies, tools, or services are required?
+4. **Outputs:** where are artifacts, reports, logs, or remote state created?
+5. **Execution conditions:** what does the target depend on; when does it run, skip, or fail before executing?
+6. **Side effects:** does it overwrite/delete files, modify caches, make network calls, update databases, or upload artifacts?
+7. **Results and failures:** what are the signs of success, possible errors, and rerun behavior?
 
-Chỉ ghi “`package`: tạo JAR” sẽ khiến người dùng phải tự mở `build.xml` để suy luận những thông tin còn lại.
+Writing merely "`package`: builds JAR" forces users to open `build.xml` to deduce everything else.
 
-## 2. Khai báo danh sách lệnh bằng `description`
+## 2. Declaring the Command List with `description`
 
-Ant có thuộc tính `description` trên `<target>`, và thuộc tính mô tả cho project. Lệnh `ant -projecthelp` (hoặc `ant -p`) giúp người mới khám phá những target được mô tả.
+Ant provides a `description` attribute on `<target>`, as well as a description element for the project. Running `ant -projecthelp` (or `ant -p`) helps newcomers discover described targets.
 
 ~~~xml
 <project name="sample-app" default="help" basedir=".">
     <description>
-        Ant build cua Sample App.
-        Xem docs/BUILDING.md de biet input, output va cach chay.
+        Ant build for Sample App.
+        See docs/BUILDING.md for inputs, outputs, and usage.
     </description>
 
     <target name="help"
-            description="Hien thi huong dan va tai lieu build">
-        <echo message="Chay: ant -projecthelp"/>
-        <echo message="Tai lieu: docs/BUILDING.md"/>
+            description="Show build instructions and documentation">
+        <echo message="Run: ant -projecthelp"/>
+        <echo message="Docs: docs/BUILDING.md"/>
     </target>
 
     <target name="compile"
-            description="Bien dich Java vao build/classes">
-        <!-- Chi tiet bien dich duoc khai bao tai build that. -->
+            description="Compile Java sources into build/classes">
+        <!-- Actual compilation details declared in the real build. -->
     </target>
 
     <target name="package"
-            description="Tao JAR tai build/dist/sample-app.jar">
-        <!-- Chi tiet dong goi duoc khai bao tai build that. -->
+            description="Create JAR at build/dist/sample-app.jar">
+        <!-- Actual packaging details declared in the real build. -->
     </target>
 
     <target name="clean"
-            description="Xoa output sinh ra trong build/">
-        <!-- Chi tiet xoa duoc khai bao tai build that. -->
+            description="Remove generated outputs under build/">
+        <!-- Actual clean details declared in the real build. -->
     </target>
 
     <target name="internal.prepare-dirs">
-        <!-- Buoc phu tro, khong thuoc giao dien CLI da cam ket. -->
+        <!-- Helper step, not part of the committed CLI interface. -->
     </target>
 </project>
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~bash
 ant -projecthelp
 ~~~
 
-Các target có `description` sẽ xuất hiện trong phần trợ giúp của project theo cách trình bày của phiên bản Ant đang dùng. Nội dung `description` nên ngắn gọn: **động từ + kết quả chính + đường dẫn output**, ví dụ “Đóng gói build/dist/sample-app.jar” hữu ích hơn “Build artifact”.
+Targets with `description` appear in the project help output formatted by the Ant version in use. Keep `description` concise: **verb + main result + output path**, for example "Package build/dist/sample-app.jar" is more helpful than "Build artifact".
 
-Có thể đặt target mặc định là `help` để lệnh `ant` không làm thay đổi dữ liệu ngoài ý muốn. Dự án khác có thể chọn mặc định là `verify` hoặc `build` nếu đó là hợp đồng công khai được phê duyệt. Tránh chọn target tác động hệ thống bên ngoài như `publish` hoặc `deploy` làm mặc định.
+You can set the default target to `help` so running bare `ant` does not unexpectedly alter files. Other projects may pick `verify` or `build` as the default if that is the approved public contract. Avoid making targets that affect external systems, such as `publish` or `deploy`, the default.
 
-### Tài liệu nằm ở đâu?
+### Where Does Documentation Live?
 
-| Nơi viết | Loại thông tin | Mục đích |
+| Location | Information type | Purpose |
 |---|---|---|
-| Project `<description>` | Mục tiêu build và nơi xem hướng dẫn | Giới thiệu nhanh |
-| Target `description` | Tên lệnh và tác dụng ngắn | Hiển thị qua `ant -p` |
-| Comment XML gần target | Vì sao có một dependency hoặc điều kiện đặc biệt | Người sửa mã build |
-| `docs/BUILDING.md` / README | Hợp đồng đầy đủ, ví dụ CLI và troubleshooting | Người gọi target |
-| Cấu hình CI/CD | Phiên bản công cụ, cách gọi target, đầu ra pipeline | Người vận hành automation |
+| Project `<description>` | Build purpose and where to read full guide | Quick introduction |
+| Target `description` | Command name and brief effect | Displayed via `ant -p` |
+| XML comments near targets | Why a special dependency or condition exists | Build maintainers |
+| `docs/BUILDING.md` / README | Full contract, CLI examples, and troubleshooting | Target callers |
+| CI/CD configuration | Tool versions, target invocation, pipeline outputs | Automation operators |
 
-Không cần nhồi hết hướng dẫn vào một thuộc tính XML. Hai lớp mô tả ngắn và tài liệu chi tiết nên liên kết rõ ràng và được cập nhật trong cùng một thay đổi.
+Do not cram full instructions into an XML attribute. The short description layer and detailed documentation layer should link clearly and be updated in the same change.
 
-## 3. Lập bảng tổng quan các target được hỗ trợ
+## 3. Creating an Overview Table of Supported Targets
 
-Một bảng giao diện giúp người dùng chọn đúng lệnh:
+An interface table helps users pick the right command:
 
-| Target | Mục đích | Input chính | Output chính | Ghi chú điều kiện |
+| Target | Purpose | Main inputs | Main outputs | Condition notes |
 |---|---|---|---|---|
-| `help` | Liệt kê lệnh | `build.xml` | Console | Không thay đổi artifact |
-| `compile` | Biên dịch Java | `src/main/java`, JDK, classpath | `build/classes/` | Fail nếu thiếu source hoặc compiler lỗi |
-| `unit-test` | Kiểm tra mã Java | Classes, test data, test libraries | `build/reports/tests/` | Fail nếu test thất bại theo chính sách |
-| `package` | Đóng gói | Classes và resources | `build/dist/app.jar` | Depends on `compile` |
-| `clean` | Dọn output | Thư mục generated của project | Xóa `build/` | Có tác dụng xóa file |
-| `publish` | Phát hành artifact | Artifact, repository, credential | Artifact từ xa | Chỉ chạy khi đủ quyền và điều kiện phát hành |
+| `help` | List commands | `build.xml` | Console | Does not modify artifacts |
+| `compile` | Compile Java | `src/main/java`, JDK, classpath | `build/classes/` | Fails if sources are missing or compiler errors |
+| `unit-test` | Test Java code | Classes, test data, test libraries | `build/reports/tests/` | Fails on test failure according to policy |
+| `package` | Package | Classes and resources | `build/dist/app.jar` | Depends on `compile` |
+| `clean` | Clean outputs | Project generated directories | Deletes `build/` | Has file-deletion side effect |
+| `publish` | Publish artifact | Artifact, repository, credentials | Remote artifact | Runs only when authorized and release conditions pass |
 
-Đây là bảng ví dụ: dự án thật chỉ ghi những target thực sự có trong `build.xml` và các output thực sự được tạo. Nếu `test` không tạo báo cáo XML hoặc `package` không biên dịch source, đừng sao chép nguyên bảng trên.
+This is an illustrative table: a real project should document only targets that actually exist in `build.xml` and outputs actually produced. If `test` does not produce XML reports or `package` does not compile sources, do not copy the table verbatim.
 
-Một target quan trọng nên có mục riêng theo mẫu:
+Important targets should have dedicated sections following a template:
 
 ~~~markdown
 ### package
 
-**Mục đích:** Tạo JAR từ source đã biên dịch.
+**Purpose:** Create a JAR from compiled sources.
 
-**Cách gọi:** ./scripts/antw.sh package
+**Invocation:** ./scripts/antw.sh package
 
-**Đầu vào:** src/main/java/**, build.xml, build.properties,
-JDK và các JAR compile dependency đã khóa.
+**Inputs:** src/main/java/**, build.xml, build.properties,
+JDK, and pinned compile dependency JARs.
 
-**Phụ thuộc:** compile và các target mà compile phụ thuộc.
+**Dependencies:** compile and any targets compile depends on.
 
-**Đầu ra:** build/dist/app.jar; build/classes/** là output trung gian.
+**Outputs:** build/dist/app.jar; build/classes/** are intermediate outputs.
 
-**Điều kiện chạy:** Cần source Java hợp lệ và JDK được hỗ trợ.
+**Execution conditions:** Valid Java sources and a supported JDK are required.
 
-**Tác dụng phụ:** Tạo hoặc ghi đè file bên trong build/.
+**Side effects:** Creates or overwrites files inside build/.
 
-**Thành công:** Biên dịch thành công, JAR được tạo.
+**Success:** Compilation succeeds and the JAR is created.
 
-**Thất bại:** Thiếu input, compiler trả lỗi, không thể ghi output.
+**Failure:** Missing inputs, compiler error, or unable to write output.
 
-**Chạy lại:** Có thể chạy lại trên cùng checkout; cần quy định
-việc làm sạch output cũ khi thay cấu hình.
+**Rerun:** Safe to rerun on the same checkout; define rules for
+cleaning stale outputs when configuration changes.
 
-**Ví dụ:** ./scripts/antw.sh clean package
+**Example:** ./scripts/antw.sh clean package
 ~~~
 
-Mẫu giúp người bảo trì nói chính xác target làm gì mà không biến tài liệu thành bản sao của mọi dòng XML.
+A template helps maintainers state precisely what a target does without turning documentation into a line-by-line duplicate of the XML.
 
-## 4. Mô tả đầy đủ đầu vào của target
+## 4. Documenting Target Inputs Completely
 
-Trong Ant, “đầu vào” không giới hạn ở source file:
+In Ant, "inputs" are not limited to source files:
 
-| Loại đầu vào | Ví dụ | Điều cần ghi |
+| Input kind | Examples | What to document |
 |---|---|---|
-| Source/resource | `src/main/java/**`, `src/test/resources/**` | Đường dẫn tương đối project, bắt buộc hay tùy chọn |
-| Cấu hình | `build.properties`, `settings.xml` | Ai quản lý, giá trị mặc định, khi nào phải có |
-| Ant property | `java.release`, `with.integration.tests`, `artifact.name` | Kiểu giá trị, default và cách truyền `-D` |
-| Biến môi trường | `JAVA_HOME`, `CI`, `HTTP_PROXY` | Có được đọc không, fallback, nền tảng được hỗ trợ |
-| Công cụ | Ant, JDK, compiler, `protoc`, `node` | Phiên bản cụ thể hoặc nguồn manifest/version lock |
-| Thư viện | Compile classpath, Ant task JAR, test libraries | Bản đã khóa, đường dẫn, nguồn tải |
-| Dịch vụ | Database test, artifact repository | Điều kiện sẵn sàng, quyền truy cập, ảnh hưởng ngoài |
-| Secret | Token, key ký, credential phát hành | Chỉ ghi tên và cách cấp phát, không ghi giá trị |
+| Sources/resources | `src/main/java/**`, `src/test/resources/**` | Project-relative paths, required vs optional |
+| Configuration | `build.properties`, `settings.xml` | Owner, defaults, when required |
+| Ant properties | `java.release`, `with.integration.tests`, `artifact.name` | Value type, default, and how `-D` is passed |
+| Environment variables | `JAVA_HOME`, `CI`, `HTTP_PROXY` | Whether read, fallback, supported platforms |
+| Tools | Ant, JDK, compiler, `protoc`, `node` | Specific version or manifest/version lock source |
+| Libraries | Compile classpath, Ant task JARs, test libraries | Pinned versions, paths, download source |
+| Services | Test database, artifact repository | Availability requirements, access permissions, external impact |
+| Secrets | Tokens, signing keys, publish credentials | Document only names and provisioning method, never values |
 
-### Ghi chính sách property
+### Documenting Property Policy
 
-Ví dụ một bảng tùy chọn:
+Example options table:
 
-| Property | Mặc định | Giá trị hợp lệ | Ví dụ gọi |
+| Property | Default | Valid values | Invocation example |
 |---|---|---|---|
-| `java.release` | `17` | Release compiler được dự án hỗ trợ | `ant -Djava.release=17 compile` |
-| `with.integration.tests` | `false` | `true` hoặc `false` | `ant -Dwith.integration.tests=true integration-test` |
-| `artifact.name` | `sample-app.jar` | Tên file hợp lệ theo quy tắc dự án | `ant -Dartifact.name=sample-app.jar package` |
+| `java.release` | `17` | Compiler releases supported by the project | `ant -Djava.release=17 compile` |
+| `with.integration.tests` | `false` | `true` or `false` | `ant -Dwith.integration.tests=true integration-test` |
+| `artifact.name` | `sample-app.jar` | Valid filename per project rules | `ant -Dartifact.name=sample-app.jar package` |
 
-Đây là các property mẫu; nếu `build.xml` không thực sự sử dụng một property, không nên công bố nó như API được hỗ trợ.
+These are sample properties; if `build.xml` does not actually use a property, do not publish it as a supported API.
 
-**Ant properties thường có ngữ nghĩa “giá trị đặt trước được giữ”**. Chẳng hạn:
+**Ant properties usually follow "first value set wins" semantics.** For example:
 
 ~~~xml
 <property file="build.properties"/>
 <property name="java.release" value="17"/>
 ~~~
 
-Nếu `build.properties` hoặc tham số `-Djava.release=21` đã gán giá trị, dòng thứ hai không phải cơ chế cưỡng ép phiên bản 17. Một tài liệu bảo trì cần nêu rõ nguồn property và khả năng override. Nếu có phiên bản bắt buộc cho CI, hãy thêm validation thực tế, không chỉ khai báo default.
+If `build.properties` or `-Djava.release=21` has already assigned a value, the second line is not an enforcement mechanism for version 17. Maintenance documentation must clearly state property sources and override behavior. If CI requires a mandatory version, add actual validation rather than merely declaring a default.
 
-Nên phân biệt:
+Distinguish between:
 
-- **Input do người dùng chỉnh:** source, file cấu hình được phép sửa.
-- **Input do hệ thống cung cấp:** toolchain và dependency đã pin, biến môi trường CI.
-- **Input được sinh từ target khác:** classes, generated sources, metadata.
-- **Input nhạy cảm:** credential và secret, chỉ được cấp phát bởi môi trường phù hợp.
+- **User-edited inputs:** sources and user-editable configuration files.
+- **System-provided inputs:** pinned toolchains and dependencies, CI environment variables.
+- **Generated inputs from other targets:** classes, generated sources, metadata.
+- **Sensitive inputs:** credentials and secrets, provisioned only by an appropriate environment.
 
-Khi một thư mục vừa là output của `compile` vừa là input của `package`, ghi cả hai quan hệ để tránh người dùng chỉnh sửa file generated rồi bất ngờ bị ghi đè ở lần chạy sau.
+When a directory is both an output of `compile` and an input of `package`, document both relationships so users do not edit generated files only to have them overwritten on the next run.
 
-## 5. Ghi chính xác đầu ra và tác dụng phụ
+## 5. Recording Outputs and Side Effects Accurately
 
-Đối với mỗi target công khai, nên phân loại:
+For each public target, classify:
 
-1. **Artifact chính:** thứ người gọi mong đợi, ví dụ `build/dist/sample-app.jar`.
-2. **Output trung gian:** classes, generated sources, test reports, cache hoặc temporary files.
-3. **Tác dụng phụ:** xóa dữ liệu, ghi đè, thay đổi database, upload artifact hoặc gọi dịch vụ từ xa.
+1. **Primary artifact:** what callers expect, e.g., `build/dist/sample-app.jar`.
+2. **Intermediate outputs:** classes, generated sources, test reports, caches, or temporary files.
+3. **Side effects:** deleting data, overwriting files, changing databases, uploading artifacts, or calling remote services.
 
-Ví dụ:
+Example:
 
-| Target | Đọc | Tạo/ghi | Xóa/ảnh hưởng khác |
+| Target | Reads | Creates/writes | Deletes/other effects |
 |---|---|---|---|
-| `compile` | Source và compile classpath | `build/classes/**` | Có thể ghi đè classes |
-| `unit-test` | Test class/data, thư viện, service test | `build/reports/tests/**` | Có thể cập nhật DB test nếu suite có side effect |
-| `package` | Classes/resources | `build/dist/sample-app.jar` | Ghi đè JAR cũ |
-| `clean` | Không cần class đã build | Không có artifact cuối | Xóa `build/**` |
-| `publish` | JAR đã xác minh, credential | Artifact trên repository | Ghi dữ liệu ở hệ thống từ xa |
+| `compile` | Sources and compile classpath | `build/classes/**` | May overwrite classes |
+| `unit-test` | Test classes/data, libraries, test services | `build/reports/tests/**` | May update test DB if the suite has side effects |
+| `package` | Classes/resources | `build/dist/sample-app.jar` | Overwrites existing JAR |
+| `clean` | No prior build classes needed | No final artifact | Deletes `build/**` |
+| `publish` | Verified JAR, credentials | Artifact in repository | Writes data to remote system |
 
-Khi path được cấu hình qua property, tài liệu phải nêu default, cách thay đổi và ảnh hưởng tới `clean`. Khi output có timestamp hoặc version trong tên, cung cấp ví dụ cụ thể và quy tắc xác định tên file.
+When paths are configurable via properties, documentation must state the default, how to override it, and the impact on `clean`. When outputs include timestamps or versions in filenames, provide concrete examples and filename rules.
 
-**Một target không tạo JAR vẫn có thể gây tác dụng phụ.** Task `<exec>` có thể sửa file, đẩy dữ liệu lên server hoặc khởi chạy background process; target test có thể tạo schema/database test. Hãy mô tả *hành vi quan sát được*, không chỉ tên các task Ant bên trong.
+**A target that produces no JAR can still cause side effects.** `<exec>` tasks can modify files, push data to servers, or start background processes; test targets can create test schemas/databases. Describe *observable behavior*, not just the names of the internal Ant tasks.
 
-### Tài liệu hóa phạm vi xóa của `clean`
+### Documenting the Deletion Scope of `clean`
 
-Ví dụ target chỉ xóa output project:
+Example target deleting only project outputs:
 
 ~~~xml
 <target name="clean"
-        description="Xoa duy nhat output duoi build/">
+        description="Delete only outputs under build/">
     <delete dir="build" quiet="true"/>
 </target>
 ~~~
 
-Ở đây `build` được hiểu tương đối theo `basedir` của project. Nếu thay bằng `<delete dir="${build.dir}">` và `build.dir` có thể bị ghi đè bằng `-Dbuild.dir=...`, cần **kiểm tra đường dẫn trước khi xóa**. Một tham số trỏ nhầm thư mục source hoặc thư mục dùng chung có thể gây mất dữ liệu. Hợp đồng target phải chỉ rõ đường dẫn nào được phép xóa và không được quảng bá một target xóa dữ liệu là “an toàn trong mọi trường hợp” khi chưa có cơ chế giới hạn.
+Here `build` is resolved relative to the project's `basedir`. If replaced with `<delete dir="${build.dir}">` where `build.dir` can be overridden via `-Dbuild.dir=...`, **validate the path before deleting**. An argument accidentally pointing to a source directory or shared folder can cause data loss. The target contract must state which paths are permitted for deletion and must never advertise a destructive target as "safe in all cases" without explicit bounds checks.
 
-## 6. Điều kiện chạy của Ant: `depends`, `if`, `unless`
+## 6. Ant Execution Conditions: `depends`, `if`, `unless`
 
-### Quan hệ phụ thuộc không phải điều kiện skip
+### Dependencies Are Not Skip Conditions
 
-Giả sử:
+Suppose:
 
 ~~~xml
 <target name="internal.prepare">
@@ -243,36 +243,36 @@ Giả sử:
 </target>
 
 <target name="compile" depends="internal.prepare">
-    <!-- Compiler thuc te -->
+    <!-- Actual compiler -->
 </target>
 
 <target name="package" depends="compile">
-    <!-- Tao JAR -->
+    <!-- Create JAR -->
 </target>
 ~~~
 
-Gọi `ant package` khiến Ant xử lý `internal.prepare` và `compile` trước phần thân `package`. Trong lượt thực thi bình thường, Ant bảo đảm target được xử lý theo đồ thị phụ thuộc, không phải cứ một nhánh phụ thuộc gặp lại là chạy target đó lần nữa.
+Invoking `ant package` causes Ant to process `internal.prepare` and `compile` before the body of `package`. In a normal invocation, Ant executes targets according to the dependency graph, rather than re-running a target every time another dependency branch references it.
 
-Điểm dễ nhầm: target `compile` được xét chạy **không có nghĩa** `<javac>` bắt buộc biên dịch lại toàn bộ source. Các task có thể tối ưu dựa trên timestamp/đầu vào. Tài liệu nên tách **target được gọi** khỏi **công việc thực tế được thực hiện bên trong**.
+Common point of confusion: evaluating target `compile` **does not mean** `<javac>` necessarily recompiles all sources. Tasks may skip work based on timestamps/inputs. Documentation should separate **which target is invoked** from **the actual work performed inside**.
 
-### `if` / `unless` kiểm tra property có tồn tại
+### `if` / `unless` Check Property Existence
 
-Với cú pháp cơ bản:
+With basic syntax:
 
-- `if="flag"`: chạy phần thân khi property `flag` **đã được định nghĩa**.
-- `unless="flag"`: chạy phần thân khi property `flag` **chưa được định nghĩa**.
+- `if="flag"`: runs the target body when property `flag` **is defined**.
+- `unless="flag"`: runs the target body when property `flag` **is not defined**.
 
-Ant không coi chuỗi `"false"` là một property không tồn tại:
+Ant does not treat the string `"false"` as an undefined property:
 
 ~~~xml
 <property name="skip.tests" value="false"/>
 
 <target name="test" unless="skip.tests">
-    <!-- Phan than target khong chay vi skip.tests DA TON TAI. -->
+    <!-- Target body does NOT run because skip.tests ALREADY EXISTS. -->
 </target>
 ~~~
 
-Nếu người dùng muốn tùy chọn boolean, hãy tạo property điều kiện từ phép so sánh thực:
+If users want a boolean option, derive a conditional property from an actual comparison:
 
 ~~~xml
 <property name="with.integration.tests" value="false"/>
@@ -286,44 +286,44 @@ Nếu người dùng muốn tùy chọn boolean, hãy tạo property điều ki�
 
 <target name="integration-test"
         if="integration.tests.enabled"
-        description="Chay test tich hop neu duoc bat">
+        description="Run integration tests if enabled">
     <echo message="Integration tests enabled."/>
-    <!-- Goi test runner that tai day. -->
+    <!-- Call real test runner here. -->
 </target>
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 ant integration-test
 ant -Dwith.integration.tests=true integration-test
 ~~~
 
-Lệnh đầu bỏ qua phần thân, lệnh thứ hai cho phép thực thi nếu property điều kiện không bị thiết lập theo cách khác trước đó. Đối với build production, nên validate giá trị input rõ ràng; typo như `tru` không nên im lặng khiến test bị skip.
+The first command skips the body, while the second enables execution unless the conditional property was already set differently beforehand. For production builds, validate input values explicitly; a typo like `tru` should not silently cause tests to be skipped.
 
-### Dependency có thể chạy ngay cả khi target bị skip
+### Dependencies Can Run Even When a Target Is Skipped
 
-Đây là chi tiết cần ghi trong tài liệu nếu target phụ thuộc có side effect:
+This is an important detail to document if dependent targets have side effects:
 
 ~~~xml
 <target name="prepare-test-service">
-    <echo message="Thuc hien buoc chuan bi test service"/>
+    <echo message="Running test service preparation step"/>
 </target>
 
 <target name="integration-test"
         depends="prepare-test-service"
         if="integration.tests.enabled">
-    <echo message="Chay integration tests"/>
+    <echo message="Running integration tests"/>
 </target>
 ~~~
 
-Ant đánh giá dependency trước khi quyết định có chạy **phần thân** của `integration-test` theo `if`/`unless` hay không. Vì vậy `prepare-test-service` có thể vẫn chạy dù test bị skip. Nếu target prepare thực sự khởi động dịch vụ hoặc thay database, cần chuyển điều kiện tới đúng bước chuẩn bị hoặc thiết kế lại đồ thị.
+Ant evaluates dependencies before deciding whether to run the **body** of `integration-test` based on `if`/`unless`. Thus `prepare-test-service` may still execute even when tests are skipped. If a prepare target actually starts services or alters a database, move the condition to the preparation step as well or redesign the dependency graph.
 
-Điều này làm thay đổi tài liệu cần viết: không được nói “`integration-test` không đụng tới database nếu flag bằng false” khi dependency đã can thiệp database trước đó.
+This changes what documentation must say: do not claim "`integration-test` does not touch the database when the flag is false" if a dependency already interacts with the database beforehand.
 
-### Fail sớm khi thiếu điều kiện bắt buộc
+### Fail Early When Required Preconditions Are Missing
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="internal.validate-inputs">
@@ -335,19 +335,19 @@ Ví dụ:
 </target>
 ~~~
 
-Đối với file, environment hoặc tool bắt buộc, lỗi nên nói rõ **tên input và giá trị mong đợi**. Nếu cấu hình sai làm target skip hoặc tiếp tục âm thầm, người dùng có thể lấy artifact thiếu dữ liệu và tưởng build đã thành công.
+For required files, environments, or tools, errors should clearly state **the input name and expected value**. If misconfiguration causes a target to skip or continue silently, users may pick up incomplete artifacts and assume the build succeeded.
 
-## 7. Ví dụ `build.xml` tự mô tả dành cho project Java nhỏ
+## 7. Self-Documenting `build.xml` Example for a Small Java Project
 
-Đây là một cấu hình tối giản có bốn target công khai và hai target nội bộ. Nó giả định có source Java trong `src/main/java`, đã cài JDK/Ant tương thích và không có dependency ngoài JDK.
+Here is a minimal configuration with four public targets and two internal targets. It assumes Java sources exist in `src/main/java`, a compatible JDK/Ant installation is available, and there are no external dependencies outside the JDK.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="sample-app" default="help" basedir=".">
     <description>
-        Build Java bang Apache Ant.
-        Target cong khai: help, compile, package, clean.
-        Hop dong chi tiet: docs/BUILDING.md.
+        Java build with Apache Ant.
+        Public targets: help, compile, package, clean.
+        Detailed contract: docs/BUILDING.md.
     </description>
 
     <property file="build.properties"/>
@@ -358,9 +358,9 @@ Ví dụ:
     <property name="dist.dir" location="build/dist"/>
 
     <target name="help"
-            description="Hien thi huong dan va tai lieu build">
-        <echo message="Chay: ant -projecthelp"/>
-        <echo message="Tai lieu: docs/BUILDING.md"/>
+            description="Show build instructions and documentation">
+        <echo message="Run: ant -projecthelp"/>
+        <echo message="Docs: docs/BUILDING.md"/>
     </target>
 
     <target name="internal.validate-inputs">
@@ -368,7 +368,7 @@ Ví dụ:
                    type="dir"
                    property="source.dir.exists"/>
         <fail unless="source.dir.exists"
-              message="Thieu thu muc source src/main/java"/>
+              message="Missing source directory src/main/java"/>
     </target>
 
     <target name="internal.prepare-dirs"
@@ -378,7 +378,7 @@ Ví dụ:
 
     <target name="compile"
             depends="internal.prepare-dirs"
-            description="Bien dich Java vao build/classes">
+            description="Compile Java into build/classes">
         <javac srcdir="${src.dir}"
                destdir="${classes.dir}"
                release="${java.release}"
@@ -388,20 +388,20 @@ Ví dụ:
 
     <target name="package"
             depends="compile"
-            description="Tao JAR build/dist/sample-app.jar">
+            description="Create JAR build/dist/sample-app.jar">
         <mkdir dir="${dist.dir}"/>
         <jar destfile="${dist.dir}/sample-app.jar"
              basedir="${classes.dir}"/>
     </target>
 
     <target name="clean"
-            description="Xoa output duoi build/">
+            description="Delete outputs under build/">
         <delete dir="build" quiet="true"/>
     </target>
 </project>
 ~~~
 
-Ví dụ gọi:
+Invocation examples:
 
 ~~~bash
 ant -projecthelp
@@ -411,114 +411,114 @@ ant clean
 ant clean package
 ~~~
 
-**Hợp đồng thực tế của ví dụ:**
+**Actual contract of the example:**
 
-| Target | Đầu vào | Đầu ra | Điều kiện chạy | Tác dụng phụ |
+| Target | Inputs | Outputs | Execution conditions | Side effects |
 |---|---|---|---|---|
-| `help` | `build.xml` | Console | Mặc định, không phụ thuộc class | In hướng dẫn |
-| `compile` | `src/main/java`, JDK, `java.release` | `build/classes/**` | Validate thư mục source; compiler hỗ trợ release | Tạo/ghi đè class |
-| `package` | Inputs của compile, classes | `build/dist/sample-app.jar` | Depends on compile | Tạo/ghi đè JAR |
-| `clean` | Project root | Không tạo artifact | Không depends | Xóa `build/**` |
+| `help` | `build.xml` | Console | Default, no class dependencies | Prints guidance |
+| `compile` | `src/main/java`, JDK, `java.release` | `build/classes/**` | Validates source directory; compiler supports release | Creates/overwrites classes |
+| `package` | Compile inputs, classes | `build/dist/sample-app.jar` | Depends on compile | Creates/overwrites JAR |
+| `clean` | Project root | Produces no artifact | No dependencies | Deletes `build/**` |
 
-Cấu hình trên không có test runner và không cấu hình `classpathref` cho thư viện ngoài. Dự án có thư viện hoặc test phải thêm chúng vào build và hợp đồng tài liệu. Đồng thời, nếu cho phép override các property đường dẫn `src.dir`/`classes.dir`/`dist.dir` từ CLI hoặc file cấu hình, cần cập nhật mô tả output và chính sách `clean` cho phù hợp.
+This configuration has no test runner and no `classpathref` for external libraries. Projects with libraries or tests must add them to both the build and the documented contract. Likewise, if overriding path properties `src.dir`/`classes.dir`/`dist.dir` via CLI or config files is permitted, update the output description and `clean` policy accordingly.
 
-Không nhất thiết coi tên target bắt đầu bằng `internal.` là private ở mức engine: đó là quy ước để người bảo trì biết không được xây automation phụ thuộc trực tiếp vào target này.
+Target names beginning with `internal.` are not private at the engine level: it is a naming convention so maintainers know not to build automation directly against those targets.
 
-## 8. Mẫu tài liệu `docs/BUILDING.md` cho người mới
+## 8. `docs/BUILDING.md` Documentation Template for Newcomers
 
-Bên cạnh `ant -p`, một tài liệu lệnh công khai nên có những câu lệnh người dùng có thể sao chép, điều kiện môi trường, output và hướng xử lý lỗi.
+Alongside `ant -p`, public command documentation should include copy-pasteable commands, environment prerequisites, outputs, and troubleshooting steps.
 
 ~~~markdown
-# Build với Apache Ant
+# Building with Apache Ant
 
-## Yêu cầu môi trường
-- Apache Ant và JDK theo phiên bản đã được dự án chấp thuận.
-- Chạy tại project root hoặc dùng script wrapper của repository.
-- Có mã Java trong src/main/java/.
+## Environment Requirements
+- Apache Ant and JDK versions approved by the project.
+- Run from the project root or via the repository wrapper script.
+- Java sources present in src/main/java/.
 
-## Xem các lệnh được hỗ trợ
+## List Supported Commands
 ./scripts/antw.sh -projecthelp
 
 ## Compile
 ./scripts/antw.sh compile
 
-Input: src/main/java/** và compile classpath.
-Output: build/classes/.
-Lỗi: thiếu source hoặc compiler thất bại.
+Inputs: src/main/java/** and compile classpath.
+Outputs: build/classes/.
+Failures: missing sources or compiler failure.
 
 ## Package
 ./scripts/antw.sh clean package
 
-Input: source, dependency, build config.
-Output: build/dist/sample-app.jar.
-Không upload artifact lên hệ thống ngoài.
+Inputs: sources, dependencies, build config.
+Outputs: build/dist/sample-app.jar.
+Does not upload artifacts to external systems.
 
 ## Clean
 ./scripts/antw.sh clean
 
-Xóa: build/ trong project.
-Không xóa: source, cấu hình hay dependency cache.
+Deletes: build/ within the project.
+Preserves: sources, configuration, and dependency caches.
 
-## Java release (nếu project hỗ trợ)
+## Java Release (if supported by project)
 ./scripts/antw.sh -Djava.release=17 package
 
-## Khắc phục lỗi
-- Không có src/main/java/: kiểm tra checkout hoặc đường dẫn project.
-- Compiler không hỗ trợ release: xác minh JDK.
-- Không thể ghi JAR: kiểm tra quyền ghi build/dist.
+## Troubleshooting
+- Missing src/main/java/: check your checkout or project directory.
+- Compiler does not support release: verify installed JDK.
+- Cannot write JAR: check write permissions on build/dist.
 ~~~
 
-Ở dự án thật, chỉ cung cấp lệnh wrapper nếu script đó tồn tại; nêu rõ cách chạy trên Linux/macOS/Windows nếu hỗ trợ nhiều hệ điều hành. Tài liệu cũng nên phân biệt **build sạch** (`clean package`) và **build gia tăng** (`package`) khi các task tạo kết quả khác nhau do output cũ.
+In a real project, only provide wrapper commands if that script actually exists; document commands for Linux/macOS/Windows if multiple operating systems are supported. Documentation should also distinguish **clean builds** (`clean package`) from **incremental builds** (`package`) when tasks produce different outcomes due to prior outputs.
 
-Khi cùng một target được CI và developer gọi với option khác nhau, ghi ví dụ riêng cho hai ngữ cảnh: phiên bản toolchain, service test, property và yêu cầu quyền có thể khác.
+When the same target is called by CI and developers with different options, document separate examples for both contexts: toolchain versions, test services, properties, and permissions may differ.
 
-## 9. Công khai rõ điều kiện của các target tác động ra bên ngoài
+## 9. Explicitly Publishing Conditions for Targets with External Impact
 
-Các target như `publish`, `deploy`, `sign`, `db-migrate` hoặc `upload-docs` cần hợp đồng chi tiết hơn vì có thể tác động repository, server, database hoặc hệ thống khác.
+Targets such as `publish`, `deploy`, `sign`, `db-migrate`, or `upload-docs` require a more detailed contract because they affect repositories, servers, databases, or other external systems.
 
-| Trường cần mô tả | Ví dụ |
+| Field to describe | Example |
 |---|---|
-| Người gọi được phép | Pipeline release hoặc vai trò vận hành đã được cấp quyền |
-| Điều kiện trước | Artifact đã build/test; version/tag hợp lệ; endpoint cho phép |
-| Đầu vào | File artifact, SHA-256, version, URL đích, credential |
-| Đầu ra | Artifact trong repository hoặc môi trường triển khai được thay đổi |
-| Side effect | Upload, ghi đè, cập nhật trạng thái từ xa, restart service |
-| Lỗi và phục hồi | Quy tắc dừng, tránh publish dở dang, rollback/retry |
-| Khả năng chạy lại | Có thể đẩy cùng version lần thứ hai không? |
-| Bằng chứng | Commit, bản toolchain, artifact digest, log publish |
+| Authorized callers | Release pipeline or authorized operations role |
+| Preconditions | Artifact built and tested; valid version/tag; permitted endpoint |
+| Inputs | Artifact file, SHA-256, version, destination URL, credentials |
+| Outputs | Artifact in repository or modified deployment environment |
+| Side effects | Upload, overwrite, remote state update, service restart |
+| Failures and recovery | Stop rules, avoiding partial publish, rollback/retry |
+| Rerunnability | Can the same version be pushed a second time? |
+| Evidence | Commit, toolchain version, artifact digest, publish log |
 
-Ví dụ điều kiện tồn tại property:
+Example property-existence check:
 
 ~~~xml
 <target name="internal.validate-publish">
     <fail unless="release.version"
-          message="Thieu release.version"/>
+          message="Missing release.version"/>
     <fail unless="publish.repository"
-          message="Thieu publish.repository"/>
+          message="Missing publish.repository"/>
 </target>
 
 <target name="publish"
         depends="internal.validate-publish,package"
-        description="Phat hanh artifact khi du dieu kien">
-    <!-- Goi publisher that tai day. -->
+        description="Publish artifact when preconditions are met">
+    <!-- Invoke actual publisher here. -->
 </target>
 ~~~
 
-Đây chỉ là minh họa **validation sơ bộ**; `<fail unless="...">` kiểm tra property có tồn tại, chưa kiểm tra giá trị hợp lệ hay quyền publish. Credential phải được cấp phát qua cơ chế an toàn của CI hoặc môi trường, không coi một `-Dpublish.allowed=true` do người dùng tự truyền là chứng minh có quyền. Việc kiểm soát truy cập thực sự thuộc hệ thống CI và repository đích.
+This illustrates **preliminary validation** only; `<fail unless="...">` checks that properties exist, not that values are valid or that publish authorization exists. Credentials must be provisioned through secure CI or environment mechanisms, never treating a user-supplied `-Dpublish.allowed=true` as proof of authorization. Real access control belongs in the CI system and target repository.
 
-Trong ví dụ, thứ tự `depends="internal.validate-publish,package"` được chọn để fail về property trước khi chạy package. Nếu `package` có side effect hoặc tốn thời gian, thứ tự dependency có tác động vận hành và cần được tài liệu hóa đúng.
+In the example, `depends="internal.validate-publish,package"` is ordered to fail on missing properties before running `package`. If `package` has side effects or takes significant time, dependency order has operational impact and must be documented accurately.
 
-## 10. Trạng thái skip, up-to-date và chạy lại
+## 10. Skip, Up-to-Date, and Rerun Behavior
 
-Một target được Ant gọi không đồng nghĩa mọi task trong đó đã xử lý lại toàn bộ input:
+Ant invoking a target does not mean every task inside it reprocessed all inputs:
 
-- `<javac>` có thể bỏ qua source khi class tương ứng được xem là mới hơn theo cơ chế timestamp.
-- `<uptodate>` có thể tạo property mô tả một output được coi là hiện hành so với các source đã khai báo.
-- `if`/`unless` có thể làm target bỏ qua phần thân dù dependency trước đó đã chạy.
-- `<antcall>` tạo một ngữ cảnh gọi target khác; cần hiểu vòng đời property và khả năng thực thi lại khi dùng thay cho `depends`.
-- Chạy `ant package` lần thứ hai là một invocation mới, khác với việc một target bị lặp trong đồ thị dependency của cùng invocation.
+- `<javac>` may skip sources whose corresponding classes are considered newer by timestamp.
+- `<uptodate>` can set a property indicating an output is considered current relative to declared sources.
+- `if`/`unless` can skip a target's body even though earlier dependencies ran.
+- `<antcall>` creates a separate target invocation context; property lifecycles and re-execution behavior must be understood when used instead of `depends`.
+- Running `ant package` a second time is a new invocation, distinct from a target appearing multiple times in the dependency graph of a single invocation.
 
-Ví dụ cơ chế up-to-date:
+Example up-to-date check:
 
 ~~~xml
 <target name="internal.check-report">
@@ -531,157 +531,156 @@ Ví dụ cơ chế up-to-date:
 <target name="generate-report"
         depends="internal.check-report"
         unless="report.current"
-        description="Tao report khi input thay doi">
-    <!-- Generator that cua project tao summary.txt. -->
+        description="Generate report when inputs change">
+    <!-- Project's actual generator producing summary.txt. -->
 </target>
 ~~~
 
-Đoạn ví dụ giả định thư mục `src/report-data` và generator tồn tại. Cần xem xét riêng trường hợp xóa input, thay đổi phiên bản generator hoặc cấu hình ngoài danh sách source. **Timestamp không bảo đảm output có cùng bytes** khi công cụ, dependency hoặc cấu hình thay đổi.
+This snippet assumes `src/report-data` and the generator exist. Deleted inputs, generator version upgrades, or configuration changes outside the listed source files must be handled separately. **Timestamps do not guarantee identical output bytes** when tools, dependencies, or configurations change.
 
-Khi mô tả khả năng chạy lại, tài liệu nên nêu:
+When documenting rerunnability, state:
 
-1. Có thể gọi target nhiều lần trên cùng checkout không?
-2. Có ghi đè output hay fail khi output đã tồn tại?
-3. Khi dừng giữa chừng, có để lại file tạm/đầu ra dở dang không?
-4. Có cần `clean` hoặc workspace sạch trước một bản phát hành không?
-5. Có phát sinh side effect từ xa không thể đảo ngược không?
+1. Can the target be invoked multiple times on the same checkout?
+2. Does it overwrite outputs or fail if outputs already exist?
+3. If interrupted mid-run, can it leave temporary files or partial outputs behind?
+4. Is `clean` or a clean workspace required before a release build?
+5. Does it produce irreversible remote side effects?
 
-Ví dụ một target `package` có thể chạy lại an toàn với đúng các đường dẫn output của nó; điều đó không tự chứng minh hai JAR có cùng SHA-256 nếu timestamp hoặc thứ tự entry thay đổi. Một target `publish` có thể cần cơ chế chống publish lại cùng version.
+For instance, a `package` target may be safely rerunnable for its own output paths; that alone does not prove two JARs share the same SHA-256 if timestamps or entry ordering vary. A `publish` target may need safeguards against re-publishing the same version.
 
-## 11. Ghi lỗi và bằng chứng hoàn thành cho người vận hành
+## 11. Recording Failures and Completion Evidence for Operators
 
-Tài liệu nên giúp phân biệt bốn trạng thái:
+Documentation should help distinguish four states:
 
-| Trạng thái | Dấu hiệu |
+| State | Indicator |
 |---|---|
-| **Chạy thành công** | Ant kết thúc thành công, output kỳ vọng tồn tại tại path công bố |
-| **Bỏ qua theo điều kiện** | Property `if`/`unless` hoặc kiểm tra up-to-date làm phần thân không chạy |
-| **Thất bại trước khi chạy** | Thiếu file, tool, cấu hình, permission hoặc dịch vụ bắt buộc |
-| **Thất bại khi thực thi** | Compile/test/generator/CLI lỗi hoặc không ghi được output |
+| **Succeeded** | Ant exits successfully; expected outputs exist at published paths |
+| **Conditionally skipped** | `if`/`unless` property or up-to-date check bypassed the target body |
+| **Failed before running** | Missing required files, tools, configuration, permissions, or services |
+| **Failed during execution** | Compiler/test/generator/CLI error or unable to write output |
 
-Một lỗi rõ ràng nên có tên input và bối cảnh:
+A clear error message includes the input name and context:
 
 ~~~xml
 <fail unless="source.dir.exists"
-      message="Thieu thu muc src/main/java (project root)."/>
+      message="Missing directory src/main/java (project root)."/>
 ~~~
 
-Nếu target gọi executable bằng `<exec>`, cần xác định chính sách exit status, chẳng hạn `failonerror="true"` hoặc kiểm tra result property. Một build không nên tiếp tục tạo artifact phát hành từ bước CLI đã báo lỗi mà không có cơ chế xử lý lỗi rõ ràng.
+If a target runs an executable via `<exec>`, define the exit status policy, such as `failonerror="true"` or inspecting the result property. A build should not proceed to produce a release artifact from a failing CLI step without explicit error handling.
 
-Với target test, cần ghi liệu test thất bại có làm job fail, report nằm đâu và trường hợp không tìm thấy test có được coi là thành công không. Với target publish, cần nói rõ khi upload lỗi thì có thể có artifact dở dang từ xa hay không, và phải làm gì khi retry.
+For test targets, document whether test failures fail the job, where reports are written, and whether finding zero tests is treated as success. For publish targets, state whether failed uploads can leave partial remote artifacts and what steps are required on retry.
 
-## 12. Dùng sơ đồ target để nhìn thấy đường đi của dữ liệu
+## 12. Using Target Diagrams to Show Data Flow
 
-Một sơ đồ phụ thuộc ngắn hữu ích khi target công khai gọi qua nhiều lớp:
+A short dependency diagram helps when public targets traverse multiple layers:
 
 ~~~mermaid
 flowchart LR
     A["package"] --> B["compile"]
     B --> C["internal.prepare-dirs"]
     C --> D["internal.validate-inputs"]
-    D --> E["Kiểm tra source"]
-    C --> F["Tạo build/classes"]
-    B --> G["Tạo classes"]
-    A --> H["Tạo build/dist/sample-app.jar"]
-    X["clean"] --> Y["Xóa build/"]
-    Z["help"] --> W["Hiển thị hướng dẫn"]
+    D --> E["Validate sources"]
+    C --> F["Create build/classes"]
+    B --> G["Generate classes"]
+    A --> H["Create build/dist/sample-app.jar"]
+    X["clean"] --> Y["Delete build/"]
+    Z["help"] --> W["Display instructions"]
 ~~~
 
-Mũi tên từ target tới dependency trong sơ đồ diễn đạt **yêu cầu phụ thuộc**, trong khi lúc thực thi dependency phải hoàn thành trước phần thân target phụ thuộc. Với các target có network, database hoặc xóa file, nên gắn ghi chú side effect vào đúng nút, để reviewer không hiểu nhầm một target “chỉ build” nhưng thực tế kích hoạt bước có tác động bên ngoài.
+Arrows from a target to its dependency express **dependency requirements**, while at execution time the dependency must finish before the dependent target's body runs. For targets involving network calls, databases, or file deletion, annotate side effects on the corresponding nodes so reviewers do not mistake a "build-only" target that actually triggers external side effects.
 
-Sơ đồ có giá trị hơn khi được cập nhật cùng lúc với `depends`. Không dùng sơ đồ đẹp để thay thế hợp đồng đầu vào/output mà người dùng cần tra cứu.
+Diagrams stay valuable when updated alongside `depends`. Do not substitute a pretty diagram for the input/output contract users need to look up.
 
-## 13. Bảo trì hợp đồng khi refactor build
+## 13. Maintaining Contracts During Build Refactoring
 
-Những thay đổi tưởng là nội bộ có thể phá cách người khác dùng target:
+Changes that look internal can break how others use targets:
 
-- Đổi tên `jar` thành `package` làm script CI cũ không còn gọi được.
-- Đổi output từ `dist/app.jar` sang `build/dist/app.jar` làm bước upload không tìm thấy file.
-- Thêm `depends="prepare-db"` khiến target test có thêm side effect.
-- Đổi mặc định của property hoặc từ `if` sang `unless` khiến hành vi skip khác đi.
-- Thay `clean` để xóa thêm cache hoặc generated source ngoài phạm vi đã công bố.
+- Renaming `jar` to `package` breaks legacy CI scripts.
+- Moving output from `dist/app.jar` to `build/dist/app.jar` causes upload steps to miss the file.
+- Adding `depends="prepare-db"` introduces a new side effect to a test target.
+- Changing a property default or switching `if` to `unless` alters skip behavior.
+- Changing `clean` to delete additional caches or generated sources outside its published scope.
 
-Khi sửa một target công khai, nên cập nhật cùng một thay đổi:
+When modifying a public target, update together in the same change:
 
-1. **Người gọi:** lệnh trong README, scripts, CI/CD workflow và target phụ thuộc.
-2. **Cú pháp:** tên target, property, giá trị mặc định, cách override, working directory.
-3. **Điều kiện:** dependencies, `if`/`unless`, validation và hành vi skip.
-4. **Đầu vào/đầu ra:** đường dẫn, tên artifact, định dạng báo cáo, side effect.
-5. **Mô tả gần code:** project/target `description` và comment quan trọng.
-6. **Tài liệu dài:** bảng hợp đồng, ví dụ CLI và troubleshooting.
-7. **Tương thích:** có cần alias tạm cho tên target cũ không?
-8. **Kiểm chứng:** build/test phù hợp và quan sát output, exit code theo phạm vi thay đổi.
+1. **Callers:** commands in README, scripts, CI/CD workflows, and dependent targets.
+2. **Syntax:** target names, properties, default values, overrides, working directory.
+3. **Conditions:** dependencies, `if`/`unless`, validation, and skip behavior.
+4. **Inputs/outputs:** paths, artifact names, report formats, side effects.
+5. **Near-code descriptions:** project/target `description` attributes and key comments.
+6. **Long-form docs:** contract tables, CLI examples, and troubleshooting.
+7. **Compatibility:** whether a temporary alias is needed for the old target name.
+8. **Verification:** run appropriate builds/tests and observe outputs and exit codes across the change scope.
 
-Ví dụ giữ tên cũ trong giai đoạn chuyển đổi:
+Example of keeping the old name during a transition:
 
 ~~~xml
 <target name="package"
         depends="compile"
-        description="Tao artifact chinh">
-    <!-- Logic dong goi o day. -->
+        description="Create main artifact">
+    <!-- Packaging logic here. -->
 </target>
 
 <target name="jar"
         depends="package"
-        description="Alias tam thoi; hay chuyen sang package">
-    <echo message="Target jar se duoc thay bang package."/>
+        description="Temporary alias; migrate to package">
+    <echo message="Target jar will be replaced by package."/>
 </target>
 ~~~
 
-Với cấu hình này, người gọi `ant jar` vẫn thực hiện `package` trước khi nhận thông báo. Nếu dự án có thời điểm bỏ alias, ghi rõ mốc đó trong tài liệu. Đổi tên lệnh công khai nên được xem giống đổi API có người dùng bên ngoài.
+With this setup, callers running `ant jar` still execute `package` before seeing the notice. If the project plans a removal date for the alias, document that milestone clearly. Renaming public commands should be treated like changing an API with external consumers.
 
-Nếu build được tách thành file con qua `<import>` hoặc `<include>`, tài liệu nên mô tả tập target công khai của **project tổng thể**. Không nên bắt người dùng tự ghép nhiều danh sách target từ các file XML khác nhau.
+If the build is split into subfiles via `<import>` or `<include>`, documentation should describe the public target set of the **overall project**. Do not force users to assemble target lists manually from multiple XML files.
 
-## 14. Mẫu hợp đồng để dùng khi thêm target mới
+## 14. Contract Template for Adding New Targets
 
-Có thể dùng khuôn sau cho mỗi target được hỗ trợ:
+You can use the following template for each supported target:
 
 ~~~markdown
-## <tên target>
+## <target name>
 
-**Mục đích:** <Hành động và kết quả người gọi nhận được>
+**Purpose:** <Action and outcome received by caller>
 
-**Người gọi:** <Developer / CI / Release operator>
+**Callers:** <Developer / CI / Release operator>
 
-**Cách gọi:** ant <tên target> [các property được hỗ trợ]
+**Invocation:** ant <target name> [supported properties]
 
-**Điều kiện trước:**
-- <Ant, JDK, toolchain, file và dịch vụ bắt buộc>
-- <quyền truy cập và cấu hình cần thiết>
+**Preconditions:**
+- <Required Ant, JDK, toolchain, files, and services>
+- <Required permissions and configuration>
 
-**Properties và environment:**
-| Tên | Bắt buộc | Mặc định | Giá trị hợp lệ |
+**Properties and environment:**
+| Name | Required | Default | Valid values |
 |---|---|---|---|
-| <property> | Có/Không | <giá trị> | <quy tắc> |
+| <property> | Yes/No | <value> | <rules> |
 
-**Dependencies:** <target phụ thuộc và side effect của chúng>
+**Dependencies:** <Dependent targets and their side effects>
 
-**Đầu vào:** <source, cấu hình, JAR, executable và dịch vụ>
+**Inputs:** <Sources, config, JARs, executables, and services>
 
-**Đầu ra:** <artifact, report, log, state từ xa>
+**Outputs:** <Artifacts, reports, logs, remote state>
 
-**Điều kiện chạy/skip:** <if/unless, up-to-date, policy CI>
+**Run/skip conditions:** <if/unless, up-to-date, CI policy>
 
-**Tác dụng phụ:** <tạo, ghi đè, xóa, upload, đổi DB>
+**Side effects:** <Creates, overwrites, deletes, uploads, DB changes>
 
-**Thành công:** <dấu hiệu có thể quan sát>
+**Success:** <Observable signs>
 
-**Thất bại:** <điều kiện và trạng thái output khi lỗi>
+**Failure:** <Conditions and output state on error>
 
-**Chạy lại:** <idempotence, clean, retry, overwrite>
+**Rerun:** <Idempotence, clean, retry, overwrite>
 
-**Ví dụ:** <lệnh CLI thực tế của dự án>
+**Examples:** <Actual project CLI commands>
 
-**Liên hệ:** <file hoặc tài liệu vận hành bổ sung>
+**References:** <Additional files or operational docs>
 ~~~
 
-Đây chỉ là **khuôn trình bày**, không phải hợp đồng được mặc định áp dụng cho mọi project Ant. Với target nhỏ như `help`, một đoạn ngắn có thể đủ; với `publish`, mọi điều kiện quyền, artifact và hành vi retry cần được nêu cụ thể.
+This is strictly a **presentation template**, not a default contract automatically satisfied by every Ant project. For a small target like `help`, a short paragraph suffices; for `publish`, every permission check, artifact detail, and retry behavior must be spelled out.
 
-## 15. Kết quả bảo trì mong muốn
+## 15. Desired Maintenance Outcome
 
-Giả sử một đồng nghiệp vừa clone repository và cần “tạo JAR để thử nghiệm”. Nếu hợp đồng build được tài liệu hóa tốt, họ có thể đọc hướng dẫn toolchain, chạy `ant -projecthelp`, chọn `package`, biết source/JDK nào bắt buộc, chạy đúng câu lệnh ví dụ, lấy JAR ở đường dẫn đã nêu và hiểu rằng lệnh này chưa upload gì lên server.
+Suppose a teammate just cloned the repository and needs to "build a JAR for testing." When the build contract is well documented, they can check the toolchain guide, run `ant -projecthelp`, pick `package`, see which sources/JDK are required, run the exact example command, retrieve the JAR at the documented path, and know that the command does not upload anything to a server.
 
-Khi lệnh thất bại, họ có thể đối chiếu lỗi “thiếu source”, “compiler không hỗ trợ release” hoặc “không ghi được output” với phần troubleshooting; khi lệnh thành công, họ có thể xác nhận artifact và hiểu những file nào sẽ bị `clean` xóa ở lượt sau.
+When the command fails, they can match errors like "missing source", "compiler does not support release", or "unable to write output" against the troubleshooting section; when it succeeds, they can verify the artifact and know which files `clean` will remove on the next run.
 
-**Nguyên tắc cốt lõi:** mỗi target Ant công khai cần có một hợp đồng dễ tìm và có thể kiểm chứng về **cách gọi, đầu vào, đầu ra, điều kiện chạy, dependency, tác dụng phụ, lỗi và khả năng chạy lại**. Giữ `description` trong XML đồng bộ với tài liệu build giúp các lệnh Ant trở thành giao diện ổn định khi mã nguồn, pipeline và đội ngũ phát triển thay đổi.
-
+**Core principle:** every public Ant target needs an easy-to-find, verifiable contract covering **invocation, inputs, outputs, execution conditions, dependencies, side effects, failure modes, and rerunnability**. Keeping XML `description` attributes synchronized with build documentation turns Ant commands into a stable interface as code, pipelines, and teams evolve.

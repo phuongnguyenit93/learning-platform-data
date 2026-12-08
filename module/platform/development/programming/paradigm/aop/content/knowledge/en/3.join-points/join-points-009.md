@@ -1,67 +1,67 @@
-# Những thao tác không thuộc mô hình join point của công cụ đang dùng
+# Operations Outside the Join Point Model of the Tool in Use
 
-> **Mục tiêu:** Hiểu vì sao một hoạt động xảy ra trong chương trình nhưng không nhất thiết là **join point** mà một công cụ lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP) nhận diện được; phân biệt giới hạn của **mô hình join point**, **pointcut**, **weaving** và **đường thực thi**; tự xác định vùng được can thiệp, vùng không thể can thiệp, cũng như cách chọn một cơ chế phù hợp để không bỏ sót hành vi quan trọng.
+> **Objective:** Understand why an activity happening in a program is not necessarily a **join point** recognized by an Aspect-Oriented Programming (AOP) tool; distinguish boundaries of the **join point model**, **pointcuts**, **weaving**, and **execution paths**; determine for yourself what can and cannot be intercepted, as well as how to choose a suitable mechanism so important behavior is not missed.
 
-## 1. Một hành vi có thật trong chương trình chưa chắc là join point
+## 1. A Real Behavior in a Program Is Not Necessarily a Join Point
 
-Một chương trình Java có thể tạo đối tượng, gọi phương thức, đọc/ghi trường, chuyển luồng thực thi, ném và bắt ngoại lệ, đồng bộ hóa, gọi mã native, gửi yêu cầu ra mạng, hoặc thay đổi dữ liệu ở hệ thống bên ngoài. Tất cả đều là những hoạt động thật. Nhưng **không phải mọi hoạt động đều là join point của công cụ AOP đang dùng**.
+A Java program can create objects, call methods, read/write fields, switch execution threads, throw and catch exceptions, synchronize, invoke native code, send network requests, or mutate data in external systems. All of these are real operations. Yet **not every operation is a join point of the AOP tool in use**.
 
-Trong AOP, **join point** là một điểm hoặc sự kiện thuộc mô hình thực thi mà cơ chế AOP có khả năng xác định và cho phép kết hợp hành vi bổ sung (*advice*), khi mã liên quan nằm trong phạm vi xử lý của cơ chế.
+In AOP, a **join point** is a point or event in the execution model that an AOP mechanism can identify and attach additional behavior (*advice*) to, when the relevant code lies within the mechanism's processing scope.
 
-Điểm phân biệt then chốt:
+Key distinction:
 
-- **Hoạt động thực tế:** bất kỳ công việc nào hệ thống thực hiện.
-- **Join point theo mô hình:** loại điểm/sự kiện mà công cụ AOP **định nghĩa là có thể can thiệp**.
-- **Join point được pointcut chọn:** điểm thuộc mô hình và thỏa biểu thức lựa chọn.
-- **Join point được weaving/đường thực thi bao phủ:** điểm mà cơ chế kết hợp aspect **thật sự** có khả năng quan sát trong chương trình đang chạy.
-- **Advice đã chạy:** kết quả quan sát được khi mọi điều kiện về mô hình, lựa chọn, triển khai và luồng thực thi đều được đáp ứng.
+- **Actual operation:** any work the system performs.
+- **Model join point:** a kind of point/event that the AOP tool **defines as advisable**.
+- **Pointcut-selected join point:** a point belonging to the model and satisfying the selection expression.
+- **Weaving/execution-path covered join point:** a point that the aspect-combining mechanism **actually** can observe in the running program.
+- **Executed advice:** the observed result when all requirements on model, selection, deployment, and execution flow are satisfied.
 
-Ví dụ, một cơ chế chỉ chặn **lời gọi phương thức qua proxy của giao diện** sẽ không tự biến câu lệnh gán trường `order.status = "PAID"` thành join point mà proxy nhìn thấy. Việc mở rộng pointcut từ “một phương thức” thành “mọi phương thức” **không làm cho gán trường trở thành lời gọi phương thức qua proxy**.
+For example, a mechanism that only intercepts **method calls through an interface proxy** will not automatically turn a field assignment `order.status = "PAID"` into a join point seen by the proxy. Broadening a pointcut from "one method" to "every method" **does not turn field assignment into a method call through a proxy**.
 
-Ngược lại, một mô hình AOP có hỗ trợ join point kiểu **field set** có thể can thiệp vào phép gán trường theo điều kiện và phạm vi weaving phù hợp. Vì vậy, ta không thể kết luận chung rằng “AOP không chặn được gán trường”; kết luận đúng phải là **“cơ chế cụ thể đang xét có hỗ trợ loại join point đó không?”**.
+Conversely, an AOP model supporting **field set** join points can intervene on field assignments given appropriate conditions and weaving scope. Therefore, we cannot generalize that "AOP cannot intercept field writes"; the accurate conclusion is **"does the specific mechanism under consideration support that join point kind?"**.
 
-## 2. Bốn lớp quyết định khả năng can thiệp
+## 2. Four Layers Determining Interception Capability
 
-Có thể đánh giá một hoạt động từ ngoài vào trong theo bốn câu hỏi:
+An operation can be evaluated from outside in via four questions:
 
 ```text
-Hoạt động cần quan sát
+Operation to observe
          |
          v
-(1) Loại hoạt động thuộc JOIN POINT MODEL?
+(1) Does the operation kind belong to the JOIN POINT MODEL?
          |
          v
-(2) POINTCUT có chọn đúng điểm đó?
+(2) Does the POINTCUT select that exact point?
          |
          v
-(3) Mã/đường thực thi nằm trong WEAVING SCOPE?
+(3) Is the code/execution path within WEAVING SCOPE?
          |
          v
-(4) Khi chạy, sự kiện có đi qua cơ chế can thiệp
-    và thỏa những điều kiện động?
+(4) At runtime, does the event cross the interception mechanism
+    and satisfy dynamic conditions?
          |
          v
-Advice có thể được kích hoạt
+Advice can be triggered
 ```
 
-Đây là **mô hình phân tích khái niệm**. Một công cụ thực tế có thể thực hiện các bước theo thứ tự khác hoặc tối ưu một số bước, nhưng bốn câu hỏi vẫn hữu ích để chẩn đoán.
+This is a **conceptual analysis model**. A real tool may perform steps in a different order or optimize certain steps, yet the four questions remain useful for diagnostics.
 
-| Lớp | Câu hỏi | Ví dụ nguyên nhân không chạy advice |
+| Layer | Question | Example reason advice did not run |
 |---|---|---|
-| **Join point model** | Công cụ có hỗ trợ *loại* điểm này? | Chỉ hỗ trợ method invocation qua proxy, không hỗ trợ field write |
-| **Pointcut** | Điểm có thỏa điều kiện lựa chọn? | Pointcut chỉ chọn `save*`, còn phương thức là `commit()` |
-| **Weaving scope** | Mã liên quan đã nằm trong phạm vi cơ chế xử lý? | Một thư viện/mô-đun bị loại khỏi phạm vi weaving |
-| **Runtime path / dynamic match** | Lần chạy cụ thể có đi qua ranh giới can thiệp và thỏa điều kiện? | Lời gọi trực tiếp tới đối tượng đích thay vì đi qua proxy; đối số không khớp |
+| **Join point model** | Does the tool support this *kind* of point? | Only supports method invocation via proxy, does not support field write |
+| **Pointcut** | Does the point match selection criteria? | Pointcut selects `save*`, whereas the method is `commit()` |
+| **Weaving scope** | Is the relevant code inside the mechanism's processing scope? | A library/module was excluded from weaving scope |
+| **Runtime path / dynamic match** | Did the specific run cross the interception boundary and satisfy conditions? | Direct call to the target object instead of going through proxy; arguments did not match |
 
-**Điều kiện tiên quyết:** Nếu một hoạt động **không thuộc join point model**, không có pointcut nào trong **chính mô hình đó** có thể chọn nó. Muốn bao phủ hành vi, có thể cần thay đổi ranh giới thiết kế, một cơ chế weaving khác, một công cụ instrumentation khác hoặc quan sát sự kiện ở cấp phù hợp hơn.
+**Prerequisite:** If an operation **does not belong to the join point model**, no pointcut in **that same model** can select it. To cover the behavior, you may need to change design boundaries, use another weaving mechanism, use a different instrumentation tool, or observe events at a more appropriate level.
 
-## 3. Join point khác với từng câu lệnh và từng tác dụng phụ
+## 3. Join Points Differ From Individual Statements and Side Effects
 
-Sai lầm phổ biến là suy luận: “Trong phương thức có 15 dòng mã, vậy chắc chắn có 15 join point.”
+A common mistake is inferring: "There are 15 lines of code in this method, so there must be 15 join points."
 
-Join point không phải khái niệm đồng nghĩa với **dòng mã**, **biểu thức**, **instruction của JVM** hay **tác dụng phụ nghiệp vụ**.
+A join point is not synonymous with a **line of code**, **expression**, **JVM instruction**, or **business side effect**.
 
-Ví dụ:
+Example:
 
 ```java
 total += price;
@@ -69,88 +69,88 @@ order.status = "PAID";
 System.out.println("Paid");
 ```
 
-Đây là **mã minh họa rời**, không phải chương trình chạy độc lập. Trong đó:
+This is an **isolated illustrative snippet**, not a standalone runnable program. In it:
 
-- `total += price` thực hiện phép đọc/tính toán/gán tùy hình thức biến, nhưng không nhất thiết là join point của mọi AOP.
-- `order.status = "PAID"` là phép ghi trường; chỉ có thể là join point kiểu **field set** nếu mô hình và phạm vi weaving hỗ trợ.
-- `System.out.println(...)` có lời gọi phương thức. Một cơ chế hỗ trợ method call hoặc method execution **có thể** chọn nó, nhưng vẫn phải xét nơi mã được weaving và điều kiện pointcut.
+- `total += price` performs reads/computation/assignment depending on variable form, yet is not necessarily a join point in every AOP system.
+- `order.status = "PAID"` is a field write; it can only be a **field set** join point if the model and weaving scope support it.
+- `System.out.println(...)` involves a method call. A mechanism supporting method call or method execution **may** select it, though where code is woven and pointcut conditions still apply.
 
-Tương tự, thông tin “đã gửi email”, “đã ghi vào cơ sở dữ liệu” hay “đã hoàn tất giao dịch” **không tự là join point**. Đó là sự kiện hoặc kết quả có ý nghĩa nghiệp vụ; join point chỉ có thể đại diện cho một ranh giới kỹ thuật phù hợp nếu ta xác định và công cụ có khả năng quan sát.
+Similarly, facts like "sent an email", "wrote to the database", or "completed a transaction" **are not join points by themselves**. They are events or outcomes with business meaning; a join point can only represent a suitable technical boundary if we define it and the tool can observe it.
 
-## 4. Những loại join point mà các mô hình AOP có thể khác nhau
+## 4. Join Point Kinds That Differ Across AOP Models
 
-Không có một danh sách loại join point duy nhất áp dụng cho mọi cơ chế. Một mô hình AOP ở mức mã/bytecode có thể phong phú hơn một cơ chế dựa trên việc chuyển lời gọi qua đối tượng trung gian.
+There is no single list of join point kinds applicable to every mechanism. A code/bytecode-level AOP model can be richer than a mechanism based on routing calls through an intermediary object.
 
-| Hoạt động trong chương trình | Khả năng trong các mô hình AOP | Câu hỏi phải xác minh |
+| Program operation | Capability across AOP models | Question to verify |
 |---|---|---|
-| **Thực thi phương thức** (*method execution*) | Được nhiều mô hình hỗ trợ theo cách khác nhau | Chọn tại thân phương thức hay tại proxy bao quanh lời gọi? |
-| **Lời gọi phương thức** (*method call*) | Có mô hình coi là join point riêng; có mô hình không | Có thể can thiệp tại **call site** không? |
-| **Gọi constructor** (*constructor call*) | Chỉ một số cơ chế hỗ trợ | Cơ chế có xử lý biểu thức tạo thể hiện không? |
-| **Thực thi constructor** (*constructor execution*) | Chỉ một số cơ chế hỗ trợ | Có nhận diện khi constructor thực sự chạy không? |
-| **Khởi tạo đối tượng** (*initialization*) | Có mô hình định nghĩa riêng | Phạm vi khởi tạo và thứ tự advice là gì? |
-| **Đọc trường** (*field get*) | Không phải khả năng mặc định của mọi công cụ | Có weaving được truy cập trường hay chỉ method? |
-| **Ghi trường** (*field set*) | Tương tự field get | Phép gán trực tiếp, reflection hoặc access đặc biệt có được bao phủ? |
-| **Xử lý ngoại lệ** (*exception handler*) | Một số mô hình có loại join point này | Can thiệp tại khối `catch` hay chỉ quanh method bị lỗi? |
-| **Khởi tạo lớp, thao tác đồng bộ hóa hoặc sự kiện thấp hơn** | Tùy mô hình và phần mở rộng | Loại sự kiện có nằm trong đặc tả thực tế? |
-| **Sự kiện ngoài tiến trình** (thông điệp, bản ghi DB, thay đổi filesystem do tiến trình khác) | Không tự trở thành join point của chương trình Java | Cần quan sát ở API, giao thức hoặc hệ thống sở hữu sự kiện? |
+| **Method execution** | Supported differently by many models | Selected at the method body or at a proxy wrapping the call? |
+| **Method call** | Some models treat it as a distinct join point; some do not | Can it intervene at the **call site**? |
+| **Constructor call** | Supported only by some mechanisms | Does the mechanism handle instance creation expressions? |
+| **Constructor execution** | Supported only by some mechanisms | Does it detect when a constructor actually runs? |
+| **Object initialization** | Some models define this separately | What are initialization scope and advice order? |
+| **Field read** (*field get*) | Not a default capability of every tool | Can it weave field accesses or only methods? |
+| **Field write** (*field set*) | Same as field get | Are direct assignments, reflection, or special accesses covered? |
+| **Exception handler** | Some models include this join point kind | Intervenes at the `catch` block or only around the failing method? |
+| **Class initialization, synchronization ops, or lower-level events** | Depends on model and extensions | Is the event kind in the actual specification? |
+| **Out-of-process events** (messages, DB rows, filesystem changes by another process) | Do not automatically become Java program join points | Should observation sit at the API, protocol, or owning system? |
 
-**Không nên học bảng như một tập quy tắc cứng** kiểu “field access luôn không thể chặn”. Cùng một hoạt động có thể là join point ở một mô hình nhưng không tồn tại trong mô hình khác.
+**Do not memorize the table as rigid rules** like "field access can never be intercepted". The exact same operation can be a join point in one model and nonexistent in another.
 
-### 4.1. Method call khác method execution
+### 4.1. Method Call Differs From Method Execution
 
-- **Call**: vị trí chương trình **phát sinh lời gọi**.
-- **Execution**: việc phần thân của phương thức đích **được thực thi**.
+- **Call:** the location where the program **issues the call**.
+- **Execution:** the target method body **being executed**.
 
-Một phương thức có thể được gọi từ nhiều vị trí. Với weaving ở call site, quy tắc chọn caller có thể có ý nghĩa; với weaving ở execution, chính phương thức thực thi là trung tâm. Không nên giả định công cụ có cả hai loại chỉ vì nó “chặn được method”.
+One method can be called from many places. With call-site weaving, caller-selection rules make sense; with execution weaving, the executed method itself is central. Do not assume a tool has both kinds just because it "intercepts methods".
 
-### 4.2. Phép đọc/ghi trường khác lời gọi getter/setter
+### 4.2. Field Reads/Writes Differ From Getter/Setter Calls
 
 ```java
 account.balance = 100;
 int x = account.balance;
 ```
 
-Nếu chương trình thay bằng `account.setBalance(100)` và `account.getBalance()`, ta đã **thay đổi ranh giới thiết kế** sang lời gọi method. Một công cụ chặn method có thể can thiệp vào getter/setter khi lời gọi đi qua cơ chế của nó, nhưng **không vì thế** can thiệp vào mọi phép gán/đọc trường trực tiếp khác.
+If the program replaces these with `account.setBalance(100)` and `account.getBalance()`, we have **changed the design boundary** to method calls. A tool intercepting methods can intervene on getters/setters when calls pass through its mechanism, yet **does not automatically** intervene on other direct field assignments/reads.
 
-Getter/setter cũng không mặc nhiên đại diện cho **mọi cách** thay đổi trạng thái: còn khởi tạo trong constructor, truy cập trực tiếp, reflection, hoặc những cơ chế khác được ngôn ngữ/runtime cho phép.
+Nor do getters/setters automatically represent **every way** state changes: initialization in constructors, direct access, reflection, or other language/runtime mechanisms still exist.
 
-### 4.3. Exception handler khác “sau khi ném ngoại lệ”
+### 4.3. Exception Handlers Differ From "After Throwing an Exception"
 
-Một advice chạy khi **method kết thúc bằng ngoại lệ** là hành vi quanh một join point method được lựa chọn. Nó không đồng nghĩa với join point tại **khối xử lý ngoại lệ**.
+Advice running when **a method terminates with an exception** is behavior around a selected method join point. It is not synonymous with a join point at **an exception handling block**.
 
-Nếu mô hình có join point *exception handler*, đó là một loại điểm riêng liên quan nơi ngoại lệ được xử lý. Việc “chặn mọi câu lệnh `throw`” lại là yêu cầu khác nữa và không tự suy ra từ việc hỗ trợ after-throwing advice.
+If a model has an *exception handler* join point, that is a separate point kind tied to where the exception is handled. "Intercepting every `throw` statement" is yet another requirement and does not follow automatically from supporting after-throwing advice.
 
-## 5. Vì sao giới hạn của proxy hay bị hiểu thành giới hạn của AOP?
+## 5. Why Proxy Limitations Get Mistaken for AOP Limitations
 
-Trong Java, một cách tạo điểm can thiệp là đưa lời gọi qua **đối tượng trung gian**. Java Dynamic Proxy chuẩn cho phép tạo đối tượng triển khai một hoặc nhiều giao diện và xử lý các lời gọi **phương thức giao diện** qua `InvocationHandler`.
+In Java, one way to create interception points is routing calls through an **intermediary object**. Standard Java Dynamic Proxy lets you create an object implementing one or more interfaces and handle **interface method** calls via `InvocationHandler`.
 
-Nếu caller gọi qua proxy, handler có cơ hội can thiệp. Nếu caller giữ tham chiếu tới đối tượng đích và gọi trực tiếp, handler **không tự chạy**.
+If the caller calls via the proxy, the handler has a chance to intervene. If the caller holds a reference to the target object and calls it directly, the handler **does not automatically run**.
 
-Ví dụ về các ranh giới:
+Boundary illustration:
 
 ```text
 caller --> proxy(TaskService) --> handler --> target.execute()
                  |
-                 +--> điểm quan sát qua proxy
+                 +--> observation point via proxy
 
 caller ------------------------> target.execute()
                                       |
-                                      +--> không qua handler của proxy
+                                      +--> bypasses proxy handler
 
 target.execute() --> this.internal()
                          |
-                         +--> không phải một lời gọi mới qua proxy
+                         +--> not a new call through the proxy
 ```
 
-Đây là giới hạn của **đường đi qua đối tượng trung gian**, không phải định nghĩa chung của AOP.
+This is a limitation of **routing through an intermediary object**, not the general definition of AOP.
 
-Một cơ chế weaving trực tiếp vào mã có thể quan sát các loại join point khác; mặt khác, chính cơ chế đó vẫn có thể bị giới hạn bởi các lớp được weaving, tình trạng nạp lớp, cấu hình và loại điểm mà nó định nghĩa.
+A mechanism weaving directly into code can observe other join point kinds; at the same time, that mechanism itself can still be bounded by which classes are woven, class-loading timing, configuration, and the point kinds it defines.
 
-## 6. Ví dụ Java 17: những thao tác proxy thực sự quan sát
+## 6. Java 17 Example: What a Proxy Actually Observes
 
-Chương trình sau sử dụng Java Dynamic Proxy để **minh họa một tập điểm can thiệp giới hạn**. Nó không phải framework AOP và không tự triển khai các loại join point nâng cao.
+The following program uses Java Dynamic Proxy to **illustrate a limited set of join points**. It is not an AOP framework and does not implement advanced join point kinds.
 
-Lưu file `JoinPointCoverageDemo.java`:
+Save file `JoinPointCoverageDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -219,14 +219,14 @@ public class JoinPointCoverageDemo {
 }
 ```
 
-Biên dịch và chạy với Java 17 trở lên:
+Compile and run with Java 17 or newer:
 
 ```bash
 javac JoinPointCoverageDemo.java
 java JoinPointCoverageDemo
 ```
 
-**Stdout dự kiến chính xác:**
+**Expected exact stdout:**
 
 ```text
 target.constructor
@@ -243,128 +243,128 @@ target.staticCheck
 completed 2
 ```
 
-### 6.1. Phân tích từng hoạt động
+### 6.1. Analyzing Each Operation
 
-| Hoạt động | Có dòng `intercept` của handler? | Lý do |
+| Operation | Handler `intercept` line present? | Reason |
 |---|---|---|
-| `new TaskServiceImpl()` | Không | Java Dynamic Proxy được tạo **sau** khi target đã được xây dựng; nó không bọc constructor của target |
-| `proxy.execute("A")` | **Có** | Lời gọi phương thức giao diện đi qua proxy |
-| `proxy.ping()` | **Có** | Lời gọi phương thức giao diện đi qua proxy |
-| `internal()` được gọi bên trong `execute()` | Không có intercept mới | Đường gọi nội bộ tới phương thức private trên target không đi qua proxy |
-| `target.execute("B")` | Không | Caller dùng trực tiếp tham chiếu target |
-| `TaskServiceImpl.staticCheck()` | Không | Lời gọi static không đi qua phương thức giao diện của proxy |
+| `new TaskServiceImpl()` | No | Java Dynamic Proxy is created **after** the target is constructed; it does not wrap the target's constructor |
+| `proxy.execute("A")` | **Yes** | Interface method call passes through the proxy |
+| `proxy.ping()` | **Yes** | Interface method call passes through the proxy |
+| `internal()` called inside `execute()` | No new intercept | Internal call to a private method on target does not pass through the proxy |
+| `target.execute("B")` | No | Caller directly uses the target reference |
+| `TaskServiceImpl.staticCheck()` | No | Static call does not pass through the proxy's interface methods |
 
-**Điều quan trọng:** việc không có dòng `intercept` cho một thao tác ở ví dụ **chỉ chứng minh giới hạn của cơ chế Java Dynamic Proxy đang triển khai**. Nó không chứng minh rằng mọi công cụ AOP đều không thể quan sát constructor, method private hoặc method static.
+**Key point:** the absence of an `intercept` line for an operation in this example **only demonstrates the limits of the Java Dynamic Proxy mechanism deployed here**. It does not prove that no AOP tool can observe constructors, private methods, or static methods.
 
-`completed` cuối cùng bằng `2` cho thấy cả `execute("A")` và `execute("B")` **đều chạy nghiệp vụ**, dù handler chỉ quan sát một đường gọi. Không được suy từ “advice không chạy” thành “thao tác nghiệp vụ không xảy ra”.
+`completed` ending at `2` shows that both `execute("A")` and `execute("B")` **ran business logic**, even though the handler observed only one call path. Never infer from "advice did not run" that "the business operation did not occur".
 
-### 6.2. Vì sao ví dụ có `InvocationTargetException`?
+### 6.2. Why Does the Example Have `InvocationTargetException`?
 
-Trong đoạn `method.invoke(target, values)`, nếu phương thức đích ném lỗi, lời gọi phản chiếu có thể bọc nguyên nhân trong `InvocationTargetException`. Handler tháo lớp bọc bằng `e.getCause()` để phần ngoài nhận lỗi gốc. Đây là đặc điểm của reflection trong **ví dụ minh họa**, không phải định nghĩa chung của advice.
+In `method.invoke(target, values)`, if the target method throws an error, the reflective call can wrap the cause in `InvocationTargetException`. The handler unwraps it with `e.getCause()` so outer callers receive the original error. This is a property of reflection in the **illustrative example**, not a general definition of advice.
 
-Để xác nhận một cơ chế thực tế có bảo toàn ngoại lệ, return value và số lần gọi nghiệp vụ hay không, cần viết kiểm thử theo hợp đồng đó, nhất là khi có around advice.
+To confirm whether a real mechanism preserves exceptions, return values, and business invocation counts, write tests against that contract, especially when `around` advice is involved.
 
-## 7. Điều kiện pointcut không thể tự mở rộng tập loại join point
+## 7. Pointcut Conditions Cannot Expand the Set of Join Point Kinds
 
-Giả sử mô hình AOP có tập loại join point được hỗ trợ:
+Suppose an AOP model has a supported set of join point kinds:
 
 ```text
 SupportedTypes = {method execution}
 ```
 
-Ta tạo một pointcut rất rộng:
+We write a very broad pointcut:
 
 ```text
-P = chọn mọi phương thức phù hợp
+P = select every matching method
 ```
 
-**Dù P chọn mọi phương thức, nó không làm xuất hiện loại `field set` hay `constructor call` mới.** Biểu thức pointcut lựa chọn trên miền mà mô hình cung cấp, tương tự một bộ lọc chỉ chọn được các phần tử có trong tập đầu vào.
+**Even if P selects every method, it does not conjure up new `field set` or `constructor call` kinds.** A pointcut expression selects over the domain supplied by the model, much like a filter can only pick elements present in the input set.
 
-Cần tách hai kết luận:
+Separate two conclusions:
 
-- **“Không có join point loại đó”**: không thể lựa chọn bằng pointcut trong mô hình hiện có.
-- **“Join point loại đó có, nhưng pointcut không chọn”**: có thể xem lại biểu thức, cấu hình điều kiện hoặc giá trị động.
+- **"There is no join point of that kind"**: cannot be selected by any pointcut in the current model.
+- **"Join points of that kind exist, yet the pointcut did not select them"**: revisit the expression, condition config, or dynamic values.
 
-Một cách chẩn đoán hợp lý là kiểm tra loại join point **trước**, rồi mới xét biểu thức lựa chọn.
+A sensible diagnostic order checks the join point kind **first**, and only then examines selection expressions.
 
-## 8. Weaving scope: join point có hỗ trợ nhưng mã vẫn chưa được xử lý
+## 8. Weaving Scope: Supported Join Point Kind, Yet Code Remained Unprocessed
 
-Một công cụ AOP có hỗ trợ method execution ở mức mã không có nghĩa mọi lớp trong JVM đều đã được weaving.
+An AOP tool supporting method execution at the code level does not mean every class in the JVM has been woven.
 
-Các nguyên nhân thực tế có thể bao gồm:
+Practical causes can include:
 
-- Lớp thuộc mô-đun/thư viện nằm **ngoài phạm vi weaving** được cấu hình.
-- Lớp được nạp trước khi cơ chế can thiệp phù hợp được kích hoạt; việc xử lý lại lớp có thể không được hỗ trợ.
-- Môi trường runtime hoặc cách đóng gói không cho phép biến đổi một số lớp.
-- Mô hình chỉ áp dụng đối với đối tượng được tạo và quản lý qua ranh giới định trước.
-- Một đường thực thi đi thẳng đến đối tượng đích thay vì lớp trung gian.
-- Điểm đang xét thuộc đoạn mã native hoặc ngoài tiến trình, vượt ra khỏi dạng biểu diễn mà cơ chế xử lý.
+- The class belongs to a module/library **outside the configured weaving scope**.
+- The class loaded before the proper interception mechanism became active; retransforming classes may not be supported.
+- The runtime environment or packaging forbids transforming certain classes.
+- The model applies only to objects created and managed across a predetermined boundary.
+- An execution path goes straight to the target object instead of an intermediary layer.
+- The point in question lies in native code or out of process, outside the representation handled by the mechanism.
 
-Các nguyên nhân này cần được xác minh **trên chương trình đang chạy**. Chỉ nhìn pointcut rồi nhận định “mọi lời gọi đều được chặn” là chưa đủ.
+These causes must be verified **on the running program**. Looking solely at a pointcut and declaring "every call is intercepted" is insufficient.
 
-### 8.1. Join point tĩnh có trong chương trình nhưng không phát sinh khi chạy
+### 8.1. Static Join Point Exists in the Program, Yet Does Not Occur at Runtime
 
-Có những pointcut chọn một vị trí mã hợp lệ, nhưng nhánh chứa vị trí đó **không được thực thi** trong một ca thử cụ thể. Khi đó advice không chạy là điều đúng.
+Some pointcuts select a valid code location, yet the branch containing that location **is not executed** in a specific test case. Advice not running then is the right behavior.
 
-Ví dụ `if (false)` trong một đoạn giả định có thể khiến lời gọi không xảy ra; không nên kết luận do lỗi weaving. Phải tách **điểm được định nghĩa** khỏi **lần xuất hiện động của điểm**.
+For example, `if (false)` in a hypothetical snippet prevents the call from happening; do not blame weaving. Separate **defined points** from **dynamic occurrences of points**.
 
-### 8.2. Không phải mọi lần “gọi cùng tên” đều là cùng loại điểm
+### 8.2. Not Every "Same-Named Call" Is the Same Point Kind
 
-Một lời gọi được tạo bằng reflection, method handle, generated code hoặc kỹ thuật runtime đặc biệt có thể đi qua đường thực thi khác lời gọi trực tiếp trong source. Một cơ chế weaving ở **constructor/method execution** có thể quan sát thân mã được weaving ngay cả khi caller dùng reflection; một cơ chế đặt tại **call site tĩnh** có thể có phạm vi khác. Không gán cùng kết luận cho hai cơ chế chỉ vì cả hai đều “làm AOP”.
+A call made via reflection, method handles, generated code, or special runtime techniques can follow a different execution path from a direct source call. A mechanism weaving at **constructor/method execution** can observe the woven code body even when the caller uses reflection; a mechanism placed at **static call sites** may have different coverage. Do not assign identical conclusions to two mechanisms simply because both "do AOP".
 
-## 9. Private, static, final: không có một quy tắc phủ định chung
+## 9. `private`, `static`, `final`: There Is No Universal Negative Rule
 
-Ba từ khóa Java `private`, `static`, `final` thường xuất hiện trong các câu “AOP không chặn được…” nhưng cần hiểu lý do kỹ thuật.
+The three Java keywords `private`, `static`, and `final` often appear in statements like "AOP cannot intercept...", yet the technical reasons must be understood.
 
-### 9.1. Private method
+### 9.1. Private Methods
 
-Phương thức private **không thể bị override từ lớp con** theo cơ chế đa hình thông thường. Vì vậy, một cơ chế chỉ chặn bằng cách override phương thức ở subclass sẽ có giới hạn với private method. Một cơ chế weaving trực tiếp ở điểm thực thi mã có thể có khả năng khác.
+Private methods **cannot be overridden by subclasses** via normal polymorphism. Thus a mechanism that intercepts solely by overriding methods in a subclass has limits on private methods. A mechanism weaving directly at the code execution point can have different capabilities.
 
-### 9.2. Static method
+### 9.2. Static Methods
 
-Static method gắn với lớp, không được dispatch đa hình theo tham chiếu instance như phương thức interface. Proxy của phương thức interface không thể tự đại diện cho mọi lời gọi static. Công cụ weaving ở call site hoặc method execution có thể xem xét một khả năng khác, tùy mô hình.
+Static methods belong to classes and are not polymorphically dispatched via instance references like interface methods. An interface method proxy cannot automatically represent all static calls. Tools weaving at call sites or method executions can offer different capabilities depending on the model.
 
-### 9.3. Final method và final class
+### 9.3. Final Methods and Final Classes
 
-Nếu một cách can thiệp yêu cầu tạo subclass và override một phương thức, thì **final method không thể override**, còn **final class không thể bị kế thừa**. Đây là hạn chế của cơ chế dựa trên subclass.
+If an interception approach requires creating a subclass and overriding a method, **final methods cannot be overridden**, and **final classes cannot be subclassed**. This is a limitation of subclass-based mechanisms.
 
-**Không kết luận rằng final method tuyệt đối không thể được quan sát.** Một proxy giao diện có thể chặn lời gọi ở lớp đại diện **trước khi chuyển tới phương thức triển khai** ngay cả khi triển khai có modifier final; một cơ chế weaving bytecode lại có ranh giới khác.
+**Do not conclude that final methods can never be observed.** An interface proxy can intercept a call at the proxy layer **before delegating to the implementation method** even when the implementation carries the `final` modifier; a bytecode weaving mechanism has yet another boundary.
 
-### 9.4. Self-invocation
+### 9.4. Self-Invocation
 
-Một phương thức được gọi bằng `this.otherMethod()` hoặc lời gọi ngầm `otherMethod()` từ bên trong đối tượng có thể bỏ qua proxy bên ngoài. Nhưng đây là kết quả của **đường gọi qua proxy**, không phải một đặc tính chung khẳng định AOP không quan sát lời gọi nội bộ.
+A method called via `this.otherMethod()` or implicit `otherMethod()` from inside the object can bypass an outer proxy. Yet this is a consequence of **call routing through a proxy**, not a universal property asserting AOP cannot observe internal calls.
 
-Khi xem một hạn chế, hãy luôn hỏi: **“Nó là giới hạn của ngôn ngữ Java, của join point model hay chỉ của một chiến lược chặn?”**
+When encountering a restriction, always ask: **"Is this a limitation of the Java language, of the join point model, or merely of one interception strategy?"**
 
-## 10. Constructor, cấp phát và khởi tạo đối tượng
+## 10. Constructors, Allocation, and Object Initialization
 
-Yêu cầu “theo dõi mọi đối tượng mới” thường bị diễn giải quá rộng.
+The requirement "track every new object" is often interpreted too broadly.
 
 ```java
 Invoice invoice = new Invoice();
 ```
 
-Đoạn này có thể liên quan đến:
+This snippet can involve:
 
-- Biểu thức cấp phát/tạo thể hiện.
-- Nơi gọi constructor (*constructor call*) theo mô hình AOP hỗ trợ loại điểm này.
-- Việc thực thi một hoặc nhiều constructor trong chuỗi khởi tạo.
-- Quá trình khởi tạo trường và trạng thái đối tượng.
-- Trường hợp constructor ném ngoại lệ khiến biểu thức tạo không hoàn tất bình thường.
+- An allocation / instance-creation expression.
+- The **constructor call** site in an AOP model supporting that point kind.
+- Execution of one or more constructors in the initialization chain.
+- Field initialization and object state setup.
+- The case where a constructor throws an exception so the creation expression does not complete normally.
 
-Một mô hình chỉ hỗ trợ method execution thông thường **chưa chắc** hỗ trợ constructor call hoặc constructor execution. Một cơ chế hỗ trợ constructor execution cũng **không tự trở thành máy đếm toàn bộ cấp phát trong JVM**.
+A model supporting only regular method execution **does not necessarily** support constructor call or constructor execution. Nor does a mechanism supporting constructor execution **automatically become a counter of every JVM allocation**.
 
-Một số đường tạo đối tượng còn có thể khác `new` trực tiếp: factory trả đối tượng có sẵn, reflection, sao chép đối tượng hoặc các cơ chế tái tạo trạng thái. Phạm vi chặn theo constructor phải được diễn đạt bằng **loại join point được hỗ trợ** và **đường tạo cụ thể**.
+Some object creation paths can also differ from direct `new`: factories returning cached objects, reflection, object cloning, or state-restoration mechanisms. Constructor-based interception scope must be stated in terms of **supported join point kinds** and **specific creation paths**.
 
-### 10.1. Ví dụ về ranh giới không tương đương
+### 10.1. Example of Non-Equivalent Boundaries
 
-Giả sử `OrderFactory.getOrCreate(id)` trả thể hiện đã lưu trong bộ nhớ đệm. Một lời gọi factory **không đồng nghĩa** một lần constructor chạy. Nếu muốn đo “bao nhiêu yêu cầu lấy đơn hàng”, chọn ranh giới factory có thể phù hợp hơn. Nếu muốn đo “bao nhiêu thể hiện mới được tạo”, cần quan sát ranh giới tạo thực sự.
+Suppose `OrderFactory.getOrCreate(id)` returns an instance stored in cache. One factory call **does not equal** one constructor run. If you want to measure "how many requests to fetch an order", choosing the factory boundary may fit better. If you want to measure "how many new instances were created", observe the actual creation boundary.
 
-Một pointcut tên `*create*` trên method chỉ là quy tắc dựa trên tên; nó không chứng minh phương thức đó thực sự tạo đối tượng.
+A pointcut named `*create*` on methods is merely a name-based rule; it does not prove that the method actually creates objects.
 
-## 11. Field access: khác biệt giữa thay đổi trạng thái và lời gọi method
+## 11. Field Access: Difference Between Mutating State and Calling a Method
 
-Một chương trình có thể thay đổi trạng thái qua nhiều con đường:
+A program can mutate state along multiple paths:
 
 ```java
 record.count++;
@@ -372,15 +372,15 @@ record.count = 10;
 record.updateCount(10);
 ```
 
-Đây là **mã minh họa rời**. Hai câu đầu truy cập trường trực tiếp (theo quy tắc truy cập hợp lệ trong ngữ cảnh); câu cuối là lời gọi method. Với một cơ chế AOP chỉ hỗ trợ method invocation qua proxy, **chỉ câu cuối** có thể đi qua điểm chặn của proxy nếu đối tượng được gọi qua proxy và phương thức thuộc giao diện được bọc.
+This is an **isolated illustrative snippet**. The first two lines access the field directly (under valid contextual access rules); the last line is a method call. With an AOP mechanism supporting only method invocation via proxy, **only the last line** can pass through the proxy interception point if the object is called via proxy and the method belongs to the wrapped interface.
 
-Một mô hình hỗ trợ `get`/`set` join point có thể chọn các truy cập trường. Nhưng vẫn cần xét sự khác biệt giữa bytecode truy cập trường thông thường với những cơ chế phản chiếu hoặc truy cập bộ nhớ khác. Không suy từ việc hỗ trợ field set ở một đường đi rằng mọi thay đổi bộ nhớ đều được quan sát.
+A model supporting `get`/`set` join points can select field accesses. Yet you must still account for differences between normal field-access bytecode and reflection or other memory-access mechanisms. Do not infer from field-set support along one path that every memory change is observed.
 
-**Hệ quả thiết kế:** Nếu tính đúng đắn hoặc an toàn dựa vào việc chặn mọi thay đổi của một bất biến, chính sách nên đặt ở ranh giới sở hữu trạng thái và có kiểm thử chứng minh phạm vi, thay vì chỉ dựa vào pointcut trên một số setter.
+**Design consequence:** If correctness or safety relies on intercepting every mutation of an invariant, place the policy at the state-owning boundary and write tests proving coverage, rather than relying only on pointcuts over a few setters.
 
-## 12. Ngoại lệ: ném, lan truyền, bắt và xử lý là các mốc khác nhau
+## 12. Exceptions: Throwing, Propagating, Catching, and Handling Are Different Milestones
 
-Ví dụ:
+Example:
 
 ```java
 try {
@@ -390,218 +390,218 @@ try {
 }
 ```
 
-Một cơ chế AOP có thể quan sát việc `perform()` thoát với ngoại lệ qua advice gắn vào method execution. Nhưng đó **không tự là** join point của câu `throw` gây ra ngoại lệ, cũng không tự là join point tại `catch`.
+An AOP mechanism can observe `perform()` exiting with an exception via advice attached to method execution. Yet that **is not automatically** a join point for the `throw` statement causing the exception, nor a join point at `catch`.
 
-Cần tách:
+Separate:
 
-1. **Nơi phát sinh ngoại lệ** (một lệnh `throw` hoặc runtime ném).
-2. **Đường lan truyền** qua các phương thức.
-3. **Nơi bắt/xử lý** ngoại lệ.
-4. **Kết quả của một phương thức** (thoát bình thường hoặc ném lỗi).
+1. **Where the exception originates** (a `throw` statement or runtime throw).
+2. **Propagation path** across methods.
+3. **Where it is caught/handled**.
+4. **Method outcome** (normal exit or throwing error).
 
-Nếu cần quan sát “mọi exception handler”, phải xác minh mô hình có loại join point tương ứng. Nếu chỉ cần biết thao tác nghiệp vụ thất bại, việc quan sát ranh giới method với after-throwing advice (nếu được hỗ trợ) có thể là lựa chọn hợp lý hơn.
+If you need to observe "every exception handler", verify the model has the corresponding join point kind. If you only need to know a business operation failed, observing the method boundary with after-throwing advice (if supported) may be a better choice.
 
-Một advice bắt lỗi cũng không bảo đảm xử lý được lỗi ở ngoài vùng áp dụng, chẳng hạn trước khi vào phương thức được quan sát hoặc trong một tiến trình khác.
+Error-catching advice also does not guarantee handling errors outside its applied region—such as before entering the observed method or in another process.
 
-## 13. Bất đồng bộ, callback và luồng thực thi
+## 13. Asynchrony, Callbacks, and Execution Threads
 
-Giả sử một phương thức `startJob()` trả về ngay sau khi đưa tác vụ vào hàng đợi, còn công việc thực sự được chạy sau trên một luồng khác.
+Suppose a method `startJob()` returns right after putting a task in a queue, while actual work runs later on another thread.
 
-Nếu pointcut chọn **thực thi `startJob()`**, advice bao quanh phương thức đó thường chỉ quan sát thời gian từ lúc vào đến khi trả về hoặc ném lỗi. Nó **không mặc nhiên đo đến lúc tác vụ hoàn thành**.
+If a pointcut selects **execution of `startJob()`**, around advice on that method usually observes only the time from entry until returning or throwing. It **does not automatically measure until task completion**.
 
-Tương tự, những sự kiện có ý nghĩa ở luồng khác, callback, event loop hoặc quá trình xử lý ngoài tiến trình có thể là những thao tác **không thuộc loại join point** của điểm được chọn ban đầu.
+Likewise, meaningful events on another thread, callbacks, event loops, or out-of-process work can be operations **outside the join point kind** of the initially selected point.
 
-Để quan sát một vòng đời bất đồng bộ, cần định nghĩa rõ:
+To observe an asynchronous lifecycle, clearly define:
 
-- Mốc **bắt đầu lập lịch**.
-- Mốc **bắt đầu thực thi công việc**.
-- Mốc **hoàn tất/thất bại của công việc**.
-- Cách liên kết ngữ cảnh, chẳng hạn mã tương quan qua các luồng/tiến trình.
-- Những ranh giới có thể can thiệp bằng AOP và những ranh giới cần cơ chế quan sát khác.
+- **Scheduling start** milestone.
+- **Work execution start** milestone.
+- **Work completion/failure** milestone.
+- How context is linked, such as correlation IDs across threads/processes.
+- Which boundaries can be advised by AOP and which require other observability mechanisms.
 
-Không được hiểu “đã chặn method trả về future” là “đã chặn sự kiện future hoàn tất”, trừ khi có cơ chế quan sát tương ứng.
+Do not interpret "intercepted the Future-returning method" as "intercepted the Future completion event", unless a corresponding observation mechanism exists.
 
-## 14. Hoạt động ngoài tiến trình và giới hạn của join point nội bộ
+## 14. Out-of-Process Activities and Limits of Internal Join Points
 
-Một lời gọi `sendMessage()` có thể được aspect quan sát, nhưng việc một hệ thống khác **nhận**, **xử lý** hoặc **ghi dữ liệu** là sự kiện ở ranh giới khác.
+A `sendMessage()` call can be observed by an aspect, yet another system **receiving**, **processing**, or **persisting data** is an event across a different boundary.
 
-Ví dụ:
+Example:
 
 ```text
-Ứng dụng A:
-  method sendMessage()       ← có thể là method join point ở A
+Application A:
+  method sendMessage()       ← can be a method join point in A
          |
          v
-      Mạng / broker
+   Network / broker
          |
          v
-Ứng dụng B:
-  xử lý thông điệp           ← không tự là join point của A
+Application B:
+  process message            ← not automatically a join point of A
          |
          v
-      Cơ sở dữ liệu
+      Database
 ```
 
-Advice trước/sau `sendMessage()` chỉ cho ta tín hiệu ở **vùng chương trình quan sát được**. Nó không chứng minh giao dịch đã được hệ thống B xử lý thành công. Muốn xác minh kết quả cuối, cần thiết kế event, acknowledgement, trace phân tán hoặc cơ chế quan sát thích hợp.
+Advice before/after `sendMessage()` only gives us a signal inside **the observable region of program A**. It does not prove system B processed the transaction successfully. To verify final outcomes, design events, acknowledgements, distributed tracing, or suitable observability mechanisms.
 
-Điều này cũng đúng với hành vi do hệ điều hành, database trigger, tác vụ native hoặc tiến trình khác thực hiện: những sự kiện đó không tự nằm trong join point model của một công cụ AOP Java chỉ vì Java từng gọi một API liên quan.
+This also applies to behavior executed by the OS, database triggers, native routines, or other processes: those events do not automatically enter a Java AOP tool's join point model merely because Java called a related API.
 
-## 15. Pointcut không chọn được loại điểm chưa được mô hình định nghĩa
+## 15. Pointcuts Cannot Select Point Kinds Not Defined by the Model
 
-Có hai tình huống rất khác nhau:
+There are two very different situations:
 
-**Tình huống A:** Công cụ có method execution join point; pointcut chỉ chọn phương thức `saveOrder`, nên không chọn `cancelOrder`.
+**Situation A:** The tool has method execution join points; the pointcut selects only `saveOrder`, so it misses `cancelOrder`.
 
-- Đây là **vấn đề điều kiện chọn**.
-- Có thể sửa pointcut nếu nghiệp vụ yêu cầu thêm `cancelOrder`.
+- This is a **selection-condition issue**.
+- You can update the pointcut if the requirement adds `cancelOrder`.
 
-**Tình huống B:** Công cụ chỉ có method invocation qua proxy; yêu cầu mới là chặn phép gán `order.status = "DONE"` trực tiếp.
+**Situation B:** The tool only has method invocation via proxy; a new requirement asks to intercept direct `order.status = "DONE"` assignments.
 
-- Đây là **vấn đề loại điểm/ranh giới can thiệp**.
-- Không thể khắc phục chỉ bằng cách dùng pointcut có wildcard rộng hơn.
+- This is a **point-kind / interception-boundary issue**.
+- It cannot be solved simply by using a broader wildcard in the pointcut.
 
-Một nhóm thứ ba cũng cần phân biệt: công cụ **có** loại join point cần thiết, pointcut **đúng**, nhưng lớp hoặc đường thực thi **không được weaving/không đi qua ranh giới**. Lúc đó phải kiểm tra phạm vi triển khai và runtime path.
+A third group must also be distinguished: the tool **has** the needed join point kind and the pointcut is **right**, yet the class or execution path **is not woven / does not cross the boundary**. In that case inspect deployment scope and runtime paths.
 
-## 16. Những dấu hiệu dễ dẫn đến kết luận sai
+## 16. Signals That Easily Lead to Wrong Conclusions
 
-### 16.1. “Advice không in log” không chứng minh pointcut sai
+### 16.1. "Advice Printed No Log" Does Not Prove the Pointcut Is Wrong
 
-Có thể điểm cần theo dõi không xảy ra trong ca thử, log bị lọc, advice ném lỗi trước khi ghi, code chạy ngoài phạm vi weaving, hoặc ranh giới không được hỗ trợ. Cần kiểm tra từng tầng.
+The tracked point may not have occurred in the test run, logs may be filtered, advice may have thrown before logging, code may run outside weaving scope, or the boundary may be unsupported. Check each layer.
 
-### 16.2. “Phương thức cùng tên” không chứng minh cùng join point
+### 16.2. "Methods With the Same Name" Does Not Prove the Same Join Point
 
-Overload, receiver, kiểu tham số, metadata, class loader và đường dispatch có thể khác nhau. Pointcut lựa chọn dựa trên điều kiện cụ thể, không dựa vào việc người đọc thấy hai tên giống nhau.
+Overloads, receivers, parameter types, metadata, class loaders, and dispatch paths can differ. Pointcuts select on specific criteria, not on two names looking alike to a human reader.
 
-### 16.3. “Một thao tác đã được audit” không chứng minh mọi đường đi đều được audit
+### 16.3. "One Operation Was Audited" Does Not Prove Every Path Was Audited
 
-Một lời gọi qua proxy được ghi nhận, nhưng gọi trực tiếp có thể không. Cùng một nghiệp vụ có thể được kích hoạt từ API, batch, callback hoặc nội bộ mà đi qua các ranh giới khác nhau.
+A call through a proxy is logged, whereas a direct call may not be. The same business action can be triggered from APIs, batches, callbacks, or internal calls crossing different boundaries.
 
-### 16.4. “Không thể chặn final/private/static” không phải kết luận chung
+### 16.4. "Cannot Intercept `final`/`private`/`static`" Is Not a Universal Conclusion
 
-Phải nói rõ công cụ đang dùng là proxy giao diện, subclass proxy hay weaving mã; các loại điểm được hỗ trợ sẽ khác nhau. Không được suy luận vượt quá cơ chế.
+Specify whether the tool uses interface proxies, subclass proxies, code weaving, or another mechanism; supported point kinds differ. Do not extrapolate beyond the mechanism.
 
-### 16.5. “Có support” không đồng nghĩa “bật mặc định”
+### 16.5. "Supported" Does Not Equal "Enabled by Default"
 
-Một công cụ có thể hỗ trợ loại join point nào đó, nhưng cấu hình weaving, quyền biến đổi lớp, điều kiện phạm vi hoặc cách đóng gói hiện tại chưa kích hoạt nó. Hỗ trợ về lý thuyết cần được chứng minh bằng ca thử thực tế.
+A tool may support a join point kind, yet current weaving config, class transformation permissions, scope filters, or packaging may not enable it. Theoretical support must be verified with real test cases.
 
-## 17. Quy trình chẩn đoán khi một thao tác không bị can thiệp
+## 17. Diagnostic Procedure When an Operation Is Not Intercepted
 
-Có thể dùng quy trình sau để điều tra có hệ thống:
+Use the following systematic investigation flow:
 
-1. **Mô tả chính xác thao tác:** method call hay execution, constructor, field access, exception handler, object allocation, hoạt động bất đồng bộ hay sự kiện bên ngoài?
-2. **Xác nhận mô hình join point:** đọc danh sách loại join point công cụ/cấu hình thực sự hỗ trợ; tránh suy từ tên AOP chung.
-3. **Xác nhận điểm ứng viên:** vị trí mã/kiểu thành phần/call site nào đáng lẽ tạo join point?
-4. **Kiểm tra pointcut:** biểu thức có chọn đúng chữ ký, kiểu, metadata và điều kiện động của sự kiện đó không?
-5. **Kiểm tra weaving:** mã có nằm trong phạm vi được xử lý? Lớp có được nạp hay biến đổi đúng cách? Những đường gọi nào được áp dụng?
-6. **Kiểm tra runtime path:** lời gọi có đi qua proxy/interceptor nếu cơ chế yêu cầu? Có self-invocation hay tham chiếu gốc không? Nhánh có thực sự được chạy?
-7. **Kiểm tra hành vi advice:** có chạy nhưng log bị ẩn hoặc lỗi phát sinh? Có advice khác ảnh hưởng thứ tự/luồng điều khiển không?
-8. **Đối chiếu ca dương và âm:** chuẩn bị ít nhất một sự kiện **phải khớp** và một sự kiện **không được khớp**; chứng minh hành vi nghiệp vụ vẫn đúng.
-9. **Quyết định giải pháp:** sửa pointcut, mở rộng weaving, đổi ranh giới đặt chính sách hoặc chọn cơ chế quan sát thích hợp hơn.
+1. **Describe the exact operation:** method call or execution, constructor, field access, exception handler, object allocation, async activity, or external event?
+2. **Confirm the join point model:** read the list of join point kinds the tool/configuration actually supports; avoid guessing from generic AOP names.
+3. **Confirm candidate points:** which code locations/components/call sites should produce join points?
+4. **Check the pointcut:** does the expression match the exact signature, type, metadata, and dynamic conditions of that event?
+5. **Check weaving:** is the code within processing scope? Were classes loaded or transformed properly? Which call paths are covered?
+6. **Check the runtime path:** did the call go through the proxy/interceptor if required? Is there self-invocation or a raw target reference? Was the branch actually executed?
+7. **Check advice behavior:** did it run while logs were suppressed or an error occurred? Did other advice affect ordering/control flow?
+8. **Compare positive and negative cases:** prepare at least one event that **must match** and one that **must not match**; verify business behavior remains correct.
+9. **Decide the solution:** fix the pointcut, expand weaving, move the policy boundary, or choose a more suitable observation mechanism.
 
-Có thể ghi một bảng hỗ trợ ngắn như sau cho **cơ chế thực tế đã xác minh**, không nên ghi từ giả định:
+You can keep a short support table like this for **an actually verified mechanism**, never from assumptions:
 
-| Thao tác yêu cầu | Mô hình hỗ trợ? | Pointcut chọn? | Weaving bao phủ? | Đã quan sát khi chạy? |
+| Required operation | Supported by model? | Selected by pointcut? | Covered by weaving? | Observed at runtime? |
 |---|---|---|---|---|
-| Phương thức `submit()` qua ranh giới được quản lý | Cần xác minh | Cần kiểm tra | Cần kiểm tra | Cần kiểm thử |
-| `this.submit()` bên trong target | Cần xác minh | Cần kiểm tra | Cần kiểm tra | Cần kiểm thử |
-| `new Order()` | Cần xác minh | Cần kiểm tra | Cần kiểm tra | Cần kiểm thử |
-| Ghi trường trực tiếp | Cần xác minh | Cần kiểm tra | Cần kiểm tra | Cần kiểm thử |
-| Sự kiện được xử lý ở tiến trình khác | Không thuộc tự động join point nội bộ | Tùy ranh giới mới | Tùy công cụ khác | Cần observability liên tiến trình |
+| Method `submit()` across managed boundary | Needs verification | Needs checking | Needs checking | Needs testing |
+| `this.submit()` inside target | Needs verification | Needs checking | Needs checking | Needs testing |
+| `new Order()` | Needs verification | Needs checking | Needs checking | Needs testing |
+| Direct field write | Needs verification | Needs checking | Needs checking | Needs testing |
+| Event processed in another process | Not automatically an internal join point | Depends on new boundary | Depends on other tool | Needs cross-process observability |
 
-Bảng trên không coi “chưa chứng minh” là “không hỗ trợ”. Chỉ khẳng định âm khi có đặc tả, bằng chứng kỹ thuật hoặc ca kiểm thử đủ phạm vi.
+The table does not treat "unverified" as "unsupported". Assert a negative only with specifications, technical evidence, or adequately scoped test cases.
 
-## 18. Thiết kế giải pháp khi hành vi cần quan sát nằm ngoài mô hình
+## 18. Designing Solutions When Observed Behavior Lies Outside the Model
 
-Có nhiều lựa chọn, tùy trách nhiệm và ranh giới hệ thống.
+Several options exist depending on system responsibilities and boundaries.
 
-### 18.1. Dùng một ranh giới method rõ ràng
+### 18.1. Use an Explicit Method Boundary
 
-Nếu một thao tác trực tiếp trên trạng thái không có join point tương ứng, có thể **tổ chức lại thiết kế** sao cho thay đổi trạng thái đi qua một API có tên và hợp đồng rõ, như `order.markPaid()`. Khi đó, cơ chế AOP hỗ trợ method có thể áp dụng ở ranh giới được chọn.
+If direct state mutation lacks a corresponding join point, you can **reorganize the design** so state transitions pass through a named API with a clear contract, such as `order.markPaid()`. Method-supporting AOP mechanisms can then apply at the chosen boundary.
 
-Điều kiện là **mọi đường ghi hợp lệ** phải tuân thủ ranh giới đó. Nếu các nơi khác vẫn gán trường trực tiếp, không thể tuyên bố có bao phủ tuyệt đối.
+The condition is that **every valid write path** must honor that boundary. If other places still assign fields directly, you cannot claim complete coverage.
 
-### 18.2. Đặt chính sách tại factory hoặc decorator
+### 18.2. Place the Policy at a Factory or Decorator
 
-Nếu cần kiểm soát việc tạo đối tượng mà công cụ không hỗ trợ constructor join point, một factory hoặc decorator có thể là ranh giới tập trung. Nó giúp tổ chức trách nhiệm rõ ràng, nhưng cũng chỉ bao phủ những nơi **chọn dùng** factory/decorator.
+If you need to control object creation when the tool does not support constructor join points, a factory or decorator can serve as a centralized boundary. It organizes responsibilities cleanly, though it still covers only places that **choose to use** the factory/decorator.
 
-### 18.3. Chọn cơ chế weaving hỗ trợ đúng loại điểm
+### 18.3. Choose a Weaving Mechanism Supporting the Right Point Kinds
 
-Khi cần field get/set, constructor call/execution, exception handler hoặc các sự kiện thấp hơn, có thể cần một công cụ AOP hoặc instrumentation có mô hình điểm can thiệp rộng hơn. Phải đánh giá chi phí, khả năng deploy, giới hạn runtime, tính bảo trì và quan hệ với công cụ debug.
+When field get/set, constructor call/execution, exception handlers, or lower-level events are needed, you may need an AOP tool or instrumentation with a broader join point model. Evaluate cost, deployability, runtime constraints, maintainability, and interaction with debugging tools.
 
-Không giả định chuyển công cụ là đủ: vẫn phải xác minh điểm thực tế trong môi trường chạy.
+Do not assume switching tools is enough: still verify actual points in the running environment.
 
-### 18.4. Quan sát ở cấp có ngữ nghĩa phù hợp hơn
+### 18.4. Observe at a More Semantically Appropriate Level
 
-Một nhu cầu đo **mỗi message thực sự được xử lý**, **mỗi transaction commit**, hoặc **mỗi đối tượng runtime được cấp phát** đôi khi phù hợp hơn với tracing, hook của hạ tầng, event, agent runtime hoặc telemetry có chuyên môn phù hợp. AOP ở method có thể là một phần của giải pháp nhưng không thay thế mọi nguồn chứng cứ.
+Requirements to measure **each message actually processed**, **each transaction commit**, or **each runtime object allocated** sometimes fit tracing, infrastructure hooks, events, runtime agents, or dedicated telemetry better. Method-level AOP can be part of the solution without replacing every source of evidence.
 
-## 19. Những giới hạn quan trọng với an toàn và tính đúng đắn
+## 19. Important Limits Regarding Safety and Correctness
 
-### 19.1. Không đặt bảo đảm an toàn tuyệt đối trên vùng phủ chưa chứng minh
+### 19.1. Do Not Place Absolute Security Guarantees on Unproven Coverage
 
-Nếu một chính sách kiểm soát quyền hoặc kiểm toán **bắt buộc** chỉ được gắn bằng một pointcut có khả năng bỏ sót đường gọi, hệ thống có thể tạo **khoảng trống chính sách**.
+If a **mandatory** access-control or audit policy is attached solely via a pointcut capable of missing call paths, the system can create **policy gaps**.
 
-Nên tổ chức kiểm tra ở **ranh giới đáng tin cậy** và có kiểm thử âm/dương cho mọi entry point liên quan. AOP có thể giúp giảm lặp nhưng không thay thế thiết kế hợp đồng bảo mật và phân vùng trách nhiệm.
+Place checks at **trusted boundaries** and write positive/negative tests for every relevant entry point. AOP helps reduce duplication but does not replace security contract design and responsibility partitioning.
 
-### 19.2. Thứ tự advice và thực thi nhiều lần
+### 19.2. Advice Ordering and Multiple Executions
 
-Một join point có thể phù hợp với nhiều aspect. Thứ tự bao ngoài/bao trong làm thay đổi đại lượng đo hoặc việc một advice có quan sát được ngoại lệ do advice khác phát sinh không. Với around advice, việc bỏ qua hoặc thực thi lại phần gốc có thể khiến số lần nghiệp vụ khác số lần join point mà người đọc mong đợi.
+One join point can match multiple aspects. Outer/inner ordering changes measured quantities or whether one advice observes exceptions thrown by another. With around advice, skipping or re-executing the original logic can make the business execution count differ from the join point count a reader expects.
 
-Phải kiểm tra **kết quả quan sát được** và **số lần thực hiện hành vi gốc**, không chỉ sự xuất hiện của một dòng log.
+Check **observed outcomes** and **how many times original behavior executed**, not merely whether a log line appeared.
 
-### 19.3. Điều kiện động và ngữ cảnh thực thi
+### 19.3. Dynamic Conditions and Execution Context
 
-Một pointcut có thể hỗ trợ điều kiện dựa trên đối số hoặc ngữ cảnh thread. Điều kiện sai ở một lần chạy không có nghĩa loại join point không được hỗ trợ. Trong xử lý bất đồng bộ, dữ liệu ngữ cảnh có thể không tự chuyển qua luồng; cần xác định đúng thời điểm và nguồn dữ liệu mà pointcut đánh giá.
+A pointcut may support predicates on arguments or thread context. A condition evaluating false on one run does not mean the join point kind is unsupported. In async processing, context data may not transfer automatically across threads; specify the exact timing and data source evaluated by the pointcut.
 
-### 19.4. Chi phí của việc cố bao phủ mọi thứ
+### 19.4. The Cost of Trying to Cover Everything
 
-Weaving rộng, ghi log mọi lần field access hoặc theo dõi từng thao tác tần suất cao có thể gây chi phí đáng kể và làm giảm khả năng đọc log. Xác định mục đích đo trước khi mở rộng loại điểm; không mặc định càng nhiều join point càng tốt.
+Broad weaving, logging every field access, or tracing every high-frequency operation can impose substantial overhead and reduce log readability. Define measurement goals before expanding point kinds; never assume more join points are automatically better.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**Bài 1 — Gán trường trực tiếp.** Một công cụ chỉ hỗ trợ method invocation qua proxy. Lập trình viên đặt pointcut “mọi method” nhưng vẫn không thấy log khi `object.flag = true`.
+**Exercise 1 — Direct field assignment.** A tool only supports method invocation via proxy. A developer writes an "all methods" pointcut yet still sees no log when `object.flag = true`.
 
-**Đáp án:** phép gán trường trực tiếp không phải lời gọi method qua proxy. Đó là **giới hạn mô hình/ranh giới**, không phải lỗi wildcard. Muốn chặn phải đổi điểm áp dụng hoặc cơ chế.
+**Answer:** direct field assignment is not a method call through a proxy. That is a **model/boundary limitation**, not a wildcard bug. To intercept it, change the application point or mechanism.
 
-**Bài 2 — Hai cách gọi cùng nghiệp vụ.** `proxy.execute("A")` có advice; `target.execute("A")` không có. Có được kết luận pointcut về `execute` sai?
+**Exercise 2 — Two ways to invoke the same logic.** `proxy.execute("A")` triggers advice; `target.execute("A")` does not. Can we conclude the pointcut for `execute` is wrong?
 
-**Đáp án:** không. Cùng method nhưng đường gọi khác nhau; chỉ một đường đi qua proxy. Đây là **vấn đề đường thực thi**.
+**Answer:** no. Same method but different call paths; only one path goes through the proxy. This is an **execution-path issue**.
 
-**Bài 3 — Constructor.** Có thể thêm pointcut tên “all new objects” vào cơ chế chỉ hỗ trợ method invocation và bảo đảm đếm mọi lần cấp phát đối tượng không?
+**Exercise 3 — Constructors.** Can we add a pointcut named "all new objects" to a mechanism supporting only method invocation and guarantee counting every object allocation?
 
-**Đáp án:** không. Phải xác nhận có loại join point constructor/object allocation thích hợp; hơn nữa mọi cách tạo đối tượng chưa chắc đi qua một constructor-call join point duy nhất.
+**Answer:** no. You must verify whether suitable constructor/object-allocation join points exist; moreover, not all object creation paths go through a single constructor-call join point.
 
-**Bài 4 — Lỗi được bắt.** Advice chạy khi `calculate()` thoát bằng ngoại lệ. Vậy mọi khối `catch` trong chương trình đều được can thiệp?
+**Exercise 4 — Caught errors.** Advice runs when `calculate()` exits with an exception. Does that mean every `catch` block in the program is intercepted?
 
-**Đáp án:** không. After-throwing advice ở method và join point của exception handler (nếu được hỗ trợ) là hai khái niệm khác nhau.
+**Answer:** no. Method-level after-throwing advice and exception-handler join points (if supported) are two different concepts.
 
-**Bài 5 — Công việc bất đồng bộ.** Advice quanh `enqueueJob()` ghi “completed” khi method trả về, nhưng tác vụ có thể còn chạy một giờ. Vấn đề ở đâu?
+**Exercise 5 — Asynchronous work.** Advice around `enqueueJob()` logs "completed" when the method returns, yet the task can still run for an hour. Where is the mistake?
 
-**Đáp án:** **sai ranh giới ngữ nghĩa**. Thời điểm method trả về chỉ phản ánh việc enqueue hoàn tất (theo hợp đồng của method), không phản ánh vòng đời job. Cần quan sát điểm hoàn tất job.
+**Answer:** **wrong semantic boundary**. When the method returns only reflects that enqueueing finished (per the method's contract), not the job lifecycle. Observe the job completion point.
 
-**Bài 6 — Final method.** Một người nói “AOP không can thiệp được vào phương thức final”. Bạn cần hỏi gì trước?
+**Exercise 6 — Final methods.** Someone says "AOP cannot intercept final methods." What should you ask first?
 
-**Đáp án:** “Công cụ dùng subclass override, proxy giao diện, weaving vào mã hay cơ chế khác?” Giới hạn của subclass không phải quy tắc phổ quát cho tất cả mô hình AOP.
+**Answer:** "Does the tool use subclass overriding, interface proxies, code weaving, or another mechanism?" Subclass limits are not a universal rule across all AOP models.
 
-**Bài 7 — Lớp bên ngoài phạm vi weaving.** Công cụ hỗ trợ method execution, pointcut đúng chữ ký, nhưng lớp đích không được weaving. Thuộc tầng nào?
+**Exercise 7 — Class outside weaving scope.** The tool supports method execution and the pointcut has the exact signature, yet the target class was not woven. Which layer does this belong to?
 
-**Đáp án:** **weaving scope**. Cần kiểm tra vùng xử lý mã, thời điểm nạp lớp và cách công cụ áp dụng biến đổi, thay vì mở rộng pointcut một cách mù quáng.
+**Answer:** **weaving scope**. Check code-processing scope, class-loading timing, and how the tool applies transformations, rather than blindly broadening the pointcut.
 
-## 21. Checklist trước khi tuyên bố một thao tác được AOP bao phủ
+## 21. Checklist Before Claiming an Operation Is Covered by AOP
 
-1. Tôi đã định nghĩa **chính xác loại hoạt động** cần quan sát chưa?
-2. Loại đó có thuộc **join point model** của cơ chế đang dùng không?
-3. **Pointcut** có chọn nó với đúng chữ ký và điều kiện động không?
-4. **Weaving scope** có bao gồm mã/lớp liên quan không?
-5. Mọi đường thực thi cần thiết có đi qua **ranh giới can thiệp** không?
-6. Tôi đã phân biệt **lời gọi**, **thực thi**, **hoàn tất thành công** và **sự kiện nghiệp vụ cuối cùng** chưa?
-7. Tôi có ca kiểm thử cho đường **phải được can thiệp** và đường **không được can thiệp** không?
-8. Khi advice chạy, kết quả nghiệp vụ, ngoại lệ và số lần thực thi gốc có được giữ đúng hợp đồng không?
-9. Nếu thao tác không có join point phù hợp, tôi đã chọn **ranh giới khác hoặc công cụ khác** thay vì chỉ sửa tên pointcut chưa?
+1. Have I defined **the exact operation kind** that needs observing?
+2. Does that kind belong to the **join point model** of the mechanism in use?
+3. Does the **pointcut** select it with the right signature and dynamic conditions?
+4. Does **weaving scope** include the relevant code/classes?
+5. Do all required execution paths cross the **interception boundary**?
+6. Have I separated **call**, **execution**, **normal completion**, and **final business event**?
+7. Do I have test cases for paths that **must be intercepted** and paths that **must not be intercepted**?
+8. When advice runs, are business results, exceptions, and original execution counts preserved per contract?
+9. If the operation lacks a suitable join point, have I chosen **another boundary or tool** rather than just renaming the pointcut?
 
-## 22. Ghi nhớ
+## 22. Takeaways
 
-**Mô hình join point đặt ra miền sự kiện có thể lựa chọn. Pointcut chỉ lọc các điểm trong miền đó. Weaving quyết định phạm vi mã mà cơ chế thực sự xử lý, còn đường thực thi và điều kiện động quyết định sự kiện nào được quan sát lúc chạy.**
+**The join point model sets the domain of selectable events. Pointcuts merely filter points within that domain. Weaving determines which code the mechanism actually processes, while execution paths and dynamic conditions determine which events are observed at runtime.**
 
-Một lời gọi method, một biểu thức `new`, một phép gán trường, một khối `catch`, một callback bất đồng bộ và một sự kiện ngoài tiến trình **không mặc nhiên là cùng loại điểm can thiệp**. Không thấy advice có thể là hành vi đúng, giới hạn mô hình, điều kiện không khớp, thiếu weaving hoặc đường gọi đi ngoài ranh giới.
+A method call, a `new` expression, a field assignment, a `catch` block, an async callback, and an out-of-process event **are not automatically the same join point kind**. Seeing no advice can be proper behavior, a model limitation, an unmatched condition, missing weaving, or a call path going outside the boundary.
 
-Khi xử lý yêu cầu AOP, hãy xuất phát từ **thao tác thực sự cần quan sát** rồi xác minh khả năng của công cụ. Nếu loại hoạt động nằm ngoài join point model, thay đổi pointcut không tạo thêm loại điểm mới; cần điều chỉnh cách tổ chức ranh giới hoặc dùng cơ chế thích hợp.
+When addressing an AOP requirement, start from **the actual operation needing observation**, then verify the tool's capabilities. If the operation kind lies outside the join point model, changing pointcuts will not create new point kinds; adjust how boundaries are structured or use a suitable mechanism.

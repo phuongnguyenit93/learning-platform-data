@@ -1,70 +1,70 @@
-# Anomalous velocity pattern — Mẫu tốc độ hoạt động bất thường
+# Anomalous velocity pattern — Unusual activity velocity patterns
 
-## 1. Bất thường về tốc độ không chỉ là gửi nhiều request
+## 1. Velocity anomalies are more than sending many requests
 
-Một khách hàng tạo vài yêu cầu hoàn tiền trong nhiều ngày có thể hoàn toàn bình thường. Nếu cùng tài khoản đột ngột tạo nhiều yêu cầu trên nhiều đơn trong vài phút, hành vi đó đáng được đánh giá thêm. Tuy nhiên, số request cao cũng có thể đến từ retry sau lỗi mạng, công cụ hỗ trợ hợp lệ hoặc một đợt tăng lưu lượng bình thường.
+A customer submitting a few refund requests over several days may be completely normal. If the same account suddenly submits many requests across multiple orders within a few minutes, that behavior deserves further evaluation. However, a high request count can also come from network-error retries, legitimate support tools, or a normal traffic surge.
 
-**Anomalous velocity pattern** là mẫu hoạt động có tốc độ, mức dồn dập hoặc quy mô thay đổi đáng chú ý so với ngữ cảnh được xác định. Đối tượng đo không chỉ là số request mỗi giây. Có thể đo số ý định nghiệp vụ, số đối tượng khác nhau, tổng giá trị yêu cầu, tốc độ thất bại hoặc khoảng thời gian giữa các bước nhạy cảm.
+An **anomalous velocity pattern** is an activity pattern whose rate, burstiness, or scale changes noticeably relative to a defined context. What is measured is not limited to requests per second. You can measure business intents, distinct objects, total requested value, failure rates, or intervals between sensitive steps.
 
-Trong bảo vệ logic nghiệp vụ, phát hiện velocity giúp nhận ra việc chia nhỏ giao dịch, thử nhiều đối tượng, thay đổi nhanh trạng thái hoặc phân tán thao tác để né giới hạn. Tín hiệu này bổ sung cho quyền theo đối tượng, state machine, transaction, idempotency và các bất biến. Nó không thay thế những cơ chế đó.
+In business logic protection, velocity detection helps identify transaction splitting, probing multiple objects, rapid state changes, or spreading operations to evade limits. This signal complements object-level authorization, state machines, transactions, idempotency, and invariants. It does not replace those controls.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng đơn vị đếm cho một hành vi nghiệp vụ.
-- Xây dựng đặc trưng theo cửa sổ thời gian, danh tính và đối tượng.
-- Phân biệt baseline, ngưỡng bất thường và hạn mức bắt buộc.
-- Xử lý retry, sự kiện trùng, sự kiện đến muộn và hành vi phân tán.
-- Chuyển tín hiệu thành phản ứng có phạm vi, có giải thích và kiểm thử được.
+- Choose the right counting unit for a business behavior.
+- Design features by time window, identity, and object.
+- Distinguish baselines, anomaly thresholds, and mandatory hard limits.
+- Handle retries, duplicate events, late-arriving events, and distributed behavior.
+- Translate signals into scoped, explainable, and testable responses.
 
-Ví dụ chính của bài là yêu cầu hoàn tiền trong một hệ thống nhiều tenant. Các ngưỡng, thời gian và chính sách đều là minh họa, không phải bộ quy tắc phát hiện gian lận dùng chung.
+The main example in this lesson is refund requests in a multi-tenant system. All thresholds, durations, and policies are illustrative, not a universal fraud-detection rule set.
 
-## 2. Phân biệt bất thường, vi phạm hạn mức và gian lận
+## 2. Distinguishing anomalies, limit violations, and fraud
 
-### 2.1. Ba khái niệm không đồng nghĩa
+### 2.1. Three non-synonymous concepts
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| Velocity bất thường | Hành vi hiện tại khác ngữ cảnh mong đợi đến mức nào? | Một actor từ khoảng hai lên chín ý định hoàn tiền trong năm phút |
-| Vi phạm hạn mức | Hành động có vượt giới hạn bắt buộc không? | Tổng tiền đã hoàn và đang giữ chỗ vượt tiền đã thu |
-| Gian lận đã xác minh | Có đủ căn cứ kết luận hành vi gian lận theo quy trình không? | Kết quả điều tra độc lập xác nhận lạm dụng |
+| Anomalous velocity | How much does current behavior differ from expected context? | An actor going from about two to nine refund intents in five minutes |
+| Limit violation | Does the action exceed a mandatory limit? | Total refunded and reserved amount exceeds captured amount |
+| Verified fraud | Is there sufficient evidence to conclude fraud under process? | Independent investigation confirms abuse |
 
-Một actor có thể hoạt động bất thường nhưng vẫn hợp lệ. Một hành động trông rất bình thường vẫn có thể vi phạm quyền hoặc trạng thái nghiệp vụ. Vì vậy, không cho phép điểm rủi ro thấp hợp thức hóa việc sửa giá đã chốt, hoàn vượt số tiền còn lại hoặc dùng phê duyệt sai đối tượng.
+An actor can behave unusually yet still be legitimate. An action that looks completely normal can still violate authorization or business state. Therefore, never allow a low risk score to legitimize modifying a locked price, refunding past the remaining balance, or reusing an approval on the wrong object.
 
-Hạn mức cứng cần cơ chế kiểm tra và giữ chỗ nhất quán tại điểm chấp nhận lệnh. Đặc trưng phân tích có thể được tính gần đúng hoặc đến chậm nếu chỉ phục vụ cảnh báo; không nên dùng chúng để tuyên bố bảo đảm một bất biến tài chính chính xác.
+Hard limits require consistent checking and reservation at the command admission point. Analytical features can be approximate or delayed if used only for alerting; they should not be used to claim enforcement of an exact financial invariant.
 
-### 2.2. Những dạng velocity đáng quan sát
+### 2.2. Velocity patterns worth observing
 
-| Mẫu | Biểu hiện | Điều cần phân biệt |
+| Pattern | Manifestation | What to distinguish |
 | --- | --- | --- |
-| Burst | Nhiều hành động tập trung trong thời gian ngắn | Retry, batch hợp lệ, công cụ tự động được cấp quyền |
-| Fan-out | Một actor tác động nhiều đối tượng | Phân công hỗ trợ hợp lệ so với thử đối tượng ngoài quyền |
-| Fan-in | Nhiều actor hội tụ vào một tài nguyên liên quan | Quan hệ dùng chung hợp lệ so với phối hợp lạm dụng |
-| Tăng tổng giá trị | Nhiều yêu cầu nhỏ tạo mức tác động lớn | Số lượng thấp không có nghĩa tác động thấp |
-| Tỷ lệ thất bại cao | Nhiều lần bị từ chối hoặc xung đột | Lỗi triển khai, dữ liệu cũ hoặc hành vi dò thử |
-| Chuỗi bước quá nhanh | Thay đổi nhạy cảm rồi thực hiện hành động tiếp theo rất sớm | Workflow tự động hợp lệ so với chuỗi đáng nghi |
-| Phân tán kéo dài | Mỗi tài khoản chậm nhưng tổng hoạt động liên quan cao | Cần cửa sổ dài và liên kết có căn cứ |
+| Burst | Many actions concentrated in a short time | Retries, legitimate batches, authorized automation tools |
+| Fan-out | One actor affecting many objects | Legitimate support assignment vs. probing unauthorized objects |
+| Fan-in | Many actors converging on a linked resource | Legitimate sharing vs. coordinated abuse |
+| Total value growth | Many small requests creating large impact | Low count does not mean low impact |
+| High failure rate | Many rejections or conflicts | Rollout bugs, stale data, or probing behavior |
+| Rapid step sequence | Sensitive change followed very quickly by next action | Valid automated workflow vs. suspicious sequence |
+| Prolonged distribution | Each account slow, yet total linked activity high | Requires long windows and evidenced linkage |
 
-Không phải mẫu nào cũng phát hiện được bằng một giới hạn theo IP hoặc theo phút. Cần chọn đặc trưng theo cách nghiệp vụ có thể bị lạm dụng.
+Not every pattern can be caught by a per-IP or per-minute rate limit. Features must be chosen based on how the business logic can be abused.
 
-## 3. Chọn đúng sự kiện trước khi chọn ngưỡng
+## 3. Choosing the right events before choosing thresholds
 
-### 3.1. Lần thử, ý định và hiệu ứng là ba đơn vị khác nhau
+### 3.1. Attempts, intents, and effects are three different units
 
-Giả sử client gửi một yêu cầu hoàn tiền, bị mất phản hồi rồi thử lại ba lần với cùng khóa idempotency. Máy chủ chỉ tạo một ý định và cuối cùng thực hiện một lần hoàn tiền. Các con số có thể là bốn lần thử, một ý định và một hiệu ứng.
+Suppose a client sends a refund request, loses the response, and retries three times with the same idempotency key. The server creates only one intent and ultimately executes one refund. The numbers might be four attempts, one intent, and one effect.
 
-| Loại sự kiện | Ý nghĩa | Cách sử dụng minh họa |
+| Event type | Meaning | Illustrative use |
 | --- | --- | --- |
-| `ACTION_ATTEMPT` | Một lần gọi hành động được máy chủ ghi nhận theo định nghĩa thu thập | Phát hiện spam, thử liên tục hoặc tỷ lệ bị từ chối |
-| `INTENT_CREATED` | Một ý định nghiệp vụ mới được tạo | Đo tốc độ tạo yêu cầu khác nhau |
-| `INTENT_UPDATED` | Nội dung ý định được đổi theo quy trình | Phát hiện sửa nhiều lần hoặc đổi tham số nhạy cảm |
-| `ACTION_COMMITTED` | Một chuyển tiếp nghiệp vụ đã commit | Đo tác động cục bộ đã thực sự được chấp nhận |
-| `EXTERNAL_EFFECT_CONFIRMED` | Có xác nhận hiệu ứng bên ngoài | Đo số tiền hoặc giao dịch đã hoàn tất ở bên nhận |
+| `ACTION_ATTEMPT` | An action call recorded by the server under collection rules | Detecting spam, repeated probing, or rejection rates |
+| `INTENT_CREATED` | A new business intent created | Measuring the rate of creating distinct requests |
+| `INTENT_UPDATED` | Intent content modified per workflow | Detecting repeated edits or sensitive parameter changes |
+| `ACTION_COMMITTED` | A business transition committed | Measuring local impact actually accepted |
+| `EXTERNAL_EFFECT_CONFIRMED` | External side effect confirmed | Measuring funds or transactions completed at recipient |
 
-Sự kiện phải có định nghĩa rõ. Ví dụ, `ACTION_ATTEMPT` có thể áp dụng sau khi đã xác thực actor và kiểm tra cấu trúc cơ bản; lưu lượng chưa xác thực hoặc sai định dạng được đo ở nhóm riêng. Không gán mọi request có trường `actorId` cho danh tính mà client tự khai.
+Events must have clear definitions. For example, `ACTION_ATTEMPT` may apply after authenticating the actor and validating basic structure; unauthenticated or malformed traffic is measured separately. Do not attribute every request containing an `actorId` field to a client-asserted identity.
 
-Một lần retry HTTP là một lần thử mới nếu máy chủ thực sự nhận lại request. Nhưng việc broker phát lại cùng một sự kiện đã ghi không được biến thành thêm lần thử. Vì vậy, event ID do phía máy chủ quản lý và định danh ý định cần được phân biệt.
+An HTTP retry is a new attempt if the server actually receives the request again. However, a broker redelivering an already recorded event must not become an extra attempt. Therefore, server-managed event IDs and intent identifiers must be kept distinct.
 
-### 3.2. Schema sự kiện minh họa
+### 3.2. Illustrative event schema
 
 ```json
 {
@@ -85,147 +85,147 @@ Một lần retry HTTP là một lần thử mới nếu máy chủ thực sự 
 }
 ```
 
-Đây là dữ liệu minh họa. Actor, tenant, hành động chuẩn hóa và trạng thái phải được suy ra hoặc kiểm chứng ở phía máy chủ. `occurredAt` là mốc nghiệp vụ từ nguồn có thẩm quyền, không phải thời gian trình duyệt tự gửi; `recordedAt` phản ánh thời điểm hệ thống thu thập ghi nhận sự kiện.
+This is illustrative data. Actor, tenant, canonical action, and state must be derived or verified on the server side. `occurredAt` is the business timestamp from an authoritative source, not a browser-submitted time; `recordedAt` reflects when the collection system recorded the event.
 
-`canonicalAction` giúp các endpoint tương đương hội tụ vào cùng một hành động nghiệp vụ. Nếu API web, API di động và công cụ quản trị cùng tạo hoàn tiền nhưng đếm ở ba nhóm rời nhau, kẻ lạm dụng có thể luân phiên đường gọi để làm loãng đặc trưng.
+`canonicalAction` converges equivalent endpoints onto the same business action. If web APIs, mobile APIs, and admin tools all create refunds yet are counted in three separate buckets, an abuser can rotate call paths to dilute the feature.
 
-Không đưa token, mật khẩu, số thẻ gốc hoặc dữ liệu xác thực vào sự kiện. Nếu cần liên kết theo phương thức thanh toán, dùng định danh tham chiếu được kiểm soát. Băm trực tiếp dữ liệu ít khả năng lựa chọn không tự bảo đảm ẩn danh; cơ chế token hóa hoặc định danh liên kết phải phù hợp với quyền truy cập và mục đích sử dụng.
+Do not include tokens, passwords, raw card numbers, or authentication credentials in events. If linking by payment method is needed, use a managed reference identifier. Direct hashing of low-entropy data does not guarantee anonymity; tokenization or linkage identifiers must align with access permissions and purpose.
 
-### 3.3. Tổng giá trị phải có ngữ nghĩa rõ
+### 3.3. Total value must have clear semantics
 
-Tổng tiền được yêu cầu khác tổng tiền đã giữ chỗ và tổng tiền đã hoàn. Một ý định được sửa từ 100.000 lên 150.000 VND không mặc nhiên có nghĩa tổng yêu cầu hiện tại là 250.000 VND. Cần quyết định đang đo giá trị hiện tại của các ý định khác nhau hay tổng các thay đổi phát sinh.
+Total requested amount differs from total reserved amount and total refunded amount. An intent edited from 100,000 to 150,000 VND does not automatically mean the current requested total is 250,000 VND. Decide whether you are measuring the current value of distinct intents or the sum of delta changes.
 
-Nếu muốn đo quy mô yêu cầu mới, có thể đếm mỗi intent một lần với quy tắc cập nhật giá trị rõ ràng. Nếu muốn phát hiện liên tục sửa tham số, đo thêm số lần sửa hoặc độ lớn thay đổi bằng đặc trưng riêng. Không cộng mọi revision rồi đặt tên chỉ số là “tổng tiền đang chờ”.
+To measure the scale of new requests, you can count each intent once with clear value-update rules. To detect repeated parameter tampering, measure edit counts or edit magnitudes in a separate feature. Do not sum all revisions and label the metric "total pending amount."
 
-Cũng cần phân biệt tổng gộp và tổng ròng. Một chuỗi tạo rồi hủy nhiều yêu cầu có thể có giá trị ròng gần bằng không nhưng vẫn thể hiện hoạt động bất thường. Không xóa lịch sử lần thử chỉ vì ý định sau đó bị hủy.
+Also distinguish gross total from net total. A sequence of creating and cancelling many requests may have a net value near zero while still showing anomalous activity. Do not erase attempt history merely because an intent was later cancelled.
 
-Tiền phải được tính theo đơn vị nguyên được hệ thống quy định và tách theo đồng tiền. Ví dụ với VND có thể quy ước một đơn vị là một đồng. Không cộng trực tiếp VND với USD, cũng không dùng số thực nhị phân cho ràng buộc tiền chính xác.
+Money must be calculated in integer minor units defined by the system and separated by currency. For example, VND may define one unit as one dong. Never add VND directly to USD, and never use binary floating-point numbers for exact monetary constraints.
 
-## 4. Cửa sổ thời gian và cách tính đặc trưng
+## 4. Time windows and feature computation
 
-### 4.1. Định nghĩa biên cửa sổ
+### 4.1. Defining window boundaries
 
-Với thời điểm đánh giá `t` và độ dài `W`, bài này dùng cửa sổ trượt:
+Given evaluation time `t` and length `W`, this lesson uses a sliding window:
 
 ```text
 (t - W, t]
 ```
 
-Sự kiện tại đúng đầu cửa sổ bị loại; sự kiện tại thời điểm đánh giá được tính. Mỗi triển khai có thể chọn quy ước khác, nhưng cần nhất quán và kiểm thử biên.
+Events at the exact start of the window are excluded; events at evaluation time are included. Each implementation may choose another convention, but it must be consistent and boundary-tested.
 
-Với tập sự kiện đã chống trùng phù hợp, có thể định nghĩa:
+Over properly deduplicated events, you can define:
 
 ```text
-N(g, W, t) = số intent khác nhau của nhóm g trong (t-W, t]
-D(g, W, t) = số đối tượng khác nhau của nhóm g trong (t-W, t]
-S(g, W, t) = tổng giá trị theo ngữ nghĩa đã chọn và cùng đồng tiền
+N(g, W, t) = distinct intents of group g in (t-W, t]
+D(g, W, t) = distinct objects of group g in (t-W, t]
+S(g, W, t) = total value per chosen semantics and same currency
 R(g, W, t) = N(g, W, t) / W
 ```
 
-`g` có thể là `(tenant, actor, canonical_action)`. Nếu `W` đo bằng phút thì `R` có đơn vị intent mỗi phút. Không so sánh trực tiếp giá trị mỗi giây với baseline mỗi năm phút.
+`g` could be `(tenant, actor, canonical_action)`. If `W` is measured in minutes, `R` has units of intents per minute. Do not compare a per-second rate directly against a five-minute baseline.
 
-### 4.2. Ví dụ tính bằng tay
+### 4.2. Manual calculation example
 
-Đánh giá lúc 10:05, cửa sổ năm phút. Có các intent hoàn tiền mới:
+Evaluate at 10:05 with a five-minute window. New refund intents:
 
-| Thời điểm | Intent | Đơn hàng | Số tiền VND |
+| Timestamp | Intent | Order | Amount (VND) |
 | --- | --- | --- | --- |
-| 10:00 | I-0 | O-0 | 50.000 |
-| 10:01 | I-1 | O-A | 100.000 |
-| 10:02 | I-2 | O-A | 200.000 |
-| 10:04 | I-3 | O-B | 100.000 |
-| 10:05 | I-4 | O-C | 300.000 |
+| 10:00 | I-0 | O-0 | 50,000 |
+| 10:01 | I-1 | O-A | 100,000 |
+| 10:02 | I-2 | O-A | 200,000 |
+| 10:04 | I-3 | O-B | 100,000 |
+| 10:05 | I-4 | O-C | 300,000 |
 
-Theo quy ước `(10:00, 10:05]`:
+Under the `(10:00, 10:05]` convention:
 
-- Có bốn intent được tính; I-0 nằm đúng biên trái nên không được tính.
-- Có ba đơn hàng khác nhau: O-A, O-B và O-C.
-- Tổng giá trị các intent được tính là 700.000 VND.
-- Tốc độ trung bình trong cửa sổ là 0,8 intent mỗi phút.
+- Four intents are counted; I-0 lies on the exact left boundary and is excluded.
+- Three distinct orders: O-A, O-B, and O-C.
+- Total value of counted intents is 700,000 VND.
+- Average rate in the window is 0.8 intents per minute.
 
-Đây là phép tính đặc trưng, không khẳng định các yêu cầu đều được phép hoặc đã thực thi. Hai intent trên O-A vẫn phải đi qua bất biến số tiền và chống trùng nghiệp vụ thích hợp. Nếu một intent có ba request retry, số lần thử tăng nhưng số intent của bảng không tự tăng.
+This is a feature calculation; it does not assert that the requests are authorized or executed. Two intents on O-A must still pass amount invariants and business deduplication. If one intent has three retry requests, attempts increase while the intent count in the table does not.
 
-### 4.3. Cửa sổ cố định, trượt và nhiều thang thời gian
+### 4.3. Fixed windows, sliding windows, and multiple timescales
 
-Cửa sổ cố định dễ tổng hợp nhưng có hiệu ứng biên. Chẳng hạn, nhiều hoạt động ở cuối một phút và ngay đầu phút sau có thể tạo burst ngắn mà từng bucket riêng chưa vượt ngưỡng.
+Fixed windows are easy to aggregate but suffer from boundary effects. For instance, heavy activity at the end of one minute and the beginning of the next can form a short burst where neither individual bucket crosses the threshold.
 
-Cửa sổ trượt bám khoảng thời gian gần hiện tại hơn nhưng cần cấu trúc lưu và chi phí phù hợp. Các phép xấp xỉ bằng bucket hoặc trọng số có thể hữu ích cho cảnh báo, nhưng phải hiểu sai số trước khi dùng để chặn.
+Sliding windows track recent time more closely but require appropriate storage structures and cost. Bucket or weighted approximations can be useful for alerts, provided error bounds are understood before using them for blocking.
 
-Kết hợp nhiều thang thời gian giúp nhận các kiểu hành vi khác nhau: một phút cho burst, vài phút cho fan-out và thời gian dài hơn cho chia nhỏ kéo dài. Không có một cửa sổ duy nhất phù hợp mọi hành động; ngưỡng và baseline phải cùng đơn vị, cùng phạm vi và cùng định nghĩa sự kiện.
+Combining multiple timescales helps catch different behaviors: one minute for bursts, several minutes for fan-out, and longer durations for prolonged splitting. No single window fits every action; thresholds and baselines must share the same unit, scope, and event definition.
 
-## 5. Chọn chiều nhóm để nhận ra hành vi phân tán
+## 5. Choosing grouping dimensions to catch distributed behavior
 
-### 5.1. Một chiều đơn lẻ thường chỉ thấy một phần
+### 5.1. A single dimension often sees only part of the picture
 
-Các nhóm có thể sử dụng gồm:
+Groupings that can be used include:
 
-| Nhóm | Câu hỏi gợi ý |
+| Grouping | Guiding question |
 | --- | --- |
-| Tenant và actor | Một danh tính có tăng tốc tạo ý định không? |
-| Tenant và khách hàng sở hữu đối tượng | Nhiều actor có cùng tác động vào một khách hàng không? |
-| Tenant và đơn hoặc thanh toán gốc | Một giao dịch có nhiều yêu cầu hoàn liên tiếp không? |
-| Tenant và định danh phương thức thanh toán đã kiểm soát | Nhiều tài khoản có hội tụ vào cùng tài nguyên liên quan không? |
-| Tenant và hành động chuẩn hóa | Một đường nghiệp vụ có tăng bất thường trên toàn tenant không? |
-| Actor quản trị và tập đối tượng | Có thao tác hàng loạt vượt hành vi vận hành thông thường không? |
+| Tenant and actor | Is one identity accelerating intent creation? |
+| Tenant and object-owning customer | Are multiple actors targeting the same customer? |
+| Tenant and original order or payment | Does one transaction have multiple consecutive refund requests? |
+| Tenant and managed payment instrument ID | Are multiple accounts converging on the same linked resource? |
+| Tenant and canonical action | Is a business path spiking across the entire tenant? |
+| Admin actor and object set | Is bulk activity exceeding normal operational behavior? |
 
-Nhóm theo IP có thể bổ sung tín hiệu, nhưng IP không phải danh tính duy nhất. Mạng dùng chung có thể khiến nhiều người hợp lệ xuất hiện cùng IP; đổi IP cũng không nên xóa lịch sử của một actor đã xác thực. Tương tự, device ID do client tùy ý thay không thể là căn cứ duy nhất để phân nhóm đáng tin cậy.
+Grouping by IP can add signal, but an IP is not a unique identity. Shared networks can place many legitimate users behind one IP; changing IPs also must not erase an authenticated actor's history. Likewise, a client-mutable device ID cannot be the sole basis for reliable grouping.
 
-Đăng xuất, mở session mới hoặc đổi endpoint không nên tự đặt lại các đặc trưng theo danh tính nghiệp vụ. Nếu chỉ lưu bộ đếm trong session, người lạm dụng có thể làm loãng hoạt động qua nhiều phiên.
+Logging out, opening a new session, or switching endpoints should not reset features tied to a business identity. If counters are stored only per session, an abuser can dilute activity across multiple sessions.
 
-### 5.2. Liên kết không đồng nghĩa kết tội cả nhóm
+### 5.2. Linkage does not mean indicting the entire group
 
-Hai tài khoản có cùng phương thức liên quan, địa chỉ hoặc thiết bị có thể có lý do hợp lệ. Dùng quan hệ này như một tín hiệu cần ngữ cảnh, không tự gán mọi thành viên cùng hành vi gian lận.
+Two accounts sharing a linked method, address, or device may have legitimate reasons. Use that relationship as a contextual signal rather than automatically labeling every member fraudulent.
 
-Trong hệ thống nhiều tenant, mặc định phải giữ ranh giới dữ liệu. Việc tổng hợp xuyên tenant cần một mục đích và quyền xử lý riêng, cùng cơ chế bảo vệ dữ liệu. Không để dashboard của tenant A tiết lộ tài khoản hoặc hoạt động ở tenant B thông qua kết quả liên kết.
+In multi-tenant systems, preserve data boundaries by default. Cross-tenant aggregation requires a dedicated purpose, authorization, and data protection controls. Never let tenant A's dashboard expose tenant B's accounts or activity through linkage results.
 
-Dữ liệu có cardinality cao cũng tạo áp lực tài nguyên. Nếu dùng mọi chuỗi header hoặc mọi ID client cung cấp làm key, kẻ tấn công có thể tạo vô số nhóm. Cần kiểm soát schema, miền giá trị, thời gian lưu và ngân sách bộ nhớ, đồng thời giữ khả năng quan sát khi phải giảm độ chi tiết.
+High-cardinality data also creates resource pressure. Using arbitrary header strings or client-supplied IDs as keys lets attackers generate unbounded groups. Enforce schema validation, value domains, retention limits, and memory budgets, while maintaining visibility when granularity must be reduced.
 
-## 6. Baseline theo ngữ cảnh và heuristic minh họa
+## 6. Contextual baselines and illustrative heuristics
 
-### 6.1. So sánh cùng loại hoạt động
+### 6.1. Comparing comparable activity types
 
-Một chuyên viên xử lý theo batch có hành vi khác khách hàng tự phục vụ. Một tenant mới khác một tenant có lượng giao dịch lớn; cuối tuần, chương trình bán hàng hoặc giờ vận hành cũng có thể làm thay đổi lưu lượng hợp lệ.
+A batch-processing specialist behaves differently from a self-service customer. A new tenant differs from a high-volume tenant; weekends, sales events, or operating hours can also shift legitimate traffic.
 
-Baseline nên được xác định theo ngữ cảnh đủ liên quan, chẳng hạn loại actor, hành động, nhóm tenant và khoảng thời gian. Tuy nhiên, chia nhóm quá nhỏ có thể khiến dữ liệu thưa và baseline không đáng tin cậy. Cần biết số mẫu, độ mới và mức ổn định của dữ liệu, không chỉ lưu một giá trị trung bình.
+Baselines should be scoped by sufficiently relevant context, such as actor type, action, tenant tier, and time interval. However, slicing too finely can leave sparse data and unreliable baselines. Track sample counts, freshness, and stability rather than storing only a single average.
 
-Không miễn kiểm tra mọi thứ cho tài khoản dịch vụ hoặc quản trị viên vì họ thường có lưu lượng cao. Họ có thể cần baseline và thẩm quyền khác, nhưng các bất biến về tenant, số tiền, trạng thái và phê duyệt vẫn giữ nguyên.
+Do not exempt service accounts or administrators from all checks just because they have high volume. They may need different baselines and authorities, yet invariants around tenant, amount, state, and approval still hold.
 
-### 6.2. Công thức tỷ lệ đơn giản
+### 6.2. Simple ratio formula
 
-Gọi `N` là số intent hoàn tiền khác nhau trong năm phút, `B` là số intent kỳ vọng trong cùng loại cửa sổ của ngữ cảnh được chọn. Một tỷ lệ minh họa:
+Let `N` be the number of distinct refund intents in five minutes, and `B` be the expected number of intents in the same window type for the chosen context. An illustrative ratio:
 
 ```text
 velocity_ratio = N / max(B, 1)
 ```
 
-Số 1 là mức sàn minh họa để tránh chia cho 0 và tỷ lệ bùng nổ khi baseline rất nhỏ. Nó không phải lựa chọn tối ưu cho mọi dữ liệu. Nếu baseline bị thiếu thì không tự thay bằng 0 rồi áp dụng công thức; trạng thái thiếu dữ liệu phải được xử lý riêng.
+The value 1 is an illustrative floor to avoid division by zero and exploding ratios when the baseline is very small. It is not optimal for all data. If the baseline is missing, do not replace it with 0 and apply the formula; missing data must be handled explicitly.
 
-Ví dụ, một actor có `B = 2`, hiện tại có `N = 9`, thì tỷ lệ là 4,5. Một actor khác có `B = 20`, hiện tại có `N = 30`, tỷ lệ là 1,5. Số đếm tuyệt đối của người thứ hai cao hơn nhưng mức tăng tương đối thấp hơn.
+For example, an actor with `B = 2` and currently `N = 9` has a ratio of 4.5. Another actor with `B = 20` and currently `N = 30` has a ratio of 1.5. The second actor's absolute count is higher, yet their relative increase is lower.
 
-Tỷ lệ này không phải xác suất gian lận và cũng không tự cho biết ý nghĩa thống kê. Nó là một đặc trưng dễ giải thích trong một heuristic minh họa.
+This ratio is neither a fraud probability nor an indicator of statistical significance. It is simply an explainable feature in an illustrative heuristic.
 
-### 6.3. Kết hợp mức tăng, số tuyệt đối và độ phân tán
+### 6.3. Combining spike, absolute count, and spread
 
-Một rule minh họa có thể là:
+An illustrative rule might be:
 
 ```text
 N = unique_refund_intents_5m
 D = distinct_orders_5m
 B = expected_unique_refund_intents_5m
 
-Nếu dữ liệu đủ tin cậy và baseline phù hợp:
-  burst = N >= 8 và N / max(B, 1) >= 4
+If data is sufficiently reliable and baseline is suitable:
+  burst = N >= 8 and N / max(B, 1) >= 4
   spread = D >= 4
-  nếu burst và spread:
-    yêu cầu xét duyệt theo chính sách
+  if burst and spread:
+    require review per policy
 ```
 
-Các con số 8, 4 và năm phút chỉ dùng để minh họa. Rule yêu cầu cả số tuyệt đối và mức tăng để tránh chỉ một thay đổi nhỏ trên baseline gần 0 tạo tỷ lệ lớn. Điều kiện nhiều đơn cho biết phạm vi hoạt động đang mở rộng, nhưng không tự chứng minh lạm dụng.
+The numbers 8, 4, and five minutes are purely illustrative. The rule requires both an absolute count and a relative increase to avoid small fluctuations near a zero baseline creating huge ratios. The multi-order condition indicates broadening scope, though it does not by itself prove abuse.
 
-Pseudocode theo phong cách Java:
+Java-style pseudocode:
 
 ```java
-// Giả định các giá trị đã được kiểm tra miền hợp lệ và cùng ngữ nghĩa.
+// Assumes values have already been domain-validated with aligned semantics.
 static VelocitySignal evaluate(VelocityFeatures features) {
     if (!features.hasTrustedData() || !features.hasUsableBaseline()) {
         return VelocitySignal.INSUFFICIENT_DATA;
@@ -243,57 +243,57 @@ static VelocitySignal evaluate(VelocityFeatures features) {
 }
 ```
 
-Các kiểu dữ liệu trong ví dụ là minh họa, không phải thư viện có sẵn. `NO_RULE_MATCH` chỉ nói rule này không khớp, không kết luận giao dịch an toàn. `INSUFFICIENT_DATA` không được tự diễn giải thành “velocity bằng 0”. Mọi kết quả vẫn đi qua chính sách quyền, trạng thái, hạn mức và phản ứng phù hợp.
+The types in the example are illustrative, not a ready-made library. `NO_RULE_MATCH` only states this rule did not match; it does not conclude the transaction is safe. `INSUFFICIENT_DATA` must never be interpreted as "velocity equals 0." All outcomes still go through appropriate authorization, state, limit, and response policies.
 
-### 6.4. Cold start và baseline bị làm lệch
+### 6.4. Cold start and skewed baselines
 
-Với actor hoặc tenant mới, có thể chưa đủ lịch sử. Hệ thống có thể dùng baseline của nhóm tương đồng, chính sách khởi đầu bảo thủ hoặc yêu cầu bổ sung phù hợp. Phải ghi rõ nguồn baseline và độ tin cậy để người vận hành hiểu quyết định.
+New actors or tenants may lack sufficient history. The system can use a peer-group baseline, a conservative starter policy, or appropriate additional requirements. Record the baseline source and confidence so operators understand the decision.
 
-Nếu cập nhật baseline quá nhanh bằng chính hoạt động đang bị đánh giá, một chuỗi lạm dụng kéo dài có thể dần trở thành “bình thường”. Có thể dùng khoảng trễ, tập dữ liệu đã kiểm chứng hoặc giới hạn tốc độ thay đổi baseline. Ngược lại, loại bỏ mọi giao dịch bị cảnh báo mà không xem kết quả cũng có thể làm lệch mẫu. Cần kiểm tra ảnh hưởng của cách chọn dữ liệu thay vì chỉ tăng hoặc giảm ngưỡng khi thấy nhiều cảnh báo.
+If the baseline updates too quickly from the very activity being evaluated, a prolonged abusive sequence can gradually become "normal." Use lag buffers, verified datasets, or baseline update rate caps. Conversely, discarding every alerted transaction without checking outcomes can skew samples. Evaluate the impact of data selection rather than merely raising or lowering thresholds when alerts pile up.
 
-## 7. Đưa velocity vào đường xử lý nghiệp vụ
+## 7. Integrating velocity into business processing paths
 
-### 7.1. Phân biệt phát hiện sau sự kiện và kiểm soát trước hành động
+### 7.1. Distinguishing post-event detection from pre-action control
 
-Một pipeline phân tích thường gồm:
+An analytical pipeline typically consists of:
 
 ```text
-Sự kiện đáng tin cậy
-  -> kiểm tra schema và chống trùng sự kiện
-  -> nhóm theo danh tính, hành động và cửa sổ
-  -> tính đặc trưng, baseline và tín hiệu
-  -> tạo cảnh báo hoặc cập nhật hồ sơ rủi ro
+Trusted event
+  -> schema validation and event deduplication
+  -> group by identity, action, and window
+  -> compute features, baseline, and signal
+  -> generate alert or update risk profile
 ```
 
-Pipeline này có thể phát hiện sau khi hành động đã xảy ra. Nếu yêu cầu phải giữ một giao dịch trước khi thực hiện, cần điểm kiểm tra đồng bộ hoặc giao thức admission phù hợp ở đường nghiệp vụ. Không thể phát sự kiện sau thanh toán rồi coi cảnh báo đến muộn như cơ chế đã chặn thanh toán.
+This pipeline can detect patterns after actions have already occurred. If a transaction must be held before execution, a synchronous checkpoint or proper admission protocol is needed on the business path. You cannot emit an event after payment and treat a late alert as a mechanism that blocked the payment.
 
-Một luồng trước hành động có thể là:
+A pre-action flow may look like:
 
-1. Xác thực actor, kiểm tra schema và quyền cơ bản.
-2. Nhận diện ý định hiện có theo idempotency và định danh nghiệp vụ.
-3. Lấy đặc trưng phù hợp, biết thời điểm cập nhật và mức tin cậy.
-4. Đánh giá tác động của ý định hiện tại theo quy tắc không đếm trùng.
-5. Áp dụng chính sách: tiếp tục, yêu cầu xác thực bổ sung, giữ xét duyệt hoặc từ chối.
-6. Khi tiếp tục, chấp nhận command bằng transaction bảo vệ trạng thái, số tiền và hạn mức.
-7. Ghi sự kiện bền vững để phân tích và đối soát.
+1. Authenticate actor, check schema, and verify basic permissions.
+2. Identify existing intent via idempotency and business identifiers.
+3. Fetch relevant features, knowing freshness timestamp and confidence level.
+4. Evaluate the impact of the current intent under no-double-counting rules.
+5. Apply policy: proceed, require step-up verification, hold for review, or reject.
+6. When proceeding, accept the command using a transaction protecting state, amount, and limits.
+7. Write durable events for analysis and reconciliation.
 
-Nếu yêu cầu bị giữ, việc giữ cổng thực thi và tạo hồ sơ xét duyệt phải nhất quán. Một hàng đợi cảnh báo không có quyền ngăn thực thi thì chỉ là quan sát, không phải cổng kiểm soát nghiệp vụ.
+If a request is held, blocking the execution gate and creating the review record must be consistent. An alert queue without authority to halt execution is purely observational, not a business control gate.
 
-### 7.2. Có tính ý định hiện tại hay chưa?
+### 7.2. Is the current intent already counted?
 
-Một lỗi dễ gặp là cộng thêm 1 vào đặc trưng ở mọi lần retry, trong khi intent đó đã nằm trong dữ liệu. Cần biết snapshot đã bao gồm ý định hiện tại hay chưa, hoặc dùng một ledger theo intent để cập nhật một lần.
+A common bug is adding 1 to a feature on every retry when that intent is already in the dataset. Know whether the snapshot already includes the current intent, or maintain a per-intent ledger to update only once.
 
-Ví dụ, feature hiện có bảy intent; một intent mới làm giá trị dự kiến thành tám. Nếu client gửi lại cùng ý định, không được biến thành chín chỉ vì tính lại rule. Ngược lại, một ý định khác có định danh khác không được gộp nhầm chỉ vì đến từ cùng session.
+For example, the feature currently holds seven intents; a new intent brings the expected value to eight. If the client resends the same intent, it must not become nine simply from re-evaluating the rule. Conversely, a different intent with a different identifier must not be merged merely because it came from the same session.
 
-Nếu ghi ý định ngay khi tiếp nhận đề nghị hợp lệ rồi đặt trạng thái chờ hoặc từ chối, cần định nghĩa rõ đặc trưng `INTENT_CREATED` có bao gồm những trạng thái đó hay không. Không đổi nghĩa chỉ số giữa các dịch vụ. Số lần thử vẫn là đặc trưng riêng và có thể tăng khi request được gửi lại.
+If intents are recorded upon accepting a valid submission and then placed in pending or rejected states, clearly define whether `INTENT_CREATED` features include those states. Do not change metric meanings across services. Attempt count remains a separate feature and can increment on retries.
 
-### 7.3. Cuộc đua giữa nhiều request
+### 7.3. Race conditions between concurrent requests
 
-Hai request có thể cùng đọc snapshot có bảy intent rồi đều kết luận mình là intent thứ tám. Nếu ngưỡng chỉ là tín hiệu phân tích mềm, cần biết và đo giới hạn quan sát này. Nếu quy tắc yêu cầu chính xác không nhận quá một số lượng nhất định, nó là hạn mức và cần admission nguyên tử.
+Two requests can concurrently read a snapshot with seven intents and both conclude they are the eighth intent. If the threshold is only a soft analytical signal, know and measure this observation limitation. If the rule strictly forbids accepting more than a fixed number, it is a hard limit and requires atomic admission.
 
-Có thể dùng khóa, cập nhật có điều kiện hoặc ledger giữ chỗ theo ý định. Giữ chỗ phải có định danh ổn định, thời hạn, trạng thái và cách xác nhận hoặc giải phóng đúng một lần. Nếu nhiều chiều hạn mức cần cùng thỏa mãn, việc kiểm tra rời rạc từng bộ đếm có thể nhận lệnh vượt giới hạn hoặc giữ chỗ dở dang.
+Locks, conditional updates, or per-intent reservation ledgers can be used. Reservations must have a stable identifier, expiration, state, and exactly-once confirmation or release. If multiple limit dimensions must hold simultaneously, checking separate counters independently can accept commands past limits or leave partial reservations.
 
-Đặc biệt, một bộ đếm velocity không tự bảo vệ số tiền hoàn. Transaction nghiệp vụ vẫn cần bảo đảm:
+In particular, a velocity counter does not by itself protect refund amounts. Business transactions must still enforce:
 
 ```text
 refunded_minor >= 0
@@ -301,168 +301,168 @@ refund_reserved_minor >= 0
 refunded_minor + refund_reserved_minor <= captured_minor
 ```
 
-Một cập nhật phân tích thành công không đồng nghĩa transaction tiền đã commit; một transaction thất bại không đồng nghĩa lần thử chưa xảy ra. Phải tách những trạng thái đó trong dữ liệu và quy trình khôi phục.
+A successful analytical update does not mean the monetary transaction committed; a failed transaction does not mean an attempt never occurred. Separate those states in data and recovery workflows.
 
-### 7.4. Kho đặc trưng lỗi thì xử lý thế nào?
+### 7.4. How to handle feature store failures
 
-Thiếu dữ liệu, dữ liệu quá cũ, lỗi đọc và giá trị bằng 0 là các trạng thái khác nhau. Chính sách có thể yêu cầu giữ để xét duyệt đối với hành động nhạy cảm hoặc chỉ quan sát với hành động ít tác động. Lựa chọn phải được định nghĩa theo rủi ro và khả năng vận hành, không phát sinh ngầm từ một exception bị nuốt.
+Missing data, stale data, read errors, and zero values are distinct states. Policy may require holding for review on sensitive actions or merely logging on low-impact actions. The choice must be defined by risk and operational capacity, not emerge implicitly from a swallowed exception.
 
-Dù chọn phản ứng nào, không được bỏ qua các kiểm tra bắt buộc như quyền theo tenant, trạng thái hợp lệ và số tiền còn lại. Không tự chuyển một giới hạn cứng thành cho phép khi kho đếm tạm thời không sẵn sàng.
+Regardless of the fallback chosen, never skip mandatory checks like tenant authorization, valid state, and remaining balance. Never silently turn a hard limit into an allow when a counter store is temporarily unavailable.
 
-## 8. Sự kiện trùng, đến muộn và replay
+## 8. Duplicate events, late events, and replay
 
-### 8.1. Chống trùng không làm mất dấu lần thử thật
+### 8.1. Deduplication without losing real attempt signals
 
-Chống trùng sự kiện dùng event ID từ nguồn đáng tin cậy. Broker phát lại cùng event không được tăng số đếm. Trong khi đó, một request mới thực sự đến máy chủ có thể là một lần thử mới dù dùng cùng khóa idempotency. Tách hai lớp giúp vừa giữ đúng số ý định vừa nhìn thấy hành vi spam.
+Event deduplication uses an event ID from a trusted source. Broker redelivery of the same event must not increment counts. Meanwhile, a genuine new request reaching the server can be a new attempt even with the same idempotency key. Separating these two layers keeps intent counts accurate while preserving visibility into spam behavior.
 
-Phạm vi và thời gian lưu receipt chống trùng phải đáp ứng thời gian replay mà hệ thống hỗ trợ. Nếu receipt đã bị dọn nhưng sự kiện rất cũ được phát lại, cần chính sách tránh đưa nó vào cửa sổ hiện tại như một sự kiện mới.
+Deduplication receipt scope and retention must cover the replay window supported by the system. If receipts have been evicted yet a very old event is redelivered, have a policy to avoid injecting it into the current window as a fresh event.
 
-### 8.2. Event time và processing time
+### 8.2. Event time and processing time
 
-`Event time` là mốc hoạt động ở nguồn; `processing time` là mốc hệ thống phân tích xử lý nó. Dùng mốc nào phải rõ ràng. Nếu broker bị nghẽn một giờ rồi phát nhiều sự kiện cùng lúc, đếm theo processing time có thể tạo burst do hạ tầng thay vì do người dùng.
+`Event time` is when the activity occurred at the source; `processing time` is when the analytics system processes it. Be explicit about which is used. If a broker backs up for an hour and then flushes many events at once, counting by processing time creates an infrastructure-driven burst rather than a user burst.
 
-Tính theo event time cần quy tắc cho dữ liệu đến muộn, giới hạn chờ và sửa kết quả lịch sử. Dữ liệu quá muộn có thể phục vụ điều tra nhưng không nên tự biến thành lệnh chặn mới trên một ý định đã hoàn tất nếu không có quy trình phù hợp.
+Event-time computation needs rules for late data, wait bounds, and revising historical results. Very late data can aid investigation but should not automatically become a new blocking command against an already completed intent without an appropriate workflow.
 
-Đồng hồ nguồn bị sai hoặc timestamp bất hợp lý cần được nhận diện. Không cho client đẩy thời gian sang tương lai để giữ sự kiện ngoài cửa sổ hoặc kéo về quá khứ để né đặc trưng hiện tại. Với nhiều nguồn máy chủ, cần giả định đồng bộ thời gian và mức sai lệch được xử lý.
+Faulty source clocks or implausible timestamps must be detected. Do not let clients push timestamps into the future to keep events out of windows or pull them into the past to evade current features. Across multiple server sources, document clock-sync assumptions and how skew is handled.
 
-### 8.3. Replay để tính lại khác thực thi lại
+### 8.3. Replaying to recompute differs from re-executing
 
-Khi thay rule hoặc khôi phục kho đặc trưng, có thể replay sự kiện để xây lại đặc trưng và đánh giá lịch sử. Chế độ này phải tách khỏi tạo hiệu ứng nghiệp vụ trực tiếp. Không để một lần backfill tự tạo thêm yêu cầu xác thực, thêm case trùng hoặc gửi lại command tiền.
+When changing rules or recovering a feature store, events can be replayed to rebuild features and evaluate history. This mode must be isolated from producing live business effects. Never let a backfill automatically trigger verification prompts, create duplicate cases, or re-send monetary commands.
 
-Cảnh báo có thể nhóm theo subject, hành động, cửa sổ hoặc incident fingerprint và phiên bản chính sách. Việc nhóm giảm thông báo lặp nhưng không được làm mất số sự kiện, mức độ nghiêm trọng hoặc diễn biến mới. Một cảnh báo đang mở không phải lý do ngừng đánh giá các ý định tiếp theo.
+Alerts can be grouped by subject, action, window, or incident fingerprint and policy version. Grouping reduces duplicate notifications but must not lose event counts, severity, or new developments. An open alert is not a reason to stop evaluating subsequent intents.
 
-## 9. Phản ứng có phạm vi và có thể giải thích
+## 9. Scoped and explainable responses
 
-Tùy hành động và tín hiệu, có thể lựa chọn:
+Depending on the action and signal, options include:
 
-| Phản ứng | Mục đích | Điều kiện cần giữ |
+| Response | Purpose | Conditions to maintain |
 | --- | --- | --- |
-| Chỉ quan sát | Thu thập thêm dữ liệu và đánh giá rule | Không mô tả như đã chặn hành vi |
-| Throttle | Giảm tốc độ gửi hoặc tạo ý định | Phạm vi đúng, không phạt cả nhóm chỉ vì IP dùng chung |
-| Xác thực bổ sung | Kiểm chứng tốt hơn ai đang thực hiện | Không cấp thêm quyền đối tượng hoặc bỏ qua phê duyệt |
-| Giữ để xét duyệt | Chờ đánh giá trước hiệu ứng được bảo vệ | Cổng nghiệp vụ thực sự ngăn thực thi, có thời hạn và đường xử lý |
-| Từ chối hành động | Ngăn tác động theo chính sách rõ ràng | Lưu lý do, không ghi dữ liệu dở dang |
-| Điều tra sau sự kiện | Xem chuỗi liên quan hoặc hiệu ứng đã xảy ra | Không giả vờ đảo ngược giao dịch bằng cách đổi nhãn |
+| Observe only | Gather more data and evaluate rules | Do not describe as having blocked the behavior |
+| Throttle | Slow down submission or intent creation | Scoped properly; do not punish an entire group over a shared IP |
+| Step-up verification | Better verify who is acting | Do not grant extra object permissions or bypass approvals |
+| Hold for review | Await evaluation before protected effect | Business gate actually halts execution, with deadline and resolution path |
+| Reject action | Prevent impact per clear policy | Store reason; do not write partial data |
+| Post-event investigation | Inspect related sequences or completed effects | Do not pretend to reverse transactions by relabeling |
 
-Một lý do nội bộ tốt có thể ghi: actor tạo chín intent khác nhau trên bốn đơn trong năm phút, baseline của ngữ cảnh là hai, rule phiên bản nào đã khớp và dữ liệu được cập nhật khi nào. Không chỉ ghi một điểm số không có nguồn.
+A good internal reason might state: actor created nine distinct intents across four orders in five minutes, contextual baseline is two, which rule version matched, and when data was updated. Never log just an unsourced score.
 
-Đối với phản hồi công khai, cung cấp trạng thái và bước tiếp theo phù hợp mà không tiết lộ chi tiết các ngưỡng hoặc dữ liệu người khác. Với người vận hành có quyền, phải đủ bằng chứng để hiểu và xem lại quyết định.
+For public responses, return appropriate status and next steps without leaking threshold details or other users' data. For authorized operators, provide enough evidence to understand and review the decision.
 
-## 10. Những cách làm loãng tín hiệu cần kiểm thử
+## 10. Signal-dilution techniques to test
 
-| Cách làm loãng | Vì sao một rule đơn giản có thể bỏ sót? | Hướng bảo vệ |
+| Dilution technique | Why a simple rule might miss it | Protective approach |
 | --- | --- | --- |
-| Hoạt động sát hai phía biên bucket | Từng bucket cố định chưa vượt ngưỡng | Cửa sổ trượt hoặc kết hợp nhiều cửa sổ với sai số đã biết |
-| Chia thành nhiều yêu cầu nhỏ | Mỗi yêu cầu dưới ngưỡng tiền | Đo số lượng, tổng giá trị và giữ hạn mức cộng dồn chính xác |
-| Luân phiên endpoint | Bộ đếm chia theo URL | Chuẩn hóa hành động nghiệp vụ |
-| Đổi session hoặc đăng nhập lại | Dữ liệu chỉ gắn với session | Dùng danh tính nghiệp vụ đã xác thực theo mục đích phù hợp |
-| Phân tán qua nhiều actor liên quan | Mỗi actor có tốc độ thấp | Nhóm thêm theo tài nguyên liên quan có căn cứ và quyền xử lý |
-| Tạo rồi hủy liên tục | Tổng ròng giảm về gần 0 | Đo lần thử, intent mới và tổng gộp riêng |
-| Thay thông tin trước khi thao tác | Bộ đếm từng bước chưa nổi bật | Theo dõi chuỗi sự kiện và revision của đối tượng |
-| Duy trì thay đổi trong thời gian dài | Baseline thích nghi coi đó là bình thường | Kiểm soát cập nhật baseline và theo dõi cửa sổ dài |
-| Tạo key nhóm tùy ý | Cạn bộ nhớ hoặc làm loãng theo ID giả | Xác minh thuộc tính, kiểm soát cardinality và nguồn sự kiện |
+| Activity straddling bucket boundaries | Each fixed bucket stays under threshold | Sliding windows or multi-window combination with known error bounds |
+| Splitting into many small requests | Each request below amount threshold | Measure counts, total value, and enforce exact cumulative limits |
+| Rotating endpoints | Counters split per URL | Normalize to canonical business actions |
+| Switching sessions or re-logging in | Data tied only to session | Use authenticated business identities for appropriate purposes |
+| Spreading across linked actors | Each actor has low rate | Also group by evidenced and authorized linked resources |
+| Repeatedly creating and cancelling | Net sum drops near zero | Measure attempts, new intents, and gross totals separately |
+| Changing attributes before acting | Step-by-step counters look unremarkable | Track event sequences and object revisions |
+| Sustaining shift over long period | Adaptive baseline learns it as normal | Control baseline updates and monitor long windows |
+| Generating arbitrary group keys | Memory exhaustion or dilution via fake IDs | Validate attributes, bound cardinality, and verify event sources |
 
-Những biện pháp này bổ sung nhau, không tạo bảo đảm phát hiện mọi hành vi. Không nên mở rộng phạm vi chặn cả một nhóm liên quan chỉ để bù cho đặc trưng thiếu chính xác. Phản ứng cần tương xứng với độ tin cậy, tác động và quyền của hệ thống.
+These measures complement each other; none guarantees catching every behavior. Do not widen blocking across an entire linked group merely to compensate for imprecise features. Responses must match confidence, impact, and system authority.
 
-## 11. Vận hành, dữ liệu và đánh giá chất lượng
+## 11. Operations, data, and quality evaluation
 
-### 11.1. Đo sức khỏe của đặc trưng trước khi tin điểm số
+### 11.1. Measure feature health before trusting scores
 
-Các chỉ số cần theo dõi gồm:
+Metrics to monitor include:
 
-- Độ trễ từ sự kiện nguồn đến khi đặc trưng được cập nhật.
-- Tỷ lệ sự kiện trùng, đến muộn, sai schema hoặc thiếu danh tính đáng tin cậy.
-- Tỷ lệ đọc đặc trưng lỗi, quá cũ hoặc không có baseline.
-- Số nhóm đang lưu, dung lượng và lượng dữ liệu bị loại theo chính sách giữ lại.
-- Độ lệch giữa đặc trưng online và phép tính lại trên dữ liệu tham chiếu đã chống trùng.
-- Số cảnh báo, ý định bị giữ, thời gian chờ và tác động đến người dùng hợp lệ.
+- Latency from source event to feature update.
+- Rates of duplicate, late, schema-invalid, or untrusted-identity events.
+- Rates of feature read errors, stale snapshots, or missing baselines.
+- Number of active groups, storage size, and data evicted under retention policies.
+- Drift between online features and recomputation over deduplicated reference data.
+- Alert counts, held intents, wait times, and impact on legitimate users.
 
-Một burst có thể xuất hiện do broker hồi phục sau nghẽn; một mức giảm đột ngột có thể do pipeline mất sự kiện. Cần quan sát cả chất lượng thu thập và hoạt động nghiệp vụ để tránh giải thích mọi thay đổi như hành vi người dùng.
+A burst can appear when a broker recovers from congestion; a sudden drop can result from pipeline event loss. Monitor both ingestion quality and business activity to avoid interpreting every shift as user behavior.
 
-Nếu dùng xấp xỉ cho số đối tượng khác nhau hoặc cửa sổ, cần kiểm chứng sai số trên dữ liệu phù hợp. Một ước lượng hữu ích cho xếp ưu tiên chưa chắc phù hợp để chặn ngay đúng ngưỡng. Các giá trị không hợp lệ như số âm, giá trị không hữu hạn hoặc đồng tiền không xác định cần được xử lý rõ ràng, không đi qua rule như dữ liệu bình thường.
+If approximations are used for distinct counts or windows, verify error bounds on representative data. An approximation useful for triage may not be suitable for blocking right at a threshold. Invalid values such as negatives, non-finite numbers, or unknown currencies must be handled explicitly rather than passing through rules as normal data.
 
-### 11.2. Đánh giá đúng mục tiêu phát hiện
+### 11.2. Evaluating the right detection objective
 
-“Khác baseline” và “lạm dụng nghiệp vụ đã xác minh” là hai nhãn khác nhau. Một detector có thể tìm đúng hành vi hiếm nhưng tạo nhiều công việc vô ích nếu những hành vi đó đều hợp lệ. Cần xác định đang tối ưu phát hiện mẫu bất thường, giảm tác động lạm dụng hay hỗ trợ reviewer.
+"Different from baseline" and "verified business abuse" are two distinct labels. A detector may accurately spot rare behavior yet create wasteful work if those behaviors are all legitimate. Clarify whether you are optimizing for detecting anomalous patterns, reducing abuse impact, or assisting reviewers.
 
-Trên một tập đánh giá có nhãn độc lập đủ tin cậy cho mục tiêu cần đo, có thể dùng:
+On an evaluation set with sufficiently reliable independent labels for the target objective, you can use:
 
 ```text
 precision = TP / (TP + FP)
 recall    = TP / (TP + FN)
 ```
 
-Trong đó TP là trường hợp thuộc mục tiêu và được phát hiện; FP là trường hợp không thuộc mục tiêu nhưng bị phát hiện; FN là trường hợp thuộc mục tiêu nhưng bị bỏ sót. Khi mẫu số bằng 0, chỉ số không có giá trị xác định theo công thức này; không tùy ý coi là 100%.
+Where TP is target cases detected; FP is non-target cases detected; FN is target cases missed. When the denominator is 0, the metric is undefined by this formula; never arbitrarily set it to 100%.
 
-Tập nhãn và cách lấy mẫu rất quan trọng. Nếu chỉ điều tra trường hợp đã bị cảnh báo, chưa có đủ căn cứ để ước lượng phần bị bỏ sót trên toàn lưu lượng. Kết quả `REJECT` của reviewer cũng không tự là nhãn gian lận độc lập. Cần xét nguồn xác minh, trường hợp chưa có kết quả và độ trễ của kết quả.
+Label sets and sampling matter greatly. If you only investigate alerted cases, you lack grounds to estimate misses across overall traffic. A reviewer's `REJECT` outcome is also not automatically an independent fraud label. Account for verification source, unresolved cases, and label maturity lag.
 
-Ngoài precision và recall, cần đo tác động thực tế: thời gian giữ giao dịch hợp lệ, số người cần xác thực bổ sung, chi phí xét duyệt và hiệu ứng nghiệp vụ được ngăn ở đúng thời điểm. Một cảnh báo rất chính xác nhưng đến sau hiệu ứng không có cùng giá trị với một kiểm soát trước hành động.
+Beyond precision and recall, measure real operational impact: hold time for legitimate transactions, users prompted for step-up, review cost, and business effects prevented in time. A highly accurate alert arriving after the effect does not carry the same value as a pre-action control.
 
-### 11.3. Thay đổi rule và baseline có kiểm soát
+### 11.3. Controlled rule and baseline changes
 
-Rule, cửa sổ, nguồn dữ liệu và baseline nên có phiên bản để giải thích quyết định. Trước khi bật phản ứng ảnh hưởng người dùng, có thể chạy ở chế độ quan sát, replay trên dữ liệu phù hợp và xem các nhóm bị ảnh hưởng. Chế độ quan sát phải không tạo hiệu ứng chặn ngầm.
+Rules, windows, data sources, and baselines should be versioned to explain decisions. Before enabling user-impacting responses, run in observation mode, replay on appropriate data, and inspect affected cohorts. Observation mode must produce no hidden blocking effects.
 
-Khi cảnh báo tăng, không tự nâng ngưỡng chỉ để giảm số lượng. Trước hết cần kiểm tra thay đổi schema, retry do lỗi hạ tầng, chiến dịch kinh doanh, nhóm actor mới và khả năng có hoạt động lạm dụng thật. Việc thay chính sách phải đi qua quyền và quy trình tương ứng, không để người đang bị đánh giá tự sửa baseline của mình.
+When alerts spike, do not blindly raise thresholds just to cut volume. First inspect schema changes, infrastructure-driven retries, business campaigns, new actor cohorts, and potential real abuse. Policy changes must follow appropriate authorization and workflow—never let evaluated subjects alter their own baselines.
 
-Audit cho một quyết định nên lưu actor và scope phù hợp, action, intent ID và revision, thời điểm đánh giá, đặc trưng cần thiết, nguồn baseline, thời điểm cập nhật dữ liệu, rule version, phản ứng và liên kết command hoặc case. Không sao chép bí mật hoặc dữ liệu khách hàng không cần thiết vào log.
+Audit logs for a decision should store actor and relevant scope, action, intent ID and revision, evaluation timestamp, key features, baseline source, data freshness timestamp, rule version, response, and command or case links. Do not copy secrets or unnecessary customer data into logs.
 
-## 12. Kiểm thử tình huống tấn công logic và lỗi dữ liệu
+## 12. Testing logic attacks and data faults
 
-Kiểm thử cần đánh giá cả giá trị đặc trưng lẫn hành vi nghiệp vụ. Một rule trả đúng nhãn nhưng command vẫn chạy khi phải chờ review là lỗi kiểm soát.
+Tests must validate both feature values and business behavior. A rule returning the right label while the command still executes instead of waiting for review is a control bug.
 
-| Tình huống | Cách thử | Kết quả cần bảo đảm |
+| Scenario | How to test | Result to guarantee |
 | --- | --- | --- |
-| Biên trái cửa sổ | Đặt sự kiện đúng `t-W` | Không được tính theo quy ước `(t-W, t]` |
-| Biên phải cửa sổ | Đặt sự kiện đúng `t` | Được tính đúng một lần |
-| Broker phát trùng | Phát lại cùng event ID | Không tăng thêm đặc trưng tương ứng |
-| Retry HTTP thật | Gửi lại cùng ý định nhiều lần | Lần thử được đo theo định nghĩa; intent và hiệu ứng không nhân đôi |
-| Ý định hiện tại đã có | Đánh giá lại sau khi intent đã vào feature | Không cộng thêm 1 mỗi lần đánh giá |
-| Hai ý định khác nhau | Gửi hai intent có nội dung gần giống nhưng hợp lệ khác nhau | Không gộp chỉ vì chung session hoặc thời điểm |
-| Ý định được sửa | Đổi giá trị từ 100.000 lên 150.000 | Tổng hiện tại không vô tình thành 250.000; số lần sửa được đo riêng |
-| Nhiều đồng tiền | Trộn sự kiện VND và USD | Không cộng trực tiếp vào một tổng tiền không có ngữ nghĩa |
-| Hủy sau tạo | Tạo rồi hủy nhiều ý định | Không xóa dấu vết tốc độ tạo và lần thử |
-| Đổi endpoint | Luân phiên web, mobile và công cụ nội bộ | Hội tụ vào hành động chuẩn hóa thích hợp |
-| Đổi session | Đăng nhập lại giữa chuỗi hoạt động | Không đặt lại lịch sử theo actor nếu chính sách nhóm theo actor |
-| IP dùng chung | Nhiều người hợp lệ cùng IP | Không mặc định quy thành một danh tính gian lận |
-| Phân tán actor | Nhiều actor tác động cùng tài nguyên được phép liên kết | Đặc trưng nhóm phản ánh quan hệ mà không lộ dữ liệu trái scope |
-| Tenant khác nhau | Truy vấn hoặc hiển thị đặc trưng B bằng quyền A | Không tiết lộ dữ liệu hoặc áp dụng scope sai |
-| Sát biên bucket | Tập trung sự kiện trước và sau ranh giới | Kiểm tra được giới hạn của bucket và khả năng phát hiện qua cửa sổ bổ sung |
-| Sự kiện đến muộn | Dồn backlog cũ vào cùng thời điểm xử lý | Không nhầm toàn bộ thành burst hiện tại khi rule dùng event time |
-| Timestamp giả | Client gửi giờ quá khứ hoặc tương lai | Không điều khiển được mốc đáng tin cậy dùng để tính |
-| Baseline thiếu | Actor mới chưa có lịch sử | Trả trạng thái thiếu dữ liệu hoặc fallback rõ ràng, không giả baseline bằng 0 |
-| Dữ liệu feature lỗi | Timeout, quá cũ, số âm hoặc không hữu hạn | Phản ứng đúng chính sách; không ngầm cho phép bằng dữ liệu mặc định |
-| Hai request cạnh tranh | Cùng đọc giá trị trước ngưỡng | Hạn mức cứng vẫn được admission nguyên tử; giới hạn tín hiệu mềm được biết rõ |
-| Feature thấp nhưng sai bất biến | Gửi hoàn vượt số tiền còn lại | Dịch vụ nghiệp vụ vẫn chặn |
-| Review gate | Rule yêu cầu chờ nhưng gọi thẳng API thực thi | Không thực hiện hành động đang bị giữ |
-| Replay lịch sử | Chạy backfill sau đổi rule | Không tạo hiệu ứng tiền hoặc case trùng ngoài chính sách |
-| Alert đang mở | Phát thêm hoạt động nghiêm trọng hơn | Vẫn cập nhật mức độ và đánh giá ý định mới |
-| Nhiều nhóm giả | Gửi thuộc tính client tạo cardinality lớn | Không để key tùy ý làm cạn tài nguyên ngoài kiểm soát |
+| Left window boundary | Place event at exact `t-W` | Excluded under `(t-W, t]` convention |
+| Right window boundary | Place event at exact `t` | Counted exactly once |
+| Broker redelivery | Replay same event ID | Does not increment corresponding features |
+| Real HTTP retry | Resend same intent multiple times | Attempts measured per definition; intents and effects not doubled |
+| Current intent already present | Re-evaluate after intent entered feature | Does not add 1 on every evaluation |
+| Two distinct intents | Send two similar yet valid distinct intents | Not merged merely for sharing session or time |
+| Edited intent | Change amount from 100,000 to 150,000 | Current total does not accidentally become 250,000; edit count tracked separately |
+| Multiple currencies | Mix VND and USD events | Not summed directly into a meaningless monetary total |
+| Cancel after create | Create and cancel multiple intents | Creation rate and attempt history not erased |
+| Switch endpoints | Rotate web, mobile, and internal tools | Converges into appropriate canonical action |
+| Switch sessions | Re-login mid-sequence | History not reset if policy groups by actor |
+| Shared IP | Multiple legitimate users on same IP | Not collapsed by default into one fraudulent identity |
+| Distributed actors | Multiple actors affecting authorized linked resource | Group feature reflects relationship without leaking out-of-scope data |
+| Different tenants | Query or view tenant B features using tenant A rights | No data leakage or wrong-scope application |
+| Near bucket boundary | Cluster events before and after boundary | Verifies bucket limits and detection via supplementary windows |
+| Late events | Flush old backlog at same processing time | Not mistaken for current burst when rule uses event time |
+| Forged timestamp | Client sends past or future time | Cannot manipulate trusted timestamps used for computation |
+| Missing baseline | New actor without history | Returns clear insufficient-data or fallback state, not fake baseline of 0 |
+| Faulty feature data | Timeout, stale, negative, or non-finite | Responds per policy; does not silently allow via defaults |
+| Two concurrent requests | Both read value just below threshold | Hard limits still atomically admitted; soft signal limits understood |
+| Low feature, invalid invariant | Submit refund exceeding remaining balance | Business service still rejects |
+| Review gate | Rule requires hold, yet execution API called directly | Held action does not execute |
+| Historical replay | Run backfill after rule change | Does not create monetary effects or duplicate cases outside policy |
+| Open alert | Emit further more serious activity | Still updates severity and evaluates new intents |
+| Many fake groups | Send client attributes creating high cardinality | Arbitrary keys cannot exhaust resources unchecked |
 
-Dùng đồng hồ có thể điều khiển để kiểm tra các biên thời gian mà không cần chờ thật. Với cạnh tranh, tạo điểm chồng lấn bằng barrier hoặc cơ chế đồng bộ của công cụ kiểm thử. Hai request chạy tuần tự không kiểm chứng được admission nguyên tử.
+Use controllable clocks to test time boundaries without waiting in real time. For concurrency, create overlap using barriers or test synchronization primitives. Two sequential requests cannot verify atomic admission.
 
-Sau kiểm thử, đối chiếu số lần thử, số intent, số command, số hiệu ứng xác nhận, giữ chỗ, audit và outbox nếu có. Những số này không nhất thiết bằng nhau; điều quan trọng là mỗi số đúng định nghĩa và không có hiệu ứng trái bất biến.
+After tests, reconcile attempts, intents, commands, confirmed effects, reservations, audits, and outbox entries if present. These counts do not necessarily equal one another; what matters is that each matches its definition and no effects violate invariants.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Thiết kế phát hiện tốc độ yêu cầu hoàn tiền cho một nền tảng nhiều tenant. Có khách hàng tự phục vụ, nhân viên hỗ trợ và công cụ xử lý batch. Request có thể retry; sự kiện có thể đến muộn hoặc được chuyển nhiều lần.
+Design refund request velocity detection for a multi-tenant platform. There are self-service customers, support agents, and a batch-processing tool. Requests may retry; events may arrive late or be delivered multiple times.
 
-Hãy tạo các đầu ra sau:
+Produce the following deliverables:
 
-1. Định nghĩa sự kiện và đơn vị đếm cho lần thử, intent mới, sửa intent và hiệu ứng đã xác nhận.
-2. Bộ đặc trưng ít nhất gồm số intent, số đơn khác nhau, tổng giá trị cùng đồng tiền và tỷ lệ thất bại, với cửa sổ và scope rõ ràng.
-3. Baseline cho các nhóm actor phù hợp; cách xử lý cold start và dữ liệu quá cũ.
-4. Một heuristic dễ giải thích, phân biệt `NO_RULE_MATCH`, `REVIEW_CANDIDATE` và `INSUFFICIENT_DATA` hoặc các trạng thái tương đương.
-5. Cách xử lý idempotency và ý định hiện tại để không đếm trùng khi đánh giá lại.
-6. Ranh giới giữa tín hiệu phân tích và admission nguyên tử cho hạn mức cứng.
-7. Phản ứng khi cần review, khi kho đặc trưng lỗi và khi kết quả chỉ đến sau hiệu ứng.
-8. Audit, chỉ số chất lượng dữ liệu và tối thiểu tám kiểm thử bao phủ thời gian, concurrency, retry và phân tán danh tính.
+1. Event definitions and counting units for attempts, new intents, intent edits, and confirmed effects.
+2. A feature set including at least intent count, distinct orders, total amount in the same currency, and failure rate, with clear windows and scopes.
+3. Baselines for appropriate actor groups; handling for cold start and stale data.
+4. An explainable heuristic distinguishing `NO_RULE_MATCH`, `REVIEW_CANDIDATE`, and `INSUFFICIENT_DATA` or equivalent statuses.
+5. Handling for idempotency and current intents to avoid double-counting upon re-evaluation.
+6. The boundary between analytical signals and atomic admission for hard limits.
+7. Responses when review is needed, when the feature store fails, and when findings arrive post-effect.
+8. Audits, data quality metrics, and at least eight tests covering time, concurrency, retries, and distributed identities.
 
-Áp dụng rule minh họa của bài cho ba trường hợp sau:
+Apply the lesson's illustrative rule to the following three cases:
 
-| Trường hợp | N trong 5 phút | Số đơn khác nhau | Baseline B | Kết quả riêng của rule minh họa |
+| Case | N in 5 minutes | Distinct orders | Baseline B | Illustrative rule result alone |
 | --- | --- | --- | --- | --- |
-| Actor A | 9 | 4 | 2 | REVIEW_CANDIDATE vì số tuyệt đối, tỷ lệ và độ phân tán cùng đạt |
-| Actor B | 30 | 8 | 20 | NO_RULE_MATCH vì tỷ lệ 1,5 chưa đạt điều kiện burst |
-| Actor C | 1 | 1 | Chưa có | INSUFFICIENT_DATA nếu chưa có fallback đủ điều kiện |
+| Actor A | 9 | 4 | 2 | REVIEW_CANDIDATE since absolute count, ratio, and spread all match |
+| Actor B | 30 | 8 | 20 | NO_RULE_MATCH since ratio 1.5 does not meet burst condition |
+| Actor C | 1 | 1 | None yet | INSUFFICIENT_DATA if no eligible fallback exists |
 
-Các kết quả trên không thay thế quyết định nghiệp vụ cuối. Actor B vẫn có thể vi phạm hạn mức hoặc quyền; actor A vẫn có thể là người dùng hợp lệ. Một thiết kế đạt yêu cầu phải vừa phát hiện đúng mẫu cần quan sát, vừa giữ các bất biến về đối tượng, trạng thái, số tiền và hiệu ứng khi dữ liệu đến trễ hoặc nhiều request chạy đồng thời.
+These results do not replace the final business decision. Actor B could still violate limits or permissions; Actor A could still be a legitimate user. A sound design both detects the target patterns accurately and preserves object, state, amount, and effect invariants when data arrives late or concurrent requests execute.

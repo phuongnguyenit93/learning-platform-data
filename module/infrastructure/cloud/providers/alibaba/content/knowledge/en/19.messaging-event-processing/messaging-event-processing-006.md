@@ -1,55 +1,55 @@
-# Consumer offset, retry và dead-letter queue trên Alibaba Cloud
+# Consumer Offsets, Retries, and Dead-Letter Queues on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu học tập
+## 1. Context and Learning Objectives
 
-Một cửa hàng trực tuyến chạy ứng dụng **Spring Boot** trên **ECS hoặc ACK**. Khi người mua thanh toán thành công, hệ thống phát sinh sự kiện **OrderPaid**. Dịch vụ quản lý kho phải trừ tồn kho; dịch vụ thông báo gửi email; hệ thống dữ liệu ghi nhật ký bán hàng vào OSS hoặc MaxCompute. Các bước này có thể được tách ra bằng **ApsaraMQ for RocketMQ**, **ApsaraMQ for Kafka**, **ApsaraMQ for RabbitMQ** hoặc một luồng EventBridge thích hợp.
+An online store runs a **Spring Boot** application on **ECS or ACK**. When a customer completes payment, the system emits an `OrderPaid` event. The inventory service must deduct stock, the notification service must send an email, and the data platform writes sales logs to OSS or MaxCompute. These steps can be decoupled using **ApsaraMQ for RocketMQ**, **ApsaraMQ for Kafka**, **ApsaraMQ for RabbitMQ**, or an appropriate EventBridge pipeline.
 
-Rủi ro không nằm chỉ ở việc producer gửi được thông điệp. Giả sử kho đã trừ tồn nhưng consumer chết trước khi báo đã xử lý. Broker có thể giao **lại cùng thông điệp**. Nếu ứng dụng trừ kho lần nữa, doanh nghiệp mất dữ liệu. Ngược lại, nếu consumer xác nhận thông điệp **trước** khi ghi dữ liệu và DB bị lỗi, nghiệp vụ có thể **mất sự kiện**. Khi một thông điệp bị sai schema hoặc không thể xử lý sau nhiều lần thử, việc retry vô hạn có thể gây tắc nghẽn; cần tuyến **dead-letter queue/topic (DLQ/DLT)**.
+The risk does not end once a producer sends a message. Suppose inventory deducts stock, then the consumer crashes before acknowledging completion. The broker may deliver the **same message again**. If the application deducts stock a second time, business state is corrupted. Conversely, if the consumer acknowledges the message **before** writing to the database and the DB write fails, the business can **lose the event**. When a message fails schema validation or exhausts retries, endless retries cause clogging—requiring a **dead-letter queue/topic (DLQ/DLT)** path.
 
-Bài **“Consumer offset, retry và dead-letter queue”** thuộc chương **Nhắn tin và xử lý sự kiện**, mô-đun **CLOUD_PROVIDERS_ALIBABA**. Bài liên hệ quy trình xây dựng và vận hành cloud application an toàn, có khả năng mở rộng, giám sát và kiểm soát chi phí. Trọng tâm là **ApsaraMQ for RocketMQ 5.x**, đồng thời so sánh **Kafka, RabbitMQ và Message Integration/EventBridge** để tránh nhầm cơ chế giữa các sản phẩm.
+This **"Consumer Offsets, Retries, and Dead-Letter Queues"** lesson belongs to the **Messaging and Event Processing** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. It connects building and operating secure, scalable, observable, and cost-controlled cloud applications. The primary focus is **ApsaraMQ for RocketMQ 5.x**, while comparing **Kafka, RabbitMQ, and Message Integration/EventBridge** so mechanisms are never conflated across products.
 
-### 1.1. Mục tiêu cụ thể
+### 1.1. Specific Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **topic, queue/partition, consumer group, message offset, committed offset, ACK, retention, lag và inflight**.
-2. Giải thích được thứ tự đúng **nhận → xử lý nghiệp vụ → xác nhận**, cũng như hai khoảng lỗi tạo **duplicate** hoặc **message loss**.
-3. Mô tả cơ chế retry của RocketMQ 5.x **PushConsumer/SimpleConsumer**, giới hạn retry và việc giữ **dead-letter messages**.
-4. Thiết kế **idempotent consumer** và phân loại lỗi transient/permanent; không dùng retry như rate limiter.
-5. Thực hiện quy trình điều tra **consumer lag, poison message, DLQ growth**, backfill/replay và reset offset có kiểm soát.
-6. Phân biệt **RocketMQ offset/ACK**, **Kafka commitSync/commitAsync và offset per partition**, **RabbitMQ basic.ack/basic.nack và DLX**.
-7. Xây dựng code mẫu Java phù hợp với ApsaraMQ 5.x gRPC và Kafka, có guardrails cho network, timeouts, retries và dữ liệu nhạy cảm.
-8. Theo dõi metrics/traces, tính tác động đến RPO/RTO, throughput/chi phí và bảo vệ nguồn dữ liệu RDS/OSS.
-9. Thực hành trong sandbox với thông điệp hợp lệ, lỗi tạm thời, lỗi vĩnh viễn và DLQ, có bằng chứng và cleanup.
+1. Distinguish **topic, queue/partition, consumer group, message offset, committed offset, ACK, retention, lag, and inflight**.
+2. Explain the proper order **receive → business processing → acknowledge**, as well as the two failure windows causing **duplicates** or **message loss**.
+3. Describe RocketMQ 5.x **PushConsumer/SimpleConsumer** retry mechanics, retry limits, and **dead-letter message** retention.
+4. Design **idempotent consumers** and separate transient from permanent errors; avoid using retries as a rate limiter.
+5. Execute runbooks for investigating **consumer lag, poison messages, DLQ growth**, controlled backfills/replays, and offset resets.
+6. Differentiate **RocketMQ offset/ACK**, **Kafka `commitSync`/`commitAsync` and per-partition offsets**, and **RabbitMQ `basic.ack`/`basic.nack` and DLX**.
+7. Write Java samples matching ApsaraMQ 5.x gRPC and Kafka with guardrails for networking, timeouts, retries, and sensitive data.
+8. Track metrics/traces, assess RPO/RTO and throughput/cost impacts, and protect RDS/OSS backends.
+9. Practice in a sandbox with valid messages, transient errors, permanent errors, and DLQs, complete with verification evidence and cleanup.
 
-### 1.2. Phạm vi và cảnh báo
+### 1.2. Scope and Warnings
 
-- **Offset khác ACK** về API và cách lưu; không lấy cách commit Kafka áp nguyên vào RocketMQ 5.x PushConsumer.
-- **Dead-letter queue** không phải nơi lưu trữ bất biến vĩnh viễn; retention, quota và quyền truy cập vẫn áp dụng.
-- **Exactly-once ở mức side effect nghiệp vụ** không tự được bảo đảm chỉ nhờ broker có cơ chế retry hay transaction message.
-- Tên API, default, edition và cách tính phí thay đổi theo **instance series, protocol SDK, region và phiên bản**. Các con số cụ thể trong bài được đánh dấu theo tài liệu ApsaraMQ 5.x/2026; phải kiểm tra instance thực trước production.
-- Không chạy reset offset, purge queue, replay hàng loạt hoặc gửi email/thu tiền thật trong bài lab.
+- **Offsets differ from ACKs** in API and persistence model; do not map Kafka commits directly onto RocketMQ 5.x `PushConsumer`.
+- A **dead-letter queue** is not immutable infinite storage; retention, quotas, and access controls still apply.
+- **Exactly-once business side effects** are never guaranteed merely because a broker provides retries or transactional messages.
+- API names, defaults, editions, and billing vary by **instance series, protocol SDK, region, and version**. Specific figures in this lesson follow ApsaraMQ 5.x/2026 docs; always verify your actual instance before production.
+- Never run offset resets, queue purges, bulk replays, real emails, or real charges in lab exercises.
 
-## 2. Ba khái niệm cốt lõi: vị trí, xác nhận và đường xử lý lỗi
+## 2. Three Core Concepts: Position, Confirmation, and Error Path
 
-| Khái niệm | Nghĩa thực tế | Ví dụ |
+| Concept | Practical meaning | Example |
 |---|---|---|
-| **Topic** | Đường logic phân loại sự kiện | shop.orders.paid |
-| **Queue/partition** | Đơn vị lưu trữ, phân phối và thứ tự | partition 2 chứa các event OrderPaid |
-| **Consumer group** | Tập consumer cùng phối hợp xử lý một subscription | inventory-worker-group |
-| **Message offset** | Tọa độ của message trong queue/partition | queue 2, offset 104 |
-| **Consumer/committed offset** | Tiến độ được hệ thống lưu để tiếp tục sau restart | đã xác nhận tới message 103; Kafka commit next=104 |
-| **ACK/success result** | Xác nhận việc xử lý message đã thành công theo protocol | RocketMQ SimpleConsumer ack |
-| **NACK/failure result** | Thông báo lỗi hoặc không ACK, để broker retry | RabbitMQ basic.nack, RocketMQ listener FAILURE |
-| **Inflight** | Message đã giao tới consumer nhưng chưa xác nhận | worker đang cập nhật RDS |
-| **Retry** | Giao/lấy lại khi xử lý thất bại hoặc timeout | Lần 2 sau thời gian chờ |
-| **DLQ/DLT** | Destination cho message lỗi sau khi hết chính sách xử lý | shop.orders.paid.dlq |
-| **Consumer lag/backlog** | Chênh lệch giữa lượng message sẵn có và tiến độ đã xác nhận | 100.000 message chưa hoàn tất |
-| **Retention** | Khoảng thời gian broker giữ message trong storage | Theo topic/instance policy |
+| **Topic** | Logical category stream for events | `shop.orders.paid` |
+| **Queue/partition** | Unit of storage, distribution, and ordering | Partition 2 holds `OrderPaid` events |
+| **Consumer group** | Set of consumers collaborating on one subscription | `inventory-worker-group` |
+| **Message offset** | Coordinate of a message inside a queue/partition | Queue 2, offset 104 |
+| **Consumer/committed offset** | Saved progress checkpoint to resume after restart | Confirmed through message 103; Kafka commits next=104 |
+| **ACK/success result** | Confirmation that processing succeeded per protocol | RocketMQ `SimpleConsumer.ack` |
+| **NACK/failure result** | Signals error or withholds ACK so broker retries | RabbitMQ `basic.nack`, RocketMQ listener `FAILURE` |
+| **Inflight** | Delivered to consumer, not yet acknowledged | Worker updating RDS |
+| **Retry** | Re-delivery/re-fetch upon failure or timeout | Attempt 2 after wait interval |
+| **DLQ/DLT** | Destination for failed messages exhausting policy | `shop.orders.paid.dlq` |
+| **Consumer lag/backlog** | Difference between available messages and confirmed progress | 100,000 messages unfinished |
+| **Retention** | Duration the broker keeps messages in storage | Per topic/instance policy |
 
-**Điểm quan trọng:** message được ACK thành công thường **không bị xóa tức thì khỏi storage** ở log-based systems như RocketMQ/Kafka. Broker giữ theo **retention**, và những consumer groups khác vẫn có tiến độ riêng. RabbitMQ queue semantics và DLX khác: khi basic.ack thành công, thông điệp được loại khỏi queue tương ứng.
+**Key point:** acknowledged messages are usually **not immediately deleted from storage** in log-based brokers like RocketMQ or Kafka. The broker retains them according to **retention**, allowing other consumer groups to track independent progress. RabbitMQ queues and DLXs behave differently: after a successful `basic.ack`, the message is removed from that queue.
 
-### 2.1. Sơ đồ vòng đời nghiệp vụ
+### 2.1. Business Lifecycle Diagram
 
 ~~~mermaid
 flowchart LR
@@ -63,26 +63,26 @@ flowchart LR
     DLQ --> REVIEW["Quarantine / repair /\ncontrolled replay"]
 ~~~
 
-**Không phải mọi lỗi được broker tự chuyển ngay sang DLQ.** Phải kiểm tra **retry policy**, giới hạn số lần và **DLQ retention switch**. Đặc biệt, RocketMQ 5.x có thể **discard sau hết retry nếu chưa bật retain dead-letter messages**.
+**Not every error moves straight to a DLQ automatically.** Verify the **retry policy**, attempt limits, and **DLQ retention toggle**. Notably, RocketMQ 5.x can **discard messages after retries exhaust if dead-letter message retention is turned off**.
 
-### 2.2. Broker không biết transaction DB của ứng dụng
+### 2.2. The Broker Cannot See Your Application DB Transaction
 
-Giả sử consumer xử lý OrderPaid:
+Consider a consumer handling `OrderPaid`:
 
-1. Đọc event OrderPaid có event_id = E-1001.
-2. Kiểm tra event_id đã xử lý chưa.
-3. Trừ số lượng tồn kho trong RDS.
-4. Ghi lịch sử đã xử lý vào một bảng idempotency.
-5. COMMIT transaction RDS.
-6. ACK broker.
+1. Read `OrderPaid` with `event_id = E-1001`.
+2. Check whether `event_id` was already processed.
+3. Deduct inventory stock in RDS.
+4. Insert processed history into an idempotency table.
+5. `COMMIT` the RDS transaction.
+6. ACK the broker.
 
-Broker chỉ nhìn thấy **bước 6**, không biết liệu bước 3–5 đã commit chính xác chưa. Khi ACK bị mất do network, broker có thể giao lại sự kiện; bảng idempotency giúp bỏ qua tác động lần thứ hai.
+The broker only observes **step 6**; it has no visibility into whether steps 3–5 committed properly. If the ACK drops over the network, the broker redelivers the event, and the idempotency table suppresses duplicate effects.
 
-## 3. Consumer group và offset hoạt động thế nào?
+## 3. How Consumer Groups and Offsets Work
 
-### 3.1. Offset thuộc queue hoặc partition, không phải toàn bộ topic
+### 3.1. Offsets Belong to a Queue or Partition, Not the Whole Topic
 
-Một topic có 3 queues/partitions, mỗi queue có dãy offset riêng. Tọa độ một thông điệp là **topic + queue/partition + offset**, không phải một con số toàn cục cho mọi consumer.
+A topic with 3 queues/partitions maintains an independent offset sequence per queue. A message's coordinate is **topic + queue/partition + offset**, never a single topic-wide global number.
 
 ~~~text
 Topic: shop.orders.paid
@@ -90,107 +90,108 @@ Queue 0:  offset 0 --- 1 --- 2 --- 3 --- 4
 Queue 1:  offset 0 --- 1 --- 2 --- 3
 Queue 2:  offset 0 --- 1 --- 2 --- 3 --- 4 --- 5
 
-Group inventory-worker:  tiến độ riêng trên từng queue
-Group email-worker:      tiến độ riêng trên từng queue
-Group analytics-worker:  tiến độ riêng trên từng queue
+Group inventory-worker:  independent progress per queue
+Group email-worker:      independent progress per queue
+Group analytics-worker:  independent progress per queue
 ~~~
 
-Mỗi group có thể xử lý **cùng một message một cách độc lập**. Khi tăng số worker trong một group, broker/client phân phối queues/partitions cho các thành viên. Nếu tổng partitions ít hơn số consumer instances, thêm workers có thể không tăng throughput; phần capacity vượt có thể ngồi chờ.
+Each group consumes **the same messages independently**. Adding workers within a group distributes queues/partitions across members. If partitions are fewer than consumer instances, excess workers sit idle without increasing throughput.
 
-### 3.2. Offset có ba mốc khác nhau
+### 3.2. Three Distinct Offset Landmarks
 
-| Mốc | Ý nghĩa | Lỗi khi hiểu sai |
+| Landmark | Meaning | Misunderstanding risk |
 |---|---|---|
-| **MinOffset** | Đầu đoạn lịch sử còn được retention giữ | Muốn replay cũ hơn MinOffset là bất khả thi từ topic đó |
-| **MaxOffset/Log end** | Đầu cuối dữ liệu đã lưu, theo semantics của broker | Không phải tất cả đều đã xử lý |
-| **Consumer offset/committed position** | Vị trí consumer group đã ghi tiến độ | Có thể sau side effect hoặc trước, tùy code |
+| **MinOffset** | Earliest retained history still in storage | Replaying older than MinOffset is impossible from that topic |
+| **MaxOffset / Log end** | Tail of stored data per broker semantics | Not all records up to MaxOffset are processed yet |
+| **Consumer offset / committed position** | Group's recorded progress position | Can trail or lead real side effects depending on code |
 
-**Lag** thường dựa vào chênh lệch progress và log end, nhưng **RocketMQ 5.x còn tách ready/inflight messages**. Không dùng một công thức cộng/trừ đơn giản áp vào tất cả dashboard và SDK. **Lag 0** cũng không chứng minh dữ liệu side effect đã đúng nếu consumer ACK sai.
+**Lag** commonly reflects progress vs. log end, while **RocketMQ 5.x further splits `ready` and `inflight` messages**. Never apply one naive subtraction formula across every dashboard and SDK. Nor does **lag 0** prove business side effects succeeded if consumers ACKed improperly.
 
-### 3.3. Committed offset của Kafka là vị trí tiếp theo
+### 3.3. Kafka Committed Offsets Point to the Next Position
 
-Ở Kafka, nếu consumer xử lý xong message có offset **41** trong partition P, khi commit đúng theo API offset map, giá trị commit là **42** (next message to read), không phải 41. Sau restart, consumer sẽ tiếp tục tại vị trí commit. Nếu commit 43 trước khi xử lý xong message 42, một lần crash có thể **bỏ qua 42**.
+In Kafka, when a consumer finishes offset **41** in partition `P`, the proper committed offset is **42** (the next message to read), not 41. After restarting, the consumer resumes at the committed offset. Committing 43 before finishing 42 lets a crash **skip message 42**.
 
-Với RocketMQ 5.x **PushConsumer**, SDK tự quản tiến độ khi listener trả **ConsumeResult.SUCCESS**; với **SimpleConsumer**, app gọi **ack** sau khi xử lý xong. Không tự xây một bảng offset trong RDS để thay thế broker nếu không có yêu cầu đặc biệt và đã hiểu protocol.
+In RocketMQ 5.x **`PushConsumer`**, the SDK manages progress once the listener returns `ConsumeResult.SUCCESS`; in **`SimpleConsumer`**, the app explicitly calls `ack` after completing work. Never build your own offset table in RDS to replace broker tracking unless special requirements demand it and protocol mechanics are fully understood.
 
-### 3.4. Retention và offset là hai trục độc lập
+### 3.4. Retention and Offsets Are Independent Axes
 
-Một group có thể tiêu thụ xong message nhưng broker vẫn giữ tới hết retention. Ngược lại, nếu consumer ngừng quá lâu và message cũ đã hết retention, **không thể replay chỉ bằng reset offset**. Cần nguồn phục hồi khác: outbox, database log, object archive hoặc event store độc lập.
+A group may finish consuming messages while the broker retains them until retention expires. Conversely, if a consumer stops long enough for older data to age out of retention, **resetting offsets cannot recover expired events**. You need another source of truth: an outbox, database log, object archive, or separate event store.
 
-## 4. Khi nào consumer nhận lại cùng một message?
+## 4. When Does a Consumer Receive the Same Message Again?
 
-### 4.1. Bốn cửa sổ lỗi kinh điển
+### 4.1. Four Classic Failure Windows
 
-| Thời điểm lỗi | Tình trạng DB | Tình trạng ACK/offset | Hệ quả |
+| Failure timing | DB state | ACK/offset state | Consequence |
 |---|---|---|---|
-| Trước khi bắt đầu xử lý | Chưa có side effect | Chưa ACK | Retry, thường an toàn |
-| Trong transaction trước COMMIT | DB rollback/không có side effect | Chưa ACK | Retry, phải biết transaction thực đã rollback |
-| **Sau DB COMMIT nhưng trước ACK** | Side effect đã có | Chưa ACK | **Duplicate processing attempt**, cần idempotency |
-| **Sau ACK nhưng trước DB COMMIT** | Side effect chưa chắc thành công | Broker coi xong | **Message loss ở mức nghiệp vụ** |
-| ACK timeout không rõ thành công | DB có thể đã COMMIT | ACK status không chắc | Truy vấn idempotency key khi bị giao lại |
+| Before processing starts | No side effect | Not ACKed | Retry; normally safe |
+| Inside transaction before `COMMIT` | DB rolls back / no side effect | Not ACKed | Retry; confirm real TX rolled back |
+| **After DB `COMMIT`, before ACK** | Side effect applied | Not ACKed | **Duplicate processing attempt**; needs idempotency |
+| **After ACK, before DB `COMMIT`** | Side effect uncertain/missing | Broker thinks done | **Business-level message loss** |
+| Uncertain ACK timeout | DB may have `COMMIT`ted | ACK status unknown | Check idempotency key on redelivery |
 
-### 4.2. At-most-once, at-least-once và exactly-once
+### 4.2. At-Most-Once, At-Least-Once, and Exactly-Once
 
-| Mô hình | Đặc điểm | Ví dụ |
+| Model | Behavior | Example |
 |---|---|---|
-| **At-most-once** | Có thể mất message, thường không trùng | ACK/commit trước xử lý |
-| **At-least-once** | Không bỏ message dễ dàng, nhưng có thể giao trùng | Xử lý DB rồi ACK, có retry |
-| **Effectively-once business result** | At-least-once + idempotency/transaction bảo vệ side effect | Unique event_id và conditional updates |
-| **Exactly-once processing trong phạm vi broker** | Có thể có chức năng transaction chuyên biệt tùy sản phẩm | Kafka transactions hoặc RocketMQ transactional messages có giới hạn |
-| **Exactly-once xuyên DB + email + OSS** | Không tự có chỉ từ broker; cần phối hợp chặt business workflow | Transactional outbox, dedupe, reconciliation, saga |
+| **At-most-once** | May drop messages; generally avoids duplicates | ACK/commit before processing |
+| **At-least-once** | Avoids drops within fault scope; may redeliver duplicates | Commit DB then ACK, with retries |
+| **Effectively-once business result** | At-least-once + idempotency/transactions protecting side effects | Unique `event_id` and conditional updates |
+| **Broker-scoped exactly-once processing** | Specialized transactional features depending on product | Kafka transactions or RocketMQ transactional messages with bounds |
+| **End-to-end exactly-once across DB + email + OSS** | Never provided automatically by a broker alone | Transactional outbox, dedupe, reconciliation, sagas |
 
-Đối với đơn hàng và thanh toán, mục tiêu thường là **ít nhất một lần vận chuyển nhưng chỉ một lần tạo hiệu ứng nghiệp vụ** bằng khóa nghiệp vụ, transaction constraints, idempotency records và reconciliation.
+For orders and payments, aim for **at-least-once delivery with effectively-once business effects**, enforced via business keys, transactional constraints, idempotency ledgers, and reconciliation.
 
-## 5. RocketMQ 5.x: consumer progress và bản chất ACK
+## 5. RocketMQ 5.x: Consumer Progress and ACK Semantics
 
-### 5.1. Thông tin được broker lưu
+### 5.1. What the Broker Stores
 
-Theo tài liệu **ApsaraMQ for RocketMQ 5.x — Consumer progress management**, một group duy trì vị trí tiêu thụ **trên broker**, độc lập với client process cụ thể. Khi worker restart, có thể tiếp tục từ tiến độ group đã lưu. Ở một group mới trên 5.x, initial consumer offset thường lấy **maximum offset tại thời điểm bắt đầu tiêu thụ**. Vì vậy **tạo group mới rồi publish trước khi group được kích hoạt** có nguy cơ không thấy các message cũ như mong muốn.
+Per **ApsaraMQ for RocketMQ 5.x — Consumer progress management**, consumer groups store consumption offsets **on the broker**, decoupled from specific client processes. Upon restart, workers resume from the group's stored progress. For a brand-new 5.x group, initial consumption typically starts from the **maximum offset at startup**. Thus, **creating a group and publishing before activating consumers** risks missing earlier events.
 
-Nếu cần xử lý lịch sử, hãy **thiết lập group và quan sát subscription trước khi publish**, hoặc dùng tính năng reset offset theo thời gian trong retention range sau khi kiểm tra điều kiện.
+To process historical events, **register the group and confirm active subscription before publishing**, or use time-based offset reset within the retention range where conditions allow.
 
-### 5.2. CLUSTERING và ORDERED delivery
+### 5.2. `CLUSTERING` vs. `ORDERED` Delivery
 
-- **Concurrent delivery:** broker phân phối theo group để tăng throughput, retry có thể không giữ thứ tự nghiệp vụ tuyệt đối.
-- **Ordered delivery:** trật tự theo **MessageGroup/queue semantics**; lỗi hoặc retry của message trước có thể chặn message kế tiếp trong cùng phạm vi ordering.
-- **Broadcasting mode:** là tính năng theo SDK/protocol (gRPC 5.x không hỗ trợ broadcasting theo SDK matrix). Không lấy behavior broadcast của bản Remoting cũ để suy ra retry 5.x gRPC.
+- **Concurrent delivery:** the broker distributes messages across the group for high throughput; retries can break strict business order.
+- **Ordered delivery:** orders messages within **MessageGroup/queue semantics**; failures/retries block subsequent messages in the same ordering scope.
+- **Broadcasting mode:** varies by SDK/protocol (gRPC 5.x does not support broadcasting per the SDK matrix). Never extrapolate legacy Remoting broadcast behavior to 5.x gRPC retries.
 
-**Group-level delivery order** trong 5.x được định nghĩa khi tạo group và **không đổi sau đó** theo tài liệu Consumer groups. Trước khi chọn ordered group, xác minh tất cả producer gắn cùng business aggregate vào đúng **MessageGroup**.
+**Group-level delivery order** in 5.x is fixed at group creation time and **cannot be changed later** per the Consumer Groups documentation. Before choosing an ordered group, verify that producers consistently set `MessageGroup` for each business aggregate.
 
-### 5.3. So sánh PushConsumer và SimpleConsumer
+### 5.3. Comparing `PushConsumer` and `SimpleConsumer`
 
-| Đặc điểm | PushConsumer (gRPC 5.x) | SimpleConsumer (gRPC 5.x) |
+| Feature | `PushConsumer` (gRPC 5.x) | `SimpleConsumer` (gRPC 5.x) |
 |---|---|---|
-| Lấy message | SDK tự fetch/dispatch listener | Ứng dụng gọi receive |
-| Xác nhận | Listener trả **ConsumeResult.SUCCESS/FAILURE** | App gọi **ack(messageView)** |
-| Thời gian xử lý | Phù hợp công việc ngắn/dự đoán được | Phù hợp công việc dài/khó dự đoán |
-| Retry interval | Group retry policy, step/fixed theo ordered mode | **InvisibleDuration** khi receive |
-| Xử lý timeout | SDK coi không hoàn tất là failure | Message hiện lại khi invisibility hết |
-| Gia hạn xử lý | Phải xử lý trong timeout phù hợp | **ChangeInvisibleDuration** trước expiry |
-| Parallelism | SDK quản lý threading | App quản thread và batch |
-| Trường hợp sử dụng | Cập nhật DB nhỏ, email state nhanh | Import file, gọi downstream lâu, batch logic |
+| Message retrieval | SDK fetches and dispatches to listener | Application calls `receive` explicitly |
+| Confirmation | Listener returns `ConsumeResult.SUCCESS`/`FAILURE` | App calls `ack(messageView)` |
+| Processing duration | Best for short, predictable tasks | Best for long or variable-duration tasks |
+| Retry interval | Group retry policy (step/fixed by ordered mode) | **`InvisibleDuration`** passed to `receive` |
+| Timeout handling | SDK treats unfinished work as failure | Message becomes visible again on expiry |
+| Extending time | Must finish within listener bounds | Call **`ChangeInvisibleDuration`** before expiry |
+| Parallelism | Managed by SDK threads | Managed explicitly by app threads/batches |
+| Use cases | Small DB updates, fast state transitions | File imports, slow downstream calls, batch logic |
 
-**Cảnh báo PushConsumer:** không đẩy message sang background thread rồi trả SUCCESS **trước khi việc ghi RDS hoặc gửi downstream hoàn tất**. SDK coi message đã xử lý xong, và lỗi xảy ra sau đó sẽ **không tạo retry**.
+**`PushConsumer` warning:** never offload work to a background thread and return `SUCCESS` **before RDS writes or downstream calls finish**. The SDK treats the message as done, so subsequent failures **will not trigger retries**.
 
-**Cảnh báo SimpleConsumer:** nếu xử lý thực tế mất 90 giây nhưng InvisibleDuration chỉ 30 giây, broker có thể giao message lần nữa khi worker đầu vẫn đang chạy. Phải chọn thời hạn hợp lý hoặc gia hạn **trước expiry**, đồng thời luôn giữ idempotency.
-## 6. RocketMQ 5.x Consumption Retry: trạng thái và cấu hình
+**`SimpleConsumer` warning:** if processing takes 90 seconds while `InvisibleDuration` is 30 seconds, the broker may redeliver to another worker while the first is still running. Pick sensible timeouts or extend via `ChangeInvisibleDuration` **before expiry**, while always maintaining idempotency.
 
-### 6.1. Retry là đường phục hồi khi lỗi hiếm, không phải luồng điều khiển chính
+## 6. RocketMQ 5.x Consumption Retries: States and Configuration
 
-Tài liệu ApsaraMQ for RocketMQ khuyến nghị retry cho trường hợp:
+### 6.1. Retries Are Recovery Paths for Rare Failures, Not Primary Control Flow
 
-- Kết nối RDS/Redis/downstream tạm thời bị timeout và dự kiến phục hồi.
-- Một external dependency đang chậm trong thời gian ngắn.
-- Xử lý lỗi hiếm, không phải lỗi có tính hệ thống trên mọi message.
+Alibaba Cloud RocketMQ documentation recommends retries for:
 
-Không nên lạm dụng retry cho:
+- Transient timeouts on RDS, Redis, or downstream connections expected to recover.
+- Brief slowdowns in an external dependency.
+- Rare isolated failures rather than systemic errors affecting every message.
 
-- Điều kiện nghiệp vụ dự kiến như “hết hàng, cần chờ khách xác nhận”.
-- Điều phối công việc cần trì hoãn vài ngày; hãy dùng **scheduled/delayed message** hoặc trạng thái workflow rõ ràng.
-- Rate limiting chủ động; dùng **concurrency limits/backpressure**, không cố tình throw exception để tạo retry.
-- JSON sai schema, thiếu field bắt buộc hoặc signature không hợp lệ; phải **quarantine/DLQ** có kiểm soát.
+Avoid misusing retries for:
 
-### 6.2. State machine của PushConsumer
+- Expected business states such as "out of stock; waiting on customer confirmation."
+- Scheduling multi-day workflows; use **scheduled/delayed messages** or explicit workflow states.
+- Active rate limiting; use **concurrency limits and backpressure**, never intentional exceptions to force retries.
+- Malformed JSON schemas, missing required fields, or bad signatures; route to **controlled quarantine/DLQ**.
+
+### 6.2. `PushConsumer` State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -206,78 +207,78 @@ stateDiagram-v2
     Discard --> [*]
 ~~~
 
-- **Ready:** message chưa được giao/đang chờ consumer.
-- **Inflight:** đã giao, consumer đang xử lý mà broker chưa có kết quả.
-- **WaitingRetry:** đã thất bại hoặc timeout và đang đợi retry interval.
-- **Commit:** listener báo success, kết thúc vòng đời tiêu thụ thông thường.
-- **DeadLetter:** hết lượt retry và được lưu ở dead-letter topic **nếu bật retain**.
-- **Discard:** không lưu DLQ khi chính sách retain bị tắt.
+- **Ready:** undelivered message awaiting a consumer.
+- **Inflight:** delivered; consumer is processing and broker awaits result.
+- **WaitingRetry:** failed or timed out; awaiting the retry backoff interval.
+- **Commit:** listener returned success, ending normal consumption.
+- **DeadLetter:** retries exhausted and stored in the dead-letter topic **if retention is ON**.
+- **Discard:** dropped instead of stored in DLQ when retention is OFF.
 
-**Thứ tự “retry đến khi đủ số lần rồi chuyển DLQ” là theo count của group**, không phải cùng một message được gọi trong một Java thread duy nhất. Nếu message có **ordered delivery**, việc chờ/retry có thể ảnh hưởng các message sau trong cùng ordering scope.
+**"Retry up to limit then move to DLQ" counts across the group**, not on a single fixed Java thread. With **ordered delivery**, waiting/retrying delays later messages in the same ordering scope.
 
-### 6.3. Retry count và retry interval
+### 6.3. Retry Counts and Intervals
 
-Với **RocketMQ 5.x gRPC PushConsumer** trong tài liệu cập nhật 06/2026:
+For **RocketMQ 5.x gRPC `PushConsumer`** in documentation updated June 2026:
 
-| Thuộc tính | Mô tả |
+| Attribute | Description |
 |---|---|
-| Maximum Retry Count mặc định | **16**, cấu hình group |
-| Maximum được nêu cho PushConsumer | **1.000**, tùy policy/instance |
-| Concurrent/unordered | Retry theo **step interval** |
-| Ordered | Retry theo **fixed interval** |
-| gRPC SDK | Nhận chính sách retry qua **consumer group metadata** |
-| Remoting SDK | Một số cấu hình/limit retry vẫn theo **client-side**, không bị group gRPC settings chi phối |
+| Default Maximum Retry Count | **16**, configured per group |
+| Documented max for `PushConsumer` | **1,000**, depending on policy/instance |
+| Concurrent / unordered | Retries follow a **step interval** |
+| Ordered | Retries follow a **fixed interval** |
+| gRPC SDK | Inherits retry policy from **consumer group metadata** |
+| Remoting SDK | Some retry limits/settings remain **client-side**, unaffected by console gRPC group policies |
 
-Lịch step-backoff ví dụ của gRPC PushConsumer unordered:
+Example step-backoff schedule for unordered gRPC `PushConsumer`:
 
-| Retry | Khoảng chờ | Retry | Khoảng chờ |
+| Retry | Wait interval | Retry | Wait interval |
 |---|---|---|---|
-| 1 | 10 giây | 9 | 7 phút |
-| 2 | 30 giây | 10 | 8 phút |
-| 3 | 1 phút | 11 | 9 phút |
-| 4 | 2 phút | 12 | 10 phút |
-| 5 | 3 phút | 13 | 20 phút |
-| 6 | 4 phút | 14 | 30 phút |
-| 7 | 5 phút | 15 | 1 giờ |
-| 8 | 6 phút | 16 | 2 giờ |
+| 1 | 10 seconds | 9 | 7 minutes |
+| 2 | 30 seconds | 10 | 8 minutes |
+| 3 | 1 minute | 11 | 9 minutes |
+| 4 | 2 minutes | 12 | 10 minutes |
+| 5 | 3 minutes | 13 | 20 minutes |
+| 6 | 4 minutes | 14 | 30 minutes |
+| 7 | 5 minutes | 15 | 1 hour |
+| 8 | 6 minutes | 16 | 2 hours |
 
-Nếu vượt 16, tài liệu mô tả chờ 2 giờ cho những lần retry tiếp theo trong lịch ví dụ. **Các con số này không phải cấu hình chung của SimpleConsumer, RocketMQ 4.x/ONS hoặc Kafka.** Trước khi ước tính thời gian message sẽ vào DLQ, xem retry policy của consumer group và SDK type.
+Beyond attempt 16, documentation notes a 2-hour delay per subsequent retry in the example schedule. **These figures are not universal settings for `SimpleConsumer`, RocketMQ 4.x/ONS, or Kafka.** Check the group's retry policy and SDK type before estimating time-to-DLQ.
 
-### 6.4. SimpleConsumer dùng thời gian ẩn
+### 6.4. `SimpleConsumer` Uses Invisibility Duration
 
-Khi ứng dụng gọi **receive(maxMessages, invisibleDuration)**, broker đánh dấu message không hiển thị cho các lần receive khác trong khoảng InvisibleDuration. Consumer:
+When calling **`receive(maxMessages, invisibleDuration)`**, the broker hides those messages from other `receive` calls during `InvisibleDuration`. The consumer:
 
-- **ACK thành công trước expiry:** message hoàn tất.
-- **Không ACK/worker chết:** hết thời gian ẩn, message có thể được giao lại.
-- **Xử lý mất nhiều thời gian:** gọi **ChangeInvisibleDuration** trước khi hết hạn (và trước khi message đã ACK).
-- **Một lần receive không có message:** có thể xảy ra dù topic có dữ liệu; nên poll lại có backoff, không coi đó là mất event.
+- **ACKs before expiry:** processing completes.
+- **Fails to ACK / crashes:** once invisibility expires, the message becomes eligible for redelivery.
+- **Needs longer processing:** calls **`ChangeInvisibleDuration`** before expiry (and before ACKing).
+- **Receives empty batches:** possible even on non-empty topics; poll with backoff rather than assuming data loss.
 
-Thời gian ẩn là **hạn bảo vệ xử lý**, không phải giới hạn tuổi của message hay broker retention. Không đặt vô hạn hoặc cực dài: một consumer chết có thể khiến phục hồi quá chậm. Không đặt quá ngắn: tạo concurrent duplicate processing.
+Invisibility is a **processing protection timeout**, not message age or broker retention. Avoid huge durations (dead workers stall recovery) or tiny durations (causes concurrent duplicate processing).
 
-### 6.5. Thời gian chờ retry khác độ trễ end-to-end
+### 6.5. Retry Delay Differs from End-to-End Latency
 
-Một message có thể mất **thời gian đợi sẵn + thời gian xử lý + retry delay** trong mỗi vòng. Nếu DB outage kéo dài 20 phút, retries chậm đến DLQ là bình thường; **độ trễ nghiệp vụ** lớn hơn tổng khoảng chờ retry vì còn queueing và processing overhead.
+A message accumulates **queue wait + processing time + retry delays** on every attempt. During a 20-minute DB outage, slow progress toward DLQ is expected; **business latency** exceeds raw retry intervals due to queuing and execution overhead.
 
-SLO nên đo **từ event published tới business side effect được xác nhận**, không chỉ đo thời gian listener được gọi.
+Measure SLOs **from event publication to confirmed business side effect**, not merely listener invocation time.
 
-## 7. Dead-letter queue/topic trong RocketMQ 5.x
+## 7. Dead-Letter Queues/Topics in RocketMQ 5.x
 
-### 7.1. Chính sách nguy hiểm nhất: retention mặc định tắt
+### 7.1. The Most Dangerous Default: Retention Off by Default
 
-Theo tài liệu **ApsaraMQ for RocketMQ 5.x — Dead-letter messages (06/2026)**:
+Per **ApsaraMQ for RocketMQ 5.x — Dead-letter messages (2026-06)**:
 
-- Message retry vượt giới hạn trở thành **dead-letter message**.
-- Theo mặc định, **dead-letter messages không được giữ lại**; nếu không bật retain, message bị **discard**.
-- Khi bật **Retain Dead-letter Messages**, message được lưu vào **một dead-letter topic được cấu hình**.
-- Message trong dead-letter topic là **một message mới có message ID mới**.
-- **Body và user-defined properties** được giữ, nhưng không dùng broker message ID mới để dedupe với bản gốc.
-- **Retention của DLQ bắt đầu từ lúc chuyển vào dead-letter topic**, không phải thời điểm publish message gốc.
-- **Dead-letter topic không được là original topic**, không được dùng transactional/scheduled topic làm dead-letter topic theo giới hạn sản phẩm.
-- Có thể dùng một dead-letter topic chung cho nhiều original topics, nhưng phải ghi **originalTopic** vào property để phục hồi đúng.
+- Messages exceeding retry limits become **dead-letter messages**.
+- By default, **dead-letter messages are NOT retained**; if retention is disabled, messages are **discarded**.
+- When **Retain Dead-letter Messages** is enabled, messages move to a **configured dead-letter topic**.
+- A message in the dead-letter topic is a **new message with a new message ID**.
+- **Body and user-defined properties** carry over, so never deduplicate using the new broker message ID instead of the original `eventId`.
+- **DLQ retention starts when arriving at the dead-letter topic**, not from the original publish time.
+- **The dead-letter topic must not equal the original topic**, nor can transactional/scheduled topics serve as dead-letter targets under product limits.
+- Multiple source topics can share one dead-letter topic, provided `originalTopic` is preserved in properties for recovery.
 
-**Hệ quả:** không thể chỉ nói “đã bật retry nên không mất message”. Nếu business yêu cầu truy cứu lỗi, phải **bật retention trước khi lỗi xảy ra**, kiểm chứng topic đích và tạo alert.
+**Implication:** never say "retries are enabled so nothing can be lost." If error forensics are required, **turn on DLQ retention before incidents happen**, verify the target topic, and add alerts.
 
-### 7.2. Kiến trúc DLQ vận hành an toàn
+### 7.2. Safe Operational DLQ Architecture
 
 ~~~mermaid
 flowchart LR
@@ -291,11 +292,11 @@ flowchart LR
     REPLAY --> MAIN
 ~~~
 
-**DLQ processor** cần group riêng, quyền riêng, giới hạn tốc độ và **không chạy cùng business logic production bằng cách tự động trả mọi message về main topic vô hạn**. Nếu lỗi schema chưa sửa, replay tạo vòng lặp DLQ mới làm đầy topic và tăng hóa đơn.
+The **DLQ processor** requires a separate group, separate permissions, rate limits, and **must never share production consumer logic that endlessly bounces bad messages back to the main topic**. Until schemas or bugs are fixed, blind replay creates infinite DLQ loops and inflates bills.
 
-### 7.3. Message metadata phải giữ gì?
+### 7.3. Essential Metadata to Preserve
 
-Ví dụ envelope được producer tạo:
+Example producer event envelope:
 
 ~~~json
 {
@@ -314,52 +315,52 @@ Ví dụ envelope được producer tạo:
 }
 ~~~
 
-Các trường **eventId, originalTopic, schemaVersion, business key, traceId** hữu ích để phân tích. Đừng đưa mật khẩu, AccessKey, payment PAN, toàn bộ PII hoặc signed OSS URLs không cần thiết vào message body/property; DLQ và logs có thể giữ chúng trong thời gian dài.
+Fields like **`eventId`, `originalTopic`, `schemaVersion`, business key, and `traceId`** are invaluable during triage. Keep passwords, AccessKeys, payment PANs, full PII, and signed OSS URLs out of message bodies and properties, since DLQs and logs retain them longer.
 
-### 7.4. DLQ có phải bảo đảm message không bao giờ mất?
+### 7.4. Does a DLQ Guarantee Messages Are Never Lost?
 
-Không. Những tình huống vẫn cần plan:
+No. Plan for these failure cases:
 
-- Retain DLQ OFF → discard.
-- Topic đã hết retention → message bị loại theo chính sách.
-- Broker/client misconfiguration → message chưa vào đúng DLQ.
-- Consumer lỗi trước khi producer publish thành công → không có event để cứu.
-- DLQ được consume và ACK trước khi lưu audit → có thể mất khả năng xử lý lại.
-- Region bị sự cố và chưa có DR/replication → phụ thuộc khả năng khôi phục của service/region.
-- Replay không có idempotency → tạo side effects trùng.
+- Retain DLQ OFF → message discarded.
+- Topic retention expires → messages purged per policy.
+- Broker/client misconfiguration → message never routed to the expected DLQ.
+- Consumer/app crashes before producer publishes → no event exists to recover.
+- DLQ consumed and ACKed before archiving audit evidence → recovery opportunity lost.
+- Region failure without DR replication → tied to service/region recovery.
+- Replay without idempotency → creates duplicate side effects.
 
-Do đó với sự kiện tiền bạc, cần **transactional outbox/inbox, idempotency và reconciliation**; DLQ là một trong các cơ chế vận hành, không phải hệ thống lưu trữ chứng từ giao dịch.
+For financial events, rely on **transactional outbox/inbox, idempotency, and reconciliation**; DLQ is an operational safety net, not a system of record for accounting ledgers.
 
-## 8. RocketMQ 5.x: thiết lập consumer group và retry/DLQ trên Console
+## 8. RocketMQ 5.x: Configuring Consumer Groups and Retry/DLQ in the Console
 
-**Preflight:** instance RocketMQ **5.x**, topic hợp lệ, đúng region/account/VPC, gRPC SDK tương thích, RAM role tối thiểu và project owner chấp thuận. Với **consumer group mới**, xác định **Concurrent** hay **Ordered** trước vì delivery order không đổi sau khi tạo.
+**Preflight:** RocketMQ **5.x** instance, valid topic, matching region/account/VPC, compatible gRPC SDK, least-privilege RAM role, and project owner sign-off. For a **new consumer group**, choose **Concurrent** vs. **Ordered** upfront because delivery order cannot be modified afterward.
 
-1. Mở **ApsaraMQ for RocketMQ Console → Instances → instance 5.x**.
-2. Vào **Groups → Create Group**; nhập Group ID gợi nhớ service, ví dụ **inventory-consumer-lab**.
-3. Chọn **Consumption Pattern/Delivery Order** phù hợp: **Concurrent** thường đủ nếu idempotent; **Ordered** khi cùng aggregate bắt buộc tuần tự.
-4. Mở **Advanced Settings / Retry and Dead-Letter Rules**.
-5. Đặt **Retry Policy** (ví dụ exponential/step theo concurrent), **Maximum Retries** phù hợp SLO, tính toán thời gian từ event tới DLQ.
-6. **Bật Retain Dead-letter Messages** nếu yêu cầu bảo vệ message lỗi; chỉ định **dead-letter target topic** khác original topic theo màn hình sản phẩm.
-7. Kiểm tra dead-letter topic là loại hỗ trợ (normal hoặc ordered), IAM permissions, retention và subscriber group riêng.
-8. Ghi cấu hình **groupId, topic, ordered flag, retry count, retry interval, DLQ topic, retention** vào runbook/IaC.
-9. Chạy thử một event lab gây lỗi để xác nhận message vào DLQ (chọn retry count nhỏ theo budget/quyền, không thử trên shared production group).
-10. Đặt cảnh báo cho **DLQ inflow** và **backlog**; kiểm tra nơi lưu ticket/trace/replay approvals.
+1. Open **ApsaraMQ for RocketMQ Console → Instances → 5.x instance**.
+2. Go to **Groups → Create Group** and enter a service-descriptive Group ID such as **`inventory-consumer-lab`**.
+3. Pick the **Consumption Pattern / Delivery Order**: **Concurrent** usually suffices for idempotent handlers; use **Ordered** when per-aggregate serialization is mandatory.
+4. Open **Advanced Settings / Retry and Dead-Letter Rules**.
+5. Configure **Retry Policy** (step/exponential for concurrent) and **Maximum Retries** aligned with SLOs, calculating total time to DLQ.
+6. Enable **Retain Dead-letter Messages** when failure retention is required, specifying a **dead-letter target topic** distinct from the source topic.
+7. Confirm the dead-letter topic uses a supported type (normal or ordered), IAM/ACL permissions, retention, and a dedicated inspector group.
+8. Document `groupId`, `topic`, `ordered` flag, retry count, retry interval, DLQ topic, and retention in runbooks/IaC.
+9. Inject a controlled failing lab event to verify delivery into the DLQ (using a low retry cap within your authorized lab group, never on shared production groups).
+10. Set alerts for **DLQ inflow** and **backlog**, and link ticket/trace/replay approval paths.
 
-**Quan trọng:** tùy instance/SDK type, chính sách retry/advanced settings có thể nằm ở phần khác. Với **client dùng Remoting protocol trên 5.x broker**, thiết lập client-side có thể chi phối retry, không phải giá trị từ Console gRPC. Phải ghi rõ protocol và version client trong change record.
+**Important:** depending on instance or SDK type, retry/advanced settings may appear in different panels. For **Remoting clients connecting to 5.x brokers**, client-side retry settings may govern behavior rather than gRPC console group configs. Always log client protocol and SDK version in change records.
 
-## 9. Kafka: offset commit không giống RocketMQ ACK
+## 9. Kafka: Offset Commits Differ from RocketMQ ACKs
 
-### 9.1. Kafka commit theo partition và group
+### 9.1. Kafka Commits per Partition and Group
 
-ApsaraMQ for Kafka dùng giao thức Kafka. Client Java có hai lựa chọn:
+ApsaraMQ for Kafka uses the Kafka protocol. Java clients offer two modes:
 
-- **Auto-commit** mặc định thường bật; thuộc tính **enable.auto.commit=true**, **auto.commit.interval.ms** trong tài liệu ApsaraMQ thường **1.000 ms**.
-- **Manual commit**: đặt **enable.auto.commit=false**, sau khi side effect thành công mới gọi **commitSync()** hoặc **commitAsync()**.
-- **auto.offset.reset=earliest/latest/none** áp dụng khi không có committed offset hợp lệ, **không phải cách di chuyển offset của group đang hoạt động về một vị trí bất kỳ**.
+- **Auto-commit** is often enabled by default (`enable.auto.commit=true`), with `auto.commit.interval.ms` commonly **1,000 ms** in ApsaraMQ docs.
+- **Manual commit**: set `enable.auto.commit=false`, and invoke **`commitSync()`** or **`commitAsync()`** only after side effects commit.
+- **`auto.offset.reset=earliest|latest|none`** only triggers when no valid committed offset exists; it is **not a tool to rewind an active group arbitrarily**.
 
-Một user mới dùng **group.id mới** và latest có thể không đọc được lịch sử cũ, trong khi group có committed offsets vẫn tiếp tục từ điểm đã commit dù đổi auto.offset.reset. Không thay group ID tùy tiện để “sửa lag” vì có thể tạo consumer mới xử lý song song toàn bộ event.
+A new `group.id` defaulting to `latest` skips prior history, whereas a group with existing committed offsets keeps resuming from its checkpoint even if `auto.offset.reset` changes. Never rename `group.id` casually to "clear lag"—you risk spinning up a fresh group that reprocesses all retained events concurrently.
 
-### 9.2. Thời điểm commit quyết định data loss hoặc duplicate
+### 9.2. Commit Timing Determines Data Loss vs. Duplicates
 
 ~~~mermaid
 sequenceDiagram
@@ -375,47 +376,48 @@ sequenceDiagram
     C->>DB: Idempotency prevents double write
 ~~~
 
-Không commit offset **42** khi message 41 còn xử lý async. Nếu nhiều partitions và nhiều workers, chỉ commit **liên tiếp các offsets đã hoàn tất** trong từng partition; đừng commit một offset cao nhất trong khi một message cũ hơn vẫn chưa hoàn tất.
+Never commit offset **42** while message 41 is still running asynchronously. Across concurrent partitions and workers, commit only **the contiguous completed offset per partition**; never commit a higher offset while an earlier offset in the same partition remains unfinished.
 
-### 9.3. Kafka không có DLQ broker tự động theo mặc định
+### 9.3. Kafka Lacks a Built-In Automatic Broker DLQ by Default
 
-Theo **ApsaraMQ for Kafka — Best practices for consumers (10/2026)**, Kafka **không cung cấp native dead-letter queue semantics** như RocketMQ retry/DLQ. Cần tự tạo **dead-letter topic** và producer publish message lỗi vào đó (hoặc dùng Kafka Connect/Stream processing framework có error handling riêng).
+According to **ApsaraMQ for Kafka — Best practices for consumers (2026-10)**, Kafka **does not provide native dead-letter queue semantics** like RocketMQ retries/DLQs. Teams explicitly create a **dead-letter topic** and produce failed records into it (or rely on frameworks/Kafka Connect with custom error routing).
 
-Luồng tối thiểu:
+Minimal flow:
 
-1. Xử lý message; nếu transient thì retry bounded/backoff có kiểm soát.
-2. Nếu permanent hoặc retries cạn, publish vào **dead-letter topic** với headers original topic, partition, offset, event_id và error class.
-3. Chờ **broker ACK** việc publish DLQ.
-4. **Sau đó mới commit source offset**, nếu policy cho phép bỏ qua message gốc.
-5. Nếu DLQ publish thất bại, **không commit source offset**; dừng/pause và alert.
+1. Process the record; on transient errors, retry with bounded backoff.
+2. On permanent failure or exhausted retries, publish to the **dead-letter topic** with headers for original topic, partition, offset, `event_id`, and error class.
+3. Wait for **broker ACK** on the DLQ publish.
+4. **Only then commit the source offset** if policy permits skipping the original record.
+5. If DLQ publishing fails, **do not commit the source offset**; pause/stop and alert.
 
-**Cửa sổ lỗi vẫn tồn tại:** publish DLQ thành công rồi crash trước source commit → message có thể được publish vào DLQ **lần nữa**. Dedupe theo **original topic + partition + offset** hoặc business event_id, không theo message ID mới. Khi cần atomicity mạnh, xem các chức năng Kafka transactions trong đúng phạm vi Kafka topics/offsets; **DB RDS không tự trở thành một phần của Kafka transaction**.
+**A failure window still exists:** crashing after DLQ publish ACK but before source offset commit causes the record to be sent to the DLQ **again**. Deduplicate by **original topic + partition + offset** or `event_id`, and limit PII stored in DLQ records. Stronger atomicity requires compatible Kafka transactions scoped strictly to Kafka topics/offsets; **RDS databases never join a Kafka transaction automatically**.
 
-### 9.4. Retry topic hay blocking retry?
+### 9.4. Retry Topics vs. Blocking Retries
 
-| Phương án | Ưu điểm | Nhược điểm |
+| Approach | Advantage | Drawback |
 |---|---|---|
-| Retry tại consumer cùng partition | Giữ thứ tự, đơn giản | Poison message chặn partition, tăng lag |
-| Tạo retry topic riêng | Không chặn partition chính lâu | Mất thứ tự tương đối, cần delay scheduler/policy |
-| DLQ sau hết lượt | Cô lập message lỗi, dễ điều tra | Cần quản lý retention, owner và replay |
-| Fail-fast permanent validation | Tránh retry vô ích | Cần quyết định có quarantine/ack đúng contract |
-| Tăng số consumer instances | Có thể giảm lag do throughput | Không chữa lỗi schema hoặc RDS outage |
+| In-consumer same-partition retry | Preserves order; simple | Poison record blocks partition and spikes lag |
+| Dedicated retry topic | Avoids blocking main partition long-term | Breaks relative order; needs delay scheduling/policy |
+| DLQ after exhaustion | Isolates bad messages for triage | Requires retention, ownership, and replay pipeline |
+| Fail-fast permanent validation | Avoids wasted retries | Must confirm quarantine/ACK contract |
+| Scale consumer instances | Helps throughput-driven lag | Does not fix schema errors or RDS outages |
 
-**Không dùng retry topic như hàng đợi trì hoãn vô hạn**: nếu mỗi lỗi tạo một message mới rồi commit original ngay, phải có **attempt count, event lineage, max age và alert** để biết event chưa bao giờ được xử lý thành công.
-## 10. RabbitMQ: ACK, NACK, DLX và không có consumer offset kiểu Kafka
+**Never treat a retry topic as an infinite holding queue:** if each error emits a fresh record and commits the original offset immediately, track **attempt counts, event lineage, max age, and alerts** so perpetually failing events never vanish unnoticed.
 
-### 10.1. RabbitMQ quản tiến độ bằng delivery acknowledgments
+## 10. RabbitMQ: ACK, NACK, DLX, and No Kafka-Style Consumer Offsets
 
-Với **ApsaraMQ for RabbitMQ**, dữ liệu đi qua **exchange → queue → consumer**. Client nhận **delivery tag** trong AMQP channel và phản hồi:
+### 10.1. RabbitMQ Tracks Progress via Delivery Acknowledgments
 
-- **basic.ack:** xác nhận đã xử lý, broker loại message khỏi queue.
-- **basic.nack / basic.reject với requeue=true:** trả lại queue để giao tiếp, có thể bị **redelivery rất nhanh**.
-- **basic.nack / basic.reject với requeue=false:** reject, có thể **dead-letter** qua **Dead-Letter Exchange (DLX)** đã cấu hình.
-- **Consumer đóng channel/crash khi message còn unacked:** message có thể được giao lại theo queue semantics.
+In **ApsaraMQ for RabbitMQ**, messages flow **exchange → queue → consumer**. Clients receive a channel-scoped **delivery tag** and respond with:
 
-Không có khái niệm **committed consumer offset per partition** để gọi reset về 15:00 như Kafka. Đừng cố tìm nút Kafka offset reset trong RabbitMQ.
+- **`basic.ack`:** confirms completion; broker deletes the message from the queue.
+- **`basic.nack` / `basic.reject` with `requeue=true`:** returns the message to the queue, potentially causing **very rapid redelivery**.
+- **`basic.nack` / `basic.reject` with `requeue=false`:** rejects the message, routing it to a configured **Dead-Letter Exchange (DLX)** if present.
+- **Channel close / consumer crash with unacked messages:** broker redelivers according to queue semantics.
 
-### 10.2. Dead-letter Exchange và Dead-letter Queue
+There is no **committed per-partition consumer offset** to reset back to 15:00 like Kafka. Never search RabbitMQ for Kafka's offset-reset button.
+
+### 10.2. Dead-Letter Exchanges and Dead-Letter Queues
 
 ~~~mermaid
 flowchart LR
@@ -429,85 +431,85 @@ flowchart LR
     DLQ --> OPS["Review & replay workflow"]
 ~~~
 
-Một queue **phải có DLX và binding** nếu muốn lưu dead letters. Nếu không cấu hình DLX, message reject hoặc vượt retry limit có thể bị **xóa**, không tự xuất hiện trong một queue thần kỳ.
+A queue **must configure a DLX and binding** to keep dead letters. Without a DLX, rejected or retry-exhausted messages are **dropped** rather than appearing in a magical default queue.
 
-Theo tài liệu ApsaraMQ for RabbitMQ cập nhật 2026:
+Per ApsaraMQ for RabbitMQ documentation updated 2026:
 
-- **x-dead-letter-exchange** và **x-dead-letter-routing-key** cấu hình tuyến dead-letter.
-- DLX/queue ở **cùng vhost**; cross-vhost dead-letter không được hỗ trợ.
-- DLX configuration khi tạo queue có thể **không thay đổi trực tiếp sau khi tạo**; cần chiến lược recreate/migrate có kiểm soát.
-- Message dead-letter có headers như **x-death**, **x-first-death-reason**, **x-first-death-queue** giúp phân tích.
-- Retry delivery attempts mặc định có thể là **16** theo instance policy; giới hạn khác nhau giữa Serverless/Subscription/Enterprise/Platinum. Không giả định mọi subscription cho phép 64 lần.
-- Message TTL và queue retention có giới hạn theo sản phẩm (tài liệu FAQ nêu tối đa khoảng **3 ngày** ở các trường hợp tương ứng); phải kiểm tra account/instance cụ thể.
+- `x-dead-letter-exchange` and `x-dead-letter-routing-key` configure dead-letter routing.
+- The DLX and target queue must share the **same vhost**; cross-vhost dead-lettering is unsupported.
+- Queue DLX arguments often **cannot be mutated in place after creation**; plan controlled queue recreation/migration.
+- Dead-lettered messages include headers such as `x-death`, `x-first-death-reason`, and `x-first-death-queue` to aid triage.
+- Default retry delivery limits may be **16** under instance policies, varying across Serverless/Subscription/Enterprise/Platinum; never assume 64 attempts across every plan.
+- Message TTL and queue retention carry product limits (FAQs cite roughly **3 days max** in applicable scenarios); verify your exact instance.
 
-### 10.3. TTL và retry delay
+### 10.3. TTL and Retry Delays
 
-Một pattern RabbitMQ phổ biến là:
+A common RabbitMQ pattern:
 
-1. Consumer thất bại.
-2. Publish sang **retry queue** với TTL hoặc routing delay được hỗ trợ.
-3. Khi TTL hết, message qua DLX để được route về work queue.
-4. Sau quá N lần, chuyển vào dead queue.
+1. Consumer processing fails.
+2. Publish to a **retry queue** with a TTL or supported delay routing.
+3. Upon TTL expiration, the DLX routes the message back to the work queue.
+4. After `N` attempts, route to the dead-letter queue.
 
-Pattern này cần bảo vệ **loop không giới hạn**, cập nhật **attempt header**, đúng DLX bindings và hạn chế burst. Ở ApsaraMQ for RabbitMQ còn có **server-side consumption retry policy** theo loại instance; tránh tự tạo **hai cơ chế retry chồng lên nhau** mà không kiểm soát total attempts.
+Protect against **infinite loops**, increment an **attempt header**, verify DLX bindings, and cap burst rates. ApsaraMQ for RabbitMQ also provides **server-side consumption retry policies** by instance type; avoid stacking **two overlapping retry mechanisms** without accounting for combined attempt counts.
 
-### 10.4. Prefetch và unacked messages
+### 10.4. Prefetch and Unacked Messages
 
-**basic.qos(prefetch)** giới hạn số messages chưa ACK gửi tới consumer, giúp giữ memory và giảm công việc đang treo. Với một worker chậm do RDS:
+**`basic.qos(prefetch)`** caps unacknowledged messages sent to a consumer, bounding memory and stalled work. With an RDS-bound slow worker:
 
-- Prefetch quá lớn làm nhiều message bị giữ ở **unacked**, không được worker khác xử lý.
-- Prefetch quá nhỏ giới hạn throughput.
-- NACK requeue=true liên tục tạo **hot-loop**, không phải exponential backoff.
-- Consumer cần có **timeout, retry policy và DLQ** theo loại lỗi.
+- Too high a prefetch pins many messages **unacked**, starving faster workers.
+- Too low a prefetch caps throughput.
+- Repeated `nack(requeue=true)` triggers a **hot-loop**, not exponential backoff.
+- Consumers need **timeouts, retry policies, and error-specific DLQs**.
 
-Theo tài liệu RabbitMQ của Alibaba Cloud, với tình trạng timeout/blocking có thể bắt đầu prefetch=1 rồi đo thực tế; đây là **mốc gợi ý** chứ không phải cấu hình tối ưu cho mọi workload.
+Alibaba Cloud RabbitMQ documentation suggests starting at `prefetch=1` when diagnosing timeouts/blocking and tuning by measurement — a **diagnostic baseline**, not the universal optimum for every workload.
 
-## 11. Simple Message Queue (MNS) và EventBridge: không trộn các tầng retry
+## 11. Simple Message Queue (MNS) and EventBridge: Keep Retry Layers Distinct
 
-Alibaba Cloud còn có **Simple Message Queue (trước đây gọi MNS)** và **EventBridge**. Một hệ thống có thể dùng EventBridge gửi sự kiện tới RocketMQ, MNS hoặc HTTP target. Cần phân biệt **retry ở tầng nào**:
+Alibaba Cloud also offers **Simple Message Queue (formerly MNS)** and **EventBridge**. A single pipeline might use EventBridge to forward events into RocketMQ, MNS, or HTTP endpoints. Know **which layer performs retries**:
 
-| Thành phần | Tiến độ/ACK | Retry/DLQ |
+| Component | Progress / ACK | Retry / DLQ |
 |---|---|---|
-| ApsaraMQ for RocketMQ 5.x | Group offset + Push result/Simple ACK | Consumer group retry + DLQ retain setting |
-| ApsaraMQ for Kafka | Committed offset theo group/partition | Application/framework retry topic và dead-letter topic |
-| ApsaraMQ for RabbitMQ | AMQP delivery ACK/NACK trên queue | Queue retry policy + DLX/DLQ |
-| Simple Message Queue | Receipt/visibility semantics theo API | Visibility timeout + DLQ policy theo queue |
-| EventBridge EventBus/Rules | Event delivery result tới target | Retry policy và dead-letter target theo rule/delivery |
-| **Message Integration tasks** | Task-level processing/delivery | **Backoff/exponential policy riêng**, DLQ có thể disabled mặc định |
+| ApsaraMQ for RocketMQ 5.x | Group offset + Push result / Simple ACK | Consumer group retries + DLQ retain toggle |
+| ApsaraMQ for Kafka | Committed offset per group/partition | App/framework retry topics and dead-letter topics |
+| ApsaraMQ for RabbitMQ | AMQP delivery ACK/NACK on queue | Queue retry policy + DLX/DLQ |
+| Simple Message Queue | Receipt/visibility timeout semantics per API | Visibility timeout + per-queue DLQ policy |
+| EventBridge EventBus/Rules | Event delivery result per target | Per-rule/delivery retry policy and dead-letter target |
+| **Message Integration tasks** | Task-level processing/delivery | **Dedicated backoff/exponential policies**; DLQ can be disabled by default |
 
-Một tài liệu **ApsaraMQ Message Integration — Retry and dead-letter** (2026) mô tả retry **3 lần default backoff** hoặc chế độ **176 lần/ngày** và DLQ **disabled by default** cho **Message Integration task**. **Đây không phải default của RocketMQ gRPC PushConsumer** (thường 16 retries). Khi chẩn đoán event mất giữa các dịch vụ, phải biết nó lỗi ở **EventBridge route, Message Integration task, broker publish hay business consumer**.
+**ApsaraMQ Message Integration — Retry and dead-letter** (2026) documents **3 default retries with backoff** or **176 attempts/day** modes and DLQ **disabled by default** for **Message Integration tasks**. **These are NOT RocketMQ gRPC `PushConsumer` defaults** (typically 16 retries). When tracking missing cross-service events, isolate whether failure occurred in an **EventBridge route, a Message Integration task, broker publishing, or the business consumer**.
 
-## 12. Phân loại lỗi để chọn ACK, retry hay DLQ
+## 12. Classifying Errors to Choose ACK, Retry, or DLQ
 
-### 12.1. Decision matrix cho OrderPaid
+### 12.1. Decision Matrix for `OrderPaid`
 
-| Loại lỗi | Ví dụ | Hành động đề xuất |
+| Error category | Example | Recommended action |
 |---|---|---|
-| Thành công | RDS commit đã hoàn tất | ACK/SUCCESS/commit |
-| Trùng event đã xử lý | event_id đã có trong inbox | ACK, không side effect lại |
-| Transient network | RDS connection timeout | Retry bounded/backoff, không ACK |
-| Throttling/overload | RDS connection pool cạn, rate limit | Backpressure, circuit breaker, retry có giới hạn |
-| Dependency unavailable | Inventory API lỗi 503 | Retry hoặc delay queue tùy SLA |
-| Permanent schema invalid | Thiếu orderId, sai JSON | Quarantine/DLQ; không lặp vô hạn |
-| Unsupported schema version | Consumer chỉ hiểu v1 nhưng event v3 | DLQ + fix/upgrade schema |
-| Business terminal | Đơn đã canceled; không được trừ kho | Ghi trạng thái terminal/compensation, ACK nếu hợp đồng xử lý như vậy |
-| Ambiguous DB commit | Commit timeout, không biết thành công? | Đọc idempotency key/transaction state, retry an toàn |
-| Security failure | Signature invalid, tenant mismatch | Reject/quarantine + security alert; không log raw secret |
-| Non-deterministic bug | NPE chỉ xảy ra với một payload | DLQ sau bounded attempts, fix và replay |
+| Success | RDS commit completed | ACK / `SUCCESS` / commit offset |
+| Duplicate processed event | `event_id` already exists in inbox | ACK without re-applying side effect |
+| Transient network | RDS connection timeout | Bounded retry with backoff; withhold ACK |
+| Throttling / overload | Exhausted RDS connection pool, rate limit | Backpressure, circuit breaker, bounded retries |
+| Unavailable dependency | Inventory API returns 503 | Retry or delayed queue per SLO |
+| Permanent invalid schema | Missing `orderId`, malformed JSON | Quarantine/DLQ; stop infinite retries |
+| Unsupported schema version | Consumer handles v1, event is v3 | DLQ + schema upgrade/fix |
+| Terminal business outcome | Order already cancelled; do not deduct stock | Record terminal/compensation state; ACK if contract defines |
+| Ambiguous DB commit | Commit timed out, status uncertain | Query idempotency key/TX state; retry safely |
+| Security failure | Invalid signature, tenant mismatch | Reject/quarantine + security alert; never log raw secrets |
+| Non-deterministic bug | Payload-specific NPE | DLQ after bounded attempts, fix code, replay |
 
-**Không dùng DLQ làm nơi bỏ qua mọi lỗi kinh doanh:** xử lý “hết hàng” có thể là một business outcome được ghi nhận, không phải lỗi technical cần retry. Cần định nghĩa terminal states và hợp đồng xử lý độc lập.
+**Never use a DLQ to ignore legitimate business outcomes:** "out of stock" may be a valid business state to record rather than a technical error to retry endlessly. Define terminal states and explicit contracts cleanly.
 
-### 12.2. Retry budget và backoff có jitter
+### 12.2. Retry Budgets and Jittered Backoff
 
-Retry liên tục làm nặng một DB đã quá tải. Một hàm backoff tham khảo:
+Hammering an already overloaded database with instant retries worsens outages. Reference backoff formula:
 
 \[
 delay_n=\min(delay_{\max},delay_{\mathrm{base}}\cdot 2^{n-1}) + jitter
 \]
 
-Ví dụ base=1s, max=30s, jitter ngẫu nhiên 0–20% (policy **ứng dụng tự thiết kế**):
+Example with `base=1s`, `max=30s`, and 0–20% random jitter (**application-defined policy**):
 
-| Attempt | Delay cơ sở |
+| Attempt | Base delay |
 |---|---:|
 | 1 | 1s |
 | 2 | 2s |
@@ -516,29 +518,29 @@ Ví dụ base=1s, max=30s, jitter ngẫu nhiên 0–20% (policy **ứng dụng t
 | 5 | 16s |
 | 6 | 30s (cap) |
 
-Nếu broker đã có retry/backoff, **không ngủ thêm vô hạn trong consumer thread**; điều này giữ slot inflight, có thể hết timeout và tạo duplicate. Chọn **broker retry, retry topic hoặc async orchestration** theo SLO. Với **RocketMQ 5.x PushConsumer**, hãy để group policy làm retry chính. Với **SimpleConsumer**, chọn InvisibleDuration và điều chỉnh nếu xử lý lâu.
+When the broker manages retry backoff, **never sleep inside consumer threads indefinitely**—that holds inflight slots, triggers timeouts, and spawns duplicates. Prefer **broker retries, retry topics, or async orchestration** aligned with SLOs. In **RocketMQ 5.x `PushConsumer`**, let the group policy drive retries; in **`SimpleConsumer`**, tune `InvisibleDuration` and extend before expiry for long jobs.
 
-### 12.3. Retry storm
+### 12.3. Retry Storms
 
-Giả sử 5.000 consumer tasks cùng gọi RDS, DB bị lỗi 5 phút. Khi DB phục hồi, tất cả retry cùng lúc có thể tạo **connection storm**:
+Suppose 5,000 consumer tasks hit RDS during a 5-minute outage. When RDS recovers, synchronized retries unleash a **connection storm**:
 
-- Max connections bị vượt, tạo thêm lỗi.
-- P95/p99 tăng, consumer timeout, broker redeliver.
-- DLQ tăng dù lỗi gốc đã hết.
-- Tăng instances ACK vô hạn càng làm DB quá tải.
+- Max DB connections saturate, causing cascading failures.
+- p95/p99 spikes, consumers time out, and brokers redeliver.
+- DLQ fills even after the root outage ended.
+- Scaling ACK pods unchecked pushes RDS further underwater.
 
-Giải pháp: **bounded concurrency, exponential backoff+jitter, circuit breaker, per-service rate limits, RDS pool sizing, stop-the-bleeding policy**, rồi drain backlog có kiểm soát. Không reset offset tới latest để xóa backlog khi chứa sự kiện thanh toán hoặc đơn hàng quan trọng.
+Fix: **bounded concurrency, exponential backoff + jitter, circuit breakers, per-service rate limits, RDS connection pool caps, stop-the-bleeding controls**, followed by controlled backlog draining. Never reset offsets to `latest` to wipe out backlogs containing payments or orders.
 
-## 13. Idempotent consumer: bảo vệ giao dịch nghiệp vụ
+## 13. Idempotent Consumers: Protecting Business Transactions
 
-### 13.1. Unique event_id là điều kiện quan trọng
+### 13.1. A Unique `event_id` Is Essential
 
-Mỗi business event phải có ID ổn định qua mọi lần giao và retry. **RocketMQ broker message ID có thể đổi khi chuyển sang dead-letter topic**, nên dùng **business event_id** do producer tạo thay vì phụ thuộc message ID broker.
+Every business event needs an ID that stays stable across deliveries and retries. Because **RocketMQ broker message IDs change when moving to dead-letter topics**, deduplicate on the producer-assigned **business `event_id`** instead of broker-generated IDs.
 
-Một mô hình **inbox table** trong RDS MySQL:
+Example **inbox table** in RDS MySQL:
 
 ~~~sql
--- Chỉ minh họa trên database thử nghiệm.
+-- Test-database schema illustration only.
 CREATE TABLE processed_event (
   consumer_name VARCHAR(100) NOT NULL,
   event_id VARCHAR(128) NOT NULL,
@@ -552,11 +554,11 @@ CREATE TABLE inventory_balance (
 ) ENGINE=InnoDB;
 ~~~
 
-**Nội dung inbox là trạng thái giao dịch**, khác một Redis TTL cache dùng làm khóa chống trùng tạm thời. Redis SETNX có thể giúp giảm tải nhưng không bảo đảm atomicity với transaction RDS nếu Redis thành công còn RDS rollback.
+**Inbox entries represent durable transaction state**, distinct from temporary Redis TTL locks. Redis `SETNX` can shed load, yet cannot stay atomic with RDS commits if Redis writes succeed before RDS rolls back.
 
-### 13.2. Transactional inbox pattern
+### 13.2. Transactional Inbox Pattern
 
-Pseudo-flow cho mỗi event **InventoryReserveRequested**:
+Pseudo-flow per **`InventoryReserveRequested`** event:
 
 ~~~text
 BEGIN RDS TRANSACTION
@@ -574,11 +576,11 @@ BEGIN RDS TRANSACTION
 ACK broker ONLY AFTER COMMIT SUCCESS
 ~~~
 
-Trong thực tế, nếu không đủ tồn, có thể **ghi trạng thái rejection + inbox trong cùng transaction** rồi ACK và phát event InventoryRejected qua outbox, thay vì rollback và retry vô hạn.
+In practice, when stock is insufficient, you can **record the rejection state + inbox entry inside one transaction**, ACK the broker, and emit an `InventoryRejected` event via an outbox rather than rolling back into infinite retries.
 
-### 13.3. Ví dụ Java JDBC: transaction + dedupe
+### 13.3. Java JDBC Example: Transaction + Deduplication
 
-Đoạn sau là lõi xử lý độc lập broker, sử dụng **prepared statements** và transaction RDS:
+Broker-agnostic core logic using **prepared statements** and RDS transactions:
 
 ~~~java
 import java.sql.*;
@@ -635,33 +637,33 @@ public final class InventoryEventHandler {
 }
 ~~~
 
-**Giới hạn của snippet:** ví dụ xác định MySQL duplicate-key bằng **vendor error code 1062** và SQLIntegrityConstraintViolationException; driver khác có thể dùng exception hierarchy/SQLState khác, nên cần kiểm chứng thực nghiệm trước khi dùng. Một lỗi **insufficient inventory** không nên retry vô hạn; production phải lưu trạng thái từ chối nghiệp vụ và outbox/inbox nhất quán thay vì để riêng một RuntimeException lặp đi lặp lại. Ví dụ tập trung giải thích **ranh giới transaction**; bước tiếp theo cần hoàn thiện typed error classification, metrics và outbox trước production.
+**Snippet caveats:** the code checks MySQL vendor error code `1062` on `SQLIntegrityConstraintViolationException`; other drivers or databases expose different exception hierarchies or SQLStates, so verify before adopting. An **insufficient inventory** outcome must not spin retries indefinitely; production code should persist a business rejection state and outbox/inbox record instead of repeating a raw `RuntimeException`. This snippet illustrates **transaction boundaries**; add typed error classification, metrics, and outbox handling before production.
 
-**Nếu DB COMMIT thành công nhưng ACK thất bại**, broker redeliver. Lần tới INSERT phát hiện duplicate và return, rồi ACK; tồn kho **không bị trừ hai lần**. Nếu DB rollback, inbox cũng rollback, nên lần retry có thể xử lý lại.
+**If DB `COMMIT` succeeds and the ACK drops**, the broker redelivers; on retry, the inbox `INSERT` catches the duplicate, returns cleanly, and ACKs without deducting stock twice. If the DB rolls back, the inbox row rolls back too, allowing valid retries later.
 
-### 13.4. Idempotency không chỉ là tránh INSERT trùng
+### 13.4. Idempotency Goes Beyond Preventing Duplicate SQL Inserts
 
-Một workflow có thể gửi email, upload OSS object hoặc gọi API thanh toán sau khi cập nhật RDS. Dedupe inbox bảo vệ **những side effects nằm trong cùng transaction RDS**, không bảo vệ tác vụ bên ngoài. Cần:
+A handler may send emails, upload OSS objects, or call payment gateways after updating RDS. An RDS inbox table protects **only writes inside that RDS transaction**, not external calls. You still need:
 
-- Transactional outbox để phát command tiếp theo đáng tin cậy.
-- Idempotency key khi gọi payment provider/email provider có hỗ trợ.
-- Object key duy nhất, conditional write hoặc versioning khi ghi OSS.
-- Reconciliation job so RDS trạng thái với bên thứ ba.
-- Compensation workflow khi bước không thể rollback.
+- Transactional outboxes to reliably dispatch follow-up commands.
+- Provider idempotency keys for payment and email APIs where supported.
+- Deterministic object keys with conditional writes or versioning on OSS.
+- Reconciliation jobs comparing RDS state against third-party systems.
+- Compensation workflows for steps that cannot be rolled back.
 
-## 14. Transactional outbox: tránh mất event khi producer lỗi
+## 14. Transactional Outbox: Avoiding Lost Events on Producer Failure
 
-### 14.1. Dual-write problem
+### 14.1. Dual-Write Problem
 
-Producer xử lý đơn hàng:
+Order-service steps:
 
-1. COMMIT RDS orders.payment_status = PAID.
-2. Publish OrderPaid lên RocketMQ.
-3. Network/broker lỗi trước publish.
+1. `COMMIT RDS orders.payment_status = PAID`.
+2. Publish `OrderPaid` to RocketMQ.
+3. Network/broker fails prior to publish.
 
-DB đã xác nhận thanh toán nhưng event không bao giờ tới inventory service. Nếu đổi thứ tự publish trước rồi COMMIT RDS, consumer có thể nhận OrderPaid khi transaction DB thực tế rollback.
+The DB confirms payment while inventory never sees `OrderPaid`. Publishing before DB `COMMIT` causes the opposite bug: inventory processes an event whose DB transaction rolled back.
 
-### 14.2. Outbox pattern
+### 14.2. Outbox Pattern
 
 ~~~mermaid
 sequenceDiagram
@@ -681,27 +683,28 @@ sequenceDiagram
     C-->>MQ: ACK after commit
 ~~~
 
-DB transaction chứa **business state + outbox record** cùng lúc; publisher có thể retry khi broker lỗi. Publisher vẫn có thể publish trùng nếu broker ACK bị mất trước khi đánh dấu published, vì vậy **consumer phải idempotent**.
+Both **business state and outbox row** share one DB transaction, letting the relay retry across broker outages. Because crashing between broker ACK and marking `published` can trigger duplicate publishes, **consumers must remain idempotent**.
 
-### 14.3. RocketMQ transactional messages khác outbox
+### 14.3. RocketMQ Transactional Messages vs. Outbox
 
-ApsaraMQ for RocketMQ có **transactional messages** với half-message và transaction check mechanism để phối hợp một số điều kiện local transaction. Tuy nhiên:
+ApsaraMQ for RocketMQ provides **transactional messages** with half-messages and transaction checkbacks tied to local execution. However:
 
-- Không phải XA transaction tự động bao trùm RDS, Redis, OSS và bên thứ ba.
-- Cần triển khai chính xác **local transaction listener/checkback** theo SDK/version.
-- Broker có thể kiểm tra trạng thái transaction khi phản hồi không rõ; code phải dựa trên trạng thái bền vững.
-- Với workload phức tạp, transactional outbox vẫn là phương án cần đánh giá, có thể đơn giản hóa reconciliation.
+- They are not automatic distributed XA transactions across RDS, Redis, OSS, and third parties.
+- They require exact implementation of **local transaction listeners and checkbacks** per SDK version.
+- Brokers query transaction state when responses are uncertain, so checkers must inspect durable DB state.
+- For complex workflows, transactional outboxes remain well worth evaluating and often simplify reconciliation.
 
-Không hứa exactly-once business effect chỉ vì chọn message type “Transaction”.
-## 15. Ví dụ Java RocketMQ 5.x gRPC PushConsumer
+Never promise exactly-once business effects solely because a topic uses message type `Transaction`.
 
-Đây là ví dụ **lõi callback** dùng SDK **rocketmq-client-java 5.x**, phù hợp với nhóm consumer **Concurrent**. Tên class/API dựa trên tài liệu chính thức RocketMQ 5.x. Trước khi build thật phải thêm dependency/SDK version đúng instance và cấu hình authentication (RAM/STS/credentials) theo tài liệu; snippet không nhúng AccessKey.
+## 15. Java RocketMQ 5.x gRPC `PushConsumer` Example
 
-### 15.1. Listener phải xử lý xong trước SUCCESS
+This **callback core excerpt** targets **`rocketmq-client-java` 5.x** with a **Concurrent** consumer group. Class/API names align with official RocketMQ 5.x docs. Add dependencies matching your instance version and configure authentication (`RAM`/STS/credentials) per product docs before building; no AccessKeys are embedded below.
+
+### 15.1. Listener Must Finish Before Returning `SUCCESS`
 
 ~~~java
 // Excerpt: ApsaraMQ for RocketMQ 5.x gRPC SDK.
-// Các import cần có: org.apache.rocketmq.client.apis.*,
+// Required imports: org.apache.rocketmq.client.apis.*,
 // org.apache.rocketmq.client.apis.consumer.*,
 // org.apache.rocketmq.client.apis.message.*,
 // java.util.Collections.
@@ -720,14 +723,14 @@ PushConsumer consumer = provider.newPushConsumerBuilder()
     .setSubscriptionExpressions(Collections.singletonMap(topic, filter))
     .setMessageListener(messageView -> {
         try {
-            // 1. Decode và validate schemaVersion + eventId.
-            // 2. Ghi RDS trong transaction với inbox dedupe.
-            // 3. Chỉ sau DB COMMIT mới trả success.
-            applyEventIdempotently(messageView); // Hàm ứng dụng tự hiện thực.
+            // 1. Decode and validate schemaVersion + eventId.
+            // 2. Write RDS inside a transaction with inbox deduplication.
+            // 3. Return success ONLY after DB COMMIT.
+            applyEventIdempotently(messageView); // Application-defined helper.
             return ConsumeResult.SUCCESS;
         } catch (IllegalArgumentException invalid) {
-            // Nếu chưa lưu durable quarantine thì FAILURE để broker
-            // retry theo chính sách rồi DLQ (nếu Retain DLQ ON).
+            // If not durably quarantined yet, return FAILURE so broker
+            // retries per policy then routes to DLQ (when Retain DLQ is ON).
             logErrorWithoutSensitivePayload(invalid);
             return ConsumeResult.FAILURE;
         } catch (Exception transientOrUnknown) {
@@ -737,29 +740,29 @@ PushConsumer consumer = provider.newPushConsumerBuilder()
     })
     .build();
 
-// Giữ process sống, theo dõi readiness và close() khi SIGTERM;
-// không để callback return trước khi transaction hoàn tất.
+// Keep process alive, track readiness, and call close() on SIGTERM;
+// never return from the callback before the transaction commits.
 ~~~
 
-**Chú thích:** Hai hàm **applyEventIdempotently** và **logErrorWithoutSensitivePayload** là phần do ứng dụng định nghĩa, không phải SDK methods. Ví dụ chưa trình bày dependency injection/credentials, exception hierarchy hay lifecycle đầy đủ; khi tích hợp Spring Boot, quản **consumer.close()** trong shutdown hook, không giữ AccessKey trong source.
+**Note:** `applyEventIdempotently` and `logErrorWithoutSensitivePayload` are application-defined placeholders, not SDK methods. Production Spring Boot apps should add DI/credentials, typed exceptions, and invoke `consumer.close()` on shutdown hooks without hard-coding AccessKeys.
 
-### 15.2. Chọn SUCCESS/FAILURE đúng hợp đồng
+### 15.2. Choosing `SUCCESS` vs. `FAILURE` Properly
 
-- **Database COMMIT thành công** → SUCCESS.
-- **Event đã có trong inbox và không cần side effect mới** → SUCCESS.
-- **Transient error** → FAILURE, broker retry theo group.
-- **Permanent invalid** → FAILURE để đến DLQ nếu policy đã được cấu hình và còn lượt retry, hoặc **ghi bền vững vào quarantine riêng rồi SUCCESS** nếu business contract cho phép bỏ qua. Không trả SUCCESS trước khi bản ghi lỗi được lưu có kiểm chứng.
-- **Long-running async task** → không được trả SUCCESS ngay sau khi enqueue một Future không bền vững. Dùng SimpleConsumer hoặc durable handoff mà callback có thể xác nhận đã commit.
+- **Database `COMMIT` succeeded** → `SUCCESS`.
+- **Event already present in inbox with no new side effect needed** → `SUCCESS`.
+- **Transient error** → `FAILURE` so the group retries.
+- **Permanent invalid error** → `FAILURE` to reach DLQ once retries exhaust (when enabled), OR **durably persist to an isolated quarantine store first and then return `SUCCESS`** if business contracts allow skipping. Never return `SUCCESS` before error persistence is verified.
+- **Long-running async work** → never return `SUCCESS` right after submitting an ephemeral `Future`. Use `SimpleConsumer` or durable handoff confirmed before returning.
 
-Với workload **Ordered**, nhận diện business MessageGroup và thử lỗi để xác nhận message sau không vượt qua message trước theo thiết kế.
+With **Ordered** workloads, identify the business `MessageGroup` and verify failures halt subsequent events in that group as designed.
 
-## 16. Ví dụ Java RocketMQ 5.x SimpleConsumer: receive, ACK và invisibility
+## 16. Java RocketMQ 5.x `SimpleConsumer` Example: Receive, ACK, and Invisibility
 
-SimpleConsumer phù hợp khi cần tự giới hạn lượng message đang xử lý, ví dụ đọc file lớn từ OSS hoặc chạy xử lý vượt thời gian callback thông thường.
+`SimpleConsumer` fits workloads needing explicit inflight concurrency control, such as processing large OSS files or operations exceeding typical callback durations.
 
 ~~~java
 // Excerpt: ApsaraMQ for RocketMQ 5.x gRPC SDK.
-// Import theo tài liệu chính thức:
+// Imports per official documentation:
 // ClientServiceProvider, ClientConfiguration,
 // SimpleConsumer, FilterExpression, FilterExpressionType,
 // MessageView, ClientException, Duration, List, Collections.
@@ -787,16 +790,16 @@ while (!Thread.currentThread().isInterrupted()) {
                 applyEventIdempotently(msg); // Durable DB work, synchronous.
                 consumer.ack(msg);            // ACK only AFTER COMMIT.
             } catch (BusinessValidationException permanent) {
-                // Không ACK ngay trừ khi đã ghi durable quarantine.
-                // Để retry -> DLQ khi chính sách Retain DLQ ON.
+                // Do not ACK immediately unless durably quarantined.
+                // Allow retry -> DLQ when Retain DLQ is ON.
                 logErrorWithoutSensitivePayload(permanent);
             } catch (Exception failed) {
-                // Không ACK: sau invisibility message được thử lại.
+                // Do not ACK: message becomes retry-eligible after invisibility expires.
                 logErrorWithoutSensitivePayload(failed);
             }
         }
     } catch (ClientException brokerError) {
-        // Log/error metrics; bounded backoff ở vòng receive.
+        // Log/emit metrics; bounded backoff in the receive loop.
         logErrorWithoutSensitivePayload(brokerError);
         Thread.sleep(1000L);
     }
@@ -805,42 +808,43 @@ while (!Thread.currentThread().isInterrupted()) {
 consumer.close();
 ~~~
 
-**Đây là excerpt minh họa, không phải một class compile-ready:** các hàm xử lý/báo lỗi, BusinessValidationException và import cần người học triển khai. **Thread.sleep** có checked InterruptedException; production cần catch và restore interrupt flag. Ngoài ra một batch 10 messages có thể **tốn hơn 60 giây** khi xử lý tuần tự. Nếu mỗi event là tác vụ dài, cần nhận ít message hơn hoặc gọi **ChangeInvisibleDuration** đúng API **trước expiry**; không ACK sau khi invisibility hết rồi tin chắc chỉ có một worker xử lý. Phải có **bounded concurrency** và graceful shutdown.
+**Illustrative excerpt only (not directly compilable as-is):** handlers, `BusinessValidationException`, and imports must be supplied. `Thread.sleep` throws checked `InterruptedException`; catch it and restore the interrupt flag in production. Also note a 10-message batch processed sequentially can **exceed 60 seconds**. For long tasks, fetch smaller batches or invoke **`ChangeInvisibleDuration` before expiry**; never ACK after invisibility has expired assuming exclusive ownership. Maintain **bounded concurrency** and graceful shutdown.
 
-### 16.1. Không nên ACK message khi lỗi chưa được ghi nhận
+### 16.1. Never ACK Unrecorded Failures
 
-Một số chương trình bắt tất cả Exception rồi ACK để “giữ lag bằng 0”. Đây là **mất message ở cấp nghiệp vụ**: message không còn cơ hội retry, cũng không vào DLQ. Chỉ ACK một message thất bại sau khi đã **persist durable error record** và đã xác nhận chính sách chấp nhận đưa nó ra khỏi primary path.
+Some services catch every `Exception` and ACK anyway just to "keep lag at 0." That causes **business-level data loss**: no retries occur and nothing enters the DLQ. Only ACK a failed message after **durably saving an error/quarantine record** under an approved bypass policy.
 
-### 16.2. Không gia hạn visibility tùy tiện
+### 16.2. Never Extend Visibility Indefinitely
 
-- Gia hạn trước khi timeout.
-- Tránh gia hạn mãi vì worker bị treo.
-- Giới hạn số lần/total wall-clock, có metrics về job duration.
-- Dùng idempotency để tránh worker cũ và mới cùng ghi khi network partition.
-- Nếu cần xử lý 30 phút, cân nhắc chia job thành các bước nhỏ có checkpoint trong RDS/OSS và event mới; không dùng một message như một distributed lock dài vô hạn.
-## 17. Ví dụ Java ApsaraMQ for Kafka: manual offset commit
+- Renew before timeout expires.
+- Avoid infinite renewals if a worker deadlocks.
+- Cap renewal counts / total wall-clock runtime and emit job-duration metrics.
+- Enforce idempotency so old and new workers cannot corrupt data across partitions.
+- For 30-minute workflows, break work into smaller checkpointed stages in RDS/OSS emitting fresh events rather than treating one broker message as an infinite distributed lock.
 
-Đây là pattern **synchronous one-record-at-a-time**, ưu tiên dễ hiểu hơn throughput. Không chạy nhiều KafkaConsumer threads cùng chia sẻ một object consumer vì KafkaConsumer không thread-safe; mỗi thread có consumer/group membership riêng theo chuẩn.
+## 17. Java ApsaraMQ for Kafka Example: Manual Offset Commit
 
-### 17.1. Cấu hình client
+This pattern processes **synchronously one record at a time**, prioritizing clarity over peak throughput. Never share one `KafkaConsumer` instance across multiple threads (`KafkaConsumer` is not thread-safe); dedicate one consumer/membership per thread as standard.
+
+### 17.1. Client Configuration
 
 ~~~properties
-# Kafka client properties, placeholders, lấy endpoint/credentials từ môi trường.
+# Kafka client properties (placeholders); inject endpoints/credentials via env.
 bootstrap.servers=<KAFKA_BOOTSTRAP_SERVERS>
 group.id=inventory-lab-v1
 enable.auto.commit=false
 auto.offset.reset=none
 max.poll.records=20
-# SASL_SSL/SASL_PLAINTEXT, security.protocol, sasl.mechanism,
-# sasl.jaas.config phải theo instance, VPC và tài liệu auth.
+# Configure security.protocol, sasl.mechanism, sasl.jaas.config for
+# SASL_SSL/SASL_PLAINTEXT per instance, VPC, and auth docs.
 ~~~
 
-**auto.offset.reset=none** giúp fail nếu chưa có committed offset hợp lệ. Nếu là **group mới trong lab**, chọn earliest/latest có chủ đích và ghi rõ phạm vi cần xử lý; nếu group đã có offset, auto.offset.reset không tự rewind. Với production, tham số **max.poll.interval.ms** phải đủ cho batch processing (hoặc pause + worker commit coordination); quá hạn có thể bị rebalance và duplicate.
+**`auto.offset.reset=none`** fails fast if no committed offset exists. For a **brand-new lab group**, choose `earliest` or `latest` intentionally and document scope; once offsets are committed, changing `auto.offset.reset` does not rewind them. In production, size `max.poll.interval.ms` to accommodate full batch execution (or pause/coordinate commits); exceeding it triggers rebalances and duplicate deliveries.
 
-### 17.2. Xử lý rồi commit next offset
+### 17.2. Process Then Commit Next Offset
 
 ~~~java
-// Excerpt Java Kafka client, key/value String deserializer đã cấu hình.
+// Excerpt Java Kafka client; String key/value deserializers configured.
 // KafkaConsumer, ConsumerRecord, ConsumerRecords, TopicPartition,
 // OffsetAndMetadata, KafkaProducer, ProducerRecord, Collections.
 
@@ -865,7 +869,7 @@ try (KafkaConsumer<String, String> consumer = createConsumer(props);
                 dlqProducer.send(dead).get(); // Broker delivery ACK or throws.
             } catch (Exception transientError) {
                 // No commit. Stop/pause and retry with bounded strategy;
-                // do not silently process later records then commit past this one.
+                // never process later records then commit past this one.
                 throw new RuntimeException("Source message not handled", transientError);
             }
 
@@ -877,36 +881,36 @@ try (KafkaConsumer<String, String> consumer = createConsumer(props);
 }
 ~~~
 
-**Excerpt:** helper methods/errors are application-defined; imports, serializers, auth, **WakeupException**/interrupt handling, broker config and shutdown must be completed. **Publish DLQ + commit source offset are not atomic** unless a compatible Kafka transaction is explicitly used; a crash between them can duplicate dead-letter copies. Use stable **original topic + partition + offset + eventId** for dedupe, and retain DLQ records with limited PII.
+**Excerpt caveat:** helper methods and exceptions are app-defined; add imports, serializers, auth, `WakeupException`/interrupt handling, broker configuration, and shutdown logic. **Publishing to DLQ + committing source offsets is not atomic** unless explicit compatible Kafka transactions are used; a crash in between creates duplicate DLQ records. Deduplicate DLQ consumers on **original topic + partition + offset + `eventId`**, and minimize PII stored in DLQ payloads.
 
-### 17.3. Khi chạy song song nhiều partitions
+### 17.3. Parallel Execution Across Partitions
 
-Lời giải ví dụ commit per record có thể nhiều broker requests, không tối ưu throughput. Khi chuyển sang batch/parallelism:
+Per-record `commitSync` sends frequent broker requests and limits throughput. When scaling with batching or partition parallelism:
 
-- Đọc batches nhỏ, xử lý mỗi partition đúng thứ tự theo contract.
-- Duy trì **last contiguous successful offset** của từng partition, không chỉ MAX offset đã thấy.
-- Commit các offsets đã được xác nhận bền vững; tách source group khỏi DLQ group.
-- Khi rebalance/revoke, dừng nhận tasks mới, hoàn thành hoặc hủy tasks có kiểm soát, commit vị trí an toàn, không để worker cũ tiếp tục ghi không có fencing.
-- Giới hạn per-partition inflight và xử lý error path riêng.
-- Nếu cần throughput cao với retry topic, đánh giá order guarantees đã bị mất khi chuyển message sang retry topics.
+- Poll small batches and respect per-partition order contracts.
+- Track the **last contiguous successful offset** per partition, never blindly committing the highest seen offset.
+- Commit durably verified offsets only; isolate source consumer groups from DLQ consumer groups.
+- During rebalance/revocation, stop accepting new tasks, drain or cancel in-flight tasks cleanly, commit verified offsets, and prevent zombie workers from committing without fencing.
+- Cap per-partition inflight work and isolate error paths.
+- Before using retry topics for throughput, verify whether shifting records breaks per-key order invariants.
 
-### 17.4. Consumer offset reset an toàn trong Kafka
+### 17.4. Safe Consumer Offset Resets in Kafka
 
-Với ApsaraMQ for Kafka, có chức năng **Reset Consumer Offset** trong Console. Tài liệu yêu cầu **dừng tất cả consumers trong group trước reset** để tránh running consumer ghi offset mới đè lên giá trị vừa reset. Chọn:
+ApsaraMQ for Kafka exposes **Reset Consumer Offset** in the Console. Documentation requires **stopping all consumers in the group before resetting** so running instances do not overwrite the reset checkpoint. Options:
 
-- **To earliest/point-in-time:** sẽ xử lý lại dữ liệu trong retention, phải có idempotency và capacity.
-- **To latest:** bỏ qua backlog; **có thể mất các business events chưa xử lý**.
-- **Specific offset:** chỉ khi API/Console/SDK hỗ trợ và đã xác định đúng partition; có thể cần kiểm tra offset retention.
+- **To earliest / point-in-time:** reprocesses retained messages; requires strict idempotency and capacity planning.
+- **To latest:** skips backlog; **risks losing unhandled business events**.
+- **Specific offset:** available where Console/API/SDK supports per-partition selection; check offset retention.
 
-Không thao tác reset cho group xử lý thanh toán, inventory hay security audit nếu chưa có **approval, snapshot progress, reconciliation và rollback plan**.
+Never reset offsets for payment, inventory, or audit groups without **approval, progress snapshots, reconciliation, and a rollback plan**.
 
-## 18. Ví dụ RabbitMQ Java ACK/NACK/DLX
+## 18. RabbitMQ Java ACK/NACK/DLX Example
 
-### 18.1. Cấu hình DLX cho queue lab
+### 18.1. Configuring a Lab Queue with DLX
 
 ~~~java
-// Java RabbitMQ client minh họa: exchange/queue phải nằm cùng vhost.
-// Thực thi chỉ trên sandbox được cấp quyền.
+// Illustrative Java RabbitMQ client: exchange and queue must share a vhost.
+// Execute ONLY in an authorized sandbox.
 channel.exchangeDeclare("orders.work.exchange", "direct", true);
 channel.exchangeDeclare("orders.dead.exchange", "direct", true);
 
@@ -923,23 +927,23 @@ channel.queueBind("orders.work.queue", "orders.work.exchange", "paid");
 channel.basicQos(5); // Bounded unacknowledged messages.
 ~~~
 
-**Thực tế:** queue/exchange có thể đã được team platform tạo trong Console/IaC; không tự declare khác properties trên queue shared. ApsaraMQ for RabbitMQ có **server-side max delivery attempts** và giới hạn thay DLX bindings; xác minh edition/permissions trước khi đổi topology.
+**In practice:** queues and exchanges are often provisioned by platform teams in the Console or IaC; never redeclare shared queues with altered attributes. ApsaraMQ for RabbitMQ enforces **server-side max delivery attempts** and limits mutating DLX arguments; verify edition and permissions before altering topologies.
 
-### 18.2. Handler trong callback
+### 18.2. Callback Handler
 
 ~~~java
 // RabbitMQ Java client, autoAck=false.
-// deliveryTag có scope theo channel.
+// deliveryTag is scoped per channel.
 DeliverCallback callback = (consumerTag, delivery) -> {
     long tag = delivery.getEnvelope().getDeliveryTag();
     try {
         processAndCommitBusinessDb(delivery.getBody());
         channel.basicAck(tag, false);           // Single message ACK.
     } catch (InvalidMessageException permanent) {
-        // DLX configured: send to dead-letter path; no blind requeue.
+        // DLX configured: route to dead-letter path; no blind requeue.
         channel.basicNack(tag, false, false);
     } catch (Exception transientFailure) {
-        // Ví dụ minh họa: cần retry delay có policy, tránh hot loop.
+        // Illustrative only: pair with policy-backed retry delay to avoid hot loops.
         channel.basicNack(tag, false, true);
     }
 };
@@ -947,41 +951,42 @@ DeliverCallback callback = (consumerTag, delivery) -> {
 channel.basicConsume("orders.work.queue", false, callback, consumerTag -> {});
 ~~~
 
-**Lưu ý:** requeue=true có thể tái giao tức thì và tạo hot-loop. Mẫu này chỉ phù hợp với **retry policy có độ trễ thực** đã được cấu hình và kiểm thử. Nếu không, dùng retry queue/TTL/DLX với bounded attempts. RabbitMQ Java Channel thường **không thread-safe cho concurrent publishes/acks**; callback concurrency, delivery tags và channel ownership phải được quản đúng. **AutoAck=false** là điều kiện để chỉ ACK sau side effect.
+**Note:** `requeue=true` can redeliver immediately and spin a tight hot-loop. Only rely on it when a **tested broker retry delay policy** backs it; otherwise use retry queues/TTL/DLX with bounded attempt counters. RabbitMQ Java `Channel`s are generally **not thread-safe for concurrent publishes/acks**; manage callback threading, delivery tags, and channel ownership carefully. Keep **`autoAck=false`** so ACKs fire strictly after side effects commit.
 
-### 18.3. Vì sao không dùng kiểu reset offset như Kafka?
+### 18.3. Why Kafka-Style Offset Resets Do Not Apply
 
-RabbitMQ queue loại thông điệp ra khỏi queue sau ACK, thay vì giữ consumer offsets để re-read lịch sử theo partition. Muốn replay phải có **DLQ/archive/source of truth** hoặc cơ chế queue re-publish; không thể quay tiến độ về 10:00 chỉ bằng “offset reset” cho message đã ACK.
-## 19. Reset consumer offset và replay: thao tác khắc phục có thể gây mất dữ liệu
+RabbitMQ removes messages from queues once ACKed instead of keeping consumer checkpoints over retained logs. Replaying requires a **DLQ, archive, or authoritative source** capable of republishing; you cannot rewind consumption to 10:00 via an "offset reset" for already-ACKed deliveries.
 
-### 19.1. Ba mục đích khác nhau
+## 19. Consumer Offset Resets and Replays: Recovery Tools That Can Lose Data
 
-| Mục đích | Thao tác | Rủi ro |
+### 19.1. Distinct Operational Scenarios
+
+| Goal | Action | Risk |
 |---|---|---|
-| **Reprocess** khi logic consumer sai | Chuyển group offset về quá khứ còn trong retention | Duplicate side effects, đọc lạnh, tăng tải RDS |
-| **Skip backlog** khi message thực sự không cần nữa | Chuyển tới latest | **Bỏ qua tất cả messages chưa xử lý**, có thể mất dữ liệu |
-| **Khởi tạo group mới đọc lịch sử** | Tạo group/subscription, chọn initial offset theo API | Group mới có thể mặc định latest, lỡ messages cũ |
-| **DLQ replay** | Publish lại các message đã kiểm tra từ DLQ | Lặp lỗi/nhân bản nếu không có idempotency |
-| **Disaster recovery region** | Đồng bộ/reconcile consumer progress giữa regions | Đồng bộ offset bất đồng bộ có thể replay trùng |
+| **Reprocess** after buggy consumer logic | Rewind group offset within retention | Duplicate side effects, cold reads, RDS load spike |
+| **Skip backlog** truly no longer needed | Advance to `latest` | **Skips all pending messages**, risking data loss |
+| **Bootstrap new group reading history** | Create group/subscription with chosen initial offset | Defaults to `latest` and can miss older events |
+| **DLQ replay** | Republish inspected DLQ entries | Re-triggers failures/duplicates without idempotency |
+| **Cross-region DR failover** | Sync/reconcile consumer progress across regions | Async offset lag causes duplicate replay |
 
-**Reset offset không phải một phép rollback database.** Nếu event đã gửi email, trừ kho, ghi RDS hay tạo object OSS, reset không đảo các side effects này. Chỉ thay **vị trí tiếp tục đọc** của consumer group.
+**Resetting offsets does not roll back your database.** Once events have sent emails, deducted stock, updated RDS, or uploaded OSS objects, rewinding offsets never reverses those effects—it strictly moves **where the consumer group reads next**.
 
-### 19.2. Quy trình an toàn với RocketMQ 5.x
+### 19.2. Safe RocketMQ 5.x Reset Procedure
 
-1. **Định danh chính xác instance, region, topic, group và protocol SDK**. Không sửa group của service khác.
-2. **Chụp hiện trạng**: thời gian, group lag, consumer progress, message retention range, inflight/waiting retry, số message theo loại.
-3. Xác định objective: phải **reprocess event cụ thể** hay muốn **skip một backlog** đã được owner xác nhận không còn giá trị?
-4. Kiểm tra **idempotency** và downstream capacity; với 1 triệu events cũ, tính thời gian backfill và khả năng RDS connection pool.
-5. Lập **change ticket**, business owner và on-call approval; ghi phương án rollback.
-6. Giảm/dừng traffic consumer theo hướng dẫn của **5.x group/Console** để tránh các in-flight writes đè logic reset; lưu ý một số tài liệu 4.x nêu điều kiện online khác, không áp dụng máy móc.
-7. Vào **ApsaraMQ → Instances → Groups → Group Details → Reset Consumer Offset** (hoặc API **ResetConsumeOffset**).
-8. Chọn đúng topic và phương thức: **LATEST_OFFSET** hoặc **SPECIFIED_TIME** theo 5.x API thực; không tự gửi raw queue offset nếu API không hỗ trợ.
-9. Xác nhận thời điểm nằm trong **message retention window**; không thể rewind dữ liệu đã bị dọn.
-10. Sau reset, khởi chạy consumers theo tốc độ giới hạn, so **business invariants** trước/sau và theo dõi DLQ/lag.
-11. Đối chiếu bất kỳ message nào không replay được, đặc biệt **scheduled/delayed** hoặc **WaitingRetry**; API 5.x chỉ reset **visible messages** theo tài liệu.
-12. Ghi kết quả và chốt tác động; chỉ tuyên bố completed khi đã phục hồi nghiệp vụ thực chứ không chỉ khi lag về 0.
+1. **Identify exact instance, region, topic, group, and client SDK protocol.** Never touch another service's group.
+2. **Snapshot current state:** timestamps, group lag, consumer progress, message retention window, inflight/waiting-retry counts, and counts by message type.
+3. Confirm objective: are we **reprocessing specific events** or **skipping an owner-approved obsolete backlog**?
+4. Audit **idempotency** and downstream headroom; for 1 million backfilled events, model drain duration and RDS connection pool capacity.
+5. Open a **change ticket** with business owner and on-call sign-offs plus a rollback plan.
+6. Scale down or stop consumers per **5.x Console/group guidance** so active workers do not overwrite reset positions; note that some 4.x guides state different online rules—never apply them blindly.
+7. Open **ApsaraMQ → Instances → Groups → Group Details → Reset Consumer Offset** (or call **`ResetConsumeOffset`** OpenAPI).
+8. Choose the exact topic and mode: **`LATEST_OFFSET`** or **`SPECIFIED_TIME`** per actual 5.x API; never pass raw queue offsets if unsupported.
+9. Confirm the target timestamp falls inside **message retention**; purged events cannot be rewound.
+10. Restart consumers with rate limits, compare **business invariants** before/after, and monitor DLQs and lag.
+11. Reconcile events missed by reset, notably **scheduled/delayed** or **`WaitingRetry`** records; 5.x APIs reset **visible messages** only per docs.
+12. Record outcomes and close impact verification only once business state—not just `lag=0`—is verified clean.
 
-### 19.3. Sơ đồ reset và hậu quả
+### 19.3. Reset Consequences Diagram
 
 ~~~mermaid
 flowchart LR
@@ -992,50 +997,50 @@ flowchart LR
     SKIP --> LOST["Offsets 180..199 skipped\nbusiness loss unless approved"]
 ~~~
 
-**Không coi reset về timestamp là chính xác tới từng transaction**: broker có thể chọn offset gần nhất theo timestamp và queue. Muốn replay riêng một business event, ưu tiên **message trace/query + dedicated replay topic/group hoặc DLQ inspector** nếu sản phẩm hỗ trợ; tránh lùi cả group cho một event.
+**Timestamp resets are not transaction-exact:** the broker picks the nearest offset per queue for that timestamp. To replay a single business event, prefer **message trace/query + dedicated replay topic/group or DLQ inspector** when supported rather than rewinding the entire production group.
 
-### 19.4. Điều kiện version/retention
+### 19.4. Version and Retention Constraints
 
-- **RocketMQ 5.x** có cơ chế group offset server-side, reset theo latest hoặc specified time; API ví dụ **ResetConsumeOffset**.
-- **RocketMQ 4.x** có cách vận hành/SDK/protocol khác; tài liệu 4.x có hạn chế broadcasting, TCP/HTTP, retention tối đa 3 ngày trong hướng dẫn đó. Không dùng các hạn mức ấy cho mọi 5.x instance.
-- **Kafka** reset theo Console/CLI/client APIs, yêu cầu stop consumers trước reset và quan tâm partition assignment.
-- **RabbitMQ** không có Kafka-style retained offset reset sau ACK; cần DLQ/archive và republish.
-- **Global Message Replication** của RocketMQ có thể đồng bộ consumer progress giữa regions bất đồng bộ, nên failover vẫn có duplicate; thiết kế theo idempotency.
+- **RocketMQ 5.x** maintains server-side group offsets with resets to latest or specified timestamp via `ResetConsumeOffset`.
+- **RocketMQ 4.x** differs in operations, SDKs, protocols, broadcast limits, TCP/HTTP modes, and documented max 3-day retention in those guides; never assume identical limits for 5.x.
+- **Kafka** resets via Console, CLI, or client APIs, requiring stopped consumers and careful partition assignment awareness.
+- **RabbitMQ** has no post-ACK Kafka-style retained offset reset; rely on DLQs/archives and republishing.
+- RocketMQ **Global Message Replication** syncs consumer progress asynchronously across regions, so failover still introduces duplicates requiring idempotency.
 
-## 20. DLQ runbook: inspect, classify, repair, replay
+## 20. DLQ Runbook: Inspect, Classify, Repair, Replay
 
-### 20.1. Đừng replay ngay mọi dead-letter message
+### 20.1. Never Blindly Replay Every Dead-Letter Message
 
-Một DLQ entry có thể là:
+A DLQ entry might reflect:
 
-- **Malformed payload:** producer gửi sai JSON và schemaVersion.
-- **Unsupported event version:** consumer cũ không hiểu event mới.
-- **Business invariant violation:** stock negative, wrong currency, tenant mismatch.
-- **Transient outage dài:** RDS timeout kéo dài tới khi hết lượt retry.
-- **Resource starvation:** thread pool hoặc connection pool quá tải.
-- **Security incident:** signature invalid, message độc hại hoặc URL chứa credential.
+- **Malformed payload:** producer shipped broken JSON or wrong `schemaVersion`.
+- **Unsupported event version:** old consumer rejected a newer producer schema.
+- **Business invariant violation:** negative stock, wrong currency, tenant mismatch.
+- **Extended transient outage:** RDS timed out past the retry budget.
+- **Resource starvation:** saturated thread or connection pools.
+- **Security incident:** invalid signature, tampered payload, or credential-leaking URL.
 
-Nhóm vận hành phải xác minh **nguyên nhân**, phạm vi event bị ảnh hưởng và giải pháp trước khi republish. Với invalid signature/security, có thể cần lưu chứng cứ rồi **không replay**.
+Operators must confirm **root cause**, affected event scope, and remediation before republishing. For security/signature failures, preserve forensic evidence and **do not replay**.
 
-### 20.2. Dữ liệu tối thiểu cho một DLQ case
+### 20.2. Minimum Metadata Per DLQ Case
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| originalTopic, groupId, partition/queue | Phục hồi route và owner |
-| eventId / businessKey | Dedupe và reconciliation |
-| original broker message ID | Lookup trace ban đầu |
-| dead-letter message ID | Lookup bản mới trong DLQ |
-| schemaVersion | Chọn parser/handler |
-| firstFailedAt / lastFailedAt | Tính độ trễ và incident window |
-| attemptCount / errorClass | Phân biệt transient/permanent |
-| checksum / payload pointer | Đối chiếu không lộ PII vào logs |
-| traceId / correlationId | Liên kết producer/consumer/RDS |
-| owner / ticket / decision | Audit và phê duyệt replay |
-| replayedAt / replayVersion | Ngăn replay lặp vô hạn |
+| `originalTopic`, `groupId`, `partition/queue` | Route recovery and ownership |
+| `eventId` / `businessKey` | Deduplication and reconciliation |
+| Original broker message ID | Look up original trace |
+| Dead-letter message ID | Look up new copy inside DLQ |
+| `schemaVersion` | Select parser/handler version |
+| `firstFailedAt` / `lastFailedAt` | Measure latency and incident window |
+| `attemptCount` / `errorClass` | Separate transient from permanent errors |
+| Checksum / payload pointer | Verify integrity without dumping PII to logs |
+| `traceId` / `correlationId` | Correlate producer, consumer, and RDS |
+| Owner / ticket / decision | Audit trail and replay approval |
+| `replayedAt` / `replayVersion` | Prevent infinite replay loops |
 
-Message ID của RocketMQ **thay đổi khi vào dead-letter topic**; vì vậy **original eventId** phải là khóa chính cho dedupe, nếu không một message lỗi sau replay có thể xuất hiện như sự kiện hoàn toàn mới.
+Because RocketMQ **changes broker message IDs upon entering a dead-letter topic**, the **original `eventId`** must serve as the primary dedupe key—otherwise replayed events look brand new.
 
-### 20.3. Quy trình DLQ replay bốn mắt
+### 20.3. Four-Eyes DLQ Replay Workflow
 
 ~~~mermaid
 flowchart TD
@@ -1051,88 +1056,88 @@ flowchart TD
     DEC -->|Yes| CLOSE["Close ticket and retain audit"]
 ~~~
 
-1. Dùng **DLQ consumer group riêng** có quyền read-only hoặc controlled consume; không dùng worker production group.
-2. Định danh loại lỗi, bảng RDS/OSS/consumer owner bị ảnh hưởng và sensitive fields.
-3. Fix producer schema/consumer code hoặc dependency trước khi replay.
-4. **Dry-run** một tập nhỏ trên sandbox hoặc shadow consumer không gây side effects.
-5. Kiểm tra inbox dedupe và retry policy; chuẩn bị **batch size/rate limits**.
-6. Được owner duyệt, chỉ replay **những event được chọn**, giữ stable eventId/business key và thêm **replayAttempt/replayedBy/ticket** vào metadata.
-7. Publish vào **main topic hoặc dedicated repair topic** theo contract; broker send phải ACK.
-8. Chờ business consumer xử lý và đối soát RDS/inventory/payment, theo dõi message traces.
-9. Nếu có lỗi lặp, **stop**, không tiếp tục vòng retry→DLQ→replay.
-10. Ghi closure: số message thành công/bị loại, time window, data correction, chi phí và action items.
+1. Use a **dedicated DLQ consumer group** with read-only or restricted consume access—never the production worker group.
+2. Identify the failure class, impacted RDS/OSS/consumer owners, and sensitive fields.
+3. Fix the producer schema, consumer code, or downstream dependency before replaying.
+4. **Dry-run** a small sample in a sandbox or shadow consumer without production side effects.
+5. Verify inbox dedupe and retry policies; set **batch sizes and rate limits**.
+6. After owner approval, replay only **selected events**, preserving the stable `eventId`/business key while adding `replayAttempt`/`replayedBy`/`ticket` metadata.
+7. Publish to the **main topic or dedicated repair topic** per contract and verify broker ACKs.
+8. Monitor business consumers, reconcile RDS inventory/payments, and inspect traces.
+9. If failures recur, **stop immediately** instead of feeding a retry → DLQ → replay loop.
+10. Document closure: succeeded/rejected counts, time window, data fixes, cost, and preventive action items.
 
-### 20.4. Poison message và head-of-line blocking
+### 20.4. Poison Messages and Head-of-Line Blocking
 
-Với **ordered messages** hoặc Kafka xử lý per partition, một message hỏng có thể chặn tất cả messages phía sau. Có ba lựa chọn nghiệp vụ:
+In **ordered messages** or per-partition Kafka consumers, one bad message stalls every message behind it. Business options:
 
-- **Fail closed:** giữ thứ tự, tạm dừng partition/group đến khi fix/replay; phù hợp ledger/inventory sequence.
-- **Quarantine + continue:** ghi lỗi bền vững vào DLQ rồi tiến tiếp; phù hợp log/telemetry khi cho phép gap tạm thời.
-- **Compensation/rebuild:** đưa business aggregate sang trạng thái chờ sửa, tiếp tục các aggregates khác; yêu cầu schema và workflow rõ.
+- **Fail closed:** preserve strict order and pause the partition/group until repaired and replayed; fits ledgers and inventory sequences.
+- **Quarantine + continue:** durably record the error in DLQ and advance; fits logs/telemetry tolerating temporary gaps.
+- **Compensate / rebuild:** flag the specific business aggregate as awaiting repair while letting unrelated aggregates proceed; demands clear schemas and state machines.
 
-Không có lựa chọn duy nhất luôn đúng. Với tiền/stock, việc bỏ qua một event rồi xử lý event sau có thể làm state sai; **lưu được DLQ** không đồng nghĩa nghiệp vụ đạt tính nhất quán.
+No single option fits all workloads. Skipping a monetary or stock event can corrupt downstream state—**capturing a message in DLQ does not mean business state remained consistent**.
 
-## 21. Monitoring: consumer lag, ready/inflight, DLQ và SLO
+## 21. Monitoring: Consumer Lag, Ready/Inflight, DLQ, and SLOs
 
-### 21.1. RocketMQ 5.x metrics chính thức
+### 21.1. Official RocketMQ 5.x Metrics
 
-Theo tài liệu Dashboard 2026, **consumer lag** có thể được diễn giải bằng **ready + inflight messages** đối với consumer group/topic/queue ở bối cảnh tương ứng:
+Per 2026 Dashboard docs, **consumer lag** represents **ready + inflight messages** for a consumer group/topic/queue in the relevant context:
 
 \[
 \mathrm{ConsumerLag}=\mathrm{ReadyMessages}+\mathrm{InflightMessages}
 \]
 
-- **Ready:** message đã sẵn sàng để kéo nhưng chưa được client nhận.
-- **Inflight:** đã được client nhận nhưng chưa xác nhận.
-- **Consumer lag time:** tuổi của **message chưa ACK sớm nhất** so với thời điểm Ready; quan trọng cho SLO freshness.
-- **Ready message queue time:** tuổi của message Ready sớm nhất.
-- **WaitingRetry:** cần xem retry status riêng khi điều tra, không mặc định cộng vào công thức cho mọi dashboard/SDK.
+- **Ready:** queued for delivery, not yet pulled by a client.
+- **Inflight:** pulled by a client, awaiting confirmation.
+- **Consumer lag time:** age of the **earliest unacknowledged message** relative to Ready time; critical for freshness SLOs.
+- **Ready message queue time:** age of the oldest Ready message.
+- **`WaitingRetry`:** inspect retry metrics separately during triage rather than blindly assuming identical formulas across every dashboard/SDK.
 
-Các metric tham khảo trong CloudMonitor:
+CloudMonitor reference metrics:
 
-| Metric | Tên được tài liệu nêu | Ý nghĩa |
+| Metric | Documented name | Meaning |
 |---|---|---|
-| Consumer lag group | **ConsumerLag** | Số message chưa hoàn tất trong group |
-| Consumer lag theo group/topic | **ConsumerLagPerGidTopic** | Localize topic |
-| Consumer lag time group | **ConsumerLagLatencyPerGid** | Độ trễ lớn nhất theo group |
-| Consumer lag time group/topic | **ConsumerLagLatencyPerGidTopic** | Độ trễ theo topic |
-| Throttled receive group | **ThrottledReceiveRequestsPerGid** | Quota/throttling |
-| Dead-letter inflow | **rocketmq_send_to_dlq_messages** (metrics metadata) | Số message rơi vào DLQ/min |
-| Dead-letter lưu còn lại | Backlog của **DLQ topic group** | DLQ chưa xử lý |
+| Group consumer lag | **`ConsumerLag`** | Unfinished messages in group |
+| Group/topic lag | **`ConsumerLagPerGidTopic`** | Scoped per topic |
+| Group lag latency | **`ConsumerLagLatencyPerGid`** | Max delay across group |
+| Group/topic lag latency | **`ConsumerLagLatencyPerGidTopic`** | Max delay per topic |
+| Throttled receives | **`ThrottledReceiveRequestsPerGid`** | Quota/throttling indicator |
+| Dead-letter inflow | **`rocketmq_send_to_dlq_messages`** (metrics metadata) | Messages routed to DLQ per minute |
+| Remaining DLQ backlog | Backlog on the **DLQ topic group** | Untriaged DLQ messages |
 
-**Đừng đặt ngưỡng cảnh báo chỉ theo số lượng lag tuyệt đối.** 1.000 message backlog có thể bình thường trong một phút flash sale, nhưng **10 events trễ 30 phút** có thể vi phạm SLA thanh toán. Kết hợp **count + age + business importance + consumer errors**.
+**Never alert strictly on raw lag counts.** 1,000 queued messages during a flash-sale minute may be healthy, while **10 payment events delayed 30 minutes** breach payment SLAs. Combine **count + age + business tier + consumer errors**.
 
-### 21.2. Tham chiếu SLO cho cửa hàng trực tuyến
+### 21.2. Sample Online-Store SLOs
 
-| Luồng | SLO nội bộ minh họa | Metric/kiểm tra |
+| Flow | Illustrative internal SLO | Metric / verification |
 |---|---|---|
-| OrderPaid → InventoryReserved | 99,9% hoàn tất trong 30 giây | Event-to-side-effect latency |
-| OrderPaid → Email notification | 99% hoàn tất trong 5 phút | Success count, email provider ACK |
-| OrderPaid → Analytics | 99% trong 15 phút | Kafka/RocketMQ lag + warehouse watermark |
-| DLQ critical | Mọi message phải có owner/ticket trong 15 phút | DLQ inflow, untriaged age |
-| Consumer duplicates | 0 duplicate business effects | Inbox unique events, business reconciliation |
-| Poison events | Không chặn toàn bộ service quá error budget | Ordered lag/partition metrics |
+| `OrderPaid` → `InventoryReserved` | 99.9% within 30 seconds | Event-to-side-effect latency |
+| `OrderPaid` → Email notification | 99% within 5 minutes | Success count, email provider ACK |
+| `OrderPaid` → Analytics | 99% within 15 minutes | Kafka/RocketMQ lag + warehouse watermark |
+| Critical DLQ | Every message gets an owner/ticket within 15 minutes | DLQ inflow and untriaged age |
+| Consumer duplicates | 0 duplicate business effects | Inbox unique constraints, business reconciliation |
+| Poison events | Does not stall whole service past error budget | Ordered lag / partition metrics |
 
-Đây là **SLO đề xuất** cho ví dụ, **không phải SLA do Alibaba Cloud bảo đảm**. Mục tiêu phải được chủ nghiệp vụ duyệt dựa trên yêu cầu thanh toán, quản kho và email.
+These are **illustrative internal SLOs**, **not Alibaba Cloud guarantees**. Actual targets require business-owner sign-off balancing payments, inventory, and email tolerances.
 
-### 21.3. Lag có thể giảm trong khi nghiệp vụ vẫn sai
+### 21.3. Lag Can Drop While Business Data Is Broken
 
-Nếu code trả SUCCESS/ACK trước DB commit, broker báo backlog giảm rất nhanh nhưng inventory không cập nhật. Do đó cần **business acknowledgements**: số events đã nhận, số RDS transaction commits, số idempotent skips, số DLQ, số reconciliation mismatch. Một dashboard chỉ có consumer lag sẽ bỏ sót lỗi nghiêm trọng nhất.
+If consumers return `SUCCESS`/ACK before committing to RDS, dashboards show backlog draining rapidly while inventory never updates. Always track **business acknowledgements**: received events, committed RDS transactions, idempotent skips, DLQ counts, and reconciliation mismatches. Consumer lag alone misses the most dangerous failures.
 
-### 21.4. Cảnh báo và trace
+### 21.4. Alerts and Tracing
 
-- **Ready backlog tăng bền vững:** throughput consumer thấp hơn producer, shard/partition bottleneck.
-- **Inflight tăng:** consumer xử lý chậm, RDS pool chờ, thread pool bão hòa, timeout.
-- **WaitingRetry nhiều:** dependency lỗi tạm thời hoặc poison pattern, cần inspect error class.
-- **DLQ inflow > 0** ở event quan trọng: alert cho on-call sớm.
-- **Oldest message age** vượt SLO: ưu tiên hơn count khi topic ít events nhưng business-critical.
-- **Retry rate** tăng đột biến sau deploy: có thể là schema/callback regression.
-- **Message trace** nối producer send → broker receive → delivery result → retry/DLQ nếu SDK/feature hỗ trợ.
-- **Data source** RDS/OSS/MSE/DNS: đo latency/5xx để phân biệt lỗi consumer và downstream.
+- **Sustained `Ready` growth:** consumer throughput trails producers, or shard/partition bottleneck.
+- **Rising `Inflight`:** slow handlers, RDS pool waits, thread exhaustion, timeouts.
+- **High `WaitingRetry`:** transient dependency outage or recurring poison pattern; inspect `errorClass`.
+- **DLQ inflow > 0** on critical topics: page on-call early.
+- **Oldest message age** breaching SLO: higher signal than count for low-volume critical topics.
+- **Retry spike** right after deployment: probable schema or callback regression.
+- **Message traces** link producer send → broker arrival → delivery attempts → retry/DLQ where enabled.
+- **RDS/OSS/MSE/DNS telemetry:** separate consumer bugs from downstream infrastructure slowdowns.
 
-Tài liệu RocketMQ 5.x cho biết message trace hỗ trợ OpenTelemetry và có các trường delivery/response time, dead-letter time, invisibleDuration với SimpleConsumer; không phải mọi protocol/SDK cũ đều bật traces mặc định.
+RocketMQ 5.x documentation notes OpenTelemetry message-trace support capturing delivery/response timestamps, dead-letter times, and `invisibleDuration` for `SimpleConsumer`; older protocols/SDKs do not enable traces automatically.
 
-### 21.5. Observability theo 4 lớp
+### 21.5. Four-Layer Observability
 
 ~~~mermaid
 flowchart LR
@@ -1143,223 +1148,225 @@ flowchart LR
     DASH --> ONCALL["Runbook + on-call\nseverity and owner"]
 ~~~
 
-Logs phải có **eventId, topic, group, consumer version, traceId, attempt count, duration, failure class** nhưng **không** chứa raw customer PII, auth tokens hay full payload khi không cần.
-## 22. Bảo mật, quyền truy cập và chống lỗi dữ liệu trong DLQ
+Logs should include **`eventId`, `topic`, `group`, consumer version, `traceId`, attempt count, duration, and `failureClass`**, while **excluding** raw customer PII, auth tokens, and unnecessary full payloads.
 
-### 22.1. Tách RAM management với messaging ACL
+## 22. Security, Access Control, and Data Hygiene in DLQs
 
-ApsaraMQ for RocketMQ 5.x có ít nhất hai lớp bảo mật:
+### 22.1. Separate RAM Management from Messaging ACLs
 
-| Lớp | Mục đích | Ví dụ |
+ApsaraMQ for RocketMQ 5.x spans multiple security controls:
+
+| Layer | Purpose | Example |
 |---|---|---|
-| **RAM** | Ai được tạo/xóa instance, topic, group, reset offset và xem Console/OpenAPI | Platform operator có quyền quản topic lab |
-| **Instance ACL: IP whitelist** | Máy/client IP nào được truy cập instance qua VPC/Internet | Chỉ dải IP ECS/ACK của service |
-| **Instance ACL: user authentication** | Client user nào được publish/subscribe topic và group | inventory-worker chỉ được subscribe shop.orders.paid |
-| **VPC/Security Group** | Network route và ingress/egress | Private endpoint và egress theo VPC |
-| **TLS/connection security** | Bảo vệ thông điệp trên đường truyền theo endpoint/protocol | SDK kết nối TLS khi hỗ trợ |
-| **Application authorization** | Tenant/event nào được phép tác động DB/OSS | Tenant ID + business entitlement |
-| **RDS/OSS IAM** | Worker có quyền side effects tối thiểu | UPDATE inventory, PutObject vào prefix riêng |
+| **RAM** | Who can create/delete instances, topics, groups, reset offsets, or view Console/OpenAPI | Platform operator manages lab topics |
+| **Instance ACL: IP whitelist** | Which host/client IPs can reach the instance over VPC/Internet | Only the service's ECS/ACK CIDRs |
+| **Instance ACL: user authentication** | Which client users can publish/subscribe to specific topics and groups | `inventory-worker` can only subscribe to `shop.orders.paid` |
+| **VPC / Security Group** | Network routing and ingress/egress controls | Private VPC endpoint and scoped SG egress |
+| **TLS / transport security** | Protects in-flight messages per endpoint/protocol | SDK connects with TLS where supported |
+| **Application authorization** | Which tenants/events can mutate DB or OSS | Tenant ID + business entitlement checks |
+| **RDS / OSS IAM** | Minimal worker permissions for side effects | `UPDATE inventory`, `PutObject` on scoped prefix |
 
-**RAM có thể quản lý tài nguyên cloud mà không cấp client-level publish/subscribe.** Theo tài liệu Security 2026, ApsaraMQ for RocketMQ dùng **ACL riêng cho IP và user auth**. Một số instances có cơ chế intelligent auth mà người dùng mặc định truy cập rộng trên instance; để cô lập applications cần kiểm tra **ACL-based authentication** đã được enable và grant từng topic/group.
+**RAM manages cloud resources without automatically granting fine-grained client publish/subscribe isolation.** Per 2026 Security documentation, ApsaraMQ for RocketMQ uses **separate ACLs for IP whitelists and user authentication**. Some instances default to Intelligent Authentication granting broad instance-wide credentials; to isolate apps properly, verify **ACL-based authentication** is active and scoped per topic and group.
 
-**Lưu ý quan trọng:** tài liệu nêu IP whitelist trong RocketMQ 5.x có thể mặc định **chưa giới hạn IP**, chỉ khi cấu hình mới lọc địa chỉ. Không giả định mọi instance đã private mặc định. Nếu tài nguyên ở VPC, dùng private endpoint và đặt whitelist theo network design; không mở 0.0.0.0/0 để chữa timeout.
+**Important:** docs note the RocketMQ 5.x IP whitelist may **not restrict IPs by default** until configured. Never assume an instance is locked down merely because it exists in a VPC. Place internal traffic on private VPC endpoints, enforce tight CIDRs, and never add `0.0.0.0/0` to silence timeouts.
 
-### 22.2. Phân quyền người vận hành DLQ và reset offset
+### 22.2. Permissions for DLQ Operators and Offset Resets
 
-- **Developer:** xem message trace đã redacted ở dev/test, không reset prod offset.
-- **Consumer service role:** subscribe đúng topic/group, không xóa topic, không đổi retry/DLQ group policy.
-- **DLQ operator:** đọc dead-letter topic, ghi ticket, không tự publish hàng loạt nếu chưa có approval.
-- **Replay service role:** publish vào repair topic với quota, audit và expiry.
-- **Platform admin:** quản instance/resource, approvals, billing và rollback.
-- **Security auditor:** xem audit/ACL/rotation mà không cần đọc raw payload.
+- **Developers:** view redacted message traces in dev/test; never reset production offsets.
+- **Consumer service roles:** subscribe only to assigned topics/groups; cannot delete topics or edit retry/DLQ policies.
+- **DLQ operators:** read the dead-letter topic and log tickets; cannot bulk-republish without approval.
+- **Replay service roles:** publish to repair topics under rate quotas, auditing, and time-limited credentials.
+- **Platform admins:** manage instances, resources, approvals, billing, and rollbacks.
+- **Security auditors:** review audit logs, ACLs, and rotations without needing raw payload access.
 
-Khi cấp quyền **ResetConsumeOffset**, coi đó là thao tác **data-affecting** vì có thể bỏ qua backlog hoặc replay tạo side effects trùng. Áp **least privilege, change approval và audit**.
+Treat **`ResetConsumeOffset`** as a **data-mutating operation**—it can silently skip backlogs or replay duplicates. Enforce **least privilege, change approvals, and auditing**.
 
-### 22.3. Không đưa PII và secrets vào retry/DLQ logs
+### 22.3. Keep PII and Secrets Out of Retry/DLQ Logs
 
-Retry/DLQ giữ message lâu hơn đường xử lý bình thường. Nếu OrderPaid body chứa customer_phone, address hoặc payment token:
+Retries and DLQs retain messages far longer than normal pipelines. If `OrderPaid` carries `customer_phone`, addresses, or payment tokens:
 
-- Một message trace/log có thể ghi nhầm raw payload.
-- DLQ reader hoặc replay tool có thể cho người không được duyệt xem dữ liệu nhạy cảm.
-- Retention/data residency có thể xung đột chính sách xóa PII.
-- Dump DLQ vào OSS public bucket để điều tra là sự cố bảo mật.
+- Message traces or logs can accidentally leak raw payloads.
+- DLQ inspectors or replay tools can expose sensitive fields to unauthorized operators.
+- Long DLQ retention can violate PII deletion or data-residency mandates.
+- Dumping DLQs into a public OSS bucket for debugging creates a security breach.
 
-Giữ payload tối thiểu: **eventId, orderId, tokenized references, schemaVersion**. Dữ liệu cần bí mật tra từ **RDS/OSS private** với quyền phù hợp, mã hóa at rest/in transit và audit truy vấn. Thiết kế riêng retention cho DLQ và quarantine evidence.
+Keep payloads minimal: **`eventId`, `orderId`, tokenized references, `schemaVersion`**. Retrieve confidential fields from encrypted **RDS/OSS private storage** under strict permissions and audited queries. Set explicit retention windows for DLQs and quarantine records.
 
-### 22.4. Schema evolution và replay compatibility
+### 22.4. Schema Evolution and Replay Compatibility
 
-Message có thể tồn tại trong DLQ 7 ngày; trong lúc đó consumer đã nâng từ schema v1 lên v3. Khi replay, service cần:
+Messages can sit in a DLQ for 7 days while consumers advance from schema v1 to v3. Before replaying:
 
-1. Đọc **schemaVersion** rõ ràng.
-2. Có backward-compatible deserializer hoặc migration adapter.
-3. Không mặc định field mới required đối với event cũ.
-4. Thống nhất enum, decimal/currency/timezone.
-5. Kiểm tra dữ liệu nhạy cảm và invalid signature, tránh deserialization gadget/unsafe polymorphic typing.
-6. Bảo vệ against **replay attacks** bằng event IDs, authorization và max-age policy.
-7. Test trước trên sandbox với captured/sanitized payload.
+1. Parse **`schemaVersion`** explicitly.
+2. Maintain backward-compatible deserializers or migration adapters.
+3. Never treat newly added fields as mandatory for older events.
+4. Standardize enums, decimals/currencies, and time zones.
+5. Reject invalid signatures and avoid unsafe polymorphic deserialization gadgets.
+6. Defend against **replay attacks** via event IDs, authorization checks, and max-age policies.
+7. Test in a sandbox first using captured, sanitized payloads.
 
-**DLQ replay là một lần xử lý message mới**, không có quyền vượt qua validation/security chỉ vì nó xuất phát từ broker đáng tin cậy.
+**A DLQ replay is a fresh message ingestion**—it never gets a free pass around validation or authorization merely because it originated inside a trusted broker.
 
-## 23. Chi phí và capacity planning cho retry và DLQ
+## 23. Cost and Capacity Planning for Retries and DLQs
 
-### 23.1. Cấu trúc chi phí
+### 23.1. Cost Drivers
 
-| Hạng mục | Phát sinh từ đâu? | Cách kiểm soát |
+| Item | What drives cost? | How to control it |
 |---|---|---|
-| RocketMQ non-Serverless instance compute | Spec/TPS capacity, subscription/pay-as-you-go | Right-size, upgrade theo sustained load |
-| RocketMQ Serverless | Theo model request/TPS, instance, reserved+elastic | Đọc đúng billing mode của instance |
-| Message storage | Message size × retention, bao gồm history chưa hết TTL | Retention theo RPO/replay window |
-| DLQ topic và storage | Dead-letter copies lưu như message mới | Bật có chủ đích, expiry/inspection policy |
-| Retry traffic | Broker/API calls và consumer compute, tùy billing | Giảm lỗi permanent, bounded retries |
-| Public network | Internet ingress/egress theo model | Private endpoint qua VPC |
-| ACK/ECS consumers | CPU/RAM/Pod instances, autoscaling | HPA theo lag cùng guardrail |
-| RDS/Redis/OSS downstream | Mỗi lần retry có thể sinh truy vấn/network/IO | Inbox dedupe, circuit breaker |
-| SLS/ARMS/CloudMonitor | Logs, traces, retention và alert channels | Sampling và data minimization |
-| Kafka capacity | Throughput/disk/partitions, broker instances | Sizing và retention đúng |
-| RabbitMQ queue | Throughput/connection/queue storage theo gói | QoS/prefetch, DLX retention |
+| RocketMQ non-Serverless compute | Spec/TPS tiers, subscription/pay-as-you-go | Right-size and scale to sustained load |
+| RocketMQ Serverless | Request/TPS model, instance reserved + elastic usage | Verify your instance's exact billing mode |
+| Message storage | Message size × retention including unexpired history | Size retention strictly to RPO/replay needs |
+| DLQ topic and storage | Dead-letter copies stored as new messages | Enable intentionally with expiry/inspection policies |
+| Retry traffic | Broker/API calls and consumer compute per billing model | Eliminate permanent failures; bound retries |
+| Public network | Internet ingress/egress per billing plan | Keep traffic on VPC private endpoints |
+| ACK/ECS consumers | CPU/RAM/Pod count and autoscaling | Lag-based HPA with strict max caps |
+| Downstream RDS/Redis/OSS | Each retry triggers DB queries, IOPS, and network traffic | Inbox dedupe and circuit breakers |
+| SLS/ARMS/CloudMonitor | Log/trace volume, retention, and alert channels | Sampling and payload minimization |
+| Kafka capacity | Throughput/disk/partitions and broker instances | Right-size partitions and retention |
+| RabbitMQ queues | Throughput, connections, and queue storage per SKU | Proper QoS/prefetch and DLX retention |
 
-**Các khoản phí không giống nhau giữa sản phẩm**. RocketMQ 5.x có **Serverless** và **non-Serverless** billing; Kafka pay-as-you-go thường tính capacity/disk/partitions ngay cả khi không có message, nên **dừng consumer không dừng billing**.
+**Billing rules differ sharply across products.** RocketMQ 5.x offers **Serverless** and **non-Serverless** pricing; pay-as-you-go Kafka typically charges for provisioned capacity, disks, and partitions even at zero traffic—so **stopping consumers does not stop billing**.
 
-### 23.2. Retention và storage
+### 23.2. Retention and Storage Sizing
 
-Theo tài liệu RocketMQ 5.x **usage limits**, message retention được cấu hình trong khoảng **24–720 giờ** ở các loại instance hỗ trợ. Giá storage có thể được tính theo **GB × thời gian**, và DLQ copies làm tăng usage; phải đối chiếu Storage Fees/Serverless Billing chính thức ở region.
+Per RocketMQ 5.x **usage limits**, configurable message retention typically spans **24–720 hours** on supported instances. Storage fees may bill by **GB × duration**, and DLQ copies add to stored volume; always check official region-specific Storage Fees / Serverless Billing docs.
 
-Ví dụ lý thuyết:
+Theoretical illustration:
 
-- 1 triệu message/ngày, mỗi message trung bình 2 KiB → khoảng **1,95 GiB/ngày**, chưa tính metadata/replicas/index.
-- Retention 7 ngày → khoảng **13,7 GiB** dữ liệu message gốc (trước overhead và compression).
-- Nếu 1% vào DLQ, số message DLQ mới = **10.000/ngày**, cần cộng storage thêm theo retention.
-- Một retry storm có thể làm tăng **network/consumer/RDS request load**, dù không làm dữ liệu gốc tăng theo tỉ lệ tương ứng.
-- Giá thực dựa trên **billing item, instance series, region, traffic, storage cycle và topic count**.
+- 1 million messages/day at 2 KiB average → roughly **1.95 GiB/day** before metadata, replicas, and indexes.
+- 7-day retention → roughly **13.7 GiB** of logical message payloads (before overhead/compression).
+- At a 1% DLQ rate, new DLQ messages = **10,000/day**, adding their own retention storage.
+- Retry storms spike **network, consumer CPU, and RDS query load** disproportionately even without inflating raw topic GBs linearly.
+- Actual bills reflect **billing line items, instance series, region, traffic, storage cycles, and topic counts**.
 
-**Đừng đặt retention 720 giờ chỉ vì có thể**: tăng cửa sổ replay nhưng tăng storage cost. Nếu business cần audit 7 năm, dùng RDS/outbox/OSS archive đúng compliance, không biến message broker thành kho lưu vĩnh viễn.
+**Never set retention to 720 hours "just in case"**: it stretches replay windows at higher continuous storage cost. For 7-year compliance audits, archive to RDS/outbox or OSS rather than turning a message broker into long-term archive storage.
 
-### 23.3. Backlog drain time
+### 23.3. Backlog Drain Time
 
-Một ước lượng:
+Rough estimate:
 
 \[
 T_{\mathrm{drain}}\approx
 \frac{B_{\mathrm{initial}}}{\mu_{\mathrm{consumer}}-\lambda_{\mathrm{producer}}}
-\quad \text{khi }\mu_{\mathrm{consumer}}>\lambda_{\mathrm{producer}}
+\quad \text{when }\mu_{\mathrm{consumer}}>\lambda_{\mathrm{producer}}
 \]
 
-Trong đó:
+Where:
 
-- **B_initial:** backlog đầu kỳ.
-- **lambda_producer:** tốc độ incoming events/s.
-- **mu_consumer:** tốc độ consumer **xử lý và ACK thành công** events/s.
+- **`B_initial`:** starting backlog size.
+- **`lambda_producer`:** incoming events/s.
+- **`mu_consumer`:** consumer rate of **successfully processed and ACKed** events/s.
 
-Ví dụ backlog **120.000 messages**, incoming **500/s**, consumer xác nhận **800/s** → net drain **300/s**, cần khoảng **400 giây** (~6 phút 40 giây) nếu tốc độ ổn định, không có retry overhead. Nếu consumer chỉ đạt 400/s, backlog sẽ **tăng** 100 messages/s; mua thêm storage không giải quyết vấn đề.
+With a **120,000-message backlog**, **500/s** ingress, and **800/s** confirmed consumer throughput → net drain is **300/s**, taking ~**400 seconds** (~6 min 40 s) assuming steady rates and no retries. If consumers only achieve 400/s, the backlog **grows** by 100/s—buying broker storage will not fix it.
 
-Đo throughput thực tế bằng **business commit rate**, không chỉ broker receive TPS. Một RDS bị nghẽn có thể làm nhiều consumer nhận message mà không ACK, khiến inflight tăng và retry storm.
+Measure true capacity by **business commit throughput**, never raw broker receive TPS. A bottlenecked RDS instance stalls ACKs, inflates `Inflight`, and unleashes retry storms.
 
-### 23.4. Partition/queue scaling và ordering
+### 23.4. Partition/Queue Scaling and Ordering
 
-- Thêm consumer instances chỉ giúp khi topic có **đủ queues/partitions** và workload không bị giới hạn bởi một key ordering hot.
-- Ordered messages theo một MessageGroup có thể bị **head-of-line blocking** khi một event lỗi.
-- Tăng partition count của Kafka có thể **thay đổi key-to-partition mapping**, ảnh hưởng ordering theo key nếu producer không kiểm soát; cần rollout plan.
-- Backoff và visibility windows phải phù hợp consumer concurrency; nhiều retries có thể đẩy throughput theo chiều ngược.
-- Scale ACK HPA theo lag phải có **max replicas** để không tạo RDS connection storm.
-- Đặt throttle/rate limiter cho replay tools và DLQ workers.
+- Adding consumer replicas helps only up to the count of **queues/partitions** and never cures a single hot ordering key.
+- Ordered messages in one `MessageGroup` suffer **head-of-line blocking** when an event errors.
+- Expanding Kafka partitions alters **key-to-partition hashing**, risking out-of-order deliveries for existing keys unless carefully cut over.
+- Align backoff and visibility durations with consumer concurrency so retries do not saturate capacity.
+- Lag-driven ACK HPA autoscaling needs a **`maxReplicas` cap** to protect RDS connection pools.
+- Put rate limiters on replay scripts and DLQ workers.
 
-### 23.5. Dự báo theo chi phí/lợi ích nghiệp vụ
+### 23.5. Evaluating Full Business Cost
 
-Nếu consumer error rate tăng từ 0,1% lên 10%, đừng chỉ hỏi hóa đơn RocketMQ tăng bao nhiêu. Hãy đo:
+When consumer error rates jump from 0.1% to 10%, look beyond the RocketMQ bill. Track:
 
-1. Số retry attempts và dead-letter inflow.
-2. Thời gian từ publish tới business state hợp lệ.
-3. CPU/network và DB connections từ retries.
-4. Số requests bị trùng và idempotent skips.
-5. Phí và nhân sự điều tra/replay.
-6. Rủi ro mất đơn, sai tồn, trễ email và SLA penalties.
+1. Extra retry attempts and DLQ inflow.
+2. End-to-end latency to consistent business state.
+3. Consumer CPU/network and wasted DB connections.
+4. Duplicate deliveries and idempotent skips.
+5. Engineering hours and replay operational overhead.
+6. Customer impact from missed orders, wrong inventory, delayed emails, and SLA penalties.
 
-**Chi phí lớn nhất của retry sai có thể là sai dữ liệu**, không phải phí message broker.
+**The highest cost of broken retry logic is corrupted business data**, not broker message fees.
 
-## 24. Ma trận xử lý sự cố thường gặp
+## 24. Common Troubleshooting Matrix
 
-| Triệu chứng | Giả thuyết | Kiểm tra ưu tiên |
+| Symptom | Likely hypothesis | Priority check |
 |---|---|---|
-| Producer báo success, consumer không nhận | Group mới initial latest, sai topic/tag/group, endpoint | Message trace, subscription, initial offset |
-| Consumer lag lớn | Consumer chậm, RDS pool cạn, partitions thiếu | Ready/inflight, throughput, RDS metrics |
-| Lag giảm nhưng RDS không đổi | ACK/commit trước side effect, no-op handler | Message trace, inbox, DB transaction logs |
-| Message xử lý hai lần | DB COMMIT trước ACK crash hoặc invisibility ngắn | Inbox eventId, trace, timeout |
-| Consumer restart xử lý lại hàng loạt | Committed offset cũ, Kafka auto-commit không đúng | Consumer group offset, rebalance records |
-| Một message chặn cả nhóm | Ordered head-of-line hoặc Kafka poison partition | MessageGroup/partition, errorClass |
-| Retry quá nhanh | Rabbit requeue hot-loop hoặc client local retry | Retry config, client logs, QoS |
-| Retry không diễn ra | ACK lỗi, broadcasting/SDK mode, retention hết | Listener result, protocol/version, policy |
-| DLQ không có message sau max retry | RocketMQ 5.x retain OFF, DLX không cấu hình | Group advanced settings, DLQ topic, message trace |
-| DLQ có message nhưng không tra được original | Broker ID thay ở DLQ, thiếu eventId/originalTopic | User properties, mapping, trace |
-| DLQ tăng sau deploy | Schema version không tương thích, bad code | Compare release versions, payload samples |
-| Message ở WaitingRetry vẫn nhận sau reset | Reset chỉ áp visible messages | Retry state, consumer trace |
-| Kafka bị mất message sau DB failure | Auto-commit/commit trước process | Consumer config, offset timeline |
-| Kafka DLQ duplicate | Publish DLQ thành công rồi crash trước commit | DLQ dedupe key original topic/partition/offset |
-| RabbitMQ queue unacked tăng | Prefetch quá lớn hoặc worker treo | basic.qos, consumer connection, channel |
-| HTTP/SASL/gRPC connection refused | VPC/whitelist/ACL/TLS/cert sai | Endpoint, network, credentials, SDK |
-| Billing tăng khi không còn traffic | Instance/topic/storage vẫn được provisioned | Billing mode, resource inventory |
-| Gửi email hai lần | Không idempotent external side effect | Provider idempotency, notification_outbox |
-| Replayed events làm tồn kho âm | Không có inbox/dedupe hoặc event order sai | RDS constraints, event sequence, replay approvals |
-| Không thể reset về tuần trước | Retention window không đủ | MinOffset/retention, event archive |
-| Consumer group bỗng rebalance nhiều | Đổi replicas, poll quá chậm, heartbeat | Client logs, max.poll.interval, node health |
+| Producer succeeds, consumer gets nothing | New group started at `latest`; wrong topic/tag/group or endpoint | Message trace, subscription filter, initial offset |
+| High consumer lag | Slow consumers, RDS pool exhaustion, too few partitions | Ready/inflight, throughput, RDS metrics |
+| Lag drops while RDS stays unchanged | Premature ACK/commit before side effect, or no-op handler | Message trace, inbox table, DB TX logs |
+| Message applied twice | Crash after DB `COMMIT` before ACK, or short invisibility | Inbox `eventId`, trace, visibility timeout |
+| Consumer reprocesses lots of old messages on restart | Stale committed offset or Kafka auto-commit mismatch | Group offsets, rebalance logs |
+| One bad message stalls whole group | Ordered head-of-line blocking or Kafka partition poison pill | `MessageGroup`/partition, `errorClass` |
+| Retries fire way too fast | RabbitMQ `requeue=true` hot-loop or tight client retry loop | Retry policy, client logs, QoS settings |
+| Expected retries never run | Premature ACK, broadcasting/SDK mismatch, expired retention | Listener return value, protocol/version, policy |
+| DLQ stays empty after max retries | RocketMQ 5.x retain OFF or missing RabbitMQ DLX | Group advanced settings, DLQ topic, message trace |
+| DLQ message lacks original context | Broker assigns new message ID; missing `eventId`/`originalTopic` | User properties, mapping, trace |
+| DLQ spikes right after deployment | Incompatible schema version or consumer bug | Compare deployed versions and sanitized payloads |
+| `WaitingRetry` messages still arrive after reset | Offset reset only applies to visible messages | Retry state and consumer traces |
+| Kafka loses messages after DB failure | Auto-commit enabled or offset committed too early | Consumer config and commit timeline |
+| Kafka DLQ receives duplicate dead letters | Crash after DLQ publish before source offset commit | Dedupe key: original topic/partition/offset |
+| RabbitMQ unacked count keeps rising | Prefetch too large or hung worker | `basic.qos`, consumer connections, channels |
+| HTTP/SASL/gRPC connection refused | Wrong VPC/whitelist/ACL/TLS/certificates | Endpoint, network path, credentials, SDK |
+| Billing continues with zero traffic | Provisioned instances/topics/storage still active | Billing mode and resource inventory |
+| Duplicate emails sent | External side effect lacks idempotency | Provider idempotency key and `notification_outbox` |
+| Replayed events drive stock negative | Missing inbox dedupe or replayed out of order | RDS constraints, event sequence, replay sign-off |
+| Cannot reset back to last week | Exceeds topic retention window | `MinOffset`/retention, external event archive |
+| Consumer group rebalances constantly | Pod churn, slow poll loop, missed heartbeats | Client logs, `max.poll.interval.ms`, node health |
 
-### 24.1. Incident response khi lag tăng
+### 24.1. Lag Spike Incident Response
 
-1. Xác nhận **instance/region/topic/group**, thay đổi release mới nhất và severity.
-2. Xem **ready vs inflight vs retry** và **oldest message age**; tránh chỉ nhìn count.
-3. Truy message trace cho một vài **business eventIds** đã redacted.
-4. Xem logs/metrics Spring Boot, ACK Pods, JVM GC, thread pool, RDS/OSS latency và throttling.
-5. Phân biệt **insufficient consumer capacity** với **bug/poison message**.
-6. Nếu thiếu capacity và downstream khỏe, scale có giới hạn; nếu RDS nghẽn, **giảm concurrency** trước.
-7. Nếu schema bug, rollback consumer version hoặc sửa handler, không xóa backlog.
-8. Theo dõi retry/DLQ và business commit rate trong khi phục hồi.
-9. Ước lượng drain time và cập nhật stakeholder theo SLO.
-10. Ghi incident, time to detect/restore và guardrails mới.
+1. Confirm **instance, region, topic, group**, recent deployments, and severity.
+2. Inspect **`ready` vs. `inflight` vs. retry counts** and **oldest message age** instead of count alone.
+3. Query message traces for a handful of redacted **business `eventId`s**.
+4. Inspect Spring Boot logs/metrics, ACK Pods, JVM GC, thread pools, and RDS/OSS latency/throttling.
+5. Separate **insufficient consumer capacity** from **code bugs or poison messages**.
+6. If downstream is healthy and capacity is short, scale workers within caps; if RDS is overloaded, **reduce concurrency** first.
+7. For schema bugs, roll back the consumer or patch the handler—never wipe the backlog.
+8. Watch retries, DLQs, and business commit rates during recovery.
+9. Compute estimated drain time and update stakeholders per SLOs.
+10. Document timeline, TTD/TTR, and new guardrails.
 
-### 24.2. Incident response khi DLQ bắt đầu tăng
+### 24.2. Rising DLQ Incident Response
 
-1. Xác minh **Retain Dead-letter Messages** đã bật và DLQ target có retention/quota.
-2. Phân nhóm errorClass/schemaVersion/producer version từ metadata, không log raw PII.
-3. Tìm lỗi chung do deploy, dependency outage, thay đổi schema hoặc expired credentials.
-4. Bảo vệ DLQ topic khỏi unauthorized readers/writers.
-5. Fix nguyên nhân, test sandbox/small sample rồi replay có approval và rate limit.
-6. Đối soát business side effects, ghi kết quả thay vì chỉ xóa DLQ count.
-7. Kiểm tra DLQ worker ACK sau lưu evidence/processing, tránh mất item cần điều tra.
+1. Confirm **Retain Dead-letter Messages** is ON and the DLQ target has adequate retention and quota.
+2. Group entries by `errorClass`, `schemaVersion`, and producer version from metadata without logging PII.
+3. Look for shared triggers: recent releases, downstream outages, schema drift, or expired credentials.
+4. Restrict DLQ read/write access from unauthorized principals.
+5. Fix the root cause, verify in a sandbox on a small sample, and replay only with approval and rate limits.
+6. Reconcile business state directly rather than just watching DLQ counts drop.
+7. Verify DLQ workers ACK only after recording evidence/repair outcomes so forensic items are never lost.
 
-**Không xóa DLQ khi đang khắc phục chỉ để làm biểu đồ đẹp**. Nếu một hệ thống đã commit sai, việc mất messages sẽ ngăn reconciliation và làm sự cố nặng hơn.
-## 25. Bài thực hành sandbox: retry, idempotency và DLQ của RocketMQ 5.x
+**Never purge a growing DLQ during triage just to tidy charts.** If downstream transactions failed silently, deleting DLQ evidence destroys reconciliation ability and worsens the incident.
 
-**Mục tiêu:** trong một môi trường an toàn có chủ sở hữu, tạo và tiêu thụ các sự kiện tồn kho giả, quan sát retry, kiểm tra không trừ kho hai lần khi duplicate và xác minh dead-letter message được giữ để điều tra.
+## 25. Sandbox Lab: RocketMQ 5.x Retries, Idempotency, and DLQ
 
-### 25.1. Quy tắc an toàn trước khi chạy
+**Objective:** in a safe, isolated environment with an assigned owner, produce and consume synthetic inventory events, observe retries, prove duplicates do not double-deduct stock, and confirm dead-letter retention captures poison messages for triage.
 
-- Chỉ dùng **RocketMQ 5.x sandbox instance** và **RDS MySQL lab** hoặc một mock database in-memory có hỗ trợ transaction; không dùng production/shared groups.
-- Người học có budget/quota/authorization của account, region, VPC và các topics/groups lab. Nếu chưa có tài nguyên, thực hiện **lab trên giấy**.
-- Có **gRPC Java SDK** tương thích, TLS/ACL user và IP whitelist được cấp sẵn theo Console.
-- Không dùng payment, email provider hoặc OSS production; event chỉ có **sku và quantity giả**.
-- Đặt **consumer group mới** với **Concurrent delivery** và **Retain Dead-letter Messages ON** *trước khi* thử lỗi.
-- Chỉ hạ **Maximum Retry Count xuống 1–2** khi đây là group lab riêng đã có phép, để không chờ lịch retry mặc định quá lâu.
-- Ghi cost owner: RocketMQ instance, topic count, storage, ACK/ECS workers, RDS sandbox và monitoring.
-- Không reset offset hoặc purge queue trên một topic/group có consumer khác đang dùng.
+### 25.1. Pre-Run Safety Rules
 
-### 25.2. Tài nguyên và naming
+- Use ONLY an approved **RocketMQ 5.x sandbox instance** and **lab RDS MySQL** (or a transactional in-memory test DB); never touch production or shared consumer groups.
+- Verify budget, quotas, and permissions for the account, region, VPC, and lab topics/groups. If cloud resources are unavailable, walk through as a **paper exercise**.
+- Use a compatible **gRPC Java SDK**, pre-configured TLS/ACL users, and Console IP whitelists.
+- Never touch live payment, email, or production OSS systems; emit only **synthetic SKUs and quantities**.
+- Create the **new consumer group** with **Concurrent delivery** and **Retain Dead-letter Messages ON** *before* injecting errors.
+- Lower **Maximum Retry Count to 1–2** strictly on your dedicated lab group (if permitted) so you do not wait through default multi-hour step backoffs.
+- Track cost owners across RocketMQ, topic count, storage, ACK/ECS workers, RDS sandbox, and monitoring.
+- Never reset offsets or purge queues used by other consumers.
 
-| Resource | Tên gợi ý | Quyền/giới hạn |
+### 25.2. Resources and Naming
+
+| Resource | Suggested name | Permissions / limits |
 |---|---|---|
-| RocketMQ 5.x instance | instance sandbox đã được cấp | Pay-as-you-go theo ngân sách |
-| Normal topic | **shop.lab.inventory.request** | Producer lab publish |
-| Consumer group | **inventory-lab-006** | gRPC PushConsumer hoặc SimpleConsumer |
-| Dead-letter topic | **shop.lab.inventory.dead** | Retain ON, không trùng original |
-| DLQ inspector group | **inventory-lab-dlq-review** | Chỉ consumer DLQ/lab |
-| RDS schema | **mq_lab** | Không có dữ liệu khách hàng |
-| Consumer service | **inventory-worker-lab** | RDS narrow UPDATE + MQ subscribe |
-| Dashboard/alerts | Lag, DLQ in, retry count | Không log raw body nhạy cảm |
+| RocketMQ 5.x instance | Assigned sandbox instance | Pay-as-you-go within budget |
+| Normal topic | **`shop.lab.inventory.request`** | Lab producer publish only |
+| Consumer group | **`inventory-lab-006`** | gRPC `PushConsumer` or `SimpleConsumer` |
+| Dead-letter topic | **`shop.lab.inventory.dead`** | Retain ON; distinct from source topic |
+| DLQ inspector group | **`inventory-lab-dlq-review`** | Reads lab DLQ only |
+| RDS schema | **`mq_lab`** | Zero customer data |
+| Consumer service | **`inventory-worker-lab`** | Scoped RDS `UPDATE` + MQ subscribe |
+| Dashboards / alerts | Lag, DLQ inflow, retry count | Never log sensitive raw bodies |
 
-**Thứ tự dựng:** tạo topics, consumer group và thiết lập retry/DLQ; khởi chạy consumer và xác minh subscription/initial progress; **sau đó** mới publish messages test, vì một group RocketMQ 5.x mới có thể bắt đầu ở **latest offset** và không nhìn thấy messages được publish quá sớm.
+**Provisioning order:** create topics, consumer group, and retry/DLQ rules; start the consumer and confirm active subscription/progress; **only then** publish test events, because new RocketMQ 5.x groups typically start at the **latest offset** and miss messages published beforehand.
 
-### Phần A — Chuẩn bị bảng RDS sandbox
+### Part A — Prepare Sandbox RDS Tables
 
 ~~~sql
--- Chỉ chạy trên database SANDBOX đã được cấp quyền.
+-- Run ONLY on an authorized SANDBOX database.
 CREATE DATABASE IF NOT EXISTS mq_lab;
 USE mq_lab;
 
@@ -1375,14 +1382,14 @@ CREATE TABLE IF NOT EXISTS processed_event (
   PRIMARY KEY(consumer_name,event_id)
 ) ENGINE=InnoDB;
 
--- Chạy sau khi đã xác nhận các bảng lab trống và có quyền.
+-- Run only after confirming lab tables are empty and authorized.
 INSERT INTO inventory_balance(sku, quantity)
 VALUES ('SKU-LAB-001',10);
 ~~~
 
-Nếu chạy lại lab, không blind INSERT row trùng hoặc TRUNCATE shared table. Chọn một schema lab mới hoặc reset dữ liệu bằng change procedure được owner duyệt.
+When re-running the lab, never blindly duplicate rows or `TRUNCATE` shared tables. Use a clean lab schema or reset rows via an owner-approved procedure.
 
-### Phần B — Tạo bốn messages mẫu
+### Part B — Prepare Four Sample Messages
 
 ~~~json
 [
@@ -1418,48 +1425,48 @@ Nếu chạy lại lab, không blind INSERT row trùng hoặc TRUNCATE shared ta
 ]
 ~~~
 
-Cách diễn giải:
+Expected interpretation:
 
-- **evt-lab-001**: xử lý đúng một lần, giảm stock 10→9.
-- **evt-lab-002**: lần thử đầu giả lập timeout tạm thời, sau retry xử lý, giảm 9→8.
-- **evt-lab-003**: schemaVersion 999 unsupported, consumer không thể xử lý; hết retries sẽ vào DLQ nếu **Retain ON**.
-- **evt-lab-001 gửi lần hai**: broker cung cấp một message mới nhưng cùng **business eventId**, inbox phát hiện duplicate, stock vẫn 8.
+- **`evt-lab-001`**: succeeds once, reducing stock `10 → 9`.
+- **`evt-lab-002`**: first attempt simulates a transient timeout, succeeds on retry, reducing stock `9 → 8`.
+- **`evt-lab-003`**: `schemaVersion` 999 is unsupported; exhausts retries and routes to DLQ when **Retain ON**.
+- **`evt-lab-001` resent**: broker assigns a new message ID carrying the same **business `eventId`**; inbox catches the duplicate so stock remains `8`.
 
-Property **testTransientFailureOnce** chỉ dành cho lab; trong production không cho client tự điều khiển xử lý bằng một field test không được bảo vệ.
+The `testTransientFailureOnce` field is strictly for lab simulation; never let untrusted production payloads control consumer execution paths.
 
-### Phần C — Chạy consumer có inbox transaction
+### Part C — Run Consumer with Inbox Transaction
 
-Cài đặt handler theo mục 13:
+Implement the Section 13 handler:
 
-1. Parse JSON, kiểm tra eventType/schemaVersion/sku/quantity.
-2. Xác nhận user/tenant/schema phù hợp; event không hợp lệ trả failure để retry/DLQ theo policy (hoặc durable quarantine).
-3. Trên RDS transaction, INSERT inbox unique key **consumer_name + event_id**.
-4. Nếu duplicate, **ACK** không thay đổi stock.
-5. Nếu mới, UPDATE inventory với **quantity >= requested_qty**, COMMIT.
-6. Chỉ sau COMMIT success mới ACK broker.
-7. Với evt-lab-002, tạo một lỗi transient có giới hạn ở lần xử lý đầu; không gây RDS outage thực.
-8. Log **eventId + result + attempt + commit status** và trace, không in toàn bộ message chứa secrets.
+1. Parse JSON and validate `eventType`, `schemaVersion`, `sku`, and `quantity`.
+2. Validate user/tenant/schema; return failure on invalid payloads so policy routes to retry/DLQ (or durable quarantine).
+3. Inside an RDS transaction, `INSERT` the inbox composite key `(consumer_name, event_id)`.
+4. If duplicate, **ACK** without modifying stock.
+5. If new, `UPDATE` inventory enforcing `quantity >= requested_qty` and `COMMIT`.
+6. ACK the broker only after `COMMIT` succeeds.
+7. For `evt-lab-002`, inject one bounded transient exception on attempt 1 without causing an actual RDS outage.
+8. Log `eventId + result + attempt + commit status` and trace IDs without printing secret-bearing full messages.
 
-**Không giả lập bằng cách dừng RDS shared**, hoặc kill pod của group production. Thay vào đó dùng injected test exception trong một consumer riêng.
+**Never simulate faults by shutting down shared RDS** or killing production consumer pods; inject controlled test exceptions in an isolated consumer.
 
-### Phần D — Quan sát kết quả mong đợi
+### Part D — Verify Expected Outcomes
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected outcome |
 |---|---|
-| Tổng messages publish | **4** |
-| Valid unique events đã áp dụng | **2**: evt-lab-001 và evt-lab-002 |
-| Idempotent duplicate skip | **1** (bản evt-lab-001 thứ hai) |
-| Permanent failure | **1** (evt-lab-003) |
-| RDS stock cuối | **8**, không phải 7 |
-| processed_event row count | **2**, ứng với hai event ID thành công |
-| Retry transient event | evt-lab-002 được giao lại và thành công |
-| DLQ inflow | **1** cho evt-lab-003 sau giới hạn retry, nếu retain ON |
-| DLQ payload/eventId | Còn business eventId=evt-lab-003 |
-| DLQ broker message ID | **Mới**, khác original broker message ID |
-| Business side-effect duplicate | **0** |
-| Group lag sau xử lý | Về gần 0 trong lab, kiểm tra thời gian ổn định |
+| Total messages published | **4** |
+| Valid unique events applied | **2**: `evt-lab-001` and `evt-lab-002` |
+| Idempotent duplicate skips | **1** (second delivery of `evt-lab-001`) |
+| Permanent failures | **1** (`evt-lab-003`) |
+| Final RDS stock | **8**, not 7 |
+| `processed_event` row count | **2**, matching the two valid event IDs |
+| Transient failure retry | `evt-lab-002` redelivered and succeeded |
+| DLQ inflow | **1** (`evt-lab-003`) after max retries, if Retain ON |
+| DLQ payload / `eventId` | Preserves business `eventId=evt-lab-003` |
+| DLQ broker message ID | **New ID**, distinct from original broker message ID |
+| Duplicate business side effects | **0** |
+| Post-run group lag | Approaches 0 in lab; record stabilization time |
 
-SQL chỉ đọc để xác minh:
+Read-only verification queries:
 
 ~~~sql
 USE mq_lab;
@@ -1473,201 +1480,203 @@ FROM processed_event
 ORDER BY event_id;
 ~~~
 
-Nếu **DLQ vẫn trống**, kiểm tra **Retain Dead-letter Messages, max retry, group/instance/protocol SDK, dead-letter target topic**, message trace và thời gian retry. **Không bật/tắt DLQ retention trên production để thử**, vì có thể làm mất dữ liệu lỗi.
+If **the DLQ stays empty**, inspect **Retain Dead-letter Messages, max retries, group/instance/protocol SDK, dead-letter target topic**, message traces, and retry timers. **Never toggle DLQ retention in production to test**, as doing so can drop live failed events.
 
-### Phần E — Bài tập offset reset trên giấy
+### Part E — Paper Offset Reset Exercise
 
-Chọn một timeline lab:
+Analyze this lab timeline:
 
 ~~~text
-10:00 producer gửi các event offset x..x+3
-10:01 consumer đã xử lý 3 messages và chờ retry 1 message
-10:02 operator chọn Reset to Latest
-10:03 consumer trở lại
+10:00 producer sends events at offsets x..x+3
+10:01 consumer finished 3 messages and 1 message is waiting for retry
+10:02 operator triggers Reset to Latest
+10:03 consumer resumes
 ~~~
 
-Trả lời:
+Answer:
 
-1. Message nào có thể **bị skip** khi reset latest?
-2. Message đang **WaitingRetry** có chắc bị reset không?
-3. Nếu quay về 10:00, event đã xử lý có thể được giao **lại** không?
-4. Inbox processed_event xử lý duplicate khi replay thế nào?
-5. Tại sao chỉ có business owner mới được quyết định skip?
+1. Which messages risk **being skipped** when resetting to `latest`?
+2. Is a **`WaitingRetry`** message guaranteed to be cleared/reset?
+3. If rewinding back to 10:00, can already-processed events be **redelivered**?
+4. How does the `processed_event` inbox protect against duplicate effects during replay?
+5. Why must only the business owner authorize skipping backlog?
 
-**Không cần thực hiện reset thật** để học được rủi ro. Nếu instance lab cho phép thử, dùng dedicated group/topic không có traffic khác, ghi before/after progress và change approval.
+**You do not need to run a destructive reset** to understand the risk. If a dedicated lab instance allows testing, use an isolated group/topic with zero shared traffic, log before/after progress, and obtain change approval.
 
-### Phần F — Replay có kiểm soát
+### Part F — Controlled Replay
 
-1. Kiểm tra **evt-lab-003** thực sự nằm ở dead-letter topic.
-2. Ghi ticket lab và errorClass “unsupported schemaVersion”.
-3. Tạo consumer version hỗ trợ schema 999 trong sandbox **hoặc** transform event theo contract đã duyệt.
-4. Dry-run xử lý không gây side effects, kiểm tra event ID/sku/quantity.
-5. Dùng replay tool với **stable eventId**, quota và permit chỉ một message.
-6. Theo dõi inbox: nếu event mới hợp lệ thì stock giảm **8→7**; nếu event đã từng xử lý thì không giảm thêm.
-7. Xác minh DLQ không tăng lại, traces/metrics có liên kết.
-8. Đóng ticket, ghi log người duyệt và cleanup.
+1. Confirm **`evt-lab-003`** landed in the dead-letter topic.
+2. Open a lab ticket noting `errorClass="unsupported schemaVersion"`.
+3. Deploy a sandbox consumer supporting schema 999 **or** transform the event per an approved contract.
+4. Dry-run without side effects to verify `eventId`, `sku`, and `quantity`.
+5. Replay a single permitted message under rate limits while keeping its **stable `eventId`**.
+6. Verify inbox behavior: if newly valid, stock drops **8 → 7**; if already processed, stock stays unchanged.
+7. Confirm DLQ does not climb again and traces/metrics link end to end.
+8. Close the ticket, record approver details, and clean up.
 
-**Đây là phần tùy chọn, không được chạy nếu thiếu business approval**. Đừng sửa toàn bộ messages v3 thành v1 bằng string replace vì có thể mất thông tin/semantics.
+**This step is optional and requires business sign-off.** Never blindly rewrite v3 events to v1 with string replacement, which corrupts semantics.
 
-### Phần G — Cleanup và chi phí
+### Part G — Cleanup and Cost Review
 
-- Dừng producer/consumers lab; đợi traces/metrics và data reconciliation hoàn tất.
-- Nếu dùng dedicated topics/groups, kiểm tra **DLQ retention** và hồ sơ audit trước khi xóa.
-- Thu hồi riêng ACL user, temporary secrets và IP whitelist entries của lab.
-- Chỉ xóa **lab RDS schema/tables** sau khi được owner duyệt, không chạm shared DB.
-- Nếu tạo instance riêng pay-as-you-go, release tài nguyên do lab sở hữu sau khi kiểm tra dependencies.
-- Kiểm tra topic/storage/instance fees, ECS/ACK Pods, SLS logs và dead-letter artifacts còn phát sinh.
-- Nộp report gồm expected/actual stock, retry count, DLQ evidence, metrics, lỗi gặp và cải tiến runbook.
+- Stop lab producers and consumers; wait for traces, metrics, and reconciliation to settle.
+- Before deleting dedicated topics/groups, check **DLQ retention** and audit records.
+- Revoke temporary lab ACL users, secrets, and IP whitelist entries.
+- Delete **only lab RDS schemas/tables** with owner approval; never touch shared DBs.
+- Release any dedicated pay-as-you-go lab instances after confirming zero dependencies remain.
+- Review ongoing charges for topics, storage, instances, ECS/ACK pods, SLS logs, and dead-letter artifacts.
+- Submit a summary listing expected vs. actual stock, retry counts, DLQ evidence, metrics, errors encountered, and runbook improvements.
 
-**Tiêu chí đạt:** consumer không gây double decrement, transient lỗi được retry, permanent lỗi đi vào DLQ có thể kiểm tra, còn người học phân biệt được ACK và reset offset và giải thích được tại sao cần retention + idempotency.
-## 26. Tình huống vận hành và lựa chọn kỹ thuật
+**Passing criteria:** consumers never double-deduct stock, transient errors succeed on retry, permanent errors land inspectably in DLQ, and the learner clearly distinguishes ACKs from offset resets and explains why both retention and idempotency matter.
 
-### 26.1. Flash sale: backlog tăng 500.000 messages
+## 26. Operational Scenarios and Engineering Trade-Offs
 
-Một sự kiện giảm giá tạo lượng OrderPaid vượt khả năng update inventory. **Không reset offset về latest** vì backlog là đơn hàng đã thanh toán. Đọc **ConsumerLag, ready vs inflight, RDS pool**, throttle producers hoặc scale workers có giới hạn, tối ưu batch SQL và tăng partition/group capacity khi phù hợp. Đảm bảo idempotency trước khi replay hay scale.
+### 26.1. Flash Sale: Backlog Jumps by 500,000 Messages
 
-### 26.2. Event sai JSON chặn FIFO kho
+A promotion floods `OrderPaid` events faster than inventory can update. **Never reset offsets to `latest`** because the backlog holds paid customer orders. Check **`ConsumerLag`, `ready` vs. `inflight`, and RDS connection pools**; throttle upstream load or scale workers within bounds, optimize batched SQL, and expand partition/group concurrency where appropriate—while preserving idempotency.
 
-Ordered message stream theo SKU, nhưng một event sai schema bị retry mãi và chặn các event sau. Cần **sửa schema/producer**, gửi sang DLQ theo policy và quyết định **có được bỏ qua event trước không**. Nếu bỏ qua gây sai tồn kho, phải quarantine cả business aggregate và reconciliation trước khi tiếp tục.
+### 26.2. Malformed JSON Blocks Ordered Inventory FIFO
 
-### 26.3. DB COMMIT rồi worker chết: hàng bị trừ hai lần
+An ordered stream keyed by SKU hits a malformed event that retries repeatedly and stalls all subsequent events. **Fix the producer/schema**, route the bad event to DLQ per policy, and determine **whether skipping it is safe**. If skipping corrupts inventory state, quarantine the business aggregate and run reconciliation before unblocking.
 
-Nếu consumer đã giảm inventory nhưng chết trước ACK, broker redeliver. Nếu handler trừ một lần nữa, có lỗi thiếu inbox. Sửa bằng **unique eventId + DB transaction**; chạy data reconciliation cho các đơn cũ, không chỉ fix code rồi cho tất cả events replay tự do.
+### 26.3. Worker Crashes After DB `COMMIT` Before ACK: Stock Deducted Twice
 
-### 26.4. DLQ trống nhưng người dùng báo mất sự kiện
+A consumer deducts stock, crashes prior to ACKing, and the broker redelivers. Re-deducting inventory exposes a missing inbox guard. Fix using **unique `eventId` + single DB transaction**, and run data reconciliation across past orders rather than simply deploying code and replaying indiscriminately.
 
-Kiểm tra **Retain DLQ OFF**, retry exhaustion rồi discard, initial consumer group latest, producer publish failure, event retention và ACK sai. Không khẳng định “không có lỗi” dựa vào DLQ empty; phải kiểm tra **message traces, producer send result, business commit counters và outbox**.
+### 26.4. Empty DLQ While Users Report Lost Events
 
-### 26.5. Chuyển vùng DR và duplicate messages
+Check **Retain DLQ OFF**, retry exhaustion discarding messages, new groups starting at `latest`, producer send failures, expired retention, and premature ACKs. Never assume "no errors" from an empty DLQ; inspect **message traces, producer outcomes, business commit counters, and outbox rows**.
 
-Global Message Replication có thể đồng bộ consumer progress bất đồng bộ theo tài liệu 2026. Trong failover, consumer ở region B có thể thấy một số messages đã xử lý tại region A do offset sync lag. Cần **business-key dedupe**, đối soát state RDS/OSS cùng region, DNS/endpoint change plan và thử DR trước production.
+### 26.5. Cross-Region DR Failover Causes Duplicate Deliveries
 
-### 26.6. Email provider timeout nhưng đã gửi thành công
+Global Message Replication syncs consumer progress asynchronously per 2026 docs. After failover, Region B consumers may re-receive events already applied in Region A due to offset-sync lag. Enforce **business-key deduplication**, cross-check RDS/OSS state in-region, maintain DNS/endpoint switchover runbooks, and drill DR ahead of production cutovers.
 
-Nếu consumer gọi email provider, request timeout dù provider đã gửi email, broker retry khiến khách nhận hai email. **RDS inbox** chỉ bảo vệ phần ghi trong DB; để đảm bảo không lặp, dùng **provider idempotency key**, lưu notification state/outbox và reconciliation, không chỉ ACK thất bại để broker tự quyết.
+### 26.6. Email Provider Times Out After Sending
 
-### 26.7. Kafka consumer đổi group.id sau deploy
+A consumer calls an email API that sends the message yet times out returning the HTTP response, triggering broker retries and duplicate customer emails. An **RDS inbox** only covers DB writes; prevent duplicate emails with **provider idempotency keys**, outbound notification outboxes/state tables, and reconciliation rather than blindly throwing failures back to the broker.
 
-Consumer mới đọc từ initial offset theo auto.offset.reset; có thể bỏ lịch sử (latest) hoặc reprocess toàn bộ retention (earliest). Dùng **group ID ổn định** theo ứng dụng, migration plan khi đổi group, xác nhận committed offsets và kiểm tra stream state trước khi chuyển traffic.
+### 26.7. Kafka Consumer Changes `group.id` After Deployment
 
-### 26.8. Tăng tối đa retry lên 1.000 để “không mất message”
+The renamed group initializes per `auto.offset.reset`—either skipping history (`latest`) or reprocessing entire retention (`earliest`). Keep **stable `group.id` names** per service, build explicit migration plans for group renames, verify committed offsets, and validate downstream state before cutting traffic over.
 
-Nếu mọi event lỗi do schemaVersion không tương thích, thêm retries không giúp. Broker và RDS nhận nhiều request vô ích; latency để message tới DLQ dài hơn. Hãy **fix contract**, giới hạn attempts, bật retain DLQ và tạo repair workflow. Chỉ tăng retry count khi lỗi transient thực sự thường kéo dài hơn thời gian phục hồi mong đợi, có SLO và cost budget.
+### 26.8. Setting Max Retries to 1,000 to "Never Drop Messages"
 
-### 26.9. Retry topic giải phóng partition nhưng làm sai thứ tự
+If messages fail due to an incompatible `schemaVersion`, adding 984 extra retries fixes nothing—it wastes broker and RDS IOPS while delaying DLQ alerting. **Fix the contract**, bound retry attempts, enable DLQ retention, and build a repair workflow. Only raise retry caps when legitimate transient outages exceed normal recovery windows and budgets approve it.
 
-Một Kafka consumer gửi event E2 lỗi sang retry topic rồi commit offset E2, sau đó xử lý E3. Nếu E3 phụ thuộc trạng thái E2, kết quả có thể sai. Chọn **fail-closed per business key** hoặc đưa aggregate vào quarantine tới khi E2 được sửa. Không mặc định retry topic phù hợp với mọi workflow.
+### 26.9. Retry Topic Unblocks the Partition but Breaks Ordering
 
-### 26.10. Thêm nhiều consumer replicas nhưng lag không giảm
+A Kafka consumer moves failing event `E2` to a retry topic, commits `E2`'s source offset, and immediately processes `E3`. If `E3` depends on `E2`'s state transition, business invariants break. Choose **per-key fail-closed blocking** or quarantine the aggregate until `E2` resolves—never treat retry topics as universally order-safe.
 
-Nếu RocketMQ group có ít queues, Kafka topic ít partitions hoặc một MessageGroup hot, tăng replicas không cải thiện throughput tương ứng. Xem **partition/queue parallelism, hotspots, DB capacity, retry backlog và consumer handler duration** trước khi mua thêm compute.
+### 26.10. Scaling Consumer Replicas Leaves Lag Unchanged
 
-## 27. Câu hỏi tự đánh giá
+If a RocketMQ group has too few queues, a Kafka topic too few partitions, or one `MessageGroup` receives all traffic, extra replicas sit idle. Inspect **partition/queue parallelism, key skew, DB capacity, retry backlogs, and handler latency** before buying additional compute.
 
-1. Consumer offset khác message offset ra sao?
-2. Vì sao một topic có nhiều queues/partitions không có một offset toàn cục?
-3. Vì sao hai consumer groups cùng topic có progress độc lập?
-4. Kafka commit offset 42 có ý nghĩa gì với message offset 41?
-5. Trường hợp nào tạo duplicate dù RDS transaction đã COMMIT thành công?
-6. Trường hợp nào làm mất message ở cấp nghiệp vụ dù broker báo ACK thành công?
-7. At-least-once và exactly-once business effect khác nhau thế nào?
-8. Consumer group RocketMQ 5.x mới có thể bắt đầu từ vị trí nào?
-9. RocketMQ PushConsumer xác nhận thành công bằng phương thức nào?
-10. Tại sao không trả SUCCESS khi callback mới chỉ tạo background Future?
-11. RocketMQ SimpleConsumer xử lý message bằng các API gì?
-12. InvisibleDuration hết khi worker còn chạy gây ra rủi ro gì?
-13. Khi nào nên gọi ChangeInvisibleDuration?
-14. Concurrent/ordered retry có lịch chờ giống nhau không?
-15. Maximum Retry Count gRPC RocketMQ 5.x mặc định thường là bao nhiêu?
-16. Vì sao các thông số retry gRPC có thể không ảnh hưởng Remoting client?
-17. DLQ RocketMQ 5.x có giữ messages mặc định không?
-18. Khi chuyển vào dead-letter topic, broker message ID có giữ nguyên không?
-19. Vì sao không dùng DLQ target là original topic?
-20. DLQ retention được tính từ mốc nào?
-21. Nên lưu metadata nào để điều tra và replay một DLQ event?
-22. Kafka có DLQ native tự động giống RocketMQ không?
-23. Nếu Kafka publish DLQ thành công nhưng crash trước commit source offset, điều gì xảy ra?
-24. Tại sao Kafka commit per-partition phải là last contiguous successful offset?
-25. RabbitMQ ACK/NACK khác Kafka offset ở đâu?
-26. NACK requeue=true vô hạn gây rủi ro gì?
-27. DLX và dead-letter queue cần cấu hình những gì?
-28. RabbitMQ queue không có DLX và vượt retry limit có thể bị gì?
-29. Retry ở Message Integration task có cùng default với RocketMQ consumer retry không?
-30. Vì sao retry không nên dùng làm rate limiter?
-31. Thế nào là lỗi transient và permanent?
-32. Vì sao business outcome “insufficient stock” không nên retry vô hạn?
-33. Vì sao dedupe bằng Redis SETNX ngoài RDS transaction chưa bảo đảm đúng một lần?
-34. Inbox record và inventory UPDATE phải nằm trong cùng transaction vì sao?
-35. Transactional outbox giải quyết dual-write problem nào?
-36. RocketMQ transactional messages có tự tạo XA transaction với RDS/OSS không?
-37. Reset offset về latest có thể mất dữ liệu gì?
-38. Reset về thời điểm cũ có đảo side effects ở RDS không?
-39. Vì sao reset không giải cứu được messages đã hết retention?
-40. Với RocketMQ 5.x, offset reset có áp vào WaitingRetry messages không?
-41. Kafka muốn reset group offset cần làm gì trước?
-42. Consumer lag bằng 0 có chứng minh OrderPaid được xử lý đúng không?
-43. Vì sao cần đo ready/inflight/oldest message age?
-44. DLQ inflow tăng sau deploy báo hiệu những nguyên nhân nào?
-45. Nếu DLQ retention OFF, làm sao nhận biết rủi ro từ metrics/trace?
-46. Khi nào phải giữ ordered processing thay vì gửi retry topic?
-47. Vì sao người replay phải giữ stable business eventId?
-48. Khi nào tăng consumer instances không cải thiện lag?
-49. Vì sao retry storm có thể làm RDS recovery thất bại?
-50. Điều kiện nghiệm thu của bài lab inventory là gì?
+## 27. Self-Assessment Questions
 
-**Gợi ý trả lời:** (1–4) offset thuộc queue/partition, group có checkpoint riêng; Kafka commit next offset. (5–7) COMMIT→crash→redelivery tạo duplicate; ACK→DB fail tạo mất nghiệp vụ; idempotency quan trọng. (8–13) group 5.x mới thường latest; Push SUCCESS/FAILURE, Simple receive/ack/visibility. (14–20) retry khác theo delivery type và SDK; RocketMQ gRPC mặc định 16; DLQ retention OFF mặc định, ID mới, retention tính từ DLQ arrival. (21–29) stable eventId/original topic/error; Kafka tự triển khai DLQ; RabbitMQ dùng AMQP ACK/NACK/DLX; Message Integration retry riêng. (30–36) transient/permanent, no endless retries, RDS inbox/outbox transaction; không tự có distributed XA. (37–41) latest bỏ backlog, rewind có duplicate, retention giới hạn, 5.x reset visible only, Kafka phải stop group. (42–50) metrics cần business reconciliation, DLQ monitoring, ordering/capacity, lab stock=8, one poison DLQ và duplicate effect=0.
-## 28. Tài liệu chính thức Alibaba Cloud và tiêu chí tự kiểm tra
+1. How does consumer offset differ from message offset?
+2. Why does a multi-queue/multi-partition topic lack one global offset?
+3. Why do two consumer groups on the same topic maintain independent progress?
+4. What does Kafka committing offset 42 mean after processing offset 41?
+5. Which scenario causes duplicates even after an RDS transaction `COMMIT`ted?
+6. Which scenario loses business state even though the broker recorded a consumer ACK?
+7. How do at-least-once delivery and effectively-once business effects differ?
+8. Where does a brand-new RocketMQ 5.x consumer group typically begin reading?
+9. How does RocketMQ `PushConsumer` report successful processing?
+10. Why shouldn't a callback return `SUCCESS` right after launching a background `Future`?
+11. Which APIs does RocketMQ `SimpleConsumer` use to process messages?
+12. What risk arises if `InvisibleDuration` expires while the worker is still processing?
+13. When should `ChangeInvisibleDuration` be called?
+14. Do concurrent and ordered retries share the same backoff schedule?
+15. What is the usual default Maximum Retry Count for RocketMQ 5.x gRPC `PushConsumer`?
+16. Why might gRPC console retry settings leave a Remoting client unaffected?
+17. Does RocketMQ 5.x retain dead-letter messages by default?
+18. When a message moves to a dead-letter topic, does its broker message ID stay identical?
+19. Why shouldn't the DLQ target equal the original topic?
+20. When does DLQ retention time begin counting?
+21. What metadata should be retained to inspect and replay a DLQ message?
+22. Does Kafka ship with a built-in automatic DLQ like RocketMQ?
+23. If Kafka publishes to a DLQ topic and crashes before committing the source offset, what happens?
+24. Why must Kafka per-partition manual commits record the last contiguous completed offset?
+25. How do RabbitMQ `ACK`/`NACK` differ from Kafka offsets?
+26. What risk does unbounded `nack(requeue=true)` introduce?
+27. What must be configured for a DLX and dead-letter queue to capture rejected messages?
+28. What happens in RabbitMQ if a queue has no DLX and a message exceeds its retry limit?
+29. Do Message Integration tasks share the same default retry count as RocketMQ consumer groups?
+30. Why shouldn't retries act as a rate limiter?
+31. Distinguish transient errors from permanent errors.
+32. Why shouldn't a business result like "insufficient stock" loop through infinite retries?
+33. Why is Redis `SETNX` outside an RDS transaction insufficient for exactly-once guarantees?
+34. Why must the inbox record and inventory `UPDATE` share one database transaction?
+35. What dual-write problem does the transactional outbox solve?
+36. Do RocketMQ transactional messages automatically create a distributed XA transaction across RDS and OSS?
+37. What data loss risk comes with resetting offsets to `latest`?
+38. Does rewinding offsets to an earlier timestamp undo committed RDS side effects?
+39. Why can't offset resets rescue messages whose retention already expired?
+40. In RocketMQ 5.x, does an offset reset reposition `WaitingRetry` messages?
+41. What prerequisite must be done before resetting a Kafka group's offsets?
+42. Does consumer lag = 0 prove `OrderPaid` events processed accurately?
+43. Why monitor `ready`, `inflight`, and oldest message age together?
+44. What causes a sudden DLQ inflow spike right after deployment?
+45. If DLQ retention is OFF, how do you still detect silent message discards via metrics/traces?
+46. When must strict ordered handling be kept instead of routing to a retry topic?
+47. Why must replay workflows keep a stable business `eventId`?
+48. When does scaling consumer instances fail to reduce lag?
+49. Why can a retry storm break RDS recovery after an outage?
+50. What are the acceptance criteria for the inventory lab?
 
-Các liên kết dưới đây được đối chiếu trong thời điểm soạn bài **29/11/2026**. Chúng tập trung vào **ApsaraMQ for RocketMQ 5.x** và những sản phẩm liên quan. Chính sách retry, DLQ, retention, SDK compatibility, security và billing có thể khác theo **gói dịch vụ/region/protocol phiên bản**, cần xác minh trên instance cụ thể trước triển khai production.
+**Answer hints:** (1–4) Offsets belong per queue/partition, groups track separate checkpoints; Kafka commits the next offset. (5–7) `COMMIT`→crash→redelivery causes duplicates; early ACK→DB fail causes loss; idempotency closes the gap. (8–13) New 5.x groups typically start at `latest`; `PushConsumer` returns `SUCCESS`/`FAILURE`; `SimpleConsumer` uses `receive`/`ack`/invisibility. (14–20) Retries differ by delivery mode and SDK; RocketMQ gRPC defaults to 16; DLQ retention is OFF by default, assigns new IDs, and retention starts on DLQ arrival. (21–29) Keep stable `eventId`/original topic/error class; Kafka requires explicit DLTs; RabbitMQ uses AMQP ACK/NACK/DLX; Message Integration has distinct retry policies. (30–36) Separate transient vs. permanent errors, avoid endless retries, use atomic RDS inbox/outbox TXs; no built-in cross-system XA. (37–41) `latest` skips backlog, rewind creates duplicates, retention bounds recovery, 5.x resets visible messages only, Kafka requires stopped groups. (42–50) Pair metrics with business reconciliation, watch DLQs/ordering/headroom; lab ends at `stock=8`, 1 poison event in DLQ, and 0 duplicate business effects.
 
-### 28.1. ApsaraMQ for RocketMQ 5.x: consumer, offset, retry, DLQ
+## 28. Official Alibaba Cloud Documentation and Self-Check Criteria
 
-- [Consumer groups](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumer-groups) — group identity, concurrent/ordered, retry policy inheritance và initial configuration.
-- [Consumer progress management](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumer-progress-management) — MinOffset, MaxOffset, broker-side consumer offset, initial latest và reset.
-- [Consumer types](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumer-types) — gRPC PushConsumer, SimpleConsumer, ReceiveMessage/AckMessage và invisibility.
-- [Consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumption-retries) — state machine, retry triggers, default 16, step vs fixed intervals và SDK differences.
-- [Dead-letter messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/dead-letter-messages) — DLQ retain OFF mặc định, new message ID, retention và target restrictions.
-- [Manage consumer groups](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/manage-groups) — Console retry policy, maximum retry count, DLQ retain switch, group management.
-- [ResetConsumeOffset OpenAPI](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/api-rocketmq-2022-08-01-resetconsumeoffset) — Reset to latest/specified time, RAM authorization.
-- [Message storage and cleanup](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/message-storage-and-cleanup) — message retention, replay limitations.
-- [RocketMQ SDK overview](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/overview-8) — gRPC/Remoting/ONS SDK differences và compatibility.
-- [RocketMQ Java SDK samples](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/sample-code) — producer/consumer sample projects và gRPC SDK.
+Links below were verified at the time of writing (**2026-11-29**). They focus on **ApsaraMQ for RocketMQ 5.x** and related messaging services. Retry policies, DLQs, retention, SDK compatibility, security, and pricing vary by **service tier, region, and protocol version**; confirm on your target instance before production rollouts.
 
-### 28.2. Observability, security, quotas và billing
+### 28.1. ApsaraMQ for RocketMQ 5.x: Consumers, Offsets, Retries, DLQ
 
-- [RocketMQ dashboards](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/dashboards) — ready/inflight/lag và lag time theo group/topic.
-- [RocketMQ monitoring and alerting](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/monitoring-and-alerting) — CloudMonitor metric names, lag và throttling.
+- [Consumer groups](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumer-groups) — group identity, concurrent/ordered modes, retry policy inheritance, and initial settings.
+- [Consumer progress management](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumer-progress-management) — MinOffset, MaxOffset, broker-side offsets, initial `latest`, and resets.
+- [Consumer types](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumer-types) — gRPC `PushConsumer`, `SimpleConsumer`, `ReceiveMessage`/`AckMessage`, and invisibility.
+- [Consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumption-retries) — state machine, retry triggers, default 16, step vs. fixed intervals, and SDK differences.
+- [Dead-letter messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/dead-letter-messages) — DLQ retain OFF by default, new message IDs, retention, and target limits.
+- [Manage consumer groups](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/manage-groups) — Console retry policies, max retries, DLQ retain switch, group lifecycle.
+- [ResetConsumeOffset OpenAPI](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/api-rocketmq-2022-08-01-resetconsumeoffset) — Reset to latest/specified time and RAM authorization.
+- [Message storage and cleanup](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/message-storage-and-cleanup) — message retention and replay constraints.
+- [RocketMQ SDK overview](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/overview-8) — gRPC/Remoting/ONS SDK differences and compatibility.
+- [RocketMQ Java SDK samples](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/sample-code) — producer/consumer sample projects and gRPC SDK.
+
+### 28.2. Observability, Security, Quotas, and Billing
+
+- [RocketMQ dashboards](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/dashboards) — `ready`/`inflight`/lag and lag latency by group/topic.
+- [RocketMQ monitoring and alerting](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/monitoring-and-alerting) — CloudMonitor metric names, lag, and throttling.
 - [RocketMQ message traces](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/message-traces) — delivery/ACK/retry/dead-letter trace metadata.
-- [RocketMQ observability](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/observability/) — metrics, traces và logs.
-- [RocketMQ access control](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/access-control-overview) — RAM management và ACL client user/IP whitelist.
-- [RocketMQ custom RAM policies](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/policies-and-examples) — least privilege theo resource/action.
-- [RocketMQ usage limits](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/usage-limits) — TPS, quotas, retention 24–720 giờ.
-- [RocketMQ billing overview](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/overview-2) — non-serverless và serverless pricing differences.
-- [RocketMQ storage fees](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/storage-fees) — GB/time billing, storage policy.
-- [RocketMQ Serverless billing](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/serverless-instance-billing-description/) — serverless fees tùy mode.
+- [RocketMQ observability](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/observability/) — metrics, traces, and logs.
+- [RocketMQ access control](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/access-control-overview) — RAM management, ACL client users, and IP whitelists.
+- [RocketMQ custom RAM policies](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/policies-and-examples) — resource/action least privilege.
+- [RocketMQ usage limits](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/usage-limits) — TPS, quotas, and 24–720h retention.
+- [RocketMQ billing overview](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/overview-2) — non-serverless vs. serverless pricing.
+- [RocketMQ storage fees](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/storage-fees) — GB/duration billing and storage rules.
+- [RocketMQ Serverless billing](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/serverless-instance-billing-description/) — serverless fee structure by mode.
 - [Global Message Replication](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/global-message-backup-1) — cross-region message replication.
-- [Consumer progress synchronization](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/consumer-progress-synchronization) — asynchronous offset sync và duplicate sau failover.
+- [Consumer progress synchronization](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/consumer-progress-synchronization) — asynchronous offset sync and post-failover duplicates.
 
-### 28.3. Kafka và RabbitMQ
+### 28.3. Kafka and RabbitMQ
 
-- [ApsaraMQ for Kafka consumer best practices](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/use-cases/best-practices-for-consumers) — manual/auto offset commit, rebalance, retry topic/DLQ tự triển khai.
-- [Kafka consumer parameters](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/rules-for-configuring-client-parameters) — enable.auto.commit, auto.offset.reset và poll behavior.
-- [Kafka reset consumer offsets](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/how-can-i-manage-consumer-offsets-in-the-console) — stop group trước reset và restart vị trí.
-- [Kafka pay-as-you-go billing](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/product-overview/pay-as-you-go-billing-rules) — throughput/disk/partitions và phí khi instance idle.
-- [RabbitMQ dead-letter exchanges](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/developer-reference/dead-letter-exchange) — DLX, DLQ, same-vhost, x-death và dead-letter triggers.
-- [RabbitMQ consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/developer-reference/message-timeout-and-retry) — timeout, max delivery attempts, x-delivery-limit.
-- [RabbitMQ message TTL](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/developer-reference/message-ttl) — TTL với/không có DLX.
-- [RabbitMQ FAQ](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/support/rabbitmq-faq) — TTL, retry, prefetch và các giới hạn.
-- [Message Integration retry and DLQ](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/retry-and-dead-letter) — **đây là task-level policy**, không phải consumer retry mặc định.
+- [ApsaraMQ for Kafka consumer best practices](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/use-cases/best-practices-for-consumers) — manual/auto commits, rebalances, custom retry topics and DLQs.
+- [Kafka consumer parameters](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/rules-for-configuring-client-parameters) — `enable.auto.commit`, `auto.offset.reset`, and polling behavior.
+- [Kafka reset consumer offsets](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/how-can-i-manage-consumer-offsets-in-the-console) — stop group before reset and restart position.
+- [Kafka pay-as-you-go billing](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/product-overview/pay-as-you-go-billing-rules) — throughput/disk/partitions and idle billing.
+- [RabbitMQ dead-letter exchanges](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/developer-reference/dead-letter-exchange) — DLX, DLQ, same-vhost, `x-death`, and dead-letter triggers.
+- [RabbitMQ consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/developer-reference/message-timeout-and-retry) — timeouts, max delivery attempts, and `x-delivery-limit`.
+- [RabbitMQ message TTL](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/developer-reference/message-ttl) — TTL with and without DLX.
+- [RabbitMQ FAQ](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/support/rabbitmq-faq) — TTL, retries, prefetch, and service limits.
+- [Message Integration retry and DLQ](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/retry-and-dead-letter) — **this is a task-level policy**, not the default consumer group retry policy.
 
-### 28.4. Bảy nguyên tắc vận hành phải nhớ
+### 28.4. Seven Operational Principles to Remember
 
-1. **ACK/commit sau khi side effect được xác nhận bền vững**, không trước.
-2. **Consumer offset không đại diện cho đúng/sai dữ liệu nghiệp vụ**; luôn có business reconciliation.
-3. **At-least-once + idempotent inbox/outbox** là cách thực tế để tránh duplicate effects.
-4. **Retry có giới hạn, phân loại lỗi, backoff và khả năng phục hồi downstream**; không retry vô hạn.
-5. **DLQ phải được bật/kiểm chứng theo đúng sản phẩm**, giữ stable eventId và có quy trình inspect/replay.
-6. **Reset offset là thay đổi dữ liệu có rủi ro**, không làm trên group production khi chưa được owner duyệt.
-7. **Đo lag age, DLQ, commit rate và business outcome cùng nhau**, không đánh giá chỉ bằng broker message count.
+1. **ACK/commit only after side effects are durably verified**, never beforehand.
+2. **Consumer offsets never prove business data accuracy**; maintain business reconciliation.
+3. **At-least-once + idempotent inbox/outbox** is the practical foundation for avoiding duplicate side effects.
+4. **Retries must be bounded, error-classified, backed off, and protective of downstream health**; never retry endlessly.
+5. **DLQs must be explicitly enabled and tested per product**, keeping stable `eventId`s and clean inspect/replay workflows.
+6. **Offset resets are high-risk data operations**; never run them on production groups without business owner approval.
+7. **Track lag age, DLQ volume, commit rate, and business outcomes together**—never evaluate pipeline health solely from broker message counts.
 
-**Kết luận:** Trên Alibaba Cloud, xây dựng hệ thống xử lý sự kiện đáng tin cậy không dừng ở việc gửi message và khởi chạy consumer. Người vận hành phải hiểu **offset/progress, ACK semantics, retry policy và dead-letter retention**, sau đó bảo vệ nghiệp vụ bằng **idempotency, transactional outbox/inbox, monitoring, replay runbooks, least privilege và kế hoạch chi phí**. Với ApsaraMQ for RocketMQ 5.x, điểm đặc biệt quan trọng là **dead-letter retention mặc định không bật**: nếu business cần điều tra dữ liệu lỗi sau retry exhaustion, phải cấu hình từ đầu, kiểm thử và giám sát tuyến DLQ.
+**Conclusion:** Building reliable event-driven systems on Alibaba Cloud does not end once producers publish and consumers subscribe. Operators must master **offsets/progress tracking, ACK semantics, retry policies, and dead-letter retention**, then safeguard business correctness through **idempotency, transactional outbox/inbox patterns, observability, replay runbooks, least privilege, and cost planning**. Specifically on ApsaraMQ for RocketMQ 5.x, remember that **dead-letter retention is disabled by default**: if your business needs to inspect failures after retry exhaustion, enable, test, and monitor the DLQ path from day one.

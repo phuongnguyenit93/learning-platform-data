@@ -1,586 +1,586 @@
-# HDD, SSD và khác biệt về độ trễ, truy cập ngẫu nhiên, tuổi thọ
+# HDDs, SSDs, and Differences in Latency, Random Access, and Lifespan
 
-Khi mở một ứng dụng, khởi động hệ điều hành hoặc truy vấn một cơ sở dữ liệu, CPU không phải lúc nào cũng là thành phần quyết định tốc độ. Chương trình thường phải chờ dữ liệu được đọc từ thiết bị lưu trữ. Nếu dữ liệu nằm rải rác ở nhiều vị trí, thời gian định vị và lấy dữ liệu có thể quan trọng hơn tốc độ truyền tối đa ghi trên hộp sản phẩm.
+When opening an application, booting an operating system, or querying a database, the CPU is not always the component that determines speed. Programs often have to wait for data to be read from storage devices. If data is scattered across many locations, the time required to locate and retrieve it can matter more than the maximum transfer rate printed on the product box.
 
-Hai loại thiết bị lưu trữ phổ biến là **HDD (Hard Disk Drive)** và **SSD (Solid State Drive)**. HDD lưu dữ liệu trên các đĩa từ đang quay và dùng đầu đọc/ghi cơ học. SSD lưu dữ liệu trong bộ nhớ flash NAND, không có đĩa quay hay đầu đọc cơ học. Sự khác biệt về cấu tạo dẫn đến khác biệt lớn về độ trễ, hiệu năng truy cập ngẫu nhiên, cách ghi dữ liệu và đặc tính hao mòn.
+Two common types of storage devices are **HDDs (Hard Disk Drives)** and **SSDs (Solid State Drives)**. HDDs store data on spinning magnetic platters and use mechanical read/write heads. SSDs store data in NAND flash memory, with no spinning platters or mechanical heads. These structural differences lead to major differences in latency, random-access performance, how data is written, and wear characteristics.
 
-Bài học đặt hai thiết bị trong bối cảnh hệ thống máy tính: dữ liệu được lưu bền vững trên thiết bị, hệ điều hành và hệ thống tệp tổ chức việc truy cập, còn CPU/RAM/cache quyết định phần nào dữ liệu cần đọc và khi nào phải chờ I/O. Hiểu đúng các chỉ số sẽ giúp chọn thiết bị theo workload và chẩn đoán vấn đề hiệu năng, độ tin cậy.
+This lesson places both devices in the context of a computer system: data is stored persistently on the device, the operating system and filesystem organize access, and the CPU/RAM/cache determine which data needs to be read and when I/O must be waited on. Understanding these metrics accurately helps in selecting devices for a given workload and diagnosing performance and reliability issues.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cấu tạo và cách đọc/ghi dữ liệu cơ bản của HDD và SSD.
-- Phân biệt độ trễ, IOPS, thông lượng và thời gian phản hồi ở cấp ứng dụng.
-- Giải thích vì sao truy cập ngẫu nhiên thường bất lợi cho HDD và vì sao SSD xử lý kiểu truy cập này tốt hơn.
-- Mô tả cơ chế NAND, FTL, garbage collection, TRIM và write amplification ở SSD.
-- Hiểu tuổi thọ thiết bị, TBW, DWPD và các yếu tố ảnh hưởng đến độ bền.
-- Phân biệt SATA, NVMe, PCIe và M.2 để tránh nhầm giao tiếp với hình dạng thiết bị.
-- Đề xuất cách đo, lựa chọn và vận hành HDD/SSD phù hợp với một workload cụ thể.
+- Explain the basic structure and read/write mechanisms of HDDs and SSDs.
+- Distinguish between latency, IOPS, throughput, and application-level response time.
+- Explain why random access is usually unfavorable for HDDs and why SSDs handle this access pattern better.
+- Describe NAND, FTL, garbage collection, TRIM, and write amplification mechanisms in SSDs.
+- Understand device lifespan, TBW, DWPD, and factors affecting endurance.
+- Distinguish between SATA, NVMe, PCIe, and M.2 to avoid confusing interfaces with form factors.
+- Propose ways to measure, select, and operate HDDs/SSDs suited to a specific workload.
 
-## 1. Lưu trữ bền vững nằm ở đâu trong hệ thống?
+## 1. Where Does Persistent Storage Sit in the System?
 
-**Bộ nhớ lưu trữ bền vững** giữ dữ liệu qua các lần khởi động và khi mất nguồn trong điều kiện vận hành bình thường. HDD và SSD là thiết bị lưu trữ thứ cấp thường dùng để chứa hệ điều hành, ứng dụng, tài liệu, ảnh, video, cơ sở dữ liệu và bản sao lưu.
+**Persistent storage** retains data across reboots and power loss under normal operating conditions. HDDs and SSDs are secondary storage devices commonly used to hold the operating system, applications, documents, images, videos, databases, and backups.
 
-Có thể phân biệt ba lớp thường gặp:
+We can distinguish three common layers:
 
-| Lớp | Vai trò | Đặc điểm |
+| Layer | Role | Characteristics |
 | --- | --- | --- |
-| **Thanh ghi và cache CPU** | Giữ toán hạng, lệnh và dữ liệu CPU đang cần | Rất nhanh, dung lượng nhỏ, không phải nơi lưu tệp lâu dài |
-| **RAM** | Giữ mã và dữ liệu tiến trình đang hoạt động | Truy cập nhanh hơn thiết bị lưu trữ, thường mất nội dung khi mất điện |
-| **HDD/SSD** | Lưu dữ liệu và tệp lâu dài | Dung lượng lớn, dữ liệu tồn tại qua khởi động; truy cập thường chậm hơn RAM |
+| **CPU registers and caches** | Hold operands, instructions, and data currently needed by the CPU | Very fast, small capacity, not a place for long-term file storage |
+| **RAM** | Holds code and data of running processes | Faster access than storage devices; typically loses contents on power loss |
+| **HDD/SSD** | Stores data and files long term | Large capacity, data persists across reboots; access is typically slower than RAM |
 
-Một thao tác đọc tệp thường đi qua nhiều lớp: ứng dụng gọi API đọc, hệ điều hành kiểm tra cache trang (*page cache*), và nếu dữ liệu chưa có sẵn thì yêu cầu được chuyển xuống driver và thiết bị lưu trữ. Vì thế, không phải mỗi lần ứng dụng đọc tệp đều tạo một lần truy cập vật lý tới HDD/SSD.
+A file read operation typically passes through multiple layers: the application calls a read API, the operating system checks the *page cache*, and if the data is not already present, the request is passed down to the driver and storage device. Therefore, not every application file read produces a physical access to the HDD/SSD.
 
 ```text
-Ứng dụng
+Application
    │  read()/I/O API
    ▼
-Hệ điều hành và hệ thống tệp
+Operating system and filesystem
    │
-   ├── Dữ liệu có trong page cache? ── Có ──> Trả dữ liệu từ RAM
+   ├── Data in page cache? ── Yes ──> Return data from RAM
    │
-   └── Chưa có
+   └── Not present
           │
           ▼
-       Driver / bộ điều khiển
+       Driver / controller
           │
           ▼
-       HDD hoặc SSD
+       HDD or SSD
           │
           ▼
-       Dữ liệu được đưa vào RAM
+       Data loaded into RAM
           │
           ▼
-       Ứng dụng tiếp tục
+       Application continues
 ```
 
-Đây là luồng khái quát. DMA, hàng đợi I/O, cache của thiết bị và các cơ chế bất đồng bộ có thể làm đường đi thực tế phức tạp hơn. Điểm quan trọng là **thời gian ứng dụng quan sát được không nhất thiết bằng thời gian thiết bị thực hiện một lệnh đọc**.
+This is a high-level flow. DMA, I/O queues, device caches, and asynchronous mechanisms can make the actual path more complex. The key point is that **the time observed by the application is not necessarily equal to the time the device takes to execute a single read command**.
 
-## 2. HDD hoạt động như thế nào?
+## 2. How Does an HDD Work?
 
-### 2.1. Cấu tạo cơ học
+### 2.1. Mechanical Structure
 
-HDD lưu dữ liệu bằng cách thay đổi trạng thái từ tính trên bề mặt các đĩa (*platters*). Các đĩa quay quanh một trục với tốc độ xác định, thường được biểu diễn bằng vòng/phút (RPM). Đầu đọc/ghi gắn trên cụm cần di chuyển đến vùng chứa dữ liệu.
+An HDD stores data by changing the magnetic state on the surface of spinning disks (*platters*). The platters rotate around a spindle at a specified speed, usually expressed in revolutions per minute (RPM). Read/write heads mounted on an actuator assembly move to the region containing the data.
 
-Các thành phần chính:
+Main components:
 
-- **Platter:** đĩa cứng có lớp vật liệu từ tính, nơi dữ liệu được ghi.
-- **Spindle motor:** động cơ làm các đĩa quay.
-- **Read/write head:** đầu đọc/ghi dữ liệu trên bề mặt đĩa.
-- **Actuator arm:** cánh tay di chuyển đầu đọc đến vị trí cần truy cập.
-- **Controller và cache:** điều khiển thiết bị, lập lịch lệnh và có thể đệm dữ liệu.
+- **Platter:** rigid disk coated with magnetic material where data is recorded.
+- **Spindle motor:** motor that spins the platters.
+- **Read/write head:** head that reads/writes data on the platter surface.
+- **Actuator arm:** arm that moves the read/write head to the target position.
+- **Controller and cache:** controls the device, schedules commands, and may buffer data.
 
-Dữ liệu được tổ chức thành các vùng từ tính, thường được hệ thống và firmware quản lý theo sector và địa chỉ khối logic (LBA). Ứng dụng thường không cần biết vị trí vật lý của sector; nó yêu cầu đọc/ghi một dải khối logic và bộ điều khiển HDD xử lý việc định vị bên trong.
+Data is organized into magnetic regions, typically managed by the system and firmware in terms of sectors and logical block addresses (LBAs). Applications usually do not need to know the physical location of a sector; they request reads/writes to a range of logical blocks, and the HDD controller handles internal positioning.
 
-### 2.2. Vì sao HDD có độ trễ truy cập ngẫu nhiên cao?
+### 2.2. Why Does an HDD Have High Random-Access Latency?
 
-Để đọc một khối dữ liệu, HDD thường cần thực hiện các bước:
+To read a block of data, an HDD typically needs to perform these steps:
 
-1. Di chuyển đầu đọc đến track/vùng chứa dữ liệu.
-2. Chờ đĩa quay để sector cần đọc đi đến dưới đầu đọc.
-3. Đọc dữ liệu khi đầu đọc đi qua vùng đó.
-4. Truyền dữ liệu qua giao tiếp đến hệ thống.
+1. Move the read head to the track/region containing the data.
+2. Wait for the platter to rotate so the target sector passes under the read head.
+3. Read the data as the head passes over that region.
+4. Transfer the data over the interface to the system.
 
-Hai thành phần thời gian đáng chú ý:
+Two notable time components:
 
-- **Seek time:** thời gian di chuyển đầu đọc đến track mong muốn.
-- **Rotational latency:** thời gian chờ sector cần đọc quay đến đúng vị trí dưới đầu đọc.
+- **Seek time:** time to move the read head to the desired track.
+- **Rotational latency:** time spent waiting for the target sector to rotate into position under the read head.
 
-Nếu đĩa quay với tốc độ \(R\) vòng/phút, thời gian cho một vòng quay là \(60/R\) giây. Với giả định yêu cầu phân bố đều theo vị trí góc, thời gian chờ quay trung bình xấp xỉ nửa vòng:
+If the disk spins at \(R\) revolutions per minute, the time for one full revolution is \(60/R\) seconds. Assuming requests are uniformly distributed by angular position, the average rotational latency is approximately half a revolution:
 
 \[
-T_{\text{rotation, avg}} \approx \frac{60}{2R}\ \text{giây}
+T_{\text{rotation, avg}} \approx \frac{60}{2R}\ \text{seconds}
 \]
 
-Ví dụ với HDD 7.200 RPM:
+For example, with a 7,200 RPM HDD:
 
 \[
 T_{\text{rotation, avg}} \approx \frac{60}{2 \times 7200}
-= 0{,}00417\ \text{giây}
-= 4{,}17\ \text{ms}
+= 0.00417\ \text{seconds}
+= 4.17\ \text{ms}
 \]
 
-Con số này chỉ là **thời gian chờ quay trung bình**, chưa tính seek, truyền dữ liệu, xếp hàng lệnh, firmware và thời gian xử lý ở hệ điều hành. Seek time thay đổi theo khoảng cách đầu đọc phải di chuyển và thiết kế thiết bị. Vì vậy, một yêu cầu đọc ngẫu nhiên nhỏ có thể tốn nhiều mili giây dù chỉ cần lấy vài kilobyte.
+This figure is only the **average rotational latency**, excluding seek time, data transfer, command queuing, firmware, and OS processing overhead. Seek time varies depending on the distance the head must travel and the device design. Therefore, a small random read request can take several milliseconds even when retrieving only a few kilobytes.
 
-### 2.3. Truy cập tuần tự và ngẫu nhiên
+### 2.3. Sequential and Random Access
 
-- **Truy cập tuần tự (sequential):** các khối được đọc/ghi liên tiếp hoặc gần nhau. Khi đầu đọc đã đến đúng vùng, thiết bị có thể đọc nhiều dữ liệu liên tục mà không phải seek lại cho từng khối.
-- **Truy cập ngẫu nhiên (random):** các yêu cầu nằm ở nhiều vị trí không liền kề. Đầu đọc phải di chuyển và chờ quay nhiều lần.
+- **Sequential access:** blocks are read/written contiguously or close together. Once the head reaches the right region, the device can read large amounts of data continuously without seeking again for each block.
+- **Random access:** requests are located at many non-contiguous positions. The head must move and wait for rotation repeatedly.
 
 ```text
-Dữ liệu trên một vùng đĩa (minh họa theo thứ tự khối):
+Data on a disk region (illustrated in block order):
 
-Tuần tự:    [01][02][03][04][05][06][07][08]
-               └────── đọc tiếp liên tục ──────>
+Sequential: [01][02][03][04][05][06][07][08]
+               └────── continuous reading ──────>
 
-Ngẫu nhiên: [01][02][03][04][05][06][07][08]
+Random:     [01][02][03][04][05][06][07][08]
               ↑           ↑     ↑        ↑
-            yêu cầu 1   yêu cầu 2 ... yêu cầu 4
-            (nhiều lần định vị cơ học)
+            req 1       req 2  ...     req 4
+            (multiple mechanical positioning operations)
 ```
 
-Ví dụ:
+Examples:
 
-- Phát một video dung lượng lớn thường đọc các vùng dữ liệu theo thứ tự, nên HDD có thể đạt thông lượng tuần tự tốt.
-- Khởi động hệ điều hành hoặc mở nhiều ứng dụng có thể tạo nhiều yêu cầu đọc nhỏ ở các tệp khác nhau; HDD phải định vị liên tục và độ trễ tích lũy trở nên rõ rệt.
-- Cơ sở dữ liệu có chỉ mục và truy vấn truy cập các trang nằm rải rác có thể tạo workload ngẫu nhiên, đặc biệt khi tập dữ liệu không nằm trong RAM.
+- Playing a large video file typically reads data regions in order, so an HDD can achieve good sequential throughput.
+- Booting an operating system or opening multiple applications can generate many small read requests across different files; the HDD must reposition continuously, and accumulated latency becomes noticeable.
+- Databases with indexes and queries accessing scattered pages can generate random workloads, especially when the dataset does not fit in RAM.
 
-HDD có cache, firmware có thể sắp xếp lại một số yêu cầu để giảm di chuyển đầu đọc, và workload thực tế có thể có tính cục bộ. Tuy nhiên, cơ chế cơ học vẫn tạo giới hạn đáng kể đối với truy cập ngẫu nhiên.
+HDDs have caches, firmware can reorder some requests to reduce head movement, and real-world workloads may exhibit locality. However, mechanical operation still imposes significant limits on random access.
 
-## 3. SSD hoạt động như thế nào?
+## 3. How Does an SSD Work?
 
-### 3.1. Bộ nhớ flash NAND
+### 3.1. NAND Flash Memory
 
-SSD dùng các chip nhớ flash NAND để lưu bit trong các cell bán dẫn. Không có đĩa quay hoặc đầu đọc phải di chuyển, nên SSD tránh được seek time và rotational latency của HDD.
+SSDs use NAND flash memory chips to store bits in semiconductor cells. Without spinning platters or moving read heads, SSDs avoid the seek time and rotational latency of HDDs.
 
-NAND thường được tổ chức theo các đơn vị:
+NAND is typically organized into the following units:
 
-- **Cell:** phần tử lưu trữ bit.
-- **Page:** đơn vị thường dùng để đọc hoặc lập trình (ghi) dữ liệu.
-- **Erase block:** nhóm nhiều page, là đơn vị xóa.
-- **Die, plane, channel:** các cấu phần bên trong giúp bộ điều khiển truy cập nhiều vùng nhớ song song.
+- **Cell:** element that stores bits.
+- **Page:** unit typically used to read or program (write) data.
+- **Erase block:** group of multiple pages; the unit of erasure.
+- **Die, plane, channel:** internal components enabling the controller to access multiple memory regions in parallel.
 
-Kích thước page và erase block tùy thế hệ NAND và nhà sản xuất. Một đặc tính quan trọng là **NAND không ghi đè tùy ý lên page đã chứa dữ liệu như RAM**. Việc lập trình page và xóa block có quy tắc riêng; xóa thường phải thực hiện ở đơn vị block gồm nhiều page.
+Page and erase block sizes vary by NAND generation and manufacturer. An important property is that **NAND cannot arbitrarily overwrite an already-written page like RAM**. Programming pages and erasing blocks follow specific rules; erasure must typically be performed at the block level across many pages.
 
-### 3.2. Vì sao cần FTL?
+### 3.2. Why Is an FTL Needed?
 
-Ứng dụng và hệ điều hành thường yêu cầu đọc/ghi theo địa chỉ khối logic (LBA), như thể thiết bị là một dải khối có thể ghi đè. Nhưng NAND có đặc tính ghi/xóa khác. SSD cần một lớp chuyển đổi gọi là **Flash Translation Layer (FTL)** để ánh xạ địa chỉ logic sang vị trí vật lý trên NAND.
+Applications and operating systems typically request reads/writes by logical block address (LBA), as if the device were a range of overwritable blocks. Because NAND has different write/erase characteristics, an SSD needs a translation layer called the **Flash Translation Layer (FTL)** to map logical addresses to physical locations on NAND.
 
-FTL và bộ điều khiển SSD thực hiện nhiều công việc:
+The FTL and SSD controller perform many tasks:
 
-- Theo dõi bảng ánh xạ giữa LBA và page vật lý.
-- Ghi dữ liệu mới vào các page trống.
-- Đánh dấu bản dữ liệu cũ là không còn hợp lệ khi LBA được cập nhật.
-- Thu gom dữ liệu còn hợp lệ và xóa block để tái sử dụng.
-- Phân phối hoạt động ghi/xóa giữa các block nhằm giảm hao mòn cục bộ (*wear leveling*).
-- Quản lý lỗi cell, dự phòng và sửa lỗi bằng ECC.
+- Maintain the mapping table between LBAs and physical pages.
+- Write new data into free pages.
+- Mark old data copies as invalid when an LBA is updated.
+- Collect valid data and erase blocks for reuse.
+- Distribute write/erase operations across blocks to reduce localized wear (*wear leveling*).
+- Manage bad cells, spare capacity, and error correction via ECC.
 
-Một lần cập nhật dữ liệu logic có thể khiến SSD ghi dữ liệu vào page khác rồi cập nhật bảng ánh xạ. Page cũ trở thành dữ liệu không hợp lệ nhưng chưa thể xóa riêng lẻ; nó chỉ được giải phóng khi block chứa nó được xử lý theo chu trình xóa.
+A single logical data update may cause the SSD to write data to a different page and then update the mapping table. The old page becomes invalid data, but it cannot be erased individually; it is only reclaimed when the block containing it goes through an erase cycle.
 
-### 3.3. Garbage collection và TRIM
+### 3.3. Garbage Collection and TRIM
 
-**Garbage collection (GC)** là quá trình SSD thu gom các block có cả page hợp lệ và page không còn cần thiết. Bộ điều khiển có thể:
+**Garbage collection (GC)** is the process by which an SSD reclaims blocks containing both valid pages and no-longer-needed pages. The controller can:
 
-1. Chọn block có dữ liệu không hợp lệ.
-2. Chép các page còn hợp lệ sang block khác.
-3. Xóa block cũ để có thêm page trống cho các lần ghi sau.
+1. Select a block containing invalid data.
+2. Copy the remaining valid pages to another block.
+3. Erase the old block to free up pages for subsequent writes.
 
-GC cần tài nguyên nội bộ và có thể làm tăng độ trễ ghi trong một số thời điểm, nhất là khi thiết bị gần đầy hoặc phải xử lý nhiều dữ liệu còn hợp lệ.
+GC consumes internal resources and can increase write latency at certain times, especially when the drive is nearly full or must process large amounts of valid data.
 
-**TRIM** là lệnh/thông tin từ hệ điều hành cho thiết bị biết các khối logic nào đã được giải phóng, chẳng hạn sau khi xóa tệp. SSD có thể dùng thông tin này để biết dữ liệu ở các LBA đó không còn cần giữ, hỗ trợ GC và quản lý không gian trống hiệu quả hơn.
+**TRIM** is a command/notification from the operating system informing the device which logical blocks have been freed, such as after file deletion. The SSD can use this information to know that data at those LBAs no longer needs to be retained, helping GC and free-space management work more efficiently.
 
-TRIM không đồng nghĩa với việc mọi bit dữ liệu bị xóa tức thời ngay khi người dùng xóa tệp. Hệ thống tệp, bộ điều khiển, firmware và cơ chế bảo mật xóa dữ liệu có quy tắc riêng. Nếu cần xóa an toàn dữ liệu nhạy cảm, phải dùng phương pháp được hỗ trợ và xác minh theo loại thiết bị.
+TRIM does not mean every data bit is immediately erased the instant a user deletes a file. Filesystems, controllers, firmware, and secure data erasure mechanisms each have their own rules. If sensitive data must be securely erased, a supported and verified method for the specific device type must be used.
 
-### 3.4. Wear leveling và write amplification
+### 3.4. Wear Leveling and Write Amplification
 
-NAND có số chu kỳ lập trình/xóa hữu hạn. Nếu một nhóm block bị ghi/xóa liên tục trong khi các block khác ít dùng, chúng sẽ hao mòn không đồng đều. **Wear leveling** phân phối hoạt động ghi/xóa để tận dụng tuổi thọ tổng thể của NAND tốt hơn.
+NAND has a finite number of program/erase cycles. If one group of blocks is repeatedly written and erased while other blocks are rarely used, wear becomes uneven. **Wear leveling** distributes write/erase activity to make better use of the NAND's overall lifespan.
 
-Một khái niệm khác là **write amplification (WA)** – hệ số khuếch đại ghi. Nó mô tả tỷ lệ dữ liệu thực sự ghi xuống NAND so với lượng dữ liệu host yêu cầu ghi:
+Another concept is **write amplification (WA)** — the write amplification factor. It describes the ratio of data actually written to NAND relative to the amount of data the host requested to write:
 
 \[
-WA = \frac{\text{Số byte ghi xuống NAND}}{\text{Số byte host yêu cầu ghi}}
+WA = \frac{\text{Bytes written to NAND}}{\text{Bytes requested by host}}
 \]
 
-Ví dụ, ứng dụng ghi 10 GB dữ liệu, nhưng do di chuyển các page hợp lệ và GC, SSD phải lập trình tổng cộng 15 GB xuống NAND. Khi đó WA xấp xỉ 1,5. Đây là ví dụ minh họa; WA thay đổi theo mức đầy, loại workload, over-provisioning, firmware và cách đo.
+For example, an application writes 10 GB of data, but due to moving valid pages and GC, the SSD has to program a total of 15 GB to NAND. Here WA is approximately 1.5. This is an illustrative example; WA varies with drive fullness, workload type, over-provisioning, firmware, and measurement methodology.
 
-Ghi tuần tự theo lô lớn thường thuận lợi hơn một số kiểu ghi nhỏ, rời rạc và đồng bộ liên tục. Nhưng không thể suy ra WA chỉ từ tên workload; bộ điều khiển và cách ứng dụng ghi cũng ảnh hưởng.
+Large sequential batch writes are generally more favorable than certain small, scattered, continuously synchronous write patterns. However, WA cannot be inferred solely from a workload's name; the controller and how the application writes also have an impact.
 
-## 4. Độ trễ, IOPS và thông lượng: đọc đúng chỉ số hiệu năng
+## 4. Latency, IOPS, and Throughput: Reading Performance Metrics Correctly
 
-Một thiết bị lưu trữ không thể được đánh giá chỉ bằng một con số “tốc độ”. Ba chỉ số thường dùng trả lời các câu hỏi khác nhau.
+A storage device cannot be evaluated by a single "speed" number. Three commonly used metrics answer different questions.
 
-### 4.1. Độ trễ (latency)
+### 4.1. Latency
 
-**Độ trễ** là thời gian từ lúc một yêu cầu I/O được phát ra đến lúc có phản hồi theo mốc đo đã chọn. Độ trễ thường tính bằng microsecond (µs) hoặc millisecond (ms).
+**Latency** is the time from when an I/O request is issued until a response is received at the chosen measurement point. Latency is usually measured in microseconds (µs) or milliseconds (ms).
 
-- 1 ms = 1.000 µs.
-- 1 giây = 1.000 ms = 1.000.000 µs.
+- 1 ms = 1,000 µs.
+- 1 second = 1,000 ms = 1,000,000 µs.
 
-Với workload tương tác, độ trễ ảnh hưởng trực tiếp cảm nhận người dùng. Cần quan sát không chỉ trung bình mà cả các phân vị:
+For interactive workloads, latency directly affects user-perceived responsiveness. One should observe not only the average but also percentiles:
 
-- **p50:** 50% yêu cầu hoàn tất trong khoảng thời gian không vượt quá giá trị này.
-- **p95:** 95% yêu cầu hoàn tất không vượt quá giá trị này.
-- **p99:** 99% yêu cầu hoàn tất không vượt quá giá trị này.
+- **p50:** 50% of requests complete within no more than this value.
+- **p95:** 95% of requests complete within no more than this value.
+- **p99:** 99% of requests complete within no more than this value.
 
-Nếu p50 thấp nhưng p99 rất cao, đa số yêu cầu nhanh nhưng một phần nhỏ bị chậm đáng kể. GC, hàng đợi, tải nền hoặc lỗi có thể góp phần tạo các đuôi độ trễ cao.
+If p50 is low but p99 is very high, most requests are fast while a small fraction experience significant delays. GC, queuing, background load, or errors can contribute to high latency tails.
 
-Độ trễ đo tại thiết bị có thể khác độ trễ đo tại ứng dụng. Ứng dụng còn chịu chi phí gọi hệ thống, lập lịch CPU, khóa, page cache, xử lý dữ liệu và chờ các yêu cầu khác.
+Latency measured at the device can differ from latency measured at the application. The application also incurs system call overhead, CPU scheduling, locking, page cache, data processing, and waiting behind other requests.
 
 ### 4.2. IOPS
 
-**IOPS (Input/Output Operations Per Second)** là số thao tác đọc/ghi I/O hoàn tất trong một giây. IOPS phụ thuộc vào kích thước khối, tỷ lệ đọc/ghi, mức song song, độ sâu hàng đợi và điều kiện đo.
+**IOPS (Input/Output Operations Per Second)** is the number of I/O read/write operations completed per second. IOPS depends on block size, read/write ratio, concurrency level, queue depth, and test conditions.
 
-Ví dụ:
+Examples:
 
-- 100.000 IOPS với khối 4 KiB tương ứng lượng dữ liệu lý thuyết khoảng 390,6 MiB/s nếu mọi thao tác đều chuyển đủ 4 KiB.
-- Cùng 100.000 IOPS nhưng với khối 64 KiB sẽ tương ứng lượng dữ liệu lớn hơn nhiều, nếu thiết bị và workload duy trì được tốc độ đó.
+- 100,000 IOPS with 4 KiB blocks corresponds to a theoretical data rate of about 390.6 MiB/s if every operation transfers a full 4 KiB.
+- The same 100,000 IOPS with 64 KiB blocks corresponds to a much larger data volume, provided the device and workload can sustain that rate.
 
-Vì vậy, con số IOPS không có ý nghĩa đầy đủ nếu thiếu kích thước khối và loại workload. Một thiết bị có IOPS cao ở thao tác đọc ngẫu nhiên nhỏ không nhất thiết có thông lượng cao nhất khi ghi tuần tự khối lớn.
+Therefore, an IOPS figure lacks full meaning without block size and workload type. A device with high IOPS on small random reads does not necessarily achieve the highest throughput on large sequential writes.
 
-### 4.3. Thông lượng (throughput)
+### 4.3. Throughput
 
-**Thông lượng** là lượng dữ liệu truyền được trong một đơn vị thời gian, thường dùng MB/s hoặc GB/s. Thông lượng quan trọng với sao chép tệp lớn, dựng video, sao lưu và xử lý luồng dữ liệu.
+**Throughput** is the amount of data transferred per unit of time, typically expressed in MB/s or GB/s. Throughput matters for copying large files, video editing, backups, and streaming data processing.
 
-Khi một yêu cầu gồm nhiều khối liền kề, chi phí định vị được phân bổ trên lượng dữ liệu lớn hơn. Đây là lý do HDD có thể đạt thông lượng tuần tự hàng trăm MB/s dù độ trễ truy cập ngẫu nhiên vẫn ở mức mili giây.
+When a single request spans many contiguous blocks, positioning overhead is amortized over a larger amount of data. This is why an HDD can achieve hundreds of MB/s in sequential throughput even though its random-access latency remains in the millisecond range.
 
-### 4.4. Độ sâu hàng đợi và mức song song
+### 4.4. Queue Depth and Concurrency
 
-**Queue depth (QD)** là số yêu cầu I/O đang chờ hoặc đang được xử lý trong hệ thống tại một thời điểm theo cách định nghĩa của phép đo. Thiết bị có thể khai thác nhiều yêu cầu đồng thời để tăng thông lượng.
+**Queue depth (QD)** is the number of I/O requests pending or in flight in the system at a given time as defined by the measurement. Devices can exploit multiple concurrent requests to increase throughput.
 
-- QD thấp thường gần với hành vi một ứng dụng gửi từng yêu cầu rồi chờ phản hồi.
-- QD cao có thể giúp SSD tận dụng nhiều channel/die và hàng đợi điều khiển, nhưng cũng có thể làm tăng độ trễ do phải chờ.
-- HDD có thể sắp xếp một số yêu cầu để giảm chuyển động đầu đọc, nhưng yêu cầu ngẫu nhiên vẫn bị giới hạn bởi cơ học.
+- Low QD is usually closer to the behavior of an application sending one request at a time and waiting for a response.
+- High QD can help an SSD utilize multiple channels/dies and controller queues, but can also increase latency due to queuing wait times.
+- HDDs can reorder some requests to reduce head movement, yet random requests remain mechanically constrained.
 
-Một hệ thống có IOPS cao ở QD 32 chưa chắc phản hồi tốt cho ứng dụng chỉ gửi một yêu cầu tại một thời điểm. Luôn đối chiếu phép đo với mức song song thật của ứng dụng.
+A system with high IOPS at QD 32 will not necessarily feel more responsive to an application that only issues one request at a time. Always compare benchmarks against the application's actual concurrency.
 
-### 4.5. So sánh định tính HDD và SSD
+### 4.5. Qualitative Comparison of HDDs and SSDs
 
-| Chỉ số/đặc điểm | HDD | SSD |
+| Metric/Characteristic | HDD | SSD |
 | --- | --- | --- |
-| **Độ trễ ngẫu nhiên** | Thường ở mức mili giây do seek và chờ quay | Thường thấp hơn nhiều, thường ở mức microsecond đến dưới millisecond tùy thiết bị và workload |
-| **IOPS ngẫu nhiên** | Thấp hơn, bị giới hạn bởi cơ cấu cơ học | Cao hơn đáng kể nhờ không có chuyển động cơ học và khả năng song song |
-| **Thông lượng tuần tự** | Có thể tốt, phù hợp luồng dữ liệu lớn | Thường cao; phụ thuộc NAND, controller, giao tiếp và trạng thái thiết bị |
-| **Độ trễ p99** | Có thể tăng khi đầu đọc phải di chuyển nhiều hoặc hàng đợi dài | Có thể tăng do GC, ghi kéo dài, nhiệt, hàng đợi hoặc tải nền |
-| **Tiếng ồn/rung** | Có chuyển động cơ học, có thể phát tiếng và rung | Không có đĩa quay, vận hành yên tĩnh hơn |
-| **Chịu va đập khi đang hoạt động** | Nhạy với va đập cơ học | Không có cụm đầu đọc/đĩa quay, nhưng vẫn có thể hỏng do sốc điện, nhiệt hoặc lỗi linh kiện |
-| **Ghi dữ liệu** | Ghi từ tính, có thể ghi lại vùng theo cơ chế của thiết bị | NAND phải tuân theo quy tắc lập trình page/xóa block; controller quản lý FTL và hao mòn |
-| **Dung lượng/chi phí** | Thường có lợi thế chi phí trên mỗi TB ở dung lượng lớn | Thường đắt hơn trên mỗi TB, đổi lại độ trễ và IOPS tốt hơn |
-| **Đặc tính hao mòn** | Có bộ phận cơ học và các cơ chế hao mòn/tuổi thọ riêng | NAND có giới hạn chu kỳ ghi/xóa; controller quản lý wear leveling và dự phòng |
+| **Random latency** | Typically in milliseconds due to seek and rotational latency | Typically much lower, often microseconds to sub-millisecond depending on device and workload |
+| **Random IOPS** | Lower, constrained by mechanical components | Significantly higher due to no moving parts and parallelism |
+| **Sequential throughput** | Can be good, suitable for large data streams | Usually high; depends on NAND, controller, interface, and device state |
+| **p99 latency** | Can spike when heads must move frequently or queues grow long | Can spike due to GC, sustained writes, heat, queuing, or background load |
+| **Noise/vibration** | Has mechanical motion; can emit noise and vibration | No spinning platters; quieter operation |
+| **Shock resistance while operating** | Sensitive to mechanical shock | No head/platter assembly, though still vulnerable to electrical surges, heat, or component failure |
+| **Data writes** | Magnetic recording; regions can be rewritten per device mechanics | NAND must follow page-program/block-erase rules; controller manages FTL and wear |
+| **Capacity/cost** | Often holds a cost-per-TB advantage at high capacities | Usually more expensive per TB, trading off for better latency and IOPS |
+| **Wear characteristics** | Has mechanical parts and its own wear/lifespan mechanisms | NAND has finite write/erase cycle limits; controller manages wear leveling and spare blocks |
 
-Các mô tả trên là xu hướng chung, không phải cam kết cho mọi model. HDD enterprise, HDD dung lượng cao, SSD SATA giá rẻ và SSD NVMe hiệu năng cao có thông số rất khác nhau.
+These descriptions represent general trends, not guarantees for every model. Enterprise HDDs, high-capacity HDDs, budget SATA SSDs, and high-performance NVMe SSDs have very different specifications.
 
-## 5. Vì sao SSD thường nhanh hơn trong truy cập ngẫu nhiên?
+## 5. Why Are SSDs Typically Faster for Random Access?
 
-Hãy so sánh một yêu cầu đọc 4 KiB ở một vị trí ngẫu nhiên.
+Let us compare a 4 KiB read request at a random location.
 
-**Với HDD:**
+**With an HDD:**
 
-1. Đầu đọc có thể phải di chuyển tới track khác.
-2. Đĩa có thể phải quay thêm một phần vòng để sector nằm dưới đầu đọc.
-3. Sau đó mới đọc khối dữ liệu và truyền về hệ thống.
+1. The read head may have to move to another track.
+2. The platter may have to rotate part of a revolution until the sector sits under the head.
+3. Only then can the data block be read and transferred back to the system.
 
-Thời gian seek và rotational latency có thể lớn hơn nhiều thời gian truyền 4 KiB. Nếu có hàng trăm yêu cầu nhỏ ở các vị trí rải rác, chi phí định vị lặp lại chi phối tổng thời gian.
+Seek time and rotational latency can be far larger than the time needed to transfer 4 KiB. With hundreds of small requests at scattered locations, repeated positioning overhead dominates total time.
 
-**Với SSD:**
+**With an SSD:**
 
-1. Controller nhận LBA và tra bảng ánh xạ FTL.
-2. NAND được truy cập theo page; controller có thể phân phối yêu cầu qua nhiều die/channel.
-3. Dữ liệu được đọc và chuyển qua giao tiếp đến hệ thống.
+1. The controller receives the LBA and looks up the FTL mapping table.
+2. NAND is accessed by page; the controller can distribute requests across multiple dies/channels.
+3. Data is read and sent over the interface to the system.
 
-SSD vẫn có độ trễ đọc NAND, xử lý controller, ECC, hàng đợi và truyền dữ liệu; nó không phải RAM. Nhưng không có bước seek cơ học hoặc chờ đĩa quay, nên truy cập ngẫu nhiên thường nhanh hơn rõ rệt.
+SSDs still incur NAND read latency, controller processing, ECC, queuing, and data transfer overhead; an SSD is not RAM. However, because there is no mechanical seek or rotational wait, random access is usually markedly faster.
 
-Điều này đặc biệt hữu ích với:
+This is particularly beneficial for:
 
-- Khởi động hệ điều hành và tải thư viện ứng dụng.
-- Cơ sở dữ liệu đọc nhiều trang nhỏ theo chỉ mục.
-- Máy ảo có nhiều thao tác đọc/ghi ngẫu nhiên.
-- Môi trường phát triển có nhiều tệp nhỏ và thao tác metadata.
-- Hệ thống có nhiều tiến trình cùng tạo yêu cầu I/O.
+- Booting the operating system and loading application libraries.
+- Databases reading many small pages via indexes.
+- Virtual machines performing many random read/write operations.
+- Development environments with many small files and metadata operations.
+- Systems where many processes issue I/O requests concurrently.
 
-Nếu dữ liệu đã nằm trong RAM/page cache, khác biệt giữa HDD và SSD có thể không xuất hiện ở thao tác đọc đó. Vì vậy, nâng cấp SSD có thể cải thiện mạnh thời gian khởi động và mở ứng dụng nhưng không nhất thiết tăng tốc phép tính thuần túy đang nằm hoàn toàn trong CPU/RAM.
+If data is already in RAM/page cache, the difference between an HDD and an SSD may not show up for that read operation. Thus, upgrading to an SSD can dramatically improve boot times and application launches, but will not necessarily speed up pure computation residing entirely in CPU/RAM.
 
-## 6. Tuổi thọ và độ bền của HDD/SSD
+## 6. Lifespan and Endurance of HDDs and SSDs
 
-### 6.1. HDD: hao mòn cơ học và môi trường
+### 6.1. HDDs: Mechanical Wear and Environment
 
-HDD có động cơ quay, ổ trục, cụm đầu đọc và các thành phần cơ học chính xác. Các yếu tố ảnh hưởng tuổi thọ gồm:
+HDDs contain a spindle motor, bearings, head actuator assembly, and precision mechanical parts. Factors affecting lifespan include:
 
-- Thời gian hoạt động, số lần khởi động/dừng và chu kỳ tải/nhả đầu đọc.
-- Rung, va đập, nhiệt độ và điều kiện nguồn điện.
-- Lỗi bề mặt từ tính, lỗi cơ khí hoặc điện tử.
-- Chất lượng sản xuất, tuổi thiết bị và điều kiện vận hành.
+- Operating hours, start/stop counts, and head load/unload cycles.
+- Vibration, physical shock, temperature, and power quality.
+- Magnetic surface defects, mechanical failures, or electronics faults.
+- Manufacturing quality, device age, and operating conditions.
 
-Không có một số giờ hoạt động chung bảo đảm HDD sẽ hỏng. Hai ổ cùng model, cùng thời gian chạy có thể có tình trạng khác nhau. Số giờ chạy, số lần khởi động và các chỉ số SMART là dữ liệu giám sát hữu ích, nhưng không dự đoán chính xác ngày thiết bị hỏng.
+There is no universal operating-hour threshold guaranteed to cause HDD failure. Two drives of the same model with the same runtime can be in different condition. Power-on hours, start/stop counts, and SMART attributes are useful monitoring data, but they do not predict the exact day a device will fail.
 
-### 6.2. SSD: giới hạn ghi/xóa của NAND
+### 6.2. SSDs: NAND Write/Erase Limits
 
-Mỗi cell NAND chỉ chịu được một số chu kỳ lập trình/xóa nhất định trước khi khả năng lưu giữ và phân biệt trạng thái điện tích suy giảm. Controller dùng ECC, block dự phòng và wear leveling để duy trì hoạt động trong giới hạn thiết kế.
+Each NAND cell can endure only a finite number of program/erase cycles before its ability to retain and distinguish charge states degrades. The controller uses ECC, spare blocks, and wear leveling to maintain operation within design limits.
 
-Một số kiểu NAND thường gặp:
+Common NAND types:
 
-| Loại cell | Số bit lưu mỗi cell | Xu hướng tổng quát |
+| Cell Type | Bits per Cell | General Trend |
 | --- | ---: | --- |
-| **SLC** | 1 | Ít mức điện áp cần phân biệt, thường có độ bền và hiệu năng ghi tốt hơn, chi phí trên bit cao |
-| **MLC** | 2 | Mật độ cao hơn SLC, đặc tính tùy thế hệ và sản phẩm |
-| **TLC** | 3 | Mật độ cao, phổ biến trong SSD tiêu dùng và doanh nghiệp |
-| **QLC** | 4 | Mật độ cao hơn TLC, thường có giới hạn ghi thấp hơn và cần quản lý hiệu năng ghi cẩn thận hơn |
+| **SLC** | 1 | Fewer voltage levels to distinguish; typically better endurance and write performance, high cost per bit |
+| **MLC** | 2 | Higher density than SLC; characteristics vary by generation and product |
+| **TLC** | 3 | High density; widespread in consumer and enterprise SSDs |
+| **QLC** | 4 | Higher density than TLC; typically lower write endurance and requires more careful write performance management |
 
-Đây là xu hướng theo số mức trạng thái cần phân biệt, không phải thứ hạng tuyệt đối cho mọi sản phẩm. Controller, loại NAND, quy trình sản xuất, ECC, dung lượng dự phòng và workload ảnh hưởng lớn đến kết quả cuối.
+These are general trends based on the number of state levels to distinguish, not an absolute ranking for every product. The controller, NAND type, manufacturing process, ECC, over-provisioning capacity, and workload strongly influence the final outcome.
 
-SSD TLC/QLC có thể dùng một phần NAND hoạt động như **SLC cache** để tăng tốc ghi ngắn hạn. Khi ghi liên tục vượt vùng cache hoặc thiết bị cần chuyển dữ liệu về cách lưu trữ mật độ cao, tốc độ ghi có thể giảm. Do đó, tốc độ ghi burst trong quảng cáo không nhất thiết là tốc độ ghi bền vững khi ghi hàng trăm GB.
+TLC/QLC SSDs may use a portion of NAND operating as an **SLC cache** to accelerate short-term writes. When continuous writes exceed the cache region or the drive must fold data into high-density storage, write speeds can drop. Consequently, advertised burst write speeds are not necessarily sustained write speeds when writing hundreds of gigabytes.
 
-### 6.3. TBW và DWPD
+### 6.3. TBW and DWPD
 
-Nhà sản xuất SSD thường công bố chỉ số liên quan đến lượng dữ liệu ghi được trong thời hạn bảo hành:
+SSD manufacturers typically publish metrics relating to the amount of data written within the warranty period:
 
-- **TBW (Terabytes Written):** tổng lượng dữ liệu host ghi mà thiết bị được đánh giá/bảo hành theo điều kiện công bố.
-- **DWPD (Drive Writes Per Day):** số lần ghi tương đương toàn bộ dung lượng ổ mỗi ngày trong thời hạn quy định.
+- **TBW (Terabytes Written):** total amount of host-written data the device is rated/warranted for under published conditions.
+- **DWPD (Drive Writes Per Day):** number of times the entire drive capacity can be written per day over the specified warranty period.
 
-Ví dụ, SSD dung lượng 1 TB có thông số 0,3 DWPD trong 5 năm:
-
-\[
-TBW \approx 1\ TB \times 0{,}3 \times 365 \times 5
-= 547{,}5\ TB
-\]
-
-Đây là phép tính quy đổi minh họa; thông số bảo hành thực tế của nhà sản xuất có thể làm tròn hoặc quy định theo cách riêng. Cần đọc điều khoản và định nghĩa dung lượng TB/TiB của hãng.
-
-Nếu một ổ 1 TB có TBW 600 TB, điều đó không có nghĩa ổ chắc chắn hỏng đúng khi ghi đến 600 TB, hoặc chắc chắn an toàn trước ngưỡng đó trong mọi điều kiện. TBW là **chỉ số định mức/bảo hành theo điều kiện công bố**, không phải đồng hồ đếm chính xác thời điểm hỏng. SSD cũng có thể hỏng controller, firmware hoặc linh kiện khác trước khi đạt mức ghi định mức.
-
-Để ước lượng mức ghi thực tế:
+For example, a 1 TB SSD rated at 0.3 DWPD over 5 years:
 
 \[
-\text{DWPD ước tính} =
-\frac{\text{TB host ghi mỗi ngày}}{\text{Dung lượng SSD}}
+TBW \approx 1\ TB \times 0.3 \times 365 \times 5
+= 547.5\ TB
 \]
 
-Ví dụ, ghi 100 GB/ngày lên ổ 1 TB tương đương khoảng 0,1 DWPD theo cách tính thập phân. Nên dùng số liệu host writes từ công cụ giám sát thiết bị nếu có, và so sánh với thông số của đúng model.
+This is an illustrative conversion; actual manufacturer warranty ratings may be rounded or defined differently. Always read the manufacturer's terms and TB/TiB capacity definitions.
 
-### 6.4. Những gì SMART có thể và không thể cho biết
+If a 1 TB drive has a 600 TB TBW rating, that does not mean it will definitely fail right at 600 TB written, nor that it is guaranteed safe before that threshold under all conditions. TBW is a **rated/warranty specification under published conditions**, not an exact countdown clock to failure. SSDs can also suffer controller, firmware, or other component failures before reaching their rated write limit.
 
-HDD và SSD thường cung cấp thông tin sức khỏe qua **SMART** (Self-Monitoring, Analysis and Reporting Technology) hoặc log quản lý tương ứng. Một số thông tin có thể có:
+To estimate actual write rate:
 
-- Nhiệt độ và thời gian hoạt động.
-- Số sector được remap hoặc lỗi không sửa được (tùy thiết bị).
-- Số lần bật nguồn và thời gian chạy.
-- Với SSD: lượng dữ liệu đã ghi, phần trăm tuổi thọ ước tính đã sử dụng, số lỗi media, số lần tắt nguồn không an toàn.
+\[
+\text{Estimated DWPD} =
+\frac{\text{Host TB written per day}}{\text{SSD capacity}}
+\]
 
-Tên thuộc tính, đơn vị và cách diễn giải khác nhau theo nhà sản xuất. Không nên so sánh trực tiếp mọi con số SMART giữa các hãng hoặc kết luận thiết bị chắc chắn tốt chỉ vì trạng thái tổng quát báo “OK”. Theo dõi xu hướng và cảnh báo lỗi quan trọng hơn một lần đọc đơn lẻ.
+For instance, writing 100 GB/day to a 1 TB drive corresponds to roughly 0.1 DWPD using decimal calculation. Use host-write counters from device monitoring tools when available and compare against the specifications for the exact model.
 
-### 6.5. SSD có bền hơn HDD không?
+### 6.4. What SMART Can and Cannot Tell You
 
-Câu trả lời phụ thuộc cách định nghĩa “bền”:
+HDDs and SSDs typically expose health information via **SMART** (Self-Monitoring, Analysis and Reporting Technology) or equivalent management logs. Available data may include:
 
-- SSD không có đầu đọc và đĩa quay nên tránh được một số rủi ro cơ học, đặc biệt trong thiết bị di động.
-- SSD có giới hạn hao mòn NAND và các rủi ro từ controller, firmware, nhiệt, nguồn điện.
-- HDD không có giới hạn chu kỳ ghi/xóa NAND nhưng có các bộ phận cơ học có thể hao mòn hoặc hỏng.
-- Cả hai đều có thể hỏng đột ngột, lỗi dữ liệu hoặc không thể truy cập.
+- Temperature and power-on hours.
+- Remapped sector counts or uncorrectable errors (device-dependent).
+- Power cycle counts and operating time.
+- For SSDs: total data written, estimated percentage of life used, media error counts, and unsafe shutdown counts.
 
-Ngoài ra, khả năng lưu giữ dữ liệu khi không cấp điện trong thời gian dài là vấn đề riêng với độ bền ghi. Đặc tính retention của NAND phụ thuộc loại cell, mức hao mòn, nhiệt độ và điều kiện lưu trữ. Không nên dùng SSD đã cũ như phương tiện duy nhất để cất dữ liệu quan trọng trong thời gian dài mà không kiểm tra và sao lưu.
+Attribute names, units, and interpretations vary by manufacturer. Do not compare raw SMART numbers directly across vendors or assume a device is guaranteed healthy simply because overall status reports "OK." Tracking trends and error alerts is more valuable than a single isolated reading.
 
-**Kết luận thực tế:** chọn thiết bị theo workload, điều kiện môi trường và chính sách dự phòng; không xem HDD hoặc SSD là thiết bị không thể hỏng.
+### 6.5. Are SSDs More Durable Than HDDs?
 
-## 7. Giao tiếp và hình dạng: SATA, NVMe, PCIe, M.2
+The answer depends on how "durable" is defined:
 
-Các thuật ngữ này thường bị nhầm lẫn:
+- SSDs lack read/write heads and spinning platters, avoiding certain mechanical risks, especially in mobile devices.
+- SSDs have NAND wear limits as well as risks from controller, firmware, thermal, and power issues.
+- HDDs do not have NAND write/erase cycle limits, but have mechanical parts that can wear out or fail.
+- Both can fail suddenly, corrupt data, or become inaccessible.
 
-| Thuật ngữ | Bản chất | Ví dụ |
+In addition, long-term unpowered data retention is a separate concern from write endurance. NAND retention characteristics depend on cell type, wear level, temperature, and storage conditions. An aged SSD should not be used as the sole medium for archiving important data long-term without verification and backups.
+
+**Practical takeaway:** choose devices based on workload, environmental conditions, and redundancy policies; never treat either an HDD or an SSD as infallible.
+
+## 7. Interfaces and Form Factors: SATA, NVMe, PCIe, M.2
+
+These terms are often confused:
+
+| Term | Nature | Examples |
 | --- | --- | --- |
-| **SATA** | Giao tiếp lưu trữ, thường đi cùng giao thức AHCI trong máy tính cá nhân | HDD SATA, SSD SATA 2,5 inch |
-| **NVMe** | Giao thức truy cập lưu trữ thiết kế cho bộ nhớ không bay hơi, dùng hàng đợi và cơ chế phù hợp với SSD | SSD NVMe |
-| **PCIe** | Liên kết tốc độ cao kết nối thiết bị với hệ thống | SSD NVMe dùng PCIe x4 |
-| **M.2** | Chuẩn kích thước/đầu nối và bố trí module | Module M.2 có thể là SATA hoặc PCIe/NVMe tùy thiết kế |
+| **SATA** | Storage interface, commonly paired with the AHCI protocol on PCs | SATA HDD, 2.5-inch SATA SSD |
+| **NVMe** | Storage access protocol designed for non-volatile memory, using queues and mechanisms suited to SSDs | NVMe SSD |
+| **PCIe** | High-speed interconnect linking devices to the system | NVMe SSD using PCIe x4 |
+| **M.2** | Form factor/connector and module layout standard | An M.2 module can be SATA or PCIe/NVMe depending on design |
 
-Một SSD M.2 không mặc nhiên là NVMe. Có SSD M.2 dùng SATA; cần xem thông số của mainboard và ổ để biết khe hỗ trợ loại nào. Tương tự, NVMe là giao thức, còn PCIe là liên kết truyền tải phổ biến cho NVMe. Không nên gọi mọi SSD M.2 là “SSD PCIe” nếu chưa kiểm tra model.
+An M.2 SSD is not automatically NVMe. There are M.2 SSDs that use SATA; you must check the motherboard and drive specifications to see which types the slot supports. Likewise, NVMe is a protocol, while PCIe is the common transport link for NVMe. Do not call every M.2 SSD a "PCIe SSD" without checking the model.
 
-SATA SSD vẫn có thể cải thiện rất nhiều so với HDD trong truy cập ngẫu nhiên. SSD NVMe thường có băng thông và khả năng xử lý nhiều yêu cầu song song cao hơn, nhưng lợi ích thực tế còn tùy workload và giới hạn CPU, phần mềm, nhiệt độ, dung lượng trống.
+SATA SSDs still offer a massive improvement over HDDs for random access. NVMe SSDs generally provide higher bandwidth and greater concurrency, though real-world gains depend on the workload and limits from CPU, software, thermals, and free space.
 
-## 8. Chọn HDD hay SSD theo workload
+## 8. Choosing HDD or SSD by Workload
 
-Không có một lựa chọn tốt nhất cho mọi tình huống. Cần bắt đầu từ loại truy cập và mục tiêu vận hành.
+There is no single best choice for every scenario. Start from the access pattern and operational goals.
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Requirement | Typical Suitable Choice | Reason |
 | --- | --- | --- |
-| Hệ điều hành, ứng dụng, môi trường phát triển | SSD | Nhiều lần đọc ngẫu nhiên nhỏ; độ trễ thấp cải thiện phản hồi |
-| Cơ sở dữ liệu có nhiều truy vấn ngẫu nhiên | SSD, cân nhắc loại có độ bền và độ trễ phù hợp | IOPS và độ trễ ảnh hưởng thời gian phản hồi; cần kiểm tra write endurance |
-| Video, ảnh hoặc dữ liệu lớn đọc tuần tự, dung lượng lớn | HDD hoặc SSD tùy yêu cầu | HDD có thể tiết kiệm chi phí/TB; SSD hữu ích nếu cần thông lượng/độ trễ cao |
-| Lưu trữ lạnh hoặc thư viện dữ liệu lớn có truy cập thưa | HDD có thể phù hợp, kết hợp nhiều bản sao | Chi phí/TB thường thấp; cần quản lý môi trường và kiểm tra khả năng đọc |
-| Máy tính xách tay thường xuyên di chuyển | SSD | Không có cụm đĩa quay/đầu đọc cơ học |
-| Nhật ký ghi liên tục, cơ sở dữ liệu giao dịch | SSD có endurance phù hợp hoặc hệ lưu trữ chuyên dụng | Cần tính lượng ghi, p99 latency, bảo vệ mất điện và bảo hành |
-| Máy chủ ảo hóa với nhiều máy ảo cùng truy cập | SSD/NVMe thường có lợi | Nhiều luồng I/O ngẫu nhiên đồng thời; phải xét queue depth, QoS và độ trễ đuôi |
+| OS, applications, development environments | SSD | Many small random reads; low latency improves responsiveness |
+| Databases with many random queries | SSD, considering appropriate endurance and latency | IOPS and latency affect response time; write endurance must be checked |
+| Video, photos, or large sequential reads, high capacity | HDD or SSD depending on requirements | HDDs can save cost/TB; SSDs help if high throughput/low latency is needed |
+| Cold storage or large rarely accessed archives | HDD can be suitable, combined with multiple copies | Cost/TB is usually lower; requires environmental management and readability checks |
+| Frequently moved laptops | SSD | No spinning platter/mechanical head assembly |
+| Continuous logging, transactional databases | Endurance-rated SSD or dedicated storage system | Must account for write volume, p99 latency, power-loss protection, and warranty |
+| Virtualization hosts with many concurrent VMs | SSD/NVMe usually beneficial | Many concurrent random I/O streams; must consider queue depth, QoS, and tail latency |
 
-Ví dụ chọn thiết bị cho hai tình huống:
+Examples for choosing devices in two scenarios:
 
-**Tình huống A – máy cá nhân khởi động chậm**
+**Scenario A – Personal computer boots slowly**
 
-Máy dùng HDD, CPU không quá bận nhưng thời gian mở ứng dụng lâu. Hệ điều hành thường đọc nhiều tệp nhỏ và metadata. Chuyển hệ điều hành và ứng dụng sang SSD có thể giảm thời gian chờ định vị ngẫu nhiên. Nếu RAM thiếu khiến máy phải swap nhiều, nâng cấp SSD có thể giảm mức độ khó chịu so với HDD, nhưng xử lý gốc vẫn có thể là thiếu RAM.
+The machine uses an HDD, CPU is not heavily loaded, yet opening apps takes a long time. The OS frequently reads many small files and metadata. Moving the OS and applications to an SSD can reduce random positioning wait times. If insufficient RAM forces heavy swapping, upgrading to an SSD can make it less painful than an HDD, though the root fix may still be adding RAM.
 
-**Tình huống B – máy chủ lưu trữ video**
+**Scenario B – Video storage server**
 
-Máy chủ chủ yếu lưu tệp lớn, dung lượng hàng chục TB, nhiều yêu cầu đọc tuần tự. HDD có thể đạt mục tiêu chi phí và thông lượng tổng thể nếu thiết kế đủ số ổ, mạng và cache phù hợp. SSD có thể dùng cho metadata, index hoặc dữ liệu cần độ trễ thấp. Cần xem số người dùng đồng thời và yêu cầu độ sẵn sàng trước khi quyết định.
+The server primarily stores large files totaling tens of terabytes, with mostly sequential read requests. HDDs can meet cost and aggregate throughput goals if designed with enough drives, networking, and appropriate caching. SSDs can be used for metadata, indexes, or latency-sensitive data. Concurrent user count and availability requirements must be weighed before deciding.
 
-## 9. Đo hiệu năng lưu trữ một cách công bằng
+## 9. Measuring Storage Performance Fairly
 
-Một kết quả benchmark chỉ có ý nghĩa khi mô tả rõ cách đo. Trước khi so sánh, cần ghi lại:
+A benchmark result is meaningful only when the test methodology is clearly documented. Before comparing, record:
 
-1. **Loại thao tác:** đọc, ghi, hay hỗn hợp; tuần tự hay ngẫu nhiên.
-2. **Kích thước khối:** 4 KiB, 16 KiB, 128 KiB hay kích thước khác.
-3. **Mức song song:** số luồng và queue depth.
-4. **Thời lượng và dung lượng dữ liệu:** test ngắn có thể chỉ đo cache; test dài có thể chạm giới hạn ghi bền vững và GC.
-5. **Trạng thái thiết bị:** mức đầy, nhiệt độ, TRIM, cache, tải nền và thời gian nghỉ trước đo.
-6. **Mốc thời gian:** đo ở ứng dụng, hệ điều hành hay thiết bị.
-7. **Phân phối độ trễ:** báo p50/p95/p99 cùng IOPS và thông lượng khi phù hợp.
+1. **Operation type:** read, write, or mixed; sequential or random.
+2. **Block size:** 4 KiB, 16 KiB, 128 KiB, or other sizes.
+3. **Concurrency:** number of threads and queue depth.
+4. **Duration and data size:** short tests may measure only cache; long tests can hit sustained write limits and GC.
+5. **Device state:** fullness, temperature, TRIM, cache, background load, and preconditioning/rest time.
+6. **Measurement point:** measured at the application, OS, or device level.
+7. **Latency distribution:** report p50/p95/p99 alongside IOPS and throughput where appropriate.
 
-### 9.1. Các phép đo nên tách riêng
+### 9.1. Tests That Should Be Separated
 
-| Bài đo | Mục tiêu | Chỉ số cần quan sát |
+| Test | Target | Metrics to Observe |
 | --- | --- | --- |
-| Đọc tuần tự khối lớn | Sao chép tệp lớn, phát luồng dữ liệu | MB/s hoặc GB/s |
-| Ghi tuần tự dài | Ghi video, sao lưu, ingest dữ liệu | Tốc độ ổn định theo thời gian, p95/p99, nhiệt |
-| Đọc ngẫu nhiên 4 KiB | Tải nhiều trang nhỏ, metadata, một số workload DB | IOPS và latency |
-| Ghi ngẫu nhiên 4 KiB | Nhật ký, cập nhật trang dữ liệu | IOPS, latency, độ bền ghi |
-| Hỗn hợp đọc/ghi | Workload gần thực tế của máy chủ | Thông lượng, latency theo phân vị, độ ổn định |
+| Large-block sequential read | Large file copying, data streaming | MB/s or GB/s |
+| Sustained sequential write | Video recording, backups, data ingest | Stability over time, p95/p99, temperature |
+| 4 KiB random read | Loading small pages, metadata, some DB workloads | IOPS and latency |
+| 4 KiB random write | Logging, data page updates | IOPS, latency, write endurance |
+| Mixed read/write | Realistic server workloads | Throughput, percentile latency, stability |
 
-Một số SSD có tốc độ ghi rất cao trong thời gian ngắn nhờ cache. Khi cache đầy, tốc độ có thể giảm về mức ghi trực tiếp vào NAND. Vì thế, benchmark kéo dài thường hữu ích hơn nếu workload thật ghi liên tục.
+Some SSDs exhibit very high write speeds briefly due to caching. Once the cache fills, speed can drop to direct-to-NAND levels. Thus, extended benchmarks are usually more informative when real workloads write continuously.
 
-### 9.2. Tránh các kết luận sai từ benchmark
+### 9.2. Avoiding Misleading Benchmark Conclusions
 
-- Không so IOPS đọc 4 KiB ở QD 1 của ổ A với IOPS đọc 4 KiB ở QD 32 của ổ B rồi kết luận ổ nào nhanh hơn cho ứng dụng.
-- Không so tốc độ burst của SSD mới với tốc độ ghi bền vững của thiết bị đã đầy và đang chịu GC.
-- Không đo khi page cache đang giữ toàn bộ dữ liệu rồi cho rằng đó là tốc độ thiết bị.
-- Không chạy benchmark ghi phá hủy trực tiếp trên thiết bị chứa dữ liệu quan trọng.
-- Không coi thông lượng tuần tự tối đa là đại diện cho độ trễ truy cập ngẫu nhiên.
+- Do not compare 4 KiB random read IOPS at QD 1 of drive A against QD 32 of drive B and conclude which is faster for an application.
+- Do not compare the burst speed of an empty SSD against the sustained write speed of a full drive undergoing GC.
+- Do not measure while the page cache holds the entire dataset and mistake it for device speed.
+- Do not run destructive write benchmarks directly on devices holding important data.
+- Do not treat peak sequential throughput as representative of random-access latency.
 
-Trong Linux, công cụ như `fio` có thể tạo workload I/O có kiểm soát; `iostat` hỗ trợ quan sát hoạt động thiết bị; `smartctl` và công cụ của nhà sản xuất có thể đọc sức khỏe thiết bị. Trên Windows có Performance Monitor và công cụ quản lý/giám sát của hãng. Cần đọc hướng dẫn công cụ và dùng tệp thử nghiệm riêng; tham số benchmark ghi có thể làm thay đổi dữ liệu đích.
+On Linux, tools like `fio` can generate controlled I/O workloads; `iostat` helps observe device activity; `smartctl` and vendor utilities can read device health. On Windows, Performance Monitor and vendor management/monitoring tools are available. Read tool documentation carefully and use dedicated test files; write benchmark parameters can alter target data.
 
-## 10. Vận hành và bảo vệ dữ liệu
+## 10. Operations and Data Protection
 
-Hiệu năng cao không thay thế được độ tin cậy. Một hệ thống lưu trữ tốt cần kết hợp thiết bị phù hợp, giám sát, sao lưu và quy trình phục hồi.
+High performance cannot replace reliability. A sound storage system combines appropriate hardware, monitoring, backups, and recovery procedures.
 
-### 10.1. Để lại không gian trống và theo dõi tải ghi
+### 10.1. Leave Free Space and Monitor Write Load
 
-SSD gần đầy có thể ít page trống để ghi mới, khiến GC phải di chuyển nhiều dữ liệu hợp lệ hơn. Một phần dung lượng dự phòng (*over-provisioning*) giúp controller có không gian quản lý, nhưng mức tối ưu tùy workload và sản phẩm. Không có một tỷ lệ trống đúng cho mọi SSD; hãy theo khuyến nghị của nhà sản xuất và theo dõi hiệu năng khi thiết bị đầy.
+A nearly full SSD may have fewer free pages for new writes, forcing GC to relocate more valid data. Spare capacity (*over-provisioning*) gives the controller room to manage writes, though the optimal amount depends on workload and product. There is no single free-space percentage right for every SSD; follow manufacturer recommendations and monitor performance as the drive fills.
 
-Nếu workload ghi rất lớn, nên ước lượng lượng dữ liệu host ghi mỗi ngày, so sánh DWPD/TBW và chọn ổ có endurance phù hợp. Không nên tối ưu bằng cách bỏ qua nhu cầu bảo vệ dữ liệu hoặc dùng ổ tiêu dùng cho tải ghi vượt xa thiết kế mà không đánh giá.
+For very write-heavy workloads, estimate daily host writes, compare against DWPD/TBW, and select drives with appropriate endurance. Do not optimize cost by ignoring data protection requirements or pushing consumer drives far beyond their rated write workloads without evaluation.
 
-### 10.2. Nhiệt độ, nguồn điện và mất điện
+### 10.2. Temperature, Power, and Power Loss
 
-SSD NVMe hiệu năng cao có thể giảm tốc khi nóng (*thermal throttling*). HDD cũng cần hoạt động trong dải nhiệt độ phù hợp. Hệ thống cần thông gió và nguồn điện ổn định.
+High-performance NVMe SSDs can throttle when hot (*thermal throttling*). HDDs also need to operate within specified temperature ranges. Systems require proper airflow and stable power.
 
-Với thiết bị/ứng dụng yêu cầu bảo vệ dữ liệu khi mất điện, cần xem thiết bị có **power-loss protection (PLP)** hay không và hệ thống có thực hiện flush đúng cách không. Một SSD có cache ghi volatile mà không có bảo vệ phù hợp có thể mất dữ liệu đang chờ ghi khi nguồn bị cắt. PLP, firmware, controller và thiết kế hệ thống cùng quyết định khả năng bảo vệ.
+For devices/applications requiring data protection during power loss, check whether the device has **power-loss protection (PLP)** and whether the system issues flushes properly. An SSD with a volatile write cache without adequate protection can lose pending writes when power is cut. PLP, firmware, controller, and system design jointly determine protection capability.
 
-### 10.3. Flush, fsync và tính bền vững của thao tác ghi
+### 10.3. Flush, fsync, and Write Durability
 
-Ứng dụng có thể gọi `write` nhưng dữ liệu vẫn đang ở cache của hệ điều hành hoặc thiết bị. Nếu nghiệp vụ cần dữ liệu đã được đẩy xuống tầng lưu trữ bền vững, ứng dụng/hệ thống tệp cần dùng cơ chế đồng bộ phù hợp như `fsync` trên nền tảng Unix hoặc API tương ứng, đồng thời thiết bị phải thực hiện đúng cam kết flush.
+An application may call `write` while data still resides in OS or device caches. If business requirements demand that data be pushed to persistent storage, the application/filesystem must use an appropriate synchronization mechanism such as `fsync` on Unix platforms or an equivalent API, and the device must honor flush commitments properly.
 
-Điều này đặc biệt quan trọng với cơ sở dữ liệu và nhật ký giao dịch. “Hàm ghi trả về thành công” không phải lúc nào cũng đồng nghĩa dữ liệu đã tồn tại an toàn trên vật liệu lưu trữ sau một sự cố nguồn điện. Cần hiểu semantics của API, cache thiết bị, bộ điều khiển và cấu hình hệ thống.
+This is especially critical for databases and transaction logs. A "write call returned success" does not always mean data safely resides on physical storage media after a power failure. Understand the semantics of the APIs, device caches, controllers, and system configuration.
 
-### 10.4. RAID không thay thế backup
+### 10.4. RAID Does Not Replace Backups
 
-RAID có thể tăng khả năng chịu lỗi ổ đĩa hoặc cải thiện thông lượng tùy cấu hình, nhưng không bảo vệ khỏi mọi tình huống như xóa nhầm, mã độc mã hóa dữ liệu, lỗi ứng dụng, cháy nổ hoặc mất toàn bộ máy chủ. **Backup** cần có bản sao độc lập và quy trình kiểm tra khôi phục.
+RAID can improve drive fault tolerance or throughput depending on configuration, but it does not protect against accidental deletion, ransomware encryption, application bugs, fire, or loss of the entire server. **Backups** require independent copies and tested restore procedures.
 
-Một nguyên tắc thường dùng là 3-2-1: giữ ít nhất ba bản sao dữ liệu, trên hai loại phương tiện hoặc hệ thống khác nhau, trong đó có một bản sao ở địa điểm khác. Cách triển khai phải phù hợp mức quan trọng và chi phí của dữ liệu. Backup chỉ có giá trị khi kiểm tra được rằng có thể khôi phục.
+A common guideline is 3-2-1: keep at least three copies of data, on two different media types or systems, with one copy offsite. Implementation must match the criticality and cost of the data. A backup is only valuable when verified to be restorable.
 
-## 11. Tình huống phân tích
+## 11. Case Analysis Scenarios
 
-### Tình huống 1: SSD có tốc độ đọc quảng cáo cao nhưng ứng dụng vẫn chậm
+### Scenario 1: An SSD Has High Advertised Read Speeds, Yet the App Feels Slow
 
-**Quan sát:** benchmark tuần tự cho thấy hàng GB/s, nhưng mở ứng dụng vẫn mất nhiều giây.
+**Observation:** sequential benchmarks show multiple GB/s, yet opening the application still takes several seconds.
 
-**Phân tích:**
+**Analysis:**
 
-- Ứng dụng có thể đọc hàng nghìn tệp nhỏ thay vì một tệp lớn.
-- Độ trễ từng thao tác, số lần truy cập, cache hit/miss và khởi chạy tiến trình có thể quan trọng hơn thông lượng tối đa.
-- CPU có thể mất thời gian giải nén, kiểm tra chữ ký, biên dịch hoặc nạp thư viện.
-- Ổ có thể đang nóng, đầy hoặc có tải nền.
+- The application may be reading thousands of small files rather than one large file.
+- Per-operation latency, access count, cache hits/misses, and process startup can matter more than peak throughput.
+- The CPU may spend time decompressing, verifying signatures, compiling, or loading libraries.
+- The drive may be overheating, nearly full, or experiencing background load.
 
-**Cách kiểm tra:** đo thời gian I/O thực tế, quan sát IOPS/latency và CPU; phân biệt thời gian đọc thiết bị với thời gian xử lý sau khi đọc.
+**How to check:** measure actual I/O times, observe IOPS/latency and CPU; separate device read time from post-read processing time.
 
-### Tình huống 2: HDD có thông lượng tốt nhưng truy vấn cơ sở dữ liệu chậm
+### Scenario 2: An HDD Has Good Throughput, Yet Database Queries Are Slow
 
-**Quan sát:** đọc tệp lớn đạt tốc độ cao, nhưng truy vấn theo khóa vẫn chậm.
+**Observation:** reading large files achieves high speeds, yet keyed queries remain slow.
 
-**Phân tích:** truy vấn có thể đọc các trang nhỏ ở vị trí rải rác. Seek và rotational latency lặp lại làm thời gian chờ lớn. Đọc tuần tự hàng trăm MB/s không loại bỏ được chi phí định vị cho nhiều lần đọc nhỏ.
+**Analysis:** queries may be reading small pages at scattered locations. Repeated seek and rotational latency make wait times large. Hundreds of MB/s of sequential read speed does not eliminate positioning overhead for many small reads.
 
-**Cách kiểm tra:** xem kích thước và kiểu I/O, mức cache hit, số lần truy cập ngẫu nhiên, p95/p99 latency; cân nhắc SSD cho dữ liệu/index hoạt động thường xuyên.
+**How to check:** inspect I/O sizes and patterns, cache hit rates, random access counts, and p95/p99 latency; consider SSDs for frequently accessed data/indexes.
 
-### Tình huống 3: SSD ghi nhanh lúc đầu rồi giảm mạnh
+### Scenario 3: An SSD Writes Fast Initially, Then Slows Sharply
 
-**Quan sát:** sao chép tệp lớn bắt đầu nhanh, sau một khoảng thời gian tốc độ giảm.
+**Observation:** copying a large file starts fast, then speed drops after a period of time.
 
-**Phân tích có thể có:** SLC cache đã dùng hết; GC phải giải phóng block; thiết bị nóng và throttling; ổ gần đầy hoặc workload có write amplification cao.
+**Possible analysis:** the SLC cache is exhausted; GC must free blocks; the device is hot and throttling; the drive is nearly full or the workload has high write amplification.
 
-**Cách kiểm tra:** theo dõi tốc độ theo thời gian, nhiệt độ, dung lượng trống và trạng thái thiết bị; kiểm tra đặc tính ghi sustained của đúng model. Không kết luận ổ hỏng chỉ từ hiện tượng giảm tốc.
+**How to check:** monitor speed over time, temperature, free space, and device status; check sustained write characteristics for the exact model. Do not conclude a drive is failing solely from this slowdown.
 
-### Tình huống 4: SSD vẫn báo khỏe nhưng dữ liệu không đọc được
+### Scenario 4: An SSD Reports Healthy, Yet Data Cannot Be Read
 
-**Quan sát:** công cụ tổng quát báo trạng thái tốt nhưng một số tệp lỗi.
+**Observation:** overall status tools report healthy, yet some files are corrupted.
 
-**Phân tích:** SMART là nguồn giám sát, không phải chứng nhận mọi byte đều có thể đọc. Lỗi có thể nằm ở filesystem, cáp/giao tiếp, nguồn, firmware, controller hoặc vùng dữ liệu. Thiết bị có thể gặp lỗi đột ngột.
+**Analysis:** SMART is a monitoring source, not a certification that every byte is readable. Errors can lie in the filesystem, cables/interface, power, firmware, controller, or data regions. Devices can fail suddenly.
 
-**Cách xử lý:** ngừng các thao tác ghi không cần thiết, giữ nguyên hiện trạng khi cần phục hồi, thu thập log và dùng bản sao lưu đã kiểm tra. Không dựa vào trạng thái SMART đơn lẻ để bỏ qua backup.
+**How to handle:** stop unnecessary writes, preserve current state if recovery is needed, collect logs, and restore from verified backups. Never rely on a single SMART status to skip backups.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Bài 1: tính độ trễ quay trung bình
+### Exercise 1: Calculating Average Rotational Latency
 
-Một HDD quay ở 5.400 RPM. Giả sử yêu cầu đến ngẫu nhiên theo vị trí góc, hãy ước lượng thời gian chờ quay trung bình.
+An HDD spins at 5,400 RPM. Assuming requests arrive at random angular positions, estimate the average rotational latency.
 
-**Gợi ý:** dùng nửa thời gian một vòng quay:
-
-\[
-T_{\text{avg}} = \frac{60}{2 \times 5400}\ \text{giây}
-\approx 5{,}56\ \text{ms}
-\]
-
-Đây chưa phải tổng độ trễ đọc vì còn seek, truyền dữ liệu và hàng đợi.
-
-### Bài 2: phân biệt IOPS và thông lượng
-
-Một thiết bị thực hiện 50.000 IOPS với khối 8 KiB. Thông lượng dữ liệu lý thuyết xấp xỉ bao nhiêu MiB/s nếu mọi I/O chuyển đủ một khối?
-
-**Gợi ý:**
+**Hint:** use half the time of one revolution:
 
 \[
-50.000 \times 8.192\ \text{byte}
-= 409.600.000\ \text{byte/s}
-\approx 390{,}6\ \text{MiB/s}
+T_{\text{avg}} = \frac{60}{2 \times 5400}\ \text{seconds}
+\approx 5.56\ \text{ms}
 \]
 
-Đây là quy đổi từ IOPS và block size, chưa xét overhead và giới hạn thực tế.
+This is not total read latency because seek time, data transfer, and queuing still remain.
 
-### Bài 3: workload nào cần SSD?
+### Exercise 2: Distinguishing IOPS and Throughput
 
-Một máy tính có hai tác vụ: (a) phát một tệp video lớn theo thứ tự; (b) khởi động nhiều ứng dụng cùng lúc, mỗi ứng dụng đọc hàng trăm tệp nhỏ. Tác vụ nào thường thể hiện lợi thế SSD rõ hơn và vì sao?
+A device performs 50,000 IOPS with 8 KiB blocks. Approximately what theoretical data throughput in MiB/s does this represent if every I/O transfers a full block?
 
-**Gợi ý:** (b) thường hưởng lợi rõ vì nhiều thao tác đọc ngẫu nhiên nhỏ chịu chi phí seek và rotational latency trên HDD. (a) là đọc tuần tự nên HDD có thể đáp ứng nếu thông lượng đủ.
-
-### Bài 4: tính DWPD
-
-Một SSD 2 TB có định mức 1 DWPD. Theo cách tính đơn giản, tổng dung lượng host ghi tương đương trong 5 năm là bao nhiêu TB?
-
-**Gợi ý:**
+**Hint:**
 
 \[
-2\ TB \times 1 \times 365 \times 5 = 3.650\ TB
+50,000 \times 8,192\ \text{bytes}
+= 409,600,000\ \text{bytes/s}
+\approx 390.6\ \text{MiB/s}
 \]
 
-Đây là phép quy đổi định mức, không phải lời hứa rằng ổ chỉ hỏng sau đúng lượng ghi này.
+This is a conversion from IOPS and block size, before accounting for overhead and practical limits.
 
-### Bài 5: vì sao TRIM hữu ích?
+### Exercise 3: Which Workload Needs an SSD?
 
-Một người dùng xóa 200 GB dữ liệu trên SSD. Vì sao TRIM có thể giúp hiệu năng ghi về sau?
+A computer runs two tasks: (a) playing a large video file sequentially; (b) launching multiple applications simultaneously, each reading hundreds of small files. Which task typically shows a clearer SSD advantage and why?
 
-**Gợi ý:** TRIM cho SSD biết những LBA tương ứng không còn dữ liệu cần giữ. Controller có thể thu hồi các page liên quan trong quá trình GC, tạo thêm block/page trống. TRIM không nhất thiết xóa vật lý ngay tức thời.
+**Hint:** (b) typically benefits noticeably because many small random reads suffer seek and rotational latency on an HDD. (a) is sequential reading, which an HDD can handle if throughput is sufficient.
 
-### Bài 6: chọn ổ cho máy chủ log
+### Exercise 4: Calculating DWPD
 
-Máy chủ ghi liên tục 500 GB/ngày vào nhật ký, cần độ trễ ổn định và dữ liệu phải tồn tại sau mất điện. Những tiêu chí nào cần xem ngoài tốc độ tuần tự tối đa?
+A 2 TB SSD is rated at 1 DWPD. Under a simple calculation, how many TB of equivalent host writes is that over 5 years?
 
-**Gợi ý:** tính DWPD/TBW theo dung lượng và thời hạn, xem sustained write và p99 latency, PLP, cơ chế flush, nhiệt, bảo hành, khả năng chịu lỗi, backup và cách ứng dụng ghi đồng bộ.
+**Hint:**
 
-## 13. Thuật ngữ cốt lõi
+\[
+2\ TB \times 1 \times 365 \times 5 = 3,650\ TB
+\]
 
-| Thuật ngữ | Ý nghĩa |
+This is a rating conversion, not a guarantee that the drive will only fail after exactly this write volume.
+
+### Exercise 5: Why Is TRIM Helpful?
+
+A user deletes 200 GB of data on an SSD. Why can TRIM help subsequent write performance?
+
+**Hint:** TRIM informs the SSD that the corresponding LBAs no longer hold data that needs to be retained. The controller can reclaim the associated pages during GC, freeing up blocks/pages. TRIM does not necessarily physically erase immediately.
+
+### Exercise 6: Choosing a Drive for a Log Server
+
+A server continuously writes 500 GB/day to logs, requires consistent latency, and data must survive power loss. What criteria should be evaluated beyond peak sequential speed?
+
+**Hint:** calculate DWPD/TBW for capacity and warranty period, examine sustained write and p99 latency, PLP, flush behavior, thermals, warranty, fault tolerance, backups, and how the application performs synchronous writes.
+
+## 13. Core Terminology
+
+| Term | Meaning |
 | --- | --- |
-| **HDD** | Thiết bị lưu trữ từ tính có đĩa quay và đầu đọc/ghi cơ học |
-| **SSD** | Thiết bị lưu trữ thể rắn, thường dùng NAND flash |
-| **Seek time** | Thời gian di chuyển đầu đọc HDD đến vùng cần truy cập |
-| **Rotational latency** | Thời gian chờ sector quay đến vị trí đầu đọc |
-| **Sequential / random I/O** | Truy cập các khối liên tiếp / truy cập các vị trí không liền kề |
-| **Latency** | Thời gian phản hồi một yêu cầu theo mốc đo xác định |
-| **IOPS** | Số thao tác I/O hoàn tất mỗi giây |
-| **Throughput** | Lượng dữ liệu truyền trong một đơn vị thời gian |
-| **Queue depth** | Số yêu cầu I/O đang chờ/được xử lý đồng thời |
-| **NAND page / erase block** | Đơn vị thường đọc/ghi / đơn vị xóa trong flash NAND |
-| **FTL** | Lớp chuyển đổi địa chỉ logic sang vị trí NAND vật lý |
-| **Garbage collection** | Thu gom page hợp lệ và xóa block để tái sử dụng |
-| **TRIM** | Thông tin hệ điều hành báo các khối logic không còn được sử dụng |
-| **Wear leveling** | Phân phối hoạt động ghi/xóa để tránh hao mòn tập trung |
-| **Write amplification** | Tỷ lệ byte ghi xuống NAND so với byte host yêu cầu ghi |
-| **TBW / DWPD** | Định mức tổng lượng ghi / số lần ghi tương đương dung lượng ổ mỗi ngày |
-| **SATA / NVMe / PCIe / M.2** | Giao tiếp / giao thức / liên kết / chuẩn kích thước và đầu nối module |
-| **PLP** | Cơ chế bảo vệ dữ liệu đang ghi khi nguồn điện bị mất |
+| **HDD** | Magnetic storage device with spinning platters and mechanical read/write heads |
+| **SSD** | Solid-state storage device, typically using NAND flash |
+| **Seek time** | Time for an HDD read head to move to the target region |
+| **Rotational latency** | Time spent waiting for the sector to rotate under the read head |
+| **Sequential / random I/O** | Accessing contiguous blocks / accessing non-contiguous locations |
+| **Latency** | Response time for a request at a defined measurement point |
+| **IOPS** | Number of I/O operations completed per second |
+| **Throughput** | Amount of data transferred per unit of time |
+| **Queue depth** | Number of I/O requests pending/in flight concurrently |
+| **NAND page / erase block** | Typical read/write unit / erase unit in NAND flash |
+| **FTL** | Layer translating logical addresses to physical NAND locations |
+| **Garbage collection** | Collecting valid pages and erasing blocks for reuse |
+| **TRIM** | Notification from OS reporting logical blocks no longer in use |
+| **Wear leveling** | Distributing write/erase activity to avoid concentrated wear |
+| **Write amplification** | Ratio of bytes written to NAND versus bytes requested by the host |
+| **TBW / DWPD** | Rated total bytes written / drive writes per day |
+| **SATA / NVMe / PCIe / M.2** | Interface / protocol / interconnect / module form factor and connector standard |
+| **PLP** | Mechanism protecting in-flight writes when power is lost |
 
-Khi đánh giá một thiết bị lưu trữ, hãy bắt đầu từ câu hỏi **workload thực sự làm gì**: đọc hay ghi, tuần tự hay ngẫu nhiên, khối lớn hay nhỏ, ít hay nhiều yêu cầu đồng thời, và dữ liệu có cần được xác nhận bền vững ngay lập tức không. HDD có lợi thế về chi phí trên mỗi TB và có thể phục vụ tốt dữ liệu dung lượng lớn, truy cập tuần tự. SSD thường nổi bật ở độ trễ và IOPS, đặc biệt với truy cập ngẫu nhiên; đổi lại cần quan tâm đến endurance, GC, nhiệt và điều kiện ghi. Lựa chọn đúng phải đi cùng đo lường thực tế, giám sát sức khỏe và backup có kiểm chứng.
+When evaluating a storage device, start with the question **what does the workload actually do**: reads or writes, sequential or random, large or small blocks, few or many concurrent requests, and does data need immediate persistent confirmation? HDDs hold a cost-per-TB advantage and can serve large-capacity, sequential workloads well. SSDs typically excel in latency and IOPS, especially for random access; in return, endurance, GC, thermals, and write conditions require attention. The right choice must be paired with real-world measurement, health monitoring, and verified backups.

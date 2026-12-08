@@ -1,16 +1,16 @@
-# Ký hiệu hướng người dùng trong DSL
+# User-Facing Notation in DSLs
 
-Ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) được tạo ra để người dùng diễn đạt công việc bằng những khái niệm quen thuộc của một lĩnh vực. Một phần quan trọng quyết định DSL có dễ sử dụng hay không là **ký hiệu hướng người dùng** (*user-facing notation*): cách các khái niệm, quy tắc và thao tác được thể hiện ra bên ngoài để người dùng đọc, viết và trao đổi.
+A Domain-Specific Language (DSL) is created so users can express work using familiar concepts from a specific domain. A major factor deciding whether a DSL is easy to use is **user-facing notation**: how concepts, rules, and operations are presented externally for users to read, write, and share.
 
-Ký hiệu hướng người dùng bao gồm từ khóa, tên định danh, toán tử, dấu phân cách, cách nhóm biểu thức, cách viết giá trị, quy tắc xuống dòng và những quy ước trình bày khác. Nó là bề mặt mà người dùng trực tiếp tiếp xúc. Phía sau bề mặt đó, hệ thống có thể phân tích văn bản thành cây cú pháp, mô hình trung gian hoặc cấu trúc dữ liệu để kiểm tra và thực thi.
+User-facing notation encompasses keywords, identifiers, operators, delimiters, expression grouping, value formats, line-breaking rules, and other layout conventions. It is the surface users interact with directly. Behind that surface, the system may parse text into a syntax tree, an intermediate model, or data structures for validation and execution.
 
-Thiết kế ký hiệu không chỉ là chọn dấu ngoặc hay tên lệnh. Cần hiểu ai sẽ viết DSL, họ biết thuật ngữ nào, loại lỗi nào dễ xảy ra, nội dung có cần được đọc bởi người không phải lập trình viên hay không, và cú pháp sẽ được duy trì trong bao lâu. Một ký hiệu tốt giúp người dùng nhận ra ý nghĩa và dự đoán được hành vi; một ký hiệu tùy tiện có thể khiến DSL khó học, khó đọc và khó mở rộng.
+Designing notation is more than picking brackets or command names. You must understand who will write the DSL, what terminology they know, what errors are likely to happen, whether non-programmers need to read the content, and how long the syntax will be maintained. Good notation helps users recognize meaning and predict behavior; arbitrary notation can make a DSL hard to learn, hard to read, and hard to extend.
 
-## 1. Ký hiệu hướng người dùng là gì?
+## 1. What Is User-Facing Notation?
 
-### 1.1. Phần bề mặt của ngôn ngữ
+### 1.1. The Surface of the Language
 
-Ký hiệu hướng người dùng là cách một DSL biểu diễn nội dung ở dạng mà người dùng có thể đọc hoặc tạo ra. Ví dụ, một quy tắc giảm giá có thể được viết:
+User-facing notation is how a DSL presents content in a form users can read or produce. For example, a discount rule might be written as:
 
 ~~~text
 rule WeekendDiscount {
@@ -19,57 +19,57 @@ rule WeekendDiscount {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **rule**, **when**, **then**, **is**, **or** là các từ khóa hoặc từ nối có ý nghĩa cú pháp.
-- **WeekendDiscount** là tên định danh của quy tắc.
-- **order.day** là cách tham chiếu đến một thuộc tính miền.
-- **Saturday**, **Sunday** là các giá trị được DSL hiểu theo một kiểu dữ liệu.
-- **10%** là một giá trị phần trăm.
-- Dấu ngoặc nhọn và xuống dòng giúp nhóm phần điều kiện với phần hành động.
+- **rule**, **when**, **then**, **is**, **or** are keywords or connectors with syntactic meaning.
+- **WeekendDiscount** is the identifier naming the rule.
+- **order.day** is a reference to a domain property.
+- **Saturday**, **Sunday** are values understood by the DSL under a data type.
+- **10%** is a percentage value.
+- Curly braces and line breaks group the condition part with the action part.
 
-Người viết có thể đọc quy tắc này như một câu mô tả chính sách. Parser có thể chuyển nó thành AST, còn runtime thực hiện hành động theo ngữ nghĩa đã định nghĩa.
+Authors can read this rule like a policy statement. The parser can transform it into an AST, while the runtime executes the action according to defined semantics.
 
-### 1.2. Phân biệt ký hiệu bên ngoài và biểu diễn bên trong
+### 1.2. Distinguishing External Notation from Internal Representation
 
-Một khái niệm miền có thể được trình bày theo nhiều cách. Ví dụ, người dùng viết:
+A domain concept can be presented in multiple ways. For example, a user writes:
 
 ~~~text
 order.total >= 500000
 ~~~
 
-Parser có thể tạo ra một node so sánh với hai toán hạng. Hệ thống không cần giữ nguyên cách viết ban đầu để đánh giá biểu thức; nó có thể dùng một cấu trúc nội bộ chuẩn hóa.
+The parser can build a comparison node with two operands. The system does not need to keep the exact original text form to evaluate the expression; it can use a normalized internal structure.
 
-| Lớp | Vai trò | Ví dụ |
+| Layer | Role | Example |
 |---|---|---|
-| Ký hiệu hướng người dùng | Cách người dùng viết và đọc | order.total >= 500000 |
-| Cấu trúc cú pháp | Mô tả quan hệ giữa các thành phần | Node GreaterThan với hai toán hạng |
-| Biểu diễn ngữ nghĩa | Mô tả ý nghĩa sau khi kiểm tra kiểu và miền | So sánh tổng đơn hàng với ngưỡng tiền |
-| Cách thực thi | Thực hiện hoặc chuyển đổi biểu thức | Đánh giá trong runtime hoặc sinh điều kiện truy vấn |
+| User-facing notation | How users write and read | order.total >= 500000 |
+| Syntactic structure | Describes relationships between elements | GreaterThan node with two operands |
+| Semantic representation | Describes meaning after type and domain checking | Comparing order total against a monetary threshold |
+| Execution mechanism | Evaluates or translates the expression | Runtime evaluation or generating a query predicate |
 
-Tách các lớp này giúp nhóm có thể cải thiện parser, tối ưu hoặc thay backend mà không nhất thiết phải thay đổi cú pháp người dùng đang sử dụng. Tuy nhiên, nếu ký hiệu bên ngoài thay đổi, nội dung DSL đã lưu có thể cần được chuyển đổi hoặc tiếp tục được hỗ trợ.
+Separating these layers allows a team to improve the parser, optimize, or swap backends without necessarily altering the syntax users rely on. However, if external notation changes, stored DSL content may need migration or continued backward compatibility.
 
-### 1.3. Ký hiệu văn bản và các dạng biểu diễn khác
+### 1.3. Textual Notation and Other Representations
 
-DSL thường dùng văn bản, nhưng ký hiệu hướng người dùng không bắt buộc chỉ là văn bản thuần.
+DSLs commonly use text, but user-facing notation does not have to be plain text alone.
 
-| Dạng biểu diễn | Cách người dùng tương tác | Ví dụ thường gặp |
+| Representation | How Users Interact | Common Examples |
 |---|---|---|
-| Văn bản | Gõ từ khóa, biểu thức và dấu phân cách | SQL, biểu thức chính quy, ngôn ngữ quy tắc |
-| Cấu hình có cấu trúc | Điền trường, khóa và giá trị | YAML hoặc JSON được giới hạn theo schema miền |
-| Bảng | Chỉnh sửa hàng và cột theo mẫu | Bảng điều kiện và hành động trong công cụ quy tắc |
-| Trực quan | Nối khối, nút hoặc mũi tên | Trình thiết kế workflow hoặc sơ đồ quy trình |
-| Kết hợp | Chỉnh sửa bằng giao diện và xem dạng văn bản | Trình soạn thảo có form, bảng và chế độ DSL text |
+| Textual | Type keywords, expressions, and delimiters | SQL, regular expressions, rule languages |
+| Structured configuration | Fill in fields, keys, and values | YAML or JSON constrained by a domain schema |
+| Tabular | Edit rows and columns in templates | Condition and action decision tables in rule tools |
+| Visual | Connect blocks, nodes, or arrows | Workflow designers or process diagrams |
+| Hybrid | Edit via UI and view as text | Editors with forms, tables, and a DSL text mode |
 
-Các dạng biểu diễn có thể cùng mô tả một mô hình miền. Dù chọn dạng nào, cần định nghĩa một ngữ nghĩa nhất quán để nội dung được hiểu giống nhau.
+Different representations can describe the same domain model. Regardless of which form is chosen, consistent semantics must be defined so content is understood identically.
 
-## 2. Mục tiêu của ký hiệu hướng người dùng
+## 2. Goals of User-Facing Notation
 
-### 2.1. Giúp người dùng diễn đạt đúng ý định
+### 2.1. Help Users Express Intent Accurately
 
-Người dùng thường nghĩ bằng các khái niệm của miền, chẳng hạn khách hàng, đơn hàng, hạn mức, vai trò hoặc thời hạn. Ký hiệu nên cho phép họ diễn đạt những khái niệm đó trực tiếp.
+Users think in domain concepts such as customer, order, limit, role, or deadline. Notation should let them express those concepts directly.
 
-Ví dụ, trong DSL chính sách:
+For example, in a policy DSL:
 
 ~~~text
 when customer.tier is GOLD
@@ -77,72 +77,72 @@ and order.total >= 2000000
 then grant freeShipping
 ~~~
 
-Người dùng có thể nhận ra đây là điều kiện áp dụng giao hàng miễn phí cho khách hàng hạng GOLD khi đơn hàng đạt ngưỡng quy định.
+Users can immediately recognize this as the condition granting free shipping to GOLD-tier customers when an order reaches the specified threshold.
 
-Nếu cùng quy tắc phải viết bằng các chỉ số nội bộ, mã trường hoặc tên hàm khó hiểu, người dùng sẽ phải ghi nhớ thêm một lớp ánh xạ giữa nghiệp vụ và kỹ thuật.
+If the same rule had to be written using internal indices, field codes, or obscure function names, users would have to memorize an extra mapping layer between business concepts and technical details.
 
-### 2.2. Giảm tải nhận thức
+### 2.2. Reduce Cognitive Load
 
-Ký hiệu quen thuộc giúp người dùng dành sự chú ý cho nội dung nghiệp vụ thay vì phải giải mã cú pháp.
+Familiar notation helps users focus on business content instead of decoding syntax.
 
-Ví dụ, toán tử so sánh **>=** thường quen thuộc với người đã học lập trình hoặc toán học. Nhưng với người dùng nghiệp vụ, cách viết **at least** hoặc **greater than or equal to** có thể dễ hiểu hơn.
+For example, the comparison operator **>=** is familiar to people trained in programming or mathematics. Yet for business users, writing **at least** or **greater than or equal to** may be easier to grasp.
 
-Không có một cách viết tốt nhất cho mọi đối tượng. Một DSL dành cho kỹ sư dữ liệu có thể ưu tiên biểu thức ngắn và toán tử quen thuộc. Một DSL dành cho nhân viên vận hành có thể ưu tiên câu lệnh gần với ngôn ngữ tự nhiên và biểu mẫu có hướng dẫn.
+There is no single best notation for all audiences. A DSL for data engineers might favor concise expressions and familiar operators. A DSL for operations staff might favor near-natural-language statements and guided forms.
 
-### 2.3. Tạo tính nhất quán
+### 2.3. Establish Consistency
 
-Cùng một ý nghĩa nên được biểu diễn theo cùng một quy ước. Nếu DSL dùng **is** để so sánh trạng thái ở một nơi nhưng dùng **equals** ở nơi khác mà không có khác biệt ngữ nghĩa, người dùng phải học hai cách viết cho cùng một thao tác.
+The same meaning should be expressed using the same convention. If a DSL uses **is** for status comparison in one place but **equals** elsewhere without a semantic difference, users must learn two ways to write the same operation.
 
-Tính nhất quán cần được giữ ở:
+Consistency should be maintained across:
 
-- Tên từ khóa và tên thuộc tính.
-- Cách viết giá trị và đơn vị.
-- Cách nhóm điều kiện.
-- Cách biểu diễn hành động.
-- Quy tắc đặt tên và namespace.
-- Cách hiển thị lỗi và cảnh báo.
+- Keyword names and property names.
+- Value and unit formatting.
+- Condition grouping.
+- Action expressions.
+- Naming and namespace conventions.
+- Error and warning presentation.
 
-### 2.4. Hỗ trợ khám phá và học tập
+### 2.4. Support Discoverability and Learning
 
-Một ký hiệu tốt giúp người dùng khám phá khả năng của DSL. Tên hàm rõ ràng, gợi ý hoàn thành, ví dụ gần với nghiệp vụ và thông báo lỗi cụ thể đều hỗ trợ quá trình học.
+Good notation helps users discover what the DSL can do. Clear function names, completion hints, domain-relevant examples, and concrete error messages all support learning.
 
-Nếu DSL có nhiều chức năng, không nên yêu cầu người dùng nhớ toàn bộ danh sách từ khóa. Trình soạn thảo có thể cung cấp autocomplete, mô tả tham số, ví dụ và gợi ý theo ngữ cảnh.
+If a DSL offers many capabilities, users should not be required to memorize the entire keyword list. Editors can provide autocomplete, parameter descriptions, examples, and context-aware suggestions.
 
-### 2.5. Dễ đọc lại và trao đổi
+### 2.5. Easy Re-Reading and Communication
 
-DSL thường được lưu trong kho mã, cơ sở dữ liệu hoặc hệ thống quản lý quy tắc. Một người khác có thể đọc nó sau nhiều tháng hoặc nhiều năm.
+DSL artifacts are often stored in repositories, databases, or rule management systems. Someone else may read them months or years later.
 
-Ký hiệu nên giúp người đọc hiểu:
+Notation should make it easy for readers to understand:
 
-- Quy tắc áp dụng cho đối tượng nào.
-- Điều kiện nào phải đúng.
-- Hành động nào sẽ xảy ra.
-- Giá trị và đơn vị được sử dụng.
-- Phần nào là tùy chọn và phần nào bắt buộc.
+- Which target or subject a rule applies to.
+- Which conditions must hold.
+- What actions will occur.
+- What values and units are used.
+- Which parts are optional and which are required.
 
-Tính dễ đọc lại quan trọng không kém tốc độ viết ban đầu. Cú pháp quá ngắn có thể tiết kiệm ký tự nhưng khiến người đọc phải đoán ý nghĩa.
+Re-readability matters just as much as initial writing speed. Overly terse syntax may save keystrokes but forces readers to guess meaning.
 
-## 3. Những thành phần cơ bản của ký hiệu
+## 3. Core Elements of Notation
 
-### 3.1. Từ khóa
+### 3.1. Keywords
 
-Từ khóa là những từ có ý nghĩa đặc biệt trong cú pháp, ví dụ:
+Keywords are words with special syntactic meaning, such as:
 
-- **rule** để khai báo một quy tắc.
-- **when** để bắt đầu điều kiện.
-- **then** để bắt đầu hành động.
-- **and**, **or**, **not** để kết hợp biểu thức logic.
-- **true**, **false**, **null** để biểu diễn giá trị đặc biệt.
+- **rule** to declare a rule.
+- **when** to begin a condition.
+- **then** to begin an action.
+- **and**, **or**, **not** to combine logical expressions.
+- **true**, **false**, **null** to represent special values.
 
-Từ khóa nên ngắn, nhất quán và tránh trùng với tên định danh phổ biến. Nếu DSL cho phép mở rộng từ khóa, cần có quy tắc namespace hoặc cơ chế tránh xung đột.
+Keywords should be concise, consistent, and avoid colliding with common identifiers. If a DSL allows keyword extensions, namespace rules or collision-avoidance mechanisms are needed.
 
-Không nên thêm từ khóa chỉ để làm cú pháp trông giống ngôn ngữ tự nhiên. Mỗi từ khóa nên có vai trò rõ và không gây hiểu lầm về ngữ nghĩa.
+Avoid adding keywords merely to make syntax resemble natural prose. Each keyword should have a clear role and avoid misleading readers about semantics.
 
-### 3.2. Tên định danh
+### 3.2. Identifiers
 
-Tên định danh (*identifier*) dùng để đặt tên cho quy tắc, biến, trường dữ liệu, hàm hoặc module.
+Identifiers name rules, variables, data fields, functions, or modules.
 
-Ví dụ:
+For example:
 
 ~~~text
 rule HighValueCustomer
@@ -150,160 +150,160 @@ let orderTotal = order.total
 call finance.calculateTax(orderTotal)
 ~~~
 
-Quy tắc đặt tên cần trả lời:
+Naming rules need to answer:
 
-- Có phân biệt chữ hoa và chữ thường không?
-- Có cho phép chữ số ở đầu tên không?
-- Có cho phép dấu gạch dưới hoặc dấu gạch ngang không?
-- Có hỗ trợ Unicode không?
-- Tên có thể trùng từ khóa không?
-- Tên dài tối đa bao nhiêu?
-- Có quy ước đặt tên theo miền hoặc namespace không?
+- Is it case-sensitive?
+- Can names start with digits?
+- Are underscores or hyphens allowed?
+- Is Unicode supported?
+- Can names match keywords?
+- What is the maximum name length?
+- Are there domain or namespace naming conventions?
 
-Tên nên phản ánh ý nghĩa của miền. **customerStatus** thường dễ hiểu hơn một tên mã hóa như **cst_st** nếu không có tài liệu giải thích.
+Names should reflect domain meaning. **customerStatus** is generally easier to understand than an encoded name like **cst_st** without accompanying documentation.
 
-### 3.3. Giá trị literal
+### 3.3. Literal Values
 
-Literal là giá trị được viết trực tiếp trong biểu thức. Các loại thường gặp gồm:
+Literals are values written directly in expressions. Common types include:
 
-| Loại | Ví dụ | Lưu ý thiết kế |
+| Type | Example | Design Notes |
 |---|---|---|
-| Số nguyên | 12, 1000 | Quy định dấu, dấu phân nhóm và phạm vi |
-| Số thập phân | 12.5 | Quy định dấu thập phân và độ chính xác |
-| Chuỗi | "Hồ Chí Minh" | Quy định dấu nháy và cách escape |
-| Boolean | true, false | Tránh nhiều cách viết cho cùng giá trị |
-| Ngày | 2026-11-15 | Quy định định dạng và múi giờ nếu có |
-| Phần trăm | 10% | Xác định 10% được lưu là 0.1 hay 10 |
-| Tiền tệ | 500000 VND | Gắn giá trị với đơn vị tiền |
-| Giá trị rỗng | null | Quy định cách so sánh và lan truyền |
+| Integer | 12, 1000 | Specify signs, grouping separators, and range |
+| Decimal | 12.5 | Specify decimal point and precision |
+| String | "Hồ Chí Minh" | Specify quote characters and escaping rules |
+| Boolean | true, false | Avoid multiple spellings for the same value |
+| Date | 2026-11-15 | Specify format and time zone if applicable |
+| Percentage | 10% | Define whether 10% is stored as 0.1 or 10 |
+| Currency | 500000 VND | Bind value with currency unit |
+| Null value | null | Specify comparison and propagation rules |
 
-Định dạng literal cần nhất quán với cách người dùng nhập dữ liệu và với quy tắc lưu trữ. Ví dụ, nếu DSL cho phép dấu phẩy làm dấu thập phân trong một ngôn ngữ địa phương, parser phải phân biệt rõ dấu phẩy đó với dấu phân cách tham số.
+Literal formats should align with how users enter data and how values are stored. For example, if a DSL allows commas as decimal separators in a locale, the parser must clearly distinguish that comma from an argument separator.
 
-### 3.4. Toán tử
+### 3.4. Operators
 
-Toán tử biểu diễn phép tính hoặc quan hệ giữa các giá trị.
+Operators represent computations or relationships between values.
 
-| Nhóm | Ví dụ | Ý nghĩa |
+| Group | Example | Meaning |
 |---|---|---|
-| Số học | +, -, *, / | Tính toán số |
-| So sánh | ==, !=, <, <=, >, >= | So sánh hai giá trị |
-| Logic | and, or, not | Kết hợp điều kiện |
-| Thành viên | in, contains | Kiểm tra phần tử hoặc sự hiện diện |
-| Phạm vi | between, within | Kiểm tra khoảng hoặc thời gian |
-| Null | is null, is not null | Kiểm tra giá trị rỗng |
+| Arithmetic | +, -, *, / | Numeric calculation |
+| Comparison | ==, !=, <, <=, >, >= | Compare two values |
+| Logical | and, or, not | Combine conditions |
+| Membership | in, contains | Test element membership or inclusion |
+| Range | between, within | Test numeric intervals or time windows |
+| Null | is null, is not null | Check for null values |
 
-Không phải mọi toán tử đều phù hợp với mọi miền. Một DSL tài chính có thể cần toán tử so sánh tiền tệ nhưng không cho phép cộng hai giá trị khác đơn vị. Một DSL thời gian có thể cần **before**, **after** và **within** để diễn đạt rõ ràng.
+Not every operator fits every domain. A financial DSL may need currency comparison operators while disallowing adding two values in different currencies. A temporal DSL may need **before**, **after**, and **within** to express time relations clearly.
 
-### 3.5. Dấu phân cách và ký hiệu nhóm
+### 3.5. Delimiters and Grouping Symbols
 
-Dấu ngoặc, dấu phẩy, dấu hai chấm và dấu chấm phẩy giúp xác định ranh giới cấu trúc.
+Parentheses, commas, colons, and semicolons mark structural boundaries.
 
-Ví dụ:
+For example:
 
 ~~~text
 calculateTax(amount: 1000000, region: "VN")
 ~~~
 
-Dấu ngoặc tròn nhóm tham số; dấu phẩy phân cách đối số; dấu hai chấm gắn tên tham số với giá trị.
+Parentheses group arguments; commas separate arguments; colons associate parameter names with values.
 
-Một số quy ước phổ biến:
+Common conventions include:
 
-- Dấu ngoặc tròn cho nhóm biểu thức hoặc danh sách tham số.
-- Dấu ngoặc vuông cho danh sách hoặc chỉ mục.
-- Dấu ngoặc nhọn cho khối khai báo.
-- Dấu hai chấm cho ánh xạ tên với giá trị hoặc khai báo kiểu.
-- Dấu chấm cho truy cập thuộc tính hoặc namespace.
-- Dấu phẩy hoặc xuống dòng cho ranh giới phần tử.
+- Parentheses for grouping expressions or parameter lists.
+- Square brackets for lists or indexing.
+- Curly braces for declaration blocks.
+- Colons for key-value mapping or type annotations.
+- Dots for property access or namespaces.
+- Commas or newlines for element boundaries.
 
-Không nên dùng cùng một dấu cho nhiều vai trò khó phân biệt nếu người dùng thường xuyên phải đọc biểu thức phức tạp.
+Avoid reusing the same symbol for multiple hard-to-distinguish roles if users frequently read complex expressions.
 
-### 3.6. Khoảng trắng và xuống dòng
+### 3.6. Whitespace and Newlines
 
-Khoảng trắng có thể chỉ dùng để phân tách token hoặc có thể mang ý nghĩa cú pháp.
+Whitespace can serve merely to separate tokens or carry syntactic significance.
 
-Ví dụ, DSL có thể cho phép:
+For example, a DSL might allow:
 
 ~~~text
 when order.total > 1000000
 and customer.tier is GOLD
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 when order.total > 1000000 and customer.tier is GOLD
 ~~~
 
-Nếu xuống dòng không có ý nghĩa, parser nên xử lý hai cách viết như nhau. Nếu xuống dòng dùng để kết thúc câu lệnh hoặc nhóm khối, quy tắc đó phải được công bố rõ ràng.
+If newlines are insignificant, the parser should treat both forms identically. If newlines terminate statements or group blocks, that rule must be documented explicitly.
 
-Việc dựa vào thụt lề có thể làm văn bản gọn và dễ đọc, nhưng cần quy định tab và dấu cách, cách xử lý dòng trống và lỗi thụt lề. Nếu người dùng thường sao chép nội dung qua nhiều công cụ, cú pháp phụ thuộc thụt lề cần được thiết kế cẩn thận.
+Relying on indentation can keep text clean and readable, but requires clear rules for tabs versus spaces, blank lines, and indentation errors. If users often copy-paste content across tools, indentation-sensitive syntax requires careful design.
 
-### 3.7. Chú thích
+### 3.7. Comments
 
-Chú thích (*comment*) cho phép giải thích ý định mà không ảnh hưởng đến thực thi.
+Comments let authors explain intent without affecting execution.
 
-Ví dụ:
+For example:
 
 ~~~text
-# Áp dụng ưu đãi trong chiến dịch cuối tuần
+# Apply promotional discount during weekend campaign
 rule WeekendDiscount {
     when order.day is Saturday or Sunday
     then apply discount 10%
 }
 ~~~
 
-DSL cần quy định cách bắt đầu chú thích, chú thích kéo dài đến đâu và có hỗ trợ chú thích nhiều dòng hay không. Nếu nội dung DSL được dùng làm tài liệu hoặc cần kiểm toán, chú thích có thể là một phần quan trọng của khả năng bảo trì.
+The DSL must specify how comments begin, where they end, and whether multi-line comments are supported. If DSL content serves as documentation or undergoes auditing, comments can be vital for maintainability.
 
-## 4. Chọn phong cách ký hiệu
+## 4. Choosing a Notation Style
 
-### 4.1. Ký hiệu gần ngôn ngữ tự nhiên
+### 4.1. Near-Natural-Language Notation
 
-Ví dụ:
+For example:
 
 ~~~text
 when order total is at least 1000000
 then apply free shipping
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Gần với cách diễn đạt của chuyên gia miền.
-- Dễ đọc với người không quen toán tử lập trình.
-- Có thể trình bày quy tắc như một câu nghiệp vụ.
+- Close to how domain experts phrase rules.
+- Easy to read for people unfamiliar with programming operators.
+- Allows rules to read like business sentences.
 
-Hạn chế:
+Limitations:
 
-- Câu dài và có thể mơ hồ.
-- Cần quy tắc ngữ pháp chặt chẽ để tránh nhiều cách hiểu.
-- Khó hỗ trợ mọi cấu trúc biểu thức phức tạp.
+- Sentences get verbose and potentially ambiguous.
+- Requires strict grammar rules to prevent multiple interpretations.
+- Difficult to support arbitrary complex expression structures.
 
-Ngôn ngữ tự nhiên không tự động tạo ra cú pháp dễ hiểu. Nếu một câu có nhiều mệnh đề, ngoại lệ hoặc phủ định lồng nhau, người đọc vẫn có thể hiểu sai.
+Natural language does not automatically make syntax easy to understand. If a sentence has multiple clauses, exceptions, or nested negations, readers can still misinterpret it.
 
-### 4.2. Ký hiệu toán học và lập trình
+### 4.2. Mathematical and Programming Notation
 
-Ví dụ:
+For example:
 
 ~~~text
 order.total >= 1000000 && order.status == PAID
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Ngắn gọn.
-- Có quy ước quen thuộc với lập trình viên.
-- Dễ kết hợp biểu thức và công cụ phân tích.
+- Concise.
+- Uses conventions familiar to programmers.
+- Easy to compose expressions and build analysis tools.
 
-Hạn chế:
+Limitations:
 
-- Có thể khó đọc với người dùng nghiệp vụ.
-- Một số ký hiệu có nhiều ý nghĩa trong các ngữ cảnh khác nhau.
-- Người dùng phải hiểu thứ tự ưu tiên và kiểu dữ liệu.
+- Can be harder for business users to read.
+- Some symbols carry different meanings across contexts.
+- Users must understand operator precedence and data types.
 
-Phong cách này phù hợp khi đối tượng sử dụng có nền tảng kỹ thuật hoặc biểu thức cần khả năng kết hợp cao.
+This style suits technical audiences or scenarios requiring high expression composability.
 
-### 4.3. Ký hiệu khai báo dạng khóa và giá trị
+### 4.3. Key-Value Declarative Notation
 
-Ví dụ:
+For example:
 
 ~~~yaml
 rule:
@@ -319,50 +319,50 @@ rule:
     percent: 10
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Cấu trúc rõ ràng.
-- Dễ kiểm tra bằng schema.
-- Phù hợp với công cụ tạo biểu mẫu và xử lý dữ liệu.
+- Clear structure.
+- Easy to validate against a schema.
+- Works well with form generators and data-processing tools.
 
-Hạn chế:
+Limitations:
 
-- Nhiều dòng và nhiều khóa.
-- Biểu thức phức tạp có thể khó biểu diễn.
-- Người dùng phải biết cấu trúc dữ liệu và quy tắc lồng nhau.
+- Verbose across lines and keys.
+- Complex expressions can be awkward to represent.
+- Users must know the data schema and nesting rules.
 
-Định dạng YAML hoặc JSON chỉ trở thành một dạng DSL khi ứng dụng gán cho cấu trúc đó ngữ nghĩa miền cụ thể. Một tệp cấu hình thông thường chưa chắc là DSL.
+YAML or JSON formats become a form of DSL only when the application assigns domain-specific semantics to that structure. An ordinary configuration file is not necessarily a DSL.
 
-### 4.4. Ký hiệu dạng bảng
+### 4.4. Tabular Notation
 
-Một quy tắc có thể được trình bày bằng bảng:
+A rule set can be presented as a table:
 
-| Điều kiện | Toán tử | Giá trị | Hành động |
+| Condition | Operator | Value | Action |
 |---|---|---|---|
-| order.total | lớn hơn hoặc bằng | 1.000.000 VND | Giao hàng miễn phí |
-| customer.tier | bằng | GOLD | Áp dụng ưu đãi thành viên |
+| order.total | greater than or equal | 1,000,000 VND | Free shipping |
+| customer.tier | equals | GOLD | Apply member discount |
 
-Bảng phù hợp với tập điều kiện có cấu trúc lặp lại và người dùng cần chỉnh sửa trực quan. Tuy nhiên, điều kiện lồng nhau, nhóm OR phức tạp hoặc hành động có nhiều bước có thể khiến bảng khó sử dụng.
+Tables fit repetitive condition structures where users edit visually. However, nested conditions, complex OR groups, or multi-step actions can make tables unwieldy.
 
-### 4.5. Ký hiệu trực quan
+### 4.5. Visual Notation
 
-Một trình thiết kế workflow có thể biểu diễn bước xử lý bằng các khối và mũi tên. Người dùng kéo nối các bước thay vì viết văn bản.
+A workflow designer can represent processing steps with blocks and arrows. Users drag and connect steps instead of writing text.
 
-Ưu điểm là luồng xử lý được nhìn thấy trực tiếp. Hạn chế là sơ đồ lớn có thể khó bố trí, khó so sánh bằng diff văn bản và khó thao tác bằng bàn phím nếu công cụ không hỗ trợ accessibility tốt.
+The advantage is seeing control flow directly. Limitations include large diagrams becoming hard to lay out, difficult to compare via text diffs, and hard to operate via keyboard without strong accessibility support.
 
-### 4.6. Kết hợp nhiều phong cách
+### 4.6. Combining Multiple Styles
 
-Một sản phẩm có thể cung cấp form để nhập dữ liệu cơ bản, bảng để chỉnh sửa điều kiện và chế độ văn bản để xem hoặc sửa biểu thức nâng cao.
+A product may offer forms for basic input, tables for editing conditions, and a text mode for viewing or editing advanced expressions.
 
-Nếu hỗ trợ nhiều cách biểu diễn, cần xác định một mô hình ngữ nghĩa chung. Chuyển đổi giữa các chế độ phải bảo toàn thông tin, bao gồm chú thích, thứ tự, metadata và các cấu trúc mà một chế độ không trực tiếp hiển thị.
+When supporting multiple representations, define a shared semantic model. Switching between modes must preserve information, including comments, ordering, metadata, and constructs that one mode does not display directly.
 
-## 5. Thiết kế quy tắc ngữ pháp rõ ràng
+## 5. Designing Clear Grammar Rules
 
-### 5.1. Ngữ pháp mô tả cách viết hợp lệ
+### 5.1. Grammar Describes Valid Writing
 
-Ngữ pháp (*grammar*) định nghĩa cách token được kết hợp thành cấu trúc hợp lệ. Một DSL nhỏ có thể mô tả ngữ pháp bằng EBNF.
+A *grammar* defines how tokens combine into valid constructs. A small DSL can describe its grammar in EBNF.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~text
 rule        = "rule", identifier, "{", condition, action, "}" ;
@@ -373,28 +373,28 @@ comparison  = reference, comparisonOperator, literal ;
 reference   = identifier, { ".", identifier } ;
 ~~~
 
-Đây là ngữ pháp minh họa. Nó cho thấy một rule gồm tên, khối, điều kiện và hành động; điều kiện có thể gồm nhiều phép so sánh kết hợp bằng toán tử logic.
+This is an illustrative grammar. It shows that a rule consists of a name, a block, a condition, and an action; a condition can consist of multiple comparisons joined by logical operators.
 
-Ngữ pháp cần mô tả rõ:
+A grammar must clearly specify:
 
-- Token nào được chấp nhận.
-- Thành phần nào bắt buộc hoặc tùy chọn.
-- Thứ tự các thành phần.
-- Cách lồng khối và biểu thức.
-- Quy tắc ưu tiên toán tử.
-- Cách xử lý phần tử lặp và danh sách rỗng.
+- Which tokens are accepted.
+- Which parts are required or optional.
+- Element ordering.
+- How blocks and expressions nest.
+- Operator precedence rules.
+- How repeated elements and empty lists are handled.
 
-### 5.2. Ưu tiên toán tử
+### 5.2. Operator Precedence
 
-Khi biểu thức có nhiều toán tử, cần quy định thứ tự thực hiện.
+When an expression contains multiple operators, evaluation order must be defined.
 
-Ví dụ:
+For example:
 
 ~~~text
 customer.tier == GOLD or order.total > 1000000 and order.isPaid
 ~~~
 
-Nếu **and** có độ ưu tiên cao hơn **or**, biểu thức được hiểu là:
+If **and** has higher precedence than **or**, the expression is interpreted as:
 
 ~~~text
 customer.tier == GOLD
@@ -402,51 +402,51 @@ or
 (order.total > 1000000 and order.isPaid)
 ~~~
 
-Nếu người dùng không biết quy tắc này, họ có thể hiểu sai điều kiện. Dấu ngoặc nên được hỗ trợ để người viết diễn đạt nhóm logic một cách tường minh.
+If users do not know this rule, they may misread the condition. Parentheses should be supported so authors can express logical grouping explicitly.
 
-Một tài liệu DSL cần có bảng ưu tiên toán tử, chiều kết hợp và ví dụ. Không nên để người dùng suy luận quy tắc chỉ từ cách viết.
+DSL documentation must include an operator precedence table, associativity directions, and examples. Users should not have to infer rules merely from syntax.
 
-### 5.3. Cú pháp tối thiểu và cú pháp thay thế
+### 5.3. Minimal Syntax vs. Alternative Forms
 
-Một DSL có thể hỗ trợ nhiều cách viết cho cùng một ý nghĩa. Ví dụ:
+A DSL can support multiple ways of writing the same meaning. For example:
 
 ~~~text
 order.total >= 1000000
 ~~~
 
-và:
+and:
 
 ~~~text
 order.total is at least 1000000
 ~~~
 
-Hai cách có thể cùng biểu diễn một phép so sánh. Tuy nhiên, quá nhiều cú pháp thay thế làm tăng chi phí học, kiểm thử và tài liệu.
+Both can express the same comparison. However, too many alternative syntaxes increase learning, testing, and documentation costs.
 
-Nên chọn một dạng chuẩn để lưu hoặc định dạng tự động. Các dạng thay thế chỉ nên được hỗ trợ khi chúng cải thiện đáng kể khả năng tiếp cận hoặc phù hợp với nhóm người dùng cụ thể.
+Pick one canonical form for storage or auto-formatting. Alternative forms should only be supported when they substantially improve accessibility or fit a specific user group.
 
-### 5.4. Cú pháp đường tắt và cú pháp chuẩn
+### 5.4. Syntactic Sugar and Canonical Syntax
 
-Syntax sugar là cách viết ngắn hơn cho một cấu trúc có thể biểu diễn bằng cú pháp chuẩn.
+Syntactic sugar is a shorter way to write a construct that can also be expressed in canonical syntax.
 
-Ví dụ:
+For example:
 
 ~~~text
 order.total between 100000 and 500000
 ~~~
 
-có thể tương đương với:
+can be equivalent to:
 
 ~~~text
 order.total >= 100000 and order.total <= 500000
 ~~~
 
-Cú pháp đường tắt giúp biểu thức dễ đọc nếu nó phản ánh một khái niệm miền rõ ràng. Nhưng mọi dạng đường tắt cần có định nghĩa chính xác về ngữ nghĩa, cách xử lý biên và cách chuyển đổi sang biểu diễn chuẩn.
+Syntactic sugar improves readability when it reflects a clear domain concept. Still, every sugared form needs an exact semantic definition, boundary handling (inclusive vs. exclusive), and a mapping to canonical representation.
 
-### 5.5. Cú pháp phiên bản
+### 5.5. Syntax Versioning
 
-Khi ngữ pháp thay đổi, chương trình DSL đã lưu có thể được đọc bởi phiên bản mới. Có thể khai báo phiên bản cú pháp ở đầu tài liệu hoặc gắn phiên bản trong metadata.
+When a grammar changes, saved DSL programs may be read by newer versions. A syntax version can be declared at the top of a document or stored in metadata.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 syntaxVersion 2
@@ -457,25 +457,25 @@ rule WeekendDiscount {
 }
 ~~~
 
-Parser có thể dùng phiên bản để chọn grammar hoặc áp dụng quy tắc tương thích. Không nên âm thầm diễn giải nội dung cũ theo một ngữ nghĩa mới nếu điều đó làm thay đổi kết quả nghiệp vụ.
+The parser can use the version to select the grammar or apply compatibility rules. Do not silently reinterpret old content under new semantics if doing so alters business outcomes.
 
-## 6. Đặt tên và dùng thuật ngữ miền
+## 6. Naming and Domain Terminology
 
-### 6.1. Tên nên phản ánh khái niệm nghiệp vụ
+### 6.1. Names Should Reflect Business Concepts
 
-Tên trường và hàm là một phần của ngôn ngữ. Nếu mô hình miền dùng thuật ngữ **deliveryAddress**, DSL cũng nên ưu tiên tên đó thay vì tự tạo một từ khác như **shipTo** nếu không có lý do.
+Field and function names are part of the language. If the domain model uses the term **deliveryAddress**, the DSL should prefer that name rather than inventing another term like **shipTo** without reason.
 
-Một từ vựng chung giúp tài liệu, mã nguồn, giao diện và quy tắc thống nhất với nhau.
+A shared vocabulary keeps documentation, source code, UI, and rules aligned.
 
-### 6.2. Tránh viết tắt khó đoán
+### 6.2. Avoid Cryptic Abbreviations
 
-Các tên như **custTyp**, **ordAmt** hoặc **dscPct** có thể ngắn nhưng khó hiểu với người mới. Viết đầy đủ thường giúp giảm nhu cầu tra cứu.
+Names like **custTyp**, **ordAmt**, or **dscPct** may be short, but they confuse newcomers. Spelling names out reduces the need to look up meanings.
 
-Viết tắt chỉ nên dùng khi đó là thuật ngữ phổ biến trong miền và được định nghĩa rõ trong tài liệu.
+Abbreviations should only be used when they are widely established domain terms clearly defined in documentation.
 
-### 6.3. Namespace và tên trùng
+### 6.3. Namespaces and Name Collisions
 
-Khi DSL có nhiều module, tên có thể được tổ chức theo namespace:
+When a DSL spans multiple modules, names can be organized by namespaces:
 
 ~~~text
 sales.customerTier
@@ -483,21 +483,21 @@ finance.taxRate
 shipping.deliveryZone
 ~~~
 
-Namespace làm rõ nguồn gốc và tránh xung đột. Cần quy định cách import, alias và cách xử lý tên không đầy đủ.
+Namespaces clarify origin and prevent collisions. Define rules for imports, aliases, and handling unqualified names.
 
-### 6.4. Phân biệt tên hiển thị và tên kỹ thuật
+### 6.4. Distinguish Display Labels from Technical Identifiers
 
-Một sản phẩm có thể hiển thị nhãn **Khách hàng ưu tiên** nhưng dùng định danh ổn định **PRIORITY_CUSTOMER** trong DSL.
+A product might display the label **Priority Customer** in the UI while using the stable identifier **PRIORITY_CUSTOMER** in the DSL.
 
-Tách nhãn hiển thị khỏi định danh giúp giao diện có thể dịch ngôn ngữ mà không buộc thay đổi chương trình DSL. Nếu định danh bị thay đổi theo ngôn ngữ giao diện, nội dung đã lưu có thể trở nên khó di chuyển hoặc không còn phân tích được.
+Separating display labels from identifiers lets the UI translate languages without forcing DSL programs to change. If identifiers change with UI translations, stored programs can become unportable or fail to parse.
 
-## 7. Đơn vị, ngày giờ và giá trị có ngữ cảnh
+## 7. Units, Date/Time, and Context-Dependent Values
 
-### 7.1. Giá trị phải gắn với đơn vị khi cần
+### 7.1. Values Must Carry Units When Needed
 
-Một số 100 có thể là 100 đồng, 100 kilogram, 100 phần trăm hoặc 100 ngày. Nếu DSL chỉ lưu số mà không thể hiện đơn vị, biểu thức có thể bị hiểu sai.
+The number 100 could mean 100 VND, 100 kilograms, 100 percent, or 100 days. If a DSL stores raw numbers without expressing units, expressions can be misinterpreted.
 
-Ví dụ:
+For example:
 
 ~~~text
 order.total >= 1000000 VND
@@ -506,130 +506,130 @@ discount.rate = 10%
 subscription.duration = 30 days
 ~~~
 
-DSL nên định nghĩa các đơn vị hợp lệ, phép chuyển đổi và quy tắc làm tròn. Không nên tự động cộng hoặc so sánh hai giá trị khác đơn vị nếu không có quy tắc chuyển đổi rõ ràng.
+The DSL should define valid units, conversion rules, and rounding policies. Avoid automatically adding or comparing values of different units without explicit conversion rules.
 
-### 7.2. Ngày và thời gian
+### 7.2. Dates and Times
 
-Ngày giờ thường có nhiều cách biểu diễn. Một DSL cần quy định:
+Dates and times have many representations. A DSL needs to define:
 
-- Ngày theo định dạng nào.
-- Thời điểm có chứa múi giờ không.
-- Giá trị thời gian không có múi giờ được hiểu ra sao.
-- Khoảng thời gian có tính điểm đầu và điểm cuối không.
-- Cách tính ngày làm việc và ngày nghỉ.
+- Supported date formats.
+- Whether timestamps include time zones.
+- How timezone-naive time values are interpreted.
+- Whether time intervals are inclusive of start and end points.
+- How business days and holidays are calculated.
 
-Ví dụ, biểu thức **within last 30 days** cần xác định tính từ thời điểm nào và dùng múi giờ nào. Nếu kết quả ảnh hưởng đến nghiệp vụ, nguồn thời gian nên được kiểm soát và có thể thay thế khi kiểm thử.
+For instance, **within last 30 days** needs clarity on the reference timestamp and time zone. When results affect business logic, the clock source should be controlled and substitutable in tests.
 
-### 7.3. Định dạng số theo địa phương
+### 7.3. Locale-Specific Number Formatting
 
-Một số quốc gia dùng dấu chấm để phân nhóm hàng nghìn và dấu phẩy làm dấu thập phân; nơi khác dùng quy ước ngược lại.
+Some countries use dots as thousands separators and commas as decimal points; others use the opposite convention.
 
-Nếu DSL cho phép người dùng nhập số theo locale, parser cần biết locale áp dụng. Không nên đoán định dạng từ chuỗi vì **1,234** có thể được hiểu khác nhau.
+If a DSL allows locale-based numeric input, the parser must know which locale applies. Never guess formatting from raw strings, because **1,234** can be read differently.
 
-Với tệp DSL dùng trong kho mã hoặc tích hợp tự động, một định dạng chuẩn hóa thường dễ trao đổi và kiểm thử hơn. Giao diện có thể hiển thị số theo locale rồi chuyển thành giá trị chuẩn khi lưu.
+For DSL files stored in repositories or automated pipelines, a single canonical format is easier to exchange and test. The UI can display numbers according to user locale and save them in canonical format.
 
-## 8. Ký hiệu thân thiện với người dùng không có nghĩa là cú pháp tùy ý
+## 8. User-Friendly Notation Does Not Mean Arbitrary Syntax
 
-### 8.1. Ngôn ngữ tự nhiên có thể mơ hồ
+### 8.1. Natural Language Can Be Ambiguous
 
-Một câu như:
+A sentence like:
 
 ~~~text
 Give discount to large orders from loyal customers
 ~~~
 
-có thể có nhiều cách hiểu:
+can have multiple interpretations:
 
-- Đơn hàng lớn và khách hàng trung thành đều là điều kiện bắt buộc.
-- Đơn hàng lớn hoặc khách hàng trung thành là đủ.
-- Chỉ áp dụng khi khách hàng trung thành đặt đơn hàng lớn hơn một ngưỡng nào đó.
+- Both large orders and loyal customers are required conditions.
+- Either a large order or a loyal customer suffices.
+- Only applies when loyal customers place orders above some threshold.
 
-DSL cần cấu trúc để biểu diễn rõ quan hệ logic, ngưỡng và phạm vi điều kiện.
+A DSL needs structure to explicitly represent logical relationships, thresholds, and condition scopes.
 
-### 8.2. Tránh từ khóa có nhiều nghĩa
+### 8.2. Avoid Overloaded Keywords
 
-Một từ như **active** có thể mô tả tài khoản, đơn hàng hoặc chiến dịch. Nếu cùng một từ có ý nghĩa khác nhau tùy ngữ cảnh, cần xác định kiểu hoặc namespace để người đọc biết đối tượng đang được nói đến.
+A word like **active** could describe an account, an order, or a campaign. If the same word changes meaning depending on context, specify types or namespaces so readers know which object is referenced.
 
-### 8.3. Cú pháp cần được phân tích xác định
+### 8.3. Syntax Must Parse Deterministically
 
-Một nội dung DSL hợp lệ nên có cách phân tích rõ ràng. Nếu một chuỗi có thể được hiểu theo hai cấu trúc khác nhau mà không có quy tắc phân giải, parser có thể báo lỗi mơ hồ hoặc chọn một cách không như người viết mong đợi.
+Valid DSL content should have an unambiguous parse. If a string can match two distinct structures with no disambiguation rule, the parser may raise an ambiguity error or pick an unexpected interpretation.
 
-Thiết kế grammar cần tránh xung đột không cần thiết, quy định độ ưu tiên và cung cấp dấu phân cách khi ranh giới thành phần chưa rõ.
+Grammar design should avoid unnecessary conflicts, define precedence, and provide delimiters where boundaries are unclear.
 
-### 8.4. Không đánh đồng dễ đọc với giống tiếng Anh
+### 8.4. Do Not Equate Readability with Looking Like English
 
-DSL có thể dùng tiếng Anh, tiếng Việt hoặc một tập thuật ngữ chuyên môn. Điều quan trọng là người dùng mục tiêu hiểu được và các khái niệm được sử dụng nhất quán.
+A DSL can use English, Vietnamese, or specialized terminology. What matters is that target users understand it and concepts are used consistently.
 
-Một cú pháp dùng các từ tiếng Anh nhưng tên miền, thông báo lỗi và tài liệu không nhất quán vẫn có thể khó học. Một cú pháp ngắn với toán tử quen thuộc có thể phù hợp hơn với người dùng kỹ thuật.
+A syntax using English words whose domain names, error messages, and documentation are inconsistent can still be hard to learn. Concise syntax with familiar operators can be far better suited for technical users.
 
-## 9. Thiết kế ký hiệu cho khả năng tiếp cận
+## 9. Designing Notation for Accessibility
 
-### 9.1. Không chỉ dựa vào màu sắc
+### 9.1. Do Not Rely on Color Alone
 
-Nếu trình soạn thảo dùng màu để phân biệt từ khóa, lỗi và giá trị, cần có thêm dấu hiệu như biểu tượng, gạch chân, nhãn hoặc thông báo văn bản. Người không phân biệt được một số màu vẫn cần hiểu trạng thái.
+If an editor uses color to distinguish keywords, errors, and values, pair it with icons, underlines, labels, or text messages. Users with color-vision deficiency still need to perceive status clearly.
 
-### 9.2. Hỗ trợ bàn phím và công nghệ hỗ trợ
+### 9.2. Support Keyboards and Assistive Technologies
 
-Với DSL có giao diện trực quan, mọi thao tác quan trọng nên có thể thực hiện bằng bàn phím. Các nút, trường nhập và khối cần có tên dễ hiểu để trình đọc màn hình nhận biết.
+For DSLs with visual interfaces, every important action should be keyboard-operable. Buttons, input fields, and blocks need accessible names so screen readers can identify them.
 
-### 9.3. Thông báo lỗi dễ hiểu
+### 9.3. Understandable Error Messages
 
-Lỗi nên chỉ ra vị trí, nội dung không hợp lệ và cách sửa. Không nên chỉ hiển thị mã parser hoặc stack trace.
+Errors should indicate location, invalid content, and how to fix it. Avoid exposing raw parser codes or stack traces alone.
 
-Ví dụ:
+For example:
 
-**Thông báo khó dùng:** Unexpected token at position 42.
+**Unhelpful message:** Unexpected token at position 42.
 
-**Thông báo hữu ích hơn:** Thuộc tính **order.deliverDate** không tồn tại. Bạn có thể dùng **order.deliveryDate**.
+**More helpful message:** Property **order.deliverDate** does not exist. Did you mean **order.deliveryDate**?
 
-Gợi ý sửa cần dựa trên schema và ngữ cảnh thật. Không nên đề xuất một tên trường chỉ vì nó giống về mặt chữ nếu kiểu dữ liệu hoặc miền không phù hợp.
+Fix suggestions should be grounded in real schemas and context. Avoid suggesting a field name solely by string similarity if its data type or domain context does not fit.
 
-### 9.4. Hỗ trợ người dùng mới
+### 9.4. Supporting New Users
 
-Trình soạn thảo có thể cung cấp:
+An editor can provide:
 
-- Mẫu quy tắc khởi đầu.
-- Gợi ý từ khóa theo vị trí con trỏ.
-- Mô tả hàm và tham số.
-- Ví dụ hợp lệ.
-- Kiểm tra trực tiếp khi nhập.
-- Xem trước tác động của quy tắc nếu an toàn và khả thi.
+- Starter rule templates.
+- Context-aware keyword suggestions at cursor position.
+- Function and parameter descriptions.
+- Valid examples.
+- Live validation while typing.
+- Safe previews of rule impact where feasible.
 
-Các hỗ trợ này giúp người dùng học cú pháp từ chính môi trường làm việc.
+These aids help users learn the syntax directly inside their workspace.
 
-## 10. Quốc tế hóa và bản địa hóa ký hiệu
+## 10. Internationalization and Localization of Notation
 
-### 10.1. Ngôn ngữ hiển thị và ngôn ngữ cú pháp
+### 10.1. Display Language vs. Syntax Language
 
-Một DSL có thể giữ từ khóa cố định bằng tiếng Anh trong khi giao diện, tài liệu và thông báo lỗi được dịch. Cách này giúp nội dung DSL nhất quán giữa các môi trường.
+A DSL can keep fixed English keywords while translating the UI, documentation, and error messages. This keeps DSL files uniform across environments.
 
-Ví dụ, định danh **customerTier** vẫn giữ nguyên trong chương trình, còn giao diện hiển thị nhãn **Hạng khách hàng**.
+For example, the identifier **customerTier** remains constant in programs, while the UI displays the label **Hạng khách hàng**.
 
-### 10.2. Khi nào nên dịch từ khóa?
+### 10.2. When Should Keywords Be Translated?
 
-Nếu DSL dành cho một nhóm người dùng không chuyên kỹ thuật, từ khóa bản địa hóa có thể giúp học nhanh hơn. Tuy nhiên, nếu cùng một chương trình cần được trao đổi giữa nhiều quốc gia hoặc chạy trên nhiều môi trường, nhiều bộ từ khóa sẽ làm tăng chi phí hỗ trợ.
+If a DSL targets non-technical users, localized keywords can accelerate initial learning. However, if the same programs must be exchanged across countries or run across environments, maintaining multiple keyword sets increases support costs.
 
-Một lựa chọn là giữ một cú pháp chuẩn và cung cấp giao diện dịch, tài liệu cùng gợi ý theo locale. Nếu cho phép nhiều bộ từ khóa, cần quy định cách chuẩn hóa khi lưu và cách chuyển đổi giữa các phiên bản ngôn ngữ.
+One option is keeping one canonical syntax while providing localized UIs, docs, and autocomplete hints. If multiple keyword sets are allowed, specify normalization on save and conversion across language versions.
 
-### 10.3. Unicode và tên định danh
+### 10.3. Unicode and Identifiers
 
-Hỗ trợ Unicode giúp tên hiển thị và chú thích dùng được nhiều ngôn ngữ. Nhưng tên định danh cần được xử lý nhất quán:
+Unicode support lets display names and comments use many languages. Still, identifiers must be handled consistently:
 
-- Quy định chuẩn hóa Unicode.
-- Xác định ký tự nào được phép trong tên.
-- Tránh ký tự nhìn giống nhau nhưng có mã khác nhau.
-- Quy định so sánh có phân biệt hoa thường hay không.
-- Có chính sách cho ký tự điều khiển và ký tự vô hình.
+- Define Unicode normalization (e.g., NFC).
+- Specify which characters are permitted in names.
+- Guard against lookalike characters with different code points.
+- Specify case sensitivity.
+- Establish policies for control and invisible characters.
 
-Với hệ thống có yêu cầu bảo mật cao, nên kiểm tra tên định danh để hạn chế trường hợp ký tự đồng hình gây nhầm lẫn.
+In high-security systems, validate identifiers to mitigate homoglyph confusion.
 
-## 11. Thông báo lỗi và khả năng gỡ lỗi
+## 11. Error Messages and Debuggability
 
-### 11.1. Lỗi cú pháp
+### 11.1. Syntax Errors
 
-Lỗi cú pháp xảy ra khi nội dung không tuân theo grammar.
+Syntax errors occur when content violates the grammar.
 
-Ví dụ:
+For example:
 
 ~~~text
 rule WeekendDiscount {
@@ -638,107 +638,107 @@ rule WeekendDiscount {
 }
 ~~~
 
-Phần hành động bị thiếu. Parser nên chỉ ra rằng sau **then** cần có một biểu thức hành động, thay vì chỉ báo một lỗi chung chung.
+The action part is missing. The parser should point out that an action expression is expected after **then**, rather than reporting only a generic failure.
 
-### 11.2. Lỗi ngữ nghĩa
+### 11.2. Semantic Errors
 
-Một biểu thức có thể đúng cú pháp nhưng sai ngữ nghĩa:
+An expression can be syntactically valid yet semantically invalid:
 
 ~~~text
 when order.total contains "high"
 then apply discount 10%
 ~~~
 
-Nếu **order.total** là kiểu Money, toán tử **contains** có thể không hợp lệ. Semantic analyzer nên chỉ rõ kiểu hiện tại và các phép toán được hỗ trợ.
+If **order.total** has type Money, the **contains** operator may be invalid. The semantic analyzer should report the actual type and supported operations.
 
-### 11.3. Lỗi thời điểm thực thi
+### 11.3. Runtime Errors
 
-Một hàm mở rộng có thể thất bại khi gọi dịch vụ bên ngoài hoặc khi dữ liệu thực tế không đáp ứng điều kiện. Runtime cần phân biệt lỗi nghiệp vụ với lỗi kỹ thuật và gắn chúng với biểu thức hoặc hành động liên quan.
+An extension function may fail when calling an external service or when real data violates preconditions. The runtime must distinguish business errors from technical errors and associate them with the relevant expression or action.
 
-### 11.4. Giữ vị trí nguồn qua các bước biến đổi
+### 11.4. Preserving Source Locations Across Transformations
 
-Nếu DSL được chuyển qua AST, IR và nhiều pass, cần giữ thông tin vị trí nguồn hoặc source map. Khi backend phát hiện lỗi, hệ thống vẫn có thể trỏ về dòng và cột trong nội dung người dùng đã viết.
+If the DSL lowers through an AST, IR, and multiple passes, retain source location info or source maps. When the backend catches an error, the system can still point back to the line and column the user wrote.
 
-Đây là một phần của trải nghiệm ký hiệu: người dùng cần biết lỗi nằm ở đâu trong cách viết của họ, không phải trong cấu trúc nội bộ mà họ không nhìn thấy.
+This is part of the notation experience: users need to know where the issue lies in what they wrote, not in an internal structure they never see.
 
-## 12. Định dạng tự động và quy ước trình bày
+## 12. Auto-Formatting and Presentation Conventions
 
-### 12.1. Một kiểu định dạng chuẩn
+### 12.1. One Canonical Formatting Style
 
-Định dạng tự động giúp nội dung nhất quán về khoảng trắng, xuống dòng và thụt lề. Ví dụ, nhiều người có thể viết cùng một quy tắc theo các kiểu khác nhau; formatter chuyển về một dạng chuẩn để dễ đọc và so sánh.
+Auto-formatting keeps whitespace, line breaks, and indentation uniform. Multiple authors may write the same rule in different styles; a formatter normalizes them to a canonical layout for easy reading and diffing.
 
-### 12.2. Formatter không được đổi ngữ nghĩa
+### 12.2. Formatters Must Not Alter Semantics
 
-Formatter chỉ nên thay đổi cách trình bày. Nó không được tự ý đổi giá trị, thứ tự điều kiện hoặc cách nhóm biểu thức.
+A formatter should only adjust presentation. It must never silently alter values, condition ordering, or expression grouping.
 
-Nếu DSL có nhiều cú pháp tương đương, formatter có thể chuyển về dạng chuẩn nhưng phải bảo toàn ý nghĩa. Các trường hợp không thể bảo toàn cần được giữ nguyên hoặc báo rõ.
+If the DSL has equivalent syntaxes, a formatter can rewrite to the canonical form while preserving meaning. Cases where meaning cannot be guaranteed must be left untouched or flagged clearly.
 
-### 12.3. Quy ước trình bày
+### 12.3. Presentation Conventions
 
-Tài liệu DSL nên quy định:
+DSL documentation should specify:
 
-- Cách thụt lề khối.
-- Vị trí xuống dòng.
-- Khoảng trắng quanh toán tử.
-- Cách đặt dấu phẩy và dấu chấm phẩy.
-- Cách trình bày danh sách dài.
-- Cách viết chuỗi nhiều dòng.
-- Cách sắp xếp thuộc tính nếu thứ tự không có ý nghĩa.
+- Block indentation style.
+- Line-breaking rules.
+- Spacing around operators.
+- Placement of commas and semicolons.
+- Formatting for long lists.
+- Multi-line string conventions.
+- Property sorting if order is insignificant.
 
-Một formatter thống nhất giúp code review tập trung vào thay đổi nghiệp vụ thay vì khác biệt trình bày.
+A consistent formatter helps code reviews focus on business changes rather than layout differences.
 
-## 13. Tiến hóa ký hiệu mà không phá vỡ nội dung cũ
+## 13. Evolving Notation Without Breaking Existing Content
 
-### 13.1. Vì sao cần tương thích ngược?
+### 13.1. Why Backward Compatibility Matters
 
-Nội dung DSL có thể tồn tại trong cơ sở dữ liệu, file cấu hình, kho mã hoặc hệ thống khách hàng. Khi thay đổi cú pháp, chương trình cũ vẫn cần được đọc hoặc chuyển đổi có kiểm soát.
+DSL content may reside in databases, config files, repositories, or customer systems. When syntax evolves, legacy programs still need to be parsed or migrated in a controlled manner.
 
-### 13.2. Thêm cú pháp mới
+### 13.2. Adding New Syntax
 
-Việc thêm một từ khóa hoặc hàm mới thường ít rủi ro nếu tên đó chưa được dùng làm định danh trong nội dung cũ. Tuy nhiên, nếu từ khóa mới trùng với tên người dùng đã đặt, parser có thể diễn giải chương trình cũ khác đi.
+Adding a new keyword or function carries low risk if that name was not already used as an identifier in existing content. However, if a new keyword collides with an existing user-defined name, the parser may interpret old programs differently.
 
-Có thể dùng từ khóa ngữ cảnh, namespace hoặc cú pháp có tiền tố để giảm xung đột.
+Contextual keywords, namespaces, or prefixed syntax can help reduce collisions.
 
-### 13.3. Thay đổi cú pháp hiện có
+### 13.3. Modifying Existing Syntax
 
-Nếu cần đổi tên hoặc bỏ cú pháp cũ:
+When renaming or removing old syntax:
 
-1. Công bố dạng mới và lý do thay đổi.
-2. Hỗ trợ dạng cũ trong một giai đoạn chuyển tiếp nếu có thể.
-3. Hiển thị cảnh báo có vị trí nguồn.
-4. Cung cấp công cụ chuyển đổi tự động khi quy tắc đủ xác định.
-5. Ghi nhận phiên bản cú pháp của nội dung đã lưu.
+1. Announce the new form and rationale.
+2. Continue supporting the old form during a transition period if possible.
+3. Emit warnings with source positions.
+4. Provide automated migration tools when rules are deterministic.
+5. Track syntax versions on stored content.
 
-### 13.4. Không thay đổi ngữ nghĩa âm thầm
+### 13.4. Never Change Semantics Silently
 
-Một thay đổi nhỏ trong toán tử, giá trị mặc định hoặc cách xử lý null có thể làm quy tắc nghiệp vụ cho kết quả khác. Cần coi thay đổi ngữ nghĩa là thay đổi hợp đồng và kiểm thử hồi quy các chương trình đang sử dụng.
+A subtle change in an operator, default value, or null handling can cause business rules to produce different outcomes. Treat semantic changes as breaking contract changes and regression-test active programs.
 
-## 14. Quy trình thiết kế ký hiệu hướng người dùng
+## 14. Process for Designing User-Facing Notation
 
-Có thể đi theo quy trình sau:
+Follow this workflow:
 
-1. **Xác định người dùng:** ai sẽ viết, đọc, xem xét và bảo trì DSL?
-2. **Thu thập thuật ngữ miền:** lập danh sách khái niệm và cách người dùng hiện gọi tên chúng.
-3. **Chọn phong cách biểu diễn:** văn bản, cấu hình, bảng, trực quan hoặc kết hợp.
-4. **Xác định cấu trúc cốt lõi:** khai báo, điều kiện, hành động, biểu thức và nhóm.
-5. **Định nghĩa token và quy tắc tên:** từ khóa, identifier, literal, toán tử và dấu phân cách.
-6. **Viết grammar:** xác định thứ tự, phần bắt buộc, phần tùy chọn và độ ưu tiên.
-7. **Định nghĩa ngữ nghĩa:** quy định kiểu dữ liệu, đơn vị, null, ngày giờ và cách đánh giá.
-8. **Thiết kế thông báo lỗi:** gắn lỗi với vị trí nguồn và khái niệm miền.
-9. **Thử với người dùng mục tiêu:** yêu cầu họ đọc, viết và sửa các quy tắc thực tế.
-10. **Chuẩn hóa và quản lý phiên bản:** có formatter, tài liệu, ví dụ và chính sách migration.
+1. **Identify users:** who will write, read, review, and maintain the DSL?
+2. **Gather domain terminology:** list concepts and the names users currently use.
+3. **Choose representation styles:** text, structured config, table, visual, or hybrid.
+4. **Identify core constructs:** declarations, conditions, actions, expressions, and grouping.
+5. **Define tokens and naming rules:** keywords, identifiers, literals, operators, and delimiters.
+6. **Write the grammar:** specify ordering, required parts, optional parts, and precedence.
+7. **Define semantics:** specify data types, units, null handling, dates/times, and evaluation rules.
+8. **Design error messages:** tie errors to source positions and domain concepts.
+9. **Test with target users:** have them read, write, and modify realistic rules.
+10. **Standardize and version:** supply a formatter, documentation, examples, and migration policies.
 
-Nên dùng ví dụ thật từ công việc của người dùng thay vì chỉ đánh giá cú pháp qua các biểu thức nhân tạo. Một cú pháp có vẻ đẹp trong tài liệu có thể khó dùng khi phải xử lý hàng chục điều kiện, trường hợp biên và quy tắc ngoại lệ.
+Use real examples from users' daily work rather than evaluating syntax solely on artificial expressions. Syntax that looks clean in documentation can become cumbersome when handling dozens of conditions, edge cases, and exceptions.
 
-## 15. Ví dụ hoàn chỉnh: thiết kế ký hiệu cho DSL chính sách ưu đãi
+## 15. Complete Example: Designing Notation for a Promotion Policy DSL
 
-Giả sử nhóm cần một DSL để nhân viên kinh doanh đọc và chỉnh sửa chính sách ưu đãi.
+Suppose a team needs a DSL for sales staff to read and edit promotional policies.
 
-### 15.1. Cú pháp ban đầu
+### 15.1. Initial Syntax
 
 ~~~text
 rule LoyalCustomerOffer {
-    description "Ưu đãi dành cho khách hàng thành viên"
+    description "Promotion for member customers"
 
     when customer.tier is GOLD
          and order.total >= 2000000 VND
@@ -748,35 +748,35 @@ rule LoyalCustomerOffer {
 }
 ~~~
 
-Ký hiệu sử dụng:
+Notation used:
 
-- **rule** để khai báo chính sách.
-- **description** để ghi mô tả cho người đọc.
-- **when** và **then** để phân tách điều kiện với hành động.
-- **is** và **and** để kết hợp điều kiện.
-- **>=** để biểu diễn ngưỡng.
-- **VND** và **%** để thể hiện đơn vị.
+- **rule** to declare a policy.
+- **description** to record a human-readable summary.
+- **when** and **then** to separate conditions from actions.
+- **is** and **and** to compose conditions.
+- **>=** to express a threshold.
+- **VND** and **%** to specify units.
 
-### 15.2. Cách đọc theo nghiệp vụ
+### 15.2. Business Reading
 
-Quy tắc có nghĩa: khách hàng thuộc hạng GOLD và tổng đơn hàng đạt ít nhất 2.000.000 VND sẽ nhận giảm giá 10% cùng dịch vụ giao hàng miễn phí.
+The rule means: a GOLD-tier customer whose order total is at least 2,000,000 VND receives a 10% discount and free shipping.
 
-Ký hiệu này giúp nhân viên kinh doanh đọc được điều kiện chính. Lập trình viên vẫn có thể phân tích cú pháp thành AST và kiểm tra kiểu dữ liệu trước khi lưu quy tắc.
+This notation lets sales staff read core conditions easily. Developers can still parse the syntax into an AST and validate data types before saving the rule.
 
-### 15.3. Những câu hỏi phải được định nghĩa
+### 15.3. Questions That Must Be Defined
 
-- Nếu khách hàng có hạng GOLD nhưng tổng đơn hàng chưa đạt ngưỡng thì sao?
-- Giảm giá được tính trước hay sau thuế?
-- 10% được áp dụng cho toàn bộ đơn hàng hay chỉ sản phẩm đủ điều kiện?
-- Nếu hai quy tắc ưu đãi cùng khớp, quy tắc nào được ưu tiên?
-- Có được cộng dồn ưu đãi hay không?
-- Nếu khách hàng đổi hạng trong lúc đơn hàng đang thanh toán thì dùng hạng nào?
+- What happens if a customer is GOLD tier but the order total is below the threshold?
+- Is the discount calculated before or after tax?
+- Does 10% apply to the whole order or only eligible items?
+- If two promotion rules both match, which takes priority?
+- Can promotions stack?
+- If a customer's tier changes during checkout, which tier applies?
 
-Các câu hỏi này thuộc ngữ nghĩa nghiệp vụ, không thể giải quyết chỉ bằng cách làm cú pháp trông tự nhiên hơn. Ký hiệu tốt phải giúp người dùng thể hiện các quyết định đó một cách rõ ràng.
+These questions belong to business semantics and cannot be solved merely by making syntax look more like natural language. Good notation must let users express those decisions unambiguously.
 
-### 15.4. Mở rộng quy tắc bằng nhóm điều kiện
+### 15.4. Extending Rules with Condition Grouping
 
-Khi chính sách phức tạp hơn, DSL có thể cho phép nhóm:
+As policies grow more complex, the DSL can allow grouping:
 
 ~~~text
 when (
@@ -787,15 +787,15 @@ and order.total >= 2000000 VND
 then grant discount 10%
 ~~~
 
-Dấu ngoặc làm rõ rằng khách hàng chỉ cần thỏa một trong hai điều kiện thành viên hoặc phiếu ưu đãi, đồng thời đơn hàng vẫn phải đạt ngưỡng giá trị.
+Parentheses clarify that a customer only needs to satisfy either tier or voucher status, while the order must still meet the value threshold.
 
-### 15.5. Định dạng chuẩn
+### 15.5. Canonical Formatting
 
-Formatter có thể chuẩn hóa biểu thức thành:
+A formatter can normalize expressions to:
 
 ~~~text
 rule LoyalCustomerOffer {
-    description "Ưu đãi dành cho khách hàng thành viên"
+    description "Promotion for member customers"
 
     when (
         customer.tier is GOLD
@@ -807,53 +807,53 @@ rule LoyalCustomerOffer {
 }
 ~~~
 
-Việc chuẩn hóa giúp các quy tắc có cùng phong cách trình bày, hỗ trợ so sánh và xem xét thay đổi.
+Normalization gives rules a consistent presentation style, facilitating comparison and change reviews.
 
-## 16. Những lỗi thường gặp khi thiết kế ký hiệu
+## 16. Common Pitfalls in Notation Design
 
-### 16.1. Quá nhiều cách viết cho cùng một ý nghĩa
+### 16.1. Too Many Ways to Write the Same Meaning
 
-Nếu DSL cho phép **is**, **equals**, **==** và **same as** cùng biểu diễn một phép so sánh mà không có khác biệt, người dùng phải nhớ nhiều biến thể. Nên chọn một dạng chuẩn và chỉ hỗ trợ biến thể khi có lý do rõ ràng.
+If a DSL allows **is**, **equals**, **==**, and **same as** to express the exact same comparison with no difference, users must memorize multiple variants. Pick one canonical form and support variants only with clear justification.
 
-### 16.2. Tên từ khóa quá kỹ thuật
+### 16.2. Overly Technical Keyword Names
 
-Các tên như **evalNode**, **invokeHandler** hoặc **resolveRef** có thể phù hợp trong API nội bộ nhưng không nhất thiết phù hợp với người dùng nghiệp vụ. Ký hiệu hướng người dùng nên phản ánh khái niệm miền.
+Names like **evalNode**, **invokeHandler**, or **resolveRef** fit internal APIs but do not suit business users. User-facing notation should reflect domain concepts.
 
-### 16.3. Dùng từ gần nghĩa nhưng khác ngữ nghĩa
+### 16.3. Using Near-Synonyms with Different Semantics
 
-Ví dụ, **active**, **enabled** và **available** có thể mô tả những trạng thái khác nhau. Nếu dùng thay thế tùy tiện, người đọc không biết điều kiện nào thực sự được kiểm tra.
+For instance, **active**, **enabled**, and **available** might describe distinct states. If used interchangeably without care, readers cannot tell which condition is actually checked.
 
-### 16.4. Không quy định đơn vị và giá trị mặc định
+### 16.4. Omitting Units and Default Values
 
-Biểu thức **duration > 30** không rõ 30 là giây, phút hay ngày. Giá trị mặc định không được công bố có thể khiến cùng một quy tắc cho kết quả khác nhau giữa các môi trường.
+The expression **duration > 30** leaves unclear whether 30 means seconds, minutes, or days. Undocumented defaults can cause the same rule to yield different outcomes across environments.
 
-### 16.5. Thông báo lỗi chỉ dành cho người viết parser
+### 16.5. Error Messages Written Only for Parser Authors
 
-Thông báo lỗi kỹ thuật không giúp người dùng miền sửa quy tắc. Cần chuyển lỗi thành thông điệp có ngữ cảnh, nêu tên khái niệm và cách khắc phục.
+Technical error messages do not help domain users fix rules. Translate errors into contextual messages naming domain concepts and remediation steps.
 
-### 16.6. Thay đổi cú pháp mà không xét nội dung đã lưu
+### 16.6. Changing Syntax Without Checking Saved Content
 
-Thêm từ khóa hoặc đổi cách phân tích có thể làm chương trình cũ không còn hợp lệ hoặc mang nghĩa khác. Cần kiểm thử tương thích và có kế hoạch migration.
+Adding keywords or altering parsing rules can invalidate legacy programs or change their meanings. Run compatibility checks and plan migrations.
 
-### 16.7. Cú pháp ngắn nhưng không thể đọc lại
+### 16.7. Concise Syntax That Cannot Be Re-Read
 
-Việc rút gọn quá mức có thể khiến biểu thức phụ thuộc vào kiến thức ngầm. Nên ưu tiên khả năng hiểu khi đọc lại, đặc biệt với quy tắc ảnh hưởng đến tiền, quyền truy cập hoặc quy trình quan trọng.
+Excessive brevity can make expressions rely on implicit knowledge. Prioritize re-readability, especially for rules governing money, access control, or critical workflows.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. Ký hiệu hướng người dùng khác AST và biểu diễn ngữ nghĩa như thế nào?
-2. Những thành phần nào tạo nên bề mặt cú pháp của một DSL?
-3. Khi nào nên dùng cú pháp gần ngôn ngữ tự nhiên và khi nào nên dùng toán tử lập trình?
-4. Vì sao cần quy định thứ tự ưu tiên toán tử?
-5. Syntax sugar mang lại lợi ích gì và tạo ra chi phí nào?
-6. Vì sao giá trị tiền tệ và thời gian cần được biểu diễn cùng đơn vị hoặc ngữ cảnh?
-7. Phân biệt tên hiển thị đã bản địa hóa với định danh kỹ thuật ổn định.
-8. Một thông báo lỗi tốt cần chứa những thông tin nào?
-9. Formatter cần bảo đảm điều gì để không làm thay đổi ý nghĩa chương trình?
-10. Khi thay đổi cú pháp, cần làm gì để nội dung DSL cũ tiếp tục được hỗ trợ?
+1. How does user-facing notation differ from an AST and semantic representation?
+2. Which elements make up the syntactic surface of a DSL?
+3. When should near-natural-language syntax be used versus programming operators?
+4. Why is defining operator precedence necessary?
+5. What benefits does syntactic sugar bring, and what costs does it introduce?
+6. Why should currency and duration values be expressed with explicit units or context?
+7. Distinguish localized display labels from stable technical identifiers.
+8. What information should a good error message contain?
+9. What must a formatter guarantee to avoid altering program meaning?
+10. When changing syntax, what steps ensure legacy DSL content continues to be supported?
 
-## Kết luận
+## Conclusion
 
-Ký hiệu hướng người dùng là bề mặt mà người dùng dùng để đọc, viết và trao đổi các mô hình hoặc quy tắc trong DSL. Nó bao gồm từ khóa, tên định danh, literal, toán tử, dấu phân cách, khoảng trắng, chú thích và quy ước trình bày. Thiết kế ký hiệu cần phù hợp với kiến thức của người dùng mục tiêu, thuật ngữ miền và độ phức tạp của công việc.
+User-facing notation is the surface users rely on to read, write, and communicate models or rules in a DSL. It spans keywords, identifiers, literals, operators, delimiters, whitespace, comments, and layout conventions. Notation design should align with target users' knowledge, domain terminology, and task complexity.
 
-Một ký hiệu hiệu quả có ngữ pháp xác định, ngữ nghĩa rõ, cách đặt tên nhất quán, hỗ trợ lỗi dễ hiểu và có thể tiến hóa mà không làm nội dung cũ thay đổi âm thầm. Cú pháp gần ngôn ngữ tự nhiên, toán tử lập trình, cấu hình, bảng và giao diện trực quan đều có thể phù hợp tùy ngữ cảnh. Điều quan trọng là người dùng có thể diễn đạt đúng ý định, đọc lại chính xác và dự đoán được hệ thống sẽ hiểu nội dung đó như thế nào.
+Effective notation features deterministic grammar, clear semantics, consistent naming, understandable error diagnostics, and the ability to evolve without silently altering legacy content. Near-natural-language syntax, programming operators, structured configs, tables, and visual UIs can each fit depending on context. What matters is that users can express their intent accurately, re-read it reliably, and predict how the system will interpret it.

@@ -1,113 +1,113 @@
-# Response từ bên thứ ba phải được validate như input
+# Third-Party Responses Must Be Validated Like Input
 
-Trong chương **Unsafe consumption** của module `SECURITY_API_SECURITY`, một nguyên tắc quan trọng là: mọi dữ liệu đi vào hệ thống đều phải được xem xét tại ranh giới tin cậy, kể cả dữ liệu do một API đối tác trả về. HTTPS bảo vệ kênh truyền và xác thực máy chủ; API key hoặc chữ ký theo hợp đồng có thể xác thực bên gọi hay tính toàn vẹn payload. Tuy nhiên, các cơ chế đó không chứng minh rằng nội dung response luôn đúng cấu trúc, hợp lệ về nghiệp vụ hoặc an toàn khi ứng dụng sử dụng.
+In the **Unsafe consumption** chapter of the `SECURITY_API_SECURITY` module, a core principle is: every piece of data entering the system must be inspected at the trust boundary, including data returned by a partner API. HTTPS protects the transport channel and authenticates the server; API keys or contract-defined signatures can authenticate the caller or verify payload integrity. However, those mechanisms do not prove that the response content is structurally sound, business-valid, or safe for the application to use.
 
-Module này thiết kế bảo mật API theo từng endpoint, đối tượng dữ liệu và luồng nghiệp vụ. Vì vậy, việc validate response bên thứ ba cần gắn với mục đích sử dụng cụ thể: dữ liệu nào được phép đi vào đối tượng nội bộ, trạng thái nào được phép làm thay đổi quy trình, và giá trị nào được phép dùng để gọi tiếp một dịch vụ khác.
+This module designs API security per endpoint, data object, and business flow. Therefore, validating third-party responses must be tied to their specific intended use: which data is allowed into internal objects, which states are permitted to alter a workflow, and which values may be used to call subsequent services.
 
-## Vì sao response bên thứ ba là input không tin cậy?
+## Why Are Third-Party Responses Untrusted Input?
 
-Một response bên ngoài có thể bị kiểm soát hoặc thay đổi bởi nhiều nguyên nhân:
+An external response can be controlled or altered for many reasons:
 
-- Tài khoản, hệ thống hoặc hạ tầng của nhà cung cấp bị xâm nhập.
-- API thay đổi schema, trả về dữ liệu thiếu, sai kiểu hoặc không tương thích với phiên bản mà ứng dụng đang dùng.
-- Dữ liệu gốc của nhà cung cấp đến từ người dùng cuối. Ví dụ: tên người nhận, địa chỉ giao hàng, nội dung mô tả hoặc URL do người dùng nhập.
-- Nhà cung cấp trả về nội dung quá lớn, lồng nhau quá sâu, sai định dạng hoặc chứa giá trị nằm ngoài miền nghiệp vụ.
-- Response có trường URL, hostname hoặc redirect khiến ứng dụng gọi tiếp đến một địa chỉ không được phép.
-- Một response cũ, bị phát lại hoặc thuộc về giao dịch khác được xử lý như kết quả mới.
+- The provider's accounts, systems, or infrastructure are compromised.
+- The API changes its schema, returning missing, mistyped, or incompatible data for the version the application uses.
+- The provider's underlying data originates from end users—for example, recipient names, shipping addresses, descriptions, or user-entered URLs.
+- The provider returns content that is overly large, deeply nested, malformed, or contains values outside the business domain.
+- The response includes URL, hostname, or redirect fields that cause the application to make follow-up calls to an unauthorized address.
+- A stale, replayed, or cross-transaction response is processed as a fresh result.
 
-Ví dụ, một dịch vụ thanh toán trả về `status: "PAID"`. Nếu ứng dụng chỉ kiểm tra HTTP status là `200` rồi đánh dấu đơn hàng đã thanh toán, kẻ tấn công có thể lợi dụng lỗi tích hợp, response giả hoặc dữ liệu không gắn với đúng giao dịch để làm sai lệch trạng thái đơn hàng. Tương tự, một dịch vụ vận chuyển có thể trả về tên người nhận chứa HTML hoặc JavaScript; nếu giao diện hiển thị trực tiếp nội dung đó, dữ liệu từ đối tác có thể trở thành nguồn gây XSS.
+For example, a payment service returns `status: "PAID"`. If the application only checks that the HTTP status is `200` and marks the order as paid, an attacker could exploit integration flaws, spoofed responses, or data not tied to the right transaction to manipulate order state. Similarly, a shipping service might return a recipient name containing HTML or JavaScript; if the UI renders that content directly, partner data can become a source of XSS.
 
-**TLS xác thực và bảo vệ kênh truyền; validation kiểm tra nội dung và ý nghĩa của dữ liệu.** Hai lớp này giải quyết các vấn đề khác nhau và cần được sử dụng cùng nhau.
+**TLS authenticates and protects the transport channel; validation inspects the content and meaning of the data.** These two layers solve different problems and must be used together.
 
-## Xác định ranh giới tin cậy
+## Defining the Trust Boundary
 
-Hãy coi response là dữ liệu bên ngoài cho đến khi nó vượt qua các bước kiểm tra phù hợp. Luồng xử lý điển hình:
+Treat the response as external data until it passes the appropriate checks. A typical processing flow:
 
 ```mermaid
 flowchart TD
-    A[API bên thứ ba] --> B[Giới hạn kết nối và response]
-    B --> C[Kiểm tra HTTP và Content-Type]
-    C --> D[Parse an toàn]
-    D --> E[Validate schema và kiểu dữ liệu]
-    E --> F[Validate quy tắc nghiệp vụ]
-    F --> G[Ánh xạ sang model nội bộ]
-    G --> H[Sử dụng tại từng điểm đích an toàn]
-    E -->|Không hợp lệ| X[Từ chối và ghi nhận có kiểm soát]
-    F -->|Không hợp lệ| X
+    A[Third-party API] --> B[Bound connection and response]
+    B --> C[Check HTTP status and Content-Type]
+    C --> D[Safe parsing]
+    D --> E[Validate schema and data types]
+    E --> F[Validate business rules]
+    F --> G[Map to internal model]
+    G --> H[Use safely at each sink]
+    E -->|Invalid| X[Reject and log safely]
+    F -->|Invalid| X
 ```
 
-Ranh giới này áp dụng cho cả API mà server chủ động gọi ra ngoài và webhook mà đối tác gửi vào. Với webhook, request đến từ Internet nên còn phải xác minh chữ ký, thời điểm phát sinh và chống phát lại trước khi tin vào nội dung.
+This boundary applies to both outbound APIs actively called by the server and inbound webhooks sent by partners. For webhooks, requests arrive from the Internet, so you must also verify the signature, timestamp, and replay protection before trusting the content.
 
-## Các lớp validation cần có
+## Required Validation Layers
 
-### 1. Giới hạn kết nối và tài nguyên trước khi đọc body
+### 1. Bound Connections and Resources Before Reading the Body
 
-Đặt các giới hạn ngay từ lúc tạo HTTP client và gửi request:
+Set limits as soon as you create the HTTP client and send the request:
 
-- Chỉ gọi scheme HTTPS và hostname nằm trong allowlist cấu hình. Không ghép URL đích trực tiếp từ dữ liệu người dùng hoặc từ một trường response chưa được kiểm tra.
-- Xác minh chứng chỉ TLS; không tắt kiểm tra hostname hoặc chấp nhận mọi chứng chỉ để xử lý lỗi kết nối.
-- Đặt connect timeout, request timeout và giới hạn số kết nối phù hợp.
-- Tắt tự động follow redirect hoặc kiểm tra lại đích của từng redirect theo allowlist. Redirect từ đối tác không được tự động mở quyền truy cập tới host khác.
-- Giới hạn kích thước body thực tế khi đọc stream. `Content-Length` chỉ là tín hiệu kiểm tra sớm vì header có thể vắng mặt hoặc không đáng tin; vẫn phải giới hạn số byte đọc được.
-- Nếu bật giải nén, giới hạn cả dữ liệu sau giải nén để tránh zip bomb hoặc response nén có tỷ lệ phình lớn.
-- Chỉ chấp nhận HTTP status và `Content-Type` mà hợp đồng API quy định. Không parse một trang HTML lỗi như JSON chỉ vì request đã thành công ở tầng HTTP.
+- Call only the `HTTPS` scheme and hostnames on a configured allowlist. Never construct the target URL directly from user data or an unvalidated response field.
+- Verify TLS certificates; do not disable hostname verification or accept all certificates to bypass connection errors.
+- Configure appropriate connect timeouts, request timeouts, and connection limits.
+- Disable automatic redirect following or re-validate each redirect destination against the allowlist. Partner redirects must not automatically grant access to other hosts.
+- Limit actual body size while reading the stream. `Content-Length` is only an early-check signal because the header can be missing or untrustworthy; you must still bound the number of bytes read.
+- If decompression is enabled, bound the decompressed data as well to prevent zip bombs or responses with extreme expansion ratios.
+- Accept only the HTTP status codes and `Content-Type` values specified by the API contract. Do not parse an HTML error page as JSON just because the request succeeded at the HTTP layer.
 
-Các giới hạn này giúp tránh việc một response độc hại hoặc lỗi cấu hình tiêu thụ quá nhiều bộ nhớ, CPU, thread hay kết nối.
+These limits help prevent a malicious or misconfigured response from exhausting memory, CPU, threads, or connections.
 
-### 2. Parse dữ liệu bằng parser an toàn
+### 2. Parse Data Using a Safe Parser
 
-Chọn parser đúng với định dạng đã thỏa thuận. Với JSON, giới hạn độ sâu lồng nhau, độ dài chuỗi và độ dài số nếu thư viện hỗ trợ. Không bật cơ chế polymorphic deserialization hoặc default typing một cách rộng rãi; không deserialize Java native object từ dữ liệu bên ngoài.
+Choose a parser matching the agreed format. For JSON, limit nesting depth, string length, and number length if supported by the library. Do not broadly enable polymorphic deserialization or default typing; never deserialize Java native objects from external data.
 
-Nếu tích hợp XML, phải tắt DTD và external entity để ngăn XXE. Nếu xử lý CSV hoặc định dạng văn bản khác, cần xác định encoding, quy tắc escape và giới hạn số dòng/cột. Không tự đoán định dạng từ nội dung rồi chuyển qua nhiều parser khác nhau.
+If integrating XML, disable DTDs and external entities to prevent XXE. When processing CSV or other text formats, define encoding, escaping rules, and row/column limits. Do not sniff formats from content and dispatch across multiple parsers.
 
-Parse thành DTO dành riêng cho đối tác. Tránh deserialize trực tiếp vào JPA entity, domain object có setter nhạy cảm hoặc object chứa các trường quyền hạn như `role`, `ownerId`, `tenantId`, `isAdmin`. Việc dùng DTO giúp giới hạn rõ dữ liệu nào được phép đi qua ranh giới.
+Parse into a partner-specific DTO. Avoid deserializing directly into JPA entities, domain objects with sensitive setters, or objects containing privilege fields like `role`, `ownerId`, `tenantId`, or `isAdmin`. Using DTOs explicitly restricts which data can cross the boundary.
 
-### 3. Validate schema và từng trường dữ liệu
+### 3. Validate Schema and Individual Fields
 
-Đối chiếu response với hợp đồng API đã thống nhất. Tùy mức độ ổn định của hợp đồng, kiểm tra:
+Check the response against the agreed API contract. Depending on contract stability, verify:
 
-| Nội dung | Điều cần kiểm tra | Ví dụ |
+| Aspect | What to check | Example |
 |---|---|---|
-| Trường bắt buộc | Có mặt và không null | `transactionId`, `amount`, `status` |
-| Kiểu dữ liệu | Đúng kiểu, không ép kiểu tùy tiện | `amount` phải là số thập phân, không nhận chuỗi tùy ý |
-| Độ dài và kích thước | Có giới hạn trên | ID tối đa 64 ký tự, mô tả tối đa 2.000 ký tự |
-| Miền giá trị | Nằm trong range hoặc enum cho phép | `status` chỉ nhận các trạng thái đã định nghĩa |
-| Định dạng | Đúng quy tắc chuẩn | Mã tiền tệ, timestamp, email hoặc mã định danh |
-| Cấu trúc lặp | Giới hạn số phần tử và tính duy nhất khi cần | Một response không chứa hàng triệu item |
-| Trường không nhận diện | Xử lý theo chính sách schema | Từ chối nếu hợp đồng đóng; bỏ qua có kiểm soát nếu hợp đồng cho phép mở rộng |
+| Required fields | Present and non-null | `transactionId`, `amount`, `status` |
+| Data types | Exact types, no arbitrary coercion | `amount` must be a decimal number, not an arbitrary string |
+| Length and size | Upper bounds enforced | ID max 64 characters, description max 2,000 characters |
+| Value range | Within allowed range or enum | `status` accepts only defined states |
+| Format | Matches standard rules | Currency codes, timestamps, emails, or identifiers |
+| Repeated structures | Limit element count and uniqueness when needed | A single response cannot contain millions of items |
+| Unknown fields | Handled per schema policy | Reject if closed contract; ignore safely if extensible contract |
 
-Không nên chỉ kiểm tra trường có tồn tại. Ví dụ `amount: -500`, `quantity: 999999999` hoặc `status: "SUPER_ADMIN"` đều có thể parse thành công nhưng không hợp lệ với ứng dụng.
+Checking only whether a field exists is not enough. For example, `amount: -500`, `quantity: 999999999`, or `status: "SUPER_ADMIN"` can parse cleanly yet be invalid for the application.
 
-Chính sách với trường mới cần được quyết định theo hợp đồng. Nếu bật chế độ từ chối mọi trường lạ, thay đổi bổ sung từ nhà cung cấp có thể làm tích hợp ngừng hoạt động; nếu bỏ qua trường lạ, ứng dụng vẫn phải chỉ đọc và ánh xạ những trường đã cho phép. Trong cả hai trường hợp, không được tự động đưa trường lạ vào model nội bộ.
+The policy for new fields should follow the contract. Rejecting all unknown fields can break integrations when providers make additive updates; ignoring unknown fields still requires reading and mapping only allowlisted fields. In either case, unknown fields must never be automatically populated into internal models.
 
-### 4. Validate ngữ nghĩa và quy tắc nghiệp vụ
+### 4. Validate Semantics and Business Rules
 
-Schema hợp lệ chưa chắc response thuộc đúng luồng nghiệp vụ. Cần kiểm tra các quan hệ mà schema đơn lẻ không thể biểu đạt:
+A schema-valid response does not guarantee it belongs to the right business flow. Verify relationships that a standalone schema cannot express:
 
-- ID trong response có khớp với ID giao dịch hoặc tài nguyên đã gửi đi không?
-- Đối tác có trả về đúng khách hàng, tenant, đơn hàng hoặc tài khoản đang xử lý không?
-- Số tiền, loại tiền, số lượng và phí có nằm trong giới hạn dự kiến không? Với tiền tệ, dùng `BigDecimal` hoặc kiểu số thập phân chính xác thay vì `double`.
-- Trạng thái có chuyển tiếp hợp lệ không? Ví dụ đơn hàng đã `CANCELLED` không được chuyển ngược sang `PAID` chỉ vì một response đến muộn.
-- Timestamp có nằm trong khoảng thời gian chấp nhận được không? Response có quá cũ hoặc nằm ngoài thời hạn giao dịch không?
-- Một response có bị xử lý lặp lại không? Dùng idempotency key hoặc mã sự kiện duy nhất khi nghiệp vụ yêu cầu.
+- Does the ID in the response match the transaction or resource ID that was sent?
+- Did the partner return data for the right customer, tenant, order, or account being processed?
+- Are amounts, currencies, quantities, and fees within expected bounds? For monetary values, use `BigDecimal` or an exact decimal type instead of `double`.
+- Is the state transition valid? For example, an order already `CANCELLED` must not revert to `PAID` because of a delayed response.
+- Is the timestamp within an acceptable window? Is the response too old or outside the transaction validity window?
+- Is a response being processed more than once? Use an idempotency key or unique event ID when required by the business flow.
 
-Không dùng một trường `success: true` hoặc HTTP `200` làm bằng chứng duy nhất để thực hiện hành động có tác động tài chính hay thay đổi quyền truy cập. Phải đối chiếu danh tính tài nguyên, trạng thái trước đó và điều kiện chuyển trạng thái.
+Do not rely on a `success: true` field or HTTP `200` as sole proof to execute financially impactful actions or privilege changes. Reconcile resource identity, prior state, and state-transition conditions.
 
-### 5. Ánh xạ có chọn lọc và bảo vệ tại điểm sử dụng
+### 5. Selective Mapping and Protection at the Point of Use
 
-Sau khi validate, chuyển dữ liệu từ DTO bên ngoài sang model nội bộ bằng cách gán rõ từng trường được phép. Không bind toàn bộ response vào entity hoặc cập nhật hàng loạt thuộc tính theo tên trường. Cách ánh xạ allowlist ngăn đối tác vô tình hoặc cố ý ghi đè các thuộc tính nội bộ như chủ sở hữu, tenant, quyền hạn hay trạng thái kiểm duyệt.
+After validation, transfer data from the external DTO to the internal model by explicitly assigning each allowed field. Do not bind the entire response into an entity or mass-update attributes by field name. Allowlist-based mapping prevents partners from accidentally or intentionally overwriting internal attributes like owner, tenant, permissions, or approval status.
 
-Validation không thay thế biện pháp bảo vệ tại điểm sử dụng. Một chuỗi đã hợp lệ về độ dài vẫn có thể chứa nội dung nguy hiểm trong HTML. Vì vậy:
+Validation does not replace sink-level protections. A string that passes length validation can still contain dangerous HTML content. Therefore:
 
-- Khi hiển thị HTML, encode theo đúng ngữ cảnh hoặc dùng cơ chế render an toàn; không nối chuỗi response vào HTML hay JavaScript.
-- Khi truy vấn cơ sở dữ liệu, dùng prepared statement hoặc ORM parameter binding; không ghép chuỗi SQL.
-- Khi gọi shell, template engine hoặc hệ thống biểu thức, tránh đưa trực tiếp dữ liệu response vào cú pháp lệnh hoặc biểu thức.
-- Khi dùng URL từ response để tải ảnh, gọi callback hoặc lấy trang tiếp theo, kiểm tra scheme, hostname, port, địa chỉ IP và redirect theo chính sách egress. Đây là điểm có thể tạo SSRF.
-- Khi lưu log, loại bỏ hoặc che dữ liệu nhạy cảm và giới hạn độ dài trường; không ghi nguyên body có thể chứa token, thông tin cá nhân hoặc payload độc hại.
+- When rendering HTML, apply context-aware encoding or use a safe rendering mechanism; never concatenate response strings into HTML or JavaScript.
+- When querying databases, use prepared statements or ORM parameter binding; never concatenate SQL strings.
+- When invoking shells, template engines, or expression evaluators, avoid passing response data directly into command or expression syntax.
+- When using a URL from a response to fetch images, invoke callbacks, or retrieve the next page, verify scheme, hostname, port, IP address, and redirects against egress policy. This is a common SSRF entry point.
+- When writing logs, strip or mask sensitive data and cap field lengths; never log raw bodies that could contain tokens, personal data, or malicious payloads.
 
-## Ví dụ Java: đọc response JSON có giới hạn và kiểm tra hợp đồng
+## Java Example: Reading a Bounded JSON Response and Checking the Contract
 
-Ví dụ sau minh họa một request lấy báo giá từ đối tác. `HttpClient` cần được tạo với connect timeout và không tự follow redirect:
+The following example illustrates a request to fetch a quote from a partner. `HttpClient` must be built with a connect timeout and automatic redirects disabled:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -116,7 +116,7 @@ HttpClient client = HttpClient.newBuilder()
     .build();
 ```
 
-DTO chỉ chứa các trường mà luồng nghiệp vụ cần sử dụng:
+The DTO contains only the fields needed by the business flow:
 
 ```java
 record PartnerQuote(
@@ -127,7 +127,7 @@ record PartnerQuote(
 ) {}
 ```
 
-Phần gọi API kiểm tra đích, status, content type và giới hạn số byte đọc từ stream. Ví dụ giả định endpoint đối tác đã được cấu hình cố định:
+The API call checks the destination, status, content type, and limits the bytes read from the stream. The example assumes the partner endpoint comes from fixed configuration:
 
 ```java
 private static final int MAX_BODY_BYTES = 256 * 1024;
@@ -180,7 +180,7 @@ static PartnerQuote fetchQuote(
             throw new IOException("Partner response has an unsupported content type");
         }
 
-        // Giới hạn stream thực tế, kể cả khi Content-Length không có hoặc sai.
+        // Bound the actual stream, even if Content-Length is missing or incorrect.
         byte[] payload = body.readNBytes(MAX_BODY_BYTES + 1);
         if (payload.length > MAX_BODY_BYTES) {
             throw new IOException("Partner response is too large");
@@ -229,60 +229,60 @@ static void validateQuote(PartnerQuote quote, String expectedQuoteId)
 }
 ```
 
-Đoạn code là khung minh họa; cần bổ sung import và cấu hình `ObjectMapper` theo phiên bản thư viện đang dùng. Có thể bật `FAIL_ON_UNKNOWN_PROPERTIES` khi hợp đồng là schema đóng. Nếu nhà cung cấp có chính sách thêm trường tương thích ngược, có thể bỏ qua trường lạ nhưng vẫn phải deserialize vào DTO giới hạn và chỉ ánh xạ các trường đã được cho phép. Nên cấu hình thêm giới hạn độ sâu lồng nhau, độ dài chuỗi và độ dài số cho parser.
+This snippet is an illustrative skeleton; add imports and configure `ObjectMapper` according to the library version in use. You can enable `FAIL_ON_UNKNOWN_PROPERTIES` when the contract is a closed schema. If the provider follows a backward-compatible additive field policy, you may ignore unknown fields while still deserializing into a bounded DTO and mapping only allowlisted fields. You should also configure nesting depth, string length, and number length limits on the parser.
 
-Giới hạn stream trong ví dụ bảo vệ bộ nhớ khi đọc body; kiểm tra `Content-Length` một mình là không đủ. Khi dùng `BodyHandlers.ofInputStream`, cần bảo đảm deadline đọc body và khả năng hủy request khi quá hạn; không nên mặc định rằng timeout của request đã thay thế mọi giới hạn thời gian đọc stream. Nếu ứng dụng bật giải nén response, cần áp dụng giới hạn trên luồng sau giải nén nữa. Endpoint allowlist trong ví dụ cũng phải được giữ ở cấu hình tin cậy; nếu URL được tạo từ dữ liệu động, cần thêm kiểm tra DNS/IP và chính sách chống SSRF cho từng lần kết nối.
+The stream limit in the example protects memory while reading the body; checking `Content-Length` alone is insufficient. When using `BodyHandlers.ofInputStream`, ensure a body-reading deadline and request cancellation on timeout; do not assume the request timeout replaces all stream reading time limits. If the application enables response decompression, apply size limits to the decompressed stream as well. The endpoint allowlist in the example must also reside in trusted configuration; if URLs are built from dynamic data, add DNS/IP checks and SSRF protection for every connection.
 
-## Riêng với webhook: xác minh nguồn và chống phát lại
+## Specifically for Webhooks: Source Verification and Replay Protection
 
-Webhook là chiều ngược lại của API outbound: đối tác gửi request vào endpoint của hệ thống. Quy trình an toàn thường gồm:
+Webhooks are the reverse direction of outbound APIs: the partner sends requests to your system's endpoint. A secure workflow typically includes:
 
-1. Giới hạn kích thước body và thời gian nhận request.
-2. Xác minh chữ ký trên **raw body** bằng secret đã lưu an toàn và thuật toán theo tài liệu nhà cung cấp. So sánh chữ ký theo cách constant-time.
-3. Kiểm tra timestamp, nonce hoặc event ID; từ chối sự kiện quá cũ hoặc đã xử lý. Lưu event ID theo cơ chế idempotent để xử lý retry hợp lệ.
-4. Sau khi xác minh chữ ký, parse body và thực hiện schema validation cùng business validation như với response API khác.
-5. Chỉ cập nhật tài nguyên đúng tenant và đúng giao dịch; không suy ra danh tính người dùng từ một trường payload chưa được ràng buộc với dữ liệu nội bộ.
+1. Limit body size and request duration.
+2. Verify the signature on the **raw body** using a securely stored secret and the algorithm specified in the provider's documentation. Compare signatures in constant time.
+3. Validate timestamp, nonce, or event ID; reject events that are too old or already processed. Store event IDs idempotently to handle legitimate retries safely.
+4. After signature verification, parse the body and run schema validation along with business validation just as with any other API response.
+5. Update only the resource belonging to the right tenant and transaction; never infer user identity from a payload field that is not bound to internal data.
 
-Chữ ký hợp lệ chứng minh payload được tạo bởi bên giữ secret và không bị sửa sau khi ký; nó không chứng minh payload đúng nghiệp vụ hoặc không bị phát lại. Do đó, chữ ký không thay thế schema validation, kiểm tra trạng thái và idempotency.
+A valid signature proves the payload was created by the party holding the secret and was not altered after signing; it does not prove the payload is business-valid or not replayed. Therefore, signatures do not replace schema validation, state checks, and idempotency.
 
-## Xử lý lỗi và giám sát
+## Error Handling and Monitoring
 
-Khi response không hợp lệ, từ chối xử lý và giữ trạng thái nghiệp vụ ở trạng thái an toàn. Không tự chuyển sang kết quả thành công, không dùng dữ liệu một phần và không bỏ qua lỗi validation chỉ để luồng tích hợp tiếp tục chạy.
+When a response is invalid, reject processing and keep business state in a safe state. Do not transition to a success outcome, do not use partial data, and do not ignore validation errors just to keep the integration running.
 
-Phân loại lỗi để vận hành dễ điều tra: lỗi kết nối/timeout, HTTP status ngoài hợp đồng, content type không đúng, body quá lớn, parse thất bại, schema sai và business rule bị vi phạm. Ghi correlation ID, tên đối tác, endpoint logic, phiên bản hợp đồng và mã lỗi; tránh ghi secret, token, thông tin thanh toán hoặc toàn bộ response. Theo dõi tỷ lệ lỗi theo đối tác để phát hiện thay đổi schema hoặc sự cố nhà cung cấp.
+Categorize errors for easy operational investigation: connection/timeout errors, out-of-contract HTTP statuses, wrong content type, oversized body, parse failure, schema error, and business rule violation. Log correlation ID, partner name, logical endpoint, contract version, and error code; avoid logging secrets, tokens, payment info, or full responses. Track error rates per partner to detect schema changes or provider incidents.
 
-Chỉ retry các lỗi có khả năng tạm thời như timeout hoặc một số HTTP 5xx, với số lần và backoff giới hạn. Không retry vô hạn đối với response sai schema hoặc sai nghiệp vụ. Với luồng quan trọng, dùng circuit breaker và cảnh báo khi tỷ lệ response không hợp lệ tăng bất thường.
+Retry only potentially transient errors like timeouts or certain HTTP 5xx responses, with bounded attempts and backoff. Do not retry endlessly on schema-invalid or business-invalid responses. For critical flows, use circuit breakers and alert when the invalid response rate spikes abnormally.
 
-## Kiểm thử các trường hợp bất thường
+## Testing Abnormal Cases
 
-Ngoài response thành công, cần có test cho các tình huống sau:
+Beyond success responses, include tests for the following scenarios:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Thiếu trường bắt buộc hoặc trường có giá trị `null` | Từ chối response |
-| Sai kiểu, số âm, số vượt giới hạn hoặc enum lạ | Từ chối response |
-| ID trả về không khớp request | Không cập nhật tài nguyên |
-| HTTP status hoặc `Content-Type` ngoài hợp đồng | Không parse body như dữ liệu nghiệp vụ |
-| Body vượt giới hạn, JSON lồng quá sâu hoặc chuỗi quá dài | Dừng đọc/parse và ghi nhận lỗi có kiểm soát |
-| Trường lạ có tên giống thuộc tính nhạy cảm nội bộ | Không thể ghi đè model hoặc entity |
-| Redirect hoặc URL trong response trỏ tới host/IP không được phép | Không thực hiện request tiếp theo |
-| Nội dung chứa HTML/JavaScript được hiển thị | Được encode theo ngữ cảnh, không thực thi |
-| Webhook sai chữ ký, quá hạn hoặc trùng event ID | Từ chối hoặc bỏ qua theo chính sách idempotency |
-| Response hợp lệ về schema nhưng sai trạng thái chuyển tiếp | Không thay đổi trạng thái nghiệp vụ |
+| Missing required field or `null` value | Reject response |
+| Wrong type, negative number, out-of-bounds value, or unknown enum | Reject response |
+| Returned ID does not match request | Do not update resource |
+| Out-of-contract HTTP status or `Content-Type` | Do not parse body as business data |
+| Oversized body, deeply nested JSON, or overly long string | Stop reading/parsing and log a controlled error |
+| Unknown field named like an internal sensitive attribute | Cannot overwrite model or entity |
+| Redirect or URL in response points to disallowed host/IP | Do not execute follow-up request |
+| Content containing HTML/JavaScript is displayed | Contextually encoded, not executed |
+| Webhook with invalid signature, expired timestamp, or duplicate event ID | Rejected or ignored per idempotency policy |
+| Schema-valid response with invalid state transition | Do not alter business state |
 
-Test nên kiểm tra cả kết quả trả về lẫn side effect: database có bị cập nhật không, có phát sinh request tiếp theo không, và log có vô tình chứa dữ liệu nhạy cảm không.
+Tests should verify both the returned output and side effects: whether the database was updated, whether follow-up requests were issued, and whether logs inadvertently contain sensitive data.
 
-## Checklist trước khi đưa tích hợp vào production
+## Pre-Production Integration Checklist
 
-- [ ] Endpoint, TLS, redirect, timeout và giới hạn response đã được cấu hình.
-- [ ] Parser an toàn và có giới hạn tài nguyên.
-- [ ] DTO bên ngoài tách biệt với entity/domain model nội bộ.
-- [ ] Trường bắt buộc, kiểu, độ dài, range, enum và cấu trúc lặp đã được kiểm tra.
-- [ ] ID, tenant, số tiền, timestamp và trạng thái đã được đối chiếu với ngữ cảnh request.
-- [ ] Chỉ trường được allowlist mới được ánh xạ vào model nội bộ.
-- [ ] Dữ liệu được encode hoặc parameterize phù hợp tại từng điểm sử dụng.
-- [ ] URL từ response không thể tùy ý điều khiển kết nối outbound.
-- [ ] Webhook có xác minh chữ ký, chống replay và xử lý idempotent.
-- [ ] Lỗi validation được ghi nhận có kiểm soát và không làm phát sinh side effect ngoài ý muốn.
+- [ ] Endpoints, TLS, redirects, timeouts, and response limits are configured.
+- [ ] Parsers are safe and resource-bounded.
+- [ ] External DTOs are separated from internal entities/domain models.
+- [ ] Required fields, types, lengths, ranges, enums, and repeated structures are validated.
+- [ ] IDs, tenant, amounts, timestamps, and statuses are reconciled against the request context.
+- [ ] Only allowlisted fields are mapped into internal models.
+- [ ] Data is encoded or parameterized appropriately at every sink.
+- [ ] URLs from responses cannot arbitrarily control outbound connections.
+- [ ] Webhooks enforce signature verification, replay protection, and idempotent handling.
+- [ ] Validation errors are logged safely and cause no unintended side effects.
 
-Response từ đối tác là một đầu vào qua ranh giới tin cậy. Hệ thống chỉ nên sử dụng dữ liệu sau khi đã kiểm tra giới hạn tài nguyên, định dạng, schema, ngữ nghĩa nghiệp vụ và điều kiện tại điểm sử dụng. Cách tiếp cận này giúp API an toàn ngay cả khi dịch vụ bên ngoài thay đổi, gặp lỗi hoặc bị xâm nhập.
+A partner response is an input crossing a trust boundary. The system should use the data only after verifying resource limits, format, schema, business semantics, and sink-level preconditions. This approach keeps the API safe even when external services change, fail, or are compromised.

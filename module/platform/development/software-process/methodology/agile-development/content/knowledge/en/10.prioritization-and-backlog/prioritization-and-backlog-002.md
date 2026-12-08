@@ -1,598 +1,598 @@
-# Liên kết hạng mục với mục tiêu sản phẩm trong Agile
+# Aligning Backlog Items with Product Goals in Agile
 
-> **Trọng tâm:** Product Backlog không chỉ là danh sách những việc có thể làm. Mỗi quyết định ưu tiên cần góp phần đưa sản phẩm tới một kết quả mong muốn, tạo bằng chứng về hướng đi, hoặc bảo vệ khả năng cung cấp giá trị. Khi biết **vì sao một hạng mục đáng làm**, nhóm có thể thay đổi phạm vi linh hoạt mà vẫn giữ được mục tiêu chung.
+> **Core Idea:** A Product Backlog is not just a list of things that could be built. Every prioritization decision should contribute toward a desired product outcome, generate evidence about direction, or protect the ability to deliver value. When the team knows **why an item is worth doing**, it can adapt scope flexibly while preserving the shared goal.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của **Product Goal** và mối quan hệ với **Product Backlog**, **Sprint Goal**, **Product Backlog Item (PBI)** và **Increment**.
-2. Phân biệt **đầu ra công việc (output)** với **kết quả sản phẩm (outcome)** để tránh ưu tiên chỉ theo số lượng tính năng hoặc story point.
-3. Liên kết hạng mục với mục tiêu qua **vấn đề người dùng, bằng chứng, giả thuyết tác động và cách kiểm chứng**.
-4. Sắp xếp thứ tự PBI dựa trên giá trị kỳ vọng, mức độ chắc chắn, rủi ro, độ khẩn cấp, phụ thuộc và chi phí cơ hội.
-5. Giải thích vì sao lỗi, nợ kỹ thuật, bảo mật, công việc khám phá và vận hành vẫn có thể đóng góp cho mục tiêu sản phẩm dù không trực tiếp tạo màn hình mới.
-6. Thực hành viết **user story, acceptance criteria** và kế hoạch đo kết quả cho một lát cắt tính năng có giá trị.
-7. Dùng Scrum, Kanban và XP để duy trì sự liên kết giữa quyết định ưu tiên, việc thực hiện, phản hồi sớm và cải tiến liên tục.
+1. Explain the role of the **Product Goal** and its relationships with the **Product Backlog**, **Sprint Goal**, **Product Backlog Item (PBI)**, and **Increment**.
+2. Distinguish **work output** from **product outcome** to avoid prioritizing solely by feature count or story points.
+3. Connect items to goals through **user problems, evidence, impact hypotheses, and verification methods**.
+4. Order PBIs based on expected value, certainty, risk, urgency, dependencies, and opportunity cost.
+5. Explain why bugs, technical debt, security, discovery, and operational work can still contribute to product goals even without creating new screens directly.
+6. Practice writing **user stories, acceptance criteria**, and outcome measurement plans for a valuable feature slice.
+7. Use Scrum, Kanban, and XP to maintain alignment between prioritization decisions, execution, early feedback, and continuous improvement.
 
-## 2. Khi backlog có nhiều việc nhưng sản phẩm không tiến tới mục tiêu
+## 2. When a backlog is full of tasks yet the product fails to advance toward its goal
 
-Một nhóm phát triển nền tảng học trực tuyến có Product Backlog với hàng chục ý tưởng: thêm giao diện tối, tích điểm, diễn đàn, bảng xếp hạng, AI gợi ý bài học, gửi email nhắc học, sửa lỗi lưu tiến độ và cải thiện tốc độ tải bài.
+A team building an online learning platform has a Product Backlog with dozens of ideas: add dark mode, earn points, forums, leaderboards, AI lesson recommendations, study reminder emails, fix progress-saving bugs, and improve lesson load speed.
 
-Mỗi đề xuất đều có thể có lý do hợp lý. Tuy nhiên, nếu mục tiêu ưu tiên hiện tại là **giúp người học mới hoàn thành bài đầu tiên**, việc triển khai nhiều tính năng phụ chưa chắc giải quyết được điểm nghẽn. Người học có thể vẫn không biết nên bắt đầu ở đâu, mất tiến độ khi đổi thiết bị, hoặc chờ trang học quá lâu.
+Each proposal may have a reasonable rationale. However, if the current priority goal is **helping new learners complete their first lesson**, implementing multiple secondary features may fail to solve the real bottleneck. Learners might still not know where to start, lose progress when switching devices, or wait too long for a lesson page to load.
 
-Đội có thể hoàn thành nhiều ticket nhưng **không cải thiện hành vi người dùng**. Điều thiếu sót nằm ở câu hỏi trước khi làm việc:
+The team can close many tickets without **improving user behavior**. The missing piece lies in the question asked before starting work:
 
-> “Hạng mục này giúp đạt mục tiêu sản phẩm bằng cơ chế nào, dựa trên bằng chứng gì, và ta sẽ kiểm chứng tác động bằng cách nào?”
+> “By what mechanism does this item help achieve the product goal, based on what evidence, and how will we verify its impact?”
 
-Không phải mọi hạng mục đều cần chứng minh tác động tài chính trực tiếp. Một công việc xử lý lỗ hổng bảo mật, sửa lỗi gây mất dữ liệu hoặc cải thiện khả năng triển khai có thể tạo giá trị bằng **giảm rủi ro và bảo vệ độ tin cậy**. Điều quan trọng là lý do được trình bày rõ, được so với các lựa chọn khác và không biến backlog thành danh sách mong muốn không giới hạn.
+Not every item needs to prove direct financial return. Fixing a security vulnerability, resolving a data-loss bug, or improving deployability creates value by **reducing risk and protecting reliability**. What matters is making the rationale explicit, weighing it against alternatives, and preventing the backlog from becoming an unbounded wish list.
 
-## 3. Hiểu đúng các tầng mục tiêu và công việc
+## 3. Understanding goal and work layers properly
 
-### 3.1. Product Goal trong Scrum
+### 3.1. Product Goal in Scrum
 
-**Product Goal** mô tả trạng thái tương lai của sản phẩm mà Scrum Team hướng tới. Trong Scrum, Product Goal là cam kết gắn với **Product Backlog**; các hạng mục còn lại trong backlog xuất hiện để mô tả những gì có thể giúp hoàn thành Product Goal.
+The **Product Goal** describes a future state of the product that the Scrum Team aims for. In Scrum, the Product Goal is the commitment attached to the **Product Backlog**; the rest of the backlog emerges to define what will fulfill the Product Goal.
 
-Product Goal tạo định hướng tương đối dài hạn để các bên biết tại sao phải sắp xếp công việc theo một thứ tự nhất định. Nó khác với lịch giao từng tính năng và cũng không nhất thiết là một con số KPI đứng riêng.
+The Product Goal provides a relatively long-term direction so stakeholders understand why work is ordered a certain way. It differs from a feature delivery schedule and is not necessarily a standalone KPI number.
 
-Ví dụ:
+Example:
 
-> **Product Goal minh họa:** “Người học mới có thể tìm được lộ trình phù hợp và hoàn thành bài học đầu tiên thuận lợi trong tuần đầu sau đăng ký.”
+> **Illustrative Product Goal:** “New learners can find an appropriate learning path and smoothly complete their first lesson within their first week after signing up.”
 
-Nhóm có thể đặt chỉ báo như **tỷ lệ người học mới hoàn thành bài đầu trong bảy ngày**, nhưng con số chỉ giúp quan sát kết quả. Muốn quyết định đúng, cần làm rõ đối tượng, hành vi, giới hạn đo và phản hồi của người học.
+The team might track an indicator such as **first-lesson completion rate within seven days among new learners**, but the number only helps observe results. To make good decisions, the team must clarify the target users, behavior, measurement boundaries, and learner feedback.
 
-Theo Scrum Guide, Scrum Team tập trung vào **một Product Goal tại một thời điểm** cho đến khi hoàn thành hoặc từ bỏ nó. Điều này không có nghĩa sản phẩm chỉ có một nhu cầu, một chỉ số hoặc một trách nhiệm. Các nghĩa vụ chất lượng, vận hành và an toàn vẫn cần được đáp ứng trong lúc theo đuổi mục tiêu.
+According to the Scrum Guide, the Scrum Team focuses on **one Product Goal at a time** until it is fulfilled or abandoned. That does not mean the product only has one need, one metric, or one responsibility. Quality, operational, and safety obligations must still be upheld while pursuing the goal.
 
-### 3.2. Phân biệt những thuật ngữ dễ lẫn
+### 3.2. Distinguishing easily confused terms
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ |
+| Element | Question It Answers | Example |
 |---|---|---|
-| **Tầm nhìn sản phẩm (product vision)** | Sản phẩm muốn tạo giá trị tổng quát nào, cho ai? | “Giúp người học phát triển kỹ năng nghề nghiệp bằng lộ trình phù hợp.” |
-| **Product Goal** | Trạng thái tương lai đang được ưu tiên đạt tới là gì? | “Người học mới bắt đầu và hoàn thành bài đầu thuận lợi.” |
-| **Chỉ báo outcome** | Ta quan sát mức tiến gần mục tiêu bằng gì? | Tỷ lệ hoàn thành bài đầu trong bảy ngày, phản hồi về khó khăn |
-| **Cơ hội/vấn đề người dùng** | Điều gì đang ngăn kết quả mong muốn? | Người mới không biết chọn khóa nào, không tìm thấy nút bắt đầu |
-| **Giả thuyết giải pháp** | Thay đổi nào *có thể* cải thiện hành vi? | “Lời mời bắt đầu bài đầu ngay sau đăng ký giúp giảm bỏ dở.” |
-| **Product Backlog Item** | Công việc sản phẩm nào cần được làm rõ và sắp xếp thứ tự? | Tạo lời mời bắt đầu bài học đầu tiên |
-| **Sprint Goal** | Trong Sprint này, Scrum Team muốn đạt một mục tiêu gắn kết nào? | “Người mới có đường đi rõ từ đăng ký đến khi bắt đầu bài đầu.” |
-| **Increment** | Phần sản phẩm tích hợp và đáp ứng Definition of Done nào đã được tạo? | Luồng bắt đầu bài đầu hoạt động, có kiểm thử và lưu tiến độ |
-| **Bằng chứng sau phát hành** | Thay đổi có tạo tác động mong muốn không? | Người mới bắt đầu và hoàn thành bài nhiều hơn hay không |
+| **Product vision** | What overarching value does the product aim to create, and for whom? | “Help learners build career skills through tailored paths.” |
+| **Product Goal** | What future state is currently prioritized? | “New learners start and complete their first lesson smoothly.” |
+| **Outcome indicator** | How do we observe progress toward the goal? | Seven-day first-lesson completion rate, friction feedback |
+| **User opportunity/problem** | What is blocking the desired result? | New users do not know which course to pick, cannot find the start button |
+| **Solution hypothesis** | What change *might* improve behavior? | “A prompt to start the first lesson right after signup reduces drop-off.” |
+| **Product Backlog Item** | What product work needs refinement and ordering? | Add prompt to start the first lesson |
+| **Sprint Goal** | In this Sprint, what cohesive objective does the Scrum Team want to achieve? | “New users have a clear path from signup to starting their first lesson.” |
+| **Increment** | What integrated part of the product meeting the Definition of Done was created? | Working first-lesson start flow, tested and saving progress |
+| **Post-release evidence** | Did the change produce the desired impact? | Whether more new users actually start and complete lessons |
 
-Tầm nhìn, *epic*, *initiative* hoặc bản đồ cơ hội có thể hữu ích trong nhiều nhóm, nhưng **không phải mọi thuật ngữ đó đều là tạo tác chính thức được Scrum quy định**. Scrum yêu cầu Product Backlog, Sprint Backlog và Increment với các cam kết tương ứng; đội có thể tổ chức các tầng bổ sung khi thấy cần.
+Vision, *epic*, *initiative*, or opportunity trees can be helpful in many teams, but **not all of those terms are official artifacts prescribed by Scrum**. Scrum requires the Product Backlog, Sprint Backlog, and Increment with their respective commitments; teams can organize additional layers when useful.
 
-### 3.3. Một sơ đồ liên kết có vòng phản hồi
+### 3.3. A feedback-driven alignment diagram
 
 ~~~mermaid
 flowchart TD
-    A["Product Goal / kết quả cần đạt"] --> B["Vấn đề, cơ hội và bằng chứng người dùng"]
-    B --> C["Giả thuyết tác động cần kiểm chứng"]
-    C --> D["PBI được sắp thứ tự trong Product Backlog"]
-    D --> E["Lát cắt triển khai / Increment đạt DoD"]
-    E --> F["Phản hồi người dùng, dữ liệu chất lượng và outcome"]
-    F --> G{"Giả thuyết được hỗ trợ?"}
-    G -->|"Có"| H["Tiếp tục hoặc mở rộng có kiểm soát"]
-    G -->|"Không/chưa rõ"| I["Điều chỉnh giải pháp, ưu tiên hoặc giả định"]
+    A["Product Goal / target outcome"] --> B["User problems, opportunities, and evidence"]
+    B --> C["Impact hypothesis to validate"]
+    C --> D["Ordered PBI in Product Backlog"]
+    D --> E["Implementation slice / Increment meeting DoD"]
+    E --> F["User feedback, quality data, and outcomes"]
+    F --> G{"Hypothesis supported?"}
+    G -->|"Yes"| H["Continue or expand with control"]
+    G -->|"No / unclear"| I["Adjust solution, priority, or assumption"]
     H --> B
     I --> B
 ~~~
 
-Sơ đồ cho thấy **liên kết là một giả thuyết có thể bị sửa**, không phải đường ống một chiều mà nhóm phải đi hết dù dữ liệu thay đổi. Một PBI được làm xong là bằng chứng về **output**; nó chưa tự chứng minh outcome sản phẩm đã cải thiện.
+The diagram shows that **alignment is a revisable hypothesis**, not a one-way pipeline the team must finish even when data changes. Completing a PBI proves **output**; it does not automatically prove product outcomes improved.
 
-## 4. Chọn outcome trước khi chọn tính năng
+## 4. Choose outcomes before choosing features
 
-### 4.1. Output, outcome và impact
+### 4.1. Output, outcome, and impact
 
-| Cấp độ | Ví dụ trong nền tảng học | Ý nghĩa |
+| Level | Example in Learning Platform | Meaning |
 |---|---|---|
-| **Output** | Hoàn thành nút “Bắt đầu học”, màn giới thiệu khóa và API ghi tiến độ | Thứ được tạo ra hoặc giao |
-| **Outcome** | Người học mới bắt đầu bài nhanh hơn, hoàn thành bài đầu nhiều hơn | Thay đổi trong hành vi/trải nghiệm |
-| **Impact** | Người học gắn bó hơn, đạt năng lực mong muốn; sản phẩm giảm lãng phí hỗ trợ | Tác động dài hơn tới người dùng/tổ chức |
+| **Output** | Completed “Start Learning” button, course intro screen, and progress API | What was built or delivered |
+| **Outcome** | New learners start lessons faster and complete the first lesson more often | Change in behavior/experience |
+| **Impact** | Learners stay engaged, achieve desired skills; product reduces support waste | Longer-term effect on users/organization |
 
-Nhóm có thể kiểm soát trực tiếp phần lớn **output**, nhưng outcome và impact còn phụ thuộc người dùng, hoàn cảnh và nhiều yếu tố bên ngoài. Vì vậy, hãy coi tác động từ tính năng tới outcome là **giả thuyết cần kiểm chứng**.
+A team can directly control most **outputs**, whereas outcomes and impact also depend on users, context, and external factors. Therefore, treat the effect of a feature on an outcome as a **hypothesis to validate**.
 
-### 4.2. Định nghĩa mục tiêu đủ rõ để lựa chọn
+### 4.2. Define goals clearly enough to guide choices
 
-Một câu Product Goal hữu ích cho quyết định thường cho biết:
+A Product Goal statement useful for decisions usually specifies:
 
-- **Ai** là nhóm người dùng mục tiêu?
-- **Hành vi hoặc trạng thái tương lai** nào mong muốn thay đổi?
-- **Vì sao** kết quả đó có giá trị?
-- **Bằng chứng nào** cho thấy đã tiến gần hơn?
-- **Giới hạn/đánh đổi** nào quan trọng, như an toàn dữ liệu, khả năng tiếp cận hoặc độ ổn định?
+- **Who** is the target user group?
+- **What behavior or future state** is desired?
+- **Why** is that result valuable?
+- **What evidence** shows progress toward it?
+- **What boundaries/trade-offs** matter, such as data safety, accessibility, or stability?
 
-Ví dụ số liệu dưới đây **hoàn toàn giả định**:
+The numbers in the example below are **purely hypothetical**:
 
-> “Trong quý tiếp theo, giúp người học đăng ký mới hoàn thành bài học đầu tiên trong bảy ngày dễ dàng hơn; theo dõi tỷ lệ hoàn thành hiện tại khoảng 25% và hướng tới mức cải thiện có ý nghĩa, đồng thời không tăng tỷ lệ lỗi, khiếu nại hoặc thời gian tải bài.”
+> “Over the next quarter, make it easier for newly registered learners to complete their first lesson within seven days; track the current completion rate of around 25% and aim for a meaningful improvement without increasing error rates, complaints, or lesson load times.”
 
-Mức mục tiêu cụ thể như “40%” chỉ nên được chọn sau khi hiểu dữ liệu nền, điều kiện sản phẩm và mức cải thiện khả thi. **Không lấy một con số đẹp rồi suy ngược một danh sách tính năng để hợp thức hóa.**
+A specific target such as “40%” should only be set after understanding baseline data, product conditions, and feasible improvement. **Do not pick a nice-looking number and work backward to invent a feature list to justify it.**
 
-### 4.3. Leading indicator và lagging indicator
+### 4.3. Leading and lagging indicators
 
-- **Tín hiệu sớm (leading):** tỷ lệ người học bấm “Bắt đầu bài đầu”, thời gian từ đăng ký tới khi mở bài, số người xem được lộ trình rõ ràng.
-- **Tín hiệu kết quả muộn hơn (lagging):** tỷ lệ hoàn thành bài trong bảy ngày, quay lại học sau một khoảng thời gian, mức độ đạt mục tiêu học.
+- **Leading signals:** percentage of learners clicking “Start First Lesson,” time from signup to opening a lesson, share of users seeing a clear path.
+- **Lagging outcome signals:** seven-day lesson completion rate, returning to study after a period, achievement of learning goals.
 
-Tín hiệu sớm giúp nhóm nhận phản hồi nhanh, nhưng có thể bị tối ưu sai. Người dùng bấm nút nhiều hơn **không bảo đảm** họ học tốt hơn. Nên xem tín hiệu sớm cùng outcome thực và tín hiệu bảo vệ về chất lượng.
+Leading signals give fast feedback, yet they can be gamed or misoptimized. More button clicks **do not guarantee** better learning. View leading signals alongside actual outcomes and quality guardrails.
 
-## 5. Nhận diện cơ hội thay vì nhảy thẳng sang giải pháp
+## 5. Identify opportunities instead of jumping straight to solutions
 
-Giả sử chỉ 25% người dùng đăng ký mới hoàn thành bài đầu tiên trong bảy ngày. Nhóm có thể đề xuất ngay chatbot, AI tư vấn hay email nhắc. Nhưng trước khi chọn, cần hỏi **vì sao** người học dừng lại.
+Suppose only 25% of newly registered users complete their first lesson within seven days. A team might immediately propose a chatbot, AI advisor, or reminder emails. Before choosing, ask **why** learners stop.
 
-Nguồn thông tin có thể gồm:
+Information sources can include:
 
-- Quan sát luồng đăng ký → chọn khóa → mở bài → hoàn thành bài.
-- Phỏng vấn người đã bỏ dở, xem những thời điểm họ gặp khó.
-- Phân tích lỗi tải trang, thất bại khi lưu tiến độ và vấn đề trên thiết bị di động.
-- Xem câu hỏi hỗ trợ hoặc phản hồi thực tế.
-- Kiểm thử khả dụng trên một số tình huống cụ thể.
+- Observing the flow: signup → course selection → open lesson → complete lesson.
+- Interviewing users who dropped off to see where they struggled.
+- Analyzing page load failures, progress-saving failures, and mobile device issues.
+- Reviewing support tickets or actual user feedback.
+- Conducting usability tests on specific scenarios.
 
-Kết quả có thể hình thành **bản đồ cơ hội**, chẳng hạn:
+The findings can form an **opportunity map**, for example:
 
 ~~~text
-Product Goal: Người mới hoàn thành bài học đầu tiên thuận lợi
+Product Goal: New users smoothly complete their first lesson
 |
-+-- Cơ hội A: Không biết nên chọn khóa học nào
-|   +-- Giả thuyết: Đề xuất một lộ trình khởi đầu rõ sẽ giảm bỏ dở
-|       +-- PBI: Thẻ "Bắt đầu từ đây" theo lựa chọn của người học
++-- Opportunity A: Unsure which course to pick
+|   +-- Hypothesis: Suggesting a clear starting path reduces drop-off
+|       +-- PBI: "Start Here" card based on learner choice
 |
-+-- Cơ hội B: Mất nhiều bước để mở bài đầu
-|   +-- Giả thuyết: Lời mời bắt đầu ngay sau đăng ký sẽ tăng lượt mở bài
-|       +-- PBI: Nút bắt đầu bài đầu trên màn chào mừng
++-- Opportunity B: Too many steps to open the first lesson
+|   +-- Hypothesis: Immediate start prompt after signup increases lesson opens
+|       +-- PBI: Start first lesson button on welcome screen
 |
-+-- Cơ hội C: Tiến độ không được lưu ổn định
-|   +-- Giả thuyết: Sửa lỗi ghi tiến độ sẽ giảm bỏ học do phải học lại
-|       +-- PBI: Khôi phục và xác nhận ghi tiến độ
++-- Opportunity C: Progress is not saved reliably
+|   +-- Hypothesis: Fixing progress persistence reduces drop-off from redoing work
+|       +-- PBI: Restore and confirm progress saving
 |
-+-- Cơ hội D: Trang học tải chậm trên thiết bị di động
-    +-- Giả thuyết: Giảm thời gian tải sẽ tăng số lượt hoàn thành bài
-        +-- PBI: Tối ưu tải nội dung bài đầu
++-- Opportunity D: Lesson page loads slowly on mobile devices
+    +-- Hypothesis: Reducing load time increases lesson completions
+        +-- PBI: Optimize first-lesson content loading
 ~~~
 
-Bản đồ giúp đội nhìn thấy **nhiều cách khác nhau** để tiến tới cùng một mục tiêu. Nó cũng làm rõ rằng một ý tưởng có thể chưa phải việc ưu tiên nhất dù xuất phát từ người có vai trò cao.
+The map helps the team see **multiple different paths** toward the same goal. It also clarifies that a specific idea might not be top priority even if it came from a senior stakeholder.
 
-Không cần biến mỗi nhánh thành một tài liệu dài. Một bảng liên kết gọn trong backlog hoặc sơ đồ dùng chung thường đủ nếu mọi người có thể kiểm tra nguồn bằng chứng.
+There is no need to turn each branch into a lengthy document. A concise mapping table in the backlog or a shared diagram is usually enough as long as everyone can inspect the underlying evidence.
 
-## 6. Liên kết hạng mục bằng một lời giải thích có thể kiểm chứng
+## 6. Link items with a verifiable rationale
 
-Một PBI không nhất thiết phải mô tả ngay tất cả cách triển khai. Tuy nhiên, trước khi xếp nó lên đầu, nhóm nên có khả năng trả lời:
+A PBI does not need to describe every implementation detail upfront. Before moving it to the top, however, the team should be able to answer:
 
-1. **Mục tiêu liên quan:** hạng mục này đóng góp cho Product Goal hoặc bảo vệ khả năng đạt mục tiêu ra sao?
-2. **Vấn đề/cơ hội:** người dùng hoặc hệ thống đang gặp vấn đề cụ thể nào?
-3. **Bằng chứng:** quan sát nào hỗ trợ và điều gì vẫn chưa chắc chắn?
-4. **Giả thuyết tác động:** nếu thực hiện, hành vi hay rủi ro nào được kỳ vọng thay đổi?
-5. **Cách kiểm chứng:** acceptance criteria xác nhận tính năng hoạt động thế nào, outcome sẽ đo bằng gì?
-6. **Chi phí cơ hội:** chọn việc này có nghĩa việc nào phải chờ?
+1. **Related goal:** How does this item contribute to the Product Goal or protect the ability to achieve it?
+2. **Problem/opportunity:** What concrete problem are users or the system experiencing?
+3. **Evidence:** What observations support this, and what remains uncertain?
+4. **Impact hypothesis:** If built, what behavior or risk is expected to change?
+5. **Verification method:** How do acceptance criteria verify the feature works, and how will the outcome be measured?
+6. **Opportunity cost:** Choosing this item means what else must wait?
 
-Một câu liên kết ngắn có thể viết:
+A short linkage statement can be written as:
 
-> “Chúng ta ưu tiên **[PBI]** vì **[vấn đề/bằng chứng]** đang cản **[Product Goal]**. Chúng ta kỳ vọng **[thay đổi hành vi hoặc rủi ro]**, và sẽ kiểm tra bằng **[tín hiệu chính + tín hiệu bảo vệ]**.”
+> “We prioritize **[PBI]** because **[problem/evidence]** is blocking **[Product Goal]**. We expect **[behavior or risk change]**, and will verify using **[primary signal + guardrail signals]**.”
 
-### Mẫu PBI có ngữ cảnh vừa đủ
+### PBI template with just-enough context
 
 ~~~markdown
-Mã: LEARN-124
-Tiêu đề: Cho người mới bắt đầu bài học đầu tiên từ màn chào mừng
-Product Goal: Người mới hoàn thành bài học đầu trong 7 ngày
-Vấn đề: Người vừa đăng ký không rõ bước tiếp theo
-Nguồn bằng chứng: Phản hồi hỗ trợ và quan sát hành trình đăng ký
-Giả thuyết: Lời mời bắt đầu rõ ràng sẽ giảm bỏ dở trước khi mở bài
-Giá trị kỳ vọng: Người học bắt đầu bài nhanh hơn và tiến gần mục tiêu hoàn thành
-Phạm vi thử: Người mới đủ điều kiện, một lộ trình khởi đầu đã có
-Acceptance criteria: Liên kết tới kịch bản kiểm chứng được
-Chất lượng cần giữ: Hiển thị trên di động, truy cập được, lưu trạng thái đúng
-Tín hiệu sớm: Tỷ lệ mở bài đầu, thời gian từ đăng ký đến mở bài
-Outcome: Tỷ lệ hoàn thành bài đầu trong 7 ngày
-Rủi ro/điểm chưa rõ: Người học có thể mở bài nhưng chưa hoàn thành
-Quyết định tiếp: Xem dữ liệu sau thời gian quan sát đã thống nhất
+ID: LEARN-124
+Title: Let new learners start their first lesson from the welcome screen
+Product Goal: New users complete their first lesson within 7 days
+Problem: Newly registered users are unsure of the next step
+Evidence Source: Support feedback and signup journey observations
+Hypothesis: A clear start prompt reduces drop-off before opening a lesson
+Expected Value: Learners start lessons faster and move closer to completion
+Test Scope: Eligible new users, one existing starter path
+Acceptance Criteria: Linked to verifiable scenarios
+Quality to Preserve: Mobile responsive, accessible, accurate state persistence
+Leading Signal: First-lesson open rate, time from signup to open
+Outcome: Seven-day first-lesson completion rate
+Risks / Open Questions: Learners might open the lesson without finishing it
+Next Decision: Review data after the agreed observation window
 ~~~
 
-Các mã, trường và nội dung trên chỉ là **ví dụ tùy biến**. Scrum không bắt buộc mỗi PBI phải có mẫu này hay phải dùng cú pháp user story. Với công việc nhỏ, nhiều trường có thể nằm ở epic/chủ đề chung hoặc được liên kết thay vì sao chép lại.
+The ID, fields, and content above are **customizable examples**. Scrum does not require every PBI to use this template or user story syntax. For small items, many fields can live at the parent epic/theme level or be linked rather than duplicated.
 
-## 7. Hạng mục không trực tiếp tạo tính năng vẫn phải được đánh giá đúng
+## 7. Items that do not directly build features still need fair evaluation
 
-Đòi hỏi mọi việc đều phải có “tỷ lệ chuyển đổi tăng X%” sẽ khiến nhóm trì hoãn công việc nền tảng, bảo mật và chất lượng. Hãy phân biệt cách một hạng mục tạo giá trị:
+Demanding that every single task show “+X% conversion rate” causes teams to delay foundational, security, and quality work. Distinguish the ways an item creates value:
 
-| Loại hạng mục | Cách liên kết với mục tiêu | Ví dụ |
+| Item Type | How It Connects to Goals | Example |
 |---|---|---|
-| **Giá trị người dùng trực tiếp** | Tạo hành vi hoặc khả năng mới phục vụ outcome | Nút bắt đầu bài học đầu trên màn chào mừng |
-| **Khắc phục lỗi (bug)** | Khôi phục trải nghiệm cần có; giảm gián đoạn và mất niềm tin | Sửa lỗi làm mất tiến độ sau khi tải lại |
-| **Khám phá/giảm bất định** | Tạo bằng chứng giúp chọn hướng ít lãng phí | Phỏng vấn người học mới vì chưa biết nguyên nhân bỏ dở |
-| **Năng lực kỹ thuật (enabler)** | Gỡ rào cản để giao giá trị hoặc thay đổi an toàn hơn | Bổ sung kiểm thử tích hợp cho việc lưu tiến độ |
-| **Chất lượng/vận hành** | Duy trì hiệu năng, độ ổn định và hỗ trợ đo kết quả | Tối ưu tải bài đầu trên mạng di động |
-| **Bảo mật/tuân thủ** | Giảm rủi ro và đáp ứng trách nhiệm bắt buộc của sản phẩm | Sửa kiểm soát truy cập khiến dữ liệu tiến độ có nguy cơ lộ |
-| **Bảo trì/nợ kỹ thuật** | Giảm chi phí sửa đổi và rủi ro kéo dài | Tách logic ghi tiến độ đang bị phụ thuộc chéo, có minh chứng lỗi lặp |
+| **Direct user value** | Creates new behavior or capability serving the outcome | Start-first-lesson button on welcome screen |
+| **Bug fix** | Restores expected experience; reduces disruption and trust loss | Fix progress loss after page reload |
+| **Discovery / uncertainty reduction** | Produces evidence to pick a lower-waste path | Interview new learners when drop-off causes are unknown |
+| **Technical enabler** | Removes barriers to delivering value or changing safely | Add integration tests for progress saving |
+| **Quality / operations** | Maintains performance, stability, and outcome observability | Optimize first-lesson load on mobile networks |
+| **Security / compliance** | Reduces risk and meets mandatory product obligations | Fix access control exposing learner progress data |
+| **Maintenance / tech debt** | Lowers modification cost and recurring failure risk | Decouple tangled progress-write logic with repeated bug evidence |
 
-Với PBI kỹ thuật, lời giải thích có thể đi qua một **chuỗi đóng góp gián tiếp**:
+For technical PBIs, the rationale can follow an **indirect contribution chain**:
 
-> “Luồng học phải lưu được tiến độ (điều kiện để hoàn thành bài) → hệ thống hiện lỗi ghi tiến độ trên thiết bị nhất định → cần sửa lưu trạng thái và bổ sung kiểm thử → giảm học lại ngoài ý muốn.”
+> “The learning flow must save progress (a prerequisite to completing lessons) → the system currently fails to save progress on certain devices → state saving must be fixed and tests added → reduces unintended rework for learners.”
 
-**Không buộc mọi lỗi khẩn cấp phải đi qua một chiến dịch đo outcome dài hạn.** Nếu xảy ra mất dữ liệu, vi phạm an toàn hoặc sự cố nghiêm trọng, trách nhiệm xử lý có thể tự tạo mức ưu tiên cao. Dấu vết cần nêu rủi ro và căn cứ, không bịa ra con số lợi nhuận để được phép sửa.
+**Do not force every urgent bug through a long-term outcome measurement campaign.** When data loss, safety violations, or severe incidents occur, the obligation to resolve them creates high priority on its own. The record should state the risk and justification, not invent fake revenue numbers to justify fixing it.
 
-Ngược lại, một đề xuất “refactor cho sạch code” vẫn cần thảo luận rủi ro đang có, chi phí đổi mã, công việc nào được hỗ trợ và điều gì khiến nó đáng làm ở thời điểm hiện tại.
+Conversely, a proposal to “refactor code to make it cleaner” still requires discussing current risk, cost of change, which upcoming work it supports, and what makes it worth doing right now.
 
-## 8. Sắp xếp thứ tự backlog theo mục tiêu và bằng chứng
+## 8. Ordering the backlog by goals and evidence
 
-Product Backlog trong Scrum là **danh sách được sắp thứ tự, thay đổi khi có thông tin mới**. Product Owner chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog; việc sắp thứ tự cần dựa trên thông tin từ người dùng, bên liên quan và Developers.
+In Scrum, the Product Backlog is an **ordered list that changes as new information emerges**. The Product Owner is accountable for maximizing product value and effective Product Backlog management; ordering should incorporate input from users, stakeholders, and Developers.
 
-### 8.1. Các yếu tố cần cân nhắc
+### 8.1. Factors to weigh
 
-| Yếu tố | Câu hỏi cụ thể | Điều cần thận trọng |
+| Factor | Specific Question | What to Watch Out For |
 |---|---|---|
-| **Giá trị kỳ vọng** | Nếu thành công, ai được lợi và bao nhiêu? | Không gán “giá trị cao” chỉ vì tính năng nổi bật |
-| **Bằng chứng/độ chắc chắn** | Vấn đề và giải pháp đã được quan sát tới đâu? | Phân biệt nhu cầu đã xác nhận với đề xuất suy đoán |
-| **Rủi ro nếu hoãn** | Không làm lúc này gây mất dữ liệu, thất bại nghiệp vụ hoặc chi phí gì? | Xử lý sự cố/tuân thủ dựa trên hậu quả thực tế |
-| **Thời điểm/cơ hội** | Có hạn bên ngoài, mùa vụ hoặc phụ thuộc quyết định khác không? | Tránh gắn “khẩn cấp” cho mọi mong muốn |
-| **Chi phí và độ phức tạp** | Ước lượng vừa đủ về nỗ lực, công nghệ, phối hợp, kiểm thử | Ước lượng không phải dữ liệu chính xác |
-| **Phụ thuộc và khả năng chia nhỏ** | Có thể thử một lát cắt trước khi làm toàn bộ không? | Không xây nhiều hạ tầng trước khi kiểm chứng giả định đơn giản |
-| **Khả năng học hỏi** | Việc nào giúp loại bỏ giả định lớn sớm nhất? | Một thử nghiệm nhỏ có thể quan trọng hơn tính năng lớn |
-| **Sức chứa hiện tại** | Công việc đang thực hiện và điểm tắc ra sao? | Nhận thêm việc có thể làm chậm hoàn tất việc đang mở |
+| **Expected value** | If successful, who benefits and by how much? | Do not assign “high value” just because a feature looks flashy |
+| **Evidence / certainty** | How well have the problem and solution been observed? | Separate verified needs from speculative proposals |
+| **Risk of delay** | What data loss, business failure, or cost occurs if postponed? | Handle incidents/compliance based on real consequences |
+| **Timing / window** | Are there external deadlines, seasonality, or dependent decisions? | Avoid marking every wish “urgent” |
+| **Cost and complexity** | Enough estimation of effort, technology, coordination, testing | Estimates are not precise data |
+| **Dependencies and splittability** | Can a slice be tested before building everything? | Avoid heavy infrastructure before validating simple assumptions |
+| **Learning potential** | Which item eliminates the biggest assumption earliest? | A small experiment can matter more than a large feature |
+| **Current capacity** | What is currently in progress and where are bottlenecks? | Pulling more work can slow completion of open items |
 
-Các kỹ thuật như **RICE**, **WSJF**, **MoSCoW** hoặc chấm điểm giá trị–nỗ lực có thể hỗ trợ trao đổi, nhưng **không phải thuật toán thay Product Owner đưa ra quyết định**. Khi đầu vào chỉ là ước lượng chủ quan, điểm số nhiều chữ số không tạo ra sự chính xác thật.
+Techniques such as **RICE**, **WSJF**, **MoSCoW**, or value–effort scoring can assist discussions, yet they are **not algorithms that make decisions in place of the Product Owner**. When inputs are subjective guesses, multi-decimal scores do not create real precision.
 
-### 8.2. Bảng lựa chọn minh họa
+### 8.2. Illustrative selection table
 
-Giả sử nhóm có tín hiệu rằng người học mới bỏ dở trước khi hoàn thành bài đầu. Bảng dưới dùng nhận định **minh họa**, cần được xác minh trong sản phẩm thực tế.
+Suppose the team has signals that new learners drop off before completing their first lesson. The table below uses **illustrative** assessments that must be verified in a real product.
 
-| PBI/đề xuất | Kết nối với mục tiêu | Bằng chứng hiện có | Chi phí/rủi ro | Hướng xử lý |
+| PBI / Proposal | Connection to Goal | Current Evidence | Cost / Risk | Recommended Action |
 |---|---|---|---|---|
-| Sửa lỗi mất tiến độ bài học | Rất trực tiếp: ngăn học lại và bỏ dở | Lỗi có thể tái hiện | Mức ảnh hưởng đáng kể | Ưu tiên sớm và kiểm thử hồi quy |
-| Lời mời bắt đầu bài đầu trên màn chào mừng | Trực tiếp: giúp người mới biết bước tiếp | Phản hồi hỗ trợ, quan sát luồng | Có thể chia lát cắt nhỏ | Thử sớm với phạm vi hạn chế |
-| Đo sự kiện mở/hoàn thành bài đầu | Giúp biết tác động của thay đổi | Dữ liệu hiện thiếu | Cần kiểm soát dữ liệu người dùng | Xây đo tối thiểu trước hoặc cùng lúc thử |
-| Tối ưu tải trang học đầu | Liên quan tới trải nghiệm và hoàn thành | Cần xác nhận mức chậm và phân khúc | Có thể cần nghiên cứu hiệu năng | Đo mức ảnh hưởng và ưu tiên theo hậu quả |
-| AI gợi ý khóa học toàn hệ thống | Có thể giúp chọn khóa, nhưng giả thuyết rộng | Chưa đủ bằng chứng | Công sức và phụ thuộc lớn | Tách thành phép thử gợi ý đơn giản |
-| Giao diện tối toàn bộ sản phẩm | Có thể hữu ích cho người học lâu dài | Chưa rõ liên quan điểm nghẽn trước bài đầu | Mức phạm vi rộng | Giữ ở backlog, làm rõ giá trị và thời điểm |
+| Fix lesson progress loss bug | Very direct: prevents redoing work and dropping out | Reproducible defect | Significant impact | Prioritize early with regression tests |
+| Start-first-lesson prompt on welcome screen | Direct: helps new users see the next step | Support feedback, flow observation | Can be cut into a small slice | Test early with limited scope |
+| Track first-lesson open/completion events | Helps measure impact of changes | Data currently missing | Needs user data governance | Build minimal tracking before or alongside test |
+| Optimize first-lesson page load | Affects experience and completion | Need to confirm slowness and affected segments | May require performance investigation | Measure impact and prioritize by severity |
+| Platform-wide AI course recommendations | Might help choose courses, but broad hypothesis | Insufficient evidence | High effort and dependencies | Split into a simple recommendation test |
+| Product-wide dark mode | Might help long-term learners | Unclear link to pre-first-lesson bottleneck | Broad scope | Keep in backlog, clarify value and timing |
 
-Không cần loại bỏ vĩnh viễn ý tưởng có giá trị về sau. **Ưu tiên là quyết định theo thời điểm**, và có thể thay đổi khi mục tiêu, bằng chứng hoặc rủi ro thay đổi.
+Ideas valuable for later do not need to be discarded permanently. **Priority is a point-in-time decision** and can change as goals, evidence, or risks shift.
 
-### 8.3. Làm rõ sự đánh đổi khi đổi thứ tự
+### 8.3. Clarifying trade-offs when reordering
 
-Khi một bên liên quan yêu cầu “làm tính năng X ngay”, câu trả lời hữu ích là:
+When a stakeholder demands “build feature X right now,” a helpful response is:
 
-> “X có thể giải quyết vấn đề nào của người học? Hiện nhóm đang ưu tiên sửa lỗi mất tiến độ và thử luồng bắt đầu bài vì chúng ảnh hưởng trực tiếp Product Goal. Nếu chuyển X lên đầu, ta cần dời hoặc giảm phần nào, và kết quả nào sẽ chứng minh X đáng ưu tiên hơn?”
+> “Which learner problem does X solve? Right now the team is prioritizing the progress-loss bug and testing the lesson-start flow because they directly affect the Product Goal. If we move X to the top, what should we defer or reduce, and what outcome will show X deserved higher priority?”
 
-Cách trao đổi này không bác bỏ người đề xuất; nó **đưa quyết định trở lại giá trị, bằng chứng và chi phí cơ hội**.
+This approach does not dismiss the proposer; it **brings the decision back to value, evidence, and opportunity cost**.
 
-## 9. Từ Product Goal đến user story và acceptance criteria
+## 9. From Product Goal to user story and acceptance criteria
 
-Giả sử nhóm chọn thử một luồng giúp người học mới bắt đầu bài học đầu tiên từ màn chào mừng.
+Suppose the team chooses to test a flow helping new learners start their first lesson from the welcome screen.
 
-### 9.1. Xác định giả thuyết
+### 9.1. Define the hypothesis
 
-> “Với người học vừa đăng ký và đã chọn một lộ trình khởi đầu, nếu màn chào mừng đưa ra hành động **Bắt đầu bài đầu tiên** rõ ràng thì tỷ lệ mở bài trong phiên đầu có thể tăng. Nhóm sẽ quan sát thêm tỷ lệ hoàn thành bài trong bảy ngày để kiểm tra mục tiêu cuối.”
+> “For newly registered learners who have selected a starter path, if the welcome screen presents a clear **Start First Lesson** action, the first-session lesson open rate will increase. The team will also observe seven-day lesson completion to check the ultimate goal.”
 
-Giả thuyết nêu đối tượng, thay đổi, tín hiệu sớm và outcome sau cùng. Tỷ lệ mở bài tăng **chưa đủ** để khẳng định người dùng học hiệu quả hơn.
+The hypothesis states the target group, change, leading signal, and eventual outcome. An increased open rate **is not enough** to conclude users are learning more effectively.
 
-### 9.2. Viết user story theo giá trị người học
+### 9.2. Write a user story around learner value
 
-> **Là** người học vừa đăng ký, **tôi muốn** bắt đầu bài đầu tiên từ màn chào mừng **để** không phải tìm đường qua nhiều menu trước khi học.
+> **As a** newly registered learner, **I want** to start my first lesson directly from the welcome screen **so that** I don't have to navigate multiple menus before studying.
 
-Đây là cách viết thuận tiện, **không phải cấu trúc bắt buộc của mọi Product Backlog Item**. Với công việc bảo mật, kiến trúc hoặc khám phá, mô tả vấn đề và kết quả mong muốn có thể phù hợp hơn.
+This is a convenient format, **not a mandatory structure for every Product Backlog Item**. For security, architectural, or discovery work, describing the problem and desired outcome may fit better.
 
-### 9.3. Acceptance criteria kiểm chứng hành vi
+### 9.3. Verifiable behavioral acceptance criteria
 
 ~~~gherkin
-Tính năng: Bắt đầu bài đầu từ màn chào mừng
+Feature: Start first lesson from welcome screen
 
-Kịch bản: Người học đã có lộ trình khởi đầu hợp lệ
-  Cho trước người học vừa hoàn tất đăng ký
-  Và có lộ trình khởi đầu hợp lệ
-  Khi người học xem màn chào mừng
-  Thì hệ thống hiển thị hành động "Bắt đầu bài đầu tiên"
-  Và nêu rõ bài học sẽ được mở
+  Scenario: Learner has a valid starter path
+    Given a learner has just completed registration
+    And has a valid starter learning path
+    When the learner views the welcome screen
+    Then the system displays the "Start First Lesson" action
+    And clearly indicates which lesson will open
 
-Kịch bản: Người học chọn bắt đầu
-  Cho trước người học đang xem lời mời bắt đầu bài
-  Khi người học chọn "Bắt đầu bài đầu tiên"
-  Thì hệ thống mở đúng bài đầu của lộ trình
-  Và người học có thể bắt đầu nội dung học
+  Scenario: Learner chooses to start
+    Given the learner is viewing the start lesson prompt
+    When the learner selects "Start First Lesson"
+    Then the system opens the exact first lesson of the path
+    And the learner can begin the learning content
 
-Kịch bản: Chưa có lộ trình hợp lệ
-  Cho trước người học chưa chọn được lộ trình khởi đầu
-  Khi người học xem màn chào mừng
-  Thì hệ thống không đưa liên kết tới bài không tồn tại
-  Và hướng dẫn bước lựa chọn phù hợp
+  Scenario: No valid path selected yet
+    Given a learner has not selected a starter path
+    When the learner views the welcome screen
+    Then the system does not render a link to a nonexistent lesson
+    And guides the learner to an appropriate selection step
 
-Kịch bản: Bài học không thể tải
-  Cho trước dịch vụ tải nội dung bài học gặp lỗi
-  Khi người học thử mở bài đầu
-  Thì hệ thống không hiển thị trạng thái học thành công sai lệch
-  Và cung cấp cách thử lại hoặc nhận hỗ trợ phù hợp
+  Scenario: Lesson fails to load
+    Given the lesson content service encounters an error
+    When the learner tries to open the first lesson
+    Then the system does not display a false learning-success state
+    And provides a way to retry or get appropriate support
 ~~~
 
-Các tiêu chí này xác định **điều sản phẩm phải làm đúng**. Chúng không tự chứng minh giả thuyết về tỷ lệ hoàn thành bài; kết quả đó cần quan sát sau khi triển khai trong điều kiện phù hợp.
+These criteria define **what the product must do correctly**. They do not prove the completion-rate hypothesis by themselves; that result requires observation after deployment under appropriate conditions.
 
-### 9.4. Definition of Done và tín hiệu bảo vệ
+### 9.4. Definition of Done and guardrail signals
 
-Một Increment cần đáp ứng **Definition of Done (DoD)** áp dụng, chẳng hạn:
+An Increment must satisfy the applicable **Definition of Done (DoD)**, for example:
 
-- Các kịch bản chấp nhận và kiểm thử hồi quy liên quan đạt.
-- Luồng truy cập đúng nội dung, xử lý trạng thái lỗi rõ ràng.
-- Hành động có thể dùng trên thiết bị mục tiêu và với yêu cầu tiếp cận đã xác định.
-- Ghi nhận số liệu đo vừa đủ, tuân thủ quy định về dữ liệu và quyền riêng tư.
-- Thay đổi được tích hợp, kiểm tra và vận hành theo tiêu chuẩn của nhóm.
+- Relevant acceptance scenarios and regression tests pass.
+- The flow accesses the right content and handles error states clearly.
+- The action works on target devices and meets defined accessibility requirements.
+- Sufficient metrics are recorded in compliance with data and privacy policies.
+- Changes are integrated, verified, and operable according to team standards.
 
-Trong quá trình quan sát, dùng **tín hiệu bảo vệ (guardrails)** như tỷ lệ lỗi mở bài, thời gian tải, phản hồi người học và lỗi mất tiến độ. Không đẩy nhanh một chỉ số bằng cách gây ra tác dụng phụ lớn hơn.
+During observation, use **guardrails** such as lesson-open error rate, load time, learner feedback, and progress-loss errors. Never boost one metric by causing larger side effects elsewhere.
 
-## 10. Giao theo lát cắt tăng dần để nhận phản hồi sớm
+## 10. Deliver in incremental slices to get early feedback
 
-Nếu backlog được chia theo từng lớp kỹ thuật như “làm toàn bộ database”, “làm toàn bộ API”, “làm toàn bộ giao diện”, nhóm có thể mất nhiều thời gian trước khi người học trải nghiệm được một luồng hoàn chỉnh.
+If the backlog is split by technical layers such as “build the whole database,” “build the whole API,” “build the whole UI,” the team may spend a long time before learners can experience a complete flow.
 
-Một cách cắt **theo giá trị người dùng (vertical slicing)**:
+A **vertical slicing approach based on user value**:
 
-1. **Lát cắt A:** với người đã có lộ trình, mở được bài đầu trực tiếp từ màn chào mừng trên một hành trình đơn giản và đạt DoD.
-2. **Lát cắt B:** hỗ trợ người chưa chọn lộ trình với hướng dẫn phù hợp, dựa trên phản hồi từ A.
-3. **Lát cắt C:** tiếp tục bài dang dở từ thiết bị khác nếu bằng chứng cho thấy vấn đề này quan trọng và hệ thống đáp ứng được.
+1. **Slice A:** For users with a path already selected, open the first lesson directly from the welcome screen in a simple journey meeting the DoD.
+2. **Slice B:** Support users without a selected path using appropriate guidance, informed by feedback from A.
+3. **Slice C:** Resume an unfinished lesson from another device if evidence shows this problem matters and the system supports it.
 
-Mỗi lát cắt nên có thể tích hợp và kiểm chứng; không bắt buộc mỗi lát cắt phải được phát hành ngay tới tất cả người dùng. Với sản phẩm rủi ro cao, cần quy trình phát hành thử và quản lý tác động phù hợp.
+Each slice should be integrable and verifiable; not every slice must be released immediately to all users. For high-risk products, staged rollouts and impact management processes are needed.
 
-### Kết nối với Product Goal qua Sprint Goal
+### Connecting to the Product Goal via the Sprint Goal
 
-Trong Scrum, một Sprint Goal khả thi cho lát cắt A có thể là:
+In Scrum, a viable Sprint Goal for Slice A could be:
 
-> “Người học mới đã chọn lộ trình có thể mở bài đầu từ màn chào mừng trong một luồng hoàn chỉnh, an toàn và đo được.”
+> “New learners who selected a path can open their first lesson from the welcome screen in a complete, safe, and measurable flow.”
 
-**Sprint Goal** giúp Developers tập trung vào kết quả cần giao trong Sprint; **Product Goal** là định hướng dài hơn. Nếu có thông tin mới, nhóm có thể làm rõ hoặc thương lượng phạm vi với Product Owner mà vẫn giữ Sprint Goal và không giảm chất lượng.
+The **Sprint Goal** keeps Developers focused on the Sprint's deliverable outcome; the **Product Goal** sets longer-term direction. If new insights emerge, the team can clarify or renegotiate scope with the Product Owner while preserving the Sprint Goal and without cutting quality.
 
-Trong Sprint Review, nhóm kiểm tra Increment với các bên liên quan và thảo luận điều vừa học. Nếu cần thêm thời gian để quan sát tỷ lệ hoàn thành bảy ngày, hãy nói rõ **Increment đã giao** và **giả thuyết outcome đang chờ dữ liệu**, không tự kết luận thành công chỉ từ buổi demo.
+In the Sprint Review, the team inspects the Increment with stakeholders and discusses what was learned. If more time is needed to observe the seven-day completion rate, clearly state **what Increment was delivered** and **which outcome hypothesis is awaiting data**—do not declare success based on the demo alone.
 
-## 11. Dùng Scrum, Kanban và XP để duy trì sự liên kết
+## 11. Using Scrum, Kanban, and XP to maintain alignment
 
-| Cách tiếp cận | Cơ chế giúp giữ liên kết mục tiêu – công việc | Câu hỏi nên hỏi thường xuyên |
+| Approach | Mechanism Keeping Goal–Work Alignment | Question to Ask Regularly |
 |---|---|---|
-| **Scrum** | Product Goal định hướng Product Backlog; Sprint Goal tập trung ngắn hạn; Sprint Review kiểm tra kết quả và điều chỉnh backlog | “Sprint này làm gì để tiến gần Product Goal, và đã học được gì từ Increment?” |
-| **Kanban** | Nhìn rõ luồng từ yêu cầu tới hoàn thành; kiểm soát WIP, xác định công việc bị chặn và theo dõi thời gian xử lý | “Các PBI có giá trị cao đang bị chờ ở đâu và vì sao?” |
-| **XP** | Kiểm thử, TDD khi phù hợp, CI, refactoring và cộng tác kỹ thuật giúp giao lát cắt nhỏ mà vẫn dễ thay đổi | “Có thể sửa giải pháp khi giả thuyết thay đổi mà không phá vỡ chức năng đã đúng không?” |
+| **Scrum** | Product Goal guides Product Backlog; Sprint Goal provides short-term focus; Sprint Review inspects results and adapts backlog | “What is this Sprint doing to move closer to the Product Goal, and what did we learn from the Increment?” |
+| **Kanban** | Makes flow from request to completion visible; controls WIP, surfaces blocked items, tracks processing time | “Where are high-value PBIs waiting and why?” |
+| **XP** | Automated testing, TDD when appropriate, CI, refactoring, and engineering collaboration enable small slices that remain easy to change | “Can we revise the solution when the hypothesis changes without breaking working behavior?” |
 
-### 11.1. Với Scrum: Product Owner sắp thứ tự, toàn nhóm làm rõ
+### 11.1. In Scrum: Product Owner orders, whole team refines
 
-Product Owner chịu trách nhiệm bảo đảm Product Backlog hiệu quả, được sắp thứ tự và minh bạch. Các chuyên gia kỹ thuật, QA và bên liên quan cung cấp thông tin để ra quyết định; không nên biến việc ưu tiên thành bảng xếp hạng theo ai yêu cầu nhiều nhất.
+The Product Owner is accountable for ensuring the Product Backlog is effective, ordered, and transparent. Engineers, QA, and stakeholders contribute information for decisions; prioritization should not turn into a ranking based on whoever asks loudest.
 
-**Product Backlog refinement** là hoạt động làm rõ, chia nhỏ và thêm thông tin cho PBI khi cần; không phải một sự kiện Scrum chính thức với lịch bắt buộc. Chỉ nên làm chi tiết những hạng mục có khả năng thực hiện gần, còn những giả định xa hơn có thể giữ ở mức khái quát.
+**Product Backlog refinement** is the activity of clarifying, breaking down, and adding detail to PBIs as needed; it is not an official Scrum event with a mandatory schedule. Only items likely to be pulled soon need rich detail, while distant assumptions can remain high-level.
 
-### 11.2. Với Kanban: giảm thời gian từ ý tưởng có giá trị đến bằng chứng
+### 11.2. In Kanban: shrinking time from valuable idea to evidence
 
-Giả sử nhóm dùng các trạng thái:
+Suppose a team uses these states:
 
 ~~~text
-Chưa rõ vấn đề
-    -> Đã có giả thuyết
-    -> Sẵn sàng thực hiện
-    -> Đang thực hiện
-    -> Đang kiểm chứng
-    -> Hoàn thành / Có quyết định tiếp
+Problem Unclear
+    -> Hypothesis Formed
+    -> Ready to Pull
+    -> In Progress
+    -> Verifying
+    -> Done / Next Decision Made
 ~~~
 
-Đây là workflow minh họa, không phải mẫu cột bắt buộc. Giới hạn **Work in Progress (WIP)** giúp nhóm tránh mở nhiều PBI quan trọng cùng lúc nhưng không có việc nào hoàn tất.
+This is an illustrative workflow, not a mandatory column template. **Work in Progress (WIP)** limits prevent the team from opening many critical PBIs simultaneously without finishing any.
 
-Các phép đo như **cycle time, throughput, WIP và work item age** phản ánh dòng công việc. Chúng giúp phát hiện tắc nghẽn, nhưng **không tự đo giá trị sản phẩm**. Một nhóm có thể đóng ticket nhanh mà vẫn tập trung sai mục tiêu.
+Flow metrics such as **cycle time, throughput, WIP, and work item age** reflect work movement. They help spot bottlenecks, yet they **do not measure product value on their own**. A team can close tickets fast while targeting the wrong goal.
 
-### 11.3. Với XP: khả năng thay đổi là tài sản sản phẩm
+### 11.3. In XP: ability to change is a product asset
 
-Nếu nhóm luôn né sửa lỗi lưu tiến độ vì code quá khó thay đổi, Product Goal có thể bị cản bởi **rủi ro kỹ thuật**. Việc đầu tư kiểm thử, CI và refactoring giúp nhóm:
+If a team keeps avoiding the progress-saving bug because the code is too brittle to modify, the Product Goal can be blocked by **technical risk**. Investing in tests, CI, and refactoring helps the team:
 
-- Kiểm chứng hành vi quan trọng thường xuyên.
-- Giảm chi phí sửa đổi khi có phản hồi người dùng.
-- Phát hiện lỗi hồi quy trước hoặc sớm sau phát hành.
-- Giữ khả năng giao Increment nhỏ, đáng tin.
+- Verify critical behavior frequently.
+- Lower the cost of changing code when user feedback arrives.
+- Catch regressions before or shortly after release.
+- Maintain the ability to deliver small, reliable Increments.
 
-Kỹ thuật tốt là điều kiện hỗ trợ tốc độ học và giao giá trị; **số kiểm thử hay phần trăm coverage không phải outcome người dùng**.
+Good engineering enables faster learning and value delivery; **test counts or coverage percentages are not user outcomes**.
 
-## 12. Duy trì backlog khi mục tiêu và bằng chứng thay đổi
+## 12. Maintaining the backlog as goals and evidence evolve
 
-Product Backlog mang tính **nổi lên và phát triển (emergent)**. Khi có dữ liệu mới, Product Owner có thể sắp lại thứ tự, chỉnh sửa, chia nhỏ hoặc loại bỏ những PBI không còn đáng làm. Không cần giữ mọi ý tưởng mãi trong backlog để chứng minh chúng từng được lắng nghe.
+The Product Backlog is **emergent**. As new data arrives, the Product Owner can reorder, edit, split, or remove PBIs that are no longer worthwhile. There is no need to keep every idea in the backlog forever just to prove it was heard.
 
-### 12.1. Những dấu hiệu backlog đang mất liên kết
+### 12.1. Signs a backlog is losing alignment
 
-- Nhiều hạng mục chỉ ghi tên tính năng, không ai giải thích được **vấn đề người dùng**.
-- PBI ưu tiên cao nhưng không liên quan mục tiêu hiện tại hoặc nghĩa vụ rõ ràng.
-- Nhóm dành phần lớn thời gian cho việc được yêu cầu gấp qua tin nhắn cá nhân.
-- Story point/velocity tăng nhưng outcome sản phẩm và chất lượng không cải thiện.
-- Lỗi nghiêm trọng hoặc dữ liệu sai bị hoãn vì “không có chỗ trong roadmap”.
-- Các giả định đã bị bác bỏ vẫn được triển khai vì có kế hoạch cũ.
-- Product Goal chỉ xuất hiện trên slide khởi động, không ảnh hưởng quyết định hằng tuần.
+- Many items only list feature names; nobody can explain the **user problem**.
+- High-priority PBIs have no link to the current goal or explicit obligations.
+- The team spends most of its time on urgent requests sent via direct messages.
+- Story points/velocity rise while product outcomes and quality stay flat.
+- Serious bugs or corrupted data are deferred because “there is no room on the roadmap.”
+- Disproven assumptions are still built because of an old plan.
+- The Product Goal only appears on a kickoff slide and never affects weekly decisions.
 
-### 12.2. Lịch rà soát theo vòng phản hồi
+### 12.2. Review cadence aligned with feedback loops
 
-| Thời điểm | Cần kiểm tra | Quyết định có thể phát sinh |
+| Timing | What to Check | Resulting Decisions |
 |---|---|---|
-| **Khi tiếp nhận phản hồi mới** | Tín hiệu là sự thật quan sát hay một đề xuất giải pháp? | Khám phá thêm, xử lý khẩn, tạo PBI hoặc ghi nhận để xem sau |
-| **Khi refinement** | PBI có mục tiêu, giá trị, rủi ro và phạm vi đủ rõ để sắp thứ tự không? | Chia nhỏ, làm thử nghiệm, thêm acceptance criteria |
-| **Khi Sprint Planning/nhận việc** | Công việc được chọn có góp phần vào mục tiêu ngắn hạn và năng lực hiện tại không? | Lựa chọn hoặc thương lượng phạm vi |
-| **Khi Review và xem dữ liệu** | Increment tạo tín hiệu gì, giả thuyết nào cần sửa? | Đổi thứ tự backlog, mở rộng hoặc dừng giải pháp |
-| **Khi Retrospective/cải tiến luồng** | Cách chọn và hoàn tất PBI có tạo thời gian chờ, gián đoạn hay lỗi không? | Điều chỉnh chính sách WIP, tiêu chí làm rõ, kiểm thử |
+| **When new feedback arrives** | Is the signal an observed fact or a proposed solution? | Explore further, handle urgently, create PBI, or log for later |
+| **During refinement** | Are goal, value, risk, and scope clear enough to order the PBI? | Split, design an experiment, add acceptance criteria |
+| **During Sprint Planning / pull** | Does selected work serve the near-term goal within current capacity? | Select or renegotiate scope |
+| **During Review & data inspection** | What signals did the Increment generate; which hypothesis needs updating? | Reorder backlog, expand, or stop the solution |
+| **During Retrospective / flow review** | Did how PBIs were selected and completed cause queues, interruptions, or defects? | Adjust WIP policies, readiness clarity, or testing |
 
-Không phải tất cả bước trên đều cần một cuộc họp riêng. Chọn kênh phù hợp và cập nhật nguồn thông tin chung để những người liên quan hiểu quyết định.
+Not all of these steps require separate meetings. Pick appropriate channels and update shared records so stakeholders understand decisions.
 
-### 12.3. Khi Product Goal không còn phù hợp
+### 12.3. When the Product Goal is no longer appropriate
 
-Nếu dữ liệu chứng minh vấn đề ban đầu đã được giải quyết, không còn cấp thiết hoặc hướng đi không còn khả thi, Scrum Team và các bên liên quan cần trao đổi để **hoàn thành hoặc từ bỏ Product Goal**, sau đó xác lập mục tiêu tiếp theo. Đừng tiếp tục triển khai PBI cũ chỉ để giữ lời hứa với một danh sách công việc đã lỗi thời.
+If data proves the original problem is solved, no longer urgent, or the direction is unfeasible, the Scrum Team and stakeholders should discuss **completing or abandoning the Product Goal**, then establish the next goal. Do not keep implementing old PBIs just to honor a promise to an obsolete task list.
 
-Khi một mục tiêu được thay thế, việc lưu ngắn **vì sao**, **bằng chứng nào** và **các PBI nào cần xem lại** giúp tránh lặp lại quyết định cũ. Lịch sử quan trọng, nhưng không cần tạo bộ hồ sơ nặng cho từng thay đổi nhỏ.
+When a goal is replaced, briefly recording **why**, **what evidence led to it**, and **which PBIs need re-evaluation** avoids repeating old decisions. History matters, without creating heavy paperwork for every minor edit.
 
-## 13. Đo sự tiến gần mục tiêu bằng nhiều tín hiệu
+## 13. Measuring progress toward goals with multiple signals
 
-### 13.1. Thiết kế bộ đo nhỏ
+### 13.1. Designing a compact measurement set
 
-Với ví dụ người học mới, nhóm có thể theo dõi:
+For the new-learner example, the team might track:
 
-| Loại | Tín hiệu | Câu hỏi |
+| Type | Signal | Question |
 |---|---|---|
-| **Outcome chính** | Tỷ lệ người đăng ký mới hoàn thành bài đầu trong 7 ngày | Người học có thực sự tiến tới mục tiêu không? |
-| **Tín hiệu sớm** | Tỷ lệ mở bài đầu trong phiên đầu; thời gian tới khi mở bài | Có giảm khó khăn ở bước bắt đầu không? |
-| **Chất lượng** | Tỷ lệ lỗi mở bài, lỗi lưu tiến độ, thời gian tải | Có tác dụng phụ khiến người học bỏ dở không? |
-| **Trải nghiệm** | Phản hồi của người mới và câu hỏi hỗ trợ | Có vấn đề nào số liệu thao tác chưa phản ánh không? |
-| **Dòng công việc** | Cycle time, work item age, số PBI bị chặn | Nhóm có đang chậm đưa giả thuyết đến kiểm chứng không? |
+| **Primary outcome** | Seven-day first-lesson completion rate for new signups | Are learners actually advancing toward the goal? |
+| **Leading signal** | First-session lesson open rate; time to open lesson | Did we reduce friction at the starting step? |
+| **Quality** | Lesson-open error rate, progress-save failures, load time | Are side effects causing learners to quit? |
+| **Experience** | New-user feedback and support inquiries | Are there issues behavioral metrics miss? |
+| **Workflow** | Cycle time, work item age, blocked PBIs | Is the team slow at getting hypotheses to verification? |
 
-Không biến tất cả thành KPI thưởng/phạt. Dữ liệu dùng để nhận biết rủi ro, đặt câu hỏi và lựa chọn bước tiếp theo.
+Do not turn everything into reward/punishment KPIs. Data is used to spot risks, ask questions, and choose the next step.
 
-### 13.2. Cần định nghĩa tử số, mẫu số và thời điểm
+### 13.2. Define numerator, denominator, and time window
 
-Ví dụ với tỷ lệ hoàn thành bài đầu trong bảy ngày:
+For example, seven-day first-lesson completion rate:
 
 \[
-\text{Tỷ lệ hoàn thành} =
-\frac{\text{Số người thuộc nhóm đăng ký mới hoàn thành bài đầu trong 7 ngày}}
-{\text{Tổng số người đăng ký mới đủ điều kiện trong cùng nhóm}}
+\text{Completion Rate} =
+\frac{\text{Number of eligible new signups completing the first lesson within 7 days}}
+{\text{Total eligible new signups in the same cohort}}
 \times 100\%
 \]
 
-Nhóm phải định nghĩa **“đủ điều kiện”**, **“đăng ký mới”**, **“hoàn thành bài”** và mốc bảy ngày bắt đầu từ đâu. Không so sánh kết quả nếu sau thay đổi cách ghi sự kiện hoặc cách tính mẫu số cũng thay đổi mà không được giải thích.
+The team must define **“eligible,”** **“new signup,”** **“lesson completed,”** and when the seven-day clock starts. Do not compare results if event tracking or denominator rules changed without explanation.
 
-### 13.3. Đọc dữ liệu mà không suy luận quá mức
+### 13.3. Reading data without over-interpreting
 
-Giả sử số liệu **minh họa** cho một nhóm đăng ký mới:
+Suppose **illustrative** numbers for a new-signup cohort show:
 
-| Giai đoạn | Người đăng ký đủ điều kiện | Hoàn thành bài đầu trong 7 ngày | Tỷ lệ |
+| Period | Eligible Signups | Completed First Lesson in 7 Days | Rate |
 |---|---:|---:|---:|
-| Trước khi đổi luồng | 400 | 100 | 25% |
-| Sau khi đổi luồng | 420 | 130 | Khoảng 31,0% |
+| Before flow change | 400 | 100 | 25% |
+| After flow change | 420 | 130 | ~31.0% |
 
-Chênh lệch quan sát khoảng **6,0 điểm phần trăm**. Đây có thể là tín hiệu đáng xem tiếp, nhưng chưa chứng minh thay đổi giao diện **là nguyên nhân duy nhất**. Phải xem cơ cấu người dùng, chiến dịch thu hút, nội dung khóa, mùa vụ, lỗi theo dõi và thay đổi đồng thời khác.
+The observed difference is around **6.0 percentage points**. This is a signal worth watching further, but it does not prove the UI change **was the sole cause**. User mix, acquisition campaigns, course content, seasonality, tracking bugs, and concurrent changes must also be checked.
 
-Nếu cần bằng chứng tác động mạnh hơn, nhóm có thể cân nhắc thử nghiệm có nhóm so sánh phù hợp hoặc kết hợp phân tích dữ liệu và nghiên cứu định tính. Với ít mẫu, tránh tuyên bố chắc chắn từ một tuần kết quả.
+If stronger causal evidence is needed, the team can consider a controlled comparison test or combine quantitative analysis with qualitative research. With small samples, avoid bold claims from a single week of data.
 
-### 13.4. Phân biệt điều đã giao và điều đã học
+### 13.4. Distinguish what was delivered from what was learned
 
-Một Sprint có thể kết thúc với Increment đạt DoD và luồng mở bài hoạt động đúng. **Điều đó là thành công về giao phần mềm theo phạm vi đã chọn.** Nếu outcome bảy ngày chưa quan sát đủ, hãy ghi “đang theo dõi” thay vì tự khẳng định đã tăng tỷ lệ hoàn thành.
+A Sprint can finish with an Increment meeting the DoD and a working lesson-start flow. **That is a software delivery success within the chosen scope.** If seven-day outcomes are not yet observable, record “monitoring” instead of claiming completion rates already rose.
 
-Nếu tỷ lệ hoàn thành không tăng, điều đó **không tự động có nghĩa nhóm đã xây sai code**. Có thể giả thuyết sai, đối tượng thử không phù hợp hoặc vẫn còn điểm tắc khác. Việc học này giúp Product Backlog được điều chỉnh và tránh đầu tư thêm vào một giải pháp kém hiệu quả.
+If completion rates do not increase, that **does not automatically mean the team wrote bad code**. The hypothesis may be wrong, the target audience mismatched, or another bottleneck still exists. This learning updates the Product Backlog and prevents investing further in an ineffective solution.
 
-## 14. Tình huống tổng hợp: chọn ba PBI cho mục tiêu kích hoạt học tập
+## 14. Synthesis scenario: choosing among three PBIs for a learning activation goal
 
-### Bối cảnh
+### Context
 
-Nhóm có Product Goal **“Người mới hoàn thành bài học đầu tiên thuận lợi trong tuần đầu”**. Có ba đề xuất nổi bật:
+The team has the Product Goal **“New users smoothly complete their first lesson within their first week.”** Three prominent proposals exist:
 
-1. **PBI-A:** sửa lỗi mất tiến độ sau khi người học chuyển thiết bị.
-2. **PBI-B:** tạo lời mời bắt đầu bài đầu rõ trên màn chào mừng.
-3. **PBI-C:** xây hệ thống AI gợi ý toàn bộ khóa học.
+1. **PBI-A:** Fix the bug losing progress when learners switch devices.
+2. **PBI-B:** Create a clear prompt to start the first lesson on the welcome screen.
+3. **PBI-C:** Build a platform-wide AI course recommendation system.
 
-Giả sử dữ liệu và quan sát ban đầu cho thấy người học thường không tìm thấy bước bắt đầu; có lỗi mất tiến độ tái hiện được; còn hiệu quả của AI gợi ý chưa được kiểm chứng.
+Suppose initial data and observations show learners frequently struggle to find the starting step; a reproducible progress-loss bug exists; and AI recommendation effectiveness is unverified.
 
-### Liên kết từng PBI
+### Connecting each PBI
 
-| PBI | Cơ chế tạo giá trị | Bằng chứng đang có | Câu hỏi còn mở |
+| PBI | Value Mechanism | Available Evidence | Open Questions |
 |---|---|---|---|
-| **A** | Bảo vệ nỗ lực học tập và giảm buộc học lại | Lỗi tái hiện được trên một số thiết bị | Phạm vi ảnh hưởng và nguyên nhân kỹ thuật? |
-| **B** | Giúp người mới đi vào bài học với ít bước hơn | Quan sát người mới lúng túng sau đăng ký | Có tăng tỷ lệ mở và hoàn thành bài không? |
-| **C** | Có thể giúp chọn khóa phù hợp | Chủ yếu là giả định | Người học có cần AI, hay chỉ cần hướng dẫn đơn giản? |
+| **A** | Protects learning effort and reduces forced redoing | Bug reproducible on certain devices | Affected scope and technical root cause? |
+| **B** | Helps new users enter a lesson in fewer steps | Observations of new users confused after signup | Will it increase lesson opens and completions? |
+| **C** | Could help pick fitting courses | Mostly assumptions | Do learners need AI, or just simple guidance? |
 
-### Quyết định ưu tiên có căn cứ
+### Evidence-based prioritization decision
 
-Nhóm ưu tiên đánh giá và sửa **A** theo mức nghiêm trọng vì lỗi có thể gây mất công sức học và làm sai dữ liệu tiến độ. Sau đó hoặc song song trong khả năng hợp lý, nhóm thực hiện lát cắt nhỏ **B** để kiểm tra giả thuyết về bước bắt đầu. Với **C**, nhóm trước tiên có thể thử gợi ý thủ công một số lộ trình hoặc phỏng vấn người mới để xem vấn đề thực sự có nằm ở việc chọn khóa không.
+The team prioritizes investigating and fixing **A** based on severity because the bug causes lost study effort and corrupts progress data. Next, or in parallel within reasonable capacity, the team delivers a small slice of **B** to test the starting-step hypothesis. For **C**, the team can first test manual path suggestions or interview new learners to see whether course choice is actually the problem.
 
-Thứ tự và cách phân chia nguồn lực thực tế phụ thuộc mức ảnh hưởng, năng lực nhóm và các ràng buộc khác. **Không thể suy ra duy nhất một thứ tự đúng từ tên của ba PBI**.
+Exact ordering and resource allocation depend on impact, team capacity, and other constraints. **A single “right order” cannot be deduced from the names of three PBIs alone.**
 
-### Sau vòng phản hồi
+### After the feedback loop
 
-Nếu B khiến lượt mở bài tăng nhưng tỷ lệ hoàn thành không cải thiện, nhóm có thể:
+If B increases lesson opens while completion rate stays flat, the team can:
 
-- Xem người học dừng ở phần nào của bài.
-- Kiểm tra tốc độ tải, độ khó nội dung và khả năng lưu tiến độ.
-- Điều chỉnh ưu tiên PBI dựa trên điểm nghẽn mới thay vì tiếp tục thêm lời mời bắt đầu.
+- Inspect where inside the lesson learners stop.
+- Check load speed, content difficulty, and progress persistence.
+- Reprioritize PBIs around the new bottleneck instead of adding more start prompts.
 
-Nếu A làm giảm lỗi mất tiến độ, đó là kết quả chất lượng quan trọng, ngay cả khi chưa nhìn thấy mức tăng outcome trong một thời gian ngắn. Cách tiếp cận này cho phép ưu tiên cả **giá trị trực tiếp, học hỏi và giảm rủi ro**.
+If A reduces progress-loss errors, that is an important quality result even if short-term outcome gains are not immediately visible. This approach allows prioritizing **direct value, learning, and risk reduction** together.
 
-## 15. Những cách hiểu sai cần tránh
+## 15. Misconceptions to avoid
 
-| Cách hiểu sai | Hậu quả | Cách điều chỉnh |
+| Misconception | Consequence | Correction |
 |---|---|---|
-| “Backlog càng nhiều ý tưởng càng tốt.” | Khó tìm việc quan trọng, tăng chi phí quản lý | Làm rõ, sắp thứ tự, gộp hoặc bỏ ý tưởng không còn phù hợp |
-| “Mỗi PBI bắt buộc phải có tăng trưởng KPI trực tiếp.” | Trì hoãn bảo mật, sửa lỗi và kỹ thuật nền | Ghi nhận cả giá trị giảm rủi ro và điều kiện giao sản phẩm |
-| “Ưu tiên là chọn việc dễ và nhiều story point.” | Output tăng nhưng outcome có thể đứng yên | Đánh giá giá trị, bằng chứng, rủi ro và chi phí cơ hội |
-| “Chỉ Product Owner mới được hỏi vì sao làm việc này.” | Developers, QA thiếu bối cảnh để đề xuất giải pháp tốt | Cả nhóm cùng hiểu mục tiêu; PO chịu trách nhiệm backlog hiệu quả |
-| “Product Goal chính là danh sách feature trên roadmap.” | Nhóm không có tiêu chí kiểm chứng giá trị | Phát biểu trạng thái tương lai, đo hành vi và điều chỉnh giải pháp |
-| “Sprint Goal phải bằng tổng mọi ticket đã chọn.” | Mất khả năng thương lượng phạm vi khi học được điều mới | Dùng Sprint Goal làm kết quả gắn kết, phân biệt với kế hoạch chi tiết |
-| “Demo thành công nghĩa là người dùng sẽ dùng.” | Đánh đồng phần mềm chạy đúng với giá trị thật | Quan sát hành vi người dùng và tín hiệu bảo vệ |
-| “PBI càng chi tiết từ đầu càng chuyên nghiệp.” | Tốn công với việc chưa chắc sẽ làm, dễ lỗi thời | Làm rõ theo độ gần và mức rủi ro; chia nhỏ khi cần |
-| “Điểm RICE/WSJF cao nhất luôn phải làm trước.” | Bỏ qua sai số ước lượng và ràng buộc khó định lượng | Dùng mô hình như đầu vào cho trao đổi có trách nhiệm |
-| “Đã đưa vào backlog thì phải làm cho hết.” | Tiếp tục đầu tư vào giả thuyết đã lỗi thời | Loại bỏ, sắp xếp lại hoặc đổi hướng khi có bằng chứng mới |
-| “Cycle time thấp đồng nghĩa khách hàng hài lòng.” | Nhóm có thể hoàn thành nhanh việc ít giá trị | Kết hợp số liệu dòng công việc với outcome và chất lượng |
+| “The more ideas in the backlog, the better.” | Hard to find important work, higher management overhead | Clarify, order, merge, or remove ideas that no longer fit |
+| “Every PBI must directly boost a KPI.” | Delays security, bug fixes, and foundational tech work | Recognize risk-reduction value and delivery prerequisites |
+| “Prioritization means picking easy tasks with high story points.” | Output grows while outcomes stagnate | Evaluate value, evidence, risk, and opportunity cost |
+| “Only the Product Owner should ask why we do this work.” | Developers and QA lack context to propose good solutions | Whole team understands goals; PO is accountable for effective backlog |
+| “The Product Goal is the list of features on the roadmap.” | Team lacks criteria to verify value | Express a future state, measure behavior, and adapt solutions |
+| “The Sprint Goal equals the sum of all selected tickets.” | Loses ability to negotiate scope when learning new things | Use Sprint Goal as a cohesive outcome, distinct from detailed tasks |
+| “A successful demo means users will use it.” | Confuses working software with real value | Observe user behavior and guardrail signals |
+| “The more detailed a PBI is upfront, the more professional it is.” | Wastes work on items that may never happen, gets stale fast | Refine based on proximity and risk; split when needed |
+| “Highest RICE/WSJF score must always go first.” | Ignores estimation error and hard-to-quantify constraints | Use models as inputs for accountable conversation |
+| “Once it's in the backlog, we have to finish it all.” | Keeps investing in outdated hypotheses | Drop, reorder, or pivot when new evidence arrives |
+| “Low cycle time equals satisfied customers.” | Team may quickly finish low-value work | Combine flow metrics with outcomes and quality |
 
-## 16. Bài tập thực hành
+## 16. Practical exercises
 
-### Bài tập 1 — Từ Product Goal đến PBI
+### Exercise 1 — From Product Goal to PBIs
 
-Một ứng dụng quản lý chi tiêu có Product Goal: **“Người dùng mới tạo được ngân sách tháng đầu tiên một cách tự tin và ít lỗi.”**
+An expense-tracking app has the Product Goal: **“New users create their first monthly budget confidently with few errors.”**
 
-Nhóm nhận ba phản hồi:
+The team receives three pieces of feedback:
 
-- Người dùng không hiểu sự khác nhau giữa “hạn mức” và “số dư”.
-- Một số ngân sách không được lưu khi mất kết nối.
-- Bộ phận marketing muốn thêm bảng xếp hạng người chi tiêu tiết kiệm nhất.
+- Users do not understand the difference between “budget limit” and “balance.”
+- Some budgets fail to save when connectivity drops.
+- Marketing wants to add a leaderboard of top savers.
 
-**Yêu cầu:** viết hai PBI ưu tiên kèm mục tiêu liên quan, vấn đề, giả thuyết và cách kiểm chứng; giải thích vì sao đề xuất thứ ba có thể cần nghiên cứu thêm.
+**Task:** Write two priority PBIs with related goals, problems, hypotheses, and verification methods; explain why the third proposal may need further research.
 
-**Gợi ý:** sửa lỗi mất dữ liệu và làm rõ từ ngữ có liên hệ trực tiếp mục tiêu; bảng xếp hạng có thể hữu ích nhưng chưa được chứng minh giúp người mới tạo ngân sách đúng.
+**Hint:** Fixing data loss and clarifying terminology connect directly to the goal; a leaderboard might be nice but has not been shown to help new users create budgets accurately.
 
-### Bài tập 2 — Phân biệt output và outcome
+### Exercise 2 — Distinguishing output and outcome
 
-Một Sprint hoàn thành 15 PBI và tăng velocity từ 30 lên 45 story point. Tỷ lệ người học hoàn thành bài đầu trong bảy ngày vẫn là 25%; lỗi lưu tiến độ tăng.
+A Sprint completes 15 PBIs and increases velocity from 30 to 45 story points. Seven-day first-lesson completion stays at 25%; progress-saving errors increase.
 
-**Yêu cầu:**
+**Task:**
 
-1. Điều gì chắc chắn là **output**?
-2. Có bằng chứng nào cho thấy **outcome** đã cải thiện không?
-3. Những câu hỏi nào cần kiểm tra trước khi kết luận Sprint thành công hay thất bại?
-4. Chọn một PBI nên cân nhắc ưu tiên lại và giải thích.
+1. What is definitely an **output**?
+2. Is there any evidence that **outcomes** improved?
+3. What questions must be checked before concluding the Sprint succeeded or failed?
+4. Choose one PBI to reconsider prioritizing and explain why.
 
-**Gợi ý:** story point và PBI hoàn thành không phải thước đo trực tiếp giá trị. Cần xem điều nào đã đạt DoD, mức lỗi, phạm vi người dùng, độ tin cậy phép đo và nguyên nhân bỏ dở.
+**Hint:** Story points and completed PBIs are not direct measures of value. Check what met DoD, defect levels, user scope, measurement reliability, and drop-off causes.
 
-### Bài tập 3 — Viết user story và acceptance criteria
+### Exercise 3 — Writing user stories and acceptance criteria
 
-Product Goal: **“Người đặt lịch khám có thể nhận biết và hoàn tất bước xác nhận lịch rõ ràng.”**
+Product Goal: **“Appointment bookers can clearly recognize and complete the booking confirmation step.”**
 
-Vấn đề: người dùng bấm xác nhận nhưng không biết lịch đã được ghi nhận hay chưa; một số người bấm nhiều lần.
+Problem: Users click confirm but do not know whether the appointment was recorded; some click multiple times.
 
-**Yêu cầu:** viết một user story, ba acceptance criteria gồm trường hợp thành công, yêu cầu lặp và khi hệ thống gặp lỗi. Sau đó nêu **một chỉ số outcome** và **hai tín hiệu bảo vệ**.
+**Task:** Write one user story and three acceptance criteria covering success, repeated requests, and system failure. Then identify **one outcome metric** and **two guardrail signals**.
 
-**Gợi ý:** tiêu chí phải xác định hành vi có thể kiểm chứng; bảo vệ khỏi việc tạo lịch trùng hoặc báo thành công khi chưa có kết quả. Không tự áp đặt chính sách nghiệp vụ chưa được xác nhận.
+**Hint:** Criteria must specify observable behavior; protect against duplicate bookings or false success messages. Do not invent unconfirmed business rules.
 
-### Bài tập 4 — Lựa chọn giữa tính năng, nghiên cứu và sửa lỗi
+### Exercise 4 — Choosing among feature, research, and bug fix
 
-Một nhóm có mục tiêu giảm bỏ dở thanh toán. Có ba đề xuất: thêm ví điện tử mới, phỏng vấn người dùng bỏ dở, sửa lỗi hiển thị tổng tiền trên thiết bị di động.
+A team's goal is to reduce checkout drop-off. Three proposals exist: add a new e-wallet, interview users who dropped off, fix a mobile total-price display bug.
 
-**Yêu cầu:** lập bảng so sánh về **liên hệ mục tiêu, bằng chứng, rủi ro nếu hoãn, chi phí và thông tin chưa biết**. Đề xuất cách ưu tiên có điều kiện và một phép thử nhỏ.
+**Task:** Build a comparison table covering **goal link, evidence, risk of delay, cost, and unknowns**. Propose a conditional priority plan and one small experiment.
 
-**Gợi ý:** nếu lỗi hiển thị tổng tiền gây ra giao dịch sai, cần xử lý rủi ro trước; nếu nguyên nhân bỏ dở chưa rõ, nghiên cứu có thể đáng làm trước khi xây kênh thanh toán mới.
+**Hint:** If the total-price display bug causes wrong transactions, address risk first; if drop-off causes are unclear, research may come before building a new payment channel.
 
-### Bài tập 5 — Viết thẻ liên kết mục tiêu cho dự án thực tế
+### Exercise 5 — Write a goal-alignment card for a real project
 
-Chọn một PBI trong dự án của bạn và điền mẫu:
+Pick one PBI in your project and fill in this template:
 
 ~~~text
-Product Goal / trạng thái tương lai:
-Người dùng hay hệ thống chịu ảnh hưởng:
-Vấn đề hoặc cơ hội:
-Bằng chứng hiện có và điều chưa biết:
-Giả thuyết PBI sẽ tạo giá trị bằng cách:
-Phạm vi lát cắt nhỏ nhất hữu ích:
-Acceptance criteria / DoD liên quan:
-Outcome cần quan sát:
-Tín hiệu sớm và tín hiệu bảo vệ:
-Chi phí/rủi ro và phụ thuộc:
-Việc có thể hoãn nếu chọn PBI này:
-Điểm xem lại kết quả và quyết định tiếp theo:
+Product Goal / future state:
+Affected user or system:
+Problem or opportunity:
+Current evidence and unknowns:
+Hypothesis on how this PBI creates value:
+Smallest useful slice scope:
+Related acceptance criteria / DoD:
+Outcome to observe:
+Leading signals and guardrails:
+Cost / risk and dependencies:
+Work deferred if this PBI is chosen:
+Review point for results and next decision:
 ~~~
 
-**Tự đánh giá:** nếu một người mới đọc PBI, họ có thể hiểu **vì sao nó được ưu tiên**, **nó giúp Product Goal như thế nào** và **điều gì sẽ khiến nhóm thay đổi quyết định** hay không?
+**Self-assessment:** If someone new reads the PBI, can they understand **why it is prioritized**, **how it helps the Product Goal**, and **what would make the team change its mind**?
 
-## 17. Tổng kết
+## 17. Summary
 
-Liên kết hạng mục với mục tiêu sản phẩm giúp Product Backlog trở thành **công cụ định hướng quyết định** thay vì kho tích trữ yêu cầu.
+Aligning items with product goals turns the Product Backlog into a **decision-guiding tool** rather than a requirement hoarding bin.
 
-Hãy ghi nhớ:
+Remember:
 
-1. **Bắt đầu từ Product Goal và vấn đề người dùng**, không bắt đầu từ danh sách tính năng muốn xây.
-2. **Nối PBI với cơ chế tạo giá trị hoặc giảm rủi ro**: hạng mục phải có lý do đủ rõ, kể cả khi đó là lỗi, khám phá hay công việc kỹ thuật.
-3. **Phân biệt output và outcome**: giao Increment đạt DoD là cần thiết; phản hồi và dữ liệu giúp biết giải pháp có hữu ích không.
-4. **Ưu tiên dựa trên bằng chứng và đánh đổi**: giá trị kỳ vọng, độ chắc chắn, hậu quả nếu hoãn, phụ thuộc và khả năng hoàn tất đều quan trọng.
-5. **Giao theo lát cắt nhỏ để học sớm**: user story, acceptance criteria và kiểm thử giúp tạo phần mềm đáng tin; đo outcome giúp cập nhật backlog.
-6. **Dùng Scrum, Kanban và XP theo mục đích**: Scrum liên kết mục tiêu và các vòng kiểm tra; Kanban giúp quản lý luồng; XP hỗ trợ thay đổi kỹ thuật an toàn.
-7. **Sẵn sàng sắp xếp lại** khi mục tiêu, bối cảnh hoặc bằng chứng đổi; không coi các PBI đã được ghi vào backlog là lời hứa phải thực hiện tất cả.
+1. **Start from the Product Goal and user problems**, not from a wish list of features to build.
+2. **Connect PBIs to a value or risk-reduction mechanism**: every item needs a clear rationale, including bugs, discovery, and technical work.
+3. **Separate output from outcome**: delivering an Increment that meets DoD is necessary; feedback and data tell you if the solution helped.
+4. **Prioritize based on evidence and trade-offs**: expected value, certainty, cost of delay, dependencies, and ability to finish all matter.
+5. **Deliver in small slices to learn early**: user stories, acceptance criteria, and tests build reliable software; measuring outcomes updates the backlog.
+6. **Use Scrum, Kanban, and XP purposefully**: Scrum connects goals and inspection loops; Kanban manages flow; XP enables safe technical change.
+7. **Be ready to reorder** when goals, context, or evidence shift; do not treat recorded PBIs as promises to build everything.
 
-> **Câu hỏi ghi nhớ:** “Nếu bỏ hạng mục này khỏi Product Backlog, kết quả quan trọng nào của sản phẩm sẽ khó đạt hơn, rủi ro nào sẽ tăng, hoặc cơ hội học hỏi nào sẽ mất đi?”
+> **Guiding Question:** “If we removed this item from the Product Backlog, which important product outcome would become harder to reach, which risk would increase, or which learning opportunity would be lost?”
 
-### Tài liệu tham khảo
+### References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 Principles](https://agilemanifesto.org/principles.html) — giao giá trị sớm, hợp tác với khách hàng, thích ứng và cải tiến liên tục.
-- [The Scrum Guide](https://scrumguides.org/scrum-guide.html) — Product Goal, Product Backlog, Product Owner, Sprint Goal, Increment và Definition of Done.
-- [The Kanban Guide](https://kanbanguides.org/) — quản lý công việc đang thực hiện, dòng công việc và những phép đo WIP, throughput, work item age, cycle time.
-- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — kỹ thuật hỗ trợ giao phần mềm tăng dần và phản hồi sớm.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html) — early value delivery, customer collaboration, adaptation, and continuous improvement.
+- [The Scrum Guide](https://scrumguides.org/scrum-guide.html) — Product Goal, Product Backlog, Product Owner, Sprint Goal, Increment, and Definition of Done.
+- [The Kanban Guide](https://kanbanguides.org/) — managing work in progress, workflow, and WIP, throughput, work item age, and cycle time metrics.
+- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — engineering practices supporting incremental software delivery and early feedback.

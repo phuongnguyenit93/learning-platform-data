@@ -1,29 +1,29 @@
-# Điều phối tải dữ liệu, gọi hành vi nghiệp vụ và lưu kết quả
+# Orchestrating Data Loading, Invoking Business Behavior, and Persisting Results
 
-> Chương: **Tầng ứng dụng**
+> Chapter: **Application Layer**
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, chúng ta học cách tổ chức phần mềm theo kiến trúc phân tầng. Bài này tập trung vào công việc trung tâm của tầng Application: nhận yêu cầu của một ca sử dụng, tải dữ liệu cần thiết, gọi các hành vi nghiệp vụ trên mô hình Domain, lưu trạng thái đã thay đổi và trả kết quả cho bên gọi.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, we learn how to organize software using layered architecture. This lesson focuses on the core work of the Application layer: receiving a use case request, loading required data, invoking business behaviors on the Domain model, persisting changed state, and returning the result to the caller.
 
-Tầng Application đóng vai trò điều phối. Nó biết một ca sử dụng cần thực hiện những bước nào và phối hợp các thành phần ra sao. Các quy tắc quyết định điều gì là hợp lệ vẫn thuộc Domain; cách truy vấn SQL, ánh xạ JPA hay giao tiếp với hệ thống lưu trữ thuộc Infrastructure. Giữ rõ ba trách nhiệm này giúp một ca sử dụng có thể được thực hiện nhất quán và kiểm thử độc lập.
+The Application layer acts as an orchestrator. It knows what steps a use case needs to perform and how components work together. Rules that decide what is valid still belong to the Domain; SQL queries, JPA mappings, and communication with storage systems belong to Infrastructure. Keeping these three responsibilities distinct allows a use case to execute consistently and be tested independently.
 
-## 1. Một ca sử dụng cần được điều phối như thế nào?
+## 1. How Should a Use Case Be Orchestrated?
 
-Hãy xét chức năng đặt hàng. Khi khách hàng gửi yêu cầu tạo đơn, hệ thống thường phải:
+Consider the order placement feature. When a customer sends a request to create an order, the system typically must:
 
-1. Xác định khách hàng và sản phẩm được yêu cầu.
-2. Kiểm tra dữ liệu cần thiết có tồn tại và có thể được sử dụng hay không.
-3. Gọi hành vi nghiệp vụ để tạo đơn và giữ các bất biến của đơn hàng.
-4. Gọi hành vi nghiệp vụ để giữ chỗ hoặc trừ số lượng tồn kho theo quy tắc của hệ thống.
-5. Lưu những thay đổi cần thiết trong cùng ranh giới nhất quán dữ liệu.
-6. Trả mã đơn hàng và thông tin kết quả cho bên gọi.
+1. Identify the requested customer and product.
+2. Check whether the required data exists and can be used.
+3. Invoke business behavior to create the order and preserve order invariants.
+4. Invoke business behavior to reserve or deduct inventory quantity according to system rules.
+5. Persist the necessary changes within the same data consistency boundary.
+6. Return the order ID and result details to the caller.
 
-Đây là một **ca sử dụng (use case)**: một mục tiêu mà người dùng hoặc hệ thống bên ngoài muốn đạt được. Tầng Application tổ chức trình tự các bước để đạt mục tiêu đó.
+This is a **use case**: a goal that a user or external system wants to achieve. The Application layer organizes the sequence of steps to reach that goal.
 
-Nếu tất cả các bước nằm trong controller, controller sẽ phải biết cách tải dữ liệu, gọi nhiều đối tượng nghiệp vụ, lưu trữ và quản lý giao dịch. Nếu toàn bộ trình tự lại được đặt trong một entity Domain, entity đó có thể phải biết repository hoặc chi tiết hạ tầng. Application service cung cấp vị trí thích hợp để phối hợp các thành phần mà vẫn giữ từng trách nhiệm ở đúng nơi.
+If all these steps sit inside the controller, the controller will have to know how to load data, invoke multiple business objects, persist state, and manage transactions. If the entire sequence is placed inside a Domain entity instead, that entity might have to know about repositories or infrastructure details. An Application service provides the right place to coordinate components while keeping each responsibility where it belongs.
 
-## 2. Luồng điều phối từ yêu cầu đến kết quả
+## 2. Orchestration Flow from Request to Result
 
-Một luồng đặt hàng điển hình có thể mô tả như sau:
+A typical order placement flow can be depicted as follows:
 
 ```mermaid
 flowchart TD
@@ -45,18 +45,18 @@ flowchart TD
     B --> K[PlaceOrderResult]
 ```
 
-Trình tự có thể thay đổi theo nghiệp vụ thực tế, nhưng vai trò của Application vẫn tương tự:
+The sequence may vary with actual business logic, yet the role of Application remains similar:
 
-- **Tải dữ liệu:** lấy những đối tượng hoặc dữ liệu mà ca sử dụng cần để đưa ra quyết định.
-- **Gọi hành vi nghiệp vụ:** yêu cầu các đối tượng Domain thực hiện thao tác và tự bảo vệ bất biến của chúng.
-- **Lưu kết quả:** yêu cầu các repository lưu trạng thái mới hoặc để cơ chế persistence đồng bộ thay đổi trong giao dịch.
-- **Trả kết quả:** cung cấp dữ liệu cần thiết cho bên gọi mà không để lộ chi tiết lưu trữ.
+- **Load data:** retrieve the objects or data the use case needs to make decisions.
+- **Invoke business behavior:** ask Domain objects to execute operations and protect their own invariants.
+- **Persist results:** ask repositories to save new state or let the persistence mechanism synchronize changes within the transaction.
+- **Return results:** provide the needed information to the caller without exposing storage details.
 
-Application không cần biết câu SQL cụ thể. Nó chỉ cần biết hợp đồng mà mình sử dụng, ví dụ `ProductRepository.findById(...)` hoặc `OrderRepository.save(...)`.
+Application does not need to know concrete SQL queries. It only needs to know the contracts it uses, such as `ProductRepository.findById(...)` or `OrderRepository.save(...)`.
 
-## 3. Tải dữ liệu cần thiết trước khi gọi nghiệp vụ
+## 3. Loading Required Data Before Invoking Business Logic
 
-Application service cần xác định dữ liệu nào là đầu vào của ca sử dụng. Với chức năng đặt hàng, command có thể chứa mã khách hàng, mã sản phẩm và số lượng:
+The Application service needs to identify what data is input to the use case. For order placement, the command may contain the customer ID, product ID, and quantity:
 
 ```java
 public record PlaceOrderCommand(
@@ -66,7 +66,7 @@ public record PlaceOrderCommand(
 ) {}
 ```
 
-Các repository thể hiện khả năng truy xuất mà Application cần:
+Repositories express the retrieval capabilities Application needs:
 
 ```java
 public interface CustomerRepository {
@@ -87,22 +87,22 @@ public interface OrderRepository {
 }
 ```
 
-Đây là các hợp đồng ở phía Application hoặc Domain theo quy ước của dự án. Adapter ở Infrastructure sẽ hiện thực chúng bằng JPA, JDBC, một dịch vụ ngoài hoặc một cơ chế lưu trữ khác.
+These are contracts on the Application or Domain side depending on project conventions. Adapters in Infrastructure implement them using JPA, JDBC, an external service, or another storage mechanism.
 
-Khi tải dữ liệu, cần phân biệt hai loại kiểm tra:
+When loading data, distinguish two kinds of checks:
 
-- **Kiểm tra khả năng tìm thấy:** khách hàng hoặc sản phẩm có tồn tại không, tài khoản có bị khóa không, dữ liệu liên quan có sẵn không. Application thường điều phối việc tìm dữ liệu và quyết định ca sử dụng phải xử lý trường hợp không tìm thấy như thế nào.
-- **Kiểm tra quy tắc nghiệp vụ:** số lượng đặt có hợp lệ không, sản phẩm có được phép bán không, tồn kho có đủ không, khách hàng có thể đặt hàng trong trạng thái hiện tại không. Những quy tắc này nên được bảo vệ bởi hành vi Domain tương ứng, thay vì chỉ kiểm tra bằng các câu `if` rải rác trong Application.
+- **Existence/lookup checks:** whether the customer or product exists, whether the account is locked, or whether related data is available. Application typically coordinates data lookup and decides how the use case handles not-found cases.
+- **Business rule checks:** whether the order quantity is valid, whether the product is sellable, whether inventory is sufficient, or whether the customer can place orders in their current state. These rules should be protected by the corresponding Domain behavior rather than scattered `if` statements in Application.
 
-Ví dụ, `Optional.empty()` có thể được chuyển thành lỗi `CustomerNotFoundException` hoặc `ProductNotFoundException` của ứng dụng. Đây là cách biểu diễn tình huống không thể tiếp tục ca sử dụng; nó không phải là quy tắc tính giá hay quy tắc tồn kho.
+For example, `Optional.empty()` can be translated into an application `CustomerNotFoundException` or `ProductNotFoundException`. That represents a situation where the use case cannot proceed; it is not a pricing rule or an inventory rule.
 
-Chỉ tải dữ liệu mà ca sử dụng thực sự cần. Nếu cần hiển thị danh sách đơn hàng, không nên tải toàn bộ lịch sử và mọi quan hệ của từng đơn chỉ để trả một trang kết quả. Với truy vấn đọc, có thể dùng projection hoặc read model phù hợp. Với ca sử dụng thay đổi trạng thái, thường cần tải aggregate hoặc dữ liệu có đủ thông tin để Domain thực hiện hành vi một cách an toàn.
+Load only the data the use case genuinely needs. If displaying a list of orders, do not load the full history and every relationship of each order just to return one page of results. For read queries, an appropriate projection or read model can be used. For state-changing use cases, loading the aggregate or data with enough information for the Domain to execute behavior safely is usually required.
 
-## 4. Gọi hành vi nghiệp vụ thay vì tự viết lại quy tắc trong Application
+## 4. Invoking Business Behavior Instead of Rewriting Rules in Application
 
-Sau khi tải dữ liệu, Application chuyển quyền quyết định nghiệp vụ cho mô hình Domain. Ví dụ, `Order.create(...)` có thể kiểm tra sản phẩm có được bán, số lượng có hợp lệ và tính thành tiền dựa trên giá tại thời điểm đặt hàng. `Inventory.reserve(...)` có thể kiểm tra lượng tồn khả dụng và cập nhật số lượng đã giữ.
+After loading data, Application hands business decision-making over to the Domain model. For example, `Order.create(...)` can check whether the product is sellable, whether the quantity is valid, and compute the total based on the price at order time. `Inventory.reserve(...)` can check available stock and update the reserved quantity.
 
-Một phần mô hình Domain rút gọn:
+A condensed Domain model excerpt:
 
 ```java
 public class Order {
@@ -156,13 +156,13 @@ public class Inventory {
 }
 ```
 
-Các ví dụ đã lược bỏ constructor, mapping và một số phương thức truy cập để làm rõ hành vi. Điểm quan trọng là quy tắc tạo đơn và giữ chỗ nằm trong đối tượng nghiệp vụ. Application gọi các method này theo đúng trình tự của ca sử dụng, nhưng không cần biết công thức tính tiền hoặc cách kiểm tra tồn kho bên trong.
+The examples omit constructors, mappings, and some accessors to keep the focus on behavior. The key point is that order-creation and reservation rules reside inside the business objects. Application calls these methods in the sequence required by the use case, without needing to know the pricing formula or how inventory checks work internally.
 
-Nếu cùng một quy tắc được dùng ở nhiều ca sử dụng, đặt nó trong Domain giúp các điểm gọi có cùng hành vi. Việc lặp lại điều kiện trong nhiều Application service dễ dẫn đến một nơi được cập nhật, nơi khác bị bỏ sót.
+If the same rule is used across multiple use cases, keeping it in the Domain ensures all callers share the same behavior. Repeating conditions in multiple Application services easily leads to one place being updated while another is missed.
 
-## 5. Lưu trạng thái đã thay đổi
+## 5. Persisting Changed State
 
-Sau khi Domain thực hiện hành vi, Application cần bảo đảm những thay đổi liên quan được lưu theo đúng ranh giới nhất quán của ca sử dụng. Với ví dụ đặt hàng, kết quả có thể gồm đơn hàng mới và số lượng tồn kho đã giảm.
+After the Domain executes its behavior, Application must ensure related changes are persisted within the use case's consistency boundary. In the order placement example, the result may include a new order and a reduced inventory quantity.
 
 ```java
 public record PlaceOrderResult(
@@ -171,7 +171,7 @@ public record PlaceOrderResult(
 ) {}
 ```
 
-Một Application service trong Spring có thể điều phối toàn bộ quá trình:
+An Application service in Spring can orchestrate the entire process:
 
 ```java
 @Service
@@ -212,71 +212,71 @@ public class PlaceOrderService implements PlaceOrderUseCase {
 }
 ```
 
-Trong ví dụ này, Application thực hiện đúng vai trò điều phối:
+In this example, Application properly performs its orchestration role:
 
-1. Tải khách hàng, sản phẩm và tồn kho qua các repository.
-2. Gọi `Order.create(...)` để Domain kiểm tra và tạo đơn.
-3. Gọi `inventory.reserve(...)` để Domain kiểm tra và cập nhật tồn kho.
-4. Yêu cầu lưu đơn hàng và tồn kho đã thay đổi.
-5. Trả về mã đơn cùng tổng tiền.
+1. Loads customer, product, and inventory via repositories.
+2. Calls `Order.create(...)` so the Domain validates and creates the order.
+3. Calls `inventory.reserve(...)` so the Domain validates and updates inventory.
+4. Requests persistence of the order and modified inventory.
+5. Returns the order ID along with the total amount.
 
-Application không tự tính tổng tiền và không tự trừ tồn kho bằng phép gán trực tiếp. Nó cũng không tạo câu SQL hay thao tác `EntityManager` để ghi dữ liệu. Những chi tiết đó thuộc Domain hoặc adapter persistence.
+Application does not compute the total itself and does not deduct stock via direct assignment. Nor does it build SQL queries or manipulate `EntityManager` to write data. Those details belong to the Domain or persistence adapter.
 
-Trong một ứng dụng JPA, nếu `Inventory` là entity đang được quản lý trong persistence context của giao dịch, thay đổi thuộc tính có thể được lưu tự động nhờ dirty checking khi giao dịch flush. Khi đó lời gọi `inventories.save(inventory)` có thể không cần thiết tùy cách adapter được thiết kế. Ví dụ dùng `save` tường minh để làm rõ hợp đồng lưu trữ; hãy tuân theo cơ chế persistence thực tế của dự án và tránh lưu lặp lại một cách máy móc.
+In a JPA application, if `Inventory` is an entity managed in the transaction's persistence context, field changes may be saved automatically via dirty checking when the transaction flushes. In that case, calling `inventories.save(inventory)` may be unnecessary depending on how the adapter is designed. The example uses explicit `save` to clarify the persistence contract; follow your project's actual persistence mechanism and avoid calling save redundantly by rote.
 
-## 6. Đặt ranh giới giao dịch cho ca sử dụng
+## 6. Setting Transaction Boundaries for a Use Case
 
-Một ca sử dụng có thể gồm nhiều lần đọc và ghi. Nếu tạo đơn thành công nhưng cập nhật tồn kho thất bại, hệ thống có thể rơi vào trạng thái không nhất quán. Với dữ liệu nằm trong cùng một cơ sở dữ liệu quan hệ, một giao dịch bao quanh các thao tác cần đi cùng nhau giúp chúng được commit hoặc rollback như một đơn vị.
+A use case may consist of multiple reads and writes. If creating the order succeeds but updating inventory fails, the system could end up in an inconsistent state. With data living in the same relational database, a transaction wrapping the operations that belong together ensures they commit or roll back as a single unit.
 
-Trong Spring, `@Transactional` thường được đặt ở method của Application service vì đây là nơi biết toàn bộ phạm vi thao tác của ca sử dụng:
+In Spring, `@Transactional` is commonly placed on the Application service method because that is where the full scope of use case operations is known:
 
 ```java
 @Transactional
 public PlaceOrderResult execute(PlaceOrderCommand command) {
-    // Load -> gọi hành vi Domain -> persist -> trả kết quả
+    // Load -> invoke Domain behavior -> persist -> return result
 }
 ```
 
-Khi method kết thúc bình thường, Spring commit giao dịch. Nếu có lỗi thuộc quy tắc rollback, thay đổi được rollback. Mặc định của Spring, `RuntimeException` và `Error` kích hoạt rollback; checked exception không tự động rollback trừ khi cấu hình `rollbackFor` hoặc cơ chế tương ứng. Vì vậy, nếu dự án dùng checked exception cho lỗi ca sử dụng, cần cấu hình chính sách rollback rõ ràng.
+When the method completes normally, Spring commits the transaction. If an error matching the rollback rules occurs, changes are rolled back. By Spring's default, `RuntimeException` and `Error` trigger rollback; checked exceptions do not automatically roll back unless `rollbackFor` or an equivalent mechanism is configured. Therefore, if a project uses checked exceptions for use case errors, an explicit rollback policy must be configured.
 
-Một số lưu ý khi thiết kế giao dịch:
+Several considerations when designing transactions:
 
-- Giữ giao dịch đủ ngắn để tránh khóa dữ liệu quá lâu.
-- Không đặt toàn bộ quá trình người dùng suy nghĩ hoặc nhập liệu vào một giao dịch dài.
-- Xác định những cập nhật nào phải thành công cùng nhau và đặt ranh giới phù hợp.
-- Với tác vụ chỉ đọc, có thể cân nhắc `@Transactional(readOnly = true)` nếu phù hợp với cơ chế persistence.
-- Giao dịch cơ sở dữ liệu không tự động bao trùm email, HTTP call hoặc thao tác trên một hệ thống độc lập.
+- Keep transactions short enough to avoid holding database locks too long.
+- Never span user think time or data entry across a long-running transaction.
+- Identify which updates must succeed together and set boundaries accordingly.
+- For read-only operations, consider `@Transactional(readOnly = true)` when appropriate for the persistence mechanism.
+- A database transaction does not automatically cover emails, HTTP calls, or operations on an independent system.
 
-Nếu ca sử dụng cần gửi thông báo sau khi lưu đơn, thường nên phát sự kiện sau khi giao dịch commit hoặc dùng transactional outbox khi cần bảo đảm sự kiện được chuyển đi bền vững. Gọi dịch vụ email bên trong giao dịch không làm cho email có thể rollback cùng database.
+If the use case needs to send notifications after saving an order, it is usually better to publish an event after the transaction commits or use a transactional outbox when reliable delivery is needed. Calling an email service inside a transaction does not make the email roll back along with the database.
 
-## 7. Xử lý đồng thời và các lần thử lại
+## 7. Handling Concurrency and Retries
 
-`@Transactional` bảo vệ một nhóm thao tác theo chính sách giao dịch của cơ sở dữ liệu, nhưng không có nghĩa mọi cuộc đua dữ liệu đều tự biến mất. Hai khách hàng có thể cùng đặt sản phẩm khi tồn kho chỉ còn một đơn vị. Nếu cả hai request đều đọc số lượng là một trước khi cập nhật, kết quả có thể vượt quá số lượng thực tế nếu không có cơ chế kiểm soát đồng thời.
+`@Transactional` protects a group of operations under database transaction policies, but it does not make all data races disappear automatically. Two customers may order a product at the same time when only one unit remains in stock. If both requests read quantity 1 before updating, the result could oversell inventory if there is no concurrency control.
 
-Tùy yêu cầu, adapter persistence có thể dùng khóa phù hợp, chẳng hạn optimistic locking với trường `@Version`, hoặc pessimistic locking khi cần giữ khóa trong lúc cập nhật. Domain vẫn chịu trách nhiệm biểu diễn hành vi `reserve` và từ chối khi không đủ hàng; Application xác định thời điểm thực hiện ca sử dụng và xử lý kết quả xung đột theo chính sách của hệ thống.
+Depending on requirements, the persistence adapter can use appropriate locking, such as optimistic locking with a `@Version` field, or pessimistic locking when locks must be held during updates. The Domain remains responsible for expressing the `reserve` behavior and rejecting insufficient stock; Application determines when the use case runs and handles conflict outcomes according to system policy.
 
-Các request cũng có thể được gửi lại khi client không nhận được phản hồi dù server đã commit. Với thao tác tạo đơn có nguy cơ bị lặp, có thể dùng idempotency key hoặc mã yêu cầu duy nhất để nhận diện lần thực hiện, tránh tạo hai đơn cho cùng một ý định. Đây là yêu cầu của ca sử dụng và cần được thiết kế cùng ranh giới lưu trữ phù hợp.
+Requests can also be retried when a client fails to receive a response even though the server already committed. For order-creation operations at risk of duplication, an idempotency key or unique request ID can be used to recognize the execution attempt and avoid creating two orders for the same intent. This is a use case requirement and needs to be designed alongside appropriate persistence boundaries.
 
-## 8. Những việc Application service nên và không nên làm
+## 8. What an Application Service Should and Should Not Do
 
-| Nên làm ở Application | Nên giao cho Domain hoặc Infrastructure |
+| Do in Application | Delegate to Domain or Infrastructure |
 |---|---|
-| Nhận command của ca sử dụng | Kiểm tra bất biến và quy tắc nghiệp vụ cốt lõi: Domain |
-| Tải các đối tượng cần thiết qua repository | Câu SQL, JPQL, mapping JPA và kết nối: Infrastructure |
-| Gọi hành vi trên aggregate hoặc domain service | Công thức nghiệp vụ và chuyển trạng thái hợp lệ: Domain |
-| Điều phối nhiều thao tác theo trình tự | Chi tiết kỹ thuật gửi HTTP, truy cập file hoặc message broker: Infrastructure |
-| Xác định ranh giới giao dịch cho ca sử dụng | Thực thi giao dịch và cơ chế lưu trữ: framework/Infrastructure |
-| Trả kết quả của ca sử dụng | Định dạng JSON, HTTP status và header: Presentation |
+| Receive the use case command | Check invariants and core business rules: Domain |
+| Load required objects through repositories | SQL, JPQL, JPA mappings, and connections: Infrastructure |
+| Invoke behavior on aggregates or domain services | Business formulas and valid state transitions: Domain |
+| Orchestrate multiple operations in sequence | Technical details of HTTP calls, file access, or message brokers: Infrastructure |
+| Define transaction boundaries for the use case | Transaction execution and storage mechanisms: framework/Infrastructure |
+| Return the use case result | JSON formatting, HTTP statuses, and headers: Presentation |
 
-Application service không nên trở thành nơi chứa tất cả logic chỉ vì nó đang điều phối. Một method dài với hàng loạt điều kiện về giá, trạng thái đơn, hạn mức và tồn kho thường là dấu hiệu quy tắc nghiệp vụ đang bị đặt sai chỗ. Hãy chuyển quyết định đó vào đối tượng Domain có đủ dữ liệu để bảo vệ bất biến.
+An Application service should not become a dumping ground for all logic simply because it orchestrates. A long method packed with conditions about pricing, order status, limits, and stock is usually a sign that business rules are misplaced. Move those decisions into the Domain object that has the data needed to protect the invariants.
 
-Ngược lại, Domain không nên gọi trực tiếp repository hoặc phụ thuộc Spring để tự điều phối toàn bộ ca sử dụng. Khi entity tự tải đối tượng khác qua database, việc kiểm thử và hiểu vòng đời nghiệp vụ sẽ khó hơn. Application chịu trách nhiệm tải dữ liệu rồi truyền đối tượng hoặc giá trị cần thiết cho hành vi Domain.
+Conversely, the Domain should not call repositories directly or depend on Spring to orchestrate an entire use case itself. When an entity loads other objects from the database on its own, testing and understanding the business lifecycle become harder. Application is responsible for loading data and passing the necessary objects or values to Domain behaviors.
 
-## 9. Kiểm thử trình tự điều phối
+## 9. Testing the Orchestration Sequence
 
-Do Application service làm nhiệm vụ phối hợp, có thể kiểm thử nó bằng repository giả (fake) hoặc mock mà không cần dựng database thật. Bài kiểm thử tập trung vào việc ca sử dụng đã tải đúng dữ liệu, gọi hành vi nghiệp vụ, lưu thay đổi và trả kết quả theo mong đợi hay chưa.
+Because an Application service handles coordination, it can be tested using fake or mock repositories without spinning up a real database. Tests focus on whether the use case loaded the right data, invoked business behavior, saved changes, and returned the expected result.
 
-Ví dụ minh họa với Mockito:
+Illustrative example with Mockito:
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -288,37 +288,37 @@ class PlaceOrderServiceTest {
 
     @Test
     void createsOrderAndPersistsReservedInventory() {
-        // Arrange: cấu hình repository trả về customer, product và inventory.
-        // Act: gọi service.execute(command).
-        // Assert: kiểm tra OrderRepository.save và InventoryRepository.save
-        // được gọi với các đối tượng đã thay đổi; kiểm tra result.
+        // Arrange: configure repositories to return customer, product, and inventory.
+        // Act: call service.execute(command).
+        // Assert: verify OrderRepository.save and InventoryRepository.save
+        // were called with updated objects; verify result.
     }
 }
 ```
 
-Đây là khung kiểm thử, phần tạo fixture được lược bỏ để tập trung vào mục tiêu. Nên có các trường hợp như không tìm thấy khách hàng, không tìm thấy sản phẩm, Domain từ chối số lượng và lưu thất bại. Kiểm thử Application có thể xác minh bước nào đã được gọi; kiểm thử Domain riêng xác minh quy tắc cụ thể như không cho đặt số lượng âm hoặc không giữ vượt tồn kho.
+This is a test skeleton, with fixture setup omitted to highlight the goal. Cases should include customer not found, product not found, Domain rejecting the quantity, and save failure. Application tests verify which steps were invoked; separate Domain tests verify specific rules such as disallowing negative quantities or preventing reservations beyond available stock.
 
-Vẫn cần kiểm thử tích hợp cho adapter và giao dịch. Ví dụ, kiểm tra với database thử nghiệm rằng thay đổi tồn kho và việc tạo đơn cùng rollback khi một thao tác lưu thất bại. Unit test với mock không thể chứng minh mapping JPA, khóa đồng thời hoặc hành vi commit/rollback của cơ sở dữ liệu là chính xác.
+Integration tests are still needed for adapters and transactions. For example, verify against a test database that inventory updates and order creation roll back together when a save fails. Unit tests with mocks cannot prove that JPA mappings, concurrency locks, or database commit/rollback behavior are correct.
 
-## 10. Một checklist khi thiết kế ca sử dụng
+## 10. A Checklist When Designing a Use Case
 
-Khi triển khai một Application service, hãy lần lượt trả lời:
+When implementing an Application service, answer these in order:
 
-1. Mục tiêu của ca sử dụng là gì và command cần chứa dữ liệu nào?
-2. Cần tải những đối tượng hoặc read model nào? Có đang tải quá nhiều dữ liệu không?
-3. Những quy tắc nào phải được kiểm tra bởi hành vi Domain?
-4. Thứ tự gọi các hành vi có ý nghĩa gì? Có bước nào cần xảy ra trước bước khác không?
-5. Những thay đổi nào phải được lưu cùng nhau? Ranh giới giao dịch nằm ở đâu?
-6. Kết quả trả về cần thông tin gì cho bên gọi và có làm lộ entity hoặc chi tiết persistence không?
-7. Trường hợp lỗi, request lặp và cập nhật đồng thời được xử lý theo chính sách nào?
+1. What is the goal of the use case, and what data must the command contain?
+2. Which objects or read models need to be loaded? Is too much data being loaded?
+3. Which rules must be checked by Domain behaviors?
+4. What is the significance of the call order? Does any step need to happen before another?
+5. Which changes must be saved together? Where is the transaction boundary?
+6. What information does the return value need for the caller, and does it expose entities or persistence details?
+7. Under what policy are errors, duplicate requests, and concurrent updates handled?
 
-Nếu có thể trả lời các câu hỏi này một cách rõ ràng, Application service thường sẽ có cấu trúc dễ đọc: tải dữ liệu, gọi hành vi, lưu thay đổi và trả kết quả. Khi một method bắt đầu chứa nhiều quy tắc hoặc chi tiết kỹ thuật, hãy xem lại ranh giới trách nhiệm trước khi thêm tiếp logic vào đó.
+If you can answer these questions clearly, the Application service will usually have a readable structure: load data, invoke behavior, persist changes, and return the result. When a method starts accumulating many rules or technical details, revisit responsibility boundaries before adding more logic to it.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Tầng Application điều phối một ca sử dụng bằng cách tải dữ liệu, gọi hành vi Domain, lưu thay đổi và trả kết quả.
-- Repository là hợp đồng truy xuất/lưu trữ mà Application sử dụng; SQL, JPA mapping và kết nối thuộc Infrastructure.
-- Quy tắc và bất biến nên được thực thi bởi hành vi Domain; Application quyết định trình tự phối hợp các hành vi đó.
-- Ranh giới `@Transactional` thường bao quanh ca sử dụng cần tính nhất quán dữ liệu; giao dịch database không tự bao gồm hệ thống bên ngoài.
-- Cần xem xét khóa đồng thời, idempotency và chính sách rollback khi ca sử dụng có cập nhật quan trọng.
-- Kiểm thử Application tập trung vào trình tự điều phối; kiểm thử Domain và kiểm thử tích hợp xác minh quy tắc cùng hành vi persistence.
+- The Application layer orchestrates a use case by loading data, invoking Domain behavior, persisting changes, and returning results.
+- Repositories are retrieval/storage contracts used by Application; SQL, JPA mappings, and connections belong to Infrastructure.
+- Rules and invariants should be enforced by Domain behavior; Application decides the sequence coordinating those behaviors.
+- `@Transactional` boundaries typically wrap use cases needing data consistency; database transactions do not automatically cover external systems.
+- Concurrency locking, idempotency, and rollback policies must be considered when use cases perform critical updates.
+- Application tests focus on orchestration sequence; Domain tests and integration tests verify rules and persistence behavior.

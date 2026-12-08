@@ -1,36 +1,36 @@
-# Cân nhắc generic và kiểu đánh dấu họ sản phẩm khi cần ràng buộc tương thích
+# Considering Generics and Family Marker Types When Compatibility Constraints Are Needed
 
-> **Chương:** Thiết kế interface  
-> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+> **Chapter:** Interface Design  
+> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning Abstract Factory in Design Patterns.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Trong Abstract Factory, mỗi concrete factory có trách nhiệm tạo ra một **họ các sản phẩm liên quan**. Chẳng hạn `LightUIFactory` tạo cả `LightButton` và `LightDialog`, còn `DarkUIFactory` tạo `DarkButton` và `DarkDialog`. Khi mọi client chỉ sử dụng các interface `Button`, `Dialog` và `UIFactory`, ta đã tách phần sử dụng khỏi chi tiết khởi tạo.
+In Abstract Factory, each concrete factory is responsible for creating a **family of related products**. For example, `LightUIFactory` creates both `LightButton` and `LightDialog`, while `DarkUIFactory` creates `DarkButton` and `DarkDialog`. When clients use only the `Button`, `Dialog`, and `UIFactory` interfaces, usage is decoupled from instantiation details.
 
-Tuy nhiên, hợp đồng thông thường chưa thể diễn đạt trực tiếp bằng hệ kiểu rằng **một `Button` và một `Dialog` phải cùng họ**. Với hệ thống có nhiều chỗ kết hợp sản phẩm hoặc API chuyển sản phẩm qua nhiều lớp, có thể cân nhắc dùng **generic** và **kiểu đánh dấu họ sản phẩm** (*family marker type*) để làm ràng buộc này rõ hơn ở thời điểm biên dịch.
+However, an ordinary contract cannot directly express in the type system that **a `Button` and a `Dialog` must belong to the same family**. For systems with many product-combining sites or APIs passing products across multiple layers, you can consider **generics** and **family marker types** to make this constraint explicit at compile time.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết ranh giới tương thích của các sản phẩm trong Abstract Factory.
-- Phân biệt **đánh dấu họ bằng kiểu generic** với **ghi mã họ bằng dữ liệu runtime**.
-- Thiết kế `Button<F>`, `Dialog<F>` và `UIFactory<F>` để truyền cùng một kiểu họ qua nhiều interface.
-- Giải thích cơ chế **invariance**, wildcard và *capture conversion* trong Java khi xử lý factory được chọn tại runtime.
-- Phân biệt lỗi **có thể bị trình biên dịch ngăn chặn** với lỗi **phải kiểm tra khi chạy**.
-- Quyết định khi nào giải pháp generic đáng với độ phức tạp tăng thêm và khi nào Abstract Factory thông thường là đủ.
+- Recognize product compatibility boundaries in Abstract Factory.
+- Distinguish **marking families via generic types** from **tagging families via runtime data**.
+- Design `Button<F>`, `Dialog<F>`, and `UIFactory<F>` to thread the same family type across multiple interfaces.
+- Explain **invariance**, wildcards, and *capture conversion* in Java when handling a factory selected at runtime.
+- Distinguish errors **preventable by the compiler** from errors **that must be checked at runtime**.
+- Decide when a generic solution is worth the added complexity and when a standard Abstract Factory is enough.
 
-## 2. Bài toán: các sản phẩm cùng họ phải tương thích
+## 2. The Problem: Products in the Same Family Must Be Compatible
 
-Ứng dụng quản lý giao diện có hai họ Light và Dark, mỗi họ tạo một nút và một hộp thoại.
+A UI management application has two families, Light and Dark, each producing a button and a dialog.
 
-| Loại sản phẩm | Họ Light | Họ Dark |
+| Product type | Light family | Dark family |
 | --- | --- | --- |
 | `Button` | `LightButton` | `DarkButton` |
 | `Dialog` | `LightDialog` | `DarkDialog` |
 | Concrete factory | `LightUIFactory` | `DarkUIFactory` |
 
-**Bất biến thiết kế:** Khi một màn hình phối hợp `Button` với `Dialog`, hai thành phần phải thuộc cùng họ giao diện.
+**Design invariant:** When a screen pairs a `Button` with a `Dialog`, both components must belong to the same UI family.
 
-Với phiên bản Abstract Factory cơ bản:
+With the basic Abstract Factory version:
 
 ```java
 interface Button {
@@ -47,7 +47,7 @@ interface UIFactory {
 }
 ```
 
-Một client nhận **một** `UIFactory` rồi tạo cả hai sản phẩm từ factory đó có thể bảo đảm tính nhất quán **về cách sử dụng**:
+A client receiving **one** `UIFactory` and creating both products from that factory can preserve consistency **by usage convention**:
 
 ```java
 void render(UIFactory factory) {
@@ -58,7 +58,7 @@ void render(UIFactory factory) {
 }
 ```
 
-Nhưng nếu một API cho phép truyền hai sản phẩm được tạo ở **hai nơi độc lập**, kiểu `Button` và `Dialog` không cung cấp thông tin nào để kiểm tra rằng chúng cùng Light hay cùng Dark:
+However, if an API accepts two products created in **two independent places**, the types `Button` and `Dialog` provide no information to check whether both are Light or both are Dark:
 
 ```java
 void show(Button button, Dialog dialog) {
@@ -66,17 +66,17 @@ void show(Button button, Dialog dialog) {
     dialog.open();
 }
 
-// Có thể biên dịch với interface không generic, dù không đúng họ.
+// Compiles with non-generic interfaces, even though the families mismatch.
 show(new LightButton(), new DarkDialog());
 ```
 
-**Đây là vấn đề mà generic family marker có thể hỗ trợ:** đặt mối liên hệ về họ vào chữ ký, để compiler loại bỏ một số tổ hợp không hợp lệ trước khi chạy chương trình.
+**This is the problem generic family markers can help address:** encoding the family relationship in signatures so the compiler rejects invalid combinations before the program runs.
 
-## 3. Một kiểu đánh dấu họ là gì?
+## 3. What Is a Family Marker Type?
 
-Một **family marker type** là kiểu đại diện cho danh tính của một họ, được dùng trong chữ ký generic. Nó không nhất thiết phải có hành vi.
+A **family marker type** is a type representing the identity of a family, used in generic signatures. It does not need to carry any behavior.
 
-Ví dụ trong Java:
+Example in Java:
 
 ```java
 interface ThemeFamily {}
@@ -85,7 +85,7 @@ final class LightFamily implements ThemeFamily {}
 final class DarkFamily implements ThemeFamily {}
 ```
 
-Ở đây, `LightFamily` và `DarkFamily` đại diện cho **hai kiểu khác nhau**. Một cách dùng là:
+Here, `LightFamily` and `DarkFamily` represent **two distinct types**. One way to use them is:
 
 ```java
 interface Button<F extends ThemeFamily> {
@@ -97,25 +97,25 @@ interface Dialog<F extends ThemeFamily> {
 }
 ```
 
-`F` không phải là dữ liệu màu sắc hoặc một đối tượng giao diện. Nó là **tham số kiểu** để mô tả sản phẩm thuộc họ nào:
+`F` is not color data or a UI object. It is a **type parameter** describing which family a product belongs to:
 
-- `Button<LightFamily>`: một nút được khai báo thuộc họ Light.
-- `Dialog<LightFamily>`: một hộp thoại được khai báo thuộc họ Light.
-- `Button<DarkFamily>`: một nút được khai báo thuộc họ Dark.
+- `Button<LightFamily>`: a button declared as belonging to the Light family.
+- `Dialog<LightFamily>`: a dialog declared as belonging to the Light family.
+- `Button<DarkFamily>`: a button declared as belonging to the Dark family.
 
-Việc sử dụng `F` chỉ trong kiểu generic, không dùng trong giá trị hay hành vi, thường được gọi là kỹ thuật **phantom type**. “Phantom” ở đây chỉ việc kiểu `F` tồn tại chủ yếu để phục vụ **kiểm tra tĩnh**, chứ không có nghĩa là marker type vô dụng.
+Using `F` solely in generic types—never in values or behavior—is commonly called the **phantom type** technique. “Phantom” here means the type `F` exists primarily for **static checking**, not that the marker type is useless.
 
-Đừng nhầm với một trường dữ liệu như:
+Do not confuse this with a data field like:
 
 ```java
 enum Theme { LIGHT, DARK }
 ```
 
-`Theme.LIGHT` là **giá trị runtime**, không phải một kiểu có thể viết thành tham số `Button<Theme.LIGHT>` trong Java. Để gắn danh tính họ vào generic, ta dùng các kiểu marker như `LightFamily` và `DarkFamily`.
+`Theme.LIGHT` is a **runtime value**, not a type that can be written as a type argument `Button<Theme.LIGHT>` in Java. To attach family identity to generics, we use marker types such as `LightFamily` and `DarkFamily`.
 
-## 4. Truyền cùng một kiểu họ qua Abstract Factory
+## 4. Threading the Same Family Type Through Abstract Factory
 
-Một ràng buộc quan trọng phải đi **xuyên suốt các hợp đồng**, không chỉ nằm trong từng sản phẩm riêng lẻ.
+An important constraint must run **across contracts**, not remain isolated inside individual products.
 
 ```java
 interface Button<F extends ThemeFamily> {
@@ -132,13 +132,13 @@ interface UIFactory<F extends ThemeFamily> {
 }
 ```
 
-Ý nghĩa của `UIFactory<F>` là:
+The meaning of `UIFactory<F>` is:
 
-- Factory này tạo `Button<F>`.
-- Cùng factory này tạo `Dialog<F>`.
-- Cả hai có **cùng một tham số kiểu `F`**.
+- This factory creates `Button<F>`.
+- The same factory creates `Dialog<F>`.
+- Both carry the **exact same type parameter `F`**.
 
-Các implementation cụ thể sẽ định nghĩa rõ họ:
+Concrete implementations explicitly specify the family:
 
 ```java
 final class LightUIFactory implements UIFactory<LightFamily> {
@@ -154,13 +154,13 @@ final class LightUIFactory implements UIFactory<LightFamily> {
 }
 ```
 
-`LightButton` phải implements `Button<LightFamily>` và `LightDialog` phải implements `Dialog<LightFamily>`. Vì thế, một `DarkDialog` chỉ implements `Dialog<DarkFamily>` sẽ không thể được trả về trực tiếp từ `LightUIFactory.createDialog()`.
+`LightButton` must implement `Button<LightFamily>` and `LightDialog` must implement `Dialog<LightFamily>`. Consequently, a `DarkDialog` implementing only `Dialog<DarkFamily>` cannot be returned directly from `LightUIFactory.createDialog()`.
 
-**Tuy nhiên:** một tác giả vẫn có thể cố ý hoặc vô tình khai báo class có giao diện Dark nhưng implements `Dialog<LightFamily>`. Compiler kiểm tra **khai báo kiểu**, không xác minh màu sắc, giao thức hay hành vi bên trong class. Cần contract test và compatibility test cho các bất biến thực tế.
+**However:** an author could still intentionally or accidentally declare a Dark-styled class that implements `Dialog<LightFamily>`. The compiler checks **type declarations**, not colors, protocols, or internal behavior. Contract tests and compatibility tests are still needed for real invariants.
 
-### Ràng buộc ở phía client
+### Constraint on the Client Side
 
-Client cũng cần truyền `F` xuyên suốt chữ ký:
+The client also needs to carry `F` through its signatures:
 
 ```java
 final class SettingsScreen<F extends ThemeFamily> {
@@ -179,9 +179,9 @@ final class SettingsScreen<F extends ThemeFamily> {
 }
 ```
 
-Khi tạo `SettingsScreen<LightFamily>`, hai tham số phải có kiểu `Button<LightFamily>` và `Dialog<LightFamily>`. Việc truyền `Dialog<DarkFamily>` sẽ bị từ chối tại thời điểm biên dịch trong code Java được kiểm tra kiểu đầy đủ.
+When creating `SettingsScreen<LightFamily>`, both arguments must have types `Button<LightFamily>` and `Dialog<LightFamily>`. Passing `Dialog<DarkFamily>` is rejected at compile time in fully type-checked Java code.
 
-## 5. Sơ đồ quan hệ kiểu
+## 5. Type Relationship Diagram
 
 ```mermaid
 classDiagram
@@ -214,24 +214,24 @@ classDiagram
     ThemeFamily <|.. DarkFamily
     UIFactory~LightFamily~ <|.. LightUIFactory
     UIFactory~DarkFamily~ <|.. DarkUIFactory
-    SettingsScreen~F~ --> UIFactory~F~ : nhận factory
-    UIFactory~F~ --> Button~F~ : tạo
-    UIFactory~F~ --> Dialog~F~ : tạo
+    SettingsScreen~F~ --> UIFactory~F~ : receives factory
+    UIFactory~F~ --> Button~F~ : creates
+    UIFactory~F~ --> Dialog~F~ : creates
 ```
 
-Sơ đồ thể hiện ý định: mọi mối quan hệ cần bảo toàn một họ đều dùng **chung `F`**. Trong UML và Mermaid, ký hiệu generic ở đây có tính minh họa; nguồn xác nhận chính xác việc kiểm tra kiểu vẫn là chữ ký Java và kết quả biên dịch.
+The diagram shows the intent: every relationship that must preserve one family shares the **same `F`**. In UML and Mermaid, the generic notation here is illustrative; the authoritative proof of type checking remains the Java signatures and compilation output.
 
-## 6. Ví dụ Java 17 hoàn chỉnh
+## 6. Complete Java 17 Example
 
-Ví dụ này dùng hai họ Light/Dark với các kiểu marker, hai abstract product, abstract factory generic và một `SettingsScreen<F>` chỉ nhận sản phẩm cùng họ. Mã chạy độc lập bằng JDK 17+.
+This example uses two Light/Dark families with marker types, two abstract products, a generic abstract factory, and a `SettingsScreen<F>` that accepts only same-family products. The code runs standalone on JDK 17+.
 
-Lưu thành `GenericFamilyFactoryDemo.java`:
+Save as `GenericFamilyFactoryDemo.java`:
 
 ```java
 import java.util.Objects;
 
 public class GenericFamilyFactoryDemo {
-    // Marker types dùng để đánh dấu họ tại compile time.
+    // Marker types used to tag families at compile time.
     interface ThemeFamily {}
 
     static final class LightFamily implements ThemeFamily {
@@ -242,7 +242,7 @@ public class GenericFamilyFactoryDemo {
         private DarkFamily() {}
     }
 
-    // Abstract products được tham số hóa theo cùng F.
+    // Abstract products parameterized by the same F.
     interface Button<F extends ThemeFamily> {
         void click();
     }
@@ -251,13 +251,13 @@ public class GenericFamilyFactoryDemo {
         void open();
     }
 
-    // Abstract factory bảo toàn F trong mọi phương thức tạo.
+    // Abstract factory preserving F across all creation methods.
     interface UIFactory<F extends ThemeFamily> {
         Button<F> createButton();
         Dialog<F> createDialog();
     }
 
-    // Concrete products thuộc họ Light.
+    // Concrete products of the Light family.
     static final class LightButton implements Button<LightFamily> {
         @Override
         public void click() {
@@ -272,7 +272,7 @@ public class GenericFamilyFactoryDemo {
         }
     }
 
-    // Concrete products thuộc họ Dark.
+    // Concrete products of the Dark family.
     static final class DarkButton implements Button<DarkFamily> {
         @Override
         public void click() {
@@ -311,7 +311,7 @@ public class GenericFamilyFactoryDemo {
         }
     }
 
-    // Client chỉ phụ thuộc vào các abstraction mang cùng F.
+    // Client depends only on abstractions carrying the same F.
     static final class SettingsScreen<F extends ThemeFamily> {
         private final Button<F> button;
         private final Dialog<F> dialog;
@@ -331,8 +331,8 @@ public class GenericFamilyFactoryDemo {
         }
     }
 
-    // Điểm chọn họ được phép biết concrete factories.
-    // Wildcard cho phép mang factory được chọn ở runtime.
+    // Family selection point is allowed to know concrete factories.
+    // Wildcard allows carrying a factory chosen at runtime.
     static UIFactory<? extends ThemeFamily> chooseFactory(String theme) {
         if ("light".equalsIgnoreCase(theme)) {
             return new LightUIFactory();
@@ -343,7 +343,7 @@ public class GenericFamilyFactoryDemo {
         throw new IllegalArgumentException("Theme không hỗ trợ: " + theme);
     }
 
-    // Capture conversion: giữ một F thống nhất sau khi chọn factory.
+    // Capture conversion: holds one consistent F after selecting the factory.
     static <F extends ThemeFamily> void launch(UIFactory<F> factory) {
         SettingsScreen<F> screen = new SettingsScreen<>(factory);
         screen.show();
@@ -357,7 +357,7 @@ public class GenericFamilyFactoryDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac GenericFamilyFactoryDemo.java
@@ -365,7 +365,7 @@ java GenericFamilyFactoryDemo light
 java GenericFamilyFactoryDemo dark
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 # java GenericFamilyFactoryDemo light
@@ -377,34 +377,34 @@ Kết quả dự kiến:
 [Dark] Dialog opened
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-1. `LightUIFactory` triển khai `UIFactory<LightFamily>` nên cả hai phương thức phải trả về sản phẩm gắn `LightFamily`.
-2. `SettingsScreen<F>` chỉ nhận hai sản phẩm mang **cùng `F`**.
-3. `chooseFactory()` quyết định họ ở runtime; `launch()` tiếp nhận factory đó mà không cần ép kiểu.
-4. Client `SettingsScreen` không nhắc tới class cụ thể Light/Dark, dù tham số generic vẫn giữ được ràng buộc tương thích.
+1. `LightUIFactory` implements `UIFactory<LightFamily>`, so both methods must return products tagged with `LightFamily`.
+2. `SettingsScreen<F>` accepts only two products carrying **the same `F`**.
+3. `chooseFactory()` decides the family at runtime; `launch()` accepts that factory without casting.
+4. The client `SettingsScreen` never mentions concrete Light/Dark classes, while generic parameters still enforce the compatibility constraint.
 
-## 7. Ví dụ bị compiler từ chối và ví dụ hợp lệ
+## 7. Compiler-Rejected vs. Valid Examples
 
-### 7.1. Trộn sản phẩm từ hai họ
+### 7.1. Mixing Products from Two Families
 
-Đoạn **cố ý sai** sau không thuộc chương trình chạy được ở mục 6:
+The following **intentionally invalid** snippet is not part of the runnable program in Section 6:
 
 ```java
 Button<LightFamily> lightButton = new LightButton();
 Dialog<DarkFamily> darkDialog = new DarkDialog();
 
-// Lỗi biên dịch: Dialog<DarkFamily> không phải Dialog<LightFamily>.
+// Compile error: Dialog<DarkFamily> is not Dialog<LightFamily>.
 SettingsScreen<LightFamily> invalid =
         new SettingsScreen<LightFamily>(lightButton, darkDialog);
 ```
 
-Tham số kiểu `F` đã cố định là `LightFamily` trong `SettingsScreen<LightFamily>`. Compiler có thể từ chối tổ hợp này ngay cả khi cả hai sản phẩm có đúng hành vi `click()` và `open()`.
+Type parameter `F` is fixed as `LightFamily` in `SettingsScreen<LightFamily>`. The compiler rejects this combination even though both products implement valid `click()` and `open()` behaviors.
 
-### 7.2. Concrete factory trả về sai marker
+### 7.2. Concrete Factory Returning the Wrong Marker
 
 ```java
-// Không hợp lệ: Light factory trả về Dialog<DarkFamily>.
+// Invalid: Light factory returns Dialog<DarkFamily>.
 final class BrokenLightFactory implements UIFactory<LightFamily> {
     @Override
     public Button<LightFamily> createButton() {
@@ -413,14 +413,14 @@ final class BrokenLightFactory implements UIFactory<LightFamily> {
 
     @Override
     public Dialog<LightFamily> createDialog() {
-        return new DarkDialog(); // Lỗi kiểu tại compile time.
+        return new DarkDialog(); // Compile-time type error.
     }
 }
 ```
 
-Đây là một lợi ích trực tiếp của generic family marker: chữ ký sản phẩm cho compiler đủ thông tin để phát hiện **nhiều lỗi gán sai họ**.
+This is a direct benefit of generic family markers: product signatures give the compiler enough information to catch **many family-mismatch mistakes**.
 
-### 7.3. Cùng họ nhưng khác instance
+### 7.3. Same Family, Different Instances
 
 ```java
 UIFactory<LightFamily> lightFactory = new LightUIFactory();
@@ -433,43 +433,43 @@ SettingsScreen<LightFamily> screen =
         new SettingsScreen<>(buttonB, dialogA);
 ```
 
-Điều này hợp lệ: hai sản phẩm không cần được tạo **cùng lúc** hoặc có cùng object identity. Điều cần giữ là **cùng marker họ**, cộng các ràng buộc runtime khác nếu sản phẩm liên quan đến session, tenant, cấu hình cụ thể hoặc tài nguyên dùng chung.
+This is valid: two products do not need to be created **at the same time** or share object identity. What must hold is **the same family marker**, plus any runtime constraints if products relate to a specific session, tenant, configuration, or shared resource.
 
-**Giới hạn quan trọng:** Hai sản phẩm cùng `LightFamily` nhưng đến từ **hai tenant khác nhau** vẫn có thể không tương thích ở cấp nghiệp vụ. Marker Light/Dark không chứng minh mọi bất biến có thể tồn tại.
+**Important limitation:** Two products sharing `LightFamily` from **two different tenants** can still be incompatible at the business level. Light/Dark markers do not prove every possible invariant.
 
-## 8. Invariance: vì sao không thể thay thế các kiểu tùy ý?
+## 8. Invariance: Why Can't Types Be Substituted Arbitrarily?
 
-Generic trong Java mặc định **invariant**. Ví dụ:
+Generics in Java are **invariant** by default. For example:
 
 - `LightFamily` implements `ThemeFamily`.
-- Nhưng `Button<LightFamily>` **không** phải subtype của `Button<ThemeFamily>`.
-- Tương tự, `UIFactory<LightFamily>` **không** phải subtype của `UIFactory<ThemeFamily>`.
+- Yet `Button<LightFamily>` is **not** a subtype of `Button<ThemeFamily>`.
+- Similarly, `UIFactory<LightFamily>` is **not** a subtype of `UIFactory<ThemeFamily>`.
 
-Đó là lý do dòng sau không hợp lệ:
+That is why the following line is invalid:
 
 ```java
-// Không biên dịch:
+// Does not compile:
 UIFactory<ThemeFamily> factory = new LightUIFactory();
 ```
 
-Nếu được phép gán như vậy, API sẽ làm mất thông tin marker cụ thể trong một số ngữ cảnh. Cách biểu diễn một factory có tham số họ chưa biết là:
+If such an assignment were allowed, the API would lose specific marker information in certain contexts. The way to represent a factory whose family type parameter is unknown is:
 
 ```java
 UIFactory<? extends ThemeFamily> factory = new LightUIFactory();
 ```
 
-Nhưng wildcard `? extends ThemeFamily` có nghĩa là **một họ cụ thể nào đó chưa biết**, chứ không mang ý nghĩa “mọi sản phẩm cùng mọi họ đều có thể tự do ghép với nhau”.
+However, the wildcard `? extends ThemeFamily` means **some specific unknown family**, not “any product from any family can be freely mixed together.”
 
-### Dùng capture conversion để giữ quan hệ kiểu
+### Using Capture Conversion to Preserve Type Relationships
 
-Giả sử factory được chọn từ cấu hình runtime:
+Suppose the factory is chosen from runtime configuration:
 
 ```java
 UIFactory<? extends ThemeFamily> selected = chooseFactory(theme);
 launch(selected);
 ```
 
-Hàm `launch` được khai báo:
+The `launch` method is declared as:
 
 ```java
 static <F extends ThemeFamily> void launch(UIFactory<F> factory) {
@@ -478,16 +478,16 @@ static <F extends ThemeFamily> void launch(UIFactory<F> factory) {
 }
 ```
 
-Java có thể **capture** kiểu wildcard của `selected` thành một kiểu `F` riêng cho lời gọi. Bên trong `launch`, `createButton()` và `createDialog()` đều mang **cùng `F`**.
+Java can **capture** the wildcard type of `selected` into a distinct type `F` for that call. Inside `launch`, `createButton()` and `createDialog()` both carry **the same `F`**.
 
-Điều này cho phép ứng dụng **chọn factory lúc chạy** mà vẫn giữ quan hệ kiểu trong phạm vi thao tác tiếp theo, thay vì dùng cast không kiểm tra.
+This allows an application to **select a factory at runtime** while preserving the type relationship within subsequent operations, instead of using unchecked casts.
 
-### Tránh wildcard ở ranh giới cần ghép cặp
+### Avoid Wildcards at Pairing Boundaries
 
-Chữ ký sau **làm mất ràng buộc cùng họ**:
+The following signature **loses the same-family constraint**:
 
 ```java
-// Quá rộng nếu yêu cầu cùng một họ.
+// Too broad when the same family is required.
 void showAny(
         Button<? extends ThemeFamily> button,
         Dialog<? extends ThemeFamily> dialog) {
@@ -496,9 +496,9 @@ void showAny(
 }
 ```
 
-Hai wildcard trong chữ ký này là **hai kiểu chưa biết độc lập**. Phương thức có thể nhận một `Button<LightFamily>` và một `Dialog<DarkFamily>`.
+The two wildcards in this signature are **two independent unknown types**. The method could accept a `Button<LightFamily>` and a `Dialog<DarkFamily>`.
 
-Để bảo toàn tính tương thích trong API ghép sản phẩm, dùng một tham số kiểu **chung**:
+To preserve compatibility in product-combining APIs, use a **shared** type parameter:
 
 ```java
 static <F extends ThemeFamily> void showTogether(
@@ -509,37 +509,37 @@ static <F extends ThemeFamily> void showTogether(
 }
 ```
 
-Đừng thay các tham số trên bằng `Button<? extends F>` và `Dialog<? extends F>` nếu mục tiêu là **bắt buộc cùng một marker chính xác**: Java có thể suy ra một `F` chung rộng hơn cho các wildcard độc lập.
+Do not replace those parameters with `Button<? extends F>` and `Dialog<? extends F>` when the goal is **requiring the exact same marker**: Java can infer a broader common `F` for independent wildcards.
 
-## 9. Generic marker bảo vệ được điều gì, không bảo vệ được điều gì?
+## 9. What Generic Markers Protect Against—and What They Do Not
 
-| Tình huống | Generic marker giúp? | Vì sao? |
+| Situation | Do generic markers help? | Why? |
 | --- | --- | --- |
-| Truyền `Dialog<DarkFamily>` cho `SettingsScreen<LightFamily>` | **Có** | Hai tham số kiểu không tương thích |
-| Viết `LightUIFactory.createDialog()` trả về `DarkDialog implements Dialog<DarkFamily>` | **Có** | Concrete product không khớp chữ ký factory |
-| `LightButton` bị viết nhầm màu tối nhưng khai báo `Button<LightFamily>` | **Không** | Compiler không đọc ý nghĩa hình ảnh của implementation |
-| Hai đối tượng cùng marker Light nhưng khác tenant/session | **Không** | Marker hiện tại không mô tả tenant/session |
-| Dùng raw type `Button` và cast không kiểm tra | **Không bảo đảm** | Raw type và unchecked cast có thể vượt qua generic checking |
-| Chọn factory từ một giá trị theme không hợp lệ | **Không** | Theme đến từ runtime và cần xác thực |
-| Nhận sản phẩm qua JSON, database hoặc plugin | **Không tự động** | Tham số kiểu Java không đi theo dữ liệu tuần tự hóa |
-| Lắp ghép sản phẩm đúng marker nhưng dùng palette không tương thích | **Không** | Phải kiểm tra contract và style thực tế |
+| Passing `Dialog<DarkFamily>` to `SettingsScreen<LightFamily>` | **Yes** | The two type arguments are incompatible |
+| Writing `LightUIFactory.createDialog()` returning `DarkDialog implements Dialog<DarkFamily>` | **Yes** | Concrete product does not match the factory signature |
+| `LightButton` mistakenly uses dark colors while declaring `Button<LightFamily>` | **No** | The compiler does not read the visual meaning of an implementation |
+| Two objects sharing Light marker from different tenants/sessions | **No** | Current markers do not model tenant/session |
+| Using raw type `Button` and unchecked casts | **Not guaranteed** | Raw types and unchecked casts can bypass generic checking |
+| Selecting a factory from an invalid theme value | **No** | Theme comes from runtime and must be validated |
+| Receiving products via JSON, database, or plugins | **Not automatically** | Java type parameters do not travel with serialized data |
+| Combining products with matching markers but incompatible palettes | **No** | Real contracts and styles must be tested |
 
-Điều đáng chú ý nhất là **type erasure** của Java: phần lớn thông tin tham số generic không tồn tại dưới dạng tham số kiểu để so khớp trực tiếp ở runtime.
+The most notable point is Java's **type erasure**: most generic type argument information does not exist as type parameters for direct runtime matching.
 
-Ví dụ không được viết:
+For example, you cannot write:
 
 ```java
-// Java không cho phép kiểm tra tham số generic như thế này.
+// Java does not allow checking generic type arguments like this.
 if (button instanceof Button<LightFamily>) {
     // ...
 }
 ```
 
-Do type erasure, cần dữ liệu runtime khác nếu muốn kiểm tra họ khi nhận đối tượng từ nguồn động.
+Because of type erasure, separate runtime data is required if you need to check families on objects arriving from dynamic sources.
 
-### Có nên mang mã họ ở runtime?
+### Should You Carry a Runtime Family Code?
 
-Khi cần kiểm tra sản phẩm đến từ network, plugin hoặc registry, có thể bổ sung một hợp đồng rõ ràng:
+When you need to verify products coming from the network, plugins, or a registry, you can add an explicit contract:
 
 ```java
 enum ThemeId { LIGHT, DARK }
@@ -549,20 +549,20 @@ interface HasThemeId {
 }
 ```
 
-Một product có thể triển khai cả `Button<LightFamily>` và `HasThemeId`; test có thể xác nhận `themeId() == ThemeId.LIGHT`. Nếu ghép cặp ở runtime, kiểm tra cả hai sản phẩm có cùng `ThemeId`.
+A product can implement both `Button<LightFamily>` and `HasThemeId`; tests can verify `themeId() == ThemeId.LIGHT`. When pairing at runtime, check that both products share the same `ThemeId`.
 
-**Nhưng:** `themeId()` vẫn là giá trị do implementation tự công bố, nên cần kiểm thử với output thật. Dùng cùng mã họ chưa chứng minh mọi palette, phiên bản tài nguyên hay hành vi liên sản phẩm đều tương thích.
+**However:** `themeId()` is still a self-declared value from the implementation, so testing against actual output is still necessary. Sharing the same family code alone does not prove all palettes, asset versions, or cross-product behaviors are compatible.
 
-Hai cơ chế có mục đích khác nhau:
+The two mechanisms serve different purposes:
 
-- **Marker generic:** biểu diễn quan hệ **tĩnh** giữa các kiểu.
-- **Mã họ runtime:** hỗ trợ **quan sát, định tuyến và xác minh** sau khi đối tượng đã được tạo.
+- **Generic markers:** express **static** relationships between types.
+- **Runtime family codes:** support **observation, routing, and verification** after objects are created.
 
-Chỉ dùng cả hai nếu những ranh giới trong ứng dụng thật sự cần cả hai mức bảo vệ.
+Use both only if your application boundaries genuinely require both levels of protection.
 
-## 10. Không phải mọi Abstract Factory đều cần generic
+## 10. Not Every Abstract Factory Needs Generics
 
-Một thiết kế thông thường, không generic, có thể hoàn toàn phù hợp:
+A plain, non-generic design can be completely adequate:
 
 ```java
 interface UIFactory {
@@ -572,48 +572,48 @@ interface UIFactory {
 
 final class SettingsScreen {
     SettingsScreen(UIFactory factory) {
-        // Luôn lấy các sản phẩm từ cùng factory.
+        // Always retrieves products from the same factory.
     }
 }
 ```
 
-Nếu client **chỉ nhận một factory** và không có API nào cho phép ghép những product được tạo độc lập, ranh giới tạo đối tượng đã đủ rõ. Lúc này việc thêm `<F>` vào mọi interface có thể khiến API khó đọc mà ít tăng giá trị.
+If a client **receives only a single factory** and no API allows pairing independently created products, the creation boundary is already clear enough. Adding `<F>` to every interface in that case may hurt readability while adding little value.
 
-Ngược lại, generic marker đáng cân nhắc khi:
+Conversely, generic markers are worth considering when:
 
-- Nhiều đối tượng thuộc một họ được truyền qua các lớp, module hoặc callback khác nhau trước khi kết hợp.
-- API công khai nhận **nhiều product** và cần loại bỏ tổ hợp khác họ ngay tại compile time.
-- Họ sản phẩm là một **khái niệm ổn định** và có ý nghĩa rõ ràng.
-- Nhóm phát triển chấp nhận quản lý tham số kiểu, wildcard và các factory có kiểu được chọn lúc chạy.
-- Các test và công cụ xây dựng có thể rà soát đầy đủ những implementation đang hỗ trợ.
+- Multiple objects belonging to one family are passed through different classes, modules, or callbacks before being combined.
+- Public APIs accept **multiple products** and need to rule out cross-family combinations at compile time.
+- Product families are a **stable concept** with well-defined meaning.
+- The team is comfortable managing type parameters, wildcards, and runtime-selected typed factories.
+- Tests and build tooling can thoroughly cover all supported implementations.
 
-### Bảng quyết định
+### Decision Table
 
-| Cách thiết kế | Khi nên chọn | Ưu điểm | Giới hạn |
+| Design approach | When to choose | Advantages | Limitations |
 | --- | --- | --- | --- |
-| **Abstract Factory không generic** | Client nhận một factory và dùng trực tiếp trọn bộ sản phẩm từ đó | Đơn giản, dễ hiểu, ít tham số kiểu | Compiler không chặn ghép product khác họ ở API ngoài |
-| **Factory và product generic theo `F`** | API truyền, lưu hoặc ghép sản phẩm qua nhiều ranh giới, cần ràng buộc tĩnh | Chặn nhiều tổ hợp sai họ tại compile time | Wildcard và generic inference phức tạp hơn |
-| **Runtime family ID / capability metadata** | Họ được xác định từ cấu hình, dữ liệu hoặc plugin động | Quan sát và so khớp lúc chạy | ID đúng không tự bảo đảm behavior đúng |
-| **Generic + runtime check** | Vừa có API tĩnh được kiểm tra kiểu, vừa cần xác minh nguồn dữ liệu động | Bao phủ hai nhóm lỗi khác nhau | Chi phí thiết kế, kiểm thử và bảo trì cao hơn |
+| **Non-generic Abstract Factory** | Client receives one factory and directly uses the full suite from it | Simple, readable, fewer type parameters | Compiler does not block mixing different-family products in external APIs |
+| **Factory and products generic over `F`** | APIs pass, store, or combine products across multiple boundaries and need static constraints | Catches many wrong-family combinations at compile time | Wildcards and generic inference add complexity |
+| **Runtime family ID / capability metadata** | Families are determined dynamically from config, data, or plugins | Observable and matchable at runtime | Matching ID alone does not guarantee correct behavior |
+| **Generic + runtime check** | Both statically type-checked APIs and verification of dynamic data sources are needed | Covers two different error classes | Higher design, testing, and maintenance cost |
 
-**Quy tắc thực dụng:** Hãy bắt đầu từ **bất biến cần bảo vệ**. Nếu một client chỉ cần một factory và các rủi ro chủ yếu nằm trong implementation, tăng kiểm thử theo họ có thể hiệu quả hơn việc mở rộng generic trên toàn bộ mã.
+**Pragmatic rule:** Start from the **invariant to protect**. If a client needs only one factory and the main risks lie inside implementations, strengthening family-level tests can be more effective than spreading generics throughout the codebase.
 
-## 11. Những lỗi thường gặp khi thêm generic
+## 11. Common Mistakes When Adding Generics
 
-### Lỗi 1 — Có marker nhưng không truyền xuyên qua các interface
+### Mistake 1 — Defining Markers Without Threading Them Through Interfaces
 
 ```java
 interface Button<F extends ThemeFamily> {
     void click();
 }
 
-// Sai mục tiêu: factory đánh mất F ở kiểu trả về.
+// Defeats the goal: factory loses F on the return type.
 interface UIFactory<F extends ThemeFamily> {
     Button<?> createButton();
 }
 ```
 
-Nếu `createButton()` trả về `Button<?>`, marker cụ thể của factory không còn được gắn với sản phẩm. Đúng hơn là:
+If `createButton()` returns `Button<?>`, the factory's specific marker is no longer attached to the product. Better:
 
 ```java
 interface UIFactory<F extends ThemeFamily> {
@@ -621,83 +621,83 @@ interface UIFactory<F extends ThemeFamily> {
 }
 ```
 
-### Lỗi 2 — Dùng một generic rộng rồi cast về họ cụ thể
+### Mistake 2 — Using a Broad Generic and Casting to a Specific Family
 
 ```java
-// Không nên dùng để né kiểm tra kiểu:
+// Do not use this to bypass type checking:
 @SuppressWarnings("unchecked")
 static <F extends ThemeFamily> UIFactory<F> unsafeChoose(String theme) {
     return (UIFactory<F>) chooseFactory(theme);
 }
 ```
 
-Hàm này hứa trả về **bất kỳ `F` nào mà caller yêu cầu**, trong khi factory thực tế do chuỗi `theme` quyết định. Caller có thể yêu cầu `UIFactory<LightFamily>` nhưng nhận Dark; unchecked cast sẽ che giấu sự bất nhất.
+This method promises to return **whichever `F` the caller requests**, while the actual factory is determined by the `theme` string. A caller could ask for `UIFactory<LightFamily>` and receive Dark; the unchecked cast hides the mismatch.
 
-Hãy giữ `UIFactory<? extends ThemeFamily>` ở ranh giới lựa chọn và chuyển sang helper generic có capture như `launch(factory)`.
+Keep `UIFactory<? extends ThemeFamily>` at the selection boundary and hand off to a capturing generic helper like `launch(factory)`.
 
-### Lỗi 3 — Lưu sản phẩm khác họ vào một collection rồi tưởng vẫn an toàn
+### Mistake 3 — Storing Different Families in One Collection and Assuming Safety
 
 ```java
-// Tập hợp này chứa được nhiều họ.
+// This collection can hold multiple families.
 List<Button<? extends ThemeFamily>> buttons = new ArrayList<>();
 buttons.add(new LightButton());
 buttons.add(new DarkButton());
 ```
 
-Cấu trúc này **không bảo toàn** quan hệ giữa một nút cụ thể và một dialog cụ thể. Nếu nghiệp vụ cần lưu cặp tương thích, hãy gói chúng trong `ScreenParts<F>` hoặc trong `SettingsScreen<F>` và chỉ tạo cặp qua factory mang cùng `F`.
+This structure **does not preserve** the relationship between a specific button and a specific dialog. If business logic must store compatible pairs, wrap them in `ScreenParts<F>` or `SettingsScreen<F>` and create pairs only from a factory with the same `F`.
 
-### Lỗi 4 — Nhầm “marker đúng” với “hành vi đúng”
+### Mistake 4 — Confusing “Right Marker” with “Right Behavior”
 
-Class có thể khai báo `Button<LightFamily>` nhưng sử dụng CSS Dark, hoặc tạo tài nguyên giao diện của một phiên bản không tương thích. Trình biên dịch không phát hiện sự sai lệch ấy.
+A class can declare `Button<LightFamily>` while applying Dark CSS or loading assets from an incompatible version. The compiler cannot catch such mismatches.
 
-Cần kiểm thử riêng rằng mỗi concrete factory tạo **đầy đủ và đúng họ**, đồng thời những sản phẩm có thể phối hợp được trong màn hình thực.
+Test separately that each concrete factory creates **complete, right-family** products and that those products work together on an actual screen.
 
-### Lỗi 5 — Dùng generic để mô hình hóa mọi thông tin runtime
+### Mistake 5 — Using Generics to Model All Runtime Information
 
-Không nên tạo vô số kiểu marker cho mỗi người dùng, mỗi request hoặc mỗi bộ cấu hình thay đổi liên tục. Những giá trị này thường chỉ được biết ở runtime và có số lượng lớn.
+Do not create countless marker types per user, per request, or per constantly changing configuration set. Those values are typically known only at runtime and unbounded in number.
 
-Nếu ràng buộc là “hai đối tượng phải thuộc cùng tenant đang đăng nhập”, một `tenantId`, đối tượng context được truyền tường minh hoặc cơ chế kiểm tra quyền có thể phù hợp hơn. Generic family marker chỉ phù hợp với **tập họ có ý nghĩa ở mức thiết kế kiểu**.
+If the constraint is “two objects must belong to the currently logged-in tenant,” a `tenantId`, an explicitly passed context object, or permission checks are usually more suitable. Generic family markers fit **a set of families meaningful at the type-design level**.
 
-## 12. Kiểm tra tính tương thích trong hệ thống thực tế
+## 12. Checking Compatibility in Real Systems
 
-Đề xuất một ma trận kiểm thử cho hai họ:
+A suggested test matrix for two families:
 
-| Ca kiểm tra | Light | Dark | Lý do |
+| Test case | Light | Dark | Rationale |
 | --- | --- | --- | --- |
-| Factory tạo đủ `Button` và `Dialog` | PASS kỳ vọng | PASS kỳ vọng | Factory contract |
-| Các sản phẩm triển khai hành vi chung | PASS kỳ vọng | PASS kỳ vọng | Product contract |
-| Factory trả về product có marker khai báo đúng | Compile + review | Compile + review | Quan hệ kiểu tĩnh |
-| Phong cách render đúng họ và phối hợp được | Test UI Light | Test UI Dark | Tính nhất quán runtime |
-| API `SettingsScreen<LightFamily>` nhận `Dialog<DarkFamily>` | Compiler phải từ chối | Không áp dụng | Test âm về tương thích kiểu |
-| Chọn factory bằng cấu hình bất hợp lệ | Từ chối rõ ràng | Từ chối rõ ràng | Kiểm tra runtime |
-| Thay Light bằng Dark không sửa logic client | Được | Được | Khả năng thay cả họ |
+| Factory creates both `Button` and `Dialog` | PASS expected | PASS expected | Factory contract |
+| Products implement shared behaviors | PASS expected | PASS expected | Product contract |
+| Factory returns products with matching declared markers | Compile + review | Compile + review | Static type relationship |
+| Rendering style matches family and works together | Light UI test | Dark UI test | Runtime consistency |
+| API `SettingsScreen<LightFamily>` receives `Dialog<DarkFamily>` | Compiler must reject | N/A | Negative type-compatibility test |
+| Selecting factory with invalid configuration | Rejected explicitly | Rejected explicitly | Runtime check |
+| Switching Light to Dark without changing client logic | Supported | Supported | Whole-family substitutability |
 
-Có thể bổ sung một **compile-negative test** ở dự án chuyên về thư viện generic: cố ý biên dịch một ví dụ sai để xác nhận compiler **không chấp nhận** việc ghép hai họ. Không nên chèn các đoạn cố ý không biên dịch vào file production.
+In dedicated generic library projects, you can add a **compile-negative test**: intentionally compiling an invalid example to confirm the compiler **rejects** mixing two families. Never leave code that intentionally fails compilation inside production files.
 
-Ngoài ra, contract test nên sử dụng **cùng bộ test** cho các factory cũ và mới. Khi bổ sung `HighContrastFamily`, cần kiểm tra cả product contract lẫn compatibility theo họ. Marker mới giúp ràng buộc kiểu, nhưng không thay thế các kiểm thử về khả năng truy cập, hành vi và tài nguyên giao diện.
+Additionally, contract tests should run **the same test suite** across both existing and new factories. When adding `HighContrastFamily`, test both product contracts and family compatibility. The new marker enforces type constraints, but does not replace accessibility, behavioral, and UI asset tests.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-Bạn đang thiết kế công cụ xuất chứng từ có hai họ định dạng `XmlFamily` và `JsonFamily`. Mỗi họ cung cấp:
+You are designing a document export tool with two format families, `XmlFamily` and `JsonFamily`. Each family provides:
 
-- `Parser<F>` để đọc dữ liệu đầu vào.
-- `Validator<F>` để kiểm tra quy tắc định dạng.
-- `Serializer<F>` để ghi dữ liệu đầu ra.
-- `DocumentFactory<F>` để tạo cả ba product.
+- `Parser<F>` to read input data.
+- `Validator<F>` to check format rules.
+- `Serializer<F>` to write output data.
+- `DocumentFactory<F>` to create all three products.
 
-Một số luồng đọc và ghi độc lập có thể truyền sản phẩm qua service khác nhau trước khi cùng xử lý một tài liệu.
+Independent reading and writing flows may pass products through different services before processing a document together.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Viết hai marker type `XmlFamily`, `JsonFamily` cùng interface `DocumentFamily`.
-2. Viết chữ ký cho `Parser<F>`, `Validator<F>`, `Serializer<F>` và `DocumentFactory<F>`; bảo đảm các phương thức tạo đều giữ nguyên `F`.
-3. Viết một `DocumentPipeline<F>` nhận ba sản phẩm **cùng `F`** và xử lý `parse → validate → serialize`.
-4. Chỉ ra vì sao `new DocumentPipeline<XmlFamily>(xmlParser, jsonValidator, xmlSerializer)` phải bị compiler từ chối.
-5. Xây dựng một bộ chọn factory theo tham số runtime `format` sao cho không phải dùng unchecked cast.
-6. Giải thích vì sao parser XML và serializer JSON **có thể cùng xuất hiện trong một nghiệp vụ chuyển đổi có chủ đích**, nhưng không thuộc **một pipeline round-trip cùng định dạng**.
-7. Nêu ít nhất hai điều generic marker không bảo đảm: ví dụ schema XML thực sự hợp lệ, khả năng bảo toàn dữ liệu hay phiên bản của tài liệu.
+1. Write the two marker types `XmlFamily` and `JsonFamily` along with `DocumentFamily`.
+2. Write signatures for `Parser<F>`, `Validator<F>`, `Serializer<F>`, and `DocumentFactory<F>`; ensure all creation methods preserve `F`.
+3. Write a `DocumentPipeline<F>` accepting three products **of the same `F`** and running `parse → validate → serialize`.
+4. Explain why `new DocumentPipeline<XmlFamily>(xmlParser, jsonValidator, xmlSerializer)` must be rejected by the compiler.
+5. Build a factory selector based on a runtime `format` parameter without using unchecked casts.
+6. Explain why an XML parser and a JSON serializer **can legitimately appear together in an intentional format-conversion workflow**, yet do not belong in **a single same-format round-trip pipeline**.
+7. List at least two things generic markers do not guarantee: for example, actual XML schema validity, data fidelity, or document version compatibility.
 
-**Gợi ý chữ ký:**
+**Signature hints:**
 
 ```java
 interface DocumentFamily {}
@@ -721,28 +721,28 @@ interface DocumentFactory<F extends DocumentFamily> {
 }
 ```
 
-`Document` ở đây là mô hình nội bộ dùng chung mà bài tập giả định đã tồn tại. Các product interface dùng `F` để ràng buộc **họ implementation**, không nhất thiết buộc `Document` cũng phải generic nếu mô hình nội bộ thực sự dùng chung.
+`Document` here is a shared internal model assumed by the exercise to already exist. Product interfaces use `F` to constrain the **implementation family**, without necessarily forcing `Document` itself to be generic if the internal model is genuinely shared.
 
-### Câu hỏi nâng cao
+### Advanced Question
 
-Giả sử cần tích hợp cả `XmlFamily` và `JsonFamily` vào một luồng chuyển đổi. Bạn nên:
+Suppose you need to integrate both `XmlFamily` and `JsonFamily` into a conversion workflow. Should you:
 
-- Ép cả hai factory về `DocumentFactory<DocumentFamily>` để dùng chung?
-- Hay tách rõ **pipeline đọc của họ nguồn** và **pipeline ghi của họ đích**, mỗi bên giữ marker riêng và có một bước chuyển đổi dữ liệu nội bộ rõ ràng?
+- Force both factories to `DocumentFactory<DocumentFamily>` to use them uniformly?
+- Or explicitly separate the **source-family reading pipeline** and **target-family writing pipeline**, keeping each side's distinct marker with a clear internal data conversion step in between?
 
-**Định hướng:** Chọn cách thứ hai. Hai họ khác nhau có thể cùng tồn tại trong một **use case chuyển đổi**, nhưng không nên xóa quan hệ kiểu chỉ để khiến chúng trông như một họ duy nhất.
+**Guidance:** Choose the second option. Two different families can coexist in a **conversion use case**, but you should never erase type relationships just to make them look like a single family.
 
-## 14. Checklist thiết kế
+## 14. Design Checklist
 
-- [ ] Đã xác định rõ **loại sản phẩm**, **họ sản phẩm** và bất biến tương thích cần bảo vệ.
-- [ ] Nếu sử dụng marker type, mỗi họ có một kiểu riêng thay vì dùng chung một kiểu marker quá rộng.
-- [ ] Abstract product interface đều sử dụng cùng tham số `F` khi cần liên kết họ.
-- [ ] Abstract factory trả về `Product<F>`, không làm mất thông tin thành `Product<?>`.
-- [ ] Client cần ghép sản phẩm cùng họ truyền **cùng một `F`** qua các tham số, field và constructor.
-- [ ] Đã phân biệt ranh giới **runtime selection** với ranh giới **compile-time matching**.
-- [ ] Không dùng raw type hoặc unchecked cast để né ràng buộc họ.
-- [ ] Đã kiểm tra xem wildcard ở API có vô tình cho phép ghép sản phẩm khác họ hay không.
-- [ ] Có contract test và compatibility test cho hành vi thực tế của các concrete factory.
-- [ ] Generic chỉ được áp dụng khi lợi ích phát hiện lỗi tĩnh đủ lớn so với độ phức tạp bổ sung.
+- [ ] Clearly identified **product types**, **product families**, and the compatibility invariant to protect.
+- [ ] If using marker types, each family has its own distinct type rather than sharing an overly broad marker type.
+- [ ] Abstract product interfaces all use the same parameter `F` when family binding is required.
+- [ ] Abstract factory returns `Product<F>`, without losing type information into `Product<?>`.
+- [ ] Clients combining same-family products thread **the same `F`** through parameters, fields, and constructors.
+- [ ] Distinguished the **runtime selection** boundary from the **compile-time matching** boundary.
+- [ ] No raw types or unchecked casts used to bypass family constraints.
+- [ ] Checked whether wildcards in APIs accidentally allow mixing products from different families.
+- [ ] Contract tests and compatibility tests exist for real behavior of concrete factories.
+- [ ] Generics are applied only when static bug-prevention benefits outweigh the added complexity.
 
-**Ghi nhớ:** Generic và kiểu đánh dấu có thể giúp compiler bảo vệ quan hệ **“các sản phẩm này thuộc cùng họ `F`”**, nếu `F` được truyền nhất quán qua **abstract products, abstract factory và client**. Chúng không thể chứng minh mọi hành vi và dữ liệu runtime đều đúng. Thiết kế Abstract Factory tốt kết hợp **ranh giới trách nhiệm rõ**, **hợp đồng kiểu đủ dùng** và **kiểm thử tương thích thực tế**.
+**Takeaway:** Generics and marker types help the compiler enforce the relationship **“these products belong to the same family `F`”** when `F` is threaded consistently across **abstract products, the abstract factory, and clients**. They cannot prove every runtime behavior and data invariant. A good Abstract Factory design combines **clear responsibility boundaries**, **just-enough type contracts**, and **real compatibility testing**.

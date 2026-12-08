@@ -1,12 +1,12 @@
-# Phân biệt tham số bắt buộc, giá trị mặc định và tham số chỉ đọc trong Maven plugin
+# Distinguishing Required, Default, and Read-Only Parameters in Maven Plugins
 
-Một Maven goal có thể có nhiều tham số cấu hình: tên file đầu vào, đường dẫn output, mức độ nghiêm ngặt, nhóm mục tiêu hoặc một giá trị suy ra từ POM. Khi đọc tài liệu plugin, bạn thường gặp ba nhãn **Required**, **Default** và **Read-only**. Ba nhãn này trả lời **ba câu hỏi khác nhau**, chứ không phải ba loại giá trị loại trừ nhau:
+A Maven goal can have many configuration parameters: input filenames, output paths, strictness levels, target groups, or a value derived from the POM. When reading plugin documentation, you often see three labels: **Required**, **Default**, and **Read-only**. These three labels answer **three different questions**, rather than being three mutually exclusive value categories:
 
-- **Bắt buộc (`required=true`):** Maven cần một giá trị phù hợp để cấu hình Mojo trước khi gọi goal. Nếu tham số không được cung cấp/không thể inject, goal có thể thất bại vì cấu hình thiếu.
-- **Giá trị mặc định (`defaultValue`):** plugin cung cấp giá trị dự phòng hoặc một biểu thức để Maven đánh giá khi chuẩn bị tham số. Tham số vẫn có thể được ghi đè nếu plugin cho phép và có nguồn cấu hình có ưu tiên thích hợp.
-- **Chỉ đọc (`readonly=true`):** người sử dụng **không được cấu hình trực tiếp tham số đó trong cấu hình plugin**; giá trị thường được Maven suy ra từ mô hình dự án hoặc runtime context. Nó **không đồng nghĩa với `final` trong Java, không phải giới hạn quyền hệ điều hành và không phải cơ chế che giấu bí mật**.
+- **Required (`required=true`):** Maven needs a valid value to configure the Mojo before invoking the goal. If the parameter is not supplied or cannot be injected, the goal can fail due to missing configuration.
+- **Default value (`defaultValue`):** the plugin provides a fallback value or expression for Maven to evaluate when preparing the parameter. The parameter can still be overridden if the plugin allows it and a configuration source with appropriate precedence exists.
+- **Read-only (`readonly=true`):** users **cannot configure that parameter directly in plugin configuration**; the value is typically derived by Maven from the project model or runtime context. It **does not mean `final` in Java, is not an OS permission restriction, and is not a secret-hiding mechanism**.
 
-Ví dụ điển hình bằng Maven Plugin Tools annotations:
+Typical example using Maven Plugin Tools annotations:
 
 ```java
 @Parameter(property = "lesson.recipient", required = true)
@@ -19,60 +19,60 @@ private String greeting;
 private String finalName;
 ```
 
-Trong cùng một Mojo:
-- `recipient` yêu cầu một người nhận; có thể đến từ XML `<recipient>` hoặc user property `-Dlesson.recipient=...` khi được hỗ trợ.
-- `greeting` mặc định là `Hello`; nếu không cấu hình, goal dùng giá trị này.
-- `finalName` lấy từ `project.build.finalName` trong mô hình Maven; người dùng nên đổi **`<build><finalName>...`** trong POM nếu muốn đổi tên artifact, thay vì cố sửa `<finalName>` trong `<plugin><configuration>`.
+Within the same Mojo:
+- `recipient` requires a recipient; it can come from XML `<recipient>` or user property `-Dlesson.recipient=...` when supported.
+- `greeting` defaults to `Hello`; if unconfigured, the goal uses this value.
+- `finalName` comes from `project.build.finalName` in the Maven model; users should change **`<build><finalName>...`** in the POM if they want to rename the artifact, instead of trying to set `<finalName>` inside `<plugin><configuration>`.
 
-Bài này giải thích annotation, metadata trong plugin descriptor, các nguồn giá trị (`pom.xml`, `-D`, expressions), cách kiểm chứng bằng `help:describe` và một lab Java 17 để quan sát ba cơ chế khi chạy một Maven plugin tự viết.
+This article explains the annotations, metadata in the plugin descriptor, value sources (`pom.xml`, `-D`, expressions), verification via `help:describe`, and a Java 17 lab to observe all three mechanisms while running a custom-written Maven plugin.
 
-## 1. Tham số Maven plugin là gì?
+## 1. What Is a Maven Plugin Parameter?
 
-Plugin goal được thực thi bởi **Mojo** (*Maven plain Old Java Object*), một class Java thực hiện logic build. Thông thường với Maven 3, một Mojo kế thừa `org.apache.maven.plugin.AbstractMojo` và cung cấp `execute()`.
+A plugin goal is executed by a **Mojo** (*Maven plain Old Java Object*), a Java class implementing build logic. Normally in Maven 3, a Mojo extends `org.apache.maven.plugin.AbstractMojo` and provides `execute()`.
 
-Người viết plugin có thể khai báo các field được Maven inject:
+Plugin authors can declare fields injected by Maven:
 
 ```java
 @Parameter(property = "lesson.recipient", required = true)
 private String recipient;
 ```
 
-Maven Plugin Tools đọc annotations khi build plugin, sinh metadata trong **`META-INF/maven/plugin.xml`**. Khi người dùng gọi goal, Maven dùng plugin descriptor và cấu hình có hiệu lực để điền giá trị field trước khi gọi `execute()`.
+Maven Plugin Tools reads annotations when building the plugin and generates metadata in **`META-INF/maven/plugin.xml`**. When a user invokes the goal, Maven uses the plugin descriptor and effective configuration to populate fields before calling `execute()`.
 
-Một tham số có nhiều thuộc tính:
+A parameter has several attributes:
 
-| Thuộc tính annotation | Mục đích | Mặc định của annotation |
+| Annotation Attribute | Purpose | Annotation Default |
 | --- | --- | --- |
-| `name` | Tên tham số (nếu khác tên field Java). | Chuỗi rỗng, tức sử dụng tên field theo cơ chế plugin tools. |
-| `alias` | Tên cấu hình thay thế được hỗ trợ. | Chuỗi rỗng. |
-| `property` | Tên property Maven có thể được dùng để cung cấp giá trị. | Chuỗi rỗng. |
-| `defaultValue` | Giá trị hoặc expression dự phòng, đánh giá khi injection. | Chuỗi rỗng. |
-| `required` | Có phải tham số bắt buộc khi cấu hình Mojo không? | `false`. |
-| `readonly` | Có cấm cấu hình trực tiếp bởi người dùng không? | `false`. |
+| `name` | Parameter name (if different from Java field name). | Empty string, meaning use the field name per plugin tools rules. |
+| `alias` | Supported alternative configuration name. | Empty string. |
+| `property` | Maven property name that can be used to supply a value. | Empty string. |
+| `defaultValue` | Fallback value or expression, evaluated during injection. | Empty string. |
+| `required` | Whether the parameter is required when configuring the Mojo. | `false`. |
+| `readonly` | Whether direct user configuration is prohibited. | `false`. |
 
-Tài liệu chính thức `org.apache.maven.plugins.annotations.Parameter` của Maven Plugin Tools 3.16.0 xác nhận cả `required`, `readonly`, `property` và `defaultValue` là các phần tử độc lập. Vì vậy một tham số **có thể vừa required, vừa có defaultValue**; hoặc **vừa readonly, vừa dựa vào defaultValue là expression**.
+Official documentation for `org.apache.maven.plugins.annotations.Parameter` in Maven Plugin Tools 3.16.0 confirms that `required`, `readonly`, `property`, and `defaultValue` are independent attributes. Hence a parameter **can be both required and have a `defaultValue`**; or **both readonly and rely on an expression `defaultValue`**.
 
-**Chú ý:** “default của annotation là chuỗi rỗng” không có nghĩa mọi field Java kiểu `String` luôn nhận chuỗi rỗng. Nếu không có nguồn cấu hình, giá trị Java có thể vẫn là `null`; cách Maven Plugin Tools mô tả metadata và inject một tham số còn phụ thuộc annotation và loại dữ liệu.
+**Note:** "the annotation default is an empty string" does not mean every `String` Java field always receives an empty string. Without a configuration source, the Java value may remain `null`; how Maven Plugin Tools describes metadata and injects a parameter also depends on annotations and data types.
 
-## 2. Bảng so sánh required, defaultValue và readonly
+## 2. Comparison Table: `required`, `defaultValue`, and `readonly`
 
-| Câu hỏi | `required=true` | `defaultValue="..."` | `readonly=true` |
+| Question | `required=true` | `defaultValue="..."` | `readonly=true` |
 | --- | --- | --- | --- |
-| Giải quyết vấn đề gì? | Tránh chạy goal khi thiếu cấu hình cần thiết. | Cung cấp giá trị khi người dùng không cấu hình. | Ngăn cấu hình trực tiếp một giá trị được hệ thống quản lý. |
-| Có yêu cầu POM phải khai báo giá trị không? | **Không nhất thiết**; có thể đến từ nguồn khác. | Không. | Thường không; giá trị lấy từ context/model. |
-| Có thể đi cùng hai thuộc tính kia không? | Có. | Có. | Có, nếu thiết kế đúng. |
-| Có phải kiểm tra logic dữ liệu không? | Không; vẫn cần kiểm tra rỗng, định dạng, quyền... | Không; giá trị mặc định cũng có thể không hợp lệ trong môi trường cụ thể. | Không; readonly không bảo vệ file/secret. |
-| Metadata tương ứng | `required` của parameter descriptor. | Thuộc tính cấu hình như `default-value`. | `editable=false` của parameter descriptor. |
-| Khi nào thường dùng? | Path hoặc giá trị bắt buộc cho goal. | Encoding, greeting, skip flag, build directory... | `project.build.finalName`, thư mục build suy ra từ Maven model. |
+| What problem does it solve? | Prevents running a goal when essential config is missing. | Supplies a value when the user leaves it unconfigured. | Prevents direct configuration of a system-managed value. |
+| Requires the POM to declare a value? | **Not necessarily**; can come from other sources. | No. | Usually no; value comes from context/model. |
+| Can be combined with the other two? | Yes. | Yes. | Yes, when designed properly. |
+| Replaces business-logic validation? | No; still need blank, format, permission checks, etc. | No; even default values can be invalid in a given environment. | No; `readonly` does not protect files/secrets. |
+| Corresponding metadata | `required` in parameter descriptor. | Configuration attribute such as `default-value`. | `editable=false` in parameter descriptor. |
+| When typically used? | Path or value mandatory for the goal. | Encoding, greeting, skip flag, build directory, etc. | `project.build.finalName`, build directories derived from Maven model. |
 
-Ví dụ ứng dụng phân tích tài liệu:
-- Goal `analyze` **bắt buộc** phải biết file đầu vào.
-- Mức độ cảnh báo có thể **mặc định** là `normal`.
-- Đường dẫn `project.build.directory` có thể được plugin xem là **chỉ đọc** nếu tác giả muốn người dùng cấu hình thư mục output chuẩn của project, không truyền một value không khớp model.
+Example of a document analysis app:
+- Goal `analyze` **must** know the input file.
+- Warning level can **default** to `normal`.
+- Path `project.build.directory` can be treated by the plugin as **read-only** if the author wants users to configure the standard project output directory rather than passing a value out of sync with the model.
 
-Cách hiểu đúng là **một tham số có nhiều đặc tính**. Không nên đặt nhãn “required parameter” đối lập với “readonly parameter”: chúng có thể đồng thời đúng.
+The right mental model is that **one parameter has multiple orthogonal traits**. Do not treat "required parameter" as the opposite of "readonly parameter": both can be true at once.
 
-## 3. `required=true`: Maven cần giá trị trước khi thực thi goal
+## 3. `required=true`: Maven Needs a Value Before Executing the Goal
 
 Annotation:
 
@@ -81,11 +81,11 @@ Annotation:
 private String recipient;
 ```
 
-chỉ ra `recipient` là tham số bắt buộc. Khi Maven không thể xác định/inject giá trị theo metadata và cách cấu hình goal, quá trình cấu hình Mojo có thể thất bại **trước khi `execute()` được gọi**.
+indicates that `recipient` is a required parameter. When Maven cannot determine/inject a value per metadata and goal configuration, Mojo configuration can fail **before `execute()` is called**.
 
-Có ít nhất hai cách cấp giá trị:
+There are at least two ways to supply a value:
 
-**Qua `<configuration>` trong POM consumer:**
+**Via `<configuration>` in the consumer POM:**
 
 ```xml
 <plugin>
@@ -98,28 +98,28 @@ Có ít nhất hai cách cấp giá trị:
 </plugin>
 ```
 
-**Qua user property của một invocation thích hợp:**
+**Via a user property in an appropriate invocation:**
 
 ```bash
 mvn org.example.training:parameter-demo-maven-plugin:1.0.0:say -Dlesson.recipient=CLI
 ```
 
-Ví dụ lệnh thứ hai chỉ chạy khi plugin đã được install/publish và có một POM/ngữ cảnh phù hợp; lab hoàn chỉnh sẽ có ở phần sau.
+The second command example only runs once the plugin has been installed/published and has a suitable POM/context; the full lab appears later.
 
-### 3.1. Required không có nghĩa “bắt buộc người dùng gõ vào XML”
+### 3.1. `required` does not mean "the user must type it in XML"
 
-Nguồn giá trị có thể gồm:
-- `<configuration>` ở cấp plugin hoặc execution trong POM.
-- User property `-Dlesson.recipient=...` khi annotation/descriptor khai báo property.
-- Property ở POM hoặc môi trường được tham chiếu qua expression phù hợp.
-- `defaultValue` có giá trị hoặc expression đánh giá ra dữ liệu hợp lệ.
-- Cấu hình được kế thừa qua parent/pluginManagement hoặc profile khi được áp dụng.
+Value sources can include:
+- `<configuration>` at plugin-level or execution-level in the POM.
+- User property `-Dlesson.recipient=...` when the annotation/descriptor declares `property`.
+- A POM or environment property referenced via an appropriate expression.
+- `defaultValue` containing a value or expression that evaluates to valid data.
+- Inherited configuration from parent/`pluginManagement` or an active profile when applied.
 
-Vì vậy, một field được đánh dấu `required=true` **có thể không cần dòng `<recipient>` trong consumer POM** nếu đã có nguồn cấu hình khác.
+Thus, a field marked `required=true` **may not need a `<recipient>` line in the consumer POM** if another configuration source already provides it.
 
-### 3.2. Required không thay thế kiểm tra hợp lệ nghiệp vụ
+### 3.2. `required` does not replace business validation
 
-Giả sử người dùng cung cấp:
+Suppose a user supplies:
 
 ```xml
 <configuration>
@@ -127,7 +127,7 @@ Giả sử người dùng cung cấp:
 </configuration>
 ```
 
-Tùy cách injection/trim và kiểm tra, Maven có thể coi trường đã nhận một chuỗi, nhưng giá trị toàn khoảng trắng **không đáp ứng nghiệp vụ**. Plugin vẫn nên kiểm tra:
+Depending on injection/trimming and checks, Maven may consider the field populated with a string, yet an all-whitespace value **fails business rules**. The plugin should still check:
 
 ```java
 if (recipient == null || recipient.isBlank()) {
@@ -135,59 +135,59 @@ if (recipient == null || recipient.isBlank()) {
 }
 ```
 
-`String.isBlank()` có từ Java 11, sử dụng được ở Java 17. Lỗi dạng `MojoFailureException` giúp phân biệt vi phạm đầu vào của người dùng với lỗi kỹ thuật khiến goal không hoàn thành.
+`String.isBlank()` is available since Java 11 and works in Java 17. An error of type `MojoFailureException` helps distinguish user input violations from technical errors preventing the goal from completing.
 
-Với kiểu số hoặc đường dẫn, required cũng không kiểm tra được mọi quy tắc: file có tồn tại, đường dẫn có nằm trong vùng được phép, version có hỗ trợ, dữ liệu có xung đột nhau không. Cần kiểm tra trong `execute()` hoặc lớp validation thích hợp.
+For numeric or path types, `required` likewise cannot check every rule: whether a file exists, whether a path stays inside an allowed area, whether a version is supported, or whether fields conflict. Validate inside `execute()` or a dedicated validation layer.
 
-### 3.3. Required và defaultValue cùng tồn tại
+### 3.3. `required` and `defaultValue` together
 
 ```java
 @Parameter(required = true, defaultValue = "public")
 private String channel;
 ```
 
-Nếu không có cấu hình khác, `channel` thường nhận `public`, vì thế điều kiện required đã có nguồn giá trị. Đây **không phải mâu thuẫn cú pháp**, nhưng hãy tự hỏi có thật sự muốn người dùng phải cung cấp tham số hay không.
+Without other configuration, `channel` normally receives `public`, so the `required` condition already has a value source. This is **not a syntax contradiction**, though you should ask whether you truly want to force the user to provide the parameter.
 
-- Nếu **bắt buộc người dùng quyết định**, thông thường **không đưa defaultValue có thể tự đáp ứng required**.
-- Nếu **muốn luôn có một giá trị**, defaultValue có thể hữu ích; `required=true` đôi khi chỉ là chốt kiểm tra sau expression.
-- Nếu defaultValue là `${some.missing.property}`, đừng mặc định mọi expression đều resolve thành giá trị sử dụng được; kiểm tra kết quả và thông báo lỗi rõ ràng.
+- If you **must force the user to decide**, normally **do not add a `defaultValue` that satisfies `required` by itself**.
+- If you **always want a value present**, `defaultValue` can help; `required=true` sometimes acts as a guard after expression evaluation.
+- If `defaultValue` is `${some.missing.property}`, do not assume every expression always resolves to a usable value; validate the result and report clear errors.
 
-Không thêm `required=true` vào mọi field chỉ để “cho an toàn”; điều đó làm metadata khó hiểu và có thể tạo lỗi cấu hình không cần thiết.
+Do not add `required=true` to every field just "to be safe"; that makes metadata confusing and can cause unnecessary configuration failures.
 
-## 4. `defaultValue`: giá trị dự phòng, không phải giá trị bất biến
+## 4. `defaultValue`: Fallback Value, Not an Immutable Value
 
-Ví dụ:
+Example:
 
 ```java
 @Parameter(property = "lesson.greeting", defaultValue = "Hello")
 private String greeting;
 ```
 
-Nếu không có nguồn cấu hình nào khác, Maven có thể inject chuỗi `Hello`. Người dùng có thể thay đổi bằng cách được plugin hỗ trợ:
+If no other configuration source exists, Maven can inject the string `Hello`. Users can change it via mechanisms supported by the plugin:
 
 ```bash
 mvn ... -Dlesson.greeting=Welcome
 ```
 
-Dấu `...` ở đây viết tắt cho **goal và POM đã xác định**, không phải lệnh có thể copy nguyên. Lab ở phần 8 sẽ đưa các lệnh đầy đủ.
+Here `...` is shorthand for **a specific goal and POM**, not a copy-pasteable command. The lab in Section 8 provides complete commands.
 
-### 4.1. DefaultValue có thể là expression
+### 4.1. `defaultValue` can be an expression
 
 ```java
 @Parameter(defaultValue = "${project.build.directory}")
 private java.io.File outputDirectory;
 ```
 
-PluginParameterExpressionEvaluator của Maven đánh giá biểu thức trong ngữ cảnh project/goal khi inject. Biểu thức `${project.build.directory}` không có nghĩa chữ literal đó sẽ luôn đi vào Java field; nó có thể được chuyển thành đường dẫn build directory của project.
+Maven's `PluginParameterExpressionEvaluator` evaluates the expression in the project/goal context during injection. The expression `${project.build.directory}` does not mean that literal string goes into the Java field; it is resolved to the project's build directory path.
 
-Ví dụ khác:
+Another example:
 
 ```java
 @Parameter(defaultValue = "${project.build.finalName}", readonly = true)
 private String finalName;
 ```
 
-Đây là trường **vừa có defaultValue là expression, vừa readonly**. Người dùng có thể thay giá trị nguồn ở mô hình project:
+This field is **both an expression `defaultValue` and `readonly`**. Users can change the source value in the project model:
 
 ```xml
 <build>
@@ -195,31 +195,31 @@ private String finalName;
 </build>
 ```
 
-Tham số readonly `finalName` khi được inject sẽ theo `project.build.finalName` của project phù hợp, thay vì yêu cầu người dùng cấu hình tham số trực tiếp trong plugin.
+When injected, the readonly parameter `finalName` follows `project.build.finalName` of the matching project, instead of requiring the user to configure the parameter directly inside the plugin.
 
-### 4.2. `defaultValue` và `property` không giống nhau
+### 4.2. `defaultValue` and `property` are not the same
 
 ```java
 @Parameter(property = "lesson.greeting", defaultValue = "Hello")
 private String greeting;
 ```
 
-`property` là **tên kênh cấu hình**; `defaultValue` là **giá trị dự phòng**.
+`property` is the **configuration channel name**; `defaultValue` is the **fallback value**.
 
-Bảng tình huống minh họa khi không có cấu hình POM tường minh đè lên tham số:
+Illustrative table when no explicit POM configuration overrides the parameter:
 
-| Nguồn được thiết lập | Giá trị kỳ vọng trong Mojo |
+| Source Set | Expected Value in Mojo |
 | --- | --- |
-| Không có `lesson.greeting` | `Hello`. |
-| CLI có `-Dlesson.greeting=Welcome` | `Welcome`. |
-| CLI có `-Dlesson.greeting=Bonjour` | `Bonjour`. |
-| POM cấu hình trực tiếp `<greeting>Hi</greeting>` | `Hi` trong ngữ cảnh POM đó. |
+| No `lesson.greeting` | `Hello`. |
+| CLI has `-Dlesson.greeting=Welcome` | `Welcome`. |
+| CLI has `-Dlesson.greeting=Bonjour` | `Bonjour`. |
+| POM directly configures `<greeting>Hi</greeting>` | `Hi` in that POM context. |
 
-Không suy ra một quy tắc ưu tiên duy nhất cho **mọi loại cấu hình** bằng việc nhìn bảng này. Maven kết hợp thông tin từ plugin descriptor, plugin-level/execution-level configuration, properties và default values. Khi POM đã chỉ định `<greeting>Hi</greeting>` tường minh, việc thêm `-Dlesson.greeting=Welcome` **không nên được giả định chắc chắn sẽ thắng** mà không xem cấu hình Mojo thực tế. Để ưu tiên CLI khi thiết kế plugin, tài liệu nên nêu rõ channel được hỗ trợ và có test cho hành vi đó.
+Do not deduce a single precedence rule for **every configuration type** solely from this table. Maven combines information from the plugin descriptor, plugin-level/execution-level configuration, properties, and default values. When a POM explicitly specifies `<greeting>Hi</greeting>`, adding `-Dlesson.greeting=Welcome` **should not be assumed guaranteed to win** without checking actual Mojo configuration. To prioritize CLI in plugin design, document the supported channel clearly and test that behavior.
 
-### 4.3. Giá trị mặc định được chuyển theo kiểu Java
+### 4.3. Default values are converted to the Java type
 
-Các ví dụ:
+Examples:
 
 ```java
 @Parameter(property = "lesson.enabled", defaultValue = "true")
@@ -232,15 +232,15 @@ private int maxItems;
 private java.io.File directory;
 ```
 
-Dù annotation `defaultValue` là `String`, Maven chuyển đổi sang kiểu field phù hợp khi inject. Với kiểu phức tạp như `List`, `Map`, XML nested objects hoặc đường dẫn, cách cấu hình có thể phức tạp hơn; không lấy chuỗi trong tài liệu làm bằng chứng rằng mọi định dạng đều hợp lệ cho mọi kiểu.
+Although the `defaultValue` annotation attribute is a `String`, Maven converts it to the field's type upon injection. For complex types like `List`, `Map`, nested XML objects, or paths, configuration syntax can be more intricate; do not treat strings in documentation as proof that every format works for every type.
 
-Nếu người dùng cung cấp `-Dlesson.maxItems=abc` cho field `int`, việc chuyển kiểu có thể gây lỗi cấu hình trước khi Mojo chạy. Nếu `maxItems` phải lớn hơn 0, plugin vẫn cần kiểm tra nghiệp vụ.
+If a user supplies `-Dlesson.maxItems=abc` for an `int` field, type conversion can fail with a configuration error before the Mojo runs. If `maxItems` must be greater than `0`, the plugin still needs business validation.
 
-## 5. `readonly=true`: không cho cấu hình trực tiếp tham số
+## 5. `readonly=true`: Disallowing Direct Configuration of the Parameter
 
-Theo API chính thức của Maven Plugin Tools 3.16.0, `readonly=true` diễn đạt **tham số không được cấu hình trực tiếp bởi người dùng**, đặc biệt thông qua POM plugin `<configuration>`.
+According to the official Maven Plugin Tools 3.16.0 API, `readonly=true` states that **the parameter cannot be directly configured by users**, especially via POM plugin `<configuration>`.
 
-Ví dụ:
+Example:
 
 ```java
 @Parameter(
@@ -250,7 +250,7 @@ Ví dụ:
 private String finalName;
 ```
 
-Giá trị nằm trong **mô hình Maven project**. Nếu cần đổi nó, cách hợp lý là chỉnh:
+The value lives in the **Maven project model**. If you need to change it, the sensible way is editing:
 
 ```xml
 <build>
@@ -258,7 +258,7 @@ Giá trị nằm trong **mô hình Maven project**. Nếu cần đổi nó, các
 </build>
 ```
 
-thay vì cố ghi:
+instead of trying to write:
 
 ```xml
 <plugin>
@@ -271,51 +271,51 @@ thay vì cố ghi:
 </plugin>
 ```
 
-Đoạn cuối là **anti-pattern để nhận diện**, không phải lời khuyên áp dụng. Plugin descriptor đánh dấu parameter này không chỉnh trực tiếp; thông báo lỗi/cảnh báo hoặc việc bỏ qua giá trị có thể thay đổi theo Maven/plugin tooling. **Không dựa vào kết quả của một bản Maven để khẳng định mọi phiên bản sẽ xử lý cú pháp sai theo cùng một cách.**
+The final snippet is an **anti-pattern to recognize**, not advice to follow. The plugin descriptor marks this parameter as not directly editable; error/warning messages or ignoring the value may vary across Maven/plugin tooling versions. **Do not rely on one Maven version's behavior to claim every version handles invalid syntax identically.**
 
-### 5.1. Readonly không đồng nghĩa Java `final`
+### 5.1. `readonly` is not Java `final`
 
-Các khái niệm không liên quan trực tiếp:
+Unrelated concepts:
 
-| Khái niệm | Nó bảo vệ điều gì? |
+| Concept | What Does It Protect? |
 | --- | --- |
-| `@Parameter(readonly = true)` | Giao diện cấu hình plugin: hạn chế cấu hình tham số trực tiếp. |
-| `private final String name` trong Java | Field Java không được gán lại sau khởi tạo theo luật ngôn ngữ; không phải Maven parameter flag. |
-| File system read-only/ACL | Quyền ghi file/thư mục của process. |
-| Maven repository release immutability | Chính sách lưu artifact release không bị ghi đè. |
-| CI secret masking | Cơ chế hạn chế lộ secret trong log, không do `readonly` cung cấp. |
+| `@Parameter(readonly = true)` | Plugin configuration interface: restricts configuring the parameter directly. |
+| `private final String name` in Java | Java field cannot be reassigned after initialization per language rules; not a Maven parameter flag. |
+| File system read-only / ACL | Process write permissions on files/directories. |
+| Maven repository release immutability | Policy preventing release artifacts from being overwritten. |
+| CI secret masking | Mechanism limiting secret exposure in logs; not provided by `readonly`. |
 
-Không khai báo field Maven parameter thành `final` chỉ vì muốn nó readonly. Maven cần cơ chế injection phù hợp, có thể yêu cầu field khả ghi khi cấu hình Mojo. Readonly của plugin metadata **không phải bất biến của đối tượng Java**.
+Do not mark a Maven parameter field `final` just because you want it to be `readonly`. Maven needs an appropriate injection mechanism, which may require the field to be writable when configuring the Mojo. Plugin metadata `readonly` **is not Java object immutability**.
 
-### 5.2. Readonly không phải rào cản bảo mật
+### 5.2. `readonly` is not a security boundary
 
-Nếu thông tin lấy từ `${project.build.finalName}`, người chỉnh POM build vẫn có thể đổi giá trị nguồn của expression. Với những expression liên quan cấu hình hệ thống/môi trường, nguồn của giá trị có thể do những cấu hình khác chi phối.
+If the value comes from `${project.build.finalName}`, anyone with permission to edit the build POM can still change the expression's source value. For expressions tied to system/environment configuration, the value source can be controlled by other configs.
 
-`readonly=true` không ngăn:
-- Mã Java trong Mojo ghi đè field của chính nó.
-- Người có quyền sửa POM thay phần tử model nguồn.
-- Người quản trị thay settings/JDK/environment.
-- Secret bị in qua `getLog()` hoặc thông tin debug.
-- Một plugin khác thay đổi state dự án trước đó.
+`readonly=true` does not prevent:
+- Java code inside the Mojo from overwriting its own field.
+- Someone with POM edit rights from changing the source model element.
+- Administrators from changing settings/JDK/environment.
+- Secrets being logged via `getLog()` or debug output.
+- Another plugin from mutating project state earlier.
 
-Dùng readonly để **thiết kế API plugin nhất quán**, không dùng để bảo vệ credentials, áp đặt quyền hay chống sửa dữ liệu độc hại.
+Use `readonly` for **consistent plugin API design**, not to protect credentials, enforce permissions, or defend against malicious data tampering.
 
-### 5.3. Readonly và Maven-provided objects
+### 5.3. `readonly` and Maven-provided objects
 
-Plugin cũ đôi khi có:
+Older plugins sometimes have:
 
 ```java
 @Parameter(defaultValue = "${project}", readonly = true)
 private org.apache.maven.project.MavenProject project;
 ```
 
-Đây là **đoạn Java minh họa ngữ cảnh Maven 3**, không phải file độc lập. Tài liệu Maven Plugin Tools có ví dụ truyền đối tượng Maven context qua expressions rồi đánh dấu readonly. Với plugin Maven 3 phiên bản mới, nhiều trường hợp nên dùng Maven APIs/JSR-330 injection thích hợp theo tài liệu thay vì phụ thuộc vào mọi pseudo-parameter expression cũ. Nhưng mục đích `readonly` vẫn là không để người dùng cung cấp một object giả bằng XML tùy ý.
+This is a **Java snippet illustrating a Maven 3 context**, not a standalone file. Maven Plugin Tools docs include examples passing Maven context objects via expressions and marking them `readonly`. In newer Maven 3 plugins, many cases should use Maven APIs/JSR-330 injection as documented instead of relying on all legacy pseudo-parameter expressions. Still, the purpose of `readonly` remains preventing users from supplying a fake object via arbitrary XML.
 
-## 6. Từ annotations sang metadata trong `plugin.xml`
+## 6. From Annotations to Metadata in `plugin.xml`
 
-Khi Maven Plugin Plugin chạy goal `plugin:descriptor`, Plugin Tools thu thập annotation/Javadoc metadata và sinh **`META-INF/maven/plugin.xml`** trong plugin JAR.
+When Maven Plugin Plugin runs the `plugin:descriptor` goal, Plugin Tools collects annotation/Javadoc metadata and generates **`META-INF/maven/plugin.xml`** inside the plugin JAR.
 
-Descriptor của Maven 3 có các nhóm:
+A Maven 3 descriptor has sections:
 
 ```text
 plugin
@@ -333,14 +333,14 @@ plugin
         <parameter-name default-value="...">expression</parameter-name>
 ```
 
-Những giá trị thường có ý nghĩa:
+Notable mappings:
 
-- `required=true` trên annotation tương ứng với `<required>true</required>` của parameter descriptor.
-- `readonly=true` tương ứng với **`<editable>false</editable>`** trong descriptor.
-- `defaultValue` thường được thể hiện ở **configuration metadata** như thuộc tính `default-value` chứ không phải luôn là một thẻ `<defaultValue>` ngay dưới `<parameter>`.
-- `property="lesson.recipient"` là thông tin cách biểu thức/property được dùng để inject; không đồng nghĩa một field Java khác tên mới được tạo.
+- `required=true` on the annotation corresponds to `<required>true</required>` in the parameter descriptor.
+- `readonly=true` corresponds to **`<editable>false</editable>`** in the descriptor.
+- `defaultValue` is typically represented in **configuration metadata** as the `default-value` attribute rather than always being a `<defaultValue>` tag directly under `<parameter>`.
+- `property="lesson.recipient"` informs how the expression/property is used for injection; it does not create a newly named Java field.
 
-Một **đoạn XML chỉ để học cấu trúc**, không phải plugin descriptor đầy đủ:
+An **XML snippet solely for learning structure**, not a full plugin descriptor:
 
 ```xml
 <parameters>
@@ -366,13 +366,13 @@ Một **đoạn XML chỉ để học cấu trúc**, không phải plugin descri
 </configuration>
 ```
 
-Đoạn trên **cố tình không có root `<plugin>` và một số trường bắt buộc/được sinh**, nên không thể copy thẳng thành `plugin.xml` chạy được. Các phiên bản Plugin Tools có thể tạo XML khác về thứ tự/trường/format. Với plugin thật, **đọc descriptor được sinh** thay vì dựa vào mẫu do người viết bài phỏng đoán.
+The snippet above **intentionally omits the root `<plugin>` and several required/generated fields**, so it cannot be copied directly into a working `plugin.xml`. Plugin Tools versions can generate XML differing in order/fields/format. For a real plugin, **read the generated descriptor** rather than relying on guessed samples.
 
-Sự khác nhau giữa `readonly` ở annotation và `editable` ở descriptor rất đáng nhớ: **`readonly=true` → `editable=false`**. Vì vậy tài liệu/Help Plugin có thể dùng từ “read-only” còn XML metadata dùng “editable”.
+The difference between `readonly` in the annotation and `editable` in the descriptor is well worth remembering: **`readonly=true` → `editable=false`**. That is why documentation/Help Plugin may say "read-only" while XML metadata uses "editable".
 
-## 7. Nguồn cấu hình và mức độ ưu tiên: đọc đúng ngữ cảnh
+## 7. Configuration Sources and Precedence: Reading the Context Correctly
 
-Một parameter có thể nhận giá trị từ nhiều nơi. Ví dụ project consumer có:
+A parameter can receive values from multiple places. For example, a consumer project has:
 
 ```xml
 <build>
@@ -390,36 +390,36 @@ Một parameter có thể nhận giá trị từ nhiều nơi. Ví dụ project 
 </build>
 ```
 
-- `recipient` được cấu hình trực tiếp từ `<configuration>`.
-- `greeting` không có cấu hình POM, nên có thể nhận default `Hello`.
-- `finalName` là read-only parameter có expression đọc `project.build.finalName`, kết quả là `consumer-release` ở context POM này.
+- `recipient` is configured directly from `<configuration>`.
+- `greeting` has no POM configuration, so it can receive the default `Hello`.
+- `finalName` is a read-only parameter whose expression reads `project.build.finalName`, resolving to `consumer-release` in this POM context.
 
-Nếu chuyển `<configuration>` vào `<execution>`, chỉ những goal invocation gắn với execution đó mới sử dụng cấu hình tương ứng theo cơ chế Maven; gọi goal trực tiếp có thể dùng execution ID `default-cli` thay vì execution đã định nghĩa. Do đó **không giả định** mọi goal invocation có cấu hình giống nhau khi một project chứa nhiều executions.
+If `<configuration>` is moved inside an `<execution>`, only goal invocations bound to that execution use that configuration per Maven rules; invoking the goal directly may use execution ID `default-cli` instead of the defined execution. Hence **do not assume** all goal invocations share the same configuration when a project contains multiple executions.
 
-Có thể có:
-- Cấu hình cấp plugin.
-- Cấu hình riêng từng execution.
-- Cấu hình quản lý/kế thừa từ parent hoặc `pluginManagement`.
-- Profile kích hoạt theo `-P` hoặc môi trường.
-- User properties `-D...` và POM properties.
-- Default expressions trong descriptor.
-- Maven project model và runtime objects.
+Sources can include:
+- Plugin-level configuration.
+- Execution-specific configuration.
+- Managed/inherited configuration from parent or `pluginManagement`.
+- Profiles activated via `-P` or environment.
+- User properties `-D...` and POM properties.
+- Default expressions in the descriptor.
+- Maven project model and runtime objects.
 
-**Không có một câu “CLI luôn thắng POM” đúng cho mọi plugin parameter.** Ví dụ nếu người dùng viết trực tiếp `<greeting>Hi</greeting>` trong cấu hình có hiệu lực, property `lesson.greeting` có thể không được dùng như họ dự đoán. Muốn biết thực tế, xem POM có hiệu lực và thử với lệnh/goal đúng; khi viết plugin của riêng mình, tạo test cho từng kênh cấu hình mà bạn công bố.
+**There is no single rule "CLI always beats POM" true for every plugin parameter.** For example, if a user writes `<greeting>Hi</greeting>` directly in effective configuration, property `lesson.greeting` may not be used as expected. To know the actual outcome, inspect the effective POM and test with the exact command/goal; when writing your own plugin, write tests for every configuration channel you advertise.
 
-## 8. Lab Java 17: plugin có required, default và readonly
+## 8. Java 17 Lab: A Plugin with `required`, `default`, and `readonly`
 
-Lab này tạo một Maven plugin nhỏ với goal `say`. Nó minh họa cả ba đặc tính bằng hành vi quan sát được.
+This lab builds a small Maven plugin with goal `say`. It demonstrates all three traits with observable behavior.
 
-Yêu cầu:
-- JDK 17 trở lên.
-- Maven 3.x phù hợp với Maven Plugin Tools/Compiler Plugin được ghim dưới đây.
-- Máy có thể tải plugin dependencies từ repository hợp lệ nếu local cache chưa có.
-- Quyền ghi local Maven repository để `mvn install` plugin.
+Requirements:
+- JDK 17 or higher.
+- Maven 3.x compatible with the Maven Plugin Tools/Compiler Plugin pinned below.
+- Machine able to download plugin dependencies from a valid repository if not yet in local cache.
+- Write access to local Maven repository to `mvn install` the plugin.
 
-Tất cả tọa độ `org.example.training` và project consumer là dữ liệu học tập, không được ngầm coi là artifact đã có trên Maven Central.
+All `org.example.training` coordinates and the consumer project are training data, not to be assumed published on Maven Central.
 
-### 8.1. Sơ đồ project
+### 8.1. Project layout
 
 ```text
 parameter-lab/
@@ -430,7 +430,7 @@ parameter-lab/
     └── pom.xml
 ```
 
-Không có root aggregator POM. Khi đứng trong `parameter-lab`, các lệnh dùng `-f` để chọn đúng project.
+There is no root aggregator POM. Standing inside `parameter-lab`, commands use `-f` to target the right project.
 
 Linux/macOS:
 
@@ -448,9 +448,9 @@ New-Item -ItemType Directory -Force -Path "parameter-lab/demo-consumer" | Out-Nu
 Set-Location parameter-lab
 ```
 
-### 8.2. POM plugin hoàn chỉnh
+### 8.2. Complete plugin POM
 
-Tệp `parameter-demo-maven-plugin/pom.xml`:
+File `parameter-demo-maven-plugin/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -506,21 +506,21 @@ Tệp `parameter-demo-maven-plugin/pom.xml`:
 </project>
 ```
 
-Giải thích:
+Explanation:
 
-- Packaging `maven-plugin` là Maven plugin project, để lifecycle/Plugin Tools tạo descriptor.
-- `maven-plugin-api` cung cấp `AbstractMojo`, `MojoExecutionException` và `MojoFailureException`.
-- `maven-plugin-annotations` cung cấp `@Mojo`, `@Parameter` và `LifecyclePhase`.
-- Hai dependency API/annotations được đặt `provided` theo thực hành phù hợp cho Maven plugin; chúng không phải dependency ứng dụng consumer.
-- `maven-plugin-plugin` version 3.16.0 xử lý metadata Mojo và tạo `META-INF/maven/plugin.xml`.
-- `maven.compiler.release=17` cho biết bytecode plugin cần Java 17+, vì plugin chạy trong JVM của Maven.
-- `goalPrefix=parameter-demo` dùng cho cơ chế prefix; lab gọi goal bằng GAV đầy đủ để không phụ thuộc prefix discovery.
+- `maven-plugin` packaging marks a Maven plugin project so the lifecycle/Plugin Tools generates the descriptor.
+- `maven-plugin-api` provides `AbstractMojo`, `MojoExecutionException`, and `MojoFailureException`.
+- `maven-plugin-annotations` provides `@Mojo`, `@Parameter`, and `LifecyclePhase`.
+- Both API/annotation dependencies are set to `provided` per standard practice for Maven plugins; they are not consumer application dependencies.
+- `maven-plugin-plugin` version 3.16.0 processes Mojo metadata and generates `META-INF/maven/plugin.xml`.
+- `maven.compiler.release=17` means plugin bytecode requires Java 17+, since the plugin runs inside Maven's JVM.
+- `goalPrefix=parameter-demo` supports prefix resolution; the lab invokes the goal by full GAV so it does not depend on prefix discovery.
 
-Không tạo file class `main` cho plugin: Maven sẽ gọi `execute()` của Mojo qua descriptor.
+Do not create a `main` class for the plugin: Maven invokes the Mojo's `execute()` via the descriptor.
 
-### 8.3. Java Mojo hoàn chỉnh
+### 8.3. Complete Java Mojo
 
-Tệp `parameter-demo-maven-plugin/src/main/java/org/example/training/mojo/SayMojo.java`:
+File `parameter-demo-maven-plugin/src/main/java/org/example/training/mojo/SayMojo.java`:
 
 ```java
 package org.example.training.mojo;
@@ -572,50 +572,50 @@ public final class SayMojo extends AbstractMojo {
 }
 ```
 
-Đây là class Java 17+ hoàn chỉnh. Nó có **hai output lines do Mojo ghi log**, không có phương thức `main`. Phương thức `execute()` được Maven gọi sau khi plugin descriptor được đọc và parameters được inject.
+This is a complete Java 17+ class. It produces **two output lines logged by the Mojo**, with no `main` method. `execute()` is called by Maven after the plugin descriptor is read and parameters are injected.
 
-Các vai trò:
-- `recipient`: required. Nếu không có giá trị, Maven có thể dừng khi cấu hình goal; kiểm tra `isBlank()` trong code còn chống giá trị toàn whitespace khi injection đã diễn ra.
-- `greeting`: có default literal `Hello`, có property `lesson.greeting` để thay thế trong trường hợp phù hợp.
-- `finalName`: đọc từ `project.build.finalName` và là readonly, tránh cấu hình riêng trực tiếp dẫn đến khác mô hình dự án.
-- `getLog().info`: thông điệp xuất hiện trong Maven log; Maven có thể bổ sung prefix `[INFO]` và các dòng khác.
+Roles:
+- `recipient`: required. If missing, Maven can halt when configuring the goal; the `isBlank()` check in code also rejects all-whitespace strings once injection occurs.
+- `greeting`: has literal default `Hello` and property `lesson.greeting` to override it when applicable.
+- `finalName`: reads from `project.build.finalName` and is `readonly`, preventing direct separate configuration that would diverge from the project model.
+- `getLog().info`: messages appear in the Maven log; Maven may add `[INFO]` prefixes and other lines.
 
-**Lưu ý về output chính xác:** những dòng ví dụ bên dưới chỉ là **nội dung message** do Mojo tạo; không phải toàn bộ stdout/stderr của Maven vì điều đó còn phụ thuộc phiên bản, plugin startup và môi trường.
+**Note on exact output:** the lines shown below are only the **message contents** emitted by the Mojo, not Maven's entire stdout/stderr, which also depends on version, plugin startup, and environment.
 
-### 8.4. Build, install và kiểm tra descriptor
+### 8.4. Building, installing, and inspecting the descriptor
 
-Từ thư mục `parameter-lab`:
+From `parameter-lab`:
 
 ```bash
 mvn -version
 mvn -B -ntp -f parameter-demo-maven-plugin/pom.xml clean install
 ```
 
-Nếu cấu hình và môi trường hợp lệ, Maven tạo plugin JAR và cài vào local repository của máy:
+With valid configuration and environment, Maven builds the plugin JAR and installs it into the local repository:
 
 ```text
 parameter-demo-maven-plugin/target/parameter-demo-maven-plugin-1.0.0.jar
 parameter-demo-maven-plugin/target/classes/META-INF/maven/plugin.xml
 ```
 
-Kiểm tra JAR bằng JDK:
+Inspect the JAR with the JDK:
 
 ```bash
 jar --list --file parameter-demo-maven-plugin/target/parameter-demo-maven-plugin-1.0.0.jar
 ```
 
-Tìm các entry:
+Look for entries:
 
 ```text
 META-INF/maven/plugin.xml
 org/example/training/mojo/SayMojo.class
 ```
 
-Đây là **hai entry tiêu biểu**, không phải toàn bộ danh sách file. Nếu không có descriptor, xem packaging, annotations và việc Maven Plugin Plugin chạy trong lifecycle. File trong `target` là output được sinh; không nên chỉnh tay rồi commit.
+These are **two representative entries**, not the full file listing. If the descriptor is missing, check packaging, annotations, and whether Maven Plugin Plugin ran in the lifecycle. Files in `target` are generated outputs; do not edit them manually or commit them.
 
-### 8.5. Consumer POM hoàn chỉnh
+### 8.5. Complete consumer POM
 
-Tệp `demo-consumer/pom.xml`:
+File `demo-consumer/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -658,167 +658,167 @@ Tệp `demo-consumer/pom.xml`:
 </project>
 ```
 
-Hãy quan sát ba lựa chọn:
+Observe the three choices:
 
-1. **Required:** `recipient` được cung cấp tường minh bằng `<recipient>Maven</recipient>`.
-2. **Default:** `greeting` **không** được khai báo trong POM. Plugin sẽ dùng default `Hello`.
-3. **Readonly:** `finalName` không nằm trong `<plugin><configuration>`; nó lấy từ `<build><finalName>consumer-release</finalName></build>`.
+1. **Required:** `recipient` is supplied explicitly with `<recipient>Maven</recipient>`.
+2. **Default:** `greeting` is **not** declared in the POM. The plugin uses the default `Hello`.
+3. **Readonly:** `finalName` is not inside `<plugin><configuration>`; it comes from `<build><finalName>consumer-release</finalName></build>`.
 
-Đây là cách dùng mô hình Maven phù hợp: khai báo tên artifact ở build model thay vì tạo một cấu hình plugin riêng xung đột với model.
+This is the proper use of the Maven model: declaring the artifact name in the build model instead of creating a separate plugin setting that conflicts with the model.
 
-### 8.6. Chạy bằng phase validate
+### 8.6. Running via the `validate` phase
 
-Từ `parameter-lab`:
+From `parameter-lab`:
 
 ```bash
 mvn -B -ntp -f demo-consumer/pom.xml validate
 ```
 
-Nếu plugin đã install thành công, log Maven sẽ chứa **đúng hai message** do `SayMojo` ghi:
+If the plugin installed successfully, the Maven log will contain **the exact two messages** written by `SayMojo`:
 
 ```text
 Hello, Maven!
 Project finalName: consumer-release
 ```
 
-Đây là **nội dung log**, không phải toàn bộ stdout của Maven. Vì phase `validate` đi trước compile/package, consumer chưa cần source code Java để chạy ví dụ và chưa được kỳ vọng có JAR ứng dụng.
+These are **log message contents**, not Maven's entire stdout. Because the `validate` phase precedes `compile`/`package`, the consumer needs no Java source files for this example and is not expected to produce an application JAR yet.
 
-### 8.7. Thay đổi default bằng property CLI
+### 8.7. Overriding default via CLI property
 
-Không thêm `<greeting>` tường minh vào POM; từ `parameter-lab`:
+Without adding an explicit `<greeting>` to the POM; from `parameter-lab`:
 
 ```bash
 mvn -B -ntp -f demo-consumer/pom.xml validate -Dlesson.greeting=Welcome
 ```
 
-Thông điệp kỳ vọng:
+Expected messages:
 
 ```text
 Welcome, Maven!
 Project finalName: consumer-release
 ```
 
-So với lần trước, chỉ greeting thay đổi. `recipient` vẫn từ POM; `finalName` vẫn từ project model. Trường hợp này minh họa đúng quan hệ **defaultValue vs user property** mà không vướng xung đột với cấu hình `<greeting>` tường minh.
+Compared to the prior run, only `greeting` changed. `recipient` still comes from the POM; `finalName` still comes from the project model. This case clearly illustrates the **`defaultValue` vs. user property** relationship without conflicting with explicit `<greeting>` config.
 
-### 8.8. Cấp required qua property thay vì XML
+### 8.8. Supplying `required` via property instead of XML
 
-POM plugin tự tạo trong lab **không khai báo `recipient` của chính goal `say`**. Sau khi plugin đã install, có thể dùng POM plugin đó làm ngữ cảnh để gọi goal trực tiếp:
+The custom plugin POM in the lab **does not declare `recipient` for the `say` goal itself**. Once installed, you can use that plugin POM as context to invoke the goal directly:
 
 ```bash
 mvn -B -ntp -f parameter-demo-maven-plugin/pom.xml org.example.training:parameter-demo-maven-plugin:1.0.0:say -Dlesson.recipient=CLI
 ```
 
-Nội dung message đầu tiên kỳ vọng:
+Expected first message content:
 
 ```text
 Hello, CLI!
 ```
 
-Thông điệp thứ hai ghi `Project finalName` của chính **project plugin**, thông thường là tên artifact/version mặc định nếu không có `<finalName>` khác, nên không cố gắng dùng nó như bằng chứng của consumer project.
+The second message prints `Project finalName` of the **plugin project itself**, normally its default artifact/version name when no other `<finalName>` is set, so do not try to treat it as evidence of the consumer project.
 
-### 8.9. Quan sát tình huống required bị thiếu
+### 8.9. Observing the missing `required` scenario
 
-Nếu gọi cùng goal từ POM plugin nhưng **bỏ `-Dlesson.recipient=CLI`**, không có cấu hình `<recipient>` thích hợp:
+If you invoke the same goal from the plugin POM while **omitting `-Dlesson.recipient=CLI`**, there is no valid `<recipient>` configuration:
 
 ```bash
 mvn -B -ntp -f parameter-demo-maven-plugin/pom.xml org.example.training:parameter-demo-maven-plugin:1.0.0:say
 ```
 
-Kết quả mong đợi là **build thất bại do tham số bắt buộc không được cấu hình**, thường xảy ra khi Maven chuẩn bị/inject Mojo, trước khi nội dung greeting được thực thi. **Không ghi cố định nguyên văn stderr** vì chi tiết exception thông báo có thể khác theo Maven/Plugin Tools version.
+Expected result is a **build failure due to an unconfigured required parameter**, typically occurring while Maven prepares/injects the Mojo before any greeting logic executes. **Do not hardcode exact verbatim stderr** because exception message details can vary across Maven/Plugin Tools versions.
 
-Đây là một **bài test âm tính**: mục tiêu là thấy `required=true` ngăn goal chạy không có dữ liệu đầu vào cần thiết, không phải kiểm tra rằng toàn bộ Maven luôn báo một thông điệp giống hệt.
+This is a **negative test**: the goal is to observe `required=true` preventing a goal from running without necessary input data, not to assert that every Maven version prints the exact same error string.
 
-### 8.10. Đổi read-only qua mô hình POM đúng cách
+### 8.10. Changing `read-only` properly through the POM model
 
-Trong consumer, thay:
+In the consumer, replace:
 
 ```xml
 <finalName>consumer-release</finalName>
 ```
 
-bằng:
+with:
 
 ```xml
 <finalName>consumer-v2</finalName>
 ```
 
-Đây là **đoạn XML trong `<build>`**, không phải một POM độc lập. Chạy lại:
+This is an **XML snippet inside `<build>`**, not a standalone POM. Re-run:
 
 ```bash
 mvn -B -ntp -f demo-consumer/pom.xml validate
 ```
 
-Messages kỳ vọng:
+Expected messages:
 
 ```text
 Hello, Maven!
 Project finalName: consumer-v2
 ```
 
-Field `finalName` của Mojo vẫn được đánh dấu `readonly=true`, nhưng **giá trị nguồn của project model đã đổi**. Ví dụ này chứng minh readonly **không phải bất biến của dữ liệu đầu vào**, mà là ràng buộc cách cấu hình tham số plugin.
+The Mojo's `finalName` field is still marked `readonly=true`, yet **the source value in the project model changed**. This proves `readonly` **is not immutability of the input data**, but rather a constraint on how the plugin parameter can be configured.
 
-## 9. Xem required/default/read-only qua `help:describe`
+## 9. Viewing `required`/`default`/`read-only` via `help:describe`
 
-Dùng goal `help:describe` với `-Ddetail` để đọc metadata của plugin thật:
+Use `help:describe` with `-Ddetail` to read metadata of a real plugin:
 
 ```bash
 mvn -f demo-consumer/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:describe -Dplugin=org.example.training:parameter-demo-maven-plugin:1.0.0 -Dgoal=say -Ddetail
 ```
 
-Khi plugin được resolve đúng, Help Plugin sẽ mô tả goal `say` và các tham số theo metadata nó có thể hiển thị: type, required, user property, default value và mô tả từ Javadoc/descriptor khi có.
+When the plugin resolves properly, Help Plugin describes goal `say` and its parameters per displayable metadata: type, required, user property, default value, and description from Javadoc/descriptor when present.
 
-Một số điều cần biết:
-- Help Plugin giúp người dùng thấy **hợp đồng cấu hình**, không phải thứ tự đầy đủ của mọi bước inject.
-- Metadata dạng “Required: Yes/No” không đồng nghĩa giá trị nào cũng được kiểm tra nghiệp vụ.
-- Nếu không tìm thấy thông tin **read-only** trong trình bày của một phiên Help Plugin, hãy xem descriptor `META-INF/maven/plugin.xml`, nơi parameter có `<editable>false</editable>`.
-- Không dùng `help:describe` để tiết lộ secrets: metadata có thể chứa đường dẫn, default expressions hoặc thông tin nhạy cảm trong mô tả plugin công ty.
+Points to note:
+- Help Plugin shows the **configuration contract**, not the full ordering of every injection step.
+- Metadata such as "Required: Yes/No" does not mean every value is business-validated.
+- If **read-only** info does not appear in a particular Help Plugin version's output, inspect `META-INF/maven/plugin.xml`, where the parameter has `<editable>false</editable>`.
+- Do not use `help:describe` to expose secrets: metadata may contain paths, default expressions, or sensitive details in internal company plugin descriptions.
 
-Để kiểm tra các lệnh có sẵn từ Maven Help Plugin:
+To test with publicly available plugins from Maven Help Plugin:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.14.1 -Dgoal=compile -Ddetail
 ```
 
-Lệnh trên dùng plugin công khai, có thể so sánh cách tài liệu chính thức hiển thị `Required`, `Default` và `User Property`. Không khẳng định tất cả plugin đều trình bày thông tin read-only y hệt.
+This uses a public plugin, letting you compare how official docs display `Required`, `Default`, and `User Property`. Do not assume every plugin displays read-only info identically.
 
-## 10. Kiểm tra trực tiếp plugin descriptor
+## 10. Inspecting the Plugin Descriptor Directly
 
-Sau khi lab build thành công, mở:
+After the lab builds successfully, open:
 
 ```text
 parameter-demo-maven-plugin/target/classes/META-INF/maven/plugin.xml
 ```
 
-Tìm:
+Locate:
 - `<goal>say</goal>`.
 - `<implementation>org.example.training.mojo.SayMojo</implementation>`.
-- `<name>recipient</name>` và `<required>true</required>`.
-- `<name>greeting</name>` và cấu hình default `Hello`.
-- `<name>finalName</name>` với `<editable>false</editable>`.
-- Expression `${project.build.finalName}` trong configuration metadata.
+- `<name>recipient</name>` and `<required>true</required>`.
+- `<name>greeting</name>` and default configuration `Hello`.
+- `<name>finalName</name>` with `<editable>false</editable>`.
+- Expression `${project.build.finalName}` in configuration metadata.
 
-Có thể dùng JDK `jar` để xác minh file đã được đưa vào JAR:
+You can use JDK `jar` to verify the file was packaged into the JAR:
 
 ```bash
 jar --list --file parameter-demo-maven-plugin/target/parameter-demo-maven-plugin-1.0.0.jar
 ```
 
-Nếu muốn xem nội dung file XML, dùng editor trên file dưới `target/classes` hoặc giải nén ở thư mục tạm riêng; **không chỉnh nó thủ công**. Maven Plugin Plugin có trách nhiệm tái sinh descriptor từ source và annotations trong build tiếp theo.
+To read the XML file, use an editor on the file under `target/classes` or extract it into a separate temporary directory; **do not edit it manually**. Maven Plugin Plugin is responsible for regenerating the descriptor from source and annotations on the next build.
 
-**Bẫy:** một plugin JAR có `SayMojo.class` nhưng thiếu descriptor vẫn có thể khiến Maven báo thiếu plugin descriptor. Ngược lại, descriptor có thể tham chiếu implementation class sai nếu artifact bị build/đóng gói bất thường. Vì vậy phải kiểm tra cả class và metadata.
+**Trap:** a plugin JAR containing `SayMojo.class` yet missing its descriptor can still cause Maven to report a missing plugin descriptor. Conversely, a descriptor can point to the wrong implementation class if the artifact was built/packaged abnormally. Check both the class and the metadata.
 
-## 11. Khi tham số có kiểu phức tạp hoặc được kế thừa
+## 11. When Parameters Have Complex Types or Are Inherited
 
-### 11.1. Boolean với default value
+### 11.1. Boolean with a default value
 
-Ví dụ goal chạy optional check:
+Example goal running an optional check:
 
 ```java
 @Parameter(property = "lesson.skip", defaultValue = "false")
 private boolean skip;
 ```
 
-Plugin có thể dùng:
+The plugin can use:
 
 ```java
 if (skip) {
@@ -827,9 +827,9 @@ if (skip) {
 }
 ```
 
-Đây là **đoạn mã trong `execute()`**, không phải một class Java độc lập. Người dùng có thể chọn `-Dlesson.skip=true` trong ngữ cảnh phù hợp. Vì kiểu primitive `boolean` có Java default `false`, vẫn nên khai báo default rõ ràng để metadata và tài liệu plugin dễ hiểu.
+This is a **code snippet inside `execute()`**, not a standalone Java class. Users can choose `-Dlesson.skip=true` in appropriate contexts. Even though primitive `boolean` defaults to `false` in Java, you should declare the default explicitly so metadata and plugin documentation are clear.
 
-### 11.2. Number và file paths
+### 11.2. Numbers and file paths
 
 ```java
 @Parameter(property = "lesson.maxItems", defaultValue = "100")
@@ -839,19 +839,19 @@ private int maxItems;
 private java.io.File outputDir;
 ```
 
-`defaultValue` không bảo đảm `maxItems` luôn hợp lý. Plugin vẫn cần kiểm tra `maxItems > 0`, output path có thể ghi được và không trỏ ngoài vùng cho phép khi mục tiêu của plugin yêu cầu.
+`defaultValue` does not guarantee `maxItems` is always sensible. The plugin still needs to validate `maxItems > 0`, that the output path is writable, and that it does not point outside allowed bounds when required by the plugin's purpose.
 
-### 11.3. Required phức tạp
+### 11.3. Complex `required` types
 
-Một tham số `List<String>` được đánh dấu required không có nghĩa danh sách luôn chứa ít nhất một phần tử hữu ích. Một Java collection được inject nhưng rỗng vẫn cần kiểm tra nghiệp vụ tùy goal. Kiểm tra null/empty, format từng phần tử và duplicate nếu cần.
+A `List<String>` parameter marked `required` does not mean the list always contains at least one useful element. An injected yet empty Java collection still needs business validation depending on the goal. Check for null/empty, element format, and duplicates if necessary.
 
-### 11.4. Parent POM và pluginManagement
+### 11.4. Parent POM and `pluginManagement`
 
-Parent có thể định nghĩa plugin version và default configuration trong `<pluginManagement>`, còn module con sử dụng plugin ở `<plugins>`. Config có thể được kế thừa hoặc được override theo rules Maven. Đừng suy ra child đã có tham số required chỉ từ một file POM con. Dùng `help:effective-pom` để kiểm tra mô hình cuối cùng, sau đó chạy goal với tham số thực tế.
+A parent can define plugin version and default configuration in `<pluginManagement>`, while a child module uses the plugin in `<plugins>`. Configuration can be inherited or overridden per Maven rules. Do not deduce whether a child has a required parameter solely by looking at one child POM file. Use `help:effective-pom` to inspect the final model, then run the goal with actual parameters.
 
-### 11.5. Cấu hình riêng execution
+### 11.5. Execution-specific configuration
 
-Cùng một goal có thể được cấu hình ở hai executions khác nhau:
+The same goal can be configured in two different executions:
 
 ```xml
 <executions>
@@ -874,156 +874,156 @@ Cùng một goal có thể được cấu hình ở hai executions khác nhau:
 </executions>
 ```
 
-Đây là **đoạn trong `<plugin>`** (không phải project POM hoàn chỉnh). Mỗi execution có thể có giá trị `recipient` riêng, cùng dùng default `greeting` và readonly expression từ project model. Khi Maven chạy `validate`, hai executions có thể tạo hai thông điệp; thứ tự chính xác còn phụ thuộc vào thứ tự plugin executions/bindings trong effective execution plan.
+This is a **snippet inside `<plugin>`** (not a complete project POM). Each execution can have its own `recipient` value while sharing default `greeting` and the readonly expression from the project model. When Maven runs `validate`, both executions can produce two messages; exact ordering also depends on the order of plugin executions/bindings in the effective execution plan.
 
-**Giữ đúng ý nghĩa required:** mỗi invocation của Mojo cần được cấu hình đủ cho yêu cầu của nó, chứ không phải chỉ một lần trên toàn project.
+**Keep the right meaning of `required`:** each Mojo invocation must be sufficiently configured for its own requirements, rather than once across the whole project.
 
-## 12. Vì sao không nên đặt secret vào defaultValue hoặc log
+## 12. Why You Should Not Put Secrets in `defaultValue` or Logs
 
-Các ví dụ sau là **anti-pattern**, không nên sao chép vào project thật:
+The following examples are **anti-patterns** and must not be copied into real projects:
 
 ```java
 @Parameter(defaultValue = "ACTUAL_PASSWORD_HERE")
 private String password;
 ```
 
-Nếu hardcode credential trong source, nó có thể xuất hiện trong Git, plugin descriptor, artifact JAR, tài liệu help hoặc hệ thống build. **Readonly không giúp che hoặc bảo vệ password**:
+Hardcoding credentials in source puts them into Git, plugin descriptors, artifact JARs, help docs, and build systems. **`readonly` does not hide or protect passwords**:
 
 ```java
 @Parameter(defaultValue = "ACTUAL_PASSWORD_HERE", readonly = true)
 private String password;
 ```
 
-Vẫn nguy hiểm vì giá trị nằm trong metadata/binary, người có quyền đọc artifact có thể lấy được.
+This remains dangerous because the value lives in metadata/binaries, accessible to anyone with read access to the artifact.
 
-Đối với plugin cần authentication:
-- Dùng Maven settings/servers hoặc cơ chế secret manager được phê duyệt.
-- Định rõ scope quyền và tránh hardcode vào POM hoặc source.
-- Không in secrets qua `getLog().info`, exception message hoặc debug.
-- Không mặc định `-X` hoặc `help:describe` che mọi giá trị nhạy cảm.
-- Chỉ chia sẻ phần log đã lược thông tin bí mật.
+For plugins needing authentication:
+- Use Maven `settings`/servers or an approved secret-manager mechanism.
+- Scope permissions strictly and avoid hardcoding in POMs or source.
+- Never print secrets via `getLog().info`, exception messages, or debug logs.
+- Do not assume `-X` or `help:describe` masks all sensitive values.
+- Only share log excerpts from which secrets have been scrubbed.
 
-Thông điệp “tham số bắt buộc” không cho phép plugin ghi toàn bộ đối tượng cấu hình ra log khi thất bại. Báo thiếu **tên tham số** và hướng cấu hình, không in giá trị bí mật.
+A "missing required parameter" error message must not dump the entire configuration object to the log on failure. Report only the **parameter name** and how to configure it, never secret values.
 
-## 13. Các lỗi phổ biến
+## 13. Common Mistakes
 
-**Lỗi 1 — Nghĩ `required=true` luôn buộc phải viết trong `pom.xml`.** Có thể giá trị đến từ user property hoặc default expression. Kiểm tra metadata và mọi nguồn giá trị phù hợp.
+**Mistake 1 — Thinking `required=true` always forces writing in `pom.xml`.** The value can come from a user property, inheritance, a default expression, or another configuration source. Check metadata and all eligible value sources.
 
-**Lỗi 2 — Nghĩ `required=true` kiểm tra chuỗi không rỗng.** Maven kiểm tra cấu hình bắt buộc; nghiệp vụ như `isBlank()`, file tồn tại hay số dương phải được plugin xử lý rõ ràng.
+**Mistake 2 — Thinking `required=true` validates non-blank strings.** Maven checks that required configuration is present; business checks like `isBlank()`, file existence, or positive numbers must be handled explicitly by the plugin.
 
-**Lỗi 3 — Nghĩ `defaultValue` là một giá trị không thể thay.** Nếu parameter cho phép và có nguồn giá trị ưu tiên khác, default có thể được ghi đè.
+**Mistake 3 — Thinking `defaultValue` is an unchangeable constant.** If the parameter allows it and another source with higher precedence exists, the default can be overridden.
 
-**Lỗi 4 — Nhầm `property` và `defaultValue`.** `property` là tên kênh cấu hình, `defaultValue` là giá trị dự phòng/expression.
+**Mistake 4 — Confusing `property` and `defaultValue`.** `property` is the configuration channel name; `defaultValue` is the fallback value/expression.
 
-**Lỗi 5 — Tin `-D...` luôn thắng cấu hình plugin trong POM.** Không áp dụng quy tắc chung khi XML configuration đã ghi tường minh; thử đúng invocation và inspect effective configuration.
+**Mistake 5 — Believing `-D...` always beats POM plugin configuration.** No general rule applies when XML configuration is explicitly set; test the exact invocation and inspect effective configuration.
 
-**Lỗi 6 — Nghĩ `readonly=true` là Java `final`.** Đây là metadata về cấu hình người dùng, không phải từ khóa ngôn ngữ.
+**Mistake 6 — Thinking `readonly=true` is Java `final`.** It is metadata restricting user configuration, not a language keyword or filesystem lock.
 
-**Lỗi 7 — Cố ghi `<finalName>` trong `<plugin><configuration>` dù field readonly.** Nên chỉnh `<build><finalName>` nếu parameter lấy từ project model.
+**Mistake 7 — Trying to set `<finalName>` inside `<plugin><configuration>` even though the field is `readonly`.** Edit `<build><finalName>` if the parameter comes from the project model.
 
-**Lỗi 8 — Cho rằng readonly chặn toàn bộ thay đổi từ môi trường.** Nếu expression lấy project data, source đó vẫn có thể thay đổi; readonly không bảo vệ secret hoặc file.
+**Mistake 8 — Assuming `readonly` blocks all changes from the environment.** If the expression reads project data, that source can still change; `readonly` does not protect secrets or files.
 
-**Lỗi 9 — Đọc `readonly` trong annotation nhưng tìm đúng chữ đó trong descriptor.** Maven descriptor dùng `<editable>false</editable>`.
+**Mistake 9 — Reading `readonly` in the annotation and searching for that exact word in the descriptor.** Maven descriptors use `<editable>false</editable>`.
 
-**Lỗi 10 — Không xem descriptor vì chỉ nhìn Java source.** Plugin Tools phải sinh và đóng gói metadata; class có annotation chưa đủ nếu JAR thiếu `plugin.xml`.
+**Mistake 10 — Skipping the descriptor by only reading Java source.** Plugin Tools must generate and package the metadata; having annotations in a class is not enough if the JAR lacks `plugin.xml`.
 
-**Lỗi 11 — Gọi `mvn validate` nhưng không thấy goal.** `@Mojo(defaultPhase=VALIDATE)` không tự đăng ký execution; cần binding hoặc gọi goal trực tiếp.
+**Mistake 11 — Running `mvn validate` yet not seeing the goal.** `@Mojo(defaultPhase=VALIDATE)` does not auto-register an execution; a binding or direct goal invocation is still required.
 
-**Lỗi 12 — Test tham số bằng cách gọi goal từ POM khác.** Cấu hình ở execution hoặc plugin khác nhau khiến giá trị nhận được khác; dùng đúng POM/module/phase/CLI.
+**Mistake 12 — Testing parameters by calling the goal from a different POM.** Different execution or plugin configurations produce different injected values; use the exact target POM/module/phase/CLI.
 
-**Lỗi 13 — Đưa giá trị mật khẩu vào defaultValue.** Descriptor có thể lưu dữ liệu đó; phải dùng cơ chế secret đúng thiết kế.
+**Mistake 13 — Putting a password in `defaultValue`.** The descriptor can store that data; use a properly designed secret mechanism instead.
 
-**Lỗi 14 — Dùng field `int` nhưng truyền chuỗi không chuyển được.** Type conversion có thể thất bại trước `execute()`; metadata và thông báo phải rõ ràng.
+**Mistake 14 — Using an `int` field yet passing an unconvertible string.** Type conversion can fail before `execute()`; metadata and messages should be clear.
 
-**Lỗi 15 — Dùng field `final` cho một parameter Maven vì muốn readonly.** Injection framework có thể không cấu hình như dự kiến; dùng annotation readonly và nguồn model thích hợp.
+**Mistake 15 — Marking a Maven parameter field `final` to make it `readonly`.** The injection framework may fail to configure it as expected; use the `readonly` annotation and an appropriate model source.
 
-## 14. Quy trình chẩn đoán khi parameter không như mong đợi
+## 14. Diagnostic Workflow When a Parameter Behaves Unexpectedly
 
-1. **Xác định goal thực sự chạy.** `mvn validate` (phase) khác `mvn plugin:goal` (direct); version plugin và execution ID có thể khác.
-2. **Xem Maven/JDK:** chạy `mvn -version`, kiểm tra Java 17+ khi dùng plugin bytecode 17.
-3. **Xem POM có hiệu lực:** dùng `help:effective-pom` để xem cấu hình plugin, profiles, inheritance và executions.
-4. **Xem mô tả goal:** dùng `help:describe -Dplugin=... -Dgoal=... -Ddetail` để biết Required/Default/User Property.
-5. **Xem plugin descriptor nếu cần:** `META-INF/maven/plugin.xml` xác nhận `required`, `editable`, `default-value` và goal implementation.
-6. **Liệt kê nguồn giá trị:** plugin-level config, execution config, `-D`, property trong POM, expression model, default value.
-7. **Kiểm tra read-only đúng tầng:** nếu parameter lấy từ `project.build.finalName`, hãy sửa build model, không ép cấu hình trực tiếp field readonly.
-8. **Đọc root cause của lỗi:** thiếu required, lỗi convert type, Java validation hay lỗi runtime là các trường hợp khác nhau.
-9. **Kiểm thử tối thiểu:** chạy lab với default, user property và missing required riêng biệt để thấy hành vi.
-10. **Ghi nhận kết quả không lộ secret:** chỉ cung cấp tên tham số, nguồn giá trị (không phải giá trị bí mật), plugin/version và thông điệp lỗi đã kiểm duyệt.
+1. **Identify the goal actually running.** `mvn validate` (phase) differs from `mvn plugin:goal` (direct); plugin version and execution ID may differ.
+2. **Check Maven/JDK:** run `mvn -version`, verify Java 17+ when using Java 17 plugin bytecode.
+3. **Inspect the effective POM:** use `help:effective-pom` to inspect plugin config, profiles, inheritance, and executions.
+4. **Inspect goal description:** use `help:describe -Dplugin=... -Dgoal=... -Ddetail` to see Required/Default/User Property.
+5. **Inspect the plugin descriptor if needed:** `META-INF/maven/plugin.xml` confirms `required`, `editable`, `default-value`, and goal implementation.
+6. **List value sources:** plugin-level config, execution config, `-D`, POM properties, model expressions, default values.
+7. **Verify `read-only` at the right layer:** if the parameter comes from `project.build.finalName`, edit the build model rather than forcing direct configuration on the readonly field.
+8. **Read the root cause of failures:** missing required, type conversion error, Java validation, or runtime error are distinct cases.
+9. **Test minimally:** run the lab with default, user property, and missing required separately to observe each behavior.
+10. **Document results without leaking secrets:** provide only parameter names, value sources (not secret values), plugin/version, and scrubbed error messages.
 
-Dùng Maven Help Plugin để kiểm tra project:
+Use Maven Help Plugin to inspect the project:
 
 ```bash
 mvn -f demo-consumer/pom.xml help:effective-pom
 ```
 
-Khi debug, hãy nhớ effective POM không phải toàn bộ dữ liệu cuối của plugin parameter injection. Muốn biết trường thật đã nhận gì, trong plugin của chính bạn có thể thêm test hoặc logging **các giá trị không nhạy cảm**, theo quy định bảo mật.
+When debugging, remember the effective POM does not contain the entire final state of plugin parameter injection. To inspect what a field actually received in your own plugin, add tests or log **non-sensitive values** in accordance with security policy.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Câu 1.** `@Parameter(required=true)` có luôn yêu cầu `<configuration>` trong POM không?
+**Question 1.** Does `@Parameter(required=true)` always require `<configuration>` in the POM?
 
-**Đáp án:** Không. Parameter có thể nhận từ property, inheritance, default expression hoặc nguồn cấu hình khác. Required chỉ nói về giá trị phải có khi Maven cấu hình goal.
+**Answer:** No. The parameter can come from a property, inheritance, a default expression, or another configuration source. `required` only means a value must be available when Maven configures the goal.
 
-**Câu 2.** `@Parameter(defaultValue="Hello")` có ý nghĩa gì?
+**Question 2.** What does `@Parameter(defaultValue="Hello")` mean?
 
-**Đáp án:** Khi không có nguồn cấu hình phù hợp khác, Maven inject giá trị dự phòng `Hello`. Nó không có nghĩa người dùng không thể thay đổi.
+**Answer:** When no other eligible configuration source exists, Maven injects the fallback value `Hello`. It does not mean users cannot override it.
 
-**Câu 3.** `@Parameter(property="lesson.greeting", defaultValue="Hello")` khác `@Parameter(defaultValue="lesson.greeting")` ở đâu?
+**Question 3.** How does `@Parameter(property="lesson.greeting", defaultValue="Hello")` differ from `@Parameter(defaultValue="lesson.greeting")`?
 
-**Đáp án:** Trường hợp đầu có property channel `lesson.greeting` và default literal `Hello`. Trường hợp sau mặc định là chuỗi literal `lesson.greeting`, không tự suy ra đó là tên property để đọc.
+**Answer:** The first has property channel `lesson.greeting` and literal default `Hello`. The second defaults to the literal string `"lesson.greeting"`, without treating it as a property name to look up.
 
-**Câu 4.** `@Parameter(readonly=true)` có làm field Java thành `final` không?
+**Question 4.** Does `@Parameter(readonly=true)` make a Java field `final`?
 
-**Đáp án:** Không. Nó giới hạn cấu hình trực tiếp trong plugin configuration, không phải cú pháp Java hoặc bảo vệ filesystem.
+**Answer:** No. It restricts direct user configuration in plugin configuration, not Java syntax or filesystem protection.
 
-**Câu 5.** Nếu field readonly lấy `${project.build.finalName}`, người dùng nên chỉnh ở đâu?
+**Question 5.** If a readonly field reads `${project.build.finalName}`, where should users configure it?
 
-**Đáp án:** Chỉnh `<build><finalName>...` ở POM project cho đúng ngữ nghĩa, thay vì cố đặt tham số readonly trong `<plugin><configuration>`.
+**Answer:** Edit `<build><finalName>...` in the project POM for proper semantics, instead of trying to set the readonly parameter inside `<plugin><configuration>`.
 
-**Câu 6.** Plugin descriptor ghi field readonly là `readonly=true` hay `editable=false`?
+**Question 6.** Does a plugin descriptor record a readonly field as `readonly=true` or `editable=false`?
 
-**Đáp án:** Với descriptor Maven 3, thuộc tính tương ứng là `<editable>false</editable>`.
+**Answer:** In Maven 3 descriptors, the corresponding element is `<editable>false</editable>`.
 
-**Câu 7.** Một field `required=true, defaultValue="x"` có nhất thiết thất bại khi người dùng bỏ qua trong POM không?
+**Question 7.** Does a field with `required=true, defaultValue="x"` necessarily fail when omitted from the POM?
 
-**Đáp án:** Không. Default có thể cung cấp giá trị, nên cấu hình required đã được thỏa; vẫn cần kiểm tra yêu cầu nghiệp vụ.
+**Answer:** No. The default can supply the value, satisfying the `required` check; business-rule validation may still be needed.
 
-**Câu 8.** Người dùng truyền một số âm vào `maxItems` có `required=true`. Required có kiểm tra số dương không?
+**Question 8.** A user passes a negative number to `maxItems`, which has `required=true`. Does `required` check for a positive number?
 
-**Đáp án:** Không. Required không thay thế validation nội dung; plugin cần kiểm tra `maxItems > 0` nếu đó là hợp đồng.
+**Answer:** No. `required` does not replace content validation; the plugin must check `maxItems > 0` if that is the contract.
 
-**Câu 9.** Trong lab, khi chạy `mvn validate` với consumer POM ban đầu, hai message là gì?
+**Question 9.** In the lab, when running `mvn validate` on the initial consumer POM, what are the two messages?
 
-**Đáp án:** `Hello, Maven!` và `Project finalName: consumer-release`.
+**Answer:** `Hello, Maven!` and `Project finalName: consumer-release`.
 
-**Câu 10.** Thêm `-Dlesson.greeting=Welcome` mà không cấu hình `<greeting>` tường minh, điều gì thay đổi?
+**Question 10.** Adding `-Dlesson.greeting=Welcome` with no explicit `<greeting>` configured—what changes?
 
-**Đáp án:** Greeting đổi từ `Hello` thành `Welcome`; recipient vẫn `Maven` và finalName vẫn từ project model.
+**Answer:** `greeting` changes from `Hello` to `Welcome`; `recipient` remains `Maven` and `finalName` still comes from the project model.
 
-**Câu 11.** Nếu bỏ recipient và không truyền `-Dlesson.recipient`, goal `say` sẽ ra sao?
+**Question 11.** If `recipient` is removed and `-Dlesson.recipient` is not passed, what happens to the `say` goal?
 
-**Đáp án:** Nó có thể bị Maven từ chối khi cấu hình Mojo vì thiếu required parameter. Không nên phụ thuộc vào một câu stderr cố định giữa các phiên bản.
+**Answer:** It can be rejected by Maven during Mojo configuration due to a missing required parameter. Do not rely on a fixed verbatim stderr string across versions.
 
-**Câu 12.** `help:describe` có thể hỗ trợ điều tra gì?
+**Question 12.** What can `help:describe` help investigate?
 
-**Đáp án:** Goal name, parameter type, Required, Default, User Property và thông tin descriptor được trình bày theo phiên bản Help Plugin.
+**Answer:** Goal name, parameter types, Required, Default, User Property, and descriptor info formatted according to the Help Plugin version.
 
-**Câu 13.** Tại sao không nên đặt password vào `defaultValue` kể cả với `readonly=true`?
+**Question 13.** Why should you never put a password into `defaultValue`, even with `readonly=true`?
 
-**Đáp án:** Readonly không phải secret protection; default có thể nằm trong source, descriptor/JAR hoặc log, gây lộ thông tin.
+**Answer:** `readonly` is not secret protection; defaults can reside in source, descriptors/JARs, or logs, leaking sensitive information.
 
-**Câu 14.** Hai executions của cùng goal dùng hai `<recipient>` khác nhau. Required được kiểm tra mấy lần?
+**Question 14.** Two executions of the same goal use two different `<recipient>` values. How many times is `required` checked?
 
-**Đáp án:** Mỗi invocation của Mojo cần có cấu hình hợp lệ; không coi việc một execution có dữ liệu là tất cả executions đều được đáp ứng.
+**Answer:** Each Mojo invocation must have valid configuration; one execution having data does not satisfy all executions.
 
-## Tài liệu chính thức tham khảo
+## Official Reference Documentation
 
-- [Maven Plugin Tools 3.16.0 – `@Parameter` API](https://maven.apache.org/components/plugin-tools/maven-plugin-annotations/apidocs/org/apache/maven/plugins/annotations/Parameter.html): `required`, `readonly`, `defaultValue`, `property` và ý nghĩa chính thức.
-- [Maven Plugin Tools – Java Annotations](https://maven.apache.org/plugin-tools/maven-plugin-tools-annotations/index.html): các cách mô tả parameter/Mojo và injection từ Maven.
-- [Maven Plugin API 3.9.9 – Plugin Descriptor](https://maven.apache.org/ref/3.9.9/maven-plugin-api/plugin.html): `plugin.xml`, `<required>`, `<editable>` và `default-value`.
-- [Maven Plugin Plugin – `plugin:descriptor`](https://maven.apache.org/plugin-tools/maven-plugin-plugin/descriptor-mojo.html): goal sinh plugin descriptor.
-- [Maven Plugin Plugin – Usage](https://maven.apache.org/plugin-tools/maven-plugin-plugin/usage.html): file `target/classes/META-INF/maven/plugin.xml` và đóng gói.
-- [Maven Help Plugin – `help:describe`](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html): hiển thị thông tin goal, parameter và `-Ddetail`.
-- [Apache Maven – Guide to Developing Java Plugins](https://maven.apache.org/guides/plugin/guide-java-plugin-development): cách tạo Maven plugin, Mojo và sử dụng metadata.
-- [Apache Maven – Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): `<plugins>`, `<executions>`, `<configuration>` và inheritance.
-- [Apache Maven – Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases, goals và bindings khi thực thi.
+- [Maven Plugin Tools 3.16.0 – `@Parameter` API](https://maven.apache.org/components/plugin-tools/maven-plugin-annotations/apidocs/org/apache/maven/plugins/annotations/Parameter.html): `required`, `readonly`, `defaultValue`, `property`, and official semantics.
+- [Maven Plugin Tools – Java Annotations](https://maven.apache.org/plugin-tools/maven-plugin-tools-annotations/index.html): ways to describe parameters/Mojos and Maven injection.
+- [Maven Plugin API 3.9.9 – Plugin Descriptor](https://maven.apache.org/ref/3.9.9/maven-plugin-api/plugin.html): `plugin.xml`, `<required>`, `<editable>`, and `default-value`.
+- [Maven Plugin Plugin – `plugin:descriptor`](https://maven.apache.org/plugin-tools/maven-plugin-plugin/descriptor-mojo.html): goal generating the plugin descriptor.
+- [Maven Plugin Plugin – Usage](https://maven.apache.org/plugin-tools/maven-plugin-plugin/usage.html): `target/classes/META-INF/maven/plugin.xml` file and packaging.
+- [Maven Help Plugin – `help:describe`](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html): displaying goal/parameter info and `-Ddetail`.
+- [Apache Maven – Guide to Developing Java Plugins](https://maven.apache.org/guides/plugin/guide-java-plugin-development): creating Maven plugins, Mojos, and using metadata.
+- [Apache Maven – Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): `<plugins>`, `<executions>`, `<configuration>`, and inheritance.
+- [Apache Maven – Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases, goals, and bindings during execution.

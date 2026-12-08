@@ -1,214 +1,214 @@
-# Lập trình hàm: hàm thuần, dữ liệu bất biến và hợp thành phép biến đổi
+# Functional Programming: Pure Functions, Immutable Data, and Composing Transformations
 
-> **Chương:** Phong cách lập trình  
-> **Trọng tâm:** Hiểu và thực hành ba ý tưởng cốt lõi của phong cách lập trình hàm (*functional programming*): **hàm thuần**, **dữ liệu bất biến** và **hợp thành những phép biến đổi nhỏ**. Ví dụ sử dụng Python 3, đồng thời giải thích giới hạn thực thi và kết nối tới thuật toán, cấu trúc dữ liệu, mạng, hệ điều hành và cơ sở dữ liệu.
+> **Chapter:** Programming Styles  
+> **Focus:** Understand and practice the three core ideas of **functional programming**: **pure functions**, **immutable data**, and **composing small transformations**. Examples use Python 3, while explaining execution limits and connecting to algorithms, data structures, networks, operating systems, and databases.
 
-Một chương trình thư viện cần tính tổng số bản sách đang có, lọc đầu sách còn cho mượn và lập báo cáo. Một cách tiếp cận là viết một hàm lớn, vừa đọc tệp, vừa thay đổi danh sách, vừa tính tổng, vừa ghi ra cơ sở dữ liệu. Khi kết quả sai, rất khó biết lỗi nằm ở việc đọc, tính, thay đổi trạng thái hay ghi.
+A library program needs to calculate the total number of available book copies, filter lendable titles, and produce a report. One approach is writing one large function that reads files, mutates lists, computes totals, and writes to a database all together. When the output is wrong, it is very hard to tell whether the bug lies in reading, computing, mutating state, or writing.
 
-Phong cách **lập trình hàm** đề xuất tách các bước:
+The **functional programming** style suggests separating the steps:
 
 ```text
-Dữ liệu đầu vào
+Input data
      |
      v
-Xác thực và chuẩn hóa
+Validate and normalize
      |
      v
-Lọc theo quy tắc nghiệp vụ
+Filter by business rules
      |
      v
-Chuyển đổi sang cấu trúc kết quả
+Transform to result structure
      |
      v
-Tổng hợp thành báo cáo
+Aggregate into report
      |
      v
-Ghi/hiển thị ở ranh giới hệ thống
+Write/display at system boundary
 ```
 
-Mỗi bước tính toán nên có đầu vào, đầu ra và quy tắc rõ ràng; dữ liệu đầu vào không bị sửa ngoài ý muốn. Nhờ vậy có thể kiểm tra từng bước độc lập, ghép các bước thành quy trình lớn và giảm phụ thuộc vào trạng thái dùng chung.
+Each computation step should have clear inputs, outputs, and rules; input data must not be modified unexpectedly. This makes each step independently testable, composable into larger pipelines, and less dependent on shared state.
 
-Tuy nhiên, **lập trình hàm không có nghĩa chương trình không bao giờ được đọc tệp, gọi API hay ghi cơ sở dữ liệu**. Một ứng dụng thực tế phải tương tác với thế giới bên ngoài. Vấn đề thiết kế là **đặt tác dụng phụ vào những ranh giới dễ quan sát và kiểm soát**, để phần tính toán cốt lõi có thể suy luận và kiểm thử tốt hơn.
+However, **functional programming does not mean a program may never read files, call APIs, or write to databases**. A real application must interact with the outside world. The design issue is **placing side effects at observable, controllable boundaries**, so the core computation can be reasoned about and tested effectively.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt phong cách **mệnh lệnh**, **hướng đối tượng** và **hàm**, và biết các phong cách có thể kết hợp trong cùng ứng dụng.
-2. Định nghĩa **hàm thuần** (*pure function*) theo đầu ra phụ thuộc đầu vào và không có tác dụng phụ quan sát được.
-3. Giải thích **tính thay thế tương đương** (*referential transparency*) và vì sao nó giúp suy luận, kiểm thử, ghi nhớ kết quả.
-4. Phân biệt **gán lại tên**, **biến đổi tại chỗ** (*mutation*) và **tạo giá trị mới**, kể cả với đối tượng lồng nhau.
-5. Dùng dữ liệu bất biến hoặc giao diện bất biến hợp lý trong Python; nhận ra giới hạn của `tuple` và `@dataclass(frozen=True)`.
-6. Đọc và xây dựng pipeline bằng `map`, `filter`, `reduce`, comprehension và các hàm bậc cao.
-7. Hợp thành những hàm đơn nhiệm thành phép biến đổi lớn, theo dõi kiểu và điều kiện đầu vào–đầu ra của từng bước.
-8. Phân tích sự khác nhau giữa tính toán **eager** và **lazy**, đặc biệt với iterator/generator.
-9. Tách **functional core** khỏi **imperative shell** khi làm việc với tệp, API, cơ sở dữ liệu, thời gian và ngẫu nhiên.
-10. Phân tích trade-off về bộ nhớ, độ phức tạp, cấu trúc dữ liệu bền vững và đồng thời; viết bài kiểm thử theo bất biến và tính chất.
+1. Distinguish **imperative**, **object-oriented**, and **functional** styles, and recognize how styles combine within one application.
+2. Define a **pure function** in terms of output depending on inputs and having no observable side effects.
+3. Explain **referential transparency** and why it aids reasoning, testing, and memoization.
+4. Distinguish **rebinding a name**, **in-place mutation**, and **creating a new value**, including with nested objects.
+5. Use immutable data or appropriate immutable interfaces in Python; recognize the limits of `tuple` and `@dataclass(frozen=True)`.
+6. Read and build pipelines using `map`, `filter`, `reduce`, comprehensions, and higher-order functions.
+7. Compose single-purpose functions into larger transformations, tracking types and input–output contracts at each step.
+8. Analyze the difference between **eager** and **lazy** evaluation, especially with iterators/generators.
+9. Separate the **functional core** from the **imperative shell** when dealing with files, APIs, databases, time, and randomness.
+10. Analyze trade-offs in memory, complexity, persistent data structures, and concurrency; write invariant- and property-based tests.
 
-## 2. Phong cách lập trình là cách tổ chức suy luận
+## 2. Programming Style Is a Way to Organize Reasoning
 
-Một bài toán có thể được triển khai theo nhiều phong cách. Xét yêu cầu: “Với danh sách số lượng bản sách, tính tổng những giá trị dương”.
+One problem can be implemented in multiple styles. Consider the requirement: "Given a list of book copy counts, sum the positive values."
 
-### 2.1. Viết theo bước thay đổi trạng thái
+### 2.1. Writing via State-Changing Steps
 
 ```python
-so_ban = [0, 3, -1, 5]
-tong = 0
+copy_counts = [0, 3, -1, 5]
+total = 0
 
-for n in so_ban:
+for n in copy_counts:
     if n > 0:
-        tong += n
+        total += n
 
-assert tong == 8
+assert total == 8
 ```
 
-Đây là phong cách **mệnh lệnh**: ta diễn đạt các bước, dùng biến tích lũy `tong` và cập nhật biến trong vòng lặp. Cách viết này đơn giản, rõ ràng trong nhiều trường hợp và không tự động là thiết kế kém.
+This is the **imperative** style: we express explicit steps, use an accumulator variable `total`, and update it inside a loop. This style is simple and clear in many cases, and is not automatically a poor design.
 
-### 2.2. Biểu diễn như một phép biến đổi
+### 2.2. Expressing as a Transformation
 
 ```python
-so_ban = [0, 3, -1, 5]
-tong = sum(n for n in so_ban if n > 0)
+copy_counts = [0, 3, -1, 5]
+total = sum(n for n in copy_counts if n > 0)
 
-assert tong == 8
+assert total == 8
 ```
 
-Ở đây câu hỏi được diễn đạt gần với **ý nghĩa**: lấy những số dương rồi tính tổng. Biến tích lũy không xuất hiện trong mã người gọi, dù thư viện bên dưới vẫn thực hiện các bước tính toán.
+Here the question is stated closer to its **meaning**: take the positive numbers and sum them. No accumulator variable appears in caller code, even though the underlying library still performs computation steps.
 
-### 2.3. Khác biệt cốt lõi không chỉ là cú pháp
+### 2.3. The Core Difference Is Not Merely Syntax
 
-| Cách tiếp cận | Câu hỏi nổi bật | Khả năng thích hợp |
+| Approach | Central question | Good fit |
 | --- | --- | --- |
-| Mệnh lệnh | Chương trình **làm những bước gì**, trạng thái thay đổi ra sao? | Tương tác hệ thống, thuật toán cần tối ưu tại chỗ, điều khiển luồng rõ. |
-| Hướng đối tượng | **Đối tượng nào sở hữu dữ liệu** và cung cấp hành vi gì? | Mô hình đối tượng có vòng đời, quyền sở hữu và giao diện ổn định. |
-| Hàm | **Dữ liệu được biến đổi như thế nào** từ đầu vào tới đầu ra? | Tính toán, xử lý dữ liệu, quy tắc nghiệp vụ, cấu phần dễ kết hợp và kiểm thử. |
+| Imperative | What **steps does the program execute**, and how does state change? | System interaction, algorithms needing in-place optimization, explicit flow control. |
+| Object-oriented | **Which object owns the data** and what behavior does it expose? | Modeling objects with lifecycles, ownership, and stable interfaces. |
+| Functional | **How is data transformed** from inputs to outputs? | Computation, data processing, business rules, composable and testable components. |
 
-Ba phong cách không loại trừ nhau. Một ứng dụng có thể dùng class để quản lý kết nối, hàm thuần để tính phí, và vòng lặp mệnh lệnh để đọc dữ liệu theo luồng. **Mục tiêu là giảm độ phức tạp và lỗi**, không phải gắn nhãn mọi câu lệnh là “thuần hàm”.
+The three styles do not exclude each other. One application can use classes to manage connections, pure functions to compute fees, and imperative loops to stream data. **The goal is reducing complexity and bugs**, not labeling every statement "purely functional."
 
-## 3. Hàm thuần (*pure function*) là gì?
+## 3. What Is a Pure Function?
 
-Một hàm được coi là **thuần** khi, trong mô hình quan sát đang xét:
+A function is considered **pure** when, within the observation model under consideration:
 
-1. Với **cùng đầu vào và điều kiện được xác định**, nó tạo cùng kết quả.
-2. Nó không gây **tác dụng phụ quan sát được** bên ngoài kết quả trả về: không sửa trạng thái được chia sẻ, không thực hiện I/O, không thay đổi tham số, không phụ thuộc ngầm vào đồng hồ, mạng hoặc bộ sinh số ngẫu nhiên.
+1. Given the **same inputs and specified conditions**, it produces the same output.
+2. It causes no **observable side effects** outside its return value: it does not modify shared state, perform I/O, mutate parameters, or implicitly depend on a clock, network, or random number generator.
 
-Ví dụ:
+Example:
 
 ```python
-def thanh_tien(so_luong: int, don_gia: int) -> int:
-    return so_luong * don_gia
+def line_total(quantity: int, unit_price: int) -> int:
+    return quantity * unit_price
 
 
-assert thanh_tien(3, 120_000) == 360_000
-assert thanh_tien(3, 120_000) == 360_000
+assert line_total(3, 120_000) == 360_000
+assert line_total(3, 120_000) == 360_000
 ```
 
-Nếu hai đối số là số nguyên hợp lệ trong miền đã chọn, hàm chỉ tính kết quả và không thay đổi trạng thái ngoài. Ta có thể thay lời gọi `thanh_tien(3, 120_000)` bằng `360_000` khi suy luận về biểu thức, miễn là không làm thay đổi hành vi quan sát được.
+If both arguments are valid integers in the chosen domain, the function only computes the result and changes no external state. We can replace the call `line_total(3, 120_000)` with `360_000` when reasoning about expressions, provided no observable behavior changes.
 
-### 3.1. Một hàm có vẻ thuần nhưng đọc trạng thái toàn cục
+### 3.1. A Function That Looks Pure Yet Reads Global State
 
 ```python
-TI_LE_GIAM = 0.10
+DISCOUNT_RATE = 0.10
 
 
-def thanh_tien_phu_thuoc_global(gia: float) -> float:
-    return gia * (1 - TI_LE_GIAM)
+def discounted_price_from_global(price: float) -> float:
+    return price * (1 - DISCOUNT_RATE)
 ```
 
-Nếu `TI_LE_GIAM` được phép gán lại, lời gọi với cùng `gia` có thể cho kết quả khác ở các thời điểm khác nhau. Hàm **phụ thuộc vào trạng thái ngoài** không được truyền tường minh.
+If `DISCOUNT_RATE` can be reassigned, calls with the same `price` can return different results at different times. The function **depends on external state** not passed explicitly.
 
-Một thiết kế rõ ràng hơn:
+A clearer design:
 
 ```python
-def thanh_tien_co_giam(
-    gia: float,
-    ti_le_giam: float,
+def discounted_price(
+    price: float,
+    discount_rate: float,
 ) -> float:
-    return gia * (1 - ti_le_giam)
+    return price * (1 - discount_rate)
 
 
-assert thanh_tien_co_giam(100.0, 0.10) == 90.0
-assert thanh_tien_co_giam(100.0, 0.20) == 80.0
+assert discounted_price(100.0, 0.10) == 90.0
+assert discounted_price(100.0, 0.20) == 80.0
 ```
 
-Nếu cần xử lý tiền chính xác, nên dùng số nguyên biểu diễn đơn vị nhỏ nhất hoặc `Decimal` với quy tắc làm tròn rõ ràng. Ví dụ `float` chỉ nhằm minh họa quan hệ **đầu vào tường minh → kết quả**.
+When exact currency handling is required, use integers in the smallest currency unit or `Decimal` with explicit rounding rules. The `float` example merely illustrates the relationship **explicit inputs → result**.
 
-### 3.2. Hàm không thuần vì sửa tham số
+### 3.2. Impure Function Because It Mutates a Parameter
 
 ```python
-def them_ma_tai_cho(ds: list[str], ma: str) -> None:
-    ds.append(ma)
+def append_code_in_place(codes: list[str], code: str) -> None:
+    codes.append(code)
 
 
-ds = ["BK-127"]
-them_ma_tai_cho(ds, "BK-128")
-assert ds == ["BK-127", "BK-128"]
+codes = ["BK-127"]
+append_code_in_place(codes, "BK-128")
+assert codes == ["BK-127", "BK-128"]
 ```
 
-Hàm không chỉ trả kết quả; nó **sửa đối tượng mà người gọi đang giữ**. Đây là một tác dụng phụ quan sát được.
+The function does not merely return a result; it **modifies an object held by the caller**. That is an observable side effect.
 
-Cách trả giá trị mới:
+Approach returning a new value:
 
 ```python
-def them_ma_moi(ds: tuple[str, ...], ma: str) -> tuple[str, ...]:
-    return (*ds, ma)
+def with_appended_code(codes: tuple[str, ...], code: str) -> tuple[str, ...]:
+    return (*codes, code)
 
 
-ban_dau = ("BK-127",)
-cap_nhat = them_ma_moi(ban_dau, "BK-128")
+initial = ("BK-127",)
+updated = with_appended_code(initial, "BK-128")
 
-assert ban_dau == ("BK-127",)
-assert cap_nhat == ("BK-127", "BK-128")
+assert initial == ("BK-127",)
+assert updated == ("BK-127", "BK-128")
 ```
 
-Ở phiên bản này, dữ liệu cũ giữ nguyên. Tuy vậy, tạo tuple mới thường phải sao chép các tham chiếu trong dãy, nên chi phí thêm cuối có thể là \(O(n)\), không mặc nhiên nhanh hơn thao tác `list.append`.
+In this version, the old data stays intact. However, creating a new tuple typically copies all references in the sequence, so appending at the end can cost \(O(n)\), not automatically faster than `list.append`.
 
-### 3.3. Hàm không thuần vì đọc đồng hồ, ngẫu nhiên hoặc I/O
+### 3.3. Impure Because It Reads the Clock, Randomness, or I/O
 
 ```python
 from datetime import datetime, timezone
 
 
-def nam_hien_tai() -> int:
+def current_year() -> int:
     return datetime.now(timezone.utc).year
 ```
 
-Không có tham số nhưng kết quả có thể thay đổi theo thời gian; `datetime.now` phụ thuộc đồng hồ hệ thống. Tương tự, `random.random()`, đọc tệp và gọi API là những nguồn phụ thuộc vào trạng thái bên ngoài.
+It takes no parameters yet its result can change over time; `datetime.now` depends on the system clock. Similarly, `random.random()`, reading files, and calling APIs depend on external state.
 
-Thay vì để phép tính ngầm đọc đồng hồ:
+Instead of letting a calculation implicitly read the clock:
 
 ```python
 from datetime import datetime
 
 
-def da_qua_han(han_tra: datetime, thoi_diem: datetime) -> bool:
-    return thoi_diem > han_tra
+def is_overdue(due_date: datetime, current_time: datetime) -> bool:
+    return current_time > due_date
 ```
 
-Người gọi cung cấp `thoi_diem` như một đầu vào tường minh; phần tính toán trở nên xác định hơn và dễ kiểm thử bằng những mốc thời gian cố định.
+The caller supplies `current_time` as an explicit input; the computation becomes deterministic and easy to test with fixed timestamps.
 
-### 3.4. Hàm thuần vẫn được dùng biến cục bộ?
+### 3.4. Can a Pure Function Still Use Local Variables?
 
-**Có.** Thuần không có nghĩa cấm mọi biến hoặc vòng lặp. Ví dụ:
+**Yes.** Purity does not forbid all variables or loops. Example:
 
 ```python
-def tong_binh_phuong(a: tuple[int, ...]) -> int:
-    tong = 0
+def sum_of_squares(a: tuple[int, ...]) -> int:
+    total = 0
     for x in a:
-        tong += x * x
-    return tong
+        total += x * x
+    return total
 
 
-assert tong_binh_phuong((1, 2, 3)) == 14
+assert sum_of_squares((1, 2, 3)) == 14
 ```
 
-Biến `tong` được cập nhật **cục bộ**, không ai bên ngoài quan sát được trạng thái trung gian, và kết quả chỉ phụ thuộc đầu vào. Hàm vẫn có tính thuần theo ngữ nghĩa quan sát thông thường. Vì thế “không có phép gán” là một cách lập trình nghiêm ngặt hơn, **không phải định nghĩa bắt buộc của mọi hàm thuần**.
+`total` is updated **locally**; nothing outside can observe intermediate states, and the output depends solely on the input. The function remains pure under standard observational semantics. Therefore "no assignments" is a stricter coding style, **not a mandatory definition of every pure function**.
 
-## 4. Tính thay thế tương đương (*referential transparency*)
+## 4. Referential Transparency
 
-Một biểu thức có **tính thay thế tương đương** nếu trong ngữ cảnh đang xét, thay biểu thức ấy bằng giá trị của nó **không làm thay đổi hành vi quan sát được** của chương trình.
+An expression is **referentially transparent** if, within the context under consideration, replacing that expression with its value **does not change the observable behavior** of the program.
 
-Với:
+Given:
 
 ```python
 def double(x: int) -> int:
@@ -219,51 +219,51 @@ result = double(4) + double(4)
 assert result == 16
 ```
 
-Ta có thể suy luận:
+We can reason:
 
 \[
 \operatorname{double}(4)+\operatorname{double}(4)
 =8+8=16.
 \]
 
-Nếu `double` là hàm thuần, việc tính riêng từng lời gọi, tính một lần rồi dùng lại hoặc thay bằng giá trị không đổi kết quả quan sát được.
+If `double` is pure, evaluating each call separately, evaluating once and reusing, or substituting the value produces the same observable outcome.
 
-### 4.1. Trường hợp có tác dụng phụ
+### 4.1. Case with Side Effects
 
 ```python
-so_lan_goi = 0
+call_count = 0
 
 
-def tang_bo_dem() -> int:
-    global so_lan_goi
-    so_lan_goi += 1
-    return so_lan_goi
+def increment_counter() -> int:
+    global call_count
+    call_count += 1
+    return call_count
 
 
-assert tang_bo_dem() + tang_bo_dem() == 3
-assert so_lan_goi == 2
+assert increment_counter() + increment_counter() == 3
+assert call_count == 2
 ```
 
-Hai lời gọi **không tương đương** với việc lấy kết quả lần đầu rồi sử dụng lại hai lần; mỗi lời gọi vừa trả giá trị khác vừa thay đổi trạng thái.
+Two calls are **not equivalent** to taking the first call's result and using it twice; each call both returns a different value and mutates state.
 
-### 4.2. Lợi ích cho suy luận và kiểm thử
+### 4.2. Benefits for Reasoning and Testing
 
-Với hàm thuần, ta dễ:
+With pure functions, it is easy to:
 
-- Tính kết quả dự kiến từ đầu vào cụ thể.
-- Thử riêng từng hàm mà không cần reset trạng thái toàn cục.
-- Lặp lại kiểm thử mà không phụ thuộc thứ tự test khác.
-- Ghi nhớ kết quả (memoization) theo đầu vào khi bảo đảm đầu vào ổn định.
-- Thay thế cách cài đặt mà vẫn bảo toàn hợp đồng đầu vào–đầu ra.
-- Xây các tính chất toán học để kiểm tra nhiều trường hợp thay vì chỉ ví dụ rời rạc.
+- Compute expected results from concrete inputs.
+- Test each function in isolation without resetting global state.
+- Repeat tests without depending on the order of other tests.
+- Memoize results by input when input stability is ensured.
+- Swap implementations while preserving the input–output contract.
+- Formulate mathematical properties to check many cases rather than only isolated examples.
 
-Tuy nhiên, “có vẻ cùng đầu vào” chưa đủ nếu hàm dùng đối tượng mutable có thể bị thay đổi giữa các lần gọi. Khi nói về tính thuần phải xác định **giá trị đầu vào, trạng thái quan sát được và miền phép toán**.
+However, "seemingly identical inputs" are not enough if a function uses mutable objects that can change between calls. Talking about purity requires specifying **input values, observable state, and the operation domain**.
 
-## 5. Dữ liệu bất biến: không sửa giá trị đã tạo
+## 5. Immutable Data: Never Mutate Created Values
 
-**Bất biến** (*immutability*) là đặc tính một giá trị/đối tượng **không thể bị sửa tại chỗ** sau khi tạo theo giao diện ngữ nghĩa được xét. Nếu cần một trạng thái khác, ta tạo **giá trị mới**.
+**Immutability** is the property that a value/object **cannot be modified in place** after creation under the semantic interface considered. To obtain a different state, we construct a **new value**.
 
-### 5.1. Gán lại tên không phải sửa đối tượng
+### 5.1. Rebinding a Name Is Not Mutating an Object
 
 ```python
 x = 10
@@ -274,9 +274,9 @@ assert x == 11
 assert y == 10
 ```
 
-`int` của Python là kiểu bất biến. Phép `x = x + 1` làm tên `x` tham chiếu một giá trị khác; nó không sửa số nguyên cũ mà `y` đang tham chiếu.
+Python's `int` is immutable. `x = x + 1` makes the name `x` reference a different value; it does not modify the old integer that `y` references.
 
-### 5.2. Đối tượng mutable và alias
+### 5.2. Mutable Objects and Aliasing
 
 ```python
 a = [1, 2]
@@ -287,9 +287,9 @@ assert a == [1, 2, 3]
 assert b is a
 ```
 
-Hai tên chỉ cùng list; `append` sửa đối tượng, nên người dùng `a` cũng thấy thay đổi. Lỗi kiểu này thường xuất hiện khi nhiều hàm cùng thao tác một container mà không rõ ai sở hữu.
+Both names point to the same list; `append` mutates the object, so code using `a` also sees the change. Bugs like this commonly occur when multiple functions operate on one container without clear ownership.
 
-### 5.3. Sao chép nông chưa đảm bảo bất biến sâu
+### 5.3. Shallow Copying Does Not Guarantee Deep Immutability
 
 ```python
 original = [[1], [2]]
@@ -300,9 +300,9 @@ assert original == [[1, 9], [2]]
 assert copied[0] is original[0]
 ```
 
-`copy()` chỉ tạo list **ngoài cùng** mới; các list con vẫn được tham chiếu chung. Muốn áp dụng phong cách bất biến với dữ liệu lồng nhau, phải hiểu **đối tượng nào thực sự được phép thay đổi**.
+`copy()` creates only a new **outermost** list; the inner lists are still shared by reference. To apply an immutable style to nested data, one must know **which objects are actually permitted to change**.
 
-### 5.4. Tuple có thể chứa phần tử mutable
+### 5.4. Tuples Can Contain Mutable Elements
 
 ```python
 items = ([1, 2], "BK-127")
@@ -311,9 +311,9 @@ items[0].append(3)
 assert items == ([1, 2, 3], "BK-127")
 ```
 
-Không thể thay trực tiếp `items[0]` bằng một phần tử mới thông qua phép gán chỉ số trên tuple, nhưng phần tử đó là list có thể sửa. Do đó **tuple bất biến ở cấu trúc liên kết phần tử, không đảm bảo mọi đối tượng lồng trong nó đều bất biến**.
+You cannot directly replace `items[0]` with a new element via index assignment on a tuple, yet that element is a mutable list. Hence a **tuple is immutable in its slot bindings, without ensuring every nested object inside it is immutable**.
 
-### 5.5. `frozen=True` cũng chỉ bảo vệ một tầng
+### 5.5. `frozen=True` Also Protects Only One Level
 
 ```python
 from dataclasses import dataclass
@@ -327,11 +327,11 @@ class Book:
 
 book = Book("BK-127", ("algorithm", "basic"))
 
-# Không được gán lại trường như:
+# Attribute reassignment is disallowed:
 # book.book_id = "BK-128"
 ```
 
-`@dataclass(frozen=True)` ngăn những phép gán thuộc tính thông thường, nhưng không chứng minh “mọi dữ liệu lồng bên trong bất biến”.
+`@dataclass(frozen=True)` blocks ordinary attribute reassignments, yet does not prove "all nested data inside is immutable."
 
 ```python
 @dataclass(frozen=True)
@@ -344,17 +344,17 @@ book.tags.append("new")
 assert book.tags == ["algorithm", "new"]
 ```
 
-Nếu muốn giữ bất biến theo hợp đồng, chọn những kiểu trường thích hợp (chẳng hạn tuple chứa chuỗi) và kiểm soát dữ liệu vào. `frozen=True` không phải cơ chế chống sửa dữ liệu bởi mọi mã phản xạ hoặc can thiệp mức thấp.
+To maintain contractual immutability, choose appropriate field types (such as a tuple of strings) and validate incoming data. `frozen=True` is not a mechanism preventing modification via reflection or low-level internals.
 
-### 5.6. Vì sao bất biến giúp suy luận?
+### 5.6. Why Does Immutability Aid Reasoning?
 
-Khi một giá trị đã được kiểm tra và không bị sửa, các hàm phía sau có thể dựa vào những tính chất ấy mà không phải đoán thành phần khác đã thay đổi dữ liệu lúc nào.
+Once a value has been validated and cannot be modified, downstream functions can rely on those properties without guessing when another component might have altered the data.
 
-Trong hệ thống có nhiều luồng, dữ liệu thật sự bất biến cũng giảm nguy cơ **tranh chấp do ghi cùng đối tượng**. Nhưng nếu tác vụ còn thao tác tài nguyên chia sẻ như file, mạng hoặc DB, tính bất biến của một đối tượng **không tự khiến toàn bộ hệ thống an toàn đồng thời**.
+In multithreaded systems, genuinely immutable data also reduces the risk of **data races from concurrent writes to the same object**. Still, if an operation interacts with shared resources like files, networks, or databases, immutability of one object **does not automatically make the whole system concurrency-safe**.
 
-## 6. Tạo trạng thái mới thay vì thay đổi trạng thái cũ
+## 6. Creating New State Instead of Mutating Old State
 
-Ví dụ một bản ghi đầu sách với số bản còn có thể mượn:
+Consider a book title record with the number of copies currently available to borrow:
 
 ```python
 from dataclasses import dataclass, replace
@@ -368,7 +368,7 @@ class BookStock:
 
 def reserve_one(stock: BookStock) -> BookStock:
     if stock.available <= 0:
-        raise ValueError("Không còn bản khả dụng")
+        raise ValueError("No copies available")
     return replace(stock, available=stock.available - 1)
 
 
@@ -380,41 +380,41 @@ assert after.available == 2
 assert before is not after
 ```
 
-Hàm `reserve_one` trả về **bản ghi mới** mà không sửa `before`. Điều này có ích khi cần:
+`reserve_one` returns a **new record** without mutating `before`. This helps when you need to:
 
-- So sánh trạng thái trước/sau.
-- Kiểm thử tiền điều kiện và hậu điều kiện.
-- Hoàn tác hoặc lưu lịch sử phiên bản.
-- Tách quy tắc tính toán khỏi thao tác ghi cơ sở dữ liệu.
+- Compare before/after states.
+- Test preconditions and postconditions.
+- Support undo or keep version history.
+- Separate calculation rules from database writes.
 
-Nhưng có ba giới hạn quan trọng:
+Yet there are three key limitations:
 
-1. Dữ liệu `BookStock` chỉ là **ảnh chụp** tại một thời điểm. Hai request cùng lấy `available=1` vẫn có thể cùng tính ra `0`. Cần giao dịch/ràng buộc khi ghi để tránh mượn trùng.
-2. `replace` tạo instance mới; nếu có trường chứa đối tượng mutable thì các trường ấy có thể được chia sẻ qua tham chiếu.
-3. Tạo nhiều bản sao đối tượng có chi phí bộ nhớ/cấp phát; với dữ liệu lớn phải chọn cấu trúc phù hợp.
+1. `BookStock` is only a **snapshot** at a point in time. Two requests reading `available=1` can still both compute `0`. Transactions/constraints are needed when persisting to avoid double lending.
+2. `replace` constructs a new instance; if a field holds a mutable object, those fields may still be shared by reference.
+3. Allocating many object copies incurs memory/allocation cost; for large data, choose suitable structures.
 
-### 6.1. Một mô hình chuyển trạng thái thuần
+### 6.1. A Pure State-Transition Model
 
-Ta có thể xem hàm:
+We can view a function:
 
 \[
 f:S\times A\longrightarrow S'
 \]
 
-trong đó \(S\) là trạng thái, \(A\) là hành động và \(S'\) là trạng thái mới, chẳng hạn:
+where \(S\) is the state, \(A\) is the action, and \(S'\) is the new state, for example:
 
 \[
 \operatorname{reserveOne}(\operatorname{Stock}(3))
 =\operatorname{Stock}(2).
 \]
 
-Ý tưởng không đồng nghĩa hệ thống đã **ghi bền vững** trạng thái mới. Hàm thuần mô tả **quy tắc chuyển trạng thái**; thao tác lưu trữ và đồng bộ trạng thái thuộc tầng khác.
+This idea does not mean the system has **durably persisted** the new state. A pure function describes the **state-transition rule**; storage and state synchronization belong to another layer.
 
-## 7. Hàm bậc cao: truyền hàm như một giá trị
+## 7. Higher-Order Functions: Passing Functions as Values
 
-Một **hàm bậc cao** (*higher-order function*) nhận hàm làm đối số, trả một hàm, hoặc cả hai.
+A **higher-order function** accepts a function as an argument, returns a function, or both.
 
-### 7.1. Truyền quy tắc biến đổi vào một hàm
+### 7.1. Passing a Transformation Rule into a Function
 
 ```python
 from collections.abc import Callable, Iterable
@@ -438,9 +438,9 @@ def double(x: int) -> int:
 assert transform((1, 2, 3), double) == [2, 4, 6]
 ```
 
-`transform` không biết cụ thể “tăng hai lần” nghĩa là gì; nó áp dụng một phép biến đổi được cung cấp như giá trị. Khi `f` thuần, thao tác có thể dễ suy luận từ quan hệ đầu vào–đầu ra.
+`transform` does not know specifically what "doubling" means; it applies a transformation supplied as a value. When `f` is pure, the operation can be reasoned about easily from input–output relations.
 
-### 7.2. Hàm tạo ra hàm
+### 7.2. A Function That Returns a Function
 
 ```python
 from collections.abc import Callable
@@ -457,9 +457,9 @@ assert add_five(10) == 15
 assert add_by(2)(10) == 12
 ```
 
-Hàm `add_by` trả một **closure** tham chiếu `amount` từ phạm vi định nghĩa. Với số nguyên bất biến và không có trạng thái ngoài, phép biến đổi kết quả có thể được dùng như hàm thuần.
+`add_by` returns a **closure** capturing `amount` from its enclosing scope. With immutable integers and no external state, the resulting transformation can be used as a pure function.
 
-### 7.3. Hàm bậc cao không tự làm mọi thứ thuần
+### 7.3. Higher-Order Functions Do Not Automatically Make Everything Pure
 
 ```python
 log: list[int] = []
@@ -475,23 +475,23 @@ assert result == [2, 4, 6]
 assert log == [1, 2, 3]
 ```
 
-`transform` nhận một hàm có tác dụng phụ nên lời gọi **cũng tạo tác dụng phụ**, dù `transform` không trực tiếp gọi API hay sửa biến global. Muốn phân tích độ thuần của một pipeline, phải xét **cả các hàm được truyền vào**.
+`transform` receives a function with side effects, so the call **also produces side effects**, even though `transform` itself does not call APIs or edit globals. Analyzing a pipeline's purity requires checking **all functions passed into it**.
 
-## 8. `map`, `filter`, comprehension: các phép biến đổi thường gặp
+## 8. `map`, `filter`, and Comprehensions: Common Transformations
 
-Với một dãy số lượng:
+Given a sequence of counts:
 
 ```python
 counts = [0, 3, -1, 4, 0, 2]
 ```
 
-Ta có thể diễn đạt:
+We can express:
 
-- **`filter`:** giữ phần tử thỏa điều kiện.
-- **`map`:** biến đổi từng phần tử.
-- **`reduce`/fold:** kết hợp nhiều phần tử thành một giá trị tích lũy.
+- **`filter`:** keep elements satisfying a condition.
+- **`map`:** transform each element.
+- **`reduce`/fold:** combine elements into one accumulated value.
 
-### 8.1. Lọc bằng `filter` hoặc comprehension
+### 8.1. Filtering with `filter` or a Comprehension
 
 ```python
 counts = [0, 3, -1, 4, 0, 2]
@@ -504,9 +504,9 @@ assert positive_again == positive
 assert counts == [0, 3, -1, 4, 0, 2]
 ```
 
-Hai cách đều tạo kết quả chứa những số dương. Trong Python, comprehension thường dễ đọc với biểu thức ngắn; `filter` có ích khi đã có một hàm vị từ đặt tên riêng.
+Both ways yield the positive numbers. In Python, comprehensions are often easier to read for short expressions; `filter` is handy when a named predicate function already exists.
 
-### 8.2. Ánh xạ bằng `map` hoặc comprehension
+### 8.2. Mapping with `map` or a Comprehension
 
 ```python
 positive = [3, 4, 2]
@@ -518,9 +518,9 @@ assert doubled == [6, 8, 4]
 assert doubled_again == doubled
 ```
 
-`map` giữ thứ tự tương ứng của các phần tử trong đầu vào được duyệt. Nó **không tự làm tăng tốc nhờ chạy song song** trong Python. Gọi `map` không đồng nghĩa “MapReduce phân tán”.
+`map` preserves the relative order of elements from the traversed input. It **does not automatically speed up via parallel execution** in Python. Calling `map` does not mean "distributed MapReduce."
 
-### 8.3. Pipeline lọc rồi ánh xạ
+### 8.3. Filter-Then-Map Pipeline
 
 ```python
 counts = [0, 3, -1, 4, 0, 2]
@@ -529,33 +529,33 @@ result = [n * 2 for n in counts if n > 0]
 assert result == [6, 8, 4]
 ```
 
-Viết một comprehension tránh tạo list trung gian ở giữa nếu chỉ cần kết quả cuối. Nhưng với pipeline dài, đặt tên cho các bước có thể giúp kiểm chứng ý nghĩa và debug tốt hơn.
+Writing a single comprehension avoids allocating an intermediate list when only the final result is needed. Yet for long pipelines, naming intermediate steps can aid semantic verification and debugging.
 
-### 8.4. Dữ liệu có thứ tự và vấn đề thay đổi vị trí
+### 8.4. Ordered Data and Position Shifting
 
-`map` thông thường giữ số lượng và thứ tự phần tử đầu ra tương ứng; `filter` có thể **giảm số phần tử**. Điều này quan trọng nếu bản ghi có quan hệ với chỉ số ban đầu. Khi cần nối kết quả về lại nguồn, nên dùng **định danh ổn định** thay vì coi vị trí sau lọc vẫn là vị trí cũ.
+`map` normally preserves element count and positional correspondence; `filter` can **reduce the element count**. This matters when records relate to original indices. When linking results back to their source, use **stable identifiers** rather than assuming post-filter indices equal original positions.
 
-### 8.5. Không nên che mất lỗi dữ liệu bằng lọc tùy tiện
+### 8.5. Do Not Hide Data Errors Behind Arbitrary Filtering
 
-Nếu `-1` đại diện cho giá trị tồn kho **không hợp lệ**, việc lọc `n > 0` có thể âm thầm bỏ dữ liệu lỗi. Cần phân biệt:
+If `-1` represents an **invalid** stock count, filtering `n > 0` can silently drop bad data. Distinguish:
 
-- “Lọc ra các đầu sách **còn bản khả dụng**” là một yêu cầu truy vấn.
-- “Bỏ tất cả bản ghi tồn kho âm mà không báo lỗi” có thể che giấu sai phạm bất biến.
+- "Filter titles that **have available copies**" is a query requirement.
+- "Drop all records with negative stock without raising an error" may hide invariant violations.
 
-Một pipeline đúng cần có bước **xác thực dữ liệu** thích hợp trước khi lấy những bản ghi được phép xử lý.
+A correct pipeline needs an appropriate **data validation** step before selecting records eligible for processing.
 
-## 9. Fold/reduce: gom dãy thành một kết quả
+## 9. Fold/Reduce: Collapsing a Sequence into One Result
 
-Phép **fold** xử lý dãy theo một quy tắc tích lũy. Với một hàm kết hợp `combine(acc, x)` và giá trị khởi tạo `initial`:
+A **fold** processes a sequence with an accumulation rule. Given a combining function `combine(acc, x)` and an initial value `initial`:
 
 \[
 acc_0=initial,\qquad
 acc_{i+1}=\operatorname{combine}(acc_i,x_i).
 \]
 
-Kết quả sau \(n\) phần tử là \(acc_n\).
+The result after \(n\) elements is \(acc_n\).
 
-### 9.1. Tổng và `reduce`
+### 9.1. Sum and `reduce`
 
 ```python
 from functools import reduce
@@ -567,28 +567,28 @@ assert total == 9
 assert sum(values) == 9
 ```
 
-Với phép cộng số nguyên, `sum` thường ngắn gọn và phù hợp hơn `reduce`. Mục tiêu dùng `reduce` ở đây là thấy **mô hình tích lũy**, có thể áp dụng cho nhiều loại kết quả.
+For integer addition, `sum` is shorter and more idiomatic than `reduce`. The purpose of using `reduce` here is seeing the **accumulation pattern**, which applies to many result types.
 
-### 9.2. Giá trị khởi tạo là một phần của đặc tả
+### 9.2. The Initial Value Is Part of the Specification
 
 ```python
 assert reduce(lambda acc, x: acc + x, [], 0) == 0
 assert reduce(lambda acc, x: acc * x, [], 1) == 1
 ```
 
-Tổng của dãy rỗng thường có giá trị đơn vị 0; tích của dãy rỗng có giá trị đơn vị 1. Nếu không truyền initial cho `reduce` trên dãy rỗng, Python phát sinh `TypeError` vì không có phần tử đầu để bắt đầu tích lũy.
+The sum of an empty sequence typically has identity 0; the product of an empty sequence has identity 1. Omitting `initial` when calling `reduce` on an empty sequence raises `TypeError` because there is no first element to start accumulation.
 
-### 9.3. Không phải mọi phép gộp đều giao hoán hoặc kết hợp
+### 9.3. Not Every Combining Operation Is Commutative or Associative
 
-Với phép trừ:
+With subtraction:
 
 \[
 (10-3)-2=5,\qquad 10-(3-2)=9.
 \]
 
-Vì vậy thay đổi dấu ngoặc hoặc thứ tự của phép trừ có thể thay đổi kết quả. Những phép fold **phụ thuộc thứ tự** không được tùy tiện chia nhỏ, sắp xếp lại hay tính song song.
+Changing parentheses or order in subtraction changes the result. **Order-dependent** folds must not be arbitrarily split, reordered, or parallelized.
 
-Ngay cả phép cộng số thực cũng không kết hợp chính xác tuyệt đối do làm tròn:
+Even floating-point addition is not strictly associative due to rounding:
 
 ```python
 a, b, c = 1e16, -1e16, 1.0
@@ -596,54 +596,54 @@ assert (a + b) + c == 1.0
 assert a + (b + c) == 0.0
 ```
 
-### 9.4. Khi nào có thể gộp song song?
+### 9.4. When Can Folds Be Combined in Parallel?
 
-Nếu phép toán có **tính kết hợp** và **phần tử đơn vị** phù hợp, ta thường có cấu trúc đại số thuận tiện để chia dữ liệu thành nhiều khối rồi gộp kết quả. Đây là ý tưởng liên quan tới *monoid*.
+If an operation is **associative** with a suitable **identity element**, we have an algebraic structure convenient for splitting data into chunks and merging partial results. This relates to a *monoid*.
 
-Ví dụ nối các danh sách **theo đúng thứ tự**:
+For example, concatenating lists **in exact order**:
 
 \[
 (A+B)+C=A+(B+C)
 \]
 
-theo phép nối dãy, với dãy rỗng làm phần tử đơn vị. Nối dãy không **giao hoán**: `A+B` thường khác `B+A`, nên vẫn phải bảo toàn thứ tự các khối.
+under sequence concatenation, with the empty sequence as identity. Sequence concatenation is not **commutative**: `A+B` usually differs from `B+A`, so chunk order must still be preserved.
 
-Lưu ý tính kết hợp nói về **giá trị kết quả**, không đảm bảo các cách cài đặt có cùng chi phí cấp phát/sao chép.
+Note that associativity speaks to **result values**, not guaranteeing that different implementations have identical allocation/copying costs.
 
-## 10. Hợp thành hàm: từ bước nhỏ đến quy trình lớn
+## 10. Function Composition: From Small Steps to Large Workflows
 
-Cho hai hàm:
+Given two functions:
 
 \[
 g:A\to B,\qquad f:B\to C,
 \]
 
-ta có thể **hợp thành**:
+we can **compose** them:
 
 \[
 (f\circ g)(x)=f(g(x)).
 \]
 
-Điều kiện quan trọng là **đầu ra của \(g\)** phải phù hợp với **đầu vào của \(f\)**.
+The key requirement is that the **output of \(g\)** must match the **input of \(f\)**.
 
-### 10.1. Ví dụ đơn giản
+### 10.1. Simple Example
 
 ```python
-def tang_hai(x: int) -> int:
+def add_two(x: int) -> int:
     return x + 2
 
 
-def binh_phuong(x: int) -> int:
+def square(x: int) -> int:
     return x * x
 
 
-assert binh_phuong(tang_hai(3)) == 25
-assert tang_hai(binh_phuong(3)) == 11
+assert square(add_two(3)) == 25
+assert add_two(square(3)) == 11
 ```
 
-**Thứ tự hợp thành quan trọng.** Nói chung \(f\circ g\neq g\circ f\). Phép biến đổi “tăng 2 rồi bình phương” khác “bình phương rồi tăng 2”.
+**Composition order matters.** In general \(f\circ g\neq g\circ f\). "Add 2 then square" differs from "square then add 2."
 
-### 10.2. Tạo hàm hợp thành
+### 10.2. Building a Compose Function
 
 ```python
 from collections.abc import Callable
@@ -663,23 +663,23 @@ def compose(
     return combined
 
 
-def tang_hai(x: int) -> int:
+def add_two(x: int) -> int:
     return x + 2
 
 
-def binh_phuong(x: int) -> int:
+def square(x: int) -> int:
     return x * x
 
 
-tang_roi_binh_phuong = compose(binh_phuong, tang_hai)
-assert tang_roi_binh_phuong(3) == 25
+add_then_square = compose(square, add_two)
+assert add_then_square(3) == 25
 ```
 
-Hàm `compose` là một **hàm bậc cao**. Các biến kiểu `A`, `B`, `C` diễn đạt quan hệ giữa những bước trong công cụ kiểm tra kiểu Python. Chú thích kiểu Python **không tự kiểm tra toàn bộ quan hệ ấy tại runtime**; cần checker nếu muốn chẩn đoán tĩnh.
+`compose` is a **higher-order function**. Type variables `A`, `B`, `C` express the relationship across steps for Python type checkers. Python type annotations **do not enforce all those relationships at runtime**; run a static checker for static diagnostics.
 
-### 10.3. Một cách đọc theo thứ tự trái–phải
+### 10.3. Left-to-Right Reading Order
 
-Với các pipeline dữ liệu, nhiều người thích đọc:
+For data pipelines, many people prefer reading:
 
 ```text
 raw
@@ -689,39 +689,39 @@ raw
   -> summarize
 ```
 
-Trong Python, có thể viết bằng tên trung gian:
+In Python, this can be written with intermediate variables:
 
 ```python
-def chuan_hoa(ma: str) -> str:
-    return ma.strip().upper()
+def normalize(code: str) -> str:
+    return code.strip().upper()
 
 
-def co_tien_to_bk(ma: str) -> bool:
-    return ma.startswith("BK-")
+def has_bk_prefix(code: str) -> bool:
+    return code.startswith("BK-")
 
 
 raw = "  bk-127  "
-normalized = chuan_hoa(raw)
-valid = co_tien_to_bk(normalized)
+normalized = normalize(raw)
+valid = has_bk_prefix(normalized)
 
 assert normalized == "BK-127"
 assert valid is True
 ```
 
-Tên trung gian không làm phép biến đổi bớt “hàm”. Ngược lại, chúng giúp debug khi pipeline dài và tạo chỗ để kiểm tra **hậu điều kiện của mỗi bước**.
+Intermediate names do not make transformations less "functional." On the contrary, they aid debugging in long pipelines and provide places to check **each step's postcondition**.
 
-### 10.4. Khớp kiểu chưa đủ: phải khớp ý nghĩa
+### 10.4. Matching Types Is Not Enough: Semantics Must Match
 
-Hai bước đều có kiểu `str -> str` vẫn có thể không hợp thành hợp lệ về nghiệp vụ. Ví dụ:
+Two steps both typed `str -> str` can still be invalid to compose in the business domain. For example:
 
-- Một hàm trả mã ISBN dưới dạng chuỗi.
-- Hàm khác nhận chuỗi nhưng hiểu đó là ID người dùng.
+- One function returns an ISBN string.
+- Another function expects a string representing a user ID.
 
-Kiểu `str` phù hợp nhưng **ngữ nghĩa định danh** không phù hợp. Trong hệ thống lớn, có thể dùng kiểu bọc `BookId`/`UserId` và kiểm tra điều kiện trước–sau để tránh ghép nhầm hai bước.
+The `str` type matches, yet the **identifier semantics** do not. In large systems, wrapper types like `BookId`/`UserId` and pre/post-condition checks help prevent wiring incompatible steps.
 
-### 10.5. Hợp thành có thể tăng khả năng thay thế
+### 10.5. Composition Can Improve Substitutability
 
-Nếu bước chuẩn hóa ID thay đổi, nhưng vẫn bảo toàn hợp đồng đầu ra, những bước sau không cần biết chi tiết cài đặt:
+If the ID normalization step changes while preserving its output contract, later steps do not need to know implementation details:
 
 ```python
 def normalize_book_id(raw: str) -> str:
@@ -732,11 +732,11 @@ def is_book_id(value: str) -> bool:
     return value.startswith("BK-") and len(value) > 3
 ```
 
-Từng hàm nhỏ dễ được kiểm thử; tuy nhiên việc hợp thành phải kiểm tra toàn bộ pipeline trên **dữ liệu thật**, nhất là khi chính sách chuẩn hóa có thể làm hai mã khác nhau trở thành một mã.
+Each small function is easy to test; however, the composed pipeline must still be tested on **real data**, especially if normalization rules can collapse two distinct codes into one.
 
-## 11. Biến đổi dữ liệu có cấu trúc, không chỉ các con số
+## 11. Transforming Structured Data, Not Just Numbers
 
-Để minh họa phong cách hàm trong nghiệp vụ, ta định nghĩa bản ghi đầu sách:
+To illustrate the functional style in business logic, define a book title record:
 
 ```python
 from dataclasses import dataclass
@@ -752,13 +752,13 @@ class Book:
 
 
 catalog: tuple[Book, ...] = (
-    Book("BK-101", "Tư duy tính toán", "CS", 3, 100_000),
-    Book("BK-102", "Lịch sử toán học", "MATH", 0, 150_000),
-    Book("BK-103", "Cấu trúc dữ liệu", "CS", 2, 120_000),
+    Book("BK-101", "Computational Thinking", "CS", 3, 100_000),
+    Book("BK-102", "History of Mathematics", "MATH", 0, 150_000),
+    Book("BK-103", "Data Structures", "CS", 2, 120_000),
 )
 ```
 
-Hàm lọc:
+Filtering function:
 
 ```python
 def books_available(books: tuple[Book, ...]) -> tuple[Book, ...]:
@@ -770,21 +770,21 @@ assert tuple(
 ) == ("BK-101", "BK-103")
 ```
 
-Hàm chuyển đổi:
+Formatting transformation:
 
 ```python
 def to_display(book: Book) -> str:
-    return f"{book.title} ({book.available} bản)"
+    return f"{book.title} ({book.available} copies)"
 
 
 visible = tuple(to_display(book) for book in books_available(catalog))
 assert visible == (
-    "Tư duy tính toán (3 bản)",
-    "Cấu trúc dữ liệu (2 bản)",
+    "Computational Thinking (3 copies)",
+    "Data Structures (2 copies)",
 )
 ```
 
-Hàm tổng hợp:
+Aggregation function:
 
 ```python
 def total_available(books: tuple[Book, ...]) -> int:
@@ -794,11 +794,11 @@ def total_available(books: tuple[Book, ...]) -> int:
 assert total_available(catalog) == 5
 ```
 
-Mỗi hàm diễn đạt **một phép biến đổi** và không sửa `catalog`. Điều này làm kết quả dễ dự đoán và kiểm thử, nhưng không có nghĩa rằng `catalog` tự động là dữ liệu hợp lệ: nếu có `available=-2`, hàm tổng hợp vẫn cộng -2. Quy tắc xác thực là một bước riêng cần được thực hiện tại ranh giới dữ liệu.
+Each function expresses **one transformation** and does not modify `catalog`. This makes results predictable and testable, yet does not mean `catalog` is automatically valid data: if an entry has `available=-2`, the sum still adds -2. Validation is a separate step required at the data boundary.
 
-### 11.1. Biểu diễn kết quả bằng record thay vì tuple thiếu ngữ nghĩa
+### 11.1. Representing Results with Records Instead of Unlabeled Tuples
 
-Để truyền kết quả qua nhiều bước, một cấu trúc có tên trường có thể rõ hơn một tuple dài:
+To pass results across multiple steps, a structure with named fields can be clearer than a long tuple:
 
 ```python
 @dataclass(frozen=True)
@@ -818,23 +818,23 @@ def summarize(books: tuple[Book, ...]) -> CatalogSummary:
 assert summarize(catalog) == CatalogSummary(2, 5)
 ```
 
-Lớp `CatalogSummary` là một **kiểu dữ liệu cho kết quả**, không mâu thuẫn với phong cách hàm. **Lập trình hàm không cấm định nghĩa class hoặc kiểu bản ghi**; điều quan trọng là ai được thay đổi trạng thái và các phép biến đổi có phụ thuộc ngầm hay không.
+`CatalogSummary` is a **data type for results**, completely compatible with functional style. **Functional programming does not forbid defining classes or record types**; what matters is who is allowed to mutate state and whether transformations have hidden dependencies.
 
-### 11.2. Tiền điều kiện và hậu điều kiện
+### 11.2. Preconditions and Postconditions
 
-Hàm `summarize` có thể được đặc tả:
+`summarize` can be specified as:
 
-- Tiền điều kiện: tất cả bản ghi có `available >= 0` và danh tính đầu sách hợp lệ.
-- Hậu điều kiện: `available_titles` bằng số bản ghi có `available > 0`; `available_copies` bằng tổng `available` của các bản ghi ấy.
-- Tính bất biến: dữ liệu đầu vào không thay đổi.
+- Precondition: all records have `available >= 0` and valid title identities.
+- Postcondition: `available_titles` equals the count of records with `available > 0`; `available_copies` equals the sum of `available` across those records.
+- Invariant: input data is unchanged.
 
-Định nghĩa rõ điều kiện giúp xây kiểm thử và xác định đâu là **bước xác thực** phải thực hiện trước khi cho phép ghi dữ liệu.
+Explicit conditions help build tests and clarify which **validation steps** must execute before persisting data.
 
-## 12. Lười (*lazy*) và tính ngay (*eager*)
+## 12. Lazy vs. Eager Evaluation
 
-Trong Python, `map` và `filter` trả về iterator; generator expression cũng tạo iterator. Chúng có thể **chưa thực hiện phép biến đổi ngay** khi được tạo.
+In Python, `map` and `filter` return iterators; generator expressions also create iterators. They may **defer running the transformation** until consumed.
 
-### 12.1. Khi nào hàm được gọi?
+### 12.1. When Is the Function Called?
 
 ```python
 events: list[int] = []
@@ -846,7 +846,7 @@ def double_and_log(x: int) -> int:
 
 
 iterator = map(double_and_log, [1, 2, 3])
-assert events == []           # Chưa tiêu thụ iterator.
+assert events == []           # Iterator not yet consumed.
 
 first = next(iterator)
 assert first == 2
@@ -857,20 +857,20 @@ assert rest == [4, 6]
 assert events == [1, 2, 3]
 ```
 
-Ví dụ dùng một hàm có tác dụng phụ để **quan sát thời điểm** biến đổi. Trong pipeline mong muốn thuần, hàm truyền vào `map` nên không phụ thuộc log hay trạng thái global như vậy.
+This example uses a side-effecting function to **observe timing** of transformations. In a pipeline intended to be pure, the function passed to `map` should not rely on logging or global state like this.
 
-### 12.2. Một iterator có thể chỉ đi qua một lần
+### 12.2. An Iterator Can Be Traversed Only Once
 
 ```python
 items = (x * 2 for x in (1, 2, 3))
 
 assert list(items) == [2, 4, 6]
-assert list(items) == []      # Iterator đã bị tiêu thụ.
+assert list(items) == []      # Iterator has been exhausted.
 ```
 
-Đừng coi iterator như một danh sách bất biến có thể duyệt đi duyệt lại mãi. Việc tiêu thụ nó **thay đổi trạng thái của iterator**, dù phép toán bên trong có thể là hàm thuần.
+Do not treat an iterator like an immutable list that can be looped over repeatedly forever. Consuming it **mutates the iterator's internal state**, even if the inner operation is pure.
 
-### 12.3. Đầu vào mutable có thể đổi trước lúc tiêu thụ
+### 12.3. Mutable Inputs Can Change Before Consumption
 
 ```python
 numbers = [1, 2]
@@ -880,9 +880,9 @@ numbers.append(3)
 assert list(result) == [2, 4, 6]
 ```
 
-Iterator chưa xử lý list lúc được tạo. Sau đó list được thêm phần tử trước khi tiêu thụ, nên kết quả phản ánh nội dung tại lúc duyệt trong ví dụ này. Hành vi cụ thể khi **thay đổi container trong lúc đang duyệt** phụ thuộc kiểu container và thường không nên dựa vào nếu chưa có hợp đồng rõ.
+The iterator had not processed the list when created. The list was extended before consumption, so the result reflects the contents at traversal time in this example. Specific behavior when **mutating a container during iteration** depends on container type and should generally not be relied upon without clear contracts.
 
-Nếu cần một **ảnh chụp ổn định**, có thể tạo tuple từ dữ liệu đầu vào trước khi lập iterator:
+If a **stable snapshot** is needed, create a tuple from input data before building the iterator:
 
 ```python
 numbers = [1, 2]
@@ -893,22 +893,22 @@ numbers.append(3)
 assert list(result) == [2, 4]
 ```
 
-### 12.4. Lazy giúp gì và gây khó gì?
+### 12.4. What Does Laziness Help and Complicate?
 
-Lợi ích:
+Benefits:
 
-- Không cần giữ toàn bộ kết quả trung gian trong bộ nhớ.
-- Có thể **dừng sớm** khi đã tìm được phần tử cần thiết.
-- Có thể xử lý dữ liệu lớn theo luồng.
+- Avoids storing all intermediate results in memory.
+- Supports **short-circuiting** once a desired element is found.
+- Can stream large datasets incrementally.
 
-Đánh đổi:
+Trade-offs:
 
-- Thời điểm lỗi và tác dụng phụ xảy ra **khi tiêu thụ**, không phải khi định nghĩa pipeline.
-- Iterator có thể bị tiêu thụ chỉ một lần.
-- Tài nguyên như file/socket có thể phải giữ mở trong suốt quá trình duyệt.
-- Việc debug nhiều tầng iterator đôi khi khó hơn các bước đã tính sẵn.
+- Errors and side effects occur **at consumption time**, not at pipeline definition time.
+- Iterators can be consumed only once.
+- Resources like files/sockets may have to stay open throughout traversal.
+- Debugging multi-stage iterators can be harder than inspecting eager steps.
 
-### 12.5. `any` và dừng sớm
+### 12.5. `any` and Early Stopping
 
 ```python
 def contains_negative(numbers: tuple[int, ...]) -> bool:
@@ -919,13 +919,13 @@ assert contains_negative((2, 5, -1, 9)) is True
 assert contains_negative((2, 5, 9)) is False
 ```
 
-`any` dừng khi gặp một giá trị truthy. Nếu điều kiện có tác dụng phụ, những phần tử sau có thể **không được xử lý**. Vì vậy hãy dùng các hàm duyệt dừng sớm khi mục tiêu là **xác định một điều kiện**, không phải “bắt buộc chạy một hành động cho mọi phần tử”.
+`any` stops as soon as it encounters a truthy value. If the condition had side effects, subsequent elements would **not be processed**. Therefore use short-circuiting functions when the goal is **testing a condition**, not "forcing an action to run for every element."
 
-## 13. Hàm thuần và xử lý lỗi: đừng giấu thất bại
+## 13. Pure Functions and Error Handling: Don't Hide Failures
 
-Một pipeline dữ liệu thực tế phải phân biệt **giá trị hợp lệ** với **dữ liệu không phù hợp**. Không nên âm thầm lọc bỏ lỗi rồi coi kết quả là đầy đủ.
+A real data pipeline must separate **valid values** from **invalid data**. Never silently filter out errors and pretend the output is complete.
 
-### 13.1. Hàm xác thực như phép biến đổi có hợp đồng
+### 13.1. Validation Functions as Contracted Transformations
 
 ```python
 from dataclasses import dataclass
@@ -938,18 +938,18 @@ class ValidQuantity:
 
 def validate_quantity(raw: object) -> ValidQuantity:
     if type(raw) is not int:
-        raise TypeError("Số lượng phải là số nguyên, không phải bool/chuỗi")
+        raise TypeError("Quantity must be an integer, not bool/str")
     if not 1 <= raw <= 5:
-        raise ValueError("Số lượng phải nằm trong [1,5]")
+        raise ValueError("Quantity must be in [1,5]")
     return ValidQuantity(raw)
 
 
 assert validate_quantity(3) == ValidQuantity(3)
 ```
 
-Hàm chỉ tính từ đầu vào và không sửa trạng thái ngoài. Trong một số cách diễn giải, **ném ngoại lệ** được coi là hiệu ứng điều khiển luồng cần mô hình hóa riêng; dù không sửa trạng thái, nó không còn là một **hàm tổng** trả giá trị bình thường với mọi đầu vào. Nếu muốn hợp thành lỗi như dữ liệu, có thể trả một kiểu kết quả tường minh.
+This function computes solely from its input and mutates no external state. Under some interpretations, **raising exceptions** is considered a control-flow effect requiring separate modeling; even without mutating state, it is no longer a **total function** returning a normal value for every input. To compose errors as data, return an explicit result type.
 
-### 13.2. Mô hình hóa thành công/thất bại như giá trị
+### 13.2. Modeling Success/Failure as Values
 
 ```python
 from dataclasses import dataclass
@@ -971,20 +971,20 @@ QuantityResult: TypeAlias = Ok | Err
 
 def parse_quantity(raw: object) -> QuantityResult:
     if type(raw) is not int:
-        return Err("quantity phải là int")
+        return Err("quantity must be int")
     if not 1 <= raw <= 5:
-        return Err("quantity nằm ngoài [1,5]")
+        return Err("quantity out of [1,5]")
     return Ok(raw)
 
 
 assert parse_quantity(3) == Ok(3)
-assert parse_quantity("3") == Err("quantity phải là int")
-assert parse_quantity(0) == Err("quantity nằm ngoài [1,5]")
+assert parse_quantity("3") == Err("quantity must be int")
+assert parse_quantity(0) == Err("quantity out of [1,5]")
 ```
 
-Ở đây `parse_quantity` biểu diễn **một kết quả có hai nhánh**, thay vì truyền dữ liệu lỗi xuống bước sau rồi để phép toán bất ngờ thất bại.
+Here `parse_quantity` explicitly represents a **two-branch result**, rather than passing bad data downstream to fail unexpectedly later.
 
-### 13.3. Chỉ đi tiếp nếu bước trước thành công
+### 13.3. Proceeding Only When the Previous Step Succeeded
 
 ```python
 def double_checked(raw: object) -> QuantityResult:
@@ -995,40 +995,40 @@ def double_checked(raw: object) -> QuantityResult:
 
 
 assert double_checked(3) == Ok(6)
-assert double_checked("3") == Err("quantity phải là int")
+assert double_checked("3") == Err("quantity must be int")
 ```
 
-Ý tưởng này thường xuất hiện dưới dạng **Result/Either** trong những thư viện hoặc ngôn ngữ lập trình hàm. Có thể tạo các toán tử `map`, `bind/flatMap` để hợp thành những bước chỉ chạy khi bước trước đã thành công.
+This idea commonly appears as **Result/Either** in functional libraries and languages. Operators like `map` and `bind/flatMap` can compose steps that execute only when prior steps succeeded.
 
-**Chú ý:** kiểu trả `Ok/Err` không thay thế tự động việc kiểm tra quyền, tồn kho hoặc giao dịch DB. Nó làm **luồng thất bại tường minh** hơn trong phần tính toán.
+**Note:** an `Ok/Err` return type does not automatically replace permission checks, inventory validation, or DB transactions. It makes **failure flows explicit** inside the computation layer.
 
-### 13.4. Phải xác định ngữ nghĩa của lỗi
+### 13.4. Error Semantics Must Be Specified
 
-Một lỗi có thể thuộc các nhóm:
+An error may belong to distinct categories:
 
-- Dữ liệu đầu vào không đúng hợp đồng.
-- Trạng thái nghiệp vụ không cho phép.
-- Lỗi I/O hoặc dịch vụ ngoài tạm thời.
-- Bug trong mã nguồn.
+- Input data violating the contract.
+- Disallowed business state.
+- Temporary I/O or external service failure.
+- Bug in the source code.
 
-Không nên bắt mọi `Exception` rồi chuyển thành `Err("Có lỗi")` như nhau, vì sẽ che giấu bug và làm khó việc thử lại. Những hiệu ứng bên ngoài có thể cần chính sách retry, rollback hoặc báo lỗi riêng.
+Do not catch every `Exception` and convert them all uniformly into `Err("An error occurred")`, as that hides bugs and complicates retries. External effects may need dedicated retry, rollback, or reporting policies.
 
-## 14. Functional core, imperative shell: kiến trúc hòa giải với thế giới thực
+## 14. Functional Core, Imperative Shell: Reconciling with the Real World
 
-Mô hình **functional core / imperative shell** chia chương trình thành:
+The **functional core / imperative shell** architecture splits a program into:
 
-- **Functional core:** phần lõi thực hiện các phép tính quy tắc nghiệp vụ từ dữ liệu đầu vào và trả giá trị; cố gắng giữ hàm thuần.
-- **Imperative shell:** phần vỏ tương tác với HTTP, thời gian, ngẫu nhiên, file, database, log và tài nguyên khác; đưa dữ liệu đã đọc vào lõi, rồi thực thi các kết quả/ý định ghi cần thiết.
+- **Functional core:** the inner core computing business rules from inputs and returning values; kept pure where possible.
+- **Imperative shell:** the outer shell interacting with HTTP, time, randomness, files, databases, logs, and other resources; feeds read data into the core, then executes the resulting write intents/responses.
 
 ```mermaid
 flowchart LR
-    A["HTTP / file / database"] --> B["Shell: đọc, xác thực, cấp dữ liệu"]
-    B --> C["Core: hàm thuần tính kết quả"]
-    C --> D["Shell: giao dịch, ghi, phản hồi"]
-    D --> E["Hệ thống bên ngoài"]
+    A["HTTP / file / database"] --> B["Shell: read, auth, supply data"]
+    B --> C["Core: pure function computes result"]
+    C --> D["Shell: transaction, write, respond"]
+    D --> E["External systems"]
 ```
 
-### 14.1. Ví dụ kiểm tra một lượt mượn
+### 14.1. Example: Checking a Borrow Request
 
 ```python
 from dataclasses import dataclass
@@ -1047,56 +1047,56 @@ def decide_borrow(
     user_active: bool,
 ) -> BorrowDecision:
     if available < 0 or quantity <= 0:
-        return BorrowDecision(False, "Dữ liệu không hợp lệ", available)
+        return BorrowDecision(False, "Invalid data", available)
     if not user_active:
-        return BorrowDecision(False, "Tài khoản bị khóa", available)
+        return BorrowDecision(False, "Account locked", available)
     if quantity > available:
-        return BorrowDecision(False, "Không đủ bản sách", available)
-    return BorrowDecision(True, "Được phép", available - quantity)
+        return BorrowDecision(False, "Insufficient copies", available)
+    return BorrowDecision(True, "Allowed", available - quantity)
 
 
-assert decide_borrow(3, 2, True) == BorrowDecision(True, "Được phép", 1)
+assert decide_borrow(3, 2, True) == BorrowDecision(True, "Allowed", 1)
 assert decide_borrow(1, 2, True).allowed is False
 ```
 
-Hàm lõi **không đọc cơ sở dữ liệu** và không tạo phiếu mượn thật. Nó nhận ảnh chụp trạng thái và trả quyết định dự kiến.
+The core function **does not read the database** and creates no real loan record. It accepts a state snapshot and returns the intended decision.
 
-### 14.2. Vỏ thực hiện những bước có tác dụng phụ
+### 14.2. The Shell Executes Side-Effecting Steps
 
 Pseudocode:
 
 ```text
 BEGIN TRANSACTION
-    Đọc số bản khả dụng và trạng thái người dùng
+    Read available copy count and user status
     decision = decide_borrow(available, quantity, user_active)
-    Nếu decision.allowed == false:
-        ROLLBACK / trả lỗi nghiệp vụ
-    Nếu được phép:
-        Thực hiện cập nhật có điều kiện và bảo vệ bất biến
-        Tạo phiếu mượn trong cùng giao dịch
+    If decision.allowed == false:
+        ROLLBACK / return business rejection
+    If allowed:
+        Perform conditional update protecting invariant
+        Create loan record within same transaction
         COMMIT
 END
 ```
 
-**Điểm quan trọng:** quyết định thuần dựa trên **ảnh chụp** không đủ để ngăn hai request cùng mượn bản cuối. Khi shell ghi, cơ sở dữ liệu vẫn phải giữ ràng buộc và phối hợp giao dịch phù hợp. Thiết kế đúng là **tính toán rõ ràng + bảo vệ cập nhật**, không phải chỉ tính xong rồi ghi tùy ý.
+**Crucial point:** a pure decision based on a **snapshot** cannot by itself prevent two concurrent requests from borrowing the last copy. When the shell writes, the database must still enforce constraints and coordinate transactions appropriately. Correct design is **clear computation + protected updates**, not computing purely and writing blindly.
 
-### 14.3. Vì sao tách như vậy giúp kiểm thử?
+### 14.3. Why Does This Separation Aid Testing?
 
-Ta có thể kiểm tra `decide_borrow` với những đầu vào cố định mà **không cần DB**, không có thông tin đăng nhập và không chờ mạng. Phần shell được kiểm thử tích hợp cho các tình huống transaction, lỗi kết nối, race và rollback.
+We can test `decide_borrow` on fixed inputs **without a database**, without credentials, and without network waits. The shell undergoes integration testing for transactions, connection errors, races, and rollbacks.
 
-Nếu mã trộn đọc DB, gửi email và tính phí trong một hàm lớn, unit test thường phải tạo quá nhiều tài nguyên giả hoặc phụ thuộc trạng thái môi trường.
+If code mixes DB reads, email sending, and fee calculation in one big function, unit tests must mock extensive infrastructure or rely on environment state.
 
-### 14.4. Lõi thuần vẫn có thể là module hoặc class
+### 14.4. The Pure Core Can Still Be Modules or Classes
 
-“Functional core” không bắt buộc phải là một tệp chỉ có hàm top-level. Nó có thể chứa class bất biến, mô hình trạng thái và các phép chuyển trạng thái. Điều quan trọng là **hành vi quan sát được của phép tính cốt lõi không phụ thuộc trạng thái ẩn**.
+A "functional core" does not have to be a single file of top-level functions. It can contain immutable classes, state models, and state transitions. What matters is that **observable behavior of core calculations does not depend on hidden state**.
 
-## 15. Thời gian, ngẫu nhiên và phụ thuộc ngoài như tham số
+## 15. Time, Randomness, and External Dependencies as Parameters
 
-Một lỗi phổ biến là trộn nguồn không xác định vào chính hàm tính quy tắc.
+A common error is mixing non-deterministic sources directly into rule-calculation functions.
 
-### 15.1. Thời gian
+### 15.1. Time
 
-Không thuần:
+Impure:
 
 ```python
 from datetime import datetime, timezone
@@ -1106,7 +1106,7 @@ def overdue_hidden(due_at: datetime) -> bool:
     return datetime.now(timezone.utc) > due_at
 ```
 
-Tách ra:
+Separated:
 
 ```python
 from datetime import datetime, timezone
@@ -1114,7 +1114,7 @@ from datetime import datetime, timezone
 
 def is_overdue(due_at: datetime, now: datetime) -> bool:
     if due_at.tzinfo is None or now.tzinfo is None:
-        raise ValueError("Thời gian phải có thông tin múi giờ")
+        raise ValueError("Datetimes must include timezone info")
     return now > due_at
 
 
@@ -1123,28 +1123,28 @@ now = datetime(2026, 11, 29, 10, tzinfo=timezone.utc)
 assert is_overdue(due, now) is True
 ```
 
-Shell đọc đồng hồ một lần, rồi truyền `now` vào các phép tính. Điều này giúp mọi bước dùng **cùng một mốc thời gian**, thuận tiện cho test và tránh một quy trình dài tự đọc đồng hồ ở những thời điểm khác nhau không chủ đích.
+The shell reads the clock once and passes `now` into calculations. This keeps all steps using **one consistent timestamp**, aids testing, and prevents a multi-step workflow from reading different clock values unintentionally.
 
-### 15.2. Ngẫu nhiên
+### 15.2. Randomness
 
-Nếu một hàm ngầm gọi `random`, cùng đầu vào có thể tạo kết quả khác mỗi lần. Có thể tách:
+If a function implicitly calls `random`, identical inputs produce different outputs across runs. We can separate it:
 
 ```python
 def choose_index(length: int, random_index: int) -> int:
     if length <= 0:
-        raise ValueError("Danh sách rỗng")
+        raise ValueError("Empty list")
     if not 0 <= random_index < length:
-        raise ValueError("Chỉ số ngoài phạm vi")
+        raise ValueError("Index out of bounds")
     return random_index
 ```
 
-Shell hoặc một thành phần chuyên biệt sinh số ngẫu nhiên, còn hàm lõi **kiểm tra và dùng giá trị đã có**. Trong hệ thống bảo mật cần bộ sinh ngẫu nhiên có đặc tính bảo mật phù hợp; tách phụ thuộc không có nghĩa được thay bằng số ngẫu nhiên dự đoán được.
+The shell or a dedicated component generates the random number, while the core function **validates and uses the supplied value**. Security-sensitive systems require cryptographically secure RNGs; separating dependencies does not mean substituting predictable numbers.
 
-### 15.3. Cấu hình và phiên bản chính sách
+### 15.3. Configuration and Policy Versions
 
-Một hàm tính phí nên nhận **biểu phí đã được xác định** thay vì ngầm đọc biến global mutable. Nếu biểu phí thay đổi, cùng một giao dịch lịch sử có thể cần giữ phiên bản chính sách đã áp dụng để tái hiện quyết định đúng.
+A fee-calculation function should receive the **determined fee schedule** rather than implicitly reading a mutable global variable. When schedules change, historical transactions may need the applied policy version recorded to reproduce past decisions accurately.
 
-Ví dụ:
+Example:
 
 ```python
 from dataclasses import dataclass
@@ -1158,9 +1158,9 @@ class PricingPolicy:
 
 def fine_vnd(overdue_days: int, policy: PricingPolicy) -> int:
     if overdue_days < 0:
-        raise ValueError("Số ngày quá hạn không được âm")
+        raise ValueError("Overdue days cannot be negative")
     if policy.daily_fee_vnd < 0 or policy.maximum_fee_vnd < 0:
-        raise ValueError("Biểu phí không hợp lệ")
+        raise ValueError("Invalid fee schedule")
     return min(overdue_days * policy.daily_fee_vnd, policy.maximum_fee_vnd)
 
 
@@ -1169,13 +1169,13 @@ assert fine_vnd(3, policy) == 6000
 assert fine_vnd(20, policy) == 20_000
 ```
 
-Khi cần thay biểu phí, đổi **giá trị đầu vào** chính sách; không làm hàm `fine_vnd` phải tự đọc trạng thái ẩn.
+When fees change, pass a different policy **input value**, rather than making `fine_vnd` read hidden state.
 
-## 16. Memoization và cache: chỉ an toàn khi hiểu đầu vào
+## 16. Memoization and Caching: Safe Only When Inputs Are Understood
 
-**Memoization** lưu kết quả của những lời gọi đã tính để tránh tính lại khi gặp cùng đầu vào.
+**Memoization** stores results of computed calls to avoid recomputing for identical inputs.
 
-### 16.1. Ví dụ Fibonacci
+### 16.1. Fibonacci Example
 
 ```python
 from functools import lru_cache
@@ -1184,7 +1184,7 @@ from functools import lru_cache
 @lru_cache(maxsize=None)
 def fibonacci(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
     if n < 2:
         return n
     return fibonacci(n - 1) + fibonacci(n - 2)
@@ -1194,9 +1194,9 @@ assert fibonacci(10) == 55
 assert fibonacci(20) == 6765
 ```
 
-Đệ quy Fibonacci đơn giản không cache tính lặp lại rất nhiều bài toán con; cache giúp mỗi `fibonacci(k)` được tính ít lần hơn, đổi lại tốn bộ nhớ. Đây là ví dụ hữu ích về **hàm cho kết quả xác định theo đầu vào**.
+Naive uncached recursive Fibonacci recomputes many subproblems repeatedly; caching computes each `fibonacci(k)` far fewer times at the expense of memory. This is a good example of a **function whose output is determined by its input**.
 
-### 16.2. Cache một hàm phụ thuộc thời gian có thể sai
+### 16.2. Caching a Time-Dependent Function Can Be Wrong
 
 ```python
 from functools import lru_cache
@@ -1208,34 +1208,34 @@ def current_year_cached() -> int:
     return datetime.now(timezone.utc).year
 ```
 
-Hàm không nhận tham số nhưng phụ thuộc đồng hồ. Cache có thể giữ kết quả quá lâu và **không tự cập nhật** khi năm thay đổi. Một cách rõ hơn là truyền thời điểm đã chọn vào hàm tính `year` hoặc xác định chính sách hết hạn cache ở tầng ngoài.
+The function takes no parameters yet depends on the clock. The cache can hold a stale value too long and **fail to update** when the year rolls over. A clearer way is passing the chosen timestamp into a `year` calculation or managing cache expiration policies in an outer layer.
 
-### 16.3. Đầu vào mutable và bộ nhớ đệm
+### 16.3. Mutable Inputs and Caches
 
-`lru_cache` cần khóa có thể băm theo yêu cầu của API. Một list không hashable theo mặc định, và việc một đối tượng có thể bị thay đổi trong khi dùng làm khóa có thể phá các giả định của cấu trúc băm.
+`lru_cache` requires hashable keys per its API contract. A list is unhashable by default, and mutating an object while used as a key violates hash-table assumptions.
 
-Không nên cố ép toàn bộ cấu trúc mutable thành khóa cache mà chưa hiểu vòng đời và quan hệ bằng nhau. Có thể dùng một biểu diễn bất biến của **giá trị** như tuple chứa các phần tử hashable phù hợp.
+Do not force mutable structures into cache keys without understanding lifetimes and equality semantics. Use an immutable representation of the **value**, such as a tuple of suitable hashable elements.
 
-### 16.4. Cache là một dạng trạng thái nằm ở rìa
+### 16.4. Caching Is a Form of State at the Edge
 
-Một hàm tính toán có thể thuần **về kết quả**, nhưng wrapper cache nội bộ có lưu trạng thái về mặt triển khai. Điều này không nhất thiết phá tính thay thế tương đương nếu trạng thái cache chỉ ảnh hưởng hiệu năng, không ảnh hưởng kết quả/hành vi quan sát được.
+A computation function can be pure **in its result**, while an internal cache wrapper maintains implementation state. This does not break referential transparency if cache state affects only performance, not observable outputs/behavior.
 
-Tuy vậy, cache có thể ảnh hưởng:
+Still, caching can affect:
 
-- Bộ nhớ và giới hạn lưu giữ.
-- Thời điểm lỗi xảy ra nếu kết quả được giữ.
-- Việc ghi log/đếm số lần tính.
-- Dữ liệu nhạy cảm còn tồn tại bao lâu.
+- Memory usage and retention limits.
+- When errors occur if results are cached.
+- Logging/invocation counts.
+- How long sensitive data stays in memory.
 
-Trong thiết kế hệ thống, hãy tách **ngữ nghĩa hàm thuần** với **chính sách tối ưu và lưu trữ kết quả**.
+In system design, separate **pure function semantics** from **optimization and result-caching policies**.
 
-## 17. Dữ liệu bất biến, cấu trúc bền vững và chia sẻ cấu trúc
+## 17. Immutable Data, Persistent Data Structures, and Structural Sharing
 
-Nếu mỗi lần cập nhật phải sao chép một cấu trúc rất lớn, bất biến có thể tốn thời gian và bộ nhớ. Các ngôn ngữ/thư viện thiên về lập trình hàm thường dùng **cấu trúc dữ liệu bền vững** (*persistent data structures*) để giảm chi phí.
+If every update required copying a massive structure, immutability would cost prohibitive time and memory. Functional languages and libraries often use **persistent data structures** to reduce this cost.
 
-**Persistent** ở đây có nghĩa là sau khi “cập nhật”, những **phiên bản cũ vẫn còn dùng được**. Thuật ngữ không đồng nghĩa “ghi bền vững xuống ổ đĩa” của cơ sở dữ liệu.
+**Persistent** here means that after an "update," **previous versions remain usable**. The term does not mean "durably written to disk" as in databases.
 
-### 17.1. Cách tạo bản sao toàn bộ
+### 17.1. Full-Copy Approach
 
 ```python
 def replace_at(
@@ -1244,7 +1244,7 @@ def replace_at(
     value: int,
 ) -> tuple[int, ...]:
     if not 0 <= index < len(items):
-        raise IndexError("Chỉ số ngoài phạm vi")
+        raise IndexError("Index out of range")
     return items[:index] + (value,) + items[index + 1:]
 
 
@@ -1255,11 +1255,11 @@ assert old == (10, 20, 30, 40)
 assert new == (10, 20, 99, 40)
 ```
 
-Với tuple có \(n\) phần tử, cách này phải tạo một tuple mới chứa khoảng \(n\) tham chiếu, nên chi phí thường \(O(n)\) thời gian và bộ nhớ cho cấu trúc kết quả.
+For a tuple of \(n\) elements, this allocates a new tuple holding roughly \(n\) references, typically costing \(O(n)\) time and result memory.
 
-### 17.2. Chia sẻ cấu trúc thay vì sao chép mọi nút
+### 17.2. Structural Sharing Instead of Copying Every Node
 
-Ví dụ một **danh sách liên kết đơn bất biến** có thể được mở rộng ở đầu bằng nút mới trỏ tới phiên bản cũ:
+For example, an **immutable singly linked list** can be prepended with a new node pointing to the old version:
 
 ```text
 old -> [B] -> [C] -> None
@@ -1268,9 +1268,9 @@ old -> [B] -> [C] -> None
 new -> [A] --+
 ```
 
-Hai phiên bản cùng dùng chung đoạn đuôi `[B] -> [C]`. Vì các nút cũ **không bị sửa**, việc chia sẻ không làm phiên bản cũ đổi nội dung.
+Both versions share the tail `[B] -> [C]`. Because old nodes are **never mutated**, sharing does not alter the old version's contents.
 
-Một minh họa nhỏ trong Python:
+A small Python illustration:
 
 ```python
 from __future__ import annotations
@@ -1294,36 +1294,36 @@ assert old.value == "B"
 assert new.tail is old
 ```
 
-Với danh sách đơn kiểu này, **thêm vào đầu** chỉ tạo một nút và dùng lại đuôi, nên có thể \(O(1)\) trong mô hình số thao tác cấp phát nút hằng số.
+With this singly linked list, **prepending** allocates only one node and reuses the tail, taking \(O(1)\) time in constant-node-allocation steps.
 
-### 17.3. Cấu trúc cây bền vững
+### 17.3. Persistent Tree Structures
 
-Nhiều cấu trúc cây hoặc vector bền vững có thể tạo **những nút mới dọc đường đi tới vị trí thay đổi**, chia sẻ các nhánh còn lại. Nếu cây cân bằng và mỗi nút có số nhánh phù hợp, một cập nhật có thể cần \(O(\log n)\) nút mới thay vì sao chép cả \(n\) phần tử.
+Many persistent trees or vectors allocate **new nodes along the path to the modified position**, sharing the remaining subtrees. If the tree is balanced with suitable branching factor, an update may allocate \(O(\log n)\) new nodes instead of copying all \(n\) elements.
 
 ```text
-Phiên bản 1:                 Phiên bản 2:
+Version 1:                   Version 2:
            Root1                        Root2*
           /     \                       /     \
         Left    Right                 Left   Right*
                /    \                       /    \
              R1      R2                   R1     R2*
 
-Nút Left và R1 được chia sẻ; các nút có dấu * là bản mới.
+Nodes Left and R1 are shared; nodes marked * are newly allocated.
 ```
 
-Độ phức tạp thực tế phụ thuộc cấu trúc cụ thể, độ cao cây và thao tác; không phải mọi container “immutable” tự động đạt \(O(\log n)\).
+Actual complexity depends on the specific structure, tree height, and operation; not every "immutable" container automatically achieves \(O(\log n)\).
 
-### 17.4. Chia sẻ cấu trúc cần phần được chia sẻ bất biến
+### 17.4. Structural Sharing Requires Shared Parts to Be Immutable
 
-Nếu một nhánh được **cả hai phiên bản** tham chiếu mà một phía được phép sửa tại chỗ, phiên bản cũ có thể thay đổi ngoài ý muốn. Vì vậy nguyên tắc chia sẻ cấu trúc hiệu quả phụ thuộc vào việc những nút chung **không bị sửa sau khi xuất bản**.
+If a subtree is referenced by **both versions** and one side can mutate it in place, the old version changes unexpectedly. Thus effective structural sharing depends on shared nodes **never being mutated after publication**.
 
-Điều này liên hệ với **aliasing** trong lập trình nói chung: chia sẻ tham chiếu an toàn hơn khi những đối tượng được chia sẻ không cho phép thay đổi.
+This connects to **aliasing** in programming generally: sharing references is safer when shared objects disallow mutation.
 
-## 18. Đệ quy, fold và vòng lặp: quan hệ nhưng không đồng nhất
+## 18. Recursion, Folds, and Loops: Related, Not Identical
 
-Lập trình hàm thường được giới thiệu cùng **đệ quy**, bởi một bài toán có thể được mô tả bằng kết quả của bài toán nhỏ hơn. Tuy nhiên, **một hàm thuần không bắt buộc phải đệ quy**.
+Functional programming is often taught alongside **recursion**, since a problem can be expressed via solutions to smaller subproblems. However, **a pure function does not have to be recursive**.
 
-### 18.1. Tính tổng bằng đệ quy
+### 18.1. Recursive Summation
 
 ```python
 def sum_recursive(values: tuple[int, ...]) -> int:
@@ -1335,9 +1335,9 @@ def sum_recursive(values: tuple[int, ...]) -> int:
 assert sum_recursive((1, 2, 3)) == 6
 ```
 
-Hàm dễ đọc về mặt định nghĩa, nhưng cách cài này tạo tuple lát cắt `values[1:]` ở mỗi bước, dẫn đến tổng chi phí sao chép khoảng \(O(n^2)\) phần tử, cùng với chi phí đệ quy và bộ nhớ ngăn xếp. Với dãy dài, nó có thể gặp giới hạn đệ quy của Python.
+This matches the mathematical definition clearly, yet creating slice tuples `values[1:]` at every step incurs roughly \(O(n^2)\) total copied elements, alongside recursion overhead and stack space. On long sequences, it can hit Python's recursion limit.
 
-### 18.2. Đệ quy dùng chỉ số tránh sao chép lát cắt
+### 18.2. Index-Based Recursion Avoiding Slice Copies
 
 ```python
 def sum_recursive_index(values: tuple[int, ...]) -> int:
@@ -1352,9 +1352,9 @@ def sum_recursive_index(values: tuple[int, ...]) -> int:
 assert sum_recursive_index((1, 2, 3)) == 6
 ```
 
-Không tạo bản sao tuple mỗi bước, nên số phép cộng là \(O(n)\), nhưng vẫn có \(O(n)\) mức lời gọi đệ quy trong trường hợp không có tối ưu phù hợp.
+No tuple slice is copied per step, so additions are \(O(n)\), yet there are still \(O(n)\) recursive call frames without tail-call optimization.
 
-### 18.3. Vòng lặp trong hàm thuần
+### 18.3. Loops Inside a Pure Function
 
 ```python
 def sum_iterative(values: tuple[int, ...]) -> int:
@@ -1367,21 +1367,21 @@ def sum_iterative(values: tuple[int, ...]) -> int:
 assert sum_iterative((1, 2, 3)) == 6
 ```
 
-Hàm dùng biến local `total` nhưng không sửa đối tượng ngoài và trả kết quả dựa trên đầu vào. Nó có thời gian \(O(n)\) và bộ nhớ phụ trợ \(O(1)\) trong mô hình cộng số nguyên chi phí hằng. Với số nguyên có độ rộng tùy ý, chi phí số học còn phụ thuộc độ dài biểu diễn số.
+The function uses local variable `total`, mutates no external objects, and returns a result determined by its input. It runs in \(O(n)\) time and \(O(1)\) auxiliary memory under constant-cost integer addition. For arbitrary-width integers, arithmetic cost also depends on digit representation length.
 
-**Python không cam kết tối ưu hóa đệ quy đuôi** (*tail-call optimization*), nên không nên dùng đệ quy rất sâu chỉ vì các ngôn ngữ hàm khác có thể tối ưu trường hợp đó.
+**Python does not guarantee tail-call optimization**, so avoid very deep recursion merely because other functional languages optimize it.
 
-### 18.4. Fold là dạng trừu tượng hóa của tích lũy
+### 18.4. Fold Is an Abstraction of Accumulation
 
-`sum_iterative` thực hiện một fold cho phép cộng với giá trị đơn vị 0. Khi bài toán có phép gộp đơn giản, dùng `sum`/`any`/`all` hoặc `reduce` có thể làm ý nghĩa rõ hơn tự viết nhiều vòng.
+`sum_iterative` performs a fold for addition with identity 0. When a problem has a simple reduction, `sum`/`any`/`all` or `reduce` can express intent more clearly than hand-written loops.
 
-Nhưng khi một vòng lặp phải duy trì nhiều trạng thái hoặc điều kiện dừng phức tạp, mã mệnh lệnh tường minh có thể dễ hiểu và tối ưu hơn cố ép vào một `reduce` với accumulator quá nhiều trường.
+When a loop must maintain multiple state variables or complex stopping conditions, explicit imperative code inside a pure function can be clearer and faster than forcing everything into a `reduce` with an oversized accumulator.
 
-## 19. Hiệu năng: biểu thức ngắn không tự động nhanh hơn
+## 19. Performance: Shorter Expressions Are Not Automatically Faster
 
-Một chương trình viết theo phong cách hàm có thể dễ suy luận, nhưng hiệu năng phụ thuộc **thuật toán và cấu trúc dữ liệu cụ thể**.
+Code in a functional style can be easy to reason about, yet performance depends on **specific algorithms and data structures**.
 
-### 19.1. Nhiều list trung gian
+### 19.1. Multiple Intermediate Lists
 
 ```python
 values = list(range(100_000))
@@ -1391,16 +1391,16 @@ doubled = [x * 2 for x in positive]
 total = sum(doubled)
 ```
 
-Đoạn trên tạo hai list trung gian `positive` và `doubled`. Với dữ liệu lớn, có thể dùng generator để tránh giữ toàn bộ dãy trung gian:
+This snippet allocates two intermediate lists `positive` and `doubled`. For large datasets, a generator avoids holding full intermediate sequences in memory:
 
 ```python
 total_streamed = sum(x * 2 for x in values if x > 0)
 assert total_streamed == total
 ```
 
-Đây là lựa chọn **tiết kiệm bộ nhớ cho giá trị trung gian**, nhưng vẫn giữ list gốc `values` vì nó đã được tạo. Nếu nguồn dữ liệu là luồng có thể duyệt, có thể giảm thêm bộ nhớ bằng cách không tải toàn bộ nguồn vào RAM.
+This choice **saves memory for intermediate values**, while `values` itself remains in memory since it was already created. If the data source is a streamable iterator, memory can be reduced further by not loading the entire source into RAM.
 
-### 19.2. Dừng sớm giúp giảm công việc
+### 19.2. Short-Circuiting Reduces Work
 
 ```python
 def first_large(values, threshold):
@@ -1411,9 +1411,9 @@ assert first_large((1, 5, 9, 3), 7) == 9
 assert first_large((1, 5, 3), 7) is None
 ```
 
-`next` chỉ tiêu thụ đủ phần tử để tìm giá trị đầu tiên thỏa điều kiện. Cần bảo đảm `None` không phải một giá trị hợp lệ cần phân biệt; nếu có thể, dùng kết quả có nhãn hoặc sentinel riêng.
+`next` consumes only enough elements to find the first match. Ensure `None` cannot be a valid matching element needing distinction; otherwise use a tagged result or dedicated sentinel.
 
-### 19.3. Nối chuỗi/dãy nhiều lần có thể tốn \(O(n^2)\)
+### 19.3. Repeated Concatenation Can Cost \(O(n^2)\)
 
 ```python
 def build_slow(parts: tuple[str, ...]) -> str:
@@ -1423,7 +1423,7 @@ def build_slow(parts: tuple[str, ...]) -> str:
     return result
 ```
 
-Trong mô hình chung nếu mỗi phép nối tạo lại toàn bộ chuỗi tích lũy, tổng chi phí có thể tăng bậc hai theo số ký tự, đặc biệt khi mỗi phần có kích thước tương tự nhau. Một số runtime có tối ưu đặc thù, nhưng không nên dựa vào điều đó cho mọi trường hợp.
+In the general model where each concatenation copies the entire accumulated string, total cost can grow quadratically in character count, especially when parts have similar sizes. Some runtimes optimize special cases, yet one should not rely on that everywhere.
 
 ```python
 def build_join(parts: tuple[str, ...]) -> str:
@@ -1433,76 +1433,76 @@ def build_join(parts: tuple[str, ...]) -> str:
 assert build_join(("BK-", "127")) == "BK-127"
 ```
 
-`join` biểu diễn rõ ý định nối nhiều phần và thường tránh việc tạo quá nhiều chuỗi trung gian.
+`join` clearly expresses joining many parts and typically avoids allocating quadratic intermediate strings.
 
-### 19.4. Đánh đổi bất biến với cập nhật tại chỗ
+### 19.4. Trade-offs Between Immutability and In-Place Updates
 
-| Cách cập nhật | Lợi thế | Đánh đổi |
+| Update strategy | Advantage | Trade-off |
 | --- | --- | --- |
-| Sửa một list/dict tại chỗ | Có thể ít cấp phát và thao tác hiệu quả. | Dễ gây alias, phụ thuộc thứ tự sửa và lỗi đồng thời. |
-| Tạo tuple hoặc dict bản sao | Phiên bản cũ được giữ nguyên nếu các phần tử lồng không bị sửa. | Chi phí sao chép có thể \(O(n)\). |
-| Cấu trúc bền vững có chia sẻ | Giữ phiên bản cũ, giảm sao chép ở một số thao tác. | Metadata, thuật toán và thư viện phức tạp hơn. |
-| Iterator/generator | Tránh lưu nhiều kết quả trung gian, có thể dừng sớm. | Có trạng thái tiêu thụ, lỗi/tác dụng phụ xảy ra muộn. |
+| Mutate a list/dict in place | Fewer allocations, efficient operations. | Risks aliasing, mutation-order bugs, concurrency hazards. |
+| Create tuple or copied dict | Preserves old version if nested items aren't mutated. | Copying can cost \(O(n)\). |
+| Persistent structure with sharing | Preserves old versions, lowers copy cost for some operations. | Higher metadata, algorithmic, and library complexity. |
+| Iterator/generator | Avoids storing intermediate results, supports early stop. | Stateful consumption, deferred errors/side effects. |
 
-Big O chỉ là một phần quyết định: với dữ liệu nhỏ, chi phí gọi hàm, cấp phát, cache CPU và sự sẵn có của thư viện chuẩn cũng quan trọng. Nên **đo với workload thật** trước khi kết luận phong cách nào nhanh hơn.
+Big O is only part of the decision: on small datasets, call overhead, allocations, CPU caches, and standard-library C implementations matter too. **Measure on realistic workloads** before concluding which style is faster.
 
-## 20. Phong cách hàm và lập trình đồng thời
+## 20. Functional Style and Concurrency
 
-Một lợi ích thực tế của hàm thuần là nhiều lời gọi **không cần chia sẻ trạng thái có thể thay đổi**.
+A practical benefit of pure functions is that concurrent calls **do not need to share mutable state**.
 
 ```python
 def square(x: int) -> int:
     return x * x
 ```
 
-Hai tác vụ gọi `square(3)` và `square(4)` không tranh chấp vì hàm không sửa dữ liệu dùng chung. Điều đó giảm độ phức tạp đồng bộ đối với **phần tính toán thuần**.
+Two tasks calling `square(3)` and `square(4)` cannot conflict because the function mutates no shared data. That reduces synchronization complexity for the **pure computation portion**.
 
-### 20.1. Không có shared mutation không có nghĩa tự chạy song song
+### 20.1. No Shared Mutation Does Not Mean Automatic Parallelism
 
-`map(square, values)` trong Python thông thường **không tự chạy trên nhiều lõi CPU**. Muốn song song phải có cơ chế cụ thể như process pool, thread pool hoặc thư viện tính toán song song, đồng thời cân nhắc overhead truyền dữ liệu và giới hạn runtime.
+Standard Python `map(square, values)` **does not automatically run across multiple CPU cores**. Parallel execution requires explicit mechanisms like a process pool, thread pool, or parallel computing library, weighing data-transfer overhead and runtime limits.
 
-### 20.2. Kết quả còn phải gộp đúng
+### 20.2. Results Still Must Be Merged Properly
 
-Nếu chia dữ liệu thành nhiều khối, mỗi tác vụ tạo kết quả riêng, ta phải gộp kết quả theo phép kết hợp thích hợp.
+If data is split into chunks and each task computes a partial result, results must be merged with a compatible combining operation.
 
-Với tổng số nguyên không tràn và không có tác dụng phụ, phép cộng có tính kết hợp toán học; chia khối và gộp kết quả thường dễ diễn đạt. Nhưng với số thực, thứ tự cộng khác có thể dẫn đến sai khác làm tròn. Với các phép phụ thuộc thứ tự như nối chuỗi, phải bảo đảm thứ tự khối không bị đảo.
+For non-overflowing integers without side effects, addition is mathematically associative; chunking and merging is straightforward. With floating-point numbers, different summation orders can yield different rounding results. With order-dependent operations like string concatenation, chunk order must be preserved.
 
-### 20.3. Ghi cơ sở dữ liệu vẫn cần bảo vệ bất biến
+### 20.3. Database Writes Still Need Invariant Protection
 
-Giả sử hàm thuần:
+Consider the pure function:
 
 ```python
 def new_available(old: int, borrowed: int) -> int:
     if old < borrowed or borrowed <= 0:
-        raise ValueError("Không thể mượn")
+        raise ValueError("Cannot borrow")
     return old - borrowed
 ```
 
-Hai request cùng đọc `old=1` có thể đều tính `new_available(1,1)==0`. Nếu cả hai cùng tạo phiếu, hệ thống sai.
+Two requests reading `old=1` can both compute `new_available(1,1)==0`. If both create loan records, the system breaks.
 
-Vì thế:
+Therefore:
 
 \[
-\text{Hàm thuần}\ \not\Rightarrow\
-\text{Giao dịch phân tán tự an toàn}.
+\text{Pure function}\ \not\Rightarrow\
+\text{Automatically safe distributed transactions}.
 \]
 
-Tầng ghi phải phối hợp bằng **ràng buộc, cập nhật có điều kiện, giao dịch, khóa hoặc chiến lược nhất quán** phù hợp với thiết kế.
+The write layer must coordinate via **constraints, conditional updates, transactions, locks, or consistency strategies** appropriate to the design.
 
-### 20.4. Trạng thái bất biến không tự động đảm bảo an toàn dữ liệu nhạy cảm
+### 20.4. Immutable State Does Not Automatically Secure Sensitive Data
 
-Một object bất biến chứa token truy cập vẫn là thông tin nhạy cảm. Nếu object bị cache hoặc log không đúng, dữ liệu vẫn có thể lộ. Bất biến là đặc tính **khả năng sửa**, không phải chính sách **bảo mật, thời hạn lưu giữ hay quyền đọc**.
+An immutable object containing an access token is still sensitive information. If improperly cached or logged, the data can still leak. Immutability is a property of **modifiability**, not a policy for **security, retention, or read permissions**.
 
-## 21. Kiểm thử hàm thuần bằng ví dụ và tính chất
+## 21. Testing Pure Functions with Examples and Properties
 
-Một ưu điểm của hàm thuần là kiểm thử không phải dựng lại toàn bộ môi trường. Ngoài các ví dụ cụ thể, ta có thể phát biểu **tính chất** (*property*) cần đúng trên một miền đầu vào.
+An advantage of pure functions is testing without reconstructing an entire environment. Beyond concrete examples, we can state **properties** that must hold across an input domain.
 
-### 21.1. Kiểm thử bằng bảng đầu vào–đầu ra
+### 21.1. Input–Output Table Testing
 
 ```python
 def clamp(value: int, low: int, high: int) -> int:
     if low > high:
-        raise ValueError("low không được lớn hơn high")
+        raise ValueError("low cannot exceed high")
     return min(max(value, low), high)
 
 
@@ -1511,39 +1511,39 @@ assert clamp(3, 0, 10) == 3
 assert clamp(14, 0, 10) == 10
 ```
 
-Hàm không có tác dụng phụ ngoài và đầu ra chỉ phụ thuộc tham số. Ta có thể kiểm tra tính chất:
+The function has no external side effects and depends solely on its parameters. We can test the property:
 
 \[
 low\le\operatorname{clamp}(x,low,high)\le high
-\quad\text{khi }low\le high.
+\quad\text{when }low\le high.
 \]
 
-### 21.2. Tính chất idempotent
+### 21.2. Idempotency Property
 
-Một phép biến đổi **idempotent** nếu áp dụng hai lần cho kết quả như một lần:
+A transformation is **idempotent** if applying it twice gives the same result as applying it once:
 
 \[
 f(f(x))=f(x).
 \]
 
-Ví dụ chuẩn hóa khoảng trắng đơn giản:
+Simple whitespace-normalization example:
 
 ```python
 def normalize_spaces(text: str) -> str:
     return " ".join(text.split())
 
 
-sample = "  Nhập   môn   thuật toán  "
+sample = "  Intro   to   algorithms  "
 once = normalize_spaces(sample)
 twice = normalize_spaces(once)
 
-assert once == "Nhập môn thuật toán"
+assert once == "Intro to algorithms"
 assert twice == once
 ```
 
-Không phải mọi hàm thuần đều idempotent: `double(double(2))=8` khác `double(2)=4`. **Thuần** và **idempotent** là hai tính chất khác nhau.
+Not every pure function is idempotent: `double(double(2))=8` differs from `double(2)=4`. **Purity** and **idempotency** are distinct properties.
 
-### 21.3. Tính chất không sửa đầu vào
+### 21.3. Non-Mutation of Inputs Property
 
 ```python
 def sorted_copy(values: tuple[int, ...]) -> tuple[int, ...]:
@@ -1557,11 +1557,11 @@ assert before == (4, 1, 3)
 assert after == (1, 3, 4)
 ```
 
-Kiểm thử có thể đối chiếu giá trị đầu vào trước/sau, nhưng với cấu trúc lồng mutable phải kiểm tra sâu hơn vì **bản sao nông** có thể giữ alias.
+Tests can verify input values before and after, though nested mutable structures require deeper checks because **shallow copies** can retain aliases.
 
-### 21.4. Tính chất bảo toàn đa tập
+### 21.4. Multiset-Preservation Property
 
-Hàm sắp xếp không được làm mất hoặc tạo thêm phần tử. Ta có thể kiểm tra:
+A sorting function must neither lose nor invent elements. We can test:
 
 ```python
 from collections import Counter
@@ -1573,15 +1573,15 @@ ordered = sorted_copy(values)
 assert Counter(ordered) == Counter(values)
 ```
 
-Đây là tính chất **bảo toàn số lần xuất hiện**. Nó mạnh hơn chỉ kiểm tra `ordered` có thứ tự tăng, vì một hàm trả `()` cũng có thể “được sắp tăng” theo nghĩa rỗng nhưng không còn dữ liệu.
+This checks **occurrence-count preservation**. It is stronger than merely asserting `ordered` is non-decreasing, because a function returning `()` is vacuously sorted yet drops all data.
 
-### 21.5. Kiểm thử theo tính chất không phải chứng minh toàn bộ
+### 21.5. Property-Based Testing Is Not a Complete Proof
 
-Chạy nhiều bộ dữ liệu sinh ngẫu nhiên có thể phát hiện phản ví dụ, nhưng không đảm bảo bao phủ **mọi** trường hợp. Với các bất biến quan trọng, nên kết hợp kiểm thử, ràng buộc kiểu, suy luận thuật toán và phân tích điều kiện biên.
+Running many randomly generated inputs can uncover counterexamples, yet does not guarantee covering **every** case. For critical invariants, combine tests with type constraints, algorithmic reasoning, and boundary analysis.
 
-### 21.6. Kiểm tra phép hợp thành
+### 21.6. Testing Composition
 
-Với `normalize_spaces` và một hàm chuyển chữ thường, ta có thể kiểm tra:
+With `normalize_spaces` and a lowercasing function, we can test:
 
 ```python
 def lower(text: str) -> str:
@@ -1592,24 +1592,24 @@ def normalize_label(text: str) -> str:
     return lower(normalize_spaces(text))
 
 
-assert normalize_label("  CẤU   TRÚC  ") == "cấu trúc"
+assert normalize_label("  DATA   STRUCTURES  ") == "data structures"
 ```
 
-Mỗi hàm con có thể kiểm thử riêng; kết quả hợp thành vẫn cần test để xác nhận **thứ tự và hợp đồng giữa các bước**.
+Each sub-function can be tested individually; composed results still need tests to confirm **ordering and contracts between steps**.
 
-## 22. Bài toán tổng hợp: từ JSON đầu vào đến báo cáo danh mục
+## 22. End-to-End Problem: From JSON Input to Catalog Report
 
-Xét yêu cầu:
+Consider the requirement:
 
-> “Nhận danh mục đầu sách, xác thực mỗi bản ghi, lấy những đầu sách còn bản khả dụng, sắp theo mã và tạo báo cáo số đầu sách cùng tổng số bản.”
+> "Receive a book catalog, validate each record, select titles with available copies, sort by ID, and generate a report of title count and total copies."
 
-Đây là cơ hội thực hành đủ ba ý tưởng:
+This exercises all three core ideas:
 
-1. Hàm **xác thực dữ liệu** có đầu vào/đầu ra rõ.
-2. Dữ liệu hợp lệ được chuyển sang các **bản ghi bất biến**.
-3. Những hàm **lọc, sắp xếp, tổng hợp, trình bày** được hợp thành mà không sửa dữ liệu nguồn.
+1. **Data validation** functions with clear inputs and outputs.
+2. Valid data converted into **immutable records**.
+3. **Filtering, sorting, summarizing, and formatting** functions composed without mutating source data.
 
-### 22.1. Bước A — Chọn kiểu dữ liệu đích
+### 22.1. Step A — Choose Target Data Types
 
 ```python
 from dataclasses import dataclass
@@ -1622,25 +1622,25 @@ class CatalogBook:
     available: int
 ```
 
-Trong ví dụ, `book_id` và `title` là chuỗi, `available` là số nguyên không âm. Ta chọn kiểu bất biến ở mức ba trường để các phép biến đổi không âm thầm thay đổi bản ghi sau khi đã xác thực.
+Here `book_id` and `title` are strings and `available` is a non-negative integer. We choose an immutable type across all three fields so transformations cannot silently alter records after validation.
 
-### 22.2. Bước B — Xác thực một bản ghi
+### 22.2. Step B — Validate One Record
 
 ```python
 def parse_book(value: object) -> CatalogBook:
     if not isinstance(value, dict):
-        raise TypeError("Mỗi bản ghi phải là object")
+        raise TypeError("Each record must be an object")
 
     book_id = value.get("book_id")
     title = value.get("title")
     available = value.get("available")
 
     if not isinstance(book_id, str) or not book_id.strip():
-        raise ValueError("book_id phải là chuỗi không rỗng")
+        raise ValueError("book_id must be a non-empty string")
     if not isinstance(title, str) or not title.strip():
-        raise ValueError("title phải là chuỗi không rỗng")
+        raise ValueError("title must be a non-empty string")
     if type(available) is not int or available < 0:
-        raise ValueError("available phải là số nguyên không âm")
+        raise ValueError("available must be a non-negative integer")
 
     return CatalogBook(
         book_id=book_id.strip(),
@@ -1649,29 +1649,29 @@ def parse_book(value: object) -> CatalogBook:
     )
 ```
 
-Kiểm tra `type(available) is int` cố ý không coi `True` là một số lượng hợp lệ, vì `bool` là lớp con của `int` trong Python. Trong hệ thống thực tế, còn có thể cần giới hạn độ dài, quy tắc mã và kiểm tra danh tính với dữ liệu có thẩm quyền.
+Checking `type(available) is int` intentionally rejects `True` as a valid count, because `bool` subclasses `int` in Python. Real systems may also require length limits, code format rules, and checks against authoritative catalog data.
 
-### 22.3. Bước C — Xác thực toàn bộ danh mục
+### 22.3. Step C — Validate the Entire Catalog
 
 ```python
 def parse_catalog(value: object) -> tuple[CatalogBook, ...]:
     if not isinstance(value, list):
-        raise TypeError("Danh mục phải là JSON array")
+        raise TypeError("Catalog must be a JSON array")
 
     books = tuple(parse_book(item) for item in value)
     ids = [book.book_id for book in books]
 
     if len(set(ids)) != len(ids):
-        raise ValueError("book_id không được trùng")
+        raise ValueError("book_id cannot be duplicated")
 
     return books
 ```
 
-Hàm tạo **tuple bản ghi đã kiểm tra**. Nếu một bản ghi không hợp lệ, hàm phát sinh ngoại lệ trước khi trả kết quả; nó không ghi dữ liệu nửa chừng vào cơ sở dữ liệu.
+This returns a **tuple of validated records**. If any record is invalid, it raises an exception before returning; it writes no half-finished data to a database.
 
-Trong một pipeline thuần ở quy mô lớn, ta cũng có thể trả kiểu kết quả `Ok/Err` hoặc danh sách lỗi có cấu trúc thay cho ngoại lệ. Quyết định phụ thuộc hợp đồng lỗi của hệ thống.
+In large pure pipelines, one could also return an `Ok/Err` result or structured error list instead of raising exceptions. That choice depends on the system's error contract.
 
-### 22.4. Bước D — Những phép biến đổi đơn nhiệm
+### 22.4. Step D — Single-Purpose Transformations
 
 ```python
 @dataclass(frozen=True)
@@ -1697,7 +1697,7 @@ def make_report(
     books: tuple[CatalogBook, ...],
 ) -> Report:
     lines = tuple(
-        f"{book.book_id}: {book.title} — {book.available} bản"
+        f"{book.book_id}: {book.title} — {book.available} copies"
         for book in books
     )
     return Report(
@@ -1715,16 +1715,16 @@ def catalog_report(
     return make_report(ordered)
 ```
 
-Các bước đều có hợp đồng rõ:
+Each step has a clear contract:
 
-| Bước | Nhận vào | Trả về | Bất biến quan trọng |
+| Step | Takes in | Returns | Key invariant |
 | --- | --- | --- | --- |
-| `parse_catalog` | Dữ liệu chưa tin cậy. | Tuple các bản ghi hợp lệ. | Các mã không trùng, số bản không âm. |
-| `only_available` | Tuple bản ghi. | Tuple các bản ghi `available>0`. | Không sửa đầu vào, giữ thứ tự tương đối. |
-| `order_by_id` | Tuple bản ghi. | Tuple sắp tăng theo `book_id`. | Không tạo/xóa nội dung bản ghi. |
-| `make_report` | Tuple bản ghi. | Bản ghi Report. | `titles` là số bản ghi; `copies` là tổng số bản. |
+| `parse_catalog` | Untrusted data. | Tuple of valid records. | Unique IDs, non-negative counts. |
+| `only_available` | Tuple of records. | Tuple of records with `available>0`. | Does not mutate input, preserves relative order. |
+| `order_by_id` | Tuple of records. | Tuple sorted ascending by `book_id`. | Neither adds/drops nor alters record contents. |
+| `make_report` | Tuple of records. | `Report` record. | `titles` is record count; `copies` is sum of copies. |
 
-### 22.5. Bước E — Thử pipeline bằng dữ liệu mẫu
+### 22.5. Step E — Exercise the Pipeline on Sample Data
 
 ```python
 import json
@@ -1732,9 +1732,9 @@ import json
 
 payload = """
 [
-  {"book_id": "BK-103", "title": "Cấu trúc dữ liệu", "available": 2},
-  {"book_id": "BK-102", "title": "Lý thuyết thuật toán", "available": 0},
-  {"book_id": "BK-101", "title": "Tư duy tính toán", "available": 3}
+  {"book_id": "BK-103", "title": "Data Structures", "available": 2},
+  {"book_id": "BK-102", "title": "Algorithm Theory", "available": 0},
+  {"book_id": "BK-101", "title": "Computational Thinking", "available": 3}
 ]
 """
 
@@ -1745,72 +1745,72 @@ report = catalog_report(books)
 assert report.titles == 2
 assert report.copies == 5
 assert report.lines == (
-    "BK-101: Tư duy tính toán — 3 bản",
-    "BK-103: Cấu trúc dữ liệu — 2 bản",
+    "BK-101: Computational Thinking — 3 copies",
+    "BK-103: Data Structures — 2 copies",
 )
 
-assert len(books) == 3             # Dữ liệu gốc sau xác thực không bị lọc tại chỗ.
-assert books[0].book_id == "BK-103" # Thứ tự gốc cũng không bị sắp lại.
+assert len(books) == 3              # Validated source data was not filtered in place.
+assert books[0].book_id == "BK-103" # Original order was not re-sorted either.
 ```
 
-Các đoạn mã trong mục 22 được thiết kế để **đọc và chạy theo thứ tự từ 22.1 đến 22.5**. Nếu đưa vào một tệp hoàn chỉnh, đặt import và định nghĩa kiểu/hàm trước đoạn dùng chúng.
+The code snippets in Section 22 are designed to be **read and run sequentially from 22.1 through 22.5**. When assembling a standalone file, place imports and type/function definitions before the code that invokes them.
 
-### 22.6. Bước F — Đặt I/O ở shell
+### 22.6. Step F — Keep I/O in the Shell
 
-Trong server thực tế, `payload` có thể đến từ HTTP, message queue hoặc một tệp. Shell phải:
+In a real server, `payload` may arrive from HTTP, a message queue, or a file. The shell must:
 
-1. Đọc dữ liệu theo giao thức phù hợp.
-2. Giới hạn kích thước và xác thực quyền truy cập.
-3. Parse và kiểm tra hợp đồng dữ liệu.
-4. Gọi `catalog_report` hoặc những hàm lõi tương đương.
-5. Ghi log, gửi HTTP response, xuất báo cáo hoặc lưu DB.
+1. Read data according to the appropriate protocol.
+2. Enforce size limits and authenticate/authorize access.
+3. Parse and validate the data contract.
+4. Invoke `catalog_report` or equivalent core functions.
+5. Write logs, send HTTP responses, export reports, or persist to DB.
 
-Hàm `catalog_report` không cần biết HTTP status, thông tin xác thực, socket hoặc định dạng báo cáo được giao tới người dùng bằng cách nào.
+`catalog_report` needs no knowledge of HTTP status codes, credentials, sockets, or how the report is delivered to users.
 
-### 22.7. Các giả định phải nêu rõ
+### 22.7. Assumptions That Must Be Stated Explicitly
 
-Ví dụ trên **không** tự giải quyết:
+The example above does **not** automatically address:
 
-- Danh mục đủ lớn để không nên tải toàn bộ vào bộ nhớ.
-- Cập nhật kho đồng thời từ nhiều dịch vụ.
-- Quyền đọc thông tin từng đầu sách.
-- Trạng thái sách hỏng, đặt trước hay ngừng khai thác.
-- Chính sách sắp xếp theo locale khi tên chứa ký tự đặc biệt.
-- Mã đầu sách có yêu cầu chuẩn hóa và chống trùng sau chuẩn hóa.
+- Catalogs too large to load entirely into memory.
+- Concurrent inventory updates across multiple services.
+- Read permissions per book title.
+- Damaged, reserved, or discontinued book statuses.
+- Locale-specific collation when titles contain special characters.
+- Book ID normalization and post-normalization duplicate detection.
 
-Đó là những yêu cầu mới có thể thay đổi cách xác thực, mô hình dữ liệu hoặc kiến trúc shell. Sự rõ ràng của pipeline giúp **xác định nơi sửa**, chứ không có nghĩa một ví dụ ngắn đã bao phủ mọi yêu cầu sản xuất.
+These are additional requirements that may change validation, data models, or shell architecture. Pipeline clarity helps **locate where changes belong**, not claim a short example covers all production needs.
 
-## 23. Những lỗi và ngộ nhận thường gặp
+## 23. Common Mistakes and Misconceptions
 
-| Ngộ nhận / cách viết rủi ro | Vì sao sai hoặc có hạn chế | Hướng cải tiến |
+| Misconception / risky pattern | Why it is wrong or limited | Improvement |
 | --- | --- | --- |
-| “Lập trình hàm nghĩa là không được dùng vòng lặp.” | Một hàm dùng biến local vẫn có thể thuần về hành vi quan sát. | Chọn vòng lặp hoặc phép fold nào dễ đọc và đủ hiệu quả. |
-| “Dùng `map` là đang chạy song song.” | `map` Python thông thường là iterator tuần tự. | Dùng công cụ song song thật nếu cần và đánh giá overhead. |
-| “Mọi lambda đều là hàm thuần.” | Lambda có thể đọc global mutable hoặc gọi hàm có tác dụng phụ. | Kiểm tra toàn bộ phụ thuộc của hàm. |
-| “Hàm không gán global thì chắc chắn thuần.” | Nó vẫn có thể đọc thời gian, dữ liệu ngoài hoặc sửa tham số. | Xem cả đầu vào ngầm và tác dụng phụ. |
-| “Hàm thuần phải trả kết quả giống nhau dù input object bị sửa.” | Đầu vào thực tế đã khác khi object mutable thay đổi. | Làm rõ giá trị đầu vào, snapshot và quyền sở hữu. |
-| “Tuple đảm bảo mọi thứ bên trong bất biến.” | Tuple có thể chứa list mutable. | Dùng cấu trúc bất biến ở những lớp cần thiết. |
-| “`frozen=True` làm toàn bộ object bất biến sâu.” | Trường chứa list vẫn có thể bị sửa. | Chọn kiểu trường bất biến hoặc phòng vệ bằng bản sao. |
-| “Copy list một lần là không còn alias.” | Sao chép nông vẫn chia sẻ đối tượng con. | Kiểm soát cấu trúc lồng và hợp đồng chia sẻ. |
-| “Bất biến luôn hiệu quả bộ nhớ hơn.” | Sao chép tuple/dict lớn có thể tốn \(O(n)\). | Cân nhắc structural sharing, iterator hoặc thao tác tại chỗ có kiểm soát. |
-| “Cứ gọi `reduce` là code tốt hơn.” | Accumulator phức tạp có thể làm logic khó đọc. | Dùng `sum`, `any`, comprehension hoặc vòng lặp khi rõ hơn. |
-| “Có thể đổi thứ tự mọi phép reduce.” | Nhiều phép toán không kết hợp/giao hoán. | Phân tích phép gộp và thứ tự cần bảo toàn. |
-| “Cộng float hoàn toàn kết hợp như số thực.” | Làm tròn có thể làm thay đổi kết quả khi nhóm khác. | Chọn chính sách độ chính xác và test. |
-| “Iterator giống list, có thể duyệt đi duyệt lại.” | Generator/map/filter thường bị tiêu thụ một lần. | Chọn container khi cần truy cập lặp nhiều lần. |
-| “Tạo iterator là đã chạy mọi phép biến đổi.” | Phép tính và lỗi có thể xảy ra lúc tiêu thụ. | Xác định điểm tiêu thụ và vòng đời tài nguyên. |
-| “Chỉ dùng pure core là không cần transaction.” | Hai request vẫn có thể tranh chấp nguồn trạng thái. | Bảo vệ cập nhật ở DB/tầng phối hợp. |
-| “Đối tượng bất biến tự an toàn về quyền truy cập.” | Dữ liệu nhạy cảm vẫn có thể bị đọc/lộ. | Phân quyền và chính sách lưu giữ độc lập. |
-| “Memoization dùng được cho mọi hàm.” | Hàm phụ thuộc đồng hồ, random hoặc mutable state có thể trả kết quả cũ sai. | Cache những phép tính đủ xác định và có chính sách hết hạn. |
-| “Chia nhiều khối rồi gộp bằng bất kỳ toán tử nào cũng đúng.” | Cần tính kết hợp phù hợp; thứ tự có thể quan trọng. | Chứng minh điều kiện gộp và bảo toàn thứ tự. |
-| “Dữ liệu đầu vào sai thì chỉ cần lọc bỏ.” | Có thể che lỗi bất biến như tồn kho âm. | Xác thực trước, rồi lọc theo quy tắc truy vấn. |
-| “Viết ít dòng hơn là dễ bảo trì hơn.” | Pipeline lồng nhiều lambda có thể khó debug và hiểu. | Đặt tên bước và kiểu dữ liệu trung gian. |
-| “Hàm thuần không cần kiểm thử.” | Công thức vẫn có thể sai, dù không có side effect. | Kiểm thử giá trị, tính chất và điều kiện biên. |
+| "Functional programming forbids loops." | A function using local variables can still be observationally pure. | Choose whichever loop or fold is clearer and efficient enough. |
+| "Using `map` runs in parallel." | Standard Python `map` is a sequential iterator. | Use actual parallel tools when needed and evaluate overhead. |
+| "Every lambda is a pure function." | Lambdas can read mutable globals or call side-effecting functions. | Inspect all dependencies of the function. |
+| "Not assigning globals guarantees purity." | It can still read the clock, external data, or mutate parameters. | Check hidden inputs and side effects alike. |
+| "A pure function must return the same result even if input objects are mutated." | The actual input changed when the mutable object changed. | Clarify input values, snapshots, and ownership. |
+| "Tuples make everything inside immutable." | Tuples can hold mutable lists. | Use immutable types at every layer where needed. |
+| "`frozen=True` makes an object deeply immutable." | List fields can still be mutated. | Choose immutable field types or copy defensively. |
+| "Copying a list once eliminates aliasing." | Shallow copies still share child objects. | Control nested structures and sharing contracts. |
+| "Immutability is always more memory-efficient." | Copying large tuples/dicts can cost \(O(n)\). | Consider structural sharing, iterators, or controlled in-place updates. |
+| "Using `reduce` always makes code better." | Complex accumulators hurt readability. | Use `sum`, `any`, comprehensions, or loops when clearer. |
+| "Any `reduce` can be reordered freely." | Many operations are non-associative or non-commutative. | Analyze the combining operation and ordering constraints. |
+| "Float addition is associative like real numbers." | Rounding can alter results under different groupings. | Choose precision policies and test carefully. |
+| "Iterators act like lists and can be re-traversed." | Generators/`map`/`filter` are usually single-pass. | Materialize into containers when repeated traversal is needed. |
+| "Creating an iterator runs all transformations immediately." | Computation and errors occur at consumption time. | Identify consumption points and resource lifetimes. |
+| "A pure core eliminates the need for transactions." | Concurrent requests can still race on shared state. | Guard writes in the DB/coordination layer. |
+| "Immutable objects are automatically access-safe." | Sensitive data can still be read or leaked. | Enforce authorization and retention policies separately. |
+| "Memoization works for any function." | Clock-, random-, or mutable-state-dependent functions return stale results. | Cache deterministic computations with expiration policies. |
+| "Splitting chunks and merging with any operator works." | Requires appropriate associativity; order may matter. | Verify merge conditions and preserve ordering. |
+| "Bad input data can just be filtered out." | Can mask invariant violations like negative stock. | Validate first, then filter per query rules. |
+| "Fewer lines means easier maintenance." | Nested lambda pipelines are hard to debug and read. | Name steps and intermediate data types. |
+| "Pure functions don't need tests." | Formulas can still be wrong despite having no side effects. | Test values, properties, and boundary cases. |
 
-## 24. Bài tập thực hành và hướng giải
+## 24. Practice Exercises and Solutions
 
-### Bài 1 — Phân loại hàm thuần
+### Exercise 1 — Classifying Pure Functions
 
-Hãy phân loại:
+Classify:
 
 ```python
 def a(x: int) -> int:
@@ -1826,9 +1826,9 @@ def b(x: int) -> int:
     return x * 2
 ```
 
-**Đáp án:** `a` là hàm thuần với đối số số nguyên hợp lệ theo mô hình. `b` không thuần vì sửa `count`; dù cùng đầu vào trả cùng giá trị số học, lời gọi còn có tác dụng phụ quan sát được.
+**Answer:** `a` is pure for valid integer arguments under the model. `b` is impure because it modifies `count`; even though identical inputs return identical numbers, the call has an observable side effect.
 
-### Bài 2 — Hàm đọc global mutable
+### Exercise 2 — Function Reading a Mutable Global
 
 ```python
 discount = 0.10
@@ -1838,11 +1838,11 @@ def price_after_discount(price: float) -> float:
     return price * (1 - discount)
 ```
 
-**Câu hỏi:** vì sao phụ thuộc ngầm gây khó kiểm thử?
+**Question:** why does the hidden dependency hinder testing?
 
-**Hướng giải:** có thể gán lại `discount` giữa các lần gọi, khiến kết quả thay đổi dù `price` giống nhau. Truyền `discount` thành tham số hoặc cung cấp đối tượng chính sách bất biến tại đầu vào.
+**Solution:** `discount` can be reassigned between calls, changing results for the same `price`. Pass `discount` as a parameter or supply an immutable policy object as input.
 
-### Bài 3 — Sửa list và tạo list mới
+### Exercise 3 — Mutating a List vs. Creating a New List
 
 ```python
 a = [1, 2]
@@ -1852,28 +1852,28 @@ c = a + [3]
 b.append(4)
 ```
 
-**Đáp án:** `a == [1,2,4]`, `b is a`, `c == [1,2,3]`. `+` tạo list mới, `append` sửa list cũ được chia sẻ.
+**Answer:** `a == [1,2,4]`, `b is a`, `c == [1,2,3]`. `+` creates a new list; `append` mutates the shared list.
 
-### Bài 4 — Tuple chứa list
+### Exercise 4 — Tuple Containing a List
 
 ```python
 x = ([1], "ID")
 x[0].append(2)
 ```
 
-**Đáp án:** hợp lệ; `x == ([1,2],"ID")`. Tuple không cho gán lại vị trí phần tử nhưng list bên trong vẫn mutable. Muốn bất biến sâu cần kiểm soát kiểu của từng phần tử.
+**Answer:** valid; `x == ([1,2],"ID")`. A tuple forbids rebinding its slots, yet the inner list remains mutable. Deep immutability requires controlling the type of every element.
 
-### Bài 5 — Hợp thành hai hàm
+### Exercise 5 — Composing Two Functions
 
-Cho \(f(x)=x^2\) và \(g(x)=x+3\). Tính \(f(g(2))\) và \(g(f(2))\).
+Given \(f(x)=x^2\) and \(g(x)=x+3\). Compute \(f(g(2))\) and \(g(f(2))\).
 
-**Đáp án:** \(f(g(2))=25\), \(g(f(2))=7\). Hợp thành không thường giao hoán; thứ tự phép biến đổi là một phần của đặc tả.
+**Answer:** \(f(g(2))=25\), \(g(f(2))=7\). Composition is not generally commutative; transformation order is part of the specification.
 
-### Bài 6 — Lọc rồi ánh xạ
+### Exercise 6 — Filter Then Map
 
-Cho `values=(-2,0,3,5)`. Viết biểu thức tạo tuple chứa **bình phương những số dương** mà không sửa `values`.
+Given `values=(-2,0,3,5)`. Write an expression returning a tuple of **squares of positive numbers** without mutating `values`.
 
-**Hướng giải:**
+**Solution:**
 
 ```python
 values = (-2, 0, 3, 5)
@@ -1882,18 +1882,18 @@ assert result == (9, 25)
 assert values == (-2, 0, 3, 5)
 ```
 
-### Bài 7 — Khác biệt giữa map và filter
+### Exercise 7 — Difference Between `map` and `filter`
 
-Với dãy `(1, 2, 3, 4)`, hãy nêu tác động lên số phần tử khi:
+Given `(1, 2, 3, 4)`, state the effect on element counts for:
 
 - `map(lambda x: x*2, values)`
 - `filter(lambda x: x%2==0, values)`
 
-**Đáp án:** map thông thường tạo một kết quả cho mỗi đầu vào được tiêu thụ, nên có 4 giá trị `(2,4,6,8)`; filter chọn những giá trị đạt điều kiện, nên có 2 giá trị `(2,4)`. Trong Python, kết quả trực tiếp là iterator, cần tiêu thụ để có tuple/list.
+**Answer:** `map` normally produces one output per consumed input, yielding 4 values `(2,4,6,8)`; `filter` keeps elements matching the predicate, yielding 2 values `(2,4)`. In Python, both directly return iterators that must be consumed to obtain a tuple/list.
 
-### Bài 8 — Giá trị khởi tạo của fold
+### Exercise 8 — Fold Initial Value
 
-Với dãy rỗng, tính:
+On an empty sequence, evaluate:
 
 ```python
 from functools import reduce
@@ -1902,15 +1902,15 @@ a = reduce(lambda acc, x: acc + x, [], 0)
 b = reduce(lambda acc, x: acc * x, [], 1)
 ```
 
-**Đáp án:** `a==0`, `b==1`. Chúng là phần tử đơn vị của cộng và nhân trên miền số phù hợp.
+**Answer:** `a==0`, `b==1`. These are the identity elements for addition and multiplication over suitable numeric domains.
 
-### Bài 9 — Có được đổi thứ tự reduce không?
+### Exercise 9 — Can `reduce` Be Reordered?
 
-Cho `values=(10,3,2)` và phép gộp trừ `acc-x`. So sánh `((10-3)-2)` với `(10-(3-2))`.
+Given `values=(10,3,2)` and subtraction `acc-x`, compare `((10-3)-2)` with `(10-(3-2))`.
 
-**Đáp án:** 5 và 9. Phép trừ không kết hợp; không được chia khối và gộp theo dấu ngoặc tùy ý.
+**Answer:** 5 and 9. Subtraction is not associative; chunks cannot be split and parenthesized arbitrarily.
 
-### Bài 10 — Iterator tiêu thụ một lần
+### Exercise 10 — Single-Pass Iterator
 
 ```python
 it = (x + 1 for x in (1, 2))
@@ -1918,9 +1918,9 @@ a = list(it)
 b = list(it)
 ```
 
-**Đáp án:** `a == [2,3]` và `b == []`. Generator đã bị tiêu thụ. Muốn dùng nhiều lần, tạo iterator mới từ nguồn hoặc lưu kết quả vào container.
+**Answer:** `a == [2,3]` and `b == []`. The generator is exhausted. To reuse multiple times, create a fresh iterator from the source or store results in a container.
 
-### Bài 11 — Thời điểm tác dụng phụ trong map
+### Exercise 11 — Timing of Side Effects in `map`
 
 ```python
 log = []
@@ -1934,92 +1934,92 @@ def f(x):
 it = map(f, (1, 2, 3))
 ```
 
-**Câu hỏi:** `log` chứa gì ngay sau lệnh tạo `it`, và sau `next(it)`?
+**Question:** What does `log` contain right after creating `it`, and after `next(it)`?
 
-**Đáp án:** ban đầu `[]`; sau `next(it)` là `[1]`. `map` Python đánh giá lười; tác dụng phụ của `f` xảy ra khi tiêu thụ phần tử.
+**Answer:** Initially `[]`; after `next(it)` it is `[1]`. Python's `map` evaluates lazily; `f`'s side effects occur as elements are consumed.
 
-### Bài 12 — Late binding của closure
+### Exercise 12 — Late Binding in Closures
 
 ```python
 funcs = [lambda: i for i in range(3)]
 values = [f() for f in funcs]
 ```
 
-**Đáp án:** thường `values == [2,2,2]` theo ngữ nghĩa Python vì các lambda cùng đọc liên kết `i` từ phạm vi comprehension. Để cố định theo lần tạo, dùng `lambda i=i: i`. Không nên nhầm việc tạo một hàm với việc đóng băng mọi đối tượng nó có thể tham chiếu.
+**Answer:** typically `values == [2,2,2]` under Python semantics because the lambdas read the shared variable `i` from the comprehension scope. To capture per-iteration value, use `lambda i=i: i`. Do not confuse creating a function with freezing every object it may reference.
 
-### Bài 13 — Thay cấu trúc cũ bằng cấu trúc mới
+### Exercise 13 — Replacing Old State with New State
 
-Một trạng thái `BookStock("BK-127",3)` cần cập nhật còn 2 bản. Vì sao trả một `BookStock` mới giúp kiểm thử dễ hơn?
+A state `BookStock("BK-127",3)` needs updating to 2 copies. Why does returning a new `BookStock` make testing easier?
 
-**Hướng giải:** giữ được trạng thái trước và sau để so sánh; hàm không sửa đối tượng mà code khác đang giữ. Nhưng nếu nhiều request cùng dựa vào trạng thái trước, tầng DB vẫn phải bảo đảm cập nhật không tranh chấp.
+**Solution:** Both before and after states are retained for comparison; the function does not mutate an object held by other code. However, if multiple requests rely on the prior state, the DB layer must still prevent conflicting updates.
 
-### Bài 14 — Thiết kế hàm xử lý thời gian
+### Exercise 14 — Designing Time-Handling Functions
 
-Một hàm kiểm tra quá hạn gọi `datetime.now()` bên trong. Hãy thay đổi giao diện để dễ kiểm thử.
+An overdue-check function calls `datetime.now()` internally. Change its interface for easier testing.
 
-**Hướng giải:** truyền `now` như tham số: `is_overdue(due_at, now)`. Shell chịu trách nhiệm lấy đồng hồ theo múi giờ/hợp đồng thống nhất. Test có thể dùng những thời điểm cố định.
+**Solution:** Pass `now` as a parameter: `is_overdue(due_at, now)`. The shell obtains the clock under a unified timezone/contract. Tests can supply fixed timestamps.
 
-### Bài 15 — Trạng thái lỗi như dữ liệu
+### Exercise 15 — Error States as Data
 
-Một API nhận `quantity="3"` nhưng hợp đồng chỉ chấp nhận số nguyên JSON. Có nên âm thầm nhân chuỗi hai lần rồi trả `"33"`?
+An API receives `quantity="3"` while the contract accepts only JSON integers. Should it silently multiply the string by two and return `"33"`?
 
-**Đáp án:** không. Hãy xác thực trước khi tính và trả kết quả lỗi như `Err("quantity phải là int")`, hoặc lỗi có cấu trúc tương ứng với giao thức. Việc cho phép chuyển kiểu phải là chính sách được xác định rõ, không dựa vào hành vi ngẫu nhiên của toán tử.
+**Answer:** No. Validate before calculating and return an error result such as `Err("quantity must be int")`, or a structured protocol error. Any implicit type conversion must be an explicit policy, not accidental operator behavior.
 
-### Bài 16 — Structural sharing
+### Exercise 16 — Structural Sharing
 
-Với chuỗi nút bất biến `B -> C`, làm cách nào tạo phiên bản `A -> B -> C` mà không sao chép B và C?
+Given immutable node chain `B -> C`, how can you construct `A -> B -> C` without copying B and C?
 
-**Đáp án:** tạo nút A mới với `tail` trỏ tới nút B hiện có. Vì B và C không bị sửa, phiên bản cũ vẫn dùng được. Chi phí thêm đầu có thể \(O(1)\) theo số nút mới.
+**Answer:** Allocate a new node A whose `tail` points to the existing node B. Because B and C are never mutated, the old version stays intact. Prepending can cost \(O(1)\) in newly allocated nodes.
 
-### Bài 17 — Vì sao đệ quy có thể chậm?
+### Exercise 17 — Why Can Recursion Be Slow?
 
-Hàm tính tổng tuple đệ quy dùng `values[1:]` mỗi bước. Vì sao có thể \(O(n^2)\) dù chỉ cộng \(n\) lần?
+A recursive tuple sum uses `values[1:]` at each step. Why can it take \(O(n^2)\) despite performing only \(n\) additions?
 
-**Đáp án:** mỗi phép lấy lát cắt tạo tuple chứa phần đuôi, sao chép khoảng \(n-1,n-2,\dots,1\) tham chiếu. Tổng khoảng \(n(n-1)/2\), tức \(O(n^2)\) cho việc sao chép, chưa tính chi phí lời gọi.
+**Answer:** Each slice allocates a tuple containing the tail, copying roughly \(n-1,n-2,\dots,1\) references. Total copies are roughly \(n(n-1)/2\), i.e. \(O(n^2)\) for copying, aside from call overhead.
 
-### Bài 18 — Hai request và một bản sách
+### Exercise 18 — Two Requests and One Book Copy
 
-Hai request đọc tồn kho 1, mỗi request gọi hàm thuần trả tồn kho 0, rồi cùng tạo phiếu. Vì sao có hai phiếu dù hàm thuần hoạt động đúng?
+Two requests both read stock 1, each calls a pure function returning stock 0, and both create loan records. Why do two loans exist even though the pure function worked properly?
 
-**Đáp án:** tính toán đúng theo mỗi ảnh chụp không thay thế phối hợp thao tác ghi. DB cần bảo vệ bất biến “tối đa một lượt mượn đang mở cho một bản” bằng ràng buộc và giao dịch phù hợp.
+**Answer:** Correct calculation against each snapshot does not replace coordinating writes. The DB must enforce the invariant "at most one active loan per copy" with appropriate constraints and transactions.
 
-### Bài 19 — Tính chất của chuẩn hóa
+### Exercise 19 — Normalization Properties
 
-Cho `normalize_spaces` ở mục 21. Hãy phát biểu và thử tính chất idempotent.
+Given `normalize_spaces` from Section 21, state and test its idempotency property.
 
-**Hướng giải:** với mọi chuỗi thuộc miền xử lý, kiểm tra `normalize_spaces(normalize_spaces(s)) == normalize_spaces(s)`. Dùng các chuỗi có khoảng trắng ở đầu, cuối và nhiều khoảng trắng liên tiếp. Tính chất không chứng minh hàm giữ đúng mọi quy ước Unicode/ngôn ngữ tự nhiên, nên vẫn cần đặc tả cụ thể.
+**Solution:** For strings in the valid domain, verify `normalize_spaces(normalize_spaces(s)) == normalize_spaces(s)`. Test strings with leading, trailing, and multiple consecutive spaces. The property does not prove adherence to every Unicode/natural-language convention, so a concrete specification is still needed.
 
-### Bài 20 — Kiểm thử sắp xếp
+### Exercise 20 — Testing Sorting
 
-Với một hàm sắp xếp trả tuple mới, ngoài “dãy kết quả tăng dần”, cần kiểm tra tính chất nào?
+For a sorting function returning a new tuple, besides "sorted ascending," what properties should be verified?
 
-**Đáp án:** giữ nguyên số lượng mỗi giá trị (đa tập), không sửa đầu vào và có hành vi rõ cho dãy rỗng/trùng phần tử. Có thể dùng `collections.Counter` để so sánh đa tập.
+**Answer:** Preserving element multiplicities (multiset), not mutating the input, and defined behavior on empty or duplicate-containing sequences. `collections.Counter` can compare multisets.
 
-### Bài 21 — Chọn bước nào thuộc core, bước nào thuộc shell
+### Exercise 21 — Assigning Steps to Core vs. Shell
 
-Phân loại:
+Classify:
 
-- Nhận HTTP request.
-- Kiểm tra `quantity` có trong khoảng 1–5.
-- Tính số tiền dựa trên đơn giá và số lượng.
-- Đọc tồn kho hiện tại từ DB.
-- Ghi phiếu mượn và gửi email xác nhận.
+- Receive HTTP request.
+- Check `quantity` is in range 1–5.
+- Calculate price from unit price and quantity.
+- Read current stock from DB.
+- Persist loan record and send confirmation email.
 
-**Đáp án:** nhận HTTP, đọc DB, ghi DB/gửi email thuộc shell. Kiểm tra miền giá trị và tính tiền có thể thuộc core thuần nếu chỉ phụ thuộc dữ liệu được truyền vào. Shell vẫn phải đưa dữ liệu từ nguồn có thẩm quyền và phối hợp giao dịch khi cần.
+**Answer:** Receiving HTTP, reading DB, and writing DB/sending email belong in the shell. Range validation and price calculation can live in the pure core when depending only on passed-in values. The shell still supplies authoritative data and coordinates transactions as needed.
 
-### Bài 22 — Hạn chế của một API chỉ trả list
+### Exercise 22 — Limits of an API Returning an Internal List
 
-Một hàm trả thẳng list nội bộ cho người gọi. Nó có thể giữ invariant “danh sách luôn sắp tăng” không nếu người gọi được phép `append` bất kỳ?
+A function directly returns an internal list to callers. Can it maintain the invariant "list is always sorted ascending" if callers can call `append` arbitrarily?
 
-**Đáp án:** không đảm bảo, vì người gọi có thể sửa list ngoài kiểm soát. Trả tuple/bản sao hoặc cung cấp giao diện đọc và thao tác cập nhật có kiểm tra; lựa chọn phụ thuộc hiệu năng và quyền sửa dữ liệu.
+**Answer:** No guarantee, because callers can mutate the list outside control. Return a tuple/copy or provide a read view plus validated update methods; choose based on performance and write permissions.
 
-### Bài 23 — Cấu trúc nào thích hợp hơn?
+### Exercise 23 — Which Structure Fits Better?
 
-Một dịch vụ phải tra cứu ID theo khóa hàng triệu lần, hiếm khi cần duyệt tuần tự, và cần cập nhật nhanh. Có nhất thiết dùng tuple bất biến cho toàn bộ dữ liệu không?
+A service performs millions of key-based ID lookups, rarely traverses sequentially, and needs fast updates. Must all data use immutable tuples?
 
-**Hướng giải:** không. Một dict hoặc cấu trúc bảng băm phù hợp có thể tốt hơn cho tra cứu chính xác; nếu cần snapshot nhiều phiên bản có thể cân nhắc persistent map. Hãy chọn theo mẫu truy vấn/cập nhật và giới hạn tài nguyên, không theo khẩu quyết “mọi dữ liệu phải bất biến”.
+**Solution:** No. A dict or suitable hash-table structure can serve exact lookups better; if multi-version snapshots are needed, consider a persistent map. Choose based on query/update patterns and resource budgets, not a dogma that "all data must be immutable."
 
-### Bài 24 — Pipeline có còn thuần khi hàm callback ghi log?
+### Exercise 24 — Is a Pipeline Pure When a Callback Logs?
 
 ```python
 log = []
@@ -2033,40 +2033,40 @@ def log_and_double(x):
 result = list(map(log_and_double, (1, 2)))
 ```
 
-**Đáp án:** không thuần về hành vi quan sát được vì callback sửa `log`. Kết quả `[2,4]` đúng không làm tác dụng phụ biến mất. Có thể tách biến đổi thuần `double` khỏi việc ghi log ở shell nếu cần.
+**Answer:** Observationally impure because the callback mutates `log`. Returning the right `[2,4]` result does not erase the side effect. Separate the pure transformation `double` from shell-level logging if needed.
 
-## 25. Bảng kiểm trước khi áp dụng phong cách lập trình hàm
+## 25. Checklist Before Applying Functional Style
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing criterion |
 | --- | --- |
-| Quy tắc nghiệp vụ có thể biểu diễn bằng đầu vào–đầu ra không? | Hàm có hợp đồng rõ và không phụ thuộc ngầm trạng thái ngoài. |
-| Hàm có tác dụng phụ không? | Đã phân biệt phần tính toán với ghi log, mạng, file, DB. |
-| Dữ liệu đầu vào có bị sửa không? | Có chính sách immutable/copy phù hợp; chú ý alias và dữ liệu lồng. |
-| Sử dụng `tuple`/`frozen` có bảo vệ đủ sâu không? | Đã kiểm tra các trường chứa list/dict mutable. |
-| Các bước có khớp kiểu và ngữ nghĩa không? | Hậu điều kiện bước trước phù hợp tiền điều kiện bước sau. |
-| Có cần lọc, map hoặc fold không? | Chọn cú pháp rõ; không lạm dụng lambda/reduce. |
-| Có dữ liệu lỗi không? | Xác thực trước khi lọc; xử lý `Err`/ngoại lệ theo hợp đồng. |
-| Có iterator lazy không? | Biết thời điểm tiêu thụ, số lần duyệt và vòng đời tài nguyên. |
-| Có phép gộp chia khối không? | Chứng minh tính kết hợp/thứ tự cần bảo toàn. |
-| Có memoization không? | Chỉ cache theo dữ liệu đủ xác định; quản lý bộ nhớ và thời hạn. |
-| Có chi phí sao chép bất biến lớn không? | Cân nhắc structural sharing, generator và benchmark. |
-| Có đệ quy sâu không? | Kiểm tra giới hạn runtime và chi phí stack/lát cắt. |
-| Có cập nhật trạng thái có thẩm quyền không? | Shell dùng giao dịch/ràng buộc, không chỉ ảnh chụp thuần. |
-| Có nhiều request/luồng không? | Tránh mutable shared state ngoài ý muốn; đồng bộ nơi cần. |
-| Có dữ liệu nhạy cảm không? | Đảm bảo quyền truy cập và thời hạn lưu trữ độc lập với bất biến. |
-| Có kiểm thử theo tính chất không? | Kiểm tra đầu vào không đổi, tính chất đại số và trường hợp biên. |
-| Mã có dễ bảo trì không? | Bước có tên ý nghĩa, không giấu lỗi/tác dụng phụ trong pipeline dài. |
+| Can business rules be expressed as inputs–outputs? | Functions have clear contracts and no hidden external state dependencies. |
+| Do functions have side effects? | Computation is separated from logging, network, file, and DB writes. |
+| Can input data be mutated? | Appropriate immutability/copy policies exist; aliasing and nested data are checked. |
+| Do `tuple`/`frozen` protect deeply enough? | Fields containing mutable lists/dicts have been checked. |
+| Do steps match in both types and semantics? | Prior step's postcondition satisfies the next step's precondition. |
+| Are filter, map, or fold needed? | Clear syntax chosen; avoid abusing lambdas/`reduce`. |
+| Could invalid data arrive? | Validated before filtering; `Err`/exceptions handled per contract. |
+| Are lazy iterators used? | Consumption timing, pass count, and resource lifetimes are understood. |
+| Are reductions split across chunks? | Associativity and ordering preservation are verified. |
+| Is memoization used? | Only deterministic inputs are cached; memory and expiration are managed. |
+| Are immutable copy costs high? | Structural sharing, generators, and benchmarks are considered. |
+| Is deep recursion used? | Runtime stack limits and slice costs are checked. |
+| Are authoritative state updates performed? | Shell uses transactions/constraints, not just pure snapshots. |
+| Are multiple requests/threads running? | Unintended shared mutable state is avoided; synchronization added where needed. |
+| Is sensitive data involved? | Access control and retention policies are handled independently of immutability. |
+| Are property-based tests present? | Non-mutation, algebraic properties, and edge cases are tested. |
+| Is code maintainable? | Steps have meaningful names without hiding errors/effects in long pipelines. |
 
-## 26. Tổng kết
+## 26. Summary
 
-Phong cách lập trình hàm coi chương trình như **sự hợp thành những phép biến đổi dữ liệu** với hợp đồng đầu vào–đầu ra rõ ràng. Ba ý tưởng nền tảng gắn chặt nhau:
+Functional programming treats a program as a **composition of data transformations** with clear input–output contracts. Three foundational ideas reinforce one another:
 
-- **Hàm thuần** giảm phụ thuộc ngầm và tác dụng phụ: cùng đầu vào hợp lệ cho cùng kết quả, không sửa trạng thái mà thành phần khác có thể quan sát.
-- **Dữ liệu bất biến** làm trạng thái cũ không bị sửa ngoài ý muốn; khi cần cập nhật, tạo giá trị/phiên bản mới. Phải chú ý alias, đối tượng mutable lồng trong tuple/frozen dataclass và chi phí sao chép.
-- **Hợp thành phép biến đổi** giúp xây chương trình lớn từ các bước nhỏ như chuẩn hóa, xác thực, lọc, ánh xạ, sắp xếp và tổng hợp. Kiểu và **ngữ nghĩa** của đầu ra bước trước phải phù hợp với đầu vào bước sau.
+- **Pure functions** eliminate hidden dependencies and side effects: identical valid inputs produce identical outputs without altering state observable by other components.
+- **Immutable data** prevents old state from unexpected mutation; updates produce new values/versions. Watch out for aliasing, mutable objects nested inside tuples/frozen dataclasses, and copy costs.
+- **Composing transformations** builds larger programs from small steps like normalizing, validating, filtering, mapping, sorting, and summarizing. Both the type and **semantics** of a prior step's output must fit the next step's input.
 
-Hàm bậc cao, `map`, `filter`, `reduce`, closure và generator là những **công cụ** thường dùng, không tự làm mã trở nên thuần hoặc chính xác. Đệ quy cũng không bắt buộc: một hàm dùng vòng lặp và biến cục bộ có thể thuần nếu không tạo tác dụng phụ quan sát được.
+Higher-order functions, `map`, `filter`, `reduce`, closures, and generators are common **tools**, not automatic guarantees of purity or correctness. Recursion is not mandatory either: a function using loops and local variables can be pure if it produces no observable side effects.
 
-Trong hệ thống thực tế, hãy đặt **I/O, thời gian, ngẫu nhiên và giao dịch** ở những ranh giới kiểm soát được. Lõi thuần có thể tính quyết định hoặc trạng thái dự kiến, còn tầng ghi phải bảo đảm **bất biến dữ liệu khi có đồng thời**. Phần mềm tốt không phải phần mềm tuyệt đối không có trạng thái, mà là phần mềm có **trạng thái và tác dụng phụ được biểu diễn, sở hữu, kiểm thử và quản lý rõ ràng**.
+In real systems, keep **I/O, time, randomness, and transactions** at controllable boundaries. The pure core computes decisions or next states, while the write layer preserves **data invariants under concurrency**. Good software is not software completely devoid of state, but software whose **state and side effects are explicitly represented, owned, tested, and managed**.
 
-Khi thiết kế một hàm hoặc pipeline, hãy hỏi: **“Đầu ra phụ thuộc những đầu vào nào? Có đối tượng hay tài nguyên nào bị sửa ngoài kết quả trả về? Dữ liệu cũ có còn đáng tin sau bước này? Các phép biến đổi có được hợp thành đúng thứ tự và đúng hợp đồng không? Tầng nào chịu trách nhiệm những tác dụng phụ còn lại?”**. Trả lời được những câu hỏi ấy giúp áp dụng lập trình hàm như một phương pháp thiết kế thực dụng, kết hợp tốt với thuật toán, cấu trúc dữ liệu và kiến trúc phần mềm tin cậy.
+When designing a function or pipeline, ask: **"Which inputs does the output depend on? Are any objects or resources mutated beyond the return value? Is the old data still trustworthy after this step? Are transformations composed in the right order under matching contracts? Which layer owns the remaining side effects?"** Answering those questions enables applying functional programming pragmatically alongside algorithms, data structures, and reliable software architecture.

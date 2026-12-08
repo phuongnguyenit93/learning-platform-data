@@ -1,93 +1,93 @@
-# Kiểm tra ranh giới đoạn, thứ tự sự kiện và trạng thái sau mỗi truy vấn
+# Checking Range Boundaries, Event Ordering, and State After Each Query
 
-> **Chủ đề:** Computer Science Algorithms → **Truy vấn và ngoại tuyến**.  
-> **Mục tiêu:** Đảm bảo mỗi truy vấn offline dùng **đúng ranh giới**, **đúng thứ tự sự kiện**, **đúng phiên bản trạng thái** và được trả về theo **thứ tự đầu vào**. Bài trình bày đoạn nửa mở `[L,R)`, sweep line theo END/START/QUERY, nén tọa độ và Fenwick theo timeline, Mo's algorithm cùng bất biến cửa sổ, cây thời gian với DSU rollback, các phản ví dụ, oracle và **bốn chương trình Java 17 độc lập** có lệnh chạy và stdout.
+> **Topic:** Computer Science Algorithms → **Queries and Offline**.  
+> **Goal:** Ensure every offline query uses the **exact range boundaries**, **exact event ordering**, **exact state version**, and returns answers in **input order**. This lesson covers half-open ranges `[L,R)`, sweep line in `END`/`START`/`QUERY` order, coordinate compression and timeline Fenwick, Mo's algorithm with window invariants, time trees with rollback DSU, counterexamples, oracles, and **four standalone Java 17 programs** with run commands and stdout.
 
-## 1. Đặt hợp đồng truy vấn trước khi tối ưu
+## 1. Establish the query contract before optimizing
 
-Lỗi khó thấy nhất của bài truy vấn không phải lúc nào cũng do cấu trúc dữ liệu sai. Một thuật toán có thể rất nhanh nhưng trả lời sai câu hỏi khi nhầm:
+The subtlest bugs in query problems don't always stem from picking the wrong data structure. An algorithm can be blazingly fast yet answer the wrong question if it mixes up:
 
-1. **Ranh giới:** `[L,R]` khác `[L,R)`; điểm tại R có thể thuộc hoặc không thuộc đoạn.
-2. **Thứ tự sự kiện:** Nếu đoạn kết thúc và đoạn khác bắt đầu đúng tọa độ x, QUERY tại x thấy cập nhật nào?
-3. **Trạng thái:** QUERY ở thời điểm t phải thấy những UPDATE nào? Offline sort có làm mất thứ tự gốc không?
+1. **Boundaries:** `[L,R]` differs from `[L,R)`; `R` itself may or may not belong to the range.
+2. **Event ordering:** If one interval ends and another starts at coordinate `x`, which updates does a `QUERY` at `x` see?
+3. **State version:** Which `UPDATE`s must a `QUERY` at time `t` see? Does offline sorting lose original order?
 
-Trước khi lập trình cần xác định: index từ0 hay1, đoạn rỗng hợp lệ hay không, query có cập nhật xen kẽ hay chỉ đọc dữ liệu tĩnh, sự kiện cùng timestamp xử lý trước/sau query, và output có cần đúng ID gốc không.
+Before coding, pin down: 0-based or 1-based indexing, whether empty ranges are valid, whether updates interleave with queries or data is static, whether same-timestamp events run before or after queries, and whether output must match original input IDs.
 
-**Nguyên tắc:** Được phép thay đổi **thứ tự tính toán**, không được thay đổi **ngữ nghĩa trạng thái của một truy vấn**.
+**Principle:** You may reorder **computation order**, never a **query's state semantics**.
 
-### 1.1. Hai trục tọa độ khác nhau
+### 1.1. Two distinct coordinate axes
 
-Một truy vấn thường mang:
+A query often carries:
 
-- **Vị trí không gian:** x hoặc `[L,R)`.
-- **Thời điểm/phiên bản:** t của event hay update.
-- **ID gốc:** vị trí truy vấn trong input.
+- **Spatial position:** `x` or `[L,R)`.
+- **Time/version:** `t` of an event or update.
+- **Original ID:** query index in the input.
 
-Ví dụ cùng QUERY x=3 ở t=2 và t=8 có thể trả khác nhau. Sort theo x không cho phép quên t. Sort theo block Mo không cho phép quên ID.
+For instance, querying `x=3` at `t=2` vs. `t=8` can yield different answers. Sorting by `x` must not drop `t`. Sorting by Mo's blocks must not drop `ID`.
 
-## 2. Chuẩn hóa đoạn nửa mở [L,R)
+## 2. Standardizing half-open ranges `[L,R)`
 
-Trong toàn bài, trừ khi nói khác, đoạn là:
+Throughout this lesson, unless stated otherwise, a range is:
 
 `[L,R)={i | L≤i<R}`.
 
-Với mảng n phần tử, input hợp lệ cần `0≤L≤R≤n`.
+For an `n`-element array, valid inputs satisfy `0≤L≤R≤n`.
 
-| Đoạn | Phần tử | Độ dài |
+| Range | Elements | Length |
 |---|---|---:|
-| `[0,0)` | Không có | 0 |
+| `[0,0)` | None | 0 |
 | `[0,1)` | 0 | 1 |
 | `[2,5)` | 2,3,4 | 3 |
-| `[n,n)` | Không có | 0 |
-| `[0,n)` | Toàn bộ mảng | n |
+| `[n,n)` | None | 0 |
+| `[0,n)` | Entire array | `n` |
 
-Ưu điểm:
+Advantages:
 
-- Hai đoạn `[a,b)` và `[b,c)` không chồng lặp.
-- Độ dài bằng `R−L`.
-- Vòng lặp Java `for (int i=L; i<R; i++)` duyệt đúng phần tử.
-- Có đoạn rỗng `[L,L)`.
-- Tổng từ prefix sum là `prefix[R]−prefix[L]`.
+- Adjacent ranges `[a,b)` and `[b,c)` never overlap.
+- Length equals `R−L`.
+- Java loop `for (int i=L; i<R; i++)` visits the exact elements.
+- Empty ranges `[L,L)` are well-defined.
+- Prefix sum is cleanly `prefix[R]−prefix[L]`.
 
-### 2.1. Chuyển từ đoạn đóng [L,R]
+### 2.1. Converting from closed `[L,R]`
 
-Với **chỉ số nguyên** `[L,R]` trong miền a[0..n−1], chuyển thành `[L,R+1)`. Không áp công thức cộng1 cho **tọa độ số thực liên tục**.
+For **integer indices** `[L,R]` within `a[0..n−1]`, convert to `[L,R+1)`. Never apply `+1` to **continuous real-valued coordinates**.
 
-Khi R có thể bằng `Integer.MAX_VALUE`, biểu thức `R+1` kiểu int tràn. Dùng long trước khi cộng:
+When `R` can equal `Integer.MAX_VALUE`, `R+1` overflows `int`. Widen to `long` before adding:
 
 ```java
 long endExclusive = (long) rightInclusive + 1L;
 ```
 
-### 2.2. Tại chính hai endpoint
+### 2.2. Right at the two endpoints
 
-- `[L,R)` chứa `x=L` nếu L<R.
-- `[L,R)` **không chứa** `x=R`.
-- `[L,L)` không chứa L hay bất kỳ điểm nào.
-- `R=n` là biên loại trừ hợp lệ; **a[n] không tồn tại**.
+- `[L,R)` contains `x=L` if `L<R`.
+- `[L,R)` **does not contain** `x=R`.
+- `[L,L)` contains neither `L` nor any point.
+- `R=n` is a valid exclusive boundary; **`a[n]` does not exist**.
 
-Cần test x=L−1,L,R−1,R,R+1 khi có thể biểu diễn.
+Test `x=L−1,L,R−1,R,R+1` wherever representable.
 
-### 2.3. Không tạo sự kiện cho đoạn rỗng
+### 2.3. Do not emit events for empty ranges
 
-Nếu UPDATE `[3,3)` có delta100, đó là no-op. Trong sweep END→START→QUERY, việc tạo END và START cùng điểm cho đoạn rỗng có thể khiến QUERY đọc tăng100 sai. **Bỏ qua khoảng rỗng trước khi tạo sự kiện.**
+If `UPDATE` `[3,3)` carries delta `100`, it is a no-op. In an `END→START→QUERY` sweep, emitting `END` and `START` at the same point for an empty range can cause `QUERY` to misread `+100` if ordered incorrectly. **Skip empty ranges before emitting events.**
 
-### 2.4. Nén tọa độ không giữ độ dài
+### 2.4. Coordinate compression does not preserve lengths
 
-Nén `[-2,0,3,5,6]` thành rank `[0,1,2,3,4]` chỉ giữ thứ tự. Rank(5)−rank(3)=1, nhưng tọa độ thật cách nhau2. Nếu bài cần diện tích/tổng độ dài, phải giữ khoảng cách thật giữa các mốc.
+Compressing `[-2,0,3,5,6]` to ranks `[0,1,2,3,4]` preserves only order. `rank(5)−rank(3)=1`, whereas real coordinates are 2 apart. If a problem needs area or total length, retain real gaps between coordinates.
 
-## 3. Bất biến phải đúng trước mỗi QUERY
+## 3. Invariant that must hold before every `QUERY`
 
-Đặt `S(q)` là trạng thái logic mà query q yêu cầu. Ngay trước khi ghi `answer[q.id]`, cấu trúc dữ liệu phải biểu diễn **đúng S(q)**.
+Let `S(q)` be the logical state required by query `q`. Immediately before recording `answer[q.id]`, the data structure must represent **exactly `S(q)`**.
 
-- Sweep: `active` bằng tổng weight của tất cả đoạn chứa tọa độ x.
-- Fenwick timeline: chỉ những UPDATE có thời gian nhỏ hơn t đã được áp dụng.
-- Mo: frequency map bằng đúng phân phối giá trị trong `[L,R)`.
-- DSU rollback: tập cạnh được union chính xác là những cạnh còn active ở lá t.
+- Sweep: `active` equals the sum of weights of all intervals containing coordinate `x`.
+- Timeline Fenwick: only `UPDATE`s with time `< t` have been applied.
+- Mo's: `frequency` map equals the exact value distribution in `[L,R)`.
+- Rollback DSU: the unioned edges are precisely those active at leaf `t`.
 
-Kết quả final có thể tình cờ đúng khi trạng thái trung gian sai. Vì vậy phải đối chiếu **mỗi query**, không chỉ so tổng cuối.
+The final result might pass by coincidence even when intermediate states are wrong. Therefore check **every query**, not just a final aggregate.
 
-Ví dụ:
+Example:
 
 ```text
 0: ADD [0,3) +5
@@ -96,70 +96,70 @@ Ví dụ:
 3: QUERY x=2 -> 12
 ```
 
-Nếu xử lý tất cả UPDATE trước QUERY, cả hai đều trả12 — sai phiên bản ở t=1.
+Processing all `UPDATE`s before all `QUERY`s answers 12 for both—breaking `t=1`'s version.
 
-## 4. Sweep line: END, START và QUERY cùng tọa độ
+## 4. Sweep line: `END`, `START`, and `QUERY` at the same coordinate
 
-Bài tĩnh: mỗi đoạn `[L,R)` có trọng số w, cần trả:
+Static problem: each interval `[L,R)` has weight `w`; answer:
 
-`answer(x) = Σ weight` của mọi đoạn thỏa `L≤x<R`.
+`answer(x) = Σ weight` over all intervals with `L≤x<R`.
 
-Tạo event:
+Emit events:
 
-- `END` tại R: cộng `−w`.
-- `START` tại L: cộng `+w`.
-- `QUERY` tại x: đọc `active`.
+- `END` at `R`: add `−w`.
+- `START` at `L`: add `+w`.
+- `QUERY` at `x`: read `active`.
 
-Tại cùng một tọa độ x, quy tắc rõ ràng là:
+At identical coordinate `x`, the explicit rule is:
 
 `END (phase0) → START (phase1) → QUERY (phase2)`.
 
-Với `[0,3)` weight5 và `[3,6)` weight7, query x=3 phải là7. QUERY trước END đếm thừa đoạn cũ; QUERY trước START bỏ sót đoạn mới.
+With `[0,3)` weight 5 and `[3,6)` weight 7, querying `x=3` must give 7. Running `QUERY` before `END` overcounts the old interval; running `QUERY` before `START` misses the new interval.
 
-**Chú ý:** Với tổng cộng thuần túy, END/START có thể đổi chỗ nếu cả hai đều **trước QUERY** vì phép cộng giao hoán. Nhưng chọn một chính sách nhất quán giảm lỗi khi mở rộng sang trạng thái khác.
+**Note:** For pure additive weights, `END`/`START` can swap as long as both run **before `QUERY`**, because addition commutes. Still, enforcing one consistent policy prevents bugs when extending to other states.
 
-### 4.1. Comparator an toàn
+### 4.1. Overflow-safe comparator
 
-Sort theo (tọa độ, phase, ID). Dùng `Integer.compare` hoặc `Comparator.comparingInt`. Không dùng `a.x-b.x`: phép trừ int có thể overflow nếu x âm/dương cực trị.
+Sort by `(coordinate, phase, ID)`. Use `Integer.compare` or `Comparator.comparingInt`. Never write `a.x-b.x`: `int` subtraction overflows at extreme negative/positive coordinates.
 
-### 4.2. Thứ tự truy vấn gốc
+### 4.2. Original query order
 
-Sweep xử lý query theo x tăng dần, nhưng phải ghi `answer[id]` theo ID đầu vào. Nếu input query `[3,-2,0]`, không được in ngay thành thứ tự tọa độ `[-2,0,3]`.
+The sweep processes queries by ascending `x`, yet must write `answer[id]` by input ID. If query inputs are `[3,-2,0]`, never print answers in sorted coordinate order `[-2,0,3]`.
 
-### 4.3. Tương đương với delta
+### 4.3. Equivalence to delta accumulation
 
-Có thể cộng dồn `delta[L]+=w`, `delta[R]-=w`, quét x tăng dần và xử lý mọi delta tại x **trước** các query tại x. Với số học nguyên chính xác, đây là cùng ngữ nghĩa nửa mở.
+Equivalently, accumulate `delta[L]+=w`, `delta[R]-=w`, sweep ascending `x`, and apply all deltas at `x` **before** queries at `x`. Under exact integer arithmetic, this shares the exact same half-open semantics.
 
-## 5. Ví dụ sweep ở ranh giới nhạy
+## 5. Sweep example at sensitive boundaries
 
-| ID | Khoảng | Weight |
+| ID | Interval | Weight |
 |---|---|---:|
 | I0 | `[-2,3)` | 5 |
 | I1 | `[0,5)` | 2 |
-| I2 | `[3,3)` | 100, nhưng rỗng |
+| I2 | `[3,3)` | 100, yet empty |
 | I3 | `[3,6)` | −1 |
 
-Truy vấn theo input:
+Queries in input order:
 
 `[3,-2,0,5,6,2,3,-3]`.
 
-Kết quả:
+Results:
 
 `[1,5,7,-1,0,7,1,0]`.
 
-Giải thích:
+Explanation:
 
-- x=−2: I0 chứa ⇒ 5.
-- x=0,2: I0+I1 ⇒ 7.
-- x=3: I0 hết, I3 bắt đầu, I1 còn ⇒ 2−1=1.
-- x=5: I1 hết ⇒ chỉ I3, −1.
-- x=6: I3 hết ⇒ 0.
-- x=−3: chưa có đoạn ⇒ 0.
-- I2 rỗng không bao giờ đóng góp100.
+- `x=−2`: I0 covers ⇒ 5.
+- `x=0,2`: I0+I1 ⇒ 7.
+- `x=3`: I0 ends, I3 starts, I1 remains ⇒ `2−1=1`.
+- `x=5`: I1 ends ⇒ I3 only, −1.
+- `x=6`: I3 ends ⇒ 0.
+- `x=−3`: no interval ⇒ 0.
+- Empty I2 never contributes 100.
 
-## 6. Java 17 — quét sự kiện và kiểm bằng oracle
+## 6. Java 17 — event sweep and oracle verification
 
-Lưu **OfflineIntervalSweepDemo.java**:
+Save **`OfflineIntervalSweepDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -236,7 +236,7 @@ public class OfflineIntervalSweepDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 OfflineIntervalSweepDemo.java
@@ -259,61 +259,61 @@ oracle match=true
 reversed range rejected=true
 ```
 
-**Chứng minh đúng:** Khi QUERY tại x, mọi event có tọa độ nhỏ hơn x đã chạy, và mọi END/START tại x chạy trước QUERY. Do đó `active=Σ_{L≤x<R}w`, đúng biểu thức oracle.
+**Correctness proof:** When `QUERY` runs at `x`, every event with coordinate `<x` has executed, and every `END`/`START` at `x` ran before `QUERY`. Thus `active=Σ_{L≤x<R}w`, matching the oracle formula.
 
-**Độ phức tạp:** Với m interval không rỗng và q query, có 2m+q event. Sort O((m+q)log(m+q)), quét O(m+q), bộ nhớ O(m+q). Oracle O(mq) chỉ dùng test.
+**Complexity:** With `m` nonempty intervals and `q` queries, there are `2m+q` events. Sorting takes `O((m+q)log(m+q))`, sweeping takes `O(m+q)`, memory is `O(m+q)`. The `O(mq)` oracle is test-only.
 
-**Giới hạn số:** `-Long.MIN_VALUE` và tổng `long` vượt miền biểu diễn sẽ overflow. Với dữ liệu lớn cần `Math.negateExact`, `Math.addExact` hoặc BigInteger.
+**Numeric bounds:** `-Long.MIN_VALUE` and `long` sums exceeding 64-bit bounds will overflow. For huge data, use `Math.negateExact`, `Math.addExact`, or `BigInteger`.
 
 ## 7. Coordinate compression + Fenwick
 
-Nếu tọa độ cách nhau hàng tỷ đơn vị, không cấp phát mảng phủ toàn trục. Thu thập mọi L,R của UPDATE và x của QUERY, sort và unique, gán rank từ0.
+When coordinates span billions of units, do not allocate an array over the whole axis. Collect all `L,R` of `UPDATE`s and `x` of `QUERY`s, sort and deduplicate, assigning ranks starting at 0.
 
-Cập nhật `[L,R)` với delta d tương đương:
+Updating `[L,R)` by delta `d` corresponds to:
 
 `diff[L]+=d; diff[R]-=d`.
 
-Truy vấn tại x trả prefix các delta có tọa độ **≤x**:
+Querying at `x` returns the prefix of deltas with coordinate **`≤x`**:
 
 `value(x)=Σ_{coordinate≤x} diff[coordinate]`.
 
-Điểm quan trọng: tại x=R, delta `−d` đã được tính, khiến đoạn kết thúc tại R không còn tác động.
+Key point: at `x=R`, delta `−d` is already included, canceling the interval ending at `R`.
 
-### 7.1. Chỉ nén offline, nhưng replay theo t gốc
+### 7.1. Compress offline, yet replay by original `t`
 
-Nén tọa độ được thực hiện trên toàn bộ danh sách thao tác. Sau đó xử lý UPDATE và QUERY **theo thứ tự input**. Không áp dụng update tương lai cho query quá khứ.
+Coordinate compression runs across the full operation list up front. Afterward, execute `UPDATE`s and `QUERY`s **in input order**. Never apply future updates to past queries.
 
-### 7.2. Fenwick dùng 1-based nội bộ
+### 7.2. Fenwick uses 1-based internally
 
-Rank0 là chỉ số 0-based của tọa độ sau nén. Fenwick add/prefix bắt đầu tại `rank0+1`, di chuyển bằng `i+=i&-i` hoặc `i-=i&-i`. Nếu quên +1, ở rank0 có thể sai hoặc vòng lặp không tiến.
+`rank0` is the 0-based compressed coordinate index. Fenwick `add`/`prefix` starts at `rank0+1`, stepping via `i+=i&-i` or `i-=i&-i`. Forgetting `+1` breaks `rank0` or causes an infinite loop.
 
-### 7.3. No-op và overflow
+### 7.3. No-ops and overflow
 
-`[L,L)` phải bỏ qua; hai delta đối nghịch cùng điểm gây thao tác vô ích và có thể overflow tạm thời. `−delta` cũng overflow khi delta bằng Long.MIN_VALUE. Demo dùng delta an toàn.
+Skip `[L,L)`; two opposite deltas at the same point waste work and can temporarily overflow. `−delta` also overflows when `delta==Long.MIN_VALUE`. The demo uses safe deltas.
 
-## 8. Timeline cập nhật và truy vấn cùng tọa độ
+## 8. Timeline of updates and queries at matching coordinates
 
-| t | Thao tác | Kết quả |
+| `t` | Operation | Result |
 |---:|---|---:|
-| 0 | UPDATE `[-2,3)` +5 | |
-| 1 | QUERY x=−2 | 5 |
-| 2 | QUERY x=3 | 0 |
-| 3 | UPDATE `[0,3)` +7 | |
-| 4 | QUERY x=0 | 12 |
-| 5 | UPDATE `[3,5)` −2 | |
-| 6 | QUERY x=3 | −2 |
-| 7 | QUERY x=4 | −2 |
-| 8 | UPDATE `[1,1)` +999 | No-op |
-| 9 | QUERY x=1 | 12 |
-| 10 | UPDATE `[-2,3)` −5 | |
-| 11 | QUERY x=0 | 7 |
-| 12 | QUERY x=−2 | 0 |
+| 0 | `UPDATE [-2,3) +5` | |
+| 1 | `QUERY x=−2` | 5 |
+| 2 | `QUERY x=3` | 0 |
+| 3 | `UPDATE [0,3) +7` | |
+| 4 | `QUERY x=0` | 12 |
+| 5 | `UPDATE [3,5) −2` | |
+| 6 | `QUERY x=3` | −2 |
+| 7 | `QUERY x=4` | −2 |
+| 8 | `UPDATE [1,1) +999` | No-op |
+| 9 | `QUERY x=1` | 12 |
+| 10 | `UPDATE [-2,3) −5` | |
+| 11 | `QUERY x=0` | 7 |
+| 12 | `QUERY x=−2` | 0 |
 
-Hai query x=3 có đáp án khác ở t=2 và t=6. Đây là test chống lỗi áp dụng tất cả UPDATE trước tất cả QUERY.
+Two queries at `x=3` return different answers at `t=2` and `t=6`. This catches bugs that apply all `UPDATE`s before all `QUERY`s.
 
-## 9. Java 17 — range add / point query theo dòng thời gian
+## 9. Java 17 — range add / point query along a timeline
 
-Lưu **RangeAddPointTimelineDemo.java**:
+Save **`RangeAddPointTimelineDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -426,7 +426,7 @@ public class RangeAddPointTimelineDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 RangeAddPointTimelineDemo.java
@@ -448,33 +448,33 @@ timeline oracle match=true
 reversed update rejected=true
 ```
 
-**Invariant:** Mỗi QUERY thời điểm t đọc Fenwick chứa đúng các delta của UPDATE có index j<t. Vì `+delta` tại L, `−delta` tại R, prefix tại x nhận d nếu và chỉ nếu L≤x<R. Hàm slow quét lại các UPDATE trước t là oracle độc lập.
+**Invariant:** Every `QUERY` at time `t` reads Fenwick holding exactly the deltas of `UPDATE`s with index `j<t`. Because `+delta` is at `L` and `−delta` is at `R`, the prefix at `x` includes `d` iff `L≤x<R`. `slow`, scanning all `UPDATE`s before `t`, serves as an independent oracle.
 
-**Độ phức tạp:** O(TlogT) nén tọa độ; mỗi UPDATE hai Fenwick add O(logM), QUERY một prefix O(logM), với M số mốc phân biệt. Bộ nhớ O(T+M) do lưu thao tác để nén offline; slow O(T²) chỉ dùng test.
+**Complexity:** `O(TlogT)` coordinate compression; each `UPDATE` does two Fenwick adds `O(logM)`, each `QUERY` does one prefix `O(logM)`, where `M` is the number of distinct coordinates. Memory is `O(T+M)` to store operations for offline compression; `O(T²)` `slow` is test-only.
 
-## 10. Mo's algorithm — reorder query nhưng giữ đáp án
+## 10. Mo's algorithm — reorder queries while preserving answers
 
-Với mảng **tĩnh** a dài n và q truy vấn `[L,R)`, Mo's algorithm:
+Given a **static** array `a` of length `n` and `q` queries `[L,R)`, Mo's algorithm:
 
-1. Chia L thành block độ dài B≈√n.
-2. Sort truy vấn theo `block(L)` và R. Có thể đảo thứ tự R ở block lẻ để giảm dịch chuyển.
-3. Duy trì cửa sổ hiện tại `[curL,curR)`.
-4. Thêm/xóa phần tử để đưa cửa sổ tới đúng đoạn query.
-5. Ghi `answer[q.originalId]` khi cửa sổ đã đúng.
+1. Splits `L` into blocks of length `B≈√n`.
+2. Sorts queries by `block(L)` and `R`. Optionally alternates `R` direction on odd blocks to cut pointer travel.
+3. Maintains current window `[curL,curR)`.
+4. Adds/removes elements to move the window to the query's range.
+5. Writes `answer[q.originalId]` once the window matches.
 
-Bài thực hành: số lượng **giá trị phân biệt** (*distinct count*) trong đoạn.
+Practice problem: **distinct count** in a range.
 
-### 10.1. Invariant frequency
+### 10.1. Frequency invariant
 
-`frequency[value]` là số lần xuất hiện của value trong `[curL,curR)`.
+`frequency[value]` is the occurrence count of `value` inside `[curL,curR)`.
 
-Do đó:
+Hence:
 
 `Σ_value frequency[value]=curR−curL`.
 
-`distinct` là số khóa có frequency>0. Xóa khóa khi frequency trở về0.
+`distinct` is the count of keys with `frequency>0`. Remove a key when its frequency drops to 0.
 
-### 10.2. Di chuyển an toàn
+### 10.2. Safe movement
 
 ```text
 while curL > L: add(a[--curL])
@@ -483,30 +483,30 @@ while curL < L: remove(a[curL++])
 while curR > R: remove(a[--curR])
 ```
 
-**Mở rộng trước co lại**: nếu cửa sổ đầu `[0,0)` và query đầu `[7,8)`, co trái trước sẽ remove các phần tử chưa từng add. Dãy trên tránh lỗi này.
+**Expand before shrinking**: if starting at `[0,0)` and the first query is `[7,8)`, shrinking left first would try to remove elements never added. This sequence prevents that bug.
 
-### 10.3. Tiền tố/hậu tố rất quan trọng
+### 10.3. Prefix/suffix increment/decrement matters
 
-- Kéo phải: `add(a[curR++])`.
-- Kéo trái: `add(a[--curL])`.
-- Bỏ trái: `remove(a[curL++])`.
-- Bỏ phải: `remove(a[--curR])`.
+- Expand right: `add(a[curR++])`.
+- Expand left: `add(a[--curL])`.
+- Shrink left: `remove(a[curL++])`.
+- Shrink right: `remove(a[--curR])`.
 
-Đổi chỗ tiền tăng/hậu tăng sẽ thêm hoặc bỏ sai vị trí ở biên.
+Swapping pre- and post-increment adds or removes the wrong boundary index.
 
-### 10.4. Không áp trực tiếp khi có UPDATE
+### 10.4. Do not apply directly when `UPDATE`s exist
 
-Mo cơ bản chỉ giải trên mảng tĩnh. Nếu có sửa a[i] xen kẽ, phải thêm chiều thời gian (Mo with modifications) và apply/undo updates, hoặc chọn cấu trúc khác.
+Basic Mo's works only on static arrays. If `a[i]` edits interleave, add a time dimension (Mo's with modifications) and apply/undo updates, or choose another structure.
 
-## 11. Ví dụ Mo và các query rỗng
+## 11. Mo's example and empty queries
 
-Mảng:
+Array:
 
 `a=[4,1,4,2,1,3,2,3]`.
 
-Các query theo input:
+Queries in input order:
 
-| ID | Đoạn | Distinct |
+| ID | Range | Distinct |
 |---:|---|---:|
 | Q0 | `[0,8)` | 4 |
 | Q1 | `[0,1)` | 1 |
@@ -519,15 +519,15 @@ Các query theo input:
 | Q8 | `[8,8)` | 0 |
 | Q9 | `[5,8)` | 2 |
 
-Đáp án:
+Answers:
 
 `[4,1,3,0,3,4,1,0,0,2]`.
 
-Các query `[3,3)`, `[0,0)` và `[8,8)` là ba biên rỗng khác nhau. Nếu xử lý `[n,n)` như truy cập a[n], chương trình sẽ sai.
+`[3,3)`, `[0,0)`, and `[8,8)` are three distinct empty-boundary queries. If `[n,n)` attempts to access `a[n]`, the program crashes.
 
-## 12. Java 17 — Mo distinct và kiểm trạng thái sau mỗi query
+## 12. Java 17 — Mo's distinct and state audit after every query
 
-Lưu **MoRangeDistinctAuditDemo.java**:
+Save **`MoRangeDistinctAuditDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -647,7 +647,7 @@ public class MoRangeDistinctAuditDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 MoRangeDistinctAuditDemo.java
@@ -672,101 +672,101 @@ Mo oracle match=true
 invalid query rejected=true
 ```
 
-**Invariant trước answer[id]:** `left=q.l`, `right=q.r`, sum(freq)=right−left và mọi count dương. Oracle `HashSet(a[L:R])` kiểm toàn bộ đáp án theo ID.
+**Invariant before `answer[id]`:** `left=q.l`, `right=q.r`, `sum(freq)=right−left`, and all counts are positive. The `HashSet(a[L:R])` oracle checks every answer by ID.
 
-Sort O(qlogq), số thao tác add/remove theo block order tiêu chuẩn xấp xỉ O((n+q)√n) khi n và q có quy mô thường gặp. Mỗi update frequency O(1) kỳ vọng với HashMap; oracle O(nq) chỉ dùng test.
+Sort takes `O(qlogq)`, add/remove operations under standard block ordering total roughly `O((n+q)√n)` for typical `n` and `q`. Frequency updates are expected `O(1)` with HashMap; `O(nq)` oracle is test-only.
 
-## 13. Khoảng sống trên trục thời gian
+## 13. Edge lifetimes on the time axis
 
-Offline dynamic connectivity dùng thao tác:
+Offline dynamic connectivity uses operations:
 
-- `+ (u,v)`: thêm cạnh.
-- `- (u,v)`: xóa cạnh.
-- `? (u,v)`: hỏi liên thông.
+- `+ (u,v)`: add edge.
+- `- (u,v)`: remove edge.
+- `? (u,v)`: query connectivity.
 
-Chọn thời điểm t là **operation index**, mỗi t chứa đúng một thao tác. Trạng thái tại t được định nghĩa là trạng thái **sau khi thao tác t đã hoàn tất**.
+Choose time `t` as **operation index**, each `t` holding one operation. State at `t` is defined as the state **after operation `t` completes**.
 
-Cạnh ADD ở a và REMOVE ở b sống trên:
+An edge `ADD`ed at `a` and `REMOVE`d at `b` lives on:
 
 `[a,b)`.
 
-- Có hiệu lực từ a.
-- Không còn tại b sau REMOVE.
-- Nếu chưa bị REMOVE, kết thúc tại T (số thao tác): `[a,T)`.
+- Active starting at `a`.
+- No longer active at `b` after `REMOVE`.
+- If never removed, ends at `T` (operation count): `[a,T)`.
 
-Tại QUERY ở index t, mọi update index nhỏ hơn t đã có hiệu lực. Khi log có nhiều event cùng timestamp thực, phải định nghĩa thứ tự thứ cấp trước khi gán index.
+At a `QUERY` at index `t`, all updates with index `< t` are in effect. When logs contain multiple events with the same physical timestamp, define secondary ordering before assigning indices.
 
-### 13.1. Lỗi biên thời gian
+### 13.1. Time boundary errors
 
-Dùng `[a,b]` khiến cạnh đã xóa vẫn xuất hiện ở lá b. Dùng `[a+1,b)` có thể bỏ trạng thái ngay sau ADD. Khoảng đúng phụ thuộc rõ ràng vào semantics “trạng thái sau sự kiện”.
+Using `[a,b]` leaves deleted edges present at leaf `b`. Using `[a+1,b)` drops state immediately after `ADD`. Exact intervals follow directly from "state after event" semantics.
 
-## 14. Cây phân đoạn theo thời gian và DSU rollback
+## 14. Time segment tree and rollback DSU
 
-DSU thông thường hỗ trợ union, không xóa cạnh trực tiếp. Với input offline:
+Standard DSU supports union without direct edge deletion. Given offline input:
 
-1. Ghép mỗi ADD với REMOVE để tạo các khoảng sống.
-2. Phân hoạch mỗi khoảng sống thành O(logT) node của segment tree `[0,T)`.
-3. DFS: vào node thì union các cạnh gắn ở node.
-4. Tại lá t, answer QUERY dựa trên DSU hiện tại.
-5. Rời node thì **rollback** về snapshot đã lưu trước union.
+1. Pair each `ADD` with its `REMOVE` to create lifetimes.
+2. Partition each lifetime across O(logT) nodes of segment tree `[0,T)`.
+3. DFS: upon entering a node, union edges stored at that node.
+4. At leaf `t`, answer `QUERY` from the current DSU.
+5. On exit, **roll back** to the snapshot taken before the node's unions.
 
-**Chứng minh:** Một cạnh active ở t khi và chỉ khi đường root→lá t đi qua đúng một node của phân hoạch lưu cạnh đó. DSU ở lá nối đúng các cạnh active. Rollback loại mọi union chỉ thuộc nhánh trước.
+**Proof:** An edge is active at `t` iff the `root→leaf t` path hits exactly one partition node holding that edge. DSU at the leaf unites the exact active edges. Rollback clears all unions exclusive to prior branches.
 
-### 14.1. Vì sao tắt path compression?
+### 14.1. Why disable path compression?
 
-DSU rollback union-by-size ghi:
+Union-by-size rollback DSU records:
 
-- Root con bị gắn.
-- Root nhận.
-- Size cũ của root nhận.
+- Attached child root.
+- Receiving root.
+- Old size of receiving root.
 
-Rollback LIFO khôi phục parent root con và size cũ. Nếu find path-compress sửa nhiều parent mà không log, rollback không khôi phục đủ. Union-by-size không compression vẫn cho chiều cao cây O(logn).
+LIFO rollback restores child parent and old size. If `find` path-compresses intermediate parents without logging them, rollback cannot undo them completely. Union-by-size without compression still keeps tree height `O(logn)`.
 
-### 14.2. Domain của demo
+### 14.2. Demo domain
 
-- Đồ thị đơn vô hướng, mọi cạnh active có tối đa một bản sao.
-- `(u,v)` và `(v,u)` là cùng cạnh.
-- Duplicate ADD, unmatched REMOVE và self-loop update bị từ chối.
-- QUERY `(u,u)` hợp lệ và luôn true.
-- Nếu muốn multigraph, cần edge IDs hoặc đếm reference; không áp thẳng mô hình single edge.
+- Simple undirected graph; each active edge has at most one copy.
+- `(u,v)` and `(v,u)` are the same edge.
+- Duplicate `ADD`, unmatched `REMOVE`, and self-loop updates are rejected.
+- `QUERY (u,u)` is valid and always `true`.
+- For multigraphs, edge IDs or reference counting are required; do not apply the single-edge model directly.
 
-## 15. Ví dụ 21 thao tác, 12 câu hỏi
+## 15. Example with 21 operations and 12 queries
 
-| t | Thao tác | QUERY result |
+| `t` | Operation | `QUERY` result |
 |---:|---|---|
-| 0 | + (0,1) | |
-| 1 | ? (0,1) | true |
-| 2 | ? (0,2) | false |
-| 3 | + (1,2) | |
-| 4 | ? (0,2) | true |
-| 5 | + (3,4) | |
-| 6 | ? (0,4) | false |
-| 7 | − (0,1) | |
-| 8 | ? (0,2) | false |
-| 9 | + (2,3) | |
-| 10 | ? (1,4) | true |
-| 11 | − (1,2) | |
-| 12 | ? (1,4) | false |
-| 13 | ? (2,4) | true |
-| 14 | − (3,4) | |
-| 15 | ? (2,4) | false |
-| 16 | + (0,4) | |
-| 17 | ? (0,4) | true |
-| 18 | − (0,4) | |
-| 19 | ? (0,4) | false |
-| 20 | ? (0,0) | true |
+| 0 | `+ (0,1)` | |
+| 1 | `? (0,1)` | `true` |
+| 2 | `? (0,2)` | `false` |
+| 3 | `+ (1,2)` | |
+| 4 | `? (0,2)` | `true` |
+| 5 | `+ (3,4)` | |
+| 6 | `? (0,4)` | `false` |
+| 7 | `− (0,1)` | |
+| 8 | `? (0,2)` | `false` |
+| 9 | `+ (2,3)` | |
+| 10 | `? (1,4)` | `true` |
+| 11 | `− (1,2)` | |
+| 12 | `? (1,4)` | `false` |
+| 13 | `? (2,4)` | `true` |
+| 14 | `− (3,4)` | |
+| 15 | `? (2,4)` | `false` |
+| 16 | `+ (0,4)` | |
+| 17 | `? (0,4)` | `true` |
+| 18 | `− (0,4)` | |
+| 19 | `? (0,4)` | `false` |
+| 20 | `? (0,0)` | `true` |
 
-Những ranh giới cần hiểu:
+Key boundaries to follow:
 
-- t=10: 1–2–3–4 tạo kết nối.
-- t=12: đã xóa cạnh 1–2, 1 không nối4.
-- t=13: 2 vẫn nối4 qua 2–3–4.
-- t=15: đã xóa 3–4 nên 2 không nối4.
-- t=20: đỉnh0 tự liên thông bằng đường đi độ dài0.
+- `t=10`: `1–2–3–4` forms connectivity.
+- `t=12`: `1–2` removed, so 1 does not reach 4.
+- `t=13`: 2 still reaches 4 via `2–3–4`.
+- `t=15`: `3–4` removed, so 2 does not reach 4.
+- `t=20`: vertex 0 is self-connected by a zero-length path.
 
-## 16. Java 17 — dynamic connectivity và rollback
+## 16. Java 17 — dynamic connectivity and rollback
 
-Lưu **OfflineDynamicConnectivityAuditDemo.java**:
+Save **`OfflineDynamicConnectivityAuditDemo.java`**:
 
 ```java
 import java.util.ArrayDeque;
@@ -966,7 +966,7 @@ public class OfflineDynamicConnectivityAuditDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 OfflineDynamicConnectivityAuditDemo.java
@@ -992,13 +992,13 @@ rollback oracle match=true
 unmatched remove rejected=true
 ```
 
-**Invariant:** Ở mỗi lá t, DFS áp dụng chính xác các cạnh có khoảng sống chứa t. Rollback về snapshot trước khi rời node đảm bảo không có union của nhánh khác rò sang phiên bản mới.
+**Invariant:** At every leaf `t`, DFS applies precisely the edges whose lifetimes cover `t`. Rolling back to the snapshot before exiting a node ensures no unions from another branch leak into a new version.
 
-Tổng cạnh lưu trong cây O(ElogT) cho E lần ADD hợp lệ. DSU union-by-size không path compression có find O(logn). Có thể nêu bound tổng O((T+ElogT)logn) theo mô hình map trung bình O(1), bộ nhớ O(T+ElogT+n). Oracle BFS chỉ dùng test.
+Total edges stored in the tree are `O(ElogT)` for `E` valid `ADD`s. Union-by-size DSU without path compression has `find` in `O(logn)`. The overall bound can be stated as `O((T+ElogT)logn)` under expected O(1) map hashing, with `O(T+ElogT+n)` memory. The BFS oracle is test-only.
 
-## 17. Trường hợp nhiều event cùng timestamp
+## 17. Multiple events at the same timestamp
 
-Một timestamp vật lý có thể chứa nhiều UPDATE và QUERY. Ví dụ:
+One physical timestamp can contain multiple `UPDATE`s and `QUERY`s. Example:
 
 ```text
 time=10 REMOVE edge(1,2)
@@ -1006,335 +1006,295 @@ time=10 ADD edge(2,3)
 time=10 QUERY connected(1,3)
 ```
 
-Nếu hợp đồng yêu cầu QUERY nhìn **sau tất cả thay đổi** tại timestamp10, phải thực hiện hai update trước QUERY. Nếu yêu cầu trạng thái ngay trước timestamp10, QUERY phải chạy trước. Nếu yêu cầu giữ thứ tự xuất hiện trong log, không được đổi thứ tự đó.
+If the contract states `QUERY` sees **after all changes** at timestamp 10, both updates must run before `QUERY`. If it specifies the state immediately before timestamp 10, `QUERY` must run first. If it specifies preserving log arrival order, keep that exact order.
 
-**Không tồn tại một tie-breaking comparator đúng cho mọi bài.** Phải xác định semantics trước khi tạo rank/index thời gian.
+**No single tie-breaking comparator fits every problem.** Define the semantics first before assigning time ranks/indices.
 
-## 18. Prefix sum khác difference array
+## 18. Prefix sum differs from difference array
 
-Prefix sum cho range sum:
+Prefix sum for range sums:
 
 `prefix[0]=0; prefix[i+1]=prefix[i]+a[i]`.
 
-Vậy:
+Hence:
 
 `sum([L,R))=prefix[R]−prefix[L]`.
 
-Ví dụ a=[2,5,7,1], prefix=[0,2,7,14,15]. Tổng `[1,3)` là14−2=12.
+Example `a=[2,5,7,1]`, `prefix=[0,2,7,14,15]`. Sum `[1,3)` is `14−2=12`.
 
-Difference array cho range add:
+Difference array for range adds:
 
 `diff[L]+=d; diff[R]-=d`.
 
-Sau khi prefix diff, nhận **mức cộng lên từng phần tử**, không phải mảng dữ liệu cuối nếu tồn tại mảng nền a.
+After taking the prefix of `diff`, you get **per-element net increments**, not the final data array if a base array `a` exists.
 
-Trong timeline có UPDATE/QUERY xen kẽ, nếu xây prefix diff từ đầu sau mỗi query có thể tốn O(nq). Fenwick trong phần9 duy trì prefix delta hiệu quả hơn sau khi nén tọa độ offline.
+On timelines with interleaved `UPDATE`/`QUERY`, rebuilding prefix-of-diff from scratch after each query takes `O(nq)`. The Fenwick tree in Section 9 maintains prefix deltas efficiently after offline coordinate compression.
 
-## 19. QA độc lập và kiểm thử biến hình
+## 19. Independent QA and metamorphic testing
 
-Oracle phải độc lập với thuật toán chính:
+Oracles must be independent of the main algorithm:
 
-| Thuật toán | Oracle | Đối chiếu |
+| Algorithm | Oracle | Verification |
 |---|---|---|
-| Sweep | Duyệt tất cả đoạn và kiểm `L≤x<R` | Từng answer[id] |
-| Fenwick timeline | Duyệt các UPDATE j<t chứa x | Từng query(t,x) |
-| Mo distinct | HashSet trên a[L:R] | Từng ID gốc |
-| DSU rollback | Replay active edges, BFS mỗi QUERY | Từng thời điểm t |
+| Sweep | Scan all intervals checking `L≤x<R` | Every `answer[id]` |
+| Timeline Fenwick | Scan `UPDATE`s `j<t` covering `x` | Every `query(t,x)` |
+| Mo's distinct | `HashSet` over `a[L:R]` | Every original ID |
+| Rollback DSU | Replay active edges, BFS per `QUERY` | Every time `t` |
 
-Các trường hợp quan trọng:
+Critical test cases:
 
-- Tọa độ tại L, R, L−1, R+1.
-- Đoạn rỗng; `[n,n)`; toàn mảng `[0,n)`.
-- Hai đoạn nối nhau cùng endpoint.
-- Tọa độ âm, trọng số âm, đồng thời nhiều query cùng x.
-- Query cùng x trước và sau update.
-- Mo bắt đầu `[0,0)` rồi chuyển tới `[n−1,n)`.
-- Nhiều lần ADD/REMOVE cùng cạnh, nhưng không duplicate active.
-- Query liên thông ngay sau REMOVE; query `(u,u)`.
+- Coordinates at `L, R, L−1, R+1`.
+- Empty ranges; `[n,n)`; whole array `[0,n)`.
+- Two adjacent intervals sharing an endpoint.
+- Negative coordinates, negative weights, multiple queries at identical `x`.
+- Queries at identical `x` before and after updates.
+- Mo's starting at `[0,0)` and jumping to `[n−1,n)`.
+- Multiple `ADD`/`REMOVE` cycles on the same edge without duplicate active edges.
+- Connectivity query right after `REMOVE`; query `(u,u)`.
 
 ### 19.1. Metamorphic tests
 
-Những biến đổi không nên đổi đáp án (khi giữ đúng domain):
-
-1. Đổi thứ tự QUERY tĩnh rồi gắn lại originalId.
-2. Tách một đoạn `[L,R)` thành `[L,M)` và `[M,R)` cùng weight.
-3. Thêm interval rỗng.
-4. Đổi tọa độ đồng loạt bởi c nếu không overflow.
-5. Đổi nhãn giá trị trong Mo bằng ánh xạ một-một.
-6. Đổi nhãn đỉnh nhất quán trong dynamic connectivity.
-7. Thêm cặp ADD/REMOVE không có QUERY ở giữa.
-8. Đổi block size Mo phù hợp.
+Transformations that should leave answers unchanged (within valid domains):
+
+1. Permute static `QUERY` order while tracking `originalId`.
+2. Split `[L,R)` into `[L,M)` and `[M,R)` with the same weight.
+3. Add an empty interval.
+4. Shift all coordinates uniformly by `c` if no overflow.
+5. Permute value labels bijectively in Mo's.
+6. Permute vertex labels consistently in dynamic connectivity.
+7. Insert an `ADD`/`REMOVE` pair with no `QUERY` in between.
+8. Vary Mo's block size within valid bounds.
+
+### 19.2. Tests must check per-query answers
+
+Comparing only the **set** of answers is insufficient: swapping `Q0` and `Q1` preserves the set yet breaks correctness. Compare `answer[id]`, `answer[t]`, or `(queryId,result)` pairs.
+
+### 19.3. Tests do not replace theorems
+
+Randomized test suites catch implementation bugs. General guarantees come from invariants: accurate event ordering, telescoping deltas, accurate Mo's windows, and canonical intervals + clean rollback. Never infer from 8,200 passing cases that every input works without a proof.
+
+## 20. Common implementation mistakes
+
+1. Confusing `[L,R]` with `[L,R)`; overcounting point `R`.
+2. Treating `[L,L)` as a single-element range.
+3. Allowing `R=n` yet accessing `a[n]`.
+4. Computing `R+1` in `int` and overflowing.
+5. In sweep, running `QUERY` before `END`.
+6. In sweep, running `QUERY` before `START`.
+7. Not filtering empty intervals before creating events.
+8. Writing comparators using `int` coordinate subtraction.
+9. Sorting queries and printing in processing order without keeping `originalId`.
+10. Compressing to ranks and using rank difference as true coordinate length.
+11. Forgetting to include `QUERY`'s `x` in the compressed coordinate set.
+12. Omitting `+1` when converting `rank0` to 1-based Fenwick.
+13. Prefix query at `x=R` missing the ending delta at `R`.
+14. Applying future `UPDATE`s before past `QUERY`s.
+15. Grouping all `QUERY`s at equal `x` regardless of differing times.
+16. Failing to skip empty range updates.
+17. Shrinking Mo's window before expanding, removing absent values.
+18. Misusing `++R` vs. `R++` in Mo's moves.
+19. Keeping `frequency=0` entries in the map and miscounting `distinct`.
+20. Letting frequency go negative without asserting.
+21. Mo's window having the right count yet mismatched endpoints.
+22. Applying static Mo's to arrays with updates lacking a time dimension.
+23. Forgetting to write `answer[q.id]`.
+24. Trying to delete edges with plain DSU.
+25. Using `[add,remove]` instead of `[add,remove)`.
+26. Using `[add+1,remove)` and missing the state right after `ADD`.
+27. Not normalizing `(u,v)` and `(v,u)`.
+28. Allowing duplicate `ADD`s without specifying multigraph semantics.
+29. Allowing unmatched `REMOVE`s.
+30. Path compression mutating parents that aren't rolled back.
+31. Forgetting `snapshot` before a node's unions.
+32. Forgetting `rollback` after finishing the left branch.
+33. Adding an edge to every overlapping node instead of canonical covering nodes.
+34. Returning `connected(u,u)=false` on an empty graph.
+35. Not handling `n=0`/`T=0`.
+36. Guessing same-timestamp event order arbitrarily.
+37. Comparing only the multiset of answers, ignoring ID/time.
+38. Letting weight/delta sums overflow while trusting results.
+39. Leaving the `O(T²)` oracle inside production code while claiming fast complexity.
+40. Testing only final state rather than checking after every `QUERY`.
+41. Confusing physical timestamps with operation indices.
+42. Changing a comparator in ways that alter problem semantics.
+43. Trusting random tests instead of proving invariants.
+44. Failing to specify whether `QUERY` sees before or after same-timestamp updates.
+
+## 21. Exercises with answers
 
-### 19.2. Test phải so từng câu
+### Exercise 1 — Half-open
+Which indices does `[2,5)` contain? **Answer:** 2, 3, 4.
 
-So **tập** đáp án là không đủ: nếu Q0 và Q1 bị tráo kết quả thì tập vẫn có thể giống nhau. Dùng `answer[id]`, `answer[t]`, hoặc cặp `(queryId,result)` để đối chiếu.
+### Exercise 2 — Length
+Length of `[2,5)`? **Answer:** 3.
 
-### 19.3. Test không thay định lý
+### Exercise 3 — Empty
+How many elements does `[4,4)` contain? **Answer:** 0.
 
-Bộ test ngẫu nhiên giúp phát hiện lỗi triển khai. Bảo đảm tổng quát đến từ bất biến: event ordering đúng, delta telescoping, Mo window đúng, và canonical intervals + rollback đúng. Không suy từ 8.200 ca đúng rằng mọi input đều đúng nếu chưa có lập luận.
+### Exercise 4 — End boundary
+With `n=8`, is `[8,8)` valid? **Answer:** Yes, empty.
 
-## 20. Các lỗi triển khai thường gặp
+### Exercise 5 — Closed to half-open
+What does integer `[2,5]` convert to? **Answer:** `[2,6)`.
 
-1. Nhầm `[L,R]` và `[L,R)`; đếm thừa điểm R.
-2. Coi `[L,L)` là đoạn có một phần tử.
-3. Cho R=n nhưng lại truy cập a[n].
-4. Tính R+1 bằng int và overflow.
-5. Trong sweep, QUERY chạy trước END.
-6. Trong sweep, QUERY chạy trước START.
-7. Không loại interval rỗng trước khi tạo event.
-8. Comparator dùng phép trừ tọa độ int.
-9. Sort query rồi in theo thứ tự xử lý, không giữ originalId.
-10. Nén rank rồi dùng chênh rank như chiều dài tọa độ thật.
-11. Quên thêm x của QUERY vào tập tọa độ nén.
-12. Fenwick thiếu cộng1 khi chuyển rank0 sang 1-based.
-13. Prefix tại x=R không tính delta kết thúc.
-14. Áp dụng future UPDATE trước QUERY quá khứ.
-15. Gộp mọi QUERY cùng x bất chấp thời gian khác nhau.
-16. Không bỏ qua range update rỗng.
-17. Co cửa sổ Mo trước khi đã add, xóa absent.
-18. Dùng ++R và R++ sai trong thao tác Mo.
-19. Giữ frequency=0 trong map và đếm distinct sai.
-20. Frequency âm mà không assert.
-21. Mo cửa sổ có tổng đúng nhưng endpoints sai.
-22. Mo tĩnh áp vào mảng có update mà không có chiều thời gian.
-23. Quên ghi `answer[q.id]`.
-24. Dùng DSU thường để xóa cạnh.
-25. Dùng `[add,remove]` thay `[add,remove)`.
-26. Dùng `[add+1,remove)` mà bỏ trạng thái sau ADD.
-27. Không normalize (u,v) và (v,u).
-28. Cho duplicate ADD mà không quy định multigraph.
-29. Cho unmatched REMOVE.
-30. Path compression thay parent mà không được rollback.
-31. Quên snapshot trước union của node.
-32. Không rollback sau xử lý nhánh trái.
-33. Đưa cạnh vào mọi node giao đoạn thay vì canonical nodes.
-34. Query connected(u,u)=false khi đồ thị rỗng.
-35. Không xử lý n=0/T=0.
-36. Tự đoán thứ tự các sự kiện same-timestamp.
-37. Chỉ so multiset answer, không so ID/time.
-38. Tổng weight/delta overflow nhưng coi như kết quả hợp lệ.
-39. Đưa oracle O(T²) vào thuật toán production rồi vẫn báo complexity nhanh.
-40. Test chỉ trạng thái cuối, không test sau từng QUERY.
-41. Không phân biệt thời gian vật lý và index thao tác.
-42. Đổi comparator làm thay ngữ nghĩa bài toán.
-43. Tin random tests thay chứng minh invariant.
-44. Không công bố liệu QUERY dùng phiên bản trước hay sau cùng timestamp.
+### Exercise 6 — Overflow
+With `R=MAX_INT`, is `R+1` safe in `int`? **Answer:** No, use `long`.
 
-## 21. Bài tập có đáp án
+### Exercise 7 — Exact `R`
+Does `[0,3)` contain `x=3`? **Answer:** No.
 
-### Bài 1 — Nửa mở
+### Exercise 8 — Two intervals
+Do `[0,3)` and `[3,6)` share any element? **Answer:** No.
 
-`[2,5)` chứa chỉ số nào? **Đáp án:** 2,3,4.
+### Exercise 9 — Tie order
+What does `QUERY` at `x=3` run after? **Answer:** `END` and `START` at `x=3` per contract.
 
-### Bài 2 — Độ dài
+### Exercise 10 — Empty interval
+Does `[3,3)` with weight 100 affect `x=3`? **Answer:** No.
 
-Độ dài `[2,5)`? **Đáp án:** 3.
+### Exercise 11 — Sweep example
+Across the four sample intervals, what is the query at `x=3`? **Answer:** 1.
 
-### Bài 3 — Rỗng
+### Exercise 12 — Sweep boundary
+In the sample, what is the query at `x=5`? **Answer:** −1.
 
-`[4,4)` chứa mấy phần tử? **Đáp án:** 0.
+### Exercise 13 — Output order
+Can queries be printed in sorted order? **Answer:** No, if the contract requires input order.
 
-### Bài 4 — Biên cuối
+### Exercise 14 — Compression
+How many ranks do `[-2,0,3,5]` compress into? **Answer:** 4.
 
-Với n=8, `[8,8)` có hợp lệ không? **Đáp án:** Có, rỗng.
+### Exercise 15 — Rank vs. distance
+Does `rank(5)−rank(3)=1` mean real coordinates are 1 apart? **Answer:** No, real distance is 2.
 
-### Bài 5 — Đóng sang nửa mở
+### Exercise 16 — Diff
+What deltas does `ADD [0,3) +7` create? **Answer:** `+7` at 0, `−7` at 3.
 
-`[2,5]` nguyên chuyển thành gì? **Đáp án:** `[2,6)`.
+### Exercise 17 — Prefix query
+Must a point query at `x=R` include the `END` delta at `R`? **Answer:** Yes.
 
-### Bài 6 — Overflow
+### Exercise 18 — Timeline
+After `UPDATE [−2,3) +5`, what is query `x=3`? **Answer:** 0.
 
-R=MAX_INT, `R+1` trong int có an toàn không? **Đáp án:** Không, cần long.
+### Exercise 19 — Same `x`, different times
+In the sample, what are `x=3` at `t=2` and `t=6`? **Answer:** 0 and −2.
 
-### Bài 7 — Đúng R
-
-Đoạn `[0,3)` có chứa x=3? **Đáp án:** Không.
-
-### Bài 8 — Hai đoạn
-
-`[0,3)` và `[3,6)` có chung phần tử? **Đáp án:** Không.
-
-### Bài 9 — Tie order
-
-QUERY tại x=3 chạy sau gì? **Đáp án:** END và START ở x=3 theo hợp đồng.
-
-### Bài 10 — Interval rỗng
-
-`[3,3)` weight100 có tác động ở x=3? **Đáp án:** Không.
-
-### Bài 11 — Sweep ví dụ
-
-Trong bốn interval mẫu, query x=3? **Đáp án:** 1.
-
-### Bài 12 — Sweep biên
-
-Trong mẫu, query x=5? **Đáp án:** −1.
-
-### Bài 13 — Thứ tự output
-
-Có được in query theo thứ tự sort? **Đáp án:** Không nếu contract yêu cầu thứ tự input.
-
-### Bài 14 — Nén
-
-Tọa độ `[-2,0,3,5]` nén thành bao nhiêu rank? **Đáp án:** 4.
-
-### Bài 15 — Rank và khoảng cách
-
-Rank(5)−rank(3)=1 có nghĩa tọa độ cách1? **Đáp án:** Không, khoảng cách thật2.
-
-### Bài 16 — Diff
-
-ADD `[0,3)` +7 tạo delta gì? **Đáp án:** +7 tại0, −7 tại3.
-
-### Bài 17 — Prefix query
-
-Query điểm x=R phải tính delta END ở R? **Đáp án:** Có.
-
-### Bài 18 — Timeline
-
-Sau UPDATE `[−2,3)` +5, query x=3? **Đáp án:** 0.
-
-### Bài 19 — Cùng x khác thời gian
-
-Trong mẫu, x=3 tại t=2 và t=6 lần lượt? **Đáp án:** 0 và −2.
-
-### Bài 20 — Future update
-
-UPDATE ở t=10 có tác động QUERY t=7? **Đáp án:** Không.
-
-### Bài 21 — Mo rỗng
-
-Distinct `[3,3)`? **Đáp án:** 0.
-
-### Bài 22 — Mo đầy
-
-Trong mảng `[4,1,4,2,1,3,2,3]`, distinct `[0,8)`? **Đáp án:** 4.
-
-### Bài 23 — Mo `[2,7)`
-
-Distinct bằng bao nhiêu? **Đáp án:** 4.
-
-### Bài 24 — Mo cuối
-
-Distinct `[8,8)` với n=8? **Đáp án:** 0.
-
-### Bài 25 — Frequency
-
-Tổng count trong Mo bằng gì? **Đáp án:** `curR−curL`.
-
-### Bài 26 — Remove
-
-Frequency từ1 về0? **Đáp án:** Xóa khóa, giảm distinct.
-
-### Bài 27 — Mo ID
-
-Sau sort query, lưu đáp án ở đâu? **Đáp án:** `answer[originalId]`.
-
-### Bài 28 — Mo có updates
-
-Dùng nguyên Mo tĩnh được không? **Đáp án:** Không.
-
-### Bài 29 — Đời cạnh
-
-ADD t=3, REMOVE t=9, active interval? **Đáp án:** `[3,9)`.
-
-### Bài 30 — Sau REMOVE
-
-Tại t=9 cạnh còn không? **Đáp án:** Không.
-
-### Bài 31 — Rollback
-
-Vì sao không path compress? **Đáp án:** Phải log thay đổi parent nếu muốn rollback đúng.
-
-### Bài 32 — Snapshot
-
-Sau node DFS, rollback về đâu? **Đáp án:** Mark trước các union của node.
-
-### Bài 33 — Vô hướng
-
-(2,5) và (5,2) là mấy cạnh? **Đáp án:** Một.
-
-### Bài 34 — Self-connectivity
-
-connected(4,4) khi không cạnh? **Đáp án:** True.
-
-### Bài 35 — Connectivity t10
-
-Ở t=10, connected(1,4)? **Đáp án:** True.
-
-### Bài 36 — Connectivity t12
-
-Ở t=12, connected(1,4)? **Đáp án:** False.
-
-### Bài 37 — Prefix sum
-
-a=[2,5,7,1], sum `[1,3)`? **Đáp án:** 12.
-
-### Bài 38 — Comparator
-
-Dùng `Integer.compare` thay phép trừ vì sao? **Đáp án:** Tránh overflow.
-
-### Bài 39 — Query after same timestamp
-
-Có một thứ tự mặc định cho QUERY và UPDATE cùng timestamp? **Đáp án:** Không, phải dựa đặc tả.
-
-### Bài 40 — Oracle
-
-Vì sao so BFS theo từng query DSU? **Đáp án:** Để kiểm độc lập tập cạnh active ở đúng thời điểm.
-
-## 22. Checklist QA trước khi kết luận đúng
-
-1. Đã công bố đoạn đóng/nửa mở?
-2. Đã công bố 0-based/1-based?
-3. Có xử lý `[L,L)`?
-4. Có cho phép R=n mà không truy cập a[n]?
-5. Có validate L≤R?
-6. Có chống overflow R+1?
-7. Có test x=L và x=R?
-8. Có test L−1/R+1?
-9. Có quy định query đọc trước/sau update?
-10. Có phase ordering END/START/QUERY?
-11. Có loại event của đoạn rỗng?
-12. Comparator có tránh phép trừ overflow?
-13. Có giữ originalId?
-14. Output có trả theo originalId?
-15. Sweep active có đúng theo oracle?
-16. Có interval liền kề cùng endpoint?
-17. Có trọng số âm/0?
-18. Coordinate compression có sort+unique?
-19. Có thu cả tọa độ query?
-20. Có tránh coi rank là độ dài?
-21. Fenwick có 1-based nội bộ?
-22. ADD có +delta tại L/−delta tại R?
-23. Prefix query tính inclusive?
-24. Update rỗng có là no-op?
-25. Timeline replay đúng thứ tự thao tác?
-26. Có test cùng x ở hai thời điểm?
-27. Có oracle timeline độc lập?
-28. Mo window có dùng `[L,R)`?
-29. Mo mở rộng trước co?
-30. Mo có không frequency âm?
-31. Mo xóa key count0?
-32. Mo có test `[0,0)`/`[n,n)`?
-33. Mo có giữ originalId sau sort?
-34. Có oracle HashSet?
-35. Có tránh dùng Mo tĩnh cho update?
-36. Edge vô hướng đã normalize?
-37. ADD/REMOVE đã validate?
-38. Cạnh active trên `[add,remove)`?
-39. Open edge có end=T?
-40. Cây thời gian dùng canonical intervals?
-41. DSU rollback không nén đường đi?
-42. Có snapshot và rollback mỗi node?
-43. Có query ngay sau ADD/REMOVE?
-44. Có query connected(u,u)?
-45. Có test nối–tách–nối lại?
-46. Có oracle BFS từng query?
-47. Có xử lý input rỗng?
-48. Có kiểm overflow weight/delta?
-49. Có phân biệt timestamp với operation index?
-50. Có tách oracle khỏi thuật toán nhanh?
-51. Có đối chiếu từng query theo ID/time?
-52. Có chứng minh invariant thay vì chỉ tin test?
-
-**Kết luận:** Tính đúng của truy vấn ngoại tuyến phụ thuộc vào **đúng tập phần tử `[L,R)`**, **đúng pha sự kiện**, và **đúng phiên bản dữ liệu tại mỗi query**. Sweep, Fenwick, Mo và DSU rollback là bốn cách tái tạo trạng thái khác nhau; tất cả đều cần bản hợp đồng biên rõ ràng, giữ ID gốc, và kiểm với oracle đơn giản đúng tại ranh giới hoặc sau thao tác cập nhật/xóa.
+### Exercise 20 — Future update
+Does `UPDATE` at `t=10` affect `QUERY` at `t=7`? **Answer:** No.
+
+### Exercise 21 — Mo's empty
+What is distinct of `[3,3)`? **Answer:** 0.
+
+### Exercise 22 — Mo's full
+In `[4,1,4,2,1,3,2,3]`, what is distinct of `[0,8)`? **Answer:** 4.
+
+### Exercise 23 — Mo's `[2,7)`
+What is distinct? **Answer:** 4.
+
+### Exercise 24 — Mo's end
+What is distinct of `[8,8)` for `n=8`? **Answer:** 0.
+
+### Exercise 25 — Frequency
+What does the sum of counts in Mo's equal? **Answer:** `curR−curL`.
+
+### Exercise 26 — Remove
+Frequency drops from 1 to 0? **Answer:** Remove key, decrement `distinct`.
+
+### Exercise 27 — Mo's ID
+After sorting queries, where are answers stored? **Answer:** `answer[originalId]`.
+
+### Exercise 28 — Mo's with updates
+Can plain static Mo's be used? **Answer:** No.
+
+### Exercise 29 — Edge lifetime
+`ADD t=3`, `REMOVE t=9`: active interval? **Answer:** `[3,9)`.
+
+### Exercise 30 — After `REMOVE`
+At `t=9`, is the edge still present? **Answer:** No.
+
+### Exercise 31 — Rollback
+Why disable path compression? **Answer:** Parent changes would have to be logged to roll back accurately.
+
+### Exercise 32 — Snapshot
+After a DFS node, where do we roll back to? **Answer:** The mark saved before that node's unions.
+
+### Exercise 33 — Undirected
+Are `(2,5)` and `(5,2)` one edge or two? **Answer:** One.
+
+### Exercise 34 — Self-connectivity
+What is `connected(4,4)` on an empty graph? **Answer:** `true`.
+
+### Exercise 35 — Connectivity `t=10`
+At `t=10`, `connected(1,4)`? **Answer:** `true`.
+
+### Exercise 36 — Connectivity `t=12`
+At `t=12`, `connected(1,4)`? **Answer:** `false`.
+
+### Exercise 37 — Prefix sum
+`a=[2,5,7,1]`, sum `[1,3)`? **Answer:** 12.
+
+### Exercise 38 — Comparator
+Why use `Integer.compare` instead of subtraction? **Answer:** Avoids overflow.
+
+### Exercise 39 — Query after same timestamp
+Is there a universal default order for `QUERY` and `UPDATE` at the same timestamp? **Answer:** No; it depends on the specification.
+
+### Exercise 40 — Oracle
+Why run BFS per DSU query? **Answer:** To independently verify the active edge set at that exact point in time.
+
+## 22. QA checklist before concluding correctness
+
+1. Are closed/half-open ranges explicitly stated?
+2. Are 0-based/1-based conventions explicitly stated?
+3. Is `[L,L)` handled?
+4. Is `R=n` permitted without accessing `a[n]`?
+5. Is `L≤R` validated?
+6. Is `R+1` overflow prevented?
+7. Are `x=L` and `x=R` tested?
+8. Are `L−1`/`R+1` tested?
+9. Is query visibility before/after updates specified?
+10. Is `END`/`START`/`QUERY` phase ordering set?
+11. Are empty-interval events skipped?
+12. Do comparators avoid subtraction overflow?
+13. Is `originalId` preserved?
+14. Is output returned by `originalId`?
+15. Does sweep `active` match the oracle?
+16. Are adjacent intervals sharing an endpoint tested?
+17. Are negative and zero weights tested?
+18. Does coordinate compression sort and deduplicate?
+19. Are query coordinates included when needed?
+20. Do you avoid treating rank difference as true length?
+21. Is Fenwick 1-based internally?
+22. Does `ADD` put `+delta` at `L` and `−delta` at `R`?
+23. Does prefix query use inclusive rank?
+24. Is an empty update a no-op?
+25. Does timeline replay follow exact operation order?
+26. Is the same `x` tested at two different times?
+27. Is there an independent timeline oracle?
+28. Does Mo's window use `[L,R)`?
+29. Does Mo's expand before shrinking?
+30. Does Mo's reject negative frequencies?
+31. Does Mo's delete keys hitting count 0?
+32. Does Mo's test `[0,0)` and `[n,n)`?
+33. Does Mo's keep `originalId` after sorting?
+34. Is there a `HashSet` oracle?
+35. Do you avoid static Mo's when updates exist?
+36. Are undirected edges normalized?
+37. Are `ADD`/`REMOVE` validated?
+38. Are edges active on `[add,remove)`?
+39. Do unremoved edges close at `T`?
+40. Does the time tree insert into canonical nodes?
+41. Does rollback DSU disable path compression?
+42. Are `snapshot` and `rollback` called per node?
+43. Are queries right after `ADD`/`REMOVE` tested?
+44. Is `connected(u,u)` tested?
+45. Are connect–disconnect–reconnect cycles tested?
+46. Is there a per-query BFS oracle?
+47. Are empty inputs handled?
+48. Are weight/delta overflows checked?
+49. Are physical timestamps distinguished from operation indices?
+50. Is the oracle separated from the fast algorithm?
+51. Are queries verified individually by ID/time?
+52. Are invariants proven rather than trusting tests alone?
+
+**Conclusion:** Correctness of offline queries rests on **the exact element set `[L,R)`**, **exact event phases**, and **exact data version at every query**. Sweep, Fenwick, Mo's, and rollback DSU are four ways of reconstructing state; all four demand crisp boundary contracts, original IDs, and independent oracle checks right at boundaries or after updates/deletions.

@@ -1,15 +1,15 @@
-# Mảng giá trị và object: cách Elasticsearch biểu diễn dữ liệu
+# Value Arrays and Objects: How Elasticsearch Represents Data
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong chương **Mô hình tài liệu** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, chúng ta tìm hiểu cách Elasticsearch biểu diễn **mảng giá trị** và **object** bên trong document JSON. Đây là kiến thức cần có khi lập chỉ mục và tìm kiếm toàn văn, thiết kế mapping và analyzer, viết Query DSL, tính relevance scoring, làm aggregation, xử lý vector search và tích hợp Java hoặc Spring Data Elasticsearch. Một mapping sai có thể cho kết quả tìm kiếm sai ngay cả khi dữ liệu gốc trong `_source` trông hoàn toàn chính xác.
+In the **Document Modeling** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, we explore how Elasticsearch represents **value arrays** and **objects** inside JSON documents. This knowledge is essential for indexing and full-text search, designing mappings and analyzers, writing Query DSL, computing relevance scoring, building aggregations, working with vector search, and integrating Java or Spring Data Elasticsearch. An incorrect mapping can yield wrong search results even when the raw data in `_source` looks completely accurate.
 
-Giả sử một cửa hàng lưu sản phẩm với nhiều thẻ tìm kiếm, thông số kỹ thuật và biến thể:
+Suppose a store saves products with multiple search tags, technical specifications, and variants:
 
 ```json
 {
   "product_id": "p001",
-  "name": "Áo khoác thể thao",
+  "name": "Sports Jacket",
   "tags": ["sport", "outdoor", "sale"],
   "specs": {
     "material": "polyester",
@@ -22,21 +22,21 @@ Giả sử một cửa hàng lưu sản phẩm với nhiều thẻ tìm kiếm, 
 }
 ```
 
-Đọc JSON, ta thấy `tags` là mảng chuỗi; `specs` là một object; `variants` là mảng gồm hai object. Nhưng Elasticsearch không luôn giữ nguyên quan hệ giữa các trường con của từng phần tử mảng khi tạo cấu trúc tìm kiếm. **Sự khác biệt giữa JSON nguồn, mapping và dữ liệu được lập chỉ mục** là trọng tâm của bài.
+Reading the JSON, we see `tags` is an array of strings; `specs` is an object; `variants` is an array of two objects. However, Elasticsearch does not always preserve the relationship between child fields of each array element when building search structures. **The difference between source JSON, mappings, and indexed data** is the core focus of this lesson.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao Elasticsearch **không có kiểu mapping `array` riêng** cho các field đa giá trị thông thường.
-2. Phân biệt `object`, `nested` và `flattened` theo cách chúng lập chỉ mục và truy vấn.
-3. Nhận diện lỗi **cross-object match** khi truy vấn mảng object bằng mapping `object`.
-4. Viết Query DSL, nested query và nested aggregation đúng với nhu cầu nghiệp vụ.
-5. Xử lý `null`, mảng rỗng, kiểu giá trị và giới hạn của các cấu trúc lồng nhau.
+1. Explain why Elasticsearch **does not have a dedicated `array` mapping type** for standard multi-valued fields.
+2. Distinguish `object`, `nested`, and `flattened` by how they are indexed and queried.
+3. Identify **cross-object match** bugs when querying object arrays mapped as `object`.
+4. Write Query DSL, nested queries, and nested aggregations aligned with business requirements.
+5. Handle `null`, empty arrays, value types, and limits of nested structures.
 
-## 2. Mảng giá trị: không có mapping type `array` thông thường
+## 2. Value Arrays: No Dedicated `array` Mapping Type
 
-Trong Elasticsearch, một field kiểu `keyword`, `long`, `date` hoặc các kiểu hỗ trợ nhiều giá trị có thể nhận **một hoặc nhiều giá trị**. Mapping xác định kiểu **phần tử**, còn JSON khi lập chỉ mục có thể là scalar hoặc array.
+In Elasticsearch, a field of type `keyword`, `long`, `date`, or other multi-value-capable types can accept **one or multiple values**. The mapping defines the **element type**, while the JSON sent at index time can be either a scalar or an array.
 
-Ví dụ mapping:
+Mapping example:
 
 ```http
 PUT /lab-doc-model-002-values
@@ -56,7 +56,7 @@ PUT /lab-doc-model-002-values
 }
 ```
 
-Mapping có `tags: keyword`, không phải `tags: array<keyword>`. Những document sau đều có thể phù hợp với field `tags` kiểu `keyword`:
+The mapping specifies `tags: keyword`, not `tags: array<keyword>`. Both of the following documents fit the `keyword` field `tags`:
 
 ```json
 { "product_id": "p001", "tags": "sale" }
@@ -66,11 +66,11 @@ Mapping có `tags: keyword`, không phải `tags: array<keyword>`. Những docum
 { "product_id": "p002", "tags": ["sale", "outdoor", "sport"] }
 ```
 
-Một field đa giá trị cũng có thể nhận `scores: [10, 20, 35]` khi mapping `scores` là `integer`, hay `published` chứa nhiều thời điểm khi mapping là `date`. Giá trị trong mảng cần tương thích với kiểu mapping đó; nếu bật coercion, một số chuỗi số có thể được chuyển kiểu, nhưng không nên phụ thuộc vào chuyển kiểu ngầm trong thiết kế dữ liệu.
+A multi-valued field can also accept `scores: [10, 20, 35]` when `scores` is mapped as `integer`, or `published` containing multiple timestamps when mapped as `date`. Values inside the array must be compatible with that mapping type; if coercion is enabled, some numeric strings may be converted, but data design should not rely on implicit type coercion.
 
-### 2.1. Truy vấn trên mảng scalar có ý nghĩa gì?
+### 2.1. What Do Queries on Scalar Arrays Mean?
 
-Với `tags: ["sale", "outdoor", "sport"]`, truy vấn `term` sau có thể khớp document vì **một giá trị** bằng `outdoor`:
+With `tags: ["sale", "outdoor", "sport"]`, the following `term` query matches the document because **one value** equals `outdoor`:
 
 ```http
 GET /lab-doc-model-002-values/_search
@@ -83,7 +83,7 @@ GET /lab-doc-model-002-values/_search
 }
 ```
 
-Nếu cần ít nhất một tag trong danh sách cho phép, có thể dùng `terms`:
+If you need at least one tag from an allowed list, use `terms`:
 
 ```http
 GET /lab-doc-model-002-values/_search
@@ -96,7 +96,7 @@ GET /lab-doc-model-002-values/_search
 }
 ```
 
-Nếu cần document chứa **đồng thời** hai tag, dùng hai điều kiện `term` trong `bool.filter`:
+If you need documents containing **both** tags simultaneously, use two `term` clauses inside `bool.filter`:
 
 ```http
 GET /lab-doc-model-002-values/_search
@@ -112,13 +112,13 @@ GET /lab-doc-model-002-values/_search
 }
 ```
 
-Hai giá trị này có thể nằm trong **cùng một field đa giá trị** của document. Đây là điều mong muốn đối với tag, nhưng khi chuyển sang nhiều field nằm trong **những object khác nhau**, ý nghĩa trở nên phức tạp hơn.
+Both values can sit in **the same multi-valued field** of the document. This is desired for tags, but when moving to multiple fields inside **different objects**, the semantics become more complex.
 
-### 2.2. Thứ tự và cấu trúc mảng
+### 2.2. Array Order and Structure
 
-`_source` thường giữ JSON như ứng dụng đã gửi, gồm thứ tự phần tử trong mảng. Tuy nhiên, cấu trúc lập chỉ mục và `doc_values` không được thiết kế để giữ thứ tự JSON theo một hợp đồng truy vấn chung; một số cách lưu trữ còn loại bỏ giá trị trùng hoặc sắp xếp giá trị.
+`_source` normally preserves the JSON as sent by the application, including element order in arrays. However, inverted index structures and `doc_values` are not designed to preserve JSON array order as a general query contract; some storage structures deduplicate or sort values.
 
-Không nên dựa vào thứ tự mảng trong `_source` để suy ra thứ tự dùng cho **sort**, aggregation, scoring hay kết quả từ một script đọc `doc_values`. Với field có nhiều số, cách sort thường dùng `mode: min`, `max`, `avg`, `sum` hoặc `median` khi kiểu và API cho phép. Ví dụ sort theo giá trị `scores` nhỏ nhất:
+Do not rely on array order in `_source` to infer order for **sorting**, aggregations, scoring, or scripts reading `doc_values`. For fields with multiple numbers, sorting typically uses `mode: min`, `max`, `avg`, `sum`, or `median` where supported by the type and API. For example, sorting by the smallest `scores` value:
 
 ```http
 GET /lab-doc-model-002-values/_search
@@ -130,13 +130,13 @@ GET /lab-doc-model-002-values/_search
 }
 ```
 
-Đây là cách Elasticsearch chọn một giá trị đại diện cho document để sort, **không phải sort lại các phần tử trong `_source`**.
+This controls how Elasticsearch picks a representative value per document for sorting; it **does not re-sort elements inside `_source`**.
 
-## 3. Object trong JSON và kiểu `object` của Elasticsearch
+## 3. JSON Objects and Elasticsearch's `object` Type
 
-Object giúp nhóm dữ liệu liên quan: `specs.material`, `specs.waterproof` hoặc `seller.address.city`. Khi dùng mapping `object` thông thường, Elasticsearch tạo các trường con theo **đường dẫn dotted field**. Cấu trúc nguồn có thể vẫn là object lồng nhau, nhưng trong chỉ mục các giá trị con được xử lý theo đường dẫn field.
+Objects group related data: `specs.material`, `specs.waterproof`, or `seller.address.city`. With a regular `object` mapping, Elasticsearch creates subfields using **dotted field paths**. The source structure remains nested JSON objects, while in the index the child values are processed by field path.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -147,14 +147,14 @@ Ví dụ:
 }
 ```
 
-Cách hình dung ở tầng lập chỉ mục:
+Conceptual view at the indexing layer:
 
 ```text
 specs.material   -> "polyester"
 specs.waterproof -> true
 ```
 
-Ví dụ mapping tường minh:
+Explicit mapping example:
 
 ```http
 PUT /lab-doc-model-002-object
@@ -186,11 +186,11 @@ PUT /lab-doc-model-002-object
 }
 ```
 
-Đường dẫn `variants.color` có mapping `keyword`; `variants.stock` có mapping `integer`. Không cần định nghĩa mỗi object ở một index riêng. Nếu mapping được tạo động (*dynamic mapping*), Elasticsearch có thể suy luận các trường con khi nhìn thấy dữ liệu đầu tiên, nhưng **kiểu suy luận không nhất thiết khớp kỳ vọng nghiệp vụ**.
+The path `variants.color` is mapped as `keyword`; `variants.stock` is mapped as `integer`. Each object does not require a separate index. If mappings are generated dynamically (*dynamic mapping*), Elasticsearch infers child fields when it first sees data, but **inferred types do not always match business expectations**.
 
-### 3.1. Object đơn thường phù hợp khi nào?
+### 3.1. When Is a Single `object` Usually Sufficient?
 
-Một object đơn, chẳng hạn `specs` chứa đúng một tập thông số cho một sản phẩm, thường dùng `object` là đủ. Có thể lọc:
+A single object, such as `specs` containing one set of specifications for a product, is usually fine with `object`. You can filter:
 
 ```http
 GET /lab-doc-model-002-object/_search
@@ -206,11 +206,11 @@ GET /lab-doc-model-002-object/_search
 }
 ```
 
-Khi cấu trúc chỉ có một `specs` cho mỗi document, hai điều kiện cùng thuộc thông số của document đó. Vấn đề xảy ra khi **một đường dẫn object là mảng của nhiều object** và ứng dụng cần các điều kiện phải khớp **cùng một phần tử**.
+When there is only one `specs` per document, both conditions belong to that document's specs. Problems arise when **an object path holds an array of multiple objects** and the application needs conditions to match **the same element**.
 
-## 4. Mảng object và lỗi khớp chéo trường
+## 4. Object Arrays and Cross-Field Matching Bugs
 
-Hãy lập chỉ mục document sản phẩm sau vào index `lab-doc-model-002-object`:
+Index the following product document into `lab-doc-model-002-object`:
 
 ```http
 PUT /lab-doc-model-002-object/_doc/p001?refresh=wait_for
@@ -227,7 +227,7 @@ PUT /lab-doc-model-002-object/_doc/p001?refresh=wait_for
 }
 ```
 
-Trong `_source`, `red` gắn với `M`, `blue` gắn với `L`. Nhưng mapping `variants` là `object` khiến các giá trị con của mảng được hình dung như:
+In `_source`, `red` is paired with `M` and `blue` with `L`. But mapping `variants` as `object` causes the child values of the array to behave conceptually like:
 
 ```text
 variants.color -> ["red", "blue"]
@@ -235,9 +235,9 @@ variants.size  -> ["M", "L"]
 variants.stock -> [0, 12]
 ```
 
-Hình dung này mô tả **mất liên kết giữa các object con ở tầng tìm kiếm**; đây không phải định dạng vật lý chính xác của segment Lucene. Các field vẫn truy vấn được, nhưng **không còn quan hệ cặp color/size/stock của từng object gốc**.
+This illustration shows **the loss of linkage between child objects at the search layer**; it is not the exact physical format of a Lucene segment. The fields remain queryable, yet **the per-object color/size/stock pairing is lost**.
 
-Xét truy vấn:
+Consider the query:
 
 ```http
 GET /lab-doc-model-002-object/_search
@@ -253,26 +253,26 @@ GET /lab-doc-model-002-object/_search
 }
 ```
 
-Elasticsearch **có thể trả về p001**. Vì sao? Nó nhìn thấy `red` trong các giá trị `variants.color` và `L` trong `variants.size`, dù **không có biến thể nào đồng thời màu đỏ và cỡ L**.
+Elasticsearch **returns `p001`**. Why? It sees `red` among the values of `variants.color` and `L` in `variants.size`, even though **no variant is simultaneously red and size L**.
 
-Đây là lỗi *cross-object match* nếu yêu cầu nghiệp vụ là “cần một biến thể thực tế có màu đỏ và cỡ L”. Nó cũng có thể xuất hiện với các cặp `sellerId + price`, `studentId + score`, `from + to`, `language + translation` hoặc `warehouseId + quantity`.
+This is a *cross-object match* bug if the business requirement is "need an actual variant that is red and size L." It can also appear with pairs like `sellerId + price`, `studentId + score`, `from + to`, `language + translation`, or `warehouseId + quantity`.
 
-| Yêu cầu nghiệp vụ | `object` thường có đáp ứng không? |
+| Business Requirement | Can Regular `object` Satisfy It? |
 |---|---|
-| Sản phẩm có ít nhất một biến thể màu đỏ, bất kể cỡ | Có thể dùng `term` trên `variants.color`. |
-| Sản phẩm có ít nhất một biến thể cỡ L, bất kể màu | Có thể dùng `term` trên `variants.size`. |
-| Sản phẩm có **cùng một biến thể** vừa màu đỏ vừa cỡ L | **Không bảo đảm** với mảng `object` thông thường. |
-| Sản phẩm có **cùng một biến thể** màu xanh, cỡ L và còn hàng | Cần kiểu `nested` hoặc thiết kế dữ liệu khác để giữ ranh giới phần tử. |
+| Product has at least one red variant, regardless of size | Yes, using `term` on `variants.color`. |
+| Product has at least one size L variant, regardless of color | Yes, using `term` on `variants.size`. |
+| Product has **the same variant** in both red and size L | **Not guaranteed** with a regular `object` array. |
+| Product has **the same variant** in blue, size L, and in stock | Requires `nested` or another data design that preserves element boundaries. |
 
-Đừng cố giải quyết lỗi này bằng cách chỉ thêm một `bool.must` ở truy vấn root: `must` không thể tái tạo ranh giới object đã mất trong cấu trúc lập chỉ mục.
+Do not try to fix this bug merely by switching to `bool.must` at the root query: `must` cannot reconstruct object boundaries that were lost in the index structure.
 
-## 5. `nested`: giữ ranh giới của từng phần tử object
+## 5. `nested`: Preserving Boundaries of Each Object Element
 
-Mapping `nested` là một biến thể của `object` để xử lý **mảng object cần truy vấn theo cùng một phần tử**. Elasticsearch lưu mỗi phần tử nested dưới dạng **document Lucene riêng ẩn**, liên kết với document cha. Một `nested` query kiểm tra điều kiện **bên trong một nested document** rồi trả về document cha phù hợp.
+The `nested` mapping is a variant of `object` designed for **arrays of objects that must be queried on the same element**. Elasticsearch stores each nested element as a **separate hidden Lucene document** linked to the parent document. A `nested` query checks conditions **inside a single nested document** and returns the matching parent document.
 
 ```mermaid
 flowchart TD
-    subgraph S["Sản phẩm p001 (root document)"]
+    subgraph S["Product p001 (root document)"]
         R["product_id = p001"]
         N1["nested #1: color=red, size=M, stock=0"]
         N2["nested #2: color=blue, size=L, stock=12"]
@@ -281,9 +281,9 @@ flowchart TD
     N2 --> R
 ```
 
-Đây là sơ đồ logic. Nested documents không lộ ra như các document độc lập trong kết quả search thông thường. `_count` ở mức index thường đếm root document, còn một số thống kê Lucene ở tầng segment có thể bao gồm các nested document nội bộ.
+This is a logical diagram. Nested documents are not exposed as standalone documents in normal search results. Index-level `_count` counts root documents, whereas certain segment-level Lucene stats may include internal nested documents.
 
-### 5.1. Tạo index với mapping nested
+### 5.1. Creating an Index with a Nested Mapping
 
 ```http
 PUT /lab-doc-model-002-nested
@@ -310,13 +310,13 @@ PUT /lab-doc-model-002-nested
 }
 ```
 
-Ghi document mẫu:
+Index a sample document:
 
 ```http
 PUT /lab-doc-model-002-nested/_doc/p001?refresh=wait_for
 {
   "product_id": "p001",
-  "name": "Áo khoác thể thao",
+  "name": "Sports Jacket",
   "variants": [
     {
       "color": "red",
@@ -334,9 +334,9 @@ PUT /lab-doc-model-002-nested/_doc/p001?refresh=wait_for
 }
 ```
 
-### 5.2. Nested query: đúng một biến thể phải thỏa mọi điều kiện
+### 5.2. Nested Query: A Single Variant Must Satisfy All Conditions
 
-Tìm sản phẩm có biến thể **đỏ, cỡ L**:
+Find products with a **red, size L** variant:
 
 ```http
 GET /lab-doc-model-002-nested/_search
@@ -357,9 +357,9 @@ GET /lab-doc-model-002-nested/_search
 }
 ```
 
-Với dữ liệu mẫu, truy vấn này cho **0 hit**: không có biến thể nào cùng màu đỏ và cỡ L.
+With the sample data, this query yields **0 hits**: no variant is both red and size L.
 
-Tìm sản phẩm có biến thể **xanh, cỡ L, stock > 0**:
+Find products with a **blue, size L, stock > 0** variant:
 
 ```http
 GET /lab-doc-model-002-nested/_search
@@ -385,13 +385,13 @@ GET /lab-doc-model-002-nested/_search
 }
 ```
 
-Kết quả có thể có **một root hit p001**; phần `inner_hits` liệt kê nested object đã khớp, ở đây là biến thể `blue/L/12`. `score_mode: none` phù hợp khi chỉ dùng filter và không cần điểm số từ nested children. Khi tìm kiếm full-text trên nested field, lựa chọn `score_mode` có thể ảnh hưởng cách tính điểm tổng hợp từ những nested document phù hợp.
+The result returns **one root hit `p001`**; `inner_hits` lists the matching nested object, here the `blue/L/12` variant. `score_mode: none` fits when you only filter and do not need scores from nested children. When running full-text search on nested fields, the `score_mode` choice determines how scores from matching nested documents are aggregated.
 
-**Điểm quan trọng:** hai `nested` query riêng biệt trên cùng path trong `bool.must` của root **vẫn có thể được thỏa bởi hai nested object khác nhau**. Muốn các điều kiện cùng nằm trên **một biến thể**, đặt chúng trong **cùng một `nested.query.bool`** như ví dụ trên.
+**Key point:** two separate `nested` queries on the same path inside the root `bool.must` **can still be satisfied by two different nested objects**. To require conditions on **the same variant**, place them inside **a single `nested.query.bool`** as shown above.
 
-### 5.3. Aggregation và sort trên nested fields
+### 5.3. Aggregations and Sorting on Nested Fields
 
-Để nhóm theo màu của các biến thể có stock lớn hơn 0, cần đi vào nested context rồi lọc:
+To group by color for variants with stock greater than 0, enter the nested context first and then filter:
 
 ```http
 GET /lab-doc-model-002-nested/_search
@@ -423,9 +423,9 @@ GET /lab-doc-model-002-nested/_search
 }
 ```
 
-Với dữ liệu mẫu, `variants_scope.doc_count` là **2 nested variants**; `in_stock.doc_count` là **1** và bucket màu `blue` có `doc_count: 1`. Các `doc_count` trong nested aggregation đếm **nested object**, không phải số root product duy nhất. Nếu cần quay về tập root documents, có thể dùng `reverse_nested` aggregation.
+With the sample data, `variants_scope.doc_count` is **2 nested variants**; `in_stock.doc_count` is **1**, and the `blue` color bucket has `doc_count: 1`. Each `doc_count` inside a nested aggregation counts **nested objects**, not unique root products. To return to the set of root documents, use a `reverse_nested` aggregation.
 
-Sorting dựa trên nested field cũng cần truyền `nested.path` và, nếu cần, `nested.filter` để chỉ so sánh những biến thể phù hợp:
+Sorting based on a nested field also requires passing `nested.path` and, when needed, `nested.filter` so only eligible variants are compared:
 
 ```http
 GET /lab-doc-model-002-nested/_search
@@ -450,11 +450,11 @@ GET /lab-doc-model-002-nested/_search
 }
 ```
 
-Trong ví dụ này, việc sort xem xét giá của các biến thể còn hàng, không nhất thiết là giá thấp nhất của mọi biến thể. Mô hình nested phù hợp khi **tính đúng quan hệ phần tử** quan trọng hơn chi phí lập chỉ mục và truy vấn.
+In this example, sorting considers prices of in-stock variants rather than the lowest price across all variants. The `nested` model is appropriate when **correct element-level correlation** outweighs indexing and query costs.
 
-## 6. `flattened`: khi object có số lượng khóa động lớn
+## 6. `flattened`: When an Object Has Many Dynamic Keys
 
-Không phải mọi object đều nên là `nested`. Giả sử hệ thống lưu thuộc tính kỹ thuật do hàng nghìn nhà cung cấp đặt tên:
+Not every object should be `nested`. Suppose a system stores technical attributes named by thousands of suppliers:
 
 ```json
 {
@@ -467,7 +467,7 @@ Không phải mọi object đều nên là `nested`. Giả sử hệ thống lư
 }
 ```
 
-Nếu mỗi khóa động được mapping thành một field mới qua `object` và dynamic mapping, số lượng field có thể tăng mạnh (*mapping explosion*), ảnh hưởng cluster state và tài nguyên. Kiểu `flattened` lập chỉ mục toàn bộ object theo một mapping field, thích hợp cho **key-value có cấu trúc không ổn định**, chủ yếu cần tra cứu chính xác.
+If every dynamic key is mapped as a new field via `object` and dynamic mapping, field counts can grow rapidly (*mapping explosion*), straining cluster state and resources. The `flattened` type indexes the entire object under a single field mapping, suitable for **key-value data with an unstable structure** that mainly requires exact lookups.
 
 ```http
 PUT /lab-doc-model-002-flattened
@@ -495,7 +495,7 @@ PUT /lab-doc-model-002-flattened/_doc/p001?refresh=wait_for
 }
 ```
 
-Tra cứu theo một khóa:
+Look up by a specific key:
 
 ```http
 GET /lab-doc-model-002-flattened/_search
@@ -508,32 +508,32 @@ GET /lab-doc-model-002-flattened/_search
 }
 ```
 
-Khác với `object` có field con kiểu riêng, các giá trị trong `flattened` về cơ bản được lập chỉ mục như **keyword**. Vì vậy, không nên dùng `flattened` làm nguồn chính cho phép so sánh số có kiểu, truy vấn ngày, full-text analysis hoặc các aggregation cần ngữ nghĩa số. Chẳng hạn chuỗi `"100"` và `"20"` không tự có thứ tự số học như field `integer`.
+Unlike `object` with typed subfields, values in `flattened` are fundamentally indexed as **keywords**. Therefore, do not use `flattened` as the primary source for typed numeric comparisons, date queries, full-text analysis, or aggregations requiring numeric semantics. For instance, the strings `"100"` and `"20"` do not sort numerically like an `integer` field.
 
-**`flattened` cũng không tự bảo tồn quan hệ giữa các object trong một mảng** theo kiểu `nested`. Nếu nghiệp vụ cần tìm đúng một biến thể cụ thể, dùng `nested`; nếu cần hàng nghìn key thuộc tính linh hoạt nhưng chủ yếu lọc chính xác, cân nhắc `flattened`.
+**`flattened` also does not automatically preserve relationships between objects inside an array** the way `nested` does. If the business case requires matching a specific variant, use `nested`; if you have thousands of flexible attribute keys mainly used for exact filtering, consider `flattened`.
 
-## 7. So sánh `object`, `nested` và `flattened`
+## 7. Comparing `object`, `nested`, and `flattened`
 
-| Tiêu chí | `object` | `nested` | `flattened` |
+| Criterion | `object` | `nested` | `flattened` |
 |---|---|---|---|
-| Dữ liệu phù hợp | Một object đơn hoặc nhóm field không cần giữ tương quan giữa phần tử mảng. | Mảng object cần mọi điều kiện khớp cùng phần tử. | Object chứa nhiều key không cố định, chủ yếu tra cứu kiểu key-value. |
-| Mapping field con | Mỗi field con được mapping riêng. | Mỗi field con được mapping riêng trong nested path. | Toàn bộ object được mapping như một field. |
-| Cách index hóa | Các field con được flatten theo đường dẫn. | Mỗi phần tử nested thành Lucene document ẩn liên kết root. | Các key-value được index trong một field đặc biệt, cơ bản theo kiểu keyword. |
-| Giữ quan hệ giữa các object trong mảng | **Không** trong truy vấn field con thông thường. | **Có** khi dùng `nested` query đúng cách. | **Không** bảo đảm như nested. |
-| Query DSL | `term`, `range`, `bool` trên dotted fields. | `nested` query; hỗ trợ `inner_hits`. | `term`, `terms`, `exists` và một số keyword-style queries. |
-| Aggregation | Trên field con theo kiểu mapping. | `nested` aggregation, khi cần có `reverse_nested`. | Các thao tác theo giá trị kiểu keyword với giới hạn của `flattened`. |
-| Chi phí và giới hạn | Có nguy cơ nhiều field khi key động phát triển. | Tốn thêm Lucene documents, truy vấn và aggregation phức tạp hơn; có giới hạn nested. | Giảm áp lực field mapping, đổi lại hạn chế về kiểu giá trị và truy vấn. |
+| Suitable data | A single object or group of fields without needing correlation between array elements. | An array of objects where all conditions must match the same element. | An object containing many non-fixed keys, primarily for key-value lookups. |
+| Subfield mapping | Each subfield is mapped individually. | Each subfield is mapped individually under the nested path. | The entire object is mapped as a single field. |
+| Indexing behavior | Subfields are flattened along dotted paths. | Each nested element becomes a hidden Lucene document linked to the root. | Key-values are indexed in a special field, basically with keyword semantics. |
+| Preserves correlation across array objects | **No** in standard subfield queries. | **Yes** when using a `nested` query properly. | **Not** guaranteed like `nested`. |
+| Query DSL | `term`, `range`, `bool` on dotted fields. | `nested` query; supports `inner_hits`. | `term`, `terms`, `exists`, and certain keyword-style queries. |
+| Aggregation | On subfields according to their mappings. | `nested` aggregation, with `reverse_nested` when needed. | Operations on keyword values within `flattened` limits. |
+| Cost and limits | Risk of excessive fields when dynamic keys proliferate. | Extra Lucene documents; more complex queries and aggregations; subject to nested limits. | Reduces field mapping pressure in exchange for value-type and query limitations. |
 
-**Quy tắc chọn nhanh:**
+**Quick rules of thumb:**
 
-- Chỉ có một địa chỉ giao hàng trên mỗi đơn và cần tìm theo `address.city`: `object` thường là đủ.
-- Một đơn có nhiều dòng hàng, cần tìm dòng hàng mà **cùng một SKU** có **quantity >= 5**: cân nhắc `nested`.
-- Một sự kiện có bộ nhãn tùy biến với hàng nghìn loại khóa và chỉ cần lọc `labels.team = search`: cân nhắc `flattened`.
-- Nếu phải nối dữ liệu quy mô lớn hoặc cập nhật từng phần tử độc lập thường xuyên, cân nhắc **tách thành nhiều document/index**, vì `nested` không phải hệ thống bảng quan hệ.
+- Only one shipping address per order and searching by `address.city`: `object` is usually enough.
+- One order has multiple line items, needing to find an item where **the same SKU** has **quantity >= 5**: consider `nested`.
+- An event has a custom label map with thousands of key types and you only filter `labels.team = search`: consider `flattened`.
+- If you must join data at large scale or update individual elements independently and frequently, consider **splitting into multiple documents/indices**, as `nested` is not a relational table system.
 
-## 8. `null`, mảng rỗng và field không tồn tại
+## 8. `null`, Empty Arrays, and Missing Fields
 
-Elasticsearch phân biệt JSON đầu vào với giá trị thực sự có thể lập chỉ mục. Với field thông thường, các trường hợp sau thường **không tạo giá trị được index** cho field:
+Elasticsearch distinguishes input JSON from values that can actually be indexed. For regular fields, the following cases typically **produce no indexed value** for the field:
 
 ```json
 { "tags": null }
@@ -551,9 +551,9 @@ Elasticsearch phân biệt JSON đầu vào với giá trị thực sự có th�
 { "product_id": "p009" }
 ```
 
-Ngược lại, `tags: ["sale", null]` vẫn có giá trị `sale` được index. Với `keyword`, chuỗi rỗng `""` là một giá trị có thể được index và có thể được tính là tồn tại; đây là khác biệt với `null`.
+Conversely, `tags: ["sale", null]` still has the value `sale` indexed. For `keyword`, the empty string `""` is an indexable value and can be counted as existing; this differs from `null`.
 
-Để kiểm tra document có giá trị được lập chỉ mục cho `tags`, có thể dùng:
+To check whether a document has an indexed value for `tags`, use:
 
 ```http
 GET /lab-doc-model-002-values/_search
@@ -566,9 +566,9 @@ GET /lab-doc-model-002-values/_search
 }
 ```
 
-**`exists` không tương đương kiểm tra xem khóa có xuất hiện trong `_source` hay không.** Nó phụ thuộc vào giá trị đã được index và cả mapping/settings; ví dụ một giá trị có thể không được index nếu vượt `ignore_above`, hoặc bị bỏ qua vì `ignore_malformed`.
+**`exists` is not equivalent to checking whether a key appears in `_source`.** It depends on indexed values as well as mapping/settings; for example, a value may not be indexed if it exceeds `ignore_above`, or may be skipped due to `ignore_malformed`.
 
-Mapping có thể khai báo `null_value` cho một số kiểu field để thay `null` **tường minh** thành một giá trị đặc biệt trong chỉ mục. Chẳng hạn:
+A mapping can declare `null_value` on certain field types to substitute an **explicit** `null` with a special sentinel value at index time. For example:
 
 ```http
 PUT /lab-doc-model-002-null
@@ -588,11 +588,11 @@ PUT /lab-doc-model-002-null
 }
 ```
 
-Nếu gửi `{"status": null}`, field có thể truy vấn bằng `term: {"status": "UNKNOWN"}`; nhưng `_source` vẫn giữ `null` gốc. `null_value` **không áp dụng cho mảng rỗng** `[]`, vì mảng đó không chứa giá trị `null` tường minh. Cần định nghĩa rõ ngữ nghĩa “không biết”, “không có” và “chưa nhập” trong hợp đồng dữ liệu của ứng dụng.
+If you send `{"status": null}`, the field can be queried via `term: {"status": "UNKNOWN"}`; however, `_source` still retains the original `null`. `null_value` **does not apply to empty arrays** `[]`, because an empty array contains no explicit `null` value. Clearly define the semantics of "unknown," "not applicable," and "not provided" in the application's data contract.
 
-## 9. Độ sâu object, cấu trúc động và chất lượng mapping
+## 9. Object Depth, Dynamic Structures, and Mapping Quality
 
-JSON có thể lồng nhiều cấp:
+JSON can be nested across many levels:
 
 ```json
 {
@@ -607,43 +607,43 @@ JSON có thể lồng nhiều cấp:
 }
 ```
 
-Với `object`, đường dẫn tìm kiếm như `seller.profile.address.city` được tạo từ mapping. Lồng cấp quá sâu hoặc sinh quá nhiều field từ JSON động có thể gây phức tạp truy vấn, mapping lớn và tiêu tốn tài nguyên cluster.
+With `object`, search paths like `seller.profile.address.city` are generated from the mapping. Excessive nesting depth or generating too many fields from dynamic JSON can cause query complexity, large mappings, and cluster resource consumption.
 
-Một số chiến lược:
+Recommended strategies:
 
-1. **Khai báo mapping tường minh** cho các field quan trọng; đặt đúng `text`, `keyword`, `integer`, `date`, `boolean`, `nested`.
-2. **Hạn chế dynamic mapping** ở nơi input không đáng tin hoặc có vô số key; có thể dùng `dynamic: strict` để từ chối field mới, hoặc cấu hình cách bỏ qua/tạo field theo nhu cầu.
-3. **Dùng `flattened`** cho một tập thuộc tính động phù hợp kiểu keyword-like.
-4. **Giới hạn mức lồng** và số phần tử nested dựa trên kích thước document/tải thật; Elasticsearch có những giới hạn mapping nhằm tránh dùng quá nhiều tài nguyên.
-5. **Giữ tên field nhất quán**: `product_id` luôn là `keyword`, không để document này gửi object và document khác gửi chuỗi ở cùng đường dẫn.
+1. **Declare explicit mappings** for important fields; assign proper `text`, `keyword`, `integer`, `date`, `boolean`, and `nested` types.
+2. **Restrict dynamic mapping** where inputs are untrusted or have unbounded keys; use `dynamic: strict` to reject new fields, or configure ignoring/mapping policies as needed.
+3. **Use `flattened`** for dynamic attribute sets suitable for keyword-like semantics.
+4. **Limit nesting depth** and nested element counts based on actual document size/load; Elasticsearch enforces mapping limits to prevent excessive resource usage.
+5. **Keep field names consistent**: `product_id` must always be `keyword`; never let one document send an object and another send a string at the same path.
 
-Một field đã được mapping kiểu `object` thông thường **không thể đổi trực tiếp thành `nested` trên index đang có**. Nếu lỡ chọn sai kiểu và cần giữ quan hệ phần tử, phương án thường dùng là tạo index mới với mapping `nested`, dùng Reindex API di chuyển document và đổi alias sau khi kiểm tra. Reindex **không tự sao chép mapping** sang index đích.
+A field already mapped as regular `object` **cannot be changed directly to `nested` on an existing index**. If you mistakenly picked the wrong type and must preserve element correlation, the standard approach is to create a new index with a `nested` mapping, use the Reindex API to migrate documents, and swap aliases after verification. Reindex **does not automatically copy mappings** to the destination index.
 
-### 9.1. Mảng của mảng và các kiểu dữ liệu đặc biệt
+### 9.1. Arrays of Arrays and Special Data Types
 
-Đối với những field đa giá trị thông thường, Elasticsearch xử lý mảng lồng nhau theo hướng **làm phẳng các giá trị** khi lập chỉ mục; không nên giả định ranh giới `[[1,2],[3,4]]` còn dùng được để truy vấn như ma trận hai chiều.
+For regular multi-valued fields, Elasticsearch handles nested arrays by **flattening values** at index time; do not assume boundaries in `[[1,2],[3,4]]` remain queryable like a two-dimensional matrix.
 
-Ngoài ra, **không phải mọi JSON array đều là mảng các giá trị độc lập**. Ví dụ `dense_vector` sử dụng một mảng số để biểu diễn **một vector**, còn `geo_point` có thể chấp nhận một cặp tọa độ dưới dạng mảng với quy ước riêng. Những kiểu này phải được hiểu theo mapping chuyên biệt, không áp dụng máy móc quy tắc `keyword[]` hay `integer[]` cho mọi array.
+Furthermore, **not every JSON array is an array of independent values**. For example, `dense_vector` uses a numeric array to represent **a single vector**, and `geo_point` can accept a coordinate pair as an array with specific conventions. These types must be understood according to their specialized mappings rather than mechanically applying `keyword[]` or `integer[]` rules to every array.
 
-Nếu cần giữ thứ tự và vị trí phần tử như một cấu trúc nghiệp vụ, hãy thiết kế trường `position` tường minh hoặc mô hình nested/document riêng; không cố dùng thứ tự mảng mà inverted index không cam kết duy trì.
+If you need to preserve element order and position as a business structure, design an explicit `position` field or a `nested`/separate document model; do not rely on array order that an inverted index does not guarantee to preserve.
 
-## 10. Chi phí vận hành của nested và những giới hạn cần đánh giá
+## 10. Operational Cost of `nested` and Limits to Evaluate
 
-`nested` giải quyết đúng bài toán khớp theo cùng phần tử, nhưng phải trả chi phí:
+`nested` solves same-element matching accurately, but comes with costs:
 
-- **Số Lucene document tăng**: một root document với 100 nested elements có thể được biểu diễn bằng 101 Lucene documents nội bộ (root + nested), tùy cấu trúc và mapping.
-- **Index/update nặng hơn**: cập nhật một phần trong mảng nested thường dẫn đến việc ghi lại document gốc cùng tập nested tương ứng ở tầng Lucene, không đơn giản như cập nhật một hàng riêng trong SQL.
-- **Query và aggregation phức tạp hơn**: phải dùng `nested`, `reverse_nested`, nested sorting và đôi khi `inner_hits`, có chi phí CPU/bộ nhớ.
-- **Có giới hạn về nested fields/objects** nhằm ngăn document có cấu trúc quá lớn; giới hạn và settings có thể khác theo phiên bản.
-- **Nguồn dữ liệu lớn**: rất nhiều phần tử nested trong một document có thể làm shard, refresh, merge và truy vấn tốn tài nguyên.
+- **Higher Lucene document count**: one root document with 100 nested elements can be represented by 101 internal Lucene documents (root + nested), depending on structure and mapping.
+- **Heavier indexing/updates**: updating part of a nested array typically rewrites the root document along with its corresponding nested set at the Lucene layer, unlike updating a single row in SQL.
+- **More complex queries and aggregations**: requires `nested`, `reverse_nested`, nested sorting, and sometimes `inner_hits`, adding CPU and memory overhead.
+- **Limits on nested fields/objects** exist to prevent overly large document structures; limits and settings may vary by version.
+- **Large data volumes**: very high numbers of nested elements per document can make sharding, refresh, merge, and queries resource-intensive.
 
-Nested hợp lý khi số phần tử trên mỗi root có thể kiểm soát và **cần trả kết quả theo root document**. Nếu mỗi phần tử cần vòng đời riêng, update liên tục, bảo mật riêng, phân trang riêng hoặc hàng trăm nghìn phần tử, mô hình nhiều document với ID liên kết ở tầng ứng dụng có thể phù hợp hơn. Elasticsearch không tự cung cấp join quan hệ đầy đủ giữa các index như một cơ sở dữ liệu SQL.
+`nested` makes sense when the number of elements per root is bounded and **results must be returned per root document**. If each element needs its own lifecycle, continuous updates, separate security, independent pagination, or hundreds of thousands of elements, a multi-document model linked by ID at the application layer may fit better. Elasticsearch does not automatically provide full relational joins across indices like a SQL database.
 
-## 11. Liên hệ Java và Spring Data Elasticsearch
+## 11. Java and Spring Data Elasticsearch Considerations
 
-Trong Java, một sản phẩm thường có `List<String> tags`, `Specs specs`, `List<Variant> variants`. Chỉ việc khai báo `List<Variant>` trong Java **không tự bảo đảm** Elasticsearch mapping `variants` là `nested`: cần kiểm tra mapping thật của index.
+In Java, a product often has `List<String> tags`, `Specs specs`, and `List<Variant> variants`. Merely declaring `List<Variant>` in Java **does not guarantee** that Elasticsearch maps `variants` as `nested`: always inspect the actual index mapping.
 
-Với Spring Data Elasticsearch, có thể khai báo rõ kiểu field thông qua annotation, ví dụ:
+With Spring Data Elasticsearch, you can explicitly declare field types using annotations, for example:
 
 ```java
 import java.util.List;
@@ -678,29 +678,29 @@ class Variant {
 }
 ```
 
-Đoạn code minh họa ý định mapping, chưa phải project Java chạy độc lập. Annotation và cơ chế tạo mapping phụ thuộc phiên bản Spring Data Elasticsearch và cách khởi tạo index của ứng dụng; nếu index đã tồn tại với `variants: object`, sửa annotation trong code **không tự đổi mapping đang tồn tại**. Nên kiểm tra:
+This snippet illustrates mapping intent and is not a standalone runnable Java project. Annotations and mapping generation depend on the Spring Data Elasticsearch version and how the application initializes indices; if an index already exists with `variants: object`, changing annotations in code **does not alter the existing mapping**. Verify with:
 
 ```http
 GET /catalog-products-dev/_mapping
 ```
 
-Ở tầng repository, query nào yêu cầu “cùng một variant đáp ứng mọi điều kiện” phải được xây bằng **nested query**, dù cách viết qua Java client hay Spring Data Elasticsearch có khác với JSON Query DSL.
+At the repository layer, any query requiring "the same variant satisfies all conditions" must be built using a **nested query**, even though the Java client or Spring Data Elasticsearch syntax differs from raw JSON Query DSL.
 
-## 12. Quy trình thực hành kiểm chứng object và nested
+## 12. Hands-On Verification Workflow for `object` and `nested`
 
-Thực hiện theo thứ tự trong Kibana Dev Tools Console. Cần cluster có quyền tạo index và ghi document; tên index có tiền tố `lab-doc-model-002-` chỉ dành cho môi trường thực hành. Cấu hình một primary và không replica là để đơn giản hóa lab một data node, **không phải thiết kế production**.
+Execute in order inside Kibana Dev Tools Console. You need a cluster with permissions to create indices and write documents; index names prefixed with `lab-doc-model-002-` are strictly for the lab environment. Configuring one primary and zero replicas simplifies a single-node lab and is **not a production design**.
 
-| Bước | Thao tác | Điều cần quan sát |
+| Step | Action | What to Observe |
 |---|---|---|
-| 1 | Tạo `lab-doc-model-002-object` và ghi `p001` theo mục 3–4. | Mapping `variants` là `object`. |
-| 2 | Query `variants.color=red` và `variants.size=L` bằng `bool.filter`. | **Có thể trả p001** dù không có biến thể đỏ/L. |
-| 3 | Tạo `lab-doc-model-002-nested` và ghi cùng một sản phẩm theo mục 5. | Mapping `variants` là `nested`. |
-| 4 | Chạy một `nested` query chứa cả `red` và `L`. | **0 hit** theo dữ liệu mẫu. |
-| 5 | Chạy `nested` query cho `blue`, `L`, `stock > 0` với `inner_hits`. | Root hit `p001`, nested hit là biến thể xanh/L. |
-| 6 | Chạy nested aggregation ở mục 5.3. | Hai nested variants, chỉ một biến thể còn hàng. |
-| 7 | Tạo index `flattened` ở mục 6 và lọc `attributes.color`. | Truy vấn chính xác key-value với một mapping field. |
+| 1 | Create `lab-doc-model-002-object` and index `p001` per sections 3–4. | `variants` mapping is `object`. |
+| 2 | Query `variants.color=red` and `variants.size=L` via `bool.filter`. | **Returns `p001`** even though no red/L variant exists. |
+| 3 | Create `lab-doc-model-002-nested` and index the same product per section 5. | `variants` mapping is `nested`. |
+| 4 | Run a `nested` query containing both `red` and `L`. | **0 hits** on the sample data. |
+| 5 | Run a `nested` query for `blue`, `L`, `stock > 0` with `inner_hits`. | Root hit `p001`, nested hit is the blue/L variant. |
+| 6 | Run the nested aggregation from section 5.3. | Two nested variants, only one in stock. |
+| 7 | Create the `flattened` index from section 6 and filter `attributes.color`. | Exact key-value lookup with a single mapped field. |
 
-Các lệnh kiểm tra mapping và số root document:
+Commands to verify mappings and root document counts:
 
 ```http
 GET /lab-doc-model-002-object/_mapping
@@ -711,67 +711,67 @@ GET /lab-doc-model-002-object/_count
 GET /lab-doc-model-002-nested/_count
 ```
 
-Với dữ liệu mẫu mỗi index chỉ có `p001`, cả hai lệnh `_count` trả **1 root document**. Số document Lucene nội bộ có thể lớn hơn đối với index nested; đừng so trực tiếp `_count` với số document ở mọi thống kê segment.
+With the sample data having only `p001` in each index, both `_count` calls return **1 root document**. Internal Lucene document counts will be higher for the nested index; do not compare `_count` directly against segment-level document counts.
 
-Chỉ dọn các index lab khi đã xác nhận chúng đúng là dữ liệu thực hành của mình. Không sử dụng tên index sản xuất hoặc wildcard rộng trong các request xóa.
+Only clean up lab indices once you confirm they are strictly your practice data. Never use production index names or broad wildcards in delete requests.
 
-## 13. Các lỗi mô hình hóa thường gặp
+## 13. Common Modeling Mistakes
 
-| Nhận định hoặc thiết kế sai | Hậu quả | Cách xử lý |
+| Misconception or Bad Design | Consequence | Fix |
 |---|---|---|
-| “Elasticsearch có type `array` riêng, nên field `tags` phải khai báo là array.” | Mapping sai hoặc không hợp lệ. | Khai báo kiểu phần tử `keyword`, `integer`, v.v.; gửi mảng JSON khi cần. |
-| Dùng `object` cho biến thể rồi query nhiều field như một hàng. | **Cross-object match**. | Dùng `nested` và đặt điều kiện trong cùng một nested query. |
-| Dùng hai nested query độc lập để ép hai điều kiện khớp cùng phần tử. | Hai nested object khác nhau vẫn có thể làm root khớp. | Gom điều kiện vào một `nested.query.bool`. |
-| Dùng `terms` aggregation trực tiếp trên nested field ở root context. | Kết quả không đúng/ngữ cảnh field không được truy vấn như mong đợi. | Đi vào nested aggregation trước, dùng `reverse_nested` khi cần root counts. |
-| Xem `[]`, `null`, missing và `""` là giống nhau. | Sai logic `exists` và lọc dữ liệu thiếu. | Xác định hợp đồng field và kiểm tra giá trị đã index. |
-| Dùng `flattened` để lọc khoảng số theo ngữ nghĩa numeric. | Giá trị được hiểu theo kiểu keyword-like. | Dùng field số tường minh cho phép so sánh/range. |
-| Cho dynamic mapping tạo hàng chục nghìn field tùy ý. | Mapping explosion, tốn cluster state. | Cố định mapping cho trường quan trọng, cân nhắc `flattened` cho key động. |
-| Mặc định `List<Variant>` trong Java tương đương nested mapping. | Query có thể ghép chéo object. | Kiểm tra `_mapping` và cấu hình `FieldType.Nested` phù hợp. |
-| Cố đổi `object` thành `nested` trên index đã hoạt động. | Xung đột mapping. | Tạo index đích, reindex và chuyển alias có kiểm chứng. |
+| "Elasticsearch has a dedicated `array` type, so `tags` must be declared as array." | Invalid or incorrect mapping. | Declare the element type (`keyword`, `integer`, etc.); send a JSON array as needed. |
+| Using `object` for variants and querying multiple fields as if they were a row. | **Cross-object match**. | Use `nested` and place conditions inside the same `nested` query. |
+| Using two independent `nested` queries to force two conditions onto the same element. | Two different nested objects can still match the root. | Combine conditions inside one `nested.query.bool`. |
+| Using a `terms` aggregation directly on a nested field in the root context. | Incorrect results or unexpected field context behavior. | Enter a `nested` aggregation first, and use `reverse_nested` when root counts are needed. |
+| Treating `[]`, `null`, missing, and `""` as identical. | Wrong `exists` logic and missing-data filtering. | Define a field contract and inspect indexed values. |
+| Using `flattened` for numeric range filtering. | Values are evaluated with keyword-like semantics. | Use an explicit numeric field for comparisons/ranges. |
+| Allowing dynamic mapping to generate tens of thousands of arbitrary fields. | Mapping explosion, heavy cluster state. | Fix mappings for key fields; consider `flattened` for dynamic keys. |
+| Assuming `List<Variant>` in Java automatically creates a `nested` mapping. | Queries may cross-match objects. | Inspect `_mapping` and configure `FieldType.Nested` properly. |
+| Trying to convert `object` to `nested` in place on a live index. | Mapping conflict. | Create a target index, reindex, and swap aliases with verification. |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. Field `tags` được mapping `keyword`. Gửi `["a", "b"]` có cần đổi mapping sang `array` không?**
+**1. The field `tags` is mapped as `keyword`. Does sending `["a", "b"]` require changing the mapping to `array`?**
 
-Không. Elasticsearch cho phép nhiều giá trị trên cùng field của kiểu phù hợp và không có kiểu `array` chung cho trường hợp này.
+No. Elasticsearch supports multiple values on a field of an appropriate type and does not have a generic `array` type for this case.
 
-**2. Với hai biến thể `red/M` và `blue/L`, vì sao `object` có thể trả về kết quả cho `red/L`?**
+**2. Given two variants `red/M` and `blue/L`, why can `object` return a match for `red/L`?**
 
-Vì các trường con `variants.color` và `variants.size` được lập chỉ mục thành các giá trị đa trị theo đường dẫn, nên bool query ở root không còn giữ ranh giới từng biến thể.
+Because subfields `variants.color` and `variants.size` are indexed as multi-valued fields by path, so a root `bool` query no longer preserves per-variant boundaries.
 
-**3. Khi nào dùng `nested`?**
+**3. When should you use `nested`?**
 
-Khi một document có nhiều object con và các điều kiện phải khớp **trên cùng object con**, như màu/cỡ/tồn kho của một biến thể.
+When a document contains multiple child objects and conditions must match **on the same child object**, such as color/size/stock of a single variant.
 
-**4. Vì sao không dùng `nested` cho mọi object?**
+**4. Why not use `nested` for every object?**
 
-Vì nested tạo thêm Lucene documents, tăng công ghi, chi phí query/aggregation và chịu giới hạn tài nguyên; object đơn hoặc field key-value động có thể có thiết kế phù hợp hơn.
+Because `nested` creates extra Lucene documents, increases write amplification, raises query/aggregation costs, and is subject to resource limits; a single object or dynamic key-value field may be a better fit.
 
-**5. `_count` của index có một root document với 100 variants nested có nhất thiết trả 101 không?**
+**5. Does `_count` on an index with one root document containing 100 nested variants return 101?**
 
-Không. `_count` ở cấp search/index trả số **root documents** phù hợp; các nested Lucene documents được quản lý nội bộ.
+No. Search/index-level `_count` returns the number of matching **root documents**; nested Lucene documents are managed internally.
 
-**6. Field `tags` có giá trị `[]` thì `exists` có coi là đang có giá trị không?**
+**6. If `tags` has the value `[]`, does `exists` consider it present?**
 
-Thông thường không: mảng rỗng không tạo giá trị được index. Điều này khác với `tags: ["x"]` hoặc chuỗi rỗng đã được index.
+Typically no: an empty array produces no indexed value. This differs from `tags: ["x"]` or an indexed empty string.
 
-**7. Với thuộc tính có số lượng key không đoán trước và chỉ cần tìm chính xác, kiểu nào đáng cân nhắc?**
+**7. For attributes with unpredictable key counts where only exact lookups are needed, which type is worth considering?**
 
-`flattened`. Nếu cần full-text hoặc range theo kiểu số/ngày thực sự, nên tạo các field có mapping tường minh cho yêu cầu đó.
+`flattened`. If true full-text search or numeric/date range queries are needed, create explicitly mapped fields for those requirements.
 
-**8. Đổi mapping từ `object` sang `nested` bằng `PUT _mapping` trên field đang tồn tại có được không?**
+**8. Can you change a mapping from `object` to `nested` using `PUT _mapping` on an existing field?**
 
-Thông thường không. Phải tạo index mới có mapping đúng, di chuyển dữ liệu và điều chỉnh tên truy cập thông qua alias hoặc cơ chế triển khai tương đương.
+Generally no. You must create a new index with the right mapping, migrate the data, and update access via an alias or equivalent deployment mechanism.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Elastic — Arrays](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/array): giá trị đa trị, object arrays và nested.
-- [Elastic — Object field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/object): object và cách flatten field con.
-- [Elastic — Nested field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/nested): nested documents, giới hạn và khác biệt với object.
-- [Elastic — Flattened field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/flattened): key-value động và giới hạn keyword-style indexing.
-- [Elastic — Nested query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-nested-query): query theo cùng nested object và `inner_hits`.
-- [Elastic — Nested aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-nested-aggregation): aggregation trong nested context.
-- [Elastic — Exists query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-exists-query): giá trị có thể index và các trường hợp không tồn tại.
-- [Elastic — Null value parameter](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-null-value): thay `null` tường minh khi lập chỉ mục.
+- [Elastic — Arrays](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/array): multi-valued fields, object arrays, and nested.
+- [Elastic — Object field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/object): objects and subfield flattening.
+- [Elastic — Nested field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/nested): nested documents, limits, and differences from `object`.
+- [Elastic — Flattened field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/flattened): dynamic key-value pairs and keyword-style indexing limits.
+- [Elastic — Nested query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-nested-query): querying on the same nested object and `inner_hits`.
+- [Elastic — Nested aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-nested-aggregation): aggregations in nested context.
+- [Elastic — Exists query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-exists-query): indexable values and non-existent cases.
+- [Elastic — Null value parameter](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-null-value): replacing explicit `null` at index time.
 
-**Ghi nhớ:** JSON nguồn có thể biểu diễn một mảng object rất rõ ràng, nhưng mapping `object` mặc định không bảo toàn quan hệ giữa các phần tử khi truy vấn. Hãy chọn `object` cho nhóm field thông thường, `nested` khi cần truy vấn cùng một phần tử, và `flattened` khi cần xử lý số lượng lớn khóa động kiểu key-value. Xác định đúng ngữ nghĩa truy vấn **trước khi tạo index** là cách tránh reindex tốn kém về sau.
+**Takeaway:** Source JSON can express an array of objects very clearly, but the default `object` mapping does not preserve element correlation during queries. Choose `object` for ordinary field groups, `nested` when conditions must hold on the same element, and `flattened` when handling large numbers of dynamic key-value attributes. Defining accurate query semantics **before creating an index** is the way to avoid expensive reindexing later.

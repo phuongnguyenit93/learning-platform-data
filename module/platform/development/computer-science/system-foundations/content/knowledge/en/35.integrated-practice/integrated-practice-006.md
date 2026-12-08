@@ -1,194 +1,194 @@
-# Kiểm chứng ghi tệp an toàn khi tiến trình dừng giữa chừng
+# Verifying Safe File Writes When a Process Stops Mid-Way
 
-Một dịch vụ có thể cần cập nhật tệp cấu hình, lưu trạng thái phiên, ghi checkpoint hoặc thay thế một chỉ mục. Nếu tiến trình bị dừng đúng lúc đang ghi, tệp có thể bị rỗng, chỉ chứa một phần nội dung hoặc chứa dữ liệu mới nhưng metadata chưa được lưu bền vững. Sau khi khởi động lại, ứng dụng có thể đọc một trạng thái không hợp lệ dù lần ghi trước đó đã trả về thành công.
+A service may need to update a configuration file, save session state, write a checkpoint, or replace an index. If the process is terminated right while writing, the file can end up empty, contain only part of the content, or hold new data while metadata is not yet durably saved. After restarting, the application might read an invalid state even though the previous write returned success.
 
-Đây là bài toán giao nhau giữa nhiều thành phần của hệ thống máy tính:
+This problem lies at the intersection of multiple system components:
 
-- Ứng dụng tạo nội dung và gọi các system call như `write`, `fsync`, `rename`.
-- Tiến trình có thể bị kết thúc giữa hai lệnh hoặc giữa một lần ghi.
-- Kernel quản lý page cache, buffer và thứ tự gửi yêu cầu xuống thiết bị.
-- Filesystem quản lý dữ liệu, metadata và mục từ thư mục.
-- Thiết bị lưu trữ có cache riêng và các giới hạn về độ bền.
-- Tiến trình khác có thể đồng thời đọc hoặc cập nhật cùng tệp.
+- The application generates content and invokes system calls such as `write`, `fsync`, and `rename`.
+- The process may be terminated between two instructions or mid-write.
+- The kernel manages the page cache, buffers, and ordering of requests sent to devices.
+- The filesystem manages data, metadata, and directory entries.
+- The storage device has its own cache and durability limitations.
+- Other processes may concurrently read or update the same file.
 
-Một giải pháp đúng cần phân biệt **atomicity (tính nguyên tử)** với **durability (tính bền vững)**. Atomic replacement giúp người đọc nhìn thấy phiên bản cũ hoặc phiên bản mới hoàn chỉnh. Durability yêu cầu dữ liệu và thay đổi tên tệp đã được đẩy qua các lớp cache cần thiết trước khi ứng dụng tuyên bố thành công. Hai thuộc tính này liên quan nhưng không thay thế nhau.
+A sound solution must distinguish **atomicity** from **durability**. Atomic replacement ensures readers observe either the complete old version or the complete new version. Durability requires that data and filename changes have been flushed through the necessary cache layers before the application declares success. These two properties are related, not interchangeable.
 
-## 1. Tình huống thực tế và mục tiêu
+## 1. Real-World Scenario and Objectives
 
-Giả sử dịch vụ `config-agent` cần thay tệp `service.json` sau khi nhận cấu hình mới. Phiên bản hiện tại hợp lệ, phiên bản mới cũng đã được kiểm tra cú pháp. Tiến trình bắt đầu ghi tệp mới nhưng bị dừng giữa chừng.
+Suppose a `config-agent` service needs to replace `service.json` upon receiving a new configuration. The current version is valid, and the new version has also passed syntax validation. The process begins writing the new file but stops mid-way.
 
-Nếu chương trình mở trực tiếp tệp đích ở chế độ truncate rồi ghi nội dung mới, các tình huống có thể xảy ra:
+If the program opens the target file directly in truncate mode and writes the new content, several things can go wrong:
 
-- Tệp cũ bị cắt về độ dài 0 trước khi nội dung mới được ghi.
-- Chỉ một phần dữ liệu mới được ghi trước khi tiến trình dừng.
-- Một tiến trình đọc khác mở tệp đúng lúc đang ghi và thấy nội dung dở dang.
-- `write()` trả về sau khi dữ liệu được chép vào kernel cache, nhưng dữ liệu chưa được lưu bền vững trên thiết bị.
-- Dữ liệu tệp đã được flush nhưng mục từ thư mục thể hiện tên mới chưa được bảo đảm bền vững sau sự cố mất điện.
+- The old file is truncated to length 0 before the new content is written.
+- Only part of the new data is written before the process stops.
+- Another reader process opens the file mid-write and sees incomplete content.
+- `write()` returns after copying data into kernel cache, before the data is durably stored on the device.
+- File data has been flushed, yet the directory entry pointing to the new name is not guaranteed durable after a power loss.
 
-Mục tiêu của bài thực hành là bảo đảm:
+The goal of this lab is to ensure:
 
-1. Người đọc chỉ thấy một phiên bản đã hoàn tất.
-2. Phiên bản cũ còn nguyên nếu việc tạo phiên bản mới thất bại trước khi công bố.
-3. Khi hàm cập nhật báo thành công, dữ liệu và thay đổi tên tệp đã được đồng bộ theo hợp đồng durability đã chọn.
-4. Sau sự cố, ứng dụng có thể nhận biết và xử lý tệp tạm còn sót.
-5. Hai tiến trình ghi đồng thời không âm thầm ghi đè cập nhật của nhau.
+1. Readers observe only a completed version.
+2. The old version remains intact if creating the new version fails before publication.
+3. When the update function reports success, both data and filename changes have been synchronized according to the chosen durability contract.
+4. After a crash, the application can identify and handle leftover temporary files.
+5. Two concurrent writers do not silently overwrite each other's updates.
 
-Không có một lệnh đơn lẻ nào tự động đáp ứng tất cả các mục tiêu này.
+No single command satisfies all of these goals automatically.
 
-## 2. Phân biệt các loại sự cố
+## 2. Distinguishing Failure Modes
 
-Trước khi thiết kế, cần xác định hệ thống phải chịu được loại dừng nào.
+Before designing, identify which kinds of stops the system must tolerate.
 
-### Tiến trình bị kết thúc
+### Process termination
 
-Ví dụ: ứng dụng lỗi, bị `SIGKILL`, bị supervisor dừng hoặc gọi `TerminateProcess`. Kernel và filesystem vẫn hoạt động. Các dữ liệu đã nằm trong page cache có thể tiếp tục được ghi xuống thiết bị sau khi tiến trình kết thúc.
+For example: an application crash, `SIGKILL`, stopped by a supervisor, or calling `TerminateProcess`. The kernel and filesystem remain running. Data already in the page cache may still continue being written to the device after the process exits.
 
-Điều này có nghĩa kiểm thử bằng cách kill tiến trình không mô phỏng đầy đủ sự cố mất điện. Một tệp có thể sống sót sau `SIGKILL` nhưng vẫn mất dữ liệu khi kernel hoặc máy bị tắt đột ngột.
+This means testing by killing the process does not fully simulate power loss. A file may survive `SIGKILL` yet still lose data when the kernel or machine shuts off abruptly.
 
-### Kernel crash hoặc hệ thống khởi động lại đột ngột
+### Kernel crash or sudden system reboot
 
-Kernel không còn cơ hội hoàn tất các yêu cầu ghi đang chờ. Nội dung chỉ nằm trong bộ nhớ volatile có thể mất. Filesystem phải phục hồi metadata và trạng thái giao dịch nội bộ theo cơ chế journal hoặc copy-on-write mà nó sử dụng.
+The kernel loses the opportunity to complete pending write requests. Content residing only in volatile memory can be lost. The filesystem must recover metadata and internal transaction state using its journaling or copy-on-write mechanisms.
 
-### Mất điện hoặc thiết bị lưu trữ lỗi
+### Power loss or storage device failure
 
-Thiết bị có thể có write cache, controller cache hoặc firmware riêng. Nếu thiết bị báo hoàn tất trước khi dữ liệu thực sự bền vững, một số dữ liệu vẫn có thể mất khi nguồn điện bị ngắt. Mức bảo đảm phụ thuộc thiết bị, driver, giao thức flush/FUA, filesystem và cấu hình.
+Devices may have write caches, controller caches, or custom firmware. If a device reports completion before data is genuinely persistent, some data can still be lost when power is cut. Guarantees depend on the device, driver, flush/FUA protocol, filesystem, and configuration.
 
-### Bảng phạm vi sự cố
+### Failure scope table
 
-| Sự cố | Kernel còn chạy? | Dữ liệu trong page cache có thể tiếp tục được ghi? | Cần kiểm thử riêng? |
+| Failure | Kernel still running? | Can page cache data continue being written? | Requires separate testing? |
 |---|---|---|---|
-| Tiến trình bị crash | Có | Có | Có, bằng failpoint hoặc kill tiến trình. |
-| Tiến trình bị `SIGKILL` | Có | Có | Có, để kiểm tra cleanup và recovery. |
-| Kernel panic | Không | Không có tiến trình ghi tiếp | Cần môi trường kiểm thử crash/reboot. |
-| Mất điện | Không | Không | Cần thiết bị hoặc môi trường fault-injection phù hợp. |
-| Thiết bị báo lỗi ghi | Có thể | Không chắc | Cần mô phỏng `ENOSPC`, `EIO` hoặc lỗi I/O. |
+| Process crash | Yes | Yes | Yes, via failpoints or killing process. |
+| Process `SIGKILL` | Yes | Yes | Yes, to verify cleanup and recovery. |
+| Kernel panic | No | No process continues writing | Requires crash/reboot test environment. |
+| Power loss | No | No | Requires suitable hardware or fault-injection environment. |
+| Device reports write error | Maybe | Uncertain | Requires simulating `ENOSPC`, `EIO`, or I/O errors. |
 
-Một bài kiểm thử chỉ dùng `kill -9` chứng minh được một phần hành vi khi tiến trình dừng. Nó không đủ để tuyên bố hệ thống chịu được mất điện.
+A test using only `kill -9` verifies part of the behavior during process termination. It is not enough to claim power-loss safety.
 
-## 3. Các thuộc tính cần kiểm chứng
+## 3. Properties to Verify
 
-### Atomicity – tính nguyên tử về khả năng quan sát
+### Atomicity – observability atomicity
 
-Với một tệp được thay thế nguyên tử, một reader mở tệp sẽ nhận nội dung của phiên bản cũ hoặc phiên bản mới. Reader không nhìn thấy trạng thái mà một nửa tệp thuộc phiên bản cũ và nửa còn lại thuộc phiên bản mới.
+With an atomically replaced file, a reader opening the file receives either the old version's contents or the new version's contents. The reader does not see a state where half the file belongs to the old version and half to the new version.
 
-Atomicity ở đây nói về việc công bố một tên tệp bằng thao tác rename/replace trên cùng filesystem. Nó không tự làm cho dữ liệu đã được ghi bền vững.
+Atomicity here concerns publishing a filename via a rename/replace operation on the same filesystem. It does not by itself make written data durable.
 
-Reader đã mở file descriptor đến phiên bản cũ trước khi replace có thể tiếp tục đọc inode cũ. Các lần mở tên tệp sau khi replace sẽ thấy phiên bản mới. Vì vậy, replace nguyên tử không làm thay đổi nội dung của một file descriptor đang mở.
+A reader that already opened a file descriptor to the old version before replacement may keep reading the old inode. Subsequent opens of the filename after replacement will see the new version. Thus, atomic replacement does not alter the contents of an already open file descriptor.
 
-### Durability – tính bền vững
+### Durability
 
-Durability yêu cầu dữ liệu vẫn tồn tại sau loại sự cố nằm trong hợp đồng của hệ thống. Để tăng bảo đảm trên POSIX/Linux, ứng dụng thường:
+Durability requires data to survive failures covered by the system's contract. To strengthen guarantees on POSIX/Linux, applications typically:
 
-1. Ghi hết nội dung vào tệp tạm.
-2. Gọi `fsync()` trên tệp tạm.
-3. Đóng tệp.
-4. Đổi tên tệp tạm thành tên đích bằng thao tác rename nguyên tử.
-5. Gọi `fsync()` trên thư mục cha để đồng bộ thay đổi directory entry.
+1. Write all content to a temporary file.
+2. Call `fsync()` on the temporary file.
+3. Close the file.
+4. Rename the temporary file to the target name via an atomic rename operation.
+5. Call `fsync()` on the parent directory to synchronize the directory entry change.
 
-Chi tiết bảo đảm vẫn phụ thuộc filesystem và thiết bị. `fsync()` là yêu cầu đồng bộ tới hệ thống lưu trữ; nó không thể sửa một thiết bị nói dối về flush hoặc một phần cứng không tuân thủ hợp đồng.
+Exact guarantees still depend on the filesystem and hardware. `fsync()` is a synchronization request to the storage stack; it cannot fix a device that lies about flushes or hardware that violates the contract.
 
-### Consistency – tính hợp lệ của nội dung
+### Consistency – content validity
 
-Một tệp có thể được ghi đầy đủ nhưng nội dung vẫn sai. Ví dụ JSON hợp lệ về cú pháp nhưng thiếu trường bắt buộc, generation lùi về số cũ hoặc checksum không khớp.
+A file can be written completely yet still contain invalid content—for example, syntactically valid JSON missing a required field, a generation rolling backward to an older number, or a mismatched checksum.
 
-Trước khi công bố, ứng dụng nên kiểm tra schema, version, kích thước, checksum và các bất biến nghiệp vụ cần thiết.
+Before publishing, the application should verify schema, version, size, checksum, and necessary business invariants.
 
-### Isolation – cô lập các writer
+### Isolation – isolating writers
 
-Atomic rename bảo vệ reader khỏi nhìn thấy một tệp đang ghi dở, nhưng không tự giải quyết hai writer cùng cập nhật:
+Atomic rename protects readers from seeing a half-written file, but it does not automatically solve concurrent updates from two writers:
 
-1. Writer A đọc generation 10.
-2. Writer B cũng đọc generation 10.
-3. A tạo generation 11 và thay tệp.
-4. B tạo một bản khác từ generation 10 rồi thay tệp.
+1. Writer A reads generation 10.
+2. Writer B also reads generation 10.
+3. A produces generation 11 and replaces the file.
+4. B produces another version from generation 10 and replaces the file.
 
-Kết quả cuối cùng có thể là bản của B; cập nhật của A bị mất. Đây là lost update. Cần khóa, version check hoặc giao thức compare-and-swap ở tầng ứng dụng.
+The final result may be B's version; A's update is lost. This is a lost update. Application-level locking, version checks, or compare-and-swap protocols are needed.
 
-### Recoverability – khả năng phục hồi
+### Recoverability
 
-Sau sự cố, ứng dụng cần biết:
+After a failure, the application needs to know:
 
-- Tệp đích nào là phiên bản đã công bố?
-- Tệp tạm nào còn sót?
-- Nội dung nào hợp lệ và checksum nào khớp?
-- Có thể tiếp tục thao tác hay cần rollback về phiên bản trước?
+- Which target file is the published version?
+- Which temporary files remain?
+- Which content is valid and which checksums match?
+- Can the operation resume, or must it roll back to the previous version?
 
-Tệp tạm không nên được tự động coi là phiên bản mới chỉ vì nó tồn tại.
+A temporary file should not automatically be treated as the new version merely because it exists.
 
-## 4. Vì sao ghi trực tiếp vào tệp đích không an toàn?
+## 4. Why Direct Writes to the Target File Are Unsafe
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~python
 with open("service.json", "w", encoding="utf-8") as f:
     f.write(new_config)
 ~~~
 
-Chế độ `w` thường truncate tệp ngay khi mở. Nếu tiến trình bị dừng sau khi truncate hoặc giữa lúc ghi, tệp đích có thể rỗng hoặc chứa một phần nội dung.
+Mode `w` typically truncates the file immediately upon opening. If the process stops after truncation or mid-write, the target file can be left empty or partially written.
 
-Ngay cả khi `write()` trả về, điều đó thường chỉ cho biết dữ liệu đã được chấp nhận vào buffer của runtime hoặc kernel, không đồng nghĩa nó đã bền vững trên thiết bị. Với buffered I/O, `flush()` đẩy buffer của runtime xuống kernel nhưng vẫn không thay thế `fsync()` để yêu cầu đồng bộ xuống storage.
+Even when `write()` returns, it usually only indicates data was accepted into runtime or kernel buffers, not that it is durable on the device. With buffered I/O, `flush()` pushes runtime buffers to the kernel, yet still does not replace `fsync()` for requesting synchronization to storage.
 
-### Một lần write có thể ghi ít hơn số byte yêu cầu
+### A single write can write fewer bytes than requested
 
-System call `write(fd, buffer, length)` có thể trả về số byte nhỏ hơn `length`. Ứng dụng phải tiếp tục ghi phần còn lại. Nó cũng có thể bị gián đoạn bởi signal hoặc thất bại do hết dung lượng, lỗi thiết bị hay descriptor không hợp lệ.
+The `write(fd, buffer, length)` system call can return fewer bytes than `length`. The application must continue writing the remainder. It can also be interrupted by a signal or fail due to disk full, device error, or an invalid descriptor.
 
-Không được giả định một lần `write()` luôn ghi trọn buffer.
+Never assume a single `write()` always writes the entire buffer.
 
-### close không thay thế fsync
+### close does not replace fsync
 
-Đóng file descriptor là bước giải phóng tài nguyên. Một số lỗi ghi trễ có thể xuất hiện khi đóng tệp, vì vậy cần kiểm tra lỗi trả về. Tuy nhiên, chỉ gọi `close()` không tạo ra cam kết durability tương đương `fsync()`.
+Closing a file descriptor releases the resource. Delayed write errors can surface when closing a file, so check return errors. However, calling `close()` alone does not provide a durability guarantee equivalent to `fsync()`.
 
-### flush không thay thế fsync
+### flush does not replace fsync
 
-Trong Python, `file.flush()` đẩy dữ liệu từ buffer của đối tượng file xuống hệ điều hành. `os.fsync(file.fileno())` yêu cầu hệ điều hành đồng bộ dữ liệu và metadata của file descriptor xuống storage theo hợp đồng nền tảng. Hai thao tác ở hai lớp khác nhau.
+In Python, `file.flush()` pushes data from the file object's buffer to the OS. `os.fsync(file.fileno())` asks the OS to synchronize the file descriptor's data and metadata down to storage according to the platform contract. The two operations act at different layers.
 
-## 5. Mẫu ghi an toàn: temporary file, fsync và atomic replace
+## 5. Safe Write Pattern: Temporary File, fsync, and Atomic Replace
 
-Một quy trình phổ biến trên POSIX/Linux:
+A common workflow on POSIX/Linux:
 
-1. Tạo tên tệp tạm duy nhất trong cùng thư mục với tệp đích.
-2. Ghi toàn bộ dữ liệu vào tệp tạm, xử lý partial write và lỗi.
-3. Đồng bộ tệp tạm bằng `fsync()`.
-4. Đóng file descriptor và kiểm tra lỗi.
-5. Dùng `rename()` hoặc `os.replace()` để thay tên đích.
-6. Đồng bộ thư mục cha bằng `fsync()` để lưu thay đổi directory entry.
-7. Chỉ sau khi các bước cần thiết hoàn tất mới báo thao tác thành công.
+1. Create a unique temporary filename in the same directory as the target file.
+2. Write all data to the temporary file, handling partial writes and errors.
+3. Synchronize the temporary file with `fsync()`.
+4. Close the file descriptor and check for errors.
+5. Use `rename()` or `os.replace()` to swap in the target name.
+6. Synchronize the parent directory with `fsync()` to persist the directory entry update.
+7. Report success only after the required steps complete.
 
 ~~~mermaid
 flowchart TD
-    A["Tạo temp file cùng thư mục"] --> B["Ghi toàn bộ dữ liệu"]
+    A["Create temp file in same directory"] --> B["Write all data"]
     B --> C["fsync(temp file)"]
-    C --> D["Đóng temp file"]
-    D --> E["Atomic replace tên đích"]
+    C --> D["Close temp file"]
+    D --> E["Atomic replace target name"]
     E --> F["fsync(parent directory)"]
-    F --> G["Báo thành công"]
-    B -->|Lỗi| H["Giữ nguyên file đích; dọn temp"]
-    C -->|Lỗi| H
-    D -->|Lỗi| H
-    E -->|Lỗi| H
+    F --> G["Report success"]
+    B -->|Error| H["Keep original target; clean up temp"]
+    C -->|Error| H
+    D -->|Error| H
+    E -->|Error| H
 ~~~
 
-### Vì sao tệp tạm phải cùng filesystem?
+### Why must the temp file be on the same filesystem?
 
-Trên POSIX, rename trong cùng filesystem có thể thay đổi directory entry nguyên tử. Nếu tệp tạm nằm trên filesystem khác, rename có thể thất bại với lỗi `EXDEV` hoặc phải dùng copy rồi xóa, vốn không còn nguyên tử.
+On POSIX, renaming within the same filesystem updates the directory entry atomically. If the temporary file resides on a different filesystem, rename can fail with `EXDEV` or fall back to copy-and-delete, which is no longer atomic.
 
-Đặt tệp tạm trong cùng thư mục với tệp đích là cách đơn giản để bảo đảm chúng cùng filesystem và giúp đồng bộ đúng thư mục chứa tên đích.
+Placing the temporary file in the same directory as the target file is a simple way to ensure they share the same filesystem and helps ensure the right directory holding the target name is synchronized.
 
-### Vì sao phải fsync tệp trước khi rename?
+### Why fsync the file before renaming?
 
-Nếu rename tên tệp trước khi dữ liệu mới được đồng bộ, tên đích có thể trỏ đến một inode có nội dung chưa bền vững. Khi mất điện, directory entry có thể tồn tại nhưng dữ liệu mới có thể thiếu hoặc không hợp lệ tùy filesystem và thiết bị.
+If a file is renamed before new data is synchronized, the target name may point to an inode whose contents are not yet durable. On power loss, the directory entry may exist while the new data is missing or invalid depending on filesystem and device behavior.
 
-Đồng bộ tệp trước khi công bố giúp dữ liệu mới được lưu trước khi tên đích chuyển sang phiên bản mới.
+Synchronizing the file prior to publication ensures new data is persisted before the target name switches to the new version.
 
-### Vì sao phải fsync thư mục sau rename?
+### Why fsync the directory after renaming?
 
-Rename thay đổi metadata thư mục: tên tệp đích được tạo hoặc trỏ sang inode mới, còn tên tạm bị loại. `fsync()` trên file đồng bộ nội dung và metadata của file descriptor, nhưng không nhất thiết làm thay đổi directory entry trở nên bền vững. Đồng bộ thư mục cha giúp yêu cầu lưu thay đổi tên tệp.
+Renaming modifies directory metadata: the target name is created or pointed to a new inode, while the temporary name is removed. `fsync()` on the file synchronizes the file descriptor's content and metadata, but does not necessarily make directory entry changes durable. Synchronizing the parent directory requests persisting the filename update.
 
-Trên một số filesystem hoặc nền tảng, khả năng `fsync()` thư mục có thể khác nhau. Ứng dụng cần xác định hợp đồng lưu trữ thực tế và xử lý lỗi thay vì âm thầm bỏ qua.
+On some filesystems or platforms, directory `fsync()` behavior can vary. Applications should verify actual storage contracts and handle errors rather than silently ignoring them.
 
-## 6. Ví dụ Python trên POSIX
+## 6. Python Example on POSIX
 
-Ví dụ sau minh họa một hàm thay thế tệp đơn. Nó tạo tệp tạm trong cùng thư mục, xử lý partial write, đồng bộ file trước khi replace và đồng bộ thư mục sau replace.
+The example below demonstrates a single-file replacement function. It creates a temporary file in the same directory, handles partial writes, syncs the file before replacing, and syncs the directory after replacing.
 
 ~~~python
 import os
@@ -246,40 +246,40 @@ def atomic_replace(path: str, data: bytes, mode: int = 0o600) -> None:
                 pass
 ~~~
 
-Ví dụ này có chủ đích giới hạn ở môi trường POSIX/Linux và thư mục do ứng dụng kiểm soát. Khi triển khai thực tế, cần bổ sung:
+This example is intentionally scoped to POSIX/Linux environments and application-controlled directories. In production implementations, also add:
 
-- Chính sách giữ mode, owner, ACL, extended attributes và security label của tệp cũ nếu cần.
-- Kiểm tra lỗi của `close()`; lỗi ghi trễ có thể xuất hiện ở bước đóng.
-- Nếu `os.replace()` thành công nhưng `fsync()` thư mục thất bại, phiên bản mới có thể đã nhìn thấy được nhưng durability của tên tệp chưa được xác nhận. Ứng dụng nên tra cứu generation/transaction ID trước khi retry; không giả định rollback đã xảy ra và không retry mù quáng một thao tác có tác dụng phụ.
-- Xử lý đường dẫn, symlink, quyền thư mục và nguy cơ thay đổi thư mục bởi tiến trình không tin cậy.
-- Quy tắc khóa nếu có nhiều writer.
-- Giới hạn kích thước dữ liệu và kiểm tra nội dung trước khi công bố.
+- Policies to preserve mode, owner, ACLs, extended attributes, and security labels from the old file if needed.
+- Error handling on `close()`; delayed write errors can appear at close time.
+- If `os.replace()` succeeds yet directory `fsync()` fails, the new version may already be visible while durability of the filename is unconfirmed. The application should look up generation/transaction IDs before retrying; do not assume rollback happened and do not blindly retry side-effectful operations.
+- Path validation, symlink handling, directory permissions, and protection against directory tampering by untrusted processes.
+- Locking rules when multiple writers exist.
+- Payload size limits and content validation before publication.
 
-`os.replace()` bảo đảm thay thế tên tệp theo semantics của hệ điều hành khi thao tác rename diễn ra trên cùng filesystem. Nó không tự đồng bộ nội dung xuống thiết bị và không tạo transaction cho nhiều tệp.
+`os.replace()` guarantees filename replacement according to OS semantics when the rename occurs within the same filesystem. It does not automatically sync contents to the device and does not create multi-file transactions.
 
-## 7. Phân tích các điểm dừng
+## 7. Analyzing Stop Points
 
-Ta có thể chia quy trình thành các mốc và dự đoán trạng thái sau khi sự cố xảy ra.
+We can divide the workflow into checkpoints and predict the state after a failure occurs.
 
-| Điểm dừng | Trạng thái có thể thấy sau khi tiến trình dừng | Điều cần làm khi phục hồi |
+| Stop point | Observable state after process stops | Recovery action |
 |---|---|---|
-| Trước khi tạo temp | Tệp đích cũ còn nguyên | Tiếp tục bình thường. |
-| Sau khi tạo temp, trước khi ghi | Tệp đích cũ; temp rỗng có thể còn | Nhận diện và dọn temp mồ côi. |
-| Giữa lúc ghi temp | Tệp đích cũ; temp có thể thiếu nội dung | Không công bố temp; kiểm tra rồi dọn. |
-| Sau khi ghi, trước `fsync(temp)` | Tệp đích cũ; temp có thể chỉ nằm trong cache | Không coi temp là durable. |
-| Sau `fsync(temp)`, trước rename | Tệp đích cũ; nội dung temp đã được đồng bộ, nhưng tên temp chưa nhất thiết bền vững nếu thư mục chưa được fsync | Không công bố temp; có thể dọn hoặc tiếp tục chỉ khi có metadata giao dịch đủ tin cậy. |
-| Sau rename, trước `fsync(parent)` | Tên đích mới đã hiển thị; sau power loss trạng thái directory entry chưa được xác nhận bền vững | Kiểm tra lại trạng thái sau reboot; không giả định chắc chắn cũ hoặc mới. |
-| Sau `fsync(parent)` thành công | Tệp mới và tên đích đã được đồng bộ theo hợp đồng nền tảng | Có thể báo thành công, trong giới hạn phần cứng/filesystem. |
+| Before creating temp | Old target file intact | Proceed normally. |
+| After creating temp, before writing | Old target file; empty temp may remain | Identify and clean up orphan temp. |
+| Mid-write to temp | Old target file; temp may have partial content | Do not publish temp; inspect then clean up. |
+| After writing, before `fsync(temp)` | Old target file; temp may only reside in cache | Do not treat temp as durable. |
+| After `fsync(temp)`, before rename | Old target file; temp content synced, though temp name not necessarily durable if directory not fsynced | Do not publish temp; clean up or resume only with trustworthy transaction metadata. |
+| After rename, before `fsync(parent)` | New target name visible; after power loss directory entry durability unconfirmed | Re-check state after reboot; do not assume strictly old or new. |
+| After `fsync(parent)` succeeds | New file and target name synced per platform contract | Safe to report success within hardware/filesystem limits. |
 
-### Tiến trình chết khác với mất điện
+### Process death vs. power loss
 
-Nếu tiến trình bị `SIGKILL` sau khi `write()` nhưng trước `fsync()`, kernel vẫn có thể tiếp tục ghi dữ liệu trong page cache. Tệp mới có thể xuất hiện đầy đủ dù ứng dụng chưa từng gọi `fsync()`. Điều này không chứng minh quy trình an toàn trước mất điện.
+If a process receives `SIGKILL` after `write()` but before `fsync()`, the kernel may still write out data from the page cache. The new file might appear complete even though the application never called `fsync()`. This does not prove the workflow is power-loss safe.
 
-Ngược lại, nếu tiến trình đã gọi `fsync()` thành công nhưng thiết bị lưu trữ không thực thi đúng flush semantics, dữ liệu vẫn có thể mất khi nguồn điện bị ngắt. Cần xem `fsync()` như một hợp đồng giữa ứng dụng, kernel, filesystem, driver và thiết bị.
+Conversely, if the process calls `fsync()` successfully yet the storage device fails to honor flush semantics, data can still be lost on power loss. Treat `fsync()` as a contract across application, kernel, filesystem, driver, and hardware.
 
-## 8. Recovery và xử lý tệp tạm còn sót
+## 8. Recovery and Handling Leftover Temporary Files
 
-Sau crash, thư mục có thể chứa các tệp dạng:
+After a crash, the directory may contain files like:
 
 ~~~text
 service.json
@@ -287,37 +287,37 @@ service.json
 .service.json.91ab3.tmp
 ~~~
 
-Không nên chọn tệp tạm mới nhất theo thời gian rồi tự động thay vào đích. Timestamp có thể không phản ánh thứ tự commit, đồng hồ có thể thay đổi và tệp tạm có thể chưa hoàn chỉnh.
+Do not automatically pick the newest temporary file by timestamp and swap it into the target. Timestamps may not reflect commit order, clocks can shift, and temporary files may be incomplete.
 
-Một chiến lược recovery an toàn:
+A safe recovery strategy:
 
-1. Đọc tệp đích hiện tại.
-2. Kiểm tra schema, version và checksum.
-3. Đọc metadata giao dịch hoặc manifest nếu ứng dụng có sử dụng.
-4. Xác định tệp tạm thuộc giao dịch nào và giao dịch đã qua mốc commit nào.
-5. Chỉ tiếp tục hoặc công bố temp nếu giao thức lưu trạng thái chứng minh nó hợp lệ và đủ bền vững.
-6. Nếu không có bằng chứng, giữ tệp đích hợp lệ và dọn temp mồ côi theo chính sách.
+1. Read the current target file.
+2. Validate schema, version, and checksum.
+3. Read transaction metadata or manifest if used by the application.
+4. Identify which transaction each temp file belongs to and which commit point that transaction passed.
+5. Only resume or publish a temp file if the persistence protocol proves it valid and sufficiently durable.
+6. Without such proof, keep the valid target file and clean up orphan temp files per policy.
 
-### Đặt tên temp có định danh
+### Naming temp files with identifiers
 
-Tên tệp tạm có thể chứa transaction ID hoặc generation:
+Temporary filenames can include a transaction ID or generation:
 
 ~~~text
 .service.json.txn-8f32.tmp
 .service.json.txn-8f33.tmp
 ~~~
 
-Định danh giúp log và recovery liên hệ tệp với thao tác cập nhật. Nó không tự chứng minh nội dung đã commit. Cần có metadata hoặc manifest ghi trạng thái giao dịch.
+Identifiers help logs and recovery correlate files with update operations. They do not themselves prove content is committed. Metadata or a manifest must record transaction state.
 
-### Dọn temp an toàn
+### Safe temp cleanup
 
-Nếu nhiều writer có thể đang chạy, tiến trình recovery không được xóa mọi tệp `.tmp` một cách mù quáng. Một temp đang được writer hoạt động có thể bị xóa giữa lúc ghi. Dọn temp cần khóa, lease, tuổi tối thiểu hoặc trạng thái giao dịch được lưu bền vững.
+If multiple writers may be active, a recovery process must not blindly delete every `.tmp` file. A temp file currently being written by an active writer could be deleted mid-write. Temp cleanup requires locks, leases, minimum age thresholds, or durable transaction state.
 
-## 9. Checksum, generation và manifest
+## 9. Checksums, Generations, and Manifests
 
-Atomic replace giúp tránh nội dung ghi dở được công bố, còn checksum giúp phát hiện dữ liệu sai hoặc hỏng.
+Atomic replace prevents half-written content from being published, while checksums help detect wrong or corrupted data.
 
-Một bản ghi có thể chứa:
+A record might contain:
 
 ~~~json
 {
@@ -331,123 +331,123 @@ Một bản ghi có thể chứa:
 }
 ~~~
 
-Đây là cấu trúc minh họa. Khi tính checksum, cần định nghĩa chính xác byte sequence được băm, ví dụ JSON canonical hoặc payload đã serialize. Nếu hai lần serialize cùng dữ liệu có thứ tự key khác nhau, checksum trên toàn văn bản có thể khác dù dữ liệu logic giống nhau.
+This is an illustrative structure. When computing a checksum, define the exact byte sequence being hashed—such as canonical JSON or the serialized payload. If two serializations of identical logical data produce different key orders, a checksum over the full text can differ despite identical logical data.
 
-### Checksum bảo vệ điều gì?
+### What do checksums protect?
 
-- Phát hiện nội dung bị thay đổi hoặc hỏng ngoài dự kiến.
-- Phát hiện tệp bị cắt nếu checksum được tính trên toàn bộ payload.
-- Hỗ trợ xác minh bản sao sau khi chuyển dữ liệu.
+- Detect unexpected content modification or corruption.
+- Detect truncated files if the checksum covers the entire payload.
+- Support verifying copies after data transfer.
 
-Checksum không tự khôi phục dữ liệu. Nếu checksum sai, ứng dụng cần bản sao dự phòng, log hoặc nguồn dữ liệu khác để phục hồi.
+Checksums do not recover data on their own. On checksum mismatch, the application needs backups, logs, or another data source to restore from.
 
-Checksum không xác thực người tạo dữ liệu. Nếu cần chống sửa đổi có chủ đích, dùng HMAC hoặc chữ ký số với khóa được quản lý an toàn; hash không khóa chỉ phát hiện thay đổi khi giá trị tham chiếu cũng được bảo vệ.
+Checksums do not authenticate the data's author. If tamper resistance against intentional modification is needed, use HMAC or digital signatures with securely managed keys; unkeyed hashes only detect changes when the reference value itself is also protected.
 
-### Generation ngăn lùi phiên bản
+### Generations prevent version rollback
 
-Generation tăng đơn điệu giúp nhận diện phiên bản mới hơn. Khi recovery thấy generation 41 và 42, nó có thể dùng quy tắc ứng dụng để xác định thứ tự. Tuy nhiên, hai writer cùng cấp generation 42 vẫn cần khóa hoặc cơ chế cấp số duy nhất.
+Monotonically increasing generations help identify newer versions. When recovery sees generations 41 and 42, it can apply application rules to determine ordering. Still, two writers concurrently issuing generation 42 require locks or a unique sequence allocator.
 
-### Cập nhật nhiều tệp bằng manifest
+### Updating multiple files via a manifest
 
-Nếu một cấu hình gồm nhiều tệp, rename nguyên tử từng tệp không tạo transaction cho toàn bộ nhóm. Reader có thể thấy một tệp mới và một tệp cũ.
+If a configuration spans multiple files, atomically renaming each file individually does not create a transaction across the group. A reader may see one new file and one old file.
 
-Một mẫu thiết kế là tạo một thư mục generation bất biến:
+One design pattern uses immutable generation directories:
 
-1. Tạo thư mục `generation-42/`.
-2. Đồng bộ thư mục cha để bảo đảm tên generation directory được lưu bền vững.
-3. Ghi tất cả tệp thành phần.
-4. `fsync()` từng tệp.
-5. Đồng bộ các thư mục có entry mới theo thứ tự từ thư mục con lên thư mục generation.
-6. Tạo manifest mô tả generation và checksum của từng tệp.
-7. Đồng bộ manifest.
-8. Đồng bộ lại thư mục generation để lưu tên manifest mới.
-9. Atomic replace một tệp `CURRENT` hoặc manifest pointer để công bố generation mới.
-10. Đồng bộ thư mục cha chứa pointer.
+1. Create directory `generation-42/`.
+2. Sync the parent directory so the generation directory name is durable.
+3. Write all component files.
+4. `fsync()` each file.
+5. Sync directories containing new entries bottom-up to the generation directory.
+6. Create a manifest describing the generation and checksum of each file.
+7. Sync the manifest.
+8. Re-sync the generation directory to persist the new manifest name.
+9. Atomically replace a `CURRENT` pointer or manifest pointer to publish the new generation.
+10. Sync the parent directory holding the pointer.
 
-Reader đọc pointer một lần, sau đó chỉ đọc các tệp trong generation được chỉ định. Generation cũ được giữ lại cho đến khi không còn reader nào cần nó hoặc đến khi chính sách retention cho phép xóa.
+Readers read the pointer once, then read only files within the specified generation. Old generations are retained until no readers need them or retention policy allows deletion.
 
-Mẫu này biến một lần đổi pointer thành điểm công bố. Nó vẫn cần thiết kế kỹ cho directory creation, cleanup, nhiều writer và filesystem cụ thể. Nếu cần cập nhật nhiều bản ghi có ràng buộc phức tạp, cơ sở dữ liệu hoặc WAL thường phù hợp hơn.
+This pattern turns a single pointer swap into the publication point. It still requires careful design for directory creation, cleanup, multiple writers, and specific filesystems. When updating multiple records with complex constraints, a database or WAL is usually a better fit.
 
-## 10. Nhiều writer và lost update
+## 10. Multiple Writers and Lost Updates
 
-Atomic replacement bảo vệ tính toàn vẹn quan sát của một lần thay tệp, nhưng không bảo đảm hai cập nhật đồng thời được hợp nhất.
+Atomic replacement protects the observational integrity of a single file swap, but it does not guarantee concurrent updates are merged.
 
-### Khóa độc quyền
+### Exclusive locking
 
-Một cách là dùng advisory lock hoặc lock do ứng dụng quản lý:
+One approach uses advisory locks or application-managed locks:
 
-1. Writer lấy khóa.
-2. Đọc generation hiện tại.
-3. Tạo nội dung mới từ phiên bản hiện tại.
-4. Ghi temp, fsync, replace và fsync thư mục.
-5. Nhả khóa.
+1. Writer acquires the lock.
+2. Reads the current generation.
+3. Builds new content from the current version.
+4. Writes temp, fsyncs, replaces, and fsyncs directory.
+5. Releases the lock.
 
-Advisory lock chỉ hiệu quả nếu mọi writer cùng tuân thủ. Khóa trên network filesystem hoặc giữa nhiều máy có thể có semantics khác với khóa local; cần kiểm tra môi trường triển khai.
+Advisory locks only work if all writers cooperate. Locking on network filesystems or across machines can have different semantics from local locks; verify in the deployment environment.
 
 ### Optimistic concurrency
 
-Writer có thể đọc generation N và yêu cầu cập nhật chỉ thành công nếu generation vẫn là N. Nếu một writer khác đã công bố N+1, writer hiện tại phải đọc lại, hợp nhất hoặc thử lại.
+A writer can read generation N and require the update to succeed only if the generation is still N. If another writer already published N+1, the current writer must re-read, merge, or retry.
 
-Tuy nhiên, kiểm tra generation rồi rename không tự động là compare-and-swap nguyên tử. Hai writer có thể cùng đọc N và cùng vượt qua kiểm tra trước khi một writer thay tệp. Cần khóa, primitive CAS phù hợp, hoặc một coordinator/transaction store để bảo đảm chỉ một writer thắng.
+However, checking generation and then renaming is not automatically an atomic compare-and-swap. Two writers can both read N and both pass the check before either replaces the file. Locks, proper CAS primitives, or a coordinator/transaction store are needed to guarantee only one writer wins.
 
 ### Last writer wins
 
-Một số hệ thống chấp nhận quy tắc writer hoàn tất sau cùng sẽ thay thế phiên bản trước. Đây là một chính sách nhất quán có chủ ý, không phải đảm bảo không mất cập nhật. Cần ghi rõ trong hợp đồng dữ liệu và log generation bị thay thế.
+Some systems accept that whichever writer finishes last overwrites earlier versions. This is an intentional consistency policy, not a guarantee against lost updates. Document it explicitly in the data contract and log superseded generations.
 
-## 11. Khi nào cần write-ahead log hoặc database?
+## 11. When Is a Write-Ahead Log or Database Needed?
 
-Atomic replace phù hợp cho một tệp snapshot hoặc cấu hình đơn giản. Nó không đủ cho các thao tác cần cập nhật nhiều record có ràng buộc hoặc cần transaction đồng thời.
+Atomic replace fits a single snapshot or simple configuration file. It is insufficient for operations that update multiple constrained records or require concurrent transactions.
 
-Write-ahead logging (WAL) dùng nguyên tắc: ghi thông tin phục hồi vào log bền vững trước khi cập nhật dữ liệu chính.
+Write-ahead logging (WAL) uses the principle: record recovery information in a durable log before updating main data structures.
 
-Một chu trình khái quát:
+A general lifecycle:
 
-1. Tạo record mô tả thay đổi trong WAL.
-2. Ghi checksum, sequence number và thông tin commit cần thiết.
-3. Đồng bộ WAL theo chính sách durability.
-4. Áp dụng thay đổi vào data page hoặc file chính.
-5. Checkpoint để giới hạn lượng log cần replay.
-6. Chỉ truncate/rotate log sau khi dữ liệu tương ứng đã được bảo đảm.
+1. Create a record describing the change in the WAL.
+2. Include checksum, sequence number, and needed commit information.
+3. Sync the WAL according to durability policy.
+4. Apply changes to data pages or main files.
+5. Checkpoint to bound how much log needs to be replayed.
+6. Only truncate/rotate logs after corresponding data is secured.
 
-Nếu crash sau khi WAL đã bền vững nhưng trước khi data page được ghi, recovery có thể replay log. Nếu crash trước khi commit record được ghi bền vững, transaction có thể bị rollback theo quy tắc của database.
+If a crash occurs after the WAL is durable yet before data pages are written, recovery can replay the log. If a crash happens before the commit record is durable, the transaction can be rolled back per database rules.
 
-Database cung cấp thêm locking/MVCC, isolation, recovery và quản lý nhiều record. Tự xây WAL cần xử lý record bị cắt, checksum, thứ tự ghi, checkpoint, log rotation và nhiều trường hợp crash; không nên coi đây là một bài tập vài lệnh `write()`.
+Databases additionally provide locking/MVCC, isolation, recovery, and multi-record management. Building a custom WAL requires handling torn records, checksums, write ordering, checkpoints, log rotation, and many crash edge cases; do not treat it as an exercise of a few `write()` calls.
 
-## 12. Hành vi trên các nền tảng
+## 12. Platform Behavior
 
 ### POSIX/Linux
 
-Các primitive thường gặp:
+Common primitives:
 
-- `write()` ghi byte vào file descriptor và có thể ghi ít hơn yêu cầu.
-- `fdatasync()` yêu cầu đồng bộ dữ liệu và metadata cần để truy xuất dữ liệu.
-- `fsync()` yêu cầu đồng bộ dữ liệu và metadata của file descriptor.
-- `rename()` thay đổi tên tệp trong namespace; rename cùng filesystem có semantics nguyên tử cho quan sát tên.
-- `fsync()` thư mục giúp đồng bộ thay đổi directory entry trên các filesystem hỗ trợ.
+- `write()` writes bytes to a file descriptor and may write fewer than requested.
+- `fdatasync()` requests synchronizing data and metadata needed to retrieve the data.
+- `fsync()` requests synchronizing data and metadata of the file descriptor.
+- `rename()` changes filenames in the namespace; same-filesystem rename has atomic semantics for name visibility.
+- Directory `fsync()` helps synchronize directory entry changes on supporting filesystems.
 
-Không phải mọi filesystem, network filesystem hoặc thiết bị đều có cùng mức bảo đảm. Cần kiểm tra tài liệu và thử nghiệm trên filesystem thực tế.
+Not all filesystems, network filesystems, or devices provide identical guarantees. Check documentation and test on the actual filesystem.
 
 ### Windows
 
-Trên Windows, các API liên quan có thể gồm `FlushFileBuffers`, `ReplaceFile` và `MoveFileEx` với các cờ phù hợp. Semantics thay thế, chia sẻ file handle, quyền truy cập và độ bền directory metadata khác với POSIX. Không nên chuyển nguyên ví dụ `os.replace()`/directory `fsync()` sang Windows rồi giả định có cùng bảo đảm.
+On Windows, relevant APIs may include `FlushFileBuffers`, `ReplaceFile`, and `MoveFileEx` with appropriate flags. Replacement semantics, file handle sharing, permissions, and directory metadata durability differ from POSIX. Do not port POSIX `os.replace()` / directory `fsync()` examples directly to Windows assuming identical guarantees.
 
-Ứng dụng đa nền tảng nên đóng gói thao tác atomic replace và durable flush thành lớp abstraction riêng, có kiểm thử và tài liệu cho từng hệ điều hành/filesystem hỗ trợ.
+Cross-platform applications should encapsulate atomic replace and durable flush behind a dedicated abstraction layer, tested and documented for each supported OS/filesystem.
 
-## 13. Kiểm thử bằng fault injection
+## 13. Testing with Fault Injection
 
-Không thể chứng minh độ an toàn chỉ bằng một lần ghi thành công. Cần cố ý dừng tiến trình tại từng mốc và kiểm tra trạng thái sau khi khởi động lại.
+Safety cannot be proven by a single successful write. Deliberately stop the process at each checkpoint and inspect state after restarting.
 
-### Các failpoint nên có
+### Failpoints to include
 
-- Sau khi tạo temp.
-- Sau một phần dữ liệu được ghi.
-- Sau khi ghi hết nhưng trước `fsync(temp)`.
-- Sau `fsync(temp)`.
-- Sau khi đóng temp.
-- Ngay sau rename.
-- Sau `fsync(parent directory)`.
+- After creating temp.
+- After partial payload write.
+- After full write, before `fsync(temp)`.
+- After `fsync(temp)`.
+- After closing temp.
+- Immediately after rename.
+- After `fsync(parent directory)`.
 
-Có thể chèn failpoint trong bản build kiểm thử:
+Failpoints can be inserted in test builds:
 
 ~~~python
 def failpoint(name: str, stop_at: str | None) -> None:
@@ -455,64 +455,64 @@ def failpoint(name: str, stop_at: str | None) -> None:
         raise RuntimeError(f"injected failure at {name}")
 ~~~
 
-Trong kiểm thử subprocess, có thể dùng `os._exit()` hoặc kill tiến trình để mô phỏng process termination mà không chạy cleanup handler. Chỉ dùng trong môi trường test; không đưa cơ chế này vào luồng production.
+In subprocess tests, `os._exit()` or killing the process can simulate process termination without running cleanup handlers. Use this only in test environments; never ship such mechanisms in production paths.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Kịch bản | Cách tạo lỗi | Kỳ vọng |
+| Scenario | How to inject fault | Expectation |
 |---|---|---|
-| Dừng trước khi tạo temp | Failpoint đầu hàm | Tệp cũ nguyên vẹn. |
-| Dừng giữa lúc ghi | Dừng sau một phần payload | Tệp đích cũ; temp dở dang không được công bố. |
-| Hết dung lượng | Giới hạn filesystem hoặc giả lập `ENOSPC` | Hàm báo lỗi; tệp đích cũ vẫn hợp lệ. |
-| Lỗi đồng bộ temp | Giả lập `fsync()` trả `EIO` | Không replace tệp đích. |
-| Dừng sau temp fsync | Kill trước rename | Tệp cũ còn; temp có thể tồn tại nhưng chưa được công bố. |
-| Dừng sau rename | Kill trước fsync thư mục | Tệp mới có thể nhìn thấy khi kernel còn chạy; không tuyên bố durability sau power loss. |
-| Dừng sau fsync thư mục | Kill tiến trình | Phiên bản mới đã qua các bước đồng bộ theo hợp đồng nền tảng. |
-| Hai writer cùng cập nhật | Chạy song song hai writer | Kết quả tuân theo khóa/version policy; không âm thầm mất cập nhật. |
-| Reader đọc trong lúc replace | Lặp open/read đồng thời | Mỗi lần mở thấy bản cũ hoặc bản mới hoàn chỉnh. |
+| Stop before creating temp | Failpoint at start of function | Old file intact. |
+| Stop mid-write | Stop after partial payload | Old target file; incomplete temp unpublished. |
+| Out of space | Filesystem quota or mock `ENOSPC` | Function reports error; old target remains valid. |
+| Temp sync failure | Mock `fsync()` returning `EIO` | Do not replace target file. |
+| Stop after temp fsync | Kill before rename | Old file remains; temp may exist but unpublished. |
+| Stop after rename | Kill before directory fsync | New file visible while kernel stays up; do not claim power-loss durability. |
+| Stop after directory fsync | Kill process | New version passed sync steps per platform contract. |
+| Two concurrent writers | Run two writers in parallel | Outcome obeys locking/version policy; no silent lost update. |
+| Reader reads during replace | Loop open/read concurrently | Every open observes complete old or complete new version. |
 
-### Điều kiện xác minh sau mỗi lần chạy
+### Post-run verification criteria
 
-1. Tệp đích phải parse được và qua schema validation.
-2. Generation phải là phiên bản được chấp nhận theo giao thức.
-3. Checksum phải khớp.
-4. Tệp đích không được chứa một prefix của phiên bản mới ghép với suffix của phiên bản cũ.
-5. Temp mồ côi phải được nhận diện mà không xóa nhầm temp của writer đang chạy.
-6. Log phải chỉ rõ thao tác đã dừng ở giai đoạn nào.
+1. Target file must parse and pass schema validation.
+2. Generation must be an accepted version per protocol.
+3. Checksum must match.
+4. Target file must never contain a prefix of the new version combined with a suffix of the old version.
+5. Orphan temp files must be identified without deleting active writers' temps.
+6. Logs must clearly identify which stage the operation stopped at.
 
-Kill tiến trình kiểm tra đường đi process crash. Muốn kiểm tra kernel crash hoặc power loss cần môi trường riêng như VM snapshot/fault injection, thiết bị thử nghiệm hoặc harness có khả năng ngắt nguồn. Không được diễn giải kết quả kill tiến trình thành bằng chứng power-loss safety.
+Killing the process tests the process-crash path. Testing kernel crashes or power loss requires specialized environments such as VM snapshots/fault injection, test hardware, or power-cut harnesses. Never interpret process-kill results as proof of power-loss safety.
 
-## 14. Quan sát và xử lý lỗi vận hành
+## 14. Operational Observability and Error Handling
 
-Ứng dụng nên ghi log theo transaction ID hoặc generation, bao gồm:
+Applications should log with transaction IDs or generations, including:
 
-- Tên tệp logic và đường dẫn đã chuẩn hóa.
-- Generation cũ và mới.
-- Kích thước payload và checksum.
-- Thời điểm tạo temp, ghi xong, fsync, replace và fsync thư mục.
-- Kết quả và errno của từng system call.
-- Process ID hoặc worker ID thực hiện thao tác.
-- Kết quả recovery và số temp mồ côi được phát hiện.
+- Logical filename and normalized path.
+- Old and new generation.
+- Payload size and checksum.
+- Timestamps of temp creation, write completion, fsync, replace, and directory fsync.
+- Outcome and errno of each system call.
+- Process ID or worker ID performing the operation.
+- Recovery outcome and count of orphan temps detected.
 
-Metric hữu ích:
+Useful metrics:
 
-- Số lần atomic replace thành công/thất bại.
-- Thời gian ghi và fsync.
-- Số lỗi `ENOSPC`, `EIO`, `EINTR` và lỗi permission.
-- Số temp file tồn đọng và tuổi của temp cũ nhất.
-- Số lần checksum/schema validation thất bại.
-- Số conflict generation hoặc lost update bị phát hiện.
-- Thời gian recovery sau restart.
+- Atomic replace success/failure counts.
+- Write and fsync duration.
+- Counts of `ENOSPC`, `EIO`, `EINTR`, and permission errors.
+- Count of lingering temp files and age of oldest temp.
+- Checksum/schema validation failure counts.
+- Detected generation conflicts or lost updates.
+- Recovery duration after restart.
 
-Không ghi payload nhạy cảm hoặc secret vào log. Checksum có thể dùng để đối chiếu nhưng không thay thế quyền kiểm soát truy cập.
+Do not log sensitive payloads or secrets. Checksums can aid verification but do not replace access controls.
 
-## 15. Bài thực hành: thay thế một tệp cấu hình
+## 15. Lab Exercise: Replacing a Configuration File
 
-### Chuẩn bị
+### Setup
 
-Tạo tệp `service.json` có generation 1 và nội dung hợp lệ. Viết một chương trình gọi hàm `atomic_replace()` để thay bằng generation 2.
+Create `service.json` with generation 1 and valid content. Write a program calling `atomic_replace()` to replace it with generation 2.
 
-Nội dung ví dụ:
+Example content:
 
 ~~~json
 {
@@ -522,7 +522,7 @@ Nội dung ví dụ:
 }
 ~~~
 
-Phiên bản mới:
+New version:
 
 ~~~json
 {
@@ -532,67 +532,67 @@ Phiên bản mới:
 }
 ~~~
 
-### Tiến hành
+### Procedure
 
-1. Chạy chương trình bình thường và xác minh tệp đích có generation 2.
-2. Thêm failpoint sau khi tạo temp rồi dừng tiến trình; xác minh tệp đích vẫn là generation 1.
-3. Thêm failpoint giữa lúc ghi temp; xác minh tệp đích vẫn là generation 1 và temp dở dang không được công bố.
-4. Thêm failpoint sau `fsync(temp)` nhưng trước replace; xác minh tệp đích vẫn là generation 1.
-5. Thêm failpoint sau replace; xác minh reader mới nhìn thấy generation 2 khi kernel còn chạy.
-6. Chạy nhiều reader lặp lại trong khi writer thay thế tệp; xác minh mỗi lần đọc đều parse được generation 1 hoặc 2.
-7. Chạy hai writer với generation đầu vào giống nhau; quan sát lost update khi không có khóa, sau đó bổ sung khóa hoặc version check có tính nguyên tử.
-8. Ghi lại kết quả, loại sự cố đã mô phỏng và giới hạn kết luận.
+1. Run the program normally and verify the target file has generation 2.
+2. Add a failpoint after creating temp and stop the process; verify the target file remains generation 1.
+3. Add a failpoint mid-way through writing temp; verify the target file remains generation 1 and incomplete temp is not published.
+4. Add a failpoint after `fsync(temp)` before replace; verify the target file remains generation 1.
+5. Add a failpoint after replace; verify new readers see generation 2 while the kernel remains running.
+6. Run repeated readers concurrently while a writer replaces the file; verify every read parses generation 1 or 2.
+7. Run two writers with the same input generation; observe a lost update without locking, then add locking or an atomic version check.
+8. Record results, simulated failure modes, and limits of conclusions.
 
-### Câu hỏi phân tích
+### Analysis questions
 
-- Vì sao tệp đích không bị truncate khi writer chỉ ghi vào temp?
-- Nếu tiến trình chết sau `fsync(temp)` nhưng trước rename, phiên bản nào được công bố?
-- Vì sao `fsync(temp)` chưa đủ để bảo đảm tên đích mới bền vững?
-- Nếu `os.replace()` thành công nhưng `fsync(parent)` thất bại, ứng dụng nên báo trạng thái nào?
-- Vì sao checksum không thể thay thế WAL hoặc backup?
-- Vì sao atomic replace không giải quyết lost update giữa hai writer?
-- Thí nghiệm nào cần thiết để đánh giá power-loss safety?
+- Why is the target file not truncated when the writer writes only to a temp file?
+- If the process dies after `fsync(temp)` but before rename, which version is published?
+- Why is `fsync(temp)` insufficient to guarantee durability of the new target name?
+- If `os.replace()` succeeds yet `fsync(parent)` fails, what status should the application report?
+- Why cannot checksums replace a WAL or backups?
+- Why does atomic replace not solve lost updates between two writers?
+- Which experiment is required to evaluate power-loss safety?
 
-## 16. Checklist thiết kế
+## 16. Design Checklist
 
-Trước khi dùng kỹ thuật atomic file replacement trong production, kiểm tra:
+Before using atomic file replacement in production, verify:
 
-- [ ] Nội dung mới được validate trước khi công bố.
-- [ ] Tệp tạm có tên duy nhất và nằm cùng filesystem với tệp đích.
-- [ ] Vòng lặp write xử lý partial write và interruption.
-- [ ] Lỗi ghi, lỗi `fsync`, lỗi `close`, lỗi rename đều được xử lý.
-- [ ] Tệp tạm được đồng bộ trước khi replace.
-- [ ] Directory entry được đồng bộ sau replace nếu nền tảng hỗ trợ và yêu cầu durability.
-- [ ] Quyền, owner, ACL và metadata cần thiết được giữ đúng.
-- [ ] Recovery nhận diện temp mồ côi mà không xóa nhầm temp đang hoạt động.
-- [ ] Nhiều writer có khóa hoặc version/CAS protocol đúng nghĩa.
-- [ ] Multi-file update dùng manifest/generation hoặc transaction store phù hợp.
-- [ ] Kiểm thử phân biệt process crash với kernel crash và power loss.
-- [ ] Hợp đồng filesystem, network storage và thiết bị lưu trữ đã được xác minh.
+- [ ] New content is validated before publication.
+- [ ] Temporary file has a unique name and resides on the same filesystem as the target.
+- [ ] Write loop handles partial writes and interruptions.
+- [ ] Write, `fsync`, `close`, and rename errors are all handled.
+- [ ] Temporary file is synchronized before replacement.
+- [ ] Directory entry is synchronized after replacement if supported and required for durability.
+- [ ] Required permissions, owner, ACLs, and metadata are preserved properly.
+- [ ] Recovery identifies orphan temps without deleting active writers' temps.
+- [ ] Concurrent writers use proper locking or true version/CAS protocols.
+- [ ] Multi-file updates use a manifest/generation scheme or suitable transaction store.
+- [ ] Testing distinguishes process crashes from kernel crashes and power loss.
+- [ ] Filesystem, network storage, and storage device contracts have been verified.
 
-## 17. Tự kiểm tra mức độ hiểu
+## 17. Self-Check
 
-1. Phân biệt atomicity và durability trong cập nhật tệp.
-2. Vì sao `open(path, "w")` có thể làm mất phiên bản cũ trước khi nội dung mới hoàn tất?
-3. `write()` có thể trả về ít byte hơn yêu cầu trong trường hợp nào?
-4. `flush()` khác `fsync()` như thế nào?
-5. Vì sao cần ghi temp cùng filesystem với tệp đích?
-6. `rename()`/`os.replace()` bảo đảm điều gì đối với reader?
-7. Vì sao cần `fsync()` tệp trước rename?
-8. Vì sao cần đồng bộ thư mục cha sau rename?
-9. Nếu tiến trình bị `SIGKILL`, dữ liệu trong page cache có thể tiếp tục được ghi không?
-10. Vì sao kill tiến trình không mô phỏng đầy đủ mất điện?
-11. Sau crash ở từng mốc, tệp đích và temp có thể ở trạng thái nào?
-12. Checksum giúp phát hiện vấn đề gì và không giải quyết được vấn đề gì?
-13. Vì sao atomic replace một tệp không tạo transaction cho nhiều tệp?
-14. Hai writer cùng đọc một generation có thể gây lost update như thế nào?
-15. Khi nào nên dùng WAL hoặc database thay cho atomic file replacement?
-16. Những điều kiện nào cần kiểm tra khi triển khai trên Windows hoặc network filesystem?
+1. Distinguish atomicity and durability in file updates.
+2. Why can `open(path, "w")` lose the old version before new content is complete?
+3. Under what circumstances can `write()` return fewer bytes than requested?
+4. How does `flush()` differ from `fsync()`?
+5. Why must the temp file be written on the same filesystem as the target file?
+6. What does `rename()`/`os.replace()` guarantee to readers?
+7. Why must the file be `fsync()`ed before renaming?
+8. Why must the parent directory be synchronized after renaming?
+9. If a process receives `SIGKILL`, can data in the page cache still continue being written?
+10. Why does killing a process not fully simulate power loss?
+11. After a crash at each checkpoint, what states can the target file and temp file be in?
+12. What issues do checksums detect and what can they not solve?
+13. Why does atomically replacing one file not create a transaction for multiple files?
+14. How can two writers reading the same generation cause a lost update?
+15. When should a WAL or database be used instead of atomic file replacement?
+16. Which conditions need checking when deploying on Windows or network filesystems?
 
-Nếu có thể giải thích thứ tự ghi temp, fsync file, atomic replace và fsync thư mục; dự đoán trạng thái ở từng điểm crash; và thiết kế được recovery cùng kiểm thử fault injection, bạn đã nắm được cách xây dựng một thao tác cập nhật tệp có thể kiểm chứng.
+If you can explain the order of writing temp, fsyncing the file, atomic replace, and fsyncing the directory; predict the state at each crash point; and design recovery along with fault-injection tests, you have mastered how to build a verifiable file update operation.
 
-## Kết luận
+## Conclusion
 
-Ghi tệp an toàn khi tiến trình có thể dừng giữa chừng đòi hỏi nhiều lớp bảo đảm. Ghi trực tiếp vào tệp đích có thể làm mất nội dung cũ hoặc để lộ dữ liệu dở dang. Mẫu temp file, ghi hết, fsync, atomic replace và fsync thư mục tách việc chuẩn bị dữ liệu khỏi thời điểm công bố phiên bản mới. Atomic replace bảo vệ khả năng quan sát; fsync và hợp đồng của filesystem/thiết bị mới quyết định mức durability.
+Safe file writing when a process can stop mid-way requires multiple layers of guarantees. Writing directly to the target file risks losing old content or exposing partial data. The pattern of temp file, full write, fsync, atomic replace, and directory fsync decouples data preparation from publishing the new version. Atomic replace protects observability; fsync and the filesystem/hardware contract determine durability.
 
-Recovery phải nhận diện temp mồ côi, xác minh checksum và generation, đồng thời tránh xóa nhầm dữ liệu của writer đang hoạt động. Nhiều writer cần khóa hoặc giao thức version/CAS; cập nhật nhiều tệp hoặc nhiều record thường cần manifest, WAL hoặc database. Kiểm thử phải dừng tiến trình tại từng mốc và phân biệt rõ process crash với kernel crash và mất điện. Chỉ khi các giả định, giới hạn và kết quả kiểm thử được ghi rõ, hệ thống mới có thể đưa ra cam kết an toàn ghi tệp phù hợp.
+Recovery must detect orphan temp files, verify checksums and generations, and avoid deleting active writers' data. Multiple writers require locks or version/CAS protocols; updating multiple files or records generally requires manifests, a WAL, or a database. Testing must stop the process at each checkpoint and clearly distinguish process crashes from kernel crashes and power loss. Only when assumptions, limits, and test results are documented can a system make appropriate file-write safety claims.

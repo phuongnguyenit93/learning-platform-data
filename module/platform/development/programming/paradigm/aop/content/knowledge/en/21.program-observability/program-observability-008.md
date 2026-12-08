@@ -1,150 +1,150 @@
-# Tránh đo trùng khi có nhiều lớp Aspect hoặc công cụ quan sát
+# Avoiding Duplicate Measurement Across Multiple Aspect Layers or Observation Tools
 
-## 1. Một thao tác có thể bị đo nhiều lần
+## 1. A Single Operation Can Be Measured Multiple Times
 
-Trong **Aspect-Oriented Programming (AOP)**, một aspect có thể ghi log, tăng counter, đo thời gian hoặc tạo trace span tại các **join point** mà **pointcut** lựa chọn. Khi chương trình có nhiều aspect, proxy, decorator, interceptor và công cụ instrument tự động, một phương thức nghiệp vụ có thể bị quan sát bởi nhiều lớp.
+In **Aspect-Oriented Programming (AOP)**, an aspect can write logs, increment counters, measure durations, or create trace spans at **join points** selected by a **pointcut**. When a program combines multiple aspects, proxies, decorators, interceptors, and automatic instrumentation tools, one business method may be observed by several layers.
 
-Ví dụ:
+For example:
 
 ~~~text
 Caller
   -> MetricsAspect
      -> LoggingAspect
         -> AutomaticInstrumentation
-           -> approveOrder() // thực thi đúng một lần
+           -> approveOrder() // executes exactly once
 ~~~
 
-Nếu cả ba lớp đều tăng cùng counter **business_operation_completed_total** khi thao tác kết thúc, một yêu cầu phê duyệt lại bị báo thành ba lượt. Ngược lại, nếu chúng lần lượt đo **business operation**, **dependency call** và **trace child span** có ý nghĩa khác nhau, ba phép đo có thể hoàn toàn hợp lệ.
+If all three layers increment the same **business_operation_completed_total** counter when the operation ends, a single approval request gets reported as three executions. Conversely, if they measure **business operation**, **dependency call**, and **trace child span** with distinct meanings, all three measurements may be completely valid.
 
-**Quy tắc:** mỗi phép đo phải có một **đơn vị được đếm**, một **sự kiện/lifecycle cụ thể** và một **chủ sở hữu tín hiệu** rõ ràng. Tránh nhiều lớp cùng phát một sự kiện có cùng ngữ nghĩa cho cùng một occurrence. Không gộp hoặc xóa những sự kiện độc lập chỉ vì cùng method name hoặc trace ID.
+**Rule:** every measurement must have one **counted unit**, one **specific event/lifecycle milestone**, and one clear **signal owner**. Avoid multiple layers emitting semantically identical events for the same occurrence. Do not merge or delete independent events merely because they share a method name or trace ID.
 
-## 2. Xác định chính xác thế nào là trùng
+## 2. Defining Exactly What Counts as Duplicate
 
-Một **join point** có thể được nhiều pointcut và advice chọn; nhiều proxy, decorator hoặc công cụ instrumentation có thể cùng quan sát một đường gọi. Tuy nhiên, **occurrence** là *một lần xảy ra thật* của đơn vị đã định nghĩa (request, operation, attempt, call hoặc span), còn **semantic duplicate** là việc nhiều tín hiệu cùng biểu diễn *chính occurrence ấy ở cùng cấp độ và cùng ngữ nghĩa* do nguồn đo hoặc pipeline lặp.
+One **join point** can match multiple pointcuts and advice; multiple proxies, decorators, or instrumentation agents can observe the same call path. However, an **occurrence** is *one actual happening* of a defined unit (request, operation, attempt, call, or span), whereas a **semantic duplicate** is multiple signals representing *that exact same occurrence at the same level with the same meaning* due to duplicated sources or pipelines.
 
-Hai dòng log cho một method không tự chứng minh đo trùng: đó có thể là hai lần gọi thật, cặp start/end, các attempt khác nhau hoặc span cha–con. Phải xác định **đơn vị, mốc kết thúc và nguồn sở hữu phép đo** trước khi loại bỏ tín hiệu.
+Two log lines for one method do not automatically prove duplicate measurement: they could be two real calls, a start/end pair, separate attempts, or parent–child spans. Identify **the unit, end milestone, and measurement owner** before removing signals.
 
-## 3. Các cấp độ quan sát khác nhau
+## 3. Different Observation Levels
 
 ~~~text
-Một HTTP request
-  -> Một business operation
+One HTTP request
+  -> One business operation
      -> Attempt 1 (timeout)
      -> Attempt 2 (success)
         -> Dependency call A
         -> Dependency call B
 ~~~
 
-Bảng mô tả những đơn vị thường bị trộn:
+Table of units commonly confused:
 
-| Cấp độ | Một đơn vị | Tín hiệu phù hợp | Khi nào được có nhiều? |
+| Level | One Unit | Appropriate Signals | When Are Multiple Allowed? |
 | --- | --- | --- | --- |
-| Request | Một request giao thức | request count, latency | Có nhiều request thực |
-| Business operation | Một lần yêu cầu thực hiện use case | operation outcome, end-to-end duration | Có nhiều operation độc lập |
-| Attempt | Một lượt thử hoặc retry | attempt count, attempt duration | Một operation có thể retry |
-| Dependency call | Một lần gọi thành phần phụ thuộc | call outcome, dependency duration | Có fan-out hoặc retry thật |
-| Method invocation | Một lần gọi/thực thi method | method timer, debug trace | Có nhiều lần gọi thực |
-| Trace span | Một đoạn công việc có phạm vi | span start/end và thuộc tính | Có nhiều span cha/con khác nhau |
-| Audit event | Một chuyển trạng thái được xác nhận | event có ID và actor | Có nhiều chuyển trạng thái thực |
+| Request | One protocol request | request count, latency | When multiple real requests arrive |
+| Business operation | One request to perform a use case | operation outcome, end-to-end duration | When independent operations exist |
+| Attempt | One try or retry | attempt count, attempt duration | When an operation can retry |
+| Dependency call | One call to a dependency | call outcome, dependency duration | When fan-out or real retries happen |
+| Method invocation | One method call/execution | method timer, debug trace | When multiple actual calls occur |
+| Trace span | One scoped unit of work | span start/end and attributes | When distinct parent/child spans exist |
+| Audit event | One confirmed state transition | event with ID and actor | When multiple real transitions occur |
 
-Không so sánh thẳng **operation count** với **dependency count** để kết luận sai lệch. Không xem nhiều span trong một trace là duplicate: span cha và span con có nhiệm vụ riêng. Nếu chúng cùng cố mô tả chính một outbound call ở cùng cấp độ, mới có khả năng semantic duplicate.
+Do not directly compare **operation count** with **dependency count** to draw flawed conclusions. Do not treat multiple spans in a trace as duplicates: parent and child spans serve distinct roles. Only when they both attempt to represent the exact same outbound call at the same level is there a potential semantic duplicate.
 
-## 4. Dấu hiệu và tác hại
+## 4. Symptoms and Damage
 
-### Đếm sai số lần xử lý
+### Miscounted Processing Volume
 
-Một operation thành công nhưng counter tăng hai, khiến throughput và conversion bị nhân đôi. Nếu mỗi attempt thất bại được ghi là lỗi của operation, tỷ lệ lỗi cũng bị thổi phồng dù retry sau cùng đã thành công.
+One operation succeeds yet the counter increments by two, doubling reported throughput and conversions. If each failed attempt is recorded as an operation failure, error rates spike even when a subsequent retry succeeded.
 
-### Histogram bị pha trộn phạm vi
+### Mixed-Scope Histograms
 
-Một timer đo method return sau 2 ms, timer khác đo completion sau 700 ms, nhưng cả hai gửi vào cùng histogram **business_operation_duration_seconds**. Thống kê p95 không còn một ý nghĩa rõ ràng.
+One timer measures method return after 2 ms, while another measures completion after 700 ms, yet both feed into the same **business_operation_duration_seconds** histogram. Percentiles like p95 lose any clear meaning.
 
-### Trace có hai span mô tả cùng hành động
+### Traces with Two Spans Describing the Same Action
 
-Ví dụ hai instrumenter cùng tạo span "outbound HTTP call" quanh một network request. Số span và tài nguyên lưu trữ tăng, biểu đồ trace khó đọc, có thể hiểu lầm tồn tại hai network call.
+For example, two instrumenters both create an `"outbound HTTP call"` span around one network request. Span counts and storage costs rise, trace diagrams become cluttered, and readers may mistakenly infer two network calls occurred.
 
-### Nhật ký nhân bản
+### Duplicated Logs
 
-Một event "order.approved" được ghi cả từ aspect bên ngoài và interceptor bên trong; một appender hoặc pipeline chuyển tiếp cũng có thể ghi lại hai lần. Người vận hành khó biết có hai hành động nghiệp vụ thật hay chỉ một hành động bị ghi trùng.
+An `"order.approved"` event is logged by both an outer aspect and an inner interceptor; an appender or forwarding pipeline might also record it twice. Operators cannot easily tell whether two real business actions occurred or one action was logged twice.
 
-### Overhead tăng
+### Increased Overhead
 
-Thêm proxy, callback, capture context, serialization, allocation, metric label, log I/O và exporter queue có thể tiêu tốn CPU, bộ nhớ, lưu trữ và tăng latency. Mức tăng phụ thuộc implementation; không có công thức chung "hai aspect thì chậm gấp đôi".
+Adding proxies, callbacks, context captures, serialization, allocations, metric labels, log I/O, and exporter queues consumes CPU, memory, storage, and adds latency. The increase depends on implementation; there is no universal rule like "two aspects double the latency".
 
-**Lưu ý:** một log bắt đầu và một log kết thúc của cùng operation không bị coi là trùng, nếu hai event có loại khác nhau.
+**Note:** a start log and an end log for the same operation are not duplicates, because the two events have different types.
 
-## 5. Bảy nguồn thường gây trùng phép đo
+## 5. Seven Common Sources of Measurement Duplication
 
-### 5.1. Hai aspect cùng phát một counter
+### 5.1. Two Aspects Emitting the Same Counter
 
-**MetricsAspect** và **ObservabilityAspect** đều bắt phương thức nghiệp vụ, mỗi aspect tăng một counter có cùng tên, nhãn và định nghĩa. Lời gọi chạy một lần nhưng counter tăng hai.
+**MetricsAspect** and **ObservabilityAspect** both intercept the business method, each incrementing a counter with the same name, labels, and definition. The call runs once, yet the counter increments twice.
 
-**Giải pháp:** phân định chủ sở hữu; aspect kia chuyển thành context enrichment hoặc đo tín hiệu khác.
+**Solution:** designate a single owner; convert the other aspect to context enrichment or measure a different signal.
 
-### 5.2. Pointcut quá rộng hoặc chồng lấn
+### 5.2. Overly Broad or Overlapping Pointcuts
 
-Một pointcut chọn tất cả public methods trong package nghiệp vụ; pointcut khác chọn các method có annotation đánh dấu operation. Phương thức thỏa cả hai bị đo nhiều lần. Cũng có thể đăng ký cùng advice hai lần qua cấu hình.
+One pointcut selects all public methods in use-case packages; another selects methods carrying an operation annotation. Methods matching both get measured multiple times. The same advice may also be registered twice through configuration.
 
-**Giải pháp:** chọn một pointcut chuẩn ở boundary, đặt exclusion hoặc tách phạm vi theo semantic scope; kiểm tra chính tập join point được instrument lúc runtime.
+**Solution:** choose one canonical pointcut at the boundary, add exclusions, or separate scopes by semantic level; inspect the actual set of join points instrumented at runtime.
 
-### 5.3. Nhiều proxy/decorator bao quanh cùng đối tượng
+### 5.3. Multiple Proxies/Decorators Wrapping the Same Object
 
-Service có thể bị bọc nhiều tầng. Mỗi tầng thấy cùng lời gọi, nhưng không phải tầng nào cũng là ranh giới business operation. Cơ chế proxy có thể bỏ qua self-invocation, trong khi kiểu weaving khác có thể quan sát những join point khác; cần kiểm tra đường gọi thực tế.
+A service may be wrapped in multiple layers. Each layer sees the same call, yet not every layer is a business operation boundary. Proxy mechanisms may bypass self-invocation, whereas other weaving styles observe different join points; check actual call paths.
 
-**Giải pháp:** chọn tầng sở hữu operation metric, đặt tên phép đo khác cho các lớp hợp lệ còn lại.
+**Solution:** choose which layer owns operation metrics, and give distinct measurement names to any other valid layers.
 
-### 5.4. Instrumentation thủ công và tự động
+### 5.4. Manual and Automatic Instrumentation
 
-Code tự tạo span cho một dependency call, trong khi công cụ quan sát tự động cũng tạo span cho chính call ấy. Nếu cùng ngữ nghĩa, chúng có thể là semantic duplicate. Nếu span thủ công đại diện cả repository operation, span tự động đại diện network request bên trong thì cả hai hợp lệ: đặt tên, quan hệ cha/con và phạm vi riêng.
+Application code manually creates a span for a dependency call while an automatic agent also creates a span for that exact call. If semantically identical, they can be semantic duplicates. If the manual span represents the broader repository operation and the automatic span represents the internal network request, both are valid: give them distinct names, parent/child linkage, and scopes.
 
-**Giải pháp:** kiểm kê instrumenter, xác định tầng tạo span, vô hiệu hóa đúng một nguồn cho đúng scope bị trùng.
+**Solution:** inventory instrumenters, identify which layer creates each span, and disable one source specifically for the overlapping scope.
 
-### 5.5. Retry làm số attempt nhiều hơn operation
+### 5.5. Retries Making Attempts Outnumber Operations
 
-RetryAdvice có thể gọi phần nghiệp vụ bên trong ba lần; một aspect trong retry thấy ba attempts, aspect ngoài retry thấy một operation. Nếu cả hai dùng metric name "operation_total", số liệu mất ý nghĩa.
+`RetryAdvice` may invoke inner business logic three times; an aspect inside retry sees three attempts, while an aspect outside retry sees one operation. If both use the metric name `"operation_total"`, numbers lose meaning.
 
-**Giải pháp:** bộ đếm attempt và operation khác tên; business outcome ghi tại tầng biết kết quả cuối.
+**Solution:** give attempt and operation counters distinct names; record business outcome at the layer that knows the final result.
 
-### 5.6. Async: đo ở cả return và completion
+### 5.6. Async: Measuring at Both Return and Completion
 
-Method trả CompletionStage nhanh rồi task mới thực thi. Nếu một advice ghi "success" lúc method return, observer khác ghi "success" khi stage hoàn tất, vừa đo trùng vừa đánh đồng **trả handle** với **hoàn thành công việc**.
+A method quickly returns a `CompletionStage` and the task runs later. If one advice logs `"success"` when the method returns and another observer logs `"success"` when the stage completes, this both double-counts and equates **returning a handle** with **completing the work**.
 
-**Giải pháp:** sự kiện "submitted/invocation_returned" khác "operation_completed". Chỉ observer có lifecycle phù hợp tăng operation completion counter.
+**Solution:** separate `"submitted/invocation_returned"` from `"operation_completed"`. Only the observer aligned with the completion lifecycle increments the operation completion counter.
 
-### 5.7. Event lặp ở collector, storage hoặc dashboard
+### 5.7. Events Duplicated at Collector, Storage, or Dashboard
 
-Ứng dụng có thể phát một lần nhưng message được replay; một exporter bị scrape qua hai đường; dashboard cộng dữ liệu thô với dữ liệu đã tổng hợp. Lỗi nằm sau nguồn phát, không nhất thiết ở các aspect.
+The application emits once, yet messages get replayed; an exporter is scraped via two targets; a dashboard sums raw data alongside pre-aggregated data. The fault lies downstream of the producer, not necessarily inside the aspects.
 
-**Giải pháp:** so sánh event ở producer, collector, storage và query; dùng event identity phù hợp để nhận diện delivery duplicate, xem lại aggregation và source labels.
+**Solution:** compare counts across producer, collector, storage, and queries; use appropriate event identities to detect delivery duplicates, and review aggregations and source labels.
 
-## 6. Thiết kế hợp đồng đo lường trước khi code
+## 6. Designing the Measurement Contract Before Coding
 
-Một phép đo nên trả lời bốn câu hỏi:
+Every measurement should answer four questions:
 
-1. **Tôi đang đếm cái gì?** Một request, một business operation, một attempt, một call hay một span?
-2. **Mốc nào xác nhận điều được đo?** Khi vào lời gọi, sau method return, khi callback chạy, sau commit hay sau task thực sự dừng?
-3. **Ai được quyền ghi?** Aspect, interceptor, exporter hay một công cụ tự động?
-4. **Tín hiệu nào thể hiện kết quả?** success, rejected, failed, cancelled hoặc trạng thái khác theo contract?
+1. **What am I counting?** A request, a business operation, an attempt, a call, or a span?
+2. **Which milestone confirms what is measured?** On call entry, after method return, when a callback runs, after commit, or once the task truly stops?
+3. **Who is authorized to record it?** An aspect, interceptor, exporter, or automatic agent?
+4. **Which signals represent outcomes?** `success`, `rejected`, `failed`, `cancelled`, or other contract states?
 
-Có thể lập **ownership matrix**:
+Build an **ownership matrix**:
 
-| Tín hiệu | Nguồn phát chuẩn | Đơn vị | Thời điểm |
+| Signal | Canonical Emitter | Unit | Timing |
 | --- | --- | --- | --- |
-| business_operation_completed_total | Advice tại boundary use case | Operation | Sau outcome cuối |
-| business_operation_duration | Cùng boundary hoặc observer completion | Operation | Mốc kết thúc theo contract |
-| business_operation_finished log | Chủ sở hữu business outcome | Operation | Một event kết thúc |
-| attempt_total | Retry controller / attempt advice | Attempt | Sau mỗi attempt |
-| dependency_call_duration | Interceptor ở dependency boundary | Dependency call | Sau call |
-| request_total | Thành phần quan sát giao thức | Request | Sau request |
-| diagnostic child span | Instrumenter sở hữu bước con | Child work scope | Theo span lifecycle |
+| `business_operation_completed_total` | Advice at use-case boundary | Operation | After final outcome |
+| `business_operation_duration` | Same boundary or completion observer | Operation | Contract end milestone |
+| `business_operation_finished` log | Owner of business outcome | Operation | One completion event |
+| `attempt_total` | Retry controller / attempt advice | Attempt | After each attempt |
+| `dependency_call_duration` | Interceptor at dependency boundary | Dependency call | After call |
+| `request_total` | Protocol observation component | Request | After request |
+| diagnostic child span | Instrumenter owning child step | Child work scope | Per span lifecycle |
 
-Hai công cụ vẫn có thể hoạt động cùng nhau, miễn không phát lại cùng một tín hiệu ở cùng cấp độ. Nếu cần đo cả HTTP latency và business latency, dùng tên và nhãn khác nhau; không nhập chung histogram.
+Two tools can coexist peacefully as long as they do not re-emit the same signal at the same level. If both HTTP latency and business latency are needed, use separate names and labels; never merge them into one histogram.
 
-## 7. Ví dụ Java 17 chạy được: hai advice đếm trùng
+## 7. Runnable Java 17 Example: Two Advice Layers Double-Counting
 
-Ví dụ dùng JDK dynamic proxy để mô phỏng hai lớp advice cùng chặn một interface method. Cấu hình đầu ghi hai business metrics cho một lời gọi; cấu hình sau chỉ một lớp sở hữu counter và lớp kia phụ trách trace riêng.
+This example uses JDK dynamic proxies to simulate two advice layers intercepting an interface method. The first setup records two business metrics for one call; the second assigns the counter to a single owner while the other layer handles tracing separately.
 
-Tạo file **DuplicateObservationDemo.java**:
+Create the file **DuplicateObservationDemo.java**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -234,14 +234,14 @@ public final class DuplicateObservationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac DuplicateObservationDemo.java
 java DuplicateObservationDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 COUNT source=inner operation=order.approve
@@ -255,27 +255,27 @@ result=APPROVED
 correct_count=1
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- Cả hai lần thử đều gọi business method đúng một lần. Chỉ cấu hình sai mới đếm hai business completions.
-- Ở cấu hình đúng, việc in hai dòng TRACE đại diện start/end của một phạm vi, không phải hai business operations. Hệ thống tracing thật tạo một span có context, start/end và quan hệ parent phù hợp.
-- Lớp **withCounter** chỉ ghi thành công khi method trả bình thường. Ứng dụng thật phải quy định cả failed/rejected/cancelled theo outcome contract; không đếm là success chỉ vì trả về một đối tượng lỗi.
-- **Counter** dùng int cho demo tuần tự; bộ đếm thực tế cần an toàn khi chạy đồng thời, cùng schema và cardinality phù hợp.
-- Hàm **proceed** gỡ InvocationTargetException do reflection bọc để giữ nguyên kiểu lỗi gốc.
-- Ví dụ dùng proxy để mô tả nguyên lý AOP chung; không giả định mọi cơ chế AOP chặn được cùng tập join point.
+- Both setups call the business method exactly once. Only the misconfigured setup counts two business completions.
+- In the fixed setup, printing two `TRACE` lines represents start/end of one scope, not two business operations. Real tracing systems create a single span with context, start/end timestamps, and appropriate parent linkage.
+- `withCounter` here counts success only when the method returns normally. Real applications must handle failed/rejected/cancelled under an outcome contract; never count returning an error object as success.
+- `Counter` uses `int` for a sequential demo; real counters must be concurrency-safe with proper schemas and cardinality.
+- `proceed` unwraps `InvocationTargetException` from reflection to preserve the original exception type.
+- The example uses proxies to illustrate general AOP principles; never assume every AOP mechanism intercepts the exact same join-point set.
 
-**Bài học từ ví dụ:** không cần bỏ hết lớp quan sát. Cần để mỗi lớp cung cấp tín hiệu có ý nghĩa riêng và một nguồn duy nhất đếm completion của operation.
+**Lesson from the example:** you do not need to remove all observation layers. Let each layer emit its own meaningful signal while a single owner counts operation completion.
 
-## 8. Thứ tự aspect, retry và thời gian đo
+## 8. Aspect Ordering, Retries, and Measured Duration
 
-Cùng một lời gọi có hai cách bọc:
+The same call can be wrapped in two ways:
 
 ~~~text
 A: OperationTimer -> RetryAdvice -> BusinessCall
 B: RetryAdvice -> AttemptTimer -> BusinessCall
 ~~~
 
-Trong **A**, timer ngoài đo cả operation, bao gồm các attempt và khoảng nghỉ giữa các lần nếu retry thực hiện việc chờ ở trong. Trong **B**, timer trong được gọi mỗi attempt, tạo N mẫu khi có N attempt. Đó là dữ liệu hợp lệ nếu B ghi **attempt_duration**, không phải **operation_duration**.
+In **A**, the outer timer measures the whole operation, including retries and any backoff waits occurring inside retry. In **B**, the inner timer runs per attempt, producing N samples across N attempts. That data is valid if B records **attempt_duration**, not **operation_duration**.
 
 ~~~text
 OperationTimer
@@ -286,40 +286,40 @@ OperationTimer
     N attempt samples
 ~~~
 
-Một operation thành công sau ba attempts có thể có:
+An operation succeeding after three attempts can have:
 
 - **operation_total{outcome=success}: +1**
 - **attempt_total{outcome=failed}: +2**
 - **attempt_total{outcome=success}: +1**
 
-Đây không phải đo trùng; nếu dùng tên operation failure cho hai attempt thất bại, đó là sai đơn vị. Thứ tự các aspect cũng tác động đến việc advice thấy lỗi attempt hay kết quả cuối. Không chỉ đọc cấu hình trên giấy; kiểm tra thứ tự bọc và đường gọi thực tế.
+This is not duplicate measurement; calling the two failed attempts "operation failures" would be a unit error. Aspect ordering also determines whether advice sees attempt errors or the final outcome. Do not just read configuration on paper; inspect actual wrapping order and execution paths.
 
-Cache cũng ảnh hưởng ngữ nghĩa. Timer ngoài cache thấy cả cache hit và miss; timer trong cache chỉ thấy lần thật sự gọi target. Hai thời gian này không nên nhập chung nếu chúng trả lời hai câu hỏi khác nhau.
+Caching also alters semantics. A timer outside the cache sees both cache hits and misses; a timer inside the cache sees only actual target calls. Never merge these two durations if they answer different questions.
 
-## 9. Pointcut chồng lấn: sửa tại nguồn
+## 9. Overlapping Pointcuts: Fix at the Source
 
-Ví dụ ba pointcut:
+Consider three pointcuts:
 
 ~~~text
-P1: mọi method trong nhóm use case
-P2: mọi method có annotation chỉ operation
-P3: mọi public method thuộc package nghiệp vụ
+P1: every method in the use-case group
+P2: every method carrying the operation annotation
+P3: every public method in the business package
 ~~~
 
-Nếu cùng method khớp cả P1, P2 và P3, có thể có ba advice quanh cùng join point. Những hành động nên thực hiện:
+If the same method matches P1, P2, and P3, three advice layers may wrap the same join point. Actions to take:
 
-1. Xác định một **pointcut chuẩn** cho business outcome hoặc dùng annotation/contract quy ước rõ.
-2. Thu hẹp P3 để tránh các method đã có owner; đặt exclusion theo chức năng thực tế nếu công cụ hỗ trợ.
-3. Đặt tên metric của P1/P2 riêng nếu chúng cố ý đo **hai cấp độ khác nhau**.
-4. Loại registration trùng của cùng interceptor/aspect do module cấu hình.
-5. Kiểm tra thực nghiệm tập join point: method qua proxy có thể được chặn khác self-invocation; weaving ở call/execution join point có thể khác proxy.
-6. Thêm kiểm thử bật **tất cả** aspect/công cụ quan sát, vì test từng aspect riêng không phát hiện trùng khi ghép.
+1. Define one **canonical pointcut** for business outcomes, or use an agreed annotation/contract.
+2. Narrow P3 to exclude methods that already have an owner; configure explicit exclusions where supported by the tool.
+3. Give P1/P2 metrics distinct names if they intentionally measure **two different levels**.
+4. Eliminate duplicate registrations of the same interceptor/aspect across modules.
+5. Empirically verify the join-point set: proxied calls may intercept differently from self-invocations; call/execution join-point weaving differs from proxies.
+6. Add tests with **all** aspects/observability tools enabled simultaneously, because testing each aspect in isolation misses overlaps.
 
-Pointcut tốt biểu diễn ngữ nghĩa và phạm vi. Không nên chọn mọi getter, helper hoặc mọi method public chỉ vì dễ cấu hình, nhất là khi dự định dùng dữ liệu đó để đếm business operations.
+Good pointcuts express semantics and boundaries. Never select every getter, helper, or public method purely for configuration convenience, especially if the data will count business operations.
 
-## 10. Khi nào nên sử dụng guard chống lặp?
+## 10. When Should You Use a Reentrancy Guard?
 
-Guard hữu ích cho **reentrancy**: code ghi log lại gọi một method được pointcut chặn, khiến advice tự kích hoạt mãi. Một guard cục bộ cùng thread có thể hỗ trợ:
+Guards help prevent **reentrancy**: logging code calls a method matched by the pointcut, causing advice to trigger itself endlessly. A thread-local guard can help:
 
 ~~~text
 advice:
@@ -332,29 +332,29 @@ advice:
         clearMarker()
 ~~~
 
-Đây là giả mã; không phải Java độc lập. Hạn chế:
+This is pseudocode, not standalone Java. Limitations:
 
-- Nếu hai instrumenter độc lập, guard riêng của mỗi bên **không ngăn chúng cùng đếm**.
-- Một request có hai nested business operations hợp lệ có thể bị guard quá rộng xóa mất phép đo của operation bên trong.
-- Boolean toàn cục gây lỗi giữa các request đồng thời.
-- ThreadLocal không tự truyền sang executor và phải được cleanup trên chính thread dùng nó. Không giữ marker từ invocation ngắn cho đến callback async nếu scope không hỗ trợ.
-- Khi task được retry hoặc chạy lại, cần giữ ngữ nghĩa operation/attempt rõ ràng; không xem mọi lần gọi lại là duplicate.
+- With two independent instrumenters, each side's private guard **does not stop both from counting**.
+- A single request containing two valid nested business operations can have the inner operation's measurement suppressed by an overly broad guard.
+- A global boolean breaks under concurrent requests.
+- `ThreadLocal` does not propagate across executors and must be cleaned up on the exact thread that set it. Do not hold a marker from a short invocation into an async callback if the scope does not support it.
+- When tasks are retried or re-executed, preserve clear operation/attempt semantics; do not treat every re-invocation as a duplicate.
 
-**Ưu tiên thiết kế một owner trước khi thêm runtime guard.** Guard chống recursion và cơ chế dedup dựa trên event identity xử lý hai loại lỗi khác nhau.
+**Design a single owner first before adding runtime guards.** Recursion guards and event-identity deduplication solve two different problems.
 
-## 11. Identity: trace, operation, attempt, event
+## 11. Identity: Trace, Operation, Attempt, Event
 
-Những định danh có vai trò khác nhau:
+Identifiers serve distinct roles:
 
-| Định danh | Đại diện | Không nên dùng để |
+| Identifier | Represents | Should Not Be Used To |
 | --- | --- | --- |
-| trace_id | Một trace bao nhiều span/operation | Dedup tất cả sự kiện trong cùng trace |
-| operation_id | Một occurrence của use case | Xóa attempt hợp lệ bên trong |
-| attempt_id | Một lượt thử cụ thể | Coi mọi retry là một attempt |
-| event_id | Một event logic được phát ra | Coi mọi event chung operation là trùng |
-| message_id | Một thông điệp logic | Xóa dấu vết các lần delivery/processing hợp lệ |
+| `trace_id` | A trace spanning multiple spans/operations | Deduplicate all events within the same trace |
+| `operation_id` | One occurrence of a use case | Suppress valid internal attempts |
+| `attempt_id` | One specific try | Collapse all retries into one attempt |
+| `event_id` | One emitted logical event | Treat all events in an operation as duplicates |
+| `message_id` | One logical message | Erase traces of valid deliveries/processing tries |
 
-Ví dụ:
+Example:
 
 ~~~text
 trace = T5
@@ -364,61 +364,61 @@ trace = T5
   operation outcome -> success
 ~~~
 
-Hai attempt hợp lệ, một business outcome. Nếu event completion được vận chuyển hai lần với cùng **event_id**, pipeline có thể loại duplicate delivery theo quy tắc phù hợp; không xóa event attempt chỉ vì có cùng trace hoặc operation ID.
+Two valid attempts, one business outcome. If the completion event is delivered twice with the same **event_id**, the pipeline may deduplicate duplicate deliveries under appropriate rules; never drop attempt events simply because they share a trace or operation ID.
 
-Nếu dùng cache ID đã gặp để dedup, cần định nghĩa TTL, dung lượng, chia sẻ state giữa instance, restart và các trường hợp eviction. Sự trùng chuỗi log hay timestamp gần nhau chưa đủ để xác minh cùng occurrence. Không đặt ID theo request/user/trace thành label metric phổ biến vì cardinality có thể tăng mạnh.
+If using a cache of seen IDs for deduplication, define TTL, capacity, cross-instance state sharing, restart behavior, and eviction edge cases. Matching log text or close timestamps alone is insufficient to verify the same occurrence. Never place per-request/user/trace IDs into common metric labels because cardinality can explode.
 
-## 12. Log: phân biệt sự kiện với bản ghi lặp
+## 12. Logs: Distinguishing Distinct Events from Duplicate Records
 
-Những dòng sau không phải đo trùng:
+These lines are not duplicate measurements:
 
 ~~~text
 operation=order.approve event=started  operation_id=O8
 operation=order.approve event=finished operation_id=O8 outcome=success
 ~~~
 
-Vì chúng biểu diễn hai mốc khác nhau. Ngược lại:
+because they represent two different milestones. Conversely:
 
 ~~~text
 operation=order.approve event=finished operation_id=O8 outcome=success source=A
 operation=order.approve event=finished operation_id=O8 outcome=success source=B
 ~~~
 
-có thể là hai instrumentation sources cùng phát một business completion. Cũng có thể một collector ghi cùng event hai lần; cần kiểm tra event_id và nguồn thực tế.
+may mean two instrumentation sources both emitted the same business completion. Or a collector may have written the same event twice; check `event_id` and the actual source.
 
-Để điều tra, thử log trong môi trường kiểm thử:
+To investigate, inspect in a test environment:
 
-- instrumentation source và version của aspect;
-- semantic operation name và occurrence ID;
-- event type (started, finished, attempt_failed...);
-- trace/span ID nếu phù hợp;
-- nơi log được gửi/thu thập.
+- instrumentation source and aspect version;
+- semantic operation name and occurrence ID;
+- event type (`started`, `finished`, `attempt_failed`...);
+- trace/span ID where appropriate;
+- where logs are sent/collected.
 
-Không nên log tràn lan toàn bộ args, token, session secret, thông tin thanh toán hoặc nội dung người dùng để tìm nguyên nhân đếm trùng. Structured logging với schema ổn định, chính sách redaction và encoding giúp an toàn và dễ đối chiếu hơn.
+Never dump all arguments, tokens, session secrets, payment details, or user content to hunt down double counting. Structured logging with stable schemas, redaction policies, and encoding is safer and easier to reconcile.
 
-## 13. Metrics: double count tại nguồn và tại truy vấn
+## 13. Metrics: Double Counting at the Source vs. at Query Time
 
-Giả sử một metric counter được tăng hai lần ở ứng dụng, hai mẫu đã sai từ producer. Nhưng có trường hợp ứng dụng chỉ phát một lần mà số liệu dashboard vẫn gấp đôi:
+If a metric counter is incremented twice inside the application, the producer already emits bad data. Yet sometimes the application emits once while dashboard numbers still double:
 
-- Exporter bị scrape qua hai target trong cùng phép cộng.
-- Một pipeline đưa cùng series vào hai kho rồi truy vấn hợp nhất không loại duplicate.
-- Recording rule cộng dữ liệu đã tổng hợp cùng dữ liệu thô.
-- Cấu hình federation/remote forwarding chuyển cùng measurement theo hai nhánh.
-- Nhãn source bị xử lý khiến nhiều phiên bản series nhập chung sai.
+- An exporter is scraped via two targets within the same sum.
+- A pipeline writes the same series to two stores and a federated query merges without deduplicating.
+- A recording rule sums pre-aggregated series together with raw series.
+- Federation/remote-forwarding configuration ships the same measurement along two paths.
+- Source labels get dropped/rewritten so multiple series merge incorrectly.
 
-Để định vị:
+To pinpoint the cause:
 
-1. Kiểm tra số event/counter increment ngay tại unit test/in-memory collector.
-2. Kiểm tra dữ liệu exporter phát ra.
-3. Kiểm tra số bản ghi/series được collector nhận.
-4. Kiểm tra storage và query aggregation.
-5. Thay đổi **tầng gây trùng**; không sửa bừa pointcut nếu producer đã đúng.
+1. Check event/counter increments directly in unit tests / in-memory collectors.
+2. Inspect data exposed by the exporter.
+3. Check records/series received by the collector.
+4. Inspect storage and query aggregations.
+5. Fix **the layer introducing duplication**; do not blindly tweak pointcuts if the producer is already right.
 
-Với histogram, một operation nên đóng góp một mẫu theo định nghĩa duration của nó. Nếu có sampling, so sánh count của histogram với counter chưa sampling sẽ không công bằng. Chênh lệch giữa thời điểm flush, trạng thái pending và cửa sổ query cũng tạo sai khác không phải duplicate.
+For histograms, one operation should contribute one sample matching its duration definition. With sampling, comparing histogram counts against unsampled counters is misleading. Flush timing differences, pending states, and query windows also create discrepancies that are not duplicates.
 
-## 14. Trace spans: span cha/con khác span trùng
+## 14. Trace Spans: Parent/Child Spans vs. Duplicate Spans
 
-Ví dụ hợp lệ:
+Valid example:
 
 ~~~text
 span business.operation (150 ms)
@@ -426,100 +426,100 @@ span business.operation (150 ms)
     span database.query (40 ms)
 ~~~
 
-Ba span phản ánh ba phạm vi lồng nhau. Không cộng 150 + 60 + 40 để kết luận request mất 250 ms: span cha đã bao một phần thời gian con.
+The three spans reflect three nested scopes. Do not add 150 + 60 + 40 and conclude the request took 250 ms: parent spans already include child time.
 
-Ví dụ đáng nghi:
+Suspicious example:
 
 ~~~text
 span http.client.request (42 ms) [manual instrumenter]
 span http.client.request (40 ms) [automatic instrumenter]
-       đúng một HTTP call
+       for the exact same HTTP call
 ~~~
 
-Nếu hai span này cùng đại diện toàn bộ một HTTP request ở cùng cấp, nguồn có thể trùng. Cần kiểm tra instrumenter, operation name, span kind, peer, parent, call site và thời điểm. Nếu manual span thật ra đo công việc chuẩn bị/phân tích thêm, nên đặt tên khác như **dependency.enrichment** hoặc **repository.load** và ghi quan hệ phù hợp.
+If both spans represent the entirety of one HTTP request at the same level, the sources may be duplicating. Check instrumenter, operation name, span kind, peer, parent, call site, and timestamps. If the manual span actually measures extra preparation/parsing work, give it a distinct name such as **dependency.enrichment** or **repository.load** and record appropriate parent/child linkage.
 
-Không lọc bằng span name đơn thuần: hai HTTP call khác nhau có thể cùng span name; một trace có thể lặp lệnh SQL hợp lệ.
+Never filter purely by span name: two distinct HTTP calls can share a span name, and one trace can legitimately repeat identical SQL commands.
 
-## 15. Bất đồng bộ: khác biệt invocation và completion
+## 15. Asynchronous Flows: Difference Between Invocation and Completion
 
-Một method có thể trả về:
+A method may return:
 
 ~~~java
 CompletionStage<Receipt> submitApprovalAsync(Command command);
 ~~~
 
-Đây chỉ là khai báo API minh họa. Khi gọi:
+This is merely an illustrative API declaration. When called:
 
 ~~~text
 enter advice
-    proceed() -> trả stage
-leave advice -> invocation kết thúc
-                         task xử lý...
+    proceed() -> returns stage
+leave advice -> invocation ends
+                         task executes...
                          stage completed
 ~~~
 
-Nếu **after-returning advice** ghi business success, stage có thể chưa chạy hoặc cuối cùng thất bại. Phân biệt:
+If **after-returning advice** records business success, the stage may not have run yet or may ultimately fail. Distinguish:
 
-- **invocation_returned:** method trả handle, chưa biết kết quả cuối.
-- **operation_submitted:** một tác vụ được chấp nhận submit nếu contract thực sự bảo đảm điều đó.
-- **operation_completed:** tín hiệu kết thúc hợp lệ theo API, có outcome cuối.
-- **task_released_resources:** task đã cleanup khi thực sự dừng; không đồng nhất với timeout trên handle.
+- **invocation_returned:** method returned a handle, final outcome unknown.
+- **operation_submitted:** a task was accepted for execution if the contract truly guarantees it.
+- **operation_completed:** valid completion signal per API, carrying the final outcome.
+- **task_released_resources:** task cleaned up upon actual termination; distinct from handle timeout.
 
-Với CompletionStage, một observer có thể đăng ký **whenComplete**, nhưng mỗi observer ghi cùng counter sẽ tạo duplicate. Cần một chủ sở hữu outcome; observer khác có thể thêm trace context hoặc tín hiệu khác. Callback có thể chạy trên thread khác hoặc ngay khi stage đã hoàn tất; mã callback phải nhẹ, không giả định ThreadLocal caller còn hợp lệ. Nếu callback ném lỗi, dependent stage có thể thay đổi trạng thái; instrumentation cần chính sách bảo toàn kết quả nghiệp vụ.
+With `CompletionStage`, an observer can register `whenComplete`, yet multiple observers incrementing the same counter create duplicates. Designate one outcome owner; other observers may add trace context or distinct signals. Callbacks may run on another thread or immediately if the stage is already done; callbacks must be lightweight and never assume the caller's `ThreadLocal` remains valid. If a callback throws, the dependent stage's state can change; instrumentation needs policies preserving business results.
 
-Với Future thường, không nên gọi **get()** trong advice chỉ để đo, vì sẽ chặn lời gọi và có thể gây deadlock. Với Publisher/lazy stream, creation khác subscription/completion; không tự subscribe chỉ để ghi log. Với một workflow có nhiều child tasks, completion của một nhánh chưa phải completion của operation toàn bộ.
+With plain `Future`, never call `get()` inside advice just to measure, as that blocks the call and can cause deadlocks. With `Publisher`/lazy streams, creation differs from subscription/completion; never subscribe yourself just to log. In multi-branch workflows, one child task completing does not mean the overall operation completed.
 
-Timeout/cancellation cũng phải được mô tả đúng: handle có thể timeout trước khi task nền dừng. Một event "finished" phải có contract minh bạch; không gắn chuyện đóng tài nguyên nền vào một observer bên ngoài nếu task còn sử dụng chúng.
+Timeouts/cancellations must also be described accurately: the handle can time out before the background task stops. A `"finished"` event must have a clear contract; never tie closing background resources to an external observer while the task is still using them.
 
-## 16. Retry và phân phối: tại sao exactly-once không tự xuất hiện?
+## 16. Retries and Distributed Delivery: Why Exactly-Once Does Not Appear Automatically
 
-Trong hệ thống phân tán, một message có thể được giao lại, request được client retry, task được executor resubmit hoặc collector gửi lại telemetry. Đó có thể là **lần xử lý mới thật**, **lần truyền event cũ** hoặc **chỉ bản sao khi truy vấn**.
+In distributed systems, a message may be redelivered, a request retried by the client, a task resubmitted by an executor, or telemetry resent by a collector. That could be a **genuinely new processing attempt**, a **redelivery of an old event**, or **merely a query-time duplicate**.
 
-Cách nhìn đúng:
+The right mental model:
 
-1. **Business idempotency:** một lệnh có được phép tạo side effect nhiều lần hay không? Đây là trách nhiệm thiết kế nghiệp vụ, không phải của aspect logging.
-2. **Measurement ownership:** trong mỗi lần xử lý, ai đếm operation và ai đếm attempt?
-3. **Event delivery:** nếu một event được gửi lặp, có event ID ổn định và cách lưu dấu thích hợp không?
-4. **Query correctness:** có cộng cùng dòng telemetry hai lần không?
+1. **Business idempotency:** may a command produce side effects multiple times? This is a business design responsibility, not a logging aspect's job.
+2. **Measurement ownership:** within each execution, who counts operations and who counts attempts?
+3. **Event delivery:** if an event is sent repeatedly, is there a stable event ID and appropriate tracking store?
+4. **Query correctness:** are the same telemetry rows being summed twice?
 
-AOP không tự cung cấp giao dịch, durable event hay bảo đảm thực thi **exactly once** xuyên service. Nếu cần dedup bền vững qua nhiều instance, phải xác định storage, TTL, tính nhất quán và khả năng retry của cơ chế lưu dấu. Không thể kết luận “một business outcome” chỉ từ việc nhìn log bằng mắt.
+AOP does not automatically provide transactions, durable events, or **exactly-once** execution across services. If durable deduplication across instances is needed, specify storage, TTL, consistency, and retry behavior for the tracking store. You cannot conclude "one business outcome" merely by eyeballing logs.
 
-## 17. Bảo vệ hành vi của chương trình khi instrument
+## 17. Protecting Program Behavior When Instrumenting
 
-Một around advice lý tưởng cho quan sát cần:
+Ideal observational around advice should:
 
-- Chỉ gọi **proceed() đúng một lần**, trừ khi retry là chủ đích được đặc tả riêng.
-- Trả lại result gốc hoặc propagate đúng exception; không nuốt lỗi, không chuyển failed thành success.
-- Ghi metric theo **outcome đã định nghĩa**, không máy móc coi mọi method return là nghiệp vụ thành công.
-- Không mở resource/lock của lời gọi ngắn rồi giữ cho công việc bất đồng bộ kéo dài.
-- Không dùng logger/collector có thể block vô hạn trong đường request nếu mục tiêu vận hành không cho phép.
-- Có phương án cho lỗi bên observer, tránh logging/serialization exception che lỗi nghiệp vụ.
-- Dùng **System.nanoTime()** cho chênh lệch duration trong cùng tiến trình; không cộng các duration lồng nhau như thể độc lập.
-- Chỉ capture context tối thiểu, có chính sách bảo mật và scope cleanup rõ.
+- Call `proceed()` **exactly once**, unless retry is an explicitly specified intent.
+- Return the original result or propagate the exact exception; never swallow errors or turn failures into successes.
+- Record metrics according to the **defined outcome**, rather than mechanically treating every method return as business success.
+- Never acquire resources/locks for a short call and hold them across prolonged async work.
+- Never use loggers/collectors that can block indefinitely on request paths unless operational targets permit it.
+- Handle observer failures cleanly so logging/serialization exceptions never mask business exceptions.
+- Use `System.nanoTime()` for intra-process duration deltas; never sum nested durations as if they were independent.
+- Capture minimal context only, with explicit security policies and scope cleanup.
 
-Một guard chống recursion đôi khi cần thiết, nhưng không thay thế ownership matrix và không nên gây mất signal từ nested operation hợp lệ.
+A recursion guard is occasionally necessary, yet it never replaces an ownership matrix and must not drop signals from valid nested operations.
 
-## 18. Kiểm thử tránh đo trùng
+## 18. Testing to Prevent Duplicate Measurement
 
-Dùng bộ ghi event/metric trong bộ nhớ hoặc sink thử nghiệm để kiểm tra **số occurrence và semantic scope**, không kiểm thử các chuỗi log ngẫu nhiên hoặc timing chính xác từng nanosecond.
+Use in-memory event/metric recorders or test sinks to verify **occurrence counts and semantic scope**, rather than asserting unstable log strings or exact nanosecond timings.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Một operation thành công | Một success outcome và một duration cấp operation |
-| Hai aspect chồng pointcut | Vẫn đúng một owner business completion |
-| Một method helper được gọi nhiều lần | Không phát thêm business operation outcome |
-| Operation thất bại | Một failed outcome, không cộng success |
-| Retry hai lỗi rồi thành công | Một operation success; ba attempts nếu instrument attempt |
-| Nested use case độc lập | Mỗi operation hợp lệ được đo riêng |
-| Hai nguồn tracing chồng lấn | Không có semantic duplicate span cho cùng call |
-| Async stage trả trước khi xong | Return không được đếm như final completion |
-| Timeout/cancel | Mốc handle và task lifecycle được tách đúng |
-| Thread pool reuse | Context/guard không rò sang task sau |
-| Event gửi lặp ở collector | Đếm đúng nếu pipeline có chính sách dedup |
-| Logger/observer ném exception | Kết quả nghiệp vụ tuân chính sách bảo toàn đã định |
-| Hai instrumenter được bật đồng thời | Số signal đúng tại producer và backend |
+| One successful operation | One operation-level success outcome and one duration |
+| Two aspects with overlapping pointcuts | Still exactly one business completion owner |
+| Helper method called multiple times | No extra business operation outcomes emitted |
+| Operation fails | One failed outcome, no success added |
+| Retry fails twice then succeeds | One operation success; three attempts if attempts are instrumented |
+| Independent nested use cases | Each valid operation measured separately |
+| Two overlapping tracing sources | No semantic duplicate spans for the same call |
+| Async stage returns before completion | Return is not counted as final completion |
+| Timeout/cancel | Handle milestones and task lifecycles properly separated |
+| Thread pool reuse | Context/guards do not leak to subsequent tasks |
+| Collector delivers duplicate events | Accurate counts if pipeline has deduplication policy |
+| Logger/observer throws exception | Business outcome follows defined preservation policy |
+| Two instrumenters enabled together | Accurate signal counts at producer and backend |
 
-Một phép kiểm tra bất biến trong điều kiện **N operation đồng bộ đã kết thúc, không retry, không sampling** có thể là:
+An invariant check under **N completed synchronous operations, no retries, no sampling** could be:
 
 ~~~text
 operation_completed_total delta = N
@@ -527,56 +527,56 @@ operation_duration_sample_count delta = N
 success + rejected + failed + cancelled delta = N
 ~~~
 
-Điều này chỉ đúng nếu các outcome được định nghĩa loại trừ nhau và bao phủ đầy đủ. Với async pending, dropped telemetry, sampling hoặc các cửa sổ thời gian khác nhau, cần điều chỉnh cách đối chiếu.
+This holds only if outcomes are mutually exclusive and exhaustive. Account for pending async work, dropped telemetry, sampling, or mismatched query windows when reconciling.
 
-## 19. Quy trình truy tìm số liệu bị nhân đôi
+## 19. Process for Tracking Down Doubled Numbers
 
-**Bước 1: xác nhận đơn vị.** Giá trị kỳ vọng là số request, operation, attempt hay dependency call? Chọn đúng nguồn xác thực occurrence.
+**Step 1: confirm the unit.** Is the expected figure requests, operations, attempts, or dependency calls? Pick the right source of truth for occurrences.
 
-**Bước 2: tìm điểm nhân đôi sớm nhất.** Dùng một lời gọi có ID cố định trong môi trường kiểm thử, đếm event ngay sau advice, tiếp đó qua exporter/collector/storage và dashboard. Chỗ đầu tiên biến 1 thành 2 là nơi cần sửa.
+**Step 2: locate the earliest duplication point.** Send a single call with a fixed ID in a test environment, count events right after advice, then through exporter/collector/storage and dashboard. The first place where 1 becomes 2 is where to fix.
 
-**Bước 3: vẽ call chain.** Xác định thứ tự aspect và nơi từng metric được tăng; bao gồm registration của tool tự động và manual instrumentation.
+**Step 3: map the call chain.** Identify aspect order and where each metric increments, including automatic tool registrations and manual instrumentation.
 
-**Bước 4: đọc pointcut và scope.** Kiểm tra match chồng lấn, proxy lồng, annotation, advice order, self-invocation, recursion và các đường đi khác nhau.
+**Step 4: inspect pointcuts and scopes.** Check overlapping matches, nested proxies, annotations, advice ordering, self-invocation, recursion, and alternate paths.
 
-**Bước 5: chọn một owner.** Giữ business counter ở ranh giới có đủ contract outcome; chuyển tín hiệu bên trong sang attempt/dependency hoặc trace riêng nếu có ý nghĩa.
+**Step 5: designate one owner.** Keep business counters at the boundary that has full outcome contracts; move internal signals to attempt/dependency metrics or distinct traces where meaningful.
 
-**Bước 6: kiểm thử các đường đặc biệt.** Success, failed, rejected, retry, nested operation, asynchronous completion, timeout/cancel và lỗi của observer.
+**Step 6: test edge paths.** Success, failure, rejection, retries, nested operations, asynchronous completion, timeouts/cancellations, and observer errors.
 
-**Bước 7: giám sát sau sửa.** So đối chiếu request count, business operation count, attempts và latency histogram trong cùng cửa sổ với nhãn và sampling policy tương thích.
+**Step 7: monitor post-fix.** Cross-check request counts, business operation counts, attempts, and latency histograms over matching windows with compatible labels and sampling policies.
 
-## 20. Những sai lầm phổ biến
+## 20. Common Misconceptions
 
-**“Hai span cùng tên là trùng.”** Không đủ: cần identity occurrence, instrumenter và scope. Nhiều call khác nhau có thể dùng cùng span name.
+**"Two spans with the same name are duplicates."** Insufficient: check occurrence identity, instrumenter, and scope. Multiple distinct calls can share a span name.
 
-**“Mọi metric count phải bằng nhau.”** Không: một request có nhiều business operations, một operation có nhiều attempts, một attempt có nhiều dependency calls.
+**"All metric counts must be equal."** False: one request can trigger multiple business operations, one operation multiple attempts, and one attempt multiple dependency calls.
 
-**“Lọc ở dashboard là đủ.”** Có thể che duplicate trong query nhưng không sửa counter đã tăng sai, log đã ghi đôi hoặc observer đã thay đổi behavior.
+**"Filtering on the dashboard is enough."** It may hide duplicates in queries without fixing mis-incremented counters, duplicated logs, or observers altering behavior.
 
-**“Dùng một boolean toàn cục để chống trùng.”** Làm mất phép đo của request chạy song song. ThreadLocal cũng có giới hạn qua async và nested operation.
+**"Use a global boolean to prevent duplicates."** Breaks measurements for concurrent requests. `ThreadLocal` also has limits across async boundaries and nested operations.
 
-**“Tắt tất cả log bên trong operation.”** Có thể làm mất dependency failure hay business milestone hữu ích. Cần phân biệt event có ý nghĩa khác nhau với event outcome ghi trùng.
+**"Turn off all internal logs inside an operation."** That can erase useful dependency failures or business milestones. Distinguish distinct meaningful events from duplicated outcome events.
 
-**“Method return tức operation thành công.”** Sai với Result.Failure, Future, CompletionStage, task fire-and-forget và transaction có commit trễ.
+**"Method return equals operation success."** False for `Result.Failure`, `Future`, `CompletionStage`, fire-and-forget tasks, and deferred-commit transactions.
 
-**“Thấy số liệu x2 thì lỗi ở aspect.”** Cũng có thể là collector retry, exporter scrape trùng, recording rules hoặc query aggregation.
+**"Doubled numbers mean the aspect has a bug."** It can also be collector retries, duplicate exporter scrapes, recording rules, or query aggregations.
 
-**“Một method bị intercept hai lần nghĩa là business logic chạy hai lần.”** Interception có thể nhiều lớp trong khi proceed chain chỉ vào target một lần. Ngược lại, lỗi advice gọi proceed nhiều lần mới thật sự có nguy cơ lặp side effect.
+**"A method intercepted twice means business logic ran twice."** Interception can have multiple layers while the proceed chain enters the target once. Conversely, a buggy advice calling `proceed` multiple times genuinely risks repeating side effects.
 
-## 21. Checklist thực hành
+## 21. Practical Checklist
 
-- [ ] Mỗi signal có tên, đơn vị đo, điểm kết thúc và owner rõ.
-- [ ] Tên metric khác nhau khi phạm vi operation, attempt, dependency hoặc invocation khác.
-- [ ] Pointcut đủ hẹp, kiểm tra overlap và đăng ký lặp.
-- [ ] Mọi nguồn manual và automatic instrumentation đã được kiểm kê.
-- [ ] Không có hai nguồn cùng phát final outcome của một operation occurrence.
-- [ ] Trace span cha/con hợp lệ được giữ; semantic duplicate cùng scope được loại.
-- [ ] Counter và histogram dùng labels cardinality thấp và cùng contract đo.
-- [ ] Async return, task completion, cancellation và timeout được phân biệt.
-- [ ] Retry không bị ghi thành nhiều business operations nếu đó chỉ là các attempts.
-- [ ] Context/guard cleanup đúng thread và đúng lifecycle.
-- [ ] Truy vấn và collector đã được kiểm tra nếu producer phát đúng mà dashboard sai.
-- [ ] Unit/integration tests bật nhiều aspect cùng lúc và khẳng định số event chính xác.
-- [ ] Ghi log không làm lộ dữ liệu nhạy cảm và instrumentation không đổi hành vi nghiệp vụ.
+- [ ] Every signal has a clear name, unit, completion boundary, and owner.
+- [ ] Metric names differ when scopes differ across operation, attempt, dependency, or invocation.
+- [ ] Pointcuts are narrow enough, checked for overlaps and duplicate registrations.
+- [ ] All manual and automatic instrumentation sources are inventoried.
+- [ ] No two sources emit the final outcome for the same operation occurrence.
+- [ ] Valid parent/child trace spans are kept; same-scope semantic duplicates are removed.
+- [ ] Counters and histograms use low-cardinality labels and identical measurement contracts.
+- [ ] Async return, task completion, cancellation, and timeout are distinguished.
+- [ ] Retries are not recorded as multiple business operations when they are merely attempts.
+- [ ] Context/guard cleanup matches threads and lifecycles properly.
+- [ ] Queries and collectors are checked when the producer emits accurately yet dashboards are wrong.
+- [ ] Unit/integration tests enable multiple aspects simultaneously and assert exact event counts.
+- [ ] Logging never leaks sensitive data and instrumentation never alters business behavior.
 
-**Kết luận kiến thức:** giải pháp bền vững là **mỗi tín hiệu có chủ sở hữu và ngữ nghĩa rõ ràng**, thay vì cố ép toàn hệ thống chỉ còn một aspect, một log hay một span. Một business operation được đếm một lần ở cấp operation; các attempt, dependency call và span con thực sự khác biệt vẫn được quan sát đầy đủ.
+**Key takeaway:** the sustainable solution is **giving every signal a clear owner and meaning**, rather than trying to force the whole system down to one aspect, one log, or one span. A business operation is counted once at the operation level; genuinely distinct attempts, dependency calls, and child spans remain fully observable.

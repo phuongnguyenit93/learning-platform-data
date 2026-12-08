@@ -1,29 +1,29 @@
-# Cookie scope: phạm vi host, domain, path và ngữ cảnh gửi cookie
+# Cookie Scope: Host, Domain, Path Scope, and Cookie-Sending Context
 
-## 1. Cookie scope là gì?
+## 1. What is cookie scope?
 
-**Cookie scope** là tập hợp quy tắc quyết định một cookie được lưu, được gửi kèm request nào và được JavaScript nào truy cập. Khi server gửi một header Set-Cookie, trình duyệt không chỉ lưu chuỗi name/value. Nó còn áp dụng các thuộc tính về host/domain, path, secure transport, quyền truy cập từ JavaScript, ngữ cảnh same-site và thời hạn. Những thuộc tính này xác định **cookie nào phù hợp với request hiện tại**.
+**Cookie scope** is the set of rules that determine where a cookie is stored, which requests carry it, and which JavaScript can access it. When a server sends a Set-Cookie header, the browser does not just store a name/value string. It also applies attributes for host/domain, path, secure transport, JavaScript access permissions, same-site context, and expiration. These attributes determine **which cookies match the current request**.
 
-Cookie là cơ chế trạng thái lâu đời của web, thường dùng cho session, tùy chọn giao diện, giỏ hàng và các định danh khác. Cookie được trình duyệt tự động đính kèm vào những request phù hợp, vì vậy phạm vi cookie ảnh hưởng trực tiếp đến bảo mật phiên và CSRF.
+Cookies are a long-standing state mechanism of the web, commonly used for sessions, UI preferences, shopping carts, and other identifiers. Because browsers automatically attach cookies to matching requests, cookie scope directly affects session security and CSRF.
 
-Bài học thuộc chương **Cookie** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Nội dung tập trung vào cách trình duyệt xác định cookie thuộc host nào, path nào, khi nào gửi cookie và các giới hạn của từng thuộc tính. Mục tiêu là thiết kế cookie phiên đủ hẹp, hiểu đúng sự khác nhau giữa cookie scope với origin/SOP, và tránh xem Domain, Path, SameSite hay HttpOnly như một cơ chế phân quyền hoàn chỉnh.
+This lesson belongs to the **Cookie** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. The content focuses on how browsers determine which host and path a cookie belongs to, when cookies are sent, and the limitations of each attribute. The goal is to design sufficiently narrow session cookies, understand the difference between cookie scope and origin/SOP, and avoid treating Domain, Path, SameSite, or HttpOnly as a complete authorization mechanism.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt cookie **host-only** với cookie có thuộc tính **Domain**.
-2. Giải thích cách **Path** xác định request path phù hợp và vì sao Path không phải ranh giới bảo mật mạnh.
-3. Hiểu cookie không được cách ly theo port giống origin-based storage.
-4. Phân biệt **Secure**, **HttpOnly**, **SameSite** và các thuộc tính về scope.
-5. Hiểu prefix **__Host-**, **__Secure-** và cookie partitioned.
-6. Phân tích cookie trùng tên, domain rộng, subdomain không tin cậy và cookie tossing.
-7. Liên hệ cookie scope với SOP, CORS, authentication, authorization và CSRF.
-8. Kiểm chứng hành vi qua DevTools, request headers và response Set-Cookie.
+1. Distinguish **host-only** cookies from cookies with the **Domain** attribute.
+2. Explain how **Path** determines matching request paths and why Path is not a strong security boundary.
+3. Understand that cookies are not isolated by port like origin-based storage.
+4. Distinguish **Secure**, **HttpOnly**, **SameSite**, and scope-related attributes.
+5. Understand the **__Host-** and **__Secure-** prefixes and partitioned cookies.
+6. Analyze duplicate-name cookies, broad domains, untrusted subdomains, and cookie tossing.
+7. Relate cookie scope to SOP, CORS, authentication, authorization, and CSRF.
+8. Verify behavior through DevTools, request headers, and Set-Cookie responses.
 
-## 2. Cookie được lưu và gửi như thế nào?
+## 2. How are cookies stored and sent?
 
-Server tạo cookie bằng response header Set-Cookie:
+The server creates a cookie via the Set-Cookie response header:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -31,7 +31,7 @@ Set-Cookie: session=opaque-value; Path=/; Secure; HttpOnly; SameSite=Lax
 Content-Type: text/html
 ~~~
 
-Browser nhận header, kiểm tra cú pháp và chính sách cookie, rồi lưu cookie nếu hợp lệ. Ở request phù hợp sau đó, browser gửi các cặp name/value trong request header Cookie:
+The browser receives the header, checks cookie syntax and policy, and stores the cookie if valid. On subsequent matching requests, the browser sends the name/value pairs in the Cookie request header:
 
 ~~~http
 GET /account HTTP/1.1
@@ -39,215 +39,215 @@ Host: app.example.test
 Cookie: session=opaque-value
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- **Set-Cookie** dùng để thiết lập cookie.
-- **Cookie** dùng để gửi những cookie phù hợp.
-- Request header Cookie chỉ chứa các cặp name/value, không gửi lại Domain, Path, Secure, HttpOnly hoặc SameSite.
-- Cookie không tự chứng minh user có quyền thực hiện hành động. Backend phải xác minh session và phân quyền.
-- Browser quyết định cookie nào phù hợp theo URL, ngữ cảnh và chính sách của nó; client không nên tự dựng header Cookie bằng JavaScript.
+- **Set-Cookie** is used to set a cookie.
+- **Cookie** is used to send matching cookies.
+- The Cookie request header contains only name/value pairs; it does not send back Domain, Path, Secure, HttpOnly, or SameSite.
+- A cookie does not by itself prove the user is authorized to perform an action. The backend must verify the session and enforce authorization.
+- The browser decides which cookies match based on the URL, context, and its policies; clients should not manually construct Cookie headers via JavaScript.
 
-## 3. Host-only cookie và Domain cookie
+## 3. Host-only cookies and Domain cookies
 
-Đây là khác biệt nền tảng của cookie scope.
+This is the foundational distinction of cookie scope.
 
-### 3.1. Host-only cookie: mặc định hẹp theo host đã tạo
+### 3.1. Host-only cookie: narrow by default to the creating host
 
-Nếu Set-Cookie **không có thuộc tính Domain**, cookie là host-only cookie. Browser gửi nó tới đúng host đã đặt cookie, không tự mở rộng tới subdomain.
+If Set-Cookie **does not have a Domain attribute**, the cookie is a host-only cookie. The browser sends it only to the exact host that set it, without automatically expanding to subdomains.
 
-Ví dụ response từ https://app.example.test:
+Example response from https://app.example.test:
 
 ~~~http
 Set-Cookie: app_session=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Cookie này phù hợp với request tới app.example.test. Nó không được gửi tới api.example.test hoặc admin.example.test chỉ vì chúng cùng registrable domain.
+This cookie matches requests to `app.example.test`. It is not sent to `api.example.test` or `admin.example.test` merely because they share the same registrable domain.
 
-Host-only thường là lựa chọn tốt cho session cookie vì giảm phạm vi chia sẻ giữa các subdomain.
+Host-only is usually the better choice for session cookies because it reduces sharing scope across subdomains.
 
-### 3.2. Domain cookie: mở rộng tới domain và subdomain phù hợp
+### 3.2. Domain cookie: expands to the domain and matching subdomains
 
-Nếu server chỉ định Domain, cookie có thể được gửi tới domain đó và các subdomain phù hợp theo quy tắc domain-match.
+If the server specifies Domain, the cookie can be sent to that domain and matching subdomains under domain-matching rules.
 
 ~~~http
 Set-Cookie: shared_pref=dark; Domain=example.test; Path=/; Secure; SameSite=Lax
 ~~~
 
-Cookie có thể được gửi tới:
+The cookie can be sent to:
 
 - example.test
 - app.example.test
 - api.example.test
 - admin.example.test
 
-Cookie không được gửi tới domain không khớp như example.test.attacker.test hoặc một domain khác.
+The cookie is not sent to non-matching domains such as `example.test.attacker.test` or another domain.
 
-Nếu chỉ muốn host app.example.test, không đặt Domain=example.test. Bỏ thuộc tính Domain để tạo host-only cookie.
+If you only want the `app.example.test` host, do not set `Domain=example.test`. Omit the Domain attribute to create a host-only cookie.
 
-### 3.3. Dấu chấm đầu Domain không mở rộng thêm quyền
+### 3.3. A leading dot in Domain grants no extra scope
 
-Các dạng Domain=example.test và Domain=.example.test được browser hiện đại xử lý tương đương về domain matching; dấu chấm đầu không còn mang ý nghĩa tạo một phạm vi riêng. Không dựa vào dấu chấm để phân biệt cookie host-only với domain cookie. Điểm quyết định là **có hay không thuộc tính Domain**.
+Forms like `Domain=example.test` and `Domain=.example.test` are treated equivalently by modern browsers for domain matching; a leading dot no longer signifies a separate scope. Do not rely on a dot to distinguish host-only cookies from domain cookies. The deciding factor is **whether the Domain attribute is present or not**.
 
-### 3.4. Không thể đặt cookie cho public suffix
+### 3.4. Cookies cannot be set for a public suffix
 
-Một host không thể đặt cookie có Domain là public suffix như com hoặc co.uk để cookie lan ra toàn bộ những website dưới suffix đó. Browser dùng Public Suffix List và các quy tắc cookie để từ chối các Domain không hợp lệ như vậy.
+A host cannot set a cookie with a Domain equal to a public suffix such as `com` or `co.uk` so that the cookie spreads across all websites under that suffix. Browsers use the Public Suffix List and cookie rules to reject invalid Domains like these.
 
-Ví dụ một website ở shop.example.co.uk có thể đặt cookie cho example.co.uk nếu hợp lệ, nhưng không thể đặt cookie cho co.uk.
+For example, a website at `shop.example.co.uk` can set a cookie for `example.co.uk` if valid, but cannot set a cookie for `co.uk`.
 
-Không tự viết kiểm tra public suffix bằng cách lấy hai nhãn cuối của hostname; quy tắc public suffix có nhiều ngoại lệ và thay đổi theo danh sách.
+Do not write your own public suffix check by taking the last two labels of a hostname; public suffix rules have many exceptions and change with the list.
 
-### 3.5. Domain cookie làm tăng phạm vi tin cậy
+### 3.5. Domain cookies expand the trust boundary
 
-Nếu app.example.test đặt:
+If `app.example.test` sets:
 
 ~~~http
 Set-Cookie: session=secret; Domain=example.test; Path=/; Secure; HttpOnly
 ~~~
 
-thì những subdomain phù hợp có thể cùng nhận cookie. Nếu một subdomain cũ bị chiếm quyền, có XSS hoặc cho phép nội dung do khách hàng kiểm soát, cookie dùng chung có thể tăng mức độ ảnh hưởng.
+then matching subdomains can also receive the cookie. If a legacy subdomain is taken over, suffers from XSS, or hosts customer-controlled content, a shared cookie can increase the impact.
 
-Cookie HttpOnly không đọc được bằng document.cookie, nhưng browser vẫn có thể gửi cookie tự động tới subdomain khớp Domain. Vì vậy cần thận trọng khi mở rộng Domain của session cookie.
+HttpOnly cookies cannot be read via `document.cookie`, but the browser can still automatically send the cookie to subdomains matching Domain. Therefore, caution is needed when broadening the Domain of a session cookie.
 
-## 4. Path: cookie được gửi tới những đường dẫn nào?
+## 4. Path: which paths receive the cookie?
 
-Thuộc tính Path giới hạn các request path mà browser xem là phù hợp với cookie.
+The Path attribute restricts the request paths that the browser considers matching for the cookie.
 
-Ví dụ:
+Example:
 
 ~~~http
 Set-Cookie: admin_pref=compact; Path=/admin; Secure; HttpOnly
 ~~~
 
-Cookie có thể phù hợp với:
+The cookie can match:
 
 - /admin
 - /admin/
 - /admin/users
 - /admin/reports/2026
 
-Nhưng không phù hợp với:
+But does not match:
 
 - /administrator
 - /admin-panel
 - /account
 
-Path matching không đơn giản là mọi chuỗi bắt đầu bằng /admin: nếu cookie path không kết thúc bằng dấu slash, ký tự tiếp theo trong request path cần là dấu slash để tạo ranh giới segment.
+Path matching is not simply any string starting with `/admin`: if the cookie path does not end with a slash, the next character in the request path must be a slash to form a segment boundary.
 
-### 4.1. Default Path khi không khai báo Path
+### 4.1. Default Path when Path is omitted
 
-Nếu server không gửi thuộc tính Path, browser tính default-path dựa trên request path đã tạo cookie. Thông thường đó là thư mục chứa request path, bỏ phần segment cuối cùng.
+If the server does not send a Path attribute, the browser computes the default-path based on the request path that created the cookie. Typically, this is the directory containing the request path, dropping the final segment.
 
-Ví dụ response phát sinh từ:
+Example response originating from:
 
 ~~~text
 https://app.example.test/account/settings
 ~~~
 
-Nếu không có Path, default-path thường là:
+If Path is omitted, the default-path is typically:
 
 ~~~text
 /account
 ~~~
 
-Cookie có thể được gửi cho /account và các path con phù hợp. Đừng giả định default-path luôn là /; nếu cần cookie dùng toàn ứng dụng, đặt Path=/ tường minh.
+The cookie can be sent for `/account` and matching subpaths. Do not assume default-path is always `/`; if a cookie needs to apply to the entire application, explicitly set `Path=/`.
 
-### 4.2. Path không phải ranh giới bảo mật cho ứng dụng
+### 4.2. Path is not a security boundary for applications
 
-Path=/admin không tạo origin riêng hoặc sandbox JavaScript. API document.cookie chỉ hiển thị cookie phù hợp với URL/path của tài liệu hiện tại; tuy nhiên, script cùng origin có thể điều hướng hoặc tạo một tài liệu/iframe tại path /admin rồi đọc document.cookie ở ngữ cảnh đó nếu cookie không có HttpOnly. Vì thế Path không phải ranh giới bảo mật mạnh để cô lập các ứng dụng cùng host. Ngoài ra, server nhận Cookie header thường chỉ thấy name/value, không biết cookie được đặt với Path nào.
+`Path=/admin` does not create a separate origin or JavaScript sandbox. The `document.cookie` API only exposes cookies matching the URL/path of the current document; however, a same-origin script can navigate or create a document/iframe at `/admin` and read `document.cookie` in that context if the cookie lacks HttpOnly. Therefore, Path is not a strong security boundary for isolating applications on the same host. In addition, a server receiving a Cookie header typically sees only name/value and does not know which Path the cookie was set with.
 
-Do đó:
+Consequently:
 
-- Không dùng Path để tách session giữa hai ứng dụng có mức tin cậy khác nhau.
-- Không dựa vào Path để phân quyền route quản trị.
-- Dùng host-only cookie hoặc origin riêng nếu cần cách ly host.
-- Backend vẫn phải kiểm tra quyền cho từng endpoint.
+- Do not use Path to separate sessions between two applications with different trust levels.
+- Do not rely on Path to authorize administrative routes.
+- Use host-only cookies or separate origins if host isolation is required.
+- The backend must still enforce authorization checks on every endpoint.
 
-## 5. Cookie không được cách ly theo port
+## 5. Cookies are not isolated by port
 
-Origin web thông thường gồm scheme + host + port. Cookie scope không có thuộc tính Port tương ứng.
+A standard web origin consists of scheme + host + port. Cookie scope has no corresponding Port attribute.
 
-Ví dụ hai dịch vụ:
+Example of two services:
 
 ~~~text
 https://app.example.test:443
 https://app.example.test:8443
 ~~~
 
-Hai URL này khác origin do khác port. Tuy nhiên, cookie phù hợp với host app.example.test không được tách thành hai vùng riêng chỉ vì cổng khác nhau. Browser có thể gửi cookie phù hợp tới cả hai cổng theo các quy tắc cookie và transport liên quan.
+These two URLs have different origins due to different ports. However, cookies matching the host `app.example.test` are not separated into two distinct jars just because the port differs. The browser can send matching cookies to both ports according to cookie rules and related transport policies.
 
-Tương tự khi thử local:
+Similarly, during local testing:
 
 ~~~text
 http://localhost:3000
 http://localhost:4000
 ~~~
 
-Hai ứng dụng khác origin vì khác port, nhưng cookie không dùng port làm tiêu chí cách ly. Điều này có thể gây bất ngờ khi một server local đặt cookie và server khác cùng host nhận được cookie đó.
+The two applications have different origins because of their ports, yet cookies do not use ports as an isolation criterion. This can cause surprises when one local server sets a cookie and another server on the same host receives it.
 
-| Cơ chế | Có tách theo port? | Phạm vi chính |
+| Mechanism | Separated by port? | Primary scope |
 | --- | --- | --- |
-| SOP / origin | Có | Scheme, host, port. |
-| localStorage | Có, theo origin | Origin của tài liệu (cùng các chính sách partitioning). |
-| Cookie | **Không** | Host/domain, path, Secure, SameSite, expiry và các thuộc tính liên quan. |
-| Cookie Domain | Không | Domain-match tới host/subdomain phù hợp. |
+| SOP / origin | Yes | Scheme, host, port. |
+| localStorage | Yes, per origin | Document origin (along with partitioning policies). |
+| Cookie | **No** | Host/domain, path, Secure, SameSite, expiry, and related attributes. |
+| Cookie Domain | No | Domain-match to matching host/subdomains. |
 
-Không dùng cookie như thể nó có thể cô lập hai dịch vụ chạy ở hai port. Nếu hai ứng dụng trên cùng host nhưng có mức tin cậy khác nhau, cân nhắc host riêng và kiểm soát phiên phù hợp.
+Do not use cookies as if they could isolate two services running on two ports. If two applications on the same host have different trust levels, consider separate hosts and appropriate session controls.
 
-## 6. Secure: giới hạn truyền cookie qua kết nối không an toàn
+## 6. Secure: restricting cookie transmission over insecure connections
 
-Thuộc tính Secure yêu cầu browser chỉ gửi cookie qua kênh an toàn theo quy tắc cookie, thường là HTTPS.
-
-~~~http
-Set-Cookie: session=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
-~~~
-
-Secure giúp giảm nguy cơ cookie bị gửi qua HTTP không mã hóa. Nó không:
-
-- Mã hóa cookie khi lưu trong browser hoặc server log.
-- Chống XSS.
-- Chống CSRF một mình.
-- Xác minh user có quyền truy cập tài nguyên.
-- Biến một endpoint HTTP thành endpoint an toàn.
-
-Cookie Secure vẫn cần HTTPS cho toàn bộ ứng dụng và cấu hình TLS đúng. HSTS có thể bổ sung chính sách ép browser dùng HTTPS cho host, nhưng không thay thuộc tính Secure trên cookie.
-
-Một số browser coi localhost là ngữ cảnh đáng tin cậy đặc biệt cho phát triển, vì vậy thử nghiệm Secure cookie trên localhost có thể khác với hostname HTTP thông thường. Không suy từ hành vi localhost để cấu hình production.
-
-## 7. HttpOnly: giới hạn truy cập từ JavaScript
-
-HttpOnly khiến cookie không được expose qua các API JavaScript như document.cookie. Browser vẫn quản lý cookie và có thể gửi nó trong request phù hợp.
-
-Ví dụ:
+The Secure attribute instructs the browser to send the cookie only over a secure channel according to cookie rules, typically HTTPS.
 
 ~~~http
 Set-Cookie: session=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Trong trang cùng host:
+Secure helps reduce the risk of cookies being sent over unencrypted HTTP. It does not:
+
+- Encrypt the cookie when stored in the browser or server logs.
+- Prevent XSS.
+- Prevent CSRF on its own.
+- Verify that the user has permission to access the resource.
+- Turn an HTTP endpoint into a secure endpoint.
+
+Secure cookies still require HTTPS across the entire application and proper TLS configuration. HSTS can add a policy forcing the browser to use HTTPS for the host, but it does not replace the Secure attribute on cookies.
+
+Some browsers treat `localhost` as a special trusted context for development, so testing Secure cookies on `localhost` may differ from standard HTTP hostnames. Do not infer production configuration from `localhost` behavior.
+
+## 7. HttpOnly: restricting JavaScript access
+
+HttpOnly prevents the cookie from being exposed through JavaScript APIs such as `document.cookie`. The browser still manages the cookie and can send it in matching requests.
+
+Example:
+
+~~~http
+Set-Cookie: session=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
+~~~
+
+On a page on the same host:
 
 ~~~js
 console.log(document.cookie);
 ~~~
 
-Cookie session có HttpOnly không xuất hiện trong kết quả. Nhưng request phù hợp vẫn có thể mang:
+The `session` cookie with HttpOnly does not appear in the output. However, matching requests can still carry:
 
 ~~~http
 Cookie: session=opaque
 ~~~
 
-### 7.1. HttpOnly không vô hiệu hóa XSS
+### 7.1. HttpOnly does not neutralize XSS
 
-Nếu trang bị XSS, script độc vẫn có thể gọi API trong phiên đang đăng nhập vì browser tự đính kèm cookie theo chính sách. Script cũng có thể đọc nội dung response cùng origin, thay đổi DOM hoặc thực hiện hành động mà user có quyền làm.
+If a page has XSS, malicious scripts can still call APIs under the logged-in session because the browser automatically attaches cookies per policy. Scripts can also read same-origin response bodies, modify the DOM, or perform actions the user is authorized to perform.
 
-Vì vậy HttpOnly là lớp giảm khả năng đánh cắp cookie bằng JavaScript, không phải giải pháp loại bỏ tác động của XSS. Cần chống XSS bằng xử lý dữ liệu/DOM an toàn, CSP, Trusted Types khi phù hợp và phân quyền backend.
+Therefore, HttpOnly is a layer that reduces the ability to steal cookies via JavaScript, not a solution that eliminates the impact of XSS. XSS must be prevented through safe data/DOM handling, CSP, Trusted Types when appropriate, and backend authorization.
 
-### 7.2. Cookie HttpOnly vẫn có thể chịu CSRF
+### 7.2. HttpOnly cookies are still vulnerable to CSRF
 
-Browser tự gửi cookie phù hợp. Một trang ngoài có thể tìm cách tạo request tới ứng dụng. HttpOnly không ngăn browser gửi cookie; cần SameSite, CSRF token, kiểm tra nguồn request và bảo vệ backend theo threat model.
+The browser automatically sends matching cookies. An external page can attempt to trigger requests to the application. HttpOnly does not stop the browser from sending cookies; SameSite, CSRF tokens, request origin checks, and backend protections are required based on the threat model.
 
-## 8. SameSite: cookie được gửi theo ngữ cảnh site
+## 8. SameSite: sending cookies based on site context
 
-SameSite điều khiển việc browser có gửi cookie trong những ngữ cảnh **same-site** hoặc **cross-site** hay không. Nó không phải thuộc tính thay thế host/domain/path và cũng không đồng nghĩa same-origin.
+SameSite controls whether the browser sends cookies in **same-site** or **cross-site** contexts. It is not a replacement for host/domain/path attributes and does not mean same-origin.
 
 ### 8.1. SameSite=Strict
 
@@ -255,9 +255,9 @@ SameSite điều khiển việc browser có gửi cookie trong những ngữ c�
 Set-Cookie: session=opaque; Path=/; Secure; HttpOnly; SameSite=Strict
 ~~~
 
-Strict giới hạn cookie trong các ngữ cảnh same-site theo quy tắc cookie. Nó có thể làm cookie không được gửi khi user đi từ một trang ngoài vào ứng dụng qua liên kết top-level, ảnh hưởng trải nghiệm đăng nhập/điều hướng.
+Strict restricts cookies to same-site contexts under cookie rules. It can cause the cookie not to be sent when a user navigates from an external website into the application via a top-level link, affecting login/navigation experience.
 
-Dùng khi luồng nghiệp vụ phù hợp và đã kiểm tra tác động với link từ ngoài, SSO và redirect.
+Use it when business flows permit and after testing the impact on external links, SSO, and redirects.
 
 ### 8.2. SameSite=Lax
 
@@ -265,9 +265,9 @@ Dùng khi luồng nghiệp vụ phù hợp và đã kiểm tra tác động vớ
 Set-Cookie: session=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Lax cho phép cookie trong các ngữ cảnh same-site và một số điều hướng top-level cross-site dùng phương thức an toàn theo định nghĩa của browser. Nó thường là lựa chọn cân bằng cho session cookie thông thường.
+Lax allows cookies in same-site contexts and certain cross-site top-level navigations using safe methods as defined by the browser. It is usually a balanced choice for standard session cookies.
 
-Không giả định mọi request cross-site đều bị chặn: điều hướng GET top-level có thể vẫn gửi cookie. Endpoint GET vì thế **không được thay đổi trạng thái nghiệp vụ nhạy cảm**.
+Do not assume all cross-site requests are blocked: top-level GET navigations may still send cookies. Therefore, GET endpoints **must not modify sensitive business state**.
 
 ### 8.3. SameSite=None
 
@@ -275,131 +275,131 @@ Không giả định mọi request cross-site đều bị chặn: điều hướ
 Set-Cookie: widget_session=opaque; Path=/; Secure; HttpOnly; SameSite=None
 ~~~
 
-None cho phép cookie được gửi trong ngữ cảnh cross-site nếu các điều kiện khác cho phép. Cookie SameSite=None cần có Secure theo yêu cầu của browser hiện đại.
+None allows cookies to be sent in cross-site contexts if other conditions permit. `SameSite=None` cookies require `Secure` as mandated by modern browsers.
 
-Cookie cross-site còn có thể bị chặn hoặc partition theo chính sách quyền riêng tư của trình duyệt, cài đặt người dùng và bối cảnh. SameSite=None không đảm bảo cookie bên thứ ba sẽ luôn được gửi.
+Cross-site cookies can still be blocked or partitioned by browser privacy policies, user settings, and context. `SameSite=None` does not guarantee third-party cookies will always be sent.
 
-### 8.4. Same-site khác same-origin
+### 8.4. Same-site differs from same-origin
 
-Trong mô hình schemeful same-site, hai URL có thể khác origin nhưng cùng site:
+In the schemeful same-site model, two URLs can be cross-origin yet same-site:
 
 ~~~text
 https://app.example.test
 https://api.example.test
 ~~~
 
-Khác host nên cross-origin, nhưng cùng scheme và registrable domain nên có thể same-site. SameSite không dùng port như thành phần origin.
+Different hosts mean cross-origin, but the same scheme and registrable domain mean they can be same-site. SameSite does not use port as an origin component.
 
-| Thuộc tính | Câu hỏi |
+| Attribute / Concept | Question |
 | --- | --- |
-| SOP / origin | Hai tài liệu có cùng scheme, host, port không? |
-| SameSite | Request phát sinh trong ngữ cảnh site nào so với site cookie? |
-| Domain | Host nào có thể nhận cookie? |
-| Path | Request path nào phù hợp? |
-| Secure | Kết nối có đáp ứng điều kiện truyền cookie an toàn? |
+| SOP / origin | Do the two documents share the same scheme, host, and port? |
+| SameSite | In what site context does the request originate relative to the cookie's site? |
+| Domain | Which hosts can receive the cookie? |
+| Path | Which request paths match? |
+| Secure | Does the connection meet secure cookie-transmission requirements? |
 
-SameSite giúp giảm CSRF nhưng không thay thế CSRF token/kiểm tra backend trong mọi kiến trúc. Đặc biệt cần xem xét subdomain same-site nhưng không cùng mức tin cậy.
+SameSite helps mitigate CSRF but does not replace CSRF tokens or backend checks in every architecture. In particular, evaluate subdomains that are same-site yet do not share the same trust level.
 
-## 9. Prefix cookie: __Host- và __Secure-
+## 9. Cookie prefixes: __Host- and __Secure-
 
-Cookie prefix là quy ước tên mà browser hỗ trợ dùng để áp đặt điều kiện khi chấp nhận Set-Cookie.
+Cookie prefixes are naming conventions supported by browsers to enforce additional constraints when accepting `Set-Cookie`.
 
-### 9.1. Prefix __Secure-
+### 9.1. The __Secure- prefix
 
-Cookie bắt đầu bằng __Secure- cần được đặt từ secure origin và phải có thuộc tính Secure theo quy tắc prefix.
+A cookie starting with `__Secure-` must be set from a secure origin and must include the `Secure` attribute according to prefix rules.
 
 ~~~http
 Set-Cookie: __Secure-session=opaque; Secure; HttpOnly; Path=/; SameSite=Lax
 ~~~
 
-Prefix này giúp browser từ chối một số cookie giả mạo không đáp ứng điều kiện Secure. Tuy nhiên, nó không tự yêu cầu host-only; cookie vẫn có thể khai báo Domain nếu không bị quy tắc khác cấm.
+This prefix helps browsers reject certain forged cookies that fail the Secure requirement. However, it does not automatically require host-only; the cookie can still declare `Domain` unless prohibited by other rules.
 
-### 9.2. Prefix __Host-
+### 9.2. The __Host- prefix
 
-Cookie có prefix __Host- có yêu cầu chặt hơn trong browser hỗ trợ:
+A cookie with the `__Host-` prefix has stricter requirements in supporting browsers:
 
-- Phải có Secure.
-- Phải có Path=/.
-- Không được có thuộc tính Domain.
-- Phải được đặt từ secure origin theo quy tắc prefix.
+- Must have `Secure`.
+- Must have `Path=/`.
+- Must not have a `Domain` attribute.
+- Must be set from a secure origin according to prefix rules.
 
-Ví dụ session cookie:
+Example session cookie:
 
 ~~~http
 Set-Cookie: __Host-session=opaque; Secure; HttpOnly; Path=/; SameSite=Lax
 ~~~
 
-Nếu thêm Domain=example.test hoặc bỏ Path=/, browser hỗ trợ prefix sẽ từ chối cookie đó.
+If `Domain=example.test` is added or `Path=/` is omitted, prefix-supporting browsers will reject that cookie.
 
-__Host- là lựa chọn tốt cho cookie phiên host-only khi tương thích browser. Prefix không thay authentication, authorization hoặc CSRF protection.
+`__Host-` is a strong choice for host-only session cookies when browser compatibility allows. Prefixes do not replace authentication, authorization, or CSRF protection.
 
-### 9.3. Prefix không thay thế kiểm tra cookie attributes
+### 9.3. Prefixes do not replace checking cookie attributes
 
-Không phải browser cũ nào cũng hỗ trợ mọi prefix giống nhau. Backend vẫn nên cấu hình thuộc tính rõ ràng và không dựa duy nhất vào prefix để suy ra cookie có thuộc tính gì. Kiểm tra Set-Cookie thực tế và hành vi browser mục tiêu.
+Not all older browsers support every prefix identically. The backend should still explicitly configure attributes and not rely solely on a prefix to assume what attributes a cookie has. Verify actual `Set-Cookie` headers and target browser behavior.
 
-## 10. Partitioned cookies và cookie bên thứ ba
+## 10. Partitioned cookies and third-party cookies
 
-Trình duyệt hiện đại có các cơ chế phân vùng storage để giảm theo dõi người dùng giữa các site. **Partitioned cookies** (CHIPS: Cookies Having Independent Partitioned State) cho phép một số cookie được lưu theo cả cookie host và **top-level site** đang nhúng.
+Modern browsers have storage partitioning mechanisms to reduce cross-site user tracking. **Partitioned cookies** (CHIPS: Cookies Having Independent Partitioned State) allow certain cookies to be stored keyed by both the cookie host and the embedding **top-level site**.
 
-Ví dụ:
+Example:
 
 ~~~http
 Set-Cookie: widget_state=opaque; Secure; HttpOnly; SameSite=None; Partitioned
 ~~~
 
-Trong browser hỗ trợ, cookie Partitioned có partition key gắn với site top-level. Cùng widget bên thứ ba được nhúng trên hai website top-level khác nhau có thể nhận hai cookie partitioned riêng, thay vì dùng chung trạng thái cross-site.
+In supporting browsers, a Partitioned cookie has a partition key bound to the top-level site. The same third-party widget embedded on two different top-level websites can receive two separate partitioned cookies instead of sharing cross-site state.
 
-Các điểm cần lưu ý:
+Points to note:
 
-- Partitioned không có nghĩa cookie được chia theo port.
-- Cookie partitioned cần Secure theo yêu cầu hiện hành của cơ chế.
-- Khi cần gửi cross-site, thường phải cấu hình SameSite=None và các điều kiện credentials phù hợp.
-- Hỗ trợ và chính sách third-party cookie khác nhau theo browser, chế độ và cài đặt.
-- Partitioning không thay thế xác thực, authorization hoặc kiểm tra nguồn request.
+- Partitioned does not mean cookies are separated by port.
+- Partitioned cookies require `Secure` under current mechanism requirements.
+- When cross-site sending is required, `SameSite=None` and appropriate credentials conditions must typically be configured.
+- Support and third-party cookie policies vary by browser, mode, and settings.
+- Partitioning does not replace authentication, authorization, or request origin checks.
 
-Không giả định mọi browser đều lưu và gửi cookie bên thứ ba theo một chính sách giống nhau. Kiểm thử tích hợp thực tế, đặc biệt với iframe đăng nhập, thanh toán, widget và SSO.
+Do not assume all browsers store and send third-party cookies under the same policy. Test actual integrations, especially for login iframes, payments, widgets, and SSO.
 
-## 11. Cookie trùng tên và cookie tossing
+## 11. Duplicate-name cookies and cookie tossing
 
-Một request có thể chứa nhiều cookie cùng tên nhưng được lưu ở phạm vi khác nhau (ví dụ Path hoặc Domain khác nhau):
+A request can contain multiple cookies with the same name stored under different scopes (for example, different Path or Domain):
 
 ~~~http
 Cookie: session=host-value; session=domain-value
 ~~~
 
-Request Cookie không mang thông tin Domain/Path đi kèm từng cặp, nên server có thể khó biết giá trị đến từ cookie nào nếu chỉ nhìn header. Framework có thể chọn first, last hoặc tạo danh sách tùy parser.
+The Cookie request header does not carry Domain/Path metadata for each pair, so the server may struggle to tell which cookie a value came from by looking at the header alone. Frameworks may pick the first, the last, or build a list depending on the parser.
 
-**Cookie tossing** là một nhóm vấn đề xảy ra khi host/subdomain có thể đặt cookie cùng tên với cookie của ứng dụng chính ở phạm vi Domain rộng, tạo ra nhiều giá trị trùng tên hoặc làm server diễn giải nhầm.
+**Cookie tossing** is a class of issues that occurs when a host/subdomain can set a cookie with the same name as the main application's cookie at a broad Domain scope, producing multiple duplicate values or causing the server to misinterpret them.
 
-Phòng vệ:
+Defenses:
 
-- Dùng tên session cookie có prefix __Host- khi phù hợp.
-- Tránh Domain rộng cho session nếu không cần chia sẻ.
-- Không tái sử dụng cùng tên cookie ở các Path/Domain khác nhau nếu backend không xử lý duplicate một cách rõ ràng.
-- Xác định parser/framework xử lý duplicate như thế nào và từ chối trường hợp mơ hồ nếu cần.
-- Khi thay đổi cookie name/scope, xóa cookie cũ bằng đúng Domain/Path tương ứng để tránh giá trị trùng còn tồn tại.
+- Use session cookie names with the `__Host-` prefix when appropriate.
+- Avoid broad Domains for sessions if sharing is unnecessary.
+- Do not reuse the same cookie name across different Paths/Domains unless the backend explicitly handles duplicates.
+- Verify how your parser/framework handles duplicates and reject ambiguous cases if necessary.
+- When changing a cookie's name/scope, delete the old cookie using its exact corresponding Domain/Path to prevent stale duplicates from persisting.
 
-### 11.1. Xóa cookie cần đúng phạm vi
+### 11.1. Deleting cookies requires matching scope
 
-Để xóa cookie, server thường gửi lại cùng tên và phạm vi Domain/Path tương ứng với cookie cần xóa, kèm expiry đã qua hoặc Max-Age bằng 0:
+To delete a cookie, the server typically resends the same name and corresponding Domain/Path scope as the cookie being deleted, with a past expiry or `Max-Age=0`:
 
 ~~~http
 Set-Cookie: session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Nếu cookie cũ được tạo với Domain=example.test hoặc Path=/admin, một header xóa host-only hoặc Path khác có thể không xóa đúng cookie cũ. Cần kiểm tra DevTools Application/Storage để xác nhận cookie thực sự biến mất.
+If the original cookie was created with `Domain=example.test` or `Path=/admin`, a host-only deletion header or a different Path may fail to delete the old cookie. Inspect DevTools Application/Storage to confirm the cookie actually disappears.
 
-## 12. Cookie scope khác với SOP và CORS
+## 12. Cookie scope differs from SOP and CORS
 
-Cookie và origin có các phạm vi khác nhau:
+Cookies and origins have different scopes:
 
-- SOP so sánh origin gồm scheme, host, port.
-- Cookie Domain/host scope không dùng port để tách cookie.
-- Cookie Path giới hạn request path nhưng không tạo sandbox DOM.
-- CORS quyết định JavaScript cross-origin có được đọc response theo chính sách không.
-- Cookie được browser quản lý và tự gửi nếu request đáp ứng cookie policy; ACAH không cho JavaScript tự đặt Cookie.
+- SOP compares origins consisting of scheme, host, and port.
+- Cookie Domain/host scope does not use port to separate cookies.
+- Cookie Path restricts request paths but does not create a DOM sandbox.
+- CORS governs whether cross-origin JavaScript is allowed to read responses per policy.
+- Cookies are managed by the browser and automatically sent if the request meets cookie policy; ACAH does not allow JavaScript to manually set `Cookie`.
 
-Ví dụ frontend:
+Frontend example:
 
 ~~~js
 const response = await fetch("https://api.example.test/profile", {
@@ -407,9 +407,9 @@ const response = await fetch("https://api.example.test/profile", {
 });
 ~~~
 
-Dù dùng credentials: include, cookie chỉ được gửi nếu host/domain, path, Secure, SameSite và browser policy phù hợp. Để JavaScript đọc response, API còn cần CORS cho phép origin cụ thể và cấu hình credentials tương ứng.
+Even with `credentials: "include"`, cookies are sent only if host/domain, path, Secure, SameSite, and browser policies allow it. For JavaScript to read the response, the API also needs CORS allowing the specific origin and configuring credentials accordingly.
 
-Với credentialed CORS, ví dụ response:
+With credentialed CORS, example response:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
@@ -417,125 +417,125 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Không dùng Access-Control-Allow-Origin: * cho response credentialed. Và việc CORS cho phép frontend đọc response không tự chứng minh user có quyền xem bản ghi.
+Do not use `Access-Control-Allow-Origin: *` for credentialed responses. And CORS allowing the frontend to read a response does not by itself prove the user is authorized to view the record.
 
-## 13. Cookie scope và CSRF
+## 13. Cookie scope and CSRF
 
-Cookie thường được browser tự động gửi. Đây là lý do cookie session tiện dụng, nhưng cũng tạo rủi ro **Cross-Site Request Forgery (CSRF)**: một trang ngoài có thể khiến browser gửi request tới ứng dụng trong một số ngữ cảnh, kèm cookie nếu cookie policy cho phép.
+Cookies are typically sent automatically by the browser. This makes session cookies convenient, but also creates **Cross-Site Request Forgery (CSRF)** risk: an external site can cause the browser to send requests to the application in certain contexts, carrying cookies if cookie policy permits.
 
-Các lớp phòng vệ nên kết hợp:
+Defense layers to combine:
 
-1. Dùng SameSite phù hợp; hiểu rõ điều hướng top-level và các ngữ cảnh cross-site.
-2. Với thao tác thay đổi trạng thái, dùng CSRF token gắn với phiên hoặc cơ chế phòng vệ tương đương.
-3. Kiểm tra Origin/Referer hoặc Fetch Metadata khi phù hợp; có chính sách rõ cho header thiếu.
-4. Không thực hiện thay đổi trạng thái qua GET.
-5. Kiểm tra authentication, authorization và ownership ở backend.
-6. Yêu cầu xác thực lại hoặc xác nhận bổ sung cho hành động đặc biệt nhạy cảm.
+1. Use appropriate SameSite; understand top-level navigations and cross-site contexts.
+2. For state-changing operations, use a session-bound CSRF token or equivalent defense mechanism.
+3. Check Origin/Referer or Fetch Metadata when appropriate; define a clear policy for missing headers.
+4. Do not perform state changes via GET.
+5. Enforce authentication, authorization, and ownership checks on the backend.
+6. Require re-authentication or additional confirmation for highly sensitive actions.
 
-HttpOnly không ngăn CSRF vì browser vẫn tự gửi cookie. Secure bảo vệ truyền tải, không xác nhận ý định người dùng. SameSite giảm một số request cross-site nhưng không thay thế mọi lớp kiểm soát.
+HttpOnly does not prevent CSRF because the browser still sends cookies automatically. Secure protects transport, not user intent. SameSite reduces some cross-site requests but does not replace all control layers.
 
-### 13.1. Cùng site không đồng nghĩa đáng tin
+### 13.1. Same-site does not mean trusted
 
-Giả sử legacy.example.test bị chiếm quyền trong khi API ở api.example.test. Hai host khác origin nhưng có thể same-site. Một cookie SameSite vẫn có thể được gửi trong request same-site phù hợp.
+Suppose `legacy.example.test` is compromised while the API is at `api.example.test`. The two hosts are cross-origin but can be same-site. A SameSite cookie can still be sent in matching same-site requests.
 
-Nếu ứng dụng tin rằng mọi subdomain cùng site đều đáng tin, kẻ tấn công có thể lợi dụng subdomain yếu để gửi request. Cần đánh giá subdomain, Domain cookie, CSRF token và authorization backend như các ranh giới riêng.
+If the application trusts every subdomain on the same site, an attacker can leverage a weak subdomain to send requests. Subdomains, Domain cookies, CSRF tokens, and backend authorization must be evaluated as distinct boundaries.
 
-## 14. Cấu hình cookie phiên khuyến nghị
+## 14. Recommended session cookie configuration
 
-Một mẫu thường phù hợp cho session cookie chỉ dùng trên một host HTTPS:
+A commonly suitable pattern for a session cookie used only on a single HTTPS host:
 
 ~~~http
 Set-Cookie: __Host-session=OPAQUE_RANDOM_VALUE; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Thuộc tính | Lý do |
+| Attribute | Reason |
 | --- | --- |
-| __Host- | Browser hỗ trợ prefix sẽ yêu cầu Secure, Path=/ và không có Domain. |
-| Secure | Chỉ gửi trên kết nối an toàn theo quy tắc cookie. |
-| HttpOnly | Không expose cookie cho JavaScript. |
-| Path=/ | Cookie phù hợp toàn bộ path trên host. |
-| Không có Domain | Host-only, không chia sẻ tự động với subdomain. |
-| SameSite=Lax | Giảm một số request cross-site nhưng vẫn hỗ trợ điều hướng top-level an toàn thường gặp. |
+| `__Host-` | Browsers supporting the prefix enforce Secure, `Path=/`, and no Domain. |
+| `Secure` | Sent only over secure connections per cookie rules. |
+| `HttpOnly` | Not exposed to JavaScript. |
+| `Path=/` | Cookie matches all paths on the host. |
+| No Domain | Host-only, not automatically shared with subdomains. |
+| `SameSite=Lax` | Reduces certain cross-site requests while still supporting common safe top-level navigations. |
 
-Tùy ứng dụng, cần cân nhắc thêm:
+Depending on the application, also consider:
 
-- Max-Age hoặc Expires cho tuổi thọ; session cookie không có expiry cố định vẫn có thể được browser khôi phục tùy cài đặt.
-- Session rotation sau đăng nhập hoặc thay đổi quyền.
-- Hủy session phía server khi logout, hết hạn hoặc phát hiện sự cố.
-- CSRF token và xác minh nguồn request cho thao tác đổi trạng thái.
-- HSTS và TLS cấu hình tốt.
-- Giới hạn quyền session, thời hạn và cơ chế phát hiện bất thường.
+- `Max-Age` or `Expires` for lifetime; session cookies without a fixed expiry can still be restored by browsers depending on settings.
+- Session rotation after login or privilege changes.
+- Server-side session invalidation upon logout, expiration, or incident detection.
+- CSRF tokens and request source verification for state-changing operations.
+- HSTS and well-configured TLS.
+- Limiting session privileges, lifetime, and adding anomaly detection mechanisms.
 
-Không có một cấu hình cookie duy nhất phù hợp cho mọi hệ thống. SSO, iframe cross-site, thanh toán, nhiều subdomain hoặc ứng dụng legacy có thể cần thiết kế riêng; hãy chọn scope nhỏ nhất đáp ứng chức năng.
+There is no single cookie configuration suitable for every system. SSO, cross-site iframes, payments, multiple subdomains, or legacy applications may require custom design; choose the smallest scope that satisfies functionality.
 
-## 15. Ví dụ các quyết định scope
+## 15. Examples of scope decisions
 
-| Nhu cầu | Cấu hình/thiết kế thường phù hợp | Rủi ro cần xem |
+| Need | Typically suitable configuration/design | Risks to review |
 | --- | --- | --- |
-| Session chỉ dùng ở app.example.test | Host-only, __Host-, Path=/, Secure, HttpOnly, SameSite phù hợp | XSS vẫn có thể thao tác qua session; cần CSRF/backend checks. |
-| Chia sẻ cookie giữa app và api subdomain | Cân nhắc thiết kế domain/session hoặc token riêng theo kiến trúc | Domain rộng tăng tin cậy giữa subdomain; khác origin vẫn cần CORS. |
-| Cookie chỉ dùng ở /admin | Có thể đặt Path=/admin để giảm gửi ngoài path | Path không phải biên authorization hay JavaScript isolation. |
-| Widget bên thứ ba trong iframe cần trạng thái riêng theo site nhúng | Cân nhắc Partitioned cookie với Secure và cấu hình phù hợp | Browser có thể chặn third-party cookie; kiểm tra tương thích và fallback. |
-| Cookie phải được gửi cross-site | SameSite=None; Secure nếu chính sách browser cho phép | Third-party cookie policy, partitioning, CSRF và credentials CORS. |
-| Cookie chứa session nhạy cảm | Host-only, Secure, HttpOnly, SameSite phù hợp, thời hạn ngắn | Session management, rotation, revoke, CSRF, XSS vẫn cần bảo vệ. |
+| Session used only at app.example.test | Host-only, `__Host-`, `Path=/`, `Secure`, `HttpOnly`, appropriate `SameSite` | XSS can still act via the session; CSRF/backend checks are required. |
+| Sharing cookies between app and api subdomains | Consider domain/session design or separate tokens per architecture | Broad Domain increases trust across subdomains; cross-origin still requires CORS. |
+| Cookie used only at /admin | Can set `Path=/admin` to reduce sending outside the path | Path is neither an authorization boundary nor JavaScript isolation. |
+| Third-party widget in iframe needing state per embedding site | Consider Partitioned cookie with Secure and matching configuration | Browsers may block third-party cookies; test compatibility and fallbacks. |
+| Cookie must be sent cross-site | `SameSite=None; Secure` if browser policies allow | Third-party cookie policy, partitioning, CSRF, and credentialed CORS. |
+| Cookie containing sensitive session | Host-only, `Secure`, `HttpOnly`, appropriate `SameSite`, short lifetime | Session management, rotation, revocation, CSRF, and XSS still require protection. |
 
-## 16. Thực hành A — Quan sát host-only và Domain cookie
+## 16. Practice A — Observing host-only and Domain cookies
 
-Thực hiện trên môi trường local/staging bạn kiểm soát, hoặc một domain test có nhiều subdomain được cấu hình. Với localhost, việc kiểm tra domain/subdomain không đại diện đầy đủ cho production.
+Perform this in a local/staging environment you control, or a test domain configured with multiple subdomains. With `localhost`, testing domains/subdomains is not fully representative of production.
 
-Giả sử có:
+Suppose you have:
 
 - https://app.example.test
 - https://api.example.test
 
-Từ response của app.example.test, thử đặt host-only cookie:
+From a response of `app.example.test`, try setting a host-only cookie:
 
 ~~~http
 Set-Cookie: host_only_demo=one; Path=/; Secure; SameSite=Lax
 ~~~
 
-Sau đó đặt domain cookie:
+Then set a domain cookie:
 
 ~~~http
 Set-Cookie: domain_demo=two; Domain=example.test; Path=/; Secure; SameSite=Lax
 ~~~
 
-Trong DevTools → **Application/Storage → Cookies**, quan sát cột Domain/HostOnly nếu browser hiển thị. Gửi request tới cả app và api, xem tab Network → Request Headers.
+In DevTools → **Application/Storage → Cookies**, observe the Domain/HostOnly column if displayed by the browser. Send requests to both `app` and `api`, and inspect the Network → Request Headers tab.
 
-Kết quả cần xác minh:
+Expected results to verify:
 
-- host_only_demo chỉ gửi tới host đã đặt.
-- domain_demo có thể gửi tới subdomain phù hợp.
-- Hai host vẫn cross-origin; cookie Domain không làm SOP cho phép đọc DOM.
+- `host_only_demo` is sent only to the host that set it.
+- `domain_demo` can be sent to matching subdomains.
+- The two hosts remain cross-origin; cookie Domain does not allow SOP DOM access.
 
-## 17. Thực hành B — Cookie không tách theo port
+## 17. Practice B — Cookies are not separated by port
 
-Trên localhost, chạy hai server cùng host:
+On `localhost`, run two servers on the same host:
 
 - http://localhost:3000
 - http://localhost:4000
 
-Từ server cổng 3000 trả:
+From the port 3000 server, return:
 
 ~~~http
 Set-Cookie: port_demo=value; Path=/
 ~~~
 
-Mở trang cổng 4000 và xem request header Cookie trong Network hoặc log server. Hành vi cookie có thể chịu ngoại lệ secure-context/local development và chính sách browser, nên ghi lại môi trường thử nghiệm cụ thể.
+Open the page on port 4000 and inspect the Cookie request header in Network or server logs. Cookie behavior can be subject to secure-context/local development exceptions and browser policies, so document the specific test environment.
 
-Đối chiếu location.origin tại hai trang: khác nhau do port. Điều đó chứng minh origin và cookie scope không cùng một bộ quy tắc. Không dùng cookie để cô lập hai dịch vụ chạy chung hostname.
+Compare `location.origin` on both pages: they differ because of the port. This demonstrates that origin and cookie scope do not share the same rule set. Do not use cookies to isolate two services sharing a hostname.
 
-## 18. Thực hành C — Path không phải sandbox
+## 18. Practice C — Path is not a sandbox
 
-Trên host thử nghiệm, đặt:
+On a test host, set:
 
 ~~~http
 Set-Cookie: path_demo=value; Path=/admin
 ~~~
 
-Truy cập:
+Visit:
 
 ~~~text
 https://app.example.test/admin
@@ -544,13 +544,13 @@ https://app.example.test/administrator
 https://app.example.test/account
 ~~~
 
-Trong Network, quan sát request nào mang path_demo. Sau đó mở một trang cùng host nhưng path khác và kiểm tra document.cookie nếu cookie không có HttpOnly.
+In Network, observe which requests carry `path_demo`. Then open a page on the same host with a different path and check `document.cookie` if the cookie lacks HttpOnly.
 
-Mục tiêu là phân biệt hai việc: Path quyết định cookie có được gửi với request path hay không; nó không tạo một origin mới hoặc vùng JavaScript độc lập. Không dùng dữ liệu/session thật trong bài thử.
+The goal is to distinguish two things: Path determines whether a cookie is sent with a request path; it does not create a new origin or an isolated JavaScript zone. Do not use real data/sessions in tests.
 
-## 19. Thực hành D — HttpOnly, Secure và SameSite
+## 19. Practice D — HttpOnly, Secure, and SameSite
 
-Tạo các cookie demo với thuộc tính khác nhau:
+Create demo cookies with different attributes:
 
 ~~~http
 Set-Cookie: demo_http_only=one; Path=/; HttpOnly; SameSite=Lax
@@ -559,59 +559,59 @@ Set-Cookie: demo_strict=three; Path=/; Secure; SameSite=Strict
 Set-Cookie: demo_none=four; Path=/; Secure; SameSite=None
 ~~~
 
-Quan sát:
+Observe:
 
-1. Cookie HttpOnly không xuất hiện trong document.cookie, nhưng có thể xuất hiện trong request Cookie phù hợp.
-2. Cookie Secure không được gửi qua HTTP thông thường, ngoại trừ các quy tắc secure context đặc biệt của browser như localhost.
-3. So sánh SameSite khi điều hướng từ một site khác và khi request được tạo trong cùng site.
-4. SameSite=None yêu cầu Secure trong browser hiện đại; third-party cookie policy có thể tiếp tục chặn hoặc partition cookie.
+1. The HttpOnly cookie does not appear in `document.cookie`, but can appear in matching Cookie requests.
+2. The Secure cookie is not sent over plain HTTP, except under special browser secure-context rules such as `localhost`.
+3. Compare SameSite when navigating from another site versus when requests originate from the same site.
+4. `SameSite=None` requires `Secure` in modern browsers; third-party cookie policies may continue to block or partition the cookie.
 
-Không dùng trình duyệt hoặc tài khoản thật để thử request thay đổi dữ liệu.
+Do not use real browsers or accounts to test data-modifying requests.
 
-## 20. Checklist review cookie scope
+## 20. Cookie scope review checklist
 
-- [ ] Session cookie có thật sự cần Domain rộng không? Nếu không, bỏ Domain để dùng host-only.
-- [ ] Có thể dùng prefix __Host- với Secure, Path=/ và không Domain không?
-- [ ] Path có được hiểu đúng là bộ lọc request path, không phải authorization hoặc sandbox?
-- [ ] Cookie có Secure trên production HTTPS không?
-- [ ] Session cookie có HttpOnly nếu JavaScript không cần đọc không?
-- [ ] SameSite được chọn theo luồng login, SSO, redirect, iframe và CSRF thực tế?
-- [ ] Có cookie trùng tên ở Domain/Path khác nhau không? Backend parser xử lý thế nào?
-- [ ] Cookie cũ có được xóa bằng đúng Path/Domain khi thay đổi scope không?
-- [ ] Có subdomain không tin cậy nhưng nhận được Domain cookie không?
-- [ ] Hệ thống có giả định cookie được tách theo port không? Nếu có, cần sửa kiến trúc.
-- [ ] Cookie bên thứ ba/iframe có cần Partitioned không, và browser mục tiêu hỗ trợ thế nào?
-- [ ] Backend xác thực và phân quyền độc lập với việc browser gửi cookie không?
-- [ ] CSRF token/kiểm tra Origin hoặc Fetch Metadata có phù hợp với endpoint không?
-- [ ] CORS credentialed response dùng origin cụ thể và ACA-Credentials đúng không?
-- [ ] Session có rotation, expiry, revoke và logout server-side không?
-- [ ] Không log giá trị cookie hoặc đưa session secret vào URL/telemetry.
+- [ ] Does the session cookie genuinely need a broad Domain? If not, omit Domain to use host-only.
+- [ ] Can the `__Host-` prefix be used with `Secure`, `Path=/`, and no Domain?
+- [ ] Is Path properly understood as a request-path filter rather than authorization or a sandbox?
+- [ ] Do cookies have `Secure` on production HTTPS?
+- [ ] Do session cookies have `HttpOnly` if JavaScript does not need to read them?
+- [ ] Is SameSite chosen based on real login, SSO, redirect, iframe, and CSRF flows?
+- [ ] Are there duplicate-name cookies across different Domains/Paths? How does the backend parser handle them?
+- [ ] Are old cookies deleted using the exact Path/Domain when scope changes?
+- [ ] Is there any untrusted subdomain receiving a Domain cookie?
+- [ ] Does the system assume cookies are separated by port? If so, refactor the architecture.
+- [ ] Do third-party/iframe cookies need `Partitioned`, and how do target browsers support it?
+- [ ] Does the backend authenticate and authorize independently of the browser sending cookies?
+- [ ] Are CSRF tokens / Origin checks or Fetch Metadata appropriate for the endpoints?
+- [ ] Do credentialed CORS responses use specific origins and proper ACA-Credentials?
+- [ ] Does the session have rotation, expiry, revocation, and server-side logout?
+- [ ] Cookie values are not logged, and session secrets are not placed in URLs/telemetry.
 
-## 21. Những ngộ nhận thường gặp
+## 21. Common misconceptions
 
-| Nhận định | Đánh giá | Giải thích |
+| Claim | Assessment | Explanation |
 | --- | --- | --- |
-| “Không có Domain nghĩa là cookie dùng cho mọi subdomain.” | **Sai** | Không có Domain tạo host-only cookie. |
-| “Domain=.example.test khác Domain=example.test.” | **Sai** | Dấu chấm đầu không tạo khác biệt domain-match trong browser hiện đại. |
-| “Path=/admin ngăn JavaScript ở path khác đọc cookie.” | **Sai** | Path không phải sandbox JavaScript. |
-| “Cookie được tách theo port giống SOP.” | **Sai** | Cookie không có scope port. |
-| “HttpOnly ngăn mọi tác động XSS.” | **Sai** | XSS vẫn có thể gọi API trong phiên của user. |
-| “Secure mã hóa cookie trong browser storage.” | **Sai** | Secure giới hạn truyền qua kết nối an toàn; không mã hóa storage/log. |
-| “SameSite=Strict thay thế CSRF token trong mọi trường hợp.” | **Sai** | Cần xem site context, subdomain và thiết kế endpoint. |
-| “Same-site đồng nghĩa same-origin.” | **Sai** | Subdomain có thể khác origin nhưng cùng site. |
-| “Domain cookie luôn cần thiết để chia sẻ login.” | **Sai** | Có thể dùng SSO/token hoặc thiết kế riêng; Domain rộng tăng phạm vi tin cậy. |
-| “Cookie request header cho server biết Path/Domain của từng cookie.” | **Sai** | Cookie header chỉ chứa name/value. |
-| “Prefix __Host- tự xác thực session.” | **Sai** | Prefix ràng buộc thuộc tính cookie, không xác thực user. |
-| “Partitioned cookie luôn được gửi trong mọi iframe.” | **Sai** | Còn phụ thuộc browser, Secure, SameSite và chính sách cookie. |
+| "Omitting Domain means the cookie is used for all subdomains." | **False** | Omitting Domain creates a host-only cookie. |
+| "Domain=.example.test differs from Domain=example.test." | **False** | A leading dot makes no domain-match difference in modern browsers. |
+| "Path=/admin prevents JavaScript on other paths from reading the cookie." | **False** | Path is not a JavaScript sandbox. |
+| "Cookies are separated by port like SOP." | **False** | Cookies have no port scope. |
+| "HttpOnly prevents all XSS impact." | **False** | XSS can still call APIs within the user's session. |
+| "Secure encrypts cookies in browser storage." | **False** | Secure restricts transmission over secure connections; it does not encrypt storage/logs. |
+| "SameSite=Strict replaces CSRF tokens in all cases." | **False** | Site context, subdomains, and endpoint design must be evaluated. |
+| "Same-site means same-origin." | **False** | Subdomains can be cross-origin yet same-site. |
+| "Domain cookies are always required to share logins." | **False** | SSO/tokens or dedicated designs can be used; broad Domain widens the trust scope. |
+| "The Cookie request header tells the server the Path/Domain of each cookie." | **False** | The Cookie header contains only name/value. |
+| "The __Host- prefix authenticates the session on its own." | **False** | The prefix constrains cookie attributes, not user identity. |
+| "Partitioned cookies are always sent in every iframe." | **False** | Still depends on browser, Secure, SameSite, and cookie policies. |
 
-## 22. Tổng kết
+## 22. Summary
 
-Cookie scope quyết định **host nào, path nào và ngữ cảnh nào** có thể nhận cookie. Host-only cookie thường hẹp hơn domain cookie; Path lọc request path nhưng không phải ranh giới bảo mật mạnh; cookie không được cách ly theo port; Secure, HttpOnly và SameSite giải quyết các vấn đề khác nhau. Prefix __Host- có thể giúp ràng buộc cookie phiên vào một host khi browser hỗ trợ, còn Partitioned cookie phục vụ một số tích hợp cross-site có trạng thái riêng theo top-level site.
+Cookie scope determines **which host, which path, and which context** can receive a cookie. Host-only cookies are usually narrower than domain cookies; Path filters request paths but is not a strong security boundary; cookies are not isolated by port; Secure, HttpOnly, and SameSite solve different problems. The `__Host-` prefix helps bind session cookies to a single host in supporting browsers, while Partitioned cookies serve certain cross-site integrations needing separate state per top-level site.
 
-Hãy giữ ba nguyên tắc:
+Keep three principles in mind:
 
-1. **Scope nhỏ nhất cần thiết:** ưu tiên host-only cho session, tránh Domain rộng, dùng Path và expiry rõ ràng, cân nhắc __Host-.
-2. **Không nhầm thuộc tính:** Secure bảo vệ truyền tải, HttpOnly giới hạn JavaScript đọc cookie, SameSite kiểm soát ngữ cảnh site, Path/Domain quyết định request phù hợp; không thuộc tính nào thay thế authorization.
-3. **Bảo vệ phiên ở backend:** cookie tự động đi cùng request nên cần CSRF protection, session management, xác thực và phân quyền cho từng thao tác.
+1. **Least necessary scope:** prefer host-only for sessions, avoid broad Domains, use explicit Path and expiry, and consider `__Host-`.
+2. **Do not confuse attributes:** Secure protects transport, HttpOnly restricts JavaScript from reading cookies, SameSite controls site context, and Path/Domain determine matching requests; no attribute replaces authorization.
+3. **Protect sessions on the backend:** cookies travel automatically with requests, so CSRF protection, session management, authentication, and authorization are required for every operation.
 
-Khi review một cookie, hãy hỏi: **host nào có thể nhận nó, path nào làm nó được gửi, request đang ở ngữ cảnh site nào, script có đọc được không, kết nối có an toàn không, và server xác minh quyền gì sau khi nhận cookie?** Trả lời rõ từng câu sẽ giúp đặt cookie scope đúng và tránh mở rộng ranh giới tin cậy ngoài nhu cầu.
+When reviewing a cookie, ask: **which host can receive it, which path triggers sending it, what site context is the request in, can scripts read it, is the connection secure, and what permissions does the server verify after receiving the cookie?** Answering each question clearly helps set the right cookie scope and avoid widening trust boundaries unnecessarily.

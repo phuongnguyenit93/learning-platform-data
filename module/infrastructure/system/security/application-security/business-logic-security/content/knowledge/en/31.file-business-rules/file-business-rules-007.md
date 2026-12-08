@@ -1,101 +1,101 @@
 # File action audit
 
-## 1. Audit hành động trên tệp bảo vệ điều gì?
+## 1. What Does Auditing File Actions Protect?
 
-Trong chương **File Business Rules** của module bảo vệ logic nghiệp vụ, *file action audit* là việc tạo và bảo vệ bằng chứng về các hành động có ý nghĩa nghiệp vụ đối với tệp: tải lên, thay thế, gắn vào hồ sơ, duyệt, chia sẻ, tải xuống, thu hồi hoặc xóa.
+In the **File Business Rules** chapter of the business logic security module, *file action audit* is the creation and protection of evidence for business-meaningful actions on files: uploading, replacing, attaching to records, approving, sharing, downloading, revoking, or deleting.
 
-Audit cần giúp trả lời những câu hỏi cụ thể:
+Auditing must help answer concrete questions:
 
-- Ai yêu cầu hành động, ai được hành động thay và thành phần nào thực thi?
-- Hành động nhắm tới tệp nào, phiên bản nào và trong tenant nào?
-- Những điều kiện quyền và trạng thái nào đã được kiểm tra?
-- Yêu cầu bị từ chối, mới được chấp nhận hay đã tạo hiệu ứng?
-- Hiệu ứng nào đã được xác nhận, hiệu ứng nào còn chưa rõ?
+- Who requested the action, who was authorized to act on behalf of whom, and which component executed it?
+- Which file, which version, and in which tenant did the action target?
+- Which permission and state conditions were checked?
+- Was the request denied, merely accepted, or did it produce effects?
+- Which effects were confirmed, and which remain indeterminate?
 
-Ví dụ, nhân viên gửi lệnh xóa tài liệu đã được duyệt trong một hồ sơ tín dụng. API trả `202 Accepted`; worker xóa object sau đó. Một dòng log `user deleted file` tại thời điểm nhận request sẽ mô tả sai thực tế: lúc đó có thể chỉ mới ghi nhận yêu cầu, còn object chưa bị xóa hoặc lệnh đã bị chặn vì tệp đang bị giữ theo chính sách lưu trữ.
+For example, an employee issues a delete command for an approved document inside a credit record. The API returns `202 Accepted`; a worker deletes the object later. A log line `user deleted file` written upon receiving the request misrepresents reality: at that moment the request may only have been recorded, while the object has not yet been deleted or the command was blocked because the file is under retention hold.
 
-Audit không thay thế authorization, transaction hoặc state machine. Nó cung cấp bằng chứng để kiểm chứng các cơ chế này, điều tra lạm dụng và phục hồi khi kết quả không rõ ràng. Một hệ thống ghi log rất nhiều nhưng vẫn cho phép sửa giá trị trái quyền chưa bảo vệ được quy tắc nghiệp vụ.
+Auditing does not replace authorization, transactions, or state machines. It provides evidence to verify those controls, investigate abuse, and recover when outcomes are ambiguous. A system that logs heavily while still allowing unauthorized value changes has not protected business rules.
 
-## 2. Xác định hành động ở mức nghiệp vụ
+## 2. Defining Actions at the Business Level
 
-Không nên ghi mọi việc thành `FILE_UPDATED`. Cùng một cập nhật database có thể mang ý nghĩa hoàn toàn khác nhau: đổi tên, thay nội dung, duyệt sử dụng hoặc chuyển quyền sở hữu.
+Never record everything generically as `FILE_UPDATED`. The exact same database update can carry completely different meanings: renaming, replacing content, approving usage, or transferring ownership.
 
-| Hành động | Đối tượng cần định danh | Bằng chứng quan trọng |
+| Action | Objects to Identify | Critical Evidence |
 |---|---|---|
-| Khởi tạo upload | Upload session, người gửi, tenant | Ai được phép đưa dữ liệu vào phạm vi nào |
-| Chấp nhận nội dung | File ID, phiên bản nội dung | Nội dung nào đã được hoàn tất và được hệ thống tiếp nhận |
-| Thay thế tệp | Phiên bản cũ và mới | Quyền thay thế; phê duyệt cũ còn hiệu lực hay đã bị vô hiệu |
-| Gắn hoặc tháo khỏi hồ sơ | Tệp và hồ sơ nghiệp vụ | Quyền trên cả hai đối tượng; quan hệ trước và sau |
-| Duyệt hoặc từ chối | Tệp, phiên bản, phạm vi duyệt | Người duyệt, điều kiện và đúng nội dung được duyệt |
-| Chia sẻ hoặc cấp quyền | Tệp, người nhận, phạm vi, thời hạn | Ai cấp quyền; người nhận nào; quyền nào thực sự có hiệu lực |
-| Tải hoặc xem trước | Phiên bản tệp, phiên tải | Quyết định cho phép và mức độ truyền dữ liệu quan sát được |
-| Thu hồi | Grant, liên kết chia sẻ hoặc quyền sử dụng | Điểm thu hồi có hiệu lực và phạm vi bị chặn |
-| Yêu cầu xóa | Tệp, phiên bản, lý do | Quyền xóa, điều kiện giữ tệp, trạng thái đã commit |
-| Xóa ở storage | Object/version được quản lý | Kết quả phía storage; không suy rộng sang mọi bản sao |
-| Khôi phục | Phiên bản được khôi phục, nơi gắn lại | Quyền hiện tại và trạng thái sau khôi phục |
+| Initialize upload | Upload session, sender, tenant | Who was allowed to bring data into which scope |
+| Accept content | File ID, content version | Which content completed upload and was accepted by the system |
+| Replace file | Old and new versions | Replace permissions; whether prior approvals stay valid or were invalidated |
+| Attach or detach from record | File and business record | Permissions on both objects; before and after relationships |
+| Approve or reject | File, version, approval scope | Approver, conditions, and exact approved content |
+| Share or grant access | File, recipient, scope, duration | Grantor; exact recipient; effective permissions granted |
+| Download or preview | File version, download session | Allow decision and observed data transfer extent |
+| Revoke | Grant, share link, or usage right | Effective revocation point and blocked scope |
+| Request deletion | File, version, reason | Deletion permission, holds, committed state |
+| Delete in storage | Managed object/version | Storage-side outcome; never generalize to all copies |
+| Restore | Restored version, re-attachment target | Current permissions and post-restore state |
 
-Hệ thống chỉ cần các loại hành động phù hợp nghiệp vụ của mình. Điều quan trọng là mỗi tên sự kiện phải có định nghĩa rõ và có điểm phát sinh xác định.
+Systems only need the action types matching their business domain. What matters is that each event name has an explicit definition and a well-defined emission point.
 
-### 2.1. Không gộp quyền đối với tệp và quyền đối với hồ sơ
+### 2.1. Never Merge File Permissions With Record Permissions
 
-Một người có thể được đọc tệp nhưng không được gắn nó vào hồ sơ khách hàng khác. Một người có quyền quản lý hồ sơ chưa chắc được thay tài liệu đã ký bên trong hồ sơ.
+A user may have permission to read a file without permission to attach it to another customer's record. Someone managing a record may not be permitted to replace signed documents inside that record.
 
-Audit hành động `FILE_ATTACHED` cần định danh cả tệp lẫn hồ sơ đích, cùng kết quả kiểm tra quan hệ tenant và phạm vi dữ liệu. Chỉ lưu `fileId` sẽ khiến việc điều tra hành vi chuyển tài liệu sai hồ sơ thiếu dữ kiện.
+A `FILE_ATTACHED` audit event must identify both the file and the target record, along with results of tenant and data-scope relationship checks. Storing only `fileId` leaves investigations into misattached documents lacking crucial facts.
 
-## 3. Viết invariant cho audit
+## 3. Writing Invariants for Auditing
 
-| Mã | Invariant | Hậu quả nếu bị phá vỡ |
+| Code | Invariant | Consequence If Violated |
 |---|---|---|
-| A1 | Mỗi thay đổi nghiệp vụ đã commit thuộc diện bắt buộc audit có bằng chứng bền vững tương ứng | Dữ liệu đổi nhưng không truy được ai thực hiện |
-| A2 | Sự kiện không khẳng định hiệu ứng đã xảy ra trước khi hiệu ứng được xác nhận | Log báo đã xóa trong khi mới đưa yêu cầu vào queue |
-| A3 | Tệp, phiên bản, tenant và đối tượng liên quan được lấy từ dữ kiện đáng tin cậy | Client ghi audit cho tệp A nhưng thực tế sửa tệp B |
-| A4 | Người yêu cầu, chủ thể được ủy quyền và service thực thi không bị đánh đồng | Worker dùng quyền mạnh nhưng mọi hành động bị gán cho người dùng hoặc tài khoản hệ thống chung |
-| A5 | Retry không tạo thêm hiệu ứng nghiệp vụ, nhưng các lần thử vẫn phân biệt được khi cần | Không biết một hành động hay nhiều hành động đã xảy ra |
-| A6 | Thứ tự chuyển trạng thái của một đối tượng có thể kiểm chứng | Tệp bị thay nội dung sau duyệt nhưng audit vẫn trông như duyệt đúng nội dung |
-| A7 | Người không đủ quyền không được sửa, xóa hoặc đọc audit vượt phạm vi | Audit trở thành đường rò rỉ hoặc bị xóa để che giấu |
-| A8 | Dữ liệu audit không chứa credential hoặc nội dung nhạy cảm không cần thiết | Log trở thành kho token, signed URL hoặc tài liệu bị lộ |
-| A9 | Kết quả chưa rõ được giữ là chưa rõ cho đến khi đối soát | Timeout bị coi nhầm là không có hiệu ứng |
-| A10 | Lỗi đường ghi audit có hành vi được định nghĩa theo từng loại hành động | Hệ thống âm thầm tiếp tục thao tác bắt buộc phải có bằng chứng |
+| A1 | Every committed business mutation requiring auditing has corresponding durable evidence | Data changes with no trace of who performed it |
+| A2 | Events never assert an effect occurred before the effect is confirmed | Log reports deleted when request was only queued |
+| A3 | File, version, tenant, and related objects come from trusted facts | Client logs audit for file A while actually modifying file B |
+| A4 | Requester, delegated principal, and executing service are never conflated | Worker exercises broad privileges yet actions get blamed on users or generic system accounts |
+| A5 | Retries create no extra business effects, yet attempts remain distinguishable when needed | Impossible to tell whether one action or multiple actions occurred |
+| A6 | State transition ordering for an object is verifiable | File content replaced post-approval while audit still looks like valid approval |
+| A7 | Unauthorized users cannot edit, delete, or read audits out of scope | Audits become a data leak vector or get erased to cover tracks |
+| A8 | Audit data omits credentials or unnecessary sensitive contents | Logs become a repository of leaked tokens, signed URLs, or documents |
+| A9 | Indeterminate outcomes stay marked indeterminate until reconciled | Timeouts get misclassified as having had no effect |
+| A10 | Audit-write failures have defined behavior per action type | System silently proceeds with operations that mandate evidence |
 
-Không phải mọi audit event đều phải nằm trong transaction nghiệp vụ. Ví dụ, ghi nhận một lần bị từ chối không có thay đổi nghiệp vụ để commit cùng. Nhưng các loại bằng chứng khác nhau cần cơ chế bảo đảm phù hợp, thay vì cùng gọi một hàm `logger.info()` rồi mặc định đã đủ.
+Not every audit event needs to sit inside a business transaction. For instance, recording a denial has no business mutation to commit alongside it. Still, different evidence classes need matching durability guarantees rather than calling `logger.info()` everywhere and assuming it suffices.
 
-## 4. Thiết kế event envelope và nguồn tin cậy
+## 4. Designing the Event Envelope and Sources of Truth
 
-Một audit event thường cần các nhóm dữ kiện sau:
+An audit event typically needs these fact groups:
 
-| Nhóm | Trường minh họa | Quy tắc |
+| Group | Illustrative Fields | Rules |
 |---|---|---|
-| Định danh sự kiện | `eventId`, `eventType`, `schemaVersion` | Do hệ thống cấp; không dùng request ID làm định danh duy nhất của mọi sự kiện |
-| Thời gian | `occurredAt`, `recordedAt` | Thời điểm xảy ra và thời điểm thu nhận có thể khác nhau |
-| Phạm vi | `tenantId`, `businessObjectType`, `businessObjectId` | Lấy từ ngữ cảnh đã xác minh và đối tượng thực tế |
-| Nội dung tệp | `fileId`, `contentVersion`, `contentDigest` | Định danh đúng phiên bản, không chỉ tên tệp |
-| Chủ thể | `initiatedBy`, `onBehalfOf`, `executedBy` | Tách người khởi tạo, ủy quyền và thành phần thực thi |
-| Quyết định quyền | `authorizationDecision`, `policyVersion`, `reasonCode` | Ghi quyết định có cấu trúc; không lưu token xác thực |
-| Kết quả | `outcome`, `stateBefore`, `stateAfter` | Chỉ ghi trạng thái sau đã được xác nhận trong phạm vi sự kiện |
-| Liên kết luồng | `requestId`, `correlationId`, `causationId`, `operationId` | Dùng để nối các bước, không phải bằng chứng quyền |
-| Đồng thời | `aggregateVersion`, `attemptId`, `workerEpoch` | Khi cần kiểm chứng thứ tự và loại bỏ worker cũ |
+| Event identity | `eventId`, `eventType`, `schemaVersion` | System-generated; never use request ID as the sole identifier for all events |
+| Timestamps | `occurredAt`, `recordedAt` | Occurrence time and ingestion time may differ |
+| Scope | `tenantId`, `businessObjectType`, `businessObjectId` | Derived from verified context and actual objects |
+| File content | `fileId`, `contentVersion`, `contentDigest` | Identifies exact version, not just filename |
+| Subjects | `initiatedBy`, `onBehalfOf`, `executedBy` | Separates initiator, delegation, and executing component |
+| Authorization decision | `authorizationDecision`, `policyVersion`, `reasonCode` | Structured decision; never store authentication tokens |
+| Outcome | `outcome`, `stateBefore`, `stateAfter` | Records only after-state confirmed within event's scope |
+| Flow links | `requestId`, `correlationId`, `causationId`, `operationId` | Connects steps, not proof of authorization |
+| Concurrency | `aggregateVersion`, `attemptId`, `workerEpoch` | When verifying ordering and fencing stale workers |
 
-### 4.1. Actor của request và actor của worker
+### 4.1. Request Actor vs. Worker Actor
 
-Một ví dụ ủy quyền hợp lệ có thể là:
+A valid delegation example may be:
 
 ```text
-initiatedBy = người dùng U17
-onBehalfOf = nhóm nghiệp vụ được ủy quyền theo delegation D8
+initiatedBy = user U17
+onBehalfOf = business team authorized via delegation D8
 executedBy = file-retention-worker
 ```
 
-Không tự lấy `onBehalfOf` từ header hoặc ô dữ liệu người dùng tự khai. Nếu có ủy quyền, server phải xác minh và lưu tham chiếu tới quyết định ủy quyền có liên quan.
+Never take `onBehalfOf` blindly from headers or client-filled form fields. If delegation exists, the server must verify it and store a reference to the corresponding delegation decision.
 
-Với thao tác tự động theo chính sách, actor nghiệp vụ có thể là một policy hoặc service, không phải người tải tệp ban đầu. Gán mọi sự kiện xóa tự động cho người tạo tệp sẽ làm sai trách nhiệm.
+For automated policy-driven tasks, the business actor may be a policy or service rather than the original uploader. Blaming every automated deletion event on the file's creator misattributes responsibility.
 
-### 4.2. Tên tệp và địa chỉ mạng là dữ liệu không đáng tin mặc định
+### 4.2. Filenames and Network Addresses Are Untrusted Inputs by Default
 
-Tên tệp có thể chứa ký tự xuống dòng hoặc chuỗi giống nội dung log. Ghi log có cấu trúc và mã hóa dữ liệu đúng cách; không nối thẳng tên tệp vào một dòng văn bản để phân tích bằng mắt hoặc biểu thức chính quy.
+Filenames can contain newline characters or strings mimicking log entries. Use structured logging and proper encoding; never concatenate filenames directly into plain-text lines meant for visual inspection or regex parsing.
 
-Địa chỉ IP từ header chuyển tiếp chỉ đáng tin theo cấu hình proxy tin cậy. IP và user agent là dữ kiện bổ trợ; chúng không chứng minh một người cụ thể đã thao tác. Không dùng chúng thay thế định danh phiên đã xác thực.
+IP addresses from forwarding headers are trustworthy only per trusted proxy configuration. IPs and user agents are corroborating signals; they do not prove a specific human acted. Never use them to replace authenticated session identities.
 
-### 4.3. Ví dụ sự kiện có cấu trúc
+### 4.3. Structured Event Example
 
 ```json
 {
@@ -120,72 +120,72 @@ Tên tệp có thể chứa ký tự xuống dòng hoặc chuỗi giống nội 
 }
 ```
 
-Sự kiện này chứng minh yêu cầu xóa và chuyển trạng thái đã commit. Nó không khẳng định object đã biến mất khỏi storage, backup hay cache. Các định danh chỉ minh họa cấu trúc, không phải secret hoặc đường dẫn storage để client truy cập.
+This event proves the deletion request and state transition committed. It does not assert the object vanished from storage, backups, or caches. Identifiers merely illustrate structure, not secrets or client-accessible storage paths.
 
-## 5. Phân biệt ý định, quyết định và hiệu ứng
+## 5. Distinguishing Intent, Decision, and Effect
 
-Một hành động có thể đi qua nhiều điểm quan sát:
+An action can pass through multiple observation points:
 
 ```text
-Nhận request
-  → xác thực
-  → đánh giá quyền và invariant
-  → commit thay đổi hoặc chấp nhận công việc
-  → thực thi bất đồng bộ
-  → xác nhận hiệu ứng ngoài hệ thống
+Receive request
+  → authenticate
+  → evaluate permissions and invariants
+  → commit mutation or accept job
+  → execute asynchronously
+  → confirm external system effect
 ```
 
-Không nên dùng một `SUCCESS` cho toàn bộ chuỗi.
+Never apply a single `SUCCESS` label across the entire chain.
 
-| Kết quả hoặc mốc | Ý nghĩa | Chưa chứng minh được |
+| Outcome or Milestone | Meaning | What It Does Not Yet Prove |
 |---|---|---|
-| `ATTEMPTED` | Thành phần đã quan sát một lần thử | Request có quyền hoặc đã tạo hiệu ứng |
-| `DENIED` | Quyết định chặn hành động | Không có đường vòng ở thành phần khác |
-| `ALLOWED` | Policy cho phép tại điểm kiểm tra | Thay đổi đã commit hoặc tệp đã được gửi |
-| `COMMITTED` | Thay đổi trong ranh giới transaction đã hoàn tất | Hiệu ứng ngoài database đã hoàn tất |
-| `STARTED` | Một phiên hoặc tác vụ đã được chấp nhận bắt đầu | Người dùng đã nhận đầy đủ dữ liệu |
-| `FINISHED` | Thành phần thực thi quan sát việc kết thúc theo định nghĩa | Người dùng đã đọc hoặc lưu tệp |
-| `FAILED` | Có lỗi được xác định trong phạm vi quan sát | Mọi hiệu ứng đều chưa xảy ra hoặc đã được hoàn tác |
-| `OUTCOME_UNKNOWN` | Chưa xác định được hiệu ứng | Được phép retry mà không đối soát |
+| `ATTEMPTED` | Component observed an attempt | Request was authorized or had an effect |
+| `DENIED` | Decision blocked the action | No bypass exists in another component |
+| `ALLOWED` | Policy permitted at check point | Mutation committed or file was delivered |
+| `COMMITTED` | Change within transaction boundary completed | External database effects completed |
+| `STARTED` | A session or task was accepted to begin | User received complete data |
+| `FINISHED` | Executor observed completion per definition | User read or saved the file |
+| `FAILED` | Error identified within observation scope | No effects occurred or all effects rolled back |
+| `OUTCOME_UNKNOWN` | Effect not yet determined | Safe to retry without reconciliation |
 
-Một lời từ chối cần phân biệt từ chối quyền và vi phạm invariant như đang bị giữ tệp, phiên bản cũ hoặc chưa được duyệt. Reason code nội bộ giúp điều tra; response bên ngoài vẫn theo chính sách hạn chế tiết lộ thông tin.
+Denials must distinguish permission refusals from invariant violations such as active holds, stale versions, or missing approvals. Internal reason codes aid investigation; external responses still follow information-disclosure limits.
 
-## 6. Ghi audit cùng transaction với chuyển trạng thái
+## 6. Writing Audits in the Same Transaction as State Transitions
 
-### 6.1. Lỗi check rồi log riêng rẽ
+### 6.1. The Check-Then-Log-Separately Flaw
 
 ```text
-Đổi quyền chia sẻ commit → process crash trước khi ghi audit
-  → quyền đã mở nhưng thiếu bằng chứng.
+Share permission change commits → process crashes before writing audit
+  → permissions expanded with missing evidence.
 
-Ghi audit thành công → transaction đổi quyền rollback
-  → audit mô tả thay đổi chưa từng có hiệu lực.
+Audit writes successfully → permission change transaction rolls back
+  → audit describes a change that never took effect.
 ```
 
-Đối với thay đổi trong một database, có thể ghi bản ghi audit cục bộ và outbox trong cùng transaction với trạng thái nghiệp vụ. Sau commit, một tiến trình xuất outbox sang kho audit phục vụ truy vấn hoặc lưu trữ độc lập.
+For mutations within one database, write local audit records and outbox entries in the same transaction as business state. Post-commit, a relay exports outbox events to the audit store for querying or independent archival.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as File service
     participant D as Database
     participant W as Outbox relay
-    participant L as Kho audit
-    U->>A: Yêu cầu hành động trên file/version
-    A->>D: Bắt đầu transaction, khóa đối tượng và kiểm tra điều kiện
-    A->>D: Ghi trạng thái + audit cục bộ + outbox
+    participant L as Audit store
+    U->>A: Request action on file/version
+    A->>D: Begin transaction, lock object, and verify preconditions
+    A->>D: Write state + local audit + outbox
     D-->>A: Commit
-    A-->>U: Kết quả đã xác nhận
-    W->>D: Đọc outbox đã commit
-    W->>L: Gửi eventId và sự kiện
-    L-->>W: Xác nhận thu nhận
+    A-->>U: Confirmed outcome
+    W->>D: Read committed outbox
+    W->>L: Send eventId and event
+    L-->>W: Confirm ingestion
 ```
 
-Nếu relay tạm ngừng, bằng chứng cục bộ vẫn tồn tại trong ranh giới đã commit. Cần theo dõi độ trễ và dung lượng để sự cố kéo dài không làm mất khả năng lưu bền vững.
+If the relay pauses temporarily, local evidence survives inside the committed boundary. Monitor lag and capacity so prolonged outages do not exhaust durable storage.
 
-### 6.2. Mã giả Java cho yêu cầu xóa
+### 6.2. Java Pseudocode for a Deletion Request
 
-Đây là mã giả thể hiện trách nhiệm, không phải mã có thể sao chép chạy ngay. Giả định metadata tệp, audit cục bộ và outbox cùng database; thay đổi quyền và trạng thái tuân thủ cơ chế khóa phù hợp.
+This pseudocode illustrates responsibilities, not copy-paste runnable code. It assumes file metadata, local audits, and outbox share a database; permission and state changes obey proper locking.
 
 ```java
 DeleteReceipt requestDelete(
@@ -201,7 +201,7 @@ DeleteReceipt requestDelete(
             .orElseThrow(NotFoundException::new);
 
         access.requireCurrentDeletePermission(principal, file, guard);
-        // Phân xử operationId trong phạm vi đã xác minh; payload khác là conflict.
+        // Arbitrate operationId within verified scope; altered payload is a conflict.
         DeleteOperation operation = operations.claimOrLoad(
             tenant.id(), principal.id(), operationId,
             file.id(), expectedAggregateVersion);
@@ -231,104 +231,104 @@ DeleteReceipt requestDelete(
 }
 ```
 
-`enqueueInDatabase` là ghi công việc hoặc outbox công việc trong transaction, không phải gọi queue ngoài database mà giả định đã nguyên tử. Repository claim cũng phải thực thi chống lặp bằng cơ chế phân xử thực sự, không chỉ `SELECT` rồi `INSERT` thiếu ràng buộc.
+`enqueueInDatabase` writes a job or job outbox row inside the transaction, rather than calling an external queue while assuming atomicity. The claim repository must also enforce deduplication through real arbitration mechanisms, not an unconstrained `SELECT` then `INSERT`.
 
-Nếu `appendRequired` thất bại, transaction rollback cùng trạng thái tệp. Worker chỉ thấy công việc xóa đã commit. Sự kiện xóa object ở storage được ghi riêng sau khi có kết quả phù hợp.
+If `appendRequired` fails, the transaction rolls back alongside file state. Workers only observe committed deletion jobs. Storage object-deletion events are recorded separately once corresponding outcomes arrive.
 
-Ở đây, replay được nhận diện trước khi áp dụng lại precondition phiên bản nhưng sau khi kiểm tra quyền hiện tại. Khóa operation phải gắn với fingerprint yêu cầu, gồm file ID và phiên bản mong đợi. Cùng khóa nhưng khác yêu cầu là xung đột, không phải lý do trả receipt của một thao tác khác.
+Here, replays are detected before re-applying version preconditions yet after checking current permissions. Operation keys must bind to request fingerprints, including file ID and expected version. Same key with a different request is a conflict, never grounds to return another operation's receipt.
 
-## 7. Ghi nhận từ chối và xử lý khi audit gặp lỗi
+## 7. Recording Denials and Handling Audit Failures
 
-### 7.1. Từ chối không thể dựa vào transaction đã rollback
+### 7.1. Denials Cannot Rely on Rolled-Back Transactions
 
-Nếu ghi sự kiện `FILE_DELETE_DENIED` trong transaction rồi ném exception làm rollback, chính audit cũng biến mất. Dùng một đường ghi độc lập phù hợp, như transaction riêng hoặc collector có xác nhận lưu bền vững, với thiết kế xử lý lỗi rõ ràng.
+If `FILE_DELETE_DENIED` is written inside a transaction that then throws an exception causing rollback, the audit itself vanishes. Use a suitable independent write path, such as a separate transaction or a collector with durable ingestion guarantees, with clear error handling.
 
-Không bắt exception chung rồi tự gán mọi lỗi thành `DENIED`. Lỗi database, lỗi stream và lỗi quyền là các sự kiện khác nhau. Với request chưa xác thực được, không gán user ID do client khai thành actor đã xác minh; có thể ghi `UNAUTHENTICATED` cùng dữ kiện yêu cầu đã được giới hạn.
+Never catch a generic exception and label every failure `DENIED`. Database errors, stream errors, and authorization errors are distinct events. For unauthenticated requests, never record a client-claimed user ID as a verified actor; log `UNAUTHENTICATED` alongside sanitized request facts.
 
-Một lần bị từ chối có thể không được biết file có tồn tại hay không. Audit nên lưu quyết định và định danh đầu vào trong trường phù hợp, không bịa thêm metadata tệp chưa được nạp hoặc chưa được phép sử dụng.
+A denied caller may not be authorized to know whether the file exists. Audits should store the decision and input identifiers in appropriate fields without fabricating metadata for unloaded or unauthorized files.
 
-### 7.2. Quy định hành vi khi không ghi được audit
+### 7.2. Defining Behavior When Auditing Fails
 
-Chọn hành vi theo loại hành động và bảo đảm hệ thống đã cam kết:
+Select behavior by action type and system guarantees:
 
-| Tình huống | Hành vi có thể thiết kế |
+| Scenario | Designable Behavior |
 |---|---|
-| Thay đổi quyền bắt buộc có audit, database không lưu được audit | Rollback thay đổi; trả lỗi phù hợp |
-| Kho audit trung tâm không sẵn sàng, outbox cục bộ còn bền vững | Tiếp tục theo policy và cảnh báo độ trễ xuất sự kiện |
-| Bắt đầu tải nhạy cảm yêu cầu có bằng chứng trước khi trao byte | Không bắt đầu stream nếu không lưu được bằng chứng bắt đầu |
-| Stream đã gửi một phần rồi lỗi ghi sự kiện kết thúc | Ghi nhận sự cố và đối soát; không tuyên bố chưa có byte nào được gửi |
-| Đường ghi từ chối bị nghẽn do nhiều request tấn công | Giới hạn tài nguyên, cảnh báo và bảo vệ hành động nghiệp vụ; không nới quyền |
+| Permission change mandates audit, database fails to save audit | Roll back mutation; return appropriate error |
+| Central audit store unavailable, local outbox stays durable | Continue per policy and alert on export lag |
+| Sensitive download start requires proof before serving bytes | Do not start stream if start evidence cannot persist |
+| Stream sent partial bytes then end-event write fails | Log incident and reconcile; never claim zero bytes sent |
+| Denial write path saturated by attack traffic | Rate-limit, alert, and protect business actions; never relax permissions |
 
-“Fail closed” chỉ có ý nghĩa tại điểm hệ thống còn kiểm soát được hiệu ứng. Sau khi đã gửi dữ liệu hoặc dịch vụ ngoài đã thực hiện, trả một mã lỗi không hoàn tác được hiệu ứng đó.
+"Fail closed" applies only where the system still controls the effect. Once data has been transmitted or an external service executed, returning an error code does not undo that effect.
 
-Nếu dùng sampling cho telemetry lưu lượng lớn, phải phân biệt với loại audit bắt buộc đầy đủ. Không âm thầm lấy mẫu các sự kiện thay đổi quyền rồi vẫn khẳng định có thể truy vết mọi thay đổi.
+If using sampling for high-volume telemetry, separate it from mandatory full auditing. Never silently sample permission-change events while still claiming full traceability of all changes.
 
-## 8. Audit tải xuống và signed URL
+## 8. Auditing Downloads and Signed URLs
 
-Tải tệp là nơi audit dễ khẳng định quá mức:
+File downloads are where audits most easily overclaim:
 
 ```text
-Đã cho phép tải ≠ đã phát URL ≠ đã bắt đầu stream
-               ≠ server đã ghi xong response ≠ người dùng đã đọc tệp.
+Authorized download ≠ issued URL ≠ started stream
+                    ≠ server finished writing response ≠ user read file.
 ```
 
-Với gateway kiểm soát đường tải, có thể ghi:
+With an authorizing gateway controlling the download path, record:
 
-- Quyết định cấp hoặc từ chối quyền tải đối với đúng file/version.
-- Phiên tải đã bắt đầu và actor được ràng buộc với phiên.
-- Số byte gateway quan sát đã truyền, kết quả stream và lỗi kết nối.
-- Các request Range hoặc resume liên quan tới cùng phiên theo hợp đồng của hệ thống.
+- Grant or denial decision for the exact file/version.
+- Started download session and the bound actor.
+- Bytes observed transferred by the gateway, stream result, and connection errors.
+- Range or resume requests tied to the same session per system contract.
 
-Một tệp có thể được tải qua nhiều request. Không đếm mỗi Range thành một người tải mới, và không coi `HEAD` là bằng chứng nhận nội dung. `FINISHED` cần định nghĩa theo phạm vi server quan sát được.
+A single file can be downloaded across multiple requests. Never count every Range as a new downloader, and never treat `HEAD` as proof of receiving content. Define `FINISHED` according to what the server can observe.
 
-Với signed URL trực tiếp, ứng dụng thường chỉ biết việc cấp URL. Muốn biết URL đã được dùng phải có log hoặc sự kiện phù hợp từ storage/CDN. URL dạng bearer có thể bị chuyển cho người khác, nên chủ thể được cấp URL không nhất thiết là người thực sự dùng URL.
+With direct signed URLs, the application typically knows only that it issued the URL. Knowing whether the URL was used requires logs or events from storage/CDN. Bearer URLs can be forwarded to others, so the URL recipient is not necessarily the actual downloader.
 
-Không ghi signed URL đầy đủ, token grant, cookie hoặc Authorization header vào audit. Có thể liên kết bằng grant ID không chứa secret, operation ID và object/version tham chiếu nội bộ đã được kiểm soát. Cũng cần kiểm tra access log, reverse proxy và công cụ phân tích không vô tình lưu các secret này.
+Never log full signed URLs, grant tokens, cookies, or Authorization headers into audits. Correlate via secret-free grant IDs, operation IDs, and controlled internal object/version references. Also verify access logs, reverse proxies, and analytics tools do not inadvertently capture those secrets.
 
-## 9. Worker bất đồng bộ, retry và kết quả xóa thực tế
+## 9. Asynchronous Workers, Retries, and Actual Deletion Outcomes
 
-### 9.1. Một operation có thể có nhiều attempt
+### 9.1. One Operation Can Have Multiple Attempts
 
-Luồng xóa thường có các sự kiện:
+A deletion flow typically emits events:
 
 ```text
 FILE_DELETE_REQUESTED
   → DELETE_ATTEMPT_STARTED
-  → STORAGE_DELETE_CONFIRMED hoặc DELETE_ATTEMPT_FAILED
-  → FILE_DELETION_FINALIZED khi điều kiện nghiệp vụ được đáp ứng
+  → STORAGE_DELETE_CONFIRMED or DELETE_ATTEMPT_FAILED
+  → FILE_DELETION_FINALIZED when business conditions are met
 ```
 
-Tách `operationId` ổn định khỏi `attemptId`. Retry do mất phản hồi cần giữ định danh thao tác để không tạo hiệu ứng lặp. Một attempt lỗi không được ghi đè kết quả cuối đã xác nhận của attempt khác.
+Separate stable `operationId` from `attemptId`. Retries due to lost responses preserve the operation identifier to avoid duplicate effects. A failed attempt must never overwrite another attempt's confirmed final outcome.
 
-Nếu storage đã xóa nhưng worker không nhận được phản hồi, ghi kết quả chưa rõ và đối soát theo đúng object/version. Không suy từ timeout rằng object vẫn còn. Nếu kết quả “không tìm thấy” được dùng như thành công idempotent, cần bảo đảm worker đang tra đúng đối tượng và chính sách xóa thật sự chấp nhận kết quả đó.
+If storage deleted the object yet the worker missed the response, record an indeterminate outcome and reconcile against the exact object/version. Never infer from a timeout that the object still exists. If "not found" is treated as idempotent success, ensure the worker queried the exact object and deletion policy genuinely accepts that result.
 
-### 9.2. Phạm vi xác nhận xóa phải cụ thể
+### 9.2. Deletion Confirmation Scope Must Be Specific
 
-`STORAGE_DELETE_CONFIRMED` cần định nghĩa theo hành vi storage thực tế. Trong hệ thống có versioning, một thao tác có thể chỉ tạo dấu xóa ở phiên bản hiện hành; các phiên bản cũ vẫn tồn tại. Một kết quả xóa tại origin không tự chứng minh backup, replica, thumbnail hoặc cache đã bị loại bỏ.
+`STORAGE_DELETE_CONFIRMED` must be defined per actual storage semantics. In versioned storage, an operation might only place a delete marker on the current version while old versions remain. Origin deletion alone does not prove backups, replicas, thumbnails, or caches were removed.
 
-Audit nên phân biệt xóa logic, thu hồi khả năng truy cập, xóa một object/version và hoàn tất quy trình xóa theo phạm vi đã cam kết. Không phát sự kiện `ALL_COPIES_ERASED` chỉ vì một API storage trả thành công.
+Audits should distinguish logical deletion, access revocation, deleting one object/version, and completing deletion across committed scope. Never emit `ALL_COPIES_ERASED` merely because one storage API returned success.
 
-### 9.3. Kiểm tra điều kiện ở thời điểm worker thực thi
+### 9.3. Evaluating Conditions at Worker Execution Time
 
-Sau lúc yêu cầu xóa, tệp có thể bị đặt vào trạng thái giữ, phê duyệt có thể bị thu hồi hoặc job có thể bị hủy. Policy phải xác định quyết định nào được giữ cố định và điều kiện nào cần kiểm tra lại khi thực thi.
+After a deletion request, a file may be placed on hold, approval may be revoked, or the job may be cancelled. Policy must define which decisions stay pinned and which conditions require re-checking at execution.
 
-Worker cần ghi ngữ cảnh được dùng tại điểm quyết định, thay vì sao chép toàn bộ kết quả kiểm tra cũ như thể đó là kiểm tra hiện tại. Nếu worker dùng ủy quyền có thời hạn, audit phải liên kết với ủy quyền đó, không tự suy ra quyền từ việc message nằm trong queue.
+Workers must record the context evaluated at the decision point rather than copying stale check results as if they were current. If workers use time-bound mandates, audits must link to that mandate rather than inferring rights merely because a message sat in a queue.
 
-Với fencing token hoặc epoch, ghi epoch phục vụ điều tra nhưng vẫn phải thực thi kiểm tra tại ranh giới thay đổi phù hợp. Audit cho biết worker cũ đã cố làm gì; chỉ ghi epoch không tự ngăn worker cũ ghi dữ liệu.
+With fencing tokens or epochs, log the epoch for investigation while still enforcing checks at relevant mutation boundaries. Auditing shows what a stale worker attempted; logging epochs alone does not stop stale workers from writing data.
 
-### 9.4. Chống ghi sự kiện commit lặp khi xuất outbox
+### 9.4. Preventing Duplicate Commit Events on Outbox Export
 
-Outbox relay có thể gửi lại cùng sự kiện. Kho audit cần nhận diện cùng `eventId` để không hiển thị một lần thay đổi quyền như nhiều thay đổi độc lập. Nếu cùng event ID nhưng nội dung khác, coi là lỗi toàn vẹn cần điều tra, không ghi đè âm thầm.
+Outbox relays can redeliver the same event. Audit stores must recognize duplicate `eventId` values so one permission change does not appear as multiple independent changes. Same event ID with differing payload is an integrity error requiring investigation, never silent overwriting.
 
-Ngược lại, nhiều lần thử khác nhau phải có event ID riêng và cùng liên kết operation. Loại trùng mọi sự kiện theo `operationId` sẽ làm mất lịch sử các attempt, từ chối hoặc đối soát.
+Conversely, distinct retry attempts must carry distinct event IDs linked to the same operation. Deduplicating all events by `operationId` erases the history of attempts, denials, and reconciliations.
 
-## 10. Thứ tự sự kiện và chuyển trạng thái
+## 10. Event Ordering and State Transitions
 
-### 10.1. Timestamp không phải thứ tự tuyệt đối
+### 10.1. Timestamps Are Not Absolute Ordering
 
-Các service có thể lệch đồng hồ; relay có thể gửi muộn; hai sự kiện có thể đến kho audit theo thứ tự ngược với lúc commit. `recordedAt` muộn hơn không tự chứng minh hành động xảy ra muộn hơn.
+Services can experience clock skew; relays can deliver late; two events can reach the audit store opposite their commit order. A later `recordedAt` does not prove an action occurred later.
 
-Với mỗi tệp, có thể tăng `aggregateVersion` trong cùng transaction với thay đổi metadata. Mỗi sự kiện chuyển trạng thái ghi phiên bản và trạng thái trước/sau. Nếu một lần thay đổi sinh nhiều sự kiện, cần phân biệt thứ tự trong transaction hoặc một change ID chung phù hợp.
+For each file, increment `aggregateVersion` inside the same transaction as metadata changes. Every transition event records the version plus before/after states. If one mutation emits multiple events, distinguish order within the transaction or share a suitable change ID.
 
 ```text
 file F, aggregateVersion 40: APPROVED, contentVersion 6
@@ -336,160 +336,160 @@ file F, aggregateVersion 41: CONTENT_REPLACED, contentVersion 7
 file F, aggregateVersion 42: APPROVAL_INVALIDATED, contentVersion 7
 ```
 
-Nếu nghiệp vụ yêu cầu thay nội dung phải đồng thời vô hiệu phê duyệt, hai thay đổi cuối phải được thực hiện nguyên tử hoặc được biểu diễn như một chuyển trạng thái không có cửa sổ dùng phiên bản mới dưới phê duyệt cũ. Audit không hợp thức hóa một cửa sổ sai invariant chỉ vì nó được ghi lại đầy đủ.
+If business rules require content replacement to simultaneously invalidate approval, the last two mutations must execute atomically or as one transition leaving no window where the new version sits under the old approval. Auditing does not legitimize an invariant-violating window merely by recording it thoroughly.
 
-### 10.2. Duyệt đúng phiên bản nội dung
+### 10.2. Approving the Exact Content Version
 
-Phê duyệt nên gắn với `contentVersion` hoặc một định danh nội dung bất biến đáng tin cậy. Tên tệp giữ nguyên không có nghĩa nội dung giữ nguyên.
+Approvals should bind to `contentVersion` or a trusted immutable content identifier. An unchanged filename does not mean unchanged content.
 
-Digest hỗ trợ kiểm tra nội dung tương ứng, nhưng không chứng minh ai được phép đọc hoặc nội dung được phê duyệt đúng quy trình. Các phiên bản nội dung và metadata cần được quản lý để không thể thay object dưới cùng một tham chiếu rồi tiếp tục dùng dấu phê duyệt cũ.
+Digests help verify matching content, yet do not prove who may read or whether content was properly approved. Content versions and metadata must be managed so objects cannot be swapped beneath one reference while retaining old approval markers.
 
-### 10.3. Liên kết nguyên nhân thay vì chỉ nối theo thời gian
+### 10.3. Causal Links Instead of Time-Only Correlation
 
-Một sự kiện `FILE_SHARE_REVOKED` nên có `causationId` liên kết tới yêu cầu thu hồi hoặc policy event đã kích hoạt. Nếu sau đó một request tải bị từ chối, liên kết grant/file/version và policy state giúp hiểu nguyên nhân mà không phải đoán từ hai timestamp gần nhau.
+A `FILE_SHARE_REVOKED` event should carry a `causationId` linking to the revocation request or triggering policy event. If a subsequent download request is denied, links across grant/file/version and policy state explain the cause without guessing from nearby timestamps.
 
-Với hành động tác động nhiều đối tượng, như chuyển tệp giữa hai hồ sơ, cần một operation ID chung và bằng chứng trạng thái của các đối tượng liên quan. Không kỳ vọng một thứ tự toàn cục đơn giản giữa mọi tenant và mọi service nếu kiến trúc không cung cấp bảo đảm đó.
+For multi-object actions like moving a file between two records, share an `operationId` and record state evidence for involved objects. Do not expect simple global total ordering across every tenant and service unless the architecture provides that guarantee.
 
-## 11. Bảo vệ audit khỏi sửa đổi và thiếu sự kiện
+## 11. Protecting Audits Against Tampering and Missing Events
 
-### 11.1. Giới hạn quyền ghi và quyền quản trị
+### 11.1. Restricting Write and Administrative Privileges
 
-Service nghiệp vụ chỉ nên có quyền cần thiết để thêm sự kiện theo thiết kế. Người xem audit không mặc định có quyền sửa audit hoặc tải toàn bộ nội dung tệp.
+Business services should hold only the privileges needed to append events per design. Audit readers do not inherently gain rights to edit audits or download full file contents.
 
-Tách quyền truy vấn, xuất báo cáo, cấu hình retention và quản lý kho lưu. Những thay đổi quản trị như nới quyền đọc audit, đổi cấu hình xuất log hoặc rút ngắn retention cũng cần được theo dõi qua đường đủ độc lập để tránh người thay đổi tự che dấu vết.
+Separate permissions for querying, exporting reports, configuring retention, and managing storage archives. Administrative changes—such as widening audit read scope, altering log export settings, or shortening retention—must also be tracked via sufficiently independent channels to prevent changers from hiding tracks.
 
-Một cột `immutable=true` hoặc quy ước “không dùng UPDATE” chưa tạo ra bảo đảm bất biến nếu credential vẫn có thể sửa và xóa tùy ý. Cần ràng buộc quyền thực tế, cơ chế lưu trữ phù hợp và giám sát việc sử dụng quyền đặc biệt.
+An `immutable=true` column or a "never run UPDATE" convention creates no immutability guarantee if credentials can still arbitrarily modify and delete rows. Enforce actual permission boundaries, suitable storage mechanisms, and monitoring of privileged actions.
 
-### 11.2. Tính phát hiện sửa đổi khác với tính đầy đủ
+### 11.2. Tamper Detection Differs From Completeness
 
-Các cơ chế có thể cân nhắc theo mức bảo đảm cần thiết:
+Mechanisms to consider based on required assurance:
 
-- Chỉ cho append ở đường sử dụng thông thường; hạn chế quyền sửa/xóa trực tiếp.
-- Lưu bản sao ở miền quản trị độc lập hoặc kho lưu có chính sách bảo vệ tương ứng.
-- Dùng digest, chữ ký hoặc hash chain với quy tắc kiểm chứng rõ.
-- Lưu checkpoint/anchor độc lập và đối soát với các chuyển trạng thái có thẩm quyền.
+- Append-only access for normal usage paths; restrict direct update/delete privileges.
+- Store copies in an independent administrative domain or archive with corresponding protection policies.
+- Use digests, signatures, or hash chains with explicit verification rules.
+- Persist independent checkpoints/anchors and reconcile against authoritative state transitions.
 
-Hash chain có thể giúp phát hiện sửa một sự kiện giữa chuỗi, nhưng tự nó không chứng minh mọi hành động đã được ghi. Nếu kẻ tấn công xóa phần cuối chuỗi và không có anchor độc lập, người kiểm tra có thể không biết phần cuối từng tồn tại. Nếu họ kiểm soát cả dữ liệu lẫn khóa tạo bằng chứng, mức bảo đảm tiếp tục giảm.
+Hash chains help detect mid-chain tampering, yet alone do not prove every action was logged. If an attacker truncates the tail of the chain without an independent anchor, auditors may not know the tail ever existed. Assurance drops further if the attacker controls both the data and signing keys.
 
-Chuỗi hash trong môi trường ghi song song cần quy tắc thứ tự và phân xử append. Không giả định nối `previousHash` trong mỗi process sẽ tạo được một chuỗi toàn cục nhất quán.
+Hash chains under concurrent writes require ordering rules and append arbitration. Never assume chaining `previousHash` independently inside each process produces a consistent global chain.
 
-### 11.3. Phát hiện thiếu audit
+### 11.3. Detecting Missing Audits
 
-Có thể đối soát các thay đổi metadata quan trọng với audit cục bộ/outbox, kiểm tra watermark xuất sự kiện và cảnh báo khi có công việc bị kẹt. Việc đối soát nên bao phủ cả đường API, tác vụ quản trị, migration và worker có thể thay đổi cùng dữ liệu.
+Reconcile critical metadata mutations against local audits/outbox, monitor export watermarks, and alert on stuck jobs. Reconciliation should cover API paths, admin tools, migrations, and workers mutating the same data.
 
-Một khoảng trống trong sequence không tự chứng minh có tấn công: cơ chế cấp số có thể bỏ số khi rollback. Ngược lại, không có khoảng trống không chứng minh đủ sự kiện nếu một đường cập nhật chưa từng phát audit. Cần hiểu cách cấp số và đối chiếu với nguồn thay đổi thực tế.
+A gap in sequence numbers does not prove an attack: sequences can skip numbers on rollback. Conversely, zero gaps do not prove completeness if an update path never emitted audits. Understand sequence generation and reconcile against actual mutation sources.
 
-Database trigger có thể hỗ trợ ghi nhận thay đổi dữ liệu, nhưng thường không tự biết đầy đủ actor nghiệp vụ, phê duyệt hoặc lý do. Nếu dùng, phải thiết kế cách truyền ngữ cảnh đáng tin cậy và tránh coi trigger như bằng chứng hoàn chỉnh cho toàn workflow.
+Database triggers can help capture data changes, yet typically lack full business actor, approval, or reason context. If used, design trusted context propagation and avoid treating triggers as complete workflow evidence.
 
-## 12. Bảo vệ dữ liệu bên trong audit
+## 12. Protecting Sensitive Data Inside Audits
 
-Audit cũng là dữ liệu có thể nhạy cảm. Danh sách tệp, tên khách hàng, quan hệ giữa người dùng và hồ sơ, lý do từ chối hoặc thông tin người nhận đều có thể tiết lộ nghiệp vụ.
+Audits themselves can be sensitive data. File lists, customer names, user-record relationships, denial reasons, or recipient details can leak business data.
 
-### 12.1. Ghi tối thiểu nhưng đủ điều tra
+### 12.1. Log Minimally Yet Sufficiently for Investigation
 
-Ưu tiên định danh và mã lý do có cấu trúc thay vì sao chép nội dung tệp. Với thay đổi quyền, có thể ghi phạm vi quyền trước/sau cần thiết; không cần ghi toàn bộ hồ sơ người nhận. Với thay nội dung, thường lưu phiên bản/digest và loại thay đổi thay vì toàn bộ byte.
+Prefer structured identifiers and reason codes over copying file contents. For permission changes, record necessary before/after permission scopes without dumping entire recipient profiles. For content changes, store versions/digests and change types rather than full bytes.
 
-Không coi hash của một dữ liệu ít khả năng như email hoặc số điện thoại là đã ẩn danh an toàn. Dữ liệu có thể bị đoán và đối chiếu; ngay cả định danh giả vẫn có thể liên kết lại qua hệ thống khác. Chọn cách giảm thiểu và bảo vệ phù hợp mục đích audit.
+Do not treat hashes of low-entropy fields like emails or phone numbers as safe anonymization. Values can be guessed and correlated; even pseudonyms can re-link across systems. Choose minimization and protection suited to audit goals.
 
-### 12.2. Quyền truy vấn và xuất báo cáo
+### 12.2. Query and Export Authorization
 
-Endpoint tra audit phải kiểm tra tenant, phạm vi đối tượng và quyền xem lịch sử. Quyền quản lý tệp hiện tại không nhất thiết đồng nghĩa quyền xem mọi lịch sử nhạy cảm trước đó; điều này cần policy rõ ràng.
+Audit lookup endpoints must check tenant, object scope, and history-view permissions. Current file management rights do not necessarily imply rights to read all prior sensitive history; define explicit policy.
 
-Một trường `tenantId` trong query không phải ranh giới bảo vệ. Server phải ràng buộc tenant đã xác minh và áp dụng filter ở nguồn dữ liệu. Các tính năng tìm kiếm, đếm kết quả, autocomplete và xuất audit cũng phải có cùng phạm vi thích hợp.
+A `tenantId` query parameter is not a security boundary. The server must bind the verified tenant and apply filters at the data source. Search, count queries, autocomplete, and audit exports must enforce matching scope.
 
-Ghi nhận các hành động đọc/xuất audit nhạy cảm theo policy, nhưng tránh vòng lặp vô hạn trong đó ghi một sự kiện audit lại kích hoạt vô hạn sự kiện mới. Có thể dùng loại sự kiện quản trị hoặc đường lưu riêng với quy tắc rõ ràng.
+Audit sensitive audit-read/export actions per policy, while avoiding infinite loops where writing an audit event triggers endless new events. Use distinct administrative event types or dedicated pipelines with explicit rules.
 
-### 12.3. Thời hạn lưu không đồng nhất với tuổi thọ tệp
+### 12.3. Retention Periods Differ From File Lifetimes
 
-Xóa tệp nghiệp vụ không nhất thiết là xóa ngay mọi bằng chứng về hành động trên tệp. Ngược lại, giữ audit vô hạn cũng không tự động là lựa chọn phù hợp. Xác định mục đích, thời hạn và các điều kiện giữ theo policy của hệ thống.
+Deleting a business file does not necessarily mean immediately erasing all action evidence on that file. Conversely, retaining audits forever is not automatically appropriate either. Define purpose, retention periods, and hold conditions per system policy.
 
-Quy trình hết hạn audit phải được ủy quyền, kiểm soát và có bằng chứng quản trị tương ứng. Không cho người dùng xóa lịch sử để làm một thao tác cũ trông như chưa từng xảy ra, hoặc xóa ledger chống lặp rồi áp dụng lại hiệu ứng.
+Audit expiration workflows must be authorized, controlled, and governed with matching administrative evidence. Never let users erase history to make past actions appear never to have occurred, or wipe deduplication ledgers to re-apply effects.
 
-## 13. Ma trận kiểm thử hành động và audit
+## 13. Action and Audit Testing Matrix
 
-Chuẩn bị hai tenant, người có và không có quyền với tệp, nhiều phiên bản nội dung, một tệp đã duyệt, một tệp đang bị giữ, kho audit tạm ngừng và worker có thể retry.
+Set up two tenants, authorized and unauthorized users, multiple content versions, an approved file, a held file, a temporarily unavailable audit store, and retry-capable workers.
 
-| Tình huống | Bằng chứng cần kiểm tra |
+| Scenario | Evidence to Verify |
 |---|---|
-| Người hợp lệ đổi quyền chia sẻ | Trạng thái quyền và sự kiện commit cùng tồn tại; người nhận/phạm vi đúng |
-| Người không có quyền yêu cầu xóa | Không đổi trạng thái; có sự kiện từ chối theo đường ghi đã thiết kế |
-| Tenant A dùng file ID của tenant B | Không có hiệu ứng hoặc metadata vượt quyền; actor và tenant ghi đúng ngữ cảnh |
-| Tên tệp chứa ký tự xuống dòng | Audit giữ cấu trúc; không giả tạo thêm một dòng sự kiện |
-| Client giả header actor/correlation | Actor lấy từ nguồn đã xác minh; correlation không trở thành bằng chứng quyền |
-| Ghi audit cục bộ thất bại trước commit | Hành động bắt buộc audit rollback; không còn công việc ngoài transaction |
-| Crash sau đổi metadata nhưng trước commit | Không có sự kiện `COMMITTED` tồn tại độc lập với thay đổi đã rollback |
-| Crash sau commit, trước response | Operation đã có được đối soát; retry không tạo thay đổi nghiệp vụ thứ hai |
-| Relay gửi lại cùng event ID | Kho audit không hiển thị thành hai chuyển trạng thái độc lập |
-| Cùng event ID nhưng payload khác | Phát hiện lỗi toàn vẹn, không ghi đè âm thầm |
-| Kho audit trung tâm ngừng hoạt động | Outbox còn bền vững; có cảnh báo và phục hồi xuất sự kiện |
-| Thay nội dung sau khi duyệt | Liên kết nội dung/phê duyệt và trạng thái mới phản ánh đúng invariant |
-| Hai cập nhật cùng phiên bản mong đợi | Phân xử đồng thời rõ; audit phản ánh chuyển trạng thái đã commit |
-| Cấp signed URL nhưng không dùng | Chỉ có bằng chứng cấp URL, không báo người dùng đã tải |
-| Stream bị ngắt giữa chừng | Sự kiện kết thúc phản ánh lỗi/phạm vi quan sát, không báo đã nhận đủ tệp |
-| Request Range hoặc `HEAD` | Không đánh đồng với một lượt nhận đầy đủ nội dung |
-| Worker xóa timeout sau hiệu ứng | Kết quả chưa rõ được đối soát, không khẳng định storage chưa xóa |
-| Storage có versioning hoặc cache | Sự kiện xóa không khẳng định quá phạm vi đã xác nhận |
-| Worker cũ tiếp tục sau đổi epoch | Kiểm tra fencing chặn hiệu ứng; attempt cũ vẫn truy vết được |
-| Người đọc audit khác tenant | Không đọc, đếm hoặc xuất dữ liệu ngoài phạm vi |
-| Credential quản trị sửa hoặc xóa audit | Cơ chế hạn chế/phát hiện hoạt động theo bảo đảm đã thiết kế |
-| Truy vấn log tìm secret | Không có token, cookie, signed URL đầy đủ hoặc nội dung tệp không cần thiết |
+| Authorized user updates share permissions | Permission state and commit event coexist; recipient/scope match |
+| Unauthorized user requests deletion | State unchanged; denial event recorded via designed path |
+| Tenant A uses tenant B's file ID | No unauthorized effects or metadata; actor and tenant recorded accurately |
+| Filename contains newline characters | Audit keeps structure; no forged extra log line |
+| Client spoofs actor/correlation headers | Actor comes from verified source; correlation never becomes authorization proof |
+| Local audit write fails pre-commit | Audit-mandatory action rolls back; no dangling post-transaction jobs |
+| Crash after metadata edit before commit | No `COMMITTED` event exists independently of rolled-back change |
+| Crash post-commit before response | Existing operation reconciled; retry creates no second business mutation |
+| Relay redelivers same event ID | Audit store does not display two independent state transitions |
+| Same event ID with altered payload | Integrity violation detected, no silent overwrite |
+| Central audit store down | Outbox stays durable; lag alerts and export recovery work |
+| Content replaced post-approval | Content/approval links and new state reflect invariant accurately |
+| Two updates share expected version | Concurrency resolved cleanly; audit reflects committed transition |
+| Signed URL issued but unused | Only issuance evidence exists; never reports user downloaded |
+| Stream interrupted mid-transfer | End event reflects error/observed scope; never reports complete file receipt |
+| Range or `HEAD` requests | Not equated with full content receipt |
+| Delete worker times out post-effect | Indeterminate result reconciled; never asserts storage kept bytes |
+| Storage has versioning or caches | Deletion event never claims beyond confirmed scope |
+| Stale worker resumes post-epoch bump | Fencing blocks effect; stale attempt remains traceable |
+| Cross-tenant audit reader | Cannot read, count, or export out-of-scope data |
+| Admin credential alters or deletes audit | Restriction/detection controls fire per designed guarantees |
+| Scan logs for secrets | No tokens, cookies, full signed URLs, or unnecessary file contents |
 
-### 13.1. Đặt lỗi đúng ranh giới
+### 13.1. Placing Faults at Exact Boundaries
 
-Integration test nên có điểm lỗi trước commit, sau commit nhưng trước phản hồi, trước gửi outbox và sau kho audit đã nhận nhưng relay chưa nhận xác nhận. Mỗi điểm tạo ra tình huống phục hồi khác nhau.
+Integration tests should inject failures pre-commit, post-commit before response, pre-outbox dispatch, and after audit store ingestion before relay confirmation. Each point produces a distinct recovery scenario.
 
-Với transaction, kiểm tra cả bảng nghiệp vụ, audit cục bộ, outbox và operation ledger. Chỉ mock lời gọi `appendAudit()` thành công không chứng minh rằng dữ liệu thật được ghi nguyên tử.
+For transactions, inspect business tables, local audits, outbox, and operation ledgers. Mocking `appendAudit()` to return success does not prove real data commits atomically.
 
-Với audit từ chối, xác nhận sự kiện không bị rollback cùng exception nghiệp vụ. Với lỗi đường audit, xác nhận hệ thống thực hiện đúng policy đã định nghĩa, đặc biệt trước khi trao dữ liệu nhạy cảm.
+For denial audits, confirm events do not roll back alongside business exceptions. For audit-path failures, confirm the system obeys defined policy, especially before releasing sensitive data.
 
-### 13.2. Kiểm thử đồng thời và thứ tự
+### 13.2. Concurrency and Ordering Tests
 
-Điều khiển hai request cùng sửa một file/version hoặc một worker đua với thao tác thu hồi. Xác nhận audit mô tả đúng bên thắng và bên bị chặn; không có sự kiện `COMMITTED` cho thay đổi không có hiệu lực.
+Coordinate two requests concurrently editing one file/version or a worker racing against revocation. Verify audits accurately reflect the winner and the blocked attempt; no `COMMITTED` event exists for ineffective changes.
 
-Cho relay gửi sự kiện ngược thứ tự để kiểm tra công cụ điều tra vẫn tái dựng được chuyển trạng thái theo aggregate version và liên kết nguyên nhân. Không yêu cầu thứ tự thu nhận phải luôn là thứ tự nghiệp vụ nếu kiến trúc không bảo đảm điều đó.
+Have the relay deliver events out of order to verify investigation tools still reconstruct transitions via aggregate version and causal links. Never require ingestion order to equal business order if the architecture does not guarantee it.
 
-## 14. Điều tra và cảnh báo lạm dụng logic
+## 14. Investigation and Logic-Abuse Alerting
 
-Một truy vấn điều tra nên bắt đầu từ file ID, content version hoặc operation ID, sau đó nối sang request, actor, quyết định quyền và các attempt liên quan. Không bắt đầu bằng việc giả định một dòng log `success` chứng minh mọi bước đã hoàn tất.
+An investigative query should start from file ID, content version, or operation ID, then join to request, actor, authorization decisions, and related attempts. Never start by assuming a `success` log line proves every step completed.
 
-Ví dụ cần điều tra việc tài liệu đã duyệt bị thay:
+Example investigating a replaced approved document:
 
 ```text
-1. Xác định contentVersion được duyệt.
-2. Tìm operation đã thay nội dung và aggregateVersion tương ứng.
-3. Kiểm tra actor, ủy quyền và quyết định quyền tại điểm thay.
-4. Xác minh phê duyệt cũ bị vô hiệu hoặc được xử lý theo policy.
-5. Tìm các lượt cấp quyền/tải liên quan tới phiên bản mới.
-6. Đối chiếu audit với trạng thái có thẩm quyền và các khoảng chưa rõ.
+1. Identify approved contentVersion.
+2. Locate operation that replaced content and corresponding aggregateVersion.
+3. Check actor, delegation, and authorization decision at replacement time.
+4. Verify old approval was invalidated or handled per policy.
+5. Locate grants/downloads tied to the new version.
+6. Reconcile audits against authoritative state and indeterminate gaps.
 ```
 
-Các tín hiệu hữu ích gồm nhiều lần truy cập ID ngoài phạm vi, tải ngay sau khi quyền bị thu hồi, thay nội dung sát thời điểm duyệt, tạo chia sẻ ngoài nhóm thường dùng, thao tác xóa bị chặn vì trạng thái giữ và độ trễ outbox tăng cao.
+Useful signals include repeated out-of-scope ID probes, downloads right after permission revocation, content swaps near approval time, shares outside typical groups, deletions blocked by holds, and rising outbox lag.
 
-Cảnh báo cần gắn với invariant và ngữ cảnh. Nhiều lần retry có thể do lỗi mạng; một lần thay tệp dưới phê duyệt cũ có thể đã đủ nghiêm trọng. Không chỉ dùng số lượng log làm mức độ rủi ro.
+Alerts should tie to invariants and context. Many retries may reflect network issues; a single file swap under an old approval can be critical. Never gauge severity solely by log volume.
 
-Một sự kiện audit không tự chứng minh tuyệt đối danh tính con người. Tài khoản có thể bị chiếm quyền, session có thể bị dùng chung hoặc service có credential bị lộ. Kết luận điều tra cần phân biệt điều hệ thống quan sát được với suy luận về người đứng sau.
+An audit event alone does not establish absolute human identity. Accounts can be compromised, sessions shared, or service credentials leaked. Investigation conclusions must distinguish what the system observed from inferences about the person behind it.
 
-## 15. Bài tập thiết kế
+## 15. Design Exercise
 
-Một hệ thống hồ sơ vay có các đặc điểm:
+A loan application system has these traits:
 
-- Mỗi hồ sơ chứa nhiều tệp, có tenant và nhân viên phụ trách.
-- Tài liệu đã duyệt được phép dùng trong bước giải ngân.
-- Khi thay nội dung, hệ thống hiện giữ nguyên tên tệp và cờ `approved=true`.
-- API xóa trả thành công ngay sau khi đưa message vào queue.
-- Audit hiện chỉ ghi `userId`, `fileName`, `action=UPDATE`, `success=true`.
-- Các lượt tải dùng signed URL, còn application log coi việc cấp URL là đã tải thành công.
+- Each application holds multiple files, with tenant and assigned staff.
+- Approved documents may be used in disbursement steps.
+- Upon content replacement, the system currently keeps the filename and `approved=true` flag.
+- Deletion API returns success right after enqueueing a message.
+- Audits currently log only `userId`, `fileName`, `action=UPDATE`, `success=true`.
+- Downloads use signed URLs, and application logs treat issuing the URL as a successful download.
 
-Hãy thiết kế lại để đáp ứng:
+Redesign to satisfy:
 
-1. Phê duyệt gắn với đúng phiên bản nội dung và không được tái sử dụng ngầm sau khi thay tệp.
-2. Mọi thay đổi quyền, quan hệ hồ sơ và trạng thái quan trọng có bằng chứng bền vững cùng commit phù hợp.
-3. Yêu cầu xóa, thu hồi truy cập và kết quả xóa storage được phân biệt rõ.
-4. Người yêu cầu, người được ủy quyền và worker thực thi có thể truy vết riêng.
-5. Retry và relay gửi lại không tạo thêm hiệu ứng hoặc làm mất lịch sử attempt.
-6. Người xem audit chỉ nhận thông tin trong phạm vi được cấp quyền và không nhận secret tải.
-7. Lỗi ghi audit, mất phản hồi commit và storage timeout đều có trạng thái xử lý cụ thể.
+1. Approvals bind to the exact content version and are never implicitly reused after file replacement.
+2. All permission, record-link, and critical state changes have durable evidence aligned with proper commits.
+3. Deletion requests, access revocation, and storage deletion outcomes are cleanly separated.
+4. Requesters, delegates, and executing workers trace separately.
+5. Retries and relay redeliveries create no extra effects and lose no attempt history.
+6. Audit readers see only authorized scope and never receive download secrets.
+7. Audit-write failures, lost commit responses, and storage timeouts have explicit handling states.
 
-Một phương án hợp lý cần xác định state machine, định danh phiên bản, event envelope, transaction/outbox, quyền tra audit và các điểm đối soát. Sau đó dùng ma trận lỗi để chứng minh hệ thống không ghi nhận vượt quá điều nó thực sự biết.
+A sound proposal must define state machines, version identifiers, event envelopes, transactions/outbox, audit read permissions, and reconciliation points. Then use a failure matrix to prove the system never records claims exceeding what it actually knows.
 
-Thiết kế đạt yêu cầu phải trả lời được: **“Ai đã được phép làm gì với đúng phiên bản tệp nào, hiệu ứng nào đã được xác nhận và bằng chứng đó được bảo vệ ra sao?”** Câu trả lời phải dựa trên dữ kiện đáng tin cậy và trạng thái đã xác nhận, không chỉ trên một dòng log thành công chung chung.
+A passing design must answer: **"Who was permitted to do what with which exact file version, which effects were confirmed, and how is that evidence protected?"** The answer must rest on trusted facts and confirmed state, never solely on a generic success log line.

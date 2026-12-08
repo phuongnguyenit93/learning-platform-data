@@ -1,115 +1,115 @@
-# Phân biệt vai trò của công cụ với tiêu chí chất lượng
+# Distinguishing the Role of Tools from Quality Criteria
 
-> **Chương:** Kiểm tra tự động  
-> **Học phần:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Automated Checks  
+> **Module:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tiêu chí chất lượng** (điều hệ thống cần đáp ứng), **quy tắc kiểm tra** (điều có thể xác minh) và **công cụ** (phương tiện thu thập bằng chứng).
-2. Giải thích chính xác vai trò và giới hạn của formatter, linter, phân tích tĩnh, kiểm tra kiểu, kiểm thử tự động, đo coverage, dependency scanner, công cụ bảo mật, công cụ đo hiệu năng và CI.
-3. Đọc một kết quả “build xanh” đúng ngữ cảnh: **những kiểm tra nào đã chạy, với phạm vi và giả định nào**, thay vì suy ra “mã nguồn không có lỗi”.
-4. Chuyển một mục tiêu mơ hồ như “dễ bảo trì”, “an toàn” hoặc “đủ nhanh” thành các **hợp đồng có thể kiểm tra**, bằng chứng phù hợp và rủi ro còn lại.
-5. Xử lý cảnh báo, false positive, false negative, ngưỡng chất lượng và ngoại lệ có kiểm soát mà không biến chỉ số thành mục tiêu duy nhất.
-6. Thiết kế một quy trình kiểm tra tự động có **phản hồi đủ sớm**, khả năng chẩn đoán và quyết định phát hành dựa trên rủi ro, kèm kiểm chứng của con người ở những nơi máy chưa thể kết luận.
+1. Distinguish **quality criteria** (what the system must satisfy), **check rules** (what can be verified), and **tools** (means of gathering evidence).
+2. Accurately explain the roles and limits of formatters, linters, static analysis, type checking, automated tests, coverage metrics, dependency scanners, security tools, performance tools, and CI.
+3. Read a "green build" result in context: **which checks actually ran, with what scope and assumptions**, instead of concluding "the codebase has zero bugs."
+4. Translate vague goals like "maintainable," "secure," or "fast enough" into **verifiable contracts**, appropriate evidence, and remaining risks.
+5. Handle warnings, false positives, false negatives, quality thresholds, and controlled exceptions without turning metrics into the sole target.
+6. Design an automated checking workflow with **timely feedback**, diagnostic clarity, and risk-based release decisions paired with human verification where machines cannot conclude.
 
-## 1. Công cụ là phương tiện; chất lượng là điều cần đạt
+## 1. Tools are means; quality is the target
 
-Một nhóm Java cấu hình formatter, Checkstyle, unit test và công cụ quét phụ thuộc. Pipeline CI báo thành công. Sau khi phát hành, API lại tính sai số tiền ưu đãi cho khách có đơn **đúng bằng** ngưỡng giảm giá.
+A Java team configures a formatter, Checkstyle, unit tests, and a dependency scanner. The CI pipeline reports success. After release, the API miscalculates discounts for customers whose order equals **exactly** the discount threshold.
 
-Tình huống này không nhất thiết chứng minh các công cụ hoạt động sai. Có thể tất cả đã làm đúng **việc mà chúng được thiết kế và cấu hình để làm**:
+This situation does not necessarily mean the tools malfunctioned. Each may have done precisely **what it was designed and configured to do**:
 
-- Formatter đảm bảo văn bản mã theo quy tắc trình bày.
-- Linter kiểm tra một tập luật về style hoặc cấu trúc.
-- Trình biên dịch xác minh mã hợp lệ theo ngôn ngữ và hệ kiểu.
-- Unit test kiểm tra những trường hợp và kỳ vọng được viết.
-- Công cụ quét phụ thuộc đối chiếu thư viện với nguồn dữ liệu rủi ro đã biết.
+- The formatter kept code layout compliant with formatting rules.
+- The linter enforced a set of style or structural rules.
+- The compiler verified syntax and type validity.
+- Unit tests checked the cases and expectations that were written.
+- The dependency scanner matched libraries against known risk feeds.
 
-Không công cụ nào tự biết rằng **đúng ngưỡng 1.000.000 VND cũng phải được giảm 10%**, nếu đặc tả đó chưa được thể hiện bằng test, hợp đồng hoặc cơ chế kiểm tra thích hợp.
+No tool knows on its own that **exactly 1,000,000 VND must also receive the 10% discount**, unless that specification is expressed through tests, contracts, or suitable checks.
 
-**Tiêu chí chất lượng** là yêu cầu về mã hoặc hành vi hệ thống mà nhóm cần bảo vệ: tính đúng đắn, độ tin cậy, bảo mật, khả năng đọc, khả năng thay đổi, hiệu năng, khả năng sử dụng tài nguyên, khả năng vận hành... **Công cụ kiểm tra** cung cấp tín hiệu rằng một phần tiêu chí đã được đáp ứng, nhưng tín hiệu phải được diễn giải theo **phạm vi công cụ và tập quy tắc thực sự chạy**.
+**Quality criteria** are requirements on code or system behavior the team needs to protect: correctness, reliability, security, readability, modifiability, performance, resource efficiency, operability, and more. **Checking tools** supply signals that part of a criterion is met, yet signals must be interpreted by **tool scope and the rules that actually ran**.
 
-> **“Được công cụ chấp nhận” không đồng nghĩa “đạt mọi tiêu chí chất lượng”.** Ngược lại, một cảnh báo tự động chưa chắc đã chứng minh mã có lỗi thật; cần xác minh và quyết định theo ngữ cảnh.
+> **"Accepted by tools" does not mean "meets all quality criteria."** Conversely, an automated warning does not automatically prove code has a real bug; verification and context-aware decisions are required.
 
-### Ba tầng không nên đánh đồng
+### Three layers not to conflate
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Mục tiêu chất lượng** | Hệ thống cần có thuộc tính gì? | Khách không bị tính sai tiền |
-| **Tiêu chí/hợp đồng có thể kiểm chứng** | Đúng nghĩa là gì, trong phạm vi nào? | VIP có tổng từ 1.000.000 VND được giảm 10% theo quy tắc làm tròn đã xác nhận |
-| **Bằng chứng và công cụ** | Ta đo hoặc kiểm tra thế nào? | JUnit kiểm tra đúng ngưỡng, trường hợp biên và dữ liệu lớn; test tích hợp kiểm tra số tiền đưa tới cổng thanh toán |
+| **Quality goal** | What property should the system have? | Customers are not charged the wrong amount |
+| **Verifiable criterion / contract** | What does "right" mean, and in what scope? | VIP orders of 1,000,000 VND or more receive a 10% discount under the confirmed rounding rule |
+| **Evidence and tools** | How do we measure or check it? | JUnit verifies exact threshold, boundaries, and large amounts; integration tests verify the amount sent to the payment gateway |
 
-Công cụ được chọn **sau khi** đã hiểu điều cần bảo vệ, không phải ngược lại. Việc “có sẵn công cụ A” không tự làm cho những thứ A đo được trở thành toàn bộ định nghĩa chất lượng.
+Tools are chosen **after** understanding what needs protection, not the other way around. Simply "having tool A available" does not turn whatever A measures into the complete definition of quality.
 
-## 2. Từ mục tiêu mơ hồ đến tiêu chí có thể xác minh
+## 2. From vague goals to verifiable criteria
 
-Các câu như “code sạch”, “hệ thống bảo mật”, “API nhanh” hữu ích để định hướng nhưng chưa đủ để thiết kế phép kiểm.
+Phrases like "clean code," "secure system," and "fast API" are helpful for direction but insufficient for designing checks.
 
-Hãy làm rõ:
+Clarify:
 
-1. **Đối tượng:** phương thức, mô-đun, API, dữ liệu, pipeline hay hành trình người dùng nào?
-2. **Hành vi mong đợi:** điều gì được phép, phải xảy ra hoặc không được xảy ra?
-3. **Điều kiện:** đầu vào, trạng thái, tải, quyền truy cập, môi trường và phiên bản nào?
-4. **Ranh giới quan sát:** nơi nào có thể kiểm chứng đầu ra, tác dụng phụ hoặc vi phạm?
-5. **Bằng chứng:** test, static rule, review, benchmark hay telemetry nào trả lời câu hỏi?
-6. **Giới hạn:** điều gì chưa được kiểm tra, hoặc kết quả phụ thuộc giả định nào?
-7. **Cách xử lý:** ai điều tra, sửa, chấp nhận tạm thời hoặc thay đổi quy tắc khi phát hiện vấn đề?
+1. **Subject:** which method, module, API, dataset, pipeline, or user journey?
+2. **Expected behavior:** what is allowed, required, or forbidden?
+3. **Conditions:** which inputs, states, load, permissions, environment, and versions?
+4. **Observation boundary:** where can outputs, side effects, or violations be verified?
+5. **Evidence:** which tests, static rules, reviews, benchmarks, or telemetry answer the question?
+6. **Limits:** what remains unchecked, or which assumptions does the result depend on?
+7. **Handling:** who investigates, fixes, temporarily accepts, or updates rules when issues surface?
 
-Ví dụ chuyển mục tiêu thành tiêu chí:
+Examples translating goals into criteria:
 
-| Mục tiêu | Tiêu chí rõ hơn | Bằng chứng phù hợp |
+| Goal | Clearer criterion | Appropriate evidence |
 | --- | --- | --- |
-| “Giá tính đúng” | Tổng và giảm giá tuân chính sách tại ngưỡng, số âm, số lớn, làm tròn | Unit test, test property/biên; integration test tại ranh giới thanh toán |
-| “API an toàn” | Người dùng chỉ đọc được đơn thuộc quyền và tenant hợp lệ | Kiểm thử quyền âm tính qua API và DB, review chính sách |
-| “Code dễ đọc” | Tên thể hiện đơn vị và vai trò; các hợp đồng lỗi nhất quán | Formatter/linter hỗ trợ một phần; code review và ví dụ quy ước |
-| “Đáng tin cậy khi lỗi” | Timeout không bị hiểu thành không tìm thấy; retry không nhân đôi giao dịch | Unit/component test, fault injection, integration test |
-| “Đáp ứng nhanh” | p95 latency dưới ngưỡng đã thống nhất tại tải và tỷ lệ lỗi quy định | Load test có workload rõ, metrics/tracing |
-| “Không dùng thư viện có rủi ro vượt ngưỡng” | Phụ thuộc được kiểm tra theo advisory và chính sách xử lý cụ thể | SCA/SBOM, kiểm tra phạm vi ảnh hưởng và bản vá |
+| "Prices are calculated right" | Totals and discounts follow policy at thresholds, negatives, large numbers, and rounding | Unit tests, property/boundary tests; integration tests at payment boundary |
+| "API is secure" | Users can only read orders belonging to their permissions and valid tenant | Negative authorization tests via API and DB, policy review |
+| "Code is readable" | Names show units and roles; error contracts are consistent | Formatter/linter assist partially; code review and convention examples |
+| "Reliable on failure" | Timeouts are not mistaken for not-found; retries do not duplicate transactions | Unit/component tests, fault injection, integration tests |
+| "Fast enough" | p95 latency stays under agreed threshold at defined load and error rate | Load tests with clear workload, metrics/tracing |
+| "No dependencies above risk threshold" | Dependencies checked against advisories and concrete handling policies | SCA/SBOM, impact scope inspection, and patch verification |
 
-Các giá trị ngưỡng phải dựa trên yêu cầu sản phẩm và bối cảnh; **không có một con số coverage, số cảnh báo hay p95 mặc định phù hợp với mọi dự án**.
+Threshold numbers must come from product requirements and context; **no single coverage percentage, warning count, or p95 target fits every project**.
 
-## 3. Bản đồ vai trò và giới hạn của các nhóm công cụ
+## 3. Map of tool groups and their limits
 
-| Nhóm công cụ/biện pháp | Giỏi phát hiện hoặc thực thi | Thường **không** chứng minh |
+| Tool / control group | Strong at detecting or enforcing | Typically **does not** prove |
 | --- | --- | --- |
-| **Formatter** | Định dạng, khoảng trắng, import theo cấu hình | Thuật toán đúng, dữ liệu an toàn, kiến trúc phù hợp |
-| **Linter/style checker** | Quy ước đặt tên, cấu trúc và một số mẫu dễ lỗi | Hợp đồng nghiệp vụ được thực hiện đầy đủ |
-| **Compiler/type checker** | Cú pháp, kiểu, lời gọi hợp lệ theo quy tắc ngôn ngữ | Dữ liệu không-null tại mọi ranh giới, xử lý lỗi đúng nghiệp vụ |
-| **Static analysis** | Mẫu lỗi, luồng dữ liệu và vi phạm quy tắc có thể phân tích | Mọi đường thực thi và mọi nguy cơ đã được bao phủ |
-| **Unit/component tests** | Hành vi của logic hoặc thành phần trên các input đã chọn | Database, mạng, cấu hình và client thật luôn đúng |
-| **Integration/contract tests** | Giao tiếp, schema, mapping, ràng buộc thực | Tất cả tải, trạng thái cạnh tranh hoặc luồng người dùng |
-| **E2E tests** | Hành trình qua nhiều thành phần đã cấu hình | Mọi giá trị biên và mọi lỗi hạ tầng |
-| **Coverage/mutation tools** | Vùng mã được chạy; khả năng test phát hiện một số lỗi nhân tạo | Bằng chứng tuyệt đối về độ đúng hoặc không còn lỗi |
-| **SAST/secret scanner** | Mẫu nguy cơ bảo mật trong mã, dấu hiệu bí mật bị đưa vào repository | Mọi lỗ hổng nghiệp vụ hoặc mọi bí mật không bao giờ bị lộ |
-| **SCA/dependency scanner** | Thư viện, phiên bản, advisory và chính sách thành phần | Rủi ro runtime đã được khai thác hay toàn hệ thống an toàn |
-| **Benchmark/profiler/load tools** | Chi phí cục bộ, đường nóng, latency, throughput, mức bão hòa | Mã đúng nghiệp vụ hoặc kết quả đại diện cho mọi môi trường |
-| **CI/quality gate** | Tự động chạy những bước đã cấu hình và chặn điều kiện định sẵn | Những bước chưa được định nghĩa cũng đã được kiểm tra |
+| **Formatter** | Layout, whitespace, imports per config | Algorithm correctness, data safety, sound architecture |
+| **Linter/style checker** | Naming conventions, structure, certain error-prone patterns | Full fulfillment of business contracts |
+| **Compiler/type checker** | Syntax, types, valid calls per language rules | Non-null data at all boundaries, proper business error handling |
+| **Static analysis** | Analyzable bug patterns, data flows, and rule violations | All execution paths and all risks are covered |
+| **Unit/component tests** | Logic or component behavior on chosen inputs | Real databases, networks, configs, and clients behave rightly |
+| **Integration/contract tests** | Communication, schemas, mapping, real constraints | All loads, concurrency states, or user flows |
+| **E2E tests** | Journeys across multiple configured components | All boundary values and all infrastructure failures |
+| **Coverage/mutation tools** | Executed code regions; test ability to catch certain synthetic faults | Absolute proof of correctness or zero bugs |
+| **SAST/secret scanner** | Security risk patterns in code, signs of secrets committed to repo | All business-logic flaws or zero secret exposure |
+| **SCA/dependency scanner** | Libraries, versions, advisories, and component policies | Whether runtime risk is exploitable or the system is safe |
+| **Benchmark/profiler/load tools** | Local cost, hot paths, latency, throughput, saturation | Business correctness or uniform performance across environments |
+| **CI/quality gate** | Running configured steps automatically and blocking preset conditions | Unconfigured steps were also checked |
 
-**Cùng một công cụ có thể hỗ trợ nhiều tiêu chí**, và một tiêu chí quan trọng thường cần nhiều nguồn bằng chứng. Không nên chọn công cụ chỉ qua nhãn “code quality”; hãy xem **những quy tắc nào được bật, kết quả quan sát được là gì và lỗ hổng nào còn lại**.
+**One tool can support multiple criteria**, and an important criterion often needs multiple sources of evidence. Never choose a tool merely by a "code quality" label; inspect **which rules are enabled, what results are observed, and what gaps remain**.
 
-### Sơ đồ quan hệ đúng
+### Correct relationship diagram
 
 ~~~mermaid
 flowchart TD
-    Q["Mục tiêu chất lượng"] --> C["Hợp đồng / tiêu chí rõ ràng"]
-    C --> R["Rủi ro và trường hợp cần kiểm tra"]
-    R --> T["Công cụ + kiểm thử + review phù hợp"]
-    T --> E["Kết quả và bằng chứng"]
-    E --> D{"Đủ cho quyết định hiện tại?"}
-    D -->|"Có"| A["Chấp nhận trong phạm vi đã xác minh"]
-    D -->|"Chưa"| G["Bổ sung kiểm tra / làm rõ tiêu chí"]
+    Q["Quality goal"] --> C["Clear contracts / criteria"]
+    C --> R["Risks and cases to verify"]
+    R --> T["Matching tools + tests + review"]
+    T --> E["Results and evidence"]
+    E --> D{"Sufficient for current decision?"}
+    D -->|"Yes"| A["Accept within verified scope"]
+    D -->|"No"| G["Add checks / clarify criteria"]
     G --> R
-    E -. "Không bảo đảm mọi lỗi đã được tìm ra" .-> L["Rủi ro còn lại"]
+    E -. "Does not guarantee all bugs found" .-> L["Remaining risks"]
 ~~~
 
-Một dashboard xanh chỉ là một phần của nút **“Kết quả và bằng chứng”**, không phải đích cuối cùng của sơ đồ.
+A green dashboard is only part of the **"Results and evidence"** node, not the final destination of the diagram.
 
-## 4. Formatter và linter: làm giảm nhiễu, không thay thế thiết kế
+## 4. Formatters and linters: reducing noise, not replacing design
 
-Formatter như một Java formatter đã được nhóm chọn có thể chuẩn hóa dấu cách, xuống dòng và nhiều lựa chọn trình bày. Khi IDE và CI dùng cùng cấu hình, pull request thường ít tranh luận hình thức hơn.
+A team-selected Java formatter standardizes spaces, line breaks, and presentation choices. When IDEs and CI share the same config, pull requests provoke fewer formatting debates.
 
-Một linter hoặc style checker có thể thêm quy tắc: tên biến, cách tổ chức import, giới hạn một số cấu trúc, tránh mẫu mã dễ gây nhầm lẫn. Tuy nhiên:
+A linter or style checker adds rules: variable naming, import layout, banning certain constructs, avoiding confusing patterns. However:
 
 ~~~java
 static long applyVipDiscount(long subtotalVnd, boolean vip) {
@@ -120,40 +120,40 @@ static long applyVipDiscount(long subtotalVnd, boolean vip) {
 }
 ~~~
 
-Đoạn mã hoàn toàn có thể **được định dạng đẹp, biên dịch được và qua nhiều luật style**. Nếu chính sách yêu cầu giảm từ **đúng 1.000.000 VND trở lên**, dấu `>` phải là `>=`. Formatter không có kiến thức này.
+This snippet can **be formatted cleanly, compile, and pass many style rules**. Yet if policy grants discounts from **1,000,000 VND and up**, `>` must be `>=`. No formatter possesses that knowledge.
 
-### Khi formatter/linter thực sự hữu ích
+### When formatters/linters genuinely help
 
-- Giảm số khác biệt không có ý nghĩa trong review.
-- Giúp người mới nhận ra cách tổ chức thường dùng trong repository.
-- Tự động phát hiện một số vi phạm lặp lại, trước khi reviewer mất thời gian.
-- Tạo quy tắc chung về bố cục và một số pattern dễ gây lỗi.
+- Reduce meaningless diffs during review.
+- Help newcomers learn common repository conventions.
+- Catch repetitive violations automatically before reviewers spend time.
+- Establish shared rules on layout and error-prone patterns.
 
-### Khi áp dụng có thể gây hại
+### When misapplication can hurt
 
-- Format cả nghìn file trong cùng PR sửa một lỗi quan trọng, khiến thay đổi hành vi bị che trong diff lớn.
-- Đặt ngưỡng độ dài phương thức cứng nhắc rồi buộc tách một thuật toán gắn kết thành nhiều hàm chỉ để hết cảnh báo.
-- Cấm mọi exception hoặc mọi `Optional` bất chấp ngữ nghĩa của từng API.
-- Tự động đổi tên field public để hợp style nhưng phá hợp đồng JSON hoặc SDK đang dùng.
+- Reformatting thousands of files inside a critical bug-fix PR, hiding behavioral edits in massive diffs.
+- Enforcing rigid method-length caps that force splitting a cohesive algorithm into fragments just to clear warnings.
+- Banning all exceptions or all `Optional` usage regardless of individual API semantics.
+- Auto-renaming public fields to fit style while breaking JSON or SDK contracts in use.
 
-**Nguyên tắc:** chuẩn hóa hình thức khi có thể tự động hóa, nhưng **đánh giá chất lượng thiết kế bằng mục đích và hợp đồng thực**, không bằng việc “linter hết báo đỏ”.
+**Principle:** standardize presentation automatically where feasible, while **judging design quality by actual purpose and contracts**, not by "zero linter reds."
 
-## 5. Biên dịch và phân tích tĩnh: bằng chứng theo mô hình của công cụ
+## 5. Compilation and static analysis: evidence within the tool's model
 
-Trình biên dịch Java kiểm tra cú pháp, kiểu tĩnh và nhiều quy tắc của ngôn ngữ. Static analyzer có thể dựa trên AST, bytecode hoặc phân tích luồng dữ liệu để phát hiện mẫu nguy cơ. Tín hiệu này hữu ích vì không cần chạy toàn bộ ứng dụng.
+The Java compiler checks syntax, static types, and many language rules. Static analyzers use ASTs, bytecode, or data-flow analysis to flag risk patterns. These signals are valuable because they do not require running the full application.
 
-Một số vấn đề có thể được phát hiện hoặc cảnh báo, tùy cấu hình và khả năng công cụ:
+Issues potentially detected or warned about, depending on config and tool capabilities:
 
-- Tham chiếu có thể null, phép gán hoặc giá trị trả về trái hợp đồng chú thích nullability.
-- Tài nguyên không được đóng ở một số đường thực thi.
-- Điều kiện có vẻ luôn đúng/sai, đoạn mã không thể tới.
-- So sánh hoặc dùng API có pattern lỗi thường gặp.
-- Mẫu nguy cơ bảo mật như dữ liệu không tin cậy đi vào API nhạy cảm.
-- Phụ thuộc kiến trúc trái quy tắc module.
+- Potentially null references, assignments, or return values violating nullability annotations.
+- Resources left unclosed on certain execution paths.
+- Conditions seeming always true/false, unreachable code.
+- Common erroneous API usage or comparison patterns.
+- Security risk patterns such as untrusted data reaching sensitive APIs.
+- Architectural dependencies violating module rules.
 
-Nhưng mô hình phân tích có giới hạn: reflection, dynamic dispatch, native code, runtime configuration, thư viện bên ngoài, dữ liệu thực và hành vi phân tán có thể khiến phân tích thiếu hoặc không đủ chính xác.
+Yet analysis models have limits: reflection, dynamic dispatch, native code, runtime configuration, external libraries, live data, and distributed behavior can leave analyses incomplete or imprecise.
 
-### Mã hợp lệ về kiểu vẫn có thể sai hợp đồng
+### Type-valid code can still violate contracts
 
 ~~~java
 static boolean canReadOrder(
@@ -161,35 +161,35 @@ static boolean canReadOrder(
         String ownerId,
         boolean isLoggedIn
 ) {
-    return isLoggedIn; // Sai nếu hợp đồng còn yêu cầu actorId == ownerId.
+    return isLoggedIn; // Wrong if contract also requires actorId == ownerId.
 }
 ~~~
 
-Đoạn mã compile được; tất cả kiểu đều đúng. Nhưng chức năng **xác thực** đã bị nhầm với **phân quyền theo đối tượng**. Một static rule chung khó chứng minh đây là lỗi nếu không có mô hình chính sách, hợp đồng hoặc test tương ứng.
+This snippet compiles; all types are right. Yet **authentication** was confused with **object-level authorization**. A generic static rule struggles to prove this is a bug without policy models, contracts, or corresponding tests.
 
-Một số kiểm tra chính sách có thể tự động hóa bằng rule có mục tiêu, nhưng không nên mặc định công cụ phân tích tĩnh nào cũng hiểu toàn bộ quan hệ sở hữu và quyền trong ứng dụng.
+Certain policy checks can be automated via targeted rules, yet never assume a generic static analyzer grasps all ownership and permission semantics in an application.
 
-### Cảnh báo không giống lỗi đã chứng minh
+### A warning is not a proven bug
 
-Một cảnh báo có thể là:
+A warning can be:
 
-- **True positive:** phát hiện chính xác một vấn đề có ý nghĩa.
-- **False positive:** mô hình công cụ báo nguy cơ nhưng hợp đồng thực khiến đường đó không thể xảy ra hoặc đã có biện pháp khác.
-- **False negative:** lỗi có thật nhưng công cụ không phát hiện.
-- **Thiếu cấu hình/phạm vi:** công cụ chưa quét file, module, phiên bản hoặc loại lỗi liên quan.
+- **True positive:** accurately identifies a meaningful issue.
+- **False positive:** the tool's model flags a risk, yet real contracts make that path impossible or otherwise mitigated.
+- **False negative:** a real bug exists yet goes undetected.
+- **Missing config/scope:** the tool did not scan the relevant file, module, version, or bug class.
 
-Nếu công cụ không báo gì, kết luận phù hợp là **“không phát hiện vi phạm theo cấu hình và phạm vi đã chạy”**, không phải “mọi lỗi đã được loại bỏ”.
+If a tool reports nothing, the accurate conclusion is **"no violations detected under the executed config and scope,"** not "all bugs have been eliminated."
 
-## 6. Kiểm thử tự động: giả thuyết và kỳ vọng quan trọng hơn số lượng test
+## 6. Automated testing: hypotheses and expectations matter more than test counts
 
-Một test được viết từ **đặc tả sai** có thể chạy xanh và củng cố lỗi. Một test không có assertion có thể tăng số lượng test hoặc coverage mà không kiểm tra kết quả quan trọng.
+A test written from a **wrong specification** can pass and cement a bug. A test without assertions can raise test counts or coverage without verifying important outcomes.
 
-Ví dụ hoàn chỉnh Java cho chính sách giá **minh họa**:
+Complete Java example for an **illustrative** pricing policy:
 
-- Tổng tiền bằng số nguyên VND và không âm.
-- Khách VIP có tổng từ **1.000.000 VND trở lên** được giảm 10%.
-- Tiền giảm lấy phần nguyên của `subtotal / 10`.
-- Kết quả còn lại không âm trong miền đầu vào hợp lệ.
+- Total amount is an integer in VND and non-negative.
+- VIP customers with subtotals from **1,000,000 VND and up** get 10% off.
+- Discount equals integer division `subtotal / 10`.
+- Remaining amount is non-negative across valid inputs.
 
 ~~~java
 final class VipPricing {
@@ -211,7 +211,7 @@ final class VipPricing {
 }
 ~~~
 
-Kiểm thử JUnit 5:
+JUnit 5 tests:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -250,65 +250,65 @@ class VipPricingTest {
 }
 ~~~
 
-Nếu lập trình viên sửa điều kiện `>=` thành `>`, test ở đúng ngưỡng sẽ phát hiện. **Điểm quyết định không nằm ở JUnit tự hiểu nghiệp vụ**, mà ở việc người viết test đã thể hiện yêu cầu bằng đầu vào và kỳ vọng chính xác.
+If a developer edits `>=` to `>`, the exact-threshold test will catch it. **The decisive factor is not JUnit understanding the business domain**, but the test author encoding the requirement into accurate inputs and expectations.
 
-### Bằng chứng của bộ test này có giới hạn
+### Evidence from this suite has limits
 
-Test có thể xác nhận công thức trên những trường hợp đã chọn. Nó **chưa chứng minh**:
+Tests confirm the formula on chosen cases. They **do not prove**:
 
-- Các dòng hàng được cộng đúng và không tràn trước khi đi vào `VipPricing`.
-- Đơn vị tiền đưa tới payment gateway đúng.
-- Quy tắc ưu đãi thực tế của sản phẩm được mô tả đúng.
-- API có kiểm tra quyền theo khách/tenant hay không.
-- Hành vi dưới tải cao, lỗi DB hoặc thao tác đồng thời.
-- Tất cả giá trị hợp lệ ngoài các trường hợp đã thử đều đúng.
+- Line items were summed accurately without overflow before reaching `VipPricing`.
+- Monetary units sent to the payment gateway match.
+- Actual product promotion rules were specified accurately.
+- The API checks customer/tenant permissions.
+- Behavior under high load, DB outages, or concurrent operations holds.
+- All valid values outside tested cases work.
 
-Khi rủi ro nằm ở database, serialize, message broker hoặc gateway, cần **integration/contract tests**; khi rủi ro nằm ở hành trình nhiều thành phần, cần **E2E đại diện**. Công cụ test chỉ tạo bằng chứng cho **phạm vi test thực sự thực hiện**.
+When risks sit in databases, serialization, message brokers, or gateways, use **integration/contract tests**; when risks span multi-component journeys, use representative **E2E tests**. Testing tools only yield evidence for **what tests actually execute**.
 
-## 7. Coverage, mutation score và các con số dễ bị hiểu nhầm
+## 7. Coverage, mutation score, and easily misunderstood numbers
 
-**Code coverage** thường cho biết câu lệnh, dòng hoặc nhánh nào đã được thực thi. Nó giúp phát hiện vùng chưa được test chạm tới, nhưng không cho biết assertion có đúng hay trường hợp đầu vào có ý nghĩa hay không.
+**Code coverage** typically shows which statements, lines, or branches executed. It reveals untested areas, yet does not tell whether assertions are right or inputs meaningful.
 
 ~~~java
 @Test
 void runsPricingButDoesNotAssert() {
     VipPricing.amountDueVnd(1_000_000L, true);
-    // Có thể chạy qua logic nhưng không kiểm tra tiền trả về.
+    // Runs through the logic without checking the returned amount.
 }
 ~~~
 
-Test này có thể đóng góp coverage mà không phát hiện điều kiện ngưỡng sai.
+This test contributes coverage while failing to catch a wrong threshold operator.
 
-**Mutation testing** tạo một số thay đổi giả định vào mã, chẳng hạn `>=` thành `>`, rồi xem bộ test có thất bại không. Nếu thay đổi sai sống sót, có thể tồn tại khoảng trống trong test. Nhưng mutation score không đo được mọi lỗi có thể xảy ra, và một mutation “sống sót” có thể tương đương về hành vi trong một ngữ cảnh nhất định.
+**Mutation testing** injects synthetic edits into code, e.g., flipping `>=` to `>`, and checks whether tests fail. Surviving mutants may point to test gaps. However, mutation score does not measure every possible bug, and a "surviving" mutant can be behaviorally equivalent in a given context.
 
-### Chỉ số đo điều gì?
+### What do metrics measure?
 
-| Chỉ số | Câu hỏi hữu ích | Không được suy ra |
+| Metric | Useful question | Do not infer |
 | --- | --- | --- |
-| **Line coverage** | Dòng nào đã chạy trong bộ test? | 100% nghĩa là đúng trên mọi dữ liệu |
-| **Branch coverage** | Những nhánh điều kiện nào đã được thực thi? | Mọi tổ hợp đầu vào, ngữ nghĩa và trạng thái đã đúng |
-| **Mutation score** | Test có phát hiện các thay đổi nhân tạo trong tập mutation? | Không còn lỗi nào mà công cụ không tạo mutation |
-| **Số test** | Có bao nhiêu kịch bản/đơn vị test đã đăng ký? | Nhiều test là bằng chứng mạnh hơn trong mọi trường hợp |
-| **Số cảnh báo linter** | Còn bao nhiêu vi phạm theo ruleset? | Ít cảnh báo nghĩa là code an toàn hơn về mọi khía cạnh |
-| **Thời gian pipeline** | Phản hồi đến nhanh và ổn định không? | Nhanh đồng nghĩa kiểm tra đủ rủi ro |
-| **Tỷ lệ flaky** | Test có lặp lại ổn định không? | Mọi lỗi test đều do môi trường |
-| **Kết quả quét phụ thuộc** | Có advisory/cảnh báo nào trong phạm vi được quét? | 0 cảnh báo nghĩa là thư viện không có lỗi chưa biết |
+| **Line coverage** | Which lines ran during the test suite? | 100% means correct on all inputs |
+| **Branch coverage** | Which conditional branches executed? | All input combinations, semantics, and states are right |
+| **Mutation score** | Did tests catch synthetic mutations in the tool's set? | Zero bugs exist outside the mutation set |
+| **Test count** | How many test scenarios/cases are registered? | More tests always provide stronger evidence |
+| **Linter warnings count** | How many ruleset violations remain? | Fewer warnings mean safer code in every dimension |
+| **Pipeline duration** | Is feedback fast and stable? | Fast means sufficient risk checks ran |
+| **Flake rate** | Do tests repeat deterministically? | Every test failure is an environment glitch |
+| **Dependency scan results** | Are there advisories/warnings in scanned scope? | Zero warnings mean libraries have no unknown bugs |
 
-Cũng cần đọc **mẫu số**: coverage được tính trên file nào, có bỏ qua generated code, code mới hay code chưa instrument không? Số dòng không thể so trực tiếp giữa hai dự án có cấu trúc khác nhau. Các ngưỡng không nên khuyến khích thêm test vô nghĩa chỉ để đạt điểm.
+Also inspect the **denominator**: which files are included in coverage, and are generated code, new code, or uninstrumented code excluded? Line counts cannot be compared raw across projects with different structures. Thresholds should not incentivize meaningless tests written purely to hit numbers.
 
-## 8. Công cụ bảo mật: tìm dấu hiệu nguy cơ, không cấp chứng nhận an toàn
+## 8. Security tools: finding risk signals, not issuing safety certificates
 
-Bảo mật có nhiều loại rủi ro với bản chất khác nhau:
+Security spans distinct classes of risk:
 
-- **SAST (Static Application Security Testing):** tìm một số mẫu nguy cơ qua mã/luồng dữ liệu.
-- **SCA (Software Composition Analysis):** phân tích thành phần và phiên bản phụ thuộc, đối chiếu danh sách rủi ro đã biết hoặc chính sách sử dụng thư viện.
-- **Secret scanning:** tìm dấu hiệu khóa, token hoặc bí mật bị đưa vào mã, commit hoặc cấu hình theo pattern/heuristic.
-- **DAST hoặc kiểm thử bảo mật động:** gửi các tương tác tới ứng dụng đang chạy trong phạm vi được phép để tìm những hành vi có nguy cơ.
-- **Review chính sách và kiểm thử truy cập:** kiểm tra người dùng có quyền thực hiện hành động trên tài nguyên cụ thể hay không.
+- **SAST (Static Application Security Testing):** finds certain risk patterns via code/data flows.
+- **SCA (Software Composition Analysis):** analyzes dependency components and versions against known risk feeds or library policies.
+- **Secret scanning:** looks for keys, tokens, or secrets committed in code, history, or config via patterns/heuristics.
+- **DAST or dynamic security testing:** sends authorized interactions to running applications to probe risky behavior.
+- **Policy review and access testing:** verifies whether principals have authorization to act on specific resources.
 
-Những biện pháp này bổ sung nhau nhưng không thay thế nhau. Một SCA sạch không chứng minh phần code do đội viết không có lỗ hổng. Một SAST sạch không bảo đảm không có lỗi phân quyền theo đối tượng; một secret scanner sạch cũng không chứng minh secret không bị lộ qua log hoặc hệ thống ngoài repository.
+These controls complement each other without replacing one another. Clean SCA does not prove team-authored code is bug-free. Clean SAST does not ensure there are no object-level authorization bugs; clean secret scanning does not prove secrets are not leaked into logs or external systems.
 
-### Trường hợp scanner khó suy ra chính sách nghiệp vụ
+### Cases where scanners struggle to infer business policy
 
 ~~~java
 Order loadOrder(long orderId) {
@@ -316,212 +316,212 @@ Order loadOrder(long orderId) {
 }
 ~~~
 
-Không có gì trong đoạn mã tự chứng minh **người gọi có quyền đọc đơn ấy**. Tùy thiết kế, quyền có thể được kiểm ở tầng gọi, repository hoặc service. Scanner có thể không biết quy tắc sở hữu và tenant. Cần kiểm thử âm tính:
+Nothing in this snippet proves **the caller is authorized to read that order**. Depending on design, authorization may run at the caller, repository, or service layer. Scanners may not know ownership and tenant rules. Negative tests are required:
 
-- Người dùng A đọc đơn của mình: cho phép.
-- Người dùng B biết ID đơn của A: không nhận dữ liệu trái quyền.
-- Nhân viên tenant X không tự đọc được tenant Y.
-- API export, bulk và file download không đi vòng qua policy.
+- User A reads A's order: allowed.
+- User B knowing A's order ID: denied access to data.
+- Staff in tenant X cannot read tenant Y.
+- Export, bulk, and download APIs do not bypass policy.
 
-**“Không thấy cảnh báo” không thay thế một ma trận quyền với các trường hợp bị từ chối.**
+**"No warnings" does not replace an authorization matrix with denied test cases.**
 
-### Rủi ro phụ thuộc cần được đánh giá theo ngữ cảnh
+### Dependency risks need contextual evaluation
 
-Một advisory khớp thư viện có thể cần phân loại:
+A library advisory match may need triage:
 
-1. Thành phần và phiên bản nào thực sự xuất hiện trong artifact được deploy?
-2. Đường thực thi bị ảnh hưởng có tồn tại và có thể tiếp cận trong ứng dụng không?
-3. Có bản vá hoặc biện pháp giảm thiểu nào đáng tin cậy?
-4. Hậu quả nếu khai thác thành công là gì?
-5. Khi nào sửa và cách kiểm tra không tạo hồi quy?
+1. Which component and version actually ship in the deployed artifact?
+2. Does the affected execution path exist and remain reachable in the application?
+3. Are reliable patches or mitigations available?
+4. What is the impact if successfully exploited?
+5. When will it be fixed and how do we test against regressions?
 
-Không nên tự động coi mọi cảnh báo có cùng độ ưu tiên, nhưng cũng không dùng “đường code chắc không chạy” như lý do bỏ qua thiếu bằng chứng. **Điều tra rủi ro và quyết định có thời hạn** là phần của quy trình bảo mật.
+Do not treat every alert at identical priority, yet never use "code probably isn't called" as an unverified excuse to dismiss alerts. **Risk investigation and time-bound decisions** are part of security workflows.
 
-## 9. Công cụ hiệu năng đo thứ được định nghĩa, không đo “nhanh” một cách tổng quát
+## 9. Performance tools measure what is defined, not "fast" in general
 
-JMH, profiler, load generator và metrics của ứng dụng trả lời các câu hỏi khác nhau:
+JMH, profilers, load generators, and application metrics answer different questions:
 
-| Công cụ/kiểu đo | Đọc đúng là gì? | Kết luận không hợp lệ |
+| Tool / measurement type | Proper interpretation | Invalid conclusion |
 | --- | --- | --- |
-| **JMH microbenchmark** | Thời gian/throughput của một thao tác được định nghĩa với warmup, fork và dữ liệu cụ thể | API sẽ nhanh lên cùng tỷ lệ |
-| **CPU/alloc profiler** | Phần code tiêu thụ CPU/cấp phát trong các mẫu được thu thập | Mọi thời gian chờ của request đều do hàm CPU “nóng” |
-| **Load test** | Latency, throughput, lỗi và tài nguyên dưới workload thử | Production luôn đáp ứng mọi tải và dữ liệu |
-| **Metrics và tracing** | Hành vi được instrument trên các ranh giới và khoảng đo | Tương quan giữa hai đồ thị đã chứng minh quan hệ nhân quả |
+| **JMH microbenchmark** | Time/throughput of a defined operation with warmup, forks, and specific inputs | The whole API speeds up proportionally |
+| **CPU/alloc profiler** | Code consuming CPU/allocations within collected samples | All request latency stems from the "hot" CPU function |
+| **Load test** | Latency, throughput, errors, and resources under tested workload | Production handles all loads and datasets identically |
+| **Metrics and tracing** | Behavior instrumented at boundaries and intervals | Correlation between two charts proves causation |
 
-Giả sử JMH cho thấy một vòng lặp giảm từ 200 ns/op xuống 100 ns/op, nhưng API mất 200 ms vì chờ database. Đây có thể là tối ưu thật **ở cấp cục bộ** mà chưa tạo cải thiện đáng kể ở cấp ứng dụng. Cần dùng profiling/tracing để xác định tỷ trọng chi phí và đo lại dưới workload đại diện.
+Suppose JMH shows a loop dropping from 200 ns/op to 100 ns/op, while the API takes 200 ms waiting on the database. That can be a real **local** optimization with negligible application-level gain. Use profiling/tracing to identify cost proportions and re-measure under representative workloads.
 
-### Thế nào là tiêu chí hiệu năng có ý nghĩa?
+### What makes a performance criterion meaningful?
 
-Một tiêu chí ví dụ có thể là:
+An example criterion could be:
 
-> “Trong môi trường thử với dữ liệu và cấu hình đã xác định, tại 150 yêu cầu/giây, p95 latency của endpoint không vượt 300 ms và tỷ lệ lỗi dưới 0,5%.”
+> "In the test environment with defined data and configuration, at 150 requests/second, endpoint p95 latency stays under 300 ms with error rate below 0.5%."
 
-Các số này **chỉ minh họa**. Để kiểm tra được, phải công bố điểm đo, phân bố request, thời lượng tải, điều kiện warmup, số request hoàn thành, cách tính timeout và môi trường.
+These numbers are **illustrative only**. To be verifiable, specify measurement points, request distribution, load duration, warmup conditions, completed request count, timeout accounting, and environment.
 
-Lỗi trả về nhanh có thể khiến latency trung bình trông tốt hơn, nên **tỷ lệ lỗi và kết quả nghiệp vụ** phải đi cùng số đo tốc độ. Không dùng một microbenchmark để thay bằng chứng về capacity, tail latency hoặc độ ổn định toàn hệ thống.
+Fast failures can make average latency look artificially better, so **error rate and business outcomes** must accompany speed metrics. Never substitute a microbenchmark for evidence of capacity, tail latency, or system-wide stability.
 
-## 10. CI là hệ thống điều phối phép kiểm, không phải tiêu chí chất lượng
+## 10. CI orchestrates checks; it is not a quality criterion itself
 
-Một pipeline thường tự động chạy các bước khi có thay đổi mã:
+A pipeline typically runs steps automatically on code changes:
 
 ~~~mermaid
 flowchart TD
-    A["Pull request"] --> B["Compile + unit test"]
+    A["Pull request"] --> B["Compile + unit tests"]
     B --> C["Format + static checks"]
-    C --> D["Integration / contract tests phù hợp"]
-    D --> E["Security / dependency checks phù hợp"]
-    E --> F{"Đạt policy đã cấu hình?"}
-    F -->|"Không"| G["Chặn merge hoặc yêu cầu xử lý có lý do"]
-    F -->|"Có"| H["Đủ điều kiện đi tới bước review / phát hành tiếp"]
-    H --> I["Kiểm tra rủi ro còn lại và kế hoạch rollout"]
+    C --> D["Appropriate integration / contract tests"]
+    D --> E["Appropriate security / dependency checks"]
+    E --> F{"Meets configured policy?"}
+    F -->|"No"| G["Block merge or require justified handling"]
+    F -->|"Yes"| H["Eligible for next review / release steps"]
+    H --> I["Check remaining risks and rollout plan"]
 ~~~
 
-Sơ đồ chỉ minh họa thứ tự logic; các bước thực tế có thể chạy song song. Một pipeline **không tự biết** mình đang thiếu security test, API contract test hay rollback plan. Nó chỉ chạy các lệnh đã được cấu hình và báo theo trạng thái thực thi.
+This diagram shows logical order only; real steps may run in parallel. A pipeline **does not know on its own** that it lacks security tests, API contract tests, or a rollback plan. It simply runs configured commands and reports execution status.
 
-### Đọc đúng câu “CI xanh”
+### Reading "green CI" accurately
 
-Nên hỏi:
+Ask:
 
-- Commit nào, nhánh nào, môi trường nào đã được kiểm tra?
-- Check nào được chạy thật? Có task bị skip, bị tắt hoặc không tìm thấy test không?
-- Các dependency hoặc dịch vụ ngoài được mock hay dùng bản thử thực?
-- Tại thời điểm nào? Kết quả quét phụ thuộc hôm trước có còn đủ mới không?
-- Các giới hạn thời gian, dữ liệu, tenant, phiên bản consumer và hệ điều hành/JDK đã được bao phủ chưa?
-- Có cảnh báo hoặc thất bại được miễn trừ không? Ai phê duyệt, đến khi nào?
-- Có kiểm tra thủ công hoặc giám sát sau rollout nào được yêu cầu theo rủi ro?
+- Which commit, branch, and environment were tested?
+- Which checks actually ran? Were any tasks skipped, disabled, or finding zero tests?
+- Were dependencies or external services mocked or real test instances?
+- When did it run? Is yesterday's dependency scan still fresh enough?
+- Were timeouts, data limits, tenants, consumer versions, and OS/JDK covered?
+- Were any warnings or failures waived? Who approved them, and until when?
+- Are manual checks or post-rollout monitoring required based on risk?
 
-**CI xanh nghĩa là pipeline hoàn thành theo điều kiện của nó tại một commit/môi trường cụ thể.** “Hệ thống đã đạt mọi tiêu chí chất lượng” là một khẳng định lớn hơn, cần nhiều bằng chứng hơn.
+**"Green CI" means the pipeline completed under its configured conditions at a specific commit/environment.** "The system meets all quality criteria" is a far broader claim requiring more evidence.
 
-### Một ví dụ lệnh Java có phạm vi rõ
+### A clearly scoped Java command example
 
 ~~~bash
-# Nếu dự án dùng Gradle với Java plugin và test đã cấu hình:
+# If the project uses Gradle with Java plugin and configured tests:
 ./gradlew test
 
-# Task 'check' thường là điểm tích hợp kiểm tra của plugin;
-# kiểm tra cụ thể chạy kèm tùy những plugin/rule dự án đã cấu hình:
+# The 'check' task typically hooks plugin verification tasks;
+# exact checks depend on plugins/rules configured in the project:
 ./gradlew check
 ~~~
 
-Không nên diễn giải `./gradlew check` là “đã chạy mọi static analyzer, quét bảo mật và E2E” khi những task ấy **chưa được nối vào build**. Mỗi dự án phải kiểm tra cấu hình và log thực tế của pipeline.
+Do not interpret `./gradlew check` as "ran every static analyzer, security scan, and E2E test" when those tasks **are not wired into the build**. Every project must verify its actual configuration and pipeline logs.
 
-## 11. Quality gate: ngưỡng là quyết định quản trị rủi ro
+## 11. Quality gates: thresholds are risk-management decisions
 
-Một **quality gate** là điều kiện quyết định có được đi tiếp hay không, ví dụ không có unit test thất bại, không vi phạm rule bảo mật nghiêm trọng mới hoặc không giảm coverage trên mã vừa thay đổi quá ngưỡng đã chọn.
+A **quality gate** is a condition deciding whether a change may proceed, such as zero failing unit tests, zero new critical security violations, or coverage on changed code not dropping past a chosen threshold.
 
-Quality gate hữu ích vì chuyển những kỳ vọng đã thống nhất thành bước có thể lặp lại. Nhưng gate có thể trở thành mục tiêu sai nếu nhóm chỉ tìm cách đạt số.
+Quality gates are helpful because they make agreed expectations repeatable. Yet a gate becomes the wrong target if the team starts gaming metrics.
 
-### Hai tình huống đối lập
+### Two opposite extremes
 
-**Gate quá yếu:** CI chỉ kiểm tra format và compile, không kiểm tra hành vi tính tiền hoặc quyền truy cập. Pipeline luôn xanh kể cả khi lỗi nghiệp vụ đi qua.
+**Overly weak gate:** CI only checks formatting and compilation, skipping pricing behavior or access control. The pipeline stays green even as business bugs pass through.
 
-**Gate quá cứng nhắc:** Bắt buộc mọi file đạt cùng một ngưỡng coverage rất cao; để vượt gate, nhóm tạo test chỉ gọi method, không assert hành vi quan trọng, hoặc bỏ qua file khó test. Số liệu đẹp lên nhưng rủi ro thực không giảm.
+**Overly rigid gate:** Requiring every file to hit a uniform very high coverage cap; to clear the gate, teams write tests that invoke methods without asserting critical behavior, or exclude hard-to-test files. Metrics look prettier while real risk stays unchanged.
 
-**Cách thiết kế tốt hơn:** bắt đầu từ rủi ro, chọn một số gate tự động có ý nghĩa, và kết hợp review/kiểm thử bổ sung cho những tiêu chí không thể lượng hóa bằng một con số.
+**Better design:** start from risks, pick a few meaningful automated gates, and pair them with reviews and targeted testing for criteria unquantifiable by one number.
 
-| Tình huống | Gate hoặc biện pháp hợp lý | Điều kiện bổ sung |
+| Situation | Reasonable gate or measure | Additional condition |
 | --- | --- | --- |
-| Mã không biên dịch | Chặn ngay | Cần biết cấu hình JDK/build đang dùng |
-| Test liên quan thất bại | Chặn và điều tra | Phân biệt lỗi sản phẩm với test/môi trường flaky |
-| Secret khả nghi trong commit mới | Chặn hoặc xử lý khẩn theo policy | Xác minh, thu hồi/rotate khi là bí mật thật |
-| Lỗ hổng phụ thuộc nghiêm trọng | Phân loại theo rủi ro, có hạn xử lý | Kiểm tra reachability, bản vá và giảm thiểu |
-| Coverage code mới quá thấp | Tín hiệu cần review/test | Xem assertions và rủi ro, không “chạy cho đủ dòng” |
-| p99 hồi quy ở workload đã định | Điều tra, có thể chặn theo SLO | Kiểm tra biến thiên của môi trường và tỷ lệ lỗi |
-| Quy tắc style mới vi phạm do code cũ | Dùng baseline/triển khai dần | Không âm thầm bỏ quy tắc và không che vấn đề mới |
+| Code fails to compile | Block immediately | Know the JDK/build config in use |
+| Relevant tests fail | Block and investigate | Distinguish product bugs from flaky tests/environments |
+| Suspected secret in new commit | Block or urgent handling per policy | Verify, revoke/rotate if a real secret |
+| Critical dependency vulnerability | Triage by risk, enforce fix deadline | Check reachability, patches, and mitigations |
+| Low coverage on new code | Signal needing review/tests | Inspect assertions and risk, do not "execute lines for points" |
+| p99 regression on defined workload | Investigate, optionally block per SLO | Account for environment variance and error rates |
+| New style rule hits legacy code | Use baseline/gradual rollout | Do not silently drop rules or hide new issues |
 
-Ngưỡng và cách chặn cần có **chủ sở hữu**, giải thích lý do, giới hạn áp dụng và đường xử lý ngoại lệ. Không nên áp nguyên một “điểm chất lượng” tổng hợp vào mọi module khi bản chất và rủi ro khác nhau.
+Thresholds and blockers need **owners**, documented rationale, scope limits, and exception paths. Do not apply a single composite "quality score" uniformly across modules with differing natures and risks.
 
-## 12. False positive, false negative và cách xử lý cảnh báo
+## 12. False positives, false negatives, and handling warnings
 
-Một đội triển khai công cụ mới thường gặp rất nhiều cảnh báo. Nếu mọi cảnh báo đều được coi là lỗi thật, nhóm sẽ tốn công vào nhiễu. Nếu mọi cảnh báo đều bị cho là “tool báo linh tinh”, rủi ro sẽ bị bỏ qua.
+Teams adopting new tools often encounter many warnings. Treating every warning as a real bug wastes effort on noise; dismissing all warnings as "noisy tool junk" skips real risks.
 
-### Quy trình xử lý có kiểm soát
+### Controlled handling workflow
 
-1. **Hiểu rule:** công cụ đang cảnh báo mẫu hành vi nào, trong phạm vi nào?
-2. **Kiểm tra bằng chứng:** đường thực thi, dữ liệu, config, phiên bản và giả định liên quan.
-3. **Đánh giá hậu quả:** nếu vi phạm là thật thì tác động tới bảo mật, đúng đắn, vận hành ra sao?
-4. **Chọn hướng xử lý:** sửa mã, sửa cấu hình/rule, bổ sung test hoặc áp dụng ngoại lệ có giải thích.
-5. **Ghi quyết định:** tại sao chấp nhận, ai chịu trách nhiệm và khi nào xem lại?
-6. **Quan sát xu hướng:** cảnh báo mới so với baseline, tỉ lệ false positive, thời gian khắc phục.
+1. **Understand the rule:** what behavior pattern is the tool flagging, and within what scope?
+2. **Inspect evidence:** execution paths, data, config, versions, and assumptions involved.
+3. **Evaluate impact:** if real, what happens to security, correctness, and operations?
+4. **Pick action:** fix code, adjust config/rules, add tests, or apply a justified exception.
+5. **Record decision:** why accepted, who owns it, and when to review again?
+6. **Monitor trends:** new vs. baseline warnings, false positive rate, remediation time.
 
-### Ngoại lệ khác với im lặng tắt kiểm tra
+### Exceptions differ from silently disabling checks
 
-Một số tình huống có thể chấp nhận suppression có phạm vi hẹp, nếu đã chứng minh rule không phù hợp:
+Narrowly scoped suppressions can be acceptable if a rule is proven inapplicable:
 
 ~~~java
-// Minh họa ý tưởng, KHÔNG phải annotation suppression dùng chung
-// cho tất cả analyzer.
-// Một công cụ cụ thể có thể có syntax suppress riêng;
-// phải ghi lý do, rule và phạm vi theo quy ước dự án.
+// Conceptual illustration, NOT a universal suppression annotation
+// for all analyzers.
+// A specific tool may have its own suppression syntax;
+// record reason, rule, and scope per project convention.
 ~~~
 
-Không nên thêm `@SuppressWarnings("all")` trên toàn module chỉ để CI xanh. Một ngoại lệ tốt cần:
+Never slap `@SuppressWarnings("all")` across an entire module just to make CI green. A good exception requires:
 
-- **Phạm vi nhỏ:** một rule, một vị trí hoặc một đường thực thi rõ.
-- **Lý do xác minh được:** vì sao kết luận này phù hợp với hệ thống.
-- **Người chịu trách nhiệm và thời điểm xem lại:** nhất là cảnh báo rủi ro cao.
-- **Biện pháp bổ sung:** test, kiểm soát vận hành hoặc thay đổi thiết kế nếu cần.
+- **Narrow scope:** one rule, location, or explicit execution path.
+- **Verifiable rationale:** why this conclusion holds for the system.
+- **Owner and review date:** especially for high-risk warnings.
+- **Compensating controls:** tests, operational safeguards, or design changes if needed.
 
-Nếu có thể, dùng baseline để phân biệt **nợ tồn tại** và **cảnh báo mới**, tránh chặn mọi thay đổi chỉ vì kho cũ đã có lỗi, đồng thời không cho phép thêm nợ mới không kiểm soát.
+Where possible, use baselines to separate **existing debt** from **new warnings**, avoiding blocking every change for legacy issues while preventing unmonitored new debt.
 
-## 13. Thiết kế chiến lược kiểm tra dựa trên rủi ro thay vì danh sách công cụ
+## 13. Designing a check strategy from risks rather than tool checklists
 
-Giả sử một nhóm đang phát triển API checkout Java. Các rủi ro chính gồm tính giá sai, thanh toán trùng, lỗi quyền, sai contract JSON và độ trễ cao khi tải tăng.
+Suppose a team develops a Java checkout API. Main risks include miscalculated prices, duplicate charges, authorization flaws, broken JSON contracts, and high latency under load.
 
-Bảng sau chọn **bằng chứng cần có trước**, sau đó mới chọn công cụ:
+The table below selects **needed evidence first**, then tools:
 
-| Rủi ro | Tiêu chí chấp nhận | Bằng chứng chủ lực | Điều phải xem thêm |
+| Risk | Acceptance criterion | Primary evidence | Additional checks needed |
 | --- | --- | --- | --- |
-| VIP sai ở đúng ngưỡng | Tổng 1.000.000 VND được giảm theo chính sách | Unit test JUnit ở ranh giới | Xác nhận đặc tả và cách làm tròn |
-| Số tiền gửi gateway khác giá đã tính | Hai giá trị theo cùng đơn vị, cùng chính sách | Component test với fake gateway, integration test adapter | Hợp đồng gateway thật, idempotency |
-| Retry gây hai thanh toán | Một thao tác logic không tạo tác dụng phụ trùng không được phép | Integration/fault-injection, đối soát trạng thái | Timeout sau khi provider xử lý, đường rollback |
-| Đọc đơn của tenant khác | Không trả dữ liệu ngoài quyền | API/DB authorization tests âm tính | Các route phụ, export, cache, background job |
-| Client cũ không hiểu response | Hợp đồng công bố vẫn được đáp ứng trong giai đoạn hỗ trợ | Contract tests + serialization thực | Consumer còn chạy, phiên bản API |
-| DB query tăng theo số bản ghi | Số query/request và p95 nằm trong mục tiêu | Metrics/tracing, integration/load test | Cache, heap, tỷ lệ lỗi, quyền |
-| Lỗi do thư viện có advisory mới | Các phụ thuộc được quản lý theo risk policy | SCA, kiểm tra artifact deployed | Mức phơi nhiễm, bản vá, thời hạn |
-| Code dễ đọc và dễ sửa | Tên và trách nhiệm rõ, biến không đổi nghĩa ngầm | Formatter/linter + human review | Không thể kết luận chỉ từ format |
+| Wrong VIP discount at threshold | 1,000,000 VND total gets policy discount | JUnit boundary unit tests | Confirm specification and rounding rule |
+| Gateway receives different amount than calculated | Both use identical units and policy | Component tests with fake gateway, adapter integration tests | Real gateway contract, idempotency |
+| Retry triggers double charge | One logical operation causes no illegal duplicate side effect | Integration/fault-injection, state reconciliation | Timeout after provider commits, rollback path |
+| Reading another tenant's order | Unauthorized data never returned | Negative API/DB authorization tests | Secondary routes, exports, caches, background jobs |
+| Old clients break on response | Published contract honored during support window | Contract tests + real serialization | Active consumers, API versioning |
+| DB queries scale with record count | Query count/request and p95 stay within target | Metrics/tracing, integration/load tests | Caches, heap, error rate, permissions |
+| Bug from newly advised library | Dependencies managed per risk policy | SCA, deployed artifact checks | Exposure, patches, deadlines |
+| Readable and maintainable code | Clear names and responsibilities, variables keep consistent meaning | Formatter/linter + human review | Cannot conclude solely from formatting |
 
-Bảng thể hiện nguyên tắc: **“Mỗi loại bằng chứng trả lời một câu hỏi cụ thể.”** Không cần chạy E2E cho từng giá trị biên nếu unit test kiểm được tốt hơn, nhưng cũng không dùng unit test để thay kiểm tra giao tiếp với cổng thanh toán.
+This table illustrates: **"Each kind of evidence answers a specific question."** You do not need E2E tests for every boundary value when unit tests check it faster, nor can unit tests replace payment-gateway communication checks.
 
-## 14. Chi phí phản hồi của công cụ cũng là một tiêu chí vận hành
+## 14. Tool feedback cost is also an operational criterion
 
-Một bộ kiểm tra đúng nhưng quá chậm hoặc không ổn định có thể khiến đội ngũ bỏ qua cảnh báo hoặc không dám thay đổi mã. Cần đánh giá **giá trị tín hiệu trên chi phí phản hồi**:
+An accurate check suite that is too slow or unstable leads teams to ignore warnings or fear changing code. Evaluate **signal value relative to feedback cost**:
 
-- Thời gian chạy và thời gian chờ CI.
-- Khả năng chẩn đoán khi thất bại.
-- Số cảnh báo nhiễu và thời gian phân loại.
-- Mức độ lặp lại ổn định giữa các máy/môi trường.
-- Chi phí máy, tài nguyên và môi trường thử nghiệm.
-- Công sức cập nhật rule, phiên bản tool và suppression.
-- Thời điểm phát hiện lỗi: trên máy dev, trên PR, trước rollout hay sau phát hành.
+- Runtime duration and CI queue wait time.
+- Diagnostic clarity on failure.
+- Noise volume and triage time.
+- Determinism across machines and environments.
+- Compute, infrastructure, and test-environment costs.
+- Effort to maintain rules, tool versions, and suppressions.
+- Detection stage: developer machine, PR, pre-rollout, or post-release.
 
-Một cách phân tầng thường hữu ích:
+A commonly useful tiering:
 
 ~~~text
-Trên máy phát triển:
-  Format + compile + unit tests liên quan
+Developer machine:
+  Format + compile + relevant unit tests
             ↓
 Pull request:
-  Lint/static checks + unit tests + component/contract/integration phù hợp
+  Lint/static checks + unit tests + appropriate component/contract/integration
             ↓
-Trước phát hành hoặc theo lịch/rủi ro:
-  E2E trọng yếu + security/performance/fault-injection phù hợp
+Pre-release or scheduled/risk-based:
+  Critical E2E + appropriate security/performance/fault-injection
             ↓
-Sau rollout:
-  Metrics/tracing + canary/smoke checks + xử lý sự cố và rollback
+Post-rollout:
+  Metrics/tracing + canary/smoke checks + incident handling and rollback
 ~~~
 
-Đây chỉ là khung gợi ý. Một test E2E rất quan trọng, nhanh và ổn định có thể chạy trên mọi PR; quét phụ thuộc cũng có thể chạy thường xuyên. Phân tầng nên dựa vào **khả năng phát hiện rủi ro sớm** và năng lực của nhóm, không phải chia theo tên gọi cứng nhắc.
+This is a suggestive framework only. A critical, fast, stable E2E test can run on every PR; dependency scans can run frequently too. Tiering should reflect **early risk detection** and team capacity, not rigid labels.
 
-### Khi test flaky hoặc công cụ không ổn định
+### When tests are flaky or tools are unstable
 
-Đừng để “retry đến khi xanh” trở thành cơ chế chính. Cần kiểm tra dữ liệu dùng chung, race condition, timeout tùy tiện, nguồn thời gian, môi trường DB, phiên bản tool và sự khác biệt giữa cấu hình. Nếu tạm cách ly một test, phải ghi lại **khoảng trống bằng chứng** và hạn xử lý.
+Never let "retry until green" become the primary mechanism. Check shared data, race conditions, arbitrary timeouts, time sources, DB environments, tool versions, and config drift. If quarantining a test temporarily, record the **evidence gap** and a resolution deadline.
 
-## 15. Một chương trình Java “không có cảnh báo” vẫn có thể khó bảo trì
+## 15. A Java program with "zero warnings" can still be hard to maintain
 
-Hãy so sánh hai cách tổ chức:
+Compare two implementations:
 
-**Cách A:**
+**Approach A:**
 
 ~~~java
 long process(long x, boolean y, long z) {
@@ -533,7 +533,7 @@ long process(long x, boolean y, long z) {
 }
 ~~~
 
-**Cách B (minh họa cấu trúc rõ hơn):**
+**Approach B (illustrating clearer structure):**
 
 ~~~java
 long calculateAmountDueVnd(
@@ -549,156 +549,156 @@ long calculateAmountDueVnd(
 }
 ~~~
 
-Hai ví dụ có thể qua formatter/linter và có output giống nhau **trên một phần dữ liệu**, nhưng cần lưu ý:
+Both snippets may pass formatters/linters and produce the same output **on a subset of inputs**, yet note:
 
-- Phiên bản B nêu đơn vị và ý nghĩa các tham số rõ hơn.
-- **Cả hai** vẫn cần validation: số âm, coupon lớn hơn số phải trả, giới hạn `long`.
-- **Cả hai** vẫn cần xác định chính sách ngưỡng VIP; B chỉ kiểm tra cờ `vip`, chưa thể hiện ngưỡng.
-- Phải xác nhận ý nghĩa công thức: `a * 90 / 100` và `a - a / 10` có thể **khác kết quả với một số giá trị không chia hết cho 10**, do phép chia số nguyên và thứ tự làm tròn.
+- Approach B makes units and parameter meanings far clearer.
+- **Both** still need validation: negative numbers, coupon exceeding subtotal, `long` bounds.
+- **Both** still require defining the VIP threshold policy; B only checks a `vip` flag without expressing a threshold.
+- Formula semantics must be confirmed: `a * 90 / 100` and `a - a / 10` can **produce different results for numbers not divisible by 10**, due to integer division and rounding order.
 
-Vì vậy, không nên coi “phiên bản B dễ đọc hơn” là lý do để thay A **mà không kiểm thử tương đương hành vi** hoặc xác nhận thay đổi nghiệp vụ. Đây là ví dụ về mối quan hệ giữa **readability**, **correctness** và khả năng giới hạn của kiểm tra tự động.
+Therefore, never treat "Approach B is more readable" as justification to replace A **without verifying behavioral equivalence** or confirming a business change. This demonstrates the interplay between **readability**, **correctness**, and limits of automated checks.
 
-### Một lỗi khi biến chỉ số thành mục tiêu
+### Pitfalls when metrics become the goal
 
-Nếu tiêu chí đánh giá cá nhân là “không còn cảnh báo” hoặc “coverage 100%”, một số hành vi không mong muốn có thể xuất hiện:
+If individual performance is judged by "zero warnings" or "100% coverage," undesired behaviors emerge:
 
-- Xóa hoặc bỏ qua code khó kiểm tra thay vì hiểu rủi ro.
-- Viết test chỉ để chạy qua dòng, không có kỳ vọng có ý nghĩa.
-- Suppress nhiều cảnh báo mà không điều tra.
-- Chia code vụn để đạt giới hạn số dòng mà làm rối luồng.
-- Chọn cấu hình scanner ít báo để dashboard đẹp hơn.
+- Deleting or excluding hard-to-test code instead of understanding its risk.
+- Writing tests merely to execute lines without meaningful assertions.
+- Suppressing warnings en masse without investigation.
+- Fragmenting cohesive code just to satisfy line-count caps, obscuring control flow.
+- Picking permissive scanner configs to make dashboards look cleaner.
 
-**Chỉ số phải hỗ trợ quyết định**, không trở thành sự thay thế cho mục tiêu chất lượng thực. Khi thước đo thành mục tiêu duy nhất, việc tối ưu thước đo có thể làm giảm giá trị mà nó định đại diện.
+**Metrics must inform decisions**, never substitute for real quality goals. When a measure becomes the sole target, optimizing the measure can degrade the very property it represents.
 
-## 16. Cách review một pull request có báo cáo công cụ
+## 16. How to review a pull request with tool reports
 
-Một reviewer không cần tự chạy lại từng phép kiểm nếu CI đáng tin, nhưng cần đọc **phạm vi và tác động** của các thay đổi. Có thể hỏi:
+A reviewer need not rerun every check manually if CI is trustworthy, yet must inspect **scope and impact** of changes. Ask:
 
-1. **Thay đổi gì?** Logic nghiệp vụ, API, dữ liệu, quyền, dependency, cấu hình hay chỉ format?
-2. **Rủi ro mới là gì?** Sai ngưỡng, sai owner/tenant, tràn số, retry trùng, rò rỉ tài nguyên?
-3. **Tool nào đã chạy?** Những check nào thực sự được cấu hình, pass/skip/fail?
-4. **Test nào bảo vệ hợp đồng mới?** Có trường hợp biên và trường hợp lỗi không?
-5. **Có cảnh báo bị suppress hoặc gate được bỏ qua không?** Lý do và phạm vi là gì?
-6. **Có thay đổi bên ngoài ranh giới unit test không?** Database, JSON, external service, event, permission?
-7. **Các chỉ số có đại diện không?** Coverage và benchmark có cùng phạm vi với rủi ro đang xem xét?
-8. **Có cần rollout/rollback hoặc monitoring riêng không?** Nhất là với dữ liệu và hợp đồng công khai.
+1. **What changed?** Business logic, APIs, data, permissions, dependencies, config, or formatting only?
+2. **What new risks exist?** Wrong thresholds, broken owner/tenant checks, overflow, duplicate retries, resource leaks?
+3. **Which tools ran?** Which checks were actually configured and passed/skipped/failed?
+4. **Which tests guard the new contract?** Are edge and failure cases covered?
+5. **Were any warnings suppressed or gates bypassed?** What is the reason and scope?
+6. **Did anything change outside unit-test boundaries?** Database, JSON, external services, events, permissions?
+7. **Are metrics representative?** Do coverage and benchmarks match the risk being reviewed?
+8. **Is a rollout/rollback plan or targeted monitoring needed?** Especially for data and public contracts.
 
-### Ví dụ nhận xét review có ích
+### Example helpful review comment
 
-> “CI đã qua Checkstyle và unit tests. Tuy nhiên, thay đổi này chuyển điều kiện VIP từ `>=` sang `>`; các bài test hiện tại chỉ có giá trị cao hơn ngưỡng. Theo chính sách giảm từ 1.000.000 VND, cần bổ sung test đúng ngưỡng và kiểm tra số tiền gửi gateway. Khi đó kết quả CI mới cung cấp bằng chứng cho rủi ro của PR.”
+> "CI passed Checkstyle and unit tests. However, this change alters the VIP condition from `>=` to `>`; existing tests only exercise values above the threshold. Under the policy granting discounts from 1,000,000 VND, add an exact-threshold test and verify the amount sent to the gateway. Only then will CI results provide evidence covering this PR's risk."
 
-Nhận xét này không phủ nhận giá trị tool. Nó chỉ ra **khoảng trống giữa điều được kiểm và điều cần bảo đảm**.
+This comment does not dismiss tool value. It highlights **the gap between what was checked and what must be guaranteed**.
 
-## 17. Checklist thiết kế hệ thống kiểm tra tự động
+## 17. Checklist for designing an automated checking system
 
-- [ ] Tôi có mô tả **mục tiêu chất lượng** trước khi chọn công cụ.
-- [ ] Mỗi rule hoặc test quan trọng gắn được với rủi ro/hợp đồng cụ thể.
-- [ ] Tôi biết phạm vi công cụ, phiên bản, cấu hình và file/module được quét.
-- [ ] Tôi phân biệt lỗi được chứng minh với cảnh báo cần điều tra.
-- [ ] Tôi không suy “linter xanh”, “coverage cao”, “scanner sạch” hoặc “CI xanh” thành không còn lỗi.
-- [ ] Test có assertion đúng nghiệp vụ và bao phủ các trường hợp biên/hỏng quan trọng.
-- [ ] Ranh giới DB, API, message broker hoặc payment gateway được kiểm tra khi rủi ro nằm ở đó.
-- [ ] Kiểm tra bảo mật bao gồm quyền theo **đối tượng/tenant** chứ không chỉ token hợp lệ.
-- [ ] Benchmark mô tả workload, đơn vị, điểm đo, latency/throughput/lỗi và môi trường.
-- [ ] Quality gate có chủ sở hữu, ngưỡng hợp lý và đường xử lý ngoại lệ có lý do.
-- [ ] Suppression có phạm vi, bằng chứng và thời điểm xem lại; không dùng bỏ qua toàn cục để che kết quả.
-- [ ] CI thực sự chạy những bước được tuyên bố; task bị skip được nhận diện.
-- [ ] Tôi cân bằng phản hồi nhanh với bằng chứng bổ sung cho rủi ro tích hợp lớn.
-- [ ] Review và vận hành sau triển khai vẫn có vai trò đối với những điều kiểm tra tự động chưa thể chứng minh.
+- [ ] I defined **quality goals** before picking tools.
+- [ ] Every important rule or test maps to a concrete risk/contract.
+- [ ] I know tool scopes, versions, configs, and scanned files/modules.
+- [ ] I distinguish proven defects from warnings needing investigation.
+- [ ] I do not equate "linter green," "high coverage," "clean scanner," or "green CI" with zero bugs.
+- [ ] Tests carry business-accurate assertions covering key boundary and failure cases.
+- [ ] DB, API, message broker, or payment gateway boundaries are tested where risks reside.
+- [ ] Security checks cover **object/tenant-level** authorization, not merely valid tokens.
+- [ ] Benchmarks specify workload, units, measurement points, latency/throughput/errors, and environment.
+- [ ] Quality gates have owners, sound thresholds, and justified exception paths.
+- [ ] Suppressions carry scope, evidence, and review dates; no global skips hide results.
+- [ ] CI genuinely runs claimed steps; skipped tasks are surfaced.
+- [ ] I balance fast feedback against deeper evidence for major integration risks.
+- [ ] Human review and post-release observability remain active for what automation cannot prove.
 
-## 18. Những ngộ nhận thường gặp
+## 18. Common misconceptions
 
-**“Build xanh nghĩa là mã tốt.”** Build xanh chỉ cho biết các bước trong build đã hoàn thành theo điều kiện đã cấu hình.
+**"Green build means good code."** A green build only shows build steps completed per configured conditions.
 
-**“Formatter làm code sạch.”** Formatter thống nhất hình thức; không quyết định chính sách nghiệp vụ, ranh giới bảo mật hoặc tính đúng đắn.
+**"Formatters make code clean."** Formatters unify layout; they do not decide business policy, security boundaries, or correctness.
 
-**“Static analyzer không báo gì nghĩa là không có bug.”** Công cụ chỉ xem được các pattern và mô hình mà nó hỗ trợ, dưới cấu hình đã chạy.
+**"Zero static analyzer warnings mean zero bugs."** Tools only inspect patterns and models they support under the executed config.
 
-**“100% coverage nghĩa là mọi hành vi đã được kiểm tra.”** Coverage cho biết mã đã chạy, không bảo đảm assertions chính xác hoặc đủ kịch bản.
+**"100% coverage means all behaviors were tested."** Coverage shows code executed, not that assertions are right or scenarios complete.
 
-**“Càng nhiều test thì chất lượng chắc chắn càng cao.”** Một tập test trùng lặp, thiếu assertion và flaky có thể đem lại ít bằng chứng hơn vài test chọn đúng rủi ro.
+**"More tests always mean higher quality."** Duplicated, assertion-free, and flaky tests can yield less evidence than a few risk-targeted tests.
 
-**“Quét dependency sạch nghĩa là toàn bộ ứng dụng an toàn.”** SCA không kiểm soát hết lỗi do mã ứng dụng và cấu hình hoặc lỗ hổng chưa biết.
+**"Clean dependency scan means the whole application is safe."** SCA does not cover application-code bugs, misconfigurations, or undisclosed vulnerabilities.
 
-**“Mọi cảnh báo đều là bug thật.”** False positive tồn tại; cần điều tra theo rule và ngữ cảnh trước khi kết luận.
+**"Every warning is a real bug."** False positives exist; investigate against rules and context before concluding.
 
-**“Một cảnh báo false positive cho phép tắt cả scanner.”** Ngoại lệ nên hẹp, có lý do và được xem lại; không làm mất các tín hiệu hữu ích khác.
+**"One false positive justifies turning off the whole scanner."** Exceptions should stay narrow, justified, and reviewed rather than silencing valuable signals.
 
-**“Tối ưu cho điểm quality gate là tối ưu chất lượng.”** Nếu thước đo không khớp rủi ro, đạt điểm có thể tạo cảm giác an toàn giả.
+**"Optimizing quality-gate scores means optimizing quality."** When metrics miss real risks, passing scores foster false security.
 
-**“Chạy thật nhiều E2E là tốt hơn unit test.”** Các cấp test bổ sung nhau; kiểm tra công thức ở cấp thấp thường nhanh và dễ chẩn đoán hơn.
+**"Running tons of E2E tests beats unit tests."** Test layers complement one another; checking formulas at lower tiers is faster and easier to diagnose.
 
-**“Một benchmark cục bộ tốt là bằng chứng hệ thống chịu tải.”** JMH và load test có ranh giới khác nhau; cần đo lại ở mức ứng dụng.
+**"A good local benchmark proves production capacity."** JMH and load tests have different boundaries; measure again at the application level.
 
-**“Quy tắc do máy áp dụng thì khách quan tuyệt đối.”** Kết quả chạy rule có thể nhất quán, nhưng **lựa chọn rule, ngưỡng, phạm vi và điều kiện ngoại lệ** vẫn là quyết định của con người dựa trên rủi ro.
+**"Machine-enforced rules are completely objective."** Rule execution may be consistent, yet **choosing rules, thresholds, scope, and exception terms** remains a human risk-based decision.
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-### Bài tập A — công cụ nào biết được điều gì?
+### Exercise A — what does each tool know?
 
-Một PR thay:
+A PR changes:
 
 ~~~java
 if (vip && totalVnd >= 1_000_000L) { ... }
 ~~~
 
-thành:
+to:
 
 ~~~java
 if (vip && totalVnd > 1_000_000L) { ... }
 ~~~
 
-Formatter, compiler, static analysis và test hiện tại đều xanh. Hãy trả lời:
+Formatter, compiler, static analysis, and existing tests all pass. Answer:
 
-1. Lỗi nào có thể xuất hiện nếu yêu cầu là “từ 1.000.000 VND trở lên”?
-2. Vì sao formatter/compiler không tự biết đây là lỗi?
-3. Hãy viết tên và kỳ vọng của một JUnit test có khả năng phát hiện thay đổi này.
-4. Khi nào nên bổ sung integration test ở ranh giới thanh toán?
-5. Tiêu chí nào cần được đưa vào review checklist của nhóm?
+1. What bug can occur if the requirement is "from 1,000,000 VND and up"?
+2. Why do the formatter and compiler not recognize this as a bug?
+3. Write the name and expectation of a JUnit test capable of catching this edit.
+4. When should integration tests be added at the payment boundary?
+5. What criterion belongs in the team's review checklist?
 
-### Bài tập B — đọc kết quả scanner
+### Exercise B — reading scanner results
 
-Một công cụ bảo mật phát hiện một thư viện có advisory. Một thành viên nói “cứ chặn mọi thứ”, thành viên khác nói “code của mình không dùng phần lỗi nên bỏ qua”. Hãy xây dựng quy trình phân loại gồm phiên bản được deploy, phạm vi ảnh hưởng, khả năng tiếp cận, biện pháp giảm thiểu, mức rủi ro, hạn sửa và bằng chứng để duy trì ngoại lệ nếu thực sự cần.
+A security tool flags a library advisory. One teammate says "block everything," while another says "our code doesn't use the buggy part so ignore it." Build a triage workflow covering deployed version, impact scope, reachability, mitigations, risk level, fix deadline, and evidence to sustain an exception if truly needed.
 
-### Bài tập C — coverage cao nhưng thiếu bằng chứng
+### Exercise C — high coverage yet weak evidence
 
-Module thanh toán có 95% line coverage, nhưng chỉ test happy path. Bạn sẽ chọn năm tình huống nào để tăng **giá trị bằng chứng**? Bắt buộc xét đầu vào biên, timeout, idempotency, quyền theo đối tượng và lỗi lưu dữ liệu.
+The payments module has 95% line coverage, yet tests only the happy path. Which five scenarios would you add to boost **evidence value**? Be sure to cover boundary inputs, timeouts, idempotency, object-level authorization, and storage errors.
 
-### Bài tập D — thiết kế quality gate
+### Exercise D — designing quality gates
 
-Giả sử nhóm có pipeline 45 phút, thường flaky và 200 cảnh báo cũ. Hãy đề xuất:
+Suppose a team has a 45-minute pipeline, frequent flakiness, and 200 legacy warnings. Propose:
 
-- Check nào nên chạy sớm trên PR để có tín hiệu nhanh?
-- Cách phân biệt cảnh báo mới và nợ cũ?
-- Trường hợp nào được phép suppression và cần ghi điều gì?
-- Test tích hợp nào phải giữ vì rủi ro cao?
-- Cách đo xem quy trình cải tiến có giảm lỗi thật, thay vì chỉ giảm số cảnh báo?
+- Which checks should run early on PRs for fast feedback?
+- How to separate new warnings from legacy debt?
+- When suppressions are allowed and what they must record?
+- Which integration tests must remain due to high risk?
+- How to measure whether process improvements reduce real bugs rather than merely warning counts?
 
-### Bài tập E — xác minh một claim
+### Exercise E — verifying a claim
 
-Một dashboard ghi: “Quality score = A, không có vulnerability mới, coverage 90%, code smells = 0”. Bạn sẽ ghi thế nào trong báo cáo để phân biệt **điều đã kiểm**, **điều chưa biết** và **quyết định phát hành cần thêm bằng chứng**?
+A dashboard states: "Quality score = A, 0 new vulnerabilities, coverage 90%, code smells = 0." How would you write a report separating **what was verified**, **what remains unknown**, and **what extra evidence release decisions need**?
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. Tiêu chí chất lượng, quy tắc kiểm tra và công cụ khác nhau ở đâu? Lấy một ví dụ về tính đúng đắn.
-2. Một Java formatter và một static analyzer hỗ trợ khả năng đọc bằng cách nào, và giới hạn của chúng là gì?
-3. Vì sao mã compile được vẫn có thể vi phạm quyền truy cập hoặc tính sai tiền?
-4. Một unit test xanh chứng minh điều gì? Điều gì nằm ngoài phạm vi của nó?
-5. Vì sao branch/line coverage cao không đồng nghĩa nhiều hành vi quan trọng đã được xác minh?
-6. Mutation testing giúp phát hiện loại khoảng trống nào và giới hạn của mutation score là gì?
-7. Phân biệt SAST, SCA và kiểm thử authorization theo từng đối tượng.
-8. Khi quét phụ thuộc báo nguy cơ nhưng không biết có được dùng tại runtime hay không, cần thu bằng chứng gì?
-9. “CI xanh” cần kèm những thông tin nào để có thể diễn giải đáng tin?
-10. Nếu check ở CI không hề được nối vào task chạy, có thể kết luận gì từ việc task `check` pass?
-11. Một quality gate quá tập trung vào coverage có thể khuyến khích hành vi không mong muốn nào?
-12. True positive, false positive và false negative khác nhau thế nào?
-13. Vì sao suppression phải có lý do, phạm vi và thời gian xem lại?
-14. Tại sao microbenchmark nhanh hơn chưa chứng minh latency API tốt hơn?
-15. Khi nào test tích hợp quan trọng hơn unit test đối với lỗi database hoặc cổng thanh toán?
-16. Nêu một ví dụ lỗi bảo mật do thiếu kiểm tra theo tenant mà linter không tự chứng minh được.
-17. Làm thế nào để đánh giá chi phí phản hồi của một công cụ ngoài thời gian chạy?
-18. Khi có chỉ số đẹp nhưng người dùng vẫn gặp lỗi, nhóm nên điều chỉnh **công cụ hay tiêu chí** theo trình tự nào?
+1. How do quality criteria, check rules, and tools differ? Give an example involving correctness.
+2. How do a Java formatter and a static analyzer support readability, and what are their limits?
+3. Why can code that compiles cleanly still violate access control or miscalculate prices?
+4. What does a green unit test prove? What lies outside its scope?
+5. Why does high branch/line coverage not mean key behaviors were verified?
+6. What kinds of gaps does mutation testing uncover, and what are the limits of mutation score?
+7. Distinguish SAST, SCA, and object-level authorization testing.
+8. When a dependency scan flags a risk without showing runtime usage, what evidence must be gathered?
+9. What details must accompany "green CI" to interpret it reliably?
+10. If a CI check is not wired into the executed task, what can be concluded from `check` passing?
+11. What undesirable behaviors can an overly coverage-centric quality gate incentivize?
+12. How do true positives, false positives, and false negatives differ?
+13. Why must suppressions include rationale, scope, and review timing?
+14. Why does a faster microbenchmark not prove better API latency?
+15. When are integration tests more important than unit tests for database or payment-gateway bugs?
+16. Give an example of a security bug from missing per-tenant checks that linters cannot prove automatically.
+17. How do you evaluate a tool's feedback cost beyond execution duration?
+18. When metrics look great yet users still hit bugs, in what order should the team adjust **tools versus criteria**?
 
-## Ghi nhớ
+## Key takeaways
 
-**Công cụ kiểm tra tự động không phải định nghĩa của chất lượng mã nguồn.** Chất lượng bắt đầu từ những thuộc tính và hợp đồng cần được bảo vệ; công cụ là phương tiện thu bằng chứng có phạm vi và giới hạn. Hãy gắn từng check với rủi ro cụ thể, dùng formatter và phân tích tĩnh để giảm lỗi lặp lại, dùng test để xác minh hành vi, dùng scan và đo lường cho các ranh giới thích hợp, rồi kết hợp review và quan sát thực tế. Một pipeline tốt không chỉ “xanh” mà còn cho phép trả lời rõ **đã kiểm tra điều gì, chưa kiểm tra điều gì và vì sao bằng chứng hiện có đủ hoặc chưa đủ để ra quyết định**.
+**Automated checking tools are not the definition of code quality.** Quality begins with the properties and contracts needing protection; tools are means of collecting scoped, bounded evidence. Tie each check to concrete risks, use formatters and static analysis to catch repetitive mistakes, use tests to verify behavior, use scans and measurements at appropriate boundaries, and pair them with reviews and real-world observability. A strong pipeline is not merely "green"—it lets you answer clearly **what was checked, what was not checked, and why current evidence is or is not sufficient to decide**.

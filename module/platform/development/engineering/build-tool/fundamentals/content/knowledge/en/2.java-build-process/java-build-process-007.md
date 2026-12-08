@@ -1,24 +1,24 @@
-# Chạy kiểm thử trong chuỗi build: đầu vào và kết quả
+# Running Tests in the Build Chain: Inputs and Outcomes
 
-Kiểm thử là một bước xác minh trong quy trình build. Khi chạy `test`, Gradle chuẩn bị mã nguồn và tài nguyên dành cho kiểm thử, tạo classpath cần thiết, tìm các test phù hợp, thực thi chúng rồi thu thập kết quả. Vì vậy, kết quả của một lần chạy phụ thuộc vào cả nội dung mã nguồn, cấu hình build và môi trường thực thi.
+Testing is a verification step in the build process. When running `test`, Gradle prepares test source code and test resources, builds the required classpath, discovers matching tests, executes them, and collects the results. Thus, the outcome of a run depends on the source code contents, build configuration, and execution environment.
 
-Để đọc đúng kết quả, cần phân biệt ba việc: **đầu vào nào được dùng**, **những task nào đã chạy trong task graph**, và **kết quả kiểm thử nói lên điều gì**. Một dòng `BUILD SUCCESSFUL` chỉ cho biết các task được thực thi trong lần build đó đã hoàn tất thành công; cần xem trạng thái của task `test` và báo cáo để biết kiểm thử thực sự đã chạy đến đâu.
+To interpret results accurately, distinguish three things: **which inputs were used**, **which tasks ran in the task graph**, and **what the test results indicate**. A `BUILD SUCCESSFUL` line only indicates that the tasks executed in that build completed without error; you must check the status of the `test` task and its reports to know what tests actually ran.
 
-## 1. Vị trí của kiểm thử trong chuỗi build
+## 1. Where Testing Fits in the Build Chain
 
-Trong một dự án Java dùng Gradle Java Plugin, mã kiểm thử thường nằm trong source set `test`, tách biệt với mã ứng dụng ở source set `main`:
+In a Java project using the Gradle Java Plugin, test code typically lives in the `test` source set, separate from application code in the `main` source set:
 
 ```text
 src/
 ├── main/
-│   ├── java/          # Mã nguồn chính
-│   └── resources/     # Tài nguyên dùng khi chạy ứng dụng
+│   ├── java/          # Main source code
+│   └── resources/     # Resources used when running the application
 └── test/
-    ├── java/          # Mã nguồn kiểm thử
-    └── resources/     # Tài nguyên dành riêng cho kiểm thử
+    ├── java/          # Test source code
+    └── resources/     # Resources specific to testing
 ```
 
-Gradle cung cấp các task để xử lý hai nhóm nguồn này. Với cấu hình Java thông thường, chuỗi phụ thuộc có thể hình dung như sau:
+Gradle provides tasks to process both source groups. Under a standard Java configuration, the dependency chain can be visualized as follows:
 
 ```mermaid
 flowchart TD
@@ -34,33 +34,33 @@ flowchart TD
     H --> J
 ```
 
-Ý nghĩa của các task chính:
+Meaning of the main tasks:
 
-| Task | Vai trò |
+| Task | Role |
 |---|---|
-| `compileJava` | Biên dịch mã nguồn chính trong `src/main/java`. |
-| `processResources` | Sao chép và xử lý tài nguyên của source set `main`. |
-| `classes` | Gom các bước cần thiết để tạo đầu ra của mã nguồn chính. |
-| `compileTestJava` | Biên dịch mã nguồn trong `src/test/java` bằng classpath kiểm thử. |
-| `processTestResources` | Chuẩn bị tài nguyên trong `src/test/resources`. |
-| `testClasses` | Gom đầu ra đã biên dịch và tài nguyên của source set `test`. |
-| `test` | Thực thi các kiểm thử được phát hiện theo cấu hình. |
-| `check` | Task vòng đời dành cho kiểm tra chất lượng; với Java Plugin, task này phụ thuộc vào `test` và có thể nhận thêm các kiểm tra khác. |
-| `build` | Task build tổng hợp; phụ thuộc vào việc đóng gói (`assemble`) và kiểm tra (`check`). |
+| `compileJava` | Compiles main source code in `src/main/java`. |
+| `processResources` | Copies and processes resources of the `main` source set. |
+| `classes` | Aggregates the steps needed to produce outputs for main source code. |
+| `compileTestJava` | Compiles source code in `src/test/java` using the test classpath. |
+| `processTestResources` | Prepares resources in `src/test/resources`. |
+| `testClasses` | Aggregates compiled outputs and resources of the `test` source set. |
+| `test` | Executes discovered tests according to configuration. |
+| `check` | Lifecycle task for quality verification; with the Java Plugin, it depends on `test` and can include additional checks. |
+| `build` | Aggregate build task; depends on packaging (`assemble`) and verification (`check`). |
 
-Sơ đồ biểu diễn quan hệ phụ thuộc để dễ theo dõi, không phải cam kết rằng Gradle luôn chạy mọi task theo một danh sách tuyến tính cố định. Gradle xây dựng một đồ thị task từ yêu cầu đầu vào và các quan hệ `dependsOn`; task độc lập có thể được thực thi theo thứ tự khác hoặc song song nếu cấu hình cho phép.
+The diagram illustrates dependency relationships for clarity; it is not a promise that Gradle always runs tasks in a fixed linear list. Gradle constructs a task graph from the requested tasks and `dependsOn` relationships; independent tasks may run in a different order or in parallel if configuration allows.
 
-Khi yêu cầu `test`, Gradle chỉ cần thực hiện các task nằm trong đồ thị phụ thuộc của `test`. Khi yêu cầu `check`, `test` trở thành một phần của quy trình kiểm tra. Khi yêu cầu `build`, Gradle thực hiện cả nhánh đóng gói và nhánh kiểm tra. Vì thế, chạy `test`, `check` và `build` có phạm vi công việc khác nhau.
+When requesting `test`, Gradle only needs to run tasks in the dependency graph of `test`. When requesting `check`, `test` becomes part of the verification workflow. When requesting `build`, Gradle executes both the packaging branch and the verification branch. Therefore, running `test`, `check`, and `build` covers different scopes of work.
 
-## 2. Đầu vào của một lần chạy kiểm thử
+## 2. Inputs of a Test Run
 
-Đầu vào không chỉ là file test. Có thể chia chúng thành các nhóm sau.
+Inputs are not just test files. They can be broken down into the following groups.
 
-### 2.1. Mã nguồn chính và đầu ra đã biên dịch
+### 2.1. Main Source Code and Compiled Outputs
 
-Test thường kiểm tra hành vi của mã nguồn chính. Gradle cần biên dịch source set `main` và đưa đầu ra của nó vào classpath của kiểm thử. Nếu mã nguồn chính không biên dịch được, các bước kiểm thử phụ thuộc vào nó không thể chạy bình thường.
+Tests usually verify the behavior of main source code. Gradle must compile the `main` source set and include its output on the test classpath. If main source code fails to compile, test steps depending on it cannot run normally.
 
-Ví dụ, một lớp nghiệp vụ trong `src/main/java` có thể được gọi từ test:
+For example, a business class in `src/main/java` can be called from a test:
 
 ```java
 public class PriceCalculator {
@@ -70,7 +70,7 @@ public class PriceCalculator {
 }
 ```
 
-Test dùng lớp đã biên dịch để kiểm tra hành vi:
+The test uses the compiled class to verify behavior:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -87,49 +87,49 @@ class PriceCalculatorTest {
 }
 ```
 
-Ví dụ sử dụng JUnit Jupiter. Dự án phải khai báo dependency và cấu hình test engine tương ứng thì Gradle mới có thể phát hiện và chạy test này. Chỉ đặt annotation `@Test` trong file không tự động bảo đảm framework đã được cấu hình.
+The example uses JUnit Jupiter. The project must declare the corresponding dependencies and configure the test engine so Gradle can discover and run this test. Simply placing a `@Test` annotation in a file does not automatically guarantee the framework is configured.
 
-### 2.2. Mã nguồn kiểm thử
+### 2.2. Test Source Code
 
-Các file trong `src/test/java` mô tả tình huống cần xác minh, dữ liệu đầu vào, thao tác gọi mã cần kiểm tra và điều kiện xác nhận kết quả.
+Files in `src/test/java` describe scenarios to verify, input data, calls to the code under test, and assertion conditions.
 
-Khi biên dịch test, compiler cần nhìn thấy:
+When compiling tests, the compiler needs to see:
 
-- Các lớp và phương thức mà test gọi.
-- Các API của framework kiểm thử, chẳng hạn JUnit.
-- Các thư viện phụ trợ mà test sử dụng, chẳng hạn thư viện tạo dữ liệu hoặc mock.
-- Các kiểu dữ liệu và dependency khác có mặt trên test compile classpath.
+- The classes and methods called by the tests.
+- Testing framework APIs, such as JUnit.
+- Supporting libraries used by tests, such as data generators or mocking libraries.
+- Other types and dependencies present on the test compile classpath.
 
-Lỗi cú pháp, import không hợp lệ hoặc thiếu dependency có thể làm `compileTestJava` thất bại trước khi Gradle bắt đầu thực thi test. Đây là lỗi biên dịch test, chưa phải một assertion thất bại.
+Syntax errors, invalid imports, or missing dependencies can cause `compileTestJava` to fail before Gradle begins executing tests. That is a test compilation failure, not a failed assertion.
 
-### 2.3. Tài nguyên kiểm thử
+### 2.3. Test Resources
 
-File trong `src/test/resources` được chuẩn bị cho runtime của test. Chúng có thể là JSON, XML, file cấu hình, dữ liệu mẫu, template hoặc file dùng để so sánh kết quả.
+Files in `src/test/resources` are prepared for the test runtime. They can be JSON, XML, configuration files, sample data, templates, or files used for result comparison.
 
-Ví dụ, test đọc `sample-order.json` từ classpath:
+For example, a test reads `sample-order.json` from the classpath:
 
 ```java
 try (var stream = getClass().getResourceAsStream("/sample-order.json")) {
     if (stream == null) {
         throw new IllegalStateException("Missing test resource");
     }
-    // Đọc và kiểm tra dữ liệu mẫu
+    // Read and verify sample data
 }
 ```
 
-Nếu resource bị đặt sai thư mục, sai tên hoặc không được đưa vào test runtime classpath, test có thể thất bại dù mã Java đã biên dịch thành công.
+If a resource is placed in the wrong folder, misnamed, or omitted from the test runtime classpath, the test can fail even though the Java code compiled successfully.
 
-### 2.4. Dependency dành cho compile và runtime
+### 2.4. Compile and Runtime Dependencies
 
-Gradle phân biệt dependency cần khi biên dịch test và dependency cần khi thực thi test. Với Java Plugin, các cấu hình thường gặp gồm:
+Gradle distinguishes dependencies needed when compiling tests from dependencies needed when executing tests. With the Java Plugin, common configurations include:
 
-| Configuration | Mục đích |
+| Configuration | Purpose |
 |---|---|
-| `testImplementation` | Thư viện mà mã test cần khi biên dịch và sử dụng trong test. |
-| `testCompileOnly` | Thư viện chỉ cần để biên dịch test, không được đưa vào runtime classpath theo cấu hình này. |
-| `testRuntimeOnly` | Thư viện cần khi chạy test, ví dụ test engine hoặc thành phần runtime của framework. |
+| `testImplementation` | Libraries test code needs for compilation and execution. |
+| `testCompileOnly` | Libraries needed only to compile tests, not placed on the runtime classpath by this configuration. |
+| `testRuntimeOnly` | Libraries needed when running tests, such as the test engine or framework runtime components. |
 
-Ví dụ cấu hình JUnit Jupiter trong Gradle Groovy DSL:
+Example JUnit Jupiter configuration in Gradle Groovy DSL:
 
 ```groovy
 dependencies {
@@ -142,267 +142,267 @@ tasks.named('test') {
 }
 ```
 
-Các phiên bản trong ví dụ chỉ là ký hiệu minh họa; dự án thực tế cần chọn phiên bản tương thích và có thể quản lý chúng bằng version catalog hoặc cơ chế tập trung khác. `useJUnitPlatform()` yêu cầu Gradle chạy test thông qua JUnit Platform. Nếu dự án dùng framework hoặc engine khác, cấu hình phải tương ứng với framework đó.
+Version numbers in the example are illustrative placeholders; real projects must choose compatible versions and may manage them via version catalogs or another centralized mechanism. `useJUnitPlatform()` tells Gradle to run tests through the JUnit Platform. If a project uses a different framework or engine, configuration must match that framework.
 
-Thiếu thư viện có thể gây lỗi ở hai thời điểm khác nhau:
+Missing libraries can cause errors at two different moments:
 
-- Thiếu dependency trên compile classpath: test không biên dịch được, thường thất bại tại `compileTestJava`.
-- Thiếu engine hoặc lớp cần thiết trên runtime classpath: test có thể biên dịch nhưng không được phát hiện hoặc không chạy được khi task `test` khởi động.
+- Missing dependency on the compile classpath: tests fail to compile, typically failing at `compileTestJava`.
+- Missing engine or required classes on the runtime classpath: tests may compile, yet fail to be discovered or fail to launch when the `test` task starts.
 
-### 2.5. Cấu hình phát hiện và lựa chọn test
+### 2.5. Test Discovery and Selection Configuration
 
-Task `test` cần biết framework nào sẽ chạy, lớp nào được đưa vào phạm vi, và cách khởi tạo tiến trình kiểm thử. Phạm vi có thể chịu ảnh hưởng bởi:
+The `test` task needs to know which framework to run, which classes are in scope, and how to launch the test process. Scope can be affected by:
 
-- Test engine và cấu hình framework.
-- Quy tắc include/exclude hoặc tag của framework.
-- Bộ lọc truyền từ dòng lệnh, chẳng hạn `--tests`.
-- Cấu hình riêng của task trong build script.
-- Các điều kiện khiến task bị tắt hoặc bị bỏ qua.
+- The test engine and framework configuration.
+- Include/exclude rules or framework tags.
+- Command-line filters, such as `--tests`.
+- Task-specific configuration in build scripts.
+- Conditions that disable or skip the task.
 
-Ví dụ chỉ chạy một lớp test:
+Example running a single test class:
 
 ```bash
 ./gradlew test --tests "com.example.PriceCalculatorTest"
 ```
 
-Trên Windows có thể dùng wrapper `gradlew.bat`:
+On Windows, you can use the `gradlew.bat` wrapper:
 
 ```powershell
 .\gradlew.bat test --tests "com.example.PriceCalculatorTest"
 ```
 
-Bộ lọc giúp khoanh vùng lỗi và rút ngắn vòng lặp phát triển. Tuy nhiên, kết quả của một lần chạy có lọc chỉ phản ánh các test khớp bộ lọc; nó không chứng minh toàn bộ test suite đều đạt.
+Filters help isolate failures and shorten the development loop. However, the result of a filtered run only reflects tests matching the filter; it does not prove the entire test suite passes.
 
-### 2.6. Môi trường thực thi
+### 2.6. Execution Environment
 
-Test chạy trong một môi trường cụ thể. Những yếu tố có thể ảnh hưởng đến kết quả gồm:
+Tests execute within a concrete environment. Factors that can affect outcomes include:
 
-- Phiên bản JDK và các tùy chọn JVM.
-- Hệ điều hành, kiến trúc, locale, timezone và encoding mặc định.
-- Biến môi trường, system properties và working directory.
-- File, thư mục tạm, quyền truy cập và cổng mạng.
-- Database, message broker, HTTP service hoặc hệ thống ngoài mà integration test cần.
-- Dữ liệu tồn tại từ lần chạy trước và trạng thái dùng chung giữa các test.
+- JDK version and JVM options.
+- Operating system, architecture, locale, timezone, and default encoding.
+- Environment variables, system properties, and working directory.
+- Files, temporary directories, permissions, and network ports.
+- Databases, message brokers, HTTP services, or external systems needed by integration tests.
+- Leftover data from previous runs and shared state across tests.
 
-Một test chỉ chạy ổn trên máy của một lập trình viên có thể thất bại trong CI nếu môi trường CI thiếu service, dùng cấu hình khác hoặc không có biến môi trường cần thiết. Với test cần dịch vụ ngoài, phải xác định rõ ai khởi động dịch vụ, cấu hình kết nối lấy từ đâu và dữ liệu được tạo, dọn dẹp như thế nào.
+A test that runs reliably on one developer's machine may fail in CI if the CI environment lacks a service, uses different settings, or omits required environment variables. For tests requiring external services, it must be clear who starts the service, where connection settings come from, and how data is created and cleaned up.
 
-Đầu vào môi trường nên được khai báo và kiểm soát rõ ràng. Test đơn vị thường nên tránh phụ thuộc mạng hoặc dịch vụ đang chạy bên ngoài; test tích hợp có thể dùng các dịch vụ thật hoặc môi trường thử nghiệm, nhưng cần có bước chuẩn bị và thu hồi tài nguyên tương ứng.
+Environment inputs should be explicitly declared and controlled. Unit tests should generally avoid depending on the network or externally running services; integration tests may use real services or test environments, provided there are corresponding setup and teardown steps.
 
-## 3. Gradle xử lý đầu vào như thế nào?
+## 3. How Does Gradle Process Inputs?
 
-Khi nhận yêu cầu chạy task, Gradle thực hiện cấu hình build để xác định project, plugin, task và quan hệ phụ thuộc. Sau đó Gradle tạo task graph cho yêu cầu hiện tại và thực thi các task cần thiết.
+When receiving a task request, Gradle configures the build to determine projects, plugins, tasks, and dependency relationships. Gradle then builds the task graph for the current request and executes the required tasks.
 
-Đối với kiểm thử, luồng khái quát là:
+For testing, the general flow is:
 
-1. Gradle cấu hình task và các dependency liên quan.
-2. Mã nguồn chính được biên dịch và tài nguyên chính được chuẩn bị khi cần.
-3. Mã nguồn test được biên dịch; tài nguyên test được chuẩn bị.
-4. Task `test` tạo môi trường thực thi và classpath cho test.
-5. Framework hoặc test engine phát hiện các test thuộc phạm vi.
-6. Các test được thực thi; Gradle nhận sự kiện và kết quả từ tiến trình test.
-7. Gradle ghi kết quả và tạo báo cáo theo cấu hình.
-8. Kết quả của `test` được truyền về các task phụ thuộc như `check` và `build`.
+1. Gradle configures tasks and related dependencies.
+2. Main source code is compiled and main resources are prepared as needed.
+3. Test source code is compiled; test resources are prepared.
+4. The `test` task sets up the execution environment and test classpath.
+5. The framework or test engine discovers tests within scope.
+6. Tests are executed; Gradle receives events and outcomes from the test process.
+7. Gradle writes results and generates reports as configured.
+8. The outcome of `test` is propagated to dependent tasks such as `check` and `build`.
 
-Gradle thường thực thi test trong tiến trình worker riêng để tách việc chạy test khỏi tiến trình điều phối build. Cấu hình của task có thể điều chỉnh cách chia tiến trình, số lượng fork và mức song song. Nếu test dùng chung file, cổng hoặc dữ liệu mutable, chạy song song có thể làm lộ lỗi tranh chấp mà chạy tuần tự chưa thể hiện.
+Gradle usually runs tests in separate worker processes to isolate test execution from the build orchestration process. Task configuration can adjust process forking, fork counts, and parallelism. If tests share files, ports, or mutable data, parallel execution can expose race conditions that sequential execution did not reveal.
 
-### 3.1. Đầu vào task và tính up-to-date
+### 3.1. Task Inputs and Up-to-Date Checking
 
-Gradle theo dõi các đầu vào và đầu ra mà task khai báo. Với những task có đầu vào và đầu ra được mô tả phù hợp, Gradle có thể xác định task có cần chạy lại hay không.
+Gradle tracks inputs and outputs declared by tasks. For tasks with properly described inputs and outputs, Gradle can determine whether a task needs to run again.
 
-Ví dụ, khi mã nguồn test, mã nguồn chính, tài nguyên hoặc dependency liên quan thay đổi, task kiểm thử có thể cần thực thi lại. Nếu đầu vào không đổi và đầu ra hợp lệ, Gradle có thể đánh dấu task `UP-TO-DATE`. Nếu build cache được cấu hình và có kết quả phù hợp, Gradle có thể khôi phục đầu ra từ cache (`FROM-CACHE`).
+For example, when test source code, main source code, resources, or related dependencies change, the test task may need to re-run. If inputs are unchanged and outputs remain valid, Gradle can mark the task `UP-TO-DATE`. If the build cache is configured and a matching entry exists, Gradle can restore outputs from cache (`FROM-CACHE`).
 
-Điều này có nghĩa một lần chạy build không nhất thiết thực thi lại mọi test. Cần đọc trạng thái task để phân biệt test vừa chạy với đầu ra được tái sử dụng từ lần chạy trước. Muốn yêu cầu chạy lại task để điều tra, có thể dùng:
+This means a build run does not necessarily re-execute every test. Check task statuses to distinguish freshly executed tests from outputs reused from a prior run. To force re-running a task during investigation, use:
 
 ```bash
 ./gradlew test --rerun-tasks
 ```
 
-Lệnh này buộc task được yêu cầu thực thi lại, nhưng không tự sửa được test phụ thuộc vào trạng thái ngoài hoặc có tính ngẫu nhiên.
+This command forces the requested tasks to re-execute, though it will not fix tests that rely on external state or are flaky.
 
-Gradle chỉ có thể đưa ra quyết định chính xác trong phạm vi đầu vào/đầu ra mà build khai báo và công cụ nhận biết. Nếu test đọc một file ngoài project, gọi dịch vụ từ xa hoặc phụ thuộc vào dữ liệu ẩn mà không thể hiện trong cấu hình task, thay đổi của dữ liệu đó có thể không được phản ánh đầy đủ trong quyết định up-to-date/cache. Vì vậy, test nên hạn chế trạng thái ẩn và khai báo rõ các điều kiện môi trường cần thiết.
+Gradle can only make accurate decisions within the scope of inputs/outputs declared by the build and understood by the tool. If a test reads a file outside the project, calls a remote service, or depends on hidden data not represented in task configuration, changes to that data may not be fully reflected in up-to-date/cache decisions. Therefore, tests should minimize hidden state and explicitly declare required environment conditions.
 
-## 4. Kết quả của một lần chạy kiểm thử
+## 4. Outcomes of a Test Run
 
-Kết quả cần được đọc ở nhiều mức. Không nên chỉ nhìn một dòng tổng kết ở cuối terminal.
+Outcomes need to be read at multiple levels. Do not look only at a single summary line at the end of the terminal output.
 
-### 4.1. Kết quả của từng test
+### 4.1. Individual Test Outcomes
 
-Framework kiểm thử thường báo trạng thái cho từng test case:
+Testing frameworks usually report a status for each test case:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Passed | Test chạy và các điều kiện xác nhận đều đạt. |
-| Failed | Test đã chạy nhưng assertion hoặc thao tác trong test phát sinh lỗi. |
-| Skipped/Disabled | Test không được thực thi theo điều kiện hoặc cấu hình của framework. |
+| Passed | The test ran and all assertions succeeded. |
+| Failed | The test ran, but an assertion or operation in the test threw an error. |
+| Skipped/Disabled | The test was not executed due to framework conditions or configuration. |
 
-Tên trạng thái và cách hiển thị chi tiết phụ thuộc framework. Một test bị skip không tương đương với một test đã pass: nó không cung cấp bằng chứng rằng hành vi được kiểm tra đang đúng.
+Exact status names and display details depend on the framework. A skipped test is not equivalent to a passed test: it provides no evidence that the tested behavior works correctly.
 
-### 4.2. Kết quả của task `test`
+### 4.2. Outcome of the `test` Task
 
-Gradle tổng hợp kết quả thực thi thành trạng thái task. Các trạng thái thường gặp:
+Gradle summarizes execution results into a task outcome. Common task outcomes:
 
-| Trạng thái task | Cách hiểu |
+| Task Outcome | Interpretation |
 |---|---|
-| `SUCCESS` | Task đã thực thi và hoàn tất thành công. Với `test`, không có test failure làm task thất bại. |
-| `FAILED` | Task thất bại, có thể do test fail hoặc lỗi trong quá trình chuẩn bị/thực thi. |
-| `UP-TO-DATE` | Gradle xác định đầu ra hiện tại còn hợp lệ nên không cần thực thi lại task. |
-| `FROM-CACHE` | Gradle khôi phục đầu ra phù hợp từ build cache. |
-| `NO-SOURCE` | Task không có nguồn phù hợp để xử lý. Cần kiểm tra vì có thể dự án chưa có test hoặc source set không được đặt/cấu hình như dự kiến. |
-| `SKIPPED` | Task không chạy do điều kiện, cấu hình hoặc bị loại khỏi yêu cầu thực thi. |
+| `SUCCESS` | The task executed and completed successfully. For `test`, no test failures caused the task to fail. |
+| `FAILED` | The task failed, either because a test failed or due to an error during setup/execution. |
+| `UP-TO-DATE` | Gradle determined existing outputs are still valid, so the task did not need to re-run. |
+| `FROM-CACHE` | Gradle restored matching outputs from the build cache. |
+| `NO-SOURCE` | The task had no matching sources to process. Investigate, as the project might have no tests yet or the source set may not be located/configured as expected. |
+| `SKIPPED` | The task did not run due to conditions, configuration, or being excluded from the execution request. |
 
-Các trạng thái này mô tả task, không phải trạng thái của từng test case. Chẳng hạn `UP-TO-DATE` không có nghĩa các test vừa được chạy lại; `SKIPPED` cũng không thể được diễn giải thành “mọi test đều đạt”.
+These statuses describe the task, not individual test cases. For instance, `UP-TO-DATE` does not mean tests just ran again; `SKIPPED` also cannot be interpreted as "all tests passed."
 
-### 4.3. Báo cáo kiểm thử
+### 4.3. Test Reports
 
-Với cấu hình Java Plugin mặc định, task `test` thường tạo hai loại đầu ra chính trong thư mục `build/`:
+Under the default Java Plugin configuration, the `test` task typically generates two main outputs inside `build/`:
 
 ```text
 build/
 ├── test-results/
-│   └── test/                 # Kết quả dạng XML và dữ liệu kiểm thử
+│   └── test/                 # XML results and test execution data
 └── reports/
     └── tests/
         └── test/
-            └── index.html    # Báo cáo HTML để xem trong trình duyệt
+            └── index.html    # HTML report for viewing in a browser
 ```
 
-Đường dẫn có thể thay đổi nếu build script tùy chỉnh `Test` task hoặc report destination. Báo cáo HTML thuận tiện để đọc tổng quan, đi vào từng lớp/test và xem stack trace. Báo cáo XML phù hợp cho CI server hoặc hệ thống tổng hợp kết quả tự động.
+Paths can change if the build script customizes the `Test` task or report destinations. The HTML report is convenient for reading summaries, drilling into individual classes/tests, and viewing stack traces. XML reports are suited for CI servers or automated result aggregation systems.
 
-Khi task thất bại, báo cáo vẫn có thể chứa các test đã chạy trước thời điểm lỗi. Vì vậy, hãy mở báo cáo để xem số lượng test, test thất bại, test bị bỏ qua và nguyên nhân chi tiết. Không suy luận rằng không có báo cáo đồng nghĩa với mọi test đều đạt; task có thể đã dừng trước khi đến giai đoạn thực thi hoặc báo cáo.
+When a task fails, reports may still contain tests that ran prior to the failure. Open the report to check test counts, failed tests, skipped tests, and detailed causes. Do not assume that the absence of a report means all tests passed; the task might have stopped before reaching the execution or reporting stage.
 
-### 4.4. Mã thoát của lệnh build
+### 4.4. Exit Code of the Build Command
 
-Khi chạy Gradle từ terminal hoặc CI, tiến trình trả về mã thoát:
+When running Gradle from a terminal or CI, the process returns an exit code:
 
-- Mã `0`: lệnh Gradle hoàn tất thành công.
-- Mã khác `0`: lệnh thất bại; cần đọc log và báo cáo để tìm task gây lỗi.
+- Exit code `0`: the Gradle command completed successfully.
+- Non-zero exit code: the command failed; inspect logs and reports to find the failing task.
 
-Nếu `test` thất bại, task `check` và `build` phụ thuộc vào nó thường cũng thất bại. Điều này giúp CI chặn việc coi build là đạt khi kiểm thử bắt buộc không đạt.
+If `test` fails, dependent tasks `check` and `build` normally fail as well. This prevents CI from treating a build as passing when mandatory tests fail.
 
-Tuy nhiên, mã `0` chỉ có ý nghĩa trong phạm vi các task thực sự được yêu cầu và thực thi. Nếu người chạy loại `test` khỏi task graph, cấu hình khiến task bị skip, hoặc bộ lọc chỉ chạy một phần test, build có thể thành công mà không xác nhận toàn bộ test suite. Khi đánh giá CI, cần xem lệnh được gọi, task graph, trạng thái `test` và báo cáo.
+However, exit code `0` only holds meaning within the scope of the tasks actually requested and executed. If someone excludes `test` from the task graph, configuration causes the task to be skipped, or a filter runs only a subset of tests, the build can succeed without verifying the full test suite. When evaluating CI, check the invoked command, task graph, `test` task status, and reports.
 
-## 5. Chạy kiểm thử theo từng phạm vi
+## 5. Running Tests at Different Scopes
 
-Các lệnh sau minh họa cách chọn phạm vi kiểm thử. Hãy dùng Gradle Wrapper của repository để thống nhất phiên bản Gradle giữa máy lập trình viên và CI.
+The following commands illustrate how to select test scopes. Use the repository's Gradle Wrapper to keep Gradle versions consistent between developer machines and CI.
 
-Chạy toàn bộ test của project hiện tại:
+Run all tests in the current project:
 
 ```bash
 ./gradlew test
 ```
 
-Chạy task kiểm tra tổng hợp:
+Run the aggregate verification task:
 
 ```bash
 ./gradlew check
 ```
 
-Chạy build, bao gồm các nhánh assemble và check:
+Run `build`, including both assemble and check branches:
 
 ```bash
 ./gradlew build
 ```
 
-Chạy test của một Gradle subproject:
+Run tests of a specific Gradle subproject:
 
 ```bash
 ./gradlew :service-api:test
 ```
 
-Chạy một lớp hoặc một phương thức test theo bộ lọc của Gradle:
+Run a specific test class or test method using Gradle's filter:
 
 ```bash
 ./gradlew test --tests "com.example.PriceCalculatorTest"
 ./gradlew test --tests "com.example.PriceCalculatorTest.calculatesTotal"
 ```
 
-Tăng mức log để quan sát task và quá trình thực thi:
+Increase log verbosity to observe tasks and execution details:
 
 ```bash
 ./gradlew test --info
 ```
 
-In stack trace khi cần điều tra lỗi:
+Print stack traces when investigating errors:
 
 ```bash
 ./gradlew test --stacktrace
 ```
 
-Trên Windows, thay `./gradlew` bằng `gradlew.bat` hoặc `.\gradlew.bat` theo shell đang sử dụng. Tên project, package và test trong ví dụ là dữ liệu minh họa; cần thay bằng tên thực tế của repository.
+On Windows, replace `./gradlew` with `gradlew.bat` or `.\gradlew.bat` depending on your shell. Project, package, and test names in these examples are illustrative; replace them with actual names from your repository.
 
-## 6. Đọc lỗi theo đúng giai đoạn
+## 6. Diagnosing Failures by Stage
 
-Không phải mọi lỗi xuất hiện khi chạy `test` đều là lỗi assertion. Hãy xác định task cuối cùng hoàn tất và task đầu tiên thất bại.
+Not every failure encountered when running `test` is an assertion failure. Identify the last completed task and the first failing task.
 
-| Dấu hiệu | Giai đoạn có thể gặp lỗi | Hướng kiểm tra |
+| Symptom | Possible Failing Stage | What to Check |
 |---|---|---|
-| `compileJava` thất bại | Biên dịch mã nguồn chính | Cú pháp Java, kiểu dữ liệu, dependency và JDK. |
-| `processResources` thất bại | Chuẩn bị tài nguyên chính | Đường dẫn, quyền đọc/ghi và cấu hình xử lý resource. |
-| `compileTestJava` thất bại | Biên dịch mã kiểm thử | Import, annotation, API test, test compile classpath và tương thích JDK. |
-| `processTestResources` hoặc test báo thiếu file | Chuẩn bị/đọc tài nguyên test | Tên file, vị trí trong `src/test/resources`, classpath và encoding. |
-| Không phát hiện test | Khám phá test | Test engine, cấu hình `useJUnitPlatform()`, quy tắc include/exclude, tên lớp và bộ lọc. |
-| Assertion thất bại | Thực thi test | Giá trị đầu vào, kết quả mong đợi, logic ứng dụng và dữ liệu test. |
-| Kết nối service thất bại | Thiết lập môi trường hoặc integration test | Service có chạy không, host/port, credential, biến môi trường và readiness. |
-| Chỉ thất bại khi chạy song song | Tương tác giữa test hoặc tài nguyên dùng chung | File, port, database, dữ liệu mutable, thứ tự và cleanup. |
-| Chỉ thất bại trên CI | Khác biệt môi trường | JDK, OS, timezone, locale, secret, service và đường dẫn. |
+| `compileJava` fails | Main source compilation | Java syntax, types, dependencies, and JDK. |
+| `processResources` fails | Main resource preparation | Paths, read/write permissions, and resource processing configuration. |
+| `compileTestJava` fails | Test code compilation | Imports, annotations, test APIs, test compile classpath, and JDK compatibility. |
+| `processTestResources` fails or test reports missing file | Test resource preparation/reading | Filename, location under `src/test/resources`, classpath, and encoding. |
+| No tests discovered | Test discovery | Test engine, `useJUnitPlatform()` configuration, include/exclude rules, class names, and filters. |
+| Assertion fails | Test execution | Input values, expected results, application logic, and test data. |
+| Service connection fails | Environment setup or integration test | Whether the service is running, host/port, credentials, environment variables, and readiness. |
+| Fails only when running in parallel | Interaction between tests or shared resources | Files, ports, databases, mutable data, ordering, and cleanup. |
+| Fails only on CI | Environment differences | JDK, OS, timezone, locale, secrets, services, and paths. |
 
-Một quy trình điều tra thực tế có thể thực hiện theo thứ tự:
+A practical investigation routine can follow this order:
 
-1. Đọc task đầu tiên báo `FAILED` trong log; xác định lỗi nằm ở biên dịch, chuẩn bị hay thực thi.
-2. Nếu lỗi nằm trong `test`, mở báo cáo HTML và tìm test case thất bại.
-3. Đọc assertion message và stack trace để xác định đầu vào, kết quả thực tế và điểm phát sinh lỗi.
-4. Chạy riêng test liên quan bằng `--tests` để rút ngắn vòng lặp.
-5. Nếu lỗi không ổn định, kiểm tra trạng thái dùng chung, dữ liệu, thời gian, tính song song và phụ thuộc môi trường.
-6. Sau khi sửa, chạy lại test liên quan rồi chạy phạm vi kiểm tra mà pipeline yêu cầu, chẳng hạn `check` hoặc `build`.
+1. Read the first task marked `FAILED` in the log; determine whether the error occurred during compilation, preparation, or execution.
+2. If the error occurred inside `test`, open the HTML report and locate the failing test case.
+3. Read the assertion message and stack trace to pinpoint inputs, actual output, and where the failure happened.
+4. Re-run just the relevant test with `--tests` to shorten the feedback loop.
+5. If the failure is flaky, inspect shared state, data, timing, parallelism, and environment dependencies.
+6. After fixing, re-run the relevant test and then run the scope required by the pipeline, such as `check` or `build`.
 
-Không nên sửa assertion chỉ để làm test xanh khi chưa xác định yêu cầu nghiệp vụ và nguyên nhân. Test có thể đang phát hiện lỗi thật trong mã nguồn hoặc dữ liệu.
+Do not alter an assertion just to make a test green before confirming business requirements and root cause. The test may be catching a real bug in source code or test data.
 
-## 7. Đảm bảo đầu vào kiểm thử đáng tin cậy
+## 7. Ensuring Reliable Test Inputs
 
-Kết quả test chỉ có giá trị khi đầu vào và điều kiện thực thi có thể hiểu, kiểm soát và lặp lại. Một số nguyên tắc hữu ích:
+Test results are only valuable when inputs and execution conditions are understandable, controlled, and repeatable. Useful principles include:
 
-- **Dữ liệu rõ ràng:** mỗi test tự tạo hoặc nạp dữ liệu mà nó cần; tránh phụ thuộc vào dữ liệu còn sót từ test trước.
-- **Không phụ thuộc thứ tự:** test phải có thể chạy riêng và không cần một test khác chạy trước để chuẩn bị trạng thái.
-- **Dọn dẹp tài nguyên:** đóng stream, connection, server, container và xóa file tạm sau khi dùng.
-- **Cô lập trạng thái:** tránh dùng chung mutable static state; nếu phải dùng chung database hoặc thư mục, cần quy tắc đặt tên và dọn dữ liệu riêng cho mỗi test.
-- **Kiểm soát thời gian:** không giả định test luôn chạy ở timezone hoặc thời điểm cố định; dùng clock có thể kiểm soát khi logic phụ thuộc thời gian.
-- **Giảm phụ thuộc ngoài:** dùng mock hoặc fake cho test đơn vị; dành kết nối thật cho test tích hợp có chuẩn bị môi trường rõ ràng.
-- **Ghi nhận cấu hình:** tài liệu hóa JDK, biến môi trường và service cần có để người khác và CI có thể tái tạo lần chạy.
-- **Phân biệt pass và skip:** theo dõi test bị vô hiệu hóa hoặc bị loại khỏi phạm vi để không nhầm việc thiếu kiểm tra với kết quả đạt.
+- **Explicit data:** each test creates or loads the data it needs; avoid relying on leftover data from an earlier test.
+- **Order independence:** tests must be able to run individually without requiring another test to run beforehand to set up state.
+- **Resource cleanup:** close streams, connections, servers, and containers, and delete temporary files after use.
+- **State isolation:** avoid sharing mutable static state; if a database or directory must be shared, use per-test naming and cleanup rules.
+- **Time control:** do not assume tests always run in a fixed timezone or at a fixed instant; use a controllable clock when logic depends on time.
+- **Minimize external dependencies:** use mocks or fakes for unit tests; reserve real connections for integration tests with explicit environment setup.
+- **Document configuration:** document required JDK, environment variables, and services so teammates and CI can reproduce runs.
+- **Distinguish pass from skip:** track disabled or excluded tests so missing coverage is not mistaken for a passing result.
 
-Khi tăng số lượng worker hoặc bật chạy song song, cần kiểm tra lại khả năng cô lập. Một test chạy đúng khi đứng riêng nhưng thất bại khi chạy cùng test khác thường cho thấy có tài nguyên hoặc trạng thái đang bị chia sẻ.
+When increasing worker counts or enabling parallel execution, re-verify isolation. A test that passes in isolation but fails alongside other tests usually signals shared resources or state.
 
-## 8. Ví dụ đọc một lần chạy từ đầu đến cuối
+## 8. End-to-End Example of Reading a Run
 
-Giả sử một project có lớp `PriceCalculator` và `PriceCalculatorTest`. Người phát triển gọi:
+Suppose a project has `PriceCalculator` and `PriceCalculatorTest`. A developer runs:
 
 ```bash
 ./gradlew test
 ```
 
-Gradle phân tích yêu cầu, tạo task graph và kiểm tra đầu vào của các task liên quan. Nếu cần, Gradle biên dịch mã chính, chuẩn bị tài nguyên chính, biên dịch test và chuẩn bị tài nguyên test. Sau đó task `test` khởi chạy test engine đã cấu hình.
+Gradle parses the request, builds the task graph, and checks inputs for related tasks. If needed, Gradle compiles main code, prepares main resources, compiles tests, and prepares test resources. Then the `test` task launches the configured test engine.
 
-Giả sử test truyền `unitPrice = 200`, `quantity = 3` và mong đợi tổng tiền là `600`. Có ba trường hợp tiêu biểu:
+Suppose the test passes `unitPrice = 200`, `quantity = 3` and expects a total of `600`. There are three typical scenarios:
 
-**Trường hợp A — Test pass:** phương thức trả về `600`, assertion đạt. Task `test` hoàn tất thành công và báo cáo ghi nhận test đã pass.
+**Case A — Test passes:** the method returns `600`, and the assertion succeeds. The `test` task completes successfully, and the report records the test as passed.
 
-**Trường hợp B — Test fail:** phương thức trả về `500`, assertion mong đợi `600`. Test được thực thi nhưng assertion thất bại; Gradle đánh dấu task `test` là `FAILED`, báo cáo ghi lại expected/actual và build trả về mã thoát khác `0`.
+**Case B — Test fails:** the method returns `500`, while the assertion expects `600`. The test executed, but the assertion failed; Gradle marks the `test` task `FAILED`, the report logs expected/actual values, and the build returns a non-zero exit code.
 
-**Trường hợp C — Test không chạy:** task không có test phù hợp, bị skip hoặc đầu ra được Gradle xác định là up-to-date. Khi đó không thể kết luận rằng test vừa được thực thi và pass. Cần xem task outcome, bộ lọc, cấu hình và báo cáo để hiểu lý do.
+**Case C — Test does not run:** the task finds no matching tests, is skipped, or Gradle determines outputs are up-to-date. In this situation, you cannot conclude that the test just ran and passed. Inspect the task outcome, filters, configuration, and reports to understand why.
 
-Ba trường hợp cho thấy phải đọc đồng thời kết quả của test case, trạng thái task và kết quả tổng thể của lệnh Gradle.
+These three scenarios show why you must read test case outcomes, task statuses, and the overall Gradle command result together.
 
-## 9. Checklist khi đọc kết quả trên máy cá nhân hoặc CI
+## 9. Checklist for Reading Results Locally or on CI
 
-Trước khi kết luận một build đã được kiểm thử thành công, hãy xác nhận:
+Before concluding that a build has been tested successfully, verify:
 
-- [ ] Lệnh Gradle được gọi có bao gồm `test`, `check` hoặc `build` theo yêu cầu của pipeline.
-- [ ] Đúng project/subproject và đúng bộ lọc test đã được chọn.
-- [ ] Mã nguồn test được biên dịch và test engine được nạp.
-- [ ] Task `test` đã chạy, hoặc trạng thái `UP-TO-DATE`/`FROM-CACHE` có lý do hợp lệ.
-- [ ] Không có test thất bại; số lượng test bị skip/disabled được hiểu rõ.
-- [ ] Báo cáo XML/HTML có thể truy cập và phản ánh lần chạy đang đánh giá.
-- [ ] Các service, biến môi trường và cấu hình cần thiết đã có trong CI.
-- [ ] Mã thoát của lệnh Gradle được CI sử dụng để quyết định pass/fail.
+- [ ] The invoked Gradle command includes `test`, `check`, or `build` as required by the pipeline.
+- [ ] The right project/subproject and test filters were selected.
+- [ ] Test source code compiled and the test engine was loaded.
+- [ ] The `test` task ran, or an `UP-TO-DATE`/`FROM-CACHE` status has a valid reason.
+- [ ] There are no failed tests; the count of skipped/disabled tests is understood.
+- [ ] XML/HTML reports are accessible and reflect the run under review.
+- [ ] Required services, environment variables, and configurations are present in CI.
+- [ ] The Gradle command's exit code is used by CI to determine pass/fail.
 
-Kiểm thử trong chuỗi build là một phép xác minh có đầu vào, phạm vi và đầu ra cụ thể. Đầu vào xác định test nào có thể biên dịch và chạy; task graph xác định công việc nào được thực hiện; báo cáo cùng trạng thái task cho biết điều gì đã được kiểm chứng. Đọc đủ ba phần này giúp phân biệt một build thực sự đã chạy và đạt kiểm thử với một build chỉ hoàn tất vì task kiểm thử không nằm trong phạm vi thực thi.
+Testing in the build chain is a verification step with concrete inputs, scope, and outputs. Inputs determine which tests can compile and run; the task graph determines what work gets executed; reports together with task statuses tell you what was actually verified. Reading all three parts helps distinguish a build that genuinely executed and passed tests from a build that merely finished because test tasks were outside the execution scope.

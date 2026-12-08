@@ -1,107 +1,107 @@
-# Maven Versions Plugin và kiểm tra bản cập nhật có sẵn
+# Maven Versions Plugin and Checking for Available Updates
 
-Trong dự án Maven, phiên bản của dependencies, build plugins, parent POM và các thuộc tính dùng để quản lý version thường được ghi trực tiếp trong `pom.xml`. Theo thời gian, Maven repository có thể xuất hiện những bản phát hành mới. Việc **phát hiện bản cập nhật** là một nhiệm vụ khác với **thực sự nâng cấp và kiểm thử**.
+In a Maven project, the versions of dependencies, build plugins, parent POMs, and version-management properties are often written directly in `pom.xml`. Over time, new releases may appear in the Maven repository. **Detecting available updates** is a different task from **actually upgrading and testing**.
 
-**Versions Maven Plugin** của MojoHaus (`org.codehaus.mojo:versions-maven-plugin`) hỗ trợ cả hai công việc: kiểm tra phiên bản mới có sẵn (*display/report goals*) và chỉnh sửa version trong POM (*update/set/use goals*). Trọng tâm của bài này là **kiểm tra một cách an toàn, giải thích kết quả đúng và quyết định có nên nâng cấp hay không**.
+MojoHaus **Versions Maven Plugin** (`org.codehaus.mojo:versions-maven-plugin`) supports both tasks: checking for newer available versions (*display/report goals*) and editing versions in the POM (*update/set/use goals*). The focus of this lesson is **checking safely, interpreting results accurately, and deciding whether to upgrade**.
 
-Các câu hỏi thực tế:
-- Dependency `commons-lang3` đang dùng bản nào, repository có bản nào mới hơn?
-- Version `junit.version` được khai báo bằng Maven property, phải xem báo cáo nào?
-- Maven Compiler/Surefire/Checkstyle plugin đang dùng có bản phát hành mới phù hợp với Maven/JDK hiện tại không?
-- Parent POM, imported BOM và các module reactor nên được xem xét như thế nào?
-- Vì sao “bản mới nhất” chưa chắc là bản ổn định hoặc tương thích?
-- Làm sao lọc pre-release, hạn chế major updates, lưu kết quả CI, và nâng cấp từng bước mà không làm mất khả năng rollback?
+Practical questions:
+- Which version of `commons-lang3` is in use, and what newer versions exist in the repository?
+- Since `junit.version` is declared via a Maven property, which report should you inspect?
+- Do the Maven Compiler/Surefire/Checkstyle plugins in use have newer releases compatible with the current Maven/JDK?
+- How should parent POMs, imported BOMs, and reactor modules be reviewed?
+- Why is “the latest version” not necessarily stable or compatible?
+- How do you filter out pre-releases, restrict major updates, save CI reports, and upgrade incrementally without losing rollback capability?
 
-**Nguyên tắc cơ bản:** các goal tên `display-*` ở dưới **không chỉnh sửa source `pom.xml`**. Chúng có thể đọc/download metadata, làm thay đổi local Maven cache hoặc ghi **file báo cáo** nếu bạn chỉ định `outputFile`, nhưng không tự chuyển version trong POM. Ngược lại, `versions:update-properties`, `versions:use-latest-releases`, `versions:set-property`, `versions:set` và nhiều goal khác **có thể sửa POM**.
+**Fundamental rule:** the `display-*` goals below **do not modify the source `pom.xml`**. They may read/download metadata, update the local Maven cache, or write a **report file** if you specify `outputFile`, but they do not automatically change versions in the POM. By contrast, `versions:update-properties`, `versions:use-latest-releases`, `versions:set-property`, `versions:set`, and several other goals **can modify the POM**.
 
-Bài thực hành sử dụng **Java 17**, **Maven 3.9+** và **Versions Maven Plugin 2.22.0** được ghim để ví dụ có tính tái lập. Theo bảng tương thích chính thức, Versions Plugin **2.22.0** có yêu cầu tối thiểu **Maven 3.6.3 và JDK 8**, vì vậy bộ JDK 17/Maven 3.9 thỏa điều kiện. **2.22.0 là version minh họa đã được công bố, không phải tuyên bố về version mới nhất hôm nay.** Các version “có thể nâng cấp” trong phần output luôn phụ thuộc thời điểm, repository, mirror và chính sách lọc.
+This hands-on lab uses **Java 17**, **Maven 3.9+**, and **Versions Maven Plugin 2.22.0** pinned so examples are reproducible. According to the official compatibility table, Versions Plugin **2.22.0** requires at least **Maven 3.6.3 and JDK 8**, so JDK 17/Maven 3.9 satisfies the requirement. **2.22.0 is a published illustrative version, not a claim about today's latest release.** Which versions are reported as “available to upgrade” always depends on time, repositories, mirrors, and filter policies.
 
-## 1. Phiên bản nào xuất hiện trong một POM?
+## 1. Which Versions Appear in a POM?
 
-Một project có thể quản lý nhiều loại version, không chỉ một con số `<version>`.
+A project can manage many kinds of versions, not just a single `<version>` number.
 
-| Vị trí | Ví dụ | Ý nghĩa | Goal kiểm tra phù hợp |
+| Location | Example | Meaning | Appropriate Inspection Goal |
 | --- | --- | --- | --- |
-| `<dependencies>` | `commons-lang3:3.12.0` | Thư viện dự án sử dụng | `display-dependency-updates` |
-| `<dependencyManagement>` | `junit-bom:5.10.2` | Phiên bản do BOM/parent quản lý | `display-dependency-updates` và xem model |
-| `<properties>` | `<junit.version>5.10.2</junit.version>` | Giá trị được tham chiếu bằng `${junit.version}` | `display-property-updates` |
-| `<build><plugins>` | `maven-surefire-plugin:3.6.1` | Plugin phục vụ build | `display-plugin-updates` |
-| `<build><pluginManagement>` | Compiler/Surefire version | Quản lý version plugin | `display-plugin-updates` / kiểm tra effective POM |
-| `<parent>` | Corporate parent `1.4.0` | Project kế thừa mô hình cấu hình | `display-parent-updates` |
-| `<build><extensions>` | Custom build extension | Mở rộng hành vi Maven build | `display-extension-updates` |
-| Root project `<version>` | `1.0.0` | Version của **chính project** | Không đồng nghĩa một dependency update; dùng `versions:set` khi chủ ý đổi |
+| `<dependencies>` | `commons-lang3:3.12.0` | Library used by the project | `display-dependency-updates` |
+| `<dependencyManagement>` | `junit-bom:5.10.2` | Version managed by BOM/parent | `display-dependency-updates` and model inspection |
+| `<properties>` | `<junit.version>5.10.2</junit.version>` | Value referenced via `${junit.version}` | `display-property-updates` |
+| `<build><plugins>` | `maven-surefire-plugin:3.6.1` | Plugin used for the build | `display-plugin-updates` |
+| `<build><pluginManagement>` | Compiler/Surefire version | Plugin version management | `display-plugin-updates` / effective POM inspection |
+| `<parent>` | Corporate parent `1.4.0` | Project inherits configuration model | `display-parent-updates` |
+| `<build><extensions>` | Custom build extension | Extends Maven build behavior | `display-extension-updates` |
+| Root project `<version>` | `1.0.0` | Version of **the project itself** | Not the same as a dependency update; use `versions:set` when intentionally changing |
 
-**Cần phân biệt:** Versions Plugin tìm **candidate versions** cho artifacts khai báo trong mô hình Maven. Nó **không phải** vulnerability scanner, không tự kiểm tra source API migration, không chứng minh tính tương thích binary, không xác nhận Docker image/npm dependency và không thay thế các công cụ như SBOM/SCA hay unit/integration tests.
+**Important distinction:** Versions Plugin finds **candidate versions** for artifacts declared in the Maven model. It is **not** a vulnerability scanner, does not perform source API migration checks, does not prove binary compatibility, does not validate Docker images/npm dependencies, and does not replace tools like SBOM/SCA or unit/integration tests.
 
-### 1.1. Plugin groupId chính xác
+### 1.1. Exact Plugin groupId
 
-Versions Maven Plugin có tọa độ:
+Versions Maven Plugin has coordinates:
 
 ```text
 groupId:    org.codehaus.mojo
 artifactId: versions-maven-plugin
-version:    2.22.0 (version của bài thực hành)
+version:    2.22.0 (version used in this lab)
 ```
 
-Khác với những plugin thường có `org.apache.maven.plugins`, plugin này thuộc nhóm **MojoHaus**. Lệnh có thể viết ngắn `mvn versions:display-dependency-updates` khi prefix resolution đã được cấu hình/nhận diện, hoặc gọi bằng **fully qualified goal** để ghim chính xác artifact/version:
+Unlike standard plugins under `org.apache.maven.plugins`, this plugin belongs to **MojoHaus**. You can shorten commands to `mvn versions:display-dependency-updates` when prefix resolution is configured/recognized, or invoke the **fully qualified goal** to pin the exact artifact and version:
 
 ```bash
 mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.22.0:display-dependency-updates
 ```
 
-Trong lab, `versions-maven-plugin` được khai báo rõ trong `<build><plugins>` với version 2.22.0 nên cả dạng rút gọn và đầy đủ đều có ý nghĩa rõ ràng.
+In this lab, `versions-maven-plugin` is explicitly declared in `<build><plugins>` at version 2.22.0, so both short and full forms have unambiguous meaning.
 
-### 1.2. “Available” không đồng nghĩa “nên dùng ngay”
+### 1.2. “Available” Does Not Mean “Should Adopt Immediately”
 
-“Có bản mới trong metadata” chỉ có nghĩa plugin tìm được một version candidate từ các Maven repositories được phép truy cập, với bộ quy tắc lọc đang dùng. Nó **không khẳng định**:
-- Candidate version hỗ trợ Java 17 hoặc Maven 3.9.
-- API vẫn tương thích với source project.
-- License/security/behavior thỏa yêu cầu sản phẩm.
-- Mọi transitive dependency đều tương thích.
-- Artifact đã được mirror nội bộ đồng bộ.
-- Project có tests bảo đảm nâng cấp an toàn.
+“A newer version exists in metadata” only means the plugin found a candidate version from accessible Maven repositories under the active filtering rules. It **does not assert** that:
+- The candidate version supports Java 17 or Maven 3.9.
+- The API remains compatible with project source.
+- License/security/behavior satisfy product requirements.
+- All transitive dependencies are compatible.
+- The artifact has been synced to the internal mirror.
+- The project has tests verifying the upgrade is safe.
 
-Hãy đọc output dưới góc độ **danh sách việc cần đánh giá**, không phải lệnh “nâng tất cả lên latest”.
+Read the output as a **list of items to evaluate**, not a command to “upgrade everything to latest”.
 
-## 2. Bốn lệnh kiểm tra cốt lõi không sửa POM
+## 2. Four Core Read-Only Inspection Commands
 
-### 2.1. Kiểm tra project dependencies
+### 2.1. Check Project Dependencies
 
 ```bash
 mvn -B -ntp versions:display-dependency-updates
 ```
 
-Goal này hiển thị dependencies có newer versions theo mô hình Maven, bao gồm các khai báo liên quan đến dependency management và plugin dependency theo cấu hình/phiên bản. Khi dự án dùng BOM hoặc parent, cần kiểm tra **nguồn version được quản lý** trước khi chọn chỗ chỉnh.
+This goal displays dependencies with newer versions per the Maven model, including dependency management and plugin dependency declarations depending on configuration/version. When a project uses a BOM or parent, check the **source managing the version** before choosing where to edit.
 
-Dạng ghim version:
+Pinned version form:
 
 ```bash
 mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.22.0:display-dependency-updates
 ```
 
-### 2.2. Kiểm tra Maven build plugins
+### 2.2. Check Maven Build Plugins
 
 ```bash
 mvn -B -ntp versions:display-plugin-updates
 ```
 
-Goal này kiểm tra những plugins Maven được project sử dụng/quản lý, đồng thời cân nhắc Maven version prerequisites theo khả năng của plugin. Đừng đồng nhất với project dependency: Maven plugin chạy trong **build/plugin realm**, có yêu cầu Maven/JDK khác với library runtime.
+This goal checks Maven plugins used/managed by the project, while also considering Maven version prerequisites according to plugin capabilities. Do not equate plugins with project dependencies: Maven plugins run in the **build/plugin realm**, which has different Maven/JDK requirements from library runtimes.
 
-Có thể kiểm tra những plugins không có explicit version trong POM nhưng được quản lý bởi parent/super POM với tham số của goal:
+You can check plugins without an explicit version in the POM that are managed by a parent/super POM using the goal parameter:
 
 ```bash
 mvn -B -ntp versions:display-plugin-updates -DprocessUnboundPlugins=true
 ```
 
-Không suy ra mọi plugin được liệt kê đều nên được ghim ngay vào POM; xem nó có thực sự tham gia lifecycle, tương thích build và có cần nâng cấp hay không.
+Do not assume every listed plugin should immediately be pinned into the POM; check whether it actually participates in the lifecycle, is build-compatible, and needs upgrading.
 
-### 2.3. Kiểm tra versions khai báo bằng properties
+### 2.3. Check Versions Declared via Properties
 
 ```bash
 mvn -B -ntp versions:display-property-updates
 ```
 
-Ví dụ source POM:
+Source POM example:
 
 ```xml
 <properties>
@@ -118,17 +118,17 @@ Ví dụ source POM:
 </dependencies>
 ```
 
-Đây chỉ là **POM snippet**, chưa phải project hoàn chỉnh. `display-property-updates` tìm những properties được liên kết với version của dependency/plugin. Nó không phải công cụ hiển thị “property nào cũng có update”; chẳng hạn `project.build.sourceEncoding=UTF-8` không phải version và không có version update để đề xuất.
+This is just a **POM snippet**, not a complete project. `display-property-updates` looks for properties linked to dependency/plugin versions. It does not report updates for “every property”; for example, `project.build.sourceEncoding=UTF-8` is not a version and has no version updates to suggest.
 
-Với property dùng cho nhiều artifacts, cần đánh giá khả năng **đồng bộ cả nhóm** (ví dụ các artifacts cùng BOM hoặc framework family), thay vì tự động tăng từng dependency độc lập.
+For a property shared across multiple artifacts, evaluate **updating the entire group together** (e.g., artifacts from the same BOM or framework family), rather than blindly bumping individual dependencies independently.
 
-### 2.4. Kiểm tra parent POM
+### 2.4. Check Parent POM
 
 ```bash
 mvn -B -ntp versions:display-parent-updates
 ```
 
-Goal này hữu ích khi child có:
+This goal is useful when a child has:
 
 ```xml
 <parent>
@@ -138,21 +138,21 @@ Goal này hữu ích khi child có:
 </parent>
 ```
 
-Đây là **snippet minh họa**, không phải parent tồn tại sẵn trong lab. Parent update có thể thay đổi dependencyManagement, pluginManagement, repositories, enforcer rules và quality gates trên **toàn bộ child projects**, nên cần test reactor trước khi áp dụng.
+This is an **illustrative snippet**, not an existing parent in the lab. A parent update can alter dependencyManagement, pluginManagement, repositories, enforcer rules, and quality gates across **all child projects**, so the reactor must be tested before adopting it.
 
-Lab phía dưới là project **không có parent khai báo tường minh**, vì vậy `display-parent-updates` không có parent update hữu ích để báo. Dùng nó trên project thực có `<parent>` khi cần.
+The lab below is a project **with no explicitly declared parent**, so `display-parent-updates` has no meaningful parent update to report. Use it on real projects that have `<parent>` when needed.
 
-### 2.5. Mở rộng: build extensions
+### 2.5. Extension: Build Extensions
 
 ```bash
 mvn -B -ntp versions:display-extension-updates
 ```
 
-Khi POM có `<build><extensions>` hoặc dùng core/build extensions phù hợp, goal giúp phát hiện phiên bản mới. Extension có thể tham gia rất sớm trong Maven bootstrap/model formation; luôn kiểm tra khả năng tương thích Maven version, plugin API và bootstrap sau update.
+When a POM has `<build><extensions>` or uses applicable core/build extensions, this goal detects newer versions. Extensions can participate very early in Maven bootstrap/model formation; always check Maven version compatibility, plugin APIs, and bootstrap behavior after updating.
 
-## 3. Chuẩn bị lab Java 17: source tree
+## 3. Preparing the Java 17 Lab: Source Tree
 
-Lab xây một ứng dụng Java dùng **Apache Commons Lang 3.12.0** và **JUnit Jupiter 5.10.2**. Các version được chọn làm điểm bắt đầu cho việc quan sát updates; **không khẳng định** đây là phiên bản mới nhất hoặc ít rủi ro nhất. JUnit được khai báo qua property để minh họa `display-property-updates`.
+The lab builds a Java application using **Apache Commons Lang 3.12.0** and **JUnit Jupiter 5.10.2**. These versions are chosen as starting points to observe updates; **there is no claim** that they are the latest or lowest-risk versions. JUnit is declared via a property to demonstrate `display-property-updates`.
 
 ```text
 versions-audit-lab/
@@ -165,12 +165,12 @@ versions-audit-lab/
         └── TextBannerTest.java
 ```
 
-Yêu cầu:
-- JDK 17+ với `java` và `javac`.
+Requirements:
+- JDK 17+ with `java` and `javac`.
 - Maven 3.9+.
-- Có thể tải plugins/dependencies từ Maven Central hoặc mirror được phép.
-- Có quyền đọc project và ghi thư mục `target`/local Maven cache.
-- Trên CI, Maven repository/proxy và credentials phải được thiết lập hợp lệ; bài không cần thông tin đăng nhập thật.
+- Ability to download plugins/dependencies from Maven Central or an authorized mirror.
+- Permission to read the project and write to `target`/local Maven cache.
+- On CI, Maven repository/proxy and credentials must be validly configured; this lesson requires no real credentials.
 
 Linux/macOS:
 
@@ -188,11 +188,11 @@ New-Item -ItemType Directory -Force -Path "versions-audit-lab/src/test/java/dev/
 Set-Location versions-audit-lab
 ```
 
-Các lệnh Maven/Java ở những mục tiếp theo giả định bạn đứng **trong thư mục `versions-audit-lab`**.
+Maven/Java commands in the sections below assume you are **inside the `versions-audit-lab` directory**.
 
-## 4. POM hoàn chỉnh có Versions Maven Plugin
+## 4. Complete POM with Versions Maven Plugin
 
-Tệp **`pom.xml`**:
+File **`pom.xml`**:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -260,21 +260,21 @@ Tệp **`pom.xml`**:
 </project>
 ```
 
-Phân tích:
-- `<packaging>jar</packaging>`: ứng dụng Java thông thường với compiler, test và JAR lifecycle.
-- `maven.compiler.release=17`: sử dụng API/bytecode target Java 17.
-- Hai properties `commons.lang3.version` và `junit.jupiter.version` **đang được dùng để xác định phiên bản thư viện**, nên Versions Plugin có thể liên kết chúng với artifacts.
-- `junit-jupiter` thuộc `scope=test`, không cần cho Java main runtime.
-- Compiler/Surefire/JAR/Dependency Plugins được ghim versions để baseline ổn định.
-- Versions Plugin được khai báo version **nhưng không bind update goal vào lifecycle**. Đây là thực hành an toàn: `mvn verify` không tự sửa POM, và việc kiểm tra updates được gọi riêng khi cần.
+Analysis:
+- `<packaging>jar</packaging>`: standard Java application with compiler, test, and JAR lifecycles.
+- `maven.compiler.release=17`: uses Java 17 API/bytecode target.
+- The two properties `commons.lang3.version` and `junit.jupiter.version` **are actively used to specify library versions**, so Versions Plugin can associate them with artifacts.
+- `junit-jupiter` is `scope=test`, not needed for Java main runtime.
+- Compiler/Surefire/JAR/Dependency Plugins have pinned versions for a stable baseline.
+- Versions Plugin has a declared version **but no update goal bound to the lifecycle**. This is a safe practice: `mvn verify` will not edit the POM automatically, and checking updates is invoked explicitly when needed.
 
-**Không nên bind `versions:use-latest-releases` hoặc `versions:update-properties` trực tiếp vào phase `validate`/`compile`/`package` chỉ vì muốn luôn mới.** Nó sẽ làm mỗi build có khả năng sửa source POM và mất tính tái lập.
+**Do not bind `versions:use-latest-releases` or `versions:update-properties` directly to `validate`/`compile`/`package` just to stay up-to-date.** That would make every build potentially edit the source POM and lose reproducibility.
 
-## 5. Java source đầy đủ
+## 5. Complete Java Source
 
 ### 5.1. `TextBanner.java`
 
-Tệp `src/main/java/dev/training/versions/TextBanner.java`:
+File `src/main/java/dev/training/versions/TextBanner.java`:
 
 ```java
 package dev.training.versions;
@@ -300,11 +300,11 @@ public final class TextBanner {
 }
 ```
 
-Đây là file Java 17 hoàn chỉnh. `StringUtils.isBlank` và `StringUtils.capitalize` thuộc Commons Lang, còn `Locale.ROOT` là API JDK tránh kết quả thay đổi theo system locale. Nếu `input` là `null` hoặc chỉ có khoảng trắng, chương trình ném `IllegalArgumentException`.
+This is a complete Java 17 file. `StringUtils.isBlank` and `StringUtils.capitalize` belong to Commons Lang, while `Locale.ROOT` is a JDK API preventing results from changing with system locale. If `input` is `null` or whitespace-only, the program throws `IllegalArgumentException`.
 
 ### 5.2. `Main.java`
 
-Tệp `src/main/java/dev/training/versions/Main.java`:
+File `src/main/java/dev/training/versions/Main.java`:
 
 ```java
 package dev.training.versions;
@@ -320,17 +320,17 @@ public final class Main {
 }
 ```
 
-Chạy trên Java 17 với Commons Lang đúng classpath, stdout dự kiến **chính xác một dòng**:
+Running on Java 17 with Commons Lang on the classpath, expected stdout is **exactly one line**:
 
 ```text
 Hello, Maven!
 ```
 
-Không có log Maven khi chạy trực tiếp `Main.main` bằng Java launcher. Maven logs là đầu ra riêng của các lệnh `mvn`.
+There are no Maven logs when running `Main.main` directly via the Java launcher. Maven logs are separate output from `mvn` commands.
 
 ### 5.3. `TextBannerTest.java`
 
-Tệp `src/test/java/dev/training/versions/TextBannerTest.java`:
+File `src/test/java/dev/training/versions/TextBannerTest.java`:
 
 ```java
 package dev.training.versions;
@@ -362,37 +362,37 @@ class TextBannerTest {
 }
 ```
 
-Đây là **3 JUnit Jupiter tests**. `TextBannerTest` khớp naming convention mặc định của Surefire. Một lần `mvn clean verify` với POM đã cho và dependencies được tải đúng sẽ chạy ba test methods này.
+These are **3 JUnit Jupiter tests**. `TextBannerTest` matches Surefire's default naming convention. Running `mvn clean verify` with the given POM and properly downloaded dependencies will execute these three test methods.
 
-## 6. Xác minh build baseline trước khi xem updates
+## 6. Verify the Baseline Build Before Checking Updates
 
-Trước mọi thay đổi version:
+Before any version changes:
 
 ```bash
 mvn -version
 mvn -B -ntp clean verify
 ```
 
-Quan sát:
-1. `mvn -version` phải hiển thị Maven/JDK dự kiến.
-2. Maven Compiler Plugin biên dịch `TextBanner` và `Main`.
-3. Surefire chạy ba JUnit Jupiter tests.
-4. Maven JAR Plugin đóng gói artifact `target/versions-audit-lab-1.0.0.jar`.
-5. Build đạt `BUILD SUCCESS` nếu các giai đoạn đều thành công.
+Observe:
+1. `mvn -version` should display the expected Maven/JDK.
+2. Maven Compiler Plugin compiles `TextBanner` and `Main`.
+3. Surefire runs three JUnit Jupiter tests.
+4. Maven JAR Plugin packages `target/versions-audit-lab-1.0.0.jar`.
+5. The build reaches `BUILD SUCCESS` if all phases succeed.
 
-Một dòng thống kê **theo nội dung**, không phải toàn bộ stdout Maven:
+A summary line **representative of content**, not the entire Maven stdout:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Nếu baseline fail vì thiếu repository plugin hoặc test, **giải quyết trước**; không dùng phiên bản mới như một cách đoán mò “nâng rồi sẽ hết lỗi”.
+If the baseline fails due to a missing repository plugin or failing test, **resolve it first**; do not use a newer version as a blind guess that “upgrading will fix the error”.
 
-### 6.1. Chạy Java main bằng runtime classpath đúng
+### 6.1. Running Java Main with the Right Runtime Classpath
 
-Vì `TextBanner` sử dụng Commons Lang, chạy Java main cần cung cấp dependency JAR.
+Because `TextBanner` uses Commons Lang, running Java main requires supplying the dependency JAR.
 
-Copy runtime dependencies vào thư mục output:
+Copy runtime dependencies to an output directory:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies "-DincludeScope=runtime" "-DoutputDirectory=target/dependency"
@@ -410,17 +410,17 @@ Windows PowerShell:
 java -cp "target\classes;target\dependency\*" dev.training.versions.Main
 ```
 
-**Stdout chính xác của Java application:**
+**Exact stdout of the Java application:**
 
 ```text
 Hello, Maven!
 ```
 
-Trên Linux/macOS dùng dấu hai chấm `:` giữa classpath entries; Windows dùng dấu chấm phẩy `;`. `target/dependency/*` là classpath wildcard được Java launcher hiểu để tìm JARs. Đây là khác nhau giữa **application runtime dependencies** và Maven build-plugin dependencies: không phải đưa `versions-maven-plugin` vào classpath ứng dụng.
+On Linux/macOS, use a colon `:` between classpath entries; on Windows, use a semicolon `;`. `target/dependency/*` is a classpath wildcard understood by the Java launcher to find JARs. This highlights the difference between **application runtime dependencies** and Maven build-plugin dependencies: you do not put `versions-maven-plugin` on the application classpath.
 
-### 6.2. Tùy chọn javac/java thủ công
+### 6.2. Optional Manual javac/java
 
-Sau khi có `target/dependency/commons-lang3-3.12.0.jar`, có thể biên dịch main sources không cần Compiler Plugin:
+Once `target/dependency/commons-lang3-3.12.0.jar` is present, you can compile main sources without Compiler Plugin:
 
 Linux/macOS:
 
@@ -438,19 +438,19 @@ javac --release 17 -cp "target\dependency\*" -d manual-classes "src\main\java\de
 java -cp "manual-classes;target\dependency\*" dev.training.versions.Main
 ```
 
-Output vẫn **`Hello, Maven!`**. Bài thực hành này cho thấy Versions Maven Plugin chỉ giúp phân tích **version artifacts** trong POM; Java compiler cần JAR thật trên classpath, không thể compile chỉ dựa trên báo cáo “có bản mới”.
+Output remains **`Hello, Maven!`**. This exercise demonstrates that Versions Maven Plugin only helps analyze **artifact versions** in the POM; the Java compiler needs real JARs on the classpath and cannot compile merely from a “newer version available” report.
 
-## 7. Thực hành kiểm tra update cho dependencies
+## 7. Hands-On: Checking Updates for Dependencies
 
-Từ root project `versions-audit-lab`:
+From the `versions-audit-lab` project root:
 
 ```bash
 mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.22.0:display-dependency-updates
 ```
 
-Goal có thể báo những updates cho Commons Lang hoặc JUnit. Không viết cố định “version mới nhất là X” vì con số thay đổi theo repository/time; nếu mirror nội bộ chỉ công bố một số versions, báo cáo có thể khác Maven Central.
+The goal may report updates for Commons Lang or JUnit. Do not hardcode “the latest version is X” because the numbers vary by repository and time; if an internal mirror only exposes certain versions, the report may differ from Maven Central.
 
-Ví dụ **minh họa định dạng**, dùng những version đã tồn tại trong lịch sử, **không phải stdout thực tế của lần chạy hiện tại**:
+An **illustrative format example** using historically existing versions, **not actual stdout of a current run**:
 
 ```text
 The following dependencies have newer versions:
@@ -458,56 +458,56 @@ The following dependencies have newer versions:
   org.junit.jupiter:junit-jupiter ......... 5.10.2 -> 5.11.4
 ```
 
-Một lần chạy hiện tại có thể đề xuất **những bản cao hơn**, có thể phân thành mục direct dependencies và dependencyManagement; không nên so khớp nguyên văn đoạn minh họa để quyết định CI PASS/FAIL.
+A current run may propose **higher versions**, possibly split into direct dependencies and dependencyManagement sections; do not assert exact string equality against this illustrative snippet to decide CI PASS/FAIL.
 
-### 7.1. Vì sao không đồng nhất dependency update và transitive update?
+### 7.1. Why Not Equate Direct Dependency Updates with Transitive Updates?
 
-POM khai báo trực tiếp `commons-lang3`, còn JUnit Jupiter kéo thêm transitive artifacts như API/engine/platform. Versions Plugin cung cấp các goal đánh giá project dependencies và management, **không phải công cụ tự cập nhật từng transitive JAR bất chấp version được quản lý bởi framework/BOM**.
+The POM directly declares `commons-lang3`, while JUnit Jupiter pulls in transitive artifacts such as API/engine/platform. Versions Plugin provides goals to evaluate project dependencies and management, **not a tool to individually update every transitive JAR regardless of framework/BOM-managed versions**.
 
-Để xem effective dependency graph:
+To view the effective dependency graph:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Một dependency tree hỗ trợ:
-- Xem scope `compile`/`test`.
-- Tìm artifact đến từ direct hay transitive dependency.
-- Phát hiện version conflict/mediation sau nâng cấp.
-- Hiểu một artifact bị BOM/parent quản lý hay không.
+A dependency tree helps:
+- Inspect `compile`/`test` scopes.
+- See whether an artifact comes from a direct or transitive dependency.
+- Spot version conflicts/mediation after an upgrade.
+- Understand whether an artifact is managed by a BOM/parent.
 
-**Không nhầm:** `dependency:tree` mô tả phiên bản **đã resolve**, còn `display-dependency-updates` truy tìm **candidate updates**. Cả hai cần được dùng ở các thời điểm khác nhau.
+**Do not confuse them:** `dependency:tree` describes **already resolved** versions, whereas `display-dependency-updates` queries **candidate updates**. Both should be used at different stages.
 
-### 7.2. So sánh trước và sau cập nhật
+### 7.2. Before and After Update Comparison
 
-Một bảng có thể dùng trong pull request nâng cấp:
+A table suitable for an upgrade pull request:
 
-| Artifact | Version trước | Candidate | Lý do/nguồn | Kết quả kiểm thử |
+| Artifact | Previous Version | Candidate | Reason/Source | Test Results |
 | --- | --- | --- | --- | --- |
-| `commons-lang3` | `3.12.0` | Version đã kiểm tra trong report | Bugfix/API compatibility/security review | Chưa chạy trước khi update |
-| `junit-jupiter` | `5.10.2` | Version từ property report | Phù hợp Surefire/JUnit Platform | Chưa chạy trước khi update |
-| `maven-compiler-plugin` | `3.14.1` | Version từ plugin report | Maven/JDK compatibility | Chưa chạy trước khi update |
+| `commons-lang3` | `3.12.0` | Version checked in report | Bugfix/API compatibility/security review | Not yet run before update |
+| `junit-jupiter` | `5.10.2` | Version from property report | Aligns with Surefire/JUnit Platform | Not yet run before update |
+| `maven-compiler-plugin` | `3.14.1` | Version from plugin report | Maven/JDK compatibility | Not yet run before update |
 
-“Candidate” không tự động là “approved”. Bảng này là khung đánh giá, **không phải báo cáo live hiện tại**.
+“Candidate” does not automatically mean “approved”. This table is an evaluation template, **not a live current report**.
 
-## 8. Thực hành kiểm tra plugin updates
+## 8. Hands-On: Checking Plugin Updates
 
 ```bash
 mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.22.0:display-plugin-updates
 ```
 
-Kiểm tra những plugins:
-- Maven Compiler Plugin: cần đúng Maven + Java target.
-- Maven Surefire Plugin: liên quan test engine, JUnit Platform, fork behavior.
-- Maven JAR Plugin: liên quan archive content/manifest.
-- Maven Dependency Plugin: ảnh hưởng các thao tác phân tích dependencies.
-- Versions Maven Plugin: bản thân plugin cũng có thể có version mới hơn.
+Review these plugins:
+- Maven Compiler Plugin: requires matching Maven + Java target.
+- Maven Surefire Plugin: affects test engine, JUnit Platform, and fork behavior.
+- Maven JAR Plugin: affects archive content/manifest.
+- Maven Dependency Plugin: affects dependency analysis operations.
+- Versions Maven Plugin: the plugin itself may have a newer version.
 
-**Không phải mọi plugin đều độc lập về compatibility.** Ví dụ một bản plugin mới có thể yêu cầu Maven 3.9+ hoặc JDK version cao hơn. Goal `display-plugin-updates` có cơ chế xét Maven prerequisites, nhưng người nâng cấp vẫn cần đọc release notes và kiểm tra JDK requirements, API changes, cấu hình plugin và tests.
+**Not all plugins are independent in compatibility.** For example, a newer plugin release may require Maven 3.9+ or a higher JDK version. `display-plugin-updates` has logic to consider Maven prerequisites, yet the upgrader still must read release notes and verify JDK requirements, API changes, plugin configuration, and tests.
 
-### 8.1. Parent và pluginManagement
+### 8.1. Parent and pluginManagement
 
-Trong multi-module build, plugin versions thường được quản lý ở parent:
+In multi-module builds, plugin versions are often managed in the parent:
 
 ```xml
 <build>
@@ -523,47 +523,47 @@ Trong multi-module build, plugin versions thường được quản lý ở pare
 </build>
 ```
 
-Đây là **POM snippet**. Nếu child sử dụng Surefire qua lifecycle hoặc khai báo plugin, pluginManagement có thể cung cấp version/configuration. Tuy nhiên `pluginManagement` **không tự kích hoạt một custom plugin mới** chỉ bằng việc quản lý version.
+This is a **POM snippet**. If a child uses Surefire via lifecycle or declares the plugin, pluginManagement can provide its version/configuration. However, `pluginManagement` **does not automatically activate a new custom plugin** merely by managing its version.
 
-Để đánh giá đúng:
-1. Xem parent/pluginManagement nơi version được quản lý.
-2. Xem child effective POM và plugin execution đang chạy.
-3. Chạy display-plugin-updates trên module/parent phù hợp.
-4. Nâng version tại nơi sở hữu contract.
-5. Test toàn bộ reactor khi parent thay đổi.
+To evaluate properly:
+1. Check the parent/pluginManagement where the version is managed.
+2. Check the child's effective POM and active plugin executions.
+3. Run `display-plugin-updates` on the appropriate module/parent.
+4. Bump the version at the place owning the contract.
+5. Test the full reactor when the parent changes.
 
-### 8.2. “Newer” nhưng không tương thích JDK
+### 8.2. “Newer” Yet JDK-Incompatible
 
-Maven build plugins chạy bằng **JDK mà Maven đang sử dụng**, không chỉ `maven.compiler.release`. Nếu project target Java 17 nhưng Maven process dùng JDK 11, một plugin yêu cầu Java 17 có thể không chạy được, dù code dự kiến compile target 17. Vì vậy kiểm tra `mvn -version` trước, không chỉ đọc property `maven.compiler.release`.
+Maven build plugins run on **the JDK that Maven itself is running on**, not just `maven.compiler.release`. If the project targets Java 17 but the Maven process runs on JDK 11, a plugin requiring Java 17 can fail to execute even though the code intends to compile for target 17. Therefore, check `mvn -version` first, not only the `maven.compiler.release` property.
 
-## 9. Thực hành kiểm tra property-linked updates
+## 9. Hands-On: Checking Property-Linked Updates
 
-Trong lab, hai properties:
+In the lab, two properties:
 
 ```xml
 <commons.lang3.version>3.12.0</commons.lang3.version>
 <junit.jupiter.version>5.10.2</junit.jupiter.version>
 ```
 
-được dùng bởi dependency versions. Chạy:
+are used by dependency versions. Run:
 
 ```bash
 mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.22.0:display-property-updates
 ```
 
-Báo cáo có thể đề xuất version candidates cho những properties đó. Nếu không thấy property mà bạn nghĩ đang dùng:
-- Nó có nằm trong `<properties>` của project hiện tại không?
-- Dependency/plugin `<version>` có thật sự tham chiếu property không?
-- Property được định nghĩa trong parent hoặc active profile khác?
-- Version được quản lý qua BOM/dependencyManagement thay vì local property?
-- Có filters hoặc ruleSet bỏ qua version candidates?
-- Project module nào đang được dùng để chạy goal?
+The report may propose candidate versions for those properties. If you do not see a property you expected:
+- Is it in `<properties>` of the current project?
+- Does a dependency/plugin `<version>` actually reference that property?
+- Is the property defined in a parent or another active profile?
+- Is the version managed via a BOM/dependencyManagement instead of a local property?
+- Are filters or a `ruleSet` ignoring candidate versions?
+- Which project module is being targeted to run the goal?
 
-**Mẹo:** với một property không phải artifact version, như `project.build.sourceEncoding=UTF-8`, plugin không thể “tìm UTF-9” như một bản cập nhật version. Đây là phân biệt hữu ích giữa Maven configuration properties và properties dùng để pin dependency versions.
+**Tip:** for a property that is not an artifact version, such as `project.build.sourceEncoding=UTF-8`, the plugin will not “find UTF-9” as a version update. This is a helpful distinction between Maven configuration properties and properties used to pin dependency versions.
 
-### 9.1. Một property dùng cho cả nhóm thư viện
+### 9.1. One Property Shared Across a Library Group
 
-Một hệ thống có:
+Suppose a system has:
 
 ```xml
 <properties>
@@ -585,15 +585,15 @@ Một hệ thống có:
 </dependencies>
 ```
 
-Đây là **snippet** để dạy property version thống nhất, không yêu cầu copy thêm vào lab vốn đã có `junit-jupiter` aggregate artifact. Nếu hai dependencies có một property dùng chung, update property sẽ ảnh hưởng **cả hai**; nên test versions tương thích với nhau và xem framework compatibility guide.
+This is a **snippet** to teach unified property versions; do not copy it into the lab, which already uses the `junit-jupiter` aggregate artifact. If two dependencies share a single property, updating the property affects **both**; test compatible versions together and check the framework compatibility guide.
 
-Một BOM version cũng có thể là property, nhưng cập nhật BOM làm thay đổi nhiều artifacts được nó quản lý, nên phải review **effective dependency graph** sau update.
+A BOM version can also be stored in a property, but updating a BOM changes many artifacts it manages, so you must review the **effective dependency graph** afterward.
 
-## 10. Parent POM, BOM và các version không viết trực tiếp ở dependency
+## 10. Parent POMs, BOMs, and Versions Not Written Directly on Dependencies
 
-### 10.1. Parent POM là một artifact đặc biệt
+### 10.1. Parent POM Is a Special Artifact
 
-Ví dụ child có:
+For example, a child has:
 
 ```xml
 <parent>
@@ -604,19 +604,19 @@ Ví dụ child có:
 </parent>
 ```
 
-Đây là **snippet minh họa cấu trúc parent**, không bắt buộc cho lab. Parent upgrade có thể kéo thay đổi Java baseline, dependencies, plugin defaults, resources và test behavior. Không thay parent chỉ vì có version cao hơn; cần đọc migration guide/release notes tương ứng với framework đang dùng.
+This is an **illustrative parent-structure snippet**, not required for the lab. A parent upgrade can bring changes to the Java baseline, dependencies, plugin defaults, resources, and test behavior. Do not change a parent simply because a higher version exists; read the corresponding framework migration guide/release notes.
 
-Kiểm tra:
+Check:
 
 ```bash
 mvn -B -ntp versions:display-parent-updates
 ```
 
-Goal chỉ báo candidate; không sửa parent declaration.
+The goal only reports candidates; it does not modify the parent declaration.
 
-### 10.2. Imported BOM là dependencyManagement, không phải parent
+### 10.2. Imported BOM Is dependencyManagement, Not Parent
 
-Ví dụ:
+Example:
 
 ```xml
 <dependencyManagement>
@@ -632,15 +632,15 @@ Ví dụ:
 </dependencyManagement>
 ```
 
-Đây là **snippet** minh họa. BOM không được khai báo bằng `<parent>`. Nó quản lý versions cho các dependencies mà project sử dụng; **không tự thêm JUnit vào classpath**. Khi kiểm tra cập nhật:
-- Xem `display-dependency-updates` và `dependencyManagement`.
-- Nếu BOM version dùng property, xem `display-property-updates`.
-- Review danh sách artifacts nhận version mới sau BOM upgrade.
-- Không override từng transitive dependency nếu BOM đã quản lý phù hợp, trừ khi có lý do được kiểm chứng.
+This is an illustrative **snippet**. A BOM is not declared with `<parent>`. It manages versions for dependencies the project uses; **it does not automatically add JUnit to the classpath**. When checking updates:
+- Check `display-dependency-updates` and `dependencyManagement`.
+- If the BOM version uses a property, check `display-property-updates`.
+- Review the list of artifacts receiving new versions after a BOM upgrade.
+- Do not override individual transitive dependencies if the BOM already manages them properly, unless there is a verified reason.
 
-### 10.3. Dependency version không viết trong child POM
+### 10.3. Dependency Version Omitted in Child POM
 
-Child có thể dùng:
+A child may declare:
 
 ```xml
 <dependency>
@@ -649,66 +649,66 @@ Child có thể dùng:
 </dependency>
 ```
 
-Maven nhận version từ parent `dependencyManagement` hoặc imported BOM. Goal `display-dependency-updates` ở các phiên bản phù hợp có option `showVersionless` để hiển thị version-managed dependencies; với 2.22.0 option này có default **true** theo tài liệu goal. Hãy kiểm tra phiên bản plugin, effective POM và nơi quản lý version; **không thêm explicit version vào child chỉ để update một cách vội vàng**.
+Maven gets the version from the parent's `dependencyManagement` or an imported BOM. `display-dependency-updates` in supporting plugin versions has a `showVersionless` option to display version-managed dependencies; in 2.22.0, its default is **true** per goal documentation. Check the plugin version, effective POM, and where the version is managed; **do not hastily add an explicit version to the child just to update it**.
 
-### 10.4. Reactor internal versions
+### 10.4. Internal Reactor Versions
 
-Với multi-module reactor, các module nội bộ có thể dùng một project version chung. Không nên áp tự động “latest remote” cho những internal dependencies đang thuộc cùng reactor. Đó có thể là artifact version đã phát hành, khác với version source đang build.
+In a multi-module reactor, internal modules may share a common project version. Do not blindly apply “latest remote” to internal dependencies belonging to the same reactor. That could point to an already-published artifact version, differing from the source version currently being built.
 
-Nếu cần đổi version của **chính reactor projects**, xem `versions:set` và `versions:update-child-modules` theo chính sách, thay vì dùng `display-dependency-updates` như một lệnh đổi project version.
+If you need to change the version of **the reactor projects themselves**, look at `versions:set` and `versions:update-child-modules` per policy, rather than using `display-dependency-updates` as a project-version-changing command.
 
-## 11. Lọc các candidate updates theo chính sách
+## 11. Filtering Candidate Updates by Policy
 
-Các reports dễ gây nhiễu nếu đề xuất alpha/beta/RC/milestone hoặc phiên bản vượt quá mức thay đổi mà dự án cho phép. Versions Plugin có nhiều cơ chế lọc; cần hiểu phạm vi từng cơ chế.
+Reports easily get noisy if they propose alpha/beta/RC/milestone builds or versions exceeding the level of change the project allows. Versions Plugin has multiple filtering mechanisms; understand the scope of each.
 
-### 11.1. Snapshots và pre-releases khác nhau
+### 11.1. Snapshots and Pre-Releases Are Different
 
-Tham số mặc định:
+Default parameter:
 
 ```text
 allowSnapshots = false
 ```
 
-có nghĩa **không cho phép các `-SNAPSHOT` versions** trong tìm kiếm latest theo mục tiêu tham số. Nhưng một bản `2.0.0-RC1`, `2.0.0-M2` hoặc `2.0.0-beta1` **không nhất thiết có suffix `-SNAPSHOT`**, nên chỉ tắt snapshots **không có nghĩa mọi candidate đều là stable GA**.
+means **disallowing `-SNAPSHOT` versions** when searching for latest per that parameter's scope. However, `2.0.0-RC1`, `2.0.0-M2`, or `2.0.0-beta1` **do not necessarily carry the `-SNAPSHOT` suffix**, so merely disabling snapshots **does not mean every candidate is a stable GA release**.
 
-Ví dụ:
+Example:
 
 ```text
 1.5.0          (release)
-2.0.0-RC1      (release candidate, không phải SNAPSHOT)
+2.0.0-RC1      (release candidate, not a SNAPSHOT)
 2.0.0-M2       (milestone)
 2.0.0-SNAPSHOT (snapshot)
 ```
 
-Đây là minh họa các kiểu version string, **không phải danh sách version của một artifact cụ thể**.
+This illustrates version string styles, **not the version list of any specific artifact**.
 
-### 11.2. Lọc major updates
+### 11.2. Filtering Major Updates
 
 ```bash
 mvn -B -ntp versions:display-dependency-updates -DallowMajorUpdates=false
 ```
 
-Mục đích là bỏ candidate làm thay đổi major segment theo cách so sánh được plugin hỗ trợ. Nhưng **không tự coi mọi version Maven đều theo Semantic Versioning nghiêm ngặt**; artifact có thể đặt version theo lịch, qualifiers hoặc schemes riêng.
+The goal is to exclude candidates that change the major segment per the plugin's supported comparison. However, **do not assume every Maven version follows strict Semantic Versioning**; artifacts may use calendar versioning, qualifiers, or custom schemes.
 
-Muốn giới hạn hơn:
+To restrict further:
 
 ```bash
 mvn -B -ntp versions:display-dependency-updates -DallowMinorUpdates=false
 ```
 
-Theo tài liệu goal 2.22.0, `allowMinorUpdates=false` **cũng hàm ý allowMajorUpdates=false**. Và **`allowIncrementalUpdates=false` còn hàm ý allowMinorUpdates=false cùng allowMajorUpdates=false**. Vì vậy **không** dùng `-DallowIncrementalUpdates=false` với suy nghĩ “chỉ hiện major/minor”: có thể khiến bạn không còn candidate updates thuộc các nhóm chính.
+Per the 2.22.0 goal documentation, `allowMinorUpdates=false` **also implies `allowMajorUpdates=false`**. And **`allowIncrementalUpdates=false` implies both `allowMinorUpdates=false` and `allowMajorUpdates=false`**. Therefore, **do not** pass `-DallowIncrementalUpdates=false` thinking “show only major/minor”: it can leave you with no candidate updates in the major/minor buckets either.
 
-### 11.3. Lọc pre-release bằng ignoredVersions
+### 11.3. Filtering Pre-Releases via ignoredVersions
 
-Một ví dụ CLI chạy được trên Bash/PowerShell thông thường:
+A CLI example that works on standard Bash/PowerShell:
 
 ```bash
 mvn -B -ntp versions:display-dependency-updates "-Dmaven.version.ignore=.*-RC.*,.*-M.*,.*-alpha.*,.*-beta.*"
 ```
 
-Các biểu thức là **Java regular expressions**, dùng để bỏ những **candidate version strings** khớp patterns. Regex có thể phân biệt hoa/thường; ví dụ không bao phủ mọi convention khác như `-preview`, `-EA` hoặc `-cr`. Đây là điểm xuất phát để viết policy, **không phải danh sách tuyệt đối đầy đủ**.
+The expressions are **Java regular expressions** used to exclude **candidate version strings** matching the patterns. Regexes can be case-sensitive; this example does not cover every other convention such as `-preview`, `-EA`, or `-cr`. It is a starting point for writing policy, **not an exhaustive list**.
 
-Bạn cũng có thể cấu hình trong plugin:
+You can also configure it inside the plugin:
 
 ```xml
 <configuration>
@@ -721,9 +721,9 @@ Bạn cũng có thể cấu hình trong plugin:
 </configuration>
 ```
 
-Đây là đoạn bên trong `maven-versions-plugin` configuration, cần hợp nhất vào POM lab nếu muốn sử dụng. Tài liệu MojoHaus cho biết `maven.version.ignore` là cách cung cấp ignoredVersions từ command line, và có thể **override ruleSet đã cấu hình** trong những phiên bản tương ứng. Đừng vô tình làm mất security/compatibility policy của team bằng một CLI flag đơn giản.
+This is a snippet inside `maven-versions-plugin` configuration and must be merged into the lab POM if you want to use it. MojoHaus documentation notes that `maven.version.ignore` supplies `ignoredVersions` from the command line and can **override a configured `ruleSet`** in corresponding versions. Do not accidentally wipe out the team's security/compatibility policy with a casual CLI flag.
 
-### 11.4. ruleSet cho bộ quy tắc có cấu trúc
+### 11.4. `ruleSet` for Structured Rules
 
 ```xml
 <configuration>
@@ -736,56 +736,56 @@ Bạn cũng có thể cấu hình trong plugin:
 </configuration>
 ```
 
-`ruleSet` hỗ trợ rules phức tạp hơn các regex toàn cục; với những artifacts có lịch sử version riêng, có thể cần selective rules theo group/artifact/range. Khi dùng `rulesUri` để trỏ đến ruleset bên ngoài, CI phải bảo đảm vị trí/tài nguyên này đáng tin và sẵn có. Không tải ruleset từ nguồn không kiểm soát rồi cho nó quyết định tự động các bản nâng cấp.
+`ruleSet` supports more complex rules than global regexes; for artifacts with quirky version histories, selective rules per group/artifact/range may be needed. When using `rulesUri` to point to an external ruleset, CI must ensure that location/resource is trusted and available. Never load a ruleset from an untrusted source and let it automatically decide upgrades.
 
-### 11.5. dependencyIncludes và dependencyExcludes
+### 11.5. `dependencyIncludes` and `dependencyExcludes`
 
-`display-dependency-updates` có các tham số để **chọn artifact đầu vào** được báo cáo:
+`display-dependency-updates` has parameters to **select which input artifacts** are reported:
 
 ```bash
 mvn -B -ntp versions:display-dependency-updates "-DdependencyIncludes=org.apache.commons:commons-lang3"
 ```
 
-Điểm phân biệt quan trọng:
-- `dependencyIncludes`/`dependencyExcludes` chọn **những dependencies đang sử dụng** để xem xét.
-- `ignoredVersions`/`ruleSet` lọc **candidate versions có thể nâng lên**.
-- Đừng dùng `dependencyExcludes` với một version string kiểu `2.*-RC.*` rồi tưởng nó ngăn plugin đề xuất RC; hãy dùng **version rules** đúng mục đích.
+Important distinction:
+- `dependencyIncludes`/`dependencyExcludes` select **which used dependencies** to inspect.
+- `ignoredVersions`/`ruleSet` filter **which candidate versions can be upgraded to**.
+- Do not pass a version string like `2.*-RC.*` to `dependencyExcludes` expecting it to stop the plugin from proposing RCs; use **version rules** for that purpose.
 
-Các parameter có pattern GAV mở rộng, phạm vi classpath, classifier và management riêng. Nếu cần lọc chặt trong production, xem goal docs của **đúng version** thay vì suy ra mọi glob đều hoạt động như shell wildcard.
+These parameters have specific extended GAV pattern syntax, classpath scopes, classifiers, and management rules. If strict production filtering is required, consult the goal docs for your **exact plugin version** rather than assuming every glob works like a shell wildcard.
 
-## 12. Lưu báo cáo mà không chỉnh sửa pom.xml
+## 12. Saving Reports Without Editing pom.xml
 
-Mục tiêu thường gặp ở CI là lưu artifact text để reviewer xem.
+A common CI requirement is saving a text artifact for reviewers to inspect.
 
-Ví dụ, sau khi build tạo `target`:
+For example, after a build creates `target`:
 
 ```bash
 mvn -B -ntp versions:display-dependency-updates "-Dversions.outputFile=target/dependency-updates.txt"
 ```
 
-Đây là **ghi file báo cáo text**, không phải edit `pom.xml`. Goal cũng có tham số `versions.logOutput` điều khiển có in báo cáo lên console hay không và `versions.overwriteOutput` điều khiển tình huống file đã tồn tại trong các version hỗ trợ.
+This **writes a text report file**, not editing `pom.xml`. The goal also provides `versions.logOutput` to control whether the report prints to the console and `versions.overwriteOutput` to handle existing files in supported versions.
 
-Để dễ tổng hợp:
-- Ghi rõ Maven/JDK versions dùng cho scan.
-- Ghi plugin version 2.22.0 (hoặc bản thực tế đang dùng).
-- Ghi thời điểm, branch/commit, repository mirror/profile.
-- Đính kèm report file như CI artifact nếu chính sách cho phép.
-- Tránh commit các report tạm vào source project nếu chúng chỉ thuộc một build.
-- Bảo vệ logs vì Maven settings/proxy/URL/stack traces có thể chứa thông tin hạ tầng nội bộ.
+For clean aggregation:
+- Record the exact Maven/JDK versions used for the scan.
+- Record plugin version 2.22.0 (or whichever version is actually used).
+- Record timestamp, branch/commit, and repository mirror/profile.
+- Attach the report file as a CI artifact if policy allows.
+- Avoid committing temporary reports into project source if they belong only to a single build.
+- Protect logs because Maven settings/proxies/URLs/stack traces may contain internal infrastructure details.
 
-**Không nên coi file report có cùng tên là report mới nếu goal đã fail trước đó.** Có thể có output file từ lần chạy cũ; dùng job workspace sạch hoặc kiểm tra timestamp/exit status theo chính sách CI.
+**Do not treat a report file with the same filename as fresh if the goal previously failed.** An output file from an earlier run might still exist; use a clean job workspace or check timestamps/exit status per CI policy.
 
-### 12.1. Maven Site reports
+### 12.1. Maven Site Reports
 
-Versions Plugin còn cung cấp:
+Versions Plugin also provides:
 - `dependency-updates-report`.
 - `plugin-updates-report`.
 - `property-updates-report`.
-- Các aggregate report goals cho multi-module site trong những cấu hình phù hợp.
+- Aggregate report goals for multi-module sites in appropriate configurations.
 
-Nếu dùng Maven Site Plugin, có thể cấu hình `<reporting><plugins>` để xuất reports. **Phân biệt:** goal `display-*` in/ghi text phù hợp chạy từ CLI; goal `*-updates-report` cung cấp Maven Site report và không đồng nghĩa với CLI display output.
+If using Maven Site Plugin, you can configure `<reporting><plugins>` to generate reports. **Distinction:** `display-*` goals print/write text suited for CLI execution; `*-updates-report` goals produce Maven Site reports and are not equivalent to CLI display output.
 
-Một snippet minh họa:
+Illustrative snippet:
 
 ```xml
 <reporting>
@@ -808,84 +808,84 @@ Một snippet minh họa:
 </reporting>
 ```
 
-Đây là **reporting snippet**, không phải thay thế phần `<build><plugins>` của lab. Khi chạy site/report ở môi trường CI, kiểm tra Maven Site Plugin, skin, rendering dependencies và đường dẫn output trước khi công bố.
+This is a **reporting snippet**, not a replacement for `<build><plugins>` in the lab. When running site/reports in CI, verify Maven Site Plugin, skin, rendering dependencies, and output paths before publishing.
 
-## 13. Sau khi đã đánh giá: cập nhật một property có kiểm soát
+## 13. After Evaluation: Controlled Update of a Property
 
-**Phần này minh họa các goal có thay đổi file. Không chạy trên production branch chưa commit hoặc POM có thay đổi chưa lưu mà không chuẩn bị rollback.**
+**This section illustrates file-modifying goals. Do not run on an uncommitted production branch or a POM with unsaved edits without preparing a rollback.**
 
-Giả sử team đã kiểm thử và chấp thuận Commons Lang **3.14.0** cho lab. Trước khi chỉnh:
+Suppose the team tested and approved Commons Lang **3.14.0** for the lab. Before editing:
 
 ```bash
 git status --short
 git diff -- pom.xml
 ```
 
-Các lệnh chỉ minh họa cách quan sát workspace Git; không giả định project lab mới tạo đã được `git init`. Nếu không dùng Git, sao lưu POM theo công cụ quản lý nguồn tương ứng.
+These commands only illustrate observing a Git workspace; do not assume a newly created lab project has been `git init`ed. If not using Git, back up the POM via your source control tool.
 
-Cập nhật một property theo version **đã chọn**:
+Update a property to the **chosen** version:
 
 ```bash
 mvn -B -ntp versions:set-property "-Dproperty=commons.lang3.version" "-DnewVersion=3.14.0"
 ```
 
-`versions:set-property` **sửa source POM** và theo docs **không tự kiểm tra tính phù hợp của newVersion**; nó áp giá trị do bạn chỉ định. Lần đầu các modifying goals được dùng có thể tạo file backup như `pom.xml.versionsBackup`, trừ khi cấu hình tắt tính năng backup.
+`versions:set-property` **edits the source POM** and per the docs **does not verify the suitability of `newVersion`**; it applies the value you specify. The first time modifying goals run, they may create backup files like `pom.xml.versionsBackup`, unless backup creation is disabled.
 
-Sau đó:
+Afterward:
 
 ```bash
 mvn -B -ntp clean verify
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Và chạy Java main lại với runtime dependency copy phù hợp. Hãy kiểm tra:
-- Test count và assertions còn pass.
-- Main stdout `Hello, Maven!` như trước.
-- Không có version conflict bất ngờ.
-- API/behavior và security/licensing phù hợp.
-- Maven plugin/JDK vẫn tương thích.
-- Chỉ đúng property dự định được chỉnh trong POM.
+And re-run Java main with the appropriate runtime dependency copy. Verify:
+- Test count and assertions still pass.
+- Main stdout is `Hello, Maven!` as before.
+- No unexpected version conflicts.
+- API/behavior and security/licensing are acceptable.
+- Maven plugins/JDK remain compatible.
+- Only the intended property in the POM was modified.
 
-**Không gộp modifying goal với compilation lifecycle vào cùng một invocation khi có thể tránh.** Dùng **một lệnh cập nhật**, kiểm tra diff, sau đó **một invocation Maven khác** để build/test — nhất là với Maven 3 và các trường hợp mô hình effective POM được tạo khi Maven bắt đầu invocation.
+**Do not combine a modifying goal with the compilation lifecycle in the same invocation when avoidable.** Use **one command to update**, inspect the diff, then **another Maven invocation** to build/test—especially on Maven 3 and where the effective POM model is constructed when Maven starts the invocation.
 
-### 13.1. update-properties khác set-property
+### 13.1. `update-properties` vs. `set-property`
 
 ```bash
 mvn -B -ntp versions:update-properties
 ```
 
-là lệnh **có thể tự cập nhật nhiều properties** theo version candidates/rules. Khác với `display-property-updates` chỉ báo, nó có thể chỉnh POM. Khi nhiều libraries dùng properties chung, thay đổi có thể rộng hơn một mục bạn dự định.
+is a command that **can automatically update multiple properties** based on version candidates/rules. Unlike `display-property-updates`, which only reports, it can edit the POM. When multiple libraries share properties, changes may span more than the single item you intended.
 
 ```bash
 mvn -B -ntp versions:use-latest-releases
 ```
 
-cũng là **lệnh có thể sửa dependency versions**. Nó không phải một công cụ đảm bảo mọi API compatible hoặc tránh mọi pre-release theo policy, và không nên bind vào default build lifecycle. Đối với project quản lý versions qua properties, `update-properties`/`set-property` có thể là con đường đúng hơn so với việc cố thay version trực tiếp của dependency.
+is also **a command that can modify dependency versions**. It is not a tool that guarantees API compatibility or avoids all pre-releases per policy, and should not be bound to the default build lifecycle. For projects managing versions via properties, `update-properties`/`set-property` may be the right path compared to trying to change dependency versions directly.
 
-### 13.2. Backup/revert/commit của Versions Plugin
+### 13.2. Backup/Revert/Commit in Versions Plugin
 
-Theo tài liệu MojoHaus, modifying goals thường có thể tạo `pom.xml.versionsBackup`. Plugin có:
-- `versions:revert`: khôi phục từ backup mà plugin đã tạo khi còn hợp lệ.
-- `versions:commit`: xóa backup, chấp nhận file đang thay đổi theo cơ chế plugin.
+Per MojoHaus documentation, modifying goals can normally create `pom.xml.versionsBackup`. The plugin offers:
+- `versions:revert`: restores from backups created by the plugin while still valid.
+- `versions:commit`: deletes backups, accepting the modified files per the plugin's mechanism.
 
-Nhưng nếu bạn đang dùng Git và đã có modifications khác, **đừng dựa vào revert/commit để xử lý mọi loại thay đổi**; hãy xem diff trước và kiểm tra đúng files được thay. Không đặt `generateBackupPoms=false` chỉ để tránh file backup nếu team chưa có cơ chế rollback đáng tin cậy.
+However, if you are using Git and already have other modifications, **do not rely on revert/commit to handle all kinds of edits**; check the diff first and inspect the exact files changed. Do not set `generateBackupPoms=false` just to avoid backup files if the team lacks a reliable rollback mechanism.
 
-### 13.3. Không tự nâng “latest” vào production
+### 13.3. Never Blindly Upgrade “Latest” into Production
 
-Một quy trình đủ kiểm soát:
+A properly controlled workflow:
 1. Scan reports.
-2. Chọn candidate theo release notes/compatibility/security policy.
-3. Update một nhóm nhỏ.
-4. Review POM diff và dependency tree.
-5. Chạy `mvn clean verify`.
-6. Chạy integration/contract tests nếu thay framework/platform.
-7. Đánh giá transitive updates, classpath, licenses, SBOM.
-8. Mở pull request; không thay release immutable khi chưa có phê duyệt.
-9. Nếu fail, rollback thay đổi cụ thể; không che test failure bằng `-DskipTests`.
+2. Pick candidates per release notes/compatibility/security policy.
+3. Update a small batch.
+4. Review the POM diff and dependency tree.
+5. Run `mvn clean verify`.
+6. Run integration/contract tests if frameworks/platforms changed.
+7. Evaluate transitive updates, classpath, licenses, and SBOM.
+8. Open a pull request; never alter immutable releases without approval.
+9. If it fails, roll back the specific change; never mask test failures with `-DskipTests`.
 
-## 14. Multi-module reactor: nên chạy goal ở đâu?
+## 14. Multi-Module Reactor: Where Should Goals Run?
 
-Với cấu trúc:
+Given the structure:
 
 ```text
 workspace/
@@ -898,144 +898,144 @@ workspace/
     └── pom.xml          (jar)
 ```
 
-Version có thể nằm:
-- Ở parent `<dependencyManagement>`.
-- Ở parent `<properties>` dùng chung.
-- Trong từng child `<dependencies>`.
-- Trong root `<pluginManagement>`.
-- Trong plugin declarations của riêng từng child.
-- Trong imported BOM hoặc parent khác.
+Versions may live in:
+- Parent `<dependencyManagement>`.
+- Shared parent `<properties>`.
+- Individual child `<dependencies>`.
+- Root `<pluginManagement>`.
+- Per-child plugin declarations.
+- Imported BOMs or another parent.
 
-**Không áp dụng một lệnh update hàng loạt vào root rồi tưởng mọi version được thay theo mong muốn.** Cần biết nơi nào **sở hữu version** và goals nào xử lý properties/management trong những version plugin cụ thể.
+**Do not run a blanket update command at the root assuming every version will update as desired.** Know where **the version is owned** and which goals handle properties/management in your specific plugin version.
 
-Một số lệnh ví dụ:
+Example commands:
 
 ```bash
 mvn -B -ntp -pl :service versions:display-dependency-updates
 ```
 
-hoặc scan toàn reactor từ root:
+or scan the entire reactor from root:
 
 ```bash
 mvn -B -ntp versions:display-dependency-updates
 ```
 
-Đối với Maven reactor, lựa chọn `-pl` điều khiển module nào được execute; `-am` bổ sung upstream dependencies nếu cần. **Versions Plugin display goals chủ yếu đọc POM/metadata**, nhưng Maven có thể vẫn cần resolve parent/plugin/repository settings để lập model và chạy plugin.
+In a Maven reactor, `-pl` selects which module executes; `-am` adds upstream dependencies if needed. **Versions Plugin display goals mainly read POMs/metadata**, though Maven may still need to resolve parent/plugin/repository settings to build the model and run the plugin.
 
-### 14.1. excludeReactor trong update properties
+### 14.1. `excludeReactor` in Update Properties
 
-Các goal chỉnh properties có tham số như `excludeReactor` (theo tài liệu `update-properties`). Việc update internal module versions của cùng reactor không nên xảy ra theo đề xuất “latest remote” nếu các modules đang được build đồng bộ một version mới. Cần quản lý project versions bằng `versions:set`/parent policy riêng.
+Property-updating goals have parameters such as `excludeReactor` (per `update-properties` documentation). Updating internal module versions within the same reactor should not happen based on “latest remote” suggestions if modules are being built together at a new unified version. Manage project versions separately with `versions:set`/parent policy.
 
-### 14.2. Parent version trong reactor
+### 14.2. Parent Versions in a Reactor
 
-Nếu child kế thừa root version nội bộ, một thay đổi parent `<version>` hoặc child `<parent><version>` sai có thể làm reactor model không resolve. `versions:update-child-modules` phục vụ kịch bản đồng bộ parent reference trong những tình huống được thiết kế, nhưng **đó là modifying goal**; không phải công cụ để dò available dependency updates.
+If children inherit an internal root version, changing the parent `<version>` or leaving a child `<parent><version>` mismatched can prevent the reactor model from resolving. `versions:update-child-modules` serves the scenario of syncing parent references in designed workflows, yet **it is a modifying goal**, not a tool for discovering available dependency updates.
 
-### 14.3. Tại sao report có thể lặp trên mỗi module?
+### 14.3. Why Might Reports Repeat Across Each Module?
 
-Khi chạy một Maven goal trong multi-module reactor, plugin có thể thực thi trên nhiều projects; log/report có thể có thông tin lặp về parent-managed versions hoặc modules nhận cùng dependency. Đừng đếm mỗi dòng report là một artifact độc lập cần tạo PR riêng. Nếu cần một dashboard chung, cân nhắc **aggregate Maven Site reports** hoặc tool phân tích graph được tổ chức theo project.
+When running a Maven goal in a multi-module reactor, the plugin can execute on multiple projects; logs/reports may repeat information about parent-managed versions or modules sharing the same dependency. Do not treat every repeated report line as an independent artifact requiring a separate PR. If a unified dashboard is needed, consider **aggregate Maven Site reports** or project-level graph analysis tools.
 
-## 15. Maven repositories, mirror, proxy và metadata freshness
+## 15. Maven Repositories, Mirrors, Proxies, and Metadata Freshness
 
-Versions Plugin chỉ nhìn thấy versions mà Maven có thể **tra cứu được**. Trong doanh nghiệp, Maven Central có thể nằm sau Nexus/Artifactory/mirror nội bộ; kết quả phụ thuộc vào:
+Versions Plugin only sees versions Maven can **look up**. In enterprises, Maven Central may sit behind an internal Nexus/Artifactory/mirror; results depend on:
 - `settings.xml` mirrors/proxies/servers.
 - Repository policies (releases/snapshots).
 - Authentication/authorization.
-- Metadata cache và cập nhật metadata.
-- Profiles đang kích hoạt.
-- Plugin repositories (đặc biệt khi kiểm tra Maven plugin artifacts).
-- Network/DNS/TLS và artifact replication delay.
+- Metadata cache and metadata updates.
+- Active profiles.
+- Plugin repositories (especially when checking Maven plugin artifacts).
+- Network/DNS/TLS and artifact replication delay.
 
-### 15.1. “Không có update” không đồng nghĩa tất cả đều mới nhất trên Internet
+### 15.1. “No Updates” Does Not Mean Everything Is Latest on the Internet
 
-Nếu nội bộ mirror chỉ cho phép versions đã duyệt, plugin có thể báo không có candidate cao hơn. Đó là **kết quả đúng trong repository scope hiện tại**, không phải bằng chứng không có release trên Maven Central.
+If an internal mirror allows only approved versions, the plugin may report no higher candidates. That is **the accurate result within the current repository scope**, not proof that no newer release exists on Maven Central.
 
-Tương tự, nếu network failure/missing metadata xảy ra, một số candidate có thể không được nhìn thấy hoặc goal fail. Hãy phân biệt report thực sự hoàn thành với report bị cắt bởi lỗi truy cập.
+Similarly, if network failures or missing metadata occur, some candidates may go unseen or the goal may fail. Distinguish a genuinely complete report from one truncated by access errors.
 
-### 15.2. Offline mode
+### 15.2. Offline Mode
 
 ```bash
 mvn -o versions:display-dependency-updates
 ```
 
-Đây là **lệnh minh họa**, không nên xem là cách scan fresh updates. Offline mode `-o` chỉ dùng metadata/artifacts sẵn trong local cache. Nó có thể fail vì thiếu plugin/artifact hoặc cho thấy ít/không có candidate mới dù repository online đã có. Để đánh giá cập nhật mới, cần metadata nguồn đáng tin và kết nối phù hợp.
+This is an **illustrative command**, not a way to scan for fresh updates. Offline mode `-o` only uses metadata/artifacts already in the local cache. It may fail due to missing plugins/artifacts or show fewer/no new candidates even when online repositories have them. Evaluating new updates requires trustworthy source metadata and proper connectivity.
 
-### 15.3. Mạng và credential an toàn
+### 15.3. Network and Credential Security
 
-Không đưa token/password vào command line, `pom.xml` hoặc log `mvn -X` khi chia sẻ. Thông tin xác thực thường nằm trong Maven settings/CI secret manager phù hợp. Khi báo cáo lỗi mirror, chỉ chia sẻ phần cần thiết đã redacted; logs có thể chứa hostnames, repository paths hoặc environment details nội bộ.
+Never place tokens/passwords on the command line, in `pom.xml`, or in shared `mvn -X` logs. Credentials normally belong in properly configured Maven settings or a CI secret manager. When reporting mirror errors, share only redacted relevant snippets; logs may reveal internal hostnames, repository paths, or environment details.
 
-## 16. Đọc đúng mức độ thay đổi version
+## 16. Interpreting the Magnitude of Version Changes
 
-Version numbers trong Maven có thể theo:
-- `major.minor.patch`/incremental convention.
+Maven version numbers may follow:
+- `major.minor.patch`/incremental conventions.
 - Maven qualifiers `-RC`, `-M`, `-beta`, `-SNAPSHOT`.
-- Ngày/tháng/năm hoặc các schemes riêng.
+- Year/month/day or custom schemes.
 - Vendor-specific suffixes.
 - Version range constraints.
 
-Ví dụ khi có `1.8.7` và `2.0.0`, người học thường xem là major update. Nhưng **Versions Plugin không thể thay tác giả thư viện cam kết semantic compatibility** chỉ bằng việc so sánh số. Framework Java có thể thực hiện breaking changes trong một “minor” update hoặc ổn định qua major tùy chính sách.
+For example, seeing `1.8.7` and `2.0.0`, learners often assume a major update. However, **Versions Plugin cannot substitute for a library author's semantic compatibility guarantees** merely by comparing numbers. Java frameworks may introduce breaking changes in a “minor” update or remain compatible across a major bump depending on policy.
 
-### 16.1. Đọc release notes trước khi nâng cấp
+### 16.1. Reading Release Notes Before Upgrading
 
-Checklist với từng candidate:
-1. Có thay đổi minimum JDK/Maven không?
-2. Có removed/deprecated APIs không?
-3. Có thay plugin configuration parameters không?
-4. Có thay transitive dependencies/BOM versions không?
-5. Có thay runtime behavior, logging, serialization hoặc test engine không?
-6. Có yêu cầu migration script hay runtime config mới không?
-7. Có bản vá security cần ưu tiên hoặc CVE nào được xử lý không?
-8. Có tương thích Java 17 và deployment environment thực không?
+Checklist for each candidate:
+1. Did minimum JDK/Maven requirements change?
+2. Are there removed/deprecated APIs?
+3. Did plugin configuration parameters change?
+4. Did transitive dependencies/BOM versions change?
+5. Did runtime behavior, logging, serialization, or the test engine change?
+6. Are migration scripts or new runtime configs required?
+7. Are there priority security patches or CVEs addressed?
+8. Is it compatible with Java 17 and the actual deployment environment?
 
-Cần phân biệt “update candidate đang available” với “đã được phê duyệt nâng cấp”.
+Distinguish “an update candidate is available” from “approved for upgrade”.
 
-### 16.2. Dependency và plugin có lifecycle khác nhau
+### 16.2. Dependencies and Plugins Have Different Lifecycles
 
-Nâng Commons Lang ảnh hưởng **bytecode/runtime behavior của ứng dụng**. Nâng Surefire Plugin ảnh hưởng **cách test được chạy, test providers, fork JVM và reports**. Nâng Compiler Plugin ảnh hưởng compilation flags, JDK compatibility và generated bytecode. Vì vậy tiêu chí nghiệm thu mỗi loại update khác nhau; một `mvn test` pass chưa đủ cho mọi loại artifact.
+Upgrading Commons Lang affects **application bytecode/runtime behavior**. Upgrading Surefire Plugin affects **how tests run, test providers, JVM forking, and reports**. Upgrading Compiler Plugin affects compilation flags, JDK compatibility, and generated bytecode. Therefore, acceptance criteria differ by artifact type; a passing `mvn test` is not sufficient for every kind of artifact.
 
-## 17. Các lỗi phổ biến và xử lý
+## 17. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách kiểm tra/khắc phục |
+| Symptom | Common Cause | How to Check/Fix |
 | --- | --- | --- |
-| `No plugin found for prefix 'versions'` | Maven không resolve được plugin prefix/plugin group/repository. | Dùng fully qualified goal với `org.codehaus.mojo:versions-maven-plugin:2.22.0` và kiểm tra plugin repositories. |
-| Plugin goal fail vì JDK/Maven quá cũ | Plugin version có prerequisites mới hơn toolchain. | `mvn -version` và trang System Requirements của đúng plugin version. |
-| Không thấy dependency update | Repo metadata hạn chế, filters, snapshots off, version đã được quản lý ở parent/BOM. | Kiểm tra mirror, goal log, effective POM và ruleSet. |
-| Không thấy property update | Property không được dùng làm artifact version hoặc nằm ở parent/profile khác. | Xem property references và `display-property-updates`. |
-| Version candidate là RC/beta | `allowSnapshots=false` không loại mọi pre-release. | Dùng `ignoredVersions`/`ruleSet` phù hợp. |
-| Bản mới compile fail | API thay đổi, JDK tối thiểu cao hơn hoặc transitive conflict. | Review release notes, source compile errors và `dependency:tree`. |
-| Plugin update khiến test count bằng 0 | Surefire/JUnit engine/config không tương thích hoặc naming filter. | Test engine và `target/surefire-reports`, không chỉ BUILD SUCCESS. |
-| update goal sửa nhiều POM ngoài dự kiến | Multi-module/parent-managed properties hoặc scope selection rộng. | Git diff, hạn chế goal và áp dụng update theo nhóm nhỏ. |
-| `pom.xml.versionsBackup` xuất hiện | Modifying goal tạo backup theo policy mặc định. | Xem `versions:revert`, `versions:commit`, giữ source control rõ ràng. |
-| Report khác giữa local và CI | Mirror/profile/settings/cache khác, metadata availability khác. | Ghi Maven/plugin versions, repo policy và active profiles. |
-| Mặc dù report gợi ý update, CI vẫn pass version cũ | Display goal chỉ báo, không thay POM. | Chạy update riêng có kiểm soát khi đã duyệt. |
-| dependency:tree khác báo cáo Versions Plugin | Một lệnh xem resolved graph, một lệnh dò available candidates. | So sánh đúng mục tiêu của từng công cụ. |
-| Parent update làm child thất bại | Parent thay BOM, plugins, repositories hoặc Java baseline. | Test reactor và migration guide trước merge. |
-| Offline report thiếu version mới | Local metadata cache cũ/thiếu. | Chạy online với repository được phép sau khi kiểm tra network. |
-| Security scanner không đồng ý với report | Plugin không phải vulnerability scanner; dependency mediation/embedded JAR khác. | Dùng SBOM/SCA và kiểm tra artifact contents riêng. |
+| `No plugin found for prefix 'versions'` | Maven cannot resolve plugin prefix/group/repository. | Use fully qualified goal `org.codehaus.mojo:versions-maven-plugin:2.22.0` and check plugin repositories. |
+| Plugin goal fails due to old JDK/Maven | Plugin version has prerequisites newer than toolchain. | Run `mvn -version` and check System Requirements for that exact plugin version. |
+| No dependency updates shown | Restricted repo metadata, filters, snapshots off, version managed in parent/BOM. | Check mirror, goal log, effective POM, and `ruleSet`. |
+| No property updates shown | Property not used as an artifact version or defined in another parent/profile. | Check property references and `display-property-updates`. |
+| Candidate version is RC/beta | `allowSnapshots=false` does not exclude all pre-releases. | Use appropriate `ignoredVersions`/`ruleSet`. |
+| New version fails to compile | API changes, higher minimum JDK, or transitive conflict. | Review release notes, compile errors, and `dependency:tree`. |
+| Plugin update causes test count to drop to 0 | Surefire/JUnit engine/config incompatibility or naming filter. | Check test engine and `target/surefire-reports`, not just BUILD SUCCESS. |
+| Update goal modifies unexpected POMs | Multi-module/parent-managed properties or broad selection scope. | Inspect Git diff, restrict goal scope, apply updates in small batches. |
+| `pom.xml.versionsBackup` appears | Modifying goal creates backups by default policy. | Check `versions:revert`, `versions:commit`, keep source control clean. |
+| Report differs between local and CI | Different mirrors/profiles/settings/caches, metadata availability. | Record Maven/plugin versions, repo policies, and active profiles. |
+| Report suggests update, yet CI still passes with old version | Display goal only reports; it does not edit the POM. | Run a controlled update separately once approved. |
+| `dependency:tree` differs from Versions Plugin report | One shows resolved graph, the other queries available candidates. | Compare each tool according to its actual purpose. |
+| Parent update breaks child | Parent changed BOM, plugins, repositories, or Java baseline. | Test reactor and check migration guide before merging. |
+| Offline report misses new versions | Local metadata cache is stale/incomplete. | Run online against authorized repositories after checking network. |
+| Security scanner disagrees with report | Plugin is not a vulnerability scanner; dependency mediation/embedded JARs differ. | Use SBOM/SCA and inspect artifact contents separately. |
 
-### 17.1. “BUILD SUCCESS” của display goal chứng minh gì?
+### 17.1. What Does “BUILD SUCCESS” of a Display Goal Prove?
 
-Nó chứng minh goal hoàn thành theo điều kiện Maven report, **không chứng minh dependencies đã được cập nhật hoặc ứng dụng đã kiểm thử với versions mới**. Sau khi chỉ chạy display goal, source POM vẫn có các version như trước.
+It proves the goal completed under Maven reporting conditions; **it does not prove dependencies were updated or the application was tested with new versions**. After running only a display goal, the source POM still has the exact same versions as before.
 
-### 17.2. “No dependency updates available” có phải kết luận bảo mật?
+### 17.2. Is “No dependency updates available” a Security Conclusion?
 
-Không. Có thể không có candidate trong mirror, rules lọc quá chặt hoặc metadata không fresh. Hơn nữa phiên bản hiện tại vẫn có thể chứa vulnerability chưa được khắc phục. Cần policy bảo mật và công cụ chuyên dụng riêng.
+No. A mirror may lack candidates, filter rules may be overly strict, or metadata may be stale. Moreover, the current version may still contain unpatched vulnerabilities. Separate security policies and dedicated tools are needed.
 
-### 17.3. Vì sao không chạy use-latest-releases trong mọi CI build?
+### 17.3. Why Not Run `use-latest-releases` in Every CI Build?
 
-Vì nó có thể sửa POM và làm build không tái lập: commit không đổi nhưng kết quả phụ thuộc vào repository versions phát hành sau đó. Release pipelines nên build từ **versions được pin/đã review**, còn việc đề xuất nâng cấp nên là quy trình riêng (PR được kiểm thử).
+Because it can modify the POM and make builds non-reproducible: the commit stays identical while results depend on later repository releases. Release pipelines should build from **pinned/reviewed versions**, while proposing upgrades should be a separate workflow (a tested PR).
 
-## 18. Quy trình kiểm tra cập nhật an toàn trong dự án thật
+## 18. Safe Update-Checking Workflow in Real Projects
 
-**Giai đoạn A – Baseline**
+**Phase A – Baseline**
 
 ```bash
 mvn -version
 mvn -B -ntp clean verify
 ```
 
-Xác nhận baseline đã compile/test hợp lệ. Nếu build có nhiều module, ghi nhận số tests/reports của từng module thay vì chỉ nhìn BUILD SUCCESS.
+Confirm the baseline compiles and passes tests. In multi-module builds, record per-module test counts/reports rather than only looking for BUILD SUCCESS.
 
-**Giai đoạn B – Scan (không sửa POM)**
+**Phase B – Scan (Without Editing POM)**
 
 ```bash
 mvn -B -ntp versions:display-dependency-updates
@@ -1044,161 +1044,161 @@ mvn -B -ntp versions:display-property-updates
 mvn -B -ntp versions:display-parent-updates
 ```
 
-Lệnh parent có thể không có thông tin nếu project không có parent, nhưng chạy riêng giúp phân biệt các loại metadata. Khi cần scan extensions, thêm `display-extension-updates`. Không cần ghép bốn goals vào một invocation; chạy riêng giúp logs dễ đọc và xử lý lỗi từng nhóm.
+The parent command may have nothing to report if the project has no parent, yet running them separately clarifies each metadata category. When scanning extensions is needed, add `display-extension-updates`. No need to combine all four goals into one invocation; running them individually keeps logs readable and isolates per-category errors.
 
-**Giai đoạn C – Đánh giá**
+**Phase C – Evaluate**
 
-Ghi các candidate versions với nguồn/release notes, mức độ major/minor/incremental, Maven/JDK constraints, security/licensing, migration effort, dependency graph và test plan. Chọn một nhóm nhỏ ít rủi ro để nâng trước.
+Record candidate versions with source/release notes, major/minor/incremental scope, Maven/JDK constraints, security/licensing, migration effort, dependency graph, and test plan. Select a small, low-risk batch to upgrade first.
 
-**Giai đoạn D – Update có kiểm soát**
+**Phase D – Controlled Update**
 
-Dùng modifying goal phù hợp sau khi đã có Git branch/backup. Ví dụ trong lab:
+Use the appropriate modifying goal after creating a Git branch/backup. Example in the lab:
 
 ```bash
 mvn -B -ntp versions:set-property "-Dproperty=commons.lang3.version" "-DnewVersion=3.14.0"
 ```
 
-Đây là một **lựa chọn version cố định để minh họa**, không phải khuyến nghị rằng 3.14.0 là bản mới nhất hiện tại.
+This is a **fixed version choice for illustration**, not a recommendation that 3.14.0 is today's latest release.
 
-**Giai đoạn E – Verify lại**
+**Phase E – Re-Verify**
 
 ```bash
 mvn -B -ntp clean verify
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Kiểm tra stdout ứng dụng, JUnit reports, diff POM và artifact contents. Nếu framework/plugin update đáng kể, chạy thêm integration tests/compatibility tests theo sản phẩm thật.
+Check application stdout, JUnit reports, POM diff, and artifact contents. For significant framework/plugin updates, run additional integration/compatibility tests appropriate for the real product.
 
-**Giai đoạn F – Review/merge/publish**
+**Phase F – Review/Merge/Publish**
 
-Chỉ merge/publish khi thay đổi có lý do rõ ràng và quality gates đạt yêu cầu. Không để Versions Plugin cập nhật version silently trong release job.
+Merge/publish only when changes have clear rationale and pass quality gates. Never let Versions Plugin silently bump versions inside a release job.
 
-## 19. Checklist trước khi chốt quyết định nâng cấp
+## 19. Checklist Before Finalizing an Upgrade Decision
 
-- [ ] Đã xác nhận `mvn -version` và JDK đang dùng.
-- [ ] Đã build/test baseline thành công.
-- [ ] Versions Maven Plugin được ghim version, biết requirements tương ứng.
-- [ ] Đã phân biệt dependency/plugin/property/parent/extension.
-- [ ] Đã biết version được quản lý tại source POM, parent, BOM hay property nào.
-- [ ] Display goals được chạy riêng, không tự sửa POM.
-- [ ] Đã kiểm tra repository mirror, profiles và metadata freshness.
-- [ ] Đã lọc snapshots/pre-releases theo policy, không giả định RC là GA.
-- [ ] Đã xét major/minor/incremental theo quy tắc artifact cụ thể.
-- [ ] Đã đọc release notes và migration requirements.
-- [ ] Đã đánh giá JDK/Maven/plugin framework compatibility.
-- [ ] Đã có Git diff/rollback khi dùng modifying goal.
-- [ ] Đã chạy lại `clean verify` sau khi update.
-- [ ] Đã kiểm tra JUnit test count và reports.
-- [ ] Đã xem `dependency:tree` để phát hiện transitives/version mediation.
-- [ ] Đã test consumer nếu artifact là thư viện dùng bởi project khác.
-- [ ] Đã xem SBOM/CVE/license riêng thay vì chỉ nhìn Versions Plugin.
-- [ ] Không để update goal chạy ngầm trong mọi default build.
-- [ ] Report CI có timestamp, commit, mirror/profile và toolchain context.
-- [ ] Bản nâng cấp được review trước khi publish.
+- [ ] Verified `mvn -version` and active JDK.
+- [ ] Baseline build/tests succeeded.
+- [ ] Versions Maven Plugin version is pinned, with requirements known.
+- [ ] Distinguished dependency/plugin/property/parent/extension.
+- [ ] Identified whether the version is managed in source POM, parent, BOM, or property.
+- [ ] Display goals run separately, without auto-editing POM.
+- [ ] Checked repository mirrors, profiles, and metadata freshness.
+- [ ] Filtered snapshots/pre-releases per policy, without assuming RC is GA.
+- [ ] Evaluated major/minor/incremental per artifact-specific versioning rules.
+- [ ] Read release notes and migration requirements.
+- [ ] Evaluated JDK/Maven/plugin framework compatibility.
+- [ ] Prepared Git diff/rollback before running modifying goals.
+- [ ] Re-ran `clean verify` after updating.
+- [ ] Checked JUnit test count and reports.
+- [ ] Inspected `dependency:tree` for transitives/version mediation.
+- [ ] Tested consumers if the artifact is a library used by other projects.
+- [ ] Checked SBOM/CVE/licenses separately rather than relying only on Versions Plugin.
+- [ ] Ensured no update goal runs silently in every default build.
+- [ ] CI reports include timestamp, commit, mirror/profile, and toolchain context.
+- [ ] Upgrade reviewed before publishing.
 
-## 20. Câu hỏi ôn tập và đáp án
+## 20. Review Questions and Answers
 
-**Câu 1.** Maven Versions Plugin dùng để làm gì?
+**Q1.** What is Maven Versions Plugin used for?
 
-**Đáp án:** Kiểm tra những versions mới có sẵn cho artifacts/parent/plugins/properties và hỗ trợ thay đổi version declarations trong POM qua các goals riêng.
+**Answer:** Checking newer available versions for artifacts/parents/plugins/properties and assisting with modifying version declarations in POMs through dedicated goals.
 
-**Câu 2.** Lệnh nào xem dependency updates mà không sửa POM?
+**Q2.** Which command views dependency updates without editing the POM?
 
-**Đáp án:** `mvn versions:display-dependency-updates`.
+**Answer:** `mvn versions:display-dependency-updates`.
 
-**Câu 3.** Lệnh nào xem build-plugin updates?
+**Q3.** Which command views build-plugin updates?
 
-**Đáp án:** `mvn versions:display-plugin-updates`.
+**Answer:** `mvn versions:display-plugin-updates`.
 
-**Câu 4.** Lệnh nào xem property-linked version updates?
+**Q4.** Which command views property-linked version updates?
 
-**Đáp án:** `mvn versions:display-property-updates`.
+**Answer:** `mvn versions:display-property-updates`.
 
-**Câu 5.** Lệnh nào xem parent POM updates?
+**Q5.** Which command views parent POM updates?
 
-**Đáp án:** `mvn versions:display-parent-updates`.
+**Answer:** `mvn versions:display-parent-updates`.
 
-**Câu 6.** Vì sao `display-dependency-updates` khác `dependency:tree`?
+**Q6.** Why is `display-dependency-updates` different from `dependency:tree`?
 
-**Đáp án:** Một goal tìm candidate versions trong repository, goal còn lại cho thấy resolved dependency graph hiện tại.
+**Answer:** One goal queries candidate versions in repositories, while the other displays the current resolved dependency graph.
 
-**Câu 7.** `allowSnapshots=false` có loại tất cả `-RC`, `-M`, `-alpha` không?
+**Q7.** Does `allowSnapshots=false` exclude all `-RC`, `-M`, `-alpha` versions?
 
-**Đáp án:** Không. Chúng có thể không phải SNAPSHOT; cần ignoredVersions/ruleSet phù hợp.
+**Answer:** No. Those may not be SNAPSHOTs; use appropriate `ignoredVersions`/`ruleSet`.
 
-**Câu 8.** `-DallowMinorUpdates=false` ảnh hưởng major updates thế nào?
+**Q8.** How does `-DallowMinorUpdates=false` affect major updates?
 
-**Đáp án:** Theo docs của Versions Plugin, false cũng hàm ý `allowMajorUpdates=false`.
+**Answer:** Per Versions Plugin docs, false also implies `allowMajorUpdates=false`.
 
-**Câu 9.** Nếu đặt `allowIncrementalUpdates=false`, plugin có vẫn gợi ý major/minor không?
+**Q9.** If `allowIncrementalUpdates=false` is set, will the plugin still suggest major/minor updates?
 
-**Đáp án:** Không theo parameter semantics được tài liệu goal ghi: false kéo theo minor và major cũng false.
+**Answer:** No, per documented goal parameter semantics: false implies both minor and major are also false.
 
-**Câu 10.** `<dependencyManagement>` có tự thêm dependency vào classpath không?
+**Q10.** Does `<dependencyManagement>` automatically add a dependency to the classpath?
 
-**Đáp án:** Không. Nó quản lý version/scope khi một dependency thực sự được khai báo.
+**Answer:** No. It manages version/scope when a dependency is actually declared.
 
-**Câu 11.** Property `project.build.sourceEncoding` có version update không?
+**Q11.** Does property `project.build.sourceEncoding` have version updates?
 
-**Đáp án:** Không; nó là encoding setting, không phải version của artifact.
+**Answer:** No; it is an encoding setting, not an artifact version.
 
-**Câu 12.** Lab dùng Maven Versions Plugin version nào?
+**Q12.** Which Maven Versions Plugin version does the lab use?
 
-**Đáp án:** `2.22.0` để ví dụ có version tường minh; không khẳng định là latest.
+**Answer:** `2.22.0` so the example has an explicit version; not claiming it is the latest.
 
-**Câu 13.** Lab có bao nhiêu JUnit tests?
+**Q13.** How many JUnit tests does the lab have?
 
-**Đáp án:** **3**: tên được chuẩn hóa, input toàn whitespace, input null.
+**Answer:** **3**: normalized name, whitespace-only input, null input.
 
-**Câu 14.** Java application trong lab in gì?
+**Q14.** What does the lab's Java application print?
 
-**Đáp án:** Chính xác một dòng `Hello, Maven!`.
+**Answer:** Exactly one line: `Hello, Maven!`.
 
-**Câu 15.** `versions:set-property` có sửa `pom.xml` không?
+**Q15.** Does `versions:set-property` modify `pom.xml`?
 
-**Đáp án:** Có. Nó sửa property theo giá trị chỉ định, **không tự bảo đảm** version tương thích hoặc kiểm thử thành công.
+**Answer:** Yes. It edits the property to the specified value, **without guaranteeing** compatibility or passing tests.
 
-**Câu 16.** Vì sao nên tách lệnh modifying goal khỏi `mvn clean verify`?
+**Q16.** Why separate a modifying goal command from `mvn clean verify`?
 
-**Đáp án:** Để Maven build ở invocation mới đọc POM sau khi sửa, diff/rollback được kiểm soát, tránh sự nhầm lẫn model đã load.
+**Answer:** So Maven builds in a fresh invocation reading the edited POM, keeping diff/rollback controlled and avoiding confusion with the previously loaded model.
 
-**Câu 17.** `pom.xml.versionsBackup` xuất hiện từ đâu?
+**Q17.** Where does `pom.xml.versionsBackup` come from?
 
-**Đáp án:** Các modifying goals của Versions Plugin có thể tạo backup POM theo cấu hình mặc định.
+**Answer:** Modifying goals of Versions Plugin can create POM backups under default configuration.
 
-**Câu 18.** Trong multi-module build, có nên cập nhật mọi internal project dependency theo latest remote không?
+**Q18.** In a multi-module build, should all internal project dependencies be updated to the latest remote?
 
-**Đáp án:** Không tự động. Internal reactor versions cần chính sách đồng bộ riêng; latest remote có thể khác source đang build.
+**Answer:** Not automatically. Internal reactor versions need a dedicated synchronization policy; the latest remote may differ from the source being built.
 
-**Câu 19.** Report không có update chứng minh Maven Central chưa phát hành version mới không?
+**Q19.** Does a report showing no updates prove Maven Central has not released a newer version?
 
-**Đáp án:** Không. Mirror, metadata cache, profiles, rules hoặc network có thể giới hạn những candidates nhìn thấy.
+**Answer:** No. Mirrors, metadata caches, profiles, rules, or network conditions can limit visible candidates.
 
-**Câu 20.** Có phải Versions Plugin là vulnerability scanner không?
+**Q20.** Is Versions Plugin a vulnerability scanner?
 
-**Đáp án:** Không. Cần SBOM/SCA/CVE workflow riêng, và tự đọc release/security notes.
+**Answer:** No. Separate SBOM/SCA/CVE workflows and manual reading of release/security notes are needed.
 
-**Câu 21.** Tại sao không bind `versions:use-latest-releases` vào `package`?
+**Q21.** Why not bind `versions:use-latest-releases` to `package`?
 
-**Đáp án:** Vì nó có thể tự sửa POM trong default build, làm pipeline không còn reproducible và khó review.
+**Answer:** Because it can edit the POM during default builds, making pipelines non-reproducible and hard to review.
 
-**Câu 22.** Muốn chạy plugin có version chính xác, không dựa vào prefix resolution, làm sao?
+**Q22.** How do you run a plugin with an exact version without relying on prefix resolution?
 
-**Đáp án:** Gọi fully qualified goal, ví dụ `mvn org.codehaus.mojo:versions-maven-plugin:2.22.0:display-dependency-updates`.
+**Answer:** Invoke the fully qualified goal, e.g., `mvn org.codehaus.mojo:versions-maven-plugin:2.22.0:display-dependency-updates`.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-- [MojoHaus – Versions Maven Plugin Introduction](https://www.mojohaus.org/versions/versions-maven-plugin/): mục tiêu, loại goals và reporting.
-- [MojoHaus – Versions Maven Plugin Usage](https://www.mojohaus.org/versions/versions-maven-plugin/usage.html): phân biệt display goals và modifying goals, backup, Maven Site reports.
-- [MojoHaus – Plugin Details / System Requirements](https://www.mojohaus.org/versions/versions-maven-plugin/plugin-info.html): danh sách goals và yêu cầu Maven/JDK theo plugin version.
-- [MojoHaus – display-dependency-updates](https://www.mojohaus.org/versions/versions-maven-plugin/display-dependency-updates-mojo.html): flags `allowMajorUpdates`, `allowMinorUpdates`, `allowIncrementalUpdates`, `allowSnapshots`, `showVersionless`, `dependencyIncludes` và rules.
-- [MojoHaus – display-plugin-updates](https://www.mojohaus.org/versions/versions-maven-plugin/display-plugin-updates-mojo.html): xét plugin versions và `processUnboundPlugins`.
-- [MojoHaus – display-property-updates](https://www.mojohaus.org/versions/versions-maven-plugin/display-property-updates-mojo.html): properties được liên kết đến artifact versions.
+- [MojoHaus – Versions Maven Plugin Introduction](https://www.mojohaus.org/versions/versions-maven-plugin/): purpose, goal categories, and reporting.
+- [MojoHaus – Versions Maven Plugin Usage](https://www.mojohaus.org/versions/versions-maven-plugin/usage.html): distinguishing display goals and modifying goals, backups, Maven Site reports.
+- [MojoHaus – Plugin Details / System Requirements](https://www.mojohaus.org/versions/versions-maven-plugin/plugin-info.html): list of goals and Maven/JDK requirements by plugin version.
+- [MojoHaus – display-dependency-updates](https://www.mojohaus.org/versions/versions-maven-plugin/display-dependency-updates-mojo.html): `allowMajorUpdates`, `allowMinorUpdates`, `allowIncrementalUpdates`, `allowSnapshots`, `showVersionless`, `dependencyIncludes`, and rules.
+- [MojoHaus – display-plugin-updates](https://www.mojohaus.org/versions/versions-maven-plugin/display-plugin-updates-mojo.html): checking plugin versions and `processUnboundPlugins`.
+- [MojoHaus – display-property-updates](https://www.mojohaus.org/versions/versions-maven-plugin/display-property-updates-mojo.html): properties linked to artifact versions.
 - [MojoHaus – display-parent-updates](https://www.mojohaus.org/versions/versions-maven-plugin/display-parent-updates-mojo.html): parent POM version candidates.
-- [MojoHaus – Checking for new dependency updates](https://www.mojohaus.org/versions/versions-maven-plugin/examples/display-dependency-updates.html): ignoredVersions/ruleSet với pre-releases.
-- [MojoHaus – set-property](https://www.mojohaus.org/versions/versions-maven-plugin/set-property-mojo.html): thao tác thay đổi property theo `newVersion`.
-- [MojoHaus – update-properties](https://www.mojohaus.org/versions/versions-maven-plugin/update-properties-mojo.html): nâng property-linked artifact versions.
-- [Apache Maven – Introduction to Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): scope, dependencyManagement, BOM và mediation.
-- [Apache Maven – POM Reference](https://maven.apache.org/pom.html): parent, properties, dependencies, plugins và reporting.
-- [Apache Maven – Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor selection/sorting khi scan POM nhiều module.
-- [Apache Maven – Plugin Compatibility Plan](https://maven.apache.org/developers/compatibility-plan.html): tiến hóa yêu cầu runtime Maven/JDK của plugins.
+- [MojoHaus – Checking for new dependency updates](https://www.mojohaus.org/versions/versions-maven-plugin/examples/display-dependency-updates.html): `ignoredVersions`/`ruleSet` for pre-releases.
+- [MojoHaus – set-property](https://www.mojohaus.org/versions/versions-maven-plugin/set-property-mojo.html): setting a property to `newVersion`.
+- [MojoHaus – update-properties](https://www.mojohaus.org/versions/versions-maven-plugin/update-properties-mojo.html): updating property-linked artifact versions.
+- [Apache Maven – Introduction to Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): scopes, dependencyManagement, BOMs, and mediation.
+- [Apache Maven – POM Reference](https://maven.apache.org/pom.html): parent, properties, dependencies, plugins, and reporting.
+- [Apache Maven – Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor selection/sorting when scanning multi-module POMs.
+- [Apache Maven – Plugin Compatibility Plan](https://maven.apache.org/developers/compatibility-plan.html): evolution of plugin Maven/JDK runtime requirements.

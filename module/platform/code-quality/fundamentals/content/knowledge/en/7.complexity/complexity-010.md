@@ -1,31 +1,31 @@
-# Giới hạn tác dụng của việc chia nhỏ theo số dòng
+# Limits of Splitting Code by Line Count
 
-Trong chương **Độ phức tạp** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu một quan niệm dễ gây nhầm lẫn khi cải thiện mã nguồn: **chỉ cần chia một phương thức dài thành nhiều phương thức ngắn thì mã sẽ đơn giản hơn**.
+In the **Complexity** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we examine a common misconception when improving source code: **simply splitting a long method into many short methods will make the code simpler**.
 
-Việc chia nhỏ thường có ích, nhưng **số dòng là dấu hiệu để xem xét chứ không phải thước đo đầy đủ của độ phức tạp**. Một phương thức 60 dòng với ba bước nghiệp vụ rõ ràng có thể dễ hiểu hơn một chuỗi 12 phương thức, mỗi phương thức năm dòng, mà người đọc phải lần theo để tìm điều kiện thực sự quyết định kết quả. Ngược lại, một phương thức 12 dòng chứa biểu thức lồng nhau, trạng thái ngầm và tác dụng phụ khó đoán có thể rất khó bảo trì.
+Splitting code often helps, yet **line count is a signal to inspect, not a complete measure of complexity**. A 60-line method with three clear business steps can be easier to understand than a chain of 12 five-line methods that a reader must trace just to find which condition actually decides the result. Conversely, a 12-line method packed with nested expressions, hidden state, and unpredictable side effects can be very hard to maintain.
 
-Mục tiêu của **CODE_QUALITY_FUNDAMENTALS** là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Vì vậy, câu hỏi nên đặt ra khi chia nhỏ mã là:
+The goal of **CODE_QUALITY_FUNDAMENTALS** is to understand the attributes that determine whether source code is **reliable, understandable, and modifiable**. Therefore, the question to ask when splitting code is:
 
-> **Sau khi chia nhỏ, người bảo trì có hiểu hành vi, tìm đúng nơi sửa và kiểm chứng kết quả dễ hơn không?**
+> **After splitting, is it easier for a maintainer to understand behavior, find where to edit, and verify the result?**
 
-Nếu câu trả lời chỉ là “mỗi phương thức đã ngắn hơn”, cải thiện có thể mới dừng ở hình thức.
+If the only answer is “each method is shorter now,” the improvement may be merely cosmetic.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **độ dài mã**, **độ phức tạp luồng điều khiển**, **độ phức tạp nhận thức** và **độ phức tạp của sự phối hợp giữa thành phần**.
-2. Giải thích vì sao tách phương thức theo số dòng có thể chuyển độ phức tạp từ một vị trí sang nhiều vị trí mà không làm nó biến mất.
-3. Nhận diện dấu hiệu chia nhỏ có ích: trách nhiệm rõ ràng, tên có ý nghĩa, giao diện nhỏ, giảm trạng thái ngầm và có ranh giới kiểm thử hợp lý.
-4. Nhận diện việc chia nhỏ quá mức: chuỗi helper trung gian, truyền nhiều tham số, phụ thuộc thứ tự gọi và phải nhảy qua nhiều file để hiểu một quy tắc.
-5. Giữ đúng hành vi khi refactor, bao gồm thứ tự đánh giá điều kiện, ngoại lệ, làm tròn số, giao dịch và tác dụng phụ.
-6. Đánh giá refactor qua chi phí đọc, sửa, kiểm thử và review thay vì chỉ dựa vào chỉ số số dòng.
+1. Distinguish **code length**, **control-flow complexity**, **cognitive complexity**, and **coordination complexity between components**.
+2. Explain why splitting methods by line count can relocate complexity from one place to many places without eliminating it.
+3. Identify signs of beneficial splitting: clear responsibilities, meaningful names, small interfaces, reduced hidden state, and sensible test boundaries.
+4. Identify excessive splitting: chains of intermediate helpers, passing many parameters, call-order dependencies, and jumping across multiple files to understand one rule.
+5. Preserve behavior during refactoring, including condition evaluation order, exceptions, rounding, transactions, and side effects.
+6. Evaluate refactorings by cost of reading, editing, testing, and reviewing rather than relying solely on line-count metrics.
 
-## 2. Vì sao số dòng không đủ để đo độ phức tạp?
+## 2. Why Is Line Count Insufficient to Measure Complexity?
 
-Độ dài là số lượng mã được biểu diễn trong một phạm vi: dòng, câu lệnh hoặc token. Nó dễ đo, hữu ích để **gợi ý những đoạn cần xem xét**, nhưng bản thân nó không cho biết logic khó đến mức nào.
+Length is the amount of code expressed within a scope: lines, statements, or tokens. It is easy to measure and useful to **flag areas worth inspecting**, yet by itself it does not show how hard the logic is.
 
-So sánh hai ví dụ Java:
+Compare two Java examples:
 
 ~~~java
 int maxOfThree(int a, int b, int c) {
@@ -46,86 +46,86 @@ int result(int a, int b, int c) {
 }
 ~~~
 
-Ví dụ thứ hai ngắn hơn theo số dòng, nhưng phải giải mã các nhánh của toán tử ba ngôi lồng nhau. Hai phiên bản cùng chọn giá trị lớn nhất trong ba số, với hành vi như nhau đối với cả trường hợp bằng nhau, nhưng phiên bản đầu thường giúp người mới theo dõi điều kiện dễ hơn.
+The second example has fewer lines, yet requires decoding nested ternary branches. Both versions pick the largest of three numbers with identical behavior including ties, yet the first version usually lets newcomers trace the conditions more easily.
 
-Một phương thức dài cũng có thể chủ yếu chứa **khai báo dữ liệu có cấu trúc** hoặc các bước xử lý tuyến tính. Ngược lại, một phương thức rất ngắn có thể gọi đến nhiều tác vụ bên ngoài, tạo luồng bất đồng bộ hoặc thực hiện một điều kiện nghiệp vụ khó đoán.
+A long method may also consist mostly of **structured data declarations** or linear processing steps. Conversely, a very short method might call multiple external tasks, spawn asynchronous flows, or apply an unpredictable business condition.
 
-### 2.1. Bốn khía cạnh cần phân biệt
+### 2.1. Four Dimensions to Distinguish
 
-| Khía cạnh | Câu hỏi đánh giá | Điều số dòng không thể hiện đầy đủ |
+| Dimension | Evaluation question | What line count fails to show |
 | --- | --- | --- |
-| **Độ dài mã (size)** | Mất bao nhiêu dòng để diễn đạt đoạn mã? | Mục đích, độ khó của từng dòng, mức độ liên kết. |
-| **Độ phức tạp luồng điều khiển** | Có bao nhiêu điều kiện, nhánh, vòng lặp và đường đi cần xét? | Khi tách nhánh sang helper, số nhánh nghiệp vụ tổng thể có thể vẫn giữ nguyên. |
-| **Độ phức tạp nhận thức** | Người đọc cần giữ bao nhiêu điều kiện, trạng thái và quan hệ trong đầu? | Một phương thức ngắn nhưng toàn tên mơ hồ có thể rất khó hiểu. |
-| **Độ phức tạp liên kết** | Cần hiểu bao nhiêu phương thức, lớp, hợp đồng và thứ tự gọi để giải thích hành vi? | Sau khi tách nhiều helper, chi phí điều hướng có thể tăng. |
+| **Code length (size)** | How many lines does it take to express the code? | Purpose, difficulty per line, coupling level. |
+| **Control-flow complexity** | How many conditions, branches, loops, and paths must be examined? | Moving branches into helpers can leave total business branches unchanged. |
+| **Cognitive complexity** | How many conditions, states, and relationships must the reader hold in mind? | A short method full of vague names can be very hard to understand. |
+| **Coupling complexity** | How many methods, classes, contracts, and call orders must be understood to explain behavior? | After splitting into many helpers, navigation cost can rise. |
 
-Độ phức tạp còn có thể là **thuật toán** (thời gian, bộ nhớ theo kích thước đầu vào) hoặc **vận hành** (retry, transaction, phân tán, lỗi mạng). Chia nhỏ file không tự động cải thiện các khía cạnh đó.
+Complexity can also be **algorithmic** (time and memory relative to input size) or **operational** (retries, transactions, distribution, network failures). Splitting files does not automatically improve those aspects.
 
-### 2.2. Một mô hình suy nghĩ về chi phí hiểu mã
+### 2.2. A Mental Model for Comprehension Cost
 
-Để giải thích hành vi của một chức năng, người đọc thường cần:
+To explain a feature's behavior, a reader typically needs to:
 
 ~~~text
-Tìm điểm bắt đầu
+Find the entry point
       ↓
-Hiểu điều kiện và thứ tự xử lý
+Understand conditions and processing order
       ↓
-Theo các lời gọi quan trọng
+Follow important calls
       ↓
-Kết nối dữ liệu, trạng thái và tác dụng phụ
+Connect data, state, and side effects
       ↓
-Xác định kết quả và trường hợp lỗi
+Determine outcomes and failure cases
 ~~~
 
-Một lần trích xuất phương thức có thể giảm công sức ở bước “hiểu điều kiện tại chỗ”, nhưng lại tăng công sức ở bước “theo lời gọi” nếu tên không đủ thông tin.
+Extracting a method can lower effort in the “understand local conditions” step, yet raise effort in “follow calls” if names lack sufficient information.
 
-Có thể hình dung **chi phí hiểu ≈ chi phí đọc logic cục bộ + chi phí theo quan hệ giữa các phần + chi phí tìm và nhớ ngữ cảnh**. Đây là cách phân tích định tính, **không phải công thức chấm điểm chính xác**; các thành phần có thể tác động lẫn nhau.
+You can think of **comprehension cost ≈ local logic reading cost + cost of following relationships between parts + cost of finding and holding context**. This is a qualitative analysis tool, **not a precise scoring formula**; these components can interact.
 
-## 3. Chia nhỏ thực sự giúp ích khi nào?
+## 3. When Does Splitting Actually Help?
 
-Một phép trích xuất tốt đặt một **khái niệm có thể gọi tên** vào một ranh giới hợp lý. Ở nơi gọi, tên giúp hiểu ý định; khi cần sửa chi tiết, người đọc biết mở đúng nơi.
+A good extraction places a **nameable concept** inside a sensible boundary. At the call site, the name communicates intent; when details need editing, readers know exactly where to open.
 
-### 3.1. Tách theo trách nhiệm, không theo độ dài
+### 3.1. Split by Responsibility, Not Length
 
-Giả sử xử lý báo giá gồm ba quyết định:
+Suppose quote processing comprises three decisions:
 
-1. Kiểm tra dữ liệu đơn hàng.
-2. Áp dụng chính sách chiết khấu.
-3. Tính phí vận chuyển và tổng tiền.
+1. Validate order data.
+2. Apply discount policy.
+3. Calculate shipping fee and total.
 
-Nếu chính sách chiết khấu do một nhóm bảo trì và phí vận chuyển do nhóm khác bảo trì, việc tách hai chính sách có cơ sở rõ ràng: **chúng thay đổi vì các lý do khác nhau**.
+If one team maintains discount policy and another maintains shipping fees, separating those two policies has a clear basis: **they change for different reasons**.
 
-Nếu cả chức năng chỉ là một phép so sánh hai số và không có dấu hiệu phát sinh biến thể, việc tạo interface, factory và ba lớp helper có thể khiến nó khó hiểu hơn.
+If the whole feature is merely comparing two numbers with no sign of variants emerging, creating an interface, a factory, and three helper classes can make it harder to understand.
 
-### 3.2. Tên phải thay thế được một phần công sức đọc
+### 3.2. Names Must Replace Some Reading Effort
 
-Các tên như `calculateMembershipDiscount`, `validatePaymentRequest`, `isEligibleForRefund` truyền tải ý nghĩa nghiệp vụ. Các tên `processStep1`, `handleData`, `doCalculation` hoặc `helper2` chỉ yêu cầu người đọc mở phần triển khai mới biết mục đích.
+Names like `calculateMembershipDiscount`, `validatePaymentRequest`, and `isEligibleForRefund` convey business meaning. Names like `processStep1`, `handleData`, `doCalculation`, or `helper2` force the reader to open the implementation just to learn the purpose.
 
-Một phép kiểm tra hữu ích:
+A helpful check:
 
-> “Chỉ đọc tên phương thức ở nơi gọi, tôi có hiểu **vì sao** bước này tồn tại không?”
+> “Reading only the method name at the call site, do I understand **why** this step exists?”
 
-Nếu không, trích xuất có thể tạo thêm một tầng che giấu thông tin.
+If not, extraction may just add another layer hiding information.
 
-### 3.3. Ranh giới cần hợp đồng đơn giản
+### 3.3. Boundaries Need Simple Contracts
 
-Một helper tốt thường nhận những dữ liệu nó cần, trả một kết quả dễ giải thích và có ít phụ thuộc ẩn. Nếu muốn gọi một helper phải biết trước ba biến của object đã được gán ở những bước nào, phương thức đó chưa thực sự độc lập.
+A good helper generally takes the data it needs, returns an easily explained result, and has few hidden dependencies. If calling a helper requires knowing which three object fields were already populated in earlier steps, that method is not genuinely independent.
 
-Các lợi ích có thể kiểm chứng được gồm:
+Verifiable benefits include:
 
-- Có thể kiểm thử một quy tắc độc lập bằng đầu vào rõ ràng.
-- Khi chính sách thay đổi, nơi sửa và phạm vi tác động dễ xác định.
-- Luồng chính ngắn gọn ở mức khái niệm, không làm mất các bước quan trọng.
-- Mã trùng lặp có cùng ý nghĩa được gom về một nguồn chịu trách nhiệm.
-- Người review có thể kiểm tra hợp đồng ở ranh giới thay vì đọc lặp một khối chi tiết ở nhiều nơi.
+- A rule can be tested independently with explicit inputs.
+- When a policy changes, edit locations and impact scope are easy to identify.
+- The main flow stays concise at the conceptual level without losing key steps.
+- Duplicated code sharing the same meaning is consolidated under one responsible source.
+- Reviewers can check boundary contracts instead of reading duplicated detail blocks in many places.
 
-Không phải mọi trích xuất đều cần đạt tất cả các lợi ích; điều quan trọng là **có lý do thực tế đủ bù cho chi phí thêm một lời gọi và một ranh giới**.
+Not every extraction must deliver all of these; what matters is **a practical reason substantial enough to outweigh adding another call and boundary**.
 
-## 4. Chia nhỏ máy móc có thể làm khó hiểu hơn
+## 4. Mechanical Splitting Can Harm Understandability
 
-### 4.1. Tách theo số dòng tạo những tên không có ý nghĩa
+### 4.1. Splitting by Line Count Produces Meaningless Names
 
-Ví dụ trước:
+Consider the earlier example:
 
 ~~~java
 int calculateFee(int subtotalCents) {
@@ -139,7 +139,7 @@ int calculateFee(int subtotalCents) {
 }
 ~~~
 
-Nếu mục tiêu là “mỗi phương thức tối đa ba dòng”, ta có thể nhận được phiên bản sau:
+With a rule like “maximum three lines per method,” we might end up with:
 
 ~~~java
 int calculateFee(int subtotalCents) {
@@ -162,11 +162,11 @@ int value1() {
 }
 ~~~
 
-Phiên bản sau có nhiều phương thức ngắn, nhưng người đọc phải mở `check1`, `check2` và `value1` để hiểu ba điều vốn được thấy ngay trong một hàm. Không có trách nhiệm mới, biến thể mới hay khả năng tái sử dụng có ý nghĩa. **Độ phức tạp được di chuyển thành chi phí điều hướng và đặt tên.**
+The latter has shorter methods, yet readers must open `check1`, `check2`, and `value1` to understand three things immediately visible in one function. There is no new responsibility, no new variant, and no meaningful reuse. **Complexity was converted into navigation and naming overhead.**
 
-Với một quy tắc nhỏ, rõ và chỉ dùng tại chỗ, **giữ nguyên phương thức đầu** có thể là lựa chọn tốt.
+For a small, clear rule used in one place, **keeping the original method** can be the better choice.
 
-### 4.2. Chuỗi chuyển tiếp không thêm thông tin
+### 4.2. Forwarding Chains Adding No Information
 
 ~~~java
 void handle(Request request) {
@@ -182,11 +182,11 @@ void execute(Request request) {
 }
 ~~~
 
-Nếu các phương thức chỉ chuyển tiếp tham số mà không thiết lập hợp đồng, phân quyền, giao dịch hay hành vi rõ ràng, người đọc phải nhảy qua nhiều điểm trung gian mới tìm được lời gọi có tác dụng.
+When methods merely forward arguments without establishing a contract, authorization, transaction, or clear behavior, readers must hop through multiple middlemen just to find the call that actually does work.
 
-Có trường hợp một wrapper mỏng vẫn có ích: nó là ranh giới API ổn định, adapter chuyển đổi kiểu dữ liệu hoặc điểm kiểm soát lỗi/quyền truy cập. Nhưng wrapper ấy nên **thể hiện trách nhiệm có thể giải thích**, không chỉ tồn tại để cắt số dòng.
+A thin wrapper can still be useful when it serves as a stable API boundary, a data-type adapter, or an error/access-control point. Yet that wrapper should **express an explainable responsibility**, not exist merely to trim line counts.
 
-### 4.3. Trạng thái ngầm làm helper phụ thuộc vào thứ tự
+### 4.3. Implicit State Makes Helpers Depend on Call Order
 
 ~~~java
 class QuoteBuilder {
@@ -207,9 +207,9 @@ class QuoteBuilder {
 }
 ~~~
 
-Các phương thức đều ngắn, nhưng `applyDiscount` chỉ đúng khi `loadSubtotal` đã chạy; `total` phụ thuộc vào trạng thái từ các bước trước. Nếu một object được dùng lại, có thể xuất hiện tình huống dùng dữ liệu của lần gọi cũ.
+Every method is short, yet `applyDiscount` works only after `loadSubtotal` has run, and `total` depends on state left by prior steps. If an instance is reused, stale data from an earlier call can leak in.
 
-Trong trường hợp này, một hàm nhận tham số và trả kết quả rõ ràng thường dễ kiểm thử và khó dùng sai hơn:
+In this case, a function accepting parameters and returning a clear result is easier to test and harder to misuse:
 
 ~~~java
 static long discountedTotal(long subtotalCents) {
@@ -220,33 +220,33 @@ static long discountedTotal(long subtotalCents) {
 }
 ~~~
 
-Việc bỏ trạng thái ngầm có thể làm tăng khả năng suy luận hơn nhiều so với giảm vài dòng.
+Eliminating implicit state can improve reasoning far more than shaving off a few lines.
 
-### 4.4. Truyền quá nhiều tham số và kết quả trung gian
+### 4.4. Passing Too Many Parameters and Intermediate Results
 
-Nếu tách một đoạn của phương thức dài thành helper cần 10 tham số và trả về object có 8 trường để “đưa biến ra ngoài”, có thể ta đang **cắt ngang một khối logic vốn gắn kết**. Trước khi thêm object trung gian, nên kiểm tra xem:
+If extracting part of a long method requires a helper taking 10 parameters and returning an 8-field object just to “get local variables out,” we may be **cutting across a naturally cohesive block of logic**. Before introducing an intermediate object, check:
 
-- Helper có một khái niệm nghiệp vụ riêng không?
-- Những tham số đó có tự nhiên thuộc cùng một kiểu dữ liệu không?
-- Có trạng thái nào nên được tính trực tiếp ở nơi sử dụng không?
-- Có đang truyền dữ liệu chỉ vì buộc một đoạn mã phải dưới ngưỡng số dòng không?
+- Does the helper represent its own domain concept?
+- Do those parameters naturally belong to one data type?
+- Should any state simply be computed directly where it is used?
+- Are we passing data around solely to keep a code block under a line threshold?
 
-Một kiểu dữ liệu mới có thể tốt khi biểu diễn một khái niệm thực sự, chẳng hạn `ShippingPolicy`; nó ít hữu ích nếu chỉ là `MethodParameters1` chứa đủ mọi biến cục bộ từ phương thức cũ.
+A new data type helps when it represents a real concept such as `ShippingPolicy`; it helps far less when it is merely `MethodParameters1` bundling every local variable from the old method.
 
-## 5. Ví dụ Java: cùng một nghiệp vụ, ba cách tổ chức
+## 5. Java Example: Same Business Logic, Three Ways to Organize
 
-Giả sử ứng dụng báo giá đơn hàng với chính sách đơn giản:
+Suppose an order-quoting application has a simple policy:
 
-- Tổng tiền hàng (`subtotalCents`) phải không âm.
-- Khách hàng **premium** có đơn từ 200.000 đơn vị tiền nhỏ nhất trở lên được giảm **10% tiền hàng**, làm tròn xuống theo đơn vị nhỏ nhất.
-- Đơn có tổng tiền hàng từ 500.000 trở lên được miễn phí vận chuyển; nếu thấp hơn, phí là 30.000.
-- Ngưỡng vận chuyển dựa trên **tiền hàng trước chiết khấu**.
-- Tổng thanh toán bằng tiền hàng trừ giảm giá cộng phí vận chuyển.
-- Với đơn có dữ liệu đầu vào sai, hàm báo lỗi.
+- Merchandise subtotal (`subtotalCents`) must be non-negative.
+- **Premium** customers with orders of at least 200,000 minor currency units receive **10% off subtotal**, rounded down to the nearest minor unit.
+- Orders with subtotal of at least 500,000 ship free; below that, shipping is 30,000.
+- The shipping threshold is based on **pre-discount subtotal**.
+- Total payable equals subtotal minus discount plus shipping fee.
+- For orders with invalid input data, throw an error.
 
-Để tập trung vào độ phức tạp cấu trúc, ví dụ dùng Java 17+ với `record` và `long`. Đơn vị tiền nhỏ nhất được dùng để tránh số thực dấu phẩy động trong phép tính tiền. Phạm vi ví dụ chưa xử lý thuế, nhiều loại tiền tệ, thay đổi chính sách theo thời gian hay giao dịch thanh toán.
+To focus on structural complexity, examples use Java 17+ with `record` and `long`. Minor currency units avoid floating-point arithmetic on money. This example scope does not address taxes, multiple currencies, time-varying policies, or payment transactions.
 
-Các kiểu dữ liệu:
+Data types:
 
 ~~~java
 record Customer(boolean premium) {}
@@ -254,7 +254,7 @@ record Order(long subtotalCents, Customer customer) {}
 record Quote(long discountCents, long shippingCents, long totalCents) {}
 ~~~
 
-### 5.1. Phương án A: một phương thức ngắn, gắn kết và dễ theo dõi
+### 5.1. Option A: One Short, Cohesive, Easy-to-Follow Method
 
 ~~~java
 import java.util.Objects;
@@ -281,13 +281,13 @@ final class QuoteService {
 }
 ~~~
 
-Hành vi có thể được giải thích theo trình tự: xác thực → tính giảm giá → tính phí vận chuyển → tính tổng → trả báo giá. Những phép tính liên quan cùng nằm trong một vùng ngắn và không có trạng thái lưu ở object.
+Behavior reads sequentially: validate → compute discount → compute shipping → compute total → return quote. Related calculations sit together in one short scope with no mutable object state.
 
-**Điểm mạnh:** ít điểm điều hướng, thấy toàn bộ phép tính, dễ kiểm thử như một hàm thuần túy. **Giới hạn:** nếu quy tắc giảm giá hoặc vận chuyển thường xuyên có nhiều biến thể, một phương thức sẽ phải sửa mỗi khi biến thể mới xuất hiện.
+**Strengths:** few navigation hops, entire calculation visible at once, easily testable as a pure function. **Limitation:** if discount or shipping rules frequently grow variants, this single method must be edited whenever a new variant appears.
 
-Ở giai đoạn chính sách đơn giản, **chưa có lý do chắc chắn để buộc tách thêm phương thức**.
+While the policy remains simple, **there is no compelling reason to force extra method splits**.
 
-### 5.2. Phương án B: tách để đạt chỉ tiêu số dòng
+### 5.2. Option B: Splitting to Hit a Line-Count Target
 
 ~~~java
 final class SplitByLineCount {
@@ -323,13 +323,13 @@ final class SplitByLineCount {
 }
 ~~~
 
-Các phép tính giữ cùng kết quả với phương án A cho dữ liệu hợp lệ, nhưng cách gọi `part1`, `part2`, `part3` buộc người đọc xem từng triển khai. Các tham số `d` và `s` cũng che ý nghĩa nghiệp vụ. Việc chia nhỏ không loại bỏ bất kỳ điều kiện hoặc công thức nào.
+Calculations produce the same results as Option A for valid data, yet calling `part1`, `part2`, `part3` forces readers to inspect each implementation. Parameters `d` and `s` also obscure domain meaning. Splitting removed zero conditions or formulas.
 
-Kể cả một công cụ báo số dòng trên mỗi phương thức thấp hơn, **tổng chi phí hiểu và thay đổi có thể tăng**.
+Even if a tool reports fewer lines per method, **total comprehension and change cost can rise**.
 
-### 5.3. Phương án C: tách theo quy tắc có lý do thay đổi riêng
+### 5.3. Option C: Splitting by Rules with Independent Reasons to Change
 
-Nếu sau một thời gian, chiết khấu và vận chuyển thực sự được bảo trì theo các chính sách riêng, có thể viết:
+If over time discounts and shipping are genuinely maintained as separate policies, you can write:
 
 ~~~java
 import java.util.Objects;
@@ -364,27 +364,27 @@ final class QuoteServiceByPolicy {
 }
 ~~~
 
-Điều khác biệt không nằm ở số dòng, mà ở hai tên `membershipDiscount` và `shippingFee` mô tả **hai trách nhiệm có thể thay đổi độc lập**. Ở nơi gọi, người đọc có thể hiểu trình tự tính tiền. Khi sửa chính sách giảm giá, họ biết đi đâu và có thể tập trung vào các ca biên của chính sách ấy.
+The difference is not line count, but the two names `membershipDiscount` and `shippingFee` describing **two responsibilities that can evolve independently**. At the call site, readers see the pricing sequence; when editing the discount policy, they know where to go and can focus on its boundary cases.
 
-Tuy vậy, nếu các quy tắc vẫn chỉ là một phép so sánh và không có thay đổi độc lập thực tế, phương án A **vẫn có thể dễ đọc hơn**. Một phép trích xuất “đẹp” không tự động trở thành bắt buộc.
+Still, if each rule remains a single comparison with no real independent change, Option A **may still be easier to read**. A “clean” extraction is not automatically mandatory.
 
-### 5.4. So sánh ba phương án
+### 5.4. Comparing the Three Options
 
-| Tiêu chí | A: giữ chung mạch lạc | B: cắt theo số dòng | C: tách theo trách nhiệm |
+| Criterion | A: cohesive single method | B: split by line count | C: split by responsibility |
 | --- | --- | --- | --- |
-| Đọc toàn bộ phép tính | Trực tiếp tại một nơi. | Phải mở ba helper tên mơ hồ. | Đọc luồng tại một nơi, mở quy tắc khi cần. |
-| Trách nhiệm nghiệp vụ | Thấy trong một phương thức. | Bị chia thành các phần không tên rõ nghĩa. | Đặt tên rõ chiết khấu và vận chuyển. |
-| Chi phí thêm ranh giới | Rất ít. | Cao hơn, không có ích rõ ràng. | Có chi phí, có thể đáng khi chính sách biến động. |
-| Thay đổi ngưỡng phí | Sửa tại phương thức báo giá. | Sửa `part2` nhưng cần nhớ `part2` là gì. | Sửa `shippingFee`. |
-| Bảo đảm tính đúng | Phụ thuộc test, hợp đồng và review. | Không tăng chỉ vì có thêm helper. | Cũng cần test, hợp đồng và review. |
+| Reading the entire calculation | Directly in one place. | Must open three vaguely named helpers. | Read flow in one place, inspect rules when needed. |
+| Business responsibilities | Visible in one method. | Split into poorly named parts. | Explicitly names discount and shipping. |
+| Boundary overhead | Minimal. | Higher, with no clear benefit. | Has overhead, worthwhile when policies evolve. |
+| Changing fee threshold | Edit in quote method. | Edit `part2`, remembering what `part2` means. | Edit `shippingFee`. |
+| Ensuring correctness | Depends on tests, contracts, and reviews. | Does not rise just by adding helpers. | Also requires tests, contracts, and reviews. |
 
-Ba phương án thể hiện **một quyết định theo bối cảnh**. Không có công thức “phương thức tối đa N dòng” có thể chọn đáp án đúng thay cho hiểu biết về nghiệp vụ và đội ngũ.
+The three options illustrate **a contextual decision**. No “max N lines per method” rule can pick the right answer without understanding the domain and team.
 
-## 6. Bảo toàn hành vi quan trọng hơn giảm số dòng
+## 6. Preserving Behavior Matters More Than Cutting Lines
 
-Chia nhỏ thường được thực hiện trong một đợt **refactor**: cải thiện cấu trúc trong khi giữ nguyên hành vi quan sát được. Việc di chuyển câu lệnh sang helper có thể gây thay đổi hành vi nếu không xem kỹ.
+Splitting is commonly performed during a **refactoring**: improving structure while preserving observable behavior. Moving statements into helpers can alter behavior if not checked carefully.
 
-### 6.1. Thứ tự kiểm tra và ngoại lệ
+### 6.1. Check Order and Exceptions
 
 ~~~java
 if (order == null) {
@@ -395,11 +395,11 @@ if (order.customer() == null) {
 }
 ~~~
 
-Không thể tự ý gộp hoặc đảo thứ tự nếu người gọi dựa vào loại ngoại lệ và thông điệp lỗi cụ thể. Biểu thức `order.customer()` sẽ ném `NullPointerException` nếu `order` đang `null`. Ngay cả khi chỉ đổi thông điệp lỗi, một số test hoặc API contract cũng có thể bị ảnh hưởng.
+Do not merge or reorder checks arbitrarily if callers rely on specific exception types and error messages. `order.customer()` throws `NullPointerException` when `order` is `null`. Even changing an error message can break tests or API contracts.
 
-Trong ví dụ A–C, lời gọi `Objects.requireNonNull` cùng thứ tự giúp các phiên bản có cùng quy ước lỗi đầu vào. Trong codebase thực, cần xác nhận **hợp đồng đang tồn tại**, không tự chọn loại ngoại lệ khác trong khi refactor.
+In Options A–C, calling `Objects.requireNonNull` in the same order gives all versions the same input-error convention. In real codebases, confirm the **existing contract** rather than inventing new exception types during refactoring.
 
-### 6.2. Tác dụng phụ và thời điểm thực thi
+### 6.2. Side Effects and Execution Timing
 
 ~~~java
 if (hasPermission(user) && reserveInventory(order)) {
@@ -407,33 +407,33 @@ if (hasPermission(user) && reserveInventory(order)) {
 }
 ~~~
 
-`hasPermission` và `reserveInventory` có thể liên quan trạng thái bên ngoài. Việc đảo thứ tự hai lời gọi hoặc gọi `reserveInventory` trước khi kiểm tra quyền có thể tạo tác dụng phụ không mong muốn. Java đánh giá `&&` từ trái sang phải và ngắn mạch; tách thành helper mà thay đổi thứ tự sẽ đổi hành vi.
+`hasPermission` and `reserveInventory` may touch external state. Reordering them or calling `reserveInventory` before checking permission can create unintended side effects. Java evaluates `&&` left-to-right with short-circuiting; extracting helpers in a way that alters order changes behavior.
 
-Khi refactor, cần xem xét:
+When refactoring, verify:
 
-- Lời gọi nào có thể ghi dữ liệu, phát sự kiện, gọi API hoặc tạo log?
-- Điều kiện nào phải được kiểm tra trước tác dụng phụ?
-- Ngoại lệ phát sinh ở đâu và có được xử lý tương đương không?
-- Trạng thái có thể thay đổi giữa các lần gọi không?
-- Các bước có thuộc cùng transaction hoặc ranh giới đồng bộ không?
+- Which calls can write data, emit events, call APIs, or write logs?
+- Which conditions must run before side effects?
+- Where do exceptions arise, and are they handled equivalently?
+- Can state change between calls?
+- Do steps share a transaction or synchronization boundary?
 
-### 6.3. Số học, làm tròn và tràn số
+### 6.3. Arithmetic, Rounding, and Overflow
 
-Trong ví dụ báo giá, cách tính `subtotal / 10` làm tròn xuống đến đơn vị tiền nhỏ nhất theo chính sách minh họa. Việc thay thành `Math.round(subtotal * 0.1)` có thể tạo kết quả khác do cách làm tròn và sử dụng số thực, dù phương thức mới ngắn hơn.
+In the quoting example, `subtotal / 10` rounds down to the smallest currency unit per the illustrative policy. Replacing it with `Math.round(subtotal * 0.1)` can yield different answers due to rounding and floating-point arithmetic, even if shorter.
 
-Tương tự, đổi `Math.addExact` thành `+` có thể thay hành vi khi `long` tràn số. **Trích xuất phương thức không phải cơ hội tự ý đổi thuật toán** nếu phạm vi nhiệm vụ là giữ nguyên hành vi.
+Likewise, replacing `Math.addExact` with `+` changes behavior on `long` overflow. **Method extraction is not an excuse to silently alter algorithms** when the task scope is preserving behavior.
 
-### 6.4. Tài nguyên và giao dịch
+### 6.4. Resources and Transactions
 
-Với cơ sở dữ liệu, một khối mã dài có thể nằm trong phạm vi transaction. Nếu tách các thao tác vào những service độc lập nhưng mỗi service tự mở transaction khác nhau, tính nguyên tử có thể thay đổi. Khi một bước thành công và bước sau thất bại, dữ liệu có thể rơi vào trạng thái mà phiên bản cũ không cho phép.
+With databases, a long block of code may execute inside a single transaction. Splitting operations into independent services where each opens its own transaction can change atomicity. When one step succeeds and the next fails, data can enter states the old version never allowed.
 
-Với tài nguyên như stream hoặc kết nối, việc đặt `return` sớm trong helper phải được xem xét cùng cơ chế dọn dẹp như `try-with-resources`.
+For resources like streams or connections, placing early `return`s inside helpers must be checked against cleanup mechanisms like `try-with-resources`.
 
-**Bài học:** ranh giới mã nguồn mới không nhất thiết trùng với **ranh giới giao dịch, đồng bộ và vòng đời tài nguyên**. Những ranh giới thực thi đó phải được duy trì rõ.
+**Lesson:** new source-code boundaries do not automatically align with **transaction, synchronization, and resource-lifecycle boundaries**. Those execution boundaries must be preserved explicitly.
 
-## 7. Kiểm thử để đánh giá refactor, không chỉ đếm phương thức
+## 7. Test to Evaluate Refactorings, Not Just Count Methods
 
-Một bộ kiểm thử cho ví dụ báo giá có thể bảo vệ các điều kiện và giá trị biên. Các đoạn test dưới đây dùng JUnit 5, giả định `Customer`, `Order`, `Quote` và `QuoteServiceByPolicy` được khai báo như mục 5 trong source set phù hợp.
+A test suite for the quoting example can protect conditions and boundary values. The tests below use JUnit 5, assuming `Customer`, `Order`, `Quote`, and `QuoteServiceByPolicy` are declared as in Section 5 within an appropriate source set.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -494,15 +494,15 @@ class QuoteServiceByPolicyTest {
 }
 ~~~
 
-Các test kiểm tra **hợp đồng quan sát được** qua kết quả và ngoại lệ. Chúng không phụ thuộc vào việc chính sách nằm trong một hay ba phương thức private. Nhờ đó, người bảo trì có thể thay đổi cấu trúc mà vẫn có bằng chứng cho hành vi quan trọng.
+These tests verify the **observable contract** via return values and exceptions. They do not depend on whether the policy sits in one method or three private methods, allowing maintainers to restructure safely with evidence for critical behavior.
 
-Với một refactor giữ hành vi, có thể chạy cùng tập trường hợp trên **phiên bản trước và sau**; so sánh kết quả, ngoại lệ và tác dụng phụ. Nếu một phiên bản có hành vi đã được người dùng dựa vào, mọi thay đổi ngoài chủ đích cần được xác định trước khi nhận refactor.
+For a behavior-preserving refactoring, you can run the same cases against **before and after versions**, comparing outputs, exceptions, and side effects. If users already rely on an existing behavior, any unintended change must be caught before accepting the refactoring.
 
-Coverage hoặc số test tăng không tự động chứng minh refactor an toàn. Phải xem test có đúng oracle, có chạm giá trị biên và có bao phủ phần dễ bị đổi hành vi hay không.
+Higher coverage or test counts do not automatically prove a refactoring is safe. Check whether tests use the right oracles, hit boundaries, and cover areas prone to behavioral drift.
 
-## 8. Chia nhỏ không tự giảm độ phức tạp thuật toán
+## 8. Splitting Does Not Automatically Reduce Algorithmic Complexity
 
-Xét yêu cầu tìm xem có mã sản phẩm nào thuộc danh sách chặn. Cách thực hiện đơn giản:
+Consider checking whether any product code appears on a blocklist. Simple approach:
 
 ~~~java
 static boolean hasBlockedProduct(
@@ -517,7 +517,7 @@ static boolean hasBlockedProduct(
 }
 ~~~
 
-Với `n` mã sản phẩm và `m` mã bị chặn, nếu `blockedCodes` là danh sách thường, phương thức `contains` có thể quét tối đa `m` phần tử, nên thời gian trường hợp xấu nhất là **O(n × m)**. Việc tách phép kiểm tra sang helper:
+With `n` product codes and `m` blocked codes, if `blockedCodes` is a standard list, `contains` can scan up to `m` elements, giving worst-case time **O(n × m)**. Extracting the check into a helper:
 
 ~~~java
 static boolean isBlocked(
@@ -526,9 +526,9 @@ static boolean isBlocked(
 }
 ~~~
 
-không thay đổi bản chất thuật toán; vòng lặp ngoài vẫn có thể gọi thao tác quét tuyến tính nhiều lần.
+does not change the underlying algorithm; the outer loop still triggers repeated linear scans.
 
-Nếu yêu cầu và dữ liệu phù hợp, có thể dùng tập hợp:
+When requirements and data fit, a set can be used:
 
 ~~~java
 static boolean hasBlockedProduct(
@@ -544,180 +544,179 @@ static boolean hasBlockedProduct(
 }
 ~~~
 
-Trong điều kiện băm phân bố phù hợp, việc tạo `HashSet` mất thời gian trung bình O(m) và tra cứu trung bình gần O(1) mỗi mã, dẫn đến **O(n + m) trung bình**, đổi lại bộ nhớ bổ sung O(m). Đây là một **thay đổi thuật toán và cấu trúc dữ liệu**, không đơn thuần chia dòng. Chi phí dựng tập có thể không đáng nếu danh sách rất nhỏ hoặc hàm hiếm gọi.
+Assuming reasonable hash distribution, building the `HashSet` takes O(m) average time and each lookup takes near O(1) average time, yielding **O(n + m) expected time** at the cost of O(m) extra memory. That is an **algorithm and data-structure change**, not merely splitting lines. Building the set may not pay off if lists are tiny or the function is rarely called.
 
-Độ phức tạp theo Big O không đánh giá hết khả năng đọc, nhưng ví dụ cho thấy phải giải quyết **đúng nguồn phức tạp**: tách phương thức có thể cải thiện tổ chức mã, còn thay thuật toán mới tác động đến số phép tính khi dữ liệu lớn.
+Big-O does not capture readability, yet this example shows you must address **the true source of complexity**: method splitting improves code organization, whereas changing the algorithm reduces operations on large inputs.
 
-## 9. Đọc các chỉ số chất lượng theo ngữ cảnh
+## 9. Reading Quality Metrics in Context
 
 ### 9.1. Lines of Code (LOC)
 
-LOC có thể giúp tìm phương thức quá dài để review, theo dõi xu hướng kích thước module hoặc nhận ra một thành phần đang gánh nhiều trách nhiệm.
+LOC helps spot overly long methods to review, monitor module size trends, or notice a component taking on too many responsibilities.
 
-Nhưng LOC chịu ảnh hưởng của định dạng, comment, dòng trống, biểu thức nhiều dòng và phong cách viết. Vì vậy không nên kết luận “A tốt hơn B” chỉ vì A có 20 dòng, B có 40 dòng.
+However, LOC is affected by formatting, comments, blank lines, multi-line expressions, and coding style. Never conclude “A is better than B” just because A has 20 lines and B has 40.
 
-### 9.2. Cyclomatic complexity
+### 9.2. Cyclomatic Complexity
 
-Độ phức tạp chu trình (cyclomatic complexity) phản ánh số đường đi độc lập trong đồ thị điều khiển ở một phạm vi được phân tích. Số nhánh điều kiện thường làm chỉ số tăng; giá trị chính xác phụ thuộc mô hình và công cụ.
+Cyclomatic complexity reflects the number of linearly independent paths in the control-flow graph for an analyzed scope. Branching conditions usually increase the metric; exact values depend on the model and tool.
 
-Khi chuyển những nhánh điều kiện sang helper, chỉ số **của phương thức gọi** có thể giảm, trong khi các quyết định nghiệp vụ vẫn tồn tại ở các helper. Không thể chỉ nhìn một giá trị ở phương thức cấp cao rồi khẳng định **toàn bộ hành vi đã bớt phức tạp**.
+Moving branches into helpers can lower the **caller method's** score while all business decisions still live in the helpers. You cannot look only at one top-level score and claim **overall behavior got simpler**.
 
-### 9.3. Cognitive complexity
+### 9.3. Cognitive Complexity
 
-Các công cụ đo cognitive complexity cố gắng phản ánh một số yếu tố gây khó cho việc hiểu luồng điều khiển, như lồng nhau và chuyển hướng. Chúng hữu ích để nhận diện đoạn mã cần xem kỹ.
+Cognitive complexity tools aim to reflect factors that make control flow hard to follow, such as nesting and control jumps. They are helpful for spotting code worth reviewing carefully.
 
-Tuy nhiên, công cụ không biết đầy đủ ý nghĩa nghiệp vụ, kiến thức nhóm hoặc chi phí mở nhiều file. Việc tách phương thức có thể làm điểm của từng phương thức thấp hơn nhưng khiến người đọc phải theo một đồ thị lời gọi sâu hơn.
+However, tools do not know domain meaning, team familiarity, or the cost of jumping across files. Splitting methods can lower per-method scores while forcing readers through a deeper call graph.
 
-### 9.4. Coupling, cohesion và phạm vi tác động
+### 9.4. Coupling, Cohesion, and Change Impact
 
-Một module **cohesion** tốt tập trung vào một trách nhiệm có liên hệ; **coupling** giữa các module là mức độ chúng phụ thuộc lẫn nhau. Tách nhiều class chỉ để mỗi class ít dòng có thể làm coupling tăng mà không làm trách nhiệm rõ hơn.
+A module with good **cohesion** focuses on one related responsibility; **coupling** between modules measures how tightly they depend on each other. Splitting many classes just to keep each class short can raise coupling without clarifying responsibilities.
 
-Một câu hỏi thực dụng: khi quy tắc A đổi, ta phải sửa bao nhiêu nơi và bao nhiêu phần khác có nguy cơ bị tác động? Nếu “một chỉnh sửa nhỏ” bắt buộc chạm bốn helper, hai DTO trung gian và một factory, cấu trúc đã tạo chi phí phối hợp đáng cân nhắc.
+A practical question: when rule A changes, how many places must be edited and how many other parts risk impact? If “a minor tweak” requires touching four helpers, two intermediate DTOs, and a factory, the structure imposes notable coordination cost.
 
-### 9.5. Đặt các chỉ số vào cùng một bức tranh
+### 9.5. Putting Metrics into One Picture
 
-| Tín hiệu | Có ích để hỏi gì? | Không nên suy ra gì? |
+| Signal | Useful question to ask | What not to infer |
 | --- | --- | --- |
-| Phương thức nhiều dòng | Có đang trộn nhiều trách nhiệm hoặc nhiều nhánh không? | Cứ cắt thành hàm ngắn là tốt. |
-| Cyclomatic complexity cao | Có cần kiểm tra thêm nhánh và đường đi lỗi không? | Tách nhánh sang helper sẽ xóa rủi ro logic. |
-| Cognitive complexity cao | Có điều kiện lồng sâu hoặc luồng khó theo dõi không? | Điểm thấp là người đọc chắc chắn hiểu nhanh. |
-| Quá nhiều helper nhỏ | Có thể đang thiếu khái niệm bao trùm hoặc có wrapper thừa không? | Mọi helper nhỏ đều xấu. |
-| Nhiều lớp phải sửa cùng một yêu cầu | Ranh giới trách nhiệm có phù hợp chiều thay đổi không? | Chỉ cần gom tất cả vào một file. |
-| Test hồi quy hay hỏng sau refactor | Có phụ thuộc vào chi tiết triển khai hoặc hành vi đã đổi không? | Cần loại bỏ các test đang báo lỗi. |
+| Long method | Is it mixing multiple responsibilities or branches? | That slicing it into short functions is automatically good. |
+| High cyclomatic complexity | Do more branches and error paths need testing? | That extracting branches into helpers removes logical risk. |
+| High cognitive complexity | Are there deeply nested conditions or hard-to-trace flows? | That a low score guarantees fast human comprehension. |
+| Too many small helpers | Is there a missing overarching concept or redundant wrappers? | That every small helper is bad. |
+| Many classes edited for one requirement | Do responsibility boundaries match axes of change? | That everything belongs in one file. |
+| Regression tests break easily on refactor | Are tests coupled to implementation details, or did behavior change? | That failing tests should simply be deleted. |
 
-Các thước đo nên **mở đầu một cuộc điều tra về chất lượng**, không tự thay thế quyết định của người review.
+Metrics should **open a quality investigation**, not replace reviewer judgment.
 
-## 10. Khi nào nên giữ mã cùng nhau?
+## 10. When Should Code Stay Together?
 
-Có những trường hợp việc đọc một khối mã liền mạch có giá trị hơn tách nó thành nhiều phương thức:
+There are cases where reading one continuous block is more valuable than splitting into multiple methods:
 
-- **Thuật toán nhỏ có các bước phụ thuộc trực tiếp:** để hiểu bước ba cần thấy biến được tính ở bước một và hai; tách đi có thể làm tăng số tham số và luồng dữ liệu.
-- **Một phép biến đổi dữ liệu tuyến tính:** các bước tuần tự, đơn giản và ít trạng thái, có thể đọc tốt ở cùng một nơi.
-- **Logic nằm trong một phạm vi tài nguyên hoặc transaction rõ:** người đọc cần nhìn thấy thứ tự thao tác và điểm bảo đảm dọn dẹp.
-- **Quy tắc nhỏ chỉ dùng một lần:** trích xuất có thể không thêm tên ý nghĩa hay khả năng kiểm thử riêng.
-- **Các điều kiện phải được xem đồng thời:** khi tách khiến người đọc không còn nhìn thấy mối tương quan quan trọng.
+- **Small algorithms with tightly coupled steps:** understanding step three requires seeing variables computed in steps one and two; splitting can inflate parameter lists and data plumbing.
+- **Linear data transformations:** sequential, straightforward steps with minimal state can read cleanly in one place.
+- **Logic inside an explicit resource or transaction scope:** readers need to see operation order and cleanup guarantees together.
+- **Small single-use rules:** extraction may add no meaningful name or independent testability.
+- **Conditions that must be viewed together:** when splitting hides an important correlation between checks.
 
-Giữ chung không có nghĩa chấp nhận phương thức tùy ý dài. Nếu một khối bắt đầu có nhiều lý do thay đổi, các nhánh khó theo dõi hoặc dữ liệu không liên quan, cần cân nhắc tách theo trách nhiệm.
+Keeping code together does not mean accepting arbitrarily huge methods. When a block accumulates multiple reasons to change, hard-to-follow branches, or unrelated data, consider splitting by responsibility.
 
-### 10.1. “Nhiều dòng” đôi khi là một dạng minh bạch
+### 10.1. “More Lines” Is Sometimes a Form of Transparency
 
-Một bảng ánh xạ tường minh có thể dài nhưng dễ kiểm tra hơn thuật toán rút gọn nhiều nhánh khó đoán. Chẳng hạn, nếu nghiệp vụ có một tập mã trạng thái hữu hạn và quy tắc ánh xạ khác nhau, một `switch` rõ ràng và được kiểm thử có thể giúp reviewer đối chiếu từng trường hợp tốt hơn một hệ thống reflection hoặc cấu hình động phức tạp.
+An explicit lookup table can be longer yet easier to audit than a clever short algorithm full of unpredictable branches. For instance, with a finite set of status codes and distinct mapping rules, a clear, well-tested `switch` often helps reviewers check every case better than complex reflection or dynamic config.
 
-Không nên thay một cấu trúc dễ đối chiếu với giải pháp khó theo dõi chỉ để giảm số dòng hiển thị.
+Do not replace an easy-to-audit structure with a hard-to-trace mechanism just to reduce visible line count.
 
-## 11. Khi nào nên tách phương thức, lớp hoặc module?
+## 11. When Should You Split a Method, Class, or Module?
 
-Việc tách nên phản ánh **ranh giới trách nhiệm và thay đổi**. Có thể bắt đầu với ba câu hỏi:
+Splitting should reflect **boundaries of responsibility and change**. Start with three questions:
 
-1. **Đoạn mã này làm một việc có thể gọi tên riêng không?** Nếu có, tách phương thức có thể làm rõ ý định.
-2. **Nó có dữ liệu và bất biến riêng không?** Nếu có, một kiểu dữ liệu hoặc lớp có trách nhiệm rõ có thể phù hợp.
-3. **Nó có vòng đời, phụ thuộc, chính sách hoặc nhóm bảo trì khác không?** Nếu có, ranh giới module có thể cần được xem xét.
+1. **Does this block do one thing that can be given its own name?** If yes, extracting a method can clarify intent.
+2. **Does it have its own data and invariants?** If yes, a dedicated data type or class with clear responsibility may fit.
+3. **Does it have a different lifecycle, dependencies, policy, or owning team?** If yes, a module boundary may be warranted.
 
-Quy mô trích xuất cần tương xứng với nhu cầu thực. Ví dụ, chỉ để đổi một ngưỡng giá thì tham số hoặc cấu hình có kiểm tra dữ liệu thường đủ; không nhất thiết dựng một microservice. Khi chính sách thực sự khác nhau và được phát triển độc lập, việc tách thành các thành phần có hợp đồng riêng có thể giảm chi phí thay đổi.
+Scale extraction to actual need. For instance, to vary a price threshold, a parameter or validated configuration usually suffices—do not spin up a microservice. When policies genuinely differ and evolve independently, separating components with explicit contracts can lower change cost.
 
-### 11.1. Đánh đổi khi trích xuất
+### 11.1. Trade-offs of Extraction
 
-| Lợi ích có thể đạt | Chi phí cần xem xét |
+| Potential benefit | Cost to weigh |
 | --- | --- |
-| Đặt tên quy tắc và giảm nhiễu ở nơi gọi. | Thêm bước điều hướng khi cần xem triển khai. |
-| Tạo điểm kiểm thử độc lập. | Có thể phát sinh test bám chặt chi tiết triển khai. |
-| Cô lập chính sách thay đổi. | Thêm interface, kiểu dữ liệu hoặc tham số cần bảo trì. |
-| Thu hẹp trách nhiệm của thành phần. | Tăng kết nối và số nơi cần sửa nếu chia sai ranh giới. |
-| Dùng lại một quy tắc có cùng nghĩa. | Dễ tạo “shared utility” chứa nhiều trách nhiệm không liên quan. |
-| Có thể triển khai hoặc quản lý riêng một module. | Tăng chi phí tích hợp, versioning, giám sát và vận hành. |
+| Names a rule and reduces noise at the call site. | Adds a navigation step when inspecting implementation. |
+| Creates an independent testing point. | Can invite tests tightly coupled to private implementation details. |
+| Isolates volatile policies. | Adds interfaces, types, or parameters to maintain. |
+| Narrows component responsibility. | Increases coupling and edit points if split along the wrong boundary. |
+| Reuses a rule with identical meaning. | Risks creating a “shared utility” holding unrelated responsibilities. |
+| Enables independent deployment or ownership of a module. | Increases integration, versioning, monitoring, and operational cost. |
 
-Một phép trích xuất chất lượng giúp **mức dễ hiểu ở nơi gọi và nơi định nghĩa cùng tăng**, không chỉ làm nơi gọi trông sạch hơn.
+A quality extraction **increases clarity at both the call site and the definition**, rather than merely making the call site look tidy.
 
-## 12. Tình huống review: chia 240 dòng thành 24 phương thức
+## 12. Review Case Study: Splitting 240 Lines into 24 Methods
 
-Một pull request thay một phương thức xử lý yêu cầu dài 240 dòng bằng 24 phương thức, mỗi phương thức khoảng 10 dòng. Người viết mô tả: “Đã loại bỏ phương thức dài; mọi hàm hiện dưới giới hạn 15 dòng.”
+A pull request replaces a 240-line request-handling method with 24 methods of roughly 10 lines each. The author notes: “Eliminated long method; all functions are now under the 15-line limit.”
 
-Khi review, nhóm phát hiện:
+During review, the team finds:
 
-- Nhiều helper chỉ có tên `step1`, `step2`, `handleResult`.
-- Sáu helper cùng đọc và thay đổi một object `ProcessingContext` chứa nhiều trường mutable.
-- Để biết khi nào đơn hàng bị từ chối, phải mở 11 phương thức.
-- Có một số trường hợp exception bị bắt và trả về mặc định, trong khi phiên bản cũ truyền lỗi lên.
-- Toàn bộ test hiện có vẫn chạy, nhưng thiếu test cho trường hợp dịch vụ ngoài trả timeout.
+- Many helpers are named `step1`, `step2`, `handleResult`.
+- Six helpers read and mutate a single `ProcessingContext` object holding many mutable fields.
+- Determining when an order gets rejected requires opening 11 methods.
+- Several exceptions are caught and replaced with defaults, whereas the old version propagated errors.
+- All existing tests pass, yet there are no tests for external service timeouts.
 
-### 12.1. Vì sao không thể kết luận “đã đơn giản hơn”?
+### 12.1. Why Cannot We Conclude “It Got Simpler”?
 
-Giới hạn 15 dòng đã được đáp ứng, nhưng người đọc phải theo **nhiều lời gọi và một trạng thái dùng chung**. Việc thay đổi cách xử lý ngoại lệ có thể làm sai hợp đồng. Các test không đủ bao phủ trường hợp timeout nên một hồi quy quan trọng có thể lọt qua.
+The 15-line cap was met, yet readers must trace **many calls and shared mutable state**. Changing exception handling may have broken the contract. Existing tests miss timeout scenarios, so a critical regression could slip through.
 
-Ở tình huống này, cách xử lý không phải đơn giản là gộp ngược tất cả. Nên xác định:
+The fix is not simply merging everything back together. Determine:
 
-- Những trách nhiệm nghiệp vụ nào thật sự có thể tách?
-- Những bước nào chỉ chuyển dữ liệu hoặc cập nhật trạng thái mà không có tên ý nghĩa?
-- Có thể bỏ `ProcessingContext` mutable bằng kết quả rõ ràng cho từng giai đoạn không?
-- Các trường hợp lỗi nào là phần của hợp đồng và cần test?
-- Khi review, có thể giải thích đường đi thành công và đường đi thất bại bằng một sơ đồ luồng ngắn không?
+- Which business responsibilities can genuinely be separated?
+- Which steps merely pass data or mutate state without a meaningful name?
+- Can mutable `ProcessingContext` be replaced by explicit stage outputs?
+- Which failure cases belong to the contract and require tests?
+- During review, can success and failure paths be explained with a brief flow diagram?
 
-### 12.2. Một hướng refactor hợp lý
+### 12.2. A Reasonable Refactoring Direction
 
-Giả sử chức năng gồm: **xác thực yêu cầu → kiểm tra chính sách → dự trữ hàng → tạo đơn → gửi xác nhận**. Một phương thức điều phối với các bước có tên nghiệp vụ có thể giúp đọc luồng tổng thể. Logic chính sách phức tạp được tách thành thành phần riêng; thao tác lưu và giao tiếp với dịch vụ ngoài có hợp đồng rõ về lỗi và kết quả.
+Suppose the feature comprises: **validate request → check policy → reserve inventory → create order → send confirmation**. One orchestrator method calling steps with business names makes the overall flow readable. Complex policy logic moves to dedicated components; storage and external service calls get explicit error and result contracts.
 
-Nếu bước dự trữ hàng và tạo đơn cần một cơ chế nhất quán đặc biệt, ranh giới đó phải được thiết kế ở mức nghiệp vụ và hạ tầng, không đơn thuần theo số dòng. Cần kiểm thử tích hợp cho lỗi giữa các bước và quy trình hoàn tác phù hợp.
+If reserving inventory and creating the order require special consistency guarantees, design that boundary at the business and infrastructure level—not by line count. Add integration tests for mid-flow failures and appropriate compensating actions.
 
-Mục tiêu là **người đọc thấy được ý định, ranh giới và tác dụng phụ**, chứ không phải tăng số phương thức.
+The goal is for **readers to see intent, boundaries, and side effects**, not to inflate method count.
 
-## 13. Quy trình ra quyết định khi muốn chia nhỏ mã
+## 13. Decision Process When Considering Splitting Code
 
-Có thể áp dụng chuỗi câu hỏi sau trong một buổi refactor hoặc code review:
+Apply this sequence during refactoring or code review:
 
-**Bước 1 — Mô tả hành vi trước khi sửa.** Xác định đầu vào, kết quả, lỗi, tác dụng phụ và các bất biến cần giữ. Liệt kê những trường hợp biên có rủi ro.
+**Step 1 — Describe behavior before editing.** Identify inputs, outputs, errors, side effects, and invariants to preserve. List risky boundary cases.
 
-**Bước 2 — Chỉ rõ điểm khó hiểu.** Người đọc đang vướng ở lồng nhau sâu, nhiều trách nhiệm, biến trạng thái dài hạn, tên không rõ, thuật toán kém hay phụ thuộc bên ngoài? Đừng giả định số dòng là nguyên nhân.
+**Step 2 — Pinpoint the source of confusion.** Are readers tripped up by deep nesting, mixed responsibilities, long-lived state variables, unclear names, poor algorithms, or external dependencies? Do not assume line count is the cause.
 
-**Bước 3 — Đặt tên trách nhiệm cần tách.** Nếu không thể đặt tên có ý nghĩa, thử làm rõ điều kiện, giảm trạng thái hoặc viết lại cấu trúc cục bộ trước. Đừng tạo helper chỉ để thỏa ngưỡng dòng.
+**Step 3 — Name the responsibility to extract.** If you cannot give it a meaningful name, first clarify conditions, reduce state, or clean up local structure. Never create helpers just to satisfy a line threshold.
 
-**Bước 4 — Chọn phạm vi tách nhỏ nhất đủ ích.** Ưu tiên trích xuất một khối gắn kết. Chỉ đưa sang class hoặc module khi có ranh giới dữ liệu, chính sách hoặc quyền sở hữu thật sự.
+**Step 4 — Choose the smallest useful split scope.** Prefer extracting a cohesive block. Move to a new class or module only when there is a real data, policy, or ownership boundary.
 
-**Bước 5 — Đọc thử ở cả hai mức.** Nhìn phương thức gọi có hiểu luồng chính không? Mở helper có thấy logic khép kín và hợp đồng rõ không? Có phải nhảy giữa nhiều file để giải thích một điều kiện nhỏ không?
+**Step 5 — Read at both levels.** Looking at the caller, is the main flow clear? Opening the helper, is the logic self-contained with a clear contract? Do you have to jump across multiple files to explain one small condition?
 
-**Bước 6 — Xác minh hành vi.** Chạy test phù hợp; kiểm tra ngoại lệ, thứ tự tác dụng phụ, giao dịch, làm tròn và dữ liệu biên. Bổ sung test khi phát hiện khoảng trống có ý nghĩa.
+**Step 6 — Verify behavior.** Run relevant tests; check exceptions, side-effect ordering, transactions, rounding, and boundary data. Add tests where meaningful gaps appear.
 
-**Bước 7 — Đánh giá lợi ích sau thay đổi.** Người review có tìm vị trí sửa nhanh hơn, bớt thông tin ngầm và ít phải sửa nhiều nơi cho một thay đổi không? Nếu chỉ có số dòng mỗi hàm giảm, cần đánh giá lại.
+**Step 7 — Evaluate post-change benefit.** Can reviewers find where to make edits faster, deal with less implicit state, and touch fewer places per change? If only per-method line count dropped, reconsider.
 
-### 13.1. Ví dụ giải thích trade-off trong PR
+### 13.1. Example Explaining Trade-offs in a PR
 
-> “Chính sách chiết khấu và phí vận chuyển hiện được hai nhóm cập nhật độc lập. Tôi tách hai phép tính thành phương thức có tên theo nghiệp vụ để người sửa định vị đúng quy tắc. Phương thức báo giá vẫn thể hiện trình tự, làm tròn và cách tính tổng; các test ở đúng ngưỡng 200.000 và 500.000 bảo vệ hành vi. Tôi giữ phần tính tổng tại nơi gọi vì đó là một phép tính ngắn cần thấy cùng báo giá.”
+> “Discount and shipping policies are now updated independently by two teams. I extracted both calculations into domain-named methods so editors can locate the exact rule quickly. The quote method still shows the sequence, rounding, and total calculation; tests at the 200,000 and 500,000 thresholds protect behavior. I kept the final sum inline at the call site because it is a short calculation best read alongside the quote.”
 
-Một mô tả như vậy cho người review kiểm tra **lý do thay đổi, trách nhiệm và bằng chứng**, hữu ích hơn câu “đã giảm số dòng”.
+A note like this lets reviewers check **reason for change, responsibilities, and evidence**, far more helpful than “reduced line count.”
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Một hàm 70 dòng chỉ tạo một báo cáo bằng các bước tuần tự. Có nên chia thành bảy hàm 10 dòng không? Những dấu hiệu nào quyết định?
-2. Một hàm 8 dòng có bốn toán tử ba ngôi lồng nhau. Vì sao số dòng ít không chứng minh nó dễ đọc?
-3. Sau khi tách hàm, chỉ số cyclomatic của phương thức gọi giảm, nhưng số nhánh nghiệp vụ không đổi. Ta có thể kết luận điều gì và không thể kết luận điều gì?
-4. Một helper cần 12 tham số và phải sửa chung với ba helper khác ở mỗi yêu cầu. Điều này gợi ý xem lại ranh giới nào?
-5. Khi tách logic tính phí sang `ShippingPolicy`, những test nào giúp xác minh rằng hành vi không đổi?
+1. A 70-line function builds a single report through sequential steps. Should it be split into seven 10-line functions? Which signals decide?
+2. An 8-line function contains four nested ternary operators. Why does low line count not prove it is readable?
+3. After extracting methods, the caller's cyclomatic score drops, yet business branch count stays unchanged. What can you conclude, and what can you not conclude?
+4. A helper takes 12 parameters and changes alongside three other helpers on every feature request. What boundary should you re-examine?
+5. When extracting fee logic into `ShippingPolicy`, which tests verify that behavior did not change?
 
-**Gợi ý trả lời:**
+**Answer hints:**
 
-- Với câu 1, hãy tìm trách nhiệm độc lập, mức độ khó theo dõi và chi phí điều hướng; không cần chia chỉ vì vượt ngưỡng dòng.
-- Với câu 2, cấu trúc điều kiện lồng nhau và tên không rõ có thể làm tăng tải nhận thức.
-- Với câu 3, phương thức gọi có thể đơn giản hơn ở mức cục bộ, nhưng cần đọc cả các helper để đánh giá chức năng.
-- Với câu 4, có thể đoạn bị tách không có trách nhiệm riêng hoặc dữ liệu đang được đóng gói không hợp lý.
-- Với câu 5, kiểm tra tại ngưỡng, sát dưới ngưỡng, khách đủ/không đủ điều kiện, ngoại lệ đầu vào, làm tròn và bất kỳ tác dụng phụ nào thuộc hợp đồng.
+- For question 1, look for independent responsibilities, tracking difficulty, and navigation cost; no need to split just for crossing a line threshold.
+- For question 2, nested conditionals and unclear names raise cognitive load.
+- For question 3, the caller may be locally simpler, yet you must read the helpers to evaluate the full feature.
+- For question 4, the extracted slice may lack a real responsibility of its own or data may be poorly grouped.
+- For question 5, test at the threshold, just below it, eligible/ineligible customers, input exceptions, rounding, and any contracted side effects.
 
-## 15. Checklist áp dụng khi review và refactor
+## 15. Practical Checklist for Review and Refactoring
 
-- [ ] Tôi biết phần khó hiểu cụ thể là gì; không dùng độ dài mã làm lý do duy nhất để chia.
-- [ ] Trách nhiệm được tách có một tên mang ý nghĩa nghiệp vụ hoặc kỹ thuật rõ.
-- [ ] Sau khi tách, luồng chính có thể hiểu mà không phải mở quá nhiều helper mơ hồ.
-- [ ] Helper nhận đầu vào và trả kết quả rõ ràng; ít phụ thuộc vào trạng thái hoặc thứ tự gọi ngầm.
-- [ ] Tôi không tạo chuỗi wrapper hoặc object trung gian chỉ để giữ phương thức dưới ngưỡng số dòng.
-- [ ] Các quy tắc thường thay đổi cùng nhau được đặt trong phạm vi có trách nhiệm rõ ràng.
-- [ ] Việc tách giữ nguyên hợp đồng đầu vào, ngoại lệ, thứ tự đánh giá và tác dụng phụ.
-- [ ] Các phép tính có tiền, thời gian, số học hoặc giao dịch được kiểm tra ở giá trị biên.
-- [ ] Những tác động về độ phức tạp thuật toán, bộ nhớ, I/O và tích hợp được xem xét riêng.
-- [ ] Các chỉ số LOC, cyclomatic và cognitive complexity được dùng để gợi ý review, không làm mục tiêu tuyệt đối.
-- [ ] Test xác minh hành vi quan sát được và không phụ thuộc quá mức vào cấu trúc private helper.
-- [ ] Người bảo trì khác có thể nhanh chóng xác định nơi sửa khi yêu cầu thay đổi.
+- [ ] I know the specific source of confusion; I am not using code length as the sole reason to split.
+- [ ] The extracted responsibility has a clear business or technical name.
+- [ ] After splitting, the main flow can be understood without opening many vague helpers.
+- [ ] Helpers accept explicit inputs and return clear outputs, minimizing reliance on implicit state or call order.
+- [ ] I did not create forwarding wrappers or intermediate objects solely to keep methods under a line limit.
+- [ ] Rules that change together stay within a clearly responsible scope.
+- [ ] Splitting preserves input contracts, exceptions, evaluation order, and side effects.
+- [ ] Calculations involving money, time, arithmetic, or transactions are checked at boundary values.
+- [ ] Algorithmic complexity, memory, I/O, and integration impacts are assessed separately.
+- [ ] LOC, cyclomatic, and cognitive complexity metrics are used as review prompts, not absolute targets.
+- [ ] Tests verify observable behavior without coupling tightly to private helper structure.
+- [ ] Another maintainer can quickly identify where to edit when requirements change.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Chia nhỏ theo số dòng có giới hạn tác dụng**: nó có thể cải thiện cách trình bày và giúp cô lập một trách nhiệm rõ ràng, nhưng cũng có thể tạo thêm tầng lời gọi, trạng thái ngầm và chi phí theo dõi thông tin. Việc giảm số dòng của mỗi phương thức không tự giảm số quyết định nghiệp vụ, độ khó thuật toán hoặc rủi ro tích hợp.
+**Splitting by line count has limited value**: it can improve presentation and help isolate a clear responsibility, yet it can also add call layers, hidden state, and tracking overhead. Reducing lines per method does not by itself reduce business decisions, algorithmic difficulty, or integration risks.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, một cấu trúc mã tốt là cấu trúc giúp người bảo trì **hiểu hành vi, tin vào những gì đã được xác minh và sửa đúng chỗ với ít tác động ngoài ý muốn**. Hãy chia nhỏ dựa trên **ý định, trách nhiệm và bằng chứng về chi phí thay đổi**, đồng thời giữ những logic đơn giản, gắn kết ở cùng một nơi khi đó là cách dễ hiểu nhất.
-
+In **CODE_QUALITY_FUNDAMENTALS**, good code structure helps maintainers **understand behavior, trust what has been verified, and edit the right place with minimal unintended impact**. Split based on **intent, responsibility, and evidence of change cost**, while keeping simple, cohesive logic together when that is the easiest way to understand it.

@@ -1,58 +1,58 @@
-# Dùng kiểm thử đặc trưng để bảo vệ hành vi trước khi tái cấu trúc
+# Using Characterization Tests to Protect Behavior Before Refactoring
 
-Khi cải tiến một hệ thống đã chạy lâu năm, khó khăn lớn không chỉ nằm ở việc hiểu mã nguồn. Nhiều hành vi quan trọng có thể chưa được mô tả đầy đủ trong tài liệu: cách hệ thống làm tròn tiền, thứ tự áp dụng chiết khấu, quy tắc xử lý dữ liệu thiếu, mã lỗi trả về hoặc side effect được tạo ra khi một thao tác hoàn tất. Một thay đổi trông có vẻ chỉ làm sạch cấu trúc có thể vô tình làm thay đổi những hành vi mà người dùng hoặc hệ thống khác đang phụ thuộc.
+When improving a long-running system, the main difficulty is not only understanding the source code. Many important behaviors may not be fully described in documentation: how the system rounds currency, the order in which discounts are applied, rules for handling missing data, returned error codes, or side effects produced when an operation finishes. A change that appears merely to clean up structure can unintentionally alter behaviors that users or other systems depend on.
 
-**Kiểm thử đặc trưng (characterization test)** giúp ghi nhận hành vi thực tế của hệ thống trước khi thay đổi cấu trúc. Thay vì bắt đầu bằng giả định rằng mã cũ đang làm đúng điều tài liệu nói, ta tạo đầu vào có kiểm soát, quan sát đầu ra và side effect hiện tại, rồi biến những quan sát quan trọng thành kiểm thử có thể chạy lại. Các kiểm thử này tạo một lưới an toàn để thực hiện refactor từng bước.
+**Characterization tests** help record the actual behavior of a system before changing its structure. Instead of starting with the assumption that legacy code does what the documentation claims, you provide controlled inputs, observe the current outputs and side effects, and turn those important observations into repeatable tests. These tests create a safety net for step-by-step refactoring.
 
-Bài học thuộc module SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED, với mục tiêu học tổ chức phần mềm theo kiến trúc phân tầng. Trong bối cảnh này, kiểm thử đặc trưng giúp làm rõ hợp đồng giữa tầng trình bày, ứng dụng, miền và truy cập dữ liệu ngay cả khi các ranh giới trong hệ thống cũ còn mờ. Mục tiêu trước mắt là bảo vệ hành vi hiện có đủ quan trọng để giữ; việc hành vi đó có nên được cải tiến hay không là một quyết định riêng cần có căn cứ.
+This lesson belongs to the SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED module, with the goal of learning software organization using layered architecture. In this context, characterization tests help clarify contracts between presentation, application, domain, and data access layers even when boundaries in the legacy system are still blurry. The immediate objective is to protect existing behavior that is important enough to keep; whether that behavior should be improved is a separate decision requiring justification.
 
-## 1. Kiểm thử đặc trưng ghi nhận điều gì?
+## 1. What do characterization tests record?
 
-Một kiểm thử thông thường thường bắt đầu từ yêu cầu hoặc thiết kế đã biết: với đầu vào X, hệ thống phải trả kết quả Y. Kiểm thử đặc trưng bắt đầu từ một câu hỏi khác: với đầu vào X, hệ thống hiện tại thực sự làm gì?
+A typical test usually starts from a known requirement or design: given input X, the system must return output Y. A characterization test starts from a different question: given input X, what does the current system actually do?
 
-Ví dụ, một hệ thống tính phí giao hàng cũ có thể có những quy tắc chưa được mô tả rõ:
+For example, a legacy shipping fee calculation system might have poorly documented rules:
 
-- Phí được làm tròn ở từng dòng hay chỉ làm tròn tổng cuối cùng?
-- Mã khu vực không nhận diện được bị từ chối hay dùng mức phí mặc định?
-- Đơn hàng có trọng lượng bằng ngưỡng được xếp vào nhóm thấp hay nhóm cao?
-- Phí được tính trước hay sau khi áp dụng khuyến mãi?
-- Khi không truy vấn được bảng cấu hình, hệ thống trả lỗi hay dùng cấu hình cache?
+- Are fees rounded per line item or only on the final total?
+- Is an unrecognized zone code rejected, or does it fall back to a default fee?
+- Is an order with weight equal to a threshold placed in the lower or higher bracket?
+- Is the fee calculated before or after applying promotions?
+- When the configuration table cannot be queried, does the system return an error or use cached configuration?
 
-Kiểm thử đặc trưng tạo các trường hợp đầu vào đại diện, chạy trên phiên bản hiện tại và ghi lại kết quả quan sát được. Những kết quả đó có thể bao gồm:
+Characterization tests construct representative input cases, run them on the current version, and record the observed results. Those results may include:
 
-- Giá trị trả về, mã trạng thái và cấu trúc response.
-- Dữ liệu được ghi, cập nhật hoặc xóa.
-- Sự kiện, message, email hoặc lời gọi tới hệ thống ngoài.
-- Thứ tự các thao tác có ý nghĩa đối với người gọi.
-- Exception, mã lỗi và cách xử lý dữ liệu biên.
+- Return values, status codes, and response structures.
+- Data written, updated, or deleted.
+- Events, messages, emails, or calls to external systems.
+- Order of operations meaningful to callers.
+- Exceptions, error codes, and edge-case data handling.
 
-Điều cần nhớ là kết quả kiểm thử đặc trưng mô tả hành vi hiện tại, không tự chứng minh hành vi đó đúng về mặt nghiệp vụ. Nếu hệ thống hiện tại có một lỗi đã biết, kiểm thử có thể ghi nhận lỗi đó để refactor không vô tình thay đổi nó trước khi nhóm quyết định cách sửa. Khi sửa lỗi, cần thay đổi kỳ vọng một cách có chủ đích và ghi rõ lý do.
+Remember that characterization test results describe current behavior—they do not prove that behavior is business-correct. If the current system has a known bug, the test may record that bug so refactoring does not accidentally alter it before the team decides how to fix it. When fixing a bug, change the expectation deliberately and clearly document the reason.
 
-## 2. Khác biệt giữa characterization test và kiểm thử theo đặc tả
+## 2. Differences between characterization tests and specification-based tests
 
-Hai loại kiểm thử có thể trông giống nhau về cú pháp, nhưng khác nhau về nguồn gốc của kỳ vọng:
+The two types of tests may look identical syntactically, but they differ in where expectations come from:
 
-| Tiêu chí | Kiểm thử theo đặc tả | Kiểm thử đặc trưng |
+| Criterion | Specification-based test | Characterization test |
 |---|---|---|
-| Kỳ vọng đến từ đâu? | Yêu cầu, hợp đồng hoặc quyết định nghiệp vụ đã xác nhận | Hành vi quan sát được của phiên bản hiện tại |
-| Câu hỏi chính | Hệ thống có làm đúng điều đã định nghĩa không? | Hệ thống hiện đang làm gì ở trường hợp này? |
-| Phát hiện lỗi cũ | Có thể phát hiện nếu yêu cầu đã mô tả trường hợp đó | Có thể ghi nhận cả hành vi đúng lẫn quirks/lỗi hiện hữu |
-| Mục tiêu trước refactor | Xác nhận hệ thống đáp ứng hợp đồng mong muốn | Giảm rủi ro vô tình thay đổi hành vi chưa được hiểu rõ |
-| Khi thay đổi kỳ vọng | Khi đặc tả được sửa hoặc lỗi được xác nhận | Khi nhóm đã quyết định hành vi cũ cần thay đổi và chấp nhận tác động |
+| Where do expectations come from? | Confirmed requirements, contracts, or business decisions | Observed behavior of the current version |
+| Primary question | Does the system do what was defined? | What is the system currently doing in this case? |
+| Detecting legacy bugs | Can detect them if the specification covered that case | Can record both correct behavior and existing quirks/bugs |
+| Pre-refactoring goal | Verify the system satisfies the intended contract | Reduce the risk of accidentally altering poorly understood behavior |
+| When expectations change | When the specification is updated or a bug is confirmed | When the team decides old behavior should change and accepts the impact |
 
-Một characterization test có thể trở thành regression test sau khi hành vi được hiểu và chấp nhận làm hợp đồng. Ngược lại, không nên biến mọi đầu ra tình cờ của hệ thống cũ thành cam kết dài hạn. Hãy phân biệt điều người dùng phụ thuộc, điều hệ thống tích hợp đang dựa vào và chi tiết nội bộ không cần bảo vệ.
+A characterization test can become a regression test once the behavior is understood and accepted as the contract. Conversely, do not turn every accidental output of a legacy system into a long-term commitment. Distinguish what users depend on, what integrated systems rely on, and internal details that do not need protection.
 
-## 3. Chọn luồng có rủi ro trước khi viết test
+## 3. Selecting high-risk flows before writing tests
 
-Không cần ghi nhận toàn bộ hệ thống cũ ngay từ đầu. Bắt đầu từ luồng có rủi ro thay đổi cao hoặc hậu quả sai lệch lớn:
+You do not need to record the entire legacy system upfront. Start with flows that carry high change risk or severe consequences if broken:
 
-- Luồng có doanh thu, thanh toán, số dư, tồn kho hoặc dữ liệu không thể dễ dàng khôi phục.
-- Luồng được nhiều controller, job nền hoặc hệ thống khác cùng sử dụng.
-- Thành phần có nhiều nhánh điều kiện, nhiều lần truy vấn hoặc nhiều side effect.
-- Mã nguồn có ít test, ít tài liệu hoặc phụ thuộc vào thư viện/dịch vụ cũ.
-- Khu vực sắp được tách tầng, đổi framework, thay persistence hoặc thay hợp đồng API.
+- Flows involving revenue, payments, balances, inventory, or data that cannot be easily restored.
+- Flows shared by multiple controllers, background jobs, or other systems.
+- Components with many conditional branches, multiple queries, or multiple side effects.
+- Codebases with few tests, sparse documentation, or dependencies on legacy libraries/services.
+- Areas soon to undergo layer separation, framework changes, persistence changes, or API contract changes.
 
-Một cách thực tế là lập bản đồ luồng từ điểm vào đến nơi tạo ra tác động:
+A practical approach is to map the flow from its entry point to where effects occur:
 
 ~~~mermaid
 flowchart LR
@@ -64,13 +64,13 @@ flowchart LR
     A --> OUT["Response / event"]
 ~~~
 
-Với mỗi luồng, ghi lại đầu vào, dữ liệu quan trọng được đọc, các quyết định nghiệp vụ, thay đổi dữ liệu và side effect. Bản đồ này không cần phản ánh cấu trúc package lý tưởng; nó chỉ cần đủ để chọn các điểm quan sát có giá trị trước khi refactor.
+For each flow, record inputs, critical data read, business decisions, data changes, and side effects. This map does not need to mirror the ideal package structure; it only needs to be sufficient to select valuable observation points before refactoring.
 
-## 4. Bắt đầu bằng quan sát từ bên ngoài
+## 4. Starting with observation from the outside
 
-Khi hệ thống cũ khó hiểu, ưu tiên kiểm thử qua giao diện mà người dùng hoặc thành phần khác đang sử dụng: HTTP endpoint, public service method, command handler, batch job hoặc message consumer. Cách tiếp cận này giảm phụ thuộc vào tên lớp và cấu trúc nội bộ vốn có thể thay đổi trong quá trình refactor.
+When legacy code is hard to understand, prioritize testing through the interface that users or other components already use: HTTP endpoints, public service methods, command handlers, batch jobs, or message consumers. This approach reduces dependence on internal class names and structures that may change during refactoring.
 
-Ví dụ, kiểm thử một endpoint tính phí giao hàng có thể xác nhận response hiện tại:
+For example, testing a shipping fee endpoint can verify the current response:
 
 ~~~java
 @SpringBootTest
@@ -99,37 +99,37 @@ class LegacyShippingEndpointCharacterizationTest {
 }
 ~~~
 
-Đoạn test này minh họa việc ghi nhận hợp đồng HTTP. Khi chạy lần đầu trên hệ thống hiện tại, cần quan sát giá trị fee và serviceCode thực tế rồi quyết định có nên khóa chính xác các giá trị đó hay không. Không nên chỉ assert rằng trường tồn tại nếu giá trị chính xác là điều khách hàng hoặc hệ thống tích hợp phụ thuộc. Ngược lại, cũng không nên assert mọi header động, timestamp hoặc mã request nếu chúng thay đổi ở mỗi lần chạy và không phải hành vi cần bảo vệ.
+This test illustrates recording an HTTP contract. When running it for the first time against the current system, observe the actual `fee` and `serviceCode` values and decide whether to lock down those exact values. Do not merely assert that a field exists if the exact value is what clients or integrated systems depend on. Conversely, do not assert every dynamic header, timestamp, or request ID if they change on every run and are not behavior that needs protection.
 
-Nếu response chứa trường không ổn định, hãy chuẩn hóa hoặc bỏ qua đúng trường đó trong phép so sánh, đồng thời giữ lại các trường có ý nghĩa. Việc chuẩn hóa không được xóa đi khác biệt quan trọng như thứ tự dòng, giá trị tiền hoặc mã trạng thái.
+If a response contains unstable fields, normalize or ignore just those fields in the comparison while keeping meaningful fields. Normalization must not erase important differences such as line order, monetary values, or status codes.
 
-## 5. Dùng dữ liệu kiểm thử có kiểm soát
+## 5. Using controlled test data
 
-Một kiểm thử đặc trưng chỉ đáng tin khi đầu vào và môi trường đủ ổn định để kết quả có thể lặp lại. Hãy kiểm soát:
+A characterization test is reliable only when inputs and the environment are stable enough for repeatable results. Control:
 
-- **Thời gian:** truyền Clock hoặc cố định thời điểm nếu hệ thống có thể phụ thuộc ngày, giờ, múi giờ hoặc hạn hiệu lực.
-- **Sinh ID/ngẫu nhiên:** dùng nguồn ID hoặc random có thể thay thế trong test nếu giá trị đó ảnh hưởng đến kết quả.
-- **Dữ liệu database:** tạo fixture riêng cho từng test, xác định rõ trạng thái ban đầu và dọn dữ liệu sau test.
-- **Dịch vụ ngoài:** dùng stub hoặc fake ở ranh giới mạng để không phụ thuộc trạng thái dịch vụ thật khi ghi nhận hành vi của ứng dụng.
-- **Cấu hình:** cố định các feature flag, thuế suất, phí, locale và timezone có ảnh hưởng đến kết quả.
+- **Time:** pass a `Clock` or fix the instant if the system may depend on date, time, time zone, or expiration.
+- **ID/random generation:** use a replaceable ID or random source in tests if those values affect results.
+- **Database data:** create isolated fixtures per test, clearly define initial state, and clean up data afterward.
+- **External services:** use stubs or fakes at the network boundary to avoid depending on live service state while recording application behavior.
+- **Configuration:** pin feature flags, tax rates, fees, locales, and time zones that influence results.
 
-Không nên thay mọi dependency bằng mock. Nếu mục tiêu là ghi nhận cách một truy vấn SQL cũ hoạt động, cần database kiểm thử phù hợp. Nếu mục tiêu là ghi nhận cách ứng dụng phản ứng khi cổng thanh toán trả lỗi, fake cổng thanh toán là đủ và giúp test ổn định.
+Do not replace every dependency with a mock. If the goal is to record how a legacy SQL query behaves, an appropriate test database is needed. If the goal is to record how the application reacts when the payment gateway returns an error, a fake payment gateway is sufficient and keeps the test stable.
 
-Một fixture nên mô tả dữ liệu có ý nghĩa thay vì phụ thuộc vào ID tình cờ của môi trường. Ví dụ, tạo khách hàng có trạng thái ACTIVE, một sản phẩm có mã SKU xác định và một đơn hàng có hai dòng hàng. Sau đó, test tập trung vào hành vi khi thực hiện ca sử dụng trên fixture này.
+A fixture should describe meaningful data rather than relying on accidental environment IDs. For example, create an `ACTIVE` customer, a product with a defined SKU, and an order with two line items. Then the test focuses on behavior when executing the use case on that fixture.
 
-## 6. Tạo seam để quan sát hệ thống khó kiểm thử
+## 6. Creating seams to observe hard-to-test systems
 
-Legacy code đôi khi khởi tạo trực tiếp kết nối, đọc đồng hồ hệ thống, truy cập static singleton hoặc gọi dịch vụ bên ngoài ngay bên trong logic. Những phụ thuộc này khiến test khó kiểm soát.
+Legacy code sometimes opens connections directly, reads the system clock, accesses static singletons, or calls external services inside logic. These dependencies make tests hard to control.
 
-**Seam** là một điểm trong chương trình nơi có thể thay đổi hành vi được gọi mà không phải viết lại toàn bộ logic. Có thể tạo seam bằng cách:
+A **seam** is a point in a program where you can alter called behavior without rewriting all the logic. You can create seams by:
 
-- Trích xuất interface quanh một lời gọi mạng hoặc truy cập dữ liệu.
-- Truyền Clock, UUID generator hoặc cấu hình qua constructor.
-- Bọc một static API hoặc thư viện cũ bằng adapter nhỏ.
-- Tách phần tính toán thuần khỏi phần đọc/ghi dữ liệu.
-- Dùng factory để kiểm soát việc tạo implementation.
+- Extracting an interface around a network call or data access.
+- Passing `Clock`, a UUID generator, or configuration via constructor.
+- Wrapping a static API or legacy library in a small adapter.
+- Separating pure calculation from data reading/writing.
+- Using a factory to control implementation creation.
 
-Ví dụ, thay vì đọc trực tiếp thời gian trong service:
+For example, instead of reading time directly inside a service:
 
 ~~~java
 public class SubscriptionService {
@@ -139,7 +139,7 @@ public class SubscriptionService {
 }
 ~~~
 
-có thể đưa Clock vào:
+you can inject a `Clock`:
 
 ~~~java
 public class SubscriptionService {
@@ -155,7 +155,7 @@ public class SubscriptionService {
 }
 ~~~
 
-Test có thể dùng clock cố định:
+The test can use a fixed clock:
 
 ~~~java
 @Test
@@ -174,23 +174,23 @@ void recordsExpirationBoundary() {
 }
 ~~~
 
-Ví dụ này ghi nhận quy tắc so sánh hiện tại: thời điểm hết hạn bằng thời điểm hiện tại chưa bị xem là hết hạn vì phép so sánh dùng isBefore. Nếu nghiệp vụ mong muốn hành vi khác, cần xác nhận trước khi thay kỳ vọng. Seam giúp test lặp lại chính xác mà không phụ thuộc đồng hồ thật.
+This example records the current comparison rule: an expiration timestamp equal to the current timestamp is not yet considered expired because the comparison uses `isBefore`. If the business expects different behavior, confirm it before changing the expectation. Seams make tests accurately repeatable without depending on the real clock.
 
-Không cần tạo abstraction lớn cho mỗi static call. Hãy tạo seam nhỏ nhất đủ để kiểm soát một yếu tố gây không ổn định hoặc để quan sát một tác động quan trọng.
+You do not need to create a large abstraction for every static call. Create the smallest seam needed to control one source of instability or observe one important effect.
 
-## 7. Ghi nhận side effect, không chỉ giá trị trả về
+## 7. Recording side effects, not just return values
 
-Một phương thức có thể trả về cùng một response nhưng tạo side effect khác nhau. Ví dụ, thao tác xác nhận đơn hàng có thể:
+A method may return the same response yet produce different side effects. For example, confirming an order might:
 
-- Cập nhật trạng thái đơn hàng.
-- Trừ tồn kho.
-- Tạo bản ghi thanh toán.
-- Ghi audit.
-- Phát sự kiện hoặc gửi message.
+- Update the order status.
+- Deduct inventory.
+- Create a payment record.
+- Write an audit log.
+- Emit an event or send a message.
 
-Characterization test cần xác định những tác động nào là một phần của hành vi mà hệ thống khác đang dựa vào. Có thể quan sát bằng cách đọc database sau thao tác, kiểm tra fake collaborator hoặc kiểm tra message được ghi vào outbox.
+Characterization tests must determine which effects are part of the behavior other systems rely on. You can observe them by reading the database after the operation, inspecting fake collaborators, or checking messages written to an outbox.
 
-Ví dụ, một service gửi thông báo qua port:
+For example, a service sending notifications through a port:
 
 ~~~java
 public interface OrderNotifier {
@@ -198,7 +198,7 @@ public interface OrderNotifier {
 }
 ~~~
 
-Test dùng fake để ghi nhận lời gọi:
+The test uses a fake to record calls:
 
 ~~~java
 class RecordingOrderNotifier implements OrderNotifier {
@@ -215,101 +215,101 @@ class RecordingOrderNotifier implements OrderNotifier {
 }
 ~~~
 
-Sau khi gọi ca sử dụng, test có thể xác nhận thông báo được phát đúng một lần với đúng mã đơn hàng. Nếu thông báo được gửi sau commit hoặc qua outbox, test cần kiểm tra đúng ranh giới đó. Không nên dùng verify số lần gọi mock để khẳng định email thực sự đã được gửi hoặc message đã được broker xác nhận.
+After calling the use case, the test can verify that the notification was emitted once with the exact order ID. If the notification is sent after commit or via an outbox, the test should verify that exact boundary. Do not use mock invocation-count verification to claim an email was actually delivered or a message was acknowledged by the broker.
 
-## 8. Golden master và snapshot: dùng khi đầu ra khó mô tả
+## 8. Golden master and snapshots: when output is hard to describe
 
-Với một hệ thống tạo báo cáo, file xuất hoặc cấu trúc JSON lớn, việc viết từng assertion có thể tốn công. **Golden master** (hay snapshot test) lưu một kết quả tham chiếu đã được quan sát và chấp nhận, rồi so sánh các lần chạy sau với kết quả đó.
+For a system generating reports, export files, or large JSON structures, writing individual assertions can be tedious. A **golden master** (or snapshot test) stores an observed and accepted reference output, then compares subsequent runs against it.
 
-Golden master hữu ích khi:
+Golden masters are useful when:
 
-- Đầu ra có cấu trúc lớn hoặc nhiều trường phụ thuộc lẫn nhau.
-- Chưa hiểu hết quy tắc tạo output nhưng cần phát hiện thay đổi ngoài dự kiến.
-- Có thể chuẩn hóa timestamp, ID ngẫu nhiên hoặc thứ tự không ổn định mà không làm mất ý nghĩa.
+- Output has a large structure or many interdependent fields.
+- Output generation rules are not yet fully understood, yet unexpected changes must be detected.
+- Timestamps, random IDs, or unstable ordering can be normalized without losing meaning.
 
-Không nên dùng snapshot một cách mù quáng. Một snapshot có thể chứa dữ liệu cá nhân, token, thời gian hoặc thông tin môi trường; cần loại bỏ hoặc thay thế dữ liệu nhạy cảm. Snapshot quá lớn cũng khó review, và việc cập nhật snapshot hàng loạt có thể che giấu regression.
+Do not use snapshots blindly. A snapshot may contain personal data, tokens, timestamps, or environment information; sensitive data must be stripped or replaced. Oversized snapshots are also hard to review, and bulk snapshot updates can hide regressions.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Chạy hệ thống hiện tại với fixture cố định.
-2. Xem và hiểu output thực tế.
-3. Chuẩn hóa các trường không ổn định.
-4. Lưu kết quả đã được review làm golden master.
-5. Khi test thất bại, xem diff và xác định thay đổi có chủ đích hay vô tình.
-6. Chỉ cập nhật snapshot sau khi đã hiểu và chấp nhận thay đổi.
+1. Run the current system with a fixed fixture.
+2. Inspect and understand the actual output.
+3. Normalize unstable fields.
+4. Save the reviewed output as the golden master.
+5. When a test fails, inspect the diff and determine whether the change was intentional or accidental.
+6. Update the snapshot only after understanding and accepting the change.
 
-Snapshot nên bổ sung cho assertion theo ý nghĩa, không thay thế chúng. Với giá tiền, trạng thái, mã lỗi hoặc tổng số lượng, hãy có assertion rõ ràng để người đọc hiểu điều gì đang được bảo vệ.
+Snapshots should supplement meaningful assertions, not replace them. For prices, statuses, error codes, or totals, write explicit assertions so readers understand what is being protected.
 
-## 9. Từ kiểm thử đặc trưng đến refactor an toàn
+## 9. From characterization tests to safe refactoring
 
-Một vòng làm việc hiệu quả có thể diễn ra như sau:
+An effective workflow can proceed as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Chọn luồng có rủi ro"] --> B["Tạo fixture và kiểm soát môi trường"]
-    B --> C["Chạy phiên bản hiện tại"]
-    C --> D["Quan sát output và side effect"]
-    D --> E["Viết characterization tests"]
-    E --> F["Chạy test và xác nhận baseline"]
-    F --> G["Refactor một thay đổi nhỏ"]
-    G --> H{"Tests còn pass?"}
-    H -->|Có| I["Review diff và tiếp tục"]
-    H -->|Không| J["Điều tra khác biệt"]
-    J --> K{"Thay đổi có chủ đích?"}
-    K -->|Không| L["Sửa refactor để giữ hành vi"]
-    K -->|Có| M["Xác nhận quyết định, cập nhật test"]
+    A["Select high-risk flow"] --> B["Create fixture and control environment"]
+    B --> C["Run current version"]
+    C --> D["Observe outputs and side effects"]
+    D --> E["Write characterization tests"]
+    E --> F["Run tests and establish baseline"]
+    F --> G["Perform one small refactor"]
+    G --> H{"Do tests still pass?"}
+    H -->|Yes| I["Review diff and continue"]
+    H -->|No| J["Investigate difference"]
+    J --> K{"Was change intentional?"}
+    K -->|No| L["Fix refactor to preserve behavior"]
+    K -->|Yes| M["Confirm decision, update test"]
     L --> G
     M --> I
 ~~~
 
-Trình tự thực hành:
+Practical sequence:
 
-1. **Chọn một luồng nhỏ nhưng quan trọng.** Tránh bắt đầu bằng việc snapshot toàn bộ ứng dụng.
-2. **Thiết lập baseline.** Chuẩn bị dữ liệu và cấu hình có thể lặp lại; chạy phiên bản cũ để ghi nhận hành vi.
-3. **Viết test ở ranh giới phù hợp.** Ưu tiên API hoặc public service contract; bổ sung test sâu hơn khi cần kiểm tra một quy tắc hoặc side effect cụ thể.
-4. **Xác nhận test phản ánh đúng hiện trạng.** Nếu test đỏ ngay trên phiên bản gốc, chưa thể dùng nó làm lưới an toàn cho refactor.
-5. **Thực hiện một thay đổi cấu trúc nhỏ.** Ví dụ tách một lớp truy cập dữ liệu, trích xuất một hàm thuần hoặc đưa một dependency vào constructor.
-6. **Chạy lại test và đọc diff.** Khi có khác biệt, xác định đó là regression, tính không ổn định của test hay một hành vi cũ cần thay đổi.
-7. **Lặp lại.** Chỉ mở rộng phạm vi khi luồng hiện tại đã được bảo vệ và cấu trúc mới vẫn dễ hiểu.
+1. **Choose a small yet important flow.** Avoid starting by snapshotting the entire application.
+2. **Establish a baseline.** Prepare repeatable data and configuration; run the legacy version to record behavior.
+3. **Write tests at the right boundary.** Prefer API or public service contracts; add deeper tests when a specific rule or side effect needs checking.
+4. **Verify tests reflect the current state.** If tests fail on the original version, they cannot yet serve as a refactoring safety net.
+5. **Make one small structural change.** For instance, extract a data access class, extract a pure function, or inject a dependency through the constructor.
+6. **Re-run tests and read the diff.** When differences appear, determine whether they are a regression, test flakiness, or old behavior that should change.
+7. **Repeat.** Expand scope only when the current flow is protected and the new structure remains easy to understand.
 
-Nếu test phát hiện một hành vi có vẻ sai, đừng sửa kỳ vọng chỉ để test xanh. Trước hết hãy xác minh yêu cầu, dữ liệu thực tế và các client đang phụ thuộc vào hành vi đó. Khi quyết định sửa, hãy tạo hoặc cập nhật kiểm thử theo đặc tả mong muốn và ghi nhận thay đổi như một thay đổi hành vi riêng biệt.
+If a test uncovers behavior that appears wrong, do not adjust expectations just to make the test pass. First verify requirements, real data, and clients depending on that behavior. When deciding to fix it, create or update specification-based tests for the desired behavior and record the change as a separate behavioral change.
 
-## 10. Khi hệ thống chưa có seam hoặc không thể chạy test dễ dàng
+## 10. When the system lacks seams or cannot be tested easily
 
-Một số hệ thống phụ thuộc môi trường khó dựng: database chỉ có trong mạng nội bộ, dịch vụ bên thứ ba, thiết bị phần cứng hoặc dữ liệu sản xuất lớn. Có thể bắt đầu bằng các bước nhỏ:
+Some systems depend on environments that are hard to stand up: databases accessible only on internal networks, third-party services, hardware devices, or large production datasets. You can start with small steps:
 
-- Chọn một luồng có thể chạy trong môi trường kiểm thử sẵn có.
-- Ghi lại request/response đã được ẩn dữ liệu nhạy cảm để làm fixture.
-- Dùng adapter hoặc fake cho các dịch vụ ngoài nếu mục tiêu không phải kiểm tra chính dịch vụ đó.
-- Tạo test characterization ở public API trước khi tách các lớp bên trong.
-- Với truy vấn dữ liệu, dùng database kiểm thử tương thích khi cần xác nhận semantics SQL, transaction hoặc locking.
-- Nếu chỉ có thể chạy thủ công, ghi rõ dữ liệu đầu vào, môi trường, bước thực hiện và kết quả quan sát; sau đó tự động hóa dần phần có thể lặp lại.
+- Pick a flow that can run in an available test environment.
+- Capture sanitized request/response payloads to use as fixtures.
+- Use adapters or fakes for external services when the goal is not to test those services themselves.
+- Write characterization tests at the public API before splitting internal classes.
+- For data queries, use a compatible test database when SQL semantics, transactions, or locking must be verified.
+- If execution can only be manual, document input data, environment, execution steps, and observed results; then gradually automate the repeatable parts.
 
-Không nên tạo một bộ test phụ thuộc vào dữ liệu production sống hoặc gây side effect thật mỗi lần chạy. Hãy sao chép dữ liệu đã được làm sạch, dùng sandbox hoặc stub ở ranh giới bên ngoài.
+Do not build a test suite that depends on live production data or triggers real side effects on every run. Copy sanitized data and use sandboxes or stubs at external boundaries.
 
-## 11. Tránh các bẫy thường gặp
+## 11. Avoiding common pitfalls
 
-- **Đồng nhất hành vi hiện tại với hành vi đúng:** characterization test có thể ghi lại bug. Hãy phân biệt baseline và quyết định nghiệp vụ.
-- **Kiểm thử quá nhiều chi tiết nội bộ:** assert thứ tự gọi private helper hoặc cấu trúc package khiến refactor đổi tên cũng làm test hỏng. Ưu tiên hợp đồng và tác động quan sát được.
-- **Fixture không ổn định:** thời gian, ID, timezone, locale hoặc dữ liệu dùng chung khiến test lúc xanh lúc đỏ. Kiểm soát các nguồn này.
-- **Chỉ kiểm tra output:** bỏ qua database write, message, audit hoặc lời gọi ngoài có thể làm mất một phần hành vi.
-- **Snapshot quá rộng:** thay đổi không liên quan hoặc dữ liệu nhạy cảm bị đưa vào golden master. Chuẩn hóa và review snapshot.
-- **Mock quá sâu:** mock mọi repository và collaborator không thể chứng minh truy vấn, transaction hoặc mapping thật hoạt động.
-- **Cập nhật expected output vội vàng:** test đỏ sau refactor không tự động có nghĩa kỳ vọng cũ sai. Điều tra trước khi cập nhật.
-- **Refactor quá nhiều một lần:** khi test thất bại, khó xác định thay đổi nào gây regression. Chia nhỏ bước và giữ diff dễ review.
-- **Bỏ qua tính không ổn định của hệ thống ngoài:** test dựa vào API thật, thời gian thực hoặc dịch vụ không ổn định sẽ khó làm baseline đáng tin.
+- **Equating current behavior with correct behavior:** characterization tests may record bugs. Distinguish the baseline from business decisions.
+- **Testing too many internal details:** asserting private helper call order or package structure makes renaming break tests. Prioritize contracts and observable effects.
+- **Unstable fixtures:** time, IDs, time zones, locales, or shared data cause flaky tests. Control these sources.
+- **Checking only return output:** ignoring database writes, messages, audits, or external calls can drop part of the behavior.
+- **Overly broad snapshots:** unrelated changes or sensitive data leak into golden masters. Normalize and review snapshots.
+- **Mocking too deeply:** mocking every repository and collaborator cannot prove real queries, transactions, or mappings work.
+- **Rushing to update expected output:** a failing test after refactoring does not automatically mean the old expectation was wrong. Investigate before updating.
+- **Refactoring too much at once:** when tests fail, it is hard to pinpoint which change caused a regression. Take small steps and keep diffs reviewable.
+- **Ignoring external system instability:** tests relying on live APIs, real time, or flaky services cannot serve as a reliable baseline.
 
-## 12. Checklist trước khi bắt đầu refactor
+## 12. Checklist before starting refactoring
 
-Với mỗi luồng sắp thay đổi, hãy trả lời:
+For each flow about to change, answer:
 
-1. Người dùng hoặc hệ thống khác quan sát được hành vi nào?
-2. Những đầu vào biên, nhánh lỗi và quy tắc dữ liệu nào có rủi ro cao?
-3. Những bản ghi, message hoặc side effect nào phải được giữ?
-4. Test có chạy được lặp lại với fixture và môi trường ổn định không?
-5. Có thể quan sát qua public API hay cần tạo seam nhỏ ở dependency nào?
-6. Kết quả nào là baseline hiện tại và kết quả nào đã được xác nhận là hợp đồng mong muốn?
-7. Nếu test thất bại, nhóm có thể phân biệt regression với thay đổi được chấp thuận không?
-8. Thay đổi refactor tiếp theo có đủ nhỏ để xác định nguyên nhân khi có lỗi không?
+1. Which behaviors do users or other systems observe?
+2. Which boundary inputs, error branches, and data rules carry high risk?
+3. Which records, messages, or side effects must be preserved?
+4. Can tests run repeatably with stable fixtures and environment?
+5. Can behavior be observed via public APIs, or where is a small seam needed on a dependency?
+6. Which outcomes are the current baseline, and which are already confirmed as the desired contract?
+7. If a test fails, can the team distinguish a regression from an approved change?
+8. Is the next refactoring step small enough to isolate the cause if an error occurs?
 
-Kiểm thử đặc trưng không thay thế việc hiểu nghiệp vụ hoặc viết đặc tả. Nó tạo bằng chứng về hành vi hiện tại trong những khu vực tài liệu còn thiếu, giúp nhóm refactor có thể thay đổi cấu trúc mà vẫn nhận biết ngay khi một hành vi quan trọng bị đổi. Khi kết hợp với kiểm thử theo đặc tả, fixture ổn định và các bước refactor nhỏ, nó giúp cải tiến hệ thống hiện hữu an toàn và có thể kiểm chứng.
+Characterization tests do not replace understanding the business domain or writing specifications. They provide evidence of current behavior in areas where documentation is missing, enabling teams to change structure while immediately detecting when an important behavior changes. Combined with specification-based tests, stable fixtures, and small refactoring steps, they make improving existing systems safe and verifiable.

@@ -1,21 +1,21 @@
-# Nested query, score_mode và inner_hits
+# Nested query, score_mode, and inner_hits
 
-Khi một document chứa mảng object, đôi lúc điều kiện tìm kiếm phải được thỏa mãn **bởi cùng một phần tử trong mảng**. Kiểu mapping **`nested`** giữ ranh giới từng object. **`nested query`** tìm bên trong các object nhưng trả về document cha. **`score_mode`** kết hợp điểm của các object con khớp; **`inner_hits`** cho biết chính xác object con nào đã làm document cha khớp.
+When a document contains an array of objects, search conditions sometimes must be satisfied **by the exact same element in the array**. The **`nested`** mapping type preserves the boundary of each object. A **`nested` query** searches inside those objects while returning the parent document. **`score_mode`** combines the scores of matching child objects; **`inner_hits`** reveals exactly which child objects caused the parent document to match.
 
-Bài thuộc chương **Truy vấn kết hợp** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối mapping, Query DSL, full-text search, relevance scoring, aggregation, tối ưu truy vấn, quản trị shard và Java/Spring Data Elasticsearch.
+This lesson belongs to the **Compound Queries** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It connects mappings, Query DSL, full-text search, relevance scoring, aggregations, query optimization, shard administration, and Java/Spring Data Elasticsearch.
 
-Sau bài học, bạn có thể:
-1. Phân biệt `object` và `nested` khi query mảng object.
-2. Viết query có nhiều điều kiện phải khớp trên cùng một phần tử.
-3. Dùng `score_mode` và `inner_hits` đúng mục đích.
-4. Đánh giá chi phí hidden Lucene documents và giới hạn nested mapping.
-5. Tích hợp mô hình nested vào Java/Spring Data Elasticsearch.
+After this lesson, you will be able to:
+1. Distinguish between `object` and `nested` when querying arrays of objects.
+2. Write queries where multiple conditions must match on the same element.
+3. Use `score_mode` and `inner_hits` for their intended purposes.
+4. Evaluate the cost of hidden Lucene documents and nested mapping limits.
+5. Integrate nested models into Java/Spring Data Elasticsearch.
 
-> Ví dụ dùng Elasticsearch 8.19/9.x. Nested kNN query có giới hạn riêng: chỉ hỗ trợ `score_mode: max` theo tài liệu hiện hành.
+> Examples use Elasticsearch 8.19/9.x. Nested kNN queries have a specific limitation: only `score_mode: max` is supported per current documentation.
 
-## 1. Bài toán: nhiều object nhưng điều kiện phải khớp cùng một object
+## 1. The problem: multiple objects where conditions must match the same object
 
-Một sản phẩm có nhiều đề nghị bán:
+A product has multiple seller offers:
 
 ```json
 {
@@ -28,9 +28,9 @@ Một sản phẩm có nhiều đề nghị bán:
 }
 ```
 
-Người dùng muốn tìm offer của Alice vừa còn hàng vừa có giá dưới 400. **Không có offer nào thỏa điều kiện.** Alice giá 500 và hết hàng; Bob còn hàng nhưng không phải Alice.
+A user wants to find an offer from Alice that is both in stock and priced under 400. **No offer satisfies these conditions.** Alice's offer costs 500 and is out of stock; Bob's offer is in stock, but the seller is not Alice.
 
-Nếu `offers` là `object` thông thường, các giá trị có thể được index thành các tập độc lập:
+If `offers` is mapped as a regular `object`, values can be indexed as independent sets:
 
 ```text
 offers.seller   = ["alice", "bob"]
@@ -38,9 +38,9 @@ offers.price    = [500, 100]
 offers.in_stock = [false, true]
 ```
 
-Query `seller=alice` AND `in_stock=true` AND `price<=400` có thể khớp document vì từng giá trị tồn tại ở đâu đó trong mảng, dù chúng đến từ **hai offer khác nhau**. Đây là false positive.
+A query for `seller=alice` AND `in_stock=true` AND `price<=400` can still match this document because each individual value exists somewhere in the array, even though they come from **two different offers**. This is a false positive.
 
-### 1.1. Mô hình thứ hai có offer hợp lệ
+### 1.1. Second document with a valid offer
 
 ```json
 {
@@ -53,23 +53,23 @@ Query `seller=alice` AND `in_stock=true` AND `price<=400` có thể khớp docum
 }
 ```
 
-Document này phải được trả về vì offer đầu tiên thỏa tất cả điều kiện trong cùng object.
+This document must be returned because the first offer satisfies all conditions within the same object.
 
-### 1.2. Chọn mô hình
+### 1.2. Choosing a model
 
-| Mô hình | Hành vi | Phù hợp với |
+| Model | Behavior | Best suited for |
 |---|---|---|
-| `object` | Các field của object array được index như các giá trị độc lập | Object đơn hoặc mảng không cần ràng buộc cùng phần tử |
-| `nested` | Mỗi object được index thành hidden document riêng, giữ ranh giới | Mảng object cần query nhiều thuộc tính trên cùng phần tử |
-| `flattened` | Toàn bộ object dùng một field mapping theo keyword semantics | Metadata có nhiều key động và query key/value đơn giản |
+| `object` | Fields of an object array are indexed as independent values | Single objects or arrays not needing same-element constraints |
+| `nested` | Each object is indexed as a separate hidden document, preserving boundaries | Object arrays requiring multi-attribute queries on the same element |
+| `flattened` | The entire object uses a single field mapping with keyword semantics | Metadata with many dynamic keys and simple key/value queries |
 
-Nested tăng số Lucene documents và chi phí query; chỉ dùng khi cần giữ quan hệ phần tử.
+`nested` increases the number of Lucene documents and query cost; use it only when element-level correlation must be preserved.
 
-## 2. Cơ chế nested
+## 2. How nested works
 
-Với `object`, Elasticsearch index field của array object như các giá trị đa trị. Với `nested`, mỗi nested object được index như một **Lucene document ẩn riêng** và liên kết với root document. Root document vẫn là đơn vị được trả về trong search hits.
+With `object`, Elasticsearch indexes object array fields as multivalued fields. With `nested`, each nested object is indexed as a **separate hidden Lucene document** linked to the root document. The root document remains the unit returned in search hits.
 
-Ví dụ một sản phẩm có ba offers:
+For example, a product with three offers:
 
 ```text
 Root document: camera-2
@@ -78,18 +78,18 @@ Root document: camera-2
   +-- nested offer #1: seller=bob,   price=450
   +-- nested offer #2: seller=mai,   price=380
 
-Số Lucene documents: 1 root + 3 nested = 4
+Lucene document count: 1 root + 3 nested = 4
 ```
 
-Nested query có ba thành phần:
+A `nested` query has three main components:
 
-- `path`: đường dẫn mapping có kiểu `nested`.
-- `query`: Query DSL chạy trong phạm vi nested objects thuộc path.
-- `score_mode`: cách kết hợp điểm của nested objects khớp thành điểm root.
+- `path`: mapping path with type `nested`.
+- `query`: Query DSL executed within the scope of the nested objects at that path.
+- `score_mode`: how scores of matching nested objects are combined into the root score.
 
-Nếu ít nhất một nested object khớp, query trả về root parent document. Muốn xem object con khớp, dùng `inner_hits`.
+If at least one nested object matches, the query returns the root parent document. To inspect which child objects matched, use `inner_hits`.
 
-## 3. Khai báo mapping
+## 3. Declaring the mapping
 
 ```http
 PUT /catalog_nested_lab
@@ -119,19 +119,19 @@ PUT /catalog_nested_lab
 }
 ```
 
-`offers` phải được khai báo `type: nested` trước khi index document. `seller`/`region` dùng keyword, `price` dùng kiểu số, `in_stock` dùng boolean, `description` dùng text. Không thể đổi mapping từ object sang nested trực tiếp trên index đang dùng; cần tạo index mới và reindex.
+`offers` must be declared `type: nested` before indexing documents. `seller`/`region` use `keyword`, `price` uses a numeric type, `in_stock` uses `boolean`, and `description` uses `text`. You cannot change a mapping directly from `object` to `nested` on an active index; you must create a new index and reindex.
 
-### 3.1. Kiểm tra mapping
+### 3.1. Checking the mapping
 
 ```http
 GET /catalog_nested_lab/_mapping
 ```
 
-Phản hồi cần cho thấy `offers: {"type": "nested", ...}`. Nếu `offers` được map là `object`, nested query vào path này sẽ lỗi; hãy tạo index mới với mapping đúng và reindex dữ liệu.
+The response should show `offers: {"type": "nested", ...}`. If `offers` is mapped as `object`, a `nested` query against this path will throw an error; create a new index with the right mapping and reindex the data.
 
-## 4. Lab dữ liệu: nhiều offers trên cùng sản phẩm
+## 4. Lab data: multiple offers on the same product
 
-Index ba sản phẩm để kiểm chứng quan hệ giữa các phần tử:
+Index three products to verify element-level correlation:
 
 ```http
 PUT /catalog_nested_lab/_doc/1?refresh=wait_for
@@ -210,11 +210,11 @@ PUT /catalog_nested_lab/_doc/3?refresh=wait_for
 }
 ```
 
-`refresh=wait_for` giúp các document có thể được tìm thấy sau refresh trong lab. Trong hệ thống ingest lớn, không nên ép refresh cho từng document; hãy dùng bulk và chính sách refresh phù hợp.
+`refresh=wait_for` makes documents immediately searchable after refresh in the lab. In high-throughput ingestion systems, avoid forcing a refresh on every document; use bulk ingestion and an appropriate refresh interval.
 
-## 5. Nested query: điều kiện phải đúng trên cùng phần tử
+## 5. Nested query: conditions must hold on the same element
 
-### 5.1. Tìm offer của Alice còn hàng và giá không quá 400
+### 5.1. Find Alice's offers that are in stock and priced at most 400
 
 ```http
 GET /catalog_nested_lab/_search
@@ -236,17 +236,17 @@ GET /catalog_nested_lab/_search
 }
 ```
 
-**Kết quả dự kiến:** chỉ có sản phẩm `camera-2`.
+**Expected result:** only product `camera-2`.
 
-- `camera-1` không khớp vì offer Alice giá 500 và hết hàng. Offer Bob rẻ/còn hàng nhưng không phải Alice.
-- `camera-2` khớp vì offer Alice có giá 300 và còn hàng.
-- `lens-1` không khớp vì offer Alice giá 800; offer Mai giá 380 không phải Alice.
+- `camera-1` does not match because Alice's offer costs 500 and is out of stock. Bob's offer is cheap and in stock, but the seller is not Alice.
+- `camera-2` matches because Alice's offer costs 300 and is in stock.
+- `lens-1` does not match because Alice's offer costs 800; Mai's offer costs 380, but the seller is not Alice.
 
-Tất cả điều kiện nằm bên trong **cùng một nested query** với `path: offers`. Vì vậy Elasticsearch đánh giá chúng trên cùng nested object.
+All conditions sit inside **the same nested query** with `path: offers`. Therefore, Elasticsearch evaluates them against the same nested object.
 
-### 5.2. Hai nested query riêng có thể khớp hai phần tử khác nhau
+### 5.2. Two separate nested queries can match two different elements
 
-Không nên viết hai nested clauses độc lập nếu ý định là hai điều kiện phải nằm trên cùng offer:
+Do not write two independent `nested` clauses if the intent is that both conditions must apply to the same offer:
 
 ```http
 GET /catalog_nested_lab/_search
@@ -280,13 +280,13 @@ GET /catalog_nested_lab/_search
 }
 ```
 
-Cấu trúc này chỉ yêu cầu có ít nhất một offer của Alice và có ít nhất một offer còn hàng. Hai điều kiện có thể do **hai offer khác nhau** thỏa mãn. Do đó `camera-1` vẫn có thể khớp: Alice có offer nhưng hết hàng, Bob có offer còn hàng.
+This structure only requires at least one offer from Alice and at least one offer in stock. The two conditions can be satisfied by **two different offers**. Thus `camera-1` can still match: Alice has an offer (out of stock), and Bob has an offer (in stock).
 
-Nếu cần cùng một offer, đặt tất cả điều kiện vào một nested query như ví dụ 5.1. Hai nested query độc lập chỉ đúng khi nghiệp vụ thực sự cho phép hai điều kiện nằm ở các phần tử khác nhau.
+If the same offer is required, place all conditions inside a single `nested` query as in section 5.1. Two independent `nested` queries are only right when the business rule genuinely allows conditions to span different elements.
 
-### 5.3. Kết hợp query và filter bên trong nested scope
+### 5.3. Combining query and filter inside a nested scope
 
-Có thể dùng `must` cho điều kiện có tính relevance và `filter` cho điều kiện cấu trúc:
+You can use `must` for relevance-scored conditions and `filter` for structural conditions:
 
 ```http
 GET /catalog_nested_lab/_search
@@ -311,11 +311,11 @@ GET /catalog_nested_lab/_search
 }
 ```
 
-`must` chạy full-text query trên description của từng nested offer và đóng góp score. `filter` áp điều kiện seller/stock/price mà không đóng góp relevance score. Chỉ offer đồng thời thỏa match và toàn bộ filter được xem là matching nested object.
+`must` runs a full-text query on each nested offer's description and contributes score. `filter` applies seller/stock/price constraints without contributing relevance score. Only offers satisfying both `match` and all `filter` clauses count as matching nested objects.
 
-## 6. `inner_hits`: xem nested object nào đã khớp
+## 6. `inner_hits`: seeing which nested objects matched
 
-Nested query mặc định chỉ trả root document. Nếu giao diện cần hiển thị “vì sao sản phẩm này xuất hiện” hoặc chỉ hiển thị offer đáp ứng bộ lọc, hãy thêm `inner_hits`.
+A `nested` query returns only the root document by default. If the UI needs to display "why this product appeared" or show only the offers matching the filters, add `inner_hits`.
 
 ```http
 GET /catalog_nested_lab/_search
@@ -344,7 +344,7 @@ GET /catalog_nested_lab/_search
 }
 ```
 
-Response có cấu trúc khái quát:
+The response has the following general structure:
 
 ```json
 {
@@ -357,7 +357,7 @@ Response có cấu trúc khái quát:
         "_source": {
           "product_id": "camera-2",
           "title": "Máy ảnh mirrorless",
-          "offers": ["... toàn bộ offers của root document ..."]
+          "offers": ["... all offers of the root document ..."]
         },
         "inner_hits": {
           "matching_offers": {
@@ -387,44 +387,45 @@ Response có cấu trúc khái quát:
 }
 ```
 
-Đây là response rút gọn để minh họa cấu trúc; metadata như `_score`, `_nested` và `total` phụ thuộc query/phiên bản.
+This is a condensed response to illustrate the structure; metadata such as `_score`, `_nested`, and `total` depend on the query and version.
 
-**Phân biệt hai lớp dữ liệu:**
+**Distinguish the two layers of data:**
 
-- `hits.hits` ở ngoài là các **root product documents**.
-- Kết quả bên trong `inner_hits.matching_offers.hits.hits` là các **nested offer objects** khớp query.
+- Outer `hits.hits` are the **root product documents**.
+- Results inside `inner_hits.matching_offers.hits.hits` are the **nested offer objects** that matched the query.
 
-`_nested.offset` cho biết vị trí của object trong mảng gốc. Khi nested nhiều cấp, metadata `_nested` có thể lồng nhau để mô tả đường dẫn và offset của từng cấp.
+`_nested.offset` indicates the object's position in the original array. With multi-level nesting, `_nested` metadata can be nested to describe the path and offset at each level.
 
-### 6.1. Vì sao cần inner hits?
+### 6.1. Why do we need inner hits?
 
-Một sản phẩm có thể chứa 20 offers nhưng chỉ có 2 offers thỏa điều kiện. Nếu chỉ trả root `_source`, frontend phải tự lọc lại mảng, dễ tạo khác biệt giữa logic search và logic hiển thị. Inner hits cho biết chính những phần tử đã làm root document khớp, đồng thời cho phép sắp xếp và giới hạn chúng ngay tại search API.
+A product may contain 20 offers while only 2 offers satisfy the conditions. If only the root `_source` is returned, the frontend must re-filter the array itself, easily introducing discrepancies between search logic and display logic. Inner hits pinpoint the exact elements that caused the root document to match while letting you sort and limit them right in the search API.
 
-Một số use case:
+Some use cases:
 
-- Trang sản phẩm: chỉ hiển thị offers còn hàng và nằm trong ngân sách.
-- Hồ sơ tuyển dụng: trả ứng viên và các kinh nghiệm phù hợp với bộ lọc.
-- Hệ thống đánh giá: trả bài viết và các comment khớp từ khóa.
-- Catalog: trả sản phẩm và các biến thể màu/kích cỡ thỏa điều kiện.
-## 7. Tùy chỉnh inner hits
+- Product pages: display only in-stock offers within budget.
+- Recruiting profiles: return candidates along with job experiences matching filters.
+- Review systems: return articles along with comments matching keywords.
+- Catalogs: return products along with variants (color/size) meeting criteria.
 
-### 7.1. Các tham số chính
+## 7. Customizing inner hits
 
-| Tham số | Tác dụng |
+### 7.1. Main parameters
+
+| Parameter | Effect |
 |---|---|
-| `name` | Tên inner hit trong response; hữu ích khi một query có nhiều inner-hit definitions |
-| `from` | Vị trí bắt đầu lấy inner hits cho mỗi root hit |
-| `size` | Số nested hits tối đa cho mỗi root hit; mặc định là 3 |
-| `sort` | Thứ tự sắp xếp nested hits; mặc định theo score |
-| `_source` | Lọc các field cần trả về từ nested source |
-| `highlight` | Đánh dấu đoạn văn bản khớp trong nested field |
-| `explain` | Trả chi tiết lý do tính điểm cho inner hit |
-| `fields` / `docvalue_fields` | Lấy field phù hợp để hiển thị hoặc xử lý |
-| `stored_fields` / `script_fields` | Cơ chế lấy dữ liệu bổ sung khi mapping/use case hỗ trợ |
+| `name` | Name of the inner hit block in the response; useful when one query has multiple inner-hit definitions |
+| `from` | Starting offset for retrieving inner hits per root hit |
+| `size` | Maximum number of nested hits per root hit; defaults to 3 |
+| `sort` | Sort order for nested hits; defaults to score |
+| `_source` | Filters which fields are returned from the nested source |
+| `highlight` | Highlights matching text snippets inside nested fields |
+| `explain` | Returns detailed scoring breakdown for each inner hit |
+| `fields` / `docvalue_fields` | Fetches fields suited for display or processing |
+| `stored_fields` / `script_fields` | Additional data retrieval mechanisms when supported by mapping/use case |
 
-### 7.2. Phân trang inner hits
+### 7.2. Paginating inner hits
 
-`size` của search root và `size` trong inner hits là **hai giới hạn độc lập**:
+Root search `size` and `inner_hits` `size` are **two independent limits**:
 
 ```http
 GET /catalog_nested_lab/_search
@@ -448,17 +449,17 @@ GET /catalog_nested_lab/_search
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `size: 10` ở root giới hạn tối đa 10 sản phẩm.
-- `inner_hits.size: 2` giới hạn tối đa 2 offers khớp cho **mỗi sản phẩm**.
-- `inner_hits.from` là offset của offers trong từng root hit, không phải offset của root product.
+- Root `size: 10` limits the response to at most 10 products.
+- `inner_hits.size: 2` limits matching offers to at most 2 **per product**.
+- `inner_hits.from` is the offer offset within each root hit, not the root product offset.
 
-Nếu có nhiều root hits, số lượng inner hits tổng cộng có thể lớn hơn nhiều so với `size` root. Hãy giới hạn inner-hit size và số root hits để tránh response khổng lồ.
+If there are many root hits, the total number of returned inner hits can be far larger than root `size`. Limit both `inner_hits.size` and root `size` to avoid huge responses.
 
-### 7.3. Sắp xếp nested hits
+### 7.3. Sorting nested hits
 
-Mặc định inner hits được sắp xếp theo score. Với truy vấn filter-only, các nested hits có thể không có score hữu ích; nên sắp xếp theo field nghiệp vụ:
+By default, inner hits are sorted by score. For filter-only queries, nested hits may lack meaningful scores; sort by a business field instead:
 
 ```http
 GET /catalog_nested_lab/_search
@@ -492,21 +493,21 @@ GET /catalog_nested_lab/_search
 }
 ```
 
-Đây là thứ tự các **nested offers** trong mỗi product hit. Nếu muốn sắp xếp chính root products theo một field nested, cần cấu hình nested sort ở phần sort root; inner-hit sort không tự thay đổi thứ tự root hits.
+This sorts the **nested offers** inside each product hit. To sort the root products themselves by a nested field, configure a nested sort in the root `sort` block; inner-hit sorting does not change root hit order.
 
-### 7.4. Source filtering và chi phí trích xuất
+### 7.4. Source filtering and extraction cost
 
-Nested documents không có một `_source` độc lập. `_source` được lưu ở root document; để trả `_source` của từng inner hit, Elasticsearch phải đọc/parse root source và trích phần nested tương ứng.
+Nested documents do not have an independent `_source`. `_source` is stored on the root document; to return `_source` for each inner hit, Elasticsearch must read/parse the root source and extract the corresponding nested slice.
 
-Vì vậy, nhiều nested hits với source lớn có thể làm tăng thời gian search. Hãy:
+Consequently, many nested hits with large sources can slow down search latency. Follow these practices:
 
-- Chỉ yêu cầu field thực sự cần dùng.
-- Giới hạn `inner_hits.size`.
-- Nếu phù hợp, tắt source của inner hits và dùng `docvalue_fields` cho field có doc values.
-- Tránh highlight/explain cho mọi inner hit trên truy vấn production có lưu lượng cao nếu không cần.
-- Đo latency và kích thước response với dữ liệu thực.
+- Request only the fields actually needed.
+- Cap `inner_hits.size`.
+- Where suitable, disable inner-hit `_source` and use `docvalue_fields` for fields that have doc values.
+- Avoid `highlight`/`explain` on all inner hits in high-traffic production queries unless necessary.
+- Measure latency and response sizes using real data.
 
-Ví dụ chỉ lấy doc values, không trích source:
+Example fetching only doc values without source extraction:
 
 ```http
 GET /catalog_nested_lab/_search
@@ -535,9 +536,9 @@ GET /catalog_nested_lab/_search
 }
 ```
 
-Cách này yêu cầu field phù hợp với doc values. Các field text thông thường không có doc values mặc định; nếu cần full-text fragment, có thể dùng highlight hoặc source filtering theo nhu cầu.
+This approach requires fields that support doc values. Standard `text` fields do not have doc values by default; if full-text snippets are needed, use `highlight` or `_source` filtering as required.
 
-### 7.5. Highlight bên trong nested objects
+### 7.5. Highlighting inside nested objects
 
 ```http
 GET /catalog_nested_lab/_search
@@ -564,23 +565,23 @@ GET /catalog_nested_lab/_search
 }
 ```
 
-Highlight nằm trong inner hit tương ứng với nested description. Kiểm tra tên field/path và cấu hình highlighter khi sử dụng analyzer tiếng Việt hoặc synonym. Frontend vẫn cần escape HTML và không coi fragment là nội dung đáng tin cậy.
+Highlights appear inside the inner hit corresponding to the nested description. Verify field/path names and highlighter settings when using Vietnamese analyzers or synonyms. The frontend must still escape HTML and treat highlighted fragments as untrusted content.
 
-## 8. `score_mode`: kết hợp điểm từ nested objects
+## 8. `score_mode`: combining scores from nested objects
 
-Một root document có thể có nhiều nested objects cùng khớp. Mỗi nested object có score riêng từ query bên trong. `score_mode` quyết định cách các score đó tạo thành `_score` của root document.
+A root document can have multiple matching nested objects. Each nested object gets its own score from the inner query. `score_mode` decides how those scores combine into the root document's `_score`.
 
-Các giá trị được hỗ trợ:
+Supported values:
 
-| `score_mode` | Cách tính root score từ các nested objects khớp | Ý nghĩa phù hợp |
+| `score_mode` | How root score is computed from matching nested objects | Suitable meaning |
 |---|---|---|
-| `avg` (mặc định) | Trung bình score của tất cả nested objects khớp | Cân bằng chất lượng giữa các kết quả con |
-| `max` | Score lớn nhất trong các nested objects khớp | Chỉ cần một offer/comment/variant khớp thật tốt |
-| `min` | Score nhỏ nhất trong các nested objects khớp | Muốn phản ánh mức thấp nhất trong các object đã khớp |
-| `sum` | Tổng score của các nested objects khớp | Nhiều object phù hợp có thể làm root được ưu tiên hơn |
-| `none` | Không dùng score của nested objects; root score bằng 0 từ nested clause | Chỉ quan tâm điều kiện khớp, không dùng child relevance |
+| `avg` (default) | Average score of all matching nested objects | Balances quality across matching child items |
+| `max` | Highest score among matching nested objects | Only one really strong matching offer/comment/variant is needed |
+| `min` | Lowest score among matching nested objects | Wants to reflect the weakest match among matched objects |
+| `sum` | Sum of scores of matching nested objects | Multiple matching objects can boost the root higher |
+| `none` | Ignores nested object scores; root gets 0 from the nested clause | Only cares about match condition, not child relevance |
 
-Ví dụ query full-text trên description:
+Example full-text query on `description`:
 
 ```http
 GET /catalog_nested_lab/_search
@@ -599,11 +600,11 @@ GET /catalog_nested_lab/_search
 }
 ```
 
-Với `max`, sản phẩm được đánh giá theo offer có điểm match cao nhất. Điều này phù hợp nếu trải nghiệm người dùng quan tâm đến **offer tốt nhất**. Nếu dùng `sum`, một sản phẩm có nhiều offer khớp có thể nhận score lớn hơn chỉ vì số lượng offer, ngay cả khi mỗi offer riêng lẻ không liên quan bằng offer tốt nhất.
+With `max`, the product is scored by its highest-scoring offer. This fits when user experience cares about the **best available offer**. With `sum`, a product with many matching offers can receive a larger score merely due to offer count, even if each individual offer is less relevant than the best offer on another product.
 
-### 8.1. Minh họa các score mode
+### 8.1. Illustrating score modes
 
-Giả sử query bên trong nested trả score:
+Suppose the inner nested query produces these scores:
 
 ```text
 Product A:
@@ -623,24 +624,25 @@ Product B:
 | `sum` | 7.00 | 3.00 |
 | `none` | 0 (nested clause) | 0 (nested clause) |
 
-Đây là số giả lập để minh họa phép tổng hợp. Score thật được tính bởi query engine, analyzer, term statistics và similarity. Không dự đoán thứ tự root documents chỉ bằng số lượng nested objects.
+These are synthetic numbers illustrating the aggregation math. Real scores are computed by the query engine, analyzers, term statistics, and similarity. Do not predict root document ordering solely from nested object counts.
 
-### 8.2. Chọn score mode theo nghiệp vụ
+### 8.2. Choosing score_mode by business logic
 
-- **`avg`:** hợp lý khi muốn điểm đại diện cho chất lượng trung bình của các nested records khớp. Tuy nhiên, một nested object có score cao có thể bị kéo xuống bởi nhiều object score thấp.
-- **`max`:** hợp lý cho tìm kiếm sản phẩm có ít nhất một offer liên quan nhất, bài viết có một comment phù hợp nhất hoặc hồ sơ có một kinh nghiệm nổi bật.
-- **`sum`:** có thể thưởng cho document có nhiều nested records phù hợp. Cẩn thận vì document có nhiều phần tử có lợi thế về số lượng.
-- **`min`:** dùng khi điểm thấp nhất của các record khớp có ý nghĩa; ít phổ biến cho ranking tìm kiếm thông thường.
-- **`none`:** khi nested query chỉ là điều kiện lọc và không cần score con đóng góp. Có thể đặt nested query trong `bool.filter` để thể hiện rõ ý định filter-only.
+- **`avg`:** reasonable when you want the score to represent average quality across matching nested records. However, a single high-scoring nested object can be dragged down by several low-scoring matches.
+- **`max`:** well suited for finding products with at least one highly relevant offer, articles with a top-matching comment, or profiles with a standout experience.
+- **`sum`:** can reward documents with many matching nested records. Be cautious since documents with many elements gain a quantity advantage.
+- **`min`:** used when the lowest score among matching records matters; uncommon for standard search ranking.
+- **`none`:** when the nested query is purely a filter condition and child scores are unwanted. You can also place the nested query in `bool.filter` to express filter-only intent clearly.
 
-Nếu nested query chỉ gồm `term`, `range` và filter clauses, score có thể không mang ý nghĩa xếp hạng. Khi đó đừng tốn công tinh chỉnh score mode; hãy dùng filter context và sort theo field nghiệp vụ.
+If the nested query consists solely of `term`, `range`, and filter clauses, scores carry no ranking meaning. Don't waste effort tuning `score_mode`; use filter context and sort by business fields.
 
-**Ngoại lệ:** nested kNN query chỉ hỗ trợ `score_mode: max` theo tài liệu hiện hành. Nếu dùng vector search trên nested vectors, kiểm tra API và version cụ thể.
-## 9. `must_not` và phạm vi nested: một bẫy thường gặp
+**Exception:** nested kNN queries only support `score_mode: max` per current documentation. When using vector search on nested vectors, check the exact API and version.
 
-Một lỗi logic phổ biến là đặt `must_not` **bên trong** nested query và nghĩ rằng nó loại toàn bộ root document nếu bất kỳ nested object nào chứa giá trị bị cấm.
+## 9. `must_not` and nested scope: a common trap
 
-Giả sử document có comments:
+A common logical mistake is placing `must_not` **inside** a `nested` query and expecting it to exclude the entire root document if any nested object contains the forbidden value.
+
+Suppose a document has comments:
 
 ```json
 {
@@ -651,7 +653,7 @@ Giả sử document có comments:
 }
 ```
 
-Query nested sau:
+The following nested query:
 
 ```http
 GET /comments_lab/_search
@@ -675,9 +677,9 @@ GET /comments_lab/_search
 }
 ```
 
-có thể vẫn trả root document vì nested object của `kimchy` thỏa điều kiện “author không phải nik9000”. Việc nested object khác là `nik9000` không làm mất kết quả do một nested object hợp lệ khác đã match.
+can still return the root document because `kimchy`'s nested object satisfies the condition "author is not nik9000". The existence of another nested object by `nik9000` does not disqualify the root because another valid nested object matched.
 
-Nếu mục tiêu là **loại root document có bất kỳ comment nào của nik9000**, đặt nested query vào `must_not` ở **root bool**:
+If the goal is to **exclude root documents that have any comment by nik9000**, put the `nested` query inside `must_not` at the **root bool**:
 
 ```http
 GET /comments_lab/_search
@@ -703,17 +705,17 @@ GET /comments_lab/_search
 
 Logic:
 
-- Nested query bên trong tìm root có ít nhất một comment của nik9000.
-- Root-level `must_not` loại toàn bộ các root documents đó.
-- Các root không có comment nào của nik9000 mới được giữ lại.
+- The inner `nested` query finds root documents having at least one comment by `nik9000`.
+- Root-level `must_not` excludes all of those root documents.
+- Only root documents with zero comments by `nik9000` remain.
 
-Quy tắc này quan trọng với comment moderation, danh sách người bị chặn, quyền truy cập theo thành viên và mọi trường hợp cần phủ định trên **toàn bộ mảng**.
+This rule is critical for comment moderation, blocklists, member-based access permissions, and any case requiring negation across **an entire array**.
 
-## 10. Nested nhiều cấp
+## 10. Multi-level nesting
 
-Elasticsearch hỗ trợ nested field lồng nhau. Khi query vào một nested path ở cấp sâu, cần đặt nested query đúng theo cấu trúc mapping.
+Elasticsearch supports nested fields inside nested fields. When querying a deeply nested path, wrap nested queries according to the mapping hierarchy.
 
-Ví dụ mapping:
+Example mapping:
 
 ```http
 PUT /drivers_nested_lab
@@ -744,7 +746,7 @@ PUT /drivers_nested_lab
 }
 ```
 
-Index document:
+Index a document:
 
 ```http
 PUT /drivers_nested_lab/_doc/1?refresh=wait_for
@@ -767,7 +769,7 @@ PUT /drivers_nested_lab/_doc/1?refresh=wait_for
 }
 ```
 
-Tìm driver có xe của Powell Motors model Canyonero:
+Find drivers who have a Powell Motors vehicle of model Canyonero:
 
 ```http
 GET /drivers_nested_lab/_search
@@ -799,13 +801,13 @@ GET /drivers_nested_lab/_search
 }
 ```
 
-Query ngoài đi vào `driver`; query trong đi vào `driver.vehicles`. Mỗi tầng giữ đúng phạm vi của nested object tương ứng. Khi mapping nhiều cấp, đừng bỏ query ở tầng cha nếu cần bảo đảm một xe thuộc đúng driver được chọn.
+The outer query enters `driver`; the inner query enters `driver.vehicles`. Each level preserves the scope of its respective nested object. With multi-level mappings, do not skip the parent-level query when you must ensure a vehicle belongs to the selected driver.
 
-## 11. Query trên nhiều index và `ignore_unmapped`
+## 11. Querying across multiple indices and `ignore_unmapped`
 
-Nếu tìm trên alias chứa nhiều index, có thể một index cũ chưa có nested path `offers`. Mặc định nested query vào path không được map là nested có thể trả lỗi.
+When searching across an alias spanning multiple indices, an older index might lack the `offers` nested path. By default, a `nested` query targeting a path not mapped as `nested` can return an error.
 
-Có thể dùng:
+You can use:
 
 ```http
 GET /catalog-all/_search
@@ -824,17 +826,17 @@ GET /catalog-all/_search
 }
 ```
 
-`ignore_unmapped: true` khiến index không có mapping path đó được bỏ qua và không trả document từ index ấy cho nested clause, thay vì báo lỗi. Điều này hữu ích khi tìm trên các index version khác nhau trong giai đoạn migration.
+`ignore_unmapped: true` causes indices lacking that mapping path to be skipped—returning no documents from those indices for the nested clause—instead of throwing an error. This helps when querying across different index versions during migrations.
 
-Không bật nó để che giấu lỗi schema ngoài ý muốn. Nếu tất cả index lẽ ra đều phải có nested path, lỗi unmapped là tín hiệu cần sửa template/mapping. Bỏ qua âm thầm có thể khiến kết quả thiếu dữ liệu.
+Do not enable it to mask unintended schema errors. If every index is supposed to have the nested path, an unmapped error is a signal to fix your templates/mappings. Silently ignoring it can lead to missing data in results.
 
-## 12. Nested query, nested sort và aggregation
+## 12. Nested query, nested sort, and aggregations
 
-Bài học tập trung vào nested query và inner hits, nhưng nested mapping thường đi cùng sort/aggregation theo nested fields.
+This lesson focuses on nested queries and inner hits, though nested mappings frequently go hand-in-hand with sorting and aggregations on nested fields.
 
-### 12.1. Sort root documents theo field nested
+### 12.1. Sorting root documents by a nested field
 
-Muốn sắp xếp sản phẩm theo **giá thấp nhất của offer còn hàng**, cần cấu hình nested sort path và filter:
+To sort products by the **lowest price of an in-stock offer**, configure a nested sort path and filter:
 
 ```http
 GET /catalog_nested_lab/_search
@@ -861,11 +863,11 @@ GET /catalog_nested_lab/_search
 }
 ```
 
-Nếu không có nested sort context, Elasticsearch không biết phải lấy nested values nào để sắp xếp root. `mode: min` chọn giá thấp nhất trong các nested objects thỏa nested filter. Đối chiếu kết quả với nghiệp vụ; một sản phẩm không có offer còn hàng có thể cần được xử lý riêng bằng missing sort value.
+Without a nested sort context, Elasticsearch does not know which nested values to extract to sort the root documents. `mode: min` selects the lowest price among nested objects matching the nested filter. Cross-check with business logic; products with no in-stock offers may need special handling via missing sort value settings.
 
-### 12.2. Aggregation trong nested scope
+### 12.2. Aggregations in nested scope
 
-Muốn đếm số offers theo seller, cần chuyển aggregation vào nested scope:
+To count offers per seller, switch the aggregation into the nested scope:
 
 ```http
 GET /catalog_nested_lab/_search
@@ -888,60 +890,61 @@ GET /catalog_nested_lab/_search
 }
 ```
 
-Nested aggregation đếm nested documents, không đếm root products. Nếu cần quay lại scope của parent để đếm root products, có thể dùng `reverse_nested` aggregation. Phân biệt rõ `doc_count` trong nested scope với số sản phẩm duy nhất.
+Nested aggregations count nested documents, not root products. If you need to step back up to the parent scope to count root products, you can use a `reverse_nested` aggregation. Clearly distinguish `doc_count` in nested scope from unique product counts.
 
-## 13. Giới hạn và chi phí vận hành của nested
+## 13. Limits and operational cost of nested
 
-### 13.1. Mỗi nested object là một hidden Lucene document
+### 13.1. Every nested object is a hidden Lucene document
 
-Một root document có 100 nested objects tạo khoảng 101 Lucene documents. Vì vậy:
+One root document with 100 nested objects creates roughly 101 Lucene documents. Consequently:
 
-- Index size và chi phí indexing tăng theo số nested objects.
-- Một document cập nhật có thể phải index lại root cùng nested objects liên quan.
-- Query nested cần join nội bộ giữa hidden docs và parent docs.
-- Inner hits bổ sung công việc tìm và trích dữ liệu nested match.
-- Số lượng nested objects quá lớn trên một document có thể gây áp lực heap, memory và query latency.
+- Index size and indexing cost grow with the number of nested objects.
+- Updating a document may require reindexing the root along with its associated nested objects.
+- Nested queries require internal joins between hidden docs and parent docs.
+- Inner hits add work to locate and extract matched nested data.
+- Too many nested objects on a single document can strain heap, memory, and query latency.
 
-Nested phù hợp khi số phần tử mỗi root document có giới hạn hợp lý và ứng dụng thực sự cần giữ quan hệ từng phần tử. Nếu mảng có hàng chục nghìn/hàng trăm nghìn record, hãy xem xét tách thành index riêng với parent-child hoặc thiết kế document phẳng theo use case; parent-child cũng có chi phí và không phải lựa chọn mặc định.
+`nested` is suitable when the number of elements per root document is reasonably bounded and the application genuinely needs per-element correlation. If arrays contain tens or hundreds of thousands of records, consider splitting into separate indices with parent-child or a flat document design suited to the use case; parent-child also carries overhead and is not a default choice.
 
-### 13.2. Mapping limits cần theo dõi
+### 13.2. Mapping limits to monitor
 
-Một số settings liên quan:
+Relevant settings:
 
-| Setting | Ý nghĩa | Giá trị mặc định tham khảo |
+| Setting | Meaning | Reference default |
 |---|---|---|
-| `index.mapping.nested_fields.limit` | Số nested mappings khác nhau trong một index | Phụ thuộc phiên bản: tài liệu 8.19 thường ghi 50; tài liệu hiện hành có thể ghi 100 |
-| `index.mapping.nested_objects.limit` | Tổng số nested JSON objects trên một root document, tính trên mọi nested fields | Thường 10000 |
-| `index.mapping.nested_parents.limit` | Số nested fields đóng vai trò parent của nested field khác | Phụ thuộc phiên bản; kiểm tra tài liệu/setting thực tế |
-| `index.mapping.depth.limit` | Độ sâu mapping object | Thường 20 |
+| `index.mapping.nested_fields.limit` | Number of distinct nested mappings in an index | Version-dependent: 8.19 docs typically list 50; newer docs may list 100 |
+| `index.mapping.nested_objects.limit` | Total nested JSON objects on a single root document across all nested fields | Usually 10000 |
+| `index.mapping.nested_parents.limit` | Number of nested fields acting as parents of other nested fields | Version-dependent; check actual docs/settings |
+| `index.mapping.depth.limit` | Object mapping depth | Usually 20 |
 
-Đừng dựa vào con số trong một tài liệu phiên bản khác. Kiểm tra settings của index:
+Do not rely on numbers from documentation for a different version. Check your index settings:
 
 ```http
 GET /catalog_nested_lab/_settings?include_defaults=true
 ```
 
-Nested mapping limit đếm **số kiểu nested mapping**, không phải số nested object trong từng document. Nested objects limit mới giới hạn số object con của một document.
+The nested fields limit counts **the number of nested mapping definitions**, not the number of nested objects per document. The nested objects limit caps how many child objects a single document can hold.
 
-### 13.3. Kibana và khả năng hiển thị
+### 13.3. Kibana and visualization support
 
-Nested fields có thể được tìm kiếm qua Elasticsearch Query DSL. Theo tài liệu Elastic hiện hành, chúng hiển thị và có thể tìm kiếm trong Discover nhưng không dùng để xây visualization trong Lens. Nếu dashboard là yêu cầu chính, kiểm tra khả năng tương thích thực tế hoặc tạo các field/aggregation phục vụ riêng cho dashboard.
-## 14. Tối ưu nested query và inner hits
+Nested fields can be searched via Elasticsearch Query DSL. Per current Elastic documentation, they are visible and searchable in Discover but cannot be used to build visualizations in Lens. If dashboards are a primary requirement, verify actual compatibility or create dedicated fields/aggregations for dashboards.
 
-1. **Chỉ map nested khi cần correlation.** Nếu các field không cần cùng phần tử, object thông thường nhẹ hơn.
-2. **Giữ nested arrays có kích thước giới hạn.** Validate payload tại ứng dụng, đặt giới hạn số offers/comments/variants mỗi document.
-3. **Dùng filter cho điều kiện chính xác.** `term`, `range`, `exists` trong filter context tránh scoring không cần thiết.
-4. **Chọn score_mode có lý do.** Nếu chỉ filter, đặt nested query trong `bool.filter` hoặc dùng `score_mode: none`.
-5. **Giới hạn inner_hits.** Default 3 thường đủ để xem minh họa; đặt size phù hợp và tránh trả hàng trăm object trên mỗi root hit.
-6. **Source filter.** Chỉ lấy field con cần hiển thị; cân nhắc doc values khi có thể.
-7. **Tránh highlight/explain hàng loạt.** Chỉ bật khi trải nghiệm cần thiết.
-8. **Giới hạn số root hits và page size.** Tổng inner hits có thể là root hits nhân inner-hit size.
-9. **Filter root documents trước nếu phù hợp.** Dùng root `bool.filter` cho category/status/tenant, sau đó nested clause cho điều kiện nested.
-10. **Đo với dữ liệu thật.** Theo dõi p95/p99, CPU, heap, GC, index size, query profile và số nested objects trung bình/max.
-11. **Không dùng nested query thay join tổng quát.** Elasticsearch không cung cấp SQL join tự do; nested là mô hình chuyên biệt cho object lồng trong cùng root document.
-12. **Xem lại thiết kế nếu phải cập nhật một nested object độc lập liên tục.** Vì source của root được lưu chung, cập nhật một phần nested array vẫn là thao tác cập nhật document root.
+## 14. Optimizing nested queries and inner hits
 
-### 14.1. Profile nested query
+1. **Map as nested only when correlation is needed.** If fields do not need to match the same element, regular `object` is lighter.
+2. **Keep nested arrays bounded.** Validate payloads in the application and enforce caps on offers/comments/variants per document.
+3. **Use `filter` for exact conditions.** `term`, `range`, and `exists` in filter context avoid unnecessary scoring.
+4. **Choose `score_mode` intentionally.** If filtering only, put the nested query in `bool.filter` or set `score_mode: none`.
+5. **Limit `inner_hits`.** The default of 3 is often enough for previews; set an appropriate size and avoid returning hundreds of objects per root hit.
+6. **Filter `_source`.** Retrieve only the child fields needed for display; consider doc values where possible.
+7. **Avoid bulk `highlight`/`explain`.** Enable them only when UX requires it.
+8. **Cap root hits and page size.** Total inner hits can equal root hits multiplied by inner-hit size.
+9. **Filter root documents first where applicable.** Use root `bool.filter` for category/status/tenant, then the nested clause for nested conditions.
+10. **Measure with real data.** Track p95/p99 latency, CPU, heap, GC, index size, query profile, and average/max nested object counts.
+11. **Do not use nested queries as general-purpose joins.** Elasticsearch does not offer arbitrary SQL joins; `nested` is a specialized model for objects embedded within the same root document.
+12. **Re-evaluate the design if individual nested objects are updated constantly.** Because root `_source` is stored together, updating one part of a nested array still updates the root document.
+
+### 14.1. Profiling a nested query
 
 ```http
 GET /catalog_nested_lab/_search
@@ -967,13 +970,13 @@ GET /catalog_nested_lab/_search
 }
 ```
 
-Profile cung cấp breakdown thời gian query ở shard. Nó có overhead và output lớn, chỉ dùng để điều tra hoặc benchmark có kiểm soát, không bật mặc định cho mọi request.
+Profile provides a breakdown of query time per shard. It adds overhead and produces large output, so use it only for controlled diagnostics or benchmarking rather than enabling it on every request.
 
-## 15. Tích hợp Java và Spring Data Elasticsearch
+## 15. Java and Spring Data Elasticsearch integration
 
-### 15.1. Mô hình Java
+### 15.1. Java model
 
-Có thể biểu diễn root document và nested offer bằng DTO/record:
+You can represent the root document and nested offers with DTOs/records:
 
 ```java
 import java.util.List;
@@ -995,11 +998,11 @@ public record Offer(
 ) {}
 ```
 
-Kiểu Java phản ánh cấu trúc JSON; để Elasticsearch hiểu `offers` là nested, mapping vẫn cần khai báo đúng. Việc chỉ dùng `List<Offer>` trong Java **không tự bảo đảm** Elasticsearch mapping là `nested`.
+Java types mirror the JSON shape; for Elasticsearch to treat `offers` as nested, the mapping still must be declared properly. Simply using `List<Offer>` in Java **does not automatically ensure** the Elasticsearch mapping is `nested`.
 
 ### 15.2. Spring Data Elasticsearch mapping
 
-Ví dụ entity với annotation:
+Example entity with annotations:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -1051,11 +1054,11 @@ public class Offer {
 }
 ```
 
-Đây là ví dụ rút gọn. Tên field trong JSON và mapping phải thống nhất với API query (`offers.seller`, `offers.price`). Nếu dùng record, naming strategy hoặc custom converter, hãy kiểm tra JSON thực tế trước khi tạo index.
+This is a simplified example. JSON field names and mappings must align with query paths (`offers.seller`, `offers.price`). If using records, naming strategies, or custom converters, verify the actual generated JSON before creating the index.
 
-### 15.3. Query DSL trong ứng dụng
+### 15.3. Query DSL in the application
 
-Query REST tương ứng là:
+The corresponding REST query is:
 
 ```json
 {
@@ -1081,16 +1084,16 @@ Query REST tương ứng là:
 }
 ```
 
-Trong Java API Client có builder cho nested query và inner hits; trong Spring Data Elasticsearch có thể dùng `NativeQuery`/`ElasticsearchOperations` tùy release train. Vì DSL builder thay đổi theo phiên bản thư viện, nên:
+The Java API Client provides builders for nested queries and inner hits; Spring Data Elasticsearch can use `NativeQuery`/`ElasticsearchOperations` depending on the release train. Since DSL builders vary across library versions:
 
-- Giữ query JSON mẫu làm integration test contract.
-- Kiểm tra builder đang dùng có truyền đúng `path`, `query`, `score_mode`, `inner_hits`.
-- Kiểm tra response có root hits và inner hits như mong muốn.
-- Không tự lọc mảng trong Java rồi coi đó là nested query: filtering phía ứng dụng không thay thế điều kiện server-side khi cần pagination, scoring và tổng hợp đúng.
+- Keep sample JSON queries as integration test contracts.
+- Verify that the builder used passes `path`, `query`, `score_mode`, and `inner_hits` accurately.
+- Verify that responses contain both root hits and inner hits as expected.
+- Do not filter arrays manually in Java and treat that as a nested query: application-side filtering cannot substitute for server-side conditions when accurate pagination, scoring, and totals are needed.
 
-### 15.4. API response cho frontend
+### 15.4. API response for the frontend
 
-Backend có thể trả cấu trúc đã chuẩn hóa:
+The backend can return a normalized structure:
 
 ```json
 {
@@ -1107,28 +1110,28 @@ Backend có thể trả cấu trúc đã chuẩn hóa:
 }
 ```
 
-Backend nên map dữ liệu từ `inner_hits` vào DTO riêng, tránh buộc frontend hiểu trực tiếp toàn bộ response Elasticsearch. Chỉ trả các field mà user có quyền xem; nested data có thể chứa thông tin nhà cung cấp hoặc giá nội bộ.
+The backend should map data from `inner_hits` into a dedicated DTO, avoiding forcing the frontend to parse the entire raw Elasticsearch response. Return only fields the user is authorized to view; nested data may contain supplier details or internal pricing.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common pitfalls and troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Nested query báo path không phải nested | Mapping path là `object` hoặc field chưa được map | Kiểm tra `GET /{index}/_mapping`; tạo index mới với `type: nested` nếu cần |
-| Query trả sản phẩm dù các điều kiện nằm ở offer khác nhau | Dùng object thường hoặc chia thành nhiều nested clauses độc lập | Đặt mọi điều kiện cần cùng phần tử vào một nested query |
-| Root hit đúng nhưng frontend hiển thị mọi offers | Chỉ đọc root `_source`, không dùng inner hits | Đọc `hits.hits[*].inner_hits` và map đúng tên |
-| `inner_hits` rỗng | Không có nested object nào thỏa query con | Kiểm tra path, field names, data types và query |
-| `inner_hits` chỉ trả tối đa 3 object | Mặc định inner hit size là 3 | Tăng `inner_hits.size` có kiểm soát |
-| Parent score luôn 0 | Dùng `score_mode: none` hoặc query chỉ có filter clauses | Thêm scoring clause nếu cần relevance; nếu chỉ lọc thì sort theo field nghiệp vụ |
-| Parent ranking thay đổi khi có thêm nested objects | Dùng `sum` khiến nhiều child scores cộng dồn | Thử `max` hoặc `avg`, đánh giá relevance trên tập test |
-| Nested query trên alias nhiều index báo unmapped path | Có index không có nested mapping tương ứng | Chuẩn hóa mapping hoặc dùng `ignore_unmapped: true` khi thiếu mapping là có chủ đích |
-| `must_not` vẫn trả root có phần tử bị cấm | `must_not` đặt bên trong nested query, một nested object khác vẫn match | Đưa nested query vào root-level `bool.must_not` |
-| Nested nhiều cấp match sai phạm vi | Thiếu nested query ở một cấp | Lồng query theo từng nested path trong mapping |
-| Search chậm khi inner hits nhiều | Quá nhiều nested objects, source extraction hoặc inner hit size lớn | Giới hạn nested count/inner hits, source filtering, profile query |
-| Mapping nested limit bị vượt | Quá nhiều distinct nested mappings | Gộp/thiết kế lại schema; kiểm tra version-specific limit |
-| Một document bị reject vì nested object limit | Mảng có quá nhiều nested objects | Validate payload, tách document hoặc thay đổi mô hình |
-| Kibana Lens không hiển thị nested fields như mong muốn | Giới hạn hỗ trợ nested của công cụ/phiên bản | Kiểm tra khả năng Lens, tạo aggregation/denormalized field phù hợp |
+| Nested query reports path is not nested | Mapping path is `object` or field is unmapped | Check `GET /{index}/_mapping`; create a new index with `type: nested` if needed |
+| Query returns products even when conditions span different offers | Using regular `object` or splitting into separate `nested` clauses | Put all conditions targeting the same element into a single `nested` query |
+| Root hit is right, but frontend shows all offers | Reading only root `_source` instead of `inner_hits` | Read `hits.hits[*].inner_hits` and map by the configured name |
+| `inner_hits` is empty | No nested object satisfied the inner query | Check `path`, field names, data types, and query logic |
+| `inner_hits` returns at most 3 objects | Default inner hit size is 3 | Increase `inner_hits.size` within controlled bounds |
+| Parent score is always 0 | Using `score_mode: none` or filter-only query | Add scoring clauses if relevance is needed; if filtering only, sort by a business field |
+| Parent ranking shifts when more nested objects are added | Using `sum` lets child scores accumulate | Try `max` or `avg`, and evaluate relevance on a test set |
+| Nested query across multi-index alias reports unmapped path | Some index lacks the nested mapping | Standardize mappings or use `ignore_unmapped: true` if omission is intentional |
+| `must_not` still returns roots containing a forbidden element | `must_not` is inside the nested query, allowing another nested object to match | Move the `nested` query into root-level `bool.must_not` |
+| Multi-level nested matches wrong scope | Missing `nested` query at one level | Nest queries along each nested path in the mapping |
+| Search is slow with many inner hits | Too many nested objects, source extraction, or large inner-hit size | Cap nested counts/inner hits, use source filtering, profile the query |
+| Nested mapping limit exceeded | Too many distinct nested mappings | Consolidate/redesign schema; check version-specific limits |
+| Document rejected due to nested object limit | Array has too many nested objects | Validate payloads, split documents, or rethink data model |
+| Kibana Lens does not display nested fields as expected | Tool/version nested support limitations | Check Lens capabilities, create dedicated aggregations or denormalized fields |
 
-### 16.1. Bộ API kiểm tra
+### 16.1. Verification API set
 
 ```http
 GET /catalog_nested_lab/_mapping
@@ -1154,72 +1157,72 @@ GET /catalog_nested_lab/_search
 }
 ```
 
-Nếu mapping và query có vẻ đúng nhưng kết quả sai, kiểm tra raw `_source`, kiểu dữ liệu, routing, alias và các index mà alias đang trỏ tới. Với nhiều index có mapping khác nhau, test riêng từng index trước khi chạy alias-wide search.
+If mappings and queries look right yet results are wrong, check raw `_source`, data types, routing, aliases, and which indices an alias points to. With multiple indices having differing mappings, test each index individually before running alias-wide searches.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Câu 1.** Vì sao object array thông thường có thể tạo false positive khi query `seller=alice` và `in_stock=true`?  
-*Đáp án:* Giá trị có thể đến từ hai object khác nhau vì object array bị index thành các tập giá trị độc lập.
+**Question 1.** Why can a regular object array produce false positives when querying `seller=alice` and `in_stock=true`?  
+*Answer:* Values can come from two different objects because object arrays are indexed as independent value sets.
 
-**Câu 2.** Nested mapping giải quyết vấn đề gì?  
-*Đáp án:* Giữ ranh giới từng object trong array để các điều kiện có thể cùng khớp trên một nested object.
+**Question 2.** What problem does nested mapping solve?  
+*Answer:* It preserves boundaries between individual objects in an array so multiple conditions can match on the same nested object.
 
-**Câu 3.** Nested query trả về loại document nào?  
-*Đáp án:* Root parent document. Muốn xem nested objects khớp thì dùng `inner_hits`.
+**Question 3.** Which document type does a nested query return?  
+*Answer:* The root parent document. To inspect matching nested objects, use `inner_hits`.
 
-**Câu 4.** `score_mode` mặc định là gì?  
-*Đáp án:* `avg`, trung bình score của các nested objects khớp.
+**Question 4.** What is the default `score_mode`?  
+*Answer:* `avg`, the average score of matching nested objects.
 
-**Câu 5.** Khi nào nên dùng `score_mode: max`?  
-*Đáp án:* Khi chất lượng của nested object khớp tốt nhất quyết định relevance của parent, ví dụ offer tốt nhất hoặc comment phù hợp nhất.
+**Question 5.** When should `score_mode: max` be used?  
+*Answer:* When the quality of the single best-matching nested object determines parent relevance, such as the best offer or most relevant comment.
 
-**Câu 6.** `score_mode: sum` có rủi ro gì?  
-*Đáp án:* Document có nhiều nested objects khớp có thể được tăng score chỉ do số lượng object.
+**Question 6.** What risk does `score_mode: sum` carry?  
+*Answer:* Documents with many matching nested objects can gain higher scores simply due to object count.
 
-**Câu 7.** `inner_hits.size` mặc định là bao nhiêu?  
-*Đáp án:* 3 nested/inner hits trên mỗi root hit.
+**Question 7.** What is the default `inner_hits.size`?  
+*Answer:* 3 nested/inner hits per root hit.
 
-**Câu 8.** `inner_hits.from` phân trang trên root hits hay nested hits?  
-*Đáp án:* Nested hits bên trong từng root hit; root pagination được điều khiển riêng bởi `from`/`size` của search request.
+**Question 8.** Does `inner_hits.from` paginate root hits or nested hits?  
+*Answer:* Nested hits within each root hit; root pagination is controlled separately by `from`/`size` on the search request.
 
-**Câu 9.** Vì sao source extraction cho inner hits có thể tốn kém?  
-*Đáp án:* Nested object không có `_source` độc lập; Elasticsearch phải đọc root `_source` và trích phần tương ứng.
+**Question 9.** Why can source extraction for inner hits be expensive?  
+*Answer:* Nested objects have no independent `_source`; Elasticsearch must read the root `_source` and extract the corresponding slice.
 
-**Câu 10.** Muốn loại toàn bộ root documents có ít nhất một comment của author bị cấm, đặt `must_not` ở đâu?  
-*Đáp án:* Ở root `bool.must_not`, bọc một nested query tìm author bị cấm.
+**Question 10.** To exclude all root documents containing at least one comment by a banned author, where should `must_not` be placed?  
+*Answer:* At root `bool.must_not`, wrapping a `nested` query that searches for the banned author.
 
-**Câu 11.** Nếu field đang là `object`, có thể đổi sang `nested` trên index đang hoạt động không?  
-*Đáp án:* Không thể đổi type trực tiếp; tạo index mới với nested mapping và reindex.
+**Question 11.** If a field is currently `object`, can it be changed to `nested` on a live index?  
+*Answer:* Types cannot be changed directly in place; create a new index with a nested mapping and reindex.
 
-**Câu 12.** Nested query nhiều cấp cần điều gì?  
-*Đáp án:* Nested query lồng nhau theo từng nested path, giữ đúng phạm vi object cha/con.
+**Question 12.** What does a multi-level nested query require?  
+*Answer:* Nested queries wrapped along each nested path, preserving parent/child object scopes.
 
-**Câu 13.** `ignore_unmapped: true` có nên bật mặc định?  
-*Đáp án:* Không. Chỉ bật khi query trên nhiều index mà việc thiếu nested path là tình huống được chấp nhận; nếu không, lỗi mapping nên được phát hiện.
+**Question 13.** Should `ignore_unmapped: true` be enabled by default?  
+*Answer:* No. Enable it only when querying across multiple indices where missing a nested path is intentional; otherwise, mapping errors should surface.
 
-**Câu 14.** Nested mapping có chi phí gì?  
-*Đáp án:* Mỗi nested object là hidden Lucene document; tăng index size, chi phí indexing và query.
+**Question 14.** What costs do nested mappings carry?  
+*Answer:* Each nested object is a hidden Lucene document, increasing index size, indexing cost, and query cost.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official references
 
-1. [Nested field type — mapping và hidden Lucene documents](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/nested).
+1. [Nested field type — mapping and hidden Lucene documents](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/nested).
 2. [Nested query — path, query, score_mode, ignore_unmapped](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-nested-query).
-3. [Retrieve inner hits — options, pagination, sorting và source](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrieve-inner-hits).
-4. [Nested trong Elasticsearch 8.19 — giới hạn theo version](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/nested.html).
-5. [Mapping limit settings — nested_fields và nested_objects limits](https://www.elastic.co/docs/reference/elasticsearch/index-settings/mapping-limit).
+3. [Retrieve inner hits — options, pagination, sorting, and source](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrieve-inner-hits).
+4. [Nested in Elasticsearch 8.19 — version-specific limits](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/nested.html).
+5. [Mapping limit settings — nested_fields and nested_objects limits](https://www.elastic.co/docs/reference/elasticsearch/index-settings/mapping-limit).
 6. [Bool query — must, filter, must_not, should](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query).
-7. [Joining queries — nested và parent/child](https://www.elastic.co/docs/reference/query-languages/query-dsl/joining-queries).
-8. [Nested sorting — sort root theo nested values](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/sort-search-results).
-9. [Nested aggregations — aggregate trong nested scope](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-nested-aggregation).
-10. [Reverse nested aggregation — quay lại parent scope](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-reverse-nested-aggregation).
+7. [Joining queries — nested and parent/child](https://www.elastic.co/docs/reference/query-languages/query-dsl/joining-queries).
+8. [Nested sorting — sort root by nested values](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/sort-search-results).
+9. [Nested aggregations — aggregate within nested scope](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-nested-aggregation).
+10. [Reverse nested aggregation — step back to parent scope](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-reverse-nested-aggregation).
 11. [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java).
 12. [Spring Data Elasticsearch Reference](https://docs.spring.io/spring-data/elasticsearch/reference/).
 
-Tài liệu Elastic hiện hành có thể thay đổi theo phiên bản. Đặc biệt kiểm tra nested mapping limits, nested kNN, khả năng Kibana và builder của Java/Spring Data theo đúng release đang chạy.
+Current Elastic documentation may vary across versions. Specifically verify nested mapping limits, nested kNN support, Kibana capabilities, and Java/Spring Data builders for your exact running release.
 
-## 19. Dọn dữ liệu lab
+## 19. Cleaning up lab data
 
-Chỉ chạy các lệnh sau trên môi trường lab do bạn quản lý và sau khi không còn cần dữ liệu:
+Run the following commands only in a lab environment you manage and after you no longer need the data:
 
 ```http
 DELETE /catalog_nested_lab
@@ -1227,4 +1230,4 @@ DELETE /drivers_nested_lab
 DELETE /comments_lab
 ```
 
-Các lệnh này xóa index và toàn bộ document bên trong. Không chạy trên production hoặc index dùng chung.
+These commands delete the indices and all documents inside them. Do not run them in production or on shared indices.

@@ -1,64 +1,64 @@
-# Pool bộ nhớ, cấp phát đối tượng và áp lực GC trong Netty
+# Memory Pools, Object Allocation, and GC Pressure in Netty
 
-## 1. Vì sao quản lý bộ nhớ quyết định hiệu năng của máy chủ Netty?
+## 1. Why Does Memory Management Determine Netty Server Performance?
 
-Netty xây dựng client/server mạng bất đồng bộ trên EventLoop, Channel và pipeline handler. Một EventLoop có thể phục vụ rất nhiều kết nối, nhưng mỗi gói tin vẫn cần vùng nhớ để nhận, giải mã, xử lý và ghi dữ liệu. Khi tải tăng, các thao tác cấp phát vùng nhớ, tạo đối tượng Java và giữ dữ liệu trong hàng đợi có thể ảnh hưởng đến throughput, độ trễ cuối phân phối (p95/p99), mức dùng CPU và thời gian tạm dừng của garbage collector (GC).
+Netty builds asynchronous network clients and servers on `EventLoop`, `Channel`, and pipeline handlers. A single EventLoop can serve many connections, yet every packet still requires memory to receive, decode, process, and write data. As load grows, memory buffer allocations, Java object creation, and data retained in queues can affect throughput, tail latency (p95/p99), CPU usage, and garbage collector (GC) pause times.
 
-Hãy hình dung một máy chủ xử lý hàng chục nghìn thông điệp mỗi giây. Nếu mỗi thông điệp được chuyển qua nhiều mảng byte, chuỗi và đối tượng trung gian, lượng cấp phát trên Java heap có thể tăng nhanh dù phần xử lý nghiệp vụ rất nhỏ. Ngược lại, chỉ chuyển sang direct memory hoặc bật pool không tự động giải quyết mọi vấn đề: chương trình vẫn có thể giữ ByteBuf quá lâu, rò rỉ tham chiếu hoặc chất dữ liệu chưa gửi được vào bộ nhớ.
+Imagine a server processing tens of thousands of messages per second. If every message passes through multiple byte arrays, strings, and intermediate objects, Java heap allocation rates can climb rapidly even when business logic is tiny. Conversely, simply switching to direct memory or enabling pooling does not automatically solve everything: the program can still retain `ByteBuf`s too long, leak references, or pile unsent data into memory.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-- Hiểu quan hệ giữa Java heap, direct memory, PooledByteBufAllocator, reference counting và GC.
-- Chọn cách cấp phát ByteBuf phù hợp cho network I/O và loại bỏ bản sao dữ liệu không cần thiết.
-- Quản lý quyền sở hữu và vòng đời ByteBuf khi dữ liệu đi qua pipeline, handler và Future.
-- Nhận diện nguồn tạo đối tượng ngắn hạn, giữ tham chiếu dài hạn và tăng áp lực GC.
-- Đo đúng các chỉ số trước khi điều chỉnh allocator, EventLoop, backpressure hoặc cấu hình JVM.
+- Understand the relationship between Java heap, direct memory, `PooledByteBufAllocator`, reference counting, and GC.
+- Choose `ByteBuf` allocation strategies suited for network I/O and eliminate unnecessary data copies.
+- Manage ownership and `ByteBuf` lifecycles as data flows through pipelines, handlers, and `Future`s.
+- Identify sources of short-lived object churn, long-lived reference retention, and rising GC pressure.
+- Measure the right metrics before tuning the allocator, EventLoop, backpressure, or JVM settings.
 
-## 2. Bốn lớp bộ nhớ cần phân biệt
+## 2. Four Memory Layers to Distinguish
 
-Trong Netty, chỉ theo dõi biểu đồ Java heap sẽ bỏ sót nhiều vấn đề. Mỗi lớp bộ nhớ có cách cấp phát, giải phóng và đo lường khác nhau.
+In Netty, watching only the Java heap chart misses many issues. Each memory layer has different allocation, reclamation, and observability mechanics.
 
-| Lớp | Chứa những gì? | Vòng đời và cách quan sát |
+| Layer | What Does It Hold? | Lifecycle and How to Observe |
 |---|---|---|
-| **Java heap** | POJO, ByteBuf wrapper, handler, Future, String, byte[], cấu trúc codec và một phần vùng nhớ heap-backed | Do GC quản lý; xem allocation rate, heap occupancy, GC pauses, object histogram và JFR |
-| **Direct/off-heap memory** | Vùng dữ liệu của direct ByteBuf, direct ByteBuffer và các thành phần native khác | Không tính như dữ liệu Java heap; cần theo dõi direct/native memory và giới hạn phù hợp |
-| **Allocator pool/cache** | Arena, chunk, page, vùng nhớ tái sử dụng và thread-local cache của Netty | Giữ lại vùng nhớ đã cấp phát để sử dụng tiếp; quan sát metric của allocator và mức bộ nhớ tiến trình |
-| **Kernel/socket buffers** | TCP receive/send buffers và tài nguyên của hệ điều hành | Được quản lý ngoài Java heap; quan sát bằng công cụ OS và chỉ số networking |
+| **Java heap** | POJOs, `ByteBuf` wrappers, handlers, `Future`s, `String`s, `byte[]`, codec structures, and heap-backed buffer regions | Managed by GC; inspect allocation rate, heap occupancy, GC pauses, object histograms, and JFR |
+| **Direct / off-heap memory** | Backing storage of direct `ByteBuf`s, direct `ByteBuffer`s, and other native components | Not counted as Java heap objects; monitor direct/native memory and appropriate limits |
+| **Allocator pool / cache** | Arenas, chunks, pages, reusable regions, and Netty thread-local caches | Retains allocated regions for reuse; observe allocator metrics and process memory |
+| **Kernel / socket buffers** | TCP receive/send buffers and OS resources | Managed outside the Java heap; observe using OS tools and networking metrics |
 
-Các lớp này có liên hệ nhưng không thể cộng gộp vô điều kiện: một direct ByteBuf đang sử dụng có thể nằm trong một chunk đã được allocator giữ sẵn. **Mức bộ nhớ allocator giữ lại**, **số byte ByteBuf đang sử dụng** và **RSS của tiến trình** là những khái niệm khác nhau.
+These layers are related, but cannot be naively summed: an active direct `ByteBuf` may reside inside a chunk already held by the allocator. **Memory retained by the allocator**, **bytes currently in use by `ByteBuf`s**, and **process RSS** are distinct concepts.
 
-Một nguyên tắc hữu ích:
+A useful rule of thumb:
 
-> Pool giúp giảm chi phí cấp phát và tái sử dụng vùng nhớ; GC quản lý các đối tượng Java; reference counting quyết định khi nào nhiều ByteBuf có thể trả vùng nhớ về allocator. Ba cơ chế này phối hợp nhưng không thay thế nhau.
+> Pools reduce allocation cost and reuse memory regions; GC manages Java objects; reference counting determines when `ByteBuf`s can return memory to the allocator. These three mechanisms work together, but do not replace one another.
 
-## 3. ByteBuf và sự khác biệt giữa pooled, unpooled, heap, direct
+## 3. ByteBuf and the Differences Between Pooled, Unpooled, Heap, and Direct
 
-**ByteBuf** là abstraction bộ đệm của Netty, cung cấp readerIndex, writerIndex, capacity, thao tác đọc/ghi và đôi khi là reference count. Hai chiều phân loại của ByteBuf cần được hiểu riêng biệt:
+**ByteBuf** is Netty's buffer abstraction, providing `readerIndex`, `writerIndex`, capacity, read/write operations, and often reference counting. Two orthogonal dimensions of `ByteBuf` must be understood separately:
 
-1. **Vị trí vùng nhớ:** heap buffer chứa dữ liệu trong vùng nhớ có thể truy cập từ Java heap; direct buffer sử dụng vùng nhớ ngoài heap, thường phù hợp với đường I/O hỗ trợ direct/native memory.
-2. **Chiến lược cấp phát:** pooled buffer lấy vùng nhớ từ pool để tái sử dụng; unpooled buffer cấp phát vùng nhớ không theo cơ chế pool đó.
+1. **Memory location:** heap buffers store data in memory accessible on the Java heap; direct buffers use off-heap memory, often fitting I/O paths that support direct/native memory.
+2. **Allocation strategy:** pooled buffers obtain memory from a pool for reuse; unpooled buffers allocate memory outside that pooling mechanism.
 
-Vì vậy, một ByteBuf có thể là pooled direct, pooled heap, unpooled direct hoặc unpooled heap. Không đồng nhất “direct” với “pooled”.
+Thus, a `ByteBuf` can be pooled direct, pooled heap, unpooled direct, or unpooled heap. Do not equate "direct" with "pooled."
 
-| Lựa chọn | Đặc điểm | Khi cân nhắc |
+| Choice | Characteristics | When to Consider |
 |---|---|---|
-| Pooled direct | Giảm tần suất xin/trả vùng nhớ direct từ hệ thống; có chi phí quản lý pool | Network I/O lặp lại, tải ổn định, mức phân bổ cao |
-| Pooled heap | Tái sử dụng vùng dữ liệu dựa trên heap | Pipeline ưu tiên thao tác mảng/heap, đã đo được lợi ích |
-| Unpooled direct | Cấp phát vùng nhớ direct ngoài pool; tạo/hủy nhiều lần có thể đắt | Sử dụng đặc biệt, vòng đời dài hoặc ít cấp phát |
-| Unpooled heap | Đơn giản, dễ tương tác với mảng Java nhưng tạo áp lực heap khi cấp phát liên tục | Dữ liệu nhỏ, ít lần cấp phát, trường hợp thử nghiệm hoặc API cần byte[] |
+| Pooled direct | Reduces frequency of requesting/freeing direct memory from the OS; carries pool management overhead | Repeated network I/O, steady load, high allocation rates |
+| Pooled heap | Reuses heap-backed data regions | Pipelines favoring array/heap operations with measured benefit |
+| Unpooled direct | Allocates direct memory outside the pool; frequent create/destroy can be expensive | Special cases, long-lived buffers, or infrequent allocation |
+| Unpooled heap | Simple, easy interaction with Java arrays, but creates heap pressure under continuous allocation | Small data, low allocation rates, tests, or APIs requiring `byte[]` |
 
-Trong Netty, thường nên lấy allocator qua **ChannelHandlerContext.alloc()** hoặc cấu hình ChannelOption.ALLOCATOR. Các API quan trọng:
+In Netty, it is generally best to obtain the allocator via **`ChannelHandlerContext.alloc()`** or configure `ChannelOption.ALLOCATOR`. Key APIs:
 
 ~~~java
 ByteBufAllocator allocator = ctx.alloc();
 
-ByteBuf io    = allocator.ioBuffer(4096);       // Phù hợp với hướng sử dụng I/O.
-ByteBuf heap  = allocator.heapBuffer(4096);     // Yêu cầu heap-backed.
-ByteBuf direct = allocator.directBuffer(4096);  // Yêu cầu direct-backed.
+ByteBuf io     = allocator.ioBuffer(4096);      // Suited for I/O direction.
+ByteBuf heap   = allocator.heapBuffer(4096);    // Requests heap-backed.
+ByteBuf direct = allocator.directBuffer(4096);  // Requests direct-backed.
 
 try {
     io.writeByte(1);
-    // Sử dụng các buffer...
+    // Use the buffers...
 } finally {
     io.release();
     heap.release();
@@ -66,75 +66,75 @@ try {
 }
 ~~~
 
-Mẫu trên chỉ minh họa việc chọn allocator và trả lại buffer; trong code ứng dụng, mỗi buffer cần được release đúng lúc theo quyền sở hữu thực tế. **ioBuffer()** ưu tiên loại bộ nhớ thuận lợi cho I/O theo allocator và môi trường chạy; không nên giả định mọi allocator đều trả direct buffer trong mọi hoàn cảnh.
+This snippet only illustrates choosing an allocator and releasing buffers; in application code, each buffer must be released at the right time according to actual ownership. **`ioBuffer()`** prefers memory favorable for I/O depending on the allocator and runtime environment; do not assume every allocator returns a direct buffer in every situation.
 
-### 3.1. Bên trong pool hoạt động như thế nào?
+### 3.1. How Does the Pool Work Internally?
 
-**PooledByteBufAllocator** quản lý các arena dành cho heap/direct memory. Arena dùng các chunk, page, các lớp kích thước vùng cấp phát và cơ chế cache phù hợp để tái sử dụng bộ nhớ. Tên, cấu trúc và tham số chi tiết có thể thay đổi giữa các phiên bản Netty; ứng dụng không nên phụ thuộc logic nội bộ khi không cần thiết.
+**PooledByteBufAllocator** manages arenas for heap/direct memory. Arenas use chunks, pages, size classes, and thread-local caching mechanisms to reuse memory. Exact internal names, structures, and parameters can vary across Netty versions; applications should avoid depending on internal implementation details unnecessarily.
 
-Một chu kỳ cấp phát phổ biến:
+A typical allocation cycle:
 
-1. Handler yêu cầu ByteBuf qua allocator.
-2. Allocator tìm vùng nhớ phù hợp trong cache hoặc arena; khi cần, pool bổ sung vùng nhớ.
-3. Handler đọc/ghi dữ liệu. ByteBuf có thể là một wrapper nhỏ trên heap tham chiếu tới vùng nhớ pooled.
-4. Khi reference count về 0, vùng nhớ được trả lại cho cơ chế tái sử dụng; không nhất thiết được trả ngay cho hệ điều hành.
+1. A handler requests a `ByteBuf` from the allocator.
+2. The allocator searches for a suitable region in caches or arenas; when needed, the pool allocates additional memory.
+3. The handler reads/writes data. The `ByteBuf` may be a small heap wrapper referencing pooled memory.
+4. When the reference count drops to 0, the memory region is returned for reuse; it is not necessarily returned immediately to the OS.
 
-Pool giúp giảm chi phí cấp phát ở tải cao nhưng có các đánh đổi:
+Pooling reduces allocation cost under high load, with trade-offs:
 
-- **Giữ bộ nhớ:** allocator có thể tiếp tục giữ chunk và thread cache sau khi tải giảm, làm RSS giảm chậm.
-- **Phân mảnh và size class:** kích thước vùng cấp phát thực tế có thể lớn hơn số byte đang lưu.
-- **Arena và cache:** quá nhiều arena/cache có thể làm chi phí giữ bộ nhớ tăng, nhất là khi có rất nhiều thread.
-- **Wrapper và metadata:** tạo ByteBuf pooled vẫn có thể tạo hoặc sử dụng đối tượng Java; pool không bảo đảm allocation rate của Java bằng 0.
+- **Memory retention:** the allocator may continue holding chunks and thread caches after load drops, causing RSS to decline slowly.
+- **Fragmentation and size classes:** the actual allocated region size may exceed the stored payload bytes.
+- **Arenas and caches:** too many arenas/caches can increase retained memory overhead, especially with very many threads.
+- **Wrappers and metadata:** creating pooled `ByteBuf`s can still allocate or use Java objects; pooling does not guarantee a Java allocation rate of zero.
 
-Đừng đánh giá pool chỉ bằng việc RSS có giảm ngay sau mỗi request hay không. Hãy đánh giá đồng thời throughput, latency, allocation rate, bộ nhớ giữ lại và độ ổn định qua nhiều mức tải.
+Do not judge a pool solely by whether RSS drops immediately after each request. Evaluate throughput, latency, allocation rate, retained memory, and stability across multiple load levels together.
 
-## 4. Dòng đời một thông điệp và chỗ phát sinh allocation
+## 4. Lifecycle of a Message and Where Allocations Occur
 
-Ví dụ một pipeline mạng:
+Example network pipeline:
 
 ~~~mermaid
 flowchart LR
-    A[TCP nhận bytes] --> B[Allocator cấp ByteBuf]
+    A[TCP receives bytes] --> B[Allocator provides ByteBuf]
     B --> C[Frame decoder]
     C --> D[Business handler]
     D --> E[Encoder]
     E --> F[Outbound ByteBuf]
-    F --> G[Socket write và hoàn tất]
-    B -. bộ nhớ pooled .-> P[Pool]
-    F -. release khi hoàn tất .-> P
-    C -. ByteBuf view hoặc POJO .-> H[Java heap và GC]
-    D -. String, mảng, Future .-> H
+    F --> G[Socket write and completion]
+    B -. pooled memory .-> P[Pool]
+    F -. release on completion .-> P
+    C -. ByteBuf view or POJO .-> H[Java heap and GC]
+    D -. String, arrays, Future .-> H
 ~~~
 
-Những điểm thường tạo allocation hoặc copy:
+Common points that create allocations or copies:
 
-- **Đọc socket:** cần nơi chứa dữ liệu inbound; kích thước buffer và số lần đọc có ảnh hưởng đến cấp phát.
-- **Framing:** ghép các mảnh TCP thành frame. Nếu decoder copy toàn bộ dữ liệu ra byte[] mới cho mỗi frame, cấp phát tăng.
-- **Parsing:** tạo String, Map, đối tượng domain, regex matcher hoặc collection tạm.
-- **Business logic:** tạo lambda, closure giữ payload, CompletableFuture, task trong executor hoặc object trung gian.
-- **Encoding:** chuyển DTO → String → byte[] → ByteBuf có thể lặp lại nhiều bước copy.
-- **Outbound:** khi client đọc chậm, ByteBuf và các đối tượng liên quan tồn tại lâu hơn trong hàng đợi ghi.
+- **Socket reads:** need space for inbound data; buffer sizes and read counts affect allocation.
+- **Framing:** reassembling TCP fragments into frames. If a decoder copies every frame into a new `byte[]`, allocations spike.
+- **Parsing:** creating `String`s, `Map`s, domain objects, regex matchers, or temporary collections.
+- **Business logic:** creating lambdas, closures capturing payloads, `CompletableFuture`s, executor tasks, or intermediate objects.
+- **Encoding:** converting DTO → `String` → `byte[]` → `ByteBuf` can repeat multiple copy steps.
+- **Outbound:** when clients read slowly, `ByteBuf`s and related objects stay alive longer in write queues.
 
-Số lần cấp phát chỉ là một phần câu chuyện. Kích thước và **thời gian sống** của từng đối tượng mới quyết định nó gây áp lực lên young GC, old generation hay giữ direct memory lâu.
+Allocation count is only part of the story. Object size and **lifetime** determine whether allocations pressure young GC, promote to the old generation, or retain direct memory for long periods.
 
-## 5. Reference counting và quyền sở hữu ByteBuf
+## 5. Reference Counting and ByteBuf Ownership
 
-Với ByteBuf có reference count, Netty dùng các thao tác **retain()** và **release()**. Theo quy tắc thông thường, một ByteBuf mới có reference count bằng 1. **retain()** tăng số tham chiếu, **release()** giảm; khi về 0, dữ liệu không được sử dụng tiếp và vùng nhớ có thể được tái sử dụng.
+For reference-counted `ByteBuf`s, Netty uses **`retain()`** and **`release()`**. By convention, a newly created `ByteBuf` has a reference count of 1. **`retain()`** increments the count, **`release()`** decrements it; when it hits 0, the data must no longer be used and the backing memory can be reused.
 
-Điểm khó không nằm ở phép cộng trừ refCnt, mà ở câu hỏi **ai có trách nhiệm release cuối cùng**:
+The hard part is not incrementing or decrementing `refCnt`, but knowing **who is responsible for the final release**:
 
-| Tình huống | Trách nhiệm điển hình |
+| Situation | Typical Responsibility |
 |---|---|
-| Tạo ByteBuf mới rồi tự xử lý xong | Code tạo chịu trách nhiệm release, kể cả nhánh lỗi |
-| Chuyển ByteBuf vào outbound pipeline bằng write/writeAndFlush thành công | Chuyển quyền sở hữu sang pipeline; không release ngay sau khi gửi |
-| **SimpleChannelInboundHandler** xử lý loại message được chỉ định với auto-release | Base class sẽ release inbound sau channelRead0; muốn giữ qua callback phải retain trước |
-| **ChannelInboundHandlerAdapter** tự tiêu thụ inbound message, không forward | Handler cần release message trong finally hoặc cơ chế tương đương |
-| **ChannelInboundHandlerAdapter** gọi fireChannelRead để chuyển message cho handler kế | Chuyển quyền sở hữu xuống pipeline; không tự release message vừa chuyển |
-| Giữ slice/duplicate dùng chung vùng nhớ sau vòng đời cha | Dùng retainedSlice()/retainedDuplicate() hoặc retain thích hợp; release đúng số lần |
+| Creating a new `ByteBuf` and finishing with it locally | Creator is responsible for releasing it, including error branches |
+| Passing `ByteBuf` to outbound pipeline via successful `write`/`writeAndFlush` | Ownership transfers to the pipeline; do not release immediately after sending |
+| **`SimpleChannelInboundHandler`** handling specified message type with auto-release | Base class releases inbound after `channelRead0`; must `retain` beforehand if kept beyond callback |
+| **`ChannelInboundHandlerAdapter`** consumes inbound message without forwarding | Handler must release the message in `finally` or equivalent |
+| **`ChannelInboundHandlerAdapter`** calls `fireChannelRead` to pass message onward | Transfers ownership down the pipeline; do not release the forwarded message |
+| Keeping a slice/duplicate sharing backing memory beyond parent lifetime | Use `retainedSlice()`/`retainedDuplicate()` or explicit `retain`; release the matching number of times |
 
-**Không được** tiếp tục đọc/ghi một buffer sau khi refCnt đã về 0. Với pooled memory, nội dung có thể bị tái sử dụng cho kết nối khác, dẫn đến lỗi dữ liệu rất khó tái hiện.
+**Never** continue reading or writing a buffer after `refCnt` has reached 0. With pooled memory, its contents may be reused by another connection, causing subtle data corruption that is very hard to reproduce.
 
-### 5.1. Ví dụ handler trả lời echo
+### 5.1. Echo Handler Example
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -149,130 +149,130 @@ public final class CopyEchoHandler extends SimpleChannelInboundHandler<ByteBuf> 
         boolean transferred = false;
 
         try {
-            // Copy trực tiếp giữa hai ByteBuf; không tạo byte[] trung gian.
+            // Copy directly between two ByteBufs; avoid creating an intermediate byte[].
             output.writeBytes(input, input.readerIndex(), length);
 
-            // Sau lời gọi thành công, outbound pipeline sở hữu output.
+            // After a successful call, the outbound pipeline owns output.
             ctx.writeAndFlush(output);
             transferred = true;
         } finally {
-            // Nếu chưa giao cho pipeline, handler vẫn phải trả bộ nhớ.
+            // If not handed off to the pipeline, the handler must still release memory.
             if (!transferred) {
                 output.release();
             }
         }
-        // input được SimpleChannelInboundHandler tự release sau callback.
+        // input is auto-released by SimpleChannelInboundHandler after the callback.
     }
 }
 ~~~
 
-Handler minh họa quyền sở hữu, không phải cách viết echo hiệu quả nhất. Với echo thuần túy, có thể tránh copy bằng cách chuyển chính buffer inbound cùng một lần **retain()** phù hợp; nhưng phải xét kỹ việc base class tự release và pipeline ghi outbound. Khi trả lời theo giao thức, nhiều ứng dụng cần encode header hoặc payload mới, nên lựa chọn copy/zero-copy phụ thuộc vào nghiệp vụ.
+This handler illustrates ownership, not the most efficient way to write an echo. For a pure echo, you can avoid copying by forwarding the inbound buffer itself with an appropriate **`retain()`**; however, you must carefully account for base-class auto-release and outbound writes. In real protocol responses, applications often encode new headers or payloads, so choosing copy vs. zero-copy depends on business logic.
 
-Trong ví dụ, nếu đã gọi writeAndFlush và thao tác trả về bình thường, handler không được release output ngay lập tức: việc ghi socket là bất đồng bộ. Netty sẽ hoàn tất hoặc thất bại yêu cầu ghi và giải phóng dữ liệu theo pipeline/outbound lifecycle. Hãy xử lý ChannelFuture thất bại và đóng channel khi cần; tránh giữ thêm một tham chiếu buffer chỉ để ghi log.
+In the example, once `writeAndFlush` is called and returns normally, the handler must not immediately release `output`: socket writes are asynchronous. Netty completes or fails the write request and releases the buffer according to the pipeline/outbound lifecycle. Handle `ChannelFuture` failures and close the channel when needed; avoid retaining an extra buffer reference just for logging.
 
-### 5.2. Slice, duplicate và retained view
+### 5.2. Slice, Duplicate, and Retained Views
 
-Các thao tác như **slice()** và **duplicate()** có thể tạo view chia sẻ vùng nhớ với buffer gốc mà không tự tăng reference count. Chúng thường hữu ích để giải mã frame mà không copy dữ liệu, nhưng cần quản lý vòng đời:
+Operations like **`slice()`** and **`duplicate()`** create views sharing memory with the original buffer without incrementing the reference count. They are often useful for decoding frames without copying data, but require lifecycle management:
 
 ~~~java
-// Giả sử input còn thuộc quyền sở hữu của handler hiện tại.
+// Assume input is still owned by the current handler.
 int payloadLength = input.readableBytes();
 ByteBuf payload = input.readRetainedSlice(payloadLength);
 
-// payload có một tham chiếu giữ vùng nhớ sống khi input được release.
-// Khi giao payload cho handler kế tiếp, quyền sở hữu chuyển theo pipeline.
+// payload holds a reference keeping backing memory alive after input is released.
+// When passing payload to the next handler, ownership transfers down the pipeline.
 ctx.fireChannelRead(payload);
 ~~~
 
-Nếu chỉ gọi **readSlice()** mà vẫn giữ view sau khi input bị release, chương trình có thể dùng vùng nhớ đã được trả về pool. Trái lại, dùng **retainedSlice()** rồi quên giải phóng sẽ gây leak. Hãy ghi rõ hợp đồng sở hữu ở ranh giới handler, encoder, decoder và callback.
+If you only call **`readSlice()`** and keep the view after `input` is released, the program may access memory already returned to the pool. Conversely, using **`retainedSlice()`** and forgetting to release it causes a leak. Document ownership contracts clearly across handlers, encoders, decoders, and callbacks.
 
-**CompositeByteBuf** có thể nối nhiều thành phần mà không copy toàn bộ payload, nhưng có chi phí quản lý components, có thể làm tăng số vùng nhớ còn sống và thay đổi đặc điểm I/O. Chỉ dùng khi đã đo thấy chi phí copy đủ lớn; nhớ giải phóng composite và các components theo hợp đồng ownership của API.
+**CompositeByteBuf** can join multiple components without copying full payloads, though it carries component management overhead, can increase the number of live memory regions, and changes I/O characteristics. Use it only when copy cost has been measured as significant; remember to release the composite and components per the API's ownership contract.
 
-## 6. Giảm cấp phát đối tượng và sao chép dữ liệu
+## 6. Reducing Object Allocations and Data Copies
 
-Tối ưu hiệu năng cần đi từ bằng chứng profiling, không từ suy đoán rằng mọi đối tượng mới đều xấu. JVM có thể cấp phát nhiều đối tượng ngắn hạn rất nhanh; mục tiêu là loại bỏ các allocation chiếm tỷ trọng lớn và làm tăng GC hoặc độ trễ.
+Performance tuning must start from profiling evidence, not the assumption that every new object is bad. The JVM allocates short-lived objects very quickly; the goal is to eliminate allocations that represent a large share of overhead and increase GC or latency.
 
-### 6.1. Tránh chuỗi chuyển đổi nhiều bước
+### 6.1. Avoid Multi-Step Conversion Chains
 
-Đường xử lý kém hiệu quả:
+Inefficient path:
 
 ~~~text
 ByteBuf -> byte[] -> String -> JSON/DTO -> String -> byte[] -> ByteBuf
 ~~~
 
-Đường xử lý phù hợp hơn khi giao thức cho phép:
+Better path when the protocol permits:
 
 ~~~text
-ByteBuf -> frame view -> parser cần thiết -> mã hóa trực tiếp vào ByteBuf
+ByteBuf -> frame view -> required parser -> encode directly into ByteBuf
 ~~~
 
-Ví dụ, khi sao chép payload nhị phân giữa hai ByteBuf:
+For example, when copying binary payloads between two `ByteBuf`s:
 
 ~~~java
 int count = source.readableBytes();
 destination.writeBytes(source, source.readerIndex(), count);
 ~~~
 
-Đoạn này tránh cấp phát byte[] tạm. Tuy nhiên, đây vẫn là **copy dữ liệu** từ nguồn sang đích, không phải zero-copy. Khi không cần sửa payload và vòng đời cho phép, một retained view hoặc composite có thể tránh bước copy; lợi ích phải được cân bằng với complexity và reference count.
+This avoids allocating a temporary `byte[]`. However, it is still a **data copy** from source to destination, not zero-copy. When payload mutation is unnecessary and lifetimes allow, a retained view or composite can avoid copying; weigh the benefit against complexity and reference counting.
 
-### 6.2. Tối ưu theo đường nóng thực sự
+### 6.2. Optimize Based on Actual Hot Paths
 
-Một số ví dụ có giá trị khi profiling xác nhận:
+Practical examples once confirmed by profiling:
 
-- **Codec:** để **ByteToMessageDecoder** và decoder phù hợp xử lý phân mảnh TCP; tránh tạo một byte[] đầy đủ cho từng lần channelRead nếu không cần.
-- **String và charset:** không gọi ByteBuf.toString(charset) chỉ để kiểm tra vài trường nhị phân; parse trực tiếp trường nhỏ hoặc giải mã đúng một lần.
-- **Logging:** tránh hex dump, format String dài hoặc serialize toàn bộ message tại mức log cao trong đường nóng. Kiểm tra mức log trước các thao tác tốn tài nguyên.
-- **Buffers:** tái sử dụng allocator và nội dung chỉ-đọc theo cách có hợp đồng sở hữu rõ ràng; không giữ một ByteBuf mutable chung giữa các Channel.
-- **Handlers:** các handler stateless có thể cân nhắc @Sharable khi thực sự thread-safe. Handler có state theo kết nối phải được tạo hoặc cấp trạng thái riêng; không chia sẻ mù quáng để giảm allocation.
-- **Tasks/Future:** hạn chế tạo chuỗi callback thừa hoặc chuyển qua executor khác khi không cần; cũng tránh tính toán/blocking trên EventLoop chỉ để giảm một Future.
-- **Buffer growth:** ước lượng kích thước thông điệp có giới hạn khi cấp phát ban đầu để tránh mở rộng nhiều lần. Không cấp phát rất lớn dựa trực tiếp trên length không tin cậy từ phía client.
+- **Codecs:** let **`ByteToMessageDecoder`** and suitable decoders handle TCP fragmentation; avoid allocating a full `byte[]` on every `channelRead` unnecessarily.
+- **Strings and charsets:** do not call `ByteBuf.toString(charset)` just to inspect a few binary fields; parse small fields directly or decode once.
+- **Logging:** avoid hex dumps, long `String` formatting, or serializing entire messages at high log levels on the hot path. Guard log level checks before expensive formatting.
+- **Buffers:** reuse allocators and read-only content with clear ownership contracts; never share a mutable `ByteBuf` across `Channel`s.
+- **Handlers:** stateless handlers can be considered for `@Sharable` when genuinely thread-safe. Stateful per-connection handlers must be instantiated per channel or given isolated state; never share blindly just to save allocations.
+- **Tasks/Futures:** minimize redundant callback chains or unnecessary executor hops; equally, avoid doing computation or blocking on the EventLoop just to save one `Future`.
+- **Buffer growth:** estimate bounded message sizes on initial allocation to prevent repeated resizing. Never allocate huge buffers directly from an untrusted client-supplied length field.
 
-Trong trường hợp parser phải tạo domain object, việc giữ mô hình rõ ràng và kiểm thử tốt thường quan trọng hơn tiết kiệm vài đối tượng nhỏ. Ưu tiên các tối ưu có số liệu và không làm khó kiểm soát tài nguyên.
+When parsers must create domain objects, keeping models clear and well-tested is often more important than saving a few small objects. Prioritize optimizations backed by data that do not complicate resource safety.
 
-## 7. Khi nào GC tăng và vì sao tăng pool chưa chắc giúp?
+## 7. When Does GC Rise and Why Might Increasing the Pool Not Help?
 
-Áp lực GC thường xuất hiện từ **allocation rate trên heap**, lượng object còn sống sau mỗi chu kỳ và pattern giữ tham chiếu:
+GC pressure typically arises from **heap allocation rate**, surviving objects per cycle, and reference retention patterns:
 
-1. **Allocation rate cao:** mỗi thông điệp tạo nhiều String/array/DTO/log event; young GC diễn ra thường xuyên.
-2. **Object sống lâu hơn:** Future, queue, lambda hoặc cache giữ payload và metadata qua nhiều vòng GC; object có thể được promote.
-3. **Backpressure không được áp dụng:** hàng đợi outbound hoặc task queue tăng, giữ buffer/direct memory cùng wrapper Java trên heap.
-4. **Reference leak:** ByteBuf có thể đã hết đường sử dụng nhưng refCnt vẫn lớn hơn 0, khiến pool không thể tái sử dụng vùng nhớ đó.
-5. **Native/direct memory áp lực:** heap có thể ổn định nhưng RSS hoặc mức direct memory vẫn tăng do pool, buffer giữ lâu hoặc thành phần native khác.
+1. **High allocation rate:** every message creates multiple `String`s, arrays, DTOs, or log events; young GC runs frequently.
+2. **Longer-lived objects:** `Future`s, queues, lambdas, or caches hold payloads and metadata across multiple GC cycles; objects get promoted.
+3. **Missing backpressure:** outbound queues or task queues grow, holding buffers/direct memory along with Java wrappers on the heap.
+4. **Reference leaks:** a `ByteBuf` is no longer reachable in business paths, yet `refCnt` remains > 0, preventing the pool from reusing that memory.
+5. **Native/direct memory pressure:** heap may stay flat while RSS or direct memory climbs due to pools, long-held buffers, or other native components.
 
-Vì vậy:
+Therefore:
 
-- Giảm **GC pause** có thể đến từ giảm chuỗi đối tượng, giới hạn queue hoặc giảm lifetime, không nhất thiết từ tăng pool.
-- Giảm **direct memory** có thể đến từ sửa leak, giảm số kết nối đang chờ và điều chỉnh kích thước pool/cache; GC logs một mình không cho biết nguyên nhân.
-- Tăng **Xmx** có thể chỉ dời thời điểm GC hoặc khiến thiếu chỗ cho off-heap memory; phải tính tổng budget của process/container.
+- Reducing **GC pauses** may come from shrinking object chains, bounding queues, or shortening lifetimes—not necessarily from enlarging pools.
+- Reducing **direct memory** may come from fixing leaks, limiting queued connections, and tuning pool/cache sizes; GC logs alone will not show the cause.
+- Increasing **Xmx** may merely delay GC or leave less room for off-heap memory; account for the entire process/container memory budget.
 
-Một cách mô hình hóa đơn giản lượng dữ liệu outbound tồn đọng:
+A simple mental model for pending outbound data:
 
 ~~~text
-Pending outbound memory xấp xỉ
-    tổng số bytes chưa gửi/hoàn tất qua mọi Channel
-  + overhead của buffer và metadata tương ứng
-  + phần vùng nhớ allocator giữ lại để tái sử dụng.
+Pending outbound memory ≈
+    total bytes unsent/uncompleted across all Channels
+  + overhead of buffers and associated metadata
+  + allocator-retained regions kept for reuse.
 ~~~
 
-Không lấy công thức này làm con số RSS chính xác: allocator pool, kernel buffers, TLS buffers, thread stacks và những thư viện native khác cũng góp phần vào mức sử dụng bộ nhớ thực tế.
+Do not take this formula as exact RSS: allocator pools, kernel buffers, TLS buffers, thread stacks, and other native libraries also contribute to actual memory usage.
 
-### 7.1. Backpressure bảo vệ cả pool và GC
+### 7.1. Backpressure Protects Both the Pool and GC
 
-Netty đưa ra tín hiệu **Channel.isWritable()**, sự kiện **channelWritabilityChanged()** và **WriteBufferWaterMark** để nhận biết lượng dữ liệu đang chờ ghi theo kênh. Nếu producer tiếp tục gửi không giới hạn khi peer đọc chậm, pool không thể “cứu” ứng dụng khỏi tăng bộ nhớ.
+Netty exposes **`Channel.isWritable()`**, the **`channelWritabilityChanged()`** event, and **`WriteBufferWaterMark`** to indicate pending outbound volume per channel. If a producer keeps sending without limit to a slow-reading peer, no pool can "save" the application from memory growth.
 
-Chiến lược thường dùng:
+Common strategies:
 
-- Dừng hoặc giảm sản xuất dữ liệu khi channel không writable.
-- Giới hạn số request/payload đồng thời theo kết nối và toàn hệ thống.
-- Chỉ tăng tốc độ sản xuất khi kênh writable trở lại và hàng đợi đã giảm.
-- Dùng autoRead hoặc cơ chế điều tiết inbound phù hợp với giao thức; tránh tắt đọc vô thời hạn làm tắc tiến trình cần thiết.
-- Đặt giới hạn frame và thông điệp để client không buộc cấp phát một buffer khổng lồ.
+- Pause or throttle data production when a channel becomes unwritable.
+- Bound concurrent requests/payloads per connection and globally.
+- Resume production only when the channel becomes writable again and queues have drained.
+- Use `autoRead` or protocol-appropriate inbound throttling; avoid disabling reads indefinitely in ways that deadlock required progress.
+- Enforce frame and message size limits so clients cannot force huge buffer allocations.
 
-Không xem **isWritable()** là tín hiệu rằng toàn bộ dữ liệu đã được gửi qua mạng hoặc remote peer đã xử lý; đây là tín hiệu backpressure nội bộ liên quan đến write buffer.
+Do not treat **`isWritable()`** as proof that all data has crossed the network or been processed by the remote peer; it is an internal backpressure signal tied to the write buffer.
 
-## 8. Cấu hình allocator và đo bằng metric Netty
+## 8. Configuring the Allocator and Measuring with Netty Metrics
 
-Đối với TCP server sử dụng Netty 4.1, có thể cấu hình allocator cho các Channel con bằng **ChannelOption.ALLOCATOR**. Đây là một đoạn minh họa áp dụng trong phần khởi tạo ServerBootstrap:
+For a TCP server using Netty 4.1, you can configure the allocator for child channels with **`ChannelOption.ALLOCATOR`**. Below is an illustrative snippet applied during `ServerBootstrap` setup:
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -302,102 +302,102 @@ public final class AllocatorConfiguration {
 }
 ~~~
 
-Trong một ứng dụng thực tế, bổ sung metric định kỳ hoặc exporter thay vì in trực tiếp trong EventLoop. Một số API/metric phụ thuộc phiên bản Netty; cần đọc tài liệu của phiên bản thực tế và xác minh việc lấy metric không gây tải đáng kể khi gọi với tần suất cao.
+In a real application, export metrics periodically rather than printing directly on the EventLoop. Some APIs/metrics depend on the Netty version; check the documentation for your exact version and verify that polling metrics at high frequency adds negligible overhead.
 
-Các con số của PooledByteBufAllocator cho biết tình trạng **pool của chính allocator này**. Chúng không bao gồm đầy đủ mọi allocation của JVM, thư viện native, JDK direct buffers khác hoặc socket buffers. Giá trị “used” trong allocator không nhất thiết là “số byte payload ứng dụng còn cần”; đối chiếu với RSS, heap và lưu lượng thực tế trước khi kết luận.
+`PooledByteBufAllocator` numbers reflect the state of **this allocator's own pool**. They do not capture all JVM allocations, native libraries, other JDK direct buffers, or socket buffers. The allocator's "used" value does not necessarily equal "application payload bytes still needed"; correlate with RSS, heap, and real traffic before concluding.
 
-### 8.1. Những nút điều chỉnh cần cân nhắc
+### 8.1. Knobs Worth Considering
 
-| Tham số/quyết định | Tác động có thể có | Dấu hiệu nên kiểm tra trước |
+| Parameter / Decision | Possible Effect | Signals to Inspect First |
 |---|---|---|
-| Chọn pooled thay cho unpooled allocator | Giảm chi phí cấp phát liên tục nhưng tăng vùng nhớ giữ lại | Allocation rate cao, thao tác cấp phát/giải phóng chiếm CPU |
-| Chọn heap hay direct ByteBuf | Thay đổi chi phí truy cập, copy và lượng nhớ ngoài heap | Profile I/O thực tế, serializer, TLS và API thao tác mảng |
-| Số heap/direct arenas | Ảnh hưởng contention, mức nhớ dành cho pool và fragmentation | Contention/alloc latency, RSS, số thread EventLoop |
-| Thread-local cache | Có thể giảm contention ở thread lặp lại, tăng memory retention | Nhiều thread, workload burst, mức nhớ sau khi tải giảm |
-| Kích thước buffer/frame | Giảm realloc hoặc tránh dự trữ thừa | Phân phối kích thước thông điệp, outlier, lỗi quá lớn |
-| WriteBufferWaterMark và giới hạn queue | Kiểm soát dữ liệu chờ khi client chậm | Outbound queue, writable state, p99 latency |
-| Số EventLoop và thread thực thi phụ | Ảnh hưởng lịch xử lý, cache locality và chi phí thread | CPU utilization, event-loop lag, task queue |
+| Pooled vs. unpooled allocator | Reduces continuous allocation cost but increases retained memory | High allocation rate, alloc/free consuming CPU |
+| Heap vs. direct `ByteBuf` | Changes access cost, copying, and off-heap footprint | Actual I/O profile, serializers, TLS, and array-based APIs |
+| Number of heap/direct arenas | Affects contention, pool footprint, and fragmentation | Contention/alloc latency, RSS, EventLoop thread count |
+| Thread-local caches | Can lower contention on recurring threads; increases retention | Many threads, bursty workloads, post-load memory footprint |
+| Buffer / frame sizing | Reduces reallocations or avoids over-reservation | Message size distribution, outliers, oversized errors |
+| `WriteBufferWaterMark` and queue caps | Controls pending data for slow clients | Outbound queue, writability state, p99 latency |
+| EventLoop and extra worker counts | Affects scheduling, cache locality, and thread overhead | CPU utilization, event-loop lag, task queues |
 
-Netty có một số thuộc tính cấu hình allocator (chẳng hạn nhóm **io.netty.allocator.\***), nhưng tên, mặc định, thời điểm đọc và ngữ nghĩa có thể khác phiên bản. Thay đổi từng biến có mục đích, áp dụng từ lúc bootstrap nếu thuộc tính được đọc khi khởi tạo, rồi kiểm tra bằng metric và load test. Không chọn tùy tiện một giá trị lớn hơn chỉ với giả định nhiều arena hoặc nhiều cache luôn tốt hơn.
+Netty exposes allocator configuration properties (such as the **`io.netty.allocator.*`** family), though names, defaults, evaluation timing, and semantics can differ across versions. Change one variable purposefully, apply it at bootstrap if read during initialization, and verify with metrics and load tests. Do not pick arbitrarily larger values assuming more arenas or caches are always better.
 
-## 9. Cách đo và phân tích nguyên nhân
+## 9. How to Measure and Diagnose Root Causes
 
-Hãy đặt các chỉ số cạnh nhau theo thời gian; một chỉ số đơn lẻ dễ dẫn đến sai hướng.
+Place metrics side by side over time; a single metric easily misleads.
 
-| Nhóm | Chỉ số cần quan sát | Giúp trả lời |
+| Group | Metrics to Observe | Helps Answer |
 |---|---|---|
-| Hiệu năng | Requests/second, bytes/second, p50/p95/p99 latency, error rate | Ứng dụng có thực sự nhanh và ổn định hơn không? |
-| Heap & GC | Heap occupancy, allocation bytes/sec, GC count/pause time, object allocation profile | Có tạo quá nhiều object hay giữ chúng quá lâu? |
-| Native/direct | Process RSS, direct memory usage, allocator metric, native memory tracking nếu có | Bộ nhớ ngoài heap tăng do pool hay thành phần khác? |
-| Netty runtime | EventLoop lag, pending task, Channel writability, pending outbound bytes | Đang nghẽn ở đâu và có queue phát triển không? |
-| Kết nối | Số Channel, TLS connections, frame sizes, read/write throughput | Mức dùng bộ nhớ có tương xứng với lượng kết nối/tải không? |
-| Correctness | Leak detector, IllegalReferenceCountException, lỗi decoder và timeout | Tối ưu có làm hỏng ownership hoặc giao thức không? |
+| Performance | Requests/second, bytes/second, p50/p95/p99 latency, error rate | Is the application actually faster and more stable? |
+| Heap & GC | Heap occupancy, allocation bytes/sec, GC count/pause time, object allocation profile | Are too many objects created or retained too long? |
+| Native / direct | Process RSS, direct memory usage, allocator metrics, Native Memory Tracking if available | Is off-heap memory growing from the pool or elsewhere? |
+| Netty runtime | EventLoop lag, pending tasks, Channel writability, pending outbound bytes | Where is the bottleneck, and are queues growing? |
+| Connections | Channel count, TLS connections, frame sizes, read/write throughput | Is memory usage proportional to connections/load? |
+| Correctness | Leak detector, `IllegalReferenceCountException`, decoder errors, and timeouts | Did optimizations break ownership or protocol semantics? |
 
-Ví dụ cách phân tích:
+Example diagnostic patterns:
 
-**Tình huống A — throughput giảm, young GC tăng, direct memory ổn định.** Xem allocation flame graph/JFR trước. Nguồn có thể là log format, parser String hoặc danh sách DTO tạm. Tăng direct memory pool sẽ khó giải quyết nguyên nhân này.
+**Scenario A — Throughput drops, young GC increases, direct memory is stable.** Check an allocation flame graph or JFR first. The culprit may be log formatting, `String` parsing, or temporary DTO lists. Enlarging the direct memory pool is unlikely to fix this.
 
-**Tình huống B — heap tương đối ổn định nhưng RSS tăng liên tục, có leak report.** Xem nguồn retain không được release, pending writes và pool metrics. Phân biệt direct memory đang dùng, vùng pool giữ lại và native memory khác. Xem reference count lifecycle trước khi đổi cỡ heap.
+**Scenario B — Heap is relatively flat, but RSS climbs steadily with leak reports.** Inspect un-released retains, pending writes, and pool metrics. Distinguish active direct memory, retained pool regions, and other native memory. Audit reference-count lifecycles before resizing the heap.
 
-**Tình huống C — p99 tăng khi một nhóm client rất chậm.** Quan sát pending outbound data và channelWritabilityChanged. Nếu queue dài và bộ nhớ phình ra, áp dụng backpressure/giới hạn dữ liệu thay vì chỉ tối ưu allocator.
+**Scenario C — p99 spikes when a cohort of clients is very slow.** Watch pending outbound data and `channelWritabilityChanged`. If queues grow and memory balloons, apply backpressure and data limits rather than tuning the allocator alone.
 
-**Tình huống D — pool dùng nhiều bộ nhớ ngay cả khi tải đã giảm.** Điều này có thể do cache/chunk retention hợp lệ hoặc leak. Kiểm tra metric, thử chạy ổn định sau pha idle và đối chiếu leak detector; không gán nhãn “rò rỉ” chỉ từ một ảnh chụp RSS.
+**Scenario D — Pool holds high memory even after load drops.** This can be legitimate cache/chunk retention or a leak. Inspect metrics, observe steady-state idle behavior, and cross-check with the leak detector; do not label something a "leak" from a single RSS snapshot.
 
-## 10. Kiểm thử leak và benchmark thay đổi hiệu năng
+## 10. Leak Testing and Performance Benchmarking
 
-### 10.1. Kiểm tra leak bằng công cụ đúng mục đích
+### 10.1. Testing for Leaks with the Right Tool
 
-Netty có **ResourceLeakDetector** hỗ trợ phát hiện một số buffer được cấp phát mà không release đúng vòng đời. Có thể nâng mức leak detection trong môi trường kiểm thử:
+Netty includes **`ResourceLeakDetector`** to help catch buffers allocated without proper lifecycle release. You can raise leak detection in test environments:
 
 ~~~java
 import io.netty.util.ResourceLeakDetector;
 
 ResourceLeakDetector.setLevel(ResourceLeakDetector.Level.PARANOID);
-// Chỉ bật mức này cho kiểm thử có kiểm soát;
-// chạy benchmark hiệu năng trong cấu hình quan sát phù hợp.
+// Enable this level only for controlled testing;
+// run performance benchmarks with an appropriate observation setting.
 ~~~
 
-Mức PARANOID có chi phí cao và không thích hợp bật bừa bãi trong phép đo throughput. Mức lấy mẫu thấp hơn có thể không bắt được mọi leak trong lần chạy ngắn. Một leak detector không thay thế được việc xem xét hợp đồng retain/release, đặc biệt tại nhánh lỗi và hủy Future.
+`PARANOID` carries high overhead and should not be left enabled casually during throughput measurements. Lower sampling levels may miss leaks in short runs. A leak detector does not replace auditing `retain`/`release` contracts, especially along error paths and `Future` cancellations.
 
-Với **EmbeddedChannel**, có thể kiểm tra decoder/handler mà không mở socket thật. Khi test kết thúc, dùng **finishAndReleaseAll()** để giải phóng inbound/outbound còn nằm trong channel. Việc này giúp dọn tài nguyên của test nhưng không chứng minh mọi tham chiếu bị giữ ở code bên ngoài đã được giải phóng; vẫn cần kiểm thử ownership và leak detector phù hợp.
+With **`EmbeddedChannel`**, you can test decoders/handlers without real sockets. At the end of a test, call **`finishAndReleaseAll()`** to release inbound/outbound messages remaining in the channel. This cleans up test resources, but does not prove references held externally by application code were freed; ownership tests and leak detection remain necessary.
 
-### 10.2. Benchmark phải bảo toàn tính công bằng
+### 10.2. Benchmarks Must Be Fair
 
-Một phương pháp đánh giá thay đổi:
+An evaluation methodology for changes:
 
-1. **Xác định baseline:** cùng phiên bản Java, Netty, cấu hình GC, số EventLoop, CPU, network và cỡ message.
-2. **Giữ workload đại diện:** message nhỏ/lớn, nhị phân/văn bản, kết nối ngắn/dài, tốc độ burst và peer đọc chậm.
-3. **Warm up:** khởi động JIT, TLS, allocator pool và codec trước khi lấy số liệu so sánh.
-4. **Đo cùng bộ metric:** throughput, p99, heap allocation rate, GC pause, RSS, direct pool, error/leak.
-5. **Đổi một biến mỗi lượt:** ví dụ thay byte[] trung gian bằng direct ByteBuf write; hoặc thay cấu hình pool. Mỗi biến có giả thuyết và tiêu chí thành công.
-6. **Đo thời gian đủ dài:** bao gồm tải tăng, giữ tải và giảm tải để thấy bộ nhớ được giữ lại ra sao; lặp lại để tránh sai số tình cờ.
-7. **Kiểm tra tính đúng:** khung dữ liệu không lỗi, không tăng refCnt vô hạn, không vi phạm giới hạn bộ nhớ và không mất tín hiệu backpressure.
+1. **Establish a baseline:** identical Java version, Netty version, GC settings, EventLoop count, CPU, network, and message sizes.
+2. **Keep workloads representative:** small/large messages, binary/text, short/long-lived connections, burst rates, and slow-reading peers.
+3. **Warm up:** warm JIT, TLS, allocator pools, and codecs before capturing comparison data.
+4. **Measure the same metric suite:** throughput, p99, heap allocation rate, GC pauses, RSS, direct pool, errors/leaks.
+5. **Change one variable per run:** e.g., replace an intermediate `byte[]` with direct `ByteBuf` writes, or adjust a pool setting. Each change needs a hypothesis and success criteria.
+6. **Run long enough:** cover ramp-up, steady load, and ramp-down to observe how memory is retained; repeat runs to rule out noise.
+7. **Verify correctness:** no corrupted frames, no unbounded `refCnt` growth, no memory limit violations, and no lost backpressure signals.
 
-Đo microbenchmark allocation đơn lẻ hữu ích để khám phá hotspot, nhưng quyết định sản xuất cần dựa thêm vào benchmark end-to-end có socket/TLS/codec và điều kiện tải gần thực tế.
+Isolated allocation microbenchmarks are useful for spotting hotspots, but production decisions must also rely on end-to-end benchmarks with sockets, TLS, codecs, and realistic load.
 
-## 11. Bài thực hành
+## 11. Hands-On Exercise
 
-**Bối cảnh:** một Netty TCP gateway nhận frame nhị phân, kiểm tra header rồi chuyển tiếp payload cho backend. Khi lưu lượng tăng, p99 xấu đi và GC thường xuyên hơn. Gateway hiện tạo byte[] và String cho mọi frame, mỗi phản hồi cũng tạo ByteBuf mới; một số client đọc chậm làm pending writes tăng.
+**Context:** A Netty TCP gateway receives binary frames, inspects headers, and forwards payloads to a backend. As traffic increases, p99 degrades and GC runs more often. The gateway currently allocates `byte[]` and `String`s for every frame and allocates a new `ByteBuf` for each response; some slow-reading clients cause pending writes to accumulate.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo baseline: thống kê kích thước frame, số Channel, requests/sec, p99, allocation rate, GC pauses, pool metrics và outbound backlog.
-2. Kiểm tra pipeline: xác định các bước copy ByteBuf → byte[] → ByteBuf có thể loại bỏ bằng ByteBuf API hoặc retained view; không giữ view sau khi vùng nhớ cha đã release.
-3. Tạo sơ đồ ownership cho một frame inbound, một output ByteBuf và các đường lỗi, timeout, channelInactive.
-4. Dùng allocator từ ctx.alloc() nhất quán; thử pooled/default so với cấu hình khác trong benchmark có điều kiện tương đương.
-5. Thêm giới hạn payload và cơ chế ngừng/giảm nguồn sản xuất khi Channel không writable.
-6. Chạy test leak với các nhánh giải mã hỏng, ghi thất bại và đóng kênh bất ngờ.
-7. So sánh trước/sau và chấp nhận thay đổi chỉ khi có cải thiện đo được, không đổi lấy lỗi dữ liệu hoặc tăng memory retention mất kiểm soát.
+1. Build a baseline: record frame sizes, Channel count, requests/sec, p99, allocation rate, GC pauses, pool metrics, and outbound backlog.
+2. Audit the pipeline: identify `ByteBuf` → `byte[]` → `ByteBuf` copy steps that can be eliminated via `ByteBuf` APIs or retained views; never keep a view after its parent buffer is released.
+3. Diagram ownership for an inbound frame, an outbound `ByteBuf`, and error, timeout, and `channelInactive` paths.
+4. Use `ctx.alloc()` consistently; compare pooled/default against an alternative allocator in an equivalent-condition benchmark.
+5. Add payload size limits and a mechanism to pause/throttle producers when a `Channel` becomes unwritable.
+6. Run leak tests covering malformed decoding, write failures, and unexpected channel closures.
+7. Compare before and after, accepting changes only when improvements are measured without introducing data corruption or uncontrolled memory retention.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao một pooled direct ByteBuf vẫn có thể liên quan đến GC dù vùng dữ liệu nằm ngoài heap?
-2. Khác nhau giữa giảm số lần cấp phát ByteBuf và giảm số lượng Java object tạm thời là gì?
-3. Tại sao một buffer có refCnt > 0 có thể khiến RSS tăng dù không còn request đang chạy?
-4. Khi nào readSlice() có thể gây lỗi và retainedSlice() có thể gây leak?
-5. Vì sao nên đo p99, pending write bytes và RSS cùng với GC pause khi điều chỉnh allocator?
-6. Khi tài nguyên bị giữ lại trong pool sau giờ cao điểm, làm sao phân biệt behavior tái sử dụng hợp lệ với lỗi vòng đời?
+1. Why can a pooled direct `ByteBuf` still involve GC even though its data region sits off-heap?
+2. What is the difference between reducing `ByteBuf` allocations and reducing temporary Java objects?
+3. Why can a buffer with `refCnt > 0` push RSS up even when no requests are actively running?
+4. When can `readSlice()` cause bugs and `retainedSlice()` cause leaks?
+5. Why should you measure p99, pending write bytes, and RSS alongside GC pauses when tuning the allocator?
+6. When memory remains held in the pool after peak hours, how do you distinguish legitimate reuse caching from a lifecycle bug?
 
-## 12. Kết luận
+## 12. Conclusion
 
-Hiệu năng bộ nhớ của Netty đến từ việc **cấp phát hợp lý, kiểm soát ownership và giới hạn dữ liệu tồn đọng**. PooledByteBufAllocator giúp tái sử dụng vùng nhớ, nhưng vẫn cần hiểu heap/direct, đóng vòng đời retain/release, tránh object/copy thừa và áp dụng backpressure. Các thay đổi chỉ đáng giữ lại khi benchmark cho thấy lợi ích về throughput hoặc độ trễ trong khi GC, memory footprint và tính đúng của pipeline vẫn được kiểm soát.
+Netty memory performance comes from **sensible allocation, strict ownership control, and bounding retained data**. `PooledByteBufAllocator` helps reuse memory regions, but you still must understand heap vs. direct memory, close `retain`/`release` lifecycles, avoid redundant objects/copies, and enforce backpressure. Keep optimizations only when benchmarks demonstrate throughput or latency gains while GC, memory footprint, and pipeline correctness remain under control.

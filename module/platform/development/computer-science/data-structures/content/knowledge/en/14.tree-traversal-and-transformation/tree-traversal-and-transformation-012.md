@@ -1,23 +1,23 @@
-# Phát hiện cấu trúc không còn là cây do chu trình hoặc nhiều cha
+# Detecting When a Structure Is No Longer a Tree Due to Cycles or Multiple Parents
 
-Một cấu trúc ban đầu được thiết kế như **cây** có thể dần mất tính chất cây sau một phép nối nhầm, một lần tái sử dụng nút hoặc một phép biến đổi con trỏ không đầy đủ. Hai lỗi quan trọng là **chu trình** (*cycle*) và **nút có nhiều cha** (*multiple parents*). Chu trình có thể làm duyệt DFS/BFS lặp mãi; nhiều cha có thể khiến một nút xuất hiện trong nhiều nhánh, làm các thuật toán giả định mỗi nút có đúng một đường từ gốc cho kết quả sai.
+A structure originally designed as a **tree** can gradually lose its tree properties after a bad pointer assignment, an unintended node reuse, or an incomplete pointer transformation. Two major defects are **cycles** and **multiple parents**. A cycle can cause DFS/BFS traversals to loop forever; multiple parents can cause a node to appear in multiple branches, breaking algorithms that assume every node has a unique path from the root.
 
-Bài thuộc chương **Duyệt và biến đổi cây** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta mô hình hóa liên kết con như một đồ thị có hướng, phân biệt cây với DAG và đồ thị tổng quát, phát hiện chu trình bằng DFS có màu và ngăn xếp tường minh, đếm số liên kết đi vào để tìm nhiều cha, chứng minh bất biến, rồi xây dựng quy trình kiểm tra và kiểm thử an toàn. Nội dung kết nối trực tiếp với **stack, queue, bảng băm/set, đồ thị và các phép biến đổi cây**: khi cấu trúc không còn là cây, thuật toán cần được chọn theo cấu trúc thực tế thay vì tên biến hay ý định ban đầu.
+This lesson belongs to the **Tree Traversal and Transformation** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We model child links as a directed graph, distinguish trees from DAGs and general graphs, detect cycles using colored DFS with an explicit stack, count incoming links to spot multiple parents, prove invariants, and establish safe validation and testing workflows. This connects directly with **stacks, queues, hash tables/sets, graphs, and tree transformations**: once a structure ceases to be a tree, algorithms must match the actual structure rather than variable names or original intent.
 
-## 1. Cây có gốc cần giữ những điều kiện nào?
+## 1. What Conditions Must a Rooted Tree Maintain?
 
-Trong bài này, ta xét **cây có gốc** (*rooted tree*) được biểu diễn bằng các liên kết từ cha tới con. Với cây nhị phân, mỗi nút có tối đa hai liên kết **left** và **right**.
+In this lesson, we examine **rooted trees** represented via parent-to-child links. For binary trees, each node has at most two links: **left** and **right**.
 
-Một cây hợp lệ có các đặc điểm:
+A valid tree satisfies:
 
-1. Có một **gốc (root)**.
-2. Gốc **không có cha**.
-3. Mỗi nút khác gốc có **đúng một liên kết cha–con đi vào**.
-4. Mọi nút thuộc cây đều **đi tới được từ root** theo các liên kết con.
-5. Không có **chu trình** theo hướng từ cha xuống con.
+1. There is one **root**.
+2. The root has **no parent**.
+3. Every non-root node has **exactly one incoming parent–child link**.
+4. Every node in the tree is **reachable from `root`** along child links.
+5. There are **no cycles** following parent-to-child links.
 
 ~~~text
-Cây hợp lệ:
+Valid tree:
 
              A
             / \
@@ -26,19 +26,19 @@ Cây hợp lệ:
          D   E   F
 
 root = A
-Mỗi nút B, C, D, E, F có đúng một cha.
-Không có đường đi theo liên kết con quay trở lại nút đã đi qua.
+Each of B, C, D, E, F has exactly one parent.
+No path following child links returns to an already visited node.
 ~~~
 
-Các điều kiện này tạo ra một đường duy nhất từ gốc tới mỗi nút. Đó là nền tảng để định nghĩa cha, cây con, độ sâu, chiều cao và các thứ tự duyệt.
+These conditions ensure a unique path from the root to every node—the foundation for defining parents, subtrees, depth, height, and traversal orders.
 
-**Lưu ý về cạnh:** ta chỉ tính các liên kết **cha → con**. Nếu lớp nút còn có thuộc tính parent trỏ ngược lên cha để tiện đi lên, liên kết ngược đó là metadata điều hướng; không đưa nó vào đồ thị con khi kiểm tra chu trình, nếu không mọi cạnh cha–con sẽ tạo thành chu trình hai chiều giả.
+**Note on edges:** we consider only **parent → child** links. If a node class also stores a `parent` back-pointer for upward navigation, that back-link is navigation metadata; exclude it from the child graph when checking for cycles, or every parent–child pair would form a false bidirectional cycle.
 
-## 2. Khi nào cấu trúc không còn là cây?
+## 2. When Is a Structure No Longer a Tree?
 
-Hai dạng hỏng thường gặp:
+Two common structural defects:
 
-### Chu trình theo liên kết con
+### Cycle Along Child Links
 
 ~~~text
         A
@@ -49,12 +49,12 @@ Hai dạng hỏng thường gặp:
         |
         └────► B
 
-Một đường đi có thể quay lại nút đã gặp.
+A path can return to an already visited node.
 ~~~
 
-Ví dụ nhỏ hơn: **A.left = B** và **B.right = A**. Khi đi theo liên kết con, ta có đường **A → B → A**. Một DFS không có kiểm tra chu trình có thể tiếp tục đi mãi.
+A smaller example: **A.left = B** and **B.right = A**. Following child links gives **A → B → A**. A DFS without cycle checks will keep looping forever.
 
-### Một nút có nhiều cha
+### A Node with Multiple Parents
 
 ~~~text
           A
@@ -63,16 +63,16 @@ Ví dụ nhỏ hơn: **A.left = B** và **B.right = A**. Khi đi theo liên kế
          \ /
           D
 
-D được tham chiếu bởi cả B và C.
+D is referenced by both B and C.
 ~~~
 
-Trường hợp này **không có chu trình**, nhưng D có hai cha. Cấu trúc là một **DAG** (*directed acyclic graph*, đồ thị có hướng không chu trình) nếu không có đường quay lại. Nó có thể là một DAG hợp lệ về mặt ứng dụng, nhưng **không phải cây có gốc** theo định nghĩa đang dùng.
+Here there is **no cycle**, yet D has two parents. The structure is a **DAG** (*directed acyclic graph*) if there are no back-paths. It may be a valid DAG in an application domain, yet it is **not a rooted tree** under our definition.
 
-Hai vấn đề có thể xuất hiện đồng thời. Ví dụ một nút vừa được hai cha tham chiếu, vừa có đường liên kết quay lại tổ tiên. Vì vậy bộ kiểm tra nên báo cáo **chu trình** và **nhiều cha** thành hai kết quả riêng.
+Both defects can occur together. For example, a node might both be referenced by two parents and have a link pointing back to an ancestor. Thus a validator should report **cycles** and **multiple parents** separately.
 
-## 3. Mô hình hóa liên kết con thành đồ thị có hướng
+## 3. Modeling Child Links as a Directed Graph
 
-Ta xem mỗi đối tượng nút là một **đỉnh**, còn mỗi liên kết left hoặc right khác None là một **cạnh có hướng** từ cha đến con.
+We treat each node object as a **vertex**, and each non-None `left` or `right` link as a **directed edge** from parent to child.
 
 ~~~python
 class TreeNode:
@@ -82,7 +82,7 @@ class TreeNode:
         self.right = right
 ~~~
 
-Ví dụ cây hợp lệ:
+Valid tree example:
 
 ~~~python
 d = TreeNode("D")
@@ -92,7 +92,7 @@ c = TreeNode("C")
 root = TreeNode("A", b, c)
 ~~~
 
-Đồ thị liên kết con có:
+The child-link graph contains:
 
 ~~~text
 A -> B
@@ -101,47 +101,47 @@ B -> D
 B -> E
 ~~~
 
-Ta dùng hai khái niệm:
+We use two concepts:
 
-- **Bậc vào (indegree):** số cạnh đi vào một nút từ các nút cha.
-- **Tập cha (parent set):** tập các nút khác nhau có liên kết con trỏ tới nút đó.
+- **Indegree:** the number of incoming edges to a node from parent nodes.
+- **Parent set:** the set of distinct nodes having a child link pointing to that node.
 
-Với cây hợp lệ, **indegree(root) = 0** và mọi nút khác có **indegree = 1**. Nếu một nút có indegree lớn hơn 1 thì nó có nhiều **liên kết đi vào**; nếu các liên kết đó đến từ nhiều đối tượng cha khác nhau, nó có nhiều cha theo nghĩa thông thường.
+In a valid tree, **indegree(root) = 0** and every other node has **indegree = 1**. If a node has indegree greater than 1, it has multiple **incoming links**; if those links come from different parent objects, it has multiple parents in the usual sense.
 
-Ta cũng cần phát hiện trường hợp một cha vô tình gán **cùng một nút vào cả left lẫn right**. Khi ấy có hai liên kết đi vào từ cùng một cha, dù tập cha phân biệt chỉ có một phần tử. Đây vẫn không phải cây nhị phân hợp lệ vì hai nhánh không độc lập.
+We must also catch the case where one parent accidentally assigns the **same node to both `left` and `right`**. There are then two incoming links from the same parent, even though the distinct parent set has size 1. This is still not a valid binary tree because the two branches are not independent.
 
-## 4. Ba khái niệm phải phân biệt: cycle, multiple parents và shared node
+## 4. Three Concepts to Distinguish: Cycle, Multiple Parents, and Shared Node
 
-| Hiện tượng | Đặc điểm | Có chu trình? | Có phải cây? |
+| Phenomenon | Characteristic | Has cycle? | Is a tree? |
 | --- | --- | --- | --- |
-| **Cây hợp lệ** | Gốc không cha; mỗi nút khác gốc có đúng một cha | Không | Có |
-| **DAG chia sẻ nút** | Hai đường từ gốc cùng tới một nút | Không nhất thiết | Không |
-| **Đồ thị có chu trình** | Có đường đi theo cạnh con quay lại nút đang trên đường đi | Có | Không |
-| **Một cha trỏ cùng nút ở hai slot** | Ví dụ left và right cùng tham chiếu một đối tượng | Không nhất thiết | Không phải cây nhị phân đúng nghĩa |
-| **Gốc có liên kết đi vào** | Một nút khác đi tới root | Có chu trình nếu nút đó reachable từ root | Không |
+| **Valid tree** | Root has no parent; every other node has one parent | No | Yes |
+| **Shared-node DAG** | Two paths from root reach the same node | Not necessarily | No |
+| **Cyclic graph** | A path along child edges returns to a node on the path | Yes | No |
+| **One parent pointing both slots to same node** | E.g., `left` and `right` reference the same object | Not necessarily | Not a proper binary tree |
+| **Root has an incoming link** | Another node links to `root` | Yes, if that node is reachable from `root` | No |
 
-**Nhiều đường đi tới một nút** là dấu hiệu cấu trúc chia sẻ. **Một chu trình** là dấu hiệu có đường đi quay lại. Đừng dùng một kiểm tra duy nhất để suy ra cả hai.
+**Multiple paths to a node** indicate shared structure. **A cycle** indicates a loop path. Never rely on a single check to infer both.
 
-Một DAG có nhiều cha có thể là **thiết kế có chủ đích**, ví dụ hai biểu thức cùng tham chiếu một nút con đã tính toán. Nếu ứng dụng cần chia sẻ dữ liệu, hãy gọi nó là DAG/đồ thị có hướng và dùng thuật toán phù hợp; không nhất thiết phải sửa nó thành cây.
+A multi-parent DAG can be an **intentional design**, such as two expressions sharing a precomputed subexpression node. If the application needs sharing, call it a DAG/directed graph and use matching algorithms rather than forcing it to be a tree.
 
-## 5. Phát hiện chu trình bằng DFS màu
+## 5. Detecting Cycles Using Three-Color DFS
 
-Một cách chuẩn để phát hiện chu trình trong **đồ thị có hướng** là DFS với ba màu:
+A standard way to detect cycles in a **directed graph** is three-color DFS:
 
-- **WHITE (trắng):** chưa được khám phá.
-- **GRAY (xám):** đã vào DFS nhưng chưa hoàn tất; nút còn nằm trên đường DFS hiện hành.
-- **BLACK (đen):** đã xử lý xong tất cả cạnh đi ra.
+- **WHITE:** not yet discovered.
+- **GRAY:** entered by DFS and still active; the node is currently on the active DFS path.
+- **BLACK:** finished exploring all outgoing edges.
 
-Khi xét cạnh **u → v**:
+When inspecting edge **u → v**:
 
-| Màu của v | Ý nghĩa | Hành động |
+| Color of v | Meaning | Action |
 | --- | --- | --- |
-| WHITE | Chưa thăm | Đi sâu vào v |
-| GRAY | Đang nằm trên đường DFS hiện hành | Phát hiện **cạnh ngược**, do đó có chu trình |
-| BLACK | Đã hoàn tất | Không phải bằng chứng chu trình; tiếp tục xét cạnh khác |
+| WHITE | Unvisited | Descend into v |
+| GRAY | On the active DFS path | Found a **back edge**, hence a cycle |
+| BLACK | Already finished | Not evidence of a cycle; move to next edge |
 
 ~~~text
-DFS đang ở đường:
+DFS currently on path:
 
     A (GRAY)
     |
@@ -151,67 +151,67 @@ DFS đang ở đường:
     v
     C (GRAY)
 
-Có cạnh C -> A:
+Edge C -> A exists:
 
     C (GRAY) ─────► A (GRAY)
 
-Đây là cạnh quay về một tổ tiên đang hoạt động => có chu trình.
+This points back to an active ancestor => cycle exists.
 ~~~
 
-Vì sao cạnh tới BLACK không đủ để kết luận có chu trình? Trong DAG, hai nhánh có thể cùng hướng tới một nút đã được nhánh trước xử lý xong. Đó là cạnh chia sẻ/cross edge, không phải đường quay về một tổ tiên đang hoạt động.
+Why does an edge to a BLACK node not prove a cycle? In a DAG, two branches can converge on a node already finished by an earlier branch. That is a shared/cross edge, not a path back to an active ancestor.
 
-## 6. Vì sao phải dùng ngăn xếp tường minh?
+## 6. Why Use an Explicit Stack?
 
-DFS đệ quy có thể phát hiện chu trình bằng màu, nhưng một cấu trúc sâu hàng trăm nghìn nút có thể vượt giới hạn call stack. Ta có thể mô phỏng DFS bằng stack chứa **(node, next_child_index)**:
+Recursive three-color DFS can detect cycles, yet a structure hundreds of thousands of nodes deep can overflow the call stack. We can simulate DFS using a stack storing **(node, next_child_index)**:
 
-1. Đưa nút vào stack và tô GRAY.
-2. Xét từng cạnh đi ra của nút ở đỉnh stack.
-3. Nếu con WHITE, tô GRAY rồi push khung của con.
-4. Nếu con GRAY, ghi nhận chu trình.
-5. Nếu con BLACK, bỏ qua cạnh đó.
-6. Khi đã xét hết con, tô nút BLACK và pop khung.
+1. Push the node onto the stack and color it GRAY.
+2. Inspect each outgoing edge of the node on top of the stack.
+3. If the child is WHITE, color it GRAY and push a frame for the child.
+4. If the child is GRAY, record a cycle.
+5. If the child is BLACK, skip that edge.
+6. Once all children are examined, color the node BLACK and pop its frame.
 
-Mỗi khung lưu **chỉ số cạnh tiếp theo cần xét**, nên khi quay lại cha, ta tiếp tục đúng vị trí còn dang dở. Đây chính là thông tin mà vòng lặp đệ quy thường giữ trong call frame.
+Each frame stores the **next edge index to inspect**, so returning to a parent resumes at the exact remaining position—the same state recursive calls store in call frames.
 
-### Mã giả
+### Pseudocode
 
 ~~~text
-for mỗi đỉnh start chưa thăm:
+for each unvisited start vertex:
     color[start] = GRAY
     stack = [(start, 0)]
 
-    while stack không rỗng:
+    while stack is not empty:
         (u, next_index) = stack.top
 
-        nếu u đã xét hết các cạnh:
+        if u has finished all edges:
             color[u] = BLACK
             stack.pop()
-            tiếp tục
+            continue
 
-        v = cạnh tiếp theo của u
-        tăng next_index trong khung u
+        v = next outgoing neighbor of u
+        increment next_index in u's frame
 
-        nếu color[v] == WHITE:
+        if color[v] == WHITE:
             color[v] = GRAY
             stack.push((v, 0))
-        nếu color[v] == GRAY:
-            báo chu trình
-        nếu color[v] == BLACK:
-            tiếp tục
+        if color[v] == GRAY:
+            report cycle
+        if color[v] == BLACK:
+            continue
 ~~~
 
-Với cấu trúc chỉ reachable từ một root, có thể bắt đầu từ root. Với một đồ thị tổng quát có nhiều thành phần, cần khởi chạy DFS từ **mọi đỉnh còn WHITE**.
+For a structure considered only from a single `root`, start at `root`. For a general graph with multiple components, start DFS from **every remaining WHITE vertex**.
 
-## 7. Thu thập đồ thị con và đếm liên kết đi vào
+## 7. Collecting the Reachable Graph and Counting Incoming Links
 
-Trước khi kiểm tra chu trình và số cha, ta cần liệt kê các nút **reachable từ root** và các cạnh con. Với cây nhị phân, mỗi nút có tối đa hai cạnh đi ra nên việc thu thập rất đơn giản.
+Before checking cycles and parent counts, collect all nodes **reachable from `root`** and their child edges. For binary trees, each node has at most two outgoing edges, making collection simple.
 
 ~~~python
 def collect_binary_graph(root):
-    """Thu thập các nút reachable và cạnh left/right.
+    """Collect reachable nodes and left/right edges.
 
-    Dùng id(node) để không yêu cầu TreeNode phải hashable.
-    Chỉ xét liên kết con, không xét thuộc tính parent nếu có.
+    Uses id(node) so TreeNode does not need to be hashable.
+    Inspects only child links, ignoring any parent attribute.
     """
     if root is None:
         return {}, {}, {}
@@ -245,23 +245,23 @@ def collect_binary_graph(root):
     return nodes, children, incoming
 ~~~
 
-**Vì sao dùng id(node)?** Một lớp nút có thể định nghĩa equality nhưng không định nghĩa hash, khiến đối tượng không dùng được làm khóa dict/set. id cho một định danh trong vòng đời đối tượng. Dictionary nodes đồng thời giữ tham chiếu tới các nút, tránh việc đối tượng bị thu hồi trong khi ta còn dùng ID của nó.
+**Why use `id(node)`?** A node class might define equality without defining hashing, making objects unusable as dict/set keys. `id` gives an identifier valid for the object's lifetime. Keeping `nodes` also retains references to every node so no object is garbage-collected while its ID is in use.
 
-incoming[child_id] lưu **mỗi liên kết đi vào**, kể cả khi cùng một cha tham chiếu con ở cả hai slot. Nhờ vậy ta phân biệt được:
+`incoming[child_id]` records **every incoming link**, even when the same parent references the child in both slots. That lets us distinguish:
 
-- **Số liên kết đi vào** của một nút.
-- **Số cha phân biệt** của nút.
-- **Liên kết lặp từ cùng một cha**.
+- **Incoming link count** for a node.
+- **Distinct parent count** for the node.
+- **Duplicate links from the same parent**.
 
-Hàm chỉ kiểm tra phần cấu trúc **đi tới được từ root**. Nó không thể phát hiện một đối tượng nút rời rạc nằm đâu đó trong bộ nhớ nhưng không được nối vào root, vì đối tượng đó không thuộc đồ thị reachable mà API nhận vào.
+The function inspects only the structure **reachable from `root`**. It cannot detect detached node objects sitting elsewhere in memory unconnected to `root`, as they do not belong to the reachable graph passed to the API.
 
-## 8. Cài đặt DFS màu không đệ quy và lấy đường chu trình
+## 8. Implementing Iterative Colored DFS and Extracting Cycle Paths
 
-Để giải thích lỗi rõ hơn, ngoài cờ has_cycle, ta có thể ghi lại **một hoặc nhiều đường chu trình**. Khi gặp cạnh tới nút GRAY, nút đó đang nằm trong stack. Phần stack từ nút ấy đến đỉnh, rồi quay về nút ấy, tạo thành một chu trình.
+To explain errors clearly, beyond a `has_cycle` flag we can extract **one or more cycle paths**. When hitting a GRAY child, that node is already on the stack. The slice from that node to the top of the stack, followed by the node itself, forms a cycle.
 
 ~~~python
 def find_directed_cycles(children):
-    """Trả các đường chu trình phát hiện bằng DFS màu.
+    """Return cycle paths detected via three-color DFS.
 
     children: dict[node_id] -> list[node_id]
     """
@@ -299,23 +299,23 @@ def find_directed_cycles(children):
                     frame[0] for frame in frames[begin:]
                 ] + [child_id]
                 cycles.append(cycle_ids)
-            # BLACK: cạnh tới nút đã hoàn tất, không tạo chu trình.
+            # BLACK: edge to already finished node, not a cycle.
 
     return cycles
 ~~~
 
-**Bất biến màu:** mọi nút trong frames đều GRAY; mỗi nút GRAY có đúng một vị trí trong position; mọi nút đã pop khỏi frames được tô BLACK. Vì vậy nếu gặp GRAY, đích của cạnh chắc chắn là một nút trên đường DFS hiện hành.
+**Color invariant:** every node in `frames` is GRAY; each GRAY node has an exact index in `position`; every node popped from `frames` is colored BLACK. Hence hitting a GRAY node guarantees the edge target sits on the active DFS path.
 
-Một cạnh GRAY có thể phát hiện một chu trình. Nếu đồ thị có nhiều chu trình, danh sách kết quả có thể chứa các chu trình được phát hiện qua những cạnh ngược; nó **không nhất thiết liệt kê mọi chu trình đơn giản có thể tồn tại**. Liệt kê toàn bộ chu trình là một bài toán khác, có thể có số lượng kết quả rất lớn.
+Each GRAY edge detects a cycle. If the graph contains multiple cycles, the output contains cycles discovered via those back edges; it **does not necessarily enumerate every possible simple cycle**. Enumerating all simple cycles is a separate problem whose output can grow exponentially.
 
-## 9. Phát hiện nhiều cha và liên kết con bị lặp
+## 9. Detecting Multiple Parents and Duplicate Child Links
 
-Sau khi thu thập incoming, ta có thể phân loại các nút:
+After collecting `incoming`, we classify nodes:
 
-- **Nhiều cha phân biệt:** số ID cha khác nhau lớn hơn 1.
-- **Liên kết lặp từ một cha:** cùng một parent ID xuất hiện nhiều lần trong danh sách incoming của child.
-- **Nút không phải root có indegree khác 1:** vi phạm cấu trúc cây, thường do 0 hoặc lớn hơn 1 liên kết đi vào.
-- **Root có indegree lớn hơn 0:** root được một nút reachable khác tham chiếu; trong một đồ thị hữu hạn reachable từ root, điều này đồng thời tạo chu trình.
+- **Multiple distinct parents:** number of distinct parent IDs > 1.
+- **Duplicate links from one parent:** the same parent ID appears multiple times in `incoming` for a child.
+- **Non-root node with indegree ≠ 1:** violates tree structure, usually 0 or > 1 incoming links.
+- **Root with indegree > 0:** `root` is referenced by another reachable node; in a finite graph reachable from `root`, this also creates a cycle.
 
 ~~~python
 def inspect_parent_links(nodes, incoming, root):
@@ -364,11 +364,11 @@ def inspect_parent_links(nodes, incoming, root):
     }
 ~~~
 
-**Vì sao không chỉ kiểm tra số cha phân biệt?** Vì trường hợp A.left is A.right có hai liên kết đi vào từ cùng một cha. Tập cha phân biệt chỉ có A, nhưng cây nhị phân vẫn sai: hai slot con không phải hai cây con độc lập. Do đó cần đếm **số cạnh** và **số cha phân biệt** riêng.
+**Why not check only distinct parent count?** Because in `A.left is A.right` there are two incoming links from the same parent. The distinct parent set has only A, yet the binary tree is invalid: the two child slots are not independent subtrees. Thus both **edge count** and **distinct parent count** should be checked separately.
 
-## 10. Bộ kiểm tra tổng hợp: cây, DAG chia sẻ hay có chu trình?
+## 10. Combined Validator: Tree, Shared-Node DAG, or Cyclic?
 
-Ta ghép hai nhóm kiểm tra: DFS màu tìm chu trình, và thống kê incoming tìm nhiều cha/liên kết lặp.
+We combine both checks: colored DFS for cycles, and `incoming` statistics for multiple parents / duplicate links.
 
 ~~~python
 def inspect_binary_structure(root):
@@ -408,9 +408,9 @@ def inspect_binary_structure(root):
     }
 ~~~
 
-Kết quả không chỉ là True/False. Một báo cáo có cấu trúc giúp chương trình gọi quyết định **từ chối dữ liệu, ghi log, sửa quan hệ hoặc chuyển sang thuật toán đồ thị**.
+The output is more informative than a bare True/False. A structured report lets callers **reject data, log diagnostics, repair links, or switch to graph algorithms**.
 
-Ví dụ:
+Example:
 
 ~~~python
 valid = TreeNode(
@@ -424,11 +424,11 @@ assert report["cycle_paths"] == []
 assert report["multiple_parents"] == []
 ~~~
 
-**Giả định:** đây là kiểm tra cây nhị phân theo các liên kết left/right, xét mọi nút reachable từ root. Nếu lớp nút dùng các trường con khác hoặc cây nhiều nhánh, thay phần lấy con trong collect_binary_graph bằng bộ cung cấp danh sách con tương ứng; các nguyên tắc DFS màu và indegree vẫn giữ nguyên.
+**Assumption:** this validates a binary tree along `left/right` links across all nodes reachable from `root`. If a node class uses other child fields or is multi-way, swap the child-fetching part of `collect_binary_graph` with the appropriate child provider; colored DFS and indegree logic stay identical.
 
-## 11. Ví dụ 1: chu trình quay về tổ tiên
+## 11. Example 1: Cycle Returning to an Ancestor
 
-Ta tạo hai nút rồi nối một cạnh ngược:
+Create two nodes and wire a back-edge:
 
 ~~~python
 a = TreeNode("A")
@@ -447,11 +447,11 @@ assert cycle_values == ["A", "B", "A"]
 assert report["root_has_parent"]
 ~~~
 
-Đường chu trình là **A → B → A**. Root A có một liên kết đi vào từ B. Trong đồ thị hữu hạn reachable từ A, một cạnh đi vào root chứng minh tồn tại một đường từ root quay lại root, tức có chu trình.
+The cycle path is **A → B → A**. Root A has an incoming link from B. In a finite graph reachable from A, an edge entering the root proves a path from the root back to the root—hence a cycle.
 
-Nếu gọi một hàm preorder thông thường mà không có visited, hàm sẽ tiếp tục thêm A rồi B vào stack mãi. Bộ kiểm tra phải chạy **trước** khi dùng các thuật toán chỉ dành cho cây, hoặc thuật toán duyệt phải có cơ chế xử lý chu trình phù hợp.
+Calling a regular preorder function without `visited` would keep pushing A and B onto the stack forever. Validation must run **before** tree-only algorithms, or traversal itself must handle cycles appropriately.
 
-## 12. Ví dụ 2: DAG có hai cha nhưng không có chu trình
+## 12. Example 2: DAG with Two Parents and No Cycles
 
 ~~~python
 shared = TreeNode("D")
@@ -468,11 +468,11 @@ assert report["multiple_parents"][0]["node"] is shared
 assert len(report["multiple_parents"][0]["parents"]) == 2
 ~~~
 
-Không có cạnh quay về tổ tiên nên DFS màu không tìm thấy chu trình. Nhưng D có hai cha phân biệt B và C. Cấu trúc là **DAG chia sẻ nút**, không phải cây.
+There are no back-edges to ancestors, so colored DFS finds no cycles. Yet D has two distinct parents, B and C. The structure is a **shared-node DAG**, not a tree.
 
-Nếu duyệt preorder đơn giản mà không có visited, D có thể xuất hiện hai lần trong kết quả: một lần qua B và một lần qua C. Điều đó có thể đúng nếu ứng dụng muốn liệt kê **mọi đường đi tới nút**, nhưng sai nếu yêu cầu là **thăm mỗi đối tượng đúng một lần**.
+A plain preorder traversal without `visited` visits D twice: once via B and once via C. That may be desired when listing **all paths to nodes**, yet wrong when requiring **visiting each object once**.
 
-## 13. Ví dụ 3: một cha trỏ cùng nút ở cả hai nhánh
+## 13. Example 3: One Parent Pointing Both Branches to the Same Node
 
 ~~~python
 child = TreeNode("X")
@@ -487,13 +487,13 @@ assert len(report["duplicate_child_links"]) == 1
 assert report["duplicate_child_links"][0]["link_count"] == 2
 ~~~
 
-Đây không phải chu trình và cũng không có hai **đối tượng cha** khác nhau. Tuy nhiên, A đã dùng cùng một nút X cho cả hai slot left và right. Trong một cây nhị phân chuẩn, mỗi vị trí con biểu diễn một cây con; hai vị trí cùng trỏ một đối tượng là **chia sẻ nút** và phá cấu trúc cây.
+There is neither a cycle nor two distinct **parent objects**. Still, A used the same node X for both `left` and `right` slots. In a standard binary tree, each child slot represents an independent subtree; two slots pointing to one object is **node sharing** that breaks tree structure.
 
-Ví dụ này cho thấy báo cáo chỉ có hai cờ has_cycle và has_multiple_parents vẫn có thể bỏ sót một loại lỗi. Cần kiểm tra **số liên kết đi vào**, không chỉ số cha phân biệt.
+This example shows why a report with only `has_cycle` and `has_multiple_parents` flags can miss a bug. You must count **incoming links**, not only distinct parents.
 
-## 14. Vì sao chỉ dùng visited không đủ để xác nhận đây là cây?
+## 14. Why Is `visited` Alone Insufficient to Verify a Tree?
 
-Một DFS có visited có thể bảo đảm chương trình **không xử lý cùng một đối tượng lặp lại**:
+A DFS using `visited` prevents the program from **processing the same object twice**:
 
 ~~~python
 def preorder_unique(root):
@@ -521,38 +521,38 @@ def preorder_unique(root):
     return result
 ~~~
 
-Với chu trình, visited giúp thuật toán kết thúc. Với DAG có chia sẻ nút, visited giúp không xử lý D hai lần. Nhưng **visited không nói vì sao nút xuất hiện lần thứ hai**:
+On cycles, `visited` ensures termination. On shared-node DAGs, `visited` prevents processing D twice. Yet **`visited` does not tell why a node appeared a second time**:
 
-- Lần thứ hai có thể đến từ **một chu trình**.
-- Có thể đến từ **cha thứ hai**.
-- Có thể đến từ **cùng cha tham chiếu cả hai slot**.
+- The second encounter might come from **a cycle**.
+- It might come from **a second parent**.
+- It might come from **the same parent referencing both slots**.
 
-Nếu mục tiêu chỉ là duyệt tất cả **đỉnh reachable một lần**, visited là đủ. Nếu mục tiêu là **xác minh cấu trúc cây**, cần thêm DFS màu và kiểm tra indegree.
+If the goal is merely visiting every **reachable vertex once**, `visited` suffices. If the goal is **verifying tree structure**, colored DFS and indegree checks are required.
 
-**Không được tự động dùng visited để sửa dữ liệu.** Bỏ qua lần gặp thứ hai chỉ che hiện tượng chia sẻ/chu trình; nó không quyết định ứng dụng có nên giữ hay tách nút.
+**Never treat `visited` as a silent fix for bad data.** Skipping the second encounter only hides sharing/cycles; it does not decide whether the application should retain or split nodes.
 
-## 15. Bất biến của bộ kiểm tra
+## 15. Validator Invariants
 
-Một bộ kiểm tra đáng tin cậy cần duy trì các điều kiện:
+A reliable validator maintains these conditions:
 
-### Khi thu thập đồ thị
+### During Graph Collection
 
-1. nodes[id] giữ đúng đối tượng nút tương ứng với ID.
-2. children[id] chứa đúng các cạnh con khác None, kể cả cạnh trùng slot.
-3. incoming[child_id] có một mục cho **mỗi cạnh** đi vào child, không chỉ một mục cho mỗi cha phân biệt.
-4. Mọi đỉnh trong nodes đều reachable từ root.
+1. `nodes[id]` holds the exact node object corresponding to that ID.
+2. `children[id]` lists all non-None child edges, including duplicate-slot edges.
+3. `incoming[child_id]` has one entry per **incoming edge** to `child`, not just one per distinct parent.
+4. Every vertex in `nodes` is reachable from `root`.
 
-### Khi DFS màu
+### During Colored DFS
 
-1. WHITE là chưa bắt đầu DFS.
-2. GRAY đúng với các nút còn trong stack hiện hành.
-3. BLACK là đã xét hết các cạnh đi ra.
-4. Một cạnh tới GRAY là cạnh quay về đường hiện hành, nên tạo chu trình.
-5. Cạnh tới BLACK không được tự động xem là chu trình.
+1. WHITE means DFS has not visited the node yet.
+2. GRAY corresponds exactly to nodes currently on the active stack.
+3. BLACK means all outgoing edges have been explored.
+4. An edge to GRAY points back to the active path, proving a cycle.
+5. An edge to BLACK must never be treated as a cycle.
 
-### Khi xác nhận cây
+### When Confirming a Tree
 
-Với root r và tập nút reachable V:
+For root `r` and reachable node set `V`:
 
 \[
 \operatorname{indegree}(r)=0
@@ -563,13 +563,13 @@ Với root r và tập nút reachable V:
 \operatorname{indegree}(v)=1.
 \]
 
-Đồng thời, đồ thị không có chu trình và không có cạnh lặp làm hai slot con cùng trỏ một nút. Trong mô hình reachable từ một root, nếu các điều kiện này đúng thì mỗi nút khác root có đúng một cha và có đúng một đường từ root tới nó.
+Additionally, the graph has no cycles and no duplicate links pointing both child slots to the same node. Under the single-root reachable model, if these hold then every non-root node has a unique parent and a unique path from `root`.
 
-**Không cần kiểm tra mọi đối tượng trong bộ nhớ:** chỉ những nút thuộc đồ thị được cung cấp/reachable từ root mới là phạm vi của phép xác minh này.
+**No need to scan arbitrary objects in memory:** only nodes in the provided structure / reachable from `root` are in scope for validation.
 
-## 16. Khi nút có thuộc tính parent
+## 16. When Nodes Have a `parent` Attribute
 
-Nhiều cấu trúc cây lưu cả hai hướng:
+Many tree structures store bidirectional links:
 
 ~~~python
 class ParentNode:
@@ -580,7 +580,7 @@ class ParentNode:
         self.right = None
 ~~~
 
-Khi nối A làm cha của B:
+Linking A as the parent of B:
 
 ~~~python
 a = ParentNode("A")
@@ -589,20 +589,20 @@ a.left = b
 b.parent = a
 ~~~
 
-Nếu đưa **cả left/right và parent** vào cùng đồ thị để tìm chu trình, ta sẽ thấy:
+If you include **both `left/right` and `parent`** in the same graph when checking for cycles, you get:
 
 ~~~text
 A.left -> B
 B.parent -> A
 ~~~
 
-Đây là chu trình hai chiều do thiết kế, **không phải chu trình trong quan hệ cha–con**. Vì thế phải định nghĩa loại cạnh nào thuộc cấu trúc đang kiểm tra:
+That is a two-way cycle by design, **not a cycle in the parent–child hierarchy**. Therefore define clearly which edge type belongs to the check:
 
-- Để kiểm tra cây theo hướng từ gốc xuống, chỉ duyệt **left/right/children**.
-- Để kiểm tra tính nhất quán của con trỏ cha, kiểm tra riêng **child.parent is parent**.
-- Không tính liên kết parent ngược như một cạnh con.
+- To validate top-down tree structure, inspect only **`left/right/children`**.
+- To validate consistency of parent pointers, separately verify **`child.parent is parent`**.
+- Never include `parent` back-pointers as child edges.
 
-### Kiểm tra parent pointer có nhất quán không?
+### Checking Whether Parent Pointers Are Consistent
 
 ~~~python
 def parent_pointer_mismatches(root):
@@ -641,43 +641,43 @@ def parent_pointer_mismatches(root):
     return mismatches
 ~~~
 
-Nếu một nút có hai cha nhưng chỉ có một trường parent, ít nhất một cạnh cha–con sẽ không khớp với parent pointer được lưu. Kiểm tra này bổ sung cho **indegree**, không thay thế nó: một số lỗi nhiều cha có thể bị phát hiện qua cả hai báo cáo.
+If a node has two parents yet only one `parent` field, at least one parent–child edge will mismatch the stored `parent` pointer. This check complements **indegree** rather than replacing it: some multi-parent bugs show up in both reports.
 
-## 17. Khi nào nên phát hiện, từ chối hay chấp nhận cấu trúc chia sẻ?
+## 17. When to Reject, Repair, or Accept Shared Structures?
 
-Không phải mọi cấu trúc không còn là cây đều là dữ liệu hỏng. Cách xử lý phụ thuộc vào **ngữ nghĩa ứng dụng**:
+Not every non-tree structure is corrupted data. The right action depends on **application semantics**:
 
-| Trường hợp | Diễn giải | Hướng xử lý |
+| Case | Interpretation | Handling |
 | --- | --- | --- |
-| Cây có gốc đúng quy tắc | Mỗi nút một đường từ gốc, không chu trình | Dùng thuật toán cây thông thường |
-| DAG chia sẻ nút có chủ đích | Nhiều cha cùng tham chiếu một nút bất biến/tái sử dụng | Dùng thuật toán DAG, topo hoặc memoization |
-| Chu trình không được phép | Liên kết tạo vòng ngoài ý muốn | Từ chối, báo lỗi và truy vết cạnh gây chu trình |
-| Cây bị nhiều cha do thao tác gắn nhầm | Chia sẻ ngoài ý muốn | Xác định cha sở hữu đúng; tách/copy hoặc gỡ liên kết sai |
-| Cấu trúc có cả chu trình và chia sẻ | Đồ thị tổng quát hơn | Không chạy thuật toán cây trước khi có chính sách xử lý |
+| Proper rooted tree | Unique path from root to each node, acyclic | Use standard tree algorithms |
+| Intentional shared-node DAG | Multiple parents share an immutable/reused node | Use DAG algorithms, topological order, or memoization |
+| Disallowed cycle | Links form an unintended loop | Reject, report error, trace offending edge |
+| Multiple parents from accidental attach | Unintended sharing | Identify true owner parent; detach/copy or remove bad link |
+| Structure has both cycles and sharing | More general graph | Do not run tree algorithms until a policy is chosen |
 
-Nếu ứng dụng muốn biến DAG thành cây, có ít nhất hai lựa chọn khác nhau:
+If an application needs to turn a DAG back into a tree, there are at least two distinct options:
 
-1. **Nhân bản nút dùng chung:** mỗi đường cha nhận một bản sao độc lập của nút và có thể cả cây con bên dưới. Cần quy tắc sao chép payload, ID và tham chiếu ngoài.
-2. **Chọn một cha sở hữu:** giữ nút ở một nhánh, gỡ các liên kết từ những cha khác. Cần biết liên kết nào đúng theo nghiệp vụ.
+1. **Duplicate shared nodes:** each parent branch gets an independent copy of the node and possibly its subtree. Define payload, ID, and external-reference copy rules.
+2. **Pick one owning parent:** keep the node in one branch and remove links from other parents. You need domain rules to know which link is authoritative.
 
-Nếu có chu trình, cần xác định **cạnh nào là sai** trước khi cắt. Thuật toán phát hiện có thể chỉ ra một đường chu trình, nhưng không thể tự suy ra cạnh nào cần xóa nếu không có quy tắc nghiệp vụ.
+When a cycle exists, identify **which edge is invalid** before cutting. Detection can report a cycle path, yet cannot guess which edge to delete without domain rules.
 
-## 18. Biến đổi cây an toàn: kiểm tra trước và sau
+## 18. Safe Tree Transformations: Pre- and Post-Checks
 
-Một phép biến đổi như **gắn cây con**, **cắt nhánh**, **đổi con trái/phải** có thể vô tình tạo chu trình hoặc nhiều cha.
+Operations such as **attaching a subtree**, **pruning a branch**, or **swapping children** can accidentally introduce cycles or multiple parents.
 
-### Ví dụ: gắn một cây con vào một vị trí mới
+### Example: Attaching a Subtree at a New Position
 
-Giả sử muốn gắn subtree làm con trái của parent. Trước khi thay đổi, cần xác định:
+Suppose we want to attach `subtree` as the left child of `parent`. Before mutating, ask:
 
-- subtree có đang được một cha khác sở hữu không?
-- subtree có phải chính parent hoặc tổ tiên của parent không?
-- Gắn nó vào đây có tạo đường đi từ subtree quay về parent không?
-- Nếu node có parent pointer, cần cập nhật cả hai hướng như thế nào?
+- Is `subtree` currently owned by another parent?
+- Is `subtree` equal to `parent` or an ancestor of `parent`?
+- Will attaching it create a path from `subtree` back to `parent`?
+- If nodes have `parent` pointers, how should both directions be updated?
 
-Một điều kiện cần để gắn cây con mà không tạo chu trình là **parent không nằm trong cây con gốc subtree**. Có thể kiểm tra bằng cách duyệt từ subtree và xem có gặp parent hay không. Đồng thời, nếu muốn duy trì cây không chia sẻ, subtree phải không có cha sở hữu khác hoặc phải được tách/copy theo hợp đồng.
+A necessary condition to attach without creating a cycle is that **`parent` must not lie inside `subtree`**. Check this by traversing from `subtree` to see if `parent` is reachable. Also, to keep the tree unshared, `subtree` must have no other owning parent or must be detached/copied per contract.
 
-### Mẫu kiểm tra trước khi gắn
+### Pre-Attach Check Pattern
 
 ~~~python
 def reachable_by_children(start, target):
@@ -707,110 +707,110 @@ def can_attach_as_left_child(parent, subtree):
         return True
     if subtree is parent:
         return False
-    # Nếu parent nằm dưới subtree, gắn sẽ tạo chu trình.
+    # If parent lies under subtree, attaching creates a cycle.
     if reachable_by_children(subtree, parent):
         return False
     return True
 ~~~
 
-Đây chỉ là **kiểm tra chu trình cơ bản** cho phép gắn một liên kết con. Để bảo đảm không có nhiều cha, còn cần biết subtree đang được cha nào tham chiếu và chính sách có cho phép chuyển quyền sở hữu hay không. Nếu subtree hiện nằm dưới một nhánh khác, gắn thêm nó mà không gỡ liên kết cũ sẽ tạo chia sẻ.
+This is only a **basic cycle check** for attaching a child link. To guarantee no multiple parents, you must also know whether `subtree` is already referenced by another parent and whether ownership transfer is allowed. If `subtree` already sits under another branch, attaching it without detaching the old link creates sharing.
 
-**Tránh kiểm tra rồi cập nhật rời rạc trong môi trường đồng thời:** giữa lúc xác minh và lúc gắn, cấu trúc có thể bị luồng khác thay đổi. Cần khóa hoặc giao dịch bao trùm cả **check + update**.
+**Avoid non-atomic check-then-update under concurrency:** between verification and attachment, another thread can alter the structure. Wrap **check + update** in a lock or transaction.
 
-### Xác minh sau biến đổi
+### Post-Transformation Verification
 
-Sau một chuỗi cập nhật, chạy lại:
+After a batch of updates, re-run:
 
-- Kiểm tra chu trình.
-- Kiểm tra root không có cha.
-- Kiểm tra mọi nút khác có đúng một cạnh đi vào.
-- Kiểm tra parent pointer nếu có.
-- Kiểm tra số nút reachable và các ràng buộc nghiệp vụ.
+- Cycle check.
+- Root-has-no-parent check.
+- Every other node has indegree 1.
+- `parent` pointer consistency if present.
+- Reachable node count and domain invariants.
 
-Nếu cấu trúc được cập nhật rất thường xuyên, chạy bộ xác minh toàn bộ O(V+E) sau **mọi** thay đổi có thể quá tốn. Khi đó cần thiết kế các điều kiện cục bộ đã được chứng minh, kiểm tra định kỳ hoặc dùng một cấu trúc dữ liệu duy trì quan hệ cha–con chặt chẽ.
+If updates happen very frequently, running full `O(V+E)` validation after **every** edit can be too costly. In that case, design proven local preconditions, run periodic audits, or encapsulate structure inside a data structure that strictly enforces parent–child invariants.
 
-## 19. Độ phức tạp, kiểm thử và lỗi thường gặp
+## 19. Complexity, Testing, and Common Pitfalls
 
-Đặt **V** là số nút reachable và **E** là số liên kết con. Với cây nhị phân, E tối đa 2V; với cây nhiều nhánh, E có thể lớn hơn theo số con.
+Let **V** be the number of reachable nodes and **E** be the number of child links. For binary trees, E is at most 2V; for multi-way trees, E can be larger depending on child counts.
 
-| Công việc | Thời gian | Bộ nhớ phụ |
+| Task | Time | Auxiliary memory |
 | --- | --- | --- |
-| Thu thập nút và cạnh | O(V + E) | O(V + E) để lưu đồ thị/quan hệ vào |
-| DFS màu không đệ quy | O(V + E) | O(V) màu và tối đa O(V) stack |
-| Đếm indegree/parent set | O(V + E) | O(V + E) trong trường hợp lưu mọi cha |
-| Kiểm tra parent pointer | O(V + E) | O(V) visited/stack |
-| Kiểm tra cây hoàn chỉnh | O(V + E) | O(V + E) nếu giữ báo cáo chi tiết |
+| Collect nodes and edges | O(V + E) | O(V + E) to store graph/incoming relations |
+| Iterative three-color DFS | O(V + E) | O(V) colors and up to O(V) stack |
+| Count indegree / parent sets | O(V + E) | O(V + E) when storing all parents |
+| Check parent pointers | O(V + E) | O(V) visited/stack |
+| Full tree validation | O(V + E) | O(V + E) if keeping detailed reports |
 
-Với cây nhị phân, mỗi nút có tối đa hai cạnh đi ra nên **E = O(V)**, toàn bộ kiểm tra là **O(V)** thời gian và **O(V)** bộ nhớ. Không thể chỉ dùng O(h) stack nếu cần thêm **màu, indegree và báo cáo tất cả cha**; các metadata này cần lưu theo số nút/cạnh.
+For binary trees, each node has at most two outgoing edges so **E = O(V)**, making the entire validation **O(V)** time and **O(V)** memory. You cannot use only `O(h)` stack if you must retain **colors, indegrees, and full parent reports**; that metadata scales with vertices/edges.
 
-### Các ca kiểm thử cần có
+### Essential Test Cases
 
-1. **Cây rỗng:** được chấp nhận theo hợp đồng root None.
-2. **Một nút:** không cycle, indegree root bằng 0.
-3. **Cây nhiều tầng hợp lệ:** mọi nút không gốc có indegree 1.
-4. **Self-loop:** root.left = root, phải báo chu trình.
-5. **Cycle hai nút:** A → B → A.
-6. **Cycle dài:** A → B → C → D → B.
-7. **DAG có hai cha:** cùng một nút được B và C tham chiếu, không cycle nhưng multiple parents.
-8. **Cùng cha, hai slot:** A.left is A.right, duplicate child link.
-9. **Nút gốc bị tham chiếu lại:** root có incoming edge và cycle.
-10. **Giá trị nút trùng nhau:** không được nhầm equality của value với identity của nút.
-11. **Độ sâu lớn:** phát hiện không đệ quy phải hoàn tất mà không phụ thuộc call stack.
-12. **Parent pointer:** liên kết con và thuộc tính parent không nhất quán phải được báo riêng.
+1. **Empty tree:** accepted per `root is None` contract.
+2. **Single node:** no cycle, root indegree 0.
+3. **Valid multi-level tree:** every non-root node has indegree 1.
+4. **Self-loop:** `root.left = root`, must report cycle.
+5. **Two-node cycle:** `A → B → A`.
+6. **Long cycle:** `A → B → C → D → B`.
+7. **Two-parent DAG:** same node referenced by B and C, no cycle yet multiple parents.
+8. **Same parent, both slots:** `A.left is A.right`, duplicate child link.
+9. **Root re-referenced:** `root` has an incoming edge and a cycle.
+10. **Duplicate node values:** never confuse value equality with node identity.
+11. **Large depth:** non-recursive detection must complete without relying on the call stack.
+12. **Parent pointers:** inconsistencies between child links and `parent` fields must be reported separately.
 
-### Bảng lỗi thường gặp
+### Common Pitfalls Table
 
-| Lỗi | Vì sao không đủ? | Cách làm đúng |
+| Pitfall | Why it falls short | Right approach |
 | --- | --- | --- |
-| Duyệt DFS thông thường và cho rằng cấu trúc là cây | Có thể lặp vô hạn khi có cycle | Xác minh hoặc dùng visited đúng mục tiêu |
-| Chỉ dùng visited | Không phân biệt cycle với shared child | DFS màu + indegree |
-| Xem mọi cạnh tới nút đã thăm là cycle | Cạnh tới BLACK trong DAG không tạo cycle | Chỉ cạnh tới GRAY là back edge trong DFS có hướng |
-| Chỉ đếm số cha phân biệt | Bỏ sót cùng cha trỏ vào cả hai slot | Đếm cả số cạnh và số cha phân biệt |
-| Dùng node.value làm định danh | Hai nút khác nhau có thể cùng giá trị | Dùng object identity hoặc ID ổn định |
-| Đưa cả parent backlink vào DFS con | Cạnh cha–con tự tạo chu trình hai chiều giả | Chỉ xét cạnh cha → con khi kiểm tra cây |
-| Chỉ kiểm tra root có parent hay không | Cycle có thể nằm trong một nhánh không quay về root | DFS màu trên toàn bộ phần reachable |
-| Sửa liên kết ngay khi phát hiện vấn đề | Có thể cắt nhầm cạnh nghiệp vụ đúng | Báo cáo đường/cạnh rồi áp dụng chính sách sửa rõ ràng |
-| Cho rằng DAG nhiều cha là dữ liệu hỏng | Có ứng dụng cố ý chia sẻ nút | Phân biệt vi phạm cây với lỗi nghiệp vụ |
-| Kiểm tra rồi cập nhật không nguyên tử | Luồng khác có thể tạo cycle giữa hai bước | Đồng bộ toàn bộ check + update |
+| Running plain DFS assuming input is a tree | Can loop forever on cycles | Validate or use `visited` matching the goal |
+| Using only `visited` | Cannot tell cycles apart from shared children | Three-color DFS + indegree |
+| Treating every edge to a visited node as a cycle | Edges to BLACK in a DAG are not cycles | Only edges to GRAY are back edges in directed DFS |
+| Counting only distinct parents | Misses one parent pointing both slots to same node | Count both edge count and distinct parent count |
+| Using `node.value` as identifier | Distinct nodes can share values | Use object identity or stable IDs |
+| Including `parent` back-links in child DFS | Every parent–child edge forms a false 2-cycle | Walk only parent → child edges for tree validation |
+| Checking only whether root has a parent | Cycles can sit inside a branch not reaching root | Run colored DFS across all reachable nodes |
+| Mutating links immediately upon finding an issue | Can cut valid domain edges | Report paths/edges first, then apply explicit repair policy |
+| Assuming every multi-parent DAG is corrupted data | Apps sometimes share nodes intentionally | Separate tree-contract violations from domain bugs |
+| Non-atomic check then update | Another thread can introduce a cycle in between | Synchronize check + update together |
 
-### Kiểm thử thuộc tính
+### Property-Based Checks
 
-Ngoài so dãy kết quả, các thuộc tính sau giúp phát hiện lỗi:
+Beyond output sequence comparisons, these properties catch bugs:
 
-1. **Đúng số nút:** mỗi kiểu duyệt toàn cây trả đúng n mục (nếu tree hợp lệ).
-2. **Bảo toàn giá trị:** các kiểu duyệt có cùng multiset giá trị dù thứ tự khác nhau.
-3. **Đúng thứ tự tại lá:** với cây chỉ một nút, ba kết quả bằng nhau.
-4. **Đảo gương hai lần:** mirror(mirror(tree)) khôi phục cấu trúc liên kết ban đầu.
-5. **Kết quả tính bottom-up:** subtree_sizes(root) đúng n, mỗi lá có size = 1.
-6. **Lặp và đệ quy tương đương:** với cây nhỏ đã xác thực, đối chiếu hai phương pháp độc lập.
-7. **Thử độ sâu lớn:** dùng chuỗi trái hoặc phải dài hơn giới hạn đệ quy thông thường để kiểm tra thuật toán lặp không phụ thuộc call stack.
+1. **Exact node count:** every full-tree traversal returns n items (for a valid tree).
+2. **Value preservation:** all traversal orders yield the same multiset of values despite different orderings.
+3. **Single-node agreement:** on a one-node tree, all three outputs match.
+4. **Double mirror:** `mirror(mirror(tree))` restores the original link structure.
+5. **Bottom-up calculation:** `subtree_sizes(root)` equals n, and every leaf has `size = 1`.
+6. **Iterative–recursive equivalence:** on small validated trees, cross-check two independent implementations.
+7. **High-depth testing:** use a left or right chain exceeding standard recursion limits to verify iterative checks do not rely on the call stack.
 
-## 20. Quy trình xác minh và câu hỏi tự kiểm tra
+## 20. Verification Workflow and Self-Check Questions
 
-Khi nhận một cấu trúc được cho là cây nhưng có dấu hiệu bất thường:
+When given a structure expected to be a tree that shows anomalies:
 
-1. **Xác định loại cạnh:** chỉ xét các liên kết từ cha tới con; tách riêng parent pointer và metadata.
-2. **Chốt phạm vi:** kiểm tra mọi nút reachable từ root hay một danh sách đỉnh đầu vào của đồ thị tổng quát?
-3. **Thu thập nút/cạnh:** dùng stack, ghi nhận mỗi cạnh và mọi liên kết đi vào.
-4. **Tìm chu trình:** DFS màu WHITE/GRAY/BLACK với khung trạng thái tường minh; cạnh tới GRAY là bằng chứng cycle.
-5. **Tìm nhiều cha:** đếm indegree và tập cha phân biệt; báo riêng liên kết lặp từ cùng một cha.
-6. **Kiểm tra điều kiện cây:** root indegree 0, mọi nút khác indegree 1, không cycle và không chia sẻ slot.
-7. **Chọn cách xử lý:** từ chối, sửa liên kết, nhân bản nút hoặc chấp nhận DAG/đồ thị theo nghiệp vụ.
-8. **Kiểm tra lại sau biến đổi:** chạy bộ xác minh trên cấu trúc mới và đối chiếu các bất biến liên quan.
+1. **Identify edge type:** inspect only parent-to-child links; keep `parent` pointers and metadata separate.
+2. **Define scope:** check everything reachable from `root`, or an input list of general graph vertices?
+3. **Collect nodes/edges:** use a stack to record each edge and all incoming links.
+4. **Detect cycles:** three-color WHITE/GRAY/BLACK DFS with explicit state frames; an edge to GRAY proves a cycle.
+5. **Detect multiple parents:** count indegrees and distinct parent sets; report duplicate links from the same parent separately.
+6. **Verify tree conditions:** root indegree 0, every other node indegree 1, no cycles, and no shared child slots.
+7. **Choose resolution:** reject, repair links, clone shared nodes, or accept as a DAG/graph per domain rules.
+8. **Re-verify after mutation:** re-run validation on the updated structure and verify relevant invariants.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Một cây có gốc cần những điều kiện nào về root, indegree, khả năng reachable và chu trình?
-2. Vì sao DAG có hai cha có thể không có chu trình nhưng vẫn không phải cây?
-3. Trong DFS màu, cạnh tới WHITE, GRAY và BLACK có ý nghĩa gì?
-4. Vì sao cạnh tới GRAY chứng minh có chu trình trong đồ thị có hướng?
-5. Một nút được cùng cha gán vào cả left và right có bao nhiêu cha phân biệt, bao nhiêu cạnh đi vào? Cấu trúc có còn là cây không?
-6. Vì sao phải đếm incoming edge thay vì chỉ lưu một parent pointer duy nhất?
-7. Tại sao dùng id(node) có thể an toàn hơn dùng node.value để phát hiện nút đã gặp?
-8. Vì sao không đưa thuộc tính parent vào danh sách cạnh khi tìm cycle theo liên kết con?
-9. Visited toàn cục giúp DFS kết thúc trên DAG, nhưng có thể làm mất loại thông tin nào nếu ứng dụng muốn liệt kê mọi đường đi?
-10. Nếu gắn một subtree làm con của một nút nằm bên trong chính subtree ấy, điều gì xảy ra?
-11. Vì sao cần đồng bộ cả bước kiểm tra và bước cập nhật khi nhiều luồng cùng biến đổi cây?
-12. Độ phức tạp của bộ kiểm tra toàn bộ cấu trúc theo V nút và E cạnh là bao nhiêu?
+1. What conditions must a rooted tree satisfy regarding `root`, indegree, reachability, and cycles?
+2. Why can a two-parent DAG be acyclic yet still fail to be a tree?
+3. In three-color DFS, what do edges to WHITE, GRAY, and BLACK signify?
+4. Why does an edge to GRAY prove a cycle in a directed graph?
+5. A node assigned to both `left` and `right` of the same parent has how many distinct parents and how many incoming edges? Is it still a valid tree?
+6. Why count incoming edges instead of storing only a single `parent` pointer?
+7. Why is `id(node)` safer than `node.value` for tracking encountered nodes?
+8. Why exclude the `parent` attribute from the edge list when detecting cycles along child links?
+9. A global `visited` set helps DFS terminate on a DAG, yet what information can it lose if the app wants to list all paths?
+10. If you attach `subtree` as a child of a node inside `subtree` itself, what happens?
+11. Why synchronize both the check step and the update step when multiple threads modify a tree?
+12. What is the complexity of full structure validation in terms of V vertices and E edges?
 
-**Ghi nhớ:** một cây có gốc phải có **root không có cha**, mỗi nút khác có **đúng một cạnh cha–con đi vào**, mọi nút reachable từ root và **không có chu trình**. DFS màu dùng **WHITE/GRAY/BLACK** phát hiện chu trình qua cạnh tới GRAY; thống kê **indegree và cha phân biệt** phát hiện chia sẻ nút, nhiều cha và liên kết lặp. **Visited chỉ giúp tránh xử lý một nút nhiều lần, không chứng minh cấu trúc là cây.** Hãy xác minh đúng loại cạnh, phân biệt DAG có chủ đích với dữ liệu hỏng, và chỉ biến đổi sau khi đã có quy tắc rõ ràng để bảo toàn cấu trúc.
+**Takeaway:** a rooted tree requires a **parentless root**, **exactly one incoming parent–child edge** for every other node, reachability of all nodes from `root`, and **no cycles**. Three-color DFS uses **WHITE/GRAY/BLACK** to detect cycles via edges to GRAY; tracking **indegree and distinct parents** detects shared nodes, multiple parents, and duplicate links. **A `visited` set alone only prevents revisiting nodes—it never proves a structure is a tree.** Inspect the right edge types, distinguish intentional DAGs from corrupted data, and mutate only under clear rules that preserve structural integrity.

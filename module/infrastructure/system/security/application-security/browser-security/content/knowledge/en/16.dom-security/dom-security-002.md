@@ -1,85 +1,85 @@
-# DOM source — nhận diện nguồn dữ liệu đi vào ứng dụng phía trình duyệt
+# DOM Source — Identifying Data Sources Entering Browser-Side Applications
 
-> **Chương:** DOM security  
-> **Mục tiêu:** Nhận diện các nguồn dữ liệu (source) trong môi trường browser, hiểu dữ liệu nào có thể bị người dùng hoặc website bên ngoài kiểm soát, lần theo dữ liệu qua các bước xử lý và đánh giá trước khi nó tới DOM sink hoặc API nhạy cảm. Bài học tập trung vào việc xác định source chính xác để phát hiện và phòng vệ DOM XSS.
+> **Chapter:** DOM security  
+> **Objective:** Identify data sources in the browser environment, understand which data can be controlled by users or external websites, trace data through processing steps, and evaluate it before it reaches a DOM sink or sensitive API. This lesson focuses on accurately identifying sources to detect and defend against DOM XSS.
 
-## 1. DOM source là gì?
+## 1. What Is a DOM Source?
 
-Trong phân tích bảo mật DOM, **source** là điểm mà dữ liệu đi vào luồng xử lý JavaScript của trang. Dữ liệu có thể đến từ URL, thông điệp giữa cửa sổ, browser storage, DOM hiện có, form, API hoặc một thành phần khác của ứng dụng.
+In DOM security analysis, a **source** is a point where data enters the page's JavaScript processing flow. Data can come from the URL, cross-window messages, browser storage, the existing DOM, forms, APIs, or another component of the application.
 
-Ví dụ:
+Example:
 
 ```js
 const params = new URLSearchParams(location.search);
 const displayName = params.get("name");
 ```
 
-Ở đây, `location.search` là một source. Giá trị `name` do người gửi URL lựa chọn, nên cần xem là dữ liệu không tin cậy cho tới khi ứng dụng xác định được quy tắc sử dụng an toàn.
+Here, `location.search` is a source. The `name` value is chosen by whoever sends the URL, so it must be treated as untrusted data until the application establishes safe usage rules.
 
-Source **không tự nó là lỗ hổng**. Một source trở thành một phần của đường tấn công khi dữ liệu có thể bị kiểm soát đi tới một thao tác nguy hiểm mà không được xử lý đúng. Ví dụ:
+A source **is not a vulnerability by itself**. A source becomes part of an attack path when controllable data reaches a dangerous operation without proper handling. Example:
 
 ```js
 const name = new URLSearchParams(location.search).get("name") ?? "";
 document.querySelector("#welcome").textContent = name;
 ```
 
-Đoạn này đọc source nhưng hiển thị dữ liệu dưới dạng text. Nếu thay `textContent` bằng `innerHTML`, browser sẽ parse dữ liệu thành markup và có thể tạo DOM XSS.
+This snippet reads a source but displays the data as text. If `textContent` is replaced with `innerHTML`, the browser parses the data as markup and can create DOM XSS.
 
-Khi rà soát code, hãy hỏi ba câu:
+When reviewing code, ask three questions:
 
-1. Dữ liệu bắt đầu từ đâu và ai có thể ảnh hưởng đến nó?
-2. Dữ liệu được biến đổi, lưu lại hoặc truyền qua những thành phần nào?
-3. Nó được dùng ở sink nào, với ngữ nghĩa gì?
+1. Where does the data originate and who can influence it?
+2. Through which components is the data transformed, stored, or passed?
+3. In which sink is it used, and with what semantics?
 
-## 2. Source, transform và sink trong một luồng dữ liệu
+## 2. Source, Transform, and Sink in a Data Flow
 
-Một luồng DOM XSS thường được phân tích theo mô hình:
+A DOM XSS flow is typically analyzed using this model:
 
 ```mermaid
 flowchart LR
   A["Source: URL / message / storage / DOM / API"] --> B["Transform: parse / decode / concatenate / map"]
-  B --> C{"Validation và policy phù hợp?"}
-  C -->|Không| D["Sink nguy hiểm"]
-  C -->|Có| E["Sink phù hợp với dữ liệu"]
-  D --> F["Có thể tạo DOM XSS hoặc hành vi ngoài ý muốn"]
-  E --> G["Dữ liệu được dùng đúng ngữ nghĩa"]
+  B --> C{"Appropriate validation and policy?"}
+  C -->|No| D["Dangerous sink"]
+  C -->|Yes| E["Sink suited to the data"]
+  D --> F["Can cause DOM XSS or unintended behavior"]
+  E --> G["Data is used with proper semantics"]
 ```
 
-**Source** cho biết dữ liệu đi vào từ đâu. **Transform** cho biết code đã làm gì với dữ liệu. **Sink** là nơi dữ liệu được sử dụng: HTML parser, JavaScript execution, URL navigation, CSS, form submission hoặc một API khác.
+**Source** indicates where data enters. **Transform** indicates what the code does with the data. **Sink** is where the data is consumed: an HTML parser, JavaScript execution, URL navigation, CSS, form submission, or another API.
 
-Ví dụ một đường đi:
+Example of a path:
 
 ```js
 const value = new URLSearchParams(location.search).get("q");
 const decoded = decodeURIComponent(value ?? "");
-const html = "<p>Kết quả: " + decoded + "</p>";
+const html = "<p>Result: " + decoded + "</p>";
 document.querySelector("#result").innerHTML = html;
 ```
 
-Ở đây:
+Here:
 
-- Source là query parameter `q`.
-- Transform là giải mã và nối chuỗi.
-- Sink là `innerHTML`.
+- The source is the query parameter `q`.
+- The transform is decoding and string concatenation.
+- The sink is `innerHTML`.
 
-`decodeURIComponent` không làm dữ liệu an toàn. Nếu `URLSearchParams` đã giải mã percent-encoding khi lấy giá trị, giải mã thêm lần nữa còn có thể tạo ra ký tự cú pháp mà bước kiểm tra trước đó chưa nhìn thấy.
+`decodeURIComponent` does not make data safe. Because `URLSearchParams` already decodes percent-encoding when retrieving the value, decoding a second time can also reveal syntax characters that an earlier check did not see.
 
-Không phải mọi source đều có thể bị tấn công từ xa. Một số source cần người dùng thao tác, cần extension, cần một trang cùng origin bị xâm nhập hoặc cần dữ liệu đã được lưu từ trước. Hãy xác định **mô hình kiểm soát thực tế**, không chỉ đánh dấu mọi API đọc dữ liệu là lỗ hổng.
+Not every source can be exploited remotely. Some sources require user interaction, an extension, a compromised same-origin page, or previously stored data. Determine the **realistic control model** rather than blindly flagging every data-reading API as a vulnerability.
 
-## 3. URL sources: location, query, fragment và pathname
+## 3. URL Sources: location, query, fragment, and pathname
 
-URL là nhóm source quan trọng vì người dùng hoặc website khác có thể tạo liên kết chứa dữ liệu tùy ý.
+URLs are a major source category because users or other websites can craft links containing arbitrary data.
 
-| Source | Dữ liệu trả về | Đặc điểm bảo mật |
+| Source | Returned Data | Security Characteristics |
 | --- | --- | --- |
-| `location.href` | URL đầy đủ của tài liệu hiện tại | Có thể chứa scheme, host, path, query và fragment |
-| `location.search` | Chuỗi query, thường bắt đầu bằng `?` | Tham số có thể do người gửi link lựa chọn |
-| `location.hash` | Fragment, thường bắt đầu bằng `#` | Không được gửi trong HTTP request thông thường nhưng JavaScript đọc được |
-| `location.pathname` | Đường dẫn tài liệu | Có thể chứa các segment do người dùng điều khiển nếu server định tuyến theo path |
-| `location.host` / `hostname` | Host và hostname hiện tại | Không dùng như danh tính đã xác thực nếu chưa parse và kiểm tra đúng |
-| `document.URL` / `document.documentURI` | URL của document | Cần xem là input khi dùng để tạo nội dung hoặc điều hướng |
+| `location.href` | Full URL of the current document | Can contain scheme, host, path, query, and fragment |
+| `location.search` | Query string, typically starting with `?` | Parameters can be chosen by the link sender |
+| `location.hash` | Fragment, typically starting with `#` | Not sent in standard HTTP requests, but readable by JavaScript |
+| `location.pathname` | Document path | Can contain user-controlled segments if the server routes by path |
+| `location.host` / `hostname` | Current host and hostname | Do not use as verified identity without proper parsing and validation |
+| `document.URL` / `document.documentURI` | Document URL | Must be treated as input when used to generate content or navigate |
 
-Ví dụ đọc query:
+Example of reading a query:
 
 ```js
 const params = new URLSearchParams(window.location.search);
@@ -87,67 +87,67 @@ const searchTerm = params.get("q") ?? "";
 const page = params.get("page") ?? "1";
 ```
 
-`URLSearchParams` giúp parse query theo quy tắc URL, nhưng không xác nhận dữ liệu hợp lệ cho nghiệp vụ. Nếu `page` cần là số nguyên dương, hãy parse và kiểm tra miền giá trị. Nếu `q` chỉ dùng hiển thị, hãy đưa vào text sink; nếu dùng để tạo URL khác, cần kiểm tra URL theo chính sách đích.
+`URLSearchParams` parses the query according to URL rules, but it does not validate business-logic correctness. If `page` must be a positive integer, parse and check its value range. If `q` is only for display, pass it to a text sink; if used to build another URL, validate the URL against the destination policy.
 
-### Fragment không đi lên server nhưng vẫn là source
+### Fragments Do Not Reach the Server, Yet Are Still Sources
 
-Ví dụ:
+Example:
 
 ```text
 https://app.example.test/search#<strong>hello</strong>
 ```
 
-Fragment thường không được gửi trong HTTP request tới server. Tuy nhiên, JavaScript trên trang có thể đọc `location.hash` và xử lý nó. Vì vậy, dữ liệu trong fragment vẫn có thể tạo DOM XSS nếu được đưa vào sink nguy hiểm.
+Fragments are typically not sent in HTTP requests to the server. However, JavaScript on the page can read `location.hash` and process it. Therefore, data in the fragment can still cause DOM XSS if passed to a dangerous sink.
 
-Fragment thường được dùng cho tab, bộ lọc, định vị phần tử hoặc client-side routing. Đừng cho rằng “server không nhận được” đồng nghĩa “không có rủi ro”.
+Fragments are commonly used for tabs, filters, element anchors, or client-side routing. Never assume “the server does not receive it” means “there is no risk.”
 
-### Không decode URL nhiều lần
+### Do Not Decode URLs Multiple Times
 
-`URLSearchParams` đã giải mã các giá trị query theo quy tắc của nó. Gọi thêm `decodeURIComponent` mà không có lý do có thể gây double-decoding:
+`URLSearchParams` already decodes query values according to its rules. Calling `decodeURIComponent` again without reason can cause double-decoding:
 
 ```js
 const value = new URLSearchParams(location.search).get("q") ?? "";
 
-// Không tự động decode lần hai.
+// Do not automatically decode a second time.
 renderSearchText(value);
 ```
 
-Chỉ giải mã thêm khi giao thức dữ liệu quy định rõ một lớp encoding khác và ứng dụng có kiểm tra tương ứng. Mỗi lần decode có thể làm lộ thêm ký tự có ý nghĩa với parser ở bước sau.
+Only perform additional decoding when the data protocol explicitly specifies another encoding layer and the application applies corresponding validation. Each decode pass can expose characters meaningful to a downstream parser.
 
-## 4. Referrer và thông tin điều hướng
+## 4. Referrer and Navigation Information
 
-`document.referrer` cung cấp URL của tài liệu đã điều hướng người dùng tới trang hiện tại, nếu browser gửi thông tin đó theo Referrer Policy và ngữ cảnh điều hướng.
+`document.referrer` provides the URL of the document that navigated the user to the current page, if the browser sends that information under the Referrer Policy and navigation context.
 
-Ví dụ:
+Example:
 
 ```js
 const sourcePage = document.referrer;
 document.querySelector("#came-from").textContent = sourcePage;
 ```
 
-Referrer có thể bị rút gọn chỉ còn origin, bị loại bỏ hoàn toàn hoặc thay đổi theo chính sách bảo mật. Nếu có giá trị, nó vẫn có thể chứa dữ liệu do website trước đó kiểm soát. Không dùng referrer làm bằng chứng xác thực người dùng, quyền truy cập hoặc danh tính đối tác.
+The referrer may be stripped down to the origin, omitted completely, or altered by security policies. When present, it can still contain data controlled by the previous website. Do not use referrer as proof of user authentication, authorization, or partner identity.
 
-Nếu cần kiểm tra nguồn request cho CSRF, server nên dùng header `Origin` và/hoặc `Referer` theo chính sách endpoint, kết hợp token và authorization. `document.referrer` ở client không thay thế kiểm tra server-side.
+When request origin checks are needed for CSRF, the server should use `Origin` and/or `Referer` headers per endpoint policy, combined with tokens and authorization. Client-side `document.referrer` does not replace server-side checks.
 
-## 5. postMessage: source từ cửa sổ và iframe khác origin
+## 5. postMessage: Sources from Cross-Origin Windows and Iframes
 
-`window.postMessage` cho phép các browsing context trao đổi dữ liệu qua ranh giới origin. Dữ liệu nhận được trong event `message` là source:
+`window.postMessage` allows browsing contexts to exchange data across origin boundaries. Data received in the `message` event is a source:
 
 ```js
 window.addEventListener("message", (event) => {
   const message = event.data;
-  // message là dữ liệu đầu vào, cần kiểm tra trước khi sử dụng.
+  // message is input data and must be validated before use.
 });
 ```
 
-Không phải thông điệp nào cũng đến từ cửa sổ mà ứng dụng mong đợi. Hãy kiểm tra:
+Not every message originates from the window the application expects. Verify:
 
-- `event.origin` có khớp origin cụ thể đã được cho phép không.
-- `event.source` có đúng cửa sổ/iframe dự kiến không.
-- `event.data` có đúng kiểu, cấu trúc, độ dài và giá trị nghiệp vụ không.
-- Message type có nằm trong danh sách hành động mà ứng dụng hỗ trợ không.
+- Does `event.origin` match an explicit, allowed origin?
+- Is `event.source` the expected window/iframe?
+- Does `event.data` match the expected type, structure, length, and business values?
+- Is the message type in the list of actions supported by the application?
 
-Ví dụ:
+Example:
 
 ```js
 const partnerOrigin = "https://widget.partner.example";
@@ -167,25 +167,25 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Kiểm tra origin không làm message trở thành HTML an toàn. Ứng dụng đối tác được phép gửi vẫn có thể gửi dữ liệu lỗi, sai định dạng hoặc bị xâm nhập. Dùng message như dữ liệu và đưa vào sink phù hợp.
+Checking the origin does not turn the message into safe HTML. An authorized partner application can still send buggy, malformed, or compromised data. Treat the message as data and pass it into an appropriate sink.
 
-### Cẩn trọng với opaque origin
+### Beware of Opaque Origins
 
-Một số tài liệu sandboxed hoặc URL đặc biệt có opaque origin. Khi đó `event.origin` có thể là chuỗi `"null"`. Không chấp nhận mọi message có origin `null` như một nhóm tin cậy: nhiều tài liệu không liên quan cũng có thể có opaque origin. Nếu phải giao tiếp với iframe opaque, thiết kế giao thức xác nhận nguồn và dữ liệu riêng cho tình huống đó; không dựa duy nhất vào chuỗi origin.
+Some sandboxed documents or special URLs have an opaque origin. In that case, `event.origin` can be the string `"null"`. Do not accept every message with origin `null` as a trusted group: many unrelated documents can also have an opaque origin. If communicating with an opaque iframe is necessary, design a dedicated source and data verification protocol for that scenario; do not rely solely on the origin string.
 
-## 6. Browser storage: dữ liệu tồn tại qua nhiều lần chạy
+## 6. Browser Storage: Data Persisting Across Executions
 
-Những API lưu trữ phổ biến cũng là source:
+Common storage APIs are also sources:
 
-| Source | Vòng đời | Điều cần lưu ý |
+| Source | Lifecycle | Things to Note |
 | --- | --- | --- |
-| `localStorage` | Thường tồn tại qua lần mở browser | Người dùng, extension hoặc XSS cùng origin có thể thay đổi |
-| `sessionStorage` | Gắn với browsing context/tab và vòng đời phiên tab | Dữ liệu cũ vẫn có thể không còn hợp lệ với phiên hiện tại |
-| IndexedDB | Lưu trữ có cấu trúc, có thể tồn tại lâu | Dữ liệu có thể được tạo bởi phiên bản ứng dụng cũ hoặc nội dung người dùng |
-| Cache API | Lưu response/tài nguyên | Response được cache không mặc nhiên là dữ liệu mới hoặc đã xác thực |
-| Cookie | Được browser gửi theo cookie policy | Nội dung cookie có thể do server hoặc client tạo; không đọc cookie như dữ liệu đáng tin nếu chưa xác minh |
+| `localStorage` | Usually persists across browser sessions | Users, extensions, or same-origin XSS can modify it |
+| `sessionStorage` | Tied to the browsing context/tab and tab session lifecycle | Old data may no longer be valid for the current session |
+| IndexedDB | Structured storage, potentially long-lived | Data may have been created by an older app version or user content |
+| Cache API | Stores responses/resources | Cached responses are not guaranteed to be fresh or authenticated |
+| Cookie | Sent by the browser per cookie policy | Cookie contents may be set by server or client; do not read cookies as trusted data without verification |
 
-Ví dụ:
+Example:
 
 ```js
 const raw = localStorage.getItem("profile");
@@ -198,11 +198,11 @@ try {
 }
 ```
 
-`JSON.parse` chỉ kiểm tra cú pháp JSON. Sau khi parse, ứng dụng vẫn cần schema validation, xác minh quyền và xử lý dữ liệu theo sink. Không tin trường `role` hoặc `isAdmin` trong storage để quyết định quyền truy cập.
+`JSON.parse` only checks JSON syntax. After parsing, the application still needs schema validation, permission checks, and sink-appropriate data handling. Never trust a `role` or `isAdmin` field in storage to make access-control decisions.
 
-### Storage event cũng là một nguồn dữ liệu
+### The storage Event Is Also a Data Source
 
-`storage` event được phát trong những browsing context khác khi storage thay đổi. Dữ liệu trong `event.key`, `event.newValue` và `event.oldValue` cần được xác thực giống dữ liệu đọc trực tiếp từ storage:
+The `storage` event fires in other browsing contexts when storage changes. Data in `event.key`, `event.newValue`, and `event.oldValue` must be validated just like data read directly from storage:
 
 ```js
 window.addEventListener("storage", (event) => {
@@ -213,18 +213,18 @@ window.addEventListener("storage", (event) => {
 });
 ```
 
-Không dùng dữ liệu storage để cấp quyền, xác nhận giao dịch hoặc khôi phục danh tính người dùng nếu không có xác minh phía server.
+Do not use storage data to grant permissions, confirm transactions, or restore user identity without server-side verification.
 
-## 7. DOM hiện có: thuộc tính, dataset, form và text
+## 7. Existing DOM: Attributes, dataset, Forms, and Text
 
-Dữ liệu trong DOM cũng có thể là source. Ví dụ:
+Data inside the DOM can also be a source. Example:
 
 ```html
-<div id="profile" data-display-name="Tên do người dùng cung cấp"></div>
-<input id="search" value="Từ khóa đã nhập">
+<div id="profile" data-display-name="User-supplied name"></div>
+<input id="search" value="Entered keyword">
 ```
 
-JavaScript có thể đọc:
+JavaScript can read:
 
 ```js
 const profile = document.querySelector("#profile");
@@ -232,63 +232,63 @@ const displayName = profile.dataset.displayName;
 const searchValue = document.querySelector("#search").value;
 ```
 
-Các giá trị này không tự động đáng tin. Chúng có thể được render từ server, CMS, dữ liệu do người dùng tạo, một script khác hoặc thay đổi qua DevTools. `dataset` chỉ là cách truy cập thuộc tính `data-*`; nó không phải sanitizer.
+These values are not automatically trustworthy. They may have been rendered by the server, a CMS, user-generated data, another script, or modified via DevTools. `dataset` is only a way to access `data-*` attributes; it is not a sanitizer.
 
-Những DOM source thường gặp:
+Common DOM sources:
 
-- `element.value` của input, textarea và select.
-- `element.getAttribute(...)` và `element.dataset`.
-- `element.textContent` hoặc `innerText` của node chứa nội dung bên ngoài.
-- Thuộc tính `id`, `name` và các named property có thể ảnh hưởng cách code tra cứu DOM.
-- `document.forms`, `form.elements` và dữ liệu upload như tên file.
+- `element.value` of input, textarea, and select elements.
+- `element.getAttribute(...)` and `element.dataset`.
+- `element.textContent` or `innerText` of nodes holding external content.
+- `id`, `name`, and named properties that can affect how code looks up DOM elements.
+- `document.forms`, `form.elements`, and upload data such as file names.
 
-Ngay cả `textContent` khi dùng làm source cũng có thể chứa dữ liệu không tin cậy. `textContent` là sink an toàn cho việc hiển thị text trong phần tử thông thường, nhưng đọc từ nó không làm dữ liệu trở thành “đã làm sạch” cho mọi sink khác.
+Even `textContent`, when used as a source, can contain untrusted data. `textContent` is a safe sink for displaying text inside normal elements, but reading from it does not make the data “cleaned” for every other sink.
 
-### DOM clobbering và id/name
+### DOM Clobbering and id/name
 
-HTML có thể tạo named properties trên một số đối tượng DOM. Nếu code dựa vào global hoặc thuộc tính cửa sổ được đặt tên theo `id`/`name`, markup không tin cậy có thể làm code lấy nhầm đối tượng.
+HTML can create named properties on certain DOM objects. If code relies on globals or window properties named via `id`/`name`, untrusted markup can cause the code to retrieve the wrong object.
 
-Tránh:
+Avoid:
 
 ```js
-// Không dựa vào named global do id/name trong markup tạo ra.
+// Do not rely on named globals created by id/name in markup.
 const config = window.config;
 ```
 
-Ưu tiên biến lexical/module rõ ràng và selector cụ thể:
+Prefer explicit lexical/module variables and specific selectors:
 
 ```js
 const configElement = document.querySelector("[data-app-config]");
 const configText = configElement?.textContent ?? "";
 ```
 
-Sau đó parse và kiểm tra schema. Không dùng tên DOM do dữ liệu bên ngoài kiểm soát như một cấu hình đã xác thực.
+Then parse and validate the schema. Never use DOM names controlled by external data as verified configuration.
 
-## 8. Form input, file, clipboard và thao tác người dùng
+## 8. Form Input, Files, Clipboard, and User Interactions
 
-Form input là source trực tiếp vì người dùng có thể nhập dữ liệu tùy ý:
+Form input is a direct source because users can enter arbitrary data:
 
 ```js
 const email = document.querySelector("#email").value;
 const comment = document.querySelector("#comment").value;
 ```
 
-Hãy xác thực theo yêu cầu nghiệp vụ và server vẫn phải xác thực lại. Kiểm tra ở client chủ yếu cải thiện trải nghiệm và giảm lỗi; nó không phải ranh giới bảo mật vì request có thể được gửi ngoài UI.
+Validate according to business requirements, and the server must still re-validate. Client-side checks mainly improve UX and reduce errors; they are not a security boundary because requests can be sent outside the UI.
 
-Một số source khác:
+Other sources:
 
-- `File.name`: tên file do người dùng hoặc hệ thống nguồn đặt; không dùng làm đường dẫn tin cậy.
-- Clipboard và paste: nội dung có thể chứa văn bản, URL hoặc markup từ ứng dụng khác.
-- Drag-and-drop: `DataTransfer` có thể chứa dữ liệu từ website hoặc ứng dụng ngoài.
-- Input từ thiết bị: mã QR, camera hoặc thiết bị ngoại vi có thể cung cấp dữ liệu cần parse.
+- `File.name`: file name set by the user or source system; do not use as a trusted path.
+- Clipboard and paste: content may contain text, URLs, or markup from another application.
+- Drag-and-drop: `DataTransfer` can contain data from external websites or applications.
+- Device inputs: QR codes, cameras, or peripherals can provide data requiring parsing.
 
-Nếu dữ liệu clipboard hoặc file name được đưa vào DOM, vẫn cần xử lý theo sink. Nếu file name dùng tạo đường dẫn lưu trên server, cần chuẩn hóa và tạo tên lưu an toàn phía server; không dựa vào tên file phía client.
+If clipboard data or a file name is inserted into the DOM, it still must be handled according to the sink. If a file name is used to build a storage path on the server, normalize it and generate a safe storage name server-side; do not rely on the client-side file name.
 
-## 9. Dữ liệu từ API và server không mặc nhiên an toàn
+## 9. API and Server Data Is Not Safe by Default
 
-Một quan niệm sai là response từ server luôn đáng tin vì nó đến từ domain của ứng dụng. API có thể trả dữ liệu do người dùng khác nhập, dữ liệu từ đối tác, nội dung CMS, bản ghi cũ hoặc dữ liệu bị sửa bởi tài khoản có quyền thấp hơn.
+A common misconception is that server responses are always trustworthy because they come from the application's domain. APIs can return data entered by other users, partner data, CMS content, legacy records, or data modified by lower-privileged accounts.
 
-Ví dụ:
+Example:
 
 ```js
 const response = await fetch("/api/comments");
@@ -301,54 +301,54 @@ for (const comment of comments) {
 }
 ```
 
-Ở ví dụ này, comment body vẫn được xem là dữ liệu không tin cậy, nhưng được đưa vào text sink. Nếu thay bằng `item.innerHTML = comment.body`, dữ liệu user-generated có thể trở thành DOM XSS.
+In this example, the comment body is still treated as untrusted data, yet it is passed to a text sink. If replaced with `item.innerHTML = comment.body`, user-generated data can become DOM XSS.
 
-Khi nhận response:
+When receiving responses:
 
-1. Kiểm tra HTTP status và content type theo giao thức.
-2. Parse dữ liệu có xử lý lỗi.
-3. Xác thực schema, kiểu, độ dài và giá trị cho nghiệp vụ.
-4. Phân quyền ở server; không dựa vào các trường role/quyền do client nhận rồi lưu.
-5. Đưa dữ liệu vào DOM hoặc API theo đúng ngữ nghĩa.
+1. Check HTTP status and content type per protocol.
+2. Parse data with error handling.
+3. Validate schema, types, lengths, and business values.
+4. Enforce authorization on the server; do not rely on role/permission fields received and stored by the client.
+5. Pass data into the DOM or APIs with proper semantics.
 
-HTTPS bảo vệ tính bí mật và toàn vẹn trên đường truyền tới server được xác thực; nó không chứng minh mọi trường dữ liệu trong response là an toàn để parse thành HTML hoặc code.
+HTTPS protects confidentiality and integrity in transit to an authenticated server; it does not prove that every data field in the response is safe to parse as HTML or code.
 
-## 10. window.name, opener và browsing context
+## 10. window.name, opener, and Browsing Context
 
-`window.name` là một giá trị gắn với browsing context và có thể được dùng để truyền dữ liệu qua điều hướng trong một số luồng. Hành vi partitioning và reset đã thay đổi theo browser/phiên bản, nên không dựa vào giả định rằng giá trị này luôn được xóa hoặc luôn được chia sẻ.
+`window.name` is a value attached to a browsing context and can be used to pass data across navigations in some flows. Partitioning and reset behaviors have changed across browsers and versions, so do not rely on assumptions that this value is always cleared or always shared.
 
-Nếu ứng dụng đọc `window.name`:
+If the application reads `window.name`:
 
 ```js
 const contextData = window.name;
 ```
 
-hãy xem nó là dữ liệu không tin cậy và kiểm tra cấu trúc trước khi dùng. Không lưu token đăng nhập hoặc bí mật lâu dài trong `window.name`.
+treat it as untrusted data and validate its structure before use. Do not store login tokens or long-lived secrets in `window.name`.
 
-Tương tự, `window.opener` và các message từ cửa sổ mở ra cần được xem xét theo ranh giới origin. Khi mở liên kết ngoài bằng `target="_blank"`, dùng `rel="noopener noreferrer"` phù hợp để giảm quan hệ điều khiển giữa cửa sổ. Nếu ứng dụng chủ động dùng opener/postMessage, xác minh origin, source và message schema.
+Similarly, `window.opener` and messages from opened windows must be evaluated across origin boundaries. When opening external links with `target="_blank"`, use `rel="noopener noreferrer"` as appropriate to reduce window control relationships. If the application intentionally uses opener/postMessage, verify origin, source, and message schema.
 
-## 11. Source có mức độ tin cậy khác nhau
+## 11. Sources Have Different Trust Levels
 
-Không phải mọi source đều giống nhau. Khi threat model, hãy ghi rõ ai có thể kiểm soát và bằng cách nào:
+Not all sources are alike. When threat modeling, explicitly document who can control them and how:
 
-| Source | Ai có thể ảnh hưởng? | Mức tin cậy ban đầu |
+| Source | Who Can Influence It? | Initial Trust Level |
 | --- | --- | --- |
-| Query/fragment | Người gửi URL, người dùng, trang điều hướng | Không tin cậy |
-| Form input/file name | Người dùng hiện tại | Không tin cậy |
-| postMessage | Cửa sổ/iframe gửi message | Không tin cậy cho tới khi xác minh origin, source và schema |
-| localStorage/IndexedDB | Script cùng origin, người dùng, extension, dữ liệu phiên cũ | Không tin cậy |
-| DOM data attributes | Server template, CMS, người dùng hoặc script khác | Phụ thuộc nguồn tạo; thường cần xác minh |
-| API response | Server, dữ liệu người dùng/đối tác được server lưu | Xác minh schema; nội dung text vẫn không tin cậy cho HTML |
-| document.referrer | Trang trước và chính sách browser | Không dùng để xác thực |
-| window.name | Browsing context và luồng điều hướng | Không tin cậy |
+| Query/fragment | URL sender, user, navigating page | Untrusted |
+| Form input/file name | Current user | Untrusted |
+| postMessage | Sending window/iframe | Untrusted until origin, source, and schema are verified |
+| localStorage/IndexedDB | Same-origin scripts, user, extensions, old session data | Untrusted |
+| DOM data attributes | Server templates, CMS, users, or other scripts | Depends on creation source; usually requires verification |
+| API response | Server, user/partner data stored by server | Verify schema; text content remains untrusted for HTML |
+| document.referrer | Previous page and browser policy | Do not use for authentication |
+| window.name | Browsing context and navigation flows | Untrusted |
 
-“Không tin cậy” không có nghĩa dữ liệu chắc chắn độc hại. Nó có nghĩa code không được giả định dữ liệu đáp ứng quy tắc của sink hoặc quyền nghiệp vụ nếu chưa kiểm tra.
+“Untrusted” does not mean the data is definitely malicious. It means the code must not assume the data satisfies sink rules or business permissions without verification.
 
-## 12. Canonicalization và validation tại source
+## 12. Canonicalization and Validation at the Source
 
-Một source có thể có nhiều cách biểu diễn: percent-encoding, Unicode, chữ hoa/thường, dấu phân cách hoặc kiểu dữ liệu khác nhau. Ứng dụng cần chuẩn hóa theo giao thức trước khi áp dụng allowlist.
+A source can have multiple representations: percent-encoding, Unicode, uppercase/lowercase, delimiters, or differing data types. The application must normalize according to the protocol before applying an allowlist.
 
-Ví dụ kiểm tra tab:
+Example validating a tab:
 
 ```js
 const params = new URLSearchParams(location.search);
@@ -362,7 +362,7 @@ const activeTab = allowedTabs.has(requestedTab)
 showTab(activeTab);
 ```
 
-Ví dụ kiểm tra URL đích:
+Example validating a destination URL:
 
 ```js
 function parseAllowedDestination(rawValue) {
@@ -373,75 +373,75 @@ function parseAllowedDestination(rawValue) {
   ]);
 
   if (url.protocol !== "https:") {
-    throw new Error("Scheme không được phép");
+    throw new Error("Disallowed scheme");
   }
   if (!allowedOrigins.has(url.origin)) {
-    throw new Error("Origin không được phép");
+    throw new Error("Disallowed origin");
   }
   if (url.username || url.password) {
-    throw new Error("Không chấp nhận userinfo trong URL");
+    throw new Error("Userinfo in URL is not accepted");
   }
 
   return url;
 }
 ```
 
-Validation phải dựa trên mục đích:
+Validation must be purpose-driven:
 
-- Enum: allowlist chính xác.
-- Số: parse thành number, kiểm tra integer/range.
-- Boolean: chỉ chấp nhận biểu diễn được định nghĩa; không dùng truthiness của chuỗi.
-- URL: parse bằng URL API, kiểm tra scheme/origin/port/path theo nghiệp vụ.
-- Message: kiểm tra origin/source/schema/type/size.
-- JSON/storage: parse có xử lý lỗi và kiểm tra schema.
+- Enum: exact allowlist.
+- Number: parse into a number, verify integer/range.
+- Boolean: accept only defined representations; do not rely on string truthiness.
+- URL: parse using the URL API, validate scheme/origin/port/path per business rules.
+- Message: validate origin/source/schema/type/size.
+- JSON/storage: parse with error handling and validate schema.
 
-Validation ở source giúp loại bỏ dữ liệu không hợp lệ cho nghiệp vụ, nhưng **không thay output encoding hoặc chọn sink an toàn**. Một tên hiển thị hợp lệ vẫn phải được hiển thị như text, không phải HTML.
+Validation at the source eliminates invalid business data, yet **does not replace output encoding or choosing a safe sink**. A valid display name must still be rendered as text, not HTML.
 
-## 13. Không nhầm source với sink
+## 13. Do Not Confuse Sources with Sinks
 
-Trong code review, các API có thể xuất hiện ở cả hai vai trò tùy luồng:
+In code review, APIs can appear in either role depending on the flow:
 
-| API/thuộc tính | Vai trò thường gặp | Ghi chú |
+| API/Property | Common Role | Notes |
 | --- | --- | --- |
-| `location.search` | Source | Dữ liệu từ URL |
-| `location.hash` | Source | Dữ liệu fragment |
-| `event.data` | Source | Payload của postMessage |
-| `localStorage.getItem` | Source | Dữ liệu lưu trữ |
-| `element.value` | Source | Giá trị form |
-| `element.dataset` | Source | Giá trị data attribute |
-| `innerHTML` | Sink | Parse chuỗi thành HTML |
-| `outerHTML` | Sink | Parse và thay node |
-| `insertAdjacentHTML` | Sink | Parse HTML rồi chèn |
-| `textContent` | Thường là text sink an toàn | Không parse thành HTML trong phần tử thông thường |
-| `element.href` | Sink/đích điều hướng | Cần validate URL trước khi gán |
-| `setAttribute` | Phụ thuộc thuộc tính | Tên và ngữ nghĩa attribute quyết định rủi ro |
-| `eval` / `Function` | Sink thực thi code | Không dùng dữ liệu không tin cậy |
+| `location.search` | Source | Data from URL |
+| `location.hash` | Source | Fragment data |
+| `event.data` | Source | `postMessage` payload |
+| `localStorage.getItem` | Source | Stored data |
+| `element.value` | Source | Form value |
+| `element.dataset` | Source | Data attribute value |
+| `innerHTML` | Sink | Parses string as HTML |
+| `outerHTML` | Sink | Parses and replaces node |
+| `insertAdjacentHTML` | Sink | Parses HTML and inserts |
+| `textContent` | Usually a safe text sink | Does not parse as HTML in ordinary elements |
+| `element.href` | Sink/navigation target | Must validate URL before assignment |
+| `setAttribute` | Attribute-dependent | Attribute name and semantics determine risk |
+| `eval` / `Function` | Code execution sink | Do not use untrusted data |
 
-Một biến có thể vừa là output của bước trước vừa là source cho bước sau. Ví dụ dữ liệu đọc từ API được ghi vào localStorage, rồi lần mở trang sau lại được đọc ra. Hãy theo dõi **provenance** (nguồn gốc dữ liệu) qua các lần lưu/đọc, không chỉ theo tên biến.
+A variable can be both the output of an earlier step and the source for a later step. For example, data read from an API is written to localStorage, then read back on a subsequent page load. Trace **data provenance** across write/read cycles, not just variable names.
 
-## 14. Phương pháp rà soát source trong codebase
+## 14. Methodology for Reviewing Sources in a Codebase
 
-Một quy trình thực tế:
+A practical process:
 
-1. **Tìm API source.** Search `location.`, `document.referrer`, `postMessage`, `localStorage`, `sessionStorage`, `indexedDB`, `window.name`, `.value`, `dataset` và response parsing.
-2. **Ghi nơi dữ liệu đi vào.** Với mỗi source, ghi ai kiểm soát, có cần đăng nhập không, dữ liệu tồn tại bao lâu và có thể sửa ở client không.
-3. **Theo dõi transform.** Tìm decode, parse, concatenate, template, mapping, storage và event handler.
-4. **Tìm sink.** Rà soát HTML parser, JS execution, URL attributes, CSS, navigation và API thay đổi trạng thái.
-5. **Đánh giá ngữ cảnh.** Cùng một dữ liệu có thể an toàn khi hiển thị text nhưng nguy hiểm khi dùng làm HTML hoặc URL.
-6. **Kiểm tra trust boundary.** Kiểm tra origin, source window, session, quyền API và server authorization khi có liên quan.
-7. **Sửa ở đúng nơi.** Chọn safe sink trước; validate theo nghiệp vụ; sanitizer/Trusted Types/CSP là các lớp bổ sung khi cần.
+1. **Locate source APIs.** Search for `location.`, `document.referrer`, `postMessage`, `localStorage`, `sessionStorage`, `indexedDB`, `window.name`, `.value`, `dataset`, and response parsing.
+2. **Document where data enters.** For each source, record who controls it, whether login is required, how long the data persists, and whether it can be modified client-side.
+3. **Trace transforms.** Find decoding, parsing, concatenation, templates, mapping, storage, and event handlers.
+4. **Locate sinks.** Inspect HTML parsers, JS execution, URL attributes, CSS, navigation, and state-changing APIs.
+5. **Evaluate context.** The same data may be safe when displayed as text yet dangerous when used as HTML or a URL.
+6. **Check trust boundaries.** Verify origin, source window, session, API permissions, and server authorization where relevant.
+7. **Fix in the right place.** Choose safe sinks first; validate per business rules; sanitizers, Trusted Types, and CSP are additional layers when needed.
 
-Không chỉ search chuỗi `innerHTML` rồi kết luận hết DOM XSS. Wrapper, framework binding, thư viện bên thứ ba và các luồng gián tiếp có thể che source hoặc sink.
+Do not just search for the string `innerHTML` and conclude you have found all DOM XSS. Wrappers, framework bindings, third-party libraries, and indirect flows can obscure sources or sinks.
 
-## 15. Thực hành: theo dõi DOM source bằng DevTools
+## 15. Practice: Tracing DOM Sources with DevTools
 
-Thực hiện trên một trang lab do bạn kiểm soát. Dùng dữ liệu hiển thị vô hại; không cần payload thực thi JavaScript.
+Perform this on a lab page you control. Use harmless display data; no JavaScript execution payload is needed.
 
-### Bước 1 — Tạo trang thử nghiệm
+### Step 1 — Create the Test Page
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <meta charset="utf-8">
   <title>DOM source lab</title>
   <h1 id="welcome"></h1>
@@ -462,26 +462,26 @@ Thực hiện trên một trang lab do bạn kiểm soát. Dùng dữ liệu hi�
 </html>
 ```
 
-Mở trang với query và fragment có ký tự đặc biệt nhưng vô hại, ví dụ:
+Open the page with a query and fragment containing special but harmless characters, for example:
 
 ```text
 ?q=DOM%20source%20test#tab=profile
 ```
 
-Quan sát rằng query và fragment đều đọc được bằng JavaScript, nhưng fragment không nằm trong request HTTP thông thường tới server.
+Observe that both the query and fragment are readable by JavaScript, yet the fragment is not included in normal HTTP requests to the server.
 
-### Bước 2 — Đặt breakpoint ở source
+### Step 2 — Set Breakpoints at Sources
 
-Trong DevTools → Sources:
+In DevTools → Sources:
 
-1. Đặt breakpoint tại dòng đọc `location.search`.
-2. Tải lại trang với một query khác.
-3. Quan sát giá trị `params` và kết quả `params.get("q")`.
-4. Đặt breakpoint tại dòng đọc `location.hash` và so sánh.
+1. Set a breakpoint on the line reading `location.search`.
+2. Reload the page with a different query.
+3. Inspect the `params` value and the result of `params.get("q")`.
+4. Set a breakpoint on the line reading `location.hash` and compare.
 
-### Bước 3 — Kiểm tra storage và message
+### Step 3 — Inspect Storage and Messages
 
-Trong Console, tạo một giá trị thử nghiệm trong storage rồi đọc lại:
+In the Console, create a test value in storage and read it back:
 
 ```js
 localStorage.setItem("demo", JSON.stringify({ label: "Storage test" }));
@@ -489,13 +489,13 @@ const value = JSON.parse(localStorage.getItem("demo") ?? "null");
 console.log(value);
 ```
 
-Thử thay giá trị trong Application → Local Storage và tải lại. Điều này minh họa dữ liệu storage có thể thay đổi độc lập với code hiện tại.
+Try modifying the value in Application → Local Storage and reloading. This demonstrates that storage data can change independently of the current code.
 
-Nếu trang có iframe lab, gửi message có cấu trúc và quan sát `event.origin`, `event.source`, `event.data`. Không dùng `"*"` làm targetOrigin khi gửi dữ liệu nhạy cảm.
+If the page has a lab iframe, send a structured message and inspect `event.origin`, `event.source`, and `event.data`. Do not use `"*"` as targetOrigin when sending sensitive data.
 
-### Bước 4 — Theo source tới sink
+### Step 4 — Trace Source to Sink
 
-Tìm trong code các API sink như:
+Search the code for sink APIs such as:
 
 ```text
 innerHTML
@@ -510,45 +510,45 @@ setInterval("...")
 href / src / action
 ```
 
-Với từng luồng, ghi source, transform và sink. Nếu mục tiêu chỉ hiển thị text, đổi sang `textContent` hoặc API DOM có cấu trúc. Nếu mục tiêu là URL, parse và allowlist URL; nếu mục tiêu là rich HTML, dùng sanitizer được duy trì và chính sách phù hợp.
+For each flow, record the source, transform, and sink. If the goal is only to display text, switch to `textContent` or structured DOM APIs. If the goal is a URL, parse and allowlist the URL; if the goal is rich HTML, use a maintained sanitizer and an appropriate policy.
 
-### Bước 5 — Ghi kết quả
+### Step 5 — Record Findings
 
-| Trường | Nội dung cần ghi |
+| Field | What to Record |
 | --- | --- |
-| Source | API/thuộc tính và vị trí code |
-| Người kiểm soát | User, trang ngoài, server, extension hay script cùng origin |
-| Transform | Decode, parse, concat, storage hoặc mapping |
-| Sink | HTML, JS, URL, CSS, navigation hay API |
+| Source | API/property and code location |
+| Controller | User, external page, server, extension, or same-origin script |
+| Transform | Decode, parse, concat, storage, or mapping |
+| Sink | HTML, JS, URL, CSS, navigation, or API |
 | Validation | Schema, enum, URL policy, origin/source check |
-| Biện pháp | Safe sink, output encoding, sanitizer, CSP, Trusted Types hoặc server check |
-| Kết quả | Dữ liệu hiển thị đúng ngữ nghĩa và không tạo markup/hành động ngoài ý muốn |
+| Remediation | Safe sink, output encoding, sanitizer, CSP, Trusted Types, or server check |
+| Result | Data displays with proper semantics and creates no unintended markup/actions |
 
-## 16. Những ngộ nhận thường gặp
+## 16. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Source là lỗ hổng.” | Source chỉ là điểm dữ liệu đi vào; cần phân tích khả năng kiểm soát và sink cuối. |
-| “Fragment không gửi lên server nên an toàn.” | JavaScript vẫn đọc được `location.hash` và có thể đưa nó vào sink. |
-| “URLSearchParams đã sanitize dữ liệu.” | Nó parse query; không xác thực nghiệp vụ hoặc encode cho HTML. |
-| “Dữ liệu từ API của chính mình luôn tin cậy.” | API có thể trả nội dung do người dùng/đối tác kiểm soát. |
-| “JSON.parse làm dữ liệu an toàn.” | Nó chỉ parse cú pháp JSON; schema và ngữ nghĩa vẫn cần kiểm tra. |
-| “postMessage từ partner origin là an toàn.” | Cần kiểm tra source, schema và xử lý payload theo đúng sink. |
-| “localStorage thuộc origin nên không thể bị sửa.” | Script cùng origin, extension hoặc người dùng có thể thay đổi dữ liệu. |
-| “textContent luôn làm dữ liệu sạch.” | Nó là sink phù hợp để hiển thị text; dữ liệu đọc lại vẫn có thể không an toàn cho sink khác. |
-| “Chỉ cần tìm innerHTML là tìm đủ DOM XSS.” | Có nhiều sink, wrapper, framework binding và đường dữ liệu gián tiếp. |
+| “A source is a vulnerability.” | A source is only where data enters; controllability and the final sink must be analyzed. |
+| “Fragments are not sent to the server, so they are safe.” | JavaScript can still read `location.hash` and pass it into a sink. |
+| “URLSearchParams sanitizes data.” | It parses the query; it does not validate business logic or encode for HTML. |
+| “Data from our own API is always trustworthy.” | APIs may return content controlled by users or partners. |
+| “JSON.parse makes data safe.” | It only parses JSON syntax; schema and semantics still require validation. |
+| “postMessage from a partner origin is safe.” | You must check source, schema, and handle the payload according to the sink. |
+| “localStorage belongs to the origin, so it cannot be modified.” | Same-origin scripts, extensions, or the user can alter the data. |
+| “textContent always cleans data.” | It is an appropriate sink for displaying text; data read back from it may still be unsafe for other sinks. |
+| “Searching only for innerHTML finds all DOM XSS.” | There are many sinks, wrappers, framework bindings, and indirect data paths. |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. DOM source là gì và vì sao source tự nó chưa phải lỗ hổng?
-2. Phân biệt source, transform và sink bằng một ví dụ lấy dữ liệu từ query.
-3. Vì sao `location.hash` vẫn là source dù không được gửi trong HTTP request?
-4. URLSearchParams giải quyết việc gì và không giải quyết việc gì?
-5. Vì sao `document.referrer` không phải bằng chứng xác thực?
-6. Khi nhận `postMessage`, cần kiểm tra những thuộc tính nào trước khi sử dụng dữ liệu?
-7. Vì sao dữ liệu trong localStorage và API response vẫn cần xác thực?
-8. DOM clobbering có thể ảnh hưởng code dựa trên `id`/`name` như thế nào?
-9. Vì sao validation tại source không thay thế việc chọn safe sink?
-10. Làm thế nào lần theo một source gián tiếp đã được lưu trong storage rồi dùng ở lần tải trang sau?
+1. What is a DOM source and why is a source not a vulnerability by itself?
+2. Distinguish source, transform, and sink using an example that reads data from a query.
+3. Why is `location.hash` still a source even though it is not sent in HTTP requests?
+4. What does URLSearchParams solve and what does it not solve?
+5. Why is `document.referrer` not proof of authentication?
+6. When receiving `postMessage`, which properties must be checked before using the data?
+7. Why do data in localStorage and API responses still require validation?
+8. How can DOM clobbering affect code that relies on `id`/`name`?
+9. Why does validation at the source not replace choosing a safe sink?
+10. How do you trace an indirect source that was stored in storage and used on a subsequent page load?
 
-**Ghi nhớ:** DOM source là nơi dữ liệu đi vào JavaScript của trang: URL, referrer, message, storage, DOM, form hoặc API. Source chỉ trở thành một phần của lỗ hổng khi dữ liệu có thể bị kiểm soát đi tới sink không an toàn. Hãy xác định người kiểm soát dữ liệu, theo dõi provenance qua các bước parse/transform/lưu trữ, xác thực theo nghiệp vụ và chọn sink đúng ngữ nghĩa. Với HTML, ưu tiên text API hoặc sanitizer; với URL, parse và allowlist; với message, kiểm tra origin/source/schema; và luôn giữ authorization ở server.
+**Key takeaway:** A DOM source is where data enters a page's JavaScript: URL, referrer, messages, storage, DOM, forms, or APIs. A source becomes part of a vulnerability only when controllable data reaches an unsafe sink. Identify who controls the data, trace provenance across parsing/transform/storage steps, validate against business rules, and choose semantically appropriate sinks. For HTML, prefer text APIs or sanitizers; for URLs, parse and allowlist; for messages, verify origin/source/schema; and always keep authorization on the server.

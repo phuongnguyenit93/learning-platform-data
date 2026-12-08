@@ -1,25 +1,25 @@
-# Đồng bộ dữ liệu PostgreSQL sang Elasticsearch bằng outbox hoặc CDC
+# Synchronizing PostgreSQL Data to Elasticsearch Using Outbox or CDC
 
-Trong lab này, bạn xây dựng một luồng đồng bộ từ PostgreSQL sang Elasticsearch. PostgreSQL là nguồn dữ liệu chuẩn (source of truth); Elasticsearch giữ bản chiếu document phục vụ tìm kiếm và phân tích. Mỗi thay đổi nghiệp vụ được ghi nhận bằng transactional outbox hoặc được capture qua Change Data Capture (CDC), sau đó chuyển thành thao tác index/update/delete ở Elasticsearch.
+In this lab, you build a synchronization pipeline from PostgreSQL to Elasticsearch. PostgreSQL is the source of truth; Elasticsearch holds a document projection for search and analytics. Every business change is recorded via a transactional outbox or captured via Change Data Capture (CDC), then translated into index/update/delete operations in Elasticsearch.
 
-Lab tập trung vào các yêu cầu khiến hệ thống đồng bộ đáng tin cậy: ghi dữ liệu và event trong cùng transaction, document ID ổn định, source version để chống ghi đè dữ liệu cũ, xử lý duplicate, retry theo từng item, checkpoint bền vững, tombstone cho delete và đối soát dữ liệu. Bạn sẽ thực hiện luồng outbox polling trước; phần cuối mô tả cách thay polling relay bằng Debezium CDC.
+The lab focuses on the requirements that make a synchronization pipeline reliable: writing data and events in the same transaction, stable document IDs, source versions to prevent stale writes from overwriting newer data, duplicate handling, per-item retries, durable checkpoints, tombstones for deletes, and data reconciliation. You will implement the outbox polling flow first; the final section describes replacing the polling relay with Debezium CDC.
 
-## 1. Mục tiêu và kiến trúc lab
+## 1. Lab Objectives and Architecture
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you can:
 
-- Thiết kế bảng `outbox_events` và ghi event nguyên tử cùng transaction nghiệp vụ.
-- Tạo index Elasticsearch với mapping phù hợp và alias đọc/ghi.
-- Đọc event theo batch bằng lease, không để nhiều worker xử lý cùng event đồng thời.
-- Ghi bulk document với external versioning để event cũ không ghi đè trạng thái mới.
-- Retry lỗi tạm thời, đưa lỗi dữ liệu vào dead-letter queue (DLQ) và theo dõi checkpoint.
-- Xử lý delete bằng tombstone để tránh document cũ xuất hiện trở lại.
-- Kiểm tra tính đầy đủ và độ trễ đồng bộ.
-- So sánh polling outbox với Debezium CDC.
+- Design the `outbox_events` table and write events atomically within the business transaction.
+- Create an Elasticsearch index with appropriate mapping and read/write aliases.
+- Claim events in batches using leases so multiple workers do not process the same event concurrently.
+- Write bulk documents with external versioning so older events do not overwrite newer state.
+- Retry transient errors, route data errors to a dead-letter queue (DLQ), and track checkpoints.
+- Handle deletes with tombstones to prevent deleted documents from reappearing.
+- Verify completeness and synchronization lag.
+- Compare polling outbox against Debezium CDC.
 
 ```mermaid
 flowchart TD
-    APP[Spring Boot / service nghiệp vụ] --> TX[PostgreSQL transaction]
+    APP[Spring Boot / business service] --> TX[PostgreSQL transaction]
     TX --> P[(products table)]
     TX --> O[(outbox_events table)]
     O --> R[Outbox relay]
@@ -33,21 +33,21 @@ flowchart TD
     C --> B
 ```
 
-Có hai lựa chọn triển khai:
+There are two implementation options:
 
-| Cách | Cơ chế | Khi phù hợp |
+| Approach | Mechanism | When Appropriate |
 |---|---|---|
-| Transactional outbox + polling relay | Ứng dụng ghi event vào PostgreSQL; worker claim event và gửi sang Elasticsearch | Lab nhỏ, ít hạ tầng, cần kiểm soát retry/checkpoint trực tiếp |
-| Transactional outbox + Debezium CDC | Debezium đọc WAL của PostgreSQL và phát event từ outbox sang Kafka | Throughput lớn, cần streaming bền vững và tách producer/consumer |
-| CDC trực tiếp bảng nghiệp vụ | Debezium capture insert/update/delete của bảng nguồn | Có thể chấp nhận event theo cấu trúc row change và tự xử lý transform |
+| Transactional outbox + polling relay | Application writes events to PostgreSQL; worker claims events and sends them to Elasticsearch | Small labs, minimal infrastructure, direct control over retries/checkpoints |
+| Transactional outbox + Debezium CDC | Debezium reads PostgreSQL WAL and emits outbox events to Kafka | High throughput, durable streaming, decoupled producer/consumer |
+| Direct CDC on business tables | Debezium captures source table inserts/updates/deletes | Can accept row-change event structures and handle transformations |
 
-Không chạy polling relay và Debezium cùng publish một bảng outbox trừ khi chủ đích thiết kế hai consumer độc lập. Nếu cả hai cùng ghi một index, event sẽ bị lặp; idempotency giảm tác hại nhưng không thay thế ownership rõ ràng.
+Do not run both a polling relay and Debezium publishing from the same outbox table unless two independent consumers are explicitly intended. If both write to the same index, events will be duplicated; idempotency reduces harm but does not replace clear ownership.
 
-## 2. Chuẩn bị môi trường local
+## 2. Preparing the Local Environment
 
-Ví dụ sử dụng PostgreSQL 16 và Elasticsearch 8.17.4. Có thể thay bằng các phiên bản tương thích mà dự án đang dùng. Cấu hình dưới đây chỉ dành cho máy local cô lập; Elasticsearch tắt security để giảm bước thiết lập. Không dùng cấu hình này cho staging hoặc production.
+The example uses PostgreSQL 16 and Elasticsearch 8.17.4. You may substitute compatible versions used by your project. The configuration below is strictly for an isolated local machine; Elasticsearch disables security to minimize setup steps. Do not use this configuration for staging or production.
 
-Tạo file `compose.yaml`:
+Create `compose.yaml`:
 
 ```yaml
 services:
@@ -76,37 +76,37 @@ services:
     ports:
       - "9200:9200"
     volumes:
-      - es-data:/usr/share/elasticsearch/data
+      - es-data:/var/share/elasticsearch/data
 
 volumes:
   pg-data:
   es-data:
 ```
 
-Khởi động:
+Start the services:
 
 ```bash
 docker compose up -d
 docker compose ps
 ```
 
-Kiểm tra PostgreSQL và Elasticsearch:
+Check PostgreSQL and Elasticsearch:
 
 ```bash
 docker compose exec postgres pg_isready -U catalog_app -d catalog
 curl http://localhost:9200
 ```
 
-Nếu Docker chạy trên Linux và Elasticsearch báo giới hạn memory map thấp, đặt `vm.max_map_count` theo yêu cầu của phiên bản Elasticsearch trên host. Kiểm tra log khi container chưa healthy:
+If Docker runs on Linux and Elasticsearch reports a low memory map limit, set `vm.max_map_count` as required by your Elasticsearch version on the host. Inspect logs if a container is not healthy:
 
 ```bash
 docker compose logs postgres
 docker compose logs elasticsearch
 ```
 
-## 3. Tạo schema PostgreSQL
+## 3. Creating the PostgreSQL Schema
 
-Bảng `products` lưu trạng thái nghiệp vụ hiện tại. Bảng `outbox_events` lưu event bất biến được tạo trong cùng transaction với thay đổi sản phẩm. Mỗi event có `aggregate_version` tăng đơn điệu theo từng sản phẩm.
+The `products` table stores current business state. The `outbox_events` table stores immutable events created in the same transaction as product changes. Each event has a monotonically increasing `aggregate_version` per product.
 
 ```sql
 CREATE TABLE products (
@@ -147,17 +147,17 @@ CREATE INDEX outbox_aggregate_order_idx
     WHERE published_at IS NULL;
 ```
 
-PostgreSQL 13 trở lên có sẵn `gen_random_uuid()`. Nếu dùng phiên bản cũ hơn, kiểm tra và cài extension cung cấp hàm này. `event_id` nhận diện một event; `aggregate_id` là ID của sản phẩm; `aggregate_version` xác định thứ tự thay đổi của cùng sản phẩm.
+PostgreSQL 13 and above include `gen_random_uuid()` built-in. On older versions, verify and install the extension providing this function. `event_id` identifies a single event; `aggregate_id` is the product ID; `aggregate_version` defines change ordering for that product.
 
-Các cột `published_at`, lease, attempts và retry schedule phục vụ polling relay. Nếu chọn Debezium Outbox Event Router, nên dùng bảng outbox append-only riêng, không cập nhật các cột lease/ack trên bảng event được connector capture; phần CDC ở mục 14 giải thích khác biệt này.
+The `published_at`, lease, attempts, and retry schedule columns support the polling relay. If choosing the Debezium Outbox Event Router, use a separate append-only outbox table rather than updating lease/ack columns on a table captured by the connector; the CDC section in Section 12 explains this difference.
 
-## 4. Ghi dữ liệu và outbox trong cùng transaction
+## 4. Writing Data and Outbox Events in the Same Transaction
 
-Điểm cốt lõi của transactional outbox là thay đổi nghiệp vụ và event phải commit hoặc rollback cùng nhau. Không ghi PostgreSQL xong rồi gọi Elasticsearch trực tiếp trong cùng request HTTP như một dual-write tùy tiện: hai hệ thống không chia sẻ transaction ACID, nên một bên có thể thành công trong khi bên kia thất bại.
+The core principle of transactional outbox is that business changes and events commit or roll back together. Do not write to PostgreSQL and then call Elasticsearch directly inside the same HTTP request as an ad-hoc dual-write: two systems do not share an ACID transaction, so one side can succeed while the other fails.
 
-### Upsert sản phẩm
+### Upserting a Product
 
-CTE dưới đây vừa insert/update `products`, vừa tạo event chứa full document state:
+The CTE below both inserts/updates `products` and creates an event containing the full document state:
 
 ```sql
 WITH changed AS (
@@ -197,11 +197,11 @@ SELECT
 FROM changed;
 ```
 
-Chạy câu lệnh nhiều lần với cùng `product_id`: `version` tăng mỗi lần cập nhật. Unique constraint trên `(aggregate_type, aggregate_id, aggregate_version)` ngăn tạo hai event khác nhau cho cùng một version. Trong ứng dụng thật, truyền dữ liệu bằng prepared statement hoặc repository; không ghép chuỗi SQL từ input.
+Run the statement multiple times with the same `product_id`: `version` increments on every update. The unique constraint on `(aggregate_type, aggregate_id, aggregate_version)` prevents creating two distinct events for the same version. In a real application, pass parameters via prepared statements or repositories; never concatenate SQL strings from user input.
 
-### Delete theo kiểu soft delete
+### Soft Delete
 
-Trong lab này, delete được biểu diễn thành tombstone document. PostgreSQL đánh dấu `deleted=true`, tăng version và ghi event `DELETE`:
+In this lab, deletion is represented as a tombstone document. PostgreSQL marks `deleted=true`, increments the version, and writes a `DELETE` event:
 
 ```sql
 WITH changed AS (
@@ -230,15 +230,15 @@ SELECT
 FROM changed;
 ```
 
-Nếu sản phẩm đã được xóa, câu lệnh không tạo event mới. Tombstone được giữ trong Elasticsearch để một event update cũ đến trễ không thể tạo lại sản phẩm. Khi ứng dụng cần xóa vật lý, chỉ cleanup sau khi replay horizon và retention của event cũ đã kết thúc.
+If the product is already deleted, the statement emits no new event. The tombstone is kept in Elasticsearch so an older delayed update event cannot recreate the product. When the application requires physical deletion, clean up only after the replay horizon and retention period of older events have elapsed.
 
-### Vì sao event chứa full state?
+### Why Do Events Contain Full State?
 
-Event full state giúp consumer ghi đè document bằng trạng thái hoàn chỉnh, thuận tiện cho retry và replay. Event delta chỉ chứa field thay đổi tiết kiệm dung lượng hơn, nhưng yêu cầu giữ thứ tự nghiêm ngặt, xử lý gap và áp dụng patch đúng trạng thái trước đó. Với lab này, dùng full state để đơn giản hóa idempotency.
+Full-state events let the consumer overwrite the document with a complete state, simplifying retries and replays. Delta events containing only changed fields save space, but require strict ordering, gap handling, and patching against exact prior state. For this lab, full state is used to simplify idempotency.
 
-## 5. Tạo index và alias trong Elasticsearch
+## 5. Creating the Index and Aliases in Elasticsearch
 
-Tạo index với mapping được khai báo trước. `source_version` lưu version nghiệp vụ; `deleted` hỗ trợ tombstone; `price` dùng `scaled_float` với hai chữ số thập phân.
+Create an index with an explicit mapping. `source_version` stores the business version; `deleted` supports tombstones; `price` uses `scaled_float` with two decimal places.
 
 ```http
 PUT products-v1
@@ -271,9 +271,9 @@ PUT products-v1
 }
 ```
 
-Số shard/replica trên chỉ phù hợp lab một node. Production cần replica, shard count, refresh interval, lifecycle và analyzer dựa trên tải thực tế.
+The shard/replica count above is suitable only for a single-node lab. Production requires replicas, shard counts, refresh intervals, lifecycle policies, and analyzers sized to actual workload.
 
-Tạo alias đọc và ghi:
+Create read and write aliases:
 
 ```http
 POST _aliases
@@ -296,9 +296,9 @@ POST _aliases
 }
 ```
 
-Ứng dụng tìm kiếm qua `products-read`; relay ghi qua `products-write`. Trong Elasticsearch, alias chỉ định tuyến request. Nó không tự lọc tombstone, vì vậy query ứng dụng cần thêm `deleted=false`.
+The application searches via `products-read`; the relay writes via `products-write`. In Elasticsearch, an alias only routes requests. It does not filter tombstones automatically, so application queries must add `deleted=false`.
 
-Kiểm tra:
+Verify:
 
 ```http
 GET _alias/products-read
@@ -307,11 +307,11 @@ GET products-v1/_mapping
 GET _cluster/health
 ```
 
-## 6. Claim event bằng lease và giữ thứ tự theo sản phẩm
+## 6. Claiming Events by Lease and Preserving Per-Product Ordering
 
-Polling relay cần claim event để nhiều worker có thể chạy đồng thời mà không xử lý trùng cùng một event. Lease có thời hạn cho phép worker khác tiếp quản nếu worker hiện tại bị dừng đột ngột.
+The polling relay needs to claim events so multiple workers can run concurrently without processing the same event twice. A timed lease lets another worker take over if the current worker stops unexpectedly.
 
-Trước khi publish, relay claim một batch trong transaction ngắn:
+Before publishing, the relay claims a batch in a short transaction:
 
 ```sql
 WITH candidates AS (
@@ -343,17 +343,17 @@ WHERE e.event_id = c.event_id
 RETURNING e.*;
 ```
 
-`:worker_id` là named parameter do ứng dụng truyền vào. Commit transaction claim ngay sau khi lấy batch; không giữ row lock PostgreSQL trong lúc gọi Elasticsearch. `lease_token` nhận diện lần claim cụ thể, tránh worker cũ ack nhầm sau khi lease hết hạn và event đã được worker khác claim lại.
+`:worker_id` is a named parameter supplied by the application. Commit the claim transaction immediately after fetching the batch; do not hold a PostgreSQL row lock while calling Elasticsearch. `lease_token` identifies the specific claim instance, preventing a stale worker from mistakenly acknowledging an event after its lease expired and another worker reclaimed it.
 
-Điều kiện `NOT EXISTS` ngăn claim event version mới khi còn event version cũ chưa được publish cho cùng aggregate. Nếu một event bị dead-letter, event tiếp theo của cùng sản phẩm sẽ bị chặn cho đến khi người vận hành sửa/replay hoặc quyết định bỏ qua có audit. Đây là đánh đổi có chủ ý để không làm sai thứ tự trạng thái.
+The `NOT EXISTS` condition prevents claiming a newer version event while an older version event for the same aggregate remains unpublished. If an event is dead-lettered, subsequent events for that same product are blocked until an operator fixes/replays it or makes an audited decision to skip it. This is a deliberate trade-off to avoid corrupting state ordering.
 
-Lease hai phút chỉ là ví dụ. Chọn thời hạn lớn hơn thời gian xử lý batch thông thường; nếu request có thể kéo dài, gia hạn lease trước khi hết hạn. Không claim batch lớn đến mức lease hết trước khi worker xử lý xong.
+A two-minute lease is only an example. Choose a lease duration longer than normal batch processing time; if requests may run longer, renew the lease before expiration. Do not claim batches so large that the lease expires before the worker finishes processing them.
 
-## 7. Chuyển event thành Bulk API request
+## 7. Translating Events into Bulk API Requests
 
-Mỗi event được chuyển thành một cặp dòng NDJSON: action metadata và document source. Dùng `_id` bằng `aggregate_id` và `version` bằng `aggregate_version`.
+Each event is translated into a pair of NDJSON lines: action metadata and document source. Use `_id` equal to `aggregate_id` and `version` equal to `aggregate_version`.
 
-Ví dụ upsert version 1:
+Example upsert version 1:
 
 ```http
 POST _bulk
@@ -361,7 +361,7 @@ POST _bulk
 {"product_id":"p-100","name":"Mechanical Keyboard","price":129.90,"status":"ACTIVE","deleted":false,"source_version":1,"updated_at":"2026-11-29T10:00:00Z"}
 ```
 
-Ví dụ tombstone version 2:
+Example tombstone version 2:
 
 ```http
 POST _bulk
@@ -369,28 +369,28 @@ POST _bulk
 {"product_id":"p-100","source_version":2,"deleted":true,"updated_at":"2026-11-29T10:10:00Z"}
 ```
 
-`external_gte` chấp nhận version lớn hơn hoặc bằng version đang có. Vì vậy, event lặp cùng version có thể được áp dụng lại; payload của một aggregate version phải bất biến và luôn giống nhau. Event có version thấp hơn sẽ bị từ chối, tránh snapshot cũ ghi đè trạng thái mới.
+`external_gte` accepts versions greater than or equal to the existing version. Thus, duplicate events with the same version can be reapplied; the payload of a given aggregate version must remain immutable and identical. Events with a lower version are rejected, preventing stale snapshots from overwriting newer state.
 
-Bulk request phải kết thúc bằng newline sau dòng cuối. Nếu gửi nhiều event, giữ mapping thứ tự giữa từng event và từng item trong response để ack/retry đúng item.
+The Bulk request must end with a newline after the last line. When sending multiple events, preserve the positional mapping between each event and each response item so you acknowledge/retry the right items.
 
-### Xử lý response từng item
+### Handling Per-Item Responses
 
-Bulk API có thể trả HTTP 200 nhưng một số item thất bại. Relay phải kiểm tra `errors` và từng item:
+The Bulk API can return HTTP 200 while individual items fail. The relay must inspect `errors` and each item:
 
-| Kết quả item | Cách xử lý |
+| Item Result | Handling |
 |---|---|
-| 200/201 | Đánh dấu event đã publish |
-| 409 version conflict do event cũ hơn | Xác minh document hiện tại có `source_version` lớn hơn hoặc bằng event; nếu đúng, đánh dấu event cũ đã được supersede |
-| 429 hoặc 5xx tạm thời | Retry với backoff và jitter |
-| Timeout/network error | Không biết server đã xử lý hay chưa; retry bằng cùng ID và source version |
-| 400 mapping/parse error | Đưa vào DLQ, sửa schema hoặc payload trước khi replay |
-| 401/403 | Dừng worker và sửa credential/privilege; không retry liên tục |
+| 200/201 | Mark the event as published |
+| 409 version conflict from an older event | Verify the current document has `source_version` >= event; if true, mark the older event as superseded |
+| 429 or transient 5xx | Retry with backoff and jitter |
+| Timeout/network error | Unknown whether server processed it; retry with the same ID and source version |
+| 400 mapping/parse error | Route to DLQ; fix schema or payload before replaying |
+| 401/403 | Stop worker and fix credentials/privileges; do not retry continuously |
 
-Không ack cả batch chỉ vì HTTP status là 200. Nếu 99 item thành công và 1 item thất bại, ack 99 item và retry/DLQ item còn lại.
+Do not acknowledge an entire batch solely because the HTTP status is 200. If 99 items succeed and 1 item fails, acknowledge the 99 items and retry/DLQ the remaining item.
 
-## 8. Ack, retry và dead-letter
+## 8. Acknowledgment, Retry, and Dead-Lettering
 
-Sau khi item được xác nhận thành công, cập nhật `published_at` bằng event ID và lease token:
+After an item is confirmed successful, update `published_at` matching both event ID and lease token:
 
 ```sql
 UPDATE outbox_events
@@ -404,9 +404,9 @@ WHERE event_id = :event_id
   AND published_at IS NULL;
 ```
 
-Nếu update ảnh hưởng 0 row, lease có thể đã hết hạn hoặc worker không còn sở hữu event. Không cố ack bằng cách bỏ điều kiện token.
+If the update affects 0 rows, the lease may have expired or the worker no longer owns the event. Never force an acknowledgment by dropping the token condition.
 
-Với lỗi tạm thời, tính delay theo exponential backoff có jitter. Ví dụ `base=1s`, `max=5m`, tối đa 8 lần thử; các con số cần điều chỉnh theo SLO và loại lỗi. Cập nhật retry schedule:
+For transient errors, compute a delay using exponential backoff with jitter. For example, `base=1s`, `max=5m`, up to 8 attempts; tune numbers based on SLOs and error types. Update the retry schedule:
 
 ```sql
 UPDATE outbox_events
@@ -424,13 +424,13 @@ WHERE event_id = :event_id
   AND published_at IS NULL;
 ```
 
-Khi đạt số lần thử tối đa, event được đánh dấu dead-letter và cần xử lý thủ công. Giữ lại payload, event ID, aggregate ID/version và nguyên nhân đã redact. Không xóa event lỗi ngay vì cần khả năng audit và replay.
+Upon reaching max attempts, the event is marked dead-lettered and requires manual intervention. Preserve the payload, event ID, aggregate ID/version, and redacted error cause. Do not delete failed events immediately because auditability and replay are needed.
 
-Nếu event cũ bị dead-letter, các event mới của cùng aggregate vẫn bị chặn bởi ordering query. Người vận hành cần sửa dữ liệu/pipeline rồi replay event, hoặc ghi nhận quyết định skip có kiểm soát và đánh giá trạng thái cuối cùng từ PostgreSQL.
+If an older event is dead-lettered, newer events for the same aggregate remain blocked by the ordering query. Operators must fix the data/pipeline and replay the event, or record an audited skip decision and reconcile the final state from PostgreSQL.
 
-## 9. Kiểm tra dữ liệu được đồng bộ
+## 9. Verifying Synchronized Data
 
-Sau khi relay chạy, kiểm tra document qua alias đọc:
+After the relay runs, inspect documents via the read alias:
 
 ```http
 GET products-read/_search
@@ -450,15 +450,15 @@ GET products-read/_search
 }
 ```
 
-Đọc một document cụ thể:
+Fetch a specific document:
 
 ```http
 GET products-read/_doc/p-100
 ```
 
-Tombstone vẫn tồn tại nhưng query nghiệp vụ phải loại `deleted=true`. Có thể tạo filter trong repository/service hoặc một alias filter riêng cho read path; không giả định alias filter kiểm soát quyền truy cập hoặc thay thế authorization.
+Tombstones still exist, so business queries must exclude `deleted=true`. You can place the filter in the repository/service or in a filtered read alias; do not assume a filtered alias provides access control or replaces authorization.
 
-Đối chiếu PostgreSQL:
+Reconcile against PostgreSQL:
 
 ```sql
 SELECT product_id, name, price, status, deleted, version
@@ -474,77 +474,77 @@ FROM outbox_events
 WHERE dead_letter_at IS NOT NULL;
 ```
 
-Count ở PostgreSQL và Elasticsearch chỉ so sánh trực tiếp được khi áp dụng cùng filter, cùng cách tính tombstone và cùng thời điểm quan sát. Một event có thể đã được index nhưng chưa được ack do worker crash; khi đó event còn pending nhưng document đã tồn tại. Replay cùng ID/version giúp hoàn tất ack an toàn.
+Counts in PostgreSQL and Elasticsearch are directly comparable only when using the same filters, the same tombstone rules, and the same point-in-time observation. An event might already be indexed but not yet acknowledged if a worker crashed; in that case the event remains pending while the document exists. Replaying with the same ID/version completes the acknowledgment safely.
 
-## 10. Kịch bản thực hành end-to-end
+## 10. End-to-End Practice Scenarios
 
-Thực hiện lần lượt các kịch bản sau. Mỗi kịch bản cần ghi lại event ID, aggregate version, kết quả Bulk API và trạng thái outbox.
+Execute the following scenarios sequentially. For each scenario, record the event ID, aggregate version, Bulk API outcome, and outbox state.
 
-### Kịch bản A: Tạo sản phẩm
+### Scenario A: Creating a Product
 
-1. Chạy câu lệnh upsert ở mục 4 cho `p-100`.
-2. Kiểm tra PostgreSQL có sản phẩm version 1 và một outbox event `UPSERT` version 1.
-3. Chạy relay để claim và gửi bulk event.
-4. Kiểm tra outbox có `published_at` và Elasticsearch có `_id=p-100`, `source_version=1`.
-5. Search qua `products-read` với `deleted=false` phải trả sản phẩm.
+1. Run the upsert statement from Section 4 for `p-100`.
+2. Verify PostgreSQL has the product at version 1 and one `UPSERT` outbox event at version 1.
+3. Run the relay to claim and bulk-send the event.
+4. Verify the outbox has `published_at` set and Elasticsearch has `_id=p-100`, `source_version=1`.
+5. Searching via `products-read` with `deleted=false` must return the product.
 
-### Kịch bản B: Cập nhật sản phẩm
+### Scenario B: Updating a Product
 
-1. Chạy lại upsert cho `p-100` với tên hoặc giá khác.
-2. Xác nhận `products.version` tăng lên 2.
-3. Relay gửi version 2.
-4. Elasticsearch phải có `source_version=2` và giá trị mới.
+1. Re-run the upsert for `p-100` with a different name or price.
+2. Confirm `products.version` increments to 2.
+3. Have the relay send version 2.
+4. Elasticsearch must show `source_version=2` and the updated values.
 
-### Kịch bản C: Replay duplicate
+### Scenario C: Duplicate Replay
 
-1. Gửi lại cùng event version 2.
-2. Với `external_gte`, Elasticsearch chấp nhận cùng version và trạng thái document vẫn giống nhau.
-3. Relay có thể ack event lặp sau khi xác nhận response.
-4. Kiểm tra không xuất hiện document thứ hai vì `_id` ổn định.
+1. Resend the same version 2 event.
+2. With `external_gte`, Elasticsearch accepts the identical version and document state stays unchanged.
+3. The relay can safely acknowledge the duplicate event after confirming the response.
+4. Verify no second document is created thanks to the stable `_id`.
 
-### Kịch bản D: Event đến sai thứ tự
+### Scenario D: Out-of-Order Event
 
-1. Gửi thử event version 1 sau khi document đã có version 2.
-2. Elasticsearch trả version conflict.
-3. Đọc `source_version` hiện tại; nếu nó lớn hơn event cũ, đánh dấu event cũ đã được supersede theo chính sách.
-4. Xác nhận document không bị lùi về version 1.
+1. Attempt sending a version 1 event after the document already has version 2.
+2. Elasticsearch returns a version conflict.
+3. Read the current `source_version`; if it is greater than the stale event, mark the stale event as superseded per policy.
+4. Confirm the document did not regress to version 1.
 
-### Kịch bản E: Delete và tombstone
+### Scenario E: Delete and Tombstone
 
-1. Chạy câu lệnh soft delete cho `p-100`; version tăng lên 3.
-2. Relay index tombstone version 3.
-3. Search nghiệp vụ với `deleted=false` không còn trả sản phẩm.
-4. Gửi lại một upsert version 2; external version guard phải từ chối event cũ.
-5. Kiểm tra tombstone vẫn giữ `source_version=3`.
+1. Run the soft delete statement for `p-100`; version increments to 3.
+2. Have the relay index tombstone version 3.
+3. Business searches with `deleted=false` no longer return the product.
+4. Resend a version 2 upsert; the external version guard must reject the stale event.
+5. Verify the tombstone retains `source_version=3`.
 
-### Kịch bản F: Elasticsearch tạm thời không sẵn sàng
+### Scenario F: Temporary Elasticsearch Unavailability
 
-1. Dừng container Elasticsearch trong lúc outbox có event pending.
-2. Chạy relay; request thất bại và event được lên lịch retry.
-3. Xác nhận `published_at` vẫn rỗng, `attempts` tăng và `next_attempt_at` nằm trong tương lai.
-4. Khởi động lại Elasticsearch.
-5. Chờ retry và xác nhận event được publish, không tạo document trùng.
+1. Stop the Elasticsearch container while pending events exist in the outbox.
+2. Run the relay; requests fail and events are scheduled for retry.
+3. Confirm `published_at` remains null, `attempts` increments, and `next_attempt_at` is in the future.
+4. Restart Elasticsearch.
+5. Wait for retry and confirm events are published without creating duplicate documents.
 
-### Kịch bản G: Lỗi mapping
+### Scenario G: Mapping Error
 
-1. Tạo một event có field không có trong mapping strict hoặc sai kiểu dữ liệu.
-2. Elasticsearch trả `mapper_parsing_exception` cho item đó.
-3. Relay không retry vô hạn; event được đưa vào DLQ sau chính sách retry hoặc phân loại ngay là lỗi không retry.
-4. Sửa mapping/payload theo quy trình migration rồi replay event.
+1. Create an event containing a field absent from the strict mapping or with a wrong data type.
+2. Elasticsearch returns `mapper_parsing_exception` for that item.
+3. The relay does not retry infinitely; the event moves to the DLQ after the retry policy or is immediately classified as non-retryable.
+4. Fix the mapping/payload per migration procedures and replay the event.
 
-## 11. Initial backfill cho bảng đã có dữ liệu
+## 11. Initial Backfill for Existing Tables
 
-Lab ở trên tạo sản phẩm qua outbox từ đầu. Với hệ thống đã có hàng triệu row, cần nạp snapshot ban đầu rồi tiếp tục đồng bộ thay đổi.
+The lab above creates products via the outbox from scratch. For systems with millions of existing rows, an initial snapshot must be loaded before streaming ongoing changes.
 
-Hai cách triển khai thường dùng:
+Two common approaches:
 
-**Maintenance window:** tạm dừng ghi, đọc toàn bộ bảng hoặc theo keyset batch, bulk index vào Elasticsearch, sau đó bật outbox/CDC và mở lại ghi. Cách này dễ kiểm soát nhưng cần downtime ghi.
+**Maintenance window:** pause writes, read the full table or keyset batches, bulk index into Elasticsearch, then enable outbox/CDC and resume writes. This is easy to verify but requires write downtime.
 
-**Online snapshot + CDC:** khởi động capture thay đổi từ một watermark T0 được database/connector hỗ trợ, lấy consistent snapshot tương ứng, nạp snapshot vào Elasticsearch và replay event sau T0. Mỗi document mang `source_version`; dùng external versioning để snapshot cũ không ghi đè event mới nếu hai luồng chạy đồng thời.
+**Online snapshot + CDC:** start change capture from a watermark T0 supported by the database/connector, take a matching consistent snapshot, load the snapshot into Elasticsearch, and replay events after T0. Each document carries `source_version`; use external versioning so older snapshot data does not overwrite newer events if both streams run concurrently.
 
-Không dùng thời gian đồng hồ ứng dụng làm watermark thay cho log position. Snapshot và CDC phải được ghép bằng protocol nhất quán của PostgreSQL/connector. Nếu dùng Debezium, ưu tiên cơ chế initial snapshot và replication slot do connector quản lý.
+Do not use application wall-clock time as a watermark instead of a log position. Snapshot and CDC must be aligned using a consistent database/connector protocol. When using Debezium, prefer the connector-managed initial snapshot and replication slot.
 
-Đối với keyset backfill, đọc theo primary key:
+For keyset backfill, read in primary key order:
 
 ```sql
 SELECT product_id, name, price, status, deleted, version, updated_at
@@ -554,33 +554,33 @@ ORDER BY product_id
 LIMIT :batch_size;
 ```
 
-Chỉ cập nhật checkpoint `last_seen_id` sau khi batch đã được ghi thành công hoặc mọi lỗi đã được lưu bền vững vào DLQ. Nếu source snapshot không ổn định trong khi đọc, có thể bỏ sót hoặc đọc lặp row; cần consistent snapshot hoặc CDC catch-up được thiết kế đúng.
+Update the `last_seen_id` checkpoint only after the batch is successfully written or every error is durably saved to the DLQ. If the source snapshot is unstable while reading, rows can be missed or read twice; use a properly designed consistent snapshot or CDC catch-up.
 
-## 12. Thay polling relay bằng Debezium CDC
+## 12. Replacing the Polling Relay with Debezium CDC
 
-Debezium có thể đọc PostgreSQL Write-Ahead Log (WAL) qua logical replication và phát change event sang Kafka. Có hai kiểu phổ biến:
+Debezium can read the PostgreSQL Write-Ahead Log (WAL) via logical replication and emit change events to Kafka. Two common patterns exist:
 
-1. **Capture bảng nghiệp vụ:** connector theo dõi `products`; consumer chuyển row change thành document Elasticsearch. Phải xử lý riêng delete event, schema evolution và source version.
-2. **Outbox Event Router:** ứng dụng ghi `outbox_events` trong transaction; Debezium đọc insert từ WAL và transform event thành message theo aggregate. Consumer nhận message và ghi Elasticsearch.
+1. **Capturing business tables:** the connector watches `products`; the consumer transforms row changes into Elasticsearch documents. Delete events, schema evolution, and source versions must be handled explicitly.
+2. **Outbox Event Router:** the application writes `outbox_events` inside its transaction; Debezium reads inserts from the WAL and transforms events into aggregate-keyed messages. Consumers read messages and write to Elasticsearch.
 
-Với Outbox Event Router, nên dùng bảng append-only: event được insert một lần và không cập nhật các cột `published_at`, lease hoặc attempts bởi polling worker. Kafka Connect offset và replication slot đảm nhiệm tiến độ capture. Cleanup event cũ cần dựa trên retention và offset/consumer lag.
+With Outbox Event Router, use an append-only table: events are inserted once and polling-worker columns like `published_at`, lease, or attempts are never updated. Kafka Connect offsets and the replication slot track capture progress. Cleaning up old events must account for retention and offset/consumer lag.
 
-### Chuẩn bị PostgreSQL logical replication
+### Preparing PostgreSQL Logical Replication
 
-PostgreSQL cần `wal_level=logical` và cấu hình replication slot/publication phù hợp. Thay đổi `wal_level` thường cần restart PostgreSQL. Tạo user replication với quyền tối thiểu, chỉ cấp quyền đọc các bảng được capture và quyền replication cần thiết. Không dùng superuser cho connector.
+PostgreSQL requires `wal_level=logical` and an appropriate replication slot/publication configuration. Changing `wal_level` typically requires restarting PostgreSQL. Create a least-privilege replication user granted only read access to captured tables and required replication privileges. Never use a superuser for the connector.
 
-Ví dụ publication cho outbox:
+Example publication for the outbox:
 
 ```sql
 CREATE PUBLICATION catalog_outbox_publication
 FOR TABLE outbox_events;
 ```
 
-Connector có thể tự tạo publication theo cấu hình nếu được phép; nếu publication được quản lý thủ công, cấu hình connector phải khớp tên và danh sách bảng. Replication slot giữ WAL chưa được connector xác nhận; nếu connector dừng lâu, WAL có thể tăng và lấp đầy disk. Theo dõi slot lag và đặt chính sách alert/retention.
+The connector can auto-create publications if configured and permitted; if publications are managed manually, connector settings must match the publication name and table list. Replication slots retain WAL unacknowledged by the connector; if the connector stops for too long, WAL can grow and fill disk. Monitor slot lag and set alert/retention policies.
 
-### Cấu hình Debezium ở mức khái niệm
+### Conceptual Debezium Configuration
 
-Các trường dưới đây minh họa cấu hình PostgreSQL connector và Outbox Event Router. Tên property và behavior phụ thuộc Debezium version; đối chiếu tài liệu đúng phiên bản trước khi triển khai:
+The fields below illustrate a PostgreSQL connector and Outbox Event Router configuration. Property names and behavior depend on the Debezium version; consult the documentation for your exact version before deploying:
 
 ```json
 {
@@ -610,97 +610,97 @@ Các trường dưới đây minh họa cấu hình PostgreSQL connector và Out
 }
 ```
 
-Secret trong ví dụ được lấy từ external config provider; không lưu password thật vào connector JSON hoặc Git. Nếu dùng polling schema có các cột lease/ack, không cấu hình Debezium route mọi UPDATE của bảng đó thành event nghiệp vụ. Tạo bảng append-only riêng hoặc cấu hình capture/transform chỉ phát event insert theo hướng dẫn connector.
+Secrets in the example are sourced from an external config provider; never store real passwords in connector JSON or Git. If using a polling schema with lease/ack columns, do not configure Debezium to route every `UPDATE` on that table as a business event. Create a separate append-only table or configure capture/transforms to emit insert-only events per connector documentation.
 
-### Consumer từ Kafka sang Elasticsearch
+### Kafka-to-Elasticsearch Consumer
 
-Consumer đọc message theo partition, parse `aggregate_id`, `aggregate_version`, `event_type` và payload, sau đó tạo bulk action với stable `_id` và external version. Commit Kafka offset chỉ sau khi Elasticsearch item đã thành công hoặc event đã được đưa vào DLQ bền vững theo chính sách.
+The consumer reads messages per partition, parses `aggregate_id`, `aggregate_version`, `event_type`, and payload, then builds bulk actions with stable `_id` and external version. Commit the Kafka offset only after the Elasticsearch item succeeds or the event is durably routed to a DLQ according to policy.
 
-Để giữ thứ tự, partition key nên là `aggregate_id`, nhờ vậy các event của cùng sản phẩm đi vào cùng partition. Vẫn cần source version guard vì consumer có thể retry, rebalance hoặc xử lý lại message. Kafka offset chỉ có thứ tự trong một partition; không dùng offset của partition khác để so sánh version của cùng aggregate nếu key partitioning không được bảo đảm.
+To preserve ordering, use `aggregate_id` as the partition key so all events for the same product land in the same partition. A source version guard is still necessary because consumers can retry, rebalance, or reprocess messages. Kafka offsets only guarantee order within a partition; never compare offsets across partitions to order versions of the same aggregate if key partitioning is not guaranteed.
 
-## 13. Quan sát và vận hành
+## 13. Observability and Operations
 
-Các metric tối thiểu:
+Minimum metrics:
 
-| Metric | Ý nghĩa | Cảnh báo khi |
+| Metric | Meaning | Alert When |
 |---|---|---|
-| `outbox_pending_count` | Event chưa publish | Tăng liên tục hoặc vượt ngưỡng |
-| `outbox_oldest_pending_age_seconds` | Tuổi event pending lâu nhất | Vượt freshness SLO |
-| `outbox_claimed_count` | Event đang có lease | Lease tăng nhưng publish không tiến |
-| `outbox_retry_total` | Số lần retry | Tăng đột biến |
-| `outbox_dead_letter_count` | Event bị DLQ | Bất kỳ tăng mới nào cần phân loại |
-| `elasticsearch_bulk_item_failure_total` | Item bulk thất bại | Tăng theo lỗi mapping/429/5xx |
-| `cdc_lag_seconds` | Độ trễ CDC nếu dùng Debezium | Vượt SLO hoặc tăng liên tục |
-| `postgres_replication_slot_lag_bytes` | WAL đang giữ bởi slot | Tăng đến gần giới hạn disk |
-| `sync_end_to_end_lag_seconds` | Thời gian từ commit nguồn đến khi searchable | Vượt yêu cầu nghiệp vụ |
+| `outbox_pending_count` | Unpublished events | Continuously rising or exceeding threshold |
+| `outbox_oldest_pending_age_seconds` | Age of oldest pending event | Exceeds freshness SLO |
+| `outbox_claimed_count` | Events currently leased | Leases climb without publishing progress |
+| `outbox_retry_total` | Retry count | Sudden spike |
+| `outbox_dead_letter_count` | Events in DLQ | Any new increase requiring triage |
+| `elasticsearch_bulk_item_failure_total` | Failed bulk items | Rising on mapping/429/5xx errors |
+| `cdc_lag_seconds` | CDC lag if using Debezium | Exceeds SLO or climbs steadily |
+| `postgres_replication_slot_lag_bytes` | WAL retained by slot | Approaching disk limits |
+| `sync_end_to_end_lag_seconds` | Time from source commit to searchable | Exceeds business requirement |
 
-Không dùng `event_id`, `aggregate_id` hoặc document ID làm metric label vì cardinality rất lớn. Đưa chúng vào structured log/trace để điều tra từng event. Có thể log các trường: `event_id`, `aggregate_id`, `aggregate_version`, `event_type`, attempt, worker ID, lease token rút gọn và outcome; không log toàn bộ payload nếu có dữ liệu nhạy cảm.
+Do not use `event_id`, `aggregate_id`, or document ID as metric labels due to high cardinality. Put them into structured logs/traces to investigate individual events. You may log fields such as `event_id`, `aggregate_id`, `aggregate_version`, `event_type`, attempt, worker ID, truncated lease token, and outcome; avoid logging full payloads if they contain sensitive data.
 
-### Kiểm tra độ trễ đầu-cuối
+### Measuring End-to-End Lag
 
-`created_at` là thời điểm event được tạo trong PostgreSQL. Khi consumer index thành công, có thể ghi metric thời gian từ `created_at` đến thời điểm hoàn tất. Không nên dùng `updated_at` của document Elasticsearch làm checkpoint CDC; checkpoint phải dựa trên event ID/offset hoặc durable state của relay.
+`created_at` is when the event was created in PostgreSQL. When the consumer indexes successfully, you can record a metric from `created_at` to completion time. Do not use the Elasticsearch document's `updated_at` as a CDC checkpoint; checkpoints must rely on event IDs/offsets or durable relay state.
 
-Với polling relay, theo dõi oldest pending event và số event bị lease quá hạn. Với Debezium, theo dõi connector status, replication slot lag, Kafka consumer lag và DLQ. Khi WAL retention bị vượt, connector có thể không còn tiếp tục từ slot cũ; cần runbook snapshot/recovery.
+For the polling relay, monitor the oldest pending event and expired-lease events. For Debezium, monitor connector status, replication slot lag, Kafka consumer lag, and DLQ. If WAL retention is exceeded, the connector may no longer resume from the old slot; have a snapshot/recovery runbook ready.
 
-## 14. Bảo mật và quyền truy cập
+## 14. Security and Access Control
 
-Trong production:
+In production:
 
-- PostgreSQL app user chỉ có quyền cần thiết trên bảng nghiệp vụ và outbox.
-- Debezium user có quyền replication và đọc các bảng capture, không dùng superuser.
-- Elasticsearch relay/consumer dùng API key riêng, chỉ có quyền ghi vào alias/index đích và metadata cần thiết.
-- Search application dùng credential chỉ đọc.
-- Bật HTTPS, xác minh CA/hostname và lưu secret trong secret manager.
-- Không ghi password, API key, payload nhạy cảm hoặc header Authorization vào log.
-- Hạn chế truy cập Kafka topic và bảo vệ connector config/secret.
-- Dùng network policy/firewall để giới hạn kết nối giữa service, database, broker và Elasticsearch.
+- The PostgreSQL app user has only required permissions on business and outbox tables.
+- The Debezium user has replication privileges and read access to captured tables, never superuser.
+- The Elasticsearch relay/consumer uses a dedicated API key with write privileges limited to target aliases/indices and needed metadata.
+- The search application uses read-only credentials.
+- Enable HTTPS, verify CA/hostname, and store secrets in a secret manager.
+- Never log passwords, API keys, sensitive payloads, or Authorization headers.
+- Restrict Kafka topic access and protect connector configs/secrets.
+- Use network policies/firewalls to restrict connections between services, databases, brokers, and Elasticsearch.
 
-Không tắt Elasticsearch security trong môi trường production. Cấu hình local compose ở mục 2 chỉ nhằm chạy lab trên máy cá nhân.
+Never disable Elasticsearch security in production. The local Compose configuration in Section 2 is strictly for running the lab on a personal machine.
 
-## 15. Tiêu chí nghiệm thu lab
+## 15. Lab Acceptance Criteria
 
-Lab đạt khi tất cả các kiểm tra sau được thực hiện và có kết quả:
+The lab is complete when all of the following checks have been executed and verified:
 
-- [ ] Một transaction tạo/cập nhật sản phẩm đồng thời tạo đúng một outbox event.
-- [ ] Rollback transaction không để lại event mồ côi trong outbox.
-- [ ] Relay claim event bằng lease và không giữ transaction DB trong lúc gọi Elasticsearch.
-- [ ] Event được index bằng stable `_id` và source version.
-- [ ] Duplicate event không tạo document trùng hoặc thay đổi trạng thái sai.
-- [ ] Event version cũ không ghi đè document version mới.
-- [ ] Delete tạo tombstone và query nghiệp vụ loại sản phẩm đã xóa.
-- [ ] Bulk response được kiểm tra từng item; lỗi tạm thời được retry.
-- [ ] Lỗi mapping được đưa vào DLQ và có quy trình replay.
-- [ ] Worker restart sau khi ES ghi thành công nhưng trước ack vẫn xử lý an toàn.
-- [ ] Outbox pending/oldest age/retry/DLQ được quan sát.
-- [ ] Nếu dùng CDC, connector bắt đầu từ watermark phù hợp, consumer commit offset sau khi xử lý bền vững và replication slot lag được theo dõi.
-- [ ] Count, ID, source version và dữ liệu mẫu giữa PostgreSQL và Elasticsearch được đối soát.
+- [ ] A transaction creating/updating a product atomically creates exactly one outbox event.
+- [ ] Rolling back a transaction leaves no orphan events in the outbox.
+- [ ] The relay claims events via leases and does not hold DB transactions open while calling Elasticsearch.
+- [ ] Events are indexed with stable `_id` and source versions.
+- [ ] Duplicate events neither create duplicate documents nor corrupt state.
+- [ ] Older version events do not overwrite newer document versions.
+- [ ] Deletes produce tombstones and business queries exclude deleted products.
+- [ ] Bulk responses are inspected per item; transient errors are retried.
+- [ ] Mapping errors are routed to the DLQ with a replay procedure.
+- [ ] A worker restarting after Elasticsearch write success but before ack still recovers safely.
+- [ ] Outbox pending/oldest age/retry/DLQ metrics are observable.
+- [ ] If using CDC, the connector starts from a valid watermark, consumers commit offsets after durable processing, and replication slot lag is monitored.
+- [ ] Counts, IDs, source versions, and sample records are reconciled between PostgreSQL and Elasticsearch.
 
-## 16. Sự cố thường gặp
+## 16. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| PostgreSQL commit nhưng không có event | App ghi bảng nghiệp vụ và outbox ở hai transaction khác nhau | Đưa hai thao tác vào cùng transaction |
-| Event bị publish hai lần | Worker crash sau ES success nhưng trước ack | Stable ID, external version và ack bằng lease token |
-| Document quay về dữ liệu cũ | Event xử lý sai thứ tự hoặc thiếu source version | Dùng external version guard và ordering theo aggregate |
-| Sản phẩm đã xóa xuất hiện lại | Backfill/update cũ đến sau delete | Giữ tombstone có version và cleanup sau replay horizon |
-| Pending event không giảm | Worker lỗi, lease hết hạn, ES quá tải hoặc item bị DLQ | Kiểm tra worker log, lease, bulk response và queue |
-| Một sản phẩm không nhận update mới | Event cũ của cùng aggregate đang dead-letter và chặn thứ tự | Sửa/replay event hoặc xử lý skip có audit |
-| Bulk trả 200 nhưng document thiếu | Một số item thất bại | Đọc `errors` và từng item trong response |
-| PostgreSQL disk tăng nhanh khi dùng CDC | Replication slot giữ WAL do connector dừng | Theo dõi slot lag, khôi phục connector hoặc xử lý slot theo runbook |
-| Consumer commit offset trước khi index | Crash làm mất event dù Kafka đã coi là xử lý | Chỉ commit sau ES success hoặc DLQ durable |
-| Elasticsearch search chưa thấy document vừa ghi | Refresh chưa diễn ra | Chờ refresh hoặc dùng refresh policy phù hợp trong test |
+| PostgreSQL commits without an event | App writes business table and outbox in two separate transactions | Put both writes into the same transaction |
+| Event published twice | Worker crashed after ES success before ack | Stable ID, external version, and lease-token ack |
+| Document reverts to older data | Events processed out of order or missing source version | Use external version guard and per-aggregate ordering |
+| Deleted product reappears | Stale backfill/update arrived after delete | Retain versioned tombstones and clean up after replay horizon |
+| Pending events do not decrease | Worker errors, expiring leases, ES overload, or items DLQ'd | Check worker logs, leases, bulk responses, and queues |
+| A product receives no new updates | Older event for same aggregate is dead-lettered and blocking order | Fix/replay event or perform audited skip |
+| Bulk returns 200 but documents missing | Some items failed | Inspect `errors` and per-item response entries |
+| PostgreSQL disk grows rapidly with CDC | Replication slot retaining WAL while connector is stopped | Monitor slot lag, restore connector, or manage slot per runbook |
+| Consumer commits offset before indexing | Crash drops event even though Kafka marked it processed | Commit only after ES success or durable DLQ write |
+| Elasticsearch search misses newly written doc | Refresh has not occurred yet | Wait for refresh or use an appropriate refresh policy in tests |
 
-## 17. Mở rộng sau lab
+## 17. Post-Lab Extensions
 
-Sau khi luồng cơ bản hoạt động, có thể mở rộng theo các hướng:
+Once the basic flow works, you can extend it along these directions:
 
-1. Chuyển từ polling relay sang Debezium Outbox Event Router để tách publisher khỏi consumer.
-2. Dùng Kafka partition key theo aggregate ID và consumer group để scale ngang.
-3. Bổ sung schema version trong event payload và kiểm thử backward/forward compatibility.
-4. Tạo DLQ topic/bảng riêng, công cụ xem lỗi và thao tác replay có audit.
-5. Tách index version và alias để reindex khi mapping thay đổi.
-6. Thực hiện initial snapshot song song CDC theo consistent watermark.
-7. Thêm reconciliation job định kỳ so sánh count/hash theo partition.
-8. Đo end-to-end freshness SLO và tự động điều tiết batch/concurrency khi Elasticsearch trả 429.
+1. Switch from the polling relay to Debezium Outbox Event Router to decouple publisher and consumer.
+2. Partition Kafka by aggregate ID and use consumer groups to scale horizontally.
+3. Add a schema version to event payloads and test backward/forward compatibility.
+4. Create a dedicated DLQ topic/table, error inspection tooling, and audited replay operations.
+5. Separate versioned indices and aliases to reindex when mappings change.
+6. Execute an initial snapshot alongside CDC using a consistent watermark.
+7. Add a periodic reconciliation job comparing counts/hashes per partition.
+8. Measure end-to-end freshness SLOs and automatically throttle batch/concurrency when Elasticsearch returns 429.
 
-Luồng PostgreSQL sang Elasticsearch đáng tin cậy dựa trên transaction outbox hoặc CDC bền vững, stable document ID, source version, retry có kiểm soát và checkpoint chỉ tiến sau khi xử lý an toàn. Polling outbox phù hợp để bắt đầu với ít thành phần; Debezium phù hợp khi cần capture WAL và streaming ở quy mô lớn. Dù chọn cách nào, hãy kiểm tra từng bulk item, giữ tombstone cho delete, theo dõi lag và đối soát dữ liệu trước khi coi Elasticsearch là bản chiếu đủ mới cho ứng dụng tìm kiếm.
+A reliable PostgreSQL-to-Elasticsearch pipeline rests on a transactional outbox or durable CDC, stable document IDs, source versions, controlled retries, and checkpoints that advance only after safe processing. Polling outbox is great for starting with fewer components; Debezium fits WAL capture and large-scale streaming. Whichever approach you choose, inspect individual bulk items, preserve tombstones for deletes, monitor lag, and reconcile data before relying on Elasticsearch as an up-to-date projection for search applications.

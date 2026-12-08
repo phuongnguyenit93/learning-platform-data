@@ -1,91 +1,91 @@
-# Kiểm thử Aggregate bảo vệ bất biến qua mọi đường thay đổi
+# Testing Aggregates to Protect Invariants Across All Mutation Paths
 
-Trong Domain-Driven Design (DDD), aggregate là ranh giới nhất quán của một nhóm đối tượng nghiệp vụ. Aggregate root là điểm truy cập từ bên ngoài và chịu trách nhiệm bảo vệ các invariant của nhóm. Một invariant là quy tắc phải luôn đúng tại những thời điểm mà mô hình cam kết trạng thái hợp lệ, chẳng hạn đơn hàng không thể được xác nhận khi không có dòng hàng, số lượng của mỗi dòng phải dương hoặc tổng tiền phải khớp với các dòng và chính sách giá đã áp dụng.
+In Domain-Driven Design (DDD), an aggregate is the consistency boundary for a group of domain objects. The aggregate root serves as the external entry point and is responsible for protecting the group's invariants. An invariant is a rule that must always hold true whenever the model commits to a valid state—for example, an order cannot be confirmed with no lines, each line's quantity must be positive, or the total amount must match the lines and applied pricing policies.
 
-Việc viết một unit test cho một phương thức chưa đủ chứng minh aggregate bảo vệ invariant. Cùng một trạng thái có thể bị thay đổi qua nhiều hành vi: thêm dòng, bỏ dòng, thay số lượng, áp dụng khuyến mại, xác nhận, khôi phục từ persistence hoặc xử lý một command khác. Nếu một đường thay đổi bỏ qua kiểm tra, aggregate vẫn có thể rơi vào trạng thái không hợp lệ.
+Writing a unit test for a single method is not enough to prove an aggregate protects its invariants. The same state can be changed through multiple behaviors: adding lines, removing lines, changing quantities, applying promotions, confirming, reconstituting from persistence, or handling another command. If a single mutation path bypasses checks, the aggregate can still end up in an invalid state.
 
-Vì vậy, kiểm thử aggregate cần bắt đầu từ invariant và mọi đường thay đổi có thể tác động đến invariant đó. Nhóm cần kiểm tra hành vi hợp lệ, hành vi bị từ chối, trạng thái sau thao tác, domain event, các đường vào application, persistence và concurrency khi có liên quan. Bài học này trình bày cách lập ma trận invariant, viết unit test theo hành vi, kiểm tra mọi command, kết hợp property-based testing và integration testing, đồng thời tránh các test chỉ kiểm tra implementation hoặc getter/setter.
+Therefore, aggregate testing must start from invariants and every mutation path capable of affecting them. The team needs to test valid behaviors, rejected behaviors, post-operation state, domain events, application entry points, persistence, and concurrency where relevant. This lesson explains how to build an invariant matrix, write behavior-focused unit tests, check every command, combine property-based testing and integration testing, and avoid tests that merely verify implementation or getters/setters.
 
-## 1. Aggregate bảo vệ điều gì?
+## 1. What Does an Aggregate Protect?
 
-Aggregate là ranh giới mà các invariant cần được bảo vệ cùng nhau. Aggregate root cung cấp các hành vi để thay đổi trạng thái và kiểm soát việc truy cập đến entity/value object nội bộ.
+An aggregate is a boundary within which invariants must be protected together. The aggregate root exposes behaviors to change state and controls access to internal entities/value objects.
 
-Ví dụ, một Order có thể chứa nhiều OrderLine và có các quy tắc:
+For example, an Order may contain multiple OrderLines and enforce these rules:
 
-- Đơn phải có ít nhất một dòng hàng trước khi được xác nhận.
-- Số lượng của mỗi dòng phải lớn hơn 0.
-- Không thể thêm hoặc bỏ dòng hàng sau khi đơn đã xác nhận.
-- Tổng tiền được tính từ các dòng hàng và chính sách giá đã áp dụng.
-- Mã khuyến mại không được áp dụng nhiều lần nếu chính sách không cho phép.
-- Đơn đã hủy không thể được xác nhận hoặc giao.
+- The order must have at least one line before being confirmed.
+- Each line's quantity must be greater than 0.
+- Lines cannot be added or removed after the order is confirmed.
+- The total amount is computed from lines and applied pricing policies.
+- A promotion code cannot be applied multiple times if policy disallows it.
+- A cancelled order cannot be confirmed or shipped.
 
-Những quy tắc này không chỉ là điều kiện hiển thị trên giao diện. Chúng là cam kết của domain model. Dù hành động được gọi từ REST controller, message consumer, batch job hay test, aggregate vẫn phải bảo vệ invariant.
+These rules are not just UI display conditions. They are commitments of the domain model. Whether an action is invoked from a REST controller, message consumer, batch job, or test, the aggregate must protect its invariants.
 
-### 1.1. Invariant khác với một assertion tùy ý
+### 1.1. Invariants Differ from Arbitrary Assertions
 
-Một assertion trong test là cách kiểm tra kết quả. Invariant là quy tắc nghiệp vụ mà mô hình phải duy trì. Test có thể dùng assertion để xác nhận invariant, nhưng cần xác định invariant trước khi viết test.
+An assertion in a test is a way to verify outcomes. An invariant is a business rule the model must maintain. Tests can use assertions to verify invariants, but invariants must be identified before writing tests.
 
-Ví dụ:
+Examples:
 
-| Quy tắc | Loại | Nơi thường bảo vệ |
-| --- | --- | --- |
-| Quantity phải dương | Ràng buộc của giá trị | Quantity value object |
-| Order không được xác nhận khi rỗng | Invariant của aggregate | Order root |
-| Chỉ đơn nháp mới được thay đổi dòng hàng | Quy tắc vòng đời | Order root |
-| Một SKU không xuất hiện hai lần trong đơn | Invariant cấu trúc nếu nghiệp vụ yêu cầu | Order root |
-| Tồn kho không âm | Invariant của kho | Inventory aggregate/context |
-| Người dùng có quyền xác nhận đơn | Authorization | Application/security boundary và chính sách liên quan |
+| Rule | Type | Usually Protected By |
+|---|---|---|
+| Quantity must be positive | Value constraint | Quantity value object |
+| Empty order cannot be confirmed | Aggregate invariant | Order root |
+| Only draft orders allow line edits | Lifecycle rule | Order root |
+| A SKU cannot appear twice in an order | Structural invariant if business requires | Order root |
+| Stock is non-negative | Warehouse invariant | Inventory aggregate/context |
+| User has permission to confirm order | Authorization | Application/security boundary and related policy |
 
-Không nên đưa mọi kiểm tra vào Order. Aggregate chỉ bảo vệ invariant thuộc ranh giới của nó; các context khác chịu trách nhiệm quy tắc dữ liệu của mình.
+Do not cram every check into Order. An aggregate only protects invariants within its own boundary; other contexts own their own data rules.
 
-## 2. Bắt đầu bằng ma trận invariant và đường thay đổi
+## 2. Start with a Matrix of Invariants and Mutation Paths
 
-Trước khi viết test, liệt kê invariant và những hành vi có thể làm thay đổi dữ liệu liên quan. Đây là bước quan trọng để không bỏ sót một đường mutation.
+Before writing tests, list invariants and the behaviors that can modify related data. This step is vital to ensure no mutation path is missed.
 
-Ví dụ với Order:
+Example for Order:
 
-| Invariant | Hành vi có thể ảnh hưởng | Trạng thái cần kiểm tra |
-| --- | --- | --- |
-| Đơn xác nhận phải có dòng hàng | create, addLine, removeLine, confirm | Không thể confirm khi rỗng |
-| Quantity luôn dương | addLine, changeQuantity, import/re-hydrate | Không thể tạo hoặc lưu dòng có quantity không hợp lệ |
-| Dòng hàng chỉ sửa khi đơn nháp | addLine, removeLine, changeQuantity, applyPromotion | Các hành vi sửa bị từ chối sau confirm |
-| Tổng tiền khớp nội dung đơn | addLine, removeLine, changeQuantity, applyPromotion | Total được tính lại hoặc cập nhật nhất quán |
-| Khuyến mại không áp dụng trùng | applyPromotion, reapply/retry command | Không giảm giá hai lần ngoài chính sách |
-| Đơn đã hủy không thể tiếp tục fulfillment | cancel, confirm, markReadyForShipment | Không có transition trái vòng đời |
+| Invariant | Behaviors That Could Affect It | State to Verify |
+|---|---|---|
+| Confirmed order must have lines | create, addLine, removeLine, confirm | Cannot confirm when empty |
+| Quantity always positive | addLine, changeQuantity, import/re-hydrate | Cannot create or store lines with invalid quantity |
+| Lines editable only in draft | addLine, removeLine, changeQuantity, applyPromotion | Editing behaviors rejected after confirm |
+| Total matches order contents | addLine, removeLine, changeQuantity, applyPromotion | Total recalculated or updated consistently |
+| Promotions not applied redundantly | applyPromotion, reapply/retry command | Not discounted twice outside policy |
+| Cancelled order cannot proceed to fulfillment | cancel, confirm, markReadyForShipment | No lifecycle-violating transitions |
 
-Ma trận giúp nhóm nhìn thấy rằng một invariant có thể bị tác động bởi nhiều hành vi. Ví dụ, quy tắc tổng tiền không chỉ liên quan addLine; removeLine, changeQuantity và applyPromotion cũng có thể làm thay đổi nó.
+The matrix helps the team see that a single invariant can be impacted by multiple behaviors. For instance, the total amount rule is not just tied to `addLine`; `removeLine`, `changeQuantity`, and `applyPromotion` can also change it.
 
-### 2.1. Liệt kê cả đường tạo và đường khôi phục
+### 2.1. List Both Creation and Reconstitution Paths
 
-Trạng thái aggregate không chỉ được tạo qua factory hoặc constructor. Nó có thể được tải từ database, dựng từ event stream, chuyển đổi từ dữ liệu cũ hoặc nhận kết quả import. Các đường này phải bảo đảm dữ liệu được khôi phục phù hợp với invariant.
+Aggregate state is not only created via factories or constructors. It can be loaded from a database, rebuilt from an event stream, migrated from legacy data, or imported. These paths must guarantee reconstituted data complies with invariants.
 
-Không nhất thiết mọi lần load đều chạy lại toàn bộ business workflow. Nhưng persistence adapter không được âm thầm tạo ra object có cấu trúc bất hợp lệ mà domain model không thể phát hiện hoặc xử lý.
+Not every load needs to rerun the entire business workflow. However, persistence adapters must not silently instantiate structurally invalid objects that the domain model cannot detect or handle.
 
-### 2.2. Liệt kê đường vào, không nhân bản quy tắc
+### 2.2. List Entry Points, Without Duplicating Rules
 
-Một hành vi nghiệp vụ có thể được gọi từ nhiều entry point:
+A business behavior can be invoked from multiple entry points:
 
-- REST endpoint.
-- Message consumer.
-- Scheduled job.
-- Batch import.
-- CLI hoặc tác vụ quản trị.
+- REST endpoints.
+- Message consumers.
+- Scheduled jobs.
+- Batch imports.
+- CLI or administrative tasks.
 
-Các entry point nên đi qua cùng application use case hoặc cùng hành vi domain. Test cần chứng minh các đường vào không tạo ra biến thể logic bỏ qua invariant. Không nên copy cùng quy tắc vào từng controller rồi kiểm thử riêng từng bản sao.
+Entry points should route through the same application use case or the same domain behavior. Tests need to prove entry points do not create logic variants that bypass invariants. Do not copy the same rule into every controller and test each copy separately.
 
-## 3. Thiết kế aggregate để có thể kiểm thử hành vi
+## 3. Designing Aggregates for Behavioral Testability
 
-Một aggregate dễ kiểm thử thường có những đặc điểm:
+An easily testable aggregate typically exhibits these traits:
 
-- Trạng thái nội bộ được đóng gói.
-- Thay đổi thông qua method có tên nghiệp vụ.
-- Không công khai setter tùy tiện.
-- Collection nội bộ không bị sửa trực tiếp từ bên ngoài.
-- Value object bất biến hoặc có semantics rõ.
-- Quy tắc và lỗi nghiệp vụ được thể hiện cụ thể.
-- Domain event được ghi nhận có chủ đích khi fact nghiệp vụ xảy ra.
+- Internal state is encapsulated.
+- Changes happen via methods with business names.
+- Arbitrary setters are not exposed.
+- Internal collections cannot be mutated directly from outside.
+- Value objects are immutable or have clear semantics.
+- Business rules and errors are explicitly modeled.
+- Domain events are intentionally recorded when business facts occur.
 
-Ví dụ cấu trúc rút gọn:
+Simplified structural example:
 
 ~~~java
 public final class Order {
@@ -139,21 +139,21 @@ public final class Order {
 }
 ~~~
 
-Ví dụ chỉ tập trung vào invariant và đóng gói. Mô hình thực tế có thể dùng OrderLineId, Money, pricing policy và domain event. Việc trả về List.copyOf giúp caller không thể thay đổi collection nội bộ qua reference được trả ra.
+This example focuses strictly on invariants and encapsulation. Real models may use OrderLineId, Money, pricing policies, and domain events. Returning `List.copyOf` ensures callers cannot mutate internal collections through the returned reference.
 
-### 3.1. Không kiểm thử bằng cách gọi setter nội bộ
+### 3.1. Do Not Test by Calling Internal Setters
 
-Nếu test dùng reflection hoặc setter để đặt aggregate vào trạng thái cần thiết, nó có thể bỏ qua hành vi thật. Hãy tạo trạng thái qua factory, constructor có ý nghĩa hoặc các hành vi hợp lệ. Với test persistence, có thể dùng repository fixture hoặc builder chuyên dụng để dựng dữ liệu hợp lệ.
+If tests use reflection or setters to place an aggregate into a desired state, they may skip real behavior. Create state through factories, meaningful constructors, or valid behaviors. For persistence tests, use repository fixtures or dedicated builders to set up valid data.
 
-### 3.2. Không để test trở thành một đường mutation đặc biệt
+### 3.2. Do Not Let Tests Become a Special Mutation Path
 
-Một phương thức package-private chỉ tồn tại để test sửa trạng thái có thể làm yếu encapsulation. Ưu tiên test qua public behavior của aggregate. Nếu cần dựng trạng thái phức tạp, dùng test data builder tạo một aggregate hợp lệ qua API miền.
+A package-private method that exists solely for tests to modify state weakens encapsulation. Prefer testing through the aggregate's public behavior. If complex state setup is needed, use a test data builder that creates a valid aggregate through the domain API.
 
-## 4. Unit test cho invariant cơ bản
+## 4. Unit Testing Basic Invariants
 
-Unit test aggregate nên kiểm tra hành vi mà không cần Spring context, database hoặc message broker. Đây là nơi nhanh nhất để xác nhận quy tắc của mô hình.
+Aggregate unit tests should verify behavior without requiring a Spring context, database, or message broker. This is the fastest place to confirm model rules.
 
-Ví dụ với JUnit 5:
+Example using JUnit 5:
 
 ~~~java
 class OrderTest {
@@ -184,13 +184,13 @@ class OrderTest {
 }
 ~~~
 
-Điểm quan trọng là test không chỉ xác nhận exception. Nó còn xác nhận trạng thái sau khi hành vi bị từ chối vẫn hợp lệ.
+Crucially, the test does not only verify the exception. It also verifies that post-rejection state remains valid.
 
-### 4.1. Kiểm tra trạng thái không bị thay đổi khi command thất bại
+### 4.1. Verify State Is Unchanged When a Command Fails
 
-Một lỗi phổ biến là aggregate thay đổi một phần rồi mới phát hiện điều kiện không hợp lệ. Ví dụ, removeLine xóa dòng trước rồi mới kiểm tra đơn phải có ít nhất một dòng. Khi exception được ném ra, object trong bộ nhớ đã bị thay đổi dù transaction có thể chưa lưu.
+A common bug is when an aggregate partially mutates state before detecting an invalid condition. For example, `removeLine` removes the line first and only then checks that the order must have at least one line. When the exception is thrown, the in-memory object has already been altered even if the transaction has not committed.
 
-Test nên xác nhận hành vi thất bại không để lại mutation ngoài ý muốn:
+Tests should verify that failed behaviors leave no unintended mutations:
 
 ~~~java
 @Test
@@ -208,13 +208,13 @@ void removingTheOnlyLineIsRejectedWithoutChangingTheOrder() {
 }
 ~~~
 
-Đây là kiểm tra tính nguyên tử ở cấp hành vi của aggregate: nếu hành động bị từ chối, trạng thái không bị thay đổi một phần.
+This checks atomicity at the aggregate behavior level: if an action is rejected, state is not partially changed.
 
-## 5. Kiểm thử mọi hành vi có thể làm thay đổi invariant
+## 5. Testing Every Behavior Capable of Changing an Invariant
 
-Không nên dừng ở test addLine và confirm. Hãy quay lại ma trận invariant để kiểm tra mọi method có khả năng tác động.
+Do not stop at testing `addLine` and `confirm`. Revisit the invariant matrix to test every method capable of impacting it.
 
-Ví dụ với invariant “chỉ đơn nháp mới được chỉnh sửa dòng hàng”:
+Example for the invariant "only draft orders allow editing order lines":
 
 ~~~java
 @Test
@@ -240,13 +240,13 @@ void confirmedOrderCannotBeModifiedThroughAnyLineOperation() {
 }
 ~~~
 
-Đoạn mã giả định aggregate có method changeQuantity và test fixture tạo đơn đã xác nhận hợp lệ. Mỗi public behavior thay đổi dữ liệu phải được đưa vào danh sách kiểm tra; nếu sau này thêm replaceLines hoặc applyBulkUpdate, ma trận invariant phải được cập nhật.
+This snippet assumes the aggregate has a `changeQuantity` method and a test fixture creating a valid confirmed order. Every public behavior that modifies data must be included in the check list; if `replaceLines` or `applyBulkUpdate` is added later, the invariant matrix must be updated.
 
-### 5.1. Kiểm tra các method cùng bảo vệ một invariant
+### 5.1. Testing Methods That Jointly Protect an Invariant
 
-Có thể dùng parameterized test khi nhiều hành vi cần xác nhận cùng một điều kiện. Tuy nhiên, tránh viết test quá trừu tượng khiến tên tình huống và lỗi khó hiểu. Một test riêng cho hành vi quan trọng thường dễ đọc hơn.
+Parameterized tests can be used when multiple behaviors verify the same condition. However, avoid making tests too abstract such that scenario names and failures become hard to understand. Dedicated tests for key behaviors are often more readable.
 
-### 5.2. Kiểm tra collection không thể bị thay đổi từ bên ngoài
+### 5.2. Verify Collections Cannot Be Mutated Externally
 
 ~~~java
 @Test
@@ -263,27 +263,27 @@ void returnedLinesCannotMutateAggregateState() {
 }
 ~~~
 
-Nếu collection chứa object mutable, copy danh sách chưa đủ. Các phần tử cũng cần được đóng gói hoặc bất biến để caller không thể sửa gián tiếp state của aggregate.
+If a collection contains mutable objects, copying the list is not enough. Elements must also be encapsulated or immutable so callers cannot indirectly modify aggregate state.
 
-## 6. Kiểm thử state transition
+## 6. Testing State Transitions
 
-Aggregate thường có vòng đời. Test cần xác nhận các transition hợp lệ và từ chối transition không hợp lệ.
+Aggregates often have lifecycles. Tests must confirm valid transitions and reject invalid ones.
 
-Ví dụ:
+Example:
 
-| Trạng thái hiện tại | Hành vi | Kết quả mong đợi |
-| --- | --- | --- |
+| Current Status | Behavior | Expected Outcome |
+|---|---|---|
 | DRAFT | submit | SUBMITTED |
-| DRAFT | confirm | Bị từ chối nếu chưa đủ điều kiện |
-| SUBMITTED | confirm | CONFIRMED nếu policy cho phép |
-| CONFIRMED | addLine | Bị từ chối |
-| CONFIRMED | cancel | Chỉ được phép theo chính sách hủy |
-| CANCELLED | confirm | Bị từ chối |
-| SHIPPED | cancel | Có thể cần quy trình trả hàng thay vì hủy |
+| DRAFT | confirm | Rejected if prerequisites not met |
+| SUBMITTED | confirm | CONFIRMED if policy allows |
+| CONFIRMED | addLine | Rejected |
+| CONFIRMED | cancel | Permitted only per cancellation policy |
+| CANCELLED | confirm | Rejected |
+| SHIPPED | cancel | May require return process instead of cancellation |
 
-Không chỉ test happy path. Mỗi trạng thái cần được xem xét với các hành vi có thể gọi từ bên ngoài. Với state machine phức tạp, có thể lập bảng transition hoặc sơ đồ trạng thái làm nguồn thiết kế test.
+Do not test only the happy path. Each status needs to be evaluated against behaviors callable from outside. For complex state machines, build a transition table or state diagram as the test design source.
 
-### 6.1. Test transition hợp lệ
+### 6.1. Testing Valid Transitions
 
 ~~~java
 @Test
@@ -296,7 +296,7 @@ void submittedOrderCanBeConfirmedWhenAllConditionsHold() {
 }
 ~~~
 
-### 6.2. Test transition không hợp lệ
+### 6.2. Testing Invalid Transitions
 
 ~~~java
 @Test
@@ -312,15 +312,15 @@ void cancelledOrderCannotBeConfirmed() {
 }
 ~~~
 
-### 6.3. Test transition không làm mất dữ liệu
+### 6.3. Verify Transitions Do Not Lose Data
 
-Nếu một transition thất bại, xác nhận các dữ liệu liên quan và domain events không bị thay đổi sai. Một exception không tự động chứng minh aggregate không bị mutation trước đó.
+If a transition fails, verify that related data and domain events are not improperly modified. An exception does not automatically prove the aggregate was not mutated beforehand.
 
-## 7. Kiểm thử Value Object và Entity nội bộ
+## 7. Testing Internal Value Objects and Entities
 
-Invariant của aggregate thường dựa trên value object và entity con. Chúng cần test riêng cho quy tắc thuộc trách nhiệm của chúng, đồng thời test tích hợp qua aggregate để bảo đảm các thành phần phối hợp đúng.
+Aggregate invariants often rely on value objects and child entities. They need dedicated tests for rules within their own responsibility, alongside integration testing through the aggregate to ensure components collaborate properly.
 
-Ví dụ Quantity:
+Example Quantity:
 
 ~~~java
 class QuantityTest {
@@ -347,21 +347,21 @@ class QuantityTest {
 }
 ~~~
 
-Nếu Quantity đã bảo đảm dương, OrderLine có thể dựa vào điều kiện đó. Nhưng Order vẫn cần test rằng mọi đường thêm/thay số lượng đều sử dụng Quantity hợp lệ.
+Once Quantity guarantees positivity, OrderLine can rely on that condition. Yet Order still needs tests confirming that every path adding/changing quantities uses valid Quantity values.
 
-### 7.1. Entity con không nên bị test như aggregate độc lập nếu nó không có lifecycle riêng
+### 7.1. Child Entities Should Not Be Tested as Independent Aggregates Without Their Own Lifecycle
 
-Nếu OrderLine chỉ có ý nghĩa trong Order, test hành vi chính qua Order root. Có thể test riêng phép tính hoặc value object của dòng hàng, nhưng không nên tạo repository và API độc lập cho entity con chỉ để test dễ hơn.
+If OrderLine only makes sense within Order, test main behaviors through the Order root. Calculations or value objects on the line can be unit tested separately, but do not create independent repositories and APIs for child entities merely to make testing easier.
 
-### 7.2. Equality và identity
+### 7.2. Equality and Identity
 
-Với entity, test cần phân biệt identity với equality theo giá trị. Hai OrderLine có cùng product và quantity chưa chắc là cùng một entity. Nếu domain dùng line ID, test cần xác nhận thay đổi một dòng không vô tình thay thế hoặc xóa dòng khác có cùng giá trị.
+For entities, tests must distinguish identity from value-based equality. Two OrderLines with the same product and quantity are not necessarily the same entity. If the domain uses line IDs, tests need to confirm that modifying one line does not accidentally replace or remove another line with identical values.
 
-## 8. Kiểm thử Domain Event do aggregate ghi nhận
+## 8. Testing Domain Events Recorded by Aggregates
 
-Một hành vi nghiệp vụ có thể làm thay đổi trạng thái và ghi nhận domain event. Test nên xác nhận event chỉ được tạo khi fact thực sự xảy ra và mang dữ liệu đúng.
+A business behavior can change state and record a domain event. Tests should confirm events are created only when facts actually occur and carry accurate data.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -376,7 +376,7 @@ void confirmingOrderRecordsOrderConfirmedEvent() {
 }
 ~~~
 
-### 8.1. Hành vi bị từ chối không phát event thành công
+### 8.1. Rejected Behaviors Must Not Emit Success Events
 
 ~~~java
 @Test
@@ -392,19 +392,19 @@ void rejectedConfirmationDoesNotRecordOrderConfirmed() {
 }
 ~~~
 
-### 8.2. Kiểm tra nội dung event
+### 8.2. Verify Event Contents
 
-Ngoài event type, kiểm tra các dữ liệu có ý nghĩa như aggregate ID, thời điểm nghiệp vụ, tổng tiền đã xác nhận hoặc policy version nếu đó là một phần của fact. Không kiểm tra những chi tiết kỹ thuật không thuộc contract của domain event.
+Beyond event type, check meaningful data such as aggregate ID, business timestamp, confirmed total, or policy version if part of the fact. Do not verify technical details outside the domain event contract.
 
-### 8.3. Phân biệt ghi nhận event và publish event
+### 8.3. Distinguish Event Recording from Event Publishing
 
-Unit test aggregate kiểm tra event được ghi nhận. Việc lưu event vào outbox và gửi đến broker thuộc tầng application/infrastructure, cần integration test riêng. Không cần mock message broker bên trong unit test của aggregate.
+Aggregate unit tests verify that events are recorded. Writing events to an outbox and publishing to a broker belong to the application/infrastructure layer and need separate integration tests. Do not mock a message broker inside aggregate unit tests.
 
-## 9. Kiểm thử qua mọi đường vào của ứng dụng
+## 9. Testing Through All Application Entry Points
 
-Invariant phải được giữ bất kể hành vi được khởi phát từ đâu. Tuy nhiên, không nên sao chép test domain cho từng controller hoặc consumer. Thay vào đó, tất cả entry point nên gọi cùng application use case.
+Invariants must hold regardless of where a behavior is triggered. However, do not duplicate domain tests for every controller or consumer. Instead, all entry points should invoke the same application use case.
 
-Ví dụ:
+Example:
 
 ~~~text
 REST Controller -----------+
@@ -418,26 +418,26 @@ Scheduled Job -------------+              v
                                       Invariant
 ~~~
 
-Test có thể xác nhận:
+Tests can verify:
 
-- REST adapter chuyển request thành đúng command.
-- Message consumer chuyển event/request thành cùng use case hoặc một use case tương đương.
-- Batch job không cập nhật trực tiếp entity/table bỏ qua aggregate.
-- Application handler luôn tải aggregate và gọi behavior.
+- The REST adapter converts requests into the right command.
+- The message consumer converts events/requests into the same use case or an equivalent one.
+- Batch jobs do not directly update entities/tables bypassing the aggregate.
+- Application handlers always load the aggregate and invoke its behavior.
 
-### 9.1. Test adapter không thay thế unit test aggregate
+### 9.1. Adapter Tests Do Not Replace Aggregate Unit Tests
 
-Controller test thường xác nhận status code, request mapping và response. Nó không nên là nơi duy nhất kiểm tra invariant. Nếu chỉ có integration test HTTP, lỗi domain có thể khó định vị và test chậm hơn cần thiết.
+Controller tests typically verify status codes, request mapping, and responses. They should not be the sole place checking invariants. Relying only on HTTP integration tests makes domain bugs harder to pinpoint and tests slower than necessary.
 
-### 9.2. Kiểm tra đường ghi phụ
+### 9.2. Check Secondary Write Paths
 
-Các tác vụ import, migration, admin endpoint hoặc scheduled job thường là đường ghi dễ bị bỏ quên. Nếu chúng có thể tạo hoặc sửa aggregate, phải dùng cùng quy tắc domain hoặc có quy trình migration được kiểm soát và kiểm chứng riêng.
+Imports, migrations, admin endpoints, or scheduled jobs are often overlooked write paths. If they can create or edit aggregates, they must follow the same domain rules or have controlled and separately verified migration processes.
 
-## 10. Kiểm thử Application Handler và transaction
+## 10. Testing Application Handlers and Transactions
 
-Unit test aggregate chứng minh behavior trong bộ nhớ. Application handler cần test rằng use case tải đúng aggregate, gọi đúng hành vi, lưu thay đổi và xử lý transaction/error theo mong đợi.
+Aggregate unit tests prove behavior in memory. Application handlers need tests verifying the use case loads the right aggregate, invokes the right behavior, persists changes, and handles transactions/errors as expected.
 
-Ví dụ có thể dùng fake repository:
+Fake repositories can be used in an example:
 
 ~~~java
 class ConfirmOrderHandlerTest {
@@ -459,51 +459,51 @@ class ConfirmOrderHandlerTest {
 }
 ~~~
 
-Fake repository phù hợp để kiểm tra orchestration ở mức unit. Nó không chứng minh JPA mapping, transaction hoặc SQL hoạt động đúng.
+Fake repositories fit unit-level orchestration checks. They do not prove JPA mapping, transactions, or SQL work properly.
 
-### 10.1. Kiểm thử lỗi và không lưu khi hành vi bị từ chối
+### 10.1. Test Errors and Non-Persistence When Behavior Is Rejected
 
-Test nên xác nhận handler không lưu thay đổi nếu aggregate ném lỗi, hoặc transaction rollback khi persistence đã được thực hiện trước khi lỗi xảy ra. Thứ tự thao tác và transaction boundary cần được xem xét trong integration test.
+Tests should confirm the handler does not save changes if the aggregate throws an error, or that transactions roll back when persistence occurred before the error. Execution order and transaction boundaries need review in integration tests.
 
-### 10.2. Transaction test cần kiểm tra trạng thái database
+### 10.2. Transaction Tests Must Inspect Database State
 
-Với JPA, có thể cần flush và clear persistence context trước khi đọc lại để tránh test chỉ nhìn thấy object đang được quản lý trong bộ nhớ. Dùng rollback test transaction một cách có chủ đích; nếu mọi test đều tự rollback, cần có test xác nhận commit thực tế khi điều đó quan trọng.
+With JPA, flushing and clearing the persistence context before reloading may be needed to avoid reading only the managed in-memory object. Use test transaction rollbacks intentionally; if every test automatically rolls back, add tests verifying actual commits when it matters.
 
-## 11. Kiểm thử Repository và khôi phục Aggregate
+## 11. Testing Repositories and Aggregate Reconstitution
 
-Repository là cổng lưu và tải aggregate. Integration test repository nên xác nhận:
+Repositories are the gateway for saving and loading aggregates. Repository integration tests should verify:
 
-- Aggregate được lưu với entity/value object nội bộ.
-- Tải lại vẫn giữ identity và state đúng.
-- Quan hệ sở hữu và collection được khôi phục chính xác.
-- Domain behavior sau khi tải lại vẫn bảo vệ invariant.
-- Optimistic version được lưu và kiểm tra nếu có.
-- Mapping enum, tiền tệ, ngày giờ và value object không làm thay đổi semantics.
+- Aggregates are saved along with internal entities/value objects.
+- Reloading preserves identity and accurate state.
+- Ownership relationships and collections are reconstituted accurately.
+- Domain behaviors after reloading still protect invariants.
+- Optimistic version is saved and checked if present.
+- Mapping of enums, currencies, datetimes, and value objects does not alter semantics.
 
-Ví dụ luồng kiểm thử:
+Example test flow:
 
-1. Tạo Order hợp lệ với hai dòng.
-2. Lưu qua repository.
-3. Flush và clear persistence context.
-4. Tải lại bằng Order ID.
-5. Gọi hành vi changeQuantity hoặc confirm.
-6. Xác nhận invariant vẫn được bảo vệ.
+1. Create a valid Order with two lines.
+2. Save via repository.
+3. Flush and clear persistence context.
+4. Reload by Order ID.
+5. Invoke `changeQuantity` or `confirm`.
+6. Verify invariants remain protected.
 
-### 11.1. Kiểm thử dữ liệu cũ hoặc không hợp lệ
+### 11.1. Testing Legacy or Invalid Data
 
-Database có thể chứa dữ liệu được tạo từ phiên bản ứng dụng cũ hoặc từ một đường ghi ngoài ORM. Nếu domain model không thể khôi phục trạng thái đó, cần một chiến lược rõ: từ chối load, chuyển dữ liệu qua migration, tạo trạng thái legacy có kiểm soát hoặc sửa dữ liệu.
+The database may contain data created by older application versions or external write paths bypassing the ORM. If the domain model cannot reconstitute that state, a clear strategy is needed: reject loading, migrate data, construct a controlled legacy state, or repair data.
 
-Không nên âm thầm bỏ qua child hoặc thay giá trị lỗi bằng default nếu điều đó làm thay đổi ý nghĩa nghiệp vụ.
+Do not silently drop child elements or replace invalid values with defaults if that alters business meaning.
 
-### 11.2. Rehydration không được tạo event nghiệp vụ mới
+### 11.2. Rehydration Must Not Emit New Business Events
 
-Khi repository tải aggregate từ database, việc dựng lại object không nên phát lại các event như OrderPlaced hoặc OrderConfirmed như thể chúng vừa xảy ra. Nếu event collection được dùng để lưu domain events, cần bảo đảm rehydration không tạo event mới ngoài ý muốn.
+When a repository loads an aggregate from the database, reconstructing the object must not re-emit events like `OrderPlaced` or `OrderConfirmed` as if they just happened. If an event collection stores domain events, ensure rehydration does not unintentionally generate new events.
 
-## 12. Kiểm thử concurrency và optimistic locking
+## 12. Testing Concurrency and Optimistic Locking
 
-Một số invariant không thể được bảo vệ chỉ bằng kiểm tra tuần tự trong một instance. Ví dụ, hai request đồng thời cùng đọc số lượng tồn là 1 rồi cả hai cùng đặt một đơn vị. Mỗi request riêng lẻ đều thấy điều kiện hợp lệ, nhưng kết quả tổng thể có thể vi phạm invariant.
+Some invariants cannot be protected merely by sequential checks on a single instance. For example, two concurrent requests both read available stock as 1 and both reserve one unit. Individually each sees a valid condition, yet the combined result violates the invariant.
 
-Với aggregate có version, optimistic locking có thể phát hiện hai transaction cùng sửa một phiên bản:
+For versioned aggregates, optimistic locking detects two transactions modifying the same version:
 
 ~~~java
 @Entity
@@ -518,51 +518,51 @@ public class InventoryItemEntity {
 }
 ~~~
 
-Ví dụ này minh họa cơ chế version của JPA. Khi hai transaction cập nhật cùng version, một transaction có thể thất bại với optimistic locking exception. Application cần xử lý conflict phù hợp, có thể tải lại và đánh giá lại command.
+This example illustrates JPA versioning. When two transactions update the same version, one may fail with an optimistic locking exception. The application needs to handle the conflict appropriately, possibly reloading and re-evaluating the command.
 
-### 12.1. Test race condition ở mức database
+### 12.1. Testing Race Conditions at the Database Level
 
-Một integration test concurrency có thể:
+A concurrency integration test can:
 
-1. Tạo tồn kho bằng 1.
-2. Khởi chạy hai transaction đồng thời, mỗi transaction cố giữ 1 đơn vị.
-3. Đồng bộ hai luồng để cả hai đọc trạng thái ban đầu trước khi ghi.
-4. Commit cả hai.
-5. Xác nhận chỉ một reservation thành công và invariant tồn kho không âm.
+1. Create stock equal to 1.
+2. Launch two concurrent transactions, each attempting to reserve 1 unit.
+3. Synchronize both threads so both read initial state before writing.
+4. Commit both.
+5. Verify only one reservation succeeds and the non-negative stock invariant holds.
 
-Không nên chỉ test bằng hai object Order trong bộ nhớ vì chúng không chia sẻ transaction hoặc storage.
+Do not test merely with two in-memory Order objects since they do not share transactions or storage.
 
-### 12.2. Không phải mọi invariant đều giải quyết bằng @Version
+### 12.2. Not Every Invariant Is Solved by @Version
 
-Optimistic locking bảo vệ xung đột cập nhật trên version của entity/aggregate được ánh xạ. Một invariant liên quan nhiều hàng hoặc nhiều aggregate có thể cần unique constraint, transaction isolation phù hợp, atomic update, reservation model hoặc cơ chế điều phối khác. Chọn cơ chế dựa trên invariant cụ thể.
+Optimistic locking protects update conflicts on the version of a mapped entity/aggregate. Invariants spanning multiple rows or multiple aggregates may need unique constraints, appropriate transaction isolation, atomic updates, reservation models, or other coordination mechanisms. Choose the mechanism based on the specific invariant.
 
-### 12.3. Kiểm tra retry sau conflict
+### 12.3. Verify Retries After Conflicts
 
-Nếu application tự retry khi optimistic lock conflict, test cần xác nhận command được đánh giá lại trên state mới. Không được phát event hoặc thực hiện tác dụng phụ bên ngoài hai lần khi transaction đầu đã thất bại.
+If the application automatically retries on optimistic lock conflicts, tests must confirm the command is re-evaluated against fresh state. Events or external side effects must not occur twice when the first transaction failed.
 
-## 13. Property-based testing cho invariant
+## 13. Property-Based Testing for Invariants
 
-**Property-based testing** sinh nhiều dữ liệu đầu vào và kiểm tra một thuộc tính phải luôn đúng.
+**Property-based testing** generates many inputs and verifies a property that must always hold.
 
-Ví dụ, nếu quantity luôn dương:
-
-~~~text
-Với mọi số nguyên q:
-  nếu q > 0 thì Quantity(q) hợp lệ
-  nếu q <= 0 thì Quantity(q) bị từ chối
-~~~
-
-Một thuộc tính khác cho Order:
+For example, if quantity is always positive:
 
 ~~~text
-Với mọi chuỗi hành vi hợp lệ:
-  nếu Order.status != DRAFT
-  thì không hành vi chỉnh sửa dòng hàng nào được làm thay đổi lines
+For every integer q:
+  if q > 0 then Quantity(q) is valid
+  if q <= 0 then Quantity(q) is rejected
 ~~~
 
-### 13.1. Ví dụ kiểm tra số lượng
+Another property for Order:
 
-Với thư viện property testing như jqwik, có thể viết:
+~~~text
+For every valid behavior sequence:
+  if Order.status != DRAFT
+  then no line-editing behavior may change lines
+~~~
+
+### 13.1. Quantity Check Example
+
+With a property testing library like jqwik, one can write:
 
 ~~~java
 @Property
@@ -580,58 +580,58 @@ void quantityAcceptsOnlyPositiveNumbers(
 }
 ~~~
 
-Đây là ví dụ minh họa API của jqwik; cần thêm dependency và import phù hợp với phiên bản thư viện. Với giá trị lớn hoặc miền dữ liệu giới hạn, có thể dùng generator tùy chỉnh để tránh tạo dữ liệu không có ý nghĩa.
+This illustrates jqwik's API; appropriate dependencies and imports for the library version are needed. For large ranges or bounded domains, custom generators can avoid generating meaningless data.
 
-### 13.2. Property trên chuỗi hành vi
+### 13.2. Properties Over Behavior Sequences
 
-Có thể sinh một chuỗi command như addLine, changeQuantity, removeLine, submit, confirm và cancel. Sau mỗi command, kiểm tra các invariant tổng quát:
+Command sequences like `addLine`, `changeQuantity`, `removeLine`, `submit`, `confirm`, and `cancel` can be generated. After each command, verify general invariants:
 
-- Mọi quantity trong lines đều dương.
-- Trạng thái không nằm ngoài tập trạng thái hợp lệ.
-- Nếu status không phải DRAFT thì không thể chỉnh sửa lines.
-- Nếu command bị từ chối, state không thay đổi ngoài các side effect được định nghĩa.
+- Every quantity in lines is positive.
+- Status stays within the valid status set.
+- If status is not DRAFT, lines cannot be modified.
+- If a command is rejected, state does not change outside defined side effects.
 
-Test dạng stateful/property-based phức tạp hơn và cần model tham chiếu để biết command nào hợp lệ. Bắt đầu với các property đơn giản, sau đó mở rộng khi có giá trị.
+Stateful/property-based tests are more complex and need a reference model to know which commands are valid. Start with simple properties and expand where valuable.
 
-### 13.3. Shrinking giúp tìm ví dụ lỗi nhỏ
+### 13.3. Shrinking Finds Minimal Failure Examples
 
-Một số thư viện property-based testing có khả năng thu nhỏ dữ liệu đầu vào khi phát hiện lỗi. Một chuỗi 50 hành vi có thể được rút thành 3 hành vi tối thiểu tái hiện invariant bị phá vỡ. Điều này giúp tìm nguyên nhân tốt hơn so với một test ngẫu nhiên lớn khó tái tạo.
+Some property-based testing libraries shrink inputs upon failure. A sequence of 50 behaviors can be reduced to 3 minimal behaviors reproducing the broken invariant. This helps diagnose root causes better than a large random test that is hard to reproduce.
 
-## 14. Kiểm thử invariant với mutation testing
+## 14. Testing Invariants with Mutation Testing
 
-Mutation testing thay đổi nhỏ trong code để kiểm tra test có phát hiện lỗi hay không. Ví dụ, công cụ có thể loại bỏ điều kiện kiểm tra status, đổi toán tử lớn hơn thành lớn hơn hoặc bằng, hoặc bỏ một lời gọi cập nhật tổng tiền.
+Mutation testing makes small changes to code to verify whether tests catch bugs. For example, a tool might remove a status check, change greater-than to greater-than-or-equal, or drop a call that updates the total.
 
-Nếu test vẫn pass sau khi một điều kiện quan trọng bị loại bỏ, có thể bộ test chưa bảo vệ invariant đó.
+If tests still pass after an important condition is removed, the test suite may not yet protect that invariant.
 
-Mutation testing hữu ích để đánh giá sức mạnh của test, nhưng:
+Mutation testing helps evaluate test strength, though:
 
-- Không thay thế việc xác định invariant với chuyên gia.
-- Mutation score cao không chứng minh mô hình đúng nghiệp vụ.
-- Một số mutation không thể ảnh hưởng đến hành vi hoặc là tương đương về semantics.
-- Không cần chạy trên mọi module nếu chi phí quá lớn; ưu tiên domain core có rủi ro cao.
+- It does not replace defining invariants with experts.
+- A high mutation score does not prove the model matches business rules.
+- Some mutations cannot affect behavior or are semantically equivalent.
+- It does not need to run on every module if cost is high; prioritize high-risk domain cores.
 
-## 15. Kiểm thử lỗi nghiệp vụ và lỗi kỹ thuật
+## 15. Testing Business Errors vs. Technical Errors
 
-Test nên phân biệt lỗi do quy tắc nghiệp vụ với lỗi hạ tầng:
+Tests should distinguish business rule errors from infrastructure failures:
 
-| Loại lỗi | Ví dụ | Kỳ vọng |
-| --- | --- | --- |
-| Invariant violation | Đơn rỗng không thể xác nhận | Từ chối command, không đổi state |
-| Invalid transition | Đơn đã hủy không thể xác nhận | Từ chối theo lỗi miền |
-| Authorization | Actor không có quyền duyệt | Từ chối ở application/security boundary |
-| Not found | Order ID không tồn tại | Use case trả kết quả không tìm thấy |
-| Concurrency conflict | Version đã thay đổi | Transaction thất bại hoặc command được đánh giá lại |
-| Infrastructure failure | Database unavailable | Rollback, retry hoặc báo lỗi kỹ thuật theo chính sách |
+| Error Type | Example | Expectation |
+|---|---|---|
+| Invariant violation | Empty order cannot be confirmed | Reject command, do not change state |
+| Invalid transition | Cancelled order cannot be confirmed | Reject via domain error |
+| Authorization | Actor lacks approval permission | Reject at application/security boundary |
+| Not found | Order ID does not exist | Use case returns not-found result |
+| Concurrency conflict | Version has changed | Transaction fails or command is re-evaluated |
+| Infrastructure failure | Database unavailable | Rollback, retry, or report technical error per policy |
 
-Không nên bắt mọi exception rồi chuyển thành một lỗi chung Invalid request. Điều đó làm mất khả năng phân biệt và có thể khiến hệ thống retry lỗi nghiệp vụ vô hạn.
+Do not catch every exception and convert it into a generic "Invalid request" error. That loses diagnostic distinction and may cause the system to infinitely retry business errors.
 
-### 15.1. Test mã lỗi và semantics, không phụ thuộc thông điệp tùy ý
+### 15.1. Test Error Codes and Semantics, Not Arbitrary Messages
 
-Với API, nên kiểm tra error code hoặc error type ổn định. Nội dung thông điệp có thể được dịch hoặc điều chỉnh; test không nên phụ thuộc chính xác một câu văn nếu đó không phải contract.
+For APIs, check stable error codes or error types. Message text may be translated or adjusted; tests should not depend on exact wording unless that is a contract.
 
-## 16. Test data builder và fixture
+## 16. Test Data Builders and Fixtures
 
-Aggregate phức tạp có thể cần nhiều dữ liệu để đạt trạng thái cụ thể. Test data builder giúp tạo dữ liệu hợp lệ và làm test dễ đọc.
+Complex aggregates may need substantial data to reach a specific state. Test data builders create valid data and keep tests readable.
 
 ~~~java
 public final class OrderTestData {
@@ -657,198 +657,198 @@ public final class OrderTestData {
 }
 ~~~
 
-Builder nên dùng hành vi công khai để tạo state hợp lệ. Tránh builder dùng reflection hoặc ghi trực tiếp field private, vì nó có thể tạo trạng thái mà production code không thể tạo.
+Builders should use public behaviors to construct valid state. Avoid builders using reflection or writing private fields directly, as they can construct states production code cannot reach.
 
-### 16.1. Fixture cần rõ dữ liệu quan trọng
+### 16.1. Fixtures Should Highlight Critical Data
 
-Một fixture tên confirmedOrderWithTwoLines dễ hiểu hơn setup dài với nhiều setter. Nhưng không nên che giấu dữ liệu quyết định kết quả test. Nếu test phụ thuộc tổng tiền, hãy làm rõ giá và số lượng trong fixture hoặc tạo builder có tham số.
+A fixture named `confirmedOrderWithTwoLines` is easier to understand than long setup with many setters. Yet do not hide data determining test outcomes. If a test depends on the total amount, make prices and quantities explicit in the fixture or use parameterized builders.
 
-### 16.2. Tránh fixture dùng chung có state mutable
+### 16.2. Avoid Shared Mutable Fixtures
 
-Mỗi test nên có aggregate mới hoặc fixture độc lập. Dùng một static object mutable cho nhiều test có thể khiến thứ tự chạy test ảnh hưởng kết quả.
+Each test should have fresh aggregates or independent fixtures. Sharing a mutable static object across tests lets test execution order affect outcomes.
 
-## 17. Kiểm thử bằng ví dụ nghiệp vụ và bảng quyết định
+## 17. Testing with Business Examples and Decision Tables
 
-Để bảo đảm test phản ánh đúng hiểu biết của chuyên gia, hãy chuyển các ví dụ đã thống nhất thành test case.
+To ensure tests reflect experts' understanding, translate agreed examples into test cases.
 
-Ví dụ chính sách áp dụng khuyến mại:
+Example promotion application policy:
 
-| Khách hàng | Đơn đạt ngưỡng | Khu vực hợp lệ | Mã còn hiệu lực | Kết quả |
-| --- | --- | --- | --- | --- |
-| Thành viên | Có | Có | Có | Áp dụng |
-| Thành viên | Không | Có | Có | Từ chối vì chưa đạt ngưỡng |
-| Khách thường | Có | Có | Có | Từ chối nếu chỉ dành cho thành viên |
-| Thành viên | Có | Không | Có | Từ chối do vùng không hỗ trợ |
-| Thành viên | Có | Có | Không | Từ chối do mã hết hiệu lực |
+| Customer | Order Meets Threshold | Valid Region | Code Still Active | Outcome |
+|---|---|---|---|---|
+| Member | Yes | Yes | Yes | Apply |
+| Member | No | Yes | Yes | Reject: threshold not met |
+| Guest | Yes | Yes | Yes | Reject if members-only |
+| Member | Yes | No | Yes | Reject: unsupported region |
+| Member | Yes | Yes | No | Reject: expired code |
 
-Test nên kiểm tra cả outcome và reason code nếu domain cần giải thích quyết định. Nếu có nhiều điều kiện tương tác, bảng quyết định giúp phát hiện các tổ hợp chưa được hỏi chuyên gia.
+Tests should verify both outcome and reason code if the domain needs to explain decisions. When multiple conditions interact, decision tables reveal combinations not yet asked of experts.
 
-### 17.1. Boundary value
+### 17.1. Boundary Values
 
-Với ngưỡng 1.000.000 VND, cần test:
+For a 1,000,000 VND threshold, test:
 
-- 999.999: dưới ngưỡng.
-- 1.000.000: đúng ngưỡng.
-- 1.000.001: trên ngưỡng.
+- 999,999: below threshold.
+- 1,000,000: at threshold.
+- 1,000,001: above threshold.
 
-Các giá trị biên thường phát hiện lỗi dùng nhầm > với >=, rounding hoặc scale tiền tệ.
+Boundary values often uncover `>` vs. `>=`, rounding, or currency scale bugs.
 
-### 17.2. Kiểm tra tiền và đơn vị
+### 17.2. Checking Money and Units
 
-Không chỉ test con số; cần kiểm tra currency, scale và rounding. 100 USD không thể được cộng trực tiếp với 100 VND. Nếu aggregate dùng Money value object, test cần xác nhận phép toán từ chối tiền tệ không tương thích.
+Do not test bare numbers only; check currency, scale, and rounding. 100 USD cannot be directly added to 100 VND. If an aggregate uses a Money value object, tests must confirm operations reject incompatible currencies.
 
-## 18. Kiểm thử transaction, event và outbox
+## 18. Testing Transactions, Events, and Outbox
 
-Nếu aggregate ghi domain event và application layer lưu outbox, cần kiểm thử các cam kết liên quan:
+If the aggregate records domain events and the application layer persists an outbox, related guarantees must be tested:
 
-- Khi command thành công, state và outbox message được commit cùng nhau.
-- Khi transaction rollback, không có outbox message được publish như thể hành động đã thành công.
-- Khi publisher gửi message nhưng chưa đánh dấu sent, retry không tạo tác dụng phụ nghiệp vụ trùng ở consumer.
-- Consumer lưu inbox/deduplication cùng transaction cập nhật read model hoặc aggregate của nó.
+- When a command succeeds, state and outbox messages commit together.
+- When a transaction rolls back, no outbox message is published as if the action succeeded.
+- When the publisher sends a message before marking it sent, retries do not cause duplicate business side effects at the consumer.
+- Consumers save inbox/deduplication records in the same transaction updating their read model or aggregate.
 
-Đây là integration concern, không phải trách nhiệm của unit test aggregate. Test cần dùng database/broker test phù hợp hoặc adapter fake ở cấp kiểm thử tương ứng.
+These are integration concerns, not aggregate unit test responsibilities. Tests need appropriate test databases/brokers or fake adapters at the corresponding test layer.
 
-### 18.1. Không kiểm tra broker trong mọi unit test
+### 18.1. Do Not Check the Broker in Every Unit Test
 
-Unit test của Order chỉ cần xác nhận OrderConfirmed được ghi nhận. Integration test của outbox/publisher mới xác nhận message được lưu và gửi đúng. Chia test theo ranh giới giúp lỗi được định vị nhanh hơn.
+Order unit tests only need to verify `OrderConfirmed` was recorded. Outbox/publisher integration tests verify messages are stored and delivered accurately. Splitting tests by boundary makes defects faster to isolate.
 
-## 19. Test không nên kiểm tra implementation detail
+## 19. Tests Should Not Verify Implementation Details
 
-Một test tốt mô tả hành vi quan sát được và invariant. Nó không nên bị hỏng chỉ vì nhóm đổi cấu trúc nội bộ mà không đổi semantics.
+A good test describes observable behavior and invariants. It should not break merely because the team changes internal structure without altering semantics.
 
-Tránh:
+Avoid:
 
-- Kiểm tra số lần gọi private helper.
-- Dùng reflection để đọc mọi field nội bộ.
-- Assert thứ tự gọi method không thuộc contract.
-- Mock mọi collaborator của aggregate dù aggregate không có dependency.
-- Kiểm tra tên class persistence hoặc câu SQL trong unit test domain.
-- Viết test chỉ xác nhận getter trả lại giá trị vừa set.
+- Asserting private helper call counts.
+- Using reflection to inspect every internal field.
+- Asserting method call orders not part of the contract.
+- Mocking every aggregate collaborator when the aggregate has no dependencies.
+- Checking persistence class names or SQL strings in domain unit tests.
+- Writing tests that merely assert a getter returns the value just set.
 
-Ưu tiên:
+Prefer:
 
-- Gọi hành vi công khai.
-- Kiểm tra trạng thái quan sát được qua API domain có ý nghĩa.
-- Kiểm tra kết quả hoặc exception nghiệp vụ.
-- Kiểm tra event được ghi nhận.
-- Dùng integration test khi cần xác nhận persistence, transaction hoặc concurrency.
+- Invoking public behaviors.
+- Checking observable state via meaningful domain APIs.
+- Checking business outcomes or exceptions.
+- Checking recorded events.
+- Using integration tests when verifying persistence, transactions, or concurrency.
 
-### 19.1. Test phải thất bại khi invariant bị phá
+### 19.1. Tests Must Fail When an Invariant Is Broken
 
-Hãy tự hỏi: nếu bỏ điều kiện bảo vệ invariant khỏi production code, test nào sẽ thất bại? Nếu không có test nào, ma trận kiểm thử còn thiếu.
+Ask yourself: if the guard protecting an invariant is removed from production code, which test fails? If none does, the test matrix has a gap.
 
-## 20. Phân tầng test cho Aggregate
+## 20. Layering Tests for an Aggregate
 
-Một chiến lược thực tế có thể chia thành:
+A practical strategy can be layered as follows:
 
-| Tầng test | Phạm vi | Công cụ thường dùng | Mục tiêu |
-| --- | --- | --- | --- |
-| Unit test value object | Giá trị và phép toán | JUnit | Bảo vệ quy tắc giá trị |
-| Unit test aggregate | Hành vi, invariant, transition, event | JUnit | Bảo vệ mô hình miền |
-| Unit test application | Điều phối command/query và repository port | JUnit, fake | Kiểm tra use case |
-| Repository integration | Mapping, load/save, rehydration | Testcontainers hoặc DB test | Kiểm tra persistence thực |
-| Transaction/concurrency | Commit, rollback, locking | Database mục tiêu | Kiểm tra invariant dưới cạnh tranh |
-| API/message contract | Request, response, command/event mapping | MockMvc, contract test | Kiểm tra đường vào và hợp đồng |
-| Property/mutation testing | Nhiều đầu vào và sức mạnh test | jqwik, PIT hoặc công cụ tương đương | Tìm khoảng trống trong test |
+| Test Layer | Scope | Common Tools | Goal |
+|---|---|---|---|
+| Value object unit tests | Values and operations | JUnit | Protect value rules |
+| Aggregate unit tests | Behavior, invariants, transitions, events | JUnit | Protect domain model |
+| Application unit tests | Command/query orchestration and repository ports | JUnit, fakes | Verify use cases |
+| Repository integration | Mapping, load/save, rehydration | Testcontainers or test DB | Verify real persistence |
+| Transaction/concurrency | Commit, rollback, locking | Target database | Verify invariants under contention |
+| API/message contracts | Request, response, command/event mapping | MockMvc, contract tests | Verify entry points and contracts |
+| Property/mutation testing | Broad inputs and test strength | jqwik, PIT, or equivalent | Find gaps in tests |
 
-Không cần chạy tất cả tầng cho mọi thay đổi nhỏ. Chọn test dựa trên ranh giới bị tác động và rủi ro của invariant.
+Not every small change requires running all layers. Select tests based on impacted boundaries and invariant risk.
 
-## 21. Quy trình thiết kế bộ test cho một Aggregate
+## 21. Process for Designing an Aggregate Test Suite
 
-Nhóm có thể đi theo các bước sau:
+The team can follow these steps:
 
-### Bước 1: Liệt kê invariant bằng ngôn ngữ nghiệp vụ
+### Step 1: List Invariants in Business Language
 
-Viết mỗi invariant thành một câu có thể kiểm tra. Tránh bắt đầu từ method hoặc class hiện có.
+Write each invariant as a testable sentence. Avoid starting from existing methods or classes.
 
-### Bước 2: Xác định owner của invariant
+### Step 2: Identify Invariant Owners
 
-Xác định invariant thuộc value object, entity, aggregate root, domain service hay bounded context khác. Không gom mọi quy tắc vào một aggregate.
+Determine whether the invariant belongs to a value object, entity, aggregate root, domain service, or another bounded context. Do not dump every rule into one aggregate.
 
-### Bước 3: Liệt kê mọi đường tạo và thay đổi state
+### Step 3: List All State Creation and Mutation Paths
 
-Bao gồm constructor/factory, public behavior, command handler, API, message, batch, import, repository rehydration và thao tác đồng thời nếu có.
+Include constructors/factories, public behaviors, command handlers, APIs, messages, batch jobs, imports, repository rehydration, and concurrent operations if applicable.
 
-### Bước 4: Lập ma trận invariant × behavior
+### Step 4: Build an Invariant × Behavior Matrix
 
-Với mỗi invariant, đánh dấu những behavior có thể ảnh hưởng. Những ô chưa có test là điểm cần xem xét.
+For each invariant, mark the behaviors that can affect it. Uncovered cells are gaps to examine.
 
-### Bước 5: Viết unit test cho hành vi hợp lệ và bị từ chối
+### Step 5: Write Unit Tests for Valid and Rejected Behaviors
 
-Kiểm tra trạng thái trước/sau, exception có ý nghĩa và không có mutation một phần.
+Check pre/post states, meaningful exceptions, and absence of partial mutations.
 
-### Bước 6: Kiểm tra state transition và domain event
+### Step 6: Verify State Transitions and Domain Events
 
-Đảm bảo transition hợp lệ được chấp nhận, transition sai bị từ chối và event chỉ được ghi nhận khi fact thực sự xảy ra.
+Ensure valid transitions are accepted, invalid transitions are rejected, and events are recorded only when facts actually occur.
 
-### Bước 7: Kiểm tra application entry point
+### Step 7: Check Application Entry Points
 
-Đảm bảo REST, message và batch đi qua cùng use case/domain behavior; không có đường ghi bỏ qua aggregate.
+Ensure REST, messaging, and batch jobs go through the same use cases/domain behaviors; no write path should bypass the aggregate.
 
-### Bước 8: Bổ sung persistence và concurrency test
+### Step 8: Add Persistence and Concurrency Tests
 
-Kiểm tra repository load/save, transaction, optimistic locking, unique constraint hoặc cơ chế bảo vệ invariant liên aggregate khi cần.
+Verify repository load/save, transactions, optimistic locking, unique constraints, or cross-aggregate invariant protection mechanisms when needed.
 
-### Bước 9: Thêm property-based hoặc mutation test khi có giá trị
+### Step 9: Add Property-Based or Mutation Tests Where Valuable
 
-Ưu tiên quy tắc có nhiều tổ hợp đầu vào, phép tính hoặc rủi ro cao. Không thêm công cụ chỉ để tăng số lượng test.
+Prioritize rules with many input combinations, calculations, or high risk. Do not add tools merely to inflate test counts.
 
-### Bước 10: Duy trì ma trận khi mô hình thay đổi
+### Step 10: Maintain the Matrix as the Model Evolves
 
-Khi thêm method hoặc trạng thái mới, xem lại invariant nào bị tác động và cập nhật test tương ứng. Test là một phần của mô hình hóa, không chỉ là bước cuối sau code.
+When adding new methods or statuses, review which invariants are affected and update tests accordingly. Testing is part of modeling, not just a final step after coding.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
-| --- | --- | --- |
-| Chỉ test một method chính | Các đường thay đổi khác có thể phá invariant | Lập ma trận invariant × behavior |
-| Chỉ test happy path | Không phát hiện transition và dữ liệu biên sai | Test cả hành vi bị từ chối và trạng thái sau lỗi |
-| Test bằng setter hoặc reflection | Bỏ qua đường hành vi thật | Tạo state qua factory/builder và public behavior |
-| Aggregate trả collection mutable | Caller sửa state mà không qua root | Trả immutable copy và bảo vệ phần tử |
-| Chỉ test exception | Aggregate có thể đã bị thay đổi một phần trước khi ném lỗi | Assert state và event sau khi thất bại |
-| Đặt invariant ở controller | Message/batch hoặc use case khác có thể bỏ qua | Bảo vệ trong domain model |
-| Dùng mock repository để kết luận mapping đúng | Không phát hiện lỗi ORM hoặc transaction | Bổ sung repository integration test |
-| Chỉ test một thread | Bỏ sót race condition và lost update | Test concurrency trên database mục tiêu |
-| Không kiểm tra domain event | Event có thể phát sai hoặc phát khi command bị từ chối | Assert event type và payload ở unit test |
-| Kiểm tra broker trong unit test aggregate | Test chậm và gắn domain với hạ tầng | Tách unit test và outbox integration test |
-| Test phụ thuộc private method hoặc call count | Refactor không đổi behavior làm test vỡ | Assert kết quả và contract công khai |
-| Fixture dùng chung mutable | Test phụ thuộc thứ tự chạy | Tạo fixture độc lập cho từng test |
-| Không test dữ liệu rehydrate | Aggregate tải từ database có thể vi phạm invariant | Test save/load rồi thực hiện behavior |
-| Bỏ qua đường ghi import/admin | Một lối ghi khác có thể tạo dữ liệu không hợp lệ | Kiểm kê mọi entry point và kiểm soát migration |
+| Mistake | Consequence | Improvement |
+|---|---|---|
+| Testing only one main method | Other mutation paths can break invariants | Build an invariant × behavior matrix |
+| Testing only the happy path | Misses wrong transitions and boundary data | Test rejected behaviors and post-error state |
+| Testing via setters or reflection | Bypasses real behavior paths | Construct state via factories/builders and public behaviors |
+| Aggregate returns mutable collections | Callers mutate state bypassing root | Return immutable copies and protect elements |
+| Checking exceptions only | Aggregate may have been partially mutated before throwing | Assert state and events after failure |
+| Putting invariants in controllers | Messages/batches or other use cases can bypass them | Protect within the domain model |
+| Using mock repositories to conclude mapping works | Misses ORM or transaction errors | Add repository integration tests |
+| Single-threaded testing only | Misses race conditions and lost updates | Test concurrency against target database |
+| Ignoring domain events | Events may fire wrongly or when commands reject | Assert event type and payload in unit tests |
+| Checking broker inside aggregate unit tests | Slow tests coupling domain to infrastructure | Separate unit tests and outbox integration tests |
+| Depending on private methods or call counts | Behavior-preserving refactors break tests | Assert public outcomes and contracts |
+| Shared mutable fixtures | Tests depend on execution order | Create independent fixtures per test |
+| Not testing rehydrated data | Aggregates loaded from DB may violate invariants | Test save/load then execute behaviors |
+| Ignoring import/admin write paths | Alternate write paths create invalid data | Inventory all entry points and control migrations |
 
-## 23. Nguyên tắc thực hành
+## 23. Practical Principles
 
-Khi kiểm thử Aggregate bảo vệ invariant qua mọi đường thay đổi, nhóm nên nhớ:
+When testing Aggregates to protect invariants across all mutation paths, remember:
 
-- **Bắt đầu từ invariant.** Viết quy tắc bằng ngôn ngữ nghiệp vụ trước khi chọn assertion.
-- **Xác định đúng owner.** Aggregate chỉ bảo vệ invariant thuộc ranh giới của nó.
-- **Lập ma trận invariant và behavior.** Một quy tắc có thể bị ảnh hưởng bởi nhiều hành vi.
-- **Kiểm thử qua public behavior.** Không dùng setter/reflection để bỏ qua mô hình.
-- **Kiểm tra cả state sau thất bại.** Exception không bảo đảm không có mutation một phần.
-- **Kiểm tra mọi transition.** Bao gồm transition hợp lệ, không hợp lệ và trạng thái terminal.
-- **Kiểm tra domain event.** Fact chỉ được ghi nhận khi hành vi thành công.
-- **Bao phủ mọi entry point.** REST, message, batch và admin phải đi qua use case/domain behavior có kiểm soát.
-- **Tách unit và integration test.** Unit test bảo vệ domain; integration test bảo vệ ORM, transaction và database.
-- **Kiểm tra concurrency khi invariant có cạnh tranh.** Dùng version, constraint hoặc cơ chế phù hợp và test trên storage thật.
-- **Dùng property-based testing có mục tiêu.** Tìm tổ hợp đầu vào và chuỗi hành vi khó liệt kê thủ công.
-- **Tránh implementation detail.** Test semantics công khai, không khóa test vào cấu trúc private.
-- **Cập nhật test cùng mô hình.** Mỗi behavior mới cần được đánh giá theo invariant có thể bị ảnh hưởng.
+- **Start from invariants.** Write rules in business language before choosing assertions.
+- **Identify the right owner.** An Aggregate only protects invariants within its own boundary.
+- **Build an invariant and behavior matrix.** One rule can be affected by multiple behaviors.
+- **Test through public behaviors.** Do not use setters/reflection to bypass the model.
+- **Verify post-failure state.** An exception does not guarantee zero partial mutation.
+- **Test all transitions.** Include valid transitions, invalid transitions, and terminal states.
+- **Verify domain events.** Facts are recorded only when behaviors succeed.
+- **Cover all entry points.** REST, messaging, batches, and admin tasks must route through controlled use cases/domain behaviors.
+- **Separate unit and integration tests.** Unit tests protect the domain; integration tests protect ORM, transactions, and the database.
+- **Test concurrency when invariants face contention.** Use versions, constraints, or appropriate mechanisms and test on real storage.
+- **Use property-based testing purposefully.** Find input combinations and behavior sequences hard to enumerate manually.
+- **Avoid implementation details.** Test public semantics; do not lock tests to private structures.
+- **Update tests alongside the model.** Every new behavior must be evaluated against invariants it might affect.
 
-Kiểm thử aggregate không chỉ chứng minh một method trả đúng kết quả. Nó chứng minh các quy tắc nghiệp vụ vẫn được bảo vệ qua mọi hành vi và mọi đường đi có thể làm thay đổi trạng thái. Ma trận invariant × behavior giúp nhóm không bỏ sót đường mutation; unit test kiểm tra logic và transition; application test xác nhận use case; integration/concurrency test kiểm tra persistence và cạnh tranh thực tế. Khi test tập trung vào hành vi công khai và semantics nghiệp vụ, nhóm có thể refactor cấu trúc nội bộ mà vẫn giữ được những cam kết quan trọng của domain model.
+Testing aggregates does not merely prove a method returns the right value. It proves business rules remain protected across every behavior and every path capable of changing state. The invariant × behavior matrix helps prevent missed mutation paths; unit tests check logic and transitions; application tests confirm use cases; integration/concurrency tests verify persistence and real contention. When tests focus on public behavior and business semantics, the team can refactor internal structures while preserving the domain model's core commitments.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Invariant là gì và vì sao cần xác định nó trước khi viết unit test?
-2. Vì sao một invariant có thể cần được kiểm tra qua nhiều behavior khác nhau?
-3. Ma trận invariant × behavior giúp phát hiện khoảng trống kiểm thử như thế nào?
-4. Phân biệt invariant của aggregate với validation đầu vào, authorization và quy tắc của bounded context khác.
-5. Vì sao test nên đi qua public behavior thay vì setter hoặc reflection?
-6. Khi một hành vi ném exception, vì sao cần kiểm tra state không bị thay đổi một phần?
-7. Những transition nào cần được kiểm thử trong vòng đời của Order?
-8. Làm thế nào để kiểm tra domain event chỉ được ghi nhận khi fact nghiệp vụ xảy ra?
-9. Vì sao unit test aggregate không đủ để chứng minh JPA mapping và repository rehydration đúng?
-10. Khi nào cần kiểm thử concurrency và optimistic locking trên database thật?
-11. Property-based testing và mutation testing giúp tìm khoảng trống nào trong bộ test?
-12. Làm thế nào để bảo đảm REST, message consumer và batch job đều không bỏ qua invariant?
-13. Vì sao test không nên phụ thuộc private method hoặc số lần gọi helper?
-14. Hãy chọn một aggregate trong hệ thống của bạn, lập ma trận invariant × behavior và đề xuất unit, integration, concurrency test tương ứng.
+1. What is an invariant, and why should it be identified before writing unit tests?
+2. Why might a single invariant need testing across multiple different behaviors?
+3. How does an invariant × behavior matrix uncover testing gaps?
+4. Distinguish aggregate invariants from input validation, authorization, and rules of other bounded contexts.
+5. Why should tests go through public behaviors instead of setters or reflection?
+6. When a behavior throws an exception, why must tests check that state was not partially mutated?
+7. Which transitions need testing in the Order lifecycle?
+8. How do you verify that domain events are recorded only when business facts occur?
+9. Why are aggregate unit tests insufficient to prove JPA mapping and repository rehydration are correct?
+10. When is it necessary to test concurrency and optimistic locking on a real database?
+11. What gaps in a test suite do property-based testing and mutation testing help reveal?
+12. How do you ensure REST endpoints, message consumers, and batch jobs do not bypass invariants?
+13. Why should tests not depend on private methods or helper call counts?
+14. Choose an aggregate in your system, build an invariant × behavior matrix, and propose corresponding unit, integration, and concurrency tests.

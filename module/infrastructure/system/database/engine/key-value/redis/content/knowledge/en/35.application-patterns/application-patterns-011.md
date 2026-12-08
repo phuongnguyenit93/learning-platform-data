@@ -1,43 +1,43 @@
-# Phát hiện trực tuyến, heartbeat và giới hạn độ chính xác
+# Online Presence Detection, Heartbeats, and Accuracy Limits
 
-## 1. “Đang trực tuyến” là một nhận định có thời hạn
+## 1. "Online" Is a Time-Bounded Judgment
 
-Trong ứng dụng chat, bảng điều khiển thiết bị hoặc hệ thống cộng tác, chấm xanh thường được hiểu là “người này đang ở đó”. Tuy nhiên, Redis không quan sát được con người, màn hình hay đường truyền đầu cuối. Redis chỉ biết lần gần nhất ứng dụng ghi nhận một tín hiệu hợp lệ.
+In chat applications, device dashboards, or collaboration tools, a green dot is often interpreted as "this person is right there." Yet Redis cannot observe humans, screens, or end-to-end network paths. Redis only knows the most recent time the application recorded a valid signal.
 
-Một định nghĩa có thể triển khai là:
+An actionable definition is:
 
-> Một phiên được coi là trực tuyến nếu máy chủ đã chấp nhận heartbeat của phiên đó trong khoảng thời gian T gần nhất. Một người dùng được coi là trực tuyến nếu còn ít nhất một phiên như vậy.
+> A session is considered online if the server accepted a heartbeat for that session within the last T interval. A user is considered online if at least one such session remains valid.
 
-Đây là bài toán **presence**: ước lượng khả năng hiện diện bằng bằng chứng gần đây. Heartbeat là thông điệp hoặc phản hồi định kỳ dùng làm bằng chứng. TTL là cơ chế cho bằng chứng tự hết hiệu lực khi không được làm mới.
+This is the **presence** problem: estimating availability from recent evidence. A heartbeat is a periodic message or response serving as evidence. TTL is the mechanism that lets evidence expire automatically when not refreshed.
 
-Trong phạm vi Redis, mẫu này kết hợp String cho hạn sống của từng phiên, Sorted Set cho chỉ mục phiên còn hiệu lực, thao tác nguyên tử để tránh đua và chính sách đọc phù hợp với replication. Khó khăn chính nằm ở việc định nghĩa giới hạn của kết quả, không chỉ ở câu lệnh đặt TTL.
+In Redis, this pattern combines Strings for per-session lifetimes, Sorted Sets to index active sessions, atomic operations to avoid races, and read policies aligned with replication. The core difficulty lies in defining the boundaries of the result, not merely issuing a TTL command.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt trực tuyến theo kết nối, theo hoạt động và theo heartbeat.
-- Chọn chu kỳ heartbeat, TTL và độ trễ quan sát theo yêu cầu sản phẩm.
-- Thiết kế presence cho nhiều tab hoặc nhiều thiết bị mà không xóa nhầm phiên.
-- Giải thích trạng thái sai khi mạng lỗi, JVM dừng lâu, Redis failover hoặc dữ liệu bị eviction.
-- Xây dựng quy tắc hiển thị `ONLINE`, `OFFLINE`, `UNKNOWN` có ý nghĩa rõ ràng.
+- Distinguish online status by connection, by user activity, and by heartbeat.
+- Choose heartbeat intervals, TTLs, and observation lag according to product requirements.
+- Design multi-tab or multi-device presence without deleting the wrong session.
+- Explain false states caused by network faults, long JVM pauses, Redis failovers, or eviction.
+- Build rules for `ONLINE`, `OFFLINE`, and `UNKNOWN` states with clear semantics.
 
-## 2. Chọn đúng bằng chứng trước khi chọn cấu trúc dữ liệu
+## 2. Choosing the Right Evidence Before Choosing Data Structures
 
-| Định nghĩa | Bằng chứng | Điều chưa chứng minh được |
-| --- | --- | --- |
-| Còn kết nối tới gateway | Gateway chưa phát hiện WebSocket đóng | Đường truyền đầu cuối vẫn hoạt động ngay lúc đọc |
-| Có thể phản hồi giao thức | Gateway vừa nhận Pong hoặc phản hồi challenge hợp lệ | Người dùng đang nhìn ứng dụng |
-| Có hoạt động gần đây | Vừa nhận thao tác của người dùng | Thiết bị vẫn còn kết nối sau thao tác đó |
-| Worker đang được quan sát | Worker vừa gửi heartbeat hợp lệ | Worker còn đủ tài nguyên hoặc còn xử lý công việc đúng |
+| Definition | Evidence | What It Fails to Prove |
+|---|---|---|
+| Still connected to gateway | Gateway has not detected WebSocket close | End-to-end path still works at read time |
+| Protocol-responsive | Gateway just received a valid Pong or challenge response | User is actively looking at the app |
+| Recent activity | Just received a user action | Device remained connected after that action |
+| Observed worker | Worker just sent a valid heartbeat | Worker has enough resources or is making progress |
 
-Một socket đang tồn tại ở máy chủ có thể đã trở thành kết nối “nửa mở”: phía kia mất mạng nhưng máy chủ chưa biết. Ngược lại, người dùng vẫn có mạng nhưng tab nền bị hệ điều hành hạn chế bộ định thời nên heartbeat đến chậm.
+A server-side socket can become "half-open": the peer lost connectivity without the server noticing yet. Conversely, a user still has network access while a background browser tab has timers throttled by the OS, delaying heartbeats.
 
-Với WebSocket, một luồng hợp lý là gateway gửi Ping, nhận Pong rồi cập nhật Redis. Không nên để một bộ định thời trong gateway gia hạn presence mãi chỉ vì đối tượng socket vẫn còn trong bộ nhớ. Khi đó Redis đang chứng minh gateway còn chạy, chứ không chứng minh client còn phản hồi.
+With WebSockets, a sensible flow is the gateway sending Ping, receiving Pong, and updating Redis. Never let a gateway timer keep refreshing presence indefinitely simply because a socket object remains in memory. Otherwise Redis proves only that the gateway is running, not that the client is responsive.
 
-Với thiết bị hoặc worker tự gửi heartbeat, cần xác thực danh tính, kiểm tra phiên và giới hạn tuổi của bản tin tại cổng nhận. Heartbeat nằm lâu trong hàng đợi rồi được phát lại có thể làm một thiết bị đã chết trông như vừa hoạt động.
+When devices or workers send heartbeats directly, authenticate identity, validate the session, and enforce message age limits at ingress. An old heartbeat stuck in a queue and replayed late can make a dead device look alive.
 
-## 3. Mô hình tối thiểu: một khóa có TTL cho mỗi phiên
+## 3. Minimal Model: One TTL Key per Session
 
-Giả sử người dùng `42` có phiên `s-a`:
+Suppose user `42` has session `s-a`:
 
 ```redis
 SET presence:{u:42}:session:s-a alive PX 35000
@@ -45,70 +45,70 @@ GET presence:{u:42}:session:s-a
 PTTL presence:{u:42}:session:s-a
 ```
 
-Mỗi heartbeat được chấp nhận ghi lại khóa với TTL 35 giây. Một lần đọc `GET` còn giá trị là bằng chứng phiên đang có hạn sống hợp lệ tại Redis; giá trị thiếu cho biết Redis không còn bằng chứng đó.
+Each accepted heartbeat writes the key with a 35-second TTL. A `GET` returning a value is evidence the session still lives in Redis; a missing value indicates Redis no longer holds that evidence.
 
-`SET ... PX ...` gắn giá trị và TTL trong cùng một lệnh. Tách `SET` và `PEXPIRE` tạo khoảng trống: tiến trình có thể chết sau khi ghi giá trị nhưng trước khi đặt hạn sống. Ngoài ra, ghi đè bằng `SET` thông thường có thể loại TTL hiện tại; đường cập nhật presence phải luôn duy trì hạn sống. Xem quy tắc TTL trong [tài liệu EXPIRE của Redis](https://redis.io/docs/latest/commands/expire/).
+`SET ... PX ...` sets value and TTL in one command. Splitting `SET` and `PEXPIRE` leaves a gap: the process could crash after writing the value before setting expiration. Also, overwriting with plain `SET` can strip existing TTLs; presence updates must always preserve expiration. See TTL rules in [Redis EXPIRE documentation](https://redis.io/docs/latest/commands/expire/).
 
-`PTTL` dùng mili giây; `-2` biểu thị khóa không tồn tại và `-1` biểu thị khóa tồn tại nhưng không có hạn sống. Trong thiết kế presence bằng khóa có TTL, `-1` là dấu hiệu cần điều tra.
+`PTTL` uses milliseconds; `-2` means the key does not exist and `-1` means the key exists without an expiration. In TTL-based presence designs, `-1` is a red flag requiring investigation.
 
-Mẫu tối thiểu có hai giới hạn:
+This minimal model has two limitations:
 
-1. Không có cách rẻ để biết một người dùng còn phiên nào nếu không lưu chỉ mục phiên.
-2. Heartbeat đến muộn sau logout sẽ tạo lại khóa nếu vẫn dùng `SET` vô điều kiện.
+1. There is no cheap way to know whether a user still has other sessions without a session index.
+2. A late heartbeat arriving after logout will recreate the key if unconditional `SET` is used.
 
-Vì vậy, dùng mẫu này cho thử nghiệm cần đi kèm hiểu biết rằng nó chưa bảo vệ đầy đủ vòng đời phiên.
+Therefore, using this minimal model in prototypes must come with the understanding that it does not fully protect session lifecycles.
 
-## 4. Không gộp tất cả thiết bị vào một cờ online
+## 4. Never Collapse All Devices into One Online Flag
 
-Giả sử người dùng đang mở laptop và điện thoại. Nếu cả hai cùng cập nhật khóa `presence:user:42`, thao tác logout trên laptop rồi `DEL` khóa chung sẽ làm điện thoại bị coi là ngoại tuyến.
+Suppose a user opens both a laptop and a phone. If both update `presence:user:42`, logging out on the laptop and calling `DEL` on the shared key falsely marks the phone offline.
 
-Đơn vị quản lý cần là **phiên kết nối**, sau đó mới tổng hợp lên người dùng:
+The unit of management must be the **connection session**, aggregated upward to the user:
 
 ```text
-Người dùng 42
-├── Phiên s-a: laptop, deadline = 12:00:35
-├── Phiên s-b: điện thoại, deadline = 12:00:43
-└── ONLINE nếu tồn tại ít nhất một deadline > thời điểm đọc
+User 42
+├── Session s-a: laptop, deadline = 12:00:35
+├── Session s-b: phone,  deadline = 12:00:43
+└── ONLINE if at least one deadline > read timestamp
 ```
 
-Mỗi lần kết nối mới nhận một `sessionId` mới do máy chủ cấp, chẳng hạn UUID. Không tái sử dụng một định danh thiết bị làm định danh phiên kết nối. Thông điệp đóng từ kết nối cũ chỉ được phép tác động đến phiên cũ.
+Each new connection receives a server-generated `sessionId`, such as a UUID. Never reuse a device identifier as a connection session identifier. Close events from an old connection may affect only that old session.
 
-Một thiết kế cụ thể:
+Concrete design:
 
-| Khóa | Kiểu | Nội dung | Vai trò |
-| --- | --- | --- | --- |
-| `presence:{u:42}:session:s-a` | String có TTL | Nonce sở hữu của phiên | Kiểm tra quyền gia hạn hoặc đóng đúng phiên |
-| `presence:{u:42}:sessions` | Sorted Set | Member là `sessionId`, score là deadline theo mili giây | Tổng hợp các phiên còn hiệu lực |
+| Key | Type | Contents | Role |
+|---|---|---|---|
+| `presence:{u:42}:session:s-a` | String with TTL | Session ownership nonce | Verifies right to renew or close that specific session |
+| `presence:{u:42}:sessions` | Sorted Set | Member is `sessionId`, score is deadline in ms | Aggregates valid active sessions |
 
-Nonce là giá trị ngẫu nhiên do backend giữ, không phải access token đăng nhập. Client không được tự chọn `userId`, tên khóa hoặc nonce rồi ghi trực tiếp vào Redis.
+The nonce is a random backend-held secret, not a login access token. Clients must never pick `userId`, key names, or nonces to write directly into Redis.
 
-Hai khóa dùng cùng hash tag `{u:42}`. Trong Redis Open Source Cluster, các khóa của một Lua script phải thuộc cùng hash slot. Đặt tag theo người dùng cho phép cập nhật nguyên tử trong phạm vi một người dùng và vẫn phân phối nhiều người dùng lên nhiều slot. Không đặt mọi người dùng dưới cùng tag `{presence}` vì sẽ tập trung tải vào một slot. Cơ chế này được mô tả trong [tài liệu mở rộng Redis Cluster](https://redis.io/docs/latest/management/scaling/).
+Both keys share hash tag `{u:42}`. In open-source Redis Cluster, all keys in a Lua script must belong to the same hash slot. Tagging by user allows atomic updates per user while still spreading users across slots. Never lump all users under `{presence}`, which funnels all load onto a single slot. See [Redis Cluster scaling documentation](https://redis.io/docs/latest/management/scaling/).
 
-Sorted Set là chỉ mục deadline do ứng dụng quản lý. Trong mẫu này, không gán ý nghĩa “member tự hết hạn” cho score; member có score cũ vẫn tồn tại cho tới khi được dọn. Việc đếm online phải lọc theo score, không dùng `ZCARD` trực tiếp.
+The Sorted Set is an application-managed deadline index. In this pattern, scores do not mean "members auto-expire"; stale members stay until pruned. Counting online sessions must filter by score rather than calling `ZCARD` directly.
 
-## 5. Cập nhật vòng đời phiên bằng Lua
+## 5. Updating Session Lifecycle via Lua
 
-### 5.1. Hợp đồng của ví dụ
+### 5.1. Example Contract
 
-Backend cung cấp ba thao tác:
+The backend provides three operations:
 
-- `open`: tạo phiên mới sau khi xác thực kết nối.
-- `beat`: gia hạn phiên đang tồn tại và có đúng nonce.
-- `close`: xóa đúng phiên và member của nó.
+- `open`: creates a new session after authenticating the connection.
+- `beat`: renews an existing session carrying the matching nonce.
+- `close`: deletes the matching session and its index member.
 
-Mọi thao tác của một kết nối phải được backend tuần tự hóa theo vòng đời. Sau `close`, backend không phát lại `open` cũ; một kết nối mới có `sessionId` mới. Script ngăn heartbeat muộn hồi sinh phiên đã mất khóa, nhưng không thay thế việc quản lý vòng đời ở gateway.
+All operations for one connection must be serialized by the backend across its lifecycle. After `close`, the backend never replays an old `open`; a new connection gets a new `sessionId`. The script stops late heartbeats from resurrecting closed sessions, though it does not replace lifecycle management at the gateway.
 
-Ví dụ dùng TTL 35.000 mili giây và chỉ dành cho khóa thuộc namespace có kiểu dữ liệu xác định. Mỗi người dùng cần giới hạn số phiên để thao tác dọn chỉ mục luôn nhỏ.
+The example uses a 35,000 ms TTL and targets keys in a namespace with fixed data types. Cap sessions per user so index cleanup stays small.
 
-### 5.2. Script xử lý một phiên
+### 5.2. Single-Session Handler Script
 
 ```lua
 -- KEYS[1]: presence:{u:42}:session:s-a
 -- KEYS[2]: presence:{u:42}:sessions
 -- ARGV[1]: open | beat | close
--- ARGV[2]: sessionId, ví dụ s-a
--- ARGV[3]: nonce do backend cấp
--- ARGV[4]: TTL mili giây, ví dụ 35000
+-- ARGV[2]: sessionId, e.g., s-a
+-- ARGV[3]: backend-issued nonce
+-- ARGV[4]: TTL in milliseconds, e.g., 35000
 
 local mode = ARGV[1]
 local sid = ARGV[2]
@@ -162,22 +162,22 @@ redis.call('ZADD', KEYS[2], deadline, sid)
 return {1, deadline}
 ```
 
-Kết quả đầu tiên bằng `1` nghĩa là thao tác được chấp nhận; bằng `0` nghĩa là không thỏa điều kiện phiên. Phần tử thứ hai là deadline cho `open` hoặc `beat` thành công, và là thời điểm xử lý ở các nhánh còn lại. Ứng dụng cần diễn giải theo thao tác đã gọi, không coi mọi kết quả thứ hai đều là deadline.
+A first element of `1` means the operation succeeded; `0` means session conditions were not met. The second element is the new deadline for a successful `open` or `beat`, and the server processing timestamp in other branches. Callers must interpret the second value per the operation invoked rather than assuming it is always a deadline.
 
-`TIME` trả thời gian máy chủ gồm giây và phần micro giây; phép chuyển trên tạo mili giây. Nhờ lấy thời gian trong Redis, hai gateway có đồng hồ lệch nhau không tự ghi score tùy ý. Đây vẫn là thời gian thực của máy chủ, không phải đồng hồ đơn điệu hay bảo đảm đồng bộ toàn cầu. Xem [lệnh TIME](https://redis.io/docs/latest/commands/time/).
+`TIME` returns server time in seconds and microseconds; the conversion yields milliseconds. Taking time inside Redis avoids skew across gateways letting them write arbitrary scores. It remains server wall-clock time, not a monotonic clock or globally synchronized guarantee. See [the TIME command](https://redis.io/docs/latest/commands/time/).
 
-Script có các tác dụng quan trọng:
+Key script effects:
 
-- `beat` sau `close` nhìn thấy khóa thiếu và bị từ chối, thay vì tạo lại khóa.
-- Một nonce không khớp không được gia hạn hoặc đóng phiên.
-- `close` của `s-a` không xóa phiên `s-b`.
-- Các lệnh trong script không bị một lệnh client khác chen vào giữa.
+- `beat` after `close` finds the key absent and is rejected instead of recreating the key.
+- A mismatched nonce cannot extend or close a session.
+- `close` for `s-a` never deletes `s-b`.
+- Script commands execute without another client's commands interleaving.
 
-Tính nguyên tử ở đây là tính cô lập khi script chạy. Lua không cung cấp rollback cho các lệnh đã ghi nếu một lệnh sau đó lỗi. Kiểm tra đầu vào và kiểu dữ liệu trước khi ghi giúp tránh một số lỗi một phần; vẫn phải xử lý lỗi tài nguyên và lỗi vận hành. Script cũng cần ngắn vì nó chặn các lệnh khác trong lúc thực thi. Các quy tắc truyền khóa qua `KEYS` và thực thi nguyên tử có trong [hướng dẫn Lua của Redis](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+Atomicity here means isolation while the script runs. Lua does not roll back earlier writes if a subsequent command fails. Checking inputs and types before writing avoids partial errors, yet resource and operational errors must still be handled. Keep scripts short since they block other commands while running. Rules on passing `KEYS` and atomic execution appear in [Redis Lua scripting guide](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
-Đây là ví dụ cho thuật toán presence, chưa bao gồm quản lý kết nối, xác thực, giới hạn phiên, timeout Redis, nạp lại script sau `NOSCRIPT` và xử lý response bị mất. Khi `open` bị timeout, kết quả chưa biết: lệnh có thể đã được ghi. Backend cần đối soát nonce của phiên trước khi quyết định tiếp, và không phát lại lệnh mở cũ sau khi phiên đã đóng.
+This example covers the presence algorithm only, omitting connection management, authentication, session caps, Redis timeouts, `NOSCRIPT` reloads, and lost-response handling. When `open` times out, the outcome is unknown: the write may have succeeded. The backend must verify the session nonce before proceeding and never replay an old `open` after the session closed.
 
-### 5.3. Đếm phiên còn hiệu lực tại một thời điểm
+### 5.3. Counting Active Sessions at a Point in Time
 
 ```lua
 -- KEYS[1]: presence:{u:42}:sessions
@@ -185,100 +185,100 @@ local clock = redis.call('TIME')
 local now = tonumber(clock[1]) * 1000
           + math.floor(tonumber(clock[2]) / 1000)
 
--- Deadline bằng now đã hết hiệu lực.
+-- Deadlines equal to now have already expired.
 local live = redis.call('ZCOUNT', KEYS[1], '(' .. now, '+inf')
 return {live, now}
 ```
 
-`live > 0` cho biết người dùng online theo chỉ mục deadline tại thời điểm script chạy. Chỉ mục có thể còn member cũ, nhưng chúng không được đếm.
+`live > 0` means the user is online according to the deadline index when the script runs. Stale members may linger in the index, yet they are excluded from the count.
 
-Có thể dọn member cũ bằng:
+Stale members can be pruned using:
 
 ```redis
 ZREMRANGEBYSCORE presence:{u:42}:sessions -inf <nowMs>
 ```
 
-Ở đây `<nowMs>` là tham số cần thay bằng thời gian máy chủ phù hợp; đây không phải cú pháp có thể chạy nguyên xi. Một tác vụ nền hoặc đường đọc có thể dọn theo lô. Khi member cuối bị xóa, Sorted Set cũng không còn. Với số phiên lớn, không gom việc xóa hàng triệu member vào một Lua script dài.
+Here `<nowMs>` is a placeholder to substitute with appropriate server time; this is not runnable verbatim. A background task or read path can prune in batches. Once the last member is removed, the Sorted Set key disappears too. At large scale, never batch-delete millions of members inside one long Lua script.
 
-Khóa String tự hết hạn không tự xóa member tương ứng khỏi Sorted Set. Do đó phải có chính sách dọn cả người dùng ít được đọc; nếu chỉ dọn lúc đọc, tài khoản không còn ai truy cập có thể để lại chỉ mục cũ. Có thể dùng quét nền có giới hạn trên từng shard hoặc thiết kế chỉ mục theo bucket. Không dùng `KEYS presence:*` trong đường phục vụ request.
+Expiring String keys do not automatically delete corresponding members from the Sorted Set. Therefore, maintain a cleanup policy even for rarely queried users; pruning solely on reads leaves stale indexes for inactive accounts. Use bounded per-shard background scans or bucketed indexes. Never run `KEYS presence:*` on request paths.
 
-Chỉ mục này giả định các cập nhật đi qua đúng script và dữ liệu không bị mất riêng lẻ. Nếu khóa phiên bị eviction nhưng member chưa hết deadline, chỉ mục vẫn có thể tạm báo online. Nếu Sorted Set bị eviction, nó có thể báo thiếu phiên. Đó là lỗi mất bằng chứng cần quan sát, không phải trường hợp mà Lua tự sửa được hoàn toàn.
+This index assumes updates flow through the script and individual keys are not lost independently. If a session key is evicted before its deadline, the index can briefly still report online. If the Sorted Set is evicted, it can under-report sessions. Those are missing-evidence faults to monitor rather than cases Lua can completely fix.
 
-## 6. Tính độ trễ phát hiện thay vì chỉ nói “gần thời gian thực”
+## 6. Calculating Detection Latency Instead of Just Saying "Near Real-Time"
 
-Đặt:
+Let:
 
-| Ký hiệu | Ý nghĩa |
-| --- | --- |
-| `H` | Khoảng cách dự kiến giữa hai heartbeat thành công |
-| `T` | Thời gian hiệu lực sau một heartbeat được chấp nhận |
-| `P` | Chu kỳ đọc hoặc chu kỳ tác vụ phát hiện offline |
-| `V` | Tuổi cache trạng thái tại lớp phục vụ hoặc giao diện |
-| `J` | Ngân sách trễ do mạng, hàng đợi, bộ định thời và xử lý |
+| Symbol | Meaning |
+|---|---|
+| `H` | Expected interval between consecutive successful heartbeats |
+| `T` | Validity duration after an accepted heartbeat |
+| `P` | Read polling or offline-detection sweep interval |
+| `V` | Status cache age at the serving or UI tier |
+| `J` | Latency budget for network, queues, timers, and processing |
 
-Cần `T > H + J` để một heartbeat chỉ hơi trễ không làm phiên hết hạn. Nếu muốn chịu được `k` lần heartbeat bị bỏ lỡ trước khi lần tiếp theo đến, một điều kiện thiết kế là:
+We need `T > H + J` so a slightly delayed heartbeat does not expire the session. To tolerate `k` missed heartbeats before the next arrives, a design condition is:
 
 ```text
 T > (k + 1) × H + J
 ```
 
-Đây là mô hình với ngân sách trễ hữu hạn do hệ thống đặt ra. Nếu mạng có thể dừng vô hạn, không tồn tại TTL hữu hạn nào vừa phát hiện mọi phiên chết nhanh vừa không bao giờ báo nhầm phiên còn sống.
+This model assumes a bounded latency budget. If networks can stall indefinitely, no finite TTL can both detect dead sessions quickly and never falsely mark live sessions offline.
 
-Ví dụ `H = 10 giây`, `T = 35 giây`: hai lần heartbeat dự kiến ở giây 10 và 20 có thể bị mất, miễn heartbeat ở giây 30 được xử lý trước giây 35. Nếu `J` vượt ngân sách hoặc heartbeat kế tiếp cũng mất, phiên sẽ hết hiệu lực dù client có thể vẫn đang chạy.
+Example with `H = 10 seconds`, `T = 35 seconds`: two scheduled heartbeats at 10s and 20s can be dropped, provided the 30s heartbeat processes before 35s. If `J` exceeds budget or the next beat also drops, the session expires even if the client is still alive.
 
-### 6.1. Khoảng trễ sau khi client chết
+### 6.1. Lag After a Client Dies
 
-Gọi `t_last` là thời điểm Redis chấp nhận heartbeat cuối và `c` là thời điểm client thực sự ngừng hoạt động. Deadline là `t_last + T`.
+Let `t_last` be when Redis accepted the last heartbeat and `c` when the client actually disconnected. The deadline is `t_last + T`.
 
-Nếu lần đọc đầu tiên sau deadline chậm tối đa `P`, thì:
-
-```text
-độ trễ quan sát offline ≈ (t_last + T - c) + chờ_lần_đọc + tuổi_cache
-```
-
-Dưới giả định heartbeat đều, không có backlog được chấp nhận sau khi client chết, đồng hồ ổn định và hệ thống đọc vẫn hoạt động:
+If the first read after deadline lags by at most `P`, then:
 
 ```text
-T - H ≤ độ trễ quan sát offline ≤ T + P + V
+offline observation lag ≈ (t_last + T - c) + read_wait + cache_age
 ```
 
-Với `H = 10`, `T = 35`, `P = 2`, `V = 0`, khoảng dự kiến là khoảng 25–37 giây. Đây là giới hạn có điều kiện của mô hình, không phải SLA tự có của Redis.
+Assuming regular heartbeats, no queued beats accepted after client death, steady clocks, and healthy read paths:
 
-Nếu một heartbeat cũ bị giữ trong hàng đợi rồi mới được chấp nhận sau `c`, nó có thể kéo deadline ra xa hơn. Phải giới hạn tuổi bản tin, xóa backlog của phiên đã đóng hoặc kiểm tra challenge/vòng đời kết nối trước khi gia hạn. Nếu Redis hoặc đường đọc bị gián đoạn, cận trên ở trên cũng không còn áp dụng.
+```text
+T - H ≤ offline observation lag ≤ T + P + V
+```
 
-### 6.2. Hai loại nhận định sai
+With `H = 10`, `T = 35`, `P = 2`, `V = 0`, the expected range is roughly 25–37 seconds. This is a conditional model bound, not a built-in Redis SLA.
 
-| Loại sai | Ví dụ | Đánh đổi thường gặp |
-| --- | --- | --- |
-| Báo online khi đã mất kết nối | Client chết ngay sau một heartbeat | TTL dài làm cửa sổ này dài hơn |
-| Báo offline khi client vẫn hoạt động | GC pause, tab nền hoặc mạng tạm gián đoạn | TTL ngắn làm trường hợp này dễ xảy ra hơn |
+If an old heartbeat sat in a queue and gets accepted after `c`, it pushes the deadline further out. Bound message age, drain backlogs on closed sessions, or verify connection challenges/lifecycles before renewing. If Redis or the read path fails, the upper bound above no longer applies.
 
-Không nên gọi TTL 35 giây là “sai số 35 giây” cho mọi điều kiện. Sai lệch còn phụ thuộc thời điểm heartbeat cuối, đường đọc, cache, replication, đồng hồ và việc bản tin cũ có bị phát lại hay không.
+### 6.2. Two Types of False Readings
 
-## 7. TTL hết hạn khác với sự kiện hết hạn
+| Error Type | Example | Common Trade-Off |
+|---|---|---|
+| Reported online after disconnecting | Client dies right after a heartbeat | Longer TTL widens this window |
+| Reported offline while still active | GC pause, background tab throttling, or brief network drop | Shorter TTL makes this more likely |
 
-Có ba thời điểm cần tách biệt:
+Avoid calling a 35-second TTL a "35-second accuracy guarantee" under all conditions. Actual error also depends on last heartbeat timing, read paths, caches, replication, clocks, and whether stale messages get replayed.
 
-1. Deadline của bằng chứng: sau thời điểm này ứng dụng không coi lease là hợp lệ.
-2. Redis thực sự dọn khóa: qua truy cập khóa hoặc cơ chế dọn nền.
-3. Subscriber nhận được thông báo `expired`: nếu có bật và đang kết nối.
+## 7. TTL Expiration Differs from Expiration Events
 
-Thông báo `expired` gắn với việc Redis xóa khóa đã hết hạn; không có bảo đảm nó xuất hiện đúng khi TTL chạm 0. Vì thế không dùng thời điểm nhận notification làm đồng hồ chính xác để kết luận người dùng vừa rời mạng. Pub/Sub cũng có thể mất thông điệp khi subscriber bị ngắt kết nối. Chi tiết được nêu trong [tài liệu keyspace notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/).
+Separate three moments:
 
-Cách thiết kế phù hợp:
+1. Evidence deadline: past this timestamp the application no longer considers the lease valid.
+2. Redis actually deleting the key: via key access or background expiry sweeps.
+3. Subscriber receiving an `expired` notification: if enabled and connected.
 
-- Dùng deadline hoặc phép đọc khóa để quyết định trạng thái tại thời điểm phục vụ.
-- Dùng notification để gợi ý làm mới giao diện hoặc kích hoạt một lần kiểm tra lại.
-- Sau khi subscriber kết nối lại, đồng bộ lại trạng thái hiện tại.
-- Khi nhận sự kiện hết hạn của một phiên, kiểm tra người dùng còn phiên khác trước khi phát offline.
+The `expired` notification fires when Redis deletes the expired key; there is no guarantee it arrives right when TTL hits 0. Never use notification arrival time as a precise clock to conclude a user just disconnected. Pub/Sub also drops messages when subscribers disconnect. Details are in [Redis keyspace notifications documentation](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/).
 
-Độ phân giải TTL ở mức mili giây không biến hệ thống presence thành bộ phát hiện mất kết nối chính xác tới mili giây. Độ phân giải lưu thời gian và chất lượng bằng chứng là hai vấn đề khác nhau.
+Sound design:
 
-## 8. Trạng thái không xác định là một phần của giao thức
+- Use deadlines or direct key reads to determine status at serve time.
+- Use notifications as hints to refresh UIs or trigger re-checks.
+- After a subscriber reconnects, resynchronize current state.
+- When receiving a single session's expiration event, verify whether the user holds other active sessions before emitting offline.
 
-Giả sử gateway không gọi được Redis. Một phản hồi thiếu dữ liệu do timeout không tương đương với một lần đọc thành công cho thấy không còn phiên nào.
+Millisecond TTL resolution does not turn presence into a millisecond-accurate disconnect detector. Timestamp precision and evidence quality are two separate concerns.
 
-Có thể định nghĩa kết quả của API presence như sau:
+## 8. Unknown State Is Part of the Protocol
+
+Suppose a gateway cannot reach Redis. Missing data from a timeout is not equivalent to a successful read showing zero active sessions.
+
+Define presence API output accordingly:
 
 ```json
 {
@@ -289,35 +289,35 @@ Có thể định nghĩa kết quả của API presence như sau:
 }
 ```
 
-| Trạng thái | Ý nghĩa |
-| --- | --- |
-| `ONLINE` | Có ít nhất một bằng chứng còn hạn tại nguồn được chọn |
-| `OFFLINE` | Đã đọc thành công và không tìm được bằng chứng còn hạn |
-| `UNKNOWN` | Không thể đưa ra nhận định đủ mới theo hợp đồng |
+| State | Meaning |
+|---|---|
+| `ONLINE` | At least one unexpired piece of evidence at the chosen source |
+| `OFFLINE` | Read succeeded and found no unexpired evidence |
+| `UNKNOWN` | Cannot make a sufficiently fresh judgment per contract |
 
-Nếu hệ thống biết vừa mất dữ liệu hoặc vừa failover và chưa tái xác nhận các phiên, một lần đọc khóa thiếu cũng có thể chưa đủ để tuyên bố offline theo hợp đồng mạnh hơn. Ứng dụng có thể đặt một giai đoạn `UNKNOWN`, yêu cầu gateway gửi lại bằng chứng mới rồi cập nhật dần.
+If the system knows data was just lost or failed over without re-verifying sessions, a missing key read may still be insufficient to declare offline under stricter contracts. The app can enter an `UNKNOWN` phase, ask gateways to resend fresh evidence, and converge gradually.
 
-Giao diện có thể giữ trạng thái gần nhất trong một khoảng ngắn nhưng cần đánh dấu “chưa cập nhật”, thay vì kéo dài chấm xanh vô hạn. `lastSeen` là thời điểm ghi nhận bằng chứng cuối, không phải thời điểm chính xác người dùng rời ứng dụng. Nếu cần hiển thị lastSeen sau khi TTL hết, lưu nó riêng với chính sách lưu giữ rõ ràng.
+UIs can briefly retain the latest state while flagging "updating," instead of keeping green dots lit indefinitely. `lastSeen` is when the last evidence was recorded, not the exact instant the user left. To display `lastSeen` past TTL expiry, store it separately with explicit retention rules.
 
-## 9. Replication, failover và lưu bền thay đổi cách diễn giải
+## 9. Replication, Failover, and Persistence Change Interpretation
 
-Redis replication thường là bất đồng bộ. Đọc replica có thể bỏ sót heartbeat mới chưa đến replica hoặc chưa thấy lệnh đóng phiên. Một lời gọi ghi đã thành công ở primary cũng có thể mất trong cửa sổ failover. Đọc primary giảm sai lệch do độ trễ replica, nhưng không loại bỏ các giới hạn khác của presence. Xem [cơ chế replication của Redis](https://redis.io/docs/latest/manual/replication/).
+Redis replication is normally asynchronous. Reading replicas can miss recent heartbeats or recent session closes. Even writes acknowledged by a primary can vanish inside a failover window. Primary reads avoid replica-lag staleness, without eliminating presence's other limits. See [Redis replication mechanics](https://redis.io/docs/latest/manual/replication/).
 
-Lựa chọn thực tế tùy yêu cầu:
+Practical choices by use case:
 
-- Danh sách bạn bè đông có thể chấp nhận trạng thái trễ để giảm tải đọc.
-- Điều hướng cuộc gọi nên kiểm tra lại phiên/gateway trước khi chọn tuyến.
-- Không dùng chấm xanh làm điều kiện duy nhất cho chuyển tiền, phân quyền hay cấp quyền sở hữu độc quyền công việc.
+- Large friend lists can tolerate slightly stale states to offload reads.
+- Call routing should re-verify the session/gateway before selecting a route.
+- Never use a green dot as the sole gate for money transfers, permissions, or exclusive task ownership.
 
-Persistence không chứng minh một kết nối còn sống. Sau restart hoặc phục hồi dữ liệu, một lease được lưu trước đó có thể vẫn còn deadline trong tương lai trong khi gateway đã mất kết nối. Ngược lại, phục hồi có thể không chứa heartbeat cuối. Quy tắc xử lý nên dựa vào bằng chứng mới sau sự cố, chẳng hạn một thế hệ gateway mới và một giai đoạn tái xác nhận.
+Persistence does not prove a connection is alive. After a restart or restore, a previously persisted lease may still carry a future deadline even though the gateway dropped all sockets. Conversely, recovery may omit trailing heartbeats. Post-incident handling should rely on fresh evidence, such as a new gateway generation and a re-verification phase.
 
-Thời gian hết hạn được lưu dưới dạng mốc thời gian; việc Redis ngừng chạy không làm TTL đứng lại. Tuy nhiên, thay đổi đồng hồ máy chủ vẫn ảnh hưởng cách đánh giá deadline. Cần quản lý đồng hồ và quan sát lệch thời gian, nhất là khi chuyển primary giữa các máy. Cơ chế này được giải thích trong [tài liệu khóa và thời gian hết hạn](https://redis.io/docs/latest/develop/use/keyspace/).
+Expirations are stored as timestamps; stopping Redis does not pause TTL countdowns. Still, host clock shifts affect deadline checks. Manage clocks and watch drift, especially when primaries move across hosts. See [Redis keyspace and expiration documentation](https://redis.io/docs/latest/develop/use/keyspace/).
 
-## 10. Tích hợp Java: cập nhật theo bằng chứng, kiểm soát hàng đợi
+## 10. Java Integration: Evidence-Driven Updates and Queue Bounds
 
-Ở một gateway Java, phần nhận Pong nên chuyển yêu cầu gia hạn sang thành phần Redis có timeout và hàng đợi giới hạn. Không chạy lời gọi Redis đồng bộ trên luồng xử lý socket nếu việc đó chặn các kết nối khác.
+In a Java gateway, Pong handlers should hand renewal requests off to a Redis component with bounded queues and timeouts. Never run blocking Redis calls directly on socket I/O threads if doing so stalls other connections.
 
-Ví dụ dưới đây mô tả hợp đồng ứng dụng, không phụ thuộc API cụ thể của Jedis hoặc Lettuce:
+The example below defines an application contract independent of Jedis or Lettuce APIs:
 
 ```java
 record SessionRef(String userId, String sessionId, String nonce) {}
@@ -327,7 +327,7 @@ enum RenewalResult {
 }
 
 interface PresenceStore {
-    // Adapter Redis gọi script beat bằng các khóa cùng hash tag.
+    // Redis adapter invokes beat script with same-hash-tag keys.
     RenewalResult renew(SessionRef session);
 }
 
@@ -339,77 +339,77 @@ final class PresenceHandler {
     }
 
     RenewalResult onValidatedPong(SessionRef session) {
-        // Gateway đã kiểm tra đúng kết nối, challenge và vòng đời phiên.
-        // Phần này chạy trên executor có giới hạn và timeout I/O.
+        // Gateway has verified connection, challenge, and session lifecycle.
+        // Runs on a bounded executor with I/O timeouts.
         return store.renew(session);
     }
 }
 ```
 
-Các quyết định quan trọng nằm ngoài vài dòng gọi Redis:
+Critical decisions live outside those few Redis lines:
 
-1. Không xếp hàng vô hạn mọi heartbeat. Có thể gộp các yêu cầu gia hạn đang chờ của cùng một phiên, đồng thời giới hạn tuổi bằng chứng.
-2. Không biến timeout thành `ACCEPTED` hoặc `REJECTED_SESSION`. Adapter trả `UNKNOWN` khi không biết Redis đã xử lý hay chưa.
-3. `REJECTED_SESSION` không cho phép client tùy ý tạo lại phiên; gateway cần đánh giá kết nối và mở một phiên mới theo giao thức.
-4. Retry heartbeat chỉ khi phiên còn hợp lệ ở gateway và bằng chứng vẫn đủ mới. Không retry nền sau khi socket đã đóng.
-5. Khi chạy bằng SHA của Lua, adapter phải xử lý trường hợp script chưa được nạp trên node hiện tại. Chỉ retry theo vòng đời còn hợp lệ.
+1. Never queue heartbeats unboundedly. Coalesce pending renewals for the same session and bound evidence age.
+2. Never collapse timeouts into `ACCEPTED` or `REJECTED_SESSION`. Return `UNKNOWN` when Redis execution is uncertain.
+3. `REJECTED_SESSION` must not let clients arbitrarily recreate sessions; the gateway must inspect the connection and open a fresh session per protocol.
+4. Retry heartbeats only while the session remains valid at the gateway and evidence is still fresh. Never retry in the background after the socket closed.
+5. When invoking Lua by SHA, handle `NOSCRIPT` if the current node lacks the script—retrying only while lifecycle remains valid.
 
-Một bộ định thời Java có thể gửi Ping định kỳ. Việc bộ định thời chạy không tự tạo bằng chứng Pong. GC pause hoặc executor bão hòa cần xuất hiện trong số liệu trễ heartbeat, vì chúng trực tiếp làm tăng nguy cơ báo offline nhầm.
+A Java timer can send periodic Pings. The timer firing does not itself create Pong evidence. GC pauses or saturated executors must appear in heartbeat latency metrics, since they directly raise false-offline rates.
 
-## 11. Mở rộng quy mô và phát sự kiện chuyển trạng thái
+## 11. Scaling and Emitting State-Transition Events
 
-Nếu có `N` phiên và mỗi phiên gửi heartbeat mỗi `H` giây, tải gia hạn xấp xỉ:
+With `N` sessions sending heartbeats every `H` seconds, renewal load is roughly:
 
 ```text
-số lần gia hạn mỗi giây = N / H
+renewals per second = N / H
 ```
 
-Với 600.000 phiên và `H = 15 giây`, hệ thống nhận khoảng 40.000 lần gia hạn mỗi giây, chưa gồm đọc, kết nối lại và dọn dữ liệu. Một lần gia hạn bằng Lua gồm nhiều thao tác nội bộ, vì vậy không đồng nhất con số này với năng lực xử lý một lệnh đơn giản.
+At 600,000 sessions with `H = 15 seconds`, the system sees ~40,000 renewals/sec before counting reads, reconnects, and cleanup. Each Lua renewal runs multiple internal commands, so do not equate this number with single-command throughput.
 
-Các biện pháp thiết kế:
+Design techniques:
 
-- Rải pha gửi heartbeat để nhiều client không cùng gửi tại giây tròn.
-- Đặt giới hạn số phiên mỗi người dùng và tuổi backlog.
-- Pipeline các thao tác độc lập khi phù hợp, nhưng đo ảnh hưởng của kích thước batch đến độ trễ.
-- Đo bộ nhớ thực tế cho cả tên khóa, nonce, Sorted Set và replication; không chỉ tính số byte payload.
-- Quan sát eviction và lỗi ghi. Chế độ `noeviction` tránh xóa bằng chính sách eviction nhưng có thể làm ghi thất bại khi hết bộ nhớ; khi đó heartbeat cũng không được làm mới.
+- Jitter heartbeat phases so clients do not pulse simultaneously on round seconds.
+- Cap sessions per user and backlog age.
+- Pipeline independent operations where appropriate, measuring batch-size impact on latency.
+- Measure actual memory across key names, nonces, Sorted Sets, and replication—not just payload bytes.
+- Monitor evictions and write errors. `noeviction` stops policy eviction yet makes writes fail when memory fills, halting heartbeat refreshes too.
 
-Tổng số người dùng online toàn hệ thống khó hơn đếm phiên của một người dùng. Một Sorted Set toàn cục chứa mọi người dùng có thể trở thành điểm nóng; số lượng các phiên còn hạn cũng không bằng số người dùng online. Khi phân shard theo người dùng, phép cộng từ nhiều shard có thể là một thống kê gần đúng theo các thời điểm đọc khác nhau. Hợp đồng của dashboard cần nói rõ độ mới và mức nhất quán chấp nhận được.
+Counting total online users system-wide is harder than counting one user's sessions. A single global Sorted Set of all users becomes a hotspot, and active session counts do not equal distinct online users. When sharding by user, summing across shards yields an approximate count from slightly different read instants. Dashboards should document acceptable freshness and consistency.
 
-Nếu muốn phát `UserOnline` hoặc `UserOffline`, hãy kiểm tra chuyển trạng thái tổng hợp, có định danh/revision để xử lý trùng và có cơ chế đối soát. Sự kiện hết hạn của một phiên chưa đủ kết luận cả người dùng offline. Một tác vụ dọn cũng có thể chạy lại sau lỗi, nên consumer phải chịu được thông điệp lặp.
+To emit `UserOnline` or `UserOffline` events, track aggregate state transitions with IDs/revisions to handle duplicates and reconcile. One session expiring does not prove the whole user went offline. Cleanup jobs can also re-run after crashes, so consumers must tolerate duplicate messages.
 
-Redis Streams có thể là một lựa chọn lưu sự kiện để consumer đọc lại, nhưng đưa sự kiện vào Stream không tự đảm bảo không bỏ sót chuyển trạng thái hoặc xử lý đúng một lần. Phải xác định điểm ghi trạng thái và sự kiện, phạm vi nguyên tử theo slot, retry và cơ chế khôi phục. Không nhất thiết ghi mọi heartbeat vào lịch sử lâu dài nếu chỉ cần thay đổi trạng thái.
+Redis Streams can store transition events for consumers, yet writing to a Stream does not guarantee zero missed transitions or exactly-once processing. Define state/event write points, slot-scoped atomicity, retries, and recovery. There is no need to persist every heartbeat into long-term history if only state changes matter.
 
-## 12. Kịch bản thực hành và kết quả mong đợi
+## 12. Practice Scenarios and Expected Results
 
-Thực hành trong môi trường thử nghiệm với hai phiên `s-a`, `s-b`, cùng người dùng `42`, TTL 35 giây. Dùng script vòng đời để mở/gia hạn/đóng; dùng script đếm để đọc kết quả.
+Practice in a test environment with two sessions `s-a` and `s-b` for user `42`, TTL 35 seconds. Use the lifecycle script to open/beat/close, and the counting script to read.
 
-| Kịch bản | Thao tác | Kết quả mong đợi |
-| --- | --- | --- |
-| Một phiên hoạt động | Mở `s-a`, gửi heartbeat trước deadline | Số phiên còn hiệu lực là 1 |
-| Hai thiết bị | Mở thêm `s-b` | Số phiên là 2 |
-| Đóng một thiết bị | Đóng `s-a` bằng đúng nonce | Người dùng vẫn online nhờ `s-b` |
-| Heartbeat đến muộn | Gửi `beat` cho `s-a` sau khi đóng | Bị từ chối, không tạo lại lease |
-| Không gửi heartbeat | Dừng `s-b`, đợi quá deadline | Đếm theo score cho kết quả 0, dù member cũ có thể chưa được dọn |
-| Sai nonce | Gia hạn hoặc đóng bằng nonce khác | Bị từ chối |
-| Mất kết nối Redis | Chặn đường gọi Redis trong adapter thử nghiệm | API trả `UNKNOWN`, không giả thành offline |
-| Subscriber ngắt rồi nối lại | Bỏ lỡ thông báo hết hạn | Đọc lại trạng thái hiện tại vẫn xác định được kết quả |
-| JVM tạm dừng | Tạo trễ xử lý vượt ngân sách | Có thể hết lease dù socket còn tồn tại; ghi nhận false offline |
-| Failover | Thử chuyển primary trong môi trường kiểm thử | Có thể mất bằng chứng gần nhất; đi qua chính sách tái xác nhận |
+| Scenario | Action | Expected Outcome |
+|---|---|---|
+| Single active session | Open `s-a`, send heartbeat before deadline | Active session count is 1 |
+| Two devices | Also open `s-b` | Session count is 2 |
+| Close one device | Close `s-a` with matching nonce | User remains online via `s-b` |
+| Late heartbeat | Send `beat` for `s-a` after closing | Rejected; lease not recreated |
+| No heartbeats | Stop `s-b`, wait past deadline | Score-filtered count returns 0, even if stale member remains unpruned |
+| Wrong nonce | Renew or close with different nonce | Rejected |
+| Redis connection loss | Block Redis calls in test adapter | API returns `UNKNOWN`, not fake offline |
+| Subscriber disconnects/reconnects | Miss expiration notification | Reading current state still determines true result |
+| JVM pauses | Inject processing delay past budget | Lease can expire despite open socket; false offline recorded |
+| Failover | Switch primary in test environment | Latest evidence may be lost; flows through re-verification policy |
 
-Nên ghi lại các mốc: bằng chứng client được tạo, gateway nhận, Redis chấp nhận, deadline, lần đọc đầu tiên thấy offline và thời điểm giao diện đổi trạng thái. Những mốc này giúp phân biệt lỗi mạng, backlog, TTL và cache giao diện.
+Log key timestamps: client evidence created, gateway received, Redis accepted, deadline, first read seeing offline, and UI state change. These pinpoint network delays, backlogs, TTL sizing, and UI caches.
 
-Các chỉ số nên theo dõi gồm phân vị khoảng cách heartbeat được chấp nhận, độ trễ Redis, số lần gia hạn bị từ chối, timeout, hàng đợi, eviction, độ trễ replication và thời gian phát hiện mất kết nối. Khi heartbeat trễ tăng, chỉ tăng TTL sẽ làm lỗi hiển thị bớt rõ nhưng kéo dài cửa sổ báo online sau khi client chết.
+Monitor percentiles of accepted heartbeat intervals, Redis latency, rejected renewals, timeouts, queue depths, evictions, replication lag, and disconnect detection delay. Raising TTL alone when heartbeat lag spikes hides UI flapping at the cost of keeping dead clients shown online longer.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Một người dùng có hai thiết bị; vì sao `DEL presence:user:42` khi một thiết bị logout là sai?
-2. Với `H = 10`, `T = 35`, tại sao có thể phải chờ gần 35 giây mới biết một client vừa chết?
-3. Vì sao một message `expired` đến trễ không chứng minh `GET` phải tiếp tục thấy khóa sau deadline?
-4. Tại sao `ZCARD` có thể lớn hơn số phiên online trong thiết kế deadline?
-5. Heartbeat muộn sau `close` bị chặn ở đâu, và vì sao backend vẫn phải ngăn `open` cũ bị phát lại?
-6. Khi Redis timeout, cơ sở nào để chọn `UNKNOWN` thay vì `OFFLINE`?
-7. Một khóa presence được phục hồi từ snapshot chứng minh điều gì, và còn thiếu bằng chứng gì?
-8. Vì sao presence phù hợp với chấm xanh hoặc điều hướng có xác nhận, nhưng không đủ để trao quyền sở hữu độc quyền tài nguyên?
+1. A user has two devices; why is `DEL presence:user:42` when one logs out wrong?
+2. With `H = 10` and `T = 35`, why might it take nearly 35 seconds to detect a client just died?
+3. Why does a delayed `expired` message not prove `GET` would keep seeing the key past its deadline?
+4. Why can `ZCARD` exceed the true online session count in the deadline-index design?
+5. Where is a late heartbeat after `close` blocked, and why must the backend still stop old `open` calls from replaying?
+6. When Redis times out, what justifies returning `UNKNOWN` instead of `OFFLINE`?
+7. What does a presence key restored from a snapshot prove, and what evidence is missing?
+8. Why does presence fit green dots or verified call routing, yet fail to grant exclusive resource ownership?
 
-Một triển khai presence đạt yêu cầu khi định nghĩa được bằng chứng, thời hạn và hành vi khi thiếu bằng chứng; quản lý đúng phiên nhiều thiết bị; và đo được độ trễ quan sát trong những điều kiện đã cam kết.
+A presence implementation passes when it clearly defines evidence, validity bounds, and missing-evidence behavior; handles multi-device sessions properly; and measures observation latency under committed conditions.

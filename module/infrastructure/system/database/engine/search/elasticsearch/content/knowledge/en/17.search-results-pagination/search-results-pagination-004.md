@@ -1,60 +1,60 @@
-# Highlight và giới hạn khi làm nổi bật kết quả
+# Highlighting and limits when highlighting search results
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Kết quả và phân trang** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, Search API không chỉ trả về document phù hợp mà còn có thể trả các đoạn văn bản làm nổi bật phần khớp truy vấn. Tính năng này gọi là **highlighting**. Nó giúp giao diện cho người dùng biết vì sao một kết quả xuất hiện và từ khóa nằm ở đâu trong nội dung.
+In the **Search Results and Pagination** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, the Search API does not just return matching documents—it can also return text snippets highlighting the query-matching portions. This feature is called **highlighting**. It helps the UI show users why a result appeared and where the keywords appear in the content.
 
-Highlighting có chi phí xử lý và giới hạn riêng. Nếu yêu cầu quá nhiều field, quá nhiều fragment hoặc highlight văn bản rất dài, Search response có thể lớn và tốn CPU/bộ nhớ hơn dự kiến. Nếu render snippet không an toàn, nội dung HTML từ document còn có thể gây lỗi bảo mật ở giao diện.
+Highlighting carries its own processing costs and limits. If you request too many fields, too many fragments, or highlight very long text, Search responses can become large and consume more CPU/memory than expected. If snippets are rendered unsafely, HTML content from documents can also introduce security vulnerabilities in the UI.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Bật highlighting bằng phần `highlight` của Search API và đọc mảng fragment trong response.
-2. Phân biệt ba highlighter phổ biến: `unified`, `plain` và `fvh`.
-3. Cấu hình `fragment_size`, `number_of_fragments`, `no_match_size` và thứ tự fragment.
-4. Tùy chỉnh `pre_tags`, `post_tags`, `encoder` và boundary scanner.
-5. Hiểu `require_field_match`, `highlight_query` và `matched_fields`.
-6. Chọn mapping phù hợp cho highlighter, đặc biệt khi dùng Fast Vector Highlighter.
-7. Giới hạn số hit, field, fragment và số ký tự được phân tích để bảo vệ độ trễ và kích thước response.
-8. Xử lý snippet an toàn trong ứng dụng Java/Spring Data Elasticsearch.
+1. Enable highlighting via the `highlight` section of the Search API and read the fragment array in the response.
+2. Distinguish three common highlighters: `unified`, `plain`, and `fvh`.
+3. Configure `fragment_size`, `number_of_fragments`, `no_match_size`, and fragment ordering.
+4. Customize `pre_tags`, `post_tags`, `encoder`, and boundary scanners.
+5. Understand `require_field_match`, `highlight_query`, and `matched_fields`.
+6. Choose appropriate mappings for highlighters, especially when using the Fast Vector Highlighter.
+7. Limit hits, fields, fragments, and analyzed character counts to protect latency and response size.
+8. Handle snippets safely in Java/Spring Data Elasticsearch applications.
 
-Bài sử dụng REST API trong Kibana Dev Tools. Mặc định và chi tiết hỗ trợ của highlighter có thể thay đổi theo phiên bản Elasticsearch; khi triển khai cần xác minh trên cluster mục tiêu.
+This lesson uses the REST API in Kibana Dev Tools. Highlighter defaults and supported details can vary by Elasticsearch version; verify on your target cluster before deploying.
 
-## 1. Highlighting là gì?
+## 1. What is highlighting?
 
-### 1.1. Từ query đến đoạn văn bản được làm nổi bật
+### 1.1. From query to highlighted text snippets
 
-Giả sử người dùng tìm:
+Suppose a user searches for:
 
 ```text
 Elasticsearch highlighting
 ```
 
-Document có nội dung:
+A document has the content:
 
 ```text
 Elasticsearch provides highlighting so a search interface can show
 where matching terms occur in the original document.
 ```
 
-Search API có thể trả một đoạn văn bản với tag bao quanh những phần được nhận diện là khớp:
+The Search API can return a text snippet with tags wrapping the portions recognized as matches:
 
 ```html
 <em>Elasticsearch</em> provides <em>highlighting</em> so a search
 interface can show where matching terms occur in the original document.
 ```
 
-Giao diện có thể dùng tag để tô màu hoặc in đậm cụm khớp. Highlighting là metadata trình bày đi kèm hit; nó không thay đổi document gốc và cũng không quyết định document có được trả về hay không.
+The UI can use the tags to color or bold matching phrases. Highlighting is presentation metadata attached to a hit; it does not modify the original document and does not decide whether the document is returned.
 
-### 1.2. Highlight không phải một query riêng
+### 1.2. Highlight is not a separate query
 
-Một request Search có thể chứa:
+A Search request can contain:
 
-- `query`: quyết định document nào được trả về.
-- `sort`: quyết định thứ tự hit.
-- `from`/`size` hoặc `search_after`: quyết định trang kết quả.
-- `highlight`: yêu cầu tạo các fragment từ field của từng hit.
+- `query`: decides which documents are returned.
+- `sort`: decides hit order.
+- `from`/`size` or `search_after`: decides the result page.
+- `highlight`: requests generating fragments from each hit's fields.
 
-Ví dụ:
+Example:
 
 ```http
 GET /articles/_search
@@ -72,11 +72,11 @@ GET /articles/_search
 }
 ```
 
-Phần `query` tìm document; phần `highlight` yêu cầu tạo snippet cho field `body`. Nếu bỏ `highlight`, tập hit vẫn được tìm như cũ nhưng response không có fragment highlight.
+The `query` section finds documents; the `highlight` section requests snippets for the `body` field. If you omit `highlight`, the same hits are returned, just without highlight fragments in the response.
 
-### 1.3. Response highlight nằm ở đâu?
+### 1.3. Where does the highlight response appear?
 
-Response có thể chứa:
+The response may contain:
 
 ```json
 {
@@ -99,35 +99,35 @@ Response có thể chứa:
 }
 ```
 
-Lưu ý:
+Note:
 
-- `highlight` nằm trên từng hit, cùng cấp với `_source` và `_score`.
-- Mỗi field highlight thường trả về một mảng fragment.
-- Fragment là đoạn text có tag; nó không phải bản cập nhật của `_source`.
-- Nếu field không có đoạn phù hợp hoặc không đủ dữ liệu để highlight, field có thể không xuất hiện trong object `highlight`.
-- Không giả định mọi hit đều có cùng số fragment.
+- `highlight` sits on each hit, at the same level as `_source` and `_score`.
+- Each highlighted field usually returns an array of fragments.
+- A fragment is a tagged text snippet; it is not an update to `_source`.
+- If a field has no matching passages or lacks sufficient data to highlight, that field may be omitted from the `highlight` object.
+- Do not assume every hit has the same number of fragments.
 
-### 1.4. Highlight không thay thế snippet logic ở ứng dụng
+### 1.4. Highlighting does not replace application snippet logic
 
-Highlight phù hợp để cho người dùng thấy vị trí term khớp. Nếu sản phẩm cần một đoạn tóm tắt biên tập, preview do AI tạo, hoặc một đoạn trích có cấu trúc nghiệp vụ, đó là logic khác.
+Highlighting is suited to showing users where matching terms occur. If the product needs an editorial summary, an AI-generated preview, or a business-structured excerpt, that is separate logic.
 
-Không nên dùng fragment highlight như bản tóm tắt nội dung. Highlighter ưu tiên vùng có term/query match, không hiểu đầy đủ chủ đề hoặc ý nghĩa của document.
+Do not use highlight fragments as a content summary. A highlighter prioritizes areas with term/query matches and does not understand the full topic or meaning of a document.
 
-## 2. Các loại Highlighter
+## 2. Highlighter types
 
-Elasticsearch cung cấp ba loại highlighter thường gặp: `unified`, `plain` và `fvh` (Fast Vector Highlighter).
+Elasticsearch provides three common highlighter types: `unified`, `plain`, and `fvh` (Fast Vector Highlighter).
 
-| Loại | Đặc điểm | Mapping/dữ liệu cần lưu | Khi cân nhắc |
+| Type | Characteristics | Stored mapping/data required | When to consider |
 |---|---|---|---|
-| `unified` | Highlighter mặc định; kết hợp thông tin term/offset phù hợp để tạo fragment và hỗ trợ nhiều loại query | Có thể dùng postings offsets, term vectors hoặc fallback tùy field/mapping | Lựa chọn đầu tiên cho phần lớn trường hợp |
-| `plain` | Xây một cấu trúc index nhỏ trong bộ nhớ cho từng document/field rồi chạy lại query để tìm vị trí | Thường cần text nguồn; không yêu cầu term vectors | Field nhỏ, số hit/field ít, cần kiểm soát tương thích |
-| `fvh` | Fast Vector Highlighter, tận dụng term vectors có positions và offsets | Field phải có `term_vector: with_positions_offsets` | Corpus/field phù hợp và đã chấp nhận chi phí lưu term vectors |
+| `unified` | Default highlighter; combines suitable term/offset information to build fragments and supports many query types | Can use postings offsets, term vectors, or fallback depending on field/mapping | First choice for most use cases |
+| `plain` | Builds a small in-memory index per document/field and re-runs the query to locate positions | Usually needs source text; does not require term vectors | Small fields, few hits/fields, compatibility control |
+| `fvh` | Fast Vector Highlighter, leverages term vectors with positions and offsets | Field must have `term_vector: with_positions_offsets` | Suitable corpus/fields where term vector storage cost is accepted |
 
 ### 2.1. Unified Highlighter
 
-`unified` là lựa chọn mặc định nếu không chỉ định `type`. Nó được thiết kế để hỗ trợ các kiểu query hiện đại, tạo fragment theo mức độ liên quan và sử dụng thông tin đã có trong index khi có thể.
+`unified` is the default choice if `type` is not specified. It is designed to support modern query types, score fragments by relevance, and leverage information already stored in the index whenever possible.
 
-Ví dụ:
+Example:
 
 ```http
 GET /articles/_search
@@ -147,15 +147,15 @@ GET /articles/_search
 }
 ```
 
-Unified có thể sử dụng postings offsets khi field được index với offsets, term vectors nếu có, hoặc phân tích lại nội dung theo cách phù hợp. Do đó không cần mặc định bật term vectors cho mọi field chỉ để dùng highlight.
+Unified can use postings offsets when the field is indexed with offsets, term vectors if present, or re-analyze content appropriately. Therefore, you do not need to enable term vectors on every field by default just to use highlighting.
 
-**Khuyến nghị:** bắt đầu với unified, đo độ trễ và kiểm tra fragment trên dữ liệu thực tế trước khi đổi sang highlighter khác.
+**Recommendation:** start with `unified`, measure latency, and inspect fragments on real data before switching to another highlighter.
 
 ### 2.2. Plain Highlighter
 
-`plain` sử dụng một index nhỏ trong bộ nhớ cho từng document/field để xác định vùng khớp. Vì phải chạy lại query trong quá trình highlight, nó có thể tốn CPU hơn khi có nhiều hit, nhiều field hoặc document lớn.
+`plain` uses a small in-memory index per document/field to locate matching regions. Because it must re-run the query during highlighting, it can consume more CPU when there are many hits, many fields, or large documents.
 
-Ví dụ:
+Example:
 
 ```http
 GET /articles/_search
@@ -177,13 +177,13 @@ GET /articles/_search
 }
 ```
 
-Plain có thể hữu ích trong một số tình huống nhỏ và khi cần hành vi highlighter này, nhưng không nên chọn chỉ vì tên “plain” có vẻ đơn giản. Hãy benchmark với số hit và độ dài text thực tế.
+Plain can be useful in small scenarios or when its specific behavior is required, but do not pick it merely because the name "plain" sounds simple. Benchmark with realistic hit counts and text lengths.
 
-Một số tùy chọn như `fragmenter` áp dụng riêng cho plain highlighter. Không sao chép mọi tùy chọn của plain sang unified/FVH rồi giả định chúng có cùng tác dụng.
+Some options like `fragmenter` apply specifically to the plain highlighter. Do not copy every plain option into `unified`/`fvh` assuming they have the exact same effect.
 
 ### 2.3. Fast Vector Highlighter (FVH)
 
-FVH sử dụng term vectors để xác định vị trí và offset. Field phải lưu ít nhất:
+FVH uses term vectors to locate positions and offsets. The field must store at least:
 
 ```json
 {
@@ -194,7 +194,7 @@ FVH sử dụng term vectors để xác định vị trí và offset. Field ph�
 }
 ```
 
-Ví dụ query:
+Example query:
 
 ```http
 GET /articles/_search
@@ -216,26 +216,26 @@ GET /articles/_search
 }
 ```
 
-Ưu điểm là highlighter có thể dùng term vector để tìm vị trí nhanh, nhất là trong các field dài hoặc trường hợp đã được thiết kế cho FVH. Đổi lại, term vectors làm tăng dung lượng index và chi phí ingest.
+The advantage is that the highlighter can use term vectors to locate positions quickly, especially in long fields or scenarios designed for FVH. In exchange, term vectors increase index size and ingest cost.
 
-Không bật `term_vector` trên toàn bộ text field nếu chưa có nhu cầu rõ ràng. Chỉ bật trên field cần FVH hoặc tính năng phụ thuộc term vector, rồi đo kích thước index.
+Do not enable `term_vector` on all text fields without a clear need. Enable it only on fields requiring FVH or term-vector-dependent features, and measure index size.
 
-### 2.4. Chọn highlighter theo nhu cầu
+### 2.4. Choosing a highlighter by need
 
-| Tình huống | Điểm bắt đầu |
+| Scenario | Starting point |
 |---|---|
-| Tìm kiếm thông thường, cần snippet mặc định | `unified` |
-| Field nhỏ, ít hit, cần thử hành vi plain | `plain` |
-| Field dài, có term vectors được thiết kế sẵn | `fvh` |
-| Query có phrase, synonym hoặc cấu trúc phức tạp | Thử `unified` trước, xác minh kết quả |
-| Cần tiết kiệm dung lượng index | Tránh bật term vectors chỉ vì highlight; thử unified |
-| Cần kiểm soát chi phí ở response lớn | Giới hạn hit/field/fragment trước khi đổi highlighter |
+| Standard search needing default snippets | `unified` |
+| Small fields, few hits, testing plain behavior | `plain` |
+| Long fields with pre-designed term vectors | `fvh` |
+| Queries with phrases, synonyms, or complex structures | Try `unified` first, verify results |
+| Need to save index storage | Avoid enabling term vectors just for highlighting; try `unified` |
+| Need to control cost on large responses | Limit hits/fields/fragments before switching highlighters |
 
-Không có highlighter nào tự động làm query search nhanh hơn. Highlighter xử lý phần trình bày của hit và có chi phí riêng.
+No highlighter automatically makes the search query faster. Highlighters process hit presentation and carry their own overhead.
 
-## 3. Cấu hình cơ bản của Highlight API
+## 3. Basic Highlight API configuration
 
-### 3.1. Chỉ định field cần highlight
+### 3.1. Specifying fields to highlight
 
 ```http
 GET /articles/_search
@@ -254,11 +254,11 @@ GET /articles/_search
 }
 ```
 
-`fields` là object có tên field cần highlight. Mỗi field có thể có cấu hình riêng. Nên chỉ định các field giao diện thực sự hiển thị thay vì dùng wildcard rộng trên mọi field text.
+`fields` is an object mapping field names to highlight. Each field can have its own configuration. Specify only the fields the UI actually displays rather than using broad wildcards across all text fields.
 
 ### 3.2. Fragment size
 
-`fragment_size` đặt kích thước mục tiêu của mỗi fragment tính theo ký tự:
+`fragment_size` sets the target size of each fragment in characters:
 
 ```http
 GET /articles/_search
@@ -278,11 +278,11 @@ GET /articles/_search
 }
 ```
 
-Kích thước thực tế có thể thay đổi do highlighter chọn ranh giới từ/câu hoặc cần bao trọn vùng match. Không xem `fragment_size` là giới hạn cứng byte của response.
+Actual sizes can vary because the highlighter selects word/sentence boundaries or needs to enclose the match region. Do not treat `fragment_size` as a hard byte limit on the response.
 
 ### 3.3. Number of fragments
 
-`number_of_fragments` quy định số fragment tối đa muốn nhận cho field:
+`number_of_fragments` specifies the maximum number of fragments desired for the field:
 
 ```http
 GET /articles/_search
@@ -303,13 +303,13 @@ GET /articles/_search
 }
 ```
 
-Giới hạn này ảnh hưởng trực tiếp kích thước response. Nếu chỉ cần một snippet, đặt 1. Nếu muốn nhiều đoạn để người dùng chọn vị trí liên quan, đặt số nhỏ phù hợp với giao diện.
+This limit directly impacts response size. If only one snippet is needed, set `1`. If you want multiple snippets so users can see several relevant spots, pick a small number suited to the UI.
 
-Khi `number_of_fragments` bằng 0, highlighter trả về toàn bộ field thay vì chia thành các fragment. Trong trường hợp đó `fragment_size` không còn tác dụng như giới hạn fragment.
+When `number_of_fragments` is `0`, the highlighter returns the entire field instead of splitting it into fragments. In that case `fragment_size` no longer acts as a fragment limit.
 
 ### 3.4. Fragment order
 
-Có thể sắp xếp fragment theo điểm:
+You can sort fragments by score:
 
 ```http
 GET /articles/_search
@@ -331,11 +331,11 @@ GET /articles/_search
 }
 ```
 
-`order: "score"` yêu cầu các fragment có điểm liên quan cao hơn đứng trước. Nếu không cần sắp xếp theo score, có thể để thứ tự theo vị trí văn bản. Hãy chọn dựa trên UX: một đoạn tốt nhất thường phù hợp với thẻ kết quả; nhiều đoạn theo thứ tự tài liệu có thể hữu ích khi người dùng đọc dài.
+`order: "score"` requests higher-scoring fragments first. If score ordering is unnecessary, leave the default document position order. Choose based on UX: one best snippet usually fits result cards; multiple fragments in document order can help with longer reading views.
 
 ### 3.5. No match size
 
-`no_match_size` yêu cầu trả một đoạn từ đầu field khi field không có fragment khớp:
+`no_match_size` requests returning a snippet from the beginning of the field when the field has no matching fragments:
 
 ```http
 GET /articles/_search
@@ -356,15 +356,15 @@ GET /articles/_search
 }
 ```
 
-Trong ví dụ, query khớp title; highlighter được phép xét body dù query không nhắm trực tiếp body. Nếu body không có term phù hợp, `no_match_size` có thể trả phần đầu của body với độ dài mục tiêu.
+In this example, the query matches `title`; the highlighter is allowed to inspect `body` even though the query did not target `body` directly. If `body` contains no matching terms, `no_match_size` can return the start of `body` with the target length.
 
-No-match fragment không phải nội dung đã khớp query. Giao diện nên phân biệt fragment có highlight với preview dự phòng nếu trải nghiệm sản phẩm cần điều đó.
+A no-match fragment is not query-matched content. The UI should distinguish highlighted fragments from fallback previews if the product experience requires it.
 
-## 4. Tùy chỉnh tag và mã hóa HTML
+## 4. Customizing tags and HTML encoding
 
-### 4.1. Pre tags và post tags
+### 4.1. Pre tags and post tags
 
-Mặc định, Elasticsearch thường bọc vùng khớp bằng `<em>` và `</em>`. Có thể thay bằng tag khác:
+By default, Elasticsearch typically wraps matched regions in `<em>` and `</em>`. You can substitute other tags:
 
 ```http
 GET /articles/_search
@@ -384,13 +384,13 @@ GET /articles/_search
 }
 ```
 
-Tag được thêm vào quanh vùng match trong fragment. Nếu chỉ định nhiều tag, highlighter có thể chọn tag theo các mức ưu tiên tương ứng; không nên dựa vào việc thứ tự tag biểu diễn một ý nghĩa nghiệp vụ cố định.
+Tags are added around match regions inside fragments. If multiple tags are specified, the highlighter may choose tags by corresponding priority/order; do not rely on tag ordering to convey fixed business semantics.
 
-### 4.2. Encoder HTML
+### 4.2. HTML encoder
 
-Nội dung document có thể chứa ký tự HTML như `<`, `>`, `&` hoặc thậm chí markup do người dùng nhập. Nếu ứng dụng chèn snippet trực tiếp vào HTML mà không encode, có nguy cơ XSS.
+Document content may contain HTML characters like `<`, `>`, `&`, or even user-supplied markup. If the application inserts snippets directly into HTML without encoding, there is an XSS risk.
 
-Có thể yêu cầu highlighter encode nội dung text:
+You can instruct the highlighter to encode text content:
 
 ```http
 GET /articles/_search
@@ -411,37 +411,37 @@ GET /articles/_search
 }
 ```
 
-Với `encoder: "html"`, nội dung nguồn được HTML-encode trước khi trả fragment, trong khi tag do cấu hình cung cấp được dùng làm wrapper highlight.
+With `encoder: "html"`, source content is HTML-encoded before returning fragments, while the configured tags are used as highlight wrappers.
 
-**Không tắt escaping ở frontend chỉ vì Elasticsearch đã thêm tag.** Hãy thống nhất rõ response nào được phép chứa HTML tin cậy và dùng cơ chế render/sanitize an toàn. Nếu frontend dùng framework tự escape HTML, cần xử lý wrapper theo một chính sách rõ ràng để vừa giữ highlight vừa không thực thi markup từ document.
+**Do not disable frontend escaping just because Elasticsearch added tags.** Clearly agree on which responses may contain trusted HTML and use safe rendering/sanitization mechanisms. If the frontend uses a framework that auto-escapes HTML, handle wrappers under an explicit policy that preserves highlights without executing markup from documents.
 
-### 4.3. Chỉ dùng tag do ứng dụng kiểm soát
+### 4.3. Use only application-controlled tags
 
-Không lấy `pre_tags` hoặc `post_tags` trực tiếp từ input không tin cậy. Không cho phép người dùng tự cung cấp đoạn HTML tùy ý để được ghép vào snippet. Dùng một bộ tag cố định như `<mark>` hoặc `<em>` và giữ nội dung nguồn được encode.
+Do not take `pre_tags` or `post_tags` directly from untrusted input. Do not let users supply arbitrary HTML snippets to be spliced into highlights. Use a fixed set of tags like `<mark>` or `<em>` and keep source content encoded.
 
-### 4.4. Ví dụ ký tự HTML trong document
+### 4.4. Example of HTML characters in a document
 
-Giả sử nội dung gốc:
+Suppose the original content is:
 
 ```text
 Elasticsearch uses <em> as an example tag & stores text.
 ```
 
-Khi bật HTML encoder, các ký tự trong nguồn được encode để hiển thị như văn bản; wrapper highlight do ứng dụng cấu hình vẫn đánh dấu từ khớp. Điều này giúp tránh nhầm tag có trong nội dung với tag highlighter chèn vào.
+When the HTML encoder is enabled, characters in the source are encoded to display as plain text; the application-configured highlight wrappers still mark matching words. This prevents confusing tags present in the content with tags inserted by the highlighter.
 
-## 5. Điều khiển ranh giới fragment
+## 5. Controlling fragment boundaries
 
 ### 5.1. Boundary scanner
 
-Highlighter có thể chọn ranh giới fragment dựa trên ký tự, từ hoặc câu:
+Highlighters can select fragment boundaries based on characters, words, or sentences:
 
-| Giá trị | Cách chọn ranh giới |
+| Value | Boundary selection |
 |---|---|
-| `chars` | Theo ranh giới ký tự/khoảng cắt phù hợp |
-| `word` | Cố gắng tránh cắt giữa từ |
-| `sentence` | Ưu tiên ranh giới câu |
+| `chars` | By character boundary / suitable cut length |
+| `word` | Attempts to avoid cutting mid-word |
+| `sentence` | Prefers sentence boundaries |
 
-Ví dụ:
+Example:
 
 ```http
 GET /articles/_search
@@ -464,29 +464,29 @@ GET /articles/_search
 }
 ```
 
-`boundary_scanner_locale` là locale dùng khi chọn ranh giới theo từ/câu. Với tiếng Việt, cần kiểm tra kết quả trên nội dung thực tế vì cách phân tách câu, dấu câu và từ ghép có thể khác giữa ngôn ngữ và tokenizer.
+`boundary_scanner_locale` is the locale used when choosing word/sentence boundaries. For Vietnamese, test results on real content because sentence splitting, punctuation, and compound words can differ across languages and tokenizers.
 
-Không phải highlighter nào cũng hỗ trợ mọi tùy chọn boundary giống nhau. Kiểm tra tài liệu đúng phiên bản và Validate/Search trên fixture trước khi đưa vào production.
+Not all highlighters support every boundary option identically. Check documentation for your exact version and validate/search on fixtures before deploying to production.
 
-### 5.2. Fragment size không phải số từ
+### 5.2. Fragment size is not word count
 
-`fragment_size` tính theo ký tự, không phải token hay số từ. Một fragment 100 ký tự có thể chứa ít từ nếu có từ dài, URL hoặc mã kỹ thuật; ngược lại có thể chứa nhiều từ ngắn.
+`fragment_size` is measured in characters, not tokens or word count. A 100-character fragment can contain few words if there are long words, URLs, or technical codes; conversely, it can contain many short words.
 
-Nếu giao diện cần giới hạn theo số từ, ứng dụng có thể cần xử lý presentation thêm, nhưng phải giữ nguyên tag và bảo đảm không cắt giữa một cặp tag.
+If the UI needs a word-count limit, the application may need additional presentation handling, while keeping tags intact and ensuring it never splits inside a tag pair.
 
-### 5.3. Fragment offset và full-field mode
+### 5.3. Fragment offset and full-field mode
 
-Trong một số trường hợp, có thể cần lấy toàn bộ field hoặc điều khiển vùng bắt đầu. `number_of_fragments: 0` yêu cầu trả toàn field. Điều này tiện cho field ngắn như title, nhưng nguy hiểm với body dài vì response có thể rất lớn.
+In some cases, you may need the entire field or control over where fragments start. `number_of_fragments: 0` requests returning the full field. This is convenient for short fields like `title`, but dangerous for long `body` fields because responses can become huge.
 
-Không dùng full-field highlight cho nội dung dài chỉ để tránh thiết kế snippet. Giới hạn fragment thường phù hợp hơn với trang kết quả tìm kiếm.
+Do not use full-field highlighting for long content merely to avoid snippet design. Limiting fragments is usually better suited to search result pages.
 
-## 6. Kiểm soát field nào được highlight
+## 6. Controlling which fields get highlighted
 
 ### 6.1. Require Field Match
 
-`require_field_match` mặc định thường là `true`. Khi đó highlighter chỉ highlight field nếu query có điều kiện nhắm tới field đó.
+`require_field_match` typically defaults to `true`. When true, the highlighter only highlights a field if the query has a condition targeting that field.
 
-Ví dụ query nhắm title nhưng highlight body:
+Example where the query targets `title` while highlighting `body`:
 
 ```http
 GET /articles/_search
@@ -506,9 +506,9 @@ GET /articles/_search
 }
 ```
 
-Với `require_field_match: true`, body có thể không được highlight vì query chỉ nhắm title.
+With `require_field_match: true`, `body` may not be highlighted because the query only targeted `title`.
 
-Nếu đặt false:
+If set to `false`:
 
 ```json
 {
@@ -522,13 +522,13 @@ Nếu đặt false:
 }
 ```
 
-Highlighter có thể xét các term của query trên body, kể cả query gốc nhắm field khác. Chỉ dùng cách này khi việc highlight xuyên field phù hợp với trải nghiệm và không làm người dùng hiểu nhầm vì sao document được trả về.
+The highlighter can evaluate the query's terms against `body`, even when the original query targeted a different field. Use this only when cross-field highlighting fits the user experience and will not confuse users about why the document was returned.
 
 ### 6.2. Highlight Query
 
-`highlight_query` cho phép chỉ định query riêng để tạo highlight. Nó hữu ích khi logic tìm kiếm và logic highlight cần khác nhau, ví dụ query chính có rescore hoặc có một điều kiện bổ sung chỉ để làm nổi bật.
+`highlight_query` lets you specify a separate query for generating highlights. This is useful when search logic and highlight logic need to differ, such as when the main query uses rescoring or an extra condition only meant for highlighting.
 
-Ví dụ query chính tìm một term:
+Example where the main query matches one term:
 
 ```http
 GET /articles/_search
@@ -552,15 +552,15 @@ GET /articles/_search
 }
 ```
 
-Hit vẫn được xác định bởi query chính `match body: Elasticsearch`. Highlight chỉ sử dụng `highlight_query` để chọn vùng text cần đánh dấu; nó không thay đổi tập hit.
+Hits are still determined by the main query `match body: Elasticsearch`. Highlighting uses only `highlight_query` to choose text regions to mark; it does not alter the hit set.
 
-Nếu highlight query không bao gồm các phần liên quan của query chính, một hit có thể được trả về nhưng không có đoạn highlight. Khi thêm query riêng, hãy cân nhắc kết hợp lại các điều kiện cần highlight thay vì vô tình bỏ mất term chính.
+If the highlight query omits relevant parts of the main query, a hit can be returned without highlight fragments. When adding a separate highlight query, consider combining the conditions you want highlighted rather than accidentally dropping main terms.
 
 ### 6.3. Matched Fields
 
-Khi một nội dung được index dưới nhiều multi-field khác nhau (ví dụ field gốc và field đã stemming), có thể cần highlight một field dựa trên matches từ nhiều field liên quan.
+When content is indexed across multiple multi-fields (e.g., an original field and a stemmed field), you may need to highlight one field using matches from multiple related fields.
 
-Ví dụ mapping khái niệm:
+Conceptual mapping example:
 
 ```json
 {
@@ -578,7 +578,7 @@ Ví dụ mapping khái niệm:
 }
 ```
 
-Một cấu hình highlight có thể dùng `matched_fields` để kết hợp matches từ field gốc và subfield:
+A highlight configuration can use `matched_fields` to combine matches from the base field and subfield:
 
 ```http
 GET /articles/_search
@@ -599,15 +599,15 @@ GET /articles/_search
 }
 ```
 
-`matched_fields` đặc biệt hữu ích với multi-fields có cùng nội dung nhưng analyzer khác nhau. Hãy kiểm tra hỗ trợ theo highlighter và mapping cụ thể; field nguồn cần có khả năng cung cấp văn bản/offset phù hợp để tạo fragment. Không gom những field có nội dung khác nhau vào cùng matched_fields chỉ để tăng số match.
+`matched_fields` is especially useful for multi-fields sharing the same content with different analyzers. Verify support for your highlighter and specific mapping; the target source field must be able to supply suitable text/offsets to generate fragments. Do not group fields with different contents into `matched_fields` just to inflate matches.
 
-## 7. Highlighting với nested fields và multi-fields
+## 7. Highlighting with nested fields and multi-fields
 
 ### 7.1. Nested fields
 
-Nếu document có nested object, highlight field con cần dùng đúng tên/path và nested query để chọn document cha theo nested condition.
+If documents contain nested objects, highlighting child fields requires the proper path and a `nested` query to select parent documents by nested conditions.
 
-Ví dụ query:
+Example query:
 
 ```http
 GET /products/_search
@@ -632,20 +632,20 @@ GET /products/_search
 }
 ```
 
-Với nested data, `inner_hits` có thể mang thông tin highlight của nested document phù hợp. Đây là trường hợp khác với highlight field cấp document cha; cấu trúc response và path phải được xử lý tương ứng ở ứng dụng.
+With nested data, `inner_hits` can carry highlight information for matching nested documents. This differs from highlighting parent-level fields; response structure and paths must be handled accordingly in the application.
 
 ### 7.2. Multi-fields
 
-Field `title` dạng text và `title.keyword` dạng keyword phục vụ hai mục đích:
+A `text` field `title` and a `keyword` field `title.keyword` serve two purposes:
 
-- `title`: full-text query và highlight term.
-- `title.keyword`: exact match, sort và aggregation.
+- `title`: full-text queries and term highlighting.
+- `title.keyword`: exact match, sorting, and aggregations.
 
-Thông thường highlight phần văn bản trên `title`. Không kỳ vọng subfield keyword tự cung cấp token-level highlighting như text field đã phân tích.
+Typically you highlight text on `title`. Do not expect a `keyword` subfield to provide token-level highlighting like an analyzed `text` field.
 
-### 7.3. Highlight nhiều field
+### 7.3. Highlighting multiple fields
 
-Có thể yêu cầu nhiều field:
+You can request multiple fields:
 
 ```http
 GET /articles/_search
@@ -674,15 +674,15 @@ GET /articles/_search
 }
 ```
 
-Mỗi field có thể có giới hạn riêng. Hãy tránh highlight nhiều field dài nếu giao diện chỉ hiển thị một snippet. Lượng dữ liệu trả về tăng theo số hit, số field và số fragment.
+Each field can have its own limits. Avoid highlighting multiple long fields if the UI only renders one snippet. Returned data grows with hit count, field count, and fragment count.
 
-## 8. Giới hạn và tác động hiệu năng
+## 8. Limits and performance impact
 
-### 8.1. Highlight chỉ chạy cho các hit được trả về
+### 8.1. Highlighting runs only for returned hits
 
-Highlight được tạo cho hit của Search response, không phải cho toàn bộ document khớp query. `size` giới hạn số hit trong trang; vì vậy giới hạn số hit cũng là một cách kiểm soát chi phí highlight.
+Highlights are generated for the hits in the Search response, not for every document matching the query. `size` limits the hits on the page; therefore, limiting hit count is also a way to control highlight cost.
 
-Ví dụ:
+Example:
 
 ```http
 GET /articles/_search
@@ -704,21 +704,21 @@ GET /articles/_search
 }
 ```
 
-Với 10 hit và một fragment mỗi hit, response có tối đa khoảng 10 fragment cho field đó (mỗi hit có thể ít hơn hoặc không có fragment). Tăng size lên 100 và highlight 5 field có thể tạo ra hàng trăm fragment.
+With 10 hits and one fragment per hit, the response has at most roughly 10 fragments for that field (each hit may have fewer or none). Raising `size` to 100 and highlighting 5 fields can produce hundreds of fragments.
 
-### 8.2. Giới hạn số field
+### 8.2. Limiting the number of fields
 
-Chỉ highlight field cần hiển thị:
+Highlight only fields that need to be displayed:
 
-- `title` nếu thẻ kết quả chỉ cần title.
-- `summary` nếu cần đoạn mô tả ngắn.
-- `body` nếu trang chi tiết cần snippet nội dung.
+- `title` if result cards only show titles.
+- `summary` if a short description snippet is needed.
+- `body` if the detail/search view needs content snippets.
 
-Không dùng wildcard trên tất cả field text của index nếu không có lý do. Một document có thể chứa nhiều field lớn, nested objects hoặc nội dung được ingest từ nguồn ngoài.
+Do not use wildcards across all text fields in an index without a reason. Documents can contain many large fields, nested objects, or externally ingested content.
 
-### 8.3. Giới hạn số fragment và kích thước
+### 8.3. Limiting fragment count and size
 
-Kết hợp `fragment_size` và `number_of_fragments` để giới hạn response. Ví dụ:
+Combine `fragment_size` and `number_of_fragments` to bound the response. Example:
 
 ```json
 {
@@ -733,11 +733,11 @@ Kết hợp `fragment_size` và `number_of_fragments` để giới hạn respons
 }
 ```
 
-Giới hạn này là một mục tiêu fragment, không phải giới hạn cứng tổng byte. Tag, ký tự Unicode, nội dung nguồn và boundary scanner có thể làm kích thước thực tế khác dự kiến.
+This limit is a fragment target, not a hard total byte cap. Tags, Unicode characters, source text, and boundary scanners can cause actual sizes to vary from expectations.
 
-### 8.4. Giới hạn số ký tự được phân tích
+### 8.4. Limiting analyzed characters
 
-Highlighter có thể cần phân tích lại phần text của field. Với field rất dài, chi phí có thể lớn. Elasticsearch có setting:
+Highlighters may need to re-analyze field text. For very long fields, the cost can be high. Elasticsearch has the setting:
 
 ```json
 {
@@ -745,44 +745,44 @@ Highlighter có thể cần phân tích lại phần text của field. Với fie
 }
 ```
 
-Setting `index.highlight.max_analyzed_offset` giới hạn offset ký tự mà highlighter phân tích trong các trường hợp cần phân tích lại. Giá trị mặc định thường là 1.000.000 ký tự; kiểm tra phiên bản và cấu hình cluster trước khi dựa vào giá trị mặc định.
+The `index.highlight.max_analyzed_offset` setting limits the character offset a highlighter analyzes in cases requiring re-analysis. The default is commonly 1,000,000 characters; check your cluster version and configuration before relying on the default.
 
-Có thể kiểm tra setting trên index:
+You can check the setting on an index:
 
 ```http
 GET /articles/_settings?filter_path=*.settings.index.highlight.max_analyzed_offset
 ```
 
-Khi field vượt giới hạn, highlighter có thể dừng xử lý ở offset được cấu hình hoặc phát sinh hành vi/lỗi phụ thuộc loại highlighter và phiên bản. Không giả định nó luôn highlight được toàn bộ field rất dài.
+When a field exceeds the limit, the highlighter may stop processing at the configured offset or produce behavior/errors depending on highlighter type and version. Do not assume it will always highlight an entire very long field.
 
-**Không tăng giới hạn vô hạn để che vấn đề thiết kế.** Nếu giao diện chỉ cần snippet, hãy giới hạn fragment; nếu field chứa tài liệu hàng MB, cân nhắc tách nội dung, lưu preview hoặc tạo field tóm tắt phù hợp.
+**Do not raise the limit indefinitely to mask a design problem.** If the UI only needs snippets, limit fragments; if fields store multi-megabyte documents, consider splitting content, storing previews, or creating an appropriate summary field.
 
-### 8.5. Chi phí lưu trữ và ingest
+### 8.5. Storage and ingest costs
 
-- FVH cần term vectors với positions/offsets, làm tăng dung lượng index.
-- Unified có thể tận dụng postings offsets hoặc term vectors nếu có; việc thêm offsets/term vectors có chi phí lưu trữ và ingest.
-- Plain có thể phải xây cấu trúc tạm trong bộ nhớ khi highlight.
-- Dữ liệu lớn và số hit nhiều làm tăng chi phí xử lý snippet.
+- FVH requires term vectors with positions/offsets, increasing index size.
+- Unified can leverage postings offsets or term vectors if present; adding offsets/term vectors carries storage and ingest cost.
+- Plain may have to build temporary in-memory structures during highlighting.
+- Large data and high hit counts increase snippet processing cost.
 
-Chỉ bật thông tin index bổ sung khi use case và benchmark chứng minh có lợi. Đo cả dung lượng index, ingest throughput và Search latency.
+Enable additional index information only when the use case and benchmarks prove a benefit. Measure index size, ingest throughput, and search latency.
 
-### 8.6. Highlight không phải lúc nào cũng đồng nhất với cách người dùng đọc
+### 8.6. Highlights do not always match how humans read
 
-Highlighter dựa trên query, analyzer và cấu trúc term. Khi có stemming, synonym, wildcard, phrase hoặc bool phức tạp, fragment có thể không giống một phép tìm chuỗi nguyên văn.
+Highlighters rely on queries, analyzers, and term structures. With stemming, synonyms, wildcards, phrases, or complex bool queries, fragments might not resemble a literal substring search.
 
-Nếu cần chính xác một cụm từ nghiệp vụ, có thể dùng `highlight_query` hoặc field riêng. Kiểm thử bằng query thật và dữ liệu đa dạng; không viết frontend giả định tag chỉ bao quanh chuỗi nhập ban đầu.
+If an exact business phrase is needed, consider `highlight_query` or a dedicated field. Test with real queries and diverse data; do not write frontend code assuming tags only wrap the raw input string.
 
-## 9. Thực hành: xây index và kiểm tra các tùy chọn Highlight
+## 9. Hands-on: building an index and testing Highlight options
 
-Bài lab dùng Kibana Dev Tools Console. Index riêng `es-lab-highlight-004`. Kiểm tra trước khi tạo:
+This lab uses the Kibana Dev Tools Console and a separate index `es-lab-highlight-004`. Check before creating:
 
 ```http
 HEAD /es-lab-highlight-004
 ```
 
-Nếu index đã tồn tại, chọn một tên khác và thay nhất quán trong tất cả request. Không xóa hoặc ghi đè dữ liệu ngoài lab.
+If the index already exists, pick a different name and substitute it consistently across all requests. Do not delete or overwrite non-lab data.
 
-### 9.1. Tạo mapping
+### 9.1. Create mapping
 
 ```http
 PUT /es-lab-highlight-004
@@ -823,15 +823,15 @@ PUT /es-lab-highlight-004
 }
 ```
 
-`body` dùng cho unified/plain highlighter. `body_fvh` được cấu hình term vectors để thực hành FVH. Nội dung hai field được nạp giống nhau nhằm so sánh hành vi trên cùng văn bản.
+`body` is used for unified/plain highlighters. `body_fvh` is configured with term vectors to practice FVH. Both fields are loaded with identical content to compare behavior on the same text.
 
-Kiểm tra mapping:
+Inspect mapping:
 
 ```http
 GET /es-lab-highlight-004/_mapping
 ```
 
-### 9.2. Nạp sáu document
+### 9.2. Index six documents
 
 ```http
 POST /es-lab-highlight-004/_bulk
@@ -849,18 +849,18 @@ POST /es-lab-highlight-004/_bulk
 {"title":"Elasticsearch highlighting snippets","summary":"Create fragments for long documents.","body":"Elasticsearch highlighting returns fragments around query matches. Fragment size and fragment count should be limited to keep search responses manageable.","body_fvh":"Elasticsearch highlighting returns fragments around query matches. Fragment size and fragment count should be limited to keep search responses manageable.","category":"search","status":"published"}
 ```
 
-`_bulk` nhận NDJSON: mỗi dòng action theo sau bởi một dòng document và payload kết thúc bằng newline. Kiểm tra `errors: false` và từng `items[].index`; HTTP 200 không bảo đảm mọi thao tác thành công.
+`_bulk` expects NDJSON: each action line followed by a document line, with the payload ending in a newline. Check `errors: false` and each `items[].index`; HTTP 200 does not guarantee every operation succeeded.
 
-Refresh và kiểm tra số document:
+Refresh and check document count:
 
 ```http
 POST /es-lab-highlight-004/_refresh
 GET /es-lab-highlight-004/_count
 ```
 
-Kỳ vọng `count: 6`. Nếu không đủ sáu document, xử lý lỗi ingest trước khi chạy các bài test.
+Expect `count: 6`. If fewer than six documents were indexed, resolve ingest errors before running the tests.
 
-### 9.3. T01 — Unified highlighter mặc định
+### 9.3. T01 — Default Unified highlighter
 
 ```http
 POST /es-lab-highlight-004/_search
@@ -883,9 +883,9 @@ POST /es-lab-highlight-004/_search
 }
 ```
 
-Expected IDs: **`h01`, `h03`, `h06`**. Vì không chỉ định `type`, highlighter mặc định được dùng. Quan sát `hits.hits[].highlight.body` và tag bao quanh term match.
+Expected IDs: **`h01`, `h03`, `h06`**. Since `type` is not specified, the default highlighter is used. Observe `hits.hits[].highlight.body` and the tags wrapping matched terms.
 
-### 9.4. T02 — Chọn Plain Highlighter
+### 9.4. T02 — Selecting Plain Highlighter
 
 ```http
 POST /es-lab-highlight-004/_search
@@ -912,7 +912,7 @@ POST /es-lab-highlight-004/_search
 }
 ```
 
-Expected IDs vẫn là **`h01`, `h03`, `h06`** vì highlighter không đổi query. So sánh fragment với T01; có thể có khác biệt về ranh giới/đoạn trích. Đo latency nếu muốn so sánh chi phí, nhưng sáu document không đại diện cho benchmark production.
+Expected IDs remain **`h01`, `h03`, `h06`** because the highlighter does not change the query. Compare fragments with T01; boundaries or excerpts may differ. Measure latency if comparing cost, though six documents do not represent a production benchmark.
 
 ### 9.5. T03 — Fast Vector Highlighter
 
@@ -941,11 +941,11 @@ POST /es-lab-highlight-004/_search
 }
 ```
 
-Expected IDs: **`h01`, `h03`, `h06`**. Field `body_fvh` có `term_vector: with_positions_offsets` nên đáp ứng yêu cầu của FVH.
+Expected IDs: **`h01`, `h03`, `h06`**. The `body_fvh` field has `term_vector: with_positions_offsets`, satisfying FVH requirements.
 
-Nếu đổi field highlight sang một text field không có term vectors phù hợp, FVH có thể báo lỗi hoặc không hoạt động theo mong đợi. Hãy kiểm tra mapping thay vì đổi highlighter tùy ý.
+If you switch the highlight field to a text field lacking appropriate term vectors, FVH may error or fail to work as expected. Check the mapping instead of swapping highlighters arbitrarily.
 
-### 9.6. T04 — Giới hạn số fragment và kích thước
+### 9.6. T04 — Limiting fragment count and size
 
 ```http
 POST /es-lab-highlight-004/_search
@@ -975,9 +975,9 @@ POST /es-lab-highlight-004/_search
 }
 ```
 
-Expected IDs: **`h01` và `h06`**. Quan sát mỗi hit có tối đa hai fragment và fragment có điểm liên quan cao hơn được ưu tiên. Độ dài fragment thực tế có thể dao động quanh 65 ký tự do ranh giới.
+Expected IDs: **`h01` and `h06`**. Observe each hit has at most two fragments and higher-relevance fragments are prioritized. Actual fragment lengths can fluctuate around 65 characters due to boundaries.
 
-### 9.7. T05 — Không bắt buộc query phải nhắm field highlight
+### 9.7. T05 — Not requiring query to target the highlighted field
 
 ```http
 POST /es-lab-highlight-004/_search
@@ -1004,11 +1004,11 @@ POST /es-lab-highlight-004/_search
 }
 ```
 
-Expected IDs: **`h01`, `h02`, `h03`, `h06`** vì title của bốn document có Elasticsearch. Với `require_field_match: false`, body có thể được highlight dựa trên term từ query dù query chính nhắm title.
+Expected IDs: **`h01`, `h02`, `h03`, `h06`** because the titles of all four documents contain "Elasticsearch". With `require_field_match: false`, `body` can be highlighted based on query terms even though the main query targeted `title`.
 
-`h02` là trường hợp đặc biệt: body không chứa Elasticsearch nên không có match fragment. Nó giúp quan sát sự khác nhau giữa “hit được trả về” và “field có fragment highlight”.
+`h02` is a special case: its `body` does not contain "Elasticsearch", so it has no match fragment. It helps illustrate the difference between "hit returned" and "field has highlight fragments".
 
-### 9.8. T06 — No Match Size cho field không có term khớp
+### 9.8. T06 — No Match Size for fields without matching terms
 
 ```http
 POST /es-lab-highlight-004/_search
@@ -1035,11 +1035,11 @@ POST /es-lab-highlight-004/_search
 }
 ```
 
-Expected IDs: **`h01`, `h02`, `h03`, `h06`**. Với `h02`, highlighter không tìm thấy term Elasticsearch trong body và có thể trả một đoạn đầu field dài mục tiêu 75 ký tự nhờ `no_match_size`.
+Expected IDs: **`h01`, `h02`, `h03`, `h06`**. For `h02`, the highlighter finds no "Elasticsearch" term in `body` and can return an initial snippet targeting 75 characters thanks to `no_match_size`.
 
-No-match fragment không có nghĩa body đã match; ứng dụng không nên hiển thị nó như đoạn chứa từ khóa được đánh dấu.
+A no-match fragment does not mean `body` matched; the application should not display it as a passage containing highlighted keywords.
 
-### 9.9. T07 — Highlight Query chỉ làm nổi bật phrase
+### 9.9. T07 — Highlight Query marking only a phrase
 
 ```http
 POST /es-lab-highlight-004/_search
@@ -1068,11 +1068,11 @@ POST /es-lab-highlight-004/_search
 }
 ```
 
-Expected hit IDs: **`h01`, `h03`, `h06`** vì cả ba body đều chứa Elasticsearch. Highlight query là phrase nên fragment của `h01` và `h06` có thể làm nổi bật cụm đầy đủ; `h03` không có phrase liên tiếp và có thể không có fragment.
+Expected hit IDs: **`h01`, `h03`, `h06`** because all three bodies contain "Elasticsearch". The highlight query is a phrase, so fragments for `h01` and `h06` can highlight the full phrase; `h03` lacks the contiguous phrase and may return no fragments.
 
-Đây là ví dụ rõ rằng `highlight_query` chỉ điều khiển highlight, không thay đổi điều kiện lấy hit của query chính.
+This clearly shows that `highlight_query` only controls highlighting, without altering hit matching of the main query.
 
-### 9.10. T08 — Trả toàn bộ field thay vì chia fragment
+### 9.10. T08 — Returning the entire field instead of splitting fragments
 
 ```http
 POST /es-lab-highlight-004/_search
@@ -1098,9 +1098,9 @@ POST /es-lab-highlight-004/_search
 }
 ```
 
-Expected IDs: **`h01`, `h03`, `h06`**. Với mỗi hit, highlighter trả toàn bộ field thay vì một số fragment. Chỉ dùng cách này cho field ngắn; nếu body dài, response có thể tăng rất mạnh.
+Expected IDs: **`h01`, `h03`, `h06`**. For each hit, the highlighter returns the whole field rather than a subset of fragments. Use this only for short fields; if `body` is long, response sizes can spike dramatically.
 
-### 9.11. T09 — HTML encoder và tag tùy chỉnh
+### 9.11. T09 — HTML encoder and custom tags
 
 ```http
 POST /es-lab-highlight-004/_search
@@ -1125,9 +1125,9 @@ POST /es-lab-highlight-004/_search
 }
 ```
 
-Expected ID: **`h05`**. Kiểm tra nội dung nguồn được encode và wrapper highlight được thêm đúng. Trong production, giữ tag do ứng dụng kiểm soát và bảo đảm frontend render snippet theo chính sách an toàn.
+Expected ID: **`h05`**. Verify source content is encoded and highlight wrappers are added properly. In production, keep tags application-controlled and ensure the frontend renders snippets under a safe policy.
 
-### 9.12. T10 — Sort hit không làm đổi nội dung highlight
+### 9.12. T10 — Sorting hits does not alter highlight content
 
 ```http
 POST /es-lab-highlight-004/_search
@@ -1152,126 +1152,126 @@ POST /es-lab-highlight-004/_search
 }
 ```
 
-Expected IDs trong trang đầu theo `title.keyword` tăng dần: **`h03` và `h01`**. Highlight được tính cho hai hit trả về, không phải mọi document còn lại khớp query. Tăng `size` sẽ tăng số hit có thể cần highlight.
+Expected IDs on the first page sorted by ascending `title.keyword`: **`h03` and `h01`**. Highlights are computed for the two returned hits, not all remaining documents matching the query. Increasing `size` increases the number of hits requiring highlighting.
 
-## 10. Bảng tổng hợp kết quả lab
+## 10. Lab results summary table
 
-| Test | Mục đích | Expected IDs / hành vi |
+| Test | Purpose | Expected IDs / behavior |
 |---|---|---|
-| T01 | Unified mặc định | `h01, h03, h06`; highlight body |
-| T02 | Plain highlighter | Cùng tập hit; fragment có thể khác |
-| T03 | FVH | `h01, h03, h06`; body_fvh có term vectors |
-| T04 | Giới hạn fragment | `h01, h06`; tối đa hai fragment mỗi hit |
-| T05 | require_field_match=false | `h01, h02, h03, h06`; h02 body không có match |
-| T06 | no_match_size | `h02` có thể nhận preview đầu body không match |
-| T07 | highlight_query phrase | Hits `h01, h03, h06`; chỉ phrase phù hợp được highlight |
-| T08 | number_of_fragments=0 | Toàn bộ field body cho `h01, h03, h06` |
-| T09 | HTML encoder và tag | `h05`; nội dung text được encode |
-| T10 | size=2 và sort theo title.keyword | Trang đầu `h03, h01`; chỉ hai hit được highlight |
+| T01 | Default Unified | `h01, h03, h06`; highlight `body` |
+| T02 | Plain highlighter | Same hit set; fragments may differ |
+| T03 | FVH | `h01, h03, h06`; `body_fvh` has term vectors |
+| T04 | Fragment limits | `h01, h06`; up to two fragments per hit |
+| T05 | `require_field_match=false` | `h01, h02, h03, h06`; `h02` body has no match |
+| T06 | `no_match_size` | `h02` can receive a non-matching leading body preview |
+| T07 | `highlight_query` phrase | Hits `h01, h03, h06`; only matching phrase highlighted |
+| T08 | `number_of_fragments=0` | Entire `body` field for `h01, h03, h06` |
+| T09 | HTML encoder and tags | `h05`; source text is encoded |
+| T10 | `size=2` and sort by `title.keyword` | First page `h03, h01`; only two hits highlighted |
 
-Các kết quả fragment phụ thuộc highlighter, analyzer và phiên bản; expected IDs xác định tập hit, còn nội dung fragment cần quan sát trên response thực tế.
+Fragment outputs depend on the highlighter, analyzer, and version; expected IDs define the hit set, while fragment contents should be observed in actual responses.
 
-## 11. Giới hạn và lỗi thường gặp
+## 11. Limits and common issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Hit có mặt nhưng không có highlight | Query không nhắm field; `require_field_match`; field không có term phù hợp | Kiểm tra field/query, thử false có chủ đích hoặc dùng highlight_query |
-| Field body không highlight khi query nhắm title | `require_field_match` mặc định thường true | Đặt false nếu semantics xuyên field là điều mong muốn |
-| No-match fragment không xuất hiện | `no_match_size` bằng 0, field không có nội dung hoặc highlighter không lấy được text | Kiểm tra source/stored field và cấu hình |
-| FVH báo lỗi thiếu term vectors | Mapping không có positions/offsets | Tạo index mới với `term_vector: with_positions_offsets` và reindex |
-| Unified và plain trả fragment khác nhau | Thuật toán chọn ranh giới và cách xử lý query khác nhau | Chọn highlighter theo kết quả mong muốn và test |
-| Fragment bị cắt giữa câu | Boundary scanner/fragment size không phù hợp | Thử `boundary_scanner` word/sentence |
-| Highlight không khớp phrase mong muốn | Query và analyzer tạo token/position khác kỳ vọng | Dùng `_analyze` và `highlight_query` |
-| Highlight trả quá nhiều dữ liệu | Nhiều hit, field, fragment hoặc full-field mode | Giảm size, fields, fragments; tránh fragments=0 cho body dài |
-| Search chậm sau khi bật highlight | Highlighter phải xử lý nhiều field hoặc text dài | Profile/benchmark, giảm số hit/field và giới hạn offset |
-| Snippet hiển thị HTML không mong muốn | Nội dung nguồn chưa được encode | Dùng HTML encoder và render/sanitize an toàn |
-| XSS qua nội dung document | Frontend tin snippet hoặc tag từ nguồn không tin cậy | Chỉ dùng wrapper tag cố định, encode nội dung và áp dụng chính sách render an toàn |
-| Highlight thiếu phần cuối của field lớn | Vượt giới hạn analyzed offset | Kiểm tra `index.highlight.max_analyzed_offset` và thiết kế snippet |
-| Field không có _source nên không highlight | Highlighter không lấy được văn bản nguồn/stored text | Bật _source hoặc lưu field cần highlight theo thiết kế phù hợp |
-| Highlight multi-field không đủ term | `matched_fields` hoặc analyzer không tương thích | Kiểm tra mapping, matched_fields và loại highlighter |
+| Hit present without highlight | Query did not target field; `require_field_match`; field lacks matching terms | Check field/query, intentionally try `false`, or use `highlight_query` |
+| `body` field not highlighted when query targets `title` | `require_field_match` usually defaults to `true` | Set `false` if cross-field semantics are desired |
+| No-match fragment does not appear | `no_match_size` is 0, field empty, or highlighter cannot fetch text | Check source/stored fields and configuration |
+| FVH reports missing term vectors | Mapping lacks positions/offsets | Create a new index with `term_vector: with_positions_offsets` and reindex |
+| Unified and plain return different fragments | Different boundary algorithms and query handling | Pick highlighter per desired output and test |
+| Fragments cut mid-sentence | Unsuitable boundary scanner/fragment size | Try `boundary_scanner` `word`/`sentence` |
+| Highlight fails to match desired phrase | Query and analyzer produce unexpected tokens/positions | Use `_analyze` and `highlight_query` |
+| Highlight returns too much data | Many hits, fields, fragments, or full-field mode | Reduce `size`, fields, fragments; avoid `fragments=0` for long bodies |
+| Search slows down after enabling highlighting | Highlighter processes many fields or long text | Profile/benchmark, reduce hit/field counts, limit offsets |
+| Snippets show unwanted HTML | Source content unencoded | Use HTML encoder and safe render/sanitization |
+| XSS via document content | Frontend trusts untrusted snippets or tags | Use fixed wrapper tags only, encode content, apply safe rendering policy |
+| Highlight misses end of large field | Exceeded analyzed offset limit | Check `index.highlight.max_analyzed_offset` and snippet design |
+| Field without `_source` cannot highlight | Highlighter cannot retrieve source/stored text | Enable `_source` or store fields needed for highlighting per design |
+| Multi-field highlight misses terms | Incompatible `matched_fields` or analyzer | Check mapping, `matched_fields`, and highlighter type |
 
-### Checklist trước khi bật Highlight ở production
+### Pre-production Highlight checklist
 
 ```text
-[ ] Chỉ highlight field mà UI thực sự hiển thị?
-[ ] Đã chọn highlighter phù hợp với mapping?
-[ ] FVH field có term_vector: with_positions_offsets?
-[ ] Đã giới hạn size của Search page?
-[ ] Đã giới hạn fragment_size và number_of_fragments?
-[ ] Có tránh number_of_fragments: 0 với body dài?
-[ ] require_field_match có đúng ý định?
-[ ] highlight_query có giữ các term cần làm nổi bật?
-[ ] Đã cấu hình HTML encoder và tag tin cậy?
-[ ] Đã kiểm tra field lớn và max_analyzed_offset?
-[ ] Đã đo response size và latency dưới tải đại diện?
-[ ] Frontend không render HTML từ document một cách không an toàn?
+[ ] Highlight only fields the UI actually displays?
+[ ] Selected a highlighter matching the mapping?
+[ ] FVH fields have term_vector: with_positions_offsets?
+[ ] Limited Search page size?
+[ ] Limited fragment_size and number_of_fragments?
+[ ] Avoided number_of_fragments: 0 for long bodies?
+[ ] require_field_match matches intended semantics?
+[ ] highlight_query preserves terms needing highlighting?
+[ ] Configured HTML encoder and trusted tags?
+[ ] Tested large fields and max_analyzed_offset?
+[ ] Measured response size and latency under representative load?
+[ ] Frontend does not unsafely render HTML from documents?
 ```
 
-## 12. Tích hợp Java / Spring Data Elasticsearch
+## 12. Java / Spring Data Elasticsearch integration
 
-Trong ứng dụng Java, Search request có thể được xây bằng Elasticsearch Java API Client hoặc Spring Data Elasticsearch. Highlighting vẫn là một phần của Search request và response; mapping/highlighter trên server quyết định fragment.
+In Java applications, Search requests can be built using the Elasticsearch Java API Client or Spring Data Elasticsearch. Highlighting remains part of the Search request and response; server-side mappings and highlighters determine fragments.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ yêu cầu highlight cho field giao diện cần hiển thị.
-- Cấu hình fragment size và số fragment phù hợp với trang kết quả.
-- Dùng unified làm điểm khởi đầu; chỉ chọn plain/FVH khi có lý do kỹ thuật và kết quả benchmark.
-- Nếu dùng FVH, khai báo term vectors trước khi ingest dữ liệu; thay đổi mapping này thường cần tạo index mới và reindex.
-- Phân biệt query chính với `highlight_query`; highlight query không thay đổi hit selection.
-- Xử lý object `highlight` riêng trong response DTO; không ghi fragment trở lại document nguồn.
-- Encode/sanitize nội dung theo chính sách frontend; không coi HTML snippet là an toàn chỉ vì Elasticsearch đã trả về.
-- Viết integration test cho field match, no-match, phrase highlight, nested highlight và text dài.
+- Request highlights only for fields the UI needs to render.
+- Configure `fragment_size` and `number_of_fragments` to fit the result page.
+- Use `unified` as the starting point; pick `plain`/`fvh` only with technical justification and benchmark results.
+- If using FVH, declare term vectors before ingesting data; changing this mapping typically requires creating a new index and reindexing.
+- Distinguish the main query from `highlight_query`; the highlight query does not alter hit selection.
+- Handle the `highlight` object separately in response DTOs; never write fragments back into the source document.
+- Encode/sanitize content per frontend policy; do not assume an HTML snippet is safe just because Elasticsearch returned it.
+- Write integration tests for field match, no-match, phrase highlighting, nested highlighting, and long text.
 
-Nếu dùng Spring Data Elasticsearch, cách biểu diễn highlight options và đọc highlight fields phụ thuộc phiên bản thư viện. Kiểm tra API của dependency đang dùng; nếu abstraction không biểu diễn được tùy chọn cần thiết, có thể dùng native Search request phù hợp với client/server.
+When using Spring Data Elasticsearch, how highlight options are represented and highlight fields are read depends on the library version. Check your dependency's API; if the abstraction cannot express a needed option, use a native Search request compatible with your client/server.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Highlighting có làm thay đổi tập document mà query trả về không?
-2. Highlight fragment nằm ở đâu trong Search response?
-3. Unified, plain và FVH khác nhau như thế nào?
-4. Vì sao FVH cần `term_vector: with_positions_offsets`?
-5. `fragment_size` được tính theo ký tự hay token?
-6. `number_of_fragments: 0` có ý nghĩa gì?
-7. `order: score` ảnh hưởng thứ tự fragment như thế nào?
-8. `no_match_size` dùng trong trường hợp nào?
-9. `require_field_match` mặc định thường là true hay false?
-10. Khi nào có thể đặt `require_field_match: false`?
-11. `highlight_query` có thay đổi tập hit không?
-12. `matched_fields` hữu ích khi nào?
-13. Vì sao `encoder: html` quan trọng với document chứa HTML do người dùng nhập?
-14. Vì sao không nên lấy pre_tags/post_tags từ input người dùng?
-15. `boundary_scanner` có những lựa chọn nào?
-16. `index.highlight.max_analyzed_offset` giới hạn điều gì?
-17. Vì sao không nên highlight toàn bộ field body dài?
-18. Nếu query nhắm title nhưng cần highlight body, cần kiểm tra những tùy chọn nào?
-19. Vì sao tăng số hit, field và fragment có thể làm response chậm/lớn hơn?
-20. Khi tích hợp Java/Spring Data Elasticsearch, cần kiểm thử những trường hợp nào?
+1. Does highlighting change the set of documents returned by a query?
+2. Where do highlight fragments appear in the Search response?
+3. How do `unified`, `plain`, and `fvh` differ?
+4. Why does FVH require `term_vector: with_positions_offsets`?
+5. Is `fragment_size` measured in characters or tokens?
+6. What does `number_of_fragments: 0` mean?
+7. How does `order: score` affect fragment ordering?
+8. When is `no_match_size` used?
+9. Does `require_field_match` usually default to `true` or `false`?
+10. When might you set `require_field_match: false`?
+11. Does `highlight_query` change the hit set?
+12. When is `matched_fields` useful?
+13. Why is `encoder: html` important for documents containing user-entered HTML?
+14. Why should `pre_tags`/`post_tags` never be taken from user input?
+15. What options does `boundary_scanner` support?
+16. What does `index.highlight.max_analyzed_offset` limit?
+17. Why should you avoid highlighting entire long `body` fields?
+18. If a query targets `title` but needs to highlight `body`, which options should you check?
+19. Why can increasing hits, fields, and fragments make responses slower or larger?
+20. When integrating Java/Spring Data Elasticsearch, which cases should be tested?
 
-**Đáp án định hướng:**
+**Suggested answers:**
 
-1. Không; nó chỉ bổ sung fragment cho các hit đã được query chọn.
-2. Trong object `highlight` của từng hit.
-3. Unified là mặc định tổng quát; plain xây index nhỏ trong bộ nhớ để tìm match; FVH dùng term vectors.
-4. FVH cần positions và offsets để tìm vị trí term nhanh.
-5. Ký tự.
-6. Trả toàn bộ field thay vì chia fragment.
-7. Ưu tiên fragment có score cao hơn.
-8. Khi field không có fragment khớp và cần đoạn preview từ đầu field.
+1. No; it only adds fragments for the hits selected by the query.
+2. Inside the `highlight` object of each hit.
+3. Unified is the general-purpose default; plain builds a small in-memory index to find matches; FVH uses term vectors.
+4. FVH needs positions and offsets to locate term positions quickly.
+5. Characters.
+6. Return the entire field instead of splitting into fragments.
+7. Prioritizes fragments with higher scores.
+8. When a field has no matching fragments and needs a preview snippet from the beginning of the field.
 9. True.
-10. Khi muốn thử term của query trên field khác một cách có chủ đích.
-11. Không; nó chỉ điều khiển cách highlight.
-12. Khi nhiều multi-field cùng nội dung nhưng analyzer khác nhau cần góp match cho một field highlight.
-13. Để encode ký tự HTML trong text nguồn trước khi render.
-14. Vì có thể chèn markup không tin cậy vào response.
-15. chars, word, sentence.
-16. Offset ký tự tối đa highlighter phân tích trong trường hợp cần phân tích lại.
-17. Vì response và chi phí xử lý có thể tăng mạnh.
-18. require_field_match, highlight_query, nội dung body và no_match_size.
-19. Vì highlighter xử lý text trên từng hit/field và trả nhiều fragment hơn.
-20. Field match, no-match, phrase, FVH mapping, nested, HTML safety và field dài.
+10. When you intentionally want to test query terms against another field.
+11. No; it only controls how highlighting runs.
+12. When multiple multi-fields sharing the same content with different analyzers need to contribute matches to one highlighted field.
+13. To encode HTML characters in source text before rendering.
+14. Because untrusted markup could be injected into the response.
+15. `chars`, `word`, `sentence`.
+16. Maximum character offset the highlighter analyzes when re-analysis is needed.
+17. Because response size and processing cost can rise sharply.
+18. `require_field_match`, `highlight_query`, `body` content, and `no_match_size`.
+19. Because the highlighter processes text per hit/field and returns more fragments.
+20. Field match, no-match, phrase, FVH mapping, nested, HTML safety, and long fields.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-**Highlighting giúp người dùng nhìn thấy vùng văn bản liên quan trong mỗi hit; nó không quyết định hit nào được tìm thấy.** Unified là điểm bắt đầu phù hợp cho phần lớn use case, plain có chi phí riêng do xử lý lại text, còn FVH cần term vectors với positions và offsets. Các tùy chọn như `fragment_size`, `number_of_fragments`, `no_match_size`, `require_field_match` và `highlight_query` quyết định cách fragment được tạo và giới hạn lượng dữ liệu trả về.
+**Highlighting helps users see relevant text regions inside each hit; it does not decide which hits are found.** Unified is the right starting point for most use cases, plain carries its own cost from re-processing text, and FVH requires term vectors with positions and offsets. Options like `fragment_size`, `number_of_fragments`, `no_match_size`, `require_field_match`, and `highlight_query` govern how fragments are built and bound returned data volume.
 
-Trong production, chỉ highlight field cần hiển thị, giới hạn số hit và fragment, kiểm soát analyzed offset cho văn bản dài, và encode nội dung trước khi render HTML. Với ứng dụng Java/Spring Data Elasticsearch, giữ mapping/highlight config được kiểm thử cùng query và response DTO để snippet vừa hữu ích, vừa an toàn và không làm Search response phình quá mức.
+In production, highlight only fields that need to be displayed, limit hit counts and fragments, control analyzed offsets for long text, and encode content before rendering HTML. For Java/Spring Data Elasticsearch applications, keep mapping/highlight configs tested alongside queries and response DTOs so snippets stay helpful, safe, and keep Search responses from bloating excessively.

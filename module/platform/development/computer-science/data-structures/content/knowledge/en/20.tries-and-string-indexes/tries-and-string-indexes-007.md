@@ -1,14 +1,14 @@
-# Trie nén và việc gộp chuỗi cạnh một con
+# Compressed Tries and Merging Single-Child Edge Chains
 
-Một trie thông thường biểu diễn mỗi ký tự bằng một cạnh hoặc một bước xuống nút kế tiếp. Cách này dễ hiểu nhưng có thể tạo ra nhiều nút chỉ có đúng một con, nhất là khi lưu các từ dài có chung một tiền tố. **Trie nén** (*compressed trie*, thường gọi là radix tree) gộp các chuỗi cạnh trên đường đi thành một nhãn cạnh dài, nhờ đó giảm số nút và số lần chuyển qua nút.
+A regular trie represents each character as an edge or a step down to the next node. This is easy to understand yet can create many nodes that have only one child, especially when storing long words sharing a prefix. A **compressed trie** (commonly called a radix tree) merges chains of edges along a path into a single long edge label, thereby reducing node count and node transitions.
 
-Việc nén phải giữ nguyên ranh giới của từ. Nếu một nút đánh dấu kết thúc một từ, nút đó không thể bị xóa chỉ vì nó có một con: từ ngắn hơn vẫn là một khóa hợp lệ, đồng thời là tiền tố của từ dài hơn. Khi chèn một từ phân nhánh giữa một nhãn cạnh, ta phải tách nhãn tại tiền tố chung dài nhất. Khi xóa một từ, ta xóa dấu kết thúc, loại nhánh không còn từ nào và **gộp lại các cạnh nếu một nút trung gian không kết thúc từ chỉ còn một con**.
+Compression must preserve word boundaries. If a node marks the end of a word, that node cannot be removed just because it has one child: the shorter word is still a valid key as well as a prefix of the longer word. When inserting a word that branches in the middle of an edge label, we must split the label at the longest common prefix. When deleting a word, we clear the end marker, remove branches with no remaining words, and **merge edges back together if a non-terminal intermediate node ends up with only one child**.
 
-Bài thuộc chương **Trie và chỉ mục chuỗi** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Bài này trình bày biểu diễn trie bằng nhãn cạnh, quy tắc nén nút một con, tách cạnh khi chèn, gộp cạnh khi xóa, truy vấn tiền tố, cài đặt Python và cách kiểm tra bất biến.
+This lesson belongs to the **Tries and String Indexes** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on **invariants, operations, and time/space complexity**. This lesson covers edge-labeled trie representation, rules for compressing single-child nodes, edge splitting on insert, edge merging on delete, prefix queries, Python implementation, and invariant validation.
 
-## 1. Trie thông thường và vấn đề chuỗi một con
+## 1. Regular Tries and the Single-Child Chain Problem
 
-Trie lưu một tập chuỗi bằng cách chia sẻ các tiền tố chung. Với các từ **car**, **cart** và **cat**, trie theo từng ký tự có thể được rút gọn như sau:
+A trie stores a set of strings by sharing common prefixes. For the words **car**, **cart**, and **cat**, a character-by-character trie can be sketched as follows:
 
 ~~~text
 (root)
@@ -26,9 +26,9 @@ t
 (terminal)
 ~~~
 
-Sơ đồ trên rút gọn một số nút đánh dấu kết thúc; điểm quan trọng là các ký tự **c** và **a** được chia sẻ. Mỗi đường từ gốc đến một nút terminal tạo thành một từ.
+The diagram above abridges some end-marking nodes; the key point is that the characters **c** and **a** are shared. Every path from the root to a terminal node forms a word.
 
-Nếu chỉ lưu một từ dài, chẳng hạn **computer**, trie thông thường có một chuỗi dài các nút chỉ có một con:
+If only one long word is stored, such as **computer**, a regular trie has a long chain of nodes each having only one child:
 
 ~~~text
 (root)
@@ -50,22 +50,22 @@ Nếu chỉ lưu một từ dài, chẳng hạn **computer**, trie thông thư�
   r (terminal)
 ~~~
 
-Những nút trung gian này không tạo nhánh lựa chọn. Ta có thể gộp toàn bộ chuỗi ký tự thành một cạnh mang nhãn **computer**:
+These intermediate nodes create no branching choices. We can merge the entire character sequence into a single edge labeled **computer**:
 
 ~~~text
 (root) -------- "computer" --------> (terminal)
 ~~~
 
-Trie nén giữ nguyên ngữ nghĩa tìm kiếm nhưng giảm số nút trung gian. Mỗi cạnh chứa một chuỗi không rỗng thay vì đúng một ký tự.
+A compressed trie preserves search semantics while reducing intermediate nodes. Each edge holds a non-empty string rather than strictly one character.
 
-## 2. Biểu diễn trie nén bằng nhãn cạnh
+## 2. Representing a Compressed Trie with Edge Labels
 
-Một nút trie nén thường lưu:
+A compressed trie node typically stores:
 
-- **terminal:** có hay không một từ kết thúc chính xác tại nút này.
-- **children:** các cạnh đi ra; mỗi cạnh có một nhãn chuỗi không rỗng và một nút con.
+- **terminal:** whether a word ends precisely at this node.
+- **children:** outgoing edges; each edge has a non-empty string label and a child node.
 
-Ví dụ, với tập từ **car**, **cart**, **cat**:
+For example, with the word set **car**, **cart**, **cat**:
 
 ~~~text
                   (root)
@@ -83,28 +83,28 @@ Ví dụ, với tập từ **car**, **cart**, **cat**:
               (cart*)
 ~~~
 
-Dấu * biểu thị nút terminal. Nút sau nhãn **ca** không terminal vì **ca** chưa phải từ được lưu; nó có hai nhánh tiếp theo. Nút **car** là terminal và có một con **t**, vì cả **car** lẫn **cart** đều là từ.
+The * indicates a terminal node. The node after label **ca** is non-terminal because **ca** is not a stored word; it has two outgoing branches. Node **car** is terminal and has one child **t**, since both **car** and **cart** are words.
 
-Một cách cài đặt thuận tiện là mỗi nút giữ dictionary ánh xạ **ký tự đầu tiên của nhãn** tới cặp (label, child). Do các nhãn cạnh đi ra từ cùng một nút phải bắt đầu bằng các ký tự khác nhau, ký tự đầu đủ để chọn cạnh trong một lần tra cứu dictionary.
+A convenient implementation keeps a dictionary at each node mapping **the first character of the label** to a `(label, child)` pair. Since outgoing edge labels from the same node must start with distinct characters, the first character suffices to select an edge in a single dictionary lookup.
 
-### 2.1. Các bất biến của trie nén
+### 2.1. Compressed Trie Invariants
 
-Một trie nén hợp lệ cần giữ:
+A valid compressed trie must satisfy:
 
-1. Nhãn của mọi cạnh đều là chuỗi không rỗng.
-2. Khóa dictionary của cạnh bằng ký tự đầu tiên của nhãn.
-3. Từ một nút, không có hai cạnh đi ra bắt đầu bằng cùng một ký tự.
-4. Mỗi nút terminal biểu diễn đúng một từ kết thúc tại đường đi tới nút đó.
-5. **Mỗi nút không phải gốc, không terminal phải có ít nhất hai con.**
-6. Nút terminal có thể có 0, 1 hoặc nhiều con.
-7. Gốc là ngoại lệ: gốc có thể không terminal và chỉ có một con.
-8. Không có chu trình hoặc một nút được gắn dưới nhiều cha.
+1. Every edge's label is a non-empty string.
+2. An edge's dictionary key equals the first character of its label.
+3. From any node, no two outgoing edges start with the same character.
+4. Every terminal node represents exactly one word ending along the path to that node.
+5. **Every non-root, non-terminal node must have at least two children.**
+6. A terminal node may have 0, 1, or more children.
+7. The root is an exception: the root may be non-terminal and have only one child.
+8. There are no cycles or nodes attached under multiple parents.
 
-Bất biến số 5 là quy tắc nén cốt lõi. Nếu nút trung gian không kết thúc từ mà chỉ có một con, nhãn cạnh đi vào và nhãn cạnh đi ra có thể gộp thành một nhãn dài hơn.
+Invariant 5 is the core compression rule. If an intermediate node does not end a word and has only one child, the incoming edge label and outgoing edge label can merge into a single longer label.
 
-### 2.2. Vì sao nút terminal một con phải được giữ?
+### 2.2. Why Must a Single-Child Terminal Node Be Kept?
 
-Với **car** và **cart**, nút **car** vừa đánh dấu một từ hợp lệ vừa có con đại diện cho phần tiếp theo **t**:
+With **car** and **cart**, node **car** both marks a valid word and has a child representing the continuation **t**:
 
 ~~~text
 (root) -- "car" --> (terminal: car)
@@ -114,27 +114,27 @@ Với **car** và **cart**, nút **car** vừa đánh dấu một từ hợp l�
                     (terminal: cart)
 ~~~
 
-Nếu gộp xuyên qua nút **car**, ta sẽ mất khả năng nhận biết rằng **car** là một từ hoàn chỉnh. Vì vậy, chỉ gộp nút **không terminal** có đúng một con; không gộp nút terminal, kể cả khi nó chỉ có một con.
+If we merged across node **car**, we would lose the ability to recognize that **car** is a complete word. Thus, merge only **non-terminal** nodes with exactly one child; never merge a terminal node, even when it has only one child.
 
-## 3. Tiền tố chung dài nhất (longest common prefix)
+## 3. Longest Common Prefix
 
-Khi chèn một từ mới, đường đi có thể trùng một phần với nhãn cạnh hiện có. Ta cần tìm độ dài tiền tố chung dài nhất giữa phần chuỗi còn lại và nhãn cạnh.
+When inserting a new word, the path may partially overlap an existing edge label. We need to find the length of the longest common prefix between the remaining string and the edge label.
 
-Ví dụ:
+Example:
 
-- Chuỗi còn lại: **cart**
-- Nhãn cạnh hiện có: **carpet**
-- Tiền tố chung dài nhất: **car**
-- Phần còn lại của chuỗi mới: **t**
-- Phần còn lại của nhãn cũ: **pet**
+- Remaining string: **cart**
+- Existing edge label: **carpet**
+- Longest common prefix: **car**
+- Remainder of new string: **t**
+- Remainder of old label: **pet**
 
-Ta tách cạnh **carpet** thành:
+We split edge **carpet** into:
 
 ~~~text
-Trước:
+Before:
 (parent) -- "carpet" --> (child)
 
-Sau:
+After:
 (parent) -- "car" --> (middle)
                        /    \
                     "pet"   "t"
@@ -142,11 +142,11 @@ Sau:
                    (old)   (new terminal)
 ~~~
 
-Nút giữa có hai con nên thỏa bất biến nén. Nếu một chuỗi kết thúc ngay tại điểm tách, nút giữa được đánh dấu terminal thay vì thêm cạnh mới.
+The middle node has two children and thus satisfies the compression invariant. If one string ends right at the split point, the middle node is marked terminal instead of adding a new edge.
 
-### 3.1. Hàm tìm tiền tố chung
+### 3.1. Common Prefix Length Function
 
-Với hai chuỗi a và b, tìm số ký tự liên tiếp giống nhau từ đầu:
+Given two strings a and b, find the number of consecutive matching leading characters:
 
 ~~~python
 def common_prefix_length(a, b):
@@ -159,94 +159,94 @@ def common_prefix_length(a, b):
     return i
 ~~~
 
-Hàm có thời gian O(min(len(a), len(b))) và bộ nhớ phụ O(1).
+This function takes O(min(len(a), len(b))) time and O(1) auxiliary space.
 
-## 4. Tìm kiếm chính xác một từ
+## 4. Exact Word Search
 
-Để tìm từ w:
+To search for word w:
 
-1. Bắt đầu tại gốc, đặt phần còn lại là w.
-2. Chọn cạnh có ký tự đầu trùng ký tự đầu của phần còn lại.
-3. Nhãn cạnh phải khớp **toàn bộ** phần đầu của chuỗi còn lại.
-4. Nếu nhãn chỉ khớp một phần rồi dừng, từ không tồn tại chính xác.
-5. Nếu khớp toàn bộ nhãn, bỏ phần nhãn khỏi chuỗi còn lại và đi tới nút con.
-6. Khi chuỗi còn lại rỗng, chỉ trả về true nếu nút hiện tại terminal.
+1. Start at the root, setting remaining text to w.
+2. Select the edge whose first character matches the first character of the remaining text.
+3. The edge label must match the **entire** start of the remaining string.
+4. If the label matches only partially and stops, the word does not exist exactly.
+5. If the whole label matches, strip the label from the remaining string and move to the child node.
+6. When the remaining string is empty, return true only if the current node is terminal.
 
-Ví dụ trie có **computer**:
+For example, in a trie containing **computer**:
 
-- Tìm **computer**: đi hết nhãn và tới nút terminal, kết quả true.
-- Tìm **comp**: chuỗi kết thúc giữa nhãn **computer**, kết quả false.
-- Tìm **computation**: nhãn **computer** không khớp toàn bộ phần đầu, kết quả false.
-- Tìm **compute**: nếu chỉ có **computer**, đây là tiền tố nhưng chưa phải từ hoàn chỉnh, kết quả false.
+- Search **computer**: traverses full label and reaches terminal node, returns true.
+- Search **comp**: string ends mid-label **computer**, returns false.
+- Search **computation**: label **computer** does not match full leading part, returns false.
+- Search **compute**: if only **computer** is present, this is a prefix but not a complete word, returns false.
 
-**Kết thúc giữa một cạnh không có nghĩa từ đó tồn tại.** Nó chỉ cho biết chuỗi là tiền tố của một từ đã lưu.
+**Ending in the middle of an edge does not mean the word exists.** It only indicates that the string is a prefix of a stored word.
 
-## 5. Truy vấn tiền tố có thể kết thúc giữa nhãn cạnh
+## 5. Prefix Queries Can End Mid-Edge Label
 
-Truy vấn tiền tố có semantics khác tìm kiếm chính xác. Nếu muốn biết có từ nào bắt đầu bằng **comp**, trie có cạnh **computer** thì câu trả lời là có, dù **comp** kết thúc giữa nhãn cạnh.
+Prefix queries have different semantics from exact search. If we want to know whether any word starts with **comp**, a trie with edge **computer** answers yes, even though **comp** ends mid-edge label.
 
-Ví dụ:
+Example:
 
 ~~~text
 (root) -- "computer" --> (terminal)
 ~~~
 
-- contains(**comp**) = false.
-- starts_with(**comp**) = true.
-- contains(**computer**) = true.
-- starts_with(**computer**) = true.
+- `contains("comp")` = false.
+- `starts_with("comp")` = true.
+- `contains("computer")` = true.
+- `starts_with("computer")` = true.
 
-Trong lúc kiểm tra tiền tố, nếu toàn bộ chuỗi truy vấn khớp với phần đầu của nhãn cạnh, ta có thể trả true ngay. Không cần có nút riêng tại đúng vị trí cuối tiền tố.
+During prefix checking, if the entire query string matches the leading portion of an edge label, we can return true immediately. No dedicated node at the exact end of the prefix is required.
 
-Quy tắc này rất hữu ích cho autocomplete, tìm kiếm theo prefix và định tuyến theo tiền tố.
+This rule is very useful for autocomplete, prefix search, and prefix routing.
 
-## 6. Chèn từ mới: ba trường hợp
+## 6. Inserting a New Word: Three Cases
 
-Khi chèn từ w tại nút hiện tại, xét cạnh có ký tự đầu giống w.
+When inserting word w at the current node, inspect the edge sharing the first character of w.
 
-### 6.1. Không có cạnh phù hợp
+### 6.1. No Matching Edge
 
-Nếu không có cạnh bắt đầu bằng ký tự đầu của phần còn lại, thêm một cạnh mang toàn bộ phần còn lại và trỏ tới nút terminal mới.
+If no edge starts with the first character of the remaining text, add an edge carrying the entire remainder and pointing to a new terminal node.
 
 ~~~text
-Trước:
+Before:
 (parent)
 
-Chèn "dog"
+Insert "dog"
 
-Sau:
+After:
 (parent) -- "dog" --> (terminal)
 ~~~
 
-Không cần tạo từng nút cho d, o, g.
+No need to create separate nodes for d, o, g.
 
-### 6.2. Nhãn cạnh khớp hoàn toàn
+### 6.2. Edge Label Matches Completely
 
-Nếu phần còn lại bắt đầu bằng toàn bộ nhãn cạnh, đi tới nút con và tiếp tục xử lý phần chuỗi chưa tiêu thụ.
+If the remaining string starts with the entire edge label, move to the child node and continue processing the unconsumed string.
 
-Nếu chuỗi mới kết thúc tại nút con:
-- Nếu nút đã terminal, từ đã tồn tại; không tăng số từ.
-- Nếu chưa terminal, đánh dấu terminal để thêm từ mới.
+If the new string ends at the child node:
+- If the node is already terminal, the word already exists; do not increment word count.
+- If non-terminal, mark it terminal to add the new word.
 
-Ví dụ đang có **computer**, chèn **computer** lần nữa không tạo thêm từ. Chèn **compute** không đi vào trường hợp khớp hoàn toàn vì chuỗi mới ngắn hơn nhãn cạnh; cần tách cạnh.
+For instance, with **computer** already stored, inserting **computer** again creates no new word. Inserting **compute** does not take the full-match case because the new string is shorter than the edge label; the edge must be split.
 
-### 6.3. Chỉ khớp một phần: tách cạnh
+### 6.3. Partial Match Only: Split the Edge
 
-Gọi p là tiền tố chung dài nhất, old_suffix là phần còn lại của nhãn cũ và new_suffix là phần còn lại của chuỗi mới.
+Let p be the longest common prefix, `old_suffix` be the remainder of the old label, and `new_suffix` be the remainder of the new string.
 
-Thay cạnh cũ bằng cạnh p tới nút giữa:
+Replace the old edge with edge p pointing to a middle node:
 
-- Gắn old_suffix từ nút giữa tới cây con cũ.
-- Nếu new_suffix không rỗng, thêm cạnh new_suffix tới nút terminal mới.
-- Nếu new_suffix rỗng, đánh dấu nút giữa terminal.
+- Attach `old_suffix` from the middle node to the old subtree.
+- If `new_suffix` is non-empty, add edge `new_suffix` pointing to a new terminal node.
+- If `new_suffix` is empty, mark the middle node as terminal.
 
-Ví dụ chèn **car** vào trie chỉ có **cart**:
+Example inserting **car** into a trie containing only **cart**:
 
 ~~~text
-Trước:
+Before:
 (root) -- "cart" --> (terminal)
 
-Sau:
+After:
 (root) -- "car" --> (terminal)
                        |
                       "t"
@@ -254,20 +254,20 @@ Sau:
                    (terminal)
 ~~~
 
-Nút mới ở cuối **car** là terminal và có một con. Đây là trường hợp hợp lệ, không được nén nút đó.
+The new node at the end of **car** is terminal and has one child. This is a valid case; that node must not be compressed.
 
-## 7. Xóa từ: bỏ terminal, prune và gộp cạnh
+## 7. Deleting a Word: Unmark Terminal, Prune, and Merge Edges
 
-Xóa một từ w có ba giai đoạn:
+Deleting a word w has three phases:
 
-1. Tìm chính xác đường đi của w; nếu chuỗi kết thúc giữa một nhãn cạnh hoặc nút cuối không terminal, từ không tồn tại.
-2. Bỏ dấu terminal tại nút kết thúc.
-3. Đi ngược lên các cạnh đã đi:
-   - Nếu nút con không terminal và không có con, xóa cạnh đi tới nó.
-   - Nếu nút con không terminal và chỉ còn một con, gộp nhãn cạnh đi vào với nhãn cạnh đi ra.
-   - Nếu nút con terminal hoặc có từ hai con trở lên, giữ nguyên.
+1. Find the exact path of w; if the string ends mid-edge label or the final node is non-terminal, the word does not exist.
+2. Clear the terminal flag at the final node.
+3. Walk backward along traversed edges:
+   - If the child node is non-terminal and has no children, delete the incoming edge to it.
+   - If the child node is non-terminal and has only one child left, merge the incoming edge label with the outgoing edge label.
+   - If the child node is terminal or has two or more children, keep it unchanged.
 
-Ví dụ trước khi xóa **cart**:
+Example before deleting **cart**:
 
 ~~~text
 (root) -- "car" --> (terminal: car)
@@ -277,29 +277,29 @@ Ví dụ trước khi xóa **cart**:
                     (terminal: cart)
 ~~~
 
-Sau khi xóa **cart**, nút terminal cuối bị bỏ. Nút **car** vẫn terminal nên được giữ lại, nhưng không còn con:
+After deleting **cart**, the final terminal node is removed. Node **car** remains terminal so it is kept, now with no children:
 
 ~~~text
 (root) -- "car" --> (terminal: car)
 ~~~
 
-Ngược lại, nếu chỉ có **cart** và xóa **car** (mà **car** chưa terminal), không có gì thay đổi. Nếu **car** là terminal và xóa **car** trong khi **cart** còn tồn tại, nút **car** mất terminal nhưng chỉ còn một con **t**; hai nhãn được gộp thành **cart**.
+Conversely, if only **cart** exists and we delete **car** (when **car** is non-terminal), nothing changes. If **car** is terminal and we delete **car** while **cart** still exists, node **car** loses its terminal flag and has only one child **t**; the two labels merge into **cart**.
 
-### 7.1. Vì sao phải gộp từ dưới lên?
+### 7.1. Why Must Merging Proceed Bottom-Up?
 
-Sau khi xóa terminal ở sâu nhất, một nút cha có thể trở thành nút không terminal một con. Ta chỉ biết điều đó sau khi đã sửa cây con bên dưới. Vì vậy việc prune và nén diễn ra khi đệ quy quay lui hoặc khi đi ngược theo đường tìm kiếm.
+After clearing the deepest terminal, a parent node may become a non-terminal node with one child. We only discover this after modifying the subtree below. Therefore pruning and recompression occur as recursion unwinds or while walking backward along the search path.
 
-Gộp từ trên xuống có thể bỏ qua việc một nút chỉ trở thành unary sau khi nhánh con đã bị xóa.
+Top-down merging could miss a node that only becomes unary after its child branch is deleted.
 
-### 7.2. Gốc là ngoại lệ
+### 7.2. The Root Is an Exception
 
-Gốc không có cạnh đi vào để gộp với cạnh con. Vì vậy gốc được phép chỉ có một con và không terminal. Không tạo một nút gốc mới chỉ để nén cạnh duy nhất; có thể giữ gốc ổn định và để nhãn cạnh đầu tiên chứa toàn bộ chuỗi.
+The root has no incoming edge to merge with a child edge. Thus the root is allowed to have only one child while non-terminal. Do not create a new root merely to compress a single edge; keep the root stable and let its first edge label carry the entire string.
 
-Nếu gốc terminal, điều đó biểu diễn chuỗi rỗng đã được lưu. Xóa chuỗi rỗng chỉ bỏ terminal ở gốc; không xóa các nhánh khác.
+If the root is terminal, that represents the empty string being stored. Deleting the empty string only clears `terminal` on the root; other branches remain untouched.
 
-## 8. Cài đặt Python: Radix Trie
+## 8. Python Implementation: Radix Trie
 
-Ví dụ dùng dictionary ánh xạ ký tự đầu tới (nhãn cạnh, nút con). Các nhãn là chuỗi Python; trie hỗ trợ cả chuỗi rỗng như một từ hợp lệ.
+The example uses a dictionary mapping first characters to `(edge_label, child_node)`. Labels are Python strings; the trie also supports the empty string as a valid word.
 
 ~~~python
 class TrieNode:
@@ -324,7 +324,7 @@ class RadixTrie:
 
     def insert(self, word):
         if not isinstance(word, str):
-            raise TypeError("word phải là chuỗi")
+            raise TypeError("word must be a string")
 
         node = self.root
         remaining = word
@@ -332,7 +332,7 @@ class RadixTrie:
         while remaining:
             entry = node.children.get(remaining[0])
 
-            # Không có cạnh cùng ký tự đầu: thêm phần còn lại.
+            # No edge sharing first character: append remainder.
             if entry is None:
                 node.children[remaining[0]] = (
                     remaining,
@@ -344,13 +344,13 @@ class RadixTrie:
             label, child = entry
             common = self._lcp_length(remaining, label)
 
-            # Toàn bộ nhãn cạnh khớp; đi sâu hơn.
+            # Entire edge label matches; go deeper.
             if common == len(label):
                 remaining = remaining[common:]
                 node = child
                 continue
 
-            # Chỉ khớp một phần: tách cạnh cũ.
+            # Partial match only: split old edge.
             prefix = label[:common]
             old_suffix = label[common:]
             middle = TrieNode()
@@ -359,7 +359,7 @@ class RadixTrie:
             middle.children[old_suffix[0]] = (old_suffix, child)
 
             if common == len(remaining):
-                # Từ mới kết thúc ngay tại nút giữa.
+                # New word ends right at the middle node.
                 middle.terminal = True
             else:
                 new_suffix = remaining[common:]
@@ -371,7 +371,7 @@ class RadixTrie:
             self.size += 1
             return True
 
-        # Chuỗi đã tiêu thụ hết tại node hiện tại.
+        # String fully consumed at current node.
         if node.terminal:
             return False
 
@@ -381,7 +381,7 @@ class RadixTrie:
 
     def contains(self, word):
         if not isinstance(word, str):
-            raise TypeError("word phải là chuỗi")
+            raise TypeError("word must be a string")
 
         node = self.root
         remaining = word
@@ -402,7 +402,7 @@ class RadixTrie:
 
     def starts_with(self, prefix):
         if not isinstance(prefix, str):
-            raise TypeError("prefix phải là chuỗi")
+            raise TypeError("prefix must be a string")
 
         if prefix == "":
             return self.size > 0
@@ -418,11 +418,11 @@ class RadixTrie:
             label, child = entry
             common = self._lcp_length(remaining, label)
 
-            # Toàn bộ prefix khớp, kể cả khi kết thúc giữa edge.
+            # Entire prefix matched, even if ending mid-edge.
             if common == len(remaining):
                 return True
 
-            # Có mismatch trước khi tiêu thụ hết một trong hai.
+            # Mismatch before exhausting either string.
             if common < len(label):
                 return False
 
@@ -444,7 +444,7 @@ class RadixTrie:
 
         label, child = entry
 
-        # Từ cần xóa phải đi hết nhãn cạnh.
+        # Word to delete must consume the full edge label.
         if not remaining.startswith(label):
             return False
 
@@ -452,7 +452,7 @@ class RadixTrie:
         if not removed:
             return False
 
-        # Nén lại cạnh sau khi sửa cây con.
+        # Recompress edge after modifying subtree.
         if not child.terminal:
             if len(child.children) == 0:
                 del node.children[label[0]]
@@ -461,7 +461,7 @@ class RadixTrie:
                 merged_label = label
                 merged_node = child
 
-                # Gộp cả chuỗi unary nếu có nhiều mức liên tiếp.
+                # Merge unary chain across multiple consecutive levels if needed.
                 while (
                     not merged_node.terminal
                     and len(merged_node.children) == 1
@@ -487,7 +487,7 @@ class RadixTrie:
 
     def delete(self, word):
         if not isinstance(word, str):
-            raise TypeError("word phải là chuỗi")
+            raise TypeError("word must be a string")
 
         removed = self._delete_from(self.root, word)
         if removed:
@@ -495,7 +495,7 @@ class RadixTrie:
         return removed
 
     def iter_words(self):
-        # Duyệt từ điển theo thứ tự từ điển.
+        # Iterate dictionary words in lexicographical order.
         stack = [(self.root, "")]
 
         while stack:
@@ -530,8 +530,8 @@ class RadixTrie:
             if node.terminal:
                 terminal_count += 1
 
-            # Nút không phải root, không terminal không được unary
-            # hoặc là lá chết.
+            # Non-root, non-terminal nodes must not be unary
+            # or dead leaves.
             if not is_root and not node.terminal:
                 if len(node.children) < 2:
                     return False
@@ -556,15 +556,15 @@ class RadixTrie:
         return terminal_count == self.size
 ~~~
 
-### 8.1. Vì sao insert phải tách cạnh trước khi thêm nhánh?
+### 8.1. Why Must insert Split an Edge Before Adding a Branch?
 
-Dictionary của nút chỉ có một cạnh cho mỗi ký tự đầu. Nếu nhãn cũ là **cart** và cần chèn **cat**, cả hai bắt đầu bằng **c** nhưng khác nhau sau **ca**. Không thể đặt hai cạnh **cart** và **cat** cùng dưới gốc vì chúng có cùng ký tự đầu; phải tạo nút giữa sau nhãn chung **ca**, rồi từ đó mới có hai cạnh **r** và **t**.
+A node's dictionary holds only one edge per leading character. If the old label is **cart** and we need to insert **cat**, both start with **c** yet differ after **ca**. We cannot place both edges **cart** and **cat** under the root because they share the same first character; a middle node must be created after the common label **ca**, from which edges **r** and **t** then branch.
 
-### 8.2. Vì sao delete không gộp nút terminal?
+### 8.2. Why Does delete Not Merge Terminal Nodes?
 
-Trong code, điều kiện nén luôn kiểm tra **not child.terminal**. Một nút terminal đại diện cho một từ đã lưu. Dù chỉ có một con, nó vẫn là ranh giới của một khóa và phải được giữ lại.
+In the code, the compression condition always checks **not child.terminal**. A terminal node represents a stored word. Even with only one child, it marks the boundary of a key and must be preserved.
 
-## 9. Ví dụ chèn, tìm kiếm tiền tố và xóa
+## 9. Examples of Insertion, Prefix Search, and Deletion
 
 ~~~python
 trie = RadixTrie()
@@ -575,7 +575,7 @@ for word in ["car", "cart", "cat", "dog", "do", ""]:
 assert trie.size == 6
 assert trie.validate()
 
-# Tìm chính xác.
+# Exact search.
 assert trie.contains("car")
 assert trie.contains("cart")
 assert trie.contains("cat")
@@ -585,7 +585,7 @@ assert trie.contains("")
 assert not trie.contains("ca")
 assert not trie.contains("comp")
 
-# Tìm tiền tố; prefix có thể kết thúc giữa edge.
+# Prefix search; prefix may end mid-edge.
 trie2 = RadixTrie()
 trie2.insert("computer")
 
@@ -594,13 +594,13 @@ assert trie2.starts_with("computer")
 assert not trie2.contains("comp")
 assert not trie2.starts_with("computation")
 
-# Xóa từ dài, giữ lại từ ngắn là tiền tố.
+# Delete long word while keeping shorter prefix word.
 assert trie.delete("cart")
 assert trie.contains("car")
 assert not trie.contains("cart")
 assert trie.validate()
 
-# Xóa từ ngắn, nén đường unary còn lại.
+# Delete short word, compressing remaining unary path.
 assert trie.delete("car")
 assert trie.validate()
 assert trie.contains("cat")
@@ -608,9 +608,9 @@ assert trie.contains("cat")
 assert sorted(trie.iter_words()) == ["", "cat", "do", "dog"]
 ~~~
 
-Trong ví dụ, xóa **cart** không làm mất **car**. Xóa **car** sau đó cho phép gộp lại đường dẫn nếu nút trung gian trở thành nonterminal một con. Các từ **cat**, **do**, **dog** và chuỗi rỗng vẫn tồn tại.
+In the example, deleting **cart** does not lose **car**. Deleting **car** afterward allows recompressing the path if the intermediate node becomes a single-child non-terminal. The words **cat**, **do**, **dog**, and the empty string remain intact.
 
-### 9.1. Kiểm tra split khi một từ là tiền tố của từ khác
+### 9.1. Testing Split When One Word Is a Prefix of Another
 
 ~~~python
 prefix_trie = RadixTrie()
@@ -624,185 +624,185 @@ assert prefix_trie.contains("foo")
 assert prefix_trie.contains("foobar")
 assert prefix_trie.validate()
 
-# Xóa từ ngắn: nút terminal unary phải được nén đi.
+# Delete short word: unary terminal node must now be compressed away.
 assert prefix_trie.delete("foo")
 assert not prefix_trie.contains("foo")
 assert prefix_trie.contains("foobar")
 assert prefix_trie.validate()
 ~~~
 
-Khi chèn **foo** vào cạnh **foobar**, cạnh được tách tại **foo**; nút giữa trở thành terminal và có một con **bar**. Khi xóa **foo**, nút giữa mất terminal và còn một con, nên nhãn **foo** và **bar** được gộp thành **foobar**.
+When inserting **foo** onto edge **foobar**, the edge splits at **foo**; the middle node becomes terminal and has one child **bar**. When deleting **foo**, the middle node loses its terminal status and has one child left, so labels **foo** and **bar** merge into **foobar**.
 
-## 10. Duyệt và autocomplete
+## 10. Traversal and Autocomplete
 
-Để liệt kê mọi từ, duyệt từ gốc và nối nhãn cạnh trên đường đi. Khi tới node terminal, chuỗi tích lũy là một từ.
+To enumerate all words, traverse from the root and concatenate edge labels along the path. Whenever a terminal node is reached, the accumulated string is a word.
 
-Nếu chỉ cần autocomplete cho prefix p:
+If autocomplete is needed only for prefix p:
 
-1. Tìm vị trí p trong trie.
-2. Nếu p kết thúc giữa một cạnh, hoàn tất phần còn lại của nhãn cạnh để có tiền tố đầy đủ tại nút con.
-3. Duyệt các nút terminal trong cây con đó.
-4. Trả về các từ với tiền tố p.
+1. Locate p in the trie.
+2. If p ends in the middle of an edge, complete the rest of that edge label to reach the full prefix at the child node.
+3. Traverse terminal nodes in that subtree.
+4. Return words starting with prefix p.
 
-Nếu cần giới hạn kết quả, có thể dừng sau k từ. Chi phí ngoài phần tìm prefix phụ thuộc tổng độ dài chuỗi thực sự được xuất.
+If results need to be capped, stop after k words. Costs beyond finding the prefix depend on the total length of strings actually emitted.
 
-Trie nén đặc biệt hữu ích khi nhiều từ chia sẻ tiền tố dài, vì nhãn cạnh giữ cả đoạn chung. Tuy nhiên, nếu cần gợi ý sau từng ký tự, cần nhớ vị trí truy vấn có thể nằm giữa nhãn cạnh; API có thể biểu diễn vị trí bằng (edge, offset) thay vì chỉ một node.
+Compressed tries are especially useful when many words share long prefixes, because edge labels hold the whole shared segment. However, if incremental character-by-character suggestions are needed, remember the query position may lie mid-edge label; the API can represent a position as `(edge, offset)` instead of just a node.
 
-## 11. Độ phức tạp thời gian
+## 11. Time Complexity
 
-Gọi m là độ dài chuỗi truy vấn. Với dictionary tra cứu trung bình O(1) theo ký tự đầu và so sánh ký tự trên nhãn cạnh:
+Let m be the length of the query string. With dictionary lookup taking O(1) average by first character and character comparison along edge labels:
 
-| Thao tác | Chi phí thường dùng | Ghi chú |
+| Operation | Typical Cost | Notes |
 | --- | --- | --- |
-| Tìm chính xác | O(m) | Mỗi ký tự truy vấn được đối chiếu trên đường đi |
-| Tìm tiền tố | O(m) | Có thể kết thúc giữa nhãn cạnh |
-| Chèn | O(m) theo mô hình ký tự | Có thể tách một cạnh tại tiền tố chung |
-| Xóa | O(m) theo mô hình ký tự | Có thể prune/gộp trên đường đi |
-| Tìm tiền tố chung | O(min(m, edge length)) | So sánh từ đầu hai chuỗi |
-| Liệt kê k kết quả | O(m + output length) | Bỏ qua nhánh không liên quan |
+| Exact search | O(m) | Each query character is matched along the path |
+| Prefix search | O(m) | May end mid-edge label |
+| Insert | O(m) in character model | May split an edge at the common prefix |
+| Delete | O(m) in character model | May prune/merge along the path |
+| Longest common prefix | O(min(m, edge length)) | Compares from the start of two strings |
+| Enumerate k results | O(m + output length) | Skips unrelated branches |
 
-Trong cài đặt Python dùng string slicing và nối chuỗi, tạo nhãn mới có thể sao chép thêm ký tự. Một lần split hoặc merge có thể tốn O(L_edge) cho nhãn bị sao chép, trong đó L_edge là độ dài nhãn đó. Nếu dùng string view/substring không sao chép hoặc biểu diễn nhãn bằng khoảng chỉ số trong buffer, có thể giảm chi phí sao chép; khi phân tích thực tế cần tính cả chi phí lưu nhãn.
+In a Python implementation using string slicing and concatenation, creating new labels can copy additional characters. A single split or merge can cost O(L_edge) for the copied label, where L_edge is that label's length. Using zero-copy string views/substrings or representing labels via index ranges in a buffer can reduce copying cost; practical analysis must include label storage cost.
 
-### 11.1. Trie thường và trie nén
+### 11.1. Regular Trie vs. Compressed Trie
 
-Nếu alphabet có kích thước σ và lưu tổng cộng S ký tự qua các từ:
+If the alphabet has size σ and stores S total characters across words:
 
-- Trie thường có thể có O(S) nút ký tự.
-- Trie nén giảm mạnh số nút unary; số nút phân nhánh và terminal thường O(k), với k là số từ phân biệt.
-- Tổng chiều dài nhãn cạnh vẫn có thể O(S); nén giảm overhead nút và con trỏ chứ không xóa thông tin ký tự.
+- A regular trie can have O(S) character nodes.
+- A compressed trie dramatically reduces unary nodes; branching and terminal nodes typically total O(k), where k is the number of distinct words.
+- Total edge label length can still be O(S); compression reduces node and pointer overhead rather than erasing character data.
 
-Nếu mỗi node dùng mảng σ con trỏ cố định, bộ nhớ có thể O(σ · số nút). Dùng dictionary/map thưa phù hợp hơn khi alphabet lớn hoặc số nhánh tại mỗi node ít.
+If each node uses a fixed array of σ pointers, space can be O(σ · node count). Sparse dictionaries/maps are better suited when the alphabet is large or nodes have few branches.
 
-### 11.2. Chi phí so sánh và bảng chữ cái
+### 11.2. Comparison Cost and Alphabet
 
-Nếu children là dictionary theo ký tự đầu, chọn cạnh thường O(1) kỳ vọng. Nếu dùng danh sách cạnh phải quét O(d) nhánh tại node có d con; nếu dùng mảng theo alphabet, truy cập O(1) nhưng có thể tốn O(σ) ô cho mỗi node.
+If `children` is a dictionary keyed by first character, selecting an edge takes O(1) expected time. Using an edge list requires scanning O(d) branches at a node with d children; using an alphabet array gives O(1) access yet can consume O(σ) slots per node.
 
-Đối với Unicode, Python so sánh theo code point của chuỗi; chuẩn hóa Unicode (ví dụ NFC/NFD), phân biệt hoa thường và quy tắc locale là quyết định ở tầng ứng dụng. Trie không tự động coi hai cách mã hóa tương đương là cùng một từ.
+For Unicode, Python compares by string code point; Unicode normalization (e.g., NFC/NFD), case sensitivity, and locale rules are application-layer decisions. The trie does not automatically treat two equivalent encodings as the same word.
 
-## 12. Vì sao trie nén tiết kiệm bộ nhớ?
+## 12. Why Do Compressed Tries Save Memory?
 
-Trie thường có một nút cho mỗi tiền tố/ký tự trung gian. Với một từ dài L, có thể cần O(L) nút. Trie nén gộp các đoạn không có điểm phân nhánh, nên một chuỗi dài có thể chỉ cần một cạnh.
+A regular trie has one node per intermediate prefix/character. For a long word of length L, it may need O(L) nodes. A compressed trie merges segments without branching points, so a long string may require only a single edge.
 
-Ví dụ nhiều chuỗi có chung tiền tố dài có thể chia sẻ nhãn cạnh đầu, thay vì lặp lại các nút cho từng ký tự của tiền tố đó.
+For example, many strings sharing a long prefix can share the leading edge label instead of repeating nodes for every character of that prefix.
 
-Tuy nhiên, trie nén không bảo đảm luôn dùng ít bộ nhớ hơn trong mọi trường hợp:
-- Mỗi cạnh cần lưu nhãn chuỗi.
-- Mỗi nút vẫn có overhead object và dictionary.
-- Nếu các từ phân nhánh ở gần như mọi ký tự, số nút vẫn lớn.
-- Sao chép nhãn khi split/merge có thể tốn bộ nhớ tạm.
+However, a compressed trie is not guaranteed to use less memory in every situation:
+- Each edge must store a string label.
+- Each node still has object and dictionary overhead.
+- If words branch at almost every character, node count remains large.
+- Copying labels during split/merge can allocate temporary memory.
 
-Lợi ích lớn nhất là giảm số nút trung gian và pointer traversal trên các đoạn tuyến tính.
+The biggest benefit is reducing intermediate nodes and pointer traversal across linear segments.
 
-## 13. Các biến thể liên quan
+## 13. Related Variants
 
-- **Radix tree:** tên thường dùng cho trie có nhãn cạnh là chuỗi hoặc đoạn bit; compressed trie cho chuỗi ký tự là một dạng radix tree.
-- **Patricia trie:** họ cấu trúc trie nén, thường dùng cho bit string hoặc khóa có biểu diễn nhị phân; chi tiết cách bỏ nút một nhánh tùy biến thể.
-- **Adaptive Radix Tree (ART):** thay đổi cách lưu nhánh theo số con tại node để cân bằng bộ nhớ và tốc độ tra cứu.
-- **Ternary search trie:** mỗi nút thường so sánh một ký tự với nhánh nhỏ hơn/bằng/lớn hơn; đây không phải cùng cách nén nhãn cạnh.
-- **Suffix trie/tree:** lập chỉ mục các hậu tố của một chuỗi; mục tiêu và kích thước khác với trie lưu tập từ.
+- **Radix tree:** common name for a trie whose edge labels are strings or bit chunks; a compressed trie for character strings is a kind of radix tree.
+- **Patricia trie:** family of compressed trie structures, commonly used for bit strings or keys with binary representation; details of how single-branch nodes are omitted vary by variant.
+- **Adaptive Radix Tree (ART):** varies how branches are stored based on a node's child count to balance memory and lookup speed.
+- **Ternary search trie:** each node typically compares one character with less-than/equal/greater-than branches; this is not the same edge-label compression mechanism.
+- **Suffix trie/tree:** indexes suffixes of a single string; goals and size differ from a trie storing a set of words.
 
-Không nên dùng tên Patricia, radix tree và ART như thể chúng luôn là một implementation giống hệt nhau. Chúng chia sẻ ý tưởng nén đường unary nhưng có cách biểu diễn và bảo đảm riêng.
+Do not treat Patricia, radix tree, and ART as if they are always identical implementations. They share the idea of compressing unary paths yet have distinct representations and guarantees.
 
-## 14. Kiểm tra bất biến và các ca lỗi
+## 14. Invariant Validation and Failure Cases
 
-Một validator cho compressed trie nên kiểm tra:
+A validator for a compressed trie should check:
 
-1. Nhãn cạnh không rỗng.
-2. Khóa map khớp ký tự đầu nhãn.
-3. Không có hai cạnh cùng ký tự đầu từ một node.
-4. Node không phải root, không terminal không có đúng một con hoặc không có con.
-5. Node terminal có thể có một con.
-6. Root được miễn quy tắc unary.
-7. Không có chu trình hoặc node dùng chung.
-8. Số node terminal bằng bộ đếm size.
-9. Duyệt các từ cho ra đúng tập từ mong muốn.
+1. Edge labels are non-empty.
+2. Map keys match the label's first character.
+3. No two edges from a node share the same first character.
+4. Non-root, non-terminal nodes do not have exactly one child or zero children.
+5. Terminal nodes may have one child.
+6. The root is exempt from the unary rule.
+7. No cycles or shared nodes exist.
+8. Terminal node count equals the `size` counter.
+9. Iterating words produces the exact expected word set.
 
-Code validate ở mục 8 kiểm tra cấu trúc và số terminal. Để kiểm tra nội dung, so sánh kết quả iter_words với một set tham chiếu sau từng thao tác.
+`validate` in Section 8 checks structure and terminal count. To verify contents, compare `iter_words` output against a reference set after every operation.
 
-### 14.1. Các phản ví dụ cần có
+### 14.1. Counterexamples to Test
 
-- Chèn một từ là tiền tố của nhãn cạnh.
-- Chèn hai từ phân nhánh ở ký tự đầu, giữa nhãn và cuối nhãn.
-- Xóa từ ngắn trong khi từ dài có cùng tiền tố vẫn tồn tại.
-- Xóa từ dài trong khi từ ngắn là tiền tố vẫn tồn tại.
-- Xóa một nhánh khiến nút cha trở thành unary.
-- Xóa tất cả từ nhưng giữ trie rỗng hợp lệ.
-- Lưu chuỗi rỗng.
-- Prefix query kết thúc giữa nhãn cạnh.
-- Nhiều từ có ký tự Unicode hoặc ký tự ngoài ASCII.
-- Từ trùng được chèn nhiều lần nhưng size chỉ tăng một lần.
+- Inserting a word that is a prefix of an existing edge label.
+- Inserting two words diverging at the first character, mid-label, and end of label.
+- Deleting a short word while a longer word sharing the prefix remains.
+- Deleting a long word while a shorter prefix word remains.
+- Deleting a branch that causes a parent node to become unary.
+- Deleting all words while preserving a valid empty trie.
+- Storing the empty string.
+- Prefix queries ending mid-edge label.
+- Multiple words with Unicode or non-ASCII characters.
+- Inserting duplicate words multiple times while `size` increments only once.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Gộp mọi nút có một con.** Nút terminal một con phải được giữ để bảo toàn từ là tiền tố.
-2. **Không tách cạnh khi chèn phân nhánh.** Hai nhãn cùng ký tự đầu không thể là hai cạnh riêng trong biểu diễn map theo ký tự đầu.
-3. **Tách cạnh sai tại LCP.** Phần nhãn cũ và phần từ mới phải bắt đầu từ cùng nút giữa nhưng có ký tự đầu khác nhau.
-4. **Quên đánh dấu terminal khi từ mới kết thúc tại điểm split.** Từ ngắn sẽ bị mất.
-5. **Đánh dấu terminal cho mọi nút kết thúc đường tìm prefix.** Prefix không nhất thiết là từ đã lưu.
-6. **Tìm chính xác chấp nhận kết thúc giữa edge.** Phải tới nút terminal đúng.
-7. **Prefix search bắt buộc phải tới node.** Prefix có thể kết thúc giữa nhãn cạnh.
-8. **Xóa mà không prune nhánh rỗng.** Cây giữ các nhánh không đại diện cho từ nào.
-9. **Xóa mà không nén unary node.** Trie dần trở lại dạng không nén và tăng overhead.
-10. **Gộp qua nút terminal.** Làm mất ranh giới của từ ngắn.
-11. **Gộp root với con duy nhất mà không có quy ước.** Root là điểm bắt đầu ổn định, không có nhãn cạnh đi vào.
-12. **Không cập nhật bộ đếm từ khi insert trùng hoặc delete thất bại.** size sẽ lệch số terminal thật.
-13. **Dùng nhãn cạnh rỗng.** Có thể tạo vòng lặp không tiêu thụ ký tự và làm search sai.
-14. **Giả định Unicode đã chuẩn hóa.** Hai chuỗi nhìn giống nhau có thể có dãy code point khác nhau.
-15. **Bỏ qua chi phí sao chép chuỗi khi split/merge.** Độ phức tạp thực tế của string slicing/concatenation phụ thuộc độ dài nhãn.
+1. **Merging every single-child node.** Single-child terminal nodes must be kept to preserve prefix words.
+2. **Failing to split an edge on a branching insert.** Two labels with the same first character cannot be separate edges in a first-character-keyed map.
+3. **Splitting at the wrong LCP.** The old label remainder and new word remainder must start from the same middle node with different first characters.
+4. **Forgetting to mark terminal when the new word ends at the split point.** The shorter word will be lost.
+5. **Marking terminal on every node where a prefix search ends.** A prefix is not necessarily a stored word.
+6. **Allowing exact search to succeed mid-edge.** Exact search must reach an actual terminal node.
+7. **Requiring prefix search to reach a node.** A prefix can end mid-edge label.
+8. **Deleting without pruning empty branches.** The tree retains branches representing no words.
+9. **Deleting without recompressing unary nodes.** The trie gradually degrades back toward uncompressed form with higher overhead.
+10. **Merging across a terminal node.** Destroys the boundary of the shorter word.
+11. **Merging the root with its single child without a convention.** The root is a stable starting point with no incoming edge label.
+12. **Failing to skip counter updates on duplicate insert or failed delete.** `size` drifts from the real terminal count.
+13. **Using empty edge labels.** Can create zero-character-consuming loops and break search.
+14. **Assuming Unicode is already normalized.** Visually identical strings can have different code point sequences.
+15. **Ignoring string copying cost during split/merge.** Practical complexity of slicing/concatenation depends on label length.
 
-## 16. Bài tập tự luyện và gợi ý
+## 16. Practice Exercises and Hints
 
-**Bài 1.** Trie nén chỉ chứa **network**. Cấu trúc tối giản có bao nhiêu cạnh từ root tới terminal?
+**Exercise 1.** A compressed trie stores only **network**. How many edges exist from root to terminal in the minimal structure?
 
-*Gợi ý:* Một cạnh mang toàn bộ nhãn **network**.
+*Hint:* One edge carrying the entire label **network**.
 
-**Bài 2.** Trie chứa **car** và **cart**. Vì sao nút biểu diễn **car** phải giữ dù chỉ có một con?
+**Exercise 2.** A trie stores **car** and **cart**. Why must the node representing **car** be kept even though it has only one child?
 
-*Gợi ý:* Nó đánh dấu một từ hoàn chỉnh; gộp qua nút này sẽ làm mất từ **car**.
+*Hint:* It marks a complete word; merging across this node would lose the word **car**.
 
-**Bài 3.** Trie có cạnh **compression**. Chèn **compact**. Tiền tố chung dài nhất là gì và cạnh được tách thế nào?
+**Exercise 3.** A trie has edge **compression**. Insert **compact**. What is the longest common prefix and how is the edge split?
 
-*Gợi ý:* **comp** là tiền tố chung; tạo nút giữa sau **comp**, hai cạnh tiếp theo là **ression** và **act**.
+*Hint:* **comp** is the common prefix; create a middle node after **comp**, with the next two edges being **ression** and **act**.
 
-**Bài 4.** Tìm chính xác **comp** trong trie chỉ lưu **computer** trả gì? Tìm tiền tố **comp** trả gì?
+**Exercise 4.** What does exact search for **comp** return in a trie storing only **computer**? What does prefix search for **comp** return?
 
-*Gợi ý:* contains trả false vì kết thúc giữa edge; starts_with trả true.
+*Hint:* `contains` returns false because it ends mid-edge; `starts_with` returns true.
 
-**Bài 5.** Khi xóa **cart** khỏi trie chứa **car** và **cart**, điều gì còn lại?
+**Exercise 5.** When deleting **cart** from a trie containing **car** and **cart**, what remains?
 
-*Gợi ý:* Terminal của **cart** bị bỏ; nút **car** vẫn terminal và được giữ.
+*Hint:* The terminal flag of **cart** is removed; node **car** stays terminal and is kept.
 
-**Bài 6.** Khi xóa **car** khỏi trie chứa **car** và **cart**, có thể gộp nhãn nào?
+**Exercise 6.** When deleting **car** from a trie containing **car** and **cart**, which labels can be merged?
 
-*Gợi ý:* Nút **car** mất terminal, còn một con **t**; gộp nhãn đi vào với **t** thành **cart**.
+*Hint:* Node **car** loses its terminal flag and has one child **t** left; merge the incoming label with **t** into **cart**.
 
-**Bài 7.** Một nút không terminal có hai con nhưng một con là nhánh không terminal không có con. Cấu trúc có hợp lệ không?
+**Exercise 7.** A non-terminal node has two children, yet one child is a non-terminal node with no children. Is the structure valid?
 
-*Gợi ý:* Không. Nhánh chết phải được prune; mỗi từ phải kết thúc tại terminal.
+*Hint:* No. Dead branches must be pruned; every word path must end at a terminal.
 
-**Bài 8.** Vì sao không cần tạo node riêng khi prefix query kết thúc giữa nhãn cạnh?
+**Exercise 8.** Why is creating a separate node unnecessary when a prefix query ends mid-edge label?
 
-*Gợi ý:* Toàn bộ prefix đã khớp với phần đầu nhãn; mọi từ dưới cạnh đó đều chia sẻ prefix này.
+*Hint:* The entire prefix matched the leading part of the label; every word beneath that edge shares this prefix.
 
-**Bài 9.** Trie lưu 1000 từ, số node terminal là bao nhiêu nếu mỗi từ là duy nhất?
+**Exercise 9.** A trie stores 1000 words; how many terminal nodes exist if each word is unique?
 
-*Gợi ý:* Có 1000 node terminal, kể cả trường hợp một từ là tiền tố của từ khác; root có thể terminal nếu lưu chuỗi rỗng.
+*Hint:* There are 1000 terminal nodes, even when one word is a prefix of another; the root can be terminal if the empty string is stored.
 
-**Bài 10.** Sau một chuỗi insert/delete, validator báo cấu trúc hợp lệ nhưng danh sách từ khác mô hình tham chiếu. Cần kết luận gì?
+**Exercise 10.** After a sequence of inserts/deletes, the structural validator passes yet the word list differs from a reference model. What should be concluded?
 
-*Gợi ý:* Bất biến cấu trúc chưa đủ; có thể đã mất hoặc thêm sai từ. Cần so sánh nội dung và tìm thao tác làm lệch tập từ.
+*Hint:* Structural invariants alone are not enough; words may have been lost or erroneously added. Compare contents and isolate the operation that diverged.
 
-## 17. Ghi nhớ trọng tâm
+## 17. Key Takeaways
 
-- Trie nén gộp các đoạn đường đi chỉ có một nhánh thành **nhãn cạnh dài**, giảm số nút trung gian.
-- Mỗi cạnh có nhãn không rỗng; các cạnh đi ra từ cùng một nút có ký tự đầu khác nhau.
-- **Nút không phải root, không terminal phải có ít nhất hai con** trong trie đã nén hoàn toàn.
-- Nút terminal có thể có một con vì nó đánh dấu một từ là tiền tố của từ dài hơn.
-- Khi chèn, tìm tiền tố chung dài nhất và tách nhãn cạnh nếu chuỗi mới phân nhánh hoặc kết thúc giữa cạnh.
-- Khi xóa, bỏ terminal, prune nhánh rỗng và gộp cạnh qua nút unary không terminal từ dưới lên.
-- Tìm chính xác phải kết thúc tại terminal; truy vấn prefix có thể kết thúc giữa nhãn cạnh.
-- Root là ngoại lệ vì không có cạnh đi vào để gộp.
-- Với map theo ký tự đầu, tìm kiếm và prefix query thường O(m) theo độ dài chuỗi; Python slicing/concatenation có thể thêm chi phí sao chép nhãn.
-- Validator cần kiểm tra nhãn, ký tự đầu, nút unary, terminal count, chu trình và nội dung so với mô hình tham chiếu.
+- Compressed tries merge single-branch path segments into **long edge labels**, reducing intermediate nodes.
+- Every edge has a non-empty label; outgoing edges from the same node have distinct first characters.
+- **Every non-root, non-terminal node must have at least two children** in a fully compressed trie.
+- A terminal node may have one child because it marks a word that is a prefix of a longer word.
+- On insert, find the longest common prefix and split the edge label if the new string branches or ends mid-edge.
+- On delete, clear terminal, prune empty branches, and merge edges across non-terminal unary nodes bottom-up.
+- Exact search must end at a terminal node; prefix queries can end mid-edge label.
+- The root is an exception because it has no incoming edge to merge.
+- With a first-character map, search and prefix queries typically take O(m) in string length; Python slicing/concatenation can add label copying costs.
+- A validator should check labels, first characters, unary nodes, terminal count, cycles, and contents against a reference model.
 
-Trie nén tiết kiệm nút bằng cách gộp đường đi tuyến tính, nhưng chỉ đúng khi vẫn giữ ranh giới của mọi từ. Hãy nhớ quy tắc cốt lõi: **gộp nút trung gian không terminal có một con; giữ nút terminal dù nó chỉ có một con**. Khi chèn, tách tại tiền tố chung dài nhất; khi xóa, prune và gộp lại từ dưới lên.
+Compressed tries save nodes by merging linear paths, yet remain correct only when preserving every word boundary. Remember the core rule: **merge non-terminal intermediate nodes that have one child; keep terminal nodes even if they have only one child**. On insert, split at the longest common prefix; on delete, prune and merge back bottom-up.

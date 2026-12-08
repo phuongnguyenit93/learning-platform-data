@@ -1,295 +1,295 @@
-# Cài từ bản nhị phân và xác minh tệp tải về
+# Installing from Binaries and Verifying Downloads
 
-Apache Tomcat có thể được cài đặt bằng cách tải bản phân phối nhị phân, xác minh nguồn gốc và tính toàn vẹn của gói, giải nén vào thư mục cài đặt rồi cấu hình Java runtime và quyền chạy. Cách này giúp người vận hành chủ động chọn phiên bản, kiểm soát nội dung được triển khai và dễ dàng nâng cấp hoặc quay lui giữa các bản cài đặt.
+Apache Tomcat can be installed by downloading a binary distribution, verifying the package's origin and integrity, extracting it into an installation directory, and configuring the Java runtime and execution permissions. This approach gives operators direct control over version selection, deployed contents, and straightforward upgrades or rollbacks between installations.
 
-Quy trình cài đặt cần phân biệt ba việc:
+The installation process should distinguish three tasks:
 
-1. **Chọn đúng bản phát hành:** phiên bản Tomcat phải tương thích với Java và API mà ứng dụng sử dụng.
-2. **Xác minh gói tải về:** checksum phát hiện lỗi hoặc thay đổi dữ liệu; chữ ký số giúp xác minh gói được ký bởi khóa phát hành đáng tin cậy.
-3. **Cài đặt và kiểm tra runtime:** giải nén đúng vị trí, cấp quyền tối thiểu, cấu hình Java và xác nhận Tomcat khởi động được.
+1. **Choose the right release:** the Tomcat version must be compatible with Java and the APIs used by the application.
+2. **Verify the downloaded package:** checksums detect data corruption or tampering; digital signatures verify the package was signed by a trusted release key.
+3. **Install and verify runtime:** extract to the proper location, grant least-privilege permissions, configure Java, and confirm Tomcat starts.
 
-Không nên bỏ qua bước xác minh chỉ vì tệp tải về có tên đúng hoặc được tải từ một mirror quen thuộc. Một gói bị hỏng, tải nhầm loại hoặc bị thay thế có thể dẫn tới lỗi cài đặt, lỗi bảo mật hoặc kết quả kiểm thử sai lệch.
+Do not skip verification simply because the downloaded file has the right name or came from a familiar mirror. A corrupted, mismatched, or substituted package can cause installation failures, security issues, or misleading test results.
 
-## 1. Chọn đúng bản phân phối Tomcat
+## 1. Choosing the Right Tomcat Distribution
 
-### 1.1. Xác định phiên bản phù hợp với ứng dụng
+### 1.1. Identify the Version Matching the Application
 
-Trước khi tải, hãy xác định ứng dụng cần phiên bản Servlet/Jakarta Servlet nào và môi trường có Java runtime tương thích hay không. Các nhánh Tomcat khác nhau có yêu cầu Java tối thiểu và hỗ trợ API khác nhau. Kiểm tra trang yêu cầu Java và ghi chú phát hành của đúng nhánh trước khi cài.
+Before downloading, determine which Servlet/Jakarta Servlet version the application needs and whether the environment has a compatible Java runtime. Different Tomcat branches have different minimum Java requirements and API support. Check the Java requirements page and release notes of the exact branch before installing.
 
-Một điểm cần đặc biệt chú ý khi nâng từ Tomcat 9 lên Tomcat 10 trở lên là namespace của Servlet API thay đổi từ `javax.servlet` sang `jakarta.servlet`. Ứng dụng và thư viện được biên dịch cho namespace cũ có thể cần chuyển đổi hoặc nâng cấp trước khi chạy trên nhánh Tomcat mới. Không chọn phiên bản chỉ dựa trên số phiên bản lớn hơn.
+A critical point when upgrading from Tomcat 9 to Tomcat 10 or higher is the Servlet API namespace change from `javax.servlet` to `jakarta.servlet`. Applications and libraries compiled for the old namespace may require conversion or upgrading before running on the new Tomcat branch. Do not choose a version solely based on a higher version number.
 
-Hãy đối chiếu ít nhất các yếu tố sau:
+Cross-check at least the following factors:
 
-- Phiên bản Java mà máy chủ đang cài và phiên bản Java tối thiểu mà Tomcat yêu cầu.
-- Phiên bản Servlet/Jakarta Servlet mà ứng dụng hoặc framework yêu cầu.
-- Các thư viện, agent giám sát, JDBC driver và thành phần tích hợp có hỗ trợ nhánh Tomcat dự kiến hay không.
-- Chính sách hỗ trợ và cập nhật bảo mật của nhánh Tomcat.
-- Hệ điều hành, kiến trúc CPU và cách triển khai dự kiến.
+- The Java version installed on the server and the minimum Java version required by Tomcat.
+- The Servlet/Jakarta Servlet version required by the application or framework.
+- Whether libraries, monitoring agents, JDBC drivers, and integration components support the target Tomcat branch.
+- Support policies and security updates for the Tomcat branch.
+- Operating system, CPU architecture, and intended deployment method.
 
-Kiểm tra tài liệu của đúng phiên bản thay vì sao chép yêu cầu Java từ một hướng dẫn cũ. Phiên bản Tomcat mới có thể yêu cầu Java mới hơn so với phiên bản đang chạy trong môi trường hiện tại.
+Check the documentation for the exact version rather than copying Java requirements from an old guide. Newer Tomcat versions may require newer Java than what is currently running in the environment.
 
-### 1.2. Chọn gói Core binary
+### 1.2. Select the Core Binary Package
 
-Trang tải chính thức của Apache Tomcat cung cấp các gói phát hành cho từng nhánh và phiên bản. Với cài đặt server thông thường, chọn gói **Core** trong phần binary distributions:
+The official Apache Tomcat download page provides release packages for each branch and version. For standard server installations, choose the **Core** package under binary distributions:
 
-| Hệ điều hành / nhu cầu | Gói thường dùng | Ghi chú |
+| OS / Requirement | Common Package | Notes |
 |---|---|---|
-| Linux hoặc Unix-like | `.tar.gz` | Phù hợp với công cụ tar có sẵn trên máy chủ |
-| Windows | `.zip` | Có thể giải nén bằng File Explorer hoặc PowerShell |
-| Windows muốn cài dịch vụ bằng installer | Windows Service Installer nếu bản phát hành cung cấp | Là lựa chọn đóng gói riêng; cần xác minh đúng phiên bản và chữ ký/checksum tương ứng |
+| Linux or Unix-like | `.tar.gz` | Suitable for standard `tar` tools available on servers |
+| Windows | `.zip` | Can be extracted with File Explorer or PowerShell |
+| Windows wanting service install via installer | Windows Service Installer if provided by the release | Separate packaging option; verify the exact version and corresponding signature/checksum |
 
-Gói Core chứa cấu trúc runtime tiêu chuẩn như `bin`, `conf`, `lib`, `logs`, `temp`, `webapps` và `work`. Các gói như source code, tài liệu riêng hoặc công cụ deploy có mục đích khác; không tải nhầm gói source khi mục tiêu là chạy Tomcat độc lập.
+The Core package contains the standard runtime structure such as `bin`, `conf`, `lib`, `logs`, `temp`, `webapps`, and `work`. Packages such as source code, standalone documentation, or deployer tools serve different purposes; do not accidentally download the source package when the goal is running standalone Tomcat.
 
-Tên tệp thường có dạng `apache-tomcat-<version>.tar.gz` hoặc `apache-tomcat-<version>.zip`. Thay phần `<version>` bằng phiên bản cụ thể đang chọn. Không dùng một tên phiên bản cố định trong script triển khai nếu pipeline cần nâng cấp theo bản phát hành.
+Filenames typically take the form `apache-tomcat-<version>.tar.gz` or `apache-tomcat-<version>.zip`. Replace `<version>` with the exact version chosen. Do not hardcode a fixed version string in deployment scripts if pipelines need to upgrade across releases.
 
-### 1.3. Tải từ nguồn chính thức
+### 1.3. Download from Official Sources
 
-Mở trang Download của dự án Apache Tomcat tại https://tomcat.apache.org/ và chọn đúng nhánh phát hành. Trang tải có thể dẫn tới Apache mirror phù hợp. Tải gói Core cùng các tệp xác minh đi kèm nếu được cung cấp, thường gồm:
+Open the Apache Tomcat Download page at https://tomcat.apache.org/ and select the appropriate release branch. The download page may direct you to an appropriate Apache mirror. Download the Core package along with accompanying verification files if provided, typically including:
 
-- Tệp checksum, ví dụ SHA-512.
-- Tệp chữ ký detached, thường có phần mở rộng `.asc`.
-- Tệp danh sách khóa phát hành `KEYS` để lấy khóa công khai dùng kiểm tra chữ ký.
+- A checksum file, such as SHA-512.
+- A detached signature file, typically with a `.asc` extension.
+- A `KEYS` release key list file to obtain public keys for signature verification.
 
-Giữ nguyên tên tệp tải về để việc đối chiếu checksum và chữ ký dễ thực hiện. Nếu tải từ mirror, nên sử dụng đường dẫn do trang chính thức của dự án cung cấp.
+Keep the downloaded filenames unchanged to simplify checksum and signature comparison. If downloading from a mirror, use the links provided by the project's official site.
 
-## 2. Phân biệt checksum và chữ ký số
+## 2. Distinguishing Checksums and Digital Signatures
 
-Checksum và chữ ký số đều giúp phát hiện vấn đề với gói tải về, nhưng trả lời hai câu hỏi khác nhau.
+Checksums and digital signatures both help detect issues with downloaded packages, but answer two different questions.
 
-| Cơ chế | Kiểm tra điều gì? | Giới hạn |
+| Mechanism | What It Checks | Limitations |
 |---|---|---|
-| SHA-512 checksum | Nội dung tệp có tạo ra giá trị băm giống giá trị được công bố hay không | Nếu tệp và checksum đều bị thay thế trên cùng nguồn không đáng tin cậy, phép so sánh vẫn có thể khớp |
-| Chữ ký số OpenPGP | Tệp có được ký bởi khóa riêng tương ứng với khóa công khai đã xác minh hay không | Cần xác minh fingerprint của khóa công khai qua kênh đáng tin cậy |
-| Kiểm tra cấu trúc archive | Tệp có đọc được và chứa cấu trúc dự kiến hay không | Không xác minh người phát hành hoặc tính an toàn của nội dung |
+| SHA-512 checksum | Whether file contents produce the same hash value as published | If both the file and checksum are replaced on the same untrusted source, comparison can still match |
+| OpenPGP digital signature | Whether the file was signed by the private key matching a verified public key | Requires verifying the public key fingerprint through a trusted channel |
+| Archive structure check | Whether the file is readable and contains the expected structure | Does not verify the publisher or safety of contents |
 
-Một quy trình phát hành đáng tin cậy nên kiểm tra checksum và chữ ký khi dự án cung cấp cả hai. Checksum thuận tiện để phát hiện lỗi truyền tải; chữ ký số cung cấp bằng chứng về danh tính khóa ký nếu fingerprint đã được xác minh độc lập.
+A trustworthy release workflow should verify both checksum and signature when the project provides both. Checksums conveniently catch transfer corruption; digital signatures provide proof of the signing key's identity once the fingerprint is independently verified.
 
-## 3. Xác minh checksum SHA-512
+## 3. Verifying SHA-512 Checksums
 
-Giả sử đã tải hai tệp:
+Assume two files were downloaded:
 
 - `apache-tomcat-<version>.tar.gz`
 - `apache-tomcat-<version>.tar.gz.sha512`
 
-Tên tệp checksum thực tế có thể khác theo cách đóng gói của trang tải. Hãy dùng đúng tên được cung cấp cùng bản phát hành.
+Actual checksum filenames may vary depending on download packaging. Use the exact file provided alongside the release.
 
 ### 3.1. Linux
 
-Nếu tệp checksum có định dạng tương thích với `sha512sum -c` và tên archive trong nội dung khớp với tên tệp đang có:
+If the checksum file is formatted compatibly with `sha512sum -c` and the archive filename inside matches the file on disk:
 
 ~~~bash
 sha512sum -c apache-tomcat-<version>.tar.gz.sha512
 ~~~
 
-Kết quả thành công thường hiển thị `OK`. Nếu công cụ báo FAILED hoặc không tìm thấy tệp được tham chiếu, không tiếp tục giải nén; kiểm tra lại tên file, thư mục làm việc và nguồn checksum.
+A successful result normally displays `OK`. If the tool reports `FAILED` or cannot find the referenced file, do not proceed with extraction; re-check filename, working directory, and checksum source.
 
-Nếu tệp checksum chỉ chứa giá trị băm hoặc có định dạng khác, tự tính giá trị:
+If the checksum file contains only the hash string or uses another format, compute the value manually:
 
 ~~~bash
 sha512sum apache-tomcat-<version>.tar.gz
 ~~~
 
-So sánh toàn bộ chuỗi SHA-512 với giá trị được công bố qua kênh tải chính thức. Không bỏ qua ký tự hoặc chỉ so sánh vài ký tự đầu.
+Compare the entire SHA-512 string against the value published through the official download channel. Do not skip characters or compare only the first few characters.
 
 ### 3.2. macOS
 
-Có thể sử dụng:
+You can use:
 
 ~~~bash
 shasum -a 512 apache-tomcat-<version>.tar.gz
 ~~~
 
-Đối chiếu giá trị đầu ra với SHA-512 do dự án công bố. Nếu hệ thống có công cụ xác minh checksum tương thích khác, cần bảo đảm thuật toán được chọn đúng là SHA-512.
+Compare the output against the SHA-512 published by the project. If using another compatible checksum verification tool on the system, ensure the selected algorithm is SHA-512.
 
 ### 3.3. Windows PowerShell
 
-Với gói ZIP:
+For the ZIP package:
 
 ~~~powershell
 Get-FileHash .\apache-tomcat-<version>.zip -Algorithm SHA512
 ~~~
 
-Hoặc dùng công cụ có sẵn:
+Or use the built-in utility:
 
 ~~~powershell
 certutil -hashfile .\apache-tomcat-<version>.zip SHA512
 ~~~
 
-So sánh chuỗi băm nhận được với checksum của đúng tệp ZIP. Không lấy checksum của gói `.tar.gz` để kiểm tra gói `.zip`, vì hai archive có nội dung byte khác nhau và sẽ có giá trị băm khác nhau.
+Compare the resulting hash string against the checksum for the exact ZIP file. Do not use the `.tar.gz` checksum to check the `.zip` package, as the two archives have different byte contents and therefore different hashes.
 
-### 3.4. Xử lý khi checksum không khớp
+### 3.4. Handling Checksum Mismatches
 
-Nếu checksum không khớp:
+If the checksum does not match:
 
-1. Dừng quy trình cài đặt và không giải nén archive đó.
-2. Kiểm tra xem có tải nhầm phiên bản, nhầm định dạng hoặc nhầm tệp checksum hay không.
-3. Tải lại archive và checksum từ trang phát hành/mirror chính thức.
-4. Tính lại SHA-512 sau khi tải xong.
-5. Nếu vẫn không khớp, kiểm tra thông báo phát hành hoặc liên hệ kênh hỗ trợ dự án trước khi sử dụng gói.
+1. Halt the installation process and do not extract that archive.
+2. Check whether the wrong version, wrong format, or wrong checksum file was downloaded.
+3. Re-download both the archive and checksum from the official release page/mirror.
+4. Recompute SHA-512 after download completion.
+5. If it still mismatches, check release announcements or contact project support channels before using the package.
 
-Không tự sửa file checksum để làm cho phép kiểm tra chuyển sang thành công.
+Never edit a checksum file manually to make a verification check pass.
 
-## 4. Xác minh chữ ký OpenPGP
+## 4. Verifying OpenPGP Signatures
 
-Checksum chỉ chứng minh nội dung archive khớp với giá trị băm đang dùng để đối chiếu. Để xác minh gói được ký bởi khóa phát hành, sử dụng chữ ký OpenPGP detached nếu dự án cung cấp.
+Checksums only prove the archive contents match the reference hash value. To verify the package was signed by a release key, use the detached OpenPGP signature if provided by the project.
 
-### 4.1. Chuẩn bị khóa công khai
+### 4.1. Prepare the Public Keys
 
-Tải tệp `KEYS` từ nguồn chính thức của dự án Apache Tomcat hoặc nguồn phát hành Apache tương ứng. Tệp này chứa các khóa công khai được dùng để xác minh chữ ký. Import khóa vào keyring:
+Download the `KEYS` file from the official Apache Tomcat project source or corresponding Apache release source. This file contains public keys used for signature verification. Import the keys into your keyring:
 
 ~~~bash
 gpg --import KEYS
 ~~~
 
-Import khóa chỉ thêm khóa vào keyring; điều đó chưa chứng minh khóa thuộc về người phát hành mà bạn mong đợi. Hãy xem fingerprint:
+Importing keys only adds them to the keyring; it does not prove a key belongs to the expected publisher. Inspect the fingerprints:
 
 ~~~bash
 gpg --fingerprint
 ~~~
 
-Đối chiếu fingerprint của khóa ký với thông tin được công bố qua một kênh độc lập và đáng tin cậy, chẳng hạn thông tin xác minh của dự án hoặc thông báo phát hành đã được xác thực. Không dựa duy nhất vào tên hiển thị hoặc email trong khóa.
+Compare the signing key's fingerprint against information published over an independent, trusted channel, such as project verification documentation or authenticated release announcements. Do not rely solely on the display name or email address inside a key.
 
-### 4.2. Kiểm tra chữ ký detached
+### 4.2. Verify the Detached Signature
 
-Giả sử có archive và chữ ký:
+Assume you have the archive and signature:
 
 - `apache-tomcat-<version>.tar.gz`
 - `apache-tomcat-<version>.tar.gz.asc`
 
-Chạy:
+Run:
 
 ~~~bash
 gpg --verify apache-tomcat-<version>.tar.gz.asc apache-tomcat-<version>.tar.gz
 ~~~
 
-Với Windows, lệnh GPG có thể chạy trong PowerShell nếu đã cài GnuPG và hai tệp nằm trong thư mục hiện tại. Thứ tự tham số là tệp chữ ký trước, archive cần xác minh sau.
+On Windows, `gpg` commands can run in PowerShell if GnuPG is installed and both files are in the current directory. The argument order is signature file first, archive to verify second.
 
-Kết quả hợp lệ thường có thông báo tương tự `Good signature`. Cần kiểm tra khóa/fingerprint trong kết quả có đúng khóa đã xác minh hay không. Một thông báo chữ ký tốt từ khóa chưa xác minh danh tính không đủ để kết luận gói được phát hành bởi dự án đáng tin cậy.
+A valid result typically shows a message like `Good signature`. Verify that the key/fingerprint in the output matches the verified key. A good signature message from an unverified key identity is not sufficient to conclude the package was released by a trusted project.
 
-GPG có thể hiển thị cảnh báo khóa chưa được chứng nhận hoặc chưa có mức tin cậy. Cảnh báo đó khác với lỗi chữ ký. Hãy đánh giá fingerprint và trust theo quy trình của tổ chức; không tắt kiểm tra hoặc bỏ qua lỗi chữ ký để tiếp tục cài đặt.
+GPG may display a warning that the key is not certified with a trusted signature. That warning differs from a signature failure. Evaluate fingerprints and trust according to organizational procedures; do not disable checks or ignore signature errors to proceed with installation.
 
-### 4.3. Khi chữ ký không hợp lệ
+### 4.3. When a Signature is Invalid
 
-Nếu GPG báo `BAD signature`, không sử dụng archive. Kiểm tra lại:
+If GPG reports `BAD signature`, do not use the archive. Re-check:
 
-- Archive và file `.asc` có thuộc cùng một phiên bản và cùng định dạng không.
-- Tệp tải về có bị đổi tên hoặc thay thế nhầm không.
-- Khóa công khai đang dùng có đúng fingerprint của người phát hành không.
-- Tệp có bị hỏng trong quá trình tải hoặc lưu trữ không.
+- Whether the archive and `.asc` file belong to the same version and format.
+- Whether downloaded files were accidentally renamed or swapped.
+- Whether the public key being used has the publisher's true fingerprint.
+- Whether the file was corrupted during download or storage.
 
-Nếu chữ ký vẫn không hợp lệ sau khi tải lại từ nguồn chính thức, dừng triển khai và xác minh với thông tin phát hành của dự án.
+If the signature remains invalid after re-downloading from official sources, stop deployment and verify against project release notices.
 
-## 5. Kiểm tra archive trước khi giải nén
+## 5. Inspecting the Archive Before Extraction
 
-Sau khi xác minh checksum/chữ ký, kiểm tra cấu trúc archive và bảo đảm nó là gói Core đúng phiên bản.
+After verifying checksums/signatures, inspect the archive structure and ensure it is the correct Core package version.
 
-### 5.1. Kiểm tra gói TAR.GZ
+### 5.1. Inspecting a TAR.GZ Package
 
-Liệt kê nội dung:
+List contents:
 
 ~~~bash
 tar -tzf apache-tomcat-<version>.tar.gz | head -40
 ~~~
 
-Kiểm tra archive có thể đọc hết:
+Verify the archive can be read completely:
 
 ~~~bash
 gzip -t apache-tomcat-<version>.tar.gz
 tar -tzf apache-tomcat-<version>.tar.gz > /dev/null
 ~~~
 
-Thông thường, các đường dẫn trong archive nằm dưới một thư mục gốc dạng `apache-tomcat-<version>/`. Kiểm tra không có đường dẫn bất thường thoát khỏi thư mục đích, chẳng hạn đường dẫn tuyệt đối hoặc thành phần `../`.
+Normally, paths inside the archive reside beneath a single root directory named `apache-tomcat-<version>/`. Check that no abnormal paths escape the target directory, such as absolute paths or `../` components.
 
-### 5.2. Kiểm tra gói ZIP
+### 5.2. Inspecting a ZIP Package
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-ChildItem .\apache-tomcat-<version>.zip
 ~~~
 
-Có thể kiểm tra archive bằng:
+You can inspect the archive with:
 
 ~~~powershell
 tar -tf .\apache-tomcat-<version>.zip
 ~~~
 
-Hoặc dùng tiện ích giải nén có chức năng kiểm tra archive. Khi giải nén, bảo đảm các entry được đặt bên trong thư mục cài đặt dự kiến; không giải nén một archive chưa xác minh vào thư mục hệ thống.
+Or use an extraction utility with archive inspection capabilities. When extracting, ensure entries are placed inside the intended installation directory; never extract an unverified archive into a system directory.
 
-### 5.3. Cấu trúc thư mục tiêu chuẩn
+### 5.3. Standard Directory Structure
 
-Một bản phân phối Core thường có các thư mục sau:
+A Core distribution normally contains the following directories:
 
-| Thư mục | Vai trò |
+| Directory | Role |
 |---|---|
-| `bin/` | Script khởi động, dừng, kiểm tra và tiện ích quản trị |
-| `conf/` | Cấu hình server, context, logging và người dùng quản trị |
-| `lib/` | Thư viện dùng chung của Tomcat |
-| `logs/` | Log của Tomcat và access log nếu được cấu hình |
-| `temp/` | Tệp tạm trong thời gian chạy |
-| `webapps/` | Các ứng dụng web được triển khai |
-| `work/` | Dữ liệu làm việc, ví dụ nội dung biên dịch JSP |
+| `bin/` | Startup, shutdown, verification, and administrative scripts |
+| `conf/` | Server, context, logging, and administrative user configurations |
+| `lib/` | Tomcat shared libraries |
+| `logs/` | Tomcat logs and access logs if configured |
+| `temp/` | Runtime temporary files |
+| `webapps/` | Deployed web applications |
+| `work/` | Working data, such as compiled JSP contents |
 
-Không nên xóa hoặc di chuyển tùy tiện các thư mục mặc định khi chưa hiểu thành phần nào sử dụng chúng. Một số thư mục có thể được chuyển sang vị trí khác thông qua cấu hình hoặc biến môi trường.
+Do not arbitrarily delete or move default directories before understanding which components use them. Some directories can be relocated via configuration or environment variables.
 
-## 6. Cài đặt trên Linux từ TAR.GZ
+## 6. Installing on Linux from TAR.GZ
 
-Ví dụ dưới đây minh họa cài đặt một bản Tomcat Core đã được xác minh vào `/opt`. Thay `<version>` bằng phiên bản thực tế. Các lệnh quản trị cần quyền sudo; Tomcat sẽ chạy bằng tài khoản hệ thống riêng.
+The example below illustrates installing a verified Tomcat Core release into `/opt`. Replace `<version>` with the actual version. Administrative commands require `sudo`; Tomcat will run under a dedicated system account.
 
-### 6.1. Kiểm tra Java
+### 6.1. Check Java
 
-Kiểm tra Java hiện có:
+Check available Java:
 
 ~~~bash
 java -version
 ~~~
 
-Nếu Tomcat yêu cầu một Java runtime mới hơn, cài đặt JDK/JRE tương thích theo chuẩn của hệ điều hành và tổ chức. Nếu có nhiều Java version, xác định rõ `JAVA_HOME` để Tomcat không vô tình chạy bằng một Java khác với Java dùng khi kiểm thử.
+If Tomcat requires a newer Java runtime, install a compatible JDK/JRE according to OS and organizational standards. If multiple Java versions exist, set `JAVA_HOME` explicitly so Tomcat does not inadvertently run with a different Java than tested.
 
-Ví dụ đặt biến trong shell quản trị:
+Example setting variables in an administrative shell:
 
 ~~~bash
 export JAVA_HOME=/usr/lib/jvm/java-<version>
 export PATH="$JAVA_HOME/bin:$PATH"
 ~~~
 
-Đường dẫn trên chỉ là ví dụ; hãy thay bằng thư mục Java thực tế. `JAVA_HOME` phải trỏ tới thư mục gốc của JDK/JRE, không trỏ trực tiếp tới thư mục `bin`.
+The path above is an example; replace it with the actual Java directory. `JAVA_HOME` must point to the root directory of the JDK/JRE, not directly to its `bin` directory.
 
-### 6.2. Tạo tài khoản chạy riêng
+### 6.2. Create a Dedicated Runtime Account
 
-Tomcat không nên chạy bằng tài khoản root. Tạo tài khoản hệ thống riêng, không có shell đăng nhập tương tác. Cú pháp tạo user có thể khác giữa các bản phân phối Linux:
+Tomcat should not run as `root`. Create a dedicated system account without an interactive login shell. User creation syntax may vary across Linux distributions:
 
 ~~~bash
 sudo useradd --system --user-group --create-home --home-dir /var/lib/tomcat --shell /usr/sbin/nologin tomcat
 ~~~
 
-Nếu tài khoản hoặc thư mục home đã tồn tại theo quy chuẩn của máy chủ, kiểm tra và tái sử dụng thay vì tạo trùng. Không cấp quyền sudo cho tài khoản runtime Tomcat.
+If the account or home directory already exists per server standards, verify and reuse it instead of creating duplicates. Do not grant `sudo` privileges to the Tomcat runtime account.
 
-### 6.3. Giải nén vào thư mục phiên bản
+### 6.3. Extract into a Versioned Directory
 
-Giả sử archive đã được tải và xác minh trong thư mục hiện tại:
+Assume the archive has been downloaded and verified in the current directory:
 
 ~~~bash
 sudo tar -xzf apache-tomcat-<version>.tar.gz -C /opt
 ~~~
 
-Kết quả thường tạo thư mục:
+This normally creates the directory:
 
 ~~~text
 /opt/apache-tomcat-<version>/
 ~~~
 
-Giữ thư mục theo phiên bản để dễ kiểm soát nâng cấp và quay lui. Có thể tạo symlink ổn định `/opt/tomcat` trỏ tới phiên bản đang dùng:
+Keep versioned directories to facilitate controlled upgrades and rollbacks. You can create a stable symlink `/opt/tomcat` pointing to the active version:
 
 ~~~bash
 sudo ln -s /opt/apache-tomcat-<version> /opt/tomcat
 ~~~
 
-Nếu symlink đã tồn tại, kiểm tra đích hiện tại và quy trình chuyển phiên bản trước khi thay đổi; không ghi đè một liên kết đang phục vụ hệ thống.
+If the symlink already exists, inspect its current target and version cutover procedure before modifying it; do not overwrite a link actively serving a system.
 
-### 6.4. Thiết lập quyền
+### 6.4. Set Permissions
 
-Một mô hình phổ biến là để file chương trình và cấu hình do root sở hữu, nhóm tomcat có quyền đọc, còn các thư mục runtime cần ghi được cấp quyền cho tài khoản tomcat:
+A common pattern gives ownership of program and configuration files to `root`, read access to group `tomcat`, and ownership of writable runtime directories to the `tomcat` account:
 
 ~~~bash
 sudo chown -R root:tomcat /opt/apache-tomcat-<version>
@@ -299,168 +299,168 @@ sudo chown -R tomcat:tomcat /opt/apache-tomcat-<version>/temp
 sudo chown -R tomcat:tomcat /opt/apache-tomcat-<version>/work
 ~~~
 
-Nếu ứng dụng hoặc cách triển khai cần ghi vào thư mục khác, cấp quyền riêng đúng phạm vi cần thiết. Tránh `chmod -R 777` hoặc cho tài khoản Tomcat quyền sửa mọi file cấu hình và thư viện. Quyền cụ thể cần điều chỉnh theo group, ACL, SELinux/AppArmor và chính sách của hệ điều hành.
+If an application or deployment method needs to write elsewhere, grant scoped permissions only as required. Avoid `chmod -R 777` or giving the Tomcat account write access to all configuration files and libraries. Exact permissions should align with groups, ACLs, SELinux/AppArmor, and OS policies.
 
-### 6.5. Kiểm tra cấu trúc và phiên bản
+### 6.5. Verify Structure and Version
 
-Đặt biến môi trường cho phiên kiểm tra:
+Set environment variables for the verification session:
 
 ~~~bash
 export CATALINA_HOME=/opt/tomcat
 export CATALINA_BASE=/opt/tomcat
 ~~~
 
-`CATALINA_HOME` trỏ tới bản cài đặt Tomcat; `CATALINA_BASE` xác định instance runtime. Với cài đặt một instance đơn giản, hai biến có thể cùng trỏ tới một thư mục. Khi chạy nhiều instance dùng chung một bộ binary, mỗi instance thường có `CATALINA_BASE` riêng.
+`CATALINA_HOME` points to the Tomcat installation; `CATALINA_BASE` identifies the runtime instance. For a simple single-instance setup, both variables can point to the same directory. When running multiple instances sharing one set of binaries, each instance typically has its own `CATALINA_BASE`.
 
-Kiểm tra phiên bản:
+Check the version:
 
 ~~~bash
 sudo -u tomcat env JAVA_HOME="$JAVA_HOME" CATALINA_HOME="$CATALINA_HOME" CATALINA_BASE="$CATALINA_BASE" "$CATALINA_HOME/bin/catalina.sh" version
 ~~~
 
-Kết quả cần thể hiện đúng phiên bản Tomcat và Java runtime mong đợi. Nếu lệnh báo không tìm thấy Java hoặc dùng sai Java, kiểm tra `JAVA_HOME`, quyền thực thi và môi trường của tài khoản tomcat.
+The output should show the expected Tomcat version and Java runtime. If the command reports Java not found or uses the wrong Java, check `JAVA_HOME`, execute permissions, and the `tomcat` user's environment.
 
-### 6.6. Chạy thử ở foreground
+### 6.6. Test Run in Foreground
 
-Để quan sát trực tiếp log trong lần kiểm tra đầu tiên:
+To observe logs directly during the initial check:
 
 ~~~bash
 sudo -u tomcat env JAVA_HOME="$JAVA_HOME" CATALINA_HOME="$CATALINA_HOME" CATALINA_BASE="$CATALINA_BASE" "$CATALINA_HOME/bin/catalina.sh" run
 ~~~
 
-Khi server khởi động, kiểm tra log không có lỗi bind, lỗi đọc cấu hình hoặc lỗi nạp thư viện. Mở một terminal khác và thử:
+As the server starts, verify logs show no bind errors, config parsing errors, or library loading errors. Open another terminal and test:
 
 ~~~bash
 curl -v http://127.0.0.1:8080/
 ~~~
 
-Nếu trang mặc định hoặc response HTTP được trả về, đường kết nối tới Connector đã hoạt động. Mã HTTP cụ thể còn phụ thuộc ứng dụng và cấu hình triển khai; không nên chỉ dựa vào trang chào mặc định để kết luận ứng dụng nghiệp vụ đã sẵn sàng.
+If the default page or an HTTP response is returned, the path to the Connector is working. The exact HTTP status code depends on the deployed application and configuration; do not rely solely on a default welcome page to conclude business applications are ready.
 
-Kết thúc lần chạy thử bằng Ctrl+C trong terminal foreground. Khi vận hành lâu dài, dùng service manager như systemd với tài khoản tomcat, biến môi trường và chính sách restart/log phù hợp; không nên dựa vào shell đăng nhập của người quản trị để giữ server chạy.
+End the test run using `Ctrl+C` in the foreground terminal. For long-term operation, use a service manager like systemd with the `tomcat` account, environment variables, and appropriate restart/logging policies; do not rely on an administrator's login shell to keep the server running.
 
-## 7. Cài đặt trên Windows từ ZIP
+## 7. Installing on Windows from ZIP
 
-### 7.1. Kiểm tra Java và checksum
+### 7.1. Check Java and Checksum
 
-Mở PowerShell:
+Open PowerShell:
 
 ~~~powershell
 java -version
 Get-FileHash .\apache-tomcat-<version>.zip -Algorithm SHA512
 ~~~
 
-So sánh giá trị băm với checksum đúng của gói ZIP. Nếu tổ chức yêu cầu xác minh chữ ký, thực hiện thêm bước GPG như phần trước.
+Compare the hash against the exact ZIP package's checksum. If organizational policy requires signature verification, perform the GPG step as described earlier.
 
-### 7.2. Giải nén
+### 7.2. Extract
 
-Ví dụ cài vào ổ C:
+For example, installing to drive C:
 
 ~~~powershell
 New-Item -ItemType Directory -Force C:\Apps\Tomcat
 Expand-Archive -LiteralPath .\apache-tomcat-<version>.zip -DestinationPath C:\Apps\Tomcat
 ~~~
 
-Thư mục sau giải nén thường là:
+The extracted directory is normally:
 
 ~~~text
 C:\Apps\Tomcat\apache-tomcat-<version>\
 ~~~
 
-Đặt `JAVA_HOME` tới thư mục JDK/JRE tương thích. Có thể đặt cho phiên PowerShell hiện tại:
+Point `JAVA_HOME` to a compatible JDK/JRE directory. This can be set for the current PowerShell session:
 
 ~~~powershell
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-<version>'
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 ~~~
 
-Thay đường dẫn ví dụ bằng Java thực tế đã cài.
+Replace the example path with the actual installed Java directory.
 
-### 7.3. Kiểm tra và chạy
+### 7.3. Verify and Run
 
-Chạy:
+Run:
 
 ~~~powershell
 Set-Location C:\Apps\Tomcat\apache-tomcat-<version>
 .\bin\catalina.bat version
 ~~~
 
-Để chạy ở foreground và xem log:
+To run in foreground and view logs:
 
 ~~~powershell
 .\bin\catalina.bat run
 ~~~
 
-Từ cửa sổ PowerShell khác:
+From another PowerShell window:
 
 ~~~powershell
 Test-NetConnection 127.0.0.1 -Port 8080
 Invoke-WebRequest http://127.0.0.1:8080/
 ~~~
 
-Khi kiểm tra hoàn tất, dừng tiến trình foreground bằng Ctrl+C. Nếu cần chạy như Windows Service, xem script và hướng dẫn service đi kèm đúng bản phát hành; cấu hình service phải chỉ rõ Java runtime, đường dẫn Tomcat và tài khoản chạy có quyền tối thiểu.
+When testing finishes, stop the foreground process with `Ctrl+C`. If running as a Windows Service is required, consult the service scripts and guides included with that exact release; the service configuration must explicitly specify the Java runtime, Tomcat paths, and a least-privilege service account.
 
-## 8. Các biến thư mục quan trọng
+## 8. Important Directory Variables
 
-| Biến | Ý nghĩa | Ví dụ |
+| Variable | Meaning | Example |
 |---|---|---|
-| `JAVA_HOME` | Thư mục gốc của Java runtime dùng để chạy Tomcat | `/usr/lib/jvm/java-<version>` |
-| `CATALINA_HOME` | Thư mục chứa bộ binary Tomcat | `/opt/tomcat` |
-| `CATALINA_BASE` | Thư mục dữ liệu cấu hình/runtime của một instance | `/var/lib/tomcat-instance-a` |
+| `JAVA_HOME` | Root directory of the Java runtime used to run Tomcat | `/usr/lib/jvm/java-<version>` |
+| `CATALINA_HOME` | Directory containing the Tomcat binaries | `/opt/tomcat` |
+| `CATALINA_BASE` | Configuration/runtime data directory of an instance | `/var/lib/tomcat-instance-a` |
 
-Với một instance đơn giản, `CATALINA_HOME` và `CATALINA_BASE` có thể trùng nhau. Khi chạy nhiều instance, có thể dùng chung `CATALINA_HOME` nhưng tách `CATALINA_BASE` để mỗi instance có cấu hình, log, webapps, temp và work riêng.
+For a simple single instance, `CATALINA_HOME` and `CATALINA_BASE` can be identical. When running multiple instances, share `CATALINA_HOME` while separating `CATALINA_BASE` so each instance maintains independent configs, logs, webapps, `temp`, and `work`.
 
-Không nên đặt mọi dữ liệu runtime vào một thư mục chia sẻ giữa nhiều instance. Việc tách base giúp giới hạn tác động khi nâng cấp, restart hoặc điều tra sự cố của một instance.
+Do not place all runtime data into a directory shared across multiple instances. Separating bases limits blast radius during upgrades, restarts, or incident investigations on individual instances.
 
-## 9. Kiểm tra sau cài đặt
+## 9. Post-Installation Checks
 
-Trước khi bàn giao một bản cài đặt, thực hiện các bước xác minh sau:
+Before handing over an installation, perform the following verification steps:
 
-| Hạng mục | Cách kiểm tra | Kết quả mong đợi |
+| Item | How to Check | Expected Result |
 |---|---|---|
-| Nguồn tải | Đối chiếu trang phát hành và phiên bản | Đúng nhánh và đúng gói Core |
-| Checksum | SHA-512 | Khớp giá trị công bố |
-| Chữ ký | GPG detached signature nếu có | Good signature từ khóa đã xác minh fingerprint |
-| Archive | Kiểm tra cấu trúc và khả năng đọc | Không lỗi archive, cấu trúc thư mục hợp lý |
-| Java | `java -version`, `catalina.sh version` hoặc `catalina.bat version` | Java tương thích và Tomcat hiển thị đúng phiên bản |
-| Quyền | Kiểm tra owner/group và quyền ghi | Tomcat chạy bằng tài khoản riêng, chỉ ghi vào vùng runtime cần thiết |
-| Connector | `ss -ltnp` hoặc `Get-NetTCPConnection` | Listening trên đúng địa chỉ/cổng dự kiến |
-| HTTP | `curl` hoặc `Invoke-WebRequest` | Có response từ Connector |
-| Log | Log khởi động và log Catalina | Không có lỗi khởi động, bind hoặc nạp cấu hình |
+| Download source | Cross-check release page and version | Right branch and Core package |
+| Checksum | SHA-512 | Matches published value |
+| Signature | GPG detached signature if available | Good signature from a key with verified fingerprint |
+| Archive | Check structure and readability | No archive errors, proper directory layout |
+| Java | `java -version`, `catalina.sh version`, or `catalina.bat version` | Compatible Java and Tomcat prints expected version |
+| Permissions | Check owner/group and write rights | Tomcat runs under dedicated account, writing only to required runtime areas |
+| Connector | `ss -ltnp` or `Get-NetTCPConnection` | Listening on expected address/port |
+| HTTP | `curl` or `Invoke-WebRequest` | Response received from Connector |
+| Logs | Startup and Catalina logs | No startup, bind, or config loading errors |
 
-Một lần kiểm tra HTTP thành công chỉ xác nhận server nhận và trả lời được request ở điểm cuối được thử. Cần kiểm tra thêm ứng dụng thực tế, TLS, proxy, health check, session, datasource và các tích hợp trước khi coi hệ thống đã sẵn sàng production.
+A single successful HTTP check only confirms the server accepts and responds to requests on the tested endpoint. Verify real applications, TLS, proxies, health checks, sessions, datasources, and integrations before considering the system production-ready.
 
-## 10. Những lỗi cài đặt thường gặp
+## 10. Common Installation Errors
 
-### 10.1. Java không được tìm thấy hoặc sai phiên bản
+### 10.1. Java Not Found or Wrong Version
 
-Tomcat không khởi động và báo không tìm thấy Java hoặc phiên bản Java không được hỗ trợ. Kiểm tra:
+Tomcat fails to start and reports Java not found or an unsupported Java version. Check:
 
-- Kết quả `java -version` của tài khoản chạy Tomcat.
-- `JAVA_HOME` có trỏ tới thư mục Java thực tế hay không.
-- Service manager có nhận cùng biến môi trường như shell quản trị hay không.
-- Phiên bản Java có đáp ứng yêu cầu của nhánh Tomcat hay không.
+- `java -version` output under the account running Tomcat.
+- Whether `JAVA_HOME` points to the actual Java directory.
+- Whether the service manager receives the same environment variables as the admin shell.
+- Whether the Java version meets the Tomcat branch's requirements.
 
-Không nên chỉ cập nhật `PATH` trong profile của root rồi giả định service Tomcat cũng dùng cùng môi trường.
+Do not simply update `PATH` in `root`'s profile and assume the Tomcat service inherits the same environment.
 
-### 10.2. Permission denied
+### 10.2. Permission Denied
 
-Lỗi có thể xảy ra khi tài khoản Tomcat không đọc được binary/config hoặc không ghi được log, temp, work. Kiểm tra owner, group, quyền thư mục cha, ACL và cơ chế bảo vệ như SELinux/AppArmor. Cấp quyền đúng thư mục cần thiết; không khắc phục bằng cách mở quyền ghi toàn bộ cây cài đặt.
+This error occurs when the Tomcat account cannot read binaries/configs or cannot write logs, `temp`, or `work`. Check owner, group, parent directory permissions, ACLs, and protections such as SELinux/AppArmor. Grant permissions to the exact needed directories; do not work around it by opening write permissions across the entire installation tree.
 
-### 10.3. Address already in use
+### 10.3. Address Already in Use
 
-Một tiến trình khác đang dùng địa chỉ/cổng mà Connector cần bind. Dùng `ss -ltnp` trên Linux hoặc `Get-NetTCPConnection` trên Windows để xác định tiến trình, sau đó chọn cổng phù hợp hoặc dừng dịch vụ xung đột theo quy trình vận hành.
+Another process is already using the address/port the Connector needs to bind. Use `ss -ltnp` on Linux or `Get-NetTCPConnection` on Windows to identify the process, then select an appropriate port or stop the conflicting service per operational procedures.
 
-### 10.4. Giải nén thành thư mục lồng nhau
+### 10.4. Extracted into Nested Directories
 
-Một số thao tác giải nén tạo cấu trúc như `/opt/apache-tomcat-<version>/apache-tomcat-<version>/` nếu archive đã chứa thư mục gốc mà lệnh giải nén hoặc bước copy lại thêm một lớp. Kiểm tra vị trí `bin`, `conf` và `lib`; `CATALINA_HOME` phải trỏ tới thư mục chứa các thư mục đó.
+Some extraction steps create structures like `/opt/apache-tomcat-<version>/apache-tomcat-<version>/` if the archive already contains a root folder and the extraction command or copy step adds another layer. Check the location of `bin`, `conf`, and `lib`; `CATALINA_HOME` must point to the directory directly containing them.
 
-### 10.5. Tải nhầm archive hoặc archive hỏng
+### 10.5. Wrong or Corrupted Archive Downloaded
 
-Nếu thiếu `bin/catalina.sh`, `conf/server.xml` hoặc cấu trúc Core tiêu chuẩn, có thể đã tải nhầm gói hoặc giải nén sai. Kiểm tra tên gói, checksum, chữ ký và nội dung archive trước khi cài lại.
+If `bin/catalina.sh`, `conf/server.xml`, or standard Core structure is missing, the wrong package may have been downloaded or extraction failed. Verify package name, checksum, signature, and archive contents before reinstalling.
 
-## 11. Nâng cấp và quay lui bằng thư mục phiên bản
+## 11. Upgrading and Rolling Back with Versioned Directories
 
-Giữ mỗi bản cài đặt trong một thư mục riêng, ví dụ:
+Keep each installation in its own directory, for example:
 
 ~~~text
 /opt/
@@ -469,12 +469,12 @@ Giữ mỗi bản cài đặt trong một thư mục riêng, ví dụ:
   tomcat -> apache-tomcat-<version-a>/
 ~~~
 
-Khi nâng cấp, tải và xác minh bản mới, giải nén vào thư mục mới, chuẩn bị cấu hình và kiểm tra tương thích ứng dụng. Chỉ chuyển symlink hoặc cấu hình service sang thư mục mới sau khi đã có kế hoạch dừng, backup và kiểm tra. Nếu phát hiện lỗi, có thể quay lại thư mục phiên bản trước theo quy trình đã kiểm thử.
+When upgrading, download and verify the new release, extract it into a new directory, prepare configurations, and verify application compatibility. Switch the symlink or service configuration to the new directory only after planning downtime, backups, and validation. If issues arise, you can revert to the previous version directory following a tested procedure.
 
-Không sao chép mù quáng toàn bộ `conf` từ bản cũ sang bản mới. So sánh cấu hình mẫu và ghi chú phát hành; một số thuộc tính có thể thay đổi, bị loại bỏ hoặc có mặc định mới. Các thư mục dữ liệu ứng dụng và runtime cần được quản lý riêng, có backup và kiểm soát quyền.
+Do not blindly copy the entire `conf` directory from an old version to a new one. Compare against sample configs and release notes; some attributes may have changed, been removed, or received new defaults. Application and runtime data directories must be managed separately, with backups and access controls.
 
-## 12. Ghi nhớ
+## 12. Summary
 
-Quy trình cài Tomcat từ binary distribution nên đi theo thứ tự: **chọn đúng phiên bản và gói Core → tải từ nguồn chính thức → xác minh SHA-512 và chữ ký → kiểm tra archive → giải nén vào thư mục phiên bản → cấu hình Java và quyền → chạy thử và kiểm tra log/socket/HTTP**.
+Installing Tomcat from a binary distribution should follow this sequence: **choose the right version and Core package → download from official sources → verify SHA-512 and signature → inspect the archive → extract into a versioned directory → configure Java and permissions → test run and verify logs/sockets/HTTP**.
 
-Checksum giúp phát hiện archive không khớp với giá trị công bố; chữ ký số giúp xác minh khóa phát hành khi fingerprint được tin cậy. Sau khi cài đặt, cần xác nhận Tomcat đang dùng đúng Java, đúng phiên bản, bind đúng địa chỉ/cổng và chạy dưới tài khoản có quyền tối thiểu. Những bước này tạo nền tảng an toàn cho các cấu hình Connector, triển khai WAR và vận hành production ở các bài tiếp theo.
+Checksums detect archives mismatched against published values; digital signatures verify release keys when fingerprints are trusted. After installation, confirm Tomcat uses the right Java, runs the right version, binds the expected address/port, and runs under a least-privilege account. These steps establish a safe foundation for Connector configuration, WAR deployment, and production operations in subsequent articles.

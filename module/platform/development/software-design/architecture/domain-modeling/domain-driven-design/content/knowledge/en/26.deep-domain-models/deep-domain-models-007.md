@@ -1,49 +1,49 @@
-# Đối chiếu mô hình sâu với việc chỉ thêm nhiều lớp kỹ thuật
+# Contrasting a Deep Model with Simply Adding More Technical Layers
 
-Trong Domain-Driven Design (DDD), một mô hình sâu (Deep Domain Model) diễn đạt được những khái niệm, quyết định và quy tắc quan trọng của nghiệp vụ bằng một ngôn ngữ rõ ràng. Mô hình giúp đội phát triển và chuyên gia nghiệp vụ cùng hiểu vì sao một hành động được phép, trạng thái nào hợp lệ và điều gì phải xảy ra khi điều kiện thay đổi.
+In Domain-Driven Design (DDD), a Deep Domain Model expresses key business concepts, decisions, and rules in clear language. The model helps the development team and domain experts share an understanding of why an action is allowed, which states are valid, and what must happen when conditions change.
 
-Một hệ thống có nhiều tầng như Controller, Application Service, Repository, ORM, Adapter và Database chưa chắc có mô hình miền sâu. Những tầng đó tổ chức trách nhiệm kỹ thuật: nhận request, điều phối, truy cập dữ liệu, giao tiếp và triển khai. Chúng cần thiết trong nhiều kiến trúc, nhưng số lượng tầng không đo được mức độ hiểu biết nghiệp vụ đã được đưa vào mô hình.
+A system with many layers—such as Controller, Application Service, Repository, ORM, Adapter, and Database—does not automatically have a deep domain model. Those layers organize technical responsibilities: receiving requests, orchestration, data access, communication, and deployment. They are useful in many architectures, yet the number of layers does not measure how much business understanding has been captured in the model.
 
-Ngược lại, một mô hình có thể khá nhỏ nhưng sâu nếu nó đặt tên đúng các khái niệm, giữ invariant ở đúng nơi và làm cho các quy tắc phức tạp trở nên dễ diễn đạt. Bài học này đối chiếu hai chiều đó, trình bày cách khám phá mô hình qua trao đổi với chuyên gia, và dùng ví dụ đặt hàng/chiết khấu để nhận diện sự khác biệt.
+Conversely, a model can be relatively small yet deep if it names concepts accurately, keeps invariants in the right places, and makes complex rules easy to express. This lesson contrasts those two dimensions, shows how to discover a model through conversations with experts, and uses an ordering/discount example to recognize the difference.
 
-## 1. Mô hình sâu là gì?
+## 1. What Is a Deep Model?
 
-Mô hình miền là cách đội phát triển biểu diễn một phần thực tế nghiệp vụ để giải quyết một nhóm vấn đề cụ thể. Nó không phải bản sao đầy đủ của thế giới thực, cũng không chỉ là sơ đồ class. Một mô hình hữu ích chọn ra những khái niệm, quan hệ, trạng thái và quy tắc có ý nghĩa đối với bounded context đang xét.
+A domain model is how a development team represents part of business reality to solve a specific set of problems. It is neither a complete replica of the real world nor merely a class diagram. A useful model selects the concepts, relationships, states, and rules that matter for the bounded context at hand.
 
-Mô hình được xem là sâu khi nó diễn đạt được logic cốt lõi thay vì chỉ giữ dữ liệu. Người đọc có thể nhìn vào tên và hành vi của các đối tượng để hiểu các quyết định nghiệp vụ quan trọng. Những quy tắc trước đây nằm rải rác trong ghi chú, câu lệnh if, controller hoặc các service chung được tập hợp thành khái niệm có tên và có chủ sở hữu rõ.
+A model is considered deep when it expresses core logic rather than merely holding data. Readers can look at object names and behaviors to understand critical business decisions. Rules that previously lived scattered across notes, `if` statements, controllers, or generic services are consolidated into named concepts with clear owners.
 
-Ví dụ, thay vì chỉ có một trường status và một service cập nhật giá trị đó, mô hình có thể biểu diễn các hành vi:
+For example, instead of having only a `status` field and a service mutating that value, the model can express behaviors:
 
-- **place()**: đặt đơn sau khi kiểm tra các điều kiện cần thiết.
-- **confirm()**: xác nhận đơn khi các điều kiện xác nhận đã được đáp ứng.
-- **cancel()**: hủy đơn nếu đơn vẫn ở giai đoạn cho phép hủy.
-- **calculateDiscount()**: tính chiết khấu theo chính sách và điều kiện áp dụng.
-- **reserveStock()**: yêu cầu giữ hàng theo một quy tắc tồn kho có thẩm quyền.
+- **`place()`**: place an order after checking required conditions.
+- **`confirm()`**: confirm an order when confirmation criteria are met.
+- **`cancel()`**: cancel an order if it is still in a cancellable stage.
+- **`calculateDiscount()`**: compute discount according to applicable policies and conditions.
+- **`reserveStock()`**: request stock reservation under authoritative inventory rules.
 
-Tên phương thức không tự làm mô hình sâu. Điều quan trọng là mỗi hành vi có ý nghĩa nghiệp vụ, có quy tắc được bảo vệ và không chỉ là một cách viết khác của setter.
+Method names alone do not make a model deep. What matters is that each behavior carries business meaning, enforces protected rules, and is not merely a disguised setter.
 
-### 1.1. Chiều sâu nằm ở ngữ nghĩa và quy tắc
+### 1.1. Depth Lies in Semantics and Rules
 
-Một mô hình sâu thường có các đặc điểm:
+A deep model typically exhibits these traits:
 
-1. **Ngôn ngữ chính xác:** phân biệt những khái niệm mà nghiệp vụ xem là khác nhau, kể cả khi chúng có cùng kiểu dữ liệu.
-2. **Hành vi có ý nghĩa:** đối tượng miền thực hiện quyết định thuộc trách nhiệm của nó.
-3. **Invariant rõ ràng:** trạng thái không hợp lệ bị ngăn tại nơi sở hữu dữ liệu và quy tắc.
-4. **Abstraction có sức giải thích:** một khái niệm hoặc policy gom được nhiều trường hợp có cùng ý nghĩa.
-5. **Ranh giới đúng:** mỗi quy tắc nằm trong bounded context và Aggregate phù hợp.
-6. **Có thể kiểm chứng:** ví dụ nghiệp vụ và test thể hiện được điều kiện, kết quả và ngoại lệ.
+1. **Precise language:** distinguishes concepts the business treats as different, even when they share the same data type.
+2. **Meaningful behavior:** domain objects execute decisions within their responsibility.
+3. **Explicit invariants:** invalid states are prevented where data and rules are owned.
+4. **Explanatory abstractions:** a concept or policy unifies multiple cases sharing the same meaning.
+5. **Proper boundaries:** each rule resides in the appropriate bounded context and Aggregate.
+6. **Verifiable:** business examples and tests express conditions, outcomes, and exceptions.
 
-### 1.2. Mô hình sâu không đồng nghĩa với mô hình lớn
+### 1.2. A Deep Model Does Not Mean a Large Model
 
-Một mô hình sâu không nhất thiết có nhiều class, interface hoặc pattern. Đôi khi việc tìm đúng một Value Object hoặc một Policy làm mô hình đơn giản hơn vì loại bỏ nhiều điều kiện lặp.
+A deep model does not necessarily have many classes, interfaces, or patterns. Sometimes finding the right Value Object or Policy makes the model simpler by eliminating duplicated conditions.
 
-Ngược lại, một mô hình có hàng trăm class có thể vẫn nông nếu các class chỉ chứa getter/setter, dữ liệu được chuyển qua nhiều DTO và toàn bộ quyết định nằm trong một service tổng quát.
+Conversely, a model with hundreds of classes can remain shallow if those classes only hold getters/setters, data flows through layers of DTOs, and all decisions sit inside one generic service.
 
-Mục tiêu là tăng sức diễn đạt và khả năng bảo vệ quy tắc, không phải tăng số lượng thành phần.
+The goal is to increase expressiveness and rule protection, not component count.
 
-## 2. Nhiều lớp kỹ thuật giải quyết vấn đề khác với mô hình sâu
+## 2. Technical Layers Solve a Different Problem from a Deep Model
 
-Một kiến trúc phân lớp thường có đường đi như sau:
+A layered architecture often follows a path like:
 
 ~~~mermaid
 flowchart TD
@@ -54,31 +54,31 @@ flowchart TD
     B --> F[Domain Model]
 ~~~
 
-Mỗi lớp có thể giải quyết một mối quan tâm hợp lý:
+Each layer addresses a legitimate concern:
 
-- Controller chuyển giao thức HTTP thành lời gọi use case.
-- Application Service điều phối các bước của use case và transaction.
-- Repository che giấu cách tải/lưu Aggregate.
-- Adapter và ORM xử lý chi tiết tích hợp hoặc persistence.
-- Domain Model biểu diễn khái niệm và quy tắc nghiệp vụ.
+- Controller translates HTTP protocols into use case calls.
+- Application Service coordinates use case steps and transactions.
+- Repository hides how Aggregates are loaded and saved.
+- Adapter and ORM handle integration or persistence details.
+- Domain Model expresses business concepts and rules.
 
-Việc có các tầng này giúp kiểm soát phụ thuộc và thay đổi kỹ thuật. Tuy nhiên, chúng không tự trả lời những câu hỏi như: khách hàng nào được hưởng ưu đãi, đơn nào đủ điều kiện đặt, chiết khấu nào được cộng dồn, hoặc khi nào đơn không còn được hủy.
+Having these layers helps control dependencies and technical change. However, they do not by themselves answer questions like: which customers qualify for promotions, which orders are eligible for placement, which discounts can stack, or when an order can no longer be cancelled.
 
-| Dấu hiệu | Thêm lớp kỹ thuật | Mô hình miền sâu |
+| Signal | Adding Technical Layers | Deep Domain Model |
 |---|---|---|
-| Câu hỏi chính | Code được chia module và phụ thuộc thế nào? | Nghiệp vụ hoạt động và quyết định thế nào? |
-| Thành phần | Controller, Service, Repository, Adapter, Mapper | Entity, Value Object, Aggregate, Policy, Specification, Domain Event |
-| Giá trị | Cô lập framework, giao thức, database và điều phối | Diễn đạt thuật ngữ, hành vi, invariant và quy tắc |
-| Dấu hiệu thành công | Thay đổi hạ tầng ít lan sang nơi khác | Thay đổi quy tắc có nơi sở hữu rõ và test được |
-| Rủi ro nếu lạm dụng | Quá nhiều abstraction và chuyển tiếp không cần thiết | Mô hình quá phức tạp hoặc trừu tượng hóa sớm |
+| Primary question | How is code modularized and how do dependencies flow? | How does the business operate and make decisions? |
+| Building blocks | Controller, Service, Repository, Adapter, Mapper | Entity, Value Object, Aggregate, Policy, Specification, Domain Event |
+| Value | Isolates frameworks, protocols, databases, and orchestration | Expresses terms, behaviors, invariants, and rules |
+| Sign of success | Infrastructure changes minimally affect other parts | Rule changes have clear owners and are testable |
+| Risk of overuse | Too many abstractions and unnecessary pass-throughs | Overly complex model or premature abstraction |
 
-Hai chiều này bổ trợ nhau. Một hệ thống có thể có kiến trúc phân lớp tốt và mô hình miền sâu. Cũng có thể có ít tầng nhưng domain logic rõ. Không nên dùng “nhiều lớp” như bằng chứng duy nhất rằng hệ thống đã áp dụng DDD.
+These two dimensions complement each other. A system can have both a clean layered architecture and a deep domain model. It can also have few layers yet clear domain logic. Do not use "many layers" as sole proof that a system applies DDD.
 
-## 3. Mô hình nông thường biểu hiện như thế nào?
+## 3. How Does a Shallow Model Typically Manifest?
 
-Một mô hình nông (shallow model) thường lưu dữ liệu trong các class đơn giản, còn quy tắc được thực hiện ở service hoặc script bên ngoài. Cách này không phải lúc nào cũng sai; với CRUD đơn giản, nó có thể phù hợp. Vấn đề xuất hiện khi nghiệp vụ có nhiều trạng thái, chính sách và ngoại lệ nhưng mô hình vẫn chỉ là túi dữ liệu.
+A shallow model usually stores data in plain classes while rules run in external services or scripts. That is not always wrong; for simple CRUD, it can be fitting. Problems arise when the business has rich states, policies, and exceptions, yet the model remains a data bag.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class OrderData {
@@ -87,7 +87,7 @@ public class OrderData {
     private BigDecimal discount;
     private BigDecimal total;
 
-    // getters và setters
+    // getters and setters
 }
 
 public class OrderService {
@@ -105,71 +105,71 @@ public class OrderService {
 }
 ~~~
 
-Đoạn code có thể chạy, nhưng có một số vấn đề khi nghiệp vụ mở rộng:
+This code can run, yet several issues emerge as the business grows:
 
-- Quy tắc đặt đơn và chiết khấu bị trộn trong một service.
-- Trạng thái là chuỗi nên có thể gán giá trị không được hỗ trợ.
-- Không rõ chiết khấu áp dụng cho mọi khách Gold hay còn phụ thuộc ngày, kênh bán, ngưỡng tiền và mã khuyến mãi.
-- Một đường code khác có thể thay đổi status hoặc total mà không qua quy tắc trên.
-- Service phải biết cấu trúc dữ liệu nội bộ của Order và Customer.
-- Khó đặt tên cho các khái niệm như điều kiện đủ tư cách, chính sách cộng dồn hay mức giảm tối đa.
+- Order placement rules and discount rules are mixed inside one service.
+- Status is a string, allowing unsupported values to be assigned.
+- It is unclear whether the discount applies to all Gold customers or also depends on date, sales channel, spend threshold, and promo codes.
+- Another code path can alter `status` or `total` without passing through these rules.
+- The service must know the internal data structure of `Order` and `Customer`.
+- It is hard to name concepts like eligibility, stacking policy, or maximum discount cap.
 
-Khi thêm quy tắc, service có thể dài hơn, nhiều nhánh hơn và khó kiểm thử. Việc chuyển code sang một lớp OrderDomainService mới chỉ thay đổi vị trí file nếu logic vẫn là một khối điều kiện không có ngôn ngữ miền rõ ràng.
+As rules grow, the service gets longer, more branched, and harder to test. Moving the code into a new `OrderDomainService` class only changes the file location if the logic remains a conditional block devoid of clear domain language.
 
 ### 3.1. Anemic Domain Model
 
-Anemic Domain Model là cách tổ chức trong đó các Entity chủ yếu chứa dữ liệu và accessor, còn hành vi nghiệp vụ nằm bên ngoài. Nó có thể phù hợp với ứng dụng thiên về CRUD hoặc nghiệp vụ ít quy tắc. Nhưng với miền phức tạp, cách này làm cho trạng thái và quy tắc bị phân tán.
+An Anemic Domain Model is an organization where Entities mostly hold data and accessors while business behavior lives outside. It can fit CRUD-heavy applications or domains with minimal rules. Yet in complex domains, it scatters state and rules.
 
-Không nên coi mọi logic trong Application Service là sai. Application Service phù hợp để điều phối: bắt đầu transaction, tải Aggregate, gọi hành vi, lưu và phát kết quả. Những quy tắc quyết định tính hợp lệ của trạng thái nên được bảo vệ trong Aggregate, Value Object, Policy hoặc Domain Service có ý nghĩa.
+Do not treat all logic in Application Services as wrong. An Application Service is appropriate for orchestration: starting transactions, loading Aggregates, calling behavior, saving, and publishing outcomes. Rules governing state validity should be protected inside meaningful Aggregates, Value Objects, Policies, or Domain Services.
 
-## 4. Khám phá chiều sâu bằng cách hiểu quyết định nghiệp vụ
+## 4. Discovering Depth by Understanding Business Decisions
 
-Mô hình sâu không xuất hiện chỉ bằng cách chuyển danh từ trong tài liệu thành class. Nó được phát triển qua quá trình trao đổi, thử nghiệm và tinh chỉnh hiểu biết về miền.
+A deep model does not emerge merely by turning nouns in a spec into classes. It develops through discussing, testing, and refining domain understanding.
 
-Một cuộc trao đổi hiệu quả với chuyên gia nghiệp vụ nên tìm hiểu:
+An effective conversation with domain experts should explore:
 
-- Người dùng đang cố đạt được kết quả gì?
-- Họ phải đưa ra quyết định nào?
-- Điều kiện nào làm quyết định được chấp nhận hoặc từ chối?
-- Có ngoại lệ nào và vì sao?
-- Hai từ tưởng như đồng nghĩa có thực sự cùng ý nghĩa không?
-- Khi trạng thái thay đổi, ai được phép thực hiện hành động tiếp theo?
-- Sự kiện nào đánh dấu một sự thật đã xảy ra?
-- Quy tắc có khác giữa các sản phẩm, kênh, vùng hoặc loại khách hàng không?
+- What outcome is the user trying to achieve?
+- Which decisions must they make?
+- Which conditions cause a decision to be accepted or rejected?
+- What exceptions exist and why?
+- Do two seemingly synonymous words actually carry the same meaning?
+- When state changes, who is permitted to perform the next action?
+- Which event marks a fact that has occurred?
+- Do rules vary across products, channels, regions, or customer types?
 
-### 4.1. Bắt đầu bằng ví dụ cụ thể
+### 4.1. Start with Concrete Examples
 
-Thay vì hỏi “Hệ thống có cần class Promotion không?”, hãy hỏi:
+Instead of asking "Does the system need a `Promotion` class?", ask:
 
-- Một khách hàng có thể dùng hai khuyến mãi trong cùng đơn không?
-- Nếu cả hai khuyến mãi đều hợp lệ nhưng không được cộng dồn, hệ thống chọn khuyến mãi nào?
-- Chiết khấu tính trước hay sau phí vận chuyển?
-- Khi đơn bị hủy, điểm thưởng hoặc quyền lợi đã dùng được hoàn lại không?
-- Giá được khóa tại lúc thêm vào giỏ hay lúc đặt đơn?
-- Đơn đang chờ thanh toán có còn giữ ưu đãi không?
+- Can a customer apply two promotions on the same order?
+- If both promotions are valid yet cannot stack, which one does the system pick?
+- Is the discount calculated before or after shipping fees?
+- When an order is cancelled, are loyalty points or used benefits refunded?
+- Is pricing locked when added to the cart or when placing the order?
+- Does an order awaiting payment retain its promotion?
 
-Những câu trả lời có thể làm lộ các khái niệm như DiscountEligibility, PromotionStackingPolicy, PriceSnapshot hoặc OrderPlacement. Chỉ tạo abstraction khi nó giúp diễn đạt một quy tắc thật sự.
+The answers can reveal concepts such as `DiscountEligibility`, `PromotionStackingPolicy`, `PriceSnapshot`, or `OrderPlacement`. Create an abstraction only when it helps express a real rule.
 
-### 4.2. Tìm các phân biệt ẩn trong ngôn ngữ
+### 4.2. Find Hidden Distinctions in Language
 
-Chuyên gia có thể dùng những từ gần nhau nhưng có ý nghĩa khác:
+Experts may use closely related words with distinct meanings:
 
-| Từ dễ bị gộp | Câu hỏi cần làm rõ |
+| Easily Conflated Terms | Clarifying Question |
 |---|---|
-| Giá niêm yết và giá bán | Giá nào hiển thị, giá nào dùng để tính tiền? |
-| Giảm giá và hoàn tiền | Một khoản giảm trước thanh toán khác gì khoản trả lại sau giao dịch? |
-| Đơn đã đặt và đơn đã xác nhận | Sự kiện hoặc điều kiện nào phân biệt hai trạng thái? |
-| Hủy và từ chối | Ai khởi tạo và đơn đang ở giai đoạn nào? |
-| Tồn kho vật lý và tồn kho khả dụng | Có trừ lượng đã giữ, hư hỏng hoặc hàng đang kiểm kê không? |
-| Khách hàng và người nhận hàng | Hai vai trò có thể là hai người khác nhau không? |
+| List price vs. selling price | Which price is displayed, and which calculates the total? |
+| Discount vs. refund | How does a pre-payment reduction differ from a post-transaction payout? |
+| Placed order vs. confirmed order | Which event or condition separates the two states? |
+| Cancelled vs. rejected | Who initiates it and at which stage is the order? |
+| Physical stock vs. available stock | Are reserved, damaged, or audit-held items subtracted? |
+| Customer vs. delivery recipient | Can these two roles be two different people? |
 
-Nếu mô hình chỉ có một trường status hoặc một kiểu BigDecimal cho mọi khái niệm, những phân biệt này dễ bị mất. Mô hình sâu đưa sự khác biệt có ý nghĩa vào kiểu, tên và hành vi.
+If the model uses one `status` field or one `BigDecimal` type for all concepts, these distinctions easily vanish. A deep model encodes meaningful differences into types, names, and behaviors.
 
-### 4.3. Dùng Event Storming và Example Mapping
+### 4.3. Use Event Storming and Example Mapping
 
-Event Storming giúp nhóm khám phá sự kiện miền, command, actor, policy và câu hỏi chưa rõ. Example Mapping giúp làm rõ một user story qua các quy tắc và ví dụ cụ thể.
+Event Storming helps teams uncover domain events, commands, actors, policies, and open questions. Example Mapping clarifies a user story through concrete rules and examples.
 
-Ví dụ một luồng đặt hàng:
+Example order placement flow:
 
 ~~~mermaid
 flowchart LR
@@ -182,65 +182,65 @@ flowchart LR
     G --> H[OrderConfirmed]
 ~~~
 
-Sơ đồ là điểm bắt đầu thảo luận. Nhóm cần xác nhận điều gì xảy ra khi giữ hàng thất bại, thanh toán bị từ chối, ưu đãi hết hạn hoặc giá thay đổi giữa lúc thêm hàng và lúc đặt.
+The diagram is a starting point for discussion. The team must verify what happens when stock reservation fails, payment is declined, promotions expire, or prices change between cart addition and placement.
 
-## 5. Ubiquitous Language là nền tảng của mô hình sâu
+## 5. Ubiquitous Language Is the Foundation of a Deep Model
 
-Ubiquitous Language (ngôn ngữ chung) là ngôn ngữ được chuyên gia nghiệp vụ và đội phát triển cùng sử dụng trong một Bounded Context. Nó xuất hiện trong cuộc trao đổi, tài liệu, tên class, phương thức, event, API và test.
+Ubiquitous Language is the shared language spoken by domain experts and the development team within a Bounded Context. It appears in conversations, documentation, class names, methods, events, APIs, and tests.
 
-Ngôn ngữ chung không phải danh sách từ vựng để trang trí code. Mỗi thuật ngữ cần có định nghĩa và ví dụ đủ rõ để nhóm phân biệt cách dùng đúng.
+Ubiquitous Language is not a glossary decorating code. Each term needs a clear definition and examples so the team knows when it applies.
 
-Ví dụ trong Ordering:
+Examples in Ordering:
 
-- **Draft Order:** đơn đang được chỉnh sửa.
-- **Placed Order:** đơn đã được khách gửi đi và vượt qua điều kiện đặt.
-- **Confirmed Order:** đơn đã thỏa các điều kiện xác nhận theo chính sách.
-- **Unit Price:** giá của một đơn vị tại thời điểm được chốt.
-- **Discount Eligibility:** điều kiện một đơn hoặc khách hàng được hưởng ưu đãi.
-- **Discount Stacking:** quy tắc có cho phép cộng dồn nhiều ưu đãi hay không.
+- **Draft Order:** an order currently being edited.
+- **Placed Order:** an order submitted by the customer that passed placement checks.
+- **Confirmed Order:** an order that satisfied confirmation policies.
+- **Unit Price:** the price of one unit at the moment it is locked.
+- **Discount Eligibility:** conditions for an order or customer to receive a benefit.
+- **Discount Stacking:** rules governing whether multiple benefits can combine.
 
-Nếu Catalog cũng dùng từ “Product” nhưng mang ý nghĩa danh mục sản phẩm, Ordering có thể dùng ProductSnapshot để diễn đạt dữ liệu sản phẩm được chụp tại thời điểm đặt. Cùng một từ có thể mang ý nghĩa khác trong context khác; không nên ép một mô hình toàn cục nếu nghiệp vụ không cần.
+If Catalog also uses the word "Product" to mean catalog entries, Ordering can use `ProductSnapshot` to express product data captured at order time. One word can carry different meanings across contexts; do not force a global model unless the business requires it.
 
-### 5.1. Đưa ngôn ngữ vào code
+### 5.1. Bringing Language into Code
 
-Tên như calculate(), process(), handleData() quá chung nếu không chỉ rõ hành vi. Tên như placeOrder(), applyEligiblePromotion(), releaseReservedStock() cho biết ý định nghiệp vụ.
+Names like `calculate()`, `process()`, and `handleData()` are too vague when they obscure behavior. Names like `placeOrder()`, `applyEligiblePromotion()`, and `releaseReservedStock()` state business intent.
 
-Tên chính xác giúp người đọc dự đoán điều gì được phép thay đổi và nơi cần tìm quy tắc. Nếu tên phương thức không thể giải thích bằng ngôn ngữ của chuyên gia, hãy kiểm tra xem mô hình có đang phản ánh chi tiết kỹ thuật thay vì khái niệm miền hay không.
+Accurate names let readers predict what can change and where to find rules. If a method name cannot be explained in the expert's language, check whether the model reflects technical details instead of domain concepts.
 
-### 5.2. Ngôn ngữ chung có phạm vi
+### 5.2. Ubiquitous Language Is Scoped
 
-Ubiquitous Language được xác định trong từng Bounded Context. “Customer” ở Sales có thể là người mua tiềm năng; ở Billing có thể là pháp nhân chịu trách nhiệm thanh toán; ở Support có thể là người liên hệ. Cần dùng context map và ACL để dịch giữa các mô hình khi tích hợp, thay vì ép mọi context dùng chung một class.
+Ubiquitous Language is defined per Bounded Context. "Customer" in Sales may be a prospective buyer; in Billing, it may be the legal payer; in Support, it may be the contact person. Use context maps and ACLs to translate between models during integration rather than forcing every context to share one class.
 
-## 6. Từ dữ liệu sang khái niệm miền
+## 6. From Data to Domain Concepts
 
-Một cách nhận diện mô hình nông là nhìn vào các kiểu nguyên thủy và field chung. Kiểu dữ liệu có thể đúng về mặt lưu trữ nhưng không thể hiện quy tắc.
+One way to spot a shallow model is looking at raw primitives and generic fields. A data type may be valid for storage yet fail to express rules.
 
-| Biểu diễn nông | Khái niệm có ngữ nghĩa hơn | Giá trị bổ sung |
+| Shallow Representation | More Semantic Concept | Added Value |
 |---|---|---|
-| String sku | Sku | Chuẩn hóa và kiểm tra định dạng SKU |
-| BigDecimal amount | Money | Gắn số tiền với tiền tệ và phép toán hợp lệ |
-| int quantity | Quantity | Bảo vệ số lượng dương và quy tắc đơn vị |
-| String status | OrderStatus hoặc state transition | Giới hạn trạng thái và chuyển đổi hợp lệ |
-| LocalDate start/end | DateRange | Bảo vệ khoảng ngày và cách tính biên |
-| boolean eligible | DiscountEligibility | Diễn đạt lý do đủ/không đủ điều kiện |
+| `String sku` | `Sku` | Normalizes and validates SKU format |
+| `BigDecimal amount` | `Money` | Binds amount to currency and valid operations |
+| `int quantity` | `Quantity` | Protects positive quantity and unit rules |
+| `String status` | `OrderStatus` or state transitions | Constrains states and valid transitions |
+| `LocalDate start/end` | `DateRange` | Protects date ranges and boundary calculations |
+| `boolean eligible` | `DiscountEligibility` | Expresses reasons for eligibility/ineligibility |
 
-Không phải mọi primitive đều cần bọc thành class. Nếu một giá trị không có quy tắc, không có ngữ nghĩa riêng và không giúp code rõ hơn, giữ kiểu đơn giản có thể tốt hơn. Value Object có ích khi nó bảo vệ một ý nghĩa hoặc invariant cụ thể.
+Not every primitive needs wrapping in a class. If a value has no rules, no distinct semantics, and adds no clarity, keeping a simple type may be better. A Value Object helps when it protects a specific meaning or invariant.
 
-## 7. Ví dụ xuyên suốt: mô hình đặt hàng có chính sách chiết khấu
+## 7. End-to-End Example: Ordering Model with a Discount Policy
 
-Giả sử chuyên gia nghiệp vụ mô tả quy tắc ban đầu:
+Suppose domain experts state the initial rules:
 
-1. Chỉ đơn nháp mới được thêm dòng hàng.
-2. Một SKU chỉ xuất hiện một lần trong đơn; thêm lại SKU sẽ bị từ chối hoặc phải dùng hành vi tăng số lượng riêng.
-3. Số lượng phải lớn hơn 0.
-4. Chỉ khách Gold có đơn đạt ngưỡng tối thiểu mới được giảm 10%.
-5. Chiết khấu không được vượt quá subtotal.
-6. Khi đặt đơn, giá và chiết khấu được chốt vào đơn.
-7. Đơn đã đặt không được sửa dòng hàng.
+1. Only draft orders may add line items.
+2. A SKU appears at most once per order; adding the same SKU again is rejected or must use a dedicated quantity-increase behavior.
+3. Quantity must be greater than 0.
+4. Only Gold customers meeting a minimum spend receive a 10% discount.
+5. Discount cannot exceed subtotal.
+6. Upon order placement, prices and discount are locked onto the order.
+7. Placed orders cannot modify line items.
 
-Những quy tắc này tạo ra các khái niệm có tên: Order, OrderLine, Sku, Quantity, Money, CustomerTier, DiscountPolicy và OrderPlaced.
+These rules produce named concepts: `Order`, `OrderLine`, `Sku`, `Quantity`, `Money`, `CustomerTier`, `DiscountPolicy`, and `OrderPlaced`.
 
-### 7.1. Value Object diễn đạt ràng buộc
+### 7.1. Value Objects Expressing Constraints
 
 ~~~java
 import java.math.BigDecimal;
@@ -253,7 +253,7 @@ record Sku(String value) {
         Objects.requireNonNull(value);
         value = value.trim();
         if (value.isEmpty()) {
-            throw new IllegalArgumentException("SKU không được để trống");
+            throw new IllegalArgumentException("SKU cannot be empty");
         }
     }
 }
@@ -261,7 +261,7 @@ record Sku(String value) {
 record Quantity(int value) {
     Quantity {
         if (value <= 0) {
-            throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+            throw new IllegalArgumentException("Quantity must be greater than 0");
         }
     }
 }
@@ -301,7 +301,7 @@ record Money(BigDecimal amount, Currency currency) {
 
     private void requireSameCurrency(Money other) {
         if (!currency.equals(other.currency)) {
-            throw new IllegalArgumentException("Không thể tính toán khác loại tiền");
+            throw new IllegalArgumentException("Cannot compute across different currencies");
         }
     }
 }
@@ -312,7 +312,7 @@ record OrderLine(Sku sku, Quantity quantity, Money unitPrice) {
         Objects.requireNonNull(quantity);
         Objects.requireNonNull(unitPrice);
         if (unitPrice.amount().signum() < 0) {
-            throw new IllegalArgumentException("Đơn giá không được âm");
+            throw new IllegalArgumentException("Unit price cannot be negative");
         }
     }
 
@@ -322,13 +322,13 @@ record OrderLine(Sku sku, Quantity quantity, Money unitPrice) {
 }
 ~~~
 
-Các kiểu này không chỉ đổi tên primitive. Chúng gom quy tắc về giá trị vào nơi có ý nghĩa: SKU không rỗng, Quantity dương, Money không cộng khác tiền tệ và OrderLine không có đơn giá âm.
+These types do more than rename primitives. They place value rules where they belong: non-empty `SKU`, positive `Quantity`, `Money` disallowing mismatched currency arithmetic, and `OrderLine` disallowing negative unit prices.
 
-Quy tắc làm tròn trong ví dụ chỉ minh họa. Hệ thống thật cần thống nhất độ chính xác, cách làm tròn, đơn vị tiền tệ và thời điểm làm tròn với chính sách tài chính của bounded context.
+Rounding rules in this example are illustrative. A real system must align precision, rounding mode, currency units, and rounding timing with the bounded context's financial policy.
 
-### 7.2. Policy diễn đạt quy tắc chiết khấu
+### 7.2. Policy Expressing the Discount Rule
 
-Nếu quy tắc chiết khấu là một khái niệm nghiệp vụ được gọi tên, hãy biểu diễn nó thành Policy hoặc Domain Service thay vì để một khối if lặp lại ở nhiều use case.
+If a discount rule is a named business concept, model it as a Policy or Domain Service rather than duplicating an `if` block across use cases.
 
 ~~~java
 import java.math.BigDecimal;
@@ -362,9 +362,9 @@ final class LoyaltyDiscountPolicy implements DiscountPolicy {
 }
 ~~~
 
-Policy có tên, đầu vào và kết quả rõ. Khi nghiệp vụ thay đổi, nhóm có thể thảo luận trực tiếp về Loyalty Discount Policy, ngưỡng tối thiểu và mức giảm. Nếu sau này có thêm ưu đãi theo chiến dịch, mã coupon hoặc quy tắc không cộng dồn, có thể mở rộng mô hình dựa trên yêu cầu đã được xác nhận.
+The Policy has a clear name, inputs, and outcome. When the business changes, the team can directly discuss the Loyalty Discount Policy, minimum spend threshold, and discount rate. If promotional campaigns, coupon codes, or non-stacking rules arrive later, the model can expand based on confirmed requirements.
 
-### 7.3. Aggregate bảo vệ chuyển trạng thái
+### 7.3. Aggregate Protecting State Transitions
 
 ~~~java
 import java.util.ArrayList;
@@ -401,7 +401,7 @@ final class Order {
         boolean duplicateSku = lines.stream()
             .anyMatch(existing -> existing.sku().equals(line.sku()));
         if (duplicateSku) {
-            throw new IllegalArgumentException("SKU đã tồn tại trong đơn");
+            throw new IllegalArgumentException("SKU already exists in order");
         }
         lines.add(line);
     }
@@ -411,7 +411,7 @@ final class Order {
             DiscountPolicy discountPolicy) {
         ensureDraft();
         if (lines.isEmpty()) {
-            throw new IllegalStateException("Không thể đặt đơn rỗng");
+            throw new IllegalStateException("Cannot place an empty order");
         }
 
         Money subtotal = lines.stream()
@@ -423,7 +423,7 @@ final class Order {
         Money zero = Money.zero(subtotal.currency());
         if (discount.compareTo(zero) < 0
                 || discount.compareTo(subtotal) > 0) {
-            throw new IllegalStateException("Chính sách trả về chiết khấu không hợp lệ");
+            throw new IllegalStateException("Policy returned invalid discount");
         }
 
         Money total = subtotal.subtract(discount);
@@ -441,19 +441,19 @@ final class Order {
 
     private void ensureDraft() {
         if (status != OrderStatus.DRAFT) {
-            throw new IllegalStateException("Chỉ đơn nháp mới được thay đổi");
+            throw new IllegalStateException("Only draft orders can be modified");
         }
     }
 }
 ~~~
 
-Aggregate Root kiểm soát thêm dòng và đặt đơn. Nó không cung cấp collection mutable cho caller. Khi đặt đơn, nó kiểm tra trạng thái, kiểm tra có dòng hàng, tính subtotal, gọi policy, xác thực kết quả chiết khấu rồi mới chuyển sang trạng thái PLACED.
+The Aggregate Root controls adding lines and placing the order. It does not expose a mutable collection to callers. When placing, it checks status, verifies non-empty lines, computes subtotal, calls the policy, validates the discount result, and only then transitions to `PLACED`.
 
-Event OrderPlaced mang các giá trị đã chốt. Application Service có thể lưu Aggregate và công bố domain event sau khi transaction commit. Ví dụ chưa trình bày Repository và transaction implementation vì trọng tâm ở đây là nơi sở hữu quy tắc.
+The `OrderPlaced` event carries the locked values. The Application Service can save the Aggregate and publish the domain event after transaction commit. Repository and transaction implementations are omitted here because the focus is rule ownership.
 
-### 7.4. Tầng ứng dụng vẫn cần thiết
+### 7.4. The Application Layer Is Still Necessary
 
-Application Service không biến mất khi domain model sâu. Nó điều phối use case:
+The Application Service does not disappear when the domain model is deep. It orchestrates the use case:
 
 ~~~java
 public final class PlaceOrderHandler {
@@ -477,106 +477,106 @@ public final class PlaceOrderHandler {
 }
 ~~~
 
-Handler điều phối transaction, tải Aggregate và lưu kết quả. Quy tắc đơn rỗng, SKU trùng, trạng thái đơn và giới hạn chiết khấu vẫn được bảo vệ trong mô hình miền. Việc phân lớp kỹ thuật và mô hình sâu cùng tồn tại, mỗi phần giải quyết đúng loại vấn đề của nó.
+The handler manages the transaction, loads the Aggregate, and saves the result. Rules for empty orders, duplicate SKUs, order status, and discount bounds remain protected inside the domain model. Technical layering and a deep model coexist, each solving its own class of problems.
 
-## 8. Từ một quy tắc đến một abstraction có sức giải thích
+## 8. From a Rule to an Explanatory Abstraction
 
-Một abstraction tốt gom các trường hợp có cùng ý nghĩa và làm cho code diễn đạt được quy tắc. Nó không chỉ là interface để có thể mock.
+A good abstraction unifies cases sharing the same meaning and makes code express rules. It is not merely an interface created for mocking.
 
-Ví dụ, nếu nhiều loại khuyến mãi cùng có điều kiện về ngày hiệu lực, phân khúc khách hàng, giá trị đơn và giới hạn giảm, mô hình có thể cần một khái niệm PromotionEligibility. Nếu có nhiều chính sách cộng dồn, DiscountStackingPolicy có thể mô tả ưu tiên và cách kết hợp.
+For example, if several promotion types share conditions around effective dates, customer segments, order value, and discount caps, the model may need a `PromotionEligibility` concept. If multiple stacking policies exist, `DiscountStackingPolicy` can express priorities and combination rules.
 
-Nhưng không nên tạo ngay các class này nếu nghiệp vụ hiện chỉ có một quy tắc đơn giản. Hãy chờ đến khi nhóm xác nhận có nhiều trường hợp thực sự cùng một khái niệm.
+However, do not create these classes immediately if the business currently has only one simple rule. Wait until the team confirms multiple cases truly share one concept.
 
-### 8.1. Dấu hiệu một abstraction có giá trị
+### 8.1. Signs an Abstraction Has Value
 
-- Chuyên gia nghiệp vụ có thể gọi tên nó trong cuộc trao đổi.
-- Nó giải thích được nhiều ví dụ hoặc quy tắc liên quan.
-- Nó loại bỏ sự lặp lại có ý nghĩa, không chỉ gom code giống cú pháp.
-- Nó có ranh giới trách nhiệm và dữ liệu đầu vào rõ.
-- Nó giúp một thay đổi nghiệp vụ được thực hiện ở một nơi có chủ đích.
-- Nó làm test mô tả quy tắc thay vì kiểm tra chi tiết implementation.
+- Domain experts can name it in conversation.
+- It explains multiple related examples or rules.
+- It removes semantic duplication, not just syntactically similar code.
+- It has clear responsibility boundaries and input data.
+- It enables making a business change in one intentional place.
+- It lets tests describe rules rather than checking implementation details.
 
-### 8.2. Dấu hiệu abstraction giả
+### 8.2. Signs of a Fake Abstraction
 
-- Tên như Manager, Processor, Helper, CommonService không cho biết khái niệm miền.
-- Interface chỉ có một implementation và không đại diện cho policy hoặc port có ý nghĩa.
-- Class chuyển tiếp nguyên xi lời gọi mà không thêm ngữ nghĩa hoặc ranh giới.
-- Một base class chứa nhiều hook chung nhưng các lớp con không chia sẻ cùng một quy tắc nghiệp vụ.
-- Abstraction được tạo chỉ vì “DDD cần nhiều class”.
+- Names like `Manager`, `Processor`, `Helper`, or `CommonService` convey no domain concept.
+- An interface has a single implementation without representing a meaningful policy or port.
+- A class forwards calls verbatim without adding semantics or boundaries.
+- A base class holds shared hooks while subclasses do not share the same business rule.
+- An abstraction is created just because "DDD needs lots of classes."
 
-## 9. Vai trò của Entity, Value Object, Aggregate, Domain Service và Policy
+## 9. Roles of Entity, Value Object, Aggregate, Domain Service, and Policy
 
-Các building block của DDD giúp đặt trách nhiệm vào đúng nơi. Chúng không phải danh sách class phải có trong mọi module.
+DDD building blocks help put responsibilities in the right places. They are not a mandatory checklist of classes for every module.
 
-| Building block | Câu hỏi nó trả lời | Khi phù hợp |
+| Building Block | Question It Answers | When Appropriate |
 |---|---|---|
-| Entity | Đối tượng được nhận diện xuyên suốt thay đổi bằng điều gì? | Có identity và vòng đời riêng |
-| Value Object | Giá trị này được xác định và kiểm tra bằng những thành phần nào? | Không cần identity; equality theo giá trị |
-| Aggregate | Những trạng thái nào cần được bảo vệ như một đơn vị nhất quán? | Có invariant cần kiểm soát qua một root |
-| Domain Service | Hành vi nghiệp vụ nào không tự nhiên thuộc một Entity/VO cụ thể? | Một phép quyết định miền có ý nghĩa nhưng không có chủ sở hữu tự nhiên |
-| Policy | Quy tắc hoặc chiến lược nào quyết định kết quả? | Có chính sách được gọi tên, có thể thay đổi theo điều kiện |
-| Specification | Một đối tượng hoặc tình huống có thỏa một tiêu chí nghiệp vụ không? | Tiêu chí có thể tái sử dụng hoặc kết hợp |
-| Domain Event | Sự thật nghiệp vụ nào đã xảy ra? | Cần ghi nhận hoặc phối hợp phản ứng sau sự kiện |
+| Entity | What identifies the object across changes? | Has identity and its own lifecycle |
+| Value Object | Which components define and validate this value? | No identity needed; equality by value |
+| Aggregate | Which states must be protected as one consistent unit? | Has invariants controlled through one root |
+| Domain Service | Which business behavior does not naturally belong to a specific Entity/VO? | A meaningful domain decision with no natural single owner |
+| Policy | Which rule or strategy determines the outcome? | A named policy that can vary by conditions |
+| Specification | Does an object or situation satisfy a business criterion? | Reusable or composable criteria |
+| Domain Event | Which business fact has occurred? | Needs recording or coordinating downstream reactions |
 
-### 9.1. Đặt hành vi vào Aggregate khi nó bảo vệ invariant
+### 9.1. Put Behavior in Aggregates When Protecting Invariants
 
-Nếu thay đổi một dòng hàng ảnh hưởng tới tổng tiền hoặc trạng thái của Order, Aggregate Root nên kiểm soát thay đổi. Nếu chỉ đưa logic đó vào Application Service, mọi caller phải nhớ thứ tự gọi và tự bảo vệ cùng một quy tắc.
+If editing a line item affects the order's total or status, the Aggregate Root should control the change. Putting that logic in an Application Service forces every caller to remember call ordering and uphold the same rule independently.
 
-### 9.2. Dùng Domain Service khi hành vi không thuộc riêng một Entity
+### 9.2. Use Domain Services When Behavior Does Not Belong to One Entity
 
-Một phép tính giá có thể cần nhiều dữ liệu từ Order, Customer và Promotion. Nếu nó là một quyết định nghiệp vụ có tên nhưng không tự nhiên thuộc một đối tượng cụ thể, Domain Service hoặc Policy có thể phù hợp. Đừng tạo Domain Service chỉ để chuyển logic từ một class sang class khác.
+A pricing calculation may require data from Order, Customer, and Promotion. If it is a named business decision that does not naturally belong to one object, a Domain Service or Policy may fit. Do not create a Domain Service just to move logic from one class to another.
 
-### 9.3. Dùng Specification khi tiêu chí là một khái niệm
+### 9.3. Use Specifications When Criteria Form a Concept
 
-Ví dụ EligibleForFreeShipping có thể diễn đạt điều kiện miễn phí vận chuyển. Nếu chỉ có một câu điều kiện đơn giản, một phương thức boolean có thể đủ. Khi tiêu chí được tái sử dụng, kết hợp hoặc cần giải thích rõ, Specification có thể tăng sức diễn đạt.
+For example, `EligibleForFreeShipping` can express free-shipping eligibility. For a single simple conditional check, a boolean method may suffice. When criteria are reused, combined, or need explicit explanation, a Specification can improve expressiveness.
 
-## 10. Strategic Design giúp mô hình sâu nằm đúng chỗ
+## 10. Strategic Design Places Deep Models in the Right Spots
 
-Mô hình sâu không nên được xây như một mô hình chung cho toàn doanh nghiệp. Strategic Design xác định subdomain và bounded context để biết nơi nào cần đầu tư chiều sâu và ngôn ngữ nào có hiệu lực.
+A deep model should not be built as one shared model across the entire enterprise. Strategic Design identifies subdomains and bounded contexts to show where deep investment pays off and where each language applies.
 
-- **Core Domain:** phần tạo khác biệt cạnh tranh; thường đáng đầu tư nhiều công sức khám phá và làm sâu mô hình.
-- **Supporting Subdomain:** hỗ trợ năng lực chính; có thể cần mô hình phù hợp nhưng mức đầu tư tùy giá trị.
-- **Generic Subdomain:** năng lực phổ biến; có thể dùng giải pháp tiêu chuẩn nếu phù hợp.
-- **Bounded Context:** ranh giới nơi một mô hình và Ubiquitous Language có ý nghĩa nhất quán.
-- **Context Map:** mô tả quan hệ và cách tích hợp giữa các context.
+- **Core Domain:** the part creating competitive differentiation; usually merits deep discovery and modeling investment.
+- **Supporting Subdomain:** supports core capabilities; may need a tailored model proportional to its value.
+- **Generic Subdomain:** common capabilities; can use standard solutions where appropriate.
+- **Bounded Context:** the boundary within which one model and Ubiquitous Language hold consistent meaning.
+- **Context Map:** describes relationships and integration patterns between contexts.
 
-Ví dụ, cùng một công ty có thể có:
+For example, one company might have:
 
-| Bounded Context | Cách hiểu về Product |
+| Bounded Context | Understanding of Product |
 |---|---|
-| Catalog | Sản phẩm có mô tả, hình ảnh và thuộc tính hiển thị |
-| Ordering | Thông tin sản phẩm được chụp vào dòng hàng khi đặt |
-| Inventory | SKU và đơn vị tồn kho có thể cấp phát |
-| Billing | Mặt hàng, thuế suất và cách ghi nhận trên chứng từ |
+| Catalog | Product with descriptions, images, and display attributes |
+| Ordering | Product details captured on an order line at purchase time |
+| Inventory | SKU and allocatable stock units |
+| Billing | Line item, tax rate, and accounting document treatment |
 
-Không nên tạo một class Product toàn cục với mọi field và hành vi. Mỗi context nên mô hình hóa phần cần thiết cho quy tắc của mình, rồi dịch qua contract/ACL khi tích hợp.
+Do not build one global `Product` class holding every field and behavior. Each context should model only what its rules require, translating via contracts/ACLs during integration.
 
-### 10.1. Không làm sâu mọi subdomain như nhau
+### 10.1. Do Not Deepen Every Subdomain Equally
 
-Đầu tư mô hình cần cân nhắc giá trị nghiệp vụ và độ phức tạp. Core Domain có thể cần nhiều vòng khám phá, policy và abstraction chuyên biệt. Generic Subdomain có thể dùng thư viện hoặc dịch vụ sẵn có. DDD không yêu cầu tự xây mọi thứ.
+Modeling effort should weigh business value against complexity. Core Domains may warrant multiple discovery cycles, policies, and specialized abstractions. Generic Subdomains may use off-the-shelf libraries or services. DDD does not require building everything custom.
 
-### 10.2. Một mô hình sâu nhưng sai context vẫn gây hại
+### 10.2. A Deep Model in the Wrong Context Still Causes Harm
 
-Một abstraction tinh vi không có nghĩa là đúng nếu nó trộn ngôn ngữ của nhiều context. Ví dụ, dùng cùng một CustomerStatus cho Sales, Billing và Support có thể che giấu các chính sách khác nhau. Mô hình sâu phải sâu trong phạm vi vấn đề mà nó giải quyết.
+A sophisticated abstraction is not right if it mixes languages across contexts. For example, sharing one `CustomerStatus` across Sales, Billing, and Support can mask distinct policies. A deep model must be deep within the scope of the problem it solves.
 
-## 11. Mô hình sâu được phát triển qua nhiều vòng học hỏi
+## 11. Deep Models Evolve Through Multiple Learning Cycles
 
-Mô hình miền không được thiết kế hoàn hảo ngay từ đầu. Nó phát triển khi nhóm phát hiện các trường hợp trước đây chưa hiểu, thử cách diễn đạt mới và kiểm tra lại bằng ví dụ thực tế.
+A domain model is not designed perfectly at the outset. It grows as the team uncovers previously misunderstood cases, tries new expressions, and verifies them with real examples.
 
-Một vòng lặp thực hành:
+A practical loop:
 
-1. Chọn một use case có giá trị và một chuyên gia nghiệp vụ hiểu rõ nó.
-2. Ghi lại thuật ngữ, quyết định, sự kiện và các trường hợp ngoại lệ.
-3. Xác định các khái niệm ứng viên và mối quan hệ giữa chúng.
-4. Tạo một mô hình nhỏ đủ để diễn đạt quy tắc.
-5. Viết ví dụ và test cho trường hợp bình thường, biên và thất bại.
-6. Đưa mô hình vào code và quan sát nơi ngôn ngữ còn mơ hồ.
-7. Thảo luận lại với chuyên gia, chỉnh tên hoặc ranh giới.
-8. Loại bỏ abstraction không còn cần thiết.
+1. Pick a high-value use case and a domain expert who knows it well.
+2. Record terms, decisions, events, and exception cases.
+3. Identify candidate concepts and relationships.
+4. Build a small model sufficient to express the rules.
+5. Write examples and tests for normal, boundary, and failure cases.
+6. Put the model into code and notice where language stays fuzzy.
+7. Revisit with experts and refine names or boundaries.
+8. Remove abstractions that are no longer needed.
 
-### 11.1. Dùng test như ví dụ sống của ngôn ngữ nghiệp vụ
+### 11.1. Use Tests as Living Examples of Business Language
 
-Test có thể diễn đạt trực tiếp:
+Tests can express rules directly:
 
 ~~~java
 @Test
@@ -603,41 +603,41 @@ void regularCustomerDoesNotReceiveGoldDiscount() {
 }
 ~~~
 
-Các hàm orderWithSubtotal() và money() là test fixture. Test mô tả quy tắc và kết quả mong đợi, không phụ thuộc controller, ORM hoặc cách repository triển khai.
+`orderWithSubtotal()` and `money()` are test fixtures. The tests describe rules and expected outcomes without depending on controllers, ORMs, or repository implementations.
 
-### 11.2. Ví dụ giúp tìm ra quy tắc chưa rõ
+### 11.2. Examples Help Uncover Unclear Rules
 
-Nếu chuyên gia nói “khách Gold được giảm 10%”, nhóm cần hỏi:
+If an expert says "Gold customers get a 10% discount," ask:
 
-- Giảm 10% trên subtotal trước hay sau thuế?
-- Có giới hạn số tiền giảm tối đa không?
-- Đơn bị trả lại có hoàn lại phần chiết khấu không?
-- Hạng Gold được xác định ở thời điểm tạo giỏ hay lúc đặt đơn?
-- Nếu khách bị hạ hạng sau khi đặt, đơn cũ có thay đổi không?
+- Is 10% applied to the subtotal before or after tax?
+- Is there a maximum discount cap?
+- If an order is returned, is the discount amount refunded?
+- Is Gold tier evaluated when creating the cart or when placing the order?
+- If a customer is downgraded after placing an order, does the existing order change?
 
-Các câu hỏi này không phải yêu cầu thêm lớp kỹ thuật. Chúng làm rõ chính sách và có thể dẫn tới các Value Object hoặc event cần thiết như CustomerTierSnapshot, DiscountApplied hoặc OrderPlaced.
+These questions do not ask for extra technical layers. They clarify policies and may lead to necessary Value Objects or events such as `CustomerTierSnapshot`, `DiscountApplied`, or `OrderPlaced`.
 
-## 12. Phân biệt mô hình sâu với workflow dài
+## 12. Distinguishing a Deep Model from a Long Workflow
 
-Một workflow có nhiều bước không tự động là mô hình sâu. Workflow mô tả thứ tự phối hợp; mô hình miền diễn đạt ý nghĩa và quy tắc của từng quyết định.
+A multi-step workflow is not automatically a deep model. Workflows describe orchestration order; a domain model expresses the meaning and rules of each decision.
 
-Ví dụ, một quy trình đặt hàng có thể gồm:
+For example, an order workflow might consist of:
 
-1. Xác thực khách.
-2. Kiểm tra sản phẩm.
-3. Tính giá.
-4. Giữ tồn kho.
-5. Ủy quyền thanh toán.
-6. Xác nhận đơn.
-7. Gửi thông báo.
+1. Authenticate customer.
+2. Validate products.
+3. Calculate pricing.
+4. Reserve inventory.
+5. Authorize payment.
+6. Confirm order.
+7. Send notification.
 
-Application Service hoặc Saga có thể điều phối các bước. Nhưng các quy tắc như “không giữ vượt tồn kho”, “không xác nhận đơn rỗng”, “không áp dụng đồng thời hai ưu đãi loại trừ nhau” vẫn cần được bảo vệ ở Aggregate hoặc Policy sở hữu chúng.
+An Application Service or Saga can coordinate steps. Yet rules like "do not reserve beyond stock," "do not confirm an empty order," and "do not apply mutually exclusive promotions together" still need protection in the Aggregate or Policy owning them.
 
-Nếu workflow chỉ chứa chuỗi gọi service và mọi quy tắc đều nằm trong các nhánh if chung, thêm một process manager chưa làm mô hình miền sâu hơn. Chiều sâu đến từ việc mô hình hóa các quyết định và trạng thái mà workflow phối hợp.
+If a workflow is just a chain of service calls with all rules inside shared `if` branches, adding a process manager does not deepen the domain model. Depth comes from modeling the decisions and states that the workflow coordinates.
 
-## 13. Mô hình sâu và các tầng kỹ thuật phối hợp thế nào?
+## 13. How Do a Deep Model and Technical Layers Work Together?
 
-Một kiến trúc có thể tách thành các vùng:
+An architecture can separate into zones:
 
 ~~~mermaid
 flowchart TB
@@ -672,138 +672,138 @@ flowchart TB
     C --> J
 ~~~
 
-Domain Model không cần biết HTTP, SQL hoặc cấu trúc message broker. Application Layer điều phối use case. Infrastructure triển khai các port và chi tiết kỹ thuật. Sự phân tách này hỗ trợ mô hình miền; bản thân nó không thay thế việc khám phá nghiệp vụ.
+The Domain Model does not need to know HTTP, SQL, or message broker structures. The Application Layer coordinates use cases. Infrastructure implements ports and technical details. This separation supports the domain model; by itself, it does not replace business discovery.
 
-### 13.1. Application Service không nên trở thành “domain god service”
+### 13.1. Application Services Should Not Become "Domain God Services"
 
-Nếu một Application Service chứa mọi quy tắc giá, chiết khấu, tồn kho, trạng thái và quyền hủy, nó trở thành nơi sở hữu giả tạo nhiều khái niệm. Hãy chuyển từng quy tắc về Aggregate, Value Object, Policy hoặc Domain Service phù hợp.
+If an Application Service holds all pricing, discount, inventory, status, and cancellation authority rules, it becomes an artificial owner of many concepts. Move each rule into the appropriate Aggregate, Value Object, Policy, or Domain Service.
 
-### 13.2. Repository không phải nơi chứa mọi query nghiệp vụ
+### 13.2. Repositories Are Not Places for Every Business Query
 
-Repository thường tải và lưu Aggregate Root. Truy vấn phục vụ màn hình hoặc báo cáo có thể dùng Query Service và projection. Đưa mọi điều kiện nghiệp vụ vào Repository implementation khiến domain model khó nhìn thấy và làm lộ chi tiết persistence.
+Repositories typically load and save Aggregate Roots. Queries serving screens or reports can use Query Services and projections. Putting all business conditions into Repository implementations obscures the domain model and leaks persistence details.
 
-### 13.3. Mapper không phải mô hình miền
+### 13.3. Mappers Are Not the Domain Model
 
-Mapper chuyển đổi giữa DTO, persistence model hoặc contract ngoài. Nó cần thiết ở ranh giới, nhưng việc chuyển OrderRequest thành OrderEntity không tự tạo ra một mô hình Order có hành vi.
+Mappers translate between DTOs, persistence models, or external contracts. They are necessary at boundaries, yet converting `OrderRequest` to `OrderEntity` does not create a behavioral `Order` model.
 
-## 14. Khi nào chưa cần mô hình miền sâu?
+## 14. When Is a Deep Domain Model Not Yet Needed?
 
-DDD không phải lý do để biến mọi ứng dụng thành domain model nhiều lớp. Với một chức năng CRUD đơn giản, ít quy tắc, ít trạng thái và không có logic cạnh tranh, mô hình dữ liệu cùng service đơn giản có thể phù hợp.
+DDD is not a reason to turn every application into a multi-layered domain model. For simple CRUD functionality with few rules, few states, and no concurrency contention, a simple data model and service may fit well.
 
-Một số dấu hiệu có thể chưa cần đầu tư nhiều:
+Signs heavy investment may not yet be needed:
 
-- Dữ liệu chủ yếu được tạo, đọc, sửa và xóa theo form.
-- Không có invariant đáng kể ngoài validation field.
-- Không có nhiều trạng thái hoặc chính sách thay đổi theo ngữ cảnh.
-- Không có thuật ngữ chuyên biệt hoặc quyết định nghiệp vụ phức tạp.
-- Quy tắc ổn định, phổ biến và có thể dùng giải pháp tiêu chuẩn.
+- Data is mainly created, read, updated, and deleted via forms.
+- There are no significant invariants beyond field validation.
+- There are few states or context-dependent policies.
+- There is no specialized terminology or complex business decisioning.
+- Rules are stable, standard, and served well by off-the-shelf patterns.
 
-Nếu độ phức tạp tăng, mô hình có thể được làm sâu dần. Không cần dự đoán mọi yêu cầu tương lai và tạo abstraction trước khi có hiểu biết.
+If complexity grows, the model can be deepened incrementally. Do not predict every future requirement and build abstractions before understanding exists.
 
-## 15. Các dấu hiệu mô hình cần được làm sâu hơn
+## 15. Signs a Model Needs Deepening
 
-Hãy xem xét cải thiện domain model khi:
+Consider improving the domain model when:
 
-- Cùng một quy tắc được lặp lại ở nhiều controller hoặc service.
-- Một thay đổi nghiệp vụ buộc sửa nhiều nơi không liên quan.
-- Người phát triển phải đọc nhiều file mới hiểu một quyết định.
-- Trạng thái được biểu diễn bằng chuỗi hoặc boolean khó kiểm soát.
-- Các kiểu primitive mang nhiều ý nghĩa khác nhau nhưng bị dùng thay thế cho nhau.
-- Chuyên gia nghiệp vụ dùng thuật ngữ mà code không có khái niệm tương ứng.
-- Nhiều ngoại lệ được xử lý bằng điều kiện lồng nhau.
-- Không rõ Aggregate hoặc context nào sở hữu một invariant.
-- Test kiểm tra implementation thay vì quy tắc nghiệp vụ.
+- The same rule is repeated across multiple controllers or services.
+- One business change forces edits across unrelated places.
+- Developers must read many files just to understand one decision.
+- Status is represented by unconstrained strings or booleans.
+- Primitives carrying distinct meanings are used interchangeably.
+- Domain experts use terms missing from the codebase.
+- Many exceptions are handled via nested conditionals.
+- It is unclear which Aggregate or context owns an invariant.
+- Tests verify implementation details instead of business rules.
 
-Không phải mọi dấu hiệu đều cần tạo thêm class. Có thể chỉ cần đổi tên, gom một hàm, đưa invariant vào Aggregate hoặc làm rõ một trạng thái.
+Not every sign demands creating more classes. Sometimes renaming, extracting a function, moving an invariant into an Aggregate, or clarifying a state is enough.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-- **Đồng nhất nhiều tầng với mô hình sâu:** layering giải quyết cấu trúc kỹ thuật, không tự diễn đạt nghiệp vụ.
-- **Chuyển mọi danh từ thành class:** tạo object không có identity, quy tắc hoặc ý nghĩa riêng.
-- **Tạo interface cho mọi class:** abstraction không có ngữ nghĩa chỉ làm tăng số file.
-- **Đổi tên Service nhưng giữ nguyên logic if/else:** vị trí code thay đổi, mô hình không sâu hơn.
-- **Để Entity chỉ có getter/setter:** trạng thái có thể bị thay đổi từ nhiều nơi.
-- **Đưa mọi logic vào Aggregate Root:** Aggregate phình to và trở thành god object; cần xác định đúng boundary.
-- **Đưa mọi logic vào Domain Service:** service chung trở thành nơi chứa quy tắc không có chủ sở hữu.
-- **Dùng một mô hình toàn cục cho mọi Bounded Context:** các thuật ngữ có nghĩa khác nhau bị ép vào cùng cấu trúc.
-- **Tạo Value Object cho mọi primitive:** tăng boilerplate nếu không có ngữ nghĩa hoặc invariant bổ sung.
-- **Mô hình hóa theo cấu trúc database:** bảng và cột quyết định domain concept thay vì quy tắc nghiệp vụ.
-- **Mô hình hóa theo API nhà cung cấp:** DTO bên ngoài xâm nhập ngôn ngữ nội bộ.
-- **Thiết kế quá sớm:** abstraction dựa trên giả định thay vì ví dụ và hiểu biết đã xác nhận.
-- **Bỏ qua ví dụ ngoại lệ:** mô hình chỉ xử lý happy path và thất bại khi quy tắc thực tế xuất hiện.
-- **Không cập nhật Ubiquitous Language:** code và cách chuyên gia gọi tên nghiệp vụ dần lệch nhau.
-- **Làm sâu mọi subdomain như nhau:** đầu tư không tương xứng với giá trị và độ phức tạp.
+- **Equating many layers with a deep model:** layering solves technical structure without expressing the business on its own.
+- **Turning every noun into a class:** creates objects lacking identity, rules, or distinct meaning.
+- **Creating an interface for every class:** meaningless abstractions only add files.
+- **Renaming a Service while keeping `if`/`else` logic:** file location changes, the model gets no deeper.
+- **Leaving Entities as getters/setters only:** state can be mutated from anywhere.
+- **Putting all logic in the Aggregate Root:** the Aggregate bloats into a god object; proper boundaries are needed.
+- **Putting all logic in a Domain Service:** a generic service becomes a dumping ground for unowned rules.
+- **Using one global model across all Bounded Contexts:** terms with different meanings are forced into the same structure.
+- **Creating Value Objects for every primitive:** adds boilerplate if no semantics or invariants are gained.
+- **Modeling around database structure:** tables and columns dictate domain concepts instead of business rules.
+- **Modeling around vendor APIs:** external DTOs leak into internal language.
+- **Designing too early:** abstractions rest on assumptions rather than confirmed examples and understanding.
+- **Ignoring exception examples:** the model handles only the happy path and fails when real rules surface.
+- **Failing to update Ubiquitous Language:** code and how experts name business concepts drift apart.
+- **Deepening every subdomain equally:** investment fails to match value and complexity.
 
-## 17. Quy trình đánh giá một mô hình có thực sự sâu
+## 17. Process for Evaluating Whether a Model Is Truly Deep
 
-Có thể dùng các câu hỏi sau khi review:
+Use these questions during reviews:
 
-1. Mô hình có những khái niệm nào mà chuyên gia nghiệp vụ nhận ra và sử dụng?
-2. Mỗi khái niệm có định nghĩa và ví dụ rõ không?
-3. Các hành vi có tên theo ý định nghiệp vụ không?
-4. Invariant được bảo vệ ở đâu và có thể bị bỏ qua qua đường gọi khác không?
-5. Các trạng thái và chuyển đổi có thể diễn đạt rõ không?
-6. Có sự phân biệt nào trong ngôn ngữ nghiệp vụ đang bị gộp thành cùng một primitive?
-7. Policy hoặc Specification có tên có giúp loại bỏ logic lặp không?
-8. Aggregate Boundary có dựa trên invariant hay chỉ dựa trên quan hệ object?
-9. Bounded Context có ranh giới ngôn ngữ rõ không?
-10. Tầng kỹ thuật có đang làm rò rỉ framework hoặc DTO vào domain model không?
-11. Test có thể đọc như ví dụ nghiệp vụ không?
-12. Có abstraction nào không có người dùng hoặc không diễn đạt quy tắc nào không?
+1. Which concepts in the model do domain experts recognize and use?
+2. Does each concept have a clear definition and examples?
+3. Are behaviors named after business intent?
+4. Where are invariants protected, and can they be bypassed through another call path?
+5. Are states and transitions clearly expressed?
+6. Are distinct business-language concepts conflated into the same primitive?
+7. Do named Policies or Specifications eliminate duplicated logic?
+8. Are Aggregate Boundaries driven by invariants rather than object references?
+9. Do Bounded Contexts have clear language boundaries?
+10. Are technical layers leaking frameworks or DTOs into the domain model?
+11. Can tests be read like business examples?
+12. Are there any abstractions with no users or expressing no rules?
 
-### 17.1. Bảng đánh giá nhanh
+### 17.1. Quick Assessment Table
 
-| Khía cạnh | Mô hình còn nông | Mô hình có chiều sâu |
+| Dimension | Shallow Model | Model with Depth |
 |---|---|---|
-| Ngôn ngữ | Tên kỹ thuật hoặc tên chung | Thuật ngữ miền đã được thống nhất |
-| Trạng thái | String/boolean tự do | Trạng thái và chuyển đổi hợp lệ |
-| Quy tắc | If/else phân tán | Invariant, policy hoặc specification có chủ sở hữu |
-| Hành vi | Setter và CRUD tổng quát | Phương thức diễn đạt ý định nghiệp vụ |
-| Kiểu dữ liệu | Primitive dùng cho nhiều ý nghĩa | Value Object khi có ngữ nghĩa và quy tắc |
-| Ranh giới | Theo bảng hoặc object graph | Theo invariant và quyền sở hữu |
-| Kiểm thử | Mock nhiều tầng và kiểm tra implementation | Scenario kiểm tra quyết định miền |
-| Thay đổi | Một quy tắc phải sửa nhiều nơi | Quy tắc có nơi được mô hình hóa rõ |
+| Language | Technical or generic names | Agreed domain terminology |
+| State | Free-form strings/booleans | Valid states and transitions |
+| Rules | Scattered `if`/`else` | Invariants, policies, or specifications with clear owners |
+| Behavior | Setters and generic CRUD | Methods expressing business intent |
+| Data types | Primitives overloaded for multiple meanings | Value Objects where semantics and rules apply |
+| Boundaries | Driven by tables or object graphs | Driven by invariants and ownership |
+| Testing | Heavy multi-layer mocks checking implementation | Scenarios verifying domain decisions |
+| Change | One rule requires editing many places | Rules live in clearly modeled locations |
 
-Đây là công cụ thảo luận, không phải thang điểm cứng. Một mô hình đơn giản vẫn có thể là lựa chọn tốt nếu nghiệp vụ thực sự đơn giản.
+This is a discussion tool, not a rigid scorecard. A simple model can still be the right choice if the business truly is simple.
 
-## 18. Checklist phát triển mô hình sâu
+## 18. Checklist for Developing a Deep Model
 
-Trước khi hoàn thiện một phần domain model, hãy kiểm tra:
+Before finalizing part of a domain model, check:
 
-- [ ] Bounded Context và vấn đề nghiệp vụ đang giải quyết đã rõ.
-- [ ] Thuật ngữ được xác nhận với chuyên gia nghiệp vụ.
-- [ ] Những khái niệm gần nhau nhưng khác ý nghĩa đã được phân biệt.
-- [ ] Quy tắc được mô tả bằng ví dụ bình thường, biên và thất bại.
-- [ ] Entity, Value Object và Aggregate được chọn theo ngữ nghĩa, identity và invariant.
-- [ ] Hành vi nghiệp vụ nằm ở nơi sở hữu trạng thái và quy tắc.
-- [ ] Policy hoặc Domain Service có tên khi thực sự diễn đạt một quyết định miền.
-- [ ] Application Service tập trung điều phối use case và transaction.
-- [ ] Repository và Adapter che giấu chi tiết persistence/tích hợp.
-- [ ] Không tạo abstraction chỉ để tăng số class hoặc interface.
-- [ ] Không ép một mô hình chung lên nhiều Bounded Context.
-- [ ] Test mô tả được quy tắc bằng ngôn ngữ nghiệp vụ.
-- [ ] Mô hình được tinh chỉnh khi xuất hiện hiểu biết mới.
-- [ ] Mức đầu tư tương xứng với vai trò của subdomain.
+- [ ] The Bounded Context and business problem being solved are clear.
+- [ ] Terms have been confirmed with domain experts.
+- [ ] Closely related concepts with different meanings are distinguished.
+- [ ] Rules are described with normal, boundary, and failure examples.
+- [ ] Entities, Value Objects, and Aggregates are chosen by semantics, identity, and invariants.
+- [ ] Business behavior sits where state and rules are owned.
+- [ ] Policies or Domain Services are named when they genuinely express a domain decision.
+- [ ] Application Services focus on orchestrating use cases and transactions.
+- [ ] Repositories and Adapters hide persistence/integration details.
+- [ ] Abstractions are not created solely to increase class or interface count.
+- [ ] One shared model is not forced onto multiple Bounded Contexts.
+- [ ] Tests describe rules in the business language.
+- [ ] The model is refined as new understanding emerges.
+- [ ] Modeling investment matches the subdomain's role.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Mô hình sâu khác với kiến trúc có nhiều tầng kỹ thuật ở điểm nào?
-2. Vì sao nhiều Controller, Service, Repository và Mapper chưa chứng minh rằng domain model sâu?
-3. Anemic Domain Model là gì và khi nào nó trở thành vấn đề?
-4. Ubiquitous Language giúp mô hình sâu như thế nào?
-5. Vì sao không nên chuyển mọi danh từ trong tài liệu thành class?
-6. Khi nào một primitive nên trở thành Value Object?
-7. Invariant nên được bảo vệ ở đâu và vì sao không nên chỉ kiểm tra trong controller?
-8. Domain Service, Policy và Specification khác nhau về mục đích ra sao?
-9. Strategic Design giúp đặt mô hình sâu đúng Bounded Context như thế nào?
-10. Vì sao cùng một thuật ngữ có thể có ý nghĩa khác nhau giữa Catalog, Ordering và Billing?
-11. Event Storming và Example Mapping hỗ trợ khám phá mô hình ra sao?
-12. Làm thế nào nhận ra một abstraction có sức giải thích thay vì chỉ là lớp chuyển tiếp?
-13. Khi nào một ứng dụng CRUD chưa cần mô hình miền phức tạp?
-14. Những dấu hiệu nào cho thấy quy tắc nghiệp vụ đang bị phân tán?
+1. How does a deep model differ from an architecture with many technical layers?
+2. Why do having many Controllers, Services, Repositories, and Mappers not prove a domain model is deep?
+3. What is an Anemic Domain Model, and when does it become a problem?
+4. How does Ubiquitous Language help build a deep model?
+5. Why should you not turn every noun in documentation into a class?
+6. When should a primitive become a Value Object?
+7. Where should invariants be protected, and why should they not be checked only in controllers?
+8. How do Domain Service, Policy, and Specification differ in purpose?
+9. How does Strategic Design help place deep models in the right Bounded Context?
+10. Why can the same term mean different things across Catalog, Ordering, and Billing?
+11. How do Event Storming and Example Mapping support model discovery?
+12. How do you recognize an explanatory abstraction versus a mere pass-through wrapper?
+13. When does a CRUD application not yet need a complex domain model?
+14. What signs indicate that business rules are scattered?
 
-## Kết luận
+## Conclusion
 
-Mô hình sâu thể hiện chiều sâu hiểu biết nghiệp vụ: khái niệm được gọi đúng tên, quyết định được diễn đạt rõ, invariant có nơi bảo vệ và các trường hợp ngoại lệ có thể kiểm chứng. Nhiều tầng kỹ thuật giúp tổ chức code và cô lập hạ tầng, nhưng không tự tạo ra những hiểu biết đó.
+A deep model demonstrates depth of business understanding: concepts are accurately named, decisions are clearly expressed, invariants have designated protectors, and exception cases are verifiable. Many technical layers help organize code and isolate infrastructure, yet they do not create that understanding on their own.
 
-Hãy bắt đầu từ ngôn ngữ và ví dụ của chuyên gia, tìm ra các phân biệt có ý nghĩa, rồi mô hình hóa hành vi và quy tắc trong đúng Bounded Context. Dùng Entity, Value Object, Aggregate, Policy, Domain Service và Domain Event khi chúng giúp diễn đạt miền tốt hơn. Giữ Application Service, Repository và Adapter làm đúng nhiệm vụ kỹ thuật của chúng. Mô hình sâu không phải mô hình có nhiều class nhất; đó là mô hình giúp đội ngũ hiểu và thay đổi nghiệp vụ một cách chính xác hơn.
+Start from the expert's language and examples, identify meaningful distinctions, and model behavior and rules inside the right Bounded Context. Use Entities, Value Objects, Aggregates, Policies, Domain Services, and Domain Events when they help express the domain better. Keep Application Services, Repositories, and Adapters focused on their technical responsibilities. A deep model is not the model with the most classes; it is the model that helps the team understand and evolve the business more accurately.

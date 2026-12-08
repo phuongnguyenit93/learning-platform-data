@@ -1,34 +1,34 @@
-# Sao chép tài nguyên có lọc và tách tệp văn bản khỏi tệp nhị phân
+# Copying Resources with Filtering and Separating Text Files from Binary Files
 
-Trong một dự án Java, thư mục tài nguyên thường chứa nhiều loại tệp: cấu hình `.properties`, XML, HTML, văn bản hướng dẫn, hình ảnh, phông chữ và các tệp nhị phân khác. Khi tạo gói phát hành, ta thường cần sao chép các tệp này sang thư mục đầu ra. Một số tệp văn bản cần thay placeholder bằng giá trị của build, chẳng hạn phiên bản ứng dụng hoặc địa chỉ dịch vụ. Các tệp nhị phân cần được sao chép nguyên vẹn.
+In a Java project, the resources directory typically contains many kinds of files: `.properties` configs, XML, HTML, documentation text, images, fonts, and other binary files. When creating a release package, these files usually need to be copied to an output directory. Some text files need placeholders replaced with build values, such as the application version or service URL. Binary files must be copied intact.
 
-Apache Ant cung cấp task `<copy>` cùng các cơ chế lọc nội dung:
+Apache Ant provides the `<copy>` task along with content-filtering mechanisms:
 
-- `filterset` thay thế token trong nội dung tệp, ví dụ `@APP_VERSION@` thành `1.2.0`.
-- `filterchain` áp dụng một chuỗi bộ lọc để biến đổi nội dung khi sao chép.
-- Thuộc tính `filtering="true"` bật bộ lọc toàn cục được khai báo bằng task `<filter>`.
+- `filterset` replaces tokens in file content, such as `@APP_VERSION@` with `1.2.0`.
+- `filterchain` applies a chain of filters to transform content during copying.
+- The `filtering="true"` attribute enables global filters declared with the `<filter>` task.
 
-Điểm quan trọng là phải xác định rõ tệp nào là văn bản cần lọc và tệp nào là nhị phân cần giữ nguyên. Nếu áp dụng bộ lọc văn bản lên ảnh, tệp JAR, PDF hoặc dữ liệu nhị phân khác, nội dung có thể bị thay đổi và tệp đầu ra không còn sử dụng được.
+The critical point is clearly identifying which files are text to be filtered and which files are binary to be kept intact. If text filtering is applied to images, JAR files, PDFs, or other binary data, the contents may be altered and the output files may become unusable.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Sao chép tài nguyên bằng task `<copy>` và FileSet.
-- Thay token trong tệp văn bản bằng `filterset`.
-- Dùng bộ lọc toàn cục qua `<filter>` và `filtering="true"`.
-- Biến đổi nội dung bằng `filterchain`.
-- Tách riêng bước sao chép văn bản và nhị phân.
-- Tổ chức include/exclude để tránh lọc nhầm ảnh, font, archive hoặc tệp thực thi.
+- Copy resources using the `<copy>` task and FileSet.
+- Replace tokens in text files using `filterset`.
+- Use global filters via `<filter>` and `filtering="true"`.
+- Transform content using `filterchain`.
+- Separate text and binary copy steps.
+- Organize include/exclude rules to avoid accidentally filtering images, fonts, archives, or executables.
 
-## 1. Sao chép tài nguyên bằng task `<copy>`
+## 1. Copying Resources with the `<copy>` Task
 
-Task `<copy>` sao chép một tệp hoặc một nhóm tài nguyên đến vị trí đích. Với một tệp cụ thể, có thể dùng thuộc tính `file` và `tofile`:
+The `<copy>` task copies a single file or a group of resources to a destination location. For a specific file, use the `file` and `tofile` attributes:
 
 ```xml
 <copy file="src/config/app.properties"
       tofile="build/config/app.properties" />
 ```
 
-Với nhiều tệp, dùng `fileset` và chỉ định thư mục đích bằng `todir`:
+For multiple files, use `fileset` and specify the target directory with `todir`:
 
 ```xml
 <copy todir="build/resources">
@@ -38,9 +38,9 @@ Với nhiều tệp, dùng `fileset` và chỉ định thư mục đích bằng 
 </copy>
 ```
 
-FileSet chọn các tệp bên dưới `src/main/resources`. Task copy giữ cấu trúc đường dẫn tương đối khi đặt chúng vào `build/resources`.
+FileSet selects files under `src/main/resources`. The copy task preserves the relative directory structure when placing them in `build/resources`.
 
-Ví dụ, nếu nguồn có cấu trúc:
+For example, if the source has the structure:
 
 ```text
 src/main/resources/
@@ -51,7 +51,7 @@ src/main/resources/
     └── logo.png
 ```
 
-thì thư mục đích có cấu trúc tương ứng:
+then the destination directory has the corresponding structure:
 
 ```text
 build/resources/
@@ -62,9 +62,9 @@ build/resources/
     └── logo.png
 ```
 
-### 1.1. Chọn tệp bằng `include` và `exclude`
+### 1.1. Selecting Files with `include` and `exclude`
 
-FileSet cho phép chọn tệp theo mẫu tên hoặc đường dẫn. Ví dụ, chỉ sao chép XML và properties:
+FileSet lets you select files by name or path patterns. For example, copying only XML and properties files:
 
 ```xml
 <copy todir="build/config">
@@ -76,24 +76,24 @@ FileSet cho phép chọn tệp theo mẫu tên hoặc đường dẫn. Ví dụ,
 </copy>
 ```
 
-Mẫu `**/*.xml` chọn tệp XML ở mọi cấp thư mục; `**/*.properties` chọn tệp properties; `exclude` loại các tệp nằm trong thư mục `local` ở bất kỳ cấp nào.
+The pattern `**/*.xml` selects XML files at any directory level; `**/*.properties` selects properties files; `exclude` omits files under any `local` directory at any depth.
 
-Các mẫu được tính tương đối với thư mục `dir` của FileSet. Khi tách nhóm văn bản và nhị phân, hãy dùng các mẫu cụ thể thay vì chọn toàn bộ `**/*` rồi áp dụng bộ lọc văn bản cho tất cả.
+Patterns are evaluated relative to the FileSet's `dir` directory. When separating text and binary groups, use specific patterns instead of selecting everything with `**/*` and applying text filtering to all of them.
 
-### 1.2. Các thuộc tính thường dùng của `copy`
+### 1.2. Common Attributes of `copy`
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `file` | Tệp nguồn cụ thể cần sao chép. |
-| `tofile` | Đường dẫn của tệp đích khi sao chép một nguồn thành một tệp. |
-| `todir` | Thư mục đích khi sao chép một hoặc nhiều nguồn. |
-| `overwrite` | Buộc ghi đè tệp đích nếu tệp nguồn đã tồn tại. |
-| `preservelastmodified` | Giữ thời điểm sửa đổi của tệp nguồn cho tệp đích. |
-| `flatten` | Bỏ cấu trúc thư mục tương đối khi sao chép vào thư mục đích. |
-| `filtering` | Bật các bộ lọc toàn cục được khai báo bằng task `<filter>`. |
-| `failonerror` | Quyết định build có thất bại khi thao tác sao chép gặp lỗi hay không. |
+| `file` | Specific source file to copy. |
+| `tofile` | Path of the destination file when copying a single source to a single file. |
+| `todir` | Destination directory when copying one or more sources. |
+| `overwrite` | Forces overwriting destination files even if the destination is newer or already exists. |
+| `preservelastmodified` | Preserves the source file's modification timestamp on the destination file. |
+| `flatten` | Strips the relative directory structure when copying into the destination directory. |
+| `filtering` | Enables global filters declared with the `<filter>` task. |
+| `failonerror` | Controls whether the build fails if the copy operation encounters an error. |
 
-Ví dụ:
+Example:
 
 ```xml
 <copy todir="build/resources"
@@ -105,13 +105,13 @@ Ví dụ:
 </copy>
 ```
 
-`overwrite="true"` hữu ích khi muốn cập nhật đầu ra theo nguồn trong mỗi lần build. `preservelastmodified="true"` giữ lại timestamp của nguồn, có thể hữu ích với công cụ phía sau dựa vào thời điểm sửa đổi.
+`overwrite="true"` is useful when you want the output refreshed from source on every build. `preservelastmodified="true"` preserves the source timestamp, which can help downstream tools that rely on modification times.
 
-## 2. Lọc token trong tệp văn bản bằng `filterset`
+## 2. Filtering Tokens in Text Files with `filterset`
 
-FilterSet thay thế các token trong nội dung tệp. Theo mặc định, token được bao quanh bởi dấu `@` ở hai phía.
+FilterSet replaces tokens in file contents. By default, tokens are surrounded by `@` characters on both sides.
 
-Ví dụ, tệp nguồn `src/main/resources/app.properties` có nội dung:
+For example, the source file `src/main/resources/app.properties` contains:
 
 ```properties
 app.name=SampleApp
@@ -119,7 +119,7 @@ app.version=@APP_VERSION@
 api.baseUrl=@API_BASE_URL@
 ```
 
-Trong buildfile, khai báo các giá trị cần thay:
+In the buildfile, declare the replacement values:
 
 ```xml
 <copy todir="build/resources">
@@ -133,7 +133,7 @@ Trong buildfile, khai báo các giá trị cần thay:
 </copy>
 ```
 
-Tệp đầu ra có nội dung:
+The output file has the content:
 
 ```properties
 app.name=SampleApp
@@ -141,17 +141,17 @@ app.version=1.2.0
 api.baseUrl=https://api.example.com
 ```
 
-Trong đó:
+Where:
 
-- `token` là tên token, không cần ghi dấu `@` bao quanh.
-- `value` là nội dung thay thế.
-- `filterset` chứa một hoặc nhiều cặp token/value.
+- `token` is the token name, without the surrounding `@` delimiters.
+- `value` is the replacement content.
+- `filterset` holds one or more token/value pairs.
 
-FilterSet được đặt bên trong task copy nên các tệp được task xử lý sẽ nhận phép thay thế tương ứng. Vì vậy, cần giới hạn FileSet ở những tệp văn bản thực sự cần thay token.
+FilterSet is nested inside the copy task, so the files processed by that task receive the corresponding substitutions. Therefore, restrict FileSet to text files that genuinely require token replacement.
 
-### 2.1. Thay đổi dấu phân cách token
+### 2.1. Changing Token Delimiters
 
-Nếu nội dung văn bản đã dùng `@...@` cho mục đích khác, có thể chọn dấu phân cách riêng bằng `begintoken` và `endtoken`:
+If the text content already uses `@...@` for another purpose, custom delimiters can be chosen with `begintoken` and `endtoken`:
 
 ```xml
 <copy todir="build/config">
@@ -165,13 +165,13 @@ Nếu nội dung văn bản đã dùng `@...@` cho mục đích khác, có thể
 </copy>
 ```
 
-Với cấu hình này, nội dung nguồn có thể dùng `${app.version}` và `${build.name}` làm token để Ant thay thế. Hãy chọn dấu phân cách phù hợp với định dạng tệp và các placeholder vốn đã được ứng dụng sử dụng.
+With this configuration, the source content can use `${app.version}` and `${build.name}` as tokens for Ant to replace. Choose delimiters appropriate for the file format and any placeholders already used by the application.
 
-### 2.2. Nạp token từ tệp cấu hình
+### 2.2. Loading Tokens from a Configuration File
 
-Không nhất thiết phải viết tất cả token trong `build.xml`. Có thể lưu cặp token/value trong một tệp filter:
+Not all tokens have to be written directly inside `build.xml`. Token/value pairs can be stored in a filter file:
 
-Tệp `filters/release.properties`:
+File `filters/release.properties`:
 
 ```properties
 APP_VERSION=1.2.0
@@ -192,13 +192,13 @@ Buildfile:
 </copy>
 ```
 
-`filtersfile` nạp các cặp token/value từ tệp. Cách này giúp tách cấu hình theo môi trường, ví dụ `development.properties`, `staging.properties` và `production.properties`.
+`filtersfile` loads token/value pairs from a file. This helps separate configuration by environment, such as `development.properties`, `staging.properties`, and `production.properties`.
 
-Hãy quản lý các tệp filter như dữ liệu cấu hình thông thường. Không đưa mật khẩu, token truy cập hoặc khóa bí mật vào tệp được commit công khai hoặc vào nội dung đầu ra không được bảo vệ.
+Manage filter files as regular configuration data. Do not place passwords, access tokens, or secret keys in publicly committed files or unprotected outputs.
 
-### 2.3. Dùng property của Ant làm giá trị thay thế
+### 2.3. Using Ant Properties as Replacement Values
 
-Giá trị thay thế có thể lấy từ property đã được khai báo:
+Replacement values can be drawn from already declared properties:
 
 ```xml
 <project name="filtered-copy" default="copy-text">
@@ -219,19 +219,19 @@ Giá trị thay thế có thể lấy từ property đã được khai báo:
 </project>
 ```
 
-Có thể truyền giá trị khác từ dòng lệnh:
+Different values can be passed from the command line:
 
 ```bash
 ant -Dapp.version=2.5.0 -Dapi.base.url=https://staging.example.com copy-text
 ```
 
-Do property thông thường của Ant chỉ được đặt một lần, giá trị truyền bằng `-D` đã tồn tại trước khi các giá trị mặc định trong buildfile được xử lý và sẽ được giữ lại.
+Because standard Ant properties are set only once, values passed via `-D` already exist before the default values in the buildfile are evaluated and are therefore preserved.
 
-## 3. Bộ lọc toàn cục: `<filter>` và `filtering="true"`
+## 3. Global Filters: `<filter>` and `filtering="true"`
 
-Task `<filter>` khai báo một cặp token/value trong bộ lọc toàn cục của project. Task `<copy>` chỉ áp dụng các bộ lọc toàn cục đó khi bật `filtering="true"`.
+The `<filter>` task declares a token/value pair in the project's global filter set. The `<copy>` task applies those global filters only when `filtering="true"` is enabled.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="global-filter-demo" default="copy-config">
@@ -249,22 +249,22 @@ Ví dụ:
 </project>
 ```
 
-Các tệp nguồn có thể chứa `@APP_VERSION@` hoặc `@BUILD_LABEL@`. Khi task copy chạy với `filtering="true"`, Ant áp dụng bộ lọc toàn cục và thay token tương ứng.
+Source files can contain `@APP_VERSION@` or `@BUILD_LABEL@`. When the copy task runs with `filtering="true"`, Ant applies the global filters and replaces the matching tokens.
 
-Phân biệt hai cách khai báo:
+Distinguishing the two declaration styles:
 
-| Cơ chế | Phạm vi | Cách bật |
+| Mechanism | Scope | How Enabled |
 |---|---|---|
-| `<filter>` | Khai báo token/value toàn cục trong project. | Task copy đặt `filtering="true"` để áp dụng bộ lọc toàn cục. |
-| `<filterset>` lồng trong `<copy>` | Bộ token/value gắn với task copy cụ thể. | Khai báo trực tiếp bên trong task. |
+| `<filter>` | Declares global token/value pairs across the project. | Copy task sets `filtering="true"` to apply global filters. |
+| Nested `<filterset>` in `<copy>` | Token/value set bound to a specific copy task. | Declared directly inside the task. |
 
-Với cấu hình theo môi trường hoặc theo từng nhóm tệp, FilterSet lồng trong task thường giúp phạm vi áp dụng dễ nhìn hơn. Bộ lọc toàn cục phù hợp khi nhiều task copy cần cùng một tập token.
+For environment-specific or file-group-specific configuration, a nested FilterSet usually makes the scope easier to see. Global filters are convenient when multiple copy tasks need the exact same set of tokens.
 
-## 4. Biến đổi nội dung bằng `filterchain`
+## 4. Transforming Content with `filterchain`
 
-FilterSet tập trung vào thay token. `filterchain` là chuỗi các bộ lọc nội dung (FilterReader) được áp dụng khi task đọc dữ liệu. Nó phù hợp với những phép biến đổi văn bản như thay token, mở rộng property, chọn dòng hoặc xử lý khoảng trắng.
+FilterSet focuses on token replacement. `filterchain` is a sequence of content filters (FilterReaders) applied as a task reads data. It suits text transformations such as token replacement, property expansion, line selection, or whitespace processing.
 
-Ví dụ dùng `replacetokens` trong filterchain:
+Example using `replacetokens` inside a filterchain:
 
 ```xml
 <copy todir="build/config">
@@ -280,13 +280,13 @@ Ví dụ dùng `replacetokens` trong filterchain:
 </copy>
 ```
 
-Với `replacetokens`, token mặc định được bao quanh bằng `@`. Ví dụ, `@APP_VERSION@` được thay bằng giá trị property `app.version`.
+With `replacetokens`, tokens are surrounded by `@` by default. For example, `@APP_VERSION@` is replaced by the value of the `app.version` property.
 
-### 4.1. Mở rộng property trong nội dung bằng `expandproperties`
+### 4.1. Expanding Properties in Content with `expandproperties`
 
-Nếu tệp nguồn chứa trực tiếp cú pháp `${property.name}`, có thể dùng bộ lọc `<expandproperties/>`:
+If source files directly contain `${property.name}` syntax, the `<expandproperties/>` filter can be used:
 
-Tệp nguồn `src/config/app.properties`:
+Source file `src/config/app.properties`:
 
 ```properties
 app.version=${app.version}
@@ -311,20 +311,20 @@ Buildfile:
 </target>
 ```
 
-Kết quả trong tệp đích:
+Result in the destination file:
 
 ```properties
 app.version=2.4.1
 app.environment=staging
 ```
 
-Chỉ dùng `expandproperties` cho tệp văn bản có chủ đích chứa property reference của Ant. Nếu nội dung cần giữ nguyên `${...}` để ứng dụng khác xử lý, không áp dụng bộ lọc này cho tệp đó.
+Use `expandproperties` only for text files intentionally containing Ant property references. If the content needs to keep `${...}` intact for another application to process, do not apply this filter to that file.
 
-### 4.2. Kết hợp nhiều bộ lọc theo thứ tự
+### 4.2. Combining Multiple Filters in Order
 
-Một filterchain có thể chứa nhiều bộ lọc. Chúng được khai báo theo thứ tự xử lý, nên đầu ra của bộ lọc trước trở thành đầu vào của bộ lọc sau.
+A filterchain can contain multiple filters. They are declared in processing order, so the output of one filter becomes the input to the next.
 
-Ví dụ:
+Example:
 
 ```xml
 <copy todir="build/config">
@@ -340,34 +340,34 @@ Ví dụ:
 </copy>
 ```
 
-Trong ví dụ, Ant thay token trước, sau đó `striplinebreaks` loại các ký tự xuống dòng theo hành vi của bộ lọc. Bộ lọc thứ hai vì vậy nhận nội dung đã được thay token. Chỉ thêm những bước biến đổi thật sự cần thiết; một filterchain quá dài có thể khiến việc hiểu kết quả khó hơn.
+In the example, Ant replaces tokens first, and then `striplinebreaks` removes line breaks according to the filter's behavior. Thus the second filter receives content whose tokens have already been substituted. Add only the transformation steps truly needed; an overly long filterchain can make understanding the output harder.
 
-## 5. Vì sao phải tách tệp văn bản và tệp nhị phân?
+## 5. Why Separate Text Files from Binary Files?
 
-Tệp văn bản biểu diễn nội dung dưới dạng ký tự theo một encoding như UTF-8. Bộ lọc token có thể đọc nội dung, tìm chuỗi và thay thế bằng giá trị khác.
+Text files represent content as characters under an encoding such as UTF-8. Token filters can read the text, locate strings, and replace them with other values.
 
-Tệp nhị phân chứa byte theo định dạng riêng. Các byte có thể biểu diễn pixel ảnh, cấu trúc PDF, dữ liệu nén, lớp Java, âm thanh hoặc phông chữ. Chúng không phải văn bản thông thường.
+Binary files contain bytes in specialized formats. Those bytes may represent image pixels, PDF structures, compressed archives, Java classes, audio, or fonts. They are not plain text.
 
-Ví dụ:
+Examples:
 
-| Nhóm | Ví dụ thường gặp | Có nên áp dụng lọc văn bản? |
+| Category | Common Examples | Should Text Filtering Be Applied? |
 |---|---|---|
-| Văn bản cấu hình | `.properties`, `.xml`, `.yml`, `.json` | Có thể, nếu nội dung có token cần thay. |
-| Văn bản giao diện | `.html`, `.css`, `.js`, `.txt` | Có thể, nếu đã xác định placeholder và phạm vi thay thế. |
-| Mã nguồn | `.java`, `.kt` | Chỉ khi có nhu cầu cụ thể; thường nên biên dịch mã nguồn riêng thay vì thay token tùy tiện. |
-| Hình ảnh | `.png`, `.jpg`, `.gif`, `.ico` | Không. Sao chép nguyên byte. |
-| Archive và thư viện | `.zip`, `.jar`, `.war` | Không. Sao chép nguyên byte hoặc dùng task archive chuyên dụng. |
-| Tài liệu nhị phân | `.pdf`, `.docx`, `.xlsx` | Không. |
-| Font và media | `.woff`, `.ttf`, `.mp3`, `.mp4` | Không. |
-| Bytecode | `.class` | Không. |
+| Configuration text | `.properties`, `.xml`, `.yml`, `.json` | Yes, if the content has tokens to replace. |
+| Frontend text | `.html`, `.css`, `.js`, `.txt` | Yes, if placeholders and replacement scope are well defined. |
+| Source code | `.java`, `.kt` | Only for specific needs; normally compile source separately rather than substituting tokens arbitrarily. |
+| Images | `.png`, `.jpg`, `.gif`, `.ico` | No. Copy bytes verbatim. |
+| Archives and libraries | `.zip`, `.jar`, `.war` | No. Copy bytes verbatim or use dedicated archive tasks. |
+| Binary documents | `.pdf`, `.docx`, `.xlsx` | No. |
+| Fonts and media | `.woff`, `.ttf`, `.mp3`, `.mp4` | No. |
+| Bytecode | `.class` | No. |
 
-Danh sách phần mở rộng chỉ là gợi ý. Một định dạng như SVG thường là XML dạng văn bản, còn một số tệp có phần mở rộng `.dat` có thể là nhị phân. Hãy phân loại dựa trên định dạng và cách sử dụng thực tế, không chỉ dựa vào tên tệp.
+The list of extensions is only a guide. A format like SVG is typically text-based XML, whereas some `.dat` files may be binary. Classify based on actual format and usage, not merely on filename.
 
-Nếu filterset hoặc filterchain được áp dụng lên tệp nhị phân, quá trình đọc và ghi như văn bản có thể làm thay đổi byte, gây hỏng tệp hoặc khiến ứng dụng không đọc được. Vì vậy, tách task copy thành hai nhóm riêng giúp kiểm soát chính xác nhóm nào được lọc.
+If a filterset or filterchain is applied to binary files, reading and writing them as text can alter bytes, corrupting the files or making them unreadable by the application. Therefore, splitting copy tasks into two separate groups ensures precise control over which group is filtered.
 
-## 6. Tách bước sao chép văn bản và nhị phân
+## 6. Separating Text and Binary Copy Steps
 
-Giả sử thư mục tài nguyên có cấu trúc:
+Suppose the resources directory has the structure:
 
 ```text
 src/main/resources/
@@ -385,12 +385,12 @@ src/main/resources/
     └── helper.jar
 ```
 
-Ta chia thành hai target hoặc hai task copy:
+We split it into two targets or two copy tasks:
 
-1. Nhóm văn bản: chọn đúng phần mở rộng cần thay token và áp dụng filterset.
-2. Nhóm nhị phân: chọn ảnh, font, archive và các tệp nhị phân khác; không gắn filterset hoặc filterchain.
+1. Text group: selects only the extensions that require token replacement and applies filterset.
+2. Binary group: selects images, fonts, archives, and other binary files; attaches no filterset or filterchain.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="resource-copy" default="copy-resources" basedir=".">
@@ -440,17 +440,17 @@ Ví dụ:
 </project>
 ```
 
-Target `copy-text-resources` chỉ chọn những phần mở rộng được xem là văn bản và cần thay token. Target `copy-binary-resources` chọn các loại nhị phân và không khai báo bộ lọc. Target `copy-resources` điều phối cả hai bước.
+The `copy-text-resources` target selects only extensions considered text that need token substitution. The `copy-binary-resources` target selects binary types and declares no filters. The `copy-resources` target coordinates both steps.
 
-### 6.1. Vì sao hai task copy dùng cùng thư mục đích?
+### 6.1. Why Do Both Copy Tasks Use the Same Destination Directory?
 
-Hai FileSet có thể chọn các tệp khác nhau nhưng cùng giữ cấu trúc thư mục tương đối. Vì thế, chúng có thể ghi vào cùng `build/resources` mà không làm thay đổi nội dung của nhau, miễn là các mẫu chọn không chồng lấn.
+The two FileSets select disjoint files while preserving the same relative directory structure. Hence, they can write into the same `build/resources` directory without overwriting each other's content, provided the selection patterns do not overlap.
 
-Nếu một tệp có thể khớp cả hai nhóm, cần sửa mẫu hoặc loại trừ rõ ràng để tệp đó chỉ được xử lý theo một cách. Ví dụ, không nên để một tệp `.svg` vừa nằm trong nhóm văn bản cần thay token vừa bị xem là một tệp nhị phân chỉ vì nó được dùng làm hình ảnh. SVG là định dạng XML dạng văn bản; chỉ lọc nó nếu thật sự cần thay placeholder bên trong.
+If a file could match both groups, adjust the patterns or add explicit exclusions so that the file is processed in only one way. For instance, an `.svg` file should not fall into both a filtered text group and a binary group simply because it is used as an image. SVG is a text-based XML format; filter it only if you genuinely need to replace placeholders inside it.
 
-### 6.2. Chọn lọc theo thư mục thay vì phần mở rộng
+### 6.2. Filtering by Directory Instead of Extension
 
-Nếu dự án đã tổ chức tài nguyên thành thư mục riêng, có thể chia theo cấu trúc:
+If the project already organizes resources into separate directories, you can split them by structure:
 
 ```text
 resources/
@@ -462,7 +462,7 @@ resources/
     └── app.woff2
 ```
 
-Khi đó, các FileSet đơn giản hơn:
+Then the FileSets become simpler:
 
 ```xml
 <copy todir="build/resources">
@@ -477,13 +477,13 @@ Khi đó, các FileSet đơn giản hơn:
 </copy>
 ```
 
-Phân nhóm theo thư mục phù hợp khi nhóm tài nguyên có quy tắc xử lý ổn định. Nếu nguồn do nhiều nhóm phát triển quản lý và không thể đổi cấu trúc, phân nhóm bằng `include`/`exclude` theo phần mở rộng có thể thuận tiện hơn.
+Grouping by directory works well when resource groups have stable processing rules. If sources are managed by multiple teams and the directory layout cannot change, grouping by extension with `include`/`exclude` may be more convenient.
 
-## 7. Dùng bộ lọc toàn cục hay FilterSet cục bộ?
+## 7. Global Filters or Local FilterSet?
 
-Hai cơ chế có thể giải quyết cùng nhu cầu thay token, nhưng phạm vi sử dụng khác nhau.
+Both mechanisms solve the same token-replacement need, but their usage scopes differ.
 
-### FilterSet cục bộ
+### Local FilterSet
 
 ```xml
 <copy todir="build/config">
@@ -496,9 +496,9 @@ Hai cơ chế có thể giải quyết cùng nhu cầu thay token, nhưng phạm
 </copy>
 ```
 
-Các token được khai báo ngay tại task copy cần sử dụng chúng. Cách này giúp người đọc nhìn thấy rõ nhóm tệp nào nhận bộ lọc nào.
+Tokens are declared right on the copy task that uses them. This lets readers clearly see which group of files receives which filters.
 
-### Bộ lọc toàn cục
+### Global Filters
 
 ```xml
 <filter token="APP_VERSION" value="${app.version}" />
@@ -510,22 +510,22 @@ Các token được khai báo ngay tại task copy cần sử dụng chúng. Cá
 </copy>
 ```
 
-Các cặp token/value được đăng ký ở cấp project và task copy bật `filtering="true"` để áp dụng chúng. Cách này tiện khi nhiều bước copy cần dùng chung cấu hình.
+Token/value pairs are registered at the project level, and copy tasks enable `filtering="true"` to apply them. This is convenient when multiple copy steps share the same configuration.
 
-| Tiêu chí | FilterSet cục bộ | Bộ lọc toàn cục |
+| Criterion | Local FilterSet | Global Filters |
 |---|---|---|
-| Khai báo | Bên trong task copy. | Bằng task `<filter>` trong project. |
-| Bật lọc | Có FilterSet lồng trong task. | Đặt `filtering="true"` trên copy. |
-| Phạm vi | Task copy cụ thể. | Các task copy bật lọc toàn cục. |
-| Dễ đọc khi | Mỗi nhóm tệp có token khác nhau. | Nhiều task dùng chung token. |
+| Declaration | Inside the copy task. | Using the `<filter>` task in the project. |
+| Enabling filtering | Nesting a FilterSet inside the task. | Setting `filtering="true"` on copy. |
+| Scope | Specific copy task. | Copy tasks with global filtering enabled. |
+| Easier to read when | Each file group has different tokens. | Many tasks share common tokens. |
 
-## 8. Những điều cần chú ý khi thay token
+## 8. Things to Watch Out for When Replacing Tokens
 
-### 8.1. Token có thể xuất hiện ngoài ý muốn
+### 8.1. Tokens May Appear Unintentionally
 
-Nếu token quá chung, ví dụ `@NAME@`, nó có thể xuất hiện trong tài liệu hướng dẫn, ví dụ mã hoặc nội dung người dùng muốn giữ nguyên. Khi đó FilterSet có thể thay cả những vị trí không mong muốn.
+If a token is too generic, such as `@NAME@`, it may appear in documentation, code examples, or user content meant to stay intact. FilterSet could then replace unintended occurrences.
 
-Hãy chọn tên token có ý nghĩa và ít có khả năng trùng, ví dụ:
+Choose meaningful token names unlikely to collide, such as:
 
 ```text
 @APP_RELEASE_VERSION@
@@ -533,42 +533,42 @@ Hãy chọn tên token có ý nghĩa và ít có khả năng trùng, ví dụ:
 @BUILD_COMMIT_ID@
 ```
 
-Chỉ áp dụng filterset cho những tệp có quy ước placeholder rõ ràng.
+Apply filtersets only to files that follow an explicit placeholder convention.
 
-### 8.2. Giá trị thay thế có thể chứa ký tự đặc biệt
+### 8.2. Replacement Values May Contain Special Characters
 
-Giá trị thay thế được ghi vào nội dung tệp. Hãy bảo đảm giá trị phù hợp với định dạng đích. Ví dụ, nếu thay token trong XML, giá trị có dấu `&` hoặc `<` phải được escape theo quy tắc XML; FilterSet không tự bảo đảm giá trị thay thế là XML hợp lệ.
+Replacement values are written directly into file content. Ensure values are valid for the destination format. For example, when replacing a token in XML, a value containing `&` or `<` must be escaped according to XML rules; FilterSet does not automatically guarantee the replacement produces valid XML.
 
-Tương tự, khi thay token trong JSON, giá trị chứa dấu nháy kép, dấu gạch chéo ngược hoặc ký tự điều khiển phải được escape theo cú pháp JSON. Nếu cần tạo JSON, nên dùng giá trị đã được mã hóa phù hợp thay vì đưa trực tiếp chuỗi tùy ý.
+Similarly, when replacing tokens in JSON, values containing double quotes, backslashes, or control characters must be escaped per JSON syntax. If generating JSON, use properly encoded values rather than inserting arbitrary raw strings directly.
 
-### 8.3. Không thay thế placeholder thuộc hệ thống khác
+### 8.3. Do Not Replace Placeholders Belonging to Other Systems
 
-Một số định dạng sử dụng cú pháp riêng như `${ENV_VAR}`, `{{name}}`, `%NAME%` hoặc `@token@`. Nếu một tệp cần giữ placeholder để ứng dụng hoặc nền tảng khác xử lý lúc chạy, đừng áp dụng filterchain hoặc filterset có thể thay placeholder đó.
+Some formats use their own syntax such as `${ENV_VAR}`, `{{name}}`, `%NAME%`, or `@token@`. If a file needs to preserve placeholders for another application or platform to process at runtime, do not apply a filterchain or filterset that would substitute those placeholders.
 
-Ví dụ, nếu cấu hình cần giữ nguyên `${DATABASE_URL}` cho môi trường triển khai, không dùng `expandproperties` trên tệp đó trừ khi Ant thực sự được giao nhiệm vụ thay giá trị này.
+For example, if a configuration needs to keep `${DATABASE_URL}` intact for the deployment environment, do not run `expandproperties` on that file unless Ant is explicitly responsible for substituting that value.
 
-### 8.4. Mã hóa ký tự và nội dung Unicode
+### 8.4. Character Encoding and Unicode Content
 
-Khi lọc văn bản, encoding đầu vào và đầu ra có thể ảnh hưởng đến dấu tiếng Việt và các ký tự Unicode. Hãy thống nhất encoding của tệp nguồn và kiểm tra khả năng cấu hình encoding của task/bộ lọc trong phiên bản Ant đang sử dụng. Không giả định mọi tệp đều là UTF-8 chỉ vì chúng có phần mở rộng `.txt` hoặc `.properties`.
+When filtering text, input and output encodings can affect Vietnamese diacritics and Unicode characters. Standardize source file encoding and check encoding configuration options on the task/filter in your Ant version. Do not assume every file is UTF-8 merely because it has a `.txt` or `.properties` extension.
 
-Nếu tệp nguồn dùng một encoding cũ, cần xác định encoding đó trước khi chuyển đổi hoặc lọc. Khi có thể, chuẩn hóa tệp văn bản của dự án sang UTF-8 để giảm khác biệt giữa các máy build.
+If source files use a legacy encoding, identify that encoding before converting or filtering. Whenever possible, standardize project text files on UTF-8 to minimize differences across build machines.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Token vẫn xuất hiện nguyên dạng trong tệp đích | Token không khớp tên, dấu phân cách khác hoặc bộ lọc toàn cục chưa bật. | Kiểm tra `token`, `begintoken`, `endtoken` và `filtering="true"` nếu dùng global filters. |
-| Token bị thay ở tệp không mong muốn | FileSet chọn quá rộng hoặc bộ lọc được áp dụng cho cả nhóm. | Tách FileSet hoặc task copy theo nhóm văn bản cần lọc. |
-| Ảnh hoặc JAR không mở được sau khi copy | Filterset/filterchain đã xử lý dữ liệu nhị phân như văn bản. | Sao chép nhị phân bằng task riêng không gắn bộ lọc. |
-| Kết quả XML/JSON không hợp lệ | Giá trị thay thế chứa ký tự cần escape theo định dạng đích. | Mã hóa/escape giá trị thay thế theo cú pháp XML hoặc JSON. |
-| Dấu tiếng Việt bị lỗi | Encoding nguồn và cách đọc/ghi không khớp. | Chuẩn hóa UTF-8 và cấu hình encoding phù hợp. |
-| Tệp đích chứa placeholder của hệ thống khác nhưng bị thay mất | Bộ lọc mở rộng cú pháp placeholder mà ứng dụng cần giữ. | Không áp dụng bộ lọc đó cho tệp, hoặc chọn token riêng không trùng cú pháp của ứng dụng. |
-| Tệp đích không cập nhật | Task copy bỏ qua tệp đích đã mới hơn hoặc không cần ghi đè theo cấu hình. | Kiểm tra timestamp và cân nhắc `overwrite="true"` nếu cần. |
-| Tệp bị đặt sai vị trí | Dùng `flatten` hoặc mẫu nguồn không như dự kiến. | Kiểm tra `todir`, cấu trúc FileSet và thuộc tính `flatten`. |
+| Tokens still appear verbatim in destination files | Token name mismatch, different delimiters, or global filtering not enabled. | Check `token`, `begintoken`, `endtoken`, and `filtering="true"` if using global filters. |
+| Tokens replaced in unintended files | FileSet selection is too broad or filters applied to the whole group. | Separate FileSets or copy tasks for the text files that need filtering. |
+| Images or JARs fail to open after copying | Filterset/filterchain processed binary data as text. | Copy binary files in a separate task without any attached filters. |
+| Resulting XML/JSON is invalid | Replacement value contains characters requiring escaping in the target format. | Encode/escape replacement values according to XML or JSON syntax. |
+| Vietnamese characters are garbled | Source encoding and read/write encoding do not match. | Standardize on UTF-8 and configure appropriate encoding attributes. |
+| Placeholders belonging to another system were overwritten | Filter expanded placeholder syntax that the application needs to keep. | Do not apply that filter to the file, or choose distinct tokens that do not collide with the application's syntax. |
+| Destination file does not update | Copy task skipped destination file because it was newer or overwrite was not configured. | Check timestamps and consider `overwrite="true"` if needed. |
+| Files placed in the wrong location | `flatten` used or source pattern behaves unexpectedly. | Check `todir`, FileSet directory structure, and the `flatten` attribute. |
 
-## 10. Ví dụ tổng hợp: cấu hình theo môi trường
+## 10. Complete Example: Environment-Specific Configuration
 
-Giả sử ứng dụng có hai tệp nguồn:
+Suppose an application has two source files:
 
 `src/main/resources/config/app.properties`:
 
@@ -585,7 +585,7 @@ api.url=@API_BASE_URL@
 Welcome to @APP_NAME@ version @APP_VERSION@
 ```
 
-Và thư mục tài nguyên nhị phân:
+And a binary resources directory:
 
 ```text
 src/main/resources/
@@ -645,15 +645,15 @@ Buildfile:
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant -Dapp.version=2.0.0 -Denvironment=production -Dapi.base.url=https://api.example.com prepare-resources
 ```
 
-Tệp `app.properties` và `banner.txt` trong thư mục đích nhận các giá trị thay token. Ảnh và font được sao chép bằng task riêng, không có filterset nên byte nội dung được giữ nguyên.
+The `app.properties` and `banner.txt` files in the destination directory receive the substituted token values. Images and fonts are copied by a separate task with no filterset, so their bytes remain intact.
 
-Kết quả thư mục đích:
+Destination directory result:
 
 ```text
 build/resources/
@@ -666,9 +666,9 @@ build/resources/
         └── app.woff2
 ```
 
-## 11. Bài thực hành
+## 11. Practice Lab
 
-Tạo dự án:
+Create a project:
 
 ```text
 copy-filter-lab/
@@ -682,30 +682,30 @@ copy-filter-lab/
         └── logo.png
 ```
 
-Nội dung `config/app.properties`:
+Contents of `config/app.properties`:
 
 ```properties
 app.name=@APP_NAME@
 app.version=@APP_VERSION@
 ```
 
-Nội dung `text/welcome.txt`:
+Contents of `text/welcome.txt`:
 
 ```text
 Welcome to @APP_NAME@!
 Current release: @APP_VERSION@
 ```
 
-Hãy viết buildfile để:
+Write a buildfile to:
 
-1. Khai báo property `app.name`, `app.version` và `build.dir`.
-2. Sao chép riêng `.properties` và `.txt` vào `${build.dir}/resources`, thay token `APP_NAME` và `APP_VERSION` bằng FilterSet.
-3. Sao chép `.png` vào cùng thư mục đích bằng một task copy riêng, không dùng filterset hoặc filterchain.
-4. Tạo target `copy-resources` phụ thuộc vào hai target copy con.
-5. Cho phép truyền phiên bản khác từ dòng lệnh bằng `-Dapp.version=...`.
-6. Kiểm tra nội dung tệp văn bản sau khi copy và so sánh ảnh nguồn/đích để xác nhận ảnh không bị xử lý như văn bản.
+1. Declare properties `app.name`, `app.version`, and `build.dir`.
+2. Copy `.properties` and `.txt` files separately into `${build.dir}/resources`, replacing `APP_NAME` and `APP_VERSION` tokens with FilterSet.
+3. Copy `.png` files to the same destination directory using a separate copy task, without filterset or filterchain.
+4. Create a `copy-resources` target that depends on the two copy sub-targets.
+5. Allow passing a different version from the command line using `-Dapp.version=...`.
+6. Inspect the copied text files and compare the source and destination images to confirm the image was not processed as text.
 
-Gợi ý cho nhóm văn bản:
+Hint for the text group:
 
 ```xml
 <copy todir="${build.dir}/resources">
@@ -720,7 +720,7 @@ Gợi ý cho nhóm văn bản:
 </copy>
 ```
 
-Gợi ý cho nhóm nhị phân:
+Hint for the binary group:
 
 ```xml
 <copy todir="${build.dir}/resources">
@@ -730,28 +730,28 @@ Gợi ý cho nhóm nhị phân:
 </copy>
 ```
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `filterset` thay thế token theo quy tắc nào?
-2. Khác biệt giữa FilterSet lồng trong task copy và bộ lọc toàn cục được khai báo bằng `<filter>` là gì?
-3. `filtering="true"` có tác dụng gì?
-4. `filterchain` phù hợp với những phép biến đổi nào?
-5. Vì sao cần tách tệp văn bản và nhị phân thành các task copy riêng?
-6. Một tệp SVG có nhất thiết là nhị phân chỉ vì nó được dùng làm hình ảnh không?
-7. Khi thay token trong XML hoặc JSON, cần chú ý điều gì về giá trị thay thế?
-8. Nếu ứng dụng cần giữ nguyên `${DATABASE_URL}`, vì sao không nên áp dụng `expandproperties` cho tệp đó?
+1. What rule does `filterset` follow when replacing tokens?
+2. What is the difference between a FilterSet nested inside a copy task and global filters declared with `<filter>`?
+3. What does `filtering="true"` do?
+4. What kinds of transformations is `filterchain` suitable for?
+5. Why should text files and binary files be separated into distinct copy tasks?
+6. Is an SVG file necessarily binary just because it is used as an image?
+7. When replacing tokens in XML or JSON, what should be watched out for regarding replacement values?
+8. If an application needs to preserve `${DATABASE_URL}`, why should `expandproperties` not be applied to that file?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-- FilterSet thay các token được bao quanh bởi cặp dấu phân cách (mặc định `@`), theo cặp `token` và `value`.
-- FilterSet cục bộ áp dụng cho task copy cụ thể; `<filter>` khai báo bộ lọc toàn cục, được dùng khi copy bật `filtering="true"`.
-- `filtering="true"` bật việc áp dụng các global filters lên nội dung được copy.
-- FilterChain dùng các bộ lọc nội dung như `replacetokens`, `expandproperties` và các filter reader khác.
-- Tách riêng giúp chỉ xử lý văn bản bằng bộ lọc, giữ byte của tệp nhị phân nguyên vẹn.
-- Không. SVG thường là XML dạng văn bản; chỉ lọc khi thật sự cần thay token trong nội dung.
-- Giá trị thay thế phải hợp lệ theo cú pháp XML hoặc JSON, bao gồm escape ký tự đặc biệt.
-- `expandproperties` có thể thay placeholder mà ứng dụng cần nhận và xử lý ở thời điểm chạy.
+- FilterSet replaces tokens enclosed by a pair of delimiters (default `@`) according to `token` and `value` pairs.
+- A local FilterSet applies to a specific copy task; `<filter>` declares global filters, used when copy enables `filtering="true"`.
+- `filtering="true"` enables applying global filters to the copied content.
+- FilterChain uses content filters such as `replacetokens`, `expandproperties`, and other filter readers.
+- Separating them ensures only text is processed by filters, keeping binary file bytes intact.
+- No. SVG is typically text-based XML; filter it only when token substitution in its content is actually needed.
+- Replacement values must be valid in XML or JSON syntax, including escaping special characters.
+- `expandproperties` may replace placeholders that the application needs to receive and evaluate at runtime.
 
-## Kết luận
+## Conclusion
 
-Task `<copy>` có thể sao chép một tệp hoặc một nhóm resource được chọn bằng FileSet. Với tệp văn bản, FilterSet thay token và FilterChain thực hiện các phép biến đổi nội dung; bộ lọc toàn cục được khai báo bằng `<filter>` và bật qua `filtering="true"`. Hãy phân loại tài nguyên rõ ràng, tách task copy văn bản khỏi task copy nhị phân và chỉ áp dụng bộ lọc cho nhóm tệp thực sự cần thay đổi. Cách tổ chức này giúp cấu hình theo môi trường linh hoạt mà vẫn giữ nguyên dữ liệu ảnh, font, archive, PDF và các tệp nhị phân khác.
+The `<copy>` task can copy a single file or a group of resources selected by FileSet. For text files, FilterSet replaces tokens and FilterChain performs content transformations; global filters are declared with `<filter>` and enabled via `filtering="true"`. Classify resources clearly, separate text copy tasks from binary copy tasks, and apply filters only to the file groups that genuinely need modification. This organization enables flexible environment-specific configuration while preserving images, fonts, archives, PDFs, and other binary files intact.

@@ -1,12 +1,12 @@
-# Subject và Processor: phát dữ liệu và chuyển tiếp tín hiệu
+# Subject and Processor: Emitting Data and Forwarding Signals
 
-Trong chương **RxJava** của module `REACTIVE_PROGRAMMING`, ta học cách tổ chức các luồng sự kiện bất đồng bộ theo hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams, đồng thời thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi tích hợp callback, event listener hoặc một nguồn dữ liệu được đẩy từ bên ngoài, đôi khi ứng dụng cần một đối tượng vừa nhận dữ liệu từ producer vừa công bố dữ liệu cho nhiều consumer. RxJava cung cấp hai nhóm kiểu thường dùng cho nhu cầu này: **Subject** và **Processor**.
+In the **RxJava** chapter of the `REACTIVE_PROGRAMMING` module, we learn how to organize asynchronous event streams under the Publisher–Subscriber contract and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. When integrating callbacks, event listeners, or an externally pushed data source, an application sometimes needs an object that both receives data from a producer and broadcasts it to multiple consumers. RxJava provides two common type groups for this need: **Subject** and **Processor**.
 
-Subject thuộc mô hình `Observable`/`Observer`: nó nhận tín hiệu như một Observer và phát tín hiệu như một Observable. Processor thuộc mô hình `Flowable`/Reactive Streams: nó nhận tín hiệu như một Subscriber và phát tín hiệu như một Publisher, do đó tham gia vào hợp đồng backpressure. Hai nhóm có cách sử dụng gần nhau nhưng khác nhau ở giao thức tiêu thụ. Chọn đúng loại giúp ứng dụng kiểm soát được demand, xử lý tín hiệu kết thúc và tránh lỗi khi nhiều thread cùng phát dữ liệu.
+Subject belongs to the `Observable`/`Observer` model: it receives signals as an Observer and emits signals as an Observable. Processor belongs to the `Flowable`/Reactive Streams model: it receives signals as a Subscriber and emits signals as a Publisher, thereby participating in the backpressure contract. The two groups have similar usage patterns but differ in their consumption protocol. Choosing the right type helps an application control demand, handle terminal signals, and avoid errors when multiple threads emit data concurrently.
 
-## 1. Subject là cầu nối giữa Observer và Observable
+## 1. Subject as a Bridge Between Observer and Observable
 
-Trong RxJava, `Subject<T>` vừa là một `Observable<T>`, vừa là một `Observer<T>`. Producer có thể gọi `onNext`, `onError` hoặc `onComplete` trên Subject; consumer có thể subscribe để nhận các tín hiệu đó.
+In RxJava, `Subject<T>` is both an `Observable<T>` and an `Observer<T>`. A producer can call `onNext`, `onError`, or `onComplete` on a Subject; consumers can subscribe to receive those signals.
 
 ```java
 import io.reactivex.rxjava3.subjects.PublishSubject;
@@ -15,9 +15,9 @@ import io.reactivex.rxjava3.subjects.Subject;
 Subject<String> events = PublishSubject.<String>create();
 
 events.subscribe(
-    value -> System.out.println("Nhận: " + value),
-    error -> System.err.println("Lỗi: " + error.getMessage()),
-    () -> System.out.println("Nguồn đã hoàn tất")
+    value -> System.out.println("Received: " + value),
+    error -> System.err.println("Error: " + error.getMessage()),
+    () -> System.out.println("Source completed")
 );
 
 events.onNext("ORDER_CREATED");
@@ -25,9 +25,9 @@ events.onNext("ORDER_PAID");
 events.onComplete();
 ```
 
-`PublishSubject` phát các phần tử mới đến những Observer đang đăng ký. Subscriber đăng ký sau khi một sự kiện đã phát sẽ không nhận lại sự kiện cũ. Subject là nguồn nóng: việc gọi `onNext` có thể phát ngay đến các Observer hiện tại, không cần chờ một subscription mới bắt đầu nguồn.
+`PublishSubject` emits new elements to currently subscribed Observers. A subscriber registering after an event has already been emitted will not receive past events. A Subject is a hot source: calling `onNext` can emit immediately to current Observers without waiting for a new subscription to start the source.
 
-Một Subject cũng có thể nhận dữ liệu từ một Observable khác vì nó triển khai `Observer`:
+A Subject can also receive data from another Observable because it implements `Observer`:
 
 ```java
 Observable<Event> upstream = eventSource.readEvents();
@@ -37,20 +37,20 @@ upstream.subscribe(bridge);
 bridge.subscribe(this::handleEvent);
 ```
 
-Trong ví dụ, `bridge` nhận tín hiệu từ `upstream` và phát chúng cho Observer đăng ký vào bridge. Nếu cần nhận sự kiện ngay từ đầu, hãy thiết lập các Observer cần thiết trước khi nguồn nóng bắt đầu phát để tránh bỏ lỡ những tín hiệu đến sớm.
+In the example, `bridge` receives signals from `upstream` and emits them to Observers subscribed to the bridge. If you need to receive events from the very beginning, set up the necessary Observers before the hot source starts emitting to avoid missing early signals.
 
-## 2. Các loại Subject và chính sách phát lại
+## 2. Subject Types and Replay Policies
 
-RxJava có nhiều implementation Subject. Chúng khác nhau chủ yếu ở cách xử lý subscriber đến muộn:
+RxJava provides several Subject implementations. They differ mainly in how they handle late subscribers:
 
-| Loại | Dữ liệu subscriber mới nhận được | Trường hợp phù hợp |
+| Type | Data a new subscriber receives | Suitable use cases |
 |---|---|---|
-| `PublishSubject` | Chỉ các phần tử phát sau khi subscribe | Event bus, thông báo trực tiếp |
-| `BehaviorSubject` | Giá trị gần nhất, sau đó là các phần tử mới | Trạng thái hiện tại như lựa chọn giao diện hoặc trạng thái thiết bị |
-| `ReplaySubject` | Lịch sử đã lưu theo chính sách replay | Cache sự kiện hoặc phát lại một phần lịch sử |
-| `AsyncSubject` | Chỉ phần tử cuối cùng khi nguồn hoàn tất thành công | Chia sẻ kết quả cuối của một phép tính hữu hạn |
+| `PublishSubject` | Only elements emitted after subscribing | Event bus, live notifications |
+| `BehaviorSubject` | Most recent value, followed by new elements | Current state such as UI selection or device status |
+| `ReplaySubject` | Stored history according to the replay policy | Event caching or replaying part of history |
+| `AsyncSubject` | Only the final element when the source completes successfully | Sharing the final result of a finite computation |
 
-Ví dụ `BehaviorSubject` giữ giá trị mới nhất:
+Example of `BehaviorSubject` retaining the latest value:
 
 ```java
 BehaviorSubject<String> connectionState =
@@ -60,38 +60,38 @@ connectionState.onNext("CONNECTING");
 connectionState.onNext("CONNECTED");
 
 connectionState.subscribe(state ->
-    System.out.println("Trạng thái hiện tại: " + state)
+    System.out.println("Current state: " + state)
 );
 ```
 
-Observer đăng ký sau sẽ nhận giá trị `CONNECTED` rồi tiếp tục nhận các cập nhật tiếp theo. Vì vậy, `BehaviorSubject` phù hợp khi consumer cần trạng thái mới nhất.
+An Observer subscribing later receives `CONNECTED` and then continues receiving subsequent updates. Therefore, `BehaviorSubject` fits when consumers need the latest state.
 
-`ReplaySubject` có thể giới hạn số phần tử được giữ:
+`ReplaySubject` can bound the number of retained elements:
 
 ```java
 ReplaySubject<Event> recentEvents = ReplaySubject.createWithSize(100);
 ```
 
-Subscriber đến muộn nhận các phần tử còn nằm trong giới hạn replay. Không nên dùng replay không giới hạn cho luồng dài hạn nếu lịch sử có thể tăng liên tục, vì các phần tử được giữ lại sẽ chiếm bộ nhớ.
+A late subscriber receives elements still within the replay limit. Do not use unbounded replay for long-lived streams if history can grow continuously, because retained elements occupy memory.
 
-`AsyncSubject` chỉ phát giá trị cuối cùng khi nhận `onComplete`. Nếu nguồn kết thúc bằng `onError`, subscriber nhận lỗi thay vì giá trị cuối. Điều này phù hợp với kết quả cuối của một nguồn hữu hạn, không phù hợp với luồng sự kiện cần cập nhật liên tục.
+`AsyncSubject` emits only the final value upon receiving `onComplete`. If the source terminates with `onError`, subscribers receive the error instead of the final value. This fits the final outcome of a finite source, not an event stream needing continuous updates.
 
-## 3. Subject không có backpressure
+## 3. Subject Has No Backpressure
 
-Subject phát theo mô hình `Observable`, không có `Subscription.request(n)`. Observer không thể yêu cầu một lượng phần tử cụ thể hoặc báo cho Subject biết tốc độ tiêu thụ của mình. Nếu producer phát nhanh hơn consumer xử lý, Subject không tự điều tiết tốc độ phát theo demand.
+Subject emits under the `Observable` model, with no `Subscription.request(n)`. An Observer cannot request a specific number of elements or tell the Subject its consumption rate. If the producer emits faster than the consumer processes, the Subject does not automatically throttle emissions based on demand.
 
-Điều này có thể chấp nhận với các luồng sự kiện nhẹ, có tần suất được kiểm soát và consumer xử lý nhanh. Với luồng có thể phát burst lớn, cần cân nhắc:
+This can be acceptable for lightweight event streams with a controlled frequency and fast consumers. For streams that can emit large bursts, consider:
 
-- Đặt giới hạn hoặc hàng đợi ở tầng tiếp nhận trước khi gọi `onNext`.
-- Chuyển dữ liệu sang một pipeline có chính sách buffer/drop rõ ràng.
-- Dùng `Flowable` và Processor nếu cần tuân thủ backpressure.
-- Theo dõi tốc độ phát, độ trễ xử lý và số sự kiện bị loại bỏ.
+- Placing limits or queues at the ingestion layer before calling `onNext`.
+- Moving data into a pipeline with explicit buffer/drop policies.
+- Using `Flowable` and Processor if backpressure compliance is required.
+- Monitoring emission rate, processing latency, and dropped event counts.
 
-Không nên giả định rằng `observeOn` biến Subject thành nguồn có backpressure. `observeOn` chuyển callback sang scheduler khác và có thể dùng hàng đợi nội bộ, nhưng Observable vẫn không có giao thức request từ downstream để điều tiết producer.
+Do not assume that `observeOn` turns a Subject into a backpressure-enabled source. `observeOn` shifts callbacks to another scheduler and can use an internal queue, but Observable still has no downstream request protocol to throttle the producer.
 
-## 4. Subject và an toàn khi nhiều thread phát tín hiệu
+## 4. Subject and Thread Safety When Multiple Threads Emit Signals
 
-Các phương thức phát tín hiệu của Subject như `onNext`, `onError` và `onComplete` không nên được gọi đồng thời từ nhiều thread. ReactiveX yêu cầu tín hiệu được tuần tự hóa. Nếu nhiều callback hoặc thread có thể cùng phát vào một Subject, hãy dùng wrapper `toSerialized()`:
+A Subject's signal-emitting methods such as `onNext`, `onError`, and `onComplete` must not be called concurrently from multiple threads. ReactiveX requires signals to be serialized. If multiple callbacks or threads can emit into a Subject at the same time, use the `toSerialized()` wrapper:
 
 ```java
 Subject<Event> eventBus = PublishSubject.<Event>create()
@@ -100,13 +100,13 @@ Subject<Event> eventBus = PublishSubject.<Event>create()
 eventBus.onNext(new Event("A"));
 ```
 
-Wrapper serialized tuần tự hóa các lời gọi phát tín hiệu, bao gồm cả tình huống phát lồng nhau (reentrant). Nó giúp bảo vệ hợp đồng tín hiệu khi producer cạnh tranh, nhưng không làm cho logic nghiệp vụ bên trong producer trở nên thread-safe và cũng không tự giới hạn tốc độ phát.
+The serialized wrapper serializes signal emission calls, including reentrant emissions. It protects the signal contract when producers contend, but it does not make business logic inside producers thread-safe and does not automatically rate-limit emissions.
 
-Hãy giữ một tham chiếu tới Subject đã được serialized và chỉ dùng tham chiếu đó để phát. Nếu một phần code vẫn gọi trực tiếp Subject gốc, đường phát đó có thể bỏ qua cơ chế tuần tự hóa.
+Keep a reference to the serialized Subject and emit only through that reference. If part of the code still calls the original Subject directly, that emission path can bypass serialization.
 
-## 5. Processor là cầu nối giữa Subscriber và Publisher
+## 5. Processor as a Bridge Between Subscriber and Publisher
 
-Trong RxJava 3, `FlowableProcessor<T>` là kiểu vừa là `Flowable<T>`, vừa triển khai vai trò `org.reactivestreams.Processor<T, T>`. Nó nhận tín hiệu từ một upstream Subscriber và công bố dữ liệu cho downstream Subscriber. Khác với Subject, phía downstream của Processor sử dụng `Subscription` và demand.
+In RxJava 3, `FlowableProcessor<T>` is a type that is both a `Flowable<T>` and implements the role of `org.reactivestreams.Processor<T, T>`. It receives signals from an upstream Subscriber and publishes data to downstream Subscribers. Unlike Subject, the downstream side of a Processor uses `Subscription` and demand.
 
 ```java
 import io.reactivex.rxjava3.processors.FlowableProcessor;
@@ -120,7 +120,7 @@ processor.onNext(new Event("ORDER_CREATED"));
 processor.onComplete();
 ```
 
-`PublishProcessor` phát các phần tử mới đến các Subscriber đang đăng ký. Vì đây là `Flowable`, Subscriber phải yêu cầu dữ liệu bằng `request(n)`. Processor có thể nhận dữ liệu từ một Publisher khác:
+`PublishProcessor` emits new elements to currently subscribed Subscribers. Because it is a `Flowable`, Subscribers must request data using `request(n)`. A Processor can receive data from another Publisher:
 
 ```java
 Flowable<Event> upstream = eventSource.readFlowable();
@@ -130,20 +130,20 @@ upstream.subscribe(processor);
 processor.subscribe(this::handleEvent);
 ```
 
-Ở đây, Processor đứng giữa upstream và downstream. Nó nhận `onSubscribe`, `onNext`, `onError` và `onComplete` từ upstream; đồng thời cung cấp Publisher cho các Subscriber đăng ký vào nó.
+Here, the Processor sits between upstream and downstream. It receives `onSubscribe`, `onNext`, `onError`, and `onComplete` from upstream, while providing a Publisher for Subscribers that register with it.
 
-## 6. Các loại Processor
+## 6. Types of Processor
 
-Các Processor phổ biến có chính sách phát lại tương ứng với những Subject quen thuộc:
+Common Processors have replay policies corresponding to familiar Subjects:
 
-| Processor | Chính sách phát lại | Lưu ý |
+| Processor | Replay policy | Notes |
 |---|---|---|
-| `PublishProcessor` | Chỉ phát phần tử mới cho Subscriber hiện tại | Không giữ lịch sử cho Subscriber đến muộn |
-| `BehaviorProcessor` | Phát giá trị gần nhất và các phần tử mới | Phù hợp với trạng thái hiện tại; cần giá trị ban đầu nếu muốn có trạng thái ngay |
-| `ReplayProcessor` | Phát lại phần lịch sử theo cấu hình | Cần giới hạn replay để kiểm soát bộ nhớ |
-| `AsyncProcessor` | Phát phần tử cuối khi upstream hoàn tất | Dành cho kết quả cuối của nguồn hữu hạn |
+| `PublishProcessor` | Emits only new elements to current Subscribers | Does not retain history for late Subscribers |
+| `BehaviorProcessor` | Emits the most recent value and new elements | Fits current state; needs an initial value if state is needed immediately |
+| `ReplayProcessor` | Replays history according to configuration | Needs replay bounds to control memory |
+| `AsyncProcessor` | Emits the final element when upstream completes | Intended for the final result of a finite source |
 
-Ví dụ một Processor giữ trạng thái kết nối gần nhất:
+Example of a Processor holding the most recent connection state:
 
 ```java
 BehaviorProcessor<String> state =
@@ -154,15 +154,15 @@ state.onNext("CONNECTED");
 state.subscribe(value -> System.out.println("State: " + value));
 ```
 
-Subscriber mới nhận giá trị trạng thái gần nhất theo chính sách của `BehaviorProcessor`, đồng thời vẫn chịu quy tắc demand của Flowable. Không nên nhầm việc phát lại trạng thái gần nhất với việc phát lại toàn bộ lịch sử; đó là hai chính sách khác nhau.
+A new Subscriber receives the latest state value per `BehaviorProcessor`'s policy, while still being subject to Flowable demand rules. Do not confuse replaying the latest state with replaying the entire history; those are two different policies.
 
-## 7. Backpressure và hành vi khi downstream không yêu cầu dữ liệu
+## 7. Backpressure and Behavior When Downstream Does Not Request Data
 
-Processor thuộc mô hình `Flowable`, vì vậy downstream có thể điều khiển lượng phần tử được phát qua `request(n)`. Tuy nhiên, từng implementation có chính sách riêng khi producer phát dữ liệu trong lúc một Subscriber chưa có demand.
+Processor belongs to the `Flowable` model, so downstream can control the number of emitted elements via `request(n)`. However, each implementation has its own policy when the producer emits data while a Subscriber has no demand.
 
-Ví dụ, `PublishProcessor` không lưu hàng đợi riêng cho từng Subscriber. Nếu một Subscriber không yêu cầu dữ liệu mà Processor phát một phần tử mới, Subscriber đó có thể nhận `MissingBackpressureException` và bị kết thúc. Các Subscriber khác có demand vẫn có thể tiếp tục theo trạng thái subscription của chúng.
+For example, `PublishProcessor` does not maintain a separate queue per Subscriber. If a Subscriber has not requested data and the Processor emits a new element, that Subscriber can receive `MissingBackpressureException` and terminate. Other Subscribers that have demand can continue according to their subscription state.
 
-Có thể minh họa demand tường minh bằng `TestSubscriber`:
+Explicit demand can be illustrated using `TestSubscriber`:
 
 ```java
 FlowableProcessor<Integer> processor = PublishProcessor.create();
@@ -179,9 +179,9 @@ processor.onComplete();
 subscriber.assertComplete();
 ```
 
-Subscriber bắt đầu với demand bằng không. Sau khi yêu cầu một phần tử, nó nhận `10`. Sau đó Processor phát tín hiệu hoàn tất. Nếu producer phát khi chưa có demand, hành vi phụ thuộc implementation và chính sách overflow của Processor; cần kiểm thử đúng loại Processor đang dùng.
+The Subscriber starts with zero demand. After requesting one element, it receives `10`. Then the Processor emits the completion signal. If the producer emits when there is no demand, behavior depends on the Processor implementation and overflow policy; test the exact Processor type you use.
 
-Nếu một Subscriber downstream xử lý chậm, có thể đặt buffer ở nhánh tiêu thụ sau Processor:
+If a downstream Subscriber processes slowly, you can place a buffer on that consumption branch after the Processor:
 
 ```java
 processor
@@ -189,37 +189,37 @@ processor
     .subscribe(slowSubscriber);
 ```
 
-Buffer nằm ở nhánh downstream này nhận demand từ Subscriber chậm và có thể yêu cầu dữ liệu từ Processor trong khi giữ tối đa 256 phần tử chờ cho Subscriber đó. Khi vượt giới hạn, nhánh này kết thúc bằng lỗi overflow. Có thể chọn chiến lược drop nếu nghiệp vụ cho phép mất phần tử. Nếu nhiều Subscriber có tốc độ khác nhau, mỗi nhánh cần chính sách phù hợp; buffer của một nhánh không tự bảo vệ các nhánh khác. Buffer không giới hạn có nguy cơ làm bộ nhớ tăng liên tục và không nên được dùng như cách xử lý quá tải mặc định.
+The buffer on this downstream branch receives demand from the slow Subscriber and can request data from the Processor while holding up to 256 pending elements for that Subscriber. When the limit is exceeded, this branch terminates with an overflow error. You can choose a drop strategy if the business allows losing elements. If multiple Subscribers have different speeds, each branch needs an appropriate policy; a buffer on one branch does not automatically protect other branches. Unbounded buffers risk continuous memory growth and should not be used as the default overload handler.
 
-## 8. Tuần tự hóa tín hiệu của Processor
+## 8. Serializing Processor Signals
 
-Giống Subject, các phương thức nhận tín hiệu của Processor không nên bị gọi đồng thời nếu implementation yêu cầu tín hiệu tuần tự. RxJava cung cấp `toSerialized()` để tạo wrapper tuần tự hóa:
+Like Subject, a Processor's signal-receiving methods must not be called concurrently if the implementation requires serialized signals. RxJava provides `toSerialized()` to create a serializing wrapper:
 
 ```java
 FlowableProcessor<Event> eventProcessor =
     PublishProcessor.<Event>create().toSerialized();
 ```
 
-Producer có thể phát qua `eventProcessor.onNext(...)` từ nhiều thread mà các tín hiệu được tuần tự hóa qua wrapper. Điều này bảo vệ thứ tự tín hiệu ở ranh giới Processor; thứ tự thực tế giữa các producer cạnh tranh vẫn phụ thuộc thời điểm chúng gọi vào wrapper. Nếu thứ tự nghiệp vụ phải theo sequence number hoặc event time, cần sắp xếp hoặc điều phối riêng thay vì dựa vào thứ tự thread giành được khóa.
+Producers can emit via `eventProcessor.onNext(...)` from multiple threads while signals are serialized through the wrapper. This protects signal ordering at the Processor boundary; actual ordering among contending producers still depends on when they invoke the wrapper. If business ordering must follow a sequence number or event time, sort or coordinate explicitly instead of relying on lock acquisition order across threads.
 
-Serialization cũng không thay thế backpressure. Nó bảo đảm tín hiệu không chồng lấn theo cách vi phạm hợp đồng, nhưng không tạo demand cho Subscriber và không giải quyết việc downstream tiêu thụ chậm.
+Serialization also does not replace backpressure. It ensures signals do not overlap in violation of the contract, but it does not create Subscriber demand and does not solve slow downstream consumption.
 
-## 9. Tín hiệu kết thúc và vòng đời
+## 9. Terminal Signals and Lifecycle
 
-Subject và Processor đều tuân theo vòng đời tín hiệu kết thúc:
+Both Subject and Processor follow the terminal signal lifecycle:
 
-- `onComplete()` kết thúc nguồn thành công.
-- `onError(Throwable)` kết thúc nguồn do lỗi.
-- Sau một tín hiệu kết thúc, không được phát thêm `onNext` hoặc một tín hiệu kết thúc khác cho cùng nguồn.
-- Không được phát `null` bằng `onNext`; Reactive Streams và RxJava không chấp nhận `null` làm phần tử.
+- `onComplete()` terminates the source successfully.
+- `onError(Throwable)` terminates the source with an error.
+- After a terminal signal, no more `onNext` or other terminal signals may be emitted for the same source.
+- `null` must not be emitted via `onNext`; Reactive Streams and RxJava do not accept `null` as an element.
 
-Với Subject, Observer nhận `Disposable` khi subscribe và có thể dispose để ngừng nhận tín hiệu. Với Processor, Subscriber nhận `Subscription` và có thể `cancel()`; Processor phải áp dụng chính sách thích hợp cho upstream. Nếu Processor có nhiều Subscriber, một Subscriber hủy không nhất thiết đồng nghĩa toàn bộ Processor kết thúc.
+With Subject, an Observer receives a `Disposable` on subscribe and can dispose to stop receiving signals. With Processor, a Subscriber receives a `Subscription` and can `cancel()`; the Processor must apply the appropriate policy toward upstream. If a Processor has multiple Subscribers, one Subscriber canceling does not necessarily mean the entire Processor terminates.
 
-Subject/Processor là đối tượng có trạng thái và có thể được nhiều thành phần giữ tham chiếu. Hãy xác định rõ ai sở hữu quyền gọi `onComplete` hoặc `onError`, khi nào nguồn được đóng và thành phần nào chịu trách nhiệm giải phóng subscription upstream. Tránh để nhiều thành phần cùng tự ý kết thúc một event bus dùng chung.
+Subject/Processor are stateful objects that may be referenced by many components. Clearly define who owns the right to call `onComplete` or `onError`, when the source is closed, and which component is responsible for releasing the upstream subscription. Avoid letting multiple components independently terminate a shared event bus.
 
-## 10. Subject, Processor và các toán tử thông thường
+## 10. Subject, Processor, and Standard Operators
 
-Không phải mọi phép biến đổi dữ liệu đều cần Subject hoặc Processor. Với một pipeline biến đổi một nguồn thành nguồn khác, hãy ưu tiên các toán tử thuần:
+Not every data transformation needs a Subject or Processor. For a pipeline transforming one source into another, prefer pure operators:
 
 ```java
 Flowable<OrderView> views = orders
@@ -227,21 +227,21 @@ Flowable<OrderView> views = orders
     .map(OrderView::from);
 ```
 
-`map`, `filter`, `flatMap` và các toán tử khác giữ pipeline theo mô hình Publisher–Subscriber mà không cần tạo một điểm phát dữ liệu có trạng thái riêng. Subject hoặc Processor phù hợp khi cần một cổng phát dữ liệu được điều khiển thủ công, kết nối callback bên ngoài hoặc chia sẻ một nguồn nóng cho nhiều consumer.
+`map`, `filter`, `flatMap`, and other operators keep the pipeline in the Publisher–Subscriber model without creating a separate stateful emission point. Subject or Processor fits when you need a manually controlled emission gateway, to bridge external callbacks, or to share a hot source among multiple consumers.
 
-| Nhu cầu | Lựa chọn thường phù hợp |
+| Need | Usually suitable choice |
 |---|---|
-| Nguồn Observable được đẩy từ callback, không cần backpressure | Subject |
-| Nguồn Flowable được đẩy từ callback và cần demand | FlowableProcessor |
-| Chỉ biến đổi dữ liệu từ một Publisher hiện có | Toán tử `map`, `filter`, `flatMap`... |
-| Chia sẻ trạng thái gần nhất cho nhiều consumer | `BehaviorSubject` hoặc `BehaviorProcessor` tùy giao thức |
-| Cần phát lại lịch sử có giới hạn | `ReplaySubject` hoặc `ReplayProcessor` |
+| Observable source pushed from callbacks, no backpressure needed | Subject |
+| Flowable source pushed from callbacks and needing demand | FlowableProcessor |
+| Only transforming data from an existing Publisher | Operators `map`, `filter`, `flatMap`, etc. |
+| Sharing the latest state to multiple consumers | `BehaviorSubject` or `BehaviorProcessor` depending on protocol |
+| Needing bounded history replay | `ReplaySubject` or `ReplayProcessor` |
 
-## 11. Kiểm thử Subject và Processor
+## 11. Testing Subject and Processor
 
-RxJava cung cấp `TestObserver` cho Observable/Subject và `TestSubscriber` cho Flowable/Processor. Chúng giúp xác nhận giá trị, lỗi, hoàn tất và demand.
+RxJava provides `TestObserver` for Observable/Subject and `TestSubscriber` for Flowable/Processor. They help verify values, errors, completion, and demand.
 
-Kiểm thử `PublishSubject`:
+Testing `PublishSubject`:
 
 ```java
 PublishSubject<Integer> subject = PublishSubject.create();
@@ -256,7 +256,7 @@ observer.assertComplete();
 observer.assertNoErrors();
 ```
 
-Kiểm thử Processor với demand ban đầu bằng không:
+Testing a Processor with zero initial demand:
 
 ```java
 PublishProcessor<Integer> processor = PublishProcessor.create();
@@ -272,30 +272,30 @@ subscriber.assertComplete();
 subscriber.assertNoErrors();
 ```
 
-Nên bổ sung kiểm thử cho các trường hợp subscriber đến muộn, nguồn kết thúc bằng lỗi, hủy subscription, phát đồng thời từ nhiều producer và downstream không có demand. Với loại Subject/Processor có replay, hãy xác nhận đúng số lượng phần tử được giữ và phát lại. Với Processor có backpressure, kiểm tra cả hành vi overflow theo implementation.
+Add tests for late subscribers, error termination, subscription cancellation, concurrent emissions from multiple producers, and downstream lacking demand. For Subject/Processor types with replay, verify the exact number of retained and replayed elements. For Processors with backpressure, also verify overflow behavior according to the implementation.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng Subject khi downstream cần backpressure | Không có giao thức request để điều tiết consumer | Dùng Flowable/Processor hoặc thiết kế hàng đợi có giới hạn |
-| Dùng `PublishSubject` rồi kỳ vọng subscriber đến muộn nhận lịch sử | Sự kiện đã phát trước khi subscribe bị bỏ lỡ | Chọn Behavior/Replay nếu cần phát lại |
-| Dùng Replay không giới hạn cho nguồn dài hạn | Bộ nhớ tăng theo lịch sử | Giới hạn số phần tử hoặc thời gian replay |
-| Gọi `onNext` đồng thời trên Subject/Processor | Tín hiệu có thể chồng lấn và vi phạm hợp đồng | Dùng `toSerialized()` hoặc tuần tự hóa producer |
-| Nghĩ serialization tự xử lý backpressure | Consumer chậm vẫn có thể gây quá tải | Chọn Processor và chính sách buffer/drop phù hợp |
-| Nhiều thành phần cùng gọi `onComplete` | Vòng đời nguồn khó dự đoán | Xác định một thành phần sở hữu việc kết thúc |
-| Dùng Subject để thay mọi toán tử | Tạo thêm state và điểm điều phối không cần thiết | Ưu tiên pipeline toán tử khi không cần cổng phát thủ công |
+| Using Subject when downstream needs backpressure | No request protocol to throttle consumers | Use Flowable/Processor or design a bounded queue |
+| Using `PublishSubject` and expecting late subscribers to get history | Events emitted before subscribe are missed | Choose Behavior/Replay if replay is needed |
+| Using unbounded Replay for long-lived sources | Memory grows with history | Bound element count or replay time |
+| Calling `onNext` concurrently on Subject/Processor | Signals can overlap and violate the contract | Use `toSerialized()` or serialize producers |
+| Thinking serialization handles backpressure automatically | Slow consumers can still cause overload | Choose Processor and an appropriate buffer/drop policy |
+| Multiple components calling `onComplete` | Source lifecycle becomes unpredictable | Designate a single component that owns termination |
+| Using Subject to replace all operators | Adds unnecessary state and coordination points | Prefer operator pipelines when no manual emission gateway is needed |
 
-## 13. Quy trình lựa chọn và sử dụng
+## 13. Selection and Usage Process
 
-Trước khi đưa Subject hoặc Processor vào ứng dụng, hãy xác định:
+Before introducing a Subject or Processor into an application, determine:
 
-1. **Nguồn phát có cần điều khiển thủ công không?** Nếu không, giữ pipeline bằng các toán tử thông thường.
-2. **Downstream có cần backpressure không?** Chọn Subject cho Observable không có demand; chọn FlowableProcessor khi cần giao thức request/cancel.
-3. **Subscriber đến muộn cần nhận gì?** Chọn Publish, Behavior, Replay hoặc Async theo chính sách dữ liệu.
-4. **Có nhiều thread phát tín hiệu không?** Dùng `toSerialized()` hoặc một cơ chế tuần tự hóa rõ ràng.
-5. **Điều gì xảy ra khi downstream chậm?** Xác định demand, buffer, overflow hoặc drop; không mặc định rằng Processor tự lưu mọi phần tử.
-6. **Ai sở hữu vòng đời?** Chỉ định nơi phát `onComplete`/`onError`, quản lý subscription upstream và dispose/cancel đúng lúc.
-7. **Đã kiểm thử subscriber đến muộn, lỗi và cancellation chưa?** Dùng `TestObserver` và `TestSubscriber` để xác nhận hợp đồng.
+1. **Does the emission source need manual control?** If not, keep the pipeline using standard operators.
+2. **Does downstream need backpressure?** Choose Subject for Observable without demand; choose FlowableProcessor when request/cancel protocol is needed.
+3. **What should late subscribers receive?** Choose Publish, Behavior, Replay, or Async according to data policy.
+4. **Do multiple threads emit signals?** Use `toSerialized()` or an explicit serialization mechanism.
+5. **What happens when downstream is slow?** Define demand, buffer, overflow, or drop; do not assume Processor retains every element automatically.
+6. **Who owns the lifecycle?** Designate where `onComplete`/`onError` is emitted, manage upstream subscriptions, and dispose/cancel at the right time.
+7. **Have late subscribers, errors, and cancellation been tested?** Use `TestObserver` and `TestSubscriber` to verify the contract.
 
-Subject và Processor tạo ra một ranh giới phát dữ liệu có trạng thái trong ứng dụng RxJava. Subject phù hợp với mô hình Observable/Observer khi không có backpressure; Processor phù hợp với Flowable/Subscriber/Publisher khi cần demand. Khi chọn đúng chính sách replay, tuần tự hóa tín hiệu và vòng đời, chúng giúp nối callback bên ngoài vào pipeline reactive mà vẫn giữ hành vi có thể dự đoán và kiểm thử.
+Subject and Processor create a stateful data-emission boundary in an RxJava application. Subject fits the Observable/Observer model without backpressure; Processor fits Flowable/Subscriber/Publisher when demand is needed. When you choose the right replay policy, signal serialization, and lifecycle, they connect external callbacks into a reactive pipeline while preserving predictable and testable behavior.

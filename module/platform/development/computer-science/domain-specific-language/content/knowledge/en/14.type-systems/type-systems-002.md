@@ -1,10 +1,10 @@
-# Suy luận kiểu
+# Type Inference
 
-## 1. Suy luận kiểu trong DSL là gì?
+## 1. What Is Type Inference in a DSL?
 
-Suy luận kiểu (type inference) là khả năng để compiler hoặc bộ kiểm tra tự xác định kiểu của biểu thức, biến hoặc tham số từ ngữ cảnh và các quy tắc của hệ kiểu, thay vì yêu cầu người viết khai báo kiểu ở mọi vị trí.
+Type inference is the ability of a compiler or type checker to automatically determine the type of an expression, variable, or parameter from context and the rules of the type system, rather than requiring the author to declare types everywhere.
 
-Ví dụ, một DSL có thể cho phép viết:
+For example, a DSL might allow writing:
 
 ~~~text
 let quantity = 3;
@@ -12,13 +12,13 @@ let unitPrice = money(120000, VND);
 let total = quantity * unitPrice;
 ~~~
 
-Người viết không khai báo kiểu cho từng biến. Bộ kiểm tra có thể suy ra:
+The author does not declare a type for each variable. The checker can infer:
 
-- quantity có kiểu Integer từ literal 3.
-- unitPrice có kiểu Money<VND> từ lời gọi money.
-- total có kiểu Money<VND> vì phép nhân Integer với Money<VND> được định nghĩa trả về Money<VND>.
+- quantity has type Integer from the literal 3.
+- unitPrice has type Money<VND> from the money call.
+- total has type Money<VND> because multiplying Integer by Money<VND> is defined to return Money<VND>.
 
-Nếu DSL yêu cầu khai báo tường minh, chương trình có thể được viết:
+If the DSL required explicit declarations, the program might be written as:
 
 ~~~text
 let quantity: Integer = 3;
@@ -26,13 +26,13 @@ let unitPrice: Money<VND> = money(120000, VND);
 let total: Money<VND> = quantity * unitPrice;
 ~~~
 
-Hai cách viết có thể có cùng ý nghĩa. Suy luận kiểu giúp giảm phần khai báo lặp lại, làm chương trình ngắn hơn và giữ sự chú ý của người viết ở logic nghiệp vụ.
+Both ways of writing can have the same meaning. Type inference reduces repetitive declarations, makes programs shorter, and keeps the author's attention on business logic.
 
-Suy luận kiểu không phải là đoán kiểu dựa trên tên biến hoặc ý định của người viết. Nó là quá trình có quy tắc: compiler thu thập thông tin từ literal, khai báo, toán tử, lời gọi hàm và ngữ cảnh; sau đó giải các ràng buộc để tìm kiểu phù hợp. Nếu không thể xác định một kiểu duy nhất hoặc không có kiểu nào phù hợp, compiler cần yêu cầu thêm thông tin hoặc báo lỗi.
+Type inference is not guessing types based on variable names or the author's intent. It is a rule-based process: the compiler gathers information from literals, declarations, operators, function calls, and context; then solves constraints to find suitable types. If a unique type cannot be determined or no type fits, the compiler must request more information or report an error.
 
-## 2. Vì sao DSL cần suy luận kiểu?
+## 2. Why Does a DSL Need Type Inference?
 
-DSL thường hướng đến việc diễn đạt nghiệp vụ ngắn gọn. Nếu bắt người dùng khai báo kiểu ở mọi biểu thức trung gian, mã có thể trở nên dài và khó đọc:
+DSLs often aim to express business logic concisely. If users are forced to declare types on every intermediate expression, code can become verbose and hard to read:
 
 ~~~text
 let activeOrders: List<Order> =
@@ -41,7 +41,7 @@ let activeOrders: List<Order> =
     });
 ~~~
 
-Nếu filterOrders đã quy định tham số thứ hai là hàm nhận Order và trả về Boolean, compiler có thể suy ra kiểu của order và kiểu trả về của lambda:
+If filterOrders already specifies that its second parameter is a function taking Order and returning Boolean, the compiler can infer the type of order and the return type of the lambda:
 
 ~~~text
 let activeOrders = filterOrders(orders, order ->
@@ -49,33 +49,33 @@ let activeOrders = filterOrders(orders, order ->
 );
 ~~~
 
-Suy luận kiểu mang lại một số lợi ích:
+Type inference brings several benefits:
 
-- Giảm khai báo lặp lại và giữ biểu thức DSL gọn.
-- Giúp người viết tập trung vào khái niệm nghiệp vụ thay vì chi tiết kiểu.
-- Tăng khả năng đọc khi kiểu đã rõ từ ngữ cảnh.
-- Cho phép DSL hỗ trợ lambda, generic và biểu thức phức hợp tự nhiên hơn.
-- Vẫn giữ được nhiều lợi ích của kiểm tra kiểu tĩnh nếu compiler suy luận và xác minh trước khi chạy.
+- Reduces repetitive declarations and keeps DSL expressions concise.
+- Helps authors focus on business concepts rather than type details.
+- Improves readability when types are already clear from context.
+- Allows the DSL to support lambdas, generics, and composite expressions more naturally.
+- Preserves many benefits of static type checking when the compiler infers and verifies before execution.
 
-Tuy nhiên, suy luận kiểu cũng làm compiler phức tạp hơn. Nếu quy tắc không nhất quán, người dùng khó hiểu vì sao một biểu thức được suy ra thành kiểu này thay vì kiểu khác. Một DSL tốt cần cân bằng giữa sự ngắn gọn và khả năng dự đoán.
+However, type inference also makes the compiler more complex. If rules are inconsistent, users struggle to understand why an expression is inferred as one type instead of another. A good DSL must balance conciseness with predictability.
 
-## 3. Khai báo tường minh và suy luận kiểu
+## 3. Explicit Declarations and Type Inference
 
-Khai báo kiểu tường minh cho biết trực tiếp kiểu mà người viết mong muốn:
+Explicit type declarations state directly the type the author intends:
 
 ~~~text
 let retryCount: Integer = 3;
 let customerName: String = "An";
 ~~~
 
-Suy luận kiểu cho phép bỏ phần kiểu khi compiler có đủ thông tin:
+Type inference allows omitting the type annotation when the compiler has enough information:
 
 ~~~text
 let retryCount = 3;
 let customerName = "An";
 ~~~
 
-Hai cách có thể được dùng kết hợp. Người viết có thể khai báo kiểu tại những ranh giới quan trọng và để compiler suy luận các biến trung gian:
+The two approaches can be combined. Authors can declare types at important boundaries and let the compiler infer intermediate variables:
 
 ~~~text
 let orders: List<Order> = loadOrders();
@@ -83,33 +83,33 @@ let unpaid = orders.filter(order -> order.status == UNPAID);
 let totalDue = unpaid.map(order -> order.total).sum();
 ~~~
 
-Ở đây, kiểu của orders được ghi rõ vì đó là dữ liệu đầu vào quan trọng. Kiểu order trong lambda, kết quả filter và các biểu thức trung gian có thể được suy ra từ chữ ký của List và các phương thức tương ứng.
+Here, the type of orders is explicitly written because it is important input data. The type of order in the lambda, the filter result, and intermediate expressions can be inferred from the signatures of List and its corresponding methods.
 
-| Tiêu chí | Kiểu tường minh | Suy luận kiểu |
+| Criterion | Explicit Typing | Type Inference |
 |---|---|---|
-| Khả năng đọc | Cho biết trực tiếp hợp đồng kiểu | Ngắn gọn khi ngữ cảnh đủ rõ |
-| Độ dài mã | Có thể lặp lại kiểu nhiều lần | Giảm khai báo dư thừa |
-| Kiểm soát của người viết | Có thể chỉ định kiểu mong muốn | Phụ thuộc quy tắc compiler |
-| Chẩn đoán lỗi | Dễ chỉ ra kiểu kỳ vọng | Có thể cần giải thích chuỗi suy luận |
-| Phù hợp | API công khai, ranh giới dữ liệu, kiểu miền quan trọng | Biểu thức cục bộ, lambda, giá trị trung gian |
+| Readability | States the type contract directly | Concise when context is clear enough |
+| Code length | May repeat types multiple times | Reduces redundant declarations |
+| Author control | Can specify the desired type | Depends on compiler rules |
+| Error diagnostics | Easy to point out expected type | May need to explain the inference chain |
+| Suitability | Public APIs, data boundaries, key domain types | Local expressions, lambdas, intermediate values |
 
-Không có quy tắc rằng mọi biến đều phải suy luận hoặc mọi biến đều phải khai báo. Chính sách tốt thường cho phép cả hai và quy định nơi nào nên ưu tiên kiểu tường minh.
+There is no rule that every variable must be inferred or every variable must be declared. A good policy usually allows both and specifies where explicit types should be preferred.
 
-## 4. Môi trường kiểu và thông tin đầu vào
+## 4. Typing Environment and Input Information
 
-Để suy luận kiểu, compiler cần một môi trường chứa các khai báo có thể nhìn thấy tại vị trí đang phân tích. Môi trường này thường được ký hiệu là Γ (Gamma), gọi là môi trường kiểu (typing environment).
+To infer types, the compiler needs an environment containing the declarations visible at the position being analyzed. This environment is commonly denoted Γ (Gamma), called the typing environment.
 
-Γ có thể chứa:
+Γ may contain:
 
-- Kiểu của biến và hằng.
-- Chữ ký hàm và phương thức.
-- Kiểu dữ liệu và generic parameter.
-- Kiểu thuộc tính của object.
-- Kiểu trả về của hàm hoặc lambda.
-- Các ràng buộc về subtype, trait hoặc interface.
-- Thông tin về namespace và module đang được import.
+- Types of variables and constants.
+- Function and method signatures.
+- Data types and generic parameters.
+- Object property types.
+- Return types of functions or lambdas.
+- Subtype, trait, or interface constraints.
+- Information about namespaces and imported modules.
 
-Ví dụ:
+For example:
 
 ~~~text
 let quantity: Integer = 4;
@@ -117,90 +117,90 @@ let unitPrice: Money<VND> = money(25000, VND);
 let total = quantity * unitPrice;
 ~~~
 
-Tại biểu thức quantity * unitPrice, môi trường kiểu cung cấp:
+At the expression quantity * unitPrice, the typing environment provides:
 
 ~~~text
 Γ(quantity) = Integer
 Γ(unitPrice) = Money<VND>
 ~~~
 
-Quy tắc kiểu của phép nhân có thể suy ra:
+The typing rule for multiplication can infer:
 
 ~~~text
 Integer × Money<VND> -> Money<VND>
 ~~~
 
-Vì vậy, total có kiểu Money<VND>.
+Therefore, total has type Money<VND>.
 
-Môi trường kiểu thay đổi theo scope. Khi đi vào một hàm hoặc block, compiler bổ sung kiểu của tham số và biến cục bộ. Khi ra khỏi scope, những khai báo đó không còn được dùng để phân giải biểu thức bên ngoài.
+The typing environment changes by scope. Upon entering a function or block, the compiler adds the types of parameters and local variables. Upon leaving the scope, those declarations are no longer used to resolve outer expressions.
 
-## 5. Các quy tắc suy luận cơ bản
+## 5. Basic Inference Rules
 
-Một bộ suy luận kiểu hoạt động bằng cách áp dụng quy tắc cho từng loại biểu thức. Các quy tắc dưới đây là ví dụ giản lược cho một DSL có kiểu tĩnh.
+A type inferrer works by applying rules to each kind of expression. The rules below are simplified examples for a statically typed DSL.
 
-### 5.1. Literal
+### 5.1. Literals
 
-Literal thường có kiểu được xác định trực tiếp từ cú pháp:
+Literals usually have types determined directly from syntax:
 
-| Literal | Kiểu có thể suy ra |
+| Literal | Inferable Type |
 |---|---|
 | 42 | Integer |
 | 3.14 | Decimal |
 | "hello" | String |
 | true | Boolean |
 | 2026-11-15 | Date |
-| null | Kiểu null riêng hoặc kiểu chưa xác định cần ngữ cảnh |
+| null | Dedicated null type or undetermined type requiring context |
 
-Kiểu chính xác phụ thuộc thiết kế DSL. Ví dụ, một DSL có thể xem số nguyên mặc định là Int64, hoặc dùng kiểu số nguyên tổng quát rồi chọn độ rộng theo ngữ cảnh.
+The exact type depends on DSL design. For instance, a DSL might treat integers as Int64 by default, or use a general integer type and choose bit width from context.
 
-Literal số có thể cần ngữ cảnh để xác định kiểu:
+Numeric literals may need context to determine their type:
 
 ~~~text
 let price: Decimal = 120;
 ~~~
 
-Nếu DSL cho phép literal nguyên được chuyển thành Decimal trong ngữ cảnh gán, compiler có thể suy ra hoặc chuyển kiểu theo quy tắc đã công bố. Nếu không, người viết phải dùng literal Decimal hoặc phép chuyển đổi tường minh.
+If the DSL allows integer literals to be converted to Decimal in an assignment context, the compiler can infer or convert the type according to published rules. Otherwise, the author must use a Decimal literal or an explicit conversion.
 
-### 5.2. Khai báo biến
+### 5.2. Variable Declarations
 
-Với khai báo:
+For a declaration:
 
 ~~~text
 let name = expression;
 ~~~
 
-compiler suy luận kiểu của expression rồi gán kiểu đó cho name, trừ khi ngôn ngữ quy định kiểu biến rộng hơn hoặc có chú thích kiểu ở bên trái.
+the compiler infers the type of expression and assigns that type to name, unless the language specifies a wider variable type or there is a type annotation on the left.
 
-Nếu biểu thức không có kiểu xác định, compiler không thể tạo khai báo hợp lệ:
+If the expression has no determinate type, the compiler cannot produce a valid declaration:
 
 ~~~text
 let value = empty();
 ~~~
 
-Nếu empty() có thể tạo danh sách của bất kỳ kiểu phần tử nào, compiler cần thêm thông tin:
+If empty() can create a list of any element type, the compiler needs more information:
 
 ~~~text
 let value: List<Order> = empty();
 ~~~
 
-### 5.3. Toán tử
+### 5.3. Operators
 
-Kiểu kết quả của toán tử được suy ra từ kiểu toán hạng và quy tắc của toán tử.
+The result type of an operator is inferred from operand types and the operator's rules.
 
-| Biểu thức | Quy tắc minh họa | Kiểu kết quả |
+| Expression | Illustrative Rule | Result Type |
 |---|---|---|
-| Integer + Integer | Cộng hai số nguyên | Integer |
-| Decimal + Decimal | Cộng hai số thập phân | Decimal |
-| String + String | Nối chuỗi nếu DSL hỗ trợ | String |
-| Money<VND> + Money<VND> | Cộng cùng loại tiền | Money<VND> |
-| Money<VND> + Money<USD> | Không hợp lệ nếu chưa chuyển đổi | Lỗi kiểu |
-| Integer > Integer | So sánh số nguyên | Boolean |
+| Integer + Integer | Add two integers | Integer |
+| Decimal + Decimal | Add two decimals | Decimal |
+| String + String | Concatenate strings if DSL supports | String |
+| Money<VND> + Money<VND> | Add same currency | Money<VND> |
+| Money<VND> + Money<USD> | Invalid without conversion | Type error |
+| Integer > Integer | Compare integers | Boolean |
 
-Compiler không nên suy luận kiểu chỉ dựa vào tên toán tử. Mỗi toán tử phải có quy tắc được định nghĩa rõ, đặc biệt với kiểu miền như tiền tệ, ngày giờ, đơn vị đo và trạng thái.
+The compiler should not infer types based solely on operator names. Every operator must have clearly defined rules, especially for domain types such as currency, date/time, measurement units, and status.
 
-### 5.4. Lời gọi hàm
+### 5.4. Function Calls
 
-Với lời gọi hàm, kiểu kết quả thường được lấy từ kiểu trả về của chữ ký đã chọn:
+For a function call, the result type is usually taken from the return type of the selected signature:
 
 ~~~text
 function calculateTax(order: Order): Money<VND>;
@@ -208,13 +208,13 @@ function calculateTax(order: Order): Money<VND>;
 let tax = calculateTax(currentOrder);
 ~~~
 
-Nếu lời gọi được phân giải tới chữ ký trả về Money<VND>, compiler suy ra tax có kiểu đó. Nếu có overload, compiler cần xác định overload phù hợp trước khi suy ra kết quả.
+If the call resolves to a signature returning Money<VND>, the compiler infers tax has that type. If there are overloads, the compiler must identify the matching overload before inferring the result.
 
-## 6. Suy luận kiểu cho hàm và generic
+## 6. Type Inference for Functions and Generics
 
-Generic cho phép một hàm hoặc kiểu dữ liệu làm việc với nhiều kiểu khác nhau mà vẫn giữ kiểm tra kiểu.
+Generics allow a function or data type to work with multiple different types while preserving type checking.
 
-Ví dụ:
+For example:
 
 ~~~text
 function first<T>(items: List<T>): T {
@@ -225,19 +225,19 @@ let firstOrder = first(orders);
 let firstName = first(customerNames);
 ~~~
 
-Nếu orders có kiểu List<Order>, compiler suy ra T là Order và firstOrder có kiểu Order. Nếu customerNames có kiểu List<String>, T là String và firstName có kiểu String.
+If orders has type List<Order>, the compiler infers T is Order and firstOrder has type Order. If customerNames has type List<String>, T is String and firstName has type String.
 
-Trong ví dụ này, người dùng không cần ghi:
+In this example, the user does not need to write:
 
 ~~~text
 let firstOrder: Order = first<Order>(orders);
 ~~~
 
-vì kiểu tham số đầu vào cung cấp đủ thông tin để suy ra T.
+because the input parameter types provide enough information to infer T.
 
-### 6.1. Suy luận nhiều tham số kiểu
+### 6.1. Inferring Multiple Type Parameters
 
-Một hàm có thể có nhiều tham số kiểu:
+A function can have multiple type parameters:
 
 ~~~text
 function pair<A, B>(left: A, right: B): Pair<A, B>;
@@ -245,9 +245,9 @@ function pair<A, B>(left: A, right: B): Pair<A, B>;
 let result = pair("order-42", 42);
 ~~~
 
-Compiler suy ra A là String, B là Integer và kết quả có kiểu Pair<String, Integer>.
+The compiler infers A is String, B is Integer, and the result has type Pair<String, Integer>.
 
-Nếu cùng một tham số kiểu xuất hiện ở nhiều vị trí, các kiểu đối số phải đáp ứng quy tắc ràng buộc:
+If the same type parameter appears in multiple positions, the argument types must satisfy the constraint rules:
 
 ~~~text
 function sameType<T>(left: T, right: T): T;
@@ -255,23 +255,23 @@ function sameType<T>(left: T, right: T): T;
 let result = sameType(10, 20);
 ~~~
 
-Hai đối số cùng là Integer nên T có thể được suy ra là Integer. Nhưng lời gọi sameType(10, "ten") không có một T duy nhất nếu DSL yêu cầu hai đối số cùng kiểu và không có quy tắc hợp nhất phù hợp.
+Both arguments are Integer, so T can be inferred as Integer. However, the call sameType(10, "ten") does not have a single T if the DSL requires both arguments to share the same type and has no suitable unification rule.
 
-### 6.2. Ràng buộc generic
+### 6.2. Generic Constraints
 
-Generic có thể bị giới hạn bởi interface, trait hoặc lớp cơ sở:
+Generics can be bounded by interfaces, traits, or base classes:
 
 ~~~text
 function sort<T: Comparable<T>>(items: List<T>): List<T>;
 ~~~
 
-Ràng buộc T: Comparable<T> có nghĩa kiểu T phải đáp ứng hợp đồng Comparable<T>. Khi gọi sort, compiler vừa suy luận T từ danh sách đầu vào vừa kiểm tra T thỏa ràng buộc.
+The constraint T: Comparable<T> means type T must satisfy the Comparable<T> contract. When calling sort, the compiler both infers T from the input list and checks that T satisfies the constraint.
 
-Nếu một kiểu không có khả năng so sánh theo hợp đồng đó, lời gọi bị từ chối trước khi chạy. Điều này giúp generic an toàn hơn so với dùng Object rồi ép kiểu trong runtime.
+If a type does not support comparison under that contract, the call is rejected before execution. This makes generics safer than using Object and casting at runtime.
 
-### 6.3. Suy luận kiểu trả về
+### 6.3. Return Type Inference
 
-Compiler có thể suy luận kiểu trả về từ các nhánh return:
+The compiler can infer return types from return branches:
 
 ~~~text
 function displayName(customer) {
@@ -282,52 +282,52 @@ function displayName(customer) {
 }
 ~~~
 
-Nếu cả nickname và fullName đều là String, kiểu trả về có thể được suy ra là String. Nếu một nhánh trả về String và nhánh khác trả về Integer, compiler cần một kiểu chung hợp lệ hoặc báo lỗi tùy quy tắc của DSL.
+If both nickname and fullName are String, the return type can be inferred as String. If one branch returns String and another returns Integer, the compiler needs a valid common type or reports an error depending on the DSL's rules.
 
-Một số ngôn ngữ yêu cầu khai báo kiểu trả về tường minh cho hàm công khai hoặc hàm đệ quy. Điều này tránh vòng suy luận khó giải và giúp hợp đồng API ổn định hơn.
+Some languages require explicit return type declarations for public functions or recursive functions. This avoids hard-to-solve inference cycles and keeps API contracts more stable.
 
-## 7. Suy luận kiểu cho lambda và biểu thức hàm
+## 7. Type Inference for Lambdas and Function Expressions
 
-Lambda thường không ghi kiểu tham số vì kiểu có thể được suy ra từ nơi lambda được truyền vào.
+Lambdas often omit parameter types because the types can be inferred from where the lambda is passed.
 
 ~~~text
 let paidOrders = orders.filter(order -> order.status == PAID);
 ~~~
 
-Nếu filter nhận predicate có kiểu Order -> Boolean, compiler suy ra:
+If filter accepts a predicate of type Order -> Boolean, the compiler infers:
 
-- order có kiểu Order.
-- order.status có kiểu trạng thái của đơn hàng.
-- So sánh với PAID trả về Boolean.
-- Kết quả filter có kiểu List<Order>.
+- order has type Order.
+- order.status has the order status type.
+- Comparing with PAID returns Boolean.
+- The filter result has type List<Order>.
 
-Nếu lambda không có ngữ cảnh kỳ vọng, compiler có thể không suy ra được kiểu tham số:
+If a lambda lacks an expected context, the compiler may be unable to infer parameter types:
 
 ~~~text
 let transform = value -> value;
 ~~~
 
-Biểu thức này có thể là hàm T -> T với kiểu tổng quát, hoặc cần chú thích kiểu tùy khả năng của DSL. Một DSL đơn giản có thể yêu cầu:
+This expression could be a function T -> T with a generic type, or require a type annotation depending on the DSL's capabilities. A simpler DSL might require:
 
 ~~~text
 let transform = (value: String) -> value;
 ~~~
 
-### 7.1. Kiểu tham số từ ngữ cảnh
+### 7.1. Parameter Types from Context
 
-Với một lời gọi:
+For a call:
 
 ~~~text
 orders.map(order -> order.customer.name)
 ~~~
 
-Nếu kiểu của orders là List<Order>, compiler biết order là Order. Nó có thể tra thuộc tính customer, rồi tra name và suy ra kiểu kết quả là List<String>.
+If the type of orders is List<Order>, the compiler knows order is Order. It can look up the customer property, then look up name, and infer the result type as List<String>.
 
-Nếu orders chưa có kiểu hoặc có kiểu quá tổng quát như List<Any>, compiler có thể không biết customer có tồn tại hay không. Người viết cần khai báo kiểu đầu vào hoặc cung cấp schema.
+If orders has no type yet or has a type that is too general like List<Any>, the compiler may not know whether customer exists. The author must declare the input type or provide a schema.
 
-### 7.2. Lambda có nhiều nhánh
+### 7.2. Lambdas with Multiple Branches
 
-Kiểu trả về của lambda phải nhất quán giữa các nhánh:
+The return type of a lambda must be consistent across branches:
 
 ~~~text
 let label = order ->
@@ -335,90 +335,90 @@ let label = order ->
     else "Pending";
 ~~~
 
-Cả hai nhánh trả về String nên lambda có kiểu Order -> String.
+Both branches return String, so the lambda has type Order -> String.
 
-Nếu một nhánh trả về String và nhánh còn lại trả về null, kiểu kết quả có thể là Nullable<String> hoặc Option<String>, tùy mô hình nullability của DSL. Quy tắc này phải được định nghĩa thống nhất để tránh giá trị null xuất hiện bất ngờ.
+If one branch returns String and the other returns null, the result type could be Nullable<String> or Option<String>, depending on the DSL's nullability model. This rule must be defined consistently to prevent unexpected null values.
 
-## 8. Suy luận kiểu hai chiều
+## 8. Bidirectional Type Checking
 
-Một số compiler dùng kỹ thuật suy luận kiểu hai chiều (bidirectional type checking). Thay vì chỉ suy luận kiểu từ biểu thức con lên trên, compiler còn truyền kiểu kỳ vọng từ ngữ cảnh xuống biểu thức con.
+Some compilers use bidirectional type checking. Instead of only inferring types bottom-up from subexpressions, the compiler also propagates expected types top-down from context into subexpressions.
 
-Hai hướng thường được mô tả là:
+The two directions are commonly described as:
 
-- **Synthesis (suy ra):** từ biểu thức, xác định kiểu của nó.
-- **Checking (kiểm tra theo kỳ vọng):** biết kiểu cần có và xác nhận biểu thức phù hợp với kiểu đó.
+- **Synthesis (inferring):** from an expression, determine its type.
+- **Checking (verifying against expected):** knowing the required type and verifying that the expression matches it.
 
-Ví dụ:
+For example:
 
 ~~~text
 let amount: Money<VND> = money(500000, VND);
 ~~~
 
-Lời gọi money có thể tự suy ra Money<VND>. Nhưng với lambda:
+The money call can synthesize Money<VND> on its own. But with a lambda:
 
 ~~~text
 let isLarge: Order -> Boolean =
     order -> order.total > money(1000000, VND);
 ~~~
 
-Kiểu kỳ vọng Order -> Boolean được truyền vào lambda. Compiler dùng nó để gán kiểu Order cho order và kiểm tra thân lambda trả về Boolean.
+The expected type Order -> Boolean is pushed into the lambda. The compiler uses it to assign type Order to order and check that the lambda body returns Boolean.
 
-Suy luận hai chiều thường giúp xử lý lambda, literal rỗng, biểu thức generic và các cấu trúc cần ngữ cảnh mà không phải giải toàn bộ bài toán kiểu một cách toàn cục.
+Bidirectional inference often helps handle lambdas, empty literals, generic expressions, and context-dependent constructs without having to solve the entire typing problem globally.
 
-## 9. Ràng buộc kiểu và quá trình giải ràng buộc
+## 9. Type Constraints and Constraint Solving
 
-Khi phân tích một biểu thức, compiler có thể chưa biết kiểu cuối cùng ngay lập tức. Nó tạo các biến kiểu và ràng buộc, sau đó giải chúng.
+When analyzing an expression, the compiler may not know the final type immediately. It creates type variables and constraints, then solves them.
 
-Ví dụ:
+For example:
 
 ~~~text
 let result = choose(condition, 10, 20);
 ~~~
 
-Giả sử choose có chữ ký:
+Suppose choose has signature:
 
 ~~~text
 function choose<T>(condition: Boolean, left: T, right: T): T;
 ~~~
 
-Từ đối số thứ nhất, compiler xác nhận condition có kiểu Boolean. Từ hai đối số còn lại, compiler tạo các ràng buộc:
+From the first argument, the compiler verifies condition has type Boolean. From the remaining two arguments, the compiler generates constraints:
 
-- T tương thích với kiểu của literal 10.
-- T tương thích với kiểu của literal 20.
+- T is compatible with the type of literal 10.
+- T is compatible with the type of literal 20.
 
-Nếu cả hai literal có kiểu Integer, nghiệm là T = Integer và result có kiểu Integer.
+If both literals have type Integer, the solution is T = Integer and result has type Integer.
 
-Quy trình tổng quát:
+General process:
 
-1. Tạo biến kiểu chưa biết cho những phần chưa xác định.
-2. Duyệt biểu thức và sinh các ràng buộc từ toán tử, lời gọi hàm, gán và ngữ cảnh.
-3. Hợp nhất các kiểu khi có ràng buộc tương đương.
-4. Kiểm tra các giới hạn subtype hoặc interface.
-5. Tìm nghiệm cho các biến kiểu.
-6. Thay biến kiểu bằng kiểu đã xác định và báo lỗi nếu ràng buộc mâu thuẫn.
+1. Create unknown type variables for undetermined parts.
+2. Traverse the expression and generate constraints from operators, function calls, assignments, and context.
+3. Unify types when equivalence constraints exist.
+4. Check subtype or interface bounds.
+5. Solve for the type variables.
+6. Substitute type variables with resolved types and report errors if constraints conflict.
 
-Ví dụ ràng buộc mâu thuẫn:
+Example of conflicting constraints:
 
 ~~~text
 function sameType<T>(left: T, right: T): T;
 let result = sameType(10, "ten");
 ~~~
 
-Nếu không có kiểu chung được phép, compiler không thể tìm nghiệm cho T. Diagnostic nên chỉ rõ hai đối số tạo ra xung đột.
+If no common type is permitted, the compiler cannot find a solution for T. Diagnostics should clearly point out the two arguments causing the conflict.
 
-## 10. Hợp nhất kiểu và kiểu chung
+## 10. Unification and Common Types
 
-Hợp nhất (unification) là quá trình tìm cách làm cho hai biểu thức kiểu tương thích bằng cách thay biến kiểu chưa biết bằng kiểu phù hợp.
+Unification is the process of finding a way to make two type expressions compatible by substituting unknown type variables with suitable types.
 
-Ví dụ, nếu compiler có:
+For example, if the compiler has:
 
 ~~~text
 List<T> = List<Order>
 ~~~
 
-nó có thể hợp nhất T với Order.
+it can unify T with Order.
 
-Với hai nhánh điều kiện:
+With two conditional branches:
 
 ~~~text
 let result =
@@ -426,39 +426,39 @@ let result =
     else 20;
 ~~~
 
-compiler cần tìm kiểu chung cho hai nhánh. Nếu cả hai là Integer, kiểu kết quả là Integer.
+the compiler needs to find a common type for both branches. If both are Integer, the result type is Integer.
 
-Nếu một nhánh là Integer và nhánh còn lại là Decimal, DSL có thể:
+If one branch is Integer and the other is Decimal, the DSL can:
 
-- Chọn Decimal nếu có quy tắc nâng kiểu số nguyên lên số thập phân.
-- Yêu cầu chuyển đổi tường minh.
-- Báo lỗi nếu hai kiểu không có kiểu chung hợp lệ.
+- Choose Decimal if there is a rule promoting integers to decimals.
+- Require an explicit conversion.
+- Report an error if the two types have no valid common type.
 
-Không nên chọn kiểu chung tùy tiện chỉ để chương trình biên dịch. Ví dụ, hợp nhất Money<VND> và Money<USD> thành Money chung có thể làm mất thông tin đơn vị tiền tệ và dẫn tới phép tính sai.
+A common type should not be chosen arbitrarily just to make a program compile. For instance, unifying Money<VND> and Money<USD> into a generic Money could lose currency unit information and lead to incorrect calculations.
 
-### 10.1. Subtyping và variance
+### 10.1. Subtyping and Variance
 
-Nếu DSL có quan hệ subtype, một giá trị kiểu con có thể được dùng ở vị trí cần kiểu cha theo quy tắc của ngôn ngữ. Ví dụ, CardPayment có thể là subtype của PaymentMethod.
+If the DSL has a subtype relation, a value of a subtype can be used where a supertype is needed according to language rules. For example, CardPayment can be a subtype of PaymentMethod.
 
-Generic còn cần quy định variance:
+Generics also need variance rules:
 
-- Covariant: List<Dog> có thể được dùng ở vị trí cần List<Animal> nếu chỉ đọc theo hợp đồng phù hợp.
-- Contravariant: một bộ xử lý nhận Animal có thể dùng ở nơi cần bộ xử lý nhận Dog.
-- Invariant: hai kiểu generic chỉ tương thích khi tham số kiểu giống nhau.
+- Covariant: List<Dog> can be used where List<Animal> is needed if read-only under the appropriate contract.
+- Contravariant: a handler accepting Animal can be used where a handler accepting Dog is needed.
+- Invariant: two generic types are compatible only when their type parameters match.
 
-Variance ảnh hưởng đến cách suy luận kiểu chung và an toàn khi truyền collection hoặc function. DSL không nhất thiết phải hỗ trợ mọi dạng variance; nếu có, cần ghi rõ quy tắc và cách checker áp dụng.
+Variance affects how common types are inferred and safety when passing collections or functions. A DSL does not have to support all forms of variance; if it does, it must clearly state the rules and how the checker applies them.
 
-## 11. Các thuật toán suy luận kiểu
+## 11. Type Inference Algorithms
 
-Không có một thuật toán duy nhất phù hợp với mọi hệ kiểu. Một số hướng phổ biến:
+No single algorithm fits every type system. Several common approaches exist:
 
 ### 11.1. Hindley-Milner
 
-Hindley-Milner là nền tảng của nhiều hệ thống suy luận kiểu trong các ngôn ngữ hàm. Nó hỗ trợ suy luận kiểu đa hình cho các hàm mà không yêu cầu khai báo kiểu ở mọi nơi.
+Hindley-Milner is the foundation of many type inference systems in functional languages. It supports polymorphic type inference for functions without requiring type annotations everywhere.
 
-Một đặc điểm quan trọng là generalization: sau khi suy ra kiểu của một khai báo, các biến kiểu không bị ràng buộc bởi môi trường có thể được tổng quát hóa để dùng ở nhiều kiểu khác nhau.
+An important feature is generalization: after inferring the type of a declaration, type variables not constrained by the environment can be generalized for use with many different types.
 
-Ví dụ, một hàm identity:
+For example, an identity function:
 
 ~~~text
 function identity(value) {
@@ -466,62 +466,62 @@ function identity(value) {
 }
 ~~~
 
-có thể được suy ra kiểu tổng quát T -> T. Nó có thể dùng với Integer, String hoặc Order mà không cần viết nhiều bản sao.
+can be inferred to have the general type T -> T. It can be used with Integer, String, or Order without writing multiple copies.
 
-Hindley-Milner phù hợp với một số hệ kiểu hàm, nhưng cần điều chỉnh khi DSL có subtype phức tạp, overload, effect hoặc các tính năng kiểu phụ thuộc.
+Hindley-Milner fits some functional type systems well, but requires adaptation when a DSL has complex subtyping, overloading, effects, or dependent type features.
 
-### 11.2. Local type inference
+### 11.2. Local Type Inference
 
-Local type inference giới hạn việc suy luận trong phạm vi biểu thức hoặc khai báo gần nhau. Compiler không cần suy ra toàn bộ kiểu của chương trình trong một bước.
+Local type inference restricts inference to nearby expressions or declarations. The compiler does not need to infer the types of the entire program in one step.
 
-Cách này thường dễ dự đoán hơn khi hệ kiểu có subtype, overload hoặc API hướng đối tượng. Người viết có thể cần khai báo kiểu tại một số ranh giới như tham số hàm, kiểu trả về hoặc generic argument.
+This approach is often more predictable when the type system has subtyping, overloading, or object-oriented APIs. Authors may need to declare types at certain boundaries such as function parameters, return types, or generic arguments.
 
-### 11.3. Constraint-based inference
+### 11.3. Constraint-Based Inference
 
-Constraint-based inference tạo một tập ràng buộc kiểu từ chương trình rồi giải chúng bằng thuật toán hợp nhất hoặc solver. Cách tiếp cận này linh hoạt và thường được dùng trong compiler có nhiều loại ràng buộc.
+Constraint-based inference generates a set of type constraints from the program and solves them using unification or a solver. This approach is flexible and often used in compilers with many kinds of constraints.
 
-Đổi lại, khi lỗi xảy ra, chuỗi ràng buộc có thể dài. Compiler cần lưu nguồn gốc của mỗi ràng buộc để giải thích vì sao hai kiểu không tương thích.
+In return, when errors occur, constraint chains can be long. The compiler needs to record the origin of each constraint to explain why two types are incompatible.
 
-### 11.4. Bidirectional type checking
+### 11.4. Bidirectional Type Checking
 
-Bidirectional checking kết hợp suy kiểu từ biểu thức và kiểm tra theo kiểu kỳ vọng. Nó đặc biệt hữu ích với lambda, generic, literal rỗng và biểu thức có nhiều lựa chọn.
+Bidirectional checking combines synthesizing types from expressions and checking against expected types. It is especially useful for lambdas, generics, empty literals, and expressions with multiple choices.
 
-Một DSL có thể kết hợp nhiều kỹ thuật: suy luận local cho biến, constraint solving cho generic, và bidirectional checking cho lambda hoặc cấu trúc lồng nhau.
+A DSL can combine multiple techniques: local inference for variables, constraint solving for generics, and bidirectional checking for lambdas or nested structures.
 
-## 12. Giới hạn và trường hợp mơ hồ
+## 12. Limitations and Ambiguous Cases
 
-Suy luận kiểu không phải lúc nào cũng tìm được một đáp án. Một số tình huống thường gặp:
+Type inference cannot always find a single answer. Some common situations:
 
-### 12.1. Không đủ thông tin
+### 12.1. Insufficient Information
 
 ~~~text
 let values = empty();
 ~~~
 
-Compiler không biết phần tử của danh sách có kiểu gì. Có thể giải quyết bằng chú thích kiểu hoặc truyền ngữ cảnh:
+The compiler does not know what type of elements the list has. This can be solved with a type annotation or passing context:
 
 ~~~text
 let values: List<Customer> = empty();
 ~~~
 
-### 12.2. Có nhiều kiểu phù hợp
+### 12.2. Multiple Matching Types
 
 ~~~text
 format(null);
 ~~~
 
-Nếu có format(String) và format(Date), giá trị null có thể phù hợp với cả hai. Compiler cần quy tắc ưu tiên rõ ràng hoặc yêu cầu người viết ép kiểu.
+If there are format(String) and format(Date), the null value could match both. The compiler needs clear priority rules or requires the author to cast explicitly.
 
-### 12.3. Xung đột ràng buộc
+### 12.3. Conflicting Constraints
 
 ~~~text
 function same<T>(left: T, right: T): T;
 let result = same(1, "one");
 ~~~
 
-Nếu kiểu Integer và String không có kiểu chung được phép cho T, lời gọi không hợp lệ.
+If Integer and String have no permitted common type for T, the call is invalid.
 
-### 12.4. Đệ quy
+### 12.4. Recursion
 
 ~~~text
 function countDown(value) {
@@ -530,29 +530,29 @@ function countDown(value) {
 }
 ~~~
 
-Để suy luận kiểu của hàm đệ quy, compiler có thể cần một kiểu tạm cho hàm trong lúc phân tích thân hàm. Một số ngôn ngữ yêu cầu khai báo kiểu trả về tường minh cho hàm đệ quy để tránh vòng suy luận không thể giải.
+To infer the type of a recursive function, the compiler may need a provisional type for the function while analyzing its body. Some languages require explicit return type declarations for recursive functions to avoid unsolvable inference cycles.
 
-### 12.5. Overload và lambda
+### 12.5. Overloads and Lambdas
 
-Nếu nhiều overload nhận các kiểu function khác nhau, lambda không có chú thích kiểu có thể không cung cấp đủ thông tin để chọn overload. Compiler có thể yêu cầu ghi kiểu tham số lambda hoặc chỉ định kiểu generic.
+If multiple overloads accept different function types, an unannotated lambda may not provide enough information to select an overload. The compiler may require writing lambda parameter types or specifying generic arguments.
 
-## 13. Nullability và kiểu đặc biệt
+## 13. Nullability and Special Types
 
-Suy luận kiểu cần xử lý nhất quán các kiểu có thể thiếu giá trị:
+Type inference must consistently handle types that can lack a value:
 
 ~~~text
 let nickname = customer.nickname;
 ~~~
 
-Nếu nickname có thể null, kiểu được suy ra có thể là Nullable<String>, Option<String> hoặc một dạng union tương đương.
+If nickname can be null, the inferred type may be Nullable<String>, Option<String>, or an equivalent union form.
 
-Khi dùng:
+When used:
 
 ~~~text
 let length = customer.nickname.length;
 ~~~
 
-compiler cần báo lỗi nếu truy cập thuộc tính trên giá trị có thể null mà không kiểm tra. Người viết có thể dùng kiểm tra null:
+the compiler should report an error if accessing a property on a nullable value without checking. The author can use a null check:
 
 ~~~text
 if customer.nickname != null {
@@ -560,30 +560,30 @@ if customer.nickname != null {
 }
 ~~~
 
-Một số hệ kiểu có flow-sensitive typing: sau khi kiểm tra nickname khác null, compiler thu hẹp kiểu của nó trong nhánh điều kiện thành String không nullable.
+Some type systems have flow-sensitive typing: after checking that nickname is not null, the compiler narrows its type within the conditional branch to non-nullable String.
 
-Các kiểu đặc biệt khác cũng cần quy tắc rõ:
+Other special types also need clear rules:
 
-- Never hoặc Nothing: biểu thức không bao giờ trả về bình thường.
-- Unit hoặc Void: biểu thức không mang giá trị hữu ích.
-- Option hoặc Maybe: biểu diễn giá trị có thể vắng mặt.
-- Union type: giá trị có thể thuộc một trong nhiều kiểu.
-- Tuple: kiểu của từng thành phần được suy ra theo vị trí.
+- Never or Nothing: an expression that never returns normally.
+- Unit or Void: an expression that carries no useful value.
+- Option or Maybe: represents a value that may be absent.
+- Union type: a value that can belong to one of several types.
+- Tuple: the type of each component is inferred by position.
 
-## 14. Suy luận kiểu cho DSL miền nghiệp vụ
+## 14. Type Inference for Business Domain DSLs
 
-Trong DSL nghiệp vụ, kiểu dữ liệu thường mang nhiều ý nghĩa hơn kiểu nguyên thủy. Một số khái niệm cần được phân biệt:
+In business DSLs, data types often carry more meaning than primitive types. Several concepts must be distinguished:
 
-| Kiểu miền | Ý nghĩa | Quy tắc suy luận cần chú ý |
+| Domain Type | Meaning | Inference Rules to Watch |
 |---|---|---|
-| Money<VND> | Tiền Việt Nam đồng | Không tự trộn với Money<USD> |
-| Percentage | Tỷ lệ phần trăm | Không cộng trực tiếp với Money |
-| Duration | Khoảng thời gian | Cộng/trừ theo đơn vị thời gian |
-| LocalDate | Ngày lịch không kèm múi giờ | Không tự chuyển thành instant |
-| CustomerId | Định danh khách hàng | Không nhầm với OrderId dù cùng biểu diễn chuỗi |
-| Quantity<Product> | Số lượng theo loại sản phẩm | Phép cộng cần cùng loại đơn vị |
+| Money<VND> | Vietnamese Dong currency | Do not automatically mix with Money<USD> |
+| Percentage | Percentage rate | Do not add directly to Money |
+| Duration | Time interval | Add/subtract according to time units |
+| LocalDate | Calendar date without timezone | Do not automatically convert to instant |
+| CustomerId | Customer identifier | Do not confuse with OrderId despite both being string-backed |
+| Quantity<Product> | Quantity by product type | Addition requires the same unit kind |
 
-Ví dụ:
+For example:
 
 ~~~text
 let subtotal = item.quantity * item.unitPrice;
@@ -591,33 +591,33 @@ let discount = subtotal * item.discountRate;
 let payable = subtotal - discount;
 ~~~
 
-Nếu quantity có kiểu Quantity<Item>, unitPrice có kiểu Money<VND>/Item và discountRate có kiểu Percentage, hệ kiểu có thể suy ra:
+If quantity has type Quantity<Item>, unitPrice has type Money<VND>/Item, and discountRate has type Percentage, the type system can infer:
 
-- subtotal có kiểu Money<VND>.
-- discount có kiểu Money<VND>.
-- payable có kiểu Money<VND>.
+- subtotal has type Money<VND>.
+- discount has type Money<VND>.
+- payable has type Money<VND>.
 
-Điều này yêu cầu DSL định nghĩa rõ phép nhân, phép trừ và cách biểu diễn tỷ lệ. Nếu kiểu chỉ là Decimal cho mọi giá trị, compiler khó phát hiện việc nhân sai đơn vị.
+This requires the DSL to clearly define multiplication, subtraction, and how rates are represented. If the type were just Decimal for every value, the compiler could hardly catch multiplying incompatible units.
 
-Suy luận kiểu miền giúp DSL ngắn gọn nhưng vẫn giữ được ý nghĩa nghiệp vụ. Nó đặc biệt hữu ích trong tài chính, định giá, đo lường, workflow và cấu hình có nhiều loại định danh.
+Domain type inference keeps a DSL concise while preserving business meaning. It is especially useful in finance, pricing, measurement, workflows, and configurations with many kinds of identifiers.
 
-## 15. Diagnostic khi suy luận kiểu thất bại
+## 15. Diagnostics When Type Inference Fails
 
-Thông báo lỗi nên giúp người viết hiểu:
+Error messages should help the author understand:
 
-- Biểu thức nào không thể suy luận.
-- Kiểu nào đang được kỳ vọng.
-- Các kiểu hoặc ràng buộc nào xung đột.
-- Ngữ cảnh nào tạo ra ràng buộc đó.
-- Cách thêm chú thích hoặc chuyển đổi để giải quyết.
+- Which expression could not be inferred.
+- Which type was expected.
+- Which types or constraints conflict.
+- Which context generated those constraints.
+- How to add an annotation or conversion to resolve it.
 
-Ví dụ thông báo kém:
+Example of a poor message:
 
 ~~~text
 Type inference failed.
 ~~~
 
-Thông báo hữu ích hơn:
+A more helpful message:
 
 ~~~text
 ERROR TYPE-021: Cannot infer the element type of empty().
@@ -627,7 +627,7 @@ ERROR TYPE-021: Cannot infer the element type of empty().
   Hint: Declare the variable as List<Order> or provide a typed empty list.
 ~~~
 
-Với xung đột:
+For a conflict:
 
 ~~~text
 ERROR TYPE-034: Conflicting type constraints for T.
@@ -637,30 +637,30 @@ ERROR TYPE-034: Conflicting type constraints for T.
   Hint: Use two separate type parameters or convert both values to a common type.
 ~~~
 
-Compiler nên lưu nguồn gốc của các ràng buộc để chỉ ra vị trí tạo ra xung đột. Nếu chỉ báo lỗi ở cuối biểu thức lớn, người viết khó xác định phần nào cần sửa.
+The compiler should preserve the origin of constraints to point out where the conflict arose. If an error is reported only at the end of a large expression, the author struggles to identify which part needs fixing.
 
-## 16. Thiết kế suy luận kiểu cho một DSL mới
+## 16. Designing Type Inference for a New DSL
 
-Khi xây dựng hệ kiểu cho DSL, có thể triển khai theo trình tự:
+When building a type system for a DSL, implementation can follow this sequence:
 
-1. **Xác định các kiểu miền cốt lõi.** Liệt kê kiểu nguyên thủy, kiểu giá trị, kiểu định danh và kiểu dữ liệu nghiệp vụ.
-2. **Quy định literal.** Xác định kiểu mặc định của số, chuỗi, ngày, Boolean và null.
-3. **Định nghĩa quy tắc toán tử.** Ghi rõ kiểu đầu vào, kiểu đầu ra và chuyển đổi được phép.
-4. **Thiết kế kiểu hàm.** Quy định tham số, kiểu trả về, generic và overload.
-5. **Chọn phạm vi suy luận.** Quyết định suy luận toàn cục, local, theo ngữ cảnh hay kết hợp.
-6. **Quy định chú thích kiểu.** Cho phép người dùng bổ sung kiểu khi không đủ thông tin hoặc khi cần làm rõ hợp đồng.
-7. **Thiết kế ràng buộc.** Xác định cách sinh, hợp nhất và giải các ràng buộc kiểu.
-8. **Quy định nullability và subtype.** Nêu rõ kiểu có thể thiếu giá trị và quan hệ kế thừa.
-9. **Thiết kế diagnostics.** Lưu nguồn gốc ràng buộc và đưa ra gợi ý sửa có ý nghĩa.
-10. **Kiểm thử các trường hợp biên.** Bao gồm literal, lambda, generic, overload, đệ quy và kiểu miền.
+1. **Identify core domain types.** List primitive types, value types, identifier types, and business data types.
+2. **Specify literals.** Define default types for numbers, strings, dates, Booleans, and null.
+3. **Define operator rules.** State input types, output types, and permitted conversions.
+4. **Design function types.** Specify parameters, return types, generics, and overloads.
+5. **Choose inference scope.** Decide between global, local, contextual, or hybrid inference.
+6. **Specify type annotations.** Allow users to supply types when information is insufficient or when clarifying a contract.
+7. **Design constraints.** Determine how type constraints are generated, unified, and solved.
+8. **Specify nullability and subtyping.** State types that can be absent and inheritance relationships.
+9. **Design diagnostics.** Record constraint origins and provide meaningful fix hints.
+10. **Test edge cases.** Include literals, lambdas, generics, overloads, recursion, and domain types.
 
-Không nên bắt đầu bằng một thuật toán phức tạp nếu DSL chỉ cần một tập quy tắc nhỏ. Có thể triển khai suy luận local cho literal, biến và lời gọi hàm trước, sau đó mở rộng generic hoặc bidirectional checking khi nhu cầu xuất hiện.
+Do not start with a complex algorithm if the DSL only needs a small rule set. Local inference for literals, variables, and function calls can be implemented first, then extended with generics or bidirectional checking as needs emerge.
 
-## 17. Kiểm thử bộ suy luận kiểu
+## 17. Testing the Type Inferrer
 
-Một bộ suy luận kiểu cần được kiểm thử bằng các ví dụ thành công và thất bại.
+A type inferrer needs to be tested with both passing and failing examples.
 
-### 17.1. Kiểm thử suy luận thành công
+### 17.1. Testing Successful Inference
 
 ~~~text
 let count = 3;
@@ -668,78 +668,78 @@ let label = "ready";
 let active = true;
 ~~~
 
-Kiểu kỳ vọng lần lượt là Integer, String và Boolean.
+Expected types are Integer, String, and Boolean respectively.
 
-### 17.2. Kiểm thử kiểu từ ngữ cảnh
+### 17.2. Testing Contextual Typing
 
 ~~~text
 let orders: List<Order> = empty();
 let names = orders.map(order -> order.customer.name);
 ~~~
 
-Kiểu kỳ vọng của names là List<String>, nếu customer.name có kiểu String.
+Expected type of names is List<String>, if customer.name has type String.
 
-### 17.3. Kiểm thử generic
+### 17.3. Testing Generics
 
 ~~~text
 let number = first([1, 2, 3]);
 let text = first(["a", "b"]);
 ~~~
 
-Kiểu kỳ vọng lần lượt là Integer và String.
+Expected types are Integer and String respectively.
 
-### 17.4. Kiểm thử lỗi
+### 17.4. Testing Errors
 
 ~~~text
 let total = money(100, VND) + money(20, USD);
 ~~~
 
-Nếu DSL không có phép cộng khác tiền tệ, compiler phải báo lỗi kiểu.
+If the DSL has no cross-currency addition, the compiler must report a type error.
 
-Các nhóm kiểm thử cần có:
+Test groups that should exist:
 
-- Unit test cho quy tắc kiểu của từng biểu thức.
-- Test hợp nhất và giải ràng buộc.
-- Test generic, lambda, overload và suy luận trả về.
-- Test scope và môi trường kiểu.
-- Golden test cho diagnostic và vị trí nguồn.
-- Test hồi quy cho chương trình từng bị suy luận sai.
-- Test hiệu năng với biểu thức lớn hoặc nhiều generic constraint.
+- Unit tests for typing rules of each expression.
+- Unification and constraint-solving tests.
+- Tests for generics, lambdas, overloads, and return type inference.
+- Scope and typing environment tests.
+- Golden tests for diagnostics and source locations.
+- Regression tests for programs previously inferred incorrectly.
+- Performance tests with large expressions or many generic constraints.
 
-## 18. Những lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-### Suy luận quá nhiều, làm kiểu khó đoán
+### Inferring too much, making types unpredictable
 
-Nếu compiler cố suy ra mọi thứ qua nhiều module và nhiều overload, thông báo lỗi có thể rất khó hiểu. Giới hạn phạm vi suy luận và cho phép chú thích kiểu tại ranh giới quan trọng.
+If the compiler tries to infer everything across many modules and overloads, error messages can become very confusing. Limit inference scope and allow type annotations at key boundaries.
 
-### Không có cách viết kiểu tường minh
+### Having no way to write explicit types
 
-Khi suy luận thất bại, người dùng cần cách cung cấp thêm thông tin. Hãy hỗ trợ type annotation hoặc generic argument rõ ràng ở những vị trí phù hợp.
+When inference fails, users need a way to supply additional information. Support clear type annotations or generic arguments at appropriate positions.
 
-### Chọn kiểu chung làm mất ý nghĩa miền
+### Choosing a common type that loses domain meaning
 
-Hợp nhất Money<VND> và Money<USD> thành một kiểu tiền chung có thể làm mất đơn vị. Không nên hy sinh an toàn miền chỉ để tìm được một kiểu kết quả.
+Unifying Money<VND> and Money<USD> into a generic currency type can lose the unit. Do not sacrifice domain safety just to find a result type.
 
-### Chuyển kiểu ngầm định không rõ ràng
+### Unclear implicit conversions
 
-Tự động chuyển Decimal sang Integer hoặc chuyển giữa đơn vị đo có thể gây mất dữ liệu. Mọi phép chuyển đổi cần có quy tắc và mức độ an toàn được công bố.
+Automatically converting Decimal to Integer or converting between measurement units can cause data loss. Every conversion must have published rules and safety guarantees.
 
-### Overload làm suy luận mơ hồ
+### Overloads causing ambiguous inference
 
-Nhiều overload nhận kiểu gần nhau hoặc lambda không có kiểu tham số rõ có thể khiến compiler không chọn được hàm. Hãy thiết kế overload có phân biệt rõ và cung cấp cách chỉ định kiểu.
+Multiple overloads accepting similar types or lambdas without explicit parameter types can prevent the compiler from picking a function. Design distinct overloads and provide ways to specify types.
 
-### Diagnostic không giải thích được nguồn ràng buộc
+### Diagnostics not explaining constraint sources
 
-Chỉ báo rằng hai kiểu không tương thích là chưa đủ nếu biểu thức lớn. Checker cần giữ vị trí và ngữ cảnh của các ràng buộc để chỉ ra nơi phát sinh xung đột.
+Merely reporting that two types are incompatible is not enough for large expressions. The checker must keep locations and contexts of constraints to point out where the conflict originated.
 
-### Dùng suy luận thay cho kiểm tra runtime
+### Using inference in place of runtime checks
 
-Suy luận kiểu xác định kiểu của biểu thức, không chứng minh dữ liệu bên ngoài luôn hợp lệ. Vẫn cần validation runtime cho dữ liệu và môi trường chỉ biết khi chạy.
+Type inference determines expression types; it does not prove external data is always valid. Runtime validation is still needed for data and environments known only at execution time.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Suy luận kiểu cho phép compiler xác định kiểu của biến và biểu thức từ literal, khai báo, toán tử, chữ ký hàm và ngữ cảnh sử dụng. Nó giúp DSL ngắn gọn hơn mà vẫn có thể giữ được lợi ích của kiểm tra kiểu tĩnh. Để suy luận đáng tin cậy, ngôn ngữ cần môi trường kiểu rõ ràng, quy tắc cho từng loại biểu thức, cơ chế giải ràng buộc và cách xử lý những trường hợp thiếu hoặc mơ hồ thông tin.
+Type inference allows the compiler to determine the types of variables and expressions from literals, declarations, operators, function signatures, and usage context. It makes a DSL more concise while preserving the benefits of static type checking. For inference to be reliable, the language needs a clear typing environment, rules for each kind of expression, a constraint-solving mechanism, and handling for missing or ambiguous information.
 
-Các kỹ thuật như suy luận local, constraint solving, Hindley-Milner và kiểm tra hai chiều có những phạm vi phù hợp khác nhau. DSL không cần áp dụng tất cả; nên chọn mức phức tạp tương xứng với kiểu dữ liệu, generic, lambda và nhu cầu của người dùng. Với kiểu miền như tiền tệ, đơn vị đo và định danh, suy luận cần bảo toàn ý nghĩa thay vì chọn một kiểu chung thiếu an toàn.
+Techniques such as local inference, constraint solving, Hindley-Milner, and bidirectional checking suit different scopes. A DSL does not need to adopt all of them; complexity should match the data types, generics, lambdas, and user needs. For domain types like currency, measurement units, and identifiers, inference must preserve meaning rather than pick an unsafe common type.
 
-Khi thiết kế DSL, hãy để compiler suy ra kiểu khi ngữ cảnh đủ rõ, cho phép khai báo tường minh ở ranh giới quan trọng và cung cấp diagnostics giải thích được vì sao suy luận thành công hoặc thất bại. Cách tiếp cận này giúp chương trình vừa gọn, dễ đọc vừa có hợp đồng kiểu có thể kiểm tra và dự đoán.
+When designing a DSL, let the compiler infer types when context is sufficiently clear, allow explicit declarations at key boundaries, and provide diagnostics that explain why inference succeeded or failed. This approach keeps programs concise and readable while maintaining checkable and predictable type contracts.

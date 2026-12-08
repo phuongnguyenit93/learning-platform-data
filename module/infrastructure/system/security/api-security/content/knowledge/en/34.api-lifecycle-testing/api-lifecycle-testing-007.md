@@ -1,145 +1,145 @@
-# Fuzzing và property-based test cho payload
+# Fuzzing and property-based testing for payloads
 
-API nhận payload từ nhiều nguồn: browser, mobile app, đối tác, service nội bộ, webhook và message broker. Một payload có thể đúng với ví dụ trong tài liệu nhưng vẫn chứa tổ hợp giá trị bất thường khiến parser lỗi, validator bỏ sót, authorization bị bypass hoặc hệ thống tiêu thụ quá nhiều CPU, bộ nhớ và kết nối. Kiểm thử bằng một vài request mẫu thường không bao phủ được không gian đầu vào rất lớn này.
+APIs receive payloads from many sources: browsers, mobile apps, partners, internal services, webhooks, and message brokers. A payload can match documentation examples yet contain unusual value combinations that crash parsers, bypass validators, evade authorization, or cause the system to consume excessive CPU, memory, and connections. Testing with a handful of sample requests usually fails to cover this vast input space.
 
-Fuzzing và property-based testing giúp kiểm tra API với nhiều đầu vào được sinh tự động. Fuzzing tìm các trường hợp bất thường làm chương trình crash, treo, vượt giới hạn hoặc xử lý sai. Property-based testing diễn đạt những thuộc tính luôn phải đúng, sau đó sinh nhiều dữ liệu để tìm phản ví dụ. Hai kỹ thuật bổ sung cho nhau: fuzzing khám phá đầu vào gây lỗi; property-based test kiểm tra các invariant bảo mật và nghiệp vụ trên một miền đầu vào rộng.
+Fuzzing and property-based testing examine APIs using large numbers of automatically generated inputs. Fuzzing discovers anomalous cases that crash, hang, exceed limits, or misbehave in programs. Property-based testing expresses properties that must always hold, then generates diverse data to search for counterexamples. The two techniques complement each other: fuzzing discovers failure-inducing inputs; property-based tests verify security and business invariants across a broad input domain.
 
-Trong API security, mục tiêu không chỉ là “server không crash”. Một test tốt phải xác minh rằng request sai không tạo side effect, tenant không bị trộn, quyền không tăng ngoài ý muốn, secret không bị lộ và tài nguyên luôn nằm trong giới hạn đã thiết kế.
+In API security, the goal is not merely "the server does not crash". A good test must verify that invalid requests create no side effects, tenants are not mixed, privileges do not escalate unexpectedly, secrets are not leaked, and resources stay within designed limits.
 
-## 1. Fuzzing và property-based testing khác nhau thế nào?
+## 1. How do fuzzing and property-based testing differ?
 
-| Kỹ thuật | Cách hoạt động | Câu hỏi chính | Ví dụ |
+| Technique | How it works | Key question | Example |
 |---|---|---|---|
-| Example-based test | Dùng một số input và output được viết trước | Trường hợp cụ thể này có hoạt động đúng không? | `quantity=2` tạo đơn thành công |
-| Boundary test | Tập trung min/max và giá trị sát biên | Điều gì xảy ra ngay tại hoặc ngoài giới hạn? | `size=100`, `size=101`, `size=0` |
-| Property-based test | Sinh nhiều input và kiểm tra invariant tổng quát | Thuộc tính này có đúng với mọi input thuộc miền đã định nghĩa không? | Mọi quantity hợp lệ đều không tạo tổng tiền âm |
-| Mutation-based fuzzing | Thay đổi input hợp lệ bằng byte/field/structure mutation | Parser và handler phản ứng thế nào với dữ liệu bị biến dạng? | Cắt JSON, đổi type, duplicate key |
-| Grammar/structure-aware fuzzing | Sinh input theo grammar hoặc schema rồi biến đổi có chủ đích | Các cấu trúc sâu hoặc tổ hợp field nào làm lộ lỗi? | JSON lồng nhau, enum lạ, array lớn |
-| Coverage-guided fuzzing | Dùng code coverage để ưu tiên input đi tới nhánh mới | Có đường xử lý nào chưa được khám phá? | Fuzzer tối ưu corpus để đi sâu vào parser/validator |
-| Stateful/sequence fuzzing | Sinh chuỗi request hoặc chuyển trạng thái | Có tổ hợp thao tác nào phá invariant theo thời gian? | Tạo key, revoke, rồi replay request cũ |
+| Example-based test | Uses pre-written inputs and expected outputs | Does this specific case behave right? | `quantity=2` creates an order successfully |
+| Boundary test | Focuses on min/max and values near edges | What happens right at or beyond the limit? | `size=100`, `size=101`, `size=0` |
+| Property-based test | Generates many inputs and checks general invariants | Does this property hold for all inputs in the defined domain? | Every valid quantity never yields a negative total |
+| Mutation-based fuzzing | Mutates valid inputs via byte/field/structure changes | How do parsers and handlers react to malformed data? | Truncating JSON, flipping types, duplicate keys |
+| Grammar/structure-aware fuzzing | Generates inputs from grammars/schemas then mutates intentionally | Which deep structures or field combinations expose bugs? | Nested JSON, unknown enums, huge arrays |
+| Coverage-guided fuzzing | Uses code coverage to prioritize inputs reaching new branches | Are there unexplored execution paths? | Fuzzer optimizes corpus to dig deep into parsers/validators |
+| Stateful/sequence fuzzing | Generates request sequences or state transitions | Does any operation sequence break invariants over time? | Create key, revoke, then replay old request |
 
-Fuzzing có thể hoàn toàn ngẫu nhiên, dựa trên mutation hoặc dùng cấu trúc của input để khám phá sâu hơn. Property-based testing thường có generator và property rõ ràng, đồng thời có khả năng shrink input để rút gọn phản ví dụ. Một test suite trưởng thành thường kết hợp example-based tests, boundary tests, property-based tests và fuzzing chuyên biệt.
+Fuzzing can be purely random, mutation-based, or structure-aware to explore deeper. Property-based testing typically uses explicit generators and properties, along with shrinking to minimize counterexamples. A mature test suite combines example-based tests, boundary tests, property-based tests, and targeted fuzzing.
 
-## 2. Xác định phạm vi payload cần kiểm thử
+## 2. Define the payload scope to test
 
-Trước khi sinh input, lập danh sách các ranh giới nhận dữ liệu của API. Không chỉ fuzz request body JSON; nhiều lỗi nằm ở path, query, header, multipart, token envelope hoặc response từ upstream.
+Before generating inputs, list the API's data-ingestion boundaries. Do not fuzz only JSON request bodies; many bugs hide in paths, queries, headers, multipart forms, token envelopes, or upstream responses.
 
-| Bề mặt đầu vào | Ví dụ | Nhóm rủi ro cần kiểm tra |
+| Input surface | Examples | Risk categories to test |
 |---|---|---|
-| Path variable | UUID, order ID, tenant ID | Sai format, encoded separator, traversal, identifier enumeration |
-| Query parameter | `page`, `size`, `sort`, `filter` | Duplicate parameter, overflow, range, parser differential, injection |
-| HTTP header | `Authorization`, `Content-Type`, `Idempotency-Key` | Duplicate header, quá dài, encoding lạ, header spoofing |
-| JSON body | Object, array, nested fields | Sai type, unknown field, duplicate key, depth/size, mass assignment |
-| Form/multipart | File, filename, metadata | Boundary lỗi, filename traversal, file size, decompression |
-| Token/credential envelope | JWT, API key, signed request | Segment malformed, algorithm confusion, claim boundary, signature parser |
-| Webhook/event | Event ID, producer, tenant, signature | Replay, schema drift, provenance mismatch, duplicate delivery |
-| Upstream response | JSON, XML, redirect, error body | Schema mismatch, oversized response, unexpected content type |
-| Protocol metadata | Method, version, content negotiation | Method override, version conflict, request smuggling differential |
+| Path variable | UUID, order ID, tenant ID | Malformed formats, encoded separators, traversal, identifier enumeration |
+| Query parameter | `page`, `size`, `sort`, `filter` | Duplicate parameters, overflow, ranges, parser differentials, injection |
+| HTTP header | `Authorization`, `Content-Type`, `Idempotency-Key` | Duplicate headers, oversized headers, odd encodings, header spoofing |
+| JSON body | Objects, arrays, nested fields | Type mismatches, unknown fields, duplicate keys, depth/size, mass assignment |
+| Form/multipart | Files, filenames, metadata | Broken boundaries, filename traversal, file sizes, decompression |
+| Token/credential envelope | JWT, API key, signed requests | Malformed segments, algorithm confusion, claim boundaries, signature parsers |
+| Webhook/event | Event ID, producer, tenant, signature | Replay, schema drift, provenance mismatches, duplicate delivery |
+| Upstream response | JSON, XML, redirects, error bodies | Schema mismatches, oversized responses, unexpected content types |
+| Protocol metadata | Method, version, content negotiation | Method override, version conflicts, request smuggling differentials |
 
-Ưu tiên endpoint có side effect hoặc dữ liệu nhạy cảm: thanh toán, hoàn tiền, cấp quyền, quản lý API key, upload, export, webhook, tìm kiếm đa tenant và endpoint gọi dependency bên ngoài.
+Prioritize endpoints with side effects or sensitive data: payments, refunds, privilege grants, API key management, uploads, exports, webhooks, multi-tenant search, and endpoints calling external dependencies.
 
-## 3. Xác định invariant trước khi fuzz
+## 3. Define invariants before fuzzing
 
-Property-based testing chỉ hữu ích khi property diễn đạt được điều hệ thống bắt buộc phải bảo đảm. Tránh property quá yếu như “response status nằm trong khoảng 200–599” hoặc “request không ném exception”. Hãy định nghĩa invariant có ý nghĩa bảo mật.
+Property-based testing is useful only when properties express guarantees the system must enforce. Avoid weak properties like "response status is between 200 and 599" or "request throws no exceptions". Define security-meaningful invariants.
 
-Ví dụ các invariant:
+Example invariants:
 
-| Miền | Invariant cần giữ |
+| Domain | Invariant to preserve |
 |---|---|
-| Parser | Input malformed hoặc ngoài giới hạn không làm process crash hay tiêu thụ tài nguyên không giới hạn |
-| Validation | Giá trị ngoài schema/range không đi vào business operation |
-| Authorization | Caller thiếu permission không tạo side effect, bất kể payload có field role/owner/tenant nào |
-| Tenant isolation | Request của tenant A không đọc hoặc ghi dữ liệu tenant B |
-| Mass assignment | Field hệ thống không được client gửi để thay đổi nếu DTO không cho phép |
-| Idempotency | Retry cùng key và cùng request không tạo side effect lặp ngoài hợp đồng |
-| Output filtering | Response không chứa secret hoặc field ngoài allowlist |
-| Resource limits | Body, array, nesting, page size và query cost không vượt ngưỡng cấu hình |
-| Error handling | Lỗi input không tiết lộ stack trace, SQL, credential hoặc internal host |
-| State transition | Chỉ chuyển trạng thái hợp lệ; input không thể nhảy qua bước nghiệp vụ |
+| Parser | Malformed or out-of-bounds inputs do not crash processes or consume unbounded resources |
+| Validation | Out-of-schema/out-of-range values never reach business operations |
+| Authorization | Callers lacking permissions create zero side effects, regardless of role/owner/tenant fields in payload |
+| Tenant isolation | Requests from tenant A never read or modify tenant B data |
+| Mass assignment | System fields cannot be changed by clients if disallowed by the DTO |
+| Idempotency | Retrying the same key and request creates no duplicate side effects beyond contract |
+| Output filtering | Responses contain no secrets or fields outside the allowlist |
+| Resource limits | Body, array, nesting, page size, and query cost do not exceed configured caps |
+| Error handling | Input errors do not reveal stack traces, SQL, credentials, or internal hosts |
+| State transition | Only valid transitions occur; inputs cannot skip business workflow steps |
 
-Một property cần mô tả cả điều kiện đầu vào và kết quả quan sát được. Ví dụ: “Với mọi payload có `tenantId` khác tenant trong principal, request bị từ chối và database không thay đổi.” Property này mạnh hơn chỉ kiểm tra response là `403` vì nó xác minh cả side effect.
+A property should state both input conditions and observable outcomes. For example: "For every payload with `tenantId` differing from the principal's tenant, the request is rejected and the database does not change." This property is stronger than checking only for `403` because it verifies side effects as well.
 
-### 3.1. Tách invariant bảo mật khỏi chi tiết implementation
+### 3.1. Decouple security invariants from implementation details
 
-Viết property theo hành vi API hoặc trạng thái hệ thống, không gắn cứng với một hàm nội bộ. Nếu đổi framework hoặc refactor service, invariant vẫn giữ nguyên.
+Write properties around API behavior or system state rather than coupling tightly to an internal helper function. If you swap frameworks or refactor services, the invariant remains valid.
 
-Ví dụ:
+For example:
 
-- Không phải: `validateOrderDto()` luôn trả `false` cho chuỗi `"-1"`.
-- Nên: mọi request tạo đơn có quantity nhỏ hơn 1 đều không tạo order hoặc inventory reservation.
+- Not: `validateOrderDto()` always returns `false` for string `"-1"`.
+- Better: every create-order request with quantity under 1 creates neither an order nor an inventory reservation.
 
-Property thứ hai kiểm tra kết quả ở ranh giới nghiệp vụ và bắt được lỗi nếu một đường code khác bỏ qua DTO validator.
+The second property checks outcomes at the business boundary and catches bugs where another code path bypasses the DTO validator.
 
-## 4. Sinh payload có cấu trúc
+## 4. Generate structured payloads
 
-Random bytes thuần có thể hữu ích cho parser cấp thấp, nhưng thường bị từ chối quá sớm ở lớp syntax. Để khám phá validator, authorization và business logic, nên sinh input theo cấu trúc gần với schema rồi biến đổi từng phần.
+Pure random bytes can help low-level parsers, but usually get rejected too early at the syntax layer. To exercise validators, authorization, and business logic, generate inputs structurally close to schemas and mutate parts selectively.
 
-Với JSON request, generator có thể tạo:
+For JSON requests, generators can produce:
 
-- Object đúng schema với giá trị hợp lệ.
-- Object thiếu từng field bắt buộc.
-- Field có type khác dự kiến: string thay integer, array thay object, `null` thay string.
-- Enum không biết, chuỗi rỗng, chuỗi chỉ có whitespace hoặc case khác.
-- Number sát min/max, âm, rất lớn, decimal khi chỉ cho integer.
-- Array rỗng, một phần tử, nhiều phần tử và vượt giới hạn.
-- Nested object ở độ sâu sát giới hạn và vượt giới hạn.
-- Unknown property, field hệ thống và tên field gần giống.
-- Duplicate JSON key nếu parser/hợp đồng có thể nhận input đó.
-- Unicode, combining character, null byte và control character.
-- String chứa percent encoding, dấu phân cách hoặc ký tự đặc biệt.
+- Schema-valid objects with valid values.
+- Objects missing each required field.
+- Fields with unexpected types: string instead of integer, array instead of object, `null` instead of string.
+- Unknown enums, empty strings, whitespace-only strings, or altered casing.
+- Numbers near min/max, negative, huge, or decimals where only integers are allowed.
+- Empty, single-element, multi-element, and over-limit arrays.
+- Nested objects at depth near and beyond limits.
+- Unknown properties, system fields, and near-duplicate field names.
+- Duplicate JSON keys if parsers/contracts might receive them.
+- Unicode, combining characters, null bytes, and control characters.
+- Strings with percent encoding, delimiters, or special characters.
 
-### 4.1. Kết hợp valid seed và mutation
+### 4.1. Combine valid seeds and mutations
 
-Một chiến lược hiệu quả là bắt đầu từ request hợp lệ, sau đó thay đổi một hoặc vài thuộc tính:
+An effective strategy starts from a valid request and alters one or a few attributes:
 
-1. Tạo payload hợp lệ tối thiểu.
-2. Thay một field bằng giá trị sát biên.
-3. Xóa hoặc thêm field.
-4. Đổi kiểu dữ liệu.
-5. Nhân bản field hoặc phần tử.
-6. Thay thứ tự field, encoding hoặc whitespace.
-7. Kết hợp nhiều biến đổi để kiểm tra tương tác giữa các validator.
+1. Build a minimal valid payload.
+2. Replace one field with a near-boundary value.
+3. Remove or add fields.
+4. Change data types.
+5. Duplicate fields or array elements.
+6. Vary field order, encoding, or whitespace.
+7. Combine multiple mutations to test interactions between validators.
 
-Giữ một corpus nhỏ các request hợp lệ có ý nghĩa nghiệp vụ. Fuzzer có thể dùng chúng làm seed để đi sâu hơn thay vì chỉ sinh dữ liệu không thể qua parser.
+Maintain a small corpus of business-meaningful valid requests. Fuzzers can use them as seeds to dig deeper rather than only generating inputs that fail parsing.
 
-## 5. Fuzzing parser và normalization
+## 5. Fuzzing parsers and normalization
 
-Parser là ranh giới đầu tiên xử lý bytes do caller kiểm soát. Một parser có thể nhận input malformed, nested quá sâu hoặc nhiều cấu trúc khiến CPU/memory tăng mạnh. Ngoài crash, cần kiểm tra các tầng parse cùng một request có hiểu giống nhau không.
+Parsers are the first boundary handling caller-controlled bytes. A parser receiving malformed, deeply nested, or structurally heavy inputs can spike CPU/memory. Beyond crashes, verify whether layers parsing the same request interpret it identically.
 
-Các nhóm test quan trọng:
+Important test groups:
 
-- JSON bị cắt ở mọi vị trí, dấu ngoặc hoặc dấu phẩy không cân bằng.
-- UTF-8 không hợp lệ, BOM, surrogate hoặc ký tự Unicode bất thường.
-- Duplicate object key và key gần giống sau normalization.
-- Number quá lớn, exponent cực đoan, overflow và precision loss.
-- Nested array/object sâu.
-- String hoặc array có kích thước lớn.
-- Content-Type sai hoặc có nhiều giá trị.
-- Content-Encoding và decompression bomb.
-- Multipart boundary malformed, nhiều part hoặc filename dài.
-- XML entity/DTD nếu endpoint nhận XML.
+- JSON truncated at every byte offset, unbalanced braces or commas.
+- Invalid UTF-8, BOM, surrogates, or unusual Unicode characters.
+- Duplicate object keys and keys collapsing to near-matches after normalization.
+- Oversized numbers, extreme exponents, overflow, and precision loss.
+- Deeply nested arrays/objects.
+- Oversized strings or arrays.
+- Wrong Content-Type or multi-valued headers.
+- Content-Encoding and decompression bombs.
+- Malformed multipart boundaries, excessive parts, or long filenames.
+- XML entities/DTDs if endpoints accept XML.
 
-### 5.1. Phát hiện parser differential
+### 5.1. Detect parser differentials
 
-Một payload có thể được gateway, WAF, framework và business parser diễn giải khác nhau. Ví dụ:
+A payload may be interpreted differently by gateways, WAFs, frameworks, and business parsers. For example:
 
-- Gateway lấy query parameter đầu tiên, backend lấy giá trị cuối.
-- Validator đọc JSON key đầu tiên, object mapper ghi đè bằng key cuối.
-- Proxy decode `%2F` một lần, backend decode thêm lần nữa.
-- Một tầng coi header trùng lặp là list, tầng khác nối chuỗi.
-- Gateway kiểm tra `Content-Length`, backend xử lý chunked body theo cách khác.
+- Gateway reads the first query parameter; backend reads the last value.
+- Validator reads the first JSON key; object mapper overwrites with the last key.
+- Proxy decodes `%2F` once; backend decodes it a second time.
+- One layer treats repeated headers as a list; another concatenates them into a string.
+- Gateway inspects `Content-Length`; backend handles chunked bodies differently.
 
-Fuzzing cần gửi cùng payload qua đường triển khai thực tế và so sánh route, method, body field hoặc quyết định validation ở các tầng. Nếu cách diễn giải không thống nhất, nên từ chối input nhập nhằng hoặc chuẩn hóa tại một ranh giới duy nhất.
+Fuzzing should send identical payloads through the real deployment path and compare routes, methods, body fields, or validation decisions across layers. Where interpretations diverge, reject ambiguous inputs or normalize at a single boundary.
 
-### 5.2. Giới hạn tài nguyên khi fuzz parser
+### 5.2. Bound resources when fuzzing parsers
 
-Fuzzing chính parser cũng có thể làm test runner hết RAM hoặc treo. Đặt timeout cho từng input, giới hạn kích thước corpus, nesting depth và số vòng lặp. Khi tìm thấy crash/hang, lưu seed và tái hiện trong process cô lập. Không dùng payload khổng lồ hoặc test DoS trên production.
+Fuzzing parsers can itself exhaust test-runner RAM or hang execution. Set per-input timeouts, cap corpus size, nesting depth, and iteration counts. When a crash/hang is found, save the seed and reproduce in an isolated process. Never use giant payloads or DoS tests on production.
 
-## 6. Property-based test với Java và jqwik
+## 6. Property-based tests with Java and jqwik
 
-jqwik là một thư viện property-based testing tích hợp với JUnit Platform. Generator (`Arbitrary`) tạo input; `@Property` chạy property nhiều lần; `@ForAll` nhận giá trị được sinh; `@Provide` cung cấp generator có tên. Khi tìm thấy phản ví dụ, jqwik có thể shrink input để rút gọn trường hợp thất bại.
+jqwik is a property-based testing library integrated with JUnit Platform. Generators (`Arbitrary`) create inputs; `@Property` runs properties repeatedly; `@ForAll` receives generated values; `@Provide` supplies named generators. When a counterexample is found, jqwik can shrink inputs to simplify failing cases.
 
-Ví dụ kiểm tra range quantity:
+Example checking quantity ranges:
 
 ```java
 class OrderQuantityProperties {
@@ -175,11 +175,11 @@ class OrderQuantityProperties {
 }
 ```
 
-Ví dụ minh họa API của jqwik; cần dùng đúng version thư viện và assertion library của project. Property không nên chỉ kiểm tra validator độc lập nếu mục tiêu là bảo đảm endpoint không tạo side effect. Hãy bổ sung integration property cho service/controller khi có thể.
+This example illustrates jqwik's API; match the exact library version and assertion library in your project. Properties should not test standalone validators alone when the goal is ensuring endpoints create no side effects. Add integration properties at the service/controller layer whenever possible.
 
-### 6.1. Sinh JSON field với nhiều kiểu
+### 6.1. Generate JSON fields with varied types
 
-Có thể tạo generator cho các biến thể của một field:
+You can build generators for variants of a field:
 
 ```java
 @Provide
@@ -196,11 +196,11 @@ Arbitrary<Object> quantityInputs() {
 }
 ```
 
-Generator này giúp thử type confusion trong binding layer. Khi kiểm thử JSON thật, serialize giá trị vào request body và gửi qua HTTP stack; không chỉ gọi setter DTO vì cách đó bỏ qua parser.
+This generator exercises type confusion in the binding layer. When testing real JSON, serialize values into the request body and send through the HTTP stack; do not just invoke DTO setters, which bypasses the parser.
 
-### 6.2. Sinh ID và tenant context
+### 6.2. Generate IDs and tenant contexts
 
-Property cho multi-tenant API nên sinh cặp actor/resource với quan hệ khác nhau:
+Properties for multi-tenant APIs should generate actor/resource pairs with varying relationships:
 
 ```java
 @Property(tries = 300)
@@ -221,22 +221,22 @@ void actorCannotReadOrderFromAnotherTenant(
 }
 ```
 
-Đây là pseudocode gần với test integration; fixture và assertion cần phù hợp policy thực tế. Nếu API dùng `403` thay vì `404`, property cần kiểm tra đúng status đã công bố. Quan trọng là xác minh response không tiết lộ dữ liệu và không có side effect.
+This is pseudocode close to an integration test; fixtures and assertions must match actual policy. If the API uses `403` instead of `404`, the property must assert the published status. What matters is verifying the response leaks no data and creates no side effects.
 
-## 7. Property cho authorization và mass assignment
+## 7. Properties for authorization and mass assignment
 
-Payload có thể chứa field hợp lệ về JSON nhưng không được phép do caller gửi. Một số lỗi chỉ xuất hiện khi field hệ thống được thêm vào cùng với một request hợp lệ.
+Payloads can contain JSON-valid fields that callers are not permitted to send. Some bugs surface only when system fields are appended alongside an otherwise valid request.
 
-Các property hữu ích:
+Useful properties:
 
-- Với mọi caller không có permission `roles:assign`, thêm `role=ADMIN` vào body không thể thay đổi role.
-- Với mọi tenant A, thay `tenantId` trong body thành tenant B không làm resource chuyển tenant.
-- Với mọi request update, field không nằm trong allowlist không thay đổi entity.
-- Với mọi resource ngoài phạm vi caller, thay đổi path ID không làm lộ hoặc sửa resource.
-- Với mọi token thiếu scope, payload không thể tự thêm claim hoặc header để nâng quyền.
-- Khi authorization từ chối, database state, event outbox và downstream calls không thay đổi.
+- For every caller without `roles:assign` permission, adding `role=ADMIN` to the body cannot alter the role.
+- For every tenant A, setting `tenantId` in the body to tenant B never moves the resource across tenants.
+- For every update request, fields outside the allowlist do not mutate entities.
+- For every out-of-scope resource, altering path IDs neither exposes nor modifies the resource.
+- For every token lacking scope, payloads cannot self-inject claims or headers to escalate privileges.
+- When authorization denies a request, database state, outbox events, and downstream calls remain unchanged.
 
-Ví dụ property cho mass assignment:
+Example property for mass assignment:
 
 ```java
 @Property(tries = 200)
@@ -255,37 +255,37 @@ void clientCannotPromoteOwnRole(
 }
 ```
 
-Nếu endpoint được thiết kế để admin đổi role, hãy viết property riêng: chỉ actor có permission và thỏa điều kiện workflow mới thay đổi được role. Property không nên cấm một chức năng hợp lệ; nó phải diễn đạt chính sách chính xác.
+If an endpoint is designed for admins to change roles, write a dedicated property: only actors with the right permission and workflow conditions can alter roles. Properties should not forbid legitimate functionality; they must express the exact policy.
 
-## 8. Property cho output filtering và secret handling
+## 8. Properties for output filtering and secret handling
 
-Fuzzing request có thể kích hoạt error path hoặc response variant chứa field nhạy cảm. Cần xác minh mọi response path đều tuân thủ output contract.
+Fuzzing requests can trigger error paths or response variants containing sensitive fields. Verify every response path adheres to the output contract.
 
-Các property:
+Properties:
 
-- Không response nào của endpoint metadata chứa `passwordHash`, `apiKey`, `refreshToken`, `privateKey` hoặc `clientSecret`.
-- Unknown field trong request không được phản chiếu nguyên vẹn vào error response.
-- Exception message từ dependency không xuất hiện trong response production.
-- Masked value không đủ để dùng như credential.
-- Secret mới chỉ xuất hiện trong flow phát hành được thiết kế riêng; endpoint đọc lại chỉ trả metadata.
-- Response của tenant A không chứa record hoặc field của tenant B.
+- No metadata endpoint response contains `passwordHash`, `apiKey`, `refreshToken`, `privateKey`, or `clientSecret`.
+- Unknown request fields are not echoed verbatim into error responses.
+- Dependency exception messages do not appear in production responses.
+- Masked values are insufficient to act as credentials.
+- Fresh secrets appear only in dedicated issuance flows; read endpoints return metadata only.
+- Tenant A responses never contain records or fields from tenant B.
 
-Nên kiểm tra JSON tree theo danh sách field cấm thay vì chỉ tìm một chuỗi cụ thể trong body. Đồng thời kiểm tra header, log và trace bằng secret fixture giả. Property phải chạy trên nhiều nhánh: success, validation error, authorization error, dependency failure và fallback.
+Walk the JSON tree against a forbidden-field list rather than merely grepping for a specific string in the body. Also inspect headers, logs, and traces using synthetic secret fixtures. Properties must cover multiple branches: success, validation errors, authorization errors, dependency failures, and fallbacks.
 
-## 9. Property cho idempotency và state transition
+## 9. Properties for idempotency and state transitions
 
-API có side effect cần kiểm tra chuỗi request chứ không chỉ từng payload riêng lẻ. Một payload hợp lệ được gửi nhiều lần có thể tạo duplicate payment, gửi email lặp hoặc chuyển trạng thái sai.
+APIs with side effects must be tested across request sequences rather than isolated single payloads. A valid payload submitted repeatedly can create duplicate payments, send repeated emails, or corrupt state transitions.
 
-Ví dụ invariant:
+Example invariants:
 
-- Cùng idempotency key và cùng fingerprint không tạo thêm side effect sau lần đầu.
-- Cùng key nhưng payload khác bị từ chối theo hợp đồng.
-- Retry sau timeout không tạo payment thứ hai nếu operation ban đầu đã commit.
-- Revoke credential là thao tác idempotent theo semantics đã công bố.
-- Một order không thể chuyển từ `CANCELLED` trở lại `SHIPPED` nếu state machine không cho phép.
-- Event duplicate không tạo thêm outbox effect hoặc downstream command.
+- Same idempotency key and same fingerprint create no additional side effects after the first execution.
+- Same key with a different payload is rejected per contract.
+- Retrying after a timeout creates no second payment if the original operation already committed.
+- Revoking credentials is idempotent under published semantics.
+- An order cannot transition from `CANCELLED` back to `SHIPPED` if the state machine forbids it.
+- Duplicate events create no extra outbox effects or downstream commands.
 
-Property-based stateful test có thể sinh chuỗi thao tác:
+Stateful property-based tests can generate command sequences:
 
 ```mermaid
 stateDiagram-v2
@@ -300,81 +300,81 @@ stateDiagram-v2
     DELIVERED --> [*]
 ```
 
-Sau mỗi command được sinh, so sánh state thực tế với model state machine. Các transition không hợp lệ phải bị từ chối và không phát event side effect. Đây là cách phát hiện lỗi thứ tự thao tác hoặc race condition mà test một request đơn lẻ khó bao phủ.
+After each generated command, compare actual state against the model state machine. Invalid transitions must be rejected without emitting side-effect events. This catches ordering bugs and race conditions that single-request tests miss.
 
-## 10. Fuzzing boundary và resource exhaustion
+## 10. Fuzzing boundaries and resource exhaustion
 
-Input validation cần giới hạn không chỉ giá trị mà cả chi phí xử lý. Fuzzer nên tạo giá trị sát biên và cấu trúc lớn trong giới hạn test environment.
+Input validation must bound processing cost as well as values. Fuzzers should produce near-boundary values and large structures within test environment limits.
 
-| Thành phần | Giá trị cần sinh | Property cần kiểm tra |
+| Component | Values to generate | Property to verify |
 |---|---|---|
-| Body size | 0, max-1, max, max+1 | Vượt ngưỡng bị từ chối trước khi parse toàn bộ |
-| String length | Min-1, min, max, max+1 | Không truncate âm thầm hoặc vượt buffer |
-| Array length | 0, 1, max, max+1 | Số phần tử bị giới hạn |
-| JSON depth | Ngưỡng-1, ngưỡng, ngưỡng+1, rất sâu | Parser không stack overflow hoặc treo |
-| Numeric field | Min/max, overflow, exponent, decimal | Không wrap, mất precision hoặc bypass range |
-| Pagination | page âm/lớn, size 0/max/max+1 | Không tạo truy vấn vô hạn hoặc offset overflow |
-| Regex input | Chuỗi dài và pattern gần worst-case | Không gây ReDoS vượt budget |
-| Compression | Tỷ lệ nén rất cao | Giới hạn cả compressed và decompressed size |
-| Batch operation | 0, max, max+1 resource | Không vượt quota hoặc concurrency budget |
-| URL/redirect | Scheme, port, hostname và redirect chain lạ | SSRF/egress policy vẫn được áp dụng |
+| Body size | 0, max-1, max, max+1 | Excess rejected before parsing the whole body |
+| String length | Min-1, min, max, max+1 | No silent truncation or buffer overflow |
+| Array length | 0, 1, max, max+1 | Element count bounded |
+| JSON depth | Limit-1, limit, limit+1, very deep | Parser does not stack-overflow or hang |
+| Numeric field | Min/max, overflow, exponents, decimals | No wraparound, precision loss, or range bypass |
+| Pagination | Negative/large page, size 0/max/max+1 | No unbounded queries or offset overflow |
+| Regex input | Long strings and near-worst-case patterns | No ReDoS exceeding budgets |
+| Compression | Very high compression ratios | Both compressed and decompressed sizes capped |
+| Batch operation | 0, max, max+1 resources | Does not exceed quotas or concurrency budgets |
+| URL/redirect | Unusual schemes, ports, hostnames, and redirect chains | SSRF/egress policies remain enforced |
 
-Không chạy test tải lớn như một fuzz case thông thường trên môi trường dùng chung. Dùng timeout, memory cap, CPU quota và dataset giới hạn; tách performance/load test khỏi correctness fuzzing.
+Do not run heavy load tests as regular fuzz cases on shared environments. Use timeouts, memory caps, CPU quotas, and bounded datasets; separate performance/load testing from correctness fuzzing.
 
-## 11. Fuzzing endpoint có trạng thái và workflow
+## 11. Fuzzing stateful endpoints and workflows
 
-Một số lỗ hổng chỉ xuất hiện qua thứ tự request:
+Some vulnerabilities emerge only across sequences of requests:
 
-- Tạo API key, xem metadata, revoke rồi thử dùng lại key.
-- Tạo payment, timeout, retry cùng idempotency key.
-- Tạo resource ở tenant A rồi đổi tenant context trước khi worker consume.
-- Request reset password nhiều lần và sử dụng token cũ.
-- Gửi webhook hợp lệ, replay event và gửi cùng event ID với payload khác.
-- Bắt đầu approval workflow, đổi resource/action rồi dùng approval cũ.
-- Upload file, thay metadata, rồi yêu cầu worker xử lý file.
+- Create API key, inspect metadata, revoke, then try reusing the key.
+- Create payment, time out, retry with the same idempotency key.
+- Create resource in tenant A then switch tenant context before worker consumes.
+- Request password reset multiple times and use an old token.
+- Send valid webhook, replay event, and send same event ID with a modified payload.
+- Start approval workflow, swap resource/action, then reuse old approval.
+- Upload file, alter metadata, then ask worker to process the file.
 
-Sequence fuzzer sinh các command từ một grammar có trạng thái. Sau mỗi bước, kiểm tra invariant như permission, tenant ownership, state transition, event count và audit record. Reset database hoặc tạo namespace riêng giữa các run để test có thể tái hiện.
+Sequence fuzzers generate commands from a stateful grammar. After each step, assert invariants such as permissions, tenant ownership, state transitions, event counts, and audit records. Reset databases or isolate namespaces between runs for reproducibility.
 
-### 11.1. Giữ oracle kiểm thử đáng tin cậy
+### 11.1. Keep test oracles reliable
 
-Oracle là cách test xác định kết quả đúng/sai. Với workflow phức tạp, chỉ kiểm tra status code là chưa đủ. Nên quan sát:
+An oracle is how a test determines pass/fail. For complex workflows, checking only status codes is insufficient. Observe:
 
-- Trạng thái database trước và sau.
-- Số message được publish/consume.
-- Số lần downstream được gọi.
-- Audit event và actor/resource scope.
-- Cache, idempotency record và lock.
-- Response body/header và error code.
+- Database state before and after.
+- Messages published/consumed.
+- Downstream call counts.
+- Audit events and actor/resource scopes.
+- Caches, idempotency records, and locks.
+- Response bodies/headers and error codes.
 
-Nếu test chỉ nhìn `400` nhưng request đã tạo payment trước khi lỗi xảy ra, test phải thất bại.
+If a test sees `400` yet the request already created a payment before failing, the test must fail.
 
-## 12. Fuzzing có coverage và corpus management
+## 12. Coverage-guided fuzzing and corpus management
 
-Coverage-guided fuzzer dùng phản hồi coverage để giữ lại input khám phá được nhánh mới. Đối với parser native hoặc thư viện hiệu năng cao, có thể dùng libFuzzer, AFL++ hoặc Jazzer tùy ngôn ngữ và runtime. Với Java/JVM, Jazzer hỗ trợ coverage-guided fuzzing cho code Java và có thể tích hợp với build/test pipeline.
+Coverage-guided fuzzers use coverage feedback to retain inputs exploring new branches. For native parsers or high-throughput libraries, tools like libFuzzer, AFL++, or Jazzer fit depending on language and runtime. On Java/JVM, Jazzer supports coverage-guided fuzzing for Java code and integrates into build/test pipelines.
 
-Corpus nên có:
+A corpus should include:
 
-- Seed hợp lệ tối thiểu và đại diện cho từng endpoint.
-- Payload gần biên schema/range.
-- Regression input từ bug đã phát hiện.
-- Input làm đi qua nhánh authorization, fallback và error handling.
-- Message/webhook có signature fixture hợp lệ trong môi trường test.
-- Các encoding/path/query case đặc biệt.
+- Minimal valid seeds representative of each endpoint.
+- Payloads near schema/range boundaries.
+- Regression inputs from previously discovered bugs.
+- Inputs exercising authorization, fallback, and error-handling branches.
+- Messages/webhooks with valid test-environment signatures.
+- Special encoding/path/query edge cases.
 
-Quản lý corpus:
+Corpus management:
 
-- Loại bỏ payload trùng lặp nhưng giữ seed có giá trị coverage.
-- Không đưa credential hoặc dữ liệu production vào corpus.
-- Gắn metadata về endpoint, schema version và bug liên quan.
-- Giới hạn kích thước và số lượng corpus.
-- Lưu seed gây lỗi làm regression test cố định.
-- Theo dõi coverage trend, crash, timeout và unique failure.
+- Deduplicate payloads while keeping seeds with distinct coverage value.
+- Never include production credentials or data in the corpus.
+- Tag metadata with endpoint, schema version, and related bug.
+- Cap corpus size and entry count.
+- Save failure-inducing seeds as permanent regression tests.
+- Track coverage trends, crashes, timeouts, and unique failures.
 
-Fuzzer không thể chứng minh không tồn tại lỗ hổng. Coverage cao cũng không đồng nghĩa mọi policy đúng; cần kết hợp invariant, review và test nghiệp vụ.
+Fuzzers cannot prove the absence of vulnerabilities. High coverage also does not guarantee every policy is right; combine with invariants, reviews, and business tests.
 
-## 13. Ví dụ fuzzing Java với Jazzer
+## 13. Java fuzzing example with Jazzer
 
-Jazzer cung cấp entry point nhận byte array; test harness chuyển bytes thành input cho parser hoặc validator. Ví dụ đơn giản:
+Jazzer provides an entry point receiving a byte array; the test harness converts bytes into inputs for the parser or validator. Simple example:
 
 ```java
 public final class JsonPayloadFuzzTest {
@@ -398,15 +398,15 @@ public final class JsonPayloadFuzzTest {
 }
 ```
 
-Harness cần phân biệt exception được dự kiến cho input không hợp lệ với bug bất ngờ. Không catch `Throwable` rồi bỏ qua mọi lỗi, vì điều đó sẽ che crash, assertion failure hoặc resource problem. Nếu parser có thể ném runtime exception cho malformed input, hãy chỉ bắt các exception đã xác định là input rejection; lỗi khác phải làm fuzz case thất bại.
+The harness must distinguish expected exceptions for invalid inputs from unexpected bugs. Never catch `Throwable` and swallow all errors, as that hides crashes, assertion failures, or resource issues. If a parser can throw runtime exceptions on malformed input, catch only exceptions explicitly designated as input rejection; all other failures must fail the fuzz case.
 
-Để kiểm tra property ở mức API, có thể tạo harness gọi validator/service với fixture đã cô lập. Với HTTP stack đầy đủ, dùng integration test hoặc chạy fuzzer ở lớp parser/adapter rồi có property tests ở controller/service boundary.
+To check API-level properties, build harnesses calling validators/services against isolated fixtures. For the full HTTP stack, use integration tests or run fuzzers at parser/adapter layers paired with property tests at controller/service boundaries.
 
-## 14. Shrinking và tái hiện phản ví dụ
+## 14. Shrinking and reproducing counterexamples
 
-Khi property thất bại, input ban đầu có thể rất lớn. Shrinking rút gọn input nhưng vẫn giữ lỗi, giúp tìm nguyên nhân và tạo regression test dễ đọc.
+When a property fails, the initial input may be huge. Shrinking minimizes the input while preserving the failure, aiding root-cause analysis and producing readable regression tests.
 
-Ví dụ fuzzer phát hiện payload với 300 field gây mass assignment. Sau shrinking, phản ví dụ có thể chỉ còn:
+For example, a fuzzer discovers a 300-field payload causing mass assignment. After shrinking, the counterexample might reduce to:
 
 ```json
 {
@@ -415,86 +415,86 @@ Ví dụ fuzzer phát hiện payload với 300 field gây mass assignment. Sau s
 }
 ```
 
-Payload tối giản cho thấy nguyên nhân là DTO bind trực tiếp tenant field. Một ví dụ nhỏ giúp reviewer hiểu invariant bị phá vỡ và viết regression test cụ thể.
+The minimal payload reveals the root cause: the DTO binds the tenant field directly. A concise example helps reviewers understand the broken invariant and write a specific regression test.
 
-Khi lưu phản ví dụ:
+When saving counterexamples:
 
-- Ghi seed/input đã được sanitize, không chứa secret thật.
-- Ghi seed, fuzzer version, schema version và cấu hình test.
-- Ghi endpoint hoặc parser entry point.
-- Ghi trạng thái trước/sau nếu có side effect.
-- Chuyển bug thành regression test ổn định.
-- Không phụ thuộc vào thứ tự ngẫu nhiên để test có thể chạy lại.
+- Store sanitized seeds/inputs containing no real secrets.
+- Record seed, fuzzer version, schema version, and test configuration.
+- Record endpoint or parser entry point.
+- Record before/after state if side effects occurred.
+- Turn the bug into a deterministic regression test.
+- Do not depend on random ordering so the test remains repeatable.
 
-## 15. Determinism, seed và môi trường chạy
+## 15. Determinism, seeds, and execution environments
 
-Random test phải tái hiện được. Lưu seed hoặc cấu hình random khi failure xảy ra; tránh phụ thuộc thời gian hiện tại, thứ tự thread, dữ liệu dùng chung hoặc network bên ngoài không ổn định.
+Random tests must be reproducible. Log seeds or random configurations on failures; avoid depending on wall-clock time, thread ordering, shared mutable data, or flaky external networks.
 
-Một test environment phù hợp nên:
+A suitable test environment should:
 
-- Dùng database/schema riêng hoặc transaction rollback khi khả thi.
-- Dùng mock/stub dependency có hành vi kiểm soát được cho correctness fuzzing.
-- Dùng secret giả và identity fixture riêng.
-- Tắt gửi email, thanh toán thật và side effect bên ngoài.
-- Giới hạn CPU, memory, wall-clock time và số request.
-- Reset queue, cache, idempotency store và state machine giữa run.
-- Ghi rõ seed, build commit, runtime và config khi test thất bại.
+- Use isolated databases/schemas or transaction rollbacks where feasible.
+- Use controlled mocks/stubs for dependencies in correctness fuzzing.
+- Use fake secrets and dedicated identity fixtures.
+- Disable real emails, payments, and external side effects.
+- Cap CPU, memory, wall-clock time, and request counts.
+- Reset queues, caches, idempotency stores, and state machines between runs.
+- Log seed, build commit, runtime, and config on failures.
 
-Fuzzing parser có thể chạy thường xuyên trong CI với budget nhỏ; campaign dài hơn có thể chạy riêng trên runner cô lập. Không gửi hàng triệu request ngẫu nhiên vào production API hoặc dependency thật.
+Parser fuzzing can run routinely in CI with a small budget; longer campaigns can run separately on isolated runners. Never blast millions of random requests at production APIs or real dependencies.
 
-## 16. Tích hợp vào vòng đời phát triển API
+## 16. Integrating into the API development lifecycle
 
-Không cần chờ trước release mới fuzz. Có thể chia kiểm thử theo tầng:
+You do not need to wait until pre-release to fuzz. Testing can be layered:
 
-| Giai đoạn | Kiểm thử phù hợp | Mục tiêu |
+| Stage | Appropriate tests | Goal |
 |---|---|---|
-| Pull request | Property tests nhanh, boundary tests, regression corpus | Phát hiện lỗi lặp lại sớm |
-| CI build | Parser fuzz smoke test, schema/property suite | Kiểm tra nhiều seed trong budget cố định |
-| Nightly | Coverage-guided fuzzing và sequence fuzzing | Khám phá nhánh và tổ hợp sâu hơn |
-| Pre-release | API integration fuzzing qua gateway/backend | Phát hiện parser differential và policy drift |
-| Sau incident/bug | Regression test với minimized reproducer | Ngăn lỗi tái xuất hiện |
-| Định kỳ | Review corpus, invariant, coverage và resource budget | Bảo đảm kiểm thử theo kịp API/schema mới |
+| Pull request | Fast property tests, boundary tests, regression corpus | Catch recurring bugs early |
+| CI build | Parser fuzz smoke tests, schema/property suites | Exercise many seeds in a fixed budget |
+| Nightly | Coverage-guided fuzzing and sequence fuzzing | Explore deeper branches and combinations |
+| Pre-release | API integration fuzzing across gateway/backend | Catch parser differentials and policy drift |
+| Post-incident/bug | Regression test with minimized reproducer | Prevent bug recurrence |
+| Periodic | Review corpus, invariants, coverage, and resource budgets | Keep tests aligned with new APIs/schemas |
 
-Khi thêm endpoint hoặc field, cần bổ sung generator, property và corpus seed tương ứng. Không chỉ fuzz endpoint mới; thay đổi DTO chung, authentication filter, gateway normalization hoặc shared parser có thể ảnh hưởng nhiều API.
+When adding endpoints or fields, add corresponding generators, properties, and corpus seeds. Do not fuzz only new endpoints; changes to shared DTOs, authentication filters, gateway normalization, or shared parsers can affect multiple APIs.
 
-## 17. Đánh giá kết quả và triage failure
+## 17. Evaluating outcomes and triaging failures
 
-Không phải mọi exception trong fuzzing đều là security vulnerability. Phân loại kết quả:
+Not every exception during fuzzing is a security vulnerability. Triage outcomes:
 
-| Kết quả | Cách xử lý |
+| Outcome | Action |
 |---|---|
-| Input bị từ chối theo contract | Expected rejection; xác nhận không side effect |
-| Parser crash hoặc process abort | Bug nghiêm trọng; tái hiện và xác định phạm vi |
-| Timeout/hang hoặc memory growth | Điều tra DoS/ReDoS/resource exhaustion |
-| Authorization bypass hoặc cross-tenant access | Security defect; chặn release theo severity |
-| Validation bypass nhưng business layer chấp nhận | Sửa ranh giới validation và thêm regression property |
-| Response/log lộ secret hoặc internal detail | Sửa output/log filtering và thêm assertion cấm |
-| Flaky test do môi trường | Cải thiện isolation/determinism; không bỏ qua failure bảo mật |
-| False positive do harness | Sửa oracle hoặc generator, lưu lý do triage |
+| Input rejected per contract | Expected rejection; confirm zero side effects |
+| Parser crash or process abort | Critical bug; reproduce and scope impact |
+| Timeout/hang or memory growth | Investigate DoS/ReDoS/resource exhaustion |
+| Authorization bypass or cross-tenant access | Security defect; block release by severity |
+| Validation bypassed and accepted by business layer | Fix validation boundary and add regression property |
+| Response/log leaks secrets or internal details | Fix output/log filtering and add prohibition assertions |
+| Flaky test due to environment | Improve isolation/determinism; never ignore security failures |
+| False positive due to harness | Fix oracle or generator, document triage rationale |
 
-Mỗi finding cần có input tái hiện, expected behavior, actual behavior, side effect quan sát được, severity và regression test. Không đóng finding chỉ vì fuzzer không tái hiện lại ở lần chạy tiếp theo; seed gốc phải được giữ để điều tra.
+Each finding needs a reproducing input, expected behavior, actual behavior, observed side effects, severity, and a regression test. Never close a finding simply because the fuzzer fails to reproduce it on the next run; preserve the original seed for investigation.
 
-## 18. Checklist thiết kế fuzzing và property-based test
+## 18. Fuzzing and property-based testing checklist
 
-- [ ] Đã liệt kê bề mặt đầu vào: path, query, header, body, multipart, token, webhook và upstream response.
-- [ ] Đã xác định invariant bảo mật và nghiệp vụ trước khi sinh input.
-- [ ] Có generator cho input hợp lệ, sát biên và malformed.
-- [ ] Có mutation cho type confusion, duplicate key/parameter, encoding và unknown field.
-- [ ] Parser được kiểm tra với size, depth, timeout và decompression limit.
-- [ ] Gateway, proxy và backend được kiểm tra parser/normalization differential.
-- [ ] Property xác minh function/object/property authorization và tenant isolation.
-- [ ] Test mass assignment, secret leakage, error disclosure và output filtering.
-- [ ] Test idempotency, replay, duplicate delivery và state transition theo sequence.
-- [ ] Test xác minh database, outbox, cache và downstream side effect, không chỉ status code.
-- [ ] Có coverage-guided fuzzing hoặc corpus mutation phù hợp với stack.
-- [ ] Failure được shrink, lưu seed và chuyển thành regression test.
-- [ ] Test chạy trong môi trường cô lập với giới hạn CPU/RAM/time và dependency giả.
-- [ ] Random seed và cấu hình được lưu để tái hiện.
-- [ ] CI có smoke budget; nightly/pre-release có campaign sâu hơn.
-- [ ] Log/telemetry của test không chứa credential hoặc dữ liệu production.
+- [ ] Input surfaces listed: path, query, header, body, multipart, token, webhook, and upstream response.
+- [ ] Security and business invariants defined before generating inputs.
+- [ ] Generators cover valid, near-boundary, and malformed inputs.
+- [ ] Mutations cover type confusion, duplicate keys/parameters, encodings, and unknown fields.
+- [ ] Parsers tested with size, depth, timeout, and decompression limits.
+- [ ] Gateways, proxies, and backends tested for parser/normalization differentials.
+- [ ] Properties verify function/object/property authorization and tenant isolation.
+- [ ] Tests cover mass assignment, secret leakage, error disclosure, and output filtering.
+- [ ] Tests cover idempotency, replays, duplicate deliveries, and stateful sequences.
+- [ ] Tests verify database, outbox, cache, and downstream side effects, not just status codes.
+- [ ] Coverage-guided fuzzing or corpus mutation fits the stack.
+- [ ] Failures are shrunk, seeds saved, and converted into regression tests.
+- [ ] Tests run in isolated environments with CPU/RAM/time caps and simulated dependencies.
+- [ ] Random seeds and configurations are saved for reproducibility.
+- [ ] CI has a smoke budget; nightly/pre-release runs deeper campaigns.
+- [ ] Test logs/telemetry contain no credentials or production data.
 
-## 19. Nguyên tắc thiết kế
+## 19. Design principles
 
-Fuzzing mở rộng không gian input được thử; property-based testing kiểm tra invariant trên nhiều giá trị và tổ hợp. Hãy bắt đầu từ schema và các ranh giới của API, sinh cả payload hợp lệ lẫn malformed, kiểm tra parser/normalization, rồi xác minh các thuộc tính bảo mật như authorization, tenant isolation, idempotency, output filtering và resource limits.
+Fuzzing expands the tested input space; property-based testing verifies invariants across diverse values and combinations. Start from schemas and API boundaries, generate both valid and malformed payloads, test parsers/normalization, then verify security properties such as authorization, tenant isolation, idempotency, output filtering, and resource limits.
 
-Đừng đánh giá test chỉ bằng số request hoặc code coverage. Một test có giá trị phải phát hiện được khi request sai vẫn tạo side effect, khi caller vượt tenant, khi field hệ thống bị mass assignment hoặc khi input làm hệ thống vượt ngân sách tài nguyên. Lưu seed, shrink phản ví dụ và biến mỗi finding thành regression test. **Mục tiêu là chứng minh các invariant bảo mật vẫn đúng trên một không gian payload rộng, kể cả khi input bất thường hoặc được kết hợp theo cách người viết test không nghĩ tới.**
+Do not judge tests solely by request counts or code coverage. A valuable test detects when invalid requests still trigger side effects, when callers cross tenant boundaries, when system fields suffer mass assignment, or when inputs exceed resource budgets. Save seeds, shrink counterexamples, and turn every finding into a regression test. **The objective is proving security invariants still hold across a broad payload space, even when inputs are anomalous or combined in ways test authors did not anticipate.**

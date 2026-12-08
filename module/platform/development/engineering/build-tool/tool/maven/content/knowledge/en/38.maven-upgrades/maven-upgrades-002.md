@@ -1,111 +1,112 @@
-# Đọc cảnh báo tương thích và release notes trước khi nâng cấp Maven
+# Reading Compatibility Warnings and Release Notes Before Upgrading Maven
 
-## 1. Bắt đầu từ câu hỏi: Nâng lên bản mới sẽ thay đổi điều gì?
+## 1. Starting with the Question: What Will Upgrading to a New Version Change?
 
-Trong chủ đề **Nâng cấp Maven**, đọc release notes không phải một bước hình thức. Maven là công cụ điều phối toàn bộ build: nó đọc POM, xây effective model, resolve dependency và plugin, thực thi compile/test/package, tương tác repository, tạo artifacts và kết hợp các Maven extensions.
+In **Maven Upgrades**, reading release notes is not a formality. Maven orchestrates the entire build: it reads the POM, builds the effective model, resolves dependencies and plugins, executes compile/test/package, interacts with repositories, produces artifacts, and integrates Maven extensions.
 
-Khi đổi phiên bản Maven Core, **cùng một commit Git và cùng một lệnh `mvn clean verify` vẫn có thể cho kết quả khác nhau**. Lý do không nhất thiết là code Java thay đổi. Maven mới có thể siết kiểm tra POM, thay dependency ordering, thay transport HTTP, bỏ backward compatibility của API plugin hoặc thay những mặc định từ Super POM.
+When changing the Maven Core version, **the same Git commit and the same `mvn clean verify` command can still produce different results**. The reason is not necessarily that Java code changed. A newer Maven can tighten POM validation, change dependency ordering, change HTTP transport, drop backward compatibility for plugin APIs, or alter defaults from the Super POM.
 
-Ví dụ thực tế theo release notes chính thức:
+Real examples from official release notes:
 
-- **Maven 3.8 → 3.9:** Resolver mặc định dùng native HTTP thay vì Wagon; Maven không còn inject ngầm một thư viện `plexus-utils` cũ vào plugin classpath; `.mvn/maven.config` đổi cách hiểu arguments; plugin validation có thể phát cảnh báo.
-- **Maven 3.9 → 3.10.0:** Resolver 2.x, POM validation nghiêm ngặt hơn, dependency classpath ordering thay đổi, Super POM defaults thay đổi, cơ chế giới hạn origin của repository credentials chặt hơn.
-- **Maven 3 → Maven 4:** là một **major migration**, Maven 4 cần Java 17 để **chạy Maven**, đồng thời POM/plugins/CI lifecycle có những thay đổi cần thử riêng.
+- **Maven 3.8 → 3.9:** Resolver defaults to native HTTP instead of Wagon; Maven no longer implicitly injects an old `plexus-utils` library into the plugin classpath; `.mvn/maven.config` changes how arguments are parsed; plugin validation can emit warnings.
+- **Maven 3.9 → 3.10.0:** Resolver 2.x, stricter POM validation, changed dependency classpath ordering, changed Super POM defaults, and tighter origin restriction for repository credentials.
+- **Maven 3 → Maven 4:** is a **major migration**; Maven 4 requires Java 17 to **run Maven**, and POM/plugins/CI lifecycle changes need separate testing.
 
-**Một WARNING mới có thể là thông báo khắc phục sớm, nhưng cũng có thể báo một lỗi sẽ trở thành ERROR ở bản sau.** Đánh giá cảnh báo dựa trên **mục release notes + build evidence**, không chỉ đếm số dòng màu vàng.
+**A new WARNING can be an early remediation notice, or it can signal an error that will become an ERROR in a later release.** Evaluate warnings based on **release note items + build evidence**, not just by counting yellow lines.
 
-### Mục tiêu của bài
+### Lesson Objectives
 
-Sau khi học, bạn sẽ:
-1. Tìm đúng Maven releases history, version-specific release notes, full changelog và migration guide.
-2. Hiểu cách đọc `Potentially Breaking Changes`, `Known Issues`, `Security Hardening`, `Notable Changes`, `Plugin Validation` và yêu cầu Java.
-3. Phân biệt nâng Maven Core với nâng plugin, Maven Wrapper và JDK.
-4. Tạo bảng risk register: thay đổi nào, hệ thống nào bị ảnh hưởng, cách kiểm tra, cách sửa và rollback.
-5. Xây một project Maven Java 17/JUnit 5 có **4 tests** để làm phép so baseline/candidate.
-6. So sánh effective POM, profiles, dependency graph, test reports và artifact bytes, không chỉ BUILD SUCCESS.
-7. Lập kế hoạch CI chạy hai Maven versions song song trước khi đổi production.
-8. Xử lý một số lỗi thường gặp mà không tắt validations hoặc đưa secrets vào logs.
+After studying this lesson, you will:
 
-Bài sử dụng những bản phát hành làm **ví dụ cụ thể** là Maven 3.9.16 và Maven 3.10.0; nội dung hướng tới quy trình nâng cấp nói chung. Trước mỗi nâng cấp thật, luôn kiểm tra **release history mới nhất** của Apache Maven thay vì coi version trong bài là target bắt buộc.
+1. Locate the exact Maven releases history, version-specific release notes, full changelog, and migration guide.
+2. Understand how to read `Potentially Breaking Changes`, `Known Issues`, `Security Hardening`, `Notable Changes`, `Plugin Validation`, and Java requirements.
+3. Distinguish upgrading Maven Core from upgrading plugins, Maven Wrapper, and the JDK.
+4. Create a risk register table: which change, which system is affected, how to test, how to fix, and rollback.
+5. Build a Maven Java 17/JUnit 5 project with **4 tests** as a baseline/candidate comparison fixture.
+6. Compare effective POM, profiles, dependency graph, test reports, and artifact bytes—not just `BUILD SUCCESS`.
+7. Plan CI to run two Maven versions in parallel before switching production.
+8. Handle common errors without disabling validations or putting secrets into logs.
 
-## 2. Những tài liệu chính thức cần mở
+This lesson uses Maven 3.9.16 and Maven 3.10.0 as **concrete examples**; the content focuses on the general upgrade workflow. Before any real upgrade, always check Apache Maven's **latest release history** rather than treating the versions in this lesson as mandatory targets.
+
+## 2. Official Documents to Open
 
 ### 2.1. Maven Releases History
 
-Trang: https://maven.apache.org/docs/history.html
+Page: https://maven.apache.org/docs/history.html
 
-Xác định:
-- Version, ngày phát hành, nhánh phiên bản.
-- Trạng thái **General Availability (GA)** hay **Release Candidate/Beta**.
+Identify:
+- Version, release date, version branch.
+- Status: **General Availability (GA)** vs **Release Candidate/Beta**.
 - Required Java Version.
-- Nhánh đang được hỗ trợ, cảnh báo EOL/EOS.
-- Links sang release notes, announcement và reference documentation.
+- Currently supported branches, EOL/EOS notices.
+- Links to release notes, announcements, and reference documentation.
 
-**Không đánh đồng bản RC với bản production GA.** Có thể dùng RC để kiểm thử compatibility và cung cấp feedback, nhưng quyết định rollout production phải theo policy/risk của tổ chức.
+**Do not equate an RC build with a production GA release.** You can use an RC to test compatibility and provide feedback, but production rollout decisions must follow organizational policy/risk.
 
-### 2.2. Release notes theo đúng version
+### 2.2. Version-Specific Release Notes
 
-Các ví dụ nên đọc:
+Examples to read:
 - https://maven.apache.org/docs/3.9.0/release-notes.html
 - https://maven.apache.org/docs/3.9.16/release-notes.html
 - https://maven.apache.org/docs/3.10.0/release-notes.html
 - https://maven.apache.org/guides/mini/guide-migration-to-mvn4.html
 
-**Nếu đang nâng từ Maven 3.8.9 lên 3.10.0, không chỉ đọc trang 3.10.0.** Bạn cần xem cả những thay đổi breaking khi đi vào nhánh 3.9 và sau đó vào 3.10. Những sửa lỗi tại 3.9.16 không làm mục breaking changes của 3.9.0 trở nên không liên quan.
+**If you are upgrading from Maven 3.8.9 to 3.10.0, do not read only the 3.10.0 page.** You need to review breaking changes introduced when entering the 3.9 branch and then into 3.10. Bug fixes in 3.9.16 do not make 3.9.0's breaking changes irrelevant.
 
-### 2.3. All Release Notes, full changelog và issue tracker
+### 2.3. All Release Notes, Full Changelog, and Issue Tracker
 
-Các release notes được tập hợp tại https://maven.apache.org/release-notes-all.html.
+Release notes are aggregated at https://maven.apache.org/release-notes-all.html.
 
-Trong mỗi trang:
-- Đọc release notes overview.
-- Đọc **Known Issues**.
-- Đọc **Potentially Breaking Core Changes**.
-- Theo **Full changelog/GitHub release** nếu một issue liên quan đến lỗi của dự án.
-- Kiểm tra xem fix đã nằm ở version đích hay chỉ mới merged/chưa release.
-- Xem các khuyến nghị riêng dành cho users đang đi từ một version series cụ thể.
+On each page:
+- Read the release notes overview.
+- Read **Known Issues**.
+- Read **Potentially Breaking Core Changes**.
+- Follow **Full changelog/GitHub release** if an issue relates to your project's error.
+- Check whether the fix is in the target version or only merged/unreleased.
+- Review recommendations specifically for users coming from a given version series.
 
-Một issue có chữ “resolver” không tự động chứng minh nó giải thích mọi failure ở dependency resolution. Cần version, triệu chứng, điều kiện kích hoạt và reproduction phù hợp.
+An issue containing the word "resolver" does not automatically prove it explains every dependency resolution failure. You need matching version, symptoms, trigger conditions, and reproduction.
 
-### 2.4. Maven plugin release notes là nguồn riêng
+### 2.4. Maven Plugin Release Notes Are a Separate Source
 
-**Maven Core ≠ Maven Plugins.** Cập nhật Maven từ 3.9 lên 3.10 không có nghĩa tất cả Maven Compiler/Surefire/JAR/Deploy Plugins trong POM cũng được cập nhật.
+**Maven Core ≠ Maven Plugins.** Updating Maven from 3.9 to 3.10 does not mean all Maven Compiler/Surefire/JAR/Deploy Plugins in the POM are also updated.
 
-Kiểm tra cả:
-- Maven Compiler Plugin, Maven Surefire và Failsafe.
-- Maven Resources Plugin và các plugin package JAR/WAR/Shade/Assembly.
+Also check:
+- Maven Compiler Plugin, Maven Surefire, and Failsafe.
+- Maven Resources Plugin and JAR/WAR/Shade/Assembly packaging plugins.
 - Install/Deploy/Release Plugins.
 - Maven Enforcer Plugin, JaCoCo, Checkstyle, PMD, SpotBugs.
-- Company/internal plugins và `.mvn/extensions.xml`.
-- Maven Wrapper Plugin nếu dự án ghim tool version bằng wrapper.
+- Company/internal plugins and `.mvn/extensions.xml`.
+- Maven Wrapper Plugin if the project pins the tool version with the wrapper.
 
-**Đừng gộp việc nâng Maven Core, JDK, mọi dependencies và plugins vào một thay đổi lớn** nếu có thể tách. Khi lỗi xuất hiện, thay ít biến cùng lúc giúp xác định nguyên nhân dễ hơn.
+**Do not bundle upgrading Maven Core, JDK, all dependencies, and plugins into one giant change** if they can be separated. When errors appear, changing fewer variables at once makes root-cause identification easier.
 
-## 3. Đọc release notes theo các cấp độ rủi ro
+## 3. Reading Release Notes by Risk Level
 
-| Phần tài liệu | Câu hỏi cần trả lời | Quyết định có thể dẫn đến |
+| Document Section | Question to Answer | Decision It Can Lead To |
 | --- | --- | --- |
-| Required Java Version | Maven mới chạy trên JDK nào? | Block upgrade nếu CI không có JDK |
-| Potentially Breaking Changes | API/config/default nào đổi? | Tạo testcase migration cụ thể |
-| Known Issues | Known bug có trùng hệ thống của ta? | Đổi version/canary hoặc trì hoãn |
-| Security Hardening | Repository auth/extension có bị siết? | Test lại server IDs, TLS, origin |
-| Notable Features | Behavior/default nào dù không gọi là breaking? | So artifacts, classpath, outputs |
-| Deprecations | Cấu hình nào đang sống nhờ behavior cũ? | Sửa POM/plugin trước khi nâng major |
-| Plugin Validation | Cảnh báo plugin tự viết/cũ? | Nâng plugin hoặc sửa integration |
-| Full Changelog | Có fix liên quan symptoms đặc thù không? | Đối chiếu issue và test |
-| Migration Guide | Có thứ tự prepare-test-migrate? | Chia phase, giữ rollback |
-| Release History | Stable hay prerelease? Có support không? | Chọn đúng candidate |
+| Required Java Version | Which JDK does the new Maven run on? | Block upgrade if CI lacks that JDK |
+| Potentially Breaking Changes | Which API/config/default changed? | Create specific migration test cases |
+| Known Issues | Does a known bug match our system? | Change version/canary or defer |
+| Security Hardening | Is repository auth/extension tightened? | Retest server IDs, TLS, origin |
+| Notable Features | Which behavior/default changed even if not labeled breaking? | Compare artifacts, classpath, outputs |
+| Deprecations | Which config relies on old behavior? | Fix POM/plugin before major upgrade |
+| Plugin Validation | Warnings on custom/old plugins? | Upgrade plugin or fix integration |
+| Full Changelog | Is there a fix matching specific symptoms? | Cross-check issue and test |
+| Migration Guide | Is there a prepare-test-migrate order? | Split phases, preserve rollback |
+| Release History | Stable or prerelease? Supported? | Pick the right candidate |
 
-### 3.1. Severity nên phân loại thế nào?
+### 3.1. How Should Severity Be Classified?
 
-- **BLOCKING:** Maven không chạy vì JDK requirement; build/required test fail; lỗi auth/repository; artifact sai contract; known issue ảnh hưởng trực tiếp release pipeline.
-- **HIGH RISK:** thay dependency/classpath/order, POM validation, plugin API, deploy semantics hoặc security origin mà chưa thử được.
-- **ACTIONABLE WARNING:** plugin deprecated, duplicated configuration hoặc unsupported plugin API có thể chưa gây fail trên baseline nhưng nên sửa.
-- **INFORMATIONAL:** log/format/performance improvements không gây break trong các use cases đã kiểm chứng.
+- **BLOCKING:** Maven does not start due to JDK requirement; build/required tests fail; auth/repository failure; artifact breaks contract; known issue directly affects the release pipeline.
+- **HIGH RISK:** changes dependency/classpath/order, POM validation, plugin API, deploy semantics, or security origin that has not yet been tested.
+- **ACTIONABLE WARNING:** deprecated plugin, duplicate configuration, or unsupported plugin API that may not fail on baseline yet but should be fixed.
+- **INFORMATIONAL:** log/format/performance improvements that do not cause breakage in verified use cases.
 
-**Không thể đánh giá mức độ nghiêm trọng chỉ từ từ WARNING/ERROR trong log.** Một warning về duplicate plugin trong Maven cũ có thể trở thành model error ở bản mới; một breaking change liên quan deploy có thể không bộc lộ trong `mvn test`.
+**You cannot judge severity solely from the words WARNING/ERROR in logs.** A duplicate plugin warning in older Maven can become a model error in a newer version; a deploy-related breaking change may not surface during `mvn test`.
 
-### 3.2. Mẫu ghi nhận một finding
+### 3.2. Template for Recording a Finding
 
 ```text
 Upgrade path: Maven 3.9.16 -> 3.10.0
@@ -122,51 +123,51 @@ Decision: NO-GO until POM fixed and verification passes
 Rollback: restore previous Maven Wrapper/CI distribution
 ```
 
-Đây là **mẫu báo cáo**, không phải kết quả của một lần chạy thật. Có thể dùng cho từng entry trong upgrade risk register.
+This is a **report template**, not the result of an actual run. It can be used for each entry in the upgrade risk register.
 
-## 4. Các cảnh báo quan trọng khi nâng Maven 3.8 lên 3.9
+## 4. Key Warnings When Upgrading Maven 3.8 to 3.9
 
-### 4.1. Resolver transport: Wagon → native HTTP
+### 4.1. Resolver Transport: Wagon → Native HTTP
 
-Theo release notes Maven 3.9.0, Maven Resolver thay default transport sang **native HTTP**. Một project vốn tải qua corporate proxy hoặc private Maven repository có thể thấy behavior khác.
+According to the Maven 3.9.0 release notes, Maven Resolver changed the default transport to **native HTTP**. A project that downloads through a corporate proxy or private Maven repository may observe different behavior.
 
-Tình huống có rủi ro:
+High-risk situations:
 - Custom Wagon transport extension.
 - Proxy/firewall, TLS certificate trust.
-- Mirror/credential configuration trong `settings.xml`.
-- Repository manager có hành vi HTTP đặc biệt.
-- Scripts so log/metadata gắn chặt với transport cũ.
+- Mirror/credential configuration in `settings.xml`.
+- Repository manager with special HTTP behavior.
+- Scripts comparing logs/metadata tightly coupled to the old transport.
 
-Nếu nhận 401, timeout hoặc TLS failure sau upgrade, kiểm tra **mirror URL, server ID, proxy, CA/truststore và transport config**, không tự tắt HTTPS verification hoặc hardcode token vào POM.
+If you encounter 401, timeouts, or TLS failures after upgrading, check **mirror URL, server ID, proxy, CA/truststore, and transport config**; do not disable HTTPS verification or hardcode tokens in the POM.
 
-### 4.2. plexus-utils không còn được inject ngầm
+### 4.2. `plexus-utils` Is No Longer Implicitly Injected
 
-Các Maven plugins đời cũ có thể dựa vào `plexus-utils` mà không khai báo dependency, vì Maven đã từng inject thư viện vào plugin classpath.
+Older Maven plugins may rely on `plexus-utils` without declaring the dependency, because Maven previously injected the library into the plugin classpath.
 
-Từ Maven 3.9, behavior tương thích ngầm này bị bỏ. Dấu hiệu có thể là:
+Starting in Maven 3.9, this implicit compatibility behavior was removed. Symptoms can include:
 - `NoClassDefFoundError`.
-- Plugin invocation fail trong một Mojo.
-- Plugin hoạt động trên Maven 3.8 nhưng lỗi khi chạy Maven 3.9.
+- Plugin invocation failure inside a Mojo.
+- A plugin works on Maven 3.8 but fails when running Maven 3.9.
 
-**Hướng sửa:** nâng plugin lên bản đã khai báo dependencies chính xác; nếu là custom plugin, thêm explicit Maven plugin dependency và integration test. Không tự chèn `plexus-utils` vào mọi application dependency section vì đây là vấn đề **plugin classpath**, không phải Java business code.
+**Fix approach:** upgrade the plugin to a version that declares its dependencies explicitly; for a custom plugin, add the explicit Maven plugin dependency and an integration test. Do not insert `plexus-utils` into every application dependency section, as this is a **plugin classpath** issue, not Java business code.
 
-### 4.3. RepositorySystem API cũ
+### 4.3. Legacy `RepositorySystem` API
 
-Một số plugins/extensions tự bootstrap `RepositorySystem` bằng API/ServiceLocator cũ. Maven 3.9 ngăn cách làm đó; plugin cần dùng instance do Maven cung cấp.
+Some plugins/extensions bootstrap `RepositorySystem` using old APIs/`ServiceLocator`. Maven 3.9 prevents that approach; plugins must use the instance provided by Maven.
 
-Khi thấy stack trace liên quan Maven Resolver, hãy xác định **plugin artifact/version** gây lỗi, đọc issue tương ứng rồi sửa theo API được hỗ trợ. Nâng Maven liên tục lên version mới hơn không bảo đảm plugin custom sẽ tự tương thích.
+When seeing stack traces related to Maven Resolver, identify the **failing plugin artifact/version**, read the corresponding issue, and fix it using supported APIs. Continuously upgrading Maven to newer versions does not guarantee custom plugins will become compatible on their own.
 
-### 4.4. .mvn/maven.config: một dòng một CLI argument
+### 4.4. `.mvn/maven.config`: One CLI Argument per Line
 
-Release notes nhấn mạnh: trong Maven 3.9, **mỗi dòng của `.mvn/maven.config` được hiểu là một argument**.
+Release notes emphasize: in Maven 3.9, **each line of `.mvn/maven.config` is interpreted as a single argument**.
 
-Ví dụ không nên giữ theo giả định cũ:
+Example you should not keep under old assumptions:
 
 ```text
 -B -ntp -Pci
 ```
 
-Để phù hợp với cách phân tích argument của Maven 3.9:
+To match Maven 3.9 argument parsing:
 
 ```text
 -B
@@ -174,47 +175,47 @@ Ví dụ không nên giữ theo giả định cũ:
 -Pci
 ```
 
-Mỗi dòng là **một argument độc lập**; với option có value, kiểm tra cú pháp chính xác theo version. Đừng dựa vào việc shell parse những file này giống cách nó parse một command line.
+Each line is **an independent argument**; for options with values, verify exact syntax for the version. Do not rely on the shell parsing these files the same way it parses a command line.
 
-Một IDE importer, Maven Wrapper và CI pipeline cùng dùng `.mvn/maven.config` có thể đều bị ảnh hưởng. Nên xem file trước khi nâng chứ không chờ build fail mới đọc.
+An IDE importer, Maven Wrapper, and CI pipeline sharing `.mvn/maven.config` can all be affected. Inspect the file before upgrading rather than waiting for the build to fail.
 
-### 4.5. Properties, warnings và plugin validation
+### 4.5. Properties, Warnings, and Plugin Validation
 
-Maven 3.9 dọn dẹp cách xử lý user/system properties và bổ sung **plugin validation** báo plugin dùng API hoặc conventions không được hỗ trợ.
+Maven 3.9 cleans up user/system property handling and adds **plugin validation** reporting plugins that use unsupported APIs or conventions.
 
-Phân biệt:
-- Một lỗi Java compile thực tế.
-- Plugin configuration sai.
-- Deprecated/unsupported Maven internal API trong plugin/extension.
-- Cảnh báo property behavior/CLI khác.
-- Warning từ một plugin tự sinh khác Maven core.
+Distinguish between:
+- An actual Java compile error.
+- Incorrect plugin configuration.
+- Deprecated/unsupported Maven internal API in a plugin/extension.
+- Changed property/CLI behavior warnings.
+- Warnings generated by a plugin itself vs Maven core.
 
-**Tắt warning logging không sửa plugin.** Hãy tìm artifactId/version, upstream issue, API được hỗ trợ, rồi nâng đúng plugin tương thích với target Maven.
+**Silencing warning logging does not fix the plugin.** Find the `artifactId`/version, upstream issue, and supported API, then upgrade the plugin to one compatible with the target Maven.
 
-### 4.6. Vì sao phải đọc cả notes 3.9.0 và 3.9.16?
+### 4.6. Why Must You Read Both 3.9.0 and 3.9.16 Notes?
 
-Một trang patch release mới có thể chỉ nêu regression fixes của patch gần nhất. Nhưng khi người dùng **đi từ 3.8.x**, các breaking changes phát sinh từ **3.9.0** vẫn còn hiệu lực. Không được chỉ xem ghi chú “No known issues” của patch mới và suy ra toàn bộ migration không có rủi ro.
+A newer patch release page may list only regression fixes from the latest patch. However, when **coming from 3.8.x**, breaking changes introduced in **3.9.0** remain in effect. Do not look only at a "No known issues" note on a newer patch and conclude the entire migration is risk-free.
 
-## 5. Các thay đổi cần đọc kỹ trước Maven 3.9 → 3.10.0
+## 5. Changes to Read Carefully Before Maven 3.9 → 3.10.0
 
-Maven 3.10.0 dùng **Resolver 2.x**, vẫn cho phép chạy Maven Core với **Java 8+** giống nhánh 3.9. Tuy nhiên release notes có những điểm có thể gây build khác biệt đáng kể.
+Maven 3.10.0 uses **Resolver 2.x** and still allows running Maven Core on **Java 8+** like the 3.9 branch. However, the release notes contain items that can cause significant build differences.
 
-### 5.1. Stricter POM validation
+### 5.1. Stricter POM Validation
 
-Maven 3.10.0 nâng mức validation: nhiều POM warnings cũ trở thành lỗi.
+Maven 3.10.0 raises validation strictness: many old POM warnings become errors.
 
-Những nhóm cần kiểm tra:
+Categories to check:
 - Duplicate plugin declarations.
-- Version string có ký tự không hợp lệ.
-- SNAPSHOT version sai format.
-- Repository ID malformed/reserved.
-- Parent `relativePath` không hợp lệ.
-- Artifact/metadata coordinates bị Resolver từ chối.
+- Version strings with invalid characters.
+- Malformed SNAPSHOT versions.
+- Malformed/reserved repository IDs.
+- Invalid parent `relativePath`.
+- Artifact/metadata coordinates rejected by Resolver.
 
-**Phản ví dụ** trong một `<build><plugins>`:
+**Counterexample** inside a `<build><plugins>`:
 
 ```xml
-<!-- SAI: hai declarations cho cùng một plugin -->
+<!-- WRONG: two declarations for the same plugin -->
 <plugin>
     <groupId>org.apache.maven.plugins</groupId>
     <artifactId>maven-compiler-plugin</artifactId>
@@ -229,7 +230,7 @@ Những nhóm cần kiểm tra:
 </plugin>
 ```
 
-Hợp nhất thành một declaration:
+Merge into a single declaration:
 
 ```xml
 <plugin>
@@ -242,137 +243,137 @@ Hợp nhất thành một declaration:
 </plugin>
 ```
 
-Đây chỉ là các snippets trong `<plugins>`, **không phải POM độc lập**.
+These are only snippets inside `<plugins>`, **not standalone POMs**.
 
-Release notes đề cập workaround `-Dmaven.resolver.validation=off`. Chỉ dùng để **khoanh vùng nguyên nhân** trong môi trường chẩn đoán; không dùng để ép một release gate PASS bằng cách tắt kiểm tra mô hình sai. Fix POM và kiểm tra lại khi không còn workaround.
+The release notes mention the workaround `-Dmaven.resolver.validation=off`. Use it only to **isolate the root cause** in a diagnostic environment; do not use it to force a release gate to PASS by disabling invalid-model checks. Fix the POM and re-verify without the workaround.
 
-### 5.2. Classpath ordering đổi theo Resolver 2.x
+### 5.2. Classpath Ordering Changes with Resolver 2.x
 
-Dependency graph traversal/classpath order có thể đổi từ **pre-order/depth-first** sang **level-order/breadth-first**. Khi có duplicate classes, resources hoặc dependency convergence issue, cùng source có thể chạy khác.
+Dependency graph traversal/classpath order can change from **pre-order/depth-first** to **level-order/breadth-first**. When duplicate classes, duplicate resources, or dependency convergence issues exist, the same source can behave differently at runtime.
 
-Dấu hiệu:
-- Runtime dùng class/resource khác.
+Symptoms:
+- Runtime picks a different class/resource.
 - `NoSuchMethodError`, `ClassCastException`, `ServiceLoader` issue.
-- Unit/integration tests chỉ fail ở Maven candidate.
-- `dependency:tree` có cùng các modules nhưng thứ tự/classpath khác.
+- Unit/integration tests fail only on the candidate Maven.
+- `dependency:tree` has the same modules/artifacts but different order/classpath.
 
-Release notes có flag điều tra:
+The release notes provide an investigation flag:
 
 ```bash
 mvn -Daether.system.dependencyVisitor=preOrder clean verify
 ```
 
-Đây là **temporary compatibility experiment**, không phải fix dài hạn cho duplicate classes hoặc conflicting dependency versions. Cần sửa dependency convergence/exclusions và test runtime behavior.
+This is a **temporary compatibility experiment**, not a long-term fix for duplicate classes or conflicting dependency versions. Fix dependency convergence/exclusions and test runtime behavior.
 
-### 5.3. Super POM defaults thay đổi
+### 5.3. Super POM Defaults Changed
 
 Maven 3.10.0:
-- Bỏ deprecated `release-profile` trong Super POM.
-- Thay đổi default plugin management ở Super POM.
-- Cấp default UTF-8 source/reporting encoding.
-- Cấp default `project.build.outputTimestamp` để các plugins hỗ trợ tạo reproducible archive entry timestamps.
+- Removes the deprecated `release-profile` in the Super POM.
+- Updates default plugin management in the Super POM.
+- Provides default UTF-8 source/reporting encoding.
+- Provides a default `project.build.outputTimestamp` so supporting plugins produce reproducible archive entry timestamps.
 
-Tác động:
-- Project không pin plugin version có thể resolve default khác.
-- Bytes của JAR/WAR/ZIP có thể thay đổi do archive metadata.
-- Release workflows từng dựa vào old release profile cần cấu hình release profile tường minh.
-- Một test đọc ZIP entry timestamps có thể thấy mốc khác.
+Impact:
+- Projects not pinning plugin versions may resolve different defaults.
+- JAR/WAR/ZIP bytes may change due to archive metadata.
+- Release workflows that relied on the old release profile need an explicit release profile configured.
+- A test reading ZIP entry timestamps may observe a different timestamp.
 
-**Reproducibility mode không đồng nghĩa mọi build byte-for-byte identical.** Compiler JDK, plugins, generated resources, archive ordering và input dependencies vẫn có thể khác.
+**Reproducibility mode does not guarantee every build is byte-for-byte identical.** Compiler JDK, plugins, generated resources, archive ordering, and input dependencies can still differ.
 
-### 5.4. Credential origin binding là thay đổi bảo mật
+### 5.4. Credential Origin Binding Is a Security Change
 
-Maven 3.10.0 ràng buộc credentials của `settings.xml/server` với repository/mirror origin thích hợp. Cấu hình ID/URL không chuẩn có thể gặp authentication behavior mới.
+Maven 3.10.0 binds `settings.xml/server` credentials to the appropriate repository/mirror origin. Non-standard ID/URL configurations may encounter new authentication behavior.
 
-Đọc docs về `<repositoryOrigins>` nếu project có mirror/proxy phức tạp. Khi CI gặp 401/403:
-1. So effective server/repository/mirror IDs.
-2. Kiểm tra endpoint scheme/host/port đúng.
-3. Xem CI secret injection và token scope.
-4. Không ghi token trong POM, CLI args hay debug logs.
-5. Dùng HTTPS/TLS và policy quyền tối thiểu.
+Read the docs on `<repositoryOrigins>` if the project has complex mirrors/proxies. When CI hits 401/403:
+1. Compare effective server/repository/mirror IDs.
+2. Check exact endpoint scheme/host/port.
+3. Inspect CI secret injection and token scope.
+4. Do not put tokens in the POM, CLI args, or debug logs.
+5. Use HTTPS/TLS and least-privilege policy.
 
-**Đây là một hardening quan trọng**, không nên tắt kiểm tra để gửi credentials đến host không rõ nguồn.
+**This is an important hardening measure**; do not disable the check to send credentials to unverified hosts.
 
-### 5.5. Toolchains và reactor summary
+### 5.5. Toolchains and Reactor Summary
 
-Maven 3.10.0 cũng thay đổi:
-- Một requested toolchain không phù hợp có thể **FAIL** rõ ràng thay vì silently fallback.
-- Reactor summary được cải thiện để hiển thị modules và SKIPPED status rõ hơn.
-- User/installation-wide extensions được hỗ trợ, bên cạnh project `.mvn/extensions.xml`.
-- Một số thuộc tính root/session directories được hỗ trợ public.
-- Resolver 2.x thêm chính sách filtering/metadata validation.
+Maven 3.10.0 also changes:
+- An unmatched requested toolchain can **FAIL** explicitly instead of silently falling back.
+- Reactor summary is improved to display modules and `SKIPPED` status more clearly.
+- User/installation-wide extensions are supported alongside project `.mvn/extensions.xml`.
+- Several root/session directory properties are publicly supported.
+- Resolver 2.x adds filtering/metadata validation policies.
 
-Điều này đặc biệt đáng đọc khi máy local/IDE có extension/plugin khác CI, hoặc build dùng Maven Toolchains để chọn compiler JDK không trùng JDK chạy Maven.
+This is especially important to read when local/IDE machines have different extensions/plugins from CI, or when the build uses Maven Toolchains to pick a compiler JDK different from the JDK running Maven.
 
-### 5.6. Ma trận kiểm tra Maven 3.10
+### 5.6. Maven 3.10 Verification Matrix
 
-| Change | Rủi ro chính | Phép kiểm tra |
+| Change | Primary Risk | Verification Check |
 | --- | --- | --- |
-| Stricter POM validation | Build fail trước compile | `validate`, sửa model warnings |
+| Stricter POM validation | Build fails before compile | `validate`, fix model warnings |
 | Resolver 2.x | Dependency/metadata resolution | `dependency:tree`, GAV, classpath |
 | Classpath ordering | Duplicate classes/resources | Integration tests, diffoscope |
-| Super POM | Plugin/default thay đổi | `help:effective-pom` |
-| outputTimestamp default | JAR bytes/ZIP times khác | SHA-256, ZIP metadata |
-| Credential origin binding | Auth không tới đúng origin | Settings ID/origin, private repo sandbox |
-| Toolchains stricter | JDK requested missing | Toolchain config, JDK logs |
-| Extensions | Plugin behavior local/CI khác | User/install/project extension scope |
-| Reactor summary | Báo nhiều SKIPPED hơn | Không coi SKIPPED là PASS |
+| Super POM | Plugin/default changes | `help:effective-pom` |
+| `outputTimestamp` default | JAR bytes/ZIP times differ | SHA-256, ZIP metadata |
+| Credential origin binding | Auth not sent to expected origin | Settings ID/origin, private repo sandbox |
+| Toolchains stricter | Requested JDK missing | Toolchain config, JDK logs |
+| Extensions | Local/CI plugin behavior differs | User/install/project extension scope |
+| Reactor summary | Reports more `SKIPPED` | Do not treat `SKIPPED` as `PASS` |
 
-## 6. Khi chuẩn bị Maven 4: đọc migration guide theo ba giai đoạn
+## 6. Preparing for Maven 4: Read the Migration Guide in Three Phases
 
-Apache Maven đề xuất:
+Apache Maven recommends:
 
-1. **Prepare:** đảm bảo project build trên Maven 3 phiên bản phù hợp, sửa warnings, cập nhật plugins lên bản **vẫn tương thích Maven 3**.
-2. **Test:** chạy Maven 4 song song với Maven 3, sửa những incompatibilities tối thiểu mà vẫn duy trì Maven 3 build.
-3. **Migrate:** khi đã bỏ Maven 3 mới dùng các features Maven 4-specific như POM model 4.1.0.
+1. **Prepare:** ensure the project builds on an appropriate Maven 3 version, fix warnings, and update plugins to versions **still compatible with Maven 3**.
+2. **Test:** run Maven 4 alongside Maven 3, fixing minimal incompatibilities while maintaining the Maven 3 build.
+3. **Migrate:** only after dropping Maven 3, adopt Maven 4-specific features such as POM model 4.1.0.
 
-**Java 17 là minimum runtime để chạy Maven 4.** Điều đó không có nghĩa Maven 4 chỉ biên dịch được Java source target 17; compiler/toolchains có thể target Java phiên bản khác tùy plugin/JDK.
+**Java 17 is the minimum runtime to run Maven 4.** That does not mean Maven 4 can only compile Java 17 source targets; compiler/toolchains can target other Java versions depending on plugin/JDK.
 
-Những thay đổi cần đánh dấu:
-- Duplicate plugin entries và model validation nghiêm hơn.
-- Một số directory properties nội bộ bị thay/loại.
-- Plugin executions bind vào `pre-integration-test`, `post-integration-test` hoặc lifecycle phases đặc biệt có thể cần migration.
-- Install/Deploy defaults như `installAtEnd`/`deployAtEnd`.
-- Maven 4 model version 4.1.0 và `<subprojects>` là **tính năng migration tùy chọn về sau**, không nên ép vào POM khi production còn phải chạy Maven 3.
-- Maven plugins dùng API Maven 2/3 cũ có thể cần update riêng.
+Changes to flag:
+- Duplicate plugin entries and stricter model validation.
+- Certain internal directory properties changed/removed.
+- Plugin executions bound to `pre-integration-test`, `post-integration-test`, or special lifecycle phases may need migration.
+- Install/Deploy defaults such as `installAtEnd`/`deployAtEnd`.
+- Maven 4 model version 4.1.0 and `<subprojects>` are **optional later migration features**, and should not be forced into the POM while production still needs Maven 3.
+- Maven plugins using legacy Maven 2/3 APIs may need separate updates.
 
-### 6.1. Beta/RC không phải production target mặc định
+### 6.1. Beta/RC Is Not the Default Production Target
 
-Trước khi quyết định dùng Maven 4 phải kiểm tra Maven Releases History xem bản đích đã GA chưa, các known issues nào chưa giải quyết và CI plugins có hỗ trợ hay chưa. Khi còn là RC, sử dụng trong **compatibility test lane** là phù hợp; đổi Maven Wrapper/production CI lên RC cần policy chấp thuận đặc biệt.
+Before deciding on Maven 4, check Maven Releases History to see whether the target release is GA, which known issues remain unresolved, and whether CI plugins support it. While still an RC, using it in a **compatibility test lane** is appropriate; switching Maven Wrapper/production CI to an RC requires explicit policy approval.
 
-### 6.2. Không nâng plugin vô điều kiện
+### 6.2. Do Not Upgrade Plugins Unconditionally
 
-Một plugin có major version mới có thể đòi Maven 4. Nếu production vẫn đang dùng Maven 3, cần chọn phiên bản plugin tương thích Maven 3. Tốt nhất:
-- Stage 1: nâng plugins trong phạm vi Maven 3-compatible.
-- Stage 2: thử Maven 4 trên cùng POM.
-- Stage 3: sau khi chốt migration mới dùng Maven 4-only plugin features.
+A plugin's new major version may require Maven 4. If production still uses Maven 3, choose a plugin version compatible with Maven 3. Best practice:
+- Stage 1: upgrade plugins within the Maven 3-compatible range.
+- Stage 2: test Maven 4 on the same POM.
+- Stage 3: only after finalizing migration, adopt Maven 4-only plugin features.
 
-**Version lớn hơn không có nghĩa compatible với Core cũ.** Kiểm tra chính release notes của plugin.
+**A higher version does not mean compatibility with an older Core.** Check the plugin's own release notes.
 
-## 7. Đo baseline trước khi thử candidate
+## 7. Measure Baseline Before Testing the Candidate
 
-Một upgrade có kiểm soát bắt đầu bằng **bằng chứng baseline**, không bắt đầu bằng thay version trong CI.
+A controlled upgrade starts with **baseline evidence**, not by changing a version in CI.
 
-Ghi:
-- Git SHA/tag và working tree.
-- Maven version qua `mvn -version`.
-- JDK runtime của Maven; không chỉ `java -version`.
+Record:
+- Git SHA/tag and working tree state.
+- Maven version via `mvn -version`.
+- Maven's JDK runtime; not just `java -version`.
 - Maven Wrapper distribution URL/version.
-- User/global settings paths, mirror/proxy/server IDs **không chứa secrets**.
+- User/global settings paths, mirror/proxy/server IDs **without secrets**.
 - Active profiles, `.mvn/maven.config`, `.mvn/extensions.xml`.
-- Exact `clean verify` command và CI flags.
+- Exact `clean verify` command and CI flags.
 - Reactor modules, test counts, Failsafe/quality goals.
-- Dependencies/plugins versions và effective POM.
+- Dependency/plugin versions and effective POM.
 - Build logs, reports, artifact hashes, known warnings.
-- Quyền rollback và owner.
+- Rollback authority and owner.
 
-**Một phép so chỉ có giá trị nếu có kiểm soát biến:** cùng source, cùng Maven plugin/dependency versions, cùng JDK/OS khi muốn cô lập ảnh hưởng của Maven Core. Khi nâng JDK/plugin là bắt buộc, ghi nó thành một migration sub-step rõ ràng.
+**A comparison is only valid with variable control:** same source, same Maven plugin/dependency versions, and same JDK/OS when isolating the impact of Maven Core. When a JDK/plugin upgrade is mandatory, record it as an explicit migration sub-step.
 
-## 8. Project mẫu Java 17: một bộ kiểm chứng Maven đơn giản
+## 8. Java 17 Sample Project: A Simple Maven Verification Suite
 
-Bài lab cố ý **không dùng repository private, release credentials hoặc deploy**. Mục tiêu là tạo một project có kết quả chức năng đã biết trước, sau đó chạy bằng Maven baseline và candidate.
+This lab intentionally **avoids private repositories, release credentials, or deploy**. The goal is to build a project with known functional output, then run it with baseline and candidate Maven.
 
-### 8.1. Cấu trúc file
+### 8.1. File Structure
 
 ```text
 maven-upgrade-lab/
@@ -385,11 +386,11 @@ maven-upgrade-lab/
         └── GreetingTest.java
 ```
 
-Yêu cầu: Java 17+, Maven 3.9.x/3.10.x được cài đúng, access repository cho plugins và JUnit nếu local cache trống.
+Requirements: Java 17+, properly installed Maven 3.9.x/3.10.x, repository access for plugins and JUnit if the local cache is empty.
 
-### 8.2. POM hoàn chỉnh
+### 8.2. Complete POM
 
-Tạo `maven-upgrade-lab/pom.xml`:
+Create `maven-upgrade-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -472,18 +473,18 @@ Tạo `maven-upgrade-lab/pom.xml`:
 </project>
 ```
 
-**Vì sao cấu hình này hữu ích cho lab?**
-- Ghim các plugin versions để không phụ thuộc ngầm vào default khác của Super POM baseline/candidate.
-- Maven Enforcer kiểm tra Maven tối thiểu và Java 17+ ngay từ phase `validate`.
-- Range `[3.9.0,)` chỉ kiểm tra **minimum**, không khẳng định Maven 4 tự động compatible.
-- Surefire `failIfNoTests=true` tránh test discovery bị bỏ qua mà vẫn báo xanh.
-- Cố định outputTimestamp để hạn chế khác biệt ZIP entry times nếu plugin hỗ trợ.
-- Không có `distributionManagement`, không deploy artifact.
-- Mục tiêu là học cách so Core Maven, không đồng thời thay toàn bộ plugin versions.
+**Why is this configuration useful for the lab?**
+- Pins plugin versions to avoid implicit reliance on different Super POM defaults between baseline and candidate.
+- Maven Enforcer checks minimum Maven and Java 17+ right from the `validate` phase.
+- Range `[3.9.0,)` only checks the **minimum**; it does not assert Maven 4 is automatically compatible.
+- Surefire `failIfNoTests=true` prevents skipped test discovery from still reporting green.
+- Fixes `outputTimestamp` to limit ZIP entry timestamp differences if supported by plugins.
+- Has no `distributionManagement` and does not deploy artifacts.
+- The goal is to learn how to compare Maven Core without simultaneously changing all plugin versions.
 
-### 8.3. Greeting.java
+### 8.3. `Greeting.java`
 
-Tạo `src/main/java/dev/course/Greeting.java`:
+Create `src/main/java/dev/course/Greeting.java`:
 
 ```java
 package dev.course;
@@ -502,9 +503,9 @@ public final class Greeting {
 }
 ```
 
-### 8.4. App.java
+### 8.4. `App.java`
 
-Tạo `src/main/java/dev/course/App.java`:
+Create `src/main/java/dev/course/App.java`:
 
 ```java
 package dev.course;
@@ -523,15 +524,15 @@ public final class App {
 }
 ```
 
-Stdout **chính xác**:
+**Exact** stdout:
 
 ```text
 UPGRADE_LAB: Xin chào, Maven!
 ```
 
-### 8.5. GreetingTest.java
+### 8.5. `GreetingTest.java`
 
-Tạo `src/test/java/dev/course/GreetingTest.java`:
+Create `src/test/java/dev/course/GreetingTest.java`:
 
 ```java
 package dev.course;
@@ -568,13 +569,13 @@ class GreetingTest {
 }
 ```
 
-Có **4 JUnit Jupiter tests**. Bài lab này không cố tình làm test FAIL trong happy path; những ví dụ POM duplicate/release warning chỉ là các snippets minh họa khác.
+There are **4 JUnit Jupiter tests**. This lab does not intentionally cause test failures in the happy path; the POM duplicate/release warning examples are separate illustrative snippets.
 
-## 9. Chạy baseline và candidate với cùng source
+## 9. Running Baseline and Candidate with the Same Source
 
-### 9.1. Chạy một Maven version
+### 9.1. Running One Maven Version
 
-Từ project root:
+From the project root:
 
 ```bash
 mvn -version
@@ -583,30 +584,30 @@ mvn -B -ntp clean verify
 java -cp target/classes dev.course.App
 ```
 
-Với Maven/JDK/dependencies hợp lệ, dấu hiệu mong đợi:
+With valid Maven/JDK/dependencies, expected indicators:
 
 ```text
 Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đoạn trên là **log rút gọn minh họa**, không phải toàn bộ Maven output. Chương trình Java in đúng:
+This is an **abbreviated illustrative log**, not the full Maven output. The Java program prints exactly:
 
 ```text
 UPGRADE_LAB: Xin chào, Maven!
 ```
 
-JAR được tạo:
+JAR produced:
 
 ```text
 target/maven-upgrade-lab-1.0.0-SNAPSHOT.jar
 ```
 
-POM không khai báo Main-Class cho JAR, vì thế chạy qua `java -cp target/classes dev.course.App` thay vì giả định `java -jar` hoạt động.
+The POM does not declare `Main-Class` for the JAR, so run via `java -cp target/classes dev.course.App` instead of assuming `java -jar` works.
 
-### 9.2. Chuẩn bị hai Maven installations
+### 9.2. Preparing Two Maven Installations
 
-Ví dụ trên Linux/macOS:
+Example on Linux/macOS:
 
 ```bash
 BASELINE_MVN="/absolute/path/to/apache-maven-3.9.16/bin/mvn"
@@ -616,7 +617,7 @@ CANDIDATE_MVN="/absolute/path/to/apache-maven-3.10.0/bin/mvn"
 "$CANDIDATE_MVN" -version
 ```
 
-**Đây là đường dẫn mẫu**, người học phải thay theo máy mình. Không gán hai biến cho cùng binary rồi kết luận đã thử hai versions.
+**These are sample paths**; learners must substitute paths for their own machines. Do not point both variables to the same binary and conclude two versions were tested.
 
 Windows PowerShell:
 
@@ -628,11 +629,11 @@ $candidate = "C:\tools\apache-maven-3.10.0\bin\mvn.cmd"
 & $candidate -version
 ```
 
-Dùng bản Maven cũ và mới được cài tách rời, cùng JDK 17. Nếu IDE bundled Maven khác, kiểm tra Maven distributions mà IDE thực sự sử dụng, không chỉ terminal PATH.
+Use separate old and new Maven installations with the same JDK 17. If IDE-bundled Maven differs, check the Maven distributions the IDE actually uses, not only terminal PATH.
 
-### 9.3. Build hai lần nhưng giữ logs và exit codes
+### 9.3. Building Twice While Preserving Logs and Exit Codes
 
-Script Bash từ project root, giả sử hai biến đường dẫn đã được thiết lập:
+Bash script from project root, assuming the two path variables are set:
 
 ```bash
 mkdir -p ../upgrade-evidence/baseline
@@ -672,17 +673,17 @@ printf 'baseline_exit=%s\ncandidate_exit=%s\n' \
 test "$baseline_exit" -eq 0 && test "$candidate_exit" -eq 0
 ```
 
-**Giải thích:**
-- `clean` xóa `target`, nên lưu log/JAR/reports **ngoài `target`** để so hai lần.
-- `baseline_exit` và `candidate_exit` được giữ ngay sau từng Maven command, không bị `cp` làm ghi đè.
-- Các điều kiện `if` chỉ copy file nếu nó tồn tại, nhằm giữ log ngay cả khi build FAIL.
-- Gate cuối trả nonzero nếu một trong hai builds FAIL.
-- Đây là Bash sample không bật `set -e` trước hai builds; nếu CI dùng `set -e`, cần xử lý shell condition để không mất cơ hội archive failure evidence.
-- Production logs có thể chứa thông tin nội bộ. Không upload raw `-X` hoặc credentials.
+**Explanation:**
+- `clean` deletes `target`, so store logs/JAR/reports **outside `target`** to compare both runs.
+- `baseline_exit` and `candidate_exit` are captured right after each Maven command without being overwritten by `cp`.
+- `if` checks copy files only if they exist, preserving logs even when a build fails.
+- The final gate returns non-zero if either build fails.
+- This is a Bash sample without `set -e` enabled before the two builds; if CI uses `set -e`, handle shell conditions so you do not lose the chance to archive failure evidence.
+- Production logs may contain internal information. Do not upload raw `-X` logs or credentials.
 
-### 9.4. So artifacts và tests, không chỉ BUILD SUCCESS
+### 9.4. Comparing Artifacts and Tests, Not Just `BUILD SUCCESS`
 
-Nếu cả hai JAR tồn tại:
+If both JARs exist:
 
 ```bash
 sha256sum ../upgrade-evidence/baseline/app.jar \
@@ -692,22 +693,22 @@ cmp ../upgrade-evidence/baseline/app.jar \
     ../upgrade-evidence/candidate/app.jar
 ```
 
-macOS có thể dùng `shasum -a 256` thay `sha256sum`. `cmp` trả exit code 0 và không in gì nếu bytes giống; nếu khác, nó trả nonzero.
+macOS can use `shasum -a 256` instead of `sha256sum`. `cmp` returns exit code 0 and prints nothing if bytes match; if they differ, it returns non-zero.
 
-**JAR có thể khác bytes dù code logic và test behavior giống**, do manifest, compiler, ZIP entry metadata hoặc generated files. Khi so upgrades phải xác định mức tương thích tổ chức yêu cầu: behavior/API, test coverage, published artifacts, byte reproducibility.
+**JARs can differ in bytes even with identical code logic and test behavior**, due to manifest, compiler, ZIP entry metadata, or generated files. When comparing upgrades, define the compatibility level required by the organization: behavior/API, test coverage, published artifacts, byte reproducibility.
 
-So reports:
-- Cùng tên tests có được discover không?
-- Tổng tests có bằng 4 không?
-- Có failures, errors, skipped không?
-- Test timeouts và flakiness có thay đổi?
-- Failsafe integration tests có được bind và chạy tới `verify` trong dự án thật không?
+Compare reports:
+- Are the same test names discovered?
+- Does total tests equal 4?
+- Are there any failures, errors, or skipped tests?
+- Did test timeouts or flakiness change?
+- Are Failsafe integration tests bound and executed up to `verify` in the real project?
 
-**Một lần verify PASS không đồng nghĩa mọi quality/security tool đều chạy**, chỉ những goals được cấu hình mới chạy.
+**A passing `verify` does not mean all quality/security tools ran**; only configured goals run.
 
-## 10. Các lệnh để so effective configuration
+## 10. Commands to Compare Effective Configuration
 
-Chạy trong cả baseline/candidate môi trường:
+Run in both baseline and candidate environments:
 
 ```bash
 mvn -version
@@ -717,28 +718,28 @@ mvn -B -ntp help:effective-settings
 mvn -B -ntp dependency:tree
 ```
 
-Khi so sánh hai distributions, thay `mvn` bằng đường dẫn version-specific tương ứng. Với kiểm tra khắt khe, dùng fully-qualified Maven Help/Dependency Plugin goals và ghim version để không dính plugin prefix resolution.
+When comparing two distributions, replace `mvn` with the corresponding version-specific path. For strict checks, use fully qualified Maven Help/Dependency Plugin goals and pin versions to avoid plugin prefix resolution.
 
-**Ý nghĩa:**
+**Meaning:**
 
-| Công cụ | Bằng chứng |
+| Tool | Evidence |
 | --- | --- |
 | `mvn -version` | Maven/JDK/runtime home/OS |
-| `help:active-profiles` | Profile nào thực sự active |
+| `help:active-profiles` | Which profiles are actually active |
 | `help:effective-pom` | Super POM defaults, plugin configuration, properties |
-| `help:effective-settings` | Mirrors, servers, proxies, local repo (nhạy cảm) |
-| `dependency:tree` | Dependency graph và version mediation |
-| `target/surefire-reports` | Unit test results thực tế |
-| `target/failsafe-reports` | IT results khi Failsafe đã được bind |
+| `help:effective-settings` | Mirrors, servers, proxies, local repo (sensitive) |
+| `dependency:tree` | Dependency graph and version mediation |
+| `target/surefire-reports` | Actual unit test results |
+| `target/failsafe-reports` | IT results when Failsafe is bound |
 | Hash/JAR inspection | Binary, manifest, resource/metadata differences |
-| Reactor Summary | Modules SUCCESS/FAILURE/SKIPPED |
-| CI exit code | Kết quả gate thật sự |
+| Reactor Summary | Modules `SUCCESS`/`FAILURE`/`SKIPPED` |
+| CI exit code | Real gate outcome |
 
-**Không gửi nguyên effective-settings hoặc `mvn -X` logs có credentials lên issue public.** Maven Help Plugin có tính năng mask passwords ở những modes/versions nhưng không bảo đảm mọi custom plugin/config/output đều an toàn.
+**Never post raw `effective-settings` or `mvn -X` logs containing credentials on public issues.** Maven Help Plugin masks passwords in some modes/versions, but cannot guarantee every custom plugin/config/output is safe.
 
-## 11. Mô hình CI chạy thử hai phiên bản Maven
+## 11. CI Model for Testing Two Maven Versions
 
-Ví dụ GitHub Actions dùng Maven container images theo version. **Đây là template để hiểu migration matrix, cần kiểm tra image tags thật và pin image digest trước khi dùng production.**
+GitHub Actions example using versioned Maven container images. **This is a template for understanding a migration matrix; verify real image tags and pin image digests before production use.**
 
 ```yaml
 name: Maven upgrade compatibility
@@ -780,27 +781,27 @@ jobs:
           retention-days: 7
 ```
 
-- `fail-fast: false` để vẫn có results baseline khi candidate fail.
-- `if: always()` khiến reports có cơ hội được giữ dù build FAIL.
-- Không deploy production artifact, không cần release secrets.
-- Hai matrix jobs cần cùng commit, JDK 17, plugin/dependency policy.
-- A build failure vẫn phải khiến job failed; artifact upload success không làm gate chuyển xanh.
-- Nếu organization cần native JUnit test dashboard, phải cấu hình test-report adapter ngoài upload-artifact.
-- Check runner/image tags và pin digests, đồng thời review third-party action supply-chain policy.
+- `fail-fast: false` ensures baseline results remain available when candidate fails.
+- `if: always()` allows reports to be preserved even when the build fails.
+- Does not deploy production artifacts, requires no release secrets.
+- Both matrix jobs need the same commit, JDK 17, and plugin/dependency policy.
+- A build failure must still fail the job; successful artifact upload must not turn the gate green.
+- If the organization needs a native JUnit test dashboard, configure a test-report adapter in addition to `upload-artifact`.
+- Verify runner/image tags and pin digests, and review third-party action supply-chain policy.
 
-**Không tự thay Maven Wrapper version ngay sau khi candidate test một lần PASS.** Cần full reactor, integration, quality và release dry-run gate trước rollout.
+**Do not change the Maven Wrapper version right after a candidate test passes once.** Full reactor, integration, quality, and release dry-run gates are required before rollout.
 
-## 12. Maven Wrapper và Enforcer: khóa điều kiện, không thay release notes
+## 12. Maven Wrapper and Enforcer: Enforce Conditions, Not a Substitute for Release Notes
 
-Maven Wrapper dùng `.mvn/wrapper/maven-wrapper.properties` cùng `mvnw`/`mvnw.cmd` để chạy Maven distribution theo project.
+Maven Wrapper uses `.mvn/wrapper/maven-wrapper.properties` with `mvnw`/`mvnw.cmd` to run the project's Maven distribution.
 
-Ví dụ URL minh họa:
+Illustrative URL example:
 
 ```properties
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.16/apache-maven-3.9.16-bin.zip
 ```
 
-Sau khi dự án đã cài wrapper:
+After the project has the wrapper installed:
 ```bash
 ./mvnw -version
 ./mvnw -B -ntp clean verify
@@ -812,9 +813,9 @@ Windows:
 .\mvnw.cmd -B -ntp clean verify
 ```
 
-Wrapper ghim Maven distribution, **không tự ghim JDK, settings, repository contents, plugins và OS**. Cần giữ metadata/checksums distribution theo supply-chain policy.
+Wrapper pins the Maven distribution; **it does not automatically pin the JDK, settings, repository contents, plugins, or OS**. Keep distribution metadata/checksums aligned with supply-chain policy.
 
-POM lab dùng Enforcer:
+The lab POM uses Enforcer:
 
 ```xml
 <requireMavenVersion>
@@ -825,7 +826,7 @@ POM lab dùng Enforcer:
 </requireJavaVersion>
 ```
 
-Nếu project hiện chỉ cho phép Maven 3, có thể dùng range giới hạn major:
+If a project currently allows only Maven 3, you can use a major-bounded range:
 
 ```xml
 <requireMavenVersion>
@@ -833,146 +834,146 @@ Nếu project hiện chỉ cho phép Maven 3, có thể dùng range giới hạn
 </requireMavenVersion>
 ```
 
-**Đây là cấu hình thay thế trong POM production Maven 3-only**, không phải snippet cần thêm vào lab khi muốn test Maven 4. Enforcer kiểm tra prerequisites, **không chứng minh mọi plugins tương thích Maven Core mới**.
+**This is an alternative configuration for a Maven 3-only production POM**, not a snippet to add to the lab when testing Maven 4. Enforcer checks prerequisites; **it does not prove all plugins are compatible with a new Maven Core**.
 
-## 13. Vì sao cần rollback plan trước khi upgrade?
+## 13. Why You Need a Rollback Plan Before Upgrading
 
-Không nên xoá bản Maven cũ hoặc ghi đè toàn bộ CI image trước khi candidate được duyệt.
+Do not delete the old Maven version or overwrite all CI images before the candidate is approved.
 
-Một rollback plan tốt có:
-- Commit trước upgrade và commit chứa changes wrapper/CI.
-- Maven distribution baseline còn truy cập được.
-- Bản settings/profile không chứa secrets trong backup public.
-- Test/quality reports và binary output comparison baseline.
-- CI pipeline có thể nhanh chóng quay lại Maven version cũ.
-- Owner chịu trách nhiệm phát hiện/sửa regression.
-- Chính sách phát hành immutable releases: không “test” bằng cách deploy đè một artifact release.
+A good rollback plan includes:
+- The pre-upgrade commit and the commit containing wrapper/CI changes.
+- Baseline Maven distribution remaining accessible.
+- Non-secret settings/profiles in a public backup.
+- Baseline test/quality reports and binary output comparison.
+- A CI pipeline able to quickly revert to the old Maven version.
+- An owner responsible for detecting/fixing regressions.
+- Immutable releases policy: do not "test" by overwriting a released artifact.
 
-Nếu sau upgrade đã publish artifact lỗi, **rollback Maven binary không tự thu hồi artifact lỗi đó**. Cần xử lý theo quy trình release/incident riêng.
+If a faulty artifact has been published after upgrading, **rolling back the Maven binary does not automatically retract that faulty artifact**. It must be handled through a separate release/incident process.
 
-### 13.1. GO criteria
+### 13.1. GO Criteria
 
-Có thể GO khi:
-1. Đã đọc tất cả version-crossing release notes liên quan và known issues.
-2. Candidate build PASS trên local/CI, full reactor, không skip tests.
-3. Java/Maven/plugin prerequisites được đáp ứng.
-4. No blocking plugin validation/POM model/Resolver/repository issue.
-5. Dependency graph và application behavior tương thích hoặc difference được duyệt.
-6. Packaging/API/ABI/artifact changes được giải thích.
-7. Release dry-run/sandbox passes, security/quality gates không bị bỏ.
-8. Rollback và monitoring đã có owner.
+You can GO when:
+1. All relevant version-crossing release notes and known issues have been read.
+2. Candidate build PASSES locally/in CI, full reactor, no skipped tests.
+3. Java/Maven/plugin prerequisites are satisfied.
+4. No blocking plugin validation/POM model/Resolver/repository issues.
+5. Dependency graph and application behavior are compatible, or differences are approved.
+6. Packaging/API/ABI/artifact changes are explained.
+7. Release dry-run/sandbox passes; no security/quality gates bypassed.
+8. Rollback and monitoring have assigned owners.
 
-### 13.2. NO-GO criteria
+### 13.2. NO-GO Criteria
 
-- Candidate cần tắt tests/validation/TLS để build xanh.
-- Runtime Java không đáp ứng Maven Core minimum.
-- Corporate mirror không resolve/private repository credentials không hợp lệ.
-- Custom plugin/extension vỡ API mà chưa fix.
-- POM mới fail validation hoặc dependency classpath gây runtime regression.
-- Full reactor chưa chạy hoặc modules bị skip.
-- Known issue ảnh hưởng trực tiếp release pipeline.
-- Không có cách rollback bản Maven distribution/CI settings.
+- Candidate requires disabling tests/validation/TLS to build green.
+- Runtime Java does not meet Maven Core minimum.
+- Corporate mirror fails to resolve / private repository credentials invalid.
+- Custom plugin/extension breaks API without a fix.
+- New POM fails validation or dependency classpath causes runtime regression.
+- Full reactor has not run or modules are skipped.
+- Known issue directly impacts the release pipeline.
+- No way to roll back Maven distribution/CI settings.
 
-## 14. Triage warnings và errors thường gặp
+## 14. Triaging Common Warnings and Errors
 
-| Triệu chứng | Chỗ kiểm tra đầu tiên | Hướng sửa |
+| Symptom | First Place to Check | Remediation |
 | --- | --- | --- |
-| 3.8 PASS, 3.9 HTTP timeout | Resolver native HTTP, proxy/TLS | So mirror/transport docs |
-| Maven 3.9 plugin NoClassDefFoundError | plexus-utils auto injection removed | Nâng/sửa plugin dependencies |
-| Maven 3.9 maven.config parse khác | Mỗi dòng một CLI argument | Tách arguments thành dòng |
-| Plugin validation warnings | Plugin/version/API deprecated | Đọc warning và cập nhật plugin |
-| 3.10 duplicate plugin error | Model validation stricter | Hợp nhất declarations |
-| 3.10 parent relativePath fail | Parent POM path/model check | Sửa relativePath |
-| 3.10 dependency behavior khác | Resolver 2.x/classpath ordering | So tree, duplicate classes |
-| JAR timestamp/hash khác | Super POM reproducible default | So manifest/ZIP metadata |
-| CI 401 sau upgrade | Credential origin binding | Settings server ID/origin |
-| 3.10 toolchain error | Requested toolchain không hợp lệ | Cài/chọn đúng JDK |
-| Maven 4 chạy trên JDK 11 thất bại | Java 17 runtime requirement | Setup JDK 17+ |
-| Maven 4 phase binding fail | Deprecated/removed lifecycle semantics | Dùng migration guide |
-| Maven 4 plugin incompatible | Plugin API/prerequisite | Chọn đúng compatible version |
-| Local PASS, CI FAIL | Settings/profile/JDK/cache khác | So effective inputs |
-| Artifacts khác nhưng unit tests PASS | Packaging/metadata/bytecode | Diff archive + IT |
-| CI xanh với skipped tests | skip flags/fail-never | Giữ gates và test count |
-| Release bị deploy sai | Lifecycle/deploy config | Test staging, rollback policy |
+| 3.8 PASS, 3.9 HTTP timeout | Resolver native HTTP, proxy/TLS | Check mirror/transport docs |
+| Maven 3.9 plugin `NoClassDefFoundError` | `plexus-utils` auto-injection removed | Upgrade/fix plugin dependencies |
+| Maven 3.9 `maven.config` parsed differently | One CLI argument per line | Split arguments onto separate lines |
+| Plugin validation warnings | Deprecated plugin/version/API | Read warning and update plugin |
+| 3.10 duplicate plugin error | Stricter model validation | Merge declarations |
+| 3.10 parent `relativePath` fails | Parent POM path/model check | Fix `relativePath` |
+| 3.10 dependency behavior differs | Resolver 2.x/classpath ordering | Compare tree, duplicate classes |
+| JAR timestamp/hash differs | Super POM reproducible default | Compare manifest/ZIP metadata |
+| CI 401 after upgrade | Credential origin binding | Settings server ID/origin |
+| 3.10 toolchain error | Invalid requested toolchain | Install/select the right JDK |
+| Maven 4 fails on JDK 11 | Java 17 runtime requirement | Provision JDK 17+ |
+| Maven 4 phase binding fails | Deprecated/removed lifecycle semantics | Follow migration guide |
+| Maven 4 plugin incompatible | Plugin API/prerequisite | Choose compatible version |
+| Local PASS, CI FAIL | Different settings/profile/JDK/cache | Compare effective inputs |
+| Artifacts differ while unit tests PASS | Packaging/metadata/bytecode | Diff archive + IT |
+| CI green with skipped tests | Skip flags/fail-never | Enforce gates and test count |
+| Wrong artifact deployed on release | Lifecycle/deploy config | Staging test, rollback policy |
 
-**Đọc lỗi thật trước khi sửa.** Lệnh `mvn -q` che bớt logs, không thay behavior; `-X` có thể lộ credentials. Ưu tiên logs thường, Help Plugin và issue link từ release notes.
+**Read the real error before fixing.** `mvn -q` hides logs without changing behavior; `-X` can expose credentials. Prefer standard logs, Help Plugin, and issue links from release notes.
 
-## 15. Checklist cuối trước khi merge PR nâng Maven
+## 15. Final Checklist Before Merging a Maven Upgrade PR
 
-- [ ] Tên Maven baseline và candidate đã được ghi rõ.
-- [ ] Đã xem release history, GA/RC và support status.
-- [ ] Đã đọc release notes tại từng mốc breaking change trung gian.
-- [ ] Đã xem Known Issues, Security Hardening, Potentially Breaking, Plugin Validation.
-- [ ] Maven Core, Maven plugins, Maven Wrapper, JDK được đánh giá riêng.
-- [ ] Đã kiểm tra `.mvn/maven.config` và Maven extensions.
-- [ ] Đã kiểm tra minimum Java cho Core và compiler/toolchains.
-- [ ] Đã kiểm tra POM duplicate/plugins/parent relativePath và resolved GAVs.
-- [ ] Đã so active profiles/effective POM, dependency graph.
-- [ ] Đã chạy baseline và candidate trên cùng source/JDK khi có thể.
-- [ ] Đã xác minh test count và fail/skip semantics, không chỉ nhìn build xanh.
-- [ ] Full reactor, Surefire/Failsafe và quality gates đều thực thi nếu yêu cầu.
-- [ ] Đã so artifacts/manifest/metadata/checksums theo acceptance criteria.
-- [ ] CI không dùng `-DskipTests`, `-fn` hoặc validation-off làm workaround lâu dài.
-- [ ] Private repository credentials không xuất hiện trong POM/log/report.
-- [ ] Đã thử wrapper/CI image candidate ở canary hoặc matrix.
-- [ ] Có risk owner, GO/NO-GO decision và rollback binary/config.
-- [ ] Không deploy production artifacts trong thử nghiệm migration.
-- [ ] Sau merge có monitoring cho những builds đầu tiên.
+- [ ] Baseline and candidate Maven names/versions are clearly recorded.
+- [ ] Release history, GA/RC, and support status reviewed.
+- [ ] Release notes read at every intermediate breaking-change milestone.
+- [ ] Known Issues, Security Hardening, Potentially Breaking, and Plugin Validation reviewed.
+- [ ] Maven Core, Maven plugins, Maven Wrapper, and JDK evaluated separately.
+- [ ] `.mvn/maven.config` and Maven extensions checked.
+- [ ] Minimum Java for Core and compiler/toolchains checked.
+- [ ] POM duplicate/plugins/parent `relativePath` and resolved GAVs checked.
+- [ ] Active profiles/effective POM and dependency graph compared.
+- [ ] Baseline and candidate run on the same source/JDK where possible.
+- [ ] Test count and fail/skip semantics verified, not just green build.
+- [ ] Full reactor, Surefire/Failsafe, and quality gates all executed if required.
+- [ ] Artifacts/manifest/metadata/checksums compared against acceptance criteria.
+- [ ] CI does not use `-DskipTests`, `-fn`, or `validation=off` as a long-term workaround.
+- [ ] Private repository credentials do not appear in POM/logs/reports.
+- [ ] Wrapper/candidate CI image tested in canary or matrix.
+- [ ] Risk owner, GO/NO-GO decision, and binary/config rollback in place.
+- [ ] No production artifacts deployed during migration testing.
+- [ ] Post-merge monitoring in place for the first builds.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-1. Tại sao phải đọc cả Maven 3.9.0 notes khi nâng từ 3.8 lên 3.9.16?
-2. Phân biệt Maven Core release notes với Surefire Plugin release notes.
-3. `Known Issues` khác `Potentially Breaking Changes` như thế nào?
-4. Native HTTP transport thay đổi điều gì trong Maven 3.9?
-5. Vì sao một plugin cũ phụ thuộc plexus-utils có thể vỡ?
-6. `.mvn/maven.config` mỗi dòng là một argument nghĩa là gì?
-7. Plugin validation warning nên triage thế nào?
-8. Maven 3.10 nâng validation của POM theo hướng nào?
-9. Vì sao duplicate plugin declarations cần hợp nhất?
-10. Resolver 2.x có thể làm classpath ordering khác thế nào?
-11. `-Daether.system.dependencyVisitor=preOrder` giải quyết root cause hay chỉ là thử nghiệm?
-12. Super POM Maven 3.10 thay đổi những default gì?
-13. Repository credentials origin binding giảm nguy cơ nào?
-14. Maven 4 đòi minimum Java runtime bao nhiêu?
-15. Vì sao compiler release 17 không đồng nghĩa JDK Maven Core luôn là 17?
-16. Tạo POM, Greeting.java, App.java và GreetingTest.java từ bài.
-17. Chạy đủ 4 tests, xác nhận stdout `UPGRADE_LAB: Xin chào, Maven!`.
-18. Vì sao nên pin Maven plugins trước khi so Core versions?
-19. Vì sao phải cất output reference ngoài `target` khi dùng `clean`?
-20. So SHA-256 giữa baseline và candidate, khi khác phải kiểm tra gì?
-21. Khi CI 401 sau upgrade, vì sao không nên đưa token vào URL POM?
-22. Enforcer version range có tự chứng nhận Maven 4 compatibility không?
-23. Vì sao `-fn` gây nguy hiểm cho acceptance gate?
-24. Một matrix có `fail-fast: false` giúp thu evidence thế nào?
-25. Maven Wrapper pin được gì và không pin được gì?
-26. Khi dùng Maven 4 RC, vì sao cần chạy song song trước đổi wrapper production?
-27. Lập bảng risk assessment cho duplicate POM plugin.
-28. Một lỗi JAR byte difference nên phân loại ra sao nếu policy bắt buộc reproducible?
-29. Nếu candidate chỉ PASS với validation-off, GO hay NO-GO?
-30. Tạo một rollback plan cụ thể cho CI.
-31. Nếu đã deploy một artifact lỗi, rollback tool version có tự rút artifact không?
-32. Nếu release notes không liệt kê issue gặp phải, bước điều tra tiếp theo là gì?
+1. Why must you read Maven 3.9.0 notes as well when upgrading from 3.8 to 3.9.16?
+2. Distinguish Maven Core release notes from Surefire Plugin release notes.
+3. How do `Known Issues` differ from `Potentially Breaking Changes`?
+4. What does native HTTP transport change in Maven 3.9?
+5. Why can an old plugin relying on `plexus-utils` break?
+6. What does "one argument per line" in `.mvn/maven.config` mean?
+7. How should plugin validation warnings be triaged?
+8. In what direction does Maven 3.10 tighten POM validation?
+9. Why should duplicate plugin declarations be merged?
+10. How can Resolver 2.x change classpath ordering?
+11. Does `-Daether.system.dependencyVisitor=preOrder` fix the root cause or is it just an experiment?
+12. Which defaults does Maven 3.10 Super POM change?
+13. Which risk does repository credential origin binding reduce?
+14. What minimum Java runtime does Maven 4 require?
+15. Why does compiler release 17 not mean the Maven Core JDK is always 17?
+16. Create the POM, `Greeting.java`, `App.java`, and `GreetingTest.java` from the lesson.
+17. Run all 4 tests and confirm stdout `UPGRADE_LAB: Xin chào, Maven!`.
+18. Why pin Maven plugins before comparing Core versions?
+19. Why store reference outputs outside `target` when using `clean`?
+20. When comparing SHA-256 between baseline and candidate, what should you check if they differ?
+21. When CI hits 401 after an upgrade, why should you not put a token in the POM URL?
+22. Does an Enforcer version range certify Maven 4 compatibility?
+23. Why is `-fn` dangerous for an acceptance gate?
+24. How does a matrix with `fail-fast: false` help collect evidence?
+25. What does Maven Wrapper pin and what does it not pin?
+26. When using a Maven 4 RC, why run in parallel before changing the production wrapper?
+27. Build a risk assessment table for a duplicate POM plugin.
+28. How should a JAR byte difference be classified if policy requires reproducibility?
+29. If the candidate only PASSES with `validation=off`, is it GO or NO-GO?
+30. Draft a concrete CI rollback plan.
+31. If a faulty artifact has already been deployed, does rolling back the tool version retract the artifact?
+32. If release notes do not list the issue encountered, what is the next investigative step?
 
-## 17. Tổng kết
+## 17. Summary
 
-Để nâng Maven an toàn, cần **đọc version-specific release notes theo đường nâng cấp thực tế**, không chỉ xem danh sách tính năng mới của version đích.
+To upgrade Maven safely, **read version-specific release notes along the actual upgrade path**, not only the new features list of the target version.
 
-- Maven 3.8 → 3.9: chú ý native HTTP resolver, plugin APIs, `plexus-utils` và `.mvn/maven.config`.
-- Maven 3.9 → 3.10: chú ý Resolver 2.x, stricter POM validation, classpath ordering, Super POM/reproducible builds và credential origin binding.
-- Maven 3 → 4: Java 17 runtime và lộ trình **prepare → test in parallel → migrate**.
+- Maven 3.8 → 3.9: watch native HTTP resolver, plugin APIs, `plexus-utils`, and `.mvn/maven.config`.
+- Maven 3.9 → 3.10: watch Resolver 2.x, stricter POM validation, classpath ordering, Super POM/reproducible builds, and credential origin binding.
+- Maven 3 → 4: Java 17 runtime and the **prepare → test in parallel → migrate** path.
 
-Một phép nâng cấp đáng tin phải có **baseline, candidate, same commit, test/quality gates, effective model, artifact comparison và rollback**. Đừng “sửa” upgrade bằng cách tắt tests hoặc tắt những cơ chế validation/bảo mật.
+A trustworthy upgrade requires **baseline, candidate, same commit, test/quality gates, effective model, artifact comparison, and rollback**. Never "fix" an upgrade by turning off tests or disabling validation/security checks.
 
-Dự án Java 17 trong bài chạy **4 JUnit tests** và in chính xác:
+The Java 17 project in this lesson runs **4 JUnit tests** and prints exactly:
 
 ```text
 UPGRADE_LAB: Xin chào, Maven!
 ```
 
-**Maven mới không tự đồng nghĩa với build tốt hơn cho project của bạn. Chỉ có kiểm chứng tương thích và hiểu rõ cảnh báo mới cho phép quyết định nâng cấp có căn cứ.**
+**A newer Maven does not automatically mean a better build for your project. Only compatibility verification and understanding warnings justify an upgrade decision.**
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
 - [Apache Maven — Releases History](https://maven.apache.org/docs/history.html)
 - [Apache Maven — Complete Release Notes](https://maven.apache.org/release-notes-all.html)

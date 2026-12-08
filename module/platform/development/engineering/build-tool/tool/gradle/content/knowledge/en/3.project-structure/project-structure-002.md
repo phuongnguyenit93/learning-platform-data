@@ -1,56 +1,56 @@
-# Vai trò của settings.gradle, build.gradle và các biến thể .kts
+# Roles of settings.gradle, build.gradle, and .kts Variants
 
-Trong một dự án Gradle, hai nhóm file dễ bị nhầm nhất là **`settings.gradle` / `settings.gradle.kts`** và **`build.gradle` / `build.gradle.kts`**. Cả hai đều là script cấu hình Gradle, nhưng chúng chạy trong **ngữ cảnh khác nhau** và trả lời **những câu hỏi khác nhau**:
+In a Gradle project, the two most commonly confused groups of files are **`settings.gradle` / `settings.gradle.kts`** and **`build.gradle` / `build.gradle.kts`**. Both are Gradle configuration scripts, but they execute in **different contexts** and answer **different questions**:
 
-- **Settings script**: *Build này gồm những project nào, chúng nằm ở đâu, và các nguồn tìm plugin/dependency dùng chung được thiết lập ra sao?*
-- **Build script**: *Từng project áp dụng plugin nào, cần dependency nào, tạo task nào và được biên dịch/kiểm thử/đóng gói như thế nào?*
-- **Đuôi `.gradle` hay `.gradle.kts`**: chỉ **ngôn ngữ DSL** dùng để viết các script tương ứng, lần lượt là Groovy DSL và Kotlin DSL. Đổi đuôi không làm thay đổi vai trò của file.
+- **Settings script**: *Which projects belong to this build, where are they located, and how are shared plugin/dependency resolution sources configured?*
+- **Build script**: *Which plugins does each project apply, which dependencies does it need, which tasks does it define, and how is it compiled/tested/packaged?*
+- **`.gradle` vs. `.gradle.kts` extension**: indicates only the **DSL language** used to write the corresponding scripts—Groovy DSL and Kotlin DSL, respectively. Changing the file extension does not change the file's role.
 
-Bài này tập trung vào cấu trúc dự án Java/Gradle, vòng đời đọc cấu hình, hai DSL và một ví dụ chạy được. Các khái niệm áp dụng cho Gradle nói chung; ví dụ sử dụng **Java 17** và cú pháp thông dụng của **Gradle 8.5+**.
+This lesson focuses on Java/Gradle project structure, configuration evaluation lifecycle, the two DSLs, and a runnable example. The concepts apply to Gradle in general; the examples use **Java 17** and standard **Gradle 8.5+** syntax.
 
-## 1. Bản đồ nhanh: file nào làm việc gì?
+## 1. Quick Map: Which File Does What?
 
-| File | Phạm vi | Trách nhiệm điển hình | Ví dụ lệnh/cấu hình |
+| File | Scope | Typical Responsibilities | Example Command/Config |
 | --- | --- | --- | --- |
-| `settings.gradle` | Toàn **build**; Groovy DSL | Đặt tên root project, đăng ký các subproject, thiết lập plugin/dependency repository ở cấp settings, ghép composite build khi cần. | `rootProject.name = 'demo'`, `include 'app', 'core'` |
-| `settings.gradle.kts` | Toàn **build**; Kotlin DSL | Giống `settings.gradle`, khác cú pháp và hỗ trợ biên dịch/type checking của Kotlin DSL. | `rootProject.name = "demo"`, `include("app", "core")` |
-| `build.gradle` | **Một project**; Groovy DSL | Áp dụng plugin, khai báo dependencies, task, cấu hình Java/toolchain, test, artifact. | `plugins { id 'java' }` |
-| `build.gradle.kts` | **Một project**; Kotlin DSL | Giống `build.gradle`, khác cú pháp DSL. | `plugins { id("java") }` |
-| `gradle.properties` | Properties cấp build/project hoặc Gradle user home, tùy vị trí | Chứa các cặp `key=value` để điều khiển Gradle hoặc cung cấp thuộc tính cho build. | `org.gradle.parallel=true` |
-| `gradle/wrapper/gradle-wrapper.properties` | Wrapper của build | Chọn Gradle distribution mà `gradlew` tải/sử dụng. | `distributionUrl=...` |
-| `gradle/libs.versions.toml` | Version catalog mặc định, nếu có | Khai báo alias/version dependency và plugin dùng cho các script build. | `[libraries]` và `[plugins]` |
+| `settings.gradle` | Entire **build**; Groovy DSL | Names the root project, registers subprojects, configures settings-level plugin/dependency repositories, includes composite builds when needed. | `rootProject.name = 'demo'`, `include 'app', 'core'` |
+| `settings.gradle.kts` | Entire **build**; Kotlin DSL | Same as `settings.gradle`, differing in syntax and Kotlin DSL compilation/type checking support. | `rootProject.name = "demo"`, `include("app", "core")` |
+| `build.gradle` | **One project**; Groovy DSL | Applies plugins, declares dependencies, tasks, Java/toolchain settings, tests, and artifacts. | `plugins { id 'java' }` |
+| `build.gradle.kts` | **One project**; Kotlin DSL | Same as `build.gradle`, differing in DSL syntax. | `plugins { id("java") }` |
+| `gradle.properties` | Build/project-level or Gradle user home properties, depending on location | Contains `key=value` pairs to configure Gradle or supply properties to the build. | `org.gradle.parallel=true` |
+| `gradle/wrapper/gradle-wrapper.properties` | Build Wrapper | Selects the Gradle distribution that `gradlew` downloads and runs. | `distributionUrl=...` |
+| `gradle/libs.versions.toml` | Default version catalog, if present | Declares dependency and plugin aliases/versions for build scripts. | `[libraries]` and `[plugins]` |
 
-**Không đồng nhất “build” với “project”.** Một lần chạy Gradle có thể quản lý một **multi-project build** gồm root project và nhiều subproject. Khi đó thường có **một** settings script ở thư mục gốc của build, trong khi **mỗi project có thể có** build script riêng. Build script của root và build script của module đều là **project build script**; không phải settings script.
+**Do not equate "build" with "project".** A single Gradle invocation can manage a **multi-project build** consisting of a root project and multiple subprojects. In that setup, there is typically **one** settings script at the root of the build, while **each project may have** its own build script. Both the root build script and a module's build script are **project build scripts**, not settings scripts.
 
-Ví dụ:
+Example:
 
 ```text
 shop/
-├── settings.gradle.kts            ← định nghĩa cấu trúc toàn build
-├── build.gradle.kts               ← cấu hình riêng của root project (có thể rất ít)
-├── gradle.properties              ← thuộc tính Gradle, nếu cần
-├── gradlew                        ← Gradle Wrapper trên Linux/macOS
-├── gradlew.bat                    ← Gradle Wrapper trên Windows
+├── settings.gradle.kts            ← defines the structure of the entire build
+├── build.gradle.kts               ← configuration specific to the root project (often minimal)
+├── gradle.properties              ← Gradle properties, if needed
+├── gradlew                        ← Gradle Wrapper on Linux/macOS
+├── gradlew.bat                    ← Gradle Wrapper on Windows
 ├── gradle/
 │   ├── wrapper/
 │   │   ├── gradle-wrapper.jar
 │   │   └── gradle-wrapper.properties
-│   └── libs.versions.toml         ← tùy chọn
+│   └── libs.versions.toml         ← optional
 ├── app/
-│   ├── build.gradle.kts           ← cấu hình riêng của :app
+│   ├── build.gradle.kts           ← configuration specific to :app
 │   └── src/main/java/...
 └── core/
-    ├── build.gradle.kts           ← cấu hình riêng của :core
+    ├── build.gradle.kts           ← configuration specific to :core
     └── src/main/java/...
 ```
 
-Đối với dự án chỉ có một project, có thể chỉ có settings script tại root và một build script tại root. Trong một số tình huống Gradle vẫn chấp nhận single-project build không có settings script, nhưng khai báo `rootProject.name` rõ ràng là lựa chọn tốt cho dự án được quản lý lâu dài.
+For a single-project build, there may only be a settings script at the root and a single build script at the root. In certain cases Gradle accepts a single-project build without a settings script, but declaring `rootProject.name` explicitly is a better choice for a long-lived managed project.
 
-## 2. `settings.gradle` hoặc `settings.gradle.kts`: xác định thành phần của build
+## 2. `settings.gradle` or `settings.gradle.kts`: Defining the Build's Components
 
-**Settings script được Gradle đánh giá trong giai đoạn initialization.** Nó cấu hình đối tượng `Settings`, tạo mô hình các project thuộc build và cung cấp một số chính sách chung trước khi Gradle cấu hình project cụ thể.
+**The settings script is evaluated by Gradle during the initialization phase.** It configures the `Settings` object, constructs the model of projects belonging to the build, and sets build-wide policies before Gradle configures individual projects.
 
-### 2.1. Đặt tên root project
+### 2.1. Naming the Root Project
 
 Groovy DSL:
 
@@ -66,9 +66,9 @@ Kotlin DSL:
 rootProject.name = "shop"
 ```
 
-Tên này được dùng trong nhận diện root project và các kết quả hiển thị của Gradle. Nó không tự đặt `group`, `version`, tên package Java hay tên lớp `main`. Các giá trị ấy là những cấu hình khác.
+This name is used to identify the root project and in Gradle display output. It does not automatically set `group`, `version`, Java package names, or the `main` class name. Those values are separate configurations.
 
-### 2.2. Đăng ký các subproject bằng `include`
+### 2.2. Registering Subprojects with `include`
 
 Groovy:
 
@@ -84,11 +84,11 @@ rootProject.name = "shop"
 include("app", "core")
 ```
 
-Gradle tạo các đường dẫn project **`:`** (root), **`:app`** và **`:core`**. Từ đó có thể nhắm task cụ thể bằng `./gradlew :app:build` hoặc khai báo dependency nội bộ `implementation(project(":core"))`.
+Gradle creates the project paths **`:`** (root), **`:app`**, and **`:core`**. From there, you can target specific tasks with `./gradlew :app:build` or declare internal dependencies with `implementation(project(":core"))`.
 
-Việc `include` **đăng ký project**, không tự áp dụng plugin Java, không tự tạo mã nguồn và không tự chạy task. Thư mục tương ứng cần tồn tại và có cấu trúc phù hợp với phiên bản Gradle đang dùng; một module chưa áp dụng Java plugin sẽ chưa có các task Java mà bạn mong đợi.
+Calling `include` **registers the project**; it does not automatically apply the Java plugin, generate source files, or execute tasks. The corresponding directory must exist and match the layout expected by the Gradle version in use; a module without the Java plugin applied will not yet have the Java tasks you might expect.
 
-**Đường dẫn logic và thư mục vật lý khác nhau.** Mặc định `:app` thường ánh xạ tới thư mục `app/`, nhưng settings có thể đổi thư mục:
+**Logical paths and physical directories can differ.** By default, `:app` maps to the `app/` directory, but settings can remap the directory:
 
 ```kotlin
 // settings.gradle.kts
@@ -97,11 +97,11 @@ include("app")
 project(":app").projectDir = file("services/application")
 ```
 
-Ở đây project logic vẫn là `:app`, còn script/source nằm dưới `services/application/`. Điều này hữu ích trong monorepo, nhưng không nên đổi đường dẫn chỉ để làm tên thư mục trông đẹp hơn; mọi thành viên cần hiểu cách ánh xạ này.
+Here, the logical project remains `:app`, while its script and sources live under `services/application/`. This is useful in monorepos, though you should not remap paths just to make folder names look nicer; everyone on the team must understand this mapping.
 
-### 2.3. Tách kho tìm plugin và kho tìm library
+### 2.3. Separating Plugin Repositories and Library Repositories
 
-Một settings script có thể tập trung nơi Gradle tìm **plugin** và **dependency**.
+A settings script can centralize where Gradle searches for **plugins** and **dependencies**.
 
 ```kotlin
 // settings.gradle.kts
@@ -121,34 +121,34 @@ rootProject.name = "shop"
 include("app", "core")
 ```
 
-- `pluginManagement.repositories`: nơi Gradle tìm plugin sử dụng qua Plugin DSL khi cần phân giải plugin ngoài. Plugin tích hợp như `java`, `application`, `java-library` không cần tải từ plugin portal.
-- `dependencyResolutionManagement.repositories`: nơi Gradle tìm **thư viện của project**, ví dụ JUnit hoặc Jackson. Đây không phải repository dành cho plugin theo mặc định.
-- `rootProject.name` và `include`: khai báo cấu trúc build.
+- `pluginManagement.repositories`: where Gradle looks for plugins requested via the Plugin DSL when external plugin resolution is required. Built-in plugins such as `java`, `application`, and `java-library` do not need to be downloaded from the plugin portal.
+- `dependencyResolutionManagement.repositories`: where Gradle searches for **project libraries**, such as JUnit or Jackson. By default, this is not the repository for plugins.
+- `rootProject.name` and `include`: declare the build structure.
 
-**Thứ tự cú pháp:** nếu có `pluginManagement { ... }` trong settings script, hãy đặt nó ở đầu script theo quy định của Gradle. Không đặt một câu lệnh tùy ý trước block này rồi kỳ vọng Gradle xử lý như bình thường.
+**Syntax ordering:** if `pluginManagement { ... }` is present in the settings script, place it at the top of the script as required by Gradle. Do not place arbitrary statements before this block and expect Gradle to process them normally.
 
-Trong Gradle có thể thiết lập thêm `repositoriesMode` để ưu tiên hoặc cấm repository khai báo ở từng project. Khi chọn chế độ `FAIL_ON_PROJECT_REPOS`, khai báo `repositories { ... }` không phù hợp trong build script sẽ gây lỗi. Vì vậy phải kiểm tra chính sách ở settings trước khi “sửa nhanh” lỗi tải dependency bằng cách thêm repository vào build script.
+In Gradle, you can also configure `repositoriesMode` to prefer or forbid project-level repositories. When `FAIL_ON_PROJECT_REPOS` is active, declaring disallowed `repositories { ... }` blocks in a build script causes an error. Therefore, check the settings policy before "quick-fixing" a dependency download error by adding a repository inside a build script.
 
-### 2.4. Những khả năng khác của settings
+### 2.4. Other Capabilities of Settings
 
-Settings script còn có thể khai báo `includeBuild("...")` để ghép **composite builds**, cấu hình version catalogs và một số plugin ở scope `Settings`. Cần phân biệt:
+Settings scripts can also declare `includeBuild("...")` to compose **composite builds**, configure version catalogs, and apply certain `Settings`-scoped plugins. Note the difference:
 
-- `include("core")` thêm **subproject vào cùng multi-project build**; đường dẫn thường là `:core`.
-- `includeBuild("../shared-build")` ghép **một build độc lập** vào composite build; build đó có settings và tập project riêng, không đơn giản trở thành `:shared-build`.
+- `include("core")` adds a **subproject to the same multi-project build**; its path is typically `:core`.
+- `includeBuild("../shared-build")` connects an **independent build** into a composite build; that build has its own settings and project tree and does not simply become `:shared-build`.
 
-Đây là lựa chọn kiến trúc. Với một ứng dụng có các module liên hệ chặt chẽ, `include` thường là điểm xuất phát rõ ràng hơn. Chỉ dùng composite build khi thực sự cần quan hệ giữa nhiều build độc lập.
+This is an architectural choice. For an application with tightly related modules, `include` is usually the clearer starting point. Use composite builds only when you genuinely need relationships across independent builds.
 
-## 3. `build.gradle` hoặc `build.gradle.kts`: định nghĩa cách xây dựng từng project
+## 3. `build.gradle` or `build.gradle.kts`: Defining How Each Project Is Built
 
-**Build script cấu hình đối tượng `Project`.** Root project có build script riêng; mỗi subproject được khai báo cũng có thể có build script riêng. Những cấu hình thường gặp là:
+**A build script configures a `Project` object.** The root project has its own build script; each declared subproject can also have its own build script. Typical configurations include:
 
-1. **Plugins:** bổ sung các convention, extension, configuration và task, ví dụ `java`, `java-library`, `application`.
-2. **Dependencies:** khai báo thư viện ngoài hoặc quan hệ với project khác.
-3. **Compilation/toolchain:** chọn Java version, encoding và cài đặt compiler.
-4. **Testing:** chọn test engine/framework, chỉnh task `test`.
-5. **Tasks/outputs:** đăng ký các việc như tạo báo cáo, chạy ứng dụng hoặc đóng gói artifact.
+1. **Plugins:** add conventions, extensions, configurations, and tasks—such as `java`, `java-library`, and `application`.
+2. **Dependencies:** declare external libraries or relationships with other projects.
+3. **Compilation/toolchain:** configure Java version, encoding, and compiler options.
+4. **Testing:** select test engines/frameworks and configure the `test` task.
+5. **Tasks/outputs:** register tasks such as generating reports, running the application, or packaging artifacts.
 
-Ví dụ Kotlin DSL trong **`app/build.gradle.kts`**:
+Kotlin DSL example in **`app/build.gradle.kts`**:
 
 ```kotlin
 plugins {
@@ -170,18 +170,18 @@ application {
 }
 ```
 
-Ví dụ này **chỉ là build script của `:app`**, không thể tự đăng ký `:core`. Muốn `project(":core")` tồn tại thì settings script phải `include("core")` (hoặc có cơ chế cấu hình tương đương). Nếu viết `include("core")` trực tiếp vào build script của app sẽ sai phạm vi API.
+This example is **only `:app`'s build script**; it cannot register `:core`. For `project(":core")` to exist, the settings script must `include("core")` (or use an equivalent configuration mechanism). Writing `include("core")` directly inside the app's build script is the wrong API scope.
 
-Bộ plugin `application` thêm cấu hình `application` và task như `run`; `implementation(project(":core"))` thêm `:core` vào dependency classpath. JavaCompile sẽ dùng compiler được chọn qua JDK/toolchain để biên dịch source. **Build script mô tả hoạt động; bản thân file không phải compiler và không phải chương trình Java của ứng dụng.**
+The `application` plugin adds the `application` extension and tasks such as `run`; `implementation(project(":core"))` puts `:core` on the dependency classpath. `JavaCompile` uses the compiler selected via the JDK/toolchain to compile sources. **The build script describes build behavior; the file itself is neither the compiler nor the Java application.**
 
-Ở `core/build.gradle.kts` có thể dùng `java-library` thay vì `application`, vì `:core` cung cấp mã thư viện và không nhất thiết cần `main`. Việc chọn plugin quyết định task và DSL extension có sẵn; ví dụ `application { ... }` chỉ có ý nghĩa khi plugin tương ứng được áp dụng.
+In `core/build.gradle.kts`, you can use `java-library` instead of `application` because `:core` provides library code and does not necessarily need a `main` method. Plugin selection determines which tasks and DSL extensions are available; for example, `application { ... }` is only meaningful when the corresponding plugin is applied.
 
-### Root build script khác settings script ra sao?
+### How Does the Root Build Script Differ from the Settings Script?
 
-`build.gradle.kts` nằm ở root cấu hình **root project**. Nó có thể đăng ký task chung hoặc cấu hình convention, nhưng không vì nằm ở root mà tự trở thành nơi khai báo cấu trúc module. Ví dụ:
+A `build.gradle.kts` at the root configures the **root project**. It can register shared tasks or configure conventions, but merely being at the root does not make it the place to declare module membership. Example:
 
 ```kotlin
-// build.gradle.kts tại root
+// build.gradle.kts at the root
 tasks.register("aboutBuild") {
     doLast {
         println("Build: " + rootProject.name)
@@ -189,29 +189,29 @@ tasks.register("aboutBuild") {
 }
 ```
 
-Task này thuộc root project. Nó chỉ được thực thi khi được yêu cầu hoặc được task khác phụ thuộc; đoạn `doLast` không chạy ngay khi Gradle đánh giá script.
+This task belongs to the root project. It runs only when requested or depended upon by another task; the `doLast` block does not execute immediately when Gradle evaluates the script.
 
-Không bắt buộc phải dồn toàn bộ dependencies của `:app` và `:core` vào root script. Trong dự án lớn, các plugin convention có thể giúp chia sẻ cấu hình nhất quán mà vẫn giữ ranh giới từng module.
+You do not have to dump all dependencies of `:app` and `:core` into the root script. In large projects, convention plugins can share consistent configuration while preserving module boundaries.
 
-## 4. Đuôi `.kts`: Kotlin DSL so với Groovy DSL
+## 4. The `.kts` Extension: Kotlin DSL vs. Groovy DSL
 
-Gradle cung cấp hai DSL chính trên cùng mô hình `Settings`/`Project`:
+Gradle offers two primary DSLs over the same `Settings`/`Project` model:
 
-| Ý định | Groovy DSL (`.gradle`) | Kotlin DSL (`.gradle.kts`) |
+| Intent | Groovy DSL (`.gradle`) | Kotlin DSL (`.gradle.kts`) |
 | --- | --- | --- |
-| Đặt tên build | `rootProject.name = 'demo'` | `rootProject.name = "demo"` |
-| Include project | `include 'app', 'core'` | `include("app", "core")` |
-| Áp dụng Java plugin | `id 'java'` trong `plugins` | `id("java")` trong `plugins` |
-| Dependency thư viện | `implementation 'com.example:lib:1.0'` | `implementation("com.example:lib:1.0")` |
-| Dependency nội bộ | `implementation project(':core')` | `implementation(project(":core"))` |
-| Đăng ký task | `tasks.register('hello') { ... }` | `tasks.register("hello") { ... }` |
-| Java toolchain 17 | `languageVersion = JavaLanguageVersion.of(17)` | `languageVersion.set(JavaLanguageVersion.of(17))` |
+| Name the build | `rootProject.name = 'demo'` | `rootProject.name = "demo"` |
+| Include projects | `include 'app', 'core'` | `include("app", "core")` |
+| Apply Java plugin | `id 'java'` inside `plugins` | `id("java")` inside `plugins` |
+| Library dependency | `implementation 'com.example:lib:1.0'` | `implementation("com.example:lib:1.0")` |
+| Project dependency | `implementation project(':core')` | `implementation(project(":core"))` |
+| Register a task | `tasks.register('hello') { ... }` | `tasks.register("hello") { ... }` |
+| Java 17 toolchain | `languageVersion = JavaLanguageVersion.of(17)` | `languageVersion.set(JavaLanguageVersion.of(17))` |
 
-Trong bảng, các dòng `id`/ `implementation` là đoạn **bên trong** block tương ứng, không phải chương trình độc lập.
+In the table, lines such as `id` and `implementation` are snippets **inside** their respective blocks, not standalone programs.
 
-**Groovy DSL** có cú pháp ngắn, linh hoạt và được dùng trong nhiều dự án lâu năm. **Kotlin DSL** cho phép kiểm tra kiểu ở thời điểm biên dịch script và thường có gợi ý/refactor tốt với IDE. Vì kiểu và cách truy cập khác nhau, không thể đổi tên `build.gradle` thành `build.gradle.kts` rồi giữ nguyên mọi cú pháp Groovy.
+**Groovy DSL** has concise, flexible syntax and appears in many older projects. **Kotlin DSL** provides compile-time type checking of scripts and generally offers stronger IDE autocompletion and refactoring support. Because types and access patterns differ, you cannot simply rename `build.gradle` to `build.gradle.kts` while keeping all Groovy syntax unchanged.
 
-Ví dụ một task tương đương:
+Equivalent task example:
 
 ```groovy
 // build.gradle
@@ -231,21 +231,21 @@ tasks.register("hello") {
 }
 ```
 
-Lệnh `./gradlew -q hello` với một trong hai cấu hình in:
+Running `./gradlew -q hello` with either configuration prints:
 
 ```text
 Hello from Gradle
 ```
 
-**Có thể trộn DSL giữa các project:** ví dụ settings dùng Groovy còn `:app` dùng Kotlin DSL. Mỗi file được xử lý theo đuôi của chính nó. Tuy nhiên, để nhóm dễ bảo trì, nên chọn quy ước rõ ràng. **Tránh giữ cả `build.gradle` và `build.gradle.kts` cùng vai trò trong một thư mục** rồi kỳ vọng hai file cùng cấu hình một project; tương tự với hai settings script. Hãy chuyển đổi có chủ đích và xác nhận file Gradle thực sự đang sử dụng.
+**DSLs can be mixed across projects:** for instance, settings can use Groovy while `:app` uses Kotlin DSL. Each file is processed according to its own extension. However, for team maintainability, adopt a clear convention. **Avoid keeping both `build.gradle` and `build.gradle.kts` for the same role in one directory** and expecting both to configure the same project; the same applies to having two settings scripts. Migrate deliberately and verify which file Gradle actually uses.
 
-Đặc biệt, tên chính xác của Kotlin DSL là **`settings.gradle.kts`** và **`build.gradle.kts`**, không phải `settings.kts` hoặc `build.kts`.
+Specifically, the exact filenames for Kotlin DSL are **`settings.gradle.kts`** and **`build.gradle.kts`**, not `settings.kts` or `build.kts`.
 
-### Vì sao Kotlin DSL đôi khi báo `Unresolved reference`?
+### Why Does Kotlin DSL Sometimes Report `Unresolved reference`?
 
-Kotlin DSL có **type-safe accessors** cho nhiều extension/configuration do plugin khai báo. Chúng được tạo dựa trên các plugin đã biết trong quá trình cấu hình script, đặc biệt khi plugin được khai báo trong `plugins { ... }`.
+Kotlin DSL generates **type-safe accessors** for many plugin-declared extensions and configurations. They are generated based on plugins known during script configuration, especially when declared in `plugins { ... }`.
 
-Ví dụ:
+Example:
 
 ```kotlin
 plugins {
@@ -257,41 +257,41 @@ dependencies {
 }
 ```
 
-Nếu bỏ Java plugin đi, accessor `testImplementation` trong ví dụ có thể không tồn tại. Vì vậy cần kiểm tra **plugin đã được áp dụng ở script/phase thích hợp chưa**, thay vì cho rằng `.kts` không hỗ trợ khai báo dependency. Với plugin được áp dụng theo cách động như `apply(plugin = "...")`, một số accessor tĩnh không xuất hiện đúng như `plugins` DSL; khi đó cần dùng API cấu hình rõ ràng phù hợp.
+If you remove the `java` plugin, the `testImplementation` accessor in the example may no longer exist. Therefore, verify whether the **plugin has been applied in the appropriate script/phase**, rather than assuming `.kts` does not support dependency declarations. For dynamically applied plugins such as `apply(plugin = "...")`, certain static accessors do not appear the way they do with the `plugins` DSL; in that case, use explicit configuration APIs as needed.
 
-## 5. Gradle đọc các file theo giai đoạn nào?
+## 5. In Which Phase Does Gradle Read Each File?
 
-Mô hình phổ biến của một lần chạy Gradle có ba giai đoạn:
+The standard model of a Gradle invocation has three phases:
 
 ```mermaid
 flowchart TD
-    Start["Chạy ./gradlew :app:run"] --> Init["Initialization"]
-    Init --> Settings["Đánh giá settings.gradle hoặc settings.gradle.kts"]
-    Settings --> Projects["Xác định root và các subproject"]
+    Start["Run ./gradlew :app:run"] --> Init["Initialization"]
+    Init --> Settings["Evaluate settings.gradle or settings.gradle.kts"]
+    Settings --> Projects["Determine root and subprojects"]
     Projects --> Config["Configuration"]
-    Config --> BuildScripts["Đánh giá các build script cần thiết; áp dụng plugin; thiết lập task"]
-    BuildScripts --> Graph["Xác định task graph cho yêu cầu"]
+    Config --> BuildScripts["Evaluate required build scripts; apply plugins; configure tasks"]
+    BuildScripts --> Graph["Build task graph for the request"]
     Graph --> Exec["Execution"]
-    Exec --> Tasks["Thực thi những task cần chạy: compileJava, classes, run, ..."]
+    Exec --> Tasks["Execute required tasks: compileJava, classes, run, ..."]
 ```
 
-1. **Initialization:** Gradle xác định build, đánh giá settings script và danh sách project. Những plugin/chính sách khai báo trong settings được xử lý theo phạm vi của chúng.
-2. **Configuration:** Gradle cấu hình các project thích hợp, áp dụng plugin và đánh giá build script. Giai đoạn này chủ yếu **tạo/cấu hình task** chứ không chạy các action của task.
-3. **Execution:** Gradle thực hiện những task nằm trong task graph, xét dependency task, trạng thái up-to-date và cache khi phù hợp.
+1. **Initialization:** Gradle identifies the build, evaluates the settings script, and determines the project list. Plugins and policies declared in settings are processed within their scope.
+2. **Configuration:** Gradle configures the relevant projects, applies plugins, and evaluates build scripts. This phase primarily **creates and configures tasks** rather than running task actions.
+3. **Execution:** Gradle executes the tasks in the task graph, taking into account task dependencies, up-to-date checks, and caching where applicable.
 
-Tùy phiên bản Gradle, cấu hình và cơ chế như configuration cache hoặc isolated projects, phạm vi công việc cấu hình có thể được tối ưu. Đây là mô hình lý giải trách nhiệm, không phải cam kết rằng Gradle luôn đọc mọi script y hệt cùng một thứ tự.
+Depending on the Gradle version, configuration, and features such as configuration cache or isolated projects, the scope of configuration work may be optimized. This is a conceptual model of responsibilities, not a guarantee that Gradle always reads every script in the exact same order.
 
-Hãy phân biệt rõ:
+Distinguish clearly:
 
-- `tasks.register("hello") { doLast { println("Hi") } }`: cấu hình **đăng ký** task; `println` trong `doLast` chạy khi task được thực thi.
-- `println("Configuring")` đặt trực tiếp ở đầu build script: xuất hiện trong thời gian cấu hình nếu script được đánh giá; không phải cách tốt để định nghĩa tác vụ build có thể cache/tái lập.
-- `include("app")` trong settings: làm Gradle biết project `:app`; không phải lệnh yêu cầu build project ấy ngay lập tức.
+- `tasks.register("hello") { doLast { println("Hi") } }`: **registers** a task during configuration; the `println` inside `doLast` runs only when the task executes.
+- `println("Configuring")` placed directly at the top level of a build script: runs during configuration whenever the script is evaluated; not a good way to define cacheable/reproducible build work.
+- `include("app")` in settings: makes Gradle aware of project `:app`; it does not instruct Gradle to build that project immediately.
 
-## 6. Ví dụ hoàn chỉnh với Kotlin DSL: một ứng dụng phụ thuộc thư viện nội bộ
+## 6. Complete Kotlin DSL Example: An Application Depending on an Internal Library
 
-Mục tiêu: root có hai project **`:core`** (thư viện Java) và **`:app`** (ứng dụng Java). Khi chạy `:app:run`, ứng dụng gọi lớp trong `:core` và in một dòng cố định.
+Goal: the root has two projects, **`:core`** (a Java library) and **`:app`** (a Java application). Running `:app:run` calls a class in `:core` and prints a fixed line.
 
-Cấu trúc:
+Structure:
 
 ```text
 gradle-structure-demo/
@@ -305,9 +305,9 @@ gradle-structure-demo/
     └── src/main/java/demo/app/App.java
 ```
 
-Để lặp lại ví dụ trên các máy, hãy thêm các file Wrapper bằng `gradle wrapper --gradle-version 8.5` khi có sẵn Gradle tương thích, rồi commit script/JAR/properties của Wrapper. Có JDK 17 tương thích với toolchain đã khai báo. Các lệnh dưới đây giả định Wrapper đã tồn tại.
+To make the example reproducible across machines, add Wrapper files using `gradle wrapper --gradle-version 8.5` when a compatible Gradle installation is available, then commit the Wrapper scripts, JAR, and properties. Ensure a JDK 17 compatible with the declared toolchain is available. The commands below assume the Wrapper already exists.
 
-**File 1 — `settings.gradle.kts` tại root:**
+**File 1 — `settings.gradle.kts` at the root:**
 
 ```kotlin
 pluginManagement {
@@ -326,9 +326,9 @@ rootProject.name = "gradle-structure-demo"
 include("core", "app")
 ```
 
-Đây là nơi khai báo project tree. Mặc dù demo không tải thư viện ngoài, `mavenCentral()` thể hiện nơi có thể tìm dependency trong trường hợp dự án mở rộng. Các plugin `java-library`/`application` là plugin tích hợp.
+This is where the project tree is declared. Even though this demo downloads no external libraries, `mavenCentral()` shows where dependencies can be resolved if the project grows. The `java-library` and `application` plugins are built-in.
 
-**File 2 — `build.gradle.kts` tại root:**
+**File 2 — `build.gradle.kts` at the root:**
 
 ```kotlin
 tasks.register("aboutBuild") {
@@ -338,7 +338,7 @@ tasks.register("aboutBuild") {
 }
 ```
 
-Root không tự mang Java source, nên không cần áp dụng Java plugin chỉ để có task `aboutBuild`.
+The root itself carries no Java sources, so there is no need to apply the Java plugin solely to have an `aboutBuild` task.
 
 **File 3 — `core/build.gradle.kts`:**
 
@@ -408,9 +408,9 @@ public final class App {
 }
 ```
 
-Hai file Java trên là chương trình hoàn chỉnh. `App` được biên dịch với `:core` trên classpath vì `implementation(project(":core"))`. Khi chạy ứng dụng bằng task `run`, plugin `application` đặt runtime classpath thích hợp.
+These two Java files form a complete program. `App` compiles with `:core` on its classpath because of `implementation(project(":core"))`. When running the application with the `run` task, the `application` plugin sets up the appropriate runtime classpath.
 
-Từ thư mục root, trên Linux/macOS:
+From the root directory, on Linux/macOS:
 
 ```bash
 ./gradlew -q aboutBuild
@@ -419,33 +419,33 @@ Từ thư mục root, trên Linux/macOS:
 ./gradlew :core:jar
 ```
 
-Trên Windows, dùng `gradlew.bat` thay `./gradlew`. Kết quả của **riêng task** `aboutBuild` khi chạy với `-q`:
+On Windows, use `gradlew.bat` instead of `./gradlew`. Output of **just the `aboutBuild` task** when run with `-q`:
 
 ```text
 Build: gradle-structure-demo
 ```
 
-Khi chạy `./gradlew :app:run` thành công, **dòng output của chương trình Java** là:
+When `./gradlew :app:run` succeeds, **the output line from the Java program** is:
 
 ```text
 Hello from core
 ```
 
-Log Gradle, số task chạy và trạng thái cache tùy phiên bản/môi trường; không coi những dòng log đó là stdout cố định. `:core:jar` tạo JAR thư viện tại `core/build/libs/` theo quy ước; nó không tự tạo ứng dụng chạy bằng `java -jar`.
+Gradle logs, executed task counts, and cache statuses vary by version and environment; do not treat those log lines as fixed stdout. `:core:jar` creates a library JAR under `core/build/libs/` by convention; it does not produce a runnable `java -jar` application.
 
-Điều mà ví dụ cho thấy:
+What this example demonstrates:
 
-- `settings.gradle.kts` **tạo đường dẫn project** `:core` và `:app`.
-- Root `build.gradle.kts` **khai báo task** `aboutBuild` của root.
-- `core/build.gradle.kts` **chọn plugin thư viện và JDK** cho `:core`.
-- `app/build.gradle.kts` **chọn plugin ứng dụng, phụ thuộc nội bộ và main class** cho `:app`.
-- Lệnh `./gradlew :app:run` yêu cầu Gradle **thực thi task**; phụ thuộc `:core` khiến Gradle xây dựng đầu ra cần thiết của `:core` trước khi chạy `:app`.
+- `settings.gradle.kts` **creates the project paths** `:core` and `:app`.
+- Root `build.gradle.kts` **declares the root task** `aboutBuild`.
+- `core/build.gradle.kts` **selects the library plugin and JDK** for `:core`.
+- `app/build.gradle.kts` **selects the application plugin, internal dependency, and main class** for `:app`.
+- `./gradlew :app:run` tells Gradle to **execute tasks**; the dependency on `:core` causes Gradle to build the required outputs of `:core` before running `:app`.
 
-Nếu bỏ `include("core")` trong settings mà vẫn giữ `implementation(project(":core"))`, Gradle không nhận diện `:core` như project trong build và sẽ báo lỗi resolution project dependency. Nếu bỏ plugin `application` của `:app`, task `:app:run` và extension `application` trong ví dụ không còn được cung cấp bởi plugin đó.
+If you remove `include("core")` from settings while keeping `implementation(project(":core"))`, Gradle will not recognize `:core` as a project in the build and will report a project dependency resolution error. If you remove the `application` plugin from `:app`, the `:app:run` task and `application` extension in the example will no longer be provided by that plugin.
 
-## 7. Cùng ví dụ đó khi dùng Groovy DSL
+## 7. The Same Example Using Groovy DSL
 
-Có thể giữ nguyên **hai file Java** ở mục 6 và chỉ thay **bốn file cấu hình Gradle** bằng các file `.gradle` tương ứng. Dưới đây là một bộ cấu hình **thay thế** cho bộ Kotlin DSL, không phải bốn file bổ sung đặt song song.
+You can keep the **two Java files** from Section 6 unchanged and replace only the **four Gradle configuration files** with their corresponding `.gradle` files. Below is an **alternative** configuration set to the Kotlin DSL version, not four extra files placed side by side.
 
 **`settings.gradle`:**
 
@@ -466,7 +466,7 @@ rootProject.name = 'gradle-structure-demo'
 include 'core', 'app'
 ```
 
-**`build.gradle` tại root:**
+**`build.gradle` at the root:**
 
 ```groovy
 tasks.register('aboutBuild') {
@@ -512,54 +512,54 @@ application {
 }
 ```
 
-Chạy các lệnh `./gradlew -q aboutBuild` và `./gradlew :app:run` như ở mục 6 sẽ có cùng kết quả chức năng. **Gradle vẫn cùng một build system**; khác biệt nằm ở cách biểu diễn cấu hình bằng Groovy/Kotlin DSL.
+Running `./gradlew -q aboutBuild` and `./gradlew :app:run` as in Section 6 produces the same functional result. **Gradle is still the same build system**; the difference lies in how the configuration is expressed in Groovy vs. Kotlin DSL.
 
-Lưu ý: khi chuyển đổi script hiện có, không chỉ thay dấu nháy và thêm ngoặc. Cách dùng property, closure/lambda, type-safe accessor, phương thức plugin, cấu hình task và cả plugin code tùy biến có thể cần chỉnh. Hãy chuyển từng file, chạy các task kiểm tra tương ứng và loại bỏ file cũ khi đã xác nhận kết quả.
+Note: when converting an existing script, do not merely replace quotes and add parentheses. Property assignments, closures/lambdas, type-safe accessors, plugin methods, task configurations, and custom plugin code may all require adjustment. Convert one file at a time, run the relevant verification tasks, and remove the old file once the result is confirmed.
 
-## 8. Phạm vi các cấu hình: đặt ở đâu cho đúng?
+## 8. Configuration Scope: Where Does Each Setting Belong?
 
-| Nhu cầu | Nơi phù hợp | Lý do |
+| Requirement | Appropriate Place | Reason |
 | --- | --- | --- |
-| Đổi tên root project | Settings script | Đối tượng `Settings` quản lý tên/đường dẫn project khi initialization. |
-| Thêm project `:reports` | Settings script bằng `include` | Build phải biết project tồn tại trước khi cấu hình nó. |
-| Project `:app` dùng Java 17 | `app/build.gradle(.kts)` | Toolchain thuộc cấu hình của project chạy Java task. |
-| `:app` dùng `:core` | `app/build.gradle(.kts)` với `implementation(project(":core"))` | Đây là dependency giữa các project, không phải thao tác đăng ký project. |
-| Tải JUnit 5 từ Maven Central | Repository thường tập trung trong settings; `testImplementation` trong build script của project dùng JUnit | Vị trí nguồn artifact khác nơi khai báo project cần artifact. |
-| Tìm plugin từ Gradle Plugin Portal | `pluginManagement` ở settings | Đây là kho/chiến lược resolution plugin. |
-| Chọn plugin `application` | `plugins` ở build script của project ứng dụng | Plugin tạo task và extension phù hợp với project đó. |
-| Đặt version Gradle dùng cho nhóm/CI | `gradle/wrapper/gradle-wrapper.properties` | Wrapper quản lý Gradle distribution; không phải cấu hình project tree. |
-| Đặt thuộc tính như `org.gradle.caching=true` | `gradle.properties` phù hợp | Đây là Gradle property, không phải DSL cấu hình task. |
-| Chia sẻ version alias | `gradle/libs.versions.toml` hoặc catalog cấu hình ở settings | Catalog quản lý tên/phiên bản; project vẫn khai báo nơi tiêu thụ dependency. |
+| Rename the root project | Settings script | The `Settings` object manages project names/paths during initialization. |
+| Add a `:reports` project | Settings script using `include` | The build must know a project exists before configuring it. |
+| Make `:app` use Java 17 | `app/build.gradle(.kts)` | Toolchain belongs to the configuration of the project running Java tasks. |
+| Make `:app` depend on `:core` | `app/build.gradle(.kts)` with `implementation(project(":core"))` | This is an inter-project dependency, not a project registration step. |
+| Download JUnit 5 from Maven Central | Repository typically centralized in settings; `testImplementation` in the build script of the project using JUnit | Where artifacts come from is separate from declaring which project needs them. |
+| Look up plugins from Gradle Plugin Portal | `pluginManagement` in settings | This is the plugin resolution repository/strategy. |
+| Select the `application` plugin | `plugins` in the application project's build script | Plugins create tasks and extensions tailored to that project. |
+| Set the Gradle version for team/CI | `gradle/wrapper/gradle-wrapper.properties` | The Wrapper manages the Gradle distribution; it is not part of the project tree configuration. |
+| Set properties like `org.gradle.caching=true` | Appropriate `gradle.properties` | This is a Gradle property, not a task-configuration DSL setting. |
+| Share version aliases | `gradle/libs.versions.toml` or a catalog configured in settings | Catalogs manage names/versions; projects still declare where dependencies are consumed. |
 
-Một ví dụ khi đã có version catalog:
+An example when a version catalog exists:
 
 ```kotlin
 // app/build.gradle.kts
 dependencies {
-    // 'libs' là accessor của version catalog đã được tạo.
-    // Viết đúng alias và scope theo catalog thực tế của dự án.
+    // 'libs' is the accessor generated for the version catalog.
+    // Write the exact alias and configuration scope defined by your project's catalog.
 }
 ```
 
-Đoạn này minh họa **vị trí** của dependency declaration, không phải đoạn mã độc lập để biên dịch. Đừng nhầm `libs.versions.toml` với chính dependency manager: Gradle vẫn thực hiện resolution và lập classpath.
+This snippet illustrates the **location** of a dependency declaration, not standalone compilable code. Do not confuse `libs.versions.toml` with the dependency manager itself: Gradle still performs resolution and constructs the classpath.
 
-## 9. Đọc lỗi dựa trên ranh giới file
+## 9. Diagnosing Errors Using File Boundaries
 
-**Lỗi: Gradle không thấy `:core`.** Kiểm tra `include("core")`, tên project path, `projectDir` nếu đã tùy chỉnh và thư mục thực tế trong settings trước. Không thêm `implementation(project(":core"))` lặp lại để “tạo module”.
+**Error: Gradle cannot find `:core`.** Check `include("core")`, the project path name, `projectDir` if customized, and the actual directory in settings first. Do not repeatedly add `implementation(project(":core"))` hoping to "create the module".
 
-**Lỗi: `Unresolved reference: implementation` trong Kotlin DSL.** Kiểm tra plugin Java/`application`/`java-library` đã được áp dụng trong build script thích hợp chưa, cách và thời điểm áp dụng plugin. Cũng cần xem script đang được biên dịch bằng Kotlin DSL thật hay không.
+**Error: `Unresolved reference: implementation` in Kotlin DSL.** Check whether the Java/`application`/`java-library` plugin has been applied in the right build script, as well as how and when it is applied. Also verify that the script is genuinely being compiled as Kotlin DSL.
 
-**Lỗi: `Could not find method include()` hoặc `include` không hợp lệ trong build script.** Lệnh này thuộc ngữ cảnh `Settings`, không phải `Project`. Chuyển phần đăng ký project sang `settings.gradle(.kts)`.
+**Error: `Could not find method include()` or invalid `include` in a build script.** This call belongs to the `Settings` context, not `Project`. Move project registration to `settings.gradle(.kts)`.
 
-**Lỗi: `Plugin ... was not found`.** Xem plugin ID, version và `pluginManagement.repositories`; phân biệt plugin tích hợp với plugin ngoài. Chỉ thêm `mavenCentral()` cho library dependency chưa chắc giải quyết được lỗi phân giải plugin.
+**Error: `Plugin ... was not found`.** Check the plugin ID, version, and `pluginManagement.repositories`; distinguish built-in plugins from external ones. Simply adding `mavenCentral()` for library dependencies will not necessarily resolve plugin lookup errors.
 
-**Lỗi: `Could not resolve ...` khi tải thư viện.** Xem repository dành cho dependency, tọa độ `group:name:version`, khả năng truy cập mạng, credential và chính sách `repositoriesMode`. Plugin repository và project dependency repository có thể khác nhau.
+**Error: `Could not resolve ...` when downloading a library.** Check dependency repositories, `group:name:version` coordinates, network connectivity, credentials, and `repositoriesMode` policy. Plugin repositories and project dependency repositories may differ.
 
-**Lỗi: `Task 'run' not found in project ':app'`.** Kiểm tra plugin `application` có thực sự áp dụng trong `app/build.gradle(.kts)` hay không. Chỉ có file `App.java` hoặc settings `include("app")` không làm Gradle tự thêm task `run`.
+**Error: `Task 'run' not found in project ':app'`.** Check whether the `application` plugin is actually applied in `app/build.gradle(.kts)`. Merely having `App.java` or `include("app")` in settings does not cause Gradle to add the `run` task.
 
-**Lỗi: IDE hiển thị cấu hình sai sau khi đổi `.gradle` sang `.gradle.kts`.** Xác nhận tên file, cú pháp đúng DSL, plugin/accessor tương thích và reload/sync Gradle; không để hai bản cấu hình cùng vai trò gây hiểu nhầm. Khi cần, chạy lệnh Wrapper ở terminal để có lỗi cấu hình gốc thay vì chỉ dựa vào gợi ý IDE.
+**Error: IDE shows incorrect configuration after switching `.gradle` to `.gradle.kts`.** Verify file names, valid DSL syntax, compatible plugins/accessors, and reload/sync Gradle; avoid keeping two config files with the same role that cause confusion. When needed, run the Wrapper in a terminal to get the underlying configuration error rather than relying solely on IDE hints.
 
-### Lệnh khảo sát không sửa mã nguồn
+### Non-Destructive Inspection Commands
 
 ```bash
 ./gradlew projects
@@ -569,20 +569,20 @@ dependencies {
 ./gradlew help --stacktrace
 ```
 
-- `projects` kiểm tra Gradle nhận diện các project nào.
-- `tasks` cho biết những task đã đăng ký trong phạm vi yêu cầu; `:app:tasks` tập trung vào một project.
-- `dependencies` xem đồ thị phụ thuộc của một configuration, khi configuration đó tồn tại.
-- `help --stacktrace` hữu ích khi lỗi xảy ra ngay trong initialization/configuration.
+- `projects` checks which projects Gradle recognizes.
+- `tasks` shows registered tasks in the requested scope; `:app:tasks` focuses on a single project.
+- `dependencies` inspects the dependency graph of a configuration, provided that configuration exists.
+- `help --stacktrace` is useful when errors occur during initialization/configuration.
 
-Một số lệnh sẽ cần tải plugin/dependency hoặc tạo cache Gradle nếu chưa có; chúng không được dùng để suy ra rằng file settings/build đã được áp dụng đúng khi log báo ngược lại.
+Some commands may need to download plugins/dependencies or populate the Gradle cache if not already present; they should not be used to infer that settings/build files were applied correctly when the log indicates otherwise.
 
-## 10. Tự thực hành và câu hỏi kiểm tra
+## 10. Practice Exercises and Review Questions
 
-1. Tạo một single-project build với `settings.gradle.kts` đặt `rootProject.name = "my-app"` và `build.gradle.kts` áp dụng `java`. Chạy `./gradlew projects`; kiểm tra root project nhận tên dự kiến.
-2. Thêm thư mục `utils/` và `utils/build.gradle.kts` áp dụng `java-library`. Thêm `include("utils")` vào settings, rồi chạy `./gradlew projects` và `./gradlew :utils:tasks`. Giải thích vì sao chỉ tạo thư mục không đủ để đăng ký project.
-3. Tạo `:app` và khai báo `implementation(project(":utils"))` sau khi áp dụng plugin phù hợp. Xác định vị trí cấu hình **đăng ký project**, **chọn plugin** và **dependency**.
-4. Viết lại một `plugins { id 'java' }` Groovy DSL sang Kotlin DSL: **`plugins { id("java") }`**. Chỉ ra vì sao thay đuôi file không tự chuyển đổi cú pháp.
-5. Nếu `./gradlew :app:run` báo không có task `run`, bạn kiểm tra file nào trước? **Build script của `:app` và plugin `application`**. Nếu `:app` không tồn tại, kiểm tra **settings script**.
-6. Nếu plugin bên ngoài không tải được nhưng dependency JAR vẫn tải được, có thể cần kiểm tra cấu hình nào? **`pluginManagement.repositories` và cách khai báo/version của plugin**, thay vì chỉ xem `dependencyResolutionManagement.repositories`.
+1. Create a single-project build with `settings.gradle.kts` setting `rootProject.name = "my-app"` and `build.gradle.kts` applying `java`. Run `./gradlew projects`; verify that the root project receives the expected name.
+2. Add a `utils/` directory and `utils/build.gradle.kts` applying `java-library`. Add `include("utils")` to settings, then run `./gradlew projects` and `./gradlew :utils:tasks`. Explain why simply creating the directory is not enough to register a project.
+3. Create `:app` and declare `implementation(project(":utils"))` after applying the appropriate plugin. Identify where **project registration**, **plugin selection**, and **dependency declaration** belong.
+4. Rewrite a Groovy DSL `plugins { id 'java' }` block into Kotlin DSL: **`plugins { id("java") }`**. Explain why changing the file extension does not automatically convert syntax.
+5. If `./gradlew :app:run` reports that task `run` does not exist, which file do you check first? **`:app`'s build script and the `application` plugin**. If `:app` does not exist, inspect the **settings script**.
+6. If an external plugin fails to download while library JAR dependencies download fine, what should you inspect? **`pluginManagement.repositories` and the plugin's declaration/version**, rather than checking only `dependencyResolutionManagement.repositories`.
 
-**Ghi nhớ cách phân việc:** `settings.gradle(.kts)` định nghĩa **ai thuộc build và một số quy tắc resolution ở cấp build**; `build.gradle(.kts)` định nghĩa **mỗi project được build như thế nào**; `.gradle` và `.gradle.kts` là **hai DSL biểu diễn cùng các trách nhiệm đó**. Khi hiểu đúng phạm vi của từng file, bạn sẽ biết đặt cấu hình ở đâu, giải thích được task của subproject và tìm ra nguyên nhân lỗi nhanh hơn.
+**Remember the division of responsibilities:** `settings.gradle(.kts)` defines **what belongs to the build and build-wide resolution rules**; `build.gradle(.kts)` defines **how each project is built**; `.gradle` and `.gradle.kts` are **two DSLs expressing those same responsibilities**. Understanding the scope of each file lets you place configuration in the right spot, reason about subproject tasks, and diagnose errors much faster.

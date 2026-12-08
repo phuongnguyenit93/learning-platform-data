@@ -1,407 +1,407 @@
-# Quản lý giả định về dịch vụ bên ngoài và hệ thống dùng chung
+# Managing Assumptions About External Services and Shared Systems
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện dịch vụ bên ngoài, hệ thống dùng chung và các phụ thuộc nằm ngoài quyền kiểm soát trực tiếp của nhóm kiểm thử.
-- Phân biệt giả định, ràng buộc, phụ thuộc và rủi ro; ghi lại giả định theo cách có thể xác minh.
-- Xác định phạm vi kiểm thử đối với các tích hợp và hệ thống dùng chung.
-- Lựa chọn giữa kiểm thử với dịch vụ thật, môi trường thử nghiệm, service virtualization và test double.
-- Quản lý dữ liệu, quyền truy cập, lịch sử dụng, nhiễu do nhiều nhóm cùng chạy kiểm thử và các giới hạn của môi trường.
-- Xây dựng phương án xử lý khi phụ thuộc chậm, lỗi, thay đổi hợp đồng hoặc không sẵn sàng.
+- Identify external services, shared systems, and dependencies outside the testing team's direct control.
+- Distinguish assumptions, constraints, dependencies, and risks; document assumptions in a verifiable manner.
+- Define testing scope for integrations and shared systems.
+- Choose among testing with real services, test environments, service virtualization, and test doubles.
+- Manage data, access permissions, usage schedules, interference from multiple teams testing concurrently, and environment limits.
+- Build handling plans when dependencies are slow, failing, change contracts, or become unavailable.
 
-## 1. Vì sao phải quản lý giả định về phụ thuộc?
+## 1. Why Manage Assumptions About Dependencies?
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, xác định phạm vi kiểm thử không chỉ là liệt kê các chức năng thuộc sản phẩm. Một hệ thống thường dựa vào nhiều thành phần khác nhau: cổng thanh toán, dịch vụ định danh, hệ thống gửi email, nền tảng dữ liệu, API của đối tác, hàng đợi thông điệp, cơ sở dữ liệu dùng chung hoặc một dịch vụ nội bộ do nhóm khác vận hành. Những thành phần này có thể ảnh hưởng trực tiếp đến kết quả kiểm thử dù nhóm không sở hữu mã nguồn, môi trường hoặc lịch triển khai của chúng.
+Within **VALIDATION_TESTING_STRATEGY**, defining testing scope is more than listing product features. A system often relies on many different components: payment gateways, identity services, email systems, data platforms, partner APIs, message queues, shared databases, or internal services operated by other teams. These components can directly affect test results even when the team does not own their source code, environments, or deployment schedules.
 
-Nếu nhóm ngầm giả định rằng một dịch vụ luôn sẵn sàng, dữ liệu luôn sạch, API không thay đổi hoặc môi trường dùng chung chỉ có nhóm mình sử dụng, kết quả kiểm thử có thể gây hiểu nhầm. Một ca kiểm thử thất bại có thể do sản phẩm, do phụ thuộc, do cấu hình hoặc do một nhóm khác đang thay đổi dữ liệu. Ngược lại, kiểm thử có thể Pass vì test double quá đơn giản, trong khi tích hợp thật không hoạt động.
+If a team implicitly assumes a service is always available, data is always clean, APIs never change, or a shared environment is used exclusively by their own team, test results can become misleading. A failing test case might be caused by the product, a dependency, configuration, or another team altering data. Conversely, tests may pass because a test double is overly simplified while real integration fails.
 
-Vì vậy, phạm vi kiểm thử cần trả lời rõ:
+Therefore, testing scope must clearly answer:
 
-- Hệ thống phụ thuộc vào dịch vụ và tài nguyên nào?
-- Nhóm đang giả định điều gì về hành vi, dữ liệu, khả năng sẵn sàng và quyền sử dụng của các phụ thuộc?
-- Giả định nào đã được xác minh bằng hợp đồng, tài liệu, kiểm thử hoặc bằng chứng vận hành?
-- Thành phần nào sẽ được kiểm tra thật, thành phần nào được mô phỏng, và giới hạn của từng cách kiểm tra là gì?
-- Ai chịu trách nhiệm cung cấp môi trường, dữ liệu, quyền truy cập và xử lý sự cố của mỗi phụ thuộc?
+- Which services and resources does the system depend on?
+- What is the team assuming about the behavior, data, availability, and usage permissions of dependencies?
+- Which assumptions have been verified by contracts, documentation, tests, or operational evidence?
+- Which components will be tested for real, which will be simulated, and what are the limits of each approach?
+- Who is responsible for providing environments, data, access permissions, and incident handling for each dependency?
 
-Mục tiêu không phải là kiểm soát mọi hệ thống bên ngoài. Mục tiêu là làm rõ ranh giới, quản lý rủi ro và bảo đảm kết luận kiểm thử phản ánh đúng những gì đã được kiểm tra.
+The goal is not to control every external system. The goal is to clarify boundaries, manage risk, and ensure test conclusions accurately reflect what was tested.
 
-## 2. Phân biệt phụ thuộc, giả định, ràng buộc và rủi ro
+## 2. Distinguishing Dependencies, Assumptions, Constraints, and Risks
 
-Các khái niệm này thường xuất hiện cùng nhau nhưng có ý nghĩa khác nhau:
+These concepts frequently appear together but carry distinct meanings:
 
-- **Phụ thuộc (dependency)** là dịch vụ, hệ thống, dữ liệu, nhóm hoặc điều kiện mà hoạt động của sản phẩm hay kiểm thử cần đến. Ví dụ: dịch vụ xác thực phải cấp token trước khi gọi API đơn hàng.
-- **Giả định (assumption)** là điều nhóm tạm xem là đúng để lập kế hoạch hoặc thiết kế kiểm thử, nhưng chưa được xác minh đầy đủ. Ví dụ: sandbox thanh toán sẽ trả kết quả giao dịch giả lập trong vòng vài giây.
-- **Ràng buộc (constraint)** là giới hạn phải tuân thủ. Ví dụ: môi trường kiểm thử chỉ cho phép 20 yêu cầu mỗi giây, hoặc nhóm không được sử dụng dữ liệu cá nhân thật.
-- **Rủi ro (risk)** là khả năng một sự kiện xảy ra và gây ảnh hưởng đến mục tiêu. Ví dụ: nhà cung cấp thay đổi định dạng phản hồi mà không thông báo, khiến tích hợp ngừng hoạt động.
+- **Dependency:** a service, system, data source, team, or condition needed for the product or testing to operate. Example: the authentication service must issue a token before calling the order API.
+- **Assumption:** something the team temporarily treats as true for planning or test design, though not yet fully verified. Example: the payment sandbox will return simulated transaction results within a few seconds.
+- **Constraint:** a boundary or limit that must be obeyed. Example: the test environment only permits 20 requests per second, or the team may not use real personal data.
+- **Risk:** the possibility of an event occurring and impacting objectives. Example: a vendor changes a response format without notice, breaking the integration.
 
-Một phụ thuộc có thể tạo ra nhiều giả định và ràng buộc. Nếu giả định sai, rủi ro có thể xảy ra. Ví dụ:
+One dependency can create multiple assumptions and constraints. If an assumption is wrong, a risk can materialize. Example:
 
-| Thành phần | Nội dung |
+| Item | Details |
 |---|---|
-| Phụ thuộc | API định danh của nhà cung cấp bên ngoài |
-| Giả định | Token sandbox có cùng cấu trúc và quy tắc hết hạn như token production |
-| Ràng buộc | Không được dùng tài khoản hoặc dữ liệu người dùng thật trong sandbox |
-| Rủi ro | Hành vi hết hạn token ở production khác sandbox, khiến luồng làm mới token thất bại sau triển khai |
-| Cách xác minh | Đối chiếu hợp đồng API và kiểm thử riêng luồng hết hạn, thu hồi và làm mới token |
+| Dependency | External provider's identity API |
+| Assumption | Sandbox tokens share the same structure and expiration rules as production tokens |
+| Constraint | Real user accounts or user data cannot be used in the sandbox |
+| Risk | Token expiration behavior in production differs from sandbox, causing token refresh flows to fail after deployment |
+| Verification approach | Cross-check the API contract and explicitly test token expiration, revocation, and refresh flows |
 
-Không nên ghi một giả định như thể đó là sự thật đã được xác nhận. Hãy ghi rõ trạng thái, người chịu trách nhiệm xác minh, bằng chứng cần có và thời điểm cần xem xét lại.
+Never record an assumption as if it were a confirmed fact. Clearly document its status, verification owner, required evidence, and review timing.
 
-## 3. Lập bản đồ các dịch vụ bên ngoài và hệ thống dùng chung
+## 3. Mapping External Services and Shared Systems
 
-Trước khi thiết kế kiểm thử, nhóm cần nhận diện những thành phần nằm ngoài ranh giới sở hữu của mình nhưng có thể ảnh hưởng đến hành vi cần kiểm tra.
+Before designing tests, the team must identify components lying outside its ownership boundary that can affect the behaviors to test.
 
-### 3.1. Những loại phụ thuộc thường gặp
+### 3.1. Common Types of Dependencies
 
-| Loại phụ thuộc | Ví dụ | Điều cần làm rõ |
+| Dependency type | Examples | What to clarify |
 |---|---|---|
-| API của đối tác | Thanh toán, vận chuyển, xác minh danh tính, dữ liệu tỷ giá | Hợp đồng API, xác thực, giới hạn lưu lượng, lỗi, timeout, phiên bản và chính sách thay đổi. |
-| Dịch vụ nền tảng | Email, SMS, push notification, lưu trữ tệp | Trạng thái gửi, cơ chế thử lại, giới hạn gửi, dữ liệu giả lập và khả năng quan sát kết quả. |
-| Hệ thống nội bộ dùng chung | Identity provider, cấu hình tập trung, hàng đợi, kho dữ liệu | Chủ sở hữu, lịch bảo trì, cấu hình theo môi trường, cách cô lập tenant và dữ liệu. |
-| Hạ tầng dùng chung | Cơ sở dữ liệu, cluster, cache, máy chủ kiểm thử, mạng | Mức tài nguyên, quyền truy cập, tranh chấp tài nguyên, backup, reset và lịch sử dụng. |
-| Dữ liệu tham chiếu | Danh mục sản phẩm, bảng giá, mã vùng, dữ liệu địa lý | Nguồn dữ liệu, phiên bản, thời điểm cập nhật, tính nhất quán và quyền sử dụng. |
-| Hệ thống cũ (legacy) | Ứng dụng kế thừa, batch job, giao thức cũ | Hợp đồng thực tế, lịch chạy, định dạng dữ liệu, hành vi chưa được tài liệu hóa và khả năng phục hồi. |
+| Partner APIs | Payment, shipping, identity verification, exchange-rate feeds | API contracts, auth, rate limits, errors, timeouts, versions, and change policies. |
+| Platform services | Email, SMS, push notifications, file storage | Delivery status, retry mechanisms, sending limits, mock data, and result observability. |
+| Shared internal systems | Identity provider, centralized config, queues, data warehouses | Owners, maintenance schedules, per-environment configs, tenant and data isolation. |
+| Shared infrastructure | Databases, clusters, caches, test servers, networks | Resource levels, access rights, resource contention, backups, resets, and usage schedules. |
+| Reference data | Product catalogs, price tables, region codes, geographic data | Data source, version, update timing, consistency, and usage permissions. |
+| Legacy systems | Inherited applications, batch jobs, legacy protocols | Actual contracts, run schedules, data formats, undocumented behaviors, and recoverability. |
 
-### 3.2. Vẽ ranh giới và luồng tương tác
+### 3.2. Drawing Boundaries and Interaction Flows
 
-Một sơ đồ đơn giản giúp nhóm thấy hệ thống nào nằm trong phạm vi sở hữu và hệ thống nào là phụ thuộc:
+A simple diagram helps the team see which systems lie within ownership scope and which are dependencies:
 
 ```mermaid
 flowchart LR
-    U[Người dùng hoặc client] --> A[Ứng dụng đang kiểm thử]
-    A --> I[Dịch vụ định danh dùng chung]
-    A --> P[API thanh toán bên ngoài]
-    A --> Q[Hàng đợi dùng chung]
-    Q --> N[Dịch vụ thông báo]
-    A --> D[(Cơ sở dữ liệu kiểm thử)]
+    U[User or client] --> A[Application Under Test]
+    A --> I[Shared Identity Service]
+    A --> P[External Payment API]
+    A --> Q[Shared Queue]
+    Q --> N[Notification Service]
+    A --> D[(Test Database)]
 ```
 
-Sơ đồ cần thể hiện các tương tác có ý nghĩa với kiểm thử: giao thức, hướng gọi, dữ liệu đi qua, cơ chế xác thực, điểm phát sinh trạng thái và nơi có thể quan sát kết quả. Nếu một luồng có nhiều bước bất đồng bộ, cần chỉ ra cách tương quan các sự kiện, chẳng hạn mã giao dịch hoặc correlation ID.
+The diagram should show test-meaningful interactions: protocols, call direction, data flowing across, authentication mechanisms, points where state changes, and where results can be observed. If a flow has multiple asynchronous steps, indicate how events are correlated, such as transaction IDs or correlation IDs.
 
-Không cần mô tả toàn bộ kiến trúc ở mức chi tiết triển khai. Hãy tập trung vào những ranh giới có thể làm thay đổi kết quả kiểm thử hoặc quyết định phạm vi.
+There is no need to describe the entire architecture down to implementation details. Focus on boundaries that can change test outcomes or scoping decisions.
 
-## 4. Xác định và quản lý giả định
+## 4. Identifying and Managing Assumptions
 
-Giả định nên được viết thành câu cụ thể có thể xác minh, tránh các cách nói chung chung như “dịch vụ đối tác hoạt động bình thường” hoặc “dữ liệu sẽ luôn đúng”.
+Assumptions should be written as concrete, verifiable statements, avoiding vague phrasing such as "the partner service works normally" or "data will always be valid."
 
-Một bản ghi giả định hữu ích có thể chứa:
+A useful assumption record can contain:
 
-1. **Mã và nội dung**: một câu mô tả điều đang được giả định.
-2. **Phụ thuộc liên quan**: dịch vụ, API, môi trường hoặc nhóm chịu ảnh hưởng.
-3. **Lý do và phạm vi**: vì sao cần giả định này và những kịch bản nào dựa vào nó.
-4. **Trạng thái**: chưa xác minh, đã xác minh, bị bác bỏ, tạm chấp nhận hoặc hết hiệu lực.
-5. **Chủ sở hữu**: người hoặc nhóm chịu trách nhiệm kiểm tra và cập nhật.
-6. **Bằng chứng xác minh**: hợp đồng, tài liệu, kết quả kiểm thử, xác nhận từ nhà cung cấp hoặc dữ liệu quan sát.
-7. **Hạn xem xét**: thời điểm hoặc sự kiện khiến giả định phải được kiểm tra lại.
-8. **Phương án nếu sai**: tác động đến phạm vi, kế hoạch, môi trường hoặc quyết định phát hành.
+1. **ID and statement:** a sentence describing what is being assumed.
+2. **Related dependency:** affected service, API, environment, or team.
+3. **Rationale and scope:** why this assumption is needed and which scenarios rely on it.
+4. **Status:** unverified, verified, refuted, provisionally accepted, or expired.
+5. **Owner:** person or team accountable for checking and updating it.
+6. **Verification evidence:** contracts, docs, test results, vendor confirmations, or observational data.
+7. **Review deadline:** timing or event requiring the assumption to be re-checked.
+8. **Fallback if false:** impact on scope, plan, environment, or release decisions.
 
-Ví dụ về sổ đăng ký giả định:
+Example assumption register:
 
-| Mã | Giả định | Cách xác minh | Chủ sở hữu | Trạng thái và xử lý nếu sai |
+| ID | Assumption | Verification approach | Owner | Status and handling if false |
 |---|---|---|---|---|
-| `ASM-01` | Sandbox thanh toán hỗ trợ giao dịch thành công, bị từ chối và đang xử lý. | Đối chiếu tài liệu sandbox và chạy bộ kiểm thử tích hợp cho từng trạng thái. | Nhóm tích hợp thanh toán | Chưa xác minh; nếu thiếu trạng thái, bổ sung mô phỏng và ghi rõ phần chưa kiểm tra với nhà cung cấp thật. |
-| `ASM-02` | API định danh trả lỗi 401 khi token hết hạn. | Kiểm thử token hết hạn trên môi trường thử nghiệm và đối chiếu hợp đồng. | Nhóm tích hợp định danh | Đã xác minh; xem xét lại khi nhà cung cấp đổi phiên bản. |
-| `ASM-03` | Dữ liệu danh mục trong môi trường dùng chung được nạp trước mỗi đợt kiểm thử. | Kiểm tra phiên bản dữ liệu và dấu thời gian nạp trước khi chạy. | Chủ sở hữu dữ liệu kiểm thử | Chưa xác minh; dừng ca phụ thuộc dữ liệu nếu bộ dữ liệu chưa đúng phiên bản. |
+| `ASM-01` | Payment sandbox supports success, declined, and pending transaction statuses. | Cross-check sandbox docs and run integration tests for each status. | Payment integration team | Unverified; if statuses are missing, add simulation and clearly state what wasn't tested with the real provider. |
+| `ASM-02` | Identity API returns 401 when a token expires. | Test expired tokens in test environment and check against contract. | Identity integration team | Verified; revisit when the provider updates versions. |
+| `ASM-03` | Catalog data in the shared environment is loaded before each test cycle. | Verify data version and load timestamp before running. | Test data owner | Unverified; halt data-dependent cases if the dataset is on the wrong version. |
 
-Một giả định chỉ nên được đánh dấu đã xác minh khi có bằng chứng phù hợp với phạm vi. Ví dụ, tài liệu nói rằng API hỗ trợ timeout không chứng minh rằng timeout được cấu hình đúng trong ứng dụng. Cần kiểm tra cả hợp đồng lẫn hành vi thực tế của tích hợp.
+An assumption should only be marked verified when evidence matches the scope. For instance, documentation stating an API supports timeouts does not prove timeouts are configured right in the application. Both the contract and actual integration behavior must be tested.
 
-### 4.1. Ưu tiên xác minh theo rủi ro
+### 4.1. Prioritizing Verification by Risk
 
-Không phải giả định nào cũng có cùng mức quan trọng. Hãy ưu tiên những giả định mà nếu sai có thể làm kết quả kiểm thử mất giá trị hoặc gây hậu quả lớn:
+Not all assumptions carry equal weight. Prioritize assumptions whose falsity would invalidate test results or cause major consequences:
 
-- Ảnh hưởng đến tiền, quyền truy cập, dữ liệu cá nhân hoặc tính toàn vẹn dữ liệu.
-- Có thể khiến hệ thống báo thành công dù giao dịch chưa hoàn tất.
-- Có thể tạo dữ liệu trùng, mất dữ liệu hoặc trạng thái không thể khôi phục.
-- Phụ thuộc vào hợp đồng bên ngoài thay đổi thường xuyên hoặc không có môi trường thử nghiệm đáng tin cậy.
-- Có thể làm nhiều nhóm cùng thất bại hoặc gây nhiễu trên môi trường dùng chung.
+- Impact money, access permissions, personal data, or data integrity.
+- Could make the system report success even when the transaction did not complete.
+- Could create duplicate data, data loss, or unrecoverable states.
+- Rely on external contracts that change frequently or lack reliable test environments.
+- Could cause multiple teams to fail together or create interference on shared environments.
 
-Với giả định rủi ro cao, cần xác minh trước khi dựa vào nó để đưa ra kết luận quan trọng. Với giả định rủi ro thấp, nhóm có thể tạm chấp nhận nhưng phải ghi rõ giới hạn và điều kiện xem xét lại.
+Verify high-risk assumptions before relying on them for critical conclusions. For low-risk assumptions, the team may provisionally accept them while clearly documenting limits and review triggers.
 
-## 5. Chọn cách kiểm thử phụ thuộc
+## 5. Choosing How to Test Dependencies
 
-Có nhiều cách đưa phụ thuộc vào phạm vi kiểm thử. Việc lựa chọn phụ thuộc vào mục tiêu cần chứng minh, độ tin cậy của môi trường, quyền truy cập, chi phí và mức độ rủi ro.
+There are multiple ways to bring dependencies into testing scope. The choice depends on what needs to be proven, environment reliability, access permissions, cost, and risk level.
 
-### 5.1. Kiểm thử với dịch vụ thật
+### 5.1. Testing with Real Services
 
-Gọi dịch vụ thật phù hợp khi cần xác minh tích hợp thực tế, hành vi giao thức, xác thực, cấu hình mạng, quyền truy cập hoặc tương tác giữa nhiều hệ thống.
+Calling real services fits when verifying actual integration, protocol behavior, authentication, network settings, permissions, or multi-system interactions.
 
-Ưu điểm:
+Advantages:
 
-- Kiểm tra được hợp đồng và hành vi thực tế của phụ thuộc.
-- Có thể phát hiện khác biệt về cấu hình, chứng thư, quyền, serialization, timeout và xử lý lỗi.
-- Tạo bằng chứng trực tiếp hơn về luồng tích hợp đang được sử dụng.
+- Verifies the dependency's actual contract and behavior.
+- Can catch differences in configuration, certificates, permissions, serialization, timeouts, and error handling.
+- Produces more direct evidence of the live integration flow.
 
-Giới hạn:
+Limitations:
 
-- Môi trường có thể không ổn định, bị giới hạn lưu lượng hoặc phụ thuộc lịch bảo trì.
-- Dữ liệu và giao dịch có thể để lại tác động, phát sinh chi phí hoặc gửi thông báo thật.
-- Kết quả khó lặp lại nếu dữ liệu, trạng thái hoặc phản hồi của đối tác thay đổi.
-- Nhóm có thể không mô phỏng được mọi trường hợp lỗi hiếm hoặc tình huống nguy hiểm.
+- Environments may be unstable, rate-limited, or subject to maintenance windows.
+- Data and transactions may leave side effects, incur costs, or send real notifications.
+- Results are hard to repeat if partner data, state, or responses change.
+- The team may not be able to simulate rare failures or dangerous scenarios.
 
-Chỉ sử dụng tài khoản, endpoint và dữ liệu được phép cho môi trường kiểm thử. Trước khi chạy, cần xác nhận giới hạn lưu lượng, cách dọn dữ liệu, khả năng hoàn tiền hoặc hủy giao dịch giả lập và biện pháp ngăn gửi thông báo tới người dùng thật.
+Use only accounts, endpoints, and data permitted for test environments. Before running, verify rate limits, data cleanup methods, ability to refund or cancel simulated transactions, and safeguards against sending notifications to real users.
 
-### 5.2. Dùng sandbox hoặc môi trường thử nghiệm của nhà cung cấp
+### 5.2. Using Sandboxes or Provider Test Environments
 
-Sandbox thường cho phép thực hiện giao dịch giả lập mà không tác động đến hệ thống production. Đây là lựa chọn hữu ích để kiểm tra luồng tích hợp, nhưng không nên mặc định sandbox có hành vi giống hoàn toàn production.
+Sandboxes usually allow simulated transactions without impacting production systems. This is helpful for checking integration flows, but never assume a sandbox behaves identically to production.
 
-Hãy xác minh:
+Verify:
 
-- Phiên bản API và schema có tương ứng với production không?
-- Cơ chế xác thực, quyền, thời hạn token và chữ ký có giống production không?
-- Sandbox mô phỏng được những trạng thái thành công, từ chối, chờ, timeout và thử lại nào?
-- Có khác biệt về dữ liệu, độ trễ, giới hạn lưu lượng hoặc cơ chế callback không?
-- Nhà cung cấp có lịch bảo trì hoặc quy tắc reset dữ liệu không?
+- Do API versions and schemas match production?
+- Are authentication, permissions, token lifetimes, and signatures identical to production?
+- Which success, declined, pending, timeout, and retry states can the sandbox simulate?
+- Are there differences in data, latency, rate limits, or callback mechanisms?
+- Does the provider have maintenance schedules or data reset rules?
 
-Kết quả sandbox chứng minh hành vi trong sandbox với các điều kiện đã thử. Những khác biệt chưa kiểm tra cần được ghi nhận là giới hạn bằng chứng.
+Sandbox results prove behavior in the sandbox under tested conditions. Unchecked differences must be documented as evidence limitations.
 
-### 5.3. Dùng service virtualization hoặc test double
+### 5.3. Using Service Virtualization or Test Doubles
 
-Khi phụ thuộc không sẵn sàng, chi phí cao hoặc cần kiểm soát chính xác phản hồi, nhóm có thể mô phỏng dịch vụ. Các dạng thường gặp:
+When dependencies are unavailable, costly, or require tight response control, the team can simulate services. Common forms include:
 
-- **Stub**: trả về phản hồi đã định trước cho một lời gọi.
-- **Mock**: mô phỏng tương tác và có thể kiểm tra lời gọi, tham số hoặc thứ tự gọi mong đợi.
-- **Fake**: triển khai đơn giản nhưng có hành vi thực thi, chẳng hạn kho dữ liệu trong bộ nhớ.
-- **Service virtualization**: mô phỏng hợp đồng và một phần hành vi của dịch vụ hoặc hệ thống phụ thuộc, có thể bao gồm trạng thái, độ trễ và lỗi.
+- **Stub:** returns predefined responses for a call.
+- **Mock:** simulates interactions and can verify expected calls, parameters, or call ordering.
+- **Fake:** simplified implementation with working behavior, such as an in-memory data store.
+- **Service virtualization:** simulates the contract and partial behavior of a dependent service or system, potentially including state, latency, and errors.
 
-Các thuật ngữ có thể được sử dụng hơi khác nhau giữa các nhóm hoặc công cụ; điều quan trọng là mô tả rõ test double mô phỏng điều gì và không mô phỏng điều gì.
+Terminology can vary slightly across teams or tools; what matters is clearly describing what the test double simulates and what it does not simulate.
 
-Ví dụ, để kiểm tra ứng dụng xử lý timeout từ API vận chuyển, một service virtualization có thể được cấu hình để:
+For example, to test how the app handles timeouts from a shipping API, service virtualization can be configured to:
 
-- Trả phản hồi thành công ngay lập tức.
-- Trả lỗi 429 khi vượt giới hạn lưu lượng.
-- Không phản hồi trong khoảng thời gian vượt timeout của ứng dụng.
-- Trả lỗi 5xx trong một tỷ lệ yêu cầu được kiểm soát.
-- Gửi callback lặp hoặc callback đến chậm.
+- Return success immediately.
+- Return 429 errors when exceeding rate limits.
+- Not respond for longer than the application's timeout threshold.
+- Return 5xx errors for a controlled percentage of requests.
+- Send duplicate or delayed callbacks.
 
-Mô phỏng giúp kịch bản có thể lặp lại và kiểm soát được. Tuy nhiên, nó chỉ có giá trị khi phản ánh đúng hợp đồng cần kiểm tra. Nếu test double tự tạo một schema khác với nhà cung cấp, kiểm thử có thể Pass trong khi tích hợp thật thất bại.
+Simulation makes scenarios repeatable and controllable. However, it is only valuable if it accurately reflects the contract under test. If a test double invents a schema different from the provider's, tests may pass while real integration fails.
 
-### 5.4. Kết hợp nhiều cách tiếp cận
+### 5.4. Combining Multiple Approaches
 
-Thông thường, chiến lược tốt sẽ kết hợp:
+Usually, a strong strategy combines:
 
-| Mục tiêu | Cách tiếp cận phù hợp |
+| Goal | Suitable approach |
 |---|---|
-| Kiểm tra logic xử lý phản hồi thành công, từ chối và timeout | Unit test với stub hoặc mock có cấu hình rõ ràng. |
-| Kiểm tra schema và quy tắc tương tác giữa hai bên | Contract test giữa consumer và provider. |
-| Kiểm tra cấu hình, xác thực và giao tiếp thực tế | Integration test với sandbox hoặc dịch vụ thật được phép sử dụng. |
-| Kiểm tra lỗi hiếm, callback lặp và độ trễ có kiểm soát | Service virtualization hoặc test double. |
-| Xác nhận hành trình xuyên suốt gần môi trường production | End-to-end test với môi trường tích hợp đại diện, trong giới hạn an toàn. |
+| Test logic handling success, rejection, and timeout responses | Unit tests with well-configured stubs or mocks. |
+| Test schemas and interaction rules between two parties | Contract tests between consumer and provider. |
+| Test real configuration, authentication, and communication | Integration tests with an authorized sandbox or real service. |
+| Test rare errors, duplicate callbacks, and controlled latency | Service virtualization or test doubles. |
+| Validate end-to-end journeys close to production | End-to-end tests in a representative integration environment within safe limits. |
 
-Không một cách tiếp cận nào chứng minh tất cả. Kết luận cần nêu rõ phần nào được kiểm tra thật, phần nào được mô phỏng và phần nào còn phụ thuộc vào xác nhận khác.
+No single approach proves everything. Conclusions must state which parts were tested for real, which were simulated, and which still rely on other validations.
 
-## 6. Kiểm tra hợp đồng giữa các hệ thống
+## 6. Verifying Contracts Between Systems
 
-Khi hai hệ thống được phát triển độc lập, hợp đồng tích hợp là căn cứ để tránh hiểu khác nhau về request, response, sự kiện và quy tắc lỗi.
+When two systems are developed independently, integration contracts anchor shared understanding of requests, responses, events, and error rules.
 
-Hợp đồng nên mô tả:
+Contracts should specify:
 
-- Endpoint, phương thức, schema, kiểu dữ liệu, trường bắt buộc và trường tùy chọn.
-- Cơ chế xác thực, quyền, chữ ký, mã hóa và cách xử lý thông tin nhạy cảm.
-- Mã trạng thái, cấu trúc lỗi, timeout, retry và giới hạn lưu lượng.
-- Quy tắc tương thích phiên bản, trường mới, trường bị loại bỏ và thay đổi ngữ nghĩa.
-- Cơ chế phân trang, sắp xếp, tính nhất quán và thứ tự sự kiện nếu có.
-- Quy tắc idempotency, callback, correlation ID và xử lý thông điệp trùng.
+- Endpoints, methods, schemas, data types, required fields, and optional fields.
+- Authentication, permissions, signatures, encryption, and sensitive data handling.
+- Status codes, error structures, timeouts, retries, and rate limits.
+- Version compatibility rules, new fields, removed fields, and semantic changes.
+- Pagination, sorting, consistency, and event ordering mechanisms if applicable.
+- Idempotency rules, callbacks, correlation IDs, and duplicate message handling.
 
-**Contract testing** kiểm tra xem bên cung cấp và bên sử dụng có tuân theo hợp đồng đã thống nhất hay không. Consumer-driven contract testing thường ghi nhận kỳ vọng mà bên sử dụng cần; provider kiểm tra rằng phiên bản dịch vụ của mình vẫn đáp ứng những kỳ vọng đó.
+**Contract testing** verifies whether the provider and consumer adhere to the agreed contract. Consumer-driven contract testing typically captures expectations needed by the consumer; the provider verifies its service version still meets those expectations.
 
-Contract test không thay thế integration test. Nó có thể xác nhận schema và một số hành vi hợp đồng nhưng không tự chứng minh mạng, quyền, cấu hình, độ trễ hoặc trạng thái thực tế của toàn bộ hệ thống hoạt động đúng. Nên kết hợp kiểm tra hợp đồng tự động với một số kiểm thử tích hợp đại diện.
+Contract tests do not replace integration tests. They verify schemas and certain contract behaviors, yet do not prove networking, permissions, configurations, latency, or real system-wide state work properly. Combine automated contract checks with representative integration tests.
 
-Khi hợp đồng thay đổi, nhóm cần đánh giá:
+When a contract changes, the team must evaluate:
 
-1. Thay đổi có tương thích ngược không?
-2. Consumer nào đang phụ thuộc vào trường hoặc hành vi bị thay đổi?
-3. Cần chạy lại contract test, integration test và regression test nào?
-4. Có cần hỗ trợ đồng thời nhiều phiên bản trong giai đoạn chuyển tiếp không?
-5. Bằng chứng nào xác nhận các bên đã chuyển sang phiên bản mới?
+1. Is the change backward-compatible?
+2. Which consumers depend on the modified field or behavior?
+3. Which contract tests, integration tests, and regression tests must re-run?
+4. Do multiple versions need concurrent support during a transition period?
+5. What evidence confirms parties have migrated to the new version?
 
-## 7. Quản lý hệ thống dùng chung và môi trường tích hợp
+## 7. Managing Shared Systems and Integration Environments
 
-Hệ thống dùng chung giúp tiết kiệm tài nguyên và tạo môi trường tích hợp thực tế, nhưng cũng làm tăng nguy cơ kiểm thử gây ảnh hưởng lẫn nhau.
+Shared systems save resources and provide realistic integration environments, yet they also increase the risk of tests interfering with one another.
 
-### 7.1. Các nguồn gây nhiễu
+### 7.1. Sources of Interference
 
-- Nhiều nhóm cùng cập nhật một bản ghi hoặc dùng chung tài khoản.
-- Một bộ kiểm thử xóa dữ liệu mà bộ khác đang sử dụng.
-- Lịch chạy batch job hoặc tác vụ đồng bộ thay đổi dữ liệu giữa chừng.
-- Cấu hình, feature flag hoặc phiên bản dịch vụ thay đổi trong lúc kiểm thử.
-- Hệ thống bị giới hạn tài nguyên do các nhóm khác chạy tải hoặc tác vụ nặng.
-- Callback, message hoặc job cũ được xử lý muộn và làm thay đổi trạng thái sau khi ca kiểm thử kết thúc.
+- Multiple teams updating the same record or sharing the same account.
+- One test suite deleting data another suite is actively using.
+- Scheduled batch jobs or sync tasks mutating data mid-test.
+- Configuration, feature flags, or service versions changing during test execution.
+- Resource contention from other teams running load tests or heavy jobs.
+- Old callbacks, messages, or jobs arriving late and altering state after a test finishes.
 
-Những hiện tượng này có thể tạo ra lỗi không ổn định (flaky) hoặc khiến kết quả không thể tái hiện. Trước khi quy kết lỗi cho sản phẩm, cần kiểm tra thời điểm chạy, phiên bản, dữ liệu, lịch sử thay đổi môi trường và dấu vết của các tác vụ liên quan.
+These phenomena cause flaky failures or irreproducible results. Before blaming a failure on the product, check run timestamps, versions, data, environment change logs, and traces of related jobs.
 
-### 7.2. Cô lập dữ liệu và tài nguyên
+### 7.2. Isolating Data and Resources
 
-Ưu tiên các biện pháp sau khi môi trường hỗ trợ:
+Prioritize these measures where the environment supports them:
 
-- Dùng tenant, namespace, schema hoặc database riêng cho từng nhóm hoặc đợt kiểm thử.
-- Tạo dữ liệu có định danh duy nhất theo run ID, test ID hoặc correlation ID.
-- Dùng tài khoản và thông tin xác thực riêng cho môi trường kiểm thử.
-- Giới hạn quyền xóa hoặc cập nhật dữ liệu theo phạm vi cần thiết.
-- Chuẩn bị dữ liệu bằng fixture hoặc seed có phiên bản; kiểm tra trạng thái trước khi chạy.
-- Dọn dữ liệu theo phạm vi sở hữu sau khi hoàn tất, có cơ chế tránh xóa dữ liệu của nhóm khác.
-- Ghi nhận cấu hình và phiên bản của dịch vụ dùng chung tại thời điểm thực thi.
+- Use separate tenants, namespaces, schemas, or databases per team or test run.
+- Generate data with unique identifiers tied to run ID, test ID, or correlation ID.
+- Use dedicated accounts and credentials for test environments.
+- Restrict data deletion or update permissions to the necessary scope.
+- Prepare data using versioned fixtures or seeds; verify state before running.
+- Clean up owned data after completion with safeguards against deleting other teams' data.
+- Record configurations and versions of shared services at execution time.
 
-Nếu không thể cô lập hoàn toàn, cần thống nhất quy tắc đặt tên, lịch chạy, vùng dữ liệu được phép sử dụng và cách phối hợp khi có xung đột. Không chạy kiểm thử phá hủy hoặc tải cao trên môi trường dùng chung khi chưa có sự đồng thuận của chủ sở hữu môi trường.
+If complete isolation is impossible, agree on naming conventions, run schedules, permitted data ranges, and conflict coordination. Do not run destructive or high-load tests on shared environments without the environment owner's consent.
 
-### 7.3. Lập lịch và quản lý mức tải
+### 7.3. Scheduling and Managing Load Levels
 
-Đối với kiểm thử tải, migration, reset dữ liệu hoặc kiểm thử phục hồi, nhóm cần xác định trước cửa sổ thực thi, giới hạn tài nguyên và người liên hệ khi có sự cố. Một lần chạy tải có thể làm chậm hệ thống dùng chung và khiến kết quả của nhóm khác mất giá trị.
+For load testing, migrations, data resets, or recovery tests, define execution windows, resource limits, and incident contacts in advance. A single load run can slow down a shared system and invalidate other teams' results.
 
-Nên ghi rõ:
+Clearly document:
 
-- Thời gian bắt đầu và kết thúc dự kiến.
-- Mức tải, số lượng worker và phạm vi endpoint hoặc tenant.
-- Hệ thống nào có thể bị ảnh hưởng.
-- Ngưỡng dừng khẩn cấp, chẳng hạn tỷ lệ lỗi hoặc tài nguyên vượt giới hạn đã thống nhất.
-- Người chịu trách nhiệm theo dõi và cách thông báo khi cần dừng.
+- Expected start and end times.
+- Load level, worker count, and target endpoints or tenants.
+- Which systems may be affected.
+- Emergency stop thresholds, such as error rates or resource usage exceeding agreed limits.
+- Monitoring owner and how to notify when stopping is necessary.
 
-Nếu phép đo cần đại diện cho năng lực tối đa, môi trường cô lập hoặc môi trường có cấu hình tương đương production thường phù hợp hơn một hệ thống đang bị nhiều nhóm sử dụng đồng thời. Nếu buộc phải đo trên hệ thống dùng chung, báo cáo phải nêu rõ nhiễu và giới hạn của kết quả.
+If measurements must represent maximum capacity, an isolated environment or production-equivalent environment is usually far more suitable than a system shared concurrently by multiple teams. If forced to measure on a shared system, reports must state noise and result limitations.
 
-## 8. Xử lý lỗi và hành vi bất thường của phụ thuộc
+## 8. Handling Errors and Abnormal Dependency Behavior
 
-Phụ thuộc bên ngoài có thể chậm, từ chối, trả dữ liệu sai, mất kết nối hoặc thay đổi trạng thái bất ngờ. Phạm vi kiểm thử cần xác định hệ thống đang kiểm thử phải phản ứng như thế nào trong từng trường hợp.
+External dependencies can be slow, reject requests, return malformed data, drop connections, or change state unexpectedly. Testing scope must specify how the SUT should react in each case.
 
-### 8.1. Timeout và retry
+### 8.1. Timeouts and Retries
 
-Timeout xác định thời gian tối đa ứng dụng chờ phản hồi. Giá trị cần phù hợp với hành trình người dùng, đặc tính phụ thuộc và ngân sách thời gian tổng thể. Nếu mỗi lớp đều chờ quá lâu, một yêu cầu có thể giữ tài nguyên trong thời gian dài và làm cạn kết nối hoặc worker.
+Timeouts define the maximum time an application waits for a response. Values must fit the user journey, dependency characteristics, and overall time budget. If every layer waits too long, a single request can hold resources for extended periods and exhaust connections or workers.
 
-Retry có thể giúp vượt qua lỗi tạm thời nhưng cũng có thể tạo tải bổ sung hoặc giao dịch trùng. Cần kiểm tra:
+Retries can overcome transient errors yet also generate extra load or duplicate transactions. Verify:
 
-- Chỉ retry các lỗi được xem là tạm thời theo chính sách.
-- Có giới hạn số lần thử và khoảng chờ, có thể dùng exponential backoff và jitter.
-- Không retry vô hạn hoặc retry đồng thời gây bão yêu cầu.
-- Với thao tác ghi, có khóa idempotency hoặc cơ chế bảo đảm không tạo tác động trùng.
-- Tổng thời gian retry không vượt quá giới hạn của hành trình hoặc deadline đã xác định.
-- Kết quả cuối cùng được ghi nhận rõ ràng để người dùng hoặc hệ thống gọi biết cần tiếp tục, chờ hay xử lý lỗi.
+- Only errors deemed transient by policy are retried.
+- Retry counts and wait intervals are bounded, potentially using exponential backoff and jitter.
+- No infinite retries or synchronized retries causing request storms.
+- Write operations include idempotency keys or mechanisms preventing duplicate side effects.
+- Total retry duration stays within the journey limit or defined deadline.
+- Final outcomes are clearly recorded so users or callers know whether to proceed, wait, or handle an error.
 
-### 8.2. Circuit breaker và suy giảm có kiểm soát
+### 8.2. Circuit Breakers and Graceful Degradation
 
-Circuit breaker có thể ngăn ứng dụng tiếp tục gọi một phụ thuộc đang lỗi liên tục. Khi mạch mở, hệ thống có thể trả lỗi sớm, dùng dữ liệu cache còn hợp lệ hoặc chuyển sang một hành vi suy giảm đã được thiết kế. Kiểm thử cần xác nhận các trạng thái đóng, mở và thử lại (half-open), thời điểm phục hồi, cũng như việc không làm mất dữ liệu hoặc báo thành công giả.
+Circuit breakers prevent an application from repeatedly calling a persistently failing dependency. When open, the system may fail fast, serve valid cached data, or switch to a designed degraded behavior. Tests must verify closed, open, and half-open states, recovery timing, and ensuring no data loss or false success reporting occurs.
 
-Không phải chức năng nào cũng được phép suy giảm. Ví dụ, một trang danh mục có thể hiển thị dữ liệu cache cũ trong một khoảng thời gian; thao tác thanh toán hoặc phân quyền thường cần từ chối an toàn nếu không xác minh được kết quả. Quyết định này phải dựa trên yêu cầu nghiệp vụ và rủi ro.
+Not every feature is allowed to degrade. For instance, a catalog page may display stale cached data briefly; payment or authorization actions typically must fail safely if outcomes cannot be verified. This decision must rest on business requirements and risk.
 
-### 8.3. Kiểm tra callback và thông điệp bất đồng bộ
+### 8.3. Testing Callbacks and Asynchronous Messages
 
-Với webhook, message queue hoặc event bus, cần kiểm tra các trường hợp:
+For webhooks, message queues, or event buses, verify these cases:
 
-- Thông điệp đến chậm, đến lặp hoặc sai thứ tự.
-- Consumer tạm dừng, khởi động lại hoặc xử lý lại thông điệp.
-- Nhà cung cấp gửi callback nhiều lần sau khi không nhận được xác nhận.
-- Thông điệp không hợp lệ được đưa vào dead-letter queue hoặc quy trình xử lý lỗi.
-- Trạng thái cuối cùng hội tụ trong thời hạn nghiệp vụ cho phép.
+- Messages arriving late, duplicated, or out of order.
+- Consumers pausing, restarting, or reprocessing messages.
+- Providers sending callbacks multiple times after not receiving acknowledgment.
+- Invalid messages routed to dead-letter queues or error-handling workflows.
+- Final state converging within allowed business deadlines.
 
-Hệ thống cần có cơ chế nhận diện trùng, tương quan sự kiện và xử lý lại an toàn. Bằng chứng nên chứa message ID, correlation ID, thời điểm tiếp nhận, số lần thử, trạng thái xử lý và kết quả nghiệp vụ cuối cùng.
+The system needs duplicate detection, event correlation, and safe reprocessing mechanisms. Evidence should include message IDs, correlation IDs, receipt timestamps, attempt counts, processing statuses, and final business outcomes.
 
-## 9. Dữ liệu, bảo mật và giới hạn sử dụng dịch vụ
+## 9. Data, Security, and Service Usage Limits
 
-Phụ thuộc bên ngoài và hệ thống dùng chung thường chứa dữ liệu hoặc thông tin xác thực cần được bảo vệ. Kiểm thử phải sử dụng dữ liệu được phép và tuân thủ phạm vi quyền đã cấp.
+External dependencies and shared systems often contain data or credentials requiring protection. Testing must use authorized data and abide by granted permission scopes.
 
-Những nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Ưu tiên dữ liệu tổng hợp, dữ liệu giả hoặc dữ liệu đã được ẩn danh phù hợp.
-- Không ghi token, khóa API, mật khẩu, thông tin thanh toán hoặc dữ liệu cá nhân nhạy cảm vào log và báo cáo.
-- Dùng secret riêng cho từng môi trường; giới hạn thời hạn và quyền của credential.
-- Không gọi endpoint production hoặc gửi giao dịch thật nếu phạm vi kiểm thử chưa được cho phép.
-- Tôn trọng rate limit, quota và điều khoản sử dụng của nhà cung cấp.
-- Có quy trình thu hồi credential, dọn dữ liệu và xử lý sự cố khi thông tin truy cập bị lộ.
-- Kiểm tra quyền truy cập theo nguyên tắc tối thiểu; không dùng tài khoản quản trị chung chỉ để thuận tiện.
+- Prefer synthetic data, fake data, or properly anonymized data.
+- Never write tokens, API keys, passwords, payment info, or sensitive personal data into logs and reports.
+- Use environment-specific secrets; restrict credential lifetimes and permissions.
+- Never call production endpoints or submit real transactions unless explicitly authorized by scope.
+- Respect provider rate limits, quotas, and terms of service.
+- Have procedures for revoking credentials, cleaning data, and handling incidents if access info leaks.
+- Enforce least-privilege access permissions; do not use shared admin accounts merely for convenience.
 
-Nếu cần kiểm tra giới hạn lưu lượng, hãy xác định rõ đây là bài kiểm thử đã được cho phép, phạm vi endpoint, thời gian, mức tải và phương án dừng. Không biến một bài kiểm thử tích hợp thông thường thành hoạt động gây tải ngoài kế hoạch cho dịch vụ của đối tác.
+If rate limits must be tested, explicitly establish it as an authorized test with defined endpoint scope, timing, load level, and stop plans. Do not turn a routine integration test into unplanned load against a partner's service.
 
-## 10. Bằng chứng và tiêu chí kết luận khi phụ thuộc không thuộc quyền sở hữu
+## 10. Evidence and Conclusion Criteria When Dependencies Are Unowned
 
-Kết quả kiểm thử cần cho người đọc biết điều gì đã được kiểm tra, điều gì được mô phỏng và phụ thuộc nào có thể đã ảnh hưởng đến kết quả.
+Test results must tell readers what was tested, what was simulated, and which dependencies may have influenced results.
 
-Một hồ sơ kiểm thử tích hợp nên lưu:
+An integration test record should store:
 
-1. Mã yêu cầu, ca kiểm thử và phụ thuộc liên quan.
-2. Phiên bản ứng dụng, phiên bản hợp đồng hoặc API, môi trường và cấu hình.
-3. Loại endpoint được gọi: dịch vụ thật, sandbox, stub, mock hay service virtualization.
-4. Dữ liệu đầu vào đã được làm sạch hoặc định danh an toàn.
-5. Thời điểm gọi, thời gian phản hồi, mã trạng thái, số lần thử và kết quả quan sát.
-6. Log, trace, message ID hoặc correlation ID đủ để nối các bước trong luồng.
-7. Trạng thái của phụ thuộc và các sự kiện môi trường có thể ảnh hưởng đến lần chạy.
-8. Giới hạn, giả định chưa xác minh và phần chưa được kiểm tra.
+1. Requirement ID, test case, and related dependencies.
+2. Application version, contract or API version, environment, and configuration.
+3. Endpoint type called: real service, sandbox, stub, mock, or service virtualization.
+4. Sanitized input data or safe identifiers.
+5. Call timestamp, response time, status code, retry count, and observed outcome.
+6. Logs, traces, message IDs, or correlation IDs sufficient to connect flow steps.
+7. Dependency status and environmental events that may have affected the run.
+8. Limitations, unverified assumptions, and untested areas.
 
-Khi phụ thuộc không sẵn sàng, hãy phân loại kết quả chính xác:
+When a dependency is unavailable, classify results accurately:
 
-- **Fail do sản phẩm**: bằng chứng cho thấy ứng dụng vi phạm yêu cầu trong điều kiện phụ thuộc đáp ứng hợp đồng.
-- **Fail do phụ thuộc**: dịch vụ bên ngoài hoặc hệ thống dùng chung vi phạm hợp đồng hoặc không sẵn sàng theo điều kiện đã cam kết.
-- **Blocked**: không thể thực hiện kiểm thử vì thiếu quyền, môi trường, dữ liệu hoặc phụ thuộc.
-- **Inconclusive**: có kết quả nhưng không thể xác định nguyên nhân hoặc kết luận do nhiễu, thiếu log hay điều kiện đo không hợp lệ.
-- **Pass có giới hạn**: phần đã kiểm tra đạt tiêu chí, nhưng một số hành vi của phụ thuộc thật chưa được xác minh vì dùng sandbox hoặc mô phỏng.
+- **Product failure:** evidence shows the application violated requirements while the dependency met the contract.
+- **Dependency failure:** the external service or shared system violated the contract or was unavailable under committed conditions.
+- **Blocked:** unable to execute the test due to missing permissions, environment, data, or dependency.
+- **Inconclusive:** results exist but root cause or conclusion cannot be determined due to noise, missing logs, or invalid measurement conditions.
+- **Pass with limitations:** tested areas met criteria, but some real dependency behaviors remain unverified due to using a sandbox or simulation.
 
-Không nên gộp các trường hợp này thành một trạng thái Pass chung. Nếu phụ thuộc bị lỗi, nhóm cần ghi lại bằng chứng về trạng thái phụ thuộc và chạy lại khi điều kiện phù hợp. Nếu ứng dụng xử lý lỗi phụ thuộc sai cách, đó vẫn là lỗi của ứng dụng và cần được theo dõi.
+Do not collapse these cases into a single generic Pass status. If a dependency fails, record evidence of the dependency state and re-run when conditions allow. If the application handles dependency failures poorly, that remains an application defect to track.
 
-## 11. Ví dụ xuyên suốt: kiểm thử luồng thanh toán qua nhà cung cấp
+## 11. End-to-End Example: Testing a Payment Flow via a Provider
 
-Giả sử ứng dụng đặt hàng gọi API thanh toán bên ngoài và nhận kết quả qua webhook. Nhóm kiểm thử không sở hữu hệ thống của nhà cung cấp, nhưng phải xác nhận đơn hàng chỉ chuyển sang trạng thái đã thanh toán khi có kết quả hợp lệ.
+Suppose an ordering app calls an external payment API and receives outcomes via webhook. The test team does not own the provider's system, yet must confirm orders move to paid status only upon valid outcomes.
 
-### 11.1. Ghi nhận phụ thuộc và giả định
+### 11.1. Recording Dependencies and Assumptions
 
-| Mục | Nội dung |
+| Item | Details |
 |---|---|
-| Phụ thuộc | API thanh toán và webhook của nhà cung cấp |
-| Hợp đồng cần có | Cấu trúc yêu cầu, phản hồi, chữ ký webhook, mã giao dịch, trạng thái và quy tắc retry |
-| Giả định | Sandbox mô phỏng được trạng thái thành công, từ chối và đang xử lý |
-| Ràng buộc | Chỉ dùng tài khoản sandbox; không gửi yêu cầu đến endpoint giao dịch thật |
-| Rủi ro | Webhook đến trễ hoặc lặp có thể làm đơn hàng chuyển trạng thái sai hoặc xử lý nhiều lần |
-| Cách giảm rủi ro | Contract test, kiểm thử sandbox, mô phỏng callback trễ/lặp và xác minh idempotency |
+| Dependency | Provider's payment API and webhook |
+| Required contract | Request/response structure, webhook signature, transaction ID, statuses, and retry rules |
+| Assumption | Sandbox can simulate success, declined, and pending statuses |
+| Constraint | Use sandbox accounts only; do not send requests to real transaction endpoints |
+| Risk | Delayed or duplicate webhooks could transition orders wrongly or process payments multiple times |
+| Risk mitigation | Contract tests, sandbox tests, delayed/duplicate callback simulation, and idempotency verification |
 
-### 11.2. Thiết kế các lớp kiểm thử
+### 11.2. Designing Test Layers
 
-1. **Unit test**: kiểm tra ánh xạ trạng thái nhà cung cấp sang trạng thái nội bộ; xác minh trạng thái không hợp lệ không được coi là thanh toán thành công.
-2. **Contract test**: kiểm tra schema request/response và cấu trúc webhook theo hợp đồng đã thống nhất.
-3. **Integration test với sandbox**: gửi giao dịch giả lập, xác minh xác thực, phản hồi và callback.
-4. **Service virtualization**: tạo callback trễ, callback lặp, timeout, 429 và 5xx để kiểm tra xử lý lỗi có thể lặp lại.
-5. **End-to-end test**: chạy hành trình đặt hàng trong môi trường tích hợp, sau đó đối chiếu trạng thái đơn hàng, thanh toán và lịch sử sự kiện.
+1. **Unit tests:** check mapping from provider statuses to internal statuses; verify invalid statuses are not treated as successful payment.
+2. **Contract tests:** verify request/response schemas and webhook structure per agreed contract.
+3. **Integration tests with sandbox:** submit simulated transactions, verify authentication, responses, and callbacks.
+4. **Service virtualization:** generate delayed callbacks, duplicate callbacks, timeouts, 429s, and 5xx errors to test error handling repeatably.
+5. **End-to-end tests:** run the ordering journey in the integration environment, then reconcile order state, payment state, and event history.
 
-### 11.3. Tiêu chí chấp nhận minh họa
+### 11.3. Illustrative Acceptance Criteria
 
 ```gherkin
-Given đơn hàng đang ở trạng thái chờ thanh toán
-And nhà cung cấp gửi webhook có chữ ký hợp lệ với kết quả thành công
-When ứng dụng tiếp nhận và xử lý webhook
-Then giao dịch được ghi nhận là đã thanh toán
-And đơn hàng chuyển sang trạng thái tương ứng theo quy tắc
-And việc gửi lại cùng webhook không tạo thêm giao dịch hoặc tác động trùng
+Given an order is in the pending payment state
+And the provider sends a validly signed webhook with a success outcome
+When the application receives and processes the webhook
+Then the transaction is recorded as paid
+And the order transitions to the corresponding state per rules
+And resending the same webhook does not create extra transactions or duplicate side effects
 ```
 
-Các ca bổ sung cần xác minh webhook sai chữ ký bị từ chối, callback đến trước phản hồi đồng bộ được xử lý nhất quán, callback đến trễ không làm ghi đè trạng thái mới hơn và lỗi tạm thời được retry theo chính sách.
+Additional cases must verify webhooks with invalid signatures are rejected, callbacks arriving before synchronous responses are handled consistently, late callbacks do not overwrite newer states, and transient errors are retried per policy.
 
-### 11.4. Kết luận có giới hạn
+### 11.4. Qualified Conclusion
 
-Nếu tất cả kiểm thử sandbox và mô phỏng đều đạt, nhóm có bằng chứng về hành vi ứng dụng trong các tình huống đã mô phỏng và về tương tác với sandbox. Nếu chưa có kiểm thử trên môi trường tích hợp thật được cho phép, không nên kết luận toàn bộ tích hợp production đã được xác minh. Báo cáo cần nêu rõ phần chưa kiểm tra, khác biệt đã biết giữa sandbox và production, cùng biện pháp theo dõi sau triển khai.
+If all sandbox and simulation tests pass, the team has evidence of application behavior in simulated scenarios and interactions with the sandbox. Without testing in an authorized real integration environment, do not conclude that full production integration is verified. Reports must explicitly state untested areas, known sandbox-to-production differences, and post-deployment monitoring measures.
 
-## 12. Quy trình quản lý phụ thuộc trong một vòng kiểm thử
+## 12. Process for Managing Dependencies in a Test Cycle
 
-Nhóm có thể áp dụng trình tự sau:
+Teams can apply the following sequence:
 
-1. **Lập danh sách phụ thuộc**: xác định dịch vụ, hệ thống dùng chung, dữ liệu và nhóm bên ngoài có thể ảnh hưởng đến phạm vi.
-2. **Vẽ ranh giới và luồng dữ liệu**: ghi nhận điểm gọi, giao thức, trạng thái, xác thực và cơ chế bất đồng bộ.
-3. **Ghi sổ giả định và ràng buộc**: mô tả điều chưa được xác minh, chủ sở hữu, rủi ro, hạn xem xét và phương án nếu sai.
-4. **Xác minh hợp đồng**: lấy phiên bản schema, quy tắc lỗi, giới hạn, chính sách thay đổi và bằng chứng từ bên cung cấp.
-5. **Chọn cách kiểm thử**: quyết định phần nào dùng dịch vụ thật, sandbox, contract test, service virtualization hoặc test double.
-6. **Chuẩn bị môi trường và dữ liệu**: xác nhận quyền, quota, lịch dùng chung, dữ liệu riêng, cấu hình và khả năng dọn dẹp.
-7. **Thiết kế tình huống lỗi**: bao gồm timeout, retry, lỗi xác thực, callback lặp, sự kiện đến trễ và phụ thuộc không sẵn sàng.
-8. **Thực thi và lưu bằng chứng**: ghi rõ loại phụ thuộc được dùng, phiên bản, thời điểm, kết quả và giới hạn.
-9. **Đánh giá và cập nhật**: phân loại nguyên nhân, cập nhật trạng thái giả định, báo cáo rủi ro còn lại và chạy lại khi phụ thuộc ổn định.
+1. **List dependencies:** identify external services, shared systems, data, and external teams that could affect scope.
+2. **Draw boundaries and data flows:** record call points, protocols, states, authentication, and asynchronous mechanisms.
+3. **Maintain an assumption and constraint register:** describe unverified items, owners, risks, review deadlines, and fallbacks if false.
+4. **Verify contracts:** obtain schema versions, error rules, limits, change policies, and provider evidence.
+5. **Choose testing approaches:** decide which parts use real services, sandboxes, contract tests, service virtualization, or test doubles.
+6. **Prepare environments and data:** confirm permissions, quotas, shared schedules, isolated data, configurations, and cleanup capabilities.
+7. **Design failure scenarios:** include timeouts, retries, auth errors, duplicate callbacks, delayed events, and unavailable dependencies.
+8. **Execute and store evidence:** record dependency types used, versions, timestamps, results, and limits.
+9. **Evaluate and update:** classify causes, update assumption statuses, report residual risks, and re-run once dependencies stabilize.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-Trước khi chốt phạm vi kiểm thử có phụ thuộc, hãy tự hỏi:
+Before finalizing a testing scope with dependencies, ask yourself:
 
-- Đã nhận diện các dịch vụ bên ngoài và hệ thống dùng chung ảnh hưởng đến hành trình chưa?
-- Các giả định có được ghi rõ, có người chịu trách nhiệm và cách xác minh không?
-- Hợp đồng API, phiên bản, giới hạn lưu lượng và chính sách lỗi đã được xác nhận chưa?
-- Đã quyết định rõ phần nào dùng dịch vụ thật, sandbox hay mô phỏng chưa?
-- Test double có phản ánh đúng hợp đồng và có giới hạn nào cần công bố không?
-- Dữ liệu, tài khoản, secret và tài nguyên dùng chung có được cô lập hoặc phối hợp sử dụng không?
-- Các tình huống timeout, retry, callback lặp, sự kiện trễ và phụ thuộc ngừng hoạt động đã được kiểm tra chưa?
-- Bằng chứng có cho biết môi trường, phiên bản, loại phụ thuộc và giới hạn kết luận không?
-- Những giả định rủi ro cao chưa được xác minh có được xử lý trước quyết định phát hành không?
+- Have external services and shared systems affecting the journey been identified?
+- Are assumptions clearly documented with owners and verification methods?
+- Have API contracts, versions, rate limits, and error policies been confirmed?
+- Is it clearly decided which parts use real services, sandboxes, or simulations?
+- Do test doubles accurately reflect contracts, and are any limits disclosed?
+- Are data, accounts, secrets, and shared resources isolated or coordinated?
+- Have timeouts, retries, duplicate callbacks, delayed events, and dependency outages been tested?
+- Does evidence indicate environment, version, dependency type, and conclusion limits?
+- Are unverified high-risk assumptions addressed before release decisions?
 
-## Kết luận
+## Conclusion
 
-Quản lý giả định về dịch vụ bên ngoài và hệ thống dùng chung là một phần thiết yếu của việc xác định phạm vi kiểm thử. Nhóm cần nhận diện phụ thuộc, phân biệt điều đã biết với điều đang giả định, xác minh hợp đồng và chọn cách kiểm thử phù hợp với rủi ro. Việc cô lập dữ liệu, phối hợp sử dụng môi trường, kiểm tra hành vi lỗi và lưu bằng chứng có bối cảnh giúp tránh kết luận sai về chất lượng. Khi phần chưa được xác minh được công bố rõ, kết quả kiểm thử sẽ đáng tin cậy và hỗ trợ quyết định phát hành tốt hơn.
+Managing assumptions about external services and shared systems is an essential part of defining testing scope. Teams must identify dependencies, separate known facts from assumptions, verify contracts, and choose testing approaches aligned with risk. Isolating data, coordinating shared environments, testing failure behaviors, and saving contextual evidence prevent misleading quality conclusions. When unverified parts are openly disclosed, test results become more trustworthy and better support release decisions.

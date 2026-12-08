@@ -1,84 +1,84 @@
-# Job retry safety
+# Job Retry Safety
 
-## 1. Retry an toàn là giữ nguyên ý nghĩa nghiệp vụ khi chạy lại
+## 1. Safe Retries Mean Preserving Business Meaning Across Re-executions
 
-Background job là công việc được xử lý ngoài luồng request trực tiếp: hoàn tiền, cộng điểm, cấp quyền sau thanh toán, giải phóng tồn kho hoặc gửi thông báo. Job có thể được thực thi lại vì lỗi mạng, tiến trình dừng, mất xác nhận với hàng đợi, lease hết hạn hoặc người vận hành chủ động chạy lại.
+A background job is work processed outside the direct request flow: refunds, point credits, post-payment entitlement grants, inventory releases, or notification delivery. A job can be re-executed due to network errors, process crashes, lost queue acknowledgements, expired leases, or manual operator reruns.
 
-**Job retry safety** là khả năng xử lý lại một công việc mà vẫn giữ đúng các quy tắc nghiệp vụ đã định nghĩa. Ví dụ, yêu cầu hoàn 100.000 đồng không được biến thành hai lần hoàn 100.000 đồng chỉ vì worker nhận job hai lần.
+**Job retry safety** is the ability to reprocess a job while preserving all defined business rules. For example, a request to refund 100,000 VND must not turn into two 100,000 VND refunds just because a worker received the job twice.
 
-Mục tiêu không phải làm mọi dòng code chỉ chạy đúng một lần. Mục tiêu là kiểm soát tác động được commit, xử lý kết quả chưa xác định và ngăn retry trở thành cách vượt quyền, vượt hạn mức hoặc bỏ qua bước phê duyệt.
+The goal is not to make every line of code execute literally once. The goal is to control committed effects, handle uncertain outcomes, and prevent retries from becoming a way to bypass permissions, exceed limits, or skip approval steps.
 
-Một retry an toàn cần trả lời được:
+A safe retry must answer:
 
-- Đây có phải cùng một thao tác nghiệp vụ đã được chấp nhận hay là thao tác mới?
-- Lần trước chưa làm gì, đã commit, hay vẫn chưa xác định được kết quả?
-- Những điều kiện nào phải kiểm tra lại trước khi tạo tác động?
-- Cơ chế nào ngăn hai worker cùng gây tác động?
-- Khi nào phải dừng retry và chuyển sang đối chiếu hoặc xử lý thủ công?
-- Ai có quyền yêu cầu chạy lại, và quyền đó cho phép đến đâu?
+- Is this the same accepted business operation or a new operation?
+- Did the previous attempt do nothing, commit, or leave an uncertain outcome?
+- Which conditions must be re-checked before creating an effect?
+- Which mechanism prevents two workers from both creating the effect?
+- When must retries stop and transition to reconciliation or manual handling?
+- Who is authorized to request a rerun, and how far does that authority extend?
 
-## 2. Vì sao một job có thể chạy nhiều lần?
+## 2. Why Can a Job Run Multiple Times?
 
-### 2.1. Khoảng hở giữa commit và acknowledgement
+### 2.1. The Gap Between Commit and Acknowledgement
 
-Xét job cộng tiền hoàn vào ví nội bộ:
-
-~~~text
-1. Worker nhận message.
-2. Worker cộng tiền vào ví trong database.
-3. Database commit.
-4. Worker gửi ACK cho broker.
-~~~
-
-Nếu worker chết sau bước 3 nhưng trước bước 4, broker có thể giao lại message. Worker mới không thể kết luận “job chưa làm” chỉ vì message vẫn còn trong hàng đợi.
-
-Đảo thứ tự cũng không an toàn:
+Consider a job crediting a refund to an internal wallet:
 
 ~~~text
-1. Worker nhận message.
-2. Worker gửi ACK.
-3. Worker chết trước khi cộng tiền.
+1. Worker receives message.
+2. Worker credits wallet in database.
+3. Database commits.
+4. Worker sends ACK to broker.
 ~~~
 
-Khi đó công việc có thể bị mất khỏi hàng đợi mà nghiệp vụ chưa hoàn thành. Thứ tự thông thường là chỉ ACK sau khi kết quả xử lý đã được ghi bền vững theo thiết kế. Dù vậy, vẫn cần idempotency vì khoảng hở giữa commit và ACK không biến mất.
+If the worker dies after step 3 but before step 4, the broker may redeliver the message. The new worker cannot conclude "the job has not run" merely because the message is still in the queue.
 
-### 2.2. Timeout không đồng nghĩa chưa thực hiện
+Reversing the order is also unsafe:
 
-Một worker gọi dịch vụ thanh toán và gặp timeout có thể đang ở một trong các tình huống:
+~~~text
+1. Worker receives message.
+2. Worker sends ACK.
+3. Worker dies before crediting wallet.
+~~~
 
-| Tình huống thực tế | Điều worker biết |
+In that case, the work can disappear from the queue without completing the business action. The standard order is to ACK only after the processing outcome is durably persisted as designed. Even so, idempotency remains necessary because the gap between commit and ACK does not vanish.
+
+### 2.2. Timeout Does Not Mean Unexecuted
+
+A worker calling a payment service and encountering a timeout may be in one of these situations:
+
+| Actual Situation | What the Worker Knows |
 | --- | --- |
-| Request chưa tới dịch vụ thanh toán | Chưa nhận được kết quả đúng hạn |
-| Dịch vụ nhận request nhưng chưa xử lý xong | Chưa nhận được kết quả đúng hạn |
-| Dịch vụ đã hoàn tiền, response bị mất | Chưa nhận được kết quả đúng hạn |
+| Request never reached the payment service | Did not receive a result in time |
+| Service received request but has not finished processing | Did not receive a result in time |
+| Service already refunded, response was lost | Did not receive a result in time |
 
-Cùng một lỗi timeout không cho biết tác động bên kia đã xảy ra hay chưa. Nếu tạo yêu cầu hoàn tiền mới sau mỗi timeout, hệ thống có thể hoàn nhiều lần.
+The same timeout error does not reveal whether the remote effect occurred. Creating a new refund request after every timeout can cause multiple refunds.
 
-### 2.3. Nhiều nguồn gây thực thi lại
+### 2.3. Multiple Causes of Re-execution
 
-- Broker giao lại message khi chưa thấy ACK hoặc visibility timeout đã hết.
-- Scheduler phát lại job sau khi tiến trình bị dừng.
-- Hai worker cùng nhận công việc do race condition.
-- Người dùng nhấn lại nút hoặc API đầu vào nhận request retry.
-- Người vận hành replay job từ dead-letter queue.
-- Hệ thống khôi phục sau sự cố và quét các operation chưa có trạng thái cuối.
-- Một worker chạy chậm vẫn tiếp tục sau khi worker khác đã tiếp quản.
+- The broker redelivers a message when no ACK is received or the visibility timeout expires.
+- The scheduler re-dispatches a job after a process stops.
+- Two workers pick up the same job due to a race condition.
+- A user clicks a button again or an ingestion API receives a retry request.
+- An operator replays a job from a dead-letter queue.
+- Recovery scans after an incident pick up operations without a terminal state.
+- A slow worker continues running after another worker has taken over.
 
-Không nên dựa vào xác suất “tình huống này hiếm xảy ra”. Với tác vụ tiền, quyền hoặc tồn kho, bất biến phải được giữ ngay cả khi các tình huống này xảy ra.
+Never rely on probability such as "this scenario rarely happens." For tasks involving money, permissions, or inventory, invariants must hold even when these scenarios occur.
 
-## 3. Phân biệt operation, job, attempt và message
+## 3. Distinguishing Operation, Job, Attempt, and Message
 
-| Khái niệm | Ý nghĩa | Định danh minh họa |
+| Concept | Meaning | Illustrative Identifier |
 | --- | --- | --- |
-| Business operation | Ý định nghiệp vụ được chấp nhận, như thực hiện một yêu cầu hoàn tiền đã duyệt | `refund-request-781` |
-| Job | Công việc kỹ thuật để thực hiện operation hoặc một bước của operation | `job-491` |
-| Attempt | Một lần worker thử xử lý job | `attempt-3` |
-| Message | Một lần phát hoặc giao dữ liệu qua hàng đợi | `message-206` |
-| External request key | Khóa ổn định dùng để chống tác động trùng ở hệ thống ngoài nếu được hỗ trợ | `refund-request-781:provider-refund` |
+| Business operation | Accepted business intent, such as executing an approved refund request | `refund-request-781` |
+| Job | Technical work unit to execute an operation or one step of an operation | `job-491` |
+| Attempt | One worker attempt to process a job | `attempt-3` |
+| Message | One emission or delivery of data via a queue | `message-206` |
+| External request key | Stable key used to prevent duplicate effects in an external system if supported | `refund-request-781:provider-refund` |
 
-Một operation có thể gồm nhiều job, mỗi job có nhiều attempt và mỗi message có thể được giao lại. Không lấy message ID mới hoặc attempt ID làm khóa idempotency của tác động nghiệp vụ.
+One operation may consist of multiple jobs, each job may have multiple attempts, and each message may be redelivered. Never use a new message ID or an attempt ID as the idempotency key for a business effect.
 
-Ví dụ:
+Example:
 
 ~~~text
 operation_id = refund-request-781
@@ -88,93 +88,93 @@ attempt_id   = attempt-1, attempt-2, attempt-3
 effect_key   = refund-request-781:credit-internal-wallet
 ~~~
 
-Effect key giữ nguyên khi chạy lại cùng bước nghiệp vụ. Nếu operation có thêm bước thông báo, bước đó cần khóa riêng; không dùng một trạng thái “đã xử lý” chung làm mất các bước chưa hoàn tất.
+The effect key stays constant when retrying the same business step. If the operation includes an additional notification step, that step needs its own key; do not use a single generic "processed" status that loses track of unfinished steps.
 
-### 3.1. Idempotency không thay thế bất biến nghiệp vụ
+### 3.1. Idempotency Does Not Replace Business Invariants
 
-Giả sử một người gửi cùng yêu cầu hoàn tiền với mười khóa khác nhau. Cơ chế khử trùng theo từng khóa có thể coi đó là mười operation khác nhau.
+Suppose someone submits the same refund request with ten different keys. Key-based deduplication may treat those as ten separate operations.
 
-Do đó cần đồng thời:
+Therefore, you simultaneously need:
 
-1. **Idempotency:** cùng operation không tạo cùng tác động nhiều lần.
-2. **Bất biến:** tổng tiền hoàn không vượt phần còn được hoàn, không hoàn cho ví khác, không thực hiện khi thiếu phê duyệt hoặc trạng thái không hợp lệ.
-3. **Kiểm soát đầu vào:** API hoặc quy trình tạo operation không cho client dùng khóa mới để vượt qua quy tắc của một đơn hàng.
+1. **Idempotency:** the same operation does not produce the same effect multiple times.
+2. **Invariants:** total refunded amount does not exceed remaining refundable amount, does not refund to another wallet, and does not execute without approval or in an invalid state.
+3. **Input controls:** the API or operation-creation workflow prevents clients from using new keys to bypass rules for a single order.
 
-Một bảng `processed_messages` chỉ giúp với những bản sao dùng cùng message ID. Nó không tự nhận ra hai message khác nhau cùng yêu cầu thực hiện một tác động.
+A `processed_messages` table only helps with duplicates sharing the same message ID. It does not automatically recognize two distinct messages requesting the same effect.
 
-## 4. Xác lập các bất biến trước khi chọn thư viện retry
+## 4. Establish Invariants Before Choosing a Retry Library
 
-Với job hoàn tiền vào ví nội bộ, có thể đặt các bất biến:
+For an internal-wallet refund job, you can establish these invariants:
 
-| Bất biến | Cách bảo vệ minh họa |
+| Invariant | Illustrative Protection |
 | --- | --- |
-| Một yêu cầu hoàn đã duyệt chỉ được ghi có một lần | Unique constraint theo tenant và refund request |
-| Không hoàn quá số tiền được phép của đơn | Khóa hoặc cập nhật có điều kiện trên sổ theo dõi tiền đã hoàn và phần đã giữ chỗ |
-| Không đổi người nhận khi retry | Lưu người nhận trong dữ liệu operation đã được kiểm chứng, không lấy từ payload mới |
-| Tiền và lịch sử tác động cùng tồn tại | Ghi ledger, số dư, trạng thái operation và audit/outbox trong cùng transaction |
-| Hai worker không cùng vượt qua điều kiện số tiền | Kiểm tra và thay đổi trong cơ chế cạnh tranh thích hợp |
-| Retry không tự mở rộng quyền | Worker chỉ được thực hiện operation đã chấp nhận và các bước được phép |
-| Kết quả chưa rõ không bị đổi thành “chưa thực hiện” | Có trạng thái đối chiếu, không tạo lệnh mới tùy tiện |
-| Replay thủ công không xóa dấu vết cũ | Giữ operation ID, các attempt và người yêu cầu replay |
+| An approved refund request is credited at most once | Unique constraint by tenant and refund request |
+| Never refund more than the order's permitted amount | Lock or conditional update on the refunded-amount and reserved-amount ledger |
+| Never change the recipient during retries | Store recipient in verified operation data, not taken from new payloads |
+| Funds and effect history coexist | Write ledger, balance, operation state, and audit/outbox in the same transaction |
+| Two workers cannot both pass the amount check | Check and mutate under an appropriate concurrency control mechanism |
+| Retries never expand authority | Worker may only execute accepted operations and permitted steps |
+| Unknown outcomes are never converted to "unexecuted" | Maintain a reconciliation state; do not arbitrarily create new commands |
+| Manual replays never erase old trails | Retain operation ID, attempts, and replay requester |
 
-Nếu hệ thống đã giữ chỗ một phần hạn mức hoàn ở bước phê duyệt, bước thực hiện phải chuyển phần giữ chỗ sang phần đã hoàn theo đúng mô hình đó. Không cộng lại hoặc trừ lại hạn mức theo một công thức khác khi retry.
+If the system already reserved part of the refund limit during approval, the execution step must transition the reserved amount to refunded according to that model. Never re-add or re-subtract limits under a different formula during retries.
 
-Tiền nên được biểu diễn bằng kiểu số chính xác và đơn vị nhỏ nhất phù hợp với đồng tiền. Dùng số thực nhị phân cho số dư hoặc tính fingerprint từ một biểu diễn số không ổn định có thể tạo lỗi độc lập với retry.
+Money should be represented using exact numeric types and the smallest unit suitable for the currency. Using binary floating-point numbers for balances or computing fingerprints from unstable numeric representations can cause bugs independent of retries.
 
-## 5. State machine phải thể hiện đúng mức độ chắc chắn
+## 5. State Machines Must Express the True Degree of Certainty
 
-Một mô hình cho job có tác động bên ngoài:
+A model for a job with external effects:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> RUNNING: Claim hợp lệ
-    RETRY_WAIT --> RUNNING: Đến hạn và claim lại
-    RUNNING --> SUCCEEDED: Có kết quả thành công bền vững
-    RUNNING --> RETRY_WAIT: Lỗi có thể thử lại an toàn
-    RUNNING --> FAILED_FINAL: Lỗi không thể xử lý bằng retry
-    RUNNING --> RECONCILING: Chưa xác định tác động bên ngoài
-    RECONCILING --> SUCCEEDED: Đối chiếu xác nhận thành công
-    RECONCILING --> RETRY_WAIT: Xác nhận chưa tạo tác động và được phép thử lại
-    RECONCILING --> FAILED_FINAL: Có kết luận cuối theo chính sách
-    PENDING --> CANCELLED: Hủy trước tác động
-    RETRY_WAIT --> CANCELLED: Hủy trước lần thực thi tiếp
+    PENDING --> RUNNING: Valid claim
+    RETRY_WAIT --> RUNNING: Due and reclaimed
+    RUNNING --> SUCCEEDED: Durable success result
+    RUNNING --> RETRY_WAIT: Safely retryable error
+    RUNNING --> FAILED_FINAL: Error unresolvable by retry
+    RUNNING --> RECONCILING: External effect uncertain
+    RECONCILING --> SUCCEEDED: Reconciliation confirms success
+    RECONCILING --> RETRY_WAIT: Confirmed no effect created and retry permitted
+    RECONCILING --> FAILED_FINAL: Terminal conclusion per policy
+    PENDING --> CANCELLED: Cancelled before effect
+    RETRY_WAIT --> CANCELLED: Cancelled before next execution
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- `RUNNING` cho biết đã claim, không chứng minh tác động đã hoàn tất.
-- `SUCCEEDED` phải dựa trên kết quả bền vững, không chỉ việc hàm xử lý đã trả về trước commit.
-- `RECONCILING` dùng khi cần xác định điều gì đã xảy ra; không tự đưa về `PENDING` như thể chưa có tác động.
-- `FAILED_FINAL` không đồng nghĩa chưa từng có tác động. Cần phân biệt trạng thái job với kết quả từng bước nghiệp vụ.
-- `CANCELLED` chỉ được ghi khi thỏa ngữ nghĩa hủy đã định nghĩa. Một yêu cầu hủy không tự đảo ngược tiền đã chuyển.
-- Một lease hết hạn cho biết quyền sở hữu kỹ thuật cần được xem xét lại, không cho biết giao dịch bên ngoài đã thất bại.
+- `RUNNING` indicates it was claimed, not that the effect has completed.
+- `SUCCEEDED` must rest on a durable result, not merely a handler returning prior to commit.
+- `RECONCILING` is used when determining what happened; never revert straight to `PENDING` as if no effect occurred.
+- `FAILED_FINAL` does not mean no effect ever occurred. Distinguish job state from individual business step outcomes.
+- `CANCELLED` may only be recorded when defined cancellation semantics are met. A cancellation request does not reverse already-transferred funds.
+- An expired lease indicates technical ownership needs review, not that the external transaction failed.
 
-Với operation có nhiều bước, lưu kết quả từng bước hoặc checkpoint nghiệp vụ. Không dùng một cờ `done` cho cả việc giữ chỗ, chuyển tiền, ghi nhận và gửi thông báo.
+For multi-step operations, store per-step outcomes or business checkpoints. Never use a single `done` flag for reserving, transferring funds, recording entries, and sending notifications.
 
-## 6. Thiết kế transaction cho tác động nội bộ
+## 6. Transaction Design for Internal Effects
 
-### 6.1. Ghi tác động và dấu vết chống trùng cùng nhau
+### 6.1. Write Effects and Deduplication Trails Together
 
-Với tác động nằm trong một cơ sở dữ liệu, mẫu thiết kế quan trọng là:
+For effects inside a single database, a key design pattern is:
 
 ~~~text
 BEGIN
-  Đọc/khóa operation đã được server chấp nhận.
-  Nếu đã thực hiện cùng nội dung: lấy kết quả cũ.
-  Nếu chưa thực hiện:
-    Kiểm tra trạng thái, quyền thực thi và bất biến hiện tại.
-    Ghi ledger hoặc thay đổi nghiệp vụ.
-    Cập nhật dữ liệu tổng hợp nếu có.
-    Ghi kết quả thực hiện theo operation ID duy nhất.
-    Ghi audit/outbox.
+  Read/lock the server-accepted operation.
+  If already executed with same content: return old result.
+  If not yet executed:
+    Verify current state, execution authority, and invariants.
+    Write ledger or business mutations.
+    Update summary records if any.
+    Record execution result under unique operation ID.
+    Write audit/outbox.
 COMMIT
-Sau đó mới ACK message.
+Only then ACK the message.
 ~~~
 
-Nếu transaction rollback, tác động và dấu vết hoàn tất đều rollback. Nếu commit thành công nhưng worker không nhận được xác nhận commit, lần xử lý sau tra cứu cùng operation ID để xác định kết quả.
+If the transaction rolls back, both the effect and the completion trail roll back. If the commit succeeds but the worker misses the commit confirmation, subsequent processing looks up the same operation ID to determine the outcome.
 
-Không thực hiện theo mẫu:
+Do not implement this pattern:
 
 ~~~text
 if not processed(operationId):
@@ -182,11 +182,11 @@ if not processed(operationId):
     markProcessed(operationId)
 ~~~
 
-Nếu ba thao tác không được bảo vệ bởi transaction và cơ chế cạnh tranh, hai worker đều có thể thấy “chưa xử lý” rồi cùng cộng tiền. Một unique constraint đặt sau tác động không nguyên tử cũng không hoàn tác được một lần gọi dịch vụ ngoài.
+If the three operations are not protected by a transaction and concurrency control, two workers can both see "not processed" and both credit the wallet. A unique constraint placed after a non-atomic effect cannot undo an external service call either.
 
-### 6.2. Ràng buộc dữ liệu là lớp bảo vệ cuối
+### 6.2. Data Constraints Are the Final Line of Defense
 
-Ví dụ bảng kết quả thực hiện:
+Example execution-result table:
 
 ~~~sql
 CREATE TABLE refund_execution (
@@ -201,15 +201,15 @@ CREATE TABLE refund_execution (
 );
 ~~~
 
-Khóa chính khẳng định một yêu cầu hoàn trong một tenant chỉ có một kết quả thực hiện được ghi nhận. Ledger và dữ liệu liên quan cũng cần ràng buộc phù hợp với mô hình của hệ thống.
+The primary key asserts that a refund request within a tenant has only one recorded execution result. The ledger and related tables also need constraints matching the system's model.
 
-Ràng buộc duy nhất phải được dùng cùng transaction chứa tác động. Không diễn giải mọi lỗi unique constraint là thành công: cần xác định đúng ràng buộc bị vi phạm, rollback phần đang làm nếu cần, đọc kết quả đã commit và đối chiếu nội dung. Nếu worker cạnh tranh chưa commit hoặc đã rollback, phải xử lý theo trạng thái thực tế của cơ sở dữ liệu.
+Unique constraints must be used inside the same transaction containing the effect. Do not interpret every unique constraint error as success: identify the exact violated constraint, roll back in-progress work if needed, read the committed result, and compare contents. If a competing worker has not yet committed or rolled back, handle according to actual database state.
 
-Không chỉ đọc từ replica có thể trễ rồi kết luận operation chưa thực hiện. Quyết định tạo tác động cần dựa trên nguồn dữ liệu và cơ chế nhất quán đủ mạnh để thực thi ràng buộc.
+Do not read only from a potentially lagging replica and conclude an operation has not executed. Effect-creation decisions must rely on data sources and consistency guarantees strong enough to enforce the constraints.
 
-### 6.3. Fingerprint phải ràng buộc đúng nội dung
+### 6.3. Fingerprints Must Bind the Right Content
 
-Một operation ID chỉ được gắn với một ý nghĩa nghiệp vụ. Fingerprint có thể dựa trên biểu diễn chuẩn hóa của:
+One operation ID must map to only one business meaning. A fingerprint can be computed from a canonical representation of:
 
 ~~~text
 schema_version
@@ -222,15 +222,15 @@ currency
 operation_type
 ~~~
 
-Nếu cùng operation ID xuất hiện với số tiền, ví nhận hoặc loại nghiệp vụ khác, phải từ chối xung đột, không dùng kết quả cũ cho lệnh mới.
+If the same operation ID appears with a different amount, recipient wallet, or business type, reject as a conflict—never return the old result for the new command.
 
-Không đưa attempt ID, thời điểm retry hoặc trace ID vào fingerprint nghiệp vụ, vì chúng thay đổi hợp lệ giữa các lần thử. Cũng không hash JSON tùy ý mà bỏ qua khác biệt về thứ tự field, biểu diễn số hoặc giá trị mặc định.
+Do not include attempt ID, retry timestamp, or trace ID in the business fingerprint, since they validly change between attempts. Also do not hash arbitrary JSON ignoring field order, numeric formatting, or default values.
 
-Fingerprint giúp phát hiện nội dung không khớp; nó không chứng minh người gửi có quyền. Phải xác minh nguồn lệnh và đọc dữ liệu operation đáng tin ở server.
+Fingerprints detect content mismatches; they do not prove the sender is authorized. You must verify command origin and read trusted operation data on the server.
 
-### 6.4. Pseudocode Java: hoàn vào ví nội bộ
+### 6.4. Java Pseudocode: Internal Wallet Refund
 
-Ví dụ sau giả định refund request đã được tạo và phê duyệt đúng quy trình. Message chỉ mang ID để worker tải lại dữ liệu; số tiền và ví nhận không được tin trực tiếp từ message. Các repository, ledger, số dư, kết quả thực hiện và outbox dùng cùng transaction.
+The following example assumes the refund request was created and approved properly. The message carries only IDs so the worker reloads the data; amounts and recipient wallets are never trusted directly from the message. Repositories, ledger, balances, execution results, and outbox share the same transaction.
 
 ~~~java
 ExecutionResult executeRefund(
@@ -239,12 +239,12 @@ ExecutionResult executeRefund(
 
     validateMessageShape(message);
 
-    // transaction() chỉ trả kết quả thành công sau khi commit hoàn tất.
+    // transaction() returns success only after commit completes.
     return database.transaction(tx -> {
         RefundRequest request = refundRequests.lockById(
                 tx, message.tenantId(), message.refundRequestId());
 
-        // Kiểm tra worker, tenant và ràng buộc message với operation bền vững.
+        // Verify worker, tenant, and message binding to durable operation.
         commandPolicy.requireTrustedReference(worker, message, request);
 
         String fingerprint = fingerprintOfCanonicalRequest(request);
@@ -257,7 +257,7 @@ ExecutionResult executeRefund(
             return completed.storedResult();
         }
 
-        // Chỉ xét điều kiện tạo tác động mới sau khi loại nhánh đã hoàn tất.
+        // Check conditions for creating a new effect only after ruling out already completed.
         executionPolicy.requireExecutableNow(worker, request);
         request.requireApprovedAndNotCancelled();
 
@@ -291,86 +291,86 @@ ExecutionResult executeRefund(
 }
 ~~~
 
-Mã giả tập trung vào phần tạo tác động nguyên tử. Khi triển khai còn cần:
+The pseudocode focuses on atomic effect creation. Implementation also requires:
 
-- Trật tự khóa thống nhất giữa các luồng và cách xử lý deadlock hoặc xung đột đồng thời.
-- Kiểm tra kiểu tiền, tràn số, tiền tệ và giới hạn nghiệp vụ.
-- Ràng buộc duy nhất trên operation và các bản ghi ledger liên quan.
-- Ngữ nghĩa của phần tiền đã giữ chỗ nếu phê duyệt đồng thời giữ hạn mức.
-- Chính sách thực thi đối với operation bị hủy, hết thời hạn hoặc bị thu hồi quyền.
-- Cơ chế claim job và cập nhật trạng thái job không cho attempt cũ ghi đè attempt mới.
+- Consistent lock ordering across flows and handling for deadlocks or concurrency conflicts.
+- Validation of money types, overflow, currency, and business limits.
+- Unique constraints on operations and related ledger entries.
+- Reservation semantics if approval simultaneously holds limit capacity.
+- Execution policies for cancelled, expired, or permission-revoked operations.
+- Job claim and state update mechanisms preventing old attempts from overwriting newer attempts.
 
-Ở ví dụ này, request đã hoàn tất được nhận diện trước khi kiểm tra lại trạng thái `APPROVED`. Nếu bắt mọi lần retry phải thấy request còn `APPROVED`, một operation đã chuyển sang `EXECUTED` sẽ bị coi là lỗi dù đang xử lý đúng bản sao của nó.
+In this example, already-completed requests are recognized before re-checking `APPROVED` status. Requiring every retry to still see `APPROVED` would cause an already-`EXECUTED` operation to error out even when handling a legitimate duplicate delivery.
 
-Điều đó không có nghĩa được bỏ kiểm soát truy cập khi trả dữ liệu kết quả cho người dùng. Worker nội bộ và API cho người dùng có ranh giới quyền khác nhau; API đọc kết quả vẫn phải xác minh quyền hiện tại.
+That does not mean skipping access control when returning result data to users. Internal workers and user-facing APIs have different permission boundaries; result-reading APIs must still verify current permissions.
 
-### 6.5. Transactional outbox cho bước tiếp theo
+### 6.5. Transactional Outbox for Next Steps
 
-Giả sử sau khi cộng ví cần phát sự kiện để gửi thông báo. Nếu commit tiền rồi mới publish message, worker có thể chết giữa hai bước và làm mất thông báo. Nếu publish trước commit, dịch vụ thông báo có thể nói “đã hoàn tiền” trong khi transaction bị rollback.
+Suppose an event must be published to send a notification after crediting the wallet. If you commit funds and then publish the message, the worker can die between steps and drop the notification. If you publish before commit, the notification service might report "refunded" while the transaction rolls back.
 
-Ghi outbox cùng transaction giải quyết khoảng hở giữa thay đổi nội bộ và ý định phát sự kiện. Relay chuyển các hàng đã commit và có thể chuyển lại khi mất xác nhận.
+Writing the outbox in the same transaction closes the gap between internal mutations and the intent to emit an event. A relay dispatches committed rows and may resend when acknowledgement is lost.
 
-Consumer vẫn cần xử lý bản sao. Một hàng outbox duy nhất không bảo đảm message chỉ đến một lần, cũng không làm tác động của consumer tự trở nên idempotent.
+Consumers still need to handle duplicates. A single outbox row does not guarantee a message arrives only once, nor does it automatically make consumer effects idempotent.
 
-## 7. Tác động bên ngoài cần chiến lược riêng
+## 7. External Effects Need a Dedicated Strategy
 
-### 7.1. Không giữ transaction mở để hy vọng bao phủ HTTP
+### 7.1. Never Hold Transactions Open Hoping to Cover HTTP
 
-Transaction database nội bộ không rollback được một lần hoàn tiền đã thành công ở dịch vụ thanh toán. Giữ khóa database trong khi chờ HTTP còn kéo dài thời gian chiếm khóa và có thể gây nghẽn hệ thống.
+An internal database transaction cannot roll back a refund that already succeeded at a payment service. Holding database locks while waiting on HTTP also prolongs lock duration and can cause system bottlenecks.
 
-Một luồng phù hợp hơn:
+A better flow:
 
-1. Ghi operation và ý định gửi lệnh ra ngoài một cách bền vững.
-2. Dùng operation/step key ổn định khi gọi hệ thống ngoài.
-3. Ghi lại tham chiếu giao dịch ngoài và kết quả đã xác minh.
-4. Khi kết quả chưa rõ, đối chiếu theo cùng key hoặc tham chiếu, không tạo operation mới.
-5. Chỉ thực hiện các bước phụ thuộc sau khi có mức xác nhận mà nghiệp vụ yêu cầu.
+1. Durably persist the operation and the intent to dispatch externally.
+2. Use a stable operation/step key when calling the external system.
+3. Record the external transaction reference and verified outcome.
+4. When the outcome is uncertain, reconcile using the same key or reference rather than creating a new operation.
+5. Execute dependent steps only after obtaining the level of confirmation required by the business.
 
-Nếu hệ thống ngoài có idempotency, cần hiểu phạm vi khóa, thời gian giữ khóa, điều kiện so khớp payload và cách truy vấn trạng thái của chính hệ thống đó. Không giả định một khóa sẽ có hiệu lực vô hạn.
+If the external system supports idempotency, understand its key scope, key retention period, payload-matching rules, and status-query APIs. Never assume a key stays valid forever.
 
-### 7.2. Luồng minh họa khi mất response
+### 7.2. Illustrative Flow for Lost Responses
 
 ~~~mermaid
 sequenceDiagram
     participant W as Worker
-    participant DB as Database nội bộ
-    participant P as Dịch vụ thanh toán
+    participant DB as Internal Database
+    participant P as Payment Service
 
-    W->>DB: Đọc operation và key bền vững
-    W->>P: Hoàn tiền với key của operation
-    P->>P: Thực hiện hoặc tìm kết quả cùng key
-    P--xW: Response bị mất
-    W->>DB: Ghi trạng thái cần đối chiếu
-    W->>P: Tra cứu trạng thái theo key/tham chiếu
-    P-->>W: Kết quả đủ tin cậy
-    W->>DB: Ghi kết quả và bước tiếp theo
+    W->>DB: Read operation and durable key
+    W->>P: Refund with operation key
+    P->>P: Execute or find result for same key
+    P--xW: Response lost
+    W->>DB: Record state requiring reconciliation
+    W->>P: Query status by key/reference
+    P-->>W: Sufficiently reliable result
+    W->>DB: Record result and next step
 ~~~
 
-Nếu worker chết trước khi ghi trạng thái cần đối chiếu, bộ phục hồi phải có thể nhận ra operation đang gửi dở từ dữ liệu đã lưu trước lời gọi ngoài. Không để key chỉ tồn tại trong bộ nhớ của attempt đã chết.
+If the worker dies before recording the reconciliation-needed state, recovery must be able to identify the in-flight operation from data saved before the external call. Never keep the key only in memory of a dead attempt.
 
-Nếu hệ thống ngoài không hỗ trợ idempotency hoặc tra cứu đáng tin, không thể bảo đảm an toàn chỉ bằng vòng lặp retry phía client. Cần cơ chế đối chiếu khác, giới hạn retry tự động hoặc bước xử lý thủ công theo mức rủi ro của nghiệp vụ.
+If the external system lacks reliable idempotency or status lookup, safety cannot be guaranteed solely via client-side retry loops. You need alternative reconciliation mechanisms, limits on automatic retries, or manual intervention based on business risk.
 
-### 7.3. Một job có nhiều tác động
+### 7.3. One Job with Multiple Effects
 
-Một job làm lần lượt:
+A job performing sequentially:
 
 ~~~text
-Hoàn tiền -> cộng lại điểm -> gửi email
+Refund money -> restore points -> send email
 ~~~
 
-Nếu email thất bại, không được chạy lại toàn bộ đoạn code và hoàn tiền thêm lần nữa. Mỗi bước cần trạng thái, khóa tác động và điều kiện chuyển bước riêng.
+If the email fails, do not re-run the entire code block and refund money a second time. Each step needs its own status, effect key, and step-transition conditions.
 
-Bước bù trừ trong saga cũng phải có operation ID và tính an toàn khi retry. Bù trừ là một hành động nghiệp vụ mới có quy tắc riêng; không phải phép rollback tuyệt đối xóa mọi tác động ngoài hệ thống.
+Compensating steps in a saga also need operation IDs and retry safety. Compensation is a new business action with its own rules; it is not an absolute rollback erasing all external effects.
 
-Với email hoặc SMS, có thể chấp nhận mức bảo đảm khác với tiền, nhưng cần định nghĩa rõ. Việc ghi “đã gửi” trước khi gọi nhà cung cấp có thể làm mất thông báo; ghi sau lời gọi có thể tạo gửi trùng khi mất response. Chọn cơ chế chống trùng, tra cứu hoặc chấp nhận bản sao dựa trên khả năng nhà cung cấp và yêu cầu sản phẩm.
+For emails or SMS, different delivery guarantees than money may be acceptable, but they must be explicitly defined. Recording "sent" before calling the provider can lose notifications; recording after the call can create duplicates on lost responses. Choose deduplication, lookup, or duplicate tolerance based on provider capabilities and product requirements.
 
-## 8. Claim, lease và fencing không thay thế idempotency
+## 8. Claims, Leases, and Fencing Do Not Replace Idempotency
 
-### 8.1. Claim phải là thao tác nguyên tử
+### 8.1. Claiming Must Be Atomic
 
-Mẫu “đọc job chưa chạy rồi đánh dấu đang chạy” có thể để hai worker cùng nhận job. Cần claim bằng cơ chế nguyên tử, chẳng hạn cập nhật có điều kiện hoặc khóa phù hợp với cơ sở dữ liệu.
+A "read unstarted job then mark running" pattern allows two workers to claim the same job. Claim using an atomic mechanism, such as conditional updates or appropriate database locks.
 
-Một claim có thể ghi:
+A claim may record:
 
 ~~~text
 job_id
@@ -380,218 +380,218 @@ claim_version
 attempt_id
 ~~~
 
-Chỉ attempt đang sở hữu claim hợp lệ được gia hạn lease hoặc cập nhật trạng thái điều phối tương ứng. Khi cập nhật, dùng điều kiện như `job_id + claim_version + lease_owner`, không chỉ `job_id`.
+Only the attempt holding the valid claim may renew the lease or update corresponding orchestration state. When updating, filter by conditions like `job_id + claim_version + lease_owner`, not merely `job_id`.
 
-### 8.2. Lease hết hạn không làm worker cũ dừng chạy
+### 8.2. Lease Expiration Does Not Stop an Old Worker
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: Worker A nhận claim version 10.
-T1: A bị pause lâu hoặc mất kết nối.
-T2: Lease hết hạn; B nhận claim version 11.
-T3: A tiếp tục chạy.
+T0: Worker A acquires claim version 10.
+T1: A pauses for a long time or loses connectivity.
+T2: Lease expires; B acquires claim version 11.
+T3: A resumes running.
 ~~~
 
-Nếu chỉ dựa vào lease, A và B có thể cùng tạo tác động. Heartbeat giúp phát hiện và giảm khả năng chồng lấn, nhưng không phải bằng chứng rằng worker cũ đã ngừng.
+If relying solely on leases, A and B can both produce effects. Heartbeats help detect issues and reduce overlap probability, but they are not proof that the old worker stopped.
 
-Với tác động trong database, phải kết hợp kiểm tra quyền sở hữu hiện hành ở transaction thích hợp và ràng buộc chống trùng theo operation. Với hệ thống ngoài, dùng khóa tác động ổn định hoặc cơ chế được bên nhận thực thi.
+For database effects, combine live ownership verification in the appropriate transaction with operation-level deduplication constraints. For external systems, use stable effect keys or mechanisms enforced by the receiver.
 
-### 8.3. Fencing cần được nơi tạo tác động kiểm tra
+### 8.3. Fencing Must Be Checked Where Effects Are Created
 
-Fencing token là số phiên bản tăng dần dùng để phát hiện người giữ quyền cũ. Nó chỉ có tác dụng khi nơi nhận thao tác kiểm tra token theo đúng phạm vi tài nguyên và từ chối token cũ theo thiết kế.
+A fencing token is a monotonically increasing version number used to detect stale holders of authority. It works only when the target receiving the operation validates the token within the right resource scope and rejects stale tokens by design.
 
-Chỉ ghi token vào log hoặc message không tạo ra khả năng fencing. Token tăng theo từng job cũng không tự sắp thứ tự hai job khác nhau cùng ghi một tài nguyên.
+Merely logging the token or placing it in a message does not create fencing. A per-job incrementing token also does not automatically order two different jobs writing to the same resource.
 
-Cần định nghĩa cơ chế đăng ký hoặc ghi nhận token mới, mốc có hiệu lực và ràng buộc với tài nguyên đích. Đừng suy ra rằng cứ cấp token mới ở scheduler là hệ thống ngoài đã biết để chặn token cũ.
+Define how new tokens are registered or recorded, when they take effect, and how they bind to the target resource. Never assume that issuing a new token in the scheduler automatically teaches an external system to block the old token.
 
-Fencing bảo vệ trước worker lỗi thời; idempotency bảo vệ trước thực hiện trùng một tác động. Một hệ thống có thể cần cả hai.
+Fencing protects against stale workers; idempotency protects against duplicate execution of an effect. A system may need both.
 
-### 8.4. Attempt cũ không được ghi đè kết quả mới
+### 8.4. Stale Attempts Must Not Overwrite Newer Results
 
-Sau khi B đã hoàn tất, A không được đặt job về `RETRY_WAIT` vì nó vừa nhận timeout từ một lời gọi cũ. Cập nhật trạng thái phải kiểm tra claim version và state transition được phép.
+After B has already succeeded, A must not set the job back to `RETRY_WAIT` just because it timed out on an old call. Status updates must check claim version and allowed state transitions.
 
-Nếu cập nhật claim bị từ chối, attempt cũ dừng điều phối tiếp theo. Tuy nhiên, vẫn phải xác định tác động nó có thể đã gửi đi; mất quyền cập nhật trạng thái không làm tác động bên ngoài tự biến mất.
+If a claim update is rejected, the stale attempt stops further orchestration. However, you must still determine what effect it may have dispatched; losing permission to update job status does not make an external effect disappear.
 
-## 9. Chính sách retry: phân loại trước, lên lịch sau
+## 9. Retry Policy: Classify First, Schedule Second
 
-### 9.1. Ba câu hỏi độc lập
+### 9.1. Three Independent Questions
 
-Trước khi retry, cần phân biệt:
+Before retrying, distinguish:
 
-1. **Lỗi có thể hết sau một thời gian không?**
-2. **Thử lại có an toàn về tác động không?**
-3. **Operation còn được phép thực hiện tại thời điểm này không?**
+1. **Can the error resolve over time?**
+2. **Is retrying safe with respect to effects?**
+3. **Is the operation still permitted to execute at this time?**
 
-Một lỗi mạng có thể là tạm thời nhưng tác động hoàn tiền đang chưa rõ. Ngược lại, một transaction bị database xác nhận rollback có thể thử lại phần transaction nếu operation vẫn hợp lệ.
+A network error may be transient while the refund effect is uncertain. Conversely, a transaction confirmed rolled back by the database can be retried in full if the operation remains valid.
 
-| Loại kết quả | Hướng xử lý |
+| Result Category | Handling Direction |
 | --- | --- |
-| Dữ liệu sai định dạng hoặc schema không hỗ trợ | Dừng hoặc cách ly message; không retry vô hạn |
-| Thiếu phê duyệt, sai tenant, sai người nhận | Từ chối; chỉ thay đổi qua quy trình nghiệp vụ có quyền |
-| Hết hạn thực thi hoặc trạng thái không còn cho phép | Kết thúc/hủy theo chính sách, không tự vượt điều kiện |
-| Deadlock hoặc xung đột được xác nhận rollback | Có thể retry toàn transaction trong giới hạn |
-| Dịch vụ phụ thuộc tạm thời không khả dụng | Backoff nếu operation vẫn an toàn để thử lại |
-| Timeout khi tạo tác động ngoài hệ thống | Đối chiếu hoặc thử lại cùng key theo bảo đảm của bên nhận |
-| Lỗi lập trình lặp lại với cùng dữ liệu | Cách ly và xử lý nguyên nhân; retry dày chỉ tăng tải |
-| Đã có kết quả cùng operation và nội dung khớp | Dùng kết quả cũ, không tạo tác động mới |
+| Malformed data or unsupported schema | Stop or quarantine message; do not retry indefinitely |
+| Missing approval, wrong tenant, wrong recipient | Reject; change only via authorized business workflow |
+| Execution expired or state no longer permitted | Terminate/cancel per policy; do not bypass conditions |
+| Deadlock or conflict confirmed rolled back | May retry entire transaction within limits |
+| Dependent service temporarily unavailable | Backoff if operation remains safe to retry |
+| Timeout during external effect creation | Reconcile or retry with the same key per receiver guarantees |
+| Repeated programming bug on same data | Quarantine and fix root cause; aggressive retries only add load |
+| Existing result for same operation and matching content | Return existing result; do not create a new effect |
 
-Không ánh xạ máy móc mọi HTTP 5xx thành “chắc chắn chưa làm”. Một server có thể tạo tác động rồi lỗi khi dựng response. Tương tự, mã HTTP không thay thế hợp đồng nghiệp vụ về trạng thái cuối.
+Do not mechanically map every HTTP 5xx to "definitely not executed." A server can create the effect and fail while serializing the response. Likewise, HTTP codes do not replace the business contract for terminal states.
 
-### 9.2. Backoff có jitter
+### 9.2. Backoff with Jitter
 
-Một chính sách minh họa:
+An illustrative policy:
 
 ~~~text
 cap(n) = min(max_delay, base_delay * 2^(n - 1))
 delay(n) = random_uniform(0, cap(n))
 ~~~
 
-Trong đó `n = 1` là lần retry đầu tiên sau lần xử lý ban đầu. Ví dụ `base_delay = 1 giây`, `max_delay = 60 giây` chỉ là các giá trị minh họa; thực tế phải phù hợp với thời gian xử lý và giới hạn dịch vụ.
+Where `n = 1` is the first retry after the initial attempt. Examples like `base_delay = 1 second` and `max_delay = 60 seconds` are purely illustrative; real values must suit processing times and service limits.
 
-Jitter làm các worker giãn thời điểm thử lại. Backoff giảm áp lực lên hệ thống phụ thuộc; cả hai không sửa được lỗi cộng tiền trùng.
+Jitter spreads out worker retry times. Backoff reduces pressure on dependent services; neither fixes duplicate-credit bugs.
 
-Nếu bên nhận yêu cầu thời gian chờ tối thiểu hợp lệ, lịch retry phải tôn trọng mốc đó. Đồng thời giới hạn phép tính để tránh tràn số khi attempt count lớn.
+If the receiver requires a valid minimum wait time, the retry schedule must honor that bound. Also bound calculations to prevent integer overflow when attempt counts grow large.
 
-### 9.3. Giới hạn theo nhiều chiều
+### 9.3. Multi-Dimensional Limits
 
-Nên định nghĩa rõ:
+Define explicitly:
 
-- Số attempt tối đa, bao gồm hay không bao gồm lần đầu.
-- Tổng thời gian hoặc deadline của operation.
-- Thời gian tối đa cho mỗi lần gọi.
-- Số job đồng thời theo dịch vụ phụ thuộc, tenant hoặc loại nghiệp vụ.
-- Retry budget để một đợt sự cố không tiêu thụ toàn bộ tài nguyên.
-- Cách xử lý operation đã hết budget nhưng kết quả bên ngoài vẫn chưa rõ.
+- Maximum attempts, whether inclusive or exclusive of the initial try.
+- Total duration or deadline of the operation.
+- Maximum duration per individual call.
+- Concurrency limits per dependent service, tenant, or business type.
+- Retry budget so an outage does not consume all resources.
+- How to handle operations that exhaust their budget while external outcomes remain unknown.
 
-Một chuỗi ba tầng đều retry ba lần có thể khuếch đại số lần gọi tới tầng sâu. Cần phối hợp các tầng, thay vì bật retry độc lập ở HTTP client, service và worker mà không tính tổng.
+A three-layer chain each retrying three times can amplify calls to deep layers. Coordinate across layers rather than enabling independent retries in the HTTP client, service, and worker without accounting for the multiplier.
 
-Không giữ thread ngủ lâu chỉ để chờ retry nếu nền tảng có cơ chế lịch bền vững. Lưu `next_attempt_at` hoặc dùng cơ chế delay thích hợp, để tiến trình khởi động lại vẫn tiếp tục được.
+Never keep a thread sleeping long durations to wait for retries when the platform offers durable scheduling. Store `next_attempt_at` or use proper delay queues so restarts resume cleanly.
 
-### 9.4. Poison message và dead-letter queue
+### 9.4. Poison Messages and Dead-Letter Queues
 
-Poison message là message gây lỗi lặp lại, chẳng hạn sai schema hoặc dữ liệu không thể xử lý. Đưa vào dead-letter queue giúp bảo vệ luồng xử lý chính, nhưng không giải quyết nguyên nhân hay chứng minh nghiệp vụ chưa tạo tác động.
+A poison message repeatedly fails—for instance due to invalid schemas or unprocessable data. Routing to a dead-letter queue protects the main processing flow, but does not fix the root cause or prove the business created no effect.
 
-Bản ghi cách ly cần có operation ID, lỗi đã phân loại, số attempt và trạng thái tác động đã biết. Tránh lưu nguyên payload chứa bí mật hoặc dữ liệu nhạy cảm chỉ để thuận tiện debug.
+Quarantine records should contain operation ID, categorized error, attempt count, and known effect status. Avoid dumping raw payloads containing secrets or sensitive data solely for debugging convenience.
 
-Nếu hết retry budget trong khi kết quả thanh toán chưa rõ, giữ trạng thái nghiệp vụ cần đối chiếu. Đừng đổi nó thành “thất bại chắc chắn” chỉ vì message đã vào DLQ.
+If the retry budget runs out while a payment outcome is unknown, keep the business state requiring reconciliation. Never convert it to "definitely failed" merely because the message landed in the DLQ.
 
-## 10. Giữ ranh giới quyền khi retry và replay
+## 10. Preserving Authority Boundaries During Retries and Replays
 
-### 10.1. Worker không trở thành người dùng toàn quyền
+### 10.1. Workers Do Not Become All-Powerful Users
 
-Worker thường có quyền kỹ thuật rộng để truy cập dữ liệu. Quyền đó không được dùng để bỏ qua phê duyệt, quyền theo đối tượng hoặc các bất biến mà API ban đầu phải tuân thủ.
+Workers often hold broad technical permissions to access data. Those permissions must not be used to bypass approvals, object-level permissions, or invariants that the initial API had to obey.
 
-Một message an toàn thường chỉ tham chiếu operation bền vững đã được server chấp nhận. Worker tải lại tenant, người nhận, số tiền, phiên bản chính sách và trạng thái từ nguồn đáng tin, đồng thời kiểm tra message đúng loại và đúng operation.
+A safe message usually only references a durable operation accepted by the server. The worker reloads tenant, recipient, amount, policy version, and state from trusted sources while verifying the message matches the right type and operation.
 
-Nếu payload cho phép đặt tên class, biểu thức, URL tùy ý hoặc câu lệnh động, retry có thể lặp lại một hành động nguy hiểm do người gửi kiểm soát. Chỉ hỗ trợ loại job và trường dữ liệu được cho phép; không biến queue thành công cụ thực thi tùy ý.
+If payloads allow specifying class names, expressions, arbitrary URLs, or dynamic statements, retries can repeat a dangerous sender-controlled action. Support only permitted job types and data fields; never turn a queue into an arbitrary execution engine.
 
-### 10.2. Quyền lúc chấp nhận và quyền lúc thực thi
+### 10.2. Acceptance-Time Authority vs. Execution-Time Authority
 
-Cần phân biệt hai mô hình:
+Distinguish two models:
 
-| Mô hình | Ví dụ | Điều phải quy định |
+| Model | Example | What Must Be Specified |
 | --- | --- | --- |
-| Tiếp tục cam kết đã được chấp nhận bền vững | Hoàn tiền đã duyệt và giữ hạn mức | Ai có thể hủy, thời hạn cam kết, trạng thái nào còn cho thực hiện |
-| Hành động mới cần quyền hiện tại | Job xuất dữ liệu nhạy cảm theo quyền truy cập hiện thời | Quyền và phạm vi phải được kiểm tra lại khi thực thi |
+| Continue a durably accepted commitment | Approved refund with reserved limit | Who can cancel, commitment expiration, which states still permit execution |
+| New action requiring current permissions | Sensitive data export using current access rights | Permissions and scope must be re-checked at execution time |
 
-Không mặc định “người tạo job mất quyền thì mọi việc cũ phải hủy”, cũng không mặc định “đã vào queue thì luôn được làm”. Chính sách của từng loại operation phải trả lời được điều này.
+Do not assume "when the creator loses permissions, all old work cancels," nor assume "once queued, it is always allowed." Each operation type's policy must answer this.
 
-Nếu operation được khởi tạo trong phiên impersonation, giữ cả người thao tác thật, effective subject và danh tính worker. Retry không được xóa dấu vết actor gốc hoặc mở rộng scope đã cấp.
+If an operation was initiated during an impersonation session, retain the real actor, effective subject, and worker identity. Retries must not erase the original actor trail or expand the granted scope.
 
-### 10.3. Replay thủ công là một hành động cần kiểm soát
+### 10.3. Manual Replays Are Controlled Actions
 
-Công cụ replay nên:
+A replay tool should:
 
-- Yêu cầu quyền theo loại job, tenant và mức nhạy cảm của nghiệp vụ.
-- Giữ nguyên operation ID và effect key khi tiếp tục cùng tác động.
-- Hiển thị trạng thái đã biết, lý do lỗi và kết quả đối chiếu trước khi chạy lại.
-- Ghi người yêu cầu replay, lý do, thời điểm và attempt mới.
-- Không cho sửa số tiền hoặc người nhận bằng cách chỉnh payload rồi giữ tên “retry”.
+- Require permissions by job type, tenant, and business sensitivity.
+- Preserve the same operation ID and effect key when continuing the same effect.
+- Display known state, failure reason, and reconciliation results before re-running.
+- Record the replay requester, reason, timestamp, and new attempt.
+- Disallow changing amounts or recipients by editing payloads under the name "retry."
 
-Nếu cần sửa nội dung nghiệp vụ, đó là thay đổi operation hoặc một operation mới qua quy trình có quyền, không phải retry nguyên trạng. Không cung cấp nút xóa bản ghi idempotency để ép job chạy lại như một lối xử lý thông thường.
+If business content needs modification, that is an operation amendment or a new operation through an authorized workflow, not an as-is retry. Never provide a "delete idempotency record" button to force jobs to re-run as a routine workaround.
 
-Quyền replay phải được kiểm tra ở server. Ẩn nút trên giao diện không ngăn người dùng gọi endpoint trực tiếp hoặc gửi lại yêu cầu cũ.
+Replay permissions must be enforced on the server. Hiding a UI button does not prevent users from calling the endpoint directly or replaying old requests.
 
-## 11. Dữ liệu thay đổi trong thời gian chờ retry
+## 11. Data Changing While Waiting for Retries
 
-Một job có thể chờ nhiều phút hoặc lâu hơn. Trong thời gian đó, đơn hàng bị hủy, tài khoản nhận bị khóa hoặc chính sách thực thi thay đổi.
+A job may wait for minutes or longer. Meanwhile, the order is cancelled, the recipient account is locked, or execution policies change.
 
-Cần tách hai nhóm dữ liệu:
+Separate two groups of data:
 
-- **Nội dung đã cam kết:** operation ID, số tiền đã duyệt, tiền tệ, người nhận và căn cứ phê duyệt. Retry không tự lấy payload mới để thay những giá trị này.
-- **Điều kiện phải còn đúng lúc tạo tác động:** trạng thái operation, quyền thực thi theo chính sách, hạn mức còn lại, tình trạng tài khoản và điều kiện chuyển trạng thái.
+- **Committed content:** operation ID, approved amount, currency, recipient, and approval basis. Retries never pull new payloads to alter these values.
+- **Conditions that must still hold at effect time:** operation state, execution authority under policy, remaining limits, account status, and state-transition rules.
 
-Ví dụ, job xử lý đơn hàng không được tự tính lại mức giá từ một tham số giá do client sửa trong message retry. Nhưng nó vẫn có thể phải từ chối nếu đơn đã bị hủy trước khi tác động được tạo.
+For example, an order-processing job must never recalculate prices from a price parameter altered by a client in a retry message. Yet it may still have to reject execution if the order was cancelled before the effect was created.
 
-Nếu có ràng buộc theo version, cần định nghĩa version nào thuộc nội dung cam kết và version nào chỉ phản ánh thay đổi đồng thời. Không đưa mọi version hiện tại vào khóa idempotency để biến một lần retry thành operation mới.
+If version constraints exist, define which versions belong to committed content and which merely reflect concurrent edits. Do not put every current version into the idempotency key and turn a retry into a brand-new operation.
 
-### 11.1. Race giữa hủy và thực thi
+### 11.1. Race Between Cancellation and Execution
 
-Nếu yêu cầu hủy và job cùng thao tác operation, cần khóa hoặc cập nhật có điều kiện để xác lập thứ tự:
+If a cancel request and a job act concurrently on an operation, use locking or conditional updates to establish ordering:
 
 ~~~text
-Nếu hủy có hiệu lực trước khi thực thi:
-  Worker không được tạo tác động mới.
+If cancellation takes effect before execution:
+  Worker must not create a new effect.
 
-Nếu thực thi đã commit trước khi hủy:
-  Hủy không được ghi như thể tác động chưa từng xảy ra.
-  Nếu được phép đảo tác động, tạo luồng bù trừ hoặc operation riêng.
+If execution committed before cancellation:
+  Cancellation must not be recorded as if the effect never occurred.
+  If reversal is allowed, create a separate compensation flow or operation.
 ~~~
 
-Với hệ thống ngoài, có thể còn khoảng thời gian chưa rõ kết quả. Ghi “đã yêu cầu hủy” khác với “đã hủy chắc chắn”; cần đối chiếu theo khả năng của bên nhận.
+With external systems, there may still be a window of uncertain outcome. Recording "cancellation requested" differs from "definitely cancelled"; reconcile according to the receiver's capabilities.
 
-## 12. Audit, giám sát và vòng đời dữ liệu chống trùng
+## 12. Auditing, Monitoring, and Deduplication Record Lifecycle
 
-### 12.1. Theo dõi attempt mà không nhân bản thành công nghiệp vụ
+### 12.1. Track Attempts Without Duplicating Business Success
 
-Mỗi attempt nên truy được:
+Each attempt should be traceable via:
 
 ~~~text
 operation_id, job_id, step
 attempt_id, claim_version, worker_id
-actor_id hoặc initiating_actor_id nếu có
+actor_id or initiating_actor_id if applicable
 tenant_id
 started_at, finished_at
 outcome, error_category, reason_code
 next_attempt_at
-external_reference nếu có
+external_reference if any
 ~~~
 
-Sự kiện `attempt.failed` không có nghĩa operation chắc chắn thất bại. Sự kiện `refund.executed` phải được gắn với tác động đã commit hoặc xác nhận nghiệp vụ đủ tin cậy.
+An `attempt.failed` event does not mean the operation definitely failed. A `refund.executed` event must tie to a committed effect or sufficiently reliable business confirmation.
 
-Một operation hoàn tiền có thể có ba attempt lỗi ở tầng mạng, một kết quả hoàn tiền thực tế và hai lần chuyển phát cùng sự kiện. Báo cáo tài chính phải dựa trên ledger và operation, không đếm số dòng log chứa từ “success”.
+A refund operation may have three network-failed attempts, one actual refund effect, and two deliveries of the same event. Financial reporting must rely on ledgers and operations, not on counting log lines containing the word "success."
 
-Không ghi credential, token nhà cung cấp, dữ liệu thẻ hoặc toàn bộ request vào audit. Chỉ lưu thông tin cần thiết để liên kết và điều tra.
+Never write credentials, provider tokens, card data, or full requests into audits. Store only what is needed for linkage and investigation.
 
-### 12.2. Những chỉ số hỗ trợ phát hiện rủi ro
+### 12.2. Metrics That Help Detect Risk
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 | --- | --- |
-| Số attempt trên mỗi operation | Có lỗi lặp lại hoặc vòng retry bất thường không? |
-| Tuổi job và thời gian chờ | Có operation bị treo hoặc hết deadline không? |
-| Số operation cần đối chiếu | Có nhiều kết quả bên ngoài đang chưa xác định không? |
-| Lease hết hạn, claim cạnh tranh | Có worker xử lý chậm hoặc cấu hình lease chưa phù hợp không? |
-| Xung đột fingerprint | Có client, công cụ replay hoặc producer đang đổi nội dung cùng key không? |
-| Số message vào DLQ | Có poison message hay lỗi hệ thống chưa xử lý không? |
-| Độ trễ outbox và lỗi consumer | Bước tiếp theo có đang thiếu sự kiện không? |
-| Tác động nghiệp vụ trên mỗi operation | Ràng buộc một tác động có bị phá vỡ không? |
+| Attempts per operation | Are there repeated failures or abnormal retry loops? |
+| Job age and wait time | Are operations stuck or exceeding deadlines? |
+| Operations awaiting reconciliation | Are many external outcomes remaining uncertain? |
+| Expired leases and claim contention | Are workers slow or lease settings misconfigured? |
+| Fingerprint conflicts | Are clients, replay tools, or producers altering content under the same key? |
+| Messages sent to DLQ | Are there poison messages or unhandled system bugs? |
+| Outbox lag and consumer errors | Are downstream steps missing events? |
+| Business effects per operation | Is the single-effect constraint ever being violated? |
 
-Idempotency hit thường là dấu hiệu cơ chế chống trùng đang hoạt động, không tự nó chứng minh có tấn công. Cần đặt trong ngữ cảnh tần suất, actor, tenant và loại nghiệp vụ.
+An idempotency hit usually indicates deduplication is working, not by itself proof of an attack. Evaluate it in context of frequency, actor, tenant, and business type.
 
-### 12.3. Không xóa dấu vết chống trùng quá sớm
+### 12.3. Do Not Expire Deduplication Trails Too Early
 
-Nếu bản ghi idempotency chỉ giữ một ngày nhưng job có thể được replay sau một tuần, operation cũ có thể bị thực hiện lại sau khi dấu vết đã hết hạn.
+If API keys are purged after one day yet brokers or admin tools can replay old data for a week, repeated requests can slip past expired deduplication records.
 
-Thời gian bảo vệ phải xét toàn bộ khả năng phát lại: broker, DLQ, backup, công cụ vận hành và thời hạn key của hệ thống ngoài. Cache idempotency ngắn hạn có thể phục vụ API, nhưng tác động tài chính thường cần ràng buộc nghiệp vụ bền vững hơn cache.
+Protection windows must consider all replay vectors: brokers, DLQs, backups, operational tools, and external system key lifetimes. Short-lived idempotency caches may serve APIs, but financial effects usually require business constraints more durable than caches.
 
-Nếu lưu trữ lạnh ledger hoặc kết quả cũ, cần giữ khả năng xác định operation đã thực hiện bằng một cơ chế thích hợp, chẳng hạn chỉ mục hoặc dấu vết chống trùng vẫn được thực thi khi replay. Không chỉ di chuyển dữ liệu ra khỏi nơi kiểm tra rồi coi như operation chưa có.
+When archiving ledgers or old results to cold storage, preserve the ability to determine executed operations through an appropriate mechanism, such as retaining enforced deduplication indexes or trails across replay windows. Do not simply move data out of the check path and treat the operation as non-existent.
 
-Đối chiếu định kỳ các operation với ledger, tham chiếu hệ thống ngoài và sự kiện hoàn tất. Không tự sửa số dư dựa trên một log thiếu; cần xác minh nguồn dữ liệu nghiệp vụ và nguyên nhân chênh lệch.
+Periodically reconcile operations against ledgers, external references, and completion events. Never manually patch balances based on incomplete logs; verify authoritative business sources and the cause of discrepancies.
 
-## 13. Ví dụ xuyên suốt: một lần hoàn tiền, ba attempt
+## 13. Running Example: One Refund, Three Attempts
 
-Một yêu cầu hoàn 100.000 đồng vào ví nội bộ đã được duyệt cho đơn hàng cụ thể:
+A request to refund 100,000 VND to an internal wallet has been approved for a specific order:
 
 ~~~text
 operation_id = refund-request-781
@@ -601,84 +601,84 @@ amount_minor = 100000
 currency     = VND
 ~~~
 
-Luồng xử lý:
+Execution flow:
 
-1. Attempt 1 mở transaction, kiểm tra phê duyệt, người nhận và số tiền còn được hoàn.
-2. Ledger, số dư, kết quả thực hiện và audit/outbox cùng commit.
-3. Worker chết trước khi gửi ACK.
-4. Attempt 2 nhận lại message, tải cùng operation từ database và tìm thấy kết quả đã commit.
-5. Worker đối chiếu fingerprint, không cộng thêm tiền, rồi thử ACK.
-6. Kết nối broker lại gặp lỗi, message được giao lần nữa.
-7. Attempt 3 vẫn dùng cùng operation, nhận kết quả cũ và ACK thành công.
+1. Attempt 1 opens a transaction and verifies approval, recipient, and remaining refundable amount.
+2. Ledger, balance, execution result, and audit/outbox commit together.
+3. Worker dies before sending ACK.
+4. Attempt 2 receives the redelivered message, loads the same operation from the database, and finds the committed result.
+5. Worker verifies the fingerprint, does not credit again, and tries to ACK.
+6. Broker connection fails again; the message is delivered once more.
+7. Attempt 3 still uses the same operation, receives the stored result, and successfully ACKs.
 
-Kết quả đúng:
+Correct result:
 
-- Ví chỉ tăng 100.000 đồng.
-- Có một tác động ghi có cho yêu cầu hoàn này.
-- Có thể có ba bản ghi attempt và nhiều bản sao chuyển phát sự kiện, nhưng sự kiện tác động giữ định danh ổn định.
-- Người điều tra truy được yêu cầu phê duyệt, actor khởi tạo và các lần xử lý.
+- The wallet increases by only 100,000 VND.
+- There is one credit effect for this refund request.
+- There may be three attempt records and multiple event deliveries, while the effect event keeps a stable identifier.
+- Investigators can trace the approval request, initiating actor, and processing attempts.
 
-Những nhánh tấn công hoặc sai triển khai cần bị chặn:
+Attack or misimplementation branches that must be blocked:
 
-- Thay wallet ID trong message retry để chuyển tiền sang ví khác.
-- Gửi cùng operation ID với số tiền lớn hơn.
-- Dùng operation ID mới để hoàn thêm khi đã hết hạn mức của đơn.
-- Replay một job bị hủy rồi bỏ qua kiểm tra trạng thái.
-- Xóa bản ghi chống trùng để ép hệ thống cộng tiền lại.
-- Dùng quyền worker để tự tạo một refund request thiếu phê duyệt.
+- Swapping wallet ID in a retry message to divert funds to another wallet.
+- Sending the same operation ID with a larger amount.
+- Using a new operation ID to refund extra after the order's limit is exhausted.
+- Replaying a cancelled job and skipping state checks.
+- Deleting deduplication records to force the system to credit again.
+- Using worker privileges to fabricate a refund request lacking approval.
 
-Nếu đây là hoàn tiền qua nhà cung cấp ngoài, các bước 4–5 phải dựa trên kết quả nội bộ đủ tin cậy hoặc quy trình tra cứu cùng key. Không suy ra đã hoàn hay chưa hoàn chỉ từ việc một bản ghi local chưa có trạng thái cuối.
+If this were a refund via an external provider, steps 4–5 must rely on sufficiently trusted internal results or a lookup workflow using the same key. Never infer whether a refund happened solely from a local record lacking a terminal state.
 
-## 14. Kiểm thử retry safety bằng cách tạo lỗi có chủ đích
+## 14. Testing Retry Safety via Deliberate Fault Injection
 
-Cần kiểm tra dữ liệu bền vững và tác động thực tế, không chỉ số lần gọi hàm hay response của worker.
+Tests must verify durable data and actual effects, not merely function call counts or worker responses.
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to Verify |
 | --- | --- |
-| Giao cùng message nhiều lần | Một tác động cho cùng operation, các attempt có thể khác nhau |
-| Hai message khác nhau cùng tham chiếu operation | Không tạo thêm tác động chỉ vì message ID khác |
-| Hai worker xử lý đồng thời | Ràng buộc transaction/unique giữ đúng kết quả và bất biến |
-| Lỗi sau khi sửa số dư nhưng trước khi ghi execution | Transaction rollback toàn bộ; không còn số dư thay đổi đơn lẻ |
-| Lỗi sau khi ghi execution nhưng trước commit | Không nhìn thấy kết quả hoàn tất từ bên ngoài transaction |
-| Commit thành công rồi mất ACK | Retry tìm kết quả cũ, không cộng tiền lại |
-| Mất xác nhận commit từ database | Xác định qua cùng operation ID, không tạo operation mới |
-| Timeout sau khi nhà cung cấp đã hoàn tiền | Đối chiếu hoặc dùng cùng key; không tạo lệnh hoàn mới |
-| Timeout khi request chưa tới nhà cung cấp | Có thể tiếp tục theo cơ chế an toàn, vẫn giữ key của tác động |
-| Worker cũ tiếp tục sau khi lease hết hạn | Không tạo tác động trùng hoặc ghi đè trạng thái của claim mới |
-| Cùng key nhưng payload khác | Từ chối xung đột, không dùng kết quả cũ cho nội dung mới |
-| Dùng key mới để vượt số tiền còn được hoàn | Bất biến tài chính chặn tác động |
-| Hai refund request khác nhau cùng tranh hạn mức | Tổng đã hoàn/giữ chỗ vẫn trong giới hạn theo mô hình nghiệp vụ |
-| Hủy đồng thời với thực thi | Kết quả theo thứ tự hiệu lực đã định nghĩa, không giả vờ đảo tác động |
-| Job thiếu phê duyệt hoặc sai tenant | Từ chối dù worker có quyền kỹ thuật truy cập database |
-| Retry sau khi quyền/ngữ cảnh thay đổi | Tuân thủ mô hình cam kết hoặc kiểm tra quyền hiện tại đã chọn |
-| Khôi phục job cũ sau khi cache idempotency hết hạn | Ràng buộc nghiệp vụ bền vững vẫn ngăn tác động trùng |
-| Replay từ DLQ | Giữ operation/effect key và có audit người yêu cầu |
-| Một bước thông báo thất bại sau khi tiền đã chuyển | Chỉ xử lý lại bước chưa hoàn tất; không chuyển tiền lần nữa |
-| Lỗi dữ liệu lặp lại | Dừng/cách ly đúng chính sách; không retry vô hạn |
-| Nhiều tenant cùng bị lỗi dịch vụ phụ thuộc | Retry budget và giới hạn đồng thời tránh một tenant chiếm hết tài nguyên |
-| Relay phát lại sự kiện | Consumer xử lý bản sao mà không nhân bản tác động nghiệp vụ |
+| Deliver same message multiple times | One effect for the same operation; attempts may vary |
+| Two different messages referencing same operation | No extra effect created merely due to different message IDs |
+| Two workers processing concurrently | Transaction/unique constraints preserve exact result and invariants |
+| Failure after updating balance, before writing execution | Entire transaction rolls back; no dangling balance mutation |
+| Failure after writing execution, before commit | Completed result is not visible outside the transaction |
+| Commit succeeds then ACK lost | Retry finds old result; does not credit again |
+| Lost commit confirmation from database | Resolved via the same operation ID; does not create a new operation |
+| Timeout after provider already refunded | Reconcile or use same key; do not create a new refund command |
+| Timeout before request reached provider | May continue safely while keeping the effect's key |
+| Old worker resumes after lease expires | Does not create duplicate effect or overwrite new claim's state |
+| Same key, different payload | Reject conflict; do not apply old result to new content |
+| New key used to exceed refundable amount | Financial invariant blocks the effect |
+| Two different refund requests racing for remaining limit | Total refunded/reserved stays within bounds per business model |
+| Cancellation concurrent with execution | Outcome matches defined precedence ordering; does not pretend to undo committed effects |
+| Job missing approval or wrong tenant | Rejected despite worker's technical database access |
+| Retry after permission/context changes | Follows chosen commitment model or live permission checks |
+| Recovering old job after idempotency cache expires | Durable business constraints still prevent duplicate effects |
+| Replay from DLQ | Preserves operation/effect key and audits requester |
+| Notification step fails after funds transferred | Retries only incomplete step; does not transfer money again |
+| Repeated data error | Stops/quarantines per policy; no infinite retry |
+| Multiple tenants hitting dependency failure | Retry budgets and concurrency limits stop one tenant from starving resources |
+| Relay redelivers events | Consumer handles duplicates without duplicating business effects |
 
-Với concurrency, dùng điểm đồng bộ để chủ động tạo hai worker đi qua các ranh giới kiểm tra/ghi. Một test chạy nhiều lần tuần tự không chứng minh an toàn khi có race.
+For concurrency, use synchronization points to deliberately drive two workers across check/write boundaries. A test run sequentially many times does not prove safety under races.
 
-Với transaction, kiểm tra dữ liệu sau commit hoặc rollback từ một kết nối độc lập. Đặc biệt kiểm tra ledger, số dư, execution và outbox có cùng tồn tại hoặc cùng không tồn tại theo thiết kế.
+For transactions, inspect data after commit or rollback from an independent connection. Specifically verify ledger, balance, execution, and outbox either coexist or are all absent as designed.
 
-Với hệ thống ngoài, dùng mô phỏng có thể tạo hai trường hợp khác nhau: “đã thực hiện nhưng mất response” và “chưa nhận request”. Nếu mọi timeout giả đều xảy ra trước tác động, test sẽ bỏ sót tình huống nguy hiểm nhất.
+For external systems, use mocks capable of producing both distinct cases: "executed but response lost" and "request never received." If all simulated timeouts occur before the effect, tests miss the most dangerous scenario.
 
-Với chính sách thời gian, dùng đồng hồ điều khiển được để kiểm tra deadline, lease và lịch retry. Điều này giúp xác minh ranh giới chính xác mà không phải chờ thời gian thực dài.
+For time-based policies, use controllable clocks to test deadlines, leases, and retry schedules. This verifies exact boundaries without long wall-clock waits.
 
-## 15. Tiêu chí hoàn thành thiết kế
+## 15. Design Completion Criteria
 
-Trước khi bật retry tự động cho một job nhạy cảm, cần xác định được:
+Before enabling automatic retries for a sensitive job, ensure:
 
-- Operation ID và khóa tác động ổn định qua mọi attempt, redelivery và replay.
-- Nội dung cam kết được ràng buộc với operation; thay payload không trở thành retry hợp lệ.
-- Bất biến về tiền, trạng thái, quyền và đối tượng được giữ dưới cạnh tranh.
-- Transaction bao phủ tác động nội bộ và dấu vết hoàn tất; lời gọi ngoài có cơ chế xác nhận riêng.
-- ACK, claim, lease và cập nhật trạng thái không khiến mất việc hoặc ghi đè kết quả mới.
-- Kết quả chưa xác định có đường đối chiếu, không bị diễn giải như chưa thực hiện.
-- Retry có phân loại lỗi, backoff, budget và điểm dừng cụ thể.
-- Replay thủ công có quyền, audit và không làm mất dấu vết chống trùng.
-- Dữ liệu chống trùng còn hiệu lực trong toàn bộ khoảng có thể phát lại công việc.
-- Các ranh giới lỗi quan trọng có cách kiểm thử được tác động nghiệp vụ thực tế.
+- Operation IDs and effect keys remain stable across all attempts, redeliveries, and replays.
+- Committed content is bound to the operation; altering payloads cannot become a valid retry.
+- Invariants over funds, states, permissions, and objects hold under concurrency.
+- Transactions cover internal effects and completion trails; external calls have dedicated confirmation mechanisms.
+- ACKs, claims, leases, and status updates neither drop work nor overwrite newer outcomes.
+- Uncertain outcomes have a reconciliation path and are never interpreted as unexecuted.
+- Retries have explicit error classification, backoff, budgets, and stopping criteria.
+- Manual replays enforce permissions, audit trails, and preserve deduplication records.
+- Deduplication data remains valid throughout the entire window in which work can be replayed.
+- Critical failure boundaries have tests verifying actual business effects.
 
-Retry chỉ nên được bật sau khi đã định nghĩa điều gì được phép lặp và điều gì chỉ được tạo tác động một lần. Trong bảo mật logic nghiệp vụ, khả năng phục hồi có giá trị khi nó giữ được các quy tắc về phê duyệt, quyền theo đối tượng, transaction và idempotency của operation.
+Retries should only be enabled after defining what may safely repeat and what must produce an effect only once. In business logic security, resilience has value when it preserves approvals, object-level permissions, transactions, and operation idempotency.

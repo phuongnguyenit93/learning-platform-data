@@ -1,31 +1,31 @@
-# Tính diện tích đa giác bằng tổng có hướng
+# Polygon Area via Signed Sum (Shoelace Formula)
 
-**Tính diện tích đa giác bằng tổng có hướng** (signed area, công thức **shoelace** hay **Gauss area formula**) là kỹ thuật hình học tính toán để tìm diện tích của một đa giác từ các tọa độ đỉnh theo thứ tự đi quanh đường biên. Không cần chia hình thành tam giác bằng một thuật toán triangulation riêng, và cũng không yêu cầu đa giác phải lồi.
+**Computing polygon area via signed sum** (the **shoelace** or **Gauss area formula**) is a computational geometry technique for finding a polygon's area from its ordered boundary vertex coordinates. There is no need to partition the shape with a separate triangulation algorithm, nor must the polygon be convex.
 
-Với các đỉnh P₀=(x₀,y₀), P₁=(x₁,y₁), ..., Pₙ₋₁=(xₙ₋₁,yₙ₋₁) được liệt kê theo đúng thứ tự trên đường biên, đặt Pₙ=P₀. Khi đó:
+Given vertices P₀=(x₀,y₀), P₁=(x₁,y₁), ..., Pₙ₋₁=(xₙ₋₁,yₙ₋₁) listed in order around the boundary, with Pₙ=P₀:
 
-**2A_s = Σ từ i=0 đến n−1 của (xᵢ·yᵢ₊₁ − xᵢ₊₁·yᵢ)**.
+**2A_s = Σ from i=0 to n−1 of (xᵢ·yᵢ₊₁ − xᵢ₊₁·yᵢ)**.
 
-Trong đó **A_s** là *diện tích có hướng*:
+Here **A_s** is the *signed area*:
 
-- Nếu đi các đỉnh theo **ngược chiều kim đồng hồ (CCW)** trong hệ tọa độ x sang phải, y hướng lên, A_s>0.
-- Nếu đi theo **chiều kim đồng hồ (CW)**, A_s<0.
-- Nếu đường biên là một **đa giác đơn** (không tự cắt), diện tích hình học là **|A_s|**.
-- Nếu đường đỉnh **tự cắt**, tổng có hướng vẫn tính được về mặt đại số, nhưng **|A_s| không nhất thiết là diện tích hợp hình học**. Có thể có các vùng được tính dấu trái nhau và triệt tiêu.
+- If vertices are traversed **counterclockwise (CCW)** in a coordinate system with x pointing right and y pointing up, A_s>0.
+- If traversed **clockwise (CW)**, A_s<0.
+- If the boundary is a **simple polygon** (non-self-intersecting), the geometric area is **|A_s|**.
+- If the vertex path **self-intersects**, the signed sum is still algebraically well-defined, yet **|A_s| is not necessarily the geometric union area**. Regions can receive opposite signs and cancel out.
 
-Vì công thức chỉ có một vòng lặp qua các cạnh, số phép toán tọa độ là **O(n)**. Đây là một công cụ cơ bản của nhóm **Hình học tính toán**, ứng dụng trong bài tính diện tích hình đất, nhận biết hướng polygon, xử lý vòng ngoài và lỗ, so sánh đa giác, bài toán lattice polygon và nhiều cấu trúc hình học.
+Because the formula requires only a single pass over the edges, the number of coordinate operations is **O(n)**. This is a foundational tool in **Computational Geometry**, applied to land parcel area measurement, polygon orientation detection, handling outer rings and holes, polygon comparison, lattice polygon problems, and many geometric structures.
 
-Bài học sẽ triển khai công thức, cách hiểu dấu của tích có hướng, ví dụ đa giác lồi và lõm, chứng minh từ tổng các cạnh, xử lý tọa độ âm và rất lớn, code **Java 17+ chính xác bằng BigInteger**, kiểm thử độc lập và những lỗi dễ mắc.
+This lesson develops the formula, explains cross-product signs, walks through convex and concave examples, proves correctness via edge summation and Green's theorem, handles negative and huge coordinates, provides **exact Java 17+ code using BigInteger**, covers independent oracles, and highlights common mistakes.
 
-## 1. Dữ liệu đầu vào: một chu trình đỉnh có thứ tự
+## 1. Input Data: An Ordered Vertex Cycle
 
-Một **đa giác** trong bài được cung cấp bằng dãy các đỉnh trên đường biên:
+In this lesson, a **polygon** is given as a sequence of vertices along its boundary:
 
 **P₀→P₁→...→Pₙ₋₁→P₀**.
 
-Hai đỉnh liên tiếp nối bằng một cạnh thẳng; cạnh cuối nối đỉnh cuối về đỉnh đầu. Thứ tự này là **một phần của dữ liệu**, không thể thay thế bằng một tập điểm không thứ tự.
+Consecutive vertices are connected by straight edges; the final edge connects the last vertex back to the first. This ordering is **part of the input** and cannot be replaced by an unordered point set.
 
-Ví dụ hình chữ nhật:
+Rectangle example:
 
 ~~~text
 P3 (0,3) ------- P2 (5,3)
@@ -36,136 +36,136 @@ P0 (0,0) ------- P1 (5,0)
 Order: P0 -> P1 -> P2 -> P3 -> P0
 ~~~
 
-Đây là chiều **CCW** trong mặt phẳng toán học: đi dọc cạnh dưới sang phải, lên cạnh phải, qua cạnh trên sang trái rồi xuống cạnh trái.
+This is **CCW** in the mathematical plane: right along the bottom edge, up the right edge, left along the top edge, and down the left edge.
 
-Nếu đảo thứ tự thành P₀→P₃→P₂→P₁→P₀, ta đi theo **CW**, và diện tích có hướng đổi dấu.
+Reversing the order to P₀→P₃→P₂→P₁→P₀ traverses **CW**, flipping the sign of the signed area.
 
-### Đa giác đơn và đa giác tự cắt
+### Simple Polygons vs. Self-Intersecting Polygons
 
-Một **đa giác đơn** có đường biên không tự cắt (trừ việc khép kín ở đỉnh đầu/cuối). Có thể có các đỉnh thẳng hàng hoặc cạnh có độ dài 0 do đỉnh lặp liên tiếp nếu cách biểu diễn cho phép, nhưng cần xác định rõ những trường hợp suy biến ấy.
+A **simple polygon** has a boundary that does not intersect itself (except closing at the first/last vertex). Collinear vertices or zero-length edges from consecutive duplicate vertices may appear if the representation allows them, though such degeneracies should be explicitly specified.
 
-Một dãy đỉnh bất kỳ vẫn có thể đưa vào công thức shoelace, nhưng nếu các cạnh giao nhau ở giữa hoặc các vòng lặp đè lên nhau, giá trị trả về mang nghĩa **tổng đại số có hướng** chứ không phải diện tích miền đơn nhất một cách tự động.
+Any vertex sequence can be fed into the shoelace formula, yet if edges cross in the middle or loops overlap, the returned value represents an **algebraic signed sum**, not automatically the area of a single enclosed region.
 
-**Điều kiện bắt buộc của đầu vào nếu muốn dùng |A_s| làm diện tích hình học:** danh sách đỉnh phải mô tả một đường biên đơn, với thứ tự đi quanh đa giác đúng.
+**Precondition on input if using |A_s| as geometric area:** the vertex list must describe a simple boundary in valid traversal order around the polygon.
 
-## 2. Tích có hướng của hai vector 2D
+## 2. 2D Cross Product of Two Vectors
 
-Với hai vector u=(uₓ,uᵧ), v=(vₓ,vᵧ), định nghĩa tích có hướng dạng vô hướng trong mặt phẳng:
+For two vectors u=(uₓ,uᵧ) and v=(vₓ,vᵧ), the scalar 2D cross product in the plane is:
 
 **cross(u,v)=uₓ·vᵧ−uᵧ·vₓ**.
 
-Đây là định thức:
+This is the determinant:
 
 ~~~text
 |u_x  u_y|
 |v_x  v_y| = u_x*v_y - u_y*v_x
 ~~~
 
-Trị tuyệt đối |cross(u,v)| bằng diện tích hình bình hành do hai vector tạo thành. Dấu cho biết hướng quay từ u sang v:
+The absolute value |cross(u,v)| equals the area of the parallelogram spanned by the two vectors. The sign indicates the turn direction from u to v:
 
-- cross>0: quay ngược chiều kim đồng hồ (CCW) với hệ y hướng lên.
-- cross<0: quay theo chiều kim đồng hồ (CW).
-- cross=0: hai vector thẳng hàng hoặc có vector bằng 0.
+- cross>0: counterclockwise turn (CCW) in a y-up coordinate system.
+- cross<0: clockwise turn (CW).
+- cross=0: collinear vectors or at least one zero vector.
 
-Đối với cạnh đi từ Pᵢ tới Pᵢ₊₁, shoelace cộng:
+For the edge from Pᵢ to Pᵢ₊₁, shoelace adds:
 
 **cross(Pᵢ,Pᵢ₊₁)=xᵢ·yᵢ₊₁−yᵢ·xᵢ₊₁**.
 
-Ở đây Pᵢ được xem là vector tọa độ tính từ gốc O=(0,0).
+Here Pᵢ is treated as a position vector from the origin O=(0,0).
 
-### Phân biệt hai dạng cross
+### Distinguishing Two Forms of Cross
 
-**cross(Pᵢ,Pᵢ₊₁)** là tích có hướng của **hai vector vị trí**, chính là số hạng trong shoelace.
+**cross(Pᵢ,Pᵢ₊₁)** is the cross product of **two position vectors**, which is the shoelace term.
 
-**cross(B−A,C−A)** là tích có hướng của **hai vector cạnh** xuất phát từ A, dùng để kiểm tra hướng quay của ba điểm A,B,C và diện tích tam giác ABC.
+**cross(B−A,C−A)** is the cross product of **two edge vectors** starting at A, used for three-point turn orientation and triangle ABC area.
 
-Hai biểu thức liên quan nhưng không giống nhau nếu thay điểm tùy ý. Không được vô tình viết sum cross(Pᵢ₊₁−Pᵢ, Pᵢ₊₂−Pᵢ₊₁) rồi coi đó là shoelace.
+The two expressions are related but not identical if points are substituted carelessly. Never accidentally write `sum cross(Pᵢ₊₁−Pᵢ, Pᵢ₊₂−Pᵢ₊₁)` and mistake it for shoelace.
 
-## 3. Công thức shoelace đầy đủ
+## 3. The Full Shoelace Formula
 
-Cho Pᵢ=(xᵢ,yᵢ), đặt Pₙ=P₀:
+Given Pᵢ=(xᵢ,yᵢ), with Pₙ=P₀:
 
 **S = Σᵢ (xᵢ·yᵢ₊₁−xᵢ₊₁·yᵢ)**.
 
-Khi đó:
+Then:
 
-**A_s=S/2** là diện tích có hướng.
+**A_s=S/2** is the signed area.
 
-Nếu polygon đơn:
+If the polygon is simple:
 
-**A=|S|/2** là diện tích hình học không âm.
+**A=|S|/2** is the non-negative geometric area.
 
-Viết hai tổng riêng:
+Written as two separate sums:
 
 **S=(x₀y₁+x₁y₂+...+xₙ₋₁y₀) − (y₀x₁+y₁x₂+...+yₙ₋₁x₀)**.
 
-Đây là cách viết gợi hình “dây giày” (shoelace): nhân chéo các tọa độ liên tiếp trong hai chiều, lấy hiệu rồi chia đôi.
+This motivates the name "shoelace": cross-multiplying consecutive coordinates in two directions, subtracting, and dividing by two.
 
-### Không cần đóng vòng bằng cách ghi lại điểm đầu
+### No Need to Close the Loop by Repeating the First Point
 
-Có hai cách phổ biến:
+Two common conventions exist:
 
-- Lưu n đỉnh, dùng **next=(i+1)%n**.
-- Lưu n+1 đỉnh, trong đó Pₙ=P₀, rồi duyệt i=0..n−1.
+- Store n vertices and use **next=(i+1)%n**.
+- Store n+1 vertices with Pₙ=P₀ and loop i=0..n−1.
 
-Không được **vừa tự thêm điểm đầu vừa quên điều kiện vòng lặp**, dẫn tới đọc ngoài mảng. Trong Java demo, danh sách có thể chứa điểm đầu lặp lại; cạnh cuối từ P₀ tới chính P₀ sẽ có cross=0 nên không làm thay đổi kết quả. Tuy vậy, cách nên dùng là chỉ lưu **n đỉnh độc lập** rồi dùng modulo để khép kín.
+Do not **both append the first point and mismanage the loop bound**, causing out-of-bounds reads. In the Java demo, a list may repeat the first vertex at the end; the closing edge from P₀ to P₀ contributes cross=0 and does not alter the result. Still, the cleaner convention is storing **n distinct vertices** and closing with modulo.
 
-### Vì sao gọi là “tổng có hướng”?
+### Why Is It Called a "Signed Sum"?
 
-Với mỗi cạnh, cross có thể dương, âm hoặc 0. Ta cộng **đúng dấu của từng hạng**, không lấy trị tuyệt đối từng cross. Các phần đóng góp có thể triệt tiêu nhau, và chính sự triệt tiêu phù hợp này tạo ra diện tích đa giác lõm hoặc polygon quay theo CW.
+For each edge, cross can be positive, negative, or 0. We sum **the signed terms directly**, never taking absolute values term by term. Contributions cancel out, and that exact cancellation handles concave polygons and CW traversals.
 
-## 4. Ví dụ tam giác: tính từng số hạng
+## 4. Triangle Example: Term-by-Term Calculation
 
-Tam giác có các đỉnh:
+Triangle with vertices:
 
 **P₀=(0,0), P₁=(4,0), P₂=(0,3)**.
 
-Thứ tự P₀→P₁→P₂ là CCW.
+The order P₀→P₁→P₂ is CCW.
 
-| Cạnh | xᵢ·yᵢ₊₁ | yᵢ·xᵢ₊₁ | Cross |
+| Edge | xᵢ·yᵢ₊₁ | yᵢ·xᵢ₊₁ | Cross |
 | --- | ---: | ---: | ---: |
 | (0,0)→(4,0) | 0 | 0 | 0 |
 | (4,0)→(0,3) | 12 | 0 | +12 |
 | (0,3)→(0,0) | 0 | 0 | 0 |
-| **Tổng** | 12 | 0 | **12** |
+| **Sum** | 12 | 0 | **12** |
 
-Vậy:
+Thus:
 
 **S=12**, **A_s=12/2=6**, **A=6**.
 
-Điều này khớp công thức diện tích tam giác đáy 4, cao 3:
+This matches the triangle area formula with base 4 and height 3:
 
 **A=(4·3)/2=6**.
 
-Nếu liệt kê theo chiều ngược lại P₂→P₁→P₀, ta nhận **S=−12**, nên A_s=−6 nhưng diện tích hình học vẫn bằng 6.
+Listing in reverse order P₂→P₁→P₀ yields **S=−12**, so A_s=−6 while geometric area remains 6.
 
-### Tam giác có diện tích nửa đơn vị
+### Triangle with Half-Unit Area
 
-Cho P₀=(0,0), P₁=(3,0), P₂=(0,1). Ta có:
+Given P₀=(0,0), P₁=(3,0), P₂=(0,1), we get:
 
-**S=3**, do đó **A=3/2=1,5**.
+**S=3**, hence **A=3/2=1.5**.
 
-Nếu tọa độ đều là **số nguyên**, S là số nguyên, nên diện tích có thể là **số nguyên hoặc số kết thúc bằng .5**. Không được chia nguyên S/2 rồi làm mất phần .5.
+When all coordinates are **integers**, S is an integer, so the area is always an **integer or ends in .5**. Do not use integer division S/2 and lose the .5 part.
 
-Ví dụ:
+Example:
 
 ~~~text
 S = 3
-S / 2 by Java integer division = 1 (SAI neu can dien tich)
+S / 2 by Java integer division = 1 (WRONG if area is needed)
 Exact area = 1.5
 ~~~
 
-Đó là lý do code lưu **signedDoubleArea=S** dưới dạng BigInteger, chỉ đổi thành chuỗi "1.5" khi cần hiển thị.
+That is why the code keeps **signedDoubleArea=S** as a BigInteger and formats `"1.5"` only for display.
 
-## 5. Ví dụ hình chữ nhật và đa giác lõm
+## 5. Rectangle and Concave Polygon Examples
 
-Hình chữ nhật có đỉnh:
+Rectangle vertices:
 
 ~~~text
 (1,1) -> (6,1) -> (6,4) -> (1,4)
 ~~~
 
-Chiều rộng 5, chiều cao 3, nên diện tích hình học là **15**.
+Width 5, height 3, so geometric area is **15**.
 
 Shoelace:
 
@@ -179,213 +179,213 @@ S = -5 + 18 + 20 - 3 = 30
 A = |30|/2 = 15
 ~~~
 
-Không phải mọi số hạng cross đều dương, dù polygon được duyệt CCW. **Chỉ dấu của tổng S** có ý nghĩa xác định hướng của toàn đường biên đơn.
+Not every cross term is positive even when the polygon is traversed CCW. **Only the sign of the total sum S** determines the orientation of the entire simple boundary.
 
-### Đa giác lõm hình chữ L
+### Concave L-Shaped Polygon
 
-Cho các đỉnh theo CCW:
+Vertices in CCW order:
 
 ~~~text
 (0,0) -> (6,0) -> (6,2) ->
 (2,2) -> (2,5) -> (0,5) -> (0,0)
 ~~~
 
-Hình này lõm ở góc nối (6,2)→(2,2)→(2,5), nhưng đường biên không tự cắt.
+This shape is concave at the corner (6,2)→(2,2)→(2,5), yet its boundary does not self-intersect.
 
-Ta có thể chia thành hai hình chữ nhật rời phần trong:
+It splits into two interior-disjoint rectangles:
 
-- Hình phía dưới: rộng 6, cao 2, diện tích 12.
-- Hình phía trái phía trên: rộng 2, cao 3, diện tích 6.
+- Bottom rectangle: width 6, height 2, area 12.
+- Upper-left rectangle: width 2, height 3, area 6.
 
-Vậy diện tích bằng **18**.
+Total area is **18**.
 
-Shoelace trả:
+Shoelace returns:
 
 **S=36**, **A=18**.
 
-**Không cần đa giác lồi.** Điều kiện quan trọng là thứ tự đỉnh tạo một đường biên đơn.
+**Convexity is not required.** The key condition is that vertex ordering forms a simple boundary.
 
-## 6. Vì sao công thức đúng? Cách nhìn tam giác có hướng
+## 6. Why Does the Formula Work? Signed-Triangle Perspective
 
-Với gốc O=(0,0), mỗi cặp vector Pᵢ, Pᵢ₊₁ tạo một **tam giác có hướng O Pᵢ Pᵢ₊₁**. Diện tích có hướng của tam giác đó là:
+Using the origin O=(0,0), each consecutive pair Pᵢ, Pᵢ₊₁ defines a **signed triangle O Pᵢ Pᵢ₊₁**. Its signed area is:
 
 **(1/2)·cross(Pᵢ,Pᵢ₊₁)**.
 
-Nếu cộng các tam giác có hướng ứng với mọi cạnh của một polygon khép kín, các phần ngoài polygon có thể được cộng và trừ để **triệt tiêu**, còn phần trong có hệ số tương ứng với hướng vòng quanh.
+Summing these signed triangles across every edge of a closed polygon, regions outside the polygon are added and subtracted so they **cancel out**, while the interior is covered with multiplicity matching the traversal orientation.
 
-Do đó:
+Therefore:
 
 **A_s=(1/2)·Σ cross(Pᵢ,Pᵢ₊₁)**.
 
-Lập luận dùng các tam giác có hướng không đòi tam giác nào cũng nằm trong polygon. Với đa giác lõm hoặc polygon nằm lệch xa gốc tọa độ, có tam giác ký hiệu mang dấu âm, và đó là điều bình thường.
+This signed-triangle argument does not require any triangle to lie inside the polygon. For concave polygons or polygons far from the origin, some signed triangles are negative, which is completely normal.
 
-### Diện tích thường khác diện tích có hướng
+### Unsigned Area Differs from Signed Area
 
-Với polygon đơn, hướng đi quanh đường biên quyết định dấu. **Trị tuyệt đối của tổng** mới là diện tích hình học:
+For a simple polygon, traversal direction sets the sign. **The absolute value of the sum** gives the geometric area:
 
 **A=|Σcross|/2**.
 
-Không lấy:
+Do not compute:
 
 **(1/2)·Σ|cross(Pᵢ,Pᵢ₊₁)|**.
 
-Công thức sai này thường đếm thừa các tam giác có hướng, nhất là khi polygon lệch khỏi gốc hoặc là đa giác lõm.
+That wrong formula overcounts triangles, especially when the polygon is offset from the origin or is concave.
 
-## 7. Chứng minh khác bằng tích phân đường Green
+## 7. Alternative Proof via Green's Theorem
 
-Công thức cũng là hệ quả của **định lý Green** cho đường biên đơn, định hướng dương (CCW):
+The formula also follows from **Green's theorem** for a simple, positively oriented (CCW) boundary:
 
 **A_s = (1/2)∮(x\,dy − y\,dx)**.
 
-Xét một cạnh thẳng từ P=(x₁,y₁) tới Q=(x₂,y₂). Tham số hóa:
+Consider a straight edge from P=(x₁,y₁) to Q=(x₂,y₂). Parameterize:
 
-**x(t)=x₁+t(x₂−x₁)**, **y(t)=y₁+t(y₂−y₁)**, với t từ 0 đến 1.
+**x(t)=x₁+t(x₂−x₁)**, **y(t)=y₁+t(y₂−y₁)**, for t from 0 to 1.
 
-Đặt Δx=x₂−x₁, Δy=y₂−y₁. Khi đó:
+Let Δx=x₂−x₁, Δy=y₂−y₁. Then:
 
 **x\,dy−y\,dx = (x₁+tΔx)Δy\,dt − (y₁+tΔy)Δx\,dt**.
 
-Hai số hạng có t triệt tiêu:
+The terms containing t cancel:
 
 **x\,dy−y\,dx = (x₁Δy−y₁Δx)\,dt**.
 
-Lấy tích phân trên cạnh:
+Integrating along the edge:
 
 **∫(x\,dy−y\,dx)=x₁(y₂−y₁)−y₁(x₂−x₁)=x₁y₂−y₁x₂**.
 
-Cộng mọi cạnh và chia 2, thu được chính công thức shoelace.
+Summing over all edges and dividing by 2 yields the shoelace formula directly.
 
-Cách chứng minh này giải thích vì sao chỉ cần **tọa độ các đỉnh**, không cần biết nội thất được chia tam giác như thế nào.
+This proof explains why only **vertex coordinates** are needed without knowing how the interior is triangulated.
 
-### Phạm vi áp dụng
+### Scope of Application
 
-Định lý Green mô tả diện tích có hướng theo đường biên có định hướng. Với đường biên tự cắt, tích phân vẫn cho một **tổng có trọng số theo số vòng quấn (winding number)** chứ không nhất thiết là diện tích của tập điểm nằm “bên trong” theo một quy ước tô hình cụ thể.
+Green's theorem gives the signed area enclosed by an oriented curve. For a self-intersecting curve, the integral gives a **sum weighted by winding number**, not automatically the area of points "inside" under a specific fill rule.
 
-## 8. Đổi thứ tự đỉnh, quay vòng và hướng polygon
+## 8. Reordering Vertices, Cyclic Rotation, and Polygon Orientation
 
-Ba thao tác dễ gặp:
+Three common operations:
 
-**1. Đảo thứ tự đỉnh:** nếu đổi P₀,P₁,...,Pₙ₋₁ thành Pₙ₋₁,...,P₁,P₀ thì mỗi cạnh được đi theo hướng ngược. Mọi cross đổi dấu, nên:
+**1. Reversing vertex order:** changing P₀,P₁,...,Pₙ₋₁ to Pₙ₋₁,...,P₁,P₀ reverses every edge. Every cross term flips sign, so:
 
 **S_reversed = −S_original**.
 
-Với tam giác ví dụ, +12 thành −12; diện tích hình học vẫn 6.
+For the triangle example, +12 becomes −12 while geometric area stays 6.
 
-**2. Quay vòng điểm bắt đầu:** đổi danh sách P₀,P₁,... thành P_k,Pₖ₊₁,...,Pₖ₋₁. Cạnh vẫn là cùng các cạnh và cùng hướng, nên:
+**2. Cyclically rotating the start vertex:** changing P₀,P₁,... to P_k,Pₖ₊₁,...,Pₖ₋₁ keeps the exact same directed edges, so:
 
 **S_rotated = S_original**.
 
-Điểm bắt đầu không quan trọng, miễn thứ tự vòng quanh không đổi.
+The starting vertex does not matter as long as cyclic order is preserved.
 
-**3. Hoán vị đỉnh tùy ý:** có thể tạo các cạnh mới, tự cắt hoặc hình khác. **S không nhất thiết được bảo toàn.** Không có quyền sort đỉnh theo x/y rồi gọi đó là chu trình polygon ban đầu.
+**3. Arbitrary vertex permutation:** can create new edges, self-intersections, or a different shape. **S is not guaranteed to be preserved.** You cannot sort vertices by x/y and call the result the original polygon cycle.
 
-### Nhận diện CCW/CW
+### Detecting CCW/CW
 
-Trong tọa độ toán học (x tăng sang phải, y tăng lên):
+In mathematical coordinates (x right, y up):
 
-- S>0 → **CCW** với polygon đơn có diện tích dương.
+- S>0 → **CCW** for a simple polygon of positive area.
 - S<0 → **CW**.
 - S=0 → **ZERO_SIGNED_AREA**.
 
-**S=0 không đủ để khẳng định polygon suy biến** nếu đầu vào có thể tự cắt, vì các vùng có hướng trái nhau có thể triệt tiêu.
+**S=0 does not prove the polygon is degenerate** if the input can self-intersect, because oppositely oriented regions can cancel out.
 
-Để xác định một chu trình là CCW/CW có nghĩa hình học chuẩn, cần bảo đảm nó là **đường biên đơn không có diện tích 0**.
+To conclude that a cycle is geometrically CCW/CW, ensure it is a **simple boundary with nonzero area**.
 
-## 9. Tọa độ màn hình y hướng xuống
+## 9. Screen Coordinates Where y Points Downward
 
-Trong toán học phẳng, trục y thường hướng **lên**. Trong ảnh, canvas và nhiều hệ tọa độ màn hình, y thường hướng **xuống**.
+In planar mathematics, the y-axis typically points **upward**. In images, canvases, and many screen coordinate systems, y points **downward**.
 
-Nếu giữ x như cũ nhưng thay **y_screen = −y_math + constant**, dấu cross và shoelace đảo:
+If x stays the same while **y_screen = −y_math + constant**, the signs of cross and shoelace flip:
 
 **S_screen = −S_math**.
 
-Vì vậy một polygon nhìn bằng mắt là CCW trên màn hình có thể cho S âm khi bạn áp dụng quy ước tích có hướng trong hệ y hướng xuống.
+Thus a polygon that looks visually CCW on screen can yield a negative S when evaluated with the standard cross-product convention under y-down coordinates.
 
-Điều bất biến là **diện tích không âm**:
+What remains invariant is the **non-negative area**:
 
-**|S_screen|/2 = |S_math|/2**, nếu phép chuyển chỉ là đảo y và tịnh tiến.
+**|S_screen|/2 = |S_math|/2**, when the transform is solely y-inversion and translation.
 
-### Quy ước hướng trong API
+### Orientation Conventions in APIs
 
-Nếu bạn xây một hàm isClockwise cho dữ liệu tọa độ màn hình, phải nêu nó đang dùng **y-down hay y-up**. Đừng chỉ nhìn vào tên biến “clockwise” mà bỏ qua hệ tọa độ.
+If you build an `isClockwise` function for screen coordinates, explicitly document whether it expects **y-down or y-up**. Never rely solely on the name "clockwise" without specifying the coordinate system.
 
-Trong chương trình Java của bài, nhãn hướng được định nghĩa **theo hệ x-right, y-up**. Khi dữ liệu là pixel y-down, đổi cách diễn giải hướng hoặc chuyển hệ tọa độ.
+In this lesson's Java program, orientation labels are defined **in x-right, y-up coordinates**. For y-down pixel data, invert the orientation interpretation or transform the coordinates.
 
-## 10. Tịnh tiến đa giác không làm đổi diện tích
+## 10. Translating a Polygon Does Not Change Its Area
 
-Giả sử mọi đỉnh được dịch cùng vector T=(a,b):
+Suppose every vertex is shifted by the same vector T=(a,b):
 
 **Pᵢ'=(xᵢ+a,yᵢ+b)**.
 
-Số hạng mới của cạnh i là:
+The new term for edge i is:
 
 **(xᵢ+a)(yᵢ₊₁+b) − (xᵢ₊₁+a)(yᵢ+b)**.
 
-Khai triển:
+Expanding:
 
 **cross(Pᵢ',Pᵢ₊₁') = cross(Pᵢ,Pᵢ₊₁) + a(yᵢ₊₁−yᵢ) + b(xᵢ−xᵢ₊₁)**.
 
-Cộng theo một đường khép kín:
+Summing around a closed loop:
 
-**Σ(yᵢ₊₁−yᵢ)=0** và **Σ(xᵢ−xᵢ₊₁)=0**.
+**Σ(yᵢ₊₁−yᵢ)=0** and **Σ(xᵢ−xᵢ₊₁)=0**.
 
-Do đó các số hạng tịnh tiến triệt tiêu:
+Hence the translation terms telescope to zero:
 
 **S'=S**.
 
-### Ý nghĩa thực tế
+### Practical Significance
 
-Một tam giác diện tích 6 ở quanh gốc tọa độ vẫn có diện tích 6 khi chuyển đến tọa độ cỡ **10^30**. Tuy nhiên, khi dùng double, những tích lớn có thể mất nhiều bit chính xác trước khi triệt tiêu, khiến kết quả gần 0 hoặc sai.
+A triangle of area 6 near the origin still has area 6 when shifted to coordinates around **10^30**. However, in `double`, huge products lose low-order precision bits before cancelling, yielding results near 0 or wrong values.
 
-Dùng **BigInteger với tọa độ nguyên** giúp phép tịnh tiến và triệt tiêu chính xác về mặt toán học, miễn còn tài nguyên xử lý.
+Using **BigInteger with integer coordinates** makes translation and cancellation mathematically exact, within available memory and CPU limits.
 
-## 11. Đa giác có đỉnh thẳng hàng hoặc đỉnh lặp
+## 11. Polygons with Collinear or Repeated Vertices
 
-Thêm một điểm B nằm trên cạnh thẳng A→C và thay cạnh đó bằng A→B→C không thay đổi tổng có hướng.
+Inserting a point B on the straight edge A→C and replacing that edge with A→B→C leaves the signed sum unchanged.
 
-Nếu B nằm trên đoạn AC theo đúng hướng, hai hạng cross mới thay cho một hạng cũ nhưng tổng bằng nhau vì diện tích tam giác A B C bằng 0.
+If B lies on segment AC in order, the two new cross terms replace the old one with the same sum because triangle ABC has area 0.
 
-Ví dụ:
+Example:
 
 ~~~text
 (0,0) -> (5,0) -> (5,3) -> (0,3)
 ~~~
 
-và:
+and:
 
 ~~~text
 (0,0) -> (2,0) -> (5,0) -> (5,3) -> (0,3)
 ~~~
 
-cùng cho diện tích **15**, S=30.
+both produce area **15**, S=30.
 
-### Lặp điểm đầu ở cuối danh sách
+### Repeating the First Point at the End of the List
 
-Nếu polygon đã ghi P₀ ở cuối:
+If a polygon already lists P₀ at the end:
 
 ~~~text
 [(0,0), (4,0), (0,3), (0,0)]
 ~~~
 
-thì cạnh cuối từ (0,0) về (0,0) có cross=0, nên vẫn được S=12.
+then the closing edge from (0,0) to (0,0) has cross=0, still giving S=12.
 
-Tuy nhiên, **không nên lặp nhiều điểm một cách tùy tiện** vì dữ liệu có thể trở thành đường biên không đơn hoặc có cạnh không mong muốn. Một thư viện xử lý polygon tổng quát nên xác định hợp đồng về đỉnh lặp, cạnh zero-length và cách validation.
+However, **do not arbitrarily repeat vertices**, as doing so can create non-simple boundaries or unintended zero-length edges. A general polygon library should specify its contract for duplicate vertices, zero-length edges, and validation.
 
-### n dưới 3
+### n Less Than 3
 
-Với n=0,1,2, không có polygon đơn có diện tích dương. Code demo trả **S=0**, **A=0** để xử lý an toàn.
+For n=0, 1, 2, no simple polygon has positive area. The demo code returns **S=0**, **A=0** for safe handling.
 
-Nếu API của một hệ thống yêu cầu n≥3 và polygon không suy biến, có thể từ chối các trường hợp này thay vì trả 0. Hai cách đều hợp lý nếu đặc tả rõ.
+If a system's API requires n≥3 and non-degenerate polygons, rejecting such inputs is also valid. Both choices are sound when documented clearly.
 
-## 12. Polygon tự cắt: tổng đại số không phải diện tích hợp
+## 12. Self-Intersecting Polygons: Algebraic Sum Is Not Union Area
 
-Xét đường “nơ bướm”:
+Consider a "bow-tie" path:
 
 ~~~text
 (0,0) -> (4,4) -> (0,4) -> (4,0) -> (0,0)
 ~~~
 
-Hai cạnh chéo cắt nhau ở (2,2). Tổng shoelace:
+The two diagonal edges cross at (2,2). Shoelace sum:
 
 ~~~text
 cross((0,0),(4,4)) = 0
@@ -397,45 +397,45 @@ S = 0
 A_s = 0
 ~~~
 
-Nhưng các vùng tam giác phía trên và dưới vẫn có **diện tích hình học dương**; nếu tính hợp của hai tam giác trong hình nơ bướm này, tổng diện tích là **8**.
+Yet the upper and lower triangles each have **positive geometric area**; the geometric union of the two triangles in this bow-tie has total area **8**.
 
-**Không được hiểu “S=0” là hình không có phần bên trong** trong trường hợp tự cắt. Đây là ví dụ phản chứng quan trọng đối với việc dùng |S|/2 như diện tích hợp cho mọi chuỗi đỉnh.
+**Never interpret "S=0" as having an empty interior** when self-intersection is possible. This is a crucial counterexample to treating |S|/2 as union area for arbitrary vertex sequences.
 
-### Nếu bài hỏi diện tích miền của polygon tự cắt
+### If a Problem Asks for the Region Area of a Self-Intersecting Polygon
 
-Phải xác định **quy tắc vùng trong**:
+You must specify the **interior fill rule**:
 
-- **Even-odd fill rule:** điểm thuộc miền nếu tia từ điểm cắt biên số lần lẻ.
-- **Nonzero winding rule:** điểm thuộc miền nếu winding number khác 0.
-- **Geometric union của các mảnh** sau khi cắt giao nhau: có thể cần xử lý arrangement và hợp vùng.
+- **Even-odd fill rule:** a point belongs to the region if a ray from it crosses the boundary an odd number of times.
+- **Nonzero winding rule:** a point belongs to the region if its winding number is nonzero.
+- **Geometric union of pieces** after splitting intersections: requires planar arrangement and region union.
 
-Các khái niệm này có thể cho kết quả khác nhau trên đường tự cắt phức tạp. Công thức shoelace nguyên bản cho **tổng có hướng theo đường đi**, không tự động áp dụng cả ba quy ước.
+These definitions can yield different areas on complex self-intersecting loops. The raw shoelace formula computes the **signed path integral**, not automatically all three conventions.
 
-Có thể phải **tìm giao điểm cạnh, chia các vùng đơn rồi cộng diện tích không chồng lấp** khi yêu cầu area union.
+You may need to **find edge intersections, split into simple regions, and sum non-overlapping areas** when union area is required.
 
-## 13. Polygon có lỗ: cộng các vòng biên theo hướng
+## 13. Polygons with Holes: Summing Oriented Rings
 
-Một miền có thể gồm:
+A region can consist of:
 
-- Một hoặc nhiều **vòng ngoài** (outer rings).
-- Một hoặc nhiều **vòng lỗ** (holes).
+- One or more **outer rings**.
+- One or more **hole rings**.
 
-Khi các vòng đơn, không giao nhau và cấu trúc chứa/lồng nhau rõ ràng, ta có thể dùng **diện tích có hướng** để cộng các thành phần.
+When rings are simple, non-intersecting, and have clear containment/nesting, **signed areas** can sum the components directly.
 
-Quy ước thường dùng trong hệ x-right, y-up:
+Standard convention in x-right, y-up coordinates:
 
-- Vòng ngoài đi **CCW**, S dương.
-- Vòng lỗ đi **CW**, S âm.
+- Outer ring goes **CCW**, S positive.
+- Hole ring goes **CW**, S negative.
 
-Khi đó:
+Then:
 
 **S_net = Σ S_outer + Σ S_hole**,
 
-và **A_net = S_net/2** nếu tất cả vòng có hướng nhất quán cho cùng miền.
+and **A_net = S_net/2** when all rings follow consistent orientation for the same region.
 
-### Ví dụ vòng ngoài và một lỗ
+### Example: Outer Ring and One Hole
 
-Vòng ngoài hình vuông 10×10:
+Outer 10×10 square:
 
 ~~~text
 (0,0) -> (10,0) -> (10,10) -> (0,10)
@@ -443,7 +443,7 @@ S_outer = +200
 A_outer = 100
 ~~~
 
-Lỗ hình vuông từ (2,2) tới (5,5), sắp theo CW:
+Square hole from (2,2) to (5,5), ordered CW:
 
 ~~~text
 (2,2) -> (2,5) -> (5,5) -> (5,2)
@@ -451,41 +451,41 @@ S_hole = -18
 A_hole = 9
 ~~~
 
-Cộng:
+Summing:
 
 **S_net = 200−18=182**,
 
 **A_net = 182/2=91**.
 
-Không được lấy trị tuyệt đối **trước khi cộng** nếu đang dựa vào hướng vòng để trừ lỗ: |200|+|−18| sẽ cho 109, sai.
+Do not take absolute values **before summing** when relying on ring orientation to subtract holes: |200|+|−18| gives 109, which is wrong.
 
-### Các ràng buộc cần kiểm tra
+### Constraints to Verify
 
-- Vòng lỗ phải thực sự nằm trong miền ngoài.
-- Các vòng phải được tổ chức theo đúng quan hệ chứa/lồng nhau.
-- Hướng ngoài/lỗ phải được chuẩn hóa theo hợp đồng ứng dụng.
-- Các vòng giao nhau, chạm nhau hoặc lồng nhiều cấp cần quy tắc hình học riêng.
+- Hole rings must strictly lie inside the outer region.
+- Rings must follow valid containment/nesting relationships.
+- Outer/hole orientations must be normalized to the application contract.
+- Intersecting, touching, or multi-level nested rings require dedicated geometric rules.
 
-Với nhiều polygon rời nhau và lỗ nhiều tầng, không nên cộng bừa các signed rings nếu chưa xác định **hướng và cấp lồng**. Một số chuẩn dữ liệu địa lý có các quy tắc khác về hướng ring và vùng nội thất.
+With multiple disjoint polygons and multi-level holes, never blindly sum signed rings without checking **orientation and nesting depth**. Some geographic data standards define different ring orientation rules for interiors.
 
-## 14. Tọa độ nguyên: giữ “hai lần diện tích” để chính xác
+## 14. Integer Coordinates: Keep "Twice Area" for Exactness
 
-Nếu tất cả xᵢ,yᵢ là **số nguyên**, mỗi cross là số nguyên, nên:
+If all xᵢ, yᵢ are **integers**, every cross term is an integer, so:
 
-**S=2A_s là số nguyên**.
+**S=2A_s is an integer**.
 
-Do đó diện tích của một polygon đơn có tọa độ nguyên luôn thuộc tập:
+Therefore the area of a simple polygon with integer vertices always belongs to:
 
 **{0, 0.5, 1, 1.5, 2, 2.5, ...}**.
 
-Thay vì tính A bằng double hay chia nguyên, có thể lưu **S** chính xác trong suốt quá trình rồi xuất:
+Instead of computing A in double or integer division, keep **S** exact throughout and output:
 
-- Nếu |S| chẵn: **(|S|/2).0**.
-- Nếu |S| lẻ: **floor(|S|/2).5**.
+- If |S| is even: **(|S|/2).0**.
+- If |S| is odd: **floor(|S|/2).5**.
 
-Với signed area, thêm dấu '-' nếu S<0.
+For signed area, prepend '-' if S<0.
 
-Ví dụ:
+Examples:
 
 ~~~text
 S = +12 -> signed area  6.0, area 6.0
@@ -494,28 +494,28 @@ S =  +3 -> signed area  1.5, area 1.5
 S =  -3 -> signed area -1.5, area 1.5
 ~~~
 
-Đây là **định dạng thập phân chính xác** của diện tích cho tọa độ nguyên, không cần BigDecimal hoặc double.
+This provides **exact decimal formatting** of area for integer coordinates without BigDecimal or double.
 
-### BigInteger và phép chia âm
+### BigInteger and Negative Division
 
-BigInteger.divideAndRemainder với giá trị âm có quy tắc dấu của remainder theo BigInteger, không tự làm phần thập phân signed trở nên đơn giản. Code demo lấy **abs(S)** rồi chia 2, sau đó mới thêm dấu âm nếu cần, bảo đảm kết quả "-1.5" đúng.
+`BigInteger.divideAndRemainder` on negative numbers follows BigInteger's remainder sign convention, which does not automatically make signed fractional formatting trivial. The demo takes **abs(S)**, divides by 2, and prepends the minus sign afterward, guaranteeing `"-1.5"` formats accurately.
 
-## 15. Vì sao long có thể overflow ngay cả khi tọa độ nhìn có vẻ vừa?
+## 15. Why Can long Overflow Even When Coordinates Look Small?
 
-Một số người viết:
+Some write:
 
 ~~~java
 long sum = 0;
 sum += x[i] * y[j] - y[i] * x[j];
 ~~~
 
-Có ít nhất ba rủi ro:
+There are at least three risks:
 
-1. **x·y tràn long** nếu tọa độ đủ lớn.
-2. **Phép trừ hai tích tràn long** ngay cả khi một hoặc hai tích riêng lẻ vừa.
-3. **Tổng qua n cạnh tràn long**, dù từng cross có thể vừa.
+1. **x·y overflows long** when coordinates are large enough.
+2. **Subtracting two products overflows long** even if one or both products fit.
+3. **Accumulating across n edges overflows long**, even when each individual cross term fits.
 
-Ví dụ hình vuông:
+Square example:
 
 ~~~text
 (0,0)
@@ -524,19 +524,19 @@ Ví dụ hình vuông:
 (0,10000000000)
 ~~~
 
-Diện tích hình học là:
+Geometric area:
 
 **10^10·10^10 = 10^20**.
 
-Tổng shoelace:
+Shoelace sum:
 
 **S = 2·10^20 = 200000000000000000000**.
 
-Long.MAX_VALUE chỉ khoảng 9.22·10^18, nên cả diện tích và S đều vượt miền long.
+`Long.MAX_VALUE` is only about 9.22·10^18, so both area and S exceed `long`.
 
-### Dùng BigInteger cho tính đúng tuyệt đối trên tọa độ nguyên
+### Use BigInteger for Exactness on Integer Coordinates
 
-Java BigInteger.multiply và subtract thực hiện số học nguyên chính xác, không wrap long:
+Java `BigInteger.multiply` and `subtract` perform exact integer arithmetic without `long` wrap-around:
 
 ~~~java
 BigInteger cross = x1.multiply(y2)
@@ -544,42 +544,42 @@ BigInteger cross = x1.multiply(y2)
 sum = sum.add(cross);
 ~~~
 
-Nếu tọa độ có thể vượt long ngay từ đầu, **đọc chúng bằng new BigInteger(String)**. Không parse qua Long.parseLong hoặc ép double trước.
+If input coordinates themselves can exceed `long`, **parse them with `new BigInteger(String)`**. Do not parse via `Long.parseLong` or cast to `double` first.
 
-### Dùng long khi nào?
+### When Can long Be Used?
 
-Có thể dùng long nếu **chứng minh chặt** được cận của mỗi tích, mỗi hiệu và tổng. Ví dụ, nếu |x|,|y|≤M với n cạnh, ta có:
+You can use `long` if you **strictly prove** upper bounds on each product, difference, and total sum. For instance, if |x|,|y|≤M with n edges:
 
 **|cross(Pᵢ,Pᵢ₊₁)|≤2M²**,
 
-và:
+and:
 
 **|S|≤2nM²**.
 
-Đây là cận thô nhưng dễ kiểm tra. Nếu các cận này nằm trong Long.MAX_VALUE thì long an toàn. Phải tính các cận bằng kiểu đủ rộng để không overflow khi kiểm tra.
+This is a coarse yet easy bound to verify. If these bounds fit within `Long.MAX_VALUE`, `long` is safe. Compute the bound check itself in a wide enough type so checking does not overflow.
 
-## 16. Phép trừ tọa độ cũng có thể overflow
+## 16. Coordinate Subtraction Can Also Overflow
 
-Một cách viết khác của diện tích tam giác là:
+Another way to write triangle area is:
 
 **cross(B−A,C−A)**.
 
-Nếu tọa độ là long và A gần Long.MIN_VALUE còn B gần Long.MAX_VALUE, phép trừ:
+If coordinates are `long` and A is near `Long.MIN_VALUE` while B is near `Long.MAX_VALUE`, subtracting:
 
 **B.x − A.x**
 
-có thể vượt long dù từng tọa độ riêng lẻ vẫn hợp lệ.
+can overflow `long` even though each coordinate is valid.
 
-Sai:
+Wrong:
 
 ~~~java
 long dx = bx - ax; // Can overflow.
 BigInteger dxBig = BigInteger.valueOf(dx);
 ~~~
 
-Lúc chuyển dxBig, giá trị đã sai.
+By the time `dxBig` is created, the value is already wrong.
 
-Đúng:
+Correct:
 
 ~~~java
 BigInteger dxBig =
@@ -587,178 +587,178 @@ BigInteger dxBig =
                 .subtract(BigInteger.valueOf(ax));
 ~~~
 
-Tương tự, nếu dùng xᵢ·yⱼ với BigInteger, **chuyển từng tọa độ trước khi nhân**.
+Similarly, when computing xᵢ·yⱼ in BigInteger, **convert each coordinate before multiplying**.
 
-### Dùng double có được không?
+### Is Using double Acceptable?
 
-Nếu tọa độ là số thực đo đạc và bài chấp nhận sai số, double có thể phù hợp. Nhưng cần phân tích sai số:
+If coordinates are measured floating-point values and the problem permits rounding error, `double` may be appropriate. Still, analyze error carefully:
 
-- Phép nhân tọa độ lớn có thể mất phần bit thấp.
-- Tổng cross có thể triệt tiêu mạnh khiến **cancellation error**.
-- Nếu polygon gần suy biến, dấu S có thể bị đánh giá sai.
-- Tính hình học chuẩn đôi khi cần predicates chính xác (exact orientation test).
+- Multiplying large coordinates can lose low-order bits.
+- Summing cross terms can suffer severe **cancellation error**.
+- Near-degenerate polygons can get the wrong sign for S.
+- Robust geometric computations sometimes require exact orientation predicates.
 
-Khi tọa độ là số nguyên và bài đòi kết quả chính xác, BigInteger là lựa chọn rõ ràng hơn.
+When coordinates are integers and exactness is required, BigInteger is the clearer choice.
 
-## 17. Nếu tọa độ là số thập phân hữu hạn
+## 17. What If Coordinates Are Finite Decimals?
 
-Công thức shoelace vẫn đúng cho tọa độ thực. Nhưng code BigInteger của bài chỉ nhận **tọa độ nguyên**.
+The shoelace formula remains valid for real coordinates. However, the BigInteger code in this lesson accepts only **integers**.
 
-Nếu input có đúng k chữ số sau dấu thập phân, có thể **nhân mọi tọa độ với SCALE=10^k** để chuyển về số nguyên, với điều kiện tất cả các trục dùng cùng tỷ lệ.
+If inputs have at most k digits after the decimal point, you can **multiply all coordinates by SCALE=10^k** to convert to integers, provided both axes use the same scale.
 
-Khi đó:
+Then:
 
 **x'=SCALE·x**, **y'=SCALE·y**.
 
-Diện tích theo hệ đã nhân tỉ lệ là:
+The scaled area is:
 
 **A' = SCALE²·A**.
 
-Vì vậy:
+Therefore:
 
 **A = |S'| / (2·SCALE²)**,
 
-trong đó S' là tổng có hướng tính trên tọa độ nguyên đã scale.
+where S' is the signed sum computed on the scaled integer coordinates.
 
-Ví dụ một hình chữ nhật dài 1.2, rộng 0.5:
+Example: a rectangle of length 1.2 and width 0.5:
 
-- Chọn SCALE=10.
-- Kích thước sau scale là 12 và 5.
-- Diện tích sau scale là 60.
-- Diện tích thật bằng 60/100=**0.6**.
+- Choose SCALE=10.
+- Scaled dimensions are 12 and 5.
+- Scaled area is 60.
+- True area is 60/100=**0.6**.
 
-Nếu trục x và y được scale theo hai hệ số khác nhau Sₓ,Sᵧ, phải chia cho **Sₓ·Sᵧ**, không mặc định bình phương một hệ số.
+If the x and y axes are scaled by different factors Sₓ and Sᵧ, divide by **Sₓ·Sᵧ**, rather than blindly squaring one factor.
 
-### Không lẫn BigDecimal với BigInteger
+### Do Not Mix BigDecimal and BigInteger Carelessly
 
-BigDecimal thuận tiện cho phép tính thập phân hữu hạn nhưng vẫn cần quy định độ chính xác khi chia. Nếu cần kết quả phân số chính xác từ tọa độ hữu tỉ, có thể biểu diễn bằng **tử số/mẫu số BigInteger** thay vì đổi qua double.
+`BigDecimal` is convenient for finite decimal arithmetic, though division still requires specifying precision/scale. When exact fractional results are needed from rational coordinates, you can represent values as **BigInteger numerator/denominator** instead of converting to double.
 
-## 18. Công thức diện tích tam giác và hướng ba điểm
+## 18. Triangle Area Formula and Three-Point Orientation
 
-Với ba điểm A,B,C:
+For three points A, B, C:
 
 **2A_s(ABC)=cross(B−A,C−A)**.
 
-Khai triển:
+Expanding:
 
 **cross(B−A,C−A)=cross(A,B)+cross(B,C)+cross(C,A)**.
 
-Đây chính là shoelace của tam giác A→B→C→A.
+This is precisely the shoelace sum of triangle A→B→C→A.
 
-Hàm **orientation(A,B,C)** thường dựa vào dấu của cross(B−A,C−A):
+The `orientation(A,B,C)` predicate relies on the sign of cross(B−A,C−A):
 
-- >0: rẽ trái (CCW).
-- <0: rẽ phải (CW).
-- =0: thẳng hàng.
+- >0: left turn (CCW).
+- <0: right turn (CW).
+- =0: collinear.
 
-### Không nhầm orientation của ba điểm với hướng toàn polygon
+### Do Not Confuse Three-Point Orientation with Overall Polygon Orientation
 
-Một polygon **lõm** có cả những bộ ba đỉnh liên tiếp tạo rẽ trái và rẽ phải. Dấu của một cross cục bộ **không quyết định** hướng chung của đường biên.
+A **concave** polygon has consecutive vertex triples making both left turns and right turns. The sign of a single local cross **does not determine** the overall boundary orientation.
 
-Để tìm hướng tổng thể của polygon đơn, dùng **dấu tổng shoelace S**, hoặc một phương pháp orientation toàn vòng đã được chứng minh tương đương.
+To find the overall orientation of a simple polygon, use the **sign of the shoelace sum S**, or an equivalent global boundary method.
 
-### Công dụng khác của cross
+### Other Uses of Cross
 
-Cùng toán tử cross còn xuất hiện khi:
+The same cross operator also appears in:
 
-- Kiểm tra ba điểm thẳng hàng.
-- Kiểm tra hai đoạn thẳng giao nhau.
-- Dựng convex hull bằng monotone chain.
-- Tính diện tích tam giác.
-- Xác định nửa mặt phẳng và hướng cạnh.
+- Testing collinearity of three points.
+- Testing segment–segment intersection.
+- Building a convex hull via monotone chain.
+- Computing triangle area.
+- Determining half-planes and edge orientation.
 
-Nhưng khi chuyển giữa các bài, cần chú ý **hai vector được lấy từ đâu** để không đổi dấu hoặc sai điểm gốc.
+When switching between problems, pay close attention to **where the two vectors originate** so you do not flip signs or use the wrong origin.
 
-## 19. Đếm điểm nguyên và định lý Pick
+## 19. Lattice Point Counting and Pick's Theorem
 
-Với một **đa giác đơn** có các đỉnh là điểm nguyên (lattice polygon), diện tích liên hệ với số điểm nguyên qua **định lý Pick**:
+For a **simple polygon** whose vertices are integer lattice points (a lattice polygon), area relates to lattice point counts via **Pick's theorem**:
 
 **A = I + B/2 − 1**,
 
-trong đó:
+where:
 
-- I là số **điểm nguyên nằm hoàn toàn trong** polygon.
-- B là số **điểm nguyên nằm trên đường biên**.
+- I is the number of **integer lattice points strictly inside** the polygon.
+- B is the number of **integer lattice points on the boundary**.
 
-Nhân hai vế với 2:
+Multiplying both sides by 2:
 
 **2A = 2I + B − 2**.
 
-Công thức này chỉ áp dụng theo giả thiết polygon lattice đơn thích hợp, không dùng trực tiếp cho đa giác tự cắt hay polygon có lỗ mà không điều chỉnh Euler characteristic.
+This formula applies only under the appropriate simple lattice polygon assumptions; do not apply it directly to self-intersecting polygons or polygons with holes without adjusting for the Euler characteristic.
 
-### Đếm B theo gcd cạnh
+### Counting B via Edge GCD
 
-Với một cạnh có vector dịch:
+For an edge with displacement vector:
 
 **Δx=x₂−x₁**, **Δy=y₂−y₁**,
 
-số đoạn nhỏ đơn vị lattice trên cạnh là:
+the number of elementary lattice segments on the edge is:
 
 **gcd(|Δx|,|Δy|)**.
 
-Với polygon đơn có các cạnh không chồng sai, tổng:
+For a simple polygon without overlapping edges, the total is:
 
 **B = Σ gcd(|Δxᵢ|,|Δyᵢ|)**.
 
-Mỗi điểm đỉnh ở hai cạnh được xử lý đúng khi cộng số đoạn lattice thay vì cộng cả hai đầu riêng lẻ.
+Each vertex shared by two edges is counted accurately when summing lattice step counts rather than adding both endpoints separately.
 
-### Ví dụ hình chữ nhật 5×3
+### 5×3 Rectangle Example
 
-Nếu hình chữ nhật có góc (0,0),(5,0),(5,3),(0,3):
+For the rectangle with corners (0,0), (5,0), (5,3), (0,3):
 
-- Điểm trong: I=(5−1)(3−1)=**8**.
-- Điểm biên: B=2(5+3)=**16**.
-- Pick: A=8+16/2−1=**15**.
+- Interior points: I=(5−1)(3−1)=**8**.
+- Boundary points: B=2(5+3)=**16**.
+- Pick's theorem: A=8+16/2−1=**15**.
 
-Shoelace cũng cho A=15.
+Shoelace also yields A=15.
 
-### Giá trị cho kiểm thử
+### Value for Testing
 
-Pick rất hữu ích làm **oracle độc lập** cho polygon nguyên nhỏ:
+Pick's theorem makes a great **independent oracle** for small integer polygons:
 
-1. Đếm các điểm nguyên hoàn toàn bên trong bằng phép point-in-polygon.
-2. Tính B bằng gcd cạnh.
-3. So **2I+B−2** với **|S|**.
+1. Count strictly interior integer points via point-in-polygon.
+2. Compute B via edge gcd.
+3. Compare **2I+B−2** against **|S|**.
 
-Cách này độc lập với tổng cross trong công thức shoelace, giúp phát hiện lỗi về dấu hoặc thứ tự điểm trong chương trình.
+This approach is completely independent of summing shoelace cross products, helping catch sign or vertex-order bugs.
 
-## 20. Kết nối với xử lý chu vi và trọng tâm
+## 20. Connection to Perimeter and Centroid
 
-Từ một danh sách polygon vertices, có thể tính thêm:
+From a polygon's vertex list, you can also compute:
 
-- **Chu vi:** cộng độ dài Euclidean của các cạnh.
-- **Độ dài cạnh bình phương:** không cần căn cho nhiều bài so sánh.
-- **Hướng polygon:** dấu tổng S.
-- **Trọng tâm polygon (centroid):** cũng có công thức tổng có hướng liên quan đến cross, nhưng cần diện tích có hướng khác 0.
-- **Diện tích của nhiều rings:** cộng signed sums đúng orientation và nesting.
+- **Perimeter:** sum the Euclidean lengths of all edges.
+- **Squared edge lengths:** avoid square roots in many comparison tasks.
+- **Polygon orientation:** sign of S.
+- **Polygon centroid:** also has a cross-based signed-sum formula, requiring nonzero signed area.
+- **Area of multiple rings:** sum signed totals with consistent orientation and nesting.
 
-### Chu vi không suy ra từ diện tích
+### Perimeter Does Not Follow from Area
 
-Hai polygon có cùng diện tích nhưng chu vi rất khác nhau. Shoelace không tính chu vi; phải dùng độ dài cạnh:
+Two polygons can have the same area yet vastly different perimeters. Shoelace does not compute perimeter; use edge lengths:
 
 **perimeter=Σ sqrt((Δx)²+(Δy)²)**.
 
-Nếu tọa độ nguyên rất lớn, phép tính bình phương chênh lệch cũng cần tránh overflow.
+With very large integer coordinates, squaring differences for edge lengths also requires overflow protection.
 
-### Trọng tâm cần phân biệt polygon và đường biên
+### Centroid: Distinguish Area Centroid from Boundary/Vertex Average
 
-Trọng tâm của **miền diện tích** khác trung bình cộng các đỉnh và khác trọng tâm của đường biên. Không thể lấy trung bình xᵢ,yᵢ của các đỉnh rồi coi đó là centroid diện tích cho mọi polygon.
+The centroid of the **2D area** differs from the average of the vertices and from the centroid of the boundary wire. You cannot average vertex coordinates xᵢ, yᵢ and treat that as the area centroid for general polygons.
 
-## 21. Java 17+: chương trình shoelace chính xác bằng BigInteger
+## 21. Java 17+: Exact Shoelace Program Using BigInteger
 
-Chương trình độc lập sau dùng **BigInteger** cho mọi tọa độ và mọi tích cross. Vì vậy:
+This standalone program uses **BigInteger** for all coordinates and cross products. Thus:
 
-- Không tràn long khi tọa độ hoặc tổng diện tích lớn.
-- Giữ nguyên **S=2A_s** dưới dạng số nguyên.
-- Xuất chính xác diện tích với hậu tố **.0 hoặc .5**.
-- Trả nhãn **CCW, CW hoặc ZERO_SIGNED_AREA** theo quy ước x-right, y-up.
-- Dùng cạnh cuối nối về đầu bằng **(i+1)%n**.
-- Chấp nhận một danh sách có đỉnh đầu lặp lại cuối; cạnh zero-length không làm thay đổi S.
-- Trả 0 cho n<3.
-- **Không tự xác minh polygon đơn**: với polygon tự cắt, trả tổng đại số có hướng, không giả vờ đó là diện tích hợp miền.
-- Minh họa một vòng lỗ CW được trừ khỏi vòng ngoài CCW.
+- No `long` overflow when coordinates or total area are huge.
+- Preserves **S=2A_s** as an exact integer.
+- Prints exact area with **.0 or .5** suffix.
+- Returns **CCW, CW, or ZERO_SIGNED_AREA** under the x-right, y-up convention.
+- Closes the last edge back to the first via **(i+1)%n**.
+- Accepts a list with the first vertex repeated at the end; the zero-length closing edge does not change S.
+- Returns 0 for n<3.
+- **Does not validate polygon simplicity**: for self-intersecting polygons, returns the algebraic signed sum rather than pretending it is union area.
+- Demonstrates subtracting a CW hole ring from a CCW outer ring.
 
-**Lưu tệp: ShoelacePolygonAreaDemo.java**
+**Save file: ShoelacePolygonAreaDemo.java**
 
 ~~~java
 import java.math.BigInteger;
@@ -924,14 +924,14 @@ public class ShoelacePolygonAreaDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ~~~bash
 javac -encoding UTF-8 ShoelacePolygonAreaDemo.java
 java ShoelacePolygonAreaDemo
 ~~~
 
-**Đầu ra chính xác theo chương trình:**
+**Exact program output:**
 
 ~~~text
 Triangle: signed2=12, signedArea=6.0, area=6.0, orientation=CCW
@@ -950,58 +950,58 @@ Clockwise hole: signed2=-18, signedArea=-9.0, area=9.0, orientation=CW
 Outer + hole: signed2=182, netArea=91.0
 ~~~
 
-### Giải thích thiết kế chương trình
+### Program Design Explanation
 
-**Point record:** giữ tọa độ x,y kiểu BigInteger, có kiểm tra null. Hai hàm p(long,long) và p(String,String) thuận tiện cho tọa độ nhỏ và cực lớn.
+**Point record:** holds `BigInteger` x, y coordinates with null validation. The two helper methods `p(long,long)` and `p(String,String)` handle both small and huge coordinates conveniently.
 
-**signedDoubleArea:** không chia cho 2 trong vòng lặp; nó tích lũy chính xác S bằng BigInteger. Với n<3, trả 0. Với n≥3, cạnh cuối được khép bởi modulo n.
+**signedDoubleArea:** never divides by 2 inside the loop; accumulates exact S in `BigInteger`. For n<3, returns 0. For n≥3, closes the final edge via modulo n.
 
-**formatHalf:** lấy giá trị tuyệt đối của S, chia cho 2 bằng BigInteger, chọn .0 hoặc .5 theo phần dư, rồi thêm dấu âm khi S<0. Vì vậy không có rủi ro mất .5 hoặc biểu diễn -0.0.
+**formatHalf:** takes the absolute value of S, divides by 2 in `BigInteger`, picks `.0` or `.5` from the remainder, and prepends a minus sign when S<0. This avoids losing `.5` or producing `-0.0`.
 
-**orientation:** chỉ diễn giải dấu signedDoubleArea, chưa thực hiện kiểm tra tính đơn của polygon. Nhãn ZERO_SIGNED_AREA được chọn có chủ ý vì S=0 có thể xuất hiện cả ở đường suy biến và đường tự cắt triệt tiêu.
+**orientation:** interprets only the sign of `signedDoubleArea`, without checking polygon simplicity. The `ZERO_SIGNED_AREA` label is deliberate since S=0 can happen for both degenerate curves and self-canceling self-intersections.
 
-**reversed:** sao chép danh sách trước khi đảo, không sửa polygon gốc; đặc biệt List.of là danh sách bất biến và không cho Collections.reverse trực tiếp.
+**reversed:** copies the list before reversing so the original polygon is untouched; in particular, `List.of` is immutable and does not support in-place `Collections.reverse`.
 
-**Outer + hole:** cộng signedDoubleArea của hai rings khi vòng ngoài CCW và vòng lỗ CW. Nếu lỗ được liệt kê CCW, kết quả sẽ cộng sai diện tích lỗ.
+**Outer + hole:** adds `signedDoubleArea` of the two rings when outer is CCW and hole is CW. If the hole were ordered CCW, its area would wrongly be added instead of subtracted.
 
-### Những giới hạn của demo
+### Demo Limitations
 
-- Chỉ nhận tọa độ **nguyên**, không nhận trực tiếp số thập phân hay căn thức.
-- Không kiểm tra tự giao, không sắp đỉnh, không xác định nesting của nhiều rings.
-- Không tính union area cho các đường tự cắt.
-- Không kiểm tra một lỗ có thực sự nằm trong vòng ngoài hay không.
-- Không xuất diện tích dưới dạng phân số tùy ý cho tọa độ hữu tỉ, chỉ xuất .0/.5 cho tọa độ nguyên.
-- BigInteger bảo đảm tính đúng số học nhưng không bảo đảm chi phí CPU/memory nhỏ với input quá lớn.
+- Accepts only **integer** coordinates, not decimals or radicals directly.
+- Does not check self-intersection, sort vertices, or resolve nesting of multiple rings.
+- Does not compute geometric union area for self-intersecting loops.
+- Does not verify that a hole actually lies inside the outer ring.
+- Does not output arbitrary fractional areas for rational coordinates, only `.0`/`.5` for integer coordinates.
+- `BigInteger` guarantees arithmetic correctness but not low CPU/memory cost on arbitrarily huge inputs.
 
-Đây là các giới hạn có chủ ý để tách **công thức shoelace** khỏi các bài kiểm tra tính hợp lệ và thao tác trên miền hình học phức tạp.
+These limitations are intentional to keep the **shoelace formula** cleanly separated from polygon validation and complex region operations.
 
-## 22. Độ phức tạp theo mô hình số học
+## 22. Complexity Under the Arithmetic Model
 
-Gọi n là số đỉnh.
+Let n be the number of vertices.
 
-Một vòng for xử lý mỗi cạnh một lần, mỗi cạnh gồm:
+A single `for` loop processes each edge once, doing per edge:
 
-- Hai phép nhân tọa độ.
-- Một phép trừ.
-- Một phép cộng vào tổng.
+- Two coordinate multiplications.
+- One subtraction.
+- One addition to the sum.
 
-Số lượng phép toán tọa độ:
+Number of coordinate operations:
 
 **O(n)**.
 
-Nếu coi các tọa độ là từ máy có độ rộng cố định và các phép nhân/cộng O(1), tổng thời gian là **O(n)** và bộ nhớ phụ **O(1)**, không tính dữ liệu đầu vào.
+Treating coordinates as fixed-width machine words with O(1) multiplication/addition, total time is **O(n)** and auxiliary space is **O(1)** excluding input storage.
 
-### Trong BigInteger, cần nói rõ bit complexity
+### With BigInteger, Clarify Bit Complexity
 
-BigInteger phải cấp phát các số trung gian và thực hiện phép nhân có chi phí phụ thuộc độ dài bit của tọa độ. Vì vậy code Java không có thời gian bit tổng quát chỉ O(n) độc lập với giá trị các tọa độ.
+`BigInteger` allocates intermediate values and runs multiplications whose cost depends on coordinate bit length. Thus the Java code does not run in O(n) bit-time independently of coordinate magnitudes.
 
-Một cách phát biểu chính xác:
+An accurate statement is:
 
-**O(n) phép toán BigInteger**, và tổng thời gian thực tế còn phụ thuộc kích thước bit của tọa độ, tích và tổng.
+**O(n) BigInteger operations**, with actual runtime also depending on the bit sizes of coordinates, products, and sums.
 
-Bộ nhớ dùng để lưu danh sách n đỉnh là **O(n)** đối tượng Point/BigInteger. Ngoài danh sách đã có, một phiên bản streaming có thể chỉ giữ đỉnh đầu, đỉnh trước và tổng để xử lý từng cạnh, tức O(1) đỉnh phụ, cộng bộ nhớ của BigInteger sum/intermediates.
+Storing the n-vertex list uses **O(n)** Point/BigInteger objects. Without storing the whole list, a streaming version needs only the first vertex, previous vertex, and running sum, i.e., O(1) extra vertices plus the memory of the BigInteger sum and intermediates.
 
-### Công thức streaming
+### Streaming Formula
 
 ~~~text
 first = readFirstPoint()
@@ -1016,205 +1016,205 @@ sum += cross(prev, first)
 answer = abs(sum) / 2
 ~~~
 
-Cách này phù hợp nếu không cần lưu polygon để thực hiện các phép toán khác. Nếu dữ liệu được nhập từ file lớn, có thể tránh giữ toàn bộ n đỉnh trong RAM.
+This works well when the polygon does not need to be retained for other operations. When reading from large files, it avoids holding all n vertices in RAM.
 
-## 23. Cách kiểm thử độc lập với hình chữ nhật và đa giác chữ L
+## 23. Independent Testing with Rectangles and L-Shaped Polygons
 
-Một bộ kiểm thử tốt **không chỉ viết lại shoelace ở hai hàm khác nhau**, vì hai hàm có thể cùng mắc lỗi về chỉ số hoặc dấu.
+A strong test suite **should not merely re-implement shoelace in two separate functions**, as both functions could share the same indexing or sign bug.
 
-### Oracle hình chữ nhật
+### Rectangle Oracle
 
-Với góc (x,y), chiều rộng w>0, chiều cao h>0, diện tích hình học phải là:
+Given corner (x,y), width w>0, height h>0, geometric area must be:
 
 **A=w·h**,
 
 **|S|=2·w·h**.
 
-Tạo nhiều hình chữ nhật với x,y âm/dương, w,h thay đổi. Thử cả CCW và CW:
+Generate many rectangles with negative/positive x, y and varying w, h. Test both CCW and CW:
 
 - CCW → S=+2wh.
 - CW → S=−2wh.
-- Đảo thứ tự → đổi dấu.
-- Tịnh tiến cùng vector → giữ nguyên S.
+- Reversing order → flips sign.
+- Translating by the same vector → preserves S.
 
-Điều này kiểm tra trực tiếp công thức diện tích hình chữ nhật, **khác cách cộng cross**.
+This tests directly against the rectangle area formula, **independent of summing cross products**.
 
-### Oracle đa giác lõm chữ L
+### Concave L-Shaped Polygon Oracle
 
-Với các đỉnh:
+With vertices:
 
 ~~~text
 (0,0), (w,0), (w,b),
 (a,b), (a,h), (0,h)
 ~~~
 
-trong đó **0<a<w**, **0<b<h**, diện tích theo hai hình chữ nhật là:
+where **0<a<w** and **0<b<h**, the area from two rectangles is:
 
 **A=w·b+a·(h−b)**.
 
-Shoelace phải cho **S=2A** ở thứ tự trên, và **−2A** khi đảo thứ tự.
+Shoelace must return **S=2A** in the order above, and **−2A** when reversed.
 
-Dùng hàng trăm bộ w,h,a,b ngẫu nhiên giúp bắt lỗi chỉ đúng trên hình lồi nhưng sai ở polygon lõm.
+Using hundreds of random w, h, a, b tuples catches bugs that pass on convex polygons yet fail on concave ones.
 
-### Tịnh tiến với tọa độ cực lớn
+### Translation with Huge Coordinates
 
-Nếu cộng Tₓ=10^30, Tᵧ=−10^30 vào tất cả đỉnh, S phải **giữ nguyên**. Kiểm thử này dễ phát hiện triển khai sai do nhân/trừ bằng long hoặc double rồi mới chuyển BigInteger.
+Adding Tₓ=10^30, Tᵧ=−10^30 to all vertices must keep S **unchanged**. This test easily exposes implementations that multiply/subtract in `long` or `double` before converting to `BigInteger`.
 
-### Đa giác tự cắt
+### Self-Intersecting Polygons
 
-Đưa ví dụ nơ bướm có S=0 vào test để bảo đảm API phân biệt **signed area** với **union area** và không in một tuyên bố sai “hình có diện tích hình học 0” nếu input tự cắt.
+Include a bow-tie example with S=0 in tests to verify the API distinguishes **signed area** from **union area** and never falsely claims "the geometric union area is 0" on self-intersecting input.
 
-## 24. Kiểm thử độc lập bằng định lý Pick
+## 24. Independent Testing via Pick's Theorem
 
-Với polygon lattice đơn nhỏ, có thể dùng định lý Pick như một oracle khác:
+For small simple lattice polygons, Pick's theorem provides another oracle:
 
 **|S| = 2I+B−2**.
 
-Một quy trình kiểm thử:
+A testing workflow:
 
-1. Sinh ngẫu nhiên nhiều điểm nguyên và lấy **convex hull** để bảo đảm đường biên đơn.
-2. Tính S bằng hàm shoelace đang kiểm tra.
-3. Với mỗi điểm nguyên trong bounding box nhỏ, kiểm tra điểm có nằm **strictly inside** hull không. Đếm được I.
-4. Tính B bằng **Σ gcd(|Δx|,|Δy|)** theo các cạnh hull.
-5. So **|S|** với **2I+B−2**.
+1. Generate random integer points and take their **convex hull** to ensure a simple boundary.
+2. Compute S using the shoelace function under test.
+3. For every integer point in a small bounding box, check if it lies **strictly inside** the hull. Count I.
+4. Compute B via **Σ gcd(|Δx|,|Δy|)** along hull edges.
+5. Compare **|S|** with **2I+B−2**.
 
-Đây là oracle khác bản chất: đếm lattice points thay vì lấy tổng cross.
+This is a fundamentally different oracle: counting lattice points rather than summing cross products.
 
-### Điểm trên biên
+### Boundary Points
 
-Khi kiểm tra I, **không được tính điểm trên cạnh** là điểm trong. Một điểm nằm trên đoạn AB nếu:
+When counting I, **do not count edge points** as interior points. A point lies on segment AB if:
 
 - cross(B−A,P−A)=0.
-- x và y của P nằm trong khoảng tọa độ giữa A và B, kể cả hai đầu.
+- P's x and y lie within the inclusive coordinate bounds between A and B.
 
-Nếu point-in-polygon dùng ray casting, cần xử lý đỉnh biên đúng để không đếm nhầm.
+If point-in-polygon uses ray casting, handle boundary points first so they are never miscounted.
 
-### Phạm vi kiểm thử Pick
+### Scope of Pick's Theorem Testing
 
-Chỉ dùng cho **simple lattice polygons**. Nếu polygon có lỗ, cần công thức được điều chỉnh theo đặc trưng Euler; nếu polygon tự cắt hoặc có cạnh chồng, không áp dụng nguyên 2I+B−2.
+Use only for **simple lattice polygons**. Polygons with holes require an Euler-characteristic adjustment; self-intersecting polygons or overlapping edges do not satisfy raw 2I+B−2.
 
-## 25. Các lỗi phổ biến
+## 25. Common Mistakes
 
-1. **Quên nối đỉnh cuối về đỉnh đầu**, thiếu hạng cross cuối.
-2. **Đếm hạng cuối hai lần** khi vừa thêm P₀ vào danh sách vừa khép vòng sai.
-3. **Đổi thứ tự x/y trong cross**, đảo dấu.
-4. **Dùng xᵢyᵢ thay vì xᵢyᵢ₊₁**, sai công thức.
-5. **Lấy abs từng cross rồi cộng**, thay vì abs của tổng.
-6. **Quên chia 2**, trả diện tích gấp đôi.
-7. **Chia nguyên S/2**, làm mất .5 với tọa độ nguyên.
-8. **Quên abs khi yêu cầu diện tích không âm** của polygon đơn.
-9. **Lấy abs quá sớm ở từng ring lỗ**, làm lỗ bị cộng thay vì trừ.
-10. **Nhầm dấu CW/CCW vì tọa độ màn hình y-down**, không ghi quy ước hệ trục.
-11. **Tự sort đỉnh theo x hoặc y rồi tính**, làm thay đổi đường biên và có thể tạo tự cắt.
-12. **Áp dụng |S|/2 cho polygon tự cắt rồi gọi là union area**, có thể sai lớn.
-13. **Tuyên bố S=0 nghĩa hình học trống**, dù nơ bướm có S=0 và vùng dương.
-14. **Giả định polygon phải lồi**, bỏ khả năng áp dụng cho polygon lõm đơn.
-15. **Không xử lý cạnh thẳng hàng/đỉnh trùng liên tiếp**, tạo logic thừa hoặc sai nếu tự loại điểm không đúng.
-16. **Dùng int cho tích tọa độ**, overflow nhanh.
-17. **Dùng long mà không chứng minh cận tích và tổng**, overflow khi tọa độ lớn.
-18. **Nhân long trước rồi mới BigInteger.valueOf**, giá trị đã sai.
-19. **Lấy hiệu tọa độ long trước khi chuyển BigInteger**, có thể overflow.
-20. **Chuyển tọa độ nguyên rất lớn thành double**, mất chính xác rồi báo diện tích sai.
-21. **Dùng BigDecimal/double để in .5 trong khi S nguyên**, tăng rủi ro không cần thiết.
-22. **In signed area với dấu sai cho S âm lẻ**, ví dụ -3/2 phải là -1.5.
-23. **Không nêu polygon đơn hay tự cắt**, mơ hồ ý nghĩa “diện tích”.
-24. **Không nêu quy ước vòng ngoài/lỗ**, cộng signed rings sai.
-25. **Nhầm số đỉnh với số cạnh**, trong một vòng khép kín n đỉnh có n cạnh.
-26. **Quên điểm cuối ở mảng n=0/1/2**, có thể truy cập ngoài.
-27. **Cho rằng cross của mọi cạnh đều cùng dấu khi polygon CCW**, không đúng.
-28. **Nhầm orientation(A,B,C) của ba điểm với sign tổng của polygon lõm**, suy ra sai.
-29. **Dùng công thức Pick cho polygon tự cắt hoặc lỗ mà không chỉnh**, sai điều kiện.
-30. **Không kiểm tra diện tích khi tịnh tiến tọa độ rất lớn**, bỏ lỗi cancellation/overflow.
-31. **Không kiểm tra đảo thứ tự đỉnh**, bỏ lỗi dấu của tổng.
-32. **Cho rằng BigInteger không bị giới hạn tài nguyên**, không kiểm soát input cực lớn.
-33. **Làm tròn diện tích quá sớm rồi cộng nhiều hình**, tích lũy sai số.
-34. **Quên rằng nếu cả hai tọa độ scale theo k thì diện tích scale theo k²**, sai đơn vị.
-35. **Đưa điểm theo thứ tự quét dữ liệu thay vì thứ tự đường biên**, tính diện tích một đường khác.
-36. **Tự ý loại đỉnh lặp bất kỳ dù việc loại có thể thay đổi topology**, đặc biệt với nhiều vòng và đường biên không đơn.
-37. **Không phân biệt phần trong theo even-odd và winding**, sai khi xử lý đường tự cắt.
-38. **Xem signed area bằng 0 như hướng CCW/CW xác định**, dù hướng trong trường hợp này không có dấu.
-39. **Sử dụng dấu khoanh biên theo y-down cho thuật toán y-up**, sai kết quả orientation.
-40. **Tin rằng BigInteger area trả trực tiếp một số nguyên đơn vị diện tích**, trong khi S là **hai lần** diện tích có hướng.
+1. **Forgetting to connect the last vertex back to the first**, missing the final cross term.
+2. **Double-counting the closing term** when both repeating P₀ in the list and looping incorrectly.
+3. **Swapping x/y order in cross**, flipping the sign.
+4. **Using xᵢyᵢ instead of xᵢyᵢ₊₁**, breaking the formula.
+5. **Taking abs of each cross before summing**, instead of abs of the total sum.
+6. **Forgetting to divide by 2**, returning twice the area.
+7. **Using integer division S/2**, losing the `.5` for integer coordinates.
+8. **Forgetting abs when non-negative area is required** for a simple polygon.
+9. **Taking abs too early on each hole ring**, adding holes instead of subtracting them.
+10. **Confusing CW/CCW signs under y-down screen coordinates**, without documenting the axis convention.
+11. **Sorting vertices by x or y before computing**, changing the boundary and potentially introducing self-intersections.
+12. **Applying |S|/2 to a self-intersecting polygon and calling it union area**, yielding large errors.
+13. **Claiming S=0 means empty geometry**, even though a bow-tie has S=0 and positive regions.
+14. **Assuming polygons must be convex**, overlooking applicability to simple concave polygons.
+15. **Mishandling collinear edges or consecutive duplicate vertices**, introducing bugs if points are removed improperly.
+16. **Using `int` for coordinate products**, overflowing rapidly.
+17. **Using `long` without proving bounds on products and sums**, overflowing on large coordinates.
+18. **Multiplying in `long` before calling `BigInteger.valueOf`**, passing an already-corrupted value.
+19. **Subtracting `long` coordinates before converting to `BigInteger`**, risking overflow.
+20. **Converting huge integer coordinates to `double`**, losing precision and reporting wrong areas.
+21. **Using `BigDecimal`/`double` to print `.5` when S is an integer**, adding unnecessary complexity/risk.
+22. **Printing signed area with the wrong sign for odd negative S**, e.g., -3/2 must be -1.5.
+23. **Failing to specify simple vs. self-intersecting polygons**, leaving "area" ambiguous.
+24. **Failing to specify outer/hole ring conventions**, summing signed rings incorrectly.
+25. **Confusing vertex count with edge count**, a closed ring of n vertices has n edges.
+26. **Mishandling array bounds for n=0/1/2**, causing out-of-bounds access.
+27. **Assuming every edge cross term has the same sign when a polygon is CCW**, which is false.
+28. **Confusing three-point `orientation(A,B,C)` with the sign of the total sum for a concave polygon**, drawing wrong conclusions.
+29. **Applying Pick's formula to self-intersecting polygons or polygons with holes without adjustment**, violating its hypotheses.
+30. **Failing to test area under huge coordinate translations**, missing cancellation/overflow bugs.
+31. **Failing to test vertex-order reversal**, missing sign bugs in the sum.
+32. **Assuming `BigInteger` uses negligible resources**, ignoring memory/CPU limits on huge inputs.
+33. **Rounding areas too early before summing multiple shapes**, accumulating error.
+34. **Forgetting that scaling both coordinates by k scales area by k²**, getting wrong units.
+35. **Passing points in scan/input order rather than boundary order**, computing the area of a different path.
+36. **Arbitrarily removing repeated vertices when doing so alters topology**, especially with multi-ring or non-simple boundaries.
+37. **Failing to distinguish even–odd and winding interiors**, getting wrong results on self-intersecting curves.
+38. **Treating signed area 0 as a defined CCW/CW orientation**, when orientation has no sign there.
+39. **Using y-down winding conventions with a y-up algorithm**, inverting orientation results.
+40. **Believing `BigInteger` shoelace directly returns area units**, forgetting S is **twice** the signed area.
 
-## 26. Bài tập tự luyện
+## 26. Practice Exercises
 
-**Bài 1 — Tam giác.** Tính S và A cho (0,0),(4,0),(0,3).  
-**Đáp án:** S=12, A=6, CCW.
+**Exercise 1 — Triangle.** Compute S and A for (0,0),(4,0),(0,3).  
+**Answer:** S=12, A=6, CCW.
 
-**Bài 2 — Đảo chiều.** Đảo thứ tự tam giác Bài 1.  
-**Đáp án:** S=−12, signed area −6, diện tích vẫn 6.
+**Exercise 2 — Reversal.** Reverse the vertex order of the triangle in Exercise 1.  
+**Answer:** S=−12, signed area −6, area still 6.
 
-**Bài 3 — Nửa đơn vị.** Cho (0,0),(3,0),(0,1).  
-**Đáp án:** S=3, A=1.5.
+**Exercise 3 — Half unit.** Given (0,0),(3,0),(0,1).  
+**Answer:** S=3, A=1.5.
 
-**Bài 4 — Hình chữ nhật.** Cho (1,1),(6,1),(6,4),(1,4).  
-**Đáp án:** A=15.
+**Exercise 4 — Rectangle.** Given (1,1),(6,1),(6,4),(1,4).  
+**Answer:** A=15.
 
-**Bài 5 — Lõm.** Cho (0,0),(6,0),(6,2),(2,2),(2,5),(0,5).  
-**Đáp án:** A=18.
+**Exercise 5 — Concave.** Given (0,0),(6,0),(6,2),(2,2),(2,5),(0,5).  
+**Answer:** A=18.
 
-**Bài 6 — Đỉnh thẳng hàng.** Chèn (2,0) giữa (0,0) và (5,0) trên cạnh dưới hình chữ nhật.  
-**Đáp án:** Diện tích không đổi.
+**Exercise 6 — Collinear vertex.** Insert (2,0) between (0,0) and (5,0) on the bottom edge of a rectangle.  
+**Answer:** Area is unchanged.
 
-**Bài 7 — Khép vòng.** Nếu danh sách đã kết thúc ở P₀, cạnh cuối từ P₀ đến P₀ đóng góp bao nhiêu?  
-**Đáp án:** cross(P₀,P₀)=0.
+**Exercise 7 — Closing edge.** If a list already ends with P₀, how much does the closing edge from P₀ to P₀ contribute?  
+**Answer:** cross(P₀,P₀)=0.
 
-**Bài 8 — Nơ bướm.** Cho (0,0),(4,4),(0,4),(4,0).  
-**Đáp án:** S=0, nhưng không được suy ra union area bằng 0.
+**Exercise 8 — Bow-tie.** Given (0,0),(4,4),(0,4),(4,0).  
+**Answer:** S=0, yet one must not conclude the union area is 0.
 
-**Bài 9 — Vòng lỗ.** Vòng ngoài diện tích100, lỗ CW diện tích9.  
-**Đáp án:** S_net=182, A_net=91.
+**Exercise 9 — Hole ring.** Outer ring area 100, CW hole area 9.  
+**Answer:** S_net=182, A_net=91.
 
-**Bài 10 — Tịnh tiến.** Dịch mọi đỉnh một vector (12345678901234567890,−9999999999999999999).  
-**Đáp án:** S và A không đổi nếu tính số học chính xác.
+**Exercise 10 — Translation.** Shift all vertices by vector (12345678901234567890,−9999999999999999999).  
+**Answer:** S and A are unchanged with exact arithmetic.
 
-**Bài 11 — Long overflow.** Hình vuông cạnh 10^10 có S bằng bao nhiêu?  
-**Đáp án:** S=2·10^20, vượt long.
+**Exercise 11 — Long overflow.** What is S for a square of side 10^10?  
+**Answer:** S=2·10^20, exceeding `long`.
 
-**Bài 12 — Tọa độ thập phân.** Nhân cả x và y với SCALE=100, tổng S' mới so với S ban đầu thế nào?  
-**Đáp án:** S'=10000S; diện tích mới nếu đo theo đơn vị cũ phải chia 10000.
+**Exercise 12 — Decimal coordinates.** Multiplying both x and y by SCALE=100 changes S' relative to original S how?  
+**Answer:** S'=10000S; the area in original units must be divided by 10000.
 
-**Bài 13 — Pick.** Hình chữ nhật 5×3 có I,B nào?  
-**Đáp án:** I=8,B=16; A=8+8−1=15.
+**Exercise 13 — Pick.** What are I and B for a 5×3 rectangle?  
+**Answer:** I=8, B=16; A=8+8−1=15.
 
-**Bài 14 — Tìm lỗi.** Vì sao tổng |cross(Pᵢ,Pᵢ₊₁)| không thay thế được |Σcross|?  
-**Đáp án:** Mất triệt tiêu các phần diện tích có hướng, dễ đếm thừa.
+**Exercise 14 — Spot the bug.** Why cannot `Σ|cross(Pᵢ,Pᵢ₊₁)|` replace `|Σcross|`?  
+**Answer:** It loses the cancellation of signed areas, overcounting regions.
 
-**Bài 15 — Hướng màn hình.** Đảo dấu mọi tọa độ y của một polygon CCW toán học.  
-**Đáp án:** S đổi dấu, diện tích |S|/2 không đổi.
+**Exercise 15 — Screen orientation.** Negate every y-coordinate of a mathematically CCW polygon.  
+**Answer:** S flips sign, while area |S|/2 stays unchanged.
 
-**Bài 16 — Tính tổng streaming.** Viết phiên bản chỉ giữ đỉnh đầu, đỉnh trước và sum.  
-**Gợi ý:** Sau khi đọc hết, nhớ cộng cross(last,first).
+**Exercise 16 — Streaming sum.** Write a version keeping only the first vertex, previous vertex, and sum.  
+**Hint:** After reading all points, remember to add `cross(last,first)`.
 
-**Bài 17 — Bảo đảm chính xác.** Nếu tọa độ lên tới 10^30 và yêu cầu đúng tuyệt đối, dùng kiểu nào trong Java?  
-**Đáp án:** BigInteger cho tọa độ, tích và tổng.
+**Exercise 17 — Exactness guarantee.** If coordinates reach 10^30 and exactness is required, which Java type should be used?  
+**Answer:** `BigInteger` for coordinates, products, and the sum.
 
-**Bài 18 — Hợp miền tự cắt.** Nếu đề yêu cầu even-odd area của đường tự cắt, chỉ dùng shoelace có đủ không?  
-**Đáp án:** Không; cần phân chia vùng hoặc thuật toán xử lý miền theo quy tắc đã chọn.
+**Exercise 18 — Self-intersecting union.** If a problem asks for the even-odd area of a self-intersecting path, is shoelace alone sufficient?  
+**Answer:** No; region decomposition or an algorithm implementing the chosen fill rule is needed.
 
-**Bài 19 — Kiểm thử.** Tại sao dùng hình chữ nhật ngẫu nhiên và định lý Pick có giá trị hơn chỉ so hai bản code shoelace?  
-**Đáp án:** Hai oracle dùng công thức hình học độc lập, có khả năng phát hiện lỗi chung của cách cài đặt shoelace.
+**Exercise 19 — Testing.** Why are random rectangles and Pick's theorem more valuable than comparing two shoelace implementations?  
+**Answer:** Those two oracles use independent geometric formulas capable of catching bugs shared across shoelace implementations.
 
-**Bài 20 — Độ phức tạp.** n đỉnh, mọi phép toán tọa độ coi O(1), thời gian shoelace?  
-**Đáp án:** O(n), chỉ một lượt qua các cạnh.
+**Exercise 20 — Complexity.** With n vertices and O(1) coordinate operations, what is shoelace's time complexity?  
+**Answer:** O(n), a single pass over the edges.
 
-## 27. Tổng kết và checklist áp dụng
+## 27. Summary and Application Checklist
 
-Trước khi dùng công thức shoelace, hãy tự kiểm tra:
+Before applying the shoelace formula, verify:
 
-1. **Danh sách đỉnh có đúng thứ tự trên chu trình biên** hay chỉ là tập điểm chưa được sắp?
-2. Đa giác có **đơn, không tự cắt** không? Nếu tự cắt, đề muốn signed area hay area union theo quy tắc nào?
-3. Hệ tọa độ đang dùng **y-up hay y-down**, và định nghĩa CCW/CW theo hệ nào?
-4. Có đúng **cạnh cuối→đỉnh đầu** trong tổng chưa?
-5. Đã tính **S=Σ(xᵢyᵢ₊₁−xᵢ₊₁yᵢ)** với dấu đúng chưa?
-6. Khi cần diện tích hình học của polygon đơn, đã dùng **|S|/2** thay vì Σ|cross|/2 chưa?
-7. Nếu tọa độ nguyên, có giữ **S nguyên chính xác** để không mất .5 không?
-8. Mỗi tích, hiệu và tổng có thể vượt **int/long** không? Nếu có, chuyển sang BigInteger **trước phép tính**.
-9. Nếu có nhiều rings, vòng ngoài/lỗ đã theo **hướng tương thích** và quan hệ chứa đã rõ chưa?
-10. Nếu dùng tọa độ thập phân đã scale, có chia diện tích theo **tích hệ số scale của hai trục** chưa?
-11. Đã thử **tam giác, hình chữ nhật, đa giác lõm, CW, điểm thẳng hàng, nơ bướm và tọa độ lớn** chưa?
-12. Đã kiểm chứng **đảo thứ tự làm đổi dấu**, **tịnh tiến giữ nguyên S** và diện tích các hình đơn giản bằng oracle độc lập chưa?
-13. Có cần thêm **simple polygon validation**, xử lý giao cạnh, clipping hay hợp miền không? Những chức năng đó **không tự xuất hiện** trong một vòng shoelace.
-14. Khi phân tích độ phức tạp, phân biệt **O(n) phép toán số** và chi phí bit khi tọa độ là BigInteger.
+1. Is the **vertex list in boundary traversal order**, rather than an unsorted point set?
+2. Is the polygon **simple and non-self-intersecting**? If self-intersecting, does the problem ask for signed area or union area under a specific fill rule?
+3. Is the coordinate system **y-up or y-down**, and how are CCW/CW defined?
+4. Is the **last-to-first closing edge** included in the sum?
+5. Is **S=Σ(xᵢyᵢ₊₁−xᵢ₊₁yᵢ)** computed with consistent signs?
+6. When computing geometric area of a simple polygon, is **|S|/2** used rather than Σ|cross|/2?
+7. With integer coordinates, is **exact integer S** preserved so `.5` is not lost?
+8. Could any product, difference, or sum overflow **`int`/`long`**? If so, convert to `BigInteger` **before calculating**.
+9. With multiple rings, do outer/hole rings follow **compatible orientations** and known containment?
+10. With scaled decimal coordinates, is area divided by **the product of both axis scale factors**?
+11. Have **triangles, rectangles, concave polygons, CW order, collinear points, bow-ties, and huge coordinates** been tested?
+12. Have you verified **reversing order flips sign**, **translation preserves S**, and areas of basic shapes against independent oracles?
+13. Is **simple-polygon validation**, edge intersection handling, clipping, or region union needed? Those capabilities **do not come automatically** from a shoelace loop.
+14. In complexity analysis, distinguish **O(n) arithmetic operations** from bit complexity when coordinates are `BigInteger`.
 
-**Kết luận:** Với một polygon đơn có thứ tự đỉnh đúng, chỉ cần cộng tích có hướng của những cặp đỉnh liên tiếp rồi lấy trị tuyệt đối và chia đôi là tính được diện tích trong **O(n)** phép toán. Giữ **hai lần diện tích có hướng** dưới dạng số nguyên chính xác là cách làm an toàn, rõ ràng, dễ kiểm thử; còn các đường tự cắt, vòng lỗ và hệ tọa độ khác nhau cần được xử lý đúng theo **ngữ nghĩa hình học cụ thể** của bài toán.
+**Conclusion:** For a simple polygon with properly ordered vertices, summing the cross products of consecutive vertex pairs, taking the absolute value, and dividing by two yields the area in **O(n)** operations. Keeping **twice the signed area** as an exact integer is safe, clean, and easy to test; self-intersecting paths, hole rings, and differing coordinate conventions must be handled according to the problem's **specific geometric semantics**.

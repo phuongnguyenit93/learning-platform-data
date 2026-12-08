@@ -1,35 +1,35 @@
-# Bài toán bộ đếm có thời hạn và cấp số thứ tự trong Redis
+# Expiring Counters and Sequence Generators in Redis
 
-Một bộ đếm Redis có thể giải quyết hai bài toán rất khác nhau: **đếm hoạt động trong một khoảng thời gian** (ví dụ 100 yêu cầu/phút) và **cấp số thứ tự không trùng trong các yêu cầu đồng thời** (ví dụ số thứ tự xử lý đơn hàng). Cả hai thường dùng lệnh **INCR**, nhưng yêu cầu về thời hạn tồn tại, tính nguyên tử, retry và độ bền dữ liệu khác nhau đáng kể.
+A Redis counter can solve two very different problems: **counting activity within a time window** (e.g., 100 requests/minute) and **issuing non-duplicate sequence numbers across concurrent requests** (e.g., order-processing sequence numbers). Both commonly rely on **`INCR`**, yet their requirements for expiration, atomicity, retries, and durability differ dramatically.
 
-Bài học thuộc chương **Chuỗi và bộ đếm** của module Redis. Nội dung kết nối việc thiết kế khóa, String, TTL, cache, giao dịch, Redis Cluster và Java client với những yêu cầu vận hành cụ thể: tránh bộ đếm sống mãi vì quên TTL, tránh làm mới cửa sổ ngoài ý muốn, tránh tăng hai lần khi retry và tránh cấp lại số sau khi khóa bị xóa hoặc dữ liệu chưa được lưu bền.
+This lesson belongs to the **Strings and Counters** chapter of the Redis module. It connects key design, Strings, TTLs, caching, transactions, Redis Cluster, and Java clients to concrete operational needs: preventing leaked eternal counters from forgotten TTLs, avoiding accidental window extensions, preventing double-counting on retries, and avoiding duplicate IDs after key deletion or unpersisted data loss.
 
-## 1. Hai mục đích, hai chính sách vòng đời
+## 1. Two Purposes, Two Lifecycle Policies
 
-| Tiêu chí | Bộ đếm có thời hạn | Bộ cấp số thứ tự |
+| Criterion | Expiring Counter | Sequence Generator |
 | --- | --- | --- |
-| Ví dụ | Số request theo phút, số lần thử OTP trong 15 phút, số lượt đọc cache theo giờ | ID tác vụ, số ticket, dải số phân bổ cho worker |
-| Khóa thường dùng | Theo thực thể và cửa sổ thời gian | Theo namespace cần cấp số |
-| Thời hạn tồn tại | **Có TTL**, theo quy tắc nghiệp vụ | Thường **không TTL**, phải được bảo vệ khỏi xóa/eviction |
-| Khi hết hạn | Có thể tạo lại đếm từ 0 trong cửa sổ mới | **Không được vô tình đặt lại** vì có thể cấp số trùng |
-| Tính nguyên tử tối thiểu | Tăng số và thiết lập TTL không có khoảng hở | Mỗi lần cấp số phải là một lần tăng nguyên tử |
-| Retry sau timeout | Có thể làm tăng lượt đếm hai lần | Có thể tiêu thụ nhiều số hoặc trả số mới cho cùng yêu cầu |
-| Yêu cầu độ bền | Tùy việc có thể tái tạo số đếm hay không | Cao nếu số được dùng làm định danh bắt buộc duy nhất |
+| Examples | Requests per minute, OTP attempts in 15 minutes, hourly cache hits | Task IDs, ticket numbers, ID ranges allocated to workers |
+| Typical key | Scoped by entity and time window | Scoped by sequence namespace |
+| Expiration | **Has TTL**, aligned with business rules | Typically **no TTL**; must be protected from deletion/eviction |
+| On expiration | Can restart from 0 in a fresh window | **Must never reset accidentally**, or duplicate numbers may be issued |
+| Minimum atomicity | Increment and set TTL without a race gap | Each issued number must be an atomic increment |
+| Retry after timeout | May double-count an attempt | May burn extra numbers or issue a fresh number for the same request |
+| Durability need | Depends on whether counts can be reconstructed | High if issued numbers act as mandatory unique identifiers |
 
-Một key Redis dạng String có thể chứa chuỗi số nguyên và được cập nhật trực tiếp bằng các lệnh tăng/giảm. Khi sử dụng như bộ đếm, **không nên triển khai bằng GET → cộng trong Java → SET** vì hai client có thể đọc cùng một số rồi ghi đè kết quả của nhau.
+A String key in Redis can store an integer string and be updated directly via increment/decrement commands. When implementing a counter, **never use `GET` → add in Java → `SET`**, because two clients can read the same number and overwrite each other's updates.
 
 ~~~mermaid
 flowchart TD
-    A["Cần dùng Redis để đếm?"] --> B{"Mục tiêu là gì?"}
-    B -->|Đếm theo thời gian| C["Thiết kế key theo cửa sổ, TTL, xử lý cache miss"]
-    B -->|Cấp số thứ tự| D["Dùng INCR/INCRBY, bảo toàn key và trạng thái đã cấp"]
-    C --> E["Tăng số và gắn TTL nguyên tử"]
-    D --> F["Đánh giá retry, persistence, failover và khả năng cấp trùng"]
+    A["Need Redis for counting?"] --> B{"What is the goal?"}
+    B -->|Time-windowed counting| C["Design windowed keys, TTL, cache-miss handling"]
+    B -->|Issuing sequence numbers| D["Use INCR/INCRBY; protect keys and issued state"]
+    C --> E["Increment and assign TTL atomically"]
+    D --> F["Evaluate retries, persistence, failover, and duplicate risk"]
 ~~~
 
-## 2. Các lệnh String dùng cho bộ đếm
+## 2. String Commands for Counters
 
-### 2.1. INCR, DECR, INCRBY và DECRBY
+### 2.1. `INCR`, `DECR`, `INCRBY`, and `DECRBY`
 
 ~~~bash
 redis-cli DEL lab:counter:views
@@ -53,17 +53,17 @@ redis-cli GET lab:counter:views
 # "4"
 ~~~
 
-Các lệnh trên thao tác trên **giá trị String biểu diễn số nguyên có dấu 64 bit**:
+These commands operate on **String values representing 64-bit signed integers**:
 
-- **INCR** tăng 1, **DECR** giảm 1.
-- **INCRBY key n** tăng thêm số nguyên n; **DECRBY key n** giảm n.
-- Khóa chưa tồn tại được xử lý như giá trị ban đầu bằng **0**.
-- Redis báo lỗi nếu giá trị String không phải số nguyên hợp lệ hoặc phép tính vượt giới hạn số nguyên có dấu 64 bit.
-- Kết quả trả về là giá trị mới sau phép toán. Mỗi lệnh được thực hiện nguyên tử trên Redis server.
+- **`INCR`** adds 1; **`DECR`** subtracts 1.
+- **`INCRBY key n`** adds integer `n`; **`DECRBY key n`** subtracts `n`.
+- A nonexistent key is treated as starting at **0**.
+- Redis returns an error if the String value is not a valid integer or if the result overflows 64-bit signed bounds.
+- The return value is the new post-operation integer. Each command executes atomically on the Redis server.
 
-Có thể có số âm; ứng dụng cần tự xác định có chấp nhận giá trị âm hay không. Ví dụ bộ đếm tồn kho không thể chỉ dựa vào DECR để bảo đảm số lượng không âm: cần kiểm tra điều kiện và giảm trong cùng một thao tác nguyên tử (thường bằng Lua).
+Negative values are allowed; the application must decide whether negative counts are valid. For example, an inventory counter cannot rely on `DECR` alone to stay non-negative: it must check the precondition and decrement in a single atomic operation (typically via Lua).
 
-### 2.2. SET, SETNX, EXISTS và TTL
+### 2.2. `SET`, `SETNX`, `EXISTS`, and `TTL`
 
 ~~~bash
 redis-cli SET lab:counter:attempts 0 EX 900
@@ -71,27 +71,27 @@ redis-cli INCR lab:counter:attempts
 redis-cli TTL lab:counter:attempts
 ~~~
 
-**SET ... EX 900** khởi tạo khóa với TTL 15 phút, sau đó **INCR** thường **giữ nguyên TTL hiện có**. Cần cẩn thận:
+**`SET ... EX 900`** initializes the key with a 15-minute TTL, and subsequent **`INCR`** calls **preserve the existing TTL**. Watch out for:
 
 ~~~bash
 redis-cli SET lab:counter:attempts 0
 redis-cli TTL lab:counter:attempts
-# (integer) -1: khóa có tồn tại nhưng không còn TTL
+# (integer) -1: key exists but has no TTL
 ~~~
 
-Một lệnh **SET key value** thông thường thay giá trị và **xóa TTL cũ** nếu không dùng tùy chọn phù hợp như **KEEPTTL**. Vì vậy không khởi tạo lại một bộ đếm đang hoạt động bằng SET một cách tùy tiện.
+A plain **`SET key value`** replaces the value and **clears the old TTL** unless an option such as **`KEEPTTL`** is used. Never carelessly re-initialize an active counter with `SET`.
 
-Các giá trị từ **TTL key** và **PTTL key**:
+Return values from **`TTL key`** and **`PTTL key`**:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| Số không âm | Thời gian còn lại: giây hoặc mili giây |
-| **-1** | Khóa đang tồn tại nhưng **không có TTL** |
-| **-2** | Khóa **không tồn tại** |
+| Non-negative number | Remaining lifetime: seconds or milliseconds |
+| **-1** | Key exists but **has no TTL** |
+| **-2** | Key **does not exist** |
 
-Đây là trạng thái **tại thời điểm quan sát**, không chứng minh khóa đã bị xóa do TTL, eviction hay lệnh xóa chủ động.
+These reflect state **at observation time** and do not tell you whether a missing key was deleted, evicted, or expired via TTL.
 
-### 2.3. INCR không đặt TTL tự động
+### 2.3. `INCR` Does Not Set a TTL Automatically
 
 ~~~bash
 redis-cli DEL lab:counter:orphan
@@ -100,18 +100,18 @@ redis-cli TTL lab:counter:orphan
 # (integer) -1
 ~~~
 
-Khóa đã được tạo nhưng không có hạn hết hạn. Nếu ứng dụng tạo hàng triệu key theo request ID mà bỏ quên bước gắn TTL, chúng có thể tích tụ theo thời gian. Khi Redis có giới hạn **maxmemory**, tập dữ liệu tích tụ có thể dẫn tới eviction hoặc lỗi OOM tùy **maxmemory-policy**.
+The key was created without an expiration. If an app creates millions of keys per request ID while forgetting to attach a TTL, they accumulate indefinitely. Once Redis hits **`maxmemory`**, accumulated keys trigger eviction or OOM errors depending on **`maxmemory-policy`**.
 
-## 3. Vì sao INCR rồi EXPIRE có thể để lại bộ đếm vĩnh viễn?
+## 3. Why `INCR` Followed by `EXPIRE` Can Leave Eternal Counters
 
-Mẫu triển khai phổ biến:
+A common pattern:
 
 ~~~text
 INCR attempts:user:42
-Nếu kết quả bằng 1 thì EXPIRE attempts:user:42 900
+If result == 1 then EXPIRE attempts:user:42 900
 ~~~
 
-Ý định là bắt đầu cửa sổ 15 phút từ lần thử đầu. Nhưng **INCR** và **EXPIRE** là hai lệnh riêng biệt: nếu client gặp sự cố hoặc mất kết nối sau INCR nhưng trước EXPIRE, khóa có thể sống vĩnh viễn.
+The intent is starting a 15-minute window on the first attempt. However, **`INCR`** and **`EXPIRE`** are two separate commands: if the client crashes or loses connectivity after `INCR` and before `EXPIRE`, the key can persist forever.
 
 ~~~mermaid
 sequenceDiagram
@@ -119,33 +119,33 @@ sequenceDiagram
     participant Redis as Redis
     App->>Redis: INCR attempts:{42}
     Redis-->>App: 1
-    Note over App: Tiến trình lỗi / kết nối bị mất
-    Note over Redis: Key đã được tạo nhưng TTL = -1
-    Note over Redis: Bộ đếm có thể tồn tại vô thời hạn
+    Note over App: Process crash / connection lost
+    Note over Redis: Key created with TTL = -1
+    Note over Redis: Counter may persist indefinitely
 ~~~
 
-Đoạn sau cũng có vấn đề nếu nhiều client đồng thời và chỉ có một lần tăng trả 1:
+The following scenario also breaks under concurrency when only the increment returning 1 sets the TTL:
 
 ~~~text
 Client A: INCR -> 1
 Client B: INCR -> 2
-Client A: ngừng hoạt động trước EXPIRE
-Client B: không đặt TTL vì kết quả khác 1
+Client A: dies before EXPIRE
+Client B: skips setting TTL because result != 1
 ~~~
 
-Khi đó cả hai request đều có thể đã được đếm, nhưng không ai gắn TTL. Đọc **EXISTS** trước rồi chạy INCR/EXPIRE không giải quyết race condition, vì có client khác có thể thay đổi khóa giữa các lệnh.
+Both requests were counted, yet neither attached a TTL. Checking **`EXISTS`** before `INCR`/`EXPIRE` does not fix the race condition either, because another client can modify the key between commands.
 
-**Nguyên tắc:** Khi bộ đếm phải có TTL, hãy thiết kế **tăng và thiết lập TTL như một thao tác nguyên tử**, hoặc dùng cách tạo khóa/chính sách triển khai bảo đảm không còn khoảng hở.
+**Rule:** whenever a counter must expire, **increment and assign TTL as one atomic operation**, or adopt key-creation/deployment policies leaving no race gap.
 
-## 4. Gắn TTL nguyên tử bằng Lua
+## 4. Assigning TTL Atomically with Lua
 
-Redis hỗ trợ thực thi script Lua ở phía server. Script có thể tăng bộ đếm và thiết lập TTL trong cùng một lần thực thi, để client khác không chen lệnh vào giữa.
+Redis executes Lua scripts server-side. A script can increment the counter and assign a TTL in one execution without allowing other clients to interleave.
 
-Ví dụ: tạo TTL khi khóa chưa có thời hạn; giữ nguyên TTL nếu khóa đã có TTL.
+Example: attach a TTL if the key lacks one; keep the existing TTL if one is already set.
 
 ~~~lua
--- KEYS[1] = tên khóa bộ đếm
--- ARGV[1] = TTL tính bằng mili giây, phải > 0
+-- KEYS[1] = counter key name
+-- ARGV[1] = TTL in milliseconds, must be > 0
 
 local ttl = tonumber(ARGV[1])
 if not ttl or ttl <= 0 then
@@ -154,8 +154,8 @@ end
 
 local value = redis.call("INCR", KEYS[1])
 
--- PTTL = -1 nghĩa là khóa có tồn tại nhưng không có hạn hết hạn.
--- INCR đã tạo khóa nếu nó chưa tồn tại.
+-- PTTL = -1 means the key exists without an expiration.
+-- INCR already created the key if it was missing.
 if redis.call("PTTL", KEYS[1]) == -1 then
     redis.call("PEXPIRE", KEYS[1], ttl)
 end
@@ -163,55 +163,55 @@ end
 return value
 ~~~
 
-Script xử lý được cả trường hợp khóa mới lẫn khóa đang tồn tại nhưng trước đó bị thiếu TTL. Nó **không làm mới TTL** mỗi lần gọi khi khóa đã có thời hạn. Điều này phù hợp với chính sách **bắt đầu cửa sổ từ lần gọi đầu tiên**, nếu khóa không có bước reset ngoài ý muốn.
+This script handles both brand-new keys and existing keys missing a TTL. It **does not refresh the TTL** on subsequent calls once a TTL exists. That matches a **"start window from the first call"** policy as long as nothing resets the key unexpectedly.
 
-Ví dụ chạy script minh họa trên Redis local (giá trị Lua được truyền qua công cụ/client tương ứng):
+Example running the script on local Redis (Lua text passed through your tool/client):
 
 ~~~bash
 redis-cli EVAL "local t=tonumber(ARGV[1]); if not t or t<=0 then return redis.error_reply('bad TTL') end; local v=redis.call('INCR',KEYS[1]); if redis.call('PTTL',KEYS[1])==-1 then redis.call('PEXPIRE',KEYS[1],t) end; return v" 1 lab:counter:lua 900000
 # (integer) 1
 
 redis-cli PTTL lab:counter:lua
-# gần 900000 ms, giảm theo thời gian
+# close to 900000 ms, counting down over time
 ~~~
 
-Chạy lại EVAL với cùng key sẽ trả 2, 3... mà TTL tiếp tục giảm.
+Running `EVAL` again on the same key returns 2, 3, ... while the TTL continues ticking down.
 
-**Các điều kiện cần hiểu:**
+**Conditions to understand:**
 
-1. Tính nguyên tử của script bảo vệ khỏi sự chen ngang từ client khác **trong quá trình script chạy**.
-2. Redis **không tự rollback mọi thay đổi đã thực hiện nếu Lua script gặp lỗi runtime sau một số lệnh ghi**. Vì vậy phải kiểm tra tham số trước khi ghi và thiết kế script để tránh lỗi khi đã có tác dụng phụ.
-3. Script không ngăn sự cố độ bền dữ liệu do failover hoặc cấu hình persistence, và timeout ở Java không chứng minh script chưa chạy.
-4. Với Redis Cluster, phải khai báo các khóa sử dụng trong **KEYS** và tuân thủ ràng buộc hash slot nếu script thao tác nhiều khóa.
-5. TTL cho counter và thời gian dự phòng phải phù hợp ý nghĩa nghiệp vụ, không sao chép ngẫu nhiên một giá trị cho mọi loại cửa sổ.
+1. Script atomicity prevents interleaving from other clients **while the script runs**.
+2. Redis **does not automatically roll back earlier writes if a Lua script hits a runtime error mid-execution**. Validate arguments before writing and structure scripts to avoid errors after side effects.
+3. Scripts do not prevent durability loss across failovers or weak persistence settings, and a Java timeout does not prove the script did not run.
+4. In Redis Cluster, declare all accessed keys in **`KEYS`** and satisfy hash slot rules if accessing multiple keys.
+5. Counter TTLs and retention margins must reflect business rules rather than copying an arbitrary constant across all window types.
 
-### 4.1. Phương án EXPIRE NX trên Redis mới
+### 4.1. `EXPIRE NX` Option on Newer Redis Versions
 
-Trong **Redis 7.0 trở lên**, lệnh **EXPIRE key seconds NX** chỉ đặt TTL khi khóa **chưa có hạn hết hạn**. Đây là điều kiện hữu ích để tránh reset TTL.
+In **Redis 7.0 and later**, **`EXPIRE key seconds NX`** sets a TTL only if the key **does not already have an expiration**. This is useful for avoiding accidental TTL resets.
 
 ~~~redis
 INCR attempts:{42}
 EXPIRE attempts:{42} 900 NX
 ~~~
 
-Tuy nhiên, **hai lệnh gửi riêng** vẫn có khoảng hở nếu client lỗi sau INCR. Nếu muốn thực thi liền nhau mà không bị client khác chen vào, có thể dùng **MULTI/EXEC** với các lệnh phù hợp, hoặc script Lua như trên. Không giả định việc pipeline hai lệnh tự động tạo tính nguyên tử.
+Still, **two separate commands** leave a crash window if the client fails right after `INCR`. To execute them contiguously without client interleaving, wrap appropriate commands in **`MULTI/EXEC`** or use a Lua script as above. Never assume pipelining two commands provides atomicity.
 
-### 4.2. Kiểm tra tính nhất quán sau khi áp dụng
+### 4.2. Verifying Consistency After Implementation
 
-Có thể kiểm tra các tình huống sau trên staging:
+Verify these test cases in staging:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Khóa chưa tồn tại | INCR tạo giá trị 1 và gắn TTL dương |
-| Khóa đã có TTL 100 giây | INCR tăng giá trị nhưng không reset thành 900 giây |
-| Khóa tồn tại nhưng TTL = -1 | Script sửa lại bằng cách gắn TTL |
-| TTL đầu vào bằng 0 hoặc âm | Script từ chối trước khi ghi |
-| Giá trị nguồn không phải số nguyên | INCR báo lỗi, script không cộng dữ liệu |
-| Hai client cùng gọi script | Tăng tuần tự; không mất lượt đếm do ghi đè |
+| Key does not exist | `INCR` initializes to 1 and sets a positive TTL |
+| Key already has 100s TTL | `INCR` increments without resetting TTL to 900s |
+| Key exists with `TTL = -1` | Script heals it by attaching the TTL |
+| Input TTL is 0 or negative | Script rejects before writing |
+| Stored value is not an integer | `INCR` returns error; script does not add |
+| Two clients call script concurrently | Sequential increments; zero lost updates |
 
-## 5. Bộ đếm theo cửa sổ cố định (fixed window)
+## 5. Fixed-Window Counters
 
-Giả sử API giới hạn **100 yêu cầu cho mỗi người dùng trong một phút theo lịch**. Có thể đặt tên key theo phút:
+Suppose an API caps each user at **100 requests per calendar minute**. Keys can embed the minute:
 
 ~~~text
 rate:{user42}:20261129T0814
@@ -219,42 +219,42 @@ rate:{user42}:20261129T0815
 rate:{user42}:20261129T0816
 ~~~
 
-Mỗi key đại diện một cửa sổ độc lập. Java client tính phút hiện tại theo một nguồn thời gian nhất quán, rồi tăng key của phút đó. TTL dùng để **dọn các key sau khi cửa sổ kết thúc**, còn **ranh giới cửa sổ do tên key quyết định**.
+Each key represents an independent window. Java clients compute the current minute using a consistent clock and increment that minute's key. TTL serves to **garbage-collect keys after the window closes**, while **window boundaries are defined by the key name**.
 
-Ví dụ với phút dài 60 giây:
+Example for 60-second minutes:
 
 ~~~text
-08:14:00 đến 08:14:59 -> rate:{user42}:20261129T0814
-08:15:00 đến 08:15:59 -> rate:{user42}:20261129T0815
+08:14:00 to 08:14:59 -> rate:{user42}:20261129T0814
+08:15:00 to 08:15:59 -> rate:{user42}:20261129T0815
 ~~~
 
-Nếu chọn TTL 120 giây để giữ key một khoảng dự phòng sau cửa sổ, script ở phần 4 có thể được gọi với TTL 120000 ms. Do mỗi phút dùng một key khác, không cần chờ key cũ tự hết hạn để bắt đầu đếm lại từ 0.
+Choosing a 120-second TTL provides a retention buffer after the minute ends, so the script in Section 4 can be invoked with `120000` ms. Because each minute uses a distinct key, counters start cleanly at 0 without waiting for the previous key to expire.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Client A
     participant R as Redis
     participant B as Client B
-    A->>R: Tăng key phút 08:14
+    A->>R: Increment 08:14 key
     R-->>A: 99
-    B->>R: Tăng key phút 08:14
+    B->>R: Increment 08:14 key
     R-->>B: 100
-    A->>R: Tăng key phút 08:14
+    A->>R: Increment 08:14 key
     R-->>A: 101
-    Note over A: Từ chối khi count > 100
-    Note over R: Sang phút 08:15 dùng key khác
+    Note over A: Reject when count > 100
+    Note over R: Minute 08:15 uses a new key
 ~~~
 
-### 5.1. Diễn giải giới hạn request
+### 5.1. Interpreting the Request Limit
 
-Với phương án **INCR trước, kiểm tra count sau**, mọi request — kể cả request vượt ngưỡng — đều làm tăng counter. Đây có thể là mong muốn nếu muốn đếm số lần **đã thử gửi yêu cầu**.
+With **`INCR` first, check `count` afterward**, every request—even rejected ones above the threshold—increments the counter. That fits when counting **attempted requests**.
 
-Nếu nghiệp vụ chỉ đếm số request **được chấp nhận**, cần kiểm tra ngưỡng rồi mới tăng **trong cùng một thao tác nguyên tử**. Lua là một lựa chọn:
+If business rules count only **accepted requests**, check the limit before incrementing **in one atomic operation**. Lua works well here:
 
 ~~~lua
--- KEYS[1]: key của cửa sổ
--- ARGV[1]: ngưỡng số request được cho phép
--- ARGV[2]: TTL dọn key, tính bằng mili giây
+-- KEYS[1]: window key
+-- ARGV[1]: allowed request threshold
+-- ARGV[2]: cleanup TTL in milliseconds
 
 local limit = tonumber(ARGV[1])
 local ttl = tonumber(ARGV[2])
@@ -268,12 +268,12 @@ if not current then
 end
 
 if current >= limit then
-    -- Nếu khóa có sẵn nhưng thiếu TTL, sửa trước khi từ chối.
-    -- Nếu không, một counter cũ ở ngưỡng giới hạn có thể chặn mãi.
+    -- If key exists without TTL, heal it before rejecting.
+    -- Otherwise a stale capped counter could block forever.
     if redis.call("PTTL", KEYS[1]) == -1 then
         redis.call("PEXPIRE", KEYS[1], ttl)
     end
-    return {0, current}  -- từ chối, không tăng
+    return {0, current}  -- rejected, not incremented
 end
 
 local count = redis.call("INCR", KEYS[1])
@@ -281,84 +281,84 @@ if redis.call("PTTL", KEYS[1]) == -1 then
     redis.call("PEXPIRE", KEYS[1], ttl)
 end
 
-return {1, count}       -- chấp nhận, trả count mới
+return {1, count}       -- allowed, returns new count
 ~~~
 
-Do Redis xử lý script nguyên tử, hai request cùng thấy gần ngưỡng sẽ không đồng thời được chấp nhận quá giới hạn. Tuy nhiên cần xác định **request bị lỗi sau bước kiểm tra và tăng counter** có được tính là đã sử dụng suất hay không; đó là chính sách nghiệp vụ, không phải đặc tính tự động của Redis.
+Because Redis runs the script atomically, two requests arriving near the limit cannot both squeeze past the cap. Still, decide explicitly whether **a request failing downstream after passing the check** counts against the quota; that is a business policy, not an automatic Redis property.
 
-### 5.2. Nhược điểm của fixed window
+### 5.2. Downside of Fixed Windows
 
-Một người dùng có thể gửi 100 request ngay cuối phút 08:14 và thêm 100 request ngay đầu phút 08:15. Trong khoảng vài giây quanh ranh giới, tổng số có thể lên tới 200, dù mỗi phút lịch không vượt 100.
+A user can send 100 requests at the end of 08:14 and another 100 at the start of 08:15. Within a few seconds straddling the minute boundary, 200 requests succeed even though neither calendar minute exceeded 100.
 
-Vì vậy fixed window **không bảo đảm tối đa 100 request trong mọi khoảng 60 giây liên tiếp**. Nếu cần giới hạn trượt thực sự, xem xét sliding window log, sliding window counter hoặc token bucket. Những thuật toán đó có chi phí bộ nhớ, CPU và độ phức tạp khác nhau.
+Therefore, fixed windows **do not guarantee at most 100 requests in every rolling 60-second span**. For true rolling enforcement, consider a sliding-window log, sliding-window counter, or token bucket—each carrying different memory, CPU, and complexity trade-offs.
 
-### 5.3. Đồng hồ và phân phối tải
+### 5.3. Clocks and Load Distribution
 
-Nếu từng pod Java tự tính key bằng đồng hồ máy, chênh lệch thời gian giữa các pod có thể làm request cùng một thời điểm rơi vào hai cửa sổ khác nhau. Cần đồng bộ thời gian và xác định múi giờ/đơn vị thống nhất (thường dùng phút dựa trên UTC), hoặc sử dụng thời gian do Redis cung cấp bằng lệnh **TIME** trong quy trình phù hợp.
+If Java pods compute keys from local machine clocks, clock skew across pods can route simultaneous requests into different windows. Synchronize clocks and standardize timezone/granularity (typically UTC minutes), or read Redis's server clock via **`TIME`** in an appropriate workflow.
 
-Với Redis Cluster, key có dạng **rate:{user42}:20261129T0814** sử dụng hash tag theo user. Điều này hữu ích nếu các key cùng người dùng cần được thao tác trong một script; tuy nhiên **không gom toàn bộ người dùng vào một hash tag chung** gây tập trung tải trên một shard.
+In Redis Cluster, keys shaped **`rate:{user42}:20261129T0814`** hash-tag by user. This helps when multiple keys for the same user must run in one script; **never pool all users under one shared hash tag**, which overloads one shard.
 
-## 6. Bộ đếm 15 phút tính từ sự kiện đầu tiên
+## 6. A 15-Minute Counter Anchored to the First Event
 
-Bài toán khác fixed window: khóa **attempts:{user42}** cần tăng số lần thử đăng nhập trong **15 phút kể từ lần thử đầu**, và tự hết hạn sau đó.
+Unlike fixed calendar windows, a key **`attempts:{user42}`** may need to count failed logins for **15 minutes starting from the first failure**, then expire.
 
-### 6.1. Cửa sổ neo vào lần đầu
+### 6.1. First-Event-Anchored Window
 
-- Lần đầu lúc 08:10:05: giá trị 1, hạn hết vào khoảng 08:25:05.
-- Lần hai lúc 08:12:00: giá trị 2, hạn vẫn khoảng 08:25:05.
-- Lần ba lúc 08:24:00: giá trị 3, hạn vẫn khoảng 08:25:05.
-- Sau 08:25:05: key có thể đã hết hạn về mặt logic; lần thử tiếp theo tạo cửa sổ mới từ 1.
+- First failure at 08:10:05: value 1, expires around 08:25:05.
+- Second failure at 08:12:00: value 2, still expires around 08:25:05.
+- Third failure at 08:24:00: value 3, still expires around 08:25:05.
+- After 08:25:05: key expires logically; the next failure starts a new window at 1.
 
-Script **INCR + PEXPIRE khi chưa có TTL** ở phần 4 thực hiện chính sách này. Điểm quan trọng là **không gọi EXPIRE 900 ở mỗi request**, vì khi đó thời hạn liên tục bị kéo dài và biến thành cửa sổ hết hạn theo thời gian nhàn rỗi.
+The **`INCR` + `PEXPIRE` when missing TTL** script in Section 4 implements this exact policy. Crucially, **do not call `EXPIRE 900` on every request**, or the deadline shifts forward continuously and turns into an inactivity expiration.
 
-### 6.2. Hết hạn khi không hoạt động (sliding idle expiration)
+### 6.2. Sliding Idle Expiration
 
-Đôi khi yêu cầu đúng là “giữ bộ đếm cho đến khi người dùng **ngừng hoạt động đủ 15 phút**”. Khi đó có thể đặt lại TTL sau mỗi lần tăng.
+Sometimes the rule truly is "keep this counter alive until the user is **inactive for 15 full minutes**." In that case, reset the TTL on every increment:
 
 ~~~redis
 INCR activity:{user42}
 EXPIRE activity:{user42} 900
 ~~~
 
-Đây là **sliding idle expiration**, không phải bộ giới hạn “đúng N request trong mọi 15 phút gần nhất”. Counter vẫn cộng dồn toàn bộ hoạt động kể từ lần cuối key được tạo lại, nếu liên tục có request thì giá trị có thể tăng mãi. Nếu cần thực hiện cặp lệnh nguyên tử, gom vào script hoặc transaction phù hợp.
+This is **sliding idle expiration**, not "at most N requests in any 15-minute window." The counter accumulates total activity since the key was last created, and continuous activity keeps it growing indefinitely. If the pair must execute atomically, wrap it in a script or transaction.
 
-| Chính sách | TTL được cấp lại lúc nào? | Ví dụ |
+| Policy | When Is TTL Assigned/Reset? | Example |
 | --- | --- | --- |
-| **Cửa sổ neo lần đầu** | Chỉ khi tạo key/chưa có TTL | N lần thử trong 15 phút từ lần thử đầu |
-| **Sliding idle expiration** | Sau mỗi lần có hoạt động | Dọn key khi người dùng bất hoạt 15 phút |
-| **Fixed calendar window** | Mỗi cửa sổ có key riêng | 100 lượt/phút theo lịch UTC |
-| **Sliding window thực sự** | Theo các sự kiện trong khoảng thời gian gần nhất | Tối đa 100 lượt trong bất kỳ 60 giây liên tiếp |
+| **First-event-anchored window** | Only when creating key / missing TTL | N login attempts within 15 min of the first attempt |
+| **Sliding idle expiration** | After every activity | Expire tracking key after 15 min of user inactivity |
+| **Fixed calendar window** | Each window has its own key | 100 requests/min per UTC minute |
+| **True sliding window** | Based on events within rolling interval | Max 100 requests in any contiguous 60 seconds |
 
-Không dùng thuật ngữ “sliding window” cho mọi cơ chế reset TTL. Để thiết kế rate limit đúng, trước hết cần hỏi **cửa sổ được tính từ đâu**.
+Do not call every TTL-resetting pattern a "sliding window." When designing rate limits, always ask first: **what anchors the window?**
 
-## 7. Timeout, retry và vấn đề đếm trùng
+## 7. Timeouts, Retries, and Double-Counting
 
-**INCR là nguyên tử**, nhưng không tự bảo đảm **mỗi request nghiệp vụ được tính đúng một lần**.
+**`INCR` is atomic**, yet it does not guarantee **each business request is counted exactly once**.
 
 ~~~text
-Client gửi INCR -> Redis đã tăng từ 41 lên 42
-                  -> phản hồi bị mất hoặc tới trễ
-Client thấy timeout -> thử gửi lại INCR
-                  -> Redis tăng từ 42 lên 43
+Client sends INCR -> Redis increments 41 to 42
+                   -> reply lost or delayed
+Client hits timeout -> retries INCR
+                   -> Redis increments 42 to 43
 ~~~
 
-Một **command timeout** ở client chỉ cho biết client không nhận kết quả đúng hạn. Nó không chứng minh lệnh cũ chưa được thực thi. Nếu request HTTP được thử lại bởi gateway, Java client hoặc người dùng bấm lại, bộ đếm có thể tăng nhiều lần cho cùng một hành động.
+A client **command timeout** only means the client did not receive a reply in time—not that the command failed to run. If an HTTP request is retried by a gateway, Java client, or user clicking again, the counter can increment multiple times for a single action.
 
-### 7.1. Khi nào số lần tăng thêm có thể chấp nhận?
+### 7.1. When Are Extra Increments Acceptable?
 
-- **Page view/telemetry**: trong một số hệ thống chấp nhận số liệu xấp xỉ và có thể đếm trùng khi retry.
-- **Rate limit**: cần quyết định retry cùng một request có dùng thêm suất không; với anti-abuse, đếm mọi lần thử có thể là chính sách mong muốn.
-- **Số lượng đơn được thanh toán**: đếm trùng là sai nghiệp vụ; nên dựa vào bản ghi giao dịch/nguồn sự thật hoặc cơ chế idempotency.
-- **Cấp số thứ tự**: hai lần INCR có thể cấp hai số khác nhau cho cùng request; cần lưu ánh xạ request ID → số đã cấp nếu yêu cầu idempotent.
+- **Page views / telemetry:** some systems accept approximate metrics and tolerate rare retry duplicates.
+- **Rate limiting:** decide whether retrying a request consumes another quota slot; for anti-abuse, counting every attempt may be desirable.
+- **Paid order counts:** double-counting violates business accuracy; rely on transactional records / source of truth or idempotency.
+- **Sequence generation:** two `INCR`s issue two different numbers for the same request; store a `requestId → assignedNumber` mapping if idempotency is required.
 
-### 7.2. Mẫu deduplicate bằng request ID
+### 7.2. Deduplicating by Request ID
 
-Có thể kết hợp **counter key** và **marker của request** trong một script Lua, sao cho khi cùng request ID được gửi lại, Redis trả về kết quả trước đó:
+You can pair a **counter key** and a **request marker** inside a Lua script so resending the same request ID returns the previously assigned result:
 
 ~~~lua
--- KEYS[1]: counter, ví dụ metrics:{merchant42}:orders
--- KEYS[2]: marker, ví dụ dedup:{merchant42}:req-abc
--- ARGV[1]: thời gian giữ marker, mili giây
+-- KEYS[1]: counter, e.g., metrics:{merchant42}:orders
+-- KEYS[2]: marker, e.g., dedup:{merchant42}:req-abc
+-- ARGV[1]: marker retention time in milliseconds
 
 local dedupTTL = tonumber(ARGV[1])
 if not dedupTTL or dedupTTL <= 0 then
@@ -375,23 +375,23 @@ redis.call("SET", KEYS[2], tostring(count), "PX", dedupTTL)
 return count
 ~~~
 
-Cả hai khóa có hash tag **{merchant42}** nên thuộc cùng hash slot trên Redis Cluster. Marker giữ nguyên kết quả trong khoảng thời gian đã chọn; gửi lại cùng request ID khi marker còn tồn tại sẽ không tăng bộ đếm nữa.
+Both keys share the hash tag **`{merchant42}`**, placing them in the same hash slot on Redis Cluster. The marker preserves the result for the chosen window; resending the same request ID while the marker exists returns the cached count without incrementing again.
 
-**Giới hạn cần cân nhắc:**
+**Limitations to consider:**
 
-1. Cần một request ID **duy nhất theo hành động nghiệp vụ**; không tái sử dụng ID cho hai hành động khác nhau.
-2. Marker có TTL; sau khi hết hạn, retry cũ có thể tăng lại. Thời hạn giữ marker phải đủ cho cửa sổ retry.
-3. Nếu marker bị eviction, dữ liệu không được replication/persist đầy đủ hoặc xảy ra failover mất cập nhật, bảo đảm deduplicate có thể không còn.
-4. Lua không có rollback tự động cho mọi lỗi runtime sau thao tác ghi. Script cần kiểm tra input và loại dữ liệu trước khi ghi; phải giám sát lỗi OOM và cấu hình Redis.
-5. Cách này **không biến Redis thành hệ thống exactly-once toàn cục** khi còn database, queue hoặc dịch vụ bên ngoài tham gia giao dịch.
+1. Request IDs must be **unique per business action**; never reuse an ID across distinct actions.
+2. Markers expire by TTL; once expired, late retries can increment again. Keep the marker longer than your retry window.
+3. If the marker is evicted, unpersisted, or lost during failover, deduplication guarantees vanish.
+4. Lua lacks automatic rollback for runtime errors after writes. Validate inputs and key types before mutating; monitor OOM errors and Redis settings.
+5. This **does not make Redis a global exactly-once system** when external databases, queues, or services participate.
 
-Với nghiệp vụ tiền tệ/đơn hàng, nên đặt idempotency ở tầng hệ thống nguồn sự thật, kèm ràng buộc duy nhất trong cơ sở dữ liệu thích hợp. Redis có thể tăng hiệu năng hoặc hỗ trợ cửa sổ deduplicate ngắn, không thay mọi cơ chế nhất quán khác.
+For money or orders, enforce idempotency in the authoritative database using unique constraints. Redis can accelerate hot paths or cover short deduplication windows, not replace primary consistency controls.
 
-## 8. Cấp số thứ tự bằng INCR
+## 8. Sequence Generators with `INCR`
 
-### 8.1. Bộ cấp số đơn giản
+### 8.1. Simple Sequence Generator
 
-Một key cố định:
+A dedicated fixed key:
 
 ~~~bash
 redis-cli DEL lab:sequence:ticket
@@ -406,89 +406,89 @@ redis-cli INCR lab:sequence:ticket
 # (integer) 3
 ~~~
 
-Vì lệnh INCR nguyên tử, các client cùng truy cập **cùng một Redis primary** sẽ nhận các giá trị khác nhau trong những lệnh INCR được xử lý thành công khi trạng thái key không bị đặt lại.
+Because `INCR` is atomic, clients hitting **the same Redis primary** receive distinct numbers for every successful `INCR` as long as the key is never reset.
 
-Điều này hỗ trợ tạo **số thứ tự tăng** trong một namespace. Không đồng nghĩa số được cấp phản ánh chính xác **thứ tự hoàn thành giao dịch**: request nhận số nhỏ hơn có thể xử lý nghiệp vụ xong muộn hơn request nhận số lớn hơn.
+This generates **increasing sequence numbers** within a namespace. It does not mean assigned numbers mirror **transaction completion order**: a request receiving a smaller number might finish business processing after one receiving a larger number.
 
-### 8.2. Khởi tạo từ mốc khác 0
+### 8.2. Initializing from a Non-Zero Baseline
 
-Nếu muốn số đầu tiên là 1001, có thể **khởi tạo một lần** giá trị nền bằng 1000, sau đó dùng INCR:
+To start from 1001, **initialize once** at baseline 1000, then call `INCR`:
 
 ~~~bash
 redis-cli SET lab:sequence:legacy 1000 NX
-# "OK" nếu key chưa tồn tại; nil nếu key đã có
+# "OK" if key did not exist; nil if key already existed
 
 redis-cli INCR lab:sequence:legacy
-# 1001 nếu khởi tạo vừa thành công và không có client khác cùng tăng
+# 1001 if initialization succeeded and no other client incremented yet
 ~~~
 
-**SET ... NX** giúp tránh vô tình ghi đè một sequence đã tồn tại. Không nên dùng SET không điều kiện để “sửa” key sequence đang hoạt động vì có thể làm cấp lại số. Trong hệ thống có nhiều writer, kết quả cụ thể của mỗi lần INCR phụ thuộc lệnh nào Redis xử lý trước.
+**`SET ... NX`** prevents accidentally overwriting an active sequence. Never use an unconditional `SET` to "patch" a live sequence key, which risks re-issuing old numbers. Under multiple writers, each `INCR` result depends on server processing order.
 
-### 8.3. Sequence không nên có TTL
+### 8.3. Sequence Keys Must Not Have TTLs
 
 ~~~bash
 redis-cli INCR orders:sequence
 redis-cli TTL orders:sequence
-# -1 khi key tồn tại không có TTL
+# -1 when key exists without TTL
 ~~~
 
-Nếu đặt **EXPIRE orders:sequence 3600**, sau một giờ Redis có thể xóa key. Lệnh INCR tiếp theo bắt đầu lại từ 1, dẫn tới **trùng ID** với dữ liệu cũ.
+Setting **`EXPIRE orders:sequence 3600`** causes Redis to delete the key after an hour. The next `INCR` restarts at 1, causing **duplicate IDs** colliding with historical records.
 
-Các cơ chế khác cũng có thể làm key bị mất:
+Other causes of lost sequence state:
 
-- **Eviction** khi dùng chính sách allkeys-lru/allkeys-lfu hoặc các chính sách có thể chọn key sequence.
-- **DEL, UNLINK, FLUSHDB**, migration hoặc script ghi đè không đúng.
-- **Restart/failover với trạng thái chưa bền vững**, khiến bộ đếm quay về giá trị cũ.
-- Đọc/ghi nhầm database, namespace hoặc Redis Cluster node.
+- **Eviction** under `allkeys-lru`/`allkeys-lfu` or policies capable of evicting sequence keys.
+- **`DEL`, `UNLINK`, `FLUSHDB`**, migrations, or buggy overwrite scripts.
+- **Restarts/failovers with unpersisted state**, reverting the counter to an older number.
+- Reading/writing the wrong database index, namespace, or Redis Cluster node.
 
-Do đó, sequence quan trọng cần **không TTL**, có chính sách bộ nhớ phù hợp và kế hoạch khôi phục dữ liệu. Nếu yêu cầu duy nhất toàn cục là điều kiện bắt buộc ngay cả qua failover, cần đánh giá một nguồn cấp ID có bảo đảm bền vững mạnh hơn, chẳng hạn database sequence hoặc dịch vụ cấp ID được thiết kế riêng.
+Important sequence keys therefore need **no TTL**, safe memory policies, and tested recovery plans. If global uniqueness must survive any failover, evaluate stronger durable ID sources such as database sequences or dedicated ID generators.
 
-### 8.4. Sequence tăng, không nhất thiết liên tục
+### 8.4. Monotonic, Not Necessarily Gapless
 
-Ví dụ:
+Example:
 
 ~~~text
-Worker A: INCR -> 1001, sau đó giao dịch thất bại
-Worker B: INCR -> 1002, giao dịch thành công
-Worker C: INCR -> 1003, nhưng client mất phản hồi
+Worker A: INCR -> 1001, then business transaction fails
+Worker B: INCR -> 1002, business transaction succeeds
+Worker C: INCR -> 1003, client loses reply
 ~~~
 
-Kết quả có thể có khoảng trống 1001 hoặc 1003 trong tập dữ liệu nghiệp vụ. Redis không tự rollback số đã cấp khi công việc phía ứng dụng thất bại.
+Business records may end up with gaps at 1001 or 1003. Redis never rolls back an issued number when application work fails afterward.
 
-Nếu hệ thống yêu cầu **không có số bị bỏ trống** (ví dụ quy tắc đặc thù về đánh số chứng từ), chỉ một sequence đơn giản bằng INCR **không giải quyết trọn vẹn yêu cầu**. Cần quy trình ghi nhận/đóng sổ theo giao dịch, quản lý số bỏ, chính sách sửa và cơ chế kiểm toán tương ứng.
+If strict **gapless numbering** is required (such as regulated accounting/invoice sequences), a plain Redis `INCR` **cannot satisfy the requirement alone**. Use transactional sequence allocation, voided-number tracking, and audit mechanisms instead.
 
-### 8.5. Giới hạn số nguyên
+### 8.5. Integer Range Limits
 
-INCR làm việc với số nguyên có dấu 64 bit. Khi giá trị vượt **9.223.372.036.854.775.807**, phép tăng sẽ báo lỗi overflow. Không nên tự động xử lý bằng cách đặt lại bộ đếm về 0 nếu số cũ còn có thể tồn tại trong hệ thống.
+`INCR` operates on 64-bit signed integers. Exceeding **9,223,372,036,854,775,807** triggers an overflow error. Never reset the counter back to 0 automatically if prior numbers can still exist in the system.
 
-Dữ liệu trả về từ Redis là số nguyên; trong Java nên dùng **Long** thay vì ép sang **int** khi số thứ tự có thể tăng dài hạn. Nếu biểu diễn qua JavaScript, cần cân nhắc giới hạn số nguyên an toàn của kiểu Number ở frontend.
+Redis returns a 64-bit integer; in Java use **`Long`** rather than truncating to **`int`** for long-lived sequences. When exposing IDs to JavaScript frontends, remember JavaScript `Number`'s safe integer precision limit.
 
-## 9. Cấp phát theo khối với INCRBY (hi/lo)
+## 9. Block Allocation with `INCRBY` (Hi/Lo)
 
-Nếu rất nhiều worker đều yêu cầu một số mới cho từng sự kiện, có thể giảm số lần gọi Redis bằng cách **cấp trước một dải số**. Redis dùng INCRBY để đặt trước N số liên tiếp trong một lệnh nguyên tử.
+When numerous workers need new IDs frequently, reduce Redis calls by **pre-allocating blocks of numbers**. `INCRBY` reserves `N` consecutive numbers in one atomic command.
 
-Ví dụ block size = 100:
+Example with block size = 100:
 
 ~~~bash
 redis-cli DEL lab:sequence:blocks
 
 redis-cli INCRBY lab:sequence:blocks 100
-# (integer) 100: worker A sở hữu dải 1..100
+# (integer) 100: worker A owns range 1..100
 
 redis-cli INCRBY lab:sequence:blocks 100
-# (integer) 200: worker B sở hữu dải 101..200
+# (integer) 200: worker B owns range 101..200
 
 redis-cli INCRBY lab:sequence:blocks 100
-# (integer) 300: worker C sở hữu dải 201..300
+# (integer) 300: worker C owns range 201..300
 ~~~
 
-Nếu INCRBY N trả về **hi**, worker có quyền dùng dải:
+When `INCRBY N` returns **`hi`**, the worker owns the inclusive range:
 
 \[
 [hi - N + 1,\;hi]
 \]
 
-Worker giữ biến đếm cục bộ và cấp lần lượt trong dải đã nhận. Chỉ khi sử dụng hết dải mới yêu cầu khối tiếp theo.
+Each worker tracks a local counter, handing out numbers from its block and requesting the next block only when exhausted.
 
 ~~~mermaid
 flowchart LR
@@ -497,25 +497,25 @@ flowchart LR
     R --> C["Worker C: 201–300"]
 ~~~
 
-**Ưu điểm:** giảm round trip tới Redis và giảm áp lực lên một key nóng.
+**Benefits:** cuts Redis round-trips and reduces hot-key contention.
 
-**Đổi lại:**
+**Trade-offs:**
 
-- Worker bị dừng khi chưa dùng hết dải thì các số còn lại **bị bỏ trống**.
-- Thứ tự số của các sự kiện giữa các worker không nhất thiết phản ánh thứ tự thời gian hoàn thành.
-- Retry cấp dải sau timeout có thể “đốt” thêm một block.
-- Nếu key sequence bị reset do mất dữ liệu, toàn bộ chính sách tránh trùng số vẫn có rủi ro.
-- Worker cần tự đồng bộ biến cục bộ nếu nhiều thread cùng cấp số trong một block.
+- If a worker stops before exhausting its block, remaining numbers are **left as gaps**.
+- Event numbers across workers do not reflect strict global chronological order.
+- Retrying a block allocation after a timeout can **burn an extra block**.
+- If the sequence key resets due to data loss, uniqueness still breaks.
+- Each worker must synchronize its local block counter across internal threads.
 
-Ví dụ hi/lo **phù hợp khi cần phân bổ số không trùng và chấp nhận lỗ hổng**, không phù hợp nếu cần chứng từ tuần tự tuyệt đối không thiếu số.
+The hi/lo pattern **fits non-duplicate IDs where gaps are acceptable**, not gapless sequential document numbering.
 
-## 10. Redis Cluster, replication và tính duy nhất của số
+## 10. Redis Cluster, Replication, and Number Uniqueness
 
-### 10.1. Redis Cluster phân phối key như thế nào?
+### 10.1. How Does Redis Cluster Route Sequence Keys?
 
-Một key sequence được Redis Cluster ánh xạ tới một **hash slot** và được xử lý bởi primary đang sở hữu slot đó. Lệnh INCR là một lệnh một khóa nên không gặp vấn đề CROSSSLOT, nhưng toàn bộ lưu lượng tăng cùng một key sẽ dồn về primary của slot đó.
+Redis Cluster maps a sequence key to one **hash slot**, served by the primary owning that slot. `INCR` is a single-key command so it never hits `CROSSSLOT`, yet all increments to one key converge on that single primary.
 
-Để giảm hot key, có thể chia sequence theo miền:
+To reduce hot-key load, shard sequences by domain/tenant:
 
 ~~~text
 sequence:{tenant42}:ticket
@@ -523,47 +523,47 @@ sequence:{tenant43}:ticket
 sequence:{tenant44}:ticket
 ~~~
 
-Mỗi tenant có sequence riêng. **Không thể coi các dãy riêng này là một chuỗi ID tăng liên tục toàn cục** nếu không gắn thêm tenant ID hoặc quy tắc định danh độc lập.
+Each tenant gets its own sequence. **You cannot treat per-tenant sequences as globally unique** without prefixing the tenant ID or adding global disambiguation.
 
-Đối với script deduplicate thao tác nhiều key, các key phải cùng hash slot. Ví dụ:
+For multi-key deduplication scripts, all keys must share a hash slot:
 
 ~~~text
 sequence:{tenant42}:ticket
 dedup:{tenant42}:request-abc
 ~~~
 
-Cả hai dùng hash tag **{tenant42}**. Tuy nhiên, dồn một tenant có tải cực lớn vào một slot vẫn có thể tạo điểm nghẽn; cần tính toán phân vùng theo thực tế.
+Both carry **`{tenant42}`**. Note that an extremely heavy tenant can still bottleneck its assigned slot; size partitioning realistically.
 
-### 10.2. Replication không tự bảo đảm ID không trùng qua failover
+### 10.2. Replication Does Not Guarantee Uniqueness Across Failover
 
-Redis replication thường **bất đồng bộ**. Một primary có thể trả kết quả INCR cho client trước khi cập nhật đó được ghi nhận bền vững ở tất cả replica. Nếu primary lỗi và một replica chưa có thay đổi được thăng lên, sequence có thể quay lại giá trị nhỏ hơn đã từng cấp.
+Redis replication is normally **asynchronous**. A primary can return an `INCR` result to a client before replicas persist that update. If the primary fails and a lagging replica promotes, the sequence can rewind and re-issue earlier numbers.
 
-Ví dụ minh họa:
+Illustrative scenario:
 
 ~~~text
 Primary: sequence = 500
-Client A: INCR -> 501; A đã ghi số 501 sang hệ thống khác
-Replica: vẫn đang có sequence = 500
-Primary hỏng trước khi replica nhận cập nhật
-Replica trở thành primary
-Client B: INCR -> 501 lần nữa
+Client A: INCR -> 501; A writes 501 to another system
+Replica: still at sequence = 500
+Primary crashes before replica receives the write
+Replica promotes to primary
+Client B: INCR -> 501 again
 ~~~
 
-Vì vậy **INCR nguyên tử trên primary hiện tại không phải bằng chứng về unique ID xuyên mọi tình huống failover**.
+Thus, **atomic `INCR` on the current primary does not prove unique IDs across all failovers**.
 
-Redis có cơ chế **WAIT** để client yêu cầu một số replica xác nhận đã nhận cập nhật, và **WAITAOF** ở các phiên bản hỗ trợ để yêu cầu điều kiện liên quan AOF. Những cơ chế này có thể cải thiện bảo đảm cụ thể, nhưng **không tự biến Redis thành một kho lưu trữ giao dịch nhất quán mạnh và không loại bỏ mọi trường hợp mất dữ liệu khi failover**. Phải kiểm chứng theo cấu hình, phiên bản và yêu cầu hệ thống.
+Redis offers **`WAIT`** to block until a target number of replicas acknowledge the write, and **`WAITAOF`** in supported versions for AOF conditions. These strengthen specific guarantees, yet **do not turn Redis into a strongly consistent transactional store or eliminate every failover loss case**. Validate against exact version, config, and business requirements.
 
-### 10.3. Persistence và chính sách eviction
+### 10.3. Persistence and Eviction Policies
 
-Nếu Redis dùng **noeviction**, khi đạt maxmemory các lệnh cần thêm bộ nhớ có thể trả lỗi OOM, nhưng key sequence không bị chọn để eviction. Ngược lại, khi dùng **allkeys-lru** trong cùng instance với cache, sequence cũng có thể bị loại bỏ.
+Under **`noeviction`**, Redis returns OOM errors on memory-allocating writes when full rather than evicting keys, protecting sequence keys from eviction. Conversely, sharing an **`allkeys-lru`** cache instance risks having sequence keys evicted.
 
-RDB và AOF cải thiện khả năng khôi phục sau restart, nhưng mức độ mất dữ liệu cho phép phụ thuộc chu kỳ snapshot, fsync, replication và diễn biến failover. Đừng đặt một số cấp phát có yêu cầu bền vững nghiêm ngặt trong instance cache mà không đánh giá toàn bộ kiến trúc phục hồi.
+RDB and AOF improve crash recovery, with potential data-loss windows dictated by snapshot intervals, fsync policies, replication, and failover behavior. Never host critical ID sequences inside an unpersisted cache instance without designing full recovery architecture.
 
-## 11. Ví dụ Java với Spring Data Redis
+## 11. Java Examples with Spring Data Redis
 
-Phần này dùng **Spring Boot + Spring Data Redis** theo mô hình Redis là thành phần cache hoặc bộ đếm. Tên thuộc tính timeout và pool phụ thuộc phiên bản framework; các ví dụ Java tập trung vào thao tác với StringRedisTemplate.
+This section uses **Spring Boot + Spring Data Redis** with Redis acting as a cache/counter component. Timeout and pool properties vary by framework version; examples focus on `StringRedisTemplate`.
 
-### 11.1. Bộ đếm và TTL nguyên tử qua RedisScript
+### 11.1. Atomic Counter + TTL via `RedisScript`
 
 ~~~java
 import java.util.Collections;
@@ -613,9 +613,9 @@ public final class TimedCounterService {
 }
 ~~~
 
-Đây là ví dụ dùng **Java 17+** vì sử dụng text block. Spring Data Redis thực thi script qua cơ chế RedisScript và truyền tham số đã serialize. Trong ứng dụng production, cần cấu hình kết nối, xác thực, timeout, quan sát lỗi và retry hợp lý. Khi Redis trả lỗi hoặc Java timeout, không tự động kết luận lệnh chưa tăng.
+This requires **Java 17+** for text blocks. Spring Data Redis runs the script via `RedisScript` with serialized arguments. Production code must configure connection pooling, authentication, timeouts, error observability, and safe retry policies. When Redis errors or Java times out, never assume the counter did not increment.
 
-Để đếm yêu cầu theo phút:
+Counting requests per minute:
 
 ~~~java
 String key = "rate:{" + userId + "}:" + minuteUtc;
@@ -623,9 +623,9 @@ long count = timedCounterService.incrementWithTtl(key, 120_000L);
 boolean allowed = count <= 100L;
 ~~~
 
-**minuteUtc** nên được tạo từ một thời điểm chuẩn hóa (ví dụ định dạng UTC theo phút). Đây là bộ đếm **số lần thử**, bởi ngay cả request số 101 cũng đã tăng giá trị. Nếu muốn chỉ đếm request được chấp nhận, dùng biến thể script kiểm tra ngưỡng trước khi INCR như phần 5.1.
+**`minuteUtc`** should come from a standardized clock (e.g., UTC minute format). This counts **attempted requests**, since request #101 still increments the key. To count only accepted requests, use the pre-check script variant from Section 5.1.
 
-### 11.2. Cấp số thứ tự và cấp dải
+### 11.2. Issuing Sequence Numbers and Ranges
 
 ~~~java
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -664,63 +664,63 @@ public final class SequenceService {
 }
 ~~~
 
-Mỗi lời gọi **increment(key)** hoặc **increment(key, size)** là một thao tác Redis riêng; các client đồng thời nhận các kết quả khác nhau trong điều kiện key không bị reset và lệnh thành công.
+Each **`increment(key)`** or **`increment(key, size)`** call is an atomic Redis operation; concurrent callers receive non-overlapping values provided the key is never reset and commands succeed.
 
-Mã này minh họa logic cấp số, **không bảo đảm số duy nhất tuyệt đối sau mọi failover** và không bảo đảm exactly-once nếu caller retry sau timeout. Khi dùng dải lớn, cần quản lý số đã dùng ở phía worker và xử lý restart mất số chưa sử dụng.
+This demonstrates allocation logic; it **does not guarantee absolute uniqueness across all failovers** and is not retry-idempotent after timeouts. For large blocks, workers must track local usage and accept losing unused numbers on restart.
 
-## 12. Chẩn đoán bộ đếm sai, mất TTL hoặc cấp trùng
+## 12. Diagnosing Incorrect Counters, Missing TTLs, or Duplicate Sequences
 
-Một số lệnh phù hợp để kiểm tra trên môi trường được phép:
+Diagnostic commands for authorized environments:
 
 ~~~bash
-# Xem trạng thái và thời hạn khóa.
+# Inspect key state and expiration.
 redis-cli GET rate:{user42}:20261129T0814
 redis-cli TTL rate:{user42}:20261129T0814
 redis-cli PTTL rate:{user42}:20261129T0814
 redis-cli TYPE sequence:{tenant42}:ticket
 
-# Kiểm tra áp lực bộ nhớ và thống kê eviction/expiration.
+# Inspect memory pressure and eviction/expiration stats.
 redis-cli CONFIG GET maxmemory
 redis-cli CONFIG GET maxmemory-policy
 redis-cli INFO memory
 redis-cli INFO stats
 redis-cli INFO keyspace
 
-# Phân tích hiệu năng khi cần.
+# Analyze performance when needed.
 redis-cli SLOWLOG GET 10
 redis-cli LATENCY LATEST
 ~~~
 
-Để đọc các lệnh quản trị, Redis ACL cần có quyền phù hợp. Trong môi trường có TLS hoặc authentication, cấu hình redis-cli tương ứng và không để mật khẩu xuất hiện trong lịch sử shell.
+Admin commands require appropriate Redis ACL permissions. In environments using TLS or auth, configure `redis-cli` securely and avoid leaking passwords into shell history.
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh và xử lý |
+| Symptom | Possible Cause | Verification and Remediation |
 | --- | --- | --- |
-| Counter theo user tăng không dừng, TTL = -1 | INCR tạo khóa nhưng bước EXPIRE bị bỏ qua | Kiểm tra logic INCR/EXPIRE, dùng script/transaction nguyên tử |
-| TTL về lại 900 giây sau mọi request | EXPIRE được gọi trên mỗi lượt | Xác định cửa sổ neo lần đầu hay sliding idle expiration |
-| Vượt giới hạn rate limit ở biên phút | Fixed window cho phép hai cửa sổ sát nhau | Chuyển sang sliding window/token bucket nếu nghiệp vụ cần |
-| Counter bị tăng hai lần | Client retry sau timeout, gateway gửi lại | Gắn request ID và chính sách deduplicate hoặc chấp nhận đếm lượt thử |
-| Một số thứ tự xuất hiện hai lần | Key bị reset, eviction, hoặc failover mất INCR | Kiểm tra TTL, eviction, persistence, replication và nguồn cấp ID |
-| Có khoảng trống trong số thứ tự | Worker lỗi sau khi nhận số, block hi/lo chưa dùng hết | Quyết định có chấp nhận gaps; bổ sung quản lý nghiệp vụ nếu cần |
-| Redis báo **ERR value is not an integer** | Key String chứa dữ liệu khác số nguyên hợp lệ | Kiểm tra namespace, kiểu và dữ liệu ghi vào key |
-| Redis báo **increment or decrement would overflow** | Vượt phạm vi số nguyên 64 bit | Thiết kế lại không gian định danh, không reset key mù |
-| Key không TTL biến mất khi có tải | Eviction hoặc xóa chủ động | Xem maxmemory-policy, evicted_keys, log và các thao tác DEL/UNLINK |
-| Client thấy timeout nhưng counter vẫn tăng | Redis thực thi lệnh nhưng phản hồi chậm/mất | Phân biệt kết quả chưa rõ với thất bại; xử lý retry |
-| Latency tăng ở sequence key nóng | Nhiều client dồn vào một key/shard | Xem khả năng INCRBY theo khối hoặc chia namespace |
-| Trùng số khi nhiều hệ thống dùng một tên key | Khởi tạo/đặt lại hoặc chia Redis instance không phối hợp | Quy định chủ sở hữu sequence và phạm vi bảo đảm uniqueness |
+| User counter grows forever, `TTL = -1` | `INCR` created key but `EXPIRE` was skipped | Audit `INCR`/`EXPIRE` flow; use an atomic script or transaction |
+| TTL jumps back to 900s on every request | `EXPIRE` runs on every call | Clarify first-event-anchored window vs. sliding idle expiration |
+| Burst exceeds rate limit across minute edge | Fixed window permits back-to-back boundary bursts | Switch to sliding window or token bucket if required |
+| Counter increments twice | Client retried after timeout or gateway replayed | Add request ID deduplication or accept attempt counting |
+| Same sequence number issued twice | Key reset, evicted, or failover lost `INCR` | Audit TTL, eviction, persistence, replication, and ID authority |
+| Gaps in sequence numbers | Worker crashed after allocation; unused hi/lo block | Decide if gaps are acceptable; add business tracking if not |
+| Redis reports **ERR value is not an integer** | String key holds non-integer content | Check namespaces, types, and writers |
+| Redis reports **increment or decrement would overflow** | Exceeded 64-bit signed bounds | Redesign identifier space; never blindly reset key |
+| Non-TTL key vanishes under load | Eviction or explicit deletion | Check `maxmemory-policy`, `evicted_keys`, logs, and `DEL`/`UNLINK` calls |
+| Client sees timeout while counter incremented | Redis ran command, reply delayed/lost | Distinguish unknown outcome from failure; design safe retries |
+| Latency spikes on hot sequence key | High contention on one key/shard | Evaluate `INCRBY` block allocation or namespace sharding |
+| Duplicate IDs across services sharing a key | Multiple resets or uncoordinated Redis instances | Establish single sequence ownership and uniqueness scope |
 
-### 12.1. Metric cần theo dõi
+### 12.1. Metrics to Monitor
 
-Ở phía ứng dụng, quan sát tỷ lệ thành công/thất bại của lệnh INCR, command timeout, số lần retry, tỷ lệ request vượt limit, số lần sửa TTL = -1 và độ trễ p95/p99. Với sequence, ghi nhận số cuối đã cấp theo namespace, số block đã đặt trước và sự kiện đổi primary.
+On the application side, monitor `INCR` success/failure rates, command timeouts, retry counts, rate-limit rejection rates, healed `TTL = -1` occurrences, and p95/p99 latencies. For sequences, track last allocated values per namespace, reserved blocks, and primary failover events.
 
-Ở Redis, theo dõi **evicted_keys**, **expired_keys**, **used_memory**, **maxmemory**, áp lực CPU, SLOWLOG và latency. Các bộ đếm INFO là **tích lũy**, nên đo mức tăng theo thời gian để hiểu giai đoạn xảy ra lỗi.
+On Redis, watch **`evicted_keys`**, **`expired_keys`**, **`used_memory`**, **`maxmemory`**, CPU load, `SLOWLOG`, and latency stats. `INFO` counters are **cumulative**, so measure deltas over time to pinpoint incident windows.
 
-Nếu cần theo dõi việc cấp ID có thể đối soát với database, ứng dụng cần ghi **request ID và mã nghiệp vụ** ở hệ thống đáng tin cậy. Tránh log token phiên, dữ liệu nhạy cảm hoặc toàn bộ payload của người dùng.
+When reconciling ID allocations against a database, log **`requestId` and business IDs** in an authoritative store. Never log session tokens, sensitive fields, or raw user payloads.
 
-## 13. Bài thực hành trên Redis local hoặc staging
+## 13. Hands-On Practice on Local or Staging Redis
 
-Các bài dưới đây chỉ dùng môi trường test và prefix **lab:**. Không chỉnh maxmemory, xóa key production hoặc gây áp lực RAM của hệ thống đang dùng chung.
+Run these exercises only in a test environment with the **`lab:`** prefix. Never adjust `maxmemory`, delete production keys, or stress RAM on shared environments.
 
-### Bước 1 — Kiểm tra INCR giữ TTL
+### Step 1 — Verify `INCR` Preserves TTL
 
 ~~~bash
 redis-cli SET lab:counter:ttl 0 EX 60
@@ -730,9 +730,9 @@ redis-cli GET lab:counter:ttl
 redis-cli PTTL lab:counter:ttl
 ~~~
 
-Dự đoán: giá trị cuối là **6**, PTTL vẫn dương và nhỏ hơn 60000 ms. Giải thích tại sao INCR không làm mới TTL.
+Prediction: final value is **6**, and `PTTL` remains positive and below 60,000 ms. Explain why `INCR` does not reset the TTL.
 
-### Bước 2 — Tìm lỗi thiếu TTL
+### Step 2 — Reproduce and Heal a Missing TTL
 
 ~~~bash
 redis-cli DEL lab:counter:missing-ttl
@@ -740,11 +740,11 @@ redis-cli INCR lab:counter:missing-ttl
 redis-cli TTL lab:counter:missing-ttl
 ~~~
 
-Kết quả thường là **-1**. Chạy script ở phần 4 với TTL 30000 ms để gắn TTL cho khóa vẫn đang tồn tại; kiểm tra PTTL sau hai lần gọi script, quan sát TTL không bị reset về 30000.
+The result is **`-1`**. Run the script from Section 4 with a 30,000 ms TTL to attach an expiration to the existing key; check `PTTL` across two script calls and verify the TTL is not reset back to 30,000.
 
-### Bước 3 — Đo cửa sổ theo phút
+### Step 3 — Observe Minute-Bucketed Windows
 
-Tạo hai key khác nhau:
+Create two distinct keys:
 
 ~~~bash
 redis-cli INCR lab:rate:{42}:20261129T0814
@@ -752,9 +752,9 @@ redis-cli INCR lab:rate:{42}:20261129T0814
 redis-cli INCR lab:rate:{42}:20261129T0815
 ~~~
 
-Giải thích tại sao counter của hai phút không cần reset trực tiếp. Thực hành đặt TTL bằng script và xác minh giá trị của key phút trước vẫn tách biệt. Phân tích trường hợp 100 request cuối phút và 100 request đầu phút.
+Explain why the two minute counters do not need manual resetting. Practice setting TTL via the script and verify the prior minute's key stays isolated. Analyze the edge case of 100 requests at the end of one minute plus 100 at the start of the next.
 
-### Bước 4 — Cấp số thứ tự và dải
+### Step 4 — Sequence Numbers and Block Ranges
 
 ~~~bash
 redis-cli DEL lab:sequence:exercise
@@ -764,32 +764,32 @@ redis-cli INCRBY lab:sequence:exercise 10
 redis-cli TTL lab:sequence:exercise
 ~~~
 
-Kết quả theo thứ tự: **1**, **11**, **21**. Hai dải dành cho các lời gọi INCRBY lần lượt là **2..11** và **12..21**. Nếu một worker chỉ dùng một phần dải, vì sao vẫn không được cấp dải đó cho worker khác?
+Outputs in order: **1**, **11**, **21**. The two `INCRBY` ranges are **2..11** and **12..21**. If a worker uses only part of its block, why must the remainder never be reassigned to another worker?
 
-### Bước 5 — Thiết kế bộ cấp số cho 20 pod Java
+### Step 5 — Designing a Sequence Generator for 20 Java Pods
 
-Giả sử 20 pod cùng cấp số ticket, mỗi pod có thể dừng hoặc restart bất ngờ. Phân tích:
+Suppose 20 pods allocate ticket numbers concurrently, and any pod can crash or restart unexpectedly. Analyze:
 
-1. Key sequence có nên đặt TTL không?
-2. Có nên dùng Redis instance cache với allkeys-lru để lưu sequence này không?
-3. INCRBY theo block size = 100 giảm số lần truy cập Redis như thế nào?
-4. Những số chưa dùng khi pod chết được xử lý ra sao?
-5. Nếu một pod timeout sau INCRBY, điều gì còn chưa chắc chắn?
-6. Nếu số phải duy nhất cả qua failover và được ghi vào database, cần ràng buộc hoặc nguồn cấp số đáng tin cậy nào?
+1. Should the sequence key have a TTL?
+2. Should this sequence live in an `allkeys-lru` cache Redis instance?
+3. How does `INCRBY` with block size = 100 reduce Redis traffic?
+4. What happens to unused numbers when a pod dies?
+5. If a pod times out after `INCRBY`, what remains uncertain?
+6. If IDs must stay unique across failovers and be stored in a database, what constraints or authoritative ID sources are needed?
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao **GET → tăng trong Java → SET** không an toàn khi nhiều client cùng cập nhật?
-2. Vì sao **INCR** là nguyên tử nhưng **INCR rồi EXPIRE** chưa nguyên tử khi gửi riêng?
-3. Lua script ở phần 4 xử lý trường hợp TTL = -1 như thế nào?
-4. Phân biệt fixed window, cửa sổ neo từ lần thử đầu và sliding idle expiration.
-5. Vì sao key theo phút có TTL 120 giây vẫn có thể phù hợp với giới hạn 60 giây theo phút lịch?
-6. Vì sao fixed window không bảo đảm 100 request trong mọi khoảng 60 giây liên tiếp?
-7. Lỗi command timeout sau INCR có chứng minh giá trị chưa tăng không?
-8. Tại sao số thứ tự cần tránh TTL, eviction và đặt lại bằng SET không điều kiện?
-9. Vì sao INCRBY cấp dải có thể tạo khoảng trống số?
-10. Khi nào Redis INCR không đủ để bảo đảm ID duy nhất xuyên failover?
-11. Một script dùng hai key khác hash slot trong Redis Cluster sẽ gặp hạn chế gì?
-12. Tại sao chính sách noeviction vẫn có thể dẫn tới lỗi ghi khi Redis đầy bộ nhớ?
+1. Why is **`GET` → increment in Java → `SET`** unsafe under concurrent updates?
+2. Why is **`INCR`** atomic while **`INCR` followed by `EXPIRE`** sent separately is not?
+3. How does the Lua script in Section 4 handle `TTL = -1`?
+4. Distinguish fixed window, first-attempt-anchored window, and sliding idle expiration.
+5. Why can a minute key with a 120-second TTL still suit a 60-second calendar-minute rate limit?
+6. Why doesn't a fixed window guarantee 100 requests across every rolling 60-second span?
+7. Does a command timeout after `INCR` prove the counter did not increment?
+8. Why must sequence keys avoid TTLs, eviction, and unconditional `SET` resets?
+9. Why can block allocation with `INCRBY` leave gaps in assigned numbers?
+10. When is Redis `INCR` insufficient to guarantee unique IDs across failovers?
+11. What restriction applies when a script accesses two keys in different hash slots in Redis Cluster?
+12. Why can `noeviction` still lead to write errors when Redis runs out of memory?
 
-**Điểm cần nhớ:** bộ đếm có thời hạn cần định nghĩa chính xác **cửa sổ thời gian**, **cách đặt TTL nguyên tử** và **ngữ nghĩa retry**. Bộ cấp số thứ tự cần giữ **trạng thái lâu dài**, xử lý **concurrency và phạm vi duy nhất**, đồng thời thừa nhận rằng nguyên tử của INCR trên một Redis primary không tự giải quyết mọi rủi ro độ bền hay trùng số sau failover. Đó là cơ sở để xây dựng rate limiter, bộ đếm nghiệp vụ và hệ thống cấp ID đáng tin cậy trong các ứng dụng Redis và Java.
+**Key takeaway:** expiring counters require exact definitions of **time windows**, **atomic TTL assignment**, and **retry semantics**. Sequence generators require **durable state**, **concurrency and uniqueness-scope control**, and recognition that `INCR` atomicity on one Redis primary does not automatically solve durability or post-failover duplication risks. Mastering these distinctions is the foundation for reliable rate limiters, business counters, and ID allocation in Redis and Java applications.

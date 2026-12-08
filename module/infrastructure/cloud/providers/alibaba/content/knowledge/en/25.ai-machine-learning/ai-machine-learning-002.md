@@ -1,27 +1,27 @@
-# Gọi mô hình qua DashScope từ ứng dụng Java
+# Calling Models via DashScope from Java Applications
 
-> **Chương:** AI và machine learning  
+> **Chapter:** AI and Machine Learning  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Bối cảnh:** Xây dựng ứng dụng Java/Spring Boot gọi mô hình trên Alibaba Cloud Model Studio (DashScope), sau đó triển khai an toàn trên ECS hoặc Container Service for Kubernetes (ACK).
+> **Context:** Building a Java/Spring Boot application that calls models on Alibaba Cloud Model Studio (DashScope), then deploying it securely on ECS or Container Service for Kubernetes (ACK).
 
-## 1. Vì sao ứng dụng Java cần DashScope?
+## 1. Why Does a Java Application Need DashScope?
 
-Trong các ứng dụng nghiệp vụ, nhu cầu AI thường xuất hiện ở những bước đã có dữ liệu: tóm tắt phiếu hỗ trợ khách hàng, phân loại yêu cầu, trích xuất thông tin từ tài liệu, hỗ trợ tìm kiếm kiến thức, tạo mô tả sản phẩm hoặc giải thích cảnh báo hệ thống. Ứng dụng Java tiếp nhận HTTP request, kiểm tra quyền và dữ liệu đầu vào, gọi mô hình thông qua API, rồi kiểm tra và trả kết quả về cho người dùng.
+In enterprise applications, AI requirements typically appear in steps where data already exists: summarizing customer support tickets, classifying requests, extracting information from documents, assisting with knowledge search, generating product descriptions, or explaining system alerts. A Java application receives an HTTP request, validates permissions and input data, calls the model through an API, and then verifies and returns the result to the user.
 
-**DashScope** là giao diện gọi mô hình của Alibaba Cloud Model Studio. Người học module **CLOUD_PROVIDERS_ALIBABA** đã tiếp cận nền tảng Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu đến container và giám sát; ở đây ta nối các thành phần đó với khả năng suy luận (inference) của mô hình. Ví dụ: backend Spring Boot chạy trên ACK đọc nội dung phiếu hỗ trợ từ cơ sở dữ liệu, gọi Qwen qua HTTPS, lưu bản nháp câu trả lời và ghi nhận lượng token tiêu thụ.
+**DashScope** is the model invocation interface of Alibaba Cloud Model Studio. Learners in the **CLOUD_PROVIDERS_ALIBABA** module have already covered the Alibaba Cloud platform from accounts, RAM, VPC, ECS, OSS, and databases to containers and monitoring; here we connect those components with model inference capabilities. For example: a Spring Boot backend running on ACK reads support ticket content from a database, calls Qwen over HTTPS, saves a draft reply, and records token consumption.
 
-Bài học tập trung vào **gọi mô hình đã được cung cấp qua API**; đây không phải hướng dẫn tự huấn luyện mô hình hoặc tạo cụm GPU. Sau khi học, bạn có thể:
+This lesson focuses on **calling managed models via API**; it is not a guide to training your own models or provisioning GPU clusters. After completing this lesson, you will be able to:
 
-1. Phân biệt giao thức DashScope native và giao thức OpenAI-compatible của Model Studio.
-2. Tạo API Key đúng workspace/region, cấu hình endpoint và gọi thử bằng HTTP.
-3. Tích hợp Java 17 và Spring Boot với mô hình Qwen, đọc nội dung và token usage.
-4. Hiểu streaming, hội thoại nhiều lượt, kết quả có cấu trúc và giới hạn API.
-5. Thiết kế timeout, retry, bảo mật khóa, quan sát, kiểm soát chi phí và triển khai lên Alibaba Cloud.
+1. Distinguish between the DashScope native protocol and the OpenAI-compatible protocol of Model Studio.
+2. Create an API Key for the right workspace/region, configure the endpoint, and test calls over HTTP.
+3. Integrate Java 17 and Spring Boot with Qwen models, reading response content and token usage.
+4. Understand streaming, multi-turn conversations, structured outputs, and API limits.
+5. Design timeouts, retries, key security, observability, cost control, and deployment on Alibaba Cloud.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / client"] --> API["Spring Boot REST API"]
-    API --> VAL["Xác thực, kiểm tra dữ liệu, quota"]
+    U["User / client"] --> API["Spring Boot REST API"]
+    API --> VAL["Authentication, input validation, quota"]
     VAL --> GW["DashScope gateway (Java)"]
     GW -->|"HTTPS + API Key"| MS["Alibaba Cloud Model Studio / Qwen"]
     MS -->|"answer + usage + request id"| GW
@@ -30,30 +30,30 @@ flowchart LR
     API --> U
 ~~~
 
-**Điểm cần nhớ:** mô hình trả về nội dung do AI sinh ra, có thể sai hoặc thay đổi giữa các lần gọi. Ứng dụng phải xác thực đầu vào, giới hạn chi phí, kiểm tra đầu ra, và quyết định có cho phép nội dung đó tác động tới nghiệp vụ hay không.
+**Key takeaway:** models return AI-generated content, which can be wrong or vary between calls. The application must validate inputs, bound costs, verify outputs, and decide whether that content is allowed to affect business state.
 
-## 2. Hai giao thức gọi mô hình từ Java
+## 2. Two Protocols for Calling Models from Java
 
-Model Studio cung cấp hai cách tích hợp phổ biến. Cả hai đều thực hiện yêu cầu qua HTTPS nhưng **đường dẫn API và cấu trúc payload khác nhau**.
+Model Studio provides two common integration approaches. Both make requests over HTTPS, but **the API paths and payload structures differ**.
 
-| Tiêu chí | OpenAI-compatible Chat Completions | DashScope native |
+| Criterion | OpenAI-compatible Chat Completions | DashScope native |
 |---|---|---|
-| Đường dẫn cơ bản | /compatible-mode/v1/chat/completions | /api/v1/services/aigc/text-generation/generation (với API text tương ứng) |
-| Đầu vào hội thoại | messages với role/content ở cấp đầu | model, input.messages, parameters tùy thao tác |
-| Thư viện Java | java.net.http, Spring RestClient hoặc SDK tương thích | DashScope Java SDK hoặc HTTP client |
-| Đầu ra | choices[].message.content, usage | output.choices, usage theo cấu trúc native |
-| Streaming | stream=true, nhận sự kiện SSE | Java SDK streamCall hoặc header/parameter streaming native |
-| Nên chọn khi | Ứng dụng muốn giao diện chat phổ biến, dễ thay đổi client | Cần tính năng đặc thù DashScope hoặc ví dụ native theo tài liệu Model Studio |
+| Base path | /compatible-mode/v1/chat/completions | /api/v1/services/aigc/text-generation/generation (for the corresponding text API) |
+| Conversation input | messages with role/content at the top level | model, input.messages, parameters depending on operation |
+| Java library | java.net.http, Spring RestClient, or compatible SDK | DashScope Java SDK or HTTP client |
+| Output | choices[].message.content, usage | output.choices, usage in native structure |
+| Streaming | stream=true, receiving SSE events | Java SDK streamCall or native streaming header/parameter |
+| When to choose | Applications wanting a standard chat interface and easy client portability | Need DashScope-specific features or native examples from Model Studio docs |
 
-Trong bài, ví dụ **Spring Boot chính** sử dụng OpenAI-compatible vì cấu trúc đơn giản, dễ quan sát và không cần SDK AI chuyên biệt. Phần sau có ví dụ **DashScope Java SDK native** để bạn biết cách chuyển hướng khi cần tính năng của giao thức đó.
+In this lesson, the **main Spring Boot example** uses the OpenAI-compatible protocol because its structure is simple, easy to inspect, and requires no specialized AI SDK. A later section includes a **native DashScope Java SDK** example so you know how to switch when you need protocol-specific capabilities.
 
-**Không ghép lẫn URL:** nếu dùng API compatible, URL phải kết thúc bằng /compatible-mode/v1 trước khi thêm /chat/completions. Nếu dùng native SDK, base URL kết thúc bằng /api/v1. Gửi payload của giao thức này sang endpoint của giao thức kia thường dẫn đến 400 hoặc 404.
+**Do not mix URLs:** if using the compatible API, the URL must end with /compatible-mode/v1 before appending /chat/completions. If using the native SDK, the base URL ends with /api/v1. Sending one protocol's payload to the other protocol's endpoint usually results in a 400 or 404.
 
-### 2.1. Endpoint theo region và workspace
+### 2.1. Endpoints by Region and Workspace
 
-Với endpoint workspace-specific của Model Studio, URL tham chiếu gồm:
+For Model Studio workspace-specific endpoints, reference URLs include:
 
-| Region | Base URL cho OpenAI-compatible |
+| Region | Base URL for OpenAI-compatible |
 |---|---|
 | Singapore | https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1 |
 | China (Beijing) | https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1 |
@@ -61,51 +61,51 @@ Với endpoint workspace-specific của Model Studio, URL tham chiếu gồm:
 | Hong Kong (China) | https://{WorkspaceId}.cn-hongkong.maas.aliyuncs.com/compatible-mode/v1 |
 | Japan (Tokyo) | https://{WorkspaceId}.ap-northeast-1.maas.aliyuncs.com/compatible-mode/v1 |
 
-Thay **{WorkspaceId}** bằng ID thực của workspace trên Model Studio. Tùy thời điểm và region, danh sách model và endpoint được hỗ trợ có thể khác nhau; hãy đối chiếu tài liệu đang áp dụng ở workspace của bạn. Một số tên miền DashScope cũ vẫn có thể hoạt động, nhưng tài liệu Model Studio khuyến nghị dùng endpoint workspace-specific. Với Frankfurt (Germany), tài liệu API cũng có endpoint dạng eu-central-1.maas.aliyuncs.com; kiểm tra khả năng hỗ trợ model trước khi chọn.
+Replace **{WorkspaceId}** with your actual workspace ID in Model Studio. Depending on the time and region, supported models and endpoints may vary; check the documentation applicable to your workspace. Some legacy DashScope domains may still work, but Model Studio documentation recommends using workspace-specific endpoints. For Frankfurt (Germany), the API docs also list an endpoint in the form eu-central-1.maas.aliyuncs.com; verify model availability before selecting it.
 
-**API Key gắn với region.** Khóa được tạo ở Singapore không dùng tùy ý với endpoint Beijing. Nếu workspace là workspace phụ, model còn phải được cấp quyền gọi trong workspace đó. Địa chỉ region, quyền model và danh sách model cần được kiểm tra cùng nhau.
+**API Keys are bound to a region.** A key created in Singapore cannot be used arbitrarily with the Beijing endpoint. If the workspace is a sub-workspace, the model must also be granted invocation permissions in that workspace. Region address, model permissions, and model catalog must be verified together.
 
-### 2.2. Chọn model
+### 2.2. Choosing a Model
 
-Ví dụ dùng **qwen-plus** là tên model minh họa phổ biến cho tác vụ văn bản. Hãy xác nhận model hiện được hỗ trợ trong region, workspace và giao thức bạn chọn, vì tên model, bản phát hành, cửa sổ ngữ cảnh, hỗ trợ streaming hoặc tính năng đặc biệt có thể thay đổi.
+Examples use **qwen-plus** as an illustrative model name commonly used for text tasks. Confirm that the model is currently supported in your chosen region, workspace, and protocol, because model names, releases, context windows, streaming support, and special features can change.
 
-Các nhóm nhu cầu:
+Workload categories:
 
-- Trả lời, phân loại, tóm tắt văn bản: một model ngôn ngữ hỗ trợ text/chat, chẳng hạn Qwen.
-- Ảnh và tài liệu nhiều phương thức: model có khả năng vision và cấu trúc content tương ứng.
-- Trích xuất dữ liệu nghiêm ngặt: model có hỗ trợ structured output, cùng xác minh JSON Schema ở phía Java.
-- Ứng dụng cần độ trễ thấp hoặc chi phí thấp: benchmark các model phù hợp trong chính workload, không kết luận chỉ từ tên model.
+- Answering, classifying, summarizing text: a language model supporting text/chat, such as Qwen.
+- Multimodal images and documents: a model with vision capability and the corresponding content structure.
+- Strict data extraction: a model supporting structured output, paired with JSON Schema validation on the Java side.
+- Applications needing low latency or low cost: benchmark candidate models on your actual workload; do not draw conclusions from the model name alone.
 
-Không giả định mọi model trên Model Studio đều hỗ trợ cả hai giao thức hoặc mọi tham số giống nhau.
+Do not assume every model on Model Studio supports both protocols or identical parameters.
 
-## 3. Chuẩn bị tài khoản, khóa và môi trường
+## 3. Preparing Accounts, Keys, and Environment
 
-### 3.1. Điều kiện ban đầu
+### 3.1. Prerequisites
 
-Cần có tài khoản Alibaba Cloud với quyền truy cập Model Studio, workspace đã kích hoạt, khả năng thanh toán/quota và một API Key được tạo trong **đúng region**. Đây là **Model Studio API Key** dạng một chuỗi bí mật, khác với cặp RAM AccessKeyId/AccessKeySecret dùng để gọi Alibaba Cloud OpenAPI.
+You need an Alibaba Cloud account with Model Studio access, an activated workspace, billing/quota enabled, and an API Key created in the **right region**. This is a **Model Studio API Key** in the form of a single secret string, distinct from the RAM AccessKeyId/AccessKeySecret pair used to call Alibaba Cloud OpenAPI.
 
-Các bước thiết lập:
+Setup steps:
 
-1. Chọn region của Model Studio phù hợp với yêu cầu triển khai, quyền dữ liệu, khả năng model và độ trễ mạng.
-2. Tại Model Studio, mở trang quản lý API Key; chọn workspace và tạo khóa có quyền cần thiết.
-3. Lưu khóa vào nơi quản lý secret. Không đưa khóa vào source, Dockerfile, URL, repository, ảnh chụp màn hình hay log.
-4. Lấy Workspace ID và cấu hình base URL workspace-specific cho cùng region.
-5. Chọn model còn được hỗ trợ và kiểm tra quota, chính sách giá và yêu cầu truy cập mạng.
+1. Choose the Model Studio region matching your deployment requirements, data residency rules, model availability, and network latency.
+2. In Model Studio, open the API Key management page; select the workspace and create a key with the required permissions.
+3. Store the key in a secret manager. Do not place keys in source code, Dockerfiles, URLs, repositories, screenshots, or logs.
+4. Retrieve the Workspace ID and configure the workspace-specific base URL for the same region.
+5. Select a supported model and verify quotas, pricing policies, and network access requirements.
 
-Các biến môi trường sử dụng trong bài:
+Environment variables used in this lesson:
 
-| Biến | Giá trị mẫu | Vai trò |
+| Variable | Sample value | Role |
 |---|---|---|
-| DASHSCOPE_API_KEY | Giá trị secret lấy từ Model Studio | Authorization Bearer |
-| DASHSCOPE_BASE_URL | https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1 | Base URL cho compatible API |
-| DASHSCOPE_MODEL | qwen-plus | Model để gọi |
-| DASHSCOPE_NATIVE_BASE_URL | https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/api/v1 | Chỉ cho ví dụ native Java SDK |
+| DASHSCOPE_API_KEY | Secret value obtained from Model Studio | Authorization Bearer |
+| DASHSCOPE_BASE_URL | https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1 | Base URL for compatible API |
+| DASHSCOPE_MODEL | qwen-plus | Model to invoke |
+| DASHSCOPE_NATIVE_BASE_URL | https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/api/v1 | Only for native Java SDK examples |
 
-Với môi trường phát triển, đưa biến vào cấu hình chạy của IDE hoặc secret của terminal; với môi trường ECS/ACK, cấu hình từ secret manager hay Kubernetes Secret. Đừng lưu giá trị khóa thật vào application.yml hoặc commit file .env lên Git.
+For development environments, put variables into your IDE run configuration or terminal secrets; for ECS/ACK environments, configure them via a secret manager or Kubernetes Secret. Never store real key values in application.yml or commit a .env file to Git.
 
-### 3.2. Kiểm tra API bằng curl
+### 3.2. Testing the API with curl
 
-Ví dụ sau giả định bạn đã khai báo **DASHSCOPE_API_KEY** và **DASHSCOPE_BASE_URL** trong shell. Dùng cú pháp Bash/Linux/macOS; PowerShell cần cách tham chiếu biến khác.
+The following example assumes you have exported **DASHSCOPE_API_KEY** and **DASHSCOPE_BASE_URL** in your shell. It uses Bash/Linux/macOS syntax; PowerShell requires different variable syntax.
 
 ~~~bash
 curl --request POST \
@@ -115,16 +115,16 @@ curl --request POST \
   --data '{
     "model": "qwen-plus",
     "messages": [
-      {"role": "system", "content": "Bạn là trợ lý kỹ thuật. Trả lời ngắn gọn bằng tiếng Việt."},
-      {"role": "user", "content": "Giải thích vai trò của VPC trên Alibaba Cloud trong hai câu."}
+      {"role": "system", "content": "You are a technical assistant. Reply concisely in English."},
+      {"role": "user", "content": "Explain the role of VPC on Alibaba Cloud in two sentences."}
     ],
     "stream": false
   }'
 ~~~
 
-Đây là **yêu cầu có thể phát sinh chi phí** theo chính sách Model Studio, ngay cả khi chỉ dùng thử. Nếu shell dùng Windows PowerShell, có thể dùng Invoke-RestMethod với Body là JSON và header Authorization lấy từ biến môi trường; PowerShell 5.1 còn dùng tên curl như alias của Invoke-WebRequest nên cần phân biệt với curl.exe.
+This is a **request that may incur charges** under Model Studio billing policies, even during testing. If using Windows PowerShell, you can use Invoke-RestMethod with a JSON Body and an Authorization header read from environment variables; PowerShell 5.1 also aliases curl to Invoke-WebRequest, so distinguish it from curl.exe.
 
-Phản hồi HTTP 200 thường có dạng rút gọn sau (nội dung và số token chỉ minh họa):
+An HTTP 200 response typically has the following abbreviated structure (content and token counts are illustrative only):
 
 ~~~json
 {
@@ -135,7 +135,7 @@ Phản hồi HTTP 200 thường có dạng rút gọn sau (nội dung và số t
       "index": 0,
       "message": {
         "role": "assistant",
-        "content": "VPC tạo mạng riêng ảo để cô lập và quản lý tài nguyên ..."
+        "content": "A VPC creates an isolated virtual private network to segment and manage resources ..."
       },
       "finish_reason": "stop"
     }
@@ -148,15 +148,15 @@ Phản hồi HTTP 200 thường có dạng rút gọn sau (nội dung và số t
 }
 ~~~
 
-Đọc kết quả từ **choices[0].message.content**, không lấy trực tiếp toàn bộ body làm câu trả lời. Sử dụng **usage** để theo dõi tiêu thụ token và **finish_reason** để phát hiện dừng vì giới hạn độ dài hoặc tool calling. Không bảo đảm mọi model luôn trả đủ cùng một tập trường; luôn xử lý trường thiếu/null.
+Read the result from **choices[0].message.content** rather than treating the entire body as the answer. Use **usage** to track token consumption and **finish_reason** to detect stops caused by length limits or tool calling. Not all models are guaranteed to return the exact same set of fields; always handle missing/null fields.
 
-## 4. Tích hợp với Spring Boot bằng RestClient
+## 4. Integrating with Spring Boot Using RestClient
 
-Đây là ví dụ nghiệp vụ: REST API của ứng dụng nhận prompt từ client, gọi qwen-plus, trả text và token usage. Chọn **Java 17 trở lên, Spring Boot 3.2+** để có RestClient, sử dụng Maven dependency management của Spring Boot. Không cần cấu hình AWS/Aliyun RAM AccessKey cho request này vì Model Studio xác thực bằng API Key riêng.
+Here is a business example: an application REST API receives a prompt from a client, calls qwen-plus, and returns text and token usage. Choose **Java 17 or later and Spring Boot 3.2+** for RestClient, using Spring Boot's Maven dependency management. You do not need to configure AWS/Aliyun RAM AccessKeys for this request because Model Studio authenticates via its own API Key.
 
-### 4.1. Dependency
+### 4.1. Dependencies
 
-Một dự án Spring Boot thông thường cần các starter:
+A typical Spring Boot project needs these starters:
 
 ~~~xml
 <dependencies>
@@ -175,11 +175,11 @@ Một dự án Spring Boot thông thường cần các starter:
 </dependencies>
 ~~~
 
-Ví dụ này giả định dự án đã có Spring Boot parent/BOM quản lý version. Starter web cung cấp Jackson để giải mã JSON về JsonNode.
+This example assumes the project already uses the Spring Boot parent/BOM for version management. The web starter provides Jackson to deserialize JSON into JsonNode.
 
-### 4.2. Viết gateway gọi model
+### 4.2. Writing the Model Gateway
 
-Tạo lớp **QwenService.java** trong package của ứng dụng:
+Create **QwenService.java** in your application package:
 
 ~~~java
 package com.example.ai;
@@ -207,7 +207,7 @@ public class QwenService {
         String baseUrl = requiredEnv("DASHSCOPE_BASE_URL");
         if (!baseUrl.startsWith("https://")
                 || !baseUrl.endsWith("/compatible-mode/v1")) {
-            throw new IllegalArgumentException("DASHSCOPE_BASE_URL không hợp lệ");
+            throw new IllegalArgumentException("Invalid DASHSCOPE_BASE_URL");
         }
 
         this.chatCompletions = URI.create(baseUrl + "/chat/completions");
@@ -232,7 +232,7 @@ public class QwenService {
 
     public Answer ask(String prompt) {
         if (prompt == null || prompt.isBlank()) {
-            throw new IllegalArgumentException("Prompt không được rỗng");
+            throw new IllegalArgumentException("Prompt must not be blank");
         }
 
         Map<String, Object> body = Map.of(
@@ -240,8 +240,8 @@ public class QwenService {
                 "messages", List.of(
                         Map.of(
                                 "role", "system",
-                                "content", "Bạn là trợ lý kỹ thuật. "
-                                        + "Trả lời chính xác bằng tiếng Việt."),
+                                "content", "You are a technical assistant. "
+                                        + "Answer accurately and concisely."),
                         Map.of("role", "user", "content", prompt)),
                 "stream", false
         );
@@ -254,7 +254,7 @@ public class QwenService {
                 .body(JsonNode.class);
 
         if (root == null) {
-            throw new IllegalStateException("Phản hồi model rỗng");
+            throw new IllegalStateException("Empty model response");
         }
 
         String answer = root.path("choices")
@@ -265,7 +265,7 @@ public class QwenService {
 
         if (answer == null || answer.isBlank()) {
             throw new IllegalStateException(
-                    "Không có nội dung trả lời trong choices[0]");
+                    "Missing answer content in choices[0]");
         }
 
         JsonNode usage = root.path("usage");
@@ -280,7 +280,7 @@ public class QwenService {
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến môi trường " + name);
+            throw new IllegalStateException("Missing environment variable " + name);
         }
         return value;
     }
@@ -294,20 +294,20 @@ public class QwenService {
 }
 ~~~
 
-Điểm thiết kế:
+Design notes:
 
-- RestClient gọi **POST**, mã hóa Map thành JSON và đọc JSON trả về bằng Jackson.
-- URL, tên model và khóa được lấy từ môi trường để thay đổi theo workspace mà không phải build lại ứng dụng.
-- Timeout kết nối 5 giây và timeout đọc 45 giây là **giá trị minh họa**: đo P95/P99 thực tế rồi chọn SLO/timeout phù hợp.
-- Lớp có phản hồi rõ ràng khi thiếu nội dung trả lời, không giả định luôn có một choice hợp lệ.
-- Số token bằng -1 biểu thị usage không có trong phản hồi; không diễn giải -1 thành số token đã tiêu thụ.
-- Mẫu chỉ xử lý **text và non-streaming**. Model có tool call, phản hồi reasoning hoặc nội dung đa phương thức cần một cấu trúc xử lý riêng.
+- RestClient issues a **POST**, serializes the Map to JSON, and reads the JSON response via Jackson.
+- The URL, model name, and key are read from the environment so they can change per workspace without rebuilding the application.
+- The 5-second connect timeout and 45-second read timeout are **illustrative values**: measure actual P95/P99 latency and select appropriate SLOs/timeouts.
+- The class fails explicitly when response content is missing rather than assuming a valid choice is always present.
+- Token counts of -1 indicate usage was absent from the response; do not interpret -1 as consumed tokens.
+- This sample handles **text and non-streaming only**. Models with tool calls, reasoning outputs, or multimodal content need dedicated handling.
 
-Để tăng độ bền trong production, cần phân loại lỗi HTTP và áp dụng retry ở tầng gateway, như phần 8. Việc giữ API Key trong bộ nhớ tiến trình cần được kết hợp với cơ chế luân chuyển secret/restart khi khóa thay đổi.
+For production resilience, classify HTTP errors and apply retries at the gateway layer, as covered in section 8. Holding the API Key in process memory must be paired with secret rotation/restart mechanisms when keys change.
 
-### 4.3. Mở endpoint cho ứng dụng
+### 4.3. Exposing the Application Endpoint
 
-Tạo lớp **AiController.java**:
+Create **AiController.java**:
 
 ~~~java
 package com.example.ai;
@@ -342,24 +342,24 @@ public class AiController {
 }
 ~~~
 
-Nếu lớp chính **@SpringBootApplication** ở package com.example hoặc com.example.ai (hoặc cấu hình component scan bao phủ chúng), Spring Boot tự phát hiện service và controller.
+If the main **@SpringBootApplication** class resides in com.example or com.example.ai (or component scanning covers them), Spring Boot automatically detects the service and controller.
 
-Gọi thử HTTP API của ứng dụng:
+Test the application's HTTP API:
 
 ~~~bash
 curl --request POST \
   --url "http://localhost:8080/api/ai/chat" \
   --header "Content-Type: application/json" \
-  --data '{"prompt":"Tóm tắt ba lợi ích của Alibaba Cloud OSS."}'
+  --data '{"prompt":"Summarize three benefits of Alibaba Cloud OSS."}'
 ~~~
 
-Lúc này luồng dữ liệu đi qua hai HTTP request khác nhau: **client → API Spring Boot → Model Studio**. Trong môi trường thật, bắt buộc xác thực người dùng trước khi cho phép gọi endpoint AI, giới hạn số lần gọi và không để công khai một proxy AI vô hạn.
+At this point data flows across two distinct HTTP requests: **client → Spring Boot API → Model Studio**. In production, you must authenticate users before allowing AI endpoint calls, enforce rate limits, and never expose an unbounded public AI proxy.
 
-### 4.4. Xử lý lỗi upstream tại biên API
+### 4.4. Handling Upstream Errors at the API Boundary
 
-RestClient mặc định ném **RestClientResponseException** đối với nhiều lỗi HTTP 4xx/5xx. Controller không nên gửi nguyên thông báo upstream hoặc toàn bộ request đến client, vì có thể lộ cấu hình hay nội dung nhạy cảm.
+RestClient throws **RestClientResponseException** by default for many 4xx/5xx HTTP errors. The controller should not forward raw upstream messages or the entire request back to the client, as that can leak configuration or sensitive content.
 
-Ví dụ một response an toàn, dùng cho bước đầu:
+A safe starter error response:
 
 ~~~java
 package com.example.ai;
@@ -377,21 +377,21 @@ public class AiErrorHandler {
     @ExceptionHandler(RestClientResponseException.class)
     public ResponseEntity<Map<String, String>> upstreamError(
             RestClientResponseException exception) {
-        // Production: ghi status, requestId và traceId bằng logger an toàn.
-        // Không log khóa và prompt nguyên văn.
+        // Production: log status, requestId, and traceId using a safe logger.
+        // Do not log keys or verbatim prompts.
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                 .body(Map.of("error", "MODEL_UPSTREAM_ERROR"));
     }
 }
 ~~~
 
-Ví dụ trên chủ ý tối giản và **quy về HTTP 502** cho mọi lỗi HTTP do Model Studio trả ra. Bản production nên ánh xạ 429 thành lỗi giới hạn tần suất của chính hệ thống, 503 thành lỗi tạm thời, 400 thành lỗi cấu hình hoặc đầu vào tùy tình huống; ngoài ra cần xử lý timeout và lỗi mạng.
+The example above is intentionally minimal and **maps all HTTP errors returned by Model Studio to HTTP 502**. A production implementation should map 429 to your own rate-limit error, 503 to a transient error, and 400 to a configuration or input error depending on context; it also needs to handle timeouts and network errors.
 
-## 5. Gọi bằng DashScope Java SDK native
+## 5. Calling with the Native DashScope Java SDK
 
-Nếu cần gọi native API hoặc sử dụng tính năng dành riêng cho DashScope, chọn **DashScope SDK for Java** với dependency Maven **com.alibaba:dashscope-sdk-java** theo phiên bản được tài liệu Model Studio hiện hành hỗ trợ. Khóa API vẫn là **DASHSCOPE_API_KEY**, nhưng endpoint SDK native phải ở dạng **.../api/v1** thay vì **.../compatible-mode/v1**.
+If you need to call the native API or use DashScope-specific features, choose the **DashScope SDK for Java** with Maven dependency **com.alibaba:dashscope-sdk-java** at the version supported by current Model Studio documentation. The API key is still **DASHSCOPE_API_KEY**, but the native SDK endpoint must be in the form **.../api/v1** instead of **.../compatible-mode/v1**.
 
-Ví dụ sau là một file Java độc lập (giả định đã thêm SDK đúng phiên bản vào Maven). Hàm main gọi đồng bộ một lượt chat:
+The following example is a standalone Java file (assuming the compatible SDK version has been added to Maven). The main method makes a synchronous single-turn chat call:
 
 ~~~java
 import com.alibaba.dashscope.aigc.generation.Generation;
@@ -405,12 +405,12 @@ import java.util.List;
 public class DashScopeNativeExample {
 
     public static void main(String[] args) throws Exception {
-        // Ví dụ base URL trong env:
+        // Example base URL in env:
         // https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/api/v1
         String nativeBase = System.getenv("DASHSCOPE_NATIVE_BASE_URL");
         String apiKey = System.getenv("DASHSCOPE_API_KEY");
         if (nativeBase == null || apiKey == null) {
-            throw new IllegalStateException("Thiếu cấu hình DashScope");
+            throw new IllegalStateException("Missing DashScope configuration");
         }
 
         Generation generation =
@@ -418,12 +418,12 @@ public class DashScopeNativeExample {
 
         Message system = Message.builder()
                 .role(Role.SYSTEM.getValue())
-                .content("Trả lời ngắn gọn bằng tiếng Việt.")
+                .content("Reply concisely.")
                 .build();
 
         Message user = Message.builder()
                 .role(Role.USER.getValue())
-                .content("ACK dùng để làm gì trên Alibaba Cloud?")
+                .content("What is ACK used for on Alibaba Cloud?")
                 .build();
 
         GenerationParam param = GenerationParam.builder()
@@ -443,15 +443,15 @@ public class DashScopeNativeExample {
 }
 ~~~
 
-**So sánh với ví dụ RestClient:** Java SDK cung cấp kiểu dữ liệu như GenerationParam, Message và GenerationResult. Ví dụ native này dùng model hỗ trợ text-generation; một số model đa phương thức yêu cầu lớp **MultiModalConversation** và endpoint khác. Không chuyển model tùy ý mà giữ nguyên lớp request khi tài liệu model đòi hỏi giao thức đa phương thức.
+**Comparison with the RestClient example:** the Java SDK provides typed models such as GenerationParam, Message, and GenerationResult. This native example uses a model supporting text-generation; some multimodal models require the **MultiModalConversation** class and a different endpoint. Do not swap models arbitrarily while keeping the same request class when the model documentation requires a multimodal protocol.
 
-Đối với tính năng từ SDK phụ thuộc phiên bản, hãy kiểm tra API và dependency thực tế; tránh sao chép ví dụ của một model khác mà không đối chiếu hỗ trợ.
+For version-dependent SDK features, check the actual API and dependency version; avoid copying an example from another model without verifying support.
 
-## 6. Streaming: trả từng phần nội dung
+## 6. Streaming: Returning Content Incrementally
 
-Khi mô hình sinh câu trả lời dài, chờ toàn bộ response có thể làm trải nghiệm chậm. Streaming cho phép client thấy phần văn bản đang được tạo, ví dụ chatbot hỗ trợ nội bộ.
+When a model generates long answers, waiting for the entire response can make the user experience feel sluggish. Streaming lets the client see text as it is generated, such as in an internal support chatbot.
 
-Với **OpenAI-compatible**, đặt:
+With **OpenAI-compatible**, set:
 
 ~~~json
 {
@@ -459,7 +459,7 @@ Với **OpenAI-compatible**, đặt:
   "messages": [
     {
       "role": "user",
-      "content": "Giải thích sự khác nhau giữa ECS và ACK."
+      "content": "Explain the difference between ECS and ACK."
     }
   ],
   "stream": true,
@@ -469,9 +469,9 @@ Với **OpenAI-compatible**, đặt:
 }
 ~~~
 
-HTTP response sẽ sử dụng các sự kiện kiểu Server-Sent Events (SSE). Các dòng có thể bắt đầu bằng **data:** chứa JSON với delta nội dung; cuối luồng thường có **data: [DONE]**. Nếu bật include_usage và model/giao thức hỗ trợ, usage có thể nằm ở chunk cuối. Không được giả định mỗi TCP packet là một câu hoàn chỉnh, và không ghép lẫn **message.content** non-streaming với **delta.content** streaming.
+The HTTP response uses Server-Sent Events (SSE). Lines may start with **data:** containing JSON with content deltas; the end of the stream typically has **data: [DONE]**. If include_usage is enabled and supported by the model/protocol, usage may appear in the final chunk. Do not assume each TCP packet is a complete sentence, and do not mix non-streaming **message.content** with streaming **delta.content**.
 
-Với DashScope Java SDK native, cách gọi streaming là **streamCall**. Ví dụ tiếp nối Generation và Message của phần trước:
+With the native DashScope Java SDK, the streaming method is **streamCall**. Continuing with Generation and Message from the previous section:
 
 ~~~java
 import com.alibaba.dashscope.aigc.generation.Generation;
@@ -493,7 +493,7 @@ public class DashScopeStreamExample {
 
         Message user = Message.builder()
                 .role(Role.USER.getValue())
-                .content("Hãy giới thiệu OSS cho người mới học cloud.")
+                .content("Introduce OSS for someone new to cloud.")
                 .build();
 
         GenerationParam param = GenerationParam.builder()
@@ -524,15 +524,15 @@ public class DashScopeStreamExample {
 }
 ~~~
 
-Đặt **incrementalOutput(true)** để xử lý từng phần mới sinh. Nếu một API trả văn bản tích lũy từ đầu câu ở mỗi chunk, việc nối chuỗi tất cả các chunk sẽ gây trùng lặp. Cần kiểm chứng ngữ nghĩa streaming của đúng SDK/model đang dùng.
+Set **incrementalOutput(true)** to process only newly generated segments. If an API returns cumulative text from the start of the answer in each chunk, concatenating all chunks causes duplication. Verify the streaming semantics of the exact SDK and model you use.
 
-Trong Spring Boot, có thể chuyển các chunk thành **SseEmitter** hoặc ứng dụng reactive **Flux**. Bổ sung cancellation khi client ngắt kết nối, giới hạn thời gian toàn luồng, xử lý backpressure và không log toàn bộ token. Streaming giúp cải thiện **time to first token**, nhưng không có nghĩa tổng thời gian sinh hoặc lượng token được tính phí sẽ giảm.
+In Spring Boot, chunks can be forwarded via **SseEmitter** or a reactive **Flux**. Add cancellation when the client disconnects, a total stream timeout, backpressure handling, and avoid logging every token. Streaming improves **time to first token**, but does not mean total generation time or billed token count will decrease.
 
-## 7. Hội thoại nhiều lượt, context và structured output
+## 7. Multi-turn Conversations, Context, and Structured Output
 
-### 7.1. Mô hình không tự nhớ hội thoại của ứng dụng
+### 7.1. Models Do Not Remember Application Conversations on Their Own
 
-Chat Completions thông thường là các request riêng biệt. Để hỏi tiếp, backend phải gửi **các lượt trước** trong messages, sau đó thêm câu hỏi mới. Ví dụ:
+Standard Chat Completions are stateless individual requests. For follow-up questions, the backend must send **previous turns** in messages, then append the new question. For example:
 
 ~~~json
 {
@@ -540,33 +540,33 @@ Chat Completions thông thường là các request riêng biệt. Để hỏi ti
   "messages": [
     {
       "role": "system",
-      "content": "Bạn là trợ lý giải thích dịch vụ Alibaba Cloud."
+      "content": "You are an assistant explaining Alibaba Cloud services."
     },
     {
       "role": "user",
-      "content": "RDS là gì?"
+      "content": "What is RDS?"
     },
     {
       "role": "assistant",
-      "content": "RDS là dịch vụ cơ sở dữ liệu được quản lý..."
+      "content": "RDS is a managed relational database service..."
     },
     {
       "role": "user",
-      "content": "Vậy khi nào nên kết hợp RDS với ACK?"
+      "content": "When should RDS be paired with ACK?"
     }
   ]
 }
 ~~~
 
-Trong ứng dụng Java, quản lý conversationId thuộc người dùng đã xác thực, lưu lịch sử tại DB/Redis theo yêu cầu lưu trữ và quyền truy cập. Giới hạn số lượt, tổng token và thời hạn giữ dữ liệu; khi dài, tóm tắt bối cảnh cũ bằng phương pháp có kiểm soát thay vì gửi vô hạn lịch sử. Việc gửi lại lịch sử làm tăng lượng input token và chi phí.
+In a Java application, manage conversationId owned by an authenticated user, storing history in a DB/Redis according to retention and access control requirements. Bound the number of turns, total tokens, and retention period; when history grows long, summarize older context in a controlled way instead of sending unbounded history. Resending history increases input tokens and cost.
 
-Không tin lịch sử từ client chỉ vì có trường role=system hoặc assistant: client có thể giả mạo thông điệp để vượt quy định. Backend cần sở hữu system instruction và xác minh quyền truy cập từng conversationId.
+Do not trust conversation history supplied by a client just because it contains role=system or assistant: a client can spoof messages to bypass rules. The backend must own system instructions and verify access to every conversationId.
 
-### 7.2. Kết quả JSON có cấu trúc
+### 7.2. Structured JSON Outputs
 
-Ví dụ nghiệp vụ cần phân loại một phiếu hỗ trợ thành category, priority và shortSummary. Có thể yêu cầu model xuất JSON nhưng **JSON nhìn hợp lệ chưa bảo đảm đúng schema nghiệp vụ**.
+Suppose a business case requires classifying a support ticket into category, priority, and shortSummary. You can instruct the model to output JSON, but **syntactically valid JSON does not guarantee conformance to the business schema**.
 
-Ví dụ payload cho model hỗ trợ chế độ JSON object:
+Example payload for a model supporting JSON object mode:
 
 ~~~json
 {
@@ -574,11 +574,11 @@ Ví dụ payload cho model hỗ trợ chế độ JSON object:
   "messages": [
     {
       "role": "system",
-      "content": "Chỉ trả JSON object với ba trường category, priority, shortSummary. Không thêm văn bản ngoài JSON."
+      "content": "Return only a JSON object with three fields: category, priority, shortSummary. Do not add text outside the JSON."
     },
     {
       "role": "user",
-      "content": "Không thể đăng nhập ứng dụng từ sáng nay."
+      "content": "Unable to log into the app since this morning."
     }
   ],
   "response_format": {
@@ -587,52 +587,52 @@ Ví dụ payload cho model hỗ trợ chế độ JSON object:
 }
 ~~~
 
-Chế độ JSON object yêu cầu prompt nêu rõ phải trả JSON. Kiểm tra tài liệu model vì không phải model nào cũng hỗ trợ cùng response_format; những model hỗ trợ JSON Schema có thể cung cấp kiểm soát chặt hơn.
+JSON object mode requires the prompt to explicitly state that JSON must be returned. Check model documentation because not all models support the same response_format; models supporting JSON Schema can provide stricter enforcement.
 
-Phía Java phải parse JSON bằng Jackson, dùng record hoặc DTO, rồi **validate**:
+On the Java side, parse the JSON with Jackson into a record or DTO, then **validate**:
 
-- category thuộc tập giá trị cho phép, ví dụ ACCOUNT, BILLING, TECHNICAL.
-- priority chỉ thuộc LOW, MEDIUM, HIGH.
-- shortSummary không rỗng và không vượt giới hạn ký tự.
-- Dữ liệu không chứa thao tác hoặc đường dẫn nguy hiểm được thực thi tự động.
+- category belongs to the allowed set, e.g., ACCOUNT, BILLING, TECHNICAL.
+- priority is strictly LOW, MEDIUM, or HIGH.
+- shortSummary is non-empty and within character limits.
+- Data contains no dangerous operations or paths that could be automatically executed.
 
-Khi model trả JSON sai, hãy trả lỗi có kiểm soát hoặc dùng một số lần sửa lỗi giới hạn; không cố đoán rồi ghi dữ liệu quan trọng vào DB.
+When the model returns malformed JSON, return a controlled error or perform a bounded number of repair attempts; never guess and write critical data into the DB.
 
-### 7.3. Function/tool calling
+### 7.3. Function/Tool Calling
 
-Một số model hỗ trợ trả yêu cầu gọi công cụ (tool_calls). Đây là **đề xuất hành động** của mô hình, chưa phải lệnh đã được thực thi. Backend Java mới là bên kiểm tra quyền và chạy tool thật. Ví dụ model muốn tra trạng thái một đơn hàng:
+Some models support returning tool invocation requests (tool_calls). This is an **action proposal** from the model, not an executed command. The Java backend is responsible for checking permissions and actually executing the tool. For example, if the model wants to look up an order status:
 
-1. Backend khai báo tool chỉ đọc **getOrderStatus(orderId)**.
-2. Model trả tool_calls kèm tên và đối số.
-3. Backend xác nhận user có quyền với orderId, validate đối số và gọi dịch vụ đơn hàng.
-4. Backend thêm kết quả tool vào hội thoại và gọi model tiếp để diễn giải cho người dùng.
+1. The backend declares a read-only tool **getOrderStatus(orderId)**.
+2. The model returns tool_calls with the tool name and arguments.
+3. The backend verifies that the user is authorized for orderId, validates arguments, and calls the order service.
+4. The backend appends the tool result to the conversation and calls the model again to explain it to the user.
 
-Cần allowlist tên tool, ràng buộc đối số, timeout, audit và cơ chế xác nhận riêng đối với hành động có tác dụng phụ. Không xây một tool tùy ý thực thi câu lệnh shell hoặc SQL do mô hình tạo ra.
+Enforce an allowlist of tool names, argument constraints, timeouts, auditing, and explicit confirmation for actions with side effects. Never build an arbitrary tool that executes model-generated shell commands or SQL.
 
-## 8. Xử lý lỗi, timeout và retry có kiểm soát
+## 8. Error Handling, Timeouts, and Controlled Retries
 
-Lỗi từ Model Studio có thể đến từ dữ liệu đầu vào, endpoint, API Key, quota hoặc mạng. Phân loại nguyên nhân trước khi retry:
+Errors from Model Studio can originate from input data, endpoints, API Keys, quotas, or networking. Classify the cause before retrying:
 
-| HTTP / dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| HTTP / symptom | Common cause | Handling |
 |---|---|---|
-| 400 | JSON/parameter không hợp lệ, model không hỗ trợ tham số | Sửa request; không retry tự động nếu request không đổi |
-| 401 | API Key sai/hết hiệu lực hoặc khác region | Kiểm tra secret, endpoint và region; không retry mù |
-| 403 | Workspace/model permission hoặc IP whitelist không cho phép | Kiểm tra quyền và nguồn egress; không retry nếu cấu hình chưa đổi |
-| 404 | Sai đường dẫn, workspace hoặc định danh model | Kiểm tra base URL native/compatible và model |
-| 429 | Vượt rate limit hoặc quota/billing | Phân biệt loại lỗi, giảm tốc, backoff và xử lý quota |
-| 500/502/503 | Tạm lỗi service upstream hoặc gateway | Retry có giới hạn nếu an toàn và còn deadline |
-| Connect timeout, read timeout | DNS, TLS, mạng hoặc inference lâu | Quan sát độ trễ, xử lý cancellation và deadline end-to-end |
-| HTTP 200 nhưng choices không dùng được | Nội dung trả về rỗng, tool_calls, giới hạn output | Phân biệt loại response, kiểm tra finish_reason, schema |
+| 400 | Invalid JSON/parameter, model does not support parameter | Fix request; do not blindly retry an unchanged request |
+| 401 | Wrong/expired API Key or region mismatch | Check secret, endpoint, and region; do not retry blindly |
+| 403 | Workspace/model permission or IP whitelist denial | Check permissions and egress source; do not retry if config unchanged |
+| 404 | Wrong path, workspace, or model identifier | Check native/compatible base URL and model |
+| 429 | Rate limit or quota/billing exceeded | Distinguish error type, throttle down, backoff, and handle quota |
+| 500/502/503 | Transient upstream service or gateway error | Bounded retry if safe and within deadline |
+| Connect timeout, read timeout | DNS, TLS, network, or slow inference | Monitor latency, handle cancellation and end-to-end deadline |
+| HTTP 200 but unusable choices | Empty content, tool_calls, output limit | Distinguish response type, check finish_reason and schema |
 
-**Chính sách retry đề xuất:**
+**Recommended retry policy:**
 
-- Chỉ retry có điều kiện với lỗi có thể hồi phục, thường là **429 tạm thời hoặc 5xx**, trong số lần giới hạn (ví dụ tối đa 2 lần thử lại).
-- Dùng exponential backoff + jitter; nếu có Retry-After thì xử lý theo quy tắc của API.
-- Giới hạn tổng thời gian của toàn request để tránh request vào hàng đợi quá lâu.
-- Lưu ý timeout có thể xảy ra sau khi model đã xử lý yêu cầu; retry đôi khi dẫn tới **phát sinh chi phí thêm** hoặc câu trả lời khác. Đặc biệt cẩn thận nếu luồng AI có tác dụng phụ.
-- Nếu hệ thống bị 429 kéo dài, giảm concurrency, có thể đưa request vào hàng đợi hoặc trả thông báo giới hạn; không tạo bão retry.
+- Retry conditionally only on recoverable errors, typically **transient 429 or 5xx**, within a bounded count (e.g., at most 2 retries).
+- Use exponential backoff + jitter; if Retry-After is present, follow the API's rules.
+- Enforce an overall deadline for the entire request so queued calls do not linger too long.
+- Note that a timeout may occur after the model has already processed the request; retrying can sometimes incur **additional cost** or yield a different response. Be especially cautious if the AI flow has side effects.
+- If the system sees sustained 429s, reduce concurrency, queue requests, or return a rate-limit notice; do not create a retry storm.
 
-Ví dụ pseudo-code:
+Pseudo-code example:
 
 ~~~text
 deadline = now + 60 seconds
@@ -645,21 +645,21 @@ for attempt in 1..3:
 return UPSTREAM_UNAVAILABLE
 ~~~
 
-Không sao chép pseudo-code thành Java nguyên văn. Với ứng dụng có lưu lượng lớn, thêm **bulkhead/concurrency limit**, circuit breaker, request queue và cách xử lý graceful degradation. Một phụ thuộc AI tạm thời bị lỗi không nhất thiết phải khiến liveness của Pod Spring Boot thất bại và bị ACK restart.
+Do not copy this pseudo-code literally into Java. For high-traffic applications, add **bulkhead/concurrency limits**, circuit breakers, request queues, and graceful degradation. A transient AI dependency failure should not fail a Spring Boot Pod's liveness probe and trigger ACK restarts.
 
-## 9. Bảo mật và triển khai trên Alibaba Cloud
+## 9. Security and Deployment on Alibaba Cloud
 
-### 9.1. Cô lập API Key
+### 9.1. Isolating API Keys
 
-Bất kỳ ai có khóa và quyền tương ứng đều có thể gọi dịch vụ, tạo chi phí và truy cập các capability được cấp. Nguyên tắc:
+Anyone possessing a key and its associated permissions can call the service, incur charges, and access granted capabilities. Principles:
 
-- Chỉ backend Java gọi Model Studio; không nhúng khóa trong JavaScript frontend, ứng dụng mobile hoặc link download.
-- Dùng workspace riêng hoặc phân quyền hẹp cho ứng dụng, kết hợp chính sách quản lý API Key và hạn mức gọi phù hợp.
-- Lưu khóa trong Alibaba Cloud KMS/Secrets Manager hoặc cơ chế secret được quản trị; trên ACK tiêm vào container thông qua Kubernetes Secret đã được cấp quyền truy cập.
-- Xoay vòng khóa định kỳ hoặc khi nghi ngờ lộ; cập nhật ứng dụng qua cơ chế rollout/refresh được kiểm soát.
-- Không log header Authorization, payload nhạy cảm, full model response chứa PII hoặc secret.
+- Only the Java backend calls Model Studio; never embed keys in frontend JavaScript, mobile apps, or download links.
+- Use dedicated workspaces or narrowly scoped permissions per application, combined with appropriate API Key policies and call limits.
+- Store keys in Alibaba Cloud KMS/Secrets Manager or a managed secret store; on ACK inject them into containers via authorized Kubernetes Secrets.
+- Rotate keys periodically or on suspected exposure; update applications via controlled rollouts/refreshes.
+- Never log Authorization headers, sensitive payloads, or full model responses containing PII or secrets.
 
-Một phần cấu hình container trong ACK:
+Excerpt of an ACK container configuration:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -700,117 +700,117 @@ spec:
               memory: "1Gi"
 ~~~
 
-Các giá trị image, WorkspaceId và resources chỉ minh họa. Secret **model-studio-credentials** phải được tạo trước bởi quy trình quản lý secrets của cluster; không lưu khóa thật trong manifest hoặc Git. Với mạng VPC riêng, đảm bảo ứng dụng có đường ra HTTPS tới domain đúng region (NAT/egress, DNS, firewall, network policy theo kiến trúc), và kiểm tra TLS certificate.
+Image, WorkspaceId, and resource values are illustrative only. The **model-studio-credentials** Secret must be provisioned beforehand by the cluster's secret management workflow; never commit real keys in manifests or Git. Within a private VPC, ensure the application has HTTPS egress to the region-specific domain (NAT/egress, DNS, firewall, network policy per architecture), and verify TLS certificates.
 
-### 9.2. Kiểm soát dữ liệu vào/ra và prompt injection
+### 9.2. Input/Output Controls and Prompt Injection
 
-Prompt có thể chứa dữ liệu cá nhân, nội dung nội bộ, file OSS hoặc văn bản do người dùng chưa xác thực cung cấp. Trước khi gửi model:
+Prompts may contain personal data, internal content, OSS files, or text provided by unauthenticated users. Before calling the model:
 
-- Chỉ truyền phần dữ liệu cần để thực hiện tác vụ; cân nhắc ẩn danh/masking PII và xử lý quy định lưu trữ dữ liệu theo region.
-- Áp dụng xác thực người dùng, phân quyền đối với nguồn dữ liệu và hạn chế lấy tài liệu xuyên tenant.
-- Coi tài liệu tra cứu, trang web, nội dung từ OSS và lời người dùng là **dữ liệu không tin cậy**. Không cho chúng ghi đè quy tắc hệ thống hoặc chỉ đạo công cụ chạy thao tác đặc quyền.
-- Quét/lọc đầu ra theo chính sách ứng dụng; yêu cầu xác minh của con người với nghiệp vụ có hậu quả đáng kể.
-- Không dùng phản hồi AI làm SQL, lệnh shell, biểu thức quyền truy cập hoặc URL tải dữ liệu mà không kiểm chứng.
+- Pass only the data fields required for the task; consider PII masking/anonymization and comply with regional data residency rules.
+- Enforce user authentication, data-source authorization, and prevent cross-tenant document retrieval.
+- Treat retrieved documents, web pages, OSS contents, and user text as **untrusted data**. Never allow them to override system rules or instruct tools to run privileged actions.
+- Scan/filter outputs against application policies; require human review for business actions with significant impact.
+- Never execute AI responses as SQL, shell commands, authorization expressions, or unvalidated download URLs.
 
-### 9.3. Liveness và readiness của service AI
+### 9.3. Liveness and Readiness for AI Services
 
-Spring Boot có thể bật Actuator health endpoints để ACK kiểm tra liveness/readiness. Không thêm ping Model Studio vào **liveness**: sự cố mạng hay quota bên ngoài không chứng tỏ JVM bị kẹt. Readiness nên phản ánh khả năng phục vụ theo contract ứng dụng; nếu model tạm lỗi, có thể trả lỗi nghiệp vụ có kiểm soát hoặc fallback thay vì khiến toàn bộ replica bị loại khỏi Service đồng loạt.
+Spring Boot can expose Actuator health endpoints for ACK liveness/readiness probes. Do not include a Model Studio ping in **liveness**: external network or quota issues do not mean the JVM is deadlocked. Readiness should reflect whether the service can fulfill its application contract; if the model is temporarily failing, return controlled business errors or fallbacks instead of pulling every replica out of the Service simultaneously.
 
-## 10. Quan sát hiệu năng và kiểm soát chi phí
+## 10. Performance Observability and Cost Control
 
-Việc gọi model làm phát sinh độ trễ và chi phí biến đổi. Theo dõi ít nhất các metric sau, tách theo model, region, loại tính năng và endpoint nội bộ.
+Calling models introduces variable latency and variable cost. Track at least the following metrics, broken down by model, region, feature type, and internal endpoint.
 
-| Metric | Cách sử dụng |
+| Metric | Usage |
 |---|---|
-| requests_total theo status | Phân biệt tỷ lệ thành công, 4xx, 429, 5xx |
-| inference_latency_ms P50/P95/P99 | Kiểm tra SLO, chọn timeout, đánh giá độ trễ vùng |
-| time_to_first_token_ms (streaming) | Cải thiện trải nghiệm chatbot |
-| prompt_tokens / completion_tokens | Ước tính chi phí và phát hiện prompt quá dài |
-| in_flight_requests / queue_depth | Phát hiện quá tải và giới hạn concurrency |
-| retry_count và timeout_count | Nhận biết quota hoặc upstream bất ổn |
-| response_schema_failure | Theo dõi độ tin cậy của structured output |
-| fallback_count / user_feedback | Đánh giá chất lượng nghiệp vụ khi model lỗi |
+| requests_total by status | Distinguish success, 4xx, 429, and 5xx rates |
+| inference_latency_ms P50/P95/P99 | Check SLOs, choose timeouts, evaluate regional latency |
+| time_to_first_token_ms (streaming) | Improve chatbot responsiveness |
+| prompt_tokens / completion_tokens | Estimate cost and detect oversized prompts |
+| in_flight_requests / queue_depth | Detect overload and bound concurrency |
+| retry_count and timeout_count | Identify quota pressure or upstream instability |
+| response_schema_failure | Track structured output reliability |
+| fallback_count / user_feedback | Evaluate business quality when the model fails |
 
-Chi phí không chỉ là số request. Một request có lịch sử chat dài có thể tốn nhiều input token hơn nhiều request ngắn. Giá, cache token, output token, mức hỗ trợ model và giới hạn tốc độ thay đổi theo region/model/gói sử dụng; tính dự toán theo **bảng giá hiện hành** của Model Studio.
+Cost is not just request count. A request with long chat history can consume far more input tokens than many short requests. Prices, cached tokens, output tokens, model support tiers, and rate limits vary by region, model, and plan; calculate estimates from Model Studio's **current pricing schedule**.
 
-Ví dụ vận hành: nếu mỗi ngày có 20.000 lượt gọi, và mỗi lượt trung bình có 1.200 input token cùng 300 output token thì lượng token dự kiến là:
+Operational example: if there are 20,000 calls per day, averaging 1,200 input tokens and 300 output tokens each, expected token volume is:
 
 ~~~text
-Input tokens/ngày  = 20.000 × 1.200 = 24.000.000
-Output tokens/ngày = 20.000 ×   300 =  6.000.000
-Tổng/ngày          = 30.000.000 tokens
+Input tokens/day  = 20,000 × 1,200 = 24,000,000
+Output tokens/day = 20,000 ×   300 =  6,000,000
+Total/day         = 30,000,000 tokens
 ~~~
 
-Đây là ví dụ tính toán, **chưa phải chi phí tiền**, vì giá theo loại token và model có thể khác nhau. Khi ước tính ngân sách, áp dụng giá thực tế và tính thêm retry, nội dung hội thoại cũ, cache, prompt hệ thống và tốc độ tăng trưởng.
+This is a volume calculation, **not a monetary cost**, because unit rates differ by token type and model. When budgeting, apply actual unit prices and add headroom for retries, conversation history, caching, system prompts, and traffic growth.
 
-Theo dõi request ID từ response/error header hoặc body nếu API cung cấp để đối chiếu ticket hỗ trợ; không tự giả định một trường request ID cố định cho mọi giao thức. Với Alibaba Cloud, có thể kết hợp logs/metrics trên ARMS, CloudMonitor và hệ thống tracing hiện có. Giữ dữ liệu log theo chính sách retention, xóa thông tin nhạy cảm và không lưu payload đầy đủ theo mặc định.
+Record request IDs from response/error headers or bodies when provided by the API for support ticket correlation; do not assume a single fixed request ID field across all protocols. On Alibaba Cloud, combine logs/metrics in ARMS, CloudMonitor, and existing tracing systems. Apply log retention policies, scrub sensitive data, and do not log full payloads by default.
 
-## 11. Bài thực hành: trợ lý phân loại phiếu hỗ trợ trên ACK
+## 11. Hands-On Lab: Support Ticket Triage Assistant on ACK
 
-**Bài toán:** một hệ thống quản lý phiếu hỗ trợ sử dụng Spring Boot chạy trên Alibaba ACK. Sau khi nhận mô tả từ người dùng, backend gửi nội dung tới Model Studio để gợi ý category, priority và shortSummary cho nhân viên kiểm tra trước khi lưu.
+**Problem:** a support ticket management system uses Spring Boot running on Alibaba ACK. After receiving a user description, the backend sends the text to Model Studio to suggest category, priority, and shortSummary for an agent to review before saving.
 
-### Bước 1 — Chuẩn bị quyền và endpoint
+### Step 1 — Prepare Permissions and Endpoint
 
-Chọn region Singapore hoặc region được phép sử dụng trong bài lab, tạo API Key đúng workspace, xác minh qwen-plus hoặc model văn bản thay thế được hỗ trợ. Cấu hình **DASHSCOPE_API_KEY**, **DASHSCOPE_BASE_URL** và **DASHSCOPE_MODEL** ngoài source.
+Select Singapore or an approved lab region, create an API Key in the right workspace, and verify qwen-plus or a supported text model alternative. Configure **DASHSCOPE_API_KEY**, **DASHSCOPE_BASE_URL**, and **DASHSCOPE_MODEL** outside source code.
 
-### Bước 2 — Kiểm tra HTTP
+### Step 2 — Verify HTTP
 
-Thực hiện curl từ máy phát triển hoặc môi trường được phép. Kiểm tra HTTP status, choices, finish_reason và usage. Nếu lỗi, xem bảng ở phần 8 trước khi sửa mã Java.
+Run curl from a workstation or authorized environment. Inspect HTTP status, choices, finish_reason, and usage. On errors, consult the table in section 8 before modifying Java code.
 
-### Bước 3 — Tích hợp Spring Boot
+### Step 3 — Integrate Spring Boot
 
-Thêm dependency, lớp QwenService và AiController. Gửi prompt có nội dung một phiếu hỗ trợ. Ghi nhận model, số token và độ trễ; tránh log nguyên nội dung phiếu trong môi trường thật.
+Add dependencies, QwenService, and AiController. Send a prompt containing a sample support ticket description. Record model, token counts, and latency; avoid logging verbatim ticket contents in real environments.
 
-### Bước 4 — Ràng buộc kết quả
+### Step 4 — Constrain Outputs
 
-Chuyển request sang structured JSON nếu model hỗ trợ. Parse category/priority/shortSummary và validate enum, độ dài. Nếu kết quả không hợp lệ, trả lỗi hoặc tạo bản nháp cần người kiểm tra; không ghi tự động thông tin nghiệp vụ từ text chưa được xác minh.
+Switch the request to structured JSON if the model supports it. Parse category/priority/shortSummary and validate enum values and lengths. If the output is invalid, return an error or create a draft requiring human review; never auto-persist unverified AI text into business records.
 
-### Bước 5 — Kiểm thử trạng thái lỗi
+### Step 5 — Test Error States
 
-Thử các tình huống trong môi trường lab: model không tồn tại (400/404 tùy API), thiếu khóa (không khởi động ứng dụng hoặc nhận 401), giới hạn quota (429), giả lập timeout mạng, prompt rỗng (validation 400 của API ứng dụng), phản hồi không đúng schema. Xác minh client chỉ nhận thông báo an toàn và service có giới hạn retry.
+Exercise lab failure cases: nonexistent model (400/404 depending on API), missing key (startup failure or 401), quota exhaustion (429), simulated network timeout, empty prompt (application API 400 validation), and malformed schema response. Verify clients receive only safe error messages and the service bounds retries.
 
-### Bước 6 — Đưa lên ACK và quan sát
+### Step 6 — Deploy to ACK and Observe
 
-Triển khai image qua registry được phép, cấp secret, cấu hình egress, thiết lập requests/limits và theo dõi metrics. Kiểm tra health probes của service. Đo P95 latency, token consumption và error rate dưới tải vừa phải. So sánh với cùng tác vụ chạy cục bộ và ghi nhận các yếu tố khác biệt như mạng/region và concurrency.
+Deploy the image via an approved registry, inject secrets, configure egress, set resource requests/limits, and monitor metrics. Verify service health probes. Measure P95 latency, token consumption, and error rate under moderate load. Compare against local runs and note differences such as network/region and concurrency.
 
-### Bước 7 — Nghiệm thu
+### Step 7 — Acceptance Criteria
 
-Bài lab được coi là hoàn thành khi:
+The lab is complete when:
 
-- Java gọi được model từ đúng endpoint, với API Key của cùng region/workspace.
-- Backend trả văn bản, model ID và token usage mà không để lộ API Key.
-- Client không thể tự thêm role=system hoặc xem conversation của người dùng khác.
-- Timeout, lỗi 429/5xx, response rỗng và output sai cấu trúc đều có hướng xử lý xác định.
-- Deployment ACK lấy khóa từ secret, kết nối HTTPS được và có metrics phục vụ theo dõi chi phí.
-- Nhân viên kiểm tra/duyệt kết quả AI trước khi dùng cho thay đổi nghiệp vụ quan trọng.
+- Java calls the model at the right endpoint using an API Key from the matching region/workspace.
+- The backend returns text, model ID, and token usage without leaking the API Key.
+- Clients cannot inject role=system or access another user's conversation.
+- Timeouts, 429/5xx errors, empty responses, and malformed structured outputs have deterministic handling.
+- The ACK deployment reads the key from a secret, connects over HTTPS, and emits cost-tracking metrics.
+- Staff review/approve AI suggestions before applying critical business changes.
 
-## 12. Các sai lầm thường gặp và câu hỏi tự kiểm tra
+## 12. Common Mistakes and Self-Check Questions
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Dùng key Singapore với endpoint Beijing | 401, khó tìm nguyên nhân | Chọn cùng region khi tạo key và chọn endpoint |
-| Dùng native payload với compatible URL | 400/404 | Phân biệt giao thức và base path |
-| Hard-code API Key trong Java hoặc frontend | Rò rỉ khóa, phát sinh chi phí trái phép | Secret manager, chỉ backend truy cập |
-| Gửi lịch sử chat vô hạn | Độ trễ/chi phí tăng, vượt context | Cắt/tóm tắt lịch sử có chủ đích |
-| Coi câu trả lời AI luôn đúng | Sai dữ liệu nghiệp vụ | Validate, giới hạn quyền, human review |
-| Retry 429 không có backoff | Tăng tải và lỗi | Retry hữu hạn, jitter, rate/concurrency limit |
-| Cho model chạy tool mà không xác minh quyền | Truy cập dữ liệu trái phép hoặc hành động ngoài ý muốn | Tool allowlist và kiểm tra quyền server-side |
-| Kiểm tra Model Studio trong liveness | Restart storm khi upstream chập chờn | Chỉ kiểm tra tình trạng tiến trình ở liveness |
+| Using a Singapore key with a Beijing endpoint | 401, hard to troubleshoot | Select the same region when creating keys and choosing endpoints |
+| Sending a native payload to a compatible URL | 400/404 | Distinguish protocol and base path |
+| Hardcoding API Keys in Java or frontend | Key leakage, unauthorized charges | Secret manager, backend-only access |
+| Sending unbounded chat history | Higher latency/cost, context overflow | Truncate/summarize history intentionally |
+| Assuming AI answers are always right | Corrupted business data | Validation, least privilege, human review |
+| Retrying 429 without backoff | Amplified load and errors | Bounded retries, jitter, rate/concurrency limits |
+| Letting the model run tools without authorization | Unauthorized data access or unintended actions | Tool allowlist and server-side permission checks |
+| Checking Model Studio in liveness probe | Restart storm during upstream blips | Check only process health in liveness |
 
-Hãy tự trả lời:
+Answer these self-check questions:
 
-1. Vì sao chỉ thay model name khi chuyển từ giao thức native sang compatible là chưa đủ?
-2. Hai người dùng cùng gửi một prompt nhưng được trả kết quả khác nhau: ứng dụng nên kiểm tra những gì trước khi coi đây là lỗi?
-3. Nếu API Key hợp lệ nhưng gọi endpoint khác region, điều gì có thể xảy ra?
-4. Nếu một request bị timeout, việc retry ngay lập tức có thể làm tăng chi phí như thế nào?
-5. Với một tác vụ tóm tắt tài liệu OSS, cần làm gì để tài liệu người dùng không thể đưa ra chỉ thị vượt quyền cho backend?
-6. Trong streaming, tại sao không được cộng dồn tất cả sự kiện nếu server trả văn bản tích lũy thay vì delta?
+1. Why is changing only the model name insufficient when switching from the native protocol to the compatible protocol?
+2. Two users send the same prompt and receive different answers: what should the application check before treating this as a bug?
+3. If an API Key is valid but calls an endpoint in a different region, what can happen?
+4. When a request times out, how can an immediate retry increase costs?
+5. For an OSS document summarization task, what must be done so user-provided documents cannot issue privileged instructions to the backend?
+6. In streaming, why must you not append all events if the server returns cumulative text rather than deltas?
 
-## Tài liệu tham khảo
+## References
 
-- [Alibaba Cloud Model Studio – Obtain an API Key](https://www.alibabacloud.com/help/en/model-studio/get-api-key): API Key theo region/workspace, phân quyền và giới hạn.
-- [Alibaba Cloud Model Studio – OpenAI-compatible Chat](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/qwen-api-via-openai-chat-completions): endpoint, request, response, streaming và lỗi.
-- [Alibaba Cloud Model Studio – DashScope API Reference](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/qwen-api-via-dashscope): giao thức native và ví dụ Java SDK.
-- [Alibaba Cloud Model Studio – Multi-turn Conversations](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/multi-round-conversation): truyền lịch sử hội thoại và Java SDK.
-- [Alibaba Cloud Model Studio – Streaming Output](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/stream): luồng trả token và usage.
-- [Spring Framework – REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): RestClient cho các ứng dụng Spring.
+- [Alibaba Cloud Model Studio – Obtain an API Key](https://www.alibabacloud.com/help/en/model-studio/get-api-key): API Keys by region/workspace, permissions, and limits.
+- [Alibaba Cloud Model Studio – OpenAI-compatible Chat](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/qwen-api-via-openai-chat-completions): endpoints, requests, responses, streaming, and errors.
+- [Alibaba Cloud Model Studio – DashScope API Reference](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/qwen-api-via-dashscope): native protocol and Java SDK examples.
+- [Alibaba Cloud Model Studio – Multi-turn Conversations](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/multi-round-conversation): passing conversation history and Java SDK usage.
+- [Alibaba Cloud Model Studio – Streaming Output](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/stream): token streaming and usage reporting.
+- [Spring Framework – REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): RestClient for Spring applications.

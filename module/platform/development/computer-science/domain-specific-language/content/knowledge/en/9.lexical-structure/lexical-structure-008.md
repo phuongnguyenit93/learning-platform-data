@@ -1,130 +1,130 @@
-# Ký tự thoát trong DSL
+# Escape Characters in DSLs
 
-Ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) thường cần biểu diễn văn bản, ký hiệu, đường dẫn, biểu thức hoặc dữ liệu có chứa những ký tự vốn đã được dùng làm dấu phân cách cú pháp. Ví dụ, dấu nháy kép dùng để mở và đóng chuỗi; dấu gạch chéo ngược có thể mở đầu một escape sequence; dấu xuống dòng có thể kết thúc một câu lệnh. Nếu người dùng muốn đưa chính những ký tự đó vào giá trị, ngôn ngữ phải có quy tắc để phân biệt ký tự dữ liệu với ký tự điều khiển cú pháp.
+Domain-Specific Languages (DSLs) often need to represent text, symbols, paths, expressions, or data containing characters already used as syntactic delimiters. For example, double quotes open and close strings; a backslash may introduce an escape sequence; a newline may terminate a statement. When users want to include those exact characters inside a value, the language needs rules to separate data characters from syntax-control characters.
 
-**Ký tự thoát** (*escape character*) là ký tự đặc biệt báo cho bộ phân tích rằng ký tự tiếp theo hoặc một nhóm ký tự tiếp theo cần được hiểu theo một cách khác với ý nghĩa thông thường. Một tổ hợp như vậy được gọi là **chuỗi thoát** (*escape sequence*). Quá trình diễn giải các chuỗi này giúp DSL biểu diễn được dấu nháy, dấu gạch chéo, ký tự xuống dòng, tab và nhiều ký tự khác bên trong literal.
+An **escape character** is a special character signaling the analyzer that the next character or group of characters should be interpreted differently from its ordinary meaning. Such a combination is called an **escape sequence**. Interpreting these sequences allows a DSL to represent quotes, backslashes, newlines, tabs, and many other characters inside literals.
 
-Ký tự thoát có vẻ là chi tiết nhỏ của cú pháp, nhưng quy tắc không rõ ràng có thể làm văn bản bị phân tích sai, dữ liệu bị thay đổi hoặc tạo ra lỗ hổng khi DSL chứa một ngôn ngữ khác như regex, SQL hay HTML. Vì vậy, thiết kế DSL cần xác định rõ ký tự thoát, những escape sequence được hỗ trợ, cách xử lý chuỗi không hợp lệ và thời điểm giải mã.
+Escape characters may seem like a minor syntactic detail, yet unclear rules can cause text to parse incorrectly, corrupt data, or create vulnerabilities when a DSL embeds another language such as regex, SQL, or HTML. Therefore, DSL design must explicitly define the escape character, supported escape sequences, handling of invalid sequences, and decoding timing.
 
-## 1. Ký tự thoát và chuỗi thoát là gì?
+## 1. What Are Escape Characters and Escape Sequences?
 
-### 1.1. Ký tự có ý nghĩa đặc biệt trong cú pháp
+### 1.1. Characters with special syntactic meaning
 
-Giả sử DSL dùng dấu nháy kép để bao quanh chuỗi:
+Suppose a DSL uses double quotes to enclose strings:
 
 ~~~text
 message = "Hello"
 ~~~
 
-Parser xem dấu nháy đầu tiên là điểm bắt đầu chuỗi và dấu nháy cuối cùng là điểm kết thúc. Nếu người dùng muốn giá trị chuỗi chứa dấu nháy kép, cách viết trực tiếp sau đây sẽ gây nhầm lẫn:
+The parser treats the first quote as the start of the string and the last quote as the end. If the user wants the string value to contain double quotes, writing it directly causes confusion:
 
 ~~~text
 message = "He said "Hello""
 ~~~
 
-Parser có thể hiểu chuỗi kết thúc ngay trước từ Hello, sau đó gặp những token không hợp lệ. DSL cần một quy ước để nói rằng dấu nháy ở giữa là dữ liệu, không phải dấu kết thúc.
+The parser may think the string ends right before `Hello`, and then encounter invalid tokens. The DSL needs a convention stating that the inner quotes are data rather than closing delimiters.
 
-Với dấu gạch chéo ngược làm ký tự thoát, người dùng có thể viết:
+With a backslash as the escape character, the user can write:
 
 ~~~text
 message = "He said \"Hello\""
 ~~~
 
-Trong đó, dấu gạch chéo ngược đứng trước dấu nháy làm thay đổi cách hiểu của dấu nháy tiếp theo. Chuỗi được giải mã có nội dung:
+Here, the backslash preceding the quote changes how the following quote is interpreted. The decoded string contains:
 
 ~~~text
 He said "Hello"
 ~~~
 
-### 1.2. Ký tự thoát và chuỗi thoát
+### 1.2. Escape character and escape sequence
 
-Hai thuật ngữ cần phân biệt:
+Two terms must be distinguished:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| Ký tự thoát (*escape character*) | Ký tự mở đầu hoặc báo hiệu cách diễn giải đặc biệt | Dấu gạch chéo ngược |
-| Chuỗi thoát (*escape sequence*) | Tổ hợp ký tự được diễn giải thành một ký tự hoặc giá trị đặc biệt | \n, \t, \", \\ |
-| Giải mã chuỗi thoát (*unescaping*) | Chuyển chuỗi biểu diễn thành giá trị ký tự tương ứng | Hai ký tự \ và n thành một ký tự xuống dòng |
+| Escape character | Character opening or signaling special interpretation | Backslash (`\`) |
+| Escape sequence | Character combination interpreted as a special character or value | `\n`, `\t`, `\"`, `\\` |
+| Unescaping | Converting the escaped representation into its corresponding character value | Two characters `\` and `n` into one newline character |
 
-Trong nhiều ngôn ngữ, ký tự thoát là dấu gạch chéo ngược. Tuy nhiên, đây không phải quy tắc bắt buộc cho mọi DSL. Một số ngôn ngữ dùng dấu nháy kép lặp lại, dấu nháy đơn, dấu gạch chéo hoặc cú pháp raw string để tránh phải thoát nhiều ký tự.
+In many languages, the escape character is a backslash. However, this is not mandatory for every DSL. Some languages use doubled quotes, single quotes, slashes, or raw string syntax to avoid heavy escaping.
 
-### 1.3. Escape sequence không nhất thiết chỉ tạo ra một ký tự
+### 1.3. An escape sequence does not necessarily produce only one kind of character
 
-Một chuỗi thoát có thể biểu diễn:
+An escape sequence can represent:
 
-- Một ký tự điều khiển như xuống dòng hoặc tab.
-- Một ký tự phân cách như dấu nháy.
-- Chính ký tự thoát.
-- Một ký tự Unicode được chỉ định bằng mã số.
-- Một dạng kết thúc dòng hoặc nối dòng theo quy tắc của DSL.
+- A control character such as newline or tab.
+- A delimiter character such as a quote.
+- The escape character itself.
+- A Unicode character specified by numeric code.
+- A line ending or line continuation per DSL rules.
 
-Ví dụ, \u0041 có thể biểu diễn chữ A theo mã Unicode U+0041 trong một cú pháp chuỗi hỗ trợ dạng thoát Unicode.
+For example, `\u0041` can represent the letter `A` at Unicode code point `U+0041` in string syntax supporting Unicode escapes.
 
-## 2. Vì sao DSL cần ký tự thoát?
+## 2. Why Does a DSL Need Escape Characters?
 
-### 2.1. Biểu diễn dấu phân cách bên trong dữ liệu
+### 2.1. Representing delimiters inside data
 
-Ký tự thoát cho phép đưa dấu nháy hoặc dấu phân cách vào trong chuỗi mà không kết thúc literal quá sớm.
+Escape characters allow placing quotes or delimiters inside strings without terminating the literal prematurely.
 
 ~~~text
 title = "The \"Domain Language\" guide"
 quote = 'It\'s a useful rule'
 ~~~
 
-Ví dụ trên giả định DSL hỗ trợ cả chuỗi dùng nháy kép và nháy đơn, đồng thời cho phép thoát dấu nháy tương ứng. Một DSL khác có thể chọn chỉ một loại dấu nháy hoặc dùng cách lặp dấu nháy.
+The example above assumes the DSL supports both double-quoted and single-quoted strings and allows escaping the matching quote. Another DSL might pick only one quote style or use doubled quotes.
 
-### 2.2. Biểu diễn ký tự không thể nhìn thấy
+### 2.2. Representing invisible characters
 
-Một số ký tự có ý nghĩa nhưng không hiển thị thành hình dạng dễ nhận ra, chẳng hạn:
+Some characters carry meaning without having a visible glyph, such as:
 
-- Ký tự xuống dòng.
-- Ký tự tab.
-- Ký tự carriage return.
-- Ký tự điều khiển.
-- Ký tự null trong một số môi trường dữ liệu.
+- Newline characters.
+- Tab characters.
+- Carriage return characters.
+- Control characters.
+- Null characters in certain data environments.
 
-Chuỗi thoát giúp người dùng nhìn thấy chúng dưới dạng văn bản có thể đọc:
+Escape sequences let users view them as readable text:
 
 ~~~text
 report = "Name\tAmount\nLan\t250000\nMinh\t310000"
 ~~~
 
-Giá trị sau giải mã gồm các cột phân cách bằng tab và các dòng phân cách bằng ký tự xuống dòng.
+The decoded value contains columns separated by tabs and rows separated by newlines.
 
-### 2.3. Biểu diễn chính ký tự thoát
+### 2.3. Representing the escape character itself
 
-Nếu dấu gạch chéo ngược là ký tự thoát, người dùng cần một cách để đưa dấu gạch chéo ngược thực sự vào giá trị.
+If backslash is the escape character, users need a way to put an actual backslash into a value.
 
 ~~~text
 path = "C:\\data\\orders"
 ~~~
 
-Mỗi cặp dấu gạch chéo ngược trong văn bản nguồn được giải mã thành một dấu gạch chéo ngược trong giá trị chuỗi. Đây là lý do đường dẫn Windows thường có nhiều dấu gạch chéo khi viết trong literal của một số ngôn ngữ.
+Each pair of backslashes in source text decodes into a single backslash in the string value. This is why Windows paths often contain doubled backslashes in literals of certain languages.
 
-### 2.4. Truyền tải văn bản qua nhiều lớp
+### 2.4. Passing text across multiple layers
 
-DSL có thể chứa một biểu thức khác. Ví dụ, một quy tắc có thể lưu biểu thức chính quy, truy vấn hoặc đoạn mã mẫu trong một literal chuỗi. Khi đó, ký tự có ý nghĩa ở ngôn ngữ bên trong cũng có thể cần được biểu diễn trong ngôn ngữ bên ngoài.
+A DSL can contain another expression. For instance, a rule might store a regular expression, query, or template snippet inside a string literal. Characters meaningful to the inner language may also need escaping in the outer language.
 
-Nếu không phân biệt từng lớp, người viết dễ thoát quá ít hoặc quá nhiều. Đây là một trong những nguồn lỗi phổ biến khi DSL chứa regex, JSON, SQL, HTML hoặc biểu thức mẫu.
+Without separating each layer, authors easily under-escape or over-escape. This is a common source of bugs when DSLs embed regex, JSON, SQL, HTML, or template expressions.
 
-## 3. Các escape sequence thường gặp
+## 3. Common Escape Sequences
 
-Một DSL có thể định nghĩa tập escape sequence riêng. Bảng dưới đây là quy ước thường gặp trong nhiều ngôn ngữ dạng C; không phải DSL nào cũng phải hỗ trợ toàn bộ.
+A DSL can define its own escape sequence set. The table below lists conventions common in C-style languages; not every DSL has to support all of them.
 
-| Chuỗi thoát | Ý nghĩa thường gặp |
+| Escape sequence | Common meaning |
 |---|---|
-| \\\\ | Một dấu gạch chéo ngược |
-| \\" | Một dấu nháy kép |
-| \\' | Một dấu nháy đơn |
-| \\n | Ký tự xuống dòng (line feed) |
-| \\r | Ký tự carriage return |
-| \\t | Ký tự tab |
-| \\b | Backspace |
-| \\f | Form feed |
-| \\0 | Ký tự null trong một số ngôn ngữ |
-| \\uXXXX | Ký tự Unicode được chỉ định bằng bốn chữ số thập lục phân, trong những ngôn ngữ hỗ trợ dạng này |
+| `\\` | One backslash |
+| `\"` | One double quote |
+| `\'` | One single quote |
+| `\n` | Line feed (newline) |
+| `\r` | Carriage return |
+| `\t` | Tab |
+| `\b` | Backspace |
+| `\f` | Form feed |
+| `\0` | Null character in some languages |
+| `\uXXXX` | Unicode character specified by four hex digits, in languages supporting this form |
 
-Ví dụ:
+Example:
 
 ~~~text
 text = "First line\nSecond line"
@@ -133,58 +133,58 @@ quoted = "She said: \"Ready?\""
 slash = "A backslash: \\"
 ~~~
 
-Sau giải mã:
+After decoding:
 
-- text có hai dòng.
-- tabbed có ký tự tab giữa Name và Value.
-- quoted chứa dấu nháy kép quanh Ready?.
-- slash kết thúc bằng một dấu gạch chéo ngược.
+- `text` has two lines.
+- `tabbed` has a tab character between `Name` and `Value`.
+- `quoted` contains double quotes around `Ready?`.
+- `slash` ends with one backslash.
 
-Không nên tự suy đoán ý nghĩa của một chuỗi thoát chỉ dựa trên ký tự. DSL phải công bố bảng escape sequence và giữ ngữ nghĩa ổn định giữa các phiên bản.
+Do not guess the meaning of an escape sequence solely from its character. A DSL must publish its escape sequence table and keep semantics stable across versions.
 
-## 4. Escape sequence trong cú pháp chuỗi
+## 4. Escape Sequences in String Syntax
 
-### 4.1. Chuỗi dùng dấu nháy kép
+### 4.1. Double-quoted strings
 
-Một lựa chọn phổ biến là dùng dấu nháy kép để mở và đóng literal:
+A common choice is using double quotes to open and close literals:
 
 ~~~text
 message = "Hello, world"
 ~~~
 
-Trong dạng này, DSL có thể quy định:
+In this form, the DSL can specify:
 
-- Dấu nháy kép kết thúc chuỗi.
-- Dấu gạch chéo ngược mở đầu escape sequence.
-- Các ký tự thông thường được giữ nguyên.
-- Ký tự xuống dòng trực tiếp có thể bị cấm hoặc được cho phép theo quy tắc riêng.
+- Double quote terminates the string.
+- Backslash introduces an escape sequence.
+- Ordinary characters are kept verbatim.
+- Raw literal newlines may be forbidden or allowed under dedicated rules.
 
-### 4.2. Chuỗi dùng dấu nháy đơn
+### 4.2. Single-quoted strings
 
-Một số DSL cho phép cả hai loại dấu nháy:
+Some DSLs permit both quote styles:
 
 ~~~text
 doubleQuoted = "It's a rule"
 singleQuoted = 'The word "rule" is quoted'
 ~~~
 
-Điều này giảm nhu cầu thoát khi chuỗi chứa dấu nháy của loại còn lại. Tuy nhiên, nếu chuỗi chứa cả nháy đơn và nháy kép, người dùng vẫn cần quy tắc escape rõ ràng.
+This reduces the need for escaping when a string contains the opposite quote style. However, if a string contains both single and double quotes, users still need clear escape rules.
 
-### 4.3. Dùng dấu nháy lặp thay cho ký tự thoát
+### 4.3. Using doubled quotes instead of an escape character
 
-Một số ngôn ngữ dùng cách lặp lại dấu phân cách để biểu diễn dấu nháy bên trong chuỗi. Ví dụ, một quy ước kiểu SQL:
+Some languages double the delimiter to represent a quote inside a string. For example, a SQL-style convention:
 
 ~~~sql
 SELECT 'It''s a rule';
 ~~~
 
-Hai dấu nháy đơn liên tiếp được hiểu là một dấu nháy đơn thuộc dữ liệu. Cách này không cần dấu gạch chéo ngược cho trường hợp đó.
+Two consecutive single quotes are interpreted as a single quote belonging to the data. This avoids backslashes for that case.
 
-Một DSL có thể chọn quy tắc này vì nó dễ nhận diện và tránh xung đột với dấu gạch chéo ngược trong đường dẫn hoặc biểu thức chính quy. Nhưng không nên đồng thời hỗ trợ nhiều cơ chế tương đương nếu chúng làm cú pháp khó đoán.
+A DSL may choose this rule because it is easy to recognize and avoids colliding with backslashes in paths or regular expressions. Still, avoid supporting multiple equivalent mechanisms simultaneously if they make syntax unpredictable.
 
-### 4.4. Chuỗi nhiều dòng
+### 4.4. Multiline strings
 
-Đối với nội dung dài, DSL có thể hỗ trợ literal nhiều dòng:
+For long content, a DSL can support multiline literals:
 
 ~~~text
 message = """
@@ -193,240 +193,240 @@ This is the second line.
 """
 ~~~
 
-Khi dùng chuỗi nhiều dòng, cần xác định:
+When using multiline strings, specify:
 
-- Ký tự xuống dòng trong nội dung được giữ nguyên hay chuẩn hóa?
-- Thụt lề có được loại bỏ không?
-- Dấu phân cách đóng có thể xuất hiện trong nội dung không?
-- Có escape sequence trong chuỗi nhiều dòng không?
-- Chuỗi có nội suy biến hay không?
+- Are newlines in the content kept verbatim or normalized?
+- Is indentation stripped?
+- Can the closing delimiter appear inside the content?
+- Are escape sequences processed inside multiline strings?
+- Does the string support variable interpolation?
 
-Nếu literal nhiều dòng vẫn xử lý escape sequence, người dùng phải biết lúc nào dấu gạch chéo ngược có ý nghĩa đặc biệt. Một số DSL chọn raw multiline string để tránh giải mã escape.
+If multiline literals still process escape sequences, users must know when backslashes carry special meaning. Some DSLs choose raw multiline strings to skip escape decoding.
 
-### 4.5. Chuỗi thô (raw string)
+### 4.5. Raw strings
 
-Raw string là dạng literal trong đó ký tự thoát thường được giữ nguyên thay vì giải mã theo quy tắc chuỗi thông thường.
+A raw string is a literal form where escape characters are typically kept verbatim rather than decoded according to standard string rules.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 normalPattern = "\\d{3}-\\d{4}"
 rawPattern = r"\d{3}-\d{4}"
 ~~~
 
-Với giả định DSL hỗ trợ tiền tố r, giá trị rawPattern chứa nguyên dấu gạch chéo ngược trước d. Điều này thuận tiện khi viết regex hoặc đường dẫn.
+Assuming the DSL supports the `r` prefix, `rawPattern` retains the backslash before `d`. This is convenient when writing regexes or paths.
 
-Raw string không có nghĩa là nội dung được bỏ qua mọi quy tắc. Dấu phân cách kết thúc literal vẫn phải được xử lý, và ngôn ngữ bên trong (ví dụ regex) vẫn diễn giải ký hiệu của chính nó.
+Raw strings do not bypass all rules. The closing literal delimiter must still be handled, and the inner language (e.g., regex) still interprets its own symbols.
 
-### 4.6. Nối dòng và ký tự thoát cuối dòng
+### 4.6. Line continuation and end-of-line escaping
 
-Một số ngôn ngữ cho phép dấu gạch chéo ngược ở cuối dòng để nối dòng vật lý thành một câu lệnh logic. Đây là quy tắc khác với escape newline bên trong giá trị chuỗi.
+Some languages allow a trailing backslash at the end of a line to join physical lines into one logical statement. This is a different rule from escaping newlines inside string values.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 condition = customer.tier == GOLD \
             and order.total >= 1000000
 ~~~
 
-Trong cú pháp này, dấu gạch chéo cuối dòng báo rằng biểu thức tiếp tục ở dòng sau. Nếu DSL hỗ trợ cơ chế này, cần quy định khoảng trắng được giữ hay bỏ và hành vi khi dấu gạch chéo không đứng cuối dòng.
+In this syntax, the trailing backslash signals that the expression continues on the next line. If supported, specify whether whitespace is preserved or skipped and how backslashes not at line end behave.
 
-Không nên nhầm nối dòng trong mã nguồn với chuỗi có chứa ký tự xuống dòng. Hai thao tác có ý nghĩa khác nhau.
+Do not confuse line continuation in source code with a string containing a newline character. The two operations have different meanings.
 
-## 5. Quy tắc phân tích escape sequence
+## 5. Rules for Parsing Escape Sequences
 
-### 5.1. Phân tích theo từng ký tự
+### 5.1. Character-by-character scanning
 
-Parser hoặc lexer thường đọc chuỗi từ trái sang phải. Khi gặp ký tự thoát, nó đọc thêm ký tự tiếp theo để xác định escape sequence.
+The parser or lexer typically reads the string from left to right. When encountering the escape character, it reads the next character to determine the escape sequence.
 
-Ví dụ với chuỗi nguồn:
+Example with source string:
 
 ~~~text
 "A\nB"
 ~~~
 
-Quá trình giải mã:
+Decoding steps:
 
-1. Đọc dấu nháy mở đầu.
-2. Đọc ký tự A và đưa vào giá trị.
-3. Gặp dấu gạch chéo ngược, chuyển sang chế độ đọc escape sequence.
-4. Gặp n, ánh xạ cặp \n thành ký tự xuống dòng.
-5. Đọc ký tự B.
-6. Gặp dấu nháy đóng và kết thúc literal.
+1. Read opening quote.
+2. Read `A` and append to value.
+3. Encounter backslash, switch to escape-sequence scanning mode.
+4. Encounter `n`, map `\n` pair to newline character.
+5. Read `B`.
+6. Encounter closing quote and terminate literal.
 
-Kết quả là ba phần: A, ký tự xuống dòng và B.
+The result has three parts: `A`, newline character, and `B`.
 
-### 5.2. Ngữ pháp minh họa
+### 5.2. Illustrative grammar
 
-Một grammar đơn giản cho chuỗi có thể được mô tả bằng EBNF:
+A simple grammar for strings can be written in EBNF:
 
 ~~~text
-stringLiteral  = '"', { stringCharacter }, '"' ;
+stringLiteral   = '"', { stringCharacter }, '"' ;
 stringCharacter = ordinaryCharacter | escapeSequence ;
-escapeSequence = '\', escapeCode ;
-escapeCode     = '"' | '\' | 'n' | 'r' | 't' ;
+escapeSequence  = '\', escapeCode ;
+escapeCode      = '"' | '\' | 'n' | 'r' | 't' ;
 ~~~
 
-Đây là mô tả khái niệm. Một grammar đầy đủ cần quy định cách xử lý ký tự điều khiển, Unicode, chuỗi nhiều dòng và lỗi.
+This is a conceptual description. A complete grammar must specify control characters, Unicode, multiline strings, and errors.
 
-Điểm quan trọng là ký tự thoát được xử lý trong ngữ cảnh literal chuỗi. Không nên áp dụng quy tắc giải mã chuỗi cho toàn bộ văn bản DSL, vì dấu gạch chéo ngược có thể có ý nghĩa khác trong regex, comment hoặc cú pháp khác.
+Crucially, escape characters are processed inside string literal context. Do not run string-unescaping rules across the entire DSL source, because backslashes can mean something else in regexes, comments, or other constructs.
 
-### 5.3. Escape không hợp lệ
+### 5.3. Invalid escapes
 
-Giả sử DSL chỉ hỗ trợ:
+Suppose a DSL only supports:
 
 ~~~text
 \n, \r, \t, \", \\
 ~~~
 
-Khi gặp:
+When encountering:
 
 ~~~text
 message = "Hello\q"
 ~~~
 
-Parser cần có chính sách rõ ràng. Những lựa chọn thường gặp:
+The parser needs an explicit policy. Common choices:
 
-- Báo lỗi vì q không phải mã thoát được hỗ trợ.
-- Giữ nguyên dấu gạch chéo và q, nếu DSL công bố rõ hành vi này.
-- Chấp nhận một tập escape mở rộng theo phiên bản.
+- Report an error because `q` is not a supported escape code.
+- Preserve both backslash and `q`, if the DSL documents this behavior explicitly.
+- Accept an extended escape set based on language version.
 
-Đối với DSL cần tính xác định, báo lỗi thường an toàn hơn việc âm thầm bỏ dấu gạch chéo. Nếu parser tự loại bỏ ký tự thoát không nhận diện, dữ liệu có thể bị biến đổi ngoài dự kiến.
+For DSLs requiring determinism, reporting an error is usually safer than silently dropping the backslash. If a parser silently strips unrecognized escape characters, data can mutate unexpectedly.
 
-### 5.4. Ký tự thoát ở cuối chuỗi
+### 5.4. Escape character at the end of a string
 
-Một dấu gạch chéo ngược ngay trước dấu nháy đóng có thể khiến parser hiểu rằng dấu nháy đó đã được thoát và chuỗi chưa kết thúc.
+A backslash right before a closing quote can make the parser treat that quote as escaped and the string as unclosed.
 
-Ví dụ, literal có vẻ như muốn chứa một dấu gạch chéo cuối cùng:
+For instance, a literal seemingly intended to end with a backslash:
 
 ~~~text
 path = "C:\temp\"
 ~~~
 
-Trong DSL dùng dấu gạch chéo ngược làm ký tự thoát, cách viết này có thể không hợp lệ vì dấu gạch chéo cuối cùng thoát dấu nháy đóng. Người dùng cần viết:
+In a DSL using backslash as the escape character, this syntax can be invalid because the trailing backslash escapes the closing quote. Users must write:
 
 ~~~text
 path = "C:\\temp\\"
 ~~~
 
-hoặc dùng raw string nếu DSL cung cấp một cách kết thúc raw literal không xung đột.
+or use a raw string if the DSL offers a non-conflicting way to close raw literals.
 
-## 6. Unicode và ký tự ngoài ASCII
+## 6. Unicode and Non-ASCII Characters
 
-### 6.1. Escape Unicode
+### 6.1. Unicode escapes
 
-DSL có thể hỗ trợ biểu diễn ký tự bằng mã Unicode:
+A DSL may support representing characters by Unicode code:
 
 ~~~text
 letterA = "\u0041"
 heart = "\u2764"
 ~~~
 
-Trong một số ngôn ngữ, dạng \uXXXX yêu cầu đúng bốn chữ số thập lục phân. Ngôn ngữ khác hỗ trợ dạng code point có độ dài thay đổi, ví dụ:
+In some languages, `\uXXXX` requires exactly four hexadecimal digits. Others support variable-length code point escapes, such as:
 
 ~~~text
 smile = "\u{1F600}"
 ~~~
 
-DSL phải chọn một hoặc nhiều dạng và định nghĩa chính xác giới hạn, chữ số hợp lệ, cách xử lý code point không hợp lệ và cách lưu kết quả.
+The DSL must pick one or more forms and precisely define bounds, valid digits, invalid code point handling, and result storage.
 
-### 6.2. Code point và đơn vị mã
+### 6.2. Code points and code units
 
-Unicode phân biệt code point với cách mã hóa thành byte hoặc đơn vị mã. Một code point có thể cần nhiều đơn vị mã trong UTF-16. Vì vậy, parser không nên giả định mọi ký tự đều có độ dài một đơn vị mã.
+Unicode distinguishes code points from how they are encoded into bytes or code units. A single code point can require multiple code units in UTF-16. Thus, the parser must not assume every character has a length of one code unit.
 
-Nếu DSL hỗ trợ escape Unicode, cần xác định:
+If the DSL supports Unicode escapes, specify:
 
-- Dạng escape chỉ nhận code point hợp lệ hay cũng cho phép surrogate riêng lẻ?
-- Có chấp nhận cặp surrogate không?
-- Code point ngoài phạm vi Unicode hợp lệ được xử lý thế nào?
-- Nội dung được lưu và truyền theo encoding nào?
+- Does the escape accept only valid scalar values or also lone surrogates?
+- Are surrogate pairs accepted?
+- How are code points outside the valid Unicode range handled?
+- Under what encoding is content stored and transmitted?
 
-Trong nhiều DSL mới, dạng escape code point rõ ràng giúp tránh nhầm lẫn giữa cặp surrogate và ký tự thực.
+In many modern DSLs, explicit code point escapes help prevent confusion between surrogate pairs and actual characters.
 
-### 6.3. Ký tự kết hợp và ký tự hiển thị
+### 6.3. Combining characters and display characters
 
-Một ký tự người dùng nhìn thấy có thể được tạo từ nhiều code point, chẳng hạn chữ cái và dấu kết hợp. Hai chuỗi có thể hiển thị giống nhau nhưng có biểu diễn Unicode khác nhau.
+A visible character can consist of multiple code points, such as a base letter plus a combining mark. Two strings can look identical yet have different Unicode representations.
 
-Nếu DSL so sánh chuỗi, tên định danh hoặc khóa nghiệp vụ, cần quyết định có chuẩn hóa Unicode hay không. Chuẩn hóa là vấn đề xử lý văn bản và ngữ nghĩa, không thể giải quyết chỉ bằng escape sequence.
+If the DSL compares strings, identifiers, or business keys, decide whether to normalize Unicode. Normalization is a text-processing and semantic concern, not something escape sequences alone can solve.
 
-### 6.4. Escape không phải mã hóa ký tự
+### 6.4. Escaping is not character encoding
 
-Escape sequence là quy ước biểu diễn ký tự trong cú pháp. Encoding như UTF-8 là cách chuyển văn bản thành byte để lưu trữ hoặc truyền tải.
+An escape sequence is a syntactic convention for representing characters. An encoding like UTF-8 converts text into bytes for storage or transmission.
 
-Ví dụ, ký tự A có thể được viết trong literal dưới dạng \u0041, nhưng khi nội dung DSL được lưu bằng UTF-8, giá trị chuỗi sau giải mã được mã hóa thành byte theo UTF-8.
+For example, the character `A` can be written in a literal as `\u0041`, while when DSL content is saved in UTF-8, the decoded string value is encoded as UTF-8 bytes.
 
-Hai bước này khác nhau:
+These are two distinct steps:
 
-1. Parser giải mã escape sequence thành giá trị ký tự.
-2. Bộ mã hóa chuyển văn bản thành byte khi lưu hoặc truyền.
+1. The parser decodes escape sequences into character values.
+2. The encoder converts text into bytes when saving or transmitting.
 
-Không nên gọi hai bước này là một.
+Do not treat these two steps as one.
 
-## 7. Ký tự thoát trong ngôn ngữ lồng nhau
+## 7. Escape Characters in Nested Languages
 
-### 7.1. Vấn đề nhiều lớp cú pháp
+### 7.1. Multi-layer syntax problem
 
-Một DSL có thể chứa một ngôn ngữ khác bên trong literal. Khi đó, cùng một dấu gạch chéo ngược có thể mang ý nghĩa ở nhiều lớp:
+A DSL can contain another language inside a literal. In that situation, the same backslash can carry meaning at multiple layers:
 
-1. Lớp chuỗi của DSL bên ngoài.
-2. Lớp cú pháp của ngôn ngữ bên trong.
-3. Có thể thêm lớp biểu diễn trong mã nguồn của ngôn ngữ triển khai DSL.
+1. The outer DSL's string layer.
+2. The inner language's syntax layer.
+3. Possibly another representation layer in the host language implementing the DSL.
 
-Ví dụ, DSL lưu một biểu thức regex:
+For example, the DSL stores a regular expression:
 
 ~~~text
 pattern = "\\d{3}-\\d{4}"
 ~~~
 
-Ở lớp DSL, hai ký tự gạch chéo ngược tạo thành một dấu gạch chéo trong giá trị chuỗi. Regex engine sau đó nhận:
+At the DSL layer, two backslashes yield one backslash in the string value. The regex engine then receives:
 
 ~~~regex
 \d{3}-\d{4}
 ~~~
 
-Regex engine hiểu \d là một chữ số. Nếu người viết chỉ gõ một dấu gạch chéo trong chuỗi DSL thông thường, parser DSL có thể báo escape không hợp lệ hoặc giải mã sai trước khi regex engine nhìn thấy nó.
+The regex engine interprets `\d` as a digit. If the author typed only one backslash inside an ordinary DSL string, the DSL parser might report an invalid escape or decode it wrong before the regex engine ever sees it.
 
-### 7.2. Raw string giảm số lớp thoát
+### 7.2. Raw strings reduce escape layers
 
-Nếu DSL hỗ trợ raw string:
+If the DSL supports raw strings:
 
 ~~~text
 pattern = r"\d{3}-\d{4}"
 ~~~
 
-thì lớp chuỗi DSL giữ nguyên dấu gạch chéo. Regex engine vẫn diễn giải \d theo cú pháp regex.
+then the DSL string layer keeps the backslash verbatim. The regex engine still interprets `\d` per regex syntax.
 
-Raw string giảm một lớp thoát nhưng không làm regex trở thành văn bản thuần. Các ký hiệu như ngoặc vuông, dấu cộng hoặc dấu chấm vẫn có ý nghĩa với regex engine.
+Raw strings eliminate one escaping layer, but do not turn regex into plain text. Symbols like square brackets, plus signs, or dots still carry meaning in the regex engine.
 
-### 7.3. Chuỗi chứa JSON
+### 7.3. Strings containing JSON
 
-Giả sử một DSL lưu JSON trong literal:
+Suppose a DSL stores JSON in a literal:
 
 ~~~text
 payload = "{\"name\":\"Lan\",\"active\":true}"
 ~~~
 
-DSL giải mã các dấu nháy được thoát thành chuỗi JSON:
+The DSL decodes the escaped quotes into a JSON string:
 
 ~~~json
 {"name":"Lan","active":true}
 ~~~
 
-Sau đó JSON parser mới phân tích nội dung. Có hai parser ở hai lớp khác nhau: parser DSL và parser JSON.
+Then a JSON parser parses the contents. There are two parsers at two different layers: the DSL parser and the JSON parser.
 
-Nếu có thể, nên dùng cấu trúc dữ liệu hoặc block literal chuyên dụng thay vì lồng JSON vào một chuỗi dài. Cấu trúc có kiểu thường dễ kiểm tra và ít lỗi escape hơn.
+When possible, use native data structures or dedicated block literals instead of nesting JSON inside a long string. Typed structures are easier to validate and less prone to escape bugs.
 
-### 7.4. Chuỗi chứa SQL
+### 7.4. Strings containing SQL
 
-Không nên ghép trực tiếp dữ liệu người dùng vào chuỗi SQL chỉ bằng cách thay dấu nháy. Escape theo cú pháp chuỗi của DSL không tương đương với escaping an toàn cho SQL.
+Do not concatenate user data directly into SQL strings merely by escaping quotes. Escaping under DSL string rules is not equivalent to safe SQL escaping.
 
-Ví dụ, DSL có thể cho phép:
+For example, a DSL might allow:
 
 ~~~text
 query = "SELECT * FROM customer WHERE name = 'Lan'"
 ~~~
 
-Nếu giá trị tên đến từ người dùng, cần dùng tham số truy vấn ở tầng database:
+If the name value comes from a user, use parameterized queries at the database layer:
 
 ~~~java
 String sql = "SELECT * FROM customer WHERE name = ?";
@@ -434,99 +434,99 @@ PreparedStatement statement = connection.prepareStatement(sql);
 statement.setString(1, customerName);
 ~~~
 
-Tham số hóa giữ dữ liệu tách biệt với cú pháp SQL. Không nên tự viết một hàm escape chung rồi sử dụng cho mọi hệ quản trị hoặc mọi ngữ cảnh SQL.
+Parameterization keeps data separate from SQL syntax. Do not roll a generic escape function and use it across arbitrary database engines or SQL contexts.
 
-### 7.5. Chuỗi chứa HTML, JavaScript hoặc URL
+### 7.5. Strings containing HTML, JavaScript, or URLs
 
-Mỗi ngôn ngữ có quy tắc phân cách và diễn giải riêng. Một chuỗi đã được giải mã đúng ở DSL vẫn có thể không an toàn khi chèn vào HTML, JavaScript, CSS hoặc URL.
+Each language has its own delimiter and interpretation rules. A string properly decoded by the DSL can still be unsafe when inserted into HTML, JavaScript, CSS, or URLs.
 
-Ví dụ:
+Examples:
 
-- HTML cần escaping hoặc encoding phù hợp với vị trí nội dung hay thuộc tính.
-- JavaScript có quy tắc riêng cho chuỗi và literal.
-- URL dùng percent-encoding cho từng thành phần phù hợp.
-- CSS có quy tắc escape riêng.
+- HTML requires escaping or encoding tailored to element content vs. attribute context.
+- JavaScript has its own string and literal rules.
+- URLs use percent-encoding for each appropriate component.
+- CSS has its own escaping rules.
 
-Phải xử lý theo ngữ cảnh đích và ưu tiên API chuyên dụng. Không có một thao tác escape duy nhất an toàn cho mọi đầu ra.
+Handle output according to the target context and prefer dedicated APIs. No single escape operation is safe for every output target.
 
-## 8. Escape, quote, encode và sanitize
+## 8. Escape, Quote, Encode, and Sanitize
 
-Các khái niệm này thường bị nhầm lẫn:
+These concepts are frequently confused:
 
-| Khái niệm | Mục tiêu | Ví dụ |
+| Concept | Goal | Example |
 |---|---|---|
-| Escape | Biểu diễn ký tự đặc biệt trong một cú pháp | \\" bên trong chuỗi dùng nháy kép |
-| Quote | Bao quanh dữ liệu bằng dấu phân cách để tạo một cấu trúc | "hello" |
-| Encoding | Chuyển dữ liệu sang một dạng biểu diễn khác theo quy tắc mã hóa | UTF-8, URL percent-encoding |
-| Sanitization | Kiểm tra, loại bỏ hoặc biến đổi dữ liệu theo chính sách an toàn | Loại thẻ HTML không được phép |
-| Validation | Kiểm tra dữ liệu có đáp ứng yêu cầu miền hay không | Kiểm tra địa chỉ email hoặc mã đơn hàng |
+| Escape | Represent special characters inside a syntax | `\"` inside a double-quoted string |
+| Quote | Wrap data in delimiters to form a construct | `"hello"` |
+| Encoding | Convert data into another representation via encoding rules | UTF-8, URL percent-encoding |
+| Sanitization | Inspect, strip, or transform data per security policy | Stripping disallowed HTML tags |
+| Validation | Verify whether data meets domain requirements | Validating an email address or order ID |
 
-Escape không thay thế validation. Một chuỗi được escape đúng cú pháp vẫn có thể chứa giá trị không hợp lệ đối với miền. Tương tự, một chuỗi được validation không tự động an toàn khi chèn vào SQL hoặc HTML.
+Escaping does not replace validation. A syntactically well-escaped string can still hold a domain-invalid value. Likewise, a validated string is not automatically safe when injected into SQL or HTML.
 
-## 9. Thiết kế chính sách escape cho một DSL
+## 9. Designing an Escape Policy for a DSL
 
-### 9.1. Chọn ký tự thoát và dấu phân cách
+### 9.1. Choosing escape characters and delimiters
 
-Những quyết định đầu tiên gồm:
+Initial decisions include:
 
-- Dùng dấu gạch chéo ngược hay cơ chế lặp dấu nháy?
-- Chuỗi dùng nháy đơn, nháy kép hay cả hai?
-- Có raw string không?
-- Có literal nhiều dòng không?
-- Escape sequence có phân biệt chữ hoa và chữ thường không?
+- Backslash or doubled-quote mechanism?
+- Single quotes, double quotes, or both?
+- Are raw strings supported?
+- Are multiline literals supported?
+- Are escape sequences case-sensitive?
 
-Nên chọn quy tắc quen thuộc với nhóm người dùng và phù hợp với loại dữ liệu thường xuất hiện trong miền.
+Choose conventions familiar to your user base and suited to common domain data.
 
-### 9.2. Định nghĩa tập escape được hỗ trợ
+### 9.2. Defining the supported escape set
 
-Không nên hỗ trợ một tập escape mơ hồ hoặc phụ thuộc vào môi trường. Tài liệu cần liệt kê từng chuỗi, giá trị kết quả và ngữ cảnh được phép.
+Do not support an ambiguous or environment-dependent escape set. Documentation must list each sequence, resulting value, and allowed context.
 
-Ví dụ, nếu DSL hỗ trợ \n trong string literal, cần xác định có hỗ trợ \N hay không. Nếu không, parser nên báo lỗi nhất quán.
+For instance, if the DSL supports `\n` in string literals, clarify whether `\N` is supported. If not, the parser must report errors consistently.
 
-### 9.3. Quy định escape không biết
+### 9.3. Specifying unknown escapes
 
-Có ba lựa chọn phổ biến:
+Three common options:
 
-1. **Strict:** báo lỗi với escape sequence không được nhận diện. Đây thường là lựa chọn dễ dự đoán.
-2. **Preserve:** giữ nguyên dấu thoát và ký tự tiếp theo. Chỉ nên dùng khi quy tắc này được công bố và không tạo ra sự mơ hồ.
-3. **Legacy permissive:** chấp nhận cách viết cũ để tương thích. Cần có cảnh báo và kế hoạch chuyển đổi nếu hành vi có thể gây nhầm lẫn.
+1. **Strict:** report an error for unrecognized escape sequences. This is usually the most predictable choice.
+2. **Preserve:** keep the escape character and following character verbatim. Use only when this rule is explicitly documented and introduces no ambiguity.
+3. **Legacy permissive:** accept old spellings for compatibility. Provide warnings and a migration plan if behavior can cause confusion.
 
-Không nên âm thầm bỏ dấu thoát vì có thể làm thay đổi dữ liệu mà người dùng không nhận ra.
+Do not silently strip the escape character, as it can alter user data without notice.
 
-### 9.4. Xác định thời điểm giải mã
+### 9.4. Determining decoding timing
 
-Escape sequence thường được giải mã khi lexer tạo token literal hoặc ở bước chuyển token thành giá trị. Cần chọn một thời điểm rõ ràng.
+Escape sequences are typically decoded when the lexer builds the literal token or when converting tokens into values. Pick one clear point in time.
 
-Nếu giải mã nhiều lần, một chuỗi đã được giải mã có thể tiếp tục bị diễn giải ngoài ý muốn. Nếu không giải mã ở nơi cần thiết, runtime có thể nhận văn bản nguồn thay vì giá trị mong muốn.
+Decoding multiple times can unintentionally reinterpret already-decoded strings. Failing to decode where expected passes raw source text to the runtime instead of the intended value.
 
-Ví dụ, nguồn có hai ký tự \ và n có thể biểu diễn một newline. Sau lần giải mã đúng, giá trị chỉ còn một ký tự newline. Nếu áp dụng bộ giải mã lần nữa lên dữ liệu đã giải mã hoặc dữ liệu người dùng, kết quả có thể khác dự kiến.
+For example, source text containing `\` and `n` represents one newline. After proper decoding, the value holds a single newline character. Running the decoder again on decoded data or user input can yield unexpected outcomes.
 
-### 9.5. Giữ thông tin vị trí nguồn
+### 9.5. Preserving source location information
 
-Khi parser giải mã chuỗi, nên giữ liên kết giữa vị trí trong giá trị và vị trí trong văn bản nguồn. Nếu escape sequence sai, thông báo lỗi cần trỏ đúng vị trí của dấu gạch chéo hoặc mã thoát.
+When decoding strings, maintain a mapping between positions in the decoded value and positions in source text. If an escape sequence is invalid, error messages must point to the exact backslash or escape code.
 
-Ví dụ:
+Example:
 
 ~~~text
 message = "Hello\q"
                  ^
 ~~~
 
-Thông báo có thể là: Escape sequence \q không được hỗ trợ trong string literal. Các mã hợp lệ gồm \n, \r, \t, \", và \\.
+The message might say: Escape sequence `\q` is not supported in string literals. Valid codes include `\n`, `\r`, `\t`, `\"`, and `\\`.
 
-## 10. Cài đặt bộ giải mã chuỗi
+## 10. Implementing a String Decoder
 
-### 10.1. Nguyên tắc xử lý
+### 10.1. Processing principles
 
-Một bộ giải mã chuỗi cơ bản có thể đọc từng ký tự:
+A basic string decoder can scan character by character:
 
-1. Nếu ký tự không phải ký tự thoát, đưa nó vào kết quả.
-2. Nếu gặp ký tự thoát, kiểm tra xem còn ký tự tiếp theo không.
-3. Đọc mã thoát và ánh xạ sang giá trị tương ứng.
-4. Nếu mã không hợp lệ, trả về diagnostic có vị trí nguồn.
-5. Tiếp tục đến hết literal.
+1. If the character is not the escape character, append it to the result.
+2. When encountering the escape character, verify a next character exists.
+3. Read the escape code and map it to its corresponding value.
+4. If the code is invalid, return a diagnostic with source location.
+5. Continue to the end of the literal.
 
-Không nên dùng thao tác thay thế chuỗi toàn cục theo nhiều lượt nếu các escape sequence có thể tạo ra ký tự giống ký tự mở đầu escape. Cách thay thế nhiều lượt có thể vô tình giải mã lặp.
+Do not use multi-pass global string replacements if escape sequences can produce characters that look like escape openers. Multi-pass replacements can accidentally double-decode.
 
 ### 10.2. Pseudocode
 
@@ -561,9 +561,9 @@ function decodeString(source):
     return result
 ~~~
 
-Pseudocode này chỉ minh họa các escape một ký tự. Nếu hỗ trợ Unicode, octal hoặc escape có độ dài thay đổi, bộ giải mã cần đọc thêm chữ số, kiểm tra giới hạn và bảo đảm không vượt khỏi literal.
+This pseudocode only illustrates single-character escapes. When supporting Unicode, octal, or variable-length escapes, the decoder must read extra digits, validate bounds, and ensure it does not read past the literal.
 
-### 10.3. Ví dụ triển khai Java rút gọn
+### 10.3. Concise Java implementation example
 
 ~~~java
 static String decodeEscapes(String source) {
@@ -600,150 +600,150 @@ static String decodeEscapes(String source) {
 }
 ~~~
 
-Đây là ví dụ minh họa cho một tập escape nhỏ. Parser sản phẩm cần có vị trí dòng và cột, xử lý Unicode theo chính sách của DSL, phân biệt raw string với string thông thường và trả diagnostic có cấu trúc thay vì chỉ ném exception tổng quát.
+This example illustrates a minimal escape set. Production parsers need line and column locations, Unicode handling per DSL policy, separation of raw strings vs. ordinary strings, and structured diagnostics rather than throwing generic exceptions.
 
-## 11. Ký tự thoát và bảo mật
+## 11. Escape Characters and Security
 
-### 11.1. Escape không phải biện pháp chống injection tổng quát
+### 11.1. Escaping is not a universal anti-injection defense
 
-Một lỗi thiết kế phổ biến là nghĩ rằng chỉ cần thêm dấu gạch chéo trước ký tự đặc biệt thì dữ liệu sẽ an toàn trong mọi ngữ cảnh.
+A common design mistake is assuming that placing a backslash before special characters makes data safe in every context.
 
-Điều này sai vì mỗi ngôn ngữ đích có quy tắc cú pháp riêng. Escape một chuỗi theo quy tắc DSL không bảo đảm chuỗi đó an toàn khi đưa vào SQL, HTML, shell hoặc JavaScript.
+This is false because each target language has its own syntactic rules. Escaping a string under DSL rules does not make it safe when passed into SQL, HTML, shell commands, or JavaScript.
 
-### 11.2. Tách dữ liệu khỏi cú pháp
+### 11.2. Separate data from syntax
 
-Khi có thể, hãy dùng tham số hóa hoặc API cấu trúc để dữ liệu không bị diễn giải như mã.
+Whenever possible, use parameterization or structured APIs so data is never interpreted as code.
 
-Ví dụ, với SQL, dùng PreparedStatement thay vì nối chuỗi. Với HTML, dùng API tạo node và gán text content thay vì ghép HTML tùy ý. Với shell, ưu tiên API truyền đối số riêng thay vì dựng một dòng lệnh từ chuỗi người dùng.
+For example, with SQL, use `PreparedStatement` rather than string concatenation. With HTML, use DOM/node-building APIs and set text content rather than assembling arbitrary HTML. With shells, prefer APIs passing separate argument arrays rather than building one command line from user strings.
 
-### 11.3. Kiểm tra đầu vào theo miền
+### 11.3. Validate input against the domain
 
-Sau khi giải mã escape, dữ liệu vẫn cần được kiểm tra theo kiểu và quy tắc miền. Ví dụ, chuỗi tên có thể cần giới hạn độ dài; đường dẫn cần được kiểm tra quyền và phạm vi; giá trị tiền tệ cần đơn vị hợp lệ.
+After decoding escapes, data must still undergo type and domain validation. For instance, name strings may require length limits; paths require permission and scope checks; monetary values require valid units.
 
-### 11.4. Tránh giải mã kép
+### 11.4. Avoid double decoding
 
-Giải mã kép xảy ra khi dữ liệu đã được giải mã một lần lại tiếp tục được xử lý như văn bản nguồn chứa escape sequence.
+Double decoding happens when already-decoded data is processed again as source text containing escape sequences.
 
-Ví dụ, người dùng có thể nhập hai ký tự \ và n như dữ liệu thật. Nếu hệ thống giải mã một lần theo cú pháp DSL rồi một thành phần khác giải mã lại, dữ liệu có thể biến thành newline ngoài dự kiến.
+For example, a user may enter `\` and `n` as literal data. If the system decodes once under DSL syntax and another component decodes again, the data can unexpectedly turn into a newline.
 
-Nên xác định rõ ranh giới:
+Define clear boundaries:
 
-- Văn bản nguồn DSL.
-- Giá trị literal sau khi parser giải mã.
-- Dữ liệu miền.
-- Đầu ra được encode cho ngữ cảnh đích.
+- DSL source text.
+- Literal value after parser decoding.
+- Domain data.
+- Output encoded for target contexts.
 
-Mỗi giai đoạn chỉ thực hiện chuyển đổi mà nó sở hữu.
+Each stage performs only the transformation it owns.
 
-### 11.5. Giới hạn độ dài và độ phức tạp
+### 11.5. Limits on length and complexity
 
-Chuỗi rất dài hoặc escape Unicode lồng ghép bất thường có thể gây tiêu tốn bộ nhớ và thời gian. Parser nên giới hạn kích thước literal, số chữ số escape và độ sâu xử lý theo nhu cầu thực tế.
+Very long strings or unusual nested Unicode escapes can consume excessive memory and CPU time. The parser should bound literal size, escape digit counts, and processing depth according to realistic needs.
 
-## 12. Kiểm thử ký tự thoát
+## 12. Testing Escape Characters
 
-Một bộ kiểm thử cần bao gồm cả trường hợp hợp lệ, không hợp lệ và các ranh giới.
+A test suite must cover valid cases, invalid cases, and boundary conditions.
 
-### 12.1. Kiểm thử escape hợp lệ
+### 12.1. Testing valid escapes
 
-| Đầu vào DSL | Giá trị mong đợi |
+| DSL input | Expected value |
 |---|---|
-| "A\\nB" | A, newline, B |
-| "A\\tB" | A, tab, B |
-| "Say \\"Hi\\"" | Say "Hi" |
-| "C:\\\\data" | C:\data |
-| "\\u0041" | A, nếu DSL hỗ trợ Unicode escape |
+| `"A\nB"` | `A`, newline, `B` |
+| `"A\tB"` | `A`, tab, `B` |
+| `"Say \"Hi\""` | `Say "Hi"` |
+| `"C:\\data"` | `C:\data` |
+| `"\u0041"` | `A`, if the DSL supports Unicode escapes |
 
-### 12.2. Kiểm thử lỗi
+### 12.2. Testing error cases
 
-Kiểm tra:
+Verify:
 
-- Dấu thoát nằm cuối literal.
-- Escape sequence không được hỗ trợ.
-- Thiếu chữ số trong Unicode escape.
-- Chữ số Unicode không phải hệ thập lục phân.
-- Code point nằm ngoài phạm vi hợp lệ.
-- Literal chưa có dấu nháy đóng.
-- Ký tự điều khiển không được phép xuất hiện trực tiếp.
+- Escape character at the end of a literal.
+- Unsupported escape sequence.
+- Missing digits in a Unicode escape.
+- Non-hexadecimal digits in a Unicode escape.
+- Code points outside the valid range.
+- Literal missing a closing quote.
+- Disallowed raw control characters appearing directly.
 
-### 12.3. Kiểm thử round-trip
+### 12.3. Round-trip testing
 
-Nếu DSL có serializer, cần kiểm tra rằng giá trị được serialize thành literal rồi parse lại vẫn giữ nguyên giá trị.
+If the DSL has a serializer, verify that serializing a value into a literal and parsing it back preserves the exact value.
 
 ~~~text
 value -> encodeLiteral(value) -> parseLiteral(source) -> decodedValue
 ~~~
 
-Điều kiện mong đợi:
+Expected invariant:
 
 ~~~text
 decodedValue == value
 ~~~
 
-Round-trip đặc biệt hữu ích với dấu nháy, dấu gạch chéo, newline, tab, Unicode và chuỗi rỗng.
+Round-trip testing is especially valuable for quotes, backslashes, newlines, tabs, Unicode, and empty strings.
 
-### 12.4. Kiểm thử nhiều lớp
+### 12.4. Multi-layer testing
 
-Với literal chứa regex hoặc JSON, cần kiểm tra cả hai bước:
+For literals containing regex or JSON, test both steps:
 
-1. Parser DSL tạo đúng chuỗi sau giải mã.
-2. Parser của ngôn ngữ bên trong hiểu chuỗi đó đúng.
+1. The DSL parser produces the exact decoded string.
+2. The inner language's parser interprets that string correctly.
 
-Chỉ kiểm tra văn bản nguồn bằng mắt không đủ để xác nhận kết quả ở các lớp.
+Visual inspection of source text alone is insufficient to verify behavior across layers.
 
-### 12.5. Kiểm thử khác biệt nền tảng
+### 12.5. Cross-platform testing
 
-Kiểm thử trên các hệ điều hành và runtime được hỗ trợ, đặc biệt với đường dẫn, ký tự xuống dòng và Unicode. Một số môi trường dùng CRLF, một số dùng LF; dữ liệu DSL nên có quy tắc chuẩn hóa rõ ràng thay vì phụ thuộc ngầm vào nền tảng.
+Test across supported operating systems and runtimes, especially with paths, newlines, and Unicode. Some environments use CRLF while others use LF; DSL data should follow explicit normalization rules rather than implicit platform dependence.
 
-## 13. Những lỗi thường gặp khi dùng ký tự thoát
+## 13. Common Mistakes When Using Escape Characters
 
-### 13.1. Quên thoát dấu nháy bên trong chuỗi
+### 13.1. Forgetting to escape quotes inside strings
 
-Chuỗi kết thúc sớm khiến phần còn lại bị parser hiểu thành token khác và tạo lỗi cú pháp khó đọc.
+The string terminates early, causing the parser to treat the remainder as separate tokens and produce confusing syntax errors.
 
-### 13.2. Quên thoát chính ký tự thoát
+### 13.2. Forgetting to escape the escape character itself
 
-Một dấu gạch chéo ngược trong đường dẫn có thể bị hiểu là mở đầu escape sequence. Người viết cần nhân đôi dấu gạch chéo hoặc dùng raw string nếu có.
+A single backslash in a path can be mistaken for the start of an escape sequence. Authors must double the backslash or use raw strings if available.
 
-### 13.3. Thoát quá nhiều
+### 13.3. Over-escaping
 
-Khi dữ liệu đi qua nhiều lớp, người dùng có thể thêm nhiều dấu gạch chéo hơn cần thiết. Kết quả cuối cùng có thể chứa dấu gạch chéo thừa hoặc không còn đúng với regex hay JSON mong muốn.
+When data passes through multiple layers, users may add more backslashes than needed. The final output may retain extra backslashes or break the intended regex or JSON.
 
-### 13.4. Dùng quy tắc escape của ngôn ngữ này cho ngôn ngữ khác
+### 13.4. Applying one language's escape rules to another
 
-Escape trong Java, DSL, JSON, regex và SQL không giống nhau hoàn toàn. Cần xác định chuỗi đang ở lớp nào trước khi quyết định cách viết.
+Escaping in Java, a DSL, JSON, regex, and SQL is not identical. Identify which layer a string belongs to before deciding how to write it.
 
-### 13.5. Chấp nhận escape không hợp lệ một cách âm thầm
+### 13.5. Silently accepting invalid escapes
 
-Tự bỏ dấu gạch chéo hoặc thay mã không biết bằng ký tự khác có thể làm dữ liệu sai mà không có cảnh báo. Với DSL cần tính xác định, nên báo lỗi rõ ràng.
+Stripping backslashes or substituting unknown codes silently corrupts data without warning. For DSLs requiring determinism, report clear errors.
 
-### 13.6. Nhầm escape với mã hóa
+### 13.6. Confusing escaping with encoding
 
-UTF-8 là encoding, còn \u0041 là cách viết escape trong một số literal. Một bên chuyển văn bản thành byte; bên kia biểu diễn ký tự trong cú pháp.
+UTF-8 is an encoding, whereas `\u0041` is an escape notation inside certain literals. One converts text into bytes; the other represents characters in syntax.
 
-### 13.7. Không phân biệt raw string và string thường
+### 13.7. Failing to distinguish raw strings from ordinary strings
 
-Nếu raw string vẫn được giải mã một phần, tên gọi và hành vi sẽ gây nhầm lẫn. Quy tắc phải được định nghĩa chính xác và kiểm thử.
+If a raw string still decodes some escapes, its name and behavior create confusion. Rules must be defined precisely and tested.
 
-## 14. Quy trình thiết kế ký tự thoát cho DSL
+## 14. Process for Designing Escape Characters for a DSL
 
-Có thể thực hiện theo các bước sau:
+Follow these steps:
 
-1. **Xác định dữ liệu cần biểu diễn:** chuỗi thường, đường dẫn, regex, văn bản nhiều dòng hay dữ liệu lồng nhau.
-2. **Chọn dấu phân cách:** nháy đơn, nháy kép, delimiter nhiều ký tự hoặc raw string.
-3. **Chọn ký tự thoát:** quyết định có dùng dấu gạch chéo ngược hay một quy tắc khác.
-4. **Lập danh sách escape sequence:** mô tả từng mã, giá trị kết quả và ngữ cảnh.
-5. **Quy định escape không hợp lệ:** báo lỗi, giữ nguyên hay hỗ trợ tương thích cũ.
-6. **Định nghĩa Unicode:** quy tắc code point, độ dài, ký tự không hợp lệ và chuẩn hóa.
-7. **Xác định thời điểm giải mã:** tránh giải mã thiếu hoặc giải mã kép.
-8. **Giữ vị trí nguồn:** giúp thông báo lỗi trỏ đúng dấu hoặc mã thoát.
-9. **Tách các lớp ngôn ngữ:** không dùng một bộ escape cho DSL, regex, SQL và HTML.
-10. **Kiểm thử round-trip và trường hợp biên:** xác nhận serialize rồi parse giữ nguyên dữ liệu.
+1. **Identify data to represent:** ordinary strings, paths, regexes, multiline text, or nested data.
+2. **Choose delimiters:** single quotes, double quotes, multi-character delimiters, or raw strings.
+3. **Choose escape character:** decide whether to use backslash or another convention.
+4. **Catalog escape sequences:** document each code, resulting value, and context.
+5. **Define invalid escape behavior:** error, preserve, or legacy compatibility.
+6. **Define Unicode:** code point rules, length, invalid characters, and normalization.
+7. **Determine decoding timing:** prevent under-decoding or double-decoding.
+8. **Preserve source locations:** ensure error messages point to the exact marker or escape code.
+9. **Separate language layers:** do not share one escape set across DSL, regex, SQL, and HTML.
+10. **Test round-trips and edge cases:** confirm serializing and re-parsing preserves data.
 
-Tài liệu nên có ví dụ cho từng escape sequence và giải thích rõ giá trị sau khi giải mã. Một bảng tham chiếu ngắn thường hữu ích hơn một mô tả chung chung.
+Documentation should show examples for every escape sequence and clearly explain the decoded value. A short reference table is usually more helpful than generic prose.
 
-## 15. Ví dụ tổng hợp: DSL cấu hình thông báo
+## 15. Comprehensive Example: Notification Configuration DSL
 
-Giả sử một DSL cho phép khai báo mẫu thông báo:
+Suppose a DSL allows declaring notification templates:
 
 ~~~text
 template OrderNotice {
@@ -756,36 +756,36 @@ template OrderNotice {
 }
 ~~~
 
-Trong ví dụ này có nhiều cơ chế cần phân biệt:
+Multiple mechanisms must be distinguished in this example:
 
-- Dấu nháy kép bên trong subject được thoát để không kết thúc chuỗi.
-- Literal nhiều dòng giữ các ký tự xuống dòng.
-- Các phần trong ngoặc nhọn là cú pháp nội suy biến theo giả định của DSL.
-- Địa chỉ email là dữ liệu văn bản thông thường.
+- Double quotes inside `subject` are escaped so they do not end the string.
+- The multiline literal preserves newlines.
+- Segments inside curly braces represent variable interpolation under the DSL's hypothetical syntax.
+- The email address is plain text data.
 
-Nếu muốn hiển thị nguyên văn chuỗi **{customer.name}** thay vì nội suy biến, DSL cần một quy tắc escape riêng cho dấu mở nội suy hoặc một dạng raw string. Ví dụ minh họa:
+To display the literal text **{customer.name}** instead of interpolating a variable, the DSL needs a separate escape rule for the interpolation opener or a raw string form. Illustrative example:
 
 ~~~text
-body = "Literal text: \\{customer.name\\}"
+body = "Literal text: \{customer.name\}"
 ~~~
 
-Đây chỉ là một lựa chọn thiết kế. DSL khác có thể dùng dấu nháy đơn, dấu phân cách hoặc cú pháp raw block. Điều quan trọng là người dùng biết khi nào nội suy xảy ra và cách biểu diễn dấu phân cách nội suy như dữ liệu.
+This is just one design choice. Another DSL might use single quotes, different delimiters, or raw block syntax. What matters is that users know when interpolation occurs and how to represent interpolation delimiters as literal data.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Phân biệt ký tự thoát và chuỗi thoát.
-2. Vì sao dấu nháy bên trong string literal cần một quy tắc đặc biệt?
-3. Giải mã \\\\ và \\n tạo ra những giá trị nào?
-4. Raw string khác string thông thường như thế nào?
-5. Vì sao một dấu gạch chéo ngược ở cuối literal có thể gây lỗi?
-6. Escape Unicode khác encoding UTF-8 ở điểm nào?
-7. Vì sao chuỗi chứa regex thường cần chú ý đến nhiều lớp escape?
-8. Tại sao escape theo quy tắc DSL không đủ để chống SQL injection?
-9. Giải mã kép có thể làm thay đổi dữ liệu như thế nào?
-10. Một bộ kiểm thử escape cần bao gồm những trường hợp hợp lệ và không hợp lệ nào?
+1. Distinguish between an escape character and an escape sequence.
+2. Why do quotes inside a string literal require a special rule?
+3. What values are produced by decoding `\\` and `\n`?
+4. How does a raw string differ from an ordinary string?
+5. Why can a trailing backslash at the end of a literal cause an error?
+6. How do Unicode escapes differ from UTF-8 encoding?
+7. Why do strings containing regexes often require attention to multiple escape layers?
+8. Why is escaping under DSL rules insufficient to prevent SQL injection?
+9. How can double decoding alter data?
+10. Which valid and invalid cases should an escape test suite cover?
 
-## Kết luận
+## Conclusion
 
-Ký tự thoát giúp DSL phân biệt ký tự có ý nghĩa cú pháp với ký tự thuộc dữ liệu. Chuỗi thoát có thể biểu diễn dấu nháy, chính ký tự thoát, ký tự điều khiển hoặc code point Unicode. Thiết kế cần xác định dấu phân cách, tập escape được hỗ trợ, cách xử lý mã không hợp lệ, raw string, Unicode và thời điểm giải mã.
+Escape characters help a DSL separate characters carrying syntactic meaning from characters belonging to data. Escape sequences can represent quotes, the escape character itself, control characters, or Unicode code points. Design must specify delimiters, supported escape sets, handling of invalid codes, raw strings, Unicode, and decoding timing.
 
-Khi DSL chứa một ngôn ngữ khác, mỗi lớp phải được xử lý theo quy tắc riêng. Escape không thay thế encoding, validation hay các API an toàn như truy vấn tham số hóa. Một parser có chính sách rõ ràng, diagnostic chính xác và kiểm thử round-trip sẽ giúp dữ liệu được giữ nguyên ý nghĩa từ văn bản nguồn đến giá trị cuối cùng.
+When a DSL embeds another language, each layer must follow its own rules. Escaping does not replace encoding, validation, or safe APIs like parameterized queries. A parser with clear policies, accurate diagnostics, and round-trip tests keeps data faithful from source text to final value.

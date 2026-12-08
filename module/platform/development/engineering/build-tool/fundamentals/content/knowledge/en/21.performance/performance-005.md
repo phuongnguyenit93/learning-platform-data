@@ -1,8 +1,8 @@
-# Thực thi song song dựa trên đồ thị phụ thuộc
+# Parallel Execution Based on the Dependency Graph
 
-Build tool có thể rút ngắn thời gian build bằng cách thực hiện đồng thời những công việc độc lập. Tuy nhiên, không phải task nào cũng có thể chạy ở bất kỳ thời điểm nào. Một bước biên dịch có thể cần output từ bước sinh mã; một bước đóng gói cần các lớp đã biên dịch; một module có thể cần thư viện được tạo bởi module khác. Build tool phải tôn trọng những quan hệ đó khi lập lịch.
+Build tools can shorten build times by running independent pieces of work concurrently. However, not every task can run at an arbitrary moment. A compilation step may need outputs from code generation; a packaging step requires compiled classes; one module may depend on a library built by another module. The build tool must honor these relationships when scheduling work.
 
-Cơ chế nền tảng là **đồ thị phụ thuộc (dependency graph)**. Mỗi task hoặc module là một nút. Quan hệ phụ thuộc xác định nút nào phải hoàn tất trước nút nào. Những nút đã sẵn sàng và không bị ràng buộc thứ tự với nhau có thể được thực hiện song song nếu build tool, plugin và tài nguyên cho phép.
+The foundational mechanism is the **dependency graph**. Each task or module is a node. Dependency relationships determine which nodes must finish before others. Nodes that are ready and unconstrained by ordering relative to one another can execute in parallel if the build tool, plugins, and system resources allow.
 
 ~~~text
                  build
@@ -17,39 +17,39 @@ Cơ chế nền tảng là **đồ thị phụ thuộc (dependency graph)**. M�
         testClasses   classes
 ~~~
 
-Trong sơ đồ này, các nhánh có quan hệ phụ thuộc phải chờ đúng đầu vào. Nếu hai nhánh không phụ thuộc lẫn nhau, build tool có thể thực hiện chúng đồng thời. Task graph quyết định điều gì được phép chạy; bộ lập lịch và giới hạn worker quyết định mức song song thực tế.
+In this diagram, branches with dependency relationships must wait for the right inputs. If two branches are independent of each other, the build tool can execute them concurrently. The task graph governs what is permitted to run; the scheduler and worker limits govern actual concurrency.
 
-Bài học này tập trung vào cách build tool lập lịch công việc theo dependency graph, cách bật và điều chỉnh thực thi song song trong Gradle và Maven, cùng những điều kiện cần để tránh race condition, ghi đè output và kết quả build không ổn định.
+This lesson focuses on how build tools schedule work using the dependency graph, how to enable and tune parallel execution in Gradle and Maven, and the requirements for avoiding race conditions, overwritten outputs, and unstable build results.
 
-## 1. Vì sao build tool cần đồ thị phụ thuộc?
+## 1. Why Do Build Tools Need a Dependency Graph?
 
-Một lệnh build thường yêu cầu nhiều công việc. Ví dụ, để tạo JAR ứng dụng, build tool có thể cần:
+A build command typically requires multiple pieces of work. For instance, to produce an application JAR, the build tool may need to:
 
-1. Biên dịch mã nguồn Java.
-2. Xử lý và sao chép tài nguyên.
-3. Biên dịch mã kiểm thử.
-4. Chạy kiểm thử.
-5. Đóng gói lớp và tài nguyên thành JAR.
-6. Tạo báo cáo hoặc artifact bổ sung.
+1. Compile Java source files.
+2. Process and copy resources.
+3. Compile test sources.
+4. Run tests.
+5. Package classes and resources into a JAR.
+6. Generate reports or additional artifacts.
 
-Một số công việc phụ thuộc trực tiếp vào công việc khác. Không thể đóng gói lớp Java trước khi lớp đó được biên dịch. Nhưng một tác vụ kiểm tra tài liệu độc lập có thể chạy cùng lúc với một tác vụ kiểm thử, nếu chúng không dùng chung tài nguyên theo cách gây xung đột.
+Some tasks directly depend on others. Java classes cannot be packaged before those classes are compiled. Yet an independent documentation check task can run alongside a test task if they do not contend over shared resources.
 
-Nếu build tool chỉ chạy mọi task theo một danh sách cố định, nhiều thời gian có thể bị lãng phí khi CPU hoặc I/O đang rảnh. Nếu chạy tất cả task cùng lúc mà không quan tâm dependency, kết quả có thể sai vì task đọc một file trước khi task tạo file đó hoàn tất.
+If a build tool simply executed every task in a fixed linear list, substantial time could be wasted while CPU or I/O sits idle. If it ran all tasks simultaneously without respecting dependencies, results could be wrong because a task reads a file before the producing task finishes creating it.
 
-Dependency graph giải quyết hai yêu cầu:
+The dependency graph satisfies two requirements:
 
-- Bảo đảm thứ tự bắt buộc giữa các công việc có quan hệ phụ thuộc.
-- Cho phép thực hiện đồng thời những công việc độc lập khi có tài nguyên.
+- Enforcing mandatory ordering between dependent tasks.
+- Allowing concurrent execution of independent tasks when resources are available.
 
-## 2. Đồ thị phụ thuộc là gì?
+## 2. What Is a Dependency Graph?
 
-Đồ thị phụ thuộc là mô hình biểu diễn các công việc và quan hệ giữa chúng.
+A dependency graph is a model representing tasks and the relationships between them.
 
-- **Nút (node):** một task, module hoặc đơn vị công việc.
-- **Cạnh phụ thuộc (dependency edge):** quan hệ cho biết một nút cần kết quả từ nút khác.
-- **Nút sẵn sàng (ready node):** mọi dependency bắt buộc của nó đã hoàn tất.
-- **Nút hoàn tất (completed node):** công việc đã kết thúc với trạng thái được build tool ghi nhận.
-- **Đồ thị có hướng không chu trình (DAG):** đồ thị trong đó không có đường phụ thuộc quay trở lại chính nút ban đầu.
+- **Node:** a task, module, or unit of work.
+- **Dependency edge:** a relationship indicating one node requires results from another.
+- **Ready node:** all of its mandatory dependencies have completed.
+- **Completed node:** work has finished with a status recorded by the build tool.
+- **Directed Acyclic Graph (DAG):** a graph with no dependency path leading back to the starting node itself.
 
 ~~~text
 compileCore ───────┐
@@ -62,15 +62,15 @@ compileCore ───────┐
 processResources ───────────────┘
 ~~~
 
-Task package cần compileApp và processResources. compileApp lại cần compileCore. Vì vậy, package chưa sẵn sàng cho đến khi các dependency cần thiết hoàn tất.
+The `package` task requires `compileApp` and `processResources`. `compileApp` in turn requires `compileCore`. Thus, `package` is not ready until its required dependencies complete.
 
-Một đồ thị hợp lệ không có chu trình phụ thuộc. Nếu task A cần task B, task B lại cần task A, build tool không thể tìm ra thứ tự thực thi hợp lệ. Gradle thường báo lỗi circular dependency khi lập kế hoạch; Maven reactor cũng không thể xây dựng thứ tự module hợp lệ khi có vòng phụ thuộc giữa các project.
+A valid graph contains no dependency cycles. If task A needs task B and task B needs task A, the build tool cannot find a valid execution order. Gradle typically reports a circular dependency error during planning; the Maven reactor likewise cannot compute a valid module build order when a cycle exists between projects.
 
-### Cạnh phụ thuộc không nhất thiết có nghĩa là chạy ngay sau nhau
+### A Dependency Edge Does Not Necessarily Mean Immediate Sequential Execution
 
-Nếu task B phụ thuộc task A, điều đó có nghĩa B phải chờ A hoàn tất. Không có nghĩa B phải bắt đầu ngay khi A xong. Build tool có thể thực hiện một task khác đã sẵn sàng trước B, tùy lịch và tài nguyên.
+If task B depends on task A, it means B must wait for A to finish. It does not mean B must start the instant A finishes. The build tool may execute another ready task before B, depending on scheduling and resources.
 
-Ví dụ:
+Example:
 
 ~~~text
        A
@@ -82,72 +82,72 @@ Ví dụ:
        D
 ~~~
 
-A phải hoàn tất trước B và C. B và C độc lập nên có thể chạy đồng thời. D phải chờ cả B lẫn C. Nếu C hoàn tất trước B, D vẫn phải chờ B.
+A must finish before B and C. B and C are independent, so they can run concurrently. D must wait for both B and C. If C finishes before B, D still must wait for B.
 
-## 3. Cách bộ lập lịch chọn task có thể chạy
+## 3. How the Scheduler Selects Runnable Tasks
 
-Một build tool thường thực hiện các bước khái quát sau:
+A build tool generally performs the following conceptual steps:
 
-1. Nhận các task hoặc lifecycle mục tiêu từ lệnh người dùng.
-2. Lần theo dependency để xây dựng graph đầy đủ.
-3. Kiểm tra graph có hợp lệ và không có chu trình hay không.
-4. Xác định những task có dependency đã hoàn tất.
-5. Chọn task sẵn sàng theo thứ tự và giới hạn tài nguyên.
-6. Khi một task hoàn tất, cập nhật graph và đưa các task mới vào tập sẵn sàng.
-7. Tiếp tục đến khi mọi task trong graph đã hoàn tất hoặc build thất bại/bị hủy.
+1. Receive target tasks or lifecycle phases from the user's command.
+2. Traverse dependencies to construct the full graph.
+3. Validate that the graph is valid and acyclic.
+4. Identify tasks whose dependencies are complete.
+5. Select ready tasks according to ordering and resource limits.
+6. When a task completes, update the graph and add newly ready tasks to the ready set.
+7. Continue until all tasks in the graph complete or the build fails/is cancelled.
 
 ~~~text
-Thời điểm 1: A sẵn sàng
+Time 1: A is ready
              |
              v
            [A]
 
-Thời điểm 2: A hoàn tất, B và C cùng sẵn sàng
+Time 2: A finishes, B and C become ready together
              |
              +--------+
              v        v
             [B]      [C]
 
-Thời điểm 3: B và C hoàn tất, D sẵn sàng
+Time 3: B and C finish, D is ready
              |
              v
             [D]
 ~~~
 
-Đây là mô hình minh họa, không phải cam kết về số luồng hoặc thứ tự log của một build cụ thể. Plugin, task type, giới hạn worker và trạng thái up-to-date/cache có thể làm thay đổi các công việc thực sự được thực thi.
+This is an illustrative model, not a guarantee of thread counts or log ordering in a specific build. Plugins, task types, worker limits, and up-to-date/cache states can alter which work actually executes.
 
-### Task có trong graph nhưng không nhất thiết chạy hành động
+### Tasks in the Graph Do Not Necessarily Execute Actions
 
-Một task có thể được đưa vào graph nhưng được đánh dấu up-to-date, restored from cache, no-source hoặc skipped. Khi đó build tool vẫn xử lý trạng thái của task trong kế hoạch nhưng không nhất thiết chạy toàn bộ action của nó.
+A task may be included in the graph yet be marked up-to-date, restored from cache, no-source, or skipped. In that case, the build tool still handles the task's state in the plan without executing its full action.
 
-Do đó, số task được liệt kê trong graph không đồng nghĩa với số task thực sự chiếm CPU cùng lúc.
+Consequently, the number of tasks listed in the graph does not equal the number of tasks actively consuming CPU at the same time.
 
-### Task thất bại ảnh hưởng đến graph ra sao?
+### How Task Failures Affect the Graph
 
-Nếu một task thất bại, các task phụ thuộc cần output của nó thường không thể tiếp tục bình thường. Những nhánh độc lập có thể đã chạy hoặc vẫn được thực hiện tùy cơ chế fail-fast, cấu hình và build tool. Không nên dựa vào việc một task độc lập luôn hoàn tất sau khi một task khác thất bại; hãy đọc trạng thái task và log của lần build đó.
+If a task fails, dependent tasks requiring its outputs normally cannot proceed. Independent branches may have already run or may continue depending on fail-fast behavior, configuration, and the build tool. Do not rely on an independent task always completing after another task fails; inspect task statuses and logs for that build.
 
-## 4. Phụ thuộc dữ liệu và phụ thuộc thứ tự
+## 4. Data Dependencies vs. Ordering Dependencies
 
-Một build script cần mô tả đúng lý do task này phải chờ task khác.
+A build script must accurately express why one task must wait for another.
 
-**Phụ thuộc dữ liệu** có nghĩa task B cần output do task A tạo ra. Đây thường là quan hệ dependency thực sự.
+A **data dependency** means task B needs outputs produced by task A. This is typically a true dependency relationship.
 
-**Phụ thuộc thứ tự** có nghĩa task B chỉ cần chạy sau A nếu cả hai đều đã được chọn vào build graph. Quan hệ này không nhất thiết yêu cầu A phải được chạy.
+An **ordering dependency** means task B only needs to run after A if both have already been selected into the build graph. This relationship does not require A to be executed.
 
-Trong Gradle, các cơ chế thường gặp:
+In Gradle, common mechanisms include:
 
-| Cơ chế | Tác dụng | Có tự đưa task được nhắc đến vào graph? |
+| Mechanism | Effect | Automatically Adds Referenced Task to Graph? |
 |---|---|---|
-| dependsOn | Yêu cầu dependency hoàn tất trước task hiện tại. | Có. |
-| mustRunAfter | Nếu cả hai task được chọn, task hiện tại phải chạy sau task kia. | Không. |
-| shouldRunAfter | Nếu cả hai được chọn, ưu tiên thứ tự đó khi có thể. | Không. |
-| finalizedBy | Đăng ký task finalizer chạy sau task được finalize. | Có, khi task chính được chọn. |
+| `dependsOn` | Requires the dependency to finish before the current task. | Yes. |
+| `mustRunAfter` | If both tasks are selected, the current task must run after the other. | No. |
+| `shouldRunAfter` | If both are selected, prefers that order when possible. | No. |
+| `finalizedBy` | Registers a finalizer task to run after the finalized task. | Yes, when the main task is selected. |
 
-Ví dụ:
+Example:
 
 ~~~groovy
 tasks.register('generateConfig') {
-    // Tạo file cấu hình build/generated/app.yml
+    // Creates config file build/generated/app.yml
 }
 
 tasks.register('packageApp') {
@@ -155,9 +155,9 @@ tasks.register('packageApp') {
 }
 ~~~
 
-packageApp cần file do generateConfig tạo nên dùng dependsOn. Nếu chỉ dùng mustRunAfter, Gradle có thể chạy packageApp mà không chạy generateConfig khi task đó chưa được yêu cầu bởi graph.
+`packageApp` needs the file generated by `generateConfig`, so it uses `dependsOn`. Using only `mustRunAfter` would allow Gradle to run `packageApp` without running `generateConfig` when `generateConfig` was not otherwise requested in the graph.
 
-Ví dụ ordering rule:
+Ordering rule example:
 
 ~~~groovy
 tasks.named('publishReport') {
@@ -165,58 +165,58 @@ tasks.named('publishReport') {
 }
 ~~~
 
-Quy tắc này chỉ sắp xếp thứ tự nếu test và publishReport đều có trong graph. Nó không làm cho lệnh chạy publishReport tự động chạy test.
+This rule only orders execution if both `test` and `publishReport` are in the graph. It does not cause running `publishReport` to automatically run `test`.
 
-### Vì sao khai báo sai quan hệ làm mất tính đúng đắn?
+### Why Incorrect Relationship Declarations Break Correctness
 
-Nếu task B đọc file do task A tạo nhưng không khai báo dependency hoặc output provider phù hợp, build tool có thể xem B là độc lập. Khi chạy song song, B có thể bắt đầu trước khi file tồn tại hoặc đọc phiên bản cũ. Build có thể lúc thành công, lúc thất bại tùy thời điểm lập lịch.
+If task B reads a file produced by task A without declaring a dependency or proper output provider, the build tool may treat B as independent. Under parallel execution, B can start before the file exists or read a stale version. The build may intermittently succeed or fail depending on scheduling timing.
 
-Hãy khai báo quan hệ dữ liệu thật sự. Đừng dùng một ordering rule chỉ để làm log trông có thứ tự nếu task cần output của nhau.
+Declare true data relationships. Never use an ordering rule merely to make logs look ordered when tasks actually consume each other's outputs.
 
-## 5. Gradle: thực thi song song giữa các project
+## 5. Gradle: Parallel Execution Across Projects
 
-Gradle xây dựng task graph cho build. Với multi-project build, một cách tăng mức song song là cho phép các task thuộc những project khác nhau chạy đồng thời.
+Gradle constructs a task graph for the build. In multi-project builds, one way to increase parallelism is allowing tasks belonging to different projects to run concurrently.
 
-Mặc định, thực thi song song giữa project không được bật. Có thể bật bằng option dòng lệnh:
+By default, inter-project parallel execution is disabled. It can be enabled via command line:
 
 ~~~shell
 ./gradlew build --parallel
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\gradlew.bat build --parallel
 ~~~
 
-Hoặc đặt trong gradle.properties:
+Or set in `gradle.properties`:
 
 ~~~properties
 org.gradle.parallel=true
 ~~~
 
-Khi bật, Gradle có thể chạy các task sẵn sàng từ những project khác nhau đồng thời, miễn là quan hệ phụ thuộc và điều kiện thực thi cho phép.
+When enabled, Gradle can run ready tasks from different projects concurrently, provided dependency relationships and execution constraints permit.
 
-### Giới hạn số worker
+### Limiting Worker Count
 
-Dùng --max-workers để giới hạn số worker được sử dụng:
+Use `--max-workers` to cap the number of workers used:
 
 ~~~shell
 ./gradlew build --parallel --max-workers=4
 ~~~
 
-Có thể cấu hình trong gradle.properties:
+This can be configured in `gradle.properties`:
 
 ~~~properties
 org.gradle.parallel=true
 org.gradle.workers.max=4
 ~~~
 
-Giới hạn worker là giới hạn tài nguyên thực thi, không phải yêu cầu Gradle phải luôn chạy đúng số task đó. Nếu graph chỉ có một task sẵn sàng, chỉ một task có thể chạy. Nếu task bị chặn bởi dependency hoặc tài nguyên dùng chung, số worker đang hoạt động có thể thấp hơn giới hạn.
+The worker limit is an execution resource cap, not a requirement that Gradle always run that exact number of tasks. If the graph has only one ready task, only one task can run. If tasks are blocked by dependencies or shared resources, active workers may be below the limit.
 
-### Ví dụ multi-project
+### Multi-Project Example
 
-Giả sử repository có ba module:
+Suppose a repository has three modules:
 
 ~~~text
 workspace/
@@ -229,7 +229,7 @@ workspace/
     └── build.gradle
 ~~~
 
-Module service và web cùng phụ thuộc api:
+Modules `service` and `web` both depend on `api`:
 
 ~~~groovy
 // service/build.gradle
@@ -245,13 +245,13 @@ dependencies {
 }
 ~~~
 
-Có thể yêu cầu build hai module ứng dụng:
+You can request building both application modules:
 
 ~~~shell
 ./gradlew :service:build :web:build --parallel --max-workers=4
 ~~~
 
-Gradle phải hoàn thành những task cần thiết của api trước các task phụ thuộc vào output của nó. Sau khi dependency dùng chung đã sẵn sàng, các nhánh độc lập của service và web có thể được thực hiện đồng thời.
+Gradle must complete required tasks in `api` before tasks depending on its outputs. Once the shared dependency is ready, independent branches of `service` and `web` can execute concurrently.
 
 ~~~text
              api:classes
@@ -266,24 +266,24 @@ Gradle phải hoàn thành những task cần thiết của api trước các ta
         service:jar  web:jar
 ~~~
 
-Sơ đồ không thể hiện mọi task nội bộ của Java plugin, nhưng cho thấy nguyên tắc: hai module không phụ thuộc lẫn nhau có thể chạy song song sau khi output chung đã sẵn sàng.
+The diagram omits internal Java plugin tasks, yet illustrates the principle: two mutually independent modules can run in parallel once shared outputs are ready.
 
-### Task trong cùng project và task ở project khác
+### Tasks in the Same Project vs. Different Projects
 
-Option --parallel chủ yếu cho phép Gradle thực thi task đồng thời giữa các project. Không nên hiểu nó là mọi task trong cùng một project sẽ tự động chạy song song. Nếu một task cần xử lý nhiều đơn vị công việc độc lập bên trong chính task đó, task author có thể sử dụng Worker API hoặc cơ chế song song riêng.
+The `--parallel` option mainly allows Gradle to execute tasks concurrently across projects. Do not assume every task inside the same project automatically runs in parallel. If a task processes many independent work units internally, the task author can use the Worker API or a separate parallel mechanism.
 
-Đây là hai lớp song song khác nhau:
+These are two distinct layers of parallelism:
 
-- **Project/task parallelism:** nhiều task thuộc các project khác nhau được chạy đồng thời.
-- **Work-item parallelism:** một task chia công việc thành nhiều đơn vị và gửi chúng đến worker để xử lý đồng thời.
+- **Project/task parallelism:** multiple tasks across different projects run concurrently.
+- **Work-item parallelism:** a single task splits work into units and submits them to workers for concurrent processing.
 
-## 6. Gradle Worker API và công việc bên trong một task
+## 6. Gradle Worker API and Work Inside a Task
 
-Một task có thể thực hiện một vòng lặp dài qua nhiều file hoặc nhiều đơn vị dữ liệu. Nếu xử lý tuần tự, một task duy nhất có thể trở thành nút thắt dù các đơn vị công việc độc lập.
+A task may iterate over many files or data items. If processed sequentially, a single task can become a bottleneck even when work units are independent.
 
-Gradle Worker API cho phép task author gửi các đơn vị công việc đến worker queue. Gradle quản lý việc thực thi và giới hạn concurrency dựa trên worker leases và cấu hình build.
+The Gradle Worker API allows task authors to submit work units to a worker queue. Gradle manages execution and caps concurrency based on worker leases and build configuration.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Task: processResources
@@ -296,34 +296,34 @@ Task: processResources
        |
        +----> Work item D
 
-Các work item độc lập có thể được xử lý đồng thời.
+Independent work items can be processed concurrently.
 ~~~
 
-Worker API có các chế độ isolation khác nhau:
+The Worker API offers different isolation modes:
 
-- **No isolation:** worker dùng chung môi trường classloader với build logic. Phù hợp khi work action an toàn với trạng thái dùng chung.
-- **Classloader isolation:** worker dùng classloader riêng, hữu ích khi cần tách classpath hoặc trạng thái static.
-- **Process isolation:** worker chạy trong process riêng, có mức cách ly cao hơn nhưng chi phí khởi tạo và bộ nhớ lớn hơn.
+- **No isolation:** workers share the classloader environment with build logic. Suitable when work actions are safe with shared state.
+- **Classloader isolation:** workers get separate classloaders, useful for isolating classpaths or static state.
+- **Process isolation:** workers run in separate processes, offering stronger isolation at higher startup and memory cost.
 
-Task author phải thiết kế input/output của từng work item rõ ràng. Nếu nhiều worker ghi cùng một file hoặc dùng chung mutable state không được đồng bộ, vẫn có race condition dù Gradle quản lý worker queue.
+Task authors must design each work item's inputs/outputs cleanly. If multiple workers write the same file or share unsynchronized mutable state, race conditions still happen even though Gradle manages the worker queue.
 
-### Worker API không tự làm task an toàn
+### The Worker API Does Not Automatically Make Tasks Safe
 
-Worker API giúp lập lịch và cách ly công việc. Nó không tự xác định dữ liệu có thể chia sẻ an toàn hay không. Người viết task phải bảo đảm:
+The Worker API handles scheduling and work isolation. It cannot determine whether data can be safely shared. Task authors must ensure:
 
-- Mỗi work item nhận đúng input của nó.
-- Các work item không ghi đè output của nhau.
-- Không dùng mutable static state không an toàn.
-- Tài nguyên dùng chung có cơ chế đồng bộ hoặc giới hạn concurrency.
-- Output được khai báo để Gradle có thể theo dõi.
+- Each work item receives only its own inputs.
+- Work items do not overwrite each other's outputs.
+- No unsafe mutable static state is used.
+- Shared resources have synchronization or concurrency limits.
+- Outputs are declared so Gradle can track them.
 
-Nếu công việc không đủ lớn hoặc phải chờ một dịch vụ tuần tự, tạo nhiều worker có thể làm build chậm hơn.
+If the workload is not large enough or must wait on a serialized service, spawning many workers can slow down the build.
 
-## 7. Song song hóa kiểm thử trong Gradle
+## 7. Parallelizing Tests in Gradle
 
-Test task có thể chạy test trong các JVM fork riêng. Đây là lớp song song khác với việc Gradle chạy nhiều project task đồng thời.
+The `Test` task can execute tests in separate JVM forks. This is a separate layer of parallelism from Gradle running multiple project tasks concurrently.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 tasks.test {
@@ -331,52 +331,52 @@ tasks.test {
 }
 ~~~
 
-Thiết lập này cho phép tối đa hai test process fork đồng thời cho task test. Mặc định thường là một process. Test framework bên trong mỗi process cũng có thể có cơ chế parallel execution riêng.
+This setting allows up to two forked test processes concurrently for the `test` task. The default is normally one process. The test framework inside each process may also have its own parallel execution mechanism.
 
-Nếu bật cả hai lớp, tổng mức concurrency có thể lớn hơn dự kiến. Ví dụ Gradle chạy hai Test task của hai project đồng thời, mỗi task lại fork hai JVM. Khi đó có thể có đến bốn test JVM hoạt động, chưa kể worker khác.
+If both layers are enabled, total concurrency can be higher than expected. For example, Gradle runs two `Test` tasks across two projects concurrently, and each task forks two JVMs. Up to four test JVMs may be active simultaneously, excluding other workers.
 
-### Parallel test và dữ liệu dùng chung
+### Parallel Tests and Shared Data
 
-Test có thể không độc lập nếu chúng cùng:
+Tests may not be independent if they concurrently:
 
-- Ghi vào một database schema.
-- Dùng chung port cố định.
-- Ghi cùng file tạm hoặc thư mục output.
-- Sửa cùng một file cấu hình.
-- Dùng chung tài khoản hoặc trạng thái của external service.
-- Phụ thuộc thứ tự chạy hoặc dữ liệu do test trước tạo.
+- Write to the same database schema.
+- Bind the same fixed port.
+- Write to the same temporary file or output directory.
+- Modify the same configuration file.
+- Share accounts or state in an external service.
+- Depend on execution order or data created by a prior test.
 
-Trước khi tăng maxParallelForks, hãy bảo đảm test độc lập hoặc cấp namespace/database/file/port riêng cho từng process.
+Before raising `maxParallelForks`, ensure tests are independent or give each process its own namespace/database/files/ports.
 
-### Parallel execution trong JUnit
+### Parallel Execution in JUnit
 
-JUnit Jupiter có hỗ trợ cấu hình parallel execution. Đây là thiết lập của test framework, không phải option --parallel của Gradle. Có thể bật qua cấu hình JUnit Platform và execution mode phù hợp với phiên bản JUnit đang dùng.
+JUnit Jupiter supports configuring parallel execution. This is a test framework setting, not Gradle's `--parallel` option. It can be enabled via JUnit Platform configuration and execution modes matching the JUnit version in use.
 
-Khi kết hợp parallel test ở JUnit với nhiều fork JVM từ Gradle, cần tính đến concurrency tổng thể. Bắt đầu với một lớp song song, đo thời gian và tài nguyên, sau đó mới tăng dần.
+When combining JUnit parallel tests with multiple Gradle JVM forks, account for total concurrency. Start with one layer of parallelism, measure duration and resource usage, then scale up gradually.
 
-## 8. Maven: song song hóa multi-module reactor
+## 8. Maven: Parallelizing the Multi-Module Reactor
 
-Maven có mô hình reactor để xây dựng nhiều module trong một multi-module project. Reactor đọc quan hệ dependency giữa các module, sắp xếp thứ tự build hợp lệ và có thể thực thi các module độc lập đồng thời.
+Maven uses a reactor model to build multiple modules in a multi-module project. The reactor reads inter-module dependency relationships, computes a valid build order, and can execute independent modules concurrently.
 
-Dùng option -T để bật multi-threaded reactor build.
+Use the `-T` option to enable multi-threaded reactor builds.
 
 ~~~shell
 mvn -T 4 clean verify
 ~~~
 
-Lệnh trên yêu cầu Maven dùng tối đa bốn thread cho reactor build.
+This command instructs Maven to use up to four threads for the reactor build.
 
-Có thể dùng số thread theo số core:
+You can specify threads relative to core count:
 
 ~~~shell
 mvn -T 1C clean verify
 ~~~
 
-1C yêu cầu một thread cho mỗi CPU core mà Maven nhận diện. Có thể dùng hệ số như 1.5C nếu cần thử nghiệm, nhưng nên đo tải thực tế và tránh cấp quá nhiều thread cho máy hoặc CI runner có giới hạn CPU.
+`1C` requests one thread per CPU core detected by Maven. Multipliers such as `1.5C` can be tested, though you should measure actual load and avoid oversubscribing CPU-limited machines or CI runners.
 
-### Ví dụ multi-module Maven
+### Multi-Module Maven Example
 
-Cấu trúc:
+Structure:
 
 ~~~text
 parent/
@@ -389,7 +389,7 @@ parent/
     └── pom.xml
 ~~~
 
-Parent POM khai báo module:
+Parent POM declares modules:
 
 ~~~xml
 <modules>
@@ -399,82 +399,82 @@ Parent POM khai báo module:
 </modules>
 ~~~
 
-service và web khai báo dependency đến api. Reactor phải build api trước những module cần artifact của nó. Sau đó service và web có thể được build đồng thời nếu không có quan hệ phụ thuộc khác.
+`service` and `web` declare dependencies on `api`. The reactor must build `api` before modules needing its artifact. Afterward, `service` and `web` can build concurrently if no other dependencies exist.
 
 ~~~shell
 mvn -T 1C clean verify
 ~~~
 
-Maven vẫn tuân thủ dependency order. Parallel reactor không có nghĩa mọi module chạy cùng lúc hoặc bỏ qua thứ tự dependency.
+Maven still respects dependency order. A parallel reactor does not mean every module runs at once or bypasses dependency ordering.
 
-### Chọn một nhóm module cụ thể
+### Selecting a Specific Subset of Modules
 
-Maven hỗ trợ chọn project trong reactor:
+Maven supports selecting projects in the reactor:
 
 ~~~shell
 mvn -pl service,web -am -T 1C verify
 ~~~
 
-- -pl chọn các project cần build.
-- -am yêu cầu Maven cũng build những project trong reactor mà các project được chọn phụ thuộc.
-- -amd có thể dùng để chọn các project phụ thuộc vào project được chỉ định.
+- `-pl` selects projects to build.
+- `-am` tells Maven to also build projects in the reactor that the selected projects depend on.
+- `-amd` can be used to include projects that depend on the specified projects.
 
-Ví dụ, nếu chỉ chọn api và dùng -amd, Maven có thể bao gồm các module downstream phụ thuộc api. Hãy xem reactor summary để xác nhận đúng module được chọn.
+For example, selecting only `api` with `-amd` can include downstream modules depending on `api`. Check the reactor summary to confirm exact modules built.
 
-## 9. Plugin thread safety trong Maven
+## 9. Plugin Thread Safety in Maven
 
-Maven parallel reactor có thể thực thi các module đồng thời, nhưng plugin goal phải an toàn khi được gọi song song trên nhiều project.
+Maven's parallel reactor can build modules concurrently, provided plugin goals are safe when invoked concurrently across projects.
 
-Một plugin goal được đánh dấu thread-safe cho biết nhà phát triển plugin tuyên bố goal có thể được thực thi đồng thời trong reactor theo hợp đồng của plugin. Nếu plugin không khai báo thread safety, Maven có thể hiển thị cảnh báo khi chạy parallel build.
+A plugin goal marked thread-safe indicates the plugin author declares the goal can execute concurrently in a reactor under the plugin's contract. If a plugin does not declare thread safety, Maven may emit warnings during parallel builds.
 
-Cần chú ý:
+Keep in mind:
 
-- Cảnh báo thread safety không nhất thiết có nghĩa build chắc chắn sai, nhưng là tín hiệu cần kiểm tra.
-- Không nên bỏ qua cảnh báo nếu plugin ghi vào file dùng chung hoặc sửa trạng thái toàn cục.
-- Nâng plugin lên phiên bản có hỗ trợ thread safety nếu có.
-- Kiểm tra tài liệu plugin và issue/release note.
-- Nếu plugin không an toàn, có thể chạy build tuần tự hoặc tách phần công việc gây xung đột.
+- A thread-safety warning does not guarantee the build will fail, yet it is a signal to investigate.
+- Do not ignore warnings if the plugin writes to shared files or mutates global state.
+- Upgrade the plugin to a thread-safe version if available.
+- Review plugin documentation and issues/release notes.
+- If a plugin is unsafe, run sequentially or isolate the conflicting work.
 
-### Output riêng cho từng module
+### Per-Module Isolated Outputs
 
-Plugin nên ghi output vào thư mục build của module tương ứng, thường là target/. Không nên để nhiều module cùng ghi một file ở thư mục chung mà không có cơ chế phối hợp.
+Plugins should write outputs into the corresponding module's build directory, typically `target/`. Multiple modules should not write to a single file in a shared directory without coordination.
 
-Nếu plugin dùng file tạm, hãy đặt tên theo module/build execution hoặc dùng API tạo file tạm an toàn. Nếu plugin kết nối một dịch vụ bên ngoài, cần xác định giới hạn đồng thời và dữ liệu có thể chia sẻ hay không.
+If a plugin uses temporary files, name them per module/build execution or use safe temp-file APIs. If a plugin connects to an external service, determine concurrency limits and whether data can be shared.
 
-## 10. Vì sao parallel build đôi khi không nhanh hơn?
+## 10. Why Parallel Builds Are Sometimes Not Faster
 
-Song song hóa không bảo đảm thời gian build giảm theo tỷ lệ số worker. Có nhiều giới hạn:
+Parallelism does not guarantee build time scales inversely with worker count. Several limits apply:
 
-- **Critical path:** chuỗi dependency dài nhất vẫn phải chờ theo thứ tự.
-- **Công việc tuần tự:** một số task hoặc module không có phần độc lập để chạy song song.
-- **CPU contention:** quá nhiều worker tranh CPU làm tăng context switching.
-- **Memory pressure:** nhiều compiler/test JVM cùng chạy có thể làm thiếu RAM hoặc gây GC nhiều.
-- **Disk I/O:** nhiều task cùng đọc/ghi ổ đĩa có thể tranh băng thông.
-- **Network:** tải dependency hoặc gọi dịch vụ ngoài đồng thời có thể bị giới hạn.
-- **Synchronization:** lock và tài nguyên dùng chung buộc task phải chờ.
-- **Startup overhead:** tạo process, JVM hoặc worker có chi phí đáng kể.
+- **Critical path:** the longest dependency chain still executes sequentially.
+- **Sequential work:** some tasks or modules lack independent work to run concurrently.
+- **CPU contention:** too many workers competing for CPU increases context switching.
+- **Memory pressure:** concurrent compiler/test JVMs can exhaust RAM or trigger heavy GC.
+- **Disk I/O:** concurrent reads/writes compete for storage bandwidth.
+- **Network:** concurrent dependency downloads or external service calls may hit limits.
+- **Synchronization:** locks and shared resources force tasks to wait.
+- **Startup overhead:** creating processes, JVMs, or workers adds significant cost.
 
-Một mô hình đo lường đơn giản:
+A simple measurement model:
 
 ~~~text
-Speedup = Thời gian build tuần tự / Thời gian build song song
+Speedup = Sequential build time / Parallel build time
 ~~~
 
-Nếu build tuần tự mất 10 phút và build song song mất 6 phút, speedup là khoảng 1,67 lần. Không nên kỳ vọng dùng bốn worker sẽ tự động làm build nhanh gấp bốn lần.
+If a sequential build takes 10 minutes and a parallel build takes 6 minutes, speedup is roughly 1.67x. Do not expect four workers to automatically make a build four times faster.
 
-### Critical path quyết định giới hạn tốc độ
+### The Critical Path Sets the Speed Limit
 
-Nếu một chuỗi task chiếm phần lớn thời gian và tất cả task sau phụ thuộc vào chuỗi đó, tăng số worker không làm chuỗi này ngắn đi. Muốn cải thiện, cần tối ưu task trên critical path, giảm công việc không cần thiết hoặc tách phần xử lý độc lập.
+If one chain of tasks dominates duration and all subsequent tasks depend on it, adding workers will not shorten that chain. To improve it, optimize tasks on the critical path, remove unneeded work, or split independent processing.
 
-### Cân bằng CPU và memory
+### Balancing CPU and Memory
 
-Compiler, test JVM và worker process đều tiêu thụ bộ nhớ. Một máy có nhiều CPU core nhưng ít RAM có thể build chậm hoặc OOM khi chạy quá nhiều task đồng thời. Hãy đo CPU, RAM, disk và thời gian task trước khi tăng giới hạn.
+Compilers, test JVMs, and worker processes all consume memory. A machine with many CPU cores but low RAM may slow down or hit OOM when running too many concurrent tasks. Measure CPU, RAM, disk, and task durations before raising limits.
 
-## 11. Race condition và output dùng chung
+## 11. Race Conditions and Shared Outputs
 
-Race condition xảy ra khi kết quả phụ thuộc vào thứ tự hoặc thời điểm các công việc đồng thời truy cập dữ liệu chung.
+A race condition occurs when results depend on the timing or order in which concurrent tasks access shared data.
 
-Ví dụ hai task cùng ghi một file:
+Example of two tasks writing the same file:
 
 ~~~text
 Task A ───────┐
@@ -482,126 +482,126 @@ Task A ───────┐
 Task B ───────┘
 ~~~
 
-Nếu cả hai ghi file cùng lúc, nội dung cuối có thể phụ thuộc task nào ghi sau hoặc hai lần ghi có thể xen kẽ. Build tool không thể tự suy ra rằng output dùng chung là không an toàn nếu build script không mô tả hoặc bảo vệ tài nguyên đó.
+If both write the file simultaneously, the final content may depend on which finishes last, or writes may interleave. A build tool cannot automatically infer that a shared output is unsafe if the build script does not model or protect that resource.
 
-### Cách thiết kế an toàn
+### Safe Design Practices
 
-- Mỗi task có output directory/file riêng.
-- Task chỉ ghi output đã khai báo.
-- Task đọc output từ provider/dependency của task tạo ra nó.
-- Không dùng thư mục tạm chung với tên file cố định cho nhiều worker.
-- Không dựa vào thứ tự thực thi không được khai báo.
-- Dùng lock hoặc build service khi thật sự cần chia sẻ tài nguyên.
-- Test độc lập dữ liệu và external resource.
+- Give each task its own output directory/file.
+- Have tasks write only to their declared outputs.
+- Read outputs via providers/dependencies of the producing task.
+- Avoid shared temporary directories with fixed filenames across multiple workers.
+- Never rely on undeclared execution order.
+- Use locks or build services when sharing a resource is genuinely unavoidable.
+- Isolate test data and external resources.
 
-### Shared Build Service trong Gradle
+### Shared Build Service in Gradle
 
-Gradle Build Service có thể quản lý một tài nguyên dùng chung giữa nhiều task, chẳng hạn client kết nối đến dịch vụ hoặc giới hạn số lần gọi một API. Service có thể khai báo mức sử dụng song song tối đa để kiểm soát truy cập.
+A Gradle Build Service can manage a shared resource across multiple tasks, such as a service connection client or rate-limiting API calls. The service can declare maximum parallel usages to control access.
 
-Đây là lựa chọn phù hợp hơn việc tạo một biến static toàn cục trong build logic. Tuy nhiên, service cần được thiết kế với lifecycle, đồng bộ và giới hạn tài nguyên rõ ràng.
+This is cleaner than creating a global static variable in build logic. Still, the service must be designed with a clear lifecycle, synchronization, and resource limits.
 
-### Không dựa vào thứ tự log
+### Do Not Rely on Log Ordering
 
-Khi task chạy song song, log từ nhiều task có thể xen kẽ. Thứ tự dòng log không nhất thiết phản ánh thứ tự dependency hoặc nguyên nhân lỗi. Hãy dùng tên task, timestamp, build scan hoặc log của task cụ thể để điều tra.
+When tasks run in parallel, logs from multiple tasks interleave. Log line order does not necessarily reflect dependency order or root causes. Use task names, timestamps, build scans, or task-specific logs to investigate.
 
-## 12. Các quy tắc để task an toàn khi chạy song song
+## 12. Rules for Parallel-Safe Tasks
 
-Một task có thể chạy song song tốt khi nó đáp ứng các điều kiện:
+A task runs reliably in parallel when it meets these conditions:
 
-1. Input của task được khai báo và không bị sửa trong lúc task đang chạy.
-2. Output của task có vị trí riêng hoặc có cơ chế ghi đồng bộ.
-3. Task không dựa vào mutable global state dùng chung.
-4. Mọi dependency dữ liệu được mô tả bằng task dependency hoặc provider wiring.
-5. External resource có giới hạn concurrency và timeout rõ ràng.
-6. Task không dựa vào thứ tự tình cờ của các task độc lập.
-7. Plugin được hỗ trợ thread safety theo cách nó được sử dụng.
-8. Test không dùng chung trạng thái có thể làm thay đổi kết quả.
+1. Task inputs are declared and not mutated while the task runs.
+2. Task outputs have isolated locations or synchronized writes.
+3. The task does not rely on shared mutable global state.
+4. All data dependencies are modeled via task dependencies or provider wiring.
+5. External resources have explicit concurrency limits and timeouts.
+6. The task does not depend on accidental ordering of independent tasks.
+7. Plugins support thread safety for how they are used.
+8. Tests do not share state that alters outcomes.
 
-### Task configuration và task execution
+### Task Configuration vs. Task Execution
 
-Gradle có giai đoạn configuration để cấu hình project/task và giai đoạn execution để chạy task actions. Không nên tạo hoặc sửa cấu hình project tùy tiện từ task action, đặc biệt khi build bật các tính năng isolation hoặc configuration cache. Build logic hiện đại nên dùng task properties và provider để truyền dữ liệu.
+Gradle has a configuration phase to configure projects/tasks and an execution phase to run task actions. Do not mutate project configuration arbitrarily from task actions, especially when configuration cache or isolation features are enabled. Modern build logic should pass data via task properties and providers.
 
-Parallel task execution là vấn đề ở giai đoạn thực thi. Configuration cache và isolated projects là các cơ chế khác liên quan đến tốc độ/cách ly cấu hình; chúng không phải tên khác của task parallelism.
+Parallel task execution is an execution-phase concern. Configuration cache and isolated projects are separate mechanisms targeting configuration speed/isolation; they are not synonyms for task parallelism.
 
-## 13. Maven và Gradle khác nhau ở phạm vi song song
+## 13. How Maven and Gradle Differ in Parallelism Scope
 
-| Khía cạnh | Gradle | Maven |
+| Aspect | Gradle | Maven |
 |---|---|---|
-| Mô hình lập kế hoạch | Task graph | Reactor graph và lifecycle/plugin goals |
-| Đơn vị song song chính | Task giữa các project; work items qua Worker API; test fork | Các module độc lập trong reactor |
-| Bật song song | --parallel hoặc org.gradle.parallel=true | -T 4 hoặc -T 1C |
-| Giới hạn concurrency | --max-workers hoặc org.gradle.workers.max | Số thread trong -T |
-| Quan hệ dependency | dependsOn và project dependency | Module dependency trong reactor |
-| Điều kiện an toàn | Task/plugin không tranh chấp state và output | Plugin goal cần hỗ trợ thread-safe |
-| Song song test | Test forks và test framework parallel settings | Surefire/Failsafe fork và framework settings |
-| Quan sát | Task graph, log, build scan | Reactor build order, thread log, plugin warnings |
+| Scheduling model | Task graph | Reactor graph and lifecycle/plugin goals |
+| Primary unit of parallelism | Tasks across projects; work items via Worker API; test forks | Independent modules in the reactor |
+| Enabling parallelism | `--parallel` or `org.gradle.parallel=true` | `-T 4` or `-T 1C` |
+| Concurrency limit | `--max-workers` or `org.gradle.workers.max` | Thread count in `-T` |
+| Dependency relationships | `dependsOn` and project dependencies | Module dependencies in the reactor |
+| Safety conditions | Tasks/plugins do not contend over state and outputs | Plugin goals must support thread safety |
+| Test parallelism | Test forks and test framework parallel settings | Surefire/Failsafe forks and framework settings |
+| Observability | Task graph, logs, build scans | Reactor build order, thread logs, plugin warnings |
 
-Không nên so sánh trực tiếp --parallel với -T như thể chúng điều khiển đúng cùng một đơn vị công việc. Gradle task graph và Maven reactor có cấu trúc khác nhau. Hãy xác định bottleneck nằm ở module, task, test process hay work item trước khi chọn option.
+Do not compare `--parallel` directly to `-T` as though they control the exact same unit of work. Gradle task graphs and the Maven reactor have different structures. Identify whether the bottleneck is at the module, task, test process, or work-item level before picking options.
 
-## 14. Quan sát và chẩn đoán parallel execution
+## 14. Observing and Diagnosing Parallel Execution
 
 ### Gradle
 
-Xem task graph ở chế độ dry run:
+Inspect the task graph in dry-run mode:
 
 ~~~shell
 ./gradlew build --dry-run
 ~~~
 
-Chạy với parallel execution và log chi tiết:
+Run with parallel execution and detailed logging:
 
 ~~~shell
 ./gradlew build --parallel --max-workers=4 --info
 ~~~
 
-Có thể dùng --scan nếu tổ chức cho phép tạo và chia sẻ Build Scan. Build Scan giúp quan sát thời gian task, dependency, worker và các điểm nghẽn. Kiểm tra chính sách dữ liệu trước khi publish scan ra dịch vụ bên ngoài.
+Use `--scan` if your organization permits creating and sharing Build Scans. Build Scans show task timing, dependencies, workers, and bottlenecks. Check data policies before publishing scans externally.
 
-Trong multi-project build, dùng đường dẫn task để giới hạn phạm vi:
+In multi-project builds, use task paths to narrow scope:
 
 ~~~shell
 ./gradlew :service:build :web:build --parallel --max-workers=4
 ~~~
 
-Nếu muốn xác định task nào đang chờ, xem graph và log; không suy luận chỉ từ thời điểm dòng log xuất hiện.
+To determine which tasks are waiting, inspect the graph and logs; do not infer solely from when log lines appear.
 
 ### Maven
 
-Chạy reactor song song với log:
+Run the reactor in parallel with logs:
 
 ~~~shell
 mvn -T 4 -Dstyle.color=never clean verify
 ~~~
 
-Maven hiển thị thông tin reactor build order và summary. Theo dõi cảnh báo plugin không thread-safe, lỗi ghi file chung và module nào thất bại.
+Maven displays reactor build order and summary information. Watch for non-thread-safe plugin warnings, shared-file write errors, and failing modules.
 
-Có thể giới hạn project trong reactor bằng -pl và chọn dependency/dependent modules bằng -am hoặc -amd. Đọc reactor summary để biết chính xác module nào được build.
+Limit reactor projects with `-pl` and include dependencies/dependents with `-am` or `-amd`. Read the reactor summary to see exactly which modules built.
 
-### So sánh lần chạy tuần tự và song song
+### Comparing Sequential and Parallel Runs
 
-Để đo hiệu quả, hãy dùng cùng commit, cùng JDK, cùng dependency state và cùng lệnh build tương đương. Thực hiện nhiều lần nếu có biến động do cache hoặc I/O. Ghi lại:
+To measure effectiveness, use the same commit, JDK, dependency state, and equivalent build command. Run multiple times if caches or I/O vary. Record:
 
-- Thời gian tổng.
-- Thời gian các task/module lớn.
-- CPU và memory peak.
-- Số worker/process hoạt động.
-- Lỗi hoặc cảnh báo concurrency.
-- Trạng thái cache và dependency resolution.
+- Total time.
+- Duration of major tasks/modules.
+- Peak CPU and memory.
+- Number of active workers/processes.
+- Concurrency errors or warnings.
+- Cache and dependency resolution state.
 
-Không so sánh lần chạy đầu tiên tải toàn bộ dependency với lần chạy thứ hai đã có cache rồi kết luận toàn bộ chênh lệch là do parallelism.
+Do not compare a first run downloading all dependencies against a second cached run and attribute the entire difference to parallelism.
 
-## 15. Tăng mức song song từng bước
+## 15. Increasing Parallelism Incrementally
 
-Một cách thực hành an toàn:
+A safe practice:
 
-1. Chạy build tuần tự để xác nhận baseline.
-2. Xem graph và xác định các nhánh độc lập.
-3. Bật parallel execution với giới hạn worker nhỏ.
-4. Chạy lại test và kiểm tra output.
-5. Tăng worker từng bước nếu CPU/RAM còn dư.
-6. Nếu xuất hiện lỗi ngẫu nhiên, giảm concurrency và tìm resource dùng chung.
-7. Chỉ giữ mức song song đem lại lợi ích ổn định.
+1. Run sequentially to establish a baseline.
+2. Inspect the graph and identify independent branches.
+3. Enable parallel execution with a small worker limit.
+4. Re-run tests and inspect outputs.
+5. Increase workers step by step if CPU/RAM headroom remains.
+6. If intermittent failures appear, reduce concurrency and locate shared resources.
+7. Keep only the concurrency level that delivers stable gains.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~shell
 ./gradlew clean test --max-workers=2
@@ -609,7 +609,7 @@ Ví dụ Gradle:
 ./gradlew clean test --parallel --max-workers=4
 ~~~
 
-Ví dụ Maven:
+Maven example:
 
 ~~~shell
 mvn clean verify
@@ -617,100 +617,97 @@ mvn -T 2 clean verify
 mvn -T 1C clean verify
 ~~~
 
-Các lệnh trên minh họa cách đo. Không nên chạy chúng đồng thời trên cùng working directory vì chúng có thể cùng xóa hoặc ghi output. Chạy tuần tự và bảo đảm mỗi phép đo dùng trạng thái đầu vào tương đương.
+These commands illustrate how to measure. Never run them concurrently on the same working directory since they may delete or write the same outputs. Run sequentially and ensure each measurement starts from equivalent input state.
 
-## 16. Các trường hợp nên hạn chế hoặc tắt song song
+## 16. Cases Where Parallelism Should Be Restricted or Disabled
 
-Có những công việc nên chạy tuần tự hoặc có giới hạn concurrency:
+Some workloads should run sequentially or with capped concurrency:
 
-- Migration database dùng cùng schema.
-- Test tích hợp dùng chung dữ liệu hoặc port cố định.
-- Plugin cũ ghi vào một file output dùng chung.
-- Công cụ license/build chỉ cho phép một phiên chạy.
-- Tác vụ publish cùng một artifact/version đến repository.
-- Task sửa cùng file generated.
-- Dịch vụ ngoài có rate limit thấp.
-- Build runner có memory hạn chế.
+- Database migrations targeting the same schema.
+- Integration tests sharing data or fixed ports.
+- Legacy plugins writing to a single shared output file.
+- License/build tools allowing only one active session.
+- Publishing the same artifact/version to a repository.
+- Tasks modifying the same generated file.
+- External services with low rate limits.
+- Build runners with tight memory limits.
 
-Không nhất thiết phải tắt song song toàn bộ build. Có thể tách task gây xung đột, dùng service giới hạn concurrency, tạo database/schema riêng hoặc dùng ordering/dependency rule đúng mục đích.
+You do not necessarily have to disable parallelism for the entire build. You can isolate conflicting tasks, use a concurrency-limiting service, provision separate databases/schemas, or apply proper ordering/dependency rules.
 
-Nếu phải dùng mustRunAfter để tránh hai task xung đột, hãy xác định rõ cả hai task có thực sự cùng xuất hiện trong graph không. Nếu task B cần task A chạy trước trong mọi lần B được yêu cầu, dependsOn hoặc dependency dữ liệu phù hợp hơn.
+If you must use `mustRunAfter` to prevent two tasks from colliding, verify whether both actually appear together in the graph. If task B needs task A to run every time B is requested, `dependsOn` or a data dependency is more appropriate.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Bật --parallel nghĩa là mọi task chạy đồng thời | Chỉ task sẵn sàng và không bị ràng buộc mới có thể chạy đồng thời; worker limit và tài nguyên còn giới hạn concurrency. |
-| Task độc lập trong log luôn phải xuất hiện theo một thứ tự | Thứ tự có thể thay đổi giữa các lần chạy; không dựa vào log order nếu chưa khai báo dependency. |
-| mustRunAfter tương đương dependsOn | mustRunAfter chỉ sắp xếp task đã có trong graph; dependsOn đưa dependency vào graph. |
-| --max-workers=4 bảo đảm có bốn task chạy cùng lúc | Đây là giới hạn tối đa, không phải số lượng bắt buộc. |
-| Gradle --parallel và Maven -T điều khiển cùng một phạm vi | Gradle chủ yếu song song task giữa project; Maven song song các module trong reactor. |
-| Task nào cũng an toàn khi chạy song song | Shared state, output và external resource có thể gây race condition. |
-| Worker API tự làm code thread-safe | Task author vẫn phải thiết kế input/output và state an toàn. |
-| Build nhanh hơn khi tăng worker vô hạn | CPU, memory, disk, network và critical path giới hạn tốc độ. |
-| Maven -T luôn an toàn với mọi plugin | Plugin goal cần hỗ trợ thread safety; cảnh báo phải được xem xét. |
-| Test parallelism giống project parallelism | Test fork/framework concurrency là một lớp riêng, có thể nhân mức concurrency tổng. |
-| Nếu một task có trong graph thì nó luôn thực thi action | Task có thể up-to-date, from-cache, no-source hoặc skipped. |
-| Build chạy tuần tự thành công thì chạy song song chắc chắn thành công | Parallel execution có thể bộc lộ race condition và giả định thứ tự bị thiếu. |
+| Enabling `--parallel` means every task runs simultaneously | Only ready, unconstrained tasks can run concurrently; worker limits and resources further bound concurrency. |
+| Independent tasks in logs must always appear in one fixed order | Order can vary across runs; never rely on log order without declared dependencies. |
+| `mustRunAfter` equals `dependsOn` | `mustRunAfter` only orders tasks already in the graph; `dependsOn` adds the dependency to the graph. |
+| `--max-workers=4` guarantees four tasks run at once | It is an upper bound, not a mandatory concurrency count. |
+| Gradle `--parallel` and Maven `-T` control the exact same scope | Gradle primarily parallelizes tasks across projects; Maven parallelizes reactor modules. |
+| Every task is safe to run in parallel | Shared state, outputs, and external resources can cause race conditions. |
+| Worker API makes code automatically thread-safe | Task authors must still design safe inputs/outputs and state. |
+| Builds get faster by raising workers indefinitely | CPU, memory, disk, network, and the critical path bound speed. |
+| Maven `-T` is always safe for all plugins | Plugin goals must support thread safety; warnings must be reviewed. |
+| Test parallelism is the same as project parallelism | Test forks/framework concurrency are separate layers that can multiply total concurrency. |
+| If a task is in the graph, it always executes its action | Tasks can be up-to-date, from-cache, no-source, or skipped. |
+| If a sequential build passes, a parallel build will definitely pass | Parallel execution can expose race conditions and missing ordering assumptions. |
 
-## 18. Quy trình điều tra lỗi chỉ xuất hiện khi chạy song song
+## 18. Investigation Workflow for Parallel-Only Failures
 
-Nếu build tuần tự thành công nhưng build song song thất bại, hãy điều tra theo thứ tự:
+If a build passes sequentially yet fails in parallel, investigate in order:
 
-1. Ghi lại commit, wrapper version, JDK và lệnh chính xác.
-2. Xác định task/module đầu tiên thất bại.
-3. Xem task đó đọc và ghi những file nào.
-4. Kiểm tra có task khác cùng đọc/ghi output hoặc resource không.
-5. Kiểm tra dependency edge có bị thiếu không.
-6. Kiểm tra plugin có cảnh báo thread safety không.
-7. Kiểm tra test có dùng chung database, port, file hoặc tài khoản không.
-8. Giảm worker để xem lỗi có liên quan concurrency không.
-9. Chạy lại với log chi tiết và cùng input.
-10. Sửa mô hình dependency hoặc cô lập tài nguyên, rồi bật lại song song để xác nhận.
+1. Record the exact commit, wrapper version, JDK, and command.
+2. Identify the first task/module that failed.
+3. Check which files that task reads and writes.
+4. Check whether another task reads/writes the same output or resource.
+5. Check for missing dependency edges.
+6. Check for plugin thread-safety warnings.
+7. Check whether tests share databases, ports, files, or accounts.
+8. Lower worker count to see if the failure correlates with concurrency.
+9. Re-run with detailed logging and identical inputs.
+10. Fix the dependency model or isolate resources, then re-enable parallelism to verify.
 
-### Ví dụ: file generated bị ghi đè
+### Example: Overwritten Generated File
 
-Hai task generateA và generateB cùng ghi build/generated/config.json. Build tuần tự có thể luôn cho kết quả của task chạy sau. Khi chạy song song, file có thể bị ghi xen kẽ hoặc nội dung thay đổi không dự đoán được.
+Two tasks `generateA` and `generateB` both write `build/generated/config.json`. Sequential builds may consistently produce whichever ran last. In parallel, the file may get interleaved writes or unpredictable contents.
 
-Cách sửa là cho mỗi task tạo output riêng, sau đó có một task tổng hợp đọc cả hai output và tạo file cuối. Nếu thật sự cần một file chung, phải có một task duy nhất sở hữu output đó hoặc một cơ chế phối hợp được thiết kế rõ ràng.
+The fix is giving each task its own output, followed by an aggregator task that reads both outputs to produce the final file. If a single shared file is genuinely required, one task must own that output or a designed coordination mechanism must govern writes.
 
-### Ví dụ: integration test dùng cùng database
+### Example: Integration Tests Sharing a Database
 
-Hai test suite cùng xóa bảng hoặc tạo record với cùng ID. Khi chạy đồng thời, một suite có thể xóa dữ liệu mà suite kia đang kiểm tra. Giải pháp có thể là cấp schema/database riêng cho từng worker, dùng dữ liệu test độc lập hoặc giới hạn concurrency của nhóm test đó.
+Two test suites truncate tables or insert records with the same IDs. Running concurrently, one suite may delete data the other is asserting against. Solutions include assigning separate schemas/databases per worker, using isolated test data, or limiting concurrency for that test group.
 
-## 19. Bài thực hành
+## 19. Practice Exercise
 
-Thực hành trên một multi-project build có ít nhất ba module:
+Practice on a multi-project build with at least three modules:
 
-1. Tạo module api, service và web.
-2. Khai báo service và web cùng phụ thuộc api.
-3. Chạy build tuần tự và ghi lại thời gian.
-4. Chạy Gradle với --parallel và giới hạn --max-workers=2.
-5. Quan sát task graph và xác định những nhánh có thể chạy đồng thời.
-6. Tăng worker lên 4 nếu máy có đủ CPU/RAM, sau đó so sánh thời gian và mức sử dụng tài nguyên.
-7. Tạo một task tùy chỉnh có output riêng, rồi khai báo dependency cho task tiêu thụ output đó.
-8. Thử tạo hai task ghi cùng một file trong môi trường thử nghiệm để hiểu race condition; sau đó thiết kế lại output riêng và task tổng hợp.
-9. Bật test fork concurrency ở mức nhỏ và xác nhận test không dùng chung dữ liệu gây xung đột.
-10. Nếu có Maven multi-module project, chạy tuần tự rồi chạy với -T 2 hoặc -T 1C; đọc cảnh báo plugin thread safety và reactor summary.
-11. Ghi lại critical path, task/module tốn thời gian và mức concurrency ổn định.
-12. Viết hướng dẫn cho nhóm về mức parallelism phù hợp trên máy phát triển và CI runner.
+1. Create modules `api`, `service`, and `web`.
+2. Declare `service` and `web` as depending on `api`.
+3. Run a sequential build and record its duration.
+4. Run Gradle with `--parallel` and limit `--max-workers=2`.
+5. Inspect the task graph and identify branches that can run concurrently.
+6. Increase workers to 4 if the machine has sufficient CPU/RAM, then compare duration and resource usage.
+7. Create a custom task with its own output, then declare a dependency for a consuming task.
+8. Experiment with two tasks writing the same file in a sandbox to observe a race condition; then redesign with separate outputs and an aggregator task.
+9. Enable a small amount of test fork concurrency and verify tests do not share conflicting data.
+10. If using a Maven multi-module project, run sequentially and then with `-T 2` or `-T 1C`; read plugin thread-safety warnings and the reactor summary.
+11. Record the critical path, expensive tasks/modules, and stable concurrency level.
+12. Document team guidelines for suitable parallelism levels on developer machines and CI runners.
 
-Sau bài thực hành, bạn cần giải thích được task graph quyết định thứ tự bắt buộc thế nào, tại sao các nhánh độc lập có thể chạy đồng thời, cách bật/giới hạn parallel execution trong Gradle và Maven, và vì sao thread safety cùng output isolation quan trọng.
+After this exercise, you should be able to explain how the task graph enforces mandatory ordering, why independent branches can run concurrently, how to enable/cap parallel execution in Gradle and Maven, and why thread safety and output isolation matter.
 
-## 20. Tiêu chí sử dụng parallel execution trong dự án
+## 20. Criteria for Using Parallel Execution in a Project
 
-Một cấu hình song song phù hợp cần thỏa mãn:
+A sound parallel configuration satisfies these criteria:
 
-- Dependency graph mô tả đủ các quan hệ dữ liệu.
-- Task/module độc lập có thể chạy đồng thời mà không tranh chấp output.
-- Plugin và task tùy chỉnh an toàn với cách chạy được chọn.
-- Test không phụ thuộc thứ tự hoặc dữ liệu dùng chung không được cô lập.
-- CPU, memory, disk và network đủ cho mức concurrency.
-- Build vẫn tạo kết quả đúng và ổn định qua nhiều lần chạy.
-- Thời gian build thực tế được đo trên môi trường tương đương.
-- CI và máy phát triển dùng cấu hình worker phù hợp với tài nguyên của từng môi trường.
+- The dependency graph accurately models all data relationships.
+- Independent tasks/modules can run concurrently without output contention.
+- Plugins and custom tasks are safe for the chosen execution mode.
+- Tests do not depend on ordering or unisolated shared data.
+- CPU, memory, disk, and network support the concurrency level.
+- Builds remain correct and deterministic across repeated runs.
+- Actual build times are measured in an equivalent environment.
+- CI and developer machines use worker settings suited to each environment's resources.
 
-Song song hóa là một cách tận dụng các công việc độc lập đã được mô tả đúng trong build graph. Nếu graph thiếu dependency hoặc task chia sẻ trạng thái không an toàn, tăng worker chỉ làm lỗi xuất hiện nhanh và khó đoán hơn. Hãy mô hình hóa đúng quan hệ trước, sau đó tăng concurrency và đo hiệu quả.
-
-
-
+Parallelism is a way to exploit independent work already modeled accurately in the build graph. If the graph lacks dependencies or tasks share mutable state unsafely, adding workers only makes bugs appear faster and less predictably. Model relationships accurately first, then raise concurrency and measure results.

@@ -1,124 +1,124 @@
-# Export eligibility: xác định điều kiện được xuất dữ liệu
+# Export eligibility: determining conditions for exporting data
 
-Trong chương **Export Security**, export eligibility là tập điều kiện quyết định một chủ thể có được yêu cầu xuất một tập dữ liệu cụ thể, hệ thống có được sinh tệp đó và ai được tải kết quả. Quyết định phụ thuộc vào đối tượng, trường dữ liệu, mục đích, trạng thái, giới hạn và thời điểm thực hiện; không chỉ là một role có tên `EXPORT`.
+In the **Export Security** chapter, export eligibility is the set of conditions that determines whether a subject is allowed to request exporting a specific dataset, whether the system is allowed to generate that file, and who is allowed to download the result. The decision depends on the object, data fields, purpose, state, limits, and time of execution; it is not merely a role named `EXPORT`.
 
-Trong module bảo vệ logic nghiệp vụ, chức năng xuất có thể biến quyền đọc từng hồ sơ thành khả năng lấy một tập dữ liệu lớn, giữ bản sao hoặc gửi tới nơi khác. Nếu job nền chỉ tin cờ `eligible=true` hoặc dùng quyền kỹ thuật rộng của worker, caller có thể vượt tenant, lấy thêm cột nhạy cảm hoặc tiếp tục tải sau khi quyền liên quan đã mất hiệu lực.
+In the business logic security module, an export feature can turn single-record read access into the ability to retrieve a large dataset, keep a copy, or send it elsewhere. If a background job blindly trusts an `eligible=true` flag or uses a worker's broad technical privileges, the caller can cross tenant boundaries, retrieve additional sensitive columns, or continue downloading after the relevant permissions have expired or been revoked.
 
-Bài học dùng ví dụ xuất báo cáo đề nghị chi trong một tenant. Chính sách minh họa chỉ cung cấp tải tệp riêng tư; chia sẻ cho người khác hoặc gửi sang hệ thống ngoài là các hành động cần chính sách riêng.
+This lesson uses the example of exporting an expense request report within a tenant. The illustrative policy only provides private file downloads; sharing with others or sending to an external system are actions that require separate policies.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền xem với quyền xuất theo phạm vi và mục đích.
-- Thiết kế điều kiện tại lúc tạo yêu cầu, sinh tệp và tải tệp.
-- Gắn phê duyệt với đúng kế hoạch xuất và không tự tạo bằng chứng từ client.
-- Kiểm soát số dòng, cột, dung lượng, đích nhận và các giới hạn cộng dồn.
-- Xử lý thay đổi quyền, snapshot, retry và worker cũ.
-- Kiểm thử nội dung tệp cùng các đường cấp quyền truy cập kết quả.
+- Distinguish view permissions from export permissions by scope and purpose.
+- Design conditions at request creation, file generation, and file download time.
+- Bind approvals to the exact export plan and avoid accepting self-asserted evidence from the client.
+- Control row counts, columns, size, destinations, and cumulative limits.
+- Handle permission changes, snapshots, retries, and stale workers.
+- Test file contents along with the result access authorization paths.
 
-## 1. Được đọc một hồ sơ chưa xác định toàn bộ quyền xuất
+## 1. Permission to read one record does not determine full export rights
 
-Giả sử một người được xem các đề nghị trong bộ phận A. Một endpoint xuất toàn bộ dữ liệu có thể gây khác biệt về:
+Suppose a user is allowed to view requests in department A. A full data export endpoint can introduce differences in:
 
-- Số đối tượng được lấy trong một lần và tổng lượng dữ liệu qua nhiều lần.
-- Tập cột: giao diện chỉ hiện dữ liệu cơ bản nhưng tệp chứa cả tài khoản nhận tiền.
-- Thời gian lưu bản sao và khả năng tải lại.
-- Người nhận hoặc hệ thống đích.
-- Mục đích và quy trình phê duyệt bổ sung.
+- The number of objects retrieved in one request and the total amount of data across multiple requests.
+- The column set: the UI only shows basic data, while the file also contains payout bank accounts.
+- Copy retention duration and re-download capability.
+- Recipients or destination systems.
+- Purpose and additional approval workflows.
 
-Vì vậy, không nên suy từ quyền đọc một dòng thành quyền xuất toàn bộ tenant hoặc toàn bộ cột của entity.
+Therefore, you must not infer permission to export an entire tenant or all columns of an entity from permission to read a single row.
 
-Đồng thời, giới hạn export không thể tự ngăn mọi cách sao chép dữ liệu đã được phép đọc. Nếu người dùng hợp lệ đã nhận nội dung, một thay đổi permission phía máy chủ không lấy lại được bản sao họ lưu cục bộ. Mục tiêu cần được mô tả chính xác: kiểm soát đường xuất, lượng dữ liệu, quyền truy cập mới và các hậu quả mà hệ thống còn quản lý.
+At the same time, export limits alone cannot prevent all ways of copying data that a user is already allowed to read. If an authorized user has already received the content, a server-side permission change cannot retrieve the copy they saved locally. The goal must be stated accurately: controlling export paths, data volume, new access, and consequences that the system can still manage.
 
-Không lấy việc giao diện có hoặc không có nút xuất làm nguồn quyết định cuối. API và worker phải thực thi cùng các ranh giới có thẩm quyền.
+Do not treat the presence or absence of an export button in the UI as the final source of decision. Both the API and workers must enforce the same authoritative boundaries.
 
-## 2. Eligibility gồm nhiều chiều của cùng một yêu cầu
+## 2. Eligibility spans multiple dimensions of the same request
 
-| Chiều đánh giá | Câu hỏi |
+| Evaluation dimension | Question |
 | --- | --- |
-| Chủ thể | Actor thực tế là ai, có hoạt động và đủ mức bảo đảm xác thực không? |
-| Tenant và đối tượng | Tập hồ sơ nào nằm trong phạm vi được phép? |
-| Trường dữ liệu | Những cột nào được phép xuất cho nhiệm vụ này? |
-| Mục đích | Công việc hoặc case có hợp lệ và actor có được xử lý không? |
-| Trạng thái | Hồ sơ, job và các bằng chứng đang ở trạng thái phù hợp không? |
-| Khối lượng | Số dòng, byte, thời gian và quota có nằm trong giới hạn không? |
-| Phê duyệt | Kế hoạch này có cần reviewer độc lập và đã đủ bằng chứng chưa? |
-| Định dạng, đích nhận | Có được xuất dạng này và chuyển tới nơi này không? |
-| Thời gian | Quyền, bằng chứng, snapshot và tệp còn hiệu lực đến lúc nào? |
+| Subject | Who is the actual actor, are they active, and do they have a sufficient authentication assurance level? |
+| Tenant and objects | Which set of records falls within the permitted scope? |
+| Data fields | Which columns are permitted for export for this task? |
+| Purpose | Is the task or case valid, and is the actor allowed to handle it? |
+| State | Are the records, job, and evidence in an appropriate state? |
+| Volume | Are rows, bytes, duration, and quota within limits? |
+| Approval | Does this plan require an independent reviewer, and is there sufficient evidence? |
+| Format, destination | Is it permitted to export in this format and deliver to this destination? |
+| Time | Until when are permissions, evidence, snapshots, and files valid? |
 
-Các chiều phải cùng khớp một kế hoạch. Không lấy scope của một grant, tập cột của grant khác và hạn mức lớn nhất ở nơi khác để tạo ra một khả năng mà không căn cứ nào thực sự cho phép.
+All dimensions must match the same plan. Do not combine the scope of one grant, the column set of another grant, and the largest limit from elsewhere to synthesize a capability that no basis actually allows.
 
-Những con số giới hạn cần dựa trên chính sách và năng lực hệ thống. Ví dụ tối đa 500 dòng ở một luồng chỉ là hợp đồng minh họa, không phải khẳng định 500 dòng luôn ít nhạy cảm hoặc luôn rẻ.
+Limit numbers must be based on policy and system capacity. For example, a maximum of 500 rows in one flow is merely an illustrative contract, not a claim that 500 rows are always low-sensitivity or always cheap.
 
-## 3. Xác định ba quyết định tại ba thời điểm
+## 3. Define three decisions at three points in time
 
-Một job có thể sống lâu hơn request ban đầu. Cần tách:
+A job can outlive the initial request. You need to separate:
 
 ```text
-mayRequestExport  → có được mở yêu cầu xuất theo kế hoạch này không?
-mayGenerateFile   → tại lúc chạy, có đủ điều kiện sinh đúng tệp này không?
-mayDownloadFile   → tại lúc tải, caller có được nhận toàn bộ nội dung tệp không?
+mayRequestExport  → is opening an export request under this plan allowed?
+mayGenerateFile   → at execution time, are conditions sufficient to generate this exact file?
+mayDownloadFile   → at download time, is the caller allowed to receive the entire file content?
 ```
 
-Loại quyền ở từng điểm có thể khác nhau. Người được tạo job chưa chắc được chia sẻ tệp; người được xem một artifact theo policy cũng không nhất thiết được tạo một job mới có cùng phạm vi.
+The permission types at each point may differ. Someone permitted to create a job is not necessarily permitted to share the file; someone allowed to view an artifact under policy is not necessarily allowed to create a new job with the same scope.
 
-Trong ví dụ, hệ thống kiểm tra hiệu lực tại cả ba ranh giới. Quyền tải phải bao phủ nội dung artifact theo hợp đồng quyền hiện hành; một bản ghi `READY` không tự là quyền đọc vĩnh viễn.
+In the example, the system checks validity at all three boundaries. Download permission must cover the artifact's contents under the current permission contract; a `READY` record is not automatically a permanent read right.
 
-Nếu sản phẩm chọn một mô hình capability hoặc quyền trên snapshot lịch sử khác, cần nêu rõ thời hạn và cách thu hồi. Không để ngữ nghĩa đó xuất hiện vô tình vì worker lưu một cờ cho phép rồi dùng mãi.
+If the product chooses a capability model or a different permission model for historical snapshots, it must clearly state the expiration and revocation mechanism. Do not let such semantics emerge accidentally because a worker caches an allow flag and reuses it indefinitely.
 
 ```mermaid
 flowchart TD
-    A["Actor đề xuất yêu cầu"] --> R["Kiểm tra quyền và kế hoạch xuất"]
-    R --> P{"Cần phê duyệt?"}
-    P -->|Có| V["Reviewer độc lập xét đúng snapshot"]
-    P -->|Không| Q["Đưa vào hàng đợi có giới hạn"]
+    A["Actor proposes request"] --> R["Check permissions and export plan"]
+    R --> P{"Approval required?"}
+    P -->|Yes| V["Independent reviewer examines exact snapshot"]
+    P -->|No| Q["Enqueue with limits"]
     V --> Q
-    Q --> G["Kiểm tra lại và sinh tệp riêng tư"]
-    G --> F["Công bố artifact sau các kiểm tra bắt buộc"]
-    F --> D["Kiểm tra quyền tải và hiệu lực artifact"]
+    Q --> G["Re-check and generate private file"]
+    G --> F["Publish artifact after mandatory checks"]
+    F --> D["Check download permission and artifact validity"]
 ```
 
-## 4. Chính sách ví dụ cho báo cáo đề nghị chi
+## 4. Example policy for an expense request report
 
-Giả sử luồng xuất cơ bản có quy tắc:
+Suppose a basic export flow has the following rules:
 
-- Actor có quyền xuất trong tenant và các bộ phận được giao.
-- Chỉ xuất hồ sơ ở những trạng thái được phép cho loại báo cáo; ví dụ này dùng hồ sơ đã chốt theo policy.
-- Cột cơ bản có thể gồm mã đề nghị, ngày gửi, số tiền, loại tiền và trạng thái.
-- Tài khoản nhận tiền hoặc định danh thuế cần quyền xuất nhạy cảm và phê duyệt độc lập.
-- Có giới hạn số dòng cho từng yêu cầu cùng quota tổng theo actor hoặc tenant.
-- Chỉ định dạng được hỗ trợ và hình thức tải riêng tư được chấp nhận.
-- Người nhận dữ liệu trong đường này là chính caller được phép tải artifact.
-- Hết hạn, bị hủy hoặc không còn chứng minh đủ quyền thì không cấp một lượt tải mới ngoài hợp đồng.
+- The actor has export permission within the tenant and assigned departments.
+- Only export records in states permitted for the report type; this example uses records finalized under policy.
+- Basic columns may include request code, submission date, amount, currency, and state.
+- Payout bank accounts or tax identifiers require sensitive export permission and independent approval.
+- There is a per-request row limit along with an aggregate quota per actor or tenant.
+- Only supported formats and private downloads are accepted.
+- The data recipient on this path is the authorized caller downloading the artifact.
+- Once expired, cancelled, or no longer proven to have sufficient permissions, do not grant a new download outside the contract.
 
-Đây là các lựa chọn minh họa. Một hệ thống khác có thể cho xuất bản nháp trong một nghiệp vụ riêng, hoặc không cho xuất một số field dù có reviewer. Phải xác định policy thật thay vì mặc định mọi dữ liệu đều xuất được nếu có đủ role.
+These are illustrative choices. Another system might allow exporting drafts in a specific workflow, or disallow certain fields even with a reviewer. You must define the real policy instead of assuming all data is exportable as long as the role is sufficient.
 
-Client không được tự đặt nhãn hồ sơ thành exportable, tự khai reviewer hoặc chọn `includeSensitive=true` để biến một kế hoạch cơ bản thành kế hoạch có thẩm quyền rộng hơn.
+The client must not mark a record as exportable itself, declare a reviewer itself, or set `includeSensitive=true` to turn a basic plan into a plan with broader authority.
 
-## 5. Tạo một kế hoạch xuất được xác định rõ
+## 5. Create a well-defined export plan
 
-Kế hoạch nên bao phủ các dữ liệu quyết định phạm vi:
+The plan should cover the data that determines scope:
 
 ```text
-tenant, actor thực tế và ngữ cảnh quyền
-loại báo cáo
-bộ lọc đã chuẩn hóa và phạm vi đối tượng được phép
-tập cột cùng định nghĩa projection
-snapshot, selection hoặc ngữ nghĩa dữ liệu hiện hành
-định dạng và cách giao kết quả
-mục đích và case đã được xác minh nếu cần
-trần số dòng, byte và tài nguyên liên quan
-phiên bản chính sách, thời hạn và yêu cầu phê duyệt
+tenant, actual actor, and authorization context
+report type
+normalized filters and permitted object scope
+column set and projection definition
+snapshot, selection, or current data semantics
+format and delivery method
+verified purpose and case if required
+row, byte, and related resource ceilings
+policy version, expiration, and approval requirements
 ```
 
-Một filter của client không tự là scope có thẩm quyền. Máy chủ phải đối chiếu hoặc kết hợp nó với tập được phép theo hợp đồng, không dùng một `departmentId` bất kỳ để truy vấn bằng credential rộng của worker.
+A client filter is not an authoritative scope on its own. The server must reconcile or intersect it with the set permitted by contract, rather than using an arbitrary `departmentId` to query with broad worker credentials.
 
-Nếu việc thu hẹp scope làm thay đổi ý nghĩa báo cáo, cần từ chối hoặc thể hiện rõ kế hoạch thực sự được chấp nhận. Không báo “toàn bộ dữ liệu theo yêu cầu” trong khi đã âm thầm bỏ những phần quan trọng.
+If narrowing the scope changes the meaning of the report, reject it or clearly present the plan that was actually accepted. Do not claim "all requested data" while silently dropping important parts.
 
-Client chọn một khoảng lịch sử cũng không chứng minh họ có quyền đọc dữ liệu tại thời điểm đó. Quyền đối với dữ liệu hoặc snapshot lịch sử cần được xác định riêng.
+A client choosing a historical time range also does not prove they have permission to read data from that time. Access to historical data or snapshots must be determined separately.
 
-## 6. Hợp đồng API chỉ nhận ý định được phép đề xuất
+## 6. API contract only accepts proposed intent
 
-Ví dụ:
+Example:
 
 ```http
 POST /expense-export-jobs
@@ -139,15 +139,15 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ xác thực actor, tenant, case, khoảng thời gian, quyền cột, trạng thái nguồn và các giới hạn. `purposeCode` chỉ biểu đạt mục đích đề xuất; không phải lời cấp phép do client tự viết.
+The server validates the actor, tenant, case, time period, column permissions, source state, and limits. `purposeCode` only expresses the proposed purpose; it is not a client-written grant of authorization.
 
-Không nhận `eligible`, `approved`, `approvedBy`, `requesterId` hoặc một storage path tùy ý làm căn cứ quyền. Không nhận SQL, một tên bảng hay graph điều kiện không giới hạn để worker thực thi.
+Do not accept `eligible`, `approved`, `approvedBy`, `requesterId`, or an arbitrary storage path as a basis for authorization. Do not accept SQL, a table name, or an unbounded condition graph for the worker to execute.
 
-Job cần phê duyệt có thể được tạo ở `PENDING_APPROVAL`. Job không cần phê duyệt có thể vào `QUEUED`. Trong cả hai trường hợp, tiếp nhận request chưa có nghĩa tệp đã được sinh hoặc caller đã được cấp URL tải.
+A job requiring approval may be created in `PENDING_APPROVAL`. A job not requiring approval may enter `QUEUED`. In both cases, accepting the request does not mean the file has been generated or the caller has been granted a download URL.
 
-## 7. Minh họa Java: kiểm tra cột và giới hạn trước khi tạo kế hoạch
+## 7. Java illustration: checking columns and limits before creating a plan
 
-Đoạn mã dùng record của Java 16 trở lên. `ExportCapabilities` là kết quả policy máy chủ đã xác lập cho đúng actor, tenant và nhiệm vụ; không được bind từ body. Ví dụ chỉ chuẩn bị projection và giới hạn, chưa cấp quyền sinh hoặc tải artifact.
+The snippet uses Java 16+ records. `ExportCapabilities` is the result of server policy established for the exact actor, tenant, and task; it must not be bound from the request body. The example only prepares the projection and limits, and does not yet grant permission to generate or download the artifact.
 
 ```java
 import java.util.Objects;
@@ -244,37 +244,37 @@ final class ExportProjectionPolicy {
 }
 ```
 
-Một cột cần review vẫn phải nằm trong `allowedColumns`. Reviewer không tự biến một field bị cấm xuất thành field được phép chỉ bằng một phiếu đồng ý.
+A column requiring review must still be in `allowedColumns`. A reviewer does not turn a prohibited field into an allowed field simply by casting an approval vote.
 
-`purposeValidated` phải đến từ việc kiểm tra case, quyền actor và chính sách liên quan. Nó không phải bản sao của `purposeCode` hoặc một boolean client khai.
+`purposeValidated` must come from verifying the case, actor permissions, and relevant policies. It is not a copy of `purposeCode` or a client-declared boolean.
 
-Ví dụ không kiểm tra trạng thái từng hồ sơ, dữ liệu nguồn, quota cộng dồn, phê duyệt hoặc quyền download. Kết quả cần được gắn vào kế hoạch đầy đủ có tenant, actor, version và snapshot phù hợp. Tên `ELIGIBLE_TO_REQUEST` chỉ nói về bước tiếp nhận sau những kiểm tra đã mô tả, không có nghĩa đã được xuất mọi dữ liệu ngay.
+This example does not check individual record states, source data, cumulative quotas, approvals, or download permissions. The result must be attached to a complete plan containing the appropriate tenant, actor, version, and snapshot. The name `ELIGIBLE_TO_REQUEST` only refers to the intake step after the checks described; it does not mean all data can be exported immediately.
 
-## 8. Phê duyệt phải gắn với đúng kế hoạch xuất
+## 8. Approvals must bind to the exact export plan
 
-Nếu cần reviewer độc lập, bằng chứng nên trỏ tới một bản kế hoạch bất biến hoặc revision có ý nghĩa rõ ràng. Nội dung bao gồm scope, cột, mục đích, định dạng, đích giao và giới hạn quan trọng.
+If an independent reviewer is required, the evidence should point to an immutable plan or a revision with clear semantics. Its contents include scope, columns, purpose, format, delivery destination, and critical limits.
 
-Không cho phép:
+Do not allow:
 
 ```text
-duyệt xuất cột cơ bản của bộ phận A
-  → sau đó đổi sang toàn tenant và thêm tài khoản nhận tiền
-  → vẫn dùng cùng approved = true
+approve exporting basic columns for department A
+  → then change to the entire tenant and add payout bank accounts
+  → still reuse the same approved = true
 ```
 
-Reviewer phải có quyền phê duyệt loại dữ liệu và phạm vi đó, đồng thời đáp ứng điều kiện độc lập theo chính sách. Hai tài khoản của cùng cá nhân không mặc nhiên là hai người.
+The reviewer must be authorized to approve that data type and scope, while also meeting independence requirements under policy. Two accounts belonging to the same individual are not automatically two distinct people.
 
-Khi sửa kế hoạch ảnh hưởng quyết định, tạo revision và đánh giá lại các bằng chứng phụ thuộc. Không cập nhật digest hoặc snapshot dưới cùng một approval như thể người duyệt đã xem nội dung mới.
+When modifying a plan in a way that affects the decision, create a new revision and re-evaluate dependent evidence. Do not update the digest or snapshot under the same approval as if the reviewer had seen the new content.
 
-Nếu policy dùng ngưỡng khối lượng, không chỉ kiểm tra một estimate rồi cho xuất thực tế vượt ngưỡng. Quyền thực thi cần giới hạn tối đa được duyệt; vượt kế hoạch phải dừng, yêu cầu kế hoạch mới hoặc xử lý theo một hợp đồng đã định trước.
+If the policy uses a volume threshold, do not merely check an estimate and then allow actual export to exceed the threshold. Execution authority must be capped at the approved maximum; exceeding the plan must stop, require a new plan, or be handled under a predefined contract.
 
-Timeout chờ reviewer không tạo sự đồng ý. Worker và quản trị viên cũng không được tự điền `approvedBy` để làm job sẵn sàng.
+A timeout while waiting for a reviewer does not constitute consent. Neither workers nor administrators may fill in `approvedBy` themselves to make a job ready.
 
-## 9. Sinh tệp phải giữ scope ở mọi truy vấn và mọi trang
+## 9. File generation must preserve scope across every query and page
 
-Worker cần tải kế hoạch và ngữ cảnh hợp lệ từ dữ liệu bền vững. Credential của worker cho phép truy cập kỹ thuật không thay thế quyền nghiệp vụ của yêu cầu xuất.
+The worker must load the valid plan and context from persistent storage. Worker credentials that grant technical access do not replace the business authorization of the export request.
 
-Query nguồn có thể có cấu trúc:
+The source query may have the following structure:
 
 ```sql
 SELECT request_code, amount, currency, state
@@ -287,185 +287,185 @@ WHERE tenant_id = :authorized_tenant_id
 ORDER BY submitted_at ASC, id ASC;
 ```
 
-Đây là SQL minh họa cho projection cơ bản. Tập cột, trạng thái và điều kiện được tạo từ plan và policy, không nối raw tên field hoặc SQL do client gửi.
+This is illustrative SQL for a basic projection. The column set, states, and conditions are built from the plan and policy, not by concatenating raw field names or SQL sent by the client.
 
-Nếu xuất theo nhiều trang, từng trang phải giữ cùng phạm vi và ngữ nghĩa snapshot. Count, tổng hợp, dữ liệu lồng nhau và lookup phụ cũng cần scope tương ứng.
+If exporting across multiple pages, each page must preserve the same scope and snapshot semantics. Counts, aggregations, nested data, and secondary lookups also need corresponding scoping.
 
-Một preflight count đúng không bảo vệ được query xuất thiếu tenant. Ngược lại, query hàng đúng nhưng một sheet hoặc phần summary dùng dữ liệu toàn cục vẫn có thể làm lộ thông tin.
+A properly scoped preflight count does not protect an export query that lacks a tenant filter. Conversely, a properly scoped row query where a summary sheet or section uses global data can still leak information.
 
-## 10. Dữ liệu snapshot và quyền hiệu lực là hai vấn đề riêng
+## 10. Snapshot data and effective permissions are two separate concerns
 
-Một báo cáo có thể cần dữ liệu cố định tại thời điểm chốt. Snapshot giúp giữ nội dung nhất quán, nhưng không tự quyết định ai được đọc snapshot đó về sau.
+A report may require fixed data as of a cutoff point. Snapshots keep contents consistent, but they do not by themselves determine who is allowed to read that snapshot later.
 
-Cần chọn rõ:
+You must decide clearly:
 
-- Quyền đối với dữ liệu hiện hành hay một quyền riêng đối với artifact lịch sử.
-- Cách xử lý khi hồ sơ đổi bộ phận, owner hoặc mức hạn chế.
-- Khi nào quyền cột hoặc mục đích đã được duyệt không còn hiệu lực.
-- Bằng chứng hoặc security version nào đủ để xác minh scope còn bao phủ tệp.
+- Permissions against current data versus a separate permission for historical artifacts.
+- How to handle records changing department, owner, or restriction level.
+- When approved column permissions or purposes expire or lose validity.
+- Which evidence or security version suffices to verify that the scope still covers the file.
 
-Trong mô hình kiểm tra quyền hiện hành, chỉ thấy actor vẫn có role export là chưa đủ. Artifact có thể chứa những dòng hoặc cột mà actor không còn được nhận.
+In a current-permission checking model, seeing that the actor still holds the export role is not enough. The artifact may contain rows or columns the actor is no longer permitted to receive.
 
-Có thể cần manifest hoặc thông tin phạm vi và version an ninh đủ để đánh giá lại toàn bộ nội dung. Nếu không chứng minh được quyền tải bao phủ artifact, không cấp quyền nhận toàn tệp; có thể vô hiệu hóa hoặc sinh lại theo policy.
+A manifest or sufficient scope and security version metadata may be needed to re-evaluate the entire content. If download permission cannot be proven to cover the artifact, do not grant access to the whole file; invalidate or regenerate it according to policy.
 
-Không dùng một hash chung của plan như bằng chứng tự động rằng mọi quyền đối tượng vẫn còn. Nó bảo vệ hoặc nhận diện nội dung theo thiết kế, không thay thế việc cập nhật các dữ liệu quyền đã thay đổi.
+Do not use a generic hash of the plan as automatic proof that all object permissions still hold. It protects or identifies the content as designed, and does not replace updating changed permission data.
 
-## 11. Giới hạn khối lượng và quota cần được thực thi thực tế
+## 11. Volume limits and quotas must be enforced in practice
 
-Một yêu cầu nhỏ có thể tạo tệp lớn do nhiều dòng, dữ liệu con, ảnh hoặc một khoảng thời gian rộng. Eligibility cần xét cả công việc thật và lượng dữ liệu được cấp.
+A small request can produce a large file due to many rows, child records, images, or a wide time range. Eligibility must consider both the actual work and the granted data volume.
 
-Các trần có thể gồm:
+Ceilings may include:
 
 ```text
-số dòng và đối tượng thực sự
-số cột hoặc nhóm dữ liệu nhạy cảm
-số byte và phần tử lồng nhau
-thời gian và mức song song
-số job đang chờ hoặc đang chạy
-tổng lượng xuất theo actor, tenant hoặc nghiệp vụ trong kỳ
+actual rows and objects
+number of sensitive columns or data groups
+bytes and nested elements
+execution time and concurrency level
+pending or running jobs
+total export volume per actor, tenant, or business unit over a period
 ```
 
-Các số ước tính cần được kiểm tra cùng trần thực thi. Nếu số dòng thực tế vượt giới hạn đã chấp nhận, không âm thầm xuất toàn bộ hoặc cắt bớt rồi báo một báo cáo đầy đủ.
+Estimates must be checked alongside runtime ceilings. If the actual row count exceeds the accepted limit, do not silently export everything or truncate and report a complete report.
 
-Có thể từ chối, yêu cầu thu hẹp hoặc hỗ trợ một báo cáo bị giới hạn được đánh dấu rõ theo hợp đồng. Nếu cần phê duyệt phạm vi lớn hơn, đó là kế hoạch hoặc revision mới chứ không phải cờ bỏ trần do client gửi.
+You may reject, ask to narrow, or support a clearly marked capped report per contract. If approval for a larger scope is needed, that is a new plan or revision, not a client-sent flag to bypass ceilings.
 
-Chia cùng nhu cầu thành nhiều job không được đặt lại một quota được định nghĩa ở cấp actor hay tenant. Kiểm tra và nhận phần quota cần nhất quán giữa nhiều request và instance; phân biệt phần đang giữ với phần đã sử dụng theo policy.
+Splitting the same need across multiple jobs must not reset a quota defined at the actor or tenant level. Checking and claiming quota must be consistent across concurrent requests and instances; distinguish reserved quota from consumed quota according to policy.
 
-## 12. Job, retry và công bố artifact cần có trạng thái rõ
+## 12. Jobs, retries, and artifact publication need clear states
 
-Một vòng đời có thể là:
+A lifecycle may be:
 
 ```text
 PENDING_APPROVAL → QUEUED → RUNNING → READY
                                ↘ FAILED
 
-các nhánh hủy, hết hạn hoặc mất điều kiện được xử lý theo trạng thái
+cancellation, expiration, or loss of eligibility branches are handled by state
 ```
 
-`READY` chỉ nên được ghi sau khi artifact đã được lưu riêng tư và mọi kiểm tra bắt buộc của bước sinh được hoàn tất. Tệp tạm chưa kiểm tra không được có đường tải dành cho người dùng.
+`READY` should only be recorded after the artifact has been stored privately and all mandatory generation-step checks have completed. Unverified temporary files must have no user-facing download path.
 
-Ghi nhận request, quota hoặc approval reference cần transaction phù hợp. Không giữ transaction cơ sở dữ liệu mở trong toàn bộ thời gian tạo tệp; dùng trạng thái bền vững, operation và các ranh giới ngắn.
+Recording requests, quotas, or approval references requires appropriate transactions. Do not hold a database transaction open for the entire file generation duration; use durable state, operations, and short boundaries.
 
-Worker restart hoặc nhận lại message phải tiếp tục đúng job. Một worker cũ không được công bố file sau khi job đã bị hủy hoặc một attempt mới đã thay thế. Version hoặc generation cần được kiểm tra tại điểm cập nhật có thẩm quyền.
+A restarting worker or redelivered message must resume the exact job. A stale worker must not publish a file after the job has been cancelled or superseded by a new attempt. Version or generation must be checked at the authoritative update point.
 
-Idempotency khi tạo yêu cầu cần ràng buộc tenant, actor, loại báo cáo và plan có ý nghĩa. Retry không tạo thêm job hoặc tính quota lần nữa. Key mới cũng không tự cho phép vượt giới hạn cộng dồn.
+Idempotency at request creation must bind the tenant, actor, report type, and meaningful plan. Retries must not create additional jobs or deduct quota again. Nor should a new key allow bypassing cumulative limits.
 
-Nếu có artifact hoặc intent gửi ra hệ thống ngoài, xử lý lặp và kết quả chưa rõ theo giao thức tương ứng. Một transaction cục bộ không tự tạo bảo đảm đúng một lần trên mọi dịch vụ.
+If an artifact or intent is sent to an external system, handle duplicates and ambiguous delivery outcomes according to the corresponding protocol. A local transaction does not automatically guarantee exactly-once delivery across all services.
 
-## 13. Quyền tải không được suy từ việc biết job ID hoặc URL
+## 13. Download permission must not be inferred from knowing a job ID or URL
 
-Đường tải cần kiểm tra:
+The download path must check:
 
 ```text
-caller được xác thực hoặc có capability được chấp nhận theo hợp đồng
-job và artifact thuộc đúng tenant cùng quan hệ
-caller được nhận artifact này theo policy
-nội dung và tập cột còn được bao phủ bởi quyền tương ứng
-artifact ở trạng thái cho phép, chưa hết hạn hoặc bị vô hiệu hóa
+caller is authenticated or holds a capability accepted under contract
+job and artifact belong to the correct tenant and relationship
+caller is authorized to receive this artifact under policy
+contents and column set remain covered by corresponding permissions
+artifact is in a permitted state, not expired or invalidated
 ```
 
-Storage key phải được tra từ job đã được cấp quyền. Không để caller đưa một path, bucket hoặc artifact ID khác rồi service đọc bằng credential rộng của mình.
+The storage key must be looked up from the authorized job. Do not let the caller supply another path, bucket, or artifact ID and have the service read it using its broad credentials.
 
-URL được ký có thể là một capability riêng và vẫn có hiệu lực theo cơ chế của nơi lưu trữ. Nó không tự mất hiệu lực khi bảng permission của ứng dụng thay đổi. Nếu yêu cầu kiểm tra hiện hành ở mỗi lần tải, thiết kế đường kiểm tra hoặc khả năng vô hiệu hóa phải đáp ứng đúng yêu cầu đó.
+A signed URL can act as a separate capability and remains valid according to the storage provider's mechanism. It does not automatically become invalid when the application's permission table changes. If current-permission checks are required on every download, design the enforcement path or invalidation mechanism to satisfy that requirement.
 
-Thời hạn ngắn có thể giảm cửa sổ sử dụng nhưng không đồng nghĩa thu hồi tức thời. Trạng thái tệp trong ứng dụng cũng phải khớp cách bên lưu trữ hoặc điểm phân phối thực sự cho truy cập.
+Short expiration reduces the window of use, but is not equivalent to immediate revocation. File state in the application must also align with how the storage or distribution layer actually grants access.
 
-Không hứa thu hồi dữ liệu đã được tải và sao chép cục bộ. Kiểm soát khả năng tải mới, phạm vi nội dung ban đầu và cách chia sẻ trong giới hạn hệ thống quản lý được.
+Do not promise to revoke data that has already been downloaded and copied locally. Control new download capability, initial content scope, and sharing within the boundaries the system can manage.
 
-## 14. Định dạng và đích giao cũng là điều kiện nghiệp vụ
+## 14. Format and delivery destination are also business conditions
 
-Quyền xuất CSV không tự cấp quyền chuyển một báo cáo nhạy cảm tới bất kỳ email, URL hoặc kho lưu trữ nào.
+Permission to export CSV does not automatically grant permission to send a sensitive report to any email, URL, or storage bucket.
 
-Nếu hỗ trợ nhiều đích, cần xác định:
+If multiple destinations are supported, you must define:
 
-- Người nhận hoặc hệ thống đích được phép và đã được xác minh theo policy.
-- Scope, tập cột và mục đích mà đích đó được nhận.
-- Có cần approval riêng cho chia sẻ hoặc chuyển ra ngoài không.
-- Thời hạn, quyền tải và audit của bản sao được tạo.
-- Cách xử lý lỗi, retry và kết quả gửi chưa rõ.
+- Permitted recipients or destination systems verified under policy.
+- Scope, column set, and purpose that the destination is allowed to receive.
+- Whether separate approval is required for sharing or external transfer.
+- Expiration, download permissions, and auditing of the created copy.
+- Handling of errors, retries, and ambiguous delivery outcomes.
 
-Trong luồng ví dụ chỉ tải riêng tư, API không nhận một `destinationUrl` tùy ý. Mở thêm kênh giao là thay đổi hợp đồng cần đánh giá, không chỉ thêm một trường tùy chọn.
+In the private-download-only example flow, the API does not accept an arbitrary `destinationUrl`. Opening an additional delivery channel is a contract change requiring review, not merely adding an optional field.
 
-Eligibility cũng không thay thế an toàn định dạng. Khi xuất bảng tính hoặc văn bản có cấu trúc, nội dung từ người dùng cần được xử lý phù hợp với định dạng và ứng dụng đọc; được phép xuất không đồng nghĩa mọi giá trị thô đều an toàn để chèn vào tệp.
+Eligibility also does not replace format safety. When exporting spreadsheets or structured documents, user-supplied content must be handled appropriately for the format and reading application; being eligible for export does not mean all raw values are safe to insert into a file.
 
-Không serialize toàn bộ entity rồi xóa vài cột ở bước cuối. Dùng projection được duyệt ngay trên đường đọc và tạo tệp, kể cả phần summary hoặc dữ liệu phụ.
+Do not serialize the entire entity and delete a few columns at the final step. Use the approved projection directly on the read and file-generation path, including summaries or auxiliary data.
 
-## 15. Preview, lỗi và cache của quyết định eligibility
+## 15. Previews, errors, and caching of eligibility decisions
 
-Một preview có thể cho biết cột được phép, giới hạn và việc cần approval. Nó hỗ trợ giao diện nhưng không phải giấy phép vĩnh viễn cho lần sinh tệp sau.
+A preview can indicate allowed columns, limits, and whether approval is required. It assists the UI, but is not a permanent license for subsequent file generation.
 
-Preview count cũng là một phép đọc cần scope. Không đếm toàn tenant hoặc trả chi tiết hồ sơ bị cấm chỉ để giải thích vì sao actor chưa đủ điều kiện.
+A preview count is also a read operation that requires scoping. Do not count across the entire tenant or return restricted record details just to explain why an actor is ineligible.
 
-Cần phân biệt:
+You must distinguish:
 
-- Không có quyền xuất loại dữ liệu.
-- Kế hoạch sai schema hoặc vượt giới hạn.
-- Mục đích hoặc case chưa được xác lập hợp lệ.
-- Có quyền yêu cầu nhưng đang chờ approval.
-- Job chưa chạy, đang chạy hoặc chưa có artifact.
-- Artifact đã hết hạn hoặc không còn được phép tải.
-- Phụ thuộc bắt buộc đang lỗi nên chưa thể xác lập kết quả.
+- Lacking permission to export the data type.
+- Invalid plan schema or exceeded limits.
+- Unvalidated or invalid purpose or case.
+- Permitted to request, but awaiting approval.
+- Job not yet started, running, or no artifact yet.
+- Artifact expired or no longer authorized for download.
+- Mandatory dependency failing, so a result cannot be established.
 
-Không biến lỗi dịch vụ policy thành `eligible=true`. Không coi thiếu approval là lỗi kỹ thuật để worker tự bỏ bước.
+Do not turn a policy service error into `eligible=true`. Do not treat missing approval as a technical error so a worker skips the step.
 
-Nếu cache quyết định, key và hiệu lực cần bao phủ actor, tenant, plan, field set, mục đích, phạm vi và các version liên quan theo thiết kế. Một kết quả eligibility của plan cơ bản không được dùng cho plan đã thêm cột nhạy cảm.
+If caching decisions, the key and validity must cover the actor, tenant, plan, field set, purpose, scope, and relevant versions as designed. An eligibility result for a basic plan must not be reused for a plan that added sensitive columns.
 
-## 16. Ma trận kiểm thử điều kiện được xuất
+## 16. Export eligibility test matrix
 
-Chuẩn bị dữ liệu tổng hợp của nhiều tenant, bộ phận, trạng thái và mức nhạy cảm. Có ca đối chứng xuất hợp lệ để chứng minh route, fixture và worker thực sự hoạt động.
+Prepare synthetic data spanning multiple tenants, departments, states, and sensitivity levels. Include valid positive control exports to prove the route, fixtures, and worker actually function.
 
-| Ca kiểm thử | Kết quả cần giữ |
+| Test case | Expected outcome |
 | --- | --- |
-| Actor có quyền đọc nhưng không có quyền xuất | Không tự được tạo job xuất toàn tập |
-| Actor xuất cơ bản trong scope hợp lệ | Tệp chỉ chứa đúng dòng và cột được phép |
-| Gửi tenant, requester hoặc cờ eligibility tự khai | Không ghi đè ngữ cảnh có thẩm quyền |
-| Chọn bộ phận, ID hoặc dữ liệu tenant khác | Không mở rộng scope query hoặc artifact |
-| Thêm cột tài khoản không có quyền | Không xuất field dù các cột khác hợp lệ |
-| Có quyền cột nhạy cảm nhưng thiếu approval bắt buộc | Chỉ ở trạng thái chờ theo hợp đồng, không sinh tệp được tải |
-| Reviewer là requester hoặc cùng cá nhân qua tài khoản khác | Không đáp ứng điều kiện độc lập khi policy cấm |
-| Plan đổi field, scope, đích hoặc giới hạn sau duyệt | Không dùng lại approval cũ ngoài phạm vi |
-| Client tự khai purpose hoặc case không phù hợp | Không tự tăng quyền hoặc bỏ guard |
-| Hồ sơ chưa ở trạng thái được báo cáo hỗ trợ | Không bị đưa vào bằng một filter tùy ý |
-| Estimate nhỏ nhưng thực tế vượt trần | Không công bố artifact vượt kế hoạch hoặc giả đầy đủ |
-| Chia nhiều job dưới trần riêng lẻ | Quota cấp actor hoặc tenant vẫn được giữ |
+| Actor has read permission but no export permission | Cannot create a bulk export job |
+| Basic export actor within valid scope | File contains only exact permitted rows and columns |
+| Sending self-asserted tenant, requester, or eligibility flags | Does not override authoritative context |
+| Selecting another department, ID, or tenant's data | Does not expand query scope or artifact |
+| Adding an unauthorized bank account column | Field is not exported even if other columns are valid |
+| Has sensitive column permission but lacks mandatory approval | Remains in pending state per contract; no downloadable file generated |
+| Reviewer is the requester or same person via another account | Does not satisfy independence condition when policy forbids it |
+| Plan changes fields, scope, destination, or limits after approval | Does not reuse old approval out of scope |
+| Client self-declares inappropriate purpose or case | Does not escalate privileges or bypass guards |
+| Record not yet in a report-supported state | Not included via an arbitrary filter |
+| Small estimate but actual exceeds ceiling | Does not publish an over-plan or falsely complete artifact |
+| Splitting into multiple jobs below individual ceilings | Actor or tenant quota is still enforced |
 
-Kiểm tra nội dung tệp bằng công cụ phù hợp với định dạng, không chỉ tên tệp, kích thước hoặc metadata job. Field bị cấm phải có giá trị trong fixture để test không vượt qua chỉ vì nó đang null.
+Inspect file contents using format-appropriate tools, not just filename, size, or job metadata. Prohibited fields must have non-null values in fixtures so tests do not pass merely because they are null.
 
-Expected cần từ policy và fixture độc lập. Không dùng chính hàm production chọn cột làm nguồn duy nhất để khẳng định tệp không thừa cột.
+Expected results must come from independent policy and fixtures. Do not use the same production column-selection function as the sole source to assert the file has no extra columns.
 
-## 17. Kiểm thử vòng đời, retry và hiệu lực quyền
+## 17. Testing lifecycle, retries, and permission validity
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Quyền tương ứng bị thu hồi sau tạo job nhưng trước sinh | Bước chạy áp dụng đúng hợp đồng hiệu lực |
-| Quyền cột hoặc đối tượng thay đổi sau khi file READY | Không tải một artifact vượt phạm vi hiện được phép theo mô hình đã chọn |
-| Caller biết job ID hoặc storage key của người khác | Không nhận bytes, link hoặc metadata ngoài quyền |
-| Job bị hủy trong khi worker đang tạo file | Worker cũ không công bố kết quả trái trạng thái |
-| Hai worker hoặc retry cùng job | Không tạo hiệu ứng, kết quả hoặc quota sử dụng trùng |
-| Mất phản hồi sau tạo job thành công | Replay trả job phù hợp, không nhận thêm quota ngoài policy |
-| Dữ liệu được phân trang khi sinh báo cáo | Mọi trang, count và summary giữ cùng scope và snapshot |
-| URL ký hoặc cache tồn tại sau thay đổi quyền | Hành vi thực tế khớp bảo đảm hiệu lực đã công bố |
-| Tệp tạm tồn tại sau lỗi | Không truy cập được như một artifact READY |
-| Dịch vụ bắt buộc không khả dụng | Không mặc định cho qua bằng quyền rộng của worker |
+| Relevant permission revoked after job creation but before generation | Execution step applies the exact validity contract |
+| Column or object permission changes after file is READY | Cannot download an artifact exceeding currently permitted scope under the chosen model |
+| Caller knows another user's job ID or storage key | Receives no bytes, links, or unauthorized metadata |
+| Job cancelled while worker is generating file | Stale worker does not publish results violating state |
+| Two workers or retries on the same job | No duplicate side effects, results, or quota consumption |
+| Lost response after successful job creation | Replay returns matching job; does not consume extra quota beyond policy |
+| Data paginated during report generation | All pages, counts, and summaries preserve the same scope and snapshot |
+| Signed URL or cache exists after permission change | Actual behavior matches stated validity guarantees |
+| Temporary file remains after error | Not accessible as a READY artifact |
+| Mandatory service unavailable | Does not default to allowing via broad worker permissions |
 
-Quan sát job, approval, plan revision, quota, manifest, artifact, outbox và các lần truy cập ở biên lưu trữ hoặc gửi ngoài. Một HTTP lỗi không đủ nếu tệp nhạy cảm đã được công bố trước đó.
+Observe the job, approval, plan revision, quota, manifest, artifact, outbox, and accesses at storage or outbound delivery boundaries. An HTTP error is insufficient if the sensitive file was already published earlier.
 
-Audit nên ghi actor, tenant đã xác minh, loại báo cáo, plan và field set, mục đích hoặc case, giới hạn áp dụng, approval, snapshot, operation và kết quả. Phân biệt đã yêu cầu, đã duyệt, đã sinh tệp và đã cấp một lượt tải.
+Audit logs should record the actor, verified tenant, report type, plan and field set, purpose or case, applied limits, approval, snapshot, operation, and outcome. Distinguish requested, approved, file generated, and download granted.
 
-Không log token tải, credential, raw query nhạy cảm hoặc nội dung báo cáo. Giữ dữ liệu tối thiểu đủ điều tra trong nơi có quyền xem phù hợp.
+Do not log download tokens, credentials, sensitive raw queries, or report contents. Keep minimal data sufficient for investigation in a location with appropriate read permissions.
 
-Các ca concurrency và transaction cần cơ chế lưu trữ cùng lịch thực thi có kiểm soát. Mock một kết quả `eligible=true` không chứng minh worker và đường tải áp dụng đúng quyền thực tế.
+Concurrency and transaction test cases require controlled storage mechanisms and execution schedules. Mocking an `eligible=true` result does not prove that the worker and download path enforce actual permissions.
 
-## 18. Cách thiết kế export eligibility cho một báo cáo
+## 18. How to design export eligibility for a report
 
-1. Xác định dữ liệu và hậu quả của việc tạo, lưu, tải hoặc chuyển bản sao.
-2. Tách quyền yêu cầu, sinh tệp và nhận artifact cùng ranh giới hiệu lực của từng bước.
-3. Chốt plan gồm scope, field set, mục đích, định dạng, đích, snapshot và giới hạn.
-4. Kiểm tra các điều kiện bằng dữ liệu có thẩm quyền; không nhận cờ eligibility hoặc approval từ client.
-5. Gắn phê duyệt độc lập với đúng revision của plan khi policy yêu cầu.
-6. Giữ scope ở mọi query, trang, dữ liệu phụ và worker; kiểm soát khối lượng thực tế cùng quota tổng.
-7. Công bố artifact riêng tư sau khi hoàn tất kiểm tra bắt buộc, có version và chống lặp.
-8. Kiểm tra quyền tải bao phủ nội dung tệp, thời hạn và cơ chế truy cập thực tế.
-9. Kiểm thử nội dung artifact cùng vòng đời quyền, retry, hủy, cache và các đường giao kết quả.
+1. Identify the data and consequences of creating, storing, downloading, or transferring copies.
+2. Separate permissions for requesting, generating files, and receiving artifacts, along with validity boundaries for each step.
+3. Lock down the plan including scope, field set, purpose, format, destination, snapshot, and limits.
+4. Check conditions using authoritative data; do not accept eligibility or approval flags from the client.
+5. Bind independent approval to the exact plan revision when policy requires it.
+6. Preserve scope in every query, page, auxiliary data, and worker; enforce actual volume and aggregate quotas.
+7. Publish artifacts privately after completing mandatory checks, with versioning and deduplication.
+8. Verify download permissions cover the file contents, expiration, and actual access mechanism.
+9. Test artifact contents along with permission lifecycle, retries, cancellation, caching, and delivery channels.
 
-Một yêu cầu đủ điều kiện xuất phải mô tả chính xác ai được nhận dữ liệu nào, cho mục đích gì và trong giới hạn nào. Khi quyết định được kiểm chứng ở cả lúc tiếp nhận, sinh và tải, job nền không thể tự biến một quyền đọc có giới hạn thành khả năng lấy một tập dữ liệu rộng hơn.
+An eligible export request must specify precisely who is permitted to receive which data, for what purpose, and within what limits. When decisions are verified at intake, generation, and download, background jobs cannot turn a limited read permission into the ability to extract a broader dataset.

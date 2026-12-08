@@ -1,48 +1,48 @@
-# Đánh dấu, khôi phục chỉ mục và đọc thăm dò
+# Marking, Restoring Indices, and Peeking Reads
 
-## 1. Bài toán: đọc thử dữ liệu nhưng chưa chắc đã có đủ một thông điệp
+## 1. The Problem: Speculatively Reading Data When a Complete Message May Not Have Arrived Yet
 
-Trong TCP, một lần đọc từ socket có thể chỉ nhận **một phần** của message ứng dụng. Ví dụ giao thức quy định mỗi frame gồm **4 byte độ dài big-endian** và tiếp theo là đúng số byte payload:
+In TCP, a single read from a socket may receive only **part** of an application message. For example, suppose a protocol defines each frame as a **4-byte big-endian length** followed by that exact number of payload bytes:
 
 ```text
 Frame: [ length: 4 bytes ][ payload: length bytes ]
 
-Ví dụ:
+Example:
 00 00 00 05 68 65 6C 6C 6F
 |-- len=5 ---| h  e  l  l  o
 
-Lần nhận #1: 00 00
-Lần nhận #2: 00 05 68 65
-Lần nhận #3: 6C 6C 6F
+Receive #1: 00 00
+Receive #2: 00 05 68 65
+Receive #3: 6C 6C 6F
 ```
 
-Nếu handler lập tức gọi `readInt()` khi mới có hai byte đầu, Netty không thể đọc đủ header. Nếu handler đã đọc được bốn byte header nhưng payload chưa đủ mà vẫn tiếp tục, nó sẽ để chỉ mục đọc ở giữa frame. Ở lần nhận tiếp theo, code có thể **hiểu sai payload thành header**.
+If a handler immediately calls `readInt()` when only the first two bytes are present, Netty cannot read the full header. If the handler reads the four-byte header while the payload is incomplete and keeps going, it leaves the read index in the middle of the frame. On the next receive, the code can **misinterpret payload bytes as a header**.
 
-`ByteBuf` cung cấp ba nhóm công cụ để xử lý tình huống này:
+`ByteBuf` provides three groups of tools for this scenario:
 
-1. **Đánh dấu/khôi phục vị trí:** `markReaderIndex()` và `resetReaderIndex()` để thử đọc rồi quay lại một điểm đã đánh dấu.
-2. **Đọc thăm dò không thay đổi chỉ mục:** các phương thức `getByte()`, `getInt()`, `getUnsignedShort()`, `getBytes()`... với chỉ số tuyệt đối.
-3. **Kiểm tra số byte trước khi đọc:** `readableBytes()`, `isReadable(int)` và các phép kiểm tra giới hạn trước `read*()`.
+1. **Marking and restoring position:** `markReaderIndex()` and `resetReaderIndex()` to try reading and then roll back to a marked point.
+2. **Non-advancing peeking reads:** methods such as `getByte()`, `getInt()`, `getUnsignedShort()`, `getBytes()`, etc., using absolute indices.
+3. **Checking available byte counts before reading:** `readableBytes()`, `isReadable(int)`, and bounds checks before `read*()`.
 
-Bài học thuộc chương **ByteBuf** của module **RUNTIME_NETWORK_ENGINE_NETTY**, nhằm xây dựng TCP/UDP client/server bất đồng bộ, hiểu `EventLoop`, `ChannelPipeline`, codec, reference counting, backpressure, TLS và kiểm thử bằng `EmbeddedChannel`. Chủ đề trọng tâm là **đánh dấu, khôi phục chỉ mục và đọc thăm dò**, không phải “đọc thử rồi nuốt dữ liệu” hoặc chờ blocking tới khi socket có đủ byte.
+This lesson belongs to the **ByteBuf** chapter of module **RUNTIME_NETWORK_ENGINE_NETTY**, aimed at building asynchronous TCP/UDP clients and servers, understanding `EventLoop`, `ChannelPipeline`, codecs, reference counting, backpressure, TLS, and testing with `EmbeddedChannel`. The central topic is **marking, restoring indices, and peeking reads**, not "trying to read and swallowing data" or blocking until the socket has enough bytes.
 
-Sau bài học, bạn sẽ biết lựa chọn giữa `read*()`, `get*()` và mark/reset; viết bộ phân tích frame không ăn mất dữ liệu khi input chưa đủ; xử lý input lỗi một cách an toàn; và tự kiểm tra hành vi bằng các test có thể lặp lại.
+After this lesson, you will know how to choose among `read*()`, `get*()`, and mark/reset; write frame parsers that do not lose data when input is incomplete; handle malformed input safely; and verify behavior with repeatable tests.
 
-## 2. Bốn vùng quan trọng trong ByteBuf
+## 2. Four Important Regions in ByteBuf
 
-`ByteBuf` có hai chỉ mục thường trực là `readerIndex` và `writerIndex`, cùng một `capacity`. Quan hệ hợp lệ:
+`ByteBuf` has two persistent indices, `readerIndex` and `writerIndex`, along with a `capacity`. Valid relationship:
 
 \[
 0 \leq \text{readerIndex} \leq \text{writerIndex} \leq \text{capacity}
 \]
 
-Một buffer có thể được nhìn như sau:
+A buffer can be visualized as follows:
 
 ```text
                    ByteBuf (capacity = 12 bytes)
        0          3                    8              12
        |----------|--------------------|---------------|
-       | đã đọc   |   đọc được         | còn chỗ ghi   |
+       | read     |   readable         | writable      |
        |----------|--------------------|---------------|
                   ^                    ^
              readerIndex=3       writerIndex=8
@@ -51,18 +51,18 @@ readableBytes() = writerIndex - readerIndex = 5
 writableBytes() = capacity - writerIndex = 4
 ```
 
-| Thành phần | Ý nghĩa | Cách thay đổi thường gặp |
+| Component | Meaning | Common ways it changes |
 | --- | --- | --- |
-| `readerIndex()` | Điểm đọc tiếp theo. | `read*()`, `skipBytes()`, `readerIndex(newIndex)`, `resetReaderIndex()`. |
-| `writerIndex()` | Điểm sau byte cuối cùng đã được ghi vào vùng logic. | `write*()`, `writerIndex(newIndex)`, `resetWriterIndex()`. |
-| `capacity()` | Dung lượng có thể truy cập theo kiểu địa chỉ tuyệt đối của buffer. | Có thể khác nhau giữa buffer mở rộng, fixed-size, slice. |
-| `readableBytes()` | Số byte logic còn để đọc: `writerIndex - readerIndex`. | Giảm khi đọc, tăng khi ghi thêm hoặc di chuyển chỉ mục. |
-| `writableBytes()` | Khoảng chưa được sử dụng sau `writerIndex`. | Giảm khi ghi, có thể tăng sau grow/clear/đổi chỉ mục. |
-| `maxCapacity()` | Giới hạn capacity theo đối tượng/cấu hình buffer. | Không phải giới hạn frame/protocol mặc định. |
+| `readerIndex()` | Next read position. | `read*()`, `skipBytes()`, `readerIndex(newIndex)`, `resetReaderIndex()`. |
+| `writerIndex()` | Index after the last byte written into the logical region. | `write*()`, `writerIndex(newIndex)`, `resetWriterIndex()`. |
+| `capacity()` | Addressable capacity of the buffer for absolute indexing. | May vary across expandable, fixed-size, or slice buffers. |
+| `readableBytes()` | Logical bytes remaining to read: `writerIndex - readerIndex`. | Decreases when reading; increases when writing more or adjusting indices. |
+| `writableBytes()` | Unused space after `writerIndex`. | Decreases when writing; may increase after grow/clear/index adjustment. |
+| `maxCapacity()` | Capacity limit for the buffer object/configuration. | Not a default frame/protocol limit. |
 
-Các lệnh `readByte()`, `readShort()`, `readInt()` thường làm `readerIndex` tiến lên tương ứng 1, 2, 4 byte. Các lệnh `write*()` tiến `writerIndex`. Ngược lại, các lệnh `get*()` và `set*()` sử dụng **chỉ số tuyệt đối** và không di chuyển `readerIndex/writerIndex` tương ứng.
+Commands like `readByte()`, `readShort()`, and `readInt()` normally advance `readerIndex` by 1, 2, or 4 bytes respectively. Commands like `write*()` advance `writerIndex`. Conversely, `get*()` and `set*()` use **absolute indices** and do not move `readerIndex`/`writerIndex`.
 
-### 2.1. Ví dụ ngắn về việc chỉ mục di chuyển
+### 2.1. Short Example of Index Movement
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -74,7 +74,7 @@ try {
     buf.writeByte(0x22);
     buf.writeByte(0x33);
 
-    // Sau write: readerIndex = 0, writerIndex = 3.
+    // After write: readerIndex = 0, writerIndex = 3.
     assert buf.readerIndex() == 0;
     assert buf.writerIndex() == 3;
     assert buf.readableBytes() == 3;
@@ -86,23 +86,23 @@ try {
 
     int peek = buf.getUnsignedByte(buf.readerIndex()); // 0x22
     assert peek == 0x22;
-    assert buf.readerIndex() == 1; // get không tiêu thụ.
+    assert buf.readerIndex() == 1; // get does not consume.
 } finally {
-    buf.release(); // Vì ví dụ tự cấp phát buffer.
+    buf.release(); // Because this example allocated the buffer itself.
 }
 ```
 
-**Đừng nhầm “đã đọc” với “dữ liệu bị xóa”.** Di chuyển `readerIndex` không xóa các byte ở vùng trước nó. `clear()` đặt reader/writer index về 0 để **tái sử dụng logic** vùng nhớ; nó không phải thao tác xóa dữ liệu bí mật.
+**Do not confuse "read" with "erased".** Advancing `readerIndex` does not erase bytes preceding it. `clear()` resets reader/writer indices to 0 for **logical reuse** of memory; it is not an operation for erasing secrets.
 
-## 3. Đánh dấu và khôi phục chỉ mục đọc
+## 3. Marking and Restoring the Read Index
 
-### 3.1. `markReaderIndex()` / `resetReaderIndex()` làm gì?
+### 3.1. What Do `markReaderIndex()` / `resetReaderIndex()` Do?
 
-Hai phương thức này làm việc với **một checkpoint của readerIndex trên chính ByteBuf đó**:
+These two methods operate on **a single `readerIndex` checkpoint on that `ByteBuf`**:
 
-- `buf.markReaderIndex()`: lưu giá trị `readerIndex` hiện tại thành *marked reader index*.
-- Các lời gọi `read*()` hoặc `skipBytes()` sau đó có thể làm readerIndex tiến lên.
-- `buf.resetReaderIndex()`: đưa `readerIndex` về vị trí đã đánh dấu, **nếu vị trí ấy vẫn hợp lệ với trạng thái hiện tại của buffer**.
+- `buf.markReaderIndex()`: saves the current `readerIndex` as the *marked reader index*.
+- Subsequent `read*()` or `skipBytes()` calls may advance `readerIndex`.
+- `buf.resetReaderIndex()`: restores `readerIndex` to the marked position, **provided that position is still valid for the buffer's current state**.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -127,29 +127,29 @@ try {
 }
 ```
 
-Lệnh reset **không đọc thêm dữ liệu từ mạng**. Nó chỉ đổi một con số: vị trí sẽ được đọc tiếp ở **cùng vùng byte**. Nhờ vậy, parser có thể thử đọc header rồi quay lại nếu payload chưa đủ.
+Resetting **does not read additional data from the network**. It only changes a single number: the next read offset within the **same byte region**. Thus, a parser can try reading a header and roll back if the payload is still incomplete.
 
-### 3.2. Một ByteBuf chỉ có một reader mark tại một thời điểm
+### 3.2. A ByteBuf Has Only One Reader Mark at a Time
 
-Gọi `markReaderIndex()` lần nữa sẽ **ghi đè checkpoint reader trước đó**:
+Calling `markReaderIndex()` again **overwrites the previous reader checkpoint**:
 
 ```text
 readerIndex = 0
 markReaderIndex()     -> mark = 0
 readByte()            -> reader = 1
-markReaderIndex()     -> mark = 1  (mark=0 không còn)
+markReaderIndex()     -> mark = 1  (mark=0 is gone)
 readByte()            -> reader = 2
 resetReaderIndex()    -> reader = 1
 ```
 
-Vì vậy mark/reset **không phải stack checkpoint lồng nhau**. Nếu parser nhiều tầng cùng gọi `markReaderIndex()` trên một buffer, parser bên trong có thể ghi đè mark của parser bên ngoài. Khi cần nhiều checkpoint, hãy lưu các vị trí vào **biến cục bộ** rõ ràng và khôi phục bằng `readerIndex(savedIndex)` sau khi kiểm tra bất biến.
+Therefore, mark/reset **is not a nested checkpoint stack**. If multi-layer parsers both call `markReaderIndex()` on the same buffer, the inner parser can overwrite the outer parser's mark. When multiple checkpoints are needed, save positions in explicit **local variables** and restore with `readerIndex(savedIndex)` after checking invariants.
 
-Ví dụ:
+Example:
 
 ```java
 int frameStart = buf.readerIndex();
 try {
-    // Chỉ tiến readerIndex sau khi đã kiểm tra đủ byte cần thiết.
+    // Only advance readerIndex after confirming enough bytes are present.
     // ...
 } finally {
     if (needRollback) {
@@ -158,29 +158,29 @@ try {
 }
 ```
 
-Đây là snippet minh họa: biến `needRollback` và các bước parse do ứng dụng xác định. **Không cố reset một saved index đã vượt `writerIndex` hiện tại** sau khi buffer bị clear/compact/thay đổi cấu trúc.
+This is an illustrative snippet: `needRollback` and parsing steps are defined by the application. **Never try to reset a saved index that now exceeds the current `writerIndex`** after the buffer has been cleared, compacted, or restructured.
 
-### 3.3. Reset khi nào, commit khi nào?
+### 3.3. When to Reset, When to Commit?
 
-Một mô hình an toàn là:
+A safe model is:
 
-1. Đặt mark **ngay trước khi đọc phần có thể chưa hoàn chỉnh**.
-2. Kiểm tra có đủ byte cho những trường kích thước cố định.
-3. Nếu đọc được header, kiểm tra giá trị hợp lệ và giới hạn.
-4. Nếu payload chưa đủ, gọi `resetReaderIndex()` rồi **trả quyền điều khiển** để lần nhận tiếp xử lý tiếp.
-5. Nếu hoàn tất, đọc payload và **không reset**: readerIndex tiến qua toàn bộ frame.
+1. Place the mark **right before reading a potentially incomplete section**.
+2. Verify sufficient bytes exist for fixed-size fields.
+3. Once the header is read, validate its value and bounds.
+4. If the payload is insufficient, call `resetReaderIndex()` and **return control** so the next receive can resume.
+5. Once complete, read the payload and **do not reset**: `readerIndex` advances past the entire frame.
 
-Lưu ý: **input lỗi khác input chưa đủ**. Với frame length âm hoặc vượt giới hạn, không nên reset rồi đợi mãi. Phải báo lỗi protocol và đóng hoặc loại bỏ kết nối theo chính sách.
+Note: **malformed input is different from incomplete input**. For a negative or over-limit frame length, do not reset and wait forever. You must raise a protocol error and close or drop the connection per policy.
 
-## 4. Đánh dấu và khôi phục chỉ mục ghi
+## 4. Marking and Restoring the Write Index
 
 ### 4.1. `markWriterIndex()` / `resetWriterIndex()`
 
-`ByteBuf` còn có checkpoint độc lập cho phía ghi:
+`ByteBuf` also has an independent checkpoint for the write side:
 
-- `markWriterIndex()` lưu `writerIndex` hiện tại.
-- `write*()` tăng writerIndex khi ghi dữ liệu.
-- `resetWriterIndex()` trả writerIndex về vị trí đã mark, **nếu không vi phạm `readerIndex <= writerIndex`**.
+- `markWriterIndex()` saves the current `writerIndex`.
+- `write*()` advances `writerIndex` as data is written.
+- `resetWriterIndex()` restores `writerIndex` to the marked position, **as long as it does not violate `readerIndex <= writerIndex`**.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -197,7 +197,7 @@ try {
     buf.resetWriterIndex();    // writerIndex = 1
     assert buf.readableBytes() == 1;
 
-    buf.writeByte(0x44);       // 'D', ghi đè vị trí index 1
+    buf.writeByte(0x44);       // 'D', overwrites position index 1
     assert buf.readableBytes() == 2;
     assert buf.readUnsignedByte() == 0x41;
     assert buf.readUnsignedByte() == 0x44;
@@ -206,13 +206,13 @@ try {
 }
 ```
 
-**Điểm then chốt:** khôi phục writerIndex chỉ **rollback phần nhìn thấy được qua các chỉ mục logic**, **không xóa byte đã từng ghi trong bộ nhớ**. Các byte cũ có thể vẫn tồn tại trong capacity cho đến khi bị ghi đè. Không sử dụng thao tác này làm cơ chế xóa dữ liệu nhạy cảm.
+**Key point:** restoring `writerIndex` only **rolls back what is visible through the logical indices**; it **does not erase bytes already written in memory**. Old bytes can remain inside `capacity` until overwritten. Never use this operation as a mechanism to scrub sensitive data.
 
-### 4.2. Mark writer không rollback một write đã phát ra socket
+### 4.2. Writer Mark Does Not Roll Back a Write Already Sent to the Socket
 
-Nếu bạn đã gọi `ctx.writeAndFlush(msg)`, việc `resetWriterIndex()` trên một buffer khác **không thể thu hồi dữ liệu đã đi vào outbound pipeline**, cũng không hủy callback/future hay side effect mạng. Writer mark chỉ có ý nghĩa **trước khi chuyển ownership** của message, khi ứng dụng còn đang xây dựng dữ liệu cục bộ.
+Once you have called `ctx.writeAndFlush(msg)`, calling `resetWriterIndex()` on another buffer **cannot recall data that has entered the outbound pipeline**, nor can it cancel callbacks/futures or network side effects. A writer mark is only meaningful **before transferring ownership** of the message, while the application is still assembling local data.
 
-Ví dụ tạo frame length-prefixed theo kiểu **dự phòng chỗ ghi header**:
+Example of building a length-prefixed frame by **reserving space for the header**:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -222,95 +222,95 @@ ByteBuf frame = ctx.alloc().buffer(); // ctx: ChannelHandlerContext
 boolean transferred = false;
 try {
     int headerIndex = frame.writerIndex();
-    frame.writeInt(0); // Chừa 4 byte header, writerIndex tiến lên 4.
+    frame.writeInt(0); // Reserve 4 header bytes; writerIndex advances by 4.
 
     int payloadStart = frame.writerIndex();
     frame.writeCharSequence("hello", StandardCharsets.UTF_8);
     int payloadLength = frame.writerIndex() - payloadStart;
 
-    // setInt thay byte ở vị trí tuyệt đối, không đổi writerIndex.
+    // setInt replaces bytes at an absolute index without moving writerIndex.
     frame.setInt(headerIndex, payloadLength);
 
-    ctx.writeAndFlush(frame); // Chuyển ownership cho outbound.
+    ctx.writeAndFlush(frame); // Transfer ownership to outbound.
     transferred = true;
 } finally {
     if (!transferred) {
-        frame.release(); // Nếu chưa chuyển ownership.
+        frame.release(); // If ownership was not transferred.
     }
 }
 ```
 
-Mẫu này thường **đơn giản hơn** dùng writer mark khi cần điền header sau khi biết độ dài. Nếu muốn gửi nhiều frame, lưu từng buffer và xử lý ownership, giới hạn kích thước, lỗi encode và backpressure. Trong ứng dụng production phải bảo đảm nhánh exception khi submit write được xử lý rõ ràng; ví dụ trên chỉ nhằm giải thích vai trò của `setInt` và writerIndex.
+This pattern is usually **simpler** than using a writer mark when you need to backfill a header after knowing the length. To send multiple frames, store separate buffers and handle ownership, size limits, encoding errors, and backpressure. Production applications must ensure exception branches during write submission are handled cleanly; the example above merely illustrates the role of `setInt` and `writerIndex`.
 
-### 4.3. Khôi phục writerIndex có điều kiện
+### 4.3. Conditional Restoration of writerIndex
 
-Nếu readerIndex đã vượt vị trí marked writer, Netty không cho giảm writerIndex xuống dưới readerIndex. Ví dụ bạn mark writer lúc chỉ có 1 byte, sau đó ghi thêm, đọc quá byte đầu tiên rồi reset writer: thao tác có thể ném lỗi do vi phạm bất biến.
+If `readerIndex` has already passed the marked writer position, Netty will not permit lowering `writerIndex` below `readerIndex`. For instance, if you mark writer when only 1 byte exists, write more, read past the first byte, and then reset writer, the operation can throw an error for violating the invariant.
 
-Với một encoder dùng writer mark, quy trình nên là **ghi dự phòng → xác nhận dữ liệu hợp lệ → commit**, trước khi một consumer khác có thể đọc và di chuyển readerIndex.
+In an encoder using a writer mark, the flow should be **write speculatively → verify data validity → commit**, before any consumer can read and advance `readerIndex`.
 
-## 5. Đọc thăm dò: `get*()` khác `read*()`
+## 5. Peeking Reads: `get*()` vs. `read*()`
 
-### 5.1. `get*()` nhìn tại một vị trí, không tiêu thụ
+### 5.1. `get*()` Inspects at a Position Without Consuming
 
-Nếu chỉ cần xem các byte sắp tới để quyết định một nhánh xử lý, phương thức `get*` thường tốt hơn việc `read*` rồi reset:
+If you only need to inspect upcoming bytes to choose a processing branch, `get*` methods are often cleaner than `read*` followed by reset:
 
 ```java
-// Chỉ đọc header nếu ít nhất 4 byte đã có trong vùng readable.
+// Only read header if at least 4 bytes exist in the readable region.
 if (buf.readableBytes() >= 4) {
     int candidateLength = buf.getInt(buf.readerIndex());
-    // readerIndex không đổi.
+    // readerIndex unchanged.
 }
 ```
 
-Ngược lại:
+Conversely:
 
 ```java
 buf.markReaderIndex();
-int candidateLength = buf.readInt(); // readerIndex tăng 4.
-buf.resetReaderIndex();              // Quay lại readerIndex cũ.
+int candidateLength = buf.readInt(); // readerIndex advances by 4.
+buf.resetReaderIndex();              // Return to old readerIndex.
 ```
 
-Cả hai có thể đọc cùng giá trị khi input đủ, nhưng cách thứ nhất không cần thay đổi state đọc.
+Both read the same value when sufficient input is present, but the first approach avoids mutating read state.
 
-| Phương thức | Tham chiếu vị trí | Dịch readerIndex? | Dùng khi |
+| Method | Position reference | Advances `readerIndex`? | Use when |
 | --- | --- | --- | --- |
-| `readByte()` / `readUnsignedByte()` | Reader hiện tại | Có, 1 byte | Quyết định **tiêu thụ** byte. |
-| `readShort()` / `readInt()` | Reader hiện tại | Có, 2/4 byte | Parse trường cố định khi đã đủ. |
-| `readBytes(dst)` | Reader hiện tại | Có theo số byte | Chép phần dữ liệu và **tiêu thụ**. |
-| `skipBytes(n)` | Reader hiện tại | Có, `n` byte | Bỏ qua phần dữ liệu đã validate. |
-| `getByte(index)` / `getUnsignedByte(index)` | Chỉ số tuyệt đối | Không | Xem trước 1 byte. |
-| `getUnsignedShort(index)` / `getInt(index)` | Chỉ số tuyệt đối | Không | Xem trước một header. |
-| `getBytes(index, dst)` | Chỉ số tuyệt đối | Không | Copy dữ liệu để parse mà không tiêu thụ. |
-| `setInt(index, value)` | Chỉ số tuyệt đối | Không đổi writerIndex | Điền header đã dự phòng. |
-| `readSlice(n)` / `readRetainedSlice(n)` | Reader hiện tại | Có, `n` byte | Tách message sau khi xác định đủ dữ liệu. |
+| `readByte()` / `readUnsignedByte()` | Current reader | Yes, 1 byte | Deciding to **consume** the byte. |
+| `readShort()` / `readInt()` | Current reader | Yes, 2/4 bytes | Parsing fixed fields once complete. |
+| `readBytes(dst)` | Current reader | Yes, by byte count | Copying data and **consuming** it. |
+| `skipBytes(n)` | Current reader | Yes, `n` bytes | Skipping validated data. |
+| `getByte(index)` / `getUnsignedByte(index)` | Absolute index | No | Peeking at 1 byte. |
+| `getUnsignedShort(index)` / `getInt(index)` | Absolute index | No | Peeking at a header. |
+| `getBytes(index, dst)` | Absolute index | No | Copying data to parse without consuming. |
+| `setInt(index, value)` | Absolute index | Does not change `writerIndex` | Backfilling a reserved header. |
+| `readSlice(n)` / `readRetainedSlice(n)` | Current reader | Yes, `n` bytes | Extracting a message after confirming enough data. |
 
-**Phân biệt:** `readRetainedSlice(n)` vừa dịch readerIndex vừa tạo view **giữ thêm reference**. `getInt(index)` không dịch readerIndex nhưng **vẫn yêu cầu index hợp lệ**.
+**Distinction:** `readRetainedSlice(n)` both advances `readerIndex` and creates a view **holding an additional reference**. `getInt(index)` does not advance `readerIndex` yet **still requires a valid index**.
 
-### 5.2. Không được đọc vượt vùng readable chỉ vì capacity còn lớn
+### 5.2. Never Read Past the Readable Region Just Because Capacity Is Large
 
-Một bẫy tinh vi: nhiều phương thức `get*` kiểm tra **index theo vùng capacity**, không có nghĩa những byte tại đó đã thuộc vùng dữ liệu được writer “xuất bản”. Đọc các byte sau `writerIndex` có thể thấy dữ liệu cũ/chưa có ý nghĩa.
+A subtle trap: many `get*` methods check the **index against `capacity`**, which does not mean the bytes at that location belong to data "published" by the writer. Reading bytes past `writerIndex` can observe stale or meaningless data.
 
-Vì vậy, **trước khi peek**, phải kiểm tra phần muốn đọc nằm trong `[readerIndex, writerIndex)`:
+Therefore, **before peeking**, verify that the target range lies inside `[readerIndex, writerIndex)`:
 
 ```java
 int start = buf.readerIndex();
 
-// ĐÚNG: ít nhất 4 byte thực sự đã có để đọc.
+// RIGHT: at least 4 bytes actually exist to read.
 if (buf.readableBytes() >= 4) {
     int length = buf.getInt(start);
 }
 
-// SAI: capacity >= 4 không bảo đảm đã có 4 byte mới từ socket.
+// WRONG: capacity >= 4 does not guarantee 4 new bytes arrived from the socket.
 if (buf.capacity() >= 4) {
-    // int unsafeLength = buf.getInt(start);  // Không làm thế.
+    // int unsafeLength = buf.getInt(start);  // Do not do this.
 }
 ```
 
-Bất kể dùng heap/direct/pooled `ByteBuf`, code phải coi byte chưa nằm trong vùng readable là **không thuộc message hợp lệ**. Không dùng `capacity()` thay cho `readableBytes()`.
+Regardless of whether using heap, direct, or pooled `ByteBuf`, code must treat bytes outside the readable region as **not belonging to a valid message**. Never use `capacity()` in place of `readableBytes()`.
 
-### 5.3. Đọc số không dấu và endianness
+### 5.3. Reading Unsigned Numbers and Endianness
 
-Các giao thức thường mã hóa các trường length/version dưới dạng unsigned:
+Protocols often encode length/version fields as unsigned values:
 
 ```java
 if (buf.isReadable(2)) {
@@ -319,13 +319,13 @@ if (buf.isReadable(2)) {
 }
 ```
 
-`readByte()` trả về kiểu `byte` có dấu; nếu giá trị là `0xFF`, Java biểu diễn thành -1. `readUnsignedByte()`/`getUnsignedByte()` trả về giá trị 0–255 trong `short`/`int` tùy API. Với length 2 byte, `getUnsignedShort()` đưa ra dải 0–65.535.
+`readByte()` returns a signed `byte`; if the bit pattern is `0xFF`, Java represents it as `-1`. `readUnsignedByte()`/`getUnsignedByte()` return values 0–255 in a `short`/`int` depending on the API. For 2-byte lengths, `getUnsignedShort()` yields the 0–65,535 range.
 
-`ByteBuf` mặc định theo **big-endian** cho các phương thức như `readInt()`/`getInt()` trong các trường hợp thông dụng; nếu protocol little-endian, dùng các biến thể `readIntLE()`/`getIntLE()` hoặc cách cấu hình byte order tương ứng. Sender/receiver không đồng ý endianness sẽ khiến độ dài bị diễn giải sai, có thể dẫn đến yêu cầu cấp phát khổng lồ hoặc parse frame lỗi.
+`ByteBuf` defaults to **big-endian** for methods like `readInt()`/`getInt()` in common usage; if the protocol is little-endian, use variants like `readIntLE()`/`getIntLE()` or configure byte order accordingly. Sender and receiver disagreeing on endianness causes lengths to be misread, potentially triggering huge allocation requests or frame-parsing failures.
 
-## 6. Một parser dùng mark/reset cho frame chưa đầy đủ
+## 6. A Parser Using mark/reset for Incomplete Frames
 
-Giả sử frame có 4 byte độ dài có dấu, theo big-endian, tối đa 1 MiB payload:
+Suppose frames have a 4-byte signed big-endian length, with at most 1 MiB payload:
 
 ```text
 [ 4-byte payloadLength ][ payloadLength bytes ]
@@ -334,22 +334,22 @@ Frame "hi":
 00 00 00 02 68 69
 ```
 
-Một lần gọi parse chỉ có thể hoàn tất **khi cả header và payload đã có**. Code minh họa quy tắc, giả sử input là buffer **tích lũy** (cumulation) chứa byte từ những lần đọc trước:
+A parse attempt can complete **only when both header and payload have arrived**. The code illustrates the rule, assuming the input is a **cumulation** buffer holding bytes from prior reads:
 
 ```java
 import io.netty.buffer.ByteBuf;
 import io.netty.handler.codec.CorruptedFrameException;
 
-// Trong một parser được gọi trên buffer đang tích lũy input.
+// Inside a parser invoked on a buffer accumulating input.
 private static final int MAX_PAYLOAD = 1024 * 1024;
 
 private static ByteBuf tryDecodeOneFrame(ByteBuf in) {
     if (in.readableBytes() < Integer.BYTES) {
-        return null; // Header chưa đủ, chưa hề dịch readerIndex.
+        return null; // Header incomplete; readerIndex not moved at all.
     }
 
-    in.markReaderIndex(); // Nhớ đầu frame.
-    int length = in.readInt(); // Đã đọc 4 byte header.
+    in.markReaderIndex(); // Remember start of frame.
+    int length = in.readInt(); // Read 4-byte header.
 
     if (length < 0 || length > MAX_PAYLOAD) {
         throw new CorruptedFrameException(
@@ -357,68 +357,68 @@ private static ByteBuf tryDecodeOneFrame(ByteBuf in) {
     }
 
     if (in.readableBytes() < length) {
-        in.resetReaderIndex(); // Header phải được parse lại lần sau.
+        in.resetReaderIndex(); // Header must be parsed again next time.
         return null;
     }
 
-    // Đã đủ: hoàn tất frame, không reset readerIndex.
-    // Caller nhận một reference riêng và phải release khi xong.
+    // Complete: finish frame, do not reset readerIndex.
+    // Caller receives a separate reference and must release when done.
     return in.readRetainedSlice(length);
 }
 ```
 
-**Tại sao phải reset khi payload chưa đủ?** Sau `readInt()`, readerIndex đã tăng 4. Nếu không reset, vòng gọi kế tiếp có thể parse 4 byte payload đầu thành length, làm hỏng đồng bộ frame.
+**Why reset when the payload is short?** After `readInt()`, `readerIndex` advanced by 4. Without resetting, the next invocation would parse the first 4 payload bytes as the length, breaking frame synchronization.
 
-**Tại sao không reset khi length lỗi?** Vì đây không phải tình huống “thiếu input”. Nếu reset rồi đợi tiếp, cùng header độc hại vẫn ở đầu buffer và parser có thể lặp lại vô hạn. Cần fail protocol, đóng kết nối hoặc chuyển trạng thái theo chính sách rõ ràng.
+**Why not reset when `length` is invalid?** Because that is not an "insufficient input" condition. Resetting and waiting would leave the same malicious header at the front of the buffer, potentially looping forever. You must fail the protocol, close the connection, or transition state per explicit policy.
 
-**Giới hạn quan trọng của snippet:** `ByteBuf` phải thực sự chứa dữ liệu **tích lũy** qua nhiều lần nhận. Nếu mỗi lần network read đưa một `ByteBuf` riêng rồi giải phóng ngay, reset trên buffer cũ không khiến các chunk tự ghép lại. Trong Netty hãy dùng `ByteToMessageDecoder` hoặc một framing decoder được thiết kế cho việc tích lũy.
+**Important limitation of the snippet:** `ByteBuf` must genuinely hold data **accumulated** across multiple receives. If each network read produces a separate `ByteBuf` that is immediately released, resetting on an old buffer will not stitch chunks together. In Netty, use `ByteToMessageDecoder` or a framing decoder built for accumulation.
 
-### 6.1. Từng đợt nhận diễn biến thế nào?
+### 6.1. How Do Successive Receives Progress?
 
-Cho frame `00 00 00 05 68 65 6C 6C 6F`:
+For the frame `00 00 00 05 68 65 6C 6C 6F`:
 
-| Lần gọi decode | Số byte readable lúc vào | Diễn biến | ReaderIndex sau xử lý (tương đối) |
+| `decode` call | Readable bytes on entry | Progression | `readerIndex` afterward (relative) |
 | --- | ---: | --- | --- |
-| #1: `00 00` | 2 | Không đủ header, return. | 0 |
-| #2: thêm `00 05 68 65` | 6 | Đọc length = 5; payload hiện có 2/5 byte; reset. | 0 |
-| #3: thêm `6C 6C 6F` | 9 | Đọc length = 5 và payload 5 byte; xuất frame. | 9 |
-| #4: có một frame mới | Theo input mới | Bắt đầu parse từ readerIndex hiện tại. | Tùy số frame tiêu thụ |
+| #1: `00 00` | 2 | Insufficient header, return. | 0 |
+| #2: add `00 05 68 65` | 6 | Read length = 5; payload currently 2/5 bytes; reset. | 0 |
+| #3: add `6C 6C 6F` | 9 | Read length = 5 and 5 payload bytes; emit frame. | 9 |
+| #4: new frame arrives | Per new input | Begin parsing from current `readerIndex`. | Depends on frames consumed |
 
-Các index ở đây là **vị trí logic tương đối trong buffer tích lũy**, không phải offset tuyệt đối suốt vòng đời kết nối. Netty có thể thay/copy/compact cumulation giữa các lần gọi decode.
+These indices are **relative logical positions inside the cumulation buffer**, not absolute offsets over the entire connection lifetime. Netty may replace, copy, or compact cumulation between `decode` invocations.
 
-### 6.2. Cây quyết định: thiếu dữ liệu thì khôi phục, sai dữ liệu thì báo lỗi
+### 6.2. Decision Tree: Restore on Short Data, Fail on Invalid Data
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu decode"] --> B{"Có đủ 4 byte header?"}
-    B -->|Không| R0["Return, chưa tiêu thụ"]
-    B -->|Có| C["markReaderIndex; readInt length"]
-    C --> D{"Length hợp lệ?"}
-    D -->|Không| X["Ném CorruptedFrameException"]
-    D -->|Có| E{"Đủ length byte payload?"}
-    E -->|Không| R1["resetReaderIndex; return"]
-    E -->|Có| F["readRetainedSlice(length); out.add(frame)"]
-    F --> G["Commit readerIndex, tiếp tục xử lý"]
+    A["Start decode"] --> B{"At least 4 header bytes?"}
+    B -->|No| R0["Return, nothing consumed"]
+    B -->|Yes| C["markReaderIndex; readInt length"]
+    C --> D{"Length valid?"}
+    D -->|No| X["Throw CorruptedFrameException"]
+    D -->|Yes| E{"At least length payload bytes?"}
+    E -->|No| R1["resetReaderIndex; return"]
+    E -->|Yes| F["readRetainedSlice(length); out.add(frame)"]
+    F --> G["Commit readerIndex, continue processing"]
 ```
 
-Sự khác nhau giữa nhánh **incomplete** và **malformed** rất quan trọng: nhánh thiếu dữ liệu giữ lại header và chờ thêm byte; nhánh lỗi không được retry vô hạn cùng một header sai.
+The distinction between the **incomplete** branch and the **malformed** branch is critical: the incomplete branch preserves the header and awaits more bytes; the error branch must never infinitely retry the same invalid header.
 
-## 7. ByteToMessageDecoder: kết hợp mark/reset và tích lũy TCP
+## 7. ByteToMessageDecoder: Combining mark/reset and TCP Cumulation
 
-### 7.1. Vì sao nên dùng decoder thay vì tự xử lý từng channelRead?
+### 7.1. Why Use a Decoder Instead of Handling Each channelRead Manually?
 
-`ByteToMessageDecoder` được thiết kế để nhận các mảnh `ByteBuf` inbound, tích lũy chúng theo chính sách của Netty và gọi `decode(ctx, in, out)` khi có thể tạo message. Nó giúp tránh các lỗi khi tự ghép từng TCP chunk.
+`ByteToMessageDecoder` is designed to accept inbound `ByteBuf` fragments, accumulate them according to Netty's policy, and invoke `decode(ctx, in, out)` when messages may be ready. It helps avoid bugs from manually stitching TCP chunks together.
 
-Bên trong `decode`:
+Inside `decode`:
 
-- **Đủ một frame:** tiêu thụ byte và `out.add(frame)` để chuyển message đến handler sau.
-- **Chưa đủ một frame:** không thay đổi phần input chưa hoàn chỉnh (hoặc khôi phục readerIndex về đầu frame) rồi return.
-- **Dữ liệu lỗi:** ném `CorruptedFrameException` hoặc ngoại lệ decoder thích hợp để ứng dụng đóng/khoanh vùng lỗi.
-- **Nhiều frame đã có sẵn:** decoder có thể được Netty gọi tiếp để xuất các frame còn lại theo contract; phải bảo đảm mỗi lần tạo message đều có tiến triển hữu hạn.
+- **Complete frame available:** consume the bytes and call `out.add(frame)` to pass the message downstream.
+- **Incomplete frame:** leave incomplete input unconsumed (or restore `readerIndex` to the frame start) and return.
+- **Corrupt data:** throw `CorruptedFrameException` or an appropriate decoder exception so the application can close or isolate the error.
+- **Multiple frames present:** Netty may invoke the decoder repeatedly to emit remaining frames per contract; ensure every emitted message makes finite progress.
 
-### 7.2. Ví dụ decoder đầy đủ
+### 7.2. Complete Decoder Example
 
-Ví dụ này dùng API Netty 4.1.x quen thuộc:
+This example uses the familiar Netty 4.1.x API:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -440,47 +440,47 @@ public final class ProbeFrameDecoder extends ByteToMessageDecoder {
             List<Object> out) {
 
         if (in.readableBytes() < HEADER_SIZE) {
-            // Không đọc một header dở dang.
+            // Do not read a partial header.
             return;
         }
 
-        // Checkpoint đầu frame: nếu chưa đủ payload, phải quay lại.
+        // Checkpoint start of frame: if payload is short, roll back.
         in.markReaderIndex();
 
-        int length = in.readInt(); // Header 4 byte, big-endian.
+        int length = in.readInt(); // 4-byte big-endian header.
 
         if (length < 0 || length > MAX_PAYLOAD) {
-            // Lỗi protocol, không phải một frame thiếu dữ liệu.
+            // Protocol error, not an incomplete frame.
             throw new CorruptedFrameException(
                 "Invalid payload length: " + length);
         }
 
         if (in.readableBytes() < length) {
-            // Đã đọc header nhưng payload chưa đủ.
+            // Header was read, but payload is incomplete.
             in.resetReaderIndex();
             return;
         }
 
-        // Header và payload đã đầy đủ: commit readerIndex.
-        // Tạo retained slice: downstream có ownership rõ ràng.
+        // Header and payload complete: commit readerIndex.
+        // Create retained slice: downstream has explicit ownership.
         out.add(in.readRetainedSlice(length));
     }
 }
 ```
 
-**Giải thích mã:**
+**Code walkthrough:**
 
-1. Kiểm tra `readableBytes() >= 4` trước `readInt()` để không xử lý input dở dang như exception bình thường.
-2. Đặt mark ngay trước header; nếu payload chưa đủ, `resetReaderIndex()` đưa về đầu frame.
-3. `MAX_PAYLOAD` chặn length âm, length quá lớn trước khi parse payload; các giới hạn read timeout, lượng buffer đang tích lũy và số connection cũng cần được tính riêng.
-4. `readRetainedSlice(length)` tạo view chia sẻ bộ nhớ và **tăng reference count** để message phát ra có lifetime hợp lệ sau khi decoder tiếp tục quản lý cumulation.
-5. Khi handler phía sau tiêu thụ frame bằng `SimpleChannelInboundHandler<ByteBuf>` mặc định, nó auto-release frame. Nếu giữ frame cho task khác, phải giữ thêm ownership riêng.
-6. Nếu len = 0, decoder có thể xuất một frame rỗng; việc cho phép hay cấm rỗng là lựa chọn protocol. Nếu không chấp nhận frame rỗng, thêm kiểm tra rõ ràng trước khi xuất.
-7. Khi một payload sai định dạng, ngoại lệ cần được xử lý ở pipeline (ví dụ `exceptionCaught` đóng Channel) để tránh cố parse lại header lỗi.
+1. Check `readableBytes() >= 4` before `readInt()` so partial input is not treated as an ordinary exception.
+2. Mark right before the header; if payload is insufficient, `resetReaderIndex()` returns to the frame start.
+3. `MAX_PAYLOAD` rejects negative or oversized lengths before parsing payload; read timeouts, cumulation byte limits, and connection limits must also be accounted for separately.
+4. `readRetainedSlice(length)` creates a shared-memory view and **increments the reference count** so the emitted message remains valid after the decoder continues managing cumulation.
+5. When a downstream handler consumes the frame with default `SimpleChannelInboundHandler<ByteBuf>`, it auto-releases the frame. If retaining the frame for another task, retain dedicated ownership.
+6. If `length == 0`, the decoder may emit an empty frame; allowing or forbidding empty frames is a protocol choice. If empty frames are disallowed, add an explicit check before emitting.
+7. When a payload is malformed, the exception must be handled in the pipeline (e.g., closing the Channel in `exceptionCaught`) to avoid attempting to re-parse the bad header.
 
-**Lưu ý về hiệu năng:** cài đặt mark/reset như trên có thể parse lại header khi dữ liệu đến nhiều mảnh; với header ngắn, chi phí đó thường nhỏ, nhưng muốn tối ưu nên **đo** theo workload. Không tự kết luận thuật toán dùng mark luôn nhanh hơn các phương thức `get*`.
+**Performance note:** a mark/reset setup like this can re-parse the header when data arrives in many pieces; for short headers that cost is usually small, though optimization decisions should be **measured** under realistic workloads. Never assume mark-based algorithms are automatically faster than `get*` methods.
 
-### 7.3. Lắp vào TCP pipeline
+### 7.3. Installing into a TCP Pipeline
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -502,8 +502,8 @@ ChannelInitializer<SocketChannel> initializer =
                     protected void channelRead0(
                             ChannelHandlerContext ctx,
                             ByteBuf frame) {
-                        // Demo echo: transfer một reference outbound.
-                        // Reference inbound sẽ auto-release sau callback.
+                        // Echo demo: transfer one outbound reference.
+                        // Inbound reference auto-releases after callback.
                         ctx.writeAndFlush(frame.retain())
                            .addListener(
                                ChannelFutureListener.CLOSE_ON_FAILURE);
@@ -513,7 +513,7 @@ ChannelInitializer<SocketChannel> initializer =
                     public void exceptionCaught(
                             ChannelHandlerContext ctx,
                             Throwable cause) {
-                        // Thực tế cần metrics/log hạn chế và chính sách lỗi.
+                        // Production needs bounded metrics/logs and error policy.
                         ctx.close();
                     }
                 }
@@ -522,23 +522,23 @@ ChannelInitializer<SocketChannel> initializer =
     };
 ```
 
-**Cảnh báo về ví dụ echo:** pipeline này **chỉ decode inbound**, chưa thêm encoder length-prefix outbound. `ctx.writeAndFlush(frame.retain())` sẽ gửi **payload thô**, không có 4 byte header, nên **không tương thích** với một client yêu cầu length-prefix cho cả hai chiều. Để có echo đúng giao thức, đặt `LengthFieldPrepender(4)` **phía HEAD** so với business handler:
+**Warning about the echo example:** this pipeline **only decodes inbound** and does not add an outbound length-prefix encoder. `ctx.writeAndFlush(frame.retain())` sends the **raw payload** without a 4-byte header, so it is **incompatible** with a client expecting length prefixes in both directions. For protocol-compliant echo, place `LengthFieldPrepender(4)` **toward HEAD** relative to the business handler:
 
 ```java
-// Trong initChannel, sau decoder và trước handler nghiệp vụ:
+// In initChannel, after the decoder and before the business handler:
 ch.pipeline().addLast(new LengthFieldPrepender(4));
 ```
 
-Khi đó outbound từ handler đi ngược pipeline qua prepender, ghi header và payload. Đừng thêm hai encoder header khác nhau. Khi compile snippet này, import `io.netty.handler.codec.LengthFieldPrepender`.
+Then outbound writes from the handler travel backward through the prepender, writing header and payload. Never add two conflicting header encoders. To compile this snippet, import `io.netty.handler.codec.LengthFieldPrepender`.
 
-### 7.4. Có thể dùng decoder có sẵn thay vì viết tay
+### 7.4. Using a Built-in Decoder Instead of Hand-Rolling
 
-Nếu giao thức đúng kiểu length-prefix, `LengthFieldBasedFrameDecoder` là lựa chọn phổ biến, ví dụ:
+If the protocol uses standard length-prefixing, `LengthFieldBasedFrameDecoder` is a common choice, for example:
 
 ```java
 ch.pipeline().addLast(
     new LengthFieldBasedFrameDecoder(
-        1_048_580, // maxFrameLength: 4 byte header + 1 MiB payload
+        1_048_580, // maxFrameLength: 4-byte header + 1 MiB payload
         0,         // lengthFieldOffset
         4,         // lengthFieldLength
         0,         // lengthAdjustment
@@ -547,11 +547,11 @@ ch.pipeline().addLast(
 );
 ```
 
-Decoder có sẵn xử lý chuyện ghép chunk và frame length theo contract của nó. Viết decoder riêng bằng mark/reset hữu ích khi học cơ chế hoặc khi protocol có header đặc biệt (magic/version/flags/checksum), nhưng không nên lặp lại mã framing thủ công nếu decoder chuẩn đã đáp ứng đầy đủ.
+The built-in decoder handles chunk stitching and frame lengths per its contract. Writing a custom decoder with mark/reset is useful for learning the mechanics or when a protocol has custom headers (magic/version/flags/checksum), but you should not duplicate manual framing code when the standard decoder meets all requirements.
 
-## 8. Cách thay thế: peek header trước, chỉ tiêu thụ khi đủ frame
+## 8. Alternative: Peek Header First, Consume Only When the Full Frame Arrives
 
-Không bắt buộc phải dùng mark/reset. Ta có thể dùng `getInt(readerIndex)` để **đọc thăm dò**, sau đó chỉ dịch readerIndex khi frame đã hoàn chỉnh:
+Using mark/reset is not mandatory. You can use `getInt(readerIndex)` to **peek**, and only advance `readerIndex` once the entire frame is complete:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -573,17 +573,17 @@ public final class PeekFrameDecoder extends ByteToMessageDecoder {
         }
 
         int start = in.readerIndex();
-        int length = in.getInt(start); // Không đổi readerIndex.
+        int length = in.getInt(start); // Does not change readerIndex.
 
         if (length < 0 || length > MAX_PAYLOAD) {
             throw new CorruptedFrameException(
                 "Illegal frame length: " + length);
         }
 
-        // Tránh overflow của HEADER + length bằng cách kiểm tra
-        // hai vế với readableBytes() hiện tại.
+        // Avoid overflow of HEADER + length by subtracting HEADER
+        // from current readableBytes().
         if (in.readableBytes() - HEADER < length) {
-            return; // Reader index vẫn nguyên tại đầu frame.
+            return; // readerIndex remains at the start of the frame.
         }
 
         in.skipBytes(HEADER);           // Commit header.
@@ -592,24 +592,24 @@ public final class PeekFrameDecoder extends ByteToMessageDecoder {
 }
 ```
 
-So sánh:
+Comparison:
 
-| Tiêu chí | Mark/read/reset | Peek/get rồi commit |
+| Criterion | Mark/read/reset | Peek/get then commit |
 | --- | --- | --- |
-| Có di chuyển readerIndex lúc kiểm tra header? | Có, rồi reset nếu thiếu. | Không. |
-| Có lưu checkpoint trong ByteBuf? | Có, qua `markReaderIndex`. | Không cần. |
-| Có nguy cơ bị ghi đè mark nếu parse lồng nhau? | Có, nếu nhiều lớp dùng cùng reader mark. | Không dùng mark nên ít ràng buộc hơn. |
-| Đọc đủ frame rồi tiêu thụ? | Có, khi không reset. | Có, bằng `skipBytes` và `readRetainedSlice`. |
-| Đọc length sai/độc hại cần fail? | Có. | Có. |
-| Có bắt buộc nhanh hơn? | Không. | Không; phải benchmark trong workload thật. |
+| Moves `readerIndex` while checking header? | Yes, then resets if short. | No. |
+| Stores checkpoint inside `ByteBuf`? | Yes, via `markReaderIndex`. | Not needed. |
+| Risk of overwriting mark in nested parsing? | Yes, if multiple layers share reader mark. | No mark used, fewer constraints. |
+| Consumes once full frame arrives? | Yes, by not resetting. | Yes, via `skipBytes` and `readRetainedSlice`. |
+| Fails on invalid/malicious length? | Yes. | Yes. |
+| Guaranteed faster? | No. | No; must benchmark under real workload. |
 
-Trong nhiều bộ parser **chỉ cần xem length ở đầu frame**, peek bằng `getInt()` rất rõ nghĩa: *không thay đổi trạng thái đọc cho đến khi quyết định commit*. Mark/reset phù hợp hơn khi có nhiều trường **đọc tuần tự**, header biến độ dài hoặc cần tạm thăm dò một nhánh parse.
+In many parsers that **only need to inspect a length at the start of the frame**, peeking with `getInt()` is very explicit: *no read state changes until committing*. Mark/reset fits better when multiple **sequential fields**, variable-length headers, or speculative branches are involved.
 
-## 9. Kiểm thử bằng EmbeddedChannel: TCP chia nhỏ và gộp frame
+## 9. Testing with EmbeddedChannel: Split and Coalesced TCP Frames
 
-`EmbeddedChannel` cho phép gửi các chunk `ByteBuf` qua decoder mà không mở socket thật. Ta sẽ kiểm tra rằng **không có output khi frame chưa đủ**, và **có đúng output khi phần còn thiếu đến**.
+`EmbeddedChannel` lets you push `ByteBuf` chunks through a decoder without opening a real socket. We will verify that **no output appears while the frame is incomplete**, and **exact output appears once the remaining bytes arrive**.
 
-### 9.1. Test 1 — chia header và payload qua ba lần nhận
+### 9.1. Test 1 — Splitting Header and Payload Across Three Receives
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -634,12 +634,12 @@ public class ProbeFrameDecoderTest {
                 new byte[] { 0x00, 0x00 }));
             assertNull(ch.readInbound());
 
-            // Hoàn tất header, mới có 2/5 byte payload.
+            // Complete header, only 2/5 payload bytes so far.
             ch.writeInbound(Unpooled.wrappedBuffer(
                 new byte[] { 0x00, 0x05, 'h', 'e' }));
             assertNull(ch.readInbound());
 
-            // 3 byte payload còn lại.
+            // Remaining 3 payload bytes.
             ch.writeInbound(Unpooled.wrappedBuffer(
                 new byte[] { 'l', 'l', 'o' }));
 
@@ -649,7 +649,7 @@ public class ProbeFrameDecoderTest {
                 assertEquals("hello",
                     frame.toString(StandardCharsets.UTF_8));
             } finally {
-                frame.release(); // Test nhận ownership.
+                frame.release(); // Test receives ownership.
             }
 
             assertNull(ch.readInbound());
@@ -660,9 +660,9 @@ public class ProbeFrameDecoderTest {
 }
 ```
 
-Vì decoder đã dùng `readRetainedSlice`, đối tượng mà test lấy từ `readInbound()` có một reference hợp lệ. Test phải `release()` sau khi xác minh; không giữ `ByteBuf` tồn tại ngoài lifetime của test.
+Because the decoder used `readRetainedSlice`, the object retrieved by the test from `readInbound()` holds a valid reference. The test must call `release()` after verification; never retain the `ByteBuf` past the test's lifetime.
 
-### 9.2. Test 2 — một chunk chứa nhiều frame
+### 9.2. Test 2 — One Chunk Containing Multiple Frames
 
 ```java
 @Test
@@ -697,9 +697,9 @@ void emitsTwoFramesFromOneInboundChunk() {
 }
 ```
 
-Đây là **phương thức test thứ hai** đặt cùng class ở mục 9.1, sử dụng cùng imports. Khi `writeInbound(input)` chấp nhận input, quyền sở hữu message inbound được chuyển cho pipeline; test không gọi `input.release()` lần nữa. Decoder quản lý cumulation và cấp references cho frames được xuất.
+This is a **second test method** placed inside the same class from Section 9.1, sharing the same imports. Once `writeInbound(input)` accepts the input, ownership of the inbound message transfers to the pipeline; the test does not call `input.release()` again. The decoder manages cumulation and provides references for emitted frames.
 
-### 9.3. Test 3 — mark/reset, peek và các chỉ mục
+### 9.3. Test 3 — mark/reset, Peek, and Indices
 
 ```java
 @Test
@@ -712,7 +712,7 @@ void markResetAndPeekRespectReaderIndex() {
 
         int peek = b.getUnsignedShort(b.readerIndex());
         assertEquals(0x0102, peek);
-        assertEquals(0, b.readerIndex()); // Peek không tiêu thụ.
+        assertEquals(0, b.readerIndex()); // Peek does not consume.
 
         b.markReaderIndex();
         assertEquals(0x01020304, b.readInt());
@@ -727,9 +727,9 @@ void markResetAndPeekRespectReaderIndex() {
 }
 ```
 
-Trong một test thực, cũng nên cố tình đổi mark hai lần để chứng minh **mark mới ghi đè mark cũ**, và thử `readerIndex(savedIndex)` với checkpoint độc lập trong parser lồng nhau.
+In a real test suite, you should also deliberately overwrite the mark twice to prove **a new mark overwrites the previous mark**, and test `readerIndex(savedIndex)` with independent checkpoints in nested parsers.
 
-### 9.4. Test 4 — writer checkpoint không làm mất byte vật lý
+### 9.4. Test 4 — Writer Checkpoint Does Not Erase Physical Bytes
 
 ```java
 @Test
@@ -756,30 +756,30 @@ void writerResetRollsBackLogicalLengthOnly() {
 }
 ```
 
-Test không kiểm tra rằng vùng nhớ `0x22` đã bị xóa; thực tế reset writer chỉ thay đổi **giới hạn dữ liệu logic**.
+The test does not assert that memory for `0x22` was wiped; in reality resetting the writer only changes the **logical data boundary**.
 
-### 9.5. Test 5 — frame length lỗi
+### 9.5. Test 5 — Invalid Frame Lengths
 
-Trường hợp:
+Cases:
 
-- Header length âm.
-- Header length vượt `MAX_PAYLOAD`.
-- Header length = 0 (nếu protocol cấm).
-- Header và payload không bao giờ hoàn thành trước timeout/đóng kênh.
+- Negative header length.
+- Header length exceeding `MAX_PAYLOAD`.
+- Header length = 0 (if disallowed by the protocol).
+- Header and payload never completing before timeout or channel close.
 
-Decoder phải phân biệt **malformed** và **incomplete**. Với malformed, code ném `CorruptedFrameException` (được Netty xử lý theo đường codec exception, có thể được bọc tùy phiên bản), handler ứng dụng phải có chính sách đóng/trả lỗi. Với incomplete, decoder không thể tự biến một kết nối đang im lặng thành lỗi đúng hạn nếu không có **timeout policy**.
+The decoder must distinguish **malformed** from **incomplete**. For malformed input, the code throws `CorruptedFrameException` (handled along Netty's codec exception path, possibly wrapped depending on version), and the application handler must enforce a close/error-reply policy. For incomplete input, a decoder cannot turn a silent connection into a timely error without a **timeout policy**.
 
-Một test malformed có thể kiểm tra exception ở pipeline, còn một integration test phải xác minh Channel không giữ buffered input vô hạn khi peer cố tình gửi length hợp lệ nhưng chỉ cung cấp vài byte payload.
+A malformed-input test can assert the pipeline exception, whereas an integration test must verify the Channel does not retain buffered input indefinitely when a peer intentionally sends a valid length followed by only a few payload bytes.
 
-## 10. Sự khác biệt quan trọng: reader mark không thay thế tích lũy
+## 10. Crucial Distinction: Reader Mark Does Not Replace Cumulation
 
-Có ba vấn đề khác nhau:
+There are three separate concerns:
 
-1. **Thứ tự byte trong một buffer:** do `readerIndex` và `writerIndex` quản lý.
-2. **Điểm thử đọc có thể rollback:** do `markReaderIndex/resetReaderIndex` hoặc `get*` hỗ trợ.
-3. **Giữ dữ liệu qua nhiều lần socket read:** do cumulation/decoder và ownership quản lý.
+1. **Byte ordering within a buffer:** managed by `readerIndex` and `writerIndex`.
+2. **Rollback-capable read checkpoints:** supported by `markReaderIndex/resetReaderIndex` or `get*`.
+3. **Retaining data across multiple socket reads:** managed by cumulation/decoders and ownership.
 
-Chỉ có hai vấn đề đầu là thuộc kỹ thuật mark/peek. Một ví dụ sai:
+Only the first two belong to mark/peek techniques. A broken example:
 
 ```java
 @Override
@@ -787,79 +787,79 @@ public void channelRead(
         ChannelHandlerContext ctx, Object msg) {
     ByteBuf chunk = (ByteBuf) msg;
     chunk.markReaderIndex();
-    // Chưa đủ length-prefix -> reset.
-    // Nhưng sau đó lại release chunk và mong lần sau nó tồn tại.
+    // Insufficient length-prefix -> reset.
+    // Yet afterward chunk is released and expected to still exist next time.
 }
 ```
 
-Ngay cả khi readerIndex đã được reset, nếu chunk bị release và không có thành phần nào giữ các byte của lần đọc ấy, **dữ liệu đã mất khỏi state parser**. Cách đúng là dùng `ByteToMessageDecoder`, `LengthFieldBasedFrameDecoder` hoặc cơ chế tích lũy đã được thiết kế cùng giới hạn bộ nhớ và ownership.
+Even though `readerIndex` was reset, if `chunk` is released and no component retains the bytes from that read, **the data is lost from parser state**. The right approach is `ByteToMessageDecoder`, `LengthFieldBasedFrameDecoder`, or a designed cumulation mechanism with memory bounds and ownership.
 
-### 10.1. Vì sao không nên lưu mark qua nhiều callback như một địa chỉ vĩnh viễn?
+### 10.1. Why Should You Not Store a Mark Across Callbacks as a Permanent Address?
 
-`ByteToMessageDecoder` có thể compact, thay cumulation hoặc giải phóng vùng đã tiêu thụ, tùy chính sách và điều kiện runtime. Một **số index tuyệt đối của buffer cũ** có thể không còn là vị trí của cùng byte trong buffer mới. Vì vậy:
+`ByteToMessageDecoder` may compact, swap cumulation buffers, or free consumed regions depending on runtime policies and conditions. An **old buffer's absolute index** may no longer point to the same byte in the new buffer. Therefore:
 
-- Mark và reset trong **cùng lần gọi `decode`** như ví dụ là cách rõ ràng.
-- Không lưu một `readerIndex` cũ vào state rồi kỳ vọng sau nhiều lần gọi decode nó vẫn chỉ đúng cùng byte khi cumulation thay đổi.
-- Không lưu `ByteBuf` inbound cũ qua callback mà không giữ reference phù hợp.
-- Khi dùng state machine parser dài hơi, hãy thiết kế **trạng thái logic** (giai đoạn header/body, độ dài còn thiếu) và cho decoder quản lý bytes, thay vì giữ “con trỏ” raw vào buffer sẽ thay đổi.
+- Marking and resetting within the **same `decode` invocation** as shown in the example is clean.
+- Never store an old `readerIndex` in state and expect it to point to the same byte across multiple `decode` calls when cumulation changes.
+- Never retain an old inbound `ByteBuf` across callbacks without holding an appropriate reference.
+- For long-lived state-machine parsers, design **logical states** (header/body phase, remaining byte count) and let the decoder manage bytes instead of holding raw "pointers" into a changing buffer.
 
-### 10.2. `discardReadBytes()` và `clear()` có thể làm checkpoint mất ý nghĩa
+### 10.2. `discardReadBytes()` and `clear()` Can Invalidate Checkpoints
 
-`discardReadBytes()` có thể dồn phần bytes chưa đọc về đầu buffer, thay đổi các giá trị index; `clear()` đặt lại readerIndex/writerIndex để tái sử dụng. Trong trường hợp này, **đừng mặc định** một checkpoint từ trước vẫn đại diện cho cùng dữ liệu vật lý/lô-gic.
+`discardReadBytes()` can shift unread bytes to the start of the buffer, changing index values; `clear()` resets `readerIndex`/`writerIndex` for reuse. In these cases, **never assume** an earlier checkpoint still refers to the same physical or logical bytes.
 
-Khi code tự quản lý cumulation và có nhu cầu compact, hãy hoàn tất một lần parse/rollback **trước** khi compact và xác định lại vị trí sau khi biến đổi. Không cố reset tới marked index cũ đã vượt giới hạn hiện tại.
+When code manages cumulation itself and needs to compact, finish any parse/rollback **before** compacting and recompute positions after transforming the buffer. Never attempt to reset to an old marked index that now exceeds current bounds.
 
-## 11. Ownership, slice và reference counting khi đọc thăm dò
+## 11. Ownership, Slices, and Reference Counting When Peeking
 
-### 11.1. get và mark/reset không đổi refCnt
+### 11.1. get and mark/reset Do Not Change refCnt
 
-Các lệnh `getByte`, `getInt`, `markReaderIndex` và `resetReaderIndex` **không tăng/giảm reference count**. Chúng chỉ truy cập dữ liệu hoặc thay đổi chỉ mục.
+Calling `getByte`, `getInt`, `markReaderIndex`, and `resetReaderIndex` **does not increment or decrement the reference count**. They only inspect data or adjust indices.
 
-Reference counting liên quan đến **vòng đời buffer**, không phải vị trí đọc:
+Reference counting governs **buffer lifetime**, not read position:
 
-- `ByteBuf` mới thường bắt đầu với `refCnt() == 1`.
-- `retain()` tăng reference count để thêm một chủ thể có quyền giữ lifetime.
-- `release()` giảm reference count theo contract; khi về 0, buffer không còn hợp lệ để truy cập.
-- `slice()`/`duplicate()` thông thường tạo view chia sẻ backing data, **không tự thêm một reference count riêng**.
-- `retainedSlice()`/`retainedDuplicate()` tạo view tương ứng nhưng có thêm reference được giữ.
+- A newly created `ByteBuf` usually starts with `refCnt() == 1`.
+- `retain()` increments the reference count so another owner can hold lifetime.
+- `release()` decrements the reference count per contract; when it reaches 0, the buffer is no longer valid to access.
+- `slice()`/`duplicate()` normally create views sharing backing data **without adding a separate reference count**.
+- `retainedSlice()`/`retainedDuplicate()` create corresponding views while retaining an additional reference.
 
-### 11.2. Phân biệt readSlice và readRetainedSlice
+### 11.2. Distinguishing readSlice and readRetainedSlice
 
 ```java
 ByteBuf frame = in.readSlice(length);
 ```
 
-`readSlice(length)` di chuyển readerIndex và tạo view chia sẻ bộ nhớ, **không retain**. Nếu truyền view đó sang handler downstream rồi cumulation của decoder được release hoặc thay đổi lifetime, view có thể không còn sống hợp lệ. Khi dùng `ByteToMessageDecoder` để phát buffer cho handler tiếp theo, cách thường an toàn là:
+`readSlice(length)` advances `readerIndex` and creates a shared-memory view **without retaining**. If you pass that view to a downstream handler and the decoder's cumulation is later released or altered, the view can become invalid. When using `ByteToMessageDecoder` to emit buffers downstream, the normally safe pattern is:
 
 ```java
 ByteBuf frame = in.readRetainedSlice(length);
 out.add(frame);
 ```
 
-Đây là một **chuyển giao ownership**: handler/consumer nhận frame phải release khi không còn dùng. Nếu dùng `SimpleChannelInboundHandler<ByteBuf>` mặc định, input frame được auto-release sau `channelRead0`. Nếu handler tiếp tục giữ frame cho công việc async, hãy copy hoặc retain trước khi callback kết thúc, rồi release đúng một lần khi xong.
+This is an **ownership transfer**: the receiving handler/consumer must release the frame when finished. With default `SimpleChannelInboundHandler<ByteBuf>`, the input frame is auto-released after `channelRead0`. If a handler keeps the frame for async work, copy or retain before the callback ends, then release exactly once when finished.
 
-### 11.3. Không đọc thăm dò sau khi buffer đã release
+### 11.3. Never Peek After a Buffer Is Released
 
 ```java
 ByteBuf b = Unpooled.wrappedBuffer(new byte[] { 1, 2, 3 });
 b.release();
 
-// SAI: b.getByte(0), b.resetReaderIndex(), b.readByte()
-// đều không an toàn vì lifetime đã kết thúc.
+// WRONG: b.getByte(0), b.resetReaderIndex(), b.readByte()
+// are all unsafe because lifetime has ended.
 ```
 
-Mark không phải “tấm vé” giữ bộ nhớ tồn tại. Đặc biệt trong `SimpleChannelInboundHandler<ByteBuf>`, input được tự release sau callback; không lưu `ByteBuf` vào field rồi peek trong scheduled task mà chưa copy/retain.
+A mark is not a "ticket" keeping memory alive. Especially in `SimpleChannelInboundHandler<ByteBuf>`, input is auto-released after the callback; never store `ByteBuf` in a field and peek inside a scheduled task without copying or retaining.
 
-## 12. Header biến độ dài, magic/version và parser nhiều nhánh
+## 12. Variable-Length Headers, Magic/Version, and Multi-Branch Parsers
 
-Không phải protocol nào cũng chỉ có header `int length`. Giả sử frame gồm:
+Not every protocol has only an `int length` header. Suppose a frame has:
 
 ```text
 [magic: 2 bytes][version: 1 byte][flags: 1 byte]
 [payloadLength: 2 bytes unsigned][payload]
 ```
 
-Tổng header cố định là 6 byte. Ta có thể **peek trước** để quyết định tiếp:
+The fixed header total is 6 bytes. We can **peek first** to decide how to proceed:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -869,7 +869,7 @@ static final int HEADER_BYTES = 6;
 static final int MAGIC = 0xCAFE;
 static final int MAX_PAYLOAD = 8192;
 
-// Trong decode() của ByteToMessageDecoder.
+// Inside decode() of ByteToMessageDecoder.
 if (in.readableBytes() < HEADER_BYTES) {
     return;
 }
@@ -893,60 +893,60 @@ if (length > MAX_PAYLOAD) {
     throw new CorruptedFrameException("Payload too large");
 }
 if (in.readableBytes() - HEADER_BYTES < length) {
-    return; // Toàn bộ header và payload vẫn chưa bị tiêu thụ.
+    return; // Header and payload remain completely unconsumed.
 }
 
 in.skipBytes(HEADER_BYTES);
 out.add(in.readRetainedSlice(length));
 ```
 
-Mọi giá trị offset được tính **từ readerIndex hiện tại**, không cố định bắt đầu tại 0. Một cumulation có thể chứa frame trước đã được tiêu thụ, nên `getUnsignedShort(0)` thường là sai.
+Every offset is computed **from the current `readerIndex`**, never hardcoded starting at 0. A cumulation buffer may hold prior consumed frames, so `getUnsignedShort(0)` is usually wrong.
 
-### 12.1. Khi nào mark/reset thích hợp hơn peek?
+### 12.1. When Is mark/reset Better Than Peeking?
 
-Nếu protocol có nhiều nhánh biến độ dài, ví dụ một field optional chỉ có mặt khi một bit flags bật, code có thể rõ hơn khi:
+If a protocol has variable-length branches—for example, an optional field present only when a flags bit is set—code can be clearer when you:
 
-1. Mark đầu một cấu trúc cần parse.
-2. Đọc các trường theo thứ tự với `read*`.
-3. Trước mỗi phần biến độ dài, kiểm tra `readableBytes()`.
-4. Thiếu input thì reset về đầu cấu trúc.
-5. Đủ input thì commit chỉ mục.
+1. Mark the start of the structure being parsed.
+2. Read fields sequentially with `read*`.
+3. Before each variable-length section, check `readableBytes()`.
+4. If input is short, reset back to the start of the structure.
+5. If input is complete, commit the index.
 
-Nhưng phải giữ một ranh giới rõ: **một mark không phải stack**. Nếu cần parser lồng nhau, hãy lưu `int start = readerIndex()` cho từng tầng và dùng `readerIndex(start)` có kiểm tra, hoặc tách thành parser có state logic rõ ràng.
+Keep one strict boundary in mind: **one mark is not a stack**. For nested parsers, save `int start = readerIndex()` per layer and restore with `readerIndex(start)` safely, or split into a parser with explicit logical state.
 
-## 13. Input không tin cậy: kiểm tra trước khi cấp phát và giữ buffer
+## 13. Untrusted Input: Validate Before Allocating or Retaining Buffers
 
-### 13.1. Không cấp phát dựa vào length chưa validate
+### 13.1. Never Allocate Based on an Unvalidated Length
 
-Nếu đối tượng peer kiểm soát bốn byte header, nó có thể gửi giá trị như `0x7FFFFFFF`. Nếu server gọi:
+If a peer controls the four header bytes, it can send a value like `0x7FFFFFFF`. If the server runs:
 
 ```java
 int length = in.readInt();
-ByteBuf payload = ctx.alloc().buffer(length); // Nguy hiểm nếu chưa validate.
+ByteBuf payload = ctx.alloc().buffer(length); // Dangerous if unvalidated.
 ```
 
-một request có thể gây cấp phát rất lớn, OOM, hoặc kéo dài tích lũy. Thay vào đó:
+a single request can cause huge allocations, OOM, or prolonged cumulation. Instead:
 
-- Kiểm tra header đã có đủ byte.
-- Parse length và reject nếu âm, vượt `MAX_PAYLOAD` hoặc không hợp lệ theo protocol.
-- Kiểm tra số byte hiện có trước khi đọc payload.
-- Giới hạn tổng bytes tích lũy, số request in-flight, số connections và thời gian nhận đủ frame.
-- Thực hiện timeout cho peer cố tình gửi phần header/body rồi dừng lại (*slow client*).
+- Verify sufficient header bytes have arrived.
+- Parse length and reject if negative, above `MAX_PAYLOAD`, or invalid per protocol.
+- Verify available byte count before reading the payload.
+- Limit total accumulated bytes, in-flight requests, connections, and time allowed to complete a frame.
+- Enforce timeouts for peers intentionally sending partial headers/bodies and stalling (*slow client*).
 
-### 13.2. Không dùng exception như luồng xử lý bình thường khi thiếu byte
+### 13.2. Never Use Exceptions as Normal Control Flow for Missing Bytes
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 try {
-    int length = in.readInt(); // Chưa kiểm tra đủ header.
+    int length = in.readInt(); // Did not check sufficient header.
     // ...
 } catch (IndexOutOfBoundsException ignored) {
     return;
 }
 ```
 
-Đây là cách thiếu rõ ràng: nếu readerIndex đã di chuyển ở các bước trước, catch mà không reset sẽ để parser sai; đồng thời exception có overhead và dễ che lỗi thật. Thường tốt hơn:
+This is unclear: if `readerIndex` already moved in earlier steps, catching without resetting leaves the parser misaligned; meanwhile exceptions incur overhead and easily mask real bugs. Better:
 
 ```java
 if (in.readableBytes() < 4) return;
@@ -954,115 +954,115 @@ if (in.readableBytes() < 4) return;
 in.markReaderIndex();
 int length = in.readInt();
 
-// Sau khi validate length, nếu chưa đủ payload:
+// After validating length, if payload is incomplete:
 if (in.readableBytes() < length) {
     in.resetReaderIndex();
     return;
 }
 ```
 
-Phải kiểm tra `length` âm/vượt giới hạn trước so sánh như trên. Tránh cộng `length + HEADER` ở kiểu `int` nếu đầu vào có thể gây overflow; so sánh bằng `readableBytes() - HEADER` hoặc validate giới hạn trước.
+Validate negative/over-limit `length` before the comparison above. Avoid `int` addition `length + HEADER` if input could overflow; compare using `readableBytes() - HEADER` or validate bounds first.
 
-### 13.3. Tính chất bảo mật của resetWriterIndex và clear
+### 13.3. Security Properties of resetWriterIndex and clear
 
-`resetWriterIndex()`, `readerIndex(0)` và `clear()` **không xóa nội dung bộ nhớ**. Đừng dùng chúng để “xóa” token, mật khẩu hay key trước khi đưa pooled buffer trở lại allocator. Để xử lý dữ liệu nhạy cảm, cần chính sách lifetime, tránh lưu bí mật quá lâu và thực hiện phương án zeroization phù hợp với contract và môi trường; không mặc định một pool đã xóa bytes trước khi tái sử dụng.
+`resetWriterIndex()`, `readerIndex(0)`, and `clear()` **do not erase memory contents**. Never use them to "scrub" tokens, passwords, or keys before returning a pooled buffer to the allocator. Handling sensitive data requires lifetime policies, minimizing secret retention, and performing zeroization appropriate to the contract and environment; never assume a pool zeroes bytes before reuse.
 
-### 13.4. Chặn slowloris ở tầng protocol
+### 13.4. Stopping Slowloris at the Protocol Layer
 
-Một peer có thể gửi header khai báo length hợp lệ là 1 MiB rồi chỉ gửi 1 byte mỗi phút. Mark/reset bảo vệ **tính đúng đắn của parser**, nhưng không tự ngăn memory exhaustion hoặc connection starvation.
+A peer can send a valid 1 MiB length header and then trickle 1 byte per minute. Mark/reset protects **parser correctness**, but does not by itself prevent memory exhaustion or connection starvation.
 
-Cần có:
+You need:
 
-- Timeout nhận đủ frame, quota bytes/connection và connection idle policy.
-- Giới hạn số connection chưa hoàn tất handshake/request.
-- Admission control và kiểm soát CPU/heap/direct memory.
-- Metrics cho incomplete frames, malformed length, decode failures và connections bị timeout.
-- Chính sách đóng hoặc hạn chế peer lỗi mà không chặn `EventLoop` bằng `Thread.sleep()`.
+- Frame-completion timeouts, byte quotas per connection, and idle connection policies.
+- Limits on connections with incomplete handshakes/requests.
+- Admission control and monitoring for CPU/heap/direct memory.
+- Metrics for incomplete frames, malformed lengths, decode failures, and timed-out connections.
+- Policies to close or rate-limit misbehaving peers without blocking the `EventLoop` with `Thread.sleep()`.
 
-## 14. Liên hệ EventLoop, backpressure, TLS và UDP
+## 14. Connections to EventLoop, Backpressure, TLS, and UDP
 
-### 14.1. EventLoop không đợi cho đủ frame
+### 14.1. EventLoop Never Waits for a Complete Frame
 
-Khi `decode(...)` thấy thiếu bytes và return, Netty trả quyền điều khiển cho `EventLoop`. Nó tiếp tục phục vụ các Channel khác. **Không** viết:
+When `decode(...)` sees missing bytes and returns, Netty yields control back to the `EventLoop`, which continues servicing other Channels. **Never** write:
 
 ```java
 while (in.readableBytes() < expected) {
-    Thread.sleep(10); // SAI trên EventLoop; byte mới không được xử lý.
+    Thread.sleep(10); // WRONG on EventLoop; new bytes cannot be processed.
 }
 ```
 
-Tương tự, không dùng `Future.get()` hoặc I/O đồng bộ để đợi peer gửi thêm payload. Việc chờ là **bất đồng bộ qua các lần channelRead**. `EmbeddedChannel` và integration test phải chứng minh khi input đến tiếp decoder vẫn hoạt động.
+Likewise, never use `Future.get()` or synchronous I/O to wait for a peer to send more payload. Waiting happens **asynchronously across `channelRead` events**. `EmbeddedChannel` and integration tests must verify the decoder still succeeds when remaining input arrives later.
 
-### 14.2. Backpressure vẫn cần thiết
+### 14.2. Backpressure Is Still Necessary
 
-Một parser đúng không tự giải quyết tình huống downstream xử lý chậm. Khi số frame hoàn chỉnh sinh nhanh hơn tốc độ tiêu thụ, hệ thống có thể tích lũy:
+A correct parser does not solve slow downstream processing. When complete frames are produced faster than consumed, the system can accumulate:
 
-- `ByteBuf` đã decode chờ handler/worker.
-- Các task trong business executor queue.
-- Response trong outbound pending buffer.
-- Dữ liệu trong kernel socket receive/send buffers.
+- Decoded `ByteBuf` instances waiting for handlers/workers.
+- Tasks in business executor queues.
+- Responses in outbound pending buffers.
+- Data in kernel socket receive/send buffers.
 
-Sử dụng frame-size limit, bounded executor queue, in-flight limits, `WriteBufferWaterMark`, `Channel.isWritable()` và timeout phù hợp. `AUTO_READ=false` có thể được dùng có điều kiện để điều tiết TCP reads, nhưng phải có cơ chế resume rõ ràng; không dùng ngủ để “giảm tốc” I/O thread.
+Apply frame-size limits, bounded executor queues, in-flight limits, `WriteBufferWaterMark`, `Channel.isWritable()`, and appropriate timeouts. `AUTO_READ=false` can be used conditionally to throttle TCP reads, provided there is a clear resume mechanism; never sleep to "slow down" an I/O thread.
 
-### 14.3. TLS không thay thế framing
+### 14.3. TLS Does Not Replace Framing
 
-Khi chạy TCP+TLS, `SslHandler` xử lý mã hóa/giải mã TLS, sau đó ứng dụng vẫn nhận plaintext **theo luồng byte**, không tự có ranh giới message của protocol ứng dụng. Thứ tự pipeline thông thường:
+When running TCP+TLS, `SslHandler` handles TLS encryption/decryption, after which the application still receives plaintext **as a byte stream** with no built-in application message boundaries. Typical pipeline order:
 
 ```text
 HEAD
   SslHandler                      TLS decrypt/encrypt
   ProbeFrameDecoder               4-byte length + payload
-  BusinessHandler                 xử lý một ByteBuf frame
+  BusinessHandler                 handles one ByteBuf frame
 TAIL
 ```
 
-Nếu có outbound encoder, đặt nó để các lệnh `ctx.writeAndFlush(...)` ở business handler đi qua encoder rồi `SslHandler` trước socket. `channelActive()` không bảo đảm TLS handshake thành công; cần quan sát `SslHandler.handshakeFuture()` nếu nghiệp vụ yêu cầu kết nối an toàn đã sẵn sàng.
+If there is an outbound encoder, position it so `ctx.writeAndFlush(...)` from the business handler passes through the encoder and then `SslHandler` before reaching the socket. `channelActive()` does not guarantee the TLS handshake succeeded; monitor `SslHandler.handshakeFuture()` if business logic requires the secure channel to be ready.
 
-### 14.4. UDP giữ ranh giới datagram nhưng vẫn có thể peek
+### 14.4. UDP Preserves Datagram Boundaries Yet Still Supports Peeking
 
-Với UDP, Netty thường đưa `DatagramPacket` chứa `ByteBuf content()` vào handler. Ranh giới datagram được giữ theo từng packet, khác TCP stream. Tuy nhiên vẫn có thể dùng `content().getUnsignedShort(...)` để peek header/version/length mà không làm di chuyển readerIndex, sau khi kiểm tra `readableBytes()`.
+With UDP, Netty typically delivers a `DatagramPacket` containing `ByteBuf content()` to the handler. Datagram boundaries are preserved per packet, unlike a TCP stream. Still, you can use `content().getUnsignedShort(...)` to peek at header/version/length without moving `readerIndex`, after checking `readableBytes()`.
 
-Nếu packet không chứa đủ header hoặc length không khớp content thực tế, ứng dụng thường **drop packet và ghi metric**, không chờ “lần read sau sẽ ghép tiếp” trừ khi protocol riêng có fragmentation/reassembly. Không giả định một UDP datagram bị chia làm nhiều `channelRead` như TCP byte stream.
+If a packet lacks a complete header or its length disagrees with actual content, the application usually **drops the packet and records a metric**, rather than waiting for "the next read to append the rest" unless a custom protocol implements fragmentation/reassembly. Never assume a single UDP datagram is split across multiple `channelRead` events like a TCP byte stream.
 
-Khi dùng `SimpleChannelInboundHandler<DatagramPacket>`, input thường auto-release sau callback; nếu giữ payload cho async, cần copy/retain và release đúng.
+When using `SimpleChannelInboundHandler<DatagramPacket>`, input is normally auto-released after the callback; if retaining payload for async work, copy/retain and release properly.
 
-## 15. Bảng chọn kỹ thuật và lỗi thường gặp
+## 15. Technique Selection Table and Common Pitfalls
 
-### 15.1. Chọn cách đọc theo tình huống
+### 15.1. Choosing How to Read by Scenario
 
-| Nhu cầu | Nên dùng | Lý do |
+| Need | Recommended approach | Reason |
 | --- | --- | --- |
-| Chỉ xem magic/version/length ở vị trí hiện tại | `get*` sau khi kiểm tra `readableBytes()`. | Không thay đổi state; dễ nhìn thấy quyết định commit. |
-| Parse nhiều field tuần tự, có thể thiếu payload | `markReaderIndex` → `read*` → `resetReaderIndex` nếu thiếu. | Giữ khả năng thử parse rồi khôi phục. |
-| Parser có checkpoint lồng nhau | Lưu `int start` cho từng tầng và khôi phục có kiểm tra. | Một mark của ByteBuf không phải stack. |
-| Đọc frame đã đủ và giao cho consumer | `readRetainedSlice(length)` hoặc copy rõ ownership. | Tiêu thụ dữ liệu và giữ lifetime cho message. |
-| Tạo header khi chưa biết trước length payload | Dự phòng header bằng `writeInt(0)` rồi `setInt(headerIndex, len)`. | Không cần lùi writerIndex để điền length. |
-| Thử ghi buffer cục bộ rồi bỏ phần ghi tạm | `markWriterIndex` / `resetWriterIndex` trước chuyển ownership. | Chỉ rollback logic, không xóa byte hay hoàn tác socket write. |
-| Cần length-prefix TCP tiêu chuẩn | `LengthFieldBasedFrameDecoder`. | Tránh tự xử lý cumulation và nhiều lỗi framing. |
-| Cần parser protocol phức tạp | `ByteToMessageDecoder` + state/mark/peek có kiểm soát. | Tập trung vào semantics frame, dùng Netty quản lý input. |
+| Only inspecting magic/version/length at current position | `get*` after checking `readableBytes()`. | Does not alter state; commit decision is clear. |
+| Parsing multiple sequential fields when payload may be short | `markReaderIndex` → `read*` → `resetReaderIndex` if short. | Supports speculative read and rollback. |
+| Parser with nested checkpoints | Store `int start` per layer and restore safely. | A `ByteBuf` mark is not a stack. |
+| Reading a complete frame and passing to a consumer | `readRetainedSlice(length)` or copy with explicit ownership. | Consumes data and preserves message lifetime. |
+| Creating a header before payload length is known | Reserve header with `writeInt(0)`, then `setInt(headerIndex, len)`. | Avoids backing up `writerIndex` to fill length. |
+| Speculatively writing local buffer then discarding scratch write | `markWriterIndex` / `resetWriterIndex` before ownership transfer. | Logical rollback only; does not erase bytes or undo socket writes. |
+| Standard length-prefixed TCP framing | `LengthFieldBasedFrameDecoder`. | Avoids manual cumulation and common framing bugs. |
+| Complex custom protocol parser | `ByteToMessageDecoder` + controlled state/mark/peek. | Focus on frame semantics while Netty manages input. |
 
-### 15.2. Triệu chứng và cách chẩn đoán
+### 15.2. Symptoms and Diagnosis
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Header bị đọc thành số lớn bất thường | Sai endianness, mất đồng bộ, đọc nhầm payload. | Kiểm tra read/peek offsets, log hex dump có giới hạn, reset khi thiếu. |
-| Sau lần đọc thứ hai, decoder vẫn chờ vô hạn | Không reset readerIndex sau header thiếu payload. | Khôi phục ở nhánh incomplete; test split frame. |
-| Decoder phát message khi mới có 2 byte header | Dùng `capacity()` thay `readableBytes()`. | Kiểm tra vùng readable trước mọi `get*`. |
-| Mất frame thứ hai trong một chunk | Decode chỉ chạy một lần hoặc consume sai index. | Kiểm tra tiến triển `decode`, test nhiều frames cùng buffer. |
-| `IllegalReferenceCountException` downstream | Dùng `readSlice` rồi owner release, hoặc consumer giữ buffer sau auto-release. | `readRetainedSlice`/retain/copy và cleanup đúng. |
-| `resetReaderIndex()` quay về chỗ không mong muốn | Mark bị ghi đè bởi parser bên trong. | Dùng checkpoint cục bộ cho parser nhiều tầng. |
-| `resetReaderIndex()` lỗi | Mark không còn hợp lệ với writerIndex hiện tại. | Không reset qua clear/compaction/chuyển buffer. |
-| `resetWriterIndex()` lỗi | Mark writer nằm trước readerIndex hiện tại. | Đừng đọc vượt checkpoint trước rollback writer. |
-| Byte bí mật còn trong memory sau reset | Nhầm thay chỉ mục với xóa byte vật lý. | Đặt chính sách bảo vệ dữ liệu nhạy cảm riêng. |
-| Một peer gửi payload dở dang làm tiêu tốn RAM | Decoder tích lũy mà không có timeout/quota. | Frame deadline, connection limits, resource monitoring. |
-| Client không giải mã được phản hồi | Outbound thiếu length-prefix encoder. | Đặt `LengthFieldPrepender` đúng đường outbound. |
-| EventLoop bị đứng khi payload thiếu | Dùng sleep/busy wait đợi dữ liệu. | Return từ decode, để Netty gọi lại khi input mới đến. |
+| Header decoded as an abnormally huge number | Endianness mismatch, desync, reading payload by mistake. | Check read/peek offsets, log bounded hex dump, reset on short input. |
+| After second read, decoder keeps waiting forever | Forgot to reset `readerIndex` when payload was short after reading header. | Restore in incomplete branch; test split frames. |
+| Decoder emits message with only 2 header bytes | Used `capacity()` instead of `readableBytes()`. | Check readable region before any `get*`. |
+| Second frame in one chunk gets lost | `decode` only ran once or consumed wrong index. | Verify `decode` progress; test multi-frame buffers. |
+| `IllegalReferenceCountException` downstream | Emitted unretained `readSlice` then owner released, or consumer kept buffer after auto-release. | Use `readRetainedSlice`/retain/copy and proper cleanup. |
+| `resetReaderIndex()` jumps to unexpected position | Mark overwritten by an inner parser. | Use local checkpoints for multi-layer parsers. |
+| `resetReaderIndex()` throws error | Mark invalid relative to current `writerIndex`. | Never reset across `clear`/compaction/buffer swaps. |
+| `resetWriterIndex()` throws error | Writer mark precedes current `readerIndex`. | Never read past checkpoint before writer rollback. |
+| Secret bytes remain in memory after reset | Confused index reset with physical erasure. | Establish a separate sensitive-data protection policy. |
+| Peer sending partial payload exhausts RAM | Decoder accumulates without timeout or quota. | Frame deadlines, connection limits, resource monitoring. |
+| Client cannot decode responses | Missing outbound length-prefix encoder. | Place `LengthFieldPrepender` on the outbound path. |
+| EventLoop freezes when payload is incomplete | Using sleep/busy-wait for more bytes. | Return from `decode` and let Netty invoke again on new input. |
 
-## 16. Bài thực hành và câu hỏi tự kiểm tra
+## 16. Practice Exercises and Self-Check Questions
 
-### 16.1. Bài thực hành A — dự đoán chỉ mục bằng tay
+### 16.1. Practice Exercise A — Predict Indices by Hand
 
-Cho buffer có `capacity=16`, `readerIndex=0` và `writerIndex=0`. Lần lượt:
+Given a buffer with `capacity=16`, `readerIndex=0`, and `writerIndex=0`. Execute sequentially:
 
 1. `writeInt(0x01020304)`.
 2. `writeByte(0x05)`.
@@ -1072,48 +1072,48 @@ Cho buffer có `capacity=16`, `readerIndex=0` và `writerIndex=0`. Lần lượt
 6. `resetReaderIndex()`.
 7. `readInt()`.
 
-Hãy ghi giá trị readerIndex, writerIndex và readableBytes sau từng thao tác. Kiểm chứng bằng một test JUnit với các assertion; chú ý bước 5 **không dịch chỉ mục**.
+Record `readerIndex`, `writerIndex`, and `readableBytes` after each operation. Verify with a JUnit test using assertions; note step 5 **does not move indices**.
 
-### 16.2. Bài thực hành B — viết hai decoder tương đương
+### 16.2. Practice Exercise B — Implement Two Equivalent Decoders
 
-Dựa trên cùng length-prefix TCP, triển khai:
+For the same TCP length-prefix protocol, implement:
 
-- `ProbeFrameDecoder` dùng `markReaderIndex/readInt/resetReaderIndex`.
-- `PeekFrameDecoder` dùng `getInt/skipBytes`.
+- `ProbeFrameDecoder` using `markReaderIndex/readInt/resetReaderIndex`.
+- `PeekFrameDecoder` using `getInt/skipBytes`.
 
-Chạy cùng các trường hợp: header chia đôi, payload chia ba, hai frame trong một chunk, frame rỗng, length âm, length vượt 1 MiB. Kiểm tra hai decoder tạo **cùng chuỗi payload và cùng hành vi lỗi** (không nhất thiết cùng class exception bọc ngoài theo các phiên bản Netty).
+Run identical test cases: split header, three-way split payload, two frames in one chunk, empty frame, negative length, length over 1 MiB. Verify both decoders produce the **exact same payload sequence and error behavior** (not necessarily the exact same wrapper exception class across Netty versions).
 
-### 16.3. Bài thực hành C — kiểm chứng ownership và leak
+### 16.3. Practice Exercise C — Verify Ownership and Leaks
 
-Dùng `EmbeddedChannel`, đọc inbound `ByteBuf` do decoder tạo và release. Bỏ release trong một test có kiểm soát để tìm hiểu cảnh báo leak (nếu công cụ phát hiện được), rồi sửa lại. Thử dùng `readSlice` thay `readRetainedSlice` trong decoder; giải thích vì sao view không có reference riêng có thể trở thành invalid khi owner thay đổi lifetime. Không cố gây leak trong môi trường production.
+Using `EmbeddedChannel`, read inbound `ByteBuf` outputs produced by the decoder and release them. Omit release in a controlled test to inspect leak warnings (if detectable by the tool), then fix it. Try replacing `readRetainedSlice` with `readSlice` in the decoder; explain why an unretained view becomes invalid when the owner's lifetime changes. Never induce leaks intentionally in production environments.
 
-### 16.4. Bài thực hành D — parser có magic/version
+### 16.4. Practice Exercise D — Parser with Magic/Version
 
-Dùng header 6 byte `magic/version/flags/length` ở mục 12. Viết validator bằng `get*`; sau đó viết phiên bản mark/read/reset có cùng semantics. Bổ sung các test version không hỗ trợ, reserved flags và length vượt giới hạn. Khi lỗi, ứng dụng phải có chính sách reject/close thay vì giữ buffer vô hạn.
+Use the 6-byte `magic/version/flags/length` header from Section 12. Write a validator using `get*`; then write a `mark/read/reset` version with identical semantics. Add tests for unsupported version, reserved flags, and over-limit length. On error, the application must enforce a reject/close policy rather than buffering infinitely.
 
-### 16.5. Bài thực hành E — quan sát backpressure và slow client
+### 16.5. Practice Exercise E — Observing Backpressure and Slow Clients
 
-Cho client TCP gửi header hợp lệ rồi gửi payload chậm. Đo số connection đang chờ frame, lượng cumulation, timeout và EventLoop lag. Thêm limit/thời gian nhận đủ frame. Kiểm chứng server vẫn phục vụ connection khác vì decoder **return khi thiếu byte**, không chặn EventLoop.
+Have a TCP client send a valid header and trickle the payload slowly. Measure connections awaiting frames, cumulation volume, timeouts, and EventLoop lag. Add frame-completion limits/deadlines. Verify the server keeps serving other connections because the decoder **returns on insufficient bytes** instead of blocking the EventLoop.
 
-### 16.6. Câu hỏi tự kiểm tra
+### 16.6. Self-Check Questions
 
-1. Quan hệ đúng giữa `readerIndex`, `writerIndex` và `capacity` là gì?
-2. Khi gọi `readInt()` và `getInt(readerIndex())`, chỉ mục thay đổi ra sao?
-3. Khi nào nên dùng `markReaderIndex`/`resetReaderIndex` thay vì `get*`?
-4. Một ByteBuf có thể giữ bao nhiêu reader mark được gọi liên tiếp theo cơ chế API thông thường?
-5. Tại sao `capacity() >= 4` không bảo đảm có 4 byte header hợp lệ?
-6. Nếu đọc header length rồi nhận thấy payload chưa đủ, vì sao phải reset về đầu frame trước khi return?
-7. Sự khác biệt giữa frame **incomplete** và **malformed** là gì?
-8. `resetWriterIndex()` có xóa những byte từng ghi hoặc thu hồi dữ liệu đã gửi qua socket không?
-9. `setInt(headerIndex, length)` có tự di chuyển writerIndex không?
-10. Vì sao `ByteToMessageDecoder` hữu ích hơn việc mark/reset trên từng chunk nhận riêng?
-11. `readSlice(length)` khác `readRetainedSlice(length)` thế nào về reference count?
-12. Tại sao test `EmbeddedChannel` phải release `ByteBuf` đã lấy từ `readInbound()`?
-13. Nếu một chunk chứa hai frames, decoder phải xử lý và kiểm thử điều gì?
-14. Header big-endian và little-endian có thể dẫn tới những lỗi nào nếu sender/receiver không đồng bộ?
-15. Tại sao `clear()` không được dùng như thao tác xóa thông tin nhạy cảm?
-16. Trong UDP, khi content thiếu header thì nên đợi các datagram tiếp theo hay xử lý như packet không hợp lệ?
-17. Vì sao reset readerIndex không thể giữ lại dữ liệu của một `ByteBuf` đã bị release?
-18. Mark/reset có giúp chặn slow client làm đầy bộ nhớ hay vẫn cần timeout, quotas và backpressure?
+1. What is the valid relationship among `readerIndex`, `writerIndex`, and `capacity`?
+2. When calling `readInt()` vs. `getInt(readerIndex())`, how do indices change?
+3. When should you prefer `markReaderIndex`/`resetReaderIndex` over `get*`?
+4. How many sequential reader marks can one `ByteBuf` hold under the standard API?
+5. Why does `capacity() >= 4` not guarantee 4 valid header bytes exist?
+6. If you read the length header and discover the payload is incomplete, why must you reset back to the start of the frame before returning?
+7. What is the difference between an **incomplete** frame and a **malformed** frame?
+8. Does `resetWriterIndex()` erase previously written bytes or recall data already sent over the socket?
+9. Does `setInt(headerIndex, length)` automatically advance `writerIndex`?
+10. Why is `ByteToMessageDecoder` more useful than calling mark/reset on individual received chunks?
+11. How does `readSlice(length)` differ from `readRetainedSlice(length)` regarding reference count?
+12. Why must an `EmbeddedChannel` test release a `ByteBuf` retrieved from `readInbound()`?
+13. If one chunk contains two frames, what must the decoder handle and test?
+14. What bugs can big-endian vs. little-endian mismatches cause between sender and receiver?
+15. Why must `clear()` never be used to wipe sensitive information?
+16. In UDP, if content lacks a full header, should you wait for subsequent datagrams or handle it as an invalid packet?
+17. Why can resetting `readerIndex` never preserve the data of an already-released `ByteBuf`?
+18. Does mark/reset stop a slow client from exhausting memory, or are timeouts, quotas, and backpressure still required?
 
-**Kết luận:** `markReaderIndex()/resetReaderIndex()` giúp **thử đọc rồi khôi phục** khi chưa đủ dữ liệu; `get*()` cho phép **đọc thăm dò mà không thay đổi readerIndex**; `markWriterIndex()/resetWriterIndex()` chỉ khôi phục **ranh giới ghi logic**, không xóa bytes. Trên TCP, hãy kết hợp những kỹ thuật này với decoder tích lũy như `ByteToMessageDecoder`, kiểm tra độ dài trước khi đọc, giữ ownership `ByteBuf` đúng bằng retain/copy/release, không chặn `EventLoop` và giới hạn tài nguyên. Khi parser chưa chắc có đủ một frame, lựa chọn đúng thường là **return mà không tiêu thụ dữ liệu chưa hoàn chỉnh**, để lần nhận tiếp theo tiếp tục an toàn.
+**Conclusion:** `markReaderIndex()/resetReaderIndex()` enables **speculative reads with rollback** when data is short; `get*()` enables **peeking without mutating `readerIndex`**; and `markWriterIndex()/resetWriterIndex()` only restores **logical write boundaries**, without erasing bytes. Over TCP, pair these techniques with an accumulating decoder like `ByteToMessageDecoder`, validate lengths before reading, preserve `ByteBuf` ownership properly via retain/copy/release, never block the `EventLoop`, and bound resources. Whenever a parser is unsure a complete frame is present, the right choice is usually to **return without consuming incomplete data** so the next receive can proceed safely.

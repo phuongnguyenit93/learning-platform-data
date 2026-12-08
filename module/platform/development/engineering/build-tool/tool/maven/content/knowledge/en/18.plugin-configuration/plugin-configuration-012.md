@@ -1,72 +1,72 @@
-# Lựa chọn phase phù hợp cho một bước tự động hóa mới trong Maven
+# Choosing the Right Phase for a New Automation Step in Maven
 
-## 1. Vì sao chọn phase lại quan trọng?
+## 1. Why Does Phase Choice Matter?
 
-Giả sử bạn cần thêm một bước tự động hóa vào build Maven. Bước đó có thể tạo mã Java, sinh file cấu hình, xác minh quy ước, kiểm tra JAR đã đóng gói hoặc khởi động môi trường để chạy integration test. Cùng một plugin goal nhưng **đặt ở phase khác nhau có thể làm kết quả khác hẳn**:
+Suppose you need to add an automation step to a Maven build. That step might generate Java code, produce configuration files, enforce conventions, validate a packaged JAR, or start an environment for integration tests. The exact same plugin goal **placed in different phases can yield completely different results**:
 
-- Đặt bước **tạo resource** sau khi Maven đã copy resources: file được sinh nhưng không nằm trong classpath ứng dụng.
-- Đặt bước **kiểm tra JAR** trước khi packaging: build fail vì chưa có JAR, dù mã nguồn hoàn toàn đúng.
-- Đặt kiểm tra chính sách vào `verify` trong khi nó có thể fail sớm ở `validate`: làm mất thời gian compile/test không cần thiết.
-- Đặt integration-test cleanup vào phase không được pipeline chạy tới: để lại container, port hoặc tài nguyên tạm.
-- Đặt bước có tác dụng phụ như upload vào `package`: mỗi lần lập trình viên chỉ định đóng gói cũng vô tình gọi API hoặc publish dữ liệu.
-- Chỉ khai báo plugin trong `<pluginManagement>`, quên cấu hình execution thực: tưởng đã bật automation nhưng goal chưa hề chạy.
+- Placing a **resource-generation** step after Maven has already copied resources: the file gets generated yet is missing from the application classpath.
+- Placing a **JAR verification** step before packaging: the build fails because no JAR exists yet, even though the source code is completely valid.
+- Placing a policy check in `verify` when it could fail fast in `validate`: wastes compile/test time unnecessarily.
+- Placing integration-test cleanup in a phase the pipeline does not reach: leaves containers, ports, or temporary resources behind.
+- Placing a step with side effects like uploading in `package`: every time a developer merely packages locally, they accidentally call APIs or publish data.
+- Declaring a plugin only in `<pluginManagement>` and forgetting to configure an actual execution: thinking automation is enabled when the goal has never run.
 
-**Quy tắc trung tâm:** Đừng bắt đầu bằng câu hỏi “plugin này có goal nào?”. Hãy bắt đầu từ **bước tự động hóa cần dữ liệu gì, tạo ra dữ liệu gì, và dữ liệu đó phải sẵn sàng trước bước nào**. Từ quan hệ trước–sau ấy mới chọn phase.
+**Core rule:** Do not start by asking "which goals does this plugin have?". Start with **what inputs the automation step needs, what outputs it produces, and which downstream step needs those outputs ready**. Choose the phase from that before–after relationship.
 
-Trong Maven, **phase** là một cột mốc trong lifecycle, **goal** là tác vụ cụ thể của plugin, và **execution binding** nối một goal với một phase.
+In Maven, a **phase** is a milestone in a lifecycle, a **goal** is a specific plugin task, and an **execution binding** attaches a goal to a phase.
 
-## 2. Mô hình tư duy: đầu vào → bước mới → đầu ra → bước tiếp theo
+## 2. Mental Model: Inputs → New Step → Outputs → Next Step
 
-Xem ba tình huống:
+Consider three scenarios:
 
 ~~~text
-Tình huống A — tạo source Java
-   mô hình/schema
+Scenario A — generating Java sources
+   model / schema
          |
          v
-  [generate-sources]  sinh *.java
+  [generate-sources]  generates *.java
          |
          v
-  [compile]           javac đọc source được đăng ký
+  [compile]           javac reads registered sources
 
-Tình huống B — tạo resource
-   thông tin build
+Scenario B — generating resources
+   build metadata
          |
          v
-  [generate-resources] sinh build-info.properties
+  [generate-resources] generates build-info.properties
          |
          v
-  [process-resources] copy vào target/classes
+  [process-resources]  copies into target/classes
          |
          v
-  [test/package]      ứng dụng/test đọc resource
+  [test/package]       app/tests read the resource
 
-Tình huống C — kiểm tra artifact
-   mã nguồn và test
+Scenario C — verifying the artifact
+   sources and tests
          |
          v
-  [package]           tạo JAR/WAR
+  [package]           produces JAR/WAR
          |
          v
-  [verify]            kiểm tra artifact và quality gates
+  [verify]            verifies artifact and quality gates
          |
          v
-  [install/deploy]    đưa artifact sang local/remote repository
+  [install/deploy]    publishes artifact to local/remote repository
 ~~~
 
-Chọn đúng phase là xác định **đầu ra của bước mới xuất hiện trước khi một goal khác cần đến nó**, nhưng **không làm quá sớm khi prerequisite chưa có**.
+Choosing the right phase means ensuring **outputs of the new step appear before another goal needs them**, while **not running too early before prerequisites exist**.
 
-Đừng dùng việc “chạy được một lần trên laptop” làm tiêu chuẩn. Cache, file `target` còn sót hoặc lệnh Maven khác có thể che lỗi thứ tự. Bước tự động hóa phải chạy được **từ trạng thái sạch**, trong CI và trên những module mà nó dự kiến áp dụng.
+Do not use "it worked once on my laptop" as the standard. Caches, leftover `target` files, or a different Maven command can hide ordering bugs. An automation step must work **from a clean state**, in CI, and across all modules where it is meant to apply.
 
-## 3. Lifecycle và phase: nắm phần khung trước
+## 3. Lifecycle and Phase: Grasp the Framework First
 
-Maven có ba lifecycle tích hợp: `default`, `clean` và `site`.
+Maven has three built-in lifecycles: `default`, `clean`, and `site`.
 
-- **Default lifecycle**: chuẩn bị, biên dịch, kiểm thử, đóng gói, kiểm chứng, cài đặt và deploy artifact.
-- **Clean lifecycle**: dọn những output do build tạo.
-- **Site lifecycle**: tạo và phát hành site/báo cáo dự án.
+- **Default lifecycle**: preparing, compiling, testing, packaging, verifying, installing, and deploying artifacts.
+- **Clean lifecycle**: removing build-generated outputs.
+- **Site lifecycle**: generating and publishing project site/reports.
 
-Dưới đây là các mốc đáng quan tâm của **default lifecycle** theo thứ tự cơ bản:
+Below are notable milestones of the **default lifecycle** in basic order:
 
 ~~~text
 validate
@@ -94,92 +94,92 @@ install
 deploy
 ~~~
 
-Danh sách trên không liệt kê toàn bộ phase trung gian, nhưng thể hiện các mốc quan trọng để chọn vị trí automation.
+The list above does not enumerate every intermediate phase, yet shows the key milestones for placing automation.
 
-### 3.1. Gọi phase không giống gọi goal trực tiếp
+### 3.1. Invoking a phase differs from invoking a goal directly
 
 ~~~bash
 mvn compile
 mvn compiler:compile
 ~~~
 
-Với Maven 3 và packaging `jar` thông thường:
+In Maven 3 with standard `jar` packaging:
 
-- `mvn compile` yêu cầu Maven đi qua các phase từ đầu default lifecycle đến `compile`, chạy các goal được bind ở những phase ấy.
-- `mvn compiler:compile` yêu cầu goal Compiler Plugin trực tiếp, **không mặc nhiên thực thi toàn bộ các phase phía trước**.
+- `mvn compile` tells Maven to traverse phases from the start of the default lifecycle through `compile`, running goals bound to those phases.
+- `mvn compiler:compile` invokes the Compiler Plugin goal directly, **without automatically executing all preceding phases**.
 
-Một goal đặc biệt có thể fork lifecycle theo metadata riêng; do đó cũng không đúng khi khẳng định mọi direct goal đều tuyệt đối không chạy thêm phase nào.
+A special goal can fork a lifecycle per its own metadata; therefore, it is also inaccurate to claim every direct goal absolutely never runs any extra phases.
 
-### 3.2. Gọi phase đích cao hơn kéo theo những phase trước nó
+### 3.2. Invoking a higher target phase pulls in preceding phases
 
 ~~~bash
 mvn clean verify
 ~~~
 
-Maven chạy clean lifecycle đến `clean`, rồi default lifecycle đến `verify`. Không cần chỉ định `compile test package verify` thành chuỗi riêng. Nếu pipeline cần kiểm chứng trước khi phát hành, `verify` thường là mốc phù hợp, **với điều kiện các plugin/check thực sự đã được bind**.
+Maven runs the clean lifecycle through `clean`, then the default lifecycle through `verify`. There is no need to specify `compile test package verify` as a separate chain. If a pipeline needs pre-release verification, `verify` is usually the appropriate milestone, **provided the plugins/checks are actually bound**.
 
-### 3.3. Ghi chú quan trọng về Maven 3 và Maven 4
+### 3.3. Important note on Maven 3 vs. Maven 4
 
-Các ví dụ thực hành bên dưới lấy **Maven 3.9.x + JDK 17** làm mốc giải thích về thứ tự phase. Tài liệu Maven 4 có thay đổi liên quan các phase `before:`/`after:` và hành vi gọi một số phase trung gian. Chẳng hạn trên Maven 4, gọi `compile` có thể bao gồm goals ở `process-classes` sau nó; gọi `prepare-package` có thể đã tạo JAR, và gọi `integration-test` có thể xử lý cleanup mà Maven 3 không tự làm khi dừng tại mốc ấy.
+The hands-on examples below use **Maven 3.9.x + JDK 17** as the baseline for explaining phase ordering. Maven 4 documentation introduces changes around `before:`/`after:` phases and behavior when invoking certain intermediate phases. For instance, in Maven 4, invoking `compile` can include `process-classes` goals after it; invoking `prepare-package` may already produce the JAR; and invoking `integration-test` may handle cleanup that Maven 3 does not automatically run when stopping at that milestone.
 
-Vì vậy, **đừng chuyển một mẹo dùng riêng cho Maven 3 thành kết luận tuyệt đối cho mọi Maven 4**. Lựa chọn theo dữ liệu đầu vào/đầu ra vẫn là nguyên tắc tốt ở cả hai, nhưng phải xem phiên bản và lifecycle execution plan thực tế:
+Therefore, **do not turn a Maven 3-specific rule of thumb into an absolute claim for all of Maven 4**. Choosing by input/output data remains a sound principle in both, yet you must check the version and actual lifecycle execution plan:
 
 ~~~bash
 mvn -version
 ~~~
 
-## 4. Bảng quyết định: nên đặt bước tự động hóa ở đâu?
+## 4. Decision Table: Where Should the New Automation Step Go?
 
-| Bước mới cần làm gì? | Phase thường phù hợp | Vì sao? |
+| What Does the New Step Need to Do? | Usually Appropriate Phase | Why? |
 | --- | --- | --- |
-| Kiểm tra JDK/Maven version, chính sách nền của project | `validate` | Fail sớm trước chi phí compile/test |
-| Khởi tạo thuộc tính hoặc chuẩn bị trạng thái chung của build | `initialize` | Sẵn sàng trước các bước tạo source/resource |
-| Sinh mã Java từ schema, OpenAPI hoặc mô hình | `generate-sources` | Mã được sinh trước `compile` |
-| Biến đổi nguồn Java trước khi compile | `process-sources` | Xử lý đầu vào sau khi source được tạo, trước compiler |
-| Sinh file cấu hình hoặc dữ liệu cần đóng gói | `generate-resources` | File tồn tại trước `process-resources` |
-| Copy/filter resources và chuẩn bị classpath resource | `process-resources` | Đưa file tới output directory |
-| Chuyển đổi class/bytecode sau biên dịch | `process-classes` | Chỉ chạy khi `.class` đã tồn tại |
-| Sinh mã chỉ dùng trong unit tests | `generate-test-sources` | Sẵn sàng trước `test-compile` |
-| Sinh test resource | `generate-test-resources` | Sẵn sàng trước `process-test-resources` |
-| Copy/filter test resources | `process-test-resources` | Đưa dữ liệu test vào test classpath |
-| Chạy unit tests | `test` | Main và test classes đã được biên dịch |
-| Sắp xếp/chuẩn bị nội dung trước packaging | `prepare-package` | Các file được chuẩn bị trước khi tạo artifact |
-| Tạo artifact phát hành | `package` | Maven package plugin đóng JAR/WAR |
-| Khởi động service phục vụ integration test | `pre-integration-test` (Maven 3), hoặc hook tương ứng Maven 4 | Môi trường tồn tại trước integration tests |
-| Chạy integration tests trên hệ thống đã dựng | `integration-test` | Đã có artifact/môi trường phù hợp |
-| Dọn service, thu thập dữ liệu sau integration test | `post-integration-test` (Maven 3), hoặc hook tương ứng Maven 4 | Thực hiện sau test |
-| Kiểm tra kết quả kiểm thử, artifact và quality gate sau packaging | `verify` | Fail trước `install`/`deploy` |
-| Cài artifact vào Maven local repository | `install` | Chỉ khi cần cho project cục bộ khác |
-| Phát hành artifact lên remote repository | `deploy` | Chỉ trong quy trình đã được cấp quyền |
+| Validate JDK/Maven versions, baseline project policies | `validate` | Fail fast before compile/test cost |
+| Initialize properties or prepare shared build state | `initialize` | Ready before source/resource generation steps |
+| Generate Java code from schema, OpenAPI, or model | `generate-sources` | Code is generated before `compile` |
+| Transform Java sources before compiling | `process-sources` | Processes inputs after generation, before compiler |
+| Generate config files or data needed in packaging | `generate-resources` | Files exist before `process-resources` |
+| Copy/filter resources and prepare classpath resources | `process-resources` | Places files into output directory |
+| Transform classes/bytecode after compilation | `process-classes` | Only runs once `.class` files exist |
+| Generate code used only in unit tests | `generate-test-sources` | Ready before `test-compile` |
+| Generate test resources | `generate-test-resources` | Ready before `process-test-resources` |
+| Copy/filter test resources | `process-test-resources` | Places test data onto test classpath |
+| Run unit tests | `test` | Main and test classes are compiled |
+| Arrange/prepare contents before packaging | `prepare-package` | Files prepared right before artifact creation |
+| Build the distributable artifact | `package` | Maven packaging plugin builds JAR/WAR |
+| Start services for integration tests | `pre-integration-test` (Maven 3), or Maven 4 equivalent hook | Environment exists before integration tests |
+| Run integration tests against the started system | `integration-test` | Artifact/environment ready |
+| Clean up services, collect data after integration tests | `post-integration-test` (Maven 3), or Maven 4 equivalent hook | Runs after tests |
+| Check test results, artifact, and quality gates after packaging | `verify` | Fail before `install`/`deploy` |
+| Install artifact into local Maven repository | `install` | Only when needed by other local projects |
+| Publish artifact to remote repository | `deploy` | Only in authorized release workflows |
 
-Bảng là **điểm khởi đầu**, không phải luật cứng cho mọi goal. Một plugin goal có thể có default phase khác hoặc tự chạy các bước chuẩn bị. Nếu check chỉ cần POM metadata, `validate` hợp lý; nếu check cần file JAR đã đóng gói, phải chọn thời điểm sau khi artifact thật đã tồn tại.
+This table is a **starting point**, not a rigid law for every goal. A plugin goal can have another default phase or run preparatory steps itself. If a check needs only POM metadata, `validate` makes sense; if a check needs the packaged JAR file, choose a point after the real artifact exists.
 
-## 5. Năm câu hỏi trước khi chọn phase
+## 5. Five Questions Before Choosing a Phase
 
-Trước khi thêm một execution, ghi rõ:
+Before adding an execution, write down:
 
-1. **Đầu vào là gì?** POM metadata, Java sources, generated sources, test classes, JAR/WAR hay một dịch vụ đã khởi động?
-2. **Ai tạo đầu vào đó?** Goal/plugin nào, ở phase nào? Nó có thể không chạy nếu profile hoặc packaging khác?
-3. **Đầu ra của automation là gì?** File, source root, test report, artifact bổ sung, kết quả kiểm chứng, hay tác dụng phụ bên ngoài?
-4. **Ai dùng đầu ra và vào lúc nào?** Compiler, Resources Plugin, Surefire, JAR Plugin, Failsafe hay deploy?
-5. **Nếu chạy lại hai lần từ cùng state thì sao?** Có ghi đè không, có phá file, dùng path phụ thuộc máy, làm lộ secret hoặc gây side effects không?
+1. **What are the inputs?** POM metadata, Java sources, generated sources, test classes, JAR/WAR, or a started service?
+2. **Who produces those inputs?** Which goal/plugin, in which phase? Could it be skipped under another profile or packaging?
+3. **What are the automation's outputs?** Files, source roots, test reports, auxiliary artifacts, verification results, or external side effects?
+4. **Who consumes the outputs and when?** Compiler, Resources Plugin, Surefire, JAR Plugin, Failsafe, or deploy?
+5. **What happens if run twice from the same state?** Will it overwrite, corrupt files, depend on machine-specific paths, leak secrets, or cause side effects?
 
-Một ví dụ trả lời đầy đủ:
+A complete sample answer:
 
-> “Tôi cần tạo `build-info.properties` để chương trình đọc từ classpath. Nó lấy property build, tạo text file dưới `target/generated-resources/...`, và Maven Resources Plugin phải copy file ấy vào `target/classes` trước khi compile/test/package. Vì vậy nên bind bước tạo ở `generate-resources`, rồi cấu hình `<resources>` để Resources Plugin nhận thư mục ấy trong `process-resources`.”
+> "I need to create `build-info.properties` for the program to read from the classpath. It takes build properties, writes a text file under `target/generated-resources/...`, and Maven Resources Plugin must copy that file into `target/classes` before compile/test/package. Therefore, bind the generation step at `generate-resources`, then configure `<resources>` so Resources Plugin picks up that directory in `process-resources`."
 
-Đây là câu trả lời dựa trên **quan hệ dependency giữa các bước**, không chỉ dựa trên tên “resources”.
+This answer is grounded in **dependency relationships between steps**, not merely matching the word "resources".
 
-## 6. Ví dụ Java 17: sinh resource trước khi Maven copy resource
+## 6. Java 17 Example: Generating a Resource Before Maven Copies Resources
 
-Ta dựng một project có **hai bước tự động hóa**:
+We build a project with **two automation steps**:
 
-- Bước A: tạo `build-info.properties` ở `generate-resources`.
-- Bước B: ở `verify`, kiểm tra file resource đã được copy vào classpath và JAR đã được tạo.
+- Step A: generate `build-info.properties` at `generate-resources`.
+- Step B: at `verify`, check that the resource file was copied onto the classpath and the JAR was created.
 
-Project có một class Java đọc resource và một JUnit test xác nhận kết quả. Ví dụ này dùng Maven AntRun Plugin để minh họa timing bằng các task Ant đơn giản; dự án thật nên ưu tiên plugin chuyên dụng khi có sẵn.
+The project has a Java class reading the resource and a JUnit test confirming the outcome. This example uses Maven AntRun Plugin to illustrate timing with simple Ant tasks; real projects should prefer dedicated plugins when available.
 
-### 6.1. Cấu trúc dự án
+### 6.1. Project structure
 
 ~~~text
 phase-choice-lab/
@@ -192,9 +192,9 @@ phase-choice-lab/
         └── java/demo/phase/AppTest.java
 ~~~
 
-Không tạo `src/main/resources/build-info.properties` thủ công. File này được **sinh trong `target`** bởi Maven.
+Do not create `src/main/resources/build-info.properties` manually. This file is **generated inside `target`** by Maven.
 
-### 6.2. POM đầy đủ: `pom.xml`
+### 6.2. Complete POM: `pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -304,25 +304,25 @@ Không tạo `src/main/resources/build-info.properties` thủ công. File này �
 </project>
 ~~~
 
-**Các điểm thiết kế quan trọng:**
+**Important design points:**
 
-- `<packaging>jar</packaging>` giúp Maven dùng binding mặc định của dự án JAR.
-- `generate-build-info` gắn vào `generate-resources`: tạo file trước khi Resources Plugin chạy ở `process-resources`.
-- `<resources>` khai báo **cả** thư mục tài nguyên chuẩn lẫn thư mục sinh dưới `target`. Nếu chỉ khai báo thư mục sinh và quên `src/main/resources`, bạn có thể vô tình bỏ resource nguồn tiêu chuẩn khỏi build.
-- `maven-resources-plugin` được ghim version 3.3.1; goal `resources:resources` được Maven bind theo packaging ở `process-resources`.
-- `verify-outputs` gắn tại `verify`: kiểm tra **sau** phase `package`. Phép kiểm tra đặt trên file `target/classes/build-info.properties` và JAR thành phẩm.
-- Các Ant tasks `mkdir`, `echo`, `available` và `fail` là các thao tác có thật của Ant. `echo` tạo file nội dung ASCII; việc chỉ định UTF-8 giúp rõ ý định nếu sau này nội dung có ký tự không phải ASCII.
-- Hai executions có ID khác nhau nên dễ theo dõi trong log và có thể được gọi trực tiếp bằng cú pháp `goal@executionId` khi cần chẩn đoán.
+- `<packaging>jar</packaging>` gives Maven default bindings for a JAR project.
+- `generate-build-info` binds to `generate-resources`: creates the file before Resources Plugin runs at `process-resources`.
+- `<resources>` declares **both** the standard resource directory and the generated directory under `target`. If you only declare the generated directory and forget `src/main/resources`, you can accidentally drop standard source resources from the build.
+- `maven-resources-plugin` is pinned at version 3.3.1; goal `resources:resources` is bound by Maven per packaging at `process-resources`.
+- `verify-outputs` binds at `verify`: checks **after** the `package` phase. The checks inspect `target/classes/build-info.properties` and the built JAR.
+- Ant tasks `mkdir`, `echo`, `available`, and `fail` are standard Ant tasks. `echo` writes ASCII content; specifying UTF-8 clarifies intent if non-ASCII characters are added later.
+- Two executions have distinct IDs, making logs easy to follow and allowing direct invocation via `goal@executionId` when diagnosing.
 
-Đây là một POM đầy đủ, không cần parent tùy chỉnh hay repository giả định. Các plugin và JUnit ở những version đã chỉ định được Maven resolve từ repository hợp lệ (thường Maven Central).
+This is a complete POM needing no custom parent or hypothetical repository. Plugins and JUnit at the specified versions are resolved by Maven from a valid repository (typically Maven Central).
 
-### 6.3. Tài nguyên nguồn `src/main/resources/app.properties`
+### 6.3. Source resource `src/main/resources/app.properties`
 
 ~~~properties
 app.name=phase-lab
 ~~~
 
-File này tồn tại trước build. Maven Resources Plugin copy nó vào `target/classes/app.properties`.
+This file exists before the build. Maven Resources Plugin copies it to `target/classes/app.properties`.
 
 ### 6.4. `src/main/java/demo/phase/App.java`
 
@@ -362,9 +362,9 @@ public final class App {
 }
 ~~~
 
-Class này dùng Java standard library, biên dịch được với Java 17. `Properties.load(InputStream)` thích hợp với hai file ASCII trong ví dụ. Nếu sau này lưu giá trị Unicode tiếng Việt UTF-8, nên dùng `Properties.load(Reader)` với một `InputStreamReader(..., UTF_8)` để chủ động kiểm soát encoding.
+This class uses the Java standard library and compiles on Java 17. `Properties.load(InputStream)` is suitable for the two ASCII files in the example. If storing UTF-8 Vietnamese Unicode values later, use `Properties.load(Reader)` with an `InputStreamReader(..., UTF_8)` to control encoding explicitly.
 
-**Java không tự gọi Maven** khi chạy `main`. Ứng dụng chỉ thấy resources đã được Maven copy vào classpath của artifact hoặc `target/classes`.
+**Java does not invoke Maven automatically** when running `main`. The app only sees resources that Maven already copied onto the artifact classpath or `target/classes`.
 
 ### 6.5. `src/test/java/demo/phase/AppTest.java`
 
@@ -390,21 +390,21 @@ class AppTest {
 }
 ~~~
 
-Test thứ hai có giá trị học tập: nếu chọn phase sai khiến generated resource chưa được copy, Surefire có thể phát hiện bằng `Resource not found: build-info.properties` thay vì để lỗi xuất hiện ở production.
+The second test is educationally valuable: if the wrong phase is chosen so the generated resource has not been copied, Surefire catches it with `Resource not found: build-info.properties` instead of letting the bug reach production.
 
-## 7. Chạy bản đúng: `clean verify`
+## 7. Running the Correct Setup: `clean verify`
 
-Từ thư mục `phase-choice-lab`:
+From the `phase-choice-lab` directory:
 
 ~~~bash
 mvn -version
 mvn -B -ntp clean verify
 ~~~
 
-Trên **Maven 3.9.x** với project demo, chuỗi chủ yếu là:
+On **Maven 3.9.x** with the demo project, the primary sequence is:
 
 ~~~text
-[clean]                  xóa target của lần build cũ
+[clean]                  deletes target from previous build
 [generate-resources]     antrun:run (generate-build-info)
 [process-resources]      resources:resources (default-resources)
 [compile]                compiler:compile (default-compile)
@@ -415,9 +415,9 @@ Trên **Maven 3.9.x** với project demo, chuỗi chủ yếu là:
 [verify]                 antrun:run (verify-outputs)
 ~~~
 
-Đây là **sơ đồ thứ tự thực thi**, không phải bản sao nguyên log. Những phase trống có thể không xuất hiện trong log; version Maven/plugin và một số goal phụ khác có thể làm output khác nhau.
+This is an **execution order diagram**, not a verbatim log copy. Empty phases may not appear in the log; Maven/plugin versions and auxiliary goals can change output details.
 
-Các artifact kỳ vọng:
+Expected artifacts:
 
 ~~~text
 target/
@@ -432,117 +432,117 @@ target/
 └── phase-choice-lab-1.0.0.jar
 ~~~
 
-**Hai test JUnit** PASS. AntRun ở `verify` in một dòng đại ý:
+**Two JUnit tests** PASS. AntRun at `verify` prints a line to the effect of:
 
 ~~~text
 [echo] VERIFY: generated resource and JAR exist
 ~~~
 
-Đây là **log AntRun**, không phải stdout của Java main. Khi build đã thành công, chạy riêng:
+This is an **AntRun log**, not Java `main` stdout. Once the build succeeds, run separately:
 
 ~~~bash
 java -cp target/classes demo.phase.App
 ~~~
 
-Stdout chính xác của chương trình:
+Exact program stdout:
 
 ~~~text
 app=phase-lab
 channel=generated
 ~~~
 
-Có thể kiểm tra JAR cuối:
+You can inspect the final JAR:
 
 ~~~bash
 jar tf target/phase-choice-lab-1.0.0.jar
 ~~~
 
-Trong danh sách entry nên có `app.properties` và `build-info.properties` cùng `demo/phase/App.class`. JAR của project demo là JAR bình thường, không cần nhúng JUnit hay AntRun Plugin vào runtime.
+The entry list should include `app.properties`, `build-info.properties`, and `demo/phase/App.class`. The demo project's JAR is a normal JAR; JUnit and AntRun Plugin do not need to be bundled at runtime.
 
-## 8. Cố ý chọn phase sai: hậu quả thế nào?
+## 8. Intentionally Choosing the Wrong Phase: What Happens?
 
-### 8.1. Nếu sinh resource ở `process-resources`
+### 8.1. If generating the resource at `process-resources`
 
-Giả sử chuyển `generate-build-info` từ `generate-resources` sang `process-resources` mà không thay gì khác. Trên Maven 3 với packaging `jar`, binding mặc định `resources:resources` thường được chạy **trước** các goal do POM thêm vào cùng phase.
+Suppose `generate-build-info` is moved from `generate-resources` to `process-resources` with no other changes. In Maven 3 with `jar` packaging, the default binding `resources:resources` normally runs **before** POM-added goals in the same phase.
 
-Hệ quả có thể là:
+The consequence can be:
 
-1. Maven Resources Plugin duyệt thư mục `target/generated-resources/demo` khi file chưa được sinh.
-2. AntRun tạo file sau đó trong cùng phase.
-3. File nguồn sinh ra tồn tại ở `target/generated-resources/demo` nhưng **chưa được copy** vào `target/classes`.
-4. Unit test đọc `build-info.properties` thất bại.
+1. Maven Resources Plugin scans `target/generated-resources/demo` before the file has been generated.
+2. AntRun creates the file afterwards in the same phase.
+3. The generated file exists in `target/generated-resources/demo` yet **was not copied** into `target/classes`.
+4. The unit test reading `build-info.properties` fails.
 
-Vì vậy không nên nghĩ “đặt cùng phase với Resources Plugin là đủ”. Nếu bước mới **sinh đầu vào cho** `resources:resources`, cần đặt nó **ở phase trước**, chẳng hạn `generate-resources`.
+Therefore, do not think "putting it in the same phase as Resources Plugin is enough." If a new step **produces inputs for** `resources:resources`, place it **in an earlier phase**, such as `generate-resources`.
 
-Có những kỹ thuật điều khiển execution order trong một phase, nhưng khi có phase tự nhiên dành cho producer, dùng **phase khác sớm hơn** dễ hiểu và ít phụ thuộc thứ tự hơn.
+There are techniques to control execution order within one phase, yet when a natural producer phase exists, using the **earlier phase** is clearer and less order-sensitive.
 
-### 8.2. Nếu sinh resource ở `compile`
+### 8.2. If generating the resource at `compile`
 
-`compiler:compile` cần source và classpath đã chuẩn bị. Resources Plugin thường xử lý main resources trước compile. Sinh resource ở `compile` có thể quá muộn với mục đích đưa resource vào `target/classes` trước khi test/package, trừ khi bạn tự thiết kế thêm bước copy. **Chọn `generate-resources` cho việc tạo resource, không dựa vào `compile` chỉ vì nó xảy ra trong mọi build Java.**
+`compiler:compile` expects sources and classpath to be prepared. Resources Plugin normally processes main resources before compilation. Generating a resource at `compile` can be too late for getting the resource into `target/classes` before test/package, unless you manually add another copy step. **Choose `generate-resources` for resource creation, rather than relying on `compile` just because it runs in every Java build.**
 
-### 8.3. Nếu kiểm tra JAR ở `validate`
+### 8.3. If verifying the JAR at `validate`
 
-Ở `validate`, chưa có artifact đóng gói của **lần build sạch hiện tại**. Bước kiểm tra `target/phase-choice-lab-1.0.0.jar` sẽ báo lỗi dù project không hỏng. Nếu không clean, một JAR cũ có thể khiến check **false pass**.
+At `validate`, no packaged artifact from the **current clean build** exists yet. Checking `target/phase-choice-lab-1.0.0.jar` will fail even though the project is healthy. Without `clean`, a stale JAR could cause a **false pass**.
 
-Do đó check cần **artifact cuối** nên chạy sau khi packaging đã hoàn tất, thường là `verify`. Ngược lại, kiểm tra sơ đồ cấu hình, phiên bản JDK hoặc một property bắt buộc không cần đợi JAR; chọn `validate` để fail sớm.
+Hence checks requiring the **final artifact** should run after packaging completes, typically `verify`. Conversely, checking configuration layout, JDK version, or required properties does not need to wait for the JAR; pick `validate` to fail fast.
 
-### 8.4. Nếu kiểm tra JAR ở `package`
+### 8.4. If verifying the JAR at `package`
 
-Với Maven 3/JAR packaging, goal `jar:jar` thường được bind mặc định tại `package`. Goal tự khai báo cùng phase thường được thực thi **sau** binding mặc định theo quy tắc documented. Vì vậy check có thể chạy được ngay tại `package`. Tuy nhiên khi yêu cầu về mặt nghiệp vụ là **“kiểm tra artifact trước khi xác nhận build”**, `verify` diễn đạt ý định rõ hơn, tránh phụ thuộc thứ tự/packaging đặc thù và tương thích với kiểm tra sau integration tests.
+In Maven 3 with JAR packaging, `jar:jar` is bound by default at `package`. Custom goals declared in the same phase typically execute **after** default bindings per documented rules. Thus the check could work at `package`. However, when the business requirement is **"verify the artifact before accepting the build"**, `verify` expresses intent more clearly, avoids packaging-specific ordering assumptions, and integrates with checks after integration tests.
 
-**Đừng chọn phase chỉ vì một log cụ thể cho thấy file đã có**. Hãy chọn theo hợp đồng: nếu cần JAR thành phẩm, phase `verify` là điểm kiểm chứng hợp lý; nếu cần chuẩn bị thành phần trước khi đóng gói, `prepare-package` mới có ý nghĩa.
+**Do not choose a phase merely because one particular log happened to show the file present.** Choose by contract: if you need the finished JAR, `verify` is the sensible verification point; if you need to prepare components before packaging, `prepare-package` is what makes sense.
 
-## 9. Thử direct goal để thấy việc thiếu prerequisite
+## 9. Testing Direct Goals to See Missing Prerequisites
 
-Dù execution được bind vào lifecycle, bạn vẫn có thể **gọi trực tiếp** goal theo execution ID khi Maven hỗ trợ cú pháp `goal@executionId`.
+Even when executions are bound to the lifecycle, you can **directly invoke** a goal by execution ID when Maven supports the `goal@executionId` syntax.
 
-### 9.1. Gọi riêng bước sinh resource
+### 9.1. Invoking only the resource-generation step
 
 ~~~bash
 mvn -B -ntp clean antrun:run@generate-build-info
 ~~~
 
-Sau lệnh này, file `target/generated-resources/demo/build-info.properties` được tạo. Nhưng chưa có yêu cầu chạy default lifecycle qua `process-resources` nên **không được giả định** có `target/classes/build-info.properties`. Project cũng chưa biên dịch Java và chưa tạo JAR.
+After this command, `target/generated-resources/demo/build-info.properties` is created. However, there was no request to run the default lifecycle through `process-resources`, so **do not assume** `target/classes/build-info.properties` exists. The project has also not compiled Java or built a JAR.
 
-Lệnh hữu ích khi debug logic tạo file, nhưng **không thay thế** `mvn compile` hoặc `mvn verify` nếu mục tiêu là xây dựng project đầy đủ.
+This command is useful for debugging file-generation logic, yet **does not replace** `mvn compile` or `mvn verify` when the goal is a full project build.
 
-### 9.2. Gọi riêng bước verify sau clean
+### 9.2. Invoking only the `verify` step after `clean`
 
 ~~~bash
 mvn -B -ntp clean antrun:run@verify-outputs
 ~~~
 
-Đây là **phép thử thất bại có chủ ý**:
+This is an **intentional failure test**:
 
-- `clean` xóa `target`.
-- `antrun:run@verify-outputs` gọi riêng cấu hình `verify-outputs`.
-- Maven **không tự chạy** `generate-resources`, `process-resources` và `package` chỉ vì execution này được bind tại `verify`.
-- Ant task `fail` phát hiện file `build-info.properties` đã copy chưa tồn tại hoặc JAR chưa được tạo.
+- `clean` deletes `target`.
+- `antrun:run@verify-outputs` directly invokes the `verify-outputs` configuration.
+- Maven **does not automatically run** `generate-resources`, `process-resources`, and `package` merely because this execution is bound at `verify`.
+- Ant's `fail` task detects that the copied `build-info.properties` does not exist or the JAR has not been built.
 
-Thông điệp dự kiến có phần:
+The expected message includes:
 
 ~~~text
 Copied build-info.properties is missing
 BUILD FAILURE
 ~~~
 
-Nếu bạn chạy check trên state đã có resource nhưng chưa có JAR, thông báo có thể là `Expected JAR is missing`. Điều quan trọng là **direct goal không tự bảo đảm những prerequisite của phase**.
+If you run the check on a state that already has the resource yet lacks the JAR, the message can be `Expected JAR is missing`. The key takeaway is that **direct goals do not automatically guarantee phase prerequisites**.
 
-### 9.3. Gọi riêng `antrun:run` không có execution ID
+### 9.3. Invoking `antrun:run` without an execution ID
 
 ~~~bash
 mvn -B -ntp antrun:run
 ~~~
 
-Trong POM demo, `<target>` chỉ được đặt ở những executions `generate-build-info` và `verify-outputs`. Invocation CLI không có `@id` thường dùng execution ID `default-cli` và plugin-level configuration, **không mặc nhiên lấy cấu hình một trong hai executions trên**. Với AntRun 3.1.0, goal có thể chạy mà không có target hữu ích. Vì vậy lúc cần kiểm tra đúng một execution, chọn nó bằng `goal@executionId` hoặc chạy lifecycle phase thích hợp.
+In the demo POM, `<target>` is placed only inside executions `generate-build-info` and `verify-outputs`. A CLI invocation without `@id` normally uses execution ID `default-cli` and plugin-level configuration, **not automatically picking the config of either execution above**. With AntRun 3.1.0, the goal can run with no useful target. Therefore, when testing a specific execution, select it with `goal@executionId` or run the appropriate lifecycle phase.
 
-## 10. Có thể sinh mã Java thay vì resource không?
+## 10. Can You Generate Java Code Instead of Resources?
 
-Có, nhưng phải chọn **phase khác** và thường có thêm bước **đăng ký source root**.
+Yes, but you must choose a **different phase** and usually add a step to **register the source root**.
 
-Nếu dùng một generator tạo các file `.java` từ schema, vị trí phổ biến là `generate-sources`. Compiler Plugin không tự quét mọi thư mục trong `target/generated-sources`; generator có thể tự đăng ký source root, hoặc bạn dùng Maven Build Helper Plugin.
+If using a generator producing `.java` files from a schema, the standard location is `generate-sources`. Compiler Plugin does not automatically scan every directory under `target/generated-sources`; either the generator registers the source root itself, or you use Maven Build Helper Plugin.
 
-Ví dụ đoạn XML minh họa (không thuộc POM demo ở mục 6):
+Illustrative XML snippet (not part of the demo POM in Section 6):
 
 ~~~xml
 <plugin>
@@ -566,34 +566,34 @@ Ví dụ đoạn XML minh họa (không thuộc POM demo ở mục 6):
 </plugin>
 ~~~
 
-Đoạn này chỉ **đăng ký** thư mục nguồn, không sinh code. Bạn vẫn cần một plugin/code generator thực sự tạo `.java` ở đường dẫn ấy trước khi `compile`. Nếu generator đã tự đăng ký source root thì không cần thêm goal này.
+This snippet only **registers** the source folder; it does not generate code. You still need a plugin/code generator that actually writes `.java` files into that path before `compile`. If the generator already registers the source root, this extra goal is unnecessary.
 
-Sự khác nhau:
+The differences:
 
-| Đầu ra cần tạo | Phase sinh | Bước tiêu thụ |
+| Output to Produce | Generation Phase | Consumer Step |
 | --- | --- | --- |
-| `*.java` dùng cho mã chính | `generate-sources` | Compiler ở `compile`, sau khi source root được đăng ký |
-| `*.java` chỉ cho test | `generate-test-sources` | Test compiler ở `test-compile` |
-| `*.properties`, template hoặc resource chính | `generate-resources` | Resources Plugin ở `process-resources` |
-| Dữ liệu test `*.json`, `*.properties` | `generate-test-resources` | Test Resources Plugin ở `process-test-resources` |
-| Bytecode enhancement trên `.class` | `process-classes` | Packaging/test sau khi class đã được sửa |
+| `*.java` for main code | `generate-sources` | Compiler at `compile`, once source root is registered |
+| `*.java` only for tests | `generate-test-sources` | Test compiler at `test-compile` |
+| `*.properties`, templates, or main resources | `generate-resources` | Resources Plugin at `process-resources` |
+| Test data `*.json`, `*.properties` | `generate-test-resources` | Test Resources Plugin at `process-test-resources` |
+| Bytecode enhancement on `.class` | `process-classes` | Packaging/testing after classes are modified |
 
-Không đặt bước sinh Java vào `verify` nếu code đó cần tham gia compile của cùng build. Đến `verify` là quá muộn.
+Never place Java code generation in `verify` if that code must participate in the same build's compilation. By `verify` it is far too late.
 
-## 11. Đặt kiểm tra ở `validate` hay `verify`?
+## 11. Place Checks in `validate` or `verify`?
 
-Đây là câu hỏi hay nhất khi thêm một **quality gate**.
+This is the best question to ask when adding a **quality gate**.
 
-### 11.1. `validate` — fail nhanh khi không cần output build
+### 11.1. `validate` — fail fast when build output is not needed
 
-Các điều kiện phù hợp:
+Suitable conditions:
 
-- JDK chạy Maven có thuộc phạm vi cho phép không?
-- Maven version tối thiểu có đạt không?
-- Tên groupId, project properties hay cấu hình bắt buộc có hợp lệ không?
-- Một dependency policy có thể kiểm tra bằng metadata/resolved graph mà không cần artifact cuối không?
+- Is the JDK running Maven within the allowed range?
+- Is the minimum Maven version met?
+- Are `groupId`, project properties, or required configurations valid?
+- Can a dependency policy be checked via metadata/resolved graph without needing the final artifact?
 
-Ví dụ đoạn Maven Enforcer Plugin có thể bind ở `validate`:
+Example Maven Enforcer Plugin snippet that can bind at `validate`:
 
 ~~~xml
 <plugin>
@@ -619,71 +619,71 @@ Ví dụ đoạn Maven Enforcer Plugin có thể bind ở `validate`:
 </plugin>
 ~~~
 
-Đây là **đoạn cấu hình riêng để minh họa**, không phải POM độc lập. Nó yêu cầu JDK chạy Maven đáp ứng Java 17 trở lên. Một build không đáp ứng có thể fail trước compile, tiết kiệm thời gian.
+This is a **standalone illustrative configuration snippet**, not an independent POM. It requires the JDK running Maven to be Java 17 or higher. A non-compliant build can fail before compiling, saving time.
 
-Cần phân biệt **JDK chạy Maven**, **JDK được toolchains chọn** và `maven.compiler.release`. Nếu chính sách yêu cầu toolchain cũng đúng, chỉ dùng rule `requireJavaVersion` chưa đủ chứng minh compiler thực sự dùng đúng JDK.
+Distinguish the **JDK running Maven**, the **JDK selected by Toolchains**, and `maven.compiler.release`. If policy requires the toolchain to match as well, `requireJavaVersion` alone is not enough to prove the compiler actually used the right JDK.
 
-### 11.2. `verify` — đánh giá output và các test đã chạy
+### 11.2. `verify` — evaluating outputs and completed tests
 
-Các tình huống phù hợp:
+Suitable scenarios:
 
-- Kiểm tra JAR/WAR cuối có một file bắt buộc.
-- Kiểm tra kết quả integration test và fail build nếu có test thất bại.
-- Xác minh báo cáo kiểm thử/quality report đã được sinh.
-- Kiểm tra artifact signature, SBOM hoặc file kết quả có được tạo (tùy plugin).
+- Checking the final JAR/WAR contains a required file.
+- Checking integration test results and failing the build if any test failed.
+- Verifying test/quality reports were generated.
+- Checking artifact signatures, SBOMs, or output files were produced (depending on plugin).
 
-Một goal gắn vào `verify` có thể quyết định cho fail build **trước khi `install` hoặc `deploy`**. Nhưng nếu goal kiểm tra chỉ cần POM metadata thì chờ đến verify có thể làm build tốn kém vô ích.
+A goal bound to `verify` can fail the build **before `install` or `deploy`**. However, if a check only needs POM metadata, waiting until `verify` wastes build time unnecessarily.
 
-**Quy tắc:** Việc kiểm tra cần **dữ liệu sẵn ở đầu build** → cân nhắc `validate`. Việc kiểm tra cần **test/report/artifact đã tạo** → cân nhắc `verify`.
+**Rule:** checks needing **data available at the start of the build** → consider `validate`. Checks needing **generated tests/reports/artifacts** → consider `verify`.
 
-## 12. Chọn `prepare-package`, `package` hay `verify`
+## 12. Choosing `prepare-package`, `package`, or `verify`
 
-Ba phase này thường bị đặt sai.
+These three phases are frequently misplaced.
 
-- **`prepare-package`**: dùng để chuẩn bị các đầu vào cuối trước packaging, như copy/generate thành phần cho bundle. Không nên giả định JAR cuối đã tồn tại ở đầu phase trong Maven 3.
-- **`package`**: Maven đóng gói phân phối phù hợp packaging, ví dụ JAR/WAR. Một số packaging/plugin có mapping riêng, không nhất thiết đều gọi `jar:jar`.
-- **`verify`**: kiểm tra kết quả, đặc biệt sau artifact và integration-test phases.
+- **`prepare-package`**: used to prepare final inputs right before packaging, such as copying/generating components for a bundle. Do not assume the final JAR exists at the start of this phase in Maven 3.
+- **`package`**: Maven packages the distribution matching packaging type, e.g., JAR/WAR. Different packagings/plugins have their own mappings and do not all necessarily invoke `jar:jar`.
+- **`verify`**: inspects results, especially after artifact and integration-test phases.
 
-Ví dụ yêu cầu “thêm file manifest metadata vào input packaging” không nên chờ đến `verify`, vì JAR đã tạo rồi. Ngược lại, yêu cầu “kiểm tra JAR chứa chính metadata ấy” nên kiểm tra **sau** packaging, thường `verify`.
+For example, a requirement to "add a manifest metadata file into packaging inputs" should not wait for `verify`, because the JAR is already built by then. Conversely, "verify the JAR contains that exact metadata" should check **after** packaging, typically at `verify`.
 
-Trong Maven 4, có các thay đổi về pha `before:`/`after:` và điều được thực thi khi người dùng chỉ định phase trung gian. Khi chuyển POM/phần tự động hóa giữa Maven 3 và Maven 4, hãy kiểm tra execution plan chứ không chỉ dựa vào tên phase.
+In Maven 4, there are changes around `before:`/`after:` phases and what executes when users invoke intermediate phases. When moving POMs/automation between Maven 3 and Maven 4, check the execution plan rather than relying solely on phase names.
 
-## 13. Integration tests: tránh bỏ qua bước dọn và đánh giá
+## 13. Integration Tests: Avoiding Skipping Cleanup and Evaluation
 
-Một chuỗi integration-test theo Maven 3 thường:
+A Maven 3 integration-test sequence typically follows:
 
 ~~~text
-pre-integration-test  → chuẩn bị máy chủ/container/test environment
-integration-test      → thực thi integration tests
-post-integration-test → dọn môi trường, thu thập kết quả
-verify                → kiểm tra kết quả và quyết định build PASS/FAIL
+pre-integration-test  → prepare server/container/test environment
+integration-test      → execute integration tests
+post-integration-test → clean up environment, collect results
+verify                → evaluate results and decide build PASS/FAIL
 ~~~
 
-Với Maven Failsafe Plugin, goals `failsafe:integration-test` và `failsafe:verify` có vai trò khác nhau. Đừng bind goal phát hành hoặc báo thành công ngay sau `integration-test` nếu phần đánh giá lỗi thực sự ở `verify`.
+With Maven Failsafe Plugin, goals `failsafe:integration-test` and `failsafe:verify` have different roles. Do not bind publishing goals or declare success right after `integration-test` when actual failure evaluation belongs in `verify`.
 
-Đặc biệt trên Maven 3, **không nên lấy `mvn integration-test` làm lệnh CI hoàn chỉnh** nếu môi trường cần `post-integration-test` để dọn; một số container có thể bị để lại đang chạy. Thường chọn `mvn verify`.
+Especially in Maven 3, **do not treat `mvn integration-test` as a complete CI command** if the environment needs `post-integration-test` to clean up; containers can be left running. Usually pick `mvn verify`.
 
-**Khác biệt Maven 4:** tài liệu lifecycle mới có mô tả các phase `before:`/`after:` và cách Maven 4 bao gồm các bước dọn sau khi chạy một phase; đừng áp dụng nguyên trạng cảnh báo “`integration-test` luôn không dọn” cho mọi Maven 4. Tuy vậy, chọn `verify` vẫn có ích để bảo đảm các goal đánh giá kết quả/check cuối được chạy.
+**Maven 4 difference:** newer lifecycle docs describe `before:`/`after:` phases and how Maven 4 includes cleanup steps after running a phase; do not apply the blanket warning "`integration-test` never cleans up" to all of Maven 4. Even so, choosing `verify` remains useful to ensure final result-evaluation/check goals run.
 
-Nếu cần test tích hợp trên môi trường khác CI (staging, production), Maven lifecycle không thay thế quyền hạn và quy trình triển khai riêng; có thể tổ chức workflow ở CI/CD thay vì lạm dụng goal Maven để thực hiện thay đổi hạ tầng không an toàn.
+If integration tests need environments outside CI (staging, production), the Maven lifecycle does not replace separate permissions and deployment workflows; organize workflows in CI/CD instead of abusing Maven goals to make unsafe infrastructure changes.
 
-## 14. Không nhầm `clean` và `site` với default lifecycle
+## 14. Do Not Confuse `clean` and `site` with the Default Lifecycle
 
-**`clean`** nằm trong clean lifecycle. Nếu bước mới cần tạo file build, hãy ghi nó vào `target` và để Maven Clean Plugin xử lý. Không nên hook một script xóa thư mục tùy ý vào `validate` mỗi lần build; nó dễ phá output và tài liệu người dùng.
+**`clean`** lives in the clean lifecycle. If a new step produces build files, write them under `target` and let Maven Clean Plugin handle them. Do not hook an arbitrary directory-deletion script into `validate` on every build; it easily breaks outputs and user workflows.
 
-Ví dụ:
+Example:
 
 ~~~bash
 mvn clean verify
 ~~~
 
-Lệnh này chạy clean rồi default lifecycle. `mvn verify` **không mặc nhiên chạy clean**. Nếu bạn cần dữ liệu từ build trước, phải cân nhắc incremental build/idempotence; nếu cần build sạch trong CI, `clean verify` giúp giảm ảnh hưởng của output cũ.
+This runs `clean` then the default lifecycle. `mvn verify` **does not automatically run `clean`**. If you need data from an earlier build, consider incremental build/idempotence; if you need clean builds in CI, `clean verify` reduces interference from stale outputs.
 
-**`site`** thuộc site lifecycle, phù hợp với báo cáo và site documentation. Một plugin chỉ xuất hiện dưới `<reporting>` thường tham gia công việc site, **không tự chạy ở default lifecycle** mỗi lần `mvn verify`. Nếu báo cáo cần là gate bắt buộc trong verify, phải cấu hình build plugin/goals phù hợp, không chỉ bật reporting.
+**`site`** belongs to the site lifecycle, suited for reports and site documentation. A plugin appearing only under `<reporting>` normally participates in site work and **does not automatically run in the default lifecycle** on every `mvn verify`. If a report must act as a mandatory gate during `verify`, configure appropriate build plugins/goals rather than merely enabling reporting.
 
-## 15. `<pluginManagement>` không tự tạo bước mới
+## 15. `<pluginManagement>` Does Not Automatically Create a New Step
 
-Một bẫy khác: dự án khai báo plugin trong parent nhưng goal chưa hề thực thi.
+Another trap: a project declares a plugin in the parent yet the goal never executes.
 
 ~~~xml
 <build>
@@ -699,17 +699,17 @@ Một bẫy khác: dự án khai báo plugin trong parent nhưng goal chưa hề
 </build>
 ~~~
 
-Đoạn này **chỉ quản lý plugin version/configuration** để các module dùng theo cách thích hợp. Nó không tự sinh execution tại `generate-resources` hay `verify`.
+This snippet **only manages plugin version/configuration** for modules to use appropriately. It does not generate an execution at `generate-resources` or `verify` on its own.
 
-Để tham gia build, plugin/goal phải được sử dụng bởi lifecycle mapping, một execution được khai báo trong `<build><plugins>` tương ứng, hoặc được gọi trực tiếp. `<dependencies>` và `<dependencyManagement>` của project cũng không dùng để gắn Maven plugin goal vào phase.
+To participate in the build, the plugin/goal must be used by a lifecycle mapping, an execution declared in `<build><plugins>`, or invoked directly. Project `<dependencies>` and `<dependencyManagement>` likewise do not bind Maven plugin goals to phases.
 
-Nếu tưởng một bước đang chạy nhưng `mvn verify` không có log về goal ấy, kiểm tra effective POM, vị trí `<plugins>`, profile active và execution ID.
+If you thought a step was running yet `mvn verify` shows no log for that goal, check the effective POM, `<plugins>` placement, active profiles, and execution ID.
 
-## 16. Default phase của goal: có cần viết `<phase>` không?
+## 16. Goal Default Phase: Do You Need to Write `<phase>`?
 
-Một Maven plugin goal có thể công bố **default lifecycle phase** trong descriptor. Khi execution hợp lệ khai báo goal mà không chỉ định `<phase>`, Maven có thể áp dụng default phase được công bố. Nếu goal không có default phase và execution không có `<phase>`, execution có thể không chạy khi gọi lifecycle phase thông thường.
+A Maven plugin goal can declare a **default lifecycle phase** in its descriptor. When a valid execution declares the goal without specifying `<phase>`, Maven can apply the published default phase. If the goal has no default phase and the execution omits `<phase>`, the execution may not run during normal lifecycle invocations.
 
-Vì vậy:
+Therefore:
 
 ~~~xml
 <execution>
@@ -720,23 +720,23 @@ Vì vậy:
 </execution>
 ~~~
 
-không phải bằng chứng nó sẽ chạy tại `verify`. Với plugin AntRun ví dụ, ta chỉ định **rõ** `<phase>generate-resources</phase>` hoặc `<phase>verify</phase>` để tránh suy đoán.
+is not proof it will run at `verify`. For the AntRun plugin example, we specify **`<phase>generate-resources</phase>` or `<phase>verify</phase>` explicitly** to avoid guesswork.
 
-Đọc tài liệu goal, đặc biệt các thông tin `Binds by default to lifecycle phase`, `Requires dependency resolution`, `threadSafe` và yêu cầu output. Default phase trong descriptor **không tự làm plugin chạy trong mọi project chỉ vì plugin tồn tại**.
+Read goal docs, especially `Binds by default to lifecycle phase`, `Requires dependency resolution`, `threadSafe`, and output requirements. A default phase in the descriptor **does not automatically run a plugin in every project simply because the plugin exists**.
 
-## 17. Cùng phase có nhiều goals: thứ tự nào?
+## 17. Multiple Goals in the Same Phase: What Order?
 
-Một phase có thể có nhiều goals. Với Maven 3 và packaging `jar`, **default goals từ packaging thường được thực hiện trước goals bổ sung từ POM trong cùng phase**; nhiều executions tùy chỉnh thường theo thứ tự khai báo trong mô hình hiệu lực. Parent POM và profiles có thể thay đổi mô hình này.
+A phase can hold multiple goals. In Maven 3 with `jar` packaging, **default goals from packaging typically execute before goals added by the POM within the same phase**; multiple custom executions normally follow declaration order in the effective model. Parent POMs and profiles can alter this model.
 
-Ví dụ nếu sinh resource ở **cùng phase `process-resources`** với `resources:resources`, có rủi ro resource được tạo sau khi Maven đã copy. Đó là lý do nên dùng `generate-resources` cho producer.
+For instance, if generating a resource in the **same `process-resources` phase** as `resources:resources`, there is a risk the resource is created after Maven already copied files. That is why you should use `generate-resources` for the producer.
 
-Với hai kiểm tra cùng phase `verify`, có thể đặt nhiều executions với ID khác nhau. Nhưng nếu check B **phụ thuộc vào output check A**, tốt hơn là xem có phase phân tách tự nhiên hay một plugin có khả năng điều phối rõ ràng; đừng xây dựng hợp đồng quan trọng chỉ dựa vào thứ tự không được kiểm chứng.
+For two checks in the same `verify` phase, you can place multiple executions with distinct IDs. However, if check B **depends on check A's output**, it is better to see whether a natural phase separation exists or use a plugin with explicit coordination; do not build critical contracts solely on unverified ordering.
 
-Maven 4 có bổ sung một số cú pháp/thứ tự execution nâng cao; cấu hình Maven 4 không nên sao chép vô điều kiện vào Maven 3. Với project được dùng ở nhiều môi trường, chốt Maven version qua Maven Wrapper và test execution plan.
+Maven 4 introduces advanced execution ordering syntax/features; Maven 4 configurations should not be copied unconditionally into Maven 3. For projects used across multiple environments, pin the Maven version via Maven Wrapper and test the execution plan.
 
-## 18. Module đa thành phần: phase nào chạy ở module nào?
+## 18. Multi-Module Projects: Which Phase Runs in Which Module?
 
-Dự án Reactor có cấu trúc:
+A Reactor project has structure:
 
 ~~~text
 company-app/
@@ -746,24 +746,24 @@ company-app/
 └── integration-tests/pom.xml
 ~~~
 
-Một execution được cấu hình ở parent và kế thừa sang mọi module có thể khiến cùng goal chạy **nhiều lần**, có thể đúng hoặc sai tùy mục tiêu.
+An execution configured in the parent and inherited across all modules can cause the same goal to run **multiple times**, which may be right or wrong depending on the goal.
 
-Cần xác định:
+Determine:
 
-- Goal nên chạy **mỗi module** hay chỉ một lần ở aggregator/root?
-- Plugin goal có cờ aggregator hoặc hỗ trợ Reactor không?
-- Packaging ở module có phải `pom`, `jar` hay `war`?
-- Execution có được parent truyền cho child không? Có cần `<inherited>false</inherited>`?
-- File output có dùng `${project.build.directory}` (riêng từng module) hay một đường dẫn root dùng chung?
-- Khi CI chỉ chọn `-pl :service`, goal có đủ prerequisite từ module khác không? Có cần `-am` hoặc bước build/install trước?
+- Should the goal run **per module** or only once on the aggregator/root?
+- Does the plugin goal have an aggregator flag or Reactor support?
+- Is the module's packaging `pom`, `jar`, or `war`?
+- Is the execution passed from parent to children? Does it need `<inherited>false</inherited>`?
+- Do output files use `${project.build.directory}` (per-module) or a shared root path?
+- When CI selects only `-pl :service`, does the goal have prerequisites from other modules? Does it need `-am` or an earlier build/install step?
 
-Ví dụ, một AntRun execution kiểm tra `${project.build.finalName}.jar` được kế thừa sang **module packaging `pom`** sẽ sai, vì module đó không tạo JAR thông thường. Không bind một kiểm tra JAR cho mọi module mà không xem packaging. Có thể cấu hình riêng ở các module tạo JAR, hoặc dùng property/plugin skip phù hợp.
+For example, an AntRun execution checking `${project.build.finalName}.jar` inherited into a **`pom`-packaging module** will fail, because that module does not produce a regular JAR. Do not bind a JAR check to every module without considering packaging. Configure it only on modules building JARs, or use appropriate properties/plugin skip flags.
 
-Khi nhiều modules cùng ghi vào một đường dẫn chung, build song song có thể xảy ra tranh chấp. Ưu tiên đường dẫn theo `${project.build.directory}` ở mỗi module, xác định plugin có thread-safe hay không và tránh script ghi file shared không có cơ chế đồng bộ.
+When multiple modules write to a shared path, parallel builds can cause race conditions. Prefer paths under `${project.build.directory}` in each module, check whether plugins are `threadSafe`, and avoid scripts writing shared files without synchronization.
 
-## 19. Profile và CI: bước tự động hóa có thực sự active?
+## 19. Profiles and CI: Is the New Automation Step Actually Active?
 
-Một execution có thể được khai báo trong profile:
+An execution can be declared inside a profile:
 
 ~~~xml
 <profiles>
@@ -771,16 +771,16 @@ Một execution có thể được khai báo trong profile:
         <id>strict-checks</id>
         <build>
             <plugins>
-                <!-- Plugin và execution kiểm tra phù hợp ở đây -->
+                <!-- Appropriate check plugin and execution here -->
             </plugins>
         </build>
     </profile>
 </profiles>
 ~~~
 
-Đây chỉ là **đoạn mô tả cấu trúc**, không phải một POM đầy đủ với plugin cụ thể. Nếu profile `strict-checks` không active, execution bên trong **không góp vào effective build model**.
+This is only a **structural snippet**, not a complete POM with specific plugins. If the `strict-checks` profile is inactive, the execution inside **does not contribute to the effective build model**.
 
-Chẩn đoán:
+Diagnostics:
 
 ~~~bash
 mvn -B -ntp -Pstrict-checks help:active-profiles
@@ -788,45 +788,45 @@ mvn -B -ntp -Pstrict-checks help:effective-pom -Doutput=effective-strict.xml
 mvn -B -ntp -Pstrict-checks verify
 ~~~
 
-Ba lệnh phải dùng **cùng flags/profile/settings/JDK** với build cần tái hiện. Chạy `help:active-profiles` rồi quên `-Pstrict-checks` ở lệnh `verify` không làm Maven “nhớ” profile.
+All three commands must use the **same flags/profiles/settings/JDK** as the build you are reproducing. Running `help:active-profiles` and then forgetting `-Pstrict-checks` on `verify` does not make Maven "remember" the profile.
 
-Khi chạy CI, nên lưu thông tin không nhạy cảm như Maven version, commit/build ID, execution ID, phase và kết quả gate. Không đưa password, token hay thông tin server nội bộ vào log nếu không cần.
+When running CI, log non-sensitive info such as Maven version, commit/build ID, execution ID, phase, and gate outcome. Do not put passwords, tokens, or internal server details into logs unnecessarily.
 
-## 20. Cách xác minh bước mới thật sự được Maven chạy
+## 20. How to Verify Maven Actually Ran the New Step
 
-Không kết luận “đã cấu hình đúng” chỉ vì POM có plugin.
+Do not conclude "configured correctly" merely because the POM contains the plugin.
 
-### 20.1. Xem effective POM
+### 20.1. Inspect the effective POM
 
 ~~~bash
 mvn -B -ntp help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Tìm:
+Locate:
 
-- Plugin `maven-antrun-plugin` và version.
-- Execution ID `generate-build-info` và `verify-outputs`.
-- `<phase>generate-resources</phase>` và `<phase>verify</phase>`.
-- Goals `run` và cấu hình `<target>`.
-- Những profile, parent hoặc overrides có thể thay đổi configuration.
+- Plugin `maven-antrun-plugin` and version.
+- Execution IDs `generate-build-info` and `verify-outputs`.
+- `<phase>generate-resources</phase>` and `<phase>verify</phase>`.
+- `run` goals and `<target>` configurations.
+- Any profiles, parents, or overrides that could alter configuration.
 
-Với Help Plugin hỗ trợ:
+With a supporting Help Plugin:
 
 ~~~bash
 mvn -B -ntp help:effective-pom -Dverbose=true -Doutput=effective-verbose.xml
 ~~~
 
-Verbose có thể bổ sung comment truy nguồn cấu hình. **Effective POM cho biết mô hình hiệu lực, không tự chứng minh execution đã chạy**; bằng chứng thực thi phải đến từ log và đầu ra.
+Verbose mode can add comments tracing configuration origin. **Effective POM shows the effective model; it does not prove the execution ran**; execution proof must come from logs and outputs.
 
-### 20.2. Đọc execution ID trong log
+### 20.2. Read execution IDs in the log
 
-Lệnh:
+Command:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Các dòng log liên quan thường có dạng tương tự:
+Relevant log lines typically resemble:
 
 ~~~text
 ... antrun:3.1.0:run (generate-build-info) ...
@@ -838,212 +838,212 @@ Các dòng log liên quan thường có dạng tương tự:
 [echo] VERIFY: generated resource and JAR exist
 ~~~
 
-Đây là **trích đoạn minh họa**, không phải bản log thực từ một máy đã chạy. Điều cần quan sát là **thứ tự execution ID**, chứ không học thuộc format của dấu gạch hoặc version trong log.
+This is an **illustrative excerpt**, not an actual log from a specific machine run. What to observe is the **order of execution IDs**, not memorizing exact dashes or version formatting in the log.
 
-### 20.3. Kiểm chứng file/report thay vì chỉ đọc `BUILD SUCCESS`
+### 20.3. Verify files/reports instead of only reading `BUILD SUCCESS`
 
-Trong demo, kiểm tra cả:
+In the demo, check all of:
 
-- `target/generated-resources/demo/build-info.properties` tồn tại.
-- `target/classes/build-info.properties` tồn tại.
-- Unit test `readsGeneratedResource` PASS.
-- JAR chứa `build-info.properties`.
-- AntRun ở `verify` in thông báo khi hai điều kiện đạt.
+- `target/generated-resources/demo/build-info.properties` exists.
+- `target/classes/build-info.properties` exists.
+- Unit test `readsGeneratedResource` PASSES.
+- JAR contains `build-info.properties`.
+- AntRun at `verify` prints its message when both conditions hold.
 
-Mỗi bằng chứng kiểm tra **một tầng khác nhau**: generator output, resource copy, test classpath, packaging và final gate. Nếu `BUILD SUCCESS` nhưng file không đúng, có thể goal được skip, execution không active hoặc test chưa bao phủ tình huống.
+Each piece of evidence checks a **different layer**: generator output, resource copy, test classpath, packaging, and final gate. If `BUILD SUCCESS` appears yet a file is wrong, the goal may have been skipped, the execution inactive, or tests did not cover that case.
 
-### 20.4. Describe goal
+### 20.4. Describe the goal
 
 ~~~bash
 mvn -B -ntp help:describe -Dplugin=org.apache.maven.plugins:maven-antrun-plugin -Dgoal=run -Ddetail
 ~~~
 
-Giúp xem tham số/metadata của goal. Đừng tự giả định mọi tham số XML đều được hỗ trợ qua `-D<sameName>`; tên user property cần đọc từ tài liệu plugin.
+Helps inspect goal parameters/metadata. Do not assume every XML parameter is supported via `-D<sameName>`; check user property names from plugin docs.
 
-## 21. Checklist chất lượng của một automation mới
+## 21. Quality Checklist for a New Automation Step
 
-| Tiêu chí | Câu hỏi trước khi merge |
+| Criterion | Question Before Merging |
 | --- | --- |
-| Đúng lúc | Execution chạy sau khi đầu vào có và trước người tiêu thụ? |
-| Phạm vi | Chạy mỗi module, mỗi Reactor hay chỉ trên CI/release? |
-| Tái lập | `mvn clean verify` có tạo ra cùng output về mặt hợp đồng? |
-| Idempotence | Chạy lại cùng phase có phá file/gây gọi API trùng không? |
-| Cleanup | Output có nằm dưới `target` và được Maven clean xử lý? |
-| Thứ tự | Có phụ thuộc mong manh vào nhiều goals cùng phase không? |
-| Versioning | Plugin version và Maven/JDK đã được khóa phù hợp? |
-| Chính sách | Goal fail có thực sự làm Maven build FAIL khi điều kiện sai? |
-| Tests | Có test hoặc phép kiểm chứng chứng minh output hữu ích? |
-| Bảo mật | Không ghi token, secret, đường dẫn nhạy cảm hoặc gọi nguồn không tin cậy? |
-| Chi phí | Có thể fail sớm ở `validate` thay vì để tới `verify` không? |
-| Portability | Có chạy được trên Windows/Linux, CI và local khi cần? |
-| Side effects | Nếu goal publish/gửi email/cập nhật hạ tầng, có được ràng buộc vào release workflow thích hợp không? |
-| Observability | Log ghi rõ execution ID, kết quả và nguyên nhân thất bại? |
+| Right timing | Does the execution run after its inputs exist and before consumers? |
+| Scope | Does it run per module, per Reactor, or only on CI/release? |
+| Reproducibility | Does `mvn clean verify` produce contract-identical output? |
+| Idempotence | Does re-running the same phase corrupt files or duplicate API calls? |
+| Cleanup | Are outputs under `target` and handled by Maven clean? |
+| Ordering | Is there fragile dependence on multiple goals in the same phase? |
+| Versioning | Are plugin versions and Maven/JDK appropriately pinned? |
+| Policy | Does a failing goal actually make the Maven build FAIL when conditions fail? |
+| Tests | Are there tests or checks proving the output is useful? |
+| Security | Does it avoid logging tokens, secrets, sensitive paths, or calling untrusted sources? |
+| Cost | Could it fail faster in `validate` instead of waiting until `verify`? |
+| Portability | Does it work on Windows/Linux, CI, and local when needed? |
+| Side effects | If the goal publishes/sends email/mutates infra, is it gated to a proper release workflow? |
+| Observability | Do logs clearly record execution ID, outcome, and failure reason? |
 
-Bước tự động hóa tốt phải có **mục đích và điều kiện hoàn thành rõ ràng**. Ví dụ nếu chỉ cần xác nhận file tồn tại, Ant `available`/`fail` phù hợp cho demo; nếu cần xác minh cấu trúc JAR, signature hay SBOM, phải dùng plugin/check thực sự kiểm tra nội dung đó, không đổi tên execution thành “security-gate” rồi coi như an toàn.
+A good automation step must have a **clear purpose and completion criteria**. For instance, if you only need to check file existence, Ant `available`/`fail` suits a demo; if you need to verify JAR structure, signatures, or SBOMs, use a plugin/check that actually inspects those contents—do not rename an execution `"security-gate"` and call it secure.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Vì sao sai | Hướng xử lý |
+| Mistake | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| Chọn `verify` cho generator mà compiler cần | Generator chạy quá muộn | Bind ở `generate-sources` hoặc `generate-resources` thích hợp |
-| Chọn `validate` cho check JAR | JAR chưa tạo từ build hiện tại | Bind check sau packaging, thường `verify` |
-| Sinh resource ở cùng `process-resources` rồi chờ Maven copy | Default Resources Plugin có thể chạy trước generator | Sinh ở `generate-resources` |
-| Bind kiểm tra sớm nhưng nó cần test report | Report chưa có | Chờ phase sau khi test/analysis hoàn tất |
-| Đặt upload ở `package` | Mỗi build package có thể vô tình publish | Dùng release workflow/`deploy` được cấp quyền |
-| Đặt bước mới ở `install` chỉ vì “đây là bước sau package” | `mvn verify` sẽ không chạy nó, quality gate bị bỏ qua | Nếu phải kiểm chứng trước publish, dùng `verify` |
-| Chỉ ghi plugin trong `<pluginManagement>` | Không tự tạo execution | Khai báo plugin/execution thực ở nơi được áp dụng |
-| Không đặt `<phase>` rồi đoán goal chạy ở `verify` | Goal có thể không có defaultPhase | Đọc descriptor và chọn phase rõ ràng |
-| Dùng direct `plugin:goal` để chứng minh lifecycle đúng | Có thể bỏ qua prerequisites | Chạy phase đích từ clean và kiểm tra output |
-| Không đăng ký generated Java source root | Compiler không thấy thư mục nguồn mới | Dùng generator hỗ trợ hoặc Build Helper Plugin |
-| Kiểm tra `target` nhưng không `clean` | Artifact cũ che lỗi | Thử clean build và kiểm tra timestamp/nội dung |
-| Thừa kế execution kiểm tra JAR vào `pom` module | Module không có JAR | Giới hạn scope/module/packaging |
-| Chỉ chạy `integration-test` trong Maven 3 | Có thể bỏ dọn môi trường và gate ở verify | Dùng `verify` khi cần chuỗi hoàn chỉnh |
-| Không đọc log execution | Có thể goal chưa từng chạy | So effective POM, log và artifact |
-| Dùng JDK 17 nhưng plugin quá cũ | Plugin có thể không hỗ trợ `--release`/JUnit 5 | Ghim plugin versions phù hợp và chạy test thật |
+| Choosing `verify` for a generator needed by compiler | Generator runs too late | Bind at `generate-sources` or `generate-resources` as appropriate |
+| Choosing `validate` for checking a JAR | JAR has not been built from the current build yet | Bind check after packaging, usually `verify` |
+| Generating resources in `process-resources` expecting Maven to copy them | Default Resources Plugin may run before the generator | Generate in `generate-resources` |
+| Binding a check early when it needs test reports | Reports do not exist yet | Wait for a phase after tests/analysis finish |
+| Putting upload in `package` | Every `package` build may publish accidentally | Use a release workflow / authorized `deploy` |
+| Placing a new step in `install` just because "it comes after `package`" | `mvn verify` will not run it; quality gate is bypassed | If verification must happen before publishing, use `verify` |
+| Putting plugin only in `<pluginManagement>` | Does not create an execution by itself | Declare actual plugin/execution where applied |
+| Omitting `<phase>` and guessing goal runs at `verify` | Goal may have no `defaultPhase` | Read descriptor and set explicit phase |
+| Using direct `plugin:goal` to prove lifecycle works | Can skip prerequisites | Run target phase from clean and verify outputs |
+| Forgetting to register generated Java source root | Compiler does not see the new source directory | Use a supporting generator or Build Helper Plugin |
+| Checking `target` without `clean` | Stale artifacts mask errors | Run clean build and check timestamps/contents |
+| Inheriting a JAR-checking execution into a `pom` module | Module produces no JAR | Limit scope/module/packaging |
+| Running only `integration-test` in Maven 3 | Can skip environment cleanup and `verify` gate | Use `verify` when the full sequence is needed |
+| Not reading execution logs | Goal may never have run | Compare effective POM, logs, and artifacts |
+| Using JDK 17 with outdated plugins | Old plugins may not support `--release`/JUnit 5 | Pin compatible plugin versions and run real tests |
 
-## 23. Các tình huống lựa chọn phase thực tế
+## 23. Practical Phase-Selection Scenarios
 
-### 23.1. Sinh OpenAPI client trước compile
+### 23.1. Generating an OpenAPI client before compiling
 
-- **Đầu vào:** OpenAPI specification.
-- **Đầu ra:** Java client classes.
-- **Người tiêu thụ:** Compiler Plugin.
-- **Phase hợp lý:** `generate-sources`.
-- **Kiểm tra thêm:** generated source root, tốc độ/khả năng tái lập, generator version và đầu ra dưới `target`.
+- **Inputs:** OpenAPI specification.
+- **Outputs:** Java client classes.
+- **Consumer:** Compiler Plugin.
+- **Sensible phase:** `generate-sources`.
+- **Extra checks:** generated source root, speed/reproducibility, generator version, and output under `target`.
 
-Nếu generator chỉ tạo file nhưng compiler không có source root đó, build sẽ không compile mã được sinh. Không sửa bằng cách gắn generator vào `compile` muộn mà bỏ qua nguồn gốc vấn đề.
+If the generator creates files yet the compiler lacks that source root, the build will not compile the generated code. Do not hack around it by moving the generator late into `compile` and ignoring the root cause.
 
-### 23.2. Tạo thông tin version cho ứng dụng đọc lúc chạy
+### 23.2. Creating version metadata for the app to read at runtime
 
-- **Đầu vào:** project version/build properties.
-- **Đầu ra:** `build-info.properties` hoặc file text tương tự.
-- **Người tiêu thụ:** Resources Plugin và runtime classpath.
-- **Phase hợp lý:** `generate-resources`, hoặc dùng resource filtering trong `process-resources` nếu chỉ thay giá trị trong file có sẵn.
-- **Kiểm tra thêm:** generated file có mặt trong JAR; không nhét credential hay internal CI secret vào artifact.
+- **Inputs:** project version/build properties.
+- **Outputs:** `build-info.properties` or similar text file.
+- **Consumer:** Resources Plugin and runtime classpath.
+- **Sensible phase:** `generate-resources`, or use resource filtering in `process-resources` if only substituting values in an existing file.
+- **Extra checks:** generated file is present in the JAR; do not embed credentials or internal CI secrets into artifacts.
 
-### 23.3. Kiểm tra quy tắc version JDK/dependency
+### 23.3. Checking JDK/dependency rules
 
-- **Đầu vào:** POM/JDK properties và đôi khi dependency graph.
-- **Đầu ra:** PASS/FAIL kèm lý do rõ ràng.
-- **Phase hợp lý:** `validate` với plugin như Maven Enforcer, nếu rule có thể kiểm tra sớm.
-- **Kiểm tra thêm:** không tạo tác dụng phụ; rule hoạt động trong Reactor và CI.
+- **Inputs:** POM/JDK properties and sometimes the dependency graph.
+- **Outputs:** PASS/FAIL with clear reason.
+- **Sensible phase:** `validate` with a plugin like Maven Enforcer, if the rule can be checked early.
+- **Extra checks:** no side effects; rule works in both Reactor and CI.
 
-### 23.4. Quét artifact sau packaging
+### 23.4. Scanning an artifact after packaging
 
-- **Đầu vào:** JAR/WAR/SBOM đã sinh hoặc report từ các bước trước.
-- **Đầu ra:** báo cáo/gate; build fail nếu vi phạm policy.
-- **Phase hợp lý:** `verify`, với goal phù hợp.
-- **Kiểm tra thêm:** scanner thực sự xử lý đúng artifact cuối; nếu scanner chỉ chạy trên source, có thể chọn phase sớm hơn.
+- **Inputs:** produced JAR/WAR/SBOM or reports from earlier steps.
+- **Outputs:** report/gate; build fails on policy violation.
+- **Sensible phase:** `verify`, with an appropriate goal.
+- **Extra checks:** scanner actually inspects the final artifact; if the scanner only scans source code, an earlier phase may fit.
 
-### 23.5. Chạy test dùng database tạm
+### 23.5. Running tests using a temporary database
 
-- **Đầu vào:** packaged app, database/container được chuẩn bị.
-- **Đầu ra:** integration-test report.
-- **Phase hợp lý:** chuẩn bị trước integration-test, chạy tại `integration-test`, dọn sau đó, đánh giá ở `verify`.
-- **Kiểm tra thêm:** timeout, port, quyền network, cleanup khi lỗi và Maven 3/4 semantics.
+- **Inputs:** packaged app, prepared database/container.
+- **Outputs:** integration-test report.
+- **Sensible phase:** prepare before integration-test, run at `integration-test`, clean up after, evaluate at `verify`.
+- **Extra checks:** timeouts, ports, network permissions, cleanup on failure, and Maven 3/4 semantics.
 
-### 23.6. Chuyển artifact sang remote repository
+### 23.6. Pushing an artifact to a remote repository
 
-- **Đầu vào:** artifact đã vượt quality gates.
-- **Đầu ra:** artifact được publish.
-- **Phase hợp lý:** `deploy` hoặc CI release stage rõ ràng.
-- **Kiểm tra thêm:** release permission, `distributionManagement`, server credential, provenance và rollback. Không gắn việc publish vào `package` nếu chỉ build local cũng sẽ thực thi nó.
+- **Inputs:** artifact that has passed quality gates.
+- **Outputs:** published artifact.
+- **Sensible phase:** `deploy` or an explicit CI release stage.
+- **Extra checks:** release permissions, `distributionManagement`, server credentials, provenance, and rollback. Do not bind publishing to `package` if local builds would execute it too.
 
-## 24. Bài tập có đáp án
+## 24. Exercises with Answers
 
-1. **Cần sinh một Java class mà mã trong `src/main/java` import trực tiếp. Chọn phase nào?**  
-   **Đáp án:** `generate-sources`, đồng thời bảo đảm compiler nhìn thấy source root chứa class được sinh.
+1. **Need to generate a Java class imported directly by code in `src/main/java`. Which phase?**  
+   **Answer:** `generate-sources`, while ensuring the compiler sees the source root containing the generated class.
 
-2. **Cần sinh `build-info.properties` để Maven Resources Plugin copy vào JAR. Chọn phase nào?**  
-   **Đáp án:** `generate-resources`; sau đó cấu hình resource directory đúng để `process-resources` copy.
+2. **Need to generate `build-info.properties` for Maven Resources Plugin to copy into the JAR. Which phase?**  
+   **Answer:** `generate-resources`; then configure the resource directory properly so `process-resources` copies it.
 
-3. **Cần kiểm tra JAR đã được đóng gói. Chọn `validate` hay `verify`?**  
-   **Đáp án:** `verify` thường phù hợp vì packaging đã hoàn tất; `validate` quá sớm.
+3. **Need to verify the packaged JAR. Choose `validate` or `verify`?**  
+   **Answer:** `verify` is usually appropriate because packaging is complete; `validate` is too early.
 
-4. **Cần fail ngay khi build dùng JDK sai. Chọn phase nào?**  
-   **Đáp án:** `validate` với goal kiểm tra phù hợp như Enforcer; không cần chờ `compile`.
+4. **Need to fail immediately when a build uses the wrong JDK. Which phase?**  
+   **Answer:** `validate` with a suitable checking goal like Enforcer; no need to wait for `compile`.
 
-5. **Tại sao `mvn clean antrun:run@verify-outputs` cố ý thất bại trong demo?**  
-   **Đáp án:** Nó gọi goal trực tiếp sau clean, chưa tạo/copied resources hoặc JAR theo lifecycle.
+5. **Why did `mvn clean antrun:run@verify-outputs` intentionally fail in the demo?**  
+   **Answer:** It invoked the goal directly after `clean`, without generating/copying resources or building the JAR through the lifecycle.
 
-6. **`goal@executionId` có tự chạy các phase trước execution đó không?**  
-   **Đáp án:** Không mặc nhiên. Nó chọn cấu hình execution để gọi goal trực tiếp; cần xét cả hành vi đặc biệt/forked lifecycle của goal.
+6. **Does `goal@executionId` automatically run phases prior to that execution?**  
+   **Answer:** Not by default. It selects the execution configuration to invoke the goal directly; also check for special/forked lifecycle behavior of the goal.
 
-7. **`<pluginManagement>` có tự chạy một goal mới trong `verify` không?**  
-   **Đáp án:** Không. Cần plugin/execution được áp dụng hoặc lifecycle mapping tương ứng.
+7. **Does `<pluginManagement>` automatically run a new goal in `verify`?**  
+   **Answer:** No. An applied plugin/execution or matching lifecycle mapping is required.
 
-8. **Nếu generator tạo file ở `process-resources` sau default Resources Plugin, chuyện gì xảy ra?**  
-   **Đáp án:** File mới sinh có thể không được copy vào `target/classes` trong lần build ấy.
+8. **If a generator writes a file in `process-resources` after the default Resources Plugin, what happens?**  
+   **Answer:** The newly generated file may fail to be copied into `target/classes` during that build.
 
-9. **Muốn copy/filter tài nguyên có sẵn từ `src/main/resources`, có bắt buộc tự viết generator ở `generate-resources` không?**  
-   **Đáp án:** Không. Maven Resources Plugin ở `process-resources` đã có mục đích copy/filter.
+9. **Wanting to copy/filter existing resources from `src/main/resources`, do you have to write a generator in `generate-resources`?**  
+   **Answer:** No. Maven Resources Plugin at `process-resources` already exists for copying/filtering.
 
-10. **Nếu bước mới chỉ cần mã test được biên dịch, có nên đặt ở `generate-test-sources`?**  
-    **Đáp án:** Không, đó là quá sớm. Chọn sau `test-compile` hoặc goal test/report phù hợp dựa vào đầu ra thật.
+10. **If a new step only needs compiled test code, should it go in `generate-test-sources`?**  
+    **Answer:** No, that is too early. Pick a point after `test-compile` or an appropriate test/report goal based on actual outputs.
 
-11. **Một goal kiểm tra security chỉ được gắn ở `install`. `mvn verify` có chạy nó không?**  
-    **Đáp án:** Không. Nếu gate phải chạy trước phát hành, nên gắn ở một phase thích hợp không muộn hơn `verify`.
+11. **A security-check goal is only bound at `install`. Does `mvn verify` run it?**  
+    **Answer:** No. If the gate must run before release, bind it at an appropriate phase no later than `verify`.
 
-12. **Trong multi-module, vì sao check JAR có thể fail ở parent packaging `pom`?**  
-    **Đáp án:** Parent đó không tạo JAR như module `jar`; execution được kế thừa hoặc áp dụng sai phạm vi.
+12. **In a multi-module build, why can a JAR check fail on the `pom`-packaging parent?**  
+    **Answer:** That parent does not build a JAR like a `jar` module; the execution was inherited or applied to the wrong scope.
 
-13. **`mvn clean package` có tự chạy check custom ở `verify` trong demo không?**  
-    **Đáp án:** Không. `verify` nằm sau `package`.
+13. **Does `mvn clean package` automatically run the custom check at `verify` in the demo?**  
+    **Answer:** No. `verify` comes after `package`.
 
-14. **Muốn biết custom execution thật sự đã được gọi, xem gì?**  
-    **Đáp án:** Build log/execution ID và output/report; effective POM chỉ xác nhận cấu hình.
+14. **To know whether a custom execution was actually invoked, what do you check?**  
+    **Answer:** Build log/execution IDs and output/reports; the effective POM only confirms configuration.
 
-15. **Vì sao không nên chỉ định `integration-test` làm điểm cuối CI trên Maven 3 khi có container setup/cleanup?**  
-    **Đáp án:** Có thể bỏ qua `post-integration-test` và gate ở `verify`, khiến tài nguyên bị bỏ lại hoặc kết quả chưa được kiểm chứng.
+15. **Why shouldn't `integration-test` be the final CI phase in Maven 3 when container setup/cleanup exists?**  
+    **Answer:** It can skip `post-integration-test` and the `verify` gate, leaving resources behind or results unverified.
 
-16. **Maven 4 có thể khiến một số nhận định về phase trung gian của Maven 3 thay đổi không?**  
-    **Đáp án:** Có. Phải đọc tài liệu lifecycle tương ứng version, kiểm tra execution plan và chạy test với Maven thực tế.
+16. **Can Maven 4 change some assumptions about Maven 3 intermediate phases?**  
+    **Answer:** Yes. Read lifecycle docs for the corresponding version, inspect the execution plan, and test with the actual Maven version.
 
-17. **Maven `plugin:goal` chỉ định version rõ ràng bằng cú pháp nào?**  
-    **Đáp án:** `groupId:artifactId:version:goal`, ví dụ `org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile`.
+17. **What syntax specifies a Maven `plugin:goal` with an explicit version?**  
+    **Answer:** `groupId:artifactId:version:goal`, e.g., `org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile`.
 
-18. **Một file được generator tạo dưới `target` có tự trở thành resource Java không?**  
-    **Đáp án:** Không. Phải có resource definition/copy phù hợp để file đi vào `target/classes`/artifact.
+18. **Does a file created by a generator under `target` automatically become a Java resource?**  
+    **Answer:** No. There must be a matching resource definition/copy so the file enters `target/classes`/the artifact.
 
-19. **Nếu goal thứ hai phụ thuộc output goal thứ nhất, nên làm gì?**  
-    **Đáp án:** Chọn phase phù hợp bảo đảm thứ tự, kiểm tra goal execution plan và tránh dựa vào file cũ/cache.
+19. **If a second goal depends on the output of a first goal, what should you do?**  
+    **Answer:** Choose appropriate phases guaranteeing order, verify the goal execution plan, and avoid relying on stale files/caches.
 
-20. **Đầu ra quan trọng nhất của quy trình chọn phase là gì?**  
-    **Đáp án:** Một execution có prerequisite và output rõ ràng, chạy đúng trước–sau trong clean build, được kiểm chứng bằng tests/log/artifact.
+20. **What is the most important outcome of the phase-selection process?**  
+    **Answer:** An execution with clear prerequisites and outputs, running in the right before–after order in a clean build, verified by tests/logs/artifacts.
 
-## 25. Checklist trước khi merge bước tự động hóa
+## 25. Checklist Before Merging a New Automation Step
 
-- [ ] Tôi đã mô tả chính xác đầu vào và đầu ra của bước mới.
-- [ ] Tôi biết plugin/goal nào tạo đầu vào và goal nào dùng đầu ra.
-- [ ] Tôi đã chọn phase **không quá sớm và không quá muộn**.
-- [ ] Với generated sources, đã đăng ký source root đúng.
-- [ ] Với generated resources, đã cấu hình `<resources>` và kiểm tra thứ tự copy.
-- [ ] Nếu check cần JAR/WAR, đã đặt sau packaging.
-- [ ] Nếu check fail được từ POM/JDK metadata, đã cân nhắc `validate`.
-- [ ] Nếu liên quan integration tests, đã bảo đảm setup, cleanup và verify.
-- [ ] Đã phân biệt default lifecycle, clean lifecycle và site lifecycle.
-- [ ] Đã cấu hình `<executions>`, execution ID, phase và goals rõ ràng.
-- [ ] Đã kiểm tra goal defaultPhase và hành vi forked lifecycle nếu có.
-- [ ] Plugin được áp dụng thực sự, không chỉ nằm ở `<pluginManagement>`.
-- [ ] Đã ghim Maven/JDK/plugin versions thích hợp cho CI.
-- [ ] Đã xác minh profile, parent inheritance và phạm vi multi-module.
-- [ ] Đã chạy `mvn clean verify` và kiểm tra báo cáo/output thật.
-- [ ] Đã kiểm tra `mvn -version` và những khác biệt Maven 3 so với Maven 4.
-- [ ] Script không phụ thuộc file cũ hoặc đường dẫn chỉ tồn tại trên máy cá nhân.
-- [ ] Mọi file sinh ra có chỗ lưu và cơ chế cleanup có kiểm soát.
-- [ ] Goal không vô tình publish/ghi đè dữ liệu bên ngoài khi local build.
-- [ ] Log/test artifacts không chứa token, password hoặc secret.
+- [ ] I have accurately described the inputs and outputs of the new step.
+- [ ] I know which plugin/goal produces the inputs and which goal consumes the outputs.
+- [ ] I chose a phase **neither too early nor too late**.
+- [ ] For generated sources, the source root is registered properly.
+- [ ] For generated resources, `<resources>` is configured and copy order is verified.
+- [ ] If the check needs the JAR/WAR, it is placed after packaging.
+- [ ] If the check can fail from POM/JDK metadata, `validate` was considered.
+- [ ] If integration tests are involved, setup, cleanup, and `verify` are ensured.
+- [ ] Default lifecycle, clean lifecycle, and site lifecycle are kept distinct.
+- [ ] `<executions>`, execution ID, phase, and goals are explicitly configured.
+- [ ] Checked goal `defaultPhase` and forked lifecycle behavior if applicable.
+- [ ] The plugin is actually applied, not merely placed in `<pluginManagement>`.
+- [ ] Maven/JDK/plugin versions are pinned appropriately for CI.
+- [ ] Profiles, parent inheritance, and multi-module scope have been verified.
+- [ ] Ran `mvn clean verify` and inspected real reports/outputs.
+- [ ] Checked `mvn -version` and differences between Maven 3 and Maven 4.
+- [ ] Script does not depend on stale files or paths existing only on a personal laptop.
+- [ ] Every generated file has a defined location and controlled cleanup mechanism.
+- [ ] Goal does not accidentally publish/overwrite external data during local builds.
+- [ ] Logs/test artifacts contain no tokens, passwords, or secrets.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): định nghĩa phase, mục đích của từng phase, thứ tự thực thi, packaging binding và khác biệt Maven 3/Maven 4.
-- [Apache Maven — Guide to Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): `<executions>`, goal, phase, defaultPhase, inheritance và direct invocation.
-- [Apache Maven — Guide to Configuring Default Mojo Executions](https://maven.apache.org/guides/mini/guide-default-execution-ids.html): `default-cli`, `default-compile` và cách áp cấu hình.
-- [Apache Maven — Maven AntRun Plugin 3.1.0](https://maven.apache.org/plugins-archives/maven-antrun-plugin-3.1.0/): `antrun:run`, Ant targets và ví dụ.
-- [Apache Maven — Resources Plugin](https://maven.apache.org/plugins/maven-resources-plugin/): `resources:resources` và `resources:testResources`.
-- [Apache Maven — Specifying Resource Directories](https://maven.apache.org/components/plugins/maven-resources-plugin-4.x/examples/resource-directory.html): cách đưa nhiều thư mục resource vào build.
-- [Apache Maven — Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/): integration-test goals và bước verify.
-- [Apache Maven — Maven Enforcer Plugin](https://maven.apache.org/enforcer/maven-enforcer-plugin/): chính sách phát hiện lỗi môi trường/dependency sớm.
-- [Apache Maven — Maven Help Plugin](https://maven.apache.org/plugins/maven-help-plugin/): `help:effective-pom`, `help:active-profiles`, `help:describe` để chẩn đoán execution.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phase definitions, purpose of each phase, execution order, packaging bindings, and Maven 3/Maven 4 differences.
+- [Apache Maven — Guide to Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): `<executions>`, goal, phase, `defaultPhase`, inheritance, and direct invocation.
+- [Apache Maven — Guide to Configuring Default Mojo Executions](https://maven.apache.org/guides/mini/guide-default-execution-ids.html): `default-cli`, `default-compile`, and how configuration applies.
+- [Apache Maven — Maven AntRun Plugin 3.1.0](https://maven.apache.org/plugins-archives/maven-antrun-plugin-3.1.0/): `antrun:run`, Ant targets, and examples.
+- [Apache Maven — Resources Plugin](https://maven.apache.org/plugins/maven-resources-plugin/): `resources:resources` and `resources:testResources`.
+- [Apache Maven — Specifying Resource Directories](https://maven.apache.org/components/plugins/maven-resources-plugin-4.x/examples/resource-directory.html): adding multiple resource directories to a build.
+- [Apache Maven — Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/): integration-test goals and the `verify` step.
+- [Apache Maven — Maven Enforcer Plugin](https://maven.apache.org/enforcer/maven-enforcer-plugin/): policy for catching environment/dependency issues early.
+- [Apache Maven — Maven Help Plugin](https://maven.apache.org/plugins/maven-help-plugin/): `help:effective-pom`, `help:active-profiles`, `help:describe` for execution diagnostics.
 
-**Ghi nhớ:** Phase được chọn đúng khi **bước mới nhận đủ đầu vào, tạo output đúng thời điểm cho bước kế tiếp và được kiểm chứng trong clean build**. `generate-sources` dành cho mã trước compiler; `generate-resources` dành cho dữ liệu trước Resources Plugin; `validate` dành cho check sớm; `verify` dành cho kiểm chứng sau test/packaging. Hãy mô tả prerequisite/output trước khi bind goal, rồi xác nhận bằng log, test và artifact thực tế.
+**Remember:** A phase is chosen properly when **the new step receives complete inputs, produces outputs on time for downstream steps, and is verified in a clean build**. `generate-sources` is for code before the compiler; `generate-resources` is for data before Resources Plugin; `validate` is for early checks; `verify` is for verification after tests/packaging. Describe prerequisites and outputs before binding a goal, then confirm with logs, tests, and actual artifacts.

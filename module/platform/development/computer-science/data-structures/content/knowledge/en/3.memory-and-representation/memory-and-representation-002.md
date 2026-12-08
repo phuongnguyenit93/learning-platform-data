@@ -1,43 +1,43 @@
-# Giá trị, địa chỉ, con trỏ, tham chiếu và tính gián tiếp
+# Values, Addresses, Pointers, References, and Indirection
 
-Hai cấu trúc dữ liệu đều có thể chứa cùng một tập giá trị nhưng lại khác nhau rất nhiều về cách các giá trị được đặt trong bộ nhớ và cách chương trình đi tới chúng. Một **mảng** thường lưu phần tử liên tiếp để truy cập theo chỉ số; một **danh sách liên kết** nối các nút bằng con trỏ hoặc tham chiếu; một **cây** nối nút cha với nút con; một **đồ thị** lưu quan hệ giữa các đỉnh. Hiểu **giá trị, địa chỉ, con trỏ, tham chiếu và tính gián tiếp** giúp giải thích vì sao các thao tác trên những cấu trúc đó có chi phí khác nhau và vì sao một thao tác tưởng đơn giản có thể gây lỗi bộ nhớ.
+Two data structures can contain the exact same set of values yet differ dramatically in how those values are placed in memory and how a program reaches them. An **array** typically stores elements contiguously for indexed access; a **linked list** connects nodes with pointers or references; a **tree** links parent nodes to child nodes; a **graph** stores relationships between vertices. Understanding **values, addresses, pointers, references, and indirection** explains why operations on these structures have different costs and why a seemingly simple operation can cause memory bugs.
 
-Bài này thuộc chương **Bộ nhớ và biểu diễn** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, đồng thời xét bất biến, thao tác, độ phức tạp thời gian và bộ nhớ để lựa chọn cấu trúc phù hợp. Ví dụ dùng C để quan sát địa chỉ và con trỏ, C++ để phân biệt tham chiếu, và Python để hiểu các tên cùng trỏ tới một đối tượng. Các ngôn ngữ có mô hình bộ nhớ khác nhau; không nên tự động áp quy tắc của ngôn ngữ này sang ngôn ngữ khác.
+This lesson belongs to the **Memory and Representation** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, while examining invariants, operations, time complexity, and memory complexity to select suitable structures. Examples use C to observe addresses and pointers, C++ to distinguish references, and Python to understand names pointing to the same object. Languages have different memory models; rules from one language must not be automatically transferred to another.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giá trị của đối tượng**, **địa chỉ của đối tượng**, **giá trị con trỏ** và **đối tượng được con trỏ trỏ tới**.
-2. Đọc được các biểu thức cơ bản `&x`, `p`, `*p`, `&p` trong C/C++; giải thích tính gián tiếp qua một hoặc nhiều cấp.
-3. So sánh **con trỏ C/C++**, **tham chiếu C++** và **tham chiếu đối tượng trong Python** mà không nhầm chúng thành cùng một cơ chế.
-4. Nhận diện alias, thay đổi tại chỗ, gán lại tham chiếu, vòng đời đối tượng, con trỏ treo và các bất biến an toàn bộ nhớ.
-5. Liên hệ cách biểu diễn với thao tác và chi phí của mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap, đồ thị.
-6. Giải thích sự khác nhau giữa độ phức tạp Big-O và hiệu năng bộ nhớ thực tế như tính cục bộ dữ liệu và số lần truy cập gián tiếp.
+1. Distinguish **the value of an object**, **the address of an object**, **a pointer value**, and **the object pointed to by a pointer**.
+2. Read basic expressions `&x`, `p`, `*p`, and `&p` in C/C++; explain single-level and multi-level indirection.
+3. Compare **C/C++ pointers**, **C++ references**, and **Python object references** without confusing them as the same mechanism.
+4. Identify aliasing, in-place mutation, reference rebinding, object lifetimes, dangling pointers, and memory-safety invariants.
+5. Relate representation to the operations and costs of arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs.
+6. Explain the difference between Big-O complexity and practical memory performance such as data locality and the number of indirect accesses.
 
-## 2. Từ giá trị tới địa chỉ: mô hình tối thiểu
+## 2. From Values to Addresses: A Minimal Model
 
-### 2.1. Giá trị là gì?
+### 2.1. What Is a Value?
 
-**Giá trị** là nội dung mà một biểu thức hoặc một đối tượng biểu diễn tại một thời điểm. Trong C:
+A **value** is the content that an expression or an object represents at a point in time. In C:
 
 ~~~c
 int x = 42;
 int y = x;
 
 y = 99;
-/* x vẫn là 42; y là 99. */
+/* x is still 42; y is 99. */
 ~~~
 
-Ở đây `x` và `y` là hai đối tượng `int` riêng biệt, dù `y` ban đầu nhận bản sao của giá trị `x`. Gán `y = 99` không sửa `x`.
+Here `x` and `y` are two distinct `int` objects, even though `y` initially receives a copy of `x`'s value. Assigning `y = 99` does not modify `x`.
 
-Cần phân biệt **giá trị** với **đối tượng lưu giá trị**. Đối tượng có danh tính trong chương trình, có thời gian tồn tại và, với đối tượng C thông thường có thể lấy địa chỉ, có một vị trí lưu trữ. Hai đối tượng có thể có giá trị bằng nhau nhưng vẫn là hai đối tượng khác nhau.
+One must distinguish a **value** from the **object storing the value**. An object has an identity in the program, a lifetime, and—for ordinary addressable C objects—a storage location. Two objects can hold equal values yet still be two different objects.
 
-### 2.2. Địa chỉ là gì?
+### 2.2. What Is an Address?
 
-**Địa chỉ bộ nhớ** xác định nơi có thể truy cập một đối tượng trong mô hình bộ nhớ của chương trình. Trên hệ điều hành hiện đại, địa chỉ mà một tiến trình nhìn thấy thường là **địa chỉ ảo** do hệ điều hành và phần cứng ánh xạ; không nên diễn giải nó như số ô nhớ vật lý cố định.
+A **memory address** identifies where an object can be accessed in a program's memory model. On modern operating systems, an address seen by a process is typically a **virtual address** mapped by the OS and hardware; it should not be interpreted as a fixed physical memory cell number.
 
-Trong C, toán tử `&` lấy địa chỉ của đối tượng thích hợp:
+In C, the `&` operator takes the address of an eligible object:
 
 ~~~c
 #include <stdio.h>
@@ -50,100 +50,100 @@ int main(void) {
 }
 ~~~
 
-Kết quả địa chỉ thay đổi theo hệ thống, mỗi lần chạy và cách biên dịch. Biểu thức `&x` có kiểu `int *` — một giá trị con trỏ có thể trỏ tới `int`. Dạng in `%p` yêu cầu đối số `void *`, vì vậy ví dụ chuyển kiểu sang `(void *)`.
+The printed address varies by system, run, and compilation settings. The expression `&x` has type `int *` — a pointer value capable of pointing to an `int`. The `%p` format specifier requires a `void *` argument, so the example casts to `(void *)`.
 
-Minh họa dưới đây **chỉ là địa chỉ giả định**:
+The illustration below uses **hypothetical addresses only**:
 
 ~~~text
-Địa chỉ ảo         Nội dung đối tượng
-0x1000             x: 42                 (kiểu int)
-0x2000             p: 0x1000             (kiểu int *)
+Virtual address    Object content
+0x1000             x: 42                 (type int)
+0x2000             p: 0x1000             (type int *)
 
-p chứa giá trị địa chỉ của x.
-Bản thân biến p cũng chiếm chỗ ở địa chỉ 0x2000.
+p holds the address value of x.
+The variable p itself also occupies storage at address 0x2000.
 
 p  ───────────────>  x
 [0x1000]              [42]
 ~~~
 
-Sơ đồ chỉ biểu diễn quan hệ; nó **không** khẳng định `int` hay con trỏ có kích thước cố định, hay hai đối tượng nhất thiết được đặt ở những địa chỉ này.
+The diagram only illustrates relationships; it does **not** claim that `int` or a pointer has a fixed size, nor that two objects must be placed at these specific addresses.
 
-### 2.3. Giá trị, vị trí và danh tính không tương đương
+### 2.3. Value, Location, and Identity Are Not Equivalent
 
-Ba câu hỏi khác nhau:
+Three different questions:
 
-- **Giá trị:** `x` đang bằng bao nhiêu?
-- **Vị trí:** `x` đang được lưu ở đâu trong mô hình bộ nhớ?
-- **Danh tính:** `x` có phải cùng một đối tượng mà một tham chiếu/con trỏ khác đang nói tới không?
+- **Value:** What is `x` equal to right now?
+- **Location:** Where is `x` stored in the memory model?
+- **Identity:** Is `x` the very same object that another reference or pointer is referring to?
 
-Trong cấu trúc dữ liệu, một **khóa định danh** như `student_id` không phải địa chỉ bộ nhớ. ID có thể được lưu trên đĩa, gửi qua mạng, dùng lại trong những lần chạy khác; còn địa chỉ thường chỉ có ý nghĩa trong một không gian địa chỉ và vòng đời phù hợp. Một đối tượng có thể được sao chép hoặc di chuyển sang vùng nhớ khác mà vẫn giữ nguyên ID nghiệp vụ.
+In data structures, an **identifier key** like `student_id` is not a memory address. An ID can be saved to disk, sent over a network, and reused across runs; whereas an address generally only has meaning within a specific address space and lifetime. An object can be copied or moved to another memory region while keeping the same domain ID.
 
-## 3. Con trỏ trong C: giá trị chỉ tới một đối tượng
+## 3. Pointers in C: A Value Pointing to an Object
 
-### 3.1. Khai báo, lấy địa chỉ và giải tham chiếu
+### 3.1. Declaration, Address-Of, and Dereferencing
 
-**Con trỏ** là một giá trị có kiểu con trỏ, dùng để biểu diễn địa chỉ/đích trỏ thích hợp. Một biến kiểu con trỏ **cũng là đối tượng**, nên bản thân nó có thể có địa chỉ riêng.
+A **pointer** is a value of a pointer type used to represent an appropriate address/target. A pointer variable **is also an object**, so it can itself have its own address.
 
 ~~~c
 #include <assert.h>
 
 int main(void) {
     int x = 42;
-    int *p = &x;       /* p lưu địa chỉ của x */
+    int *p = &x;       /* p stores the address of x */
 
-    assert(*p == 42);  /* *p đọc đối tượng mà p trỏ tới */
-    *p = 50;           /* ghi gián tiếp vào x */
+    assert(*p == 42);  /* *p reads the object that p points to */
+    *p = 50;           /* writes indirectly into x */
     assert(x == 50);
 
-    int **pp = &p;     /* pp trỏ tới biến con trỏ p */
+    int **pp = &p;     /* pp points to pointer variable p */
     assert(**pp == 50);
 
     return 0;
 }
 ~~~
 
-Bốn biểu thức cần hiểu đúng:
+Four expressions to understand accurately:
 
-| Biểu thức | Vai trò | Khi `int x = 42; int *p = &x;` |
+| Expression | Role | When `int x = 42; int *p = &x;` |
 | --- | --- | --- |
-| `x` | Đọc giá trị đối tượng `x` | `42` |
-| `&x` | Lấy địa chỉ đối tượng `x` | Giá trị kiểu `int *` |
-| `p` | Đọc **giá trị của biến con trỏ** | Cùng địa chỉ với `&x` |
-| `*p` | Truy cập **đối tượng tại đích trỏ** | Đọc/ghi đối tượng `x` |
-| `&p` | Lấy địa chỉ **của chính biến p** | Giá trị kiểu `int **`, khác `&x` |
+| `x` | Reads the value of object `x` | `42` |
+| `&x` | Takes the address of object `x` | A value of type `int *` |
+| `p` | Reads **the value of pointer variable `p`** | Same address as `&x` |
+| `*p` | Accesses **the object at the target** | Reads/writes object `x` |
+| `&p` | Takes the address **of variable `p` itself** | A value of type `int **`, distinct from `&x` |
 
-Dấu `*` có hai vai trò tùy vị trí: trong khai báo `int *p`, nó xác định `p` là con trỏ tới `int`; trong biểu thức `*p`, nó **giải tham chiếu** để truy cập đích trỏ. Toán tử `&` trong biểu thức `&x` là lấy địa chỉ; trong C++ còn có cú pháp `&` để khai báo tham chiếu (sẽ xét sau).
+The `*` symbol serves two roles depending on position: in a declaration `int *p`, it declares `p` as a pointer to `int`; in an expression `*p`, it **dereferences** to access the target. The `&` operator in `&x` takes the address; C++ also has `&` syntax for declaring references (examined later).
 
-### 3.2. Vì sao gọi là “gián tiếp”?
+### 3.2. Why Is It Called “Indirection”?
 
-Đọc trực tiếp `x` là nói tới đối tượng theo tên. Đọc `*p` là:
+Reading `x` directly refers to the object by name. Reading `*p` means:
 
-1. Lấy giá trị con trỏ `p`.
-2. Dùng giá trị đó để xác định đối tượng đích.
-3. Đọc hoặc ghi đối tượng đích.
+1. Fetch the pointer value `p`.
+2. Use that value to locate the target object.
+3. Read or write the target object.
 
-Đây là **một cấp gián tiếp**. `int **pp` có thể chứa địa chỉ của một biến con trỏ; `**pp` là **hai cấp gián tiếp**.
+This is **one level of indirection**. `int **pp` can hold the address of a pointer variable; `**pp` is **two levels of indirection**.
 
 ~~~text
 pp                 p                  x
-[địa chỉ p]  ----> [địa chỉ x]  ---->  [50]
+[address of p] --> [address of x] --> [50]
 
-*pp là đối tượng p (giá trị: địa chỉ x).
-**pp là đối tượng x (giá trị: 50).
+*pp is object p (value: address of x).
+**pp is object x (value: 50).
 ~~~
 
-Càng nhiều cấp gián tiếp, ta càng cần xác định rõ **ai sở hữu đối tượng, đích trỏ còn sống không, và đích trỏ có thay đổi được không**. Nhiều cấp không tự làm Big-O thành O(n), nhưng có thể làm việc truy cập khó dự đoán hơn ở mức bộ nhớ máy.
+With more levels of indirection, it becomes increasingly important to clarify **who owns the object, whether the target is still alive, and whether the target can change**. Multiple levels do not automatically turn Big-O into O(n), but they can make memory-level access patterns harder to predict.
 
-### 3.3. Sao chép con trỏ khác sao chép đối tượng
+### 3.3. Copying a Pointer Differs from Copying an Object
 
 ~~~c
 #include <assert.h>
 
 int main(void) {
     int a = 10;
-    int b = a;      /* Sao chép giá trị int */
+    int b = a;      /* Copies the int value */
     int *p = &a;
-    int *q = p;     /* Sao chép giá trị con trỏ, không sao chép a */
+    int *q = p;     /* Copies the pointer value, does not copy a */
 
     b = 20;
     assert(a == 10);
@@ -153,7 +153,7 @@ int main(void) {
     assert(*p == 30);
 
     int c = 40;
-    q = &c;         /* Đổi đích của q; p vẫn trỏ tới a */
+    q = &c;         /* Changes target of q; p still points to a */
     *q = 50;
     assert(c == 50 && a == 30);
 
@@ -161,11 +161,11 @@ int main(void) {
 }
 ~~~
 
-`p` và `q` lúc đầu là **hai biến con trỏ** khác nhau nhưng **cùng trỏ tới một đối tượng**. Hai cách truy cập cùng đối tượng này gọi là **alias** (bí danh). Việc `q = &c` thay đổi giá trị con trỏ `q`, không thay đổi bản thân `p` hoặc chuyển đối tượng `a`.
+Initially `p` and `q` are **two different pointer variables** that **point to the same object**. Having two paths to access the same object is called **aliasing** (an alias). Executing `q = &c` changes the pointer value of `q`; it does not alter `p` itself or relocate object `a`.
 
-### 3.4. Con trỏ null và điều kiện giải tham chiếu hợp lệ
+### 3.4. Null Pointers and Valid Dereferencing Conditions
 
-Con trỏ có thể mang **giá trị null**, biểu thị không trỏ tới đối tượng/hàm nào; trong C thường dùng `NULL`, trong C++ hiện đại dùng `nullptr`.
+A pointer can hold a **null value**, indicating it points to no object or function; C commonly uses `NULL`, and modern C++ uses `nullptr`.
 
 ~~~c
 #include <stddef.h>
@@ -178,38 +178,38 @@ int read_or_default(const int *p, int fallback) {
 }
 ~~~
 
-**Không giải tham chiếu con trỏ null.** Trước khi dùng `*p`, cần bảo đảm `p` thực sự trỏ tới một đối tượng còn tồn tại, có kiểu và quyền truy cập phù hợp. Kiểm tra `p != NULL` là **cần nhưng chưa đủ**: con trỏ không null vẫn có thể bị treo, chưa khởi tạo, hoặc nằm ngoài phạm vi hợp lệ.
+**Never dereference a null pointer.** Before using `*p`, ensure `p` actually points to a live object with the appropriate type and access permissions. Checking `p != NULL` is **necessary but not sufficient**: a non-null pointer can still be dangling, uninitialized, or out of valid bounds.
 
-Một con trỏ chưa khởi tạo không phải “tự động trỏ tới null”:
+An uninitialized pointer does not “automatically point to null”:
 
 ~~~c
-/* Ví dụ lỗi: KHÔNG thực thi. */
+/* Buggy example: DO NOT execute. */
 void invalid_example(void) {
-    int *p;     /* Chưa khởi tạo, giá trị không xác định */
-    *p = 5;     /* Hành vi không xác định (undefined behavior) */
+    int *p;     /* Uninitialized, indeterminate value */
+    *p = 5;     /* Undefined behavior */
 }
 ~~~
 
-## 4. Tham chiếu: cùng tên gọi nhưng khác ngữ nghĩa theo ngôn ngữ
+## 4. References: Same Name, Different Semantics Across Languages
 
-### 4.1. Tham chiếu C++ là bí danh của đối tượng
+### 4.1. A C++ Reference Is an Alias for an Object
 
-Trong C++, khai báo `T&` tạo **lvalue reference**. Nó phải được khởi tạo với đối tượng phù hợp và sau đó biểu thức tên tham chiếu là một cách gọi khác tới đối tượng đó.
+In C++, the declaration `T&` creates an **lvalue reference**. It must be initialized with a suitable object, and thereafter the reference name serves as another name for that object.
 
 ~~~cpp
 #include <cassert>
 
 int main() {
     int x = 10;
-    int& ref = x;       // ref là bí danh của x.
-    int* ptr = &x;      // ptr lưu địa chỉ của x.
+    int& ref = x;       // ref is an alias for x.
+    int* ptr = &x;      // ptr stores the address of x.
 
-    ref = 20;           // Ghi vào x.
+    ref = 20;           // Writes to x.
     assert(x == 20);
 
     int y = 30;
-    ref = y;            // GÁN GIÁ TRỊ 30 cho x; không đổi đích của ref.
-    ptr = &y;           // Đổi đích của con trỏ ptr.
+    ref = y;            // ASSIGNS VALUE 30 to x; does not rebind ref.
+    ptr = &y;           // Changes target of pointer ptr.
 
     assert(x == 30);
     assert(*ptr == 30);
@@ -219,41 +219,41 @@ int main() {
 }
 ~~~
 
-Các điểm khác nhau quan trọng:
+Key differences:
 
-| Khía cạnh | Con trỏ C++ `T*` | Lvalue reference C++ `T&` |
+| Aspect | C++ Pointer `T*` | C++ Lvalue Reference `T&` |
 | --- | --- | --- |
-| Cách dùng | Thường cần `*p` hoặc `p->field` để vào đích | Dùng tên `ref` như một bí danh của đối tượng |
-| Khởi tạo | Có thể đặt `nullptr` | Phải gắn với đích hợp lệ khi khởi tạo |
-| Đổi đích | Có thể gán địa chỉ khác, trừ khi bản thân con trỏ là const | Không thể “gắn lại” sau khi khởi tạo |
-| Giá trị null hợp lệ | Có | Không có tham chiếu null hợp lệ trong chương trình C++ đúng chuẩn |
-| Cài đặt máy | Thường lưu địa chỉ ở đâu đó | Có thể dùng cơ chế địa chỉ bên dưới, nhưng ngôn ngữ **không yêu cầu** nó phải là một biến con trỏ riêng |
+| Usage | Usually needs `*p` or `p->field` to access target | Uses `ref` name as an alias for the object |
+| Initialization | Can be set to `nullptr` | Must bind to a valid target at initialization |
+| Rebinding | Can be assigned another address, unless the pointer itself is const | Cannot be “rebound” after initialization |
+| Valid null value | Yes | No valid null reference in well-formed C++ programs |
+| Machine implementation | Usually stores an address somewhere | May use an address mechanism underneath, but the language **does not require** it to be a separate pointer variable |
 
-**Cần tránh:** viết `ref = y` rồi tưởng tham chiếu chuyển sang `y`. Đó là phép gán cho đối tượng `x` đang được tham chiếu.
+**Pitfall to avoid:** writing `ref = y` and thinking the reference switches to `y`. That is an assignment to the referenced object `x`.
 
-C++ còn có **rvalue reference** `T&&`, phục vụ các ngữ nghĩa như di chuyển tài nguyên (move semantics); đây là một chủ đề khác với lvalue reference `T&` đang dùng để giải thích alias trong bài này.
+C++ also has **rvalue references** `T&&` for semantics like moving resources (move semantics); that is a different topic from the lvalue reference `T&` used here to explain aliasing.
 
-### 4.2. Tham chiếu đối tượng trong Python: tên gắn với đối tượng
+### 4.2. Object References in Python: Names Bound to Objects
 
-Python cho phép nhiều tên cùng tham chiếu tới một đối tượng. Gán tên khác cho một đối tượng có sẵn **không tự sao chép đối tượng**.
+Python allows multiple names to reference the same object. Assigning another name to an existing object **does not automatically copy the object**.
 
 ~~~python
 a = [10, 20]
-b = a              # Cùng tham chiếu tới một list.
+b = a              # Both reference the same list.
 
 b.append(30)
 assert a == [10, 20, 30]
-assert a is b      # Kiểm tra cùng một đối tượng.
+assert a is b      # Checks if it is the exact same object.
 
-b = [40, 50]       # b được gắn với một list khác.
+b = [40, 50]       # b is rebound to a different list.
 assert a == [10, 20, 30]
 assert b == [40, 50]
 assert a is not b
 ~~~
 
-Đây là **ngữ nghĩa gắn tên với đối tượng** của Python. Python không có cú pháp con trỏ kiểu C để người dùng tùy ý tính địa chỉ và giải tham chiếu. Hàm `id(obj)` trả về một định danh của đối tượng trong thời gian tồn tại của nó; **không được mặc định** rằng `id` luôn là địa chỉ bộ nhớ trong mọi triển khai Python.
+This is Python's **name-to-object binding semantics**. Python has no C-style pointer syntax for users to arbitrarily take addresses and dereference them. The `id(obj)` function returns an object identifier valid during its lifetime; one **must not assume** `id` is always a memory address across all Python implementations.
 
-Với đối tượng **bất biến** như `int` hay `str`, thao tác tưởng như “sửa” thường tạo/gắn tên sang giá trị đối tượng khác:
+With **immutable** objects like `int` or `str`, operations that look like “modifying” usually create or bind the name to a different object value:
 
 ~~~python
 x = 10
@@ -264,14 +264,14 @@ assert x == 10
 assert y == 11
 ~~~
 
-Bài học ở đây không phải “Python truyền tất cả theo tham chiếu C++”. Trong Python, hàm nhận tham chiếu đối tượng qua tham số được gắn tên cục bộ: sửa **đối tượng có thể thay đổi** làm các tên cùng thấy thay đổi; gán lại tên tham số không gán lại tên ở nơi gọi.
+The lesson here is not “Python passes everything by C++ reference.” In Python, a function receives object references bound to local parameter names: mutating a **mutable object** makes the change visible to all names referencing it; rebinding the parameter name does not rebind the caller's name.
 
 ~~~python
 def mutate(items):
-    items.append("B")    # Thay đổi đối tượng truyền vào.
+    items.append("B")    # Mutates the passed-in object.
 
 def rebind(items):
-    items = ["X"]        # Chỉ gắn lại tên cục bộ.
+    items = ["X"]        # Only rebinds the local name.
     return items
 
 data = ["A"]
@@ -283,14 +283,14 @@ assert data == ["A", "B"]
 assert other == ["X"]
 ~~~
 
-Trong Java, biến kiểu nguyên thủy như `int` giữ giá trị nguyên thủy, còn biến kiểu đối tượng giữ giá trị tham chiếu. **Đối số vẫn được truyền theo giá trị**: khi đối số là tham chiếu đối tượng, giá trị tham chiếu được sao chép vào tham số. Đây là lý do có thể sửa trường của đối tượng nhận được nhưng gán tham số sang đối tượng mới không thay biến ở hàm gọi.
+In Java, primitive variables like `int` hold primitive values, while object variables hold reference values. **Arguments are still passed by value**: when an argument is an object reference, the reference value is copied into the parameter. This is why a method can mutate fields of the received object, yet reassigning the parameter to a new object does not alter the variable in the caller.
 
-### 4.3. Giá trị bằng nhau khác cùng đối tượng
+### 4.3. Value Equality Differs from Same Identity
 
-- **Bằng nhau theo giá trị**: nội dung hoặc quan hệ so sánh được định nghĩa là bằng.
-- **Cùng đối tượng**: hai tên/tham chiếu chỉ về cùng một thực thể.
+- **Value equality**: the contents or defined comparison relation are equal.
+- **Same object (identity)**: two names/references denote the exact same entity.
 
-Trong Python, `==` thường xét bằng nhau theo giá trị do kiểu định nghĩa, còn `is` xét danh tính đối tượng. Hai list có cùng phần tử có thể `==` nhưng không `is`:
+In Python, `==` generally checks value equality as defined by the type, whereas `is` checks object identity. Two lists with identical elements can satisfy `==` without `is`:
 
 ~~~python
 left = [1, 2]
@@ -300,15 +300,15 @@ assert left == right
 assert left is not right
 ~~~
 
-Trong C/C++, việc so sánh hai giá trị hoặc hai con trỏ có quy tắc riêng; ví dụ, `p == q` so sánh giá trị con trỏ, không tự so sánh nội dung của `*p` và `*q`.
+In C/C++, comparing two values or two pointers has its own rules; for instance, `p == q` compares pointer values, not automatically the contents of `*p` and `*q`.
 
-## 5. Tính gián tiếp xuất hiện trong cấu trúc dữ liệu như thế nào?
+## 5. How Does Indirection Appear in Data Structures?
 
-**Tính gián tiếp (indirection)** là việc tới dữ liệu thông qua một lớp trung gian: địa chỉ, con trỏ, tham chiếu, chỉ mục, ID hoặc bảng tra cứu. Các cơ chế này **không đồng nhất về ngữ nghĩa**. Một chỉ mục mảng là số nguyên, một ID có thể là chuỗi, còn con trỏ là giá trị kiểu địa chỉ; chúng đều có thể đóng vai trò “đường đi” tới dữ liệu.
+**Indirection** is reaching data through an intermediate layer: an address, pointer, reference, index, ID, or lookup table. These mechanisms **are not semantically identical**. An array index is an integer, an ID might be a string, and a pointer is an address-typed value; all of them can act as a “path” to data.
 
-### 5.1. Truy cập trực tiếp bằng chỉ số mảng
+### 5.1. Direct Access via Array Indexing
 
-Các phần tử của một mảng C có kiểu phần tử cố định được bố trí liên tiếp. Với `int a[4]`, phép truy cập `a[i]` có ngữ nghĩa tương đương `*(a + i)` khi i nằm trong phạm vi hợp lệ:
+Elements of a C array with a fixed element type are laid out contiguously. With `int a[4]`, the access `a[i]` has semantics equivalent to `*(a + i)` when `i` is within valid bounds:
 
 ~~~c
 #include <assert.h>
@@ -324,15 +324,15 @@ int main(void) {
 }
 ~~~
 
-Bộ xử lý có thể tính địa chỉ từ **địa chỉ phần tử đầu + chỉ số × kích thước phần tử**. Vì vậy truy cập phần tử thứ i là **O(1)** theo mô hình phân tích thao tác thông thường.
+The processor can compute the address from **address of the first element + index × element size**. Thus accessing the `i`-th element is **O(1)** under the standard operation analysis model.
 
-Không được dùng `a[4]` với mảng trên: chỉ số hợp lệ là 0 đến 3. C cho phép tạo con trỏ **một phần tử sau cuối mảng** trong một số phép tính/so sánh hợp lệ, nhưng **không** được giải tham chiếu nó như một phần tử thật.
+One must not access `a[4]` in the array above: valid indices are 0 through 3. C permits forming a pointer **one element past the end of the array** in certain valid calculations/comparisons, but it **must not** be dereferenced as a real element.
 
-Một chi tiết C quan trọng: tên mảng trong **nhiều biểu thức** chuyển thành con trỏ tới phần tử đầu, nhưng bản thân mảng **không phải biến con trỏ có thể gán lại**. Chẳng hạn, `sizeof a` cho kích thước toàn bộ mảng (tính bằng byte) ngay tại nơi `a` vẫn là mảng, không phải kích thước của một con trỏ.
+An important C detail: an array name in **many expressions** decays into a pointer to its first element, yet the array itself **is not a reassignable pointer variable**. For example, `sizeof a` yields the size of the entire array (in bytes) where `a` is still an array, not the size of a pointer.
 
-### 5.2. Danh sách liên kết: đi theo con trỏ kế tiếp
+### 5.2. Linked Lists: Following the Next Pointer
 
-Mỗi nút của danh sách liên kết giữ dữ liệu và liên kết đến nút khác:
+Each node in a linked list holds data and a link to another node:
 
 ~~~text
 head
@@ -341,7 +341,7 @@ head
 [10 | next] ───> [20 | next] ───> [30 | NULL]
 ~~~
 
-Ví dụ C minh họa một danh sách **không cấp phát động** để tách riêng khái niệm liên kết khỏi `malloc`:
+A C example illustrating a list **without dynamic allocation** to separate the concept of linking from `malloc`:
 
 ~~~c
 #include <assert.h>
@@ -370,13 +370,13 @@ int main(void) {
 }
 ~~~
 
-`current->value` là cách viết ngắn của `(*current).value`. Mỗi bước `current = current->next` là một lần theo liên kết. Muốn lấy nút ở vị trí thứ i, ta thường phải theo i liên kết từ `head`: **O(i)**, và **O(n)** trong trường hợp xấu nhất. Trong khi đó, nếu **đã có con trỏ tới nút cần chèn sau**, thay đổi các liên kết cần thiết có thể chỉ O(1).
+`current->value` is shorthand for `(*current).value`. Each step `current = current->next` follows one link. To reach the node at position `i`, we typically must follow `i` links from `head`: **O(i)**, and **O(n)** in the worst case. Meanwhile, if we **already have a pointer to the node to insert after**, updating the required links can be just O(1).
 
-Bất biến danh sách liên kết đơn không vòng thường gồm: `head` hoặc null hoặc trỏ tới nút hợp lệ; mọi `next` trỏ tới nút hợp lệ còn sống hoặc null; không có vòng nếu cấu trúc yêu cầu kết thúc tại null. Nếu những điều kiện này bị phá vỡ, phép duyệt có thể đi sai, lặp vô hạn hoặc chạm vùng nhớ không hợp lệ.
+Acyclic singly linked list invariants typically include: `head` is either null or points to a valid node; every `next` points to a valid live node or null; no cycles exist if the structure requires terminating at null. If these conditions are violated, traversal may go astray, loop infinitely, or touch invalid memory.
 
-### 5.3. Tính gián tiếp không nhất thiết dùng con trỏ
+### 5.3. Indirection Does Not Require Pointers
 
-Một danh sách liên kết còn có thể lưu bằng **mảng nút và chỉ số**:
+A linked list can also be stored using an **array of nodes and indices**:
 
 ~~~text
 index  value  next_index
@@ -385,20 +385,20 @@ index  value  next_index
   2     20        1
 
 head_index = 0
-Đường duyệt: 0 -> 2 -> 1 -> -1
+Traversal path: 0 -> 2 -> 1 -> -1
 ~~~
 
-Ở đây `next_index` không phải con trỏ máy; đó là **chỉ số** được diễn giải theo một bảng nút nhất định. Cách làm này có thể hữu ích khi lưu dữ liệu tuần tự, truyền qua mạng hoặc muốn tránh các địa chỉ không còn ý nghĩa sau khi tải lại. Tuy nhiên, mỗi lần truy cập vẫn phải theo một liên kết logic để tới nút tiếp theo.
+Here `next_index` is not a machine pointer; it is an **index** interpreted relative to a specific node table. This approach can be useful when serializing data, transmitting over a network, or avoiding addresses that lose meaning after reloading. Nevertheless, each access still follows a logical link to reach the next node.
 
-Tương tự, **bảng băm** dùng hàm băm và vị trí ô/bucket để dẫn tới bản ghi; **đồ thị** có thể lưu ID đỉnh trong danh sách kề thay vì giữ con trỏ tới đối tượng đỉnh. Khái niệm “gián tiếp” rộng hơn cú pháp `*` trong C.
+Similarly, a **hash table** uses a hash function and slot/bucket position to lead to a record; a **graph** can store vertex IDs in adjacency lists instead of holding pointers to vertex objects. The concept of “indirection” is broader than C's `*` syntax.
 
-## 6. Vòng đời đối tượng và vùng lưu trữ
+## 6. Object Lifetimes and Storage Regions
 
-### 6.1. Cấp phát tự động và cấp phát động
+### 6.1. Automatic and Dynamic Allocation
 
-Một biến cục bộ C thông thường có **thời gian lưu trữ tự động**: đối tượng tồn tại trong phạm vi thực thi liên quan đến khối lệnh. Máy thường hiện thực các đối tượng này trên **ngăn xếp lời gọi** (call stack), nhưng tiêu chuẩn ngôn ngữ không buộc mọi biến cục bộ phải đặt ở một vùng phần cứng gọi là stack.
+A regular local C variable has **automatic storage duration**: the object exists within the execution scope associated with its block. Machines commonly implement these objects on the **call stack**, though the language standard does not force every local variable into a hardware region called a stack.
 
-`malloc` cấp phát một khối lưu trữ **động** và trả con trỏ trỏ tới vùng nhớ đó hoặc `NULL` khi thất bại:
+`malloc` allocates a **dynamic** block of storage and returns a pointer to that memory region, or `NULL` on failure:
 
 ~~~c
 #include <assert.h>
@@ -413,30 +413,30 @@ int main(void) {
     *p = 123;
     assert(*p == 123);
 
-    free(p);    /* Kết thúc vòng đời vùng lưu trữ động. */
-    p = NULL;   /* Tránh vô tình dùng lại qua chính p. */
+    free(p);    /* Ends the lifetime of the dynamic storage. */
+    p = NULL;   /* Avoids accidentally reusing it through p itself. */
 
     return 0;
 }
 ~~~
 
-`malloc(sizeof *p)` dùng kích thước của kiểu mà `p` trỏ tới; cách viết này giảm nguy cơ nhầm kích thước khi đổi kiểu của `p`. Bộ nhớ từ `malloc` **chưa được khởi tạo theo giá trị mong muốn**, nên ví dụ gán `*p = 123` trước khi đọc.
+`malloc(sizeof *p)` uses the size of the type `p` points to; this idiom reduces the risk of a size mismatch if `p`'s type changes. Memory from `malloc` is **uninitialized with respect to desired values**, so the example assigns `*p = 123` before reading.
 
-**Stack và heap ở đây là các khái niệm về quản lý vùng lưu trữ**, không nên nhầm với hai cấu trúc dữ liệu cũng có tên **stack (LIFO)** và **heap nhị phân (hàng đợi ưu tiên)**:
+**Stack and heap here are storage management concepts**, not to be confused with the two data structures also named **stack (LIFO)** and **binary heap (priority queue)**:
 
-| Thuật ngữ | Ý nghĩa trong bài toán cấu trúc dữ liệu | Ý nghĩa về lưu trữ |
+| Term | Meaning in Data Structures | Meaning in Storage Management |
 | --- | --- | --- |
-| **Stack** | Cấu trúc thao tác theo LIFO: push/pop | “Call stack” thường giữ thông tin lời gọi, biến cục bộ và trạng thái hàm |
-| **Heap** | Cấu trúc thỏa bất biến ưu tiên cha–con | “Heap memory” thường chỉ vùng cấp phát động qua bộ cấp phát |
+| **Stack** | LIFO structure: push/pop | “Call stack” typically holds call frames, local variables, and function state |
+| **Heap** | Structure satisfying parent–child priority invariant | “Heap memory” typically denotes dynamically allocated memory via an allocator |
 
-Heap nhị phân có thể được lưu gọn trong một mảng; mảng đó có thể là đối tượng cấp phát động. Tên gọi trùng nhau **không** có nghĩa cấu trúc heap nhị phân được tạo trực tiếp bởi thuật toán cấp phát heap memory.
+A binary heap can be stored compactly in an array; that array can be a dynamically allocated object. Sharing the same name does **not** mean the binary heap structure is created directly by the heap memory allocator algorithm.
 
-### 6.2. Con trỏ treo, dùng sau khi giải phóng và rò rỉ
+### 6.2. Dangling Pointers, Use-After-Free, and Leaks
 
-**Con trỏ treo (dangling pointer)** là con trỏ đã từng nhắm tới một đối tượng nhưng vòng đời đối tượng đó đã kết thúc. Việc đích trỏ hết sống không tự động làm mọi con trỏ đang trỏ tới nó thành null.
+A **dangling pointer** is a pointer that once targeted an object whose lifetime has ended. The target's expiration does not automatically turn all pointers referencing it into null.
 
 ~~~c
-/* Ví dụ sai: KHÔNG thực thi. */
+/* Buggy example: DO NOT execute. */
 #include <stdlib.h>
 
 void wrong(void) {
@@ -446,24 +446,24 @@ void wrong(void) {
     int *alias = p;
     free(p);
 
-    /* *alias = 7; */  /* Dùng sau free: undefined behavior. */
-    /* free(alias); */ /* Giải phóng lần hai cùng vùng: sai. */
+    /* *alias = 7; */  /* Use after free: undefined behavior. */
+    /* free(alias); */ /* Double free on same region: invalid. */
 }
 ~~~
 
-Gán `p = NULL` sau `free(p)` chỉ ngăn dùng nhầm **qua p**; nó **không sửa được** `alias` đã sao chép trước đó. Một tình huống khác là trả về địa chỉ biến cục bộ đã hết vòng đời:
+Setting `p = NULL` after `free(p)` only prevents misuse **through `p`**; it **cannot fix** `alias` copied earlier. Another situation is returning the address of a local variable whose lifetime has ended:
 
 ~~~c
-/* Ví dụ sai: KHÔNG thực thi. */
+/* Buggy example: DO NOT execute. */
 int *bad_address(void) {
     int local = 5;
-    return &local;   /* Con trỏ tới local sẽ bị treo khi hàm kết thúc. */
+    return &local;   /* Pointer to local becomes dangling when function returns. */
 }
 ~~~
 
-Với đối tượng cấp phát động, quên `free` khi không còn cách dùng hay thu hồi vùng đó có thể gây **rò rỉ bộ nhớ**. Trong ngôn ngữ có **garbage collector**, chương trình thường không cần gọi `free` cho từng đối tượng, nhưng việc giữ tham chiếu không cần thiết vẫn có thể khiến dữ liệu tiếp tục chiếm bộ nhớ.
+With dynamically allocated objects, forgetting to call `free` when no way remains to use or reclaim the region can cause a **memory leak**. In languages with a **garbage collector**, programs usually do not call `free` per object, yet retaining unnecessary references can still keep data occupying memory.
 
-Trong C++ hiện đại, ưu tiên cơ chế quản lý vòng đời tự động như `std::vector`, `std::string`, `std::unique_ptr` và RAII (gắn thu hồi tài nguyên với vòng đời đối tượng quản lý):
+In modern C++, automatic lifetime management mechanisms such as `std::vector`, `std::string`, `std::unique_ptr`, and RAII (tying resource release to the managing object's lifetime) are preferred:
 
 ~~~cpp
 #include <cassert>
@@ -477,15 +477,15 @@ int main() {
     auto node = std::make_unique<Node>();
     node->value = 42;
     assert(node->value == 42);
-    // Khi node hết vòng đời, vùng nhớ do unique_ptr sở hữu được thu hồi.
+    // When node's lifetime ends, memory owned by unique_ptr is reclaimed.
 }
 ~~~
 
-Ví dụ trên chỉ minh họa một chủ sở hữu duy nhất. Nếu cần nhiều đối tượng cùng sở hữu, phải chọn cơ chế phù hợp và cân nhắc chu trình sở hữu, chứ không chỉ sao chép con trỏ thô.
+The example above illustrates a single sole owner. If multiple objects need shared ownership, one must choose an appropriate mechanism and watch for ownership cycles, rather than just copying raw pointers.
 
-### 6.3. Di chuyển đối tượng và làm mất hiệu lực con trỏ
+### 6.3. Object Relocation and Pointer Invalidation
 
-Không phải con trỏ từng hợp lệ sẽ luôn hợp lệ nếu cấu trúc chứa dữ liệu thay đổi. Ví dụ, `std::vector` có thể **cấp phát lại** khi tăng dung lượng, làm mất hiệu lực các con trỏ, tham chiếu và iterator tới phần tử cũ:
+Not every once-valid pointer remains valid if the containing data structure changes. For instance, `std::vector` can **reallocate** when growing its capacity, invalidating pointers, references, and iterators to old elements:
 
 ~~~cpp
 #include <vector>
@@ -495,24 +495,24 @@ int main() {
     int* first = &values[0];
 
     values.push_back(4);
-    // Sau push_back, không được mặc định first còn hợp lệ:
-    // vector có thể đã cấp phát lại vùng chứa.
-    // Không dùng *first nếu chưa bảo đảm điều kiện hiệu lực.
+    // After push_back, do not assume first is still valid:
+    // vector may have reallocated its storage.
+    // Do not use *first unless validity conditions are guaranteed.
 }
 ~~~
 
-Đây là ví dụ về **bất biến của cấu trúc chứa** ảnh hưởng tới **vòng đời của cách truy cập gián tiếp**. Các cấu trúc khác có quy tắc mất hiệu lực con trỏ/iterator khác nhau; phải đọc hợp đồng của chính cấu trúc đó. Ví dụ, chỉ số vị trí sau khi chèn đầu danh sách vẫn có thể hợp lệ về mặt phạm vi nhưng lại biểu thị phần tử khác trước.
+This is an example of **container invariants** affecting the **lifetime of indirect accesses**. Other structures have different pointer/iterator invalidation rules; one must read the contract of that specific structure. For example, a positional index after inserting at the front of a list may still be in range yet refer to a different element than before.
 
-## 7. Sao chép nông, sao chép sâu và thay đổi qua alias
+## 7. Shallow Copy, Deep Copy, and Mutation Through Aliases
 
-Khi một đối tượng chứa **tham chiếu tới các đối tượng khác**, việc sao chép cấu trúc bên ngoài không nhất thiết sao chép mọi đối tượng ở bên trong.
+When an object contains **references to other objects**, copying the outer structure does not necessarily copy every inner object.
 
 ~~~python
 import copy
 
 original = [[1, 2], [3, 4]]
-shallow = original.copy()       # List ngoài mới, list con được chia sẻ.
-deep = copy.deepcopy(original)  # Sao chép đệ quy các đối tượng phù hợp.
+shallow = original.copy()       # New outer list, inner lists are shared.
+deep = copy.deepcopy(original)  # Recursively copies eligible objects.
 
 shallow[0].append(99)
 
@@ -522,31 +522,31 @@ assert shallow is not original
 assert shallow[0] is original[0]
 ~~~
 
-- **Sao chép nông (shallow copy)**: tạo cấu trúc bao ngoài mới, nhưng có thể giữ các tham chiếu tới cùng đối tượng thành phần.
-- **Sao chép sâu (deep copy)**: cố gắng tạo các bản sao cho những đối tượng được tham chiếu theo quy tắc của thao tác sao chép sâu; thường tốn thời gian và bộ nhớ hơn, đồng thời cần xử lý quan hệ chia sẻ và chu trình.
-- **Chia sẻ có chủ đích**: đôi khi cần nhiều cấu trúc cùng trỏ tới một bản ghi duy nhất để tránh sao chép; khi đó cần quy tắc thay đổi an toàn.
+- **Shallow copy**: creates a new outer container, but may retain references to the same component objects.
+- **Deep copy**: attempts to create copies of referenced objects according to the deep copy operation's rules; typically costs more time and memory, and must handle shared references and cycles.
+- **Intentional sharing**: sometimes multiple structures need to point to a single record to avoid copying; safe mutation rules are then required.
 
-Ví dụ, map `id -> record` và mảng `display_order` chứa ID có thể tham chiếu tới một bản ghi chung. Không cần sao chép toàn bộ bản ghi vào mọi chỗ, nhưng khi xóa ID phải cập nhật cả map lẫn cấu trúc lưu thứ tự.
+For example, a map `id -> record` and an array `display_order` containing IDs can reference a shared record. Copying the entire record everywhere is unnecessary, but removing an ID must update both the map and the ordering structure.
 
-Trong C, sao chép một `struct` chứa trường con trỏ **sao chép giá trị con trỏ đó**; nó không tự cấp phát bản sao cho vùng nhớ mà trường con trỏ đang trỏ tới. Điều này đặc biệt quan trọng khi thiết kế “ai có quyền `free`?” cho các nút dữ liệu.
+In C, copying a `struct` containing a pointer field **copies that pointer value**; it does not automatically allocate a copy of the memory the pointer points to. This is especially important when designing “who has the right to call `free`?” for data nodes.
 
-## 8. Biểu diễn dữ liệu ảnh hưởng tới thời gian và bộ nhớ
+## 8. How Data Representation Affects Time and Memory
 
-### 8.1. Số bước thuật toán không phải toàn bộ chi phí
+### 8.1. Algorithmic Step Count Is Not the Whole Cost
 
-Xét việc đọc 1 triệu phần tử:
+Consider reading 1 million elements:
 
-- Với mảng liên tiếp, trình duyệt có thể đọc lần lượt những vùng bộ nhớ gần nhau. CPU thường tận dụng **cache line** và cơ chế đọc trước (prefetch).
-- Với danh sách liên kết, nút tiếp theo có thể nằm ở vị trí rất xa; chương trình thường phải đọc `next` mới biết địa chỉ cần đọc tiếp. Đó là **pointer chasing** — theo chuỗi con trỏ phụ thuộc nhau.
-- Với cây hoặc đồ thị, lần theo các cạnh có thể gây nhiều truy cập bộ nhớ không liên tiếp tùy cách tổ chức nút và dữ liệu.
+- With a contiguous array, the loop can read nearby memory locations sequentially. The CPU can typically leverage **cache lines** and prefetching.
+- With a linked list, the next node can be located far away; the program often must read `next` before knowing which address to read next. That is **pointer chasing** — following a chain of dependent pointers.
+- With trees or graphs, following edges can cause many non-contiguous memory accesses depending on how nodes and data are organized.
 
-Cả duyệt mảng và duyệt danh sách n phần tử đều có thể là **O(n)**, nhưng thời gian chạy thực tế khác nhau đáng kể do tính cục bộ dữ liệu, số lần chờ bộ nhớ, chi phí cấp phát và kích thước metadata.
+Both array traversal and linked list traversal of `n` elements can be **O(n)**, yet actual execution times differ considerably due to data locality, memory stalls, allocation overhead, and metadata size.
 
-**Không có quy tắc tuyệt đối** rằng mọi phép truy cập gián tiếp đều chậm hơn truy cập trực tiếp; JIT, trình biên dịch tối ưu, kích thước dữ liệu, bộ đệm và cách bố trí cụ thể có thể làm kết quả thay đổi. Big-O mô tả sự tăng trưởng theo kích thước đầu vào dưới giả định mô hình chi phí, không phải số nano giây cho một phép truy cập.
+**There is no absolute rule** that every indirect access is slower than direct access; JITs, compiler optimizations, data sizes, caches, and specific layouts can change the outcome. Big-O describes growth with input size under a cost model's assumptions, not the number of nanoseconds per access.
 
-### 8.2. Mỗi liên kết đều có chi phí
+### 8.2. Every Link Has a Cost
 
-Giả sử một nút danh sách liên kết đơn chứa một số nguyên và một con trỏ:
+Suppose a singly linked list node holds an integer and a pointer:
 
 ~~~c
 struct Node {
@@ -555,62 +555,62 @@ struct Node {
 };
 ~~~
 
-Dấu `sizeof(struct Node)` cho tổng số byte của cấu trúc trên **môi trường biên dịch cụ thể**, có thể gồm byte đệm (padding) để đáp ứng căn chỉnh (alignment). Không nên luôn tính `sizeof(Node) = sizeof(int) + sizeof(pointer)` vì padding có thể khiến kích thước thực lớn hơn. Nếu mỗi nút được cấp phát riêng, còn phải tính overhead của bộ cấp phát.
+`sizeof(struct Node)` gives the total bytes of the struct on a **specific compilation environment**, which may include padding bytes to satisfy alignment. One should not always assume `sizeof(Node) = sizeof(int) + sizeof(pointer)` because padding can make the actual size larger. If each node is allocated individually, allocator overhead must also be factored in.
 
-Một **mảng các số nguyên** tránh phải lưu con trỏ `next` cho từng phần tử. Một **mảng con trỏ tới đối tượng**, ngược lại, lưu các giá trị con trỏ liên tiếp nhưng **đối tượng đích** có thể nằm phân tán; cần phân biệt “con trỏ nằm liên tiếp” với “dữ liệu đích nằm liên tiếp”.
+An **array of integers** avoids storing a `next` pointer for each element. An **array of pointers to objects**, by contrast, stores pointer values contiguously while the **target objects** may be scattered; one must distinguish “pointers lying contiguously” from “target data lying contiguously.”
 
-### 8.3. Bảng đối chiếu với các cấu trúc dữ liệu
+### 8.3. Comparison Across Data Structures
 
-| Cấu trúc | Biểu diễn/gián tiếp thường gặp | Hệ quả quan trọng |
+| Structure | Common Representation / Indirection | Key Consequence |
 | --- | --- | --- |
-| **Mảng** | Phần tử đồng kiểu liên tiếp; truy cập bằng chỉ số/offset | Lấy `a[i]` O(1); chèn đầu/giữa thường phải dịch phần tử O(n) |
-| **Danh sách liên kết** | Mỗi nút giữ con trỏ/tham chiếu tới nút kế | Duyệt đến nút thứ i O(i); chèn tại chỗ đã có nút có thể O(1); thêm chi phí liên kết |
-| **Stack** | Mảng động hoặc các nút liên kết | Push/pop đầu thích hợp O(1) hoặc O(1) khấu hao; LIFO là bất biến về thứ tự |
-| **Queue** | Mảng vòng hoặc deque, đôi khi danh sách liên kết | Thêm cuối/lấy đầu thường O(1) với biểu diễn phù hợp; FIFO là bất biến |
-| **Bảng băm** | Mảng ô/bucket; có thể có con trỏ tới nút hoặc lưu bản ghi trong ô | Tra khóa O(1) kỳ vọng, nhưng va chạm, mở rộng và cách bố trí ảnh hưởng độ trễ và bộ nhớ |
-| **Cây tìm kiếm** | Nút giữ liên kết trái/phải hoặc chỉ số con | Thao tác O(h), với h là chiều cao cây; nếu cân bằng, h = O(log n) |
-| **Heap nhị phân** | Thường là mảng, con ở chỉ số `2i+1` và `2i+2` | Không nhất thiết cần con trỏ cha–con; peek O(1), thêm/lấy cực trị O(log n) |
-| **Đồ thị** | Danh sách kề chứa ID/chỉ số/tham chiếu, hoặc ma trận kề | Danh sách kề O(V+E) bộ nhớ; ma trận kề O(V²); duyệt phụ thuộc đỉnh và cạnh |
+| **Array** | Contiguous homogeneous elements; accessed via index/offset | `a[i]` access is O(1); front/middle insertion typically shifts elements O(n) |
+| **Linked List** | Each node holds a pointer/reference to the next node | Traversing to the `i`-th node is O(i); inserting given a node can be O(1); adds link overhead |
+| **Stack** | Dynamic array or linked nodes | Appropriate push/pop at top is O(1) or amortized O(1); LIFO is the order invariant |
+| **Queue** | Circular array or deque, sometimes linked list | Enqueue/dequeue typically O(1) with suitable representation; FIFO is the invariant |
+| **Hash Table** | Array of slots/buckets; may hold pointers to nodes or inline records | Expected O(1) key lookup, though collisions, resizing, and layout affect latency and memory |
+| **Search Tree** | Nodes holding left/right links or child indices | Operations O(h), where `h` is tree height; if balanced, `h = O(log n)` |
+| **Binary Heap** | Typically an array, children at `2i+1` and `2i+2` | Does not require parent–child pointers; peek O(1), insert/extract extreme O(log n) |
+| **Graph** | Adjacency list of IDs/indices/references, or adjacency matrix | Adjacency list O(V+E) memory; adjacency matrix O(V²); traversal depends on vertices and edges |
 
-Ký hiệu: `n` là số phần tử, `h` là chiều cao cây, `V` là số đỉnh, `E` là số cạnh. Chi phí trên áp dụng cho cách cài đặt điển hình với điều kiện đã nêu, không phải thuộc tính bất biến của mọi thư viện.
+Notation: `n` is element count, `h` is tree height, `V` is vertex count, `E` is edge count. The costs above apply to typical implementations under the stated conditions, not invariant properties of every library.
 
-### 8.4. Khi không cần con trỏ dù đang biểu diễn quan hệ
+### 8.4. When Pointers Are Unneeded Despite Representing Relationships
 
-**Heap nhị phân** là ví dụ tốt: các nút cha–con có quan hệ logic, nhưng biểu diễn mảng cho phép tính chỉ số con:
+A **binary heap** is a good example: parent–child nodes have a logical relationship, yet an array representation allows computing child indices:
 
 ~~~text
-Chỉ số:          0    1    2    3    4    5
-Giá trị min-heap: 2    5    8    9    7   10
+Index:            0    1    2    3    4    5
+Min-heap values:  2    5    8    9    7   10
 
-Cha i       -> con trái 2i + 1, con phải 2i + 2
-Con tại i>0 -> cha (i - 1) // 2
+Parent i       -> left child 2i + 1, right child 2i + 2
+Child at i>0   -> parent (i - 1) // 2
 ~~~
 
-Không cần lưu một con trỏ `left` và một con trỏ `right` cho mỗi nút. Bất biến heap là **giá trị ưu tiên của cha ≤ giá trị ưu tiên của từng con**, còn cách biểu diễn bằng mảng là lựa chọn cài đặt giúp giảm metadata và cải thiện tính cục bộ.
+There is no need to store a `left` pointer and a `right` pointer for every node. The heap invariant is **the parent's priority value ≤ each child's priority value**, while the array representation is an implementation choice that reduces metadata and improves locality.
 
-**Cây tìm kiếm** thì khác: nếu cần chèn/xóa nút với cấu trúc nhánh linh hoạt, các liên kết nút hoặc chỉ mục nút phù hợp hơn mảng heap với công thức vị trí cứng nhắc. Chọn biểu diễn dựa trên thao tác, không dựa đơn thuần vào việc dữ liệu “hình cây”.
+**Search trees** are different: if arbitrary node insertions/deletions with flexible branching shapes are needed, node links or node indices fit better than a heap array with rigid positional formulas. Choose the representation based on operations, not merely on the data being “tree-shaped.”
 
-## 9. Gọi hàm: truyền giá trị, sửa đích và gán lại
+## 9. Function Calls: Pass-by-Value, Target Mutation, and Rebinding
 
-### 9.1. C luôn truyền đối số theo giá trị
+### 9.1. C Always Passes Arguments by Value
 
-Trong C, ngay cả khi tham số là con trỏ, hàm vẫn nhận **bản sao của giá trị con trỏ**:
+In C, even when a parameter is a pointer, the function receives a **copy of the pointer value**:
 
 ~~~c
 #include <assert.h>
 
 void increment_copy(int n) {
-    n = n + 1;        /* Chỉ đổi tham số cục bộ. */
+    n = n + 1;        /* Only modifies the local parameter. */
 }
 
 void increment_target(int *p) {
     if (p != NULL) {
-        *p = *p + 1;  /* Sửa đối tượng mà p trỏ tới. */
+        *p = *p + 1;  /* Modifies the object p points to. */
     }
 }
 
 void rebind_local(int *p, int *other) {
-    p = other;        /* Chỉ đổi bản sao con trỏ cục bộ. */
+    p = other;        /* Only modifies the local pointer copy. */
     (void)p;
 }
 
@@ -625,15 +625,15 @@ int main(void) {
     assert(x == 11);
 
     rebind_local(ptr, &y);
-    assert(ptr == &x);   /* Biến ptr ở hàm gọi không đổi. */
+    assert(ptr == &x);   /* ptr in caller is unchanged. */
 
     return 0;
 }
 ~~~
 
-Muốn hàm C thay đổi **chính biến con trỏ ở hàm gọi**, có thể truyền địa chỉ của con trỏ, tức `T **`, hoặc thiết kế hàm trả về con trỏ mới. Đây là lý do cần hiểu rõ `p`, `*p`, `&p` trước khi viết những hàm xây dựng danh sách liên kết.
+For a C function to change **the caller's pointer variable itself**, one can pass the address of the pointer, i.e., `T **`, or design the function to return the new pointer. That is why understanding `p`, `*p`, and `&p` clearly is essential before writing functions that manipulate linked lists.
 
-### 9.2. C++ có tham số tham chiếu
+### 9.2. C++ Has Reference Parameters
 
 ~~~cpp
 #include <cassert>
@@ -649,48 +649,48 @@ int main() {
 }
 ~~~
 
-Trong C++, `int& value` là tham chiếu tới đối tượng tại nơi gọi. Với tham số chỉ đọc, `const T&` thường tránh sao chép một đối tượng lớn trong khi vẫn ngăn sửa nó thông qua tham chiếu đó; lựa chọn thích hợp còn tùy loại `T`, vòng đời và chi phí sao chép.
+In C++, `int& value` is a reference to the object at the call site. For read-only parameters, `const T&` typically avoids copying a large object while preventing modification through that reference; the appropriate choice also depends on `T`'s type, lifetime, and copy cost.
 
-Không nên suy ra `const T&` đảm bảo **toàn bộ** đối tượng không thể thay đổi ở nơi khác: một alias không const khác vẫn có thể thay đổi đối tượng vốn không phải const. Đây là vấn đề về **chia sẻ và quyền thay đổi**, không chỉ về cú pháp tham số.
+One must not infer that `const T&` guarantees the **entire** object cannot be modified elsewhere: another non-const alias can still modify an object that was not originally const. This is an issue of **sharing and mutability permissions**, not just parameter syntax.
 
-## 10. Những bất biến cần bảo vệ khi dùng tính gián tiếp
+## 10. Invariants to Protect When Using Indirection
 
-Một cấu trúc có liên kết hoạt động đúng khi những quy tắc liên quan tới đối tượng đích luôn được giữ:
+A linked structure functions correctly when rules concerning target objects are consistently upheld:
 
-1. **Hợp lệ:** mọi con trỏ cần giải tham chiếu đều trỏ tới đối tượng còn sống, nằm trong phạm vi được phép truy cập.
-2. **Kiểu và quyền truy cập:** việc đọc/ghi phù hợp kiểu đối tượng và ràng buộc `const`/quyền thay đổi của ngôn ngữ.
-3. **Quyền sở hữu:** biết ai chịu trách nhiệm giải phóng vùng nhớ động và ai chỉ mượn tham chiếu.
-4. **Đồng bộ alias:** nếu nhiều cấu trúc cùng nói tới một đối tượng, thay đổi/xóa không để lại liên kết hoặc chỉ mục không hợp lệ.
-5. **Hình dạng cấu trúc:** danh sách không vòng phải kết thúc ở null; cây phải duy trì quan hệ cha–con và bất biến tìm kiếm/cân bằng; heap giữ điều kiện ưu tiên; đồ thị lưu cạnh đúng hướng.
-6. **Hiệu lực khi thay đổi kích thước:** chèn/xóa hoặc cấp phát lại có thể làm con trỏ, tham chiếu, iterator và chỉ số cũ mất hiệu lực hoặc đổi ý nghĩa.
-7. **Không truy cập ngoài biên:** mảng có n phần tử chỉ cho phép truy cập các chỉ số hợp lệ, kể cả khi một phép tính con trỏ tạo ra giá trị ngoài vùng mong muốn.
-8. **Khóa và ID không phải địa chỉ:** nếu dữ liệu cần được lưu bền hoặc truyền qua tiến trình khác, biểu diễn liên kết bằng ID/offset có định nghĩa rõ; không ghi nguyên địa chỉ của tiến trình rồi kỳ vọng lần chạy sau dùng lại.
+1. **Validity:** every pointer to be dereferenced points to a live object within permitted access bounds.
+2. **Type and access rights:** reads/writes match the object's type and the language's `const`/mutability constraints.
+3. **Ownership:** it is clear who is responsible for freeing dynamic memory and who merely borrows a reference.
+4. **Alias synchronization:** if multiple structures refer to the same object, updating or deleting does not leave invalid links or indices behind.
+5. **Structural shape:** acyclic lists must terminate at null; trees must preserve parent–child relationships and search/balance invariants; heaps maintain priority conditions; graphs store edge directions accurately.
+6. **Validity on resize:** insertions, deletions, or reallocations can invalidate old pointers, references, iterators, and indices or alter their meaning.
+7. **No out-of-bounds access:** an array of `n` elements only allows accessing valid indices, even if pointer arithmetic produces an out-of-range value.
+8. **Keys and IDs are not addresses:** if data needs to be persisted or sent across processes, represent links with well-defined IDs/offsets; do not save raw process addresses expecting them to remain usable in a later run.
 
-Bất biến không chỉ là công thức trên giấy; nó là những điều kiện phải đúng **trước và sau mỗi thao tác** thêm, xóa, nối, cập nhật hoặc di chuyển dữ liệu.
+Invariants are not mere formulas on paper; they are conditions that must hold **before and after every operation** that inserts, deletes, joins, updates, or moves data.
 
-## 11. Lỗi tư duy phổ biến và cách sửa
+## 11. Common Mental Bugs and How to Fix Them
 
-**“Con trỏ là đối tượng mà nó trỏ tới.”** Không đúng. Con trỏ có **giá trị riêng** (thường biểu diễn đích trỏ), còn đối tượng đích có **giá trị riêng**. `p = &y` đổi đích con trỏ; `*p = 7` ghi vào đích.
+**“A pointer is the object it points to.”** Incorrect. A pointer has its **own value** (typically representing a target), while the target object has its **own value**. `p = &y` changes the pointer's target; `*p = 7` writes to the target.
 
-**“Địa chỉ là ID ổn định của dữ liệu.”** Địa chỉ có ý nghĩa trong môi trường/vòng đời nhất định, có thể thay đổi khi cấp phát lại. Với bản ghi nghiệp vụ, dùng khóa định danh phù hợp.
+**“An address is a stable ID for data.”** An address is meaningful within a certain environment/lifetime and can change upon reallocation. For domain records, use an appropriate identifier key.
 
-**“Hai con trỏ bằng nhau thì có hai bản sao dữ liệu.”** Hai giá trị con trỏ có thể cùng trỏ đến **một** đối tượng; sửa qua một alias làm đối tượng chung thay đổi.
+**“Two equal pointers mean two copies of data.”** Two pointer values can point to **one** object; mutating via one alias modifies the shared object.
 
-**“Sao chép một biến luôn sao chép toàn bộ dữ liệu lồng bên dưới.”** Trong C, sao chép struct chứa con trỏ không sao chép vùng nhớ được trỏ tới. Trong Python, gán tên không sao chép đối tượng; shallow copy vẫn có thể chia sẻ đối tượng con.
+**“Copying a variable always copies all nested data underneath.”** In C, copying a struct containing a pointer does not copy the pointed-to memory. In Python, name assignment does not copy the object; shallow copy can still share child objects.
 
-**“Tham chiếu trong Python chính là tham chiếu C++.”** Python gắn tên với đối tượng và cho phép gắn lại tên; lvalue reference C++ là bí danh đã được khởi tạo và không thể gắn lại. C và Java cũng có quy tắc truyền đối số riêng.
+**“Python references are just C++ references.”** Python binds names to objects and allows rebinding names; a C++ lvalue reference is an initialized alias that cannot be rebound. C and Java also have their own argument-passing rules.
 
-**“Con trỏ không null chắc chắn an toàn.”** Một con trỏ không null vẫn có thể treo, chưa khởi tạo, trỏ sai phạm vi hoặc không đáp ứng điều kiện truy cập.
+**“A non-null pointer is definitely safe.”** A non-null pointer can still be dangling, uninitialized, out of bounds, or fail access conditions.
 
-**“Giải phóng qua p làm mọi alias tự đổi thành null.”** Không. Các bản sao con trỏ khác không tự nhận biết vùng nhớ đã hết vòng đời.
+**“Freeing through `p` automatically turns all aliases to null.”** No. Other pointer copies do not automatically know that the memory region's lifetime has ended.
 
-**“Mọi truy cập O(1) đều nhanh như nhau.”** Truy cập chỉ số mảng và tra khóa bảng băm có thể đều O(1) theo điều kiện phù hợp, nhưng số phép tra cứu, va chạm, tính cục bộ và cấp phát khiến chi phí thực tế khác nhau.
+**“Every O(1) access is equally fast.”** Array indexing and hash table key lookup can both be O(1) under suitable conditions, yet lookup steps, collisions, locality, and allocation make real costs differ.
 
-## 12. Bài tập vận dụng có hướng dẫn
+## 12. Guided Practice Exercises
 
-### Bài 1. Phân biệt `p`, `*p`, `&p`
+### Exercise 1. Distinguishing `p`, `*p`, `&p`
 
-Cho mã C:
+Given the C code:
 
 ~~~c
 int a = 5;
@@ -702,11 +702,11 @@ p = &b;
 *p = 12;
 ~~~
 
-Hãy trả lời: giá trị cuối của `a`, `b`, `*p`, `*q` là bao nhiêu? `&p` trỏ tới đối tượng nào?
+Answer: what are the final values of `a`, `b`, `*p`, and `*q`? What object does `&p` point to?
 
-**Gợi ý tự kiểm tra:** `q` giữ địa chỉ của `a` khi được gán từ `p`; việc gán lại `p` không gán lại `q`. **Đáp án:** `a = 10`, `b = 12`, `*p = 12`, `*q = 10`; `&p` là địa chỉ của chính biến con trỏ `p`.
+**Self-check hint:** `q` holds `a`'s address when assigned from `p`; rebinding `p` does not rebind `q`. **Answer:** `a = 10`, `b = 12`, `*p = 12`, `*q = 10`; `&p` is the address of pointer variable `p` itself.
 
-### Bài 2. Đoán kết quả alias trong Python
+### Exercise 2. Predicting Aliasing Results in Python
 
 ~~~python
 numbers = [1]
@@ -717,26 +717,26 @@ first.append(2)
 second.append(3)
 ~~~
 
-Hãy nêu `numbers`, `first`, `second` cuối cùng và xác định cặp nào là cùng đối tượng.
+State the final `numbers`, `first`, and `second`, and identify which pair refers to the same object.
 
-**Đáp án:** `numbers == [1, 2]`, `first == [1, 2]`, `second == [1, 3]`; `first is numbers` là `True`, `second is numbers` là `False`.
+**Answer:** `numbers == [1, 2]`, `first == [1, 2]`, `second == [1, 3]`; `first is numbers` is `True`, `second is numbers` is `False`.
 
-### Bài 3. Chọn biểu diễn cho danh sách công việc
+### Exercise 3. Choosing Representations for a Task List
 
-Có n công việc; thao tác thường gặp là (a) đọc công việc thứ i, (b) tìm công việc theo ID, (c) lấy việc đến sớm nhất, (d) lấy việc ưu tiên cao nhất. Có nên dùng một danh sách liên kết đơn cho tất cả không?
+There are `n` tasks; frequent operations are (a) reading the `i`-th task, (b) finding a task by ID, (c) retrieving the earliest arrived task, and (d) retrieving the highest priority task. Should a single singly linked list be used for all four?
 
-**Gợi ý:** không có một biểu diễn tối ưu đồng thời cho cả bốn thao tác. Mảng thuận cho truy cập chỉ số; map cho tra ID; queue giữ FIFO; heap phục vụ ưu tiên. Nếu kết hợp, nêu rõ thao tác hủy hoặc cập nhật công việc sẽ đồng bộ các cấu trúc như thế nào.
+**Hint:** no single representation is simultaneously optimal for all four operations. An array suits indexed access; a map suits ID lookup; a queue maintains FIFO; a heap serves priority. If combining them, specify how canceling or updating a task synchronizes the structures.
 
-### Bài 4. Vì sao heap có quan hệ cha–con mà không cần con trỏ?
+### Exercise 4. Why Does a Heap Have Parent–Child Relationships Without Pointers?
 
-Xét heap nhị phân lưu trong mảng `[2, 5, 8, 9, 7, 10]`. Nút ở chỉ số 1 có những con nào? Vì sao không cần trường `left` và `right`?
+Consider a binary heap stored in array `[2, 5, 8, 9, 7, 10]`. Which children does the node at index 1 have? Why are `left` and `right` fields unnecessary?
 
-**Đáp án:** con trái có chỉ số `2 × 1 + 1 = 3` (giá trị 9), con phải có chỉ số `2 × 1 + 2 = 4` (giá trị 7). Vị trí con xác định được bằng công thức, nên quan hệ có thể được diễn giải bằng **chỉ số**, tránh hai trường con trỏ cho mỗi nút.
+**Answer:** the left child is at index `2 × 1 + 1 = 3` (value 9), and the right child is at index `2 × 1 + 2 = 4` (value 7). Child positions are determined by formulas, so relationships can be interpreted via **indices**, avoiding two pointer fields per node.
 
-### Bài 5. Đọc lỗi vòng đời trước khi chạy
+### Exercise 5. Spotting Lifetime Bugs Before Running
 
 ~~~c
-/* Mã sai để phân tích, không thực thi. */
+/* Buggy code for analysis, do not execute. */
 int *p = malloc(sizeof *p);
 if (p != NULL) {
     int *q = p;
@@ -746,28 +746,28 @@ if (p != NULL) {
 }
 ~~~
 
-Dòng bị chú thích có an toàn nếu `q != NULL` không? Nêu phương án sửa về mặt thiết kế.
+Is the commented line safe if `q != NULL`? Suggest a design fix.
 
-**Đáp án:** không. Sau `free(p)`, `q` là alias bị treo; điều kiện `q != NULL` không chứng minh đích trỏ còn sống. Chỉ đọc `*q` trước khi giải phóng, hoặc xác định một chủ sở hữu chịu trách nhiệm giữ vùng nhớ còn sống cho tới khi mọi người dùng đã xong; tránh các alias dùng vượt vòng đời.
+**Answer:** no. After `free(p)`, `q` is a dangling alias; checking `q != NULL` does not prove the target is still alive. Only read `*q` before freeing, or designate a single owner responsible for keeping the memory alive until all users are finished; avoid aliases used past the lifetime.
 
-### Bài 6. Đánh đổi giữa liên kết và tính cục bộ
+### Exercise 6. Trade-off Between Links and Locality
 
-Hai cách lưu n nút:
-- (A) mảng chứa n bản ghi liên tiếp;
-- (B) n nút liên kết, mỗi nút được cấp phát riêng, giữ `next`.
+Two ways to store `n` nodes:
+- (A) an array containing `n` contiguous records;
+- (B) `n` linked nodes, each allocated individually, holding `next`.
 
-Nếu cả hai đều duyệt hết n nút trong O(n), vì sao A có thể nhanh hơn? Trong tình huống nào B vẫn có ưu điểm?
+If both traverse all `n` nodes in O(n), why can A be faster? In what situation does B still have an advantage?
 
-**Gợi ý:** A thường tận dụng cache và không cần đọc `next` để biết vị trí tiếp; B có thể chèn/xóa tại vị trí **đã có tham chiếu tới nút thích hợp** bằng cách đổi liên kết, không cần dịch toàn bộ phần tử của mảng.
+**Hint:** A typically utilizes cache and does not need to read `next` to find the next position; B can insert/delete at a position **where a reference to the appropriate node is already held** by changing links, without shifting all elements of an array.
 
-## 13. Tổng kết
+## 13. Summary
 
-**Giá trị** trả lời “dữ liệu là gì”; **địa chỉ** trả lời “đối tượng nằm ở đâu trong mô hình bộ nhớ”; **con trỏ** giữ thông tin về đích trỏ; **tham chiếu** cho phép truy cập đối tượng qua một tên/cơ chế khác tùy ngôn ngữ; **tính gián tiếp** là đi tới dữ liệu thông qua con trỏ, tham chiếu, chỉ mục hoặc ID.
+**Value** answers “what is the data”; **address** answers “where does the object reside in the memory model”; **pointer** holds information about the target; **reference** provides access to an object through another name/mechanism depending on the language; **indirection** means reaching data via pointers, references, indices, or IDs.
 
-Khi đọc hoặc thiết kế cấu trúc dữ liệu, hãy hỏi đồng thời ba nhóm câu hỏi:
+When reading or designing data structures, ask three groups of questions simultaneously:
 
-1. **Biểu diễn:** dữ liệu nằm liên tiếp, nối bằng liên kết, hay truy cập qua bảng chỉ mục/khóa?
-2. **Đúng đắn:** mỗi liên kết trỏ tới đâu, đích còn sống không, ai sở hữu và điều kiện nào phải giữ sau cập nhật?
-3. **Hiệu năng:** thao tác cần bao nhiêu bước theo Big-O, cần thêm bao nhiêu bộ nhớ và các bước có phải liên tiếp trong cache hay phải theo nhiều lần gián tiếp?
+1. **Representation:** does data reside contiguously, connected by links, or accessed via an index/key table?
+2. **Correctness:** where does each link point, is the target still alive, who owns it, and what conditions must hold after an update?
+3. **Performance:** how many steps does the operation take in Big-O, how much extra memory is required, and are the steps contiguous in cache or chasing multiple indirections?
 
-Cùng một tập dữ liệu có thể chọn nhiều biểu diễn khác nhau. Sự lựa chọn tốt là biểu diễn hỗ trợ đúng thao tác chủ đạo, bảo vệ được bất biến và có chi phí thời gian/bộ nhớ phù hợp với bài toán.
+The same dataset can admit multiple representations. A good choice is one that supports the dominant operations, protects invariants, and has time/memory costs suited to the problem.

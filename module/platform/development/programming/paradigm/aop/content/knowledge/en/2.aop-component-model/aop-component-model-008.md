@@ -1,144 +1,144 @@
-# Luồng tương tác giữa mã nghiệp vụ và một aspect trong AOP
+# Interaction Flow Between Business Code and an Aspect in AOP
 
-## 1. Mục tiêu: hiểu điều gì thực sự xảy ra khi có aspect
+## 1. Goal: Understand What Really Happens When an Aspect Is Present
 
-Trong **Aspect-Oriented Programming (AOP)**, mã nghiệp vụ thực hiện công việc chính như xử lý đơn hàng, tính giá hay lưu dữ liệu. Một **aspect** mô-đun hóa hành vi có tính xuyên suốt, chẳng hạn ghi nhận thao tác, đo thời gian, theo dõi lỗi hoặc áp dụng một chính sách chung ở nhiều điểm trong chương trình.
+In **Aspect-Oriented Programming (AOP)**, business code carries out primary work such as order processing, pricing, or saving data. An **aspect** modularizes cross-cutting behavior such as operation recording, timing, error tracking, or applying a shared policy at many points in the program.
 
-Điều quan trọng nhất là: **mã nghiệp vụ không nhất thiết gọi trực tiếp aspect**. Thay vào đó, cơ chế AOP xác định các điểm thực thi có thể can thiệp (**join point**), chọn các điểm thích hợp bằng **pointcut** và kết hợp hành vi bổ sung (**advice**) vào luồng thực thi thông qua **weaving** hoặc cơ chế chặn lời gọi tương ứng.
+The most important point is: **business code does not necessarily call the aspect directly**. Instead, the AOP mechanism identifies execution points where intervention is possible (**join points**), selects appropriate points via **pointcuts**, and combines additional behavior (**advice**) into the execution flow through **weaving** or a corresponding call-interception mechanism.
 
-Sơ đồ ý tưởng cho một thao tác đồng bộ:
+Conceptual diagram for a synchronous operation:
 
 ```text
-Bên gọi (caller)
+Caller
        |
        v
-[Cơ chế AOP áp dụng pointcut tại join point]
+[AOP mechanism applies pointcut at join point]
        |
        v
-[Advice trước thao tác]
+[Pre-operation advice]
        |
        v
-[Mã nghiệp vụ gốc chạy]
+[Original business code runs]
        |
        v
-[Advice xử lý kết quả / lỗi / kết thúc]
+[Result / error / completion advice]
        |
        v
-Bên gọi nhận kết quả hoặc ngoại lệ
+Caller receives result or exception
 ```
 
-Sơ đồ này mô tả **thứ tự tương tác có thể quan sát được**, không khẳng định mọi giải pháp AOP đều xây một đối tượng trung gian hoặc tạo ra các bước máy chạy đúng như từng ô trong sơ đồ. Một công cụ có thể biến đổi mã trong lúc biên dịch hoặc nạp mã; công cụ khác có thể chặn lời gọi đi qua proxy. Bản chất cần giữ là hành vi của aspect được kết hợp vào **điểm thực thi đã được chọn**.
+This diagram describes **observable interaction order**; it does not assert that every AOP solution builds an intermediary object or creates runtime steps matching every box in the diagram. One tool may transform code at compile time or load time; another tool may intercept calls passing through a proxy. The essence to keep in mind is that aspect behavior is combined at **selected execution points**.
 
-Sau bài này, người học cần giải thích được ai gọi ai, lúc nào advice chạy, điều gì trở về bên gọi, cách ngoại lệ đi qua aspect, và tại sao một số đường gọi có thể nằm ngoài phạm vi can thiệp.
+After this lesson, learners should be able to explain who calls whom, when advice runs, what returns to the caller, how exceptions pass through aspects, and why some call paths can fall outside interception scope.
 
-## 2. Những thành phần tham gia luồng tương tác
+## 2. Components Participating in the Interaction Flow
 
-| Thành phần | Trách nhiệm | Có nhất thiết biết về thành phần khác? |
+| Component | Responsibility | Must it know about the others? |
 | --- | --- | --- |
-| **Caller** | Gọi thao tác và nhận kết quả/ngoại lệ | Biết hợp đồng gọi nghiệp vụ; thường không cần biết aspect |
-| **Mã nghiệp vụ (target)** | Thực hiện chức năng cốt lõi | Không cần phụ thuộc trực tiếp vào advice |
-| **Join point** | Điểm trong mô hình thực thi có thể bị can thiệp | Là khái niệm của mô hình AOP, không tự là một lời gọi |
-| **Pointcut** | Quy tắc lựa chọn những join point cần tác động | Cần khớp đúng loại điểm và điều kiện |
-| **Advice** | Hành vi phụ trợ chạy tại điểm được chọn | Có thể quan sát hoặc tác động đến luồng thực thi |
-| **Aspect** | Nhóm các pointcut/advice cùng một mối quan tâm | Có thể độc lập với mã nghiệp vụ khi thiết kế đúng |
-| **Weaver/interception mechanism** | Kết hợp advice vào đường thực thi | Phụ thuộc công nghệ AOP và thời điểm áp dụng |
-| **Join-point context** | Thông tin về điểm/lần thực thi | Các trường được cung cấp khác nhau theo công cụ |
+| **Caller** | Calls the operation and receives result/exception | Knows the business call contract; usually needs no knowledge of aspects |
+| **Business code (target)** | Performs core functionality | Does not need direct dependency on advice |
+| **Join point** | Point in the execution model where intervention is possible | A concept of the AOP model, not itself a call |
+| **Pointcut** | Rule selecting join points to affect | Must match exact point kind and conditions |
+| **Advice** | Auxiliary behavior running at selected points | Can observe or influence execution flow |
+| **Aspect** | Groups pointcuts/advice of a single concern | Can remain independent of business code when properly designed |
+| **Weaver / interception mechanism** | Combines advice into the execution path | Depends on AOP technology and application time |
+| **Join-point context** | Information about the point/execution | Available fields vary by tool |
 
-Ví dụ có phương thức `OrderService.placeOrder(orderId)` và chính sách kiểm toán `OrderAudit`:
+For example, consider `OrderService.placeOrder(orderId)` and audit policy `OrderAudit`:
 
-- `placeOrder` xử lý đơn hàng: kiểm tra dữ liệu, tính tổng và ghi đơn.
-- `OrderAudit` ghi nhận thao tác bắt đầu, thành công hoặc thất bại.
-- Một pointcut chọn các lần thực thi `placeOrder` cần kiểm toán.
-- Cơ chế AOP làm cho advice của `OrderAudit` chạy quanh thao tác được chọn.
+- `placeOrder` processes orders: validates data, calculates totals, and saves orders.
+- `OrderAudit` records operation start, success, or failure.
+- A pointcut selects `placeOrder` executions requiring audit.
+- The AOP mechanism causes `OrderAudit` advice to run around the selected operation.
 
-Các thành phần này trả lời những câu hỏi riêng: **chương trình đang làm gì** (nghiệp vụ), **can thiệp ở đâu** (join point/pointcut), **làm thêm gì** (advice/aspect), và **việc kết hợp xảy ra bằng cách nào** (weaving/interception).
+These components answer separate questions: **what the program does** (business logic), **where to intervene** (join point/pointcut), **what extra work to do** (advice/aspect), and **how combination occurs** (weaving/interception).
 
-## 3. Hai thời điểm khác nhau: cấu hình kết hợp và chạy nghiệp vụ
+## 3. Two Distinct Phases: Composition Setup and Business Execution
 
-Không nên tưởng tượng pointcut được tạo mới cho từng lệnh nghiệp vụ hoặc aspect chỉ xuất hiện khi caller gọi đến. Có hai nhóm hoạt động cần phân biệt.
+Do not imagine pointcuts are freshly constructed for each business statement or that aspects only appear when a caller calls in. Two activity groups must be distinguished.
 
-### 3.1. Trước hoặc trong quá trình chuẩn bị thực thi
+### 3.1. Before or During Execution Preparation
 
-Tùy công cụ, hệ thống thực hiện những việc như:
+Depending on the tool, the system performs actions such as:
 
-1. Xác định mô hình join point có thể hỗ trợ: thực thi phương thức, gọi phương thức, truy cập trường, khởi tạo đối tượng hoặc các điểm khác.
-2. Đọc/biên dịch quy tắc pointcut, nhận diện điểm có khả năng khớp.
-3. Chuẩn bị cách áp dụng advice: biến đổi mã khi biên dịch, can thiệp lúc nạp mã hoặc tạo cấu trúc chặn lời gọi khi chạy.
-4. Xác lập thứ tự của các advice/aspect nếu nhiều chính sách cùng khớp một điểm.
+1. Identifying the supported join-point model: method execution, method call, field access, object construction, or other points.
+2. Reading/compiling pointcut rules and recognizing potentially matching points.
+3. Preparing how advice applies: transforming code at compile time, intervening at class-load time, or building runtime call-interception structures.
+4. Establishing ordering among advice/aspects when multiple policies match the same point.
 
-Trong một số cơ chế, điều kiện động vẫn phải được đánh giá khi mỗi lần gọi diễn ra. Vì vậy, "đã có cấu hình" không có nghĩa là mọi lần thực thi đều được advice xử lý.
+In some mechanisms, dynamic conditions must still be evaluated on every call. Therefore, "configured" does not mean every execution is handled by advice.
 
-### 3.2. Khi một thao tác thực sự chạy
+### 3.2. When an Operation Actually Runs
 
-Khi caller gọi một thao tác, hệ thống có thể:
+When a caller invokes an operation, the system may:
 
-1. Đi qua một điểm mà cơ chế AOP quan sát hoặc chặn được.
-2. Kiểm tra liệu lần thực thi đó thỏa các điều kiện chọn điểm hay không.
-3. Chạy advice thích hợp theo thứ tự đã xác định.
-4. Tiếp tục thao tác gốc nếu advice cho phép.
-5. Xử lý kết quả hoặc ngoại lệ bằng những advice tương ứng.
-6. Trả kết quả/ngoại lệ cho caller theo hợp đồng hiệu lực sau can thiệp.
+1. Pass through a point observed or intercepted by the AOP mechanism.
+2. Check whether that execution satisfies the point-selection conditions.
+3. Run appropriate advice in the determined order.
+4. Proceed to the original operation if advice allows.
+5. Handle the result or exception via corresponding advice.
+6. Return the result/exception to the caller according to the post-intervention contract.
 
-**Phân biệt quan trọng:** mô tả cấu trúc aspect và weaving là chuyện **lắp ghép hành vi**; mỗi lời gọi cụ thể là chuyện **diễn tiến động**. Không nên trộn hai việc này thành một bước "caller gọi aspect".
+**Important distinction:** describing aspect structure and weaving is **behavior assembly**; each concrete invocation is **dynamic execution progression**. Do not conflate these two into a single step "caller calls aspect."
 
-## 4. Luồng đồng bộ thành công: từ caller đến mã nghiệp vụ rồi quay về
+## 4. Successful Synchronous Flow: From Caller to Business Code and Back
 
-Xét một lần `placeOrder("A-01")` trả về mã xác nhận. Giả sử công cụ cho phép advice trước, advice sau khi trả về và advice cuối cùng.
+Consider a call `placeOrder("A-01")` returning a confirmation code. Suppose the tool supports before, after-returning, and finally advice.
 
 ```text
-Caller                  Cơ chế AOP / advice                   OrderService
+Caller                  AOP mechanism / advice               OrderService
   |                            |                                   |
-  |-- placeOrder("A-01") ------>|                                   |
-  |                            |-- before: ghi nhận bắt đầu       |
-  |                            |-- gọi thao tác gốc ------------->|
-  |                            |                                   |-- kiểm tra đơn
-  |                            |                                   |-- xử lý nghiệp vụ
-  |                            |<----- trả "OK:A-01" -------------|
-  |                            |-- after returning: ghi thành công|
-  |                            |-- finally: ghi kết thúc          |
-  |<------- "OK:A-01" ----------|                                   |
+  |-- placeOrder("A-01") ----->|                                   |
+  |                            |-- before: record start            |
+  |                            |-- invoke original operation ----->|
+  |                            |                                   |-- validate order
+  |                            |                                   |-- business processing
+  |                            |<----- return "OK:A-01" -----------|
+  |                            |-- after returning: record success |
+  |                            |-- finally: record finished        |
+  |<------- "OK:A-01" ---------|                                   |
 ```
 
-Các bước trên thể hiện một **trình tự minh họa**, không phải quy tắc bắt buộc về thứ tự tuyệt đối giữa tất cả những kiểu advice ở mọi công cụ. Điểm cốt lõi:
+The steps above show an **illustrative sequence**, not a mandatory rule for absolute ordering across all advice types in all tools. Key points:
 
-- Caller gọi qua đường thực thi có hỗ trợ can thiệp, không tự gọi lệnh `before`.
-- Advice trước chạy khi join point phù hợp được chọn.
-- Phần nghiệp vụ chỉ chạy nếu đường advice/chặn cho phép tiếp tục.
-- Advice sau thành công chỉ có ý nghĩa khi thao tác hoàn thành bình thường.
-- Kết quả quay về caller **sau những advice cần thiết**, nên thời điểm caller nhận kết quả có thể muộn hơn thời điểm thân phương thức kết thúc.
+- The caller calls through an execution path supporting interception, without calling `before` directly.
+- Pre-operation advice runs when a matching join point is selected.
+- Business logic runs only if the advice/interception chain allows proceeding.
+- Success-after advice is meaningful only when the operation completes normally.
+- The result returns to the caller **after required advice**, so the caller may receive the result later than when the method body finished.
 
-Ví dụ này giả định advice chỉ quan sát và không sửa kết quả. Một advice có quyền bao quanh còn có thể thay đổi kết quả hoặc ngăn thao tác gốc, khi cơ chế hỗ trợ và thiết kế cho phép.
+This example assumes advice only observes and does not alter results. Around advice can also alter results or prevent the original operation, when supported by the mechanism and permitted by design.
 
-### 4.1. “Gọi phương thức” và “thực thi phương thức” có thể là hai join point
+### 4.1. "Method Call" and "Method Execution" Can Be Two Join Points
 
-Giả sử trong `CheckoutService.checkout()` có lệnh `gateway.charge()`:
+Suppose inside `CheckoutService.checkout()` there is `gateway.charge()`:
 
 ```text
 checkout():                              gateway.charge():
-    gateway.charge() ----------------------> xử lý thanh toán
+    gateway.charge() ----------------------> payment processing
        ^                                             ^
        |                                             |
-   điểm method call                          điểm method execution
-   ở phía gọi                               ở phía được gọi
+   method call point                         method execution point
+   (caller side)                             (callee side)
 ```
 
-Aspect tác động vào **method call** có thể chạy ở phía lời gọi trong `checkout()`; aspect tác động vào **method execution** có thể chạy tại phần thân `charge()`. Hai loại điểm có thể có ngữ cảnh khác nhau (đối tượng bên gọi, đối tượng thực hiện, vị trí mã nguồn, v.v.).
+An aspect targeting **method call** can run on the caller side in `checkout()`; an aspect targeting **method execution** can run at the body of `charge()`. The two point kinds can have different context (caller object, executing object, source location, etc.).
 
-Một công cụ có thể chỉ hỗ trợ một trong hai loại, hoặc chỉ chặn những lời gọi đi qua một lớp trung gian. Vì vậy, sơ đồ tương tác phải nói rõ **đường gọi nào đang được can thiệp** trước khi khẳng định advice chạy ở đâu.
+A tool may support only one of the two kinds, or intercept only calls passing through an intermediary layer. Accordingly, interaction diagrams must state **which call path is being intercepted** before claiming where advice runs.
 
-## 5. Advice quyết định cách tiếp tục luồng
+## 5. Advice Decides How Flow Continues
 
-Các tên gọi phổ biến dưới đây mô tả vai trò của advice. Không phải công cụ nào cũng hỗ trợ đầy đủ hoặc dùng cùng cú pháp.
+The common names below describe advice roles. Not every tool supports all of them or uses identical syntax.
 
-| Kiểu advice | Thời điểm | Điều cần lưu ý |
+| Advice kind | Timing | What to watch out for |
 | --- | --- | --- |
-| **Before** | Trước thao tác được chọn | Có thể ghi nhận hoặc kiểm tra, nhưng khả năng dừng lời gọi tùy cơ chế |
-| **After returning** | Khi hoàn tất bình thường | Có thể quan sát kết quả nếu công cụ cung cấp |
-| **After throwing** | Khi thao tác kết thúc bằng ngoại lệ | Cần xác định ngoại lệ được giữ, đổi hay xử lý |
-| **After/finally** | Khi kết thúc bất kể thành công hay lỗi | Không có nghĩa mọi kiểu kết thúc bất thường của tiến trình đều được xử lý |
-| **Around** | Bao quanh điểm được chọn | Có thể quyết định gọi tiếp, số lần gọi tiếp và cách trả kết quả |
+| **Before** | Before the selected operation | Can record or check, though ability to halt the call depends on the mechanism |
+| **After returning** | On normal completion | Can observe the return value if provided by the tool |
+| **After throwing** | When the operation ends with an exception | Must specify whether the exception is preserved, replaced, or handled |
+| **After/finally** | On exit regardless of success or error | Does not mean every abnormal process termination is handled |
+| **Around** | Wraps the selected point | Can decide whether to proceed, how many times to proceed, and how to return results |
 
-Một dạng mã giả AOP trung lập công cụ:
+Tool-neutral AOP pseudocode:
 
 ```text
 aspect OperationAudit:
@@ -157,41 +157,41 @@ aspect OperationAudit:
             audit("finished", context.name)
 ```
 
-Đây là **mã giả**, không phải Java biên dịch được hay một ngôn ngữ AOP chuẩn chung. `proceed` biểu thị thao tác tiếp tục đến mắt xích kế tiếp hoặc phần nghiệp vụ gốc tùy cấu trúc advice. Ở cách mô tả này, một lượt thành công đi theo thứ tự:
+This is **pseudocode**, not compilable Java or a universal standard AOP language. `proceed` represents advancing to the next link in the chain or original business logic depending on advice structure. In this description, a successful run follows the order:
 
 ```text
 audit(start)
-    -> proceed -> business operation -> trả result
+    -> proceed -> business operation -> returns result
 audit(success)
 audit(finished)
 return result
 ```
 
-Còn lượt lỗi:
+And a failing run:
 
 ```text
 audit(start)
-    -> proceed -> business operation -> ném error
+    -> proceed -> business operation -> throws error
 audit(failure)
 audit(finished)
 throw error
 ```
 
-Nên hiểu `finally` ở đây là cơ chế kết thúc theo luồng điều khiển thông thường của lời gọi; không nên suy diễn rằng nó chắc chắn thực thi khi tiến trình bị chấm dứt cưỡng bức hoặc môi trường chạy gặp sự cố không thể phục hồi.
+Understand `finally` here as a termination mechanism under normal call control flow; do not infer it is guaranteed to run if the process is forcibly terminated or the runtime suffers an unrecoverable crash.
 
-### 5.1. Advice quanh thao tác có thể thay đổi kết quả
+### 5.1. Wrapping Advice Can Alter Results
 
-Nếu `around` trả về dữ liệu khác kết quả `proceed`, caller nhận dữ liệu đã được biến đổi theo cơ chế chặn, miễn là hợp đồng kiểu/giá trị được thỏa. Nếu advice **không gọi `proceed`**, phần nghiệp vụ gốc có thể bị bỏ qua. Nếu advice **gọi nhiều lần**, phần nghiệp vụ có thể thực thi nhiều lần.
+If `around` returns data different from the result of `proceed`, the caller receives the transformed data per the interception mechanism, provided type/value contracts hold. If advice **does not call `proceed`**, original business logic may be skipped. If advice **calls it multiple times**, business logic may execute multiple times.
 
-Đây là khác biệt lớn giữa một advice bao quanh và một đoạn ghi log đơn giản. Thao tác có tác dụng phụ như tạo đơn, chuyển tiền hoặc gửi email phải được xem xét kỹ nếu có logic thử lại, bỏ qua hoặc đổi lỗi. Khả năng can thiệp mạnh **không đồng nghĩa với quyền thay đổi nghiệp vụ tùy ý**.
+This is a major difference between wrapping advice and a simple log statement. Operations with side effects like creating orders, transferring funds, or sending emails must be carefully reviewed if retry, skip, or error-swapping logic exists. Strong intervention power **does not equal license to alter business logic arbitrarily**.
 
-## 6. Ví dụ Java 17 chạy được: mô phỏng luồng advice → nghiệp vụ → advice
+## 6. Runnable Java 17 Example: Simulating Advice → Business → Advice Flow
 
-Java thông thường không tự động nhận cú pháp pointcut và weaving. Để **quan sát luồng tương tác** bằng JDK 17 thuần, ta dùng `java.lang.reflect.Proxy`: các lời gọi đi qua proxy được chuyển cho một `InvocationHandler`, tại đây viết logic trước/sau và gọi đích gốc.
+Standard Java does not automatically recognize pointcut and weaving syntax. To **observe interaction flow** in plain JDK 17, we use `java.lang.reflect.Proxy`: calls passing through the proxy route to an `InvocationHandler`, where pre/post logic runs and delegates to the original target.
 
-Ví dụ là **mô phỏng một cơ chế chặn lời gọi**, không phải khai báo aspect theo một ngôn ngữ AOP tổng quát. Nó có phạm vi cụ thể: các phương thức giao diện được gọi **qua proxy**.
+The example **simulates a call-interception mechanism**, not an aspect declaration in a general AOP language. It has a concrete scope: interface methods invoked **through the proxy**.
 
-Tạo tệp `AspectFlowDemo.java`:
+Create file `AspectFlowDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -265,14 +265,14 @@ public class AspectFlowDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac AspectFlowDemo.java
 java AspectFlowDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 caller:begin
@@ -289,54 +289,54 @@ caller:error invalid order
 caller:end
 ```
 
-### 6.1. Đọc kết quả theo từng vai trò
+### 6.1. Reading Output by Role
 
-- `caller:begin`: mã bên gọi bắt đầu kịch bản.
-- `aspect:before place`: đường gọi đi qua proxy, logic chặn chạy trước khi gọi đích.
-- `business:place A-01`: thân phương thức nghiệp vụ thực thi trên `target`.
-- `aspect:afterReturning ...`: đích đã trả kết quả bình thường, handler ghi nhận trước khi trao kết quả lại caller.
-- `aspect:finally place`: khối dọn dẹp/ghi kết thúc của handler chạy.
-- `caller:result placed:A-01`: caller mới nhìn thấy kết quả sau các bước phía trên.
-- Với `cancel("BAD")`, nghiệp vụ ném `IllegalArgumentException`. Reflection bọc ngoại lệ đích trong `InvocationTargetException`; handler lấy `getCause()`, ghi nhánh lỗi và **ném lại nguyên nhân** để caller bắt được `IllegalArgumentException`.
+- `caller:begin`: calling code begins the scenario.
+- `aspect:before place`: call goes through proxy, interception logic runs before calling target.
+- `business:place A-01`: business method body executes on `target`.
+- `aspect:afterReturning ...`: target returned normally; handler logs before handing result back to caller.
+- `aspect:finally place`: handler's cleanup/exit block runs.
+- `caller:result placed:A-01`: caller sees the result only after the steps above.
+- With `cancel("BAD")`, business logic throws `IllegalArgumentException`. Reflection wraps the target exception inside `InvocationTargetException`; handler extracts `getCause()`, logs the failure branch, and **rethrows the cause** so the caller catches `IllegalArgumentException`.
 
-Đó là lý do cần phân biệt **ngoại lệ do nghiệp vụ sinh ra** với lớp bọc kỹ thuật của phương tiện gọi phản xạ. Cơ chế AOP thật có thể trình bày/lan truyền ngoại lệ theo những hợp đồng riêng; trong ví dụ này, mã minh họa chủ động giữ ngoại lệ nghiệp vụ.
+That is why we must distinguish **business-thrown exceptions** from technical wrappers added by reflective invocation. Real AOP mechanisms may expose/propagate exceptions under their own contracts; in this example, illustrative code actively preserves the business exception.
 
-### 6.2. Điểm tương đồng và khác biệt với AOP đầy đủ
+### 6.2. Similarities and Differences vs. Full AOP
 
-Handler đóng vai trò tương tự một `around advice`: nó chạy trước, thực hiện một lời gọi tiếp tục đến `target`, rồi xử lý kết quả, lỗi và `finally`. Sự tương tác được thể hiện rõ bằng stdout.
+The handler plays a role similar to `around advice`: it runs before, makes a forwarding call to `target`, then handles result, error, and `finally`. The interaction is clearly shown via stdout.
 
-Nhưng ví dụ **không có bộ biểu thức pointcut tổng quát** và không thể can thiệp tự động vào mọi loại join point. Mã nghiệp vụ được gọi trực tiếp qua `target` sẽ không đi qua handler. Nếu thêm một phương thức trong `DefaultOrderService` tự gọi phương thức khác của cùng đối tượng, lời gọi nội bộ cũng không mặc nhiên được proxy chặn. Công cụ dùng cách weaving khác có thể cung cấp phạm vi join point rộng hơn.
+However, the example **lacks a general pointcut expression engine** and cannot automatically intervene at all join-point kinds. Business code called directly via `target` will not pass through the handler. If you add a method in `DefaultOrderService` that calls another method on the same object, internal calls do not automatically pass through the proxy either. Tools using other weaving methods can offer broader join-point scope.
 
-## 7. Luồng thất bại: ngoại lệ đi qua advice và caller như thế nào?
+## 7. Failure Flow: How Do Exceptions Pass Through Advice and Callers?
 
-Một trường hợp quan trọng là thao tác nghiệp vụ ném ngoại lệ. Nếu không có advice xử lý, ngoại lệ đi ngược ngăn xếp lời gọi tới nơi bắt thích hợp. Có aspect thì đường đi có thể gồm các advice quan sát hoặc tác động đến ngoại lệ:
+An important case is when a business operation throws an exception. Without handling advice, the exception unwinds up the call stack to an appropriate catch site. With an aspect, the path can include advice observing or acting on the exception:
 
 ```text
-Caller                     Advice / cơ chế AOP               Mã nghiệp vụ
+Caller                     Advice / AOP mechanism            Business code
   |                              |                                |
-  |-- gọi thao tác -------------->|                                |
+  |-- invoke operation --------->|                                |
   |                              |-- before                      |
-  |                              |-- tiếp tục ------------------->|
-  |                              |                                |-- ném E
+  |                              |-- proceed -------------------->|
+  |                              |                                |-- throws E
   |                              |<------- E ---------------------|
   |                              |-- after throwing(E)           |
   |                              |-- finally                     |
   |<------------- E -------------|                                |
-  |-- bắt E nếu có handler phù hợp|
+  |-- catch E if handler exists  |
 ```
 
-Sơ đồ giả định advice **không nuốt và không chuyển đổi ngoại lệ**. Một advice có thể được thiết kế để dịch ngoại lệ sang kiểu khác hoặc thay bằng kết quả dự phòng, nhưng đó là quyết định có ảnh hưởng đến hợp đồng nghiệp vụ, không phải hệ quả tự nhiên của việc có join point.
+The diagram assumes advice **does not swallow or transform the exception**. Advice may be designed to translate an exception into another type or substitute a fallback result, yet that is a decision impacting the business contract, not a natural consequence of having a join point.
 
-Đừng nhầm các khái niệm:
+Do not confuse concepts:
 
-- **After returning** không chạy cho lần gọi đã ném ngoại lệ từ phần được theo dõi, trừ khi một lớp bao bên ngoài thực sự chuyển tình huống thành một kết quả bình thường tại ranh giới mà advice đó quan sát.
-- **After throwing** quan sát sự thoát ra bằng ngoại lệ của điểm được chọn; nó không đồng nghĩa với việc chỉ định một trình xử lý bắt ngoại lệ trong mã nghiệp vụ.
-- **Finally** dùng để giữ hành vi kết thúc ở cả hai nhánh, trong các tình huống chương trình còn thực thi bình thường.
-- Nếu chính advice ném lỗi, lỗi đó có thể che khuất lỗi gốc hoặc thay đổi thứ mà caller nhận được. Vì thế logging và telemetry không nên vô tình làm hỏng kết quả của thao tác chính.
+- **After returning** does not run for an invocation that threw an exception from the observed section, unless an outer wrapper actually converts the situation into a normal return at the boundary observed by that advice.
+- **After throwing** observes an exception exit from the selected point; it is not the same as placing a catch handler inside business code.
+- **Finally** keeps termination behavior on both branches, in situations where the program still executes normally.
+- If advice itself throws an error, that error can mask the original error or change what the caller receives. Logging and telemetry must therefore avoid accidentally breaking the primary operation's outcome.
 
-### 7.1. Phân biệt ngoại lệ được bắt bên trong với ngoại lệ thoát khỏi phương thức
+### 7.1. Distinguishing Internally Caught Exceptions from Exceptions Escaping a Method
 
-Xét đoạn mã:
+Consider the snippet:
 
 ```java
 String calculate() {
@@ -348,11 +348,11 @@ String calculate() {
 }
 ```
 
-Đây là **đoạn minh họa**, không phải chương trình Java độc lập; `parseExternalData()` chỉ là ký hiệu cho phương thức phụ thuộc khác. Nếu ngoại lệ xảy ra rồi được xử lý bên trong `calculate()`, một advice quan sát **method execution của `calculate()`** có thể thấy kết quả trả về bình thường `"default"`, chứ không thấy ngoại lệ thoát khỏi điểm thực thi đó. Muốn quan sát chính đoạn bắt ngoại lệ, cần một loại join point hoặc kỹ thuật quan sát khác mà công cụ thực sự hỗ trợ.
+This is an **illustrative snippet**, not a standalone Java program; `parseExternalData()` simply denotes another dependent method. If an exception occurs and is handled inside `calculate()`, advice observing **method execution of `calculate()`** may see the normal return value `"default"`, rather than seeing an exception escape that execution point. Observing the catch block itself requires a different join-point kind or observation technique actually supported by the tool.
 
-## 8. Nhiều aspect cùng áp dụng: tạo thành chuỗi bao quanh
+## 8. Multiple Aspects Applying Together: Forming a Wrapping Chain
 
-Một thao tác có thể đồng thời chịu chính sách xác thực, kiểm toán và đo thời gian. Nếu các advice đều áp dụng tại cùng điểm, thực thi thường được hiểu bằng hình ảnh các lớp bao quanh:
+One operation may simultaneously be subject to authentication, auditing, and timing policies. When all advice apply at the same point, execution is typically understood as concentric wrapping layers:
 
 ```text
 Caller
@@ -370,25 +370,25 @@ Timing.around
 BusinessOperation
   |
   v
-Timing hoàn tất
+Timing completes
   |
   v
-Permission hoàn tất
+Permission completes
   |
   v
-Audit hoàn tất
+Audit completes
   |
   v
 Caller
 ```
 
-Trong trường hợp các lớp bao quanh được thiết kế như trên, biểu thức tư duy là:
+When layers are arranged as above, the mental expression is:
 
 ```text
 Audit(Permission(Timing(BusinessOperation)))
 ```
 
-Lượt thành công có thể có dạng:
+A successful run can look like:
 
 ```text
 audit before
@@ -400,20 +400,20 @@ permission after
 audit after
 ```
 
-Các dòng chỉ minh họa thứ tự cho **cấu hình đã được ấn định như sơ đồ**. Không thể suy luận thứ tự chỉ từ tên aspect hay thứ tự viết chúng trong tệp nguồn: hệ thống AOP có thể có cơ chế ưu tiên riêng; hãy xác định thứ tự được hỗ trợ và kiểm tra nó trên chương trình.
+These lines illustrate order only for **the configuration fixed in the diagram**. You cannot deduce order solely from aspect names or declaration order in source files: AOP systems can have dedicated precedence mechanisms; verify the supported ordering mechanism and test it on the program.
 
-### 8.1. Thứ tự ảnh hưởng đến chính sách
+### 8.1. Ordering Affects Policy
 
-Giả sử `Permission` từ chối lời gọi trước khi đi tiếp:
+Suppose `Permission` rejects a call before continuing:
 
-- Với `Audit(Permission(Timing(BusinessOperation)))`, audit bên ngoài có thể ghi cả lần truy cập bị từ chối; timer và mã nghiệp vụ không chạy nếu advice phân quyền không tiếp tục.
-- Với `Permission(Audit(Timing(BusinessOperation)))`, audit ở bên trong có thể không quan sát được lần gọi bị từ chối từ vòng ngoài.
+- With `Audit(Permission(Timing(BusinessOperation)))`, outer audit can record denied access attempts as well; timer and business code do not run if authorization advice does not proceed.
+- With `Permission(Audit(Timing(BusinessOperation)))`, inner audit may not observe calls rejected by the outer layer.
 
-Tương tự, đặt timer bên ngoài hay bên trong một advice thử lại (retry) quyết định thời gian đo là **toàn bộ các lần thử** hay **từng lần thử**. Thứ tự là một phần của thiết kế ngữ nghĩa, cần được mô tả cùng với chính sách.
+Similarly, placing a timer outside or inside retry advice determines whether the measured time covers **all attempts combined** or **each individual attempt**. Ordering is part of semantic design and should be documented alongside the policy.
 
-### 8.2. Around advice quyết định việc chuyển tiếp
+### 8.2. Around Advice Decides Forwarding
 
-Mã giả:
+Pseudocode:
 
 ```text
 around operation:
@@ -422,25 +422,25 @@ around operation:
     return proceed()
 ```
 
-Nếu điều kiện thất bại, `proceed()` không chạy nên nghiệp vụ bị chặn. Còn nếu một advice retry gọi `proceed()` hai lần, đích có thể chạy hai lần. Với thao tác có tác dụng phụ như thu tiền, thêm hàng hoặc cập nhật kho, điều này đòi hỏi ràng buộc về idempotency và tính đúng đắn; không nên tự thêm retry xuyên suốt nếu chưa hiểu hợp đồng nghiệp vụ.
+If the condition fails, `proceed()` does not run so business logic is blocked. Conversely, if retry advice calls `proceed()` twice, the target may run twice. For operations with side effects such as charging money, adding items, or updating inventory, this demands idempotency and correctness constraints; never add cross-cutting retries blindly without understanding the business contract.
 
-### 8.3. Hai aspect không nhất thiết hoàn toàn độc lập
+### 8.3. Two Aspects Are Not Necessarily Completely Independent
 
-Dù aspect được mô-đun hóa, chúng vẫn có thể tương tác gián tiếp thông qua thứ tự, ngoại lệ, thông tin ngữ cảnh, trạng thái thread-local hoặc dữ liệu dùng chung. Một aspect biến đổi ngoại lệ có thể khiến aspect bên ngoài quan sát kiểu lỗi khác; một aspect thay đổi tham số có thể đổi điều kiện khớp của logic phía sau trong những mô hình hỗ trợ điều kiện động.
+Even though aspects are modularized, they can interact indirectly through ordering, exceptions, context info, thread-local state, or shared data. An aspect transforming an exception can cause outer aspects to observe a different error type; an aspect modifying parameters can alter matching conditions of downstream logic in models supporting dynamic conditions.
 
-Do đó, ngoài kiểm thử từng aspect, cần kiểm thử **tổ hợp aspect** tại các điểm có nguy cơ thay đổi hành vi.
+Therefore, beyond testing individual aspects, test **aspect combinations** at points at risk of behavioral interaction.
 
-## 9. Khác biệt giữa luồng logic và cách cơ chế AOP triển khai
+## 9. Difference Between Logical Flow and AOP Implementation Mechanism
 
-Sơ đồ `advice → nghiệp vụ → advice` mô tả **ngữ nghĩa quan sát được**, không quy định có một proxy hoặc một method Java mới. Khi lần theo luồng thực, phân biệt:
+The `advice → business → advice` diagram describes **observable semantics**, without prescribing a proxy or new Java method. When tracing actual flow, distinguish:
 
-| Cơ chế | Đường thực thi khi lời gọi xuất hiện | Điều cần kiểm chứng |
+| Mechanism | Execution path when a call occurs | What to verify |
 | --- | --- | --- |
-| Weaving khi biên dịch / biến đổi bytecode | Caller đi vào mã đã tích hợp advice tại join point được dệt | Class/call site thuộc tập weave; lời gọi nội bộ **có thể** gặp execution advice |
-| Weaving lúc nạp lớp | JVM định nghĩa lớp có mã biến đổi | Agent, config và classloader hoạt động đúng **trước khi** nạp lớp cần dệt |
-| Proxy/interceptor | `caller → proxy → advice chain → target` | Caller thật sự có dùng proxy, hay dùng target thô/`this.inner()`? |
+| Compile-time weaving / bytecode transform | Caller enters code with advice integrated at woven join points | Class/call site in woven set; internal calls **may** hit execution advice |
+| Load-time weaving | JVM defines class with transformed code | Agent, config, and classloader active **before** target class loads |
+| Proxy/interceptor | `caller → proxy → advice chain → target` | Does caller actually use proxy, or raw target / `this.inner()`? |
 
-Luồng qua proxy có thể sinh advice, trong khi lời gọi đến cùng method trên target gốc thì không. Khác biệt ấy nằm ở **biên interception**; weaving tại execution lại có thể thấy cả lời gọi nội bộ. Sơ đồ đường proxy:
+Flow via proxy triggers advice, while calls to the same method on the raw target do not. That difference lies at the **interception boundary**; execution-level weaving can also see internal calls. Proxy path diagram:
 
 ```text
 caller --> proxy/interceptor --> target
@@ -448,42 +448,42 @@ caller --> proxy/interceptor --> target
               +---- advice ------+
 ```
 
-## 10. Luồng có điều kiện: pointcut chọn điểm nào, vào thời điểm nào?
+## 10. Conditional Flow: Which Points Does a Pointcut Select, and When?
 
-Điểm có thể can thiệp không đồng nghĩa điểm luôn được advice xử lý. Một pointcut có thể kết hợp:
+An interceptable point does not mean a point always processed by advice. A pointcut can combine:
 
-- **Điều kiện tĩnh:** loại join point, tên/chữ ký phương thức, kiểu lớp, phạm vi mã.
-- **Điều kiện động:** tham số, đối tượng thực tế, trạng thái hoặc thông tin ngữ cảnh trong lần gọi, nếu công cụ hỗ trợ.
+- **Static conditions:** join-point kind, method name/signature, class type, code scope.
+- **Dynamic conditions:** arguments, actual object, state, or context info during the call, if supported by the tool.
 
-Ví dụ một quy tắc chọn các thao tác `transfer(amount)` khi `amount` lớn hơn một ngưỡng:
+For example, a rule selecting `transfer(amount)` operations when `amount` exceeds a threshold:
 
 ```text
-Lần gọi 1: transfer(50)
-  -> đi qua vị trí có khả năng là join point
-  -> điều kiện động không khớp
-  -> không chạy advice tương ứng
+Call 1: transfer(50)
+  -> passes through potential join-point site
+  -> dynamic condition does not match
+  -> corresponding advice does not run
 
-Lần gọi 2: transfer(5000)
-  -> đi qua cùng loại join point
-  -> điều kiện động khớp
-  -> chạy advice tương ứng
+Call 2: transfer(5000)
+  -> passes through same join-point kind
+  -> dynamic condition matches
+  -> corresponding advice runs
 ```
 
-Đây là tình huống **mã giả** và không nói rằng mọi công cụ đều có biểu thức chọn theo giá trị tham số.
+This is a **pseudocode** scenario and does not claim every tool has parameter-value selection expressions.
 
-Trong một số cách triển khai, việc chọn phần tĩnh được chuẩn bị từ trước, còn điều kiện động được đánh giá khi chương trình chạy. Nếu pointcut quá rộng, việc kiểm tra có thể tốn chi phí và aspect chạm vào thao tác ngoài ý muốn; nếu quá hẹp, thao tác cần kiểm soát có thể bị bỏ sót.
+In some implementations, static selection is prepared ahead of time, while dynamic conditions are evaluated at runtime. If a pointcut is too broad, checking can add cost and aspects touch unintended operations; if too narrow, operations needing control may be missed.
 
-### 10.1. Không nhầm việc pointcut khớp với việc advice chắc chắn hoàn tất
+### 10.1. Do Not Confuse Pointcut Matching with Advice Definitely Completing
 
-Ngay cả khi điểm đã được chọn, advice có thể ném ngoại lệ trước khi tiếp tục; một advice ngoài có thể từ chối thao tác; môi trường chạy có thể bị gián đoạn. Ngược lại, một lời gọi hợp lệ đi qua nhiều lớp can thiệp nhưng ở mỗi lớp điều kiện chọn điểm có thể khác nhau.
+Even when a point is selected, advice can throw an exception before continuing; outer advice can reject the operation; the runtime can be interrupted. Conversely, a valid call passes through multiple interception layers where each layer's selection condition may differ.
 
-Do đó, chuỗi logic hoàn chỉnh gồm cả **đánh giá điều kiện**, **quyết định tiếp tục**, **thực hiện phần gốc**, và **xử lý kết quả/ngoại lệ**, chứ không chỉ gồm một lệnh "chèn code".
+Thus, the complete logic chain includes **condition evaluation**, **continuation decision**, **original execution**, and **result/exception handling**, not merely a "code insertion" directive.
 
-## 11. Luồng lồng nhau, đệ quy và lời gọi nội bộ
+## 11. Nested Flows, Recursion, and Internal Calls
 
-### 11.1. Một phương thức nghiệp vụ gọi phương thức nghiệp vụ khác
+### 11.1. One Business Method Calling Another Business Method
 
-Ví dụ:
+Example:
 
 ```text
 OrderService.placeOrder()
@@ -491,7 +491,7 @@ OrderService.placeOrder()
     -> PaymentService.charge()
 ```
 
-Nếu pointcut chọn các phương thức ở cả ba dịch vụ, có thể xuất hiện các đoạn advice lồng nhau:
+If pointcuts select methods across all three services, nested advice sections can appear:
 
 ```text
 before(placeOrder)
@@ -505,17 +505,17 @@ before(placeOrder)
 after(placeOrder)
 ```
 
-Chuỗi này **chỉ đúng khi các lời gọi tương ứng đều thực sự đi qua điểm được cơ chế AOP hỗ trợ và khớp pointcut**. Nó không thể được suy ra duy nhất từ sơ đồ gọi phương thức.
+This sequence is **valid only when all corresponding calls actually pass through points supported by the AOP mechanism and match the pointcut**. It cannot be inferred solely from a method call graph.
 
-### 11.2. Self-invocation có thể thay đổi đường đi
+### 11.2. Self-Invocation Can Alter the Path
 
-Nếu `placeOrder()` tự gọi `validateInternal()` trên cùng đối tượng, một công cụ chỉ chặn ở proxy phía ngoài có thể ghi advice cho `placeOrder()` nhưng không ghi cho `validateInternal()`. Mã gốc vẫn thực thi `validateInternal()`; chỉ là đường gọi đó **không đi qua điểm chặn**.
+If `placeOrder()` internally calls `validateInternal()` on the same object, a tool intercepting only at an outer proxy can record advice for `placeOrder()` while missing `validateInternal()`. Original code still runs `validateInternal()`; that call path simply **did not cross the interception point**.
 
-Với cơ chế weaving vào thân mã, cùng tình huống có thể được xử lý khác. Khi kiểm thử AOP, cần xác minh cả đường gọi trực tiếp, qua proxy và từ bên trong đối tượng nếu chúng ảnh hưởng đến yêu cầu.
+With code-body weaving, the same situation may be handled differently. When testing AOP, verify direct, proxied, and internal object call paths if they affect requirements.
 
-### 11.3. Đệ quy tạo nhiều lần xuất hiện của cùng điểm
+### 11.3. Recursion Creates Multiple Occurrences of the Same Point
 
-Một phương thức gọi chính nó nhiều lần tạo ra những lần xuất hiện join point lồng nhau. Nếu mỗi lần đều được advice bao quanh, thứ tự có thể là:
+A method calling itself multiple times produces nested join-point occurrences. If each occurrence is wrapped by advice, the order can be:
 
 ```text
 before(factorial 3)
@@ -526,27 +526,27 @@ before(factorial 3)
 after(factorial 3)
 ```
 
-Tương tự luồng call stack, các phần kết thúc có thể xuất hiện theo thứ tự ngược phần bắt đầu. Advice đo thời gian không nên lưu một biến `startTime` chung duy nhất cho mọi lần gọi đệ quy, vì lần gọi sâu hơn có thể ghi đè mốc của lần ngoài.
+Like a call stack, exit parts appear in reverse order of entry parts. Timing advice must not store a single shared `startTime` variable across recursive calls, because deeper calls will overwrite the outer call's timestamp.
 
-## 12. Ngoại lệ, giao dịch và tác dụng phụ trong chuỗi tương tác
+## 12. Exceptions, Transactions, and Side Effects in Interaction Chains
 
-Với hành vi xuyên suốt, cần nhìn cả kết quả nghiệp vụ **và** tác động của advice.
+With cross-cutting behavior, examine both business outcomes **and** advice effects.
 
-### 12.1. Advice xử lý lỗi có thể tạo thêm lỗi
+### 12.1. Error-Handling Advice Can Introduce New Errors
 
-Nếu `auditFailure()` trong advice ném một ngoại lệ mới, caller có thể nhận lỗi của hệ thống audit thay vì lỗi nghiệp vụ ban đầu. Khi đó chính sách báo lỗi phải được thiết kế rõ: cố gắng ghi nhận lỗi theo hướng không làm mất thông tin gốc, hoặc chủ động coi sự cố audit là lý do chặn thao tác nếu yêu cầu hệ thống quy định vậy.
+If `auditFailure()` inside advice throws a new exception, the caller may receive the audit system's error instead of the original business error. Error-reporting policy must be designed clearly: try recording errors in a way that preserves original info, or deliberately treat audit failure as grounds to block the operation if system requirements dictate.
 
-Trong trường hợp advice làm thay đổi lỗi, điều quan trọng là có phương án ghi nhận nguyên nhân gốc để chẩn đoán; không nên vô tình che lỗi bằng các `catch` trống.
+When advice transforms an error, preserve a way to record the root cause for diagnostics; never accidentally mask errors with empty `catch` blocks.
 
-### 12.2. Side effect của advice có thể không được hoàn tác
+### 12.2. Advice Side Effects May Not Roll Back
 
-Một advice gửi sự kiện ra ngoài hoặc ghi audit vào hệ thống khác trước khi nghiệp vụ hoàn tất. Nếu nghiệp vụ thất bại, sự kiện đã phát có thể vẫn tồn tại. Dù hai phần được gọi trong cùng luồng, **không có bảo đảm nguyên tử hoặc cùng giao dịch** nếu không thiết kế cơ chế phối hợp cụ thể.
+An advice emits an external event or writes an audit to another system before business logic finishes. If business logic fails, the emitted event may still persist. Even though both parts ran in the same flow, **there is no automatic atomicity or shared transaction** without explicitly designing coordination mechanisms.
 
-Tương tự, advice `after returning` ghi nhận thành công ở mức lời gọi chưa chắc có nghĩa toàn bộ quy trình phân tán đã cam kết bền vững. Nên định nghĩa "thành công" tại đúng ranh giới có ý nghĩa nghiệp vụ.
+Similarly, `after returning` advice recording call-level success does not necessarily mean an entire distributed process has durably committed. Define "success" at the exact boundary that has business meaning.
 
-### 12.3. Advice retry là một thay đổi luồng lớn
+### 12.3. Retry Advice Is a Major Flow Change
 
-Mã giả:
+Pseudocode:
 
 ```text
 around operation:
@@ -556,136 +556,136 @@ around operation:
         return proceed()
 ```
 
-Ở đây phần gốc **có thể chạy hai lần**. Nếu thao tác không an toàn khi lặp, thử lại có thể nhân đôi side effect. Không được xem retry như một log aspect vô hại. Cần có giới hạn lần thử, điều kiện retry, cơ chế idempotency và chính sách lỗi trước khi áp dụng cho nghiệp vụ thực.
+Here the original part **can run twice**. If the operation is unsafe to repeat, retrying can duplicate side effects. Never treat retry like a harmless logging aspect. Attempt limits, retry predicates, idempotency mechanisms, and error policies are required before applying to real business logic.
 
-## 13. Bất đồng bộ và đa luồng: kết thúc phương thức chưa phải kết thúc công việc
+## 13. Asynchrony and Multithreading: Method Return Is Not Work Completion
 
-Với hàm đồng bộ, thời điểm trả về của phương thức thường là ranh giới trực tiếp giữa nghiệp vụ và caller. Nhưng một thao tác bất đồng bộ có thể trả về ngay đối tượng biểu diễn công việc đang chạy:
+For synchronous functions, method return time is typically the direct boundary between business logic and caller. Yet an asynchronous operation can return immediately with an object representing in-flight work:
 
 ```text
 Caller
   |
-  |-- startTask() --------> advice trước
-  |                        -> tạo / lên lịch công việc
-  |<-- Future/handle ------ advice sau thời điểm method return
+  |-- startTask() --------> before advice
+  |                        -> create / schedule work
+  |<-- Future/handle ------ advice after method return
   |
-  |                  ... công việc thật tiếp tục ở thời điểm khác ...
+  |                  ... actual work continues at another time ...
   |
-  |<------------------- tín hiệu hoàn tất về sau
+  |<------------------- completion signal later
 ```
 
-**Điểm method execution của `startTask()` kết thúc khi phương thức trả về**, không tự động kéo dài đến khi future hoàn tất. Nếu đo khoảng từ advice trước tới advice sau của phương thức, ta có thể chỉ đo **thời gian lên lịch**, không phải **thời gian xử lý toàn tác vụ**.
+**The method execution point of `startTask()` ends when the method returns**, not automatically extending until the future completes. Measuring between before-advice and method-return after-advice may measure only **scheduling time**, not **total task execution time**.
 
-Muốn đo đến khi tác vụ hoàn tất, thiết kế phải xác định một ranh giới bổ sung: completion callback, completion stage, nơi xử lý kết quả hoặc một điểm khác có thể được can thiệp. Việc chuyển ngữ cảnh trace/audit sang luồng thực thi khác cũng phải có chủ đích.
+To measure until task completion, design must identify an additional boundary: completion callback, completion stage, result handler, or another interceptable point. Propagating trace/audit context to another execution thread must also be intentional.
 
-### 13.1. Trạng thái của advice trong môi trường đồng thời
+### 13.1. Advice State in Concurrent Environments
 
-Nếu nhiều lời gọi được xử lý song song, trạng thái đếm thời gian, số lần thử hay correlation ID phải được gắn với **mỗi invocation hoặc tác vụ** phù hợp. Biến mutable dùng chung thiếu đồng bộ có thể tạo log sai hoặc làm hỏng dữ liệu.
+When multiple calls run concurrently, timing state, retry counts, or correlation IDs must be bound to each appropriate **invocation or task**. Unsynchronized shared mutable variables can produce corrupt logs or broken data.
 
-Giả sử hai lượt chạy:
+Suppose two concurrent runs:
 
 ```text
 Call A: before(A) ----------- business(A) -------- after(A)
 Call B:      before(B) ---- business(B) ---------------- after(B)
 ```
 
-Thứ tự log liên luồng có thể đan xen; điều đó **không nhất thiết là sai thứ tự nội bộ** của mỗi invocation. Cần phân biệt thứ tự tổng thể và quan hệ nhân quả từng lời gọi; nên ghi correlation ID để gom các bản ghi thuộc cùng lần xử lý.
+Inter-thread log order can interleave; that is **not necessarily wrong internal order** for each invocation. Distinguish global log order from per-invocation causal ordering; record correlation IDs to group records belonging to the same execution.
 
-## 14. Quan sát và gỡ lỗi luồng tương tác
+## 14. Observing and Debugging Interaction Flows
 
-Vì lời gọi đến advice có thể không hiện trực tiếp trong thân phương thức nghiệp vụ, việc gỡ lỗi AOP thường khó hơn lần theo các lời gọi tường minh. Cách tiếp cận hữu ích:
+Because calls to advice may not appear directly inside business method bodies, debugging AOP is often harder than tracing explicit calls. A useful approach:
 
-1. Xác định **caller**, điểm gọi và đường đi tới target.
-2. Kiểm tra **đúng loại join point** cần can thiệp: call, execution hay loại khác.
-3. Xác định **pointcut khớp những vị trí/lần chạy nào**.
-4. Kiểm tra **thời điểm và phạm vi weaving**: mã được biên dịch, nạp hoặc đi qua proxy nào.
-5. Liệt kê các **advice theo thứ tự hiệu lực**, đặc biệt các advice `around`.
-6. Theo dõi `proceed`, kết quả và ngoại lệ: phần nghiệp vụ có chạy một lần, nhiều lần hay không chạy?
-7. Đối chiếu **stdout, trace hoặc bài kiểm thử** để xem thứ tự quan sát thực tế có phù hợp hợp đồng.
+1. Identify **caller**, call site, and path to target.
+2. Check the **exact join-point kind** to intervene at: call, execution, or another kind.
+3. Determine **which locations/runs the pointcut matches**.
+4. Inspect **weaving timing and scope**: which code was compiled, loaded, or routed through proxies.
+5. List **active advice in effective order**, especially `around` advice.
+6. Track `proceed`, results, and exceptions: did business logic run once, multiple times, or zero times?
+7. Cross-check **stdout, traces, or tests** to verify observed order matches the contract.
 
-Ví dụ khi không nhìn thấy log `before charge`, những nguyên nhân khả dĩ gồm: pointcut không khớp, điểm call/execution chưa được hỗ trợ, lớp chưa được weaving, đường gọi đi thẳng vào target, hoặc một advice bên ngoài đã chặn trước khi phần bên trong được tiếp tục.
+For example, when `before charge` logs are missing, possible causes include: pointcut mismatch, unsupported call/execution point, unwoven class, direct call to target, or outer advice rejecting before inner layers proceed.
 
-Không thể kết luận nguyên nhân chỉ bằng cách nhìn tên phương thức. Cần đối chiếu cơ chế triển khai và đường gọi thực tế.
+You cannot determine the cause merely by looking at the method name. Compare the implementation mechanism against the actual call path.
 
-### 14.1. Kiểm thử bằng vết thực thi
+### 14.1. Testing via Execution Traces
 
-Một bộ kiểm thử tốt không chỉ kiểm tra đầu ra nghiệp vụ mà còn kiểm chứng trình tự tại những ranh giới cần thiết:
+A good test suite checks not only business outputs but also execution sequence at necessary boundaries:
 
-| Ca kiểm thử | Điều cần kiểm tra |
+| Test case | What to verify |
 | --- | --- |
-| Lời gọi thành công | Advice bắt đầu, nghiệp vụ, advice kết thúc, caller nhận kết quả đúng thứ tự |
-| Nghiệp vụ ném lỗi | Advice đường lỗi, cleanup và ngoại lệ tới caller đúng hợp đồng |
-| Pointcut không khớp | Không có advice ngoài ý muốn |
-| Aspect ngoài từ chối | Nghiệp vụ không chạy, các advice được phép vẫn xử lý đúng |
-| Hai aspect cùng khớp | Thứ tự và quan hệ bao quanh đúng |
-| Lời gọi nội bộ | Phạm vi interception/weaving đúng như thiết kế |
-| Hai lời gọi đồng thời | Ngữ cảnh từng invocation độc lập |
-| Thao tác bất đồng bộ | Ranh giới đo và tín hiệu hoàn tất đúng |
-| Retry | Số lần chạy phần nghiệp vụ và side effect đúng mong đợi |
+| Successful call | Start advice, business logic, end advice, caller receives result in right order |
+| Business throws error | Error-path advice, cleanup, and exception to caller match contract |
+| Pointcut does not match | No unintended advice |
+| Outer aspect rejects | Business logic does not run; permitted advice still handles properly |
+| Two aspects match together | Ordering and wrapping relationship right |
+| Internal call | Interception/weaving scope matches design |
+| Two concurrent calls | Per-invocation context independent |
+| Asynchronous operation | Measurement boundary and completion signal right |
+| Retry | Business execution count and side effects match expectations |
 
-Kiểm thử **đường không được can thiệp** cũng cần thiết như kiểm thử đường phải được can thiệp. Pointcut quá rộng có thể vô tình áp dụng cùng chính sách cho một thao tác không thuộc phạm vi.
+Testing **unintercepted paths** is as essential as testing paths that must be intercepted. An overly broad pointcut can accidentally apply the same policy to out-of-scope operations.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common Misconceptions
 
-**“Business method tự động gọi aspect.”** Không phải mô hình chung. Thông thường advice được kết hợp bởi cơ chế AOP tại điểm được chọn; thân nghiệp vụ có thể hoàn toàn không tham chiếu aspect.
+**"A business method automatically calls the aspect."** Not the general model. Usually advice is combined by the AOP mechanism at selected points; the business body may contain zero references to aspects.
 
-**“Aspect luôn chạy trước nghiệp vụ.”** Chỉ đúng với phần trước của một số kiểu advice. Có advice xử lý sau khi trả về, sau khi ném lỗi hoặc bao quanh cả thao tác.
+**"Aspects always run before business logic."** True only for the before portion of certain advice kinds. Some advice runs after returning, after throwing, or wraps the entire operation.
 
-**“Aspect chỉ quan sát, không thể đổi kết quả.”** Sai với những mô hình hỗ trợ `around` có quyền bỏ qua, gọi lại, biến đổi kết quả hoặc ngoại lệ. Việc có nên thực hiện quyền đó là câu hỏi thiết kế riêng.
+**"Aspects only observe; they cannot change results."** False in models supporting `around` with powers to skip, re-invoke, or transform results or exceptions. Whether to exercise those powers is a separate design question.
 
-**“Một phương thức có tên khớp thì mọi lời gọi đều qua aspect.”** Chưa chắc. Cần kiểm tra loại join point, điều kiện pointcut và phạm vi cơ chế weaving/interception.
+**"If a method name matches, every call passes through the aspect."** Not guaranteed. Check join-point kind, pointcut conditions, and weaving/interception scope.
 
-**“Thân nghiệp vụ kết thúc thì caller lập tức nhận kết quả.”** Nếu có advice sau thao tác, caller chỉ nhận kết quả sau khi các bước cần thiết hoàn tất, trừ cách triển khai đặc biệt khác. Với tác vụ bất đồng bộ, còn phải tách thời điểm trả về handle và thời điểm hoàn thành công việc.
+**"Once the business body finishes, the caller receives the result immediately."** With post-operation advice, the caller receives the result only after necessary steps complete, unless a special implementation differs. With async tasks, you must also separate handle return from work completion.
 
-**“Nhiều aspect có thứ tự hiển nhiên.”** Không. Thứ tự có thể thay đổi kết quả, log, phân quyền và số liệu đo. Cần cấu hình và kiểm thử theo cơ chế cụ thể.
+**"Multiple aspects have an obvious order."** No. Ordering can alter results, logs, authorization, and metrics. Configure and test according to the specific mechanism.
 
-**“Ghi audit trong advice bảo đảm cùng giao dịch với nghiệp vụ.”** Không tự động. Tính nguyên tử phụ thuộc ranh giới giao dịch và hệ thống ghi dữ liệu thực tế.
+**"Writing audit inside advice guarantees the same transaction as business logic."** Not automatically. Atomicity depends on transaction boundaries and actual data stores.
 
-**“Có proxy thì mọi lời gọi tới target đều đi qua proxy.”** Sai. Lời gọi trực tiếp trên target hoặc lời gọi nội bộ có thể bỏ qua proxy; những cách weaving khác có khả năng khác.
+**"With a proxy, every call to the target goes through the proxy."** False. Direct target calls or internal calls can bypass the proxy; other weaving mechanisms have different capabilities.
 
-## 16. Bài tập đọc luồng
+## 16. Flow-Reading Exercises
 
-### Bài 1. Thành công và lỗi
+### Exercise 1. Success and Failure
 
-Giả sử một `around advice` ghi `start`, gọi `proceed`, ghi `success` khi trả về bình thường, ghi `failure` nếu có ngoại lệ thoát ra và luôn ghi `finish` trong `finally`.
+Suppose an `around advice` logs `start`, calls `proceed`, logs `success` on normal return, logs `failure` if an exception escapes, and always logs `finish` in `finally`.
 
-- Nếu thao tác trả `42`, thứ tự mong đợi là: `start → business → success → finish → caller nhận 42`.
-- Nếu thao tác ném `IllegalStateException` và advice ném lại lỗi gốc, thứ tự là: `start → business → failure → finish → caller nhận lỗi`.
+- If the operation returns `42`, the expected sequence is: `start → business → success → finish → caller receives 42`.
+- If the operation throws `IllegalStateException` and advice rethrows the original error, the sequence is: `start → business → failure → finish → caller receives error`.
 
-Chú ý phân biệt `success` với việc một ngoại lệ đã được **bắt và xử lý bên trong** nghiệp vụ trước khi phương thức trả về bình thường.
+Be careful to distinguish `success` from an exception that was **caught and handled internally** inside business logic before the method returned normally.
 
-### Bài 2. Hai lớp advice
+### Exercise 2. Two Advice Layers
 
-Có chuỗi `Logging(Authorization(Operation))`. Nếu `Authorization` từ chối mà không tiếp tục, phần nào có thể chạy? 
+Given chain `Logging(Authorization(Operation))`. If `Authorization` rejects without proceeding, which parts can run?
 
-`Logging` bên ngoài vẫn có thể ghi bắt đầu và kết thúc; `Operation` không chạy; phần sau của `Authorization` sẽ tùy cách advice đó được viết. Nếu đảo thành `Authorization(Logging(Operation))`, lần từ chối trước khi chuyển tiếp có thể khiến `Logging` không được thực thi.
+Outer `Logging` can still log start and finish; `Operation` does not run; the post-part of `Authorization` depends on how that advice is written. If reversed to `Authorization(Logging(Operation))`, rejecting before forwarding may prevent `Logging` from executing at all.
 
-### Bài 3. Lời gọi nội bộ
+### Exercise 3. Internal Calls
 
-Một đối tượng `Target` có `outer()` gọi `inner()`. Caller gọi `proxy.outer()` và proxy chỉ chặn lời gọi giao diện đi qua nó. Có chắc advice cho `inner()` sẽ chạy không?
+A `Target` object has `outer()` calling `inner()`. Caller calls `proxy.outer()` and the proxy only intercepts interface calls passing through it. Is advice for `inner()` guaranteed to run?
 
-**Không.** Nếu `outer()` chạy trên target và gọi `inner()` trực tiếp, lời gọi đó có thể không qua proxy. Cần dựa trên cơ chế AOP cụ thể mới biết mức độ can thiệp.
+**No.** If `outer()` runs on the target and calls `inner()` directly, that call may not go through the proxy. You must check the specific AOP mechanism to know the interception level.
 
-### Bài 4. Đo một tác vụ bất đồng bộ
+### Exercise 4. Measuring an Async Task
 
-Một advice quanh `startExport()` dừng đồng hồ ngay khi phương thức trả về `Future`. Nó có đo toàn bộ thời gian xuất dữ liệu không?
+Advice around `startExport()` stops the clock as soon as the method returns `Future`. Does it measure total export duration?
 
-**Chưa chắc.** Nó có thể chỉ đo thời gian tạo/lên lịch tác vụ. Để đo đến khi xuất dữ liệu hoàn tất phải theo dõi điểm completion phù hợp và chuyển ngữ cảnh đo qua vòng đời tác vụ.
+**Not necessarily.** It may measure only task creation/scheduling time. Measuring until data export completes requires observing the appropriate completion point and propagating measurement context across the task lifecycle.
 
-### Bài 5. Điểm gọi và điểm thực thi
+### Exercise 5. Call Point vs. Execution Point
 
-`checkout()` gọi `gateway.pay()`; cùng `pay()` còn được gọi từ `retryPayment()`. Nếu muốn ghi log theo **vị trí lời gọi**, chọn cách nghĩ về **method call join point**. Nếu muốn ghi log cho **mọi lần thực thi thực tế của thân `pay()` trong phạm vi weaving**, chọn cách nghĩ về **method execution join point**. Công cụ thực tế có hỗ trợ được cả hai hay không phải được xác minh riêng.
+`checkout()` calls `gateway.pay()`; the same `pay()` is also called from `retryPayment()`. If you want to log per **call site**, think in terms of **method call join points**. If you want to log **every actual execution of the `pay()` body within weaving scope**, think in terms of **method execution join points**. Whether the actual tool supports both must be verified separately.
 
-## 17. Tổng kết mô hình tư duy
+## 17. Mental-Model Summary
 
-Mỗi lần theo dõi tương tác giữa nghiệp vụ và aspect, hãy trả lời lần lượt:
+Every time you trace interaction between business code and an aspect, answer in order:
 
-1. **Ai khởi phát?** Caller gọi một thao tác theo hợp đồng nghiệp vụ.
-2. **Điểm nào bị can thiệp?** Một join point được hệ thống AOP hỗ trợ.
-3. **Vì sao điểm đó được chọn?** Pointcut khớp điều kiện cần thiết.
-4. **Hành vi nào chạy?** Advice do aspect định nghĩa, với thứ tự đã xác định.
-5. **Nghiệp vụ có được thực thi không?** Phụ thuộc chuỗi advice và việc tiếp tục lời gọi.
-6. **Điều gì quay về caller?** Kết quả hoặc ngoại lệ sau các xử lý của advice.
-7. **Đường nào nằm ngoài phạm vi?** Phụ thuộc loại join point, weaving và đường gọi cụ thể.
+1. **Who initiates?** Caller invokes an operation per the business contract.
+2. **Which point is intervened at?** A join point supported by the AOP system.
+3. **Why was that point selected?** Pointcut matched the necessary conditions.
+4. **What behavior runs?** Advice defined by the aspect, in the specified order.
+5. **Does business logic execute?** Depends on the advice chain and forwarding.
+6. **What returns to the caller?** Result or exception after advice handling.
+7. **Which paths are out of scope?** Depends on join-point kind, weaving, and concrete call paths.
 
-**Luồng AOP là sự kết hợp có kiểm soát giữa xử lý nghiệp vụ và các chính sách xuyên suốt tại những điểm thực thi được lựa chọn.** Thiết kế tốt giữ trách nhiệm nghiệp vụ rõ ràng, làm cho điều kiện can thiệp kiểm chứng được, bảo toàn kết quả/ngoại lệ khi cần và thể hiện rành mạch thứ tự cũng như giới hạn của từng aspect.
+**An AOP flow is a controlled combination of business processing and cross-cutting policies at selected execution points.** Good design keeps business responsibilities clear, makes intervention conditions verifiable, preserves results/exceptions when needed, and states clearly the ordering and limits of each aspect.

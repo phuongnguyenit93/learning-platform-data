@@ -1,93 +1,93 @@
-# Build toàn bộ, build một phần và chọn đúng mục tiêu cần chạy
+# Full Builds, Partial Builds, and Choosing the Right Target to Run
 
-Khi làm việc với một dự án Java, ta không phải lúc nào cũng cần chạy toàn bộ quy trình build. Có lúc chỉ cần biên dịch mã nguồn để nhận lỗi nhanh, có lúc cần chạy unit test, có lúc cần tạo JAR/WAR, và trước khi tích hợp hoặc phát hành có thể cần chạy đầy đủ các bước kiểm tra. Chọn đúng mục tiêu giúp nhận được phản hồi đủ tin cậy mà không mất thời gian cho những công việc chưa cần thiết.
+When working on a Java project, we do not always need to run the entire build workflow. Sometimes we only need to compile source code for fast error feedback, sometimes we need to run unit tests, sometimes we need to produce a JAR/WAR, and before integrating or releasing we may need to run all verification steps. Choosing the right target provides sufficiently reliable feedback without spending time on unneeded work.
 
-Để chọn lệnh đúng, cần phân biệt ba khái niệm:
+To choose the right command, distinguish three concepts:
 
-1. **Mục tiêu người dùng yêu cầu:** phase, task hoặc target mà ta gọi trực tiếp, chẳng hạn `test`, `build`, `package` hay `verify`.
-2. **Đồ thị công việc cần thực thi:** các bước phụ thuộc mà build tool tự xác định để hoàn thành mục tiêu đó.
-3. **Phạm vi build:** toàn bộ dự án, một module, một tập module hoặc một phần công việc trong một module.
+1. **User-requested target:** the phase, task, or target invoked directly, such as `test`, `build`, `package`, or `verify`.
+2. **Task execution graph:** the dependent steps that the build tool automatically determines to fulfill that target.
+3. **Build scope:** the entire project, a single module, a subset of modules, or part of the work within a module.
 
-Gọi một task đơn lẻ không có nghĩa chỉ có đúng một thao tác chạy. Ví dụ, yêu cầu Gradle chạy task `test` thường kéo theo các task cần thiết để biên dịch mã ứng dụng và mã kiểm thử. Tương tự, Maven chạy phase `package` sẽ thực hiện các phase đứng trước trong lifecycle tương ứng. Vì vậy, hãy hiểu mục tiêu được gọi và các công việc mà nó kéo theo.
+Invoking a single task does not mean only a single operation runs. For example, asking Gradle to run `test` typically pulls in the tasks needed to compile application and test code. Similarly, Maven running the `package` phase executes preceding phases in the corresponding lifecycle. Therefore, understand the invoked target and the work it pulls in.
 
-## 1. Build toàn bộ và build một phần là gì?
+## 1. What Are Full Builds and Partial Builds?
 
-### 1.1. Build toàn bộ
+### 1.1. Full Build
 
-Build toàn bộ là chạy một mục tiêu đủ rộng để kiểm tra hoặc tạo các kết quả chính của dự án theo quy ước build. Với Maven, một lệnh thường dùng là `verify`; với Gradle, thường là `build`. Hai lệnh này không có nghĩa hoàn toàn giống nhau, nhưng đều thường được dùng để yêu cầu nhiều bước kiểm tra và tạo artifact.
+A full build runs a target broad enough to verify or produce the project's primary deliverables according to build conventions. With Maven, a commonly used command is `verify`; with Gradle, it is usually `build`. These two commands do not have completely identical meanings, yet both are commonly used to request multiple verification and artifact-creation steps.
 
-Build toàn bộ có thể bao gồm:
+A full build may include:
 
-- kiểm tra cấu hình và chuẩn bị môi trường;
-- giải quyết dependency;
-- biên dịch mã ứng dụng;
-- xử lý resource;
-- biên dịch mã kiểm thử;
-- chạy unit test và các kiểm tra được cấu hình;
-- đóng gói artifact;
-- chạy các bước xác minh bổ sung.
+- checking configuration and preparing the environment;
+- resolving dependencies;
+- compiling application code;
+- processing resources;
+- compiling test code;
+- running unit tests and configured checks;
+- packaging artifacts;
+- running additional verification steps.
 
-Những bước cụ thể phụ thuộc lifecycle, plugin, task graph và cấu hình dự án. Một dự án có thể gắn kiểm tra chất lượng mã, integration test hoặc kiểm tra bảo mật vào mục tiêu build; dự án khác có thể chạy chúng trong pipeline riêng.
+Concrete steps depend on lifecycles, plugins, the task graph, and project configuration. One project may attach code quality checks, integration tests, or security scans to the build target; another project may run them in a separate pipeline.
 
-### 1.2. Build một phần
+### 1.2. Partial Build
 
-Build một phần là chỉ yêu cầu một phần công việc hoặc một phạm vi module phù hợp với câu hỏi hiện tại. Ví dụ:
+A partial build requests only a subset of work or a module scope suited to the question at hand. For example:
 
-- chỉ biên dịch mã ứng dụng;
-- chỉ chạy unit test;
-- chỉ tạo JAR;
-- chỉ kiểm tra một module;
-- chạy một task sinh mã nguồn;
-- chỉ build module được sửa cùng các module mà nó phụ thuộc.
+- compiling only application code;
+- running only unit tests;
+- creating only a JAR;
+- verifying only one module;
+- running a source-generation task;
+- building only the modified module along with modules it depends on.
 
-Build một phần hữu ích trong vòng lặp phát triển hằng ngày vì phản hồi nhanh hơn. Tuy nhiên, nó chỉ xác nhận những gì mục tiêu đó thực sự thực hiện. Chạy `compileJava` thành công không chứng minh test đã qua; chạy unit test thành công không chứng minh artifact cuối cùng đã được đóng gói đúng; build một module không nhất thiết chứng minh các module còn lại vẫn tương thích.
+Partial builds are useful in the daily development loop because feedback is faster. However, they only confirm what that target actually executes. A successful `compileJava` run does not prove tests pass; passing unit tests does not prove the final artifact is packaged properly; building one module does not necessarily prove the remaining modules remain compatible.
 
-### 1.3. Chọn phạm vi và chọn mục tiêu là hai quyết định riêng
+### 1.3. Choosing Scope and Choosing Target Are Two Separate Decisions
 
-Có thể chọn mục tiêu `test` cho toàn bộ dự án hoặc chỉ cho một module. Cũng có thể build toàn bộ module nhưng chỉ chạy một nhóm task nhất định. Hãy tự hỏi hai câu:
+You can select the `test` target for the entire project or only for one module. You can also build all modules while running only a specific group of tasks. Ask yourself two questions:
 
-- **Chạy việc gì?** Compile, test, package, verify hay publish?
-- **Chạy ở đâu?** Toàn bộ project, một module hay một nhóm module?
+- **What work should run?** Compile, test, package, verify, or publish?
+- **Where should it run?** The entire project, a single module, or a group of modules?
 
-Ví dụ, “chạy test cho module `service`” là mục tiêu kiểm thử trong phạm vi module `service`. “Build tất cả module” là phạm vi rộng, nhưng vẫn cần xác định mục tiêu cụ thể như `build`, `verify` hoặc `package`.
+For example, "run tests for the `service` module" is a testing target scoped to the `service` module. "Build all modules" is a broad scope, yet still requires specifying the exact target such as `build`, `verify`, or `package`.
 
-## 2. Hiểu lifecycle, task graph và target trước khi chọn lệnh
+## 2. Understanding Lifecycles, Task Graphs, and Targets Before Choosing a Command
 
-Maven, Gradle và Ant đều tổ chức công việc build, nhưng cách gọi mục tiêu khác nhau.
+Maven, Gradle, and Ant all orchestrate build work, but how targets are invoked differs.
 
-### 2.1. Maven: lifecycle phase và plugin goal
+### 2.1. Maven: Lifecycle Phases and Plugin Goals
 
-Maven có các lifecycle, trong đó các phase được thực hiện theo thứ tự. Khi gọi một phase, Maven chạy các phase trước đó trong lifecycle tương ứng và thực thi các plugin goal đã được gắn vào những phase này.
+Maven has lifecycles in which phases execute in order. When a phase is invoked, Maven runs preceding phases in the corresponding lifecycle and executes plugin goals bound to those phases.
 
-Ví dụ, lệnh:
+For example, the command:
 
 ```bash
 mvn package
 ```
 
-không chỉ chạy một thao tác đóng gói. Maven đi qua các phase trước `package` trong default lifecycle, chẳng hạn validate, compile, test và các bước xử lý cần thiết theo cấu hình dự án. Plugin goal được gắn vào từng phase sẽ được thực thi ở thời điểm tương ứng.
+does not run just a single packaging operation. Maven traverses the phases preceding `package` in the default lifecycle, such as validate, compile, test, and required processing steps per project configuration. Plugin goals bound to each phase are executed at the corresponding point.
 
-Một **phase** là mốc trong lifecycle. Một **plugin goal** là công việc cụ thể do plugin cung cấp. Chẳng hạn, `maven-compiler-plugin:compile` là goal biên dịch; goal đó thường được gắn vào phase `compile`. Khi đọc lệnh Maven, hãy xác định lệnh đang gọi phase hay gọi goal trực tiếp.
+A **phase** is a milestone in the lifecycle. A **plugin goal** is concrete work provided by a plugin. For instance, `maven-compiler-plugin:compile` is a compilation goal; it is normally bound to the `compile` phase. When reading a Maven command, determine whether it invokes a phase or invokes a goal directly.
 
-### 2.2. Gradle: task và task graph
+### 2.2. Gradle: Tasks and the Task Graph
 
-Gradle biểu diễn công việc bằng task. Mỗi task có thể phụ thuộc vào task khác. Khi người dùng yêu cầu một task, Gradle xây dựng task graph gồm task được yêu cầu và những task cần thiết để hoàn thành nó.
+Gradle represents work as tasks. Each task can depend on other tasks. When a user requests a task, Gradle constructs a task graph containing the requested task and the tasks needed to complete it.
 
-Ví dụ:
+For example:
 
 ```bash
 ./gradlew test
 ```
 
-Trong một dự án dùng plugin Java, task `test` thường phụ thuộc vào các task biên dịch mã ứng dụng, xử lý resource và biên dịch test cần thiết. Gradle có thể bỏ qua task đã up-to-date hoặc lấy kết quả từ build cache nếu điều kiện phù hợp.
+In a project using the Java plugin, the `test` task typically depends on tasks for compiling application code, processing resources, and compiling required test code. Gradle can skip tasks that are already up-to-date or retrieve results from the build cache when conditions allow.
 
-Task graph không nhất thiết là một chuỗi thẳng. Các task độc lập có thể chạy song song. Một task được yêu cầu trực tiếp có thể kéo theo nhiều task phụ thuộc, còn task không liên quan có thể không chạy.
+The task graph is not necessarily a straight chain. Independent tasks can run in parallel. A directly requested task can pull in many dependency tasks, while unrelated tasks may not run.
 
-### 2.3. Ant: target và task
+### 2.3. Ant: Targets and Tasks
 
-Ant dùng target để nhóm công việc. Một target có thể phụ thuộc target khác qua thuộc tính `depends`; bên trong target là các task như `javac`, `copy`, `jar` hoặc task tùy chỉnh.
+Ant uses targets to group work. One target can depend on another target via the `depends` attribute; inside a target are tasks such as `javac`, `copy`, `jar`, or custom tasks.
 
-Ví dụ:
+For example:
 
 ```xml
 <target name="compile">
@@ -99,101 +99,101 @@ Ví dụ:
 </target>
 ```
 
-Gọi `ant package` sẽ chạy target `compile` trước vì target `package` khai báo dependency. Ant không áp đặt một lifecycle Java tiêu chuẩn giống Maven; người viết `build.xml` quyết định target nào tồn tại và chúng liên hệ với nhau ra sao.
+Invoking `ant package` runs the `compile` target first because the `package` target declares a dependency. Ant does not impose a standard Java lifecycle like Maven; the author of `build.xml` decides which targets exist and how they relate to one another.
 
-### 2.4. So sánh nhanh
+### 2.4. Quick Comparison
 
-| Công cụ | Đơn vị thường được gọi | Công cụ xác định công việc tiếp theo bằng cách nào? |
+| Tool | Commonly invoked unit | How does the tool determine subsequent work? |
 |---|---|---|
-| Maven | Lifecycle phase hoặc plugin goal | Chạy các phase trước đó trong lifecycle và các goal được gắn vào phase |
-| Gradle | Task | Tạo task graph từ task được yêu cầu và quan hệ phụ thuộc |
-| Ant | Target | Chạy target được gọi cùng các target khai báo trong `depends` |
+| Maven | Lifecycle phase or plugin goal | Runs preceding phases in the lifecycle and goals bound to phases |
+| Gradle | Task | Builds a task graph from the requested task and dependency relationships |
+| Ant | Target | Runs the invoked target along with targets declared in `depends` |
 
-Không nên dịch máy móc một lệnh của công cụ này sang một lệnh có tên gần giống ở công cụ khác. Hãy so sánh mục đích, các bước được thực thi và artifact tạo ra.
+Do not mechanically translate a command from one tool into a similarly named command in another tool. Compare purpose, executed steps, and produced artifacts.
 
-## 3. Chọn đúng mục tiêu trong Maven
+## 3. Choosing the Right Target in Maven
 
-Maven có nhiều lifecycle. Với dự án Java thông thường, default lifecycle là phần thường xuyên được dùng để compile, test, package, verify, install và deploy. Lifecycle `clean` xử lý output build cũ; lifecycle `site` tạo tài liệu dự án khi được cấu hình.
+Maven has multiple lifecycles. For typical Java projects, the default lifecycle is the part most frequently used to compile, test, package, verify, install, and deploy. The `clean` lifecycle handles old build outputs; the `site` lifecycle generates project documentation when configured.
 
-### 3.1. Các phase thường dùng trong default lifecycle
+### 3.1. Common Phases in the Default Lifecycle
 
-| Phase | Mục đích chính | Khi nào thường chọn? |
+| Phase | Primary purpose | When is it typically chosen? |
 |---|---|---|
-| `validate` | Kiểm tra project và cấu hình cơ bản | Muốn kiểm tra sớm cấu hình hoặc gọi một bước xác thực |
-| `compile` | Biên dịch mã nguồn chính | Vừa sửa mã ứng dụng và muốn phát hiện lỗi compile |
-| `test` | Biên dịch và chạy unit test theo cấu hình | Muốn kiểm tra hành vi ở mức unit |
-| `package` | Đóng gói kết quả thành artifact | Muốn tạo JAR, WAR hoặc package tương ứng |
-| `verify` | Chạy các bước xác minh bổ sung sau package | Muốn kiểm tra artifact và các kiểm tra được gắn vào lifecycle |
-| `install` | Cài artifact vào local Maven repository | Muốn module hoặc dự án khác trên cùng máy sử dụng artifact vừa build |
-| `deploy` | Đưa artifact đến remote repository theo cấu hình | Muốn publish artifact theo quy trình phát hành |
+| `validate` | Check project and basic configuration | Want an early config check or to invoke a validation step |
+| `compile` | Compile main source code | Just edited application code and want to catch compile errors |
+| `test` | Compile and run configured unit tests | Want to check behavior at the unit level |
+| `package` | Package results into an artifact | Want to create a JAR, WAR, or corresponding package |
+| `verify` | Run additional verification steps after package | Want to inspect the artifact and checks bound to the lifecycle |
+| `install` | Install artifact into the local Maven repository | Want another module or project on the same machine to use the newly built artifact |
+| `deploy` | Push artifact to configured remote repository | Want to publish the artifact per release workflow |
 
-Các phase đứng trước phase được gọi trong cùng lifecycle sẽ được thực hiện. Ví dụ, `mvn test` chạy các phase cần thiết trước `test`; `mvn verify` đi qua các phase trước đó, bao gồm package. Các plugin goal được gắn vào những phase đó cũng chạy theo cấu hình.
+Phases preceding the invoked phase in the same lifecycle are executed. For instance, `mvn test` runs required phases before `test`; `mvn verify` traverses preceding phases, including package. Plugin goals bound to those phases also run according to configuration.
 
-### 3.2. `compile`: phản hồi nhanh về mã ứng dụng
+### 3.2. `compile`: Fast Feedback on Application Code
 
 ```bash
 mvn compile
 ```
 
-Chọn mục tiêu này khi muốn biết mã nguồn chính có biên dịch được hay không. Nó không yêu cầu chạy unit test hoặc đóng gói artifact cuối. Đây là lựa chọn phù hợp sau một thay đổi nhỏ trong mã ứng dụng, đặc biệt khi đang xử lý lỗi biên dịch.
+Choose this target when you want to know whether main source code compiles. It does not require running unit tests or packaging the final artifact. This is a good choice after a small change in application code, especially when resolving compilation errors.
 
-Nếu thay đổi ảnh hưởng đến test source, chỉ chạy `compile` chưa đủ vì mã kiểm thử chưa nhất thiết được biên dịch. Nếu muốn xác nhận cả test, hãy chọn `test`.
+If changes affect test sources, running only `compile` is insufficient because test code is not necessarily compiled. If you want to verify tests as well, choose `test`.
 
-### 3.3. `test`: kiểm tra unit test
+### 3.3. `test`: Checking Unit Tests
 
 ```bash
 mvn test
 ```
 
-Phase `test` thường chạy các unit test được cấu hình qua Maven Surefire Plugin. Maven sẽ thực hiện những bước cần thiết trước đó, gồm compile mã chính và test source.
+The `test` phase typically runs unit tests configured via the Maven Surefire Plugin. Maven executes the prerequisite steps beforehand, including compiling main code and test sources.
 
-Lưu ý: integration test không tự động được chạy chỉ vì gọi `mvn test`. Dự án thường cấu hình Maven Failsafe Plugin để chạy integration test ở các phase `integration-test` và `verify`. Cần xem plugin và lifecycle binding thực tế của dự án.
+Note: integration tests do not automatically run merely by calling `mvn test`. Projects usually configure the Maven Failsafe Plugin to run integration tests in the `integration-test` and `verify` phases. Inspect the project's actual plugins and lifecycle bindings.
 
-### 3.4. `package`: tạo artifact
+### 3.4. `package`: Producing an Artifact
 
 ```bash
 mvn package
 ```
 
-Chọn khi cần file JAR, WAR hoặc loại artifact do packaging/plugin của dự án định nghĩa. Với default lifecycle, Maven đã đi qua các phase trước `package`, trong đó thông thường có compile và test.
+Choose this when you need a JAR, WAR, or artifact type defined by the project's packaging/plugins. With the default lifecycle, Maven traverses the phases prior to `package`, which normally include compile and test.
 
-Nếu dự án có integration test được cấu hình ở phase sau `package`, lệnh `package` chưa thực hiện những phase đó. Vì vậy, trước khi gửi thay đổi hoặc tạo artifact để kiểm tra, `verify` thường là lựa chọn bao quát hơn.
+If the project has integration tests configured in phases after `package`, the `package` command has not yet executed those phases. Therefore, before submitting changes or producing an artifact for inspection, `verify` is usually a more comprehensive choice.
 
-### 3.5. `verify`: xác minh quy trình build
+### 3.5. `verify`: Verifying the Build Process
 
 ```bash
 mvn verify
 ```
 
-Đây là mục tiêu thường phù hợp cho CI khi muốn chạy đến giai đoạn xác minh mà không cài artifact vào local repository hay publish lên remote repository. Nó thực hiện các phase trước đó và các plugin goal được gắn vào chúng. Nếu dự án cấu hình Failsafe cho integration test, các bước integration test và kiểm tra kết quả thường diễn ra trước hoặc tại `verify`.
+This target is generally well-suited for CI when you want to run through verification without installing the artifact into the local repository or publishing it to a remote repository. It executes preceding phases and the plugin goals bound to them. If the project configures Failsafe for integration tests, integration test execution and result checking normally take place before or at `verify`.
 
-`verify` không đảm bảo mọi kiểm tra có thể có đều tự chạy. Kiểm tra chất lượng mã, kiểm tra bảo mật, kiểm thử container hoặc kiểm tra triển khai chỉ chạy nếu được cấu hình vào lifecycle hoặc được gọi riêng.
+`verify` does not guarantee that every conceivable check runs automatically. Code quality checks, security scans, container tests, or deployment checks only run if configured in the lifecycle or invoked separately.
 
-### 3.6. `install` và `deploy`: phân biệt build với publish
+### 3.6. `install` and `deploy`: Distinguishing Building from Publishing
 
 ```bash
 mvn install
 ```
 
-`install` chạy qua các phase trước nó, sau đó cài artifact vào local Maven repository, thường ở `~/.m2/repository`. Điều này hữu ích trong quá trình phát triển nhiều dự án phụ thuộc nhau trên cùng máy.
+`install` runs through preceding phases and then installs the artifact into the local Maven repository, usually under `~/.m2/repository`. This is useful when developing multiple interdependent projects on the same machine.
 
 ```bash
 mvn deploy
 ```
 
-`deploy` tiếp tục lifecycle đến bước triển khai artifact lên remote repository được cấu hình. Đây là hành động có thể ảnh hưởng đến kho dùng chung hoặc quy trình phát hành, nên chỉ chọn khi thực sự muốn publish và đã cấu hình đúng repository/credentials.
+`deploy` continues the lifecycle to the step that deploys the artifact to the configured remote repository. This action can affect a shared repository or release workflow, so choose it only when you genuinely intend to publish and have configured the proper repository/credentials.
 
-Để chỉ kiểm tra mã và artifact trước khi chia sẻ, thường không cần `install` hay `deploy`.
+To simply check code and artifacts before sharing, `install` and `deploy` are usually unnecessary.
 
-### 3.7. `clean`: xóa output build cũ
+### 3.7. `clean`: Deleting Old Build Outputs
 
 ```bash
 mvn clean
 ```
 
-`clean` thuộc lifecycle riêng. Nó thường xóa thư mục `target/` do Maven tạo ra. Lệnh này không tự build lại dự án.
+`clean` belongs to a separate lifecycle. It typically deletes the `target/` directory created by Maven. This command does not rebuild the project on its own.
 
-Kết hợp clean với một phase khác:
+Combine clean with another phase:
 
 ```bash
 mvn clean test
@@ -201,139 +201,139 @@ mvn clean package
 mvn clean verify
 ```
 
-Maven thực hiện mục tiêu clean rồi thực hiện phase được yêu cầu trong default lifecycle. `clean verify` hữu ích khi muốn xác nhận build có thể tạo lại đầu ra từ đầu, không dựa vào file sinh ra còn sót từ lần chạy trước.
+Maven performs the clean target and then executes the requested phase in the default lifecycle. `clean verify` is useful when confirming that the build can regenerate outputs from scratch without relying on generated files left over from a prior run.
 
-Không cần chạy clean trước mọi lần build. Build thông thường được thiết kế để xử lý đầu ra tăng dần. Chỉ dùng clean khi cần xác minh clean build, nghi ngờ output cũ, thay đổi cấu hình sinh file hoặc muốn loại bỏ trạng thái build bị lỗi.
+There is no need to run clean before every build. Normal builds are designed to handle outputs incrementally. Use clean only when verifying a clean build, suspecting stale outputs, changing file generation settings, or clearing a broken build state.
 
-### 3.8. Gọi plugin goal trực tiếp
+### 3.8. Invoking Plugin Goals Directly
 
-Maven cho phép gọi goal trực tiếp, ví dụ:
+Maven allows invoking goals directly, for example:
 
 ```bash
 mvn dependency:tree
 mvn help:effective-pom
 ```
 
-Đây là các goal phục vụ chẩn đoán. Gọi goal trực tiếp không giống việc yêu cầu một phase của default lifecycle. Một goal có thể thực hiện công việc riêng mà không chạy toàn bộ các phase trước đó. Hãy xem tài liệu plugin và đảm bảo những đầu vào cần thiết đã có sẵn.
+These are diagnostic goals. Invoking a goal directly is not the same as requesting a phase of the default lifecycle. A goal can perform its specific task without running all preceding phases. Consult plugin documentation and ensure required inputs are already available.
 
-## 4. Chọn đúng mục tiêu trong Gradle
+## 4. Choosing the Right Target in Gradle
 
-Gradle không có một lifecycle phase cố định như Maven. Các plugin cung cấp task và quan hệ phụ thuộc. Với plugin Java, một số task thường gặp là `compileJava`, `processResources`, `classes`, `compileTestJava`, `test`, `jar`, `assemble`, `check` và `build`.
+Gradle does not have a fixed set of lifecycle phases like Maven. Plugins provide tasks and dependency relationships. With the Java plugin, common tasks include `compileJava`, `processResources`, `classes`, `compileTestJava`, `test`, `jar`, `assemble`, `check`, and `build`.
 
-### 4.1. Những task phổ biến của plugin Java
+### 4.1. Common Tasks of the Java Plugin
 
-| Task | Mục đích chính | Khi nào thường chọn? |
+| Task | Primary purpose | When is it typically chosen? |
 |---|---|---|
-| `compileJava` | Biên dịch mã nguồn Java chính | Muốn kiểm tra lỗi compile nhanh |
-| `processResources` | Xử lý/copy resource chính | Khi thay đổi resource và cần xác nhận đầu ra |
-| `classes` | Chuẩn bị output chính, thường gồm compile và resource | Muốn tạo lớp chính mà chưa chạy test |
-| `compileTestJava` | Biên dịch mã kiểm thử | Muốn xác nhận test source biên dịch được |
-| `test` | Chạy test task | Muốn chạy unit test được cấu hình |
-| `jar` | Tạo JAR của module | Muốn tạo artifact JAR |
-| `assemble` | Tạo các artifact của project theo plugin | Muốn đóng gói mà không nhất thiết chạy toàn bộ verification |
-| `check` | Chạy các task kiểm tra được gắn vào lifecycle verification | Muốn chạy test và các kiểm tra đã cấu hình |
-| `build` | Gom các công việc build chính, thường gồm `assemble` và `check` | Muốn build rộng cho module hoặc dự án |
+| `compileJava` | Compile main Java source code | Want a fast check for compile errors |
+| `processResources` | Process/copy main resources | When editing resources and needing to verify outputs |
+| `classes` | Prepare main outputs, typically including compile and resources | Want to produce main classes without running tests yet |
+| `compileTestJava` | Compile test code | Want to verify test sources compile |
+| `test` | Run the test task | Want to run configured unit tests |
+| `jar` | Create the module's JAR | Want to create a JAR artifact |
+| `assemble` | Create the project's artifacts per plugins | Want to package without necessarily running full verification |
+| `check` | Run verification tasks wired into the verification lifecycle | Want to run tests and configured checks |
+| `build` | Aggregate main build work, typically including `assemble` and `check` | Want a broad build for the module or project |
 
-Task cụ thể có thể khác nếu dự án dùng plugin khác hoặc tự định nghĩa task. Dùng `./gradlew tasks` để xem các task được cung cấp trong project hiện tại.
+Specific tasks may differ if the project uses other plugins or defines custom tasks. Use `./gradlew tasks` to view the tasks available in the current project.
 
-### 4.2. `compileJava`: chỉ biên dịch mã chính
+### 4.2. `compileJava`: Compiling Only Main Code
 
 ```bash
 ./gradlew compileJava
 ```
 
-Đây là lựa chọn nhanh khi vừa sửa mã Java chính và chỉ cần xác nhận compiler chấp nhận mã nguồn. Task có thể kéo theo các công việc cần thiết khác như resolve dependency, nhưng không tự yêu cầu chạy unit test.
+This is a fast option when you just modified main Java code and only need to verify that the compiler accepts the source. The task may pull in other needed work such as dependency resolution, but does not by itself request unit tests to run.
 
-Nếu dự án có generated source được nối đúng với compile task, các task sinh mã cần thiết cũng có thể chạy trước. Nếu dependency giữa các task bị khai báo thiếu, build một phần có thể không tạo ra file mà compiler cần.
+If the project has generated sources wired properly into the compile task, necessary code-generation tasks can also run beforehand. If task dependencies are under-declared, a partial build might fail to produce files needed by the compiler.
 
-### 4.3. `test`: chạy test task
+### 4.3. `test`: Running the Test Task
 
 ```bash
 ./gradlew test
 ```
 
-Gradle chạy task `test` cùng những task cần thiết theo task graph, thường gồm compile mã chính, xử lý resource và compile test source. Task test dùng test framework/launcher được cấu hình trong project.
+Gradle runs the `test` task along with required tasks in the task graph, typically including main code compilation, resource processing, and test source compilation. The test task uses the test framework/launcher configured in the project.
 
-Nếu dự án có nhiều test task như `integrationTest`, `functionalTest` hoặc test suite tùy chỉnh, task `test` không nhất thiết chạy tất cả. Hãy xem task graph và cấu hình plugin để biết chính xác test nào được gọi.
+If the project has multiple test tasks such as `integrationTest`, `functionalTest`, or custom test suites, the `test` task does not necessarily run all of them. Inspect the task graph and plugin configuration to see exactly which tests are invoked.
 
-Có thể chạy một nhóm test theo tên lớp hoặc pattern khi task hỗ trợ:
+You can run a subset of tests by class name or pattern when supported by the task:
 
 ```bash
 ./gradlew test --tests "com.example.service.OrderServiceTest"
 ```
 
-Đây là cách thu hẹp số test cần chạy trong vòng lặp phát triển. Nó không thay thế lượt chạy đầy đủ trước khi tích hợp.
+This narrows down how many tests run during the development loop. It does not replace a full run prior to integration.
 
-### 4.4. `jar` và `assemble`: tạo artifact
+### 4.4. `jar` and `assemble`: Producing Artifacts
 
 ```bash
 ./gradlew jar
 ```
 
-Chọn `jar` khi chỉ cần JAR do plugin Java tạo. Task này thường phụ thuộc vào `classes`, nên mã chính và resource cần thiết sẽ được chuẩn bị trước.
+Choose `jar` when you only need the JAR produced by the Java plugin. This task typically depends on `classes`, so required main code and resources are prepared beforehand.
 
 ```bash
 ./gradlew assemble
 ```
 
-`assemble` là lifecycle task tập hợp các công việc tạo artifact của project. Với plugin Java, nó thường phụ thuộc vào `jar`; với plugin khác có thể tạo thêm archive hoặc output tương ứng. `assemble` thường không có nghĩa chạy toàn bộ test/verification.
+`assemble` is a lifecycle task aggregating the project's artifact-creation work. With the Java plugin, it usually depends on `jar`; with other plugins, it may create additional archives or outputs. `assemble` typically does not imply running all tests/verification.
 
-### 4.5. `check`: chạy các bước kiểm tra
+### 4.5. `check`: Running Verification Steps
 
 ```bash
 ./gradlew check
 ```
 
-`check` là task tổng hợp cho các bước kiểm tra được gắn vào lifecycle verification. Với plugin Java, nó thường phụ thuộc vào `test`. Plugin chất lượng mã hoặc test suite bổ sung có thể nối thêm task vào `check`.
+`check` is the aggregate task for verification steps wired into the verification lifecycle. With the Java plugin, it usually depends on `test`. Code quality plugins or additional test suites can attach extra tasks to `check`.
 
-Task `check` không nhất thiết tạo artifact phân phối. Nếu cần cả kiểm tra và artifact, dùng `build` hoặc một task phù hợp khác.
+The `check` task does not necessarily create distributable artifacts. If both verification and artifacts are needed, use `build` or another appropriate task.
 
-### 4.6. `build`: mục tiêu tổng hợp thường dùng
+### 4.6. `build`: Commonly Used Aggregate Target
 
 ```bash
 ./gradlew build
 ```
 
-Với plugin Java tiêu chuẩn, `build` thường phụ thuộc vào `assemble` và `check`. Nhờ đó, lệnh này vừa tạo artifact vừa chạy các bước verification đã được nối vào `check`.
+With the standard Java plugin, `build` typically depends on `assemble` and `check`. Thus, this command both creates artifacts and runs verification steps wired into `check`.
 
-`build` là lựa chọn hợp lý cho một lượt build đầy đủ thường ngày hoặc trong CI. Tuy nhiên, nội dung thực tế của `build` phụ thuộc plugin và cấu hình. Một task kiểm tra riêng chưa được nối vào `check` sẽ không tự chạy chỉ vì gọi `build`.
+`build` is a sensible choice for a normal full build or in CI. However, the actual contents of `build` depend on plugins and configuration. A separate check task not wired into `check` will not run automatically merely by calling `build`.
 
-### 4.7. `clean`: xóa output Gradle
+### 4.7. `clean`: Deleting Gradle Outputs
 
 ```bash
 ./gradlew clean
 ```
 
-Task `clean` thường xóa thư mục `build/` của project. Giống Maven, clean không tự chạy build tiếp theo.
+The `clean` task typically deletes the project's `build/` directory. Like Maven, clean does not run a subsequent build on its own.
 
 ```bash
 ./gradlew clean test
 ./gradlew clean build
 ```
 
-Dùng clean khi cần xác nhận build có thể tạo lại output từ đầu hoặc khi output cũ gây nghi ngờ. Build thông thường có thể dựa vào trạng thái up-to-date và cache để tiết kiệm thời gian.
+Use clean when verifying that the build can regenerate outputs from scratch or when stale outputs are suspect. Normal builds can rely on up-to-date state and caching to save time.
 
-### 4.8. Xem task graph trước khi chạy
+### 4.8. Inspecting the Task Graph Before Running
 
-Có thể xem danh sách task:
+You can view the task list:
 
 ```bash
 ./gradlew tasks
 ```
 
-Xem task được yêu cầu và các task phụ thuộc mà Gradle dự kiến thực hiện:
+View the requested task and the dependency tasks Gradle plans to execute:
 
 ```bash
 ./gradlew build --dry-run
 ```
 
-`--dry-run` giúp kiểm tra phạm vi task dự kiến mà không thực thi action của các task. Nó hữu ích khi một lệnh tổng hợp kéo theo nhiều công việc hoặc khi muốn hiểu vì sao một task được chạy. Output thực tế phụ thuộc phiên bản Gradle và project.
+`--dry-run` helps inspect the planned task scope without executing task actions. It is helpful when an aggregate command pulls in many tasks or when understanding why a task runs. Actual output depends on the Gradle version and project.
 
-## 5. Ant: chọn target theo cấu trúc do dự án định nghĩa
+## 5. Ant: Choosing Targets According to Project-Defined Structure
 
-Ant không áp đặt tên mục tiêu tiêu chuẩn như `compile`, `test`, `package` hay `build`. Dự án tự đặt tên target trong `build.xml`.
+Ant does not impose standard target names like `compile`, `test`, `package`, or `build`. Projects define their own target names in `build.xml`.
 
-Ví dụ:
+For example:
 
 ```xml
 <project name="sample" default="build">
@@ -357,7 +357,7 @@ Ví dụ:
 </project>
 ```
 
-Các lệnh có thể là:
+Commands may be:
 
 ```bash
 ant compile
@@ -368,23 +368,23 @@ ant clean
 ant clean build
 ```
 
-Trong ví dụ, `ant package` kéo theo `test` và `compile`; `ant build` kéo theo `package`. Nhưng đây chỉ là quy ước của file build đang xem. Một dự án Ant khác có thể định nghĩa `dist`, `release`, `integration-test` hoặc tên khác.
+In this example, `ant package` pulls in `test` and `compile`; `ant build` pulls in `package`. However, this is only the convention of the build file being viewed. Another Ant project might define `dist`, `release`, `integration-test`, or other names.
 
-Trước khi gọi Ant, hãy đọc `default` của project, danh sách target và thuộc tính `depends`. Lệnh:
+Before invoking Ant, read the project's `default` attribute, list of targets, and `depends` attributes. The command:
 
 ```bash
 ant -p
 ```
 
-thường hiển thị mô tả các target được công bố trong build file. Nếu target không có mô tả, cần đọc `build.xml` để biết nó thực hiện gì.
+typically displays descriptions of documented targets in the build file. If a target lacks a description, read `build.xml` to see what it performs.
 
-## 6. Build một module trong dự án nhiều module
+## 6. Building a Single Module in a Multi-Module Project
 
-Trong dự án nhiều module, chọn đúng mục tiêu vẫn chưa đủ; cần chọn đúng phạm vi. Ví dụ một dự án có cấu trúc:
+In a multi-module project, choosing the right target is not enough; you must choose the right scope. Consider a project with the structure:
 
 ```text
 shop-platform/
-├── pom.xml hoặc settings.gradle.kts
+├── pom.xml or settings.gradle.kts
 ├── common/
 ├── domain/
 ├── service/
@@ -392,88 +392,88 @@ shop-platform/
 └── integration-tests/
 ```
 
-`service` có thể phụ thuộc `domain` và `common`; `web` phụ thuộc `service`; module integration test có thể phụ thuộc nhiều module khác.
+`service` may depend on `domain` and `common`; `web` depends on `service`; the integration test module may depend on several other modules.
 
-### 6.1. Maven: chọn module bằng `-pl`
+### 6.1. Maven: Selecting Modules with `-pl`
 
-Chạy mục tiêu trong một module:
+Run a target in a single module:
 
 ```bash
 mvn -pl service test
 ```
 
-`-pl` (projects list) chọn module theo đường dẫn hoặc tọa độ phù hợp với reactor project. Tuy nhiên, nếu module `service` phụ thuộc một module nội bộ khác chưa được cài vào local repository, chỉ build `service` có thể thất bại vì dependency nội bộ chưa có artifact tương ứng.
+`-pl` (projects list) selects modules by path or coordinates matching the reactor projects. However, if the `service` module depends on another internal module not yet installed in the local repository, building only `service` may fail because the internal dependency lacks a corresponding artifact.
 
-Để build các module mà module được chọn phụ thuộc trong cùng reactor, dùng `-am` (also make):
+To build the modules that the selected module depends on within the same reactor, use `-am` (also make):
 
 ```bash
 mvn -pl service -am test
 ```
 
-Lệnh này chọn `service` cùng các module cần thiết để build nó. Nó phù hợp khi muốn kiểm tra module đang sửa mà vẫn dùng đúng source của các module nội bộ phụ thuộc.
+This command selects `service` along with the modules required to build it. It fits when verifying the module under edit while still using current sources of depended-on internal modules.
 
-Để build các module phụ thuộc vào module được chọn, dùng `-amd` (also make dependents):
+To build modules that depend on the selected module, use `-amd` (also make dependents):
 
 ```bash
 mvn -pl common -amd test
 ```
 
-Điều này hữu ích khi thay đổi API trong `common` và muốn chạy build/test các module sử dụng nó. Có thể kết hợp các tùy chọn này theo nhu cầu, nhưng cần xem reactor selection để hiểu module nào được đưa vào.
+This is useful when changing an API in `common` and wanting to build/test modules that consume it. These options can be combined as needed, though you should inspect the reactor selection to understand which modules are included.
 
-Một số tùy chọn khác:
+Several other options:
 
 ```bash
-# Chọn module bằng đường dẫn tương đối
+# Select module by relative path
 mvn -pl service -am verify
 
-# Chỉ định rõ module theo artifactId khi cần
+# Explicitly specify module by artifactId when needed
 mvn -pl :service -am test
 
-# Tiếp tục từ module cụ thể trong một lượt reactor phù hợp
+# Resume from a specific module in an appropriate reactor run
 mvn -rf :service verify
 ```
 
-`-rf` (resume from) thường dùng để tiếp tục reactor build từ một project sau khi xử lý lỗi ở project đó. Nó không thay thế việc xác định đúng module phụ thuộc và trạng thái artifact.
+`-rf` (resume from) is typically used to resume a reactor build from a project after fixing an error in that project. It does not substitute for properly identifying module dependencies and artifact states.
 
-### 6.2. Gradle: chọn project bằng đường dẫn task
+### 6.2. Gradle: Selecting Projects by Task Path
 
-Gradle dùng project path để chỉ định module/subproject. Ví dụ:
+Gradle uses project paths to specify modules/subprojects. For example:
 
 ```bash
 ./gradlew :service:test
 ```
 
-Dấu `:` ở đầu chỉ root project; `service` là subproject; `test` là task của module đó. Để build module:
+The leading `:` refers to the root project; `service` is the subproject; `test` is that module's task. To build the module:
 
 ```bash
 ./gradlew :service:build
 ```
 
-Gradle sẽ đưa vào task graph những task phụ thuộc cần thiết. Nếu `service` phụ thuộc project `domain`, task compile có thể kéo theo output cần thiết từ project dependency. Tuy nhiên, task `:service:build` không mặc nhiên có nghĩa chạy `build` task của mọi project khác trong build. Hãy xem task graph nếu cần xác định chính xác phạm vi.
+Gradle includes required dependent tasks in the task graph. If `service` depends on project `domain`, compilation tasks can pull in needed outputs from the project dependency. However, `:service:build` does not automatically imply running the `build` task of every other project in the build. Inspect the task graph if exact scope must be confirmed.
 
-Chạy test ở một module khác:
+Run tests in another module:
 
 ```bash
 ./gradlew :web:test
 ```
 
-Liệt kê project trong build:
+List projects in the build:
 
 ```bash
 ./gradlew projects
 ```
 
-Liệt kê task của module:
+List tasks of a module:
 
 ```bash
 ./gradlew :service:tasks
 ```
 
-### 6.3. Ant: target theo module hoặc build file
+### 6.3. Ant: Targets by Module or Build File
 
-Ant không có reactor/project path thống nhất như Maven hoặc Gradle. Dự án có thể dùng một build file ở root gọi các build file con bằng task `ant`, hoặc có target riêng cho từng module.
+Ant lacks a unified reactor/project path model like Maven or Gradle. A project may use a root build file that invokes child build files via the `ant` task, or have dedicated targets for each module.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```xml
 <target name="build-common">
@@ -485,138 +485,138 @@ Ví dụ khái niệm:
 </target>
 ```
 
-Hãy xem `build.xml` ở root để biết target có gọi sang module khác hay không. Gọi trực tiếp `ant -f service/build.xml build` có thể bỏ qua những bước chuẩn bị ở root nếu dự án yêu cầu chúng.
+Inspect the root `build.xml` to see whether targets invoke other modules. Running `ant -f service/build.xml build` directly might bypass root preparation steps if the project requires them.
 
-## 7. Chọn build một phần trong vòng lặp phát triển
+## 7. Choosing Partial Builds in the Development Loop
 
-Một vòng lặp phát triển thường gồm sửa mã, nhận phản hồi, sửa tiếp và chạy kiểm tra rộng hơn trước khi tích hợp. Có thể chọn mục tiêu theo loại thay đổi.
+A development loop typically consists of editing code, getting feedback, continuing edits, and running broader checks before integration. You can pick targets based on the type of change.
 
-| Thay đổi vừa thực hiện | Mục tiêu ban đầu phù hợp | Mức xác nhận nhận được |
+| Recent change | Suitable initial target | Level of confirmation gained |
 |---|---|---|
-| Sửa một lớp Java chính | Compile | Mã chính biên dịch được |
-| Sửa test source | Compile test hoặc test | Test source biên dịch và test được chọn chạy |
-| Sửa logic nghiệp vụ | Test module liên quan | Các test trong phạm vi được chạy thành công |
-| Sửa resource hoặc cấu hình đóng gói | Process resources, package hoặc assemble | Resource/output đóng gói được tạo theo cấu hình |
-| Sửa plugin hoặc task build | Chạy task đó, sau đó chạy mục tiêu tiêu thụ output | Task và liên kết với bước sau hoạt động |
-| Thay đổi API của module dùng chung | Build/test module đó và các module phụ thuộc | Các consumer chính vẫn tương thích |
-| Sửa dependency hoặc phiên bản plugin | Build/test phạm vi bị ảnh hưởng, sau đó verify rộng | Dependency/plugin được resolve và các bước liên quan chạy |
-| Chuẩn bị pull request hoặc tích hợp | Verify hoặc build theo chuẩn nhóm | Các kiểm tra và artifact được cấu hình cho mục tiêu tích hợp hoàn thành |
-| Chuẩn bị phát hành | Lệnh release/publish đã được quy định | Artifact được xác minh và đưa đến đích theo quy trình phát hành |
+| Edited a main Java class | Compile | Main code compiles |
+| Edited test source | Compile test or test | Test sources compile and selected tests run |
+| Edited business logic | Test relevant module | Scoped tests run and pass |
+| Edited resources or packaging config | Process resources, package, or assemble | Resources/packaging outputs are created per configuration |
+| Edited a plugin or build task | Run that task, then run a target consuming its output | Task and downstream wiring work |
+| Changed API of a shared module | Build/test that module and dependent modules | Main consumers remain compatible |
+| Changed dependencies or plugin versions | Build/test affected scope, then verify broadly | Dependencies/plugins resolve and related steps run |
+| Preparing a pull request or integration | Verify or build per team standard | Checks and artifacts configured for the integration target complete |
+| Preparing a release | Prescribed release/publish command | Artifact is verified and delivered to target per release workflow |
 
-Ví dụ, khi chỉ sửa một phương thức trong module `service`, có thể chạy test module đó trước. Khi thay đổi interface của `common`, nên kiểm tra cả các module phụ thuộc. Khi thay đổi plugin sinh mã, cần chạy task sinh mã và compile/test các consumer của output.
+For example, when editing only a method in the `service` module, you can test that module first. When changing an interface in `common`, check dependent modules as well. When changing a code-generation plugin, run the generation task and compile/test consumers of its output.
 
-## 8. Build một phần không đồng nghĩa với bỏ qua dependency
+## 8. A Partial Build Does Not Mean Skipping Dependencies
 
-Build một phần đúng nghĩa là giới hạn công việc không liên quan nhưng vẫn giữ các dependency cần thiết. Không nên bỏ qua task phụ thuộc chỉ để lệnh chạy nhanh hơn nếu bước sau cần output của nó.
+A proper partial build limits unrelated work while preserving necessary dependencies. Do not skip a dependent task solely to make a command faster if downstream steps need its output.
 
-Ví dụ:
+For example:
 
-- Nếu `compileJava` cần generated source, task sinh mã phải chạy trước compile.
-- Nếu module `service` cần artifact từ `domain`, reactor hoặc task graph phải cung cấp module dependency đó.
-- Nếu test cần resource được xử lý, task xử lý resource phải nằm trong graph.
-- Nếu package cần manifest được sinh, bước tạo manifest phải hoàn thành trước package.
+- If `compileJava` needs generated sources, the code-generation task must run before compile.
+- If the `service` module needs an artifact from `domain`, the reactor or task graph must provide that module dependency.
+- If tests need processed resources, the resource-processing task must be in the graph.
+- If packaging needs a generated manifest, the manifest-generation step must complete before package.
 
-Các build tool được thiết kế để suy ra hoặc thực hiện quan hệ này khi cấu hình đúng. Nếu một build chỉ chạy được sau khi lập trình viên tự chạy thủ công một task khác, có thể dependency giữa các bước chưa được khai báo đầy đủ.
+Build tools are designed to infer or execute these relationships when configured properly. If a build only succeeds after a developer manually runs another task beforehand, dependencies between steps may be under-declared.
 
-## 9. Incremental build, clean build và build cache
+## 9. Incremental Builds, Clean Builds, and the Build Cache
 
-Ba khái niệm này có liên quan nhưng khác nhau.
+These three concepts are related yet distinct.
 
-### 9.1. Incremental build
+### 9.1. Incremental Build
 
-Incremental build là cách build tool tránh lặp lại công việc khi đầu vào không thay đổi và output còn hợp lệ. Ví dụ, nếu chỉ sửa một file Java, công cụ có thể chỉ biên dịch lại phần bị ảnh hưởng thay vì làm lại toàn bộ công việc.
+An incremental build is how a build tool avoids repeating work when inputs have not changed and outputs remain valid. For example, if only a single Java file is modified, the tool can recompile only the affected part instead of redoing all work.
 
-Incremental build phụ thuộc vào việc công cụ nhận diện được đầu vào, đầu ra và quan hệ giữa các bước. Một task tùy chỉnh khai báo thiếu input hoặc output có thể làm incremental build sai.
+Incremental builds rely on the tool recognizing inputs, outputs, and inter-step relationships. A custom task missing input or output declarations can cause incremental builds to behave incorrectly.
 
-### 9.2. Clean build
+### 9.2. Clean Build
 
-Clean build xóa output build cũ rồi thực hiện lại mục tiêu. Đây là cách kiểm tra dự án có thể tạo ra kết quả từ source và cấu hình được quản lý hay không.
+A clean build deletes old build outputs and then executes the target again. This checks whether the project can produce results from managed sources and configuration.
 
-Ví dụ:
+For example:
 
 ```bash
 mvn clean verify
 ./gradlew clean build
 ```
 
-Clean build thường chậm hơn build incremental, nhưng hữu ích trước khi tích hợp, khi nghi ngờ output cũ hoặc khi kiểm tra task sinh mã/resource.
+Clean builds are usually slower than incremental builds, yet useful prior to integration, when suspecting stale outputs, or when verifying code/resource generation tasks.
 
-### 9.3. Build cache
+### 9.3. Build Cache
 
-Build cache lưu kết quả của những công việc phù hợp để có thể dùng lại khi đầu vào tương ứng giống nhau. Gradle có build cache tích hợp cho task được cấu hình hỗ trợ. Các hệ sinh thái khác có cơ chế cache riêng ở cấp dependency, compiler hoặc CI, nhưng không nên coi chúng là cùng một loại cache.
+A build cache stores results of eligible work so they can be reused when matching inputs are identical. Gradle has a built-in build cache for tasks configured to support it. Other ecosystems have their own caching mechanisms at the dependency, compiler, or CI level, though these should not be treated as the exact same kind of cache.
 
-Cache không thay thế hợp đồng input/output. Nếu task phụ thuộc dữ liệu ngầm, cache có thể tái sử dụng kết quả sai. Nếu task không có tính xác định hoặc có side effect, không nên bật cache theo cách thiếu kiểm soát.
+Caching does not replace the input/output contract. If a task depends on implicit data, the cache may reuse incorrect results. If a task is non-deterministic or has side effects, caching should not be enabled without proper control.
 
-### 9.4. Khi nào nên dùng từng kiểu?
+### 9.4. When to Use Each Type?
 
-| Tình huống | Cách chạy phù hợp |
+| Situation | Appropriate run mode |
 |---|---|
-| Đang sửa mã và cần phản hồi nhanh | Build incremental ở task/module liên quan |
-| Muốn kiểm tra một module cùng dependency nội bộ | Maven `-pl ... -am` hoặc Gradle project task path |
-| Nghi ngờ file sinh ra cũ hoặc bị sót | Clean rồi chạy task liên quan |
-| Trước khi gửi thay đổi lớn | Chạy mục tiêu kiểm tra rộng theo chuẩn nhóm |
-| Trên CI | Thường chạy build/verify rộng và dùng cache đã được cấu hình đúng |
-| Trước khi phát hành | Clean build hoặc pipeline phát hành theo quy trình, kèm xác minh artifact |
+| Editing code and needing fast feedback | Incremental build on relevant tasks/modules |
+| Wanting to check a module alongside internal dependencies | Maven `-pl ... -am` or Gradle project task path |
+| Suspecting stale or leftover generated files | Clean then run relevant tasks |
+| Before submitting large changes | Run broad verification target per team standard |
+| On CI | Typically run broad build/verify and use properly configured cache |
+| Before release | Clean build or release pipeline per process, accompanied by artifact verification |
 
-Không cần dùng clean như phản xạ cho mọi lệnh. Nếu build incremental được thiết kế đúng, nó là con đường bình thường cho vòng lặp phát triển.
+There is no need to use clean reflexively for every command. When incremental builds are well designed, they are the normal path for the development loop.
 
-## 10. Những tùy chọn có thể làm thay đổi phạm vi build
+## 10. Options That Can Alter Build Scope
 
-### 10.1. Maven: bỏ qua hoặc chọn test
+### 10.1. Maven: Skipping or Selecting Tests
 
-Maven có các tùy chọn thường gặp:
+Maven has common options:
 
 ```bash
-# Bỏ chạy test nhưng vẫn biên dịch test source theo cấu hình thông thường
+# Skip running tests while still compiling test sources under normal configuration
 mvn package -DskipTests
 
-# Bỏ cả bước biên dịch test source và chạy test
+# Skip both compiling test sources and running tests
 mvn package -Dmaven.test.skip=true
 ```
 
-Hai tùy chọn này có hành vi khác nhau. Không nên dùng để che một lỗi test trong pipeline kiểm tra chất lượng. Chúng phù hợp cho một số tình huống đóng gói đặc biệt, nhưng cần ghi rõ vì sao test bị bỏ qua.
+These two options behave differently. They should not be used to hide a test failure in a quality verification pipeline. They are suited to certain special packaging situations, yet why tests were skipped must be noted explicitly.
 
-Có thể chọn test theo pattern qua cấu hình plugin hoặc tham số mà Surefire hỗ trợ, ví dụ:
+Tests can be selected by pattern via plugin configuration or parameters supported by Surefire, for example:
 
 ```bash
 mvn -Dtest=OrderServiceTest test
 ```
 
-Tên tham số và hành vi có thể phụ thuộc Surefire/Failsafe cùng phiên bản plugin. Hãy xem tài liệu plugin nếu dự án có cấu hình test tùy chỉnh.
+Parameter names and behavior may depend on Surefire/Failsafe and plugin versions. Consult plugin documentation if the project has custom test configuration.
 
-### 10.2. Gradle: chỉ định test và loại trừ task
+### 10.2. Gradle: Selecting Tests and Excluding Tasks
 
-Chạy một lớp test:
+Run a single test class:
 
 ```bash
 ./gradlew test --tests "com.example.service.OrderServiceTest"
 ```
 
-Loại trừ task khỏi một lần gọi:
+Exclude a task from a single invocation:
 
 ```bash
 ./gradlew build -x test
 ```
 
-`-x` loại task khỏi task graph cho lần chạy đó. Dùng nó có thể khiến kết quả `build` không còn bao gồm kiểm tra mà nhóm thường mong đợi. Nếu dùng để tạo artifact tạm thời, hãy ghi rõ rằng test chưa chạy và phải có lượt kiểm tra đầy đủ trước khi tích hợp.
+`-x` removes the task from the task graph for that run. Using it can cause the `build` result to no longer include checks the team normally expects. If used to produce a temporary artifact, explicitly note that tests have not run and that a full verification run is required before integration.
 
-### 10.3. Chạy tiếp sau lỗi
+### 10.3. Continuing After Failures
 
-Gradle có tùy chọn:
+Gradle has the option:
 
 ```bash
 ./gradlew build --continue
 ```
 
-Tùy chọn này yêu cầu Gradle tiếp tục chạy những task không phụ thuộc vào task đã thất bại, trong phạm vi có thể. Nó hữu ích để thu thập nhiều lỗi độc lập trong một lượt. Build vẫn được xem là thất bại nếu có task thất bại.
+This option instructs Gradle to keep running tasks that do not depend on failed tasks, where possible. It is useful for collecting multiple independent failures in a single pass. The build is still considered failed if any task fails.
 
-Maven có thể dùng tùy chọn reactor như `-fae` (fail at end) hoặc `-fn` (fail never) trong một số tình huống. Các tùy chọn này thay đổi cách reactor xử lý lỗi giữa các module; cần hiểu rõ báo cáo kết quả và không coi việc lệnh tiếp tục chạy là build thành công.
+Maven can use reactor options such as `-fae` (fail at end) or `-fn` (fail never) in certain situations. These options alter how the reactor handles errors across modules; understand the result reporting clearly and do not treat a continued run as a successful build.
 
-## 11. Chọn mục tiêu cho dự án nhiều module
+## 11. Choosing Targets for Multi-Module Projects
 
-Khi làm việc với module, hãy hiểu dependency direction. Nếu `web` phụ thuộc `service`, còn `service` phụ thuộc `domain`, thay đổi trong `domain` có thể ảnh hưởng tất cả consumer phía trên.
+When working with modules, understand dependency direction. If `web` depends on `service`, and `service` depends on `domain`, changes in `domain` can affect all upstream consumers.
 
-Một sơ đồ đơn giản:
+A simple diagram:
 
 ```mermaid
 flowchart TD
@@ -626,136 +626,136 @@ flowchart TD
     S --> I[integration-tests]
 ```
 
-Nếu sửa một lớp trong `service`, test `service` thường là điểm bắt đầu hợp lý. Nếu sửa API trong `common`, cần kiểm tra `domain`, `service`, `web` và các consumer khác có thể bị ảnh hưởng.
+If editing a class in `service`, testing `service` is usually a reasonable starting point. If editing an API in `common`, check `domain`, `service`, `web`, and other consumers that might be affected.
 
-### 11.1. Chọn module được sửa
+### 11.1. Select the Modified Module
 
-Đầu tiên chạy mục tiêu hẹp ở module trực tiếp bị thay đổi. Điều này giúp phản hồi nhanh và khoanh vùng lỗi.
+First run a narrow target on the directly modified module. This gives fast feedback and isolates errors.
 
-### 11.2. Thêm module phụ thuộc hoặc consumer
+### 11.2. Add Dependent or Consumer Modules
 
-Sau khi module trực tiếp thành công, chạy các module phụ thuộc vào nó. Điều này đặc biệt quan trọng khi thay đổi public API, model dùng chung, cấu hình serialization hoặc dependency version.
+Once the direct module succeeds, run modules that depend on it. This is especially important when changing public APIs, shared models, serialization configuration, or dependency versions.
 
-### 11.3. Chạy mục tiêu toàn reactor hoặc toàn build
+### 11.3. Run Full-Reactor or Full-Build Targets
 
-Trước khi tích hợp, chạy mục tiêu rộng theo quy định nhóm để xác nhận những module không được chạy trong lượt hẹp vẫn hoạt động.
+Before integrating, run the broad target prescribed by the team to confirm that modules skipped during narrow runs still work.
 
-Không nên chỉ build module con nếu nó phụ thuộc artifact nội bộ được cài từ lâu trong local repository. Khi đó máy có thể vô tình dùng phiên bản cũ của module dependency. Maven `-am` hoặc task graph Gradle thường giúp build từ source của các project nội bộ trong cùng build.
+Do not build only a child module if it depends on an internal artifact installed long ago in the local repository. Otherwise, the machine might accidentally use an outdated version of the module dependency. Maven `-am` or Gradle's task graph typically helps build from sources of internal projects within the same build.
 
-## 12. Đọc lệnh trước khi chạy
+## 12. Reading a Command Before Running It
 
-Một lệnh build thường có các thành phần:
+A build command usually has the components:
 
 ```text
-<wrapper hoặc build tool> [project/module selector] [goal/task/target] [options] [properties]
+<wrapper or build tool> [project/module selector] [goal/task/target] [options] [properties]
 ```
 
-Ví dụ Maven:
+Maven example:
 
 ```bash
 ./mvnw -pl service -am verify -DskipTests=false
 ```
 
-Ví dụ Gradle:
+Gradle example:
 
 ```bash
 ./gradlew :service:build --continue --info
 ```
 
-Ví dụ Ant:
+Ant example:
 
 ```bash
 ant -f build.xml package -DreleaseVersion=1.2.0
 ```
 
-Trước khi chạy, hãy xác định:
+Before running, identify:
 
-- wrapper hay bản cài toàn cục được dùng;
-- project/module nào được chọn;
-- mục tiêu chính là phase, task hay target nào;
-- tùy chọn nào thay đổi test, lỗi hoặc phạm vi;
-- lệnh có tạo output cục bộ, cài artifact hoặc publish ra nơi dùng chung không.
+- whether a wrapper or a global installation is being used;
+- which project/module is selected;
+- what the primary phase, task, or target is;
+- which options alter tests, failure handling, or scope;
+- whether the command produces local outputs, installs artifacts, or publishes to shared locations.
 
-Đặc biệt, cần phân biệt `install` với `deploy` trong Maven, `publish` với `build` trong Gradle và target có side effect trong Ant. Một lệnh có thể tạo hoặc cập nhật artifact ở nơi người khác sử dụng.
+In particular, distinguish `install` from `deploy` in Maven, `publish` from `build` in Gradle, and targets with side effects in Ant. A command can create or update artifacts in places used by others.
 
-## 13. Chẩn đoán khi build một phần thành công nhưng build toàn bộ thất bại
+## 13. Diagnosing When a Partial Build Succeeds Yet a Full Build Fails
 
-Tình huống này khá phổ biến và không nhất thiết có nghĩa task đã chạy sai.
+This situation is fairly common and does not necessarily mean a task ran incorrectly.
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 |---|---|---|
-| Compile module thành công nhưng test toàn dự án thất bại | Lỗi nằm ở test hoặc module khác | Xem module và test report đầu tiên thất bại |
-| Test module thành công nhưng verify thất bại | Integration test, plugin verification hoặc packaging có lỗi | Xác định phase/task mới được thêm ở mục tiêu rộng |
-| Module con build được trên máy cá nhân nhưng CI không build được | Máy cá nhân có artifact cũ trong local repository | Dùng reactor/project dependency và kiểm tra clean build |
-| `build` chạy task bất ngờ | Plugin đã nối thêm task vào lifecycle hoặc task graph | Xem `gradle tasks`, `--dry-run`, Maven effective POM hoặc log debug |
-| Clean build thất bại nhưng build thường thành công | Output cũ đang che giấu dependency bị thiếu | Kiểm tra task sinh mã, resource và file được tạo thủ công |
-| Build một module không cập nhật module consumer | Phạm vi build quá hẹp | Mở rộng sang module phụ thuộc hoặc consumer |
-| Build lâu dù chỉ sửa một file | Input khai báo quá rộng, task không incremental hoặc cache không hiệu quả | Xem task thực thi, input/output và báo cáo build |
+| Module compile succeeds but full-project tests fail | Failure lies in tests or another module | Inspect the first failing module and test report |
+| Module tests succeed but verify fails | Integration tests, plugin verification, or packaging failed | Identify phases/tasks newly added by the broader target |
+| Child module builds locally but CI fails | Local machine has stale artifacts in the local repository | Use reactor/project dependencies and verify with a clean build |
+| `build` runs unexpected tasks | Plugins wired extra tasks into the lifecycle or task graph | Check `gradle tasks`, `--dry-run`, Maven effective POM, or debug logs |
+| Clean build fails while normal build succeeds | Stale outputs are hiding a missing dependency | Check code generation tasks, resources, and manually created files |
+| Building one module does not update consumer modules | Build scope is too narrow | Expand to dependent or consumer modules |
+| Build is slow despite editing only one file | Overly broad input declarations, non-incremental tasks, or ineffective cache | Inspect executed tasks, inputs/outputs, and build reports |
 
-Một quy trình chẩn đoán:
+A diagnostic workflow:
 
-1. Ghi lại lệnh chính xác đã chạy và module được chọn.
-2. Xác định task/phase đầu tiên thất bại, không chỉ nhìn thông báo cuối cùng.
-3. So sánh task graph hoặc lifecycle được thực hiện ở lượt hẹp và lượt rộng.
-4. Kiểm tra module dependency và output được chia sẻ giữa các module.
-5. Nếu lỗi chỉ xuất hiện sau clean, tìm file hoặc artifact còn sót từ lần build trước.
-6. Sửa dependency/configuration gốc rồi chạy lại mục tiêu hẹp và mục tiêu rộng phù hợp.
+1. Record the exact command run and selected modules.
+2. Identify the first failing task/phase, not just the final message.
+3. Compare the task graph or lifecycle executed in the narrow run versus the broad run.
+4. Inspect module dependencies and outputs shared across modules.
+5. If the failure only appears after clean, locate leftover files or artifacts from prior runs.
+6. Fix the root dependency/configuration and re-run both the narrow target and the appropriate broad target.
 
-## 14. Một số lệnh tham khảo theo mục đích
+## 14. Reference Commands by Purpose
 
-| Mục đích | Maven | Gradle | Ant |
+| Purpose | Maven | Gradle | Ant |
 |---|---|---|---|
-| Xem thông tin mục tiêu | `mvn help:describe` với plugin/goal cụ thể | `./gradlew tasks` | `ant -p` |
-| Compile mã chính | `mvn compile` | `./gradlew compileJava` | Target compile do dự án định nghĩa |
-| Chạy unit test | `mvn test` | `./gradlew test` | Target test do dự án định nghĩa |
-| Tạo artifact | `mvn package` | `./gradlew assemble` hoặc `jar` | Target package/dist do dự án định nghĩa |
-| Kiểm tra rộng | `mvn verify` | `./gradlew build` hoặc `check` tùy nhu cầu | Target verify/build do dự án định nghĩa |
-| Xóa output cũ | `mvn clean` | `./gradlew clean` | Target clean do dự án định nghĩa |
-| Clean rồi kiểm tra | `mvn clean verify` | `./gradlew clean build` | `ant clean build` nếu target build phụ thuộc đúng |
-| Build module | `mvn -pl module -am verify` | `./gradlew :module:build` | Target hoặc build file con theo cấu hình dự án |
-| Xem dependency | `mvn dependency:tree` | `./gradlew dependencies` | Tùy thư viện/task tích hợp |
+| Inspect target info | `mvn help:describe` for specific plugin/goal | `./gradlew tasks` | `ant -p` |
+| Compile main code | `mvn compile` | `./gradlew compileJava` | Project-defined compile target |
+| Run unit tests | `mvn test` | `./gradlew test` | Project-defined test target |
+| Create artifact | `mvn package` | `./gradlew assemble` or `jar` | Project-defined package/dist target |
+| Broad verification | `mvn verify` | `./gradlew build` or `check` depending on need | Project-defined verify/build target |
+| Delete old outputs | `mvn clean` | `./gradlew clean` | Project-defined clean target |
+| Clean then verify | `mvn clean verify` | `./gradlew clean build` | `ant clean build` if build target depends properly |
+| Build a module | `mvn -pl module -am verify` | `./gradlew :module:build` | Child target or build file per project configuration |
+| Inspect dependencies | `mvn dependency:tree` | `./gradlew dependencies` | Depends on integrated libraries/tasks |
 
-Các lệnh trong bảng là ví dụ phổ biến. Với dự án thực tế, hãy kiểm tra plugin, task, lifecycle binding và quy ước CI của repository.
+Commands in the table are common examples. For an actual project, verify plugins, tasks, lifecycle bindings, and the repository's CI conventions.
 
-## 15. Quy tắc chọn mục tiêu theo mức độ tin cậy cần có
+## 15. Rules for Choosing Targets by Required Confidence Level
 
-Có thể hình dung các mục tiêu theo phạm vi xác nhận:
+Targets can be pictured by confirmation scope:
 
 ```text
 Compile
-  └── Xác nhận mã nguồn có biên dịch được
+  └── Confirms source code compiles
 
 Test
-  └── Chuẩn bị mã và chạy test được cấu hình
+  └── Prepares code and runs configured tests
 
 Package / Assemble
-  └── Tạo artifact từ output đã chuẩn bị
+  └── Produces artifact from prepared outputs
 
 Verify / Check / Build
-  └── Chạy nhiều bước kiểm tra và tạo artifact theo cấu hình
+  └── Runs multiple checks and produces artifacts per configuration
 
 Clean + Verify / Clean + Build
-  └── Tái tạo output từ đầu và chạy phạm vi kiểm tra tương ứng
+  └── Regenerates outputs from scratch and runs corresponding check scope
 
 Install / Publish / Deploy
-  └── Đưa artifact vào repository hoặc đích chia sẻ/triển khai
+  └── Pushes artifact into a repository or sharing/deployment target
 ```
 
-Đây là cách nhìn khái quát, không phải một chuỗi tương đương tuyệt đối giữa các công cụ. Maven `verify` và Gradle `build` có cấu trúc khác nhau; Ant phụ thuộc hoàn toàn vào target do dự án định nghĩa. Hãy xem những task hoặc goal nào được nối vào mục tiêu tổng hợp của project.
+This is a generalized view, not an absolute one-to-one equivalence across tools. Maven `verify` and Gradle `build` have different structures; Ant depends entirely on project-defined targets. Inspect which tasks or goals are wired into the project's aggregate targets.
 
-Một quy tắc thực tế:
+A practical rule of thumb:
 
-- Khi đang sửa mã, chạy mục tiêu hẹp đủ để kiểm tra thay đổi.
-- Khi sửa dependency, plugin, module API hoặc build logic, mở rộng phạm vi đến các consumer liên quan.
-- Trước khi tích hợp, chạy mục tiêu xác minh mà nhóm thống nhất.
-- Trước khi phát hành, dùng pipeline phát hành và kiểm tra rõ các hành động publish/deploy.
-- Khi nghi ngờ output cũ hoặc build không tái lập, chạy clean build.
+- While editing code, run a narrow target sufficient to check the change.
+- When modifying dependencies, plugins, module APIs, or build logic, expand scope to affected consumers.
+- Before integrating, run the verification target agreed upon by the team.
+- Before releasing, use the release pipeline and explicitly verify publish/deploy actions.
+- When suspecting stale outputs or non-reproducible builds, run a clean build.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Quan sát Maven lifecycle
+### Exercise 1 — Observing the Maven Lifecycle
 
-Trong một dự án Maven mẫu, lần lượt chạy:
+In a sample Maven project, sequentially run:
 
 ```bash
 ./mvnw compile
@@ -764,11 +764,11 @@ Trong một dự án Maven mẫu, lần lượt chạy:
 ./mvnw verify
 ```
 
-Ghi lại các plugin goal và phase xuất hiện trong log. Xác định những bước nào được thêm vào khi chuyển từ `compile` sang `test`, từ `test` sang `package`, và từ `package` sang `verify`.
+Record the plugin goals and phases appearing in the logs. Identify which steps are added when moving from `compile` to `test`, from `test` to `package`, and from `package` to `verify`.
 
-### Bài 2 — Quan sát Gradle task graph
+### Exercise 2 — Observing the Gradle Task Graph
 
-Trong dự án Gradle dùng plugin Java, chạy:
+In a Gradle project using the Java plugin, run:
 
 ```bash
 ./gradlew tasks
@@ -776,64 +776,64 @@ Trong dự án Gradle dùng plugin Java, chạy:
 ./gradlew build --dry-run
 ```
 
-So sánh task graph của `test` và `build`. Xác định task nào liên quan đến compile, test, assemble và verification.
+Compare the task graphs of `test` and `build`. Identify which tasks relate to compile, test, assemble, and verification.
 
-### Bài 3 — Build một module có dependency nội bộ
+### Exercise 3 — Building a Module with Internal Dependencies
 
-Trong dự án Maven multi-module, chọn một module phụ thuộc module khác. So sánh:
+In a Maven multi-module project, pick a module that depends on another module. Compare:
 
 ```bash
 ./mvnw -pl service test
 ./mvnw -pl service -am test
 ```
 
-Quan sát reactor project được chọn và giải thích vì sao `-am` có thể cần thiết khi dependency nội bộ chưa được cài vào local repository.
+Observe the selected reactor projects and explain why `-am` can be necessary when the internal dependency has not yet been installed into the local repository.
 
-### Bài 4 — So sánh task path Gradle
+### Exercise 4 — Comparing Gradle Task Paths
 
-Trong dự án Gradle multi-project, chạy:
+In a Gradle multi-project build, run:
 
 ```bash
 ./gradlew :service:test --dry-run
 ./gradlew :service:build --dry-run
 ```
 
-Xem task graph và ghi lại task nào thuộc module `service`, task nào đến từ project dependency và task nào không được gọi.
+Inspect the task graph and record which tasks belong to the `service` module, which tasks come from project dependencies, and which tasks are not invoked.
 
-### Bài 5 — Xác định target Ant
+### Exercise 5 — Identifying Ant Targets
 
-Đọc `build.xml` của một dự án Ant. Tìm default target, target compile, test, package và clean. Vẽ quan hệ `depends`, sau đó dự đoán các target sẽ chạy khi gọi `ant package` trước khi thực thi.
+Read the `build.xml` of an Ant project. Find the default target, compile, test, package, and clean targets. Draw the `depends` relationships, then predict which targets will run when calling `ant package` before executing it.
 
-### Bài 6 — Chọn lệnh theo tình huống
+### Exercise 6 — Choosing Commands by Scenario
 
-Với mỗi tình huống, ghi mục tiêu và phạm vi phù hợp:
+For each scenario, state the appropriate target and scope:
 
-1. Sửa một phương thức trong module service.
-2. Sửa public API trong module common.
-3. Thêm dependency chỉ dùng cho test.
-4. Sửa plugin sinh mã và output của nó được compile.
-5. Chuẩn bị pull request.
-6. Muốn xác nhận build không dựa vào file output cũ.
-7. Muốn publish artifact lên remote repository.
+1. Editing a method in the `service` module.
+2. Editing a public API in the `common` module.
+3. Adding a test-only dependency.
+4. Editing a code-generation plugin whose output is compiled.
+5. Preparing a pull request.
+6. Wanting to verify the build does not rely on stale output files.
+7. Wanting to publish an artifact to a remote repository.
 
-Sau mỗi lựa chọn, giải thích rõ điều gì đã được kiểm tra và điều gì vẫn chưa được xác nhận.
+After each choice, explain clearly what was verified and what still remains unconfirmed.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Build toàn bộ khác build một phần ở mục tiêu và phạm vi như thế nào?
-2. Vì sao gọi một task đơn lẻ có thể làm nhiều task khác chạy?
-3. Maven phase khác plugin goal ở điểm nào?
-4. Gradle task graph được tạo từ những thông tin nào?
-5. Ant target `depends` điều khiển thứ tự thực thi ra sao?
-6. `mvn package` và `mvn verify` khác nhau thế nào?
-7. `mvn install` có tác động gì ngoài việc tạo artifact?
-8. Gradle `assemble`, `check` và `build` có mục đích gì?
-9. Vì sao `compileJava` thành công chưa chứng minh ứng dụng đã được kiểm thử?
-10. Maven `-pl` và `-am` giúp giới hạn reactor build như thế nào?
-11. Gradle project path như `:service:test` có ý nghĩa gì?
-12. Khi nào nên dùng clean build thay vì build incremental?
-13. Vì sao không nên bỏ qua test trong lượt kiểm tra trước khi tích hợp?
-14. Làm thế nào xác định task bất ngờ được kéo vào build graph?
-15. Vì sao build một module có thể bỏ sót lỗi ở module consumer?
+1. How does a full build differ from a partial build in target and scope?
+2. Why can invoking a single task cause many other tasks to run?
+3. How does a Maven phase differ from a plugin goal?
+4. From what information is a Gradle task graph constructed?
+5. How does Ant target `depends` control execution order?
+6. How do `mvn package` and `mvn verify` differ?
+7. What effect does `mvn install` have beyond creating an artifact?
+8. What are the purposes of Gradle `assemble`, `check`, and `build`?
+9. Why does `compileJava` succeeding not prove that the application has been tested?
+10. How do Maven `-pl` and `-am` help narrow a reactor build?
+11. What does a Gradle project path such as `:service:test` mean?
+12. When should a clean build be used instead of an incremental build?
+13. Why should tests not be skipped in verification runs prior to integration?
+14. How can you identify an unexpected task pulled into the build graph?
+15. Why can building a single module miss errors in consumer modules?
 
-Khi trả lời được các câu hỏi này, bạn có thể chọn mục tiêu build theo loại thay đổi và mức độ xác nhận cần có. Hãy bắt đầu với phạm vi hẹp trong lúc phát triển, giữ nguyên các dependency cần thiết, rồi mở rộng sang build toàn bộ và clean build ở những mốc kiểm tra phù hợp. Điều đó giúp quy trình phát triển nhanh mà vẫn duy trì độ tin cậy của artifact trước khi tích hợp hoặc phát hành.
+When you can answer these questions, you can select build targets according to the change type and required confidence level. Start with a narrow scope during development, keep necessary dependencies intact, and expand to full builds and clean builds at appropriate verification milestones. Doing so keeps the development workflow fast while maintaining artifact reliability before integration or release.

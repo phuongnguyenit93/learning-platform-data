@@ -1,14 +1,14 @@
-# Giải nén, kiểm tra nội dung và bảo vệ vị trí đích khi giải nén
+# Extracting, Inspecting Contents, and Protecting the Target Location During Extraction
 
-Trong Apache Ant, task `<unzip>` giải nén các mục trong một tệp ZIP vào một thư mục trên hệ thống tệp. Đây là bước thường gặp khi chuẩn bị thư viện, giải nén artifact, đưa tài nguyên vào thư mục staging hoặc tạo dữ liệu cho bước build tiếp theo.
+In Apache Ant, the `<unzip>` task extracts entries from a ZIP file into a directory on the filesystem. This is a common step when preparing libraries, unpacking artifacts, staging resources, or generating inputs for subsequent build steps.
 
-Giải nén có vẻ đơn giản: chỉ cần chỉ định tệp ZIP và thư mục đích. Tuy nhiên, một archive có thể chứa hàng trăm mục, tên đường dẫn lồng nhau, tệp trùng tên, đường dẫn tuyệt đối hoặc đường dẫn được tạo có chủ đích để ghi ra ngoài thư mục đích. Vì vậy, một buildfile an toàn cần kiểm soát nguồn archive, tập mục được lấy ra, chính sách ghi đè, thư mục staging và kết quả sau giải nén.
+Extraction looks simple: specify a ZIP file and a destination directory. However, an archive can contain hundreds of entries, nested paths, identically named files, absolute paths, or crafted paths designed to write outside the destination directory. A safe buildfile must therefore control the archive source, the subset of entries extracted, the overwrite policy, the staging directory, and the post-extraction result.
 
-## 1. Task unzip và expand
+## 1. The `unzip` and `expand` Tasks
 
-Ant cung cấp task `<unzip>` để giải nén ZIP. `<expand>` là tên task tương đương cho thao tác mở rộng archive; trong buildfile, `<unzip>` thường dễ đọc hơn khi nguồn là tệp ZIP.
+Ant provides the `<unzip>` task to extract ZIP files. `<expand>` is an equivalent task alias for archive expansion; in buildfiles, `<unzip>` is usually more readable when the source is a ZIP file.
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```xml
 <target name="extract-library">
@@ -20,20 +20,20 @@ Cú pháp cơ bản:
 </target>
 ```
 
-Hai thuộc tính chính:
+Two primary attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `src` | Tệp ZIP cần giải nén |
-| `dest` | Thư mục gốc nhận các mục được giải nén |
+| `src` | ZIP file to extract |
+| `dest` | Root directory receiving the extracted entries |
 
-Nếu archive chứa `lib/core.jar`, Ant ghi mục đó thành `build/dependencies/lib/core.jar`. Đường dẫn bên trong archive được giữ tương đối với `dest`.
+If the archive contains `lib/core.jar`, Ant writes that entry to `build/dependencies/lib/core.jar`. Paths inside the archive are preserved relative to `dest`.
 
-Task giải nén không tự quyết định thư viện có an toàn hoặc phù hợp với dự án hay không. Buildfile phải xác định archive nào được phép dùng, mục nào được trích xuất và những gì cần có sau thao tác.
+The extraction task does not automatically decide whether a library is safe or suitable for the project. The buildfile must specify which archives are allowed, which entries are extracted, and what must exist afterward.
 
-## 2. Hiểu đường dẫn bên trong archive
+## 2. Understanding Paths Inside an Archive
 
-Một ZIP lưu các mục với tên đường dẫn tương đối, thường dùng dấu `/` để phân cấp thư mục. Ví dụ:
+A ZIP stores entries with relative path names, typically using `/` for directory hierarchy. Example:
 
 ```text
 library.zip
@@ -45,7 +45,7 @@ library.zip
     └── defaults.properties
 ```
 
-Khi giải nén vào `build/dependencies`, cây kết quả tương ứng là:
+When extracted into `build/dependencies`, the resulting tree is:
 
 ```text
 build/dependencies/
@@ -57,13 +57,13 @@ build/dependencies/
     └── defaults.properties
 ```
 
-Thư mục `dest` là gốc đích. Các đường dẫn trong archive được nối vào gốc này theo cấu trúc tương đối. Vì vậy, cần kiểm tra xem archive có chứa thêm một cấp thư mục ngoài dự kiến hay không. Chẳng hạn, archive có thể chứa `library-2.0/lib/core.jar`; khi đó kết quả sẽ nằm dưới `dest/library-2.0/` thay vì trực tiếp dưới `dest/lib/`.
+The `dest` directory is the destination root. Paths in the archive are appended to this root preserving relative structure. Therefore, verify whether the archive includes an unexpected top-level directory. For example, an archive might contain `library-2.0/lib/core.jar`; in that case, output lands under `dest/library-2.0/` rather than directly under `dest/lib/`.
 
-Đừng suy đoán cấu trúc archive chỉ từ tên tệp ZIP. Một archive tên `library.zip` không đảm bảo bên trong có thư mục `lib`; hãy xác định các đường dẫn mà buildfile mong đợi và kiểm tra chúng sau khi giải nén.
+Do not guess archive structure solely from the ZIP filename. An archive named `library.zip` is not guaranteed to contain a `lib` folder; define the paths the buildfile expects and verify them after extraction.
 
-## 3. Chỉ giải nén những mục cần thiết
+## 3. Extracting Only Required Entries
 
-Task `<unzip>` hỗ trợ các mẫu chọn tệp thông qua `patternset`. Điều này giúp chỉ lấy những phần cần thiết của archive, ví dụ chỉ JAR và tệp cấu hình:
+The `<unzip>` task supports file selection patterns via `patternset`. This lets you extract only necessary parts of an archive, such as JARs and configuration files:
 
 ```xml
 <unzip src="downloads/application.zip" dest="build/application">
@@ -76,21 +76,21 @@ Task `<unzip>` hỗ trợ các mẫu chọn tệp thông qua `patternset`. Đi�
 </unzip>
 ```
 
-Các mẫu được so khớp với tên mục bên trong archive:
+Patterns are matched against entry names inside the archive:
 
-- `lib/**/*.jar` chọn các JAR nằm dưới nhánh `lib`.
-- `config/**/*.properties` chọn các tệp properties trong nhánh cấu hình.
-- `**/samples/**` và `**/private/**` loại các nhánh không cần lấy.
+- `lib/**/*.jar` selects JARs under the `lib` branch.
+- `config/**/*.properties` selects properties files in the config branch.
+- `**/samples/**` and `**/private/**` exclude unneeded branches.
 
-Có thể dùng nhiều phần tử `include` và `exclude`. Nhiều mẫu include tạo tập ứng viên; các mẫu exclude loại những mục khớp khỏi kết quả. Mẫu `*` khớp trong một thành phần đường dẫn, còn `**` có thể đi qua nhiều cấp.
+Multiple `include` and `exclude` elements can be used. Include patterns form the candidate set; exclude patterns filter matching entries out of the result. `*` matches within a single path segment, whereas `**` spans multiple directory levels.
 
-Nếu chỉ cần một vài tệp đã biết, hãy chọn đúng đường dẫn cụ thể. Lọc theo mẫu giúp giảm lượng dữ liệu được ghi ra và hạn chế nguy cơ đưa các tài liệu không cần thiết vào thư mục đích. Tuy nhiên, patternset chỉ là bộ lọc nội dung; nó không thay thế các biện pháp bảo vệ đường dẫn đích khi xử lý archive không đáng tin cậy.
+If you need only a few known files, select their exact paths. Pattern filtering reduces the volume of written data and limits the risk of introducing unnecessary files into the target directory. However, `patternset` is only a content filter; it does not replace destination-path protections when handling untrusted archives.
 
-## 4. Kiểm soát ghi đè bằng overwrite
+## 4. Controlling Overwrites with `overwrite`
 
-Khi giải nén vào một thư mục đã có dữ liệu, một mục trong archive có thể trùng đường dẫn với tệp hiện có. Thuộc tính `overwrite` điều khiển việc ghi lại tệp đích đã tồn tại.
+When extracting into a directory that already contains files, an archive entry may collide with an existing file's path. The `overwrite` attribute controls whether existing destination files are overwritten.
 
-Ví dụ cho phép thay thế tệp đích:
+Example allowing destination files to be replaced:
 
 ```xml
 <unzip
@@ -99,7 +99,7 @@ Ví dụ cho phép thay thế tệp đích:
     overwrite="true" />
 ```
 
-Ví dụ không yêu cầu ghi đè vô điều kiện:
+Example avoiding unconditional overwrites:
 
 ```xml
 <unzip
@@ -108,13 +108,13 @@ Ví dụ không yêu cầu ghi đè vô điều kiện:
     overwrite="false" />
 ```
 
-Khi cần hành vi có thể dự đoán giữa các môi trường, hãy đặt `overwrite` tường minh thay vì dựa vào giá trị mặc định của phiên bản Ant. `overwrite="true"` cho phép thay thế tệp trùng tên ở đích. Khi không bật overwrite, Ant áp dụng quy tắc cập nhật của task và timestamp để quyết định có ghi lại tệp hiện có hay không.
+When predictable behavior across environments is required, set `overwrite` explicitly instead of relying on an Ant version's default. `overwrite="true"` allows replacing identically named files at the destination. When overwrite is disabled, Ant applies task update rules and timestamps to decide whether to rewrite existing files.
 
-Không dùng `overwrite="true"` để giải quyết mọi xung đột một cách máy móc. Nếu thư mục đích có dữ liệu do người dùng tạo hoặc artifact từ một lần phát hành trước, ghi đè có thể làm mất nội dung. Một thư mục staging mới cho mỗi lần build thường dễ kiểm soát hơn việc giải nén trực tiếp vào thư mục đang được sử dụng.
+Do not set `overwrite="true"` mechanically to solve every conflict. If the destination directory holds user-created data or artifacts from a prior release, overwriting can destroy content. Using a fresh staging directory per build is generally easier to control than extracting directly into an active working directory.
 
-## 5. Bảo toàn thời gian sửa đổi
+## 5. Preserving Modification Times
 
-Thuộc tính `preservelastmodified` điều khiển việc giữ thời gian sửa đổi của mục archive khi ghi ra hệ thống tệp:
+The `preservelastmodified` attribute controls whether entry modification timestamps from the archive are preserved when writing to the filesystem:
 
 ```xml
 <unzip
@@ -123,13 +123,13 @@ Thuộc tính `preservelastmodified` điều khiển việc giữ thời gian s�
     preservelastmodified="true" />
 ```
 
-Giữ timestamp có thể hữu ích nếu các bước sau dựa trên thời gian sửa đổi để quyết định có xử lý lại tệp hay không. Nếu không có yêu cầu cụ thể, hãy dùng chính sách mặc định của task hoặc cấu hình rõ theo quy trình build.
+Preserving timestamps can be useful if subsequent steps rely on modification times to decide whether to reprocess files. If there is no specific requirement, use the task default or configure explicitly per the build workflow.
 
-Timestamp không chứng minh nội dung đã đúng hoặc đáng tin cậy. Khi cần xác nhận archive là bản phát hành được mong đợi, hãy kiểm tra checksum hoặc chữ ký số từ nguồn phân phối đáng tin cậy trước khi giải nén.
+Timestamps do not prove content accuracy or trustworthiness. When verifying that an archive is the expected release, check its checksum or digital signature from a trusted distribution channel before extracting.
 
-## 6. Kiểm tra nội dung sau khi giải nén
+## 6. Inspecting Contents After Extraction
 
-Sau khi giải nén, nên xác nhận các tệp hoặc thư mục mà bước build tiếp theo cần dùng đã xuất hiện. Ant có task `available` để kiểm tra file hoặc thư mục và thiết lập property nếu mục đó tồn tại.
+After extracting, verify that the files or directories required by subsequent build steps actually appeared. Ant provides the `available` task to check for a file or directory and set a property if it exists.
 
 ```xml
 <target name="extract-and-check">
@@ -160,13 +160,13 @@ Sau khi giải nén, nên xác nhận các tệp hoặc thư mục mà bước b
 </target>
 ```
 
-Target này xác nhận hai tệp bắt buộc có mặt. Nếu một trong hai thiếu, task `fail` làm build dừng với thông báo cụ thể, tránh để bước biên dịch hoặc chạy ứng dụng thất bại muộn hơn với lỗi khó hiểu.
+This target confirms two mandatory files are present. If either is missing, `fail` stops the build with a clear message, preventing compilation or runtime steps from failing later with obscure errors.
 
-Có thể kiểm tra thư mục bằng `type="dir"`, hoặc kiểm tra một tệp marker mà archive phải cung cấp. Nếu chỉ cần biết một đường dẫn có tồn tại, `available` là cách đơn giản và dễ đọc.
+You can check directories using `type="dir"`, or check a marker file that the archive must supply. When you only need to know whether a path exists, `available` is simple and readable.
 
-### Kiểm tra số lượng mục
+### Checking Entry Counts
 
-Nếu cần bảo đảm một tập tệp không rỗng, có thể dùng resource collection và task `resourcecount` sau khi giải nén:
+To ensure a file set is non-empty, you can use a resource collection and the `resourcecount` task after extraction:
 
 ```xml
 <resourcecount property="extracted.jar.count">
@@ -176,7 +176,7 @@ Nếu cần bảo đảm một tập tệp không rỗng, có thể dùng resour
 </resourcecount>
 ```
 
-`resourcecount` tạo property chứa số lượng tài nguyên phù hợp. Vì `unless` chỉ kiểm tra property có tồn tại, không thể dùng trực tiếp `unless="extracted.jar.count"` để chứng minh số lượng lớn hơn 0. Nếu cần kiểm tra giá trị số, hãy dùng điều kiện `condition` với phép so sánh:
+`resourcecount` creates a property holding the count of matching resources. Because `unless` only tests whether a property exists, you cannot use `unless="extracted.jar.count"` directly to prove the count is greater than 0. To check numeric values, use `<condition>` with a comparison:
 
 ```xml
 <condition property="has.library.jars">
@@ -190,20 +190,20 @@ Nếu cần bảo đảm một tập tệp không rỗng, có thể dùng resour
     message="Archive did not provide any library JARs." />
 ```
 
-Ở đây `condition` thiết lập `has.library.jars` chỉ khi số lượng khác 0. Đây là ví dụ về khác biệt giữa kiểm tra property tồn tại và kiểm tra giá trị property trong Ant.
+Here, `condition` sets `has.library.jars` only when the count is non-zero. This illustrates the distinction between checking property existence and checking property value in Ant.
 
-## 7. Dùng thư mục staging để bảo vệ vị trí đích
+## 7. Using a Staging Directory to Protect Target Locations
 
-Không nên giải nén trực tiếp một archive mới tải về vào thư mục source, thư mục phát hành đang hoạt động hoặc thư mục dùng chung của nhiều tiến trình. Một archive lỗi hoặc không đúng cấu trúc có thể để lại các tệp một phần, ghi đè nội dung hiện có hoặc khiến các bước sau đọc dữ liệu chưa được xác minh.
+Do not extract newly downloaded archives directly into source directories, active release directories, or directories shared by multiple processes. A malformed or badly structured archive can leave partial files, overwrite existing content, or expose unverified data to downstream steps.
 
-Một quy trình an toàn hơn là:
+A safer workflow is:
 
-1. Tạo một thư mục staging riêng nằm bên dưới thư mục build do dự án kiểm soát.
-2. Giải nén archive vào staging.
-3. Kiểm tra các đường dẫn và nội dung bắt buộc.
-4. Chỉ sau khi kiểm tra thành công mới đưa các tệp đã chọn sang vị trí đích cuối.
+1. Create a dedicated staging directory under a project-controlled build directory.
+2. Extract the archive into staging.
+3. Verify required paths and contents.
+4. Only after verification succeeds, move or copy selected files to the final target location.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="archive.file" value="downloads/sdk.zip" />
@@ -237,38 +237,38 @@ Ví dụ:
 </target>
 ```
 
-`stage.dir` là thư mục tạm do build quản lý; `install.dir` chỉ nhận dữ liệu sau khi kiểm tra thành công. Trong ví dụ, `delete` chỉ nhắm tới staging path được cấu hình riêng. Không đặt `stage.dir` trùng với thư mục source hoặc thư mục đích chứa dữ liệu cần giữ.
+`stage.dir` is a temporary build-managed directory; `install.dir` receives data only after verification passes. In this example, `delete` targets only the dedicated staging path. Never set `stage.dir` to a source directory or a target directory containing data that must be preserved.
 
-Nếu cần thay thế toàn bộ một bản cài đặt đang hoạt động, hãy thiết kế bước chuyển đổi riêng: chuẩn bị và kiểm tra đầy đủ bản mới, lưu hoặc giữ khả năng khôi phục bản cũ, rồi mới chuyển vị trí sử dụng. Một chuỗi `delete` rồi `move` không tự tạo ra giao dịch nguyên tử; nếu bước move thất bại sau khi xóa, bản cũ có thể đã mất.
+If replacing an entire active installation, design a separate switchover step: prepare and thoroughly verify the new version, preserve or maintain rollback capability for the old version, and only then switch the active location. A `delete` followed by `move` does not provide an atomic transaction; if the move fails after deletion, the old version may be lost.
 
-## 8. Bảo vệ đường dẫn đích trước Zip Slip
+## 8. Protecting Destination Paths Against Zip Slip
 
-Một archive không đáng tin cậy có thể chứa tên mục như:
+An untrusted archive may contain entry names such as:
 
 ```text
 ../../outside.txt
 ```
 
-Nếu một công cụ nối tên này vào thư mục đích mà không kiểm tra đường dẫn chuẩn hóa, mục giải nén có thể thoát khỏi `dest`. Lỗ hổng kiểu này thường được gọi là *Zip Slip* hoặc path traversal trong archive.
+If a tool concatenates this name onto the destination directory without validating the normalized path, the extracted entry can escape `dest`. This vulnerability is commonly known as *Zip Slip* or archive path traversal.
 
-Khi giải nén archive không đáng tin cậy:
+When extracting untrusted archives:
 
-- Dùng phiên bản Apache Ant còn được hỗ trợ và có biện pháp bảo vệ đường dẫn giải nén. Các bản Ant hiện đại có kiểm tra để ngăn mục archive thoát khỏi thư mục đích; hành vi và thuộc tính liên quan phụ thuộc phiên bản.
-- Nếu phiên bản Ant cung cấp thuộc tính `allowFilesToEscapeDest`, giữ giá trị an toàn mặc định là `false`; không bật nó cho archive bên ngoài.
-- Không giải nén archive không rõ nguồn gốc bằng một phiên bản Ant cũ chưa có bản vá bảo mật.
-- Giải nén vào staging riêng, không đặt `dest` ở gốc repository, thư mục home hoặc thư mục triển khai đang hoạt động.
-- Không coi `patternset` là biện pháp bảo vệ duy nhất. Bộ lọc tên tệp không thay thế kiểm tra canonical path.
-- Sau khi giải nén, chỉ chuyển các tệp đã xác minh vào vị trí cuối cùng.
+- Use a supported version of Apache Ant with extraction path protections. Modern Ant versions enforce checks preventing archive entries from escaping the destination directory; exact behavior and attributes depend on the version.
+- If your Ant version provides the `allowFilesToEscapeDest` attribute, keep its safe default of `false`; never enable it for external archives.
+- Do not extract archives of unknown origin using outdated Ant versions lacking security patches.
+- Extract into an isolated staging directory; do not set `dest` to the repository root, home directory, or live deployment directory.
+- Do not rely on `patternset` as the sole protection. Filename filtering does not replace canonical path checks.
+- After extraction, move only verified files to the final location.
 
-Một số archive cũ có thể lưu đường dẫn tuyệt đối hoặc ký hiệu ổ đĩa. Ant có các tùy chọn tương thích như `stripAbsolutePathSpec` trong những phiên bản hỗ trợ, nhưng việc loại bỏ phần đường dẫn tuyệt đối không thay thế kiểm tra traversal như `../`. Hãy đọc tài liệu đúng phiên bản Ant trước khi thay đổi các tùy chọn xử lý đường dẫn; không bật tùy chọn cho phép ghi ra ngoài thư mục đích để khắc phục lỗi archive.
+Some legacy archives may store absolute paths or drive letters. Ant provides compatibility options such as `stripAbsolutePathSpec` in supported versions, though stripping absolute prefixes does not replace traversal checks like `../`. Read documentation for your exact Ant version before altering path-handling options; never enable options allowing writes outside the destination directory to work around archive errors.
 
-Nếu ứng dụng tự viết logic giải nén bằng Java thay vì dùng task Ant, phải tự chuẩn hóa từng entry path, resolve nó dưới thư mục đích và xác nhận đường dẫn kết quả vẫn nằm bên trong thư mục đích trước khi ghi. Kiểm tra chuỗi đầu vào bằng cách tìm `..` là chưa đủ vì còn có dấu phân cách, đường dẫn tuyệt đối, encoding và khác biệt hệ điều hành.
+If an application writes its own Java extraction logic instead of using Ant tasks, it must normalize each entry path, resolve it under the destination directory, and verify that the resulting canonical path stays inside the destination directory before writing. Simply scanning input strings for `..` is insufficient due to separators, absolute paths, encodings, and OS differences.
 
-## 9. Kiểm tra nguồn archive trước khi giải nén
+## 9. Verifying Archive Sources Before Extraction
 
-An toàn của thao tác giải nén bắt đầu từ nguồn archive. Với artifact tải từ mạng hoặc nhận từ bên ngoài, nên xác minh nguồn và tính toàn vẹn trước khi gọi `<unzip>`.
+Extraction safety begins with the archive source. For artifacts downloaded over a network or received externally, verify origin and integrity before calling `<unzip>`.
 
-Một cách phổ biến là so sánh SHA-256 với giá trị checksum lấy từ kênh phân phối đáng tin cậy:
+A common approach is comparing SHA-256 against a checksum obtained from a trusted distribution channel:
 
 ```xml
 <checksum
@@ -279,15 +279,15 @@ Một cách phổ biến là so sánh SHA-256 với giá trị checksum lấy t�
 <echo message="SDK archive SHA-256: ${sdk.archive.sha256}" />
 ```
 
-Task `checksum` tính digest của tệp. Để xác minh, cần so sánh digest đó với giá trị kỳ vọng được cung cấp qua kênh đáng tin cậy; chỉ tính checksum rồi in ra không chứng minh archive hợp lệ.
+The `checksum` task computes the file's digest. To verify, compare that digest against an expected value delivered via a trusted channel; merely computing and printing the checksum does not prove the archive is valid.
 
-Ví dụ nếu giá trị kỳ vọng được truyền từ command line hoặc cấu hình CI:
+For example, when the expected value is supplied via command line or CI configuration:
 
 ```xml
 <condition property="sdk.archive.valid">
     <equals
         arg1="${sdk.archive.sha256}"
-        arg2="${sdk.expected.sha256}"
+        arg2="${expected.sha256}"
         casesensitive="false" />
 </condition>
 
@@ -296,11 +296,11 @@ Ví dụ nếu giá trị kỳ vọng được truyền từ command line hoặc
     message="SDK archive checksum does not match the expected value." />
 ```
 
-Đặt bước xác minh này trước target giải nén. Với artifact có chữ ký số, xác minh chữ ký và danh tính nhà phát hành còn cung cấp bằng chứng về nguồn phát hành, trong khi checksum đơn lẻ chỉ xác nhận nội dung khớp với digest kỳ vọng.
+Place this verification step before the extraction target. For digitally signed artifacts, verifying the signature and publisher identity also provides proof of origin, whereas a standalone checksum only confirms contents match the expected digest.
 
-## 10. Giữ cấu trúc đích và tránh giải nén lồng nhiều cấp
+## 10. Preserving Target Layout and Avoiding Nested Multi-Level Extraction
 
-Một lỗi phổ biến là archive đã có thư mục gốc nhưng buildfile lại tạo thêm một thư mục cùng tên ở đích:
+A common mistake occurs when the archive already contains a root folder while the buildfile creates another folder of the same name at the destination:
 
 ```text
 archive.zip
@@ -309,20 +309,20 @@ archive.zip
     └── lib/
 ```
 
-Nếu giải nén vào `build/sdk-4.0`, kết quả sẽ là:
+If extracted into `build/sdk-4.0`, the result becomes:
 
 ```text
 build/sdk-4.0/sdk-4.0/bin/
 build/sdk-4.0/sdk-4.0/lib/
 ```
 
-Điều này có thể khiến target sau tìm `build/sdk-4.0/bin` nhưng không thấy. Hãy xác định trước archive chứa thư mục gốc hay các mục trực tiếp. Chọn `dest` phù hợp với cấu trúc đó, hoặc dùng pattern/mapper được task hỗ trợ để lấy đúng nhánh.
+This can cause downstream targets looking for `build/sdk-4.0/bin` to fail. Check beforehand whether the archive has a wrapping root directory or direct entries. Choose `dest` matching that structure, or use task-supported patterns/mappers to pull the proper branch.
 
-Không nên sửa cấu trúc archive bằng cách di chuyển thủ công toàn bộ thư mục con nếu chưa xác nhận nó là thư mục gốc duy nhất. Archive có thể chứa nhiều nhánh hợp lệ khác nhau; một thao tác move quá rộng có thể làm mất cấu trúc mong muốn.
+Do not attempt to fix archive structure by manually moving whole subdirectories unless you have confirmed it is the sole root folder. An archive may hold multiple valid branches; an overly broad move can destroy the desired structure.
 
-## 11. Ví dụ buildfile hoàn chỉnh
+## 11. Complete Buildfile Example
 
-Ví dụ sau mô phỏng việc cài một gói công cụ từ ZIP. Buildfile tính checksum, xác minh digest, giải nén vào staging, kiểm tra hai tệp bắt buộc rồi mới sao chép sang thư mục cài đặt của build.
+The following example simulates installing a toolkit package from a ZIP. The buildfile computes the checksum, verifies the digest, extracts into staging, validates two mandatory files, and only then copies to the build's installation directory.
 
 ```xml
 <project name="safe-unpack" default="install-package">
@@ -331,7 +331,7 @@ Ví dụ sau mô phỏng việc cài một gói công cụ từ ZIP. Buildfile t
     <property name="stage.dir" value="build/staging/toolkit" />
     <property name="install.dir" value="build/tools/toolkit" />
 
-    <!-- Giá trị này cần được cung cấp từ nguồn phân phối đáng tin cậy. -->
+    <!-- This value must be supplied from a trusted distribution source. -->
     <property name="expected.sha256" value="replace-with-published-digest" />
 
     <target name="verify-archive">
@@ -398,46 +398,46 @@ Ví dụ sau mô phỏng việc cài một gói công cụ từ ZIP. Buildfile t
 </project>
 ```
 
-Giá trị `expected.sha256` trong ví dụ chỉ là chỗ giữ chỗ; phải được thay bằng digest thực tế do nhà phát hành cung cấp qua kênh đáng tin cậy. Buildfile không được coi chuỗi giữ chỗ đó là một checksum hợp lệ.
+The `expected.sha256` value in the example is only a placeholder; it must be replaced with the actual digest provided by the publisher over a trusted channel. The buildfile must never treat that placeholder string as a valid checksum.
 
-Các target được thực hiện theo thứ tự:
+Targets execute in sequence:
 
-1. `verify-archive` tính SHA-256 và dừng build nếu digest không khớp.
-2. `stage-package` tạo staging directory mới rồi giải nén các nhánh được chọn.
-3. `available` xác nhận các JAR bắt buộc có mặt.
-4. `fail` dừng build nếu archive thiếu thành phần cần thiết.
-5. `install-package` chỉ sao chép dữ liệu sau khi staging hoàn tất và kiểm tra thành công.
+1. `verify-archive` computes SHA-256 and fails the build on mismatch.
+2. `stage-package` creates a fresh staging directory and extracts the selected branches.
+3. `available` verifies required JARs are present.
+4. `fail` halts the build if required components are missing from the archive.
+5. `install-package` copies data only after staging completes and verification succeeds.
 
-Ví dụ này không thay thế việc dùng phiên bản Ant có bản vá bảo mật khi giải nén archive không đáng tin cậy. Nó bổ sung kiểm tra nguồn, giới hạn nội dung và xác nhận cấu trúc đầu ra để tránh đưa một gói thiếu hoặc sai phiên bản vào bước tiếp theo.
+This example does not replace using a patched Ant version when extracting untrusted archives. It adds source verification, content restriction, and output layout checks to avoid passing an incomplete or wrong-version package downstream.
 
-## 12. Lỗi thường gặp khi giải nén
+## 12. Common Extraction Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Không tìm thấy tệp sau khi giải nén | Archive có thêm một thư mục gốc hoặc cấu trúc khác dự kiến | Kiểm tra tên entry và điều chỉnh đường dẫn kiểm tra/`dest` |
-| Tệp cũ vẫn còn ở đích | Chính sách overwrite hoặc timestamp khiến mục hiện có không được thay thế | Đặt `overwrite` rõ ràng hoặc dùng staging directory mới |
-| Tệp ngoài phạm vi mong muốn xuất hiện | Patternset quá rộng hoặc archive chứa thêm nhánh | Thu hẹp include/exclude và kiểm tra cấu trúc archive |
-| Build tiếp tục dù archive thiếu tệp cần thiết | Chưa có bước kiểm tra đầu ra bắt buộc | Dùng `available` kết hợp `fail` trước target tiếp theo |
-| Kết quả cài đặt có dữ liệu từ lần trước | Giải nén nhiều lần vào cùng thư mục mà không làm sạch staging | Dùng staging riêng và tạo lại staging trước mỗi lần giải nén |
-| Có nguy cơ ghi ra ngoài thư mục đích | Archive chứa đường dẫn traversal hoặc Ant quá cũ | Cập nhật Ant, giữ bảo vệ escape mặc định và giải nén trong staging |
-| Build mất dữ liệu đích khi cập nhật thất bại | Xóa bản cũ trước khi xác minh bản mới | Chuẩn bị và kiểm tra bản mới trước; giữ bản cũ cho tới khi chuyển đổi thành công |
-| Không xác minh được archive | Chỉ tính checksum nhưng không so sánh với giá trị đáng tin cậy | So sánh digest với giá trị công bố độc lập hoặc xác minh chữ ký |
-| Tệp đích có timestamp không như nguồn | Không bật bảo toàn timestamp hoặc filesystem làm tròn thời gian | Dùng `preservelastmodified` nếu cần và không dựa timestamp làm bằng chứng nội dung |
+| Files not found after extraction | Archive has an extra root folder or unexpected layout | Check entry names and adjust verification paths/`dest` |
+| Stale files remain at destination | Overwrite policy or timestamps skipped existing files | Set `overwrite` explicitly or use a fresh staging directory |
+| Unwanted files appear | Patternset too broad or archive contains extra branches | Tighten includes/excludes and inspect archive layout |
+| Build continues despite missing required files | Missing mandatory output validation step | Use `available` combined with `fail` before next target |
+| Install target mixes data from prior runs | Extracted repeatedly into same directory without cleaning staging | Use dedicated staging and recreate it before each extraction |
+| Risk of writing outside target directory | Archive contains traversal paths or Ant is outdated | Update Ant, retain default escape protections, and extract in staging |
+| Build loses target data on failed update | Deleted old version before verifying new version | Prepare and verify new version first; keep old version until switchover succeeds |
+| Cannot verify archive authenticity | Computed checksum without comparing to trusted value | Compare digest against independently published value or verify signature |
+| Target files have unexpected timestamps | Timestamp preservation off or filesystem rounding | Use `preservelastmodified` if needed and do not rely on timestamps as proof of content |
 
-Khi điều tra lỗi, hãy xác định archive nguồn, đường dẫn entry, thư mục đích thực tế, chính sách overwrite và các bước xác minh sau giải nén. Nếu nghi ngờ path traversal, không tiếp tục thử trên thư mục chứa dữ liệu quan trọng; dùng staging cô lập và phiên bản Ant đã được cập nhật.
+When investigating failures, inspect the source archive, entry paths, actual destination directory, overwrite policy, and post-extraction verification steps. If path traversal is suspected, stop testing on directories containing important data; use isolated staging and an up-to-date Ant version.
 
-## 13. Quy trình giải nén có kiểm soát trong Ant
+## 13. Controlled Extraction Workflow in Ant
 
-Khi thêm bước giải nén vào buildfile, có thể thực hiện theo trình tự sau:
+When adding an extraction step to a buildfile, follow this sequence:
 
-1. Xác định nguồn ZIP và xác minh nguồn phân phối.
-2. Kiểm tra checksum hoặc chữ ký nếu archive đến từ bên ngoài.
-3. Dùng phiên bản Ant được duy trì và có bảo vệ chống mục archive thoát khỏi `dest`.
-4. Chọn thư mục staging riêng nằm trong vùng build do dự án kiểm soát.
-5. Dùng `patternset` để chỉ lấy những nhánh và phần mở rộng cần thiết.
-6. Đặt `overwrite` và `preservelastmodified` theo chính sách rõ ràng.
-7. Kiểm tra các tệp, thư mục hoặc số lượng tài nguyên bắt buộc sau khi giải nén.
-8. Chỉ chuyển hoặc sao chép nội dung đã xác minh sang vị trí cuối cùng.
-9. Giữ khả năng khôi phục bản cũ nếu bước cài đặt thay thế một thư mục đang được sử dụng.
+1. Identify the ZIP source and verify its distribution origin.
+2. Verify checksum or signature if the archive comes from an external source.
+3. Use a maintained Ant version with protections preventing entries from escaping `dest`.
+4. Choose a dedicated staging directory inside a project-controlled build area.
+5. Use `patternset` to extract only required branches and file extensions.
+6. Configure `overwrite` and `preservelastmodified` with an explicit policy.
+7. Verify mandatory files, directories, or resource counts after extraction.
+8. Move or copy only verified contents to the final destination.
+9. Preserve rollback capability for old contents if installation replaces an active directory.
 
-`<unzip>` thực hiện việc giải nén; `patternset` giới hạn mục được lấy; `overwrite` và `preservelastmodified` điều khiển cách ghi kết quả. Việc dùng staging, xác minh archive và kiểm tra đầu ra giúp bảo vệ thư mục đích khỏi dữ liệu thiếu, xung đột tên và các đường dẫn độc hại trong archive.
+`<unzip>` performs extraction; `patternset` limits extracted entries; `overwrite` and `preservelastmodified` govern how results are written. Using staging, archive verification, and output validation protects target directories from missing data, name collisions, and malicious archive paths.

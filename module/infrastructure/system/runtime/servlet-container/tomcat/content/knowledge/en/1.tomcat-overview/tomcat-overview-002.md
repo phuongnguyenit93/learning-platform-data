@@ -1,47 +1,47 @@
-# Servlet container, HTTP server và application server
+# Servlet container, HTTP server, and application server
 
-Trong một hệ thống Java web, các thuật ngữ **HTTP server**, **servlet container** và **application server** thường xuất hiện cùng nhau. Chúng có thể cùng tham gia xử lý một request, nhưng đảm nhiệm những lớp trách nhiệm khác nhau. Hiểu đúng ranh giới này giúp chọn kiến trúc triển khai, cấu hình Tomcat và xử lý sự cố mà không nhầm lẫn giữa tầng mạng, môi trường chạy ứng dụng web và nền tảng dịch vụ doanh nghiệp.
+In a Java web system, the terms **HTTP server**, **servlet container**, and **application server** often appear together. They may participate in handling the same request, yet they carry different layers of responsibility. Understanding these boundaries properly helps you choose a deployment architecture, configure Tomcat, and troubleshoot issues without confusing the network layer, the web application runtime, and the enterprise service platform.
 
-Apache Tomcat có thể nhận kết nối HTTP, phục vụ tài nguyên tĩnh và chạy ứng dụng dựa trên Servlet. Vì vậy Tomcat có một số khả năng thường thấy ở HTTP server, đồng thời là servlet container. Tuy nhiên, Tomcat không phải một Jakarta EE application server đầy đủ. Muốn xác định thành phần nào phù hợp, cần nhìn vào giao thức mà nó xử lý, API mà nó cung cấp và dịch vụ mà ứng dụng cần.
+Apache Tomcat can accept HTTP connections, serve static resources, and run Servlet-based applications. As a result, Tomcat has several capabilities commonly seen in an HTTP server while serving as a servlet container. However, Tomcat is not a full Jakarta EE application server. To determine which component fits, you need to look at the protocols it handles, the APIs it provides, and the services the application requires.
 
-## 1. Phân biệt theo trách nhiệm
+## 1. Distinguishing by responsibility
 
-Ba khái niệm có thể hiểu qua ba câu hỏi:
+The three concepts can be understood through three questions:
 
-- **HTTP server:** Thành phần nào tiếp nhận và xử lý giao tiếp HTTP giữa client với hệ thống?
-- **Servlet container:** Thành phần nào cung cấp môi trường thực thi và quản lý vòng đời các thành phần tuân theo Jakarta Servlet?
-- **Application server:** Thành phần nào cung cấp một nền tảng runtime cùng nhiều dịch vụ cấp ứng dụng, thường bao gồm cả servlet container và các dịch vụ doanh nghiệp?
+- **HTTP server:** Which component receives and handles HTTP communication between the client and the system?
+- **Servlet container:** Which component provides the execution environment and manages the lifecycle of components conforming to Jakarta Servlet?
+- **Application server:** Which component provides a runtime platform along with many application-level services, typically including both a servlet container and enterprise services?
 
-| Khía cạnh | HTTP server | Servlet container | Application server |
+| Aspect | HTTP server | Servlet container | Application server |
 |---|---|---|---|
-| Trách nhiệm chính | Giao tiếp HTTP, định tuyến và phân phối request | Chạy ứng dụng web theo Servlet API | Cung cấp runtime và các dịch vụ nền tảng cho ứng dụng |
-| Đầu vào thường gặp | Kết nối HTTP/HTTPS | Request được ánh xạ tới ứng dụng web | Request và các lời gọi dịch vụ trong ứng dụng |
-| Chức năng tiêu biểu | TLS, static files, reverse proxy, cache, giới hạn request | Servlet, Filter, Listener, session, dispatching | Servlet cùng transaction, messaging, dependency injection, persistence và các dịch vụ khác tùy nền tảng |
-| Ví dụ | Nginx, Apache HTTP Server, Caddy | Apache Tomcat, Eclipse Jetty | WildFly, Payara, GlassFish, Open Liberty |
-| Quan hệ với Tomcat | Tomcat có HTTP Connector và có thể phục vụ HTTP | Đây là vai trò cốt lõi của Tomcat | Tomcat không cung cấp toàn bộ nền tảng Jakarta EE |
+| Primary responsibility | HTTP communication, routing, and request distribution | Running web applications according to the Servlet API | Providing a runtime and foundational platform services for applications |
+| Typical input | HTTP/HTTPS connections | Requests mapped to a web application | Requests and service invocations inside the application |
+| Typical capabilities | TLS, static files, reverse proxy, caching, request limits | Servlet, Filter, Listener, session, dispatching | Servlet plus transactions, messaging, dependency injection, persistence, and other platform-dependent services |
+| Examples | Nginx, Apache HTTP Server, Caddy | Apache Tomcat, Eclipse Jetty | WildFly, Payara, GlassFish, Open Liberty |
+| Relationship to Tomcat | Tomcat has an HTTP Connector and can serve HTTP | This is Tomcat's core role | Tomcat does not provide the full Jakarta EE platform |
 
-Đây là cách phân loại theo vai trò, không phải ba nhóm sản phẩm hoàn toàn tách biệt. Một sản phẩm có thể đảm nhiệm nhiều vai trò. Chẳng hạn, Tomcat vừa có HTTP Connector vừa thực thi Servlet; một application server đầy đủ thường cũng chứa HTTP listener và servlet container.
+This is a role-based classification, not three completely separate product categories. A single product can fulfill multiple roles. For instance, Tomcat both has an HTTP Connector and executes Servlets; a full application server typically also includes an HTTP listener and a servlet container.
 
-## 2. HTTP server: lớp giao tiếp HTTP
+## 2. HTTP server: the HTTP communication layer
 
-HTTP server là thành phần đứng ở phía giao tiếp với client. Nó tiếp nhận kết nối, đọc request HTTP, áp dụng các chính sách giao tiếp và trả response. Khi chạy trên HTTPS, thành phần này còn có thể thực hiện hoặc tham gia quá trình TLS handshake và quản lý chứng chỉ.
+An HTTP server is the component sitting on the client-facing side. It accepts connections, reads HTTP requests, enforces communication policies, and returns responses. When running over HTTPS, this component may also perform or participate in the TLS handshake and manage certificates.
 
-Các trách nhiệm phổ biến gồm:
+Common responsibilities include:
 
-1. **Tiếp nhận kết nối:** lắng nghe địa chỉ IP và cổng, quản lý kết nối TCP, keep-alive và các phiên bản HTTP được hỗ trợ.
-2. **Xử lý giao thức:** phân tích request line, header, body và tạo response đúng định dạng.
-3. **Phục vụ nội dung tĩnh:** trả HTML, CSS, JavaScript, hình ảnh, font và các file tải xuống.
-4. **Định tuyến request:** chọn upstream hoặc ứng dụng đích dựa trên host, path, header hay quy tắc cấu hình.
-5. **Reverse proxy và cân bằng tải:** chuyển request đến một hoặc nhiều backend, kiểm tra trạng thái backend và phân phối lưu lượng.
-6. **Chính sách biên:** giới hạn kích thước body, timeout, tốc độ request, nén dữ liệu, cache và một số quy tắc bảo vệ ở tầng HTTP.
+1. **Connection acceptance:** listening on an IP address and port, managing TCP connections, keep-alive, and supported HTTP versions.
+2. **Protocol handling:** parsing the request line, headers, and body, and formatting valid responses.
+3. **Serving static content:** returning HTML, CSS, JavaScript, images, fonts, and downloadable files.
+4. **Request routing:** selecting an upstream or target application based on host, path, headers, or configuration rules.
+5. **Reverse proxy and load balancing:** forwarding requests to one or more backends, checking backend health, and distributing traffic.
+6. **Edge policies:** enforcing body size limits, timeouts, rate limits, compression, caching, and various HTTP-layer protections.
 
-Nginx, Apache HTTP Server và Caddy thường được đặt ở lớp này. Ví dụ, Nginx có thể nhận HTTPS từ trình duyệt, phục vụ file CSS và hình ảnh trực tiếp, sau đó chuyển các request động đến Tomcat.
+Nginx, Apache HTTP Server, and Caddy are commonly placed at this layer. For example, Nginx can accept HTTPS from browsers, serve CSS and image files directly, and then forward dynamic requests to Tomcat.
 
-HTTP server không tự động trở thành môi trường chạy Java Servlet. Một HTTP server có thể chuyển tiếp request tới một ứng dụng Java thông qua reverse proxy HTTP hoặc một giao thức kết nối backend được hỗ trợ. Việc thực thi Servlet vẫn do servlet container đảm nhiệm.
+An HTTP server does not automatically become a Java Servlet runtime. An HTTP server can forward requests to a Java application via an HTTP reverse proxy or a supported backend connection protocol. Executing Servlets remains the responsibility of the servlet container.
 
-### Ví dụ: HTTP server đứng trước Tomcat
+### Example: an HTTP server in front of Tomcat
 
-Giả sử website dùng domain **app.example.com**. Nginx lắng nghe cổng công khai 443, kết thúc TLS và chuyển request động tới Tomcat ở mạng nội bộ:
+Suppose a website uses the domain **app.example.com**. Nginx listens on public port 443, terminates TLS, and forwards dynamic requests to Tomcat on an internal network:
 
 ~~~nginx
 server {
@@ -61,96 +61,96 @@ server {
 }
 ~~~
 
-Đây là ví dụ minh họa vai trò của reverse proxy, không phải cấu hình production hoàn chỉnh. Khi triển khai thực tế cần cấu hình chứng chỉ, TLS protocol, timeout, giới hạn request, log, health check và chính sách tin cậy đối với các header chuyển tiếp. Tomcat chỉ nên tin các header này khi request đến từ proxy đáng tin cậy đã được kiểm soát.
+This example illustrates the role of a reverse proxy, not a complete production configuration. In real deployments, you must configure certificates, TLS protocols, timeouts, request limits, logging, health checks, and trust policies for forwarded headers. Tomcat should trust these headers only when requests arrive from a trusted, controlled proxy.
 
-## 3. Servlet container: môi trường thực thi ứng dụng web Java
+## 3. Servlet container: execution environment for Java web applications
 
-Servlet container là runtime triển khai các thành phần tuân theo Jakarta Servlet Specification. Trong các phiên bản cũ, đặc tả này thuộc Java EE và dùng namespace **javax.servlet**; các phiên bản Jakarta EE mới dùng namespace **jakarta.servlet**. Mã nguồn, thư viện và phiên bản Tomcat phải tương thích với namespace và phiên bản đặc tả mà ứng dụng yêu cầu.
+A servlet container is a runtime that implements components conforming to the Jakarta Servlet Specification. In older versions, this specification belonged to Java EE and used the **javax.servlet** namespace; newer Jakarta EE versions use the **jakarta.servlet** namespace. Source code, libraries, and the Tomcat version must be compatible with the namespace and specification version required by the application.
 
-Ứng dụng web thường được đóng gói thành file WAR hoặc triển khai dưới dạng một web application trong container. Container cung cấp môi trường để ứng dụng nhận request và tạo response mà không phải tự quản lý socket HTTP, luồng kết nối hay toàn bộ vòng đời của servlet.
+Web applications are typically packaged as a WAR file or deployed as a web application inside the container. The container provides the environment for the application to receive requests and produce responses without having to manage HTTP sockets, connection threads, or the full servlet lifecycle directly.
 
-Các trách nhiệm chính của servlet container gồm:
+The core responsibilities of a servlet container include:
 
-- **Nạp và triển khai ứng dụng:** đọc cấu trúc ứng dụng web, cấu hình deployment descriptor nếu có, phát hiện hoặc đăng ký servlet, filter và listener.
-- **Quản lý vòng đời:** tạo instance, gọi các callback khởi tạo và hủy theo quy định của Servlet API.
-- **Ánh xạ URL:** xác định servlet phù hợp với request dựa trên URL pattern và cấu hình của ứng dụng.
-- **Tạo request và response:** cung cấp các đối tượng API để servlet đọc thông tin request, ghi response, xử lý header, cookie và body.
-- **Chạy filter chain:** cho phép filter kiểm tra, bổ sung hoặc biến đổi request/response trước và sau khi servlet xử lý.
-- **Quản lý session:** hỗ trợ định danh và duy trì trạng thái người dùng qua nhiều request, thường thông qua cookie session như **JSESSIONID**.
-- **Điều phối request:** hỗ trợ forward, include, error dispatch và asynchronous processing theo đặc tả.
-- **Bảo mật web:** thực thi các cơ chế xác thực, phân quyền và ràng buộc bảo mật ở phạm vi mà container hỗ trợ.
-- **Cách ly ứng dụng:** quản lý classloader, tài nguyên và cấu hình riêng cho từng web application trong giới hạn của mô hình container.
+- **Loading and deploying applications:** reading the web application structure, the deployment descriptor if present, and discovering or registering servlets, filters, and listeners.
+- **Lifecycle management:** creating instances and invoking initialization and destruction callbacks as required by the Servlet API.
+- **URL mapping:** identifying the servlet that matches a request based on URL patterns and application configuration.
+- **Creating request and response objects:** providing API objects for servlets to read request details, write responses, and handle headers, cookies, and bodies.
+- **Running the filter chain:** allowing filters to inspect, augment, or transform requests/responses before and after servlet processing.
+- **Session management:** supporting user identification and state retention across multiple requests, commonly via session cookies such as **JSESSIONID**.
+- **Request dispatching:** supporting forward, include, error dispatch, and asynchronous processing according to the specification.
+- **Web security:** enforcing authentication, authorization, and security constraints within the scope supported by the container.
+- **Application isolation:** managing classloaders, resources, and configurations per web application within the boundaries of the container model.
 
-Servlet container không quyết định toàn bộ nghiệp vụ của ứng dụng. Nó cung cấp môi trường và hợp đồng kỹ thuật để mã ứng dụng chạy. Quy tắc tính giá, xử lý đơn hàng, kiểm tra tồn kho hay truy vấn nghiệp vụ vẫn thuộc về ứng dụng và các dịch vụ mà ứng dụng sử dụng.
+The servlet container does not dictate the application's entire business logic. It provides the environment and technical contract for application code to run. Pricing rules, order processing, inventory checks, and business queries belong to the application and the services it calls.
 
-### Request được container xử lý như thế nào?
+### How does a container process a request?
 
-Một request đi vào servlet container thường trải qua các bước khái quát:
+A request entering a servlet container generally goes through these high-level steps:
 
-1. Connector nhận kết nối và phân tích giao thức.
-2. Container xác định web application dựa trên host và context path.
-3. Container tìm servlet được ánh xạ với URL.
-4. Các filter phù hợp được gọi theo thứ tự cấu hình.
-5. Servlet xử lý request và tạo response.
-6. Các filter hoàn tất xử lý, sau đó container gửi response về client.
+1. The Connector accepts the connection and parses the protocol.
+2. The container identifies the web application based on host and context path.
+3. The container locates the servlet mapped to the URL.
+4. Matching filters are invoked in configured order.
+5. The servlet processes the request and generates the response.
+6. Filters finish post-processing, and the container sends the response back to the client.
 
-Với ứng dụng Spring MVC, servlet thường là **DispatcherServlet**. Servlet này tiếp nhận request từ container rồi điều phối tiếp đến controller phù hợp. Spring quản lý nhiều thành phần trong application context của nó; Tomcat vẫn chịu trách nhiệm thực thi servlet theo hợp đồng Servlet API.
+In a Spring MVC application, the servlet is typically **DispatcherServlet**. This servlet receives the request from the container and dispatches it further to the matching controller. Spring manages many components inside its application context; Tomcat remains responsible for executing the servlet under the Servlet API contract.
 
-## 4. Tomcat đảm nhiệm vai trò servlet container ra sao?
+## 4. How does Tomcat fulfill the servlet container role?
 
-Tomcat được thiết kế chủ yếu để triển khai ứng dụng web Java dựa trên Servlet. Kiến trúc của Tomcat có các thành phần phối hợp với nhau:
+Tomcat is designed primarily to run Java web applications based on Servlets. Tomcat's architecture consists of cooperating components:
 
-- **Coyote** cung cấp lớp connector, tiếp nhận kết nối và xử lý giao thức như HTTP để chuyển request vào container.
-- **Catalina** là phần container thực thi mô hình Servlet. Cấu trúc thường được mô tả qua Engine, Host, Context và Wrapper; các cấp này giúp định tuyến request đến đúng ứng dụng và servlet.
-- **Jasper** xử lý JavaServer Pages (JSP), bao gồm việc biên dịch JSP thành mã Java và thực thi kết quả trong môi trường web.
+- **Coyote** provides the connector layer, accepting connections and handling protocols such as HTTP to pass requests into the container.
+- **Catalina** is the container that implements the Servlet model. Its structure is typically described through Engine, Host, Context, and Wrapper; these levels route requests to the right application and servlet.
+- **Jasper** handles JavaServer Pages (JSP), including compiling JSPs into Java code and executing the result in the web environment.
 
-Sơ đồ dưới đây mô tả đường đi khái quát của một request khi Nginx đứng trước Tomcat:
+The diagram below illustrates the general path of a request when Nginx sits in front of Tomcat:
 
 ~~~mermaid
 flowchart LR
-    U["Browser / API client"] --> P["Nginx hoặc HTTP server"]
+    U["Browser / API client"] --> P["Nginx or HTTP server"]
     P --> C["Tomcat Connector<br/>Coyote"]
     C --> E["Catalina<br/>Engine → Host → Context → Wrapper"]
     E --> F["Filter chain"]
-    F --> S["Servlet<br/>ví dụ DispatcherServlet"]
+    F --> S["Servlet<br/>e.g. DispatcherServlet"]
     S --> A["Application logic"]
     A --> D["Database / external services"]
 ~~~
 
-Trong sơ đồ, Nginx đảm nhiệm các chính sách ở biên và chuyển request đến backend. Coyote tiếp nhận kết nối tại Tomcat. Catalina tìm đúng web application và servlet. Servlet chuyển tiếp công việc đến các thành phần nghiệp vụ. Cơ sở dữ liệu và dịch vụ ngoài là các dependency của ứng dụng, không phải chức năng mặc định của servlet container.
+In the diagram, Nginx handles edge policies and forwards requests to the backend. Coyote accepts connections at Tomcat. Catalina locates the right web application and servlet. The servlet delegates work to business components. Databases and external services are dependencies of the application, not default features of the servlet container.
 
-Nginx là thành phần tùy chọn. Với hệ thống nhỏ hoặc môi trường nội bộ, client có thể kết nối trực tiếp đến HTTP Connector của Tomcat. Khi đó Tomcat vừa nhận HTTP vừa thực thi ứng dụng Servlet. Trong môi trường production, một reverse proxy hoặc load balancer thường được thêm vào để quản lý TLS, routing, giới hạn lưu lượng và phân phối request.
+Nginx is optional. For small systems or internal environments, clients can connect directly to Tomcat's HTTP Connector. In that case, Tomcat both receives HTTP and executes Servlet applications. In production environments, a reverse proxy or load balancer is usually added to manage TLS, routing, rate limiting, and request distribution.
 
-## 5. Application server: nền tảng runtime cấp ứng dụng
+## 5. Application server: an application-level runtime platform
 
-Application server là khái niệm rộng hơn servlet container. Trong hệ sinh thái Java, thuật ngữ này thường chỉ một runtime cung cấp nhiều dịch vụ nền tảng để triển khai ứng dụng doanh nghiệp. Một Jakarta EE application server đầy đủ triển khai tập hợp đặc tả Jakarta EE tương ứng với phiên bản của nó.
+Application server is a broader concept than servlet container. In the Java ecosystem, the term typically refers to a runtime that provides many platform services for deploying enterprise applications. A full Jakarta EE application server implements the set of Jakarta EE specifications corresponding to its version.
 
-Ngoài khả năng chạy ứng dụng web dựa trên Servlet, một application server có thể cung cấp các dịch vụ như:
+Beyond running Servlet-based web applications, an application server may provide services such as:
 
-- **Dependency injection và quản lý thành phần:** ví dụ CDI để quản lý bean và vòng đời thành phần.
-- **Persistence:** tích hợp Jakarta Persistence (JPA) để làm việc với dữ liệu quan hệ.
-- **Transaction:** hỗ trợ Jakarta Transactions (JTA), bao gồm điều phối transaction trong các tình huống phù hợp.
-- **Messaging:** hỗ trợ Jakarta Messaging (JMS) để trao đổi thông điệp bất đồng bộ.
-- **Web service và API:** có thể cung cấp Jakarta RESTful Web Services hoặc các công nghệ web service khác.
-- **Security:** cơ chế xác thực, phân quyền và tích hợp danh tính ở cấp nền tảng.
-- **Naming và resource management:** đăng ký, tra cứu tài nguyên như DataSource thông qua JNDI và quản lý pool kết nối.
-- **Quản trị runtime:** cấu hình, giám sát, triển khai ứng dụng, quản lý tài nguyên và các khả năng vận hành khác.
+- **Dependency injection and component management:** such as CDI for managing beans and component lifecycles.
+- **Persistence:** Jakarta Persistence (JPA) integration for working with relational data.
+- **Transactions:** Jakarta Transactions (JTA) support, including transaction coordination in applicable scenarios.
+- **Messaging:** Jakarta Messaging (JMS) support for asynchronous message exchange.
+- **Web services and APIs:** may provide Jakarta RESTful Web Services or other web service technologies.
+- **Security:** platform-level authentication, authorization, and identity integration mechanisms.
+- **Naming and resource management:** registering and looking up resources such as DataSources via JNDI and managing connection pools.
+- **Runtime administration:** configuration, monitoring, application deployment, resource management, and other operational capabilities.
 
-Danh sách dịch vụ cụ thể phụ thuộc sản phẩm, phiên bản, profile và cách đóng gói. Không nên suy ra rằng mọi sản phẩm được gọi là application server đều hỗ trợ tất cả API hoặc dịch vụ giống nhau.
+The exact list of services depends on the product, version, profile, and packaging. You should not assume every product called an application server supports all the same APIs or services.
 
-WildFly, Payara, GlassFish và Open Liberty là những ví dụ về các runtime hướng đến nền tảng Jakarta EE. Chúng thường phù hợp khi ứng dụng cần nhiều dịch vụ chuẩn hóa do application server cung cấp và tổ chức muốn quản lý các dịch vụ đó tập trung trong runtime.
+WildFly, Payara, GlassFish, and Open Liberty are examples of runtimes targeting the Jakarta EE platform. They are often suitable when an application needs many standardized services provided by the application server and the organization wants to manage those services centrally in the runtime.
 
-### Vì sao Tomcat không phải application server Jakarta EE đầy đủ?
+### Why is Tomcat not a full Jakarta EE application server?
 
-Tomcat tập trung vào các đặc tả web cốt lõi mà nó hỗ trợ, nổi bật là Servlet, JSP, Expression Language và WebSocket theo phiên bản tương ứng. Nó không mặc định cung cấp toàn bộ tập hợp dịch vụ Jakarta EE như một application server đầy đủ.
+Tomcat focuses on the core web specifications it supports, notably Servlet, JSP, Expression Language, and WebSocket for its corresponding version. By default, it does not provide the complete set of Jakarta EE services like a full application server does.
 
-Điều này không làm Tomcat kém phù hợp. Nếu ứng dụng chỉ cần Servlet API và các thư viện/framework ở tầng ứng dụng, Tomcat thường là lựa chọn gọn nhẹ và dễ vận hành. Nếu ứng dụng phụ thuộc trực tiếp vào các dịch vụ như EJB container, JTA hoặc JMS do nền tảng cung cấp, cần chọn application server tương thích hoặc bổ sung các dịch vụ độc lập và tích hợp chúng một cách rõ ràng.
+This does not make Tomcat inferior or unsuitable. If an application only needs the Servlet API and application-layer libraries/frameworks, Tomcat is often a lightweight and easy-to-operate choice. If an application depends directly on platform-provided services such as an EJB container, JTA, or JMS, you need to choose a compatible application server or add standalone services and integrate them explicitly.
 
-Một ứng dụng vẫn có thể sử dụng JPA, messaging hay transaction khi chạy trên Tomcat nếu đội phát triển tự tích hợp thư viện và dịch vụ cần thiết. Điểm khác biệt nằm ở chỗ các khả năng đó không tự động trở thành dịch vụ được Tomcat cung cấp chỉ vì ứng dụng chạy trên Tomcat.
+An application can still use JPA, messaging, or transactions when running on Tomcat if the development team integrates the required libraries and services themselves. The difference lies in the fact that those capabilities do not automatically become services provided by Tomcat simply because the application runs on Tomcat.
 
-## 6. So sánh qua các kiểu triển khai thực tế
+## 6. Comparison across practical deployment patterns
 
-### Kiểu A: Tomcat nhận request trực tiếp
+### Pattern A: Tomcat receives requests directly
 
 ~~~text
 Client
@@ -165,9 +165,9 @@ Servlet / Spring MVC
 Application logic
 ~~~
 
-Kiểu này đơn giản, dễ thiết lập cho môi trường phát triển, kiểm thử hoặc hệ thống có yêu cầu hạ tầng nhỏ. Tomcat nhận HTTP, phục vụ tài nguyên web và chạy servlet. Khi đưa ra Internet hoặc mở rộng quy mô, cần đánh giá thêm TLS, giới hạn lưu lượng, reverse proxy, cân bằng tải và các yêu cầu bảo vệ ở biên.
+This pattern is simple and easy to set up for development, testing, or systems with modest infrastructure requirements. Tomcat accepts HTTP, serves web resources, and runs servlets. When exposing to the Internet or scaling up, you need to evaluate TLS, rate limiting, reverse proxies, load balancing, and edge protection requirements.
 
-### Kiểu B: HTTP server phía trước, Tomcat phía sau
+### Pattern B: HTTP server in front, Tomcat behind
 
 ~~~text
 Client
@@ -183,11 +183,11 @@ Tomcat
 Servlet / Application
 ~~~
 
-Kiểu này tách trách nhiệm rõ hơn. HTTP server có thể phục vụ file tĩnh, kết thúc TLS, áp dụng routing và chuyển request động đến Tomcat. Tomcat tập trung chạy ứng dụng Java. Nếu có nhiều instance Tomcat, proxy hoặc load balancer có thể phân phối request đến các instance đó.
+This pattern separates responsibilities more clearly. The HTTP server can serve static files, terminate TLS, apply routing, and forward dynamic requests to Tomcat. Tomcat focuses on running the Java application. With multiple Tomcat instances, the proxy or load balancer can distribute requests across them.
 
-Khi dùng session lưu trong bộ nhớ cục bộ của từng instance, cần tính đến sticky session hoặc một cơ chế session dùng chung/phân tán. Reverse proxy không tự giải quyết tính nhất quán của session; đó vẫn là quyết định kiến trúc ứng dụng và vận hành.
+When storing sessions in the local memory of each instance, you must account for sticky sessions or a shared/distributed session mechanism. A reverse proxy does not automatically solve session consistency; that remains an application and operational architecture decision.
 
-### Kiểu C: Dùng Jakarta EE application server
+### Pattern C: Using a Jakarta EE application server
 
 ~~~text
 Client
@@ -203,64 +203,64 @@ Jakarta EE Application Server
 Application components
 ~~~
 
-Kiểu này phù hợp khi ứng dụng cần các dịch vụ nền tảng tích hợp và tổ chức muốn chuẩn hóa cách triển khai, cấu hình, bảo mật và quản trị chúng. Đổi lại, nhóm vận hành cần hiểu mô hình cấu hình, tài nguyên, classloading và vòng đời của application server đã chọn.
+This pattern fits when applications require integrated platform services and the organization wants to standardize how they are deployed, configured, secured, and administered. In return, the operations team needs to understand the configuration model, resources, classloading, and lifecycle of the chosen application server.
 
-### Kiểu D: Spring Boot nhúng Tomcat
+### Pattern D: Spring Boot with embedded Tomcat
 
-Với cấu hình Spring Boot web phổ biến, ứng dụng có thể đóng gói thành một file JAR có embedded Tomcat. Khi chạy JAR, tiến trình Java khởi động Tomcat bên trong cùng tiến trình ứng dụng; nhóm triển khai không cần cài một Tomcat độc lập để chạy ứng dụng đó.
+With a common Spring Boot web configuration, the application can be packaged into a single JAR file with embedded Tomcat. When running the JAR, the Java process starts Tomcat inside the same application process; the deployment team does not need to install a standalone Tomcat to run that application.
 
-Embedded Tomcat vẫn là servlet container. Cách đóng gói thay đổi vị trí và cách quản lý runtime, nhưng ứng dụng vẫn dựa trên Servlet API và các quy tắc tương ứng. Một ứng dụng Spring Boot cũng có thể được đóng gói dạng WAR để triển khai lên servlet container bên ngoài nếu cấu hình và phiên bản tương thích.
+Embedded Tomcat is still a servlet container. Packaging changes where and how the runtime is managed, but the application still relies on the Servlet API and its rules. A Spring Boot application can also be packaged as a WAR to deploy to an external servlet container if configurations and versions are compatible.
 
-## 7. Chọn thành phần nào cho hệ thống?
+## 7. Which component should you choose for your system?
 
-Hãy bắt đầu từ nhu cầu thật của ứng dụng:
+Start from the real needs of the application:
 
-| Nhu cầu | Hướng lựa chọn thường gặp | Lý do |
+| Need | Common choice | Reason |
 |---|---|---|
-| Phục vụ file tĩnh, TLS, routing, cache và reverse proxy | HTTP server như Nginx hoặc Apache HTTP Server | Tập trung vào giao tiếp HTTP và chính sách ở biên |
-| Chạy WAR hoặc ứng dụng Java dựa trên Servlet | Tomcat hoặc servlet container tương thích | Cung cấp runtime Servlet cần thiết |
-| Chạy ứng dụng Spring Boot đóng gói JAR | Embedded Tomcat hoặc container nhúng khác theo cấu hình | Runtime được đóng gói cùng ứng dụng |
-| Cần nhiều dịch vụ Jakarta EE được runtime quản lý | Jakarta EE application server phù hợp | Cung cấp các dịch vụ nền tảng theo đặc tả và phiên bản |
-| Cần nhiều backend, TLS tập trung và cân bằng tải | HTTP reverse proxy/load balancer phía trước các runtime | Tách xử lý biên khỏi xử lý ứng dụng và phân phối lưu lượng |
+| Serving static files, TLS, routing, caching, and reverse proxying | An HTTP server such as Nginx or Apache HTTP Server | Focuses on HTTP communication and edge policies |
+| Running a WAR or Servlet-based Java application | Tomcat or a compatible servlet container | Provides the required Servlet runtime |
+| Running a Spring Boot application packaged as a JAR | Embedded Tomcat or another embedded container as configured | The runtime is packaged with the application |
+| Needing many runtime-managed Jakarta EE services | An appropriate Jakarta EE application server | Provides platform services aligned with the specification and version |
+| Needing multiple backends, centralized TLS, and load balancing | HTTP reverse proxy/load balancer in front of runtimes | Separates edge handling from application processing and distributes traffic |
 
-Không nên chọn application server chỉ vì tên gọi nghe đầy đủ hơn, cũng không nên chọn Tomcat chỉ vì nó phổ biến. Hãy lập danh sách API và dịch vụ mà ứng dụng thực sự sử dụng, xác định dịch vụ nào do framework cung cấp, dịch vụ nào do runtime cung cấp và dịch vụ nào nằm ở hệ thống bên ngoài. Sau đó đối chiếu với khả năng hỗ trợ của đúng phiên bản sản phẩm.
+Do not choose an application server just because the name sounds more complete, and do not choose Tomcat just because it is popular. List the APIs and services the application actually uses, identify which services are provided by frameworks, which by the runtime, and which live in external systems. Then verify support against the exact product version.
 
-Một số câu hỏi hữu ích khi thiết kế:
+Useful design questions:
 
-1. Ứng dụng chỉ cần Servlet/JSP hay còn phụ thuộc các API Jakarta EE khác?
-2. Thành phần nào sẽ kết thúc TLS và quản lý chứng chỉ?
-3. File tĩnh được phục vụ từ CDN, HTTP server hay trực tiếp từ ứng dụng?
-4. Có cần reverse proxy, load balancing, health check và giới hạn request không?
-5. Session được lưu ở đâu khi chạy nhiều instance?
-6. DataSource, transaction, messaging và secret được cấu hình, cấp phát và giám sát bởi thành phần nào?
-7. Phiên bản Servlet/Jakarta EE mà ứng dụng biên dịch có tương thích với runtime triển khai không?
+1. Does the application need only Servlet/JSP, or does it depend on other Jakarta EE APIs?
+2. Which component will terminate TLS and manage certificates?
+3. Are static files served from a CDN, an HTTP server, or directly from the application?
+4. Are reverse proxying, load balancing, health checks, and request limits needed?
+5. Where are sessions stored when running multiple instances?
+6. Which component configures, provisions, and monitors DataSources, transactions, messaging, and secrets?
+7. Is the Servlet/Jakarta EE version the application compiles against compatible with the deployment runtime?
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common misconceptions
 
-**“Tomcat không phải HTTP server.”** Tomcat có HTTP Connector và có thể trực tiếp tiếp nhận request HTTP, đồng thời phục vụ tài nguyên tĩnh. Tuy nhiên, vai trò cốt lõi của nó trong Java web là servlet container; các hệ thống có thể đặt thêm HTTP server chuyên dụng ở phía trước.
+**"Tomcat is not an HTTP server."** Tomcat has an HTTP Connector and can directly receive HTTP requests as well as serve static resources. However, its core role in Java web systems is a servlet container; systems may place an additional dedicated HTTP server in front.
 
-**“Tomcat là application server đầy đủ.”** Tomcat cung cấp môi trường chạy ứng dụng web theo các đặc tả mà nó hỗ trợ, nhưng không mặc định triển khai toàn bộ nền tảng Jakarta EE. Cần kiểm tra từng API mà ứng dụng yêu cầu.
+**"Tomcat is a full application server."** Tomcat provides a runtime environment for web applications according to the specifications it supports, but it does not implement the full Jakarta EE platform by default. Each API required by the application must be checked.
 
-**“Có Nginx thì không cần Tomcat.”** Nginx có thể proxy request nhưng không thay thế servlet container để thực thi ứng dụng Servlet. Nếu backend là ứng dụng Java Servlet, vẫn cần một runtime tương thích.
+**"With Nginx, you don't need Tomcat."** Nginx can proxy requests, but it does not replace a servlet container to execute Servlet applications. If the backend is a Java Servlet application, a compatible runtime is still required.
 
-**“Dùng embedded Tomcat nghĩa là không còn servlet container.”** Embedded chỉ mô tả cách đóng gói và khởi động. Tomcat vẫn thực hiện vai trò servlet container bên trong tiến trình ứng dụng.
+**"Using embedded Tomcat means there is no servlet container anymore."** Embedded only describes how it is packaged and started. Tomcat still performs the servlet container role inside the application process.
 
-**“Spring Boot và Tomcat là một.”** Spring Boot là framework hỗ trợ cấu hình và khởi chạy ứng dụng; Tomcat là một servlet container thường được dùng làm embedded web server trong cấu hình Spring MVC phổ biến. Hai thành phần có trách nhiệm khác nhau.
+**"Spring Boot and Tomcat are the same thing."** Spring Boot is a framework that helps configure and launch applications; Tomcat is a servlet container commonly used as the embedded web server in standard Spring MVC setups. The two components have distinct responsibilities.
 
-**“Một sản phẩm chỉ được làm đúng một vai trò.”** Thực tế có sự giao nhau. Tomcat vừa có khả năng tiếp nhận HTTP vừa chạy Servlet; application server thường tích hợp nhiều lớp runtime. Cần đánh giá theo chức năng cụ thể thay vì chỉ dựa vào nhãn sản phẩm.
+**"One product can only play one role."** In practice, roles overlap. Tomcat can both accept HTTP and run Servlets; application servers often integrate multiple runtime layers. Evaluate based on concrete capabilities rather than product labels alone.
 
-## 9. Liên hệ với vận hành Tomcat
+## 9. Relevance to Tomcat operations
 
-Phân biệt đúng vai trò giúp khoanh vùng sự cố nhanh hơn:
+Distinguishing roles accurately helps narrow down incidents faster:
 
-- Nếu không thiết lập được TCP connection hoặc TLS handshake thất bại, hãy kiểm tra listener, firewall, chứng chỉ và HTTP server/proxy ở phía trước.
-- Nếu proxy trả 502 hoặc 503, kiểm tra upstream, trạng thái tiến trình Tomcat, cổng Connector, timeout và khả năng kết nối từ proxy đến backend.
-- Nếu Tomcat nhận request nhưng trả 404, kiểm tra context path, URL mapping, trạng thái triển khai ứng dụng và cấu hình servlet.
-- Nếu request vào được servlet nhưng nghiệp vụ lỗi, kiểm tra log ứng dụng, dependency, database, messaging và các dịch vụ mà ứng dụng gọi.
-- Nếu lỗi xuất hiện khi tăng số instance, kiểm tra session, sticky routing, connection pool và cách chia sẻ trạng thái.
+- If a TCP connection cannot be established or TLS handshake fails, check listeners, firewalls, certificates, and the HTTP server/proxy in front.
+- If the proxy returns 502 or 503, check upstreams, Tomcat process status, Connector ports, timeouts, and connectivity from the proxy to the backend.
+- If Tomcat receives the request but returns 404, check context path, URL mapping, application deployment status, and servlet configuration.
+- If the request reaches the servlet but business logic fails, check application logs, dependencies, databases, messaging, and external services called by the application.
+- If errors appear when scaling out instances, check sessions, sticky routing, connection pools, and state sharing.
 
-Trong vận hành production, cần xác định rõ ranh giới tin cậy giữa proxy và Tomcat. Chỉ mở cổng backend cho các nguồn được phép; không công khai các cổng quản trị hoặc connector không cần thiết. Cấu hình forwarded headers, địa chỉ client và scheme HTTPS phải nhất quán giữa proxy với Tomcat để log, redirect, cookie bảo mật và URL sinh ra trong ứng dụng phản ánh đúng request gốc.
+In production operations, clearly define the trust boundary between the proxy and Tomcat. Open backend ports only to allowed sources; do not expose administrative ports or unnecessary connectors. Configuration for forwarded headers, client IP, and HTTPS scheme must be consistent between the proxy and Tomcat so logs, redirects, secure cookies, and application-generated URLs reflect the original request accurately.
 
-## Kết luận
+## Conclusion
 
-HTTP server xử lý giao tiếp HTTP và các chính sách ở biên; servlet container cung cấp runtime để chạy ứng dụng web theo Servlet API; application server cung cấp một nền tảng rộng hơn với nhiều dịch vụ cấp ứng dụng. Trong kiến trúc Java web, Nginx hoặc Apache HTTP Server có thể đứng trước Tomcat, Tomcat thực thi Servlet, còn application server như WildFly hoặc Payara phù hợp khi ứng dụng cần các dịch vụ Jakarta EE được runtime quản lý. Tomcat có thể đảm nhiệm nhiều phần của luồng HTTP, nhưng việc chọn runtime phải dựa trên API và dịch vụ thực tế mà ứng dụng yêu cầu.
+An HTTP server handles HTTP communication and edge policies; a servlet container provides the runtime to execute web applications under the Servlet API; an application server provides a broader platform with multiple application-level services. In Java web architectures, Nginx or Apache HTTP Server can sit in front of Tomcat, Tomcat executes Servlets, and application servers such as WildFly or Payara fit when applications need runtime-managed Jakarta EE services. Tomcat can handle several parts of the HTTP flow, but runtime selection must be based on the actual APIs and services the application requires.

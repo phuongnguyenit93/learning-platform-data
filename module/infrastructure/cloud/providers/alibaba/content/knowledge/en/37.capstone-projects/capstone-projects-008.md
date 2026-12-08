@@ -1,66 +1,66 @@
-# Tự động hóa hạ tầng và phát hành ứng dụng qua Terraform và GitOps
+# Automating Infrastructure and Application Delivery via Terraform and GitOps
 
-> **Chương:** Dự án thực hành tổng hợp  
-> **Module:** `CLOUD_PROVIDERS_ALIBABA` — xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, RAM, VPC, ECS, OSS, database đến container, serverless, tích hợp sự kiện; chú trọng hạ tầng an toàn, mở rộng, giám sát và kiểm soát chi phí.  
-> **Đề tài:** Xây dựng một pipeline có thể kiểm toán: **Terraform tạo/quản lý hạ tầng Alibaba Cloud**, **CI xây dựng và kiểm thử ứng dụng Java**, **ACR lưu image bất biến**, còn **GitOps/Argo CD đồng bộ trạng thái Kubernetes mong muốn lên ACK**. Bài có thể thực hiện theo nhánh sandbox trả phí hoặc mô phỏng khi không có tài khoản. Mọi ID, endpoint, Git URL và ngưỡng là ví dụ; không tự chạy lệnh tạo/xóa tài nguyên production.
+> **Chapter:** Capstone Projects  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA` — building and operating applications on Alibaba Cloud, from accounts, RAM, VPC, ECS, OSS, and databases to containers, serverless, and event integration, emphasizing secure, scalable, observable, and cost-controlled infrastructure.  
+> **Topic:** Build an auditable pipeline: **Terraform creates/manages Alibaba Cloud infrastructure**, **CI builds and tests the Java application**, **ACR stores immutable images**, and **GitOps/Argo CD reconciles desired Kubernetes state onto ACK**. The project can run in a paid sandbox or offline simulation if no cloud account is available. All IDs, endpoints, Git URLs, and thresholds are examples; never run commands creating or deleting production resources.
 
-Một nhóm phát triển có thể deploy `orders-api` trên Kubernetes bằng cách sao chép một lệnh `kubectl set image` vào terminal. Cách đó nhanh lúc thử nghiệm, nhưng khi có ba môi trường và nhiều kỹ sư, các câu hỏi quan trọng trở nên khó trả lời: Ai đã tạo VPC/ACK? Vì sao container đang chạy không khớp Git? Image nào phục vụ khách hàng vào 10:15? Làm sao quay lại bản trước mà không mất thay đổi database? Ai có quyền sửa Security Group hoặc xóa tài nguyên? Phí NAT/ALB/EIP đến từ đâu?
+A team can deploy `orders-api` onto Kubernetes by pasting `kubectl set image` into a terminal. That feels fast during experimentation, yet with three environments and multiple engineers, vital questions become hard to answer: Who created the VPC/ACK cluster? Why does the running container differ from Git? Which image served customers at 10:15? How do we revert without breaking database changes? Who is permitted to edit Security Groups or delete resources? Where are NAT/ALB/EIP bills coming from?
 
-Capstone này giải quyết bằng **phân tách quyền sở hữu hai vòng đời**:
+This capstone solves those problems by **separating ownership of two lifecycles**:
 
-- **Infrastructure lifecycle:** Terraform lập kế hoạch, tạo, thay đổi và kiểm tra drift cho VPC/vSwitch, Security Group, ACK/node pool, ACR và các dịch vụ phụ trợ.
-- **Application delivery lifecycle:** CI kiểm thử/build image và đề xuất thay đổi **GitOps repository**; Argo CD/ACK One GitOps đọc Git, so sánh **desired state ↔ live state**, rồi đồng bộ Deployment/Service/ConfigMap/Ingress theo chính sách.
+- **Infrastructure lifecycle:** Terraform plans, provisions, updates, and checks drift for VPC/vSwitches, Security Groups, ACK/node pools, ACR, and supporting services.
+- **Application delivery lifecycle:** CI tests/builds images and proposes changes to the **GitOps repository**; Argo CD / ACK One GitOps reads Git, compares **desired state ↔ live state**, and reconciles Deployments/Services/ConfigMaps/Ingresses per policy.
 
-**Điểm hoàn thành không chỉ là HTTP 200.** Một bài làm đạt phải có source repo, cấu hình có thể xem xét, Terraform plan được phê duyệt, image có digest, GitOps Application ở trạng thái Synced + Healthy, bằng chứng rollback/drift detection, phân quyền tối thiểu, monitoring và chi phí/cleanup.
+**Completion requires more than HTTP 200.** A passing submission needs source repos, reviewable configurations, an approved Terraform plan, digest-pinned images, a GitOps `Application` in `Synced + Healthy` state, rollback/drift-detection evidence, least-privilege permissions, monitoring, and cost/cleanup tracking.
 
-## 1. Mục tiêu, sản phẩm bàn giao và điều kiện đầu vào
+## 1. Objectives, Deliverables, and Prerequisites
 
-### 1.1. Sau dự án, người học làm được gì?
+### 1.1. What Learners Can Do After the Project
 
-1. Thiết kế **landing zone tối thiểu** cho ứng dụng Java trên Alibaba Cloud, phân biệt các tài nguyên bắt buộc và tùy chọn.
-2. Tổ chức Terraform modules, environments, remote state/locking, provider version, RAM temporary credentials, plan/apply approval.
-3. Tạo VPC, vSwitch, Security Group và ACK managed cluster/node pool qua Terraform; kiểm chứng network CIDRs, quota và billing.
-4. Tạo image ứng dụng Spring Boot với Dockerfile, kiểm thử, scan và đẩy vào Alibaba Cloud Container Registry (ACR).
-5. Tạo manifest Kubernetes theo GitOps bằng **Kustomize hoặc Helm**, cố định image theo immutable tag/digest; cấu hình probes, resources, rollout strategy và namespace.
-6. Kết nối repository tới **Argo CD tự quản** hoặc **ACK One GitOps**, cấu hình Application và sync policy theo môi trường.
-7. Thực hiện promotion từ dev → staging → production qua PR/approval, đo SLO, rollback Git commit và xử lý trạng thái out-of-sync.
-8. Bảo vệ secrets/IAM/cluster RBAC, có khả năng audit, backup/state recovery và kiểm soát destructive changes.
-9. Điều tra lỗi build, image pull, routing, readiness, Argo CD sync, Terraform drift/lock và dữ liệu ứng dụng.
-10. Viết báo cáo nghiệm thu, đánh giá chi phí chạy thử, cleanup không phá tài nguyên chung.
+1. Design a **minimal landing zone** for Java apps on Alibaba Cloud, separating mandatory from optional resources.
+2. Structure Terraform modules, environments, remote state/locking, provider versions, temporary RAM credentials, and plan/apply approvals.
+3. Provision VPC, vSwitch, Security Group, and ACK managed cluster/node pool via Terraform while checking CIDRs, quotas, and billing.
+4. Build a Spring Boot image with a Dockerfile, run tests, scan, and push to Alibaba Cloud Container Registry (ACR).
+5. Author GitOps Kubernetes manifests using **Kustomize or Helm**, pin images by immutable tag/digest, and configure probes, resources, rollout strategies, and namespaces.
+6. Connect the repository to **self-managed Argo CD** or **ACK One GitOps**, configuring Applications and per-environment sync policies.
+7. Promote dev → staging → production via PRs/approvals, measure SLOs, revert Git commits, and resolve `OutOfSync` states.
+8. Protect secrets/IAM/cluster RBAC with auditing, backups/state recovery, and controls over destructive changes.
+9. Triage build errors, image pulls, routing, readiness, Argo CD sync issues, Terraform drift/locks, and app data issues.
+10. Write an acceptance report, estimate trial costs, and clean up without touching shared resources.
 
-### 1.2. Bài toán minh họa
+### 1.2. Illustrative Problem
 
-Triển khai `orders-demo` viết bằng Spring Boot (Java 21 được chọn cho lab), có endpoints:
+Deploy `orders-demo` in Spring Boot (Java 21 chosen for the lab), exposing:
 
-| Endpoint | Chức năng | Tiêu chí |
+| Endpoint | Function | Criterion |
 | --- | --- | --- |
-| `GET /actuator/health/liveness` | Chứng minh JVM/process còn chạy | Không bắt buộc truy cập RDS để tránh restart vô ích |
-| `GET /actuator/health/readiness` | Chứng minh sẵn sàng nhận traffic | Đánh giá phụ thuộc thật có mức quan trọng phù hợp |
-| `GET /api/v1/orders/demo` | Trả dữ liệu giả, không chứa thông tin khách hàng | Trả JSON có `release`/`build_id` để đối chiếu |
-| `GET /actuator/prometheus` (nếu bật) | Xuất metrics JVM/app | Chỉ expose nội bộ, RBAC/network hợp lệ |
+| `GET /actuator/health/liveness` | Proves JVM/process is alive | Should not depend unnecessarily on RDS to avoid pointless restarts |
+| `GET /actuator/health/readiness` | Proves readiness for traffic | Checks genuinely critical dependencies |
+| `GET /api/v1/orders/demo` | Returns synthetic data without customer info | JSON includes `release`/`build_id` for verification |
+| `GET /actuator/prometheus` (if enabled) | Exposes JVM/app metrics | Exposed only internally under valid RBAC/network rules |
 
-Phiên bản cơ sở là `v1`, sau đó phát hành `v2` với thay đổi nhỏ trong JSON response. Người học cố tình tạo một phiên bản `v3-bad` lỗi readiness hoặc trả 5xx ở lab để chứng minh rollback có hiệu lực, **không đưa lỗi cố ý vào production**.
+Baseline release is `v1`, followed by `v2` with a small JSON change. Learners intentionally craft `v3-bad` failing readiness or returning 5xx in the lab to prove rollback works—**never push intentional defects into production**.
 
-**Dữ liệu nền:** Bản lab bắt buộc dùng ứng dụng **stateless**. RDS và OSS là bài mở rộng để mô phỏng kết nối dữ liệu thật; nếu thêm RDS, phải thiết kế migration/backup/PITR trước khi chạy rollback. Không dùng tài khoản, hóa đơn, AccessKey hay thông tin người dùng thật.
+**Baseline data:** the core lab requires a **stateless** app. RDS and OSS are extensions simulating real data connections; adding RDS requires migration/backup/PITR design before testing rollbacks. Never use real accounts, invoices, AccessKeys, or user data.
 
-### 1.3. Danh mục đầu ra
+### 1.3. Deliverables Checklist
 
-| Deliverable | Nội dung cụ thể | Được xác minh bằng |
+| Deliverable | Specific Contents | Verified By |
 | --- | --- | --- |
-| Architecture Decision Record | Lý do dùng ACK, ACR, Terraform, GitOps; giới hạn rủi ro/chi phí | ADR trong Git đã review |
-| Infrastructure repo | Terraform modules, env dev/staging/prod, backend config không chứa secret | `terraform fmt -check`, `validate`, `plan` |
-| State store | OSS bucket private, Tablestore lock và hướng phục hồi | State locking/permission/versioning đã thử ở sandbox |
-| CI pipeline | Unit tests, SBOM/scan, build/push image, provenance/digest | Job logs, image digest |
-| GitOps repo | Base/overlays, Application YAML, commit promotion | PR, sync commit/revision |
-| ACK application | Deployment/Service, probes, resources, ReplicaSet rollout | `kubectl rollout status` và business smoke test |
-| Policy/security | RAM role, K8s RBAC, KMS secrets model, branch protection | Role/policy review, no plaintext secrets |
-| Observability | Metrics, logs, traces, alert thresholds, release marker | SLS/ARMS/CloudMonitor dashboard hoặc lab proof |
-| Failure tests | ImagePullBackOff, bad image, drift, failed rollout và rollback | Incident notes và khôi phục |
-| Cost + cleanup | Dự toán/usage, tags, danh sách tài nguyên xóa/giữ | Resource inventory + review report |
+| Architecture Decision Record | Rationale for ACK, ACR, Terraform, GitOps; risk/cost limits | Reviewed ADR in Git |
+| Infrastructure repo | Terraform modules, dev/staging/prod envs, secret-free backend configs | `terraform fmt -check`, `validate`, `plan` |
+| State store | Private OSS bucket, Tablestore lock, recovery steps | State locking/permissions/versioning tested in sandbox |
+| CI pipeline | Unit tests, SBOM/scans, build/push image, provenance/digest | Job logs, image digest |
+| GitOps repo | Base/overlays, Application YAML, promotion commits | PRs, sync commits/revisions |
+| ACK application | Deployment/Service, probes, resources, ReplicaSet rollouts | `kubectl rollout status` and business smoke tests |
+| Policy/security | RAM roles, K8s RBAC, KMS secrets model, branch protection | Role/policy review; zero plaintext secrets |
+| Observability | Metrics, logs, traces, alert thresholds, release markers | SLS/ARMS/CloudMonitor dashboard or lab proof |
+| Failure tests | `ImagePullBackOff`, bad image, drift, failed rollout, rollback | Incident notes and recovery |
+| Cost + cleanup | Estimates/usage, tags, retain/delete resource list | Resource inventory + review report |
 
-## 2. Kiến trúc đích và ranh giới Terraform–GitOps
+## 2. Target Architecture and Terraform–GitOps Boundaries
 
-### 2.1. Sơ đồ end-to-end
+### 2.1. End-to-End Diagram
 
 ~~~mermaid
 flowchart TB
@@ -87,73 +87,73 @@ flowchart TB
     ARGO --> OBS
 ~~~
 
-**Luồng dữ liệu không có nghĩa mọi component trên sơ đồ đều miễn phí hoặc được tạo cùng một Terraform apply.** ACK managed control plane/node pools, NAT, ALB, ACR Enterprise, EIP/egress, OSS và Tablestore có chính sách tính phí riêng. Với lab nhỏ, chỉ tạo tài nguyên tối thiểu sau khi kiểm tra giá tại region.
+**Components shown in the diagram are neither automatically free nor created in a single Terraform apply.** ACK managed control planes/node pools, NAT, ALB, ACR Enterprise, EIP/egress, OSS, and Tablestore each carry separate pricing. In a small lab, provision only minimal resources after checking regional rates.
 
-### 2.2. Một đối tượng chỉ nên có một nguồn quản lý chính
+### 2.2. Every Object Should Have One Primary Owner
 
-| Đối tượng | Nguồn chân lý đề xuất | Ai thực hiện thay đổi | Quy tắc |
+| Object | Recommended Source of Truth | Who Executes Changes | Rule |
 | --- | --- | --- | --- |
-| VPC/vSwitch/route, Security Group | Terraform IaC repo/state | Terraform runner, sau PR | Không chỉnh console để thành thay đổi bền vững |
-| ACK cluster/node pool, RAM cloud roles | Terraform | Platform/infra pipeline | Bảo vệ resource quan trọng khỏi destroy vô ý |
-| ACR registry/repository metadata | Terraform hoặc setup có quản trị | Platform owner | CI chỉ push image, không tự sửa ACL rộng |
-| Kubernetes Namespace/Deployment/Service/Ingress | GitOps repository | Argo CD | Không để Terraform/Kubectl CI cùng quản lý các objects |
-| Workload image | ACR chứa image, GitOps pin digest | CI tạo, PR duyệt, Argo sync | Không dùng `latest` cho môi trường cần truy vết |
-| Application secrets | KMS/secret manager + controller được duyệt | Security/platform | Không lưu plaintext trong Terraform state/Git |
-| Kubernetes RBAC, NetworkPolicy | GitOps hoặc một lớp platform được phân quyền | Platform security | Quy định rõ owner, tránh hai controllers ghi đè |
-| Terraform state | OSS remote backend + Tablestore lock | Terraform backend | Không coi là file cấu hình có thể sửa tay |
+| VPC/vSwitch/routes, Security Groups | Terraform IaC repo/state | Terraform runner, post-PR | Never rely on console edits as durable changes |
+| ACK cluster/node pools, cloud RAM roles | Terraform | Platform/infra pipeline | Protect critical resources from accidental destroy |
+| ACR registry/repository metadata | Terraform or governed setup | Platform owner | CI pushes images only; cannot widen ACLs |
+| Kubernetes Namespace/Deployment/Service/Ingress | GitOps repository | Argo CD | Do not let Terraform and GitOps manage the same K8s objects |
+| Workload image | ACR stores image; GitOps pins digest | CI builds, PR approves, Argo syncs | Never use `latest` where traceability matters |
+| Application secrets | KMS/secret manager + approved controller | Security/platform | Never store plaintext in Terraform state or Git |
+| Kubernetes RBAC, NetworkPolicy | GitOps or a governed platform layer | Platform security | Clear single owner so controllers do not overwrite each other |
+| Terraform state | OSS remote backend + Tablestore lock | Terraform backend | Never treat as a hand-editable config file |
 
-**Ranh giới thay đổi:** Khi Terraform provision ACK và kubeconfig cần thiết, nó **không mặc định tiếp tục quản lý từng Deployment**. Khi Argo CD sửa Deployment, Terraform không được cùng lúc áp `kubernetes_deployment` cho đối tượng đó, vì hai công cụ có thể tranh nhau reconcile.
+**Change boundary:** once Terraform provisions ACK and yields cluster access, it **does not manage individual Deployments by default**. When Argo CD reconciles a Deployment, Terraform must not simultaneously apply `kubernetes_deployment` on it, or the two controllers will fight.
 
-### 2.3. GitOps và CI/CD không phải hai từ đồng nghĩa
+### 2.3. GitOps and CI/CD Are Not Synonyms
 
-- **CI** tạo artifact có thể kiểm chứng: unit tests, build, scan, image push, digest. Không cần/không nên có quyền cluster-admin để chạy test.
-- **CD bằng GitOps** thay desired state trong Git rồi controller trong cluster/fleet reconcile; audit lưu ở Git commits, PR và Argo events.
-- **Terraform** thay hạ tầng qua plan/apply và state; không coi một Argo Application là công cụ tự động quản lý toàn bộ VPC/RDS theo cùng cơ chế.
-- **Rollback app** có thể thực hiện bằng revert Git desired state và quan sát Argo sync. **Rollback hạ tầng hoặc migration dữ liệu** yêu cầu plan/state/backup riêng, không thể giả định cùng một lệnh `git revert` phục hồi mọi thứ.
+- **CI** builds verifiable artifacts: unit tests, builds, scans, image pushes, and digests. CI should not need `cluster-admin` just to run tests.
+- **GitOps CD** updates desired state in Git while an in-cluster/fleet controller reconciles; Git commits, PRs, and Argo events form the audit trail.
+- **Terraform** updates cloud infrastructure via plan/apply and state; do not treat an Argo `Application` as a substitute for managing VPCs/RDS.
+- **App rollback** can revert Git desired state and let Argo sync. **Infrastructure or data migration rollback** requires its own plan, state, and backups—never assume `git revert` undoes everything.
 
-## 3. Phạm vi, chi phí và điều kiện an toàn trước lab
+## 3. Scope, Cost, and Pre-Lab Safety Requirements
 
-### 3.1. Phân cấp triển khai
+### 3.1. Deployment Tiers
 
-| Chế độ | Phạm vi | Kết quả có thể đánh giá |
+| Mode | Scope | Evaluable Outcomes |
 | --- | --- | --- |
-| **Mô phỏng offline** | Viết Terraform/manifests, fmt/validate/plan có môi trường phù hợp, đọc design | Kiến trúc, code quality, test logic; **không** nói đã deploy |
-| **Sandbox tối thiểu** | VPC/vSwitch, một ACK managed cluster + node pool nhỏ và ACR phù hợp | Deploy/rollback thật, kiểm thử health, billing |
-| **Mở rộng production-like** | Multi-AZ, private ingress, KMS, RDS/OSS, GitOps fleet, SLO dashboards | Resilience, separation of duties, RPO/RTO, cost review |
+| **Offline simulation** | Author Terraform/manifests, run fmt/validate/plan where eligible, design review | Architecture, code quality, test logic; **cannot** claim live deployment |
+| **Minimal sandbox** | VPC/vSwitch, one small ACK managed cluster + node pool, suitable ACR | Real deploy/rollback, health checks, billing tracking |
+| **Production-like extension** | Multi-AZ, private ingress, KMS, RDS/OSS, GitOps fleet, SLO dashboards | Resilience, separation of duties, RPO/RTO, cost review |
 
-Lab đòi tài khoản Alibaba Cloud có billing được kích hoạt, RAM role được phép tạo resource, quota cluster/ECS/EIP, VPC CIDRs không chồng lấn, region hỗ trợ ACK và công cụ GitOps đã chọn. **Không yêu cầu mọi người học bật public Argo CD hoặc public Kubernetes API**; ưu tiên private endpoints, VPN/bastion và quyền có thời hạn.
+The lab requires an Alibaba Cloud account with billing enabled, a RAM role allowed to create resources, cluster/ECS/EIP quotas, non-overlapping VPC CIDRs, and a region supporting ACK and your chosen GitOps tool. **Learners do not need to expose Argo CD or the Kubernetes API publicly**; prefer private endpoints, VPN/bastions, and time-bound permissions.
 
-### 3.2. Prerequisite checklist
+### 3.2. Prerequisite Checklist
 
-- Terraform CLI tương thích provider, Git, Docker/BuildKit hoặc builder CI, kubectl và Kustomize/Helm/Argo CD CLI khi chọn.
-- Account sandbox hoặc resource group riêng, budget/cost alert, tagging `application`, `environment`, `owner_team`, `managed_by`, `lab_expires_at`.
-- Region/zone và instance types còn quota, VPC/vSwitch CIDR không trùng Pod/Service CIDRs.
-- Service-linked RAM roles cho ACK/ACR được cho phép, có tài khoản RAM/role operator ít quyền, không dùng root main account cho CI.
-- Chọn **một** phương án GitOps: self-managed Argo CD trên ACK cho lab một cluster, hoặc **ACK One Fleet GitOps** với điều kiện Fleet/clusters/quyền và billing phù hợp.
-- ACR namespace/repository và chính sách tag, vulnerability scanning, image retention.
-- Kết nối tới repo Git, container registry và các endpoint cần thiết qua private network/NAT theo thiết kế.
-- Kubernetes API access qua mạng an toàn; kubeconfig lưu trên máy được phép, không commit vào repo.
-- Người có quyền dừng và dọn resources sau lab; kế hoạch không đụng vào hạ tầng chung.
+- Provider-compatible Terraform CLI, Git, Docker/BuildKit or CI builder, `kubectl`, and Kustomize/Helm/Argo CD CLI as selected.
+- Dedicated sandbox account or resource group, budgets/cost alerts, and tags (`application`, `environment`, `owner_team`, `managed_by`, `lab_expires_at`).
+- Region/zone and instance-type quotas available; VPC/vSwitch CIDRs distinct from Pod/Service CIDRs.
+- Service-linked RAM roles permitted for ACK/ACR, least-privilege RAM operator roles, and zero root account use in CI.
+- Choose **one** GitOps mode: self-managed Argo CD on ACK for a single-cluster lab, or **ACK One Fleet GitOps** where Fleet/clusters/permissions/billing fit.
+- ACR namespace/repository with tagging, vulnerability scanning, and image retention policies.
+- Private network/NAT reachability to Git repos, container registries, and required endpoints.
+- Secure Kubernetes API access; store kubeconfig on authorized machines only, never committed to Git.
+- Designated personnel authorized to stop/clean up lab resources without touching shared infrastructure.
 
-### 3.3. Chi phí có thể phát sinh dù không có traffic
+### 3.3. Resources That Incur Costs Even Without Traffic
 
-| Resource | Nhóm phí có thể có | Kiểm soát |
+| Resource | Potential Cost Drivers | Control |
 | --- | --- | --- |
-| ACK managed cluster | Control-plane/cluster management theo edition, ECS worker nodes và disks | Giới hạn thời gian lab, xác minh billing |
-| NAT Gateway/EIP | NAT instance/CU, IP/bandwidth/Internet outbound | Không tạo NAT mặc định nếu không cần; đọc plan |
-| ALB/SLB | Instance và capacity/traffic charges | Dùng Ingress public chỉ khi cần test end-to-end |
-| ACR | Phiên bản sử dụng và lưu trữ/request/egress theo gói | Chọn edition thích hợp và cleanup |
-| OSS Terraform state | Object storage/request và versioning | Bucket tách biệt, retention/backup phù hợp |
-| Tablestore state lock | Instance/table/request/storage | Xem giá/edition và không xóa lock đang dùng |
-| ACK One GitOps | Managed GitOps tạo ECI/SLB và các resource liên quan | Xác minh trước khi bật, gỡ sau lab nếu được phép |
-| SLS/ARMS/CloudMonitor | Log ingestion, retention và observability | Giới hạn thời gian/volume và tắt resource thử nghiệm |
-| RDS/OSS tùy chọn | Instance/storage/backup/network requests | Không thêm nếu chưa có nhu cầu và ngân sách |
+| ACK managed cluster | Control-plane/cluster management by edition, ECS worker nodes, disks | Bound lab duration and verify billing |
+| NAT Gateway/EIP | NAT instance/CU, EIPs, bandwidth/outbound Internet | Do not create NAT by default if unneeded; inspect plan |
+| ALB/SLB | Instance and capacity/traffic charges | Create public Ingress only for E2E tests |
+| ACR | Edition fee plus storage/requests/egress | Pick appropriate edition and clean up |
+| OSS Terraform state | Object storage/requests and versioning | Dedicated bucket with tailored retention/backups |
+| Tablestore state lock | Instance/table/request/storage | Check pricing/edition; never delete active locks |
+| ACK One GitOps | Managed GitOps provisions billable ECI/SLB and related resources | Verify before enabling; tear down post-lab if authorized |
+| SLS/ARMS/CloudMonitor | Log ingestion, retention, observability | Cap retention/volume and remove test resources |
+| Optional RDS/OSS | Instance/storage/backups/requests | Omit unless needed and budgeted |
 
-Theo tài liệu **ACK One GitOps** tháng 6/2026, việc bật GitOps trong Fleet có thể tạo resource tính phí như **ECI** và **SLB**; không diễn giải "Argo CD managed" là miễn phí toàn phần.
+Per **ACK One GitOps** documentation (June 2026), enabling GitOps on a Fleet may provision billable resources such as **ECI** and **SLB**; never interpret "managed Argo CD" as entirely free.
 
-## 4. Repo và nhánh: tách nguồn ứng dụng, IaC và GitOps
+## 4. Repositories and Branches: Separating App Source, IaC, and GitOps
 
-### 4.1. Cấu trúc tham chiếu
+### 4.1. Reference Structure
 
 ~~~text
 capstone/
@@ -161,7 +161,7 @@ capstone/
     src/
     pom.xml
     Dockerfile
-  infra/                        # Terraform là owner hạ tầng cloud
+  infra/                        # Terraform owns cloud infrastructure
     modules/
       network/
       ack/
@@ -177,7 +177,7 @@ capstone/
         terraform.tfvars.example
       staging/
       prod/
-  deploy/                       # Argo CD là owner Kubernetes desired state
+  deploy/                       # Argo CD owns Kubernetes desired state
     apps/
       orders-demo/
         base/
@@ -202,26 +202,26 @@ capstone/
     cost-and-cleanup.md
 ~~~
 
-Có thể tách thành **ba Git repositories** thật (ứng dụng, hạ tầng, GitOps), hoặc ba thư mục trong một mono-repo cho lab. Điều quan trọng là **quyền và approval policy khác nhau**, nhất là production infra và GitOps desired state. Không dùng pipeline có quyền repo + cloud admin + Kubernetes cluster-admin đồng thời nếu không cần.
+You can use **three separate Git repositories** (app, infra, GitOps) or three directories in a monorepo for a lab. What matters is **distinct permissions and approval policies**, especially for production infra and GitOps desired state. Never give a single pipeline repo admin, cloud admin, and Kubernetes `cluster-admin` simultaneously unless strictly justified.
 
-### 4.2. Quy trình PR, review và nguồn chân lý
+### 4.2. PRs, Reviews, and Sources of Truth
 
-| Thay đổi | PR vào repo | Automated checks | Phê duyệt |
+| Change | PR Target Repo | Automated Checks | Approval |
 | --- | --- | --- | --- |
-| VPC CIDR, node pool size, RDS | Infrastructure | fmt/validate, policy/security scan, plan | Platform + security, production manual |
-| Java code/dependency | Application | Unit/integration tests, SAST, SBOM, image scan | App team |
-| Image digest dev | GitOps overlay dev | Kustomize render, policy, image exists | Dev CD tự động khi được duyệt |
-| Staging promotion | GitOps overlay staging | Diff, integration/e2e tests | Reviewer hoặc release manager |
-| Production promotion | GitOps overlay prod | Diff, SLO/preflight/change window | Business/operations approval |
-| KMS secret policy/role | Infra/security repo | IAM policy validation | Security owner |
+| VPC CIDR, node pool size, RDS | Infrastructure | fmt/validate, policy/security scan, plan | Platform + security; manual for production |
+| Java code / dependencies | Application | Unit/integration tests, SAST, SBOM, image scan | App team |
+| Dev image digest | GitOps `dev` overlay | Kustomize render, policy, image exists | Automated Dev CD if approved |
+| Staging promotion | GitOps `staging` overlay | Diff, integration/e2e tests | Reviewer or release manager |
+| Production promotion | GitOps `prod` overlay | Diff, SLO/preflight/change window | Business/operations approval |
+| KMS secret policies/roles | Infra/security repo | IAM policy validation | Security owner |
 
-**Không commit** `terraform.tfstate`, `.terraform/`, `*.tfplan`, kubeconfig, token, private key, unencrypted secret, dump database hoặc file chứa endpoint/password vào Git. `.terraform.lock.hcl` **nên commit** để pin provider selections, còn GitOps commit phải pin image version/digest, tránh tag trôi.
+**Never commit** `terraform.tfstate`, `.terraform/`, `*.tfplan`, kubeconfigs, tokens, private keys, unencrypted secrets, DB dumps, or files with secret endpoints/passwords to Git. **Commit `.terraform.lock.hcl`** to pin provider selections, and pin immutable image versions/digests in GitOps commits instead of mutable tags.
 
-## 5. Terraform provider, xác thực và lưu state
+## 5. Terraform Providers, Authentication, and Remote State
 
-### 5.1. Provider configuration
+### 5.1. Provider Configuration
 
-Ví dụ `infra/envs/dev/versions.tf`:
+Example `infra/envs/dev/versions.tf`:
 
 ~~~hcl
 terraform {
@@ -245,24 +245,24 @@ variable "region" {
 }
 ~~~
 
-**Lưu ý:** Version constraint chỉ là ví dụ; khóa chính xác bằng `.terraform.lock.hcl` sau khi thử nghiệm compatibility. Với provider mới có thể có deprecated/removed fields (đặc biệt ACK). Trước khi `apply` phải so với **Terraform Registry docs của phiên bản đã lock**, không lấy mẫu cũ cho provider mới rồi đoán mọi argument vẫn tồn tại.
+**Note:** version constraints are illustrative; lock exact versions in `.terraform.lock.hcl` after testing compatibility. Newer provider versions can deprecate or remove fields (especially for ACK). Before `apply`, check **Terraform Registry docs for your locked provider version** rather than copying old snippets and assuming arguments still exist.
 
-### 5.2. Xác thực không dùng AccessKey dài hạn trong Git
+### 5.2. Authenticating Without Long-Lived AccessKeys in Git
 
-Theo tài liệu Terraform Authentication cập nhật 2026, nên ưu tiên một trong:
+Per 2026 Terraform Authentication docs, prefer one of:
 
-- RAM role được ECS runner assume qua instance metadata, có quyền đúng Terraform module/account.
-- STS AssumeRole với role session ngắn hạn; dùng một identity broker phù hợp.
-- OIDC-based role assumption cho runner/CI được nhà cung cấp và Alibaba Cloud hỗ trợ, với subject/audience restrictions.
-- Shared credential profile như CloudSSO/OAuth/External khi được hỗ trợ; không hardcode credential vào HCL.
+- Instance metadata RAM role assumed by an ECS runner scoped to the target Terraform module/account.
+- STS `AssumeRole` with short-lived sessions via a suitable identity broker.
+- OIDC-based role assumption for CI runners supported by your CI platform and Alibaba Cloud, restricted by subject/audience.
+- Supported shared credential profiles like CloudSSO/OAuth/External; never hardcode credentials in HCL.
 
-**Phân quyền tách biệt** runner `plan` (đọc metadata/refresh, IAM phù hợp) và runner `apply` (quyền tạo/sửa/xóa đã duyệt) nếu workflow có thể áp dụng. Backend OSS/Tablestore cũng cần RAM permissions riêng. Đừng gán `AdministratorAccess` cho mọi CI job và đừng in token vào logs/artifacts.
+**Separate permissions** between `plan` runners (read/refresh metadata) and `apply` runners (approved create/update/delete) where supported by your workflow. OSS/Tablestore backends also need scoped RAM rights. Never grant `AdministratorAccess` to every CI job, and never print tokens in logs or artifacts.
 
-### 5.3. Remote state OSS + Tablestore locking
+### 5.3. OSS Remote State + Tablestore Locking
 
-Terraform `terraform.tfstate` lưu trạng thái và đôi khi chứa **giá trị nhạy cảm** dù output đánh dấu sensitive. Backend OSS giúp chia sẻ state; **Tablestore lock** tránh hai người apply cùng state, nhưng **chỉ nếu cấu hình và quyền lock hoạt động**.
+Terraform `terraform.tfstate` records resource state and can contain **sensitive values** even when outputs are marked `sensitive`. The OSS backend enables shared state, while **Tablestore locking** prevents concurrent applies—**provided configuration and lock permissions work**.
 
-Ví dụ `infra/envs/dev/backend.tf`:
+Example `infra/envs/dev/backend.tf`:
 
 ~~~hcl
 terraform {
@@ -270,7 +270,7 @@ terraform {
 }
 ~~~
 
-Ví dụ `backend.dev.hcl.example` (thay mọi placeholder bằng resource được tạo ở bootstrap):
+Example `backend.dev.hcl.example` (replace placeholders with bootstrapped resources):
 
 ~~~hcl
 bucket              = "REPLACE-WITH-PRIVATE-STATE-BUCKET"
@@ -282,37 +282,37 @@ tablestore_endpoint = "https://REPLACE-WITH-OTS-ENDPOINT"
 tablestore_table    = "REPLACE-WITH-OTS-LOCK-TABLE"
 ~~~
 
-**Chuẩn bị trước khi init:** Tạo bucket OSS private **riêng cho Terraform state** và một Tablestore instance/table để lock; theo HashiCorp OSS backend, lock table phải có **primary key `LockID` kiểu String**. Bootstrap backend là một công việc riêng: có thể tạo thủ công có phê duyệt, bằng Terraform **local state tạm** rồi migrate state sang remote, hoặc module chuyên dụng; không đặt bucket state đang sử dụng vào cùng lifecycle dễ bị `terraform destroy` xóa mất state.
+**Before running `init`:** create a private OSS bucket **dedicated to Terraform state** and a Tablestore instance/table for locks; per HashiCorp OSS backend docs, the lock table must define a **String primary key named `LockID`**. Bootstrapping the backend is a separate step—provisioned via approved manual steps, temporary local state migrated to remote, or a dedicated bootstrap module—and never placed in a lifecycle where `terraform destroy` can wipe out the state bucket itself.
 
 ~~~bash
-# Chạy trong thư mục infra/envs/dev, sau khi đã có backend và identity.
+# Run in infra/envs/dev after backend and identity are ready.
 terraform init -backend-config=backend.dev.hcl
 terraform fmt -check -recursive
 terraform validate
 terraform plan -var-file=dev.tfvars -out=dev.tfplan
 
-# Không apply tự động vào production; review plan và approvals trước.
+# Never auto-apply to production; review plan and approvals first.
 # terraform apply dev.tfplan
 ~~~
 
-`dev.tfvars`, `backend.dev.hcl` nếu chứa metadata nhạy cảm, `dev.tfplan` và `.terraform/` không được commit. Terraform OSS backend docs khuyến cáo **không nhúng secrets trực tiếp vào backend config** vì có thể bị lưu ở `.terraform` và plan artifacts. Cần cấu hình versioning/encryption, object ACL, audit, backup/retention và quyền xóa. **Không dùng `-lock=false` hoặc `terraform force-unlock` tùy tiện** khi apply đang chạy; kiểm tra lock holder trước.
+Never commit `dev.tfvars`, `backend.dev.hcl` if containing sensitive metadata, `dev.tfplan`, or `.terraform/`. Terraform OSS backend docs warn **against embedding secrets directly in backend config**, as they can persist in `.terraform` and plan artifacts. Configure versioning/encryption, object ACLs, auditing, backups/retention, and delete protections. **Never pass `-lock=false` or run `terraform force-unlock` casually** while an apply may be running; verify the lock holder first.
 
-### 5.4. Lý do không dùng một state cho mọi môi trường
+### 5.4. Why You Should Never Share One State Across All Environments
 
-| Vấn đề | Một state chung | State tách theo môi trường |
+| Concern | Single Shared State | Per-Environment State |
 | --- | --- | --- |
-| Blast radius | Có thể replace/delete cả prod khi sửa dev | Giới hạn vào state/environment |
-| Permissions | Mọi CI job thấy state của nhau | RAM roles khác nhau |
-| Concurrent applies | Thường tranh một lock | Lock độc lập mỗi env |
-| Secrets | Tập trung nhiều secret/IDs | Phân tách theo scope |
-| Recovery | Rất khó restore một phần | Có version/backup riêng |
-| Approvals | Khó đặt gate theo env | Prod có manual approval |
+| Blast radius | Editing dev could replace/delete prod | Isolated to one state/environment |
+| Permissions | Every CI job sees every environment's state | Separate RAM roles |
+| Concurrent applies | Compete on a single lock | Independent locks per env |
+| Secrets | Concentrated IDs/secrets | Scoped by environment |
+| Recovery | Very hard to restore selectively | Independent versions/backups |
+| Approvals | Hard to gate per environment | Manual approval for prod |
 
-Tách **backend key**, account/resource group, state access role và policy cho mỗi environment. Workspace có thể hữu ích nhưng **không thay thế isolation về IAM/network/account** nếu cần môi trường prod an toàn.
+Isolate **backend keys**, accounts/resource groups, state access roles, and policies per environment. Workspaces can help organize code, yet **do not replace IAM/network/account isolation** for safe production environments.
 
-## 6. Khai báo VPC, vSwitch, Security Group bằng Terraform
+## 6. Declaring VPC, vSwitch, and Security Groups with Terraform
 
-Một ví dụ hạ tầng **sandbox** cho một region/zone. Không dùng CIDR mẫu nếu trùng mạng công ty, VPC khác hoặc Pod/Service CIDRs; không đưa cluster API hay RDS ra Internet để làm lab cho nhanh.
+**Sandbox** infrastructure example for one region/zone. Do not use sample CIDRs if they overlap corporate networks, other VPCs, or Pod/Service CIDRs; never expose cluster APIs or RDS to the Internet just for convenience.
 
 ~~~hcl
 variable "region" {
@@ -352,9 +352,9 @@ resource "alicloud_security_group" "app" {
 }
 ~~~
 
-Đây là **mẫu thành phần**, chưa phải `main.tf` hoàn chỉnh: cần provider versions/auth/backend từ mục 5, subnet/route/SNAT, security group ingress/egress theo dịch vụ, IAM, node pool và cluster. Không tạo rule `0.0.0.0/0` vào database/SSH, không copy cấu hình vào prod mà bỏ HA/multi-zone. Khi Terraform plan cho biết Security Group bị replace hoặc CIDR thay đổi, phải phân tích impact và có rollback.
+This is a **component example**, not a complete `main.tf`: add provider versions/auth/backend from Section 5, subnets/routes/SNAT, service-scoped Security Group rules, IAM, node pools, and cluster definitions. Never open `0.0.0.0/0` to databases/SSH, and never copy sandbox configs to prod while omitting HA/multi-zone. Whenever `terraform plan` shows a Security Group replacement or CIDR change, analyze blast radius and prepare a rollback.
 
-### 6.1. Điều gì nên là Terraform output?
+### 6.1. What Belongs in Terraform Outputs?
 
 ~~~hcl
 output "vpc_id" {
@@ -370,13 +370,13 @@ output "app_security_group_id" {
 }
 ~~~
 
-Không xuất `kubeconfig`, token, database password hoặc secret dưới dạng output thông thường. Terraform `sensitive=true` chỉ ẩn trên CLI, **không bảo đảm secret bị xóa khỏi state**. Đọc output bằng role được phân quyền và chỉ dùng non-sensitive IDs để liên kết các bước.
+Never export `kubeconfig`, tokens, database passwords, or secrets as normal outputs. Terraform `sensitive=true` only masks CLI printing—it **does not remove secrets from state**. Restrict output reads to authorized roles and export only non-sensitive IDs to wire downstream steps.
 
-## 7. ACK cluster, node pool và ACR: thành phần hạ tầng cho GitOps
+## 7. ACK Cluster, Node Pool, and ACR: Infrastructure for GitOps
 
-### 7.1. Tạo ACK với Terraform
+### 7.1. Provisioning ACK with Terraform
 
-Ví dụ sau **minh họa resource API** theo provider version tương thích, nối với VPC/vSwitch ở mục 6:
+**Illustrative resource API** example for compatible provider versions, attaching to Section 6's VPC/vSwitch:
 
 ~~~hcl
 variable "worker_instance_type" {
@@ -418,51 +418,51 @@ resource "alicloud_cs_kubernetes_node_pool" "worker" {
 }
 ~~~
 
-**Quan trọng:** Đây là **skeleton lab minh họa**, không phải bảo đảm `terraform apply` chạy trên mọi zone/provider version:
+**Important:** this is an **illustrative lab skeleton**, not guaranteed to `terraform apply` across every zone or provider version:
 
-- `cluster_spec`/`instance_types`, node pool image/disk, control-plane vSwitch, service-linked roles và quota phải được chọn theo docs và region thực; `ACK Pro` có billing riêng.
-- `new_nat_gateway = true` có thể **tạo NAT và egress resources có phí**. Trong production, thiết kế NAT/route/SG riêng và review Terraform plan chứ không bật mặc định mà không biết kết quả.
-- `slb_internet_enabled=false` tránh tự mở public Kubernetes API, nhưng muốn chạy `kubectl`/Argo CD thì runner phải **truy cập được private endpoint** qua VPC/VPN/bastion.
-- Pod và Service CIDRs phải **không chồng lấn** VPC, peering/CEN/hybrid routes; phần này có nhiều giới hạn không thể sửa sau khi tạo.
-- `enable_rrsa=true` chuẩn bị hỗ trợ RAM Roles for Service Accounts theo điều kiện ACK, nhưng **không tự cấp quyền secret/OSS/RDS** cho mọi Pod.
-- Một node lab không chịu lỗi node/zone; khi cần production-like phải thiết kế multi-AZ, đủ nodes/quota, autoscaling và PodDisruptionBudget phù hợp.
-- Terraform Registry hiện khuyến nghị **node pool riêng**, tránh worker-related fields cũ đã bị deprecated/removed khỏi `alicloud_cs_managed_kubernetes`; kiểm tra phiên bản resource cụ thể.
+- `cluster_spec`/`instance_types`, node pool images/disks, control-plane vSwitches, service-linked roles, and quotas must match docs and live region availability; `ACK Pro` carries cluster management fees.
+- `new_nat_gateway = true` creates **billable NAT and egress resources**. In production, design NAT/routes/SGs explicitly and review the plan rather than blindly enabling defaults.
+- `slb_internet_enabled=false` avoids exposing a public Kubernetes API, meaning `kubectl`/Argo CD runners must **reach the private endpoint** via VPC/VPN/bastion.
+- Pod and Service CIDRs must **not overlap** VPC, peering/CEN, or hybrid routes; many CIDR settings cannot be changed after creation.
+- `enable_rrsa=true` enables RAM Roles for Service Accounts where supported by ACK, yet **does not automatically grant secret/OSS/RDS permissions** to Pods.
+- A single lab node does not survive node/zone failures; production-like setups require multi-AZ, sufficient nodes/quotas, autoscaling, and PodDisruptionBudgets.
+- Terraform Registry recommends **separate node pools** instead of deprecated/removed worker fields on `alicloud_cs_managed_kubernetes`; check your locked resource schema.
 
-**Không tự truyền kubeconfig/certificate từ resource vào Git artifact.** Khi cần client access, dùng cơ chế ACK/`alicloud_cs_cluster_credential` phù hợp, đặt file ngoài repo và giữ thời hạn quyền ngắn.
+**Never output kubeconfigs or certificates into Git artifacts.** Obtain client access via ACK/`alicloud_cs_cluster_credential`, keep credentials outside repos, and enforce short TTLs.
 
-### 7.2. Khi nào phải chọn khác ACK managed?
+### 7.2. When to Choose Alternatives to Managed ACK
 
-| Lựa chọn | Phù hợp | Trade-off |
+| Option | Fit | Trade-Off |
 | --- | --- | --- |
-| **ACK managed/pro** | Cần Kubernetes control, add-ons, node pools, policy và GitOps tiêu chuẩn | Cluster fee, nodes, ops, quota, network |
-| **ACK Serverless/ACS theo dịch vụ hỗ trợ** | Muốn giảm quản lý worker nodes cho workload phù hợp | Billing theo tài nguyên sử dụng và giới hạn runtime |
-| **ECS + Docker** | Lab rất nhỏ hoặc app legacy không cần K8s | Không thực hành GitOps reconcile theo ACK |
-| **SAE** | Java/container PaaS khi không cần K8s control plane trực tiếp | Quy trình CD/manifest khác |
-| **ACK One GitOps** | Quản lý nhiều clusters/fleets theo mô hình Argo CD managed | Yêu cầu Fleet, quyền, endpoints, resource billing |
+| **ACK managed/pro** | Needs Kubernetes control, add-ons, node pools, policies, and standard GitOps | Cluster fees, nodes, ops, quotas, networking |
+| **ACK Serverless / ACS as supported** | Wants less worker-node management for suitable workloads | Resource-usage billing and runtime constraints |
+| **ECS + Docker** | Tiny lab or legacy app without K8s need | Does not practice ACK GitOps reconciliation |
+| **SAE** | Java/container PaaS without direct K8s control plane | Different CD/manifest workflows |
+| **ACK One GitOps** | Multi-cluster/fleet management via managed Argo CD | Requires Fleet, permissions, endpoints, and billing |
 
-Bài capstone này chọn **ACK** để người học thực hành reconciliation thực tế, nhưng không khẳng định K8s luôn là phương án rẻ nhất cho mọi ứng dụng.
+This capstone uses **ACK** so learners practice real Kubernetes reconciliation, without claiming Kubernetes is always the cheapest option for every app.
 
-### 7.3. ACR là nguồn artifact, không phải GitOps controller
+### 7.3. ACR Is the Artifact Source, Not a GitOps Controller
 
-Theo tài liệu ACR cập nhật tháng 10/2026, có **Personal Edition** phù hợp học/lab và **Enterprise Basic/Advanced** phục vụ quy mô/kiểm soát cao hơn. Hãy chọn edition theo nhu cầu, region, quota, network/VPC ACL và giá thực.
+Per ACR documentation updated October 2026, **Personal Edition** suits learning/labs while **Enterprise Basic/Advanced** targets production scale and control. Choose an edition matching your needs, region, quotas, network/VPC ACLs, and pricing.
 
-Hướng triển khai:
+Implementation flow:
 
-1. Tạo namespace/repository private qua Terraform resource được provider hỗ trợ hoặc thao tác bootstrap có quản trị.
-2. Chọn tên ảnh không thay đổi theo môi trường, ví dụ `REGISTRY.example.invalid/capstone/orders-demo`; endpoint thật được cấp bởi ACR.
-3. CI tạo image gắn commit SHA và ghi **OCI digest (`sha256:...`)**, đẩy vào ACR.
-4. GitOps manifest chỉ tới digest đó; môi trường mới **không build lại image từ cùng source** khi promote.
-5. ACK worker/Pod phải được phép pull registry. Tùy ACR edition, account và ACK version có thể dùng credential-free helper/RAM role hoặc `imagePullSecrets` được quản lý an toàn.
-6. Kiểm tra image exists, signed/scanned policy, registry connectivity và pull success trước khi Argo sync.
+1. Provision a private namespace/repository via a supported Terraform resource or governed bootstrap step.
+2. Pick an environment-independent image name like `REGISTRY.example.invalid/capstone/orders-demo` using your real ACR endpoint.
+3. CI builds an image tagged with commit SHA, records its **OCI digest (`sha256:...`)**, and pushes to ACR.
+4. GitOps manifests reference that exact digest; promoting to new environments **never rebuilds the image from source**.
+5. ACK workers/Pods need registry pull access. Depending on ACR edition, account, and ACK version, use a credential-free helper/RAM role or securely managed `imagePullSecrets`.
+6. Verify image existence, signing/scanning policy compliance, registry reachability, and pull permissions before Argo syncs.
 
-**Giới hạn quan trọng:** Tài liệu ACK/ACR 2026 lưu ý credential-free helper cho **ACR Personal Edition mới** (tạo từ 09/09/2024) không áp dụng như Enterprise Edition; theo tài liệu, cần chọn phương thức `imagePullSecrets` hoặc cơ chế được sản phẩm hỗ trợ thay vì mặc định "không cần secret". Kubernetes Secret chỉ Base64-encode, **không tự bảo vệ password**; phải có mã hóa và quyền phù hợp.
+**Key limitation:** 2026 ACK/ACR documentation notes the credential-free pull helper does **not** apply to **newly created ACR Personal Edition** instances (created from 2024-09-09 onward) the same way as Enterprise Edition; use `imagePullSecrets` or the product-supported auth mechanism rather than assuming "no secret needed." Remember Kubernetes Secrets are only Base64-encoded, **not encrypted by default**, so protect them with encryption-at-rest and RBAC.
 
-## 8. CI: kiểm thử Java, build và xuất image bất biến
+## 8. CI: Testing Java, Building, and Publishing Immutable Images
 
-### 8.1. Một Dockerfile mẫu cho Spring Boot
+### 8.1. Sample Dockerfile for Spring Boot
 
 ~~~dockerfile
-# Ví dụ build multi-stage, cần thay version base image và xác minh signature.
+# Multi-stage build example; pin base image digests and verify signatures.
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /workspace
 COPY pom.xml .
@@ -479,9 +479,9 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Đây là **ví dụ học thuật**, không phải Dockerfile được build/scan thực tế trong lượt tạo bài. Kiểm tra loại JAR (Spring Boot executable), base image provenance/digest, kiến trúc CPU, user permissions, `JAVA_TOOL_OPTIONS` và build cache. Không chép `application-prod.yml` chứa password vào image; config/secret lấy từ runtime mechanism. Với production cần ưu tiên image pin digest, scan CVE và cập nhật base đúng chính sách.
+This is an **academic example**, not a Dockerfile built/scanned during lesson authoring. Verify executable JAR packaging, base image provenance/digest, CPU architecture, user permissions, `JAVA_TOOL_OPTIONS`, and build caching. Never bake `application-prod.yml` with passwords into images; supply configs and secrets at runtime. Production images should pin digests, pass CVE scans, and update base layers per policy.
 
-### 8.2. CI pipeline ở mức logic
+### 8.2. Logical CI Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -496,15 +496,15 @@ flowchart LR
     ARGO --> SMOKE["Smoke + SLO checks"]
 ~~~
 
-Một CI workflow nên có **hai luồng**:
+A CI workflow needs **two tracks**:
 
-- **Pull request validation:** test, dependency scan, Docker build thử, IaC lint và manifest render; **không tự push prod/deploy cluster**.
-- **Trusted main branch/release:** kiểm tra mọi gate rồi publish một image digest; tạo PR thay `deploy/apps/orders-demo/overlays/dev`, không sửa trực tiếp cluster.
+- **Pull request validation:** tests, dependency scans, test Docker build, IaC lint, and manifest rendering—**never pushes to prod or deploys to clusters**.
+- **Trusted main branch / release:** verifies all gates, publishes an immutable image digest, and opens a PR updating `deploy/apps/orders-demo/overlays/dev` instead of mutating the cluster directly.
 
-### 8.3. Pseudocode CI độc lập nhà cung cấp
+### 8.3. Vendor-Neutral CI Pseudocode
 
 ~~~yaml
-# PSEUDOCODE, không phải file GitHub Actions/GitLab CI chạy ngay.
+# PSEUDOCODE, not a runnable GitHub Actions/GitLab CI workflow file.
 pipeline: app-build-release
 on:
   - pull_request
@@ -538,25 +538,25 @@ jobs:
       - require_production_change_approval_before_prod
 ~~~
 
-**Không** coi snippet này là YAML hợp lệ cho một CI product cụ thể. Khi triển khai GitHub Actions, GitLab CI, Alibaba Cloud DevOps pipeline hoặc Container Registry CI, phải viết cú pháp thực của engine, configure OIDC trust/role permissions, registry login và artifact handoff. Không dùng AccessKey dài hạn như secrets nếu có phương án STS/OIDC hợp lệ.
+**Do not** treat this snippet as valid syntax for a specific CI product. Implement it in your chosen CI engine (GitHub Actions, GitLab CI, Alibaba Cloud DevOps, or Container Registry CI) with real OIDC trust/role bindings, registry login, and artifact handoffs. Avoid long-lived AccessKey secrets wherever STS/OIDC is supported.
 
-### 8.4. Build SHA và image digest
+### 8.4. Build SHAs and Image Digests
 
-Phân biệt:
+Distinguish clearly:
 
-- **Commit SHA:** Nhận diện phiên bản source, ví dụ `git rev-parse HEAD`.
-- **Image tag:** Nhãn có thể di chuyển nếu registry cho phép overwrite, ví dụ `orders-demo:git-4e5a1c`.
-- **Image digest:** Nội dung OCI bất biến theo hash, ví dụ `orders-demo@sha256:REPLACE_WITH_REAL_DIGEST`.
-- **Deployment Git commit:** Phiên bản cấu hình chạy ở cluster, có thể thay env vars/probes/resources mà giữ nguyên image.
-- **Release record:** Liên kết app commit + image digest + deployment commit + environment + thời điểm sync + approvals.
+- **Commit SHA:** identifies source code revision, e.g., `git rev-parse HEAD`.
+- **Image tag:** a label that can move if the registry allows overwrites, e.g., `orders-demo:git-4e5a1c`.
+- **Image digest:** immutable content-addressed OCI hash, e.g., `orders-demo@sha256:REPLACE_WITH_REAL_DIGEST`.
+- **Deployment Git commit:** cluster manifest revision (can alter env vars/probes/resources without rebuilding the image).
+- **Release record:** ties app commit + image digest + deployment commit + environment + sync timestamp + approvals together.
 
-**Không copy chuỗi `REPLACE_WITH_REAL_DIGEST` vào cluster.** CI phải nhận digest thật sau push và kiểm tra registry image có thể pull. Đừng chấp nhận image `latest` cho production vì Git commit không bảo đảm byte-level workload đã deploy.
+**Never deploy `REPLACE_WITH_REAL_DIGEST` to a cluster.** CI must capture the actual post-push digest and verify the image is pullable. Reject `latest` tags in production because a Git commit alone cannot guarantee byte-level identity of what actually runs.
 
-## 9. Khai báo Kubernetes desired state bằng Kustomize
+## 9. Declaring Kubernetes Desired State with Kustomize
 
-### 9.1. Base Deployment dành cho ứng dụng stateless
+### 9.1. Base Deployment for a Stateless App
 
-Tệp `deploy/apps/orders-demo/base/deployment.yaml`:
+File `deploy/apps/orders-demo/base/deployment.yaml`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -613,18 +613,18 @@ spec:
               drop: ["ALL"]
 ~~~
 
-Đây là **base minh họa**, không phải manifest đã được kiểm thử với một JAR cụ thể. `/actuator/health/readiness` và `/liveness` phải được bật đúng cách trong Spring Boot Actuator (ví dụ probes của Spring Boot). Với cluster đã bật restricted Pod Security Standards có thể cần `seccompProfile: RuntimeDefault`, read-only root filesystem hoặc permissions bổ sung; kiểm tra trước khi deploy.
+This is an **illustrative base**, not a manifest tested against a live JAR. Ensure Spring Boot Actuator probes (`/actuator/health/readiness` and `/liveness`) are enabled properly. Clusters enforcing restricted Pod Security Standards may require `seccompProfile: RuntimeDefault`, read-only root filesystems, or extra permissions—check before deploying.
 
-**Một số lỗi thường gặp:**
+**Common mistakes:**
 
-- `readinessProbe` phải trả thành công khi **pod có thể phục vụ**, không chỉ khi process JVM sống.
-- `livenessProbe` không nên phụ thuộc database ngoài quá mức; DB tạm mất không nên dẫn tới toàn bộ pods bị restart rồi gây reconnect storm.
-- `replicas=2` và `maxUnavailable=0` giúp rolling update với node capacity đủ. Nếu node pool chỉ có một node không còn room, rollout có thể pending; lab phải xem scheduling/quotas.
-- Resource requests/limits ảnh hưởng QoS/chi phí/khả năng chạy; cần đo memory Java thực. JVM với `512Mi` limit có thể OOM nếu heap/native overhead không phù hợp.
+- `readinessProbe` must reflect whether the **pod can serve traffic**, not merely whether the JVM is alive.
+- `livenessProbe` should avoid tight dependencies on external databases so transient DB blips do not restart every pod and cause a reconnect storm.
+- `replicas=2` with `maxUnavailable=0` requires spare node capacity for rolling updates; on a single-node lab without room, rollouts can stall Pending—check scheduling and quotas.
+- Resource requests/limits drive QoS, cost, and stability; profile real Java memory usage, as a `512Mi` limit can OOMKill if heap + metaspace + native overhead exceed it.
 
-### 9.2. Service và Kustomization
+### 9.2. Service and Kustomization
 
-Tệp `base/service.yaml`:
+File `base/service.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -641,7 +641,7 @@ spec:
       targetPort: 8080
 ~~~
 
-Tệp `base/kustomization.yaml`:
+File `base/kustomization.yaml`:
 
 ~~~yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -653,7 +653,7 @@ commonLabels:
   app.kubernetes.io/part-of: capstone-orders
 ~~~
 
-Tệp `overlays/dev/kustomization.yaml`:
+File `overlays/dev/kustomization.yaml`:
 
 ~~~yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -670,48 +670,48 @@ replicas:
     count: 1
 ~~~
 
-**Lưu ý cú pháp:** `digest` trong Kustomize phải là SHA-256 hex của image thật (64 ký tự) do CI cung cấp, không phải placeholder. Tài liệu kustomize phiên bản đang dùng có thể đổi behavior của `commonLabels` và selector; trong production dùng labels/patches có kiểm soát để tránh sửa selector bất biến.
+**Syntax note:** Kustomize `digest` requires a real 64-character hex SHA-256 from CI, not a placeholder. Check your Kustomize version's handling of `commonLabels` vs. selectors; in production, scope labels/patches carefully so immutable Deployment selectors are never altered unintentionally.
 
-Kiểm tra render trước khi tạo GitOps Application:
+Verify rendering before creating the GitOps Application:
 
 ~~~bash
 kubectl kustomize deploy/apps/orders-demo/overlays/dev
 
-# Kiểm tra manifest đúng API schema bằng tooling cho cluster/version đó:
+# Validate manifests against your target cluster's API schema:
 # kubeconform -strict ...
-# kubectl apply --dry-run=server ... (chỉ khi đã có quyền và cluster)
+# kubectl apply --dry-run=server ... (only when authorized on target cluster)
 ~~~
 
-**Kubernetes namespace `orders-dev` phải tồn tại** nếu dùng config trên; có thể được tạo và version trong GitOps repo bằng namespace manifest riêng, hoặc Argo CD `CreateNamespace=true` với quyền/giới hạn phù hợp. Không vừa để Terraform vừa để Argo CD tạo và tranh quản lý namespace.
+**The `orders-dev` namespace must exist** for this configuration—either managed as a manifest in the GitOps repo or created via Argo CD `CreateNamespace=true` with scoped permissions. Never let both Terraform and Argo CD fight over creating/managing the same namespace.
 
-### 9.3. Production overlays không chỉ thay replica
+### 9.3. Production Overlays Do More Than Change Replica Counts
 
-Các điểm khác nên xem xét ở staging/prod:
+For staging and production, also configure:
 
-- `resources` theo workload thực, HPA/PodDisruptionBudget và multiple nodes/zones.
-- NetworkPolicy ingress/egress, ServiceAccount và IRSA/RRSA hoặc mechanism Alibaba Cloud tương ứng.
-- ConfigMap non-sensitive; secret refs (không có mật khẩu plaintext).
-- Liveness/readiness/startupProbe phù hợp Java cold start.
-- Ingress/ALB, certificates, WAF và DNS theo owner được quy định.
-- Logging/SLS/ARMS instrumentation, OpenTelemetry config và sampling.
-- Probes smoke/e2e, cảnh báo rollback và change record.
+- Workload-calibrated `resources`, HPA, PodDisruptionBudgets, and multi-node/multi-AZ placement.
+- Ingress/egress NetworkPolicies, ServiceAccounts, and RRSA or equivalent Alibaba Cloud identity mechanisms.
+- Non-sensitive ConfigMaps and external secret references (never plaintext passwords).
+- Startup/readiness/liveness probes tuned to Java cold starts.
+- Ingress/ALB, TLS certificates, WAF, and DNS per designated owners.
+- SLS/ARMS/OpenTelemetry instrumentation and sampling.
+- Smoke/e2e probes, rollback alerts, and change records.
 
-Với GitOps, chọn **một nơi** quản lý số replicas: nếu HPA đang điều chỉnh replicas, tránh GitOps auto-sync liên tục reset con số bằng cách thiết kế manifest/ignoreDifferences phù hợp. Không thêm HPA cho lab nếu metrics server/quota chưa sẵn.
+With GitOps, assign **one owner** for replica counts: if HPA adjusts replicas dynamically, prevent Argo auto-sync from resetting them by omitting hardcoded `replicas` or configuring `ignoreDifferences`. Omit HPA in the lab if metrics-server or quotas are unavailable.
 
-## 10. Tạo Argo CD Application và chọn loại GitOps
+## 10. Creating the Argo CD Application and Choosing a GitOps Mode
 
-### 10.1. Hai mô hình thực tế
+### 10.1. Two Practical Models
 
-| Mô hình | Khi dùng | Trách nhiệm/cost |
+| Model | When to Use | Responsibilities / Cost |
 | --- | --- | --- |
-| **Argo CD tự quản trong ACK** | Một cluster lab, cần học nội bộ controller | Tự cài, vá, nâng cấp Argo; workload CPU/memory trên cluster |
-| **ACK One GitOps (managed Argo CD)** | Fleet/multi-cluster, SSO và lifecycle managed | Phải có ACK One Fleet và clusters/permissions theo docs; có phí ECI/SLB/resources |
+| **Self-managed Argo CD in ACK** | Single-cluster lab, learning controller internals | Self-install, patch, upgrade Argo; consumes cluster CPU/memory |
+| **ACK One GitOps (managed Argo CD)** | Fleet/multi-cluster, managed SSO and lifecycle | Requires ACK One Fleet, associated clusters, and RAM perms per docs; ECI/SLB/resource fees |
 
-Theo hướng dẫn ACK One GitOps cập nhật 2026, việc sử dụng GitOps dạng managed gắn với **Fleet instance**, association clusters và RAM roles tương ứng. Phần hướng dẫn thao tác có ví dụ cần **nhiều clusters**; vì vậy lab chỉ một ACK cluster **không được mặc định tự đủ điều kiện bật ACK One GitOps**. Khi không đáp ứng, có thể chọn Argo CD tự quản hoặc thực hành manifests/PR và ghi hạn chế.
+Per 2026 ACK One GitOps guidance, managed GitOps ties to a **Fleet instance**, associated clusters, and dedicated RAM roles, with walkthroughs often assuming **multi-cluster** setups; therefore, a single-cluster ACK lab **is not automatically eligible for ACK One GitOps**. When unavailable, use self-managed Argo CD or simulate manifests/PRs while documenting the limitation.
 
-### 10.2. Application manifest
+### 10.2. Application Manifest
 
-Ví dụ `deploy/argocd/orders-demo-dev.yaml` cho Argo CD, dùng URL repo hợp lệ do team cung cấp:
+Example `deploy/argocd/orders-demo-dev.yaml` for Argo CD using your team's real repository URL:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -736,43 +736,43 @@ spec:
       - CreateNamespace=true
 ~~~
 
-**Các placeholder không deploy được.** `git.example.invalid` cần thay bằng URL repo do người học sở hữu. `destination.server=https://kubernetes.default.svc` chỉ đúng khi Argo CD đang quản lý **cluster nội bộ nơi controller chạy**; với ACK One Fleet/multi-cluster, phải dùng destination cluster ID/URL theo **associated cluster** thực và chính sách quyền. Namespace của Application CRD thường nằm ở `argocd` với self-managed Argo CD, nhưng ở ACK One GitOps phải làm theo namespace/project conventions của hệ thống.
+**Placeholders cannot be deployed.** Replace `git.example.invalid` with your owned repo URL. `destination.server=https://kubernetes.default.svc` applies only when Argo CD manages the **local cluster it runs inside**; for ACK One Fleet/multi-cluster, use the associated cluster's destination ID/URL and permission model. Self-managed Application CRDs typically live in `argocd`, whereas ACK One GitOps follows platform-specific namespace/project conventions.
 
-### 10.3. Sync policy khác theo môi trường
+### 10.3. Sync Policies Differ by Environment
 
-| Môi trường | Sync policy đề xuất | Vì sao |
+| Environment | Suggested Sync Policy | Rationale |
 | --- | --- | --- |
-| Dev | Automated + self-heal; prune có review | Phản hồi nhanh và luyện drift |
-| Staging | Manual hoặc auto theo release gate | Kiểm thử tích hợp/e2e trước prod |
-| Production | Manual sync hoặc automation được ràng buộc approval/change window | Tránh auto-promote phiên bản chưa duyệt |
-| Critical infra add-ons | Khóa owner và AppProject RBAC | Ngăn người viết app manifest thay cluster-wide objects |
+| Dev | Automated + self-heal; reviewed prune | Fast feedback and drift practice |
+| Staging | Manual or gate-controlled auto sync | Integration/e2e checks before prod |
+| Production | Manual sync or approval/window-gated automation | Prevent unapproved versions from auto-deploying |
+| Critical infra add-ons | Restricted owner and `AppProject` RBAC | Prevent app manifest authors from altering cluster-wide objects |
 
-`prune=false` trong ví dụ giảm rủi ro xóa nhầm lúc học; **đổi desired state rồi xóa resource khỏi Git không tự đảm bảo resource biến mất**. Khi dùng prune trong môi trường thật, phải có review và biết cách bảo vệ PVC/Namespace/CRD. `selfHeal=true` có thể ghi đè chỉnh sửa tay ở cluster; đó là behavior mong đợi cho declarative config, nhưng khi incident cần quy trình "break glass" rõ ràng để tránh vòng tự khôi phục sai.
+`prune=false` reduces accidental deletions while learning; **deleting a resource from Git does not automatically clean up live resources without pruning**. Before enabling pruning in live environments, add reviews and protect PVCs/Namespaces/CRDs. `selfHeal=true` overwrites manual cluster edits—desired for declarative drift control, though incidents need an explicit "break-glass" process to stop Argo from reverting emergency mitigations.
 
-### 10.4. Synced không đồng nghĩa Healthy
+### 10.4. `Synced` Does Not Mean `Healthy`
 
-- **Synced:** Live spec phù hợp với desired spec trong Git theo quy tắc Argo CD diff.
-- **Healthy:** Controller health checks đánh giá Deployment/Service/CRD ở trạng thái mong đợi; không chứng minh người dùng đặt hàng thành công.
-- **Degraded / Progressing:** Deployment không đạt replicas/readiness hoặc đang rollout; cần `kubectl describe` và events.
-- **OutOfSync:** Có khác biệt, có thể do thay đổi Git, thao tác tay, HPA hoặc controller khác; không mặc định phải force-sync trước khi điều tra.
+- **Synced:** live specs match Git desired specs per Argo CD diff rules.
+- **Healthy:** controller health checks report Deployment/Service/CRD objects ready—this does not prove users can place orders.
+- **Degraded / Progressing:** Deployment failed replica/readiness targets or is still rolling out; inspect with `kubectl describe` and events.
+- **OutOfSync:** divergence from Git changes, manual edits, HPA, or mutating controllers; investigate before blindly clicking force-sync.
 
-**Cửa nghiệm thu cuối:** Argo CD Synced + Healthy **và** business smoke test/p95/5xx đạt.
+**Final acceptance gate:** Argo CD `Synced + Healthy` **plus** passing business smoke tests and p95/5xx checks.
 
-## 11. Promotion: đưa cùng artifact từ dev đến production
+## 11. Promotion: Moving the Same Artifact from Dev to Production
 
-### 11.1. Bốn SHA cần có trong release record
+### 11.1. Four SHAs to Track in Every Release Record
 
-| Dấu mốc | Ý nghĩa |
+| Marker | Meaning |
 | --- | --- |
-| `app_commit_sha` | Code gốc tạo artifact |
-| `image_digest_sha256` | Byte-level image đã push vào ACR |
-| `deploy_git_sha` | Manifest version Argo CD sync |
-| `infra_git_sha` + `tf_state_version` | Phiên bản cấu hình hạ tầng đang phục vụ |
+| `app_commit_sha` | Source code commit producing the artifact |
+| `image_digest_sha256` | Byte-level immutable image pushed to ACR |
+| `deploy_git_sha` | GitOps manifest commit synced by Argo CD |
+| `infra_git_sha` + `tf_state_version` | Infrastructure configuration serving the environment |
 
-Ví dụ một bản ghi nội bộ:
+Example internal record:
 
 ~~~yaml
-# Release evidence, không phải API Alibaba Cloud.
+# Release evidence, NOT an Alibaba Cloud API payload.
 release_id: orders-demo-20261129-01
 application_commit: 4e5a1c0_example
 acr_image_digest: "sha256:REPLACE_WITH_REAL_DIGEST"
@@ -791,165 +791,165 @@ sync_result: not_executed
 business_result: not_executed
 ~~~
 
-Giá trị `not_executed` là trung thực khi bài mới viết trên giấy; **không** ghi `passed` nếu chưa chạy CI/cluster.
+`not_executed` is the honest status when documented on paper; **never** mark `passed` before CI/cluster execution actually occurs.
 
-### 11.2. Luồng promotion
+### 11.2. Promotion Flow
 
 ~~~mermaid
 flowchart TD
     C["App commit / CI image digest"] --> D["PR overlay dev"]
     D --> A["Dev Argo auto sync"]
     A --> T{"Smoke + security checks?"}
-    T -- "Không" --> F["Fix app or revert dev PR"]
-    T -- "Có" --> S["PR overlay staging: SAME digest"]
+    T -- "No" --> F["Fix app or revert dev PR"]
+    T -- "Yes" --> S["PR overlay staging: SAME digest"]
     S --> E{"Integration/e2e + approval?"}
-    E -- "Không" --> F
-    E -- "Có" --> P["PR overlay prod: SAME digest"]
+    E -- "No" --> F
+    E -- "Yes" --> P["PR overlay prod: SAME digest"]
     P --> G{"Change approval + window?"}
-    G -- "Không" --> H["Hold release"]
-    G -- "Có" --> R["Prod Argo sync"]
+    G -- "No" --> H["Hold release"]
+    G -- "Yes" --> R["Prod Argo sync"]
     R --> V{"SLO + business acceptance?"}
-    V -- "Không" --> RB["Rollback Git desired state / incident"]
-    V -- "Có" --> O["Record evidence and close release"]
+    V -- "No" --> RB["Rollback Git desired state / incident"]
+    V -- "Yes" --> O["Record evidence and close release"]
 ~~~
 
-Không dùng `kubectl set image` trực tiếp trong production như lối deploy mặc định: Argo CD sẽ báo out-of-sync hoặc tự sửa lại nếu bật self-heal. Đối với hotfix, vẫn cần commit desired state, hoặc có break-glass runbook ghi rõ việc đồng bộ trở lại Git.
+Never use `kubectl set image` directly in production as a standard deploy path: Argo CD will report `OutOfSync` or overwrite it if `selfHeal` is active. Hotfixes still require desired-state commits or a break-glass runbook explicitly reconciling changes back into Git.
 
-### 11.3. Rollback ứng dụng
+### 11.3. Application Rollback
 
-- **Trước sync prod:** Revert/close GitOps PR; không có thay đổi live.
-- **Sau sync nhưng trước ảnh hưởng dữ liệu:** Revert GitOps commit về image digest hợp lệ trước đó, Argo sync và kiểm tra rollout/health.
-- **Sau migration DB hoặc ghi dữ liệu mới:** Revert image có thể không tương thích schema/state; cần thiết kế expand–migrate–contract, backward compatibility, backup/PITR và reconciliation riêng.
-- **Khi manifest từng chứa secret bị lộ:** Revert Git không xóa secret khỏi Git history/registry; revoke/rotate secret và xử lý repo history theo security process.
-- **Khi live drift là khẩn cấp:** Dừng auto-sync theo change approval nếu cần, lưu diff/event, sau đó cập nhật Git và mở lại reconcile.
+- **Before prod sync:** revert/close the GitOps PR; zero live impact.
+- **After sync but before data changes:** revert the GitOps commit to the prior valid image digest, sync Argo, and verify rollout/health.
+- **After DB migrations or new writes:** reverting the image may break schema/state compatibility; rely on expand–migrate–contract, backward compatibility, backups/PITR, and reconciliation.
+- **If a manifest leaked a secret:** reverting Git does not purge secrets from Git history or registries; revoke/rotate the secret and scrub repo history per security policy.
+- **During urgent live drift:** pause auto-sync under change approval if needed, capture diffs/events, update Git, and re-enable reconciliation.
 
-Một rollback chỉ được coi thành công khi **Deployment rollout**, **business smoke tests**, **metrics SLO** và **log/traces** trở lại ngưỡng chấp nhận.
+A rollback is complete only once **Deployment rollouts, business smoke tests, SLO metrics, and logs/traces** return within acceptable thresholds.
 
-## 12. Bảo mật: RAM, RBAC, KMS và registry identity
+## 12. Security: RAM, RBAC, KMS, and Registry Identity
 
-### 12.1. Ranh giới quyền truy cập
+### 12.1. Access Boundaries
 
-| Actor | Quyền cần có | Không cần |
+| Actor | Required Permissions | Must Not Have |
 | --- | --- | --- |
-| Terraform plan runner | Đọc resources/remote state, state lock và đọc API cho plan | Tự hủy resource production |
-| Terraform apply runner | Tạo/sửa đúng scope, kiểm soát state và lock | Quyền broad root account |
-| CI build job | Read source/test, push ACR repo được giao, tạo PR GitOps | Kubernetes cluster-admin |
-| Argo CD controller | Read Git repo, apply objects vào namespace/cluster được duyệt | RAM root, quyền xóa mọi cloud resources |
-| Application Pod | Quyền gọi APIs cụ thể qua RRSA/KMS/secret mechanism | AccessKey dài hạn trong image |
-| Developer | PR và xem deployment/log trong phạm vi | Thao tác tay với VPC/RDS prod |
-| Reviewer/security | Xem plan/diff, approval, audit, access policy | Nhận secret plaintext để review |
+| Terraform plan runner | Read resources/remote state, state lock, read APIs for planning | Destroy production resources |
+| Terraform apply runner | Create/update within approved scope, manage state and lock | Broad root account authority |
+| CI build job | Read source/tests, push to assigned ACR repo, open GitOps PRs | Kubernetes `cluster-admin` |
+| Argo CD controller | Read Git repo, apply objects in approved namespaces/clusters | RAM root, unrestricted cloud delete rights |
+| Application Pod | Call specific APIs via RRSA/KMS/secret mechanisms | Long-lived AccessKeys in image |
+| Developer | Open PRs, view scoped deployments/logs | Manual edits to prod VPC/RDS |
+| Reviewer / security | View plans/diffs, approve, audit, review access policies | Plaintext secrets during review |
 
-Terraform state có thể chứa plaintext secret/resource metadata; tách bucket/key và cấp phép chặt chẽ, không xuất state cho người chỉ cần xem Git diff.
+Terraform state can expose plaintext secrets and resource metadata; isolate state buckets/keys strictly and do not grant state read access to people who only need Git diffs.
 
-### 12.2. KMS secrets vào ACK
+### 12.2. Injecting KMS Secrets into ACK
 
-Alibaba Cloud tài liệu 2026 mô tả các lựa chọn **`ack-secret-manager`**, **CSI Secrets Store Provider for Alibaba Cloud** và tích hợp KMS cho ACK. Một workflow an toàn:
+2026 Alibaba Cloud documentation describes **`ack-secret-manager`**, **CSI Secrets Store Provider for Alibaba Cloud**, and KMS integration for ACK. Safe workflow:
 
-1. Tạo secret trong KMS/secret store bằng quy trình bảo mật, gắn tên/version rõ.
-2. Cấp RAM permissions chính xác cho ServiceAccount qua RRSA hoặc mechanism supported, chỉ cho phép đọc đúng secret.
-3. Cài controller/plug-in tương thích cluster/region, tạo `SecretStore/ExternalSecret` hoặc CSI mount theo docs.
-4. Từ GitOps chỉ lưu **tham chiếu đến secret**, không lưu giá trị bí mật.
-5. Kiểm tra Pod có secret và workload đọc được, đo rotation/restart behavior.
-6. Audit/revoke/rotate khi credential bị lộ hoặc service owner thay đổi.
+1. Create secrets in KMS/secret store via a secure workflow with explicit names and versions.
+2. Grant exact RAM permissions to the Pod `ServiceAccount` via RRSA or a supported mechanism, scoped to that specific secret.
+3. Install the cluster/region-compatible controller or CSI driver and create `SecretStore/ExternalSecret` or CSI mount configs per docs.
+4. Store only **secret references** in GitOps—never plaintext values.
+5. Verify Pods mount/read secrets properly and test rotation/restart behavior.
+6. Audit, revoke, and rotate whenever credentials leak or service ownership changes.
 
-**Không chỉ Base64 encode password rồi commit Kubernetes Secret YAML.** Base64 là biểu diễn dữ liệu, không mã hóa bảo mật. K8s Secret còn cần encryption-at-rest, cluster RBAC và etcd/KMS integration khi phù hợp.
+**Never Base64-encode a password and commit a Kubernetes Secret YAML.** Base64 is an encoding, not encryption. Kubernetes Secrets also require encryption-at-rest, cluster RBAC, and etcd/KMS integration where supported.
 
-### 12.3. Network và supply chain controls
+### 12.3. Network and Supply-Chain Controls
 
-- ACK API private, ALB public chỉ qua Ingress cần thiết; TLS/certificate, WAF nếu yêu cầu.
-- ACR private repository, image scan, signature verification/admission policy, dependency/SBOM; tránh base image không rõ nguồn.
-- NetworkPolicy hạn chế egress và service-to-service traffic; kiểm tra dataplane/CNI enforcement thật.
-- Terraform scan/OPA/Conftest/checkov/tfsec hoặc tooling tương đương để chặn public RDS, `0.0.0.0/0` vào SSH, weak encryption, privileged containers.
-- Branch protection, signed commits/CI provenance, role assumption trust giới hạn repo/ref/audience và token TTL.
-- Không nhầm `Kubernetes RBAC` với `Alibaba Cloud RAM`: RAM kiểm soát cloud API, Kubernetes RBAC kiểm soát API trong cluster, RRSA liên kết workload identity với cloud role theo tính năng được hỗ trợ.
+- Keep ACK API private; expose public ALB only via necessary Ingresses with TLS/certs and WAF if required.
+- Private ACR repos, image scanning, signature verification/admission policies, SBOMs, and trusted base images.
+- NetworkPolicies restricting egress and service-to-service traffic; verify actual CNI/dataplane enforcement.
+- IaC scanners (OPA/Conftest/checkov/tfsec or equivalent) blocking public RDS, `0.0.0.0/0` SSH, weak encryption, and privileged containers.
+- Branch protection, signed commits/CI provenance, and role-assumption trusts scoped by repo/ref/audience and short token TTLs.
+- Never confuse `Kubernetes RBAC` with `Alibaba Cloud RAM`: RAM governs cloud APIs, Kubernetes RBAC governs in-cluster APIs, and RRSA binds workload identities to cloud roles where supported.
 
-## 13. Giám sát rollout, drift và sức khỏe hệ thống
+## 13. Monitoring Rollouts, Drift, and System Health
 
-### 13.1. SLO tối thiểu cho capstone
+### 13.1. Minimal Capstone SLOs
 
-| Chỉ số | Mục tiêu lab minh họa | Bằng chứng |
+| Metric | Illustrative Lab Target | Evidence |
 | --- | --- | --- |
-| Availability | `GET /api/v1/orders/demo` trả 2xx trong các kiểm thử hợp lệ | Smoke logs, success count |
-| Deployment readiness | Số ready replicas bằng desired | `kubectl get deploy`, Argo health |
-| Latency | p95 demo endpoint dưới ngưỡng do nhóm tự đặt | ARMS/Prometheus/SLS latency |
-| Error rate | 5xx dưới ngưỡng thỏa thuận sau rollout | Ingress/app metrics |
-| Reconciliation | Argo status Synced và Health Healthy sau cửa sổ sync | Argo UI/CLI screenshot/log |
-| Image integrity | Live image ID/digest khớp release record | Pod imageID, ACR digest |
-| IaC consistency | Terraform plan sau apply không có thay đổi không mong đợi | Plan artifact đã redaction |
-| Security | Không có privileged Pod/secret plaintext/public DB | Policy scan, RBAC review |
-| Cost | Chi phí lab trong budget, resource có owner/tag | Billing/cost alert, cleanup list |
+| Availability | `GET /api/v1/orders/demo` returns 2xx for valid tests | Smoke logs, success counts |
+| Deployment readiness | Ready replicas equal desired | `kubectl get deploy`, Argo health |
+| Latency | Demo endpoint p95 under team-defined threshold | ARMS/Prometheus/SLS latency |
+| Error rate | 5xx below agreed post-rollout limit | Ingress/app metrics |
+| Reconciliation | Argo shows `Synced` and `Healthy` after sync window | Argo UI/CLI screenshot/log |
+| Image integrity | Live Pod `imageID`/digest matches release record | Pod `imageID`, ACR digest |
+| IaC consistency | Post-apply `terraform plan` shows zero unexpected changes | Redacted plan artifact |
+| Security | Zero privileged Pods, plaintext secrets, or public DBs | Policy scans, RBAC review |
+| Cost | Lab spend within budget; all resources tagged and owned | Billing/cost alerts, cleanup list |
 
-Các ngưỡng ví dụ **không phải SLA của Alibaba Cloud**. SLO phải có nguồn metric, chu kỳ quan sát và phạm vi dịch vụ rõ. Một bản rollout có thể Healthy nhưng không đáp ứng nghiệp vụ (ví dụ JSON sai schema), nên cần contract/integration test.
+Example thresholds are **not Alibaba Cloud SLAs**. Every SLO requires a clear metric source, measurement window, and service scope. A rollout can look `Healthy` while failing business logic (e.g., invalid JSON schema), making contract/integration tests essential.
 
-### 13.2. Phân loại drift đúng owner
+### 13.2. Assigning Drift to the Right Owner
 
-| Drift | Tín hiệu | Xử lý |
+| Drift | Signal | Handling |
 | --- | --- | --- |
-| Terraform-managed cloud resource bị đổi ở console | `terraform plan -refresh-only`/normal plan thấy khác state/config | Tạo change ticket, khôi phục bằng Terraform hoặc import/refactor có review |
-| Kubernetes Deployment bị `kubectl edit` | Argo OutOfSync, selfHeal có thể reconcile | Xác định vì sao thay tay, sửa Git desired state |
-| HPA thay replicas | Argo diff theo `replicas` khi không thiết kế đúng | Thiết lập một nguồn ownership của scale, ignoreDifferences khi phù hợp |
-| Controller khác thay annotations/fields | OutOfSync do mutation | Thêm ignore rules có phạm vi, không ignore tất cả |
-| Registry tag bị overwrite | Live digest khác dự kiến dù tag giống | Pin digest, immutable tags/signing |
-| Terraform state lock cũ | Backend lock error | Xác minh job còn chạy trước unlock, không force khi chưa kiểm tra |
+| Terraform-managed cloud resource edited in console | `terraform plan -refresh-only`/plan detects diff | Open change ticket; restore via Terraform or reviewed import/refactor |
+| Kubernetes Deployment modified via `kubectl edit` | Argo `OutOfSync`; `selfHeal` may revert | Identify why manual edit happened; update Git desired state |
+| HPA changes replica counts | Argo diffs `replicas` if misconfigured | Assign single scale owner; configure `ignoreDifferences` where fitting |
+| Another controller mutates annotations/fields | `OutOfSync` from mutation | Add narrowly scoped ignore rules, never ignore everything |
+| Registry tag overwritten | Live digest differs from expected despite matching tag | Pin digests; enforce immutable tags/signing |
+| Stale Terraform state lock | Backend lock error | Verify whether another job is active before unlocking; never force blindly |
 
-### 13.3. Dashboard/alert và release marker
+### 13.3. Dashboards, Alerts, and Release Markers
 
-Đặt release metadata trong labels/annotations hoặc log correlation có kiểm soát: `application_commit`, `image_digest`, `gitops_revision`, `infra_revision`, `environment`. Hạn chế cardinality cao của metric labels; không đưa token/PII. Dùng CloudMonitor/SLS/ARMS hoặc Prometheus stack phù hợp:
+Attach controlled release metadata in labels/annotations or correlated logs: `application_commit`, `image_digest`, `gitops_revision`, `infra_revision`, and `environment`. Avoid high-cardinality metric labels and never embed tokens or PII. Use CloudMonitor/SLS/ARMS or Prometheus stacks to track:
 
-- HTTP p95/5xx, JVM GC/memory, thread pool, DB pool nếu có.
-- Pod restarts/OOMKilled, Ready/Unavailable, Pending/FailedScheduling, ImagePullBackOff.
+- HTTP p95/5xx, JVM GC/memory, thread pools, DB pools if present.
+- Pod restarts/`OOMKilled`, Ready/Unavailable, `Pending`/`FailedScheduling`, `ImagePullBackOff`.
 - ACK node capacity, CPU/memory, ingress/ALB latency, network/data transfer.
-- Argo CD sync health, reconcile failures, repo auth errors.
-- Terraform plan drift và state lock failure trong CI.
-- Cost/billing cho NAT/EIP, ACK nodes, ACR, OSS/Tablestore, logs.
+- Argo CD sync health, reconciliation failures, repo auth errors.
+- Terraform plan drift and CI state-lock failures.
+- Costs/billing for NAT/EIP, ACK nodes, ACR, OSS/Tablestore, and logs.
 
-Một alert chỉ có ý nghĩa khi có **owner và runbook**. Khi rollback, ghi timestamp của Git revert, Argo sync, các ReplicaSet và thời điểm SLO phục hồi.
+An alert is useful only with an **owner and runbook**. During rollbacks, log timestamps for Git revert, Argo sync, ReplicaSet changes, and SLO recovery.
 
-## 14. Quy trình thực hành end-to-end theo các chặng có cổng kiểm tra
+## 14. Gate-Checked End-to-End Practice Workflow
 
-Dự án chỉ được triển khai trong **account/resource group sandbox** do người học được phép sử dụng. Không thực hiện `terraform apply` vào môi trường không rõ chủ sở hữu, không tải dữ liệu thật và không tự xóa hạ tầng chung. Mỗi chặng có **entry gate**, thao tác và **exit evidence**.
+Deploy only inside an **authorized sandbox account or resource group**. Never run `terraform apply` against unowned environments, never upload real data, and never delete shared infrastructure. Each stage has an **entry gate**, execution steps, and **exit evidence**.
 
-### 14.1. Chặng A — Chuẩn bị hạ tầng và state
+### 14.1. Stage A — Infrastructure and State Setup
 
-**Entry:** Account, RAM temporary role, region/zone/quota, budget alert và naming/tags đã được chấp nhận.
+**Entry:** Account, temporary RAM role, region/zone/quotas, budget alert, and naming/tags approved.
 
-1. Khởi tạo ba thư mục/repositories `app`, `infra`, `deploy` như mục 4.
-2. Định nghĩa Terraform provider, versions và resource names/CIDRs từ variables.
-3. Tạo **state bootstrap** bằng quy trình được duyệt: bucket OSS private, versioning/encryption, Tablestore table với `LockID` kiểu String, permissions của runner.
-4. Chạy `terraform init` với backend file, `fmt -check`, `validate` và `plan`; xác nhận plan **không xóa/recreate resource ngoài scope**.
-5. Review VPC routes, SG, ACK/node pool, NAT/EIP, cluster control-plane access và chi phí; sau phê duyệt mới apply trên sandbox.
-6. Kiểm tra Terraform output IDs (chỉ non-sensitive), VPC/vSwitch/ACK tồn tại trong đúng account/region, node pool có số node mong đợi.
-7. Chạy plan lần nữa và ghi nhận `No changes` hoặc giải thích sự khác biệt do provider/cloud.
+1. Initialize the three directories/repos `app`, `infra`, `deploy` per Section 4.
+2. Define Terraform providers, versions, and parameterized names/CIDRs.
+3. Bootstrap **remote state** via an approved workflow: private OSS bucket with versioning/encryption, Tablestore table with String `LockID`, and runner permissions.
+4. Run `terraform init` with the backend config, `fmt -check`, `validate`, and `plan`; confirm the plan **creates/modifies only in-scope resources without stray deletes/recreates**.
+5. Review VPC routes, SGs, ACK/node pools, NAT/EIP, control-plane access, and costs; apply to sandbox only after approval.
+6. Verify non-sensitive Terraform outputs and confirm VPC/vSwitch/ACK exist in the right account/region with expected node counts.
+7. Re-run plan and confirm `No changes` or document provider/cloud diffs.
 
-**Exit evidence:** `terraform.lock.hcl` đã commit, state key/lock được kiểm chứng, plan/apply logs được che secrets, resource inventory gồm IDs và cost owner. Nếu hạ tầng không được tạo thật, ghi `not_executed` thay vì ngụy tạo screenshot hay ID.
+**Exit evidence:** committed `.terraform.lock.hcl`, verified state key/locking, redacted plan/apply logs, and resource inventory with IDs and cost owners. If cloud infra was not provisioned, record `not_executed` honestly instead of fabricating IDs or screenshots.
 
-### 14.2. Chặng B — Container image và ACR
+### 14.2. Stage B — Container Image and ACR
 
-**Entry:** Ứng dụng Java chạy unit tests, Dockerfile không chứa secrets, ACR repository private đã có.
+**Entry:** Java app passes unit tests, Dockerfile has no secrets, and private ACR repository exists.
 
-1. Chạy `mvn -B verify` hoặc lệnh build/test của dự án; lưu kết quả, unit test coverage nếu có.
-2. Build image trên CI runner bằng build tool được duyệt, dùng commit SHA làm tag truy xuất.
-3. Quét dependencies/image và tạo SBOM; review các CVE có mức độ nghiêm trọng.
-4. Dùng ACR credentials có thời hạn hoặc role-based mechanism được hỗ trợ để push image vào **đúng private repo**.
-5. Đọc **image digest thực** sau push; không ghi `latest` làm source of truth.
-6. Kiểm tra ACK cluster pull được image, gồm VPC ACL của ACR Enterprise, registry authentication/RAM helper hoặc `imagePullSecrets` theo edition.
-7. Tạo một release record liên kết app commit, digest và thời gian publish.
+1. Run `mvn -B verify` (or your project's build/test command) and save test/coverage outputs.
+2. Build the image in CI using commit SHA as a traceable tag.
+3. Scan dependencies/images, generate an SBOM, and review critical CVEs.
+4. Push to the **target private ACR repo** using short-lived credentials or supported role auth.
+5. Capture the **actual post-push image digest**; never use `latest` as source of truth.
+6. Verify ACK can pull the image, checking ACR Enterprise VPC ACLs, credential-free helpers, or `imagePullSecrets` per edition.
+7. Create a release record linking app commit, digest, and publish time.
 
-**Exit evidence:** Test logs, image digest và checksum, ACR repository/image list, vulnerability report. **Image push success chưa chứng minh Pod pull success**, do ACK có thể chưa được cấp quyền/mạng.
+**Exit evidence:** test logs, image digest/checksum, ACR image listing, vulnerability report. **Push success does not prove Pod pull success**, as ACK may lack network or registry permissions.
 
-### 14.3. Chặng C — GitOps dev
+### 14.3. Stage C — GitOps Dev
 
-**Entry:** ACK có ít nhất một node Ready, K8s RBAC và Argo CD sẵn, GitOps repo có manifests render thành công.
+**Entry:** ACK has at least one Ready node, K8s RBAC and Argo CD are ready, and GitOps manifests render cleanly.
 
-1. Tạo `base` và `overlays/dev`, pin image digest thực.
-2. Kiểm tra `kubectl kustomize`, API schema/OPA policies và resource requests/limits.
-3. Cấu hình Argo CD source repository với read-only credentials/SSH deploy key, bật TLS verification; không dùng `skip server verification` trong production.
-4. Tạo Argo CD Application vào **destination cluster** đúng; self-managed Argo dùng in-cluster URL, ACK One Fleet dùng cluster association.
-5. Bật auto sync cho dev nếu được duyệt; đảm bảo namespace, ServiceAccount và image pull policy hợp lệ.
-6. Quan sát `Synced` và `Healthy`, kiểm tra Pods Ready, service endpoint, logs/traces và test API nội bộ.
-7. Tạo một thay đổi cấu hình có kiểm soát trên Git, quan sát Argo tự reconcile; không `kubectl edit` để deploy bản mới.
+1. Create `base` and `overlays/dev`, pinning the real image digest.
+2. Run `kubectl kustomize`, API schema/OPA policy checks, and resource request/limit reviews.
+3. Configure Argo CD repo credentials with read-only deploy keys/tokens and TLS verification enabled; never skip TLS verification in production.
+4. Create the Argo CD `Application` targeting the right **destination cluster** (in-cluster URL for self-managed Argo; cluster association for ACK One Fleet).
+5. Enable dev auto-sync if approved; confirm namespace, ServiceAccount, and imagePullPolicy settings.
+6. Observe `Synced` and `Healthy`, verify Ready Pods, service endpoints, logs/traces, and internal API responses.
+7. Make a controlled config edit in Git and observe Argo auto-reconcile; never use `kubectl edit` for routine deployments.
 
-Lệnh **chỉ quan sát** từ môi trường đã cấu hình kubeconfig quyền thấp:
+**Read-only observation commands** from an authorized low-privilege kubeconfig environment:
 
 ~~~bash
 kubectl get namespaces
@@ -960,130 +960,130 @@ kubectl -n orders-dev get events --sort-by=.metadata.creationTimestamp
 kubectl kustomize deploy/apps/orders-demo/overlays/dev
 ~~~
 
-Lệnh `kubectl get events` chỉ có dữ liệu theo retention/thời gian cluster; khi không thấy sự kiện cũ, xem logs/Argo history phù hợp. Không hiển thị Kubernetes Secrets nguyên văn trong minh chứng.
+`kubectl get events` retains data only within the cluster's event TTL; inspect logs and Argo history for older events. Never print raw Kubernetes Secrets in evidence.
 
-**Exit evidence:** GitOps commit, Argo sync revision/health, Pod image digest, API response JSON có release ID và timestamp test.
+**Exit evidence:** GitOps commit, Argo sync revision/health, Pod image digest, API JSON with release ID, and test timestamp.
 
-### 14.4. Chặng D — Staging và production promotion
+### 14.4. Stage D — Staging and Production Promotion
 
-1. Dùng **cùng image digest** đã qua dev, tạo PR đổi staging overlay.
-2. Staging chạy contract tests, integration tests, basic load test, security check, observability và health metrics.
-3. Chạy `terraform plan` trên production infra riêng (nếu infrastructure đổi), không gộp cùng quyền với GitOps promotion.
-4. Tạo PR đổi production overlay, không build image mới, ghi diff của settings/ingress/replicas và migration plan nếu có.
-5. Reviewer ký change approval; production Argo sync theo window/gate đã xác định.
-6. Quan sát rollback budget: p95, 5xx, readiness, image digest, logging và business smoke tests.
-7. Lưu biên bản phát hành với người duyệt và điểm revert.
+1. Open a PR updating the `staging` overlay with the **exact same image digest** tested in dev.
+2. Run contract tests, integration tests, baseline load tests, security checks, observability, and health checks in staging.
+3. Run `terraform plan` separately for production infrastructure if infra changed; keep infra permissions separate from GitOps app promotion.
+4. Open a PR updating the `prod` overlay without rebuilding the image, documenting settings/ingress/replica diffs and migration plans if any.
+5. Collect reviewer change approval; sync prod Argo within the approved change window/gate.
+6. Monitor rollback budgets: p95, 5xx, readiness, image digest, logs, and business smoke tests.
+7. Archive the release record with approvers and revert target.
 
-Nếu lab không có production cluster, dùng **namespace staging/prod giả lập** trong sandbox có isolation rõ, hoặc chỉ mô phỏng PR/approval. **Không tuyên bố multi-cluster hoặc production-ready chỉ vì tạo ba namespace.**
+If the lab lacks a separate production cluster, use clearly isolated **simulated staging/prod namespaces** in the sandbox or simulate PRs/approvals—**never claim multi-cluster or production readiness based solely on creating three namespaces**.
 
-### 14.5. Chặng E — Kiểm thử rollback và drift
+### 14.5. Stage E — Rollback and Drift Testing
 
-1. Giữ `v1` đã xác minh và deploy `v2` hợp lệ.
-2. Trong sandbox, tạo `v3-bad` lỗi có kiểm soát, ví dụ trả `readiness=false` chứ **không** xóa dữ liệu.
-3. Tạo PR cập nhật dev/staging overlay tới digest `v3-bad`, quan sát Argo health Degraded/Progressing, Pod readiness và `kubectl describe`.
-4. **Revert GitOps commit** về digest `v2`; Argo sync lại, kiểm tra ReplicaSet rollout và API business result.
-5. Thử drift Kubernetes: thao tác tạm thời được phép trên dev, Argo OutOfSync/self-heal; ghi lại diff và đường khôi phục. Không làm trên cluster chung.
-6. Thử Terraform drift chỉ với sandbox, thay một tag được phép ngoài Terraform hoặc mô phỏng plan, chạy `terraform plan`, rồi sửa **qua IaC** theo approval.
-7. Kiểm tra state locking bằng hai thử nghiệm không phá hủy theo hướng dẫn của backend; không dùng `-lock=false` để "chạy cho nhanh".
-8. Viết runbook nếu rollback không thể hoàn tất do RDS schema/state thay đổi; đề xuất **roll-forward/backup/PITR** thay vì revert app bừa.
+1. Keep verified `v1` and deploy valid `v2`.
+2. In the sandbox, craft a controlled faulty `v3-bad` (e.g., failing readiness without deleting data).
+3. Open a PR updating dev/staging overlay to `v3-bad`'s digest; observe Argo `Degraded/Progressing`, Pod readiness, and `kubectl describe`.
+4. **Revert the GitOps commit** back to `v2`'s digest; let Argo resync and verify ReplicaSet rollout and business API results.
+5. Test Kubernetes drift: make an approved temporary edit in dev, observe Argo `OutOfSync`/self-heal, and document the diff and recovery. Never test on shared clusters.
+6. Test Terraform drift in sandbox only: edit an approved non-disruptive tag outside Terraform (or simulate via plan), run `terraform plan`, and remediate **through IaC** with approval.
+7. Verify state locking using two non-destructive concurrent tests per backend docs; never use `-lock=false` to "move faster."
+8. Write a runbook for cases where RDS schema/state changes block simple app rollback, recommending **roll-forward or backup/PITR** instead of blind reverts.
 
-**Exit evidence:** Trước/sau Argo health, Git revert commit, Pod/image status, business smoke/p95 và Terraform drift plan (đã che secrets).
+**Exit evidence:** before/after Argo health, Git revert commit, Pod/image status, business smoke/p95, and redacted Terraform drift plan.
 
-## 15. Ma trận kiểm thử và các lỗi buộc phải phát hiện
+## 15. Test Matrix and Failures That Must Be Caught
 
-| ID | Tình huống kiểm thử | Cách tạo/quan sát trong sandbox | Kết quả đúng |
+| ID | Test Scenario | How to Trigger / Observe in Sandbox | Expected Result |
 | --- | --- | --- | --- |
-| T01 | Terraform provider lockfile không commit | Review repo/CI | Chặn PR hoặc yêu cầu lockfile |
-| T02 | Backend OSS không có Tablestore lock | Review backend config và lock behavior | Không cho hai applies đồng thời |
-| T03 | Infra PR làm replace ACK/RDS | Terraform plan diff | Cảnh báo destructive changes, cần phê duyệt cấp cao |
-| T04 | HCL fmt/validate fail | CI checks | Không apply |
-| T05 | VPC/Pod CIDRs chồng lấn | Network validation | No-go, sửa thiết kế trước create |
-| T06 | CI dùng AccessKey hardcoded | Secret/policy scanner | Chặn build, yêu cầu STS/OIDC/role |
-| T07 | Registry image không tồn tại | Argo/Kubernetes Pod events | ImagePullBackOff, không khai Healthy |
-| T08 | Pod chưa có ACR permissions | Pod events/registry logs | Fix role/helper/secret theo edition |
-| T09 | Readiness URL sai | Pod conditions/events | Rollout không đạt, revert Git |
-| T10 | CI build image tag trôi `latest` | Manifest/image review | Yêu cầu digest bất biến |
-| T11 | Dev GitOps drift do `kubectl edit` | Argo diff | Reconcile từ Git hoặc break-glass có record |
-| T12 | Prod overlay tự sync không có approval | Repo/Argo policy | Chặn promotion; sửa sync policy/quyền |
-| T13 | HPA và Argo tranh replicas | Argo OutOfSync loop | Quy định owner scale, reconcile strategy |
-| T14 | ConfigMap chứa password | Git secret scan | Chặn PR, chuyển KMS/secret ref |
-| T15 | Kubernetes Service public không cần thiết | Policy scan/network inventory | Dùng ClusterIP, ingress public có approval |
-| T16 | Argo Synced nhưng API trả 500 | Business smoke/metrics | Không ký nghiệm thu |
-| T17 | v3 lỗi readiness | Dev/staging only | Revert Git, API hồi phục và có evidence |
-| T18 | DB migration không backward-compatible | Schema/app compatibility tests | Không hứa rollback app đơn giản |
-| T19 | Terraform state bị xóa/thay | OSS versioning/permissions drill | Có recovery procedure, không tự ghi state tay |
-| T20 | Cluster xóa nhưng NAT/EIP/ALB còn | Billing/resource inventory | Cleanup theo owner, không báo dọn xong giả |
-| T21 | Log/ARMS không thấy release marker | Observability check | Bổ sung tracking trước prod gate |
-| T22 | Pipeline deploy trực tiếp Kubernetes mà bỏ qua Git | CI audit | Chuyển thay đổi sang PR GitOps |
-| T23 | PR sửa Terraform SG thành mở toàn Internet | IaC policy + security review | Chặn ingress không được phép |
-| T24 | Chỉ test ở một node nhưng ghi "HA" | Architecture review | Không đạt resilience criterion |
-| T25 | GitOps controller mất quyền repo | Argo repo/secret alerts | Không force sync; sửa access theo policy |
-| T26 | Môi trường thử thiếu quota/không có ACK One Fleet | Preflight | Chuyển mô phỏng/self-managed, ghi giới hạn |
-| T27 | Cố xóa state bucket trong cùng apply | Terraform plan + lifecycle review | Chặn destructive state bootstrap action |
-| T28 | Rollback sau khi ghi data ở DB mới | Business consistency review | Phải có migration/restore plan, không chỉ revert image |
+| T01 | Terraform provider lockfile omitted | Repo/CI review | PR blocked or lockfile required |
+| T02 | OSS backend lacks Tablestore lock | Review backend config and locking behavior | Prevent concurrent applies |
+| T03 | Infra PR replaces ACK/RDS | Terraform plan diff | Destructive change flagged for senior approval |
+| T04 | HCL fmt/validate fails | CI checks | Block apply |
+| T05 | Overlapping VPC/Pod CIDRs | Network validation | No-go; fix design prior to creation |
+| T06 | CI uses hardcoded AccessKey | Secret/policy scanner | Fail build; require STS/OIDC/roles |
+| T07 | Missing registry image | Argo/K8s Pod events | `ImagePullBackOff`; never report Healthy |
+| T08 | Pod lacks ACR permissions | Pod events / registry logs | Fix role/helper/secret per edition |
+| T09 | Wrong readiness path | Pod conditions/events | Rollout stalls; revert Git |
+| T10 | CI builds mutable `latest` tag | Manifest/image review | Enforce immutable digest |
+| T11 | Dev GitOps drift from `kubectl edit` | Argo diff | Reconcile from Git or documented break-glass |
+| T12 | Prod overlay auto-syncs without approval | Repo/Argo policy | Block promotion; fix sync policy/RBAC |
+| T13 | HPA and Argo fight over replicas | Argo `OutOfSync` loop | Assign scale owner and reconcile strategy |
+| T14 | ConfigMap contains password | Git secret scan | Block PR; move to KMS/secret ref |
+| T15 | Unnecessary public Kubernetes Service | Policy scan / network inventory | Use `ClusterIP`; approve public Ingress explicitly |
+| T16 | Argo `Synced` yet API returns 500 | Business smoke/metrics | Reject acceptance |
+| T17 | `v3` fails readiness | Dev/staging only | Revert Git; API recovers with evidence |
+| T18 | Non-backward-compatible DB migration | Schema/app compatibility tests | Do not promise simple app rollback |
+| T19 | Terraform state deleted/altered | OSS versioning/permissions drill | Documented recovery; never hand-edit state |
+| T20 | Cluster deleted while NAT/EIP/ALB remain | Billing/resource inventory | Owner-driven cleanup; never fake clean status |
+| T21 | Logs/ARMS missing release markers | Observability check | Add tracking before prod gate |
+| T22 | Pipeline deploys to K8s bypassing Git | CI audit | Route changes through GitOps PRs |
+| T23 | PR opens Terraform SG to entire Internet | IaC policy + security review | Block unauthorized ingress |
+| T24 | Single-node test labeled "HA" | Architecture review | Fails resilience criteria |
+| T25 | GitOps controller loses repo access | Argo repo/secret alerts | Do not force sync; restore access per policy |
+| T26 | Lab lacks quota or ACK One Fleet | Preflight | Switch to simulation/self-managed and document limits |
+| T27 | Attempting to delete state bucket in same apply | Terraform plan + lifecycle review | Block destructive bootstrap action |
+| T28 | Rollback after writing new DB schema data | Business consistency review | Require migration/restore plan, not just image revert |
 
-Mỗi test phải có kết quả **pass/fail/not_executed**, bằng chứng có timestamp và người xác nhận. Các tình huống lỗi phải xảy ra **chỉ trên sandbox hoặc trong mô phỏng**, không cố ý gây hỏng dữ liệu production.
+Every test must record **`pass`/`fail`/`not_executed`**, timestamped evidence, and a verifier. Run failure tests **only in sandboxes or simulations**, never against production data.
 
-## 16. Troubleshooting theo từng chặng
+## 16. Stage-by-Stage Troubleshooting
 
-### 16.1. Terraform `init/plan/apply` lỗi
+### 16.1. Terraform `init`/`plan`/`apply` Failures
 
-| Lỗi | Nguồn thường gặp | Bước điều tra |
+| Error | Common Cause | Investigation Steps |
 | --- | --- | --- |
-| Provider download/version conflict | Version constraint, lockfile, proxy/TLS | Kiểm tra init logs, pinned version, network |
-| Backend access denied | RAM policy, bucket ACL, OTS permissions | Xác minh role/session, state key/table, encryption |
-| State locked | Job khác đang apply hoặc lock chưa giải phóng | Tìm lock holder, chờ/giải quyết theo runbook |
-| Unsupported argument | Provider version đã remove/deprecate field | Mở đúng version docs, sửa module theo migration guide |
-| CIDR/zone/quota invalid | Network planning/availability | Xem region, zone, instance types, VPC routes |
-| Apply partially failed | API quota, role, dependency, service-linked role | Xem state/plan và API events; không xóa tay ngẫu nhiên |
-| Plan muốn replace resource quan trọng | Field `ForceNew`, drift/rename | Review blast radius, backup/change gate |
-| Terraform báo "No changes" nhưng app sai | Terraform không quản app manifests | Chuyển điều tra GitOps/ACK |
+| Provider download/version conflict | Version constraints, lockfile, proxy/TLS | Check init logs, pinned versions, network |
+| Backend access denied | RAM policy, bucket ACL, OTS permissions | Verify role/session, state key/table, encryption |
+| State locked | Another apply running or stale lock | Identify lock holder; wait/resolve per runbook |
+| Unsupported argument | Provider version removed/deprecated field | Check exact locked version docs and migration guide |
+| Invalid CIDR/zone/quota | Network planning/availability mismatch | Inspect region, zone, instance types, VPC routes |
+| Partially failed apply | API quota, roles, dependencies, service-linked roles | Inspect state/plan and API events; never delete resources randomly |
+| Plan wants to replace critical resource | `ForceNew` field, drift/rename | Assess blast radius, backups, change gates |
+| Terraform says "No changes" yet app fails | Terraform does not manage app manifests | Troubleshoot GitOps/ACK instead |
 
-**Không chạy liên tiếp `terraform destroy` hay `terraform state rm` như cách chữa lỗi lạ.** `state rm` chỉ bỏ mapping khỏi state, không xóa cloud resource; có thể tạo orphan và rủi ro duplicate. Mọi state surgery phải có backup/owner và review.
+**Never blindly run `terraform destroy` or `terraform state rm` to clear weird errors.** `state rm` only drops state tracking without deleting cloud resources, creating orphans and duplicates. Any state surgery requires backups, an owner, and review.
 
-### 16.2. CI/ACR lỗi
+### 16.2. CI/ACR Failures
 
-- Tests fail → không push artifact, ưu tiên sửa code/dependencies.
-- Image build pass nhưng push denied → kiểm tra registry hostname, repo scope, RAM/ACR credentials, session expiry và network.
-- ACR pull denied → phiên bản ACR, Kubernetes ServiceAccount/imagePullSecrets, helper compatibility, VPC ACL, cross-account permissions.
-- Image vuln scan fail → không promote; sửa dependency/base image và build lại (digest mới).
-- Sai architecture → image exec format error; kiểm tra image manifest architecture/worker node CPU.
-- Private registry network không reachable → xem route/NAT/private endpoint/certificate, không đổi public repository như workaround mặc định.
+- Tests fail → do not push artifacts; fix code/dependencies.
+- Build succeeds, push denied → check registry hostname, repo scope, RAM/ACR credentials, session expiry, and network.
+- ACR pull denied → check ACR edition, ServiceAccount/`imagePullSecrets`, helper compatibility, VPC ACLs, and cross-account permissions.
+- Vulnerability scan fails → block promotion; update dependencies/base image and rebuild (new digest).
+- Architecture mismatch → `exec format error`; align image manifest architecture with worker node CPU.
+- Private registry unreachable → inspect routes/NAT/private endpoints/certs rather than switching to public repos as a workaround.
 
-### 16.3. Argo CD/ACK lỗi
+### 16.3. Argo CD / ACK Failures
 
 ~~~text
 Argo Application status?
   OutOfSync
-    -> compare Git desired and live, check mutating controllers/HPA
+    -> compare Git desired vs. live; check mutating controllers/HPA
   Synced but Degraded
-    -> describe Pod/Deployment, readiness, image, resources
+    -> describe Pod/Deployment, check readiness, image, resources
   Repo connection error
-    -> SSH/deploy key, TLS CA, URL, revision, RBAC
+    -> check SSH/deploy key, TLS CA, URL, revision, RBAC
   PermissionDenied
-    -> Argo AppProject / Kubernetes RBAC / cluster association
+    -> check Argo AppProject / Kubernetes RBAC / cluster association
   ComparisonError
-    -> invalid manifest, Kustomize/Helm render error, CRD missing
+    -> invalid manifest, Kustomize/Helm render error, missing CRD
   Progressing forever
     -> PendingScheduling, ImagePullBackOff, CrashLoopBackOff,
        readiness failure, rollout strategy / node capacity
 ~~~
 
-Dùng các lệnh đọc `kubectl get/describe/logs` theo namespace và role được phép. Khi truy cập incident, không tắt tự động `prune/self-heal` bừa bãi mà không ghi change ticket; nếu cần break-glass phải có thời hạn, owner và bước khôi phục Git source of truth.
+Use scoped read-only `kubectl get/describe/logs` within your authorized namespace. During incidents, never blindly disable `prune/self-heal` without a change ticket; any break-glass override must be time-bound, owned, and reconciled back to Git.
 
-## 17. Đánh giá resilience, chi phí và cleanup
+## 17. Evaluating Resilience, Costs, and Cleanup
 
-### 17.1. Năng lực phải chứng minh trước khi gọi là production-ready
+### 17.1. Capabilities Required Before Claiming Production-Ready
 
-- **Availability:** Chạy nhiều nodes/zones, budget rollout, probes đúng, PDB, autoscaling và node drain test phù hợp.
-- **Security:** Least privilege RAM/K8s RBAC, KMS secrets, private control plane, image scanning/signature, network policies, audit.
-- **Recoverability:** Terraform state recovery, GitOps repo history, container digest retention, backup/PITR RDS/OSS và runbook phục hồi.
-- **Observability:** SLS/ARMS/CloudMonitor, health/synthetic tests, alert owner và error budget; có ability correlate release ↔ incidents.
-- **Operational control:** Plan review, drift policy, approvals, release freeze, separation of duties.
-- **Data safety:** Zero-downtime app rollout **không** đồng nghĩa DB schema migration an toàn; dùng backward-compatible schema/backup và tách data cutover.
-- **Scalability/cost:** Requests/limits, HPA, node pool scaling, ALB/NAT/EIP/CDT network fees và log retention nằm trong ngân sách.
+- **Availability:** multi-node/multi-AZ placement, rollout budgets, proper probes, PDBs, autoscaling, and node-drain tests.
+- **Security:** least-privilege RAM/K8s RBAC, KMS secrets, private control plane, image scanning/signing, network policies, auditing.
+- **Recoverability:** Terraform state recovery, GitOps history, container digest retention, RDS/OSS backups/PITR, and recovery runbooks.
+- **Observability:** SLS/ARMS/CloudMonitor, synthetic/health tests, alert owners, error budgets, and release ↔ incident correlation.
+- **Operational control:** plan reviews, drift policy, approvals, release freezes, separation of duties.
+- **Data safety:** zero-downtime app rollouts **do not** make DB schema migrations safe; enforce backward-compatible schemas, backups, and separate data cutovers.
+- **Scalability/cost:** requests/limits, HPA, node pool scaling, ALB/NAT/EIP/CDT network fees, and log retention within budget.
 
-### 17.2. Cost model của capstone
+### 17.2. Capstone Cost Model
 
 ~~~text
 lab_total_cost =
@@ -1098,23 +1098,23 @@ lab_total_cost =
   + logging_monitoring_backup
 ~~~
 
-Đây là **mô hình thành phần**, không phải công thức giá chính thức. Các sản phẩm có thể có phí fixed/hour, request, GB, throughput, storage, license hoặc subscription. Tạo budget theo ngày/tuần, giám sát **resource ngoài Git** phát sinh bởi ACK/Ingress/NAT và tắt đúng scope.
+This is a **component model**, not an official pricing formula. Services bill by fixed/hourly fees, requests, GB, throughput, storage, licenses, or subscriptions. Set daily/weekly budgets, watch **out-of-Git resources** created by ACK/Ingress/NAT, and tear down strictly within scope.
 
-### 17.3. Cleanup có kiểm soát
+### 17.3. Controlled Cleanup
 
-**Không chạy `terraform destroy` ngay khi hết phiên học nếu có tài nguyên chung hay state bucket dùng lại.** Thứ tự gợi ý:
+**Never run `terraform destroy` immediately after a lab if shared resources or reusable state buckets exist.** Suggested order:
 
-1. Lưu bằng chứng không có secrets, xác minh owner và ứng dụng không chứa dữ liệu cần giữ.
-2. Dừng promotion/pipelines theo quyền, disable Argo auto-sync nếu teardown theo kế hoạch.
-3. Xóa Argo Applications/workloads trong scope sandbox theo finalizers/prune policy; bảo vệ PVC/data cần giữ.
-4. Xem Service `LoadBalancer`, Ingress/ALB, EIP, NAT và volume/PV/PVC còn liên kết; dọn theo owner và dependency.
-5. Chạy Terraform plan cho hạ tầng sandbox với destructive diff, phê duyệt rồi mới `destroy` theo change policy; **không** xóa remote-state bucket hoặc lock table đang dùng bởi environments khác.
-6. Xác nhận ACK node pool/cluster/managed add-ons, ACR image retention và resources được tạo tự động đã được gỡ theo đúng quy tắc.
-7. Nếu ACK One Fleet GitOps được bật cho lab, thực hiện disable theo docs **sau khi xóa Applications**, review ECI/SLB còn phí.
-8. Giữ Terraform state/version/approval logs theo retention trước khi quyết định xóa bootstrap state resources.
-9. Kiểm tra Bills/Expenses and Costs sau độ trễ phù hợp; tránh nói phí bằng 0 chỉ vì console chưa có hóa đơn ngay.
+1. Archive secret-free evidence; confirm owners and that no app data must be preserved.
+2. Halt promotion/pipelines and disable Argo auto-sync for planned teardown.
+3. Delete Argo Applications/workloads in sandbox scope per finalizers/prune rules while protecting retained PVCs/data.
+4. Check `LoadBalancer` Services, Ingress/ALBs, EIPs, NATs, and lingering PV/PVCs; remove in dependency order per owner.
+5. Generate and approve a destructive `terraform plan` for sandbox infra before running `destroy`; **never** delete remote-state buckets or lock tables shared across environments.
+6. Confirm ACK node pools/clusters/managed add-ons, ACR image retention, and auto-created resources are cleaned up properly.
+7. If ACK One Fleet GitOps was enabled for the lab, disable it per docs **after deleting Applications** and check for lingering ECI/SLB charges.
+8. Retain Terraform state/versions/approval logs per retention policy before deciding to remove bootstrap state resources.
+9. Check Bills / Expenses and Costs after billing settlement latency; never declare zero spend just because the console hasn't updated yet.
 
-### 17.4. Biên bản cleanup minh họa
+### 17.4. Illustrative Cleanup Record
 
 ~~~yaml
 cleanup_id: CAPSTONE-DEV-20261129
@@ -1137,96 +1137,94 @@ verify:
   - billing_check_after_settlement_delay
 ~~~
 
-Mẫu YAML không phải Terraform hay Alibaba Cloud API. Người học phải thay `pending` thành kết quả thực dựa trên chứng cứ, không tự điền `completed` khi chưa kiểm tra.
+This YAML template is neither Terraform nor an Alibaba Cloud API. Replace `pending` with verified evidence rather than marking `completed` unchecked.
 
-## 18. Tiêu chí nghiệm thu và thang điểm
+## 18. Acceptance Criteria and Grading Scale
 
-### 18.1. Rubric 100 điểm
+### 18.1. 100-Point Rubric
 
-| Nhóm | Điểm | Đạt khi |
+| Category | Points | Passing Criteria |
 | --- | ---: | --- |
-| Thiết kế hệ thống, owner boundaries, ADR | 10 | Sơ đồ có Terraform/CI/ACR/GitOps/ACK và trách nhiệm rõ |
-| Terraform modules/state/locking | 18 | fmt/validate/plan; OSS remote state + Tablestore lock, IAM phù hợp |
-| VPC/ACK/ACR infrastructure | 12 | Network/CIDR/quota/ACK node pool/ACR config đúng, cost review |
-| CI build/test/image provenance | 12 | Tests pass, SBOM/scan, immutable digest, push đúng ACR |
-| GitOps manifests/Argo reconciliation | 16 | Kustomize render, Application Synced + Healthy, deploy từ Git |
-| Promotion/approval/rollback | 12 | Dev → staging → prod policy, revert Git, không duplicate image build |
-| Bảo mật và policy | 8 | Least privilege, no plaintext secret, private endpoints/policies |
-| SLO/observability/troubleshooting | 7 | Metrics/logs/traces, negative test và incident evidence |
-| Chi phí, cleanup và báo cáo | 5 | Budget, resource inventory, teardown plan, honest execution status |
-| **Tổng** | **100** | |
+| System design, owner boundaries, ADR | 10 | Diagram covers Terraform/CI/ACR/GitOps/ACK with clear responsibilities |
+| Terraform modules/state/locking | 18 | fmt/validate/plan; OSS remote state + Tablestore lock, scoped IAM |
+| VPC/ACK/ACR infrastructure | 12 | Valid network/CIDR/quotas/ACK node pool/ACR config and cost review |
+| CI build/test/image provenance | 12 | Tests pass, SBOM/scan, immutable digest, pushed to right ACR |
+| GitOps manifests/Argo reconciliation | 16 | Kustomize renders, Application `Synced + Healthy`, deployed from Git |
+| Promotion/approval/rollback | 12 | Dev → staging → prod policy, Git revert, no duplicate image builds |
+| Security and policies | 8 | Least privilege, zero plaintext secrets, private endpoints/policies |
+| SLOs/observability/troubleshooting | 7 | Metrics/logs/traces, negative tests, incident evidence |
+| Cost, cleanup, and reporting | 5 | Budget, resource inventory, teardown plan, honest execution status |
+| **Total** | **100** | |
 
-Gợi ý mức đạt: **85–100** nếu hoàn chỉnh và được kiểm chứng trên sandbox, **70–84** nếu còn hạn chế vừa phải, dưới **70** cần bổ sung. Điểm này là **rubric của bài học**, không phải một chứng chỉ hay yêu cầu của Alibaba Cloud.
+Suggested grading bands: **85–100** for complete sandbox-verified work, **70–84** with moderate gaps, under **70** requires rework. This is a **lesson rubric**, not an official Alibaba Cloud certification requirement.
 
-### 18.2. Điều kiện "không đạt" bất kể tổng điểm
+### 18.2. Automatic Fail Conditions Regardless of Total Score
 
-- Đẩy credential/personal data thật vào Git, image, Terraform state/log công khai.
-- `terraform apply/destroy` trên tài khoản/tài nguyên không được phép hoặc xóa resource chung.
-- Production deploy trực tiếp bằng `kubectl` nhưng nói rằng tuân thủ GitOps với audit qua PR.
-- Tuyên bố đã triển khai/đã rollback/đã kiểm thử HA khi không có bằng chứng thực hiện.
-- Không có phương án rollback khi GitOps desired state khiến app không phục vụ được.
-- Để RDS/database public không cần thiết hoặc dùng role full admin cho toàn bộ pipeline.
-- Tuyên bố Git revert có thể tự rollback dữ liệu giao dịch hay hạ tầng đã bị xóa.
-- Image được triển khai bằng tag `latest` trôi nhưng không biết digest chạy thật.
+- Pushing real credentials/personal data to Git, images, Terraform state, or public logs.
+- Running `terraform apply/destroy` on unauthorized accounts/resources or deleting shared resources.
+- Deploying production directly via `kubectl` while claiming GitOps PR audit compliance.
+- Claiming live deployment, rollback, or HA testing without execution evidence.
+- Lacking a rollback path when GitOps desired state breaks the application.
+- Exposing RDS/databases publicly unnecessarily or granting full admin to the entire pipeline.
+- Claiming `git revert` automatically rolls back transactional DB data or deleted infrastructure.
+- Deploying mutable `latest` tags without knowing which digest is actually running.
 
-### 18.3. Checklist nộp bài
+### 18.3. Submission Checklist
 
 ~~~text
-[ ] Architecture diagram và ADR về Terraform ↔ GitOps ownership
-[ ] Terraform modules/envs, lockfile và backend architecture
-[ ] Resource inventory, region, zone, CIDR, tags và cost estimate
+[ ] Architecture diagram and ADR covering Terraform <-> GitOps ownership
+[ ] Terraform modules/envs, lockfile, and backend architecture
+[ ] Resource inventory, region, zone, CIDR, tags, and cost estimate
 [ ] Terraform fmt/validate/plan evidence, reviewer + approval
-[ ] Backend OSS state/Tablestore lock/recovery evidence hoặc not_executed
+[ ] OSS state/Tablestore lock/recovery evidence or not_executed
 [ ] Java app tests, Dockerfile, image digest, security/SBOM evidence
-[ ] GitOps base/overlays, manifest render và Argo Application
+[ ] GitOps base/overlays, rendered manifests, and Argo Application
 [ ] Dev sync status, Pod readiness, image digest, smoke API result
-[ ] Staging/prod promotion PR/release evidence hoặc simulation status
+[ ] Staging/prod promotion PR/release evidence or simulation status
 [ ] Failure experiment + Git revert/rollback + SLO recovery proof
 [ ] RAM/K8s RBAC/KMS/registry access policy review
-[ ] Monitoring, alert, incident and drift runbooks
-[ ] Cost/cleanup plan, list of remaining resources and owners
-[ ] Distinguish actual execution from simulated/not_executed
+[ ] Monitoring, alert, incident, and drift runbooks
+[ ] Cost/cleanup plan, list of remaining resources, and owners
+[ ] Clear separation between actual execution and simulated/not_executed items
 ~~~
 
-## 19. Lộ trình mở rộng sau bài capstone
+## 19. Post-Capstone Extension Roadmap
 
-1. **Tách nhiều accounts/environments:** Resource Directory, RAM cross-account roles, tách OSS backend và GitOps AppProjects, audit xuyên account.
-2. **GitOps multi-cluster:** Dùng ACK One Fleet managed Argo CD và ApplicationSet, triển khai policy khác nhau cho staging/prod, đánh giá ECI/SLB cost.
-3. **Canary/progressive delivery:** Phân phối 5% → 25% → 100% traffic qua ALB/Ingress hoặc tooling Argo Rollouts phù hợp, dùng metrics-based promotion và rollback.
-4. **Database migration an toàn:** RDS/PITR, Flyway/Liquibase schema expand–migrate–contract và release ordering; tránh phá ứng dụng phiên bản cũ.
-5. **Cloud-native IAM:** RRSA cho Pod truy cập OSS/KMS, OIDC của CI runner, secret rotation không downtime.
-6. **Terraform policy-as-code:** Cấm public endpoints/SSH unrestricted, enforce encryption/tags/cost budgets, plan attestation và review destructive actions.
-7. **Disaster recovery:** Thử phục hồi OSS state từ versioning, tạo lại ACK từ Terraform, deploy app từ Git + ACR digest, backup/restore DB và xác minh RTO/RPO.
-8. **FinOps:** Tối ưu node pools/spot workload phù hợp, image pull traffic, log retention, managed GitOps vs self-managed cost và cloud egress.
-9. **Governance:** Tách modules/platform APIs với application APIs, sử dụng service catalog, GitOps drift dashboard và owner sign-offs.
-10. **Supply-chain security:** Sign artifacts, verify admission policy, SBOM provenance, immutable base images, periodic dependency updates.
+1. **Multi-account/environment isolation:** Resource Directory, cross-account RAM roles, separate OSS backends and GitOps `AppProjects`, cross-account auditing.
+2. **Multi-cluster GitOps:** ACK One Fleet managed Argo CD and `ApplicationSet`, distinct staging/prod policies, ECI/SLB cost evaluation.
+3. **Canary/progressive delivery:** shift 5% → 25% → 100% traffic via ALB/Ingress or Argo Rollouts with metric-driven promotion and rollback.
+4. **Safe database migrations:** RDS/PITR, Flyway/Liquibase expand–migrate–contract, release ordering without breaking older app versions.
+5. **Cloud-native IAM:** RRSA for Pods calling OSS/KMS, CI runner OIDC, zero-downtime secret rotation.
+6. **Terraform policy-as-code:** block public endpoints and open SSH, enforce encryption/tags/cost budgets, plan attestation, and destructive-action gates.
+7. **Disaster recovery:** restore OSS state from versioning, rebuild ACK via Terraform, redeploy apps from Git + ACR digests, restore DB backups, and verify RTO/RPO.
+8. **FinOps:** optimize node pools/spot workloads, image pull traffic, log retention, managed vs. self-managed GitOps cost, and cloud egress.
+9. **Governance:** separate platform modules/APIs from application APIs, service catalogs, GitOps drift dashboards, and owner sign-offs.
+10. **Supply-chain security:** artifact signing, admission verification, SBOM provenance, immutable base images, periodic dependency updates.
 
-**Thành công cuối cùng:** Một người khác có đủ quyền và tài liệu có thể dựng **môi trường sandbox tương đương**, kiểm chứng source commit → image digest → GitOps desired state → ACK live state, phát hành có kiểm soát và **phục hồi sau lỗi**, mà không cần hỏi ai đã gõ lệnh thủ công nào trên cluster.
+**Ultimate success:** someone else with proper permissions and your documentation can spin up an **equivalent sandbox**, verify `source commit → image digest → GitOps desired state → ACK live state`, execute controlled releases, and **recover from failures** without ever asking who typed what manual command on the cluster.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
-Tài liệu thay đổi theo region, provider version, ACK/ACR edition, quota và thời điểm. Những link sau là nguồn đối chiếu khi thực hành:
+Documentation evolves by region, provider version, ACK/ACR edition, quotas, and date. Use these links as authoritative verification references during practice:
 
-- [Terraform — Using the Alibaba Cloud provider](https://www.alibabacloud.com/help/en/terraform/how-to-use-terraform-provider/): quy trình write/plan/apply và provider basics.
-- [Terraform — Authentication methods](https://www.alibabacloud.com/help/en/terraform/terraform-authentication): STS, RAM role, OIDC, shared profile và tránh AccessKey hardcoded.
-- [Terraform — Alibaba Cloud OSS backend](https://www.alibabacloud.com/help/en/terraform/five-minute-introduction-to-alibaba-cloud-terraform-oss-backend): OSS state, Tablestore lock và backend setup.
-- [HashiCorp Terraform — OSS backend reference](https://developer.hashicorp.com/terraform/language/backend/oss): các tham số backend và lock table `LockID`.
-- [Terraform Registry — alicloud provider resources](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs/resources): đối chiếu schema và version.
-- [Terraform Registry — Managed Kubernetes](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs/resources/cs_managed_kubernetes): tạo ACK managed cluster.
-- [Terraform Registry — ACK node pool](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs/resources/cs_kubernetes_node_pool): quản lý node pools, desired size, security và disk.
-- [Alibaba Cloud — Create ACK managed cluster using Terraform](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/developer-reference/use-terraform-to-create-an-ack-managed-cluster): Terraform cluster, network và node pool theo tài liệu chính thức.
-- [ACK — Get started](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/getting-started/guidelines): quyền RAM/RBAC, cluster và ứng dụng.
-- [ACK One — GitOps overview](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/gitops-overview): Argo CD managed và Fleet topology.
-- [ACK One — Getting started with GitOps](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/work-with-gitops): enable/associate clusters, Git repo, Application, billing.
-- [ACK One — GitOps best practices](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/best-practice-overview): ACR + GitOps CI/CD và promotion/rollback.
-- [ACK One — Deploy applications using GitOps](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/deploy-an-application-using-ack-one-gitops): UI/CLI deployment, update và rollback.
-- [ACR — Product overview and editions](https://www.alibabacloud.com/help/en/acr/product-overview/what-is-container-registry): Personal/Enterprise features và phạm vi.
-- [ACK — ACR credential-free pulls](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/non-secret-pulling-container-image): điều kiện theo ACR edition/account.
-- [ACK — Use KMS to encrypt Kubernetes Secrets](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/use-kms-to-encrypt-kubernetes-secrets-2): encryption-at-rest và phân quyền.
-- [KMS — Integrate secrets with ACK](https://www.alibabacloud.com/help/en/kms/key-management-service/integrate-kms-secrets-into-ack): `ack-secret-manager` và secret syncing.
-- [Argo CD — Core concepts](https://argo-cd.readthedocs.io/en/stable/core_concepts/): Application, sync, health, diff và reconciliation.
-- [Kubernetes — Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/): base/overlays và manifest rendering.
-- [Kubernetes — Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rollout/rollback và availability.
-- [Kubernetes — Configure liveness, readiness, startup probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/): health checks và khởi động.
-
-
+- [Terraform — Using the Alibaba Cloud provider](https://www.alibabacloud.com/help/en/terraform/how-to-use-terraform-provider/): write/plan/apply workflow and provider basics.
+- [Terraform — Authentication methods](https://www.alibabacloud.com/help/en/terraform/terraform-authentication): STS, RAM roles, OIDC, shared profiles, and avoiding hardcoded AccessKeys.
+- [Terraform — Alibaba Cloud OSS backend](https://www.alibabacloud.com/help/en/terraform/five-minute-introduction-to-alibaba-cloud-terraform-oss-backend): OSS state, Tablestore locking, and backend setup.
+- [HashiCorp Terraform — OSS backend reference](https://developer.hashicorp.com/terraform/language/backend/oss): backend parameters and `LockID` lock table.
+- [Terraform Registry — alicloud provider resources](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs/resources): schema and version verification.
+- [Terraform Registry — Managed Kubernetes](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs/resources/cs_managed_kubernetes): provisioning ACK managed clusters.
+- [Terraform Registry — ACK node pool](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs/resources/cs_kubernetes_node_pool): managing node pools, desired size, security, and disks.
+- [Alibaba Cloud — Create ACK managed cluster using Terraform](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/developer-reference/use-terraform-to-create-an-ack-managed-cluster): official Terraform cluster, network, and node pool guide.
+- [ACK — Get started](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/getting-started/guidelines): RAM/RBAC permissions, clusters, and applications.
+- [ACK One — GitOps overview](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/gitops-overview): managed Argo CD and Fleet topology.
+- [ACK One — Getting started with GitOps](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/work-with-gitops): enabling/associating clusters, Git repos, Applications, billing.
+- [ACK One — GitOps best practices](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/best-practice-overview): ACR + GitOps CI/CD and promotion/rollback.
+- [ACK One — Deploy applications using GitOps](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/deploy-an-application-using-ack-one-gitops): UI/CLI deployment, updates, and rollback.
+- [ACR — Product overview and editions](https://www.alibabacloud.com/help/en/acr/product-overview/what-is-container-registry): Personal/Enterprise features and scope.
+- [ACK — ACR credential-free pulls](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/non-secret-pulling-container-image): eligibility by ACR edition/account.
+- [ACK — Use KMS to encrypt Kubernetes Secrets](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/use-kms-to-encrypt-kubernetes-secrets-2): encryption-at-rest and permissions.
+- [KMS — Integrate secrets with ACK](https://www.alibabacloud.com/help/en/kms/key-management-service/integrate-kms-secrets-into-ack): `ack-secret-manager` and secret syncing.
+- [Argo CD — Core concepts](https://argo-cd.readthedocs.io/en/stable/core_concepts/): `Application`, sync, health, diffs, and reconciliation.
+- [Kubernetes — Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/): base/overlays and manifest rendering.
+- [Kubernetes — Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rollouts/rollbacks and availability.
+- [Kubernetes — Configure liveness, readiness, startup probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/): health checks and startup behavior.

@@ -1,12 +1,12 @@
-# Điều kiện trên task bằng namespace `ant:if` và `ant:unless`
+# Task-Level Conditions with the `ant:if` and `ant:unless` Namespaces
 
-Trong một build file Apache Ant, có những task chỉ cần chạy khi một tính năng được bật, một property đã được khai báo hoặc một giá trị đầu vào không rỗng. Trước đây, điều kiện thường được đặt ở cấp `<target>`. Từ Ant 1.9.1, ta có thể gắn điều kiện trực tiếp lên task và cả phần tử lồng bên trong task bằng hai namespace đặc biệt `ant:if` và `ant:unless`.
+In an Apache Ant build file, there are tasks that only need to run when a feature is enabled, a property has been declared, or an input value is non-empty. Previously, conditions were usually placed at the `<target>` level. Since Ant 1.9.1, you can attach conditions directly to tasks and even to nested elements inside tasks using two special namespaces: `ant:if` and `ant:unless`.
 
-Cách viết này giúp build file thể hiện điều kiện ngay tại nơi hành động xảy ra. Ví dụ, task `<echo>` có thể chỉ chạy khi chế độ debug được bật; hoặc một `<arg>` chỉ được thêm vào lệnh `<exec>` khi người dùng yêu cầu tham số mở rộng.
+This style allows the build file to express conditions right where the action takes place. For example, an `<echo>` task can run only when debug mode is enabled; or an `<arg>` can be added to an `<exec>` command only when the user requests extended arguments.
 
-## 1. Khai báo hai namespace
+## 1. Declaring the Two Namespaces
 
-Khai báo hai namespace ở phần tử gốc `<project>` để các task và phần tử con trong build file có thể dùng chúng:
+Declare both namespaces on the root `<project>` element so tasks and child elements in the build file can use them:
 
 ```xml
 <project name="conditional-tasks"
@@ -17,31 +17,31 @@ Khai báo hai namespace ở phần tử gốc `<project>` để các task và ph
 </project>
 ```
 
-Hai URI namespace phải đúng nguyên văn:
+The two namespace URIs must be exact:
 
-| Prefix | Namespace URI | Ý nghĩa |
+| Prefix | Namespace URI | Meaning |
 |---|---|---|
-| `if` | `ant:if` | Giữ phần tử khi điều kiện đúng |
-| `unless` | `ant:unless` | Giữ phần tử khi điều kiện phủ định là đúng |
+| `if` | `ant:if` | Keep the element when the condition is true |
+| `unless` | `ant:unless` | Keep the element when the negated condition is true |
 
-Prefix `if` và `unless` là tên ngắn được khai báo trong XML. Phần quan trọng để Ant nhận diện tính năng là namespace URI `ant:if` và `ant:unless`. Nếu dùng thuộc tính có prefix mà quên khai báo namespace tương ứng, XML parser sẽ báo lỗi. Tính năng này cần Apache Ant 1.9.1 trở lên.
+The `if` and `unless` prefixes are short names declared in XML. What matters for Ant to recognize the feature is the namespace URIs `ant:if` and `ant:unless`. If you use a prefixed attribute and forget to declare the corresponding namespace, the XML parser will report an error. This feature requires Apache Ant 1.9.1 or later.
 
-## 2. Ba loại điều kiện
+## 2. Three Condition Types
 
-Mỗi namespace hỗ trợ ba hậu tố: `true`, `blank` và `set`. Ghép hậu tố với prefix sẽ tạo thành sáu dạng thuộc tính:
+Each namespace supports three suffixes: `true`, `blank`, and `set`. Combining the suffixes with the prefixes creates six attribute forms:
 
-| Thuộc tính | Phần tử được giữ khi | Ví dụ |
+| Attribute | Element is kept when | Example |
 |---|---|---|
-| `if:true` | Giá trị thuộc tính được đánh giá là `true` | `if:true="${feature.enabled}"` |
-| `unless:true` | Giá trị thuộc tính được đánh giá là `false` | `unless:true="${feature.enabled}"` |
-| `if:blank` | Giá trị thuộc tính là `null` hoặc chuỗi rỗng | `if:blank="${report.name}"` |
-| `unless:blank` | Giá trị thuộc tính không rỗng | `unless:blank="${report.name}"` |
-| `if:set` | Property có tên được chỉ định đã được khai báo | `if:set="feature.enabled"` |
-| `unless:set` | Property có tên được chỉ định chưa được khai báo | `unless:set="feature.enabled"` |
+| `if:true` | The attribute value evaluates to `true` | `if:true="${feature.enabled}"` |
+| `unless:true` | The attribute value evaluates to `false` | `unless:true="${feature.enabled}"` |
+| `if:blank` | The attribute value is `null` or an empty string | `if:blank="${report.name}"` |
+| `unless:blank` | The attribute value is non-empty | `unless:blank="${report.name}"` |
+| `if:set` | The property with the specified name has been declared | `if:set="feature.enabled"` |
+| `unless:set` | The property with the specified name has not been declared | `unless:set="feature.enabled"` |
 
-### `true`: kiểm tra giá trị đúng hoặc sai
+### `true`: Checking True or False Values
 
-`if:true` và `unless:true` dùng để kiểm tra giá trị sau khi Ant thay thế property. Đây là lựa chọn phù hợp khi property mang ý nghĩa bật/tắt và có giá trị boolean rõ ràng.
+`if:true` and `unless:true` check the value after Ant performs property substitution. This is the right choice when a property carries an on/off meaning and has a clear boolean value.
 
 ```xml
 <project name="boolean-condition"
@@ -53,28 +53,28 @@ Mỗi namespace hỗ trợ ba hậu tố: `true`, `blank` và `set`. Ghép hậu
     <property name="debug.enabled" value="false"/>
 
     <target name="show">
-        <echo message="Tính năng đang bật"
+        <echo message="Feature is enabled"
               if:true="${feature.enabled}"/>
 
-        <echo message="Tính năng đang tắt"
+        <echo message="Feature is disabled"
               unless:true="${feature.enabled}"/>
 
-        <echo message="Thông tin debug được bật"
+        <echo message="Debug info is enabled"
               if:true="${debug.enabled}"/>
 
-        <echo message="Thông tin debug bị tắt"
+        <echo message="Debug info is disabled"
               unless:true="${debug.enabled}"/>
     </target>
 </project>
 ```
 
-Với các giá trị trên, hai thông báo về `feature.enabled` và thông báo `debug.enabled` bị tắt sẽ được in ra. Hai task còn lại bị bỏ qua. Nên dùng các giá trị boolean tường minh như `true` và `false` để người đọc dễ hiểu ý định của build file.
+With the values above, the message about `feature.enabled` being enabled and the message about `debug.enabled` being disabled will be printed. The other two tasks are skipped. Use explicit boolean values like `true` and `false` so readers can easily understand the build file's intent.
 
-Điểm cần nhớ là `if:true` kiểm tra **giá trị** của biểu thức, không kiểm tra property có tồn tại hay không. Nếu cần kiểm tra sự tồn tại, hãy dùng `if:set`.
+The point to remember is that `if:true` checks the **value** of the expression, not whether the property exists. If you need to check existence, use `if:set`.
 
-### `set`: kiểm tra property đã được khai báo
+### `set`: Checking Whether a Property Has Been Declared
 
-`if:set` và `unless:set` kiểm tra sự tồn tại của property. Giá trị hiện tại của property không ảnh hưởng đến kết quả kiểm tra này.
+`if:set` and `unless:set` check the existence of a property. The current value of the property does not affect the result of this check.
 
 ```xml
 <project name="property-existence"
@@ -85,30 +85,30 @@ Với các giá trị trên, hai thông báo về `feature.enabled` và thông b
     <property name="debug.enabled" value="false"/>
 
     <target name="show">
-        <echo message="debug.enabled đã được khai báo"
+        <echo message="debug.enabled has been declared"
               if:set="debug.enabled"/>
 
-        <echo message="publish.enabled chưa được khai báo"
+        <echo message="publish.enabled has not been declared"
               unless:set="publish.enabled"/>
     </target>
 </project>
 ```
 
-Task đầu tiên vẫn chạy mặc dù `debug.enabled` có giá trị `false`, bởi vì property này đã tồn tại. Đây là khác biệt quan trọng giữa hai cách viết:
+The first task still runs even though `debug.enabled` has the value `false`, because this property exists. This is an important difference between the two forms:
 
 ```xml
-<!-- Chạy khi property tồn tại, kể cả khi giá trị là false hoặc chuỗi rỗng. -->
-<echo message="Property đã tồn tại" if:set="feature.enabled"/>
+<!-- Runs when the property exists, even if its value is false or an empty string. -->
+<echo message="Property exists" if:set="feature.enabled"/>
 
-<!-- Chạy khi giá trị của property được đánh giá là true. -->
-<echo message="Feature đang bật" if:true="${feature.enabled}"/>
+<!-- Runs when the property's value evaluates to true. -->
+<echo message="Feature is enabled" if:true="${feature.enabled}"/>
 ```
 
-Ở dạng `set`, giá trị là **tên property**, vì vậy viết `if:set="feature.enabled"`, không viết `if:set="${feature.enabled}"`. Ngược lại, `true` và `blank` kiểm tra giá trị của biểu thức nên thường dùng property expansion `${...}`.
+In the `set` form, the value is a **property name**, so write `if:set="feature.enabled"`, not `if:set="${feature.enabled}"`. Conversely, `true` and `blank` check the expression's value, so they typically use `${...}` property expansion.
 
-### `blank`: kiểm tra giá trị rỗng
+### `blank`: Checking Empty Values
 
-`if:blank` và `unless:blank` kiểm tra giá trị của thuộc tính sau khi Ant xử lý property expansion. Dùng `if:blank` khi muốn xử lý trường hợp không có nội dung; dùng `unless:blank` khi chỉ muốn tạo phần tử khi đã có nội dung.
+`if:blank` and `unless:blank` check the attribute's value after Ant processes property expansion. Use `if:blank` when you want to handle the case of missing content; use `unless:blank` when you only want to create the element when content is present.
 
 ```xml
 <project name="blank-condition"
@@ -120,10 +120,10 @@ Task đầu tiên vẫn chạy mặc dù `debug.enabled` có giá trị `false`,
     <property name="output.directory" value="build/reports"/>
 
     <target name="show">
-        <echo message="Chưa đặt tên báo cáo"
+        <echo message="Report name not set yet"
               if:blank="${report.name}"/>
 
-        <echo message="Báo cáo: ${report.name}"
+        <echo message="Report: ${report.name}"
               unless:blank="${report.name}"/>
 
         <mkdir dir="${output.directory}"
@@ -132,13 +132,13 @@ Task đầu tiên vẫn chạy mặc dù `debug.enabled` có giá trị `false`,
 </project>
 ```
 
-Vì `report.name` là chuỗi rỗng, task đầu tiên chạy còn task thứ hai bị bỏ qua. `mkdir` chỉ được đưa vào build khi `output.directory` có giá trị. Nếu mục tiêu là kiểm tra property có được khai báo hay chưa, dùng `if:set` hoặc `unless:set`; `blank` kiểm tra nội dung giá trị, không thay thế cho phép kiểm tra sự tồn tại.
+Because `report.name` is an empty string, the first task runs while the second task is skipped. `mkdir` is only included in the build when `output.directory` has a value. If the goal is to check whether a property has been declared, use `if:set` or `unless:set`; `blank` checks the value's content and does not replace an existence check.
 
-## 3. Gắn điều kiện vào task và phần tử lồng
+## 3. Attaching Conditions to Tasks and Nested Elements
 
-Điều kiện áp dụng tại đúng phần tử mang thuộc tính đó. Nếu đặt điều kiện lên một task, Ant bỏ qua toàn bộ task khi điều kiện không đạt. Nếu đặt điều kiện lên một phần tử con, chỉ phần tử con đó bị bỏ qua; task cha và các phần tử anh em vẫn được xử lý bình thường.
+The condition applies to the exact element carrying the attribute. If you place a condition on a task, Ant skips the entire task when the condition is not met. If you place a condition on a child element, only that child element is skipped; the parent task and sibling elements are still processed normally.
 
-Ví dụ sau minh họa một lệnh Java có tham số tùy chọn:
+The following example illustrates a Java command with optional arguments:
 
 ```xml
 <project name="conditional-arguments"
@@ -151,11 +151,11 @@ Ví dụ sau minh họa một lệnh Java có tham số tùy chọn:
 
     <target name="run">
         <exec executable="java" failonerror="true">
-            <!-- Chỉ thêm tham số chẩn đoán khi được bật. -->
+            <!-- Only add diagnostics flag when enabled. -->
             <arg value="-Xlog:gc"
                  if:true="${diagnostics.enabled}"/>
 
-            <!-- Chỉ thêm profile khi đã có giá trị. -->
+            <!-- Only add profile when a value is present. -->
             <arg value="-Dapplication.profile=${application.profile}"
                  unless:blank="${application.profile}"/>
             <arg value="-jar"/>
@@ -165,20 +165,20 @@ Ví dụ sau minh họa một lệnh Java có tham số tùy chọn:
 </project>
 ```
 
-`<exec>` vẫn được chạy. Ant chỉ quyết định có đưa từng `<arg>` vào danh sách tham số hay không. Cách này hữu ích khi một task có nhiều tùy chọn nhưng chỉ một vài tùy chọn phụ thuộc vào cấu hình.
+`<exec>` is still executed. Ant only decides whether to include each `<arg>` in the argument list. This is useful when a task has many options but only a few depend on configuration.
 
-Ta cũng có thể đặt điều kiện trực tiếp lên task:
+You can also place a condition directly on a task:
 
 ```xml
-<echo message="Tạo báo cáo kiểm thử"
+<echo message="Generating test report"
       if:set="tests.available"/>
 ```
 
-Nếu `tests.available` chưa được khai báo, toàn bộ task `<echo>` được bỏ qua. Không cần tạo một target riêng chỉ để bao quanh một task đơn giản.
+If `tests.available` has not been declared, the entire `<echo>` task is skipped. There is no need to create a separate target just to wrap a simple task.
 
-## 4. Ví dụ tổng hợp
+## 4. Combined Example
 
-Ví dụ sau kết hợp cả ba loại điều kiện trong một target. Hãy chú ý rằng `debug` có giá trị `false` nhưng vẫn thỏa `if:set`, còn `release.enabled` chỉ thỏa `if:true` khi giá trị của nó là `true`.
+The following example combines all three condition types in a single target. Notice that `debug` has the value `false` yet still satisfies `if:set`, while `release.enabled` only satisfies `if:true` when its value is `true`.
 
 ```xml
 <project name="conditional-build"
@@ -192,24 +192,24 @@ Ví dụ sau kết hợp cả ba loại điều kiện trong một target. Hãy 
     <property name="optional.note" value=""/>
 
     <target name="package">
-        <echo message="Bắt đầu đóng gói"/>
+        <echo message="Starting packaging"/>
 
-        <echo message="Đang tạo bản release"
+        <echo message="Creating release build"
               if:true="${release.enabled}"/>
 
-        <echo message="Bỏ qua bước release"
+        <echo message="Skipping release step"
               unless:true="${release.enabled}"/>
 
-        <echo message="Cấu hình debug đã được khai báo"
+        <echo message="Debug configuration has been declared"
               if:set="debug"/>
 
-        <echo message="Chưa có cấu hình publish"
+        <echo message="Publish configuration not set yet"
               unless:set="publish.enabled"/>
 
-        <echo message="Không có ghi chú bổ sung"
+        <echo message="No additional notes"
               if:blank="${optional.note}"/>
 
-        <echo message="Ghi chú: ${optional.note}"
+        <echo message="Note: ${optional.note}"
               unless:blank="${optional.note}"/>
 
         <echo message="Artifact: ${artifact.label}"
@@ -218,11 +218,11 @@ Ví dụ sau kết hợp cả ba loại điều kiện trong một target. Hãy 
 </project>
 ```
 
-Khi chạy target `package`, Ant luôn in thông báo bắt đầu. Vì `release.enabled=true`, thông báo release được in và thông báo bỏ qua release không được in. Vì property `debug` đã được khai báo, thông báo về cấu hình debug vẫn được in dù giá trị của nó là `false`. `publish.enabled` chưa tồn tại nên điều kiện `unless:set` đúng. `optional.note` rỗng nên chỉ thông báo không có ghi chú được in. Cuối cùng, `artifact.label` có nội dung nên thông báo tên artifact được in.
+When running the `package` target, Ant always prints the starting message. Because `release.enabled=true`, the release message is printed and the skip-release message is not printed. Because the `debug` property has been declared, the message about debug configuration is still printed even though its value is `false`. `publish.enabled` does not exist yet, so the `unless:set` condition is true. `optional.note` is empty, so only the no-notes message is printed. Finally, `artifact.label` has content, so the artifact name message is printed.
 
-## 5. Phân biệt với `if` và `unless` trên `<target>`
+## 5. Distinguishing from `if` and `unless` on `<target>`
 
-Ant đã hỗ trợ điều kiện ở cấp target từ các phiên bản cũ hơn. Cú pháp này vẫn có mục đích riêng:
+Ant has supported target-level conditions since earlier versions. That syntax still serves its own purpose:
 
 ```xml
 <target name="publish" if="publish.enabled">
@@ -230,41 +230,41 @@ Ant đã hỗ trợ điều kiện ở cấp target từ các phiên bản cũ h
 </target>
 ```
 
-`if="publish.enabled"` trên `<target>` là điều kiện của target, thường kiểm tra property có tên đó đã được khai báo hay chưa. Nó không giống `if:true="${publish.enabled}"` trên một task: dạng `true` kiểm tra giá trị boolean, còn dạng `set` kiểm tra sự tồn tại của property.
+`if="publish.enabled"` on `<target>` is a target condition, usually checking whether a property with that name has been declared. It is not the same as `if:true="${publish.enabled}"` on a task: the `true` form checks a boolean value, while the `set` form checks property existence.
 
-Ngoài ra, điều kiện của target không ngăn các target được liệt kê trong `depends` chạy. Ant thực hiện các dependency trước, rồi mới xét target hiện tại có thỏa `if` hoặc `unless` hay không. Điều kiện namespace trên task giúp kiểm soát trực tiếp một task hoặc phần tử lồng tại nơi nó xuất hiện.
+In addition, a target condition does not prevent targets listed in `depends` from running. Ant executes dependencies first, and only then checks whether the current target satisfies `if` or `unless`. Namespace conditions on tasks let you directly control a task or nested element right where it appears.
 
-Có thể chọn cách viết theo phạm vi cần kiểm soát:
+You can choose the syntax according to the scope that needs control:
 
-| Nhu cầu | Cách dùng phù hợp |
+| Need | Appropriate Usage |
 |---|---|
-| Bỏ qua hoặc chạy toàn bộ một target theo property | `if` / `unless` trên `<target>` |
-| Bỏ qua một task theo giá trị boolean | `if:true` / `unless:true` |
-| Bỏ qua một task theo sự tồn tại của property | `if:set` / `unless:set` |
-| Chỉ thêm một phần tử con khi có hoặc không có nội dung | `if:blank` / `unless:blank` |
+| Skip or run an entire target based on a property | `if` / `unless` on `<target>` |
+| Skip a task based on a boolean value | `if:true` / `unless:true` |
+| Skip a task based on property existence | `if:set` / `unless:set` |
+| Include a child element only when content is present or absent | `if:blank` / `unless:blank` |
 
-## 6. Lỗi thường gặp và cách tránh
+## 6. Common Mistakes and How to Avoid Them
 
-1. **Quên khai báo namespace.** Thuộc tính `if:true` hoặc `unless:set` cần prefix đã được khai báo. Đặt `xmlns:if="ant:if"` và `xmlns:unless="ant:unless"` trên `<project>` để dùng xuyên suốt file.
-2. **Dùng nhầm `set` và `true`.** Property có giá trị `false` vẫn là property đã được khai báo. Dùng `if:set` nếu cần kiểm tra sự tồn tại; dùng `if:true` nếu cần kiểm tra giá trị bật/tắt.
-3. **Đưa property expansion vào `set`.** Viết `if:set="feature.enabled"` vì Ant cần tên property. Với `if:true` hoặc `if:blank`, dùng giá trị sau expansion, chẳng hạn `if:true="${feature.enabled}"`.
-4. **Đặt điều kiện sai phạm vi.** Điều kiện trên task cha có thể bỏ qua toàn bộ task và nội dung lồng bên trong. Nếu chỉ muốn bỏ một tham số hoặc một phần tử con, hãy đặt điều kiện lên chính phần tử con đó.
-5. **Nhầm điều kiện task với điều kiện target.** `if`/`unless` không namespace trên `<target>` có quy tắc và phạm vi riêng. Không thay `if:true` bằng `if` trên task hoặc ngược lại.
-6. **Dùng phiên bản Ant quá cũ.** Namespace điều kiện trên task và phần tử lồng chỉ có từ Ant 1.9.1. Nếu build chạy với Ant cũ hơn, cần nâng phiên bản hoặc dùng cách tổ chức điều kiện tương thích với phiên bản đang chạy.
-7. **Dùng cú pháp XML trong Gradle DSL.** `xmlns:if`, `if:true` và `unless:set` là cú pháp của build file XML được Apache Ant phân tích. Khi gọi Ant task từ Gradle Groovy DSL, điều kiện thuộc về cú pháp Groovy/Gradle và không thể chép nguyên các thuộc tính namespace XML này vào lời gọi `ant.*`.
+1. **Forgetting to declare the namespaces.** Attributes `if:true` or `unless:set` require declared prefixes. Place `xmlns:if="ant:if"` and `xmlns:unless="ant:unless"` on `<project>` to use them throughout the file.
+2. **Confusing `set` and `true`.** A property with the value `false` is still a declared property. Use `if:set` if you need to check existence; use `if:true` if you need to check an on/off value.
+3. **Passing property expansion into `set`.** Write `if:set="feature.enabled"` because Ant expects a property name. For `if:true` or `if:blank`, use the expanded value, such as `if:true="${feature.enabled}"`.
+4. **Putting the condition on the wrong scope.** A condition on a parent task can skip the entire task and all nested content inside. If you only want to omit one argument or child element, place the condition on that child element itself.
+5. **Confusing task conditions with target conditions.** Non-namespaced `if`/`unless` on `<target>` has its own rules and scope. Do not replace `if:true` with `if` on a task or vice versa.
+6. **Using too old an Ant version.** Conditional namespaces on tasks and nested elements are only available since Ant 1.9.1. If the build runs on an older Ant version, upgrade or use a conditional organization compatible with the active version.
+7. **Using XML syntax in the Gradle DSL.** `xmlns:if`, `if:true`, and `unless:set` are XML build file syntax parsed by Apache Ant. When invoking Ant tasks from the Gradle Groovy DSL, conditions belong to Groovy/Gradle syntax and these XML namespace attributes cannot be copied verbatim into `ant.*` calls.
 
-## 7. Quy trình chọn điều kiện
+## 7. Workflow for Choosing a Condition
 
-Khi viết một task có điều kiện, hãy xác định chính xác điều cần kiểm tra trước:
+When writing a conditional task, determine exactly what needs to be checked first:
 
-1. Nếu cần biết một property có tồn tại hay không, chọn `if:set` hoặc `unless:set` và truyền tên property.
-2. Nếu cần biết một cờ đang bật hay tắt, chọn `if:true` hoặc `unless:true` và truyền giá trị property qua `${...}`.
-3. Nếu cần biết một giá trị có rỗng hay không, chọn `if:blank` hoặc `unless:blank` và truyền biểu thức cần kiểm tra.
-4. Đặt điều kiện lên task nếu muốn bật/tắt toàn bộ hành động; đặt lên phần tử lồng nếu chỉ muốn bật/tắt một thành phần của hành động.
-5. Kiểm tra phiên bản Ant thực tế của môi trường build để bảo đảm có hỗ trợ từ 1.9.1.
+1. If you need to know whether a property exists, choose `if:set` or `unless:set` and pass the property name.
+2. If you need to know whether a flag is on or off, choose `if:true` or `unless:true` and pass the property value via `${...}`.
+3. If you need to know whether a value is empty, choose `if:blank` or `unless:blank` and pass the expression to check.
+4. Place the condition on the task if you want to toggle the entire action; place it on a nested element if you only want to toggle one component of the action.
+5. Verify the actual Ant version in the build environment to ensure 1.9.1 or newer is supported.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — If and Unless](https://ant.apache.org/manual/ifunless.html): cú pháp namespace và ba loại điều kiện `true`, `blank`, `set`.
-- [Apache Ant Manual — XML Namespace Support](https://ant.apache.org/manual/Types/namespace.html): cách Ant xử lý namespace trên phần tử và thuộc tính.
-- [Apache Ant Manual — Properties](https://ant.apache.org/manual/properties.html): ngữ nghĩa điều kiện `if`/`unless` trên target và property expansion.
+- [Apache Ant Manual — If and Unless](https://ant.apache.org/manual/ifunless.html): namespace syntax and the three condition types `true`, `blank`, `set`.
+- [Apache Ant Manual — XML Namespace Support](https://ant.apache.org/manual/Types/namespace.html): how Ant processes namespaces on elements and attributes.
+- [Apache Ant Manual — Properties](https://ant.apache.org/manual/properties.html): semantics of target `if`/`unless` conditions and property expansion.

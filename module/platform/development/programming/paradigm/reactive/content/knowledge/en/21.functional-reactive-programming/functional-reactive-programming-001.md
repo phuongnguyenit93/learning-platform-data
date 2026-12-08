@@ -1,108 +1,108 @@
-# Lập trình phản ứng hàm (FRP) và quan hệ với lập trình hàm
+# Functional Reactive Programming (FRP) and Its Relationship to Functional Programming
 
-Một ứng dụng thường phải phản ứng với dữ liệu thay đổi theo thời gian: nhiệt độ cảm biến tăng, người dùng kéo thanh trượt, giá cổ phiếu cập nhật hoặc trạng thái kết nối chuyển từ online sang offline. Nếu viết mã theo kiểu mệnh lệnh, mỗi nơi nhận được một thay đổi có thể phải tự cập nhật nhiều biến, gọi nhiều hàm và đồng bộ nhiều thành phần. Các bước cập nhật dễ phụ thuộc thứ tự và tạo ra trạng thái không nhất quán.
+An application often has to react to data that changes over time: a sensor temperature rises, a user drags a slider, stock prices update, or a connection state transitions from online to offline. When written imperatively, each place that receives a change may have to manually update multiple variables, invoke multiple functions, and synchronize multiple components. Update steps easily become order-dependent and produce inconsistent state.
 
-Lập trình phản ứng hàm (Functional Reactive Programming – FRP) mô tả dữ liệu thay đổi theo thời gian bằng những giá trị và luồng sự kiện có thể kết hợp qua các phép biến đổi hàm. Thay vì ra lệnh cập nhật từng thành phần, ta mô tả quan hệ giữa đầu vào và kết quả. Khi đầu vào thay đổi, hệ thống tính lại những giá trị phụ thuộc theo mô hình đã khai báo.
+Functional Reactive Programming (FRP) describes time-varying data using values and event streams that can be combined through functional transformations. Instead of imperatively commanding each component to update, we describe the relationships between inputs and results. When an input changes, the system recomputes dependent values according to the declared model.
 
-FRP kết hợp hai ý tưởng: mô hình phản ứng với thay đổi theo thời gian và cách tổ chức chương trình của lập trình hàm. Trong hệ sinh thái Java, Reactor cung cấp các publisher như Mono và Flux, cùng những toán tử biến đổi và kết hợp luồng. Reactor hỗ trợ nhiều mẫu lập trình reactive theo kiểu hàm, nhưng Reactive Streams và Reactor không đồng nghĩa với toàn bộ mô hình FRP cổ điển. Hiểu ranh giới này giúp chọn đúng công cụ và không gán cho một pipeline những bảo đảm mà nó không cung cấp.
+FRP combines two ideas: a model for reacting to changes over time and the program organization of functional programming. In the Java ecosystem, Reactor provides publishers such as Mono and Flux, along with operators for transforming and combining streams. Reactor supports many functional-style reactive programming patterns, but Reactive Streams and Reactor are not synonymous with the entirety of the classical FRP model. Understanding this boundary helps you choose the right tool and avoid attributing guarantees to a pipeline that it does not provide.
 
-## 1. FRP giải quyết vấn đề gì?
+## 1. What Problem Does FRP Solve?
 
-Hãy xem một màn hình hiển thị cảnh báo nhiệt độ. Màn hình có hai đầu vào thay đổi độc lập:
+Consider a screen displaying a temperature alert. The screen has two independently changing inputs:
 
-- Cảm biến liên tục gửi nhiệt độ mới.
-- Người vận hành có thể thay đổi ngưỡng cảnh báo.
+- A sensor continuously sends new temperature readings.
+- An operator can change the alert threshold.
 
-Kết quả cảnh báo phụ thuộc cả hai đầu vào. Với cách viết mệnh lệnh, mỗi handler có thể phải đọc biến còn lại, tính lại trạng thái và cập nhật giao diện. Nếu có thêm một đầu vào như chế độ bảo trì, số nơi cần đồng bộ càng tăng. Một handler có thể quên cập nhật hoặc đọc trạng thái ở thời điểm không phù hợp, khiến kết quả hiển thị sai.
+The alert result depends on both inputs. With an imperative approach, each handler may have to read the other variable, recompute the state, and update the UI. If another input such as maintenance mode is added, the number of places needing synchronization increases further. A handler might forget to update or read the state at an inappropriate moment, causing an incorrect display.
 
-FRP khuyến khích mô tả trực tiếp quan hệ:
+FRP encourages describing the relationship directly:
 
-    cảnh_báo = nhiệt_độ_mới > ngưỡng_hiện_tại
+    alert = new_temperature > current_threshold
 
-Hai đầu vào là các tín hiệu thay đổi theo thời gian. Kết quả là một tín hiệu phụ thuộc vào chúng. Khi nhiệt độ hoặc ngưỡng thay đổi, biểu thức được đánh giá lại theo quy tắc kết hợp đã chọn.
+The two inputs are time-varying signals. The result is a signal derived from them. When the temperature or threshold changes, the expression is re-evaluated according to the chosen combination rules.
 
-Mô hình này hữu ích khi:
+This model is useful when:
 
-- Nhiều đầu vào thay đổi độc lập nhưng cùng ảnh hưởng một kết quả.
-- Cần kết hợp sự kiện, trạng thái hiện tại và phép tính.
-- Muốn tách logic nghiệp vụ thuần khỏi I/O và cập nhật giao diện.
-- Cần mô tả pipeline có thể kiểm thử bằng dữ liệu đầu vào xác định.
-- Muốn giảm việc tự quản lý các biến trạng thái và chuỗi callback phụ thuộc nhau.
+- Multiple independently changing inputs jointly affect a single result.
+- Events, current state, and computations need to be combined.
+- Pure business logic should be separated from I/O and UI updates.
+- You need to describe a pipeline that can be tested with deterministic input data.
+- You want to reduce manual management of state variables and interdependent callback chains.
 
-FRP không tự giải quyết mọi vấn đề về đồng thời, thứ tự, lưu trữ hay lỗi. Những đặc tính đó vẫn cần được xác định trong mô hình nguồn và thư viện thực thi.
+FRP does not automatically solve every issue related to concurrency, ordering, persistence, or errors. Those properties still need to be defined in the source model and execution library.
 
-## 2. Hai khái niệm cốt lõi: Event và Behavior
+## 2. Two Core Concepts: Event and Behavior
 
-Trong cách mô tả FRP phổ biến, hai loại tín hiệu quan trọng là Event và Behavior. Tên gọi và chi tiết ngữ nghĩa có thể khác nhau giữa các thư viện FRP, nhưng sự phân biệt sau là nền tảng hữu ích.
+In common descriptions of FRP, two important kinds of signals are Event and Behavior. Naming and semantic details may vary across FRP libraries, but the following distinction is a useful foundation.
 
-### 2.1. Event: những sự kiện xảy ra tại các thời điểm rời rạc
+### 2.1. Event: occurrences at discrete points in time
 
-Event biểu diễn những lần một điều gì đó xảy ra. Một event stream có thể không phát sự kiện nào, phát một sự kiện hoặc phát nhiều sự kiện theo thời gian.
+An Event represents instances when something happens. An event stream may emit zero events, one event, or many events over time.
 
-Ví dụ:
+Examples:
 
-- Người dùng nhấn nút.
-- Cảm biến gửi một bản tin.
-- Một đơn hàng được tạo.
-- Bộ hẹn giờ phát một tick.
+- A user clicks a button.
+- A sensor sends a message.
+- An order is created.
+- A timer emits a tick.
 
-Event thường được mô tả như một chuỗi các lần xuất hiện:
+An Event is often described as a sequence of occurrences:
 
     Event<Click>
         click-1 ---- click-2 -------- click-3 ---->
         t1          t2               t3
 
-Không có một giá trị event liên tục tồn tại giữa hai lần phát. Mỗi lần phát là một occurrence riêng.
+There is no continuous event value existing between two emissions. Each emission is a distinct occurrence.
 
-### 2.2. Behavior: giá trị thay đổi theo thời gian
+### 2.2. Behavior: a value that changes over time
 
-Behavior biểu diễn một giá trị có thể được quan sát tại mọi thời điểm trong miền thời gian của nó. Giá trị có thể giữ nguyên trong một khoảng rồi thay đổi khi có đầu vào mới.
+A Behavior represents a value that can be observed at any point in its time domain. The value may remain constant over an interval and then change when new input arrives.
 
-Ví dụ:
+Examples:
 
-- Vị trí con trỏ hiện tại.
-- Ngưỡng nhiệt độ hiện tại.
-- Trạng thái kết nối hiện tại.
-- Giá trị âm lượng hiện tại.
+- The current cursor position.
+- The current temperature threshold.
+- The current connection state.
+- The current volume level.
 
-Một behavior có thể hình dung như:
+A behavior can be visualized as:
 
     Behavior<Double>
         20.0 -------- 22.5 -------- 22.5 ----- 24.0 --->
         t0            t1            t2         t3
 
-Tại một thời điểm, behavior có một giá trị hiện tại. Khi thời gian tiến lên, giá trị đó có thể đổi.
+At any given time, a behavior has a current value. As time advances, that value can change.
 
-### 2.3. Quan hệ giữa Event và Behavior
+### 2.3. Relationship between Event and Behavior
 
-Event mô tả những thay đổi hoặc occurrence; Behavior mô tả giá trị đang có hiệu lực tại một thời điểm. Một event có thể cập nhật một behavior. Ngược lại, ta có thể lấy mẫu behavior khi một event xảy ra.
+An Event describes changes or occurrences; a Behavior describes the value currently in effect at a given moment. An event can update a behavior. Conversely, a behavior can be sampled when an event occurs.
 
-Ví dụ:
+Examples:
 
-- ThresholdChanged(30) là event.
-- currentThreshold là behavior giữ ngưỡng đang áp dụng.
-- Mỗi TemperatureReceived là event.
-- isOverLimit là một giá trị được suy ra từ nhiệt độ mới và ngưỡng hiện tại.
+- ThresholdChanged(30) is an event.
+- currentThreshold is a behavior holding the threshold currently in effect.
+- Each TemperatureReceived is an event.
+- isOverLimit is a value derived from the new temperature and the current threshold.
 
-Không phải thư viện reactive nào cũng cung cấp kiểu Event và Behavior riêng. Trong Reactor, Flux<T> biểu diễn chuỗi tín hiệu rời rạc khá tự nhiên. Một luồng phát các bản cập nhật trạng thái có thể được dùng để mô phỏng behavior; tuy nhiên, Flux tự nó không có ngữ nghĩa “giá trị tại mọi thời điểm” như một Behavior trong FRP cổ điển.
+Not every reactive library provides distinct Event and Behavior types. In Reactor, Flux<T> represents a sequence of discrete signals quite naturally. A stream emitting state updates can be used to model a behavior; however, Flux itself does not have the "value at every point in time" semantics of a Behavior in classical FRP.
 
-## 3. Quan hệ với lập trình hàm
+## 3. Relationship to Functional Programming
 
-Lập trình hàm tổ chức chương trình quanh việc áp dụng hàm lên giá trị. Những đặc điểm thường gặp gồm hàm thuần, dữ liệu bất biến, hàm bậc cao và phép kết hợp hàm.
+Functional programming organizes programs around applying functions to values. Common characteristics include pure functions, immutable data, higher-order functions, and function composition.
 
-FRP sử dụng các đặc điểm đó để mô tả dữ liệu thay đổi theo thời gian:
+FRP uses those characteristics to describe time-varying data:
 
-| Ý tưởng lập trình hàm | Cách dùng trong FRP |
+| Functional Programming Idea | Usage in FRP |
 |---|---|
-| Hàm thuần | Mô tả cách tính giá trị mới từ các đầu vào |
-| Dữ liệu bất biến | Đại diện trạng thái bằng giá trị mới thay vì sửa nhiều biến dùng chung |
-| Hàm bậc cao | Nhận hoặc trả về phép biến đổi tín hiệu |
-| Composition | Ghép nhiều phép biến đổi nhỏ thành một luồng xử lý |
-| Tách side effect | Giữ I/O, ghi log và cập nhật hệ thống ở ranh giới phù hợp |
+| Pure functions | Describe how to compute new values from inputs |
+| Immutable data | Represent state with new values instead of mutating shared variables |
+| Higher-order functions | Accept or return signal transformations |
+| Composition | Compose small transformations into a processing stream |
+| Separating side effects | Keep I/O, logging, and system updates at appropriate boundaries |
 
-### 3.1. Hàm thuần giúp kết quả dễ dự đoán
+### 3.1. Pure functions make results predictable
 
-Một hàm thuần trả về cùng kết quả khi nhận cùng đầu vào và không thay đổi trạng thái bên ngoài:
+A pure function returns the same result given the same inputs and does not modify external state:
 
     record Temperature(double celsius) {}
     record Threshold(double celsius) {}
@@ -114,26 +114,26 @@ Một hàm thuần trả về cùng kết quả khi nhận cùng đầu vào và
         return temperature.celsius() > threshold.celsius();
     }
 
-Kết quả của isOverLimit chỉ phụ thuộc hai tham số. Ta có thể kiểm thử hàm mà không cần tạo publisher, kết nối mạng hay đồng hồ thật.
+The result of isOverLimit depends only on its two parameters. We can test the function without creating a publisher, network connection, or real clock.
 
-Ngược lại, hàm đọc một biến toàn cục hoặc gọi Instant.now() bên trong có kết quả phụ thuộc môi trường:
+Conversely, a function that reads a global variable or calls Instant.now() internally has a result that depends on the environment:
 
-    // Phụ thuộc trạng thái bên ngoài và thời điểm gọi.
+    // Depends on external state and invocation time.
     boolean isExpired(Instant deadline) {
         return Instant.now().isAfter(deadline);
     }
 
-Để logic có thể kiểm thử và kết hợp tốt hơn, hãy đưa thời điểm hiện tại thành đầu vào:
+To make logic easier to test and compose, pass the current time as an input:
 
     boolean isExpired(Instant now, Instant deadline) {
         return now.isAfter(deadline);
     }
 
-Nguồn thời gian và I/O được lấy ở ranh giới ứng dụng, sau đó truyền giá trị vào hàm thuần.
+Time sources and I/O are obtained at the application boundary, and the values are then passed into pure functions.
 
-### 3.2. Dữ liệu bất biến làm rõ sự thay đổi
+### 3.2. Immutable data makes changes explicit
 
-Thay vì sửa một đối tượng dùng chung qua nhiều callback, có thể tạo một giá trị mới:
+Instead of mutating a shared object across multiple callbacks, a new value can be created:
 
     record SensorState(
         String sensorId,
@@ -153,32 +153,32 @@ Thay vì sửa một đối tượng dùng chung qua nhiều callback, có thể
         );
     }
 
-Mỗi state mới thể hiện kết quả của một phép biến đổi. Điều này giúp kiểm thử, ghi log và so sánh trạng thái dễ hơn. Với dữ liệu lớn hoặc yêu cầu hiệu năng đặc thù, có thể dùng cấu trúc mutable ở phạm vi được kiểm soát; nhưng không nên chia sẻ trạng thái mutable giữa các subscription mà không có đồng bộ hóa rõ ràng.
+Each new state represents the result of a transformation. This makes testing, logging, and comparing states easier. For large datasets or specific performance requirements, mutable structures may be used within a controlled scope; however, mutable state should not be shared across subscriptions without explicit synchronization.
 
-## 4. FRP mô tả quan hệ, không mô tả chuỗi lệnh cập nhật
+## 4. FRP Describes Relationships, Not Update Command Sequences
 
-Giả sử ứng dụng nhận giá trị nhiệt độ và ngưỡng cảnh báo. Cách mệnh lệnh có thể lưu currentTemperature, currentThreshold và alertActive, rồi cập nhật alertActive ở cả hai handler.
+Suppose an application receives temperature readings and alert thresholds. An imperative approach might store currentTemperature, currentThreshold, and alertActive, and then update alertActive in both handlers.
 
-Mô hình hàm mô tả kết quả từ toàn bộ đầu vào:
+A functional model describes the result in terms of all inputs:
 
     alertActive =
         temperature > threshold
         && !maintenanceMode
 
-Khi một đầu vào thay đổi, kết quả được tính lại theo cùng biểu thức. Không cần viết một nhánh riêng cho “nhiệt độ đổi” và một nhánh khác cho “ngưỡng đổi” nếu thư viện tín hiệu đã cung cấp phép kết hợp phù hợp.
+When an input changes, the result is recomputed using the same expression. There is no need to write one separate branch for "temperature changed" and another for "threshold changed" if the signal library already provides the appropriate combination operation.
 
-Trong FRP cổ điển, biểu thức này được hiểu trên các Behavior thay đổi theo thời gian. Với luồng sự kiện rời rạc, hệ thống cần quy định rõ khi nào đánh giá lại: mỗi lần một đầu vào phát event, khi một tick xảy ra, hoặc khi lấy mẫu theo chu kỳ.
+In classical FRP, this expression is understood over time-varying Behaviors. With discrete event streams, the system must clearly specify when to re-evaluate: each time an input emits an event, when a tick occurs, or when sampling periodically.
 
-## 5. Biểu diễn các phép biến đổi bằng Reactor
+## 5. Expressing Transformations with Reactor
 
-Reactor cung cấp Mono và Flux để biểu diễn các publisher bất đồng bộ:
+Reactor provides Mono and Flux to represent asynchronous publishers:
 
-- Mono<T> phát tối đa một phần tử rồi kết thúc bằng complete hoặc error.
-- Flux<T> phát không, một hoặc nhiều phần tử rồi kết thúc bằng complete hoặc error.
+- Mono<T> emits at most one element and terminates with complete or error.
+- Flux<T> emits zero, one, or many elements and terminates with complete or error.
 
-Các toán tử như map, filter, scan, flatMap và combineLatest cho phép xây dựng phép biến đổi trên những tín hiệu đó.
+Operators such as map, filter, scan, flatMap, and combineLatest allow building transformations over those signals.
 
-Ví dụ, chuẩn hóa và lọc một luồng cảm biến:
+For example, normalizing and filtering a sensor stream:
 
     Flux<Temperature> validReadings =
         sensorClient.readings()
@@ -189,13 +189,13 @@ Ví dụ, chuẩn hóa và lọc một luồng cảm biến:
                 Double.isFinite(reading.celsius())
             );
 
-Phép map biến đổi mỗi giá trị, còn filter giữ lại những giá trị hợp lệ. Đây là cách dùng hàm để biến đổi chuỗi event; nó không cần sửa collection dùng chung.
+The map operation transforms each value, while filter keeps valid values. This is a functional way to transform an event sequence without mutating a shared collection.
 
-### 5.1. Kết hợp hai luồng thay đổi bằng combineLatest
+### 5.1. Combining two changing streams with combineLatest
 
-Khi kết quả phụ thuộc vào giá trị mới nhất của hai nguồn, Flux.combineLatest là một operator phù hợp. Nó đợi mỗi nguồn phát ít nhất một phần tử; sau đó, mỗi khi một nguồn phát giá trị mới, operator kết hợp giá trị đó với giá trị gần nhất từ nguồn còn lại.
+When a result depends on the latest value of two sources, Flux.combineLatest is an appropriate operator. It waits for each source to emit at least one element; thereafter, whenever a source emits a new value, the operator combines that value with the most recent value from the other source.
 
-Ví dụ mô hình cảm biến:
+Sensor model example:
 
     record Reading(String sensorId, double celsius) {}
     record TemperatureLimit(double celsius) {}
@@ -221,20 +221,20 @@ Ví dụ mô hình cảm biến:
             evaluation.limit().celsius()
         ));
 
-Khi nhiệt độ mới đến, nó được so sánh với ngưỡng gần nhất. Khi ngưỡng thay đổi, nhiệt độ gần nhất cũng được đánh giá lại theo ngưỡng mới. Đây là cách mô tả quan hệ giữa các luồng cập nhật mà không phải tự viết hai handler cập nhật cùng một biến kết quả.
+When a new temperature arrives, it is compared against the latest limit. When the limit changes, the latest temperature is also re-evaluated against the new limit. This describes the relationship between updating streams without writing two handlers that mutate the same result variable.
 
-combineLatest có semantics riêng:
+combineLatest has its own semantics:
 
-- Không phát kết quả cho đến khi mọi nguồn đã phát ít nhất một phần tử.
-- Mỗi tín hiệu mới từ bất kỳ nguồn nào có thể tạo ra một kết quả kết hợp.
-- Giá trị được kết hợp là giá trị mới nhất mà operator đã quan sát từ từng nguồn.
-- Nó không khôi phục lịch sử của nguồn và không tự sắp xếp theo timestamp nghiệp vụ.
+- Does not emit a result until every source has emitted at least one element.
+- Each new signal from any source can produce a combined result.
+- The combined values are the latest values the operator has observed from each source.
+- It does not reconstruct source history and does not automatically sort by business timestamp.
 
-Nếu một nguồn không bao giờ phát phần tử đầu tiên, kết quả kết hợp sẽ không bắt đầu. Nếu cần giá trị ban đầu, hãy cung cấp một nguồn có giá trị khởi tạo rõ ràng hoặc mô hình hóa trạng thái ban đầu tại tầng nghiệp vụ.
+If a source never emits its first element, the combined output will not start. If an initial value is needed, provide a source with an explicit initial value or model the initial state at the business layer.
 
-### 5.2. Dùng scan để suy ra trạng thái từ event stream
+### 5.2. Using scan to derive state from an event stream
 
-Một luồng event có thể cập nhật trạng thái qua từng phần tử. scan giữ một accumulator và phát giá trị trạng thái sau mỗi bước:
+An event stream can update state element by element. scan maintains an accumulator and emits the state value after each step:
 
     record CounterEvent(int delta) {}
 
@@ -244,61 +244,61 @@ Một luồng event có thể cập nhật trạng thái qua từng phần tử.
                 current + event.delta()
             );
 
-Mỗi event tạo một trạng thái đếm mới từ trạng thái trước. Với overload có giá trị khởi tạo, scan phát trạng thái ban đầu rồi phát các trạng thái sau từng event; khác với reduce, vốn chỉ phát kết quả tổng hợp khi nguồn hoàn tất.
+Each event produces a new counter state from the previous state. With the overload that takes an initial value, scan emits the initial state and then the states after each event; unlike reduce, which only emits the aggregated result when the source completes.
 
-Với nguồn không bao giờ hoàn tất như luồng sự kiện trực tiếp, scan phù hợp để biểu diễn chuỗi state mới. Nếu nguồn phát lại hoặc có nhiều subscriber, cần hiểu nguồn là cold hay hot và accumulator được tạo cho từng subscription theo cách nào.
+For sources that never complete, such as a live event stream, scan is suitable for representing a sequence of new states. If the source replays or has multiple subscribers, it is necessary to understand whether the source is cold or hot and how the accumulator is created per subscription.
 
-## 6. Reactor hỗ trợ kiểu FRP nào và giới hạn ở đâu?
+## 6. What Style of FRP Does Reactor Support and Where Are Its Limits?
 
-Reactor được thiết kế quanh Reactive Streams: truyền các tín hiệu rời rạc, bất đồng bộ, có backpressure và có vòng đời subscription. Đây là nền tảng rất hữu ích để xây dựng ứng dụng theo tư duy hàm và reactive.
+Reactor is designed around Reactive Streams: transmitting discrete, asynchronous signals with backpressure and a subscription lifecycle. This is a very useful foundation for building applications with functional and reactive thinking.
 
-Tuy nhiên, không nên xem Flux<T> là Behavior<T> một cách trực tiếp:
+However, Flux<T> should not be treated directly as Behavior<T>:
 
-| Khía cạnh | FRP cổ điển | Reactor / Reactive Streams |
+| Aspect | Classical FRP | Reactor / Reactive Streams |
 |---|---|---|
-| Mô hình thời gian | Có thể mô tả giá trị liên tục theo thời gian và event rời rạc | Tập trung vào chuỗi tín hiệu rời rạc |
-| Giá trị hiện tại | Behavior biểu diễn giá trị tại một thời điểm | Cần nguồn trạng thái hoặc publisher cập nhật được thiết kế rõ |
-| Sự kiện | Event biểu diễn occurrence | Flux<T> thường biểu diễn chuỗi phần tử |
-| Điều tiết | Tùy hệ thống FRP | Reactive Streams có request(n) và backpressure |
-| Vòng đời | Tùy mô hình FRP | Subscription có complete, error và cancellation |
+| Time model | Can describe continuous time-varying values and discrete events | Focuses on sequences of discrete signals |
+| Current value | Behavior represents a value at a given point in time | Requires a clearly designed state source or update publisher |
+| Events | Event represents occurrences | Flux<T> typically represents a sequence of elements |
+| Flow control | Depends on the FRP system | Reactive Streams has request(n) and backpressure |
+| Lifecycle | Depends on the FRP model | Subscription has complete, error, and cancellation |
 
-Reactor phù hợp với luồng dữ liệu bất đồng bộ trong backend, tích hợp mạng, xử lý sự kiện và pipeline nghiệp vụ. Với bài toán cần mô hình hóa tín hiệu liên tục, đồng bộ thời gian chính xác hoặc semantics Behavior chuyên biệt, có thể cần thư viện FRP chuyên dụng hoặc một abstraction miền riêng.
+Reactor fits asynchronous data streams in backends, network integration, event processing, and business pipelines. For problems requiring continuous signals, precise time synchronization, or specialized Behavior semantics, a dedicated FRP library or a custom domain abstraction may be needed.
 
-## 7. Phân biệt FRP, Reactive Programming và Reactive Streams
+## 7. Distinguishing FRP, Reactive Programming, and Reactive Streams
 
-Ba thuật ngữ liên quan nhưng nói về các khía cạnh khác nhau:
+The three terms are related but refer to different aspects:
 
-**Functional Reactive Programming** là mô hình lập trình mô tả các giá trị và sự kiện thay đổi theo thời gian bằng phép biến đổi hàm. Trọng tâm là biểu diễn quan hệ dữ liệu và thời gian một cách khai báo.
+**Functional Reactive Programming** is a programming model that describes time-varying values and events using functional transformations. The focus is on declaratively expressing relationships between data and time.
 
-**Reactive Programming** là cách tổ chức chương trình phản ứng với dữ liệu hoặc sự kiện đến theo thời gian. Thuật ngữ này rộng hơn và không phải mọi hệ thống reactive đều dùng mô hình hàm thuần hoặc có Behavior/Event như FRP.
+**Reactive Programming** is an approach to organizing programs that react to data or events arriving over time. This term is broader, and not every reactive system uses a pure functional model or has Behavior/Event like FRP.
 
-**Reactive Streams** là một đặc tả giao thức cho truyền dữ liệu bất đồng bộ có backpressure giữa Publisher và Subscriber. Nó xác định các thành phần Publisher, Subscriber, Subscription, tín hiệu và quy tắc nhu cầu. Đây là hợp đồng truyền dữ liệu, không phải một ngôn ngữ lập trình hay mô hình FRP đầy đủ.
+**Reactive Streams** is a protocol specification for asynchronous stream processing with backpressure between Publisher and Subscriber. It defines the Publisher, Subscriber, and Subscription components, signals, and demand rules. It is a data transport contract, not a full programming language or FRP model.
 
-Mối quan hệ có thể tóm tắt:
+The relationship can be summarized as:
 
-    Lập trình hàm
-       |  hàm thuần, bất biến, composition
+    Functional Programming
+       |  pure functions, immutability, composition
        v
-    FRP: mô tả giá trị và sự kiện theo thời gian
+    FRP: describes time-varying values and events
        |
-       | một cách triển khai reactive có thể dùng
+       | a reactive implementation may use
        v
     Reactive Programming
        |
-       | có thể dùng hợp đồng truyền dữ liệu
+       | may use the data transport contract
        v
     Reactive Streams: Publisher / Subscriber / backpressure
 
-Sơ đồ chỉ thể hiện mối liên hệ về ý tưởng, không phải thứ bậc bắt buộc. Một ứng dụng có thể dùng Reactive Streams mà không triển khai FRP cổ điển; một hệ thống FRP cũng có thể dùng cơ chế thực thi khác.
+The diagram illustrates conceptual relationships, not a mandatory hierarchy. An application can use Reactive Streams without implementing classical FRP; an FRP system can also use a different execution mechanism.
 
-## 8. Tách logic thuần khỏi side effect
+## 8. Separating Pure Logic from Side Effects
 
-Một pipeline reactive thường có hai loại công việc:
+A reactive pipeline typically has two kinds of work:
 
-- Phép biến đổi dữ liệu: chuẩn hóa, tính toán, lọc, kết hợp trạng thái.
-- Side effect: gọi HTTP, ghi database, gửi message, cập nhật metric hoặc giao diện.
+- Data transformations: normalization, computation, filtering, state combination.
+- Side effects: HTTP calls, database writes, sending messages, updating metrics or UI.
 
-Nên giữ phép biến đổi nghiệp vụ ở dạng hàm thuần khi có thể, rồi ghép I/O ở ranh giới cần thiết:
+Keep business transformations as pure functions whenever possible, and attach I/O at the necessary boundaries:
 
     BiFunction<Reading, TemperatureLimit, Evaluation> evaluate =
         Evaluation::new;
@@ -314,7 +314,7 @@ Nên giữ phép biến đổi nghiệp vụ ở dạng hàm thuần khi có th�
             )
             .map(result -> toAlert(result));
 
-Trong ví dụ, mỗi Evaluation được tạo từ Reading và TemperatureLimit hiện hành. Hãy đưa cả hai đầu vào vào phép kết hợp thay vì đọc một biến mutable dùng chung trong hàm. Phần gửi cảnh báo có thể được ghép bằng flatMap để giữ side effect trong cùng pipeline:
+In the example, each Evaluation is created from the current Reading and TemperatureLimit. Pass both inputs into the combination function rather than reading a shared mutable variable inside the function. Sending alerts can be attached with flatMap to keep side effects within the same pipeline:
 
     Flux<DeliveryReceipt> deliveries =
         alerts.flatMap(
@@ -322,19 +322,19 @@ Trong ví dụ, mỗi Evaluation được tạo từ Reading và TemperatureLimi
             16
         );
 
-Giới hạn concurrency giúp kiểm soát số lần gửi đồng thời. Lỗi và cancellation của các publisher gửi được quản lý trong pipeline thay vì tạo subscription rời rạc bằng subscribe() bên trong hàm tính toán.
+Limiting concurrency controls how many sends happen simultaneously. Errors and cancellation of the sending publishers are managed within the pipeline instead of creating detached subscriptions via subscribe() inside computation functions.
 
-## 9. Thời gian phải được biểu diễn rõ
+## 9. Time Must Be Represented Explicitly
 
-Trong FRP, “giá trị hiện tại” có ý nghĩa theo thời gian. Nhưng không phải mọi timestamp đều cùng một loại:
+In FRP, "current value" has meaning relative to time. However, not all timestamps are of the same kind:
 
-- Event time: thời điểm sự kiện xảy ra theo nguồn.
-- Processing time: thời điểm pipeline xử lý tín hiệu.
-- Sampling time: thời điểm một behavior được lấy mẫu.
+- Event time: the time the event occurred according to the source.
+- Processing time: the time the pipeline processes the signal.
+- Sampling time: the time a behavior is sampled.
 
-Nếu hàm nghiệp vụ cần biết thời gian, hãy đưa timestamp vào dữ liệu hoặc truyền nó thành tham số. Tránh gọi đồng hồ toàn cục bên trong hàm thuần.
+If business logic needs to know the time, include the timestamp in the data or pass it as a parameter. Avoid calling a global clock inside pure functions.
 
-Ví dụ:
+Example:
 
     record PriceTick(
         String symbol,
@@ -359,41 +359,41 @@ Ví dụ:
         );
     }
 
-Hàm nhận previousPrice và measuredAt rõ ràng, nên kết quả có thể được kiểm thử với đầu vào cố định. Việc lấy thời gian thật và tìm giá trước đó thuộc về tầng điều phối hoặc stateful operator.
+The function explicitly accepts previousPrice and measuredAt, so the result can be tested with fixed inputs. Obtaining the real time and finding the previous price belong to the orchestration layer or a stateful operator.
 
-## 10. Backpressure và các nguồn sự kiện
+## 10. Backpressure and Event Sources
 
-FRP tập trung vào mô hình tín hiệu và quan hệ giữa các giá trị; Reactive Streams bổ sung hợp đồng nhu cầu cho việc truyền chuỗi phần tử. Khi dùng Reactor, subscriber yêu cầu dữ liệu qua request(n), và publisher tuân thủ không phát vượt quá nhu cầu đã cấp.
+FRP focuses on signal models and relationships between values; Reactive Streams adds a demand contract for transferring element sequences. When using Reactor, a subscriber requests data via request(n), and the publisher adheres to not emitting beyond the granted demand.
 
-Tuy nhiên, một event source bên ngoài có thể không hỗ trợ tạm dừng, ví dụ callback từ thiết bị hoặc thư viện UI. Khi đó adapter cần chính sách cho sự kiện đến nhanh hơn downstream:
+However, an external event source may not support pausing, such as callbacks from hardware devices or UI libraries. In that case, the adapter needs a policy when events arrive faster than downstream can consume:
 
-- Buffer có giới hạn để hấp thụ tải đột biến.
-- Drop nếu một số event có thể bỏ.
-- Latest nếu chỉ cần trạng thái mới nhất.
-- Từ chối hoặc báo overflow khi không thể giữ thêm.
-- Chuyển sang broker bền vững nếu mọi event cần được lưu và xử lý sau.
+- Bounded buffer to absorb burst loads.
+- Drop if some events can be discarded.
+- Latest if only the most recent state is needed.
+- Reject or signal overflow when no more items can be held.
+- Offload to a durable broker if every event must be stored and processed later.
 
-Không nên nhầm backpressure với việc thay đổi ngữ nghĩa FRP. Nó điều tiết số phần tử đi qua subscription; không tự quyết định event nào quan trọng hoặc cách tính giá trị theo thời gian.
+Do not confuse backpressure with changing FRP semantics. It regulates the number of elements flowing through a subscription; it does not decide which events are important or how time-varying values are computed.
 
-## 11. Những lỗi thường gặp khi áp dụng tư duy FRP
+## 11. Common Mistakes When Applying FRP Thinking
 
-**Coi Event và Behavior là một.** Event là occurrence rời rạc; Behavior là giá trị có hiệu lực theo thời gian. Dùng đúng khái niệm giúp xác định khi nào cần giữ trạng thái hiện tại.
+**Treating Event and Behavior as the same.** An Event is a discrete occurrence; a Behavior is a value in effect over time. Using the right concept helps determine when current state needs to be retained.
 
-**Xem mọi Flux là một Behavior.** Flux phát chuỗi phần tử, không tự cung cấp phép lấy mẫu giá trị hiện tại tại mọi thời điểm. Nếu cần state hiện tại, hãy thiết kế nguồn state hoặc replay phù hợp.
+**Treating every Flux as a Behavior.** Flux emits a sequence of elements and does not inherently support sampling the current value at any point in time. If current state is needed, design an appropriate state source or replay mechanism.
 
-**Đưa side effect vào hàm biến đổi.** Hàm có log, ghi database hoặc sửa biến ngoài sẽ khó kiểm thử và có thể chạy lại khi có subscription mới. Giữ phép tính thuần và ghép I/O ở ranh giới rõ ràng.
+**Putting side effects into transformation functions.** Functions that log, write to a database, or mutate external variables are hard to test and may run repeatedly on new subscriptions. Keep computations pure and attach I/O at clear boundaries.
 
-**Dùng biến mutable dùng chung làm trạng thái tín hiệu.** Nhiều subscriber có thể đọc hoặc sửa cùng biến ở các thời điểm khác nhau. Dùng dữ liệu bất biến, state riêng cho subscription hoặc một cơ chế đồng bộ được thiết kế rõ.
+**Using shared mutable variables as signal state.** Multiple subscribers may read or modify the same variable at different times. Use immutable data, per-subscription state, or a clearly designed synchronization mechanism.
 
-**Giả định combineLatest sắp xếp theo event time.** Operator kết hợp giá trị mới nhất theo thứ tự tín hiệu nó quan sát, không sắp xếp lại theo timestamp nghiệp vụ.
+**Assuming combineLatest orders by event time.** The operator combines the latest values in the order it observes signals, not by re-sorting by business timestamp.
 
-**Không xác định giá trị ban đầu.** combineLatest chưa phát kết quả cho đến khi mọi nguồn có phần tử đầu tiên. Nếu nghiệp vụ cần giá trị mặc định, hãy biểu diễn nó rõ ràng.
+**Failing to specify initial values.** combineLatest does not emit a result until every source has emitted its first element. If the business logic requires a default value, represent it explicitly.
 
-**Nhầm Reactive Streams với FRP đầy đủ.** Reactive Streams định nghĩa giao thức truyền dữ liệu có backpressure. Nó không quy định toàn bộ semantics của Behavior, thời gian liên tục hoặc event-time window.
+**Confusing Reactive Streams with full FRP.** Reactive Streams defines a data transport protocol with backpressure. It does not specify full Behavior semantics, continuous time, or event-time windows.
 
-## 12. Kiểm thử các phép biến đổi theo kiểu hàm
+## 12. Testing Functional Transformations
 
-Một lợi ích của cách tổ chức hàm là có thể kiểm thử phần nghiệp vụ mà không cần khởi chạy runtime reactive. Ví dụ:
+One benefit of functional organization is that business logic can be tested without starting a reactive runtime. For example:
 
     @Test
     void detectsTemperatureAboveLimit() {
@@ -403,7 +403,7 @@ Một lợi ích của cách tổ chức hàm là có thể kiểm thử phần 
         assertTrue(isOverLimit(temperature, threshold));
     }
 
-Sau đó kiểm thử cách các publisher kết hợp bằng StepVerifier:
+Then test how publishers combine using StepVerifier:
 
     Flux<Alert> alerts =
         Flux.combineLatest(
@@ -429,35 +429,35 @@ Sau đó kiểm thử cách các publisher kết hợp bằng StepVerifier:
         )
         .verifyComplete();
 
-Bài kiểm thử xác nhận kết quả của phép kết hợp hai nguồn. Với luồng dài hoặc hot publisher, cần kiểm tra thêm thứ tự subscribe, giá trị ban đầu, cancellation, backpressure và cách xử lý khi một nguồn lỗi hoặc không phát phần tử.
+The test verifies the result of combining two sources. For long-lived streams or hot publishers, also test subscription order, initial values, cancellation, backpressure, and how errors or non-emitting sources are handled.
 
-## 13. Khi nào nên dùng cách tiếp cận nào?
+## 13. When to Use Which Approach?
 
-| Bài toán | Cách tiếp cận phù hợp |
+| Problem | Suitable Approach |
 |---|---|
-| Tính kết quả từ một giá trị đầu vào | Hàm thuần, map hoặc phép biến đổi tương đương |
-| Phản ứng với chuỗi sự kiện rời rạc | Event stream, thường biểu diễn bằng Flux |
-| Kết hợp các bản cập nhật mới nhất từ nhiều nguồn | combineLatest hoặc operator kết hợp phù hợp |
-| Tính trạng thái tích lũy từ event | scan hoặc stateful transformation |
-| Lấy một kết quả bất đồng bộ tối đa một lần | Mono |
-| Truyền dữ liệu có backpressure | Publisher/Subscriber theo Reactive Streams |
-| Mô hình hóa tín hiệu liên tục hoặc Behavior chuyên biệt | Thư viện FRP hoặc abstraction thời gian phù hợp |
+| Computing a result from an input value | Pure function, map, or equivalent transformation |
+| Reacting to a sequence of discrete events | Event stream, often represented by Flux |
+| Combining the latest updates from multiple sources | combineLatest or an appropriate combination operator |
+| Computing accumulated state from events | scan or stateful transformation |
+| Obtaining at most one asynchronous result | Mono |
+| Transporting data with backpressure | Publisher/Subscriber per Reactive Streams |
+| Modeling continuous signals or specialized Behavior | FRP library or appropriate time abstraction |
 
-Không cần biến mọi đoạn mã thành pipeline reactive. Một hàm thuần đơn giản thường là lựa chọn tốt nhất cho một phép tính độc lập. Dùng publisher khi dữ liệu thực sự được phát bất đồng bộ, có nhiều phần tử theo thời gian hoặc cần phối hợp với các API reactive.
+There is no need to turn every piece of code into a reactive pipeline. A simple pure function is often the best choice for an independent calculation. Use publishers when data is genuinely emitted asynchronously, produces multiple elements over time, or needs to coordinate with reactive APIs.
 
-## 14. Checklist thiết kế theo tư duy FRP
+## 14. FRP Design Checklist
 
-Khi mô hình hóa một tính năng phản ứng với thay đổi, hãy xác định:
+When modeling a feature that reacts to changes, determine:
 
-1. Đầu vào nào là event occurrence và đầu vào nào đại diện trạng thái hiện tại?
-2. Kết quả phụ thuộc vào những giá trị nào?
-3. Khi một nguồn thay đổi, cần tính lại kết quả vào thời điểm nào?
-4. Có giá trị ban đầu cho từng nguồn hay không?
-5. Phép tính có thể viết thành hàm thuần và dùng dữ liệu bất biến không?
-6. Side effect nằm ở ranh giới nào của pipeline?
-7. Thứ tự tín hiệu, event time và processing time có bị nhầm lẫn không?
-8. Nguồn có hỗ trợ backpressure hay cần buffer/drop/latest?
-9. Lỗi và cancellation của các publisher được xử lý theo chính sách nào?
-10. Có thể kiểm thử phép tính độc lập và kiểm thử pipeline bằng StepVerifier không?
+1. Which inputs are event occurrences and which inputs represent current state?
+2. Which values does the result depend on?
+3. When a source changes, at what point should the result be recomputed?
+4. Are there initial values for each source?
+5. Can the computation be written as pure functions using immutable data?
+6. At which pipeline boundaries do side effects reside?
+7. Are signal ordering, event time, and processing time confused anywhere?
+8. Does the source support backpressure, or does it need buffer/drop/latest?
+9. What policy handles publisher errors and cancellation?
+10. Can the calculation be tested independently and the pipeline tested with StepVerifier?
 
-FRP giúp mô tả quan hệ giữa sự kiện, trạng thái và kết quả theo thời gian bằng các phép biến đổi có thể kết hợp. Lập trình hàm cung cấp công cụ để giữ các phép tính rõ ràng, ít phụ thuộc trạng thái ẩn và dễ kiểm thử. Trong Java, Reactor hỗ trợ tư duy này qua Mono, Flux và các operator kết hợp luồng; còn Reactive Streams bổ sung hợp đồng truyền dữ liệu có backpressure và cancellation. Khi phân biệt đúng các lớp khái niệm, ta có thể xây dựng pipeline phản ứng dễ hiểu mà vẫn kiểm soát được thời gian, trạng thái và vòng đời thực thi.
+FRP helps describe relationships among events, state, and results over time using composable transformations. Functional programming provides the tools to keep computations clear, minimize hidden state dependencies, and facilitate testing. In Java, Reactor supports this mindset through Mono, Flux, and stream-combining operators, while Reactive Streams adds a data transport contract with backpressure and cancellation. When these conceptual layers are properly distinguished, you can build reactive pipelines that remain easy to reason about while keeping time, state, and execution lifecycle under control.

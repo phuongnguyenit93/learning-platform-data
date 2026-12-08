@@ -1,130 +1,130 @@
-# Quy trình thiết kế hoàn chỉnh
+# Complete Design Process
 
-Thiết kế một ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL) là một công việc xuyên suốt từ nghiên cứu miền nghiệp vụ đến triển khai compiler, runtime, công cụ phát triển và vận hành lâu dài. Một DSL thành công không chỉ có cú pháp dễ đọc. Nó phải biểu diễn đúng khái niệm của miền, có semantics nhất quán, phát hiện lỗi sớm, thực thi an toàn, tích hợp được với hệ thống hiện tại và có thể tiến hóa khi yêu cầu thay đổi.
+Designing a Domain-Specific Language (DSL) is an end-to-end endeavor spanning domain research through implementing the compiler, runtime, developer tools, and long-term operations. A successful DSL does more than just have readable syntax. It must accurately represent domain concepts, have consistent semantics, catch errors early, execute safely, integrate with existing systems, and evolve as requirements change.
 
-**Quy trình thiết kế hoàn chỉnh** là phương pháp tổ chức các quyết định và hoạt động cần thiết để đưa DSL từ ý tưởng thành một sản phẩm có thể sử dụng và bảo trì. Quy trình này kết hợp phân tích domain, xác định phạm vi, thiết kế vocabulary, syntax, type system, semantics, grammar, AST, compiler hoặc interpreter, runtime, security, tooling, testing, documentation, release và governance.
+A **complete design process** is a structured method for organizing the decisions and activities needed to take a DSL from an idea to a usable, maintainable product. This process combines domain analysis, scoping, designing vocabulary, syntax, type system, semantics, grammar, AST, compiler or interpreter, runtime, security, tooling, testing, documentation, release, and governance.
 
-Không có một quy trình duy nhất phù hợp mọi DSL. Một DSL nhỏ để tính biểu thức có thể chỉ cần parser, evaluator và một API hẹp. Một DSL mô tả workflow dài hạn cần state persistence, event handling, retry, observability và migration. Một DSL query cần logical plan, optimizer, backend và semantics tương thích với nguồn dữ liệu. Quy trình phải được điều chỉnh theo mục tiêu, rủi ro và độ phức tạp của miền.
+No single process fits every DSL. A small DSL for evaluating expressions may only need a parser, evaluator, and a narrow API. A DSL describing long-running workflows needs state persistence, event handling, retries, observability, and migration. A query DSL needs a logical plan, optimizer, backend, and semantics compatible with data sources. The process must be tailored to the goals, risks, and complexity of the domain.
 
-Bài học này trình bày toàn bộ vòng đời thiết kế DSL, các quyết định ở từng giai đoạn, cách tạo prototype, lựa chọn kiến trúc, thiết kế ngôn ngữ, triển khai toolchain, bảo mật, kiểm thử, phát hành và quản trị. Một ví dụ xuyên suốt về DSL xử lý đơn hàng minh họa cách kết nối các bước thành một kế hoạch thực tế.
+This lesson presents the full DSL design lifecycle, the decisions at each stage, how to prototype, choose architecture, design the language, implement the toolchain, and handle security, testing, release, and governance. An end-to-end example of an order-processing DSL illustrates how to connect the steps into a practical plan.
 
-## 1. Xác định vấn đề và mục tiêu
+## 1. Defining the problem and goals
 
-Điểm khởi đầu không phải là chọn parser generator hoặc nghĩ ra cú pháp. Trước tiên cần xác định vấn đề nào cần được giải quyết và vì sao một DSL có ích.
+The starting point is not picking a parser generator or inventing syntax. First, identify what problem needs to be solved and why a DSL is useful.
 
-### 1.1. Mô tả vấn đề hiện tại
+### 1.1. Describing the current problem
 
-Tìm hiểu cách người dùng đang giải quyết công việc:
-- Viết code trong ngôn ngữ tổng quát.
-- Dùng spreadsheet hoặc form.
-- Chỉnh sửa file cấu hình.
-- Viết query hoặc script.
-- Nhập rule vào một công cụ riêng.
-- Thực hiện thao tác thủ công.
-- Phối hợp qua nhiều hệ thống.
+Find out how users currently do the work:
+- Writing code in a general-purpose language.
+- Using spreadsheets or forms.
+- Editing configuration files.
+- Writing queries or scripts.
+- Entering rules into a separate tool.
+- Performing manual operations.
+- Coordinating across multiple systems.
 
-Ghi lại điểm đau cụ thể như lỗi lặp lại, khó kiểm tra, thời gian thay đổi lâu, phụ thuộc đội kỹ thuật hoặc khó audit.
+Record concrete pain points such as recurring errors, difficulty verifying changes, long turnaround times, dependence on engineering teams, or difficulty auditing.
 
-### 1.2. Xác định người dùng
+### 1.2. Identifying users
 
-Người viết DSL có thể là:
-- Developer.
-- Analyst.
-- Domain expert.
-- Operator.
-- Administrator.
-- Integration engineer.
-- End user có quyền cấu hình.
+DSL authors can be:
+- Developers.
+- Analysts.
+- Domain experts.
+- Operators.
+- Administrators.
+- Integration engineers.
+- End users with configuration permissions.
 
-Mỗi nhóm có kỹ năng, từ vựng và nhu cầu khác nhau. Cú pháp phù hợp với developer có thể không phù hợp với chuyên viên nghiệp vụ.
+Each group has different skills, vocabulary, and needs. Syntax suitable for developers may not be suitable for business specialists.
 
-### 1.3. Xác định mục tiêu đo được
+### 1.3. Defining measurable goals
 
-Ví dụ:
-- Giảm thời gian tạo một rule.
-- Cho phép domain expert tự sửa policy.
-- Phát hiện type error trước khi deploy.
-- Tái sử dụng workflow giữa nhiều dự án.
-- Hạn chế quyền thực thi.
-- Rút ngắn thời gian kiểm tra thay đổi.
-- Tăng khả năng audit.
+Examples:
+- Reduce the time to create a rule.
+- Enable domain experts to modify policies themselves.
+- Catch type errors before deployment.
+- Reuse workflows across multiple projects.
+- Restrict execution permissions.
+- Shorten the time to verify changes.
+- Improve auditability.
 
-Mục tiêu nên có chỉ số hoặc tiêu chí chấp nhận để đánh giá DSL có tạo ra giá trị hay không.
+Goals should have metrics or acceptance criteria to evaluate whether the DSL delivers value.
 
-### 1.4. Xác định khi nào không cần DSL
+### 1.4. Knowing when a DSL is not needed
 
-Nếu vấn đề chỉ có vài cấu hình đơn giản, một schema configuration hoặc API có thể đủ. DSL có chi phí thiết kế, parser, diagnostics, tooling và documentation. Chỉ nên xây khi khả năng biểu đạt và kiểm soát đem lại lợi ích lớn hơn chi phí.
+If the problem only involves a few simple configurations, a configuration schema or API may suffice. A DSL carries costs for design, parser, diagnostics, tooling, and documentation. Only build one when expressiveness and control bring benefits that outweigh the cost.
 
-### 1.5. Viết problem statement
+### 1.5. Writing a problem statement
 
-Một problem statement tốt nêu:
-- Ai gặp vấn đề.
-- Công việc nào cần thực hiện.
-- Khó khăn hiện tại.
-- Kết quả mong muốn.
-- Giới hạn và giả định.
-- Cách đo thành công.
+A good problem statement specifies:
+- Who has the problem.
+- What task needs to be performed.
+- Current difficulties.
+- Desired outcome.
+- Constraints and assumptions.
+- How success will be measured.
 
-## 2. Khảo sát domain và chuyên gia nghiệp vụ
+## 2. Surveying the domain and domain experts
 
-DSL phải phản ánh đúng miền mà nó phục vụ. Nếu vocabulary sai hoặc mô hình hóa không đúng, cú pháp đẹp cũng không cứu được thiết kế.
+A DSL must accurately reflect the domain it serves. If the vocabulary is wrong or the modeling is flawed, attractive syntax cannot save the design.
 
-### 2.1. Thu thập thuật ngữ
+### 2.1. Collecting terminology
 
-Phỏng vấn domain expert, đọc tài liệu nghiệp vụ, quan sát quy trình và thu thập ví dụ thực tế. Tạo glossary cho entity, event, state, rule, action và thuật ngữ có ý nghĩa đặc biệt.
+Interview domain experts, read business documentation, observe workflows, and collect real-world examples. Create a glossary for entities, events, states, rules, actions, and terms with specialized meanings.
 
-### 2.2. Phân biệt từ đồng nghĩa
+### 2.2. Distinguishing synonyms
 
-Một nhóm có thể dùng nhiều từ cho cùng một khái niệm. Cần thống nhất tên chính thức hoặc ghi rõ alias. Tránh để một từ có nhiều nghĩa không liên quan trong cùng phạm vi.
+A team may use multiple terms for the same concept. Standardize on official names or explicitly document aliases. Avoid letting one term carry multiple unrelated meanings within the same scope.
 
-### 2.3. Xác định entity và value object
+### 2.3. Identifying entities and value objects
 
-Entity có identity và vòng đời. Value object biểu diễn giá trị theo type và thường không có identity riêng.
+Entities have identity and a lifecycle. Value objects represent typed values and usually have no separate identity.
 
-Ví dụ trong miền đơn hàng:
-- Order là entity.
-- OrderItem có thể là entity con hoặc value object tùy lifecycle.
-- Money là value object.
-- Currency là type hoặc enum.
-- Address có thể là value object.
+Example in the order domain:
+- `Order` is an entity.
+- `OrderItem` can be a child entity or a value object depending on lifecycle.
+- `Money` is a value object.
+- `Currency` is a type or enum.
+- `Address` can be a value object.
 
-### 2.4. Xác định event và command
+### 2.4. Identifying events and commands
 
-Command yêu cầu hệ thống thực hiện hành động. Event biểu diễn việc đã xảy ra. Phân biệt hai loại này giúp thiết kế workflow và integration rõ ràng.
+A command requests the system to perform an action. An event represents something that has happened. Distinguishing these two helps clarify workflow and integration design.
 
-### 2.5. Xác định state và invariant
+### 2.5. Identifying states and invariants
 
-State mô tả giai đoạn hiện tại. Invariant là điều kiện phải luôn đúng. Ví dụ, đơn hàng ở PAID phải có payment reference hợp lệ.
+State describes the current phase. An invariant is a condition that must always hold true. For example, an order in `PAID` must have a valid payment reference.
 
-### 2.6. Domain workshop
+### 2.6. Domain workshops
 
-Dùng ví dụ cụ thể để chuyên gia và developer cùng diễn giải. Hỏi điều gì xảy ra khi dữ liệu thiếu, actor không đủ quyền, event đến trễ hoặc action thất bại.
+Use concrete examples so experts and developers interpret them together. Ask what happens when data is missing, an actor lacks permission, an event arrives late, or an action fails.
 
-### 2.7. Domain model và ubiquitous language
+### 2.7. Domain model and ubiquitous language
 
-Tạo mô hình chung và dùng cùng vocabulary trong DSL, documentation, code và thảo luận. Khi domain expert nói một thuật ngữ, mọi thành phần nên hiểu cùng một ý nghĩa.
+Create a shared model and use the same vocabulary across the DSL, documentation, code, and discussions. When a domain expert says a term, every component should understand the same meaning.
 
-## 3. Xác định phạm vi và ranh giới DSL
+## 3. Defining DSL scope and boundaries
 
-Không nên cố gắng biểu diễn toàn bộ domain trong phiên bản đầu.
+Do not try to represent the entire domain in the first version.
 
-### 3.1. Chọn use case trọng tâm
+### 3.1. Choosing core use cases
 
-Chọn một nhóm công việc có tần suất cao, quy tắc tương đối ổn định và giá trị rõ. Ví dụ:
-- Tính giá.
+Choose a set of tasks with high frequency, relatively stable rules, and clear value. Examples:
+- Pricing calculation.
 - Validation.
-- Query báo cáo.
-- Workflow phê duyệt.
-- Mapping dữ liệu.
-- Policy truy cập.
+- Reporting queries.
+- Approval workflows.
+- Data mapping.
+- Access policies.
 
-### 3.2. Xác định non-goals
+### 3.2. Defining non-goals
 
-Ghi rõ những việc DSL không giải quyết. Ví dụ, DSL rule không phải ngôn ngữ general-purpose, không cho phép truy cập file tùy ý và không thay thế hệ thống identity.
+Explicitly state what the DSL does not solve. For example, a rule DSL is not a general-purpose language, does not allow arbitrary file access, and does not replace the identity system.
 
-### 3.3. Phân chia capability
+### 3.3. Separating capabilities
 
-Có thể xác định:
+You can separate:
 - Core language.
 - Domain library.
 - Host API.
@@ -132,38 +132,38 @@ Có thể xác định:
 - IDE tooling.
 - Deployment integration.
 
-Phân chia này giúp không nhồi mọi khả năng vào grammar.
+This separation prevents stuffing every capability into the grammar.
 
-### 3.4. Xác định trust boundary
+### 3.4. Defining trust boundaries
 
-Ai có thể viết source? Ai được chạy? Dữ liệu nào được truy cập? Có side effect không? Mỗi nhóm người dùng có quyền gì? Các câu hỏi này ảnh hưởng trực tiếp đến architecture và sandbox.
+Who can write source? Who can run it? Which data can be accessed? Are there side effects? What permissions does each user group have? These questions directly shape the architecture and sandbox.
 
-### 3.5. Xác định target environment
+### 3.5. Defining the target environment
 
-DSL chạy local, server, browser, embedded device, cloud hoặc nhiều môi trường? Target ảnh hưởng runtime, resource model, security và portability.
+Does the DSL run locally, on a server, in a browser, on an embedded device, in the cloud, or across multiple environments? The target affects the runtime, resource model, security, and portability.
 
-### 3.6. Xác định lifecycle
+### 3.6. Defining the lifecycle
 
-Chương trình được viết một lần hay thay đổi thường xuyên? Có chạy hàng năm không? Có cần giữ workflow instance qua nhiều lần release không? Lifecycle dài hạn đòi hỏi versioning và migration.
+Are programs written once or changed frequently? Do they run for years? Do workflow instances need to survive across multiple releases? Long lifecycles require versioning and migration.
 
-## 4. Xây dựng yêu cầu và use case
+## 4. Building requirements and use cases
 
-Yêu cầu nên cụ thể và có thể chuyển thành test.
+Requirements should be concrete and testable.
 
-### 4.1. Functional requirement
+### 4.1. Functional requirements
 
-Mô tả DSL phải biểu đạt được điều gì:
-- Khai báo type.
-- Viết expression.
-- Tạo rule.
-- Query dữ liệu.
-- Khai báo workflow.
-- Gọi action.
-- Tạo artifact.
+Describe what the DSL must express:
+- Declare types.
+- Write expressions.
+- Create rules.
+- Query data.
+- Declare workflows.
+- Invoke actions.
+- Generate artifacts.
 
-### 4.2. Non-functional requirement
+### 4.2. Non-functional requirements
 
-Bao gồm:
+Include:
 - Performance.
 - Reliability.
 - Security.
@@ -173,96 +173,96 @@ Bao gồm:
 - Observability.
 - Maintainability.
 
-### 4.3. Use case specification
+### 4.3. Use case specifications
 
-Mỗi use case nên có actor, precondition, input, main flow, alternate flow, output và error behavior.
+Each use case should include actor, preconditions, inputs, main flow, alternate flows, outputs, and error behavior.
 
 ### 4.4. Acceptance criteria
 
-Ví dụ: một rule tính discount phải cho kết quả xác định với các boundary value, không truy cập dữ liệu ngoài scope và có diagnostic khi input sai.
+For example: a discount calculation rule must produce deterministic results for boundary values, must not access out-of-scope data, and must emit diagnostics on invalid inputs.
 
 ### 4.5. Prioritization
 
-Có thể chia:
+You can categorize into:
 - Must have.
 - Should have.
 - Could have.
 - Not in initial release.
 
-Ưu tiên semantics cốt lõi và một vertical slice chạy được trước khi mở rộng cú pháp.
+Prioritize core semantics and a working vertical slice before expanding syntax.
 
-## 5. Chọn loại DSL và execution model
+## 5. Choosing DSL type and execution model
 
-Có nhiều cách triển khai DSL. Lựa chọn cần dựa trên use case.
+There are many ways to implement a DSL. The choice should be driven by the use cases.
 
 ### 5.1. External DSL
 
-External DSL có grammar và source format riêng. Nó phù hợp khi cần cú pháp độc lập, parser riêng và tooling chuyên biệt.
+An external DSL has its own grammar and source format. It fits when independent syntax, a dedicated parser, and specialized tooling are needed.
 
 ### 5.2. Internal DSL
 
-Internal DSL được xây trên một host language. Nó tận dụng type system, compiler và IDE của host nhưng cú pháp bị giới hạn bởi host language.
+An internal DSL is built on top of a host language. It leverages the host's type system, compiler, and IDE, but its syntax is constrained by the host language.
 
 ### 5.3. Declarative DSL
 
-Declarative DSL mô tả kết quả hoặc ràng buộc mong muốn. Engine quyết định cách thực thi.
+A declarative DSL describes desired results or constraints. The engine decides how to execute them.
 
 ### 5.4. Imperative DSL
 
-Imperative DSL mô tả chuỗi thao tác hoặc control flow. Nó phù hợp với quy trình có thứ tự và state mutation.
+An imperative DSL describes a sequence of operations or control flow. It fits ordered processes and state mutation.
 
 ### 5.5. Hybrid DSL
 
-Một DSL có thể kết hợp khai báo domain model, rule declarative và workflow imperative. Cần giữ ranh giới rõ để người dùng hiểu semantics.
+A DSL can combine domain model declarations, declarative rules, and imperative workflows. Keep boundaries clear so users understand the semantics.
 
 ### 5.6. Interpreter
 
-Interpreter trực tiếp đánh giá AST hoặc IR. Nó dễ bắt đầu và linh hoạt, nhưng có thể chịu dispatch overhead.
+An interpreter directly evaluates the AST or IR. It is easy to start with and flexible, but may incur dispatch overhead.
 
 ### 5.7. Compiler
 
-Compiler chuyển DSL sang bytecode, source code hoặc artifact target. Nó có thể tối ưu và phát hiện lỗi trước runtime, nhưng có chi phí build và compatibility.
+A compiler translates the DSL into bytecode, source code, or target artifacts. It can optimize and catch errors before runtime, but comes with build and compatibility costs.
 
 ### 5.8. Hybrid execution
 
-Có thể interpret trong development, compile khi deploy hoặc compile một số phần và interpret phần còn lại.
+You can interpret during development and compile upon deployment, or compile some parts and interpret others.
 
-## 6. Thiết kế vocabulary và conceptual model
+## 6. Designing vocabulary and conceptual model
 
-Trước khi viết grammar, xác định các khái niệm người dùng sẽ nhìn thấy.
+Before writing a grammar, identify the concepts users will see.
 
-### 6.1. Chọn từ khóa
+### 6.1. Choosing keywords
 
-Từ khóa nên phản ánh ngôn ngữ của domain. Dùng từ phổ biến, nhất quán và ít gây nhầm với host language.
+Keywords should reflect domain language. Use common, consistent words that are unlikely to be confused with the host language.
 
-### 6.2. Naming convention
+### 6.2. Naming conventions
 
-Định nghĩa quy ước đặt tên cho:
-- Type.
-- Field.
-- Function.
-- Predicate.
-- Rule.
-- Event.
-- State.
-- Module.
-- Constant.
+Define naming conventions for:
+- Types.
+- Fields.
+- Functions.
+- Predicates.
+- Rules.
+- Events.
+- States.
+- Modules.
+- Constants.
 
-### 6.3. Cấp độ trừu tượng
+### 6.3. Abstraction level
 
-Xác định người dùng làm việc ở cấp domain operation hay primitive. Một DSL pricing nên cho phép viết calculateDiscount thay vì bắt người dùng quản lý memory hoặc database cursor.
+Decide whether users work at the level of domain operations or primitives. A pricing DSL should let users write `calculateDiscount` rather than forcing them to manage memory or database cursors.
 
 ### 6.4. Default behavior
 
-Mọi default cần có semantics rõ. Ví dụ, field optional có giá trị null hay được gán default? Query không có order by có đảm bảo ordering không?
+Every default needs clear semantics. For example, does an optional field have a null value or get assigned a default? Does a query without `order by` guarantee ordering?
 
 ### 6.5. Error vocabulary
 
-Thống nhất cách diễn đạt parse error, type error, validation issue, permission denial và runtime failure.
+Standardize how parse errors, type errors, validation issues, permission denials, and runtime failures are expressed.
 
 ### 6.6. Concept map
 
-Có thể vẽ quan hệ:
+You can draw relationships:
 
 ~~~text
 Domain Type
@@ -280,601 +280,601 @@ Rule / Policy / Query
 Workflow / Application
 ~~~
 
-Sơ đồ giúp xác định construct nào là nền tảng và construct nào là abstraction cấp cao.
+The diagram helps identify which constructs are foundational and which are higher-level abstractions.
 
-## 7. Thiết kế type system và data model
+## 7. Designing the type system and data model
 
-Type system giúp chương trình diễn đạt dữ liệu rõ và phát hiện lỗi sớm.
+A type system helps programs express data clearly and catch errors early.
 
-### 7.1. Primitive type
+### 7.1. Primitive types
 
-Xác định Integer, Decimal, Boolean, String, Date, Instant, Duration và các type cần thiết.
+Define `Integer`, `Decimal`, `Boolean`, `String`, `Date`, `Instant`, `Duration`, and other needed types.
 
-### 7.2. Domain type
+### 7.2. Domain types
 
-Tạo type riêng như OrderId, CustomerId, Money, EmailAddress và CurrencyCode. Type riêng giúp tránh truyền nhầm giá trị cùng representation.
+Create dedicated types like `OrderId`, `CustomerId`, `Money`, `EmailAddress`, and `CurrencyCode`. Dedicated types prevent accidentally passing values with the same underlying representation.
 
-### 7.3. Record và entity
+### 7.3. Records and entities
 
-Khai báo field, nullability, constraint, identity và relationship.
+Declare fields, nullability, constraints, identity, and relationships.
 
-### 7.4. Enum và union
+### 7.4. Enums and unions
 
-Enum biểu diễn tập giá trị hữu hạn. Union biểu diễn một trong nhiều dạng. Cần policy khi gặp giá trị chưa biết.
+Enums represent a finite set of values. Unions represent one of several forms. A policy is needed when encountering unknown values.
 
-### 7.5. Generic
+### 7.5. Generics
 
-Generic cho phép function và collection hoạt động với nhiều type mà không mất type safety.
+Generics allow functions and collections to operate over multiple types without losing type safety.
 
-### 7.6. Optional và Result
+### 7.6. Optional and Result
 
-Optional thể hiện giá trị có thể vắng mặt. Result thể hiện success hoặc failure. Chúng giúp composition và error handling rõ ràng.
+`Optional` represents a value that may be absent. `Result` represents success or failure. They make composition and error handling explicit.
 
 ### 7.7. Numeric semantics
 
-Định nghĩa precision, scale, overflow, rounding và conversion. Với tiền tệ, ưu tiên Decimal hoặc Money type có semantics rõ.
+Define precision, scale, overflow, rounding, and conversion. For currency, prefer `Decimal` or a `Money` type with explicit semantics.
 
 ### 7.8. Type inference
 
-Quyết định phần nào được suy luận và phần nào cần annotation. Inference quá mạnh có thể làm diagnostics khó hiểu hoặc compile time tăng.
+Decide which parts are inferred and which require annotations. Overly aggressive inference can make diagnostics hard to understand or increase compile time.
 
 ### 7.9. Null semantics
 
-Định nghĩa null trong expression, comparison, collection, query và serialization. Tránh để semantics khác nhau giữa compiler và database.
+Define `null` in expressions, comparisons, collections, queries, and serialization. Avoid differing semantics between the compiler and the database.
 
-## 8. Thiết kế syntax và grammar
+## 8. Designing syntax and grammar
 
-Syntax là bề mặt người dùng viết. Grammar mô tả cấu trúc hợp lệ.
+Syntax is the surface users write. Grammar describes valid structures.
 
-### 8.1. Chọn notation
+### 8.1. Choosing notation
 
-Có thể dùng:
+You can use:
 - Block syntax.
 - Expression syntax.
 - Indentation-based syntax.
-- JSON hoặc YAML-like syntax.
+- JSON or YAML-like syntax.
 - Fluent API.
 - Table-oriented syntax.
 
-Chọn theo domain, readability và tooling.
+Choose based on the domain, readability, and tooling.
 
 ### 8.2. Operator precedence
 
-Định nghĩa precedence và associativity. Ví dụ phép nhân có precedence cao hơn cộng.
+Define precedence and associativity. For example, multiplication has higher precedence than addition.
 
-### 8.3. Statement và expression
+### 8.3. Statements and expressions
 
-Statement thực hiện hành động. Expression tạo giá trị. Phân biệt rõ giúp type checker và control flow đơn giản hơn.
+Statements perform actions. Expressions produce values. A clear distinction makes the type checker and control flow simpler.
 
 ### 8.4. Grammar modularity
 
-Tách grammar theo declaration, expression, query, workflow và policy khi phù hợp. Tránh grammar khổng lồ khó bảo trì.
+Split the grammar by declarations, expressions, queries, workflows, and policies where appropriate. Avoid giant grammars that are hard to maintain.
 
 ### 8.5. Error recovery
 
-Parser nên tiếp tục sau một lỗi để phát hiện thêm diagnostic, nhưng không tạo AST giả có thể gây lỗi dây chuyền khó hiểu.
+The parser should continue after an error to find more diagnostics, without producing bogus AST nodes that trigger confusing cascading errors.
 
 ### 8.6. Syntax evolution
 
-Định nghĩa cách thêm keyword, operator và syntax version. Tránh thay đổi meaning của cú pháp cũ mà không có versioning.
+Define how to add keywords, operators, and syntax versions. Avoid changing the meaning of old syntax without versioning.
 
-### 8.7. Prototype syntax
+### 8.7. Prototyping syntax
 
-Thử syntax với người dùng trên các ví dụ thật. Đo khả năng đọc, khả năng viết và lỗi thường gặp trước khi đóng băng grammar.
+Test syntax with users on real examples. Measure readability, writability, and common mistakes before freezing the grammar.
 
-## 9. Xây parser, AST và source model
+## 9. Building the parser, AST, and source model
 
-Parser chuyển source thành cấu trúc có thể xử lý.
+The parser transforms source code into a processable structure.
 
 ### 9.1. Lexing
 
-Lexer tạo token từ source. Cần xử lý Unicode, comment, string escape, number literal và source location.
+The lexer produces tokens from source. It must handle Unicode, comments, string escapes, number literals, and source locations.
 
 ### 9.2. Parsing
 
-Parser kiểm tra grammar và tạo parse tree hoặc AST. Chọn parser generator hoặc parser viết tay theo grammar và yêu cầu recovery.
+The parser checks the grammar and produces a parse tree or AST. Choose a parser generator or hand-written parser based on the grammar and recovery requirements.
 
 ### 9.3. AST
 
-AST nên biểu diễn khái niệm ngôn ngữ, không sao chép nguyên cấu trúc parser framework nếu điều đó tạo coupling không cần thiết.
+The AST should represent language concepts rather than copying the parser framework's raw structure if that creates unnecessary coupling.
 
-### 9.4. Source range
+### 9.4. Source ranges
 
-Mỗi node nên giữ source range để diagnostics, navigation, refactoring và debugger có thể trỏ về đúng vị trí.
+Each node should retain a source range so diagnostics, navigation, refactoring, and debuggers can point to the exact location.
 
-### 9.5. Error node
+### 9.5. Error nodes
 
-AST có thể chứa node lỗi hoặc missing node để tiếp tục phân tích mà không làm sập toàn pipeline.
+The AST can contain error nodes or missing nodes to continue analysis without crashing the entire pipeline.
 
-### 9.6. AST transformation
+### 9.6. AST transformations
 
-Optimizer hoặc macro expansion có thể biến đổi AST. Cần giữ source mapping và thông tin origin.
+Optimizers or macro expansion may transform the AST. Source mappings and origin information must be preserved.
 
 ### 9.7. Serialization
 
-Nếu AST hoặc IR được lưu cache, định dạng serialization cần version và validation.
+If the AST or IR is cached, the serialization format needs versioning and validation.
 
-## 10. Semantic analysis và name resolution
+## 10. Semantic analysis and name resolution
 
-Parse thành công không có nghĩa chương trình hợp lệ.
+Successful parsing does not mean a program is valid.
 
 ### 10.1. Symbol table
 
-Tạo symbol table cho type, variable, function, module, rule và event.
+Create a symbol table for types, variables, functions, modules, rules, and events.
 
 ### 10.2. Scope
 
-Định nghĩa lexical scope, module scope, function scope và workflow context. Quy tắc shadowing cần rõ.
+Define lexical scope, module scope, function scope, and workflow context. Shadowing rules must be clear.
 
 ### 10.3. Name resolution
 
-Resolve identifier đến declaration phù hợp. Diagnostic cần chỉ ra tên chưa resolve hoặc tên bị ambiguous.
+Resolve identifiers to their matching declarations. Diagnostics should point out unresolved or ambiguous names.
 
 ### 10.4. Type checking
 
-Kiểm tra argument, return type, operator, field access, generic constraint và conversion.
+Check arguments, return types, operators, field access, generic constraints, and conversions.
 
 ### 10.5. Semantic validation
 
-Kiểm tra quy tắc không biểu diễn hết trong grammar hoặc type system, ví dụ state target tồn tại, transition không ambiguous và capability được khai báo.
+Check rules that cannot be fully expressed in the grammar or type system, such as target states existing, transitions being unambiguous, and capabilities being declared.
 
 ### 10.6. Dependency analysis
 
-Xây graph giữa module, function, type, rule và workflow. Phát hiện cycle hoặc dependency không hợp lệ.
+Build a graph across modules, functions, types, rules, and workflows. Detect cycles or invalid dependencies.
 
 ### 10.7. Diagnostic model
 
-Diagnostic có code, severity, message, source range, related location và quick fix nếu có.
+Diagnostics include a code, severity, message, source range, related locations, and quick fixes if available.
 
-## 11. Định nghĩa semantics của ngôn ngữ
+## 11. Defining language semantics
 
-Semantics là ý nghĩa và hành vi của chương trình.
+Semantics is the meaning and behavior of programs.
 
 ### 11.1. Evaluation order
 
-Quy định thứ tự đánh giá expression, function argument, branch và collection operation.
+Specify the evaluation order of expressions, function arguments, branches, and collection operations.
 
-### 11.2. Short-circuit
+### 11.2. Short-circuiting
 
-Định nghĩa and/or có short-circuit hay luôn đánh giá cả hai phía. Điều này quan trọng nếu expression có lỗi hoặc effect.
+Define whether `and`/`or` short-circuit or always evaluate both sides. This matters if expressions can error or have effects.
 
 ### 11.3. Function behavior
 
-Xác định pure function, async function, exception và recursion.
+Define pure functions, async functions, exceptions, and recursion.
 
 ### 11.4. Rule behavior
 
-Định nghĩa first-match, priority, collect-all hoặc ambiguity error.
+Define first-match, priority, collect-all, or ambiguity errors.
 
 ### 11.5. Query semantics
 
-Định nghĩa null, ordering, grouping, collation, pagination và transaction snapshot.
+Define null handling, ordering, grouping, collation, pagination, and transaction snapshots.
 
 ### 11.6. Workflow semantics
 
-Định nghĩa event dispatch, guard, transition, entry/exit action, timeout, cancellation và final state.
+Define event dispatch, guards, transitions, entry/exit actions, timeouts, cancellation, and final states.
 
 ### 11.7. Error semantics
 
-Phân biệt compile error, validation error, business rejection và technical failure. Xác định lỗi nào được recover.
+Distinguish compile errors, validation errors, business rejections, and technical failures. Determine which errors are recoverable.
 
 ### 11.8. Determinism
 
-Định nghĩa nguồn nondeterminism như time, random, external data và concurrent execution.
+Identify sources of nondeterminism such as time, randomness, external data, and concurrent execution.
 
 ### 11.9. Semantic specification
 
-Viết tài liệu và test reference cho từng construct. Tránh để behavior chỉ tồn tại trong implementation.
+Write documentation and reference tests for each construct. Avoid letting behavior exist only in the implementation.
 
-## 12. Thiết kế composition và abstraction
+## 12. Designing composition and abstraction
 
-Các construct cần kết hợp thành chương trình lớn.
+Constructs need to compose into larger programs.
 
-### 12.1. Expression và function
+### 12.1. Expressions and functions
 
-Tạo expression từ literal, operator và function. Function có input/output type rõ.
+Build expressions from literals, operators, and functions. Functions have clear input/output types.
 
-### 12.2. Rule và policy
+### 12.2. Rules and policies
 
-Rule nhỏ có thể được kết hợp thành policy với precedence và default behavior.
+Small rules can be composed into policies with precedence and default behavior.
 
-### 12.3. Query và pipeline
+### 12.3. Queries and pipelines
 
-Source, filter, join, group, aggregate và projection tạo thành query plan.
+Sources, filters, joins, grouping, aggregations, and projections form a query plan.
 
-### 12.4. Workflow và sub-workflow
+### 12.4. Workflows and sub-workflows
 
-Step và state có thể được kết hợp tuần tự, song song hoặc có điều kiện. Parent cần nhận completion và failure của child.
+Steps and states can be composed sequentially, in parallel, or conditionally. Parents must receive child completions and failures.
 
-### 12.5. Module
+### 12.5. Modules
 
-Module quản lý namespace, public API, dependency và version.
+Modules manage namespaces, public APIs, dependencies, and versions.
 
 ### 12.6. Reuse
 
-Tạo library theo domain nhưng tránh abstraction tổng quát không cần thiết. Component cần có contract và ví dụ.
+Create domain-specific libraries while avoiding unnecessary generic abstractions. Components need contracts and examples.
 
-### 12.7. Effect boundary
+### 12.7. Effect boundaries
 
-Tách pure computation khỏi action có side effect. Action cần capability, timeout, retry và idempotency.
+Separate pure computation from side-effecting actions. Actions require capabilities, timeouts, retries, and idempotency.
 
-## 13. Thiết kế compiler hoặc interpreter architecture
+## 13. Designing compiler or interpreter architecture
 
-Kiến trúc thực thi cần hỗ trợ semantics đã định nghĩa.
+The execution architecture must support the defined semantics.
 
 ### 13.1. Compiler pipeline
 
-Một pipeline thường gồm:
+A pipeline typically consists of:
 1. Load source.
 2. Parse.
 3. Semantic analysis.
 4. Validation.
-5. Lowering sang IR.
+5. Lower to IR.
 6. Optimization.
 7. Code generation.
 8. Packaging.
 
 ### 13.2. Interpreter
 
-Interpreter đánh giá AST hoặc IR. Nó phù hợp prototype hoặc runtime cần linh hoạt.
+An interpreter evaluates the AST or IR directly. It suits prototypes or runtimes that need flexibility.
 
 ### 13.3. Intermediate representation
 
-IR giúp tách front end khỏi backend, hỗ trợ optimization và nhiều target.
+An IR decouples the frontend from the backend, supporting optimization and multiple targets.
 
 ### 13.4. Code generation
 
-Target có thể là bytecode, host code, SQL, JSON Schema hoặc workflow definition. Mỗi target cần mapping semantics và diagnostic khi feature không hỗ trợ.
+Targets can be bytecode, host code, SQL, JSON Schema, or workflow definitions. Each target needs semantic mapping and diagnostics when features are unsupported.
 
 ### 13.5. Incremental compilation
 
-Cache kết quả theo source và dependency version. Invalidation phải chính xác khi declaration hoặc dependency thay đổi.
+Cache results by source and dependency versions. Invalidation must be accurate when declarations or dependencies change.
 
 ### 13.6. Reproducibility
 
-Cùng source, compiler, dependency và configuration nên tạo artifact tương đương theo contract.
+The same source, compiler, dependencies, and configuration should produce equivalent artifacts according to contract.
 
 ### 13.7. Compiler API
 
-Expose API ổn định để CLI, IDE, build plugin và runtime dùng chung compiler core.
+Expose a stable API so the CLI, IDE, build plugins, and runtime share the same compiler core.
 
-## 14. Runtime và host integration
+## 14. Runtime and host integration
 
-Runtime cung cấp context và khả năng thực thi.
+The runtime provides context and execution capabilities.
 
 ### 14.1. Execution context
 
-Context có thể chứa tenant, actor, locale, clock, correlation ID và resource budget. Giá trị phải đến từ nguồn đáng tin cậy.
+The context can contain tenant, actor, locale, clock, correlation ID, and resource budget. Values must come from trusted sources.
 
 ### 14.2. Host API
 
-Expose API theo domain, không đưa toàn bộ service container vào DSL.
+Expose domain-oriented APIs rather than passing the entire service container into the DSL.
 
-### 14.3. Capability
+### 14.3. Capabilities
 
-Cấp quyền cụ thể theo execution. Host kiểm tra permission tại thời điểm thực hiện action.
+Grant specific permissions per execution. The host checks permissions at the time an action executes.
 
-### 14.4. Async và event
+### 14.4. Async and events
 
-Định nghĩa await, event subscription, cancellation, timeout và correlation.
+Define await, event subscriptions, cancellation, timeouts, and correlation.
 
 ### 14.5. Persistence
 
-Workflow dài hạn cần lưu state, context, timer và retry metadata.
+Long-running workflows need to persist state, context, timers, and retry metadata.
 
 ### 14.6. Error mapping
 
-Host exception được chuyển thành error model an toàn, có code và context.
+Host exceptions are translated into a safe error model with codes and context.
 
 ### 14.7. Runtime versioning
 
-Artifact cần ghi runtime compatibility. Runtime cần biết cách load artifact và context version cũ.
+Artifacts must record runtime compatibility. The runtime must know how to load older artifact and context versions.
 
-## 15. Security và sandbox
+## 15. Security and sandboxing
 
-Bảo mật phải được thiết kế ngay từ đầu nếu DSL có thể chạy code hoặc rule do người dùng cung cấp.
+Security must be designed from the start if the DSL can run user-supplied code or rules.
 
 ### 15.1. Threat model
 
-Xác định tài sản, actor, input không tin cậy, đường tấn công và hậu quả.
+Identify assets, actors, untrusted inputs, attack paths, and consequences.
 
 ### 15.2. Least privilege
 
-Mỗi execution chỉ nhận capability cần thiết.
+Each execution receives only the capabilities it needs.
 
 ### 15.3. Sandbox
 
-Giới hạn filesystem, network, process, CPU, memory, recursion và output size.
+Restrict filesystem, network, process, CPU, memory, recursion, and output size.
 
 ### 15.4. Tenant isolation
 
-Tenant context do host cấp. Data service áp dụng tenant scope và authorization.
+Tenant context is provided by the host. Data services enforce tenant scoping and authorization.
 
 ### 15.5. Secret handling
 
-Không expose credential vào DSL source hoặc context nếu không cần. Dùng secret reference và host adapter.
+Do not expose credentials in DSL source or context unless necessary. Use secret references and host adapters.
 
-### 15.6. Input và output validation
+### 15.6. Input and output validation
 
-Kiểm tra schema, size, range, encoding và invariant ở boundary.
+Validate schemas, sizes, ranges, encodings, and invariants at boundaries.
 
 ### 15.7. Audit
 
-Ghi actor, policy version, capability operation và outcome cho thao tác nhạy cảm.
+Log actor, policy version, capability operation, and outcome for sensitive operations.
 
 ### 15.8. Supply chain
 
-Pin dependency, scan vulnerability, kiểm tra license và provenance.
+Pin dependencies, scan for vulnerabilities, and verify licenses and provenance.
 
-## 16. Error handling, observability và vận hành
+## 16. Error handling, observability, and operations
 
-Một DSL có thể compile đúng nhưng vẫn cần công cụ để điều tra khi runtime lỗi.
+A DSL may compile cleanly and still require tools to investigate runtime failures.
 
-### 16.1. Diagnostic
+### 16.1. Diagnostics
 
-Diagnostic phải có code ổn định, source location và hướng xử lý.
+Diagnostics must have stable codes, source locations, and remediation guidance.
 
 ### 16.2. Structured logging
 
-Log có run ID, stage, component, severity và correlation context.
+Logs include run ID, stage, component, severity, and correlation context.
 
 ### 16.3. Metrics
 
-Đo compile duration, runtime latency, throughput, memory, retry, error rate và queue depth.
+Measure compile duration, runtime latency, throughput, memory, retries, error rate, and queue depth.
 
 ### 16.4. Distributed tracing
 
-Trace liên kết compiler, host service, database và workflow engine.
+Traces link the compiler, host services, databases, and workflow engine.
 
-### 16.5. State dashboard
+### 16.5. State dashboards
 
-Workflow cần hiển thị state, duration, pending event và failure.
+Workflows should display state, duration, pending events, and failures.
 
-### 16.6. Alert
+### 16.6. Alerts
 
-Alert theo triệu chứng và tác động, có owner và runbook.
+Alert on symptoms and impact, with an owner and runbook.
 
 ### 16.7. Incident recovery
 
-Định nghĩa retry, replay, compensation, manual intervention và recovery.
+Define retries, replay, compensation, manual intervention, and recovery.
 
-## 17. Tooling và trải nghiệm người dùng
+## 17. Tooling and user experience
 
-Tooling quyết định DSL có thực sự dễ sử dụng hay không.
+Tooling determines whether a DSL is actually pleasant to use.
 
 ### 17.1. CLI
 
-CLI hỗ trợ init, parse, validate, format, compile, test, package và deploy.
+The CLI supports `init`, `parse`, `validate`, `format`, `compile`, `test`, `package`, and `deploy`.
 
 ### 17.2. IDE integration
 
-Syntax highlight, completion, navigation, diagnostics, refactoring và debugger.
+Syntax highlighting, completion, navigation, diagnostics, refactoring, and a debugger.
 
 ### 17.3. Language Server
 
-Language server giúp dùng language intelligence trên nhiều editor.
+A language server enables language intelligence across multiple editors.
 
 ### 17.4. Formatter
 
-Formatter thống nhất style để giảm tranh luận và diff noise.
+A formatter standardizes style to reduce debates and diff noise.
 
 ### 17.5. Linter
 
-Linter cảnh báo pattern khó đọc, deprecated feature và cấu hình rủi ro.
+A linter warns about unreadable patterns, deprecated features, and risky configurations.
 
 ### 17.6. Debugger
 
-Debugger hỗ trợ breakpoint, step, inspect value, state và trace.
+A debugger supports breakpoints, stepping, inspecting values, states, and traces.
 
 ### 17.7. Documentation tooling
 
-Generate reference từ schema hoặc API metadata khi có thể. Ví dụ cần chạy lại và ghi version.
+Generate references from schemas or API metadata where possible. Examples must be re-runnable and tagged with version.
 
 ### 17.8. Migration tooling
 
-Cung cấp command để validate schema, plan migration, dry-run và report kết quả.
+Provide commands to validate schemas, plan migrations, dry-run, and report results.
 
 ## 18. Testing strategy
 
-Test cần bao phủ cả ngôn ngữ, compiler, runtime và tích hợp.
+Tests need to cover the language, compiler, runtime, and integration.
 
-### 18.1. Lexer và parser test
+### 18.1. Lexer and parser tests
 
-Test token, grammar, precedence, malformed input và error recovery.
+Test tokens, grammar, precedence, malformed inputs, and error recovery.
 
-### 18.2. Golden test
+### 18.2. Golden tests
 
-Lưu expected AST, IR, generated code hoặc diagnostics.
+Store expected AST, IR, generated code, or diagnostics.
 
-### 18.3. Type checker test
+### 18.3. Type checker tests
 
-Test type inference, overload, generic, nullability và invalid combination.
+Test type inference, overloads, generics, nullability, and invalid combinations.
 
-### 18.4. Semantic test
+### 18.4. Semantic tests
 
-Test rule precedence, query semantics, workflow transition và error behavior.
+Test rule precedence, query semantics, workflow transitions, and error behavior.
 
-### 18.5. Property-based test
+### 18.5. Property-based tests
 
-Sinh input để kiểm tra invariant và tính chất tổng quát.
+Generate inputs to verify invariants and general properties.
 
-### 18.6. Integration test
+### 18.6. Integration tests
 
-Test database, host API, message broker, identity và sandbox.
+Test databases, host APIs, message brokers, identity, and sandboxing.
 
-### 18.7. Conformance test
+### 18.7. Conformance tests
 
-Nếu có nhiều backend hoặc runtime, chạy cùng suite để xác minh semantics.
+If there are multiple backends or runtimes, run the same suite to verify semantics.
 
-### 18.8. Performance test
+### 18.8. Performance tests
 
-Benchmark parse, compile, incremental compile, runtime, query và memory.
+Benchmark parsing, compilation, incremental compilation, runtime, queries, and memory.
 
-### 18.9. Security test
+### 18.9. Security tests
 
-Test capability denial, path traversal, SSRF, resource exhaustion, tenant isolation và plugin boundary.
+Test capability denials, path traversal, SSRF, resource exhaustion, tenant isolation, and plugin boundaries.
 
-### 18.10. Recovery test
+### 18.10. Recovery tests
 
-Test crash, restart, retry, duplicate event, timeout và migration instance.
+Test crashes, restarts, retries, duplicate events, timeouts, and instance migration.
 
-## 19. Documentation và developer experience
+## 19. Documentation and developer experience
 
-Documentation là một phần của thiết kế ngôn ngữ.
+Documentation is part of language design.
 
 ### 19.1. Language reference
 
-Mô tả grammar, type, operator, scope, evaluation order và error semantics.
+Describe grammar, types, operators, scope, evaluation order, and error semantics.
 
 ### 19.2. Getting started
 
-Hướng dẫn cài toolchain, tạo project, chạy ví dụ và debug lỗi đầu tiên.
+Guide installing the toolchain, creating a project, running an example, and debugging the first error.
 
 ### 19.3. Domain guide
 
-Giải thích vocabulary, model và cách ánh xạ yêu cầu nghiệp vụ sang DSL.
+Explain vocabulary, models, and how to map business requirements into the DSL.
 
 ### 19.4. Example library
 
-Có ví dụ nhỏ theo feature và ví dụ hoàn chỉnh theo scenario. Mỗi ví dụ có input và expected output.
+Include small per-feature examples and complete scenario examples. Each example has inputs and expected outputs.
 
 ### 19.5. API reference
 
-Tài liệu host function, capability, extension và version compatibility.
+Document host functions, capabilities, extensions, and version compatibility.
 
 ### 19.6. Troubleshooting
 
-Giải thích diagnostic code, common runtime failure và cách thu thập log.
+Explain diagnostic codes, common runtime failures, and how to collect logs.
 
 ### 19.7. Migration guide
 
-Mô tả breaking change, mapping schema, deprecated feature và upgrade path.
+Describe breaking changes, schema mappings, deprecated features, and upgrade paths.
 
 ### 19.8. Documentation quality
 
-Ví dụ cần được chạy trong CI nếu có thể. Documentation lỗi hoặc syntax cũ có thể làm người dùng mất niềm tin.
+Examples should be run in CI when possible. Broken docs or outdated syntax can erode user trust.
 
-## 20. Versioning và compatibility
+## 20. Versioning and compatibility
 
-DSL cần tiến hóa mà không phá vỡ người dùng bất ngờ.
+A DSL needs to evolve without unexpectedly breaking users.
 
 ### 20.1. Language version
 
-Mỗi artifact hoặc project có thể khai báo language version.
+Each artifact or project can declare a language version.
 
 ### 20.2. Compiler version
 
-Compiler version riêng với language version. Nhiều compiler có thể implement cùng language specification.
+The compiler version is separate from the language version. Multiple compilers can implement the same language specification.
 
 ### 20.3. Runtime compatibility
 
-Artifact cần khai báo runtime requirement hoặc target ABI.
+Artifacts must declare runtime requirements or target ABI.
 
 ### 20.4. Deprecation
 
-Đánh dấu feature deprecated, đưa warning, thời gian chuyển đổi và migration tool.
+Mark features as deprecated, emit warnings, provide a transition period, and offer migration tools.
 
-### 20.5. Breaking change
+### 20.5. Breaking changes
 
-Breaking change cần major version hoặc language version mới, compatibility note và test.
+Breaking changes require a new major version or language version, compatibility notes, and tests.
 
 ### 20.6. Schema migration
 
-Thay đổi record, event, API và workflow context cần migration path.
+Changes to records, events, APIs, and workflow contexts need migration paths.
 
-### 20.7. Long-running instance
+### 20.7. Long-running instances
 
-Instance đang chạy có thể pin definition cũ hoặc được migrate ở checkpoint an toàn.
+Running instances can pin the old definition or be migrated at safe checkpoints.
 
-### 20.8. Reproducible artifact
+### 20.8. Reproducible artifacts
 
-Lưu dependency version, compiler version, schema version và configuration để tái tạo.
+Record dependency versions, compiler version, schema version, and configuration for reproducibility.
 
-## 21. Release và deployment
+## 21. Release and deployment
 
-Release cần đưa đúng artifact vào môi trường đích và giữ khả năng truy nguyên.
+Releases need to deliver the right artifact to the target environment while maintaining traceability.
 
 ### 21.1. Artifact package
 
-Package chứa compiled output, manifest, dependency metadata, source map và signature nếu cần.
+Packages contain compiled output, manifest, dependency metadata, source maps, and signatures if needed.
 
-### 21.2. Validation trước release
+### 21.2. Pre-release validation
 
-Chạy parser, type checker, validator, test và policy check.
+Run the parser, type checker, validator, tests, and policy checks.
 
 ### 21.3. Environment configuration
 
-Tách source DSL khỏi secret và environment-specific configuration.
+Separate DSL source from secrets and environment-specific configuration.
 
 ### 21.4. Staged rollout
 
-Triển khai dev, staging, canary rồi production theo policy.
+Deploy to dev, staging, canary, and then production according to policy.
 
 ### 21.5. Rollback
 
-Xác định artifact trước đó, database compatibility và state recovery. Rollback application không tự đảo ngược data migration.
+Identify the previous artifact, database compatibility, and state recovery. Rolling back an application does not automatically reverse a data migration.
 
 ### 21.6. Provenance
 
-Ghi source revision, build identity, compiler, dependency và artifact checksum.
+Record source revision, build identity, compiler, dependencies, and artifact checksums.
 
 ### 21.7. Release notes
 
-Ghi feature mới, breaking change, deprecation, security fix và migration instruction.
+Record new features, breaking changes, deprecations, security fixes, and migration instructions.
 
-## 22. Governance và quản trị DSL
+## 22. Governance and DSL management
 
-Khi nhiều nhóm dùng DSL, cần quy trình quản lý thay đổi.
+When multiple teams use a DSL, a change management process is needed.
 
 ### 22.1. Ownership
 
-Xác định owner cho language core, domain library, runtime, toolchain và documentation.
+Assign owners for the language core, domain library, runtime, toolchain, and documentation.
 
 ### 22.2. Proposal process
 
-Thay đổi syntax hoặc semantics cần proposal với motivation, alternatives, compatibility và migration impact.
+Syntax or semantics changes need a proposal with motivation, alternatives, compatibility, and migration impact.
 
 ### 22.3. Review
 
-Domain expert review vocabulary và business meaning. Compiler engineer review grammar và semantics. Security và operations review capability và runtime impact.
+Domain experts review vocabulary and business meaning. Compiler engineers review grammar and semantics. Security and operations review capabilities and runtime impact.
 
 ### 22.4. Extension policy
 
-Quy định ai được thêm function, plugin, type và target backend.
+Specify who is allowed to add functions, plugins, types, and target backends.
 
 ### 22.5. Compatibility policy
 
-Định nghĩa thời gian hỗ trợ version, deprecation window và migration support.
+Define version support windows, deprecation windows, and migration support.
 
 ### 22.6. Release cadence
 
-Chọn release schedule và policy hotfix. Tránh thay đổi semantics ngoài quy trình versioning.
+Choose a release schedule and hotfix policy. Avoid changing semantics outside the versioning process.
 
-### 22.7. Telemetry và feedback
+### 22.7. Telemetry and feedback
 
-Thu thập feature usage, diagnostic frequency và performance data theo chính sách quyền riêng tư để ưu tiên cải tiến.
+Collect feature usage, diagnostic frequencies, and performance data in accordance with privacy policies to prioritize improvements.
 
-## 23. Ví dụ xuyên suốt: thiết kế DSL xử lý đơn hàng
+## 23. End-to-end example: designing an order-processing DSL
 
-Giả sử tổ chức muốn domain expert khai báo quy tắc và workflow xử lý đơn hàng mà không phải sửa application code mỗi lần chính sách thay đổi.
+Suppose an organization wants domain experts to declare order-processing rules and workflows without modifying application code every time a policy changes.
 
 ### 23.1. Problem statement
 
-Hiện tại rule giá, kiểm tra tồn kho và phê duyệt nằm trong nhiều service. Thay đổi chính sách cần release code và khó audit. Mục tiêu là đưa rule và workflow vào một DSL có type safety, versioning và kiểm soát quyền.
+Currently, pricing rules, inventory checks, and approvals live across multiple services. Policy changes require code releases and are hard to audit. The goal is to put rules and workflows into a DSL with type safety, versioning, and permission controls.
 
 ### 23.2. Domain vocabulary
 
-Các khái niệm chính:
-- Order.
-- Customer.
-- OrderItem.
-- Money.
-- Inventory.
-- Payment.
-- Shipment.
-- Approval.
-- OrderSubmitted.
-- PaymentAccepted.
+Key concepts:
+- `Order`.
+- `Customer`.
+- `OrderItem`.
+- `Money`.
+- `Inventory`.
+- `Payment`.
+- `Shipment`.
+- `Approval`.
+- `OrderSubmitted`.
+- `PaymentAccepted`.
 
 ### 23.3. Data model
 
@@ -939,47 +939,47 @@ workflow orderFulfillment(order: Order) {
 }
 ~~~
 
-### 23.7. Host capability
+### 23.7. Host capabilities
 
-DSL được cấp:
-- ReadOrderCapability.
-- ReserveInventoryCapability.
-- RequestPaymentCapability.
-- DispatchShipmentCapability.
+The DSL is granted:
+- `ReadOrderCapability`.
+- `ReserveInventoryCapability`.
+- `RequestPaymentCapability`.
+- `DispatchShipmentCapability`.
 
-Không có raw database hoặc arbitrary network API.
+There is no raw database or arbitrary network API.
 
 ### 23.8. Compiler pipeline
 
-Source được parse, resolve symbol, type-check, validate state transition, lower thành IR và package thành workflow artifact.
+Source is parsed, symbols are resolved, type-checked, state transitions are validated, lowered to IR, and packaged into a workflow artifact.
 
 ### 23.9. Runtime
 
-Runtime nhận event, load instance, evaluate guard, gọi action qua capability, persist state và phát telemetry.
+The runtime receives events, loads instances, evaluates guards, invokes actions via capabilities, persists state, and emits telemetry.
 
 ### 23.10. Tooling
 
-Domain expert dùng editor có completion, diagnostics và preview. Developer dùng CLI và CI để validate, test và package.
+Domain experts use an editor with completion, diagnostics, and preview. Developers use the CLI and CI to validate, test, and package.
 
 ### 23.11. Testing
 
-Test pricing function, validation rule, state transition, duplicate event, payment timeout, inventory failure và tenant isolation.
+Test pricing functions, validation rules, state transitions, duplicate events, payment timeouts, inventory failures, and tenant isolation.
 
 ### 23.12. Release
 
-Artifact ghi language version, compiler version, schema version và capability requirement. Triển khai staging, kiểm tra telemetry rồi rollout production.
+Artifacts record language version, compiler version, schema version, and capability requirements. Deploy to staging, check telemetry, and then roll out to production.
 
 ### 23.13. Evolution
 
-Khi Order bổ sung currency và shipping address, tạo schema version mới, migration plan và compatibility window. Workflow instance cũ tiếp tục theo definition đã pin hoặc migrate theo checkpoint.
+When `Order` adds currency and shipping address, create a new schema version, migration plan, and compatibility window. Existing workflow instances continue on their pinned definition or migrate at checkpoints.
 
-## 24. Các deliverable nên có sau mỗi giai đoạn
+## 24. Deliverables to expect after each stage
 
-| Giai đoạn | Deliverable |
+| Stage | Deliverables |
 | --- | --- |
-| Discovery | Problem statement, persona, success metrics |
+| Discovery | Problem statement, personas, success metrics |
 | Domain analysis | Glossary, domain model, workflow map |
-| Scope | Use case, non-goals, trust boundary |
+| Scope | Use cases, non-goals, trust boundaries |
 | Language design | Vocabulary, syntax proposal, semantics |
 | Type design | Type catalog, null and numeric rules |
 | Compiler design | Grammar, AST, IR, pipeline architecture |
@@ -991,87 +991,86 @@ Khi Order bổ sung currency và shipping address, tạo schema version mới, m
 | Release | Artifact manifest, release notes, deployment plan |
 | Governance | Ownership, proposal process, compatibility policy |
 
-Deliverable giúp nhóm biết quyết định nào đã được chốt và phần nào còn cần thử nghiệm.
+Deliverables help the team know which decisions are finalized and which parts still need experimentation.
 
-## 25. Lộ trình triển khai theo từng mức trưởng thành
+## 25. Implementation roadmap by maturity level
 
-Không cần triển khai mọi thành phần cùng lúc. Có thể phát triển theo các mức.
+Not every component needs to be implemented at once. You can develop across stages.
 
 ### 25.1. Prototype
 
-- Một use case.
-- Vocabulary nhỏ.
-- Parser đơn giản.
-- Type checking cơ bản.
+- One use case.
+- Small vocabulary.
+- Simple parser.
+- Basic type checking.
 - Interpreter.
-- Bộ ví dụ chạy được.
+- A runnable set of examples.
 
-Mục tiêu là kiểm tra DSL có giải quyết vấn đề tốt hơn cách hiện tại không.
+The goal is to test whether the DSL solves the problem better than the current approach.
 
 ### 25.2. MVP
 
-- Grammar và semantics được tài liệu hóa.
-- Diagnostics ổn định.
+- Documented grammar and semantics.
+- Stable diagnostics.
 - CLI.
 - Test suite.
-- Host API giới hạn.
-- Version cơ bản.
-- Một integration thật.
+- Constrained host API.
+- Basic versioning.
+- One real integration.
 
 ### 25.3. Production-ready
 
 - Security model.
-- Resource limit.
+- Resource limits.
 - Runtime recovery.
 - Observability.
 - Artifact provenance.
 - Compatibility policy.
-- Documentation và support process.
+- Documentation and support process.
 - CI/CD integration.
 
 ### 25.4. Mature platform
 
 - Incremental compilation.
-- IDE và debugger hoàn chỉnh.
+- Full IDE and debugger.
 - Plugin ecosystem.
-- Nhiều backend.
+- Multiple backends.
 - Schema migration tooling.
 - Performance regression tracking.
-- Governance và release cadence.
+- Governance and release cadence.
 
-### 25.5. Đánh giá trước khi mở rộng
+### 25.5. Evaluating before expanding
 
-Chỉ thêm capability khi có nhu cầu và có owner. Mỗi feature mới làm tăng grammar, semantics, testing và maintenance surface.
+Only add capabilities when there is clear demand and an owner. Every new feature increases grammar, semantics, testing, and maintenance surface area.
 
-## 26. Những sai lầm thường gặp trong toàn bộ quy trình
+## 26. Common mistakes across the entire process
 
-**Bắt đầu bằng cú pháp.** Syntax được thiết kế trước domain có thể phản ánh suy nghĩ của developer thay vì người dùng. Hãy khảo sát nghiệp vụ trước.
+**Starting with syntax.** Syntax designed before the domain can reflect developer thinking rather than user thinking. Survey the domain first.
 
-**Phạm vi quá rộng.** Cố xây general-purpose language làm tăng complexity. Hãy chọn một vertical slice có giá trị.
+**Too broad a scope.** Trying to build a general-purpose language drives up complexity. Pick one valuable vertical slice.
 
-**Không đặc tả semantics.** Cú pháp có thể parse nhưng behavior không rõ. Hãy định nghĩa evaluation, type, error và effect.
+**Not specifying semantics.** Syntax may parse, yet behavior remains unclear. Define evaluation, types, errors, and effects.
 
-**Dùng type quá yếu.** Nhiều field String làm mất domain meaning và tăng runtime validation. Hãy tạo domain type phù hợp.
+**Using overly weak types.** Many `String` fields lose domain meaning and push validation to runtime. Create appropriate domain types.
 
-**Không có diagnostics tốt.** Người dùng biết chương trình lỗi nhưng không biết sửa ở đâu. Hãy giữ source mapping và diagnostic code.
+**Lacking good diagnostics.** Users know the program failed but do not know where to fix it. Preserve source mappings and diagnostic codes.
 
-**Trộn domain với framework.** Domain logic phụ thuộc trực tiếp API của một tool. Hãy tạo boundary có giá trị.
+**Mixing domain with framework.** Domain logic depends directly on a specific tool's API. Establish clear boundaries.
 
-**Bỏ qua security.** DSL do người dùng cung cấp có thể truy cập tài nguyên ngoài dự kiến. Hãy xây threat model và capability từ đầu.
+**Ignoring security.** User-supplied DSLs can access unintended resources. Build a threat model and capabilities from the start.
 
-**Không kiểm thử migration.** Schema và workflow dài hạn có thể không tương thích. Hãy version và test instance cũ.
+**Not testing migrations.** Long-running schemas and workflows can become incompatible. Version and test legacy instances.
 
-**Không đo hiệu năng.** Tối ưu dựa trên cảm giác có thể làm hệ thống phức tạp hơn. Hãy benchmark và profile workload đại diện.
+**Not measuring performance.** Optimizing on gut feeling can make the system more complex. Benchmark and profile representative workloads.
 
-**Thiếu tooling.** Ngôn ngữ có semantics tốt nhưng không có formatter, completion hoặc debugger khó sử dụng. Hãy xem tooling là một phần của sản phẩm.
+**Missing tooling.** A language with good semantics but no formatter, completion, or debugger is hard to use. Treat tooling as part of the product.
 
-**Không có ownership.** Không ai chịu trách nhiệm language evolution hoặc runtime support. Hãy xác định owner và governance.
+**No ownership.** Nobody is responsible for language evolution or runtime support. Define owners and governance.
 
-## 27. Kết luận
+## 27. Conclusion
 
-Quy trình thiết kế hoàn chỉnh đưa DSL từ một vấn đề nghiệp vụ cụ thể đến một ngôn ngữ có thể sử dụng, triển khai và tiến hóa. Công việc bắt đầu bằng discovery và domain modeling, tiếp tục qua scope, vocabulary, type system, syntax, grammar và semantics, rồi đến parser, AST, compiler hoặc interpreter, runtime, host integration, security, tooling, testing, documentation, release và governance.
+A complete design process takes a DSL from a specific business problem to a language that can be used, deployed, and evolved. The work begins with discovery and domain modeling, continues through scope, vocabulary, type system, syntax, grammar, and semantics, and then proceeds to the parser, AST, compiler or interpreter, runtime, host integration, security, tooling, testing, documentation, release, and governance.
 
-Một DSL tốt cần cân bằng khả năng biểu đạt với độ đơn giản, tính linh hoạt với an toàn, portability với hiệu năng và tốc độ phát triển với chi phí bảo trì. Các quyết định quan trọng phải có contract và được kiểm chứng bằng ví dụ, test, benchmark và trải nghiệm người dùng. Versioning, migration, observability và ownership giúp ngôn ngữ tiếp tục hoạt động khi dữ liệu, hệ thống và nhu cầu thay đổi.
+A good DSL balances expressiveness with simplicity, flexibility with safety, portability with performance, and development speed with maintenance cost. Important decisions must have contracts and be verified through examples, tests, benchmarks, and user experience. Versioning, migration, observability, and ownership keep the language working as data, systems, and requirements change.
 
-Hãy bắt đầu từ một use case có giá trị, xây một vertical slice hoàn chỉnh và kiểm chứng nó với người dùng thật. Sau đó mở rộng từng lớp dựa trên bằng chứng, giữ semantics nhất quán và quản lý dependency có chủ đích. Khi ngôn ngữ, compiler, runtime và công cụ được thiết kế như một sản phẩm thống nhất, DSL có thể trở thành một phần bền vững của kiến trúc phần mềm.
-
+Start with a high-value use case, build a complete vertical slice, and validate it with real users. Then expand layer by layer based on evidence, keep semantics consistent, and manage dependencies intentionally. When the language, compiler, runtime, and tools are designed as one cohesive product, a DSL can become a durable part of the software architecture.

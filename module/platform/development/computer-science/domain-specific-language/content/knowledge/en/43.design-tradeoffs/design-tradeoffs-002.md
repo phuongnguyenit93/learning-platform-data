@@ -1,12 +1,12 @@
-# Khả năng biểu đạt
+# Expressiveness
 
-## 1. Khả năng biểu đạt trong thiết kế DSL
+## 1. Expressiveness in DSL Design
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) được tạo ra để mô tả một miền vấn đề bằng các khái niệm gần với cách chuyên gia trong miền đó suy nghĩ và làm việc. Khả năng biểu đạt (expressive power) mô tả mức độ ngôn ngữ có thể diễn tả các khái niệm, quy tắc, quan hệ, ràng buộc và hành vi cần thiết trong miền.
+A Domain-Specific Language (DSL) is created to describe a problem domain using concepts close to how specialists in that domain think and work. Expressive power describes the degree to which a language can express the concepts, rules, relationships, constraints, and behaviors required in the domain.
 
-Một DSL có khả năng biểu đạt phù hợp cho phép người dùng mô tả công việc trực tiếp, ít phải viết code phụ trợ và ít phải chuyển đổi tư duy sang mô hình kỹ thuật tổng quát. Tuy nhiên, tăng expressive power thường kéo theo grammar phức tạp hơn, nhiều semantics hơn, khó phân tích tĩnh hơn và chi phí bảo trì cao hơn.
+A DSL with appropriate expressive power enables users to describe their work directly, with minimal boilerplate code and minimal mental translation into a general-purpose technical model. However, increasing expressive power typically brings a more complex grammar, richer semantics, harder static analysis, and higher maintenance costs.
 
-Ví dụ một DSL định tuyến có thể cung cấp:
+For example, a routing DSL might offer:
 
 ~~~text
 route request
@@ -15,117 +15,117 @@ route request
     to service "priority-queue"
 ~~~
 
-Đây là cách mô tả gần với ý định nghiệp vụ. Nếu DSL chỉ cho phép khai báo một danh sách route tĩnh, người dùng có thể phải viết thêm code để diễn tả điều kiện. Ngược lại, nếu DSL cho phép mọi construct của một ngôn ngữ lập trình tổng quát, người dùng có thể mất lợi ích của ngôn ngữ miền.
+This description closely matches business intent. If the DSL only allowed declaring a static route list, users might need extra code to express conditions. Conversely, if the DSL allowed every construct of a general-purpose programming language, users could lose the benefits of a domain-focused language.
 
-Thiết kế tốt không phải là làm DSL có thể biểu đạt mọi thứ. Mục tiêu là cung cấp đủ sức biểu đạt cho các tác vụ quan trọng trong miền, đồng thời giữ ngôn ngữ dễ học, dễ đọc, dễ phân tích và dễ vận hành.
+Good design does not mean making a DSL capable of expressing everything. The goal is to provide enough expressive power for the important tasks in the domain while keeping the language easy to learn, read, analyze, and operate.
 
-## 2. Expressiveness và abstraction
+## 2. Expressiveness and Abstraction
 
-Khả năng biểu đạt phụ thuộc vào mức trừu tượng mà DSL cung cấp.
+Expressive power depends on the level of abstraction the DSL provides.
 
 ### 2.1. Domain concept
 
-DSL nên có khái niệm phản ánh trực tiếp đối tượng và quy tắc trong miền, ví dụ order, policy, workflow, reservation, approval hoặc transformation.
+A DSL should provide concepts that directly reflect objects and rules in the domain—such as `order`, `policy`, `workflow`, `reservation`, `approval`, or `transformation`.
 
 ### 2.2. Domain operation
 
-Một thao tác có thể biểu diễn ý định nghiệp vụ thay vì chi tiết kỹ thuật. Ví dụ authorize_payment có thể che giấu request serialization, token acquisition và HTTP transport.
+An operation can represent business intent rather than technical details. For example, `authorize_payment` can hide request serialization, token acquisition, and HTTP transport.
 
 ### 2.3. Constraint
 
-DSL có thể mô tả giới hạn, invariant, precondition và postcondition. Điều này giúp ý định và điều kiện hợp lệ nằm gần nhau.
+A DSL can express limits, invariants, preconditions, and postconditions. This keeps intent and validity rules close together.
 
 ### 2.4. Relationship
 
->Ngôn ngữ có thể biểu diễn dependency, ownership, hierarchy, cardinality và temporal relation giữa các thành phần.
+>The language can express dependencies, ownership, hierarchy, cardinality, and temporal relations between components.
 
 ### 2.5. Policy
 
->Policy cho phép khai báo cách hệ thống quyết định trong các tình huống khác nhau, chẳng hạn retry, authorization, routing hoặc retention.
+>Policies let users declare how the system decides across different situations, such as retry, authorization, routing, or retention.
 
 ### 2.6. Abstraction level
 
->Trừu tượng hóa quá thấp buộc người dùng viết nhiều chi tiết hạ tầng. Trừu tượng hóa quá cao có thể che mất những quyết định quan trọng hoặc làm khó debug.
+>Too low an abstraction forces users to write infrastructure details. Too high an abstraction can hide important decisions or make debugging difficult.
 
-## 3. Các chiều của khả năng biểu đạt
+## 3. Dimensions of Expressiveness
 
-Expressiveness không phải một con số duy nhất. Có thể phân tích theo nhiều chiều.
+Expressiveness is not a single number. It can be analyzed across multiple dimensions.
 
 ### 3.1. Syntactic expressiveness
 
->Grammar có thể biểu diễn bao nhiêu dạng cấu trúc và cách viết. Syntax có thể ngắn gọn, lồng nhau, composable hoặc hỗ trợ abstraction.
+>How many structural forms and writing styles the grammar can represent. Syntax may be concise, nested, composable, or support abstraction.
 
 ### 3.2. Semantic expressiveness
 
->Ngữ nghĩa cho phép mô tả những loại hành vi, điều kiện và quan hệ nào.
+>Which kinds of behaviors, conditions, and relationships the semantics allow describing.
 
 ### 3.3. Data expressiveness
 
->Type system và data model có thể biểu diễn primitive, domain type, union, record, collection, relationship và constraint ra sao.
+>How well the type system and data model represent primitives, domain types, unions, records, collections, relationships, and constraints.
 
 ### 3.4. Control-flow expressiveness
 
->DSL có thể mô tả sequence, branch, loop, parallelism, event, retry, timeout và compensation ở mức nào.
+>To what extent the DSL can describe sequences, branches, loops, parallelism, events, retries, timeouts, and compensation.
 
 ### 3.5. Composition
 
->Người dùng có thể kết hợp các construct nhỏ thành policy, workflow hoặc abstraction lớn mà không phải sao chép logic không?
+>Can users combine small constructs into larger policies, workflows, or abstractions without duplicating logic?
 
 ### 3.6. Extensibility
 
->Ngôn ngữ có thể mở rộng qua function, module, plugin, custom type hoặc extension point không?
+>Can the language be extended through functions, modules, plugins, custom types, or extension points?
 
 ### 3.7. Metaprogramming
 
->Một số DSL cho phép tạo cấu trúc hoặc rule động. Khả năng này mạnh nhưng có thể làm giảm khả năng kiểm tra tĩnh và truy vết.
+>Some DSLs allow generating structures or rules dynamically. This capability is powerful, though it can reduce static checking and traceability.
 
 ### 3.8. Temporal expressiveness
 
->DSL có thể mô tả thời gian, deadline, schedule, event ordering và trạng thái kéo dài hay không?
+>Can the DSL express time, deadlines, schedules, event ordering, and long-lived state?
 
 ### 3.9. Uncertainty
 
->Với miền cần xử lý dữ liệu không chắc chắn, DSL có thể mô tả probability, confidence, range hoặc incomplete information đến mức nào?
+>For domains dealing with uncertain data, to what extent can the DSL express probability, confidence, ranges, or incomplete information?
 
-## 4. DSL chuyên biệt và ngôn ngữ tổng quát
+## 4. Specialized DSLs vs. General-Purpose Languages
 
-Một quyết định thiết kế lớn là DSL chỉ hỗ trợ một tập construct chuyên biệt hay tích hợp khả năng của ngôn ngữ tổng quát.
+A major design decision is whether a DSL supports only a specialized set of constructs or incorporates general-purpose programming capabilities.
 
 ### 4.1. Narrow DSL
 
->Narrow DSL có grammar nhỏ, tập khái niệm rõ và ít cách biểu đạt cùng một việc. Nó thường dễ học, dễ validate và dễ tạo UI.
+>A narrow DSL has a small grammar, a clear set of concepts, and few ways to express the same thing. It is usually easy to learn, easy to validate, and easy to build UIs for.
 
 ### 4.2. Broad DSL
 
->Broad DSL cung cấp nhiều construct như function, loop, generic, exception, module và abstraction. Người dùng có thể giải quyết nhiều tình huống mà không cần mở rộng language.
+>A broad DSL provides many constructs such as functions, loops, generics, exceptions, modules, and abstractions. Users can handle many scenarios without extending the language.
 
 ### 4.3. General-purpose escape hatch
 
->DSL có thể cho phép gọi function hoặc viết code trong một vùng embedded language. Cách này tăng linh hoạt nhưng tạo ranh giới mới về type, security, debugging và portability.
+>A DSL may allow calling functions or writing code inside an embedded language block. This increases flexibility, though it introduces new boundaries around types, security, debugging, and portability.
 
 ### 4.4. Turing completeness
 
->Một DSL có loop không giới hạn, recursion hoặc khả năng tính toán đủ mạnh có thể trở thành Turing-complete. Điều đó không tự động làm DSL tốt hơn; nó làm tăng phạm vi hành vi và độ khó phân tích.
+>A DSL with unbounded loops, recursion, or sufficient computational power can become Turing-complete. That does not automatically make the DSL better; it expands the range of possible behaviors and increases analysis difficulty.
 
 ### 4.5. Deliberate limitation
 
->Giới hạn một số khả năng có thể là lựa chọn có chủ đích để bảo đảm termination, predictability, security hoặc khả năng sinh code.
+>Restricting certain capabilities can be an intentional choice to guarantee termination, predictability, security, or code-generation feasibility.
 
 ### 4.6. Embedded DSL
 
->Embedded DSL sử dụng cú pháp và type system của host language. Nó dễ tái sử dụng tooling nhưng cú pháp bị giới hạn bởi host language.
+>An embedded DSL uses the syntax and type system of a host language. It reuses tooling easily, though its syntax is constrained by the host language.
 
 ### 4.7. External DSL
 
->External DSL có parser, grammar và tooling riêng. Nó có thể phản ánh domain tốt hơn nhưng cần đầu tư compiler, editor support và versioning.
+>An external DSL has its own parser, grammar, and tooling. It can reflect the domain better, yet requires investment in a compiler, editor support, and versioning.
 
-## 5. Declarative và imperative expressiveness
+## 5. Declarative vs. Imperative Expressiveness
 
-Hai phong cách này thể hiện mức độ người dùng mô tả mục tiêu hay quy trình thực hiện.
+These two styles reflect whether users describe the desired goal or the execution procedure.
 
 ### 5.1. Declarative
 
->Declarative DSL mô tả trạng thái mong muốn, constraint hoặc policy. Engine quyết định cách thực hiện.
+>A declarative DSL describes desired state, constraints, or policies. The engine decides how to execute them.
 
 ~~~text
 access_policy {
@@ -136,7 +136,7 @@ access_policy {
 
 ### 5.2. Imperative
 
->Imperative DSL mô tả các bước thực hiện theo thứ tự.
+>An imperative DSL describes execution steps in sequence.
 
 ~~~text
 step "load" {
@@ -152,101 +152,101 @@ step "publish" {
 
 ### 5.3. Trade-off
 
->Declarative syntax có thể ngắn và dễ tối ưu nhưng cần engine đủ thông minh. Imperative syntax kiểm soát thứ tự rõ hơn nhưng có thể để người dùng tự xử lý nhiều chi tiết.
+>Declarative syntax can be concise and easy to optimize, yet it requires a capable engine. Imperative syntax makes ordering control clearer, though it may leave users to handle many low-level details.
 
 ### 5.4. Hybrid
 
->Một DSL có thể khai báo mục tiêu ở mức cao và cho phép custom step ở các điểm cần kiểm soát.
+>A DSL can declare goals at a high level while allowing custom steps where explicit control is needed.
 
 ### 5.5. Hidden control flow
 
->Declarative engine có thể thực hiện retry, parallelism hoặc reordering ẩn bên dưới. Những hành vi ảnh hưởng kết quả cần được công bố và quan sát được.
+>A declarative engine may perform retries, parallelism, or reordering underneath. Behaviors that affect outcomes must be documented and observable.
 
-## 6. Grammar design và mức độ biểu đạt
+## 6. Grammar Design and Level of Expressiveness
 
-Grammar quyết định cách người dùng có thể kết hợp các khái niệm.
+Grammar determines how users can combine concepts.
 
 ### 6.1. Orthogonality
 
->Hai construct orthogonal khi chúng có thể kết hợp theo quy tắc nhất quán mà không tạo nhiều ngoại lệ. Tính orthogonal giúp người dùng suy luận syntax từ những quy tắc đã biết.
+>Two constructs are orthogonal when they combine under consistent rules without creating many exceptions. Orthogonality helps users infer syntax from rules they already know.
 
 ### 6.2. Multiple syntax forms
 
->Cho phép nhiều cách viết cùng một ý định có thể cải thiện sự linh hoạt nhưng làm tăng số trường hợp parser, formatter và documentation phải hỗ trợ.
+>Allowing multiple ways to write the same intent can improve flexibility, yet it increases the cases that the parser, formatter, and documentation must support.
 
 ### 6.3. Nesting
 
->Block lồng nhau giúp biểu diễn scope và hierarchy. Nesting quá sâu làm source khó đọc và tăng độ phức tạp của parser/diagnostics.
+>Nested blocks help represent scope and hierarchy. Overly deep nesting makes source code hard to read and increases parser/diagnostic complexity.
 
 ### 6.4. Expression-oriented design
 
->Cho phép construct trả về value giúp composition tốt hơn. Tuy nhiên, cần xác định type, evaluation order và side effect.
+>Allowing constructs to return values improves composition. However, types, evaluation order, and side effects must be clearly specified.
 
 ### 6.5. Statement-oriented design
 
->Statement làm rõ hành động và thứ tự nhưng có thể cần nhiều biến trung gian để kết hợp kết quả.
+>Statements clarify actions and ordering, though they may require many intermediate variables to combine results.
 
 ### 6.6. Syntactic sugar
 
->Syntactic sugar cung cấp cách viết ngắn cho cấu trúc đã có. Nó cải thiện trải nghiệm nhưng nên có canonical form để formatter và compiler normalize.
+>Syntactic sugar provides shorthand for existing constructs. It improves ergonomics, yet there should be a canonical form for the formatter and compiler to normalize to.
 
 ### 6.7. Ambiguity budget
 
->Grammar càng nhiều construct gần giống nhau càng dễ tạo ambiguity. Mỗi cú pháp mới cần được đánh giá về conflict và khả năng giải thích lỗi.
+>The more similar constructs a grammar has, the easier it is to introduce ambiguity. Every new syntax form should be evaluated for conflicts and error-reporting clarity.
 
-## 7. Type system và expressive power
+## 7. Type Systems and Expressive Power
 
-Type system quyết định loại dữ liệu và quan hệ mà DSL có thể biểu diễn an toàn.
+The type system governs which kinds of data and relationships a DSL can represent safely.
 
 ### 7.1. Primitive types
 
->Boolean, integer, decimal và string đủ cho nhiều cấu hình đơn giản nhưng không diễn tả được hết ý nghĩa miền.
+>Boolean, integer, decimal, and string suffice for many simple configurations, yet fail to capture full domain meaning.
 
 ### 7.2. Domain types
 
->Money, Duration, EmailAddress, CustomerId hoặc Region có thể mang constraint và semantics riêng. Domain type giảm nhầm lẫn giữa các giá trị primitive cùng biểu diễn.
+>Money, Duration, EmailAddress, CustomerId, or Region can carry domain-specific constraints and semantics. Domain types reduce confusion between primitive values sharing the same underlying representation.
 
 ### 7.3. Algebraic data types
 
->Product type và sum type giúp biểu diễn record, variant và trạng thái rõ ràng.
+>Product types and sum types help represent records, variants, and states clearly.
 
-### 7.4. Optional và nullable
+### 7.4. Optional and nullable
 
->Type system có thể phân biệt giá trị bắt buộc, optional và nullable. Điều này làm rõ semantics khi field thiếu hoặc null.
+>The type system can distinguish required, optional, and nullable values. This clarifies semantics when fields are missing or null.
 
 ### 7.5. Generic types
 
->Generic cho phép abstraction tái sử dụng trên nhiều type. Tuy nhiên, type inference và diagnostics có thể phức tạp hơn.
+>Generics enable reusable abstractions across multiple types. However, type inference and diagnostics can become more complex.
 
 ### 7.6. Refinement types
 
->Refinement type có thể biểu diễn giá trị kèm predicate, ví dụ số dương hoặc chuỗi theo pattern. Đây là sức biểu đạt cao nhưng cần solver hoặc validation strategy.
+>Refinement types represent values paired with predicates, such as positive numbers or strings matching a pattern. This offers high expressiveness, yet requires a solver or validation strategy.
 
 ### 7.7. Units of measure
 
->Type có đơn vị giúp phân biệt milliseconds với seconds, meter với kilometer hoặc amount với currency. Nó giảm lỗi do giá trị số cùng kiểu nhưng khác ý nghĩa.
+>Unit-aware types distinguish milliseconds from seconds, meters from kilometers, or amounts from currencies. They prevent errors where numeric values have the same primitive type but different meanings.
 
-### 7.8. Subtyping và variance
+### 7.8. Subtyping and variance
 
->Subtyping tăng khả năng tái sử dụng nhưng có thể làm type checking khó dự đoán. Variance cần được định nghĩa nhất quán.
+>Subtyping increases reuse, yet can make type checking harder to predict. Variance must be defined consistently.
 
-## 8. Expression và function composition
+## 8. Expressions and Function Composition
 
-Expression là nền tảng để kết hợp dữ liệu và logic.
+Expressions form the foundation for combining data and logic.
 
-### 8.1. First-class expression
+### 8.1. First-class expressions
 
->Khi expression có thể được truyền, lưu hoặc trả về như value, DSL hỗ trợ abstraction và composition tốt hơn.
+>When expressions can be passed, stored, or returned as values, a DSL supports stronger abstraction and composition.
 
-### 8.2. Function
+### 8.2. Functions
 
->Function đóng gói logic có tên và có thể tái sử dụng. Signature nên thể hiện input, output, error và side effect.
+>Functions encapsulate named, reusable logic. Signatures should state inputs, outputs, errors, and side effects.
 
-### 8.3. Higher-order function
+### 8.3. Higher-order functions
 
->Function nhận hoặc trả function cho phép mô tả transformation, predicate và policy linh hoạt hơn. Nó cũng làm type inference và debugging khó hơn nếu không có tooling tốt.
+>Functions that accept or return functions allow more flexible descriptions of transformations, predicates, and policies. They also make type inference and debugging harder without strong tooling.
 
-### 8.4. Pipeline
+### 8.4. Pipelines
 
 ~~~text
 orders
@@ -255,282 +255,282 @@ orders
     |> sum()
 ~~~
 
-Pipeline làm rõ chuỗi biến đổi và hỗ trợ composition. Cần quy định lazy/eager evaluation, error propagation và materialization.
+Pipelines clarify transformation sequences and support composition. Lazy/eager evaluation, error propagation, and materialization rules must be specified.
 
-### 8.5. Reusable abstraction
+### 8.5. Reusable abstractions
 
->Người dùng có thể tạo function hoặc module dùng lại một pattern phổ biến thay vì copy source.
+>Users can create functions or modules to reuse common patterns instead of copying source code.
 
-### 8.6. Side effect
+### 8.6. Side effects
 
->Function thuần dễ phân tích và cache. Function có side effect cần annotation hoặc contract rõ để người đọc biết nó có thể ghi dữ liệu, gọi dịch vụ hoặc thay đổi state.
+>Pure functions are easy to analyze and cache. Side-effecting functions require clear annotations or contracts so readers know they may write data, call services, or mutate state.
 
-## 9. Control flow và workflow expressiveness
+## 9. Control Flow and Workflow Expressiveness
 
-DSL cho workflow cần biểu diễn luồng công việc ở mức đủ cho domain.
+A workflow DSL must express control flow at a level sufficient for the domain.
 
 ### 9.1. Sequence
 
->Sequence mô tả các bước phụ thuộc theo thứ tự.
+>Sequences describe steps with ordering dependencies.
 
 ### 9.2. Branch
 
->Branch biểu diễn quyết định theo điều kiện hoặc kết quả.
+>Branches represent decisions based on conditions or outcomes.
 
 ### 9.3. Loop
 
->Loop phù hợp xử lý collection hoặc retry. Cần giới hạn hoặc termination rule nếu runtime yêu cầu khả năng kết thúc dự đoán được.
+>Loops suit collection processing or retries. Bounds or termination rules are required if the runtime must guarantee predictable completion.
 
 ### 9.4. Parallelism
 
->Parallel construct giúp mô tả các nhánh độc lập. Cần quy định join, cancellation, shared state và failure propagation.
+>Parallel constructs describe independent branches. Join behavior, cancellation, shared state, and failure propagation must be specified.
 
 ### 9.5. Event-driven flow
 
->Event-driven DSL có thể mô tả trigger, subscription, correlation và temporal window. Nó phù hợp hệ thống phản ứng nhưng làm thứ tự và state phức tạp hơn.
+>An event-driven DSL can describe triggers, subscriptions, correlation, and temporal windows. It suits reactive systems, yet makes ordering and state more complex.
 
 ### 9.6. Compensation
 
->Workflow phân tán có thể cần compensation khi bước sau thất bại. DSL cần thể hiện quan hệ giữa side effect và hành động bù trừ.
+>Distributed workflows may need compensation when a later step fails. The DSL should express the relationship between side effects and compensating actions.
 
-### 9.7. Human task
+### 9.7. Human tasks
 
->Approval hoặc manual review có thể là một node trong workflow. Cần biểu diễn timeout, assignment, escalation và audit.
+>Approvals or manual reviews can be nodes in a workflow. Timeouts, assignment, escalation, and auditing must be expressible.
 
-## 10. Abstraction và reuse
+## 10. Abstraction and Reuse
 
-Khả năng định nghĩa abstraction giúp DSL phát triển cùng miền thay vì chỉ là tập cấu hình phẳng.
+The ability to define abstractions lets a DSL evolve alongside the domain instead of remaining a flat set of configurations.
 
-### 10.1. Named block
+### 10.1. Named blocks
 
->Named block đặt tên cho một nhóm cấu hình hoặc policy để tái sử dụng.
+>Named blocks give an identifier to a group of configurations or policies for reuse.
 
-### 10.2. Template
+### 10.2. Templates
 
->Template tạo cấu trúc từ parameter. Cần quy định substitution, scope và cách báo lỗi tại vị trí template hay call site.
+>Templates generate structures from parameters. Substitution rules, scoping, and whether errors are reported at the template definition or call site must be specified.
 
-### 10.3. Module
+### 10.3. Modules
 
->Module nhóm declaration và công bố interface. Import/export cần kiểm soát namespace và version.
+>Modules group declarations and publish interfaces. Imports/exports need namespace and version control.
 
 ### 10.4. Inheritance
 
->Inheritance có thể chia sẻ cấu hình chung nhưng nhiều tầng kế thừa dễ tạo hành vi ẩn và khó biết giá trị cuối đến từ đâu.
+>Inheritance can share common configuration, yet deep inheritance hierarchies easily create hidden behavior and obscure where final values come from.
 
 ### 10.5. Composition
 
->Composition ghép các policy hoặc component nhỏ. Thường dễ dự đoán hơn inheritance sâu nếu precedence rõ.
+>Composition assembles small policies or components. It is usually more predictable than deep inheritance when precedence is clear.
 
 ### 10.6. Parameterization
 
->Parameter giúp abstraction linh hoạt. Cần type, default, constraint và error message tốt.
+>Parameters make abstractions flexible. They require types, defaults, constraints, and clear error messages.
 
-### 10.7. Reuse versus duplication
+### 10.7. Reuse vs. duplication
 
->Reuse giảm duplication nhưng abstraction quá tổng quát có thể khó hiểu hơn source lặp. Nên trừu tượng hóa pattern ổn định, có ý nghĩa miền.
+>Reuse reduces duplication, yet overly generic abstractions can be harder to understand than repeated source. Abstract stable patterns that carry domain meaning.
 
-## 11. Extensibility và plugin model
+## 11. Extensibility and Plugin Models
 
-DSL có thể cần mở rộng khi miền hoặc hệ sinh thái thay đổi.
+A DSL may need to grow as the domain or ecosystem changes.
 
-### 11.1. Built-in feature
+### 11.1. Built-in features
 
->Built-in feature dễ tích hợp với type checker và tooling nhưng làm core language lớn dần.
+>Built-in features integrate easily with the type checker and tooling, yet cause the core language to grow continuously.
 
-### 11.2. Extension function
+### 11.2. Extension functions
 
->Extension function thêm hành vi mà không thay grammar. Đây là cách mở rộng tương đối an toàn nếu signature và effect được kiểm soát.
+>Extension functions add behavior without altering grammar. This is a relatively safe extension mechanism when signatures and effects are controlled.
 
-### 11.3. Plugin
+### 11.3. Plugins
 
->Plugin cho phép bên thứ ba thêm type, function hoặc adapter. Cần versioned API, permission model và lifecycle rõ.
+>Plugins let third parties add types, functions, or adapters. They require versioned APIs, permission models, and clear lifecycles.
 
 ### 11.4. Custom syntax
 
->Cho phép plugin thêm grammar làm tăng expressive power nhưng có thể tạo conflict giữa plugin và khiến parser không còn xác định.
+>Allowing plugins to add grammar increases expressive power, yet can introduce conflicts between plugins and make the parser non-deterministic.
 
 ### 11.5. Capability registry
 
->Registry mô tả extension nào được bật và version nào hỗ trợ. Compiler có thể kiểm tra capability trước khi resolve symbol.
+>A registry describes which extensions are enabled and which versions are supported. The compiler can check capabilities before resolving symbols.
 
 ### 11.6. Portability
 
->Source dùng plugin riêng có thể không chạy ở môi trường khác. Cần khai báo dependency và capability requirement.
+>Source code relying on custom plugins may not run in other environments. Dependencies and capability requirements must be declared.
 
-## 12. Expressiveness và static analysis
+## 12. Expressiveness and Static Analysis
 
-Khả năng phân tích tĩnh là một lợi ích quan trọng của DSL chuyên biệt.
+Static analyzability is a key benefit of specialized DSLs.
 
 ### 12.1. Name and type analysis
 
->Compiler có thể kiểm tra symbol, type, required field và function signature trước khi runtime.
+>The compiler can check symbols, types, required fields, and function signatures before runtime.
 
 ### 12.2. Constraint analysis
 
->DSL có constraint tường minh giúp kiểm tra range, invariant và dependency.
+>A DSL with explicit constraints enables checking ranges, invariants, and dependencies.
 
 ### 12.3. Termination analysis
 
->Vòng lặp không giới hạn, recursion hoặc dynamic dispatch có thể làm việc chứng minh termination khó hơn.
+>Unbounded loops, recursion, or dynamic dispatch can make proving termination harder.
 
 ### 12.4. Effect analysis
 
->Effect system có thể chỉ ra function nào đọc dữ liệu, ghi state, gọi network hoặc ném exception.
+>An effect system can indicate which functions read data, write state, call the network, or throw exceptions.
 
 ### 12.5. Dependency analysis
 
->Compiler có thể xây graph của workflow, resource và module để phát hiện cycle hoặc dependency không hợp lệ.
+>The compiler can build graphs of workflows, resources, and modules to detect cycles or invalid dependencies.
 
 ### 12.6. Explainability
 
->Declarative construct có thể cho phép engine giải thích vì sao một rule được chọn hoặc một policy có hiệu lực.
+>Declarative constructs can allow the engine to explain why a rule was selected or why a policy took effect.
 
-### 12.7. Dynamic escape hatch
+### 12.7. Dynamic escape hatches
 
->Code động hoặc plugin tùy ý có thể làm compiler mất khả năng phân tích. Cần phân định rõ vùng tĩnh và vùng dynamic.
+>Dynamic code or arbitrary plugins can prevent the compiler from analyzing behavior. Static and dynamic regions must be clearly separated.
 
-## 13. Expressiveness và security
+## 13. Expressiveness and Security
 
-Khả năng mạnh hơn thường đồng nghĩa chương trình có thể thực hiện nhiều loại hành động hơn.
+Greater power generally means programs can perform a wider range of actions.
 
-### 13.1. Capability boundary
+### 13.1. Capability boundaries
 
->DSL nên chỉ cấp capability mà use case cần. Một policy author không nhất thiết cần khả năng đọc file hoặc gọi mạng tùy ý.
+>A DSL should grant only the capabilities required by the use case. A policy author does not necessarily need arbitrary file reading or network access.
 
 ### 13.2. Sandboxing
 
->Expression hoặc plugin do người dùng cung cấp cần chạy trong môi trường giới hạn CPU, memory, time và external access.
+>User-supplied expressions or plugins must execute in an environment with bounded CPU, memory, time, and external access.
 
 ### 13.3. Resource control
 
->Loop, recursion, collection và parallel execution cần budget hoặc limit để tránh resource exhaustion.
+>Loops, recursion, collections, and parallel execution require budgets or limits to prevent resource exhaustion.
 
 ### 13.4. Data access
 
->Type và function cần giới hạn field nhạy cảm, tenant scope và permission.
+>Types and functions must restrict sensitive fields, tenant scopes, and permissions.
 
 ### 13.5. Determinism
 
->Deterministic expression dễ audit và replay. Randomness, clock hoặc external lookup cần dependency rõ và có thể kiểm soát.
+>Deterministic expressions are easy to audit and replay. Randomness, clocks, or external lookups require explicit, controllable dependencies.
 
 ### 13.6. Auditability
 
->DSL nên cho phép ghi lại rule, version và decision trace khi hành vi có ảnh hưởng tới nghiệp vụ.
+>A DSL should support recording rules, versions, and decision traces when behavior impacts business outcomes.
 
-## 14. Expressiveness và performance
+## 14. Expressiveness and Performance
 
-Một construct tiện lợi có thể tạo chi phí runtime hoặc compile-time lớn.
+A convenient construct can incur significant runtime or compile-time costs.
 
 ### 14.1. Compile-time complexity
 
->Generic inference, macro expansion, overload resolution và dynamic grammar có thể làm compile chậm hoặc tốn memory.
+>Generic inference, macro expansion, overload resolution, and dynamic grammars can slow compilation or consume excessive memory.
 
 ### 14.2. Runtime overhead
 
->Reflection, dynamic dispatch, boxing và interpreted expression có thể tăng latency.
+>Reflection, dynamic dispatch, boxing, and interpreted expressions can increase latency.
 
-### 14.3. Optimization opportunity
+### 14.3. Optimization opportunities
 
->Declarative model giúp compiler reordering, vectorization hoặc query planning khi semantics cho phép.
+>Declarative models allow the compiler to perform reordering, vectorization, or query planning when semantics permit.
 
 ### 14.4. Predictable cost
 
->DSL có thể cung cấp cost model, execution budget hoặc limit cho collection và query.
+>A DSL can provide cost models, execution budgets, or limits on collections and queries.
 
 ### 14.5. Lazy evaluation
 
->Lazy evaluation tránh tính dữ liệu không cần nhưng có thể giữ closure và resource lâu hơn.
+>Lazy evaluation avoids computing unneeded data, yet can retain closures and resources longer.
 
 ### 14.6. Materialization
 
->Chuyển stream thành collection có thể đơn giản hóa thao tác nhưng làm memory tăng theo số phần tử.
+>Converting streams into collections simplifies operations, yet increases memory consumption with element count.
 
 ### 14.7. Performance transparency
 
->Người dùng cần biết construct nào có chi phí lớn, đặc biệt khi syntax ngắn gọn che giấu nhiều network call hoặc scan dữ liệu.
+>Users need to know which constructs are expensive, especially when concise syntax hides numerous network calls or data scans.
 
-## 15. Readability và learnability
+## 15. Readability and Learnability
 
-Expressiveness chỉ hữu ích nếu người dùng hiểu được chương trình.
+Expressiveness is only useful if users can understand the resulting programs.
 
 ### 15.1. Familiar domain language
 
->Identifier và construct nên dùng thuật ngữ miền đã được hiểu thống nhất.
+>Identifiers and constructs should use consistently understood domain terms.
 
 ### 15.2. Consistency
 
->Cùng một ý nghĩa nên có cùng cách viết và quy tắc ở các phần của DSL.
+>The same meaning should use the same syntax and rules across all parts of the DSL.
 
 ### 15.3. Local reasoning
 
->Người đọc nên hiểu được một block mà không cần tra quá nhiều định nghĩa xa hoặc hidden default.
+>Readers should be able to understand a block without tracing distant definitions or hidden defaults.
 
 ### 15.4. Explicitness
 
->Giá trị mặc định có thể giảm boilerplate nhưng những default ảnh hưởng security, money hoặc workflow cần hiển thị rõ.
+>Default values can reduce boilerplate, yet defaults affecting security, money, or workflow execution must be surfaced clearly.
 
 ### 15.5. Error messages
 
->Diagnostic nên chỉ ra construct, expected form, actual value và hướng sửa.
+>Diagnostics should identify the construct, expected form, actual value, and corrective guidance.
 
 ### 15.6. Progressive disclosure
 
->Người mới có thể dùng subset đơn giản; người có kinh nghiệm khám phá abstraction nâng cao khi cần.
+>Newcomers can use a simple subset; experienced users discover advanced abstractions when needed.
 
 ### 15.7. Multiple ways to do the same thing
 
->Quá nhiều cách biểu đạt cùng một ý định làm source không đồng nhất và khó search. Ưu tiên một canonical style.
+>Too many ways to express the same intent make source code inconsistent and hard to search. Prefer a canonical style.
 
-## 16. Đánh giá mức biểu đạt theo use case
+## 16. Evaluating Expressiveness by Use Case
 
-Không nên đánh giá expressive power chỉ qua số lượng syntax construct.
+Expressive power should not be judged solely by counting syntax constructs.
 
 ### 16.1. Coverage of domain tasks
 
->Liệt kê các tác vụ quan trọng và kiểm tra DSL có mô tả được trực tiếp không.
+>List important tasks and check whether the DSL can describe them directly.
 
 ### 16.2. Boilerplate
 
->Đo lượng code phụ trợ hoặc custom code cần thiết để hoàn thành use case.
+>Measure the amount of auxiliary or custom code needed to complete a use case.
 
 ### 16.3. Semantic gap
 
->Đo khoảng cách giữa thuật ngữ nghiệp vụ và construct kỹ thuật mà người dùng phải viết.
+>Measure the distance between business terminology and the technical constructs users must write.
 
 ### 16.4. Workaround frequency
 
->Nhiều workaround lặp lại có thể cho thấy DSL thiếu abstraction hoặc API phù hợp.
+>Repeated workarounds often indicate the DSL lacks a suitable abstraction or API.
 
 ### 16.5. Comprehension
 
->Đánh giá người dùng có thể giải thích ý nghĩa source, dự đoán kết quả và tìm lỗi nhanh hay không.
+>Evaluate whether users can explain source intent, predict outcomes, and locate bugs quickly.
 
 ### 16.6. Static analyzability
 
->Kiểm tra compiler có thể phát hiện lỗi trước runtime và cung cấp diagnostic có ích đến mức nào.
+>Check how effectively the compiler detects errors before runtime and provides useful diagnostics.
 
 ### 16.7. Extension cost
 
->Đo chi phí thêm một use case mới: sửa grammar, compiler, runtime, plugin hay chỉ thêm declaration.
+>Measure the cost of adding a new use case: modifying grammar, compiler, runtime, plugins, or merely adding a declaration.
 
 ### 16.8. Maintenance cost
 
->Tính đến chi phí documentation, compatibility, migration, testing và support của mỗi construct mới.
+>Account for documentation, compatibility, migration, testing, and support costs for each new construct.
 
-## 17. So sánh thiết kế DSL
+## 17. Comparing DSL Designs
 
-Một ví dụ routing giúp minh họa trade-off giữa cấu hình đơn giản và logic tổng quát.
+A routing example illustrates the trade-off between simple configuration and general-purpose logic.
 
-### 17.1. Cấu hình tĩnh
+### 17.1. Static configuration
 
 ~~~text
 route "/orders" to service "order-api"
 route "/customers" to service "customer-api"
 ~~~
 
-Cách này dễ đọc và dễ phân tích, nhưng không biểu diễn được routing theo user, tenant hoặc request attribute.
+This approach is easy to read and analyze, yet cannot express routing based on user, tenant, or request attributes.
 
-### 17.2. Điều kiện miền
+### 17.2. Domain conditions
 
 ~~~text
 route request
@@ -539,7 +539,7 @@ route request
     to service "priority-queue"
 ~~~
 
-Cách này tăng khả năng biểu đạt trong phạm vi routing domain và vẫn cho compiler kiểm tra các field, type và operator.
+This approach increases expressiveness within the routing domain while still letting the compiler check fields, types, and operators.
 
 ### 17.3. Embedded general-purpose code
 
@@ -549,156 +549,156 @@ route request using {
 }
 ~~~
 
->Cách này linh hoạt hơn nhưng có thể cần quyền thực thi rộng, khó phân tích tĩnh và khó tái lập nếu custom function có side effect.
+>This approach is more flexible, yet may require broad execution privileges, is harder to analyze statically, and is harder to reproduce if the custom function has side effects.
 
-### 17.4. Lựa chọn
+### 17.4. Choosing
 
->Chọn mức biểu đạt dựa trên tần suất use case, tính ổn định của domain concept, yêu cầu kiểm tra tĩnh và khả năng vận hành. Không nên thêm general-purpose escape hatch chỉ để xử lý một trường hợp hiếm nếu nó làm tăng đáng kể rủi ro.
+>Select the expressiveness level based on use-case frequency, stability of domain concepts, static checking needs, and operability. Avoid adding a general-purpose escape hatch for a single rare case if it substantially increases risk.
 
-## 18. Chi phí của expressive power
+## 18. The Cost of Expressive Power
 
-Mỗi construct mới tạo ra chi phí xuyên suốt vòng đời.
+Every new construct creates costs across the lifecycle.
 
 ### 18.1. Grammar and parser
 
->Thêm production, precedence rule, error recovery và ambiguity case.
+>Adds productions, precedence rules, error recovery, and ambiguity cases.
 
 ### 18.2. Type checker
 
->Thêm typing rule, inference, constraint và diagnostic.
+>Adds typing rules, inference, constraints, and diagnostics.
 
 ### 18.3. Runtime
 
->Thêm evaluator, state, scheduling hoặc effect handling.
+>Adds evaluators, state, scheduling, or effect handling.
 
 ### 18.4. Tooling
 
->Formatter, syntax highlighting, completion, refactoring và language server cần hiểu construct mới.
+>The formatter, syntax highlighter, completion, refactoring, and language server must understand the new construct.
 
 ### 18.5. Documentation
 
->Người dùng cần ví dụ, reference, migration guide và explanation về semantics.
+>Users need examples, references, migration guides, and semantic explanations.
 
 ### 18.6. Compatibility
 
->Construct cần được hỗ trợ qua version, deprecation và migration trong tương lai.
+>Constructs must be supported across versions, deprecations, and future migrations.
 
 ### 18.7. Test surface
 
->Mỗi syntax mới làm tăng số tổ hợp cần kiểm tra với type, scope, error và runtime.
+>Every new syntax element increases the combinations that must be tested across types, scopes, errors, and runtime behavior.
 
 ### 18.8. Cognitive load
 
->Người dùng phải học và ghi nhớ construct. Một ngôn ngữ có quá nhiều khả năng hiếm dùng có thể khó tiếp cận.
+>Users must learn and remember constructs. A language packed with rarely used features becomes harder to approach.
 
-## 19. Chiến lược kiểm soát expressive power
+## 19. Strategies for Controlling Expressive Power
 
-Nhóm thiết kế có thể dùng một số nguyên tắc để giữ DSL tập trung.
+Design teams can apply several principles to keep a DSL focused.
 
 ### 19.1. Domain-first
 
->Bắt đầu từ tác vụ và thuật ngữ miền, không bắt đầu bằng việc sao chép feature của một general-purpose language.
+>Start from domain tasks and terminology rather than copying features from a general-purpose language.
 
 ### 19.2. Small core
 
->Giữ core language nhỏ, nhất quán và có semantics ổn định.
+>Keep the core language small, consistent, and semantically stable.
 
 ### 19.3. Composition over special cases
 
->Ưu tiên construct nhỏ có thể kết hợp thay vì thêm một syntax riêng cho từng use case.
+>Prefer small composable constructs over adding dedicated syntax for every use case.
 
 ### 19.4. Explicit extension points
 
->Cho phép mở rộng qua function, adapter hoặc plugin có contract rõ.
+>Allow extension through functions, adapters, or plugins with clear contracts.
 
 ### 19.5. Safe defaults
 
->Giới hạn resource, side effect và permission theo mặc định; người dùng phải khai báo rõ khi cần quyền mạnh hơn.
+>Limit resources, side effects, and permissions by default; users must explicitly declare when broader privileges are needed.
 
 ### 19.6. Canonical form
 
->Formatter hoặc compiler normalize các cách viết tương đương về một canonical representation.
+>Have the formatter or compiler normalize equivalent forms to a single canonical representation.
 
 ### 19.7. Measure before expanding
 
->Thu thập use case, workaround và feedback trước khi thêm construct mới.
+>Collect use cases, workarounds, and feedback before introducing new constructs.
 
 ### 19.8. Deprecate carefully
 
->Khi loại construct, cung cấp migration path và thời gian hỗ trợ hợp lý.
+>When retiring constructs, provide a migration path and a reasonable support window.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-### 20.1. Đồng nhất expressive power với số lượng keyword
+### 20.1. Equating expressive power with keyword count
 
->Nhiều keyword không nhất thiết giúp mô tả miền tốt hơn. Composition và type model có thể tạo sức biểu đạt lớn hơn với grammar nhỏ.
+>More keywords do not necessarily model the domain better. Composition and a strong type model can yield greater expressive power with a smaller grammar.
 
-### 20.2. Biến DSL thành general-purpose language
+### 20.2. Turning the DSL into a general-purpose language
 
->Thêm loop, function, class, reflection và arbitrary code có thể làm mất lợi ích domain-specific nếu không có mục tiêu rõ.
+>Adding loops, functions, classes, reflection, and arbitrary code can erode domain-specific advantages if done without clear goals.
 
-### 20.3. Syntax ngắn nhưng semantics ẩn
+### 20.3. Concise syntax with hidden semantics
 
->Viết ít ký tự không đồng nghĩa dễ hiểu. Hidden default và implicit side effect làm tăng chi phí debug.
+>Writing fewer characters does not mean easier comprehension. Hidden defaults and implicit side effects raise debugging costs.
 
-### 20.4. Thiếu type hoặc domain concept
+### 20.4. Missing domain types or concepts
 
->Dùng primitive cho mọi thứ khiến người dùng phải tự nhớ đơn vị, range và meaning.
+>Using primitives for everything forces users to remember units, ranges, and meanings on their own.
 
-### 20.5. Abstraction quá tổng quát
+### 20.5. Overly generic abstractions
 
->Template hoặc inheritance sâu có thể che giấu giá trị cuối và làm khó truy vết.
+>Deep templates or inheritance can obscure final values and impede traceability.
 
-### 20.6. Extension không có sandbox
+### 20.6. Unsandboxed extensions
 
->Plugin hoặc embedded code tùy ý có thể phá resource boundary và security model.
+>Arbitrary plugins or embedded code can break resource boundaries and the security model.
 
-### 20.7. Không tính chi phí tooling
+### 20.7. Ignoring tooling costs
 
->Syntax mới nhưng không có formatter, completion và diagnostic tốt sẽ làm trải nghiệm kém.
+>New syntax without a formatter, completion, and good diagnostics yields a poor user experience.
 
-### 20.8. Không có canonical style
+### 20.8. Lacking a canonical style
 
->Nhiều cách viết tương đương làm source khó review, diff và search.
+>Multiple equivalent ways to write code make source hard to review, diff, and search.
 
-### 20.9. Không đo use case thực tế
+### 20.9. Not measuring real use cases
 
->Thiết kế dựa trên giả định có thể tạo construct ít dùng nhưng đắt để duy trì.
+>Designing on assumptions can produce constructs that are rarely used yet expensive to maintain.
 
-## 21. Quy trình đánh giá một đề xuất mở rộng DSL
+## 21. Process for Evaluating a DSL Extension Proposal
 
-1. **Mô tả use case.** Xác định ai cần khả năng mới và vấn đề hiện tại.
-2. **Đo workaround.** Thu thập source hoặc custom code đang được dùng để giải quyết vấn đề.
-3. **Xác định domain concept.** Tìm abstraction phản ánh ý nghĩa miền thay vì chi tiết implementation.
-4. **So sánh phương án.** Syntax mới, composition từ construct hiện có, library function hoặc plugin.
-5. **Đánh giá expressive gain.** Use case nào được giải quyết và boilerplate giảm bao nhiêu?
-6. **Đánh giá complexity cost.** Grammar, type system, runtime, tooling, docs và compatibility cần thay đổi gì?
-7. **Kiểm tra static analysis.** Compiler còn có thể kiểm tra type, constraint, dependency và termination đến đâu?
-8. **Đánh giá security.** Quyền và resource mới được cấp có làm tăng attack surface không?
-9. **Thiết kế canonical form.** Xác định formatter và normalization.
-10. **Thử nghiệm với người dùng miền.** Đánh giá readability, learnability và khả năng giải thích.
-11. **Định nghĩa version policy.** Xác định feature gate, stability và migration nếu cần.
-12. **Quyết định.** Chấp nhận, thử nghiệm, trì hoãn hoặc từ chối dựa trên giá trị và chi phí vòng đời.
+1. **Describe the use case.** Identify who needs the new capability and what the current problem is.
+2. **Measure workarounds.** Collect source code or custom code currently used to work around the gap.
+3. **Identify domain concepts.** Look for abstractions reflecting domain meaning rather than implementation details.
+4. **Compare options.** New syntax, composition of existing constructs, library functions, or plugins.
+5. **Assess expressive gain.** Which use cases are solved, and how much boilerplate is eliminated?
+6. **Assess complexity cost.** What changes are required in grammar, type system, runtime, tooling, docs, and compatibility?
+7. **Check static analysis.** To what extent can the compiler still verify types, constraints, dependencies, and termination?
+8. **Evaluate security.** Do the newly granted permissions and resources expand the attack surface?
+9. **Design the canonical form.** Define formatter rules and normalization.
+10. **Test with domain users.** Evaluate readability, learnability, and explainability.
+11. **Define the version policy.** Determine feature gates, stability level, and migration if needed.
+12. **Decide.** Accept, experiment, defer, or reject based on value and lifecycle cost.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Khả năng biểu đạt của DSL là gì?
-2. Phân biệt syntactic, semantic, data, control-flow và temporal expressiveness.
-3. Vì sao expressive power không phải mục tiêu tối đa hóa vô điều kiện?
-4. DSL hẹp, DSL rộng và general-purpose escape hatch có trade-off gì?
-5. Turing completeness ảnh hưởng termination, security và static analysis ra sao?
-6. Declarative và imperative expressiveness khác nhau thế nào?
-7. Orthogonality và composability giúp ngôn ngữ dễ học ra sao?
-8. Type system có thể tăng expressive power bằng domain type, union, generic và refinement như thế nào?
-9. Function composition và pipeline hỗ trợ reuse ra sao?
-10. Control flow, parallelism và event construct cần semantics nào?
-11. Inheritance, template và composition có ưu nhược điểm gì?
-12. Plugin và custom syntax ảnh hưởng portability và parser stability thế nào?
-13. Expressive power có thể làm giảm khả năng phân tích tĩnh ra sao?
-14. Những rủi ro security nào xuất hiện khi DSL cho phép arbitrary code?
-15. Expressiveness ảnh hưởng compile-time và runtime performance thế nào?
-16. Làm thế nào đánh giá readability, learnability và semantic gap?
-17. Những chi phí vòng đời nào phát sinh khi thêm một construct?
-18. Vì sao nên có small core và canonical form?
-19. Hãy so sánh ba cách biểu diễn một policy routing: cấu hình tĩnh, điều kiện miền và embedded code.
-20. Hãy xây dựng tiêu chí quyết định có nên thêm một construct mới vào DSL đang được nhiều team sử dụng.
+1. What is expressive power in a DSL?
+2. Distinguish between syntactic, semantic, data, control-flow, and temporal expressiveness.
+3. Why is maximizing expressive power unconditionally not a good goal?
+4. What are the trade-offs among narrow DSLs, broad DSLs, and general-purpose escape hatches?
+5. How does Turing completeness affect termination, security, and static analysis?
+6. How do declarative and imperative expressiveness differ?
+7. How do orthogonality and composability make a language easier to learn?
+8. How can a type system increase expressive power via domain types, unions, generics, and refinements?
+9. How do function composition and pipelines support reuse?
+10. What semantics do control-flow, parallelism, and event constructs require?
+11. What are the pros and cons of inheritance, templates, and composition?
+12. How do plugins and custom syntax affect portability and parser stability?
+13. How can expressive power reduce static analyzability?
+14. What security risks arise when a DSL allows arbitrary code?
+15. How does expressiveness affect compile-time and runtime performance?
+16. How can you evaluate readability, learnability, and the semantic gap?
+17. What lifecycle costs arise when adding a construct?
+18. Why is it beneficial to maintain a small core and a canonical form?
+19. Compare three ways to express a routing policy: static configuration, domain conditions, and embedded code.
+20. Formulate decision criteria for whether to add a new construct to a DSL used by multiple teams.

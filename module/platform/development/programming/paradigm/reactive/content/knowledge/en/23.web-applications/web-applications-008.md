@@ -1,59 +1,59 @@
-# Áp lực ngược qua ranh giới HTTP và giới hạn của giao thức
+# Backpressure Across the HTTP Boundary and Protocol Limits
 
-Trong **REACTIVE_PROGRAMMING**, `Mono` và `Flux` truyền dữ liệu bất đồng bộ qua hợp đồng `Publisher–Subscriber`. Subscriber có thể yêu cầu số phần tử bằng `request(n)`, nhờ đó upstream điều tiết lượng dữ liệu được phát. Khi pipeline đi qua một ứng dụng web, dữ liệu còn phải đi qua HTTP server/client, socket, TCP hoặc QUIC, proxy và các bộ đệm của hệ điều hành.
+In **REACTIVE_PROGRAMMING**, `Mono` and `Flux` transmit data asynchronously through the `Publisher–Subscriber` contract. A Subscriber can request a number of elements via `request(n)`, enabling upstream to regulate how much data is emitted. When a pipeline crosses a web application, data must also pass through the HTTP server/client, sockets, TCP or QUIC, proxies, and operating system buffers.
 
-Điểm quan trọng là **HTTP không truyền trực tiếp tín hiệu Reactive Streams `request(n)` qua mạng**. Các tầng mạng có cơ chế flow control riêng, thường tính theo byte hoặc cửa sổ truyền tải. Spring WebFlux và Reactor Netty có thể phối hợp demand của Publisher với khả năng đọc/ghi của transport, nhưng các buffer ở client, server, proxy và kernel khiến backpressure không phải lúc nào cũng lan truyền nguyên vẹn từ consumer cuối đến producer từ xa.
+The critical point is that **HTTP does not directly transmit Reactive Streams `request(n)` signals over the network**. Network layers have their own flow-control mechanisms, usually measured in bytes or transport windows. Spring WebFlux and Reactor Netty can coordinate a Publisher's demand with transport read/write readiness, but buffers in clients, servers, proxies, and the kernel prevent backpressure from always propagating intact from the end consumer to the remote producer.
 
-## 1. Hai lớp điều tiết khác nhau
+## 1. Two Different Regulation Layers
 
-Reactive Streams và HTTP flow control cùng giúp tránh gửi dữ liệu vượt quá khả năng tiếp nhận, nhưng hoạt động ở các lớp khác nhau:
+Reactive Streams and HTTP flow control both help prevent sending data faster than the receiver can accept, yet they operate at different layers:
 
-| Cơ chế | Đơn vị điều tiết | Phạm vi | Tín hiệu chính |
+| Mechanism | Unit of Regulation | Scope | Primary Signals |
 |---|---|---|---|
-| Reactive Streams backpressure | Phần tử (`onNext`) | Giữa Publisher và Subscriber trong một pipeline | `Subscription.request(n)` và `cancel()` |
-| TCP flow control | Byte | Giữa hai đầu TCP | Receive window và ACK |
-| HTTP/2 flow control | Byte trong từng stream và connection | Các stream HTTP/2 trên một connection | WINDOW_UPDATE và kích thước cửa sổ |
-| HTTP/3 flow control | Byte trong stream và connection QUIC | Các stream QUIC | MAX_DATA và MAX_STREAM_DATA |
-| Application rate limit | Request hoặc thao tác trong một khoảng thời gian | API hoặc nghiệp vụ | Token bucket, quota, 429/Retry-After |
+| Reactive Streams backpressure | Elements (`onNext`) | Between Publisher and Subscriber in a pipeline | `Subscription.request(n)` and `cancel()` |
+| TCP flow control | Bytes | Between two TCP endpoints | Receive window and ACK |
+| HTTP/2 flow control | Bytes per stream and connection | HTTP/2 streams on a connection | WINDOW_UPDATE and window sizes |
+| HTTP/3 flow control | Bytes per QUIC stream and connection | QUIC streams | MAX_DATA and MAX_STREAM_DATA |
+| Application rate limit | Requests or operations per time interval | API or business domain | Token bucket, quota, 429/Retry-After |
 
-Ví dụ, một Subscriber gọi `request(10)` có nghĩa nó sẵn sàng nhận tối đa mười phần tử tiếp theo theo hợp đồng Reactive Streams. Điều này không tương đương với việc mở một cửa sổ mạng đủ chứa mười message. Mỗi message có thể có kích thước khác nhau; transport thường kiểm soát byte chứ không hiểu ý nghĩa của một đối tượng Java.
+For instance, a Subscriber calling `request(10)` means it is ready to receive at most ten more elements under the Reactive Streams contract. This is not equivalent to opening a network window large enough for ten messages. Each message can vary in size; transport typically controls bytes and does not understand the semantics of a Java object.
 
-Ngược lại, TCP receive window còn chỗ không có nghĩa Subscriber đã yêu cầu thêm phần tử. Socket có thể nhận và giữ byte trong buffer trong khi ứng dụng chưa giải mã hoặc chưa tiêu thụ chúng.
+Conversely, available space in a TCP receive window does not mean the Subscriber has requested more elements. A socket may receive and hold bytes in a buffer while the application has not yet decoded or consumed them.
 
-## 2. HTTP không có trường request(n) của Reactive Streams
+## 2. HTTP Has No Reactive Streams request(n) Field
 
-Trong cùng một tiến trình Java, một `Flux<T>` có thể truyền demand ngược qua các operator đến nguồn. Khi đi qua HTTP, request và response được biểu diễn bằng message, header và body theo giao thức HTTP. Không có header chuẩn nào tương đương với `Subscription.request(64)` cho từng phần tử của một response thông thường.
+Within a single Java process, a `Flux<T>` can propagate demand backward through operators to the source. When crossing HTTP, requests and responses are expressed as messages, headers, and bodies according to the HTTP protocol. There is no standard header equivalent to `Subscription.request(64)` for individual elements of a typical response.
 
-Vì vậy, không nên suy luận rằng:
+Therefore, do not infer that:
 
-- Client gọi `request(1)` thì server từ xa chắc chắn chỉ tạo một bản ghi.
-- `limitRate(32)` ở một phía sẽ buộc producer ở phía kia chỉ phát 32 phần tử mỗi lần.
-- TCP window đầy thì ứng dụng server chắc chắn biết Subscriber Java đang thiếu demand.
-- HTTP chunked transfer tự cung cấp backpressure ở mức phần tử.
+- A client calling `request(1)` guarantees the remote server produces only one record.
+- `limitRate(32)` on one side forces the producer on the other side to emit only 32 elements at a time.
+- A full TCP window guarantees the server application knows the Java Subscriber lacks demand.
+- HTTP chunked transfer automatically provides element-level backpressure.
 
-Framework và connector có thể chuyển trạng thái demand thành việc tạm dừng đọc socket, điều chỉnh việc ghi hoặc hủy request. Đây là sự phối hợp giữa nhiều tầng implementation, không phải một tín hiệu `request(n)` được gửi nguyên dạng qua HTTP.
+Frameworks and connectors can translate demand state into pausing socket reads, throttling writes, or cancelling requests. That is coordination across multiple implementation layers, not a `request(n)` signal transmitted verbatim over HTTP.
 
-## 3. HTTP/1.1, HTTP/2 và HTTP/3 kiểm soát truyền dữ liệu ra sao?
+## 3. How Do HTTP/1.1, HTTP/2, and HTTP/3 Control Data Transfer?
 
-### HTTP/1.1 và TCP
+### HTTP/1.1 and TCP
 
-HTTP/1.1 thường dùng một kết nối TCP cho một trao đổi đang hoạt động tại một thời điểm trên connection đó, trừ các cơ chế pipelining ít được dùng. TCP điều tiết byte bằng receive window. Nếu phía nhận đọc chậm, buffer TCP có thể đầy và cửa sổ nhận thu hẹp, khiến phía gửi giảm tốc hoặc chờ.
+HTTP/1.1 typically uses a TCP connection for one active exchange at a time on that connection, aside from rarely used pipelining. TCP regulates bytes with a receive window. If the receiver reads slowly, the TCP buffer can fill and the receive window shrinks, causing the sender to slow down or wait.
 
-Chunked transfer encoding chia body thành các chunk để truyền nội dung có độ dài chưa biết trước. Chunk là cách đóng khung body, không phải cơ chế demand theo từng phần tử. Ứng dụng vẫn cần tự quản lý việc giải mã, buffer và tốc độ tiêu thụ.
+Chunked transfer encoding splits a body into chunks to transmit content whose length is not known upfront. Chunks are a body-framing mechanism, not an element-level demand mechanism. The application still must manage decoding, buffering, and consumption speed itself.
 
 ### HTTP/2
 
-HTTP/2 multiplex nhiều stream trên một connection. Nó có flow control ở hai cấp: cửa sổ của từng stream và cửa sổ chung của connection. Điều này giúp một stream có thể bị điều tiết mà không nhất thiết dừng mọi stream khác trên connection.
+HTTP/2 multiplexes multiple streams over a single connection. It has flow control at two levels: per-stream windows and a connection-wide window. This allows one stream to be throttled without necessarily halting every other stream on the connection.
 
-Các cửa sổ HTTP/2 tính theo byte. Chúng không biết một phần tử `Event` trong `Flux<Event>` tương ứng bao nhiêu đối tượng nghiệp vụ; việc ánh xạ giữa frame, byte và phần tử được thực hiện ở tầng codec/application.
+HTTP/2 windows are measured in bytes. They do not know how many business objects an `Event` element in `Flux<Event>` represents; mapping between frames, bytes, and elements happens at the codec/application layer.
 
 ### HTTP/3
 
-HTTP/3 chạy trên QUIC. QUIC cung cấp flow control cho connection và từng stream, đồng thời xử lý truyền tải trên UDP. Cửa sổ vẫn kiểm soát lượng byte có thể được gửi trước khi cần cập nhật giới hạn mới; nó không thay thế demand ở cấp Publisher.
+HTTP/3 runs over QUIC. QUIC provides flow control for the connection and individual streams while handling transport over UDP. Windows still govern how many bytes can be sent before new limits must be advertised; they do not replace Publisher-level demand.
 
-## 4. Backpressure khi server phát response streaming
+## 4. Backpressure When the Server Emits Streaming Responses
 
-Spring WebFlux cho phép controller trả `Flux` để phát response theo từng phần tử, chẳng hạn NDJSON hoặc Server-Sent Events (SSE):
+Spring WebFlux allows controllers to return `Flux` to emit responses element by element, such as NDJSON or Server-Sent Events (SSE):
 
 ```java
 @RestController
@@ -74,13 +74,13 @@ class EventController {
 }
 ```
 
-`limitRate(64)` điều chỉnh cách Reactor chia nhỏ demand gửi upstream trong pipeline của server. Nó có thể giúp giới hạn lượng phần tử được yêu cầu trước từ `eventService`, tùy operator và nguồn. Nó không đặt quota 64 message cho mỗi giây và cũng không gửi một lệnh `request(64)` qua HTTP đến producer từ xa.
+`limitRate(64)` shapes how Reactor splits demand sent upstream within the server's pipeline. It can help bound how many elements are prefetched from `eventService`, depending on operators and sources. It does not set a 64-messages-per-second quota, nor does it send a `request(64)` command over HTTP to a remote producer.
 
-Khi client đọc response chậm, WebFlux/connector có thể điều phối việc ghi dựa trên khả năng ghi của channel và trạng thái subscription. Tuy nhiên, dữ liệu vẫn có thể đang nằm trong queue của operator, buffer của Netty, kernel socket buffer, reverse proxy hoặc thư viện phía client. Vì vậy, cần giới hạn buffer ở những nơi ứng dụng kiểm soát được và đo hành vi thực tế qua toàn tuyến.
+When a client reads the response slowly, WebFlux/the connector can pace writes based on channel writability and subscription state. However, data may still reside in operator queues, Netty buffers, kernel socket buffers, reverse proxies, or client libraries. Therefore, bound buffers where the application has control and measure end-to-end behavior across the full path.
 
-## 5. Backpressure khi server nhận request body streaming
+## 5. Backpressure When the Server Receives Streaming Request Bodies
 
-Với request body lớn hoặc dạng stream, tránh gom toàn bộ body vào một collection nếu nghiệp vụ có thể xử lý từng phần tử. Một endpoint nhận NDJSON có thể dùng `Flux<EventInput>`:
+For large or stream-shaped request bodies, avoid collecting the entire body into a collection if the business logic can process element by element. An endpoint receiving NDJSON can accept `Flux<EventInput>`:
 
 ```java
 @PostMapping(
@@ -95,15 +95,15 @@ Mono<Void> importEvents(@RequestBody Flux<EventInput> events) {
 }
 ```
 
-`flatMap(..., 8)` giới hạn tối đa tám Publisher con đang được xử lý đồng thời tại operator đó. `limitRate(64)` điều chỉnh demand theo từng đợt lên upstream. Nếu `store` là thao tác bất đồng bộ và tôn trọng cancellation, pipeline có thể điều tiết việc tiêu thụ body khi các tác vụ lưu trữ chậm.
+`flatMap(..., 8)` limits at most eight inner Publishers running concurrently at that operator. `limitRate(64)` shapes upstream demand in batches. If `store` is asynchronous and respects cancellation, the pipeline can throttle body consumption when storage tasks are slow.
 
-Đây là giới hạn ở tầng ứng dụng. Trước khi controller nhận `EventInput`, byte có thể đã được đọc vào socket buffer, Netty buffer hoặc codec buffer. Nếu một proxy phía trước đã nhận toàn bộ request body, demand của controller không làm proxy trả lại byte đã buffer. Hãy kiểm tra cấu hình buffering và giới hạn body ở ingress/reverse proxy khi xử lý upload lớn.
+This is an application-layer limit. Before the controller receives `EventInput`, bytes may already have been read into socket buffers, Netty buffers, or codec buffers. If an upstream proxy already buffered the entire request body, the controller's demand does not make the proxy hand back buffered bytes. Check buffering settings and body limits at ingress/reverse proxies when handling large uploads.
 
-## 6. Không gom body lớn vào bộ nhớ một cách vô tình
+## 6. Do Not Inadvertently Buffer Large Bodies in Memory
 
-Các thao tác như `collectList()`, `DataBufferUtils.join(...)` hoặc giải mã một body lớn thành một object duy nhất có thể cần giữ nhiều dữ liệu trong bộ nhớ. Chúng phù hợp khi kích thước body có giới hạn và ứng dụng thực sự cần toàn bộ nội dung cùng lúc.
+Operations such as `collectList()`, `DataBufferUtils.join(...)`, or decoding a large body into a single object may require holding large amounts of data in memory. They are suitable when body size is bounded and the application genuinely needs all content at once.
 
-Với stream lớn, ưu tiên xử lý từng phần tử hoặc từng buffer. Nếu API cần aggregate, đặt giới hạn kích thước rõ ràng. Ví dụ, Spring codec có thể cấu hình `maxInMemorySize` cho các trường hợp cần buffer để giải mã:
+For large streams, prefer element-by-element or buffer-by-buffer processing. If the API must aggregate, enforce explicit size bounds. For example, Spring codecs can configure `maxInMemorySize` for cases requiring buffered decoding:
 
 ```java
 ExchangeStrategies strategies = ExchangeStrategies.builder()
@@ -116,13 +116,13 @@ WebClient client = WebClient.builder()
     .build();
 ```
 
-Giới hạn này áp dụng cho các đường giải mã cần buffer nội dung trong codec; nó không phải giới hạn tổng byte của mọi response streaming. Với stream được giải mã và tiêu thụ từng phần tử, cần xem thêm giới hạn ở operator, queue, client và proxy.
+This limit applies to decoding paths that must buffer content in the codec; it is not a total-byte limit across all streaming responses. For streams decoded and consumed element by element, also review bounds in operators, queues, clients, and proxies.
 
-Nếu làm việc trực tiếp với `DataBuffer` pooled, cần quản lý ownership và release khi phần tử được tiêu thụ hoặc bị discard. Không được giữ buffer trong collection vô thời hạn hoặc release buffer trong khi downstream vẫn còn tham chiếu đến vùng nhớ của nó.
+When working directly with pooled `DataBuffer` instances, manage ownership and release buffers once consumed or discarded. Do not hold buffers in collections indefinitely or release a buffer while downstream still holds references to its memory.
 
-## 7. Client đọc response chậm
+## 7. Clients Reading Responses Slowly
 
-Một client WebClient có thể tiêu thụ response dưới dạng `Flux` và điều chỉnh demand ở phía ứng dụng:
+A WebClient consumer can read a response as a `Flux` and shape demand on the application side:
 
 ```java
 Flux<EventView> events = webClient.get()
@@ -133,19 +133,19 @@ Flux<EventView> events = webClient.get()
     .limitRate(32);
 ```
 
-`limitRate(32)` ảnh hưởng đến demand mà pipeline Reactor phía client truyền lên decoder/source. Nó không đảm bảo server từ xa biết con số 32 hoặc dừng tạo event ngay lập tức. Nếu client ngừng đọc, transport flow control có thể làm chậm việc truyền byte; các buffer ở server, proxy và mạng vẫn có thể chứa dữ liệu đã được gửi trước đó.
+`limitRate(32)` affects the demand the client-side Reactor pipeline sends to the decoder/source. It does not guarantee the remote server knows the number 32 or immediately stops creating events. If the client stops reading, transport flow control can slow byte delivery; buffers in the server, proxies, and network can still hold previously sent data.
 
-Nếu consumer không còn cần response, hãy hủy subscription. Ví dụ, `take(100)` hoàn tất sau 100 phần tử và yêu cầu hủy upstream:
+If the consumer no longer needs the response, cancel the subscription. For example, `take(100)` completes after 100 elements and requests upstream cancellation:
 
 ```java
 Flux<EventView> firstHundred = events.take(100);
 ```
 
-Cancellation có thể khiến client đóng hoặc ngừng đọc response. Server có thể nhận biết peer đóng kết nối hoặc stream bị reset và dừng công việc tương ứng, nhưng thời điểm nhận biết phụ thuộc transport, proxy và cách server xử lý disconnect.
+Cancellation can cause the client to close or stop reading the response. The server may detect peer closure or stream reset and halt corresponding work, though detection timing depends on transport, proxies, and how the server handles disconnects.
 
-## 8. Buffer ở proxy và gateway có thể làm thay đổi hành vi
+## 8. Buffers in Proxies and Gateways Can Alter Behavior
 
-Một tuyến HTTP thường không chỉ có hai đầu:
+An HTTP path usually involves more than two endpoints:
 
 ```text
 Producer
@@ -166,41 +166,41 @@ HTTP client / decoder
 Reactive Subscriber
 ```
 
-Mỗi tầng có thể đọc trước và buffer dữ liệu. Một reverse proxy có thể buffer request body trước khi chuyển đến upstream, hoặc buffer response trước khi gửi đến client. Khi đó, client chậm không nhất thiết làm producer ứng dụng chậm ngay; proxy có thể tiếp tục nhận và giữ dữ liệu cho đến khi buffer đạt giới hạn.
+Each layer can read ahead and buffer data. A reverse proxy may buffer the request body before forwarding upstream, or buffer the response before sending to the client. In that case, a slow client does not necessarily slow down the application producer right away; the proxy may keep accepting and holding data until its buffer fills.
 
-Với response streaming, cần kiểm tra tính năng response buffering của proxy và cấu hình tương ứng. Với upload, cần kiểm tra request buffering, giới hạn body, timeout và dung lượng tạm. Tên cấu hình cụ thể tùy sản phẩm ingress/gateway đang dùng; không nên giả định WebFlux có thể điều khiển queue của proxy.
+For streaming responses, inspect the proxy's response-buffering features and configure them accordingly. For uploads, inspect request buffering, body limits, timeouts, and temporary disk/memory capacity. Exact configuration names depend on the ingress/gateway product in use; do not assume WebFlux can control proxy queues.
 
-Nếu cần streaming thực sự, hãy xác minh dữ liệu được chuyển tiếp theo từng phần tử hoặc chunk và proxy không gom toàn bộ body trước khi chuyển tiếp. Kiểm thử trực tiếp qua tuyến production-like, không chỉ gọi controller trong unit test.
+If true streaming is required, verify that data is forwarded element by element or chunk by chunk and that proxies do not gather the entire body before forwarding. Test directly across a production-like path rather than only invoking controllers in unit tests.
 
-## 9. HTTP streaming không đồng nghĩa mọi giao thức đều có cùng flow control
+## 9. HTTP Streaming Does Not Mean Every Protocol Shares the Same Flow Control
 
-Một số kiểu truyền dữ liệu phổ biến có đặc tính khác nhau:
+Several common transport styles have distinct characteristics:
 
-| Kiểu truyền | Cách đóng khung dữ liệu | Điều tiết và giới hạn |
+| Transport Style | Data Framing | Regulation and Limits |
 |---|---|---|
-| HTTP response thông thường | Một response body | TCP/HTTP transport flow control; không có demand theo phần tử ở wire |
-| NDJSON | Mỗi dòng là một JSON document | Framing ở tầng ứng dụng; flow control vẫn do transport và buffer đảm nhiệm |
-| Server-Sent Events | Các event text theo định dạng SSE | Streaming một chiều server-to-client; không có `request(n)` trong SSE |
-| WebSocket | Message hai chiều trên connection | Transport flow control; cần quy tắc ACK/credit ở tầng ứng dụng nếu muốn giới hạn message theo nghiệp vụ |
-| gRPC streaming | Message gRPC trên HTTP/2 | Có cơ chế flow control ở gRPC và HTTP/2; API gRPC có thể cho ứng dụng điều khiển nhận message |
+| Standard HTTP response | Single response body | TCP/HTTP transport flow control; no per-element demand on the wire |
+| NDJSON | One JSON document per line | Application-layer framing; flow control still handled by transport and buffers |
+| Server-Sent Events | Text events in SSE format | Unidirectional server-to-client streaming; no `request(n)` in SSE |
+| WebSocket | Bidirectional messages over connection | Transport flow control; requires app-level ACK/credit rules to bound business messages |
+| gRPC streaming | gRPC messages over HTTP/2 | Flow control in gRPC and HTTP/2; gRPC APIs can let applications control message receipt |
 
-NDJSON và SSE giúp ứng dụng chia body thành đơn vị có thể xử lý dần. Chúng không tự định nghĩa demand theo phần tử. WebSocket cũng không tự biết consumer đã xử lý xong một message hay chưa; nếu nghiệp vụ cần giới hạn số message outstanding, hai phía có thể phải thiết kế acknowledgement hoặc credit protocol.
+NDJSON and SSE help applications split a body into incrementally processable units. They do not themselves define element-level demand. WebSocket also does not automatically know whether a consumer has finished processing a message; if the business logic must bound outstanding messages, both sides may need an acknowledgment or credit protocol.
 
-gRPC có flow control cho streaming RPC và cung cấp API để quản lý việc nhận message. Đây là semantics của gRPC được xây dựng trên HTTP/2, không phải HTTP response thông thường tự có `Subscription.request(n)`.
+gRPC provides flow control for streaming RPCs and exposes APIs to manage message receipt. Those are gRPC semantics built atop HTTP/2, not a standard HTTP response having `Subscription.request(n)` natively.
 
-## 10. Kết hợp backpressure với giới hạn tải ứng dụng
+## 10. Combining Backpressure with Application Load Limits
 
-Backpressure không thay thế các giới hạn bảo vệ dịch vụ. Một endpoint nên kết hợp nhiều cơ chế tùy yêu cầu:
+Backpressure does not replace service-protection limits. An endpoint should combine multiple mechanisms as required:
 
-- **Demand/prefetch:** điều chỉnh lượng phần tử được yêu cầu trước giữa các Publisher trong cùng tiến trình.
-- **Concurrency:** giới hạn số thao tác downstream đang hoạt động, chẳng hạn `flatMap(mapper, 8)`.
-- **Buffer hữu hạn:** hấp thụ burst ngắn, có chính sách overflow rõ ràng.
-- **Rate limit:** giới hạn số request theo giây hoặc theo cửa sổ thời gian.
-- **Admission control:** từ chối sớm khi hệ thống đã đạt ngưỡng công việc đang xử lý.
-- **Timeout/deadline:** giới hạn thời gian chờ và tránh giữ tài nguyên vô hạn.
-- **Quota ở gateway:** bảo vệ dịch vụ trước lượng request đến từ nhiều client.
+- **Demand/prefetch:** regulates how many elements are requested ahead between Publishers in the same process.
+- **Concurrency:** limits active downstream operations, such as `flatMap(mapper, 8)`.
+- **Bounded buffers:** absorb short bursts with explicit overflow policies.
+- **Rate limits:** limit requests per second or per time window.
+- **Admission control:** reject early once the system reaches its in-flight work threshold.
+- **Timeouts/deadlines:** bound wait times and avoid holding resources indefinitely.
+- **Gateway quotas:** protect services against request volume from multiple clients.
 
-Ví dụ, một endpoint có thể giới hạn concurrency và timeout cho thao tác lưu:
+For example, an endpoint can bound concurrency and timeouts for storage operations:
 
 ```java
 Mono<Void> importEvents(Flux<EventInput> events) {
@@ -215,25 +215,25 @@ Mono<Void> importEvents(Flux<EventInput> events) {
 }
 ```
 
-Tối đa tám thao tác lưu đang hoạt động tại operator này; mỗi inner Publisher có prefetch 1. Timeout giới hạn thời gian của từng thao tác lưu. Đây không phải rate limit theo giây và cũng không đặt giới hạn tổng số byte mà proxy có thể buffer.
+At most eight store operations are active at this operator; each inner Publisher has prefetch 1. Timeout bounds the duration of each store operation. This is neither a requests-per-second rate limit nor a cap on total bytes a proxy may buffer.
 
-Nếu server đã quá tải, có thể trả `429 Too Many Requests` khi giới hạn theo client/quota hoặc `503 Service Unavailable` khi năng lực phục vụ tạm thời không còn. Nếu có thể, cung cấp `Retry-After` để client biết thời điểm phù hợp để thử lại. Không nên retry tức thì mọi lỗi 429/503 vì nhiều client có thể đồng loạt tạo thêm tải.
+If the server is overloaded, it can return `429 Too Many Requests` for per-client/quota limits or `503 Service Unavailable` when capacity is temporarily exhausted. When possible, include `Retry-After` so clients know when to retry appropriately. Avoid immediately retrying every 429/503 error, as many clients retrying together can amplify load.
 
-## 11. Cancellation, timeout và disconnect
+## 11. Cancellation, Timeout, and Disconnect
 
-Ba tình huống này có quan hệ nhưng không đồng nhất:
+These three conditions are related but not identical:
 
-- **Cancellation:** Subscriber trong tiến trình yêu cầu hủy subscription. Đây là tín hiệu trong hợp đồng Reactive Streams.
-- **Timeout:** một operator hoặc tầng transport kết thúc thao tác vì quá thời hạn; thường dẫn đến cancellation upstream và tín hiệu lỗi timeout downstream.
-- **Client disconnect:** kết nối hoặc stream mạng bị đóng/reset. Server framework phát hiện sự kiện này rồi hủy hoặc dừng việc ghi response theo khả năng implementation.
+- **Cancellation:** an in-process Subscriber requests cancelling its subscription. This is a signal in the Reactive Streams contract.
+- **Timeout:** an operator or transport layer terminates an operation for exceeding a deadline; typically triggers upstream cancellation and a downstream timeout error signal.
+- **Client disconnect:** the network connection or stream is closed/reset. The server framework detects the event and cancels or stops response writing as supported by its implementation.
 
-Khi server nhận disconnect, công việc đang chạy cần có khả năng dừng hoặc giải phóng tài nguyên. Nếu pipeline đã khởi chạy một tác vụ không thể cancel, nó có thể tiếp tục chạy dù client không còn chờ kết quả. Vì vậy, các thao tác downstream nên tôn trọng cancellation, đặt timeout và quản lý resource bằng `usingWhen` hoặc cơ chế tương đương.
+When the server receives a disconnect, active work must be able to stop or release resources. If the pipeline launched a non-cancelable task, it may continue running even though the client is no longer awaiting the result. Therefore, downstream operations should respect cancellation, set timeouts, and manage resources with `usingWhen` or equivalent mechanisms.
 
-Không nên giả định mọi side effect đã bắt đầu đều có thể hoàn tác khi client ngắt kết nối. Một giao dịch database có thể đã commit trước khi server phát response. Với thao tác ghi, hãy thiết kế idempotency và trạng thái giao dịch rõ ràng để client không tạo dữ liệu trùng khi thử lại.
+Do not assume every initiated side effect is undone when the client disconnects. A database transaction may already have committed before the server began emitting the response. For writes, design idempotency and explicit transaction states so clients do not create duplicate data on retry.
 
-## 12. Kiểm thử demand ở cấp Publisher và hành vi HTTP thực tế
+## 12. Testing Publisher-Level Demand vs. Real HTTP Behavior
 
-Một unit test với `StepVerifier` có thể chứng minh service Publisher tôn trọng demand:
+A unit test with `StepVerifier` can verify that a service Publisher honors demand:
 
 ```java
 StepVerifier.create(eventService.stream(), 0)
@@ -246,9 +246,9 @@ StepVerifier.create(eventService.stream(), 0)
     .verify();
 ```
 
-Test này kiểm tra Publisher trong JVM. Nó không chứng minh proxy, TCP hoặc HTTP client đã truyền flow control theo đúng cùng nhịp.
+This test verifies the Publisher inside the JVM. It does not prove proxies, TCP, or HTTP clients propagate flow control at the exact same pace.
 
-Với endpoint HTTP, có thể dùng `WebTestClient` để xác minh response streaming và tiêu thụ body theo từng phần tử:
+For HTTP endpoints, `WebTestClient` can verify streaming responses and consume the body element by element:
 
 ```java
 FluxExchangeResult<EventView> result = webTestClient.get()
@@ -266,50 +266,50 @@ StepVerifier.create(result.getResponseBody(), 0)
     .verify();
 ```
 
-Test này xác minh response body được giải mã thành Publisher và subscriber test có thể yêu cầu/cancel theo bước. Tuy nhiên, `WebTestClient` có thể dùng connector và server trong cùng môi trường test; nó không tự đại diện cho toàn tuyến production có reverse proxy, TLS termination và network buffer.
+This test verifies that the response body is decoded into a Publisher and the test subscriber can request and cancel step by step. However, `WebTestClient` may use a connector and server within the same test environment; it does not automatically represent a full production path with reverse proxies, TLS termination, and network buffers.
 
-Để kiểm chứng hành vi qua ranh giới thật, nên có integration test với server chạy trên socket, client đọc chậm có kiểm soát và proxy giống môi trường triển khai. Quan sát thời gian phát, số byte, queue, cancellation và lượng dữ liệu đã buffer. Với HTTP/2, cần test đúng protocol nếu ứng dụng phụ thuộc multiplexing hoặc flow-control window.
+To validate behavior across real boundaries, run integration tests with a socket-listening server, a controlled slow client, and a proxy matching the deployment environment. Observe emission timing, byte counts, queues, cancellation, and buffered data volume. With HTTP/2, test over the actual protocol if the application relies on multiplexing or flow-control windows.
 
-## 13. Các chỉ số cần theo dõi
+## 13. Metrics to Monitor
 
-Để biết backpressure có đang giúp hệ thống hay dữ liệu chỉ chuyển sang một buffer khác, hãy theo dõi:
+To tell whether backpressure is protecting the system or merely shifting data into another buffer, monitor:
 
-1. Tốc độ phần tử được tạo, nhận, xử lý và phát ra downstream.
-2. Demand, prefetch và concurrency tại các ranh giới operator quan trọng.
-3. Queue depth và số phần tử bị drop/overflow.
-4. Active connection, pending acquire và số stream HTTP đang mở.
-5. Số byte đọc/ghi, thời gian response body và thời gian chờ socket.
-6. Buffer của proxy/gateway nếu sản phẩm cung cấp metrics.
-7. Số request bị 429/503, timeout, disconnect và retry.
-8. Heap, direct memory, DataBuffer ownership và garbage collection.
+1. Rates of elements produced, received, processed, and emitted downstream.
+2. Demand, prefetch, and concurrency at key operator boundaries.
+3. Queue depths and dropped/overflowed element counts.
+4. Active connections, pending acquires, and open HTTP streams.
+5. Bytes read/written, response body duration, and socket wait time.
+6. Proxy/gateway buffer usage if the product exposes metrics.
+7. Counts of 429/503 responses, timeouts, disconnects, and retries.
+8. Heap, direct memory, DataBuffer ownership, and garbage collection.
 
-Nếu queue trong JVM nhỏ nhưng proxy buffer tăng, áp lực đã chuyển ra khỏi ứng dụng. Nếu pending connection tăng trong khi demand downstream thấp, connection có thể đang bị giữ bởi response body chưa tiêu thụ. Nếu byte đã được gửi nhanh nhưng consumer xử lý chậm, cần kiểm tra buffer phía client và chính sách tiêu thụ.
+If JVM queues stay small while proxy buffers grow, pressure has simply moved outside the application. If pending connections grow while downstream demand is low, connections may be held open by unconsumed response bodies. If bytes are sent rapidly while consumers process slowly, inspect client-side buffering and consumption policies.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 |---|---|
-| `request(n)` được gửi qua HTTP như một header | Reactive Streams demand là tín hiệu trong tiến trình; HTTP không có header chuẩn tương ứng |
-| TCP window tương đương demand theo phần tử | TCP điều tiết byte, không hiểu object hoặc message nghiệp vụ |
-| HTTP/2 WINDOW_UPDATE cho biết consumer đã xử lý message | Nó cập nhật cửa sổ byte ở tầng transport, không xác nhận xử lý nghiệp vụ |
-| `limitRate` giới hạn message/giây | Nó điều chỉnh cách yêu cầu demand theo lô trong pipeline Reactor |
-| NDJSON/SSE tự cung cấp backpressure | Chúng định dạng/framing body; flow control do transport và implementation đảm nhiệm |
-| Client cancel thì server side effect chắc chắn bị hoàn tác | Tác vụ có thể đã hoàn tất hoặc commit trước khi disconnect được nhận biết |
-| Unit test StepVerifier chứng minh toàn tuyến không buffer | Nó kiểm tra Publisher trong JVM; proxy, kernel và client cần integration test riêng |
+| `request(n)` is sent over HTTP as a header | Reactive Streams demand is an in-process signal; HTTP has no standard equivalent header |
+| TCP window equals per-element demand | TCP regulates bytes and has no awareness of business objects or messages |
+| HTTP/2 WINDOW_UPDATE indicates the consumer processed a message | It updates the transport-layer byte window, not business processing confirmation |
+| `limitRate` caps messages per second | It shapes batched demand requests inside a Reactor pipeline |
+| NDJSON/SSE inherently provide backpressure | They format/frame the body; flow control is handled by transport and implementation |
+| Client cancel guarantees server side effects are undone | Work may already have finished or committed before disconnect was detected |
+| StepVerifier unit tests prove no buffering anywhere on the path | They test Publishers in the JVM; proxies, kernel, and clients require separate integration tests |
 
-## 15. Checklist thiết kế HTTP streaming
+## 15. HTTP Streaming Design Checklist
 
-Trước khi đưa một API streaming vào vận hành, hãy trả lời:
+Before putting a streaming API into production, answer:
 
-1. Body được phát/nhận theo phần tử hay được aggregate toàn bộ?
-2. Giao thức là HTTP/1.1, HTTP/2 hay HTTP/3; có cần gRPC hoặc acknowledgement ở tầng ứng dụng không?
-3. `Flux` có được trả trực tiếp cho WebFlux hay bị subscribe/collect ở giữa pipeline?
-4. Demand và prefetch trong JVM được giới hạn ở operator nào?
-5. Có buffer ở server, client, codec, kernel, proxy hoặc gateway không?
-6. Buffer và body size có giới hạn hữu hạn không?
-7. Client chậm hoặc disconnect thì server dừng công việc và giải phóng tài nguyên ra sao?
-8. Concurrency, rate limit, timeout và admission control có phù hợp với năng lực dependency không?
-9. Request ghi có idempotent khi client retry sau timeout/disconnect không?
-10. Test có tách biệt unit test Publisher với integration test transport/proxy không?
+1. Is the body emitted/received element by element or aggregated all at once?
+2. Is the protocol HTTP/1.1, HTTP/2, or HTTP/3; is gRPC or application-level acknowledgment needed?
+3. Is `Flux` returned directly to WebFlux or subscribed/collected mid-pipeline?
+4. At which operators are demand and prefetch bounded inside the JVM?
+5. Are there buffers in the server, client, codec, kernel, proxy, or gateway?
+6. Do buffers and body sizes have finite limits?
+7. When clients are slow or disconnect, how does the server stop work and release resources?
+8. Do concurrency, rate limits, timeouts, and admission control match dependency capacity?
+9. Are write requests idempotent when clients retry after timeouts or disconnects?
+10. Do tests separate Publisher unit tests from transport/proxy integration tests?
 
-Reactive Streams backpressure điều tiết phần tử giữa Publisher và Subscriber trong pipeline; HTTP và transport kiểm soát truyền byte bằng cơ chế riêng. WebFlux và Reactor Netty kết nối hai lớp này bằng cách phối hợp demand, đọc/ghi channel và cancellation, nhưng buffer ở codec, socket, proxy và client vẫn có thể giữ dữ liệu. Muốn bảo vệ hệ thống qua ranh giới HTTP, hãy stream body theo phần tử, giới hạn concurrency và buffer, đặt timeout/rate limit phù hợp, xử lý disconnect và kiểm thử trên tuyến mạng gần thực tế.
+Reactive Streams backpressure regulates elements between Publishers and Subscribers within a pipeline; HTTP and transport layers control byte transmission with their own mechanisms. WebFlux and Reactor Netty bridge these two layers by coordinating demand, channel reads/writes, and cancellation, yet buffers in codecs, sockets, proxies, and clients can still retain data. To protect a system across the HTTP boundary, stream bodies element by element, bound concurrency and buffers, enforce timeouts and rate limits, handle disconnects, and test across realistic network paths.

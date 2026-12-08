@@ -1,135 +1,135 @@
-# Kiểm thử âm để phát hiện can thiệp ngoài phạm vi trong AOP
+# Negative Testing to Detect Out-of-Scope Interception in AOP
 
-## 1. Mục tiêu và cách hiểu đúng “kiểm thử âm”
+## 1. Goal and properly understanding "negative testing"
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, **AOP**), pointcut chọn những **join point** mà advice sẽ chạy. Kiểm thử thường tập trung vào đường dương tính: một phương thức nằm trong phạm vi được chọn thì advice có thực thi hay không. Nhưng thiết kế aspect chỉ đúng khi nó **không can thiệp vào những điểm ngoài phạm vi**.
+In Aspect-Oriented Programming (**AOP**), pointcuts select the **join points** where advice will execute. Testing often focuses on the positive path: when a method lies within the selected scope, does the advice execute? Yet an aspect design is only correct when it **does not intercept points outside its scope**.
 
-**Kiểm thử âm (negative testing) trong bài này** là chủ động thực thi các đường gọi mà một aspect **không được áp dụng**, rồi xác nhận không có dấu vết can thiệp tương ứng. Ví dụ, một advice đo nghiệp vụ không được chạy khi phương thức ghi metric được gọi; một retry advice không được tự động lặp tác vụ gửi thanh toán chưa có idempotency; một advice ghi log thông số không được đọc payload bí mật của phương thức nằm trong danh sách loại trừ.
+**Negative testing in this lesson** means actively exercising call paths where an aspect **must not apply**, and confirming no corresponding interception trace occurs. For example, a business-measurement advice must not run when a metric-recording method is called; a retry advice must not automatically repeat a non-idempotent payment submission; a parameter-logging advice must not read secret payloads from methods on an exclusion list.
 
-Điểm phân biệt quan trọng:
+Key distinctions:
 
-- **Điểm phải được can thiệp nhưng advice không chạy:** lỗi **thiếu độ bao phủ**, cần kiểm thử dương tính phát hiện.
-- **Điểm bị loại trừ nhưng advice vẫn chạy:** lỗi **can thiệp ngoài phạm vi**, cần kiểm thử âm phát hiện.
-- **Điểm bị loại trừ và advice không chạy vì cơ chế AOP bị tắt hoàn toàn:** chưa đủ bằng chứng; phải có kiểm soát dương tính cho thấy aspect thực sự đang hoạt động ở điểm được phép.
-- **Advice có chạy nhưng không phát log vì logger bị tắt:** không được coi là bằng chứng advice không chạy. Cần quan sát trực tiếp lời gọi advice hoặc tác động đặc trưng của nó bằng một probe tin cậy.
+- **Point requiring interception where advice does not run:** **missing coverage bug**, caught by positive testing.
+- **Excluded point where advice still runs:** **out-of-scope interception bug**, caught by negative testing.
+- **Excluded point where advice does not run because AOP is disabled completely:** insufficient evidence; a positive control must prove the aspect is actually active at permitted points.
+- **Advice runs without emitting logs because the logger is disabled:** must not count as proof that advice did not run. Directly observe advice invocations or their characteristic effects using a reliable probe.
 
-Kiểm thử âm không đồng nghĩa chỉ kiểm tra rằng kết quả trả về bình thường. Một advice không mong muốn có thể chạy rồi vẫn giữ nguyên kết quả, nhưng làm tăng chi phí, ghi lộ dữ liệu, gọi API ngoài, đổi transaction context hoặc tạo telemetry thừa.
+Negative testing does not mean merely checking that return values look normal. Unintended advice can run and preserve the return value while inflating cost, leaking data in logs, calling external APIs, altering transaction context, or generating spurious telemetry.
 
-Sau bài này, người học có thể lập danh sách điểm được chọn và bị loại trừ, xây test oracle, kiểm thử lớp proxy/weaving theo ngữ nghĩa AOP thực tế, dùng probe và assertions đáng tin, kiểm tra tương tác nhiều aspect, cũng như thiết kế regression test chống nới pointcut ngoài ý muốn.
+After this lesson, you will be able to list included and excluded points, build test oracles, test proxy/weaving layers under real AOP semantics, use reliable probes and assertions, test multi-aspect interactions, and design regression tests against unintended pointcut widening.
 
-## 2. Xác định hai tập điểm trước khi viết test
+## 2. Defining the two sets of points before writing tests
 
-Gọi:
+Let:
 
-- **J** là tập join point có thể xuất hiện trong phạm vi công cụ AOP đang kiểm tra.
-- **R** là tập **required**: join point phải có một advice cụ thể.
-- **F** là tập **forbidden**: join point không được áp dụng advice ấy.
-- **A** là tập thực tế đã được advice áp dụng trong phép chạy kiểm thử.
+- **J** be the set of join points that can appear within the scope of the AOP tool under test.
+- **R** be the **required** set: join points that must receive a specific advice.
+- **F** be the **forbidden** set: join points that must not have that advice applied.
+- **A** be the actual set of join points where the advice applied during the test run.
 
-Hai bất biến cần kiểm tra:
+Two invariants to verify:
 
 ~~~text
 Required coverage:     R ⊆ A
 Forbidden exclusion:   F ∩ A = ∅
 ~~~
 
-Điều kiện đầu là kiểm thử dương tính; điều kiện sau là **kiểm thử âm**. Một hệ thống muốn tự tin về phạm vi cần kiểm tra **cả hai**.
+The first condition is positive testing; the second is **negative testing**. Any system seeking confidence in its scope must verify **both**.
 
-Ví dụ với một aspect ghi số liệu thời gian ở tầng nghiệp vụ:
+Example for an aspect recording business-layer timing metrics:
 
-| Join point hoặc đường gọi | Phạm vi kỳ vọng | Vì sao? |
+| Join point or call path | Expected scope | Why? |
 | --- | --- | --- |
-| Thực thi thao tác submitOrder | REQUIRED | Là ranh giới nghiệp vụ cần đo |
-| Thực thi phương thức healthCheck | FORBIDDEN | Không thuộc operation được đo |
-| Thực thi MetricsExporter.publish | FORBIDDEN | Advice có thể tự gọi exporter, gây recursion |
-| Thực thi passwordFormatter hoặc logSecret | FORBIDDEN | Có nguy cơ đọc hoặc ghi dữ liệu nhạy cảm |
-| Thực thi phương thức của một thành phần mới | REVIEW | Chưa xác định nên thêm hay loại |
-| Gọi submitOrder từ một callback mới | REVIEW/REQUIRED tùy cơ chế | Phải xác minh join point có thực sự được weaving |
+| Execution of submitOrder | REQUIRED | Business boundary to measure |
+| Execution of healthCheck | FORBIDDEN | Not part of measured operations |
+| Execution of MetricsExporter.publish | FORBIDDEN | Advice may call exporter itself, causing recursion |
+| Execution of passwordFormatter or logSecret | FORBIDDEN | Risk of reading or logging sensitive data |
+| Execution of a new component's method | REVIEW | Not yet decided whether to include or exclude |
+| Calling submitOrder from a new callback | REVIEW/REQUIRED depending on mechanism | Must verify join point is actually woven |
 
-**R và F luôn gắn với một advice cụ thể.** Một lời gọi có thể thuộc R của logging nhưng thuộc F của retry. Không nên tạo một danh sách “cấm mọi AOP” cho cả hệ thống mà không giải thích tính chất của từng aspect.
+**R and F are always tied to a specific advice.** One call may belong to R for logging yet belong to F for retry. Do not create a system-wide "forbid all AOP" list without accounting for each aspect's purpose.
 
-Các thông tin phải được chốt cho mỗi test case:
+Details to lock down for every test case:
 
-1. Loại join point: method execution, method call hay loại khác.
-2. Chữ ký/kiểu và vị trí mã chứa join point.
-3. Đối tượng thực nhận lời gọi: proxy, target, object đã được weave hay đối tượng khác.
-4. Aspect/advice nào đang được xét, thứ tự áp dụng của advice nếu có nhiều.
-5. Tín hiệu test dùng để kết luận advice chạy hoặc không chạy.
-6. Tác dụng phụ mà advice bị cấm có thể gây ra nếu chạy.
-7. Phạm vi build/runtime đã bật instrumentation và có tính đại diện cho sản phẩm.
+1. Join point kind: method execution, method call, or another kind.
+2. Signature/type and code location containing the join point.
+3. Actual receiver of the call: proxy, target, woven object, or other object.
+4. Which aspect/advice is under test, and advice ordering if multiple apply.
+5. Test signal used to determine whether advice ran or not.
+6. Side effects the forbidden advice could cause if triggered.
+7. Build/runtime scope with instrumentation enabled and representative of production.
 
-## 3. Những dạng can thiệp ngoài phạm vi thường cần phát hiện
+## 3. Common forms of out-of-scope interception to detect
 
-### 3.1. Pointcut quá rộng
+### 3.1. Overly broad pointcut
 
-Ví dụ một biểu thức chọn “mọi phương thức public trong toàn module” có thể match thêm utility, health endpoint, logger, exporter hoặc lớp mới được thêm sau khi viết pointcut.
+For example, an expression selecting "all public methods in the module" may match utilities, health endpoints, loggers, exporters, or new classes added after the pointcut was written.
 
 ~~~text
-Dự kiến:
+Intended:
   OrderService.placeOrder -> advice
-  OrderService.health     -> không advice
+  OrderService.health     -> no advice
 
-Sau khi nới pointcut:
+After widening pointcut:
   OrderService.placeOrder -> advice
-  OrderService.health     -> advice ngoài ý muốn
+  OrderService.health     -> unintended advice
 ~~~
 
-Một bài kiểm thử âm gọi health() rồi xác minh advice không chạy sẽ phát hiện sự thay đổi này, ngay cả khi kết quả health vẫn trả về bình thường.
+A negative test calling health() and asserting advice did not run catches this drift, even when health() still returns normally.
 
-### 3.2. Bỏ sót điều kiện loại trừ
+### 3.2. Missing exclusion clauses
 
-Một pointcut vừa chọn operation nghiệp vụ vừa loại trừ infrastructure có thể được mô hình hóa như:
+A pointcut that both selects business operations and excludes infrastructure can be modeled as:
 
 ~~~text
 selected = businessOperations AND NOT telemetryInternals
 ~~~
 
-Nếu điều kiện NOT bị mất trong một lần refactor, cùng một advice logging có thể chặn cả chính phương thức exporter. Kết quả thường là log storm hoặc vòng gọi lồng nhau không kết thúc.
+If the NOT clause is dropped during a refactor, the same logging advice may intercept the exporter method itself. The usual outcome is a log storm or infinite nested recursion.
 
-Kiểm thử âm nên có một case riêng cho từng nhóm loại trừ trọng yếu, thay vì kiểm tra chỉ một trường hợp bất kỳ.
+Negative testing should include dedicated cases for each critical exclusion group rather than testing just one arbitrary case.
 
-### 3.3. Sai vị trí lexical hoặc sai kiểu join point
+### 3.3. Wrong lexical location or join point kind
 
-Trong các mô hình AOP có phân biệt method-call và method-execution:
+In AOP models distinguishing method-call from method-execution:
 
-- Advice tại **call site** có thể chạy vì đoạn mã gọi được match, dù phương thức được gọi thuộc một module khác.
-- Advice tại **method execution** bám theo việc thực thi thân phương thức đã được instrument.
-- Điều kiện phạm vi như **within** thường giới hạn vùng mã chứa join point theo ngữ nghĩa của công cụ.
+- Advice at a **call site** may run because the calling code matched, even if the called method belongs to another module.
+- Advice at **method execution** follows execution of the instrumented method body.
+- Scoping clauses like **within** typically restrict the code region containing the join point per the tool's semantics.
 
-Một pointcut định giới hạn code gọi trong module A nhưng lại chọn thêm call site ở module B là lỗi ngoài phạm vi. Ngược lại, một điểm execution ở callee không nhất thiết nằm trong cùng vùng lexical với caller.
+A pointcut meant to restrict calling code to module A that also matches call sites in module B is an out-of-scope bug. Conversely, an execution point in a callee does not necessarily share the lexical region of the caller.
 
-Vì vậy, testcase phải ghi rõ kỳ vọng **không advice ở call site cụ thể** hay **không advice ở execution cụ thể**. Nếu chỉ assert kết quả cuối, rất khó biết loại điểm bị chọn sai.
+Therefore, test cases must specify expecting **no advice at a specific call site** or **no advice at a specific execution**. Asserting only final output makes it hard to tell which point kind was mismatched.
 
-### 3.4. Lời gọi lồng nhau gây advice hai lần
+### 3.4. Nested calls triggering advice twice
 
-Giả sử một lời gọi nghiệp vụ bên ngoài dẫn vào phương thức con cùng match pointcut. Nếu chính sách chỉ muốn ghi **một kết quả cuối cho operation**, advice ghi kết quả chạy ở cả cha và con có thể tạo hai sự kiện.
+Suppose an outer business call invokes a child method matching the same pointcut. If policy intends to record **one final outcome per operation**, outcome-recording advice firing on both parent and child emits two events.
 
 ~~~text
 processOrder  -> RecordFinal?
-    reserveInventory -> RecordFinal? (không mong muốn nếu đây chỉ là bước con)
+    reserveInventory -> RecordFinal? (unwanted if merely a sub-step)
 ~~~
 
-Kiểm thử âm cần xác nhận **không có sự kiện final ở join point con**, chứ không chỉ xác nhận tổng số log lớn hơn 0. Có thể vẫn có trace/span cấp con nếu đó là một aspect khác đã được phép.
+Negative tests should assert **no final event at the child join point**, rather than merely checking that total logs exceed 0. A child trace/span may still be valid if emitted by a different permitted aspect.
 
-### 3.5. Retry áp dụng vào thao tác không được lặp
+### 3.5. Retry applied to non-repeatable operations
 
-Một method gửi email, tạo thanh toán hoặc phát message có thể thuộc ngoài phạm vi của retry advice nếu chưa có idempotency. Nếu advice vô tình chạy, một lỗi tạm thời có thể khiến proceed() được gọi nhiều lần.
+A method sending email, creating a payment, or publishing a message may fall outside retry advice scope if it lacks idempotency. If advice runs unintentionally, a transient error can invoke proceed() multiple times.
 
-Kiểm thử âm phải tiêm lỗi và xác nhận **số lượt thực hiện effect** không bị nhân đôi. Không nên chỉ nhìn vào việc người gọi cuối cùng nhận exception.
+Negative tests must inject errors and confirm **the number of effect executions** is not multiplied. Do not look only at whether the caller eventually receives an exception.
 
-### 3.6. Recorder, transaction hoặc context advice chạm sai lifecycle
+### 3.6. Recorder, transaction, or context advice touching the wrong lifecycle
 
-Một aspect có thể vô tình mở transaction ở hàm chỉ đọc, giữ connection qua callback, hoặc đính correlation context vào thread pool rồi không khôi phục. Các lỗi ấy có thể xảy ra ngay cả khi giá trị trả về giống nhau.
+An aspect may accidentally open a transaction on a read-only function, hold a connection across a callback, or attach correlation context to a thread pool without restoring it. These bugs can happen even when return values match.
 
-Đối với join point nằm ngoài phạm vi, testcase nên xác minh không phát sinh transaction begin, không thay context, không mở/đóng tài nguyên và không ghi metric đáng lẽ chỉ thuộc operation được chọn.
+For out-of-scope join points, test cases should assert no transaction begin occurred, context remained unchanged, no resources were opened/closed, and no metrics reserved for selected operations were recorded.
 
-## 4. Test oracle: làm sao chứng minh “không có advice”?
+## 4. Test oracle: how do we prove "no advice ran"?
 
-**Oracle** là điều kiện mà bài test dùng để xác định pass/fail. Chứng minh một điều không xảy ra khó hơn nhìn thấy một sự kiện đã xảy ra. Vì vậy cần thiết kế chứng cứ trực tiếp.
+An **oracle** is the condition a test uses to decide pass/fail. Proving something did not happen is harder than observing an event that happened. Hence direct evidence must be engineered.
 
-### 4.1. Dùng probe ghi số lần advice vào/ra
+### 4.1. Use a probe recording advice entry/exit counts
 
-Tạo một probe độc lập ghi lại:
+Create an independent probe recording:
 
 ~~~text
 ADVICE_ENTER: operation-name
@@ -137,13 +137,13 @@ ADVICE_RETURN: operation-name
 ADVICE_THROW: operation-name
 ~~~
 
-Với điểm thuộc F, số event advice tương ứng phải **bằng 0**. Với điểm thuộc R, số event phải phù hợp với hợp đồng, thường ít nhất một hoặc chính xác một trong phép thử đơn giản.
+For points in F, corresponding advice event counts must **equal 0**. For points in R, event counts must match the contract—usually at least one or exactly one in simple checks.
 
-Nếu advice chỉ ghi vào logger trong production, trong test có thể sử dụng một recorder/fake có thể quan sát được. Recorder này phải **không bị chính pointcut đang kiểm thử intercept**.
+If advice only writes to a logger in production, tests can use an observable recorder/fake. This recorder must **not itself be intercepted by the pointcut under test**.
 
-### 4.2. Kết hợp với phép kiểm tra hành vi đích
+### 4.2. Combine with target behavior verification
 
-Một bài test tốt không chỉ assert số advice bằng 0; nó còn xác nhận đường gọi **đã thực thi thật**:
+A good test does not only assert advice count equals 0; it also confirms the call path **actually executed**:
 
 ~~~text
 invoke excludedOperation()
@@ -152,27 +152,27 @@ assert adviceInvocations == 0
 assert returnValue == expected
 ~~~
 
-Nếu targetInvocations cũng bằng 0, có thể test chưa gọi đúng đường, nên giá trị adviceInvocations bằng 0 không nói lên được điều gì.
+If targetInvocations is also 0, the test may have missed the real call path, rendering adviceInvocations == 0 meaningless.
 
-Với một operation không có side effect, có thể dùng spy/counting stub để chứng minh target được gọi đúng một lần. Với effect nhạy cảm, cần kiểm tra trạng thái tài nguyên thực và số lần gửi thông điệp/đòi tiền bằng stub hoặc sandbox phù hợp.
+For side-effect-free operations, use a spy/counting stub to prove the target ran once. For sensitive effects, inspect real resource state and message/charge counts via an appropriate stub or sandbox.
 
-### 4.3. Không dựa vào “không thấy log”
+### 4.3. Do not rely on "no log seen"
 
-Vắng log có thể do:
+Absent logs can result from:
 
-- Advice không chạy.
-- Advice chạy nhưng log level không cho phép in.
-- Sampling loại bỏ event.
-- Exporter mất sự kiện.
-- Ghi log bất đồng bộ chưa flush.
-- Lỗi logger bị nuốt.
-- Logger bị instrument rồi xảy ra recursion hoặc deadlock.
+- Advice did not run.
+- Advice ran, but log level suppressed output.
+- Sampling dropped the event.
+- Exporter lost the event.
+- Async logging had not flushed yet.
+- Logger error was swallowed.
+- Logger was instrumented itself, causing recursion or deadlock.
 
-Do đó, đo số lần advice bằng probe/spy trực tiếp trong test là dấu hiệu đáng tin hơn. Log có thể là chứng cứ phụ trợ, không phải oracle duy nhất.
+Therefore, measuring advice hits directly with a test probe/spy is far more trustworthy. Logs can serve as supporting evidence, never the sole oracle.
 
-### 4.4. Kiểm soát dương tính chống phép thử rỗng
+### 4.4. Positive control against vacuous tests
 
-Luôn có ít nhất một case thuộc R trên **cùng cấu hình và build runtime** để bảo đảm advice hoạt động. Ví dụ:
+Always include at least one case from R on **the exact same configuration and runtime build** to ensure advice is active. For example:
 
 ~~~text
 Case positive: approvedOperation()
@@ -184,22 +184,22 @@ Case negative: health()
     adviceInvocations = 0
 ~~~
 
-Nếu cả hai case đều có adviceInvocations = 0, test âm không được tính là bằng chứng loại trừ đúng; rất có thể aspect chưa được đăng ký hoặc weaving bị tắt.
+If both cases yield adviceInvocations = 0, the negative test does not count as valid proof of exclusion; the aspect is likely unregistered or weaving is off.
 
-## 5. Ví dụ Java 17+ tự chạy: kiểm thử âm và kiểm soát dương tính
+## 5. Self-contained Java 17+ example: negative testing and positive control
 
-Đoạn chương trình sau sử dụng **Java Dynamic Proxy** để minh họa cơ chế interception dựa trên interface. Nó không thay thế cơ chế AOP tổng quát hoặc bytecode weaving. Một annotation tên Observed biểu diễn allowlist do bài test định nghĩa. Proxy ghi event khi một phương thức được chọn bị intercept; các phương thức không được chọn vẫn gọi target bình thường.
+The following program uses **Java Dynamic Proxy** to illustrate interface-based interception. It does not replace general AOP or bytecode weaving. An annotation named Observed represents a test-defined allowlist. The proxy records events when a selected method is intercepted; unselected methods call the target directly.
 
-Ví dụ có các ca sau:
+Cases included:
 
-1. Phương thức transfer() thuộc phạm vi: phải có advice.
-2. health() bị loại: không được có advice.
-3. emitMetric() thuộc hạ tầng quan sát: không được bị instrument bởi cùng advice.
-4. batch() không được chọn; nó gọi transfer() trên chính target. Test chứng minh lời gọi nội bộ không đi qua proxy trong mô hình này.
-5. Lời gọi thẳng target.transfer() cũng không đi qua proxy.
-6. Một proxy **cố tình chọn mọi method** được dùng làm mutation: kiểm thử âm phải nhận ra rằng health() đã bị can thiệp ngoài phạm vi.
+1. transfer() is in scope: must receive advice.
+2. health() is excluded: must receive no advice.
+3. emitMetric() is observation infrastructure: must not be instrumented by the same advice.
+4. batch() is unselected; it calls transfer() on the target itself. The test demonstrates that internal calls bypass the proxy in this model.
+5. Calling raw target.transfer() also bypasses the proxy.
+6. A proxy **intentionally matching every method** serves as a mutation: the negative test must detect that health() was intercepted out of scope.
 
-Tạo tệp **AspectNegativeTestDemo.java**:
+Create **AspectNegativeTestDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -247,7 +247,7 @@ public final class AspectNegativeTestDemo {
 
         public void batch() {
             events.add("business.batch");
-            transfer(); // Lời gọi trực tiếp trên target, không qua proxy.
+            transfer(); // Direct call on target, bypassing proxy.
         }
     }
 
@@ -340,7 +340,7 @@ public final class AspectNegativeTestDemo {
         System.out.println("PASS: raw target bypass observed");
         events.clear();
 
-        // Mutation: nới pointcut sai thành "mọi phương thức".
+        // Mutation: erroneously widen pointcut to "every method".
         Gateway tooBroad = instrument(raw, method -> true, events);
         tooBroad.health();
         boolean detected = false;
@@ -357,7 +357,7 @@ public final class AspectNegativeTestDemo {
 }
 ~~~
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or newer:
 
 ~~~bash
 javac AspectNegativeTestDemo.java
@@ -375,56 +375,56 @@ PASS: raw target bypass observed
 PASS: broadened pointcut detected
 ~~~
 
-### 5.1. Diễn giải chính xác các phép thử
+### 5.1. Interpreting the tests accurately
 
-**Selected method intercepted:** khi gọi scoped.transfer(), Method object của interface mang annotation Observed, nên interceptor chạy. Bài test so đúng cả thứ tự advice-before, business, advice-after.
+**Selected method intercepted:** calling scoped.transfer(), the interface Method object carries Observed, so the interceptor runs. The test verifies the exact sequence advice-before, business, advice-after.
 
-**health excluded:** gọi qua chính proxy nhưng Predicate không chọn health(). Điều này chứng minh loại trừ của predicate có hiệu lực; không phải vì test bỏ qua proxy.
+**health excluded:** called through the same proxy, yet Predicate does not select health(). This proves the predicate exclusion is effective—not that the test bypassed the proxy.
 
-**metric exporter excluded:** ghi telemetry không tự kích hoạt cùng advice. Đây là một dạng negative test quan trọng chống recursion và event amplification.
+**metric exporter excluded:** recording telemetry does not trigger the same advice. This is an important negative test preventing recursion and event amplification.
 
-**Internal target call not intercepted:** scoped.batch() chuyển tới target.batch(), sau đó target tự gọi transfer() trên chính nó. Vì target không gọi proxy, advice cho transfer() không xuất hiện. Đây là hành vi của **mô hình proxy minh họa**, không phải quy tắc cho mọi cơ chế weaving.
+**Internal target call not intercepted:** scoped.batch() dispatches to target.batch(), which calls transfer() on itself. Because the target does not call the proxy, advice for transfer() does not appear. This is behavior of the **illustrative proxy model**, not a rule for all weaving mechanisms.
 
-**Raw target bypass observed:** gọi thẳng raw.transfer() không có advice. Bài test chứng minh được giới hạn của proxy; **đây không phải kết quả an toàn mong muốn nếu transfer() cần bắt buộc kiểm soát quyền**. Phải phân biệt negative test cho một aspect quan sát được phép bỏ qua đường raw với positive/security test đòi mọi đường tới effect nhạy cảm đều được bảo vệ.
+**Raw target bypass observed:** calling raw.transfer() directly produces no advice. The test demonstrates a proxy limitation; **this is not a desirable security outcome if transfer() requires mandatory access control**. Distinguish negative tests for an observation aspect allowed to skip raw paths from positive/security tests requiring every path to sensitive effects to be protected.
 
-**Broadened pointcut detected:** khi predicate biến thành true cho mọi method, health() bị advice chọn sai. expectNoAdvice ném AssertionError như dự kiến; test harness bắt đúng lỗi để chứng minh oracle sẽ báo lỗi nếu pointcut bị nới rộng.
+**Broadened pointcut detected:** when predicate becomes true for all methods, health() is mistakenly selected by advice. expectNoAdvice throws AssertionError as expected; the test harness catches it to prove the oracle flags widened pointcuts.
 
-### 5.2. Giới hạn của ví dụ
+### 5.2. Limitations of the example
 
-- Đây là một chương trình Java thuần **mô phỏng cơ chế chọn join point bằng proxy**, không phải test integration cho một AspectJ weaving pipeline.
-- Dynamic Proxy nhận lời gọi qua interface; method được gọi trực tiếp trên target không đi qua InvocationHandler. Với method-execution weaving, kết luận về self-invocation có thể khác.
-- Test thực tế không nên chỉ chọn bằng annotation; có thể dùng pointcut expression theo cú pháp công cụ AOP, nhưng vẫn cần bảng expected matches độc lập.
-- Một chương trình demo dùng List và thao tác đồng bộ; với nhiều thread, recorder phải thread-safe và bảo đảm thứ tự/correlation. Không lấy output ngẫu nhiên hoặc phụ thuộc thời gian làm oracle cứng.
-- Không nên cố tình nới pointcut trong production. Mutation ở đây là một thay đổi giả lập chỉ nằm trong testcase.
+- This is a pure Java program **simulating join point selection via proxy**, not an integration test for an AspectJ weaving pipeline.
+- Dynamic Proxy receives calls through the interface; methods called directly on the target do not enter InvocationHandler. With method-execution weaving, conclusions on self-invocation can differ.
+- Real tests should not select solely by annotation; you can use pointcut expressions in your AOP tool's syntax, while still keeping an independent expected matches table.
+- The demo uses List and synchronous operations; with multiple threads, the recorder must be thread-safe and ensure ordering/correlation. Never use random or time-dependent output as a brittle oracle.
+- Do not intentionally widen pointcuts in production. The mutation here is a simulated test-only change.
 
-## 6. Ma trận kiểm thử âm theo loại aspect
+## 6. Negative testing matrix by aspect kind
 
-Không có một bộ test chung đủ cho mọi chính sách. Mỗi aspect cần negative tests phù hợp rủi ro riêng.
+No single test suite covers every policy. Each aspect needs negative tests matched to its specific risks.
 
-| Aspect/policy | Join point ngoài phạm vi cần thử | Oracle âm tối thiểu | Rủi ro nếu sai |
+| Aspect/policy | Out-of-scope join points to test | Minimum negative oracle | Risk if wrong |
 | --- | --- | --- | --- |
-| Logging | Hàm chứa secret, formatter, logger internals | Không có advice capture, không ghi payload/secret | Rò dữ liệu hoặc recursion |
-| Metrics | Exporter, health(), utility quá nhỏ | Không advice đo/không tăng counter tương ứng | Metric sai, overhead cao |
-| Tracing | Bootstrap tracer, exporter, vùng excluded | Không tạo span/scope ở điểm cấm | Recursion, trace không đúng |
-| Retry | Gửi tiền/email chưa idempotent; validation lỗi cố định | Không gọi proceed() lặp, không backoff retry | Effect trùng, sai semantics |
-| Transaction | Utility/read-only bị loại; callback không thuộc transaction | Không begin/commit ngoài scope, không giữ resource | Lock thừa, commit sai |
-| Authorization | Các tiện ích được phép bỏ guard, nhưng **không** sensitive effect | Không guard ở utility; đồng thời sensitive effect phải được bảo vệ bằng test dương tính | Overhead hoặc bypass bảo mật |
-| Cache | Method có effect bắt buộc | Không short-circuit/hit cache ngoài scope | Bỏ qua effect nghiệp vụ |
-| Fallback | Lỗi quyền hoặc vi phạm bất biến nghiệp vụ | Không tạo fallback success ngoài policy | Che lỗi và bỏ kiểm tra |
-| Correlation context | Formatter/exporter hoặc worker không thuộc scope | Không rò context, không tạo scope mới ngoài dự kiến | Log sai ID hoặc rò context |
-| Audit | Những operation không thuộc diện audit bắt buộc | Không phát record bắt buộc/trùng | Sai bằng chứng, chi phí và độ nhạy dữ liệu |
+| Logging | Functions holding secrets, formatters, logger internals | No advice capture, no payload/secret logged | Data leak or recursion |
+| Metrics | Exporters, health(), tiny utilities | No measurement advice / no counter increment | Skewed metrics, high overhead |
+| Tracing | Tracer bootstrap, exporter, excluded regions | No span/scope created at forbidden points | Recursion, corrupted traces |
+| Retry | Non-idempotent payments/emails; deterministic validation errors | No repeated proceed(), no retry backoff | Duplicate effects, broken semantics |
+| Transaction | Excluded utilities/read-only funcs; callbacks outside transaction | No begin/commit outside scope, no held resources | Unnecessary locks, wrong commits |
+| Authorization | Utilities allowed to skip guards, **not** sensitive effects | No guard on utilities; meanwhile sensitive effects must be protected by positive tests | Overhead or security bypass |
+| Cache | Methods with mandatory side effects | No short-circuit/cache hit outside scope | Skipped business effects |
+| Fallback | Permission errors or business invariant violations | No fallback success outside policy | Masked errors and bypassed checks |
+| Correlation context | Formatters/exporters or out-of-scope workers | No context leak, no unexpected new scopes | Wrong log IDs or context leaks |
+| Audit | Operations outside mandatory audit scope | No mandatory/duplicate audit records emitted | Skewed evidence, cost, and data sensitivity |
 
-**Bảo mật:** không được diễn giải việc “authorization advice không chạy ở sensitive method” là pass nếu sensitive method thực sự cần authorization. Với operation nhạy cảm, các đường bypass cần được coi là lỗi qua một test khác; negative tests ở đây chỉ áp dụng cho **điểm được phê duyệt loại trừ**.
+**Security:** never interpret "authorization advice did not run on sensitive method" as passing if that sensitive method actually needs authorization. For sensitive operations, bypass paths must fail a separate coverage test; negative tests here apply only to **approved exclusions**.
 
-## 7. Kiểm thử âm ở tầng join point, advice và hậu quả
+## 7. Negative testing at join point, advice, and consequence layers
 
-Có ba tầng oracle bổ trợ nhau.
+Three complementary oracle layers exist.
 
-### 7.1. Tầng chọn join point
+### 7.1. Join point selection layer
 
-Xác minh pointcut có chọn điểm bị cấm không. Công cụ kiểm thử có thể dùng một probe để ghi các static join point signature, tên kiểu, tên method và loại join point.
+Verify whether the pointcut selects forbidden points. Testing tools can use a probe recording static join point signatures, type names, method names, and join point kinds.
 
-Ví dụ bảng oracle:
+Example oracle table:
 
 ~~~text
 method execution Business.placeOrder   expected=selected
@@ -433,47 +433,47 @@ method call from Telemetry.export      expected=excluded
 method execution PolicyEngine.evaluate expected=excluded
 ~~~
 
-Việc assert sai signature phải báo lỗi trước khi suy luận về effect nghiệp vụ.
+Signature mismatch assertions should fail before reasoning about business effects.
 
-### 7.2. Tầng chạy advice
+### 7.2. Advice execution layer
 
-Một điểm được pointcut chọn nhưng advice có guard nội bộ và quyết định bỏ qua thao tác có thể **vẫn chạy advice**. Nếu yêu cầu là “tuyệt đối không thực thi advice tại điểm ấy”, việc chỉ kiểm tra không thấy metric cuối là chưa đủ.
+A point selected by a pointcut where advice has an internal guard deciding to skip the operation **still executes the advice**. If the requirement is "strictly never run advice at that point", checking that no final metric appeared is insufficient.
 
-Phải phân biệt:
+Distinguish:
 
-- **Không match pointcut:** advice không vào.
-- **Match pointcut nhưng advice early-return/no-op:** advice đã vào, dù không tạo effect chính.
-- **Advice chạy và bị logger/sampling làm mất dấu:** không thể kết luận bằng log.
+- **Pointcut does not match:** advice is never entered.
+- **Pointcut matches, but advice early-returns/no-ops:** advice was entered, even without producing the primary effect.
+- **Advice runs and logger/sampling drops the trace:** cannot conclude absence from logs.
 
-Nếu chính sách chỉ yêu cầu “không có tác dụng phụ X”, early-return có thể được chấp nhận. Nếu yêu cầu “không bị can thiệp”, chỉ số advice invocation cần bằng 0.
+If policy only requires "no side effect X", early-return may be acceptable. If it requires "no interception", advice invocation count must be 0.
 
-### 7.3. Tầng hành vi và side effect
+### 7.3. Behavior and side-effect layer
 
-Ngay cả khi advice chạy nhưng không thay giá trị trả về, nó có thể:
+Even when advice runs without changing return values, it may:
 
-- Mở transaction/connection không cần thiết.
-- Đọc dữ liệu nhạy cảm để format log.
-- Chặn thread khi exporter chậm.
-- Ghi metric trùng.
-- Gây retry một effect chưa được thiết kế chống lặp.
-- Đặt/sai khôi phục ThreadLocal.
-- Nuốt một exception mà caller cần thấy.
+- Open unnecessary transactions/connections.
+- Read sensitive data to format logs.
+- Block threads when an exporter is slow.
+- Emit duplicate metrics.
+- Trigger retries on an effect not designed for idempotency.
+- Set or improperly restore ThreadLocals.
+- Swallow an exception the caller needed to see.
 
-Do đó, negative tests quan trọng nên assert thêm số connection mở, số event đã ghi, số lượt effect, trạng thái context trước/sau và loại exception giữ nguyên theo hợp đồng.
+Thus, critical negative tests should also assert open connection counts, emitted event counts, effect counts, before/after context state, and contract-preserving exception types.
 
-## 8. Chứng minh kiểm thử âm không “pass giả”
+## 8. Proving negative tests do not "false-pass"
 
-Một negative test chỉ có giá trị khi nó thật sự có khả năng **phát hiện advice bị áp vào điểm cấm**. Nếu toàn bộ bộ dệt không được nạp, handler không được đăng ký hoặc test gọi nhầm đối tượng gốc, kiểm tra `adviceCount == 0` có thể “xanh” trong khi bảo vệ đang hỏng. Vì vậy, xây một **phép thử có chứng cứ dương tính ngay trong cùng runtime** thay vì chỉ viết assertion âm.
+A negative test is only valuable if it can genuinely **detect advice applied to a forbidden point**. If the whole weaver failed to load, the handler wasn't registered, or the test accidentally called the raw target, checking `adviceCount == 0` can turn "green" while protection is broken. Therefore, build a **test with positive evidence in the same runtime** rather than writing negative assertions alone.
 
-### 8.1. Quy trình ba chốt kiểm soát
+### 8.1. Three-checkpoint procedure
 
-| Chốt | Quan sát cần có | Khi sai phải làm gì? |
+| Checkpoint | Observation required | What to do when it fails? |
 | --- | --- | --- |
-| **Target activation** | Điểm ngoài phạm vi đã thật sự được gọi và phát effect dự kiến | Báo lỗi fixture hoặc đường gọi, không kết luận exclude đúng |
-| **Instrumentation canary** | Một điểm được phép trong cùng artifact/runtime vẫn nhận đúng advice | Báo lỗi weaving, proxy wiring hoặc recorder, không chấp nhận test âm |
-| **Forbidden match assertion** | Điểm cấm có advice invocation **bằng 0**, theo đúng loại aspect và join point | Báo lỗi pointcut quá rộng, thiếu exclusion hoặc wrong join point kind |
+| **Target activation** | Out-of-scope point actually executed and produced expected effect | Report fixture or call-path error; do not conclude exclusion works |
+| **Instrumentation canary** | A permitted point in the same artifact/runtime still receives advice properly | Report weaving, proxy wiring, or recorder error; reject the negative test |
+| **Forbidden match assertion** | Forbidden point has advice invocations **equal to 0** for that aspect and join point kind | Report overly broad pointcut, missing exclusion, or wrong join point kind |
 
-Ví dụ bộ kiểm chứng theo event recorder riêng biệt:
+Example check using a separate event recorder:
 
 ~~~text
 setup:
@@ -493,57 +493,57 @@ negative control:
 assert recorder is not disabled, sampled away or intercepted recursively
 ~~~
 
-Đây là *mã giả*, không phải API dùng chung của mọi công cụ AOP. Tên aspect cần được gắn vào event vì có thể một join point bị loại khỏi **TracingAspect** nhưng vẫn hợp lệ cho **AuthorizationAspect**. Nếu chỉ so tổng số event của mọi aspect, phép thử có thể kết luận nhầm.
+This is *pseudocode*, not a universal API across AOP tools. Aspect names should be attached to events because a join point might be excluded from **TracingAspect** yet valid for **AuthorizationAspect**. Comparing only total events across all aspects can mislead.
 
-### 8.2. Kiểm tra sức phát hiện bằng mutation có mục đích
+### 8.2. Checking detection power with purposeful mutation
 
-Để chứng minh negative test thực sự nhạy với lỗi, trong môi trường kiểm thử có thể:
+To prove negative tests are genuinely sensitive to bugs, in a test environment you can:
 
-1. Bỏ điều kiện exclusion của đúng aspect đang xét hoặc nới predicate để nó match một điểm cấm.
-2. Chạy lại **cùng case âm**; kiểm tra nó thất bại với lý do “forbidden advice observed”.
-3. Khôi phục cấu hình đúng; chạy lại cả positive canary và negative test; cả hai phải pass.
-4. Lặp lại ở các nhóm cấm có rủi ro khác nhau như logger, serializer, health check và thao tác không được retry.
+1. Remove the exclusion clause of the aspect under test or widen its predicate to match a forbidden point.
+2. Rerun the **same negative case**; verify it fails with "forbidden advice observed".
+3. Restore the right configuration; rerun both positive canary and negative tests; both must pass.
+4. Repeat across high-risk exclusion groups such as loggers, serializers, health checks, and non-retryable operations.
 
-Mutation phải nằm trong test/build thử nghiệm, không gây tác động ngoài ý muốn tới môi trường production. Nếu test vẫn pass sau khi nới pointcut, có thể đường bị cấm chưa được gọi, recorder không thấy advice, hoặc loại join point đang quan sát không trùng loại join point của rule.
+Mutations belong in test/experimental builds and must not affect production. If tests still pass after widening the pointcut, either the forbidden path wasn't called, the recorder doesn't see the advice, or the observed join point kind doesn't match the rule's join point kind.
 
-### 8.3. Không nhầm exclusion với đường bypass bảo mật
+### 8.3. Do not confuse exclusions with security bypass paths
 
-Trong một proxy-based test, việc gọi trực tiếp target có thể bỏ qua proxy, nên không có advice. Nhưng nếu điểm cần bảo vệ **bắt buộc** đi qua authorization, đó là một *coverage failure*, không phải một negative test thành công. Nhãn “forbidden” phải được thiết kế theo **hợp đồng của từng concern**, không suy từ việc hệ thống tình cờ không intercept.
+In a proxy-based test, calling the target directly bypasses the proxy and triggers no advice. But if the point **must** pass through authorization, that is a *coverage failure*, not a successful negative test. The "forbidden" label must come from **each concern's contract**, not from the system accidentally failing to intercept.
 
-Các phần tiếp theo triển khai phép thử âm cho những join point cụ thể: `call` và `execution`, self-invocation, overload, hành vi lỗi, context và tài nguyên. Mỗi nhóm phải chứng minh đúng **đường được gọi**, **loại advice được kiểm tra** và **tác dụng không được xảy ra**.
+The following sections apply negative testing to specific join points: `call` and `execution`, self-invocation, overloads, error behavior, context, and resources. Each group must confirm the **call path exercised**, **advice type inspected**, and **effects prohibited**.
 
-## 9. Kiểm thử âm với `call`, `execution` và vùng mã chứa join point
+## 9. Negative testing for `call`, `execution`, and enclosing code regions
 
-Một số hệ thống AOP hỗ trợ phân biệt join point ở **vị trí gọi** và **thực thi phương thức**. Tùy cơ chế, trường hợp:
+Some AOP systems distinguish join points at the **call site** from **method execution**. Depending on mechanism, the case:
 
 ~~~text
 A.run() --> B.work()
 ~~~
 
-có thể có:
+may involve:
 
 ~~~text
-call(B.work)      ở mã A.run
-execution(B.work) ở thân B.work
+call(B.work)      inside A.run code
+execution(B.work) inside B.work body
 ~~~
 
-Nếu cấu hình cần instrument execution của B nhưng **không** instrument call site trong A, test âm phải khẳng định **không có call-advice**, đồng thời test dương xác nhận **có execution-advice**.
+If configuration must instrument B's execution and **not** the call site in A, negative tests must assert **no call-advice**, while positive tests confirm **execution-advice exists**.
 
-Nếu một pointcut giới hạn theo vùng lexical, cần kiểm tra cả trường hợp call site trong vùng được phép và ngoài vùng:
+If a pointcut restricts by lexical region, test call sites both inside permitted regions and outside them:
 
 ~~~text
 CallerAllowed.invoke  -> call B.work  expected advice at call
 CallerExcluded.invoke -> call B.work  expected no call advice
-B.work execution      -> xem như một kỳ vọng riêng
+B.work execution      -> treated as a separate expectation
 ~~~
 
-Đừng gộp tất cả event của cùng một phương thức vào một counter. Một lượt gọi có thể có cả call và execution join point; đếm trùng không thể phân biệt nếu event chỉ ghi tên method.
+Do not lump all events for the same method into one counter. A single invocation can have both call and execution join points; double-counting cannot distinguish them if events record only the method name.
 
-Với những phương thức được gọi từ nhiều package/module, thiết kế test cho từng nhóm caller và **biến thể nơi viết lời gọi**. Di chuyển một câu lệnh từ CallerA sang Helper có thể làm điều kiện lexical thay đổi dù nghiệp vụ không đổi; negative test phải phản ánh quy tắc thực sự mong muốn.
+For methods called from multiple packages/modules, test across caller groups and **variations of where the call is written**. Moving a statement from CallerA to Helper can alter lexical conditions even while business behavior stays identical; negative tests must reflect the true intended rule.
 
-## 10. Self-invocation và đối tượng gốc: test âm không được che một lỗ hổng
+## 10. Self-invocation and raw target: negative tests must not hide a vulnerability
 
-Trong interception dựa vào proxy:
+In proxy-based interception:
 
 ~~~text
 caller -> proxy.operation()
@@ -551,25 +551,25 @@ caller -> proxy.operation()
                   -> this.helper()
 ~~~
 
-Lời gọi this.helper() có thể không đi qua proxy. Nếu helper **được phê duyệt không có advice telemetry**, việc không có telemetry ở helper là kết quả kỳ vọng. Nhưng nếu helper **bắt buộc có authorization**, cùng hiện tượng ấy là lỗi nghiêm trọng.
+The call this.helper() may skip the proxy. If helper is **approved to have no telemetry advice**, the absence of helper telemetry is expected. But if helper **requires authorization**, the exact same phenomenon is a critical bug.
 
-Đối với một số cơ chế weaving tại method-execution join point, self-call không nhất thiết bỏ qua advice. Vì vậy test nên dùng đúng loại runtime đang triển khai, không sao chép kỳ vọng từ hệ thống proxy sang weaving hoặc ngược lại.
+With bytecode weaving at method-execution join points, self-calls do not necessarily skip advice. Therefore tests should use the actual runtime deployed, without copying expectations from proxies to weaving or vice versa.
 
-Cần có các ca:
+Include cases for:
 
-1. Gọi phương thức qua proxy/đối tượng được instrument.
-2. Gọi cùng method từ một method khác trên target.
-3. Gọi trực tiếp target nếu đường đó tồn tại trong kiến trúc.
-4. Gọi từ callback, worker, job hoặc một entry point khác.
-5. Kiểm tra riêng **expected no-advice** và **required guard** cho các hành vi nhạy cảm.
+1. Calling the method through the proxy/instrumented object.
+2. Calling the same method from another method on the target.
+3. Calling the target directly if that path exists in the architecture.
+4. Calling from callbacks, workers, jobs, or another entry point.
+5. Testing **expected no-advice** separately from **required guards** for sensitive behavior.
 
-**Không dùng sự thiếu advice trên một đường bypass làm lý do để tuyên bố chính sách bảo mật an toàn.**
+**Never use absent advice on a bypass path as justification to claim a security policy is safe.**
 
-## 11. Kiểm thử nhiều aspect có thể cùng match một điểm
+## 11. Testing when multiple aspects can match one point
 
-Khi có nhiều advice, chỉ kiểm tra tổng số invocation là chưa đủ. Một method có thể được phép tracing nhưng không được phép retry. Nếu test chỉ thấy “có một advice chạy”, nó không chứng minh advice đúng loại.
+When multiple advice exist, checking total invocation count is insufficient. A method may be permitted for tracing yet forbidden for retry. Seeing "one advice ran" does not prove the right kind ran.
 
-Ví dụ:
+Example:
 
 ~~~text
 Allowed:
@@ -580,7 +580,7 @@ Forbidden:
     LoggingRawPayload(SecretFormatter)
 ~~~
 
-Trong test, tạo bộ đếm riêng:
+In tests, maintain separate counters:
 
 ~~~text
 traceAdviceEnter
@@ -589,41 +589,41 @@ logPayloadAdviceEnter
 transactionAdviceEnter
 ~~~
 
-Kỳ vọng phải gắn với từng join point và **từng concern**, không chỉ một cờ “intercepted”.
+Expectations must attach to each join point and **each concern**, not just a single "intercepted" flag.
 
-Ngoài ra, thứ tự advice có thể khiến một advice không được chạy dù pointcut thực sự match. Ví dụ Cache ở ngoài Authorization có thể trả kết quả từ cache mà không gọi proceed(); test âm chỉ thấy Authorization không chạy không chứng minh Authorization bị loại khỏi pointcut. Để xác minh selection, tạo một đường khiến outer advice có proceed hoặc đo trực tiếp tập match, rồi kiểm tra thêm các nhánh short-circuit để đảm bảo policy của toàn hệ thống đúng.
+Moreover, advice ordering can prevent an inner advice from running even when its pointcut actually matches. For instance, an outer Cache returning from cache without calling proceed() causes a negative test seeing Authorization did not run without proving Authorization was excluded by pointcut. To verify selection, use a path where outer advice proceeds or inspect the match set directly, and separately test short-circuit paths to ensure overall system policy holds.
 
-## 12. Các biến thể lỗi nên đưa vào test âm
+## 12. Fault variants to include in negative tests
 
-### 12.1. Phương thức overload
+### 12.1. Overloaded methods
 
-Một pointcut chỉ dành cho **save(String)** không được tự động áp cho **save(byte[])** nếu byte[] thuộc danh sách cấm. Gọi cả hai overload trong test và assert match đúng chữ ký.
+A pointcut meant only for **save(String)** must not automatically apply to **save(byte[])** if byte[] is on the forbidden list. Call both overloads in tests and assert exact signature matching.
 
-### 12.2. Kiểu kế thừa hoặc interface
+### 12.2. Inheritance or interface types
 
-Một lớp con có thể override method hoặc sinh bridge method vì generic. Với proxy và weaving, phạm vi interception khác nhau. Không tự suy đoán từ tên lớp; kiểm tra object thực, chữ ký và điểm join point.
+A subclass may override a method or generate a bridge method for generics. Proxy and weaving interception scopes differ. Do not guess from class names; verify actual objects, signatures, and join points.
 
-### 12.3. Phương thức final/private/static
+### 12.3. Final/private/static methods
 
-Khả năng can thiệp phụ thuộc cơ chế AOP. Subclass proxy không thể override final method theo kiểu thông thường, trong khi weaving có thể áp dụng kỹ thuật khác. Test âm phải chạy trên đúng implementation, không chuyển một giới hạn công cụ thành quy tắc phổ quát.
+Interception capability depends on the AOP mechanism. Subclass proxies cannot normally override final methods, whereas weaving can apply different techniques. Negative tests must run on the real implementation, without turning a tool limitation into a universal rule.
 
-### 12.4. Reflection, method handle và callback
+### 12.4. Reflection, method handles, and callbacks
 
-Reflection vào proxy có thể đi qua handler; reflection vào target có thể không. Method handle cũng phụ thuộc receiver và cơ chế instrument. Callback có thể chạy trên thread khác và không đi qua cùng entry point. Các test này cần nêu rõ receiver, thread, thời điểm và ranh giới xử lý.
+Reflection on a proxy can route through the handler; reflection on the target may not. Method handles also depend on receiver and instrumentation mechanism. Callbacks may run on different threads and miss the original entry point. Such tests must state receiver, thread, timing, and processing boundaries explicitly.
 
-### 12.5. Các phương thức tiện ích được gọi từ chính advice
+### 12.5. Utility methods called by advice itself
 
-Log formatter có thể gọi toString(), equals(), hashCode() hoặc serializer. Một pointcut quá rộng có thể chặn các lời gọi ấy, tạo vòng đệ quy hoặc chi phí lớn. Gọi trực tiếp các tiện ích trong test và xác nhận không có advice bị cấm.
+Log formatters may call toString(), equals(), hashCode(), or serializers. An overly broad pointcut could intercept these calls, causing recursion or heavy overhead. Call these utilities directly in tests and assert no forbidden advice triggers.
 
-### 12.6. Constructor và khởi tạo đối tượng
+### 12.6. Constructors and object initialization
 
-Nếu policy chỉ dành cho method execution, hãy kiểm tra nó không vô tình áp vào constructor/initialization join point nếu runtime AOP hỗ trợ loại điểm đó. Không dùng sai pattern constructor rồi coi kết quả âm là bằng chứng.
+If policy targets only method execution, verify it does not accidentally apply to constructor/initialization join points when the AOP runtime supports those point kinds. Do not use an invalid constructor pattern and treat the negative result as proof.
 
-## 13. Kiểm thử tình huống âm liên quan lỗi và kết quả trả về
+## 13. Negative testing for error and return-value scenarios
 
-Một aspect bị áp ngoài phạm vi có thể làm thay đổi cách lỗi được quan sát.
+An out-of-scope aspect can alter how errors are observed.
 
-Ví dụ một method bị loại trừ ném một exception nghiệp vụ nhất định. Test:
+For instance, an excluded method throws a specific business exception. Test:
 
 ~~~text
 Given excludedOperation throws DomainException("invalid")
@@ -634,9 +634,9 @@ And caller receives DomainException with preserved meaning
 And no retry, no fallback, no transaction side effect occurred
 ~~~
 
-Đối với một method trả về kết quả hợp lệ mang trạng thái BUSINESS_REJECTED, cũng không được tự biến nó thành success khác qua fallback nếu policy không áp dụng.
+For a method returning a valid result carrying status BUSINESS_REJECTED, it also must not be turned into another success via fallback when policy does not apply.
 
-Với retry:
+For retry:
 
 ~~~text
 Given nonIdempotentAction sends one external message then fails
@@ -647,13 +647,13 @@ And external sends = 1
 And original failure is propagated
 ~~~
 
-Không dùng một dịch vụ thanh toán hoặc email thật trong unit test; sử dụng stub/in-memory recorder hoặc môi trường sandbox. Những bài kiểm thử về độ an toàn của retry nên có integration/fault-injection test bổ sung tại nơi effect thực được tạo.
+Do not hit real payment or email services in unit tests; use stubs/in-memory recorders or sandboxes. Tests for retry safety should be paired with integration/fault-injection tests where real effects are produced.
 
-## 14. Kiểm thử âm cho ngữ cảnh và tài nguyên
+## 14. Negative testing for context and resources
 
-Aspect quản lý correlation context, transaction context hay scope tracing có thể rò trạng thái dù không đổi giá trị trả về.
+Aspects managing correlation context, transaction context, or tracing scopes can leak state without changing return values.
 
-Một testcase ngoài phạm vi cần quan sát:
+An out-of-scope test case should observe:
 
 ~~~text
 before:
@@ -669,223 +669,223 @@ after:
     unexpectedAdviceCount == 0
 ~~~
 
-Nếu method được chạy trong thread pool, test một nhiệm vụ **tiếp theo trên cùng worker** để xem có context bị giữ sót không. Phải phân biệt ngữ cảnh do caller hợp lệ gắn sẵn với ngữ cảnh mới do aspect bị cấm tạo ra.
+If the method runs in a thread pool, run a **subsequent task on the same worker** to check for leftover context. Distinguish valid caller-attached context from new context created by a forbidden aspect.
 
-Với asynchronous API, ranh giới hoàn tất là quan trọng: một method có thể trả future ngay nhưng tác vụ vẫn chạy. Không kết luận không có advice/effect chỉ vì trước lúc callback chạy chưa thấy sự kiện. Test cần chờ completion hoặc tạo scheduler điều khiển được để kết quả không phụ thuộc may rủi.
+For asynchronous APIs, completion boundaries matter: a method may return a future immediately while work keeps running. Never conclude advice/effects were absent just because no event appeared before callbacks executed. Wait for completion or use a controllable scheduler so results do not rely on luck.
 
-Với Publisher có thể có nhiều subscription, một assertion ở lúc tạo publisher không đủ chứng minh không có advice tại subscribe/terminal signal. Hãy thiết kế test theo lifecycle mà policy thật sự định áp dụng.
+For Publishers supporting multiple subscriptions, asserting at publisher-creation time does not prove no advice runs on subscribe/terminal signals. Design tests around the lifecycle to which the policy actually applies.
 
-## 15. Test âm không ổn định và các cách làm cho kết quả đáng tin
+## 15. Flaky negative tests and how to make results reliable
 
-### 15.1. Không dùng sleep tùy ý để chờ event
+### 15.1. Do not use arbitrary sleep to wait for events
 
-Nếu test phát triển dựa trên Thread.sleep(100), kết quả có thể pass/fail tùy CPU. Hãy dùng synchronization primitives hoặc hoàn tất của future/scheduler do test điều khiển, cộng với deadline hợp lý.
+Tests relying on Thread.sleep(100) can pass or fail depending on CPU load. Use synchronization primitives or test-controlled future/scheduler completion, plus reasonable deadlines.
 
-### 15.2. Cô lập event giữa các test
+### 15.2. Isolate events between tests
 
-Reset counter và event list trước mỗi case. Nếu dùng recorder toàn cục, một event từ testcase trước có thể khiến case sau fail giả. Trong môi trường concurrent, gắn call ID hoặc test ID và chỉ assert những event thuộc phạm vi hiện tại.
+Reset counters and event lists before every case. With global recorders, events from an earlier test case can fail a later one. In concurrent environments, tag events with call ID or test ID and assert only events belonging to the current scope.
 
-### 15.3. Không ghi nhận event bằng chính aspect bị test
+### 15.3. Do not record events via the aspect under test
 
-Nếu probe nằm trong phạm vi pointcut, kết quả có thể đệ quy hoặc méo. Recorder nên ở ngoài phạm vi can thiệp hoặc có điều kiện loại trừ độc lập đã được xác minh.
+If the probe lies within the pointcut's scope, results can recurse or distort. Keep recorders outside interception scope or verify independent exclusions.
 
-### 15.4. Đối chiếu cả kết quả và absence
+### 15.4. Cross-check both outcome and absence
 
-Một negative test tốt thường assert:
+A solid negative test typically asserts:
 
-- Đúng method/đường gọi đã được thực thi.
-- Giá trị trả về và exception không bị thay đổi ngoài hợp đồng.
-- Số advice bị cấm bằng 0.
-- Số side effect phụ do advice bị cấm bằng 0.
-- Không có rò resource/context sau khi hoàn tất.
+- The right method/call path ran.
+- Return values and exceptions stayed intact per contract.
+- Forbidden advice count equals 0.
+- Extra side effects from forbidden advice equal 0.
+- No resource/context leaks after completion.
 
-Không cần mọi testcase đều assert tất cả; chọn theo rủi ro. Nhưng riêng absence của một log không đủ.
+Not every test needs all assertions; pick by risk. Yet absence of a log line alone is never enough.
 
-### 15.5. Dùng kiểm soát dương tính trên cùng runtime
+### 15.5. Use positive controls in the same runtime
 
-Nếu test âm chạy với weaving bị tắt còn test dương dùng một runtime khác, không chứng minh exclusion đúng trong production. Cấu hình instrumentation phải được xác thực trong môi trường tương đương, hoặc có integration suite kiểm tra đúng build/artefact.
+If negative tests run with weaving disabled while positive tests use another runtime, exclusions in production remain unproven. Instrumentation configuration must match in equivalent environments, or have an integration suite verifying the real build/artifact.
 
-## 16. Mutation testing: cố tình nới pointcut để kiểm tra chất lượng phép thử
+## 16. Mutation testing: intentionally widening pointcuts to test oracle quality
 
-Một negative test chỉ đáng tin nếu nó **fail khi vùng cấm bị can thiệp**. Có thể kiểm tra bằng mutation:
+A negative test is trustworthy only if it **fails when the forbidden zone is intercepted**. You can test this via mutations:
 
-1. Bỏ một điều kiện loại trừ khỏi pointcut ở cấu hình test.
-2. Thay allowlist predicate bằng một predicate rộng hơn.
-3. Thay package giới hạn bằng tập bao phủ toàn module.
-4. Đổi điều kiện loại trừ đối với telemetry internals.
-5. Chuyển method ngoài phạm vi sang group được match và xem test có phát hiện.
+1. Remove an exclusion clause from the pointcut in test configuration.
+2. Replace an allowlist predicate with a broader one.
+3. Expand a restricted package pattern to the whole module.
+4. Alter the exclusion condition for telemetry internals.
+5. Move an out-of-scope method into the matched group and see if tests catch it.
 
-Kỳ vọng: testcase dành cho vùng cấm phải fail. Nếu nó vẫn pass, có thể đang:
+Expected: test cases covering the forbidden zone must fail. If they still pass, tests might be:
 
-- Không gọi đúng method.
-- Đo sai loại advice.
-- Đọc log của observer bị tắt.
-- Kiểm tra kết quả cuối mà bỏ qua việc advice đã chạy.
-- Không kích hoạt đúng điều kiện khiến pointcut mới match.
-- Dùng runtime không có instrumentation.
+- Not calling the right method.
+- Measuring the wrong advice type.
+- Reading logs from a disabled observer.
+- Checking final output while ignoring that advice executed.
+- Failing to trigger the condition that makes the new pointcut match.
+- Running in a runtime without instrumentation.
 
-Trong ví dụ Java ở phần trước, proxy tooBroad là mutation cố ý; expectNoAdvice bắt được việc health() bị chọn sai. Đó là kiểm chứng chất lượng oracle, không phải yêu cầu đưa mutation vào production.
+In the Java example earlier, the tooBroad proxy was an intentional mutation; expectNoAdvice caught health() being matched wrongly. That validates oracle quality, not a request to put mutations in production.
 
-Không dùng mutation testing để thay thế kiểm thử tích hợp với cơ chế AOP thật. Nó giúp kiểm tra rằng suite có khả năng phát hiện **một loại sai lệch** được mô phỏng.
+Do not use mutation testing to replace integration testing with the real AOP mechanism. It verifies that the suite detects **one simulated class of error**.
 
-## 17. Kiểm thử tích hợp trên runtime AOP thật
+## 17. Integration testing on the real AOP runtime
 
-Ví dụ tự chạy bằng Java Dynamic Proxy chứng minh nguyên lý, nhưng một dự án dùng bytecode weaving hoặc interception khác cần kiểm thử trực tiếp công cụ đang dùng.
+The self-contained Java Dynamic Proxy example proves the principle, yet projects using bytecode weaving or another interception mechanism must test their actual tool directly.
 
-### 17.1. Cấu hình cần cố định
+### 17.1. Configuration to pin down
 
-- Bản build và tập class được instrument.
-- Loại weaving/interception: trước biên dịch, sau biên dịch, tại class load, hoặc proxy.
-- Classloader/module và tập điểm được áp dụng.
-- Thứ tự/precedence của advice khi nhiều aspect match.
-- Các flag tắt/bật hoặc điều kiện môi trường cho instrumentation.
-- Phiên bản Java và compiler tương thích.
+- Build artifact and set of instrumented classes.
+- Weaving/interception type: pre-compile, post-compile, load-time, or proxy.
+- Classloader/modules and applied scope.
+- Advice ordering/precedence when multiple aspects match.
+- Feature flags or environment conditions controlling instrumentation.
+- Compatible Java and compiler versions.
 
-Một suite test có thể pass vì test chạy trên class chưa được weave, trong khi production đã bật weaving rộng hơn. Ngược lại, test có thể fail vì double-instrument một lớp. Cần kiểm tra cấu hình thực tế tương ứng.
+A test suite can pass because tests ran on unwoven classes while production enables broader weaving. Conversely, tests can fail from double-instrumenting a class. Verify matching real configurations.
 
-### 17.2. Hai kiểu kiểm thử bổ sung
+### 17.2. Two complementary test styles
 
-**Unit test policy-selection:** dùng fake join point hoặc một adapter phân loại method để kiểm thử các rule ALLOW/DENY nhanh và rõ.
+**Policy-selection unit tests:** use fake join points or a method-classifying adapter to test ALLOW/DENY rules quickly and clearly.
 
-**Integration test interception:** thực thi qua cơ chế AOP thật rồi xác minh advice nào chạy, số lần, thứ tự, exception và side effect. Đây là bằng chứng quan trọng cho việc “ngoài phạm vi thực sự không bị can thiệp”.
+**Interception integration tests:** execute through the real AOP mechanism and verify which advice ran, counts, order, exceptions, and side effects. This provides key evidence that "out-of-scope points truly remain untouched".
 
-Một pointcut dạng chuỗi có thể match theo quy tắc rất khác với predicate đơn giản trong unit test. Vì vậy **unit test của predicate không tự chứng minh một expression thật được áp dụng đúng**.
+A string-based pointcut can match by very different rules than a simple unit-test predicate. Hence **predicate unit tests do not automatically prove real pointcut expressions apply properly**.
 
-### 17.3. Kiểm thử class mới
+### 17.3. Testing newly added classes
 
-Khi thêm lớp mới vào package/mô-đun, pointcut dùng wildcard có thể đột nhiên chọn cả những phương thức chưa từng tồn tại trước đó. Cần:
+When adding classes to a package/module, wildcard pointcuts may suddenly capture methods that never existed before. Do:
 
-- Review những loại method mới.
-- Thêm negative case cho các loại được loại trừ.
-- Kiểm tra signature pattern trong runtime.
-- Chạy lại một bộ regression cố định để phát hiện can thiệp mở rộng.
+- Review newly introduced method categories.
+- Add negative cases for excluded categories.
+- Inspect signature patterns at runtime.
+- Rerun a fixed regression suite to detect expanded interception.
 
-Đây là lý do không nên coi negative testing là một bài test viết một lần rồi quên.
+This is why negative testing must never be write-once-and-forget.
 
-## 18. Chiến lược kiểm thử theo ranh giới bảo mật
+## 18. Testing strategy along security boundaries
 
-Một thiết kế có thể phân tách hai loại yêu cầu:
+A design can separate two kinds of requirements:
 
-1. **Advice X không được áp vào operation Y**, vì nó sẽ gây tác động ngoài ý muốn.
-2. **Chính sách bảo mật Z phải được thực thi trên mọi đường có thể tới sensitive effect**, kể cả khi đường đó không qua interception của advice khác.
+1. **Advice X must not apply to operation Y**, because it causes unintended impact.
+2. **Security policy Z must be enforced on every path reaching sensitive effects**, even paths bypassing another advice's interception.
 
-Ví dụ, không muốn tracing aspect đọc thông tin nhạy cảm khi gọi secretFormatter(), nên negative test có kỳ vọng “tracing advice count = 0” tại formatter. Nhưng việc bảo vệ secretFormatter() khỏi caller không có quyền là một vấn đề khác. Không thể suy ra “không tracing” đồng nghĩa “không kiểm tra quyền”.
+For instance, we do not want the tracing aspect reading sensitive data inside secretFormatter(), so negative tests expect "tracing advice count = 0" on the formatter. Yet protecting secretFormatter() from unauthorized callers is a separate requirement. "No tracing" must never imply "no authorization check".
 
-Để tránh sai lệch kiến trúc:
+To prevent architectural drift:
 
-- Ánh xạ từng điều kiện bảo mật tới principal, action, resource và điểm cưỡng chế tin cậy.
-- Kiểm thử mọi đường gọi tới effect nhạy cảm, kể cả đường ngoài proxy hoặc callback.
-- Đối với điểm không được áp một aspect quan sát cụ thể, vẫn cho phép một lớp kiểm soát quyền hợp lệ khác chạy.
-- Không dùng điểm cấm của một advice làm điểm mù bảo mật của toàn ứng dụng.
+- Map each security condition to principal, action, resource, and a trusted enforcement point.
+- Test all call paths to sensitive effects, including non-proxy paths or callbacks.
+- For points excluded from an observation aspect, still allow valid access-control layers to run.
+- Never let one advice's forbidden point become a security blind spot for the whole application.
 
-Nếu negative test phát hiện một advice authorization không chạy trên một đường phải được bảo vệ, kết quả phải được phân loại **security coverage failure**, không được ghi “excluded as expected”.
+If negative testing discovers authorization advice missing on a path requiring protection, classify it as a **security coverage failure**, never as "excluded as expected".
 
-## 19. Các sai lầm phổ biến khi viết kiểm thử âm
+## 19. Common mistakes when writing negative tests
 
-**Sai lầm 1 — Chỉ viết test dương tính.** Pointcut có thể được nới rộng và bắt thêm health(), exporter hoặc dữ liệu nhạy cảm mà tất cả test dương vẫn pass. Bổ sung test cho từng nhóm điểm cấm.
+**Mistake 1 — Writing only positive tests.** Pointcuts can widen and capture health(), exporters, or sensitive data while all positive tests keep passing. Add tests for each forbidden group.
 
-**Sai lầm 2 — Chỉ kiểm tra không có log.** Logger có thể tắt/sampling/drop. Dùng probe trực tiếp đếm advice invocation, kết hợp assertions trên side effect.
+**Mistake 2 — Checking only log absence.** Loggers may be off, sampling, or dropping. Use direct probes counting advice invocations, paired with side-effect assertions.
 
-**Sai lầm 3 — Không kiểm tra target thực sự chạy.** Một testcase không gọi đúng đường có thể cho advice count = 0 và pass giả. Assert target invocations/giá trị kết quả.
+**Mistake 3 — Not verifying the target actually ran.** A test failing to hit the right path produces advice count = 0 and false-passes. Assert target invocations/return values.
 
-**Sai lầm 4 — Tắt toàn bộ AOP khi test.** Mọi negative case pass giả. Bắt buộc có positive control chạy trên cùng runtime.
+**Mistake 4 — Disabling all AOP during tests.** All negative cases false-pass. Require a positive control on the same runtime.
 
-**Sai lầm 5 — Gộp tất cả advice thành một biến intercepted.** Một aspect được phép, aspect khác bị cấm. Đếm riêng theo concern/join point.
+**Mistake 5 — Merging all advice into one intercepted boolean.** One aspect may be allowed while another is forbidden. Count separately per concern and join point.
 
-**Sai lầm 6 — Không phân biệt call và execution.** Một event execution có thể bị hiểu nhầm là call advice; cần lưu loại điểm và nơi phát sinh.
+**Mistake 6 — Not distinguishing call and execution.** An execution event can be mistaken for call advice; record point kind and origin.
 
-**Sai lầm 7 — Khẳng định self-call luôn bỏ qua AOP.** Đúng với một số proxy, không đúng như một quy luật cho mọi weaving. Test phải dùng đúng cơ chế đang triển khai.
+**Mistake 7 — Claiming self-calls always skip AOP.** True for some proxies, false as a general law across weaving. Test with the deployed mechanism.
 
-**Sai lầm 8 — Đánh đồng việc không có advice với không có tác dụng phụ.** Target có thể tạo effect hợp lệ, hoặc một advice khác tạo effect. Kỳ vọng phải cụ thể về advice bị cấm và loại side effect cấm.
+**Mistake 8 — Equating no advice with no side effects.** The target itself or another advice can produce effects. State expectations specifically for forbidden advice and forbidden side effects.
 
-**Sai lầm 9 — Không test exception path.** Advice sai có thể chỉ kích hoạt retry, rollback hay fallback khi target ném lỗi. Cần tiêm lỗi để kiểm tra các nhánh này.
+**Mistake 9 — Skipping exception paths.** Buggy advice may trigger retry, rollback, or fallback only when the target throws. Inject errors to test these branches.
 
-**Sai lầm 10 — Test async bằng sleep ngắn.** Event đến sau assertion có thể làm pass giả. Chờ completion theo hợp đồng hoặc dùng scheduler điều khiển được.
+**Mistake 10 — Testing async with short sleeps.** Events arriving after assertions yield false passes. Wait for completion per contract or use a controllable scheduler.
 
-**Sai lầm 11 — Coi pointcut mở rộng là vô hại nếu output giống nhau.** Instrumentation quá rộng vẫn có thể làm mất dữ liệu, lộ secret, tăng chi phí, giữ lock hoặc tạo recursion.
+**Mistake 11 — Treating pointcut expansion as harmless if outputs match.** Over-broad instrumentation still risks data loss, secret leaks, overhead, held locks, or recursion.
 
-**Sai lầm 12 — Không cập nhật nhóm cấm khi refactor.** Một helper mới có thể bị wildcard match. Review và cập nhật regression suite mỗi khi thay đổi module/typing/entry points.
+**Mistake 12 — Forgetting to update forbidden groups during refactors.** New helpers can be caught by wildcards. Review and update regression suites whenever modules, types, or entry points change.
 
-## 20. Bảng checklist trước khi phê duyệt aspect
+## 20. Checklist before approving an aspect
 
-| Câu hỏi | Điều kiện đạt |
+| Question | Passing criterion |
 | --- | --- |
-| Pointcut có phạm vi rõ không? | Có danh sách required và forbidden theo từng concern |
-| Mỗi negative case có kích hoạt join point? | Xác minh target hoặc call site chạy thật |
-| Có positive control không? | Advice chạy ở điểm required trên cùng runtime |
-| Có oracle trực tiếp không? | Advice count, join point identity, side effect được đo rõ |
-| Có kiểm tra telemetry internals? | Không recursion; exporter/logger không bị aspect quan sát chặn |
-| Có kiểm tra exception và retry? | Không lặp proceed ngoài policy; lỗi được bảo toàn |
-| Có kiểm tra dữ liệu nhạy cảm? | Không capture/log trường bị cấm |
-| Có kiểm tra tài nguyên/context? | Không transaction/span/context phát sinh hoặc rò ngoài scope |
-| Có kiểm tra call/execution? | Loại join point và vị trí code chứa được phân biệt |
-| Có kiểm tra self-call, raw target và callback? | Kỳ vọng dựa vào interception model thật |
-| Có xét aspect cùng tồn tại? | Không advice bị cấm nào xuất hiện, dù advice khác được phép |
-| Có kiểm tra mutation? | Bỏ exclusion/nới pointcut làm negative test fail |
-| Có test trên build được weave thực không? | Runtime/config trong test có chứng cứ đại diện |
-| Có đo kết quả async đúng thời điểm? | Không assert trước khi công việc liên quan hoàn tất |
-| Có regression test khi thêm class? | Kiểm tra wildcard và nhóm loại trừ mới |
+| Does the pointcut have clear scope? | Explicit required and forbidden lists per concern |
+| Does every negative case trigger the join point? | Verified target or call site actually executed |
+| Is there a positive control? | Advice runs at required points on the same runtime |
+| Is there a direct oracle? | Advice count, join point identity, and side effects measured clearly |
+| Were telemetry internals checked? | No recursion; exporters/loggers not intercepted by observation aspects |
+| Were exceptions and retries checked? | No unauthorized proceed repeats; errors preserved |
+| Was sensitive data checked? | Forbidden fields not captured/logged |
+| Were resources/context checked? | No transactions/spans/context spawned or leaked outside scope |
+| Were call/execution checked? | Join point kind and enclosing code location distinguished |
+| Were self-calls, raw targets, and callbacks checked? | Expectations match the real interception model |
+| Were coexisting aspects considered? | No forbidden advice fires even when other advice are allowed |
+| Was mutation tested? | Removing exclusions/widening pointcuts fails negative tests |
+| Was it tested on a real woven build? | Test runtime/config provides representative evidence |
+| Were async results measured at the right point? | No asserting before relevant work finishes |
+| Are there regression tests when adding classes? | Checks wildcards and newly excluded groups |
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-check exercises
 
-### Tình huống 1
+### Scenario 1
 
-Một aspect ghi log được thiết kế chỉ chạy quanh các phương thức nghiệp vụ. Test gọi health() trả về UP và không in dòng “advice”. Đã chứng minh health() bị loại khỏi pointcut chưa?
+A logging aspect is designed to run only around business methods. A test calls health(), gets UP, and sees no "advice" log line. Has it proven health() is excluded from the pointcut?
 
-**Đáp án:** Chưa đủ. Log có thể bị tắt. Cần xác nhận health() đã chạy qua đúng đối tượng được instrument, probe advice không ghi event và có positive control chứng minh aspect vẫn hoạt động trên operation được chọn.
+**Answer:** Not enough. Logging may be disabled. You must confirm health() ran through the instrumented object, the advice probe recorded zero events, and a positive control proved the aspect still fires on selected operations.
 
-### Tình huống 2
+### Scenario 2
 
-Một bộ test âm dùng trực tiếp target thay vì proxy và quan sát advice count bằng 0. Nó kết luận rằng pointcut loại trừ method đúng. Sai ở đâu?
+A negative test suite calls the raw target directly instead of the proxy and observes advice count equals 0. It concludes the pointcut excludes the method correctly. What is wrong?
 
-**Đáp án:** Nếu interception chỉ diễn ra tại proxy thì gọi raw target không thể chứng minh quy tắc loại trừ của proxy. Phải gọi qua proxy để kiểm tra exclusion, hoặc nếu mục tiêu là kiểm tra bypass bảo mật thì coi đường raw là một ca phủ định khác.
+**Answer:** If interception happens only at the proxy, calling the raw target cannot prove proxy exclusion rules. Call through the proxy to test exclusions, or if testing security bypass, treat the raw path as a separate negative-coverage failure case.
 
-### Tình huống 3
+### Scenario 3
 
-Pointcut có hai loại join point: call và execution cho cùng một phương thức. Một phép thử ghi nhận hai event rồi cho rằng aspect chạy dư một lần. Nhận định ấy có chắc đúng?
+A pointcut covers two join point kinds: call and execution for the same method. A test records two events and assumes the aspect ran an extra time erroneously. Is that conclusion definitely right?
 
-**Đáp án:** Không. Một lượt gọi được instrument đầy đủ có thể tạo một call join point và một execution join point. Phải nêu rõ đơn vị đo mong muốn và loại advice nào được phép; nếu metric định đếm một operation thì thiết kế chọn cả hai có thể gây trùng.
+**Answer:** No. One fully instrumented call can produce one call join point and one execution join point. Specify the desired unit of measurement and allowed advice kinds; if metrics mean to count one operation, selecting both causes duplication.
 
-### Tình huống 4
+### Scenario 4
 
-Một aspect retry được loại trừ khỏi sendEmail(), nhưng test chỉ chạy đường thành công. Có đủ phát hiện retry ngoài phạm vi không?
+A retry aspect is excluded from sendEmail(), yet tests run only the success path. Is this enough to detect out-of-scope retry?
 
-**Đáp án:** Không chắc. Khi không có exception, retry advice ngoài phạm vi vẫn có thể gọi proceed() đúng một lần, khiến test không thấy lặp. Cần tiêm lỗi retryable và đếm số invocation/effect hoặc đếm chính advice retry.
+**Answer:** Unlikely. Without exceptions, even an out-of-scope retry advice may invoke proceed() only once, hiding repetition. Inject a retryable failure and count invocations/effects or count the retry advice itself.
 
-### Tình huống 5
+### Scenario 5
 
-Test âm cho thấy advice tracing không chạy trên secretFormatter(). Có thể kết luận bí mật được bảo vệ khỏi mọi đường truy cập không?
+A negative test shows tracing advice does not run on secretFormatter(). Can we conclude secrets are protected from all access paths?
 
-**Đáp án:** Không. Negative test chỉ chứng minh một aspect cụ thể không can thiệp tại điểm đó. Quyền truy cập và bảo vệ dữ liệu cần test riêng, ở ranh giới tin cậy.
+**Answer:** No. Negative tests only prove a specific aspect does not intercept that point. Access control and data protection require separate tests at trusted boundaries.
 
-### Tình huống 6
+### Scenario 6
 
-Sau khi xóa điều kiện NOT telemetryInternals trong pointcut, bộ test âm vẫn pass. Khả năng nào cần điều tra?
+After removing NOT telemetryInternals from the pointcut, the negative suite still passes. What possibilities should you investigate?
 
-**Đáp án:** Test có thể không gọi đúng exporter, không đo trực tiếp advice, chưa bật instrumentation, hoặc predicate trong unit test khác expression thật. Mutation phải khiến test fail nếu rule được kiểm tra đúng.
+**Answer:** The test may not call the exporter, may not measure advice directly, may have instrumentation disabled, or its unit-test predicate may differ from the real expression. Mutations must fail tests when the rule is tested properly.
 
-### Tình huống 7
+### Scenario 7
 
-Một method tạo CompletableFuture trả handle ngay, advice bị cấm chỉ chạy khi completion callback sau vài giây. Test assert “không có event” ngay sau method return có đủ không?
+A method creates a CompletableFuture and returns the handle immediately; forbidden advice only runs on a completion callback seconds later. Is asserting "no events" right after method return enough?
 
-**Đáp án:** Không. Phải chờ completion hoặc điều khiển scheduler để quan sát đúng vòng đời, rồi assert không có advice bị cấm trong toàn scope đã xác định.
+**Answer:** No. Wait for completion or control the scheduler to observe the full lifecycle, then assert no forbidden advice ran across the entire defined scope.
 
-### Tình huống 8
+### Scenario 8
 
-Một nhóm muốn loại trừ metric exporter khỏi timing advice, nhưng việc loại trừ khiến họ sợ mất thông tin về lỗi exporter. Có mâu thuẫn không?
+A team wants to exclude the metric exporter from timing advice, yet fears losing exporter error visibility. Is there a contradiction?
 
-**Đáp án:** Không. Có thể theo dõi exporter bằng một cơ chế riêng không tạo recursion, thay vì dùng chính timing advice mà exporter được gọi bên trong. Negative test cần tập trung chứng minh **advice bị cấm** không chạy ở exporter; observability của exporter vẫn có thể thực hiện ở ranh giới độc lập.
+**Answer:** No. The exporter can be monitored via a separate mechanism that avoids recursion, rather than reusing the timing advice inside which the exporter is called. Negative tests should prove **the forbidden advice** does not run on the exporter; exporter observability belongs at an independent boundary.
 
-## 22. Kết luận
+## 22. Conclusion
 
-**Kiểm thử âm để phát hiện can thiệp ngoài phạm vi** là kiểm tra tính chính xác của ranh giới pointcut từ phía ngược lại: không chỉ “nơi cần advice thì có advice”, mà còn “nơi cấm advice thì thật sự không có advice”. Phải kích hoạt các đường bị loại trừ, quan sát trực tiếp lượt advice và tác dụng phụ, đồng thời có positive control chống việc test pass giả do instrumentation bị tắt.
+**Negative testing to detect out-of-scope interception** verifies pointcut boundary accuracy from the opposite side: not only "where advice is needed, advice runs", but also "where advice is forbidden, no advice runs". You must exercise excluded paths, observe advice invocations and side effects directly, and maintain positive controls against false passes from disabled instrumentation.
 
-Một bộ kiểm thử tốt bao gồm:
+A strong test suite includes:
 
-- Ma trận required/forbidden riêng cho từng aspect.
-- Assertions cho join point thực, advice count, kết quả và side effect.
-- Các trường hợp proxy/weaving, call/execution, lời gọi nội bộ, callback và exception.
-- Mutation test cố tình mở rộng pointcut để xác minh oracle phát hiện sai lệch.
-- Integration/regression test chạy trên build, classloader và cấu hình can thiệp thực tế.
+- Separate required/forbidden matrices per aspect.
+- Assertions on real join points, advice counts, outcomes, and side effects.
+- Proxy/weaving, call/execution, internal call, callback, and exception scenarios.
+- Mutation tests intentionally widening pointcuts to validate oracle sensitivity.
+- Integration/regression tests running on real builds, classloaders, and interception configurations.
 
-Cuối cùng, việc một advice **không chạy đúng nơi bị loại** không được đánh đồng với việc một **đường tới tài nguyên nhạy cảm được bảo vệ**. Hai yêu cầu này phải được xác minh độc lập để AOP vừa không gây can thiệp thừa vừa không tạo lỗ hổng thiếu bảo vệ.
+Finally, an advice **staying off an excluded spot** must never be equated with **a path to sensitive resources being protected**. Both requirements must be verified independently so AOP neither over-intercepts nor leaves security gaps.

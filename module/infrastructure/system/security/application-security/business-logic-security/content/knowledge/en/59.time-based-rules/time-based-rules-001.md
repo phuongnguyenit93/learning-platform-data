@@ -1,158 +1,158 @@
-# Business time source: Nguồn thời gian cho quyết định nghiệp vụ
+# Business time source: Time Source for Business Decisions
 
-## 1. Vì sao nguồn thời gian là một phần của bảo mật logic?
+## 1. Why is the time source part of logic security?
 
-Nhiều quy tắc nghiệp vụ phụ thuộc vào thời gian:
+Many business rules depend on time:
 
-- Mã giảm giá chỉ dùng trong thời gian chương trình.
-- Đơn hàng chỉ được hủy trước thời điểm kho bắt đầu xử lý.
-- Lượt giữ chỗ chỉ được xác nhận trước hạn.
-- Người dùng chỉ được nhận ưu đãi một lần trong một ngày theo lịch kinh doanh.
-- Thao tác nhạy cảm phải cách lần thực hiện trước ít nhất một khoảng thời gian.
-- Phê duyệt chỉ có giá trị trong thời gian chính sách hoặc ủy quyền còn hiệu lực.
+- A discount code can only be used during the promotion period.
+- An order can only be cancelled before the warehouse starts processing it.
+- A reservation can only be confirmed before the deadline.
+- A user can only receive an offer once per day according to the business calendar.
+- A sensitive operation must be separated from the previous execution by at least a certain interval.
+- An approval is only valid while the policy or authorization remains in effect.
 
-Trong những trường hợp này, timestamp không chỉ để hiển thị. Nó là **đầu vào của quyết định cho phép hoặc từ chối một chuyển trạng thái nghiệp vụ**.
+In these cases, a timestamp is not just for display. It is **an input to the decision to allow or deny a business state transition**.
 
-Nếu mỗi thành phần tự hiểu “bây giờ” theo một cách, người dùng có thể gặp quyết định khác nhau khi retry hoặc chuyển máy chủ. Người lạm dụng cũng có thể gửi thời gian giả, phát lại yêu cầu cũ hoặc chọn thời điểm cạnh tranh để vượt qua quy tắc.
+If each component interprets "now" differently, users may get different decisions when retrying or switching servers. Abusers can also send forged timestamps, replay old requests, or time concurrent requests to bypass rules.
 
-**Business time source** là nguồn thời gian được hệ thống chỉ định làm căn cứ cho một loại quyết định nghiệp vụ, kèm quy tắc lấy, diễn giải và sử dụng thời gian đó.
+A **business time source** is the time source designated by the system as the basis for a type of business decision, along with the rules for obtaining, interpreting, and using that time.
 
-Một thiết kế đầy đủ cần trả lời bốn câu hỏi:
+A complete design needs to answer four questions:
 
-1. Thời gian đến từ đâu, và ai có thể tác động đến nó?
-2. Quy tắc sử dụng mốc nào: lúc tiếp nhận, lúc quyết định, lúc sự kiện xảy ra hay lúc hoàn tất?
-3. Việc đọc thời gian có nằm trong ranh giới kiểm tra và cập nhật trạng thái hay không?
-4. Khi nguồn thời gian sai lệch hoặc không khả dụng, thao tác nào được tiếp tục và theo chính sách nào?
+1. Where does the time come from, and who can influence it?
+2. Which milestone does the rule use: receipt time, decision time, event occurrence time, or completion time?
+3. Is reading the time inside the boundary of checking and updating state?
+4. When the time source drifts or is unavailable, which operations may proceed and under what policy?
 
-Không có một nguồn thời gian duy nhất phù hợp cho mọi mục đích. Quan trọng là mỗi quyết định có một hợp đồng rõ ràng và các đường thực thi cùng tuân thủ hợp đồng đó.
+No single time source fits all purposes. What matters is that each decision has an explicit contract and all execution paths adhere to that contract.
 
-## 2. Bắt đầu từ hợp đồng thời gian của quy tắc
+## 2. Start from the rule's time contract
 
-Xét chương trình giảm giá có khoảng hiệu lực:
+Consider a discount promotion with an effective window:
 
 ~~~text
 starts_at <= decision_at < ends_at
 ~~~
 
-Đây là khoảng có đầu trái đóng, đầu phải mở:
+This is a half-open interval (closed on the left, open on the right):
 
-- Đúng thời điểm bắt đầu: được xét áp dụng.
-- Trước thời điểm kết thúc: còn hiệu lực.
-- Đúng thời điểm kết thúc: hết hiệu lực.
+- At the exact start time: eligible for evaluation.
+- Before the end time: still effective.
+- At the exact end time: expired.
 
-Điều kiện thời gian chỉ là một phần của điều kiện tổng:
+The time condition is only part of the overall condition:
 
 ~~~text
-được áp dụng =
-  đúng quyền trên đơn hàng
-  AND đơn hàng ở trạng thái cho phép
-  AND chương trình còn hiệu lực tại decision_at
-  AND khách đủ điều kiện
-  AND chưa vượt quota
-  AND chưa sử dụng quyền lợi theo quy tắc
+eligible =
+  valid permission on the order
+  AND order is in an allowed state
+  AND promotion is active at decision_at
+  AND customer meets eligibility criteria
+  AND quota not exceeded
+  AND benefit not yet used according to the rule
 ~~~
 
-Một request còn trong giờ khuyến mại vẫn có thể bị từ chối do trạng thái hoặc quota. Ngược lại, kiểm tra quyền đúng không bù được việc dùng thời gian sai.
+A request still within promotional hours can still be rejected due to state or quota. Conversely, a correct authorization check cannot compensate for using the wrong time.
 
-Nên mô tả hợp đồng trước khi chọn API thời gian:
+The contract should be described before choosing a time API:
 
-| Thành phần hợp đồng | Ví dụ |
+| Contract Component | Example |
 | --- | --- |
-| Nguồn có thẩm quyền | Thời gian của cơ sở dữ liệu đang quyết định giao dịch |
-| Mốc quyết định | Sau khi khóa đơn hàng và chương trình, trước khi ghi |
-| Khoảng hiệu lực | Bắt đầu được tính, kết thúc không được tính |
-| Độ chính xác | Dùng cùng độ chính xác với dữ liệu đã lưu |
-| Quy tắc lịch | “Ngày” tính theo múi giờ kinh doanh đã cấu hình |
-| Cách xử lý retry | Trả kết quả đã commit nếu cùng ý định |
-| Chính sách khi nguồn lỗi | Không cấp ưu đãi mới nếu chưa xác minh được thời gian |
-| Phiên bản chính sách | Ghi lại phiên bản được dùng khi quyết định |
+| Authoritative source | The clock of the database deciding the transaction |
+| Decision milestone | After locking the order and promotion, before writing |
+| Effective window | Start is inclusive, end is exclusive |
+| Precision | Use the same precision as stored data |
+| Calendar rule | "Day" is calculated in the configured business time zone |
+| Retry handling | Return the committed result if the intent is the same |
+| Policy on source failure | Do not grant new benefits if time cannot be verified |
+| Policy version | Record the version used at decision time |
 
-Một hợp đồng khác có thể cho phép yêu cầu **được tiếp nhận trước hạn** hoàn tất sau hạn. Khi đó cần cơ chế ghi nhận tiếp nhận tin cậy và kiểm soát phát lại; không thể chỉ đổi tên một trường client gửi thành `received_at`.
+Another contract may allow a request **received before the deadline** to complete after the deadline. That requires a trusted receipt-recording mechanism and replay controls; you cannot simply rename a client-submitted field to `received_at`.
 
-## 3. Phân biệt các mốc thời gian
+## 3. Distinguishing time milestones
 
-| Mốc | Ý nghĩa | Có tự quyết định quyền nghiệp vụ không? |
+| Milestone | Meaning | Does it independently decide business entitlement? |
 | --- | --- | --- |
-| `client_sent_at` | Thời gian do thiết bị khách khai báo lúc gửi | Không; khách có thể chỉnh đồng hồ hoặc sửa request |
-| `received_at` | Thời gian một thành phần máy chủ nhận yêu cầu | Chỉ khi hợp đồng chọn thành phần và cách ghi nhận đó |
-| `decision_at` | Thời gian dùng để đánh giá quy tắc | Có, trong phạm vi quy tắc đã định nghĩa |
-| `event_occurred_at` | Thời gian sự kiện thực sự xảy ra theo nguồn phát | Chỉ khi nguồn và ý nghĩa sự kiện được tin cậy theo hợp đồng |
-| `recorded_at` | Thời gian hệ thống lưu sự kiện hoặc bản ghi | Không mặc nhiên bằng thời điểm sự kiện xảy ra |
-| `effective_at` | Mốc bắt đầu hiệu lực do quy tắc xác định | Là dữ liệu chính sách; không nhất thiết là “bây giờ” |
-| Thời điểm commit | Mốc transaction được cam kết ở hệ thống lưu trữ | Không mặc nhiên bằng thời gian đọc trước câu lệnh commit |
+| `client_sent_at` | Time declared by the client device when sending | No; the client can change its clock or modify the request |
+| `received_at` | Time a server component received the request | Only if the contract designates that component and recording mechanism |
+| `decision_at` | Time used to evaluate the rule | Yes, within the scope of the defined rule |
+| `event_occurred_at` | Time the event actually occurred according to the emitter | Only if the source and event semantics are trusted under the contract |
+| `recorded_at` | Time the system persisted the event or record | Does not implicitly equal the time the event occurred |
+| `effective_at` | Effective start milestone defined by the rule | Policy data; not necessarily "now" |
+| Commit time | Milestone when the transaction is committed in storage | Does not implicitly equal the time read before the commit statement |
 
-Ví dụ: khách gửi lúc 09:59:58, gateway nhận lúc 09:59:59, transaction chờ khóa đến 10:00:02, trong khi ưu đãi kết thúc lúc 10:00:00.
+For example: the customer sends at 09:59:58, the gateway receives at 09:59:59, the transaction waits for a lock until 10:00:02, while the offer ends at 10:00:00.
 
-- Nếu hợp đồng dùng thời gian quyết định sau khóa, yêu cầu không đủ điều kiện.
-- Nếu hợp đồng bảo vệ yêu cầu đã được tiếp nhận trước hạn, hệ thống cần chứng cứ tiếp nhận hợp lệ và các điều kiện bổ sung.
-- Nếu chỉ tin `client_sent_at`, khách có thể gửi lúc 10:30 nhưng khai 09:59.
+- If the contract uses the decision time after locking, the request is ineligible.
+- If the contract protects requests received before the deadline, the system needs valid receipt evidence and additional conditions.
+- If `client_sent_at` is trusted blindly, a customer can send at 10:30 while declaring 09:59.
 
-Không chọn timestamp có lợi nhất sau khi biết kết quả. Đó là thay đổi chính sách ngầm, khó audit và dễ bị lạm dụng.
+Do not pick the most favorable timestamp after knowing the outcome. That is an implicit policy change, hard to audit, and easy to abuse.
 
-Trong bài này, các ví dụ ghi đồng thời trên cơ sở dữ liệu sử dụng `decision_at` sau khi đã lấy đủ khóa. Một quyết định trước hạn có thể commit sau hạn trong lúc transaction vẫn giữ khóa. Yêu cầu “commit trước hạn” là một hợp đồng khác, cần thiết kế riêng.
+In this article, concurrent database write examples use `decision_at` after acquiring all required locks. A pre-deadline decision may commit after the deadline while the transaction still holds the locks. Requiring "commit before the deadline" is a different contract and requires a separate design.
 
-## 4. Phân loại nguồn thời gian và ranh giới tin cậy
+## 4. Classifying time sources and trust boundaries
 
-### 4.1. Thiết bị khách
+### 4.1. Client device
 
-Đồng hồ trình duyệt hoặc điện thoại phù hợp để dựng bộ đếm ngược, ghi nhận thao tác phục vụ trải nghiệm và gửi dữ liệu ngày tháng do người dùng khai báo.
+The browser or phone clock is suitable for rendering countdowns, recording UX interactions, and submitting user-declared calendar dates.
 
-Không dùng nó trực tiếp để:
+Do not use it directly to:
 
-- Gia hạn một quyền lợi.
-- Chứng minh đơn hàng được gửi trước hạn.
-- Reset quota.
-- Bỏ qua thời gian chờ.
-- Cho phép thực hiện hành động bằng một quyền đã hết hiệu lực.
+- Extend a benefit.
+- Prove an order was submitted before the deadline.
+- Reset a quota.
+- Bypass a waiting period.
+- Perform an action using an expired right.
 
-Ngày sinh, ngày mong muốn nhận hàng hoặc ngày của chứng từ là dữ liệu nghiệp vụ hợp lệ để nhập. Nhưng đó không phải bằng chứng cho “thời gian hiện tại” của hệ thống.
+Date of birth, desired delivery date, or document date are valid business inputs to enter. However, they are not evidence of the system's "current time".
 
-### 4.2. Máy chủ ứng dụng
+### 4.2. Application server
 
-Máy chủ ứng dụng có thể là nguồn phù hợp khi quyết định được xử lý tại đó và chính sách chấp nhận sai lệch của hệ thống đồng hồ.
+An application server can be an appropriate source when decisions are processed there and the policy tolerates clock skew across hosts.
 
-Rủi ro cần tính đến:
+Risks to account for:
 
-- Các máy có độ lệch khác nhau.
-- Đồng hồ bị điều chỉnh khi vận hành.
-- Request chờ lâu sau lần đọc thời gian.
-- Máy mới khởi động hoặc cấu hình sai.
-- Cấu hình giả lập thời gian vô tình được bật trong môi trường thật.
+- Different hosts have different skews.
+- Clocks are adjusted during operations.
+- A request waits a long time after reading the time.
+- Newly booted or misconfigured hosts.
+- Time-simulation settings accidentally enabled in production.
 
-Nhiều máy cùng dùng một thư viện thời gian không có nghĩa chúng đọc cùng một “bây giờ”.
+Multiple hosts using the same time library does not mean they read the same "now".
 
-### 4.3. Cơ sở dữ liệu có thẩm quyền
+### 4.3. Authoritative database
 
-Khi trạng thái và quota được bảo vệ trong một cơ sở dữ liệu, lấy thời gian tại cơ sở dữ liệu đó giúp gắn quyết định với dữ liệu đang được khóa và cập nhật.
+When state and quotas are protected within a database, reading the time from that database ties the decision to the data being locked and updated.
 
-Đây là lựa chọn kiến trúc, không phải bảo đảm rằng đồng hồ cơ sở dữ liệu luôn chính xác. Vẫn cần vận hành đồng hồ đúng, hiểu API thời gian và tránh dùng thời gian cũ sau khi chờ khóa.
+This is an architectural choice, not a guarantee that the database clock is always accurate. Proper clock operations, understanding time APIs, and avoiding stale time after lock waits are still required.
 
-Đọc giờ từ một replica rồi ghi sang nơi quyết định khác không tự tạo ra một ranh giới nguyên tử. Với mô hình nhiều nơi ghi, cần chỉ định nơi quyết định cho từng dữ liệu hoặc cơ chế phối hợp phù hợp.
+Reading the time from a replica and writing to another decision node does not automatically form an atomic boundary. In multi-writer setups, designate a decision authority per dataset or use an appropriate coordination mechanism.
 
-### 4.4. Nguồn sự kiện bên ngoài
+### 4.4. External event sources
 
-Nhà cung cấp thanh toán có thể gửi thời gian thanh toán; hệ thống vận chuyển có thể gửi thời gian bàn giao hàng.
+A payment provider may send payment time; a shipping system may send handover time.
 
-Chữ ký hoặc cơ chế xác thực nguồn giúp xác minh thông điệp theo hợp đồng tích hợp. Nó chưa trả lời toàn bộ các câu hỏi:
+Signatures or source authentication verify the message under the integration contract. They do not answer all the questions:
 
-- Timestamp biểu thị sự kiện gì?
-- Sự kiện có thể bị gửi lại hoặc đến sai thứ tự không?
-- Độ trễ tối đa và cách sửa sự kiện là gì?
-- Thời gian đó có được dùng để giữ quyền lợi sau hạn không?
-- Cần chống phát lại và đối soát bằng ID sự kiện như thế nào?
+- What event does the timestamp represent?
+- Can the event be redelivered or arrive out of order?
+- What is the maximum delay and how are event corrections handled?
+- Can that time be used to preserve benefits after a deadline?
+- How should replay protection and reconciliation by event ID be handled?
 
-Chỉ nguồn đã được quy định mới có quyền cung cấp mốc thời gian cho quyết định tương ứng.
+Only the designated source is authorized to supply the timestamp for the corresponding decision.
 
-## 5. Thời gian lịch và đồng hồ đo khoảng thời gian
+## 5. Wall-clock time vs. monotonic elapsed-time clocks
 
-Cần phân biệt hai loại công cụ:
+Two kinds of tools must be distinguished:
 
-| Công cụ | Phù hợp cho | Hạn chế |
+| Tool | Suitable for | Limitations |
 | --- | --- | --- |
-| Đồng hồ thời gian lịch, như `Instant` từ nguồn hệ thống | So sánh với hạn tuyệt đối, lịch chương trình, audit | Có thể bị điều chỉnh; nhiều máy có thể lệch nhau |
-| Đồng hồ đơn điệu để đo khoảng thời gian | Đo thời gian chạy, timeout nội bộ trong một tiến trình | Không biểu diễn một ngày giờ chung giữa các máy |
+| Wall-clock time, such as `Instant` from a system source | Comparing against absolute deadlines, campaign schedules, audit | Can be adjusted; multiple machines may drift from each other |
+| Monotonic clock for measuring elapsed intervals | Measuring execution duration, internal timeouts within one process | Does not represent a shared date/time across machines |
 
-Trong Java:
+In Java:
 
 ~~~java
 long startedNanos = System.nanoTime();
@@ -162,28 +162,28 @@ performLocalWork();
 long elapsedNanos = System.nanoTime() - startedNanos;
 ~~~
 
-Hiệu hai lần đọc `System.nanoTime()` dùng để đo khoảng thời gian trong cùng JVM. Không lưu giá trị tuyệt đối đó làm hạn nghiệp vụ và không so sánh nó với giá trị từ JVM khác.
+The difference between two `System.nanoTime()` readings measures elapsed time within the same JVM. Do not store that absolute value as a business deadline and do not compare it with values from another JVM.
 
-Với hạn giữ chỗ cần tồn tại qua restart:
+For a reservation deadline that must survive restarts:
 
 ~~~text
-expires_at = một thời điểm tuyệt đối được lưu bền vững
+expires_at = a persistently stored absolute point in time
 valid      = decision_at < expires_at
 ~~~
 
-Với timeout của lời gọi nội bộ trong một tiến trình, đồng hồ đo khoảng thời gian thường phù hợp hơn lấy hiệu hai timestamp lịch.
+For timeouts of internal calls within a single process, an elapsed-time clock is generally more suitable than subtracting two wall-clock timestamps.
 
-Đồng hồ đơn điệu không thay thế được lịch khuyến mại; đồng hồ lịch cũng không bảo đảm đo chính xác một khoảng thực thi khi hệ thống điều chỉnh giờ.
+A monotonic clock cannot replace a promotional calendar; likewise, a wall clock does not guarantee accurate measurement of an execution interval when the system adjusts its clock.
 
-## 6. Thời gian, khóa và transaction phải đi cùng nhau
+## 6. Time, locks, and transactions must go together
 
-Mẫu dễ sai:
+Error-prone pattern:
 
 ~~~java
 Instant now = applicationClock.instant();
 
 return transaction.execute(() -> {
-    Order order = orders.lockForUpdate(orderId); // Có thể chờ lâu.
+    Order order = orders.lockForUpdate(orderId); // May wait a long time.
 
     if (now.isBefore(order.cancelDeadline())) {
         return cancel(order);
@@ -193,46 +193,46 @@ return transaction.execute(() -> {
 });
 ~~~
 
-Nếu request lấy `now` trước hạn nhưng chờ khóa đến sau hạn, nó vẫn được hủy theo giá trị cũ.
+If a request reads `now` before the deadline but waits for the lock until after the deadline, it is still allowed to cancel based on the stale value.
 
-Mẫu phù hợp với hợp đồng “quyết định sau khóa”:
+Pattern matching the "decide after locking" contract:
 
 ~~~text
 BEGIN
-  khóa các hàng theo thứ tự đã quy định
-  đọc lại trạng thái và quyền trên đối tượng
-  decision_at = đọc thời gian có thẩm quyền
-  kiểm tra quy tắc bằng decision_at
-  ghi trạng thái, quota, kết quả idempotency và outbox
+  lock rows in the designated order
+  re-read state and permissions on the object
+  decision_at = read authoritative time
+  evaluate rules using decision_at
+  write state, quota, idempotency result, and outbox
 COMMIT
 ~~~
 
-Điều kiện thời gian và trạng thái cần được quyết định trên cùng dữ liệu được bảo vệ. Hai request cùng đúng hạn vẫn có thể cùng tiêu thụ quyền lợi một lần nếu chỉ kiểm tra thời gian mà thiếu khóa, ràng buộc duy nhất hoặc cập nhật có điều kiện.
+Time conditions and state conditions must be decided on the same protected data. Two requests that are both on time can still consume a one-time benefit twice if they only check time without locks, unique constraints, or conditional updates.
 
-Các tác vụ khác cũng phải theo cùng giao thức. Một endpoint quản trị bỏ qua kiểm tra hạn hoặc một worker cập nhật trạng thái không có khóa có thể phá vỡ bất biến của API chính.
+Other paths must also follow the same protocol. An admin endpoint that skips the deadline check or a worker updating state without locks can break the main API's invariants.
 
-Thời gian cũng là dữ liệu có phiên bản gián tiếp: nếu quản trị viên đổi `ends_at` hoặc đổi chính sách trong lúc có request, cơ chế đồng thời phải xác định request dùng cấu hình nào. Có thể khóa chính sách hoặc lưu tham chiếu đến phiên bản chính sách bất biến phù hợp với mô hình nghiệp vụ.
+Time is also implicitly versioned data: if an administrator changes `ends_at` or updates a policy while requests are in flight, concurrency control must determine which configuration a request uses. You can lock the policy or store a reference to an immutable policy version matching the business model.
 
-## 7. Hiểu đúng API thời gian của cơ sở dữ liệu
+## 7. Understanding database time APIs correctly
 
-Không phải mọi hàm có chữ “now” đều biểu diễn thời gian tại cùng một mốc.
+Not every function containing "now" represents time at the same milestone.
 
-Ví dụ trong PostgreSQL:
+For example in PostgreSQL:
 
-| Hàm hoặc biểu thức | Mốc thời gian |
+| Function or expression | Time milestone |
 | --- | --- |
-| `CURRENT_TIMESTAMP`, `now()`, `transaction_timestamp()` | Thời điểm bắt đầu transaction |
-| `statement_timestamp()` | Thời điểm bắt đầu câu lệnh hiện tại |
-| `clock_timestamp()` | Thời gian thực tại lúc hàm được gọi |
+| `CURRENT_TIMESTAMP`, `now()`, `transaction_timestamp()` | Transaction start time |
+| `statement_timestamp()` | Current statement start time |
+| `clock_timestamp()` | Wall-clock time at the moment the function is called |
 
-Nếu transaction bắt đầu lúc 09:59:58 nhưng chờ khóa đến 10:00:02, đọc `CURRENT_TIMESTAMP` sau khi lấy khóa vẫn cho mốc bắt đầu transaction. Điều đó có thể sai với hợp đồng “xét hạn sau khóa”.
+If a transaction starts at 09:59:58 but waits for a lock until 10:00:02, reading `CURRENT_TIMESTAMP` after acquiring the lock still returns the transaction start time. That can violate a "check deadline after locking" contract.
 
-Một chuỗi câu lệnh minh họa:
+An illustrative sequence of statements:
 
 ~~~sql
 BEGIN;
 
--- Các truy vấn phải kiểm tra đúng tenant và đúng quan hệ đối tượng.
+-- Queries must verify the correct tenant and object relationships.
 SELECT id, state, promotion_id
 FROM orders
 WHERE tenant_id = :tenant_id
@@ -245,29 +245,29 @@ WHERE tenant_id = :tenant_id
   AND id = :promotion_id
 FOR UPDATE;
 
--- Chỉ chạy truy vấn này sau khi đã lấy đủ các khóa cần thiết.
+-- Run this query only after acquiring all required locks.
 SELECT clock_timestamp() AS decision_at;
 
--- Ứng dụng dùng decision_at vừa đọc để kiểm tra và ghi cùng transaction.
+-- The application uses the newly read decision_at to validate and write in the same transaction.
 
 COMMIT;
 ~~~
 
-Thứ tự khóa trên chỉ minh họa. Hệ thống thực phải chọn một thứ tự chung cho mọi đường ghi; nếu một đường khóa promotion trước còn đường khác khóa order trước, có thể tạo deadlock.
+The lock order above is illustrative only. A real system must choose a single global order for all write paths; if one path locks the promotion first while another locks the order first, a deadlock can occur.
 
-Không gộp một biểu thức thời gian vào câu SQL phức tạp rồi tự giả định nó luôn được đánh giá sau mọi lần chờ khóa. Cách dễ kiểm chứng là lấy đủ khóa bằng các câu lệnh trước, sau đó đọc thời gian bằng câu lệnh riêng.
+Do not embed a time expression inside a complex SQL statement and assume it is always evaluated after all lock waits. An easily verifiable approach is to acquire all locks with earlier statements, then read the time in a separate statement.
 
-Cũng không gọi `clock_timestamp()` nhiều lần để kiểm tra từng vế của cùng quyết định nếu hợp đồng yêu cầu một mốc chung. Đọc một lần, gán thành `decision_at`, dùng nó cho điều kiện, dữ liệu quyết định và audit.
+Also do not call `clock_timestamp()` multiple times to check different clauses of the same decision if the contract requires a single shared milestone. Read once, assign to `decision_at`, and use it for conditions, decision data, and audit.
 
-Nếu cần retry transaction do deadlock hoặc lỗi đồng thời, lần thử mới phải đọc lại trạng thái, chính sách và thời gian sau khi lấy khóa. Không tái sử dụng `decision_at` từ transaction đã rollback.
+If a transaction must be retried due to deadlock or concurrency failure, the new attempt must re-read state, policy, and time after acquiring locks. Do not reuse `decision_at` from a rolled-back transaction.
 
-Không suy diễn hành vi PostgreSQL sang mọi hệ quản trị khác. Khi triển khai, phải xác minh ý nghĩa hàm thời gian, độ chính xác và cách đánh giá trong hệ thống đang dùng.
+Do not extrapolate PostgreSQL behavior to every other DBMS. When implementing, verify the exact semantics, precision, and evaluation behavior of time functions in the system in use.
 
-## 8. Đưa nguồn thời gian vào thiết kế Java
+## 8. Incorporating the time source into Java design
 
-### 8.1. Tách chính sách thuần khỏi việc đọc đồng hồ
+### 8.1. Separate pure policy from reading the clock
 
-Một chính sách thuần có thể nhận thời gian làm tham số:
+A pure policy can accept time as a parameter:
 
 ~~~java
 public final class PromotionWindow {
@@ -289,11 +289,11 @@ public final class PromotionWindow {
 }
 ~~~
 
-Lớp này không tự gọi đồng hồ nên dễ kiểm thử biên. Nhưng nó cũng không biết timestamp có đáng tin hay không. Ranh giới ứng dụng phải chịu trách nhiệm cung cấp `decisionAt` từ đúng nguồn.
+This class does not call a clock itself, making boundary testing easy. However, it also does not know whether the timestamp is trustworthy. The application boundary is responsible for supplying `decisionAt` from the proper source.
 
-Không để controller ánh xạ `request.now` vào tham số này. Đặt tên kiểu rõ ràng và giới hạn nơi khởi tạo thời gian quyết định giúp giảm nhầm lẫn.
+Do not let a controller map `request.now` into this parameter. Clear type naming and restricting where decision time is created help reduce mistakes.
 
-### 8.2. Sử dụng Clock khi ứng dụng là nguồn có thẩm quyền
+### 8.2. Use Clock when the application is the authoritative source
 
 ~~~java
 public final class EligibilityService {
@@ -310,17 +310,17 @@ public final class EligibilityService {
 }
 ~~~
 
-Trong kiểm thử có thể dùng `Clock.fixed(...)`. Trong môi trường thật có thể cấu hình `Clock.systemUTC()` nếu hợp đồng chọn đồng hồ máy chủ ứng dụng.
+In tests, `Clock.fixed(...)` can be used. In production, `Clock.systemUTC()` can be configured if the contract selects the application server clock.
 
-`Clock.systemUTC()` không đồng bộ giờ giữa các máy. UTC xác định cách biểu diễn múi giờ của clock, không chứng nhận độ chính xác của đồng hồ hệ điều hành.
+`Clock.systemUTC()` does not synchronize time across machines. UTC defines the time-zone representation of the clock, not a certification of OS clock accuracy.
 
-Dependency injection cũng không tự bảo đảm quyền kiểm soát thời gian. Không cung cấp một header, query parameter hoặc endpoint công khai cho phép đổi clock của môi trường thật.
+Dependency injection also does not automatically guarantee time control. Do not expose a header, query parameter, or public endpoint that allows changing the production clock.
 
-### 8.3. Nếu cơ sở dữ liệu là nguồn quyết định
+### 8.3. When the database is the decision source
 
-Khi hợp đồng chọn cơ sở dữ liệu, không thay bằng `Clock.systemUTC()` chỉ vì dễ gọi hơn.
+When the contract selects the database, do not substitute `Clock.systemUTC()` just because it is easier to call.
 
-Có thể định nghĩa một cổng riêng:
+A dedicated port can be defined:
 
 ~~~java
 public interface TransactionTimeSource {
@@ -328,13 +328,13 @@ public interface TransactionTimeSource {
 }
 ~~~
 
-Implementation phải thực thi truy vấn thời gian bằng **chính kết nối của transaction hiện tại**, sau khi các khóa cần thiết đã được lấy. Interface chỉ diễn tả ý định; không tự bảo đảm những điều kiện đó.
+The implementation must execute the time query using **the exact connection of the current transaction**, after the required locks have been acquired. The interface expresses intent only; it does not enforce those conditions by itself.
 
-Giả mã luồng áp dụng ưu đãi một lần cho mỗi khách trong một chương trình:
+Pseudocode for applying a once-per-customer promotion:
 
 ~~~java
 return transaction.execute(() -> {
-    // Các hàm lock tuân thủ cùng thứ tự khóa trên toàn hệ thống.
+    // Lock functions follow the same global lock order across the system.
     LockedContext context = repository.lockOrderAndPromotion(
         principal.tenantId(), orderId, promotionId
     );
@@ -358,8 +358,8 @@ return transaction.execute(() -> {
     context.requireCustomerEligible(principal);
     context.requireQuotaAvailable();
 
-    // Cần ràng buộc duy nhất hoặc cơ chế đồng thời tương đương
-    // để bảo vệ quyền dùng một lần.
+    // Requires a unique constraint or equivalent concurrency mechanism
+    // to protect single-use entitlement.
     repository.recordRedemption(context, principal, decisionAt);
     repository.applyDiscountAndConsumeQuota(context);
 
@@ -371,19 +371,19 @@ return transaction.execute(() -> {
 });
 ~~~
 
-Các lớp và hàm trên là giả mã. Khi hiện thực cần giữ nguyên tính nguyên tử giữa ghi nhận sử dụng, cập nhật đơn hàng, quota, idempotency và outbox.
+The classes and methods above are pseudocode. When implementing, preserve atomicity across recording redemption, updating the order, quota, idempotency, and outbox.
 
-Nếu chính sách cho phép mỗi khách dùng một lần trong cả chương trình, một khóa duy nhất có thể dựa trên `(tenant_id, promotion_id, customer_id)`. Nếu cho phép một lần mỗi ngày, khóa còn cần kỳ nghiệp vụ được tính theo lịch đã quy định.
+If the policy allows each customer to use it once for the entire promotion, a unique key can be based on `(tenant_id, promotion_id, customer_id)`. If it allows once per day, the key also needs the business period calculated according to the defined calendar.
 
-Kiểm tra thời gian không thay thế kiểm tra đối tượng hoặc chống sử dụng trùng. Một request vẫn có thể sửa `orderId` sang đơn của người khác hoặc chạy hai lần đồng thời.
+Time checks do not replace object authorization or duplicate-usage protection. A request could still tamper with `orderId` to target someone else's order or run concurrently twice.
 
-## 9. UTC, múi giờ và ngày nghiệp vụ
+## 9. UTC, time zones, and business dates
 
-### 9.1. Một thời điểm tuyệt đối khác một ngày trên lịch
+### 9.1. An absolute instant differs from a calendar date
 
-`Instant` biểu diễn một thời điểm trên dòng thời gian. “Ngày 22 tháng 11” là một giá trị lịch, phải có múi giờ hoặc quy tắc bổ sung mới xác định được khoảng thời điểm.
+`Instant` represents a point on the timeline. "November 22" is a calendar value that requires a time zone or additional rules to determine a span of instants.
 
-Ví dụ chính sách “mỗi khách một ưu đãi trong mỗi ngày theo giờ Việt Nam”:
+Example policy "one offer per customer per day in Vietnam time":
 
 ~~~java
 ZoneId businessZone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -391,20 +391,20 @@ LocalDate businessDate =
     decisionAt.atZone(businessZone).toLocalDate();
 ~~~
 
-`businessDate` phải được tính từ `decisionAt` có thẩm quyền. Không nhận ngày hoặc múi giờ tùy ý từ request rồi dùng làm khóa quota.
+`businessDate` must be computed from the authoritative `decisionAt`. Do not accept an arbitrary date or time zone from the request and use it as the quota key.
 
-Nếu chính sách theo múi giờ của chi nhánh, lấy cấu hình chi nhánh mà đối tượng thực sự thuộc về. Nếu cho phép người dùng đổi múi giờ hồ sơ, cần quy tắc tránh nhận lại quyền lợi bằng cách đổi cấu hình đó.
+If the policy follows the branch's time zone, retrieve the branch configuration that the object actually belongs to. If users are allowed to change their profile time zone, rules are needed to prevent re-claiming benefits by changing that setting.
 
-### 9.2. “Một ngày” không luôn là 24 giờ
+### 9.2. "One day" is not always 24 hours
 
-Ở vùng có chuyển giờ mùa hè, ngày theo lịch có thể dài hoặc ngắn hơn 24 giờ. Các phép tính sau thể hiện hai ý định khác nhau:
+In regions with daylight saving time transitions, a calendar day can be longer or shorter than 24 hours. The following calculations express two different intents:
 
 ~~~text
-decision_at + 24 giờ
-ngày mai tại đầu ngày theo múi giờ kinh doanh
+decision_at + 24 hours
+tomorrow at start of day in the business time zone
 ~~~
 
-Ví dụ tính khoảng của một ngày nghiệp vụ bằng Java:
+Example computing a business day's span in Java:
 
 ~~~java
 ZonedDateTime dayStart = businessDate.atStartOfDay(businessZone);
@@ -415,134 +415,134 @@ Instant fromInclusive = dayStart.toInstant();
 Instant toExclusive = nextDayStart.toInstant();
 ~~~
 
-Cách này phù hợp nếu chính sách chọn cách diễn giải đầu ngày của thư viện. Nếu nghiệp vụ có giờ mở ngày riêng hoặc yêu cầu khác khi lịch có thời điểm không tồn tại/trùng lặp, phải quy định rõ cách xử lý và kiểm thử.
+This approach fits if the policy adopts the library's start-of-day interpretation. If the business has custom day-opening hours or different requirements when the calendar has non-existent/ambiguous times, the handling must be explicitly specified and tested.
 
-### 9.3. Không reset quyền lợi bằng một cờ dễ đảo ngược
+### 9.3. Do not reset entitlements with a reversible flag
 
-Mẫu yếu:
+Weak pattern:
 
 ~~~text
-is_claimed = false vào lúc nửa đêm
-nếu is_claimed == false thì cho nhận
+is_claimed = false at midnight
+if is_claimed == false then grant
 ~~~
 
-Nếu job chạy lại, chạy sai múi giờ hoặc đồng hồ quay lùi, khách có thể nhận thêm.
+If the job reruns, runs in the wrong time zone, or the clock steps backward, customers can claim extra times.
 
-Mẫu dễ bảo vệ hơn là ghi sự kiện nhận với kỳ nghiệp vụ:
+A more defensible pattern is recording claim events with a business period:
 
 ~~~text
 UNIQUE(tenant_id, benefit_id, customer_id, business_date)
 ~~~
 
-Kỳ được tính trên server theo chính sách. Job tổng hợp có thể chạy lại mà không tạo quyền nhận mới trong cùng kỳ.
+The period is computed on the server per policy. Aggregation jobs can rerun without creating new claim entitlements within the same period.
 
-Nếu thay đổi múi giờ hoặc định nghĩa kỳ, phải có chính sách chuyển tiếp. Đưa phiên bản vào khóa duy nhất một cách máy móc có thể vô tình cho nhận lại trong cùng quyền lợi; cần xác định quy tắc chống trùng xuyên phiên bản.
+If changing time zones or period definitions, a transition policy is required. Mechanically including the version in the unique key can inadvertently allow re-claiming the same benefit; cross-version deduplication rules must be defined.
 
-## 10. Lệch đồng hồ, độ chính xác và khoảng bất định
+## 10. Clock skew, precision, and uncertainty intervals
 
-### 10.1. Đồng bộ giờ là điều kiện vận hành, chưa phải chứng minh nghiệp vụ
+### 10.1. Time synchronization is an operational prerequisite, not business proof
 
-Cơ chế đồng bộ đồng hồ giúp giảm sai lệch, nhưng không có nghĩa mọi máy luôn đọc chính xác cùng thời gian. Cần giám sát độ lệch, mất đồng bộ và thay đổi giờ bất thường.
+Clock synchronization reduces skew, but does not mean every machine always reads the exact same time. Skew, loss of synchronization, and abnormal clock jumps must be monitored.
 
-Nếu ứng dụng A cho rằng hiện tại là 09:59:59 còn ứng dụng B cho rằng là 10:00:01, hai request cho cùng một hạn 10:00:00 có thể nhận kết quả khác nhau.
+If Application A thinks it is 09:59:59 while Application B thinks it is 10:00:01, two requests for the same 10:00:00 deadline can receive different outcomes.
 
-Với quyết định cần nhất quán, nên đưa các lần quyết định về cùng nơi có thẩm quyền hoặc sử dụng giao thức có cách xử lý độ bất định rõ ràng. Không giải quyết bằng cách cho phép client tự chọn timestamp của máy có lợi nhất.
+For decisions requiring consistency, route decisions to the same authoritative source or use a protocol with explicit uncertainty handling. Do not solve this by letting the client pick the timestamp of the most favorable host.
 
-### 10.2. Không biến dung sai thành gia hạn ngầm
+### 10.2. Do not turn tolerance into an implicit extension
 
-Thêm `ends_at + 30 giây` để “bù lệch đồng hồ” thực chất mở rộng cửa sổ chấp nhận. Nếu đó là chính sách kinh doanh được phê duyệt, hãy biểu diễn rõ. Nếu chỉ là bản vá kỹ thuật ở một API, các đường khác sẽ quyết định không nhất quán.
+Adding `ends_at + 30 seconds` to "compensate for clock skew" effectively widens the acceptance window. If that is an approved business policy, represent it explicitly. If it is just a technical patch in one API, other paths will decide inconsistently.
 
-Khi hệ thống có một **giới hạn sai số đáng tin cậy**, có thể mô hình hóa thời gian thực nằm trong `[lower_bound, upper_bound]`. Với khoảng hiệu lực `[starts_at, ends_at)`, chỉ chắc chắn còn trong khoảng nếu:
+When the system has a **reliable error bound**, true time can be modeled as lying within `[lower_bound, upper_bound]`. For an effective window `[starts_at, ends_at)`, it is guaranteed to be within the window only if:
 
 ~~~text
 lower_bound >= starts_at
 AND upper_bound < ends_at
 ~~~
 
-Nếu khoảng bất định chạm ranh giới, cần từ chối, yêu cầu thử lại hoặc đi vào quy trình đã định nghĩa. Không tự chọn nửa thuận lợi của khoảng.
+If the uncertainty interval touches a boundary, reject, request a retry, or follow a defined procedure. Do not arbitrarily pick the favorable half of the interval.
 
-Đây là mô hình lập luận. Không tự gán một con số sai số rồi coi nó là bảo đảm khi hệ thống vận hành chưa chứng minh được giới hạn đó.
+This is a reasoning model. Do not assign an arbitrary error bound and treat it as a guarantee when operations have not proven that bound.
 
-### 10.3. Độ chính xác phải nhất quán
+### 10.3. Precision must be consistent
 
-Một thành phần lưu mili giây, thành phần khác giữ nano giây; một API làm tròn lên trong khi worker cắt phần lẻ. Gần hạn, kết quả có thể khác nhau.
+One component stores milliseconds while another keeps nanoseconds; one API rounds up while a worker truncates fractional parts. Near the deadline, results can diverge.
 
-Hãy:
+Do the following:
 
-- Chọn độ chính xác của thời điểm chính sách khi lưu.
-- Dùng thời điểm đã được chuẩn hóa và lưu làm căn cứ.
-- Xác định cách xử lý dữ liệu có độ chính xác cao hơn.
-- Kiểm thử ngay trước, đúng tại và ngay sau ranh giới theo độ chính xác được hỗ trợ.
+- Choose the precision of policy timestamps at storage time.
+- Use the normalized, stored timestamp as the reference.
+- Define how higher-precision input data is handled.
+- Test immediately before, exactly at, and immediately after the boundary at the supported precision.
 
-Không cắt thời gian hiện tại xuống giây ở một đường kiểm tra nhưng giữ nguyên ở đường khác. Việc đó có thể tạo thêm một khoảng chấp nhận ngoài hợp đồng.
+Do not truncate current time to seconds in one validation path while keeping full precision in another. Doing so can create an unintended acceptance window outside the contract.
 
-### 10.4. Đồng hồ quay lùi không được hồi sinh trạng thái đã kết thúc
+### 10.4. Backward clock jumps must not resurrect terminal states
 
-Nếu một lượt giữ đã chuyển thành `EXPIRED`, đồng hồ bị chỉnh lùi không được làm nó quay về `HELD`. State machine phải chặn chuyển đổi đó độc lập với phép so sánh thời gian.
+If a reservation has transitioned to `EXPIRED`, adjusting the clock backward must not return it to `HELD`. The state machine must block that transition independently of time comparisons.
 
-Tương tự, nếu đồng hồ nhảy tiến và hệ thống đã thu hồi hoặc chốt quyền lợi, việc chỉnh lại đồng hồ chưa tự hoàn tác các quyết định đã commit. Cần quy trình đối soát và bù trừ theo nghiệp vụ.
+Similarly, if the clock jumps forward and the system has already revoked or finalized benefits, correcting the clock afterward does not automatically undo committed decisions. Business reconciliation and compensation procedures are required.
 
-Không âm thầm ép mọi giá trị “bây giờ” thành giá trị lớn nhất từng thấy rồi giả định đã giải quyết mọi vấn đề. Cách làm đó có thể giữ hệ thống ở tương lai sau một lần nhảy giờ lớn và làm sai lịch kinh doanh.
+Do not silently clamp every "now" value to the highest timestamp ever seen and assume all issues are solved. That approach can pin the system in the future after a large forward jump and corrupt the business calendar.
 
-## 11. Hàng đợi và sự kiện đến muộn
+## 11. Queues and late-arriving events
 
-Một yêu cầu được tạo trước hạn có thể chờ trong hàng đợi đến sau hạn. Worker cần biết hợp đồng chọn mốc nào.
+A request created before the deadline may sit in a queue until after the deadline. Workers need to know which milestone the contract selects.
 
-### 11.1. Hợp đồng dùng thời điểm xử lý
+### 11.1. Processing-time contract
 
-Worker đọc thời gian tại lúc quyết định, sau khi lấy khóa, rồi kiểm tra cửa sổ. Một thông điệp cũ không có quyền bỏ qua hạn chỉ vì trường `createdAt` ghi trước đó.
+The worker reads the time at decision time, after acquiring locks, and then checks the window. An old message does not gain the right to bypass the deadline merely because its `createdAt` field shows an earlier time.
 
-Cách này phù hợp khi quyền lợi chỉ được cấp nếu tài nguyên còn hợp lệ tại lúc xử lý.
+This fits when a benefit is only granted if the resource is still valid at processing time.
 
-### 11.2. Hợp đồng bảo vệ tiếp nhận trước hạn
+### 11.2. Pre-deadline receipt-protection contract
 
-Nếu khách phải được bảo vệ khi hệ thống đã nhận yêu cầu đúng hạn, cần:
+If customers must be protected when the system received the request on time, you need:
 
-1. Thành phần tiếp nhận có thẩm quyền, ghi thời gian theo nguồn đã chọn.
-2. Bản ghi bền vững gắn với danh tính, đối tượng, ý định và ID yêu cầu.
-3. Cơ chế chống sửa, giả mạo, dùng lại hoặc đổi ý định sau tiếp nhận.
-4. Thời gian tối đa được xử lý muộn và chính sách khi quá giới hạn đó.
-5. Quy tắc giữ quota hoặc tài nguyên trong lúc chờ.
-6. Kiểm tra trạng thái, quyền và các điều kiện còn lại tại lúc xử lý.
+1. An authoritative ingestion component recording time from the chosen source.
+2. A durable record bound to identity, object, intent, and request ID.
+3. Protections against tampering, spoofing, reuse, or changing intent after receipt.
+4. Maximum allowed late-processing duration and policy when that limit is exceeded.
+5. Rules for holding quota or resources while waiting.
+6. Validation of state, permissions, and remaining conditions at processing time.
 
-Ghi `received_at` trước hạn không tự bảo đảm tài nguyên còn đủ sau hạn. Nếu tài nguyên đã cấp cho người khác, cần cơ chế giữ trước hoặc xử lý bù trừ; không thể xác nhận chồng bằng một timestamp cũ.
+Recording `received_at` before the deadline does not guarantee the resource is still available after the deadline. If the resource was already allocated to someone else, pre-allocation or compensation handling is needed; you cannot double-confirm using an old timestamp.
 
-Một header do gateway nội bộ thêm chỉ có ý nghĩa nếu đường đi tin cậy loại bỏ giá trị giả từ bên ngoài và dịch vụ không thể bị gọi vòng để bỏ qua gateway. Với luồng có độ bền hoặc yêu cầu chống phát lại cao, cần bản ghi hoặc chứng cứ tiếp nhận phù hợp, không chỉ một header.
+A header added by an internal gateway is only meaningful if the trusted path strips spoofed external values and the service cannot be called directly to bypass the gateway. For flows requiring durability or strong anti-replay, an appropriate receipt record or evidence is needed, not just a header.
 
-### 11.3. Webhook thanh toán
+### 11.3. Payment webhooks
 
-Webhook đến lúc 10:05 có thể báo giao dịch xảy ra lúc 09:59. Có dùng 09:59 để xét ưu đãi hay không là quyết định nghiệp vụ phụ thuộc hợp đồng tích hợp.
+A webhook arriving at 10:05 may report a transaction that occurred at 09:59. Whether 09:59 qualifies for a promotion is a business decision depending on the integration contract.
 
-Phải xác thực nguồn, đối chiếu ID sự kiện và giao dịch, xử lý trùng, đồng thời kiểm tra trạng thái hiện tại. Một timestamp hợp lệ từ nhà cung cấp không tự cho phép đổi giá đơn đã chốt, phục hồi lượt giữ đã thu hồi hoặc bỏ qua phê duyệt.
+You must authenticate the source, match event and transaction IDs, deduplicate, and check current state. A valid provider timestamp does not automatically authorize changing the price of a finalized order, restoring a revoked hold, or bypassing approval.
 
-## 12. Idempotency và thời gian: quyết định đã commit có hiệu lực riêng
+## 12. Idempotency and time: committed decisions have their own validity
 
-Giả sử ưu đãi kết thúc lúc 10:00:
+Suppose an offer ends at 10:00:
 
-1. Lúc 09:59:59, request được quyết định hợp lệ và commit.
-2. Phản hồi bị mất.
-3. Lúc 10:00:02, khách retry cùng key và tham số.
+1. At 09:59:59, the request is evaluated as valid and commits.
+2. The response is lost.
+3. At 10:00:02, the customer retries with the same key and parameters.
 
-Nếu hệ thống đã ghi nhận kết quả thành công, retry nên trả lại kết quả đó theo hợp đồng idempotency. Không chạy lại phép cấp quyền và từ chối chỉ vì lần đọc giờ mới đã qua hạn.
+If the system already recorded the successful outcome, the retry should return that outcome under the idempotency contract. Do not re-run entitlement granting and reject merely because the new clock reading is past the deadline.
 
-Ngược lại, nếu lần đầu rollback và chưa có kết quả commit, lần thử mới phải kiểm tra trạng thái và thời gian hiện tại theo hợp đồng. “Đã từng gửi trước hạn” chưa đủ để chứng minh đã được chấp nhận.
+Conversely, if the first attempt rolled back and has no committed outcome, the new attempt must check current state and time according to the contract. "Having been sent before the deadline" is not enough to prove acceptance.
 
-Các nguyên tắc:
+Principles:
 
-- Key idempotency có phạm vi rõ theo tenant, chủ thể và thao tác.
-- Cùng key nhưng thay đổi ý định phải bị từ chối.
-- Kết quả và tác động nghiệp vụ được lưu nguyên tử.
-- Việc trả kết quả cũ vẫn phải kiểm tra quyền truy cập.
-- Không dùng key như một giấy phép miễn kiểm tra hạn cho thao tác mới.
-- Chính sách lưu key phải bao phủ khoảng retry được hỗ trợ.
+- Idempotency keys are clearly scoped by tenant, principal, and operation.
+- Same key with changed intent must be rejected.
+- Result and business side effects are stored atomically.
+- Returning an old result must still verify read/access permissions.
+- Do not use a key as a free pass to skip deadline checks for a new operation.
+- Key retention policy must cover the supported retry window.
 
-Một kết quả từ chối có được lưu idempotent hay không cũng cần rõ. Ví dụ một request được gửi trước khi chương trình bắt đầu có thể được xét lại sau đó, hoặc bị coi là cùng một quyết định đã hoàn tất. Hai hành vi đều cần hợp đồng cụ thể; không để cache lỗi tùy ý quyết định.
+Whether a rejection outcome is stored idempotently also needs clarity. For example, a request sent before a campaign starts might be re-evaluated later, or treated as a completed decision. Both behaviors require an explicit contract; do not let an arbitrary error cache decide.
 
-Đặc biệt, không triển khai gia hạn theo kiểu “mỗi lần nhận lại request, đặt hạn bằng now cộng năm phút” nếu không có idempotency. Khách có thể dùng retry để kéo dài quyền ngoài chính sách.
+In particular, do not implement extension logic like "on every retry of the request, set expiry to now plus five minutes" without idempotency. Customers can use retries to extend entitlement beyond policy.
 
-## 13. Audit phải lưu thời gian đã dùng để quyết định
+## 13. Audits must store the time used to decide
 
-Để giải thích một quyết định sau này, nên lưu:
+To explain a decision later, store:
 
 ~~~text
 decision_id
@@ -553,63 +553,63 @@ previous_state, next_state
 decision_at
 time_source_identifier
 policy_id, policy_version
-starts_at / ends_at hoặc tham chiếu chính sách bất biến
-business_zone, business_period nếu áp dụng
+starts_at / ends_at or immutable policy reference
+business_zone, business_period if applicable
 outcome, reason_code
 recorded_at
 correlation_id
 ~~~
 
-Không nhất thiết mọi trường đều nằm trong một bảng. Điều quan trọng là có thể liên kết và truy xuất mà không phụ thuộc dữ liệu chính sách hiện tại đã bị chỉnh sửa.
+Not every field must reside in a single table. What matters is being able to correlate and retrieve them without depending on current policy data that may have been edited.
 
-`decision_at` phải là chính giá trị đã dùng trong điều kiện. Nếu kiểm tra bằng đồng hồ ứng dụng rồi audit bằng giá trị mặc định `CURRENT_TIMESTAMP` của cơ sở dữ liệu, hai trường có thể khác mốc và gây hiểu nhầm.
+`decision_at` must be the exact value used in the condition. If you evaluate with the application clock and audit with the database's default `CURRENT_TIMESTAMP`, the two fields may differ in milestone and cause confusion.
 
-`recorded_at` thể hiện thời điểm lưu hoặc ghi log; nó không tự là bằng chứng về thời điểm quyết định. Timestamp của công cụ quan sát cũng có thể là lúc thu nhận log.
+`recorded_at` reflects when the record or log was persisted; it is not itself evidence of when the decision occurred. Observability tool timestamps may also reflect log ingestion time.
 
-Để tái hiện kết quả lịch sử:
+To reproduce a historical outcome:
 
 ~~~text
-đánh giá lại =
-  chính sách/phiên bản lịch sử
-  + dữ liệu đầu vào lịch sử cần thiết
-  + decision_at đã ghi nhận
+re-evaluation =
+  historical policy/version
+  + required historical inputs
+  + recorded decision_at
 ~~~
 
-Không dùng thời gian hiện tại để “phát lại” một quyết định cũ. Cũng không dùng ngày kết thúc hiện tại của chương trình nếu ngày đó đã được sửa sau giao dịch.
+Do not use current time to "replay" an old decision. Nor should you use the campaign's current end date if that date was modified after the transaction.
 
-Log và audit cần quyền truy cập phù hợp; tránh ghi bí mật xác thực hoặc toàn bộ dữ liệu nhạy cảm của request. Thông tin nguồn thời gian và phiên bản chính sách thường hữu ích hơn việc sao chép mọi header.
+Logs and audits need proper access controls; avoid logging authentication secrets or full sensitive request payloads. Time source info and policy version are usually more useful than copying every header.
 
-## 14. Khi nguồn thời gian lỗi hoặc không đáng tin
+## 14. When the time source fails or is untrusted
 
-Không fallback một cách im lặng từ thời gian cơ sở dữ liệu sang thời gian client hoặc một máy bất kỳ. Fallback có thể thay đổi chính sách mà không để lại dấu vết.
+Do not silently fall back from database time to client time or an arbitrary machine clock. Fallback can alter policy without leaving a trace.
 
-Cần xác định hành vi theo thao tác:
+Behavior should be defined per operation:
 
-| Loại thao tác | Hướng xử lý cần cân nhắc |
+| Operation Type | Handling Approach to Consider |
 | --- | --- |
-| Cấp ưu đãi, quyền hoặc quota có hạn | Tạm từ chối hoặc đưa vào hàng đợi nếu chưa xác minh được điều kiện |
-| Xác nhận sử dụng tài nguyên sắp hết hạn | Không xác nhận bằng nguồn thời gian không được hợp đồng chấp nhận |
-| Đọc thông tin hiển thị | Có thể trả dữ liệu đã lưu cùng thông tin độ mới phù hợp |
-| Thu hồi dựa trên việc đã qua hạn | Trì hoãn thu hồi nếu không xác định được hạn đã đến, theo chính sách an toàn tài nguyên |
-| Hủy hoặc hoàn tác theo ý định chủ thể | Quyết định theo chính sách riêng; không mặc nhiên coi mọi thao tác hủy đều vô hại |
+| Granting time-limited offers, entitlements, or quotas | Temporarily reject or enqueue if conditions cannot be verified |
+| Confirming usage of an expiring resource | Do not confirm using a time source not accepted by the contract |
+| Reading display information | May return stored data with appropriate freshness metadata |
+| Revoking based on expiration | Defer revocation if expiration cannot be determined, per resource safety policy |
+| Cancelling or reversing by actor intent | Decide per dedicated policy; do not assume every cancellation is harmless |
 
-Chẳng hạn hủy một lệnh chuyển tiền hoặc hủy đơn sau thời điểm kho xử lý cũng có quy tắc thời gian và tác động kinh tế. Không nên có một quy tắc chung “nguồn thời gian lỗi thì cứ cho hủy”.
+For example, cancelling a money transfer or cancelling an order after warehouse processing also has time rules and financial impact. There should not be a blanket rule "allow cancellation whenever the time source fails".
 
-Nếu dùng một nguồn dự phòng, cần chỉ rõ:
+If a fallback source is used, clearly specify:
 
-- Điều kiện kích hoạt và người/cơ chế được phép chuyển.
-- Giới hạn sai lệch được chấp nhận.
-- Phạm vi thao tác được dùng nguồn dự phòng.
-- Dấu vết audit của việc đổi nguồn.
-- Cách đối soát khi nguồn chính phục hồi.
+- Trigger conditions and who/what is authorized to switch.
+- Acceptable skew bounds.
+- Scope of operations permitted to use the fallback source.
+- Audit trail of the source switch.
+- Reconciliation procedure when the primary source recovers.
 
-Nếu phát hiện đồng hồ nhảy bất thường, có thể tạm dừng các quyết định nhạy cảm theo chính sách đã chuẩn bị, cảnh báo và xử lý sự cố. Việc sửa giờ không tự sửa được những quyết định nghiệp vụ đã commit.
+If an abnormal clock jump is detected, sensitive decisions can be paused under a prepared policy, alerting and handling the incident. Fixing the clock afterward does not automatically repair already committed business decisions.
 
-## 15. Kiểm thử chính sách và ranh giới tin cậy
+## 15. Testing policies and trust boundaries
 
-### 15.1. Kiểm thử biên với đồng hồ cố định
+### 15.1. Boundary testing with a fixed clock
 
-Ví dụ theo phong cách JUnit cho chính sách khoảng thời gian ở phần trên:
+JUnit-style example for the time-window policy above:
 
 ~~~java
 @Test
@@ -639,87 +639,87 @@ void serviceUsesInjectedClock() {
 }
 ~~~
 
-Các ví dụ cần import Java Time và JUnit thích hợp khi đưa vào dự án. Chúng kiểm tra quy tắc thuần, chưa chứng minh adapter đọc thời gian cơ sở dữ liệu đúng kết nối hoặc transaction được khóa đúng.
+Examples require appropriate Java Time and JUnit imports when added to a project. They verify the pure rule, not whether the database time-reading adapter uses the right connection or whether transactions lock properly.
 
-Với dữ liệu lưu độ chính xác khác mili giây, chọn các điểm biên theo độ chính xác thực tế. Cũng cần kiểm tra đầu vào không hợp lệ như khoảng rỗng hoặc thời điểm kết thúc trước bắt đầu.
+For data stored with non-millisecond precision, choose boundary points according to actual precision. Also test invalid inputs such as empty windows or end times before start times.
 
-### 15.2. Ma trận tình huống tấn công logic
+### 15.2. Logic attack scenario matrix
 
-| Tình huống | Bất biến hoặc hành vi cần chứng minh |
+| Scenario | Invariant or Behavior to Prove |
 | --- | --- |
-| Client gửi `now` trước hạn nhưng server đã qua hạn | Không dùng thời gian client để cấp quyền |
-| Client chỉnh đồng hồ hoặc đổi múi giờ | Không làm đổi thời điểm quyết định có thẩm quyền |
-| Request bắt đầu trước hạn, lấy đủ khóa sau hạn | Tuân thủ hợp đồng mốc quyết định đã chọn |
-| Transaction đã chạy lâu trước khi lấy giờ | Không nhầm thời gian bắt đầu transaction với giờ hiện tại |
-| Hai request cùng đúng hạn cho quyền lợi dùng một lần | Tối đa một quyền lợi được cấp |
-| Retry transaction sau deadlock | Đọc lại giờ và trạng thái, không dùng decision_at đã rollback |
-| Retry cùng key sau hạn, lần đầu đã commit | Trả kết quả cũ, không cấp thêm |
-| Retry sau hạn, lần đầu chưa commit | Xét lần mới theo hợp đồng, không dựa vào lần gửi cũ |
-| Cùng key nhưng đổi đơn hoặc khách | Bị từ chối |
-| Client đổi ngày nghiệp vụ hoặc múi giờ để nhận lại | Không vượt giới hạn theo kỳ |
-| Ngày có thay đổi giờ mùa hè | Khoảng ngày đúng lịch kinh doanh |
-| Độ chính xác bị cắt hoặc làm tròn ở một đường xử lý | API và worker quyết định theo cùng hợp đồng |
-| Event đến muộn nhưng mang timestamp cũ | Không tự bỏ qua trạng thái, quyền hoặc dung lượng hiện tại |
-| Đồng hồ quay lùi sau khi lượt giữ đã hết hạn | Không hồi sinh trạng thái cuối |
-| Đồng hồ nhảy tiến rồi được sửa lại | Không tự hoàn tác quyết định đã commit |
-| Nguồn thời gian chính không khả dụng | Thực hiện chính sách đã xác định, không fallback sang client |
-| Endpoint quản trị hoặc callback ghi trạng thái | Không đi vòng quy tắc thời gian và quyền |
-| Chính sách bị thay đổi đồng thời | Có thể xác định phiên bản thực sự đã dùng |
+| Client sends `now` before deadline while server is past deadline | Client time is not used to grant entitlement |
+| Client changes clock or time zone | Does not alter the authoritative decision time |
+| Request starts before deadline, acquires all locks after deadline | Follows the chosen decision-milestone contract |
+| Transaction has been running a long time before reading time | Does not confuse transaction start time with current time |
+| Two on-time requests for a single-use benefit | At most one benefit is granted |
+| Transaction retry after deadlock | Re-reads time and state; does not reuse rolled-back `decision_at` |
+| Retry with same key after deadline when first attempt committed | Returns prior outcome; grants no additional benefit |
+| Retry after deadline when first attempt did not commit | Evaluates new attempt per contract; does not rely on old submission |
+| Same key but changed order or customer | Rejected |
+| Client changes business date or time zone to re-claim | Cannot exceed per-period limit |
+| Day with daylight saving transition | Day span matches the business calendar |
+| Precision truncated or rounded in one processing path | API and worker decide under the same contract |
+| Late-arriving event carrying an old timestamp | Does not automatically bypass current state, permissions, or capacity |
+| Clock steps backward after hold expired | Does not resurrect terminal state |
+| Clock jumps forward and is then corrected | Does not automatically undo committed decisions |
+| Primary time source unavailable | Executes defined policy; does not fall back to client |
+| Admin endpoint or callback writing state | Does not bypass time and authorization rules |
+| Policy modified concurrently | Actual version used can be determined |
 
-### 15.3. Kiểm thử transaction thực
+### 15.3. Testing real transactions
 
-Dùng ít nhất hai kết nối khi kiểm tra tranh chấp khóa:
+Use at least two connections when testing lock contention:
 
 ~~~text
-T1 lấy khóa dữ liệu liên quan
-T2 bắt đầu yêu cầu cạnh tranh và chờ
+T1 acquires locks on related data
+T2 starts competing request and waits
 
-T1 ghi dữ liệu rồi commit
-T2 lấy được khóa
-T2 đọc lại trạng thái, chính sách và thời gian
-T2 quyết định và commit hoặc rollback
+T1 writes data and commits
+T2 acquires the lock
+T2 re-reads state, policy, and time
+T2 decides and commits or rolls back
 
-Kiểm tra dữ liệu cuối, quota, idempotency và outbox
+Verify final data, quota, idempotency, and outbox
 ~~~
 
-Dùng hàng rào đồng bộ để điều khiển thứ tự, thay vì trông chờ một khoảng sleep sẽ luôn đủ dài. Với kiểm thử adapter thời gian thực của cơ sở dữ liệu, cần quan sát các mốc do cơ sở dữ liệu trả về và bố trí kịch bản có biên đủ rõ; không dùng chênh lệch đồng hồ máy chạy test làm bằng chứng.
+Use synchronization barriers to control ordering instead of hoping a sleep duration is always long enough. For testing real database time adapters, observe the timestamps returned by the database and arrange scenarios with clear margins; do not rely on test runner clock differences as proof.
 
-Các kiểm thử giả lập clock cần được giới hạn trong môi trường kiểm thử. Không mở khả năng khách hàng tùy ý thay đổi `decision_at` của hệ thống thật để thuận tiện cho test.
+Clock-mocking tests must be confined to test environments. Do not expose the ability for customers to arbitrarily change `decision_at` in production for test convenience.
 
-Kiểm tra không chỉ mã phản hồi mà cả tác động: trạng thái, số lần nhận quyền lợi, quota, số bản ghi audit và sự kiện được phát. Một request trả lỗi đúng vẫn có thể đã tiêu hao quota sai nếu transaction bị chia cắt.
+Check not only response codes but also side effects: state, benefit claim counts, quota, audit record counts, and emitted events. A request returning the right error may still have wrongly consumed quota if the transaction was split.
 
-## 16. Những mẫu triển khai dễ tạo lỗ hổng
+## 16. Implementation patterns prone to vulnerabilities
 
-| Mẫu sai | Hậu quả | Hướng sửa |
+| Flawed Pattern | Consequence | Remediation |
 | --- | --- | --- |
-| `request.now < expiresAt` | Client tự chọn điều kiện có lợi | Đọc nguồn thời gian có thẩm quyền |
-| Đọc giờ trước khi chờ khóa | Dùng quyết định đã lỗi thời | Lấy đủ khóa rồi đọc mốc quyết định |
-| Dùng thời gian bắt đầu transaction cho quy tắc cần giờ sau khóa | Vô tình kéo dài cửa sổ | Chọn API thời gian đúng nghĩa |
-| Gọi clock ở nhiều nơi cho cùng quyết định | Điều kiện và audit có thể khác mốc | Đọc một lần và truyền cùng giá trị |
-| Mỗi service tự tính ngày theo múi giờ máy | Reset quota không thống nhất | Tính kỳ theo cấu hình kinh doanh |
-| Chỉ chạy cron để đóng chương trình | Khoảng trống trước lần chạy cho phép vượt hạn | Kiểm tra hạn ở mỗi đường ghi |
-| Cộng thêm dung sai riêng ở webhook | Quy tắc bị mở rộng không nhất quán | Mô hình hóa chính sách chung |
-| Tin timestamp của sự kiện nhưng không chống phát lại | Tái sử dụng chứng cứ cũ | Đối chiếu ID, ý định, trạng thái và idempotency |
-| Đánh giá lại retry thành công bằng thời gian mới | Mất tính ổn định của kết quả đã commit | Trả kết quả idempotent đã ghi |
-| Reset cờ theo giờ máy để cấp quyền mỗi ngày | Nhận trùng khi job lặp hoặc giờ quay lùi | Ghi quyền lợi theo kỳ với ràng buộc chống trùng |
-| Dùng `nanoTime` làm hạn lưu trong DB | Không so sánh đúng giữa máy hoặc qua restart | Lưu hạn tuyệt đối, dùng nanoTime để đo khoảng cục bộ |
-| Tự phục hồi trạng thái cuối khi giờ quay lùi | Hồi sinh quyền đã thu hồi | Chặn bằng state machine |
+| `request.now < expiresAt` | Client chooses favorable condition | Read authoritative time source |
+| Reading time before waiting for locks | Uses stale decision | Acquire all locks, then read decision milestone |
+| Using transaction start time for rules needing post-lock time | Accidentally extends window | Choose time API with proper semantics |
+| Calling clock in multiple places for the same decision | Condition and audit may differ in milestone | Read once and pass the same value |
+| Each service computes date in host time zone | Inconsistent quota resets | Compute period from business configuration |
+| Relying solely on cron to close campaigns | Gap before run allows over-limit use | Enforce deadline on every write path |
+| Adding custom tolerance only in webhook handler | Rule widened inconsistently | Model a unified policy |
+| Trusting event timestamp without anti-replay | Reuse of old evidence | Reconcile ID, intent, state, and idempotency |
+| Re-evaluating successful retry using new time | Loses stability of committed outcome | Return recorded idempotent result |
+| Resetting flag by host time to grant daily benefits | Duplicate claims on job rerun or clock rollback | Record benefits per period with uniqueness constraint |
+| Using `nanoTime` as a DB-persisted deadline | Cannot compare reliably across hosts or restarts | Store absolute deadlines; use `nanoTime` for local intervals |
+| Automatically reverting terminal state on clock rollback | Resurrects revoked rights | Block via state machine |
 
-## 17. Kiểm tra thiết kế trước khi triển khai
+## 17. Pre-implementation design review
 
-Một bản thiết kế có thể được xem xét qua các câu hỏi:
+A design can be reviewed through these questions:
 
-1. Quy tắc này dùng thời điểm tiếp nhận, quyết định hay sự kiện bên ngoài?
-2. Ai có thẩm quyền cung cấp thời điểm đó, và dữ liệu có đi qua ranh giới không tin cậy nào?
-3. Mọi API, worker, callback và thao tác quản trị có dùng cùng hợp đồng không?
-4. Thời gian được lấy trước hay sau khi lấy đủ khóa?
-5. Khoảng hiệu lực có tính đúng thời điểm kết thúc không?
-6. Độ chính xác và múi giờ được định nghĩa ở đâu?
-7. Ngày nghiệp vụ có thể bị đổi bằng dữ liệu người dùng kiểm soát không?
-8. Retry sau commit và retry sau rollback được phân biệt như thế nào?
-9. Nếu timestamp hợp lệ nhưng trạng thái hoặc tài nguyên đã thay đổi, hệ thống xử lý ra sao?
-10. Audit có đủ dữ liệu để giải thích và tái hiện quyết định lịch sử không?
-11. Khi đồng hồ sai hoặc nguồn thời gian lỗi, hành vi nào đã được quy định?
-12. Kiểm thử nào chứng minh người dùng không thể vượt quyền hoặc nhận trùng bằng cách thao túng thời gian?
+1. Does this rule use receipt time, decision time, or an external event time?
+2. Who has authority to supply that timestamp, and does the data cross any untrusted boundary?
+3. Do all APIs, workers, callbacks, and admin operations follow the same contract?
+4. Is time read before or after acquiring all required locks?
+5. Does the effective window handle the exact end time properly?
+6. Where are precision and time zone defined?
+7. Can the business date be altered via user-controlled data?
+8. How are post-commit retries distinguished from post-rollback retries?
+9. If a timestamp is valid but state or resources changed, how does the system handle it?
+10. Does the audit have enough data to explain and reproduce historical decisions?
+11. When clocks skew or the time source fails, what behavior is specified?
+12. Which tests prove users cannot bypass authorization or double-claim by manipulating time?
 
-Nguồn thời gian cho quyết định nghiệp vụ cần được thiết kế cùng quyền theo đối tượng, state machine, transaction và idempotency. Chọn đúng đồng hồ là bước đầu; bảo vệ được quy tắc đòi hỏi lấy đúng mốc, dùng đúng ranh giới và lưu lại đúng căn cứ của quyết định.
+The time source for business decisions must be designed alongside object-level authorization, state machines, transactions, and idempotency. Choosing the right clock is the first step; protecting the rule requires reading at the right milestone, enforcing at the right boundary, and recording the exact basis of the decision.

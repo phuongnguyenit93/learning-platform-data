@@ -1,56 +1,56 @@
-# Luồng tạo mới và cập nhật đối tượng nghiệp vụ
+# Create and Update Business Object Flows
 
-Trong ứng dụng web theo kiến trúc **MODEL_VIEW_CONTROLLER (MVC)**, tạo mới và cập nhật là hai luồng tương tác quan trọng. Người dùng nhập dữ liệu trên View, gửi request đến Controller, ứng dụng kiểm tra dữ liệu và quyền truy cập, áp dụng quy tắc nghiệp vụ, lưu thay đổi rồi trả kết quả để View trình bày. Mỗi bước có trách nhiệm riêng; nếu bỏ qua một bước, dữ liệu có thể sai, quyền hạn có thể bị vượt qua hoặc giao diện có thể thông báo kết quả không đúng với trạng thái đã lưu.
+In a web application following the **MODEL_VIEW_CONTROLLER (MVC)** architecture, creating and updating are two critical interaction flows. The user enters data in the View and sends a request to the Controller; the application validates the data and access permissions, applies business rules, persists changes, and returns a result for the View to render. Each step has its own responsibility; if a step is skipped, data may become corrupted, authorization checks may be bypassed, or the UI may report an outcome that does not match the persisted state.
 
-Ví dụ, một nhân viên tạo công việc mới bằng cách nhập tiêu đề, mô tả và hạn hoàn thành. Sau đó, họ mở công việc để cập nhật mô tả hoặc thay đổi hạn. Hai thao tác nhìn gần giống nhau vì đều sử dụng biểu mẫu, nhưng có khác biệt quan trọng: tạo mới khởi tạo một đối tượng và định danh của nó; cập nhật tác động lên một đối tượng đã tồn tại, cần xác định đúng đối tượng, kiểm tra quyền sửa và bảo vệ dữ liệu trước những thay đổi đồng thời.
+For example, an employee creates a new work item by entering a title, description, and due date. Later, they open the work item to update its description or change the due date. Both operations look similar because both use forms, yet they differ significantly: creation initializes an object and its identifier; updating operates on an existing object, requiring identification of the right object, checking edit permissions, and protecting data against concurrent modifications.
 
-Bài học này mô tả hai luồng từ trình duyệt đến tầng nghiệp vụ và kho lưu trữ, cách thiết kế request DTO, validation, authorization, transaction, phản hồi lỗi và kiểm thử trong MVC.
+This lesson describes both flows from browser to business layer and repository, including how to design request DTOs, validation, authorization, transactions, error responses, and testing in MVC.
 
-## 1. Phân biệt tạo mới và cập nhật
+## 1. Distinguishing Create and Update
 
-### Tạo mới (Create)
+### Create
 
-Tạo mới bắt đầu từ một ý định tạo đối tượng chưa tồn tại. Hệ thống thường phải:
+Creation begins with an intent to create a non-existent object. The system typically must:
 
-- Xác thực người gửi request và xác định chủ thể tạo đối tượng.
-- Kiểm tra dữ liệu bắt buộc, định dạng và các giới hạn đầu vào.
-- Áp dụng quy tắc nghiệp vụ để xác định đối tượng mới có hợp lệ không.
-- Gán định danh và các dữ liệu do hệ thống quản lý, chẳng hạn `id`, `createdAt`, người tạo hoặc trạng thái khởi đầu.
-- Lưu đối tượng trong transaction và trả định danh hoặc tài nguyên vừa tạo.
+- Authenticate the requester and identify the actor creating the object.
+- Validate required fields, formats, and input limits.
+- Apply business rules to determine whether the new object is valid.
+- Assign an identifier and system-managed metadata, such as `id`, `createdAt`, creator, or initial status.
+- Persist the object inside a transaction and return the identifier or newly created resource.
 
-Trình duyệt thường không được tự quyết định những trường như `id`, `ownerId`, `createdAt`, `approvedAt` hoặc trạng thái đã được hệ thống xác nhận. Những giá trị này phải được tạo hoặc xác định từ nguồn có thẩm quyền ở phía máy chủ.
+The browser should generally not decide fields such as `id`, `ownerId`, `createdAt`, `approvedAt`, or system-verified statuses. These values must be generated or determined from an authoritative server-side source.
 
-### Cập nhật (Update)
+### Update
 
-Cập nhật bắt đầu từ một đối tượng đã tồn tại. Hệ thống phải:
+Updating begins from an already existing object. The system must:
 
-- Xác định đối tượng cần cập nhật từ định danh trong URL hoặc một tham chiếu đã được xác thực.
-- Tải đối tượng hiện tại từ kho lưu trữ.
-- Kiểm tra người dùng có quyền sửa đúng đối tượng đó không.
-- Kiểm tra phiên bản hoặc trạng thái hiện tại nếu có thể xảy ra xung đột.
-- Chỉ áp dụng những trường mà thao tác cho phép thay đổi.
-- Để Model hoặc domain service bảo vệ bất biến và quy tắc chuyển trạng thái.
-- Lưu thay đổi và phản hồi kết quả.
+- Identify the object to update from an identifier in the URL or a verified reference.
+- Load the current object from the repository.
+- Verify that the user has permission to edit that specific object.
+- Check the version or current state if conflicts can occur.
+- Apply only the fields that the operation allows to change.
+- Let the Model or domain service enforce invariants and state transition rules.
+- Persist changes and respond with the result.
 
-Một request cập nhật không nên tạo một entity mới với dữ liệu từ trình duyệt rồi ghi đè lên entity cũ một cách mù quáng. Cách làm đó có thể làm mất trường hệ thống, quan hệ, dữ liệu mới hơn hoặc các quy tắc mà đối tượng hiện tại đang bảo vệ.
+An update request should not blindly construct a new entity from browser data and overwrite the old entity. Doing so can lose system fields, associations, newer data, or invariants enforced by the existing object.
 
-### Bảng so sánh
+### Comparison Table
 
-| Tiêu chí | Tạo mới | Cập nhật |
+| Criterion | Create | Update |
 |---|---|---|
-| Đối tượng trước request | Chưa tồn tại | Đã tồn tại |
-| Định danh | Thường do máy chủ sinh | Tham chiếu đến đối tượng hiện có |
-| Nguồn dữ liệu | Form tạo mới hoặc request DTO | Form sửa hoặc request DTO chỉ chứa trường được phép đổi |
-| Kiểm tra chính | Dữ liệu đầu vào và điều kiện tạo | Tồn tại, quyền sửa, trạng thái hiện tại và dữ liệu thay đổi |
-| Dữ liệu hệ thống | Khởi tạo khi tạo | Thường phải được bảo toàn hoặc thay đổi theo quy tắc riêng |
-| Rủi ro đặc trưng | Tạo trùng do gửi lặp | Ghi đè dữ liệu mới, sửa nhầm tài nguyên hoặc mass assignment |
-| Kết quả thường gặp | Trả tài nguyên mới hoặc chuyển đến trang chi tiết | Trả tài nguyên đã cập nhật hoặc chuyển về trang chi tiết |
+| Object before request | Does not exist yet | Already exists |
+| Identifier | Usually server-generated | References an existing object |
+| Data source | Creation form or request DTO | Edit form or request DTO containing only modifiable fields |
+| Primary checks | Input data and creation conditions | Existence, edit permission, current state, and modified data |
+| System metadata | Initialized on creation | Typically preserved or updated via specific rules |
+| Typical risks | Duplicate creation from repeated submissions | Overwriting newer data, modifying the wrong resource, or mass assignment |
+| Typical outcome | Return new resource or redirect to detail page | Return updated resource or redirect back to detail page |
 
-## 2. Hợp đồng request và dữ liệu được phép thay đổi
+## 2. Request Contracts and Modifiable Fields
 
-Request là dữ liệu không đáng tin cậy cho đến khi máy chủ kiểm tra. Hãy thiết kế một hợp đồng riêng cho từng hành động thay vì bind toàn bộ request vào entity.
+Requests are untrusted data until validated by the server. Design a dedicated contract for each action instead of binding the entire request directly to an entity.
 
-Giả sử ứng dụng quản lý công việc. Người dùng có thể tạo công việc với tiêu đề, mô tả và hạn hoàn thành. Khi sửa, họ cũng có thể thay đổi các trường đó, nhưng không được tự đặt người tạo, trạng thái phê duyệt hay thời điểm tạo.
+Suppose a task management application allows users to create a work item with a title, description, and due date. When editing, they can also change those fields, but they cannot arbitrarily set the creator, approval status, or creation timestamp.
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -71,70 +71,70 @@ record UpdateWorkItemRequest(
 ) {}
 ```
 
-Hai DTO này cho biết mỗi thao tác chấp nhận trường nào. `version` trong request cập nhật là ví dụ về thông tin phiên bản để phát hiện dữ liệu cũ; ứng dụng có thể truyền nó bằng hidden input hoặc một header/ETag trong API. Không phải mọi hệ thống đều cần cùng một hợp đồng.
+These two DTOs specify which fields each operation accepts. `version` in the update request is an example of version metadata for detecting stale data; the application may pass it via a hidden input or an API header/ETag. Not every system requires the exact same contract.
 
-Không đưa các trường sau vào DTO nếu người dùng không được quyền điều khiển chúng trong thao tác đó:
+Do not include the following fields in the DTO if the user is not authorized to control them in that operation:
 
-- `id` nếu định danh được máy chủ tạo.
-- `createdAt`, `createdBy` và thông tin audit do hệ thống quản lý.
-- `ownerId` hoặc `tenantId` dùng để xác định phạm vi dữ liệu.
-- `approved`, `paid`, `archived` hoặc các trạng thái cần lệnh nghiệp vụ riêng.
-- Các trường nội bộ, cờ bảo mật hoặc dữ liệu chỉ dùng cho persistence.
+- `id` if the identifier is generated by the server.
+- `createdAt`, `createdBy`, and system-managed audit metadata.
+- `ownerId` or `tenantId` used to define data scope.
+- `approved`, `paid`, `archived`, or statuses requiring dedicated business commands.
+- Internal fields, security flags, or persistence-only metadata.
 
-Việc bỏ một trường khỏi DTO giúp thu hẹp bề mặt binding, nhưng service vẫn cần kiểm tra quyền và quy tắc. Người dùng có thể gọi endpoint trực tiếp, thay đổi URL hoặc gửi request được tạo thủ công.
+Omitting a field from the DTO narrows the binding surface, though the service must still verify permissions and rules. Users can call endpoints directly, alter URLs, or send hand-crafted requests.
 
-## 3. Luồng tạo mới trong MVC
+## 3. The Create Flow in MVC
 
-### Hiển thị biểu mẫu tạo mới
+### Displaying the Creation Form
 
-Người dùng thường bắt đầu bằng một request GET đến trang tạo mới. Controller chuẩn bị dữ liệu cần thiết cho form, chẳng hạn danh sách loại công việc hoặc lựa chọn dự án mà người dùng được phép sử dụng. View nhận một ViewModel/form model phù hợp và hiển thị biểu mẫu rỗng với hướng dẫn.
+Users typically begin with a GET request to the creation page. The Controller prepares the data needed for the form, such as work item types or project options the user is permitted to use. The View receives an appropriate ViewModel/form model and displays an empty form with instructions.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as WorkItemController
     participant Query as Query Service
     participant View as View Template
 
-    User->>Browser: Chọn Tạo công việc
+    User->>Browser: Select Create Work Item
     Browser->>Controller: GET /work-items/new
-    Controller->>Query: Lấy lựa chọn được phép
+    Controller->>Query: Fetch permitted options
     Query-->>Controller: Form options
     Controller->>View: CreateWorkItemViewModel
-    View-->>Browser: Form HTML
+    View-->>Browser: HTML Form
 ```
 
-GET hiển thị form không nên tạo bản ghi nghiệp vụ. Nếu GET làm thay đổi dữ liệu, refresh hoặc crawler có thể vô tình tạo tác động không mong muốn.
+The GET request rendering the form should not create business records. If GET mutates data, refreshes or crawlers may inadvertently cause unintended side effects.
 
-### Gửi biểu mẫu tạo mới
+### Submitting the Creation Form
 
-Khi người dùng gửi form, Controller nhận request DTO, kiểm tra validation đầu vào rồi gọi application service. Service xác định người dùng hiện tại, kiểm tra quyền tạo trong phạm vi phù hợp, khởi tạo Model qua constructor hoặc factory, lưu đối tượng và trả định danh.
+When the user submits the form, the Controller receives the request DTO, runs input validation, and calls the application service. The service identifies the current user, verifies creation permissions within the appropriate scope, initializes the Model via a constructor or factory, saves the object, and returns the identifier.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as Controller
     participant Service as Application Service
     participant Model as WorkItem Model
     participant Repository as Repository
 
-    User->>Browser: Nhập thông tin và gửi form
+    User->>Browser: Enter details and submit form
     Browser->>Controller: POST /work-items
-    Controller->>Controller: Bind và validate request
+    Controller->>Controller: Bind and validate request
     Controller->>Service: create(currentUser, request)
-    Service->>Service: Kiểm tra quyền tạo và phạm vi dự án
-    Service->>Model: Factory tạo WorkItem hợp lệ
-    Model-->>Service: WorkItem mới
-    Service->>Repository: Lưu trong transaction
-    Repository-->>Service: Đối tượng có id
-    Service-->>Controller: id mới
-    Controller-->>Browser: Redirect đến trang chi tiết
+    Service->>Service: Check creation permission and project scope
+    Service->>Model: Factory creates valid WorkItem
+    Model-->>Service: New WorkItem
+    Service->>Repository: Save in transaction
+    Repository-->>Service: Persisted object with id
+    Service-->>Controller: New id
+    Controller-->>Browser: Redirect to detail page
     Browser->>Controller: GET /work-items/{id}
 ```
 
-Một factory hoặc constructor giúp khởi tạo trạng thái hợp lệ ngay từ đầu. Ví dụ, trạng thái ban đầu có thể luôn là `OPEN`, người tạo lấy từ principal đã xác thực và thời điểm tạo lấy từ clock của máy chủ.
+A factory or constructor helps initialize valid state right from the start. For example, the initial status can always be `OPEN`, the creator taken from the authenticated principal, and the creation timestamp taken from the server clock.
 
 ```java
 public static WorkItem create(
@@ -160,66 +160,66 @@ public static WorkItem create(
 }
 ```
 
-Đây là ví dụ minh họa, các kiểu `UserId`, `WorkItemId` và constructor phụ thuộc vào mô hình của ứng dụng. Ý chính là dữ liệu do hệ thống quản lý được gán tại ranh giới tạo đối tượng, thay vì nhận trực tiếp từ form.
+This is an illustrative example; types such as `UserId`, `WorkItemId`, and the constructor depend on the application's domain model. The core point is that system-managed data is assigned at the object creation boundary rather than accepted directly from the form.
 
-## 4. Luồng cập nhật trong MVC
+## 4. The Update Flow in MVC
 
-### Tải dữ liệu cho biểu mẫu sửa
+### Loading Data for the Edit Form
 
-Khi người dùng mở trang sửa, Controller lấy định danh từ URL, yêu cầu service hoặc query service tải đối tượng và kiểm tra quyền xem/sửa. ViewModel chỉ chứa những trường cần hiển thị trong form, cùng thông tin phiên bản nếu cần phát hiện cập nhật đồng thời.
+When the user opens the edit page, the Controller extracts the identifier from the URL and requests the service or query service to load the object and verify view/edit permissions. The ViewModel contains only the fields needed to display in the form, along with version information if concurrent update detection is needed.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as WorkItemController
     participant Service as Application Service
     participant Repository as Repository
     participant View as View Template
 
-    User->>Browser: Mở trang sửa công việc
+    User->>Browser: Open edit work item page
     Browser->>Controller: GET /work-items/42/edit
     Controller->>Service: getForEdit(42, currentUser)
-    Service->>Repository: Tìm WorkItem 42
-    Repository-->>Service: WorkItem hiện tại
-    Service->>Service: Kiểm tra quyền sửa
+    Service->>Repository: Find WorkItem 42
+    Repository-->>Service: Current WorkItem
+    Service->>Service: Check edit permission
     Service-->>Controller: EditWorkItemViewModel
-    Controller->>View: Render form đã điền dữ liệu
-    View-->>Browser: Form HTML
+    Controller->>View: Render pre-populated form
+    View-->>Browser: HTML Form
 ```
 
-Không nên dựa vào việc một liên kết “Sửa” có được hiển thị hay không để quyết định quyền. Request GET và request cập nhật đều cần kiểm tra quyền ở phía máy chủ. Nếu người dùng không có quyền, trả kết quả phù hợp với chính sách ứng dụng, chẳng hạn 403 hoặc 404 để tránh tiết lộ sự tồn tại của tài nguyên.
+Do not rely on whether an "Edit" link is displayed to decide authorization. Both the GET request and the update request must check permissions on the server side. If the user lacks permission, return a result matching application policy, such as 403 or 404 to avoid disclosing the resource's existence.
 
-### Gửi thay đổi
+### Submitting Changes
 
-Khi người dùng gửi form sửa, service tải lại đối tượng từ repository. Nó kiểm tra quyền trên đối tượng hiện tại, kiểm tra version nếu có, sau đó gọi phương thức nghiệp vụ chỉ thay đổi các thuộc tính được phép. Repository lưu thay đổi trong transaction.
+When the user submits the edit form, the service reloads the object from the repository. It verifies permissions on the current object, checks the version if applicable, and then invokes a business method that modifies only permitted attributes. The repository persists changes inside a transaction.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as Controller
     participant Service as Application Service
     participant Repository as Repository
     participant Model as WorkItem Model
 
-    User->>Browser: Sửa tiêu đề và mô tả
+    User->>Browser: Edit title and description
     Browser->>Controller: POST /work-items/42
-    Controller->>Controller: Bind và validate DTO
+    Controller->>Controller: Bind and validate DTO
     Controller->>Service: update(42, currentUser, request)
-    Service->>Repository: Tải WorkItem mới nhất
-    Repository-->>Service: WorkItem và version
-    Service->>Service: Kiểm tra quyền và version
+    Service->>Repository: Load latest WorkItem
+    Repository-->>Service: WorkItem and version
+    Service->>Service: Check permission and version
     Service->>Model: updateDetails(title, description, dueDate)
-    Model->>Model: Kiểm tra trạng thái và bất biến
-    Model-->>Service: Thay đổi hợp lệ
-    Service->>Repository: Lưu transaction
+    Model->>Model: Validate state and invariants
+    Model-->>Service: Valid changes
+    Service->>Repository: Save transaction
     Repository-->>Service: Commit
-    Service-->>Controller: Kết quả cập nhật
-    Controller-->>Browser: Redirect đến trang chi tiết
+    Service-->>Controller: Update result
+    Controller-->>Browser: Redirect to detail page
 ```
 
-Một phương thức `updateDetails` có thể giới hạn thời điểm được sửa:
+An `updateDetails` method can restrict when editing is allowed:
 
 ```java
 public void updateDetails(
@@ -240,144 +240,144 @@ public void updateDetails(
 }
 ```
 
-Model kiểm tra quy tắc nội tại như trạng thái có cho phép sửa hay không. Service vẫn kiểm tra người dùng hiện tại có quyền sửa đối tượng đó không. Không nên truyền `currentUser` hoặc HTTP request vào entity chỉ để thực hiện phân quyền web.
+The Model checks intrinsic rules such as whether the current status allows editing. The Service still verifies whether the current user has permission to edit that specific object. Do not pass `currentUser` or the HTTP request into the entity merely to perform web authorization.
 
-## 5. Tổ chức trách nhiệm giữa các thành phần
+## 5. Organizing Responsibilities Across Components
 
-Luồng tạo mới và cập nhật dễ hiểu hơn khi phân chia trách nhiệm rõ ràng:
+Create and update flows are easier to understand when responsibilities are clearly divided:
 
-| Thành phần | Trách nhiệm trong tạo mới | Trách nhiệm trong cập nhật |
+| Component | Responsibility in Create | Responsibility in Update |
 |---|---|---|
-| View | Hiển thị form trống, hướng dẫn và lựa chọn | Hiển thị dữ liệu hiện tại, trường được phép sửa và lỗi |
-| Controller | Nhận request, bind DTO, validation đầu vào, chọn response | Nhận id, bind DTO, validation đầu vào, chọn response |
-| Application service | Kiểm tra quyền tạo, áp dụng quy tắc và điều phối lưu | Tải đối tượng, kiểm tra quyền sửa, điều phối cập nhật và lưu |
-| Model/domain service | Khởi tạo trạng thái hợp lệ, bảo vệ bất biến | Bảo vệ bất biến và điều kiện thay đổi |
-| Repository | Lưu đối tượng mới và trả định danh | Tải và lưu đối tượng hiện có, phối hợp kiểm soát đồng thời |
-| ViewModel mapper/query | Chuẩn bị dữ liệu cho form và trang kết quả | Chuẩn bị dữ liệu hiện tại, version và thông tin hiển thị |
+| View | Display blank form, instructions, and options | Display current data, editable fields, and errors |
+| Controller | Receive request, bind DTO, input validation, choose response | Receive id, bind DTO, input validation, choose response |
+| Application service | Check creation permission, apply rules, and orchestrate persistence | Load object, check edit permission, orchestrate update and persistence |
+| Model/domain service | Initialize valid state, protect invariants | Protect invariants and change conditions |
+| Repository | Persist new object and return identifier | Load and save existing object, coordinate concurrency control |
+| ViewModel mapper/query | Prepare data for form and result page | Prepare current data, version, and display details |
 
-Controller nên mỏng và tập trung vào giao thức web. Application service thể hiện ca sử dụng như `createWorkItem` hoặc `updateWorkItem`. Model bảo vệ trạng thái nội tại. Repository che giấu chi tiết lưu trữ. View chỉ nhận dữ liệu cần thiết để trình bày.
+The Controller should stay thin and focus on the web protocol. The application service expresses use cases such as `createWorkItem` or `updateWorkItem`. The Model protects intrinsic state. The Repository hides storage details. The View receives only the data required for presentation.
 
-## 6. Chọn phương thức HTTP và phản hồi
+## 6. Choosing HTTP Methods and Responses
 
-Trong ứng dụng web server-rendered, form HTML truyền thống thường gửi `GET` để đọc và `POST` để gửi dữ liệu. Một số framework hỗ trợ hidden method hoặc cơ chế riêng để biểu diễn `PUT`/`PATCH`/`DELETE`. Với API, có thể dùng các phương thức HTTP theo ý nghĩa tài nguyên.
+In server-rendered web applications, traditional HTML forms typically send `GET` to read and `POST` to submit data. Some frameworks support a hidden method field or dedicated mechanism to represent `PUT`/`PATCH`/`DELETE`. For APIs, HTTP methods can be used according to resource semantics.
 
-| Phương thức | Ý nghĩa thường dùng | Lưu ý |
+| Method | Common Meaning | Notes |
 |---|---|---|
-| GET | Hiển thị form hoặc đọc tài nguyên | Không dùng để thay đổi trạng thái nghiệp vụ |
-| POST | Tạo tài nguyên hoặc thực hiện command | Gửi lặp có thể tạo nhiều bản ghi nếu không có cơ chế chống trùng |
-| PUT | Thay thế biểu diễn tài nguyên tại URI | Theo ngữ nghĩa HTTP, PUT được thiết kế idempotent; cần xác định rõ trường nào được thay thế |
-| PATCH | Cập nhật một phần tài nguyên | Tính idempotent phụ thuộc vào loại patch và cách thiết kế |
-| DELETE | Yêu cầu xóa tài nguyên | Phải kiểm tra quyền và quy tắc xóa/soft delete |
+| GET | Display form or read resource | Never use to mutate business state |
+| POST | Create resource or execute command | Repeated submissions may create multiple records without deduplication |
+| PUT | Replace resource representation at URI | Per HTTP semantics, PUT is designed to be idempotent; clearly define which fields are replaced |
+| PATCH | Partially update resource | Idempotency depends on patch type and design |
+| DELETE | Request resource deletion | Must check permissions and delete/soft-delete rules |
 
-Đừng chọn phương thức chỉ theo tên nút trên giao diện. Hãy dựa vào hợp đồng endpoint, ý nghĩa thao tác và khả năng retry.
+Do not choose an HTTP method solely based on a UI button label. Base the choice on the endpoint contract, operation semantics, and retryability.
 
-### Response trong server-rendered MVC
+### Responses in Server-Rendered MVC
 
-Với form tạo hoặc sửa, một mẫu phổ biến là **Post/Redirect/Get (PRG)**:
+For create or edit forms, a common pattern is **Post/Redirect/Get (PRG)**:
 
-1. Browser gửi POST.
-2. Server xử lý và lưu thành công.
-3. Server trả redirect, thường là 303 See Other sau POST.
-4. Browser gửi GET đến trang kết quả.
+1. Browser sends POST.
+2. Server processes and persists successfully.
+3. Server returns a redirect, typically 303 See Other after POST.
+4. Browser sends GET to the result page.
 
-PRG giúp refresh trang kết quả không gửi lại POST vừa thực hiện. Flash message có thể truyền thông báo qua lần redirect kế tiếp. Tuy vậy, PRG không tự chống việc người dùng double-click hoặc gửi lại request do mạng retry; thao tác tạo mới quan trọng có thể cần idempotency key hoặc cơ chế chống trùng ở tầng nghiệp vụ/cơ sở dữ liệu.
+PRG ensures that refreshing the result page does not re-submit the just-executed POST. Flash messages can carry notifications across the next redirect. However, PRG does not by itself prevent users from double-clicking or retrying requests due to network issues; critical create operations may require an idempotency key or deduplication mechanism at the business/database layer.
 
-Khi validation thất bại, thường render lại form với dữ liệu đã nhập hợp lệ và lỗi được ánh xạ vào ViewModel. Không redirect một cách máy móc nếu redirect làm mất lỗi và dữ liệu cần thiết, trừ khi ứng dụng có cơ chế lưu trạng thái lỗi an toàn.
+When validation fails, the form is usually re-rendered with the valid entered inputs and errors mapped into the ViewModel. Do not blindly redirect if redirecting loses errors and needed input data, unless the application has a mechanism to safely persist error state.
 
-### Response trong API
+### Responses in APIs
 
-Một số mã trạng thái thường gặp:
+Common status codes:
 
-| Mã | Trường hợp thường dùng |
+| Code | Typical Use Case |
 |---|---|
-| 201 Created | Tạo tài nguyên thành công; thường kèm `Location` đến tài nguyên mới |
-| 200 OK | Đọc hoặc cập nhật thành công và có response body |
-| 204 No Content | Thao tác thành công nhưng không cần response body |
-| 400 Bad Request | Request không đúng cấu trúc hoặc không thể xử lý |
-| 401 Unauthorized | Chưa xác thực hoặc thông tin xác thực không hợp lệ |
-| 403 Forbidden | Đã xác thực nhưng không được phép thực hiện |
-| 404 Not Found | Không tìm thấy tài nguyên hoặc ứng dụng chủ động không tiết lộ sự tồn tại |
-| 409 Conflict | Xung đột với trạng thái hiện tại hoặc version |
-| 422 Unprocessable Content | Cú pháp request hợp lệ nhưng dữ liệu không thỏa điều kiện xử lý theo hợp đồng API |
+| 201 Created | Resource created successfully; usually includes `Location` pointing to the new resource |
+| 200 OK | Read or update succeeded with a response body |
+| 204 No Content | Operation succeeded without needing a response body |
+| 400 Bad Request | Malformed request or unable to process |
+| 401 Unauthorized | Unauthenticated or invalid credentials |
+| 403 Forbidden | Authenticated but not permitted to perform action |
+| 404 Not Found | Resource not found or application intentionally conceals existence |
+| 409 Conflict | Conflict with current state or version |
+| 422 Unprocessable Content | Request syntax is valid, but data fails processing conditions per API contract |
 
-Mã trạng thái cần nhất quán với hợp đồng API và framework. Không trả 200 cho mọi trường hợp lỗi rồi đặt thông tin lỗi trong body nếu điều đó làm client khó xử lý.
+Status codes must align consistently with the API contract and framework. Avoid returning 200 for all error cases with error details in the body if doing so complicates client handling.
 
-## 7. Validation và lỗi trong hai luồng
+## 7. Validation and Errors in Both Flows
 
-Validation nên được thực hiện ở nhiều lớp với mục đích khác nhau:
+Validation should be applied across multiple layers for different purposes:
 
-1. **Binding và validation đầu vào:** kiểm tra request có thể chuyển kiểu, trường bắt buộc, độ dài và định dạng. Ví dụ, tiêu đề không rỗng và không vượt 120 ký tự.
-2. **Quy tắc nghiệp vụ:** kiểm tra hành động có hợp lệ trong trạng thái hiện tại không. Ví dụ, công việc đã lưu trữ không thể sửa mô tả.
-3. **Quyền truy cập:** kiểm tra chủ thể hiện tại có quyền tạo trong dự án hoặc sửa đúng công việc không.
-4. **Ràng buộc lưu trữ:** cơ sở dữ liệu bảo vệ những điều kiện cần nhất quán ở cấp dữ liệu, chẳng hạn unique key hoặc foreign key.
+1. **Binding and input validation:** verify type conversion, required fields, length, and format. For example, title is non-blank and does not exceed 120 characters.
+2. **Business rules:** verify whether the action is valid in the current state. For example, an archived work item cannot have its description edited.
+3. **Access permissions:** verify whether the current actor has permission to create in the project or edit that specific work item.
+4. **Storage constraints:** the database enforces invariants required for data-level consistency, such as unique keys or foreign keys.
 
-Không coi client-side validation là bảo vệ cuối cùng. Trình duyệt có thể bị sửa hoặc request có thể được gửi ngoài giao diện. Mọi quy tắc quan trọng phải được kiểm tra ở phía máy chủ.
+Do not treat client-side validation as the final line of defense. The browser can be modified or requests can be sent outside the UI. All critical rules must be validated on the server side.
 
-### Lỗi thường gặp và cách phản hồi
+### Common Errors and How to Respond
 
-| Tình huống | Tạo mới | Cập nhật |
+| Situation | Create | Update |
 |---|---|---|
-| Thiếu tiêu đề | Trả form với lỗi trường tiêu đề | Trả form sửa với lỗi trường tiêu đề |
-| Người dùng không có quyền | Từ chối tạo trong phạm vi dự án | Từ chối sửa tài nguyên |
-| Tham chiếu dự án không tồn tại | Báo lựa chọn không hợp lệ | Không áp dụng nếu thay đổi dự án không được phép |
-| Tài nguyên không tồn tại | Không áp dụng cho id mới | Trả 404 hoặc kết quả theo chính sách |
-| Trạng thái không cho phép | Factory/service từ chối khởi tạo nếu điều kiện không đạt | Model/service từ chối thay đổi |
-| Trùng dữ liệu | Xử lý unique constraint hoặc idempotency | Xử lý quy tắc duy nhất và xung đột |
-| Lỗi cơ sở dữ liệu | Rollback và trả lỗi an toàn | Rollback, giữ dữ liệu nhập và thông báo phù hợp |
-| Version đã cũ | Ít phổ biến với tạo mới; kiểm tra khóa/idempotency nếu cần | Báo xung đột, cho người dùng tải lại hoặc hợp nhất |
+| Missing title | Return form with title field error | Return edit form with title field error |
+| User lacks permission | Reject creation within project scope | Reject editing resource |
+| Referenced project does not exist | Report invalid selection | Not applicable if changing project is disallowed |
+| Resource does not exist | Not applicable for a new id | Return 404 or policy-defined result |
+| Disallowed state | Factory/service rejects initialization if conditions not met | Model/service rejects change |
+| Duplicate data | Handle unique constraint or idempotency | Handle uniqueness rules and conflicts |
+| Database error | Roll back and return safe error | Roll back, preserve input data, and show appropriate notice |
+| Stale version | Rare for create; check key/idempotency if needed | Report conflict, let user reload or merge |
 
-Thông báo cho người dùng cần mô tả vấn đề và bước tiếp theo. Không đưa stack trace, SQL, tên bảng hoặc thông tin nội bộ vào response. Chi tiết kỹ thuật được ghi log phía máy chủ theo chính sách phù hợp.
+Messages to users should describe the problem and the next step. Never include stack traces, SQL, table names, or internal details in the response. Technical details are logged on the server according to appropriate policies.
 
-## 8. Bảo vệ dữ liệu và quyền truy cập
+## 8. Protecting Data and Access Permissions
 
-Tạo mới và cập nhật đều là thao tác thay đổi trạng thái nên cần bảo vệ ở phía máy chủ.
+Both creating and updating are state-changing operations and require server-side protection.
 
-### Xác thực và phân quyền theo tài nguyên
+### Authentication and Resource-Based Authorization
 
-Xác thực trả lời “ai đang gửi request?”. Phân quyền trả lời “người đó có được thực hiện hành động này trên tài nguyên cụ thể không?”. Đã đăng nhập không có nghĩa là được sửa mọi đối tượng.
+Authentication answers "who is sending the request?". Authorization answers "is that person allowed to perform this action on this specific resource?". Being logged in does not mean being permitted to edit every object.
 
-Khi cập nhật, không chỉ kiểm tra vai trò chung như `EDITOR`; cần kiểm tra quyền trên chính đối tượng hoặc phạm vi dữ liệu. Ví dụ, người dùng chỉ sửa được công việc thuộc dự án mà họ tham gia. Hãy tải đối tượng và kiểm tra chính sách trên dữ liệu có thẩm quyền ở phía máy chủ.
+When updating, do not check only a broad role like `EDITOR`; check permissions on the specific object or data scope. For example, a user may edit work items only in projects they belong to. Load the object and evaluate policies against authoritative server-side data.
 
-### Tránh mass assignment và over-posting
+### Avoiding Mass Assignment and Over-Posting
 
-Không bind request trực tiếp vào entity có nhiều trường nội bộ. Dùng DTO theo hành động, ánh xạ rõ từng trường được phép. Không tin `ownerId`, `tenantId`, `role`, `status` hoặc `createdAt` do trình duyệt gửi.
+Never bind the request directly onto an entity containing internal fields. Use action-specific DTOs and explicitly map each allowed field. Do not trust `ownerId`, `tenantId`, `role`, `status`, or `createdAt` sent by the browser.
 
-### CSRF và phương thức HTTP
+### CSRF and HTTP Methods
 
-Nếu ứng dụng dùng cookie/session để xác thực, request thay đổi trạng thái cần cơ chế bảo vệ CSRF phù hợp. Dùng token do máy chủ cấp và xác minh token khi nhận request. Không thực hiện thay đổi bằng GET; trình duyệt, crawler hoặc liên kết bên ngoài có thể kích hoạt GET ngoài dự kiến.
+If the application uses cookies/sessions for authentication, state-changing requests require proper CSRF protection. Use server-issued tokens and verify them upon receiving requests. Never perform mutations via GET; browsers, crawlers, or external links can trigger GET unexpectedly.
 
-### XSS và dữ liệu đầu ra
+### XSS and Output Data
 
-Mô tả hoặc tiêu đề do người dùng nhập cần được escape khi hiển thị trong HTML. Không render HTML thô từ dữ liệu không đáng tin cậy. Khi tạo response JSON, vẫn cần xử lý an toàn tại nơi dữ liệu được đưa vào DOM phía client.
+User-entered descriptions or titles must be escaped when rendered in HTML. Never render raw HTML from untrusted data. When producing JSON responses, data must still be handled safely wherever it is inserted into the client-side DOM.
 
-### Phạm vi tenant và quyền sở hữu
+### Tenant Scope and Ownership
 
-Với hệ thống nhiều tenant, mọi thao tác tải, tạo và cập nhật phải ràng buộc tenant từ ngữ cảnh đã xác thực. Không lấy `tenantId` từ hidden field làm nguồn tin cậy. Repository/query cần áp dụng phạm vi phù hợp và service phải kiểm tra quyền tương ứng.
+In multi-tenant systems, all load, create, and update operations must bind the tenant from the authenticated context. Do not take `tenantId` from a hidden field as a trusted source. Repositories/queries must enforce appropriate scoping and services must check corresponding permissions.
 
-## 9. Giao dịch và tính nhất quán
+## 9. Transactions and Consistency
 
-Một luồng tạo mới hoặc cập nhật có thể thay đổi nhiều bản ghi: đối tượng chính, bảng liên kết, lịch sử thay đổi hoặc bản ghi audit. Nếu các thay đổi phải thành công hoặc thất bại cùng nhau, hãy thực hiện trong một transaction phù hợp.
+A create or update flow may modify multiple records: the primary object, join tables, change history, or audit logs. If changes must succeed or fail together, execute them inside an appropriate transaction.
 
-Ví dụ, tạo công việc và gắn công việc vào dự án cần đảm bảo dự án hợp lệ và thao tác lưu không để lại công việc mồ côi. Nếu tạo đối tượng xong rồi gửi email thông báo, không nên để lỗi gửi email làm đảo ngược một giao dịch đã commit nếu nghiệp vụ không yêu cầu điều đó. Có thể dùng outbox hoặc cơ chế phát sự kiện sau commit để phối hợp với hệ thống ngoài.
+For example, creating a work item and attaching it to a project must ensure the project is valid and persistence does not leave an orphaned work item. If an email notification is sent after creating the object, an email failure should not roll back a committed transaction unless business requirements dictate otherwise. An outbox or post-commit event publishing mechanism can coordinate with external systems.
 
-Đối với cập nhật, cần bảo vệ trước lost update. Hai người dùng có thể cùng mở một bản ghi ở version 3. Người thứ nhất lưu và tạo version 4; người thứ hai gửi bản version 3 sau đó. Nếu server ghi đè không kiểm tra, thay đổi của người thứ nhất có thể mất.
+For updates, protect against lost updates. Two users might both open a record at version 3. The first user saves and creates version 4; the second user later submits version 3. If the server overwrites without checking, the first user's changes can be lost.
 
-### Optimistic locking
+### Optimistic Locking
 
-Một cách phổ biến là dùng trường version. Với JPA, có thể khai báo:
+A common approach is using a version field. With JPA, you can declare:
 
 ```java
 @Version
 private long version;
 ```
 
-Khi lưu, ORM kiểm tra version đã đọc có còn hiện hành không. Nếu có request khác đã cập nhật, thao tác có thể phát sinh optimistic locking exception. Service chuyển lỗi này thành kết quả xung đột phù hợp, ví dụ HTTP 409 cho API hoặc thông báo “Dữ liệu đã được người khác cập nhật; hãy tải lại trước khi lưu” cho form.
+Upon saving, the ORM checks whether the read version is still current. If another request has updated it, the operation may throw an optimistic locking exception. The service translates this error into an appropriate conflict response, such as HTTP 409 for APIs or a message like "Data has been updated by someone else; please reload before saving" for forms.
 
-Không nên âm thầm lấy dữ liệu mới rồi áp dụng toàn bộ form cũ nếu không có chính sách merge rõ ràng. Một số trường có thể hợp nhất tự động, nhưng các trường quan trọng cần người dùng xem lại xung đột.
+Do not silently fetch the newest data and overwrite it with the entire stale form unless a clear merge policy exists. Some fields may be automatically mergeable, while critical fields require user conflict review.
 
-## 10. Ví dụ cấu trúc Controller và Service
+## 10. Example Controller and Service Structure
 
-Đoạn mã sau minh họa cấu trúc Spring MVC ở mức khái niệm. Các kiểu repository, policy, ViewModel và exception cần được triển khai theo dự án thực tế.
+The following code illustrates a conceptual Spring MVC structure. Repository, policy, ViewModel, and exception types must be implemented according to the actual project.
 
 ```java
 @Controller
@@ -408,7 +408,7 @@ class WorkItemController {
         }
 
         WorkItemId id = service.create(principal.getName(), request);
-        redirect.addFlashAttribute("notice", "Đã tạo công việc.");
+        redirect.addFlashAttribute("notice", "Work item created.");
         return "redirect:/work-items/" + id.value();
     }
 
@@ -435,15 +435,15 @@ class WorkItemController {
         }
 
         service.update(id, principal.getName(), request);
-        redirect.addFlashAttribute("notice", "Đã cập nhật công việc.");
+        redirect.addFlashAttribute("notice", "Work item updated.");
         return "redirect:/work-items/" + id;
     }
 }
 ```
 
-Trong ví dụ, form tạo và form sửa có request DTO riêng. `Principal` cung cấp danh tính đã xác thực; service chịu trách nhiệm kiểm tra quyền và xử lý nghiệp vụ. Với code thực tế, cần bổ sung cách nạp lại ViewModel và dữ liệu lựa chọn khi validation thất bại, xử lý lỗi nghiệp vụ, lỗi không tìm thấy, lỗi xung đột và CSRF theo cấu hình bảo mật của ứng dụng.
+In this example, the create form and edit form have separate request DTOs. `Principal` provides the authenticated identity; the service is responsible for authorization checks and business processing. In production code, add reloading of ViewModel/selection options on validation failure, handling of business/not-found/conflict exceptions, and CSRF according to the application's security configuration.
 
-Service có thể được tổ chức như sau:
+The Service can be organized as follows:
 
 ```java
 @Service
@@ -497,79 +497,79 @@ class WorkItemApplicationService {
 }
 ```
 
-Đây là mã khung để thể hiện trách nhiệm; cần điều chỉnh constructor, kiểu định danh, transaction và cơ chế version theo persistence framework thực tế. Một repository JPA có thể tự phát hiện entity managed đã thay đổi và flush khi transaction commit; repository khác có thể yêu cầu gọi `save` tường minh. Không nên coi ví dụ rút gọn là mã có thể biên dịch độc lập khi các kiểu miền và hạ tầng chưa được định nghĩa.
+This is skeleton code illustrating responsibilities; adjust constructors, identifier types, transactions, and version mechanisms to the actual persistence framework. A JPA repository may automatically detect dirty managed entities and flush on transaction commit; another repository may require an explicit `save` call. Do not treat a shortened example as standalone compilable code when domain and infrastructure types are not yet defined.
 
-## 11. Kiểm thử luồng tạo mới và cập nhật
+## 11. Testing the Create and Update Flows
 
-Kiểm thử cần bao phủ đường thành công và các nhánh lỗi. Chỉ kiểm tra Controller trả về tên view là chưa đủ; cần xác minh dữ liệu, quyền và trạng thái được xử lý đúng.
+Tests should cover both the happy path and error branches. Simply verifying that the Controller returns a view name is insufficient; verify that data, permissions, and state are handled properly.
 
-| Cấp kiểm thử | Tạo mới | Cập nhật |
+| Testing Level | Create | Update |
 |---|---|---|
-| Unit test Model | Khởi tạo trạng thái hợp lệ, từ chối dữ liệu sai | Chỉ cho phép thay đổi khi trạng thái phù hợp |
-| Unit test service | Kiểm tra quyền tạo, gán owner từ actor, gọi repository | Tải đúng id, kiểm tra quyền và version, không lưu khi bị từ chối |
-| Controller test | Bind DTO, validation, redirect và flash message | Bind id/DTO, trả form lỗi hoặc redirect phù hợp |
-| Integration test | Sinh id, lưu quan hệ, unique constraint và transaction | Persistence, optimistic locking và rollback |
-| Security test | Không tạo ngoài phạm vi được cấp, chống CSRF | Không sửa tài nguyên của người khác, chống mass assignment |
-| End-to-end test | Gửi form tạo và thấy trang chi tiết mới | Sửa dữ liệu, tải lại và xác nhận dữ liệu đã lưu |
+| Model unit test | Initialize valid state, reject invalid inputs | Allow modifications only in valid states |
+| Service unit test | Check creation permission, assign owner from actor, call repository | Load right id, verify permission and version, do not save when rejected |
+| Controller test | Bind DTO, validation, redirect, and flash message | Bind id/DTO, return error form or appropriate redirect |
+| Integration test | Generate id, persist associations, unique constraints, and transactions | Persistence, optimistic locking, and rollback |
+| Security test | Cannot create outside granted scope, CSRF protection | Cannot edit others' resources, mass assignment protection |
+| End-to-end test | Submit create form and view new detail page | Edit data, reload, and verify persisted data |
 
-### Các kịch bản cần có
+### Essential Test Scenarios
 
-- Tạo mới với dữ liệu hợp lệ: chỉ có một đối tượng được lưu và response dẫn đến tài nguyên mới.
-- Tạo mới với tiêu đề rỗng: trả form cùng lỗi rõ ràng, không tạo bản ghi.
-- Tạo mới với project/tenant không thuộc quyền: từ chối và không lưu.
-- Gửi lặp request tạo: xác minh chính sách chống trùng hoặc idempotency nếu thao tác yêu cầu.
-- Cập nhật đối tượng tồn tại và người dùng có quyền: chỉ các trường được phép thay đổi.
-- Cập nhật một id không tồn tại: trả kết quả không tìm thấy theo hợp đồng.
-- Cập nhật tài nguyên của người khác: từ chối và không tiết lộ dữ liệu ngoài chính sách.
-- Gửi thêm `ownerId`, `status` hoặc `createdAt` không nằm trong DTO: những trường đó không bị thay đổi.
-- Cập nhật với version cũ: phát hiện xung đột, không ghi đè dữ liệu mới.
-- Lỗi lưu trữ giữa transaction: không để lại trạng thái dở dang.
+- Create with valid data: only one object is persisted and the response leads to the new resource.
+- Create with empty title: return form with clear error, no record persisted.
+- Create with unauthorized project/tenant: reject and do not persist.
+- Duplicate create request submission: verify deduplication or idempotency policy if required by the operation.
+- Update existing object by authorized user: only permitted fields change.
+- Update non-existent id: return not-found result per contract.
+- Update another user's resource: reject and do not disclose data outside policy.
+- Send extra `ownerId`, `status`, or `createdAt` not in DTO: those fields remain unchanged.
+- Update with stale version: detect conflict, do not overwrite newer data.
+- Storage error mid-transaction: leave no partial state.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-### Dùng chung một DTO cho mọi thao tác
+### Sharing One DTO Across All Operations
 
-DTO dùng chung thường có nhiều trường chỉ phù hợp với một số luồng. Nó làm tăng nguy cơ nhận dữ liệu không cần thiết và khiến validation khó diễn đạt. Hãy tạo hợp đồng theo hành động khi quyền thay đổi khác nhau.
+Shared DTOs often contain fields relevant only to certain flows. This increases the surface for accepting unwanted data and makes validation harder to express. Create action-specific contracts when modification permissions differ.
 
-### Bind thẳng request vào entity
+### Binding Requests Directly to Entities
 
-Entity có thể chứa trường hệ thống hoặc trường nhạy cảm. Bind trực tiếp tạo bề mặt mass assignment. Hãy dùng request DTO và ánh xạ rõ ràng.
+Entities may hold system or sensitive fields. Direct binding exposes a mass assignment surface. Use request DTOs with explicit mapping.
 
-### Cập nhật bằng cách thay toàn bộ entity
+### Updating by Replacing the Entire Entity
 
-Tạo một entity mới từ form rồi ghi đè có thể làm mất `createdAt`, owner, quan hệ hoặc dữ liệu mới hơn. Hãy tải entity hiện tại, kiểm tra quyền và gọi phương thức cập nhật có chủ đích.
+Creating a new entity from the form and overwriting can lose `createdAt`, owner, associations, or newer changes. Load the current entity, verify permissions, and invoke targeted update methods.
 
-### Chỉ kiểm tra quyền ở giao diện
+### Checking Permissions Only in the UI
 
-Ẩn nút sửa không bảo vệ endpoint. Mọi request tạo và cập nhật cần được xác thực và phân quyền ở phía máy chủ.
+Hiding the edit button does not protect the endpoint. Every create and update request must be authenticated and authorized on the server side.
 
-### Không kiểm tra trạng thái hiện tại
+### Failing to Check Current State
 
-Một đối tượng có thể đã bị lưu trữ, phê duyệt hoặc khóa bởi tiến trình khác. Hãy kiểm tra trạng thái mới nhất trong luồng cập nhật.
+An object might have been archived, approved, or locked by another process. Always verify the latest state during the update flow.
 
-### Không có chiến lược cho request gửi lặp
+### Lacking a Strategy for Repeated Requests
 
-Người dùng double-click hoặc client retry có thể tạo hai đối tượng. Với thao tác tạo quan trọng, cân nhắc idempotency key, unique constraint hoặc phát hiện yêu cầu trùng theo quy tắc miền.
+Double-clicks or client retries can create duplicate objects. For important create operations, consider idempotency keys, unique constraints, or domain-level duplicate request detection.
 
-### Báo thành công trước khi commit
+### Reporting Success Before Commit
 
-Nếu thông báo thành công được phát trước khi transaction hoàn tất, giao diện có thể nói đã lưu trong khi dữ liệu rollback. Chỉ trả kết quả thành công sau khi thao tác lưu đã hoàn tất theo cơ chế transaction.
+If a success message is emitted before the transaction completes, the UI may report saved when the data actually rolled back. Return success only after persistence completes within the transaction mechanism.
 
-## 13. Quy trình thiết kế một luồng tạo hoặc cập nhật
+## 13. Process for Designing a Create or Update Flow
 
-Khi xây dựng chức năng mới, hãy đi qua các bước sau:
+When building a new feature, walk through these steps:
 
-1. **Mô tả hành động:** người dùng muốn tạo mới hay sửa đối tượng nào? Kết quả mong đợi là gì?
-2. **Xác định định danh và phạm vi:** ai tạo, đối tượng thuộc tenant/dự án nào, ai được phép đọc hoặc sửa?
-3. **Thiết kế request DTO:** chỉ nhận trường cần thiết cho hành động; xác định trường hệ thống do máy chủ gán.
-4. **Xác định validation:** trường bắt buộc, kiểu dữ liệu, giới hạn và thông báo có thể hiển thị.
-5. **Đặt quy tắc vào đúng lớp:** Model bảo vệ bất biến; service điều phối và kiểm tra quyền; repository quản lý lưu trữ.
-6. **Xác định transaction và retry:** thay đổi có nhiều bước không, request gửi lặp có tạo trùng không, cập nhật đồng thời được phát hiện ra sao?
-7. **Thiết kế response:** render lại form, redirect PRG hay trả status/body API; cung cấp ViewModel và thông báo tương ứng.
-8. **Kiểm thử các nhánh:** thành công, validation lỗi, không có quyền, không tìm thấy, xung đột và lỗi lưu trữ.
+1. **Describe the action:** which object does the user want to create or edit? What is the expected outcome?
+2. **Identify identifiers and scope:** who creates it, which tenant/project does it belong to, and who is permitted to read or edit it?
+3. **Design request DTOs:** accept only fields necessary for the action; identify server-assigned system fields.
+4. **Define validation:** required fields, data types, bounds, and displayable messages.
+5. **Place rules in the right layer:** Model protects invariants; service coordinates and checks permissions; repository manages persistence.
+6. **Define transactions and retries:** does the change span multiple steps, do duplicate submissions create duplicates, and how are concurrent updates detected?
+7. **Design responses:** re-render form, PRG redirect, or API status/body; supply corresponding ViewModel and messages.
+8. **Test all branches:** success, validation error, unauthorized, not found, conflict, and persistence error.
 
-## Kết luận
+## Conclusion
 
-Tạo mới và cập nhật đều bắt đầu từ request do người dùng gửi, nhưng chúng có vòng đời và rủi ro khác nhau. Tạo mới cần khởi tạo định danh, chủ sở hữu và trạng thái ban đầu từ nguồn có thẩm quyền. Cập nhật cần tải đối tượng hiện có, kiểm tra quyền trên đúng tài nguyên, bảo vệ version và chỉ áp dụng các trường được phép thay đổi.
+Both create and update start from a user-submitted request, yet they have distinct lifecycles and risks. Create must initialize the identifier, owner, and initial state from an authoritative source. Update must load the existing object, verify permissions on the specific resource, guard the version, and apply only permitted field changes.
 
-Trong MVC, View thu thập dữ liệu và trình bày kết quả; Controller xử lý giao thức HTTP và validation đầu vào; application service điều phối ca sử dụng, quyền và transaction; Model bảo vệ bất biến; Repository lưu và truy xuất đối tượng. Khi các ranh giới này được giữ rõ ràng, luồng tạo mới và cập nhật dễ hiểu, an toàn, có thể kiểm thử và phản ánh chính xác kết quả nghiệp vụ cho người dùng.
+In MVC, the View collects input and presents results; the Controller handles HTTP protocol and input validation; the application service coordinates the use case, authorization, and transactions; the Model enforces invariants; and the Repository stores and retrieves objects. When these boundaries are kept clear, create and update flows are understandable, secure, testable, and accurately reflect business outcomes to users.

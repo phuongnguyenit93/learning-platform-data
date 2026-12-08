@@ -1,20 +1,20 @@
-# Kiểm tra phiên bản Gradle, JVM và môi trường thực thi
+# Checking Gradle Version, JVM, and Execution Environment
 
-## 1. Mục tiêu và điều cần phân biệt
+## 1. Purpose and What to Distinguish
 
-Khi một dự án Gradle chạy được trên máy này nhưng lỗi trên máy khác, câu hỏi “đang dùng phiên bản nào?” thực ra có **nhiều câu trả lời**. Trước khi sửa cấu hình hoặc nâng cấp, hãy xác định:
+When a Gradle project runs on one machine but fails on another, the question "which version is being used?" actually has **multiple answers**. Before changing configuration or upgrading, identify:
 
-1. **Gradle của dự án**: phiên bản được Gradle Wrapper chọn từ cấu hình của repository.
-2. **Gradle cài toàn cục**: phiên bản được gọi khi nhập lệnh gradle trực tiếp trên máy (nếu có).
-3. **JVM chạy Gradle**: JVM khởi chạy client và JVM thực thi build trong Gradle Daemon; hai JVM có thể khác nhau.
-4. **JDK dùng để biên dịch/chạy ứng dụng**: có thể được chọn riêng bởi Java Toolchains, không bắt buộc trùng với JVM chạy Gradle.
-5. **Môi trường thực thi**: hệ điều hành, kiến trúc CPU, thư mục làm việc, biến môi trường, IDE, CI và cache tải Gradle/JDK.
+1. **Project Gradle**: the version selected by the Gradle Wrapper from repository configuration.
+2. **Globally installed Gradle**: the version invoked when running the `gradle` command directly on the machine (if present).
+3. **JVM running Gradle**: the JVM that launches the client and the JVM executing the build inside the Gradle Daemon; these two JVMs can differ.
+4. **JDK for compiling/running the application**: can be selected separately by Java Toolchains and does not have to match the JVM running Gradle.
+5. **Execution environment**: operating system, CPU architecture, working directory, environment variables, IDE, CI, and Gradle/JDK download caches.
 
-Một bản chẩn đoán đúng cần ghi lại các thông tin trên **trong chính môi trường gặp lỗi**. Kết quả từ terminal cá nhân không tự động đại diện cho IntelliJ IDEA, container hoặc CI.
+An accurate diagnosis requires recording all of the above **in the exact environment where the failure occurs**. Results from a local terminal do not automatically represent IntelliJ IDEA, containers, or CI.
 
-## 2. Bắt đầu từ đúng thư mục dự án
+## 2. Start from the Right Project Directory
 
-Gradle Wrapper là cách chạy Gradle được khuyến nghị vì repository quyết định phiên bản, giúp các thành viên nhóm và CI dùng cùng bản phân phối. Trong thư mục gốc dự án Gradle có các tệp thông thường:
+The Gradle Wrapper is the recommended way to run Gradle because the repository dictates the version, ensuring team members and CI use the same distribution. A Gradle project root typically contains:
 
 ~~~text
 project-root/
@@ -24,11 +24,11 @@ project-root/
 │   └── wrapper/
 │       ├── gradle-wrapper.jar
 │       └── gradle-wrapper.properties
-├── settings.gradle hoặc settings.gradle.kts
-└── build.gradle hoặc build.gradle.kts
+├── settings.gradle or settings.gradle.kts
+└── build.gradle or build.gradle.kts
 ~~~
 
-Các file build có thể nằm trong module con; lệnh Wrapper cần gọi bằng đường dẫn đúng từ thư mục hiện tại.
+Build files may also reside in submodules; the Wrapper command must be invoked using the right path from the current directory.
 
 **macOS/Linux (shell):**
 
@@ -47,27 +47,27 @@ Test-Path .\gradle\wrapper\gradle-wrapper.properties
 .\gradlew.bat --version
 ~~~
 
-Nếu đang ở thư mục con, hãy chuyển về gốc dự án hoặc dùng đường dẫn tương đối đến Wrapper, chẳng hạn ../../gradlew trên macOS/Linux. Trong PowerShell, tiền tố .\ chỉ rõ cần chạy tệp trong thư mục hiện tại.
+If you are inside a subdirectory, move back to the project root or use a relative path to the Wrapper, such as `../../gradlew` on macOS/Linux. In PowerShell, the `.\` prefix explicitly runs a file in the current directory.
 
-Ở lần chạy đầu, Wrapper có thể tải bản phân phối Gradle qua mạng rồi lưu cache. Vì vậy lỗi tải ZIP, proxy hoặc DNS là lỗi chuẩn bị môi trường; chưa đủ bằng chứng để kết luận mã nguồn dự án sai.
+On the first run, the Wrapper may download the Gradle distribution over the network and cache it. Therefore, ZIP download, proxy, or DNS failures are environment setup issues—not sufficient evidence that project source code is broken.
 
-## 3. Xem phiên bản Gradle thực sự được gọi
+## 3. Inspecting the Gradle Version Actually Invoked
 
-### 3.1. Phiên bản của dự án: Wrapper
+### 3.1. Project Version: Wrapper
 
 ~~~bash
 ./gradlew --version
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\gradlew.bat --version
 ~~~
 
-Lệnh này in phiên bản Gradle thực chạy và thông tin môi trường như các thành phần Groovy/Kotlin, JVM và hệ điều hành; nó không chạy các task build. Với các bản Gradle mới, phần JVM có thể tách thành **Launcher JVM** và **Daemon JVM**; các bản cũ có thể hiển thị nhãn **JVM**. Đừng dựa vào vị trí một dòng cố định trong output giữa mọi phiên bản.
+This command prints the actual Gradle version executed along with environment information such as Groovy/Kotlin components, JVM, and OS; it does not run build tasks. In newer Gradle versions, the JVM section may separate **Launcher JVM** and **Daemon JVM**; older versions may display a single **JVM** label. Do not rely on fixed line positions in the output across all versions.
 
-Đọc thêm cấu hình mà Wrapper dùng để tải Gradle:
+Inspect the configuration the Wrapper uses to download Gradle:
 
 ~~~bash
 grep '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties
@@ -77,15 +77,15 @@ grep '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties
 Select-String -Path .\gradle\wrapper\gradle-wrapper.properties -Pattern '^distributionUrl='
 ~~~
 
-Ví dụ, dòng sau chỉ ra bản phân phối Gradle 8.5 được cấu hình:
+For example, the following line specifies the Gradle 8.5 distribution:
 
 ~~~properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.5-bin.zip
 ~~~
 
-File properties mô tả bản phân phối được chỉ định; **kết quả ./gradlew --version là bằng chứng trực tiếp của lần chạy hiện tại**. Kiểm tra cả hai khi nghi ngờ file Wrapper hoặc cache bất thường. Không sửa distributionUrl chỉ để “thử” phiên bản khác trong bước chẩn đoán, vì thay đổi đó ảnh hưởng toàn dự án.
+The properties file describes the configured distribution; **the `./gradlew --version` output is direct evidence of the current run**. Check both if you suspect Wrapper files or cache anomalies. Do not edit `distributionUrl` just to "test" another version during diagnosis, as that change affects the entire project.
 
-### 3.2. Phiên bản Gradle cài trên máy
+### 3.2. System-Installed Gradle Version
 
 ~~~bash
 gradle --version
@@ -95,13 +95,13 @@ gradle --version
 gradle --version
 ~~~
 
-Lệnh trên chỉ chạy được khi Gradle đã cài riêng và chương trình gradle có trên PATH. Nếu không tìm thấy lệnh nhưng ./gradlew hoặc .\gradlew.bat chạy được, dự án **không thiếu Gradle**: Wrapper đã đảm nhiệm việc chọn và cung cấp bản phân phối.
+This command works only if Gradle is installed separately and `gradle` is on `PATH`. If the command is not found while `./gradlew` or `.\gradlew.bat` works, the project is **not missing Gradle**: the Wrapper handles selecting and providing the distribution.
 
-Kết quả gradle --version **có thể khác** ./gradlew --version. Với dự án có Wrapper, ưu tiên dùng Wrapper cho build, test, CI và tài liệu hướng dẫn để tránh tình huống hai máy cài Gradle toàn cục khác nhau.
+The output of `gradle --version` **may differ from** `./gradlew --version`. For projects with a Wrapper, prefer the Wrapper for builds, tests, CI, and documentation to avoid discrepancies from different global Gradle installations across machines.
 
-## 4. Kiểm tra Java, JDK và biến môi trường
+## 4. Checking Java, JDK, and Environment Variables
 
-### 4.1. Kiểm tra Java/Javac trong terminal
+### 4.1. Checking Java/Javac in the Terminal
 
 **macOS/Linux:**
 
@@ -126,28 +126,28 @@ where.exe java
 where.exe javac
 ~~~
 
-Cách đọc:
+How to interpret:
 
-- **java -version** cho biết lệnh java tìm được từ môi trường lệnh hiện tại, thường theo PATH; thông tin phiên bản có thể được in ra luồng lỗi chuẩn (stderr) dù lệnh chạy thành công.
-- **javac -version** kiểm tra trình biên dịch Java. Nếu java chạy nhưng javac không tìm thấy, hãy kiểm tra JDK đầy đủ và PATH, thay vì chỉ dựa vào Java Runtime.
-- **JAVA_HOME** nên chỉ đến thư mục gốc của một bản cài JDK hợp lệ, ví dụ thư mục chứa bin/java và bin/javac, **không phải** chính thư mục bin hoặc tệp java.
-- **command -v** và **Get-Command/where.exe** giúp tìm đường dẫn thực tế đang được gọi. Chỉ xem phiên bản mà không xem đường dẫn có thể bỏ sót xung đột giữa nhiều JDK đã cài.
+- **java -version** shows the `java` command resolved in the current shell environment, usually via `PATH`; version output may be written to standard error (stderr) even when the command succeeds.
+- **javac -version** checks the Java compiler. If `java` runs but `javac` is missing, verify a full JDK and `PATH` instead of relying only on a Java Runtime.
+- **JAVA_HOME** should point to the root directory of a valid JDK installation—for example, the folder containing `bin/java` and `bin/javac`—**not** the `bin` folder itself or the `java` binary.
+- **command -v** and **Get-Command/where.exe** locate the actual executable being invoked. Checking only versions without checking paths can miss conflicts among multiple installed JDKs.
 
-Nếu JAVA_HOME và PATH trỏ đến hai JDK khác nhau, java -version không nhất thiết phản ánh JDK Wrapper sẽ chọn. Vì vậy cần kết hợp thêm kết quả từ Gradle.
+If `JAVA_HOME` and `PATH` point to two different JDKs, `java -version` does not necessarily reflect the JDK the Wrapper will choose. Combine these checks with output from Gradle itself.
 
-### 4.2. Phân biệt Launcher JVM, Daemon JVM và Toolchain
+### 4.2. Distinguishing Launcher JVM, Daemon JVM, and Toolchain
 
-**Launcher/Client JVM** khởi động lệnh Gradle. Với terminal thông thường, Wrapper ưu tiên JAVA_HOME hợp lệ; nếu không có, nó tìm java qua PATH. **Gradle Daemon JVM** thực thi phần build và có thể được lựa chọn riêng bởi Gradle, IDE hoặc cấu hình của dự án.
+The **Launcher/Client JVM** starts the Gradle command. In a normal terminal, the Wrapper prefers a valid `JAVA_HOME`; if absent, it searches `java` on `PATH`. The **Gradle Daemon JVM** executes the build and can be chosen independently by Gradle, the IDE, or project configuration.
 
-Các nguồn cấu hình cần biết:
+Configuration sources to know:
 
-- **JAVA_HOME**: chọn JDK cho tiến trình khởi chạy từ shell; thường cũng là mặc định của Daemon khi không có cấu hình khác.
-- **org.gradle.java.home** trong gradle.properties: có thể chỉ định Java home cho tiến trình Gradle build/Daemon; không thay đổi JVM đã khởi chạy client.
-- **gradle/gradle-daemon-jvm.properties**: khi dự án dùng *Daemon JVM criteria*, tiêu chí chọn JVM của Daemon được ưu tiên hơn JAVA_HOME và org.gradle.java.home.
-- **IDE Gradle JVM**: IntelliJ IDEA/Eclipse có cấu hình JDK chạy Gradle riêng; kết quả trong IDE có thể khác shell.
-- **Java Toolchain**: chọn JDK để biên dịch, kiểm thử hoặc chạy tác vụ Java có hỗ trợ toolchains; không mặc nhiên quyết định JVM chạy Gradle.
+- **JAVA_HOME**: chooses the JDK for the shell-launched process; usually also the Daemon default when no other config is set.
+- **org.gradle.java.home** in `gradle.properties`: can specify Java home for the Gradle build/Daemon process; does not change the JVM that already launched the client.
+- **gradle/gradle-daemon-jvm.properties**: when a project uses *Daemon JVM criteria*, the Daemon JVM selection criteria take precedence over `JAVA_HOME` and `org.gradle.java.home`.
+- **IDE Gradle JVM**: IntelliJ IDEA/Eclipse have their own JDK setting for running Gradle; IDE results may differ from the shell.
+- **Java Toolchain**: selects the JDK for compiling, testing, or running toolchain-aware Java tasks; does not inherently determine the JVM running Gradle.
 
-Ví dụ cấu hình Groovy DSL sau chọn Java 17 để chạy các công cụ Java có hỗ trợ toolchain:
+The following Groovy DSL configuration example selects Java 17 to run toolchain-aware Java tools:
 
 ~~~groovy
 plugins {
@@ -161,9 +161,9 @@ java {
 }
 ~~~
 
-Đây là **ví dụ cấu hình build.gradle độc lập về cú pháp cho dự án áp dụng Java plugin**, không phải lệnh thực thi ở terminal. Dự án có thể chạy Gradle Daemon trên Java 21 nhưng biên dịch mã nguồn bằng toolchain Java 17. Đừng kết luận máy đang dùng sai JDK chỉ vì java -version và phiên bản toolchain khác nhau.
+This is a **syntactically standalone `build.gradle` example for a project applying the Java plugin**, not a terminal command. A project may run the Gradle Daemon on Java 21 while compiling source code with a Java 17 toolchain. Do not conclude a machine is using the wrong JDK simply because `java -version` and the toolchain version differ.
 
-### 4.3. Xem các JDK mà Gradle tìm được
+### 4.3. Viewing JDKs Discovered by Gradle
 
 **macOS/Linux:**
 
@@ -179,40 +179,40 @@ java {
 .\gradlew.bat help --info
 ~~~
 
-Task javaToolchains giúp liệt kê các bản cài Java mà Gradle phát hiện, gồm phiên bản, đường dẫn và thông tin nhà cung cấp (khả năng và mức chi tiết phụ thuộc phiên bản Gradle/cấu hình). Lệnh help --info cung cấp log chi tiết hơn về việc khởi chạy/chọn Daemon và cấu hình build. Đây là các bước kiểm tra sâu hơn khi output --version và môi trường shell chưa giải thích được lỗi.
+The `javaToolchains` task lists Java installations discovered by Gradle, including version, path, and vendor info (capabilities and detail depend on Gradle version/configuration). `help --info` provides more detailed logs on Daemon startup/selection and build configuration. These are deeper checks when `--version` output and shell environment alone do not explain a failure.
 
-Lưu ý: **--version không chứng minh JDK dùng để biên dịch**, và **javaToolchains không có nghĩa mọi task đều dùng cùng một JDK**. Muốn kết luận cho một task cụ thể, cần xem cấu hình toolchain của task đó và log thực thi liên quan.
+Note: **`--version` does not prove which JDK is used to compile**, and **`javaToolchains` does not mean every task uses the same JDK**. To verify for a specific task, inspect that task's toolchain configuration and relevant execution logs.
 
-## 5. Kiểm tra khả năng tương thích Gradle và Java
+## 5. Checking Gradle and Java Compatibility
 
-Gradle cần chạy trên JVM được phiên bản Gradle đó hỗ trợ. Phiên bản Java mới hơn **không tự động** tương thích với Gradle cũ. Một số mốc thực tế:
+Gradle must run on a JVM supported by that Gradle version. Newer Java versions are **not automatically** compatible with older Gradle releases. Practical milestones:
 
-| Trường hợp | Kết luận |
+| Case | Conclusion |
 | --- | --- |
-| Gradle 8.5 chạy trên Java 21 | Được hỗ trợ theo bảng tương thích của Gradle. |
-| Gradle 8.5 chạy trên Java 22 | Chưa thuộc dải phiên bản hỗ trợ chạy Gradle trên Java 22; hỗ trợ này bắt đầu từ Gradle 8.8. |
-| Gradle 9.x chạy Daemon trên Java 8 hoặc 11 | Không phù hợp: từ Gradle 9.0, JVM chạy Gradle Daemon phải là Java 17 trở lên. |
-| Build chạy Gradle trên Java 21 nhưng biên dịch code cho Java 17 | Có thể hợp lệ nếu dùng Java Toolchain và plugin/task phù hợp. |
+| Gradle 8.5 running on Java 21 | Supported according to Gradle's compatibility matrix. |
+| Gradle 8.5 running on Java 22 | Not within the supported range for running Gradle on Java 22; support started in Gradle 8.8. |
+| Gradle 9.x running Daemon on Java 8 or 11 | Incompatible: from Gradle 9.0, the JVM running the Gradle Daemon must be Java 17 or higher. |
+| Build running Gradle on Java 21 while compiling code for Java 17 | Can be valid when using a Java Toolchain and compatible plugins/tasks. |
 
-Đối chiếu chính xác từng cặp ở bảng tương thích chính thức: https://docs.gradle.org/current/userguide/compatibility.html. Đối với dự án nhiều plugin (Android Gradle Plugin, Kotlin, Spring Boot...), còn phải kiểm tra **bảng tương thích của từng plugin**, không chỉ bảng của Gradle.
+Check exact pairs in the official compatibility matrix: https://docs.gradle.org/current/userguide/compatibility.html. For projects with multiple plugins (Android Gradle Plugin, Kotlin, Spring Boot, etc.), also check **each plugin's compatibility matrix**, not just Gradle's.
 
-Nếu gặp lỗi liên quan bytecode, plugin hoặc Java version, hãy ghi lại **cả Gradle version, Daemon JVM, Java toolchain và phiên bản plugin có liên quan** trước khi điều chỉnh.
+If you encounter errors related to bytecode, plugins, or Java versions, record **the Gradle version, Daemon JVM, Java toolchain, and relevant plugin versions** before making adjustments.
 
-## 6. Kiểm tra môi trường thực thi ngoài phiên bản
+## 6. Checking Execution Environment Beyond Versions
 
-Một phiên bản phù hợp vẫn có thể lỗi nếu môi trường khác nhau:
+Compatible versions can still fail if the surrounding environment differs:
 
-| Thành phần | Cách kiểm tra | Ý nghĩa |
+| Component | How to check | Significance |
 | --- | --- | --- |
-| Hệ điều hành và kiến trúc | Phần OS trong --version; thông tin hệ thống của máy/container | Phân biệt Windows, Linux, macOS, x64, ARM64; quan trọng với tool native. |
-| Thư mục làm việc | pwd hoặc Get-Location | Xác định đúng Wrapper và project root; tránh gọi nhầm script. |
-| JAVA_HOME và PATH | Các lệnh ở mục 4.1 | Phát hiện nhiều JDK và đường dẫn không nhất quán. |
-| Gradle User Home | GRADLE_USER_HOME nếu được đặt; mặc định thường là ~/.gradle | Nơi lưu bản phân phối Wrapper, caches và logs của Daemon. |
-| Mạng và proxy | Log lần chạy Wrapper đầu tiên | Xác định lỗi tải Gradle/JDK hoặc truy cập repository là vấn đề môi trường. |
-| IDE | Cài đặt Gradle JVM và cấu hình dự án của IDE | Có thể dùng JDK khác terminal. |
-| CI/container | Chạy lại các lệnh kiểm tra ngay trong job/container | Không suy đoán phiên bản từ máy phát triển. |
+| OS and architecture | OS section in `--version`; machine/container system info | Distinguishes Windows, Linux, macOS, x64, ARM64; critical for native tools. |
+| Working directory | `pwd` or `Get-Location` | Confirms the right Wrapper and project root; avoids calling the wrong script. |
+| JAVA_HOME and PATH | Commands in section 4.1 | Detects multiple JDKs and inconsistent paths. |
+| Gradle User Home | `GRADLE_USER_HOME` if set; default is typically `~/.gradle` | Stores Wrapper distributions, caches, and Daemon logs. |
+| Network and proxy | Logs from the first Wrapper run | Identifies Gradle/JDK download or repository access failures as environment issues. |
+| IDE | IDE Gradle JVM setting and project config | May use a different JDK than the terminal. |
+| CI/container | Re-run inspection commands directly inside the job/container | Never guess versions from a developer workstation. |
 
-Ví dụ xem vị trí Gradle User Home (giá trị trống nghĩa là chưa đặt biến để ghi đè mặc định):
+Example to inspect Gradle User Home location (an empty value means the variable is not set to override the default):
 
 ~~~bash
 printf 'GRADLE_USER_HOME=%s\n' "$GRADLE_USER_HOME"
@@ -222,7 +222,7 @@ printf 'GRADLE_USER_HOME=%s\n' "$GRADLE_USER_HOME"
 $env:GRADLE_USER_HOME
 ~~~
 
-Có thể kiểm tra các Daemon cùng phiên bản Gradle đang được Gradle quản lý:
+You can check Daemons of the same Gradle version currently managed by Gradle:
 
 ~~~bash
 ./gradlew --status
@@ -232,55 +232,55 @@ Có thể kiểm tra các Daemon cùng phiên bản Gradle đang được Gradle
 .\gradlew.bat --status
 ~~~
 
-**--status** liệt kê Daemon đang chạy hoặc đã dừng gần đây của **cùng phiên bản Gradle**; không phải công cụ chứng minh JDK của mọi build hoặc liệt kê toàn bộ Daemon mọi phiên bản. Khi cần xác định JDK build thực chạy, ưu tiên thông tin Daemon JVM và log --info.
+**`--status`** lists running or recently stopped Daemons of the **same Gradle version**; it is not a tool to prove the JDK of every build or list Daemons across all versions. When determining the actual build JDK, prioritize Daemon JVM information and `--info` logs.
 
-## 7. Tình huống lỗi phổ biến và hướng xử lý
+## 7. Common Failure Scenarios and How to Handle Them
 
-### 7.1. Không chạy được gradle nhưng Wrapper chạy được
+### 7.1. `gradle` Fails but Wrapper Works
 
-**Dấu hiệu:** gradle: command not found hoặc gradle không được nhận diện là lệnh. **Nguyên nhân thường gặp:** chưa cài Gradle toàn cục hoặc PATH không chứa nó. **Cách xử lý:** dùng ./gradlew (macOS/Linux) hoặc .\gradlew.bat (Windows) trong dự án có Wrapper. Không cần cài bản Gradle toàn cục chỉ vì lỗi này.
+**Symptom:** `gradle: command not found` or `gradle` is not recognized as a command. **Common cause:** Gradle is not installed globally or `PATH` does not include it. **Resolution:** use `./gradlew` (macOS/Linux) or `.\gradlew.bat` (Windows) in projects with a Wrapper. Do not install global Gradle solely because of this error.
 
-### 7.2. Wrapper báo không tìm thấy Java hoặc JAVA_HOME sai
+### 7.2. Wrapper Reports Java Not Found or Invalid JAVA_HOME
 
-**Dấu hiệu:** java không tìm thấy hoặc thông báo JAVA_HOME trỏ tới thư mục không hợp lệ. **Kiểm tra:** java -version, javac -version, JAVA_HOME và đường dẫn java thực tế. **Cách xử lý:** cài/chọn JDK tương thích; thiết lập JAVA_HOME đến gốc JDK, đảm bảo PATH có thể tìm java khi cần; mở terminal mới để nhận biến môi trường vừa cập nhật. Sau đó chạy lại Wrapper --version.
+**Symptom:** `java` not found or message stating `JAVA_HOME` points to an invalid directory. **Check:** `java -version`, `javac -version`, `JAVA_HOME`, and actual `java` path. **Resolution:** install/select a compatible JDK; set `JAVA_HOME` to the JDK root, ensure `PATH` finds `java` when needed; open a new terminal to pick up updated environment variables. Then re-run Wrapper `--version`.
 
-### 7.3. Gradle và JDK không tương thích
+### 7.3. Incompatible Gradle and JDK
 
-**Dấu hiệu:** build từ chối Java version, JVM quá cũ/mới hoặc gặp lỗi từ plugin khi dùng JDK mới. **Kiểm tra:** Wrapper --version, Daemon JVM, compatibility matrix và phiên bản plugin. **Cách xử lý:** chọn JDK mà phiên bản Gradle hiện tại hỗ trợ hoặc lên kế hoạch nâng cấp Wrapper/plugin có kiểm thử. Không thay đổi bản Gradle của nhóm một cách tùy tiện trong bước chẩn đoán.
+**Symptom:** build rejects Java version, JVM too old/new, or plugin errors when using a newer JDK. **Check:** Wrapper `--version`, Daemon JVM, compatibility matrix, and plugin versions. **Resolution:** choose a JDK supported by the current Gradle version, or plan a tested upgrade of the Wrapper/plugins. Do not arbitrarily change the team's Gradle version during diagnosis.
 
-### 7.4. Terminal chạy được nhưng IDE hoặc CI lỗi
+### 7.4. Terminal Works but IDE or CI Fails
 
-**Dấu hiệu:** cùng repository nhưng IDE/CI hiển thị Java hoặc Gradle khác. **Kiểm tra:** chạy Wrapper --version và java -version trong cả hai môi trường, so sánh JAVA_HOME, Gradle JVM trong IDE, cấu hình image/container/JDK của CI và Java Toolchains. **Cách xử lý:** cấu hình đúng JDK cho từng vai trò; ưu tiên Wrapper nhất quán trên máy và CI.
+**Symptom:** same repository, but IDE/CI reports different Java or Gradle. **Check:** run Wrapper `--version` and `java -version` in both environments, compare `JAVA_HOME`, IDE Gradle JVM, CI image/container/JDK setup, and Java Toolchains. **Resolution:** configure the proper JDK for each role; prefer consistent Wrapper usage locally and in CI.
 
-### 7.5. Wrapper thiếu tệp hoặc không tải được bản phân phối
+### 7.5. Wrapper Missing Files or Cannot Download Distribution
 
-**Dấu hiệu:** thiếu gradle-wrapper.jar, không tìm thấy GradleWrapperMain, lỗi tải distribution hoặc lỗi certificate/proxy. **Kiểm tra:** đủ bộ file Wrapper, distributionUrl và log kết nối. **Cách xử lý:** khôi phục Wrapper chuẩn từ version control hoặc quy trình được dự án duyệt; kiểm tra network/proxy/checksum. Không tải JAR lạ từ nguồn không được xác minh.
+**Symptom:** missing `gradle-wrapper.jar`, `GradleWrapperMain` not found, distribution download failure, or certificate/proxy errors. **Check:** complete set of Wrapper files, `distributionUrl`, and connection logs. **Resolution:** restore the standard Wrapper from version control or an approved project procedure; verify network/proxy/checksums. Never download random JARs from unverified sources.
 
-### 7.6. Script không có quyền thực thi trên Unix
+### 7.6. Script Lacks Execute Permission on Unix
 
-**Dấu hiệu:** permission denied khi chạy ./gradlew. Kiểm tra quyền tệp bằng ls -l gradlew. Nếu tệp đúng là Wrapper của dự án nhưng thiếu bit thực thi, có thể dùng chmod +x gradlew theo quy trình repository rồi chạy lại. Windows dùng gradlew.bat nên không áp dụng cách sửa quyền Unix này.
+**Symptom:** `permission denied` when running `./gradlew`. Check file permissions with `ls -l gradlew`. If the file is legitimately the project's Wrapper and lacks the execute bit, run `chmod +x gradlew` per repository workflow and retry. Windows uses `gradlew.bat`, so this Unix permission fix does not apply there.
 
-## 8. Quy trình kiểm tra nhanh trước khi báo lỗi
+## 8. Quick Diagnostic Checklist Before Reporting a Bug
 
-Làm lần lượt trong **đúng môi trường gây lỗi**:
+Follow sequentially in the **exact environment where the failure occurs**:
 
-1. Xác định gốc repository và sự hiện diện của các tệp Wrapper.
-2. Chạy Wrapper --version và ghi lại phiên bản Gradle, phần JVM, hệ điều hành.
-3. Xem distributionUrl, đối chiếu với bản Wrapper đang chạy; chỉ dùng gradle --version nếu cần so sánh Gradle toàn cục.
-4. Chạy java -version, javac -version; kiểm tra JAVA_HOME, PATH và JDK thực tế.
-5. Nếu chưa rõ, chạy Wrapper -q javaToolchains và Wrapper help --info để tìm JDK/toolchain/Daemon liên quan.
-6. Đối chiếu Gradle–JVM và phiên bản plugin với tài liệu tương thích; thử lại lệnh build gây lỗi, giữ log lỗi nguyên văn.
+1. Verify the repository root and presence of Wrapper files.
+2. Run Wrapper `--version` and record the Gradle version, JVM section, and OS.
+3. Inspect `distributionUrl` and match it against the running Wrapper version; only use `gradle --version` when comparing against global Gradle.
+4. Run `java -version` and `javac -version`; inspect `JAVA_HOME`, `PATH`, and the actual JDK.
+5. If still unclear, run Wrapper `-q javaToolchains` and Wrapper `help --info` to locate relevant JDK/toolchain/Daemon details.
+6. Check Gradle–JVM and plugin versions against compatibility docs; re-run the failing build command and keep the verbatim error log.
 
-**Ví dụ phân tích:** máy có Gradle toàn cục 9.x, nhưng repository dùng Wrapper 8.5. Lệnh gradle --version có thể báo 9.x, trong khi ./gradlew --version báo 8.5; build chuẩn của repository vẫn phải dùng Wrapper 8.5. Nếu terminal dùng Java 21 và build chọn toolchain Java 17, đây có thể là cấu hình hợp lệ: Java 21 chạy Gradle, còn Java 17 phục vụ biên dịch. Chỉ coi đó là lỗi khi phiên bản, plugin hoặc nhiệm vụ thực tế yêu cầu khác.
+**Analysis example:** a machine has global Gradle 9.x, while the repository uses Wrapper 8.5. `gradle --version` may report 9.x while `./gradlew --version` reports 8.5; standard repository builds must still use Wrapper 8.5. If the terminal uses Java 21 and the build selects a Java 17 toolchain, this can be a valid setup: Java 21 runs Gradle, while Java 17 compiles code. Treat it as an error only when versions, plugins, or actual task requirements specify otherwise.
 
-Khi gửi lỗi cho đồng đội, cung cấp lệnh đã chạy, thư mục làm việc, hệ điều hành, phiên bản Wrapper, Launcher/Daemon JVM, JAVA_HOME, toolchain có liên quan và đoạn log đầu tiên chỉ ra nguyên nhân. Tránh gửi chỉ một dòng “Gradle build failed”, vì nó không đủ thông tin để tái hiện.
+When reporting an issue to teammates, provide the command run, working directory, OS, Wrapper version, Launcher/Daemon JVM, `JAVA_HOME`, relevant toolchains, and the first log snippet pointing to the cause. Avoid sending just a single line saying "Gradle build failed", as it lacks the information needed to reproduce.
 
-## 9. Nguồn tra cứu chính thức
+## 9. Official Reference Sources
 
 - Gradle Wrapper: https://docs.gradle.org/current/userguide/gradle_wrapper.html
-- Gradle Daemon và lựa chọn JVM: https://docs.gradle.org/current/userguide/gradle_daemon.html
+- Gradle Daemon and JVM selection: https://docs.gradle.org/current/userguide/gradle_daemon.html
 - Java Toolchains: https://docs.gradle.org/current/userguide/toolchains.html
-- Build environment và org.gradle.java.home: https://docs.gradle.org/current/userguide/build_environment.html
-- Ma trận tương thích Java/Gradle: https://docs.gradle.org/current/userguide/compatibility.html
+- Build environment and `org.gradle.java.home`: https://docs.gradle.org/current/userguide/build_environment.html
+- Java/Gradle compatibility matrix: https://docs.gradle.org/current/userguide/compatibility.html
 
-Các trang sử dụng nhánh tài liệu hiện hành; với dự án đang dùng Gradle cũ, nên mở **bản tài liệu theo đúng phiên bản Wrapper** để đối chiếu chi tiết hành vi của release đó.
+These pages point to the current documentation branch; for projects running older Gradle versions, open the **documentation matching the exact Wrapper version** to verify release-specific behavior.

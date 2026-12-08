@@ -1,44 +1,44 @@
-# Phân biệt classpath biên dịch, kiểm thử và thực thi
+# Distinguishing Compile, Test, and Runtime Classpaths
 
-Một chương trình Java không chỉ cần mã nguồn để biên dịch. Ở từng giai đoạn, công cụ cần tìm được những lớp và thư viện phù hợp: compiler cần API mà mã nguồn tham chiếu; compiler của test cần thêm framework kiểm thử; JVM chạy ứng dụng cần các lớp mà chương trình sử dụng lúc thực thi; test runner cần cả mã ứng dụng, mã test và engine thực hiện test.
+A Java program needs more than source code to compile. At each stage, tools must locate the appropriate classes and libraries: the compiler needs the APIs referenced by source code; the test compiler also needs testing frameworks; the JVM running the application needs the classes used at execution time; and the test runner needs application code, test code, and the test execution engine.
 
-Tập hợp đường dẫn mà Java compiler hoặc JVM dùng để tìm lớp và tài nguyên được gọi là **classpath**. Trong một dự án dùng build tool, không có một classpath duy nhất cho mọi công việc. Ta thường cần phân biệt:
+The set of paths that the Java compiler or JVM uses to locate classes and resources is called the **classpath**. In a project using a build tool, there is no single classpath for every task. We usually need to distinguish:
 
-- **Compile classpath:** thư viện và lớp cần để biên dịch mã ứng dụng chính.
-- **Test compile classpath:** lớp và thư viện cần để biên dịch mã kiểm thử.
-- **Runtime classpath:** lớp và thư viện cần khi chạy ứng dụng.
-- **Test runtime classpath:** lớp và thư viện cần khi test runner thực thi bài kiểm thử.
+- **Compile classpath:** libraries and classes needed to compile the main application code.
+- **Test compile classpath:** classes and libraries needed to compile test code.
+- **Runtime classpath:** classes and libraries needed when running the application.
+- **Test runtime classpath:** classes and libraries needed when the test runner executes tests.
 
-Những classpath này có phần giao nhau, nhưng không giống hệt nhau. Đưa một dependency vào sai classpath có thể khiến compiler không tìm thấy class, test không khởi chạy, ứng dụng thiếu thư viện khi chạy hoặc artifact đóng gói thừa thành phần không cần thiết.
+These classpaths overlap, but they are not identical. Placing a dependency on the wrong classpath can prevent the compiler from finding a class, prevent tests from launching, leave the application missing libraries at runtime, or package unnecessary components into an artifact.
 
-## 1. Classpath là gì?
+## 1. What is the classpath?
 
-Classpath là danh sách các thư mục chứa file `.class`, các file JAR hoặc ZIP mà Java compiler và JVM tìm kiếm khi cần nạp một lớp hay tài nguyên. Mỗi phần tử thường được phân tách bằng ký tự theo hệ điều hành:
+The classpath is a list of directories containing `.class` files, JAR files, or ZIP files that the Java compiler and JVM search when loading a class or resource. Elements are separated by an OS-specific character:
 
-| Hệ điều hành | Ký tự phân tách classpath |
+| Operating system | Classpath separator |
 |---|---|
-| Windows | Dấu chấm phẩy `;` |
-| Linux/macOS | Dấu hai chấm `:` |
+| Windows | Semicolon `;` |
+| Linux/macOS | Colon `:` |
 
-Ví dụ trên Windows:
+Windows example:
 
 ```powershell
 javac -cp "lib\jackson.jar;lib\logging.jar" -d out src\Main.java
 ```
 
-Trên Linux/macOS:
+Linux/macOS example:
 
 ```bash
 javac -cp "lib/jackson.jar:lib/logging.jar" -d out src/Main.java
 ```
 
-`-cp` là viết tắt của `-classpath`; có thể dùng `--class-path` trong các lệnh Java hiện đại. Classpath có thể chứa nhiều thư mục hoặc JAR. Khi compiler/JVM tìm một lớp, nó tra cứu trong những vị trí được cung cấp.
+`-cp` is shorthand for `-classpath`; `--class-path` can also be used in modern Java commands. A classpath can contain multiple directories or JARs. When the compiler or JVM looks up a class, it searches across the provided locations.
 
-Classpath có thể được đặt bằng tham số dòng lệnh hoặc biến môi trường `CLASSPATH`. Với build tự động, nên truyền classpath tường minh qua build tool hoặc command line để biết chính xác một lệnh đang sử dụng thư viện nào. Biến `CLASSPATH` toàn cục dễ gây ảnh hưởng ngầm giữa các dự án và làm cho kết quả trên máy này khác máy khác.
+The classpath can be set via command-line arguments or the `CLASSPATH` environment variable. For automated builds, pass the classpath explicitly via the build tool or command line so you know exactly which libraries a command uses. A global `CLASSPATH` variable easily introduces implicit interference between projects and causes results to differ from one machine to another.
 
-### 1.1. Thư mục output cũng là một phần của classpath
+### 1.1. Output directories are also part of the classpath
 
-Sau khi biên dịch, các file `.class` thường nằm trong thư mục output. Ví dụ:
+After compilation, `.class` files are typically placed in output directories. For example:
 
 ```text
 project/
@@ -51,25 +51,25 @@ project/
 └── lib/
 ```
 
-Khi chạy ứng dụng, JVM cần tìm được thư mục chứa class chính, ví dụ `build/classes/java/main`, cùng các dependency runtime. Khi chạy test, test runner cần thêm `build/classes/java/test` và các thư viện test.
+When running the application, the JVM needs to locate the directory containing main classes, such as `build/classes/java/main`, along with runtime dependencies. When running tests, the test runner additionally needs `build/classes/java/test` and the test libraries.
 
-Với Maven, thư mục output mặc định thường là `target/classes` cho mã chính và `target/test-classes` cho mã kiểm thử. Với Gradle Java Plugin, output mặc định thường là `build/classes/java/main` và `build/classes/java/test`. Dự án có thể tùy chỉnh các đường dẫn này.
+In Maven, the default output directories are typically `target/classes` for main code and `target/test-classes` for test code. In the Gradle Java Plugin, the default outputs are typically `build/classes/java/main` and `build/classes/java/test`. Projects can customize these paths.
 
-### 1.2. Classpath không phải danh sách dependency khai báo
+### 1.2. The classpath is not the list of declared dependencies
 
-Dependency declaration mô tả thư viện mà project yêu cầu. Classpath là tập hợp thực tế mà một tác vụ cụ thể sử dụng sau khi build tool giải quyết dependency, áp dụng scope/configuration, thêm output của source set và xử lý dependency bắc cầu.
+Dependency declarations describe the libraries a project requires. The classpath is the actual set of entries a specific task uses after the build tool resolves dependencies, applies scopes/configurations, adds source set outputs, and processes transitive dependencies.
 
-Ví dụ, POM có thể khai báo JUnit ở scope `test`. JUnit vẫn là dependency của project, nhưng không nằm trong compile classpath của mã ứng dụng chính và không cần có trong runtime classpath production. Nó xuất hiện trong classpath phục vụ biên dịch và chạy test.
+For example, a POM may declare JUnit in the `test` scope. JUnit is still a dependency of the project, but it is not on the compile classpath of the main application code and does not need to be on the production runtime classpath. It appears on the classpaths used to compile and run tests.
 
-Do đó, khi chẩn đoán lỗi, hãy hỏi “classpath của tác vụ nào đang thiếu lớp này?” thay vì chỉ hỏi “project đã khai báo thư viện chưa?”.
+Therefore, when diagnosing an error, ask "which task's classpath is missing this class?" rather than only asking "has the project declared the library?".
 
-## 2. Bốn classpath cần phân biệt
+## 2. Four classpaths to distinguish
 
-### 2.1. Compile classpath của mã ứng dụng
+### 2.1. Application compile classpath
 
-Compile classpath chứa những lớp và thư viện mà compiler cần khi biên dịch `src/main/java` hoặc source set chính tương ứng.
+The compile classpath contains the classes and libraries the compiler needs when compiling `src/main/java` or the corresponding main source set.
 
-Ví dụ, mã nguồn dùng Jackson:
+For example, source code using Jackson:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -83,27 +83,27 @@ public class JsonFormatter {
 }
 ```
 
-Compiler cần tìm được `ObjectMapper` và những kiểu mà API này tham chiếu trong compile classpath. Nếu dependency Jackson chỉ được khai báo ở runtime, compiler có thể báo:
+The compiler needs to find `ObjectMapper` and the types referenced by that API on the compile classpath. If the Jackson dependency is only declared for runtime, the compiler may report:
 
 ```text
 package com.fasterxml.jackson.databind does not exist
 cannot find symbol: class ObjectMapper
 ```
 
-Compile classpath thường gồm:
+The compile classpath typically includes:
 
-- output hoặc source dependency cần thiết của project/module khác;
-- dependency được dùng trong mã ứng dụng chính;
-- dependency được môi trường cung cấp nhưng vẫn cần để biên dịch, như một số API servlet;
-- các thư viện compile bắc cầu được resolve theo quy tắc của build tool.
+- outputs or required source dependencies of other projects/modules;
+- dependencies used in the main application code;
+- dependencies provided by the environment that are still needed at compile time, such as certain servlet APIs;
+- transitive compile libraries resolved according to the build tool's rules.
 
-Compile classpath không nhất thiết chứa mọi thư viện cần lúc chạy. Một driver JDBC có thể chỉ cần ở runtime nếu mã nguồn chỉ gọi API `java.sql` có sẵn trong JDK.
+The compile classpath does not necessarily include every library needed at runtime. A JDBC driver may only be needed at runtime if the source code only calls the `java.sql` APIs built into the JDK.
 
 ### 2.2. Test compile classpath
 
-Test compile classpath dùng để biên dịch mã kiểm thử, thường nằm trong `src/test/java`. Nó cần các lớp của ứng dụng đã biên dịch và các thư viện mà test source trực tiếp tham chiếu.
+The test compile classpath is used to compile test code, typically located in `src/test/java`. It needs the compiled application classes and the libraries that test sources directly reference.
 
-Ví dụ:
+Example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -119,19 +119,19 @@ class PriceCalculatorTest {
 }
 ```
 
-Để biên dịch lớp này, compiler cần:
+To compile this class, the compiler needs:
 
-- output của mã ứng dụng, để tìm `PriceCalculator`;
-- JUnit API, để tìm `@Test` và `Assertions`;
-- các dependency khác mà test source sử dụng, như Mockito hoặc AssertJ.
+- the output of the main application code, to locate `PriceCalculator`;
+- the JUnit API, to locate `@Test` and `Assertions`;
+- other dependencies used by test sources, such as Mockito or AssertJ.
 
-Test compile classpath thường kế thừa hoặc bao gồm phần cần thiết từ compile classpath chính. Vì thế test có thể dùng API ứng dụng và dependency mà ứng dụng sử dụng, đồng thời bổ sung các thư viện chỉ dành cho test.
+The test compile classpath usually inherits or includes the necessary parts of the main compile classpath. Consequently, tests can use application APIs and the dependencies the application uses while adding test-only libraries.
 
-### 2.3. Runtime classpath của ứng dụng
+### 2.3. Application runtime classpath
 
-Runtime classpath chứa output đã biên dịch của ứng dụng và các thư viện mà JVM cần khi chạy. Nó có thể chứa dependency không có trong compile classpath của mã chính.
+The runtime classpath contains the compiled application output and the libraries the JVM needs at execution time. It can include dependencies not present on the main compile classpath.
 
-Ví dụ, ứng dụng dùng JDBC API chuẩn:
+For example, an application using the standard JDBC API:
 
 ```java
 import java.sql.Connection;
@@ -145,44 +145,44 @@ public class DatabaseClient {
 }
 ```
 
-Mã nguồn không tham chiếu lớp riêng của PostgreSQL driver. Compiler có thể biên dịch chỉ với JDK. Nhưng khi chạy, ứng dụng cần driver PostgreSQL trong runtime classpath để tạo kết nối.
+The source code does not reference PostgreSQL driver-specific classes. The compiler can compile it using only the JDK. However, at runtime, the application needs the PostgreSQL driver on the runtime classpath to establish a connection.
 
-Runtime classpath thường gồm:
+The runtime classpath typically includes:
 
-- output của mã ứng dụng chính;
-- dependency runtime;
-- dependency compile được giữ lại ở runtime;
-- các thư viện mà môi trường triển khai yêu cầu ứng dụng tự cung cấp.
+- output of the main application code;
+- runtime dependencies;
+- compile dependencies retained at runtime;
+- libraries that the deployment environment requires the application itself to supply.
 
-Không nhất thiết đưa thư viện do application server cung cấp vào artifact của ứng dụng. Cần biết môi trường chạy có trách nhiệm cung cấp những lớp nào.
+Libraries provided by an application server do not necessarily need to be bundled into the application artifact. You need to know which classes the runtime environment is responsible for providing.
 
 ### 2.4. Test runtime classpath
 
-Test runtime classpath là tập lớp và thư viện mà test runner/JVM cần để thực thi test. Nó thường bao gồm:
+The test runtime classpath is the set of classes and libraries that the test runner and JVM need to execute tests. It typically includes:
 
-- output của mã ứng dụng chính;
-- output của mã test;
-- dependency runtime của ứng dụng;
-- thư viện test API, engine, launcher và các tiện ích test runtime;
-- test fixture hoặc resource phục vụ kiểm thử.
+- output of the main application code;
+- output of the test code;
+- runtime dependencies of the application;
+- test API libraries, test engine, launcher, and test runtime utilities;
+- test fixtures or resources needed for testing.
 
-Một test có thể biên dịch thành công nhưng không chạy được nếu thiếu JUnit engine hoặc launcher. Ngược lại, engine có thể có mặt trong test runtime nhưng test source vẫn không biên dịch nếu thiếu JUnit API trong test compile classpath.
+A test can compile successfully yet fail to run if the JUnit engine or launcher is missing. Conversely, the engine may be present at test runtime while test sources still fail to compile if the JUnit API is missing from the test compile classpath.
 
-### 2.5. Bảng so sánh tổng quát
+### 2.5. Summary comparison table
 
-| Thành phần | Compile chính | Test compile | Runtime ứng dụng | Test runtime |
+| Component | Main compile | Test compile | Application runtime | Test runtime |
 |---|---:|---:|---:|---:|
-| Class đã biên dịch của ứng dụng | Không phải dependency đầu vào ban đầu; tạo ra output | Có | Có | Có |
-| Dependency dùng trong mã chính | Có nếu cần cho compile | Thường có | Có nếu cần khi chạy | Thường có |
-| API do container cung cấp | Có nếu source tham chiếu | Thường có | Container cung cấp | Có thể cần tùy cách test |
-| JDBC driver chỉ được nạp lúc chạy | Không | Không nhất thiết | Có | Có nếu test kết nối DB |
-| JUnit API | Không | Có | Không | Có |
-| JUnit engine/launcher | Không | Không nhất thiết | Không | Có |
-| Mockito/AssertJ dùng trong test | Không | Có | Không | Có |
+| Compiled application classes | Not an initial input dependency; produced as output | Yes | Yes | Yes |
+| Dependencies used in main code | Yes if needed to compile | Usually yes | Yes if needed at runtime | Usually yes |
+| Container-provided APIs | Yes if referenced by source | Usually yes | Provided by container | May be needed depending on how tests run |
+| Runtime-only JDBC driver | No | Not necessarily | Yes | Yes if tests connect to DB |
+| JUnit API | No | Yes | No | Yes |
+| JUnit engine/launcher | No | Not necessarily | No | Yes |
+| Mockito/AssertJ used in tests | No | Yes | No | Yes |
 
-Các ô “thường” và “có thể” phụ thuộc cách project khai báo dependency, plugin test, source set và môi trường thực thi. Bảng mô tả vai trò, không thay thế báo cáo classpath thực tế.
+The "Usually yes" and "May be needed" cells depend on how the project declares dependencies, test plugins, source sets, and the execution environment. This table describes roles and does not replace inspecting the actual classpath report.
 
-## 3. Hình dung luồng compile và test
+## 3. Visualizing the compile and test flow
 
 ```mermaid
 flowchart TD
@@ -200,13 +200,13 @@ flowchart TD
     L[Application runtime classpath] --> K
 ```
 
-Compile test cần output mã chính vì test gọi lớp của ứng dụng. Run tests cần cả output mã chính và output test, cùng các dependency test runtime. Run application chỉ cần output ứng dụng và dependency runtime của ứng dụng; JUnit không cần xuất hiện trong runtime production.
+Test compilation needs the main code output because tests call application classes. Running tests needs both the main code output and the test output, along with test runtime dependencies. Running the application only needs the application output and application runtime dependencies; JUnit does not need to appear in the production runtime.
 
-## 4. Tự tạo classpath bằng JDK để hiểu cơ chế
+## 4. Constructing classpaths manually with the JDK to understand the mechanism
 
-Build tool thường tự tạo classpath, nhưng hiểu cách `javac` và `java` sử dụng classpath giúp đọc log và chẩn đoán chính xác hơn.
+Build tools usually construct classpaths automatically, but understanding how `javac` and `java` use the classpath makes reading logs and diagnosing issues much more accurate.
 
-Giả sử project có:
+Suppose a project has:
 
 ```text
 demo/
@@ -218,9 +218,9 @@ demo/
 └── out/
 ```
 
-### 4.1. Biên dịch mã chính
+### 4.1. Compiling main code
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 mkdir -p out/main
@@ -229,7 +229,7 @@ javac --class-path "lib/json-library.jar" \
       src/main/java/com/example/App.java
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force out/main | Out-Null
@@ -238,27 +238,27 @@ javac --class-path "lib\json-library.jar" `
       src/main/java/com/example/App.java
 ```
 
-`--class-path` cung cấp JAR mà compiler cần. `-d` chỉ định thư mục chứa file `.class` sau khi biên dịch.
+`--class-path` supplies the JAR needed by the compiler. `-d` specifies the directory to store `.class` files after compilation.
 
-### 4.2. Chạy ứng dụng
+### 4.2. Running the application
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 java --class-path "out/main:lib/json-library.jar" com.example.App
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 java --class-path "out/main;lib\json-library.jar" com.example.App
 ```
 
-Classpath khi chạy cần có cả output `out/main` và dependency mà ứng dụng sử dụng. Việc JAR đã có trong compile classpath không tự đảm bảo nó có trong lệnh `java` nếu ta tự quản lý lệnh chạy.
+The runtime classpath needs both the `out/main` output and the dependencies the application uses. The fact that a JAR was on the compile classpath does not automatically ensure it is present in the `java` command if you manage the launch command manually.
 
-### 4.3. Biên dịch test
+### 4.3. Compiling tests
 
-Giả sử JUnit API và các dependency cần thiết được lưu trong `lib`:
+Suppose the JUnit API and required dependencies are stored in `lib`:
 
 ```bash
 mkdir -p out/test
@@ -267,11 +267,11 @@ javac --class-path "out/main:lib/json-library.jar:lib/junit-api.jar" \
       src/test/java/com/example/AppTest.java
 ```
 
-Trên Windows, dùng dấu `;` để phân tách các phần tử classpath. Test compile cần output của mã chính, dependency chính và JUnit API.
+On Windows, use `;` to separate classpath elements. Test compilation requires the main code output, main dependencies, and the JUnit API.
 
-### 4.4. Chạy test
+### 4.4. Running tests
 
-Để chạy test, classpath còn cần test output và các thư viện runtime của test, ví dụ JUnit engine và launcher:
+To run tests, the classpath also needs the test output and test runtime libraries, such as the JUnit engine and launcher:
 
 ```bash
 java --class-path "out/main:out/test:lib/json-library.jar:lib/junit-api.jar:lib/junit-engine.jar:lib/junit-platform-launcher.jar" \
@@ -279,44 +279,44 @@ java --class-path "out/main:out/test:lib/json-library.jar:lib/junit-api.jar:lib/
      --scan-class-path
 ```
 
-Đây là ví dụ minh họa cơ chế; cách gọi thực tế phụ thuộc phiên bản JUnit Platform và cách project cung cấp ConsoleLauncher. Trong dự án thật, Maven Surefire hoặc Gradle Test thường tạo test runtime classpath và gọi test engine giúp ta.
+This is an illustrative example of the mechanism; the actual invocation depends on the JUnit Platform version and how the project provides `ConsoleLauncher`. In real projects, Maven Surefire or Gradle Test normally constructs the test runtime classpath and invokes the test engine for you.
 
-### 4.5. Vì sao không nên tự duy trì danh sách JAR bằng tay?
+### 4.5. Why you should not maintain JAR lists manually
 
-Khi một dependency có dependency bắc cầu, ta phải đưa cả những JAR cần thiết vào classpath. Nếu cập nhật một thư viện, danh sách JAR có thể thay đổi. Build tool giải quyết việc tải, chọn version, xử lý dependency bắc cầu và tạo classpath cho từng task.
+When a dependency has transitive dependencies, you must include all required JARs on the classpath. If you update a library, the JAR list may change. Build tools handle downloading, version selection, transitive dependency resolution, and classpath construction for each task.
 
-Các lệnh JDK ở trên nhằm giúp hiểu vai trò classpath. Với dự án thực tế, hãy để Maven/Gradle quản lý classpath và dùng report/log của công cụ để quan sát nó.
+The JDK commands above are meant to clarify the role of the classpath. For real projects, let Maven/Gradle manage the classpath and use tool reports and logs to inspect it.
 
-## 5. Maven tạo classpath theo dependency scope
+## 5. Maven constructs classpaths by dependency scope
 
-Maven không yêu cầu người dùng tự viết một danh sách classpath cho từng lệnh. Nó resolve dependency trong POM rồi tạo classpath phù hợp với từng phase và plugin.
+Maven does not require users to write a classpath list for each command. It resolves dependencies in the POM and then builds the appropriate classpath for each phase and plugin.
 
-### 5.1. Scope ảnh hưởng classpath nào?
+### 5.1. Which classpaths does a scope affect?
 
-Với dependency trực tiếp, có thể ghi nhớ bảng tổng quát:
+For direct dependencies, you can keep this general table in mind:
 
-| Maven scope | Compile mã chính | Runtime ứng dụng | Test classpath |
+| Maven scope | Main compile | Application runtime | Test classpath |
 |---|---:|---:|---:|
-| `compile` | Có | Có | Có |
-| `provided` | Có | Không | Có |
-| `runtime` | Không | Có | Có |
-| `test` | Không | Không | Có |
-| `system` | Có | Không theo runtime thông thường | Có |
+| `compile` | Yes | Yes | Yes |
+| `provided` | Yes | No | Yes |
+| `runtime` | No | Yes | Yes |
+| `test` | No | No | Yes |
+| `system` | Yes | Not in typical runtime | Yes |
 
-Maven còn có `import` trong `dependencyManagement` để nhập BOM; nó không phải scope thông thường đưa một thư viện vào classpath. Dependency bắc cầu có quy tắc scope propagation và mediation riêng, nên bảng này là điểm bắt đầu để hiểu classpath chứ không mô tả mọi trường hợp lồng nhau.
+Maven also has `import` inside `dependencyManagement` to import a BOM; it is not a normal scope that places a library onto a classpath. Transitive dependencies follow specific scope propagation and mediation rules, so this table is a starting point for understanding classpaths rather than an exhaustive description of every nested case.
 
-### 5.2. Ví dụ POM
+### 5.2. POM example
 
 ```xml
 <dependencies>
-    <!-- Mã ứng dụng dùng Jackson ở compile và runtime. -->
+    <!-- Application code uses Jackson at compile and runtime. -->
     <dependency>
         <groupId>com.fasterxml.jackson.core</groupId>
         <artifactId>jackson-databind</artifactId>
         <version>2.17.2</version>
     </dependency>
 
-    <!-- Container cung cấp Servlet API khi triển khai. -->
+    <!-- Container provides the Servlet API when deployed. -->
     <dependency>
         <groupId>jakarta.servlet</groupId>
         <artifactId>jakarta.servlet-api</artifactId>
@@ -324,7 +324,7 @@ Maven còn có `import` trong `dependencyManagement` để nhập BOM; nó khôn
         <scope>provided</scope>
     </dependency>
 
-    <!-- Driver được nạp khi ứng dụng kết nối PostgreSQL. -->
+    <!-- Driver is loaded when the application connects to PostgreSQL. -->
     <dependency>
         <groupId>org.postgresql</groupId>
         <artifactId>postgresql</artifactId>
@@ -332,7 +332,7 @@ Maven còn có `import` trong `dependencyManagement` để nhập BOM; nó khôn
         <scope>runtime</scope>
     </dependency>
 
-    <!-- JUnit chỉ dùng cho test source và test execution. -->
+    <!-- JUnit is used only for test sources and test execution. -->
     <dependency>
         <groupId>org.junit.jupiter</groupId>
         <artifactId>junit-jupiter</artifactId>
@@ -342,12 +342,12 @@ Maven còn có `import` trong `dependencyManagement` để nhập BOM; nó khôn
 </dependencies>
 ```
 
-Với cấu hình này:
+With this configuration:
 
-- compile mã chính nhìn thấy Jackson và Servlet API;
-- runtime ứng dụng nhận Jackson và PostgreSQL driver, còn Servlet API do container cung cấp;
-- test classpath nhận dependency test cùng các dependency cần thiết của project;
-- JUnit không được đưa vào runtime classpath production chỉ vì nó cần cho test.
+- main compilation sees Jackson and the Servlet API;
+- application runtime receives Jackson and the PostgreSQL driver, while the Servlet API is provided by the container;
+- the test classpath receives test dependencies along with the required project dependencies;
+- JUnit is not placed on the production runtime classpath just because tests need it.
 
 ### 5.3. `mvn compile`
 
@@ -355,9 +355,9 @@ Với cấu hình này:
 ./mvnw compile
 ```
 
-Maven chạy các phase trước và tới `compile` trong default lifecycle. Maven Compiler Plugin sử dụng compile classpath của project để biên dịch mã chính. Test source chưa được biên dịch ở phase này và test runner chưa chạy.
+Maven runs phases up to `compile` in the default lifecycle. The Maven Compiler Plugin uses the project's compile classpath to compile main code. Test sources are not compiled in this phase and the test runner does not execute.
 
-Nếu thiếu thư viện dùng trong mã chính, lỗi xuất hiện ở compile. Nếu thiếu một dependency chỉ cần lúc chạy, compile có thể vẫn thành công; lỗi chỉ xuất hiện khi ứng dụng được khởi chạy.
+If a library used in main code is missing, the error appears at compile time. If a runtime-only dependency is missing, compilation may still succeed; the error only appears when the application is launched.
 
 ### 5.4. `mvn test`
 
@@ -365,35 +365,35 @@ Nếu thiếu thư viện dùng trong mã chính, lỗi xuất hiện ở compil
 ./mvnw test
 ```
 
-Maven đi qua các phase cần thiết để compile mã chính, xử lý test resources, biên dịch test source và chạy unit test theo plugin test được cấu hình. Test compiler cần test compile classpath; Maven Surefire cần test runtime classpath cùng test framework/engine.
+Maven executes the phases needed to compile main code, process test resources, compile test sources, and run unit tests according to the configured test plugin. The test compiler requires the test compile classpath; Maven Surefire requires the test runtime classpath along with the test framework/engine.
 
-Nếu test source không biên dịch được vì thiếu `org.junit.jupiter.api.Test`, hãy xem dependency `test` và cấu hình compiler/test plugin. Nếu test compile được nhưng runner báo không tìm thấy engine hoặc không phát hiện test, hãy xem test runtime classpath và phiên bản Surefire/JUnit Platform.
+If test sources fail to compile because `org.junit.jupiter.api.Test` is missing, check `test` dependencies and compiler/test plugin configuration. If tests compile but the runner reports no engine found or discovers no tests, inspect the test runtime classpath and Surefire/JUnit Platform versions.
 
-### 5.5. `mvn package` và runtime classpath
+### 5.5. `mvn package` and the runtime classpath
 
 ```bash
 ./mvnw package
 ```
 
-Maven chạy các phase trước `package`, thông thường bao gồm compile và test. Artifact được tạo theo packaging và plugin của project. Với JAR thường, dependency không nhất thiết được nhúng vào trong JAR; ứng dụng chạy cần runtime classpath được thiết lập riêng hoặc một cách đóng gói như executable/fat JAR.
+Maven runs phases preceding `package`, normally including compile and test. The artifact is created according to the project's packaging and plugins. For a plain JAR, dependencies are not necessarily embedded inside the JAR; running the application requires a separately configured runtime classpath or a packaging format such as an executable/fat JAR.
 
-Với WAR, Maven WAR Plugin và quy tắc packaging quyết định dependency nào được đặt trong `WEB-INF/lib`, dependency `provided` nào không được đóng gói vì container sẽ cung cấp. Hãy kiểm tra nội dung WAR thay vì giả định mọi dependency trong POM đều được đưa vào archive.
+For a WAR, the Maven WAR Plugin and packaging rules determine which dependencies go into `WEB-INF/lib` and which `provided` dependencies are excluded because the container supplies them. Inspect the contents of the WAR rather than assuming every dependency in the POM is bundled into the archive.
 
-### 5.6. `maven-surefire-plugin` và `maven-failsafe-plugin`
+### 5.6. `maven-surefire-plugin` and `maven-failsafe-plugin`
 
-Surefire thường chạy unit test ở phase `test`. Failsafe thường chạy integration test qua các phase `integration-test` và `verify`. Cả hai cần classpath phù hợp cho test nhưng có thể có cấu hình include/exclude, system properties và môi trường chạy khác nhau.
+Surefire normally runs unit tests in the `test` phase. Failsafe normally runs integration tests across the `integration-test` and `verify` phases. Both need appropriate test classpaths, though they may have different include/exclude configurations, system properties, and runtime environments.
 
-Không nên suy ra integration test đã chạy chỉ vì `mvn test` thành công. Hãy xem plugin được khai báo, phase binding và lệnh CI thực tế. Nếu Failsafe được cấu hình, `mvn verify` thường là mục tiêu phù hợp để chạy đến bước kiểm tra kết quả integration test.
+Do not infer that integration tests ran merely because `mvn test` succeeded. Inspect declared plugins, phase bindings, and the actual CI command. If Failsafe is configured, `mvn verify` is normally the appropriate goal to run through integration test verification.
 
-### 5.7. Xem dependency và classpath Maven
+### 5.7. Inspecting Maven dependencies and classpaths
 
-Xem cây dependency:
+View the dependency tree:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Lọc theo scope:
+Filter by scope:
 
 ```bash
 ./mvnw dependency:tree -Dscope=compile
@@ -401,38 +401,38 @@ Lọc theo scope:
 ./mvnw dependency:tree -Dscope=test
 ```
 
-Có thể dùng Maven Dependency Plugin để tạo chuỗi classpath cho một scope cụ thể. Ví dụ:
+You can use the Maven Dependency Plugin to generate the classpath string for a specific scope. For example:
 
 ```bash
 ./mvnw dependency:build-classpath -Dmdep.includeScope=runtime
 ```
 
-Hoặc yêu cầu scope test:
+Or request the test scope:
 
 ```bash
 ./mvnw dependency:build-classpath -Dmdep.includeScope=test
 ```
 
-`dependency:build-classpath` hiển thị dependency classpath được plugin tạo theo tham số, không phải lúc nào cũng là toàn bộ command line thực tế của Surefire hoặc compiler. Plugin, output directory và classpath riêng của test runner có thể bổ sung thêm thành phần. Khi cần biết tác vụ thực sự dùng gì, hãy kết hợp dependency report với log của compiler/test plugin.
+`dependency:build-classpath` displays the dependency classpath generated by the plugin according to its parameters, which is not always the entire actual command line used by Surefire or the compiler. Plugins, output directories, and the test runner's own classpath may add extra entries. When you need to know what a task actually uses, combine the dependency report with logs from the compiler or test plugin.
 
-## 6. Gradle tạo classpath theo source set và configuration
+## 6. Gradle constructs classpaths by source set and configuration
 
-Với Gradle Java Plugin, các source set chính thường là `main` và `test`. Mỗi source set có compile classpath, runtime classpath và thư mục output riêng.
+With the Gradle Java Plugin, the primary source sets are typically `main` and `test`. Each source set has its own compile classpath, runtime classpath, and output directories.
 
-### 6.1. Các configuration chính
+### 6.1. Key configurations
 
-| Configuration | Vai trò |
+| Configuration | Role |
 |---|---|
-| `compileClasspath` | Dependency để biên dịch mã nguồn chính |
-| `runtimeClasspath` | Dependency và output để chạy ứng dụng chính |
-| `testCompileClasspath` | Output mã chính và dependency để biên dịch test source |
-| `testRuntimeClasspath` | Output mã chính, output test và dependency để chạy test |
-| `annotationProcessor` | Processor chạy khi biên dịch mã chính |
-| `testAnnotationProcessor` | Processor chạy khi biên dịch test source |
+| `compileClasspath` | Dependencies to compile main source code |
+| `runtimeClasspath` | Dependencies and outputs to run the main application |
+| `testCompileClasspath` | Main code output and dependencies to compile test sources |
+| `testRuntimeClasspath` | Main code output, test output, and dependencies to run tests |
+| `annotationProcessor` | Processors run when compiling main code |
+| `testAnnotationProcessor` | Processors run when compiling test sources |
 
-Các configuration được tạo và nối bởi Java Plugin. Plugin bổ sung hoặc source set tùy chỉnh có thể tạo configuration khác.
+These configurations are created and wired by the Java Plugin. Additional plugins or custom source sets may create other configurations.
 
-### 6.2. Ví dụ `build.gradle.kts`
+### 6.2. `build.gradle.kts` example
 
 ```kotlin
 plugins {
@@ -444,16 +444,16 @@ repositories {
 }
 
 dependencies {
-    // Mã chính cần khi compile và ứng dụng cần khi chạy.
+    // Main code needs this at compile time and the application needs it at runtime.
     implementation("com.fasterxml.jackson.core:jackson-databind:2.17.2")
 
-    // API compile được cung cấp bởi môi trường triển khai.
+    // Compile API provided by the deployment environment.
     compileOnly("jakarta.servlet:jakarta.servlet-api:6.0.0")
 
-    // Chỉ cần khi ứng dụng thực thi và kết nối PostgreSQL.
+    // Needed only when the application runs and connects to PostgreSQL.
     runtimeOnly("org.postgresql:postgresql:42.7.3")
 
-    // Chỉ dành cho test compile/runtime.
+    // For test compile/runtime only.
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
 }
 
@@ -462,7 +462,7 @@ tasks.test {
 }
 ```
 
-`implementation` xuất hiện trong compile và runtime classpath chính. `compileOnly` không được thêm vào runtime classpath chính. `runtimeOnly` không tham gia compile classpath nhưng có mặt khi chạy. `testImplementation` phục vụ cả compile và runtime của test.
+`implementation` appears in both the main compile and runtime classpaths. `compileOnly` is not added to the main runtime classpath. `runtimeOnly` does not participate in the compile classpath but is present at runtime. `testImplementation` serves both test compilation and test runtime.
 
 ### 6.3. `compileJava`
 
@@ -470,7 +470,7 @@ tasks.test {
 ./gradlew compileJava
 ```
 
-Task `compileJava` sử dụng `compileClasspath` của source set main. Nó không chạy test. Nếu mã chính import một lớp từ dependency chỉ khai báo ở `runtimeOnly`, compile sẽ thất bại.
+The `compileJava` task uses the main source set's `compileClasspath`. It does not run tests. If main code imports a class from a dependency declared only as `runtimeOnly`, compilation fails.
 
 ### 6.4. `compileTestJava`
 
@@ -478,7 +478,7 @@ Task `compileJava` sử dụng `compileClasspath` của source set main. Nó kh�
 ./gradlew compileTestJava
 ```
 
-Task này biên dịch test source bằng `testCompileClasspath`. Classpath bao gồm output của main và các dependency cần cho test compile. Nó chưa thực thi test, nên test engine không nhất thiết cần xuất hiện ở giai đoạn này.
+This task compiles test sources using `testCompileClasspath`. The classpath includes the main output and dependencies required for test compilation. It does not execute tests yet, so the test engine does not necessarily need to be present at this stage.
 
 ### 6.5. `test`
 
@@ -486,11 +486,11 @@ Task này biên dịch test source bằng `testCompileClasspath`. Classpath bao 
 ./gradlew test
 ```
 
-Task `test` sử dụng `testRuntimeClasspath` để chạy test. Gradle sẽ thực hiện các task cần thiết như compile mã chính, compile test và xử lý resources theo task graph. Test framework cần có API để biên dịch và engine/launcher phù hợp khi thực thi.
+The `test` task uses `testRuntimeClasspath` to run tests. Gradle executes prerequisite tasks such as compiling main code, compiling tests, and processing resources according to the task graph. The test framework needs its API for compilation and the appropriate engine/launcher at execution time.
 
-Nếu project dùng test suite tùy chỉnh hoặc có task `integrationTest`, gọi `test` không có nghĩa mọi test suite đều chạy. Hãy xem task graph và cấu hình từng `Test` task.
+If the project uses custom test suites or has an `integrationTest` task, invoking `test` does not mean every test suite runs. Check the task graph and each `Test` task's configuration.
 
-### 6.6. Xem dependency classpath Gradle
+### 6.6. Inspecting Gradle dependency classpaths
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
@@ -499,7 +499,7 @@ Nếu project dùng test suite tùy chỉnh hoặc có task `integrationTest`, g
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-Các lệnh này giúp xem dependency được resolve cho từng configuration. Để biết vì sao một version được chọn:
+These commands show the dependencies resolved for each configuration. To understand why a specific version was selected:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -507,7 +507,7 @@ Các lệnh này giúp xem dependency được resolve cho từng configuration.
     --configuration runtimeClasspath
 ```
 
-Để in trực tiếp file classpath cho mục đích chẩn đoán, có thể đăng ký task tạm trong `build.gradle.kts`:
+To print classpath files directly for diagnostic purposes, you can temporarily register a task in `build.gradle.kts`:
 
 ```kotlin
 tasks.register("printMainRuntimeClasspath") {
@@ -518,7 +518,7 @@ tasks.register("printMainRuntimeClasspath") {
 }
 ```
 
-Với test runtime:
+For test runtime:
 
 ```kotlin
 tasks.register("printTestRuntimeClasspath") {
@@ -529,35 +529,35 @@ tasks.register("printTestRuntimeClasspath") {
 }
 ```
 
-Các task này chỉ phục vụ quan sát. Trong build logic dùng lâu dài, nên ưu tiên provider/configuration API và không đọc `Project` hoặc resolve dependency quá sớm trong configuration phase. Không cần giữ task debug trong project nếu nhóm đã có công cụ quan sát phù hợp.
+These tasks are strictly for inspection. In long-lived build logic, prefer the provider/configuration APIs and avoid reading `Project` or resolving dependencies eagerly during the configuration phase. There is no need to keep debug tasks in the project if the team already has appropriate inspection tools.
 
-## 7. Maven và Gradle: cùng mục đích, cách biểu diễn khác nhau
+## 7. Maven and Gradle: same goals, different representations
 
-| Mục đích | Maven | Gradle Java Plugin |
+| Goal | Maven | Gradle Java Plugin |
 |---|---|---|
-| Dependency compile và runtime của mã chính | `compile` (mặc định) | `implementation` |
-| Compile-only, runtime do môi trường cung cấp | `provided` | `compileOnly` |
+| Compile and runtime dependency of main code | `compile` (default) | `implementation` |
+| Compile-only, runtime provided by environment | `provided` | `compileOnly` |
 | Runtime-only | `runtime` | `runtimeOnly` |
-| Dependency chỉ dành cho test | `test` | `testImplementation` |
-| Compile test | Maven tạo test classpath từ các scope phù hợp | `testCompileClasspath` |
-| Runtime test | Maven test classpath theo scope và Surefire/Failsafe | `testRuntimeClasspath` |
+| Test-only dependency | `test` | `testImplementation` |
+| Test compile | Maven builds test classpath from relevant scopes | `testCompileClasspath` |
+| Test runtime | Maven test classpath by scope and Surefire/Failsafe | `testRuntimeClasspath` |
 | Annotation processor | Compiler Plugin processor path | `annotationProcessor` / `testAnnotationProcessor` |
 
-Không nên xem các cặp trong bảng là tương đương hoàn toàn. Ví dụ `provided` và `compileOnly` đều loại dependency khỏi runtime classpath thông thường, nhưng cách truyền dependency cho project tiêu thụ, cách plugin đóng gói và test classpath có thể khác.
+Do not treat the pairs in this table as exact equivalents. For example, both `provided` and `compileOnly` exclude a dependency from the ordinary runtime classpath, but transitive exposure to consuming projects, packaging plugin behavior, and test classpaths may differ.
 
-Với Gradle `java-library`, còn có `api` để công khai dependency trong compile API của consumer. Maven có quy tắc truyền dependency theo scope và POM metadata. Khi chuyển từ công cụ này sang công cụ khác, cần xác định public API, runtime ownership và classpath thực tế.
+With Gradle's `java-library` plugin, there is also `api` to expose a dependency in the consumer's compile API. Maven has its own scope-based transitive dependency rules and POM metadata. When migrating from one tool to another, identify public APIs, runtime ownership, and the actual classpaths.
 
-## 8. Classpath của test: API, engine và launcher
+## 8. Test classpaths: API, engine, and launcher
 
-Một test framework có thể gồm nhiều thành phần:
+A test framework can consist of multiple components:
 
-- **API:** annotation và assertion mà test source gọi khi biên dịch;
-- **Engine:** thành phần tìm và thực thi test theo framework;
-- **Launcher hoặc runner:** thành phần điều phối test execution và giao tiếp với build tool.
+- **API:** annotations and assertions that test sources call at compile time;
+- **Engine:** the component that discovers and executes tests for that framework;
+- **Launcher or runner:** the component that orchestrates test execution and communicates with the build tool.
 
-Với JUnit 5, `junit-jupiter-api` cung cấp annotation/assertion; `junit-jupiter-engine` thực thi test Jupiter; JUnit Platform cung cấp cơ chế launcher. Dependency tổng hợp `junit-jupiter` thường kéo các thành phần cần thiết qua metadata.
+With JUnit 5, `junit-jupiter-api` provides annotations and assertions; `junit-jupiter-engine` executes Jupiter tests; JUnit Platform provides the launcher mechanism. The aggregate dependency `junit-jupiter` typically pulls in the necessary components via metadata.
 
-Một ví dụ Gradle khai báo tách:
+A Gradle example with split declarations:
 
 ```kotlin
 dependencies {
@@ -570,43 +570,43 @@ tasks.test {
 }
 ```
 
-Nếu test source compile được nhưng không có engine tương ứng trong test runtime, test runner có thể không phát hiện hoặc không thực thi test. Nếu thiếu API, lỗi xuất hiện sớm ở `compileTestJava`.
+If test sources compile but the corresponding engine is missing at test runtime, the test runner may fail to discover or execute tests. If the API is missing, the error appears earlier during `compileTestJava`.
 
-Trong Maven, dependency `junit-jupiter` thường khai báo với scope `test`, và Surefire cần phiên bản hỗ trợ JUnit Platform. Nếu dùng Failsafe, cần kiểm tra cấu hình riêng cho integration test.
+In Maven, the `junit-jupiter` dependency is typically declared with `test` scope, and Surefire requires a version that supports JUnit Platform. If Failsafe is used, verify its separate configuration for integration tests.
 
-### 8.1. Test fixture và resource
+### 8.1. Test fixtures and resources
 
-Test runtime classpath không chỉ gồm JAR. Nó còn cần:
+The test runtime classpath does not consist solely of JARs. It also needs:
 
-- `target/test-classes` hoặc `build/classes/java/test`;
-- `target/classes` hoặc `build/classes/java/main`;
-- test resources đã được xử lý;
-- fixture, file mẫu và dữ liệu test;
-- runtime dependency của ứng dụng nếu test khởi chạy thành phần đó.
+- `target/test-classes` or `build/classes/java/test`;
+- `target/classes` or `build/classes/java/main`;
+- processed test resources;
+- fixtures, sample files, and test data;
+- runtime dependencies of the application if tests start those components.
 
-Nếu test báo không tìm thấy `application-test.yml` hoặc file JSON mẫu, vấn đề có thể nằm ở test resources chứ không phải dependency JAR. Hãy kiểm tra resource directory và output của task `processTestResources` hoặc Maven resources plugin.
+If a test reports that `application-test.yml` or a sample JSON file cannot be found, the issue may lie in test resources rather than dependency JARs. Check resource directories and the output of `processTestResources` or the Maven Resources Plugin.
 
-## 9. Runtime classpath và cách đóng gói ứng dụng
+## 9. Runtime classpath and application packaging
 
-Một lỗi phổ biến là nghĩ rằng compile classpath đã có đủ thư viện thì JAR cuối cùng tự chứa tất cả chúng. Điều này không đúng với mọi loại artifact.
+A common mistake is thinking that because the compile classpath has all required libraries, the final JAR automatically contains all of them. This is not true for every artifact type.
 
-### 9.1. JAR thông thường
+### 9.1. Plain JAR
 
-JAR được tạo bởi Java/Maven/Gradle thường chứa class và resource của project. Nó không nhất thiết nhúng toàn bộ dependency bên ngoài. Khi chạy:
+JARs built by Java/Maven/Gradle typically contain the project's classes and resources. They do not necessarily embed all external dependencies. When running:
 
 ```bash
 java -jar app.jar
 ```
 
-JVM đọc manifest của JAR để tìm main class. Nếu dependency ngoài không được nhúng hoặc không được khai báo trong manifest `Class-Path`, ứng dụng có thể thất bại với `ClassNotFoundException` hoặc `NoClassDefFoundError`.
+The JVM reads the JAR manifest to locate the main class. If external dependencies are not embedded or declared in the manifest `Class-Path`, the application may fail with `ClassNotFoundException` or `NoClassDefFoundError`.
 
-Một cách chạy JAR thông thường là truyền classpath tường minh:
+A common way to run a plain JAR is passing an explicit classpath:
 
 ```bash
 java -cp "app.jar:lib/*" com.example.Main
 ```
 
-Trên Windows, dùng `;` làm ký tự phân tách:
+On Windows, use `;` as the separator:
 
 ```powershell
 java -cp "app.jar;lib\*" com.example.Main
@@ -614,39 +614,39 @@ java -cp "app.jar;lib\*" com.example.Main
 
 ### 9.2. Executable/fat JAR
 
-Một số plugin đóng gói dependency vào một archive chạy độc lập (fat JAR hoặc uber JAR), hoặc tổ chức dependency ở các thư mục riêng và tạo launcher. Khi đó runtime classpath được plugin quản lý theo cấu trúc đóng gói.
+Some plugins package dependencies into a self-contained runnable archive (fat JAR or uber JAR), or organize dependencies in separate directories and generate a launcher. In that case, the runtime classpath is managed by the plugin according to its packaging structure.
 
-Ví dụ, Spring Boot plugin tạo executable archive có cấu trúc riêng cho application classes và dependency JAR. Không nên giả định một JAR thông thường có cùng cách đóng gói.
+For example, the Spring Boot plugin builds an executable archive with a dedicated structure for application classes and dependency JARs. Do not assume a plain JAR uses the same packaging layout.
 
-### 9.3. WAR và thư viện do container cung cấp
+### 9.3. WAR and container-provided libraries
 
-Với WAR, dependency runtime thường được đóng gói vào `WEB-INF/lib`. Dependency `provided` như Servlet API thường không được đóng gói vì servlet container cung cấp nó. Nếu đóng gói nhầm API container, có thể xảy ra xung đột classloader hoặc hành vi không tương thích.
+For a WAR, runtime dependencies are usually packaged into `WEB-INF/lib`. `provided` dependencies such as the Servlet API are normally excluded because the servlet container provides them. Accidentally packaging container APIs can cause classloader conflicts or incompatible behavior.
 
-### 9.4. Kiểm tra nội dung artifact
+### 9.4. Inspecting artifact contents
 
-Có thể liệt kê nội dung JAR:
+You can list the contents of a JAR:
 
 ```bash
 jar --list --file build/libs/app.jar
 ```
 
-Với Maven, JAR thường ở `target/`; với Gradle, thường ở `build/libs/`. Để xem manifest:
+With Maven, JARs are typically in `target/`; with Gradle, they are typically in `build/libs/`. To inspect the manifest:
 
 ```bash
 jar --extract --file app.jar META-INF/MANIFEST.MF
 ```
 
-Hoặc mở archive bằng công cụ phù hợp. Kiểm tra artifact giúp xác định dependency có được nhúng hay không, resource có được đưa vào và main class/manifest có đúng không.
+Or open the archive with an appropriate tool. Inspecting the artifact helps verify whether dependencies are embedded, resources are included, and the main class/manifest are correct.
 
-## 10. Classpath và Java Module Path (JPMS)
+## 10. Classpath and Java Module Path (JPMS)
 
-Classpath có liên hệ với Java Platform Module System (JPMS), nhưng hai khái niệm không đồng nghĩa.
+The classpath is related to the Java Platform Module System (JPMS), but the two concepts are not synonymous.
 
 ### 10.1. Classpath
 
-Khi JAR hoặc thư mục được đặt trên classpath, các lớp thường thuộc **unnamed module** của classloader tương ứng. Cơ chế module không yêu cầu mỗi thư viện trên classpath phải có `module-info.java`. Đây là mô hình truyền thống được nhiều ứng dụng Java sử dụng.
+When JARs or directories are placed on the classpath, their classes normally belong to the **unnamed module** of the corresponding classloader. The module mechanism does not require every library on the classpath to have a `module-info.java`. This is the traditional model used by many Java applications.
 
-Ví dụ:
+Example:
 
 ```bash
 java --class-path "app.jar:lib/*" com.example.Main
@@ -654,9 +654,9 @@ java --class-path "app.jar:lib/*" com.example.Main
 
 ### 10.2. Module path
 
-Module path chứa các module có tên, thường được mô tả bằng `module-info.java` hoặc được nhận diện theo quy tắc automatic module cho một số JAR không có descriptor.
+The module path contains named modules, usually described by `module-info.java` or recognized via automatic module rules for certain JARs without a descriptor.
 
-Ví dụ compile module:
+Example of compiling a module:
 
 ```bash
 javac --module-path lib \
@@ -665,111 +665,111 @@ javac --module-path lib \
       src/com.example.app/com/example/Main.java
 ```
 
-Chạy module:
+Running a module:
 
 ```bash
 java --module-path "out:lib" \
      --module com.example.app/com.example.Main
 ```
 
-Module path tham gia giải quyết module graph, quan hệ `requires`, `exports`, `opens` và tính đóng gói. Classpath truyền thống không thực hiện đầy đủ các quy tắc module này.
+The module path participates in resolving the module graph, `requires`, `exports`, `opens`, and encapsulation. The traditional classpath does not enforce all of these module rules.
 
-### 10.3. Không nhầm `--class-path` với `--module-path`
+### 10.3. Do not confuse `--class-path` with `--module-path`
 
-| Tùy chọn | Mục đích | Cách tổ chức |
+| Option | Purpose | Organization |
 |---|---|---|
-| `--class-path` hoặc `-cp` | Tìm lớp theo classpath truyền thống | Thư mục/JAR; lớp thường thuộc unnamed module |
-| `--module-path` hoặc `-p` | Tìm module có tên và module tự động | Module được phân giải thành module graph |
-| `--module` hoặc `-m` | Chọn module và main class để chạy | Dạng `module[/mainclass]` |
-| `--add-modules` | Bổ sung module vào module graph khi cần | Điều chỉnh tập module được resolve |
-| `--add-reads`, `--add-exports`, `--add-opens` | Điều chỉnh quan hệ truy cập module trong tình huống đặc biệt | Dùng có chủ đích, không phải cách thay thế thiết kế module |
+| `--class-path` or `-cp` | Locate classes via traditional classpath | Directories/JARs; classes typically belong to the unnamed module |
+| `--module-path` or `-p` | Locate named and automatic modules | Modules are resolved into a module graph |
+| `--module` or `-m` | Select module and main class to run | Format `module[/mainclass]` |
+| `--add-modules` | Add modules to the module graph when needed | Adjusts the set of resolved modules |
+| `--add-reads`, `--add-exports`, `--add-opens` | Adjust module access relationships in special situations | Used intentionally, not as a substitute for module design |
 
-Một thư viện không có `module-info.class` có thể được coi là automatic module khi đặt trên module path, nhưng tên module tự động có thể được suy ra từ tên JAR hoặc metadata. Không nên dựa vào tên suy ra mà không kiểm tra. Một số dependency cũ vẫn được đặt trên classpath trong ứng dụng modular thông qua unnamed module.
+A library without `module-info.class` can be treated as an automatic module when placed on the module path, though the automatic module name may be derived from the JAR name or metadata. Do not rely on inferred names without checking them. Some legacy dependencies remain on the classpath in modular applications via the unnamed module.
 
-### 10.4. Build tool và JPMS
+### 10.4. Build tools and JPMS
 
-Maven Compiler Plugin và Gradle Java Plugin có thể hỗ trợ compile module theo module path khi project có cấu trúc module phù hợp. Cấu hình chính xác phụ thuộc phiên bản JDK, plugin, source set và cách tổ chức multi-project build.
+The Maven Compiler Plugin and Gradle Java Plugin can support compiling modules on the module path when the project has an appropriate module structure. The exact configuration depends on JDK version, plugins, source sets, and how the multi-project build is organized.
 
-Khi lỗi nói rằng một package không được export, module không đọc được module khác hoặc module không được resolve, vấn đề có thể nằm ở module path và `module-info.java`, không chỉ là thiếu JAR trên classpath.
+When an error states that a package is not exported, a module does not read another module, or a module cannot be resolved, the cause may lie in the module path and `module-info.java`, not just a missing JAR on the classpath.
 
-## 11. Chẩn đoán lỗi theo giai đoạn
+## 11. Diagnosing errors by stage
 
-Xác định lỗi xảy ra ở compile, test compile, runtime ứng dụng hay test runtime giúp thu hẹp classpath cần kiểm tra.
+Identifying whether an error occurs during main compile, test compile, application runtime, or test runtime narrows down which classpath to inspect.
 
-| Triệu chứng | Giai đoạn thường gặp | Nguyên nhân có thể | Nơi kiểm tra |
+| Symptom | Typical stage | Possible cause | Where to check |
 |---|---|---|---|
-| `package ... does not exist` | Compile/test compile | JAR thiếu trên compile classpath tương ứng | Dependency scope/configuration và compile log |
-| `cannot find symbol` | Compile/test compile | Thiếu class, sai version hoặc source set chưa được thêm | Compile classpath, module path và source set |
-| `ClassNotFoundException` | Runtime | Class không được tìm thấy qua classloader/runtime classpath | Lệnh chạy, manifest, container và runtime dependencies |
-| `NoClassDefFoundError` | Runtime | Thiếu class khi nạp hoặc lỗi khởi tạo lớp trước đó | Stack trace, runtime JAR và class initialization |
-| `NoSuchMethodError` | Runtime | Compile và runtime dùng phiên bản thư viện không tương thích | Dependency mediation, runtime classpath và version conflict |
-| Test compile thành công nhưng không phát hiện test | Test runtime | Thiếu engine, launcher hoặc cấu hình test runner | Test runtime classpath và plugin test |
-| Test chạy trên IDE nhưng fail ở build | Test runtime/build | IDE dùng classpath hoặc test runner khác | Gradle/Maven task, test report và IDE runner config |
-| `module ... does not read` hoặc package không export | Module resolution/access | Quan hệ JPMS không phù hợp | `module-info.java`, module path và module options |
+| `package ... does not exist` | Compile/test compile | JAR missing from the corresponding compile classpath | Dependency scope/configuration and compile logs |
+| `cannot find symbol` | Compile/test compile | Missing class, wrong version, or source set not added | Compile classpath, module path, and source sets |
+| `ClassNotFoundException` | Runtime | Class not found via classloader/runtime classpath | Launch command, manifest, container, and runtime dependencies |
+| `NoClassDefFoundError` | Runtime | Missing class when loading or prior class initialization failure | Stack trace, runtime JARs, and class initialization |
+| `NoSuchMethodError` | Runtime | Compile and runtime use incompatible library versions | Dependency mediation, runtime classpath, and version conflicts |
+| Test compiles successfully but no tests discovered | Test runtime | Missing engine, launcher, or test runner configuration | Test runtime classpath and test plugin |
+| Tests pass in IDE but fail in build | Test runtime/build | IDE uses a different classpath or test runner | Gradle/Maven tasks, test reports, and IDE runner config |
+| `module ... does not read` or package not exported | Module resolution/access | Incompatible JPMS relationships | `module-info.java`, module path, and module options |
 
-### 11.1. `ClassNotFoundException` và `NoClassDefFoundError`
+### 11.1. `ClassNotFoundException` and `NoClassDefFoundError`
 
-`ClassNotFoundException` thường xuất hiện khi chương trình gọi cơ chế nạp lớp theo tên, ví dụ `Class.forName`, nhưng classloader không tìm được lớp đó. Lỗi thường liên quan runtime classpath, tên lớp hoặc classloader được dùng.
+`ClassNotFoundException` typically occurs when the program invokes class loading by name, such as `Class.forName`, and the classloader cannot find the class. The issue usually involves the runtime classpath, the class name, or the classloader used.
 
-`NoClassDefFoundError` là lỗi linkage khi JVM cần một định nghĩa lớp mà không thể cung cấp. Nguyên nhân thường là JAR thiếu lúc chạy, nhưng cũng có thể xảy ra nếu lớp đã thất bại khi khởi tạo trước đó. Hãy đọc toàn bộ stack trace và `Caused by`, không chỉ dòng đầu tiên.
+`NoClassDefFoundError` is a linkage error when the JVM requires a class definition it cannot provide. A common cause is a JAR missing at runtime, though it can also occur if the class previously failed during initialization. Read the entire stack trace and `Caused by`, not just the first line.
 
 ### 11.2. `NoSuchMethodError`
 
-Lỗi này thường chỉ ra rằng mã đã được biên dịch dựa trên một phiên bản thư viện có method, nhưng runtime nạp một phiên bản khác không có method đó. Đây là dấu hiệu điển hình của dependency version conflict hoặc classpath khác nhau giữa compile và runtime.
+This error usually indicates that code was compiled against a library version containing the method, while runtime loaded a different version without that method. This is a classic sign of a dependency version conflict or differing classpaths between compile and runtime.
 
-Hãy xác định JAR thực tế chứa lớp, xem version được resolve ở compile và runtime, rồi điều chỉnh dependency constraints/BOM hoặc loại bỏ phiên bản xung đột.
+Identify the actual JAR containing the class, inspect the versions resolved at compile and runtime, and adjust dependency constraints/BOMs or eliminate the conflicting version.
 
-### 11.3. Class trùng lặp
+### 11.3. Duplicate classes
 
-Nếu hai JAR cùng chứa một class có tên đầy đủ giống nhau, classloader có thể nạp bản đầu tiên theo thứ tự tìm kiếm. Điều này có thể dẫn đến hành vi khác nhau tùy classpath. Dùng dependency tree và kiểm tra nội dung JAR để xác định nguồn lớp.
+If two JARs contain a class with the same fully qualified name, the classloader may load the first one according to search order. This can cause different behavior depending on the classpath. Use the dependency tree and inspect JAR contents to determine the origin of the class.
 
-Không nên chỉ thêm một JAR khác vào classpath để “thử cho chạy”. Cần loại bỏ dependency trùng hoặc quản lý version sao cho runtime chỉ nạp phiên bản mong muốn.
+Do not simply add another JAR to the classpath to "try making it run." Eliminate the duplicate dependency or manage versions so runtime loads only the intended version.
 
-## 12. Cách tìm classpath thực tế trong Maven và Gradle
+## 12. Finding the actual classpath in Maven and Gradle
 
 ### 12.1. Maven
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
-# Cây dependency
+# Dependency tree
 ./mvnw dependency:tree
 
-# Dependency ở phạm vi runtime
+# Dependencies in runtime scope
 ./mvnw dependency:tree -Dscope=runtime
 
-# Dependency ở phạm vi test
+# Dependencies in test scope
 ./mvnw dependency:tree -Dscope=test
 
-# POM sau khi áp dụng parent, properties và dependency management
+# POM after applying parent, properties, and dependency management
 ./mvnw help:effective-pom
 
-# Tạo classpath dependency cho scope runtime
+# Build dependency classpath for runtime scope
 ./mvnw dependency:build-classpath -Dmdep.includeScope=runtime
 
-# Tạo classpath dependency cho scope test
+# Build dependency classpath for test scope
 ./mvnw dependency:build-classpath -Dmdep.includeScope=test
 ```
 
-Nếu compiler plugin hoặc Surefire có cấu hình đặc biệt, xem log của plugin và effective POM. Dependency report không nhất thiết hiển thị mọi output directory, system property hoặc classloader bổ sung của test runner.
+If the compiler plugin or Surefire has custom configuration, check plugin logs and the effective POM. The dependency report does not necessarily show every output directory, system property, or extra classloader used by the test runner.
 
 ### 12.2. Gradle
 
 ```bash
-# Compile classpath của mã chính
+# Main code compile classpath
 ./gradlew dependencies --configuration compileClasspath
 
-# Runtime classpath của mã chính
+# Main code runtime classpath
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Compile classpath của test
+# Test compile classpath
 ./gradlew dependencies --configuration testCompileClasspath
 
-# Runtime classpath của test
+# Test runtime classpath
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-Xem lý do dependency version được chọn:
+Check why a dependency version was selected:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -777,100 +777,100 @@ Xem lý do dependency version được chọn:
     --configuration runtimeClasspath
 ```
 
-Xem task graph của test:
+View the test task graph:
 
 ```bash
 ./gradlew test --dry-run
 ```
 
-Task graph cho biết công việc dự kiến chạy, còn dependency report cho biết dependency trong configuration. Hai thông tin bổ sung cho nhau.
+The task graph shows what work is planned to run, while the dependency report shows dependencies in a configuration. Both pieces of information complement each other.
 
-## 13. Classpath trong IDE và trên CI
+## 13. Classpath in the IDE and on CI
 
-IDE thường tự đồng bộ Maven/Gradle project rồi tạo module classpath để hỗ trợ autocomplete, compile và chạy test. Tuy nhiên, cấu hình IDE có thể khác build command nếu:
+IDEs usually sync Maven/Gradle projects and build module classpaths to support autocomplete, compilation, and running tests. However, IDE configuration can diverge from the build command if:
 
-- IDE chưa refresh dependency sau khi POM/build script thay đổi;
-- run configuration tự thêm JAR hoặc thư mục ngoài build;
-- IDE dùng test runner riêng;
-- module SDK hoặc language level khác toolchain của build;
-- một file được đánh dấu source/resource root thủ công trong IDE nhưng chưa được khai báo trong build.
+- the IDE has not refreshed dependencies after POM/build script changes;
+- a run configuration manually adds JARs or directories outside the build;
+- the IDE uses its own test runner;
+- the module SDK or language level differs from the build toolchain;
+- a file is manually marked as a source/resource root in the IDE without being declared in the build.
 
-Nếu chạy test được trong IDE nhưng thất bại trên CI, hãy thử cùng wrapper và task mà CI gọi từ terminal. So sánh classpath/configuration thay vì giả định IDE và build tool đang dùng một cấu hình.
+If tests run in the IDE but fail on CI, try running the exact wrapper and task that CI invokes from the terminal. Compare classpaths and configurations rather than assuming the IDE and build tool share one configuration.
 
-CI thường chạy trong workspace sạch, do đó không có JAR được thêm thủ công vào IDE hoặc file cũ trên máy developer. Một build đáng tin cậy phải mô tả dependency và source/resource roots trong cấu hình được quản lý của project.
+CI typically runs in a clean workspace, so there are no JARs manually added to the IDE or stale files from a developer's machine. A reliable build must describe dependencies and source/resource roots in the project's managed configuration.
 
-## 14. Những lỗi cấu hình classpath thường gặp
+## 14. Common classpath configuration mistakes
 
-### 14.1. Đưa JUnit vào compile classpath chính
+### 14.1. Putting JUnit on the main compile classpath
 
-Khai báo JUnit ở Maven scope `compile` hoặc Gradle `implementation` khiến thư viện kiểm thử có thể xuất hiện trong dependency graph của ứng dụng. Điều này làm runtime artifact hoặc consumer nhận dependency không cần thiết.
+Declaring JUnit in Maven `compile` scope or Gradle `implementation` causes the testing library to appear in the application's dependency graph. This passes unnecessary dependencies into the runtime artifact or to consumers.
 
-**Cách xử lý:** dùng Maven `test` hoặc Gradle `testImplementation` cho thư viện test.
+**Fix:** use Maven `test` or Gradle `testImplementation` for test libraries.
 
-### 14.2. Đặt driver runtime vào compile-only
+### 14.2. Placing a runtime driver in compile-only
 
-Nếu ứng dụng cần JDBC driver khi chạy nhưng dependency bị khai báo là `compileOnly` hoặc Maven `provided`, JAR có thể không có trong runtime classpath.
+If the application needs a JDBC driver at runtime but the dependency is declared as `compileOnly` or Maven `provided`, the JAR may be absent from the runtime classpath.
 
-**Cách xử lý:** dùng Maven `runtime` hoặc Gradle `runtimeOnly` nếu mã nguồn không tham chiếu lớp driver; dùng compile+runtime nếu mã nguồn tham chiếu trực tiếp API của driver.
+**Fix:** use Maven `runtime` or Gradle `runtimeOnly` if source code does not reference driver classes; use compile+runtime if source code directly references the driver's API.
 
-### 14.3. Chỉ thêm JAR vào compile classpath
+### 14.3. Adding a JAR only to the compile classpath
 
-Compiler thành công nhưng khi chạy ứng dụng, JVM không tìm thấy lớp thư viện.
+The compiler succeeds, but when running the application, the JVM cannot find the library class.
 
-**Cách xử lý:** kiểm tra runtime classpath hoặc packaging. Đảm bảo dependency cần lúc chạy được đưa vào đúng môi trường hoặc artifact.
+**Fix:** inspect the runtime classpath or packaging. Ensure runtime-needed dependencies are included in the proper environment or artifact.
 
-### 14.4. Thiếu output của main khi compile test
+### 14.4. Missing main output when compiling tests
 
-Test source gọi lớp ứng dụng nhưng test compile classpath không có output mã chính. Điều này thường xảy ra khi tự viết lệnh `javac` hoặc cấu hình source set sai.
+Test sources call application classes, but the test compile classpath lacks the main code output. This commonly happens when writing `javac` commands manually or misconfiguring source sets.
 
-**Cách xử lý:** thêm `target/classes` hoặc `build/classes/java/main` vào classpath test, hoặc để build tool Java Plugin quản lý source set mặc định.
+**Fix:** add `target/classes` or `build/classes/java/main` to the test classpath, or let the build tool's Java Plugin manage default source sets.
 
-### 14.5. Thiếu test engine
+### 14.5. Missing test engine
 
-Test source compile được nhưng runner không thực thi test hoặc báo không tìm thấy engine.
+Test sources compile, but the runner fails to execute tests or reports no engine found.
 
-**Cách xử lý:** kiểm tra test runtime classpath, dependency engine/launcher và phiên bản Maven Surefire/Failsafe hoặc Gradle test configuration.
+**Fix:** inspect the test runtime classpath, engine/launcher dependencies, and Maven Surefire/Failsafe versions or Gradle test configuration.
 
-### 14.6. Dùng classpath của IDE làm cấu hình chính
+### 14.6. Treating the IDE classpath as the primary configuration
 
-Ứng dụng chạy được trên IDE nhưng CI hoặc production thiếu thư viện do IDE đã thêm JAR thủ công.
+The application runs in the IDE, but CI or production lacks libraries because the IDE added JARs manually.
 
-**Cách xử lý:** khai báo dependency trong POM/build script và chạy bằng wrapper trong môi trường sạch.
+**Fix:** declare dependencies in the POM/build script and run via the wrapper in a clean environment.
 
-### 14.7. Nhầm classpath với module path
+### 14.7. Confusing classpath with module path
 
-Đặt module lên classpath có thể làm các quy tắc `requires`, `exports` và encapsulation của JPMS không được áp dụng như mong đợi.
+Putting modules on the classpath can prevent JPMS `requires`, `exports`, and encapsulation rules from being applied as expected.
 
-**Cách xử lý:** xác định project đang chạy theo classpath truyền thống hay module path, kiểm tra `module-info.java` và tham số `--module-path`/`--class-path`.
+**Fix:** determine whether the project runs on the traditional classpath or module path, and inspect `module-info.java` and `--module-path`/`--class-path` flags.
 
-## 15. Quy trình chẩn đoán có hệ thống
+## 15. Systematic diagnostic workflow
 
-Khi gặp lỗi không tìm thấy lớp hoặc method, thực hiện theo thứ tự:
+When encountering a missing class or method error, follow this order:
 
-1. **Xác định giai đoạn:** lỗi xảy ra khi compile main, compile test, chạy test hay chạy ứng dụng?
-2. **Xác định class cần tìm:** lấy tên đầy đủ của class/package từ thông báo lỗi.
-3. **Xác định JAR sở hữu class:** tìm artifact nào chứa lớp đó và version nào có lớp/API mong đợi.
-4. **Xem classpath đúng giai đoạn:** compileClasspath, testCompileClasspath, runtimeClasspath hoặc testRuntimeClasspath.
-5. **Kiểm tra scope/configuration:** dependency có được đưa vào đúng classpath không?
-6. **Kiểm tra dependency bắc cầu:** version nào được chọn, có xung đột hoặc exclusion không?
-7. **Kiểm tra packaging/môi trường:** JAR có được đóng gói hoặc runtime container có cung cấp thư viện không?
-8. **Kiểm tra JPMS nếu có:** module có được resolve, đọc và export package cần thiết không?
-9. **Chạy lại mục tiêu phù hợp:** compile, test hoặc run trong cùng môi trường mà lỗi xuất hiện.
+1. **Identify the stage:** did the error occur during main compile, test compile, test execution, or application execution?
+2. **Identify the target class:** extract the full class/package name from the error message.
+3. **Identify the owning JAR:** find which artifact contains that class and which version has the expected class/API.
+4. **Inspect the stage's classpath:** `compileClasspath`, `testCompileClasspath`, `runtimeClasspath`, or `testRuntimeClasspath`.
+5. **Check scope/configuration:** is the dependency placed on the right classpath?
+6. **Check transitive dependencies:** which version is selected, and are there conflicts or exclusions?
+7. **Check packaging/environment:** is the JAR packaged, or does a runtime container provide the library?
+8. **Check JPMS if applicable:** is the module resolved, read, and exporting the required package?
+9. **Re-run the appropriate target:** compile, test, or run in the exact environment where the error occurs.
 
-Không nên thay đổi nhiều scope cùng lúc. Hãy dùng dependency report để xác định classpath hiện tại, sau đó điều chỉnh cấu hình tối thiểu và quan sát kết quả.
+Do not change multiple scopes at once. Use dependency reports to determine the current classpath, then make minimal configuration adjustments and observe the result.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài 1 — Quan sát bốn classpath Gradle
+### Exercise 1 — Observe the four Gradle classpaths
 
-Tạo một dự án Gradle Java, khai báo:
+Create a Gradle Java project and declare:
 
-- một dependency `implementation`;
-- một dependency `runtimeOnly`;
-- một dependency `testImplementation`;
-- một dependency `testRuntimeOnly` nếu framework test cần tách engine.
+- one `implementation` dependency;
+- one `runtimeOnly` dependency;
+- one `testImplementation` dependency;
+- one `testRuntimeOnly` dependency if the test framework splits out its engine.
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
@@ -879,48 +879,48 @@ Chạy:
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-Ghi lại dependency xuất hiện trong từng configuration và giải thích vì sao.
+Record which dependencies appear in each configuration and explain why.
 
-### Bài 2 — Tạo lỗi compile classpath
+### Exercise 2 — Trigger a compile classpath error
 
-Khai báo một thư viện ở `runtimeOnly`, sau đó viết mã chính import trực tiếp class của thư viện. Chạy `compileJava` và quan sát lỗi. Chuyển dependency sang `implementation`, chạy lại và giải thích sự khác nhau.
+Declare a library under `runtimeOnly`, then write main code that directly imports a class from that library. Run `compileJava` and observe the error. Move the dependency to `implementation`, re-run, and explain the difference.
 
-### Bài 3 — Tạo lỗi runtime classpath
+### Exercise 3 — Trigger a runtime classpath error
 
-Giữ mã nguồn chỉ dùng API chuẩn của JDK, khai báo JDBC driver ở runtime. Build thành công rồi thử chạy mà không có driver trong runtime classpath. Quan sát lỗi kết nối và thêm driver vào đúng runtime classpath.
+Keep source code using only standard JDK APIs, and declare a JDBC driver at runtime. Build successfully, then try running without the driver on the runtime classpath. Observe the connection error and add the driver to the proper runtime classpath.
 
-### Bài 4 — Phân biệt test compile và test runtime
+### Exercise 4 — Distinguish test compile and test runtime
 
-Khai báo JUnit API cho test compile nhưng cố ý bỏ engine/launcher khỏi test runtime. Quan sát test source có thể compile nhưng test runner không thực thi được. Sau đó thêm engine phù hợp và chạy lại.
+Declare the JUnit API for test compile, but intentionally omit the engine/launcher from test runtime. Observe that test sources compile while the test runner cannot execute them. Then add the appropriate engine and re-run.
 
-### Bài 5 — So sánh Maven scope
+### Exercise 5 — Compare Maven scopes
 
-Tạo project Maven với dependency `compile`, `provided`, `runtime` và `test`. Chạy `dependency:tree` với các scope khác nhau và ghi lại khác biệt. Kiểm tra effective POM để xác nhận cấu hình thực tế.
+Create a Maven project with `compile`, `provided`, `runtime`, and `test` dependencies. Run `dependency:tree` with different scopes and record the differences. Inspect the effective POM to confirm the actual configuration.
 
-### Bài 6 — Kiểm tra artifact
+### Exercise 6 — Inspect an artifact
 
-Tạo JAR thường và xem nội dung bằng `jar --list`. Chạy JAR bằng `java -jar` rồi bằng classpath tường minh. Xác định dependency nào đã được nhúng và dependency nào cần cung cấp riêng.
+Create a plain JAR and inspect its contents with `jar --list`. Run the JAR using `java -jar` and then using an explicit classpath. Identify which dependencies are embedded and which must be provided separately.
 
-### Bài 7 — Phân biệt classpath và module path
+### Exercise 7 — Distinguish classpath and module path
 
-Tạo một module nhỏ có `module-info.java`. Thử compile/run bằng `--module-path`, sau đó đặt JAR lên classpath. Quan sát sự khác nhau về module resolution và quyền truy cập package.
+Create a small module with `module-info.java`. Try compiling and running with `--module-path`, then place the JAR on the classpath. Observe the differences in module resolution and package accessibility.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Classpath là gì và nó có thể chứa những loại đường dẫn nào?
-2. Compile classpath khác runtime classpath ở điểm nào?
-3. Vì sao test compile classpath cần output của mã ứng dụng chính?
-4. Test runtime classpath cần những thành phần nào ngoài test class đã biên dịch?
-5. Vì sao JDBC driver có thể chỉ cần ở runtime?
-6. Vì sao JUnit API cần trong test compile nhưng không cần trong runtime production?
-7. Maven scope `provided` ảnh hưởng compile và runtime classpath ra sao?
-8. Gradle `compileClasspath` và `runtimeClasspath` khác nhau như thế nào?
-9. Làm thế nào xem dependency của `testRuntimeClasspath` trong Gradle?
-10. Vì sao compile thành công nhưng ứng dụng vẫn có thể báo `ClassNotFoundException`?
-11. `NoSuchMethodError` thường gợi ý vấn đề gì giữa compile và runtime?
-12. JAR thông thường có tự chứa mọi dependency không?
-13. Vì sao dependency do servlet container cung cấp thường không được đóng gói vào WAR?
-14. Classpath khác module path của JPMS ở điểm nào?
-15. Khi test chạy được trong IDE nhưng thất bại trên CI, nên so sánh những yếu tố nào?
+1. What is the classpath, and what types of paths can it contain?
+2. How does the compile classpath differ from the runtime classpath?
+3. Why does the test compile classpath need the output of main application code?
+4. What components does the test runtime classpath need besides compiled test classes?
+5. Why might a JDBC driver only be needed at runtime?
+6. Why is the JUnit API needed at test compile time but not in production runtime?
+7. How does Maven's `provided` scope affect the compile and runtime classpaths?
+8. How do Gradle's `compileClasspath` and `runtimeClasspath` differ?
+9. How do you view the dependencies of `testRuntimeClasspath` in Gradle?
+10. Why can compilation succeed while the application still throws `ClassNotFoundException`?
+11. What does `NoSuchMethodError` usually suggest between compile time and runtime?
+12. Does a plain JAR automatically contain all of its dependencies?
+13. Why are dependencies provided by a servlet container typically excluded from a WAR?
+14. How does the classpath differ from the JPMS module path?
+15. When tests pass in the IDE but fail on CI, what factors should you compare?
 
-Khi phân biệt được compile classpath, test compile classpath, runtime classpath và test runtime classpath, bạn có thể xác định chính xác thư viện cần xuất hiện ở giai đoạn nào. Đây là cơ sở để khai báo dependency đúng scope, hiểu lỗi class loading, đóng gói artifact phù hợp và giữ hành vi nhất quán giữa IDE, command line, CI và môi trường triển khai.
+Once you can distinguish the compile classpath, test compile classpath, runtime classpath, and test runtime classpath, you can pinpoint exactly which stage requires a library. This is the foundation for declaring dependencies with the right scope, understanding class-loading errors, packaging artifacts appropriately, and keeping behavior consistent across the IDE, command line, CI, and deployment environments.

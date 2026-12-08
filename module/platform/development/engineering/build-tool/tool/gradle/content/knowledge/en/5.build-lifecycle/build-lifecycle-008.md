@@ -1,90 +1,90 @@
-# Theo dấu một lệnh build qua toàn bộ vòng đời Gradle
+# Tracing a Build Command Through the Entire Gradle Lifecycle
 
-## 1. Mục tiêu: hiểu Gradle làm gì từ lúc nhận lệnh đến lúc trả kết quả
+## 1. Objective: understanding what Gradle does from receiving a command to returning a result
 
-Khi chạy `./gradlew build`, màn hình thường hiện hàng loạt task như `compileJava`, `test` và `jar`. Nhưng các task đó chỉ là **phần dễ quan sát nhất**. Trước khi thực thi một task, Gradle đã xác định build nào đang được chạy, các project nào tham gia, plugin và cấu hình của chúng, task nào thuộc yêu cầu của người dùng và những quan hệ thứ tự cần tuân theo.
+When running `./gradlew build`, the screen typically displays a series of tasks like `compileJava`, `test`, and `jar`. Yet those tasks are only the **most visible part**. Before executing a single task, Gradle determines which build is running, which projects participate, their plugins and configuration, which tasks match the user's request, and which ordering constraints must be respected.
 
-Một cách theo dấu lệnh build có ích là đặt sáu câu hỏi theo thứ tự:
+A useful way to trace a build command is to ask six questions in order:
 
-1. **Lệnh nào khởi động Gradle?** Dùng Wrapper hay Gradle được cài trên máy? Yêu cầu task và tham số là gì?
-2. **Gradle đang làm việc với build/project nào?** File `settings.gradle` nói gì về tên và thành phần build?
-3. **Build được cấu hình thế nào?** File `build.gradle` và plugin tạo/cấu hình những task, dependency và thuộc tính gì?
-4. **Task nào được chọn?** Yêu cầu trực tiếp là gì và các task phụ thuộc nào được thêm vào kế hoạch?
-5. **Task đã làm gì?** Task action có chạy không, hay Gradle bỏ qua vì không có nguồn/đã cập nhật/khôi phục từ cache?
-6. **Kết quả ở đâu và có thành công không?** File đầu ra, báo cáo, exit code và nguyên nhân lỗi nằm ở giai đoạn nào?
+1. **Which command starts Gradle?** Using the Wrapper or a locally installed Gradle? What are the requested tasks and flags?
+2. **Which build/projects is Gradle working on?** What does `settings.gradle` say about the build's name and structure?
+3. **How is the build configured?** Which tasks, dependencies, and properties do `build.gradle` and plugins create/configure?
+4. **Which tasks are selected?** What was requested directly and which dependency tasks were added to the plan?
+5. **What did the tasks do?** Did task actions execute, or did Gradle skip them due to no sources / up-to-date / restored from cache?
+6. **Where are the results and did it succeed?** Output files, reports, exit code, and which phase caused any failure?
 
-Bài học sẽ đi qua đúng luồng này với một ví dụ **có thể chạy**, rồi đối chiếu với `build` của dự án Java thực tế.
+This lesson walks through that exact flow with a **runnable** example, then compares it with `build` on a realistic Java project.
 
-## 2. Ba giai đoạn và một bước chuẩn bị trước chúng
+## 2. Three phases and a preparation step before them
 
-Mô hình vòng đời cơ bản của Gradle là:
+Gradle's basic lifecycle model is:
 
 ```text
-Người dùng: ./gradlew build
+User: ./gradlew build
               |
               v
-[Chuẩn bị môi trường] Wrapper / Gradle / JVM / tham số
+[Environment Prep] Wrapper / Gradle / JVM / arguments
               |
               v
-[1. INITIALIZATION] Xác định build, đọc settings, xác định các project
+[1. INITIALIZATION] Identify build, read settings, determine projects
               |
               v
-[2. CONFIGURATION] Đánh giá cấu hình cần thiết, áp dụng plugin,
-                   đăng ký/cấu hình task và quan hệ
+[2. CONFIGURATION] Evaluate required config, apply plugins,
+                   register/configure tasks and relationships
               |
               v
-[CHỌN TASK / TASK GRAPH] Xác định tập task cho yêu cầu hiện tại
+[TASK SELECTION / TASK GRAPH] Determine task set for current request
               |
               v
-[3. EXECUTION] Lập lịch và xử lý task theo quan hệ phụ thuộc
+[3. EXECUTION] Schedule and process tasks by dependency relationships
               |
               v
-[RESULT] BUILD SUCCESSFUL / BUILD FAILED; output, báo cáo
+[RESULT] BUILD SUCCESSFUL / BUILD FAILED; outputs, reports
 ```
 
-**Initialization (khởi tạo):** Gradle xác định build và các project tham gia. File `settings.gradle` (hoặc `settings.gradle.kts`) thường thiết lập `rootProject.name`, `include` các project con, cấu hình quản lý plugin và kho phụ thuộc ở mức settings nếu có.
+**Initialization:** Gradle identifies the build and participating projects. The `settings.gradle` (or `settings.gradle.kts`) file typically sets `rootProject.name`, `include`s child projects, and configures plugin management and settings-level dependency repositories if applicable.
 
-**Configuration (cấu hình):** Gradle xây dựng mô hình project và task từ build script, plugin và các cấu hình liên quan. Trong `build.gradle`, việc gọi `tasks.register` khai báo task; khối `dependencies` mô tả thư viện; `tasks.named(...)` cấu hình task đã tồn tại. Các hành động trong `doLast`/**`@TaskAction`** chưa phải chạy chỉ vì chúng được định nghĩa.
+**Configuration:** Gradle constructs the project and task model from build scripts, plugins, and related configuration. In `build.gradle`, calling `tasks.register` declares tasks; the `dependencies` block describes libraries; `tasks.named(...)` configures existing tasks. Actions inside `doLast`/**`@TaskAction`** do not run merely because they are defined.
 
-**Execution (thực thi):** Gradle thực hiện kế hoạch task theo các quan hệ phụ thuộc và thứ tự. Mỗi task có thể thực sự chạy action hoặc được đánh dấu bằng một trạng thái cho thấy action không cần/chưa thể chạy.
+**Execution:** Gradle executes the task plan according to dependencies and ordering relationships. Each task may actually run its actions or be marked with a status indicating actions did not need to or could not run.
 
-**Task graph** không phải một “giai đoạn thứ tư” độc lập trong mô hình ba giai đoạn truyền thống. Nó là kết quả của việc chọn task và xác định quan hệ thực thi trên cơ sở mô hình đã cấu hình. Để học dễ hơn, sơ đồ tách nó thành một chặng quan sát giữa configuration và execution.
+The **task graph** is not an independent "fourth phase" in the traditional three-phase model. It is the outcome of task selection and resolving execution relationships based on the configured model. To make learning easier, the diagram separates it as an observation checkpoint between configuration and execution.
 
-Điều cần giữ trong đầu: **đọc build script không đồng nghĩa chạy lần lượt các task đã được viết trong script**.
+Keep in mind: **reading a build script does not mean executing the tasks written in the script sequentially**.
 
-## 3. Bắt đầu từ lệnh: Wrapper, project hiện tại và tên task
+## 3. Starting from the command: Wrapper, current project, and task names
 
-Trong thư mục có file Wrapper của dự án, trên Linux/macOS chạy:
+In a directory containing the project's Wrapper files, on Linux/macOS run:
 
 ```bash
 ./gradlew build
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat build
 ```
 
-`gradlew` và `gradlew.bat` là các script của **Gradle Wrapper**. Chúng dùng cấu hình ở `gradle/wrapper/gradle-wrapper.properties` để xác định bản Gradle dự án yêu cầu; nếu bản đó chưa có, Wrapper có thể tải về. Vì vậy Wrapper giúp các máy trong nhóm nhất quán hơn việc gọi một bản `gradle` cài riêng, nhưng vẫn cần JVM và các điều kiện mạng/phụ thuộc phù hợp.
+`gradlew` and `gradlew.bat` are the **Gradle Wrapper** scripts. They use the configuration in `gradle/wrapper/gradle-wrapper.properties` to determine the Gradle version the project requires; if that version is missing, the Wrapper can download it. Thus, the Wrapper keeps machines across a team more consistent than invoking a separate globally installed `gradle`, though it still requires a JVM and suitable network/dependency conditions.
 
-Trước khi đọc `settings.gradle`, quá trình khởi động còn xác định những tùy chọn dòng lệnh: tên task được yêu cầu, mức log, chế độ offline, cấu hình cache, v.v. **Wrapper không phải một task của Java plugin**; nó là cách khởi động công cụ.
+Before reading `settings.gradle`, startup also parses command-line options: requested task names, log level, offline mode, cache settings, etc. **The Wrapper is not a task of the Java plugin**; it is how the tool is launched.
 
-Ba lệnh sau có ý nghĩa khác nhau:
+These three commands have different meanings:
 
-| Lệnh | Yêu cầu |
+| Command | Request |
 | --- | --- |
-| `./gradlew help` | Chạy task trợ giúp, thường không cần biên dịch mã |
-| `./gradlew test` | Chọn task `test` của project phù hợp cùng các task nó phụ thuộc |
-| `./gradlew build` | Chọn vòng build do plugin và cấu hình của project định nghĩa |
+| `./gradlew help` | Runs the help task, typically without compiling code |
+| `./gradlew test` | Selects the `test` task of the applicable project along with its dependent tasks |
+| `./gradlew build` | Selects the build lifecycle cycle defined by the project's plugins and configuration |
 
-Trong build nhiều project, `./gradlew :app:build` chỉ rõ task `build` của project `app`. Dấu `:` đầu tiên là đường dẫn từ root project; nó không phải tên thư mục nguồn `src`.
+In a multi-project build, `./gradlew :app:build` explicitly targets task `build` of project `app`. The leading `:` represents the path from the root project; it is not the `src` source directory name.
 
-Lưu ý môi trường: Wrapper, Gradle Daemon và việc tải dependency có thể sinh log trước/sau các dấu vết của build script. Vì vậy để theo dấu chính xác, ta sẽ chủ động in **nhãn giai đoạn** từ file cấu hình và **nhãn hành động** từ task.
+Environment note: the Wrapper, Gradle Daemon, and dependency downloads may produce logs before or after traces from build scripts. Therefore, to trace accurately, we will explicitly print **phase labels** from configuration files and **action labels** from tasks.
 
-## 4. Một dự án thực hành tối thiểu với đầu ra có thể dự đoán
+## 4. A minimal practice project with predictable output
 
-Tạo thư mục `lifecycle-trace` và hai file:
+Create a `lifecycle-trace` directory and two files:
 
 ```text
 lifecycle-trace/
@@ -92,14 +92,14 @@ lifecycle-trace/
 └── build.gradle
 ```
 
-**File `settings.gradle` (Groovy DSL):**
+**`settings.gradle` (Groovy DSL):**
 
 ```groovy
 println '[INIT] settings.gradle được đánh giá'
 rootProject.name = 'lifecycle-trace'
 ```
 
-**File `build.gradle`:**
+**`build.gradle`:**
 
 ```groovy
 plugins {
@@ -128,29 +128,29 @@ tasks.register('makeReport') {
 }
 ```
 
-Plugin `base` cung cấp các task vòng đời cơ bản; bản thân hai task `prepareData` và `makeReport` do ta tự đăng ký. Chúng không cần mã Java và không dùng thư viện ngoài nên ví dụ tập trung hoàn toàn vào thứ tự xử lý.
+The `base` plugin provides basic lifecycle tasks; the two tasks `prepareData` and `makeReport` are registered by us. They require no Java code and use no external libraries, keeping the example focused entirely on processing order.
 
-Nếu dự án **đã có Wrapper** do công cụ/IDE tạo, dùng Wrapper hiện có. Với một thư mục mới chỉ có hai file trên, cần cài sẵn một bản Gradle tương thích để tạo Wrapper một lần:
+If the project **already has a Wrapper** created by a tool/IDE, use the existing Wrapper. For a brand-new directory with only the two files above, a compatible Gradle installation is needed to generate the Wrapper once:
 
 ```bash
 gradle wrapper
 ```
 
-Lệnh này tạo các file `gradlew`, `gradlew.bat` và `gradle/wrapper/...`. Lệnh tạo Wrapper cũng là một lần chạy Gradle, nên các dòng `[INIT]`/`[CONFIG]` có thể xuất hiện khi thiết lập.
+This command creates `gradlew`, `gradlew.bat`, and `gradle/wrapper/...`. Generating the Wrapper is also a Gradle invocation, so `[INIT]`/`[CONFIG]` lines may appear during setup.
 
-Bây giờ chạy trên Linux/macOS:
+Now run on Linux/macOS:
 
 ```bash
 ./gradlew --no-configuration-cache --console=plain -q makeReport
 ```
 
-Hoặc Windows PowerShell:
+Or Windows PowerShell:
 
 ```powershell
 .\gradlew.bat --no-configuration-cache --console=plain -q makeReport
 ```
 
-Các **dòng do chính ví dụ in ra**, theo thứ tự, là:
+The **lines printed by the example itself**, in order, are:
 
 ```text
 [INIT] settings.gradle được đánh giá
@@ -159,47 +159,47 @@ Các **dòng do chính ví dụ in ra**, theo thứ tự, là:
 [EXEC] makeReport
 ```
 
-Ở đây `-q` giảm log của Gradle và `--console=plain` giúp log ít phụ thuộc giao diện terminal. `--no-configuration-cache` giúp dễ lặp lại thí nghiệm ngay cả khi cấu hình máy/dự án bật configuration cache. Có thể có thông báo môi trường ngoài bốn dòng được minh họa, nhưng **thứ tự của bốn nhãn trong ví dụ** là cơ sở để kiểm tra tư duy.
+Here `-q` reduces Gradle logs and `--console=plain` makes logs less dependent on terminal UI. `--no-configuration-cache` makes the experiment easy to repeat even if the machine/project configuration enables configuration cache. Environment notices may appear alongside the four illustrated lines, yet **the order of the four labels in the example** is the basis for checking your mental model.
 
-Hãy đọc kết quả theo đúng chiều thời gian:
+Read the result along the timeline:
 
-1. `[INIT]` xuất hiện khi Gradle đánh giá settings và xác định root project.
-2. `[CONFIG]` xuất hiện trong lúc cấu hình build, chưa thực thi hai hành động `doLast`.
-3. `[EXEC] prepareData` xuất hiện trước vì `makeReport` có `dependsOn`.
-4. `[EXEC] makeReport` xuất hiện sau khi bước chuẩn bị hoàn tất.
+1. `[INIT]` appears when Gradle evaluates settings and identifies the root project.
+2. `[CONFIG]` appears while configuring the build, before executing either `doLast` action.
+3. `[EXEC] prepareData` appears first because `makeReport` has `dependsOn`.
+4. `[EXEC] makeReport` appears after the preparation step completes.
 
-Không có quy tắc “task được viết trước thì chạy trước” trong ví dụ. Thứ tự hành động đến từ **quan hệ phụ thuộc**, không phải vị trí của hai khối `tasks.register` trong file.
+There is no rule saying "tasks written earlier run earlier" in the example. Action order comes from **dependency relationships**, not the position of the two `tasks.register` blocks in the file.
 
-## 5. Theo dõi initialization: Gradle quyết định build nào đang chạy
+## 5. Tracing initialization: Gradle determines which build is running
 
-Trong ví dụ, dòng:
+In the example, the line:
 
 ```groovy
 rootProject.name = 'lifecycle-trace'
 ```
 
-đặt tên root project. Ở dự án nhiều project, file settings có thể khai báo:
+sets the root project name. In a multi-project build, the settings file can declare:
 
 ```groovy
 rootProject.name = 'shop'
 include 'api', 'service'
 ```
 
-Khi đó Gradle biết có root project `:` và các project con như `:api`, `:service`. Mỗi project có thể áp dụng plugin riêng và có task riêng. Khái niệm **build** (nhóm project do settings điều phối) rộng hơn một **task**, và một project cũng không đồng nghĩa một source set Java.
+Gradle then knows there is a root project `:` and child projects like `:api` and `:service`. Each project can apply its own plugins and have its own tasks. The concept of a **build** (a group of projects coordinated by settings) is broader than a **task**, and a project is also not synonymous with a Java source set.
 
-Dấu hiệu thường gặp của lỗi trong initialization:
+Common symptoms of errors during initialization:
 
-- File settings sai cú pháp hoặc cấu hình plugin management không hợp lệ.
-- Tên/path project con được khai báo nhưng cấu hình thư mục không phù hợp.
-- Không thể khởi tạo môi trường Gradle hoặc giải quyết phần cấu hình ở giai đoạn settings.
+- Syntax errors in the settings file or invalid plugin management configuration.
+- Declared child project names/paths with mismatched directory configuration.
+- Failure to initialize the Gradle environment or resolve configuration during the settings phase.
 
-Ở giai đoạn này, không thể kết luận lỗi do `compileJava` hay `test` vì chúng chưa thực thi. Đọc **đầu tiên là thông báo Gradle nêu file và dòng lỗi**; nếu đó là `settings.gradle`, điểm bắt đầu điều tra thường nằm ở initialization.
+At this stage, you cannot blame `compileJava` or `test` because they have not run yet. Read **first the message where Gradle states the error file and line**; if it points to `settings.gradle`, the starting point for investigation usually lies in initialization.
 
-**Không nên đồng nhất** mọi dòng log xuất hiện trước task đầu tiên với initialization: một phần có thể thuộc khởi động Daemon, tải Gradle, kiểm tra JVM hoặc configuration.
+**Do not equate** every log line appearing before the first task with initialization: part of it may belong to starting the Daemon, downloading Gradle, checking the JVM, or configuration.
 
-## 6. Theo dõi configuration: đăng ký task khác với chạy task
+## 6. Tracing configuration: registering tasks differs from running tasks
 
-Trong `build.gradle` mẫu, lệnh:
+In the sample `build.gradle`, the statement:
 
 ```groovy
 tasks.register('prepareData') {
@@ -209,75 +209,75 @@ tasks.register('prepareData') {
 }
 ```
 
-có hai lớp ý nghĩa:
+carries two layers of meaning:
 
-- `tasks.register('prepareData')` đăng ký một task theo cơ chế cấu hình theo nhu cầu (**configuration avoidance**). Gradle có thể trì hoãn việc hiện thực hóa/cấu hình chi tiết task cho đến khi cần.
-- `doLast { ... }` khai báo hành động sẽ được gọi **khi task thực thi**. Nó không chạy trong lúc Gradle đánh giá script ở mức cao nhất.
+- `tasks.register('prepareData')` registers a task using demand-driven configuration (**configuration avoidance**). Gradle can defer realizing/detailed configuration of the task until needed.
+- `doLast { ... }` declares the action to be invoked **when the task executes**. It does not run when Gradle evaluates the script at the top level.
 
-Ngược lại, dòng:
+By contrast, the line:
 
 ```groovy
 println '[CONFIG] build.gradle được đánh giá'
 ```
 
-nằm ở cấp cao nhất của script và vì thế được thực hiện khi Gradle đánh giá script trong configuration. Đó là lý do ngay cả lệnh chỉ xem trợ giúp cũng có thể in dấu `[CONFIG]`.
+sits at the top level of the script and therefore executes when Gradle evaluates the script during configuration. That is why even a command merely viewing help can print `[CONFIG]`.
 
-Thử chạy:
+Try running:
 
 ```bash
 ./gradlew --no-configuration-cache --console=plain -q help
 ```
 
-Thông thường bạn vẫn thấy `[INIT]` và `[CONFIG]` của ví dụ, nhưng không thấy `[EXEC] prepareData` hoặc `[EXEC] makeReport` vì không yêu cầu hai task đó. Gradle vẫn cần mô hình cấu hình phù hợp để chọn/xử lý mục tiêu `help`.
+Normally you still see the example's `[INIT]` and `[CONFIG]`, but not `[EXEC] prepareData` or `[EXEC] makeReport` because those two tasks were not requested. Gradle still needs the appropriate configuration model to select/handle the `help` target.
 
-**Bài học thiết kế:** Không đặt thao tác ghi file, gọi dịch vụ, chạy lệnh hệ thống hoặc thay đổi dữ liệu thật ở cấp cao nhất của `build.gradle` chỉ để “làm cho build hoạt động”. Các tác dụng phụ như vậy có thể xảy ra ngay khi người dùng chạy `help` hoặc lệnh chỉ cần kiểm tra cấu hình. Hãy đưa chúng vào task phù hợp và khai báo đầu vào/đầu ra khi có thể.
+**Design lesson:** Do not put file writes, service calls, system commands, or real data mutations at the top level of `build.gradle` just to "make the build work". Such side effects can happen even when users run `help` or commands merely inspecting configuration. Move them into appropriate tasks and declare inputs/outputs whenever possible.
 
-Khi cần cấu hình task chuẩn do plugin cung cấp, ưu tiên API như `tasks.named('test', Test) { ... }`. Khi tạo task mới, ưu tiên `tasks.register`. Cách làm này phù hợp với cơ chế cấu hình theo nhu cầu; dùng API cấu hình háo hức không cần thiết có thể làm build lớn chậm.
+When configuring standard tasks provided by plugins, prefer APIs like `tasks.named('test', Test) { ... }`. When creating new tasks, prefer `tasks.register`. This aligns with configuration avoidance; using eager configuration APIs unnecessarily can slow down large builds.
 
-## 7. Từ yêu cầu `makeReport` đến task graph
+## 7. From the `makeReport` request to the task graph
 
-Người dùng chỉ yêu cầu `makeReport`. Vì task này khai báo:
+The user only requested `makeReport`. Because this task declares:
 
 ```groovy
 dependsOn(tasks.named('prepareData'))
 ```
 
-Gradle đưa task phụ thuộc vào kế hoạch. Hình dung:
+Gradle pulls the prerequisite task into the plan. Visualization:
 
 ```text
-Yêu cầu trực tiếp: makeReport
+Direct request: makeReport
           |
           v
 Task graph:
 :prepareData ---> :makeReport
-                 (phải đi sau prepareData)
+                 (must follow prepareData)
 ```
 
-Những điều cần phân biệt:
+Distinctions to keep clear:
 
-| Quan hệ trong Gradle | Có tác dụng gì? | Tự đưa task còn lại vào kế hoạch? |
+| Relationship in Gradle | Effect | Automatically adds the other task to the plan? |
 | --- | --- | --- |
-| `dependsOn(x)` | Task đang xét phụ thuộc việc xử lý `x` trước | Có |
-| `mustRunAfter(x)` | Nếu cả hai được chọn, task đang xét phải chạy sau `x` | Không |
-| `shouldRunAfter(x)` | Ưu tiên thứ tự nếu việc lập lịch cho phép | Không |
-| `finalizedBy(x)` | Đăng ký task kết thúc/dọn dẹp sau task được chỉ định | Có, theo cơ chế finalizer |
-| `onlyIf { ... }` | Điều kiện để chạy action của task | Không tạo quan hệ phụ thuộc |
+| `dependsOn(x)` | The task under consideration depends on processing `x` first | Yes |
+| `mustRunAfter(x)` | If both are selected, the task under consideration must run after `x` | No |
+| `shouldRunAfter(x)` | Ordering preference if scheduling permits | No |
+| `finalizedBy(x)` | Registers a trailing/cleanup task after the specified task | Yes, via the finalizer mechanism |
+| `onlyIf { ... }` | Condition for running the task's actions | Does not create a dependency relationship |
 
-**`dependsOn` biểu diễn sự cần thiết, không tự truyền dữ liệu.** Nếu một task sinh file cho task khác, task tiêu thụ còn cần khai báo đúng file đầu vào, hoặc kết nối qua provider/output của task sinh để Gradle hiểu luồng dữ liệu và kiểm tra đầu vào/đầu ra chính xác.
+**`dependsOn` expresses necessity, not automatic data passing.** If one task generates files for another task, the consuming task must also declare proper input files, or wire through the producer task's provider/output so Gradle understands data flow and checks inputs/outputs accurately.
 
-Hai task không có ràng buộc phụ thuộc/thứ tự có thể được xử lý theo thứ tự khác, nhất là khi cấu hình build cho phép chạy song song. Đừng dựa vào thứ tự xuất hiện trong file hoặc thứ tự một lần chạy tình cờ.
+Two tasks without dependency/ordering constraints may be processed in any order, especially when build configuration allows parallel execution. Do not rely on file appearance order or an accidental order from one run.
 
-Một task graph hợp lệ phải tránh vòng phụ thuộc. Nếu A cần B, B cần C, nhưng C lại cần A, Gradle không thể lập một thứ tự hợp lệ và sẽ báo lỗi thay vì thực thi chu trình đó.
+A valid task graph must avoid dependency cycles. If A needs B, B needs C, and C needs A, Gradle cannot establish a valid order and will report an error rather than executing the cycle.
 
-## 8. Quan sát task graph mà chưa chạy hành động với `--dry-run`
+## 8. Observing the task graph without running actions via `--dry-run`
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew --no-configuration-cache --console=plain makeReport --dry-run
 ```
 
-Thông thường các dòng đáng quan sát gồm:
+Typically the observable lines include:
 
 ```text
 [INIT] settings.gradle được đánh giá
@@ -286,52 +286,52 @@ Thông thường các dòng đáng quan sát gồm:
 :makeReport SKIPPED
 ```
 
-Hai dòng task có thể xuất hiện kèm log xây dựng khác. Điều quan trọng là **không có** `[EXEC] prepareData` hoặc `[EXEC] makeReport`. Với `--dry-run`, Gradle lập kế hoạch và hiển thị task nhưng **không chạy action của task**.
+The two task lines may appear alongside other build logs. Crucially, there is **no** `[EXEC] prepareData` or `[EXEC] makeReport`. With `--dry-run`, Gradle builds the plan and displays tasks yet **does not run task actions**.
 
-Ở đây, chữ `SKIPPED` là hậu quả của **chế độ dry-run**. Nó không chứng minh task đã cập nhật, thiếu đầu vào hay có điều kiện `onlyIf` trả về `false`. Muốn chẩn đoán tại sao một task được bỏ qua trong lần chạy thật, cần bỏ `--dry-run` và xem kết quả thực tế.
+Here, `SKIPPED` is a consequence of **dry-run mode**. It does not prove the task is up-to-date, lacks inputs, or has an `onlyIf` condition returning `false`. To diagnose why a task was skipped in a real run, remove `--dry-run` and inspect the actual outcome.
 
-So sánh ba thử nghiệm:
+Compare three experiments:
 
-| Lệnh | Có đánh giá settings/build script theo chế độ mẫu? | Có chạy action hai task tự tạo? |
+| Command | Evaluates settings/build script in sample mode? | Runs actions of the two custom tasks? |
 | --- | --- | --- |
-| `./gradlew -q help --no-configuration-cache` | Có | Không |
-| `./gradlew makeReport --dry-run --no-configuration-cache` | Có | Không |
-| `./gradlew -q makeReport --no-configuration-cache` | Có | Có, lần lượt theo phụ thuộc |
+| `./gradlew -q help --no-configuration-cache` | Yes | No |
+| `./gradlew makeReport --dry-run --no-configuration-cache` | Yes | No |
+| `./gradlew -q makeReport --no-configuration-cache` | Yes | Yes, sequentially per dependency |
 
-Để không bị ảnh hưởng bởi cache cấu hình, các lệnh trong bảng cố ý tắt configuration cache. Đầu ra hành động trong ví dụ có thể lặp lại vì hai task `doLast` chỉ in thông báo và **không khai báo đầu ra**, nên không có output để Gradle kết luận là up-to-date theo cơ chế kiểm tra đầu vào/đầu ra thông thường.
+To avoid interference from configuration caching, the commands in the table intentionally disable configuration cache. The action outputs in the example can repeat because the two `doLast` tasks only print messages and **declare no outputs**, so there are no outputs for Gradle to judge up-to-date under normal input/output checks.
 
-## 9. Theo dõi execution: task action, trạng thái và nơi tìm output
+## 9. Tracing execution: task actions, statuses, and where outputs live
 
-Khi Gradle đã có kế hoạch, nó xử lý những task được chọn theo ràng buộc. Tuy nhiên, “task có mặt trong graph” và “task thực sự chạy action” không hoàn toàn giống nhau.
+Once Gradle has a plan, it processes selected tasks according to constraints. However, "task present in the graph" and "task actually runs its action" are not identical.
 
-Các trạng thái thường gặp:
+Common statuses:
 
-| Trạng thái hiển thị | Ý nghĩa thường gặp |
+| Displayed status | Typical meaning |
 | --- | --- |
-| Không có nhãn bỏ qua đặc biệt và task chạy action | Gradle đã thực hiện công việc của task |
-| `UP-TO-DATE` | Gradle xác định output hiện tại phù hợp với trạng thái đầu vào/đầu ra theo thông tin task đã khai báo |
-| `FROM-CACHE` | Gradle khôi phục output từ build cache cho task có thể cache theo điều kiện phù hợp |
-| `NO-SOURCE` | Task không có nguồn tương ứng để xử lý |
-| `SKIPPED` | Task bị bỏ qua vì một điều kiện/cơ chế tương ứng; với `--dry-run`, mọi action dự kiến đều bị bỏ qua |
-| `FAILED` | Task hoặc bước xử lý thất bại |
+| No special skip label and task runs action | Gradle performed the task's work |
+| `UP-TO-DATE` | Gradle determined current outputs match input/output state per declared task info |
+| `FROM-CACHE` | Gradle restored outputs from the build cache for a cacheable task meeting conditions |
+| `NO-SOURCE` | Task has no matching sources to process |
+| `SKIPPED` | Task was skipped due to a condition/mechanism; with `--dry-run`, all planned actions are skipped |
+| `FAILED` | Task or processing step failed |
 
-Các trạng thái cụ thể tùy task, plugin và cấu hình. Một task không có nguồn Java có thể báo `NO-SOURCE` ở `compileJava`, trong khi task khác vẫn có thể thành công. `UP-TO-DATE` không có nghĩa Gradle đã bỏ qua toàn bộ build; task vẫn thuộc kế hoạch nhưng không cần thực hiện action tốn kém.
+Specific statuses depend on the task, plugin, and configuration. A task with no Java sources can report `NO-SOURCE` on `compileJava`, while other tasks can still succeed. `UP-TO-DATE` does not mean Gradle skipped the entire build; the task was still in the plan but did not need to perform expensive actions.
 
-**Một số cơ chế dễ nhầm:**
+**Some easily confused mechanisms:**
 
-- **Up-to-date check:** Dựa trên dữ liệu đầu vào/đầu ra được khai báo và trạng thái đã ghi nhận để quyết định task có cần chạy lại.
-- **Build cache:** Lưu/khôi phục output của task có thể cache. Chỉ khai báo output không đảm bảo task tự động cache được.
-- **Configuration cache:** Lưu kết quả cấu hình để lần chạy sau có thể tái sử dụng cấu hình và kế hoạch task, giảm việc đánh giá script. Khi cache trúng, dấu `[INIT]`/`[CONFIG]` dùng trong ví dụ có thể không xuất hiện như ở lần chạy mới.
-- **Gradle Daemon:** Tiến trình Gradle sống lâu hơn một lệnh, giúp giảm chi phí khởi động. Nó không làm cho tất cả task của lệnh sau được coi là đã chạy.
+- **Up-to-date check:** Relies on declared input/output data and recorded state to decide whether a task needs to re-run.
+- **Build cache:** Stores/restores outputs of cacheable tasks. Simply declaring outputs does not guarantee a task is automatically cacheable.
+- **Configuration cache:** Stores configuration results so subsequent runs can reuse configuration and the task plan, reducing script evaluation. On a cache hit, `[INIT]`/`[CONFIG]` markers used in the example may not appear as in a cold run.
+- **Gradle Daemon:** A Gradle process outliving a single command to reduce startup overhead. It does not make all tasks of a subsequent command count as already run.
 
-Vì configuration cache có thể bỏ qua việc đánh giá lại script, khi mục tiêu là **học trình tự giai đoạn**, dùng `--no-configuration-cache` như trong ví dụ. Khi mục tiêu là **đo hiệu năng thực tế**, hãy đo với cấu hình cache của dự án chứ không mặc nhiên tắt mọi tính năng tối ưu.
+Because configuration cache can skip re-evaluating scripts, when the goal is **learning the phase sequence**, use `--no-configuration-cache` as in the example. When the goal is **measuring real performance**, measure with your project's cache configuration rather than disabling all optimizations by default.
 
-## 10. Đi theo lệnh `build` thực tế của Java plugin
+## 10. Following the real `build` command of the Java plugin
 
-Ví dụ nhỏ ở trên có `makeReport` và `prepareData` để dễ thấy thứ tự. Với một project áp dụng Java plugin:
+The small example above had `makeReport` and `prepareData` to make order easy to see. For a project applying the Java plugin:
 
 ```groovy
-// build.gradle - một ví dụ riêng, tối giản cho project Java
+// build.gradle - a separate, minimal example for a Java project
 plugins {
     id 'java'
 }
@@ -347,7 +347,7 @@ repositories {
 }
 ```
 
-Một file Java chạy được dưới `src/main/java/demo/Hello.java`:
+A runnable Java file under `src/main/java/demo/Hello.java`:
 
 ```java
 package demo;
@@ -362,15 +362,15 @@ public final class Hello {
 }
 ```
 
-Trong project Java mới với `settings.gradle` đặt tên root project, dùng một JDK 17 phù hợp và Wrapper tương thích, chạy:
+In a new Java project with `settings.gradle` naming the root project, using a suitable JDK 17 and compatible Wrapper, run:
 
 ```bash
 ./gradlew --no-configuration-cache --console=plain build --dry-run
 ```
 
-Các task **thường có thể xuất hiện** theo cấu hình mặc định của Java plugin gồm `compileJava`, `processResources`, `classes`, `jar`, `assemble`, `compileTestJava`, `processTestResources`, `testClasses`, `test`, `check` và `build`. Không nên coi thứ tự hiển thị là cố định cho mọi dự án: thêm plugin, dependency, task mới, source set mới hoặc thay đổi cấu hình có thể đổi graph.
+Tasks that **typically may appear** under the Java plugin's default configuration include `compileJava`, `processResources`, `classes`, `jar`, `assemble`, `compileTestJava`, `processTestResources`, `testClasses`, `test`, `check`, and `build`. Do not treat the displayed order as fixed across all projects: adding plugins, dependencies, new tasks, new source sets, or configuration changes can alter the graph.
 
-Mô hình trách nhiệm:
+Responsibility model:
 
 ```text
                              :build
@@ -386,27 +386,27 @@ Mô hình trách nhiệm:
                 processResources  processTestResources
 ```
 
-Đồ thị trên là **sơ đồ giản lược** giúp đọc vai trò task. Một số quan hệ là do output/classpath gắn kết, một số task có thể là `NO-SOURCE` khi không có Java test hoặc resource, và còn có các phụ thuộc khác không thể hiện trong sơ đồ.
+The graph above is a **simplified diagram** to help read task roles. Some relationships come from output/classpath wiring, some tasks may be `NO-SOURCE` when there are no Java tests or resources, and there are additional dependencies not shown in the diagram.
 
-Với file `Hello.java` của ví dụ, `compileJava` tạo bytecode tương ứng trong `build/classes/java/main` và `jar` thường tạo JAR dưới `build/libs`. Không có lớp test thì `compileTestJava` hoặc `test` có thể không có nguồn để xử lý; điều đó không phải là lỗi. Để chạy chương trình bằng `java -cp` hoặc qua plugin `application` cần cấu hình chạy phù hợp; task `build` của Java plugin chủ yếu làm các việc kiểm tra và đóng gói, không mặc định gọi `main` của `Hello`.
+With the example's `Hello.java`, `compileJava` produces corresponding bytecode under `build/classes/java/main` and `jar` typically creates the JAR under `build/libs`. Without test classes, `compileTestJava` or `test` may have no sources to process; that is not an error. To run the program via `java -cp` or through the `application` plugin requires appropriate execution configuration; the Java plugin's `build` task primarily performs verification and packaging, and does not invoke `Hello`'s `main` by default.
 
-Nếu muốn xem rõ task thực sự làm gì:
+To see clearly what tasks actually do:
 
 ```bash
 ./gradlew --no-configuration-cache --console=plain --info build
 ```
 
-Log `--info` có thể cung cấp lý do task được chạy/bỏ qua, thông tin xử lý nguồn, dependency và đường dẫn. Đây là quan sát có ích hơn việc khẳng định rằng tất cả task đều chạy action ở mỗi lần `build`.
+The `--info` log can provide reasons tasks were executed/skipped, source processing details, dependencies, and paths. This is a more useful observation than asserting that every task runs its action on every `build`.
 
-## 11. Cách đọc log đúng trình tự
+## 11. How to read logs in the right order
 
-Khi cần điều tra một build có nhiều task, nên thực hiện lần lượt:
+When investigating a build with many tasks, proceed step by step:
 
-**Bước 1 — ghi rõ chính xác lệnh và project.** Kiểm tra đang ở đúng thư mục build, dùng Wrapper nào, yêu cầu `build` hay `:service:build`, có thêm `--offline`, `--parallel` hoặc `--configuration-cache` hay không.
+**Step 1 — note the exact command and project.** Verify you are in the right build directory, which Wrapper is used, whether `build` or `:service:build` was requested, and whether `--offline`, `--parallel`, or `--configuration-cache` is active.
 
-**Bước 2 — kiểm tra settings và cấu hình.** Nếu lỗi nhắc đến `settings.gradle`, plugin resolution hoặc build script, ưu tiên điều tra trước khi chạm vào Java source. Một lỗi đánh giá script có thể xảy ra dù bạn chỉ chạy `help`.
+**Step 2 — check settings and configuration.** If the error mentions `settings.gradle`, plugin resolution, or build scripts, investigate those before touching Java sources. A script evaluation error can occur even if you only run `help`.
 
-**Bước 3 — xem danh sách task/quan hệ.** Các lệnh:
+**Step 3 — inspect the task list/relationships.** Commands:
 
 ```bash
 ./gradlew --console=plain tasks --all
@@ -414,132 +414,132 @@ Khi cần điều tra một build có nhiều task, nên thực hiện lần lư
 ./gradlew --console=plain build --dry-run
 ```
 
-`tasks --all` giúp tìm tên task; `help --task` hiển thị thông tin một task; `--dry-run` quan sát kế hoạch mà không chạy hành động.
+`tasks --all` helps find task names; `help --task` shows details of a task; `--dry-run` inspects the plan without running actions.
 
-**Bước 4 — chạy thật với mức log phù hợp.**
+**Step 4 — run for real with an appropriate log level.**
 
 ```bash
 ./gradlew --console=plain --info build
 ```
 
-`--console=plain` giúp log dễ lưu/so sánh, `--info` bổ sung dữ liệu chẩn đoán. Thông tin cụ thể và thứ tự log phụ thuộc phiên bản Gradle, plugin, môi trường và khả năng chạy song song.
+`--console=plain` makes logs easy to save/compare, and `--info` adds diagnostic data. Exact details and log ordering depend on Gradle version, plugins, environment, and parallel execution.
 
-**Bước 5 — đối chiếu output.** Với Java plugin, kiểm tra `build/classes`, `build/resources`, `build/libs`, `build/reports/tests` và `build/test-results/test` tương ứng với những task đã chạy. Chỉ thấy dòng `:jar` thành công chưa chứng minh đã chạy test; hãy đọc mục tiêu, task graph và kết quả của `test`.
+**Step 5 — verify outputs.** With the Java plugin, check `build/classes`, `build/resources`, `build/libs`, `build/reports/tests`, and `build/test-results/test` corresponding to the tasks that ran. Simply seeing `:jar` succeed does not prove tests ran; inspect the target, task graph, and `test` results.
 
-**Bước 6 — phân loại lỗi theo giai đoạn.** Đọc thông báo ở nơi Gradle chỉ ra file, dòng, task hoặc nguyên nhân. Nếu cần stack trace để biết điểm phát sinh:
+**Step 6 — classify the error by phase.** Read the message where Gradle identifies the file, line, task, or cause. If you need a stack trace to find the origin:
 
 ```bash
 ./gradlew --console=plain --stacktrace build
 ```
 
-Không có quy tắc cố định rằng dòng cuối cùng của log là nguyên nhân gốc. Lỗi thường có khối `* What went wrong:` và phần chỉ ra task hoặc script liên quan; stack trace giúp đào sâu sau khi xác định phần bị lỗi.
+There is no fixed rule that the last line of the log is the root cause. Errors usually include a `* What went wrong:` block and a section pointing to the relevant task or script; the stack trace helps dig deeper after identifying the failing part.
 
-## 12. Phân loại một lần thất bại theo vòng đời
+## 12. Classifying a failure by lifecycle phase
 
-| Dấu hiệu | Nên nghĩ đến | Kiểm tra trước |
+| Symptom | What to suspect | Check first |
 | --- | --- | --- |
-| Wrapper không khởi động được hoặc không tìm được Java | Chuẩn bị môi trường trước vòng đời project | JDK, quyền chạy script, cấu hình Wrapper |
-| Lỗi cú pháp hoặc đường dẫn ở `settings.gradle` | Initialization | File settings và khai báo project |
-| Không áp dụng được plugin hoặc `build.gradle` báo lỗi khi đánh giá | Configuration hoặc giải quyết plugin/dependency liên quan | Vị trí khai báo, id/version plugin, repository |
-| Không tìm thấy task `foo` | Chọn task/mô hình project | Tên task, plugin, đúng đường dẫn project, `tasks --all` |
-| `Circular dependency between ...` | Xây dựng quan hệ task | Vòng `dependsOn` hoặc phụ thuộc sinh ra bởi cấu hình |
-| `Execution failed for task ':compileJava'` | Execution | Đầu vào Java, toolchain, lỗi trình biên dịch |
-| `Execution failed for task ':test'` | Execution | Báo cáo kiểm thử, assert, classpath test |
-| `:compileJava NO-SOURCE` | Không có nguồn cho task tương ứng | Kiểm tra `src/main/java` và `sourceSets` nếu kỳ vọng có mã |
-| `:jar UP-TO-DATE` | Output hiện tại vẫn phù hợp | Đầu vào/đầu ra và trạng thái task, không mặc định coi là lỗi |
+| Wrapper fails to launch or cannot find Java | Environment preparation before project lifecycle | JDK, script execute permissions, Wrapper config |
+| Syntax or path error in `settings.gradle` | Initialization | Settings file and project declarations |
+| Plugin cannot be applied or `build.gradle` fails during evaluation | Configuration or related plugin/dependency resolution | Declaration placement, plugin id/version, repositories |
+| Task `foo` not found | Task selection/project model | Task name, plugins, correct project path, `tasks --all` |
+| `Circular dependency between ...` | Building task relationships | `dependsOn` cycle or dependencies generated by configuration |
+| `Execution failed for task ':compileJava'` | Execution | Java inputs, toolchain, compiler errors |
+| `Execution failed for task ':test'` | Execution | Test reports, assertions, test classpath |
+| `:compileJava NO-SOURCE` | No sources for that task | Check `src/main/java` and `sourceSets` if code was expected |
+| `:jar UP-TO-DATE` | Current outputs still match | Inputs/outputs and task state; do not assume an error by default |
 
-**Đừng nhầm lỗi từ một task với lỗi của Gradle nói chung.** Gradle có thể khởi tạo và cấu hình thành công rồi một test cụ thể thất bại; cách sửa khác hẳn tình huống `settings.gradle` không được đọc thành công.
+**Do not confuse a failure in one task with a failure of Gradle overall.** Gradle can initialize and configure successfully and then fail on a specific test; the fix is completely different from `settings.gradle` failing to load.
 
-Một lệnh thất bại có thể để lại một phần output của những task đã chạy trước đó. Vì vậy **file xuất hiện trong `build` không chứng minh toàn bộ build thành công**. Hãy dựa vào kết quả cuối cùng của lệnh, exit code và báo cáo task.
+A failed command can leave behind partial outputs from tasks that ran earlier. Therefore, **files appearing in `build` do not prove the entire build succeeded**. Rely on the final command result, exit code, and task reports.
 
-## 13. Vì sao log giữa các lần chạy có thể khác nhau?
+## 13. Why can logs differ between runs?
 
-Có ít nhất năm lý do đáng nhớ:
+There are at least five reasons worth remembering:
 
-1. **Task graph khác nhau.** `help`, `test` và `build` chọn các mục tiêu khác nhau. Các project con và plugin cũng thay đổi đồ thị.
-2. **Trạng thái đầu vào/đầu ra khác nhau.** Sau lần build đầu tiên, một số task có thể `UP-TO-DATE`.
-3. **Cache khác nhau.** Build cache có thể tạo `FROM-CACHE`; configuration cache có thể tránh đánh giá lại nhiều script và thay đổi các dấu vết cấu hình.
-4. **Môi trường khác nhau.** JVM, hệ điều hành, quyền truy cập, plugin, dependency hoặc kết nối mạng có thể gây log khác nhau.
-5. **Thực thi song song.** Khi Gradle được cấu hình để chạy các task độc lập song song, thứ tự các dòng log của các task đó không nhất thiết giống mỗi lần. Quan hệ `dependsOn` vẫn phải được tôn trọng.
+1. **Different task graphs.** `help`, `test`, and `build` select different targets. Subprojects and plugins also change the graph.
+2. **Different input/output state.** After the first build, some tasks can be `UP-TO-DATE`.
+3. **Different cache state.** Build cache can produce `FROM-CACHE`; configuration cache can skip re-evaluating many scripts and alter configuration traces.
+4. **Different environments.** JVM, OS, permissions, plugins, dependencies, or network connectivity can produce different logs.
+5. **Parallel execution.** When Gradle is configured to run independent tasks in parallel, the log line ordering of those tasks is not necessarily identical each time. `dependsOn` relationships must still be respected.
 
-Vì vậy, **đừng so sánh log như một kịch bản văn bản bất biến**. Hãy kiểm tra các quan hệ không được phép thay đổi: task phụ thuộc phải được xử lý trước task tiêu thụ; cấu hình cần thiết được thiết lập; task action chỉ chạy khi được chọn và không bị bỏ qua; đầu ra và trạng thái cuối khớp với yêu cầu.
+Therefore, **do not compare logs like an immutable text script**. Check invariants that must not change: prerequisite tasks must be processed before consuming tasks; required configuration is set up; task actions run only when selected and not skipped; outputs and final status match requirements.
 
-Để nghiên cứu hiệu năng, ngoài mức log có thể dùng `--profile` nếu phiên bản Gradle hỗ trợ nhằm tạo báo cáo cục bộ ở vùng báo cáo của `build`. Nhưng thời gian một lệnh chịu ảnh hưởng của cả chi phí khởi động, cấu hình, xử lý dependency và thực thi task. Không nên kết luận “task X chậm” chỉ từ tổng thời gian `BUILD SUCCESSFUL`.
+To investigate performance, besides log levels you can use `--profile` if supported by your Gradle version to generate a local report in the `build` reports area. However, command duration is affected by startup overhead, configuration, dependency handling, and task execution combined. Do not conclude "task X is slow" solely from the total `BUILD SUCCESSFUL` time.
 
-## 14. Những cạm bẫy khi quan sát và thiết kế build
+## 14. Pitfalls when observing and designing builds
 
-**Cạm bẫy 1: nhầm `println` trong build script với action task.** `println` cấp cao nhất thuộc configuration; `println` bên trong `doLast` thuộc action khi task chạy. Nếu chỉ thấy dòng `[CONFIG]` sau lệnh `help`, đó là hành vi đúng của ví dụ.
+**Pitfall 1: confusing `println` in a build script with a task action.** Top-level `println` belongs to configuration; `println` inside `doLast` belongs to the action when the task runs. Seeing only `[CONFIG]` after `help` is the expected behavior of the example.
 
-**Cạm bẫy 2: viết logic tạo file ngay lúc cấu hình.** Thao tác này có thể xảy ra khi chỉ liệt kê task, gây tốn thời gian hoặc làm biến đổi dữ liệu ngoài mong muốn. Đưa công việc thực tế vào task và khai báo đầu vào/đầu ra.
+**Pitfall 2: writing file-creation logic during configuration.** This operation can happen when merely listing tasks, wasting time or mutating data unexpectedly. Move real work into tasks and declare inputs/outputs.
 
-**Cạm bẫy 3: thay `dependsOn` bằng `mustRunAfter`.** `mustRunAfter` chỉ áp dụng thứ tự khi cả hai task đã nằm trong kế hoạch; nó không tự chọn task cần thiết. Nếu `makeReport` thật sự cần dữ liệu do `prepareData` tạo ra, sử dụng `dependsOn` hoặc quan hệ provider/output phù hợp.
+**Pitfall 3: replacing `dependsOn` with `mustRunAfter`.** `mustRunAfter` only enforces order when both tasks are already in the plan; it does not automatically select required tasks. If `makeReport` truly needs data produced by `prepareData`, use `dependsOn` or an appropriate provider/output relationship.
 
-**Cạm bẫy 4: kết luận `SKIPPED` trong `--dry-run` nghĩa là up-to-date.** Khi dry-run, task action được bỏ qua có chủ đích. Cần chạy thật mới phân biệt được `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE` hay điều kiện bỏ qua.
+**Pitfall 4: concluding `SKIPPED` in `--dry-run` means up-to-date.** In dry-run, task actions are intentionally skipped. A real run is needed to distinguish `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, or skip conditions.
 
-**Cạm bẫy 5: thấy kết quả build thành công và nghĩ mọi task đều chạy action.** Build có thể thành công với nhiều task đã được bỏ qua có chủ đích. Điều cần biết là mục tiêu cuối cùng đã được thỏa mãn, chứ không phải số lượng task chạy lại.
+**Pitfall 5: seeing a successful build result and assuming every task ran its action.** A build can succeed with many tasks intentionally skipped. What matters is that the final goal was satisfied, not how many tasks re-ran.
 
-**Cạm bẫy 6: tin rằng configuration luôn thực hiện lại mọi script.** Với configuration cache tương thích và được bật, Gradle có thể tái sử dụng cấu hình trước đó; lúc ấy ví dụ in dấu giai đoạn cấp script không còn phản ánh đầy đủ những công việc Gradle tái sử dụng. Khi học hoặc chẩn đoán, hãy nêu rõ cache đang bật/tắt.
+**Pitfall 6: believing configuration always re-executes every script.** With a compatible and enabled configuration cache, Gradle can reuse previous configuration; script-level phase markers in examples then no longer reflect all work Gradle reused. When learning or diagnosing, state explicitly whether caching is enabled/disabled.
 
-**Cạm bẫy 7: dựa vào thứ tự khai báo task.** Gradle lập lịch theo ràng buộc; những task độc lập không có thứ tự được bảo đảm. Để chứng minh thứ tự, hãy chỉ ra cạnh phụ thuộc hoặc ràng buộc thứ tự cụ thể.
+**Pitfall 7: relying on task declaration order.** Gradle schedules by constraints; independent tasks have no guaranteed order. To prove ordering, point to a specific dependency edge or ordering constraint.
 
-## 15. Thực hành tự xác minh từng giai đoạn
+## 15. Practice verifying each phase yourself
 
-Giữ nguyên hai file của mục 4 và thực hiện các thí nghiệm:
+Keep the two files from Section 4 unchanged and perform these experiments:
 
-### Thí nghiệm A — so sánh cấu hình và thực thi
+### Experiment A — comparing configuration and execution
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew --no-configuration-cache --console=plain -q help
 ./gradlew --no-configuration-cache --console=plain -q makeReport
 ```
 
-Trả lời: vì sao cả hai lệnh đều có thể in `[INIT]`/`[CONFIG]`, nhưng chỉ lệnh thứ hai in hai dòng `[EXEC]`? Đáp án: Gradle cần đánh giá cấu hình để xác định mô hình build; task action chỉ chạy với task thuộc kế hoạch thực thi.
+Answer: why can both commands print `[INIT]`/`[CONFIG]`, while only the second prints the two `[EXEC]` lines? Answer: Gradle must evaluate configuration to establish the build model; task actions run only for tasks in the execution plan.
 
-### Thí nghiệm B — kiểm tra task graph
+### Experiment B — inspecting the task graph
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew --no-configuration-cache --console=plain makeReport --dry-run
 ./gradlew --no-configuration-cache --console=plain prepareData --dry-run
 ```
 
-Dự đoán: yêu cầu `makeReport` kéo theo cả `prepareData`; yêu cầu riêng `prepareData` không kéo theo `makeReport`. Lệnh `--dry-run` không chạy các dòng `doLast`.
+Prediction: requesting `makeReport` pulls in `prepareData` as well; requesting `prepareData` alone does not pull in `makeReport`. `--dry-run` does not run the `doLast` lines.
 
-### Thí nghiệm C — đổi quan hệ phụ thuộc
+### Experiment C — changing a dependency relationship
 
-Trong `build.gradle`, thử xóa riêng dòng `dependsOn(tasks.named('prepareData'))` rồi chạy lại lệnh dry-run cho `makeReport`. Khi không còn phụ thuộc, Gradle không có lý do chọn `prepareData` cho yêu cầu đó. Khôi phục dòng `dependsOn` để giữ ý nghĩa đúng của bài thực hành.
+In `build.gradle`, try temporarily removing just the line `dependsOn(tasks.named('prepareData'))` and re-run the dry-run command for `makeReport`. Without the dependency, Gradle has no reason to select `prepareData` for that request. Restore the `dependsOn` line to preserve the intended behavior of the exercise.
 
-Đây chỉ là một ví dụ giả lập hai task in thông báo. Trong dự án thật, xóa cạnh phụ thuộc mà task đang cần có thể tạo kết quả sai; cần xác định quan hệ đầu vào/đầu ra trước khi thay đổi.
+This is only a mock example of two tasks printing messages. In a real project, deleting a dependency edge that a task needs can produce incorrect results; verify input/output relationships before changing them.
 
-### Thí nghiệm D — quan sát công việc bị bỏ qua
+### Experiment D — observing skipped work
 
-Chuyển sang dự án Java ở mục 10, chạy hai lần:
+Switch to the Java project in Section 10 and run twice:
 
 ```bash
 ./gradlew --no-configuration-cache --console=plain build
 ./gradlew --no-configuration-cache --console=plain build
 ```
 
-Quan sát trạng thái task. Nếu input và output không đổi, một số task có thể báo `UP-TO-DATE`; nếu không có thư mục/file test, một số task liên quan test có thể báo `NO-SOURCE`. Đừng coi các nhãn này là nguyên nhân thất bại khi lệnh cuối cùng báo `BUILD SUCCESSFUL`.
+Observe the task statuses. If inputs and outputs are unchanged, some tasks may report `UP-TO-DATE`; if there are no test directories/files, some test-related tasks may report `NO-SOURCE`. Do not treat these labels as failures when the final command reports `BUILD SUCCESSFUL`.
 
-### Thí nghiệm E — tìm điểm thất bại
+### Experiment E — locating a failure point
 
-Tạo lỗi cú pháp có chủ ý trong bản sao của `build.gradle`, thử `./gradlew help --stacktrace` để thấy cấu hình đã thất bại trước task action. Sau đó sửa cú pháp và đặt một hành động task ném lỗi để so sánh thông báo `Execution failed for task ...`. Thí nghiệm trên bản sao giúp tránh ảnh hưởng build đang dùng.
+Introduce an intentional syntax error in a copy of `build.gradle` and try `./gradlew help --stacktrace` to see configuration fail before any task action. Then fix the syntax and make a task action throw an exception to compare with the `Execution failed for task ...` message. Experimenting on a copy avoids disrupting the active build.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Khi chạy `./gradlew build`, Wrapper xử lý phần nào trước khi Gradle đánh giá settings?
-2. `settings.gradle` thường đóng vai trò gì trong initialization?
-3. Vì sao `println` cấp cao nhất trong `build.gradle` có thể chạy khi chỉ dùng `help`?
-4. `tasks.register(...)` và `doLast { ... }` khác nhau ở thời điểm có tác dụng như thế nào?
-5. Task graph của `makeReport` gồm những task nào, và vì sao?
-6. Có thể nhìn thấy task trong `--dry-run` mà không có action nào được chạy không?
-7. `UP-TO-DATE`, `FROM-CACHE` và `NO-SOURCE` khác nhau ở đâu?
-8. Configuration cache ảnh hưởng thế nào đến cách ta theo dấu các dòng log cấp script?
-9. Một build nhiều project cần làm gì để chọn task `build` của project `service`?
-10. Lỗi ở `settings.gradle` và lỗi trong `:test` thuộc những chặng khác nhau ra sao?
+1. When running `./gradlew build`, what does the Wrapper handle before Gradle evaluates settings?
+2. What role does `settings.gradle` usually play during initialization?
+3. Why can a top-level `println` in `build.gradle` run when only `help` is invoked?
+4. How do `tasks.register(...)` and `doLast { ... }` differ in when they take effect?
+5. Which tasks are in `makeReport`'s task graph, and why?
+6. Can you see tasks in `--dry-run` without any actions running?
+7. How do `UP-TO-DATE`, `FROM-CACHE`, and `NO-SOURCE` differ?
+8. How does configuration cache affect how we trace script-level log lines?
+9. What must a multi-project build do to select the `build` task of project `service`?
+10. How do an error in `settings.gradle` and an error in `:test` belong to different stages?
 
-**Ghi nhớ:** Theo dấu một lệnh Gradle theo chuỗi **lệnh gọi → khởi tạo → cấu hình → chọn task/đồ thị phụ thuộc → thực thi → kết quả**. Dấu vết ở settings/build script cho biết Gradle đã tạo mô hình như thế nào; dấu vết task cho biết kế hoạch đã xử lý ra sao. Kết hợp `--dry-run`, `--info`, trạng thái task và file đầu ra sẽ giúp bạn tìm được nguyên nhân của một lần build thay vì chỉ nhìn dòng cuối cùng.
+**Key takeaway:** Trace a Gradle command along the chain **invocation → initialization → configuration → task selection/dependency graph → execution → result**. Traces in settings/build scripts show how Gradle constructed the model; task traces show how the plan was processed. Combining `--dry-run`, `--info`, task statuses, and output files helps you find the root cause of a build rather than looking only at the final line.

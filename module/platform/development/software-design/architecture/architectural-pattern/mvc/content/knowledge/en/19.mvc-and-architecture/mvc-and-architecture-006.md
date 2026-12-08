@@ -1,48 +1,48 @@
-# Model nghiệp vụ trong thiết kế hướng miền
+# Business Model in Domain-Driven Design
 
-Trong ứng dụng MVC, phần Model thường được hiểu là dữ liệu và hành vi mà ứng dụng cần để phục vụ giao diện. Khi hệ thống có nhiều quy tắc nghiệp vụ, nhiều trạng thái và nhiều cách tương tác, việc gom mọi dữ liệu vào các lớp đơn giản rồi để Controller hoặc Service thao tác trực tiếp sẽ khiến quy tắc bị phân tán. Một thay đổi nhỏ có thể phải sửa ở nhiều endpoint, và rất khó biết đâu là nơi chịu trách nhiệm bảo vệ tính đúng đắn của nghiệp vụ.
+In an MVC application, the Model is often understood as the data and behavior the application needs to serve the UI. When a system has many business rules, many states, and many ways of interacting, placing all data into simple classes and letting Controllers or Services manipulate them directly causes rules to scatter. A small change can require edits across multiple endpoints, making it hard to tell where business correctness is protected.
 
-Thiết kế hướng miền (Domain-Driven Design - DDD) khuyến khích xây dựng một mô hình nghiệp vụ thể hiện ngôn ngữ, khái niệm và quy tắc của lĩnh vực đang giải quyết. Domain Model không chỉ chứa dữ liệu; nó còn thể hiện hành vi và bảo vệ các bất biến của nghiệp vụ. Trong MVC, Controller tiếp nhận tương tác, Application điều phối ca sử dụng, Domain Model thực thi quy tắc, còn Repository và adapter đảm nhiệm lưu trữ.
+Domain-Driven Design (DDD) encourages building a business model that expresses the language, concepts, and rules of the domain being solved. A Domain Model does not merely hold data; it also expresses behavior and protects business invariants. In MVC, the Controller receives interactions, Application orchestrates use cases, the Domain Model enforces rules, and Repositories and adapters handle storage.
 
-Bài học này làm rõ ý nghĩa của Model trong MVC, phân biệt Domain Model với View Model và persistence model, giới thiệu các thành phần cốt lõi của DDD và minh họa cách tổ chức một mô hình đơn hàng có hành vi rõ ràng.
+This lesson clarifies the meaning of Model in MVC, distinguishes the Domain Model from the View Model and persistence model, introduces the core building blocks of DDD, and illustrates how to organize an order model with explicit behavior.
 
-Các ví dụ Java dùng record và cú pháp của Java 17 trở lên. Import, một số kiểu command/query và cấu hình framework được lược bỏ để tập trung vào mô hình; trong dự án, mỗi public top-level type được đặt trong file phù hợp.
+The Java examples use records and syntax from Java 17 and above. Imports, some command/query types, and framework configuration are omitted to focus on the model; in a project, each public top-level type belongs in an appropriate file.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích Domain Model và vai trò của nó trong thiết kế hướng miền.
-- Phân biệt MVC Model, Domain Model, View Model, DTO và ORM Entity.
-- Sử dụng ubiquitous language và bounded context để xác định phạm vi mô hình.
-- Nhận biết Entity, Value Object, Aggregate và Aggregate Root.
-- Đặt bất biến và hành vi nghiệp vụ trong đúng đối tượng.
-- Phân biệt Application Service với Domain Service.
-- Sử dụng Repository và Domain Event mà không làm rò rỉ framework.
-- Kết nối Domain Model với luồng request của MVC.
-- Kiểm thử quy tắc nghiệp vụ độc lập với HTTP và database.
+- Explain the Domain Model and its role in domain-driven design.
+- Distinguish MVC Model, Domain Model, View Model, DTO, and ORM Entity.
+- Use ubiquitous language and bounded contexts to define model scope.
+- Recognize Entity, Value Object, Aggregate, and Aggregate Root.
+- Place invariants and business behavior in the right objects.
+- Distinguish Application Services from Domain Services.
+- Use Repositories and Domain Events without leaking frameworks.
+- Connect the Domain Model to the MVC request flow.
+- Test business rules independently of HTTP and databases.
 
-## 2. Model trong MVC và Domain Model trong DDD
+## 2. Model in MVC and Domain Model in DDD
 
-Từ Model trong MVC có phạm vi khá rộng. Nó thường chỉ phần dữ liệu và trạng thái mà ứng dụng sử dụng để tạo View hoặc xử lý tương tác. Tùy framework, Model còn có thể là một object chứa các thuộc tính được Controller đưa sang template.
+The word Model in MVC has a fairly broad scope. It usually refers to the data and state the application uses to build Views or handle interactions. Depending on the framework, Model can also refer to an object holding attributes passed by the Controller to a template.
 
-Domain Model có nghĩa cụ thể hơn: đó là mô hình khái niệm của một miền nghiệp vụ, bao gồm các đối tượng, quan hệ, hành vi, trạng thái và quy tắc. Domain Model là một phần quan trọng của Model theo nghĩa MVC khi ứng dụng có nghiệp vụ đáng kể, nhưng hai thuật ngữ không đồng nghĩa.
+Domain Model has a more specific meaning: it is the conceptual model of a business domain, including objects, relationships, behaviors, states, and rules. A Domain Model is an important part of the Model in the MVC sense when the application has substantial business logic, though the two terms are not synonymous.
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 |---|---|---|
-| MVC Model | Dữ liệu và trạng thái mà ứng dụng dùng để xử lý/hiển thị | Model attributes trong Spring MVC |
-| Domain Model | Biểu diễn khái niệm và quy tắc nghiệp vụ | Order, Money, OrderLine |
-| View Model | Cấu trúc dữ liệu tối ưu cho một màn hình | OrderDetailView |
-| Request DTO / Form | Hợp đồng dữ liệu nhận từ client | CreateOrderRequest |
-| ORM Entity | Cấu trúc được ORM ánh xạ với persistence | OrderJpaEntity |
+| MVC Model | Data and state used by the application for processing/display | Model attributes in Spring MVC |
+| Domain Model | Represents business concepts and rules | `Order`, `Money`, `OrderLine` |
+| View Model | Data structure optimized for a screen | `OrderDetailView` |
+| Request DTO / Form | Data contract received from clients | `CreateOrderRequest` |
+| ORM Entity | Structure mapped by ORM to persistence | `OrderJpaEntity` |
 
-Trong Spring MVC, tham số org.springframework.ui.Model là một vùng chứa thuộc tính để View sử dụng. Nó không phải Domain Model và không nên trở thành nơi lưu các quy tắc như tính giá, xác nhận đơn hoặc kiểm tra trạng thái.
+In Spring MVC, the `org.springframework.ui.Model` parameter is an attribute container for the View to use. It is not the Domain Model and should not become the place storing rules such as pricing calculation, order confirmation, or status checks.
 
-Một ứng dụng nhỏ có thể dùng cùng một lớp cho Domain Entity và JPA Entity nếu mô hình đơn giản. Khi quy tắc nghiệp vụ phát triển, việc tách Domain Model khỏi cấu trúc persistence và presentation giúp mỗi mô hình thay đổi theo lý do riêng.
+A small application can use the same class for both Domain Entity and JPA Entity if the model is simple. As business rules grow, separating the Domain Model from persistence and presentation structures allows each model to change for its own reasons.
 
-## 3. Vì sao cần mô hình hóa miền nghiệp vụ?
+## 3. Why do we need to model the business domain?
 
-Hãy xem một chức năng tạo đơn hàng. Một cách triển khai đơn giản có thể là:
+Consider an order creation feature. A simple implementation might be:
 
 ~~~java
 @PostMapping("/orders")
@@ -58,16 +58,16 @@ public String create(CreateOrderForm form) {
 }
 ~~~
 
-Đoạn code có vẻ ngắn, nhưng nhiều quyết định nghiệp vụ đang nằm trong Controller:
+The snippet looks short, yet many business decisions sit inside the Controller:
 
-- Số lượng có được phép bằng 0 hoặc âm không?
-- Giá lấy từ biểu mẫu hay từ danh mục sản phẩm?
-- Đơn có thể được tạo nếu sản phẩm ngừng bán không?
-- Tổng tiền được làm tròn theo quy tắc nào?
-- Đơn có thể xác nhận ngay sau khi tạo không?
-- Khi hủy đơn, tồn kho và hoàn tiền được xử lý ra sao?
+- Is quantity allowed to be 0 or negative?
+- Does the price come from the form or from the product catalog?
+- Can an order be created if the product is discontinued?
+- Which rounding rule is applied to the total?
+- Can the order be confirmed immediately after creation?
+- When an order is cancelled, how are inventory and refunds handled?
 
-Nếu API, trang quản trị và tác vụ nền đều tự viết các quy tắc tương tự, chúng có thể dần không nhất quán. Domain Model đưa các quy tắc liên quan về gần dữ liệu mà chúng bảo vệ.
+If the API, admin portal, and background jobs each write similar rules themselves, they can gradually become inconsistent. The Domain Model brings related rules close to the data they protect.
 
 ~~~mermaid
 flowchart TD
@@ -87,68 +87,68 @@ flowchart TD
     Adapter --> DB
 ~~~
 
-Domain Model giúp:
+The Domain Model helps:
 
-- Tập trung quy tắc nghiệp vụ vào nơi có ý nghĩa.
-- Bảo vệ trạng thái hợp lệ của đối tượng.
-- Dùng chung hành vi giữa nhiều giao diện và điểm vào.
-- Giảm phụ thuộc vào HTTP, template, ORM và database.
-- Làm cho kiểm thử nghiệp vụ nhanh và có mục tiêu.
+- Centralize business rules in meaningful places.
+- Protect valid object states.
+- Share behavior across multiple UIs and entry points.
+- Reduce coupling to HTTP, templates, ORMs, and databases.
+- Make business rule testing fast and targeted.
 
-Không phải ứng dụng nào cũng cần một mô hình Domain phức tạp. Với màn hình CRUD đơn giản, các DTO và thao tác persistence trực tiếp có thể đủ. DDD phát huy giá trị khi quy tắc và ngôn ngữ nghiệp vụ có độ phức tạp đáng kể.
+Not every application needs a complex Domain Model. For simple CRUD screens, DTOs and direct persistence operations may suffice. DDD shines when business rules and domain language carry significant complexity.
 
-## 4. Bắt đầu từ ngôn ngữ chung (Ubiquitous Language)
+## 4. Starting from a shared language (Ubiquitous Language)
 
-DDD khuyến khích nhóm phát triển và chuyên gia nghiệp vụ dùng cùng một ngôn ngữ để mô tả hệ thống. Tên lớp, phương thức, sự kiện, tài liệu và trao đổi nghiệp vụ nên phản ánh những khái niệm đã thống nhất.
+DDD encourages developers and domain experts to use the same language to describe the system. Class names, method names, events, documentation, and business discussions should reflect agreed concepts.
 
-Ví dụ trong một hệ thống bán hàng:
+For example, in a sales system:
 
-- Customer là người đặt hàng.
-- Order là đơn hàng được tạo từ yêu cầu mua.
-- OrderLine là một dòng hàng trong đơn.
-- Product là mặt hàng được cung cấp.
-- Reservation là việc giữ tồn kho.
-- Confirmation là thao tác xác nhận đơn.
+- `Customer` is the person placing an order.
+- `Order` is an order created from a purchase request.
+- `OrderLine` is a line item in an order.
+- `Product` is an item being offered.
+- `Reservation` is holding inventory stock.
+- `Confirmation` is the operation of confirming an order.
 
-Tên gọi phải phản ánh cách miền nghiệp vụ hiểu sự việc. Nếu một từ như Account có nghĩa khác nhau giữa bộ phận kế toán và bộ phận khách hàng, không nên cố ép cả hai dùng một mô hình duy nhất mà không làm rõ ngữ cảnh.
+Names must reflect how the business domain understands things. If a term such as `Account` means different things to accounting and customer support, do not force both to share a single model without clarifying context.
 
-### 4.1. Mô hình hóa động từ, không chỉ danh từ
+### 4.1. Modeling verbs, not just nouns
 
-Khi phân tích nghiệp vụ, hãy hỏi:
+When analyzing the business domain, ask:
 
-- Ai thực hiện hành động?
-- Hành động tác động lên đối tượng nào?
-- Điều kiện nào phải đúng trước khi hành động?
-- Trạng thái nào thay đổi?
-- Sự kiện nào được phát sinh sau hành động?
-- Trường hợp nào phải bị từ chối?
+- Who performs the action?
+- Which object does the action affect?
+- Which preconditions must hold before the action?
+- What state changes?
+- Which event is emitted after the action?
+- Which cases must be rejected?
 
-Ví dụ, thay vì chỉ tạo lớp Order có các setter, hãy xác định các hành vi: addLine, removeLine, confirm, cancel và markPaid. Những động từ này giúp làm rõ nơi cần bảo vệ bất biến.
+For example, instead of creating an `Order` class full of setters, identify behaviors: `addLine`, `removeLine`, `confirm`, `cancel`, and `markPaid`. These verbs clarify where invariants must be protected.
 
-### 4.2. Quy tắc phải có ngôn ngữ rõ
+### 4.2. Rules must have explicit language
 
-Một quy tắc mơ hồ như "đơn hợp lệ" cần được chuyển thành điều kiện cụ thể:
+A vague rule like "valid order" needs to become concrete conditions:
 
-- Đơn phải có ít nhất một dòng hàng.
-- Mỗi dòng có số lượng dương.
-- Mỗi sản phẩm phải được phép bán.
-- Chỉ đơn ở trạng thái DRAFT mới được xác nhận.
-- Tổng tiền phải được tính từ giá và số lượng theo quy tắc tiền tệ.
+- An order must have at least one line item.
+- Each line has a positive quantity.
+- Each product must be available for sale.
+- Only orders in `DRAFT` status can be confirmed.
+- Total amount must be calculated from price and quantity using currency rules.
 
-Khi quy tắc chưa rõ, cần trao đổi với người hiểu nghiệp vụ thay vì tự suy đoán rồi mã hóa thành điều kiện kỹ thuật.
+When a rule is unclear, discuss it with domain experts rather than guessing and encoding technical conditions.
 
-## 5. Bounded Context và ranh giới của mô hình
+## 5. Bounded Context and model boundaries
 
-Trong một tổ chức lớn, cùng một khái niệm có thể mang ý nghĩa khác nhau giữa các miền. Bounded Context xác định ranh giới mà trong đó một mô hình và ngôn ngữ có ý nghĩa nhất quán.
+In a large organization, the same concept can carry different meanings across domains. A Bounded Context defines the boundary within which a model and language have consistent meaning.
 
-Ví dụ một hệ thống thương mại có thể có:
+For example, an e-commerce system might have:
 
-- Sales: quản lý giỏ hàng, đơn hàng và giá bán.
-- Inventory: quản lý tồn kho và giữ hàng.
-- Payment: quản lý giao dịch, hoàn tiền và phương thức thanh toán.
-- Shipping: quản lý kiện hàng và vận chuyển.
+- Sales: manages carts, orders, and selling prices.
+- Inventory: manages stock and reservations.
+- Payment: manages transactions, refunds, and payment methods.
+- Shipping: manages parcels and deliveries.
 
-Sales có thể cần Product với tên hiển thị và giá bán; Inventory cần SKU và số lượng khả dụng; Shipping cần kích thước, trọng lượng và địa chỉ giao hàng. Không nhất thiết dùng một lớp Product chung cho mọi context.
+Sales may need `Product` with a display name and selling price; Inventory needs SKU and available quantity; Shipping needs dimensions, weight, and delivery address. You do not have to use one shared `Product` class across every context.
 
 ~~~mermaid
 flowchart LR
@@ -162,32 +162,32 @@ flowchart LR
     Sales -->|"Fulfillment request"| Shipping
 ~~~
 
-Mỗi context sở hữu mô hình và quy tắc riêng. Chúng giao tiếp qua API, message hoặc hợp đồng tích hợp. Một context có thể dùng Anti-Corruption Layer để chuyển đổi mô hình bên ngoài sang ngôn ngữ nội bộ, tránh để khái niệm từ hệ thống khác làm biến dạng Domain Model của mình.
+Each context owns its own model and rules. They communicate via APIs, messages, or integration contracts. A context can use an Anti-Corruption Layer to translate external models into its internal language, preventing concepts from other systems from distorting its own Domain Model.
 
-Không nên chia bounded context chỉ theo package hoặc team một cách máy móc. Ranh giới cần xuất phát từ ngôn ngữ, quy tắc và quyền sở hữu dữ liệu/nghiệp vụ.
+Do not split bounded contexts mechanically by package or team. Boundaries must emerge from language, rules, and data/business ownership.
 
-## 6. Các thành phần cốt lõi của Domain Model
+## 6. Core building blocks of a Domain Model
 
-DDD chiến thuật cung cấp một số building block thường dùng:
+Tactical DDD provides several commonly used building blocks:
 
-| Thành phần | Đặc điểm | Câu hỏi cần trả lời |
+| Building block | Characteristics | Question to answer |
 |---|---|---|
-| Entity | Có định danh và vòng đời | Đối tượng này là ai/cái nào theo thời gian? |
-| Value Object | Được xác định bằng giá trị, thường bất biến | Giá trị này có ý nghĩa và ràng buộc gì? |
-| Aggregate | Nhóm đối tượng được bảo vệ bởi một ranh giới nhất quán | Bất biến nào cần đúng cùng nhau? |
-| Aggregate Root | Cửa vào duy nhất để thao tác aggregate từ bên ngoài | Ai kiểm soát thay đổi bên trong? |
-| Domain Service | Quy tắc nghiệp vụ không tự nhiên thuộc về một Entity/Value Object | Hành vi này cần phối hợp khái niệm nào? |
-| Domain Event | Sự kiện có ý nghĩa nghiệp vụ đã xảy ra | Điều gì đã xảy ra trong miền? |
-| Repository | Hợp đồng truy xuất và lưu aggregate | Làm sao tải/lưu đối tượng nghiệp vụ? |
-| Factory | Đóng gói cách tạo đối tượng phức tạp | Điều kiện tạo hợp lệ là gì? |
+| Entity | Has identity and lifecycle | Who/which is this object over time? |
+| Value Object | Defined by value, usually immutable | What meaning and constraints does this value carry? |
+| Aggregate | Group of objects protected by a consistency boundary | Which invariants must hold together? |
+| Aggregate Root | Single entry point to manipulate the aggregate from outside | Who controls internal changes? |
+| Domain Service | Business rule not naturally belonging to a single Entity/Value Object | Which concepts must this behavior coordinate? |
+| Domain Event | A domain-meaningful occurrence that has happened | What happened in the domain? |
+| Repository | Contract to retrieve and store aggregates | How are business objects loaded/saved? |
+| Factory | Encapsulates complex object creation | What are the valid creation conditions? |
 
-Không phải domain nào cũng cần đủ mọi thành phần. Hãy dùng một building block khi nó giúp diễn đạt quy tắc rõ hơn.
+Not every domain needs every building block. Use a building block when it helps express rules more clearly.
 
-## 7. Entity: đối tượng có định danh và vòng đời
+## 7. Entity: an object with identity and lifecycle
 
-Entity được nhận diện bằng identity thay vì chỉ bằng các thuộc tính hiện tại. Hai đối tượng có cùng dữ liệu vẫn có thể là hai Entity khác nhau nếu định danh khác nhau.
+An Entity is identified by identity rather than merely by its current attributes. Two objects with identical data can still be two distinct Entities if their identities differ.
 
-Ví dụ, hai đơn hàng cùng khách hàng, cùng ngày và cùng tổng tiền vẫn là hai đơn khác nhau. Order ID xác định từng đơn.
+For example, two orders with the same customer, same date, and same total are still two separate orders. `OrderId` identifies each order.
 
 ~~~java
 public final class OrderId {
@@ -213,7 +213,7 @@ public final class OrderId {
 }
 ~~~
 
-Các kiểu định danh và mã miền đơn giản khác có thể được biểu diễn bằng Value Object:
+Other simple domain identifiers and codes can be represented using Value Objects:
 
 ~~~java
 public record CustomerId(String value) {
@@ -233,21 +233,21 @@ public record ProductCode(String value) {
 }
 ~~~
 
-Một Entity thường:
+An Entity typically:
 
-- Có identity ổn định.
-- Có vòng đời và trạng thái.
-- Có hành vi thay đổi trạng thái theo quy tắc.
-- Kiểm soát cách thay đổi các thuộc tính quan trọng.
-- Không để bên ngoài tùy ý đưa nó vào trạng thái bất hợp lệ.
+- Has a stable identity.
+- Has a lifecycle and state.
+- Has behavior that changes state according to rules.
+- Controls how important attributes change.
+- Prevents external callers from arbitrarily putting it into an invalid state.
 
-Không nên tạo Entity chỉ vì một bảng database tồn tại. Entity là khái niệm nghiệp vụ; bảng là chi tiết lưu trữ.
+Do not create an Entity solely because a database table exists. An Entity is a business concept; a table is a storage detail.
 
-## 8. Value Object: mô hình hóa giá trị và ràng buộc
+## 8. Value Object: modeling values and constraints
 
-Value Object không có identity riêng; hai instance được xem là bằng nhau khi các giá trị cấu thành bằng nhau. Value Object thường bất biến, giúp tránh thay đổi ngoài ý muốn.
+A Value Object has no separate identity; two instances are equal when their constituent values are equal. Value Objects are usually immutable, helping prevent unintended mutations.
 
-Ví dụ Money:
+Example `Money`:
 
 ~~~java
 public record Money(BigDecimal amount, Currency currency)
@@ -306,37 +306,37 @@ public record Money(BigDecimal amount, Currency currency)
 }
 ~~~
 
-Money bảo vệ các quy tắc như số tiền không âm, độ chính xác thập phân và không cộng hai loại tiền khác nhau. Nếu dùng BigDecimal trực tiếp ở khắp nơi, mỗi lớp có thể tự chọn cách làm tròn hoặc so sánh không nhất quán.
+`Money` protects rules such as non-negative amounts, decimal precision, and forbidding adding two different currencies. If `BigDecimal` is used directly everywhere, each class may pick inconsistent rounding or comparison rules.
 
-Các phương thức zero, of và compareTo trong ví dụ giúp những đoạn code sau dùng cùng quy tắc tạo, so sánh Money. Một hệ thống thực tế cần quyết định chính sách scale và rounding theo loại tiền hoặc nghiệp vụ; không nên mặc định mọi loại tiền đều có cùng số chữ số thập phân.
+The `zero`, `of`, and `compareTo` methods in the example let subsequent snippets use consistent creation and comparison rules for `Money`. A real system must specify scale and rounding policies per currency or business rule; do not assume every currency has the same number of fractional digits.
 
-Value Object phù hợp với:
+Value Objects fit:
 
-- Money.
-- Address.
-- DateRange.
-- EmailAddress.
-- ProductCode.
-- Quantity.
-- Percentage.
+- `Money`.
+- `Address`.
+- `DateRange`.
+- `EmailAddress`.
+- `ProductCode`.
+- `Quantity`.
+- `Percentage`.
 
-Không nên biến mọi kiểu dữ liệu thành Value Object nếu chúng không có quy tắc hoặc ý nghĩa riêng. Mục tiêu là diễn đạt ngữ nghĩa và bảo vệ ràng buộc, không phải tạo lớp bọc cho mọi String.
+Do not turn every data type into a Value Object if it has no distinct rules or meaning. The goal is expressing semantics and protecting constraints, not wrapping every `String`.
 
-### 8.1. So sánh Entity và Value Object
+### 8.1. Comparing Entity and Value Object
 
-| Tiêu chí | Entity | Value Object |
+| Criterion | Entity | Value Object |
 |---|---|---|
-| Định danh | Có identity | Không có identity riêng |
-| So sánh | Theo identity | Theo giá trị |
-| Vòng đời | Có thể thay đổi theo thời gian | Thường bất biến |
-| Ví dụ | Order, Customer | Money, Address |
-| Thay đổi | Qua hành vi được kiểm soát | Thường tạo instance mới |
+| Identity | Has identity | No separate identity |
+| Equality | By identity | By value |
+| Lifecycle | Mutable over time | Usually immutable |
+| Examples | `Order`, `Customer` | `Money`, `Address` |
+| Modification | Through controlled behavior | Usually creates a new instance |
 
-## 9. Aggregate và Aggregate Root
+## 9. Aggregate and Aggregate Root
 
-Aggregate là một ranh giới nhất quán gồm một hoặc nhiều đối tượng domain. Aggregate Root là đối tượng gốc mà bên ngoài dùng để đọc và thay đổi aggregate.
+An Aggregate is a consistency boundary comprising one or more domain objects. The Aggregate Root is the root object through which external code reads and modifies the aggregate.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order (Aggregate Root)
@@ -345,7 +345,7 @@ Order (Aggregate Root)
 └── OrderLine
 ~~~
 
-Nếu OrderLine chỉ có ý nghĩa trong một đơn hàng, bên ngoài không nên tải và thay đổi nó độc lập. Thay đổi dòng hàng cần đi qua Order để tổng tiền, số lượng và trạng thái được cập nhật nhất quán.
+If `OrderLine` only makes sense inside an order, external code should not load and modify it independently. Line-item changes must go through `Order` so totals, quantities, and status update consistently.
 
 ~~~java
 public final class Order {
@@ -481,11 +481,11 @@ public final class Order {
 }
 ~~~
 
-Ví dụ rút gọn giả định các dòng hàng dùng cùng currency và các kiểu Money, ProductCode, CustomerId, OrderLine, OrderRuleViolation được định nghĩa phù hợp. Hệ thống thực tế cần quy định rõ tiền tệ, chính sách giá, thuế, giảm giá và làm tròn.
+The condensed example assumes lines share the same currency and types `Money`, `ProductCode`, `CustomerId`, `OrderLine`, and `OrderRuleViolation` are defined appropriately. Real systems must explicitly define currency, pricing, tax, discount, and rounding policies.
 
-Constructor minh họa chọn VND làm tiền tệ của đơn. Nếu miền hỗ trợ nhiều tiền tệ, hãy đưa Currency vào factory/constructor của Order và bảo vệ bất biến thống nhất tiền tệ ngay tại aggregate.
+The illustrative constructor selects VND as the order currency. If the domain supports multiple currencies, pass `Currency` into `Order`'s factory/constructor and enforce currency consistency directly inside the aggregate.
 
-Các kiểu phụ trợ dùng trong ví dụ có thể được khai báo như sau:
+Supporting types used in the example can be declared as follows:
 
 ~~~java
 public enum OrderStatus {
@@ -517,37 +517,37 @@ public final class OrderRuleViolation extends RuntimeException {
 }
 ~~~
 
-### 9.1. Bất biến của aggregate
+### 9.1. Aggregate invariants
 
-Bất biến là điều kiện phải luôn đúng ở mọi trạng thái hợp lệ của aggregate. Trong ví dụ Order:
+An invariant is a condition that must always hold in every valid state of an aggregate. In the `Order` example:
 
-- Mỗi dòng hàng có số lượng dương.
-- Đơn ở trạng thái DRAFT mới được thêm hoặc xóa dòng.
-- Đơn chỉ được xác nhận khi có ít nhất một dòng.
-- Tổng tiền bằng tổng subtotal của các dòng.
-- Đơn chỉ được hủy ở các trạng thái được cho phép.
+- Every line item has a positive quantity.
+- Only orders in `DRAFT` status can add or remove lines.
+- An order can only be confirmed when it has at least one line.
+- Total amount equals the sum of line subtotals.
+- An order can only be cancelled in permitted states.
 
-Bất biến nên được bảo vệ bởi Aggregate Root. Không để code bên ngoài gọi setter tùy ý lên các trường quan trọng.
+Invariants should be protected by the Aggregate Root. Do not let external code call setters arbitrarily on important fields.
 
-### 9.2. Aggregate nên nhỏ và nhất quán
+### 9.2. Aggregates should be small and consistent
 
-Không nên đưa toàn bộ đối tượng có liên quan vào một aggregate lớn. Một aggregate quá lớn làm tăng chi phí tải, khóa và cập nhật đồng thời.
+Do not lump every related object into one huge aggregate. An oversized aggregate increases loading cost, locking, and concurrent update contention.
 
-Một số nguyên tắc:
+Principles:
 
-- Đặt cùng aggregate khi các đối tượng cần duy trì bất biến tức thời cùng nhau.
-- Tham chiếu aggregate khác bằng ID thay vì giữ toàn bộ object graph.
-- Dùng domain event hoặc quy trình application để phối hợp thay đổi giữa các aggregate.
-- Chấp nhận eventual consistency khi nghiệp vụ cho phép.
-- Tải dữ liệu cần thiết cho hành vi, tránh nạp mọi quan hệ.
+- Group objects into the same aggregate when they must maintain immediate invariants together.
+- Reference other aggregates by ID rather than holding the full object graph.
+- Use domain events or application workflows to coordinate changes across aggregates.
+- Accept eventual consistency when business rules permit.
+- Load data needed for behavior rather than eagerly loading every relationship.
 
-Ví dụ Order có thể lưu CustomerId thay vì nhúng toàn bộ Customer. Việc đổi địa chỉ khách hàng không nhất thiết phải tải và lưu lại mọi đơn hàng đã tạo.
+For example, `Order` can store `CustomerId` instead of embedding the entire `Customer`. Changing a customer's address does not have to load and re-save every order ever created.
 
-## 10. Domain Service: quy tắc không thuộc tự nhiên một Entity
+## 10. Domain Service: rules not naturally belonging to one Entity
 
-Một số quy tắc nghiệp vụ không phù hợp để đặt vào một Entity cụ thể. Domain Service biểu diễn hành vi đó mà không biến nó thành tiện ích kỹ thuật chung.
+Some business rules do not fit cleanly inside a single concrete Entity. A Domain Service expresses that behavior without turning it into a generic technical utility.
 
-Ví dụ, chính sách định giá có thể phụ thuộc khách hàng, sản phẩm và thời điểm:
+For instance, a pricing policy can depend on customer, product, and timestamp:
 
 ~~~java
 public interface PricingPolicy {
@@ -559,7 +559,7 @@ public interface PricingPolicy {
 }
 ~~~
 
-Hoặc một dịch vụ domain có thể kiểm tra việc phân bổ hạn mức giữa nhiều đối tượng:
+Or a domain service can check credit allocation across multiple objects:
 
 ~~~java
 public class CreditAllocationService {
@@ -573,47 +573,47 @@ public class CreditAllocationService {
 }
 ~~~
 
-Domain Service nên:
+A Domain Service should:
 
-- Có tên diễn đạt quy tắc nghiệp vụ.
-- Không giữ trạng thái tùy tiện giữa các lần gọi.
-- Làm việc với các kiểu domain thay vì Servlet Request hoặc JPA Entity.
-- Không trở thành nơi gom tất cả logic mà Entity chưa được thiết kế tốt.
+- Have a name expressing a business rule.
+- Not hold arbitrary state between calls.
+- Work with domain types rather than Servlet Requests or JPA Entities.
+- Not become a dumping ground for logic that Entities were poorly designed to hold.
 
-Nếu hành vi chỉ liên quan đến một Order, hãy ưu tiên đặt nó trong Order. Chỉ tách Domain Service khi quy tắc thực sự liên quan nhiều đối tượng hoặc không có chủ thể tự nhiên.
+If a behavior only involves one `Order`, prefer putting it on `Order`. Only extract a Domain Service when the rule genuinely spans multiple objects or has no natural host entity.
 
-## 11. Application Service và Domain Service khác nhau
+## 11. Application Service and Domain Service are different
 
-Hai loại service thường bị nhầm lẫn.
+These two service types are frequently confused.
 
 | Application Service | Domain Service |
 |---|---|
-| Điều phối một ca sử dụng | Thực hiện quy tắc nghiệp vụ |
-| Xác định transaction và phối hợp port | Không điều khiển giao thức hoặc transaction hạ tầng |
-| Tải aggregate, gọi hành vi, lưu kết quả | Làm việc với khái niệm domain |
-| Có thể gọi email, repository, message port | Không trực tiếp gửi HTTP hoặc thao tác Servlet |
-| Ví dụ: PlaceOrderService | Ví dụ: PricingPolicy |
+| Orchestrates a use case | Executes a business rule |
+| Defines transactions and coordinates ports | Does not control protocols or infrastructure transactions |
+| Loads aggregates, invokes behavior, saves results | Operates on domain concepts |
+| May call email, repository, message ports | Does not send HTTP or touch Servlets directly |
+| Example: `PlaceOrderService` | Example: `PricingPolicy` |
 
-Application Service thường không nên chứa nhiều phép tính hoặc quy tắc trạng thái. Nó điều phối: lấy actor, tải dữ liệu cần thiết, gọi Domain Model, lưu thay đổi và phát các kết quả phù hợp.
+An Application Service should normally not contain lots of calculations or state rules. It orchestrates: fetches the actor, loads required data, invokes the Domain Model, saves changes, and emits appropriate results.
 
-Domain Service không nên biết request đến từ form HTML hay REST API. Cùng một quy tắc có thể được gọi từ nhiều ca sử dụng.
+A Domain Service should not know whether a request came from an HTML form or a REST API. The same rule can be invoked from multiple use cases.
 
-## 12. Domain Event: mô tả điều đã xảy ra
+## 12. Domain Event: describing what has occurred
 
-Domain Event biểu diễn một sự kiện có ý nghĩa trong miền và thường được đặt ở thì quá khứ:
+A Domain Event represents something meaningful that occurred in the domain and is usually named in the past tense:
 
-- OrderPlaced.
-- OrderConfirmed.
-- PaymentCaptured.
-- StockReserved.
-- CustomerAddressChanged.
+- `OrderPlaced`.
+- `OrderConfirmed`.
+- `PaymentCaptured`.
+- `StockReserved`.
+- `CustomerAddressChanged`.
 
-Domain Event khác command:
+A Domain Event differs from a command:
 
-- Command yêu cầu một hành động: ConfirmOrder.
-- Event mô tả điều đã xảy ra: OrderConfirmed.
+- A command requests an action: `ConfirmOrder`.
+- An event describes what happened: `OrderConfirmed`.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface DomainEvent {
@@ -627,7 +627,7 @@ public record OrderConfirmed(
 ) implements DomainEvent {}
 ~~~
 
-Aggregate có thể ghi nhận event sau khi hành vi thành công. Application hoặc infrastructure sẽ thu thập và phát event theo cơ chế phù hợp.
+An Aggregate can record events after a behavior succeeds. Application or infrastructure collects and publishes events using an appropriate mechanism.
 
 ~~~java
 private final List<DomainEvent> domainEvents = new ArrayList<>();
@@ -652,21 +652,21 @@ public void clearDomainEvents() {
 }
 ~~~
 
-Đây là phần cài đặt bổ sung cho Order ở ví dụ Aggregate. Cần xác định thời điểm xóa event và bảo đảm event chỉ được phát sau khi thay đổi dữ liệu được commit.
+This supplements `Order` in the Aggregate example. Define when events are cleared and ensure events are only published after data changes have committed.
 
-### 12.1. Phát event sau khi commit
+### 12.1. Publishing events after commit
 
-Nếu gửi message ra broker trước khi transaction database commit, consumer có thể nhận event về một thay đổi sau đó bị rollback. Một giải pháp phổ biến là transactional outbox: ghi dữ liệu nghiệp vụ và outbox record trong cùng transaction; một publisher riêng đọc outbox rồi gửi message.
+If messages are sent to a broker before the database transaction commits, consumers may receive an event about a change that later rolls back. A common solution is a transactional outbox: write business data and an outbox record in the same transaction; a separate publisher reads the outbox and dispatches messages.
 
-Không phải mọi domain event đều cần đi ra message broker. Một event nội bộ có thể chỉ dùng để điều phối trong cùng process. Chọn cơ chế theo yêu cầu độ bền và tích hợp.
+Not every domain event needs to go to a message broker. An internal event may only coordinate within the same process. Choose the mechanism based on durability and integration requirements.
 
-### 12.2. Event không phải log
+### 12.2. Events are not logs
 
-Domain Event là dữ liệu có ngữ nghĩa nghiệp vụ và có thể kích hoạt hành vi tiếp theo. Log là tín hiệu quan sát phục vụ vận hành. Một event có thể được log, lưu audit hoặc publish, nhưng ba việc này có mục đích và chính sách lưu trữ khác nhau.
+A Domain Event is data with business semantics that can trigger subsequent behavior. A log is an observability signal for operations. An event may be logged, audited, or published, yet these three serve different purposes and retention policies.
 
-## 13. Repository và cách lưu aggregate
+## 13. Repository and how aggregates are stored
 
-Repository cung cấp hợp đồng để tải và lưu aggregate. Interface nên phản ánh nhu cầu của domain hoặc application, không nên phơi bày API của ORM.
+A Repository provides a contract to load and save aggregates. The interface should reflect domain or application needs, rather than exposing ORM APIs.
 
 ~~~java
 public interface OrderRepository {
@@ -675,7 +675,7 @@ public interface OrderRepository {
 }
 ~~~
 
-Application dùng hợp đồng này:
+Application uses this contract:
 
 ~~~java
 public class ConfirmOrderService {
@@ -697,50 +697,50 @@ public class ConfirmOrderService {
 }
 ~~~
 
-Implementation có thể dùng Spring Data JPA, JDBC hoặc một nguồn dữ liệu khác. Nếu Domain Model tách khỏi ORM Entity, adapter sẽ ánh xạ hai mô hình.
+The implementation can use Spring Data JPA, JDBC, or another data source. When the Domain Model is separated from the ORM Entity, an adapter maps between the two models.
 
-Không cần tạo Repository cho mọi bảng hoặc mọi Value Object. Thường một Repository quản lý Aggregate Root; đối tượng con được lưu qua root để bảo vệ tính nhất quán.
+There is no need to create a Repository for every table or every Value Object. Usually one Repository manages an Aggregate Root; child objects are persisted through the root to protect consistency.
 
-## 14. Domain Model trong luồng request MVC
+## 14. Domain Model in the MVC request flow
 
-Một luồng tạo đơn có thể được tổ chức như sau:
+An order-creation flow can be organized as follows:
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as MVC Controller
     participant App as Application Service
     participant Domain as Order Aggregate
     participant Repo as Order Repository
 
-    User->>Browser: Gửi form
+    User->>Browser: Submit form
     Browser->>Controller: POST /orders
-    Controller->>Controller: Bind và kiểm tra request DTO
+    Controller->>Controller: Bind and validate request DTO
     Controller->>App: PlaceOrderCommand
-    App->>Repo: Tải dữ liệu cần thiết
+    App->>Repo: Load required data
     Repo-->>App: Domain objects
-    App->>Domain: Gọi hành vi nghiệp vụ
-    Domain-->>App: Trạng thái hợp lệ hoặc domain error
-    App->>Repo: Lưu aggregate
+    App->>Domain: Invoke business behavior
+    Domain-->>App: Valid state or domain error
+    App->>Repo: Save aggregate
     App-->>Controller: OrderId / Result
-    Controller-->>Browser: Redirect hoặc response
+    Controller-->>Browser: Redirect or response
 ~~~
 
-Mỗi tầng có nhiệm vụ rõ ràng:
+Each layer has a clear duty:
 
-- Controller xử lý HTTP, binding, status code và điều hướng View.
-- Request DTO biểu diễn dữ liệu client gửi.
-- Application Service điều phối use case.
-- Domain Model bảo vệ bất biến và quy tắc.
-- Repository lưu và tải aggregate.
-- View Model/Response DTO chuẩn bị dữ liệu phù hợp cho giao diện.
+- Controller handles HTTP, binding, status codes, and View navigation.
+- Request DTO represents client-submitted data.
+- Application Service orchestrates the use case.
+- Domain Model protects invariants and rules.
+- Repository loads and persists aggregates.
+- View Model / Response DTO prepares data suited for the UI.
 
-Controller không nên tự tính tổng tiền hoặc tự gán trạng thái nghiệp vụ. Application không nên trả Model của Spring MVC hoặc HttpServletResponse cho Domain.
+The Controller should not compute totals itself or assign business statuses itself. Application should not pass Spring MVC's `Model` or `HttpServletResponse` into the Domain.
 
-## 15. Tách Request DTO, Domain Model và View Model
+## 15. Separating Request DTO, Domain Model, and View Model
 
-Không nên mặc định dùng cùng một object cho request, domain và response. Mỗi mô hình có mục tiêu riêng.
+Do not default to using the same object for request, domain, and response. Each model has a distinct goal.
 
 ~~~java
 public record CreateOrderRequest(
@@ -767,42 +767,42 @@ public record OrderDetailView(
 ) {}
 ~~~
 
-Luồng ánh xạ:
+Mapping flow:
 
-1. Request DTO nhận và kiểm tra cấu trúc dữ liệu từ HTTP.
-2. Controller hoặc mapper chuyển DTO thành command có kiểu domain.
-3. Application Service gọi Domain Model.
-4. Query service hoặc presenter chuyển kết quả thành View Model.
-5. Controller đưa View Model vào template hoặc serialize response.
+1. Request DTO receives and validates data structure from HTTP.
+2. Controller or mapper converts DTO into a command with domain types.
+3. Application Service invokes the Domain Model.
+4. Query service or presenter converts results into a View Model.
+5. Controller puts the View Model into a template or serializes the response.
 
-Request DTO có thể chứa String, UUID và kiểu dữ liệu thuận tiện cho giao thức. Domain Model nên dùng các kiểu diễn đạt ý nghĩa như OrderId, ProductCode, Money và OrderStatus.
+Request DTOs can use `String`, `UUID`, and protocol-convenient types. Domain Models should use expressive domain types such as `OrderId`, `ProductCode`, `Money`, and `OrderStatus`.
 
-Trong ví dụ, customerId được đưa vào request để minh họa ánh xạ kiểu. Với chức năng tạo đơn thực tế, danh tính khách hàng thường phải lấy từ actor đã xác thực ở application layer thay vì tin customerId do client tự gửi.
+In the example, `customerId` is placed in the request to illustrate type mapping. For a real order-creation feature, customer identity must normally be obtained from the authenticated actor in the application layer instead of trusting a `customerId` sent by the client.
 
-View Model có thể chứa formattedTotal hoặc statusLabel vì đó là dữ liệu phục vụ hiển thị. Không đưa các chuỗi định dạng này trở lại Domain Model.
+View Models can contain `formattedTotal` or `statusLabel` because that data serves display. Do not push those formatted strings back into the Domain Model.
 
-## 16. Validation ở boundary và bất biến trong Domain
+## 16. Boundary validation and Domain invariants
 
-Không phải mọi kiểm tra đều thuộc cùng một tầng.
+Not every check belongs in the same layer.
 
-| Loại kiểm tra | Ví dụ | Vị trí phù hợp |
+| Check type | Example | Appropriate location |
 |---|---|---|
-| Cấu trúc request | Trường bắt buộc, JSON đúng kiểu | Binding / DTO validation |
-| Định dạng đầu vào | Email hợp lệ, ngày parse được | Boundary / Value Object |
-| Quy tắc nghiệp vụ | Đơn phải có ít nhất một dòng | Domain Model |
-| Quyền truy cập | Actor có được hủy đơn không | Application policy / security |
-| Trạng thái chuyển đổi | Chỉ đơn nháp được xác nhận | Domain Model |
-| Tồn tại dữ liệu | Sản phẩm có tồn tại không | Application qua Repository/port |
+| Request structure | Required fields, valid JSON types | Binding / DTO validation |
+| Input format | Valid email, parseable date | Boundary / Value Object |
+| Business rule | Order must have at least one line | Domain Model |
+| Access permission | Is the actor allowed to cancel the order? | Application policy / security |
+| State transition | Only draft orders can be confirmed | Domain Model |
+| Data existence | Does the product exist? | Application via Repository/port |
 
-DTO validation giúp trả lỗi đầu vào rõ ràng trước khi gọi use case. Domain vẫn cần bảo vệ bất biến vì có thể được gọi từ job, message hoặc test không đi qua HTTP.
+DTO validation returns clear input errors before invoking a use case. Domain still must protect invariants because it can be invoked from jobs, messages, or tests that bypass HTTP.
 
-Không lặp mọi constraint ở tất cả các tầng. Hãy đặt kiểm tra tại nơi có đủ ngữ nghĩa để quyết định. Ví dụ, quantity phải là số nguyên dương có thể được kiểm tra trong Value Object hoặc hành vi Domain; quantity bị thiếu trong JSON là lỗi hợp đồng request.
+Do not duplicate every constraint across all layers. Place checks where enough semantics exist to decide. For instance, quantity being a positive integer can be enforced in a Value Object or Domain behavior; quantity missing in JSON is a request-contract error.
 
-## 17. Anemic Domain Model và Rich Domain Model
+## 17. Anemic Domain Model and Rich Domain Model
 
-Anemic Domain Model là mô hình trong đó Entity chủ yếu chứa field và getter/setter, còn hầu hết quy tắc được đặt trong Service.
+An Anemic Domain Model is a model where Entities mainly contain fields and getters/setters, while most rules live in Services.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class Order {
@@ -819,7 +819,7 @@ public class Order {
 }
 ~~~
 
-Service phải tự nhớ điều kiện:
+The Service must remember conditions itself:
 
 ~~~java
 if (order.getStatus() == OrderStatus.DRAFT) {
@@ -827,42 +827,42 @@ if (order.getStatus() == OrderStatus.DRAFT) {
 }
 ~~~
 
-Nếu nhiều service làm điều này, một service có thể quên kiểm tra trạng thái hoặc cập nhật tổng tiền sai cách.
+If multiple services do this, one service can forget to check status or update the total incorrectly.
 
-Rich Domain Model đặt hành vi và bất biến gần đối tượng:
+A Rich Domain Model places behavior and invariants close to the object:
 
 ~~~java
 order.confirm();
 ~~~
 
-Phương thức confirm tự bảo vệ điều kiện cần thiết. Bên ngoài không cần biết cách chuyển trạng thái.
+The `confirm` method guards the necessary conditions itself. External code does not need to know how state transitions work.
 
-Tuy nhiên, không phải mọi ứng dụng đều cần Rich Domain Model. Một hệ thống chủ yếu CRUD, ít quy tắc và không có trạng thái phức tạp có thể dùng transaction script hoặc service-oriented design đơn giản. Không nên tạo nhiều lớp domain chỉ để làm code có vẻ giống DDD.
+However, not every application needs a Rich Domain Model. A mostly CRUD system with few rules and no complex state can use a transaction script or simple service-oriented design. Do not create many domain classes solely to make code look like DDD.
 
-## 18. Persistence và ánh xạ Domain Model
+## 18. Persistence and mapping the Domain Model
 
-Domain Model không nên bị thiết kế chỉ theo cấu trúc bảng. Database có thể có bảng phụ, cột kỹ thuật, quan hệ join hoặc kiểu dữ liệu đặc thù. Những chi tiết đó thuộc persistence model.
+The Domain Model should not be designed solely around table structure. Databases may have join tables, technical columns, join relationships, or specific column types. Those details belong to the persistence model.
 
-Có hai cách thường gặp:
+Two common approaches exist:
 
-### 18.1. Dùng cùng lớp cho Domain và JPA
+### 18.1. Using the same class for Domain and JPA
 
-Phù hợp khi mô hình đơn giản, quy tắc ít và annotation ORM không làm ảnh hưởng đáng kể đến domain.
+Suitable when the model is simple, rules are few, and ORM annotations do not significantly distort the domain.
 
-Ưu điểm:
-- Ít lớp và ít mapping.
-- CRUD nhanh.
-- Ít mã chuyển đổi.
+Advantages:
+- Fewer classes and less mapping.
+- Fast CRUD development.
+- Less conversion code.
 
-Hạn chế:
-- Domain phụ thuộc JPA annotation.
-- Quan hệ lazy/eager có thể ảnh hưởng cách sử dụng.
-- Constructor và setter có thể bị chi phối bởi ORM.
-- Schema persistence có thể làm méo mô hình nghiệp vụ.
+Limitations:
+- Domain depends on JPA annotations.
+- Lazy/eager relationships can affect usage.
+- Constructors and setters may be dictated by the ORM.
+- Persistence schemas can distort the business model.
 
-### 18.2. Tách Domain Entity và JPA Entity
+### 18.2. Separating Domain Entity and JPA Entity
 
-Phù hợp khi domain có hành vi, aggregate phức tạp hoặc cần độc lập với ORM.
+Suitable when the domain has rich behavior, complex aggregates, or needs ORM independence.
 
 ~~~java
 @Entity
@@ -878,15 +878,15 @@ public class OrderJpaEntity {
 }
 ~~~
 
-Adapter dùng mapper để tái tạo domain object. Mapper cần bảo đảm invariant, identity, version và quan hệ aggregate được giữ đúng.
+The adapter uses a mapper to reconstruct the domain object. The mapper must ensure invariants, identity, version, and aggregate relationships are preserved accurately.
 
-Không nên tách chỉ vì nguyên tắc trừu tượng. Cân nhắc chi phí mapping, độ phức tạp ORM, nhu cầu kiểm thử và khả năng thay đổi công nghệ lưu trữ.
+Do not separate solely for abstract purity. Weigh mapping overhead, ORM complexity, testing needs, and likelihood of changing storage technology.
 
-## 19. Kiểm thử Domain Model
+## 19. Testing the Domain Model
 
-Domain Model có thể được kiểm thử mà không cần Spring MVC, HTTP server hoặc database.
+The Domain Model can be tested without Spring MVC, an HTTP server, or a database.
 
-Ví dụ:
+Example:
 
 ~~~java
 class OrderTest {
@@ -921,94 +921,93 @@ class OrderTest {
 }
 ~~~
 
-Ngoài các ví dụ trên, nên kiểm thử:
+Beyond the examples above, test:
 
-- Tổng tiền sau khi thêm hoặc xóa dòng.
-- Không trộn tiền tệ nếu quy tắc cấm.
-- Chuyển trạng thái chỉ theo các cạnh hợp lệ.
-- Hủy đơn ở trạng thái không được phép.
-- Equality của Entity theo identity.
-- Equality của Value Object theo giá trị.
-- Domain Event chỉ được tạo khi hành vi thành công.
+- Totals after adding or removing lines.
+- Rejecting mixed currencies if forbidden by rules.
+- State transitions following only valid edges.
+- Cancelling orders in disallowed states.
+- Entity equality by identity.
+- Value Object equality by value.
+- Domain Events only created when behavior succeeds.
 
-### 19.1. Unit test và integration test có mục tiêu khác nhau
+### 19.1. Unit tests and integration tests have different goals
 
-- Unit test Domain xác nhận quy tắc và bất biến.
-- Application test dùng fake Repository để xác nhận điều phối use case.
-- Repository integration test xác nhận mapping và persistence.
-- MVC test xác nhận binding, response và điều hướng.
-- End-to-end test xác nhận các thành phần phối hợp đúng.
+- Domain unit tests verify rules and invariants.
+- Application tests use fake Repositories to verify use case orchestration.
+- Repository integration tests verify mapping and persistence.
+- MVC tests verify binding, responses, and navigation.
+- End-to-end tests verify components collaborate properly.
 
-Không cần khởi động database cho một test chỉ muốn xác nhận Order không thể xác nhận khi rỗng. Ngược lại, unit test không chứng minh mapper JPA hoặc transaction hoạt động đúng.
+You do not need to boot a database for a test that only verifies an empty `Order` cannot be confirmed. Conversely, unit tests do not prove JPA mappers or transactions work properly.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common design mistakes
 
-### Nhầm MVC Model với Domain Model
+### Confusing MVC Model with Domain Model
 
-org.springframework.ui.Model chỉ là vùng chứa thuộc tính cho View. Đưa quy tắc nghiệp vụ vào đó làm ranh giới trách nhiệm bị mờ.
+`org.springframework.ui.Model` is only an attribute container for the View. Putting business rules into it blurs responsibility boundaries.
 
-### Dùng Entity làm Request DTO
+### Using Entities as Request DTOs
 
-Client có thể gửi những trường không được phép thay đổi như status, ownerId hoặc approvalState. Dùng DTO riêng để xác định hợp đồng đầu vào.
+Clients can submit fields not meant to be modified such as `status`, `ownerId`, or `approvalState`. Use separate DTOs to define input contracts.
 
-### Để Controller chứa quy tắc nghiệp vụ
+### Letting Controllers contain business rules
 
-Nhiều Controller có thể lặp lại hoặc thực thi quy tắc khác nhau. Chuyển hành vi quan trọng vào Domain Model và use case.
+Multiple Controllers may duplicate or enforce diverging rules. Move significant behavior into the Domain Model and use cases.
 
-### Entity chỉ có getter/setter
+### Entities with only getters/setters
 
-Nếu mọi thay đổi đều đi qua setter, bất biến dễ bị phá vỡ. Tạo phương thức hành vi có tên nghiệp vụ và giới hạn quyền sửa trường.
+If all changes go through setters, invariants are easily violated. Create business-named behavior methods and restrict field mutation.
 
-### Aggregate quá lớn
+### Oversized aggregates
 
-Một aggregate chứa quá nhiều đối tượng làm tăng chi phí tải, khóa và cập nhật đồng thời. Chỉ gom các đối tượng cần cùng bảo vệ bất biến tức thời.
+An aggregate containing too many objects increases loading cost, locking, and concurrent update contention. Only group objects that must protect immediate invariants together.
 
-### Tạo Domain Service cho mọi thao tác
+### Creating a Domain Service for every operation
 
-Một service cho từng CRUD method không làm mô hình giàu hơn. Đặt hành vi vào Entity khi nó thuộc về Entity; chỉ dùng Domain Service khi không có chủ thể tự nhiên.
+One service per CRUD method does not make a model richer. Place behavior on Entities when it belongs there; only use a Domain Service when there is no natural host.
 
-### Domain Model phụ thuộc framework
+### Domain Model depending on frameworks
 
-Không để Domain Model phụ thuộc Servlet API, Spring MVC Model hoặc kiểu request của controller. Giữ framework ở adapter và infrastructure khi cần độc lập.
+Do not let the Domain Model depend on Servlet API, Spring MVC `Model`, or controller request types. Keep frameworks in adapters and infrastructure when independence is needed.
 
-### Dùng một mô hình cho nhiều bounded context
+### Using one model across multiple bounded contexts
 
-Cùng một danh từ có thể có ý nghĩa khác nhau. Tách mô hình theo ngữ cảnh nghiệp vụ thay vì tạo một lớp dùng chung quá rộng.
+The same noun can carry different meanings. Separate models by business context instead of creating one overly broad shared class.
 
-### Tách lớp quá mức
+### Over-layering
 
-Không phải mọi String đều cần Value Object và không phải mọi bảng đều cần một aggregate. Chỉ tạo abstraction khi nó diễn đạt ý nghĩa, quy tắc hoặc ranh giới thực sự.
+Not every `String` needs a Value Object and not every table needs an aggregate. Create abstractions only when they express real meaning, rules, or boundaries.
 
-## 21. Quy trình xây dựng Domain Model
+## 21. Workflow for building a Domain Model
 
-Khi bắt đầu một chức năng, hãy làm theo trình tự:
+When starting a feature, follow this sequence:
 
-1. **Hiểu miền nghiệp vụ.** Trao đổi với người hiểu nghiệp vụ và thống nhất thuật ngữ.
-2. **Xác định bounded context.** Làm rõ phạm vi mô hình và các hệ thống liên quan.
-3. **Tìm Entity và Value Object.** Xác định identity, giá trị và ràng buộc.
-4. **Tìm hành vi và bất biến.** Ghi rõ điều kiện trước/sau mỗi hành động.
-5. **Xác định aggregate root.** Gom các đối tượng cần bảo vệ nhất quán cùng nhau.
-6. **Đặt quy tắc đúng nơi.** Entity, Value Object, Domain Service hoặc Application Service.
-7. **Xác định Repository và event.** Chỉ tạo hợp đồng cần thiết cho use case.
-8. **Kết nối MVC.** Map request DTO thành command; trả View Model hoặc response DTO.
-9. **Tách persistence khi có lý do.** Ánh xạ Domain Model với ORM Entity ở adapter.
-10. **Kiểm thử bất biến.** Bắt đầu bằng unit test Domain, sau đó kiểm thử application và tích hợp.
+1. **Understand the business domain.** Talk with domain experts and align on terminology.
+2. **Identify bounded contexts.** Clarify model scope and related systems.
+3. **Find Entities and Value Objects.** Identify identities, values, and constraints.
+4. **Find behaviors and invariants.** Document preconditions and postconditions for each action.
+5. **Identify aggregate roots.** Group objects that must protect consistency together.
+6. **Place rules in the right spot.** Entity, Value Object, Domain Service, or Application Service.
+7. **Define Repositories and events.** Create only the contracts needed by use cases.
+8. **Connect MVC.** Map request DTOs to commands; return View Models or response DTOs.
+9. **Separate persistence when justified.** Map Domain Model to ORM Entity in adapters.
+10. **Test invariants.** Start with Domain unit tests, then test application and integration.
 
-Trước khi hoàn thành, hãy tự hỏi:
+Before finishing, ask yourself:
 
-- Tên lớp và phương thức có dùng đúng ngôn ngữ nghiệp vụ không?
-- Đối tượng nào có identity và đối tượng nào chỉ là giá trị?
-- Bất biến nào phải luôn đúng?
-- Có một aggregate root rõ ràng kiểm soát thay đổi không?
-- Quy tắc đang nằm trong Domain hay bị rải ở Controller?
-- Application Service đang điều phối hay đang chứa quá nhiều nghiệp vụ?
-- Domain Model có phụ thuộc HTTP, template hoặc ORM không cần thiết không?
-- Các bounded context có đang dùng chung một mô hình dù ngữ nghĩa khác nhau không?
-- Unit test có thể xác nhận quy tắc mà không cần database không?
+- Do class and method names use accurate business language?
+- Which objects have identity and which are purely values?
+- Which invariants must always hold?
+- Is there a clear aggregate root controlling changes?
+- Do rules live in the Domain or are they scattered in Controllers?
+- Is the Application Service orchestrating or holding too much business logic?
+- Does the Domain Model have unnecessary dependencies on HTTP, templates, or ORMs?
+- Are bounded contexts sharing one model despite differing semantics?
+- Can unit tests verify rules without needing a database?
 
-## 22. Kết luận
+## 22. Conclusion
 
-Domain Model biểu diễn khái niệm, hành vi và quy tắc của một miền nghiệp vụ. Trong MVC, nó là phần nghiệp vụ của Model theo nghĩa rộng; nó khác với Model attribute của Spring MVC, View Model, Request DTO và ORM Entity.
+The Domain Model represents concepts, behaviors, and rules of a business domain. In MVC, it is the business part of the Model in the broad sense; it differs from Spring MVC's `Model` attributes, View Models, Request DTOs, and ORM Entities.
 
-Thiết kế hướng miền bắt đầu từ ngôn ngữ chung và ranh giới bounded context, sau đó mô hình hóa Entity, Value Object, Aggregate, Domain Service và Domain Event khi cần. Aggregate Root bảo vệ bất biến; Application Service điều phối ca sử dụng; Repository cung cấp hợp đồng lưu trữ; Controller chỉ chuyển đổi tương tác HTTP thành lời gọi ứng dụng. Khi các ranh giới này rõ ràng, quy tắc nghiệp vụ có thể được tái sử dụng giữa nhiều giao diện, kiểm thử độc lập và phát triển mà không bị chi phối bởi cấu trúc View hoặc database.
-
+Domain-driven design starts from ubiquitous language and bounded context boundaries, then models Entities, Value Objects, Aggregates, Domain Services, and Domain Events when needed. The Aggregate Root protects invariants; Application Services orchestrate use cases; Repositories provide storage contracts; Controllers merely convert HTTP interactions into application calls. When these boundaries are clear, business rules can be reused across multiple interfaces, tested independently, and evolved without being dictated by View or database structures.

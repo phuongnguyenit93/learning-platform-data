@@ -1,13 +1,13 @@
-# Tránh đưa hạ tầng logging, cache hoặc retry làm lộ chi tiết không cần thiết
+# Avoiding Unnecessary Detail Leaks from Logging, Caching, or Retry Infrastructure
 
-## 1. Bài toán: kết hợp kỹ thuật mà không làm rò rỉ chi tiết hạ tầng
+## 1. The Problem: Combining Techniques Without Leaking Infrastructure Details
 
-Trong **Dependency Injection (DI)**, một thành phần nhận các phụ thuộc từ bên ngoài thay vì tự tạo chúng. **Inversion of Control (IoC)** giúp chuyển việc chọn và lắp ghép implementation về **composition root**. Với **constructor injection**, những phụ thuộc thật sự cần cho công việc của lớp được thể hiện qua constructor, tạo điều kiện thay thế bằng Java thuần trước khi dùng DI container.
+In **Dependency Injection (DI)**, a component receives its dependencies from outside instead of creating them itself. **Inversion of Control (IoC)** shifts implementation selection and assembly to the **composition root**. With **constructor injection**, the dependencies truly needed for a class's job appear directly in its constructor, enabling plain-Java substitution before adopting a DI container.
 
-Khi ứng dụng phát triển, chúng ta thường cần thêm **logging**, **cache** và **retry**. Đây là các mối quan tâm mang tính hạ tầng hoặc xuyên suốt nhiều thành phần (*cross-cutting concerns*). Nếu đưa chúng vào từng lớp nghiệp vụ một cách tùy tiện, code có thể biến thành:
+As applications grow, we routinely need **logging**, **caching**, and **retries**. These are infrastructure or *cross-cutting concerns*. Dropping them arbitrarily into business classes turns code into:
 
 ```java
-// Anti-pattern minh họa; không phải đoạn mã chạy độc lập.
+// Illustrative anti-pattern; not a standalone runnable snippet.
 final class PriceService {
     private final RemotePriceClient client;
     private final Logger logger;
@@ -30,29 +30,29 @@ final class PriceService {
 }
 ```
 
-Có thể thấy lớp vừa quyết định **giá cần tra**, vừa biết API cache, logger, tên key, client từ xa và cách lặp khi lỗi. Hậu quả gồm:
+Here the class simultaneously decides **which price to look up** and knows the cache API, logger, key format, remote client, and retry logic. Consequences include:
 
-- Đổi thư viện log, cache hoặc retry kéo theo thay đổi code nghiệp vụ.
-- Khó kiểm thử quy tắc giá một cách độc lập vì lớp phải dựng thêm nhiều công cụ hạ tầng.
-- Dễ ghi nhầm tenant ID, thông tin khách hàng, token hoặc toàn bộ request vào log.
-- Có nguy cơ cache dùng sai khóa dẫn tới dữ liệu của tenant này xuất hiện ở tenant khác.
-- Retry có thể làm lặp các thao tác có side effect, gây thanh toán/trừ kho hai lần.
-- Khi nhiều lớp tự retry, số lần gọi mạng có thể tăng theo cấp số nhân.
-- Scope và ownership của client/cache/executor không rõ ai tạo, ai đóng.
+- Changing the logging, caching, or retry library forces edits to business code.
+- Pricing rules become hard to test independently because the class requires setting up multiple infrastructure tools.
+- It is easy to accidentally log tenant IDs, customer data, tokens, or entire requests.
+- Wrong cache keys risk exposing one tenant's data to another tenant.
+- Retries can repeat side-effecting operations, causing double charges or double inventory deductions.
+- When multiple layers retry independently, outbound network calls can multiply exponentially.
+- Scope and ownership of clients/caches/executors become unclear—who creates them and who closes them?
 
-**Mục tiêu của bài học không phải “cấm tuyệt đối logging, cache, retry trong mọi lớp”.** Mục tiêu là giữ **ranh giới trách nhiệm**: logic nghiệp vụ biết những khái niệm nghiệp vụ thực sự cần, còn quyết định về adapter, cache policy, retry policy, telemetry và lifecycle được đặt tại nơi phù hợp.
+**The goal of this lesson is not to “forbid logging, caching, or retries in every class.”** The goal is preserving **clear boundaries of responsibility**: business logic knows the business concepts it genuinely needs, while adapter, cache-policy, retry-policy, telemetry, and lifecycle decisions live in the right places.
 
-Kết thúc bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Phân biệt logging kỹ thuật với sự kiện nghiệp vụ/audit bắt buộc.
-2. Dùng **Decorator** kết hợp constructor injection để thêm logging, cache và retry mà không sửa service.
-3. Chọn vị trí decorator ở composition root và giải thích tác động của **thứ tự bọc**.
-4. Nhận diện các rủi ro caching (khóa, scope, stale data, invalidation) và retry (transient error, idempotency, timeout, backoff).
-5. Viết và kiểm thử object graph bằng Java thuần, trước khi cân nhắc interceptor, AOP hoặc DI container.
+1. Distinguish technical logging from mandatory business/audit events.
+2. Combine **Decorator** with constructor injection to add logging, caching, and retries without editing the service.
+3. Place decorators in the composition root and explain the effects of **wrapping order**.
+4. Identify caching risks (keys, scope, stale data, invalidation) and retry risks (transient errors, idempotency, timeouts, backoff).
+5. Write and test an object graph in plain Java before considering interceptors, AOP, or a DI container.
 
-## 2. Xác định ranh giới: nghiệp vụ cần gì, hạ tầng cung cấp gì?
+## 2. Defining the Boundary: What Business Logic Needs vs. What Infrastructure Provides
 
-Giả sử `PriceService` cần giá đơn vị của một sản phẩm để tính tổng tiền. Hợp đồng mà nghiệp vụ dùng có thể rất nhỏ:
+Suppose `PriceService` needs a product's unit price to calculate an order total. The contract used by business logic can be very small:
 
 ```java
 interface PriceLookup {
@@ -60,11 +60,11 @@ interface PriceLookup {
 }
 ```
 
-`PriceService` chỉ cần `PriceLookup`. Nó không cần biết dữ liệu đến từ HTTP, database, cache hay một fake trong test; cũng không cần biết thư viện log hoặc retry.
+`PriceService` only needs `PriceLookup`. It does not need to know whether data comes from HTTP, a database, a cache, or a test fake; nor does it need to know logging or retry libraries.
 
 ```text
                        Composition Root
-                        chọn/lắp ghép
+                      selects / wires
                              |
                              v
                  TracingPriceLookup
@@ -79,76 +79,76 @@ interface PriceLookup {
                  RemotePriceAdapter
                              |
                              v
-                    (hệ thống ngoài)
+                    (external system)
 
                   PriceService
                        |
                  PriceLookup
-               (hợp đồng nghiệp vụ)
+               (business contract)
 ```
 
-Cả `TracingPriceLookup`, `CachingPriceLookup`, `RetryingPriceLookup` và `RemotePriceAdapter` đều triển khai **cùng một hợp đồng `PriceLookup`**. Composition root ghép chúng lại rồi inject **một** `PriceLookup` vào `PriceService`.
+`TracingPriceLookup`, `CachingPriceLookup`, `RetryingPriceLookup`, and `RemotePriceAdapter` all implement **the same `PriceLookup` contract**. The composition root wires them together and injects **one** `PriceLookup` into `PriceService`.
 
-Đây là sự kết hợp giữa:
+This combines:
 
-- **Dependency Inversion Principle (DIP):** nghiệp vụ phụ thuộc hợp đồng phù hợp, không phụ thuộc lớp HTTP/cache/log cụ thể.
-- **Decorator:** thêm hành vi trước/sau lời gọi qua một lớp có cùng interface.
-- **Constructor injection:** truyền dependency rõ ràng, tránh tìm kiếm ngầm qua registry/container.
-- **Composition root:** chọn implementation và thứ tự decorator ở ranh giới khởi động.
+- **Dependency Inversion Principle (DIP):** business logic depends on a fitting contract, not concrete HTTP/cache/log classes.
+- **Decorator:** adds behavior before/after calls via a class sharing the same interface.
+- **Constructor injection:** passes dependencies explicitly, avoiding hidden lookups through a registry/container.
+- **Composition root:** picks implementations and decorator order at the startup boundary.
 
-### 2.1. Không phải hạ tầng nào cũng cần một interface tùy biến
+### 2.1. Not Every Infrastructure Concern Needs a Custom Interface
 
-Một lớp nghiệp vụ không nhất thiết phải tạo interface cho từng thao tác nhỏ hay cho mọi thư viện. Nếu logging chỉ phục vụ chẩn đoán nội bộ, có thể đặt ở adapter, decorator hoặc cơ chế instrumentation tại ranh giới thích hợp.
+A business class does not have to define an interface for every tiny operation or library. If logging is purely for internal diagnostics, it can live in an adapter, a decorator, or instrumentation at the appropriate boundary.
 
-Ngược lại, nếu một thao tác như **ghi sự kiện thanh toán đã xác nhận** là yêu cầu nghiệp vụ bắt buộc, nó có thể cần một hợp đồng nghiệp vụ tường minh như `PaymentAuditRecorder`. Không được tùy tiện bỏ thao tác audit chỉ vì xem đó là “logging kỹ thuật”. Điểm khác nhau là:
+Conversely, if an operation like **recording a confirmed payment event** is a mandatory business requirement, it may need an explicit business contract such as `PaymentAuditRecorder`. Never drop a required audit step casually just by labeling it “technical logging.” The difference is:
 
-| Nội dung | Logging kỹ thuật | Audit/sự kiện nghiệp vụ |
+| Aspect | Technical logging | Mandatory business/audit event |
 | --- | --- | --- |
-| Mục tiêu | Chẩn đoán, quan sát latency, lỗi gọi dependency. | Ghi nhận sự kiện mà nghiệp vụ hoặc quy định yêu cầu. |
-| Ví dụ | `price.lookup.failed`, thời lượng gọi API. | `PAYMENT_CAPTURED`, `ORDER_APPROVED`. |
-| Có cần xuất hiện ở use case? | Thường có thể đặt ở decorator/adapter. | Có thể là một bước bắt buộc của luồng nghiệp vụ. |
-| Nếu hệ thống ghi lỗi | Thường không nên tự ý thay đổi kết quả nghiệp vụ; phải có chính sách quan sát phù hợp. | Có thể ảnh hưởng tính đúng đắn, transaction hoặc trạng thái nghiệp vụ. |
-| Dữ liệu trong event | Giới hạn metadata đã được cho phép. | Theo hợp đồng audit và quy tắc bảo mật/lưu trữ cụ thể. |
+| Purpose | Diagnostics, observing latency, dependency call errors. | Recording events required by business rules or regulations. |
+| Examples | `price.lookup.failed`, API call duration. | `PAYMENT_CAPTURED`, `ORDER_APPROVED`. |
+| Must it appear in use case? | Usually fits in a decorator/adapter. | May be a mandatory step of the business flow. |
+| If recording fails | Should typically not silently alter business outcome; needs a proper observability policy. | Can affect correctness, transactions, or business state. |
+| Data in event | Restricted to allowlisted metadata. | Governed by audit contract and security/retention rules. |
 
-Như vậy, **không dùng “ẩn hết trong decorator” để che một side effect nghiệp vụ bắt buộc**. Cần biết điều gì thuộc chính sách nghiệp vụ và điều gì chỉ là cơ chế triển khai.
+Thus, **never use “hide everything in a decorator” to disguise a mandatory business side effect**. Know what belongs to business policy and what is purely an implementation mechanism.
 
-## 3. Chọn cách kết hợp: Decorator, Adapter, Factory hay Interceptor?
+## 3. Choosing the Technique: Decorator, Adapter, Factory, or Interceptor?
 
-| Kỹ thuật | Trách nhiệm | Dùng khi |
+| Technique | Responsibility | Use when |
 | --- | --- | --- |
-| **Adapter** | Chuyển giao diện ứng dụng sang SDK/HTTP/SQL cụ thể. | Kết nối hạ tầng và giữ chi tiết thư viện ngoài lớp nghiệp vụ. |
-| **Decorator** | Bọc một interface và thêm hành vi như cache, retry hoặc tracing. | Muốn thêm tính năng qua composition mà không sửa lớp sử dụng dependency. |
-| **Factory/Provider** | Tạo instance theo thời điểm, cấu hình hoặc scope. | Dependency cần tạo muộn, riêng cho request/task hoặc thay đổi theo cấu hình. |
-| **Interceptor/AOP** | Chèn hành vi theo điểm cắt mà framework hỗ trợ. | Nhiều thành phần cần instrumentation đồng nhất và nhóm chấp nhận sự phụ thuộc vào cơ chế framework. |
-| **Composition root** | Quyết định dùng implementation nào và ghép các lớp trên. | Tại bootstrap hay ranh giới lắp ghép được kiểm soát. |
+| **Adapter** | Translates an application interface to a specific SDK/HTTP/SQL API. | Connecting infrastructure while keeping library details out of business classes. |
+| **Decorator** | Wraps an interface to add behaviors like caching, retries, or tracing. | Adding features via composition without modifying the consumer class. |
+| **Factory/Provider** | Supplies instances based on timing, config, or scope. | Dependencies need lazy creation, per-request/task isolation, or config-driven instantiation. |
+| **Interceptor/AOP** | Inserts behavior at framework-supported join points. | Many components need uniform instrumentation and the team accepts framework coupling. |
+| **Composition root** | Decides which implementations to use and wires the above pieces. | At bootstrap or a controlled assembly boundary. |
 
-Không nên thêm cả bốn cơ chế cho một use case nhỏ. Với Java thuần, **Decorator + constructor injection + một composition root rõ ràng** thường đã đủ để học và kiểm chứng các ranh giới.
+Do not stack all four mechanisms for a small use case. In plain Java, **Decorator + constructor injection + a clear composition root** is usually enough to learn and verify boundaries.
 
-### 3.1. Lợi ích và giới hạn của decorator
+### 3.1. Benefits and Limits of Decorators
 
-Decorator giúp lớp sử dụng chỉ thấy `PriceLookup`, nhưng nó **không tự giải quyết**:
+Decorators let the consumer see only `PriceLookup`, yet they **do not automatically solve**:
 
-- Cache key đúng theo tenant, vùng giá, tiền tệ hoặc quyền truy cập;
-- Việc invalidation/TTL/giới hạn bộ nhớ;
-- Điều kiện retry an toàn và ngân sách thời gian;
-- Việc ghi log không chứa bí mật;
-- Thread safety, lifecycle hoặc thứ tự shutdown.
+- Proper cache keys across tenants, pricing regions, currencies, or permissions;
+- Invalidation/TTL/memory bounds;
+- Safe retry conditions and time budgets;
+- Keeping secrets out of logs;
+- Thread safety, lifecycle, or shutdown ordering.
 
-Mỗi decorator phải có **contract và chính sách rõ ràng**, được kiểm thử như một thành phần riêng. Nếu decorator chỉ che một behavior phức tạp mà không có ownership hay tài liệu, kiến trúc cũng có thể trở nên khó hiểu.
+Each decorator must have an **explicit contract and policy**, tested as its own component. If a decorator hides complex behavior without clear ownership or documentation, architecture becomes harder to understand too.
 
-## 4. Ví dụ Java thuần: service không biết logging, cache và retry
+## 4. Plain-Java Example: A Service Unaware of Logging, Caching, and Retries
 
-Ta xây một chương trình tra giá sản phẩm theo tenant. `PriceService` chỉ nhận `PriceLookup`; composition root tạo ba decorator để bổ sung hành vi.
+We build a tenant-aware product price lookup. `PriceService` takes only `PriceLookup`; the composition root constructs three decorators to attach behaviors.
 
-**Các giả định của ví dụ:**
+**Example assumptions:**
 
-- `PriceLookup.priceVnd(...)` là thao tác **đọc**, không thay đổi trạng thái bên ngoài, và an toàn để gọi lại nếu adapter báo lỗi tạm thời theo contract minh họa.
-- Giá cố định `125.000 VND` là dữ liệu giả. Adapter không gọi HTTP thật.
-- Cache dạng `HashMap` chỉ để chạy **đơn luồng**, không có TTL hoặc giới hạn kích thước; không được mang nguyên xi vào server production.
-- Trace chỉ ghi **mã sự kiện cố định**, không ghi tenant ID, SKU, credential hay exception message.
-- `RetryPause` là điểm injection để quan sát lần retry, **không tự ngủ/chờ**. Production cần backoff, deadline và cơ chế hủy có kiểm soát.
+- `PriceLookup.priceVnd(...)` is a **read** operation causing no external state mutation and is safe to retry on transient failures per this illustrative contract.
+- The fixed price `125,000 VND` is dummy data. The adapter makes no real HTTP calls.
+- The `HashMap`-based cache is strictly **single-threaded**, with no TTL or size bound; do not copy it as-is into a production server.
+- Tracing records only **fixed event codes**, omitting tenant IDs, SKUs, credentials, or exception messages.
+- `RetryPause` is an injection seam to observe retry attempts, **not sleeping/waiting itself**. Production needs backoff, deadlines, and controlled cancellation.
 
-Lưu đoạn sau vào `InfrastructureDecoratorDemo.java`:
+Save the code below into `InfrastructureDecoratorDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -157,7 +157,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-// Giá trị khóa bất biến: cache phải xét cả tenant và sản phẩm.
+// Immutable key value: cache must account for both tenant and product.
 final class PriceKey {
     final String tenantId;
     final String sku;
@@ -195,7 +195,7 @@ final class PriceKey {
     }
 }
 
-// Hợp đồng ứng dụng. Không lộ HTTP, cache hay thư viện log.
+// Application contract. Exposes no HTTP, cache, or logging libraries.
 interface PriceLookup {
     long priceVnd(PriceKey key);
 }
@@ -216,14 +216,14 @@ final class PriceService {
     }
 }
 
-// Chỉ lỗi thuộc nhóm tạm thời mới được retry trong ví dụ.
+// Only transient failures are eligible for retry in this example.
 final class TransientPriceFailure extends RuntimeException {
     TransientPriceFailure() {
         super("PRICE_SOURCE_TEMPORARILY_UNAVAILABLE");
     }
 }
 
-// Adapter giả lập: thất bại một số lần đầu rồi trả giá.
+// Simulated adapter: fails an initial number of calls, then returns a price.
 final class FlakyPriceAdapter implements PriceLookup {
     private int failuresRemaining;
     int calls;
@@ -247,12 +247,12 @@ final class FlakyPriceAdapter implements PriceLookup {
     }
 }
 
-// Không lộ scheduler/Thread.sleep cho nghiệp vụ.
+// Keeps scheduler/Thread.sleep out of business logic.
 interface RetryPause {
     void beforeRetry(int nextAttempt);
 }
 
-// Decorator: retry đúng loại lỗi và giới hạn tổng số lần gọi.
+// Decorator: retries only allowed error types and caps total attempts.
 final class RetryingPriceLookup implements PriceLookup {
     private final PriceLookup delegate;
     private final int maxAttempts;
@@ -284,8 +284,8 @@ final class RetryingPriceLookup implements PriceLookup {
     }
 }
 
-// Decorator: cache CHỈ kết quả trả về thành công.
-// Demo đơn luồng, KHÔNG TTL, KHÔNG giới hạn kích thước.
+// Decorator: caches ONLY successful return values.
+// Single-threaded demo, NO TTL, NO size bound.
 final class CachingPriceLookup implements PriceLookup {
     private final PriceLookup delegate;
     private final Map<PriceKey, Long> cache = new HashMap<>();
@@ -308,7 +308,7 @@ final class CachingPriceLookup implements PriceLookup {
     }
 }
 
-// Hợp đồng trace chỉ nhận MÃ SỰ KIỆN, không nhận input nghiệp vụ.
+// Trace contract accepts ONLY EVENT CODES, never business inputs.
 interface TraceSink {
     void event(String eventCode);
 }
@@ -338,7 +338,7 @@ final class TracingPriceLookup implements PriceLookup {
 
 public class InfrastructureDecoratorDemo {
     public static void main(String[] args) {
-        // Composition root: quyết định implementation, thứ tự, policy.
+        // Composition root: decides implementations, order, policies.
         FlakyPriceAdapter remote = new FlakyPriceAdapter(2);
         List<Integer> retryAttempts = new ArrayList<>();
 
@@ -361,14 +361,14 @@ public class InfrastructureDecoratorDemo {
 }
 ```
 
-Biên dịch và chạy với JDK:
+Compile and run with the JDK:
 
 ```bash
 javac InfrastructureDecoratorDemo.java
 java InfrastructureDecoratorDemo
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 TRACE price.lookup.started
@@ -381,21 +381,21 @@ Adapter calls: 3
 Retry attempts: [2, 3]
 ```
 
-**Diễn giải:**
+**Explanation:**
 
-1. Lần `totalVnd` đầu tiên không có cache, gọi adapter. Adapter báo lỗi tạm thời hai lần, decorator retry thêm lần thứ hai và thứ ba; lần thứ ba thành công với giá `125.000`.
-2. `CachingPriceLookup` chỉ lưu **kết quả thành công**, nên lần tra giá thứ hai với cùng `PriceKey` không gọi adapter nữa.
-3. `TracingPriceLookup` ở **ngoài cùng** ghi một cặp sự kiện cho **mỗi lần service gọi lookup**, dù lần đầu adapter có ba attempt.
-4. `PriceService` không biết retry, cache hit, logging hay tên thư viện. Nó chỉ gọi `PriceLookup` và nhân với số lượng.
-5. Không có mã `tenant-A` hoặc `SKU-42` trong các dòng TRACE; key có `toString()` đã ẩn giá trị trong trường hợp vô tình in object.
+1. The first `totalVnd` misses the cache and calls the adapter. The adapter throws a transient failure twice; the retry decorator retries attempt 2 and 3; attempt 3 succeeds with `125,000`.
+2. `CachingPriceLookup` caches **only successful results**, so the second lookup for the same `PriceKey` does not call the adapter again.
+3. `TracingPriceLookup` sits **outermost**, recording one event pair for **each service lookup call**, even though the first call made three adapter attempts.
+4. `PriceService` knows nothing about retries, cache hits, logging, or library names. It simply calls `PriceLookup` and multiplies by quantity.
+5. Neither `tenant-A` nor `SKU-42` appears in the `TRACE` output; `PriceKey.toString()` redacts its values in case the object is accidentally printed.
 
-**Giới hạn bảo mật:** việc `PriceKey.toString()` không in tenant/SKU **không** có nghĩa hệ thống không lưu giá trị đó trong bộ nhớ, heap dump hoặc cache. Nếu các giá trị là dữ liệu nhạy cảm, vẫn cần chính sách truy cập, lưu giữ, telemetry và vòng đời phù hợp.
+**Security limitation:** `PriceKey.toString()` hiding tenant/SKU does **not** mean those values are absent from memory, heap dumps, or caches. If those values are sensitive, proper access control, retention, telemetry, and lifecycle policies are still required.
 
-## 5. Thứ tự decorator có làm thay đổi hành vi không?
+## 5. Does Decorator Order Change Behavior?
 
-**Có.** Tất cả decorator cùng triển khai một interface, nhưng vị trí trong object graph ảnh hưởng kết quả quan sát được.
+**Yes.** All decorators implement the same interface, yet their position in the object graph changes observable outcomes.
 
-### 5.1. Trace ở ngoài cache, retry ở trong cache
+### 5.1. Tracing Outside Cache, Retry Inside Cache
 
 ```text
 Service
@@ -405,14 +405,14 @@ Service
                  -> Remote
 ```
 
-- Mọi lần gọi `PriceLookup` qua service đều được ghi trace, kể cả cache hit.
-- Cache hit bỏ qua adapter và retry hoàn toàn.
-- Retry chỉ hoạt động khi phải lấy dữ liệu mới; các attempt bên trong được gom vào một lời gọi logic nhìn từ trace ngoài.
-- Nếu muốn biết số **attempt thực tế**, cần instrumentation ở adapter hoặc riêng decorator retry, không suy ra từ số `price.lookup.started`.
+- Every `PriceLookup` call from the service is traced, including cache hits.
+- Cache hits bypass both the adapter and retry completely.
+- Retry operates only when fetching fresh data; inner attempts roll up into one logical call from the outer trace's perspective.
+- To observe **actual backend attempts**, instrument the adapter or retry decorator itself rather than counting `price.lookup.started`.
 
-Đây là thứ tự của ví dụ và thường phù hợp khi trace ở cấp **thao tác logic**; tuy nhiên không phải lựa chọn duy nhất.
+This is the example's order and usually fits tracing at the **logical operation** level; however, it is not the only valid choice.
 
-### 5.2. Cache ở ngoài trace
+### 5.2. Cache Outside Tracing
 
 ```text
 Service
@@ -422,9 +422,9 @@ Service
                  -> Remote
 ```
 
-Khi cache hit, lời gọi kết thúc trước khi đến trace, nên event `price.lookup.started` **không xuất hiện**. Cấu hình này có thể phù hợp nếu mục tiêu là ghi số lần truy cập backend thay vì số lần use case yêu cầu tra giá.
+On a cache hit, the call finishes before reaching tracing, so `price.lookup.started` **does not appear**. This setup can be appropriate when the goal is recording backend accesses rather than use-case price lookups.
 
-### 5.3. Retry ở ngoài cache
+### 5.3. Retry Outside Cache
 
 ```text
 Service
@@ -433,143 +433,143 @@ Service
             -> Remote
 ```
 
-Đường lỗi của cache, lớp delegate và chính sách lưu cache có thể bị thực thi lại. Có tình huống hợp lệ, nhưng cần phân biệt liệu lỗi xảy ra ở backend, trong cache hay ở quá trình serialize. Một lỗi dữ liệu hoặc lỗi cấu hình cache thường **không nên retry một cách vô điều kiện**.
+Cache lookup, delegation, and cache population could all be re-executed on failure. There are valid cases, yet you must distinguish failures in the backend, the cache itself, or serialization. Data errors or cache configuration errors usually **should not be retried unconditionally**.
 
-Đối với nhiều hệ thống, retry được đặt **sát adapter ngoại vi** để lựa chọn chính xác những lỗi kết nối tạm thời mà adapter hiểu được. Tuy vậy, nếu nhiều tầng client/framework đã tự retry, thêm decorator ngoài có thể làm số lần gọi thực tăng quá mức.
+For many systems, retries sit **close to the outbound adapter** to selectively catch transient network errors the adapter understands. Still, if underlying clients or frameworks already retry automatically, adding an outer retry decorator can inflate actual call counts excessively.
 
-### 5.4. Không tự suy rằng mọi decorator giao hoán
+### 5.4. Never Assume Decorators Commute
 
-Với hai decorator `A` và `B`, thông thường `A(B(x))` **không tương đương** `B(A(x))`. Điều đó có thể thể hiện qua:
+For two decorators `A` and `B`, `A(B(x))` is typically **not equivalent** to `B(A(x))`. Differences appear in:
 
-- Số lần ghi log, metric hoặc tracing span;
-- Thời lượng đo được (tính cả retry hay chỉ một attempt);
-- Số lần gọi adapter;
-- Cache có lưu kết quả của lần retry cuối hay của một attempt thất bại;
-- Khi nào exception được phát ra;
-- Thứ tự cleanup của tài nguyên.
+- Number of log entries, metrics, or tracing spans;
+- Measured duration (including retries vs. single attempt);
+- Number of adapter calls;
+- Whether the cache stores the final retry result or a failed attempt;
+- When exceptions are emitted;
+- Resource cleanup order.
 
-**Composition root nên thể hiện thứ tự một cách dễ đọc và có test xác minh các bất biến quan trọng**, thay vì phụ thuộc vào thứ tự interceptor không được bảo đảm bởi framework.
+**The composition root should make ordering easy to read and have tests verifying key invariants**, rather than relying on unguaranteed framework interceptor ordering.
 
-## 6. Logging và tracing: không để chi tiết hạ tầng tràn vào nghiệp vụ
+## 6. Logging and Tracing: Keep Infrastructure Details Out of Business Code
 
-### 6.1. Chỉ ghi những dữ liệu thật sự cần thiết
+### 6.1. Record Only Data Truly Needed
 
-Một logger trực tiếp trong service không phải lúc nào cũng sai. Nhưng nếu service phải biết SDK tracing, định dạng span, metric label hoặc internal HTTP status, ranh giới đã bắt đầu bị lẫn.
+Having a logger directly inside a service is not always wrong. However, once the service must know a tracing SDK, span formats, metric labels, or internal HTTP statuses, boundaries have started to blur.
 
-Một cách tổ chức là:
+A clean separation:
 
-- **Service:** trả về kết quả, ném lỗi theo hợp đồng nghiệp vụ, có thể phát sự kiện nghiệp vụ quan trọng qua một port tường minh.
-- **Tracing decorator:** ghi những mốc kỹ thuật như start/success/failure, duration hoặc attempt count đã được phép.
-- **Adapter:** chuyển exception của SDK ngoài thành loại lỗi phù hợp với ranh giới và bổ sung metadata đã được rà soát.
-- **Composition root:** chọn `TraceSink` và chính sách log phù hợp với môi trường.
+- **Service:** returns results, throws business-contract exceptions, optionally emits significant domain events through an explicit port.
+- **Tracing decorator:** records permitted technical milestones such as start/success/failure, duration, or attempt counts.
+- **Adapter:** translates external SDK exceptions into boundary-appropriate errors and attaches vetted metadata.
+- **Composition root:** selects the `TraceSink` and environment-appropriate logging policy.
 
-Trong demo, `TraceSink` chỉ nhận mã sự kiện, không nhận `PriceKey` hay exception. Điều này giới hạn nguy cơ vô tình nối token, URL hoặc tham số khách hàng vào log.
+In the demo, `TraceSink` accepts only event codes, never `PriceKey` or exceptions. That limits the risk of accidentally concatenating tokens, URLs, or customer parameters into logs.
 
-Đối với production, có thể muốn gắn correlation ID. Khi làm vậy cần xác định **ID nào được phép log**, tránh đưa user token/session cookie/authorization header hoặc dữ liệu người dùng vào event hay metric label.
+In production, you may want a correlation ID. When doing so, define **which IDs may be logged**, keeping user tokens, session cookies, authorization headers, and personal data out of events and metric labels.
 
-### 6.2. Không nuốt hoặc làm méo lỗi nghiệp vụ chỉ vì log
+### 6.2. Never Swallow or Distort Business Errors Just to Log
 
-Một sai lầm thường gặp là:
+A common mistake:
 
 ```java
-// Mẫu cần tránh: ngoại lệ mất ngữ nghĩa và log lộ chi tiết.
+// Pattern to avoid: loses error semantics and leaks details in logs.
 try {
     return remote.call();
 } catch (Exception ex) {
     logger.error("Failed: " + ex.getMessage());
-    return 0; // Giá giả có thể đi tiếp như một giá thật.
+    return 0; // A fake price may continue downstream as if real.
 }
 ```
 
-`remote` và `logger` là các đối tượng giả định. Đoạn này vừa có thể log message chứa secret, vừa biến lỗi hệ thống thành giá `0` hợp lệ giả tạo. Nếu yêu cầu nghiệp vụ cho phép fallback, hãy biểu diễn fallback như một **chính sách có chủ đích và kiểm thử riêng**, không dùng giá trị “tiện tay”.
+`remote` and `logger` are hypothetical objects. This both risks logging messages containing secrets and turns a system outage into a seemingly valid price of `0`. If business rules allow a fallback, model that fallback as an **intentional, separately tested policy**, not a convenient placeholder value.
 
-Trong ví dụ Java, `TracingPriceLookup` **ném lại cùng RuntimeException**. Tuy nhiên, nếu chính `TraceSink.event(...)` ném exception thì vẫn có thể làm thay đổi kết quả hoặc che lỗi gốc. Một hệ thống production phải quy định chính sách khi telemetry hỏng (cô lập tác động, đệm/bỏ sự kiện có giám sát hoặc coi là lỗi bắt buộc tùy contract). Không nên giả định mọi framework log đều hoàn toàn không gây lỗi.
+In the Java example, `TracingPriceLookup` **rethrows the same `RuntimeException`**. Yet if `TraceSink.event(...)` itself throws an exception, it can still change the outcome or mask the root error. A production system must specify its policy when telemetry fails (isolate impact, drop/buffer events with monitoring, or treat as mandatory failure per contract). Never assume every logging framework is completely error-free.
 
-### 6.3. Logging kỹ thuật không thay thế audit đáng tin cậy
+### 6.3. Technical Logging Does Not Replace Reliable Auditing
 
-Sự kiện `price.lookup.succeeded` không chứng minh một giao dịch nghiệp vụ đã được ghi nhận bền vững. Nếu cần audit bắt buộc cho thanh toán hoặc thao tác thay đổi quyền, hãy xây một use case/port tương ứng và xét transaction, consistency, retention và phân quyền. Logging của decorator chỉ là quan sát kỹ thuật theo hợp đồng đã chọn.
+A `price.lookup.succeeded` event does not prove a business transaction was durably recorded. If mandatory auditing is required for payments or permission changes, build a dedicated use case/port and address transactions, consistency, retention, and access control. Decorator logging is purely technical observation under its chosen contract.
 
-## 7. Cache: tối ưu hóa phải tôn trọng ngữ nghĩa dữ liệu
+## 7. Caching: Optimization Must Respect Data Semantics
 
-Cache có thể tăng tốc đọc, nhưng **dữ liệu cache sai còn nguy hiểm hơn không có cache**. Trước khi thêm `CachingPriceLookup`, phải xác định:
+Caching can speed up reads, yet **wrong cached data is more dangerous than no cache**. Before adding `CachingPriceLookup`, clarify:
 
-### 7.1. Cache key phải đủ bối cảnh
+### 7.1. Cache Keys Must Capture Full Context
 
-Ví dụ dùng `PriceKey(tenantId, sku)` và triển khai `equals/hashCode` theo **cả hai trường**. Nếu chỉ dùng `sku`, tenant B có thể nhìn thấy giá của tenant A trong trường hợp giá tùy tenant.
+The example uses `PriceKey(tenantId, sku)` and implements `equals/hashCode` over **both fields**. Using only `sku` could expose tenant A's prices to tenant B whenever pricing is tenant-specific.
 
-Trong ứng dụng thật, khóa có thể còn cần currency, khu vực, phân khúc khách hàng, chính sách giảm giá, phiên bản cấu hình hoặc quyền xem dữ liệu. Mỗi yếu tố **thực sự ảnh hưởng kết quả** phải được xét trong chiến lược key.
+In real applications, keys may also need currency, pricing region, customer segment, discount policy, config version, or read permissions. Every factor that **actually affects the result** must be factored into the key strategy.
 
-Không nối các giá trị tùy ý thành `tenant + ":" + sku` nếu không có quy tắc escaping/canonicalization rõ; hai cặp giá trị khác nhau có thể tạo cùng chuỗi khóa. Một kiểu khóa bất biến với `equals/hashCode` phù hợp thường dễ kiểm tra hơn.
+Avoid concatenating arbitrary strings as `tenant + ":" + sku` without explicit escaping/canonicalization; two distinct pairs can collide into the same string key. An immutable key type with proper `equals/hashCode` is usually easier to test.
 
-**Nhưng “đủ khóa” không đồng nghĩa “được phép giữ dữ liệu”.** Tenant ID/SKU có thể là dữ liệu nhạy cảm; cache cần quyền truy cập và retention phù hợp.
+**Yet a “complete key” does not automatically grant permission to retain data.** Tenant IDs or SKUs can still be sensitive data; caches require appropriate access controls and retention policies.
 
-### 7.2. Thời hạn, invalidation và tính đúng đắn
+### 7.2. Expiration, Invalidation, and Correctness
 
-`HashMap` trong demo **không có TTL, không giới hạn dung lượng và không invalidation**. Nó chỉ minh họa vị trí decorator. Production thường cần:
+The `HashMap` in the demo **has no TTL, no capacity limit, and no invalidation**. It illustrates decorator placement only. Production usually requires:
 
-- Quy định khi nào giá bị coi là cũ và được phép trả giá cũ trong bao lâu.
-- Vô hiệu hóa hoặc cập nhật cache khi giá thay đổi.
-- Giới hạn số entry/dung lượng, eviction và giám sát hit/miss.
-- Giải quyết lỗi đồng thời khi nhiều request cùng miss (*cache stampede*).
-- Tránh cache response cá nhân hóa dưới khóa quá rộng.
-- Quy định cache lỗi, kết quả rỗng hoặc dữ liệu bị từ chối: mặc định demo **không cache exception**.
+- Defining when a price is stale and how long stale prices may be served.
+- Invalidating or refreshing cached entries when prices change.
+- Bounding entry count/memory, eviction policies, and hit/miss monitoring.
+- Handling concurrent cache misses (*cache stampede*).
+- Avoiding caching personalized responses under overly broad keys.
+- Defining policies for errors, empty results, and rejections: by default, the demo **does not cache exceptions**.
 
-Khi giá quyết định thanh toán thật, có thể phải kiểm tra lại giá/phiên bản giá tại thời điểm chốt giao dịch. **Cache không tự bảo đảm tính nhất quán với nguồn dữ liệu**.
+When a price governs real payment capture, you may need to re-verify the price or price-list version at checkout commitment time. **Caching does not automatically guarantee consistency with the source of truth.**
 
-### 7.3. Scope và thread safety
+### 7.3. Scope and Thread Safety
 
-`HashMap` trong ví dụ không thread-safe khi bị nhiều thread truy cập/ghi đồng thời. Nếu wrapper được dùng chung trong web server, cần triển khai cache phù hợp với concurrency, chính sách key/TTL và lifecycle. Chuyển sang `ConcurrentHashMap` là một bước kỹ thuật nhưng **không tự giải quyết** cache stampede, TTL, versioning, dữ liệu nhạy cảm hoặc consistency.
+`HashMap` in the example is not thread-safe under concurrent reads and writes. If the wrapper is shared across web-server threads, use a cache implementation suited for concurrency, key/TTL policies, and lifecycle. Switching to `ConcurrentHashMap` is a mechanical step that **does not by itself solve** cache stampedes, TTL, versioning, sensitive data, or consistency.
 
-Một cache dùng cho request có ranh giới khác cache application-wide; giữ dữ liệu người dùng qua request sau có thể vi phạm yêu cầu tách biệt. Composition root hoặc scope boundary phải chọn đúng thời gian sống cho cache, chứ `Map` không tự quyết định được.
+A per-request cache has a different boundary than an application-wide cache; retaining user data across subsequent requests can violate isolation requirements. The composition root or scope boundary must pick the right cache lifetime; a `Map` cannot choose its own scope.
 
-## 8. Retry: chỉ lặp các thao tác an toàn, đúng loại lỗi
+## 8. Retry: Only Repeat Safe Operations for the Right Errors
 
-Retry là nơi dễ gây lỗi nghiệp vụ nghiêm trọng nhất khi được áp dụng tùy tiện.
+Retries are one of the easiest places to cause severe business bugs when applied indiscriminately.
 
-### 8.1. Lỗi nào đáng thử lại?
+### 8.1. Which Errors Are Worth Retrying?
 
-Những lỗi có thể mang tính tạm thời:
+Potentially transient failures:
 
-- Timeout hoặc mất kết nối ngắn hạn;
-- Throttling/busy có tín hiệu retry theo contract;
-- Backend tạm thời không sẵn sàng.
+- Brief timeouts or network drops;
+- Throttling/busy responses carrying retry signals per contract;
+- Temporarily unavailable backends.
 
-Những lỗi **không nên retry mù quáng**:
+Failures **never to retry blindly**:
 
-- Input không hợp lệ, thiếu quyền, sai token hoặc lỗi cấu hình;
-- Một lỗi nghiệp vụ vĩnh viễn như “sản phẩm không tồn tại” nếu contract không nói nó có thể thay đổi ngay;
-- Lỗi lập trình như `NullPointerException` hoặc vi phạm invariant.
+- Invalid input, missing permissions, bad tokens, or configuration errors;
+- Permanent business errors like “product does not exist” unless the contract states it may resolve immediately;
+- Programming bugs such as `NullPointerException` or invariant violations.
 
-Trong demo, `RetryingPriceLookup` chỉ bắt `TransientPriceFailure`. `IllegalArgumentException` không bị retry. Một adapter thật cần **phân loại lỗi ở biên** và hiểu đúng semantics của API ngoài; đừng bắt mọi `RuntimeException` rồi retry.
+In the demo, `RetryingPriceLookup` catches only `TransientPriceFailure`. `IllegalArgumentException` is not retried. A real adapter must **classify errors at the boundary** and understand external API semantics; never catch every `RuntimeException` and retry.
 
-### 8.2. Idempotency và side effect
+### 8.2. Idempotency and Side Effects
 
-Đọc giá trong ví dụ được giả định an toàn để gọi lại. Nhưng giả định này **không áp dụng cho mọi thao tác**.
+Reading a price in the example is assumed safe to repeat. That assumption **does not apply to every operation**.
 
-Nếu retry `PaymentGateway.capture(...)`, request trước có thể đã được backend xử lý thành công nhưng response bị mất. Gọi lại có thể ghi nợ hai lần nếu backend không có bảo đảm idempotency.
+If you retry `PaymentGateway.capture(...)`, the earlier request may have succeeded on the backend while the response was lost. Retrying can double-charge the customer if the backend lacks idempotency guarantees.
 
-Một luồng có side effect chỉ nên retry khi **contract và cơ chế idempotency** đã rõ (ví dụ idempotency key ổn định được hệ thống nhận và xử lý đúng, transaction hoặc giao thức có khả năng khử trùng lặp). Việc chỉ thêm decorator retry không tạo ra các bảo đảm đó.
+A flow with side effects should only retry when **idempotency contracts and mechanisms** are clear (e.g., a stable idempotency key honored by the receiver, transactions, or deduplicating protocols). Adding a retry decorator alone creates none of those guarantees.
 
-### 8.3. Tổng số attempt và backoff
+### 8.3. Total Attempts and Backoff
 
-Trong ví dụ, `maxAttempts = 3` có nghĩa **tối đa ba lần gọi tổng cộng**, không phải “một lần đầu cộng thêm ba lần retry”. Danh sách `[2, 3]` ghi thời điểm chuyển sang attempt thứ hai và thứ ba.
+In the example, `maxAttempts = 3` means **at most three calls total**, not “one initial call plus three retries.” The list `[2, 3]` records transitions into attempt two and attempt three.
 
-Production thường cần:
+Production typically needs:
 
-- **Exponential backoff có jitter** hoặc chính sách theo `Retry-After`, tránh đồng loạt retry.
-- **Timeout/deadline tổng** cho cả lời gọi logic, không chỉ từng attempt.
-- Cơ chế hủy và tôn trọng thread interruption nếu có chờ.
-- Giới hạn số attempt và khả năng mở circuit khi backend gặp sự cố dài.
-- Observability phân biệt **logical call count** với **backend attempt count**.
-- Tránh retry ở nhiều tầng mà không phối hợp.
+- **Exponential backoff with jitter** or policies honoring `Retry-After`, avoiding synchronized retry storms.
+- **Overall timeout/deadline** for the logical call, not just per attempt.
+- Cancellation handling and respecting thread interruption while waiting.
+- Bounded attempt counts and circuit-breaking when a backend suffers sustained outages.
+- Observability separating **logical call count** from **backend attempt count**.
+- Avoiding uncoordinated retries across multiple layers.
 
-Ví dụ: một client retry 3 attempt và một decorator ngoài cũng retry 3 attempt có thể sinh **tối đa 9 lần gọi backend** cho một yêu cầu logic, chưa tính các proxy khác. Retry càng nhiều không đồng nghĩa hệ thống càng bền vững.
+For instance, a client retrying 3 attempts wrapped by an outer decorator retrying 3 attempts can trigger **up to 9 backend calls** for one logical request, before counting other proxies. More retries do not automatically make a system more resilient.
 
-**`RetryPause` trong demo cố ý không ngủ để test xác định.** Nó là seam để đưa vào chiến lược chờ, không phải chính sách retry đầy đủ cho production.
+**`RetryPause` in the demo deliberately does not sleep so tests remain deterministic.** It is a seam for plugging in wait strategies, not a complete production retry policy.
 
-## 9. Kiểm thử bằng fake: xác minh decorator không làm rò chi tiết
+## 9. Testing with Fakes: Proving Decorators Do Not Leak Details
 
-Unit test có thể tự tạo object graph với fake và spy, không cần DI container, mạng hoặc thư viện mock. Tạo file `InfrastructureDecoratorTest.java` cạnh `InfrastructureDecoratorDemo.java`:
+Unit tests can assemble the object graph with fakes and spies, requiring no DI container, network, or mocking library. Create `InfrastructureDecoratorTest.java` alongside `InfrastructureDecoratorDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -612,7 +612,7 @@ public class InfrastructureDecoratorTest {
     }
 
     public static void main(String[] args) {
-        // Lắp graph cho test: adapter fake + decorator thật.
+        // Wire test graph: fake adapter + real decorators.
         FlakyPriceAdapter flaky = new FlakyPriceAdapter(2);
         RecordingTraceSink traces = new RecordingTraceSink();
         RecordingRetryPause retries = new RecordingRetryPause();
@@ -625,37 +625,37 @@ public class InfrastructureDecoratorTest {
 
         PriceKey tenantA = new PriceKey("tenant-A", "SKU-42");
         check(service.totalVnd(tenantA, 2) == 250_000L,
-                "Sai tổng tiền lần đầu");
+                "Wrong total on first lookup");
         check(service.totalVnd(new PriceKey(
                 "tenant-A", "SKU-42"), 1) == 125_000L,
-                "Sai giá lần hai");
+                "Wrong price on second lookup");
 
-        // Cache hit: không gọi lại adapter, không retry thêm.
+        // Cache hit: no extra adapter call, no extra retries.
         check(flaky.calls == 3,
-                "Cache hit vẫn gọi backend");
+                "Cache hit still called backend");
         check(retries.nextAttempts.equals(Arrays.asList(2, 3)),
-                "Số lần retry không đúng");
+                "Incorrect retry attempt count");
         check(traces.events.equals(Arrays.asList(
                 "price.lookup.started", "price.lookup.succeeded",
                 "price.lookup.started", "price.lookup.succeeded")),
-                "Trace của logical calls không đúng");
+                "Incorrect logical call trace");
 
-        // Khóa phải chứa tenant: tenant khác tạo một cache miss.
+        // Key must include tenant: different tenant causes cache miss.
         check(service.totalVnd(
                 new PriceKey("tenant-B", "SKU-42"), 1) == 125_000L,
-                "Sai giá tenant khác");
+                "Wrong price for another tenant");
         check(flaky.calls == 4,
-                "Cache key bị lẫn giữa các tenant");
+                "Cache key collided across tenants");
 
-        // Kiểm tra log không in raw key.
+        // Verify logs never print raw keys.
         for (String event : traces.events) {
             check(!event.contains("tenant-A")
                     && !event.contains("tenant-B")
                     && !event.contains("SKU-42"),
-                    "Trace làm lộ dữ liệu của request");
+                    "Trace leaked request data");
         }
 
-        // Lỗi vĩnh viễn không bị retry và không được cache.
+        // Permanent failure is neither retried nor cached.
         PermanentFailurePriceAdapter permanent =
                 new PermanentFailurePriceAdapter();
         RecordingRetryPause noRetry = new RecordingRetryPause();
@@ -672,14 +672,14 @@ public class InfrastructureDecoratorTest {
         } catch (IllegalArgumentException expected) {
             rejected = true;
         }
-        check(rejected, "Lỗi vĩnh viễn bị nuốt");
+        check(rejected, "Permanent failure was swallowed");
         check(permanent.calls == 1 && noRetry.nextAttempts.isEmpty(),
-                "Đã retry lỗi không được phép retry");
+                "Retried a non-retryable error");
         check(failureTrace.events.equals(Arrays.asList(
                 "price.lookup.started", "price.lookup.failed")),
-                "Không báo đúng một logical failure");
+                "Did not report exactly one logical failure");
 
-        // Lỗi tạm thời quá giới hạn attempt phải được ném ra.
+        // Transient failure exceeding attempt cap must be thrown.
         FlakyPriceAdapter unavailable = new FlakyPriceAdapter(10);
         RecordingRetryPause exhaustedRetry = new RecordingRetryPause();
         PriceLookup limited = new RetryingPriceLookup(
@@ -691,11 +691,11 @@ public class InfrastructureDecoratorTest {
             exhausted = true;
         }
         check(exhausted && unavailable.calls == 3,
-                "Không giới hạn số attempt");
+                "Failed to cap attempts");
         check(exhaustedRetry.nextAttempts.equals(Arrays.asList(2, 3)),
-                "Retry attempt vượt giới hạn");
+                "Retry attempts exceeded cap");
 
-        // Validation xảy ra trước khi gọi adapter.
+        // Validation runs before calling adapter.
         int callsBeforeInvalid = flaky.calls;
         boolean invalidQuantityRejected = false;
         try {
@@ -705,131 +705,131 @@ public class InfrastructureDecoratorTest {
         }
         check(invalidQuantityRejected
                         && flaky.calls == callsBeforeInvalid,
-                "Validation không chặn lời gọi backend");
+                "Validation failed to block backend call");
 
         System.out.println("PASS");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac InfrastructureDecoratorDemo.java InfrastructureDecoratorTest.java
 java InfrastructureDecoratorTest
 ```
 
-Kết quả mong đợi: `PASS`.
+Expected output: `PASS`.
 
-### 9.1. Bài test chứng minh điều gì?
+### 9.1. What Do the Tests Prove?
 
-- `PriceService` tính tổng dựa trên **giá do dependency cung cấp**; không có kiến thức về cache hay retry.
-- Với cùng tenant/SKU, kết quả thành công được cache; hai lần gọi logic chỉ cần ba backend attempts vì lần đầu hai lần thất bại rồi thành công.
-- Thay tenant tạo một cache miss; kết quả không bị chia sẻ dựa trên SKU đơn lẻ.
-- Trace ghi **mốc logic** mà không đưa input thật vào event.
-- Lỗi vĩnh viễn được ném ra ngay, không bị retry; lỗi tạm thời dừng ở giới hạn attempt.
-- Validation của service từ chối quantity không hợp lệ **trước khi** gọi lookup.
+- `PriceService` computes totals from **the price provided by its dependency**; it has no knowledge of caching or retries.
+- For the same tenant/SKU, successful results are cached; two logical calls took three backend attempts total because the first failed twice before succeeding.
+- Changing tenant produces a cache miss; results are not shared solely by SKU.
+- Traces record **logical milestones** without injecting real inputs into events.
+- Permanent errors are thrown immediately without retries; transient errors stop at the attempt limit.
+- Service validation rejects invalid quantity **before** invoking lookup.
 
-**Giới hạn:** test không chứng minh thread safety của cache, tính đúng đắn của giá production, timeout mạng, idempotency của payment API hoặc cơ chế log/tracing thực tế. Những đặc điểm đó cần integration test, test đồng thời và kiểm thử adapter với môi trường an toàn.
+**Limitations:** the tests do not prove cache thread safety, production price accuracy, network timeouts, payment API idempotency, or real logging/tracing backends. Those properties need integration tests, concurrency tests, and adapter tests against safe environments.
 
-### 9.2. Nên bổ sung những test nào cho hệ thống thật?
+### 9.2. Additional Tests to Add for Real Systems
 
-| Rủi ro | Cách kiểm chứng |
+| Risk | How to verify |
 | --- | --- |
-| Giá thay đổi, cache stale | Fake clock hoặc test TTL/invalidation với nguồn giá có version. |
-| Nhiều request cùng miss | Concurrency test kiểm tra cache stampede và giới hạn số lần gọi backend. |
-| Lỗi hạ tầng khác nhau | Stub timeout, 401, 429, 5xx; xác minh chỉ retry lỗi được phép. |
-| Deadline bị vượt | Fake clock/scheduler kiểm tra tổng thời gian và hủy retry. |
-| Telemetry gặp sự cố | Cho TraceSink ném lỗi; xác minh chính sách đã định về tác động tới nghiệp vụ. |
-| Token/PII trong exception | Dùng marker giả để kiểm tra log, cause chain, tracing attributes và response mapper. |
-| Layered retry | Instrument adapter thật để đếm số outbound attempts. |
-| Tài nguyên đóng sớm | Test lifecycle/shutdown khi có nhiều request đang chạy. |
+| Price changes, stale cache | Fake clock or TTL/invalidation tests with versioned price source. |
+| Concurrent cache misses | Concurrency test checking cache stampede and backend call bounds. |
+| Diverse infrastructure failures | Stub timeouts, 401, 429, 5xx; verify only permitted errors retry. |
+| Exceeded deadlines | Fake clock/scheduler verifying total duration and retry cancellation. |
+| Telemetry failure | Have `TraceSink` throw; verify defined policy on business impact. |
+| Tokens/PII in exceptions | Use canary markers to check logs, cause chains, trace attributes, and response mappers. |
+| Layered retries | Instrument real adapter to count outbound attempts. |
+| Premature resource close | Test lifecycle/shutdown while requests are in flight. |
 
-## 10. Scope, lifecycle và ownership khi ghép nhiều decorator
+## 10. Scope, Lifecycle, and Ownership When Chaining Multiple Decorators
 
-Một decorator **giữ tham chiếu** tới delegate. Giữ tham chiếu không đồng nghĩa sở hữu quyền đóng tài nguyên đó.
+A decorator **holds a reference** to its delegate. Holding a reference does not mean owning the right to close that resource.
 
-Trong demo:
+In the demo:
 
-- `PriceService` *mượn* `PriceLookup`; không gọi `close()`.
-- `TracingPriceLookup` tham chiếu `TraceSink`; không khởi tạo hay quản lý lifecycle của hệ thống tracing.
-- `CachingPriceLookup` sở hữu map minh họa, nhưng không sở hữu tài nguyên hạ tầng dùng chung.
-- `RetryingPriceLookup` giữ `RetryPause`; phiên bản production có thể cần scheduler/executor được sở hữu tại một scope xác định.
-- `FlakyPriceAdapter` không nắm kết nối thật. Nếu thay bằng HTTP client/pool thực, composition root hoặc lifecycle manager phải đóng đúng tài nguyên sau khi ngừng tiếp nhận và xử lý xong các request phụ thuộc.
+- `PriceService` *borrows* `PriceLookup`; it never calls `close()`.
+- `TracingPriceLookup` references `TraceSink`; it neither initializes nor manages the tracing system's lifecycle.
+- `CachingPriceLookup` owns its illustrative map, not shared infrastructure resources.
+- `RetryingPriceLookup` holds `RetryPause`; a production version may need a scheduler/executor owned at a defined scope.
+- `FlakyPriceAdapter` holds no real connections. If replaced with a real HTTP client/pool, the composition root or lifecycle manager must close resources cleanly after stopping new requests and finishing dependent in-flight requests.
 
-### 10.1. Không trộn scope theo request vào decorator dùng chung
+### 10.1. Do Not Mix Request Scope into Shared Decorators
 
-Một `CachingPriceLookup` dùng chung trong application có thể chứa dữ liệu của nhiều tenant. Điều này chỉ an toàn nếu cache key, phân quyền, retention và concurrency đã được thiết kế đúng. Không truyền một `RequestContext` cụ thể vào singleton decorator rồi giữ nó suốt ứng dụng.
+An application-shared `CachingPriceLookup` may hold entries for multiple tenants. That is only safe if cache keys, authorization, retention, and concurrency are properly designed. Never pass a specific `RequestContext` into a singleton decorator and retain it application-wide.
 
-Nếu lookup phụ thuộc quyền/người dùng hiện tại, dữ liệu context nên được truyền qua tham số phù hợp, hoặc tạo graph theo request với scope chính xác. Một factory/provider có thể giúp tạo dependency ngắn hạn, nhưng cần contract ownership và không biến thành Service Locator.
+If lookup depends on the current user/permissions, pass context data via appropriate parameters, or create request-scoped graphs with exact scope. A factory/provider can help create short-lived dependencies, provided ownership is contracted and it does not turn into a Service Locator.
 
-### 10.2. Những thành phần phải thread-safe?
+### 10.2. Which Components Must Be Thread-Safe?
 
-Nếu nhiều request truy cập cùng graph:
+If multiple requests share the same graph:
 
-- Chính `PriceService` trong demo không có field thay đổi sau constructor, nhưng khả năng dùng đồng thời còn phụ thuộc delegate.
-- `CachingPriceLookup` dùng `HashMap` mutable, **không thread-safe**.
-- `FlakyPriceAdapter` có bộ đếm và số lần lỗi mutable, chỉ dành cho demo đơn luồng.
-- `TracingPriceLookup` không lưu state theo request, nhưng `TraceSink` phải hỗ trợ cách sử dụng đồng thời theo contract.
-- `RetryPause` production cần tuân theo quy tắc concurrency, ngắt/hủy và deadline.
+- `PriceService` itself has no mutable fields after construction, yet concurrent safety still depends on its delegate.
+- `CachingPriceLookup` uses a mutable `HashMap`, **not thread-safe**.
+- `FlakyPriceAdapter` holds mutable counters and remaining failure counts, strictly for single-threaded demos.
+- `TracingPriceLookup` stores no per-request state, yet `TraceSink` must support concurrent usage per contract.
+- Production `RetryPause` must obey concurrency, interruption/cancellation, and deadline rules.
 
-DI/container không tự biến các object được inject thành thread-safe. Scope singleton càng khiến nhiều lời gọi cùng chia sẻ instance, nên yêu cầu concurrency càng cần được nêu rõ.
+DI/containers do not automatically make injected objects thread-safe. Singleton scope makes it even more likely that calls share instances, so concurrency requirements must be stated explicitly.
 
-### 10.3. Thứ tự đóng khác thứ tự bọc
+### 10.3. Closing Order Differs from Wrapping Order
 
-Lúc tạo graph, root có thể xây từ `RemotePriceAdapter` rồi bọc retry, cache, trace. Lúc shutdown, cần xét **tài nguyên nào còn phụ thuộc vào tài nguyên nào để hoàn thành cleanup**, chứ không chỉ đảo ngược một cách máy móc thứ tự lớp wrapper.
+At graph construction time, the root may wrap `RemotePriceAdapter` with retry, cache, and tracing. At shutdown, look at **which resource still depends on which other resource to finish cleanup**, rather than mechanically reversing the wrapper order.
 
-Với HTTP client, metrics exporter và cache có scheduler, hãy quy định ai sở hữu `close()` và tránh đóng trùng cùng một tài nguyên vì nhiều decorator cùng thấy nó. Dừng công việc đang chạy trước khi đóng các dependency dùng chung.
+For HTTP clients, metrics exporters, and caches with background schedulers, specify who owns `close()` and avoid double-closing the same resource because multiple decorators hold references to it. Drain active work before closing shared dependencies.
 
-## 11. Khi nào không cần decorator và khi nào có thể dùng framework?
+## 11. When Are Decorators Unnecessary, and When Can Frameworks Help?
 
-Không phải mọi logging/cache/retry đều đáng tách thành một decorator:
+Not every logging, caching, or retry behavior deserves its own decorator:
 
-- Một lệnh log cục bộ giải thích quyết định nghiệp vụ có thể thuộc service nếu nó không gây phụ thuộc hạ tầng không cần thiết và không làm lộ dữ liệu.
-- Cache **thuật toán thuần nội bộ** như memoization của một phép tính giá trị không nhất thiết cần một interface hạ tầng.
-- Một client SDK có retry đáng tin cậy và đã được cấu hình đúng có thể không cần thêm retry decorator.
-- Một framework có thể hỗ trợ interceptor/AOP, filter, cache annotation hoặc resilience policy. Các cơ chế này hữu ích khi được quản lý tập trung và có test kiểm tra thứ tự/phạm vi thật sự.
+- A local log statement explaining a business decision can live inside the service if it avoids unnecessary infrastructure coupling and data leaks.
+- **Purely internal algorithmic caching** such as memoizing a value computation does not necessarily need an infrastructure interface.
+- An SDK client with reliable, properly configured built-in retries may not need an extra retry decorator.
+- A framework may support interceptors/AOP, filters, cache annotations, or resilience policies. These are useful when managed centrally and tested for actual ordering and scope.
 
-Tuy nhiên, khi dùng framework:
+However, when using a framework:
 
-1. **Không đặt dependency container toàn cục vào service** để tự lấy logger, cache, retry handler.
-2. **Kiểm chứng cơ chế proxy:** self-invocation, phương thức không được intercept, thứ tự interceptor và exception mapping có thể ảnh hưởng hành vi tùy framework.
-3. **Xác định annotation nào mang chính sách kỹ thuật, chính sách nào mang ngữ nghĩa nghiệp vụ**. Một cache annotation trên truy vấn có dữ liệu tenant không được bỏ qua cache key và scope.
-4. **Kiểm tra retry ở tất cả tầng**: SDK, client, service, proxy, queue và gateway; giới hạn tổng attempts.
-5. **Đo performance và failure mode thật**, không mặc định framework sẽ đúng khi cấu hình xong.
+1. **Never inject a global container into a service** to look up loggers, caches, or retry handlers itself.
+2. **Verify proxy mechanics:** self-invocation, unintercepted methods, interceptor ordering, and exception mapping can alter behavior depending on the framework.
+3. **Distinguish annotations carrying technical policy from those carrying business semantics.** A caching annotation on a tenant-scoped query must never overlook cache keys and scope.
+4. **Audit retries across every layer:** SDK, client, service, proxy, queue, and gateway; bound total attempts.
+5. **Measure real performance and failure modes**, rather than assuming configuration guarantees correctness.
 
-Java thuần đặc biệt hữu ích để thấy rằng DI container **không phải điều kiện bắt buộc của DI**, và trách nhiệm thiết kế nằm ở hợp đồng cùng cách lắp ghép.
+Plain Java is especially helpful for demonstrating that a DI container **is not a prerequisite for DI**, and that design responsibility rests in contracts and assembly.
 
-## 12. Quy trình refactor một service đang trộn logging/cache/retry
+## 12. Refactoring Workflow for a Service Mixing Logging, Caching, and Retries
 
-Giả sử một lớp `InventoryService` trực tiếp import HTTP client, cache manager và retry SDK. Có thể refactor từng bước:
+Suppose an `InventoryService` directly imports an HTTP client, cache manager, and retry SDK. Refactor step by step:
 
-1. **Xác định hành vi nghiệp vụ:** service cần thông tin tồn kho hay cần tự quản lý mạng? Định nghĩa một port `InventoryReader` với dữ liệu vào/ra phù hợp.
-2. **Tạo adapter hạ tầng:** `HttpInventoryReader` triển khai port, giữ mã HTTP, xác thực, timeout và mapping exception của SDK.
-3. **Chọn kỹ thuật ở ranh giới:** nếu cần cache, tạo `CachingInventoryReader`; nếu retry là an toàn, tạo `RetryingInventoryReader`; nếu cần trace, tạo `TracingInventoryReader`.
-4. **Chốt contract:** lựa chọn cache key theo tenant/warehouse/product, TTL/invalidation, lỗi được retry, số attempt, deadline, dữ liệu được phép log, ownership và scope.
-5. **Lắp tại composition root:** inject chuỗi đã chọn vào `InventoryService`; loại bỏ import hạ tầng không còn dùng trong service.
-6. **Kiểm thử theo nhiều tầng:** unit test nghiệp vụ với fake `InventoryReader`; test decorator bằng fake/clock; integration test cho HTTP adapter thật và cấu hình retry/cache.
-7. **Giám sát sau triển khai:** tách logical call khỏi backend attempt, theo dõi cache hit/miss, latency, retry exhaustion và lỗi cleanup. Điều chỉnh policy dựa trên số liệu thật.
+1. **Identify the business behavior:** does the service need inventory data or does it need to manage networking itself? Define an `InventoryReader` port with fitting input/output types.
+2. **Create the infrastructure adapter:** `HttpInventoryReader` implements the port, encapsulating HTTP status codes, auth, timeouts, and SDK exception translation.
+3. **Choose boundary techniques:** add `CachingInventoryReader` if needed, `RetryingInventoryReader` if retries are safe, and `TracingInventoryReader` if tracing is needed.
+4. **Lock down contracts:** cache keys by tenant/warehouse/product, TTL/invalidation, retryable errors, attempt caps, deadlines, allowlisted log fields, ownership, and scope.
+5. **Assemble in the composition root:** inject the chosen chain into `InventoryService`; remove unused infrastructure imports from the service.
+6. **Test in layers:** business unit tests with fake `InventoryReader`; decorator tests with fakes/clocks; integration tests for the real HTTP adapter and retry/cache configuration.
+7. **Monitor post-deployment:** separate logical calls from backend attempts, track cache hit/miss rates, latency, retry exhaustion, and cleanup errors. Tune policies from real metrics.
 
-Đừng biến việc tách decorator thành mục tiêu tự thân. Nếu một lớp nhận quá nhiều dependency hoặc các policy xung đột, hãy xem lại trách nhiệm service và các ranh giới nghiệp vụ trước khi bổ sung thêm abstraction.
+Do not turn extracting decorators into a goal for its own sake. If a class accumulates too many dependencies or conflicting policies, revisit service responsibilities and business boundaries before adding more abstractions.
 
-## 13. Bài tập thực hành: báo giá và xác nhận thanh toán
+## 13. Hands-On Exercise: Quoting and Payment Capture
 
-**Bối cảnh:** một ứng dụng có `QuoteService` để đọc giá tham khảo, và `PaymentService` để tạo giao dịch thanh toán. `QuoteService` dùng API đọc giá dễ bị timeout; `PaymentService` gọi API có side effect, có hỗ trợ idempotency key. Dữ liệu giá phụ thuộc tenant, currency và price-list version.
+**Context:** an application has `QuoteService` to read reference prices and `PaymentService` to create payment transactions. `QuoteService` calls a timeout-prone price-reading API; `PaymentService` calls a side-effecting API that supports an idempotency key. Pricing depends on tenant, currency, and price-list version.
 
-Hãy hoàn thành:
+Complete the following:
 
-1. **Thiết kế hợp đồng:** định nghĩa `QuoteReader` và `PaymentGateway` theo ý nghĩa nghiệp vụ. Cho biết service nào nên được phép biết raw HTTP status hoặc SDK exception.
-2. **Lắp graph báo giá:** tạo `HttpQuoteReader`, `RetryingQuoteReader`, `CachingQuoteReader` và `TracingQuoteReader`. Vẽ thứ tự mà bạn chọn và giải thích nó ảnh hưởng hit/miss, số attempt và trace như thế nào.
-3. **Thiết kế cache key:** phải có tối thiểu tenant, currency, product và price-list version. Quy định TTL, invalidation, dung lượng và xử lý thay đổi giá.
-4. **Chọn retry policy:** chỉ rõ nhóm lỗi được retry, tổng attempts, timeout/deadline, backoff và cách đo số lần backend thật được gọi. Nêu trường hợp không retry.
-5. **Bảo vệ dữ liệu trong telemetry:** định nghĩa mã event và metadata được phép log; giải thích vì sao không dump toàn bộ token/request/exception.
-6. **Phân tích thanh toán:** có được áp `RetryingQuoteReader` trực tiếp cho `PaymentGateway.capture` không? Cần bảo đảm idempotency nào và cần test gì khi request thành công nhưng response bị mất?
-7. **Viết test Java thuần:** fake adapter thất bại hai lần rồi thành công; assert số attempt, cache hit, keys khác tenant/currency, event log và lỗi cuối cùng.
-8. **Quản lý lifecycle:** ai tạo/đóng HTTP client, cache scheduler, metrics exporter? Làm sao ngăn shutdown đóng client khi request còn chạy?
-9. **Cân nhắc framework:** nếu DI container/AOP có cache và retry annotation, cần xác minh thứ tự interception, self-invocation và tương thích với scope như thế nào?
+1. **Design contracts:** define `QuoteReader` and `PaymentGateway` in business terms. Specify which classes are allowed to know raw HTTP statuses or SDK exceptions.
+2. **Assemble the quote graph:** create `HttpQuoteReader`, `RetryingQuoteReader`, `CachingQuoteReader`, and `TracingQuoteReader`. Sketch your chosen order and explain how it affects hit/miss rates, attempt counts, and traces.
+3. **Design the cache key:** include at least tenant, currency, product, and price-list version. Specify TTL, invalidation, capacity, and handling price updates.
+4. **Pick a retry policy:** specify retryable error classes, total attempts, timeout/deadline, backoff, and how to measure real backend calls. List non-retryable cases.
+5. **Protect telemetry data:** define event codes and permitted metadata; explain why dumping raw tokens/requests/exceptions is unsafe.
+6. **Analyze payments:** can you reuse `RetryingQuoteReader`'s strategy directly on `PaymentGateway.capture`? What idempotency guarantees are needed, and what tests are needed when the request succeeds but the response is lost?
+7. **Write plain-Java tests:** fake adapter fails twice then succeeds; assert attempt count, cache hits, keys across tenants/currencies, event logs, and terminal failure.
+8. **Manage lifecycle:** who creates/closes the HTTP client, cache scheduler, and metrics exporter? How do you prevent shutdown from closing clients while requests are running?
+9. **Framework considerations:** if DI container/AOP provides cache and retry annotations, how do you verify interception order, self-invocation, and scope compatibility?
 
-**Gợi ý đối chiếu:** `QuoteService` chỉ thấy `QuoteReader`, còn composition root chọn adapter/decorator. Cache key phải bao gồm mọi yếu tố ảnh hưởng giá và quyền truy cập; retry chỉ áp dụng trên thao tác an toàn theo contract. Thanh toán có side effect cần idempotency key được phía nhận tôn trọng, cơ chế xác minh trạng thái và test mất response; không thể dựa vào `catch(timeout) { retry(); }` đơn thuần. Telemetry giới hạn dữ liệu theo allowlist; integration test vẫn cần để kiểm chứng HTTP, status mapping, timeout và resource cleanup thực tế.
+**Reference hints:** `QuoteService` sees only `QuoteReader`, while the composition root selects adapters/decorators. Cache keys must include every factor affecting price and access permissions; retries apply only to operations safe under their contract. Side-effecting payments require an idempotency key honored by the receiver, status-verification mechanisms, and lost-response tests; you cannot rely on a naive `catch(timeout) { retry(); }`. Telemetry restricts fields via an allowlist; integration tests remain necessary to verify real HTTP calls, status mapping, timeouts, and resource cleanup.
 
-**Điểm cần nhớ:** Kết hợp logging, cache và retry với DI là cách **đưa cơ chế hạ tầng ra khỏi logic nghiệp vụ**, không phải giấu mọi thứ vào một container. Hãy giữ hợp đồng nhỏ theo nhu cầu sử dụng, lắp adapter và decorator ở composition root, xác định rõ chính sách cache/retry/log, kiểm thử bằng Java thuần và quản lý scope/vòng đời. Chỉ sau khi hiểu những ranh giới này mới dùng DI container hoặc interceptor để giảm phần wiring lặp lại.
+**Key takeaway:** Combining logging, caching, and retries with DI is how you **move infrastructure mechanisms out of business logic**, not hide everything inside a container. Keep contracts small and consumer-driven, wire adapters and decorators at the composition root, specify explicit cache/retry/logging policies, test in plain Java, and manage scope and lifecycles. Only after understanding those boundaries should you adopt a DI container or interceptors to reduce repetitive wiring.

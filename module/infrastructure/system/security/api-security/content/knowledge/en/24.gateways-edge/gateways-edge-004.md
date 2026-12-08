@@ -1,14 +1,14 @@
-# Đồng bộ route, method và policy
+# Synchronizing routes, methods, and policies
 
-API gateway và backend cùng tham gia quyết định request sẽ đi tới đâu và được phép làm gì. Gateway thường định tuyến theo host, path, HTTP method, version hoặc header; backend tiếp tục xử lý nghiệp vụ và truy cập dữ liệu. Nếu hai tầng diễn giải request hoặc áp dụng policy khác nhau, một request có thể được kiểm tra như thao tác ít rủi ro ở gateway nhưng lại được thực thi như thao tác nhạy cảm ở backend.
+Both the API gateway and the backend participate in deciding where a request goes and what it is allowed to do. The gateway typically routes by host, path, HTTP method, version, or headers; the backend continues processing business logic and accessing data. If the two layers interpret requests or apply policies differently, a request could be checked as a low-risk operation at the gateway yet executed as a sensitive operation at the backend.
 
-Ví dụ, gateway chỉ cho phép `GET /api/orders/**` với scope đọc nhưng backend hỗ trợ `DELETE` trên cùng path. Nếu gateway dùng rule theo path mà không xét method, hoặc proxy chuyển đổi method trước khi backend xử lý, request xóa đơn có thể đi qua lớp kiểm soát không phù hợp. Tương tự, gateway có thể kiểm tra `/api/v1` nhưng rewrite path sang handler v2 có policy khác.
+For example, the gateway allows only `GET /api/orders/**` with a read scope, while the backend supports `DELETE` on the same path. If the gateway matches rules by path without considering the method, or a proxy translates the method before the backend handles it, a delete request could slip past an inadequate control layer. Similarly, the gateway might inspect `/api/v1` while rewriting the path to a v2 handler with different policies.
 
-Đồng bộ route, method và policy nghĩa là mọi tầng có cùng cách chuẩn hóa request, cùng xác định route và hành động, cùng hiểu danh tính/permission được chuyển tiếp, và cùng áp dụng quyết định bảo mật. Gateway tạo lớp bảo vệ ở biên; backend vẫn phải kiểm tra quyền tại nơi thực hiện nghiệp vụ.
+Synchronizing routes, methods, and policies means every layer shares the same request normalization, identifies the same route and action, interprets propagated identity/permissions identically, and enforces aligned security decisions. The gateway forms an edge defense; the backend must still check permissions where business logic executes.
 
-## 1. Vì sao route và policy có thể lệch nhau?
+## 1. Why can routes and policies drift apart?
 
-Một request đi qua nhiều thành phần trước khi tới code nghiệp vụ:
+A request passes through multiple components before reaching business code:
 
 ```mermaid
 flowchart LR
@@ -20,81 +20,81 @@ flowchart LR
     S --> D[(Database / Downstream)]
 ```
 
-Mỗi thành phần có thể parse, rewrite hoặc bổ sung thông tin request. Các khác biệt nhỏ có thể tạo ra ranh giới bảo mật không nhất quán:
+Each component may parse, rewrite, or enrich request metadata. Small differences can create inconsistent security boundaries:
 
-- Gateway match path trước khi decode nhưng backend decode hoặc normalize thêm lần nữa.
-- Gateway kiểm tra path mà bỏ qua HTTP method.
-- Gateway cho phép `POST`, trong khi backend diễn giải method override thành `DELETE`.
-- Gateway route theo version/header khác với version backend thực sự xử lý.
-- Gateway xác thực token nhưng chuyển tiếp header danh tính do client tự gửi.
-- Gateway xóa hoặc đổi header có ý nghĩa với chữ ký request.
-- Gateway cho phép route mới nhưng backend chưa có policy; hoặc backend mở endpoint mới nhưng gateway không có rule tương ứng.
-- Một đường gọi nội bộ truy cập trực tiếp backend và bỏ qua gateway.
+- The gateway matches the path before decoding, while the backend decodes or normalizes again.
+- The gateway checks the path while ignoring the HTTP method.
+- The gateway permits `POST`, while the backend honors a method override turning it into `DELETE`.
+- The gateway routes by a different version/header than the version the backend actually invokes.
+- The gateway authenticates the token yet forwards client-supplied identity headers.
+- The gateway strips or modifies headers significant to request signatures.
+- The gateway exposes a new route before the backend has policies, or the backend opens a new endpoint missing a corresponding gateway rule.
+- An internal call path reaches the backend directly and bypasses the gateway.
 
-Những lỗi này thường xuất hiện khi route và policy được cấu hình độc lập ở nhiều repository hoặc nhiều nhóm vận hành. Cần quản lý chúng như một hợp đồng chung.
+These bugs often emerge when routes and policies are configured independently across repositories or operations teams. They must be managed as a single shared contract.
 
-## 2. Xác định một request bằng cùng một bộ thuộc tính
+## 2. Identifying a request with a consistent attribute set
 
-Để đồng bộ, các tầng cần thống nhất những thành phần xác định request:
+To stay synchronized, layers must agree on the attributes defining a request:
 
-| Thành phần | Câu hỏi cần thống nhất | Ví dụ |
+| Component | Question to align | Example |
 |---|---|---|
-| Host / authority | Request dành cho API nào? | `api.example.test` |
-| HTTP method | Hành động HTTP nào được yêu cầu? | `GET`, `PATCH`, `DELETE` |
-| Path đã chuẩn hóa | Resource hoặc route nào được gọi? | `/api/orders/ORD-42` |
-| API version | Contract nào được áp dụng? | `v2` |
-| Content type | Body được parse theo định dạng nào? | `application/json` |
-| Identity | Ai hoặc client nào đã xác thực? | User principal hoặc workload identity |
-| Permission / scope | Caller được thực hiện hành động nào? | `orders:cancel` |
-| Tenant / resource scope | Phạm vi dữ liệu nào được phép? | `tenant-42` |
-| Policy version | Quy tắc nào đã quyết định allow/deny? | `orders-policy-17` |
+| Host / authority | Which API is the request targeting? | `api.example.test` |
+| HTTP method | Which HTTP action is requested? | `GET`, `PATCH`, `DELETE` |
+| Normalized path | Which resource or route is being called? | `/api/orders/ORD-42` |
+| API version | Which contract applies? | `v2` |
+| Content type | In what format is the body parsed? | `application/json` |
+| Identity | Which user or client is authenticated? | User principal or workload identity |
+| Permission / scope | Which action is the caller permitted to perform? | `orders:cancel` |
+| Tenant / resource scope | Which data scope is permitted? | `tenant-42` |
+| Policy version | Which rule set decided allow/deny? | `orders-policy-17` |
 
-Không phải mọi tầng đều cần biết tất cả thuộc tính. Nhưng bất kỳ tầng nào định tuyến hoặc ra quyết định bảo mật phải dùng cùng định nghĩa cho các thuộc tính liên quan. Ví dụ gateway có thể kiểm tra scope ở mức coarse-grained; backend vẫn kiểm tra quan hệ owner và trạng thái đơn hàng.
+Not every layer needs to know every attribute. However, any layer routing traffic or making security decisions must use identical definitions for the relevant attributes. For example, the gateway may check coarse-grained scopes; the backend still checks ownership and order state.
 
-## 3. Quản lý route inventory và contract chung
+## 3. Managing route inventory and a shared contract
 
-Hãy duy trì danh mục route có chủ sở hữu và mô tả hành động. Danh mục nên ghi ít nhất:
+Maintain a route inventory with explicit owners and action descriptions. The inventory should capture at least:
 
-- Service/backend đích và owner chịu trách nhiệm.
-- Host, base path, route template và API version.
-- HTTP method được hỗ trợ.
-- Authentication requirement và loại principal được chấp nhận.
-- Scope/permission cần có ở mức chức năng.
-- Chính sách rate limit, quota, body size và timeout.
-- Quy tắc CORS, content type và header được phép.
-- Yêu cầu object/property authorization ở backend.
-- Trạng thái lifecycle: active, deprecated hoặc disabled.
+- Target service/backend and responsible owner.
+- Host, base path, route template, and API version.
+- Supported HTTP methods.
+- Authentication requirements and accepted principal types.
+- Required functional scopes/permissions.
+- Rate limit, quota, body size, and timeout policies.
+- CORS rules, allowed content types, and allowed headers.
+- Backend object/property authorization requirements.
+- Lifecycle status: active, deprecated, or disabled.
 
-Ví dụ route inventory:
+Example route inventory:
 
 | Route | Method | Gateway policy | Backend policy |
 |---|---|---|---|
-| `/api/v2/orders` | `GET` | Token hợp lệ, `orders:read`, rate limit đọc | Tenant scope, filter theo quyền dữ liệu |
-| `/api/v2/orders` | `POST` | Token hợp lệ, `orders:create`, quota tạo đơn | Validate sản phẩm, tenant, giá và trạng thái |
-| `/api/v2/orders/{id}` | `GET` | Token hợp lệ, `orders:read` | Object authorization và output filtering |
-| `/api/v2/orders/{id}` | `PATCH` | Token hợp lệ, `orders:update`, giới hạn body | Property authorization, state validation, transaction |
-| `/api/v2/orders/{id}/cancel` | `POST` | Token hợp lệ, `orders:cancel`, anti-abuse | Owner/role, trạng thái có thể hủy, idempotency |
+| `/api/v2/orders` | `GET` | Valid token, `orders:read`, read rate limit | Tenant scope, filter by data permissions |
+| `/api/v2/orders` | `POST` | Valid token, `orders:create`, order creation quota | Validate product, tenant, pricing, and state |
+| `/api/v2/orders/{id}` | `GET` | Valid token, `orders:read` | Object authorization and output filtering |
+| `/api/v2/orders/{id}` | `PATCH` | Valid token, `orders:update`, body limit | Property authorization, state validation, transaction |
+| `/api/v2/orders/{id}/cancel` | `POST` | Valid token, `orders:cancel`, anti-abuse | Owner/role, cancellable state, idempotency |
 
-Gateway policy và backend policy không cần trùng hoàn toàn. Gateway thường chặn request không có token, scope hoặc hạn mức ngay ở biên; backend hiểu dữ liệu nghiệp vụ và quyết định quyền trên đối tượng cụ thể. Route inventory phải thể hiện rõ trách nhiệm của từng tầng để không có khoảng trống.
+Gateway policies and backend policies do not need to duplicate each other completely. The gateway typically rejects missing tokens, scopes, or exceeded limits at the edge; the backend understands business data and decides object-specific permissions. The route inventory must clearly reflect each layer's responsibilities so no gaps remain.
 
-### 3.1. Một nguồn sự thật cho route metadata
+### 3.1. A single source of truth for route metadata
 
-Nếu route được khai báo ở nhiều nơi, hãy có quy trình đồng bộ hoặc sinh cấu hình từ một nguồn đã được review. Có thể dùng OpenAPI, route registry hoặc cấu hình khai báo có schema để mô tả path/method/version và metadata bảo mật.
+If routes are declared in multiple places, establish a synchronization process or generate configurations from one reviewed source. OpenAPI specs, a route registry, or schema-validated declarative configs can describe paths, methods, versions, and security metadata.
 
-Không nhất thiết mọi policy runtime phải được sinh từ OpenAPI. Nhưng tài liệu, gateway configuration và test matrix cần được đối chiếu tự động hoặc trong quy trình review để phát hiện:
+Not every runtime policy has to be generated from OpenAPI. However, documentation, gateway configurations, and test matrices should be cross-checked automatically or during reviews to catch:
 
-- Route trong backend chưa có gateway rule.
-- Gateway route tới handler không tồn tại.
-- Method được gateway cho phép nhưng backend không hỗ trợ.
-- Method nhạy cảm chưa có permission riêng.
-- Route mới thiếu owner hoặc policy.
-- API version cũ còn active ngoài kế hoạch.
+- Backend routes missing a gateway rule.
+- Gateway routes pointing to nonexistent handlers.
+- Methods permitted by the gateway that the backend does not support.
+- Sensitive methods missing dedicated permissions.
+- New routes lacking an owner or policy.
+- Legacy API versions still active unexpectedly.
 
-## 4. Đồng bộ method và path matching
+## 4. Synchronizing method and path matching
 
-Gateway phải match cặp method và route template, không chỉ kiểm tra prefix URL. Ví dụ, quyền đọc không tự động cấp quyền cập nhật hoặc xóa.
+The gateway must match pairs of method and route template, not merely check URL prefixes. For instance, read permissions must not implicitly allow updates or deletes.
 
-Một policy minh họa:
+An illustrative policy:
 
 ```yaml
 routes:
@@ -117,35 +117,35 @@ routes:
     upstream: orders-service
 ```
 
-Đây là cấu hình minh họa, không phải cú pháp áp dụng cho mọi gateway. Cần kiểm tra semantics wildcard, path parameter, thứ tự rule và cách gateway xử lý `HEAD`, `OPTIONS` trong sản phẩm đang dùng.
+This is an illustrative configuration, not syntax applicable to every gateway. Check wildcard semantics, path parameters, rule ordering, and how `HEAD` or `OPTIONS` are handled in your actual product.
 
-### 4.1. Không dùng prefix mơ hồ
+### 4.1. Avoid ambiguous prefixes
 
-Rule `/api/admin` có thể khớp cả `/api/administrator` nếu matcher chỉ dùng prefix string. Rule `/api/v1` có thể vô tình khớp `/api/v10`. Dùng route matcher theo segment hoặc template và test các path gần giống.
+A `/api/admin` rule can match `/api/administrator` if the matcher checks plain string prefixes. A `/api/v1` rule can inadvertently match `/api/v10`. Use segment- or template-based matchers and test visually similar paths.
 
-Không dựa vào thứ tự rule tổng quát nếu rule cụ thể có thể bị rule wildcard bắt trước. Quy định rõ precedence và có test xác nhận route thực tế được chọn.
+Do not rely on generic rule ordering if a wildcard rule might shadow a specific rule first. Define precedence explicitly and write tests confirming the exact route selected.
 
-### 4.2. Chuẩn hóa path đúng một cách nhất quán
+### 4.2. Normalize paths once and consistently
 
-Các tầng cần thống nhất cách xử lý:
+Layers must agree on how to handle:
 
-- Percent encoding như `%2F`, `%2E` và double encoding `%252E`.
-- Dot segment `.` và `..`.
-- Dấu gạch chéo lặp, trailing slash và backslash.
-- Unicode normalization và ký tự tương đương.
-- Matrix/path parameter nếu framework hỗ trợ.
-- Case sensitivity của path.
-- Query string có ảnh hưởng định tuyến hay không.
+- Percent encoding such as `%2F`, `%2E`, and double encoding `%252E`.
+- Dot segments `.` and `..`.
+- Repeated slashes, trailing slashes, and backslashes.
+- Unicode normalization and equivalent characters.
+- Matrix/path parameters if supported by the framework.
+- Path case sensitivity.
+- Whether query strings affect routing.
 
-Ví dụ gateway kiểm tra `/api/orders/%2e%2e/admin` như một chuỗi chưa decode, nhưng backend decode thành `/api/admin`. Khi đó gateway và backend không còn đồng ý route nào được gọi.
+For instance, the gateway evaluates `/api/orders/%2e%2e/admin` as an undecoded string, while the backend decodes it into `/api/admin`. The gateway and backend then disagree on which route is being invoked.
 
-Chọn quy tắc canonicalization rõ ràng, áp dụng trước route matching và không decode nhiều lần. Với path nhập nhằng hoặc encoding không hợp lệ, từ chối request thay vì cố đoán. Nếu gateway rewrite path, hãy ghi rõ original path và effective upstream path trong cấu hình; backend không nên tự diễn giải lại theo quy tắc khác.
+Pick an explicit canonicalization rule, apply it before route matching, and never decode multiple times. Reject requests with ambiguous paths or invalid encodings instead of guessing. If the gateway rewrites paths, record both the original path and effective upstream path in configuration; the backend should not reinterpret paths under different rules.
 
-## 5. Đồng bộ HTTP method và method override
+## 5. Synchronizing HTTP methods and method overrides
 
-Một số framework hỗ trợ method override qua header hoặc form field, ví dụ `X-HTTP-Method-Override` hoặc `_method`. Nếu gateway kiểm tra method gốc `POST` nhưng backend chuyển thành `DELETE`, authorization ở biên có thể không còn phù hợp.
+Some frameworks support method overrides via headers or form fields, such as `X-HTTP-Method-Override` or `_method`. If the gateway inspects the original `POST` method while the backend translates it to `DELETE`, edge authorization may no longer fit.
 
-Ví dụ request cần kiểm tra:
+Example request to test:
 
 ```http
 POST /api/v2/orders/ORD-42 HTTP/1.1
@@ -153,22 +153,22 @@ X-HTTP-Method-Override: DELETE
 Authorization: Bearer <token>
 ```
 
-Các nguyên tắc:
+Principles:
 
-- Tắt method override nếu không có nhu cầu tương thích.
-- Nếu hỗ trợ, chuẩn hóa effective method trước khi gateway authorization.
-- Gateway và backend phải dùng cùng effective method.
-- Từ chối header override trùng lặp, nhiều giá trị hoặc method không nằm trong allowlist.
-- Không cho phép client thay đổi method sau khi policy đã được đánh giá.
-- Ghi method gốc và effective method để phục vụ điều tra, không ghi credential.
+- Disable method overrides if there is no compatibility requirement.
+- If supported, normalize the effective method before gateway authorization.
+- Gateway and backend must use the exact same effective method.
+- Reject duplicate override headers, multi-valued overrides, or methods outside an allowlist.
+- Never allow clients to alter the method after policy evaluation.
+- Log both original and effective methods for investigation without logging credentials.
 
-Tương tự, kiểm tra các phương thức ít dùng như `TRACE`, `CONNECT` hoặc method tùy chỉnh. Nếu API không hỗ trợ, tắt ở gateway, proxy và application server.
+Similarly, check rarely used methods like `TRACE`, `CONNECT`, or custom methods. If the API does not support them, disable them at the gateway, proxy, and application server.
 
-## 6. Đồng bộ version và content negotiation
+## 6. Synchronizing versions and content negotiation
 
-Version có thể nằm trong path, header hoặc media type. Nếu nhiều nguồn cùng tồn tại, gateway và backend phải xác định cùng một version.
+Versions may reside in the path, headers, or media types. If multiple sources coexist, the gateway and backend must resolve the same version.
 
-Ví dụ request nhập nhằng:
+Example ambiguous request:
 
 ```http
 GET /api/v1/orders/ORD-42 HTTP/1.1
@@ -176,24 +176,24 @@ X-API-Version: 2
 Accept: application/vnd.example.orders.v3+json
 ```
 
-Nếu gateway chọn v1 nhưng backend chọn v3 theo `Accept`, request có thể đi qua policy không tương ứng với contract thực thi.
+If the gateway selects v1 while the backend picks v3 from `Accept`, the request passes under a policy mismatched with the executing contract.
 
-Nên:
+Recommendations:
 
-- Chọn một nguồn version chính thức cho mỗi API surface.
-- Nếu hỗ trợ nhiều nguồn, định nghĩa precedence và từ chối khi chúng mâu thuẫn.
-- Không fallback âm thầm sang version khác khi version thiếu hoặc không hỗ trợ.
-- Đồng bộ `Accept` và `Content-Type` với schema/handler được chọn.
-- Ghi version đã chuẩn hóa vào log/trace và metric.
-- Bảo đảm mọi version còn hoạt động có policy tương đương theo mức rủi ro.
+- Choose a single official version source per API surface.
+- If multiple sources are supported, define precedence and reject conflicting signals.
+- Never fall back silently to another version when the version is missing or unsupported.
+- Align `Accept` and `Content-Type` with the selected schema/handler.
+- Log the normalized version in logs/traces and metrics.
+- Ensure all active versions enforce policies commensurate with their risk.
 
-Gateway không nên tự hạ version để “cứu” request nếu điều đó làm thay đổi validation hoặc authorization. Backend cần xác nhận version mà gateway chuyển tiếp đúng với route đã chọn.
+The gateway must not downgrade versions silently to "rescue" a request if doing so alters validation or authorization. The backend should verify that the forwarded version matches the selected route.
 
-## 7. Chuyển tiếp identity và trusted headers
+## 7. Propagating identities and trusted headers
 
-Gateway có thể xác thực access token rồi chuyển thông tin identity cho backend. Đây là ranh giới tin cậy quan trọng: backend chỉ được tin header do gateway tạo sau khi gateway đã loại bỏ giá trị tương ứng do client gửi.
+The gateway may authenticate access tokens and pass identity details to the backend. This is a critical trust boundary: the backend must trust only headers created by the gateway after the gateway stripped client-supplied values with the same names.
 
-Các header nội bộ có thể gồm:
+Internal headers might include:
 
 ```http
 X-Authenticated-Subject: user-123
@@ -203,223 +203,223 @@ X-Granted-Scopes: orders:read orders:update
 X-Request-Id: req-7f3a
 ```
 
-Tên trên chỉ là ví dụ. Không để client tự gửi những header này rồi backend coi chúng là danh tính đã xác thực.
+These names are illustrative only. Never let clients send these headers directly and have the backend treat them as authenticated identities.
 
-### 7.1. Xóa và tạo lại header tin cậy
+### 7.1. Strip and regenerate trusted headers
 
-Ở gateway:
+At the gateway:
 
-1. Xóa mọi header identity nội bộ mà client có thể gửi.
-2. Xác thực token hoặc workload credential.
-3. Xác định principal, audience, tenant và scope từ dữ liệu đã xác minh.
-4. Tạo header nội bộ theo schema cố định, hoặc tốt hơn chuyển token/identity context qua cơ chế được bảo vệ.
-5. Gửi request tới backend qua kênh nội bộ có xác thực service-to-service.
+1. Remove all internal identity headers a client might supply.
+2. Authenticate the token or workload credential.
+3. Derive principal, audience, tenant, and scopes from verified data.
+4. Generate internal headers per a fixed schema—or better, propagate tokens/identity contexts via a protected mechanism.
+5. Forward requests to the backend over an internal channel with service-to-service authentication.
 
-Backend nên chỉ nhận traffic từ gateway hoặc workload được phép, dùng network policy và mTLS/service identity khi phù hợp. Nếu backend có thể truy cập trực tiếp, không được tin các header identity chỉ vì tên của chúng bắt đầu bằng `X-Internal-`.
+The backend should accept traffic only from authorized gateways or workloads, using network policies and mTLS/service identities where appropriate. If the backend is reachable directly, never trust identity headers merely because their names begin with `X-Internal-`.
 
-### 7.2. Không biến scope thành quyền object-level
+### 7.2. Never turn scopes into object-level permissions
 
-Gateway có thể kiểm tra `orders:read`, nhưng backend vẫn cần xác minh caller được đọc đúng đơn hàng, tenant và property. Scope là quyền chức năng ở mức tổng quát; nó không chứng minh owner của từng bản ghi.
+The gateway can verify `orders:read`, yet the backend still needs to verify the caller is allowed to read the specific order, tenant, and properties. Scopes represent broad functional permissions; they do not prove ownership of individual records.
 
-Tránh chuyển một chuỗi `X-Granted-Scopes` không được ký hoặc bảo vệ qua mạng rồi backend tin tuyệt đối. Có thể dùng token nội bộ ngắn hạn có audience riêng, mTLS identity hoặc một context có integrity protection. Dù chọn cách nào, cần xác định rõ ai có quyền tạo và ai có quyền xác minh context.
+Avoid passing an unsigned or unprotected `X-Granted-Scopes` string across the network and having the backend trust it blindly. Use short-lived internal tokens with dedicated audiences, mTLS identities, or integrity-protected contexts. Whichever method is chosen, clearly define who can issue and who can verify the context.
 
-## 8. Đồng bộ authorization policy giữa gateway và backend
+## 8. Synchronizing authorization policies between gateway and backend
 
-Không nên cố gắng đưa toàn bộ business authorization vào gateway. Gateway thường không có đủ dữ liệu về owner, trạng thái workflow, quan hệ chia sẻ hoặc quyền theo từng property.
+Do not attempt to place all business authorization inside the gateway. The gateway generally lacks data on owners, workflow states, sharing relationships, or property-level permissions.
 
-Có thể chia trách nhiệm:
+Responsibilities can be divided as follows:
 
-| Lớp | Kiểm soát phù hợp | Ví dụ |
+| Layer | Appropriate controls | Examples |
 |---|---|---|
-| CDN/WAF | Chặn traffic độc hại phổ biến, giới hạn kết nối | IP reputation, request size, protocol anomaly |
-| API gateway | Authentication sơ bộ, route/method allowlist, coarse scope, quota/rate limit | Chặn caller thiếu `orders:cancel` |
-| Backend service | Object/property authorization và business rule | Chỉ hủy đơn thuộc tenant và còn ở trạng thái có thể hủy |
-| Database | Ràng buộc toàn vẹn và tenant scope khi phù hợp | Row-level security, foreign key, conditional update |
+| CDN/WAF | Block common malicious traffic, limit connections | IP reputation, request size, protocol anomalies |
+| API gateway | Preliminary authentication, route/method allowlists, coarse scopes, quotas/rate limits | Reject callers missing `orders:cancel` |
+| Backend service | Object/property authorization and business rules | Only cancel orders owned by the tenant and in a cancellable state |
+| Database | Integrity constraints and tenant scoping where appropriate | Row-level security, foreign keys, conditional updates |
 
-Gateway và backend có thể cùng kiểm tra một số quyền quan trọng để defense in depth. Tuy nhiên, phải thống nhất nguồn policy và cách xử lý deny. Nếu gateway cho phép nhưng backend từ chối, request phải thất bại. Nếu gateway từ chối sớm, backend không được thực hiện side effect.
+The gateway and backend can both verify certain critical permissions for defense in depth. However, they must agree on the policy source and denial behavior. If the gateway allows a request yet the backend denies it, the request must fail. If the gateway denies early, the backend must execute no side effects.
 
-### 8.1. Deny-by-default ở cả hai tầng
+### 8.1. Deny-by-default at both layers
 
-Route mới chưa có gateway policy không nên tự động public. Endpoint mới chưa có backend authorization cũng không nên được phép chỉ vì request đã qua gateway.
+New routes lacking a gateway policy must not become public automatically. New endpoints lacking backend authorization must not become permitted merely because a request passed through the gateway.
 
-Thiết lập mặc định:
+Default settings:
 
-- Gateway từ chối route/method chưa được khai báo.
-- Backend yêu cầu authentication và permission cho mọi endpoint nghiệp vụ.
-- Unknown scope, unknown route và unknown version không được chuyển thành allow.
-- Nếu policy store hoặc authorization service không sẵn sàng, hành vi phải theo fail-closed policy đã xác định cho endpoint.
-- Endpoint health check hoặc public phải được khai báo riêng và giới hạn dữ liệu trả về.
+- The gateway denies undeclared routes/methods.
+- The backend requires authentication and permissions for all business endpoints.
+- Unknown scopes, unknown routes, and unknown versions must never default to allow.
+- If the policy store or authorization service is unavailable, behavior must follow the endpoint's defined fail-closed policy.
+- Health check or public endpoints must be explicitly declared and restrict returned data.
 
-Không dùng một rule `permitAll` hoặc `allow *` để xử lý nhanh route chưa biết. Với endpoint có yêu cầu availability đặc biệt, fallback phải được thiết kế và đánh giá rủi ro cụ thể.
+Never use a `permitAll` or `allow *` rule as a shortcut for unknown routes. For endpoints with special availability needs, fallbacks must be explicitly designed and risk-assessed.
 
-## 9. Đồng bộ validation, body limit và content type
+## 9. Synchronizing validation, body limits, and content types
 
-Gateway thường giới hạn request size, content type và một số header trước khi chuyển tiếp. Backend vẫn phải validate schema và business data vì có thể có đường gọi nội bộ hoặc cấu hình gateway thay đổi.
+The gateway typically enforces limits on request sizes, content types, and certain headers before forwarding. The backend must still validate schemas and business data because internal call paths may exist or gateway configs may change.
 
-Các điểm cần thống nhất:
+Items to align:
 
-- Giới hạn body size, header size, số header và timeout.
-- `Content-Type` và media type được hỗ trợ.
-- Cách xử lý duplicate header và duplicate query parameter.
-- Path/query normalization và character encoding.
-- Schema version, unknown field và enum handling.
-- Multipart boundary, file size và tên file.
-- Compression/decompression và giới hạn kích thước sau giải nén.
-- Request signature/canonicalization nếu có.
+- Body size limits, header size limits, header counts, and timeouts.
+- Supported `Content-Type` and media types.
+- Handling of duplicate headers and duplicate query parameters.
+- Path/query normalization and character encoding.
+- Schema versions, unknown fields, and enum handling.
+- Multipart boundaries, file sizes, and filenames.
+- Compression/decompression and post-decompression size limits.
+- Request signature/canonicalization rules if used.
 
-Đặc biệt, giới hạn phải được áp dụng cả trước và sau giải nén để tránh decompression bomb. Gateway và backend không được dùng parser khác nhau đến mức một tầng validate giá trị đầu tiên nhưng tầng kia sử dụng giá trị cuối cùng.
+In particular, limits must apply both before and after decompression to prevent decompression bombs. The gateway and backend must not rely on differing parsers where one layer validates the first value while the other consumes the last value.
 
-## 10. Rate limit và quota theo cùng route identity
+## 10. Rate limits and quotas aligned to the same route identity
 
-Gateway là nơi thuận tiện để áp dụng rate limit vì nhìn thấy traffic tập trung. Tuy nhiên, key giới hạn phải dựa trên danh tính đã xác thực và hành động thực tế, không chỉ dựa vào path thô hoặc IP.
+The gateway is a convenient place to apply rate limits because it observes centralized traffic. However, limit keys must rely on verified identities and actual operations rather than raw paths or IPs alone.
 
-Có thể kết hợp:
+Combine:
 
-- Rate limit theo IP cho chống lạm dụng ở biên.
-- Rate limit theo client/API key hoặc user principal.
-- Quota theo tenant/project.
-- Limit riêng theo route và method vì `GET` danh sách khác chi phí với `POST` export.
-- Concurrency limit cho tác vụ tốn tài nguyên.
-- Giới hạn theo kích thước body hoặc số resource trong batch.
+- IP rate limits for edge abuse protection.
+- Client/API key or user principal rate limits.
+- Tenant/project quotas.
+- Per-route and per-method limits, since listing via `GET` differs in cost from exporting via `POST`.
+- Concurrency limits for resource-intensive operations.
+- Limits by body size or resource count in batches.
 
-Nếu gateway route `/api/v2/orders/{id}/cancel` nhưng backend log route template `/orders/{id}/cancel`, hai tầng cần có route identity chuẩn để metric và quota không bị tách thành nhiều bucket ngoài ý muốn. Không dùng raw path chứa ID làm metric label nếu tạo cardinality quá cao.
+If the gateway routes `/api/v2/orders/{id}/cancel` while the backend logs the route template `/orders/{id}/cancel`, both layers need a canonical route identity so metrics and quotas are not split into unintended buckets. Avoid using raw paths containing IDs as metric labels if that causes high cardinality.
 
-Backend cũng cần giới hạn tài nguyên theo nghiệp vụ vì một route có thể được gọi từ worker hoặc service nội bộ bỏ qua gateway. Khi gateway và backend cùng enforce limit, cần tránh tính quota hai lần ngoài chủ đích.
+The backend must also enforce business resource limits because routes may be invoked by workers or internal services bypassing the gateway. When both gateway and backend enforce limits, avoid inadvertently double-counting quotas.
 
-## 11. CORS, OPTIONS và preflight
+## 11. CORS, OPTIONS, and preflight
 
-Gateway thường xử lý CORS hoặc thêm response header CORS. Backend có thể cũng có CORS configuration. Hai cấu hình xung đột có thể làm request hợp lệ thất bại hoặc vô tình cho phép origin rộng hơn.
+The gateway frequently handles CORS or injects CORS response headers. The backend may also have a CORS configuration. Conflicting configs can break valid requests or accidentally broaden allowed origins.
 
-Hãy xác định một nơi chịu trách nhiệm chính cho CORS và bảo đảm:
+Designate a single authoritative place for CORS and ensure:
 
-- Allowlist origin cụ thể, không phản chiếu origin tùy ý.
-- Chỉ cho phép method và request header cần thiết.
-- Không kết hợp wildcard origin với credential theo cách không hợp lệ.
-- Preflight `OPTIONS` không bị hiểu là quyền thực thi method.
-- Request thực tế vẫn qua authentication và authorization.
-- Gateway và backend không trả các header CORS mâu thuẫn.
+- Explicit origin allowlists; never reflect arbitrary origins.
+- Permit only required methods and request headers.
+- Never combine wildcard origins with credentials improperly.
+- Preflight `OPTIONS` is never interpreted as authorization to execute the method.
+- Actual requests still pass through authentication and authorization.
+- Gateway and backend never return conflicting CORS headers.
 
-Nếu gateway xử lý preflight trước khi route tới backend, cần có test đảm bảo request `DELETE` thực tế vẫn bị backend kiểm tra `orders:cancel`.
+If the gateway handles preflight before routing to the backend, write tests verifying that actual `DELETE` requests are still checked by the backend for `orders:cancel`.
 
-## 12. Bảo vệ request signature qua proxy
+## 12. Preserving request signatures across proxies
 
-Một số API dùng HMAC hoặc HTTP Message Signatures để xác minh request. Gateway có thể thay đổi path, query, header, encoding hoặc body trước khi backend kiểm tra chữ ký. Nếu canonicalization khác nhau, chữ ký có thể bị vô hiệu hoặc request bị diễn giải khác.
+Some APIs use HMAC or HTTP Message Signatures to verify requests. The gateway may alter paths, queries, headers, encoding, or bodies before the backend verifies the signature. Differing canonicalization can invalidate signatures or cause requests to be interpreted differently.
 
-Quy tắc cần thống nhất:
+Rules to align:
 
-- Xác định tầng nào xác minh chữ ký: gateway hay backend.
-- Xác định chính xác bytes hoặc canonical components được ký.
-- Không rewrite thành phần đã ký sau khi xác minh, trừ khi có quy trình ký lại được thiết kế rõ.
-- Nếu gateway xác minh rồi chuyển context, backend cần có cách xác minh context đó đến từ gateway tin cậy.
-- Không forward signature/header nhạy cảm sang origin khác ngoài hợp đồng.
-- Timestamp, nonce và replay store cần dùng chung phạm vi khi nhiều instance xử lý request.
+- Define which layer verifies the signature: gateway or backend.
+- Specify the exact bytes or canonical components signed.
+- Do not rewrite signed components after verification unless an explicit re-signing workflow exists.
+- If the gateway verifies and forwards context, the backend needs a way to verify that context came from a trusted gateway.
+- Do not forward sensitive signatures/headers to unintended origins outside the contract.
+- Timestamps, nonces, and replay stores must share scope across multiple processing instances.
 
-Không để gateway xác minh chữ ký trên raw path nhưng backend route trên path đã decode khác. Nếu cần rewrite, có thể xác minh ở backend trên representation cuối cùng hoặc dùng một envelope nội bộ được bảo vệ và ghi rõ original/effective request.
+Never let the gateway verify a signature on the raw path while the backend routes on a differently decoded path. If rewriting is needed, verify at the backend against the final representation or wrap in a protected internal envelope recording both original and effective requests.
 
-## 13. Triển khai policy thay đổi an toàn
+## 13. Deploying policy changes safely
 
-Route và policy thường thay đổi độc lập với code backend. Một thay đổi gateway sai có thể chặn traffic hợp lệ hoặc mở route nhạy cảm. Cần quản lý policy như code:
+Routes and policies often evolve independently of backend code. A flawed gateway change can block legitimate traffic or expose sensitive routes. Manage policies as code:
 
-1. Review thay đổi route, method, upstream và permission cùng nhau.
-2. Validate cấu hình bằng schema/linter của gateway.
-3. Chạy test route matching với path/method hợp lệ và biến thể bất thường.
-4. So sánh route inventory với endpoint thực tế của backend.
-5. Chạy authorization regression test ở gateway và backend.
-6. Deploy canary hoặc theo từng nhóm traffic khi nền tảng hỗ trợ.
-7. Quan sát 401/403/404/405/429, route miss và upstream error.
-8. Có rollback rõ ràng và version hóa cấu hình.
+1. Review route, method, upstream, and permission changes together.
+2. Validate configs with gateway schemas/linters.
+3. Test route matching against valid paths/methods and anomalous variants.
+4. Reconcile the route inventory with actual backend endpoints.
+5. Run authorization regression tests across both gateway and backend.
+6. Deploy canary or phased traffic rollouts where supported by the platform.
+7. Watch `401`/`403`/`404`/`405`/`429`, route misses, and upstream errors.
+8. Maintain clear rollback procedures and versioned configurations.
 
-Không sửa policy production thủ công mà không lưu audit và phiên bản. Với thay đổi khẩn cấp để chặn lỗ hổng, cần ghi lại lý do, người phê duyệt, phạm vi ảnh hưởng và kế hoạch chuẩn hóa cấu hình sau sự cố.
+Never edit production policies manually without audit trails and versioning. For emergency patches mitigating a vulnerability, document the rationale, approver, impact scope, and plan to reconcile configuration afterward.
 
-### 13.1. Kiểm tra drift giữa gateway và backend
+### 13.1. Checking drift between gateway and backend
 
-Có thể xây dựng kiểm tra tự động để đối chiếu:
+Automated checks can reconcile:
 
-- Route/method trong OpenAPI hoặc route inventory.
-- Route/method được gateway publish.
-- Mapping route tới upstream service.
-- Permission được khai báo trong policy.
-- Annotation hoặc service guard ở backend.
-- Test case hiện có.
+- Routes/methods in OpenAPI or the route inventory.
+- Routes/methods published by the gateway.
+- Route mappings to upstream services.
+- Permissions declared in policies.
+- Backend annotations or service guards.
+- Existing test cases.
 
-Mục tiêu là phát hiện endpoint bị thiếu policy hoặc gateway route tới một handler khác với dự kiến. Một phép so sánh cấu hình không thể chứng minh toàn bộ logic runtime đúng, nhưng giúp phát hiện drift sớm trước khi deploy.
+The goal is catching endpoints missing policies or gateway routes targeting unintended handlers. Config comparison alone does not prove full runtime correctness, yet it detects drift early before deployment.
 
-## 14. Ma trận kiểm thử route, method và policy
+## 14. Route, method, and policy test matrix
 
-Test phải đi qua cả đường gateway và đường backend trong môi trường kiểm thử. Dùng token/fixture riêng cho từng quyền, resource test có thể khôi phục và kiểm tra side effect sau request.
+Tests must traverse both the gateway path and the backend path in test environments. Use separate tokens/fixtures per permission, restorable test resources, and verify side effects afterward.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 |---|---|
-| Route và method hợp lệ, có scope đúng | Gateway route đúng upstream; backend tiếp tục kiểm tra object/business rule |
-| Path đúng nhưng method thiếu permission | Bị từ chối; không có side effect |
-| Method không hỗ trợ | `405` hoặc response theo hợp đồng; không route nhầm |
-| Path prefix gần giống route nhạy cảm | Không match nhầm handler |
-| Encoded slash/dot segment hoặc double encoding | Gateway/backend chuẩn hóa giống nhau hoặc từ chối |
-| Method override từ POST sang DELETE | Không thể thay method sau authorization |
-| Path version và header version mâu thuẫn | Request bị từ chối theo policy |
-| Unknown version | Không fallback sang upstream mặc định |
-| Client gửi `X-Authenticated-Subject` giả | Gateway xóa; backend không tin giá trị client tự gửi |
-| Backend được gọi trực tiếp | Network/service identity hoặc backend auth ngăn bypass gateway |
-| Gateway cho phép nhưng backend thiếu object permission | Backend từ chối và không ghi dữ liệu |
-| Backend có route mới nhưng gateway chưa khai báo | Không public ngoài dự kiến; drift được phát hiện |
-| Gateway có route trỏ tới handler không tồn tại | Deploy/test phát hiện upstream route mismatch |
-| Duplicate header/query parameter | Các tầng xử lý nhất quán hoặc từ chối |
-| CORS preflight cho phép DELETE nhưng caller thiếu scope | Request DELETE thực tế vẫn bị từ chối |
-| Signature qua proxy/rewrite | Chữ ký được xác minh trên đúng representation |
-| Rate limit theo route/method | Bucket đúng principal, tenant và hành động |
-| Policy service lỗi | Không fail-open ngoài fallback đã phê duyệt |
-| Route config rollback | Phiên bản policy trước được khôi phục nhất quán |
+| Valid route and method, matching scope | Gateway routes to correct upstream; backend still enforces object/business rules |
+| Valid path, method lacks permission | Denied; no side effects |
+| Unsupported method | `405` or contract response; no misrouting |
+| Path prefix closely resembling sensitive route | Does not match the wrong handler |
+| Encoded slash/dot segment or double encoding | Gateway/backend normalize identically or reject |
+| Method override from POST to DELETE | Cannot alter method after authorization |
+| Conflicting path version and header version | Request rejected per policy |
+| Unknown version | Does not fall back to default upstream |
+| Client sends forged `X-Authenticated-Subject` | Gateway strips it; backend ignores client-supplied values |
+| Direct backend call | Network/service identity or backend auth blocks gateway bypass |
+| Gateway permits, backend lacks object permission | Backend denies and writes no data |
+| Backend adds new route not declared in gateway | Not exposed unexpectedly; drift detected |
+| Gateway has route pointing to nonexistent handler | Deployment/tests catch upstream route mismatch |
+| Duplicate headers/query parameters | Layers handle consistently or reject |
+| CORS preflight permits DELETE, caller lacks scope | Actual `DELETE` request is still rejected |
+| Signature across proxy/rewrite | Signature verified against the exact intended representation |
+| Per-route/method rate limit | Buckets match principal, tenant, and action |
+| Policy service outage | Does not fail open outside approved fallbacks |
+| Route config rollback | Previous policy version restores consistently |
 
-Nên có integration test cho gateway thật hoặc môi trường tương đương, không chỉ mock matcher. Test backend trực tiếp để xác minh lớp bảo vệ không phụ thuộc hoàn toàn vào gateway. Với các route ghi dữ liệu, kiểm tra database, event và downstream call để bảo đảm request bị từ chối không tạo side effect.
+Run integration tests against a real gateway or equivalent environment, not merely mocked matchers. Test backends directly to confirm protection does not depend solely on the gateway. For write routes, inspect databases, events, and downstream calls to verify rejected requests create zero side effects.
 
-## 15. Giám sát và audit
+## 15. Monitoring and auditing
 
-Log/trace nên giúp nối request qua các tầng mà không làm lộ credential. Metadata hữu ích gồm:
+Logs and traces should correlate requests across layers without leaking credentials. Useful metadata includes:
 
-- Correlation ID hoặc trace ID.
-- Route ID và route template đã chuẩn hóa.
-- Original path và effective upstream path nếu có rewrite, theo chính sách log an toàn.
-- Original method và effective method nếu có method normalization.
-- API version đã chọn.
-- Gateway policy ID/version và kết quả allow/deny.
-- Backend service, authorization decision và mã lỗi nghiệp vụ.
-- Principal/client ID và tenant ở dạng được phép ghi log.
-- Upstream status, latency và retry count.
+- Correlation ID or trace ID.
+- Route ID and normalized route template.
+- Original path and effective upstream path if rewritten, following safe logging policies.
+- Original method and effective method if method normalization occurs.
+- Selected API version.
+- Gateway policy ID/version and allow/deny outcome.
+- Backend service, authorization decision, and business error code.
+- Log-safe principal/client ID and tenant.
+- Upstream status, latency, and retry count.
 
-Không ghi access token, API key, cookie hoặc body nhạy cảm. Tránh log raw query string nếu có thể chứa dữ liệu cá nhân hoặc credential.
+Never log access tokens, API keys, cookies, or sensitive bodies. Avoid logging raw query strings if they might hold personal data or credentials.
 
-Theo dõi các tín hiệu:
+Monitor signals:
 
-- Tăng đột biến 401/403 theo route hoặc client.
-- Request tới route/method không tồn tại.
-- Route được gọi với version đã deprecated hoặc disabled.
-- Tỷ lệ gateway allow nhưng backend deny tăng bất thường.
-- Header identity bị client giả mạo hoặc duplicate header.
-- Path normalization/rewrite mismatch.
-- Route không có owner hoặc policy version.
-- Backend traffic không đi qua gateway ngoài các luồng nội bộ đã phê duyệt.
+- Spikes in 401/403 by route or client.
+- Requests hitting nonexistent routes/methods.
+- Calls using deprecated or disabled API versions.
+- Unusual spikes in gateway-allow yet backend-deny ratios.
+- Client-spoofed identity headers or duplicate headers.
+- Path normalization/rewrite mismatches.
+- Routes lacking an owner or policy version.
+- Backend traffic bypassing the gateway outside approved internal flows.
 
-## 16. Checklist đồng bộ gateway và backend
+## 16. Gateway and backend synchronization checklist
 
-- [ ] Có route inventory với owner, upstream, path, method và API version.
-- [ ] Gateway và backend dùng cùng quy tắc path normalization và route matching.
-- [ ] Policy xét cả method và path; method không hỗ trợ bị từ chối.
-- [ ] Method override bị tắt hoặc chuẩn hóa trước authorization.
-- [ ] Version được xác định duy nhất; conflicting signals và unknown version bị từ chối.
-- [ ] Header identity do client gửi bị xóa trước khi gateway tạo trusted context.
-- [ ] Backend chỉ tin context từ gateway/workload đã xác thực.
-- [ ] Gateway coarse authorization không thay thế object/property authorization tại backend.
-- [ ] Mọi route mới áp dụng deny-by-default ở cả hai tầng.
-- [ ] Body size, content type, parser và validation limit nhất quán.
-- [ ] Rate limit/quota dùng route identity và principal phù hợp.
-- [ ] CORS/OPTIONS không bị hiểu nhầm là authorization.
-- [ ] Request signature không bị vô hiệu hoặc đổi semantics do proxy rewrite.
-- [ ] Policy được version hóa, review, test, canary và rollback.
-- [ ] Có kiểm thử drift, bypass gateway, direct backend và side effect.
-- [ ] Log/trace nối được các tầng mà không lộ credential hoặc dữ liệu nhạy cảm.
+- [ ] A route inventory exists with owner, upstream, path, method, and API version.
+- [ ] Gateway and backend share identical path normalization and route matching rules.
+- [ ] Policies consider both method and path; unsupported methods are rejected.
+- [ ] Method overrides are disabled or normalized prior to authorization.
+- [ ] Versions are uniquely determined; conflicting signals and unknown versions are rejected.
+- [ ] Client-sent identity headers are stripped before the gateway generates trusted context.
+- [ ] Backends trust context only from authenticated gateways/workloads.
+- [ ] Coarse gateway authorization does not replace backend object/property authorization.
+- [ ] Every new route applies deny-by-default at both layers.
+- [ ] Body size, content type, parser, and validation limits are aligned.
+- [ ] Rate limits/quotas use matching route identities and principals.
+- [ ] CORS/`OPTIONS` are never mistaken for authorization.
+- [ ] Request signatures are never invalidated or semantically altered by proxy rewrites.
+- [ ] Policies are versioned, reviewed, tested, canary-deployed, and rollback-ready.
+- [ ] Tests cover drift, gateway bypass, direct backend access, and side effects.
+- [ ] Logs/traces correlate across layers without leaking credentials or sensitive data.
 
-## 17. Nguyên tắc thiết kế
+## 17. Design principles
 
-Hãy coi route, method, version và policy là một hợp đồng xuyên suốt từ edge tới nơi thực thi nghiệp vụ. Gateway cần định tuyến chính xác, xác thực hoặc kiểm tra scope ở mức phù hợp, giới hạn tài nguyên và từ chối route chưa khai báo. Backend cần xác minh context đến từ nguồn tin cậy, kiểm tra permission, tenant, đối tượng, thuộc tính và trạng thái trước khi tạo side effect.
+Treat routes, methods, versions, and policies as an end-to-end contract from the edge to business execution. The gateway must route accurately, authenticate or enforce appropriate scopes, cap resources, and reject undeclared routes. The backend must verify context comes from a trusted source, check permissions, tenants, objects, attributes, and state before creating side effects.
 
-Chuẩn hóa path và method một lần theo quy tắc chung; không để method override, version ambiguity, header giả hoặc rewrite tạo ra request khác với request đã được kiểm tra. Quản lý route inventory và policy như code, kiểm thử qua cả gateway lẫn backend và giám sát drift sau triển khai. **Một request chỉ an toàn khi mọi tầng đều đồng ý nó đang gọi route nào, bằng method nào, theo version nào và policy nào phải được thực thi.**
+Normalize paths and methods once under shared rules; never let method overrides, version ambiguity, spoofed headers, or rewrites produce a different request than the one inspected. Manage route inventories and policies as code, test across both gateway and backend, and monitor drift post-deployment. **A request is secure only when every layer agrees on which route it calls, by which method, under which version, and which policy must be enforced.**

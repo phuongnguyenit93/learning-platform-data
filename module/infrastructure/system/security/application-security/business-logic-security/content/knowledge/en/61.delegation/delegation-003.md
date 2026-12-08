@@ -1,83 +1,83 @@
-# Delegation start time — Thời điểm bắt đầu hiệu lực của ủy quyền
+# Delegation start time — Effective start time of delegation
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Delegation**, thời điểm bắt đầu hiệu lực xác định từ khi nào một người được dùng quyền do người khác giao để thao tác trên đối tượng nghiệp vụ. Ví dụ, quản lý A giao cho B quyền phê duyệt yêu cầu của kho X từ 09:00 ngày 01/12/2026. Trước thời điểm đó, việc B đã thấy bản ghi ủy quyền, nhận thông báo hoặc có một token hợp lệ chưa đủ để B thực hiện quyền được giao.
+In the **Delegation** chapter, the effective start time determines from when a person may exercise authority granted by another person to operate on business objects. For example, manager A grants B approval authority for warehouse X requests starting at 09:00 on 2026-12-01. Before that time, the fact that B can see the delegation record, received a notification, or holds a valid token is not sufficient for B to exercise the delegated authority.
 
-Đây là một ranh giới bảo mật logic nghiệp vụ. Nếu backend chỉ kiểm tra “có bản ghi delegation” hoặc “trạng thái ACTIVE”, người nhận có thể thực hiện sớm, bỏ qua bước phê duyệt, tự sửa ngày bắt đầu hoặc phát lại một quyết định quyền đã cũ. Ngược lại, nếu quyền phụ thuộc hoàn toàn vào worker kích hoạt, một worker chạy trễ có thể làm hệ thống từ chối sai những thao tác vốn đã đến hạn được phép.
+This is a business logic security boundary. If the backend only checks "delegation record exists" or "status is ACTIVE", the delegate could act early, skip approval steps, alter the start date, or replay an old authorization decision. Conversely, if authority depends entirely on an activation worker, a delayed worker could cause the system to wrongly reject operations that are already due to be permitted.
 
-Bài học tập trung vào thời điểm bắt đầu trong mối quan hệ với bất biến nghiệp vụ, trạng thái, quyền theo đối tượng, transaction và idempotency. Thời điểm kết thúc được nhắc đến để xác định một khoảng hiệu lực hợp lệ; các ví dụ là chính sách minh họa, không phải quy định bắt buộc cho mọi tổ chức.
+This lesson focuses on the start time in relation to business invariants, state, object-level authorization, transactions, and idempotency. The end time is mentioned to define a valid effective window; the examples are illustrative policies, not mandatory rules for every organization.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt ngày bắt đầu do người tạo đề xuất với thời điểm quyền thực sự được phép sử dụng.
-- Thiết kế điều kiện hiệu lực không phụ thuộc vào giao diện hay lịch chạy worker.
-- Xử lý phê duyệt, chấp nhận muộn và thay đổi ngày bắt đầu có kiểm soát.
-- Kiểm tra quyền ủy quyền tại điểm quyết định cùng trạng thái đối tượng.
-- Bảo vệ token, cache, tác vụ nền và chuỗi ủy quyền khỏi việc kích hoạt sớm.
-- Kiểm thử các biên thời gian, race condition và replay liên quan.
+- Distinguish the proposer's requested start date from the time authority is actually permitted for use.
+- Design validity conditions independent of UI behavior or worker schedules.
+- Handle approvals, late acceptances, and controlled start-date changes.
+- Verify delegated authority at the decision point together with object state.
+- Protect tokens, caches, background jobs, and delegation chains against premature activation.
+- Test time boundaries, race conditions, and related replays.
 
-## 2. Mô hình thời gian và các bất biến
+## 2. Time model and invariants
 
-### 2.1. Không đồng nhất các timestamp
+### 2.1. Do not conflate timestamps
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `createdAt` | Lúc hệ thống ghi nhận đề nghị ủy quyền |
-| `requestedStartsAt` | Thời điểm bắt đầu được người có quyền đề xuất |
-| `authorizedAt` | Thời điểm server ghi nhận đã đủ phê duyệt cho đúng nội dung |
-| `acceptedAt` | Thời điểm người nhận chấp nhận đúng nội dung, nếu chính sách yêu cầu |
-| `readyAt` | Thời điểm server chốt rằng các điều kiện chuẩn bị đã hoàn tất |
-| `effectiveFrom` | Mốc bắt đầu có hiệu lực được backend chốt theo chính sách |
-| `expiresAt` | Mốc kết thúc, không bao gồm chính thời điểm này |
-| `decisionAt` | Thời điểm có thẩm quyền dùng để quyết định một thao tác nghiệp vụ cụ thể |
+| `createdAt` | Time when the system recorded the delegation proposal |
+| `requestedStartsAt` | Start time proposed by an authorized principal |
+| `authorizedAt` | Time when the server recorded sufficient approvals for the exact content |
+| `acceptedAt` | Time when the delegate accepted the exact content, if policy requires |
+| `readyAt` | Time when the server finalized that preparation conditions were complete |
+| `effectiveFrom` | Effective start boundary finalized by the backend per policy |
+| `expiresAt` | End boundary, exclusive of this exact instant |
+| `decisionAt` | Authoritative timestamp used to decide a specific business operation |
 
-Người tạo có thể được phép chọn một lịch bắt đầu trong tương lai. Điều đó khác với việc cho client tự khẳng định ủy quyền đã có hiệu lực. Backend phải kiểm tra người đề xuất, phạm vi, thời hạn cho phép và các điều kiện phê duyệt rồi mới chốt `effectiveFrom`.
+The creator may be permitted to choose a future start schedule. That differs from letting the client assert that delegation is already effective. The backend must verify the proposer, scope, allowed duration, and approval conditions before finalizing `effectiveFrom`.
 
-`createdAt` không chứng minh quyền đã sẵn sàng. `authorizedAt` cũng không tự thay cho `acceptedAt` nếu người nhận bắt buộc phải chấp nhận. Những thời điểm này phải đến từ các sự kiện được server xác minh, không phải các trường tự khai trong request.
+`createdAt` does not prove authority is ready. `authorizedAt` does not automatically substitute for `acceptedAt` if delegate acceptance is required. These timestamps must come from server-verified events, not self-reported fields in the request.
 
-### 2.2. Khoảng hiệu lực nửa mở
+### 2.2. Half-open validity interval
 
-Với chính sách minh họa của bài:
+Under the lesson's illustrative policy:
 
 ```text
 effectiveFrom <= decisionAt < expiresAt
 ```
 
-Ngay tại `effectiveFrom`, điều kiện thời gian bắt đầu được thỏa mãn. Ngay tại `expiresAt`, điều kiện thời gian không còn thỏa mãn. Khoảng phải không rỗng:
+At `effectiveFrom`, the start-time condition is satisfied. At `expiresAt`, the time condition is no longer satisfied. The interval must be non-empty:
 
 ```text
 effectiveFrom < expiresAt
 ```
 
-Điều kiện thời gian chỉ là một phần của quyết định:
+The time condition is only one part of the decision:
 
 ```text
-đã có bản ghi sẵn sàng được commit
-AND không bị thu hồi, hủy hoặc vô hiệu hóa
+a committed ready record exists
+AND not revoked, cancelled, or invalidated
 AND effectiveFrom <= decisionAt < expiresAt
-AND người gọi đúng là người được nhận quyền
-AND đúng tenant, hành động và đối tượng được giao
-AND quyền nguồn cùng các điều kiện nghiệp vụ vẫn đáp ứng chính sách
+AND caller is indeed the designated grantee
+AND matches delegated tenant, action, and object
+AND source authority and business conditions still satisfy policy
 ```
 
-Không diễn giải biểu thức thời gian thành “đã cho phép mọi hành động của người giao”. Quyền còn bị giới hạn bởi phạm vi đối tượng, loại thao tác, trần số lượng hoặc giá trị và các ràng buộc tách nhiệm vụ.
+Do not interpret the time expression as "permits all actions of the grantor". Authority remains constrained by object scope, operation type, quantity or value caps, and separation-of-duties constraints.
 
-### 2.3. Các bất biến quan trọng
+### 2.3. Key invariants
 
-- Không tạo hiệu ứng sử dụng quyền ủy quyền trước `effectiveFrom`.
-- Không có hiệu lực trước khi các điều kiện phê duyệt và chấp nhận bắt buộc đã hoàn tất.
-- Một sửa đổi ngày bắt đầu không được âm thầm tái sử dụng bằng chứng của nội dung cũ.
-- Retry không tự lấy một thời điểm mới làm ngày bắt đầu hoặc tạo thêm ủy quyền.
-- Token, cache và worker không được mở rộng khoảng quyền đã được backend chốt.
-- Không biến việc lùi ngày trên dữ liệu thành bằng chứng rằng một hành động trước đây đã được phép.
-- Khi có chuỗi ủy quyền, quyền con không được bắt đầu sớm hơn quyền nguồn cho phép.
+- No effects using delegated authority before `effectiveFrom`.
+- Not effective before required approval and acceptance conditions are complete.
+- Modifying the start date must not silently reuse evidence for old content.
+- Retries must not pick a new timestamp as the start date or create additional delegations.
+- Tokens, caches, and workers must not extend the authority interval finalized by the backend.
+- Do not turn backdating data into proof that a past action was permitted.
+- In a delegation chain, child authority must not start earlier than source authority permits.
 
-## 3. Chọn chính sách bắt đầu rõ ràng
+## 3. Choosing an explicit start policy
 
-### 3.1. Bắt đầu theo lịch nhưng không hồi tố quyền
+### 3.1. Scheduled start without retroactive authority
 
-Giả sử chính sách yêu cầu đủ phê duyệt và người nhận phải chấp nhận. Một cách chốt thời điểm là:
+Suppose policy requires full approval and delegate acceptance. One way to finalize the start boundary is:
 
 ```text
 effectiveFrom = MAX(
@@ -88,69 +88,69 @@ effectiveFrom = MAX(
 )
 ```
 
-Nếu không cần chấp nhận thì bỏ điều kiện `acceptedAt`, không thay nó bằng thời gian client truyền. `readyAt` được lấy khi backend chốt lần đầu rằng các điều kiện đã sẵn sàng. Bản ghi sau chốt chỉ được dùng sau khi transaction của nó commit.
+If acceptance is not required, omit `acceptedAt` rather than substituting a client-passed timestamp. `readyAt` is captured when the backend first finalizes that all conditions are ready. The finalized record must only be used after its transaction commits.
 
-Công thức này ngăn việc phê duyệt muộn làm quyền trở nên hợp lệ trong quá khứ. Nó không phải một cách tái dựng thời điểm commit chính xác: mọi thao tác nghiệp vụ vẫn phải đọc được bản ghi đã commit và lấy `decisionAt` của chính thao tác đó. Không dùng timestamp do một transaction chưa commit tạo ra để cấp quyền ở nơi khác.
+This formula prevents late approval from making authority valid in the past. It is not a mechanism for reconstructing exact commit timestamps: every business operation must still read a committed record and capture its own `decisionAt`. Do not use a timestamp generated by an uncommitted transaction to grant authority elsewhere.
 
-Hệ thống có thể chọn một chính sách nghiêm ngặt hơn: nếu quá giờ đề xuất mà chưa đủ điều kiện thì phải xin lịch mới. Cần chọn và triển khai nhất quán; không để mỗi endpoint xử lý phê duyệt muộn theo một cách.
+A system may adopt a stricter policy: if the proposed time passes before conditions are met, a new schedule must be requested. Choose and implement one policy consistently; do not let each endpoint handle late approvals differently.
 
-### 3.2. Ví dụ phê duyệt và chấp nhận muộn
+### 3.2. Late approval and acceptance examples
 
-Các thời điểm trong bảng dưới cùng thuộc ngày 01/12/2026 theo múi giờ nghiệp vụ; thời điểm kết thúc dự kiến là 17:00:
+The timestamps in the table below fall on 2026-12-01 in the business time zone; the planned end time is 17:00:
 
-| Lịch đề xuất | Đủ phê duyệt | Chấp nhận | Chốt sẵn sàng | Bắt đầu thực tế theo ví dụ |
+| Proposed schedule | Fully approved | Accepted | Ready finalized | Actual start in example |
 | --- | --- | --- | --- | --- |
 | 09:00 | 08:30 | 08:40 | 08:41 | 09:00 |
 | 09:00 | 09:07 | 09:10 | 09:11 | 09:11 |
 | 09:00 | 08:30 | 10:00 | 10:01 | 10:01 |
-| 09:00 | 17:05 | 17:06 | 17:07 | Không có khoảng hợp lệ trước 17:00; không kích hoạt |
+| 09:00 | 17:05 | 17:06 | 17:07 | No valid window before 17:00; not activated |
 
-Không tự đẩy `expiresAt` ra xa chỉ vì các bước chuẩn bị kết thúc muộn. Gia hạn là thay đổi cần có quyền và có thể cần phê duyệt lại. Tương tự, không ghi `effectiveFrom=09:00` sau khi 09:11 mới đủ điều kiện rồi dùng nó để hợp thức hóa một lần duyệt lúc 09:05.
+Do not automatically push `expiresAt` out merely because preparation steps finished late. Extension is a change requiring authority and potentially re-approval. Similarly, do not record `effectiveFrom=09:00` after prerequisites only finished at 09:11 and use it to legitimize an approval at 09:05.
 
-### 3.3. Múi giờ và cách nhập lịch
+### 3.3. Time zones and schedule input
 
-Thời điểm có hiệu lực nên được so sánh trên cùng trục thời gian, chẳng hạn `Instant` trong Java. Nếu giao diện nhận ngày và giờ địa phương, backend phải dùng múi giờ nghiệp vụ đã xác định, không dùng mặc định của máy chủ hoặc trình duyệt.
+Effective timestamps should be compared on a single timeline, such as `Instant` in Java. If the UI accepts local date and time, the backend must apply the defined business time zone, not the server's or browser's default.
 
-Ví dụ 09:00 tại `Asia/Ho_Chi_Minh` và 09:00 ở một múi giờ khác không đại diện cho cùng thời điểm. Client được đổi múi giờ hiển thị không có nghĩa được đổi ý nghĩa của lịch đã duyệt.
+For example, 09:00 in `Asia/Ho_Chi_Minh` and 09:00 in another time zone do not represent the same instant. Being allowed to switch display time zones on the client does not mean changing the meaning of an approved schedule.
 
-Với vùng có đổi giờ địa phương, một giờ có thể không tồn tại hoặc xuất hiện hai lần. Chính sách phải từ chối giờ không xác định duy nhất hoặc quy định rõ cách chọn offset; không để một phép chuyển đổi mặc định âm thầm đẩy quyền bắt đầu sớm hơn dự kiến. Lưu thời điểm đã chốt cùng thông tin múi giờ và dữ liệu cần truy nguyên lịch.
+For regions with local daylight saving transitions, a local time may not exist or may occur twice. Policy must reject non-unique times or explicitly define offset selection; never let a default conversion silently push authority to start earlier than intended. Store the finalized instant along with time-zone metadata and data needed to trace the schedule.
 
-### 3.4. Có được dùng cho đối tượng được tạo trước ngày bắt đầu?
+### 3.4. Can it be used for objects created before the start date?
 
-Thời điểm đối tượng được tạo và thời điểm sử dụng quyền là hai điều kiện khác nhau. Nếu A giao B quyền phê duyệt từ 09:00, B có thể được phép xử lý các hồ sơ tồn từ hôm trước **sau 09:00**, nếu phạm vi ủy quyền cho phép.
+When an object was created and when authority is exercised are two distinct conditions. If A grants B approval authority starting at 09:00, B may be permitted to process backlog items from the previous day **after 09:00**, if delegation scope permits.
 
-Nếu nghiệp vụ chỉ cho B xử lý hồ sơ phát sinh từ ngày bắt đầu, cần thêm điều kiện riêng trên đối tượng, chẳng hạn `object.createdAt >= delegation.objectEligibilityFrom`. Không suy điều kiện này chỉ từ `effectiveFrom`, và không cho client sửa thời điểm tạo hồ sơ để đáp ứng phạm vi.
+If the business only allows B to process items created from the start date onward, add a dedicated condition on the object, such as `object.createdAt >= delegation.objectEligibilityFrom`. Do not infer that condition solely from `effectiveFrom`, and do not allow clients to alter item creation timestamps to fit scope.
 
-## 4. Trạng thái và thay đổi ngày bắt đầu
+## 4. State and start-date changes
 
-### 4.1. Vòng đời minh họa
+### 4.1. Illustrative lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_APPROVAL
-    PENDING_APPROVAL --> PENDING_ACCEPTANCE: Đủ phê duyệt
-    PENDING_APPROVAL --> SCHEDULED: Không cần chấp nhận và đã chốt
-    PENDING_ACCEPTANCE --> SCHEDULED: Chấp nhận và chốt lịch tương lai
-    PENDING_ACCEPTANCE --> ACTIVE: Chấp nhận và đã đến giờ
-    SCHEDULED --> ACTIVE: Đến thời điểm bắt đầu
-    PENDING_APPROVAL --> CANCELLED: Hủy đề nghị
-    PENDING_ACCEPTANCE --> CANCELLED: Hủy đề nghị
-    SCHEDULED --> REVOKED: Thu hồi trước bắt đầu
-    ACTIVE --> REVOKED: Thu hồi
-    SCHEDULED --> EXPIRED: Đã qua hạn kết thúc
-    ACTIVE --> EXPIRED: Hết khoảng hiệu lực
+    PENDING_APPROVAL --> PENDING_ACCEPTANCE: Approvals satisfied
+    PENDING_APPROVAL --> SCHEDULED: No acceptance needed and finalized
+    PENDING_ACCEPTANCE --> SCHEDULED: Accepted and future schedule finalized
+    PENDING_ACCEPTANCE --> ACTIVE: Accepted and start time already reached
+    SCHEDULED --> ACTIVE: Start time reached
+    PENDING_APPROVAL --> CANCELLED: Proposal cancelled
+    PENDING_ACCEPTANCE --> CANCELLED: Proposal cancelled
+    SCHEDULED --> REVOKED: Revoked before start
+    ACTIVE --> REVOKED: Revoked
+    SCHEDULED --> EXPIRED: End time passed
+    ACTIVE --> EXPIRED: Validity window ended
     REVOKED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ```
 
-Đây là mô hình có thể bỏ bước chấp nhận theo chính sách. Trường hợp không cần chấp nhận và chốt khi đã đến giờ cũng có thể chuyển trực tiếp sang `ACTIVE` sau khi đủ điều kiện. Những nhánh đó do backend chọn; client không được đặt `acceptanceRequired=false` để tự bỏ bước.
+This model can omit the acceptance step per policy. When acceptance is not needed and finalization occurs after the start time has arrived, it may also transition directly to `ACTIVE` once conditions are met. Those branches are chosen by the backend; the client must not pass `acceptanceRequired=false` to skip the step itself.
 
-Nhãn `ACTIVE` không thay thế kiểm tra thời gian. Một bản ghi bị cập nhật nhãn sớm vẫn phải bị chặn trước `effectiveFrom`. Ngược lại, bản ghi `SCHEDULED` đã đủ điều kiện có thể được đánh giá và chuyển sang `ACTIVE` ngay trong transaction của một thao tác hợp lệ khi đã đến giờ, dù worker chưa chạy.
+The `ACTIVE` label does not replace time checks. A record whose label was updated early must still be blocked before `effectiveFrom`. Conversely, a `SCHEDULED` record with complete prerequisites can be evaluated and transitioned to `ACTIVE` inside the transaction of a valid operation once the start time has arrived, even if the worker has not run yet.
 
-### 4.2. Phê duyệt và chấp nhận phải gắn với nội dung
+### 4.2. Approval and acceptance must bind to content
 
-Một revision cần cố định ít nhất:
+A revision should pin at least:
 
 ```text
 tenantId, grantorId, delegateId
@@ -160,19 +160,19 @@ acceptanceRequired, redelegationAllowed
 delegationRevision, policyVersion, contentDigest
 ```
 
-Một lần chấp nhận chỉ xác nhận đúng nội dung được trình bày. Nếu đã chấp nhận nhận quyền đọc từ 09:00 rồi đề nghị bị sửa thành quyền phê duyệt từ 08:00, không được dùng sự chấp nhận cũ cho nội dung mới.
+An acceptance confirms only the exact content presented. If B accepted read access starting at 09:00 and the proposal is edited to approval access starting at 08:00, the old acceptance must not be used for the new content.
 
-Thay đổi lịch, người nhận, người giao, đối tượng hoặc quyền phải qua quy tắc sửa đổi và kiểm tra lại tương ứng. Trong mô hình của bài, sửa trường ảnh hưởng đến quyền tạo revision mới và vô hiệu hóa bằng chứng không còn áp dụng. Phê duyệt và chấp nhận tham chiếu đúng revision hoặc biểu diễn nội dung chuẩn của backend.
+Changes to schedule, grantee, grantor, objects, or permissions must pass through modification rules and corresponding re-checks. In this lesson's model, editing authority-affecting fields creates a new revision and invalidates no-longer-applicable evidence. Approvals and acceptances reference the exact revision or backend canonical representation.
 
-### 4.3. Dời sớm và dời muộn đều có tác động bảo mật
+### 4.3. Both moving earlier and moving later have security impacts
 
-Dời sớm trực tiếp mở quyền trước lịch đã được duyệt. Dời muộn tưởng chỉ là thu hẹp quyền nhưng cũng có thể làm task, token và cache cũ tiếp tục cấp quyền theo mốc trước. Cả hai cần kiểm soát phiên bản và cơ chế vô hiệu hóa dữ liệu quyết định cũ.
+Moving the start earlier directly opens authority ahead of the approved schedule. Moving it later appears to only narrow authority, yet can still leave old tasks, tokens, and caches granting access under the prior boundary. Both require version control and invalidation of old decision data.
 
-Không cung cấp endpoint “activate now” chỉ đổi `state=ACTIVE` mà bỏ qua `effectiveFrom` và điều kiện chuẩn bị. Nếu nghiệp vụ cho phép kích hoạt ngay, endpoint đó phải tạo hoặc áp dụng một thay đổi lịch được cấp quyền, có phê duyệt khi cần và không hồi tố hành động trước đó.
+Do not expose an "activate now" endpoint that merely flips `state=ACTIVE` while bypassing `effectiveFrom` and readiness conditions. If the business allows immediate activation, that endpoint must create or apply an authorized schedule change, with approval where required, and without retroactively validating prior actions.
 
-## 5. Ví dụ chính sách thời gian trong Java
+## 5. Java time-policy example
 
-Ví dụ dùng cú pháp Java 17, chỉ xử lý việc chốt cửa sổ và đánh giá điều kiện thời gian. Nó không xác minh tính hợp lệ của phê duyệt, danh tính, phạm vi hay trạng thái đối tượng nghiệp vụ. Các timestamp đầu vào cho điều kiện đã hoàn tất phải được tầng nghiệp vụ lấy từ bằng chứng có thẩm quyền.
+This example uses Java 17 syntax and handles only window finalization and time-condition evaluation. It does not verify approval validity, identity, scope, or business object state. Input timestamps for completed conditions must be obtained by the business layer from authoritative evidence.
 
 ```java
 import java.time.Instant;
@@ -254,41 +254,41 @@ public final class DelegationStartPolicy {
 }
 ```
 
-`WINDOW_OPEN` chỉ có nghĩa điều kiện trạng thái sẵn sàng và thời gian trong bộ tính được đáp ứng. Không đổi tên kết quả đó thành một quyết định cho phép toàn bộ hành động nếu còn các điều kiện quyền chưa được kiểm tra.
+`WINDOW_OPEN` means only that the readiness-state and time conditions inside the evaluator are satisfied. Do not rename that result to a full action-allow decision when other authority checks have not been run.
 
-`prepare` được dùng để chốt cho một revision đã đủ điều kiện và lưu kết quả. Không gọi lại với `readyAt=now` cho mỗi thao tác: cách đó sẽ liên tục dời mốc hoặc làm kết quả thay đổi theo retry. Đề nghị cũng cần được kiểm tra riêng về lịch tối đa cho phép, thời điểm kết thúc và quyền đề xuất ngay từ lúc tạo.
+`prepare` is used to finalize a qualifying revision and persist the result. Do not call it again with `readyAt=now` on every operation: doing so would keep shifting the boundary or cause results to vary on retries. Proposals must also be checked separately for maximum allowed schedule horizon, end time, and proposer authority right at creation.
 
-Trong ví dụ, chấp nhận chỉ ảnh hưởng mốc nếu chính sách bắt buộc. Nếu sản phẩm muốn một sự chấp nhận tự nguyện cũng là điều kiện kích hoạt, cần biểu diễn lựa chọn đó rõ ràng trong chính sách của revision.
+In the example, acceptance affects the boundary only if policy mandates it. If a product wants voluntary acceptance to also act as an activation condition, represent that choice explicitly in the revision's policy.
 
-## 6. Chốt ủy quyền và sử dụng quyền trong transaction
+## 6. Finalizing delegation and exercising authority in transactions
 
-### 6.1. Chốt mốc cho một revision đúng một lần
+### 6.1. Finalizing the boundary for a revision exactly once
 
-Luồng chốt lịch cần thực hiện các bước trong một ranh giới nhất quán:
+The schedule finalization flow should execute these steps within a consistent boundary:
 
-1. Xác thực chủ thể và tải đề nghị trong đúng tenant.
-2. Khóa hoặc kiểm soát phiên bản đề nghị; kiểm tra nó còn ở trạng thái được phép chốt.
-3. Xác minh phê duyệt và chấp nhận tham chiếu đúng revision, nội dung và người nhận.
-4. Kiểm tra người giao còn quyền giao các hành động trong phạm vi đề xuất.
-5. Lấy `readyAt` từ nguồn thời gian server, tính `effectiveFrom` và xác nhận khoảng không rỗng.
-6. Lưu cửa sổ, bằng chứng, revision và trạng thái tương ứng cùng transaction.
-7. Chỉ công bố kết quả có hiệu lực sau khi commit.
+1. Authenticate the principal and load the proposal in the right tenant.
+2. Lock or version-control the proposal; verify it is still in a state eligible for finalization.
+3. Verify approval and acceptance reference the exact revision, content, and grantee.
+4. Check that the grantor still holds authority to delegate the proposed actions in scope.
+5. Obtain `readyAt` from the server clock, compute `effectiveFrom`, and confirm the window is non-empty.
+6. Persist the window, evidence, revision, and corresponding state in the same transaction.
+7. Publish the effective result only after commit.
 
-Với cùng idempotency key và cùng nội dung, retry trả kết quả đã chốt thay vì lấy `readyAt` mới. Cùng key nhưng nội dung khác phải bị từ chối. Hai key khác nhau cùng chốt một revision vẫn không được tạo hai cửa sổ độc lập; trạng thái cùng ràng buộc duy nhất theo đề nghị và revision phải bảo vệ điều đó.
+With the same idempotency key and same content, a retry returns the finalized result rather than capturing a new `readyAt`. Same key with different content must be rejected. Two different keys both finalizing one revision must still not create two independent windows; state and unique constraints on proposal and revision must prevent that.
 
-Nếu chốt lịch thất bại trước commit, không tồn tại một quyền mới có hiệu lực. Không gửi token hoặc sự kiện cấp quyền như thể transaction đã thành công. Có thể ghi outbox cùng transaction rồi phát thông báo sau commit; việc nhận thông báo vẫn không thay thế kiểm tra quyền ở mỗi hành động.
+If finalization fails before commit, no new effective authority exists. Do not issue tokens or grant events as if the transaction succeeded. An outbox record can be written in the same transaction and notifications emitted after commit; receiving a notification never replaces per-action authorization checks.
 
-### 6.2. Quyết định sử dụng quyền tại một điểm rõ ràng
+### 6.2. Deciding authority usage at a clear point
 
-Chính sách minh họa lấy `decisionAt` sau khi đã tải và khóa các dữ liệu quyết định cần thiết, ngay trước khi thực hiện chuyển trạng thái nghiệp vụ. Quy tắc này dùng thời điểm quyết định phía server, không dùng lúc client bấm nút hay timestamp trong body.
+The illustrative policy captures `decisionAt` after loading and locking the necessary decision data, immediately before executing the business state transition. This rule uses the server-side decision time, not when the user clicked the button or a timestamp in the body.
 
-Vì vậy, request đến trước mốc nhưng được quyết định sau mốc có thể được phép nếu mọi điều kiện khác thỏa mãn. Nếu sản phẩm cấm cả tiếp nhận trước mốc, cần một điều kiện tiếp nhận riêng với timestamp có thẩm quyền; khi worker thực hiện vẫn phải kiểm tra lại quyền hiện tại.
+Therefore, a request arriving before the start boundary but decided after the boundary may be permitted if all other conditions hold. If the product prohibits even accepting requests before the start boundary, a separate intake condition with an authoritative timestamp is needed; when a worker later executes it, current authority must still be re-verified.
 
-Một thao tác được quyết định hợp lệ có thể commit hoặc trả phản hồi sau đó. Không mô tả mô hình này thành bảo đảm tuyệt đối rằng mốc hiệu lực được so với thời điểm commit chính xác. Quan trọng là chọn điểm quyết định nhất quán, lưu nó và phối hợp mọi đường cập nhật liên quan.
+An operation validly decided at decision time may commit or return a response slightly later. Do not describe this model as an absolute guarantee that the effective boundary is compared against exact commit time. What matters is choosing a consistent decision point, recording it, and coordinating all related update paths.
 
-### 6.3. Mã giả thực thi dưới quyền ủy quyền
+### 6.3. Pseudocode for executing under delegated authority
 
-Ví dụ dưới đây giả định bản ghi ủy quyền, quyền nguồn cần kiểm soát và đối tượng nghiệp vụ nằm trong cùng miền giao dịch. Các hàm là giao diện minh họa, không phải API có sẵn của Java.
+The example below assumes the delegation record, controllable source authority, and business object reside in the same transaction domain. The functions are illustrative interfaces, not built-in Java APIs.
 
 ```java
 return transaction.required(() -> {
@@ -331,7 +331,7 @@ return transaction.required(() -> {
     separationOfDuties.requireSatisfied(currentActor, grant, object);
     approvalLimits.requireSatisfied(grant, object, command.action());
 
-    // Chuyển nhãn khi cần; việc đến giờ đã được kiểm tra ở trên.
+    // Transition label when needed; arrival of start time was verified above.
     grant.promoteToActiveIfScheduled();
     BusinessResult result = object.apply(command.action());
     effects.insertUniqueBusinessEffect(command.businessOperationId(), object);
@@ -343,247 +343,245 @@ return transaction.required(() -> {
 });
 ```
 
-Các giá trị trong `command` chỉ biểu đạt ý định và phiên bản kỳ vọng. Danh tính hiện tại đến từ ngữ cảnh xác thực; `delegationId` là tham chiếu cần kiểm tra, không phải một bí mật mà ai biết cũng được sử dụng.
+Values in `command` express only intent and expected versions. Current identity comes from the authentication context; `delegationId` is a reference to be verified, not a secret anyone who knows it can use.
 
-`requireCurrentReadAccess` cũng phải đánh giá quyền đọc hiện tại theo chính sách. Nếu quyền đọc chỉ đến từ một ủy quyền chưa bắt đầu hoặc đã bị thu hồi thì không được trả dữ liệu nhạy cảm chỉ vì người gọi còn giữ key cũ. Khi replay kết quả hợp lệ, không tạo thêm hiệu ứng hoặc đổi mốc bắt đầu.
+`requireCurrentReadAccess` must also evaluate current read permission per policy. If read access came only from a delegation that has not started yet or has been revoked, sensitive data must not be returned merely because the caller holds an old key. When replaying a valid result, do not produce additional effects or alter the start boundary.
 
-### 6.4. Idempotency của hành động khác idempotency của ủy quyền
+### 6.4. Action idempotency differs from delegation idempotency
 
-Một ủy quyền có thể được dùng cho nhiều hành động khác nhau trong phạm vi cho phép. Không đặt ràng buộc “mỗi delegation chỉ có một hiệu ứng” trừ khi nghiệp vụ thực sự là ủy quyền dùng một lần.
+One delegation may be used for many different actions within its allowed scope. Do not impose a "one effect per delegation" constraint unless the business genuinely intends single-use delegation.
 
-Ngược lại, cùng một ý định nghiệp vụ được gửi lại không được tạo hiệu ứng hai lần. Cần idempotency và ràng buộc duy nhất theo hành động hoặc thao tác nghiệp vụ cụ thể, kết hợp chuyển trạng thái đối tượng. Dùng key mới không được giúp duyệt cùng một hồ sơ đã được duyệt nếu vòng đời hồ sơ không cho phép.
+Conversely, resending the same business intent must not produce effects twice. Idempotency and unique constraints per specific action or business operation, combined with object state transitions, are required. Using a new key must not allow approving the same already-approved item if the item's lifecycle forbids it.
 
-Nếu transaction rollback rồi retry, lấy lại `decisionAt` và toàn bộ điều kiện hiện tại; không dùng một quyết định thời gian cũ làm giấy phép cho lần mới. Nếu transaction đã commit nhưng phản hồi bị mất, trả kết quả gốc khi còn quyền đọc, thay vì thực thi lại.
+If a transaction rolls back and retries, obtain a fresh `decisionAt` and re-check all current conditions; do not carry over an old time decision as permission for the new attempt. If a transaction committed but the response was lost, return the original result if read access still holds, instead of executing again.
 
-### 6.5. Đồng bộ với sửa lịch và thu hồi
+### 6.5. Synchronizing with schedule changes and revocation
 
-Thao tác sử dụng quyền, sửa ngày bắt đầu và thu hồi phải phối hợp qua khóa hoặc kiểm soát phiên bản tương đương. Nếu thu hồi được commit trước điểm quyết định của hành động, hành động phải bị chặn. Nếu hành động đã được quyết định và commit trước theo thứ tự giao dịch, thu hồi không xóa lịch sử hợp lệ đó.
+Authority usage, start-date edits, and revocation must coordinate through locks or equivalent version control. If revocation commits before the action's decision point, the action must be blocked. If the action was decided and committed first in transaction order, revocation does not erase that valid history.
 
-Phân biệt **revision nội dung quyền** với **version hàng dùng cho đồng thời**. Worker chuyển nhãn `SCHEDULED` sang `ACTIVE` có thể tăng version hàng mà không đổi nội dung đã duyệt. Ngược lại, dời giờ bắt đầu hoặc đổi người nhận phải tạo thay đổi nội dung có thể làm token và bằng chứng cũ mất hiệu lực.
+Distinguish **authority content revision** from **concurrency row version**. A worker transitioning the label from `SCHEDULED` to `ACTIVE` may increment the row version without changing approved content. Conversely, shifting the start time or changing the grantee must produce a content change capable of invalidating old tokens and evidence.
 
-Quy ước thứ tự khóa phải nhất quán giữa grant, quyền nguồn, chuỗi cha và đối tượng nghiệp vụ để hạn chế deadlock. Với optimistic locking, xung đột phải dẫn đến rollback và đánh giá lại. Một mutex trong một instance không bảo vệ được các instance hoặc worker khác.
+Lock ordering conventions must be consistent across the grant, source authority, parent chain, and business object to minimize deadlocks. With optimistic locking, conflicts must trigger rollback and re-evaluation. An in-process mutex on one instance does not protect other instances or workers.
 
-## 7. Token, cache và tác vụ nền không được kích hoạt sớm
+## 7. Tokens, caches, and background jobs must not activate early
 
-### 7.1. Token hợp lệ chưa đủ cho hành động nghiệp vụ
+### 7.1. A valid token is not enough for a business action
 
-Token có chữ ký đúng có thể giúp xác thực người gọi hoặc mang tham chiếu đến một ủy quyền. Nó không chứng minh rằng tại thời điểm hiện tại, ủy quyền đã bắt đầu và còn đáp ứng toàn bộ điều kiện.
+A properly signed token can authenticate the caller or carry a reference to a delegation. It does not prove that at the current instant the delegation has started and still satisfies all conditions.
 
-Nếu có token dành cho sử dụng quyền được giao, cần ràng buộc nó với đúng người nhận, tenant, delegation, revision, đối tượng hoặc phạm vi, hành động và hệ thống nhận phù hợp. Một token được phát trước giờ để chuẩn bị không được cấp quyền sử dụng sớm chỉ vì đã xác minh được chữ ký.
+If a token is dedicated to exercising delegated authority, bind it to the right grantee, tenant, delegation, revision, object or scope, action, and target service. A token issued ahead of time in preparation must not grant early usage rights merely because its signature verifies.
 
-Một trường kiểu “not before” trong token có thể hỗ trợ chặn sớm, nhưng backend vẫn cần thực thi ranh giới nghiệp vụ của grant. Dung sai đồng hồ của tầng xác thực không mặc nhiên là dung sai để bắt đầu quyền sớm. Nếu token biểu diễn thời gian theo giây còn grant giữ độ chính xác cao hơn, làm tròn cũng không được mở ra một khoảng quyền sớm hơn mốc đã chốt.
+A "not before" field in a token can assist with early rejection, but the backend must still enforce the grant's business boundaries. Clock skew leeway at the authentication layer is not automatically leeway to start authority early. If a token represents time at second granularity while the grant retains finer precision, rounding must not open an effective window earlier than the finalized boundary.
 
-Token cũ còn hạn không được giữ quyền theo lịch cũ sau một thay đổi có hiệu lực. Cần kiểm tra phiên bản hoặc trạng thái hiện tại theo hợp đồng thu hồi; chỉ đặt thời gian hết hạn ngắn không tạo ra bảo đảm vô hiệu hóa ngay lập tức.
+An unexpired old token must not retain authority under an old schedule after an effective modification. Check current version or state per the revocation contract; setting a short expiration alone does not guarantee immediate invalidation.
 
-### 7.2. Cache phải giữ ranh giới thời gian và phiên bản
+### 7.2. Caches must preserve time boundaries and versions
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Tính trước kết quả “được phép từ 09:00” rồi cache dưới dạng `allowed=true` từ 08:00.
-- Dùng cache theo `delegateId` mà thiếu tenant, delegation, hành động hoặc đối tượng.
-- Giữ một kết quả cho phép sau khi lịch bị dời muộn hoặc quyền nguồn bị thu hồi.
-- Giữ kết quả từ chối trước giờ quá lâu sau khi đã đến mốc bắt đầu.
+- Pre-computing "allowed starting at 09:00" and caching `allowed=true` starting at 08:00.
+- Keying caches by `delegateId` while omitting tenant, delegation, action, or object.
+- Retaining an allow result after the schedule was pushed later or source authority was revoked.
+- Retaining a pre-start deny result too long after the start boundary has arrived.
 
-Nếu cache metadata của grant, tầng quyết định vẫn phải so sánh `decisionAt` với cửa sổ và xác minh độ mới theo chính sách. Nếu cache một quyết định có thời hạn, phải biểu diễn rõ khoảng mà quyết định được dùng, phiên bản và các điều kiện liên quan; không coi TTL đơn thuần là điều kiện đủ.
+If caching grant metadata, the decision layer must still compare `decisionAt` against the window and verify freshness per policy. If caching a time-bounded decision, explicitly represent the interval over which the decision applies, the version, and the related conditions; do not treat TTL alone as sufficient.
 
-Trong mô hình cần thu hồi và sửa lịch có hiệu lực ngay theo thứ tự giao dịch, đường cấp quyền phải dựa vào dữ liệu có thẩm quyền hoặc một giao thức đảm bảo độ mới tương đương. Cache cập nhật theo sự kiện trễ không tự đáp ứng yêu cầu đó. Khi không xác minh được điều kiện bắt buộc, không tự cho phép bằng một kết quả cũ chưa rõ còn hiệu lực.
+In a model requiring revocation and schedule changes to take effect immediately in transaction order, the authorization path must rely on authoritative data or a protocol guaranteeing equivalent freshness. Caches updated by delayed events do not by themselves satisfy that requirement. When mandatory conditions cannot be verified, do not allow by default using a stale result of unknown validity.
 
-### 7.3. Worker kích hoạt là cơ chế vận hành
+### 7.3. Activation workers are an operational mechanism
 
-Worker có thể đánh thức công việc hoặc cập nhật nhãn khi đến giờ, nhưng phải đọc lại grant và revision hiện tại trước khi thực hiện. Một message mang `delegationId` cùng thời điểm dự kiến không phải giấy phép kích hoạt phiên bản mới hơn.
+A worker can wake up tasks or update labels when the time arrives, but must re-read the current grant and revision before acting. A message carrying `delegationId` and a planned timestamp is not a license to activate a newer revision.
 
 ```text
-Chỉ cập nhật nhãn kích hoạt khi:
-    revision hiện tại khớp revision của task
-    AND trạng thái đủ điều kiện
-    AND mọi bằng chứng chuẩn bị còn hợp lệ
+Only update the activation label when:
+    current revision matches task revision
+    AND state is eligible
+    AND all readiness evidence remains valid
     AND effectiveFrom <= authoritativeNow < expiresAt
 ```
 
-Nếu worker chạy sớm, không kích hoạt quyền; có thể lên lịch lại theo quy tắc của hệ thống. Nếu chạy muộn, API không cần chờ worker để cho phép một hành động đã đến mốc và đủ điều kiện: API tự đánh giá cửa sổ dưới kiểm soát giao dịch. Nếu đã qua hết khoảng hiệu lực, worker không chuyển sang `ACTIVE` chỉ vì task được đặt tên là “activate”.
+If the worker runs early, do not activate authority; reschedule per system rules. If it runs late, the API does not need to wait for the worker to allow an action whose start boundary has passed and whose conditions are met: the API evaluates the window itself under transaction control. If the entire validity window has already elapsed, the worker must not transition to `ACTIVE` merely because the task is named "activate".
 
-### 7.4. Lập lịch hành động khác với có quyền thực hiện ngay
+### 7.4. Scheduling an action differs from having authority to act now
 
-Sản phẩm có thể cho B chuẩn bị một lệnh chạy lúc 09:00 từ 08:00. Quyền tạo lịch là một hành động riêng phải được cho phép. Nó không đồng nghĩa B được dùng ủy quyền tương lai để phê duyệt, giữ tài nguyên hoặc tạo tác động nghiệp vụ từ 08:00.
+A product may allow B at 08:00 to prepare a command scheduled to run at 09:00. Creating a schedule is a separate action that must be authorized. It does not mean B can use future delegation at 08:00 to approve, reserve resources, or produce business effects.
 
-Khi lệnh đến lượt chạy, worker phải lấy thời gian thực hiện có thẩm quyền và kiểm tra lại người nhận, grant, revision, quyền nguồn, trạng thái đối tượng và các giới hạn. Không dùng `scheduledFor` hoặc thời điểm gửi ban đầu làm bằng chứng quyền hiện tại.
+When the command's turn arrives, the worker must obtain the authoritative execution time and re-verify the grantee, grant, revision, source authority, object state, and limits. Do not treat `scheduledFor` or the original submission time as proof of current authority.
 
-Hàng đợi cần giữ nguồn gốc chủ thể và ý định đã được xác thực, thay vì để worker sử dụng toàn bộ quyền của service account để làm thay một hành động đã mất căn cứ. Các dữ liệu như `onBehalfOf` trong message cũng phải được đối chiếu với grant có thẩm quyền.
+The queue must preserve verified principal provenance and intent rather than letting the worker use broad service-account privileges to perform an action whose basis has disappeared. Fields such as `onBehalfOf` in messages must also be checked against an authoritative grant.
 
-## 8. Phạm vi, danh tính và chuỗi ủy quyền
+## 8. Scope, identity, and delegation chains
 
-### 8.1. Ghi nhận cả người hành động và người giao quyền
+### 8.1. Record both the actor and the grantor
 
-Nếu B dùng quyền do A giao, hành động thực tế vẫn do B thực hiện. Không thay toàn bộ danh tính B bằng A trong ngữ cảnh xử lý rồi làm mất nguồn gốc.
+When B exercises authority delegated by A, the actual action is still performed by B. Do not overwrite B's entire identity with A in the processing context and lose provenance.
 
-Tối thiểu cần phân biệt:
-
-```text
-actorId       Người hoặc tiến trình thực sự gọi và thực hiện
-grantorId     Người giao quyền theo grant
-delegateId    Người được nhận quyền
-delegationId  Căn cứ ủy quyền được sử dụng
-```
-
-Các ràng buộc tách nhiệm vụ phải xét những danh tính mà chính sách yêu cầu. Ví dụ, B không được dùng tên A để duyệt hồ sơ do chính B tạo nếu quy tắc cấm người tạo tự duyệt. Nếu A là người tạo và chính sách cũng cấm duyệt thay A cho hồ sơ của A, việc B thao tác không được tự làm mất điều kiện đó.
-
-Một người duyệt trực tiếp và một người duyệt đại diện cho cùng nguồn quyền cũng không mặc nhiên tạo thành hai bên độc lập. Cách tính độc lập phải được mô hình hóa theo luồng phê duyệt, không chỉ đếm hai chuỗi user ID khác nhau.
-
-### 8.2. Quyền độc lập của người nhận là một căn cứ khác
-
-Trước ngày bắt đầu ủy quyền, B vẫn có thể có quyền riêng hợp lệ trên một số đối tượng. Chặn quyền ủy quyền chưa bắt đầu không đồng nghĩa chặn mọi hành động của B.
-
-Nếu B thực hiện bằng quyền riêng, backend phải đánh giá đúng căn cứ đó và audit đúng nguồn quyền. Không ghi rằng hành động dựa vào delegation tương lai, cũng không tự cộng quyền riêng với một phần quyền ủy quyền chưa có hiệu lực để tạo ra một quyền tổng hợp không được phép.
-
-### 8.3. Người giao mất quyền trước ngày bắt đầu
-
-Một rủi ro là A tạo lịch hôm nay, nhưng trước ngày bắt đầu A đã rời nhóm hoặc mất quyền phê duyệt. Trong mô hình không khuếch đại quyền hiện tại của bài, delegation không được tiếp tục cung cấp quyền mà nguồn không còn cho phép.
-
-Vì vậy, kiểm tra quyền nguồn phải được thực hiện theo chính sách tại điểm dùng hoặc qua cơ chế vô hiệu hóa có bảo đảm phù hợp. Chỉ kiểm tra A có quyền lúc tạo là chưa đủ cho mô hình này. Nếu sản phẩm cho phép một loại chuyển giao độc lập tiếp tục tồn tại sau khi A mất quyền, cần biểu diễn đó như một cơ chế cấp quyền riêng được phê chuẩn, không mặc nhiên coi mọi delegation đều như vậy.
-
-### 8.4. Ủy quyền tiếp phải nằm trong giao khoảng của chuỗi
-
-Nếu cho phép A ủy quyền cho B rồi B ủy quyền tiếp cho C, mỗi cạnh phải cho phép ủy quyền tiếp và mọi điều kiện phải được đáp ứng. Với chuỗi hợp lệ, ranh giới thời gian không thể rộng hơn:
+At minimum, distinguish:
 
 ```text
-chainEffectiveFrom = MAX(effectiveFrom của mọi grant trong chuỗi)
-chainExpiresAt     = MIN(expiresAt của mọi grant trong chuỗi)
+actorId       Principal or process actually calling and executing
+grantorId     Principal granting authority under the grant
+delegateId    Designated grantee
+delegationId  Delegation basis used
 ```
 
-Nếu `chainEffectiveFrom >= chainExpiresAt`, không có cửa sổ sử dụng hợp lệ. Phạm vi và giới hạn cũng phải nằm trong phần quyền mà toàn bộ chuỗi cho phép, không lấy vai trò rộng nhất của một mắt xích.
+Separation-of-duties constraints must inspect the identities required by policy. For example, B must not use A's name to approve an item B created if rules forbid creator self-approval. If A is the creator and policy also forbids approving on A's behalf for A's items, B performing the action must not automatically circumvent that condition.
 
-Ví dụ A giao B từ 10:00; một grant con không được cho C sử dụng quyền nguồn đó từ 09:00. Công thức giao khoảng chỉ là giới hạn cần giữ, không cấp cho B quyền phát hành grant con trước khi B được phép làm việc đó. Mặc định chặn nếu không có quyền ủy quyền tiếp hiện tại; nếu hỗ trợ chuẩn bị grant con cho tương lai, phải có luồng chuẩn bị và phê chuẩn riêng, vẫn không tạo quyền dùng sớm.
+A direct approver and a delegate representing the same source authority do not automatically form two independent parties either. How independence is calculated must be modeled per the approval workflow, not merely by counting two distinct user ID strings.
 
-Chặn chu trình và giới hạn chiều sâu theo chính sách để tránh đường đánh giá không kết thúc hoặc tạo vòng tự chứng minh quyền. Khi grant cha bị dời lịch, thu hồi hoặc đổi revision, grant con không được tiếp tục sử dụng dữ liệu cha cũ mà chưa được kiểm tra hiệu lực.
+### 8.2. Grantee's independent permissions are a separate basis
 
-## 9. Đồng hồ, độ chính xác và khả năng phục hồi
+Before the delegation start date, B may still hold separate valid permissions on certain objects. Blocking unstarted delegated authority does not mean blocking all of B's actions.
 
-### 9.1. Chọn một nguồn thời gian có thẩm quyền
+If B acts using their own permission, the backend must evaluate that basis properly and audit the right source. Do not log that the action relied on a future delegation, nor combine own permissions with part of an inactive delegation to construct an unauthorized composite privilege.
 
-Không dùng giờ client hoặc múi giờ của trình duyệt làm `decisionAt`. Các instance phải dùng nguồn thời gian được vận hành nhất quán để tránh nơi này mở quyền sớm hơn nơi khác.
+### 8.3. Grantor losing authority before the start date
 
-Nếu dùng thời gian cơ sở dữ liệu, cần biết giá trị được lấy tại lúc bắt đầu transaction hay tại điểm câu lệnh cụ thể. Nếu transaction bắt đầu trước mốc rồi chờ khóa lâu, một timestamp được cố định từ đầu transaction không cùng ý nghĩa với điểm quyết định đã chọn trong bài.
+One risk is that A creates a schedule today, but before the start date A leaves the team or loses approval authority. In this lesson's current-authority non-amplification model, delegation must not continue supplying authority that the source no longer permits.
 
-Theo dõi sai lệch và bước nhảy bất thường của đồng hồ. Đồng hồ chạy nhanh có thể làm quyền được xem là đến hạn sớm so với nguồn thời gian chuẩn; đồng hồ lùi có thể làm một quyền đang dùng bị xem là chưa bắt đầu. Không chữa vấn đề bằng cách tin timestamp người dùng hoặc thêm tùy tiện khoảng cho phép sớm.
+Therefore, source-authority verification must occur per policy at use time or via an invalidation mechanism with appropriate guarantees. Checking only that A had authority at creation time is insufficient for this model. If the product allows an independent transfer type to survive A losing authority, represent that as a separately approved issuance mechanism rather than treating all delegations that way by default.
 
-Đồng hồ đơn điệu hữu ích để đo thời gian đã trôi qua trong một tiến trình. Nó không thay thế một thời điểm bền vững dùng so sánh sau khởi động lại hoặc giữa nhiều hệ thống.
+### 8.4. Redelegation must lie within the chain's intersection
 
-### 9.2. Thống nhất độ chính xác và xử lý biên
-
-Lưu, chuyển đổi và so sánh `effectiveFrom` cùng `decisionAt` theo độ chính xác đã quy định. Không để một nơi cắt đến giây còn nơi khác giữ mili giây và vô tình mở quyền sớm hơn.
-
-Với `tick` là đơn vị chính xác được hệ thống dùng:
+If A is allowed to delegate to B and B is allowed to redelegate to C, each edge must allow redelegation and satisfy all conditions. For a valid chain, the time bounds cannot exceed:
 
 ```text
-decisionAt = effectiveFrom - tick  → chưa được dùng quyền này
-decisionAt = effectiveFrom         → thỏa điều kiện bắt đầu
-decisionAt = effectiveFrom + tick  → thỏa điều kiện bắt đầu
+chainEffectiveFrom = MAX(effectiveFrom of all grants in the chain)
+chainExpiresAt     = MIN(expiresAt of all grants in the chain)
 ```
 
-Hai kết quả sau vẫn cần thỏa thời điểm kết thúc, quyền và trạng thái. Nếu nghiệp vụ có một khoảng chuẩn bị trước giờ, cần định nghĩa những hành động nào được phép trong khoảng đó bằng quyền riêng; không mở toàn bộ quyền ủy quyền trước mốc dưới tên gọi “dung sai”.
+If `chainEffectiveFrom >= chainExpiresAt`, there is no valid usage window. Scope and limits must also lie within what the entire chain permits, rather than taking the broadest role of any single link.
 
-### 9.3. Không hồi tố qua phục hồi hoặc import
+For example, A delegates to B starting at 10:00; a child grant must not allow C to use that source authority starting at 09:00. The intersection formula is only a constraint to uphold—it does not grant B authority to issue a child grant before B is permitted to do so. Block by default if no current redelegation authority exists; if preparing future child grants is supported, require a dedicated preparation and approval flow that still grants no early usage rights.
 
-Sau lỗi, đối chiếu bản ghi đã commit và hiệu ứng đã xảy ra trước khi tiếp tục. Không tạo lại một grant với ngày bắt đầu cũ rồi suy rằng một tác vụ chạy sớm trước đó vốn hợp lệ.
+Block cycles and cap depth per policy to avoid non-terminating evaluation paths or self-justifying authority loops. When a parent grant is rescheduled, revoked, or changes revision, child grants must not continue using stale parent data without re-verifying validity.
 
-Các luồng import lịch sử hoặc quản trị sửa dữ liệu phải tách ghi nhận lịch sử với việc cấp quyền dùng cho hành động mới. Lưu provenance và quyền của người chỉnh; không sửa audit của một quyết định đã xảy ra để nó trông như được thực hiện sau mốc hợp lệ.
+## 9. Clocks, precision, and resilience
 
-## 10. Các tình huống kiểm thử tấn công logic
+### 9.1. Choose an authoritative time source
 
-### 10.1. Chốt lịch và điều kiện chuẩn bị
+Do not use client time or browser time zone as `decisionAt`. Instances must use a consistently operated time source so one node does not open authority earlier than another.
 
-| Tình huống | Kết quả mong đợi |
+If using database time, understand whether the value is captured at transaction start or at the specific statement point. If a transaction starts before the boundary and then waits long for a lock, a timestamp pinned at transaction start does not have the same meaning as the decision point chosen in this lesson.
+
+Monitor clock skew and abnormal jumps. A fast clock can make authority appear due prematurely compared to reference time; a backward clock jump can make active authority appear not yet started. Do not fix the issue by trusting user timestamps or arbitrarily adding early-grace windows.
+
+Monotonic clocks are useful for measuring elapsed time within a process. They do not replace a durable timestamp compared across restarts or across multiple systems.
+
+### 9.2. Standardize precision and boundary handling
+
+Store, convert, and compare `effectiveFrom` and `decisionAt` at the specified precision. Do not let one component truncate to seconds while another keeps milliseconds and accidentally open authority early.
+
+With `tick` as the precision unit used by the system:
+
+```text
+decisionAt = effectiveFrom - tick  -> not yet allowed to use this authority
+decisionAt = effectiveFrom         -> satisfies start condition
+decisionAt = effectiveFrom + tick  -> satisfies start condition
+```
+
+The latter two outcomes must still satisfy end time, permissions, and state. If the business has a pre-start preparation window, define which actions are allowed in that window with separate permissions; do not open the entire delegated authority before the boundary under the name "grace tolerance".
+
+### 9.3. No retroactive validation through recovery or import
+
+After a failure, reconcile committed records and effects that occurred before resuming. Do not recreate a grant with an old start date and infer that an earlier premature task was valid.
+
+Historical import or administrative data-correction flows must separate recording history from granting authority for new actions. Preserve provenance and the modifier's authority; do not alter the audit log of an already-executed decision to make it look as if it occurred after the valid boundary.
+
+## 10. Business logic attack test scenarios
+
+### 10.1. Schedule finalization and readiness conditions
+
+| Scenario | Expected outcome |
 | --- | --- |
-| Đủ phê duyệt và chấp nhận trước lịch 09:00 | Chốt `effectiveFrom=09:00` nếu các điều kiện khác thỏa mãn |
-| Phê duyệt hoặc chấp nhận muộn | Mốc không sớm hơn thời điểm hoàn tất và chốt sẵn sàng |
-| Đã quá `expiresAt` mới đủ điều kiện | Không tạo cửa sổ rỗng hoặc tự gia hạn |
-| Chưa chấp nhận nhưng chính sách bắt buộc | Không chuyển sang sẵn sàng |
-| Client tự gửi `authorizedAt`, `acceptedAt` hoặc `readyAt` | Không dùng chúng thay cho bằng chứng server |
-| Duyệt lịch 09:00 rồi sửa xuống 08:00 | Không dùng phê duyệt của revision cũ |
-| Người nhận chấp nhận quyền đọc rồi nội dung đổi sang quyền duyệt | Yêu cầu bằng chứng đúng nội dung mới |
-| Retry chốt cùng key và nội dung | Cùng revision, cùng cửa sổ đã lưu; không lấy `readyAt` mới |
-| Hai key khác nhau cùng chốt một revision | Chỉ một kết quả chốt có thẩm quyền |
-| Đổi múi giờ hiển thị của client | Không đổi thời điểm thực đã duyệt |
-| Nhập giờ địa phương không tồn tại hoặc có hai offset | Xử lý theo chính sách rõ ràng, không âm thầm kích hoạt sớm |
+| Full approvals and acceptance before 09:00 schedule | Finalizes `effectiveFrom=09:00` if other conditions hold |
+| Late approval or acceptance | Boundary is no earlier than completion and ready-finalization time |
+| Prerequisites met only after `expiresAt` | No empty window created and no automatic extension |
+| Not yet accepted when policy requires it | Does not transition to ready |
+| Client passes `authorizedAt`, `acceptedAt`, or `readyAt` | Not used in place of server evidence |
+| Approve 09:00 schedule then edit to 08:00 | Old revision's approval cannot be used |
+| Delegate accepts read permission then content changes to approval permission | Requires evidence matching new content |
+| Retry finalization with same key and content | Same revision, same saved window; no fresh `readyAt` |
+| Two different keys both finalize one revision | Only one authoritative finalization result |
+| Changing client display time zone | Does not change actual approved instant |
+| Entering nonexistent or ambiguous local time | Handled per explicit policy, never silently activated early |
 
-### 10.2. Sử dụng quyền, token và phạm vi
+### 10.2. Authority usage, tokens, and scope
 
-| Tình huống | Bất biến cần xác nhận |
+| Scenario | Invariant to verify |
 | --- | --- |
-| Chỉ có quyền từ delegation, quyết định trước mốc một tick | Không có hiệu ứng nghiệp vụ |
-| Quyết định đúng mốc | Được xét tiếp các điều kiện quyền và trạng thái |
-| Trạng thái bị đặt ACTIVE nhưng chưa đến giờ | Vẫn bị chặn theo `effectiveFrom` |
-| Đã đến giờ nhưng worker chưa đổi SCHEDULED | Có thể thực hiện nếu toàn bộ điều kiện hợp lệ |
-| Token ký đúng được phát trước giờ | Không bỏ qua mốc bắt đầu nghiệp vụ |
-| Token cũ sau khi lịch bị dời muộn | Không tiếp tục dùng lịch cũ ngoài hợp đồng hiệu lực |
-| Người khác biết delegation ID | Không sử dụng được nếu không phải người nhận hoặc không có căn cứ quyền phù hợp |
-| Chọn đối tượng ngoài tenant hoặc ngoài phạm vi kho được giao | Từ chối theo đối tượng |
-| Đã đến giờ nhưng người giao mất quyền nguồn | Từ chối theo mô hình quyền nguồn hiện tại của bài |
-| B dùng quyền độc lập hợp lệ trước giờ ủy quyền | Có thể được phép bằng quyền riêng và phải audit đúng căn cứ |
-| B dùng danh nghĩa A để duyệt hồ sơ do B tạo | Không vượt quy tắc tách nhiệm vụ |
-| Grant con đề xuất bắt đầu trước grant cha | Không tạo quyền sử dụng sớm hơn toàn bộ chuỗi cho phép |
-| Task được gửi sớm, worker chạy lúc chưa đến giờ | Không tạo hiệu ứng; không tin `scheduledFor` do client khai |
+| Authority comes only from delegation, decision one tick before start | No business effects |
+| Decision at exact start boundary | Proceeds to remaining permission and state checks |
+| State set to ACTIVE before start time arrived | Still blocked by `effectiveFrom` |
+| Start time arrived, worker has not flipped SCHEDULED yet | Allowed to execute if all conditions are valid |
+| Properly signed token issued ahead of start time | Does not bypass business start boundary |
+| Old token after schedule was moved later | Cannot continue using old schedule outside validity contract |
+| Someone else knows the delegation ID | Cannot use it if not the grantee or lacking valid authority basis |
+| Selecting an object outside tenant or assigned warehouse scope | Rejected at object check |
+| Start time arrived, grantor lost source authority | Rejected under this lesson's current-authority model |
+| B uses valid independent permission before delegation start | May be permitted via own permission and must audit the right basis |
+| B acts in A's name to approve item created by B | Cannot bypass separation-of-duties rules |
+| Child grant proposes starting before parent grant | Cannot grant usage earlier than the entire chain allows |
+| Task submitted early, worker runs before start time | No effect; does not trust client-claimed `scheduledFor` |
 
-### 10.3. Transaction, replay và lỗi vận hành
+### 10.3. Transactions, replays, and operational failures
 
-| Tình huống | Kết quả bắt buộc |
+| Scenario | Mandatory outcome |
 | --- | --- |
-| Thu hồi cạnh tranh với sử dụng quyền | Chỉ cho kết cục phù hợp thứ tự giao dịch, không dùng snapshot đã bị vô hiệu hóa |
-| Dời mốc muộn đồng thời với thao tác | Thao tác phải dựa trên revision và cửa sổ có hiệu lực tại điểm quyết định |
-| Worker cũ chạy sau khi lịch đổi | Không kích hoạt theo revision cũ |
-| Hai lần dùng cùng ý định nghiệp vụ | Không tạo hiệu ứng trùng, dù dùng hai idempotency key |
-| Mất phản hồi sau commit | Retry trả kết quả đã lưu nếu có quyền đọc, không thực hiện lại |
-| Lỗi sau cập nhật đối tượng, trước lưu kết quả | Rollback toàn bộ phần ghi trong transaction |
-| Transaction xung đột rồi retry | Đọc lại grant, quyền, trạng thái và lấy thời điểm quyết định mới |
-| Restart trong lúc chờ bắt đầu | Quyết định dựa trên dữ liệu bền vững, không dựa vào timer trong bộ nhớ |
-| Cache chứa quyền cho phép theo lịch cũ | Không bỏ qua kiểm tra độ mới và mốc hiện tại |
-| Đường xử lý quyền hoặc dữ liệu cần thiết không truy cập được | Không tự cho phép bằng giả định rằng grant sắp hoặc đã đến giờ |
+| Revocation races with authority usage | Only outcomes matching transaction order, never using invalidated snapshot |
+| Moving start later concurrently with operation | Operation must rely on revision and window valid at decision point |
+| Stale worker runs after schedule changed | Does not activate based on old revision |
+| Two attempts with the same business intent | No duplicate effects, even with two different idempotency keys |
+| Lost response after commit | Retry returns saved result if read permission holds, no re-execution |
+| Failure after object update, before saving result | All transaction writes roll back |
+| Transaction conflict followed by retry | Re-reads grant, authority, state, and obtains new decision timestamp |
+| Restart while waiting for start | Decision relies on durable data, not in-memory timers |
+| Cache holds allow per old schedule | Does not bypass freshness and current-boundary checks |
+| Required authority path or data unreachable | Does not allow by default assuming grant is about to start or has started |
 
-Kiểm thử thời gian nên dùng đồng hồ được tiêm vào và dữ liệu cố định, không ngủ để chờ mốc thực. Với race condition, tạo điểm giao nhau có chủ đích ở khóa hoặc cập nhật phiên bản rồi kiểm tra trạng thái lưu trữ, số hiệu ứng, revision và audit cuối cùng. Chỉ kiểm tra HTTP status hoặc nhãn ACTIVE là chưa đủ.
+Time tests should use an injected clock and fixed test data rather than sleeping to wait for real wall-clock boundaries. For race conditions, create deliberate contention at locks or version updates and inspect persisted state, effect counts, revision, and final audit records. Checking only HTTP status or the `ACTIVE` label is insufficient.
 
-## 11. Audit và tín hiệu cần quan sát
+## 11. Audit and signals to observe
 
-Một quyết định sử dụng quyền nên truy được:
+An authority usage decision should be traceable to:
 
-- Người thực sự hành động, người giao, người nhận, tenant và delegation ID.
-- Revision nội dung, phiên bản chính sách và căn cứ phê duyệt hoặc chấp nhận.
-- Lịch đề xuất, `authorizedAt`, `acceptedAt` khi cần, `readyAt` và `effectiveFrom` đã chốt.
-- `decisionAt`, thời điểm kết thúc và lý do cho phép hoặc từ chối.
-- Hành động, đối tượng, revision đối tượng và định danh hiệu ứng nghiệp vụ.
-- Chuỗi quyền nguồn được dùng, nếu có ủy quyền tiếp.
+- Actual actor, grantor, grantee, tenant, and delegation ID.
+- Content revision, policy version, and approval/acceptance basis.
+- Proposed schedule, `authorizedAt`, `acceptedAt` when applicable, `readyAt`, and finalized `effectiveFrom`.
+- `decisionAt`, end time, and reason for allow or deny.
+- Action, target object, object revision, and business effect identifier.
+- Source authority chain used, if redelegated.
 
-Nếu một người có nhiều căn cứ quyền, ghi căn cứ thực tế đã cho phép hành động. Không gắn một delegation tương lai vào audit chỉ vì nó tồn tại trên cùng tài khoản.
+If a person holds multiple authority bases, record the actual basis that authorized the action. Do not attach a future delegation to the audit log merely because it exists on the same account.
 
-Theo dõi số lần cố sử dụng trước giờ, yêu cầu sửa mốc về sớm, dùng token hoặc task cũ sau thay đổi, nhiều lần tự bỏ bước chấp nhận, khác biệt thời gian giữa instance và các grant đã sẵn sàng nhưng nhãn kích hoạt cập nhật trễ.
+Monitor attempts to act before start time, requests to shift start earlier, use of old tokens or tasks after changes, repeated skipping of acceptance steps, clock skew across instances, and grants that are ready but whose activation label updates late.
 
-Không ghi token hoặc bí mật xác thực vào log. Quyền đọc metadata ủy quyền và audit cũng cần được giới hạn đúng phạm vi; việc người nhận được xem thông tin lịch không tự cho họ quyền xem dữ liệu nghiệp vụ trước khi quyền đọc tương ứng bắt đầu.
+Do not log tokens or authentication secrets. Read access to delegation metadata and audit logs must also be properly scoped; letting a grantee view schedule info does not give them permission to read business data before the corresponding read authority starts.
 
-Đối soát có thể phát hiện hành động có `decisionAt < effectiveFrom`, bằng chứng sai revision hoặc grant con vượt cửa sổ cha. Kết quả đó phục vụ điều tra và điều chỉnh có dấu vết, không tự sửa timestamp để che một hành động không hợp lệ.
+Reconciliation can detect actions with `decisionAt < effectiveFrom`, evidence referencing wrong revisions, or child grants exceeding parent windows. Those findings drive investigation and audited adjustments, never rewriting timestamps to cover up an invalid action.
 
-## 12. Ví dụ xuyên suốt và câu hỏi tự kiểm tra
+## 12. End-to-end example and self-check questions
 
-Giả sử A giao B quyền duyệt một nhóm yêu cầu của kho X từ 09:00 đến 17:00 ngày 01/12/2026 theo `Asia/Ho_Chi_Minh`:
+Suppose A grants B approval authority for a group of warehouse X requests from 09:00 to 17:00 on 2026-12-01 in `Asia/Ho_Chi_Minh`:
 
-1. Backend xác minh A được giao quyền đó, lưu lịch đề xuất cùng phạm vi, giới hạn và revision 1.
-2. Phê duyệt hoàn tất lúc 08:30, B chấp nhận đúng revision 1 lúc 08:40, server chốt sẵn sàng lúc 08:41.
-3. `effectiveFrom` được chốt là 09:00, tương ứng `2026-12-01T02:00:00Z`; bản ghi được commit ở trạng thái SCHEDULED.
-4. Lúc 08:59:59, B gọi API duyệt bằng delegation này. Backend chặn vì chưa đến mốc, dù B đã có token và thấy thông báo nhận quyền.
-5. Lúc 09:00, worker chưa cập nhật nhãn. API vẫn có thể khóa grant cùng hồ sơ, đánh giá cửa sổ, kiểm tra quyền nguồn, giới hạn và tách nhiệm vụ rồi thực hiện hợp lệ.
-6. Nếu hồ sơ do B tạo và quy tắc cấm tự duyệt, yêu cầu vẫn bị từ chối. Đến giờ không loại bỏ ràng buộc đó.
-7. Sau một lần duyệt hợp lệ đã commit, client mất phản hồi. Retry lấy kết quả gốc nếu còn quyền đọc, không tạo lần duyệt thứ hai và không đổi mốc bắt đầu.
-8. Nếu A đổi lịch sang 10:00 trước một hành động tiếp theo, thay đổi phải qua luồng có quyền và kiểm soát revision; token cùng task theo lịch cũ không được cấp quyền theo mốc 09:00 nữa sau khi thay đổi có hiệu lực.
+1. Backend verifies A can delegate that authority, stores the proposed schedule along with scope, limits, and revision 1.
+2. Approvals complete at 08:30, B accepts exact revision 1 at 08:40, server finalizes readiness at 08:41.
+3. `effectiveFrom` is finalized as 09:00, corresponding to `2026-12-01T02:00:00Z`; the record commits in `SCHEDULED` state.
+4. At 08:59:59, B calls the approval API using this delegation. Backend blocks it because the boundary has not arrived, even though B holds a token and saw the delegation notification.
+5. At 09:00, the worker has not yet updated the label. The API can still lock the grant and item, evaluate the window, verify source authority, limits, and separation of duties, and execute validly.
+6. If the item was created by B and policy forbids self-approval, the request is still rejected. Reaching the start time does not remove that constraint.
+7. After a valid approval commits, the client loses the response. Retry retrieves the original result if read access still holds, creates no second approval, and does not alter the start boundary.
+8. If A changes the schedule to 10:00 before a subsequent action, the change goes through an authorized flow with revision control; tokens and tasks under the old schedule must no longer grant authority under the 09:00 boundary once the change takes effect.
 
-Trước khi triển khai, cần trả lời được:
+Before implementation, ensure you can answer:
 
-- Ngày bắt đầu do ai đề xuất, và backend chốt mốc theo những điều kiện nào?
-- Nếu duyệt hoặc chấp nhận muộn thì mốc thực tế là gì? Có được thay đổi thời điểm kết thúc không?
-- Điều kiện đúng tại `effectiveFrom` và ngay trước nó khác nhau thế nào?
-- Timestamp nào được dùng làm điểm quyết định, và ai có thẩm quyền tạo nó?
-- Thay đổi lịch làm bằng chứng, token, cache và task cũ mất hiệu lực bằng cách nào?
-- Người nhận có đang dùng quyền độc lập hay quyền đại diện, và audit ghi căn cứ nào?
-- Worker chạy sớm, chạy trễ hoặc hệ thống khởi động lại có làm thay đổi ranh giới quyền không?
-- Nếu có chuỗi ủy quyền, điều gì ngăn quyền con bắt đầu sớm hơn nguồn?
+- Who proposes the start date, and under what conditions does the backend finalize the boundary?
+- If approval or acceptance is late, what is the actual start boundary? May the end time be altered?
+- How do conditions differ at `effectiveFrom` versus immediately before it?
+- Which timestamp is used as the decision point, and who is authoritative to produce it?
+- How do schedule changes invalidate old evidence, tokens, caches, and tasks?
+- Is the grantee using independent authority or delegated authority, and which basis does the audit record?
+- Do early workers, late workers, or system restarts alter the authority boundary?
+- If delegation chains exist, what prevents child authority from starting earlier than the source permits?
 
-Thời điểm bắt đầu ủy quyền được bảo vệ khi backend chốt một mốc có căn cứ, giữ đúng phiên bản và đánh giá nó cùng danh tính, phạm vi, quyền nguồn và trạng thái nghiệp vụ tại điểm thực thi. Việc có lịch, token hay nhãn kích hoạt chỉ cung cấp dữ liệu cho quyết định; chúng không thay thế những điều kiện cần để tạo một hiệu ứng được phép.
-
-
+Delegation start time is protected when the backend finalizes an evidence-backed boundary, preserves exact revisions, and evaluates it alongside identity, scope, source authority, and business state at execution time. Schedules, tokens, or activation labels provide inputs to the decision; they do not replace the conditions required to produce a permitted effect.

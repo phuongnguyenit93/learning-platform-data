@@ -1,38 +1,38 @@
-# ByteBuf khác ByteBuffer ở mô hình truy cập dữ liệu
+# ByteBuf Differs from ByteBuffer in Its Data Access Model
 
-Trong Java NIO, `java.nio.ByteBuffer` tổ chức việc đọc và ghi quanh **một con trỏ `position` và một giới hạn `limit`**. Khi ghi xong rồi muốn đọc dữ liệu vừa ghi, ta thường phải gọi `flip()` để chuyển từ chế độ ghi sang chế độ đọc. Ngược lại, `io.netty.buffer.ByteBuf` của Netty dùng **hai chỉ số độc lập**: `readerIndex` và `writerIndex`. Chương trình có thể đọc phần dữ liệu đã ghi và tiếp tục ghi thêm dữ liệu mà **không cần `flip()`**.
+In Java NIO, `java.nio.ByteBuffer` organizes reading and writing around **a single `position` pointer and a `limit`**. After finishing writing and wanting to read the data just written, we usually have to call `flip()` to switch from write mode to read mode. Conversely, Netty's `io.netty.buffer.ByteBuf` uses **two independent indices**: `readerIndex` and `writerIndex`. The program can read the already-written data and continue writing more data **without calling `flip()`**.
 
-Khác biệt này không chỉ giúp code ngắn hơn. Nó quyết định cách xây dựng **codec TCP**, đọc frame bị phân mảnh, quản lý bộ nhớ, giao dữ liệu giữa các handler và xử lý bất đồng bộ trong `ChannelPipeline`. Nếu áp thói quen dùng `ByteBuffer` sang `ByteBuf` một cách máy móc, bạn dễ đọc nhầm vùng chưa ghi, mất dữ liệu khi điều chỉnh chỉ số hoặc gây lỗi reference counting.
+This difference does not just make the code shorter. It determines how you build **TCP codecs**, read fragmented frames, manage memory, hand off data between handlers, and handle asynchronous processing in `ChannelPipeline`. If you mechanically apply `ByteBuffer` habits to `ByteBuf`, you can easily read an unwritten region by mistake, lose data when adjusting indices, or cause reference counting errors.
 
-Bài thuộc chương **ByteBuf**, trong module `RUNTIME_NETWORK_ENGINE_NETTY`, phục vụ mục tiêu xây dựng client/server mạng bất đồng bộ; hiểu `EventLoop`, `Channel`, handler, codec và transport TCP/UDP; thực hành `ByteBuf`, quản lý tham chiếu, backpressure, TLS và kiểm thử `EmbeddedChannel` mà không chặn event loop.
+This lesson belongs to the **ByteBuf** chapter, in module `RUNTIME_NETWORK_ENGINE_NETTY`, supporting the goal of building asynchronous network clients/servers; understanding `EventLoop`, `Channel`, handlers, codecs, and TCP/UDP transports; and practicing `ByteBuf`, reference management, backpressure, TLS, and `EmbeddedChannel` testing without blocking the event loop.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả chính xác mô hình `position/limit/capacity` của `ByteBuffer` và `readerIndex/writerIndex/capacity/maxCapacity` của `ByteBuf`.
-2. Giải thích tại sao `ByteBuffer` thường cần `flip()`, `clear()` và `compact()`, còn `ByteBuf` cho phép đọc/ghi xen kẽ với hai index.
-3. Phân biệt API **tương đối** (`readByte`, `writeInt`) và **tuyệt đối** (`getByte`, `setInt`); chỉ ra API nào làm thay đổi index.
-4. Đọc một bản ghi length-prefix bị chia thành nhiều lần nhận mà không nhầm “socket readable” với “frame đã đủ”.
-5. Hiểu ranh giới giữa `capacity`, vùng bytes đã ghi, vùng bytes còn đọc được và vùng trống còn ghi được.
-6. Chọn `slice`, `retainedSlice`, `duplicate` hoặc `copy`, đồng thời kiểm soát vòng đời reference-counted memory.
-7. Chuyển dữ liệu giữa `ByteBuf` và `ByteBuffer` khi thật sự cần tương tác với Java NIO/API bên ngoài, không giả định chia sẻ bộ nhớ và index như nhau.
-8. Viết bài test `EmbeddedChannel` cho decoder length-prefix với dữ liệu phân mảnh và gộp khung.
+1. Accurately describe the `position/limit/capacity` model of `ByteBuffer` and the `readerIndex/writerIndex/capacity/maxCapacity` model of `ByteBuf`.
+2. Explain why `ByteBuffer` typically requires `flip()`, `clear()`, and `compact()`, whereas `ByteBuf` allows interleaved reading and writing with two indices.
+3. Distinguish **relative** APIs (`readByte`, `writeInt`) from **absolute** APIs (`getByte`, `setInt`); identify which APIs modify indices.
+4. Read a length-prefixed record split across multiple receives without confusing "socket readable" with "frame complete".
+5. Understand the boundaries between `capacity`, the written bytes region, the readable bytes region, and the remaining writable space.
+6. Choose among `slice`, `retainedSlice`, `duplicate`, or `copy`, while controlling the lifecycle of reference-counted memory.
+7. Transfer data between `ByteBuf` and `ByteBuffer` when interoperating with Java NIO or external APIs is truly needed, without assuming shared memory or identical indices.
+8. Write `EmbeddedChannel` tests for a length-prefixed decoder with fragmented and coalesced frames.
 
-**Tiền đề:** Java căn bản, khái niệm buffer byte, TCP là dòng byte, Netty pipeline và EventLoop. Ví dụ dùng API Netty 4.x; phần test dùng JUnit 5.
+**Prerequisites:** Core Java, byte buffer concepts, TCP as a byte stream, Netty pipeline, and EventLoop. Examples use the Netty 4.x API; the test section uses JUnit 5.
 
-## 2. Mô hình truy cập của Java NIO ByteBuffer
+## 2. The Access Model of Java NIO ByteBuffer
 
-Một `ByteBuffer` có ba thuộc tính nền tảng:
+A `ByteBuffer` has three fundamental properties:
 
-- **`capacity`**: kích thước chứa tối đa của buffer; cố định đối với instance `ByteBuffer` thông thường.
-- **`position`**: vị trí mà thao tác **relative** tiếp theo sẽ đọc hoặc ghi.
-- **`limit`**: ranh giới trên (exclusive) của vùng thao tác hiện tại; `position <= limit <= capacity`.
+- **`capacity`**: the maximum storage size of the buffer; fixed for a standard `ByteBuffer` instance.
+- **`position`**: the index where the next **relative** operation will read or write.
+- **`limit`**: the exclusive upper bound of the current operational region; `position <= limit <= capacity`.
 
-Ngoài ra, `ByteBuffer` có **mark** tùy chọn để `reset()` quay lại vị trí đã đánh dấu.
+In addition, `ByteBuffer` has an optional **mark** so `reset()` can return to a previously marked position.
 
 ~~~text
-ByteBuffer.allocate(8), ban đầu:
+ByteBuffer.allocate(8), initially:
 
 index       0 1 2 3 4 5 6 7
 storage    [_ _ _ _ _ _ _ _]
@@ -40,22 +40,22 @@ storage    [_ _ _ _ _ _ _ _]
         position=0        capacity=8
 limit=8
 
-Sau put('A'), put('B'), put('C'):
+After put('A'), put('B'), put('C'):
 
 index       0 1 2 3 4 5 6 7
 storage    [A B C _ _ _ _ _]
                  ^
              position=3
-limit=8 (đang chuẩn bị ghi thêm)
+limit=8 (preparing to write more)
 
-Sau flip():
+After flip():
 
 index       0 1 2 3 4 5 6 7
 storage    [A B C _ _ _ _ _]
            ^     ^
       position=0 limit=3
 
-Sau get():
+After get():
 
 index       0 1 2 3 4 5 6 7
 storage    [A B C _ _ _ _ _]
@@ -63,9 +63,9 @@ storage    [A B C _ _ _ _ _]
        position=1 limit=3
 ~~~
 
-Điểm cần nhớ: **`position` không có một nghĩa cố định là “đã đọc tới đâu”**. Khi ứng dụng đang ghi, `position` chỉ vị trí ghi tiếp theo; sau `flip()` nó trở thành vị trí đọc tiếp theo.
+Key takeaway: **`position` does not have a fixed meaning of "how far has been read"**. While the application is writing, `position` indicates the next write location; after `flip()`, it becomes the next read location.
 
-### 2.1. Chu trình put → flip → get → compact
+### 2.1. The put → flip → get → compact Cycle
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -79,15 +79,15 @@ public final class NioBufferWalkthrough {
         System.out.printf("write: pos=%d lim=%d cap=%d%n",
             b.position(), b.limit(), b.capacity());  // 3, 8, 8
 
-        b.flip(); // limit=3, position=0: chuyển sang đọc.
+        b.flip(); // limit=3, position=0: switch to reading.
         System.out.printf("read:  pos=%d lim=%d%n",
             b.position(), b.limit());                 // 0, 3
 
         byte first = b.get();                          // 'A'
         System.out.println((char) first);             // A
 
-        b.compact(); // Dời 'B','C' về đầu, pos=2, lim=8.
-        b.put((byte) 'D'); // Lúc này storage chứa B,C,D ở đầu.
+        b.compact(); // Move 'B','C' to front, pos=2, lim=8.
+        b.put((byte) 'D'); // Storage now contains B,C,D at the front.
 
         b.flip();
         byte[] unread = new byte[b.remaining()];
@@ -98,37 +98,37 @@ public final class NioBufferWalkthrough {
 }
 ~~~
 
-Hãy phân biệt các thao tác:
+Distinguish the operations:
 
-| API NIO | Thay đổi |
+| NIO API | Effect |
 | --- | --- |
-| `put(value)` | Ghi tại position hiện tại, tăng position |
-| `get()` | Đọc tại position hiện tại, tăng position |
-| `flip()` | `limit = position`, rồi `position = 0`; chuẩn bị đọc phần vừa ghi |
-| `clear()` | `position = 0`, `limit = capacity`; chuẩn bị ghi lại, **không xóa bytes** |
-| `rewind()` | `position = 0`, giữ nguyên limit; đọc lại từ đầu vùng hiện tại |
-| `compact()` | Dời bytes còn lại từ position..limit về đầu; đặt position sau bytes đó, limit=capacity |
-| `mark()/reset()` | Ghi nhớ và khôi phục position, khi mark còn hợp lệ |
-| `remaining()` | `limit - position`, có nghĩa khác nhau theo chế độ đọc/ghi |
-| `get(index)/put(index, value)` | Truy cập tuyệt đối; không thay đổi position |
+| `put(value)` | Writes at the current position, increments position |
+| `get()` | Reads at the current position, increments position |
+| `flip()` | `limit = position`, then `position = 0`; prepares to read what was just written |
+| `clear()` | `position = 0`, `limit = capacity`; prepares to write again, **does not erase bytes** |
+| `rewind()` | `position = 0`, keeps limit unchanged; re-reads from the start of the current region |
+| `compact()` | Moves remaining bytes from position..limit to the beginning; sets position after those bytes, limit=capacity |
+| `mark()/reset()` | Records and restores position, when mark is still valid |
+| `remaining()` | `limit - position`, has different meaning depending on read/write mode |
+| `get(index)/put(index, value)` | Absolute access; does not change position |
 
-**Nhược điểm thường thấy trong parser bất đồng bộ:** khi một frame chưa đủ, người lập trình phải quản lý cẩn thận các lần `flip`/`compact` và vùng chưa đọc. Quên một lần flip hoặc compact có thể làm parser đọc nhầm bytes cũ, ghi đè dữ liệu chưa xử lý hoặc gặp `BufferUnderflowException`/`BufferOverflowException`.
+**Common drawback in asynchronous parsers:** when a frame is incomplete, the programmer must carefully manage `flip`/`compact` calls and the unread region. Forgetting a single flip or compact can cause the parser to read stale bytes, overwrite unprocessed data, or encounter `BufferUnderflowException`/`BufferOverflowException`.
 
-## 3. Mô hình truy cập của Netty ByteBuf
+## 3. The Access Model of Netty ByteBuf
 
-`ByteBuf` dùng **hai con trỏ độc lập** thay vì một position dùng cho cả hai hướng:
+`ByteBuf` uses **two independent pointers** instead of a single position shared by both directions:
 
-- **`readerIndex`**: byte kế tiếp được đọc bằng API relative như `readByte()` hoặc `readInt()`.
-- **`writerIndex`**: byte kế tiếp được ghi bằng API relative như `writeByte()`, `writeInt()` hoặc `writeBytes(...)`.
-- **`capacity()`**: dung lượng hiện tại của bộ đệm.
-- **`maxCapacity()`**: giới hạn trên mà buffer có thể tăng tới, tùy implementation/allocator.
+- **`readerIndex`**: the next byte to be read by relative APIs such as `readByte()` or `readInt()`.
+- **`writerIndex`**: the next byte to be written by relative APIs such as `writeByte()`, `writeInt()`, or `writeBytes(...)`.
+- **`capacity()`**: the current capacity of the buffer.
+- **`maxCapacity()`**: the upper limit to which the buffer can grow, depending on the implementation/allocator.
 
-Các bất biến quan trọng:
+Key invariants:
 
 ~~~text
 0 <= readerIndex <= writerIndex <= capacity <= maxCapacity
 
-          bytes đã đọc     bytes có thể đọc           vùng còn có thể ghi
+          read bytes         readable bytes           writable region
        +----------------+----------------------+----------------------+
 index  0              readerIndex          writerIndex          capacity
        |<--- consumed -->|<----- readable ---->|<------ writable ---->|
@@ -137,9 +137,9 @@ readableBytes() = writerIndex - readerIndex
 writableBytes() = capacity - writerIndex
 ~~~
 
-`readableBytes()` trả về lượng byte **đã ghi nhưng chưa được tiêu thụ bởi readerIndex**. `writableBytes()` trả lượng byte trống từ writerIndex đến capacity hiện tại; nếu buffer cho phép tăng dung lượng, ghi thêm có thể kích hoạt mở rộng capacity.
+`readableBytes()` returns the number of bytes **written but not yet consumed by `readerIndex`**. `writableBytes()` returns the free bytes from `writerIndex` to the current `capacity`; if the buffer allows capacity growth, writing more can trigger capacity expansion.
 
-### 3.1. Đọc và ghi xen kẽ không cần flip()
+### 3.1. Interleaved Reading and Writing Without flip()
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -158,8 +158,8 @@ public final class NettyBufferWalkthrough {
             byte first = b.readByte(); // 'A'; readerIndex=1.
             System.out.println((char) first);
 
-            b.writeByte('D');          // writerIndex=4; KHÔNG cần flip().
-            // Phần còn đọc: B, C, D. readerIndex=1, writerIndex=4.
+            b.writeByte('D');          // writerIndex=4; NO flip() needed.
+            // Remaining readable: B, C, D. readerIndex=1, writerIndex=4.
             System.out.println(b.readableBytes()); // 3
 
             byte[] unread = new byte[b.readableBytes()];
@@ -167,39 +167,39 @@ public final class NettyBufferWalkthrough {
             System.out.println(
                 new String(unread, StandardCharsets.US_ASCII)); // BCD
         } finally {
-            b.release(); // Không dùng b tiếp sau khi refCnt về 0.
+            b.release(); // Do not continue using b after refCnt reaches 0.
         }
     }
 }
 ~~~
 
-Trong ví dụ này, `readerIndex` đã đi từ 0 → 1 → 4, còn `writerIndex` đi từ 0 → 3 → 4. Hai chỉ số không có bước “đổi chế độ”, nên lập trình viên có thể thêm bytes đến từ TCP trong khi vẫn còn phần cũ chưa được xử lý.
+In this example, `readerIndex` moved from 0 → 1 → 4, while `writerIndex` moved from 0 → 3 → 4. The two indices have no "mode switch" step, so the developer can append incoming TCP bytes while older data remains unprocessed.
 
-### 3.2. Bảng đối chiếu nhanh
+### 3.2. Quick Comparison Table
 
-| Nhu cầu | `ByteBuffer` | `ByteBuf` |
+| Need | `ByteBuffer` | `ByteBuf` |
 | --- | --- | --- |
-| Vị trí đọc kế tiếp | `position` khi ở chế độ đọc | `readerIndex` |
-| Vị trí ghi kế tiếp | `position` khi ở chế độ ghi | `writerIndex` |
-| Giới hạn đọc | `limit` khi ở chế độ đọc | Mặc định `writerIndex` đối với API `read...` |
-| Lượng byte chưa đọc | `remaining()` ở chế độ đọc | `readableBytes()` |
-| Chỗ trống ghi ngay | `remaining()` ở chế độ ghi | `writableBytes()` |
-| Chuyển từ ghi sang đọc | Thường cần `flip()` | **Không cần flip** |
-| Giữ phần chưa đọc để ghi tiếp | Thường `compact()` | Có thể ghi tiếp nếu còn capacity, hoặc `discardReadBytes()` khi cần |
-| Đọc một byte và tiến con trỏ | `get()` | `readByte()` |
-| Ghi một byte và tiến con trỏ | `put(value)` | `writeByte(value)` |
-| Đọc tuyệt đối | `get(index)` | `getByte(index)` |
-| Ghi tuyệt đối | `put(index, value)` | `setByte(index, value)` |
-| Dung lượng | `capacity()` cố định cho instance | `capacity()` hiện tại, `maxCapacity()` là giới hạn có thể tăng |
-| Quản lý memory trong Netty | Không theo Netty refCnt | Nhiều `ByteBuf` dùng `refCnt()`, `retain()`, `release()` |
+| Next read position | `position` when in read mode | `readerIndex` |
+| Next write position | `position` when in write mode | `writerIndex` |
+| Read limit | `limit` when in read mode | `writerIndex` by default for `read...` APIs |
+| Unread byte count | `remaining()` in read mode | `readableBytes()` |
+| Immediate writable space | `remaining()` in write mode | `writableBytes()` |
+| Switch from write to read | Usually requires `flip()` | **No flip needed** |
+| Keep unread portion to write more | Usually `compact()` | Can continue writing if capacity remains, or `discardReadBytes()` when needed |
+| Read one byte and advance pointer | `get()` | `readByte()` |
+| Write one byte and advance pointer | `put(value)` | `writeByte(value)` |
+| Absolute read | `get(index)` | `getByte(index)` |
+| Absolute write | `put(index, value)` | `setByte(index, value)` |
+| Capacity | `capacity()` fixed per instance | Current `capacity()`, `maxCapacity()` is the growth limit |
+| Memory management in Netty | Not tracked by Netty refCnt | Many `ByteBuf` instances use `refCnt()`, `retain()`, `release()` |
 
-**Không tương đương 1:1:** `ByteBuffer.remaining()` phụ thuộc mode mà bạn đang dùng; một `ByteBuf` đồng thời cung cấp cả `readableBytes` và `writableBytes`. Vì vậy đừng viết các wrapper chuyển đổi chỉ bằng cách thay tên method.
+**Not a 1:1 equivalence:** `ByteBuffer.remaining()` depends on the mode you are currently in; a `ByteBuf` provides both `readableBytes` and `writableBytes` simultaneously. Therefore, do not write conversion wrappers merely by renaming methods.
 
-## 4. Truy cập tương đối và tuyệt đối
+## 4. Relative and Absolute Access
 
-Trên `ByteBuf`, hai nhóm API quan trọng nhất là **read/write** và **get/set**.
+On `ByteBuf`, the two most important API groups are **read/write** and **get/set**.
 
-### 4.1. Relative: read và write thay đổi index
+### 4.1. Relative: read and write Modify Indices
 
 ~~~java
 ByteBuf b = Unpooled.buffer(16);
@@ -209,17 +209,17 @@ try {
 
     int header = b.readInt(); // readerIndex: 0 -> 4.
     byte marker = b.readByte(); // readerIndex: 4 -> 5.
-    // readableBytes() == 0, nhưng bytes chưa tự động bị xóa.
+    // readableBytes() == 0, but bytes are not automatically erased.
 } finally {
     b.release();
 }
 ~~~
 
-`writeInt` mặc định sử dụng thứ tự byte big-endian theo hợp đồng thao tác thông thường; nếu protocol cần little-endian, dùng API `writeIntLE`/`readIntLE` cho trường tương ứng.
+`writeInt` uses big-endian byte order by default according to standard operation contracts; if the protocol requires little-endian, use `writeIntLE`/`readIntLE` for the corresponding field.
 
-**Quy tắc:** `readInt()` cần ít nhất 4 bytes **có thể đọc**; nếu không đủ có thể ném `IndexOutOfBoundsException`. Đừng gọi `readInt()` chỉ vì socket báo readable hoặc `ByteBuf.isReadable()` đúng; một byte readable vẫn không đủ 4-byte header.
+**Rule:** `readInt()` requires at least 4 **readable** bytes; otherwise it may throw `IndexOutOfBoundsException`. Never call `readInt()` just because the socket reports readable or `ByteBuf.isReadable()` is true; a single readable byte is still insufficient for a 4-byte header.
 
-### 4.2. Absolute: get và set không thay đổi index
+### 4.2. Absolute: get and set Do Not Modify Indices
 
 ~~~java
 ByteBuf b = Unpooled.buffer(8);
@@ -229,7 +229,7 @@ try {
     int beforeWrite = b.writerIndex();  // 3
 
     byte second = b.getByte(1);         // 20
-    b.setByte(1, 99);                   // Sửa byte đã tồn tại.
+    b.setByte(1, 99);                   // Modifies an existing byte.
 
     assert beforeRead == b.readerIndex();
     assert beforeWrite == b.writerIndex();
@@ -240,33 +240,33 @@ try {
 }
 ~~~
 
-`getByte(index)` và `setByte(index, value)` truy cập theo **absolute index** mà không tăng reader/writer index. Đây là điểm tiện lợi khi parser cần nhìn trước một header (peek) hoặc sửa lại trường độ dài sau khi ghi payload.
+`getByte(index)` and `setByte(index, value)` access by **absolute index** without advancing the reader or writer index. This is convenient when a parser needs to peek at a header or patch a length field after writing the payload.
 
-**Cảnh báo:** `setByte` **không tăng `writerIndex`**. Nếu bạn dùng `setByte(5, ...)` khi `writerIndex=3`, byte vừa set vẫn **không nằm trong vùng readable** theo API relative. Việc cố ý thay `writerIndex` để mở vùng dữ liệu chưa được khởi tạo là nguy hiểm, đặc biệt khi memory được tái sử dụng. Hãy dùng `write...` cho bytes mới, `set...` khi sửa bytes đã ghi.
+**Warning:** `setByte` **does not increment `writerIndex`**. If you call `setByte(5, ...)` when `writerIndex=3`, the byte just set is still **not within the readable region** for relative APIs. Intentionally moving `writerIndex` to expose uninitialized data regions is dangerous, especially when memory is reused. Use `write...` for new bytes, and `set...` when modifying already-written bytes.
 
-### 4.3. Bảng API thường dùng
+### 4.3. Commonly Used API Table
 
-| API | Có thay `readerIndex`? | Có thay `writerIndex`? | Mục đích |
+| API | Modifies `readerIndex`? | Modifies `writerIndex`? | Purpose |
 | --- | --- | --- | --- |
-| `readByte()`, `readInt()` | Có | Không | Tiêu thụ dữ liệu |
-| `readBytes(byte[])` | Có | Không | Sao chép bytes từ vùng readable ra mảng |
-| `skipBytes(n)` | Có | Không | Bỏ qua n bytes đã có |
-| `writeByte(v)`, `writeInt(v)` | Không | Có | Ghi dữ liệu mới |
-| `writeBytes(byte[])` | Không | Có | Ghi liên tiếp nhiều bytes |
-| `getByte(i)`, `getInt(i)` | Không | Không | Đọc tuyệt đối, không tiêu thụ |
-| `setByte(i, v)`, `setInt(i, v)` | Không | Không | Sửa bytes tại chỉ số tuyệt đối |
-| `markReaderIndex()` | Không ngay | Không | Đánh dấu điểm đọc |
-| `resetReaderIndex()` | Khôi phục | Không | Quay về mark đã lưu |
-| `readerIndex(i)` | Đặt trực tiếp | Không | Điều chỉnh bằng chủ ý và kiểm tra index |
-| `writerIndex(i)` | Không | Đặt trực tiếp | Điều chỉnh bằng chủ ý; cần bảo đảm dữ liệu hợp lệ |
-| `clear()` | Đặt về 0 | Đặt về 0 | Xem buffer như rỗng; không xóa nội dung |
-| `discardReadBytes()` | Thường về 0 | Giảm theo số byte đã đọc | Dời phần chưa đọc về đầu, có thể tốn chi phí sao chép |
+| `readByte()`, `readInt()` | Yes | No | Consumes data |
+| `readBytes(byte[])` | Yes | No | Copies bytes from the readable region into an array |
+| `skipBytes(n)` | Yes | No | Skips n existing bytes |
+| `writeByte(v)`, `writeInt(v)` | No | Yes | Writes new data |
+| `writeBytes(byte[])` | No | Yes | Sequentially writes multiple bytes |
+| `getByte(i)`, `getInt(i)` | No | No | Absolute read, non-consuming |
+| `setByte(i, v)`, `setInt(i, v)` | No | No | Modifies bytes at an absolute index |
+| `markReaderIndex()` | Not immediately | No | Marks the read position |
+| `resetReaderIndex()` | Restores | No | Returns to the saved mark |
+| `readerIndex(i)` | Sets directly | No | Adjusts deliberately with index validation |
+| `writerIndex(i)` | No | Sets directly | Adjusts deliberately; must ensure valid data |
+| `clear()` | Sets to 0 | Sets to 0 | Treats the buffer as empty; does not erase contents |
+| `discardReadBytes()` | Usually to 0 | Decreases by bytes read | Shifts unread portion to the front; may incur copy cost |
 
-`ByteBuf` còn nhiều hàm chuyên biệt như `readUnsignedByte`, `readShortLE`, `readLong`, `readSlice`, `readRetainedSlice` và các dạng truy cập theo charset. Khi xây dựng codec, hãy đọc đúng kích thước, signed/unsigned và byte order của wire format.
+`ByteBuf` also provides many specialized methods such as `readUnsignedByte`, `readShortLE`, `readLong`, `readSlice`, `readRetainedSlice`, and charset-based accessors. When building a codec, always read the exact size, signedness, and byte order of the wire format.
 
-## 5. Walkthrough chỉ số từng bước
+## 5. Step-by-Step Index Walkthrough
 
-Giả sử một `ByteBuf` có capacity 12 và ban đầu rỗng. Thực hiện:
+Suppose a `ByteBuf` has capacity 12 and is initially empty. Execute:
 
 ~~~java
 ByteBuf b = Unpooled.buffer(12);
@@ -282,33 +282,33 @@ try {
 }
 ~~~
 
-| Bước | `readerIndex` | `writerIndex` | `readableBytes` | Vùng readable |
+| Step | `readerIndex` | `writerIndex` | `readableBytes` | Readable region |
 | --- | ---: | ---: | ---: | --- |
-| Ban đầu | 0 | 0 | 0 | Rỗng |
+| Initial | 0 | 0 | 0 | Empty |
 | `writeBytes(ABCD)` | 0 | 4 | 4 | ABCD |
 | `readByte()` → A | 1 | 4 | 3 | BCD |
 | `readByte()` → B | 2 | 4 | 2 | CD |
 | `writeBytes(EF)` | 2 | 6 | 4 | CDEF |
-| `getByte(2)` → C | 2 | 6 | 4 | CDEF, không đổi index |
+| `getByte(2)` → C | 2 | 6 | 4 | CDEF, indices unchanged |
 
-Đồ họa sau bước cuối:
+Diagram after the final step:
 
 ~~~text
 index:         0   1   2   3   4   5   6   7   8   9  10  11
 bytes:         A   B   C   D   E   F   .   .   .   .   .   .
                |_______|   |_____________|   |_________________|
-               đã đọc         readable             writable
+                 read         readable             writable
 
 readerIndex = 2
 writerIndex = 6
 capacity = 12
 ~~~
 
-**Điểm quyết định:** Hai byte A, B đã được đọc **vẫn có thể nằm trong memory**. `readerIndex=2` chỉ khiến những byte đó không còn là một phần của vùng readable. Netty không tự xóa dữ liệu đã đọc để bảo vệ bí mật; nếu có yêu cầu bảo mật nhạy cảm, thiết kế chính sách xóa dữ liệu/giải phóng phù hợp.
+**Crucial point:** The two read bytes A and B **may still reside in memory**. Setting `readerIndex=2` only excludes those bytes from the readable region. Netty does not automatically zero out read data to protect secrets; if sensitive security requirements apply, design an appropriate data-wiping and release policy.
 
-## 6. Dung lượng hiện tại và khả năng tăng của ByteBuf
+## 6. Current Capacity and ByteBuf Growth Capability
 
-Một `ByteBuffer.allocate(8)` có capacity cố định 8. Muốn chứa nhiều hơn, ứng dụng thường phải tạo buffer khác, copy bytes chưa xử lý và tiếp tục ghi. Với nhiều implementation của `ByteBuf`, buffer có thể tự **mở rộng capacity trong giới hạn `maxCapacity`** khi cần ghi.
+A `ByteBuffer.allocate(8)` has a fixed capacity of 8. To hold more, the application usually must allocate another buffer, copy the unprocessed bytes, and keep writing. With many `ByteBuf` implementations, the buffer can automatically **expand capacity within `maxCapacity`** when writing requires it.
 
 ~~~java
 ByteBuf b = Unpooled.buffer(4, 32);
@@ -316,123 +316,123 @@ try {
     System.out.println(b.capacity());     // 4
     System.out.println(b.maxCapacity());  // 32
 
-    b.writeBytes(new byte[10]); // Có thể tự tăng capacity.
+    b.writeBytes(new byte[10]); // May grow capacity automatically.
     System.out.println(b.writerIndex());  // 10
     System.out.println(b.readableBytes()); // 10
 
-    // Không giả định capacity mới bằng chính xác 10:
-    // Netty có thể dùng chính sách tăng dung lượng.
+    // Do not assume the new capacity equals exactly 10:
+    // Netty may use a capacity growth strategy.
     assert b.capacity() >= 10;
 } finally {
     b.release();
 }
 ~~~
 
-**Không phải mọi ByteBuf đều mở rộng được.** Slice có thể có capacity giới hạn; buffer đọc-only hoặc một implementation đặc biệt có quy tắc riêng. Ghi quá `maxCapacity` có thể thất bại. Đừng giả định có quyền cấp phát vô hạn vì thấy `writeBytes` chạy được với payload nhỏ.
+**Not every ByteBuf can grow.** A slice can have a bounded capacity; a read-only buffer or a specialized implementation has its own rules. Writing past `maxCapacity` can fail. Never assume unlimited allocation is allowed just because `writeBytes` works for small payloads.
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `capacity()` | Số bytes có thể chứa trong vùng memory hiện tại |
-| `maxCapacity()` | Giới hạn capacity theo buffer/allocator |
-| `writableBytes()` | Số bytes có thể ghi trước khi cần mở rộng |
-| `maxWritableBytes()` | Số bytes có thể ghi thêm xét tới maxCapacity |
-| `ensureWritable(n)` | Bảo đảm còn chỗ cho ít nhất n bytes hoặc thất bại |
-| `isReadable()` | Có ít nhất một byte từ readerIndex đến writerIndex |
-| `isWritable()` | Có chỗ ghi tại capacity hiện tại; không bảo đảm số byte bất kỳ sẽ vừa |
-| `readableBytes()` | Lượng byte ứng dụng có thể đọc ngay |
+| `capacity()` | Number of bytes that can fit in the current memory region |
+| `maxCapacity()` | Capacity limit imposed by the buffer/allocator |
+| `writableBytes()` | Number of bytes writable before expansion is needed |
+| `maxWritableBytes()` | Additional bytes writable considering `maxCapacity` |
+| `ensureWritable(n)` | Ensures space for at least n bytes or fails |
+| `isReadable()` | At least one byte exists between `readerIndex` and `writerIndex` |
+| `isWritable()` | Writable space exists within current capacity; does not guarantee an arbitrary number of bytes will fit |
+| `readableBytes()` | Number of bytes the application can read immediately |
 
-**Phân biệt với backpressure:** `ByteBuf.isWritable()` hỏi vùng **memory buffer** còn chỗ trống. `Channel.isWritable()` hỏi trạng thái khả năng ghi của **Channel** theo cơ chế outbound queue/watermarks. Một buffer còn trống không có nghĩa socket hoặc client đang đọc đủ nhanh.
+**Distinction from backpressure:** `ByteBuf.isWritable()` asks whether the **memory buffer** has remaining space. `Channel.isWritable()` asks about the writability state of the **Channel** under its outbound queue/watermarks mechanism. Having free space in a buffer does not mean the socket or client is reading fast enough.
 
-### 6.1. Allocator, pooled và direct memory
+### 6.1. Allocator, Pooled, and Direct Memory
 
-Netty thường cấp phát ByteBuf qua `ByteBufAllocator`, ví dụ:
+Netty typically allocates `ByteBuf` instances through a `ByteBufAllocator`, for example:
 
 ~~~java
 ByteBuf buf = ctx.alloc().buffer(1024);
 try {
-    // Xử lý dữ liệu trong callback hoặc chủ động quản lý ownership.
+    // Process data in the callback or actively manage ownership.
 } finally {
     buf.release();
 }
 ~~~
 
-Đoạn trên **chỉ phù hợp khi chính callback còn sở hữu buffer tới lúc finally**. Nếu đã chuyển buffer vào `ctx.writeAndFlush(buf)` hoặc `ctx.fireChannelRead(buf)`, quyền sở hữu đã được bàn giao và **không được release lại** trong finally.
+The snippet above is **only appropriate when the callback itself still owns the buffer by the time `finally` runs**. If the buffer has already been passed to `ctx.writeAndFlush(buf)` or `ctx.fireChannelRead(buf)`, ownership has been handed off and **must not be released again** in `finally`.
 
-- **Heap ByteBuf:** thường có dữ liệu ở heap; khi `hasArray()` true, có thể dùng `array()`, `arrayOffset()` với kiểm tra index. Không phải mọi ByteBuf đều có array khả dụng.
-- **Direct ByteBuf:** dữ liệu ở vùng direct memory; thuận lợi cho một số đường I/O native nhưng không đồng nghĩa mọi thao tác nhanh hơn.
-- **Pooled ByteBuf:** allocator có thể tái sử dụng vùng memory để giảm overhead cấp phát; cần giải phóng reference đúng thời điểm.
-- **Unpooled ByteBuf:** hữu ích cho ví dụ, test hoặc tình huống phù hợp; vẫn có thể reference-counted và yêu cầu `release()`.
+- **Heap ByteBuf:** typically stores data on the Java heap; when `hasArray()` is true, `array()` and `arrayOffset()` can be used with bounds checking. Not every `ByteBuf` has an accessible backing array.
+- **Direct ByteBuf:** stores data in direct memory; favorable for some native I/O paths, though that does not mean every operation is faster.
+- **Pooled ByteBuf:** the allocator can reuse memory regions to reduce allocation overhead; references must be released at the right time.
+- **Unpooled ByteBuf:** useful for examples, tests, or suitable scenarios; can still be reference-counted and require `release()`.
 
-`ByteBuffer` cũng có `allocateDirect` nên **“ByteBuf khác ByteBuffer vì ByteBuf off-heap” là kết luận sai**. Điểm phân biệt cốt lõi ở bài này là mô hình chỉ số truy cập; pooling/reference counting là đặc điểm Netty bổ sung cần hiểu.
+`ByteBuffer` also has `allocateDirect`, so concluding that **"ByteBuf differs from ByteBuffer because ByteBuf is off-heap" is wrong**. The core distinction in this lesson is the access index model; pooling/reference counting are additional Netty characteristics that must be understood.
 
-## 7. clear, discardReadBytes và compact: giống tên, khác tác dụng
+## 7. clear, discardReadBytes, and compact: Similar Names, Different Effects
 
-Một thói quen sai là dùng `clear()` của `ByteBuf` để “dọn phần đã đọc”. Với `ByteBuf`, `clear()` đặt **cả readerIndex và writerIndex về 0**, nghĩa là mọi dữ liệu cũ không còn ở vùng readable theo index. Nó không xóa memory và có thể khiến bạn **mất vị trí phần dữ liệu đang chờ** nếu gọi sai lúc.
+A common bad habit is calling `ByteBuf.clear()` to "clean up the read portion". On `ByteBuf`, `clear()` sets **both `readerIndex` and `writerIndex` to 0**, meaning all old data is no longer in the readable region according to the indices. It does not wipe memory and can cause you to **lose track of pending data** if called at the wrong time.
 
-### 7.1. Khi còn bytes chưa đọc
+### 7.1. When Unread Bytes Remain
 
 ~~~text
-Trước:
+Before:
   memory:       A B C D E F . .
   readerIndex:      2
   writerIndex:              6
   readable:     C D E F
 
-Sau discardReadBytes():
+After discardReadBytes():
   memory:       C D E F ? ? . .
   readerIndex: 0
   writerIndex:         4
   readable:     C D E F
 ~~~
 
-`discardReadBytes()` dịch chuyển vùng chưa đọc về đầu và điều chỉnh indices. Nó có thể **copy bytes**, vì thế không nên gọi sau mỗi lần đọc một byte theo thói quen. Ngoài ra, nếu có view/slice khác chia sẻ storage, thao tác di chuyển dữ liệu có thể làm giả định về offset/nội dung của view trở nên sai. Hãy quản lý derived buffers thận trọng.
+`discardReadBytes()` shifts the unread region to the beginning and adjusts the indices. It may **copy bytes**, so you should not call it after every single-byte read out of habit. Furthermore, if another view/slice shares the storage, moving data can invalidate assumptions about offsets and contents held by that view. Manage derived buffers carefully.
 
-So sánh với `ByteBuffer.compact()`:
+Comparison with `ByteBuffer.compact()`:
 
-| Sau khi đã tiêu thụ một phần | `ByteBuffer` | `ByteBuf` |
+| After partially consuming | `ByteBuffer` | `ByteBuf` |
 | --- | --- | --- |
-| Giữ bytes chưa đọc và chuẩn bị ghi tiếp | `compact()` từ vùng `position..limit`, đặt position sau bytes còn lại | Thường có thể `write...` tiếp nếu còn chỗ; nếu muốn thu hồi prefix đã đọc có thể `discardReadBytes()` |
-| Không còn dữ liệu cần giữ | `clear()` để quay về chế độ ghi | `clear()` để đặt readerIndex=writerIndex=0 |
-| Đọc lại từ đầu dữ liệu hiện tại | `rewind()` tùy limit | Có thể điều chỉnh `readerIndex` về vị trí hợp lệ, hoặc `resetReaderIndex` về mark |
-| Chi phí sao chép | `compact()` có thể di chuyển bytes | `discardReadBytes()` có thể di chuyển bytes; không bắt buộc nếu còn writable capacity |
+| Keep unread bytes and prepare to write more | `compact()` from `position..limit`, sets position after remaining bytes | Usually can keep calling `write...` if space remains; if reclaiming read prefix is needed, can call `discardReadBytes()` |
+| No data left to keep | `clear()` to return to write mode | `clear()` to set `readerIndex=writerIndex=0` |
+| Re-read from start of current data | `rewind()` depending on limit | Can set `readerIndex` to a valid position, or `resetReaderIndex` to mark |
+| Copy cost | `compact()` may move bytes | `discardReadBytes()` may move bytes; unnecessary if writable capacity remains |
 
-**Quy tắc thực hành:** ưu tiên để decoder có trách nhiệm quản lý phần frame dở; không tự `clear` hoặc `discardReadBytes` trên buffer do Netty/decoder khác đang sở hữu.
+**Practical rule:** prefer letting the decoder manage incomplete frames; do not manually call `clear` or `discardReadBytes` on a buffer owned by Netty or another decoder.
 
-## 8. Mark/reset và đọc thử một frame chưa đủ
+## 8. Mark/Reset and Speculatively Reading an Incomplete Frame
 
-Với một giao thức TCP có khung:
+Consider a framed TCP protocol:
 
 ~~~text
-[4 byte length big-endian][payload UTF-8]
+[4-byte big-endian length][UTF-8 payload]
 00 00 00 05 | H E L L O
 ~~~
 
-Giả sử TCP mới đưa đến `00 00 00 05 48 45`: đủ header nhưng thiếu ba byte của `HELLO`.
+Suppose TCP has only delivered `00 00 00 05 48 45`: enough for the header, but missing three bytes of `HELLO`.
 
-### 8.1. Cách sai: đọc header rồi “đợi” trong handler
+### 8.1. Wrong Approach: Read Header Then "Wait" Inside the Handler
 
 ~~~java
-// Không dùng kiểu này trong Netty EventLoop.
+// Do not use this pattern on a Netty EventLoop.
 int length = in.readInt();
 while (in.readableBytes() < length) {
-    Thread.sleep(10); // SAI: chặn EventLoop, byte mới không được xử lý kịp.
+    Thread.sleep(10); // WRONG: blocks EventLoop, new bytes cannot be processed.
 }
 ~~~
 
-Sai ở hai điểm: dữ liệu từ socket chưa chắc đã được đưa vào chính object `in` đang giữ và việc chặn callback khiến EventLoop không thể tiếp tục xử lý các Channel khác. **Readiness không có nghĩa một request đã đầy đủ.**
+This is wrong in two ways: incoming bytes from the socket are not guaranteed to be appended into the exact `in` object being held, and blocking the callback prevents the EventLoop from servicing other Channels. **Readiness does not mean a request is complete.**
 
-### 8.2. Mô hình đúng: giữ trạng thái và đợi event tiếp theo
+### 8.2. Right Model: Preserve State and Wait for the Next Event
 
-Có hai cách phổ biến:
+There are two common approaches:
 
-1. Dùng decoder có sẵn như `LengthFieldBasedFrameDecoder` để tích lũy bytes, giới hạn kích thước và phát frame khi đủ.
-2. Tự viết `ByteToMessageDecoder`, tận dụng cơ chế cumulation của Netty, kiểm tra `readableBytes()` rồi chỉ đọc khi đủ. Khi cần đọc thử header mà payload chưa đến, dùng `markReaderIndex()/resetReaderIndex()`.
+1. Use a built-in decoder such as `LengthFieldBasedFrameDecoder` to accumulate bytes, enforce size limits, and emit frames once complete.
+2. Write a custom `ByteToMessageDecoder`, leveraging Netty's cumulation mechanism, checking `readableBytes()` and only reading when sufficient bytes are present. When speculatively reading a header before the payload arrives, use `markReaderIndex()/resetReaderIndex()`.
 
-Đoạn decoder bên dưới trình bày cách 2 cho mục đích học tập.
+The decoder below demonstrates approach 2 for educational purposes.
 
-## 9. Ví dụ decoder hoàn chỉnh: 4-byte length-prefix
+## 9. Complete Decoder Example: 4-Byte Length-Prefix
 
-`ByteToMessageDecoder` quản lý vùng bytes chưa đủ giữa các lần `channelRead` và gọi `decode(...)` khi có dữ liệu mới. Bạn không cần tự gọi `flip()`. Quan trọng: decoder không được tiêu thụ nửa frame rồi mất phần còn lại.
+`ByteToMessageDecoder` manages insufficient bytes across `channelRead` calls and invokes `decode(...)` when new data arrives. You do not need to call `flip()` manually. Crucially, the decoder must never consume half a frame and lose the rest.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -451,12 +451,12 @@ public final class LengthPrefixedStringDecoder
     protected void decode(
             ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {
 
-        // Chưa đủ 4-byte header: không tiến readerIndex.
+        // Fewer than 4 header bytes: do not advance readerIndex.
         if (in.readableBytes() < Integer.BYTES) {
             return;
         }
 
-        // Đọc thử header; nếu thiếu payload thì quay lại điểm đánh dấu.
+        // Speculatively read header; if payload is short, return to mark.
         in.markReaderIndex();
         int payloadLength = in.readInt();
 
@@ -470,8 +470,8 @@ public final class LengthPrefixedStringDecoder
             return;
         }
 
-        // Đủ cả frame. readCharSequence tiến readerIndex theo số bytes.
-        // Chuyển thành String, không giữ reference đến cumulation ByteBuf.
+        // Full frame available. readCharSequence advances readerIndex by byte count.
+        // Converts to String, holding no reference to the cumulation ByteBuf.
         String message = in.readCharSequence(
             payloadLength, StandardCharsets.UTF_8).toString();
 
@@ -480,69 +480,69 @@ public final class LengthPrefixedStringDecoder
 }
 ~~~
 
-### 9.1. Giải thích từng bước và chỉ số
+### 9.1. Step-by-Step and Index Explanation
 
-Giả sử `in` nhận `00 00 00 05 48 45` (header + `HE`):
+Suppose `in` receives `00 00 00 05 48 45` (header + `HE`):
 
-1. `in.readableBytes() == 6` nên đủ 4 bytes header.
-2. `markReaderIndex()` nhớ readerIndex ban đầu, giả sử 0.
-3. `readInt()` đọc giá trị 5, tăng readerIndex từ 0 lên 4.
-4. Chỉ còn 2 bytes readable, nhỏ hơn 5.
-5. `resetReaderIndex()` đưa readerIndex về 0: giữ cả header và payload đang dở để đọc lại lần sau.
-6. `decode` kết thúc **ngay**, trả quyền điều khiển cho EventLoop. Khi TCP đưa thêm bytes, Netty gọi decoder tiếp.
+1. `in.readableBytes() == 6`, so 4 header bytes are available.
+2. `markReaderIndex()` records the initial `readerIndex`, say 0.
+3. `readInt()` reads value 5, advancing `readerIndex` from 0 to 4.
+4. Only 2 readable bytes remain, which is less than 5.
+5. `resetReaderIndex()` resets `readerIndex` back to 0: preserving both header and partial payload to re-read next time.
+6. `decode` returns **immediately**, yielding control back to the EventLoop. When TCP delivers more bytes, Netty invokes the decoder again.
 
-Khi nhận thêm `LLO`, vùng readable đủ `[header][HELLO]`:
+When `LLO` arrives, the readable region has the full `[header][HELLO]`:
 
-1. Decoder đọc lại header 5.
-2. Kiểm tra đủ 5 bytes payload.
-3. `readCharSequence(5, UTF_8)` đọc đúng phần payload và tăng readerIndex.
-4. `out.add("HELLO")` phát **một message String** tới handler tiếp theo.
-5. `ByteToMessageDecoder` xử lý vùng còn lại/cumulation theo cơ chế của Netty.
+1. The decoder reads header 5 again.
+2. Checks that 5 payload bytes are available.
+3. `readCharSequence(5, UTF_8)` reads the exact payload and advances `readerIndex`.
+4. `out.add("HELLO")` emits **one String message** to the next handler.
+5. `ByteToMessageDecoder` handles the remaining region/cumulation according to Netty's mechanism.
 
-Nếu có thêm frame ngay sau đó trong cùng một đợt đọc, Netty có thể gọi `decode` thêm để phát message kế tiếp.
+If another frame immediately follows in the same read batch, Netty can call `decode` again to emit the next message.
 
-**Lưu ý:** decoder sử dụng `String` nên không phát một `ByteBuf` cần transfer ownership. Nếu bạn phát `ByteBuf` dưới dạng zero-copy view, phải theo đúng hợp đồng sở hữu của `ByteToMessageDecoder`; xem mục 10.
+**Note:** This decoder produces a `String`, so it does not emit a `ByteBuf` requiring ownership transfer. If you emit a `ByteBuf` as a zero-copy view, you must strictly follow `ByteToMessageDecoder`'s ownership contract; see Section 10.
 
-### 9.2. Decoder có sẵn thường tốt hơn tự viết
+### 9.2. Built-in Decoders Are Usually Better Than Hand-Rolled Ones
 
-Cho khung 4-byte length-prefix tương ứng, Netty có sẵn:
+For a corresponding 4-byte length-prefixed frame, Netty provides out of the box:
 
 ~~~java
 ch.pipeline().addLast("frame",
     new LengthFieldBasedFrameDecoder(
-        4100, // maxFrameLength: 4 byte header + tối đa 4096 byte payload
+        4100, // maxFrameLength: 4-byte header + up to 4096-byte payload
         0,    // lengthFieldOffset
         4,    // lengthFieldLength
         0,    // lengthAdjustment
-        4     // initialBytesToStrip: bỏ 4 byte header
+        4     // initialBytesToStrip: strip 4-byte header
     ));
 ch.pipeline().addLast("utf8",
     new StringDecoder(StandardCharsets.UTF_8));
 ~~~
 
-`LengthFieldBasedFrameDecoder` mặc định đọc length big-endian theo cấu hình thông thường. Tham số `maxFrameLength` đếm **toàn frame**, trong khi `MAX_PAYLOAD_BYTES` của decoder tự viết chỉ giới hạn **payload**. Hai giới hạn này khác đơn vị tính 4 byte; phải kiểm tra rõ ràng để tránh chấp nhận frame vượt hạn mức.
+`LengthFieldBasedFrameDecoder` reads big-endian lengths by default under standard configuration. Its `maxFrameLength` parameter counts the **entire frame**, whereas `MAX_PAYLOAD_BYTES` in our custom decoder limits only the **payload**. These two limits differ by 4 bytes; verify them explicitly so you do not accept frames exceeding your intended cap.
 
-### 9.3. ByteBuf không làm TCP giữ message boundaries
+### 9.3. ByteBuf Does Not Make TCP Preserve Message Boundaries
 
-Một điểm dễ hiểu sai: có `readerIndex`/`writerIndex` **không tự động** khiến một `ByteBuf` chứa đúng một frame. TCP có thể chia/gộp byte tùy thời điểm đọc, buffer allocator và kernel. Cần protocol framing rõ ràng. `ByteBuf` chỉ giúp theo dõi vùng bytes đã ghi/chưa đọc; decoder mới quyết định **khi nào có message hoàn chỉnh**.
+A common misconception: having `readerIndex`/`writerIndex` does **not automatically** make a `ByteBuf` hold exactly one frame. TCP can split or coalesce bytes depending on read timing, buffer allocators, and the kernel. Explicit protocol framing is required. `ByteBuf` only helps track written and unread byte regions; the decoder decides **when a complete message has arrived**.
 
-## 10. slice, duplicate, copy và reference counting
+## 10. slice, duplicate, copy, and Reference Counting
 
-`ByteBuffer` có `slice()`/`duplicate()` để tạo view chia sẻ storage với position/limit độc lập. `ByteBuf` cũng có các thao tác tạo view, nhưng kèm **quy tắc reference counting** cần được hiểu chính xác.
+`ByteBuffer` has `slice()`/`duplicate()` to create views sharing storage with independent position/limit. `ByteBuf` also provides view-creation operations, but with **reference counting rules** that must be understood accurately.
 
-| API ByteBuf | Chia sẻ storage? | Có copy bytes? | Ý nghĩa quản lý vòng đời |
+| ByteBuf API | Shares storage? | Copies bytes? | Lifecycle management semantics |
 | --- | --- | --- | --- |
-| `slice(index, length)` | Có | Không | View thường **không tăng refCnt**; không sử dụng sau khi vùng memory gốc được release |
-| `readSlice(length)` | Có | Không | View của vùng readable và tăng readerIndex của nguồn; thường không tăng refCnt |
-| `retainedSlice(index, length)` | Có | Không | Tạo view giữ thêm một reference; bên nhận phải release |
-| `readRetainedSlice(length)` | Có | Không | Tăng readerIndex và giữ thêm một reference cho view; bên nhận phải release |
-| `duplicate()` | Có | Không | View có reader/writer index riêng, không tự giữ thêm reference |
-| `retainedDuplicate()` | Có | Không | Duplicate đồng thời giữ thêm reference cho ownership mới |
-| `copy(index, length)` | Không | Có | Một bộ đệm **độc lập** với bộ nhớ riêng, phải quản lý/release riêng |
+| `slice(index, length)` | Yes | No | View usually **does not increment refCnt**; do not use after the original memory is released |
+| `readSlice(length)` | Yes | No | View of the readable region and advances source `readerIndex`; usually does not increment refCnt |
+| `retainedSlice(index, length)` | Yes | No | Creates a view holding an additional reference; recipient must release |
+| `readRetainedSlice(length)` | Yes | No | Advances `readerIndex` and holds an additional reference for the view; recipient must release |
+| `duplicate()` | Yes | No | View with independent reader/writer indices, does not automatically hold an extra reference |
+| `retainedDuplicate()` | Yes | No | Duplicates while also holding an extra reference for new ownership |
+| `copy(index, length)` | No | Yes | An **independent** buffer with its own memory, must be managed/released separately |
 
-**Các view chia sẻ nội dung:** thay đổi một byte trong view có thể thay đổi byte tương ứng của parent, dù readerIndex/writerIndex của mỗi view có thể khác. Một view không đồng nghĩa có vùng memory độc lập.
+**Views share content:** modifying a byte in a view can modify the corresponding byte in the parent, even though each view can have separate `readerIndex`/`writerIndex`. A view does not mean an independent memory region.
 
-### 10.1. Ví dụ retainedSlice an toàn khi giữ lâu hơn parent
+### 10.1. Example of Safe retainedSlice When Outliving the Parent
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -554,35 +554,35 @@ public final class RetainedSliceExample {
         ByteBuf parent = Unpooled.copiedBuffer(
             "ABCDEFG", StandardCharsets.US_ASCII);
 
-        // Một reference được giữ thêm cho slice.
+        // An extra reference is held for the slice.
         ByteBuf retained = parent.retainedSlice(2, 3); // "CDE"
         try {
-            parent.release(); // Bỏ ownership của parent.
+            parent.release(); // Drop parent's ownership.
             System.out.println(
                 retained.toString(StandardCharsets.US_ASCII)); // CDE
         } finally {
-            retained.release(); // Bỏ ownership của slice.
+            retained.release(); // Drop slice's ownership.
         }
     }
 }
 ~~~
 
-Trong ví dụ này, `retainedSlice` giữ vùng memory còn sống sau khi parent đã nhả một reference. Nếu chỉ dùng `slice(2,3)` rồi parent `release()` làm refCnt xuống 0, tiếp tục truy cập slice có thể gây `IllegalReferenceCountException`.
+In this example, `retainedSlice` keeps the memory region alive after the parent has released one reference. If you only used `slice(2, 3)` and `parent.release()` dropped `refCnt` to 0, continuing to access the slice could throw `IllegalReferenceCountException`.
 
-**Đừng release tùy tiện hai lần:** số lần `retain` và `release` phải khớp với quyền sở hữu đã thực sự được tạo và bàn giao. Với message đã chuyển cho outbound bằng `ctx.writeAndFlush(buf)`, pipeline/transport quản lý phần ownership được giao; handler không tự release cùng reference ngay sau write.
+**Never release arbitrarily twice:** the number of `retain` and `release` calls must match the ownership actually created and handed off. For a message sent outbound via `ctx.writeAndFlush(buf)`, the pipeline/transport manages the handed-off ownership; the handler must not release that same reference immediately after writing.
 
-### 10.2. Khi nào cần copy?
+### 10.2. When Should You Copy?
 
-- Khi chuyển dữ liệu cho API có thể giữ mảng bytes lâu mà không hiểu reference counting Netty.
-- Khi muốn giữ một snapshot **không thay đổi** dù parent tiếp tục bị ghi.
-- Khi đối tượng bị chuyển giữa các executor và lifetime khó phối hợp, trong khi payload có giới hạn nhỏ.
-- Khi cần tránh tác động của `discardReadBytes()` trên những view chia sẻ cùng memory.
+- When passing data to an API that may retain the byte array long-term without understanding Netty reference counting.
+- When you want an **immutable** snapshot even if the parent continues to be written to.
+- When an object is passed between executors and lifetimes are hard to coordinate, while the payload size is bounded and small.
+- When you need to avoid the effects of `discardReadBytes()` on views sharing the same memory.
 
-Copy tốn CPU/bộ nhớ; không phải lúc nào cũng tốt hơn retained view. Với payload lớn, cân nhắc zero-copy kèm ownership/timeout/cancellation rõ ràng. Đừng giữ nguyên một `ByteBuf` của handler auto-release vào task async mà không retain hoặc copy.
+Copying costs CPU and memory; it is not always better than a retained view. For large payloads, consider zero-copy paired with explicit ownership, timeouts, and cancellation. Never pass an auto-released handler `ByteBuf` into an async task without retaining or copying.
 
-## 11. Chuyển dữ liệu giữa ByteBuf và ByteBuffer
+## 11. Transferring Data Between ByteBuf and ByteBuffer
 
-Vì Netty tương tác với Java NIO và nhiều thư viện Java khác, đôi khi cần `java.nio.ByteBuffer` view của một `ByteBuf`.
+Because Netty interoperates with Java NIO and many other Java libraries, you sometimes need a `java.nio.ByteBuffer` view of a `ByteBuf`.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -595,9 +595,9 @@ try {
         netty.readerIndex(), netty.readableBytes());
 
     int nettyReader = netty.readerIndex();
-    byte value = nioView.get(); // Thay đổi position của NIO view.
+    byte value = nioView.get(); // Advances NIO view's position.
 
-    // Truy cập qua NIO view không tự thay đổi readerIndex của ByteBuf.
+    // Accessing via NIO view does not automatically change ByteBuf's readerIndex.
     assert value == 10;
     assert netty.readerIndex() == nettyReader;
 } finally {
@@ -605,35 +605,35 @@ try {
 }
 ~~~
 
-**Hai lớp có hệ chỉ số độc lập**, kể cả khi cùng nhìn thấy một vùng memory. Ngoài ra:
+**The two classes have independent index systems**, even when looking at the same memory region. Additionally:
 
-- `ByteBuf.nioBuffer()` thường lấy vùng readable theo chỉ số hiện tại; `nioBuffer(index,length)` tạo một view vùng chỉ định.
-- `nioBuffers()` hữu ích khi `CompositeByteBuf` gồm nhiều thành phần; `nioBufferCount()` cho biết số NIO buffers cần để mô tả nội dung.
-- **Không khẳng định mọi `nioBuffer()` đều zero-copy.** Với buffer tổng hợp không liên tục hoặc implementation đặc biệt, việc tạo một NIO buffer liên tục có thể cần copy/ghép vùng dữ liệu.
-- Sự tồn tại của NIO view **không cấp quyền giữ ByteBuf sau khi đã release**. Thời gian sống của memory Netty phải được quản lý trong toàn thời gian thư viện ngoài còn dùng view.
-- `ByteBuf.hasArray()` có thể false đối với direct/composite buffers. Không gọi `array()` trừ khi đã kiểm tra.
+- `ByteBuf.nioBuffer()` typically spans the readable region based on current indices; `nioBuffer(index, length)` creates a view of the specified range.
+- `nioBuffers()` is useful when a `CompositeByteBuf` consists of multiple components; `nioBufferCount()` indicates how many NIO buffers are needed to describe the contents.
+- **Do not claim every `nioBuffer()` is zero-copy.** For non-contiguous composite buffers or specialized implementations, producing a single contiguous NIO buffer may require copying/merging data regions.
+- The existence of an NIO view **does not grant permission to keep using the ByteBuf after it is released**. The lifetime of Netty memory must be maintained for the entire duration the external library uses the view.
+- `ByteBuf.hasArray()` can be false for direct/composite buffers. Never call `array()` unless you have checked `hasArray()`.
 
-### 11.1. Byte order và wire format
+### 11.1. Byte Order and Wire Format
 
-`ByteBuffer` có `order(ByteOrder.BIG_ENDIAN/LITTLE_ENDIAN)`. Với `ByteBuf`, nhiều method có cặp big-endian/little-endian như `readInt()` và `readIntLE()`, `writeInt()` và `writeIntLE()`.
+`ByteBuffer` has `order(ByteOrder.BIG_ENDIAN/LITTLE_ENDIAN)`. On `ByteBuf`, many methods come in big-endian/little-endian pairs such as `readInt()` and `readIntLE()`, `writeInt()` and `writeIntLE()`.
 
 ~~~text
-Giá trị: 0x01020304
+Value: 0x01020304
 
 Big-endian:    01 02 03 04
 Little-endian: 04 03 02 01
 ~~~
 
-Protocol phải định nghĩa rõ thứ tự bytes cho **từng trường số**. Nếu gửi prefix bằng `writeIntLE` nhưng decoder đọc `readInt`, chiều dài bị giải thích sai, dễ dẫn đến frame-too-large, thiếu frame hoặc lỗi bộ nhớ. Đừng dùng native byte order của CPU như mặc định giao thức nếu không có thỏa thuận rõ ràng.
+The protocol must explicitly define the byte order for **every numeric field**. If the sender writes a prefix with `writeIntLE` while the decoder reads with `readInt`, the length is misinterpreted, easily leading to frame-too-large errors, truncated frames, or memory issues. Never rely on the CPU's native byte order as an implicit protocol default without explicit agreement.
 
-## 12. ByteBuf trong ChannelPipeline: ai sở hữu dữ liệu?
+## 12. ByteBuf in ChannelPipeline: Who Owns the Data?
 
-Netty thường cấp phát/nhận `ByteBuf` trong transport, rồi chuyển qua pipeline. Sự thay đổi readerIndex không đồng nghĩa được phép sở hữu hoặc release buffer. **Đây là hai vấn đề độc lập**:
+Netty typically allocates/receives a `ByteBuf` in the transport and passes it through the pipeline. Advancing `readerIndex` does not imply permission to own or release the buffer. **These are two independent concerns**:
 
-1. **Truy cập:** API nào tiến readerIndex/writerIndex?
-2. **Vòng đời:** handler nào đang sở hữu reference và ai có trách nhiệm release?
+1. **Access:** Which APIs advance `readerIndex`/`writerIndex`?
+2. **Lifecycle:** Which handler currently owns the reference and who is responsible for releasing it?
 
-### 12.1. Inbound handler quan sát rồi chuyển tiếp
+### 12.1. Inbound Handler That Observes and Forwards
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -645,34 +645,34 @@ final class ByteBufObserver extends ChannelInboundHandlerAdapter {
     public void channelRead(ChannelHandlerContext ctx, Object msg) {
         if (msg instanceof ByteBuf) {
             ByteBuf bytes = (ByteBuf) msg;
-            int n = bytes.readableBytes(); // Không tiến readerIndex.
-            recordByteCount(n);            // Hàm metric do ứng dụng cung cấp.
+            int n = bytes.readableBytes(); // Does not advance readerIndex.
+            recordByteCount(n);            // Application-provided metric helper.
         }
-        ctx.fireChannelRead(msg); // Bàn giao ownership cho handler sau.
+        ctx.fireChannelRead(msg); // Hands off ownership to the next handler.
     }
 }
 ~~~
 
-**Không** làm cả `ctx.fireChannelRead(msg)` và `ReferenceCountUtil.release(msg)` cho cùng một reference. Handler sau có thể vẫn cần dữ liệu; release sai lúc sẽ tạo use-after-release.
+**Do not** perform both `ctx.fireChannelRead(msg)` and `ReferenceCountUtil.release(msg)` on the same reference. A downstream handler may still need the data; releasing prematurely creates a use-after-release bug.
 
-### 12.2. Inbound handler tiêu thụ hoàn toàn buffer
+### 12.2. Inbound Handler That Fully Consumes the Buffer
 
 ~~~java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     try {
-        consume(msg); // Hàm ứng dụng; không forward message này.
+        consume(msg); // Application method; does not forward this message.
     } finally {
         ReferenceCountUtil.release(msg);
     }
 }
 ~~~
 
-Đây là pattern khi handler quyết định **tiêu thụ hoàn toàn** một message. Nếu một nhánh gửi message sang handler khác hoặc executor, quy tắc sở hữu phải được điều chỉnh; không được giải phóng trong finally theo kiểu cố định sau khi đã bàn giao ownership.
+This is the pattern when a handler decides to **fully consume** a message. If one branch forwards the message to another handler or executor, the ownership rules must be adjusted accordingly; do not release unconditionally in `finally` after ownership has already been handed off.
 
-### 12.3. SimpleChannelInboundHandler auto-release
+### 12.3. SimpleChannelInboundHandler Auto-Release
 
-`SimpleChannelInboundHandler<ByteBuf>` theo mặc định tự release message được xử lý sau `channelRead0`. Khi muốn echo chính ByteBuf đó, cần tạo quyền sở hữu cho outbound:
+`SimpleChannelInboundHandler<ByteBuf>` automatically releases the handled message after `channelRead0` by default. When you want to echo that same `ByteBuf`, you must create ownership for the outbound path:
 
 ~~~java
 @Override
@@ -681,43 +681,43 @@ protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
 }
 ~~~
 
-`retain()` làm tăng reference count; outbound tiếp nhận phần ownership được gửi. Nếu bạn chỉ `ctx.writeAndFlush(msg)` rồi callback kết thúc, auto-release có thể làm buffer không còn hợp lệ khi outbound vẫn đang dùng nó.
+`retain()` increments the reference count; the outbound path takes over the handed-off ownership. If you only call `ctx.writeAndFlush(msg)` and let the callback return, auto-release can invalidate the buffer while outbound is still using it.
 
-**Nếu muốn giữ nội dung trong CompletableFuture:** copy có giới hạn hoặc giữ một reference đúng cách, rồi xử lý mọi nhánh thành công, lỗi, timeout, cancellation và Channel close.
+**If you want to keep the content for a CompletableFuture:** perform a bounded copy or retain a reference properly, and handle all branches—success, error, timeout, cancellation, and Channel close.
 
-## 13. ByteBuf, EventLoop, backpressure và bảo mật
+## 13. ByteBuf, EventLoop, Backpressure, and Security
 
-### 13.1. ByteBuf không phải bộ điều tốc của Channel
+### 13.1. ByteBuf Is Not a Channel Flow Controller
 
-`ByteBuf` có thể mở rộng capacity trong phạm vi maxCapacity, nhưng việc đó không có nghĩa hệ thống chịu được vô hạn request hoặc reply đang chờ gửi. Một pipeline phải có:
+`ByteBuf` can expand its capacity within `maxCapacity`, but that does not mean the system can tolerate unbounded incoming requests or pending outbound replies. A pipeline must have:
 
-- Giới hạn kích thước frame (`LengthFieldBasedFrameDecoder.maxFrameLength` hoặc decoder tự viết).
-- Giới hạn số message/byte in-flight theo Channel.
-- Hàng đợi ứng dụng có giới hạn cho tác vụ async.
-- Quan sát `Channel.isWritable()`/`channelWritabilityChanged()` và `WriteBufferWaterMark` khi gửi.
-- Chính sách pause/resume producer; nếu dùng `AUTO_READ=false`, phải có đường gọi `read()` để tiếp tục.
-- Timeout và huỷ, tránh giữ `ByteBuf`/retained views vô hạn.
+- Frame size limits (`LengthFieldBasedFrameDecoder.maxFrameLength` or a custom decoder).
+- Per-Channel limits on in-flight messages/bytes.
+- Bounded application queues for async work.
+- Observation of `Channel.isWritable()`/`channelWritabilityChanged()` and `WriteBufferWaterMark` when writing.
+- Producer pause/resume policies; if using `AUTO_READ=false`, there must be a clear path calling `read()` to resume.
+- Timeouts and cancellation to avoid holding `ByteBuf`/retained views indefinitely.
 
-Đừng dùng `Thread.sleep()`, vòng `while(!channel.isWritable())` hoặc `Future.get()` đồng bộ trong handler để đợi kết nối. Một EventLoop thường phục vụ nhiều Channel; callback blocking sẽ làm các Channel khác chậm theo.
+Never use `Thread.sleep()`, a `while (!channel.isWritable())` loop, or synchronous `Future.get()` inside a handler to wait on a connection. A single EventLoop usually serves multiple Channels; a blocking callback stalls all other Channels on that loop.
 
-### 13.2. TCP, UDP và TLS
+### 13.2. TCP, UDP, and TLS
 
-| Trường hợp | ByteBuf được dùng thế nào? | Điều cần lưu ý |
+| Case | How ByteBuf is used | Key considerations |
 | --- | --- | --- |
-| TCP stream | Transport phát những ByteBuf chứa bytes đọc được | Không có ranh giới request, phải có frame decoder |
-| UDP datagram | `DatagramPacket.content()` là ByteBuf payload | Datagram giữ ranh giới gói, sender/recipient thuộc packet; holder cũng reference-counted |
-| TCP với TLS | `SslHandler` giải mã ciphertext thành plaintext trước codec ứng dụng | Không parse header plaintext trước TLS; theo dõi handshake future |
-| Unix domain stream | Dữ liệu là dòng byte cục bộ tương tự TCP | Vẫn cần framing cho request; Channel/transport khác |
+| TCP stream | Transport emits `ByteBuf` instances containing received bytes | No request boundaries; a frame decoder is required |
+| UDP datagram | `DatagramPacket.content()` is the payload `ByteBuf` | Datagram preserves packet boundaries; sender/recipient belong to the packet; the holder is also reference-counted |
+| TCP with TLS | `SslHandler` decrypts ciphertext into plaintext before application codecs | Do not parse plaintext headers before TLS; track the handshake future |
+| Unix domain stream | Data is a local byte stream similar to TCP | Still needs request framing; different Channel/transport types |
 
-`channelRead()` có thể nhận `ByteBuf` thô hoặc một kiểu message khác tùy handler đứng trước. Bạn không nên ép kiểu `(ByteBuf) msg` vô điều kiện ở một vị trí có thể nhận `DatagramPacket`, `String` hoặc object đã decode.
+`channelRead()` may receive a raw `ByteBuf` or another message type depending on preceding handlers. You should never unconditionally cast `(ByteBuf) msg` at a stage that might receive a `DatagramPacket`, `String`, or decoded object.
 
-### 13.3. Giữ dữ liệu nhạy cảm
+### 13.3. Holding Sensitive Data
 
-`clear()`, `discardReadBytes()` và `release()` **không phải bảo đảm xóa sạch bí mật khỏi memory**. Buffer pooled có thể được tái sử dụng; thiết kế lưu giữ token/khóa cần cân nhắc giảm thời gian sống, tránh dump/log memory và dùng cơ chế xóa dữ liệu an toàn phù hợp yêu cầu, thay vì coi reset index là zeroization.
+`clear()`, `discardReadBytes()`, and `release()` **are not guaranteed to scrub secrets from memory**. Pooled buffers can be reused; designs holding tokens or keys should minimize retention lifetimes, avoid dumping/logging raw memory, and apply appropriate secure erasure mechanisms rather than treating index resets as zeroization.
 
-## 14. EmbeddedChannel test: phân mảnh và ghép frame
+## 14. EmbeddedChannel Tests: Fragmentation and Frame Coalescing
 
-Bộ test JUnit 5 dưới đây sử dụng `LengthPrefixedStringDecoder` ở mục 9. Không cần TCP socket thật: `EmbeddedChannel.writeInbound(...)` đưa các mảnh `ByteBuf` vào pipeline để mô phỏng dữ liệu đến nhiều đợt.
+The JUnit 5 test suite below uses `LengthPrefixedStringDecoder` from Section 9. No real TCP socket is needed: `EmbeddedChannel.writeInbound(...)` feeds `ByteBuf` fragments into the pipeline to simulate multi-chunk arrival.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -738,16 +738,16 @@ class ByteBufFramingTest {
         EmbeddedChannel ch =
             new EmbeddedChannel(new LengthPrefixedStringDecoder());
         try {
-            // Chưa đủ 4-byte header.
+            // Incomplete 4-byte header.
             assertFalse(ch.writeInbound(bytes((byte) 0, (byte) 0)));
             assertNull(ch.readInbound());
 
-            // Header là 5, mới có byte 'H'.
+            // Header is 5, only byte 'H' arrived so far.
             assertFalse(ch.writeInbound(bytes(
                 (byte) 0, (byte) 5, (byte) 'H')));
             assertNull(ch.readInbound());
 
-            // Thêm 4 byte payload để đủ HELLO.
+            // Add 4 more payload bytes to complete HELLO.
             assertTrue(ch.writeInbound(bytes(
                 (byte) 'E', (byte) 'L', (byte) 'L', (byte) 'O')));
             assertEquals("HELLO", ch.readInbound());
@@ -798,52 +798,52 @@ class ByteBufFramingTest {
 }
 ~~~
 
-### 14.1. Giải thích kết quả test
+### 14.1. Explaining Test Results
 
-- `writeInbound(...)` trả `false` trong hai lần đầu vì decoder **chưa phát message hoàn chỉnh** vào inbound queue của EmbeddedChannel.
-- Lần thứ ba có đủ length và payload, `out.add("HELLO")` nên `writeInbound(...)` trả `true` và test đọc được đúng một `String`.
-- Một buffer chứa `[len=2][OK][len=4][NEXT]` có thể phát hai String trong cùng lần đưa dữ liệu vào pipeline.
-- `getInt(0)` không đổi readerIndex, còn `readInt()` tiến readerIndex đi 4 bytes.
-- `finishAndReleaseAll()` dọn message còn giữ trong queue. Dữ liệu thô do decoder tiêu thụ được Netty quản lý theo hợp đồng decoder; test không tự release thêm những input buffers đã bàn giao cho `writeInbound`.
+- `writeInbound(...)` returns `false` on the first two calls because the decoder **has not yet emitted a complete message** into the EmbeddedChannel's inbound queue.
+- On the third call, once both length and payload are complete, `out.add("HELLO")` executes, so `writeInbound(...)` returns `true` and the test reads exactly one `String`.
+- A single buffer containing `[len=2][OK][len=4][NEXT]` can emit two Strings in a single pipeline write.
+- `getInt(0)` does not change `readerIndex`, whereas `readInt()` advances `readerIndex` by 4 bytes.
+- `finishAndReleaseAll()` cleans up messages remaining in the queues. Raw input consumed by the decoder is managed by Netty according to the decoder contract; the test does not manually release input buffers already handed off to `writeInbound`.
 
-**Giới hạn:** `EmbeddedChannel` kiểm chứng logic decoder và reference ownership trên pipeline giả lập. Nó không chứng minh tốc độ mạng, cách TCP bị chia packet ngoài thực tế, phân phối Channel giữa các worker hay TLS handshake thật. Các tình huống đó cần integration test trên socket thật.
+**Limitation:** `EmbeddedChannel` verifies decoder logic and reference ownership on a simulated pipeline. It does not prove network throughput, real-world TCP packet segmentation, Channel distribution across workers, or a real TLS handshake. Those scenarios require integration tests over real sockets.
 
-### 14.2. Bài kiểm thử bổ sung nên có
+### 14.2. Additional Tests You Should Include
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Header có length âm | Báo lỗi frame theo policy; không cấp phát payload âm |
-| Header có length vượt 4096 | Từ chối frame, không giữ memory không giới hạn |
-| Prefix đến một byte mỗi lần | Decoder không phát message sớm |
-| Hai frame trong một lần `writeInbound` | Hai message đúng thứ tự |
-| Frame hợp lệ + frame thiếu payload | Chỉ phát frame hoàn chỉnh; phần sau được giữ lại |
-| Payload UTF-8 nhiều byte | Prefix tính theo **byte**, không theo số ký tự Java |
-| ByteBuf bị retain rồi task hủy | Reference được release theo đúng ownership |
-| Handler chuyển tiếp ByteBuf | Không double-release |
-| `ByteBuf` còn writable nhưng Channel không writable | Producer vẫn áp backpressure theo Channel |
+| Header with negative length | Reports frame error per policy; never allocates negative payload |
+| Header with length exceeding 4096 | Rejects frame; does not hold unbounded memory |
+| Prefix arriving one byte at a time | Decoder does not emit a message prematurely |
+| Two frames in one `writeInbound` call | Two messages in the right order |
+| Complete frame + incomplete payload frame | Emits only the complete frame; retains trailing bytes |
+| Multi-byte UTF-8 payload | Prefix counts **bytes**, not Java char count |
+| Retained `ByteBuf` with cancelled task | Reference is released according to ownership |
+| Handler forwarding a `ByteBuf` | No double-release |
+| `ByteBuf` still writable while Channel is not writable | Producer still applies backpressure per Channel |
 
-## 15. Những lỗi thường gặp khi chuyển từ ByteBuffer sang ByteBuf
+## 15. Common Pitfalls When Moving from ByteBuffer to ByteBuf
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Code tìm `flip()` trên ByteBuf | Mang mô hình một position của NIO sang Netty | Dùng readerIndex/writerIndex, không cần flip |
-| Đọc ra dữ liệu trống dù vừa gọi `setByte` | `setByte` không tăng writerIndex | Dùng `writeByte`/`writeBytes` khi tạo dữ liệu mới |
-| Payload thiếu byte | Gọi `readInt` khi header hoặc payload chưa đủ | `readableBytes` + `markReaderIndex/resetReaderIndex`, hoặc decoder chuẩn |
-| Parser xử lý một request thành nhiều mảnh | Tưởng một `channelRead` là một frame TCP | Dùng `ByteToMessageDecoder` hoặc frame decoder có sẵn |
-| Buffer mất dữ liệu chưa xử lý | Gọi `clear()` hoặc điều chỉnh indices sai | Giữ phần chưa đọc và kiểm soát buffer ownership |
-| CPU cao do compact liên tục | `discardReadBytes` sau mỗi byte | Hạn chế di chuyển, để decoder quản lý cumulation |
-| Lỗi `IllegalReferenceCountException` | Sử dụng view sau release hoặc double-release | Retain/release đúng ownership |
-| Pooled memory tăng liên tục | Retained buffers không được giải phóng | Soát nhánh lỗi/hủy/timeout và leak detection |
-| `nioBuffer()` không cho một view liên tục như mong đợi | ByteBuf composite/noncontiguous | Xử lý `nioBuffers()` hoặc copy có kiểm soát |
-| Byte order sai | Encoder ghi little-endian, decoder đọc big-endian | Định nghĩa wire format thống nhất |
-| `ByteBuf.isWritable()==true` mà client vẫn chậm | Nhầm buffer capacity với outbound backpressure | Theo dõi `Channel.isWritable()` và queue |
-| Clear buffer rồi vẫn còn dữ liệu bí mật trong RAM | `clear()` chỉ reset indices | Thiết kế zeroization và giới hạn lifetime phù hợp |
+| Looking for `flip()` on `ByteBuf` | Carrying NIO's single-position model into Netty | Use `readerIndex`/`writerIndex`; no flip needed |
+| Reading empty data right after calling `setByte` | `setByte` does not advance `writerIndex` | Use `writeByte`/`writeBytes` when writing new data |
+| Payload missing bytes | Calling `readInt` before header or payload is complete | Use `readableBytes` + `markReaderIndex`/`resetReaderIndex`, or a standard decoder |
+| Parser splits one request into multiple chunks | Assuming one `channelRead` equals one TCP frame | Use `ByteToMessageDecoder` or a built-in frame decoder |
+| Buffer loses unprocessed data | Calling `clear()` or misadjusting indices | Preserve unread portion and control buffer ownership |
+| High CPU from constant compaction | Calling `discardReadBytes` after every byte | Avoid frequent moves; let the decoder manage cumulation |
+| `IllegalReferenceCountException` | Using a view after release or double-releasing | Retain/release strictly per ownership |
+| Pooled memory grows continuously | Retained buffers not released | Audit error/cancellation/timeout paths and leak detection |
+| `nioBuffer()` does not yield a single contiguous view as expected | Composite/non-contiguous `ByteBuf` | Handle `nioBuffers()` or perform a controlled copy |
+| Wrong byte order | Encoder writes little-endian, decoder reads big-endian | Define a consistent wire format |
+| `ByteBuf.isWritable()==true` while client is still slow | Confusing buffer capacity with outbound backpressure | Monitor `Channel.isWritable()` and queues |
+| Sensitive data remains in RAM after clearing buffer | `clear()` only resets indices | Design appropriate zeroization and lifetime limits |
 
-## 16. Bài tập tự thực hành
+## 16. Practice Exercises
 
-### Bài A — Tính indices bằng tay
+### Exercise A — Hand-Trace Indices
 
-Một `ByteBuf` có capacity 16, readerIndex=0, writerIndex=0. Lần lượt:
+A `ByteBuf` has capacity 16, `readerIndex=0`, `writerIndex=0`. Execute sequentially:
 
 1. `writeInt(5)`.
 2. `writeBytes(new byte[]{1,2,3})`.
@@ -852,59 +852,59 @@ Một `ByteBuf` có capacity 16, readerIndex=0, writerIndex=0. Lần lượt:
 5. `readByte()`.
 6. `writeByte(9)`.
 
-Hãy lập bảng readerIndex, writerIndex, readableBytes và writableBytes sau mỗi bước. **Gợi ý:** `getByte(5)` không thay indices, nhưng chỉ số 5 phải nằm trong vùng capacity hợp lệ.
+Tabulate `readerIndex`, `writerIndex`, `readableBytes`, and `writableBytes` after each step. **Hint:** `getByte(5)` does not change indices, but index 5 must lie within valid capacity.
 
-### Bài B — So sánh ByteBuffer và ByteBuf
+### Exercise B — Compare ByteBuffer and ByteBuf
 
-Viết hai đoạn code tạo `"ABC"` rồi đọc `'A'`, ghi thêm `'D'` và cuối cùng thu `"BCD"`. Với ByteBuffer hãy chỉ rõ `flip/compact/flip`; với ByteBuf hãy chứng minh không cần flip hay di chuyển vùng bytes.
+Write two snippets that write `"ABC"`, then read `'A'`, append `'D'`, and finally extract `"BCD"`. With `ByteBuffer`, explicitly show `flip/compact/flip`; with `ByteBuf`, demonstrate that neither flipping nor shifting bytes is required.
 
-### Bài C — Decoder TCP
+### Exercise C — TCP Decoder
 
-Sửa `LengthPrefixedStringDecoder` để nhận một frame có payload UTF-8 nhiều byte. Gửi header chứa **số byte UTF-8 thực**, không phải `String.length()`. Viết test mảnh header/payload có kích thước khác nhau và frame quá dài.
+Modify `LengthPrefixedStringDecoder` to accept frames with multi-byte UTF-8 payloads. Send a header containing the **actual UTF-8 byte count**, not `String.length()`. Write tests with split headers/payloads of varying sizes and oversized frames.
 
-### Bài D — get/set và read/write
+### Exercise D — get/set vs. read/write
 
-Tạo buffer 12 bytes. Ghi `writeInt(0)` làm placeholder cho length, ghi payload, rồi dùng `setInt(0, payloadLength)` sửa header. Giải thích vì sao `setInt` không tiến writerIndex và vì sao payload vẫn đọc được đúng vị trí.
+Create a 12-byte buffer. Write `writeInt(0)` as a length placeholder, write the payload, then use `setInt(0, payloadLength)` to patch the header. Explain why `setInt` does not advance `writerIndex` and why the payload can still be read at the proper position.
 
-### Bài E — Derived view và ownership
+### Exercise E — Derived Views and Ownership
 
-Tạo buffer `"ABCDEFG"`, lấy `retainedSlice(2, 3)` rồi release parent. Kiểm tra slice vẫn đọc `"CDE"` và release slice. Thử biến thể dùng `slice` không retain trong môi trường test để quan sát lỗi khi parent bị giải phóng; không dùng đoạn lỗi trong production.
+Create a buffer `"ABCDEFG"`, take `retainedSlice(2, 3)`, and then release the parent. Verify the slice still reads `"CDE"`, then release the slice. Try a variant using an unretained `slice` in a test environment to observe failure when the parent is released; never use the broken pattern in production.
 
-### Bài F — Backpressure
+### Exercise F — Backpressure
 
-Một worker tạo các ByteBuf phản hồi rất nhanh, nhưng client đọc chậm. Giải thích vì sao tăng `maxCapacity` của một ByteBuf không giải quyết áp lực trên outbound queue. Nêu cách sử dụng `Channel.isWritable()`, bounded queue và policy pause/resume để tránh tràn bộ nhớ.
+A worker produces response `ByteBuf` instances very quickly, while the client reads slowly. Explain why increasing a single `ByteBuf`'s `maxCapacity` does not relieve pressure on the outbound queue. Describe how to use `Channel.isWritable()`, bounded queues, and pause/resume policies to avoid memory exhaustion.
 
-### Bài G — Phân tích sự cố
+### Exercise G — Incident Analysis
 
-Một handler gọi `ByteBuf.nioBuffer()`, chuyển NIO view tới một thư viện async và ngay sau đó release ByteBuf gốc. Chỉ ra nguy cơ về lifetime, cách dùng retain/copy, và vì sao thay đổi `nioView.position()` không tương đương cập nhật `readerIndex` của ByteBuf.
+A handler calls `ByteBuf.nioBuffer()`, passes the NIO view to an async library, and immediately releases the original `ByteBuf`. Identify the lifetime hazard, how to use retain/copy, and why modifying `nioView.position()` is not equivalent to updating `ByteBuf.readerIndex()`.
 
-## 17. Checklist khi review code ByteBuf
+## 17. ByteBuf Code Review Checklist
 
-- [ ] Biết chính xác `readerIndex`, `writerIndex` và vùng readable trước khi đọc.
-- [ ] Không mang `flip()`/`compact()` của NIO vào ByteBuf như một quy tắc máy móc.
-- [ ] Kiểm tra số byte cần đọc trước `readInt`/`readLong`/`readBytes`.
-- [ ] Dùng `get/set` cho truy cập tuyệt đối và `read/write` khi chủ đích tiến index.
-- [ ] Dữ liệu mới không được “mở readable” chỉ bằng tăng writerIndex trên vùng chưa khởi tạo.
-- [ ] Xác định rõ byte order và length-field semantics của protocol.
-- [ ] Giới hạn max frame length và giới hạn bộ nhớ/in-flight request.
-- [ ] Không tự `clear`/`discardReadBytes` trên buffer do codec khác đang sở hữu.
-- [ ] Mọi `slice/duplicate/copy` có quy tắc ownership và release.
-- [ ] Không dùng ByteBuffer/NIO view sau khi ByteBuf owner đã release.
-- [ ] Handler forward không release cùng reference đã chuyển cho pipeline sau.
-- [ ] Business handler không chặn EventLoop khi chờ thêm TCP bytes.
-- [ ] Đánh giá `Channel.isWritable()` khác `ByteBuf.isWritable()`.
-- [ ] Có test frame bị chia/gộp và test đọc tuyệt đối không tiến readerIndex.
-- [ ] Test/metrics phát hiện leak và xử lý hủy/timeout an toàn.
+- [ ] Know exact `readerIndex`, `writerIndex`, and readable region before reading.
+- [ ] Do not mechanically carry NIO's `flip()`/`compact()` into `ByteBuf`.
+- [ ] Verify sufficient readable bytes before calling `readInt`/`readLong`/`readBytes`.
+- [ ] Use `get/set` for absolute access and `read/write` when intentionally advancing indices.
+- [ ] Never "expose readable data" merely by advancing `writerIndex` over uninitialized memory.
+- [ ] Explicitly specify byte order and length-field semantics in the protocol.
+- [ ] Bound max frame length and limit memory/in-flight requests.
+- [ ] Do not call `clear`/`discardReadBytes` on buffers owned by another codec.
+- [ ] Every `slice/duplicate/copy` has clear ownership and release rules.
+- [ ] Do not use a `ByteBuffer`/NIO view after its owning `ByteBuf` is released.
+- [ ] Forwarding handlers do not release the same reference handed off to downstream handlers.
+- [ ] Business handlers do not block the EventLoop waiting for more TCP bytes.
+- [ ] Evaluate `Channel.isWritable()` separately from `ByteBuf.isWritable()`.
+- [ ] Include tests for split/coalesced frames and non-advancing absolute reads.
+- [ ] Have leak-detection tests/metrics and safe cancellation/timeout handling.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Netty `ByteBuf` API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html) — readerIndex, writerIndex, get/set, read/write, slice và capacity.
-- [Netty `ByteBufAllocator` API](https://netty.io/4.1/api/io/netty/buffer/ByteBufAllocator.html) — phân bổ heap/direct buffers.
-- [Netty `ByteToMessageDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — tích lũy và chuyển đổi stream bytes thành messages.
-- [Netty `LengthFieldBasedFrameDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html) — length-prefix framing có giới hạn kích thước.
-- [Netty `EmbeddedChannel` API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — unit test codec/handler.
-- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — `refCnt`, `retain` và `release`.
-- [Java NIO `Buffer` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/Buffer.html) — position, limit, capacity, mark, clear, flip và rewind.
-- [Java NIO `ByteBuffer` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html) — relative/absolute access, compact, direct buffer và slicing.
+- [Netty `ByteBuf` API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html) — `readerIndex`, `writerIndex`, `get/set`, `read/write`, `slice`, and `capacity`.
+- [Netty `ByteBufAllocator` API](https://netty.io/4.1/api/io/netty/buffer/ByteBufAllocator.html) — allocating heap/direct buffers.
+- [Netty `ByteToMessageDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — accumulating and decoding byte streams into messages.
+- [Netty `LengthFieldBasedFrameDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html) — size-bounded length-prefixed framing.
+- [Netty `EmbeddedChannel` API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — unit testing codecs and handlers.
+- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — `refCnt`, `retain`, and `release`.
+- [Java NIO `Buffer` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/Buffer.html) — `position`, `limit`, `capacity`, `mark`, `clear`, `flip`, and `rewind`.
+- [Java NIO `ByteBuffer` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html) — relative/absolute access, `compact`, direct buffers, and slicing.
 
-**Kết luận:** `ByteBuffer` dùng **một position với limit** để điều phối các pha đọc/ghi, còn `ByteBuf` dùng **readerIndex và writerIndex tách biệt** nên có thể đọc/ghi xen kẽ trực tiếp. Trên Netty, lợi thế đó chỉ thật sự phát huy khi bạn đồng thời kiểm soát **framing**, **memory ownership** và **không chặn EventLoop**. Các ví dụ minh họa kiến thức API Netty 4.x; cần chạy test và thực hiện Content QA của quy trình trước khi đưa vào triển khai thật.
+**Conclusion:** `ByteBuffer` uses **a single `position` with a `limit`** to coordinate read and write phases, whereas `ByteBuf` uses **separate `readerIndex` and `writerIndex`** so reading and writing can be interleaved directly. On Netty, that advantage only pays off when you simultaneously control **framing**, **memory ownership**, and **never blocking the EventLoop**. These examples illustrate Netty 4.x API concepts; always run tests and follow proper Content QA review before production deployment.

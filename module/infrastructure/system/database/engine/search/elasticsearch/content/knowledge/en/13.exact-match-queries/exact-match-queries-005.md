@@ -1,31 +1,31 @@
-# Range trên số và thời gian với date math và múi giờ
+# Range Queries on Numbers and Dates with Date Math and Timezones
 
-## 1. Khi nào cần range query?
+## 1. When Do You Need a Range Query?
 
-Trong Elasticsearch, **range query** chọn document có giá trị của một field nằm trong một khoảng. Đây là loại truy vấn cơ bản cho các tình huống như:
+In Elasticsearch, a **range query** selects documents whose value for a field falls within an interval. This is a fundamental query type for scenarios such as:
 
-- Tìm sản phẩm có giá từ 500.000 đến 2.000.000 đồng.
-- Lọc đơn hàng được tạo trong ngày hôm qua theo múi giờ Việt Nam.
-- Tìm sự kiện xảy ra trong 24 giờ gần nhất.
-- Lấy các bản ghi trong tháng hiện tại hoặc một quý tài chính.
-- Lọc dữ liệu theo thời hạn, ngày hết hạn hoặc thời điểm cập nhật.
-- Kết hợp điều kiện thời gian với trạng thái, khách hàng, danh mục và phân trang.
+- Finding products priced between 500,000 and 2,000,000 VND.
+- Filtering orders created yesterday in the Vietnam timezone.
+- Finding events that occurred within the last 24 hours.
+- Retrieving records in the current month or a fiscal quarter.
+- Filtering data by deadline, expiration date, or update timestamp.
+- Combining time conditions with status, customer, category, and pagination.
 
-Bài thuộc chương **Truy vấn chính xác** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Phần này nối mapping kiểu số/ngày với Query DSL, thao tác lập chỉ mục, aggregation, tối ưu truy vấn, quản trị dữ liệu và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Exact Match Queries** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It connects numeric/date mappings with Query DSL, indexing operations, aggregations, query optimization, data management, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn đúng kiểu số và kiểu ngày trong mapping.
-2. Dùng `gt`, `gte`, `lt`, `lte` và hiểu ranh giới bao gồm/loại trừ.
-3. Viết date math như `now-7d/d`, `now/M` và biểu thức có ngày neo.
-4. Phân biệt khoảng thời gian trượt 24 giờ với ngày lịch theo múi giờ.
-5. Chuyển đổi thời gian địa phương sang UTC bằng `time_zone`.
-6. Tránh lỗi do độ chính xác, định dạng ngày, thành phần ngày bị thiếu và ranh giới tháng.
-7. Kiểm chứng kết quả bằng REST API và thiết kế bộ test ổn định.
+1. Choose the right numeric and date types in mappings.
+2. Use `gt`, `gte`, `lt`, `lte` and understand inclusive/exclusive bounds.
+3. Write date math expressions such as `now-7d/d`, `now/M`, and expressions with an anchor date.
+4. Distinguish a rolling 24-hour window from a calendar day in a timezone.
+5. Convert local time to UTC using `time_zone`.
+6. Avoid bugs caused by precision, date formatting, missing date components, and month boundaries.
+7. Verify results with the REST API and design stable test suites.
 
-## 2. Cấu trúc của range query
+## 2. Structure of a Range Query
 
-Một range query có dạng:
+A range query has the form:
 
 ~~~json
 {
@@ -40,16 +40,16 @@ Một range query có dạng:
 }
 ~~~
 
-Bốn toán tử:
+Four operators:
 
-| Toán tử | Ý nghĩa | Ranh giới |
+| Operator | Meaning | Boundary |
 |---|---|---|
-| `gt` | Greater than | Lớn hơn, loại trừ giá trị biên |
-| `gte` | Greater than or equal | Lớn hơn hoặc bằng, bao gồm biên |
-| `lt` | Less than | Nhỏ hơn, loại trừ giá trị biên |
-| `lte` | Less than or equal | Nhỏ hơn hoặc bằng, bao gồm biên |
+| `gt` | Greater than | Strictly greater; excludes boundary value |
+| `gte` | Greater than or equal | Greater than or equal; includes boundary |
+| `lt` | Less than | Strictly less; excludes boundary value |
+| `lte` | Less than or equal | Less than or equal; includes boundary |
 
-Ví dụ với khoảng giá từ 500.000 đến dưới 2.000.000:
+Example for a price range from 500,000 to below 2,000,000:
 
 ~~~json
 {
@@ -62,20 +62,20 @@ Ví dụ với khoảng giá từ 500.000 đến dưới 2.000.000:
 }
 ~~~
 
-Document có giá đúng 500.000 được lấy; document có giá đúng 2.000.000 bị loại.
+A document priced at exactly 500,000 is included; a document priced at exactly 2,000,000 is excluded.
 
-### 2.1. Vì sao khoảng nửa mở thường dễ vận hành?
+### 2.1. Why Are Half-Open Intervals Easier to Operate?
 
-Một khoảng **nửa mở** có dạng `[start, end)`: bao gồm điểm bắt đầu và loại trừ điểm kết thúc.
+A **half-open** interval has the form `[start, end)`: inclusive of the start point and exclusive of the end point.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ngày 28/11: [2026-11-28 00:00, 2026-11-29 00:00)
-Ngày 29/11: [2026-11-29 00:00, 2026-11-30 00:00)
+Day 28/11: [2026-11-28 00:00, 2026-11-29 00:00)
+Day 29/11: [2026-11-29 00:00, 2026-11-30 00:00)
 ~~~
 
-Hai khoảng liền nhau không bị chồng lấn và không bỏ sót một thời điểm nào ở ranh giới. Trong Query DSL, cách biểu diễn thường là:
+Two consecutive intervals do not overlap and do not miss any instant at the boundary. In Query DSL, this is typically expressed as:
 
 ~~~json
 {
@@ -88,27 +88,27 @@ Hai khoảng liền nhau không bị chồng lấn và không bỏ sót một th
 }
 ~~~
 
-Đây là cách tốt để truy vấn theo ngày, tháng, kỳ kế toán hoặc phân vùng dữ liệu. Tránh đặt `lte` ở cuối ngày bằng cách tự đoán `23:59:59.999`, vì độ chính xác của field có thể là millisecond hoặc nanosecond và cách đó dễ bỏ sót phần nhỏ cuối khoảng.
+This is a clean way to query by day, month, accounting period, or data partition. Avoid setting `lte` at the end of the day by guessing `23:59:59.999`, because field precision can be milliseconds or nanoseconds and that approach easily drops the tail fraction of the interval.
 
-## 3. Range trên kiểu số
+## 3. Range Queries on Numeric Types
 
-### 3.1. Chọn mapping phù hợp
+### 3.1. Choosing the Right Mapping
 
-Các kiểu số thường gặp:
+Common numeric types:
 
-| Kiểu | Phạm vi/đặc điểm | Ví dụ |
+| Type | Range/Characteristics | Example |
 |---|---|---|
-| `byte` | Số nguyên 8-bit có dấu | Cờ đếm rất nhỏ |
-| `short` | Số nguyên 16-bit | Một số lượng nhỏ |
-| `integer` | Số nguyên 32-bit | Số lượng, tuổi |
-| `long` | Số nguyên 64-bit | Giá trị tiền theo đơn vị nhỏ, ID số lớn |
-| `unsigned_long` | Số nguyên không dấu 64-bit | Bộ đếm không âm rất lớn |
-| `half_float` | Float 16-bit | Giá trị xấp xỉ, tiết kiệm dung lượng |
-| `float` | Float 32-bit | Đo lường có phần thập phân |
-| `double` | Float 64-bit | Độ chính xác rộng hơn float |
-| `scaled_float` | Float được lưu qua hệ số scale | Giá trị thập phân có độ chính xác quy ước |
+| `byte` | Signed 8-bit integer | Very small flags/counters |
+| `short` | 16-bit integer | Small quantities |
+| `integer` | 32-bit integer | Quantities, ages |
+| `long` | 64-bit integer | Monetary values in minor units, large numeric IDs |
+| `unsigned_long` | Unsigned 64-bit integer | Very large non-negative counters |
+| `half_float` | 16-bit float | Approximate values, space saving |
+| `float` | 32-bit float | Measurements with decimals |
+| `double` | 64-bit float | Wider precision than float |
+| `scaled_float` | Float stored via a scale factor | Decimal values with fixed agreed precision |
 
-Ví dụ mapping sản phẩm:
+Example product mapping:
 
 ~~~json
 {
@@ -122,9 +122,9 @@ Ví dụ mapping sản phẩm:
 }
 ~~~
 
-Trong ví dụ, giá tiền lưu bằng **đơn vị nhỏ nhất** (ví dụ đồng hoặc xu theo quy ước của hệ thống) dưới dạng số nguyên. `rating=4.75` với `scaling_factor=100` được lưu theo thang số nguyên tương ứng. Khi query, vẫn truyền giá trị nghiệp vụ là `4.75`, không tự nhân 100 trong Query DSL.
+In this example, money is stored in the **smallest unit** (such as VND or cents per system convention) as an integer. `rating=4.75` with `scaling_factor=100` is stored on the corresponding integer scale. When querying, still pass the business value `4.75`; do not multiply by 100 yourself in Query DSL.
 
-### 3.2. Range trên số nguyên
+### 3.2. Range on Integers
 
 ~~~http
 POST /products/_search
@@ -142,7 +142,7 @@ Content-Type: application/json
 }
 ~~~
 
-Các ví dụ thường gặp:
+Common examples:
 
 ~~~json
 {
@@ -169,11 +169,11 @@ Các ví dụ thường gặp:
 }
 ~~~
 
-Range query trên số thực cần chú ý biểu diễn dấu phẩy động. Nếu nghiệp vụ yêu cầu so sánh tiền hoặc ngưỡng thập phân chính xác, ưu tiên **số nguyên theo đơn vị nhỏ** hoặc `scaled_float` với scaling factor được thống nhất. Không dựa vào phép so sánh float để thực hiện quy tắc tài chính cần độ chính xác tuyệt đối.
+Range queries on floating-point numbers require attention to floating-point representation. If business rules demand exact comparisons for money or decimal thresholds, prefer **integers in minor units** or `scaled_float` with an agreed scaling factor. Do not rely on float comparisons to enforce financial rules requiring absolute precision.
 
-### 3.3. Kết hợp nhiều khoảng số
+### 3.3. Combining Multiple Numeric Ranges
 
-Ví dụ tìm sản phẩm còn hàng, giá trong khoảng và rating đạt ngưỡng:
+Example: find in-stock products with price in range and rating meeting a threshold:
 
 ~~~json
 {
@@ -202,28 +202,28 @@ Ví dụ tìm sản phẩm còn hàng, giá trong khoảng và rating đạt ng�
 }
 ~~~
 
-Các điều kiện trong `bool.filter` đều phải đúng và không tham gia tính relevance score. Đây là lựa chọn phù hợp cho điều kiện lọc giá, số lượng, tuổi, ngày tháng hoặc trạng thái thời gian.
+Conditions inside `bool.filter` must all hold and do not participate in relevance score calculation. This is the right choice for filtering price, quantity, age, dates, or temporal statuses.
 
-### 3.4. Những giá trị không được coi là số
+### 3.4. Values Not Treated as Numbers
 
-Nếu mapping một giá trị số thành `keyword` hoặc `text`, range query có thể hoạt động theo thứ tự từ vựng trong một số cấu hình, nhưng **không phải so sánh số học**.
+If a numeric value is mapped as `keyword` or `text`, a range query may operate in lexicographical order under some configurations, **not numerical comparison**.
 
-Ví dụ so sánh chuỗi:
+Example string comparison:
 
 ~~~text
-"100" < "20"   (có thể đúng theo thứ tự từ vựng)
-100   > 20     (đúng theo số học)
+"100" < "20"   (can be true lexicographically)
+100   > 20     (true numerically)
 ~~~
 
-Không lưu giá, số lượng, điểm đánh giá hoặc timestamp dưới dạng chuỗi chỉ vì JSON đầu vào đang có dấu nháy. Kiểm tra mapping bằng `GET /{index}/_mapping` và kiểu field thật.
+Do not store prices, quantities, ratings, or timestamps as strings just because the input JSON happens to have quotes. Verify mappings with `GET /{index}/_mapping` and actual field types.
 
-## 4. Range trên date
+## 4. Range Queries on Dates
 
-### 4.1. Elasticsearch lưu ngày như thế nào?
+### 4.1. How Does Elasticsearch Store Dates?
 
-Field `date` nhận chuỗi ngày theo format mapping hoặc giá trị epoch millisecond. Khi lập chỉ mục, giá trị được chuyển thành một số nguyên biểu diễn **millisecond kể từ Unix epoch**, theo UTC. Khi truy vấn và hiển thị, Elasticsearch chuyển đổi giá trị theo format và timezone được yêu cầu.
+A `date` field accepts date strings matching the mapping format or epoch millisecond values. During indexing, the value is converted into an integer representing **milliseconds since the Unix epoch**, in UTC. When querying and displaying, Elasticsearch converts values according to the requested format and timezone.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -231,24 +231,24 @@ Ví dụ:
 }
 ~~~
 
-Thời điểm này tương đương:
+This instant corresponds to:
 
 ~~~text
 2026-11-29T03:30:00Z
 ~~~
 
-Hai biểu diễn là **cùng một instant**. Múi giờ chỉ là cách biểu diễn một thời điểm; nó không làm thay đổi instant được lưu.
+Both representations are **the exact same instant**. A timezone is merely a way of displaying an instant; it does not change the stored instant.
 
-### 4.2. Kiểu `date` và `date_nanos`
+### 4.2. `date` and `date_nanos` Types
 
-| Kiểu | Độ chính xác | Khi phù hợp |
+| Type | Precision | When appropriate |
 |---|---|---|
-| `date` | Millisecond | Đơn hàng, lịch sử cập nhật, ngày tạo, phần lớn sự kiện ứng dụng |
-| `date_nanos` | Nanosecond | Dữ liệu cần phân biệt các sự kiện rất gần nhau, một số telemetry/log có độ phân giải cao |
+| `date` | Millisecond | Orders, update history, creation dates, most application events |
+| `date_nanos` | Nanosecond | Data needing to distinguish very close events, certain high-resolution telemetry/logs |
 
-Không chọn `date_nanos` chỉ vì “chính xác hơn”. Nó có giới hạn phạm vi biểu diễn và chi phí lưu trữ/index khác; chỉ dùng khi nguồn dữ liệu và truy vấn thực sự cần độ phân giải đó. Nếu hai sự kiện cách nhau vài microsecond nhưng field là `date`, chúng có thể bị làm tròn về cùng millisecond.
+Do not choose `date_nanos` merely because it is “more accurate”. It has a restricted representable date range and different storage/indexing costs; use it only when the data source and queries truly require that resolution. If two events are microseconds apart on a `date` field, they may be rounded to the same millisecond.
 
-### 4.3. Mapping ngày rõ ràng
+### 4.3. Explicit Date Mapping
 
 ~~~json
 {
@@ -268,75 +268,75 @@ Không chọn `date_nanos` chỉ vì “chính xác hơn”. Nó có giới hạ
 }
 ~~~
 
-Mặc định phổ biến của `date` chấp nhận `strict_date_optional_time||epoch_millis`. Nếu hệ thống dùng format riêng, khai báo rõ và gửi đúng format. Không trộn chuỗi ngày tùy ý, epoch giây và epoch millisecond mà không có quy ước.
+The common default for `date` accepts `strict_date_optional_time||epoch_millis`. If a system uses a custom format, declare it explicitly and send matching values. Do not mix arbitrary date strings, epoch seconds, and epoch milliseconds without a strict convention.
 
-**Lưu ý quan trọng:** số JSON gửi vào field `date` thường được hiểu là **epoch milliseconds**, không phải năm dương lịch. Nếu muốn truy vấn năm 2026, gửi chuỗi `"2026"` theo format phù hợp thay vì số `2026` rồi kỳ vọng đó là năm.
+**Important note:** a JSON number sent into a `date` field is typically interpreted as **epoch milliseconds**, not a calendar year. If you want to query the year 2026, send the string `"2026"` per a compatible format rather than the number `2026` expecting it to mean the year.
 
-## 5. Date math: truy vấn thời gian tương đối
+## 5. Date Math: Querying Relative Time
 
-Date math cho phép biểu diễn mốc thời gian dựa trên `now` hoặc một ngày neo cố định.
+Date math lets you express timestamps relative to `now` or a fixed anchor date.
 
-### 5.1. Cú pháp
+### 5.1. Syntax
 
-Có hai dạng chính:
+There are two main forms:
 
 ~~~text
 now-7d/d
 2026-11-01||+1M/M
 ~~~
 
-- `now`: thời điểm hiện tại do Elasticsearch sử dụng, theo UTC.
-- Ngày neo cố định phải kết thúc bằng `||` trước khi nối phép toán.
-- `+`: cộng thời gian.
-- `-`: trừ thời gian.
-- `/`: làm tròn xuống đơn vị thời gian.
+- `now`: the current instant used by Elasticsearch, in UTC.
+- A fixed anchor date must end with `||` before appending operations.
+- `+`: add time.
+- `-`: subtract time.
+- `/`: round down to the time unit.
 
-Ví dụ:
+Examples:
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 |---|---|
-| `now` | Thời điểm hiện tại |
-| `now-24h` | Lùi 24 giờ từ hiện tại |
-| `now-7d` | Lùi 7 đơn vị ngày từ hiện tại |
-| `now/d` | Làm tròn xuống đầu ngày hiện tại |
-| `now-1d/d` | Lùi một ngày rồi làm tròn xuống đầu ngày của mốc đó |
-| `now/M` | Đầu tháng hiện tại |
-| `now-1M/M` | Đầu tháng trước |
-| `now+1d/d` | Đầu ngày tiếp theo sau khi cộng một ngày rồi làm tròn |
-| `2026-11-01||+1M/M` | Lấy ngày neo 01/11/2026, cộng một tháng, rồi làm tròn đầu tháng |
+| `now` | Current instant |
+| `now-24h` | 24 hours back from now |
+| `now-7d` | 7 days back from now |
+| `now/d` | Round down to the start of the current day |
+| `now-1d/d` | Subtract one day, then round down to the start of that day |
+| `now/M` | Start of the current month |
+| `now-1M/M` | Start of the previous month |
+| `now+1d/d` | Start of the next day after adding one day and rounding |
+| `2026-11-01||+1M/M` | Take anchor date 2026-11-01, add one month, then round to month start |
 
-### 5.2. Đơn vị thời gian phân biệt chữ hoa/thường
+### 5.2. Time Units Are Case-Sensitive
 
-| Ký hiệu | Đơn vị |
+| Symbol | Unit |
 |---|---|
-| `y` | Năm |
-| `M` | Tháng |
-| `w` | Tuần |
-| `d` | Ngày |
-| `h` hoặc `H` | Giờ |
-| `m` | Phút |
-| `s` | Giây |
+| `y` | Year |
+| `M` | Month |
+| `w` | Week |
+| `d` | Day |
+| `h` or `H` | Hour |
+| `m` | Minute |
+| `s` | Second |
 
-**Đặc biệt:** `M` viết hoa là tháng, `m` viết thường là phút. Nhầm hai ký hiệu này có thể làm truy vấn lệch rất xa so với dự định.
+**Specifically:** uppercase `M` is month, while lowercase `m` is minute. Confusing these two symbols can skew queries vastly from what was intended.
 
-### 5.3. Thứ tự phép toán
+### 5.3. Order of Operations
 
-Date math được xử lý theo thứ tự biểu thức từ trái sang phải:
+Date math is evaluated from left to right:
 
 ~~~text
 now-1d/d
-  1. Lấy now
-  2. Trừ một ngày
-  3. Làm tròn xuống đầu ngày
+  1. Take now
+  2. Subtract one day
+  3. Round down to start of day
 ~~~
 
-Nó không giống việc làm tròn ngày hiện tại rồi mới trừ một ngày trong mọi thời điểm. Nếu muốn biểu diễn rõ ngày lịch, hãy dùng `now-1d/d` và xác định timezone phù hợp.
+It is not equivalent to rounding the current day first and then subtracting one day at every instant or boundary (especially around DST). To cleanly express a calendar day, use `now-1d/d` and specify the appropriate timezone.
 
-### 5.4. Rolling duration khác calendar window
+### 5.4. Rolling Duration Differs from Calendar Window
 
-Hai nhu cầu sau khác nhau:
+These two needs are different:
 
-**24 giờ gần nhất:**
+**Last 24 hours:**
 
 ~~~json
 {
@@ -349,9 +349,9 @@ Hai nhu cầu sau khác nhau:
 }
 ~~~
 
-Đây là khoảng trượt từ thời điểm hiện tại lùi 24 giờ.
+This is a sliding window 24 hours back from the current instant.
 
-**Từ đầu ngày hôm qua tới đầu ngày hôm nay:**
+**From the start of yesterday to the start of today:**
 
 ~~~json
 {
@@ -364,25 +364,25 @@ Hai nhu cầu sau khác nhau:
 }
 ~~~
 
-Đây là khoảng ngày lịch, với ranh giới làm tròn theo timezone của truy vấn. Nếu không khai báo `time_zone`, phép làm tròn mặc định theo UTC. Với ứng dụng hiển thị ngày theo địa phương, cần chỉ rõ timezone.
+This is a calendar-day interval, with boundaries rounded according to the query's timezone. If `time_zone` is omitted, rounding defaults to UTC. For applications displaying dates in local time, specify the timezone explicitly.
 
-## 6. Múi giờ trong range query
+## 6. Timezones in Range Queries
 
-### 6.1. UTC và giờ địa phương
+### 6.1. UTC and Local Time
 
-Elasticsearch chuẩn hóa date-time về UTC. Ví dụ:
+Elasticsearch normalizes date-time values to UTC. For example:
 
 ~~~text
-2026-11-29 00:00:00 tại Việt Nam (UTC+07:00)
+2026-11-29 00:00:00 in Vietnam (UTC+07:00)
 =
 2026-11-28 17:00:00 UTC
 ~~~
 
-Nếu ứng dụng gửi `2026-11-29T00:00:00` không có timezone, cần biết Elasticsearch sẽ diễn giải giá trị query theo timezone nào. Mặc định là UTC; điều này có thể tạo lệch 7 giờ so với ngày địa phương.
+If an application sends `2026-11-29T00:00:00` without a timezone, you must know which timezone Elasticsearch will use to interpret the query value. The default is UTC; this can create a 7-hour offset relative to the local day.
 
-Có hai cách biểu diễn rõ:
+There are two clear ways to express it:
 
-**Cách 1 — gửi offset ngay trong timestamp:**
+**Approach 1 — include the offset directly in the timestamp:**
 
 ~~~json
 {
@@ -395,7 +395,7 @@ Có hai cách biểu diễn rõ:
 }
 ~~~
 
-**Cách 2 — gửi thời gian địa phương không kèm offset và khai báo `time_zone`:**
+**Approach 2 — send local time without an offset and declare `time_zone`:**
 
 ~~~json
 {
@@ -409,22 +409,22 @@ Có hai cách biểu diễn rõ:
 }
 ~~~
 
-Hai cách cùng xác định một ngày địa phương trong ví dụ. Chọn một quy ước thống nhất ở tầng API; tránh vừa gắn offset vào từng giá trị vừa chuyển đổi lần nữa ở ứng dụng.
+Both approaches identify the same local day in the example. Pick one consistent convention at the API layer; avoid both attaching an offset to every value and converting again in the application.
 
-### 6.2. `time_zone` chấp nhận gì?
+### 6.2. What Does `time_zone` Accept?
 
-Có thể dùng:
+You can use:
 
-- Offset UTC, ví dụ `+07:00`, `-05:00`.
-- Tên múi giờ IANA, ví dụ `Asia/Ho_Chi_Minh`, `America/Los_Angeles`.
+- UTC offsets, such as `+07:00`, `-05:00`.
+- IANA timezone names, such as `Asia/Ho_Chi_Minh`, `America/Los_Angeles`.
 
-Nếu múi giờ có quy tắc daylight saving time (DST), ưu tiên **IANA zone ID** để dùng đúng offset tại ngày đang truy vấn. Offset cố định như `-05:00` không tự đổi thành `-04:00` vào mùa hè. Với Việt Nam hiện dùng UTC+07:00 ổn định, có thể dùng `Asia/Ho_Chi_Minh` hoặc `+07:00`.
+If a timezone observes daylight saving time (DST), prefer an **IANA zone ID** so the right offset is applied for the queried date. A fixed offset like `-05:00` does not automatically switch to `-04:00` in summer. For Vietnam, which consistently uses UTC+07:00, either `Asia/Ho_Chi_Minh` or `+07:00` can be used.
 
-### 6.3. `time_zone` có thay đổi `now` không?
+### 6.3. Does `time_zone` Change `now`?
 
-Không. Giá trị `now` luôn là thời điểm hiện tại theo **system time UTC**. `time_zone` không làm đồng hồ hiện tại chạy theo một timezone khác.
+No. The value `now` is always the current instant according to **UTC system time**. `time_zone` does not make the current clock run in a different timezone.
 
-Tuy nhiên, `time_zone` **có ảnh hưởng đến việc chuyển đổi date values và làm tròn date math**. Vì vậy:
+However, `time_zone` **does affect converting date values and rounding date math**. Therefore:
 
 ~~~json
 {
@@ -438,11 +438,11 @@ Tuy nhiên, `time_zone` **có ảnh hưởng đến việc chuyển đổi date 
 }
 ~~~
 
-Truy vấn này lấy các document trong **ngày lịch hiện tại tại Asia/Ho_Chi_Minh**: từ nửa đêm địa phương hôm nay tới nửa đêm địa phương ngày tiếp theo. Giá trị biên được chuyển về UTC để so sánh với date field đã lưu.
+This query retrieves documents in the **current calendar day in Asia/Ho_Chi_Minh**: from local midnight today to local midnight the next day. Boundary values are converted to UTC to compare against the stored date field.
 
-Không diễn giải nó thành “từ đầu ngày UTC tới đầu ngày UTC hôm sau”. Nếu bỏ `time_zone`, ranh giới ngày sẽ được làm tròn theo UTC.
+Do not interpret this as “from start of UTC day to start of next UTC day”. If `time_zone` is omitted, day boundaries will be rounded in UTC.
 
-### 6.4. Ngày hôm qua theo giờ địa phương
+### 6.4. Yesterday in Local Time
 
 ~~~json
 {
@@ -458,24 +458,24 @@ Không diễn giải nó thành “từ đầu ngày UTC tới đầu ngày UTC 
 }
 ~~~
 
-Khi chạy vào một ngày bất kỳ, khoảng thời gian là từ **00:00 hôm qua tới trước 00:00 hôm nay theo giờ Việt Nam**. Đây là mẫu thường dùng cho báo cáo doanh thu ngày, số đơn hàng hôm qua hoặc hoạt động người dùng theo ngày địa phương.
+When run on any day, the interval spans from **00:00 yesterday to before 00:00 today in Vietnam time**. This is a common pattern for daily revenue reports, yesterday's order count, or daily user activity in local time.
 
-Nếu cần một báo cáo lịch sử có thể tái chạy đúng cùng kết quả, hãy truyền ngày bắt đầu/kết thúc cố định từ ứng dụng thay vì phụ thuộc `now`.
+If you need a historical report that can be re-run with identical results, pass fixed start/end dates from the application rather than relying on `now`.
 
-## 7. Quy tắc rounding của gt/gte/lt/lte với date math
+## 7. Rounding Rules for `gt`/`gte`/`lt`/`lte` with Date Math
 
-Đây là điểm dễ gây nhầm khi range query sử dụng date-only hoặc biểu thức có làm tròn.
+This is an easy source of confusion when range queries use date-only values or expressions with rounding.
 
-Elasticsearch xử lý date rounding theo toán tử:
+Elasticsearch handles date rounding according to the operator:
 
-| Toán tử | Hành vi khi giá trị có rounding |
+| Operator | Behavior when value uses rounding |
 |---|---|
-| `gt` | Làm tròn lên tới millisecond đầu tiên không thuộc khoảng đã làm tròn |
-| `gte` | Làm tròn xuống millisecond đầu tiên của khoảng |
-| `lt` | Làm tròn xuống millisecond cuối cùng trước mốc đã làm tròn |
-| `lte` | Làm tròn lên millisecond cuối cùng trong khoảng |
+| `gt` | Rounds up to the first millisecond outside the rounded interval |
+| `gte` | Rounds down to the first millisecond of the interval |
+| `lt` | Rounds down to the last millisecond before the rounded point |
+| `lte` | Rounds up to the last millisecond within the interval |
 
-Ví dụ dùng mốc tháng:
+Example using a month boundary:
 
 ~~~json
 {
@@ -488,11 +488,11 @@ Ví dụ dùng mốc tháng:
 }
 ~~~
 
-- `gte` làm tròn ngày neo tháng 11 xuống **đầu tháng 11**.
-- `lt` làm tròn ngày neo tháng 12 xuống **đầu tháng 12**, rồi lấy millisecond cuối cùng trước mốc đó.
-- Kết quả bao gồm toàn bộ tháng 11 và loại trừ tháng 12.
+- `gte` rounds the November anchor date down to the **start of November**.
+- `lt` rounds the December anchor date down to the **start of December**, then takes the last millisecond before that point.
+- The result includes all of November and excludes December.
 
-Với cùng ngày neo tháng 11:
+With the same November anchor date:
 
 ~~~text
 gt: 2026-11-15||/M
@@ -508,13 +508,13 @@ lte: 2026-11-15||/M
   -> 2026-11-30T23:59:59.999
 ~~~
 
-Hành vi này khác trực giác nếu bạn chỉ đọc toán tử lớn hơn/nhỏ hơn mà bỏ qua **date rounding**. Đối với truy vấn ngày/tháng, cách dễ kiểm soát thường là dùng `gte` ở đầu khoảng và `lt` ở đầu khoảng kế tiếp.
+This behavior feels counterintuitive if you only read greater-than/less-than operators while ignoring **date rounding**. For day/month queries, the easiest approach to reason about is usually `gte` at the start of the interval and `lt` at the start of the next interval.
 
-## 8. Format ngày và các thành phần bị thiếu
+## 8. Date Formats and Missing Components
 
-### 8.1. Format mapping và format query
+### 8.1. Mapping Format and Query Format
 
-Field `date` có thể khai báo format:
+A `date` field can declare formats:
 
 ~~~json
 {
@@ -533,9 +533,9 @@ Field `date` có thể khai báo format:
 }
 ~~~
 
-Range query hỗ trợ tham số `format` để chỉ rõ format dùng phân tích giá trị ngày trong truy vấn. Nếu bỏ qua, Elasticsearch dùng format của mapping field.
+The range query supports a `format` parameter to explicitly specify the format used to parse date values in the query. If omitted, Elasticsearch uses the field mapping's format.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -549,15 +549,15 @@ Ví dụ:
 }
 ~~~
 
-Không gửi ISO timestamp vào field chỉ nhận format custom nếu format không có lựa chọn tương thích. Kiểm tra cả mapping lẫn dữ liệu đầu vào.
+Do not send ISO timestamps to a field that only accepts a custom format if the format lacks a compatible option. Check both the mapping and input data.
 
-### 8.2. Tránh ngày không đầy đủ
+### 8.2. Avoiding Incomplete Dates
 
-Elasticsearch có quy tắc điền giá trị mặc định cho thành phần ngày bị thiếu trong range query. Những giá trị bị thiếu có thể được điền theo các mặc định như tháng 01, ngày 01 và thời điểm cuối ngày tùy thành phần còn thiếu; kết quả đôi khi không giống cách người đọc hiểu chuỗi.
+Elasticsearch has default rules for filling in missing date components in range queries. Missing components can be filled with defaults such as month 01, day 01, and end-of-day times depending on which components are missing; the outcome sometimes differs from how a human reader interprets the string.
 
-Ví dụ một giá trị chỉ có năm-tháng như `2099-12` có thể được mở rộng với các thành phần mặc định theo quy tắc parser. Khi kết hợp `gt`, `gte`, `lt`, `lte`, kết quả còn chịu rounding tương ứng.
+For example, a year-month value like `2099-12` can be expanded with default components per parser rules. When combined with `gt`, `gte`, `lt`, `lte`, the result also undergoes corresponding rounding.
 
-**Thực hành tốt:** truyền timestamp đầy đủ hoặc biểu thức date math rõ ràng. Nếu muốn truy vấn toàn tháng, dùng hai đầu tháng:
+**Best practice:** pass complete timestamps or explicit date math expressions. If you want to query an entire month, use the starts of the two months:
 
 ~~~json
 {
@@ -570,24 +570,24 @@ Ví dụ một giá trị chỉ có năm-tháng như `2099-12` có thể đượ
 }
 ~~~
 
-### 8.3. Epoch seconds và epoch milliseconds
+### 8.3. Epoch Seconds and Epoch Milliseconds
 
-Một timestamp Unix thường gặp ở ứng dụng có thể ở đơn vị **seconds**, còn Elasticsearch date mặc định diễn giải numeric value là **milliseconds**. Ví dụ:
+A common Unix timestamp in applications may be in **seconds**, whereas Elasticsearch `date` by default interprets numeric values as **milliseconds**. For example:
 
 ~~~text
 Unix seconds:      1795910400
 Unix milliseconds: 1795910400000
 ~~~
 
-Hai số chênh nhau 1.000 lần. Nếu gửi epoch seconds vào field `date` mà không chuyển đổi, ngày có thể rơi vào năm 1970 thay vì năm mong muốn.
+The two numbers differ by a factor of 1,000. If you send epoch seconds into a `date` field without converting, the date can land in 1970 instead of the intended year.
 
-Đặt tên biến có đơn vị rõ như `createdAtEpochMillis`; convert ở một nơi và test bằng ngày đã biết. Không đoán đơn vị từ độ dài số nếu hệ thống có nhiều nguồn dữ liệu.
+Name variables clearly with units such as `createdAtEpochMillis`; convert in one place and test with known dates. Do not guess units from digit length if the system has multiple data sources.
 
-## 9. Lab: range số, date math và timezone
+## 9. Lab: Numeric Ranges, Date Math, and Timezones
 
-Lab sử dụng một index riêng với dữ liệu giả. Các ngày cố định giúp kiểm tra kết quả lặp lại; date math `now` được thử riêng để kiểm tra cửa sổ động. Cần endpoint HTTPS và API key có quyền tạo index, ghi, tìm kiếm và đọc mapping/settings.
+This lab uses a dedicated index with synthetic data. Fixed dates enable repeatable result checks; `now` date math is tested separately to check dynamic windows. You need an HTTPS endpoint and an API key with permissions to create indices, write, search, and read mappings/settings.
 
-### 9.1. Chuẩn bị
+### 9.1. Setup
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -595,9 +595,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_range_time_005"
 ~~~
 
-Không ghi API key thật vào source code, Git hoặc log. Nếu index trùng tên đã tồn tại, xác minh quyền sở hữu và chọn tên lab khác; không xóa index không rõ nguồn gốc.
+Do not put real API keys in source code, Git, or logs. If an index with the same name already exists, verify ownership and choose a different lab name; do not delete indices of unknown origin.
 
-### 9.2. Tạo mapping
+### 9.2. Create Mapping
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -622,7 +622,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-### 9.3. Ghi dữ liệu cố định
+### 9.3. Write Fixed Data
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -686,11 +686,11 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Nếu bốn thao tác ghi thành công, `_count` dự kiến là 4. Các document có thời gian lưu với offset `+07:00`; Elasticsearch chuyển chúng về UTC để lưu và so sánh.
+If all four write operations succeed, `_count` is expected to be 4. The documents store times with the `+07:00` offset; Elasticsearch converts them to UTC for storage and comparison.
 
-### 9.4. Range trên giá
+### 9.4. Range on Price
 
-Tìm giá từ 500.000 đến dưới 1.500.000:
+Find prices from 500,000 to below 1,500,000:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -711,9 +711,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng **p-101 và p-102**. p-103 thấp hơn ngưỡng; p-104 cao hơn hoặc bằng 1.500.000? Giá p-104 là 1.990.000 nên bị loại.
+Expect **p-101 and p-102**. p-103 is below the threshold; is p-104 greater than or equal to 1,500,000? p-104's price is 1,990,000, so it is excluded.
 
-Thử đúng ranh giới:
+Test exact boundaries:
 
 ~~~json
 {
@@ -728,11 +728,11 @@ Thử đúng ranh giới:
 }
 ~~~
 
-Kỳ vọng p-101 và p-102 vì cả hai giá trị đều nằm đúng hai đầu khoảng bao gồm.
+Expect p-101 and p-102 because both values sit right on the inclusive endpoints of the interval.
 
-### 9.5. Range trên thời gian: ngày 28/11 theo UTC+7
+### 9.5. Range on Time: November 28 in UTC+7
 
-Dùng thời điểm địa phương đầy đủ trong query:
+Use complete local instants in the query:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -753,11 +753,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng **p-102 và p-103**. p-102 ở 23:50 ngày 28/11, p-103 ở đúng 00:00 ngày 28/11; p-101 ở đầu ngày 29/11 nên không nằm trong khoảng. p-104 cũng thuộc ngày 29/11.
+Expect **p-102 and p-103**. p-102 is at 23:50 on Nov 28, p-103 is at exactly 00:00 on Nov 28; p-101 is at the start of Nov 29 so it is outside the interval. p-104 also belongs to Nov 29.
 
-### 9.6. Cùng truy vấn bằng time_zone
+### 9.6. Same Query Using `time_zone`
 
-Thay timestamp có offset bằng giờ địa phương không offset và chỉ định timezone:
+Replace timestamps with offsets by local times without offsets and specify `time_zone`:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -779,11 +779,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kết quả phải giống bước 9.5: **p-102 và p-103**. Nếu không, kiểm tra timestamp gửi vào, timezone, field mapping và liệu client có chuyển đổi giá trị trước khi gửi hay không.
+The result must match step 9.5: **p-102 and p-103**. If not, check the ingested timestamps, timezone, field mapping, and whether the client converted values before sending.
 
-### 9.7. Thử date math theo ngày địa phương
+### 9.7. Try Date Math for Local Day
 
-Ngày hiện tại theo timezone Việt Nam:
+Current day in Vietnam timezone:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -804,13 +804,13 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kết quả thay đổi theo ngày chạy. Không hardcode số hit của truy vấn `now` vào golden test. Hãy xác minh khoảng thời gian đã được tính đúng theo timezone và kiểm tra các document nằm sát hai ranh giới.
+Results change depending on the day it is executed. Do not hardcode hit counts of `now` queries into golden tests. Verify the interval was calculated accurately according to the timezone and inspect documents sitting near both boundaries.
 
-Vì khoảng này bao trùm **toàn bộ ngày lịch**, nó cũng có thể lấy các document mang timestamp tương lai đã được lên lịch trong ngày. Nếu nghiệp vụ chỉ muốn dữ liệu từ đầu ngày đến đúng thời điểm chạy truy vấn, thay cận trên bằng `lte: "now"`; không dùng `lt: "now+1d/d"` cho mục tiêu đó.
+Because this interval covers the **entire calendar day**, it can also include documents carrying future timestamps scheduled later in the day. If business rules only want data from the start of the day up to the exact moment the query runs, replace the upper bound with `lte: "now"`; do not use `lt: "now+1d/d"` for that goal.
 
-### 9.8. So sánh rolling 24 giờ với ngày lịch
+### 9.8. Comparing Rolling 24 Hours with Calendar Day
 
-Rolling 24 giờ:
+Rolling 24 hours:
 
 ~~~json
 {
@@ -825,7 +825,7 @@ Rolling 24 giờ:
 }
 ~~~
 
-Ngày lịch hôm qua tại Việt Nam:
+Yesterday's calendar day in Vietnam:
 
 ~~~json
 {
@@ -841,11 +841,11 @@ Ngày lịch hôm qua tại Việt Nam:
 }
 ~~~
 
-Hai truy vấn có thể trả số lượng document khác nhau. Một cái bắt đầu đúng 24 giờ trước thời điểm chạy; cái kia bắt đầu lúc nửa đêm địa phương của ngày hôm qua.
+The two queries can return different document counts. One starts exactly 24 hours before execution time; the other starts at local midnight yesterday.
 
-### 9.9. Range trên date_nanos
+### 9.9. Range on `date_nanos`
 
-Field `event_time` trong lab có độ chính xác nanosecond. Có thể tìm khoảng hẹp:
+The `event_time` field in the lab has nanosecond precision. You can search a narrow interval:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -865,9 +865,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng p-101 nằm trong khoảng một microsecond này. Không dùng cùng giả định precision millisecond cho `date_nanos`; đồng thời kiểm tra định dạng output và độ chính xác được client JSON/Java giữ nguyên.
+Expect p-101 to fall inside this one-microsecond interval. Do not apply millisecond precision assumptions to `date_nanos`; also verify output formatting and precision preserved by JSON/Java clients.
 
-### 9.10. Kiểm tra mapping và dọn index
+### 9.10. Check Mapping and Clean Up Index
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -879,7 +879,7 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Chỉ xóa khi chắc chắn đây là index lab do bạn tạo và không còn dữ liệu cần giữ:
+Only delete when you are sure this is the lab index you created and no data needs to be kept:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -887,11 +887,11 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Lệnh `DELETE /{index}` xóa toàn bộ index. Không chạy trên index nghiệp vụ.
+`DELETE /{index}` deletes the entire index. Do not run on business indices.
 
-## 10. Kết hợp range với bool, sort và aggregation
+## 10. Combining Range with `bool`, `sort`, and Aggregations
 
-### 10.1. Filter giá và thời gian cùng lúc
+### 10.1. Filtering Price and Time Together
 
 ~~~json
 {
@@ -925,9 +925,9 @@ Lệnh `DELETE /{index}` xóa toàn bộ index. Không chạy trên index nghi�
 }
 ~~~
 
-Mẫu này lọc đơn đã thanh toán, trong khoảng giá và trong tháng 11 UTC. Nếu báo cáo cần tháng 11 theo giờ địa phương, thay hai timestamp bằng mốc địa phương có offset hoặc khai báo `time_zone`.
+This pattern filters paid orders within a price range and within November UTC. If a report requires November in local time, replace both timestamps with local points including offsets or declare `time_zone`.
 
-### 10.2. Range filter kết hợp full-text
+### 10.2. Range Filter Combined with Full-Text
 
 ~~~json
 {
@@ -956,11 +956,11 @@ Mẫu này lọc đơn đã thanh toán, trong khoảng giá và trong tháng 11
 }
 ~~~
 
-Phần `match` tham gia relevance; điều kiện range và term trong `filter` chỉ giới hạn tập document. Đây là cách phổ biến cho search sản phẩm có bộ lọc giá.
+The `match` part participates in relevance; the range and term conditions in `filter` only narrow the document set. This is a standard approach for product search with price filters.
 
-### 10.3. Date histogram với timezone
+### 10.3. Date Histogram with Timezone
 
-Khi tổng hợp số đơn theo ngày địa phương, date histogram cũng cần timezone:
+When aggregating order counts by local day, `date_histogram` also needs a timezone:
 
 ~~~json
 {
@@ -977,28 +977,28 @@ Khi tổng hợp số đơn theo ngày địa phương, date histogram cũng c�
 }
 ~~~
 
-`calendar_interval: day` chia theo ngày lịch; `time_zone` xác định ranh giới bucket. Nếu dùng `fixed_interval: 24h`, đó là khoảng thời lượng cố định, có thể khác ngày lịch ở vùng có DST. Khi báo cáo theo lịch kinh doanh, thường chọn calendar interval và timezone nghiệp vụ.
+`calendar_interval: day` buckets by calendar day; `time_zone` determines bucket boundaries. If `fixed_interval: 24h` is used instead, that is a fixed duration interval, which can differ from a calendar day in regions with DST. When reporting by business calendar, typically choose `calendar_interval` and the business timezone.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Truy vấn ngày hôm nay lệch 7 giờ | Gửi giờ địa phương nhưng Elasticsearch hiểu UTC | Dùng offset ISO hoặc `time_zone` |
-| Dữ liệu ở đúng 00:00 bị bỏ sót | Dùng `gt` thay vì `gte` ở đầu khoảng | Dùng khoảng nửa mở `gte` + `lt` |
-| Dữ liệu cuối ngày bị thiếu | Tự đặt `lte 23:59:59.999` trong field nanosecond | Dùng `lt` đầu ngày tiếp theo |
-| Truy vấn tháng sai | Dùng `M` và `m` nhầm nhau hoặc hiểu rounding sai | Kiểm tra ký hiệu và quy tắc gt/gte/lt/lte |
-| Date query ra năm 1970 | Gửi epoch seconds thay vì milliseconds | Chuẩn hóa đơn vị timestamp |
-| Query ngày chỉ có năm-tháng trả kết quả lạ | Thành phần ngày/giờ bị parser điền mặc định | Gửi timestamp đầy đủ hoặc date math rõ ràng |
-| Giá 1.000.000 không khớp | Field mapping là keyword/text | Đổi schema bằng index mới/reindex sang kiểu số |
-| So sánh float sai ở biên | Dùng float cho tiền hoặc ngưỡng chính xác | Dùng long đơn vị nhỏ hoặc scaled_float |
-| Truy vấn `now/d` sai ngày địa phương | Thiếu `time_zone`, rounding theo UTC | Đặt timezone của nghiệp vụ |
-| Kết quả `now` thay đổi giữa hai lần test | `now` được tính tại thời điểm request | Dùng ngày neo cố định trong regression |
-| Sort theo ngày không ổn định khi nhiều giá trị trùng | Thiếu tie-breaker | Thêm field unique vào sort |
-| Query date_nanos mất phần nhỏ giây | Client/format chỉ giữ millisecond | Kiểm tra precision serializer và mapping |
+| Today's query is off by 7 hours | Sent local time but Elasticsearch assumed UTC | Use ISO offset or `time_zone` |
+| Data at exact 00:00 is missed | Used `gt` instead of `gte` at interval start | Use half-open interval `gte` + `lt` |
+| End-of-day data is missing | Manually set `lte 23:59:59.999` on a nanosecond field | Use `lt` start of next day |
+| Month query is wrong | Confused `M` and `m` or misunderstood rounding | Verify symbols and `gt`/`gte`/`lt`/`lte` rules |
+| Date query lands in 1970 | Sent epoch seconds instead of milliseconds | Standardize timestamp units |
+| Year-month-only date query returns strange results | Missing date/time components filled with parser defaults | Send complete timestamps or explicit date math |
+| Price 1,000,000 does not match | Field mapping is keyword/text | Change schema via new index/reindex to numeric type |
+| Float boundary comparison fails | Used float for money or exact thresholds | Use long minor units or `scaled_float` |
+| `now/d` query hits wrong local day | Missing `time_zone`, rounded in UTC | Set business timezone |
+| `now` results vary between two test runs | `now` is evaluated at request time | Use fixed anchor dates in regression tests |
+| Date sort unstable on ties | Missing tie-breaker | Add a unique field to `sort` |
+| `date_nanos` query loses sub-second fraction | Client/format preserves only milliseconds | Check serializer precision and mapping |
 
-### 11.1. Sort và phân trang theo thời gian
+### 11.1. Sorting and Pagination by Time
 
-Khi nhiều document có cùng `created_at`, chỉ sort theo ngày có thể làm thứ tự giữa chúng không ổn định. Thêm một field unique làm tie-breaker:
+When multiple documents share the same `created_at`, sorting solely by date can make their relative order non-deterministic. Add a unique field as a tie-breaker:
 
 ~~~json
 {
@@ -1009,38 +1009,38 @@ Khi nhiều document có cùng `created_at`, chỉ sort theo ngày có thể là
 }
 ~~~
 
-Với deep pagination, cân nhắc `search_after` cùng sort ổn định thay vì tăng `from` quá lớn. Nếu dùng `date_nanos`, giữ nguyên độ chính xác của sort value khi chuyển tiếp giá trị `search_after`.
+For deep pagination, consider `search_after` with a deterministic sort instead of increasing `from` too far. If using `date_nanos`, preserve the full precision of the sort value when forwarding `search_after` values.
 
-## 12. Tối ưu và vận hành
+## 12. Optimization and Operations
 
-### 12.1. Đưa range vào filter context
+### 12.1. Put Ranges in Filter Context
 
-Range dùng để lọc giá, ngày, số lượng thường đặt trong `bool.filter`. Nó không cần đóng góp relevance score; cách này thể hiện đúng ý nghĩa truy vấn và có thể tận dụng cơ chế cache phù hợp.
+Ranges used to filter price, date, or quantity usually belong in `bool.filter`. They do not need to contribute relevance scores; this expresses the query's intent accurately and can leverage appropriate caching mechanisms.
 
-Không mặc định mọi range query sẽ luôn được cache. Cache phụ thuộc query, segment, cardinality, cấu hình và trạng thái hệ thống.
+Do not assume every range query is always cached. Caching depends on the query, segments, cardinality, configuration, and system state.
 
-### 12.2. `now` và query cache
+### 12.2. `now` and the Query Cache
 
-Range sử dụng `now` thay đổi theo từng lần chạy, nên thường không có cùng tính chất cache như khoảng thời gian cố định. Với báo cáo theo ngày đã chốt, hãy tính ranh giới ngày ở ứng dụng và gửi timestamp cố định; điều này giúp truy vấn lặp lại ổn định hơn và dễ kiểm thử.
+Ranges using `now` change on every execution, so they typically do not share the same caching characteristics as fixed time intervals. For finalized daily reports, compute day boundaries in the application and send fixed timestamps; this makes repeated queries more stable and easier to test.
 
-Không làm tròn ngày chỉ để cache nếu nghiệp vụ thực sự yêu cầu rolling 24 giờ. Tính đúng dữ liệu quan trọng hơn việc ép query vào cache.
+Do not round days solely for caching if business logic genuinely requires a rolling 24-hour window. Data correctness matters more than forcing a query into the cache.
 
-### 12.3. Tránh range query trên text/keyword
+### 12.3. Avoid Range Queries on `text`/`keyword`
 
-Range trên `text` hoặc `keyword` là so sánh theo thứ tự term/từ vựng và có thể bị xem là expensive query. Nếu muốn lọc giá hoặc thời gian, hãy dùng field numeric/date đúng mapping. Đừng lưu `"price": "1000000"` kiểu keyword rồi mong range có nghĩa số học.
+Ranges on `text` or `keyword` compare by term/lexicographical order and can be treated as expensive queries. If you want to filter prices or dates, use properly mapped numeric/date fields. Do not store `"price": "1000000"` as `keyword` and expect range to have numeric meaning.
 
-### 12.4. Index sort và dữ liệu theo thời gian
+### 12.4. Index Sort and Time-Series Data
 
-Với workload đọc theo ngày, cân nhắc cách tổ chức index/data stream, rollover và lifecycle phù hợp. Index sort có thể giúp một số pattern truy vấn nhưng làm tăng chi phí indexing và phải được thiết kế từ lúc tạo index. Không thay số shard hoặc index sort chỉ dựa trên một truy vấn range đơn lẻ; benchmark trên dữ liệu thực.
+For date-based read workloads, consider appropriate index/data stream organization, rollover, and lifecycle management. Index sorting can help certain query patterns, though it increases indexing cost and must be designed at index creation time. Do not change shard counts or index sorting based on a single isolated range query; benchmark on real data.
 
-### 12.5. Range query không phải range field
+### 12.5. A Range Query Is Not a Range Field
 
-Phân biệt:
+Distinguish:
 
-- **Range query:** lọc giá trị scalar của field `long`, `date`, v.v. nằm trong khoảng.
-- **Range field type:** field lưu chính một khoảng, ví dụ `integer_range`, `date_range`, `ip_range`.
+- **Range query:** filters scalar values of fields like `long`, `date`, etc., falling within a range.
+- **Range field type:** a field that itself stores an interval, such as `integer_range`, `date_range`, `ip_range`.
 
-Ví dụ mapping `date_range`:
+Example `date_range` mapping:
 
 ~~~json
 {
@@ -1054,7 +1054,7 @@ Ví dụ mapping `date_range`:
 }
 ~~~
 
-Document có thể lưu:
+A document can store:
 
 ~~~json
 {
@@ -1065,25 +1065,25 @@ Document có thể lưu:
 }
 ~~~
 
-Range query trên field range có thể dùng `relation`:
+Range queries on range fields can use `relation`:
 
-- `INTERSECTS`: khoảng document giao với khoảng truy vấn (mặc định).
-- `CONTAINS`: khoảng document chứa toàn bộ khoảng truy vấn.
-- `WITHIN`: khoảng document nằm hoàn toàn trong khoảng truy vấn.
+- `INTERSECTS`: document range intersects query range (default).
+- `CONTAINS`: document range contains the entire query range.
+- `WITHIN`: document range lies completely within the query range.
 
-`relation` dành cho **range field types**, không phải field `date` scalar thông thường. Range field cũng có những giới hạn aggregation riêng; chỉ dùng khi nghiệp vụ thật sự lưu một khoảng như thời hạn booking, hiệu lực hợp đồng hoặc dải IP.
+`relation` is for **range field types**, not ordinary scalar `date` fields. Range fields also have specific aggregation limitations; use them only when the domain truly stores an interval such as booking durations, contract validity periods, or IP ranges.
 
-## 13. Java và Spring Data Elasticsearch
+## 13. Java and Spring Data Elasticsearch
 
-Trong Java, cần thống nhất ba điều:
+In Java, align three things:
 
-1. Field `date` trong Elasticsearch có mapping rõ ràng.
-2. Giá trị thời gian trong ứng dụng có timezone/instant rõ ràng.
-3. Query range dùng cùng quy tắc ranh giới mà API công bố.
+1. The `date` field in Elasticsearch has an explicit mapping.
+2. Time values in the application have an explicit timezone/instant.
+3. Range queries use the exact boundary rules published by the API.
 
-Ưu tiên biểu diễn thời điểm tuyệt đối bằng `Instant`; biểu diễn thời gian địa phương theo nghiệp vụ bằng `ZonedDateTime` hoặc `OffsetDateTime` rồi chuyển đổi có chủ đích. Tránh dùng `LocalDateTime` một mình cho thời điểm cần xác định instant vì nó không chứa offset/timezone.
+Prefer representing absolute instants with `Instant`; represent business local time with `ZonedDateTime` or `OffsetDateTime` and convert intentionally. Avoid using `LocalDateTime` alone for moments needing an exact instant because it carries no offset/timezone.
 
-Ví dụ chuyển một ngày địa phương thành hai instant:
+Example converting a local business date into two instants:
 
 ~~~java
 import java.time.Instant;
@@ -1097,9 +1097,9 @@ Instant start = businessDate.atStartOfDay(zone).toInstant();
 Instant end = businessDate.plusDays(1).atStartOfDay(zone).toInstant();
 ~~~
 
-Sau đó gửi `start` và `end` vào range query với `gte` và `lt`. Cách này giúp xử lý đúng ngày lịch theo timezone, kể cả khi timezone có quy tắc DST. Không cộng cứng 86.400 giây để tìm ngày tiếp theo ở mọi timezone có DST.
+Then pass `start` and `end` into the range query with `gte` and `lt`. This properly handles calendar days in the timezone, even when the timezone observes DST rules. Do not hardcode adding 86,400 seconds to find the next day in timezones with DST.
 
-Ví dụ Query DSL mà Java client/Spring Data cần tạo tương đương:
+Example Query DSL that the Java client/Spring Data should produce equivalently:
 
 ~~~json
 {
@@ -1112,66 +1112,66 @@ Ví dụ Query DSL mà Java client/Spring Data cần tạo tương đương:
 }
 ~~~
 
-Đây là khoảng ngày 28/11/2026 theo giờ Việt Nam. Trong Spring Data Elasticsearch, API builder cụ thể thay đổi theo phiên bản thư viện; hãy kiểm tra request JSON thực tế được gửi và mapping của index. Không giả định annotation Java tự xử lý đúng timezone nghiệp vụ nếu query builder đang truyền chuỗi không offset.
+This is the interval for November 28, 2026 in Vietnam time. In Spring Data Elasticsearch, specific builder APIs vary by library version; inspect the actual query JSON sent and the index mapping. Do not assume Java annotations automatically handle business timezones if a query builder passes offset-less strings.
 
-### 13.1. Các bài test Java nên có
+### 13.1. Java Tests You Should Have
 
-- Giá đúng biên dưới được bao gồm khi dùng `gte`.
-- Giá đúng biên trên bị loại khi dùng `lt`.
-- Một timestamp đúng nửa đêm địa phương nằm trong ngày mới, không nằm trong ngày trước.
-- Ngày địa phương chuyển thành UTC đúng offset.
-- Ngày có DST được tính từ `ZoneId`, không cộng cứng 24 giờ.
-- Epoch seconds không bị gửi nhầm thành epoch milliseconds.
-- `date_nanos` không bị mất độ chính xác trong serialization.
-- Hai document cùng timestamp có tie-breaker sort ổn định.
+- Exact lower-bound price is included when using `gte`.
+- Exact upper-bound price is excluded when using `lt`.
+- A timestamp at exact local midnight belongs to the new day, not the previous day.
+- Local dates convert to UTC with the correct offset.
+- DST days are computed via `ZoneId`, not by hardcoding 24 hours.
+- Epoch seconds are not mistakenly sent as epoch milliseconds.
+- `date_nanos` does not lose precision during serialization.
+- Two documents with identical timestamps have a deterministic sort tie-breaker.
 
-## 14. Câu hỏi tự kiểm tra và bài tập
+## 14. Self-Check Questions and Exercises
 
-1. Khác nhau giữa `gt`, `gte`, `lt`, `lte` là gì? Vì sao khoảng `[start,end)` thuận tiện cho phân trang thời gian?
-2. Một sản phẩm có giá đúng 2.000.000. Query `gte:500000, lt:2000000` có lấy document đó không?
-3. Vì sao không nên dùng `float` để lưu giá tiền cần so sánh chính xác?
-4. Giá trị numeric gửi vào field `date` được hiểu là epoch seconds hay epoch milliseconds?
-5. Biểu thức `now-1d/d` được thực hiện theo thứ tự nào?
-6. Phân biệt `now-24h` và `now-1d/d`. Khi nào dùng từng biểu thức?
-7. Vì sao `M` là tháng nhưng `m` là phút?
-8. `time_zone: "Asia/Ho_Chi_Minh"` ảnh hưởng điều gì tới `now/d`? Nó có thay đổi instant của `now` không?
-9. Một ngày địa phương bắt đầu lúc 00:00 UTC+7 tương ứng thời điểm UTC nào?
-10. Vì sao nên dùng IANA timezone thay vì offset cố định cho một vùng có DST?
-11. Giải thích rounding của `gt` và `gte` khi query có `/M`.
-12. Vì sao timestamp cuối ngày dùng `lte 23:59:59.999` có thể bỏ sót dữ liệu `date_nanos`?
-13. Khi nào dùng `date_range` field thay cho scalar `date` và range query?
-14. Thiết kế một Query DSL lọc đơn hàng trạng thái paid, tạo trong tháng trước theo giờ Việt Nam và có amount từ 1.000.000 đến dưới 5.000.000.
-15. Viết test Java chuyển `LocalDate` thành hai instant `start` và `end` theo `Asia/Ho_Chi_Minh`; giải thích vì sao dùng `gte` + `lt`.
+1. What is the difference between `gt`, `gte`, `lt`, and `lte`? Why is `[start,end)` convenient for time pagination?
+2. A product has price exactly 2,000,000. Does `gte:500000, lt:2000000` match that document?
+3. Why should `float` not be used to store monetary prices requiring exact comparisons?
+4. Is a numeric value sent to a `date` field interpreted as epoch seconds or epoch milliseconds?
+5. In what order is the expression `now-1d/d` evaluated?
+6. Distinguish `now-24h` and `now-1d/d`. When is each used?
+7. Why is `M` month while `m` is minute?
+8. What does `time_zone: "Asia/Ho_Chi_Minh"` affect in `now/d`? Does it change the instant of `now`?
+9. A local day starting at 00:00 UTC+7 corresponds to what UTC instant?
+10. Why should an IANA timezone be used instead of a fixed offset for a region with DST?
+11. Explain the rounding behavior of `gt` and `gte` when a query includes `/M`.
+12. Why can an end-of-day timestamp using `lte 23:59:59.999` miss `date_nanos` data?
+13. When should a `date_range` field be used instead of a scalar `date` and range query?
+14. Design a Query DSL filtering orders with status `paid`, created last month in Vietnam time, and with amount from 1,000,000 to under 5,000,000.
+15. Write a Java test converting `LocalDate` into two instants `start` and `end` in `Asia/Ho_Chi_Minh`; explain why `gte` + `lt` is used.
 
-## 15. Checklist trước khi đưa range query vào production
+## 15. Production Checklist for Range Queries
 
-- [ ] Field được map đúng kiểu numeric/date/date_nanos; không dùng text/keyword cho dữ liệu cần so sánh số học.
-- [ ] Đơn vị giá và timestamp được ghi rõ trong hợp đồng dữ liệu.
-- [ ] Tiền dùng số nguyên theo đơn vị nhỏ hoặc scaled_float với quy ước cố định.
-- [ ] Dùng `gte`/`lt` cho khoảng nửa mở nếu phù hợp nghiệp vụ.
-- [ ] Đã phân biệt rolling duration với ngày lịch.
-- [ ] Date math dùng đúng đơn vị, chú ý `M` và `m`.
-- [ ] `time_zone` là offset hoặc IANA ID đúng với nghiệp vụ.
-- [ ] Hiểu rằng `now` luôn là instant hiện tại UTC; timezone ảnh hưởng chuyển đổi và rounding.
-- [ ] Timestamp gửi vào có offset rõ hoặc query có `time_zone`.
-- [ ] Không dùng ngày thiếu thành phần nếu chưa kiểm soát quy tắc mặc định.
-- [ ] Không nhầm epoch seconds với epoch milliseconds.
-- [ ] Đã kiểm tra biên dưới, biên trên, nửa đêm, cuối tháng và DST nếu có.
-- [ ] `date_nanos` chỉ dùng khi cần và client giữ được độ chính xác.
-- [ ] Range filter được đặt trong `bool.filter` nếu không dùng để tính relevance.
-- [ ] Sort có tie-breaker khi cần phân trang ổn định.
-- [ ] Regression tests dùng ngày neo cố định; không hardcode số hit cho `now`.
-- [ ] Đã kiểm tra mapping/query JSON thực tế trên đúng phiên bản Elasticsearch và Spring Data.
+- [ ] Fields are mapped to the proper numeric/date/`date_nanos` types; never use text/keyword for numerically compared data.
+- [ ] Price and timestamp units are explicitly documented in the data contract.
+- [ ] Monetary values use integers in minor units or `scaled_float` with a fixed convention.
+- [ ] Use `gte`/`lt` for half-open intervals where appropriate for business logic.
+- [ ] Rolling durations are distinguished from calendar days.
+- [ ] Date math uses the correct units, paying attention to `M` vs. `m`.
+- [ ] `time_zone` is an offset or IANA ID matching business requirements.
+- [ ] Understood that `now` is always the current UTC instant; timezone affects conversions and rounding.
+- [ ] Ingested timestamps include explicit offsets or queries specify `time_zone`.
+- [ ] Incomplete date strings are avoided unless default parser rules are controlled.
+- [ ] Epoch seconds are never confused with epoch milliseconds.
+- [ ] Lower bounds, upper bounds, midnight, month-end, and DST (if applicable) have been tested.
+- [ ] `date_nanos` is used only when needed and clients preserve its precision.
+- [ ] Range filters are placed inside `bool.filter` when not used for relevance scoring.
+- [ ] Sorts include a tie-breaker when deterministic pagination is needed.
+- [ ] Regression tests use fixed anchor dates; hit counts for `now` are never hardcoded.
+- [ ] Actual mappings and query JSON have been verified on the exact Elasticsearch and Spring Data versions.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Elasticsearch — Range query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-range-query): toán tử, date math, format, timezone và rounding.
-- [Elasticsearch — Date field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/date): format ngày, epoch milliseconds và lưu trữ UTC.
-- [Elasticsearch — Date nanos field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/date_nanos): độ chính xác nanosecond và phạm vi.
-- [Elasticsearch — Numeric field types](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/number): các kiểu số và scaled_float.
-- [Elasticsearch — Date math](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/common-options): anchor, phép cộng/trừ và đơn vị thời gian.
-- [Elasticsearch — Date range aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-daterange-aggregation): date math, timezone và khoảng bucket nửa mở.
-- [Elasticsearch — Date histogram aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-datehistogram-aggregation): calendar interval, fixed interval và timezone.
-- [Elasticsearch — Range field types](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/range): integer_range, date_range và relation.
+- [Elasticsearch — Range query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-range-query): operators, date math, format, timezone, and rounding.
+- [Elasticsearch — Date field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/date): date formats, epoch milliseconds, and UTC storage.
+- [Elasticsearch — Date nanos field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/date_nanos): nanosecond precision and range.
+- [Elasticsearch — Numeric field types](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/number): numeric types and `scaled_float`.
+- [Elasticsearch — Date math](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/common-options): anchors, addition/subtraction, and time units.
+- [Elasticsearch — Date range aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-daterange-aggregation): date math, timezones, and half-open bucket intervals.
+- [Elasticsearch — Date histogram aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-datehistogram-aggregation): calendar interval, fixed interval, and timezones.
+- [Elasticsearch — Range field types](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/range): `integer_range`, `date_range`, and `relation`.
 
-**Ghi nhớ:** range query đúng không chỉ là đặt `gte` và `lte`. Phải chọn mapping đúng, xác định rõ biên bao gồm/loại trừ, phân biệt khoảng trượt với ngày lịch, và xử lý timezone nhất quán. Với truy vấn theo ngày, mẫu `gte` đầu khoảng + `lt` đầu khoảng kế tiếp thường dễ kiểm chứng và tránh lỗi ở ranh giới hơn việc tự tạo timestamp cuối ngày.
+**Key Takeaways:** Writing correct range queries is not just putting down `gte` and `lte`. You must choose the right mapping, explicitly define inclusive/exclusive bounds, distinguish sliding intervals from calendar days, and handle timezones consistently. For day-based queries, the `gte` start-of-interval + `lt` start-of-next-interval pattern is usually easier to verify and avoids boundary bugs compared to constructing end-of-day timestamps manually.

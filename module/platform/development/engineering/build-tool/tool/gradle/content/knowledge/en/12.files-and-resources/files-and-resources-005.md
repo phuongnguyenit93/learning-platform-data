@@ -1,45 +1,45 @@
-# Dùng CopySpec để tái sử dụng quy tắc bố trí tệp trong Gradle
+# Using CopySpec to Reuse File Layout Rules in Gradle
 
-## 1. Vấn đề thực tế: nhiều task cần cùng một bố cục tệp
+## 1. Practical Problem: Multiple Tasks Need the Same File Layout
 
-Giả sử một dự án Gradle cần làm hai việc:
+Suppose a Gradle project needs to do two things:
 
-- Chép các tài liệu Markdown sang thư mục staging để xem trước.
-- Đóng gói chính những tài liệu ấy thành file ZIP để phát hành.
+- Copy Markdown documentation to a staging directory for previewing.
+- Package those exact same documents into a ZIP archive for release.
 
-Nếu hai task khai báo lại nhiều lần danh sách nguồn, bộ lọc, tên file và vị trí bên trong gói, rất dễ xảy ra lệch nhau: task chép file A nhưng archive bỏ sót A, hoặc một bên còn chứa file tạm. **`CopySpec`** giải quyết bài toán này bằng cách đóng gói **quy tắc chọn, xử lý và bố trí file** thành một cấu hình có thể gắn vào nhiều tác vụ copy/archive.
+If both tasks repeat the list of sources, filters, filenames, and internal paths separately, they easily drift out of sync: one task copies file A while the archive omits A, or one still includes temporary files. **`CopySpec`** solves this problem by encapsulating **file selection, processing, and layout rules** into a configuration that can be attached to multiple copy/archive tasks.
 
-Hiểu đúng vai trò:
+Understand each role clearly:
 
-- **`CopySpec`** là *bản đặc tả*: file đến từ đâu, lọc theo mẫu nào, đổi tên hoặc đổi vị trí tương đối ra sao.
-- **`Copy` / `Sync` / `Zip` / `Tar`** là những *task* có thể sử dụng các đặc tả ấy để tạo output khi được thực thi.
-- Hàm **`copySpec { ... }`** tạo đối tượng đặc tả, **không tự chép file** hoặc tạo ZIP.
-- Hàm **`with(sharedSpec)`** gắn một đặc tả đã có vào một task/spec khác, giúp dùng lại cùng quy tắc mà không sao chép logic.
+- **`CopySpec`** is a *specification*: where files come from, which patterns filter them, and how they are renamed or positioned relatively.
+- **`Copy` / `Sync` / `Zip` / `Tar`** are *tasks* that can use those specifications to produce outputs when executed.
+- **`copySpec { ... }`** creates a specification object; it **does not copy files** or create a ZIP by itself.
+- **`with(sharedSpec)`** attaches an existing specification to another task/spec, letting you reuse the same rules without duplicating logic.
 
-**Mục tiêu học:** viết được một `CopySpec` dùng chung, đọc được cấu trúc cha–con của `from`/`into`, tái sử dụng cho `Copy` và `Zip`, phân biệt trường hợp nên dùng `CopySpec` với trường hợp chỉ cần một `Action<CopySpec>`, và tránh lỗi đường dẫn hoặc file trùng đích.
+**Learning goals:** write a shared `CopySpec`, read parent–child `from`/`into` structures, reuse a spec across `Copy` and `Zip`, distinguish when to use `CopySpec` versus `Action<CopySpec>`, and avoid path or duplicate-destination errors.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-| Thành phần | Ví dụ | Chức năng |
+| Component | Example | Function |
 | --- | --- | --- |
-| `CopySpec` | `copySpec { from("docs") { ... } }` | Tập quy tắc lấy, lọc, đổi tên, đổi vị trí file |
-| `from(...)` | `from("docs/common")` | Định nghĩa file/directory nguồn; có thể thêm child specification |
-| `into(...)` | `into(layout.buildDirectory.dir("stage"))` | Chỉ định thư mục output cấp gốc khi cấu hình task `Copy` |
-| `into("manual")` trong child spec | `from("docs") { into("manual") }` | Đưa file nguồn vào thư mục con `manual`, tương đối với đích gốc |
-| `include(...)` / `exclude(...)` | `include("**/*.md")` | Chọn/bỏ file theo pattern |
-| `rename(...)` | `rename("(.+)-draft(.+)", "$1$2")` | Đổi tên file trong lúc copy |
-| `with(spec)` | `with(docsLayout)` | Nhúng một spec đã tạo vào spec/task hiện tại |
-| `Copy` | `tasks.register<Copy>("stageDocs")` | Sao chép nội dung ra thư mục |
-| `Sync` | `tasks.register<Sync>("syncDocs")` | Sao chép rồi loại các file đích không thuộc tập kết quả |
-| `Zip` | `tasks.register<Zip>("bundleDocs")` | Tạo ZIP với các entry có cấu trúc đã chọn |
+| `CopySpec` | `copySpec { from("docs") { ... } }` | Set of rules for sourcing, filtering, renaming, and laying out files |
+| `from(...)` | `from("docs/common")` | Defines source files/directories; may open a child specification |
+| `into(...)` | `into(layout.buildDirectory.dir("stage"))` | Specifies the root output directory when configuring a `Copy` task |
+| `into("manual")` in a child spec | `from("docs") { into("manual") }` | Places source files under a `manual` subdirectory relative to the root destination |
+| `include(...)` / `exclude(...)` | `include("**/*.md")` | Selects/excludes files by pattern |
+| `rename(...)` | `rename("(.+)-draft(.+)", "$1$2")` | Renames files during copying |
+| `with(spec)` | `with(docsLayout)` | Embeds an existing spec into the current spec/task |
+| `Copy` | `tasks.register<Copy>("stageDocs")` | Copies contents to a directory |
+| `Sync` | `tasks.register<Sync>("syncDocs")` | Copies and removes destination files not in the resulting set |
+| `Zip` | `tasks.register<Zip>("bundleDocs")` | Creates a ZIP with entries following the selected layout |
 
-Một điểm quan trọng: cấu hình `CopySpec` **không phải danh sách file đã được sao chép**. Nó mô tả quy tắc cho task thực thi sau; nếu nguồn chưa có file ở thời điểm thực thi, task có thể không có gì để xử lý.
+An important point: configuring a `CopySpec` is **not a snapshot of copied files**. It describes rules for a task to execute later; if sources have no matching files at execution time, the task may have nothing to process.
 
-Đường dẫn trong `from` thường được giải quyết dựa trên ngữ cảnh project cung cấp cấu hình. Khi chuyển cấu hình sang project/subproject khác, đừng mặc định chuỗi `"docs"` luôn trỏ về cùng một thư mục. Với file được task khác sinh ra, nên dùng output provider từ task tạo file để Gradle theo dõi dependency.
+Paths in `from` are typically resolved against the context of the project providing the configuration. When moving a configuration to another project/subproject, do not assume `"docs"` always points to the same directory. For files generated by another task, pass the output provider from the producing task so Gradle tracks dependencies.
 
-## 3. Ví dụ hoàn chỉnh: một CopySpec dùng chung cho Copy và Zip
+## 3. Complete Example: One Shared `CopySpec` for `Copy` and `Zip`
 
-Bắt đầu bằng dự án có **Gradle Wrapper**, với thư mục nguồn sau:
+Start with a project that has the **Gradle Wrapper** and the following source directory:
 
 ~~~text
 gradle-copy-spec-demo/
@@ -57,7 +57,7 @@ gradle-copy-spec-demo/
         └── cache.tmp
 ~~~
 
-Tạo các file với nội dung bất kỳ, ví dụ `intro.md` ghi `# Introduction` và `setup.md` ghi `# Setup`. Mục tiêu là chỉ lấy file Markdown và bố trí chung như sau:
+Create the files with any simple content—for example, `intro.md` with `# Introduction` and `setup.md` with `# Setup`. The goal is to pick only Markdown files and lay them out as follows:
 
 ~~~text
 manual/
@@ -67,9 +67,9 @@ manual/
     └── setup.md
 ~~~
 
-### 3.1. Cấu hình Kotlin DSL chạy được
+### 3.1. Runnable Kotlin DSL Configuration
 
-**File `build.gradle.kts`:**
+**`build.gradle.kts`:**
 
 ~~~kotlin
 import org.gradle.api.file.CopySpec
@@ -109,13 +109,13 @@ tasks.register<Zip>("bundleDocs") {
 }
 ~~~
 
-Cả `Copy` lẫn `Zip` nhận đúng cùng một đối tượng `docsLayout`. Chỉ **đích ngoài cùng** khác nhau:
+Both `Copy` and `Zip` receive the exact same `docsLayout` object. Only the **outermost destination** differs:
 
-- `stageDocs` dùng `into(layout.buildDirectory.dir("staged-docs"))`, nghĩa là chép ra thư mục trên filesystem.
-- `bundleDocs` dùng `destinationDirectory` và `archiveFileName`, nghĩa là tạo một ZIP trong thư mục `build/archives` (theo build directory mặc định). Bố cục bên trong ZIP được quyết định bởi child `into` của `docsLayout`.
-- `duplicatesStrategy = DuplicatesStrategy.FAIL` cho build báo lỗi rõ nếu hai file cố chiếm cùng đường dẫn đích, thay vì âm thầm chọn một file hoặc tạo entry trùng.
+- `stageDocs` uses `into(layout.buildDirectory.dir("staged-docs"))`, meaning copy to a filesystem directory.
+- `bundleDocs` uses `destinationDirectory` and `archiveFileName`, meaning create a ZIP in `build/archives` (under the default build directory). The internal layout inside the ZIP is determined by `docsLayout`'s child `into` rules.
+- `duplicatesStrategy = DuplicatesStrategy.FAIL` causes the build to fail explicitly if two files try to occupy the same destination path, rather than silently picking one or creating duplicate entries.
 
-### 3.2. Chạy và kiểm tra kết quả
+### 3.2. Running and Checking Results
 
 Linux/macOS:
 
@@ -129,7 +129,7 @@ Windows PowerShell:
 .\gradlew.bat stageDocs bundleDocs
 ~~~
 
-Nếu nguồn đúng như sơ đồ, vị trí output dự kiến (khi build directory chưa tùy chỉnh):
+With the sources matching the diagram, expected output locations (with the default build directory):
 
 ~~~text
 build/
@@ -143,20 +143,20 @@ build/
     └── docs.zip
 ~~~
 
-Bên trong `docs.zip` có các entry:
+Inside `docs.zip`, the entries are:
 
 ~~~text
 manual/common/intro.md
 manual/local/setup.md
 ~~~
 
-`notes.txt` bị loại vì không khớp `include("**/*.md")` của từng nguồn; `cache.tmp` vừa không khớp include vừa thuộc mẫu exclude ở spec cha. Những sơ đồ trên là **cấu trúc tệp/kết quả trong archive**, không phải stdout cố định của Gradle. Console có thể in trạng thái task như `UP-TO-DATE` tùy lần chạy.
+`notes.txt` is omitted because it does not match each source's `include("**/*.md")`; `cache.tmp` neither matches the include nor survives the parent spec's exclude pattern. These diagrams show **file/archive entry layouts**, not fixed Gradle stdout. The console may print task statuses such as `UP-TO-DATE` depending on the run.
 
-Bạn có thể mở ZIP bằng công cụ nén của hệ điều hành, hoặc dùng lệnh `unzip -l build/archives/docs.zip` nếu máy có `unzip`. Kết quả liệt kê thường có thêm ngày, kích thước và header riêng.
+You can open the ZIP using your OS archive tool, or run `unzip -l build/archives/docs.zip` if `unzip` is installed. Its listing usually includes extra dates, sizes, and headers.
 
-### 3.3. Vì sao một CopySpec lại dùng được ở hai task?
+### 3.3. Why Does One `CopySpec` Work in Both Tasks?
 
-`CopySpec` **độc lập với task**, đồng thời có cấu trúc phân cấp. Bản `docsLayout` mô tả nguồn, quy tắc chọn và đường dẫn tương đối `manual/...`. Lúc thực thi, mỗi task kết hợp spec được gắn qua `with` với đích riêng của nó:
+`CopySpec` is **independent of any specific task**, while supporting a hierarchical structure. `docsLayout` describes the sources, selection rules, and relative paths `manual/...`. At execution time, each task combines the attached spec (via `with`) with its own destination:
 
 ~~~text
                  docsLayout (CopySpec)
@@ -173,15 +173,15 @@ Bạn có thể mở ZIP bằng công cụ nén của hệ điều hành, hoặc
     build/staged-docs/   build/archives/docs.zip
 ~~~
 
-Khi muốn thêm `docs/common/faq.md` vào cả thư mục staging và ZIP, chỉ cần đặt file vào nguồn phù hợp. Nếu muốn thay đổi một mẫu lọc, chỉnh một nơi trong `docsLayout`; cả hai task dùng chung quy tắc ấy.
+To add `docs/common/faq.md` to both the staging directory and the ZIP, simply add the file to the appropriate source. To change a filter pattern, edit one place in `docsLayout`; both tasks share that rule.
 
-**Không gán cùng một root destination filesystem cho hai task một cách tùy tiện.** Bố cục file chung là hợp lý, nhưng output thực tế của task nên có ownership riêng; hai task cùng ghi một thư mục có thể gây lỗi incremental, cache và race condition.
+**Do not arbitrarily assign the same filesystem root destination to two tasks.** Sharing a file layout is clean, but actual task outputs should have separate ownership; two tasks writing to the same directory can break incremental checks, caching, and cause race conditions.
 
-## 4. Cấu trúc cha–con của CopySpec: hiểu đường dẫn tương đối
+## 4. Parent–Child Structure of `CopySpec`: Understanding Relative Paths
 
-Mỗi `CopySpec` có thể có **child specs**. Các lời gọi `from(source) { ... }` và `into("subpath") { ... }` có thể tạo nhánh con với các quy tắc riêng. Quy tắc của spec cha thường được **kế thừa** xuống nhánh con: destination tương đối, includes/excludes, copy actions, name mappings và filters. Child spec bổ sung hoặc thu hẹp cách xử lý theo nhánh.
+Every `CopySpec` can contain **child specs**. Calls to `from(source) { ... }` and `into("subpath") { ... }` create child branches with their own rules. Parent spec rules are typically **inherited** by child branches: relative destination, includes/excludes, copy actions, name mappings, and filters. Child specs add or narrow handling for their branch.
 
-Ví dụ trong `build.gradle.kts`:
+Example in `build.gradle.kts`:
 
 ~~~kotlin
 import org.gradle.api.tasks.Copy
@@ -207,7 +207,7 @@ tasks.register<Copy>("prepareSite") {
 }
 ~~~
 
-Với cây nguồn:
+With source tree:
 
 ~~~text
 website/
@@ -217,7 +217,7 @@ website/
 └── images/logo.png
 ~~~
 
-Output dự kiến:
+Expected output:
 
 ~~~text
 build/site/
@@ -226,17 +226,17 @@ build/site/
 └── assets/logo.png
 ~~~
 
-Cách đọc từng phần:
+Reading each part:
 
-- `into(layout.buildDirectory.dir("site"))` ở **task gốc** thiết lập destination trên filesystem.
-- `from("website/pages") { include("**/*.html") }` chỉ mang HTML từ nguồn pages vào root destination.
-- `from("website/scripts") { into("js") }` đưa JS vào thư mục con `js` tính từ root destination.
-- `into("assets") { from("website/images") ... }` tạo nhánh spec cho thư mục con `assets` rồi thêm nguồn images.
-- `exclude("**/*.tmp")` ở cấp cha áp dụng cho các nhánh con; file tạm không lọt vào output.
+- `into(layout.buildDirectory.dir("site"))` on the **root task** sets the filesystem destination.
+- `from("website/pages") { include("**/*.html") }` copies HTML from pages into the root destination.
+- `from("website/scripts") { into("js") }` places JS under the `js` subdirectory relative to the root destination.
+- `into("assets") { from("website/images") ... }` opens a child spec for the `assets` subdirectory and adds the images source.
+- `exclude("**/*.tmp")` at the parent level cascades down to child branches; temporary files do not reach the output.
 
-**Quy tắc quan trọng:** với copy ra filesystem, thường có **một đích root** dạng `into(layout.buildDirectory.dir(...))` cho toàn task. Các `into("relative/path")` trong child spec điều chỉnh **đường dẫn tương đối** bên dưới root đó, không nhằm ghi ra một thư mục độc lập bên ngoài.
+**Important rule:** when copying to a filesystem, there is typically **one root destination** of the form `into(layout.buildDirectory.dir(...))` for the whole task. Nested `into("relative/path")` calls in child specs adjust **relative paths** underneath that root—they are not meant to write to an unrelated directory outside it.
 
-### 4.1. Phân biệt hai dạng into
+### 4.1. Distinguishing the Two Forms of `into`
 
 ~~~kotlin
 tasks.register<Copy>("a") {
@@ -245,7 +245,7 @@ tasks.register<Copy>("a") {
 }
 ~~~
 
-`into` ở task gốc là **destination của cả thao tác**.
+`into` on the root task is the **destination of the entire operation**.
 
 ~~~kotlin
 tasks.register<Copy>("b") {
@@ -256,13 +256,13 @@ tasks.register<Copy>("b") {
 }
 ~~~
 
-`into("manual")` là **đường dẫn con** cho nguồn `src/docs`, nên file `src/docs/readme.md` (nếu có) ra `build/docs-out/manual/readme.md`.
+`into("manual")` is a **child relative path** for the `src/docs` source, so `src/docs/readme.md` (if present) becomes `build/docs-out/manual/readme.md`.
 
-Thư mục nguồn `src/docs` không tự xuất hiện như một cấp thư mục mới ở output: khi `from` nhận directory, Gradle thường chép **nội dung bên trong** thư mục ấy. Muốn giữ tên `docs` làm thư mục con phải khai báo child `into("docs")` tương ứng.
+The source directory `src/docs` does not automatically appear as a new folder level in the output: when `from` takes a directory, Gradle copies **the contents inside** that directory. To keep `docs` as a subdirectory, declare a corresponding child `into("docs")`.
 
-### 4.2. Phạm vi include/exclude và bộ lọc
+### 4.2. Scope of `include`/`exclude` and Filters
 
-Đặt `include` ở root spec sẽ ảnh hưởng mọi nhánh; đặt trong `from(...) { ... }` thì chỉ áp dụng cho nhánh tương ứng, có xét các quy tắc kế thừa. Vì vậy:
+Placing `include` on the root spec affects every branch; placing it inside `from(...) { ... }` applies only to that branch, taking inheritance rules into account. Thus:
 
 ~~~kotlin
 tasks.register<Copy>("onlyDocs") {
@@ -272,7 +272,7 @@ tasks.register<Copy>("onlyDocs") {
 }
 ~~~
 
-chỉ lấy Markdown từ nguồn. Nhưng khi hai loại file cần hai quy tắc khác nhau, tách child specs:
+selects only Markdown from the source. However, when two file types need different rules, split into child specs:
 
 ~~~kotlin
 tasks.register<Copy>("mixedDocs") {
@@ -290,20 +290,20 @@ tasks.register<Copy>("mixedDocs") {
 }
 ~~~
 
-Không đưa `include("**/*.md")` lên root trong ví dụ thứ hai: nó có thể khiến nhánh ảnh PNG cũng bị lọc, làm output sai. **Vị trí đặt rule quyết định phạm vi tác động**.
+Do not move `include("**/*.md")` up to the root in the second example: it would also filter the PNG images branch and break the output. **Where you place a rule determines its scope of impact**.
 
-## 5. Tái sử dụng quy tắc theo hai kiểu: shared CopySpec và shared Action
+## 5. Two Ways to Reuse Rules: Shared `CopySpec` vs. Shared `Action`
 
-Không phải lúc nào cũng nên chia sẻ **nguồn file**. Có hai nhu cầu khác nhau:
+You should not always share **file sources**. There are two distinct needs:
 
-| Nhu cầu | Cách làm | Đặc điểm |
+| Need | Approach | Characteristics |
 | --- | --- | --- |
-| Nhiều task dùng **cùng nguồn và cùng layout** | `val common = copySpec { from(...) { ... } }` rồi `with(common)` | Tái sử dụng cả source lẫn cách xử lý |
-| Nhiều task dùng **nguồn khác nhau**, chỉ trùng rules | `val rules = Action<CopySpec> { ... }` rồi `from("nguon", rules)` | Mỗi task giữ nguồn riêng, chỉ tái sử dụng pattern/rename/filter |
+| Multiple tasks use **the same sources and layout** | `val common = copySpec { from(...) { ... } }` then `with(common)` | Reuses both sources and processing rules |
+| Multiple tasks use **different sources**, sharing only rules | `val rules = Action<CopySpec> { ... }` then `from("source", rules)` | Each task keeps its own source, reusing only patterns/rename/filters |
 
-### 5.1. CopySpec dùng chung khi nguồn giống nhau
+### 5.1. Shared `CopySpec` When Sources Are the Same
 
-Đây là cách đã dùng ở mục 3. Một ví dụ tối giản:
+This is the approach used in section 3. Minimal example:
 
 ~~~kotlin
 import org.gradle.api.file.CopySpec
@@ -322,11 +322,11 @@ tasks.register<Copy>("copyHandbook") {
 }
 ~~~
 
-Spec đứng ngoài task định nghĩa **đồng thời** thư mục nguồn `handbook` và cách đặt vào `manual`. Trong thực tế, một spec độc lập thường nên có ít nhất một `from`; nếu chỉ có các pattern, action có thể là mô hình chia sẻ phù hợp hơn.
+The standalone spec defines **both** the `handbook` source directory and placement into `manual`. In practice, a standalone spec should usually declare at least one `from`; if you only have patterns, an action may be a better fit.
 
-### 5.2. Action<CopySpec> dùng chung khi nguồn khác nhau
+### 5.2. Shared `Action<CopySpec>` When Sources Differ
 
-**File `build.gradle.kts` độc lập:**
+**Standalone `build.gradle.kts`:**
 
 ~~~kotlin
 import org.gradle.api.Action
@@ -351,20 +351,20 @@ tasks.register<Zip>("zipExamples") {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `copyHandbook` lấy nguồn `handbook`, còn `zipExamples` lấy nguồn `examples`.
-- Cả hai đều chỉ chọn Markdown và loại thư mục `draft` theo rule được chia sẻ.
-- `Action<CopySpec>` là một hàm cấu hình được tái sử dụng, không phải task, không chứa danh sách nguồn cố định.
-- Lời gọi `from("handbook", markdownRules)` áp dụng action vào **child spec** của riêng source `handbook`, giúp tránh làm thay đổi các nguồn không liên quan của task.
+- `copyHandbook` uses source `handbook`, while `zipExamples` uses source `examples`.
+- Both select only Markdown files and omit `draft` folders using the shared rule.
+- `Action<CopySpec>` is a reusable configuration function, not a task, and holds no fixed source list.
+- Calling `from("handbook", markdownRules)` applies the action to the **child spec** dedicated to `handbook`, avoiding side effects on unrelated sources of the task.
 
-Nếu tách rules-only thành một `copySpec` nhưng không khai báo `from`, bạn sẽ có một spec không sở hữu source. Thay vì gắn spec trống về nguồn vào các task rồi cố hiểu hành vi, dùng `Action<CopySpec>` như trên khi chỉ muốn chia sẻ logic cấu hình.
+If you put rules-only into a `copySpec` without declaring `from`, you end up with a spec that owns no sources. Instead of attaching a source-less spec to tasks and guessing its behavior, use `Action<CopySpec>` as shown above when sharing configuration logic alone.
 
-## 6. Ví dụ Groovy DSL tương đương
+## 6. Groovy DSL Equivalent Example
 
-Nếu dự án dùng `build.gradle` thay vì `build.gradle.kts`, có thể áp dụng cùng ý tưởng.
+If a project uses `build.gradle` instead of `build.gradle.kts`, the same pattern applies.
 
-**File `build.gradle`:**
+**`build.gradle`:**
 
 ~~~groovy
 def docsLayout = copySpec {
@@ -390,9 +390,9 @@ tasks.register('bundleDocs', Zip) {
 }
 ~~~
 
-**Lưu ý:** đây là ví dụ độc lập theo **Groovy DSL**, không trộn chung với file Kotlin DSL của mục 3. Groovy thường cho phép bỏ dấu ngoặc khi gọi hàm và dùng nháy đơn; Kotlin DSL yêu cầu cú pháp Kotlin với generic type và dấu ngoặc tương ứng.
+**Note:** this is a standalone **Groovy DSL** example—do not mix it with the Kotlin DSL file from section 3. Groovy often allows omitting parentheses on method calls and uses single quotes; Kotlin DSL requires Kotlin syntax with generic type parameters and parentheses.
 
-Để tái sử dụng chỉ quy tắc mà không cố định source trong Groovy, dùng closure cấu hình truyền vào `from`:
+To reuse only rules without fixing sources in Groovy, pass a configuration closure to `from`:
 
 ~~~groovy
 def markdownRules = {
@@ -406,15 +406,15 @@ tasks.register('copyHandbook', Copy) {
 }
 ~~~
 
-Cơ chế chia sẻ rules của hai DSL tương tự nhau, nhưng Groovy dùng closure còn Kotlin dùng `Action<CopySpec>`/lambda có kiểu. Khi copy ví dụ từ tài liệu Gradle, chọn đúng tab Groovy/Kotlin tương ứng với đuôi file build script đang sử dụng.
+Rule sharing works similarly in both DSLs, except Groovy uses closures while Kotlin uses typed `Action<CopySpec>`/lambdas. When copying snippets from Gradle docs, pick the Groovy/Kotlin tab matching your build script's file extension.
 
-## 7. Đổi tên, lọc nội dung, xung đột file và khả năng lặp lại
+## 7. Renaming, Content Filtering, Collisions, and Repeatability
 
-`CopySpec` không chỉ quản lý bố cục directory; nó còn hỗ trợ một số phép biến đổi.
+`CopySpec` does more than manage directory layouts; it also supports several transformations.
 
-### 7.1. Rename: thống nhất tên file trong mọi output
+### 7.1. Rename: Consistent Filenames Across All Outputs
 
-Ví dụ file nguồn có hậu tố `-staging` cần được bỏ khi copy:
+Suppose source files with a `-staging` suffix need that suffix stripped when copied:
 
 ~~~kotlin
 import org.gradle.api.file.CopySpec
@@ -426,41 +426,41 @@ val webSpec: CopySpec = copySpec {
 }
 ~~~
 
-Ví dụ `web/index-staging.html` có thể thành `index.html` trong output. Biểu thức `rename(pattern, replacement)` đổi **tên file** theo pattern; hãy kiểm tra tình huống mà hai tên khác nhau sau đổi lại trùng một tên đích.
+For example, `web/index-staging.html` becomes `index.html` in the output. `rename(pattern, replacement)` transforms the **filename** by pattern; watch out for cases where two distinct names become identical after renaming.
 
-Khi dùng regex replacement của Gradle, viết pattern theo cú pháp Kotlin DSL cho chuỗi, không lẫn biểu thức nội suy string của build script. Có thể dùng callback/transformer để áp dụng quy tắc phức tạp nếu cần.
+When using Gradle's regex replacement in Kotlin DSL, write the replacement string without colliding with Kotlin's string interpolation. You can also pass a callback/transformer for more complex rules when needed.
 
-### 7.2. include/exclude và pattern Ant-style
+### 7.2. `include`/`exclude` and Ant-Style Patterns
 
-Một số mẫu phổ biến:
+Common patterns:
 
-| Mẫu | Ý nghĩa thường gặp |
+| Pattern | Typical meaning |
 | --- | --- |
-| `**/*.md` | File Markdown ở các cấp thư mục |
-| `**/*.html` | File HTML |
-| `**/*.tmp` | File tạm có đuôi `.tmp` |
-| `**/draft/**` | Nội dung nằm dưới thư mục tên `draft` trong cấu trúc liên quan |
-| `assets/**` | Mọi nội dung trong `assets` tính từ gốc nguồn phù hợp |
+| `**/*.md` | Markdown files across directory levels |
+| `**/*.html` | HTML files |
+| `**/*.tmp` | Temporary files ending in `.tmp` |
+| `**/draft/**` | Contents under any directory named `draft` in the relevant tree |
+| `assets/**` | All contents inside `assets` relative to the matching source root |
 
-Các mẫu được áp dụng trên **đường dẫn tương đối trong source tree**, không phải tên đường dẫn tuyệt đối của máy. Nếu pattern không khớp như kỳ vọng, hãy kiểm tra root `from` và số cấp thư mục. Ví dụ `from("docs/manual")` đã bỏ tiền tố `docs/manual` khỏi đường dẫn tương đối khi so pattern.
+Patterns match against **relative paths inside the source tree**, not absolute filesystem paths on the machine. If a pattern does not match as expected, check the `from` root and directory depth. For instance, `from("docs/manual")` already strips the `docs/manual` prefix from relative paths during pattern matching.
 
-Gradle hỗ trợ các hình thức include/exclude linh hoạt hơn string pattern; chỉ dùng chúng khi thực sự cần logic phức tạp và hiểu ảnh hưởng tới tính dự đoán của build.
+Gradle supports richer `include`/`exclude` forms beyond string patterns; use them only when complex logic is genuinely needed and understand their impact on build predictability.
 
-### 7.3. Xử lý file trùng đích với DuplicatesStrategy
+### 7.3. Handling Destination Collisions with `DuplicatesStrategy`
 
-Hai source có thể chứa cùng `config.json`, hoặc một quy tắc rename có thể biến hai file khác nhau thành cùng `index.html`. Nếu không quyết định trước, kết quả có thể gây nhầm lẫn hoặc phụ thuộc kiểu output.
+Two sources might both contain `config.json`, or a `rename` rule might map two different files to `index.html`. Without an explicit decision, results can be confusing or vary by output type.
 
-Các chiến lược:
+Strategies:
 
-| Giá trị | Hành vi chính |
+| Value | Primary behavior |
 | --- | --- |
-| `DuplicatesStrategy.FAIL` | Báo lỗi khi nhiều file định ghi vào cùng đường dẫn đích |
-| `DuplicatesStrategy.EXCLUDE` | Giữ file đầu tiên, bỏ những file trùng sau |
-| `DuplicatesStrategy.INCLUDE` | Không ngăn file trùng; archive có thể chứa entry trùng, filesystem có thể bị ghi đè |
-| `DuplicatesStrategy.WARN` | Giống INCLUDE nhưng thêm cảnh báo |
-| `DuplicatesStrategy.INHERIT` | Child dùng chính sách được kế thừa từ spec cha |
+| `DuplicatesStrategy.FAIL` | Fails when multiple files attempt to write to the same destination path |
+| `DuplicatesStrategy.EXCLUDE` | Keeps the first file, ignores subsequent duplicates |
+| `DuplicatesStrategy.INCLUDE` | Allows duplicates; archives may end up with duplicate entries, filesystems may overwrite |
+| `DuplicatesStrategy.WARN` | Same as `INCLUDE` while logging a warning |
+| `DuplicatesStrategy.INHERIT` | Child uses the policy inherited from its parent spec |
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 import org.gradle.api.file.DuplicatesStrategy
@@ -474,26 +474,26 @@ tasks.register<Copy>("copySafe") {
 }
 ~~~
 
-`FAIL` phù hợp với bố cục phát hành cần phát hiện xung đột sớm. `EXCLUDE` hợp lý khi quy tắc “ưu tiên file đầu tiên” có chủ đích và thứ tự nguồn được quản lý rõ. Không dựa vào thứ tự copy ngẫu nhiên để giải quyết những file cùng tên quan trọng.
+`FAIL` is well suited for release layouts where conflicts must be caught early. `EXCLUDE` makes sense when "first file wins" is intentional and source order is tightly controlled. Never rely on accidental copy order to resolve important colliding filenames.
 
-### 7.4. Expand và filter: không áp dụng bừa cho binary
+### 7.4. `expand` and `filter`: Never Apply Blindly to Binaries
 
-`CopySpec` có thể lọc/biến đổi nội dung như template substitution hoặc text filters. Nhưng nếu bạn dùng `expand(...)` hoặc `filter(...)` trên mọi file gồm PNG, PDF hay JAR, nội dung binary có thể bị biến đổi sai. Hãy giới hạn phạm vi ở child spec chỉ bao gồm file text thích hợp.
+`CopySpec` supports content filtering/transformation such as template substitution or text filters. However, if you apply `expand(...)` or `filter(...)` across all files including PNG, PDF, or JAR files, binary contents can be corrupted. Restrict content filters to a child spec that selects only appropriate text files.
 
-Không truyền password/API key qua `expand` rồi đóng gói vào ZIP hoặc lưu vào Build Cache nếu output được phát hành/chia sẻ. Secret phải được cấp khi chạy ứng dụng hoặc qua cơ chế bảo mật tương ứng; không dùng copy templating để đưa bí mật vào artifact công khai.
+Never inject passwords or API keys via `expand` and package them into a ZIP or store them in the Build Cache if the output is distributed or shared. Secrets belong at application runtime or in secure credential mechanisms—never use copy templating to bake secrets into public artifacts.
 
-## 8. So sánh Copy, Sync và Zip khi áp dụng cùng CopySpec
+## 8. Comparing `Copy`, `Sync`, and `Zip` with the Same `CopySpec`
 
-Cùng `docsLayout`, nhưng task có semantics khác nhau:
+Even with the same `docsLayout`, each task has different semantics:
 
-| Task | Kết quả | Khi dùng | Lưu ý |
+| Task | Outcome | When to use | Caveats |
 | --- | --- | --- | --- |
-| `Copy` | Chép file vào thư mục | Staging, copy resource, tập hợp tài liệu | Không tự xóa mọi file lạ còn trong thư mục đích |
-| `Sync` | Làm thư mục đích khớp với tập file được spec chọn | Đồng bộ vùng staging riêng của task | Có thể **xóa file đích thừa**, nguy hiểm nếu đích chứa dữ liệu người dùng |
-| `Zip` | Tạo file archive ZIP với entries theo spec | Đóng gói để phân phối | Cần quản lý duplicates, đường dẫn entry và archive metadata |
-| `Tar` | Tạo archive TAR với entries theo spec | Đóng gói hệ thống có yêu cầu TAR | Kiểm tra compression/format và hành vi archive của task |
+| `Copy` | Copies files into a directory | Staging, copying resources, gathering docs | Does not delete unrelated leftover files in destination |
+| `Sync` | Makes destination match the spec's selected file set | Syncing a task-owned staging area | Can **delete extra destination files**, dangerous if destination holds user data |
+| `Zip` | Creates a ZIP archive with entries per spec | Packaging for distribution | Must manage duplicates, entry paths, and archive metadata |
+| `Tar` | Creates a TAR archive with entries per spec | Packaging for systems requiring TAR | Check compression/format and archive task behavior |
 
-Ví dụ thay `Copy` bằng `Sync` khi bạn **muốn loại file cũ** trong staging:
+Example switching `Copy` to `Sync` when you **want to remove stale files** in staging:
 
 ~~~kotlin
 import org.gradle.api.file.CopySpec
@@ -511,23 +511,23 @@ tasks.register<Sync>("syncDocs") {
 }
 ~~~
 
-**Cảnh báo bắt buộc:** `Sync` có thể loại những file trong `build/docs-sync` không thuộc tập nguồn hiện tại. Chỉ dùng với thư mục đích mà task **sở hữu hoàn toàn**. Không sử dụng `Sync` để cập nhật thư mục chứa tài liệu người dùng hoặc bản sao dữ liệu quan trọng chưa backup.
+**Mandatory warning:** `Sync` can remove any files in `build/docs-sync` that are not part of the current source set. Use it only with a destination directory that the task **owns completely**. Never use `Sync` to update a directory containing user documents or unbacked-up important data.
 
-`Zip` cũng sử dụng `CopySpec` nhưng root destination chính là archive được xác định qua `destinationDirectory` và `archiveFileName`; child `into` quyết định **đường dẫn bên trong ZIP**, không tạo một directory output độc lập trên filesystem.
+`Zip` also uses `CopySpec`, except its root destination is the archive identified by `destinationDirectory` and `archiveFileName`; child `into` controls **paths inside the ZIP**, rather than creating a separate filesystem output directory.
 
-## 9. CopySpec trong dự án Java: resource, distributions và generated files
+## 9. `CopySpec` in Java Projects: Resources, Distributions, and Generated Files
 
-`CopySpec` có ích vượt xa ví dụ tài liệu:
+`CopySpec` is useful far beyond documentation examples:
 
-- Đưa static files vào staging cho một web app.
-- Đóng gói file cấu hình mặc định, script và documentation vào distribution archive.
-- Chọn nhóm resource cho `processResources` với quy tắc include/exclude rõ.
-- Sao chép artifact do các task khác tạo ra, khi dependency và output đã được khai báo đúng.
-- Thống nhất file layout giữa bản directory exploded và bản ZIP/TAR phát hành.
+- Staging static files for a web app.
+- Packaging default config files, scripts, and documentation into a distribution archive.
+- Selecting resource subsets for `processResources` with explicit `include`/`exclude` rules.
+- Copying artifacts produced by other tasks when dependencies and outputs are properly declared.
+- Standardizing the file layout between an exploded directory and a release ZIP/TAR.
 
-### 9.1. Không nhầm source layout với output layout
+### 9.1. Do Not Confuse Source Layout with Output Layout
 
-Ví dụ một Java project có:
+Suppose a Java project has:
 
 ~~~text
 src/main/resources/
@@ -535,9 +535,9 @@ src/main/resources/
 └── public/index.html
 ~~~
 
-Plugin Java thường đã quản lý việc xử lý resources theo `sourceSets` và task `processResources`. Nếu chỉ cần loại một nhóm file resources, trước tiên nên cấu hình task/plugin hiện có thay vì tạo một Custom Copy task rồi tự nối vào classpath.
+The Java plugin already manages resource processing through `sourceSets` and `processResources`. If you only need to exclude a set of resource files, configure the existing task/plugin first instead of creating a custom `Copy` task and wiring it onto the classpath manually.
 
-Ví dụ **snippet** để cấu hình task `processResources` đã có sau khi áp dụng Java plugin:
+**Snippet** to configure the existing `processResources` task after applying the Java plugin:
 
 ~~~kotlin
 import org.gradle.language.jvm.tasks.ProcessResources
@@ -551,33 +551,33 @@ tasks.named<ProcessResources>("processResources") {
 }
 ~~~
 
-Đoạn này chỉ minh họa một phép lọc trên task loại `ProcessResources`; việc Gradle tự đưa resources vào output/classes là trách nhiệm của Java plugin. Cần cân nhắc liệu việc loại `*.bak` có làm thay đổi nội dung bắt buộc của ứng dụng không.
+This snippet illustrates only a filter on a `ProcessResources` task; placing resources into outputs/classes is handled by the Java plugin. Check whether excluding `*.bak` removes anything required by the application.
 
-### 9.2. Khi source là output của task khác
+### 9.2. When the Source Is Output from Another Task
 
-Nếu nguồn file được task generate ra trong build directory, không nên mặc định đường dẫn một cách vô danh:
+If source files are generated by a task into the build directory, do not assume a raw path anonymously:
 
 ~~~kotlin
-// Minh hoa, gia su "generateDocs" la TaskProvider<SomeTask>
-// va SomeTask co property outputDirectory: DirectoryProperty.
+// Illustrative: assumes "generateDocs" is a TaskProvider<SomeTask>
+// and SomeTask has outputDirectory: DirectoryProperty.
 tasks.register<Copy>("stageGeneratedDocs") {
     from(generateDocs.flatMap { it.outputDirectory })
     into(layout.buildDirectory.dir("generated-docs-stage"))
 }
 ~~~
 
-Đây là **snippet cần task generateDocs có thật**, không phải script độc lập. Lợi ích của provider là liên kết tới output có thể giúp Gradle suy ra dependency thích hợp và tránh yêu cầu Gradle đọc file chưa được tạo ở pha cấu hình.
+This is a **snippet requiring an actual `generateDocs` task**, not a standalone script. The benefit of using a provider is that linking to the output helps Gradle infer the proper dependency and avoids forcing Gradle to read not-yet-generated files during configuration.
 
-Tương tự, khi cần đưa output của task vào một `CopySpec` dùng chung, có thể cấu hình `from(providerOutput)` nếu API cung cấp output provider phù hợp. Không chạy `tasks.getByName` hoặc `provider.get()` sớm chỉ để lấy đường dẫn. Với provider và task dependencies phức tạp, kiểm tra actual graph và up-to-date behavior.
+Similarly, when feeding a task's output into a shared `CopySpec`, you can configure `from(providerOutput)` if the API provides a suitable output provider. Do not call `tasks.getByName` or `provider.get()` eagerly just to extract a path. With complex providers and task dependencies, verify the actual graph and up-to-date behavior.
 
-## 10. Vì sao nên dùng Task<Copy> thay vì tự gọi Project.copy trong doLast?
+## 10. Why Prefer `Task<Copy>` Over Calling `Project.copy` Inside `doLast`?
 
-Gradle có API `Project.copy { ... }` để thực hiện thao tác copy từ logic của project, nhưng việc gọi nó bên trong một `doLast` tùy ý có nhiều hạn chế:
+Gradle provides `Project.copy { ... }` to run copy operations from project logic, but calling it inside an arbitrary `doLast` has major drawbacks:
 
 ~~~kotlin
 tasks.register("copyImperative") {
     doLast {
-        // Minh hoa cach KHONG Uu tien cho build logic moi:
+        // Illustrates a DISCOURAGED pattern for new build logic:
         copy {
             from("docs")
             into(layout.buildDirectory.dir("copy-output"))
@@ -586,9 +586,9 @@ tasks.register("copyImperative") {
 }
 ~~~
 
-Đoạn minh họa trên **không phải mẫu khuyên dùng**: nó thường không cho Gradle biết input/output của task bọc bên ngoài để thực hiện up-to-date checks; dependency với task tạo source cũng không tự được suy ra đúng trong mọi trường hợp. Việc truy cập `Project.copy` ở giai đoạn action còn không tương thích với Configuration Cache.
+The snippet above is **not recommended**: it usually leaves Gradle unaware of the enclosing task's inputs/outputs for up-to-date checks, and dependencies on source-producing tasks are not reliably inferred in all cases. Accessing `Project.copy` during execution is also incompatible with the Configuration Cache.
 
-Nên viết:
+Write this instead:
 
 ~~~kotlin
 import org.gradle.api.tasks.Copy
@@ -599,20 +599,20 @@ tasks.register<Copy>("copyDeclarative") {
 }
 ~~~
 
-Với nhu cầu tái sử dụng quy tắc, dùng `copySpec` rồi `with` như mục 3. Task `Copy` có API và cơ chế tracking đầu vào/đầu ra được tích hợp, phù hợp hơn với mô hình Gradle.
+When you need to reuse rules, use `copySpec` and `with` as in section 3. The `Copy` task has built-in APIs and input/output tracking, fitting Gradle's model much better.
 
-Nếu **custom task type** thật sự cần copy file như một phần của thuật toán phức tạp, nên tìm hiểu `FileSystemOperations.copy` được inject vào task thay vì truy cập `Project.copy` trong execution. Task custom vẫn phải khai báo inputs/outputs và hợp đồng cache riêng. Đừng tạo một task imperative chỉ để gọi lại chức năng mà task type có sẵn đã cung cấp.
+If a **custom task type** genuinely needs to copy files as part of a complex algorithm, use injected `FileSystemOperations.copy` instead of accessing `Project.copy` at execution time. The custom task must still declare its own inputs/outputs and caching contract. Never write an imperative task just to reimplement functionality already provided by built-in task types.
 
-## 11. Vòng đời build và cách CopySpec tương tác với Gradle
+## 11. Build Lifecycle and How `CopySpec` Interacts with Gradle
 
-Ở pha configuration, Gradle đánh giá các build scripts và đăng ký/cấu hình tasks, CopySpecs. Tại đây:
+During configuration, Gradle evaluates build scripts and registers/configures tasks and `CopySpec`s. Here:
 
-- `val docsLayout = copySpec { ... }` tạo bản mô tả việc lấy/chọn/sắp xếp file.
-- `tasks.register<Copy>("stageDocs") { ... }` đăng ký một task, thường chưa cần realize ngay.
-- `with(docsLayout)` gắn spec vào cấu hình của task khi task được realize.
-- Các lời gọi `from`, `into`, `include`, `exclude` và `rename` mô tả hoạt động, **không tự copy file ngay tại dòng cấu hình**.
+- `val docsLayout = copySpec { ... }` builds a specification of how to source, select, and lay out files.
+- `tasks.register<Copy>("stageDocs") { ... }` registers a task, usually without realizing it yet.
+- `with(docsLayout)` attaches the spec to the task's configuration when the task is realized.
+- Calls to `from`, `into`, `include`, `exclude`, and `rename` describe the operation—**they do not copy files immediately at that script line**.
 
-Khi task được chọn chạy, Gradle đánh giá nguồn theo mô hình hiện tại, quyết định task có cần thực thi hay không, rồi thực hiện copy/archive:
+When the task is scheduled to run, Gradle evaluates sources according to the current model, decides whether execution is needed, and performs the copy/archive:
 
 ~~~text
 Configuration
@@ -626,47 +626,47 @@ Copy / Sync / Zip task configured
     v
 Task execution (if needed)
     |
-    +--> Chọn file đầu vào
-    +--> Xây dựng đường dẫn tương đối tại đích
-    +--> Kiểm tra duplicates, áp dụng rules
-    +--> Ghi output directory / archive
+    +--> Select input files
+    +--> Build relative destination paths
+    +--> Check duplicates, apply rules
+    +--> Write output directory / archive
 ~~~
 
-Task có thể được đánh dấu `UP-TO-DATE` khi inputs/outputs không đổi và đủ điều kiện; `Zip` cũng có thể tái sử dụng output qua cache theo cấu hình phù hợp. CopySpec giúp **không lặp logic**, không đồng nghĩa nó tự bật remote Build Cache hay bảo đảm cache hit.
+A task can be marked `UP-TO-DATE` when inputs/outputs are unchanged and eligible; `Zip` can also restore outputs from cache when properly configured. `CopySpec` eliminates **rule duplication**, not automatically enabling remote Build Cache or guaranteeing cache hits.
 
-Với Configuration Cache, tránh để callback biến đổi file hoặc action capture đối tượng Project/script không phù hợp khi execution. Sử dụng task types có sẵn, provider và DSL đúng là bước khởi đầu tốt; vẫn phải kiểm tra build/plugin thật theo tài liệu phiên bản Gradle đang dùng.
+For the Configuration Cache, avoid file-transforming callbacks or actions that capture `Project`/script objects improperly at execution time. Using built-in task types, providers, and proper DSL is a strong start; still verify real builds/plugins against your Gradle version's documentation.
 
-## 12. Lỗi thường gặp khi tái sử dụng CopySpec
+## 12. Common Mistakes When Reusing `CopySpec`
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| `copySpec { ... }` đã khai báo nhưng không có output | CopySpec chỉ là đặc tả; chưa gắn vào task | Tạo task `Copy`/`Zip` và dùng `with(spec)` |
-| Task copy ra đúng file nhưng thiếu thư mục `manual` | Chưa khai báo child `into("manual")` | Thêm child `into` phù hợp |
-| Output bị lồng thư mục lặp như `manual/manual/...` | Cả parent và child cùng đặt tiền tố | Đọc cây `into` ở từng tầng, chỉ đặt đường dẫn tương đối cần thiết |
-| Quy tắc `include("**/*.md")` làm mất PNG ở nhánh khác | Đặt include ở parent quá rộng | Đưa include xuống `from` tương ứng |
-| File trùng tên âm thầm ghi đè hoặc archive có duplicates | Nhiều nguồn/rename về một đích | Đặt `DuplicatesStrategy.FAIL`, rà lại rules |
-| ZIP có cấu trúc khác staging | Mỗi task có rules riêng hoặc thêm `into` khác nhau | Dùng một shared `CopySpec` và phân biệt root destination |
-| Hai task cùng ghi vào một thư mục output | Không phân định ownership | Dùng mỗi task một output riêng hoặc pipeline rõ |
-| Tệp được sinh ra chưa tồn tại khi copy | Source phụ thuộc task generate nhưng dependency không khai báo | Dùng provider từ output task nguồn hoặc dependency đúng |
-| `Sync` xóa file người dùng ngoài ý muốn | Destination không dành riêng cho Sync | Dùng `Copy` hoặc staging directory riêng |
-| Tập nguồn trống nhưng task báo thành công | `from` trỏ sai thư mục hoặc patterns loại hết file | Kiểm tra project root, relative path, include/exclude và inputs |
-| Rename tạo đuôi sai hoặc tên trùng | Regex/replacement hoặc callback không đúng | Thử trên vài filename, áp dụng `FAIL` để bắt xung đột |
-| Build script Kotlin lỗi `Unresolved reference: CopySpec` | Thiếu import hoặc dùng Groovy syntax | Import `org.gradle.api.file.CopySpec` và dùng đúng Kotlin DSL |
-| `Project.copy` trong `doLast` gây Configuration Cache violation | Gọi API project lúc execution | Chuyển sang task `Copy` hoặc custom task với `FileSystemOperations` |
-| Dùng `expand` trên ảnh/JAR khiến file hỏng | Filter text áp dụng cả file binary | Giới hạn filter trong child spec chỉ chọn text |
-| `with(spec)` xuất hiện nhiều lần và output trùng | Gắn cùng spec hoặc nguồn giao nhau nhiều lần | Tìm các lần `with` và `from`; loại trùng và chọn policy phù hợp |
+| `copySpec { ... }` declared but no output produced | `CopySpec` is only a specification; not attached to any task | Create a `Copy`/`Zip` task and attach via `with(spec)` |
+| Task copies the right files but misses the `manual` folder | Missing child `into("manual")` | Add the appropriate child `into` |
+| Output has repeated nested directories like `manual/manual/...` | Both parent and child add the prefix | Trace `into` at each level, keeping only needed relative prefixes |
+| `include("**/*.md")` drops PNGs in another branch | `include` placed too broadly on parent | Move the include down into the specific `from` block |
+| Same-named files silently overwritten or archive has duplicates | Multiple sources/renames resolve to one destination | Set `DuplicatesStrategy.FAIL`, review rules |
+| ZIP has a different structure from staging | Each task defines separate rules or different `into` prefixes | Use one shared `CopySpec` and separate only root destinations |
+| Two tasks write to the same output directory | Missing output ownership separation | Give each task its own output or an explicit pipeline |
+| Generated files do not exist yet when copying | Source depends on a generator task without declared dependency | Pass the producer task's output provider or declare dependency |
+| `Sync` deletes user files unexpectedly | Destination is not owned exclusively by `Sync` | Use `Copy` or a dedicated staging directory |
+| Source set is empty yet task succeeds | `from` points to the wrong directory or patterns exclude everything | Check project root, relative paths, include/exclude, and inputs |
+| Rename creates wrong extensions or name collisions | Incorrect regex/replacement or callback | Test on sample filenames, enable `FAIL` to catch collisions |
+| Kotlin build script fails with `Unresolved reference: CopySpec` | Missing import or Groovy syntax used | Import `org.gradle.api.file.CopySpec` and use valid Kotlin DSL |
+| `Project.copy` in `doLast` triggers Configuration Cache violation | Project API called at execution time | Switch to a `Copy` task or a custom task with `FileSystemOperations` |
+| `expand` on images/JARs corrupts files | Text filter applied to binary files | Scope filter inside a child spec selecting only text |
+| `with(spec)` applied multiple times causing duplicate outputs | Same spec or overlapping sources attached repeatedly | Find duplicate `with` and `from` calls; remove overlaps and set policy |
 
-## 13. Quy trình gỡ lỗi một bố cục file không đúng
+## 13. Debugging Process for an Incorrect File Layout
 
-1. **Xác định root output:** đối với `Copy`/`Sync` là task root `into(...)`; đối với `Zip` là archive destination/name, còn đường dẫn entry đến từ specs.
-2. **Đọc cây nguồn:** ghi lại từng `from(...)` và root của file tree.
-3. **Đọc child `into` từ ngoài vào trong:** cộng các thư mục tương đối theo nhánh; tránh tính cả tên source directory nếu Gradle đang copy contents.
-4. **Áp dụng filter theo phạm vi:** kiểm tra quy tắc `include`/`exclude` từ parent đến child; nhớ `exclude` trên parent được kế thừa.
-5. **Kiểm tra rename và duplicates:** mỗi file cuối cùng có tên và đích gì? Dùng `DuplicatesStrategy.FAIL` khi cần phát hiện trùng sớm.
-6. **Đối chiếu output riêng của từng task:** file trong `build/staged-docs` khác với đường dẫn entries trong `docs.zip` nhưng layout tương đối nên giống.
-7. **Chạy task với log phù hợp:** có thể dùng `--info` để hiểu tình trạng task, nhưng xem trước log có nhạy cảm không; đọc kết quả output thật thay vì suy từ stdout.
+1. **Identify the root output:** for `Copy`/`Sync` it is task-level `into(...)`; for `Zip` it is archive destination/name, while entry paths come from specs.
+2. **Trace source trees:** record each `from(...)` and its file tree root.
+3. **Trace child `into` from outside in:** combine relative directories along each branch; remember source directory names are not included when copying directory contents.
+4. **Apply filters by scope:** trace `include`/`exclude` rules from parent to child; remember parent `exclude` rules cascade.
+5. **Check `rename` and duplicates:** what is each file's final name and destination? Use `DuplicatesStrategy.FAIL` to catch collisions early.
+6. **Compare each task's output separately:** files in `build/staged-docs` differ in location from entries inside `docs.zip`, yet their relative layout should match.
+7. **Run tasks with helpful logging:** use `--info` to understand task execution, watching out for sensitive logs; inspect real output files rather than inferring from stdout.
 
-Các lệnh hữu ích trong demo mục 3:
+Useful commands for the section 3 demo:
 
 ~~~bash
 ./gradlew stageDocs --info --console=plain
@@ -674,73 +674,73 @@ Các lệnh hữu ích trong demo mục 3:
 ./gradlew stageDocs bundleDocs --rerun-tasks --console=plain
 ~~~
 
-`--rerun-tasks` yêu cầu Gradle bỏ qua kiểm tra up-to-date thông thường để chạy lại tasks nếu hợp lệ; nó không sửa đường dẫn hoặc file trùng tự động. Trạng thái `UP-TO-DATE` không phải lỗi. Nếu task không có source, hãy kiểm tra xem file nguồn và include patterns có khớp không.
+`--rerun-tasks` tells Gradle to skip normal up-to-date checks and re-run tasks where applicable; it does not fix wrong paths or duplicate files automatically. Seeing `UP-TO-DATE` is not an error. If a task has no sources, verify that the source files exist and include patterns match.
 
-Trong dự án lớn, nếu thấy rules lặp ở nhiều module, trích thành shared CopySpec/Action hoặc cấu hình trong convention plugin để tránh mỗi module sửa một kiểu. Cần chú ý đường dẫn relative và phạm vi Project khi chia sẻ giữa các subprojects.
+In large projects, if rules repeat across modules, extract a shared `CopySpec`/`Action` or configure them in a convention plugin so each module doesn't diverge. Watch out for relative paths and `Project` scope when sharing across subprojects.
 
-## 14. Bài tập tình huống và đáp án
+## 14. Scenario Exercises and Answers
 
-**Bài 1 — Một source, hai output.** Bạn cần copy `docs` thành thư mục `build/preview` và ZIP `build/archives/docs.zip` với cùng quy tắc lọc và phân cấp. Nên trùng lặp hai đoạn `from`/`include`/`into` không?  
-**Đáp án:** tạo `copySpec` có source, filters và layout tương đối; gắn vào cả `Copy` lẫn `Zip` bằng `with(spec)`; đặt root destination riêng.
+**Scenario 1 — One source, two outputs.** You need to copy `docs` to `build/preview` and zip into `build/archives/docs.zip` with the same filters and hierarchy. Should you duplicate the two `from`/`include`/`into` blocks?  
+**Answer:** create a `copySpec` holding the sources, filters, and relative layout; attach it to both `Copy` and `Zip` using `with(spec)`; configure separate root destinations.
 
-**Bài 2 — Hai source, một quy tắc.** `handbook` và `examples` đều chỉ lấy file `.md`, nhưng không nên trộn thư mục nguồn. Chọn `copySpec` hay `Action<CopySpec>`?  
-**Đáp án:** chia sẻ `Action<CopySpec>` chứa `include/exclude`, rồi truyền action vào `from("handbook", rules)` và `from("examples", rules)`.
+**Scenario 2 — Two sources, one rule set.** `handbook` and `examples` should both keep only `.md` files, without mixing their source directories. Choose `copySpec` or `Action<CopySpec>`?  
+**Answer:** share an `Action<CopySpec>` containing `include`/`exclude`, then pass it to `from("handbook", rules)` and `from("examples", rules)`.
 
-**Bài 3 — Đường dẫn child.** Với `into("build/site")` ở task gốc và `from("scripts") { into("js") }`, file `scripts/main.js` sẽ nằm ở đâu?  
-**Đáp án:** trong `build/site/js/main.js` (giả sử root path resolve như mô tả), không phải `build/site/scripts/js/main.js`.
+**Scenario 3 — Child path.** With `into("build/site")` on the root task and `from("scripts") { into("js") }`, where will `scripts/main.js` end up?  
+**Answer:** at `build/site/js/main.js` (assuming root paths resolve as described), not `build/site/scripts/js/main.js`.
 
-**Bài 4 — Filter đặt sai tầng.** Root spec có `include("**/*.md")` và một child lấy `images/*.png`. Vì sao ảnh biến mất?  
-**Đáp án:** include ở parent ảnh hưởng child; đặt bộ lọc Markdown ở riêng child docs thay vì toàn bộ spec.
+**Scenario 4 — Filter at the wrong level.** The root spec has `include("**/*.md")` and a child pulls `images/*.png`. Why do the images vanish?  
+**Answer:** the parent `include` affects children; move the Markdown filter into the docs child spec instead of the whole spec.
 
-**Bài 5 — Xử lý file trùng.** `src/one/config.json` và `src/two/config.json` cùng được đưa vào root archive. Muốn build fail khi trùng, dùng gì?  
-**Đáp án:** đặt `duplicatesStrategy = DuplicatesStrategy.FAIL`.
+**Scenario 5 — Duplicate handling.** `src/one/config.json` and `src/two/config.json` both go into the archive root. What should you use to fail the build on duplicate?  
+**Answer:** set `duplicatesStrategy = DuplicatesStrategy.FAIL`.
 
-**Bài 6 — Sync hay Copy?** Bạn cần bảo toàn các file do người dùng đặt thêm vào thư mục đích, chỉ chép thêm file mới. `Sync` có phù hợp không?  
-**Đáp án:** không nên; `Sync` có thể xóa file đích không có trong nguồn. `Copy` phù hợp hơn.
+**Scenario 6 — `Sync` or `Copy`?** You must preserve extra user-added files in the destination directory while only adding new files. Is `Sync` appropriate?  
+**Answer:** no; `Sync` can delete destination files absent from the source. `Copy` is appropriate.
 
-**Bài 7 — Rename.** Quy tắc `rename("(.+)-staging(.+)", "$1$2")` biến `index-staging.html` thành gì?  
-**Đáp án:** `index.html`, theo nhóm capture trong regex.
+**Scenario 7 — Rename.** What does `rename("(.+)-staging(.+)", "$1$2")` turn `index-staging.html` into?  
+**Answer:** `index.html`, via the regex capture groups.
 
-**Bài 8 — Một spec nhưng không task.** Chỉ khai báo `val x = copySpec { ... }` rồi chạy `./gradlew help`. File có được chép không?  
-**Đáp án:** không. CopySpec chỉ là cấu hình; phải có task sử dụng spec và task đó thực thi.
+**Scenario 8 — A spec with no task.** You declare `val x = copySpec { ... }` and run `./gradlew help`. Are any files copied?  
+**Answer:** no. A `CopySpec` is only configuration; a task must use the spec and execute.
 
-**Bài 9 — Source do task khác sinh ra.** Vì sao nên truyền `TaskProvider`/output provider vào `from` thay vì hardcode file trong `build/`?  
-**Đáp án:** provider giúp mô hình hóa quan hệ với task nguồn, tránh đọc file quá sớm và giảm nguy cơ dùng output cũ/thiếu.
+**Scenario 9 — Source generated by another task.** Why pass a `TaskProvider`/output provider to `from` instead of hardcoding a file under `build/`?  
+**Answer:** the provider models the relationship with the producer task, avoids eager file reads, and reduces the risk of stale or missing outputs.
 
-**Bài 10 — Bố cục staging/ZIP khác nhau.** Cả hai dùng chung spec nhưng task ZIP thêm `into("docs")` ở cấp khác. Nên làm gì?  
-**Đáp án:** kiểm tra đường dẫn ở từng tầng; để layout tương đối được quản lý nhất quán trong shared CopySpec, tránh thêm tiền tố khác không chủ ý.
+**Scenario 10 — Staging and ZIP layouts differ.** Both share a spec, yet the ZIP task adds `into("docs")` at a different level. What should you do?  
+**Answer:** inspect paths at each level; keep relative layout consistent inside the shared `CopySpec` and avoid unintended extra prefixes.
 
-**Bài 11 — Một bản sao bị lẫn file tmp.** Spec con chỉ khai báo `include("**/*.md")`, spec cha `exclude("**/*.tmp")`. File `notes.tmp` có được chép không?  
-**Đáp án:** không, vì không khớp include và cũng thuộc exclude kế thừa.
+**Scenario 11 — A copy accidentally includes a `.tmp` file?** A child spec declares only `include("**/*.md")`, and the parent spec declares `exclude("**/*.tmp")`. Will `notes.tmp` be copied?  
+**Answer:** no, both because it does not match the include and because it matches the inherited exclude.
 
-**Bài 12 — Imperative copy.** Một task thường gọi `copy { ... }` trong `doLast` mà không khai báo inputs/outputs. Điều gì kém hơn `Copy`?  
-**Đáp án:** Gradle khó theo dõi incremental/up-to-date và task dependency; `Project.copy` trong action còn gây vấn đề với Configuration Cache. Dùng `Copy` task khi công việc chỉ là sao chép.
+**Scenario 12 — Imperative copy.** A regular task calls `copy { ... }` inside `doLast` without declaring inputs/outputs. How is this worse than `Copy`?  
+**Answer:** Gradle struggles to track incremental/up-to-date status and task dependencies; `Project.copy` in an action also causes Configuration Cache issues. Use a `Copy` task when the work is copying.
 
-## 15. Checklist khi thiết kế CopySpec dùng chung
+## 15. Checklist for Designing a Shared `CopySpec`
 
-- [ ] Đã phân biệt **source**, **layout tương đối**, **root output** chưa?
-- [ ] Nhiều task dùng cùng source hay chỉ trùng rules? Chọn `copySpec` hoặc `Action<CopySpec>` phù hợp.
-- [ ] `copySpec` có nguồn `from` thực sự hay đang là rules-only?
-- [ ] Các child `into("...")` là đường dẫn tương đối đúng, không lặp tiền tố?
-- [ ] Include/exclude có được đặt ở đúng cấp để không vô tình loại file của nhánh khác?
-- [ ] Có quy tắc `rename`/`filter` không, và nó chỉ áp dụng file text/filename phù hợp?
-- [ ] Đã quyết định `DuplicatesStrategy` nếu nhiều file có thể cùng đích?
-- [ ] Các task khác nhau có output ownership riêng, không tranh ghi cùng thư mục?
-- [ ] Nếu dùng `Sync`, destination có phải thư mục staging riêng và có thể xóa file thừa an toàn?
-- [ ] Nếu lấy source từ task khác, đã sử dụng output provider/dependency hợp lý?
-- [ ] Có tránh gọi `Project.copy` trong action chỉ để thay task `Copy`?
-- [ ] Có kiểm tra output filesystem và archive entries thực tế thay vì chỉ tin task stdout?
-- [ ] Có xem lại plugin/Gradle version và Configuration Cache khi đưa vào build lớn?
+- [ ] Distinguished **source**, **relative layout**, and **root output**?
+- [ ] Do tasks share sources or only rules? Chose `copySpec` or `Action<CopySpec>` accordingly.
+- [ ] Does `copySpec` actually declare `from` sources rather than being rules-only?
+- [ ] Are child `into("...")` paths accurate relative paths without duplicated prefixes?
+- [ ] Are `include`/`exclude` rules placed at the right level so they don't drop files from other branches?
+- [ ] Are `rename`/`filter` rules scoped only to appropriate text files/filenames?
+- [ ] Has `DuplicatesStrategy` been decided if multiple files could share a destination?
+- [ ] Do separate tasks have distinct output ownership without competing for the same directory?
+- [ ] If using `Sync`, is the destination a dedicated staging folder where extra files can be safely deleted?
+- [ ] When sourcing from another task, are output providers/dependencies wired cleanly?
+- [ ] Avoided calling `Project.copy` in an action just to replace a `Copy` task?
+- [ ] Verified actual filesystem outputs and archive entries rather than relying solely on stdout?
+- [ ] Reviewed plugin/Gradle versions and Configuration Cache compatibility for large builds?
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
-- [Gradle — Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): trọng tâm về `CopySpec`, shared specs, child specs, rename, filter, Sync và Copy.
-- [Gradle API — CopySpec](https://docs.gradle.org/current/javadoc/org/gradle/api/file/CopySpec.html): các phương thức `from`, `into`, `include`, `exclude`, `with` và các thuộc tính.
-- [Gradle API — DuplicatesStrategy](https://docs.gradle.org/current/javadoc/org/gradle/api/file/DuplicatesStrategy.html): chính sách xử lý file trùng đích.
-- [Gradle — Copy Task](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.Copy.html): cách cấu hình task sao chép file.
-- [Gradle — Sync Task](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.Sync.html): tác dụng đồng bộ và xóa file đích thừa.
-- [Gradle — Zip Task](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.bundling.Zip.html): tạo archive và cấu hình file entries.
-- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named` và lazy task configuration.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): ranh giới configuration/execution và API hợp lệ trong task action.
+- [Gradle — Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): focuses on `CopySpec`, shared specs, child specs, `rename`, `filter`, `Sync`, and `Copy`.
+- [Gradle API — CopySpec](https://docs.gradle.org/current/javadoc/org/gradle/api/file/CopySpec.html): `from`, `into`, `include`, `exclude`, `with`, and properties.
+- [Gradle API — DuplicatesStrategy](https://docs.gradle.org/current/javadoc/org/gradle/api/file/DuplicatesStrategy.html): policies for duplicate destination files.
+- [Gradle — Copy Task](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.Copy.html): configuring file copy tasks.
+- [Gradle — Sync Task](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.Sync.html): synchronization and deletion of extra destination files.
+- [Gradle — Zip Task](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.bundling.Zip.html): creating archives and configuring archive entries.
+- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named`, and lazy task configuration.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration/execution boundary and valid APIs inside task actions.
 
-**Ghi nhớ:** `CopySpec` tách **quy tắc bố trí và xử lý tệp** khỏi **task sử dụng**. Dùng `copySpec { from(...) { ... } }` + `with(spec)` khi nguồn và layout dùng chung; dùng `Action<CopySpec>` khi chỉ muốn tái sử dụng bộ lọc/quy tắc trên các nguồn độc lập. Giữ một root destination cho mỗi tác vụ copy, sử dụng child `into` để tạo cấu trúc tương đối, và quản lý duplicates/output ownership rõ ràng.
+**Remember:** `CopySpec` separates **file layout and processing rules** from **the consuming task**. Use `copySpec { from(...) { ... } }` + `with(spec)` when sources and layouts are shared; use `Action<CopySpec>` when only filters/rules are reused across independent sources. Keep one root destination per copy operation, use child `into` for relative structure, and manage duplicates and output ownership explicitly.

@@ -1,59 +1,59 @@
-# Backup, binlog và khôi phục cơ sở dữ liệu đến một thời điểm trên Alibaba Cloud
+# Backup, binlog, and point-in-time database recovery on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu học tập
+## 1. Context and learning objectives
 
-Một hệ thống bán hàng viết bằng Spring Boot chạy trên ECS hoặc ACK, lưu đơn hàng, thanh toán và tồn kho trong **ApsaraDB RDS for MySQL**. Vào 10:15, một thao tác vận hành chạy nhầm câu lệnh xóa dữ liệu đơn hàng; tới 10:20 hệ thống phát hiện lỗi. Nếu chỉ có bản backup lúc 02:00, khôi phục từ bản đó sẽ bỏ mất các giao dịch hợp lệ phát sinh từ 02:00 đến trước lúc xóa nhầm. Nếu có **data backup + log backup (binlog)** đầy đủ, đội vận hành có thể phục hồi tới một thời điểm **ngay trước giao dịch sai**, kiểm tra bản khôi phục, rồi xử lý đưa dữ liệu hợp lệ trở lại production theo kế hoạch.
+A retail system written in Spring Boot runs on ECS or ACK, storing orders, payments, and inventory in **ApsaraDB RDS for MySQL**. At 10:15, an operational action mistakenly executes a query deleting order data; by 10:20 the error is detected. If only a backup from 02:00 exists, restoring from it would lose valid transactions created between 02:00 and just before the accidental deletion. With complete **data backups + log backups (binlogs)**, operations can restore to a point **immediately before the erroneous transaction**, verify the restored copy, and then merge valid data back into production according to plan.
 
-Bài học **“Backup, binlog và khôi phục cơ sở dữ liệu đến một thời điểm”** thuộc chương **Cơ sở dữ liệu quan hệ**, mô-đun **CLOUD_PROVIDERS_ALIBABA**. Người học vận dụng kiến thức về RDS, RAM/VPC, ECS/ACK, OSS, bảo mật, giám sát và tối ưu chi phí để bảo vệ dữ liệu ứng dụng trên Alibaba Cloud.
+The lesson **“Backup, binlog, and point-in-time database recovery on Alibaba Cloud”** belongs to the **Relational Databases** chapter, module **CLOUD_PROVIDERS_ALIBABA**. Learners apply knowledge of RDS, RAM/VPC, ECS/ACK, OSS, security, monitoring, and cost optimization to protect application data on Alibaba Cloud.
 
-Trọng tâm là **ApsaraDB RDS for MySQL** vì nền tảng MySQL sử dụng binary log cho cơ chế Point-in-Time Recovery (PITR). Các engine **RDS PostgreSQL, SQL Server, MariaDB** có cơ chế transaction logs, backup và tính năng restore khác; không áp dụng câu lệnh MySQL hoặc các giới hạn retention trong bài này cho mọi engine.
+The focus is **ApsaraDB RDS for MySQL**, as the MySQL platform uses binary logs for Point-in-Time Recovery (PITR). Other engines such as **RDS PostgreSQL, SQL Server, and MariaDB** have different transaction log, backup, and restore mechanisms; do not apply MySQL commands or the retention limits in this lesson to other engines.
 
-**Kết quả mong đợi:**
+**Expected outcomes:**
 
-1. Phân biệt bản sao lưu dữ liệu **full/snapshot/physical/logical**, **MySQL binlog cục bộ**, **RDS log backup** và **PITR**.
-2. Diễn giải được tại sao PITR cần **một bản backup nền còn dùng được cùng chuỗi log liên tục** đến thời điểm đích.
-3. Đọc và thiết lập chính sách backup RDS, bao gồm **backup cycle, retention, log backup, Enhanced PITR**, kiểm tra quyền và quota.
-4. Hiểu các khái niệm **Recovery Point Objective (RPO)**, **Recovery Time Objective (RTO)**, thời gian phục hồi thực tế và mất dữ liệu có thể chấp nhận.
-5. Thực hiện quy trình khôi phục toàn bộ vào **instance mới**, xác minh kết quả, lựa chọn phục hồi bảng riêng hoặc migration ngược vào nguồn.
-6. Xử lý đúng sự cố xóa nhầm bảng, dữ liệu bị cập nhật sai, mất instance, thiếu log chain hoặc region không khả dụng.
-7. Thiết kế **cross-region backup**, audit, least-privilege RAM, lịch diễn tập và ngân sách backup/restore.
-8. Thực hành trên sandbox không ảnh hưởng dữ liệu production và thu hồi tài nguyên thử nghiệm an toàn.
+1. Distinguish **full/snapshot/physical/logical** data backups, **local MySQL binlogs**, **RDS log backups**, and **PITR**.
+2. Explain why PITR requires **a usable base data backup together with a continuous log chain** up to the target timestamp.
+3. Read and configure RDS backup policies, including **backup cycle, retention, log backup, and Enhanced PITR**, and verify permissions and quotas.
+4. Understand **Recovery Point Objective (RPO)**, **Recovery Time Objective (RTO)**, actual restoration time, and acceptable data loss.
+5. Execute a full restore workflow to a **new instance**, verify results, and choose between individual table recovery or controlled reverse migration back into the source.
+6. Properly handle incidents such as accidental table drops, corrupted updates, lost instances, broken log chains, or region unavailability.
+7. Design **cross-region backup**, auditing, least-privilege RAM, drill schedules, and backup/restore budgets.
+8. Practice in a sandbox without impacting production data and safely clean up test resources.
 
-## 2. Vì sao backup là yêu cầu nghiệp vụ, không phải thao tác tùy chọn?
+## 2. Why backup is a business requirement, not an optional operation
 
-Dữ liệu trong RDS có thể bị hỏng/mất vì thao tác vận hành, lỗi logic ứng dụng, malware, account bị xâm phạm, thay đổi schema thiếu an toàn, sự cố vùng hoặc xóa nhầm instance. High Availability, automatic failover và replication bảo vệ một số loại lỗi hạ tầng nhưng **không thay thế bản backup lịch sử**.
+Data in RDS can be corrupted or lost due to operator mistakes, application logic bugs, malware, compromised accounts, unsafe schema changes, regional outages, or accidental instance deletion. High Availability, automatic failover, and replication protect against certain infrastructure failures, **not historical backup needs**.
 
-Ví dụ: câu lệnh **DELETE FROM orders** được ứng dụng hoặc DBA thực thi hợp lệ ở primary. Một replica có thể sao chép chính xác thao tác xóa ấy. Khi primary failover sang standby, dữ liệu vẫn đã bị xóa. Cần **khôi phục về thời điểm trước lỗi** hoặc phục hồi chọn lọc từ backup để xử lý lỗi logic này.
+For example, a **DELETE FROM orders** statement is validly executed by the application or a DBA on the primary. A replica accurately replicates that exact deletion. When the primary fails over to the standby, the data remains deleted. Dealing with such logical errors requires **point-in-time restoration prior to the mistake** or selective recovery from backups.
 
-### 2.1. Các năng lực khác nhau
+### 2.1. Different capabilities
 
-| Cơ chế | Giải quyết | Không giải quyết mặc định |
+| Mechanism | Addresses | Does not solve by default |
 |---|---|---|
-| RDS High Availability, primary/secondary | Hỏng primary/VM, failover | Xóa/cập nhật dữ liệu nhầm được replicate |
-| Read-only replica | Mở rộng lượt đọc | Không phải bản lịch sử bất biến |
-| **Data backup** | Khôi phục tại thời điểm snapshot/backup | Thay đổi xảy ra sau bản backup |
-| **Binlog cục bộ** | Replication, data tracking, nguồn tạo log backup | Bảo đảm bản backup phục hồi dài hạn |
-| **RDS log backup** | Lưu chuỗi thay đổi để replay cho PITR | Không khôi phục độc lập nếu không có full data backup |
-| **PITR** | Dựng lại DB ở thời điểm trước lỗi trong khoảng hỗ trợ | Không hoàn tác chọn lọc một giao dịch trên production tự động |
-| Cross-region backup | Bảo vệ bản backup khi một region gặp sự cố | Không mặc định đạt RPO bằng 0 hoặc failover tức thời |
-| Export logic, DBS/Data Disaster Recovery | Backup theo database/table, lưu trữ/khôi phục theo nhu cầu | Không tự thay chính sách RDS PITR nếu chưa cấu hình tương ứng |
+| RDS High Availability, primary/secondary | Primary/VM failure, failover | Accidental data deletion/updates that are replicated |
+| Read-only replica | Scaling read traffic | Not an immutable historical copy |
+| **Data backup** | Restoration to the time of the snapshot/backup | Changes occurring after the backup |
+| **Local binlog** | Replication, data tracking, source for log backups | Does not guarantee long-term retention backup |
+| **RDS log backup** | Stores change sequence for PITR replay | Cannot restore independently without a full data backup |
+| **PITR** | Reconstructs DB state prior to an error within supported range | Does not automatically undo a single transaction in production |
+| Cross-region backup | Protects backups if one region suffers an outage | Does not default to RPO = 0 or instant failover |
+| Logical export, DBS/Data Disaster Recovery | Database/table-level backup, custom storage/restore | Does not replace RDS PITR policies unless configured accordingly |
 
-### 2.2. Bốn câu hỏi cần trả lời trước khi mua hạ tầng
+### 2.2. Four questions to answer before purchasing infrastructure
 
-- **Dữ liệu nào là quan trọng?** Đơn hàng và thanh toán khác cache, session hoặc ảnh có thể tái tạo.
-- **Mất bao nhiêu dữ liệu là chấp nhận được?** RPO đặt ra, ví dụ tối đa 5 phút; không nhầm với retention 7 ngày.
-- **Được ngừng dịch vụ bao lâu?** RTO mục tiêu, ví dụ 60 phút, phải đo trong diễn tập.
-- **Cần giữ dữ liệu bao lâu để tuân thủ?** 7/30/90 ngày hoặc yêu cầu lưu trữ dài hạn, cân nhắc chi phí và quyền truy cập.
+- **Which data is critical?** Orders and payments differ from regenerable caches, sessions, or thumbnails.
+- **How much data loss is acceptable?** Target RPO, such as at most 5 minutes; do not confuse this with 7-day retention.
+- **How long can the service be down?** Target RTO, such as 60 minutes, verified during drills.
+- **How long must data be kept for compliance?** 7/30/90 days or long-term retention requirements, factoring in cost and access permissions.
 
-**Không có chiến lược backup nào được xem là đã hoạt động chỉ vì nút Enable bật.** Cần chứng minh bằng lần phục hồi dữ liệu thật trong sandbox, log kết quả, thời gian và phạm vi mất dữ liệu.
+**No backup strategy is proven operational merely because an Enable toggle is turned on.** It must be proven through an actual data restore in a sandbox, logging outcomes, duration, and any data loss window.
 
-## 3. Bốn lớp dữ liệu phục hồi trong ApsaraDB RDS MySQL
+## 3. Four recovery data layers in ApsaraDB RDS MySQL
 
 ~~~mermaid
 flowchart TB
     APP["Spring Boot / ACK / ECS\nSQL transactions"] --> DB["RDS MySQL primary\nlive data + local binlogs"]
-    DB --> FULL["Data backup / snapshot\nbackup storage của RDS"]
-    DB --> LOG["Log backup\nbinlog được upload lên backup storage"]
+    DB --> FULL["Data backup / snapshot\nRDS backup storage"]
+    DB --> LOG["Log backup\nbinlogs uploaded to backup storage"]
     FULL --> ENGINE["RDS restore engine"]
     LOG --> ENGINE
     ENGINE --> REC["Restored RDS instance\nstate at target time"]
@@ -63,504 +63,507 @@ flowchart TB
 
 ### 3.1. Data backup
 
-RDS tạo **data backup sets** định kỳ. Phương pháp cụ thể tùy local disk/cloud disk và cấu hình: backup vật lý hoặc snapshot. RDS MySQL data backup thường **bật mặc định và không thể tắt**; tối thiểu hai lần mỗi tuần, retention cơ bản tối thiểu 7 ngày, trong khi phiên bản/chính sách có thể cho nhiều lựa chọn tần suất hơn.
+RDS periodically creates **data backup sets**. The exact method depends on local disk vs cloud disk and configuration: physical backup or snapshot. RDS MySQL data backup is typically **enabled by default and cannot be disabled**; at least twice per week with a minimum baseline retention of 7 days, while editions/policies may offer higher frequencies.
 
-Data backup là **mốc nền** để phục hồi. Nó chứa trạng thái nhất quán của dữ liệu tại thời điểm backup theo cơ chế sản phẩm. Tăng tần suất full backup có thể rút ngắn thời gian replay log sau một sự cố nhưng làm thay đổi dung lượng, lịch backup và chi phí.
+A data backup is the **baseline milestone** for recovery. It holds a consistent state of the data at backup time per product mechanics. Increasing full backup frequency can shorten log replay time after an incident, while altering storage footprint, schedules, and costs.
 
-### 3.2. Binlog nằm trên RDS instance
+### 3.2. Binlogs residing on the RDS instance
 
-**MySQL binary log** ghi sự kiện thay đổi dữ liệu (DML/DDL theo cấu hình) để hỗ trợ replication, data tracking và phục hồi. Trên **ApsaraDB RDS for MySQL**, binlog cục bộ luôn được bật, không thể tắt như với một MySQL tự quản thông thường.
+The **MySQL binary log** records data change events (DML/DDL depending on configuration) to support replication, data tracking, and recovery. On **ApsaraDB RDS for MySQL**, local binlogs are always enabled and cannot be turned off as on a typical self-managed MySQL server.
 
-Binlog có thể giữ trên **local storage của RDS instance** và được quản lý bằng chính sách **Local Log Retention Policy**. Việc loại log cũ khỏi đĩa instance khi đủ điều kiện **không đồng nghĩa mất các log backup đã được upload** vào không gian sao lưu của RDS.
+Binlogs can reside on the **RDS instance's local storage** and are governed by the **Local Log Retention Policy**. Purging old logs from instance disk once eligible **does not erase log backups already uploaded** to RDS backup storage.
 
-### 3.3. Log backup lưu ngoài dung lượng instance
+### 3.3. Log backups stored outside instance storage
 
-Khi **Log Backup** bật, Alibaba Cloud sao chép/upload binlog tới **backup storage** để tạo log backup sets. Chúng giúp engine phục hồi replay các sự kiện sau bản full backup đến một thời điểm được chọn.
+When **Log Backup** is enabled, Alibaba Cloud copies/uploads binlogs to **backup storage** to form log backup sets. These allow the restore engine to replay events occurring after a full backup up to a chosen point in time.
 
-- **Local binlog:** dùng cho replication/data tracking, chiếm storage gắn với instance.
-- **Log backup:** bản log trong RDS backup storage, tính vào tổng backup usage và chính sách retention; dùng cho PITR.
-- **General log/slow query/error log:** phục vụ chẩn đoán, **không thay được binary log chain** để PITR.
+- **Local binlog:** used for replication/data tracking; consumes storage attached to the instance.
+- **Log backup:** log archives in RDS backup storage, counted toward total backup usage and retention policy; used for PITR.
+- **General log/slow query/error log:** used for diagnostics; **cannot replace the binary log chain** for PITR.
 
-**Quan trọng:** nếu tắt **RDS Log Backup**, bản log backup hiện hữu có thể bị xóa tự động trong **1–3 phút**, và khả năng PITR có thể mất ngay. Đừng tắt chỉ để tiết kiệm dung lượng khi chưa được phê duyệt.
+**Important:** turning off **RDS Log Backup** can automatically delete existing log backups within **1–3 minutes**, immediately destroying PITR capability. Do not disable it just to save storage without formal approval.
 
-### 3.4. PITR là một kết quả khôi phục, không phải một file riêng
+### 3.4. PITR is a recovery outcome, not a standalone file
 
-**Point-in-Time Recovery** là quy trình khôi phục **trạng thái DB tại một thời điểm cụ thể** trong khoảng thời gian được Console/API xác nhận. Nền tảng chọn full data backup hợp lệ rồi replay chuỗi log tới thời điểm đích.
+**Point-in-Time Recovery** is the process of restoring **DB state at a specific timestamp** within the range confirmed by the Console/API. The platform selects a valid full data backup and replays the log chain up to the target time.
 
-Một DB backup + binlog *không* đủ nếu:
+Having a DB backup + binlog is *not* enough if:
 
-- Full backup nền đã bị xóa/không thể dùng.
-- Chuỗi log bị thiếu đoạn giữa hai mốc.
-- Log backup chưa bật trước thời điểm xảy ra sự cố.
-- Thời điểm cần phục hồi nằm ngoài **available recovery time range**.
-- Storage/permission/region/engine constraints không đáp ứng.
+- The base full backup has been deleted or is unusable.
+- The log chain has a gap between two timestamps.
+- Log backup was not enabled prior to the incident.
+- The desired recovery timestamp falls outside the **available recovery time range**.
+- Storage, permission, region, or engine constraints are not satisfied.
 
-## 4. Timeline minh họa cách PITR hoạt động
+## 4. Timeline illustrating how PITR works
 
 ~~~mermaid
 flowchart LR
-    B["02:00\nFull data backup"] --> A["09:40\nĐơn hàng hợp lệ"]
-    A --> C["10:14:58\nTrạng thái tốt"]
-    C --> D["10:15:00\nDELETE nhầm"]
-    D --> E["10:20\nPhát hiện sự cố"]
-    B -. "Restore nền + replay logs" .-> R["PITR target\n10:14:59 UTC theo giả định"]
-    R --> V["Instance mới\nkiểm tra đơn hàng"]
+    B["02:00\nFull data backup"] --> A["09:40\nValid orders"]
+    A --> C["10:14:58\nGood state"]
+    C --> D["10:15:00\nAccidental DELETE"]
+    D --> E["10:20\nIncident detected"]
+    B -. "Base restore + replay logs" .-> R["PITR target\n10:14:59 UTC (assumed)"]
+    R --> V["New instance\nverify orders"]
 ~~~
 
-Bài toán đơn giản hóa: **02:00 UTC** có data backup; log backup đã lưu liên tục từ sau backup; trước **10:15 UTC** dữ liệu đúng; tại 10:15 một transaction xóa sai được commit; 10:20 mới phát hiện.
+Simplified scenario: at **02:00 UTC** a data backup exists; log backups were continuously saved afterward; before **10:15 UTC** data is intact; at 10:15 an erroneous delete transaction commits; at 10:20 it is discovered.
 
-Cách phục hồi:
+Recovery steps:
 
-1. Chọn **điểm đích 10:14:59 UTC** (một giây trước thay đổi lỗi, nếu đây là thời điểm commit đã xác minh).
-2. RDS phục hồi bản data backup phù hợp từ 02:00 hoặc mốc gần hơn.
-3. Hệ thống áp các binlog events **đến thời điểm đích**.
-4. Tạo bản dữ liệu độc lập để kiểm tra, thay vì quay ngược production tùy tiện.
-5. So sánh dữ liệu được phục hồi với dữ liệu production và quyết định có **copy riêng các rows bị mất** hoặc chuyển cả workload sang instance mới.
+1. Select a **target point of 10:14:59 UTC** (one second prior to the erroneous change, assuming that commit timestamp is verified).
+2. RDS restores a suitable data backup from 02:00 or a closer snapshot.
+3. The system applies binlog events **up to the target timestamp**.
+4. Create an independent database copy for inspection instead of arbitrarily rolling back production.
+5. Compare restored data against production and decide whether to **copy back only the lost rows** or cut over the entire workload to the new instance.
 
-**Giới hạn quan trọng:** nếu có giao dịch hợp lệ và giao dịch lỗi commit **trong cùng giây**, chọn mốc thời gian theo giây có thể không tách chính xác hai giao dịch. Cần điều tra transaction ordering/binlog position hoặc dùng khôi phục chọn lọc sau đó để tránh mất giao dịch hợp lệ. Với giao dịch thanh toán/đơn hàng, việc chọn thời điểm là quyết định nghiệp vụ và phải được kiểm chứng, không lấy 10:14:59 chỉ vì dễ nhớ.
+**Critical limitation:** if a valid transaction and an erroneous transaction commit **within the same second**, a second-precision timestamp cannot cleanly separate them. You must investigate transaction ordering/binlog positions or perform selective recovery afterward to avoid losing valid transactions. For payments/orders, choosing the target timestamp is a business decision that must be verified—do not pick 10:14:59 just because it looks neat.
 
-### 4.1. PITR không “undo” database production tại chỗ
+### 4.1. PITR does not “undo” the production database in place
 
-Trong workflow **full-instance restore** của RDS MySQL, phương án an toàn và phổ biến là **tạo RDS instance mới** ở trạng thái thời điểm đích, giữ nguyên source để đối chiếu. RDS có chức năng **khôi phục database/table tới instance hiện có** trong những cấu hình được hỗ trợ, nhưng chức năng này thường tạo bảng/database mới hoặc tên suffix để **tránh ghi đè** và có giới hạn theo storage type.
+In the **full-instance restore** workflow of RDS MySQL, the safe and standard approach is **creating a new RDS instance** at the target timestamp, preserving the source for reconciliation. RDS provides **database/table restoration to an existing instance** under supported configurations, though this typically creates new databases/tables or suffixed names to **avoid overwriting** and carries storage-type restrictions.
 
-**Không nhầm** “restore table vào instance gốc” với **rollback toàn bộ instance đang nhận traffic**. Chọn thao tác restore theo phạm vi và destination cụ thể của Console.
-## 5. RPO, RTO, retention và recovery window: bốn con số không giống nhau
+**Do not confuse** “restoring a table into the original instance” with **rolling back the entire live instance receiving traffic**. Choose the restore operation based on the exact scope and destination shown in the Console.
 
-Trong một kế hoạch DR, các thuật ngữ này phải được ghi thành yêu cầu đo được:
+## 5. RPO, RTO, retention, and recovery window: four distinct numbers
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+In a DR plan, these terms must be documented as measurable requirements:
+
+| Concept | Question it answers | Example |
 |---|---|---|
-| **RPO** (Recovery Point Objective) | Mất tối đa bao nhiêu dữ liệu? | 5 phút |
-| **RTO** (Recovery Time Objective) | Dịch vụ được gián đoạn tối đa bao lâu? | 60 phút |
-| **Retention** | Backup/log được giữ bao nhiêu ngày? | 7 hoặc 30 ngày |
-| **Recovery window** | Những mốc thời gian nào thực sự có thể restore? | 2026-11-22 02:00 đến 2026-11-29 09:59 UTC |
-| **Recovery point (target)** | Phục hồi về đúng thời điểm nào? | 2026-11-29 09:40:00 UTC |
-| **Restore duration** | Việc dựng instance/replay logs/validate/cutover mất bao lâu? | Kết quả diễn tập |
-| **Log backup lag** | Các bản log đã được đưa tới backup storage trễ bao lâu? | Metric quan sát theo instance |
-| **Maximum tolerable downtime** | Giới hạn nghiệp vụ cuối cùng chấp nhận? | Do chủ hệ thống xác nhận |
+| **RPO** (Recovery Point Objective) | Maximum acceptable data loss? | 5 minutes |
+| **RTO** (Recovery Time Objective) | Maximum acceptable service downtime? | 60 minutes |
+| **Retention** | How many days are backups/logs kept? | 7 or 30 days |
+| **Recovery window** | Which timestamps can actually be restored right now? | 2026-11-22 02:00 to 2026-11-29 09:59 UTC |
+| **Recovery point (target)** | Exact timestamp to restore to? | 2026-11-29 09:40:00 UTC |
+| **Restore duration** | How long do provisioning, log replay, validation, and cutover take? | Drill measurements |
+| **Log backup lag** | How delayed is log delivery to backup storage? | Per-instance observed metric |
+| **Maximum tolerable downtime** | Ultimate business outage ceiling? | Confirmed by system owner |
 
-### 5.1. RPO không bằng thời gian giữ log
+### 5.1. RPO does not equal log retention period
 
-Cấu hình lưu log backup **30 ngày** có nghĩa nhắm giữ khả năng phục hồi trong lịch sử 30 ngày, **không chứng minh mất dữ liệu tối đa 30 ngày hoặc 0 giây** khi region đột ngột hỏng. RPO thực tế phụ thuộc log upload lag, backup chain, trạng thái instance, độ trễ cross-region và điểm phục hồi cuối có sẵn.
+Configuring **30 days** of log backup retention aims to preserve 30 days of historical recoverability; **it does not mean maximum data loss is 30 days or 0 seconds** if a region suddenly fails. Actual RPO depends on log upload lag, backup chains, instance health, cross-region latency, and the latest available recovery point.
 
-### 5.2. RTO không bằng thời gian bấm nút Restore
+### 5.2. RTO does not equal clicking the Restore button
 
-RTO trải từ **phát hiện sự cố → phân loại → chọn target → dựng instance → replay log → kiểm tra dữ liệu → cập nhật ứng dụng/endpoint → smoke test**. Nếu phục hồi dữ liệu mất 15 phút nhưng network/cutover/validation mất 90 phút, RTO thực tế có thể hơn 105 phút.
+RTO spans **incident detection → triage → target selection → instance creation → log replay → data validation → application/endpoint update → smoke test**. Even if database restoration finishes in 15 minutes, if networking, cutover, and validation take 90 minutes, the true RTO exceeds 105 minutes.
 
-### 5.3. Backup thành công chưa đủ để cam kết phục hồi
+### 5.3. Successful backups alone do not guarantee recoverability
 
-Một kế hoạch chỉ được xem là đạt khi:
+A plan is only considered validated when:
 
-1. Bản full backup có trạng thái **Completed/Successful**.
-2. Log backup liên tục cho khoảng thời gian cam kết; có **available recovery range** xác nhận.
-3. Một bản được chọn có thể restore lên destination hợp lệ.
-4. Dữ liệu phục hồi đạt kiểm tra schema, integrity và nghiệp vụ.
-5. Có đường cutover an toàn và đã đo RTO/RPO bằng diễn tập.
+1. Full backups have status **Completed/Successful**.
+2. Log backups are continuous across the committed window, with a confirmed **available recovery range**.
+3. A chosen backup can be restored to a valid destination.
+4. Restored data passes schema, integrity, and business validation checks.
+5. A safe cutover path exists and RTO/RPO have been measured via drills.
 
-Tài liệu RDS MySQL mô tả PITR khả dụng đến **đơn vị giây** trong retention; điều đó là **độ phân giải mốc phục hồi**, không phải lời bảo đảm mọi yêu cầu DR đều đạt **RPO = 0**.
+RDS MySQL documentation notes PITR granularity down to **the second** within retention; that describes **target point resolution**, not a guarantee that every DR scenario achieves **RPO = 0**.
 
-## 6. Lập chính sách data backup cho RDS MySQL
+## 6. Designing a data backup policy for RDS MySQL
 
-### 6.1. Full backup: lịch và thời gian lưu
+### 6.1. Full backups: schedule and retention period
 
-Đối với RDS MySQL theo backup policy cơ bản:
+For RDS MySQL under basic backup policies:
 
-- **Data backup bật mặc định, không thể tắt.**
-- **Tần suất tối thiểu hai lần mỗi tuần**; có thể cấu hình chu kỳ nhiều hơn nếu hỗ trợ.
-- **Retention tối thiểu 7 ngày** và có các mức dài hơn; tài liệu chuẩn nêu thường **7–730 ngày** cho regular backups, có **archived backups** nếu cấu hình giữ lâu hơn 730 ngày ở các loại instance được hỗ trợ.
-- **Backup start time** nên nằm ngoài đỉnh giao dịch nếu có thể, tránh tranh chấp I/O và ảnh hưởng tính ổn định.
-- Cấu hình backup phụ thuộc **engine version, RDS edition, local SSD/cloud disk, region và advanced backup policy**.
+- **Data backup is enabled by default and cannot be disabled.**
+- **Minimum frequency is twice per week**; higher frequencies can be configured where supported.
+- **Minimum retention is 7 days**, with longer options; documentation typically lists **7–730 days** for regular backups, plus **archived backups** when configured beyond 730 days on supported instance types.
+- **Backup start time** should fall outside peak traffic hours where possible to avoid I/O contention and stability impacts.
+- Available backup settings depend on **engine version, RDS edition, local SSD/cloud disk, region, and advanced backup policies**.
 
-**Không suy luận một snapshot mỗi 15 phút tự tạo PITR**: high-frequency snapshot/incremental backup là tính năng và mô hình tính phí khác với **binary log backup**. Cần xem chính xác feature, quota và policy đã bật.
+**Do not assume a snapshot every 15 minutes automatically gives PITR**: high-frequency snapshot/incremental backups are a separate feature and billing model from **binary log backups**. Verify exact enabled features, quotas, and policies.
 
-### 6.2. Đặt chu kỳ theo RTO và chi phí
+### 6.2. Choosing cycles based on RTO and cost
 
-| Loại ứng dụng | Chu kỳ data backup đề xuất để đánh giá | Log backup | Nhận xét |
+| Application type | Suggested data backup cycle to evaluate | Log backup | Notes |
 |---|---|---|---|
-| Sandbox thử nghiệm | Tối thiểu theo dịch vụ | Tùy yêu cầu PITR/lab | Không nên chứa dữ liệu nhạy cảm |
-| Website bán hàng nhỏ | Ít nhất theo chu kỳ chuẩn, cân nhắc hằng ngày | **Bật** nếu cần PITR | Dễ phục hồi lỗi dữ liệu logic |
-| Thanh toán, đơn hàng quan trọng | Full định kỳ và kiểm chứng | **Bắt buộc nếu RPO đòi lịch sử liên tục** | Thêm DR/HA, quy trình diễn tập |
-| Dữ liệu lớn/TB | Backup/snapshot theo quy mô và RTO | Bật theo RPO | Đo restore time và replay overhead |
-| Lưu trữ hồ sơ dài hạn | Regular + archive theo compliance | Không mặc định kéo log bằng số năm | Lập chính sách lưu trữ riêng |
+| Test sandbox | Service minimum | Depends on PITR/lab needs | Should not contain sensitive data |
+| Small retail website | At least standard cycle, consider daily | **Enable** if PITR is needed | Simplifies recovering from logical data errors |
+| Critical payments/orders | Periodic verified full backups | **Mandatory if RPO requires continuous history** | Add DR/HA and drill procedures |
+| Large data / TB scale | Backups/snapshots sized to scale and RTO | Enable per RPO | Measure restore times and replay overhead |
+| Long-term record retention | Regular + archive per compliance | Do not blindly extend logs for years | Establish a separate archival policy |
 
-Bảng là **đề xuất thiết kế**, không phải cấu hình mặc định hay SLA Alibaba Cloud. Việc backup hằng ngày không tự làm RPO tốt hơn nếu PITR vẫn bị tắt.
+This table represents **design recommendations**, not Alibaba Cloud defaults or SLAs. Taking daily backups does not improve RPO if PITR itself is disabled.
 
-### 6.3. Các bước xem/chỉnh trong Console
+### 6.3. Steps to inspect/configure in the Console
 
-1. Đăng nhập **ApsaraDB RDS Console**, chọn **region** và instance đúng.
-2. Vào **Backup and Restoration / Backup and Recovery** (tên có thể thay đổi theo giao diện).
-3. Mở **Backup Strategy/Backup Policy**.
-4. Kiểm tra **Basic Backup** hoặc **Advanced Backup** policy đang dùng; tham số cùng ý nghĩa nhưng bố cục khác nhau.
-5. Xem **Full Backup Start Time, Full Backup Cycle, Full Backup Retention Period, Next Scheduled Backup Time**.
-6. Chọn lịch và retention phù hợp RTO/compliance/quota; không giảm thời gian giữ trước khi thảo luận với chủ dữ liệu.
-7. Xem danh sách **data backup sets**, xác nhận lần backup gần nhất **Success/Completed** và kích thước.
-8. Ghi lại cấu hình **trước/sau, người phê duyệt, thời điểm thay đổi** vào change record.
+1. Log in to the **ApsaraDB RDS Console**, select the right **region** and instance.
+2. Open **Backup and Restoration / Backup and Recovery** (labels may vary slightly in the UI).
+3. Open **Backup Strategy/Backup Policy**.
+4. Check whether **Basic Backup** or **Advanced Backup** policy is active; parameters share meaning though layout differs.
+5. Inspect **Full Backup Start Time, Full Backup Cycle, Full Backup Retention Period, and Next Scheduled Backup Time**.
+6. Choose schedules and retention matching RTO/compliance/quota; never reduce retention without discussing with the data owner.
+7. Inspect the list of **data backup sets**, verifying the latest backup is **Success/Completed** and noting its size.
+8. Record **before/after configuration, approver, and timestamp** in a change record.
 
-### 6.4. Manual backup trước thay đổi có rủi ro
+### 6.4. Manual backups before risky changes
 
-Trước migration DDL, nâng phiên bản ứng dụng, nhập dữ liệu hàng loạt hoặc chạy cleanup job, cân nhắc một **manual data backup** để có thêm restore point gần sự kiện. Tuy nhiên manual backup **không thay thế log backup**, và **backup request được tạo không đồng nghĩa đã hoàn thành**.
+Before DDL migrations, application upgrades, bulk data imports, or cleanup jobs, consider taking a **manual data backup** for a nearby restore point. However, a manual backup **does not replace log backups**, and **initiating a backup request does not mean it has completed**.
 
-Cần đợi trạng thái backup thành công, xác nhận recovery window và ước lượng đủ dung lượng trước khi triển khai thay đổi. Với dữ liệu lớn, việc chạy DDL dài hoặc thao tác UPDATE nặng trong giờ backup có thể làm backup thất bại hoặc ảnh hưởng hiệu năng; sắp xếp cửa sổ bảo trì thích hợp.
+Wait for the backup to report success, confirm the recovery window, and verify sufficient storage before deploying changes. On large datasets, running long DDL or heavy UPDATE jobs during backup windows can cause backups to fail or degrade performance; schedule appropriate maintenance windows.
 
-## 7. Binlog cục bộ và log backup: chính sách retention khác nhau
+## 7. Local binlogs vs log backups: different retention policies
 
-### 7.1. Binlog chứa gì?
+### 7.1. What does a binlog contain?
 
-MySQL binlog ghi các events phục vụ replication và tracking của thay đổi. Hình thức biểu diễn có thể phụ thuộc **binlog_format** (ROW, STATEMENT hoặc MIXED) và engine/version/cấu hình. Với ROW, log bao gồm biến đổi ở row level; với STATEMENT, chứa câu lệnh SQL; không giả định mọi đoạn log sẽ hiện ra dưới dạng SQL dễ đọc.
+MySQL binlogs record change events for replication and change tracking. Representation depends on **binlog_format** (`ROW`, `STATEMENT`, or `MIXED`) and engine/version/configuration. With `ROW`, logs capture row-level modifications; with `STATEMENT`, they contain SQL statements; do not assume every log segment appears as human-readable SQL.
 
-Trên RDS MySQL, quyền truy cập binlog thường bị giới hạn theo role; không yêu cầu root/SSH vào server để đọc file. Tham khảo các biến ở mức read-only nếu có quyền:
+On RDS MySQL, binlog access is typically role-restricted; root/SSH server access is not provided to inspect raw files. Inspect read-only variables if authorized:
 
 ~~~sql
--- Các câu lệnh chỉ đọc, dùng trên tài khoản RDS được cấp quyền.
+-- Read-only queries, executed on an authorized RDS account.
 SELECT @@version AS mysql_version;
 SHOW VARIABLES LIKE 'log_bin';
 SHOW VARIABLES LIKE 'binlog_format';
 SHOW VARIABLES LIKE 'binlog_row_image';
 ~~~
 
-**Không dùng lệnh PURGE BINARY LOGS hoặc chỉnh chính sách dọn log cục bộ** trên production như một bước thực hành. Binlog có thể đang phục vụ replication và backup; Alibaba Cloud có chính sách dọn riêng.
+**Never execute `PURGE BINARY LOGS` or tweak local log cleanup policies** in production as an ad-hoc exercise. Binlogs may be actively serving replication and backups; Alibaba Cloud enforces managed cleanup policies.
 
 ### 7.2. Local retention policy
 
-Tài liệu RDS MySQL 2026 nêu các giá trị mặc định thường gặp:
+2026 RDS MySQL documentation cites common defaults:
 
-| Tham số local binlog | Mặc định tham khảo | Vai trò |
+| Local binlog parameter | Reference default | Purpose |
 |---|---:|---|
-| Retention Period | **3 giờ** | Giữ log cục bộ trong thời gian tối đa, nếu đã backup thành công |
-| Maximum Storage Space Usage | **30%** storage instance | Ngăn binlog chiếm quá nhiều disk |
-| Maximum Files to Retain | **60 files** | Giới hạn số binlog files |
-| Available Storage Space | Có tuỳ chọn auto-delete | Dọn log khi storage usage cao/ít dung lượng |
+| Retention Period | **3 hours** | Maximum local retention duration once successfully backed up |
+| Maximum Storage Space Usage | **30%** of instance storage | Prevents binlogs from consuming excessive disk space |
+| Maximum Files to Retain | **60 files** | Caps the number of binlog files |
+| Available Storage Space | Auto-delete option available | Cleans up logs under high storage usage / low free space |
 
-Đây là **default của local logs** trong tài liệu, có thể khác theo engine/edition/region. RDS có thể tự dọn log cục bộ khi điều kiện an toàn đáp ứng (ví dụ log đã được backup). **Không dùng retention 3 giờ của local binlog để suy luận PITR chỉ tồn tại 3 giờ**: PITR dựa vào **log backup storage**, thường giữ nhiều ngày.
+These are **documented local log defaults** and can vary by engine/edition/region. RDS may automatically purge local logs when safety conditions are met (e.g., logs are already backed up). **Do not infer from a 3-hour local binlog retention that PITR only covers 3 hours**: PITR relies on **log backup storage**, typically retained for days.
 
-### 7.3. Log backup retention và rủi ro khi tắt
+### 7.3. Log backup retention and the risk of disabling it
 
-Đối với Standard Log Backup trong RDS MySQL:
+For Standard Log Backup in RDS MySQL:
 
-- **Bật mặc định** trong cấu hình sản phẩm hiện hành; phải xác nhận instance cụ thể.
-- Thời gian giữ phổ biến **7–730 ngày**, mặc định **7 ngày**.
-- Với policy cơ bản, log backup retention **không vượt data backup retention**.
-- Một số instance **RDS MySQL 5.7 Basic Edition** cố định log retention 7 ngày.
-- Tắt log backup có thể **xóa log backup sets trong 1–3 phút**; không thể khôi phục chúng sau khi đã xóa.
+- **Enabled by default** in current product configurations; confirm on each specific instance.
+- Typical retention is **7–730 days**, defaulting to **7 days**.
+- Under basic policies, log backup retention **cannot exceed data backup retention**.
+- Some **RDS MySQL 5.7 Basic Edition** instances fix log retention at 7 days.
+- Disabling log backups can **delete existing log backup sets within 1–3 minutes**; once deleted, they cannot be recovered.
 
-Tài liệu RDS có cả cách gọi **Log Backup**, **Point-in-time Restore/Recovery** và phiên bản policy mới. Khi nút **Point-in-time Recovery** được tắt trên chính sách tương ứng, **Log Backup cũng có thể bị tắt**, khiến PITR không còn khả dụng. Phải kiểm tra thông báo xác nhận trong Console.
+RDS documentation uses terms like **Log Backup**, **Point-in-time Restore/Recovery**, and newer policy interfaces. Turning off **Point-in-time Recovery** in the corresponding policy may also **disable Log Backup**, rendering PITR unavailable. Always read Console confirmation warnings carefully.
 
-### 7.4. Binlog liên tục quyết định khả năng PITR
+### 7.4. Continuous binlogs determine PITR viability
 
 ~~~mermaid
 flowchart LR
     F["Full backup T0"] --> L1["binlog T0-T1"]
     L1 --> L2["binlog T1-T2"]
     L2 --> L3["binlog T2-T3"]
-    L3 --> R["PITR tại T3"]
-    X["Thiếu log T1-T2"] -. "Chuỗi không còn liên tục" .-> L2
+    L3 --> R["PITR at T3"]
+    X["Missing log T1-T2"] -. "Chain broken" .-> L2
 ~~~
 
-Giả sử có đầy đủ full backup, nhưng thiếu log từ 03:15 đến 03:20. Không thể đơn giản áp log sau 03:20 vào trạng thái 03:15 và gọi đó là PITR chính xác tại 04:00, vì DB có thể mất các transaction trong khoảng trống. **Không hứa phục hồi vượt đoạn thiếu log** mà chưa có cơ chế backup hợp lệ khác.
+Suppose a full backup exists, but logs between 03:15 and 03:20 are missing. You cannot simply apply logs after 03:20 onto the 03:15 state and call it an accurate PITR at 04:00, because transactions in the gap would be lost. **Never promise recovery across a missing log gap** unless another valid backup mechanism exists.
 
-## 8. Standard Log Backup so với Enhanced PITR
+## 8. Standard Log Backup vs Enhanced PITR
 
-Alibaba Cloud đã triển khai từng giai đoạn cơ chế **Point-in-Time Recovery (PITR) policy tăng cường** cho RDS MySQL. Hai cách có cùng nền tảng data backup + binlog, nhưng khác **quản lý retention/độ dài recovery window**.
+Alibaba Cloud has rolled out an enhanced **Point-in-Time Recovery (PITR) protection policy** for RDS MySQL in phases. Both approaches share the data backup + binlog foundation, differing in **retention management and recovery window guarantees**.
 
-### 8.1. Standard log backup truyền thống
+### 8.1. Traditional Standard Log Backup
 
-Với retention 7 ngày và full backup vài lần/tuần, khả năng chọn một thời điểm cách đây đúng 7 ngày có thể dao động do **bản full backup phụ thuộc** bị xóa hoặc backup bị trễ. Do đó, một số trường hợp có retention cấu hình 7 ngày nhưng **available recovery range** thực tế bắt đầu muộn hơn mong đợi.
+With 7-day retention and full backups running a few times a week, the ability to pick an exact timestamp 7 days ago can fluctuate if the **dependent base full backup** expires or a backup was delayed. Consequently, configured 7-day retention may yield an actual **available recovery range** starting later than expected.
 
-Đây là lý do phải đọc **Time Range of Specific Points in Time for Restoration** hoặc thông tin recovery range có thực, không suy từ con số retention thuần.
+This is why you must check **Time Range of Specific Points in Time for Restoration** or the actual recovery range metadata rather than trusting the nominal retention number alone.
 
-### 8.2. Enhanced PITR bảo vệ cửa sổ thời gian
+### 8.2. Enhanced PITR protecting the time window
 
-Chế độ PITR tăng cường giữ **một full backup hợp lệ trước đầu cửa sổ được bảo vệ** và toàn bộ log backups tiếp theo để bảo đảm chuỗi phục hồi. Ví dụ đặt window **7 ngày**, hệ thống có thể cần giữ **7–9 ngày dữ liệu backup** hoặc một số backup sets bổ sung để che đoạn trước mốc 7 ngày.
+Enhanced PITR retains **a valid full backup preceding the start of the protected window** along with all subsequent log backups to guarantee the recovery chain. For example, with a **7-day** window, the system may retain **7–9 days of backup data** or extra backup sets to cover the span prior to the 7-day mark.
 
-Chế độ Enhanced PITR **chỉ khả dụng ở các region/instance đáp ứng điều kiện**. Tài liệu Alibaba Cloud nói rollout theo region, storage và version; instance mới có thể cần thời gian sau khi tạo trước khi chức năng PITR mới xuất hiện.
+Enhanced PITR is **only available in eligible regions/instances**. Alibaba Cloud documentation notes phased rollout by region, storage type, and version; newly created instances may take time before the new PITR capability appears.
 
-| Tiêu chí | Standard Log Backup | Enhanced PITR |
+| Criterion | Standard Log Backup | Enhanced PITR |
 |---|---|---|
-| Nguồn dữ liệu | Full data backup + log backup | Giống nhau |
-| Quản lý retention | Gắn với chu kỳ backup/log retention truyền thống | Giữ thêm backup dependency cho recovery window |
-| Khoảng lịch sử restore | Có thể dao động gần ranh giới retention | Thiết kế để bảo vệ đủ khoảng thời gian cấu hình |
-| Cấu hình | Log Backup + retention | Bật Point-in-time Recovery + retention/window |
-| Khả dụng | Nhiều loại RDS MySQL | Rollout có điều kiện region/instance |
-| Chi phí | Backup storage vượt quota | Có thể giữ thêm backups/logs và phát sinh phí |
+| Data source | Full data backup + log backup | Same |
+| Retention management | Tied to traditional backup/log retention cycles | Retains additional dependent backups for the recovery window |
+| Historical restore span | May fluctuate near retention boundaries | Designed to cover the full configured window |
+| Configuration | Log Backup + retention | Enable Point-in-time Recovery + retention/window |
+| Availability | Broad RDS MySQL support | Conditional rollout by region/instance |
+| Cost | Backup storage exceeding free quota | May retain extra backups/logs and incur storage fees |
 
-**Đừng coi Enhanced PITR là khả năng khôi phục dữ liệu đã bị xóa khỏi backup storage trước khi bật.** Việc chuyển chế độ không tái tạo lịch sử đã mất, và chỉ bảo vệ window theo điều kiện hiện tại.
+**Do not treat Enhanced PITR as a way to recover backups deleted before it was enabled.** Switching modes does not reconstruct lost history and only protects the window under current conditions.
 
-### 8.3. Kiểm tra policy và recovery range
+### 8.3. Checking policies and recovery ranges
 
-1. Vào **RDS → Backup and Restoration → Backup Strategy**.
-2. Xem **Log Backup**, **Point-in-time Recovery**, retention và cửa sổ restore trên Console.
-3. Nếu enhanced PITR khả dụng, kiểm tra điều kiện bật và cấu hình theo chính sách dữ liệu.
-4. Xem **Time Range of Specific Points in Time for Restoration** hoặc API recovery-time tương ứng để xác định mốc thực tế.
-5. Ghi **ngày/giờ theo timezone**, so sánh với mục tiêu retention/RPO.
-6. Đặt alert khi range bị ngắn hơn chính sách hoặc log backup thất bại.
-7. Diễn tập restore một mốc sát đầu window để kiểm tra kết quả.
+1. Go to **RDS → Backup and Restoration → Backup Strategy**.
+2. Inspect **Log Backup**, **Point-in-time Recovery**, retention, and restore window in the Console.
+3. If Enhanced PITR is available, check eligibility and configure per data policy.
+4. Check **Time Range of Specific Points in Time for Restoration** or the corresponding recovery-time API to verify actual boundaries.
+5. Record **date/time with timezone**, comparing against retention and RPO targets.
+6. Set alerts if the range shrinks below policy or if log backups fail.
+7. Practice restoring a timestamp near the start of the window to verify end-to-end validity.
 
-Chọn **7 ngày** cho một hệ thống có nguy cơ phát hiện lỗi âm thầm sau 3 tuần có thể không đủ. Retention phải dựa trên **thời gian phát hiện lỗi + quy định tuân thủ**, không dựa đơn thuần vào default.
-## 9. Quy trình PITR toàn bộ RDS MySQL sang instance mới
+Choosing **7 days** for a system where silent data corruption might go unnoticed for 3 weeks can be insufficient. Retention must reflect **detection lead time + compliance rules**, not just the default setting.
 
-**Tình huống:** production RDS MySQL vẫn hoạt động nhưng một lệnh xóa nhầm dữ liệu lúc 10:15 UTC. Chủ dữ liệu cần phiên bản DB trước lỗi, muốn tránh ghi đè ngay instance gốc.
+## 9. Full RDS MySQL PITR procedure to a new instance
 
-### 9.1. Preflight bắt buộc
+**Scenario:** production RDS MySQL is still healthy, but an accidental delete removed data at 10:15 UTC. The data owner needs the pre-error state without overwriting the live instance immediately.
 
-| Điều kiện | Cần kiểm tra |
+### 9.1. Mandatory preflight checks
+
+| Check item | What to verify |
 |---|---|
-| Instance | Đúng account, region, instance ID, engine version, edition |
-| Sự cố | Thời gian phát hiện, người xác nhận, phạm vi bảng/DB |
-| Target time | Mốc **trước commit lỗi**, timezone được quy đổi rõ |
-| Backup foundation | Full backup hợp lệ trước target và log backup liên tục |
-| Recovery range | Target nằm trong **available recovery time range** hiển thị |
-| Billing | Quyền và ngân sách tạo RDS instance mới |
-| Network | VPC/vSwitch, Security Group, whitelist, endpoint và ứng dụng kiểm tra |
-| Account | Quyền đọc DB sau restore, password/privileges và thông tin quản trị |
-| Integrity | Tiêu chí row counts, checksum, foreign keys, số đơn hàng |
-| Cutover | Kế hoạch dừng writes/quy trình sync chọn lọc/rollback |
-| Security | RAM authorization, audit logs, mã hóa và phân loại dữ liệu |
+| Instance | Correct account, region, instance ID, engine version, edition |
+| Incident | Detection time, confirming stakeholder, affected DB/table scope |
+| Target time | Timestamp **before the erroneous commit**, explicitly converted by timezone |
+| Backup foundation | Valid full backup before target + continuous log backups |
+| Recovery range | Target falls inside the displayed **available recovery time range** |
+| Billing | Authorization and budget to launch a new RDS instance |
+| Network | VPC/vSwitch, Security Group, IP whitelist, endpoint, and test client |
+| Accounts | DB read privileges post-restore, passwords/privileges, admin details |
+| Integrity | Criteria for row counts, checksums, foreign keys, order numbers |
+| Cutover | Plan for halting writes, selective sync, and rollback |
+| Security | RAM authorization, audit logs, encryption, and data classification |
 
-**Không chọn thời điểm chỉ bằng cảm giác.** Nếu có transaction lớn chạy qua 10:15, thời điểm bắt đầu request khác thời điểm **commit**. Đối chiếu application logs, database audit, SQL Explorer, DMS data tracking, trace IDs và change ticket để khoanh mốc.
+**Do not pick a timestamp by guesswork.** If a long transaction spanned 10:15, request start time differs from **commit** time. Correlate application logs, database audits, SQL Explorer, DMS data tracking, trace IDs, and change tickets to pinpoint the timestamp.
 
-### 9.2. Thao tác restore qua Console
+### 9.2. Restoring via Console
 
-1. Đăng nhập **ApsaraDB RDS Console**, chọn region chứa instance và instance ID nguồn.
-2. Vào **Backup and Restoration**.
-3. Chọn **Restore Database/Restore Instance** hoặc thao tác restore tương ứng từ bản backup.
-4. Chọn **Restore Mode: By Time / Point in Time**.
-5. Chọn chính xác **Restoration Time** nằm trong **available recovery range**.
-6. Cấu hình **instance mới**: region/zone cho phép, billing method (ví dụ pay-as-you-go cho diễn tập ngắn), storage/compute, VPC/vSwitch, network access và các tham số được Console yêu cầu.
-7. Xem phí ước tính và tạo instance; **không đụng instance nguồn** trong toàn bộ quá trình restore full instance.
-8. Chờ tiến trình restore hoàn tất và instance mới ở trạng thái **Running**.
-9. Truy cập instance mới qua **private endpoint**, kiểm tra schema, data integrity, accounts và permissions.
-10. Ghi thời gian phục hồi, mốc target, ID instance, backup chain và các bài kiểm thử; **chưa cập nhật production connection string** khi chưa qua phê duyệt.
+1. Sign in to the **ApsaraDB RDS Console**, select the source region and instance ID.
+2. Open **Backup and Restoration**.
+3. Choose **Restore Database/Restore Instance** or the corresponding backup restore action.
+4. Select **Restore Mode: By Time / Point in Time**.
+5. Pick the exact **Restoration Time** within the **available recovery range**.
+6. Configure the **new instance**: allowed region/zone, billing method (e.g., pay-as-you-go for short drills), storage/compute, VPC/vSwitch, network access, and other Console-required settings.
+7. Review estimated costs and launch the instance; **do not touch the source instance** during the full-instance restore.
+8. Wait for restoration to complete and the new instance to reach **Running** status.
+9. Connect to the new instance via its **private endpoint** and verify schema, data integrity, accounts, and permissions.
+10. Document restoration duration, target timestamp, instance IDs, backup chain, and verification results; **do not update production connection strings** without formal approval.
 
-Tài liệu full-data restore của Alibaba Cloud mô tả thao tác này theo hướng **tạo một RDS MySQL instance mới**. Restore toàn bộ instance không có nghĩa copy thẳng backup xuống production và ghi đè. Các thông tin như whitelist, backup settings hoặc một số account/parameter settings được kế thừa theo quy tắc của dịch vụ, nhưng vẫn **phải xác minh thủ công**.
+Alibaba Cloud's full-data restore documentation describes this operation as **creating a new RDS MySQL instance**. Full-instance restoration does not copy a backup directly onto production to overwrite it. Metadata such as IP whitelists, backup settings, or certain account/parameter settings follow service inheritance rules, yet must still be **verified manually**.
 
-### 9.3. Sau restore, kiểm chứng có hệ thống
+### 9.3. Systematic post-restore verification
 
-- **Source schema:** các bảng và index mong đợi có tồn tại không?
-- **Đơn hàng quan trọng:** những đơn trước sự cố có đầy đủ, số tiền và trạng thái đúng không?
-- **Giao dịch sau mốc target:** có giao dịch hợp lệ bị bỏ khỏi restored instance không? Cần kế hoạch merge/replay.
-- **Khóa ngoại/unique constraints:** restore có còn tham chiếu đúng không?
-- **Sequences/auto-increment:** có collision nếu merge vào production không?
-- **Tài khoản/permissions:** đúng least privilege; không mở public RDS endpoint chỉ để test.
-- **Ứng dụng:** dùng staging app kiểm tra read-only/smoke tests trước.
-- **Runtime:** so sánh phiên bản MySQL, character set, time zone, SQL mode, stored procedures/triggers/events.
+- **Source schema:** do all expected tables and indexes exist?
+- **Critical orders:** are orders prior to the incident intact with accurate amounts and statuses?
+- **Post-target transactions:** were valid transactions excluded from the restored instance? Prepare a merge/replay plan.
+- **Foreign keys/unique constraints:** are references intact after restore?
+- **Sequences/auto-increment:** could ID collisions happen if merging back into production?
+- **Accounts/permissions:** enforce least privilege; never expose a public RDS endpoint just for testing.
+- **Application:** run staging app read-only/smoke tests first.
+- **Runtime:** compare MySQL version, character set, time zone, SQL mode, and stored procedures/triggers/events.
 
-**Không trỏ ngay production vào clone đã restore** nếu có các writes hợp lệ sau target hoặc state ở các systems khác như Redis, OSS, Message Queue. Cần thực hiện **reconciliation** theo nghiệp vụ.
+**Never repoint production immediately to the restored clone** if valid writes occurred after the target timestamp or external systems (Redis, OSS, Message Queue) hold post-target state. Perform business **reconciliation** first.
 
-## 10. Restore chỉ một database hoặc một số bảng
+## 10. Restoring only one database or specific tables
 
-Không phải sự cố nào cũng cần phục hồi cả RDS instance. Nếu chỉ bảng **orders** bị xóa nhầm, phục hồi toàn bộ instance về mốc cũ có thể làm mất dữ liệu hợp lệ của **customers, inventory, payments** phát sinh sau đó.
+Not every incident warrants restoring an entire RDS instance. If only the **orders** table was dropped accidentally, rolling back the whole instance to an earlier timestamp would lose valid subsequent updates to **customers, inventory, and payments**.
 
-### 10.1. Quyết định theo phạm vi
+### 10.1. Scope-based decision guide
 
-| Phạm vi cần lấy lại | Phương án phù hợp | Điểm cần cân nhắc |
+| Recovery scope needed | Suitable approach | Considerations |
 |---|---|---|
-| Toàn bộ instance tại thời điểm T | Full PITR vào **instance mới** | Sau restore phải xử lý mọi writes sau T |
-| Vài tables trong một database | RDS **individual database/table restore** nếu hỗ trợ | Giới hạn edition, storage type, destination và phí |
-| Một số rows bị xóa/cập nhật sai | Restore clone trước T → trích rows → merge có kiểm soát | Không ghi đè các rows được sửa hợp lệ sau T |
-| Database riêng lẻ cần export | Logical dump hoặc Data Disaster Recovery/DBS | Kiểm tra consistency và binlog/PITR riêng |
-| Khôi phục server không còn chạy | Backup retained after release/recycle bin/cross-region | Chính sách giữ backup sau khi xóa instance |
-| Nhiều dịch vụ đồng bộ dữ liệu | Restore + reconciliation/outbox/compensation | Đảm bảo tổng thể nghiệp vụ nhất quán |
+| Entire instance at time T | Full PITR into a **new instance** | Must handle all valid writes after T |
+| A few tables in a database | RDS **individual database/table restore** if supported | Edition, storage type, destination, and fee constraints |
+| Specific deleted/corrupted rows | Restore clone before T → extract rows → controlled merge | Avoid overwriting rows validly updated after T |
+| Single database export | Logical dump or Data Disaster Recovery/DBS | Verify consistency and separate binlog/PITR |
+| Recovering a deleted server | Retained backups post-release / recycle bin / cross-region | Post-release backup retention policies |
+| Cross-service state sync | Restore + reconciliation / outbox / compensation | Ensure end-to-end business consistency |
 
-### 10.2. RDS MySQL database/table restore có điều kiện
+### 10.2. Conditions on RDS MySQL database/table restore
 
-Tài liệu riêng của Alibaba Cloud về khôi phục **individual databases and tables** mô tả:
+Alibaba Cloud documentation on restoring **individual databases and tables** notes:
 
-- Có chế độ **standard restoration** và **fast restoration** với giới hạn khác nhau.
-- Với **Premium Local SSD**, standard restore có thể hỗ trợ **original instance hoặc new instance** theo điều kiện.
-- Với **cloud disks**, database/table restore tiêu chuẩn thường chỉ hỗ trợ **original instance**.
-- **Fast restoration** có hạn chế về storage type, destination và gói free/paid; không coi mọi instance đều được chọn “Any Point in Time”.
-- Khi restore vào original instance, có thể tạo các bảng mới với hậu tố như **_backup**, tránh ghi đè dữ liệu hiện tại.
-- Một số tính năng mới có thể yêu cầu **CDM/fast database-table restore**, billing method và retention riêng.
+- There are **standard restoration** and **fast restoration** modes with distinct limitations.
+- With **Premium Local SSD**, standard restore may support **either the original instance or a new instance** depending on conditions.
+- With **cloud disks**, standard database/table restore typically supports **only the original instance**.
+- **Fast restoration** has constraints around storage type, destination, and free/paid tiers; do not assume every instance supports “Any Point in Time” granular restore.
+- Restoring to the original instance may create tables with suffixes such as **_backup** to avoid overwriting live data.
+- Newer capabilities may require **CDM/fast database-table restore** with separate billing methods and retention rules.
 
-**Phải xem Capability/Available Methods trong Console đúng instance.** Không đưa giả định “cloud disk có thể restore từng table vào new instance” vào runbook nếu trang sản phẩm không cho phép.
+**Always inspect Capability/Available Methods in the Console for your exact instance.** Never write an assumption like “cloud disk instances can restore individual tables into a new instance” into a runbook if the product specs disallow it.
 
-### 10.3. Quy trình phục hồi bảng riêng an toàn
+### 10.3. Safe individual table recovery workflow
 
-1. Kiểm tra **individual database/table restore** có hỗ trợ engine/edition/storage type không.
-2. Chọn database/table cần khôi phục, **mốc PITR trước lỗi** hoặc backup set phù hợp.
-3. Chọn destination và tên target **không trùng tên production** nếu quy trình cho phép.
-4. Chờ restore hoàn tất rồi **so cấu trúc cột, row count và các khóa liên kết**.
-5. Trước khi merge, xác định các rows được thay đổi hợp lệ sau sự cố.
-6. Dùng **staging table**, batch import hoặc SQL upsert có khóa nghiệp vụ/transaction được review.
-7. Thực hiện với giới hạn QPS/lock timeout thích hợp; ghi audit cho từng batch.
-8. Chỉ đánh dấu completed sau khi đối chiếu trạng thái với dữ liệu hệ thống khác và business owners.
-9. Cleanup bảng **_backup**/clone sau khi hết thời hạn giữ để rollback và kiểm toán.
+1. Confirm whether **individual database/table restore** supports your engine/edition/storage type.
+2. Select the target database/table and **pre-error PITR timestamp** or suitable backup set.
+3. Choose a destination and target name **that do not collide with production names** where supported.
+4. Wait for completion, then **compare column schemas, row counts, and relational keys**.
+5. Before merging, identify rows validly modified after the incident.
+6. Use a **staging table**, batched import, or reviewed SQL upsert keyed by business keys within transactions.
+7. Throttle with appropriate QPS/lock timeouts and log audits per batch.
+8. Mark completed only after reconciling with external system states and business owners.
+9. Clean up **_backup** tables/clones after the rollback/audit retention window expires.
 
-Không thực hiện trực tiếp **REPLACE INTO** cho một bảng quan trọng nếu chưa hiểu cascades/foreign keys/triggers: thao tác này có thể tạo xóa-chèn lại và hiệu ứng dây chuyền.
+Never blindly run **REPLACE INTO** on critical tables without understanding cascades/foreign keys/triggers: `REPLACE INTO` performs delete-then-insert and can trigger unintended cascading side effects.
 
-## 11. Chọn target time theo timezone và thứ tự giao dịch
+## 11. Selecting target time by timezone and transaction ordering
 
-### 11.1. Đồng hồ của ai?
+### 11.1. Whose clock is it?
 
-Một hệ thống có thể dùng các thời điểm sau:
+A system may display timestamps from multiple clocks:
 
-- **User-facing time** theo Asia/Ho_Chi_Minh (UTC+07:00).
-- **Application logs** theo UTC hoặc local timezone của container.
-- **RDS/MySQL server time_zone** có thể khác UTC.
-- **Console restore time** hiển thị theo timezone/giao diện hiện hành.
-- **Audit events** chứa timestamps theo nguồn log và độ phân giải khác nhau.
+- **User-facing time** in `Asia/Ho_Chi_Minh` (UTC+07:00).
+- **Application logs** in UTC or container local timezone.
+- **RDS/MySQL server `time_zone`** potentially differing from UTC.
+- **Console restore time** displayed in the UI's active timezone.
+- **Audit events** containing timestamps from varied log sources and precisions.
 
-**Quy tắc:** trước khi nhập Restoration Time, chuyển về một hệ quy chiếu (khuyến nghị UTC) rồi xác nhận Console đang dùng timezone nào. Không chọn 10:14:59 của Việt Nam như 10:14:59 UTC.
+**Rule:** before entering a Restoration Time, normalize to one reference frame (UTC recommended) and confirm which timezone the Console expects. Never enter 10:14:59 Vietnam time as 10:14:59 UTC.
 
-Ví dụ:
+Example:
 
-| Sự kiện | Giờ TP.HCM (UTC+7) | UTC |
+| Event | Ho Chi Minh time (UTC+7) | UTC |
 |---|---|---|
-| Backup full minh họa | 09:00, 29/11/2026 | 02:00, 29/11/2026 |
-| DELETE nhầm commit | 17:15, 29/11/2026 | 10:15, 29/11/2026 |
-| Target dự định | 17:14:59, 29/11/2026 | 10:14:59, 29/11/2026 |
-| Phát hiện | 17:20, 29/11/2026 | 10:20, 29/11/2026 |
+| Illustrative full backup | 09:00, Nov 29, 2026 | 02:00, Nov 29, 2026 |
+| Accidental DELETE commit | 17:15, Nov 29, 2026 | 10:15, Nov 29, 2026 |
+| Planned target | 17:14:59, Nov 29, 2026 | 10:14:59, Nov 29, 2026 |
+| Detection | 17:20, Nov 29, 2026 | 10:20, Nov 29, 2026 |
 
-Những mốc này là **dữ liệu ví dụ**, không phải event của một RDS instance thật.
+These timestamps are **illustrative examples**, not events from a real RDS instance.
 
-### 11.2. Lấy mốc commit lỗi đáng tin hơn timestamp thao tác
+### 11.2. Error commit time is more reliable than action start time
 
-Một sự kiện thao tác có thể xảy ra qua nhiều bước:
+An operational event can unfold across multiple steps:
 
-1. Operator mở SQL console lúc 10:14:58.
-2. Query bắt đầu thực thi lúc 10:15:01.
-3. Transaction **COMMIT** lúc 10:15:07.
-4. Application alert lúc 10:15:15.
+1. Operator opens the SQL console at 10:14:58.
+2. Query begins executing at 10:15:01.
+3. Transaction **COMMITs** at 10:15:07.
+4. Application alert triggers at 10:15:15.
 
-Nếu lấy 10:14:59, có thể loại cả những giao dịch hợp lệ giữa 10:15:00–10:15:06. Nếu phục hồi tới 10:15:08, câu lệnh xóa sai có thể đã được replay. Cần phân tích **transaction boundary** và lựa chọn có kiểm chứng: phục hồi trước commit lỗi rồi merge các giao dịch hợp lệ phát sinh sau target.
+Picking 10:14:59 might discard valid transactions committed between 10:15:00 and 10:15:06. Restoring to 10:15:08 replays the accidental deletion. Analyze **transaction boundaries** and make a verified choice: restore prior to the bad commit and merge valid post-target transactions.
 
-### 11.3. Rủi ro với precision một giây
+### 11.3. Risks with one-second precision
 
-RDS MySQL PITR cho phép chọn **mốc theo giây** trong range. Khi hàng trăm transactions commit trong cùng giây, một mốc giây không phải lúc nào cũng đủ phân định đúng một transaction. Với bài toán yêu cầu loại chính xác một giao dịch, cân nhắc khôi phục một clone và dùng **binlog event analysis, DMS data tracking, selective row recovery** ở môi trường cô lập; đừng tự áp dụng thao tác đảo ngược DML trên production.
-## 12. MySQL binlog: cách đọc và kiểm tra an toàn
+RDS MySQL PITR offers **second-level granularity** within range. When hundreds of transactions commit in the same second, a timestamp alone cannot always isolate a single transaction. When an exact transaction must be excluded, consider restoring a clone and performing **binlog event analysis, DMS data tracking, and selective row recovery** in isolation; do not apply reverse DML directly to production without thorough analysis.
 
-### 12.1. Binlog format
+## 12. MySQL binlogs: how to read and inspect safely
 
-| Format | Chứa gì? | Khi xem log |
+### 12.1. Binlog formats
+
+| Format | Contains | When reading logs |
 |---|---|---|
-| STATEMENT | Các SQL statements có thể tái chạy | Dễ nhìn cú pháp nhưng có nondeterministic cases |
-| ROW | Các row events ghi thay đổi | mysqlbinlog có thể giải mã để xem chi tiết |
-| MIXED | Kết hợp STATEMENT và ROW | Phải phân tích theo từng event |
+| `STATEMENT` | Replayable SQL statements | Readable syntax, but nondeterministic edge cases exist |
+| `ROW` | Row-level change events | `mysqlbinlog` can decode event details |
+| `MIXED` | Combination of `STATEMENT` and `ROW` | Must analyze event by event |
 
-Ở RDS MySQL, format cụ thể phụ thuộc phiên bản và cấu hình; kiểm tra **binlog_format** thay vì giả định. Những câu lệnh SELECT thông thường không thay đổi dữ liệu sẽ không tạo events phục hồi dữ liệu như DML.
+In RDS MySQL, the exact format depends on version and configuration; verify **`binlog_format`** rather than assuming. Standard `SELECT` statements that do not alter data do not generate data-recovery DML events.
 
-### 12.2. Kiểm tra biến cấu hình chỉ đọc
+### 12.2. Read-only configuration checks
 
 ~~~sql
--- Chỉ đọc, thực hiện khi được cấp quyền trên RDS.
+-- Read-only; run when granted appropriate RDS privileges.
 SELECT @@version AS mysql_version;
 SHOW VARIABLES LIKE 'log_bin';
 SHOW VARIABLES LIKE 'binlog_format';
 SHOW VARIABLES LIKE 'binlog_row_image';
 ~~~
 
-**Không chạy PURGE BINARY LOGS**, thay đổi replication settings hoặc tắt binlog trên production. RDS MySQL quản lý binlog để hỗ trợ replication và backup. Việc xem hoặc tải binlog tùy quyền, engine version, tính năng Console và audit policy của tài khoản.
+**Do not run `PURGE BINARY LOGS`**, alter replication settings, or disable binlogs in production. RDS MySQL manages binlogs for replication and backup. Viewing or downloading binlogs depends on privileges, engine version, Console features, and account audit policies.
 
-### 12.3. Binlog cục bộ không phải file backup tải xuống
+### 12.3. Local binlogs vs downloadable log backup files
 
-RDS quản lý binlog trên instance và **log backups** trong backup storage. Nếu có quyền, người dùng có thể tải một số file log backup qua Console/API theo sản phẩm; download có thể tạo task xử lý/định dạng và phí network/conversion.
+RDS manages local binlogs on the instance and **log backups** in backup storage. If authorized, users can download certain log backup files via Console/API per product rules; downloading may trigger processing/formatting tasks and network/conversion charges.
 
-**Đừng coi file binlog tải về là SQL dump**. Muốn replay đúng cần biết engine version, format, file sequence, GTID/positions, backup nền, compression/encryption, timezone và transaction boundaries. Với bài toán khôi phục RDS thông thường, chọn **Restore By Time** trong Console để dịch vụ kết hợp chain phù hợp thay vì ghép file thủ công.
+**Do not mistake a downloaded binlog file for a SQL dump.** Replaying it manually requires matching engine version, format, file sequence, GTIDs/positions, base backup, compression/encryption, timezone, and transaction boundaries. For routine RDS recovery, use **Restore By Time** in the Console so the service coordinates the chain automatically.
 
-### 12.4. mysqlbinlog chỉ dùng trong lab self-managed
+### 12.4. `mysqlbinlog` is only for self-managed/sandbox inspection
 
-Với MySQL **tự quản** hoặc bản phục hồi clone đã được tách khỏi production, **mysqlbinlog** có thể đọc các file binlog:
+On **self-managed** MySQL or a restored clone detached from production, **`mysqlbinlog`** can decode binlog files:
 
 ~~~bash
-# Chỉ giải mã file binlog mẫu; không ghi vào database.
+# Decode a sample binlog file only; does not write to any database.
 mysqlbinlog --verbose --base64-output=DECODE-ROWS \
   --start-datetime="2026-11-29 10:00:00" \
   --stop-datetime="2026-11-29 10:14:59" \
   ./binlog-demo.000001 > ./decoded-events.txt
 ~~~
 
-**Lưu ý:** datetime filter do công cụ diễn giải theo timezone của môi trường/nguồn log; phải xác minh trước khi dùng. Ví dụ trên **chỉ đọc và xuất nội dung**, không pipe vào một MySQL server. Binlog có thể chứa PII hoặc dữ liệu nhạy cảm, nên output phải được bảo vệ và có retention.
+**Note:** datetime filters are interpreted according to the environment/log source timezone; verify before use. The example above **only reads and outputs decoded text** without piping into a MySQL server. Binlogs may contain PII or sensitive data, so decoded outputs must be secured and governed by retention policies.
 
-### 12.5. Lỗi nguy hiểm phải tránh
+### 12.5. Dangerous mistakes to avoid
 
-- **Không tự replay binlog vào production** bằng pipe mysqlbinlog sang mysql khi chưa chứng minh transaction ordering/idempotency.
-- **Không purge local binlogs để giảm phí backup**: phí backup storage khác local disk, và có thể ảnh hưởng replication.
-- **Không giải nén hoặc đặt binary logs trong OSS public-read**.
-- **Không tắt log backup** khi đang điều tra sự cố; có thể mất toàn bộ chuỗi lịch sử PITR.
-- **Không lấy 3 giờ local binlog retention làm recovery window 3 giờ**: log backup giữ riêng.
-- **Không coi một event SQL đã tìm thấy là bằng chứng có thể đảo ngược an toàn mọi bảng khác**: transaction có thể liên quan triggers, foreign keys hoặc multi-table operations.
+- **Never replay binlogs directly into production** by piping `mysqlbinlog` into `mysql` without proving transaction ordering and idempotency.
+- **Never purge local binlogs to reduce backup fees**: backup storage billing is separate from local disk, and purging can disrupt replication.
+- **Never store uncompressed/extracted binary logs in public-read OSS buckets.**
+- **Never disable log backups** during an ongoing incident investigation; doing so can wipe out PITR history.
+- **Never equate 3-hour local binlog retention with a 3-hour PITR recovery window**: log backups are stored separately.
+- **Never assume a single SQL event found in a log proves all related tables can be safely inverted**: transactions may involve triggers, foreign keys, or multi-table updates.
 
-## 13. Khi nào dùng Data Disaster Recovery (DBS) hoặc logical backup?
+## 13. When to use Data Disaster Recovery (DBS) or logical backups?
 
-ApsaraDB RDS có backup mặc định, nhưng có thể cần backup bổ sung cho **subset tables, cross-account, thời gian lưu dài hoặc tiêu chí DR đặc biệt**.
+ApsaraDB RDS includes built-in backups, yet additional mechanisms may be required for **table subsets, cross-account isolation, extended retention, or specialized DR criteria**.
 
-### 13.1. Đánh giá các công cụ
+### 13.1. Evaluating the tools
 
-| Công cụ | Phù hợp | Hạn chế |
+| Tool | Best suited for | Limitations |
 |---|---|---|
-| **RDS full data + log backup** | PITR toàn bộ instance do dịch vụ quản lý | Backup cơ bản cùng region, chain/retention giới hạn |
-| **RDS individual table/database restore** | Lấy một bảng/DB nếu engine hỗ trợ | Giới hạn storage/edition/destination, có thể có phí CDM |
-| **RDS cross-region backup** | Bản backup dự phòng ở region khác | Đồng bộ không tức thời, phí và điều kiện restore |
-| **Data Disaster Recovery (DBS)** | DB/table backup, lịch backup, cross-account/OSS tùy gói | Có phí riêng, cấu hình schedule và quyền |
-| **mysqldump hoặc logical export** | Migration một database/table, điều tra schema | Không có PITR nếu không quản binlog chain riêng |
-| **DTS (Data Transmission Service)** | Migration và đồng bộ thay đổi liên tục | **Không phải bản backup bất biến**; lỗi DML có thể replicate |
-| **Self-managed binlog replay** | Phục hồi nâng cao sau full backup trong sandbox | Cần chuyên môn, có nguy cơ tạo thêm corruption |
+| **RDS full data + log backup** | Managed full-instance PITR | Base backups reside in same region; chain/retention bounds |
+| **RDS individual table/database restore** | Restoring specific tables/DBs where engine supports | Storage/edition/destination limits, potential CDM fees |
+| **RDS cross-region backup** | Backup copies in another region | Non-instant sync, fees, and restore constraints |
+| **Data Disaster Recovery (DBS)** | DB/table backups, custom schedules, cross-account/OSS per plan | Separate billing, schedule and permission setup |
+| **`mysqldump` or logical export** | Single-DB/table migration, schema inspection | No PITR unless managing a separate binlog chain |
+| **DTS (Data Transmission Service)** | Migration and continuous CDC sync | **Not an immutable backup**; erroneous DML propagates |
+| **Self-managed binlog replay** | Advanced recovery after full backup in sandbox | Requires deep expertise; risks further corruption |
 
-**DBS/Data Disaster Recovery không thay yêu cầu data backup RDS.** Nếu chọn thêm DBS, phải biết rõ đang backup những tables nào, retention, dữ liệu ở region/account nào, có incremental log hay không, lịch restore và ngân sách.
+**DBS/Data Disaster Recovery does not eliminate RDS data backup requirements.** If adding DBS, document exactly which tables are backed up, retention, target region/account, incremental log coverage, restore schedules, and budget.
 
-### 13.2. Logical backup với mysqldump có giới hạn gì?
+### 13.2. Limitations of logical backups with `mysqldump`
 
-- Dump/import nhiều TB dữ liệu có thể rất chậm, RTO không đạt.
-- Tùy engine/storage, **--single-transaction** giúp có snapshot nhất quán với InnoDB khi không có DDL cạnh tranh; không bảo đảm mọi table engines.
-- Cần kiểm tra backup **triggers, routines, events, user privileges, collations, timezone** theo mục tiêu; mặc định có thể không đủ.
-- Nếu không có log chain tương ứng, chỉ restore về **thời điểm dump**.
-- Dump SQL plaintext cần mã hóa, quản lý access, retention và quyền đọc các bảng nhạy cảm.
+- Dumping/importing multi-TB datasets can be extremely slow, failing RTO targets.
+- Depending on engine/storage, **`--single-transaction`** provides a consistent snapshot for InnoDB when no concurrent DDL runs; it does not cover all table engines equally.
+- Verify inclusion of **triggers, routines, events, user privileges, collations, and timezones**; defaults may omit components.
+- Without a matching log chain, restoration is limited to **the time of the dump**.
+- Plaintext SQL dumps require encryption, access control, retention rules, and read permissions on sensitive tables.
 
-Ví dụ một lệnh **dump chỉ đọc** trong sandbox với quyền phù hợp:
+Example of a **read-only dump** command in an authorized sandbox:
 
 ~~~bash
-# Chỉ chạy trên database demo, không đưa password vào CLI args.
+# Run only on a demo database; do not pass passwords via CLI arguments.
 mysqldump --single-transaction --quick \
   --routines --triggers --events \
   --databases pitr_lab > ./pitr_lab.sql
 ~~~
 
-Lệnh này xuất dữ liệu và metadata tùy quyền; **không tự tạo PITR**. Khi restore file SQL phải dùng tài khoản và destination cô lập. Không tự chạy import lên production vì file dump có thể chứa DDL/DML xóa dữ liệu hiện tại.
+This exports data and metadata subject to permissions; **it does not create PITR capability**. Restore SQL files using isolated accounts and destinations. Never blindly import a dump file into production, as dump files may contain DDL/DML that drops existing data.
 
-## 14. Khôi phục sự cố xóa nhầm: lựa chọn theo mức độ nghiêm trọng
+## 14. Recovering from accidental deletion: choosing by severity
 
-### 14.1. Sự cố chỉ một số hàng trong orders
+### 14.1. Incident affecting only a few rows in `orders`
 
-Đơn hàng **O-1024** bị xóa, nhưng production vẫn nhận nhiều đơn hợp lệ. Chiến lược ưu tiên:
+Order **O-1024** was deleted while production continues accepting valid orders. Preferred strategy:
 
-1. **Giữ nguyên production RDS** và giới hạn tác động: tạm dừng batch job nguy hiểm, giữ audit.
-2. Xác định thời điểm commit lỗi, user/process và phạm vi rows.
-3. Chọn PITR **vào instance mới** tại thời điểm trước lỗi.
-4. Truy vấn bản clone để lấy rows cần phục hồi và các dữ liệu phụ thuộc (order_items, payments, shipment links).
-5. So sánh với production hiện tại: rows nào đã tồn tại, bị thay đổi hợp lệ, hay không còn?
-6. Duyệt **selective insert/upsert** trong một transaction có điều kiện, bảo vệ unique keys và không làm phát sinh triggers/events ngoài ý muốn.
-7. Ghi log transaction ID, trước/sau và báo cáo đối soát.
-8. Giữ clone đến khi qua cửa sổ kiểm chứng, rồi cleanup có kiểm soát.
+1. **Leave production RDS intact** and limit blast radius: pause dangerous batch jobs, preserve audit trails.
+2. Identify the bad commit timestamp, user/process, and affected rows.
+3. Run PITR **to a new instance** at a timestamp just before the error.
+4. Query the clone to extract target rows and dependent records (`order_items`, `payments`, `shipment` links).
+5. Diff against current production: which rows already exist, were validly updated, or remain missing?
+6. Approve **selective insert/upsert** within conditional transactions, protecting unique keys and avoiding unintended trigger/event side effects.
+7. Log transaction IDs, before/after states, and a reconciliation report.
+8. Retain the clone through the verification window, then clean up cleanly.
 
-### 14.2. Toàn bộ schema bị DROP hoặc ransomware
+### 14.2. Entire schema DROPped or ransomware attack
 
-Nếu nhiều tables/database bị xóa, việc merge thủ công có thể không thực tế. Có thể cần:
+If whole tables/databases were wiped, manual row merging may be impractical. Required actions may include:
 
-- **Freeze writes** sau khi xác nhận kế hoạch để tránh tiếp tục thay đổi nguồn.
-- **Quarantine credentials** đã bị lạm dụng và hạn chế access.
-- Restore một **full clone trước thời điểm bị phá hủy**.
-- Verify schema, account permissions, dữ liệu business và malware/SQL injection root cause.
-- Nếu mất quá nhiều writes hợp lệ giữa mốc restore và cutover, cân nhắc **data reconciliation** trước khi chuyển endpoint.
-- Chạy DR cutover có rollback plan: cập nhật connection strings/secret/DNS/route và đợi connection pools chuyển sang instance mới.
+- **Freeze writes** once the plan is approved to stop further source divergence.
+- **Quarantine compromised credentials** and lock down access.
+- Restore a **full clone prior to destruction**.
+- Verify schemas, account permissions, business data, and malware/SQL injection root causes.
+- If significant valid writes occurred between restore target and cutover, plan **data reconciliation** before switching endpoints.
+- Execute DR cutover with a rollback plan: update connection strings/secrets/DNS/routes and wait for pools to reconnect to the new instance.
 
-**Không thông báo RPO=0 khi clone không chứa các giao dịch sau target**. Nếu khả năng ghi tiếp trên production tồn tại, cần một kế hoạch merge rõ ràng.
+**Never claim RPO = 0 when the clone lacks post-target transactions.** If writes continued on production, a clear reconciliation plan is required.
 
-### 14.3. Instance bị xóa/released
+### 14.3. Instance deleted/released
 
-Khôi phục từ một instance đã bị xóa khác với restore PITR của instance đang hoạt động. Có thể dùng:
+Recovering a deleted instance differs from PITR on a running one. Options include:
 
-- **Recycle bin** của RDS trong khoảng thời gian mà sản phẩm cho phép.
-- **Deleted Instance Backups**, nếu backup retention sau release được bật/đủ điều kiện.
-- **Cross-region backup** nếu đã bật trước sự cố.
-- **DBS/self-managed dump** nếu có bản backup độc lập.
+- RDS **Recycle bin** within the retention window allowed by the product.
+- **Deleted Instance Backups**, if post-release backup retention was enabled and eligible.
+- **Cross-region backups** if configured prior to the incident.
+- **DBS/self-managed dumps** if independent backups exist.
 
-Tài liệu Alibaba Cloud năm 2026 nêu recycle-bin windows có điều kiện theo kiểu release/overdue và thời điểm instance được xóa. **Không xem đó là bảo hiểm vĩnh viễn**: kiểm tra thời hạn cụ thể, storage type và chính sách đã được cấu hình *trước khi xóa*. Chỉ sử dụng phương án khôi phục tương ứng quyền và dữ liệu còn tồn tại.
+2026 Alibaba Cloud documentation specifies conditional recycle-bin windows based on release/overdue type and deletion time. **Do not treat this as permanent insurance**: verify exact durations, storage types, and policies *before* deletion. Only rely on recovery paths backed by existing data and permissions.
 
-## 15. Cross-region backup và DR khi một region gặp sự cố
+## 15. Cross-region backups and DR during a regional outage
 
-### 15.1. Vì sao backup cùng region chưa đủ?
+### 15.1. Why same-region backups are not enough
 
-Backup mặc định RDS thường lưu cùng region với instance nguồn. Nếu cần khả năng phục hồi khi **toàn region** không sẵn sàng, doanh nghiệp phải cân nhắc **Cross-Region Backup** hoặc mô hình DR khác. Cross-region backup không tự động triển khai app, network và database mới khi xảy ra thảm họa.
+Default RDS backups typically reside in the same region as the source instance. To survive a **full-region outage**, organizations must evaluate **Cross-Region Backup** or other DR topologies. Cross-region backups do not automatically spin up standby apps, networks, and databases during a disaster.
 
 ~~~mermaid
 flowchart LR
@@ -574,108 +577,109 @@ flowchart LR
     DNS["DNS / Traffic switch"] -. "Cutover after verification" .-> APPB
 ~~~
 
-### 15.2. Mô hình khôi phục đa vùng
+### 15.2. Multi-region recovery patterns
 
-| Mục tiêu | Đánh đổi |
+| Goal | Trade-offs |
 |---|---|
-| Không có region B | Rẻ nhưng không bảo vệ region-level disaster |
-| Cross-region backup | Bản backup ở region khác, phải tạo RDS mới và khởi động app khi DR |
-| Cross-region data replication/DTS | Có thể RTO thấp hơn nếu DR runtime sẵn, nhưng lỗi DML hợp lệ vẫn lan |
-| Active-passive DB DR có kiểm soát | Cần network, data conflict policy, cutover/drill và phí nền |
-| Hybrid backup cross-account | Cải thiện isolation khi được dịch vụ hỗ trợ, tăng quản trị IAM/retention |
+| No Region B | Low cost, zero protection against region-level disasters |
+| Cross-region backup | Backups stored in another region; must provision new RDS and launch app during DR |
+| Cross-region data replication / DTS | Lower RTO if DR runtime is warm, but valid DML errors still replicate |
+| Controlled active-passive DB DR | Requires networking, conflict policies, drills/cutovers, and baseline infrastructure cost |
+| Cross-account hybrid backup | Improves blast-radius isolation when supported; increases IAM/retention governance |
 
-Tài liệu cross-region RDS MySQL nêu **log backups được đồng bộ gần thời gian thực**, nhưng vẫn có độ trễ do quét/chuyển dữ liệu. Ví dụ một quy trình quét thay đổi binlog **mỗi 2 giây** được mô tả; trong kịch bản mất toàn region, **không bảo đảm khôi phục đến giây cuối cùng**.
+RDS MySQL cross-region documentation notes **near-real-time log backup sync**, though replication lag remains due to scanning/transfer. For instance, documentation describes binlog change scanning roughly **every 2 seconds**; in a total region loss scenario, **recovery down to the very last second is not guaranteed**.
 
-### 15.3. Những giới hạn khi restore cross-region
+### 15.3. Constraints on cross-region restoration
 
-- Cần **bật cross-region backup trước sự cố**.
-- **Full backup + log backup** ở vùng đích quyết định có thể chọn By Time hay chỉ By Backup Set.
-- Với **cloud disk RDS MySQL**, tài liệu cross-region restore có hạn chế về destination: thường **restore vào instance mới** ở vùng đích.
-- Với **Premium Local SSD**, tùy cấu hình có thể có lựa chọn restore database/table vào existing instance.
-- Cần kiểm tra phiên bản/region support, encryption/KMS, RDS account, IP whitelist, latency, DNS và cost.
+- **Cross-region backup must be enabled before the incident.**
+- Available **full + log backups** in the destination region determine whether By Time or only By Backup Set is offered.
+- For **cloud disk RDS MySQL**, cross-region restore documentation restricts destinations: generally **restoring into a new instance** in the destination region.
+- For **Premium Local SSD**, specific configurations may allow restoring databases/tables into an existing instance.
+- Verify version/region support, encryption/KMS keys, RDS accounts, IP whitelists, latency, DNS, and cost.
 
-Không bật cross-region backup xong rồi tuyên bố hệ thống đã multi-region HA. Diễn tập **RDS restore → application connectivity → business transactions → traffic switch** để chứng minh RTO/RPO.
-## 16. Bảo mật backup và phân tách quyền truy cập
+Do not turn on cross-region backups and immediately declare multi-region HA. Drill **RDS restore → application connectivity → business transactions → traffic switch** to prove RTO/RPO.
 
-Backup có thể chứa **toàn bộ dữ liệu khách hàng**, bao gồm thông tin cá nhân, địa chỉ, lịch sử giao dịch, trạng thái thanh toán và dữ liệu nội bộ. Sao lưu an toàn không chỉ là bảo vệ database khi chạy mà còn bảo vệ **các bản sao và đường phục hồi**.
+## 16. Backup security and separation of duties
 
-### 16.1. Bốn vai trò khác nhau
+Backups can contain **full customer datasets**, including personal information, addresses, transaction histories, payment states, and internal records. Securing backups means protecting **copies and recovery paths**, not just the live database.
 
-| Role | Quyền tối thiểu về mặt trách nhiệm | Không nên có |
+### 16.1. Distinct operational roles
+
+| Role | Least-privilege responsibilities | Should not have |
 |---|---|---|
-| **Database operator** | Xem instance/backup health, lịch backup, alert | Thay đổi retention hoặc xóa backup không được duyệt |
-| **Backup administrator** | Quản chính sách backup, tạo backup và đối soát phí | Sửa nghiệp vụ dữ liệu nếu không cần |
-| **Recovery operator** | Khôi phục vào instance sandbox/new clone theo change ticket | Trỏ app production sang clone tự ý |
-| **Application service account** | Query những DB/tables cần thiết | Quản RDS backup, xóa instance, xem mọi backup |
-| **Security/auditor** | Xem audit events và compliance reports | Tải backup đầy dữ liệu sản xuất ra máy cá nhân |
+| **Database operator** | Monitor instance/backup health, schedules, alerts | Unapproved retention reductions or backup deletions |
+| **Backup administrator** | Manage backup policies, trigger backups, reconcile costs | Modifying business data unnecessarily |
+| **Recovery operator** | Restore to sandbox/new clone under a change ticket | Arbitrarily pointing production apps to clones |
+| **Application service account** | Query required DBs/tables | Managing RDS backups, deleting instances, accessing all backups |
+| **Security/auditor** | Review audit events and compliance reports | Downloading full production backups onto personal laptops |
 
-Dùng **RAM policies** tách quyền xem backup, thay backup retention, tạo restore instance và xóa instance. Với DMS/SQL, cấp quyền theo database/table, yêu cầu kiểm duyệt DDL/DML rủi ro nếu có quy trình kiểm soát.
+Use **RAM policies** to separate viewing backups, modifying retention, launching restored instances, and deleting instances. In DMS/SQL tools, scope access per database/table and enforce approval workflows for risky DDL/DML.
 
-### 16.2. Least privilege và lớp bảo vệ dữ liệu
+### 16.2. Least privilege and defense-in-depth
 
-1. **RAM:** chỉ người được phép mới được tắt Log Backup, giảm retention, tạo hoặc xóa RDS instance; cân nhắc multi-person approval cho thao tác làm mất recovery window.
-2. **Database account:** application không dùng privileged DBA account; phân tách read/write/migration; hạn chế các câu lệnh DROP/TRUNCATE/DELETE không có WHERE.
-3. **Network:** backup/restore clone nằm trong **private VPC**, whitelist Security Group, không mở Internet endpoint khi không cần.
-4. **Encryption:** bật encryption at rest/TDE/KMS khi engine/edition hỗ trợ, TLS in transit, quản lifecycle của KMS keys.
-5. **Download:** nếu tải backup, chỉ đặt trong bucket/storage được phê duyệt, mã hóa, logging, retention và giới hạn access; tuyệt đối không public-read.
-6. **Audit:** log việc đổi backup policy, tạo/deleting backup, restore, quản lý key và các lệnh SQL nguy hiểm ở nền tảng tương ứng.
-7. **Recovery environment:** clone chứa dữ liệu production thực nên phải áp dụng cùng security classification/retention, không xem đó là dữ liệu demo.
-8. **Ransomware/insider threat:** xem xét cross-account/offsite backup được hỗ trợ, separation of duties và bảo vệ quyền xóa, không dựa chỉ vào snapshot cùng account.
+1. **RAM:** only authorized principals may disable Log Backup, shorten retention, create restores, or delete RDS instances; consider multi-person approval for destructive recovery-window changes.
+2. **Database accounts:** applications never use privileged DBA accounts; split read/write/migration accounts; block un-scoped `DROP`/`TRUNCATE`/`DELETE` without `WHERE`.
+3. **Networking:** keep restored clones inside a **private VPC** with Security Group whitelists; never expose public endpoints unnecessarily.
+4. **Encryption:** enable encryption at rest/TDE/KMS where engine/edition supports it, TLS in transit, and manage KMS key lifecycles.
+5. **Downloads:** if downloading backups, store them exclusively in approved encrypted buckets/storage with access logging, retention, and strict permissions; never allow public-read.
+6. **Auditing:** log backup policy changes, backup creation/deletion, restores, key management, and high-risk SQL via platform audit tools.
+7. **Recovery environments:** restored clones contain live production data and must inherit production security classification and retention—never treat them as harmless test data.
+8. **Ransomware/insider protection:** evaluate supported cross-account/offsite backups, separation of duties, and delete protections rather than relying solely on same-account snapshots.
 
-### 16.3. Xóa backup và giảm retention là thay đổi phá hủy
+### 16.3. Deleting backups and lowering retention are destructive changes
 
-Các trường hợp cần change approval:
+Actions requiring change approval:
 
-- **Disable Log Backup/Enhanced PITR**: có thể làm mất toàn bộ log backup sets chỉ sau 1–3 phút.
-- **Giảm data backup retention**: full backup cũ bị xóa sau khi quá hạn, làm mất recovery history.
-- **Xóa manual backup sets**: giảm điểm có thể khôi phục; automated backups thường không xóa tay được như manual.
-- **Release RDS instance**: backup retention sau release phụ thuộc storage type/purchase date/policy; không mặc định mọi backup được giữ.
-- **Xóa/thu hồi KMS key** dùng mã hóa backup: có thể làm dữ liệu không giải mã được; cần chiến lược key lifecycle riêng.
+- **Disabling Log Backup / Enhanced PITR**: can delete all log backup sets within 1–3 minutes.
+- **Reducing data backup retention**: older full backups expire and vanish, erasing recovery history.
+- **Deleting manual backup sets**: removes manual recovery points; automated backups typically cannot be manually purged individually like manual ones.
+- **Releasing an RDS instance**: post-release retention depends on storage type, purchase date, and policy; do not assume backups persist automatically.
+- **Deleting/revoking KMS keys** used for backup encryption: can render backups undecryptable; manage key lifecycles explicitly.
 
-Đội vận hành nên kiểm tra **hai người duyệt**, xem **backup dependency** và diễn tập restore trước khi giảm retention nhằm tối ưu phí.
+Operations should enforce **dual approval**, check **backup dependencies**, and run a restore drill before reducing retention to cut costs.
 
-### 16.4. Dữ liệu backup và tuân thủ
+### 16.4. Backups and compliance
 
-Nếu chính sách quy định xóa PII sau một thời gian, các bản backup immutable/retained cũng có thể chứa PII cho đến khi hết hạn. Phải có **data retention matrix** giữa production, RDS backup, archived backups, DBS, cross-region copies, downloaded files và clone phục hồi. Không xóa vội bản backup cần cho DR mà chưa thống nhất với pháp lý/security.
+If privacy policies require deleting PII after a fixed period, immutable/retained backups may still hold PII until expiration. Maintain a **data retention matrix** spanning production, RDS backups, archived backups, DBS, cross-region copies, downloaded archives, and restored clones. Never prematurely purge DR-critical backups without aligning legal and security stakeholders.
 
-## 17. Chi phí backup, binlog và restore trên Alibaba Cloud
+## 17. Cost of backups, binlogs, and restoration on Alibaba Cloud
 
-### 17.1. Các hạng mục phát sinh
+### 17.1. Billable components
 
-| Thành phần | Cách phát sinh phí |
+| Component | How costs arise |
 |---|---|
-| Data backup RDS | Backup storage vượt quota miễn phí |
-| Log backup RDS | Dùng chung backup quota với data backup, vượt quota bị tính phí |
-| Local binary logs | Chiếm dung lượng instance storage, không phải backup storage fee riêng |
-| Manual/advanced/high-frequency backup | Có thể tăng backup usage hoặc có phí tính năng theo sản phẩm |
-| Archived backups >730 ngày | Storage class và đơn giá riêng, không dùng quota regular backup như thường |
-| Cross-region backups | Phí backup storage/replication/traffic theo gói/region |
-| Download backup | Có thể có network egress và phí conversion/task theo storage type |
-| Data Disaster Recovery/DBS | Phí backup schedule, storage, data transfer, v.v. theo gói |
-| Restore clone RDS | **Instance mới tính phí compute/storage từ khi tạo** |
-| HA/DR app | Standby ACK/ECS, ALB, NAT, network, monitors, audit |
+| RDS data backups | Backup storage exceeding the free quota |
+| RDS log backups | Shares backup quota with data backups; excess usage is billed |
+| Local binary logs | Consumes instance storage space, not a separate backup storage line item |
+| Manual/advanced/high-frequency backups | Can increase backup usage or carry feature fees per product terms |
+| Archived backups > 730 days | Separate storage class and unit pricing, outside regular backup quota |
+| Cross-region backups | Cross-region storage, replication, and traffic fees per plan/region |
+| Backup downloads | Potential network egress and conversion/task fees by storage type |
+| Data Disaster Recovery / DBS | Schedule, storage, data transfer fees per plan |
+| Restored RDS clones | **New instance accrues compute/storage charges from creation** |
+| HA/DR app stack | Standby ACK/ECS, ALB, NAT, networking, monitoring, auditing |
 
-**Bật Log Backup có thể không có phí kích hoạt riêng**, nhưng **storage của log backup** được tính vào tổng backup usage. Số thay đổi DML rất lớn có thể làm backup log to lên nhanh ngay cả khi dữ liệu chính chỉ tăng ít.
+**Enabling Log Backup may carry no activation fee**, yet **log backup storage counts toward total backup usage**. Heavy DML churn can expand log backups rapidly even when primary table size barely grows.
 
-### 17.2. Quota backup miễn phí
+### 17.2. Free backup quota
 
-Theo tài liệu backup usage/billing RDS MySQL 2026, quota miễn phí phụ thuộc loại disk và storage compression:
+Per 2026 RDS MySQL backup usage/billing documentation, free quotas depend on disk type and storage compression:
 
-| Storage type | Compression tắt | Compression bật (nếu hỗ trợ) |
+| Storage type | Compression off | Compression on (if supported) |
 |---|---:|---:|
-| Cloud disk / Premium ESSD | **200%** dung lượng storage mua | Có thể **400%** |
-| Premium Local SSD | **50%** dung lượng storage mua | Có thể **100%** |
+| Cloud disk / Premium ESSD | **200%** of purchased storage | Up to **400%** |
+| Premium Local SSD | **50%** of purchased storage | Up to **100%** |
 
-Ví dụ **không bật compression**:
+Example **without compression**:
 
-- RDS cloud disk mua **500 GB**, free backup quota theo tỉ lệ **1.000 GB**.
-- Data backups sử dụng **900 GB**, log backups **450 GB**; tổng **1.350 GB**.
-- Phần vượt quota = max(0, 1.350 − 1.000) = **350 GB**.
-- Đơn giá chính xác **thay đổi theo region, storage type, thời gian và billing policy**, nên tính phí dựa trên Backup Usage/giá hiện hành.
+- RDS cloud disk purchased at **500 GB** yields a free backup quota of **1,000 GB**.
+- Data backups consume **900 GB**, log backups **450 GB**; total **1,350 GB**.
+- Billable overage = $\max(0, 1,350 - 1,000) = \mathbf{350\text{ GB}}$.
+- Exact unit prices **vary by region, storage type, time, and billing policy**; calculate charges from Backup Usage and current pricing schedules.
 
-Không coi quota 200%/50% là dung lượng disk *tự cấp miễn phí cho database*: đó là **ngưỡng backup storage được miễn phí**, khác storage mà RDS primary đang dùng. Nếu có archived backups, chúng có cách tính riêng, không đơn giản cộng vào regular free quota.
+Do not mistake the 200%/50% quota for *free extra database disk space*: it is strictly a **free backup storage threshold**, separate from primary RDS storage. Archived backups are billed separately and do not simply share the regular free quota.
 
-### 17.3. Công thức so sánh
+### 17.3. Cost model equations
 
 \[
 U_{\mathrm{backup}}=U_{\mathrm{data}}+U_{\mathrm{log}}
@@ -689,171 +693,172 @@ U_{\mathrm{billable}}=\max(0,U_{\mathrm{backup}}-Q_{\mathrm{free}})
 C_{\mathrm{backup}}=\int U_{\mathrm{billable}}(t)\cdot P_{\mathrm{GB/hour}}(t)\,dt
 \]
 
-Đây là **mô hình chi phí**, dùng đơn vị GB/thời gian nhất quán với bảng giá. Hóa đơn thực có thể tính dung lượng theo thời điểm và loại storage; không lấy số backup file hiển thị nhân giá một lần để coi là bill cả tháng.
+This is a **conceptual cost model** using GB/time units aligned with billing sheets. Actual invoices measure usage over time intervals and storage tiers; never multiply a single snapshot list size by a price once and treat it as the entire monthly bill.
 
-### 17.4. Giảm chi phí mà không phá RPO
+### 17.4. Reducing costs without breaking RPO
 
-1. Xem **data backup size** và **log backup size** riêng trong RDS Console, đừng vội tắt PITR.
-2. Kiểm tra DML tạo log lớn: bulk UPDATE/DELETE, sửa cột BLOB, import lặp, retry storm; tối ưu nghiệp vụ trước.
-3. Xem full backup frequency và retention có tương ứng RPO/RTO/compliance không.
-4. Chỉ giảm retention sau khi có **approval, archive policy và restore drill**.
-5. Xem backup compression/advanced policy nếu instance có hỗ trợ; so lợi ích với phí/CPU/retention.
-6. Dọn **clone RDS thử nghiệm**, backup download files và DBS schedules không còn cần, theo ownership.
-7. Theo dõi **cross-region backup, archived backup và backup retained after deletion**, vì các mục này có thể còn tính phí khi source instance đã xóa.
-8. Không mở rộng disk chỉ để tăng free backup quota nếu tổng chi phí disk mới cao hơn phí backup thừa.
-9. Ghi cost-center/project tags cho RDS instances/DBS jobs phù hợp.
+1. Inspect **data backup size** and **log backup size** separately in the RDS Console before touching PITR.
+2. Investigate log-heavy DML: bulk UPDATE/DELETE jobs, BLOB rewrites, repeated imports, retry storms; optimize application behavior first.
+3. Align full backup frequency and retention strictly with RPO/RTO/compliance needs.
+4. Lower retention only after securing **approval, archival alignment, and a restore drill**.
+5. Evaluate backup compression or advanced policies if supported; weigh savings against fees, CPU, and retention impacts.
+6. Clean up **test RDS clones**, downloaded backup archives, and unused DBS schedules under clear ownership.
+7. Monitor **cross-region backups, archived backups, and post-release retained backups**, as these can continue accruing charges after source deletion.
+8. Do not expand primary disk solely to raise the free backup quota if the new disk cost exceeds backup overage fees.
+9. Apply cost-center/project tags to RDS instances and DBS jobs.
 
-**Cảnh báo:** tắt Log Backup để tiết kiệm chi phí có thể xóa luôn khả năng PITR trong một thời gian ngắn. Đây là quyết định về **rủi ro mất dữ liệu**, không chỉ là tối ưu hóa storage.
+**Warning:** turning off Log Backup to cut costs can wipe out PITR recoverability within minutes. That is a **data-loss risk decision**, not mere storage optimization.
 
-## 18. Quan sát backup và diễn tập để xác minh khả năng phục hồi
+## 18. Monitoring backups and running drills to verify recoverability
 
-Một hệ thống chỉ theo dõi CPU/connection count mà không theo dõi backup chain là thiếu tiêu chí vận hành dữ liệu quan trọng.
+Monitoring CPU and connection counts while ignoring backup health omits essential operational safeguards.
 
-### 18.1. Bộ chỉ số cần theo dõi
+### 18.1. Metrics and signals to track
 
-| Metric/điều kiện | Vì sao quan trọng | Nguồn gợi ý |
+| Metric / Condition | Why it matters | Suggested source |
 |---|---|---|
-| Last successful data backup | Không có snapshot nền thì PITR không dùng được | RDS Backup and Restoration |
-| Data backup frequency/retention | Có đáp ứng policy/compliance? | Backup Strategy |
-| Log Backup ON/OFF | Tắt là rủi ro lớn | Backup Strategy + audit |
-| Available PITR range start/end | Khả năng restore thực, không chỉ retention | RDS UI/API thời gian phục hồi |
-| Log backup upload delay/gaps | Có thể làm xấu RPO | RDS log backup/monitoring theo tính năng |
-| Local binlog storage usage | Tránh full disk/instance locking | RDS Monitoring |
-| Backup usage vs free quota | Phí phát sinh | Basic Information / Billing |
-| Backup job failed/delayed | Recovery chain bị đe dọa | Backup events, CloudMonitor |
-| Cross-region backup lag/health | RPO disaster region | Cross-region backup console/metrics |
-| Last restore drill result | Chứng minh backup restore được | DR runbook/acceptance reports |
-| Recover time RTO percentile | Thời gian phục hồi thực qua các diễn tập | Restore exercise report |
+| Last successful data backup | Without a base snapshot, PITR cannot run | RDS Backup and Restoration |
+| Data backup frequency/retention | Meets policy/compliance? | Backup Strategy |
+| Log Backup ON/OFF | Disabling is a severe risk | Backup Strategy + audit |
+| Available PITR range start/end | Real restore span, beyond nominal retention | RDS UI/API recovery window |
+| Log backup upload delay/gaps | Can degrade actual RPO | RDS log backup/monitoring features |
+| Local binlog storage usage | Prevents disk full / instance locking | RDS Monitoring |
+| Backup usage vs free quota | Cost overages | Basic Information / Billing |
+| Backup job failed/delayed | Threatens recovery chain | Backup events, CloudMonitor |
+| Cross-region backup lag/health | Regional disaster RPO | Cross-region backup console/metrics |
+| Last restore drill result | Proves backups actually restore | DR runbook/acceptance reports |
+| Restore time RTO percentile | Real end-to-end recovery duration | Restore exercise reports |
 
-Không phải mọi cột ở trên đều có một **CloudMonitor metric** sẵn. Có thể tổng hợp qua RDS Console/API, event notifications, SLS/ActionTrail và job giám sát riêng. Những script tự kiểm tra phải dùng **read-only RAM role**, không tự tạo hoặc xóa backups.
+Not every item above maps directly to a built-in **CloudMonitor metric**. Aggregate signals via RDS Console/API, event notifications, SLS/ActionTrail, and dedicated read-only checks. Automated audit scripts must use a **read-only RAM role**, never creating or deleting backups.
 
-### 18.2. Các cảnh báo hữu ích
+### 18.2. Useful alerts
 
-- **Log Backup chuyển OFF** ngoài change window: high severity.
-- **Không có data backup thành công** trong ngưỡng bảo vệ đã thỏa thuận.
-- **PITR available range** bắt đầu muộn hơn mức retention cần bảo đảm.
-- **Log backup gaps/lag** vượt RPO hoặc không có log mới dù source có writes.
-- **Local binlog storage** tiến sát giới hạn; backup upload failure có thể ngăn local purge.
-- **Backup usage** vượt quota tăng nhanh và hóa đơn backup vượt budget.
-- **Cross-region backup delay** kéo dài hoặc replication thất bại.
-- **Restore drill không đạt** RTO/RPO hoặc checksum nghiệp vụ.
+- **Log Backup switched OFF** outside a change window: high severity.
+- **No successful data backup** within the agreed protection threshold.
+- **PITR available range** starts later than the committed retention floor.
+- **Log backup gaps/lag** exceeding RPO or absent new logs despite active source writes.
+- **Local binlog storage** approaching limits; upload failures can block local purging.
+- **Backup usage** climbing sharply above free quota and budget.
+- **Cross-region backup delay** prolonged or replication failing.
+- **Restore drill failure** missing RTO/RPO targets or business checksums.
 
-### 18.3. Runbook diễn tập tối thiểu theo quý
+### 18.3. Minimum quarterly drill runbook
 
-1. Chọn một **RDS instance sandbox** hoặc dữ liệu đã được cho phép đưa vào môi trường khôi phục cô lập.
-2. Chọn một mốc **gần hiện tại** và một mốc **gần đầu available recovery window**.
-3. Khôi phục tới **new RDS instance**, đo thời gian create/restore.
-4. Kiểm tra schema, row counts, checksums hoặc business invariants, rights và private network.
-5. Chạy **ứng dụng staging** với restored DB, smoke test transaction read-only/isolated.
-6. Đo RTO gồm phát hiện → phê duyệt → restore → kiểm chứng → traffic switch giả lập.
-7. Đo RPO quan sát: transaction cuối được phục hồi so với điểm sự cố giả định.
-8. Ghi thao tác không tự động, lỗi và người chịu trách nhiệm; lập kế hoạch cải thiện.
-9. **Dọn clone** và phụ phí sau khi giữ đủ evidence.
+1. Choose a **sandbox RDS instance** or authorized dataset in an isolated recovery environment.
+2. Pick one timestamp **near the present** and one **near the start of the available recovery window**.
+3. Restore to a **new RDS instance**, timing creation and restoration duration.
+4. Validate schemas, row counts, checksums/business invariants, permissions, and private networking.
+5. Point a **staging application** at the restored DB for read-only/isolated smoke tests.
+6. Measure end-to-end RTO: detection → approval → restore → validation → simulated traffic switch.
+7. Measure observed RPO: last recovered transaction relative to the simulated incident point.
+8. Log manual steps, errors, and owners; schedule improvements.
+9. **Clean up clones** and auxiliary fees after retaining audit evidence.
 
-Diễn tập cần tránh làm hỏng production: không dùng DNS/connection string live, không gửi email/charge payment thật và không cho worker staging đẩy event vào MQ production.
+Drills must never touch production: never use live DNS/connection strings, never send real customer emails/payments, and never let staging workers publish events to production MQs.
 
-## 19. Runbook khẩn cấp cho sự cố dữ liệu
+## 19. Emergency runbook for data incidents
 
 ~~~mermaid
 flowchart TD
-    AL["Alert: dữ liệu xóa/sai"] --> SCOPE["Khoanh vùng: DB/table/transaction/time"]
-    SCOPE --> HOLD["Giảm writes gây hại, lưu audit\nkhông tắt log backup"]
-    HOLD --> RANGE{"Full backup + log backup\nđủ range?"}
-    RANGE -->|Có| REST["Restore vào RDS instance mới\ntrước lỗi"]
-    RANGE -->|Không| ALT["Kiểm tra cross-region,\nDBS, archive, recycle bin"]
+    AL["Alert: deleted/corrupted data"] --> SCOPE["Scope: DB/table/transaction/time"]
+    SCOPE --> HOLD["Contain harmful writes, preserve audits\nnever disable log backup"]
+    HOLD --> RANGE{"Full backup + log backup\ncover range?"}
+    RANGE -->|Yes| REST["Restore to new RDS instance\nprior to error"]
+    RANGE -->|No| ALT["Check cross-region,\nDBS, archive, recycle bin"]
     REST --> V["Validate schema + rows + business"]
-    V --> PLAN{"Chỉ vài rows/tables\nhay cả DB?"}
-    PLAN -->|Một phần| MERGE["Selective recovery + reconciliation"]
-    PLAN -->|Toàn DB| SWITCH["Cutover có kiểm soát\nvà rollback plan"]
+    V --> PLAN{"Only a few rows/tables\nor entire DB?"}
+    PLAN -->|Partial| MERGE["Selective recovery + reconciliation"]
+    PLAN -->|Whole DB| SWITCH["Controlled cutover\nwith rollback plan"]
     MERGE --> VERIFY["Smoke test, integrity, audit"]
     SWITCH --> VERIFY
-    VERIFY --> CLOSE["Postmortem, đo RPO/RTO,\nchi phí và chỉnh chính sách"]
+    VERIFY --> CLOSE["Postmortem, measure RPO/RTO,\ncost, and policy updates"]
 ~~~
 
-### 19.1. Từ phút đầu đến quyết định khôi phục
+### 19.1. From minute one to recovery decision
 
-1. **Nhận diện** nguồn sự cố, ứng dụng/instance bị ảnh hưởng, thời điểm bắt đầu và dữ liệu quan trọng.
-2. **Cô lập** chức năng/credential gây hại; tạm dừng batch job sai, không tùy tiện xóa database source.
-3. **Giữ bằng chứng**: audit, logs, trace IDs, schema và rows hiện tại nếu an toàn.
-4. **Kiểm tra backup policy**: Log Backup ON, last full backup, available recovery window, cross-region/DBS.
-5. **Chọn target time** trước commit lỗi với quy đổi timezone rõ ràng.
-6. **Chốt phương án**: clone full PITR, table-level restore, selective merge hoặc region DR.
-7. **Tạo clone** với budget/permissions đã duyệt; không ghi đè source.
-8. **Validate** theo business invariants; phối hợp app owner và DBA.
-9. **Cutover/merge** theo change approval; bảo đảm thông báo các services liên quan.
-10. **Theo dõi sau khôi phục**, đối soát các side effects ngoài DB và tổng kết sự cố.
+1. **Identify** the incident source, impacted apps/instances, start time, and critical data.
+2. **Isolate** the harmful feature/credential; pause faulty batch jobs without prematurely dropping the source database.
+3. **Preserve evidence:** audits, logs, trace IDs, schemas, and current row snapshots where safe.
+4. **Verify backup policy:** Log Backup ON, latest full backup, available recovery window, cross-region/DBS availability.
+5. **Select target time** prior to the erroneous commit with explicit timezone conversion.
+6. **Decide strategy:** full PITR clone, table-level restore, selective merge, or regional DR.
+7. **Launch clone** using approved budget/permissions; never overwrite source.
+8. **Validate** business invariants jointly with app owners and DBAs.
+9. **Execute cutover/merge** under change approval; notify dependent services.
+10. **Monitor post-recovery**, reconcile external side effects, and write the postmortem.
 
-### 19.2. Phân công vai trò
+### 19.2. Role assignments
 
-| Vai trò | Quyết định/thao tác |
+| Role | Decisions / Actions |
 |---|---|
-| Incident commander | Mức độ sự cố, ngắt writes, phê duyệt ưu tiên phục hồi |
-| DBA/Data owner | Xác minh target/backup chain, integrity và phương án merge |
-| Platform/Cloud operator | Tạo clone, cấu hình VPC/RAM, thu hồi clone |
-| Application owner | Graceful stop, config DB endpoint, smoke test/idempotency |
-| Security team | Audit, credential compromise, data privacy và KMS |
-| Finance/Compliance | Chi phí restore, retention và bằng chứng tuân thủ |
-| Communication owner | Thông tin tình trạng tới stakeholders |
+| Incident commander | Severity declaration, write freeze, recovery priority approval |
+| DBA / Data owner | Target/chain verification, integrity checks, merge strategy |
+| Platform / Cloud operator | Provision clone, configure VPC/RAM, decommission clone |
+| Application owner | Graceful stop, DB endpoint config, smoke tests/idempotency |
+| Security team | Audits, credential compromise review, data privacy, KMS |
+| Finance / Compliance | Restore costs, retention, compliance evidence |
+| Communication owner | Status updates to stakeholders |
 
-**Không một cá nhân vừa tự ý chọn target, tự tạo clone, tự thay production endpoint và tự xác nhận thành công cho hệ thống quan trọng** mà không có approvals phù hợp.
+**No single individual should unilaterally choose the target, launch the clone, swap the production endpoint, and declare recovery complete on a critical system** without proper approvals.
 
-## 20. Ma trận lỗi backup và PITR thường gặp
+## 20. Common backup and PITR failure matrix
 
-| Triệu chứng | Giả thuyết | Cách kiểm tra/khắc phục |
+| Symptom | Hypothesis | How to check / resolve |
 |---|---|---|
-| Không thấy Restore By Time | Log Backup OFF, chưa có full backup, instance không hỗ trợ | Backup policy, recovery range, engine/edition |
-| Mốc mong muốn nằm ngoài range | Backup/log hết retention, chain không đủ | UI/API range, cross-region/DBS backups |
-| Restore lỗi dù có full backup | Không đủ log, backend error, quota, permissions | Backup status, restore events, ticket hỗ trợ |
-| PITR range ngắn hơn 7 ngày kỳ vọng | Standard retention/backup dependencies | Kiểm tra Enhanced PITR eligibility |
-| Vừa tắt log backup rồi bật lại | Log sets cũ bị xóa, thiếu lịch sử | Không hứa phục hồi đoạn đã mất; báo incident |
-| Clone Running nhưng không kết nối | VPC/vSwitch, whitelist, endpoint hoặc account | RDS network, SG, credentials, DNS |
-| Clone restore xong nhưng thiếu rows hợp lệ | Target trước thời điểm rows commit | Selective reconciliation từ các nguồn được kiểm chứng |
-| Khôi phục nhầm bảng/tên schema | Sai source/destination/mapping | Verify row count, checksum, mapping trước merge |
-| Có file binlog nhưng replay thất bại | Không có full nền, thiếu log, sai format/position/GTID | Dùng RDS PITR hoặc chuyên gia trên clone |
-| Local binlog chiếm đầy disk | Write spike, backup lag, local policy | RDS monitoring, log backup health, capacity |
-| Backup storage fee tăng | DML-heavy, tăng retention/versions, archive | Data/log usage, quota, pricing |
-| Xóa instance xong vẫn bị tính phí | Retained backups sau release, snapshots/DBS | Policy và hóa đơn Deleted Instance Backups |
-| Cross-region restore không tới giây cuối | Log replication near-real-time có lag | Xem available cross-region time/range |
-| Restore quá chậm | Full backup lớn, replay log nhiều, instance mới nhỏ | Benchmark, backup cadence/compute sizing |
-| Application lỗi sau cutover | Sai DB secrets, network, schema, connection pool | Smoke tests, logs, RDS parameter differences |
-| Rollback app không phục hồi DB | DB schema/data đã thay đổi | Data migration/rollback/reconciliation riêng |
-## 21. Bài thực hành: khôi phục đơn hàng xóa nhầm tới thời điểm trước sự cố
+| Restore By Time option missing | Log Backup OFF, no full backup yet, unsupported instance | Backup policy, recovery range, engine/edition |
+| Desired timestamp outside range | Backup/logs expired, incomplete chain | Check UI/API range, cross-region/DBS backups |
+| Restore fails despite full backup | Missing logs, backend error, quota, permissions | Backup status, restore events, support ticket |
+| PITR range shorter than expected 7 days | Standard retention/backup dependencies | Check Enhanced PITR eligibility |
+| Toggled Log Backup off then back on | Old log sets purged, history gap | Cannot promise recovery over gap; escalate incident |
+| Clone Running but unreachable | VPC/vSwitch, IP whitelist, endpoint, or account mismatch | RDS network, SG, credentials, DNS |
+| Restored clone missing valid rows | Target precedes those rows' commits | Selective reconciliation from verified sources |
+| Restored wrong table/schema name | Source/destination/mapping mistake | Verify row counts, checksums, mapping before merge |
+| Have binlog file, replay fails | Missing base backup, log gap, format/position/GTID mismatch | Use managed RDS PITR or expert sandbox analysis |
+| Local binlog fills instance disk | Write spike, backup lag, local retention rules | RDS monitoring, log backup health, disk capacity |
+| Backup storage bill spikes | Heavy DML, raised retention/versions, archival | Inspect data/log usage, free quota, pricing |
+| Billed after deleting RDS instance | Post-release backup retention, snapshots/DBS | Check Deleted Instance Backups policy and billing |
+| Cross-region restore misses final seconds | Near-real-time log replication lag | Inspect available cross-region time/range |
+| Restore takes too long | Large full backup, heavy log replay, small clone spec | Benchmark, adjust backup cadence/clone compute |
+| App fails after cutover | Wrong DB secrets, network, schema, connection pool | Run smoke tests, check logs, compare RDS parameters |
+| App rollback does not revert DB | DB schema/data already changed | Dedicated data rollback/reconciliation plan |
 
-**Mục tiêu:** chứng minh rằng **data backup + binlog/log backup** có thể tái tạo trạng thái dữ liệu ở một thời điểm trước thao tác lỗi. Bài thực hành được thiết kế **chỉ cho RDS MySQL sandbox có budget/authorization rõ ràng**. Nếu không có instance test, thực hiện **lab trên giấy** và mô phỏng timeline; không mua instance mới hoặc chạy DELETE trên production.
+## 21. Hands-on lab: recovering accidentally deleted orders to a pre-incident point in time
 
-### 21.1. Chuẩn bị và điều kiện an toàn
+**Objective:** prove that **data backup + binlog/log backup** can reconstruct database state immediately prior to an erroneous operation. Designed **strictly for an RDS MySQL sandbox with explicit budget and authorization**. If no test instance is available, execute a **paper drill** and timeline simulation; never spin up unapproved instances or execute `DELETE` in production.
 
-| Thành phần | Yêu cầu |
+### 21.1. Preparation and safety guardrails
+
+| Component | Requirement |
 |---|---|
-| Tài khoản | Sandbox được cấp quyền, không chứa khách hàng thật |
-| Database | ApsaraDB RDS for MySQL, có schema demo riêng **pitr_lab** |
-| Backup | Data backup thành công và **Log Backup ON** |
-| Recovery window | Mốc thử nằm trong available recovery range |
-| Network | VPC/SG, database client được phê duyệt |
-| Identity | User MySQL chỉ có quyền schema lab; RAM restore operator riêng |
-| Budget | Cho phép tạo một **RDS clone pay-as-you-go** và xóa sau test |
-| Audit | Ghi restore target, IDs, cost, người duyệt và thời gian |
-| Cleanup | Chỉ xóa resources thuộc lab sau khi đã xác minh |
+| Account | Authorized sandbox containing zero real customer data |
+| Database | ApsaraDB RDS for MySQL with dedicated demo schema **`pitr_lab`** |
+| Backup | Successful data backup and **Log Backup ON** |
+| Recovery window | Test timestamp inside available recovery range |
+| Network | Approved VPC/SG and database client |
+| Identity | MySQL user scoped strictly to lab schema; separate RAM restore operator |
+| Budget | Approved to create one **pay-as-you-go RDS clone** and release after testing |
+| Audit | Record restore targets, IDs, costs, approver, and timestamps |
+| Cleanup | Delete only lab resources after verification |
 
-**Không giả định một RDS instance mới tạo có PITR ngay lập tức**. Có thể cần đợi backup nền đầu tiên hoàn tất và log backup được hệ thống chuẩn bị; trong một số chế độ PITR enhanced cần thêm thời gian để feature/range khả dụng. Kiểm tra Console trước khi test.
+**Do not assume a newly provisioned RDS instance immediately has PITR available.** You may need to wait for the initial base backup and log backup preparation; under Enhanced PITR modes, additional propagation time may apply. Check the Console before testing.
 
-### Phần A — Xác minh chính sách backup
+### Part A — Verify backup policy
 
-1. Vào **RDS → Instance → Backup and Restoration → Backup Strategy**.
-2. Ghi Full Backup Start Time, Cycle, Retention.
-3. Xác nhận **Log Backup ON**, kiểm tra log retention và PITR switch nếu có.
-4. Xem danh sách backup sets và trạng thái backup gần nhất.
-5. Xem **Time Range of Specific Points in Time for Restoration** hoặc available recovery range.
-6. Ghi tổng data/log backup usage và free quota; không điều chỉnh retention khi chưa được duyệt.
+1. Go to **RDS → Instance → Backup and Restoration → Backup Strategy**.
+2. Record Full Backup Start Time, Cycle, and Retention.
+3. Confirm **Log Backup ON**, and note log retention and PITR toggles if present.
+4. Check the backup sets list and latest backup status.
+5. Inspect **Time Range of Specific Points in Time for Restoration** or available recovery range.
+6. Note total data/log backup usage vs free quota; do not alter retention without approval.
 
-**Nếu chưa có data backup hợp lệ, dừng phần khôi phục** và chỉ làm thiết kế trên giấy hoặc lên lịch lab sau khi đủ dữ liệu. Không tự ý tắt/bật log backup của shared instance.
+**If no valid data backup exists yet, stop the restore execution part**, complete the design on paper, or reschedule the lab once backups complete. Never toggle log backup on/off on a shared instance.
 
-### Phần B — Tạo dữ liệu demo
+### Part B — Create demo data
 
-Chạy trên **schema lab**, đã xác minh đúng endpoint/account/instance:
+Execute on the **lab schema** after confirming endpoint, account, and instance:
 
 ~~~sql
--- Chỉ chạy trên RDS SANDBOX đã được cấp quyền.
+-- Run ONLY on an authorized RDS SANDBOX.
 CREATE DATABASE IF NOT EXISTS pitr_lab;
 USE pitr_lab;
 
@@ -864,7 +869,7 @@ CREATE TABLE IF NOT EXISTS orders (
     created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
 ) ENGINE=InnoDB;
 
--- Sử dụng mã ID lab hoàn toàn giả, không có PII.
+-- Use purely synthetic lab IDs with zero PII.
 INSERT INTO orders (order_id, total_amount, status)
 VALUES
     ('LAB-001', 100000.00, 'PAID'),
@@ -875,16 +880,16 @@ SELECT order_id, total_amount, status FROM orders ORDER BY order_id;
 SELECT UTC_TIMESTAMP(6) AS before_accident_utc;
 ~~~
 
-**Nếu bảng đã có dữ liệu từ lần chạy trước**, đừng ghi đè một cách mù quáng. Chọn một schema/instance mới được phép hoặc dọn bằng change procedure của lab sau khi đối soát.
+**If the table already contains rows from a previous run**, do not blindly overwrite them. Pick a newly approved schema/instance or clean up per lab procedure after verification.
 
-Mong đợi có **3 rows** với IDs LAB-001, LAB-002, LAB-003. Ghi mốc UTC và trạng thái backup/recovery window. Đảm bảo log backup đã bắt đầu bao phủ thời gian test.
+Expect **3 rows** with IDs `LAB-001`, `LAB-002`, and `LAB-003`. Record the UTC timestamp and backup/recovery window status. Ensure log backups cover the test window.
 
-### Phần C — Mô phỏng xóa nhầm có giới hạn
+### Part C — Simulate bounded accidental deletion
 
-**Chỉ trong lab riêng** và sau khi đã đảm bảo có full backup + log chain. Chờ vài giây sau mốc before_accident_utc để dễ phân biệt các giao dịch theo giây:
+**Only inside the dedicated lab**, once full backup + log chain exist. Wait several seconds after `before_accident_utc` so timestamps clearly separate by second:
 
 ~~~sql
--- KHÔNG chạy trên production.
+-- DO NOT run in production.
 USE pitr_lab;
 
 START TRANSACTION;
@@ -895,26 +900,26 @@ SELECT UTC_TIMESTAMP(6) AS after_accident_utc;
 SELECT order_id, total_amount, status FROM orders ORDER BY order_id;
 ~~~
 
-Sau commit, bảng demo còn **2 rows**, thiếu **LAB-002**. Không dùng **DELETE không có WHERE** để mô phỏng sự cố; không dùng schema khác và không thay đổi trạng thái backup.
+After committing, the demo table has **2 rows**, missing **`LAB-002`**. Never use an un-filtered `DELETE` without `WHERE` for simulations, never touch other schemas, and never alter backup settings.
 
-### Phần D — Chọn thời điểm và thực hiện PITR
+### Part D — Pick target time and run PITR
 
-1. Tìm **trước thời điểm DELETE commit** từ lab logs và câu lệnh SQL đã ghi.
-2. Chọn restoration time **nằm sau INSERT thành công nhưng trước DELETE commit**, với khoảng cách đủ để không tranh chấp cùng giây.
-3. Kiểm tra mốc được phép trong **available recovery time range**.
-4. Vào RDS Console → **Restore Database / Restore Instance → By Time**.
-5. Tạo **RDS instance mới** trong sandbox/VPC, dùng thông số/pay-as-you-go được duyệt.
-6. Đợi restore hoàn tất; ghi create timestamp, restore duration, clone ID và endpoint.
-7. Kiểm tra clone bằng tài khoản read-only/lab user, không đưa SQL cập nhật vào restored clone trước khi so dữ liệu.
+1. Locate a timestamp **prior to the DELETE commit** from lab logs and recorded SQL timestamps.
+2. Pick a restoration time **after the successful INSERT and before the DELETE commit**, leaving enough margin to avoid same-second contention.
+3. Verify the timestamp sits inside the **available recovery time range**.
+4. In the RDS Console, select **Restore Database / Restore Instance → By Time**.
+5. Launch a **new RDS instance** in the sandbox VPC using approved pay-as-you-go specs.
+6. Wait for restoration to complete; log creation timestamp, restore duration, clone ID, and endpoint.
+7. Inspect the clone with a read-only/lab user without running modifying SQL before comparison.
 
-**Nếu Console không cho chọn mốc trước DELETE** do retention/full backup chưa đủ, **không thay thế bằng mốc bất kỳ rồi tuyên bố PITR đạt**. Dừng và ghi nguyên nhân; đó là kết quả lab quan trọng.
+**If the Console disallows picking a timestamp before DELETE** due to incomplete retention/full backup coverage, **never substitute an arbitrary timestamp and claim PITR passed**. Stop and document the root cause; that itself is a critical lab finding.
 
-### Phần E — Đối chiếu dữ liệu và giải thích khả năng cứu
+### Part E — Reconcile data and explain recovery mechanics
 
-Trên **clone đã khôi phục**:
+On the **restored clone**:
 
 ~~~sql
--- Chỉ đọc trên restored RDS instance.
+-- Read-only checks on the restored RDS instance.
 USE pitr_lab;
 
 SELECT COUNT(*) AS restored_count FROM orders;
@@ -928,153 +933,154 @@ FROM orders
 WHERE order_id = 'LAB-002';
 ~~~
 
-Kỳ vọng **3 rows** và **recovered_target = 1** nếu target đã chọn đúng. Trên **source lab** vẫn có 2 rows (nếu không có thao tác khác), chứng minh phục hồi full instance đã tạo một bản **riêng** thay vì sửa nguồn.
+Expect **3 rows** and **`recovered_target = 1`** when the target is chosen properly. On the **source lab**, only 2 rows remain (barring other edits), proving full-instance recovery produces an **isolated copy** rather than overwriting the source.
 
-Báo cáo bắt buộc ghi:
+Mandatory lab report items:
 
-- RDS instance nguồn/clone IDs đã che thông tin nhạy cảm.
-- UTC before/after accident, target PITR, available recovery range.
-- Last full backup và Log Backup ON.
-- Kết quả source 2 rows, clone 3 rows, LAB-002 được phục hồi.
-- Restore wall-clock duration, tài nguyên/chi phí phát sinh.
-- Phương án merge row LAB-002 nếu đây là tình huống giả định production; **không thực hiện merge vào môi trường khác trong bài lab**.
+- Masked source/clone RDS instance IDs.
+- UTC timestamps before/after incident, PITR target, and available recovery range.
+- Latest full backup and Log Backup ON evidence.
+- Verification showing source has 2 rows, clone has 3 rows, and `LAB-002` is recovered.
+- Wall-clock restore duration and resource/billing details.
+- Conceptual merge plan for `LAB-002` if this were production; **do not execute merges into other environments during the lab**.
 
-### Phần F — Kịch bản kiểm thử âm tính trên giấy
+### Part F — Paper-based negative test scenarios
 
-| Trường hợp | Điều mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Chọn mốc trước full backup đầu tiên | Console không có recovery point hợp lệ |
-| Log Backup đã bị tắt trước sự cố | Không thể replay các thay đổi không được sao lưu |
-| Chọn mốc sau DELETE commit | Bản phục hồi vẫn thiếu row LAB-002 |
-| Chọn thời gian local nhầm UTC | Có thể phục hồi sai thời điểm hàng giờ |
-| Không đủ quyền tạo RDS clone | Restore không thể bắt đầu |
-| Source VPC/SG không cho client lab kết nối clone | Clone Running nhưng test SQL không chạy được |
-| Data backup thành công nhưng chuỗi log bị thiếu | Không bảo đảm chính xác PITR target |
-| Có 1.000 giao dịch hợp lệ sau target | Clone không tự chứa các transaction này |
-| Xóa clone nhưng giữ archived backups | Một số loại storage vẫn có thể tiếp tục tính phí |
+| Target precedes the first full backup | Console offers no valid recovery point |
+| Log Backup was disabled prior to incident | Unbacked changes cannot be replayed |
+| Target falls after DELETE commit | Restored copy still lacks row `LAB-002` |
+| Confusing local time with UTC | Restores hours off from intended state |
+| Insufficient RAM rights to create RDS clone | Restore fails to launch |
+| Source VPC/SG blocks lab client from clone | Clone is Running but SQL checks cannot connect |
+| Valid data backup but broken log chain | Exact PITR target cannot be guaranteed |
+| 1,000 valid transactions occurred after target | Clone does not automatically contain those transactions |
+| Deleting clone while keeping archived backups | Certain storage classes continue incurring charges |
 
-Không chủ động **disable log backup** hoặc **delete backup files** để tạo ca âm tính; những bài test đó có thể phá cơ chế PITR. Chỉ mô phỏng và giải thích tác động.
+Never deliberately **disable log backups** or **delete backup files** just to trigger negative tests; doing so can break PITR chains. Model and explain their impacts on paper instead.
 
-### Phần G — Cleanup và đối soát
+### Part G — Cleanup and reconciliation
 
-1. Đánh dấu bài lab hoàn thành sau khi báo cáo và evidence đã được review.
-2. Không cho test application tiếp tục trỏ vào clone.
-3. Kiểm tra clone không còn bị consumer/worker dùng.
-4. **Release RDS clone pay-as-you-go** chỉ khi có quyền và đã đối soát data retention policy.
-5. Đánh giá **backup retention after release**, DB snapshots, log backup retention, downloaded files và OSS backup riêng nếu có.
-6. Giữ lại schema/source demo hoặc dọn schema **chỉ trên lab** theo chính sách; không xóa shared DB/table.
-7. Kiểm tra RDS, networking, backup storage và các cloud service charges sau khi bill có dữ liệu.
-8. Cập nhật runbook với thời gian restore, lỗi gặp phải và next exercise.
+1. Mark the lab complete only after report and evidence review.
+2. Ensure test applications no longer point to the clone.
+3. Confirm no background workers/consumers still connect to the clone.
+4. **Release the pay-as-you-go RDS clone** only when authorized and after verifying data retention rules.
+5. Check **backup retention after release**, DB snapshots, log retention, downloaded archives, and any OSS backups.
+6. Retain or clean up the demo schema **strictly within the lab** per policy; never drop shared databases/tables.
+7. Audit RDS, networking, backup storage, and cloud billing once invoices post.
+8. Update runbooks with measured restore times, issues hit, and next drill steps.
 
-**Tiêu chí đạt:** dữ liệu LAB-002 được nhìn thấy trên instance phục hồi tại đúng thời điểm đích, source không bị ghi đè, có bằng chứng dữ liệu/billing và giải thích được vì sao Full Backup + Log Backup cần cùng tồn tại.
+**Passing criteria:** `LAB-002` is recovered on the restored instance at the target timestamp without overwriting the source, backed by data and billing evidence and a clear explanation of why Full Backup + Log Backup must coexist.
 
-## 22. Tình huống thực tế và phương án ứng phó
+## 22. Real-world scenarios and response playbooks
 
-### 22.1. UPDATE nhầm giá hàng loạt
+### 22.1. Bulk accidental price `UPDATE`
 
-**Bối cảnh:** một job cập nhật sai giá của 120.000 sản phẩm trong vòng 10 phút. Nếu rollback cả DB về trước job, các đơn hàng phát sinh hợp lệ trong khoảng đó có thể mất.
+**Context:** a job overwrote prices on 120,000 products over 10 minutes. Rolling back the entire DB to before the job would lose valid orders placed during that window.
 
-**Phương án:** dùng full PITR vào clone trước lỗi; trích bảng sản phẩm/price history; đối chiếu thay đổi hợp lệ sau mốc; tạo batch update có điều kiện theo product ID và version; giữ audit. Nếu nghiệp vụ có **effective price timeline** và dữ liệu ngoài DB, cần đối soát giá đã dùng để tính đơn hàng thực tế.
+**Approach:** run full PITR to a clone prior to the bug; extract product/price history tables; reconcile valid changes occurring after the target; construct conditional batched updates keyed by product ID and version; maintain audit trails. If business logic uses an **effective price timeline** or external caches, reconcile order pricing actually charged.
 
-### 22.2. DROP TABLE orders ngay trước giờ cao điểm
+### 22.2. `DROP TABLE orders` right before peak hours
 
-**Bối cảnh:** bảng orders bị DROP, nhiều API đọc/ghi lỗi, RDS instance vẫn healthy.
+**Context:** the `orders` table was dropped, causing read/write API failures while the RDS instance stays healthy.
 
-**Phương án:** khoanh thời điểm commit, tạm dừng writes nguy hiểm, restore clone hoặc table-level restore nếu được hỗ trợ, kiểm tra FKs/triggers, khôi phục có kiểm soát. Đối soát orders và order_items, payment status, idempotency/outbox events; không chỉ kiểm tra COUNT(*) mà tuyên bố đã hồi phục.
+**Approach:** pinpoint commit time, halt harmful writes, restore a clone (or table-level restore if supported), inspect FKs/triggers, and recover under strict controls. Reconcile `orders` against `order_items`, payment statuses, and idempotency/outbox events; never declare recovery solely by checking `COUNT(*)`.
 
-### 22.3. Mất primary RDS nhưng standby còn hoạt động
+### 22.3. Primary RDS hardware failure while standby survives
 
-**Bối cảnh:** RDS High Availability chuyển primary sang secondary vì hỏng máy. Không có lệnh xóa dữ liệu logic.
+**Context:** RDS High Availability failed over from primary to secondary due to host failure. No logical deletion happened.
 
-**Phương án:** ưu tiên cơ chế **HA failover** và ứng dụng reconnect/pool retry, không vội PITR về mốc cũ. Kiểm tra trạng thái data consistency, replica lag và app availability. Backup vẫn cần cho thảm họa hoặc lỗi logic riêng.
+**Approach:** let **HA failover** and application reconnect/pool retries recover availability instead of jumping to an older PITR point. Verify data consistency, replica lag, and application health. Backups remain essential for disasters or logical errors.
 
-### 22.4. Sai lệch hóa đơn do ứng dụng nhưng không mất bảng
+### 22.4. Application calculation bug without table loss
 
-**Bối cảnh:** một lần release tạo amount sai cho 20 đơn hàng trong 10 phút, còn những đơn khác vẫn đúng.
+**Context:** a buggy release wrote wrong amounts on 20 orders over 10 minutes while all other orders remained valid.
 
-**Phương án:** khôi phục clone để so sánh state trước lỗi, nhưng không giả định PITR tự xác định dữ liệu nào đúng; dùng audit/reconciliation với order/payment events và business approvals. Khôi phục selective rows/fields và có bút toán điều chỉnh theo hệ thống kế toán nếu cần.
+**Approach:** restore a clone to inspect pre-bug state, without assuming PITR alone identifies which values are right; reconcile using order/payment events and business approvals. Patch selective rows/fields and record accounting adjustments where required.
 
-### 22.5. Region production không thể phục hồi
+### 22.5. Production region becomes unrecoverable
 
-**Bối cảnh:** toàn region có sự cố, RDS source và backup cùng region không truy cập được.
+**Context:** a full-region outage renders source RDS and same-region backups unreachable.
 
-**Phương án:** kiểm tra cross-region backup RDS/DBS đã cấu hình **trước** sự cố; chọn latest available recovery target ở destination, tạo RDS ở region DR, chạy app standby, thay secrets/endpoint/routing có kiểm soát; tính RPO theo cross-region backup lag và xác minh các dịch vụ liên quan (OSS, MQ, DNS, KMS) cùng có kế hoạch DR.
+**Approach:** use **pre-configured** RDS/DBS cross-region backups; pick the latest available recovery point in the DR region, restore RDS there, spin up standby apps, and update secrets/endpoints/routing in a controlled manner; calculate actual RPO from cross-region backup lag and align DR plans for dependent services (OSS, MQ, DNS, KMS).
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-assessment questions
 
-1. Vì sao RDS primary/secondary replica không thay thế PITR khi một DBA chạy nhầm DELETE?
-2. Phân biệt **data backup**, **local binlog** và **log backup storage**.
-3. Tại sao chỉ có một file binlog không đủ để phục hồi toàn bộ MySQL?
-4. Trong RDS MySQL, binlog cục bộ có bật mặc định không? Có thể tắt tùy ý như self-managed MySQL không?
-5. Local binlog retention **3 giờ** có nghĩa chỉ phục hồi PITR được 3 giờ không?
-6. Log backup retention mặc định bao nhiêu ngày? Giới hạn thông thường là gì?
-7. Vì sao tắt Log Backup là thay đổi có rủi ro mất dữ liệu lịch sử?
-8. PITR trên Console chọn mốc theo độ phân giải nào, và có nhược điểm gì khi nhiều transactions commit cùng giây?
-9. Sự khác nhau giữa **retention 7 ngày**, **RPO 5 phút** và **RTO 60 phút**?
-10. Vì sao Standard Log Backup có thể có available recovery window ngắn hơn thời gian retention cấu hình?
-11. Enhanced PITR giữ thêm dữ liệu gì để bảo vệ khoảng thời gian hồi phục?
-12. Vì sao phải đọc **available recovery range** thay vì chọn thời điểm tùy ý?
-13. Khi nào nên restore full instance sang **instance mới** thay vì restore một bảng vào source?
-14. Individual database/table restore có sẵn cho mọi RDS storage type/edition không?
-15. Vì sao không nối binlog files thủ công rồi replay vào production?
-16. Ví dụ 17:15 ở Việt Nam tương ứng giờ UTC nào?
-17. Vì sao khôi phục đến trước một giao dịch lỗi có thể bỏ lỡ các giao dịch hợp lệ sau đó?
-18. Data Disaster Recovery/DBS khác backup RDS built-in ở phạm vi nào?
-19. DTS stream replication có phải lịch sử backup bất biến không? Vì sao?
-20. Cross-region backup có bảo đảm RPO=0 ở giây cuối cùng khi cả region bị mất không?
-21. Khi dùng cloud disk RDS mua 500 GB, quota backup thường là bao nhiêu khi compression tắt?
-22. Backup log tăng nhanh do loại thay đổi dữ liệu nào?
-23. Vì sao clone khôi phục cần có RAM/VPC/security policy tương đương production?
-24. Xóa một RDS instance có đồng nghĩa backup files sau release tự mất và không còn phí không?
-25. Những metric/alert nào chứng minh backup thực sự có thể được khôi phục?
-26. Tại sao bài lab phải chờ full backup hoàn tất và log backup cover khoảng test?
-27. Khi việc restore clone hoàn tất, ứng dụng có tự động kết nối sang DB mới không?
-28. Nếu clone có 3 rows nhưng source chỉ có 2, bước tiếp theo trong thực tế là gì?
-29. Khi giảm backup retention để tiết kiệm, cần những approvals và kiểm chứng nào?
-30. Restore drill nên đo những thành phần thời gian nào để tính RTO thực?
+1. Why do RDS primary/secondary replicas fail to protect against an accidental DBA `DELETE`?
+2. Distinguish **data backup**, **local binlog**, and **log backup storage**.
+3. Why is a standalone binlog file insufficient to restore a complete MySQL database?
+4. In RDS MySQL, are local binlogs enabled by default? Can they be arbitrarily disabled like self-managed MySQL?
+5. Does a **3-hour** local binlog retention mean PITR only works back 3 hours?
+6. What is the default log backup retention period and typical range?
+7. Why does disabling Log Backup risk destroying historical recovery capability?
+8. What time granularity does Console PITR offer, and what pitfall arises when many transactions commit within the same second?
+9. What is the difference between **7-day retention**, **5-minute RPO**, and **60-minute RTO**?
+10. Why can Standard Log Backup expose an available recovery window shorter than configured retention?
+11. What extra backups does Enhanced PITR retain to protect the recovery window?
+12. Why must you check the **available recovery range** instead of guessing an arbitrary timestamp?
+13. When should you restore a full instance to a **new instance** instead of restoring a table into the source?
+14. Is individual database/table restoration available for all RDS storage types and editions?
+15. Why must you never manually concatenate binlog files and replay them into production?
+16. What UTC time corresponds to 17:15 in Vietnam?
+17. Why can restoring to right before a bad transaction miss valid subsequent transactions?
+18. How does Data Disaster Recovery (DBS) differ in scope from built-in RDS backups?
+19. Is DTS streaming replication an immutable backup history? Why or why not?
+20. Does cross-region backup guarantee RPO = 0 down to the final second if a whole region fails?
+21. With 500 GB purchased on a cloud-disk RDS instance and compression off, what is the typical free backup quota?
+22. Which types of data changes make log backups grow rapidly?
+23. Why must a restored clone enforce RAM/VPC/security policies equivalent to production?
+24. Does deleting an RDS instance guarantee all backups vanish immediately with zero ongoing billing?
+25. Which metrics/alerts prove backups are actually recoverable?
+26. Why must the lab wait for a full backup to finish and log backups to span the test interval?
+27. Once clone restoration completes, do applications automatically switch to the new DB?
+28. If the clone has 3 rows while source has 2, what is the next practical step?
+29. What approvals and checks are required before lowering backup retention to save costs?
+30. Which time components must a restore drill measure to calculate true RTO?
 
-**Gợi ý:** (1) lỗi logic được replicate; (2) snapshot nền/local replication log/backup log lịch sử; (3) cần trạng thái nền và chain; (4) luôn bật, RDS quản lý; (5) không, PITR dùng log backup storage; (6) thường 7 ngày, 7–730 ngày theo policy/edition; (7) log backups có thể bị xóa sau 1–3 phút; (8) theo giây, không đủ tách tất cả transactions cùng giây; (9) thời gian lưu, mất dữ liệu tối đa và downtime tối đa là ba khái niệm khác nhau; (10) full backup dependencies; (11) full nền trước window và logs liên tục; (12) chỉ những mốc có chain hợp lệ; (13) tránh ghi đè source và cần đối soát dữ liệu; (14) không; (15) sai transaction ordering, duplicate, corruption; (16) 10:15 UTC; (17) clone là state tại target, không có writes sau target; (18) lịch backup chọn lọc/cross-account/khả năng riêng; (19) delete nhầm cũng có thể sync; (20) không, có replication lag; (21) 1.000 GB; (22) bulk DML, BLOB updates; (23) clone có dữ liệu nhạy cảm; (24) phụ thuộc retention và có phí; (25) chain/range/restore drill; (26) chưa có chain thì không PITR; (27) không; (28) selective merge sau kiểm tra nghiệp vụ; (29) change approval, backup dependency, restore test; (30) detection, triage, restore, validate, cutover, smoke test.
-## 24. Tài liệu chính thức Alibaba Cloud và hướng nghiên cứu tiếp
+**Answer hints:** (1) logical errors replicate; (2) base snapshot / local replication log / historical backup log; (3) requires base state plus continuous chain; (4) always enabled, managed by RDS; (5) no, PITR uses log backup storage; (6) typically 7 days default, 7–730 days per policy/edition; (7) log backups may purge in 1–3 minutes; (8) one-second granularity, cannot split same-second commits; (9) retention duration, max data loss, and max downtime are distinct; (10) full backup dependencies; (11) preceding base full backup and continuous logs; (12) only timestamps with intact chains; (13) avoid overwriting source and enable reconciliation; (14) no; (15) ordering errors, duplicates, corruption; (16) 10:15 UTC; (17) clone holds state at target, lacking post-target writes; (18) granular table schedules/cross-account/specialized features; (19) erroneous deletes also sync; (20) no, replication lag applies; (21) 1,000 GB; (22) bulk DML, BLOB updates; (23) clones hold sensitive production data; (24) depends on retention policies and may bill; (25) log chain/range/restore drills; (26) PITR fails without an intact chain; (27) no; (28) selective merge after business verification; (29) change approval, dependency check, restore test; (30) detection, triage, restore, validation, cutover, smoke test.
 
-Các tài liệu sau được đối chiếu khi soạn bài, tập trung vào **ApsaraDB RDS for MySQL**. Phần lớn trang đã được cập nhật trong năm **2026**; thuật ngữ trong Console có thể khác giữa **Basic Backup** và **Advanced Backup** policies, region/engine/storage type. Các liên kết mô tả **chức năng của sản phẩm**, không thay cho việc kiểm tra trực tiếp năng lực của instance đang dùng.
+## 24. Official Alibaba Cloud documentation and further study
 
-### 24.1. Backup và PITR
+The following documentation was referenced while preparing this lesson, focusing on **ApsaraDB RDS for MySQL**. Most pages were updated in **2026**; Console terminology may vary between **Basic Backup** and **Advanced Backup** policies, regions, engines, and storage types. Links describe **product functionality** and do not replace verifying the exact capabilities of your active instance.
 
-- [RDS MySQL backup guide](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/backup-guide) — data backup, log backup, local binlog, quota và backup usage.
-- [Automatic and manual full data backups](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/full-backup) — chu kỳ, retention, backup policy và lịch tạo backup.
-- [RDS MySQL log backup](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-log-backup-feature) — bật/tắt log backup, retention 7–730 ngày và cảnh báo xóa bản log khi tắt.
-- [Enhanced point-in-time recovery policy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/any-point-in-time-recovery-protection) — bảo vệ recovery window qua full backup dependencies.
-- [Phased rollout of enhanced PITR](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-mysql-recovery-ability-gradually-upgrade-at-any-point-in-time-from-january-11-2024) — region/instance eligibility và lịch rollout.
-- [Local binlog retention policies](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/view-and-delete-the-binary-log-files-of-an-apsaradb-rds-for-mysql-instance) — binlog cục bộ, xóa file và storage limitations.
-- [Generation and purging of MySQL binlogs](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/generation-and-clearing-rules-of-mysql-binlogs) — phân biệt binlog cục bộ và log backup.
+### 24.1. Backup and PITR
+
+- [RDS MySQL backup guide](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/backup-guide) — data backup, log backup, local binlogs, quotas, and backup usage.
+- [Automatic and manual full data backups](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/full-backup) — cycles, retention, backup policies, and schedules.
+- [RDS MySQL log backup](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-log-backup-feature) — toggling log backups, 7–730 day retention, and deletion warnings when disabling.
+- [Enhanced point-in-time recovery policy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/any-point-in-time-recovery-protection) — protecting recovery windows via full backup dependencies.
+- [Phased rollout of enhanced PITR](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-mysql-recovery-ability-gradually-upgrade-at-any-point-in-time-from-january-11-2024) — region/instance eligibility and rollout schedules.
+- [Local binlog retention policies](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/view-and-delete-the-binary-log-files-of-an-apsaradb-rds-for-mysql-instance) — local binlogs, file cleanup, and storage limits.
+- [Generation and purging of MySQL binlogs](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/generation-and-clearing-rules-of-mysql-binlogs) — distinguishing local binlogs from log backups.
 
 ### 24.2. Restoration
 
-- [Restore full data of an RDS MySQL instance](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-full-data-of-an-apsaradb-rds-for-mysql-instance) — tạo instance mới từ backup set/point in time.
-- [Restore individual databases and tables](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-individual-databases-and-tables-of-an-apsaradb-rds-for-mysql-instance) — giới hạn local SSD/cloud disk, free/paid fast restore và destination.
-- [Data restoration methods overview](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restoration-1/) — chọn restore theo lỗi xóa/mất instance, DB/table và self-managed.
-- [Data restoration FAQ](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/faq-about-data-restoration) — full backup + log chain, hậu tố backup khi khôi phục bảng.
-- [Restore MySQL binlog to self-managed instance](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-the-data-of-an-apsaradb-rds-for-mysql-instance-from-a-specific-point-in-time-to-a-self-managed-database) — cách replay binlog **sau khi** đã khôi phục full backup vào MySQL tự quản.
+- [Restore full data of an RDS MySQL instance](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-full-data-of-an-apsaradb-rds-for-mysql-instance) — launching a new instance from a backup set or point in time.
+- [Restore individual databases and tables](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-individual-databases-and-tables-of-an-apsaradb-rds-for-mysql-instance) — local SSD/cloud disk constraints, free/paid fast restore, and destinations.
+- [Data restoration methods overview](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restoration-1/) — selecting restore modes for deletions, lost instances, DB/tables, and self-managed targets.
+- [Data restoration FAQ](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/faq-about-data-restoration) — full backup + log chains, backup suffixes on table restores.
+- [Restore MySQL binlog to self-managed instance](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-the-data-of-an-apsaradb-rds-for-mysql-instance-from-a-specific-point-in-time-to-a-self-managed-database) — replaying binlogs **after** restoring a full backup into self-managed MySQL.
 
-### 24.3. Cross-region, backup lifecycle và phí
+### 24.3. Cross-region, backup lifecycle, and billing
 
-- [RDS MySQL cross-region backup](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-cross-region-backup-feature-of-an-apsaradb-rds-for-mysql-instance) — tạo bản backup ở vùng khác.
-- [Restore across regions](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-the-data-of-an-apsaradb-rds-for-mysql-instance-across-regions) — RPO cross-region, cloud disk/local SSD restore limitations.
-- [Backup pricing and billable items](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/billable-items-billing-methods-and-pricing) — phí storage vượt quota, backup retention và restore clone.
-- [Reduce or delete backup files](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/delete-the-backup-files-or-reduce-the-size-of-backup-files-of-an-apsaradb-rds-for-mysql-instance) — tắt log backup có nguy cơ xóa lịch sử.
-- [Backup retention after releasing instances](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-backup-retention-policies-for-released-instances) — giữ backup sau khi xóa RDS, phí và giới hạn storage type.
-- [Download RDS backups](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/download-the-backup-files-of-an-apsaradb-rds-for-mysql-instance-download-the-backup-files-of-an-apsaradb-rds-for-mysql-instance) — backup download/conversion/network cost.
-- [Default RDS backup vs Data Disaster Recovery](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/differences-between-default-rds-backups-and-data-disaster-recovery) — khi nào nên dùng DBS bổ sung.
+- [RDS MySQL cross-region backup](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-cross-region-backup-feature-of-an-apsaradb-rds-for-mysql-instance) — creating backup copies in another region.
+- [Restore across regions](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-the-data-of-an-apsaradb-rds-for-mysql-instance-across-regions) — cross-region RPO, cloud disk/local SSD restore limits.
+- [Backup pricing and billable items](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/billable-items-billing-methods-and-pricing) — storage overage charges, backup retention, and clone costs.
+- [Reduce or delete backup files](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/delete-the-backup-files-or-reduce-the-size-of-backup-files-of-an-apsaradb-rds-for-mysql-instance) — risks of erasing history when disabling log backups.
+- [Backup retention after releasing instances](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-backup-retention-policies-for-released-instances) — post-release retention, billing, and storage type restrictions.
+- [Download RDS backups](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/download-the-backup-files-of-an-apsaradb-rds-for-mysql-instance-download-the-backup-files-of-an-apsaradb-rds-for-mysql-instance) — download, conversion, and network costs.
+- [Default RDS backup vs Data Disaster Recovery](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/differences-between-default-rds-backups-and-data-disaster-recovery) — when to supplement with DBS.
 
-### 24.4. Quy tắc vận hành cần nhớ
+### 24.4. Operational rules to remember
 
-1. **Backup nền + chuỗi log liên tục = điều kiện kỹ thuật cốt lõi cho PITR.**
-2. **Local binlog retention khác log backup retention**; không trộn hai khái niệm khi tính recovery window.
-3. **RPO, RTO và retention** phải được định nghĩa, theo dõi, diễn tập và báo cáo riêng.
-4. **Restore instance mới trước**, xác minh data và sự tương thích ứng dụng, sau đó mới xem xét cutover/selective merge.
-5. **Không tắt Log Backup hoặc giảm retention** khi chưa đánh giá tác động và phê duyệt thay đổi.
-6. **Cross-region backup không tự bảo đảm zero data loss**; lag/restore/cutover đều cần chứng minh.
-7. **Chi phí clone và backup storage sau instance release** phải được quản lý cùng các chi phí RDS thông thường.
-8. **Thành công của một lần backup không thay thế thành công của một lần restore test.**
+1. **Base backup + continuous log chain = core technical prerequisite for PITR.**
+2. **Local binlog retention differs from log backup retention**; never conflate them when estimating recovery windows.
+3. **RPO, RTO, and retention** must be defined, tracked, drilled, and reported separately.
+4. **Restore to a new instance first**, validate data and application compatibility, and only then decide on cutover or selective merging.
+5. **Never disable Log Backup or reduce retention** without an impact assessment and change approval.
+6. **Cross-region backups do not guarantee zero data loss**; lag, restores, and cutovers must all be verified.
+7. **Clone instance costs and post-release backup storage fees** must be managed alongside routine RDS costs.
+8. **A successful backup run never replaces a successful restore test.**
 
-**Kết luận:** trên Alibaba Cloud, kế hoạch bảo vệ cơ sở dữ liệu quan hệ không dừng lại ở việc bật lịch backup trong RDS. Đối với **RDS MySQL**, một chiến lược có thể kiểm chứng phải kết hợp **full data backup, log backup/PITR với recovery window hợp lệ, lựa chọn target time trước lỗi, clone restore, kiểm chứng nghiệp vụ, quyền RAM/VPC, ngân sách và diễn tập RPO/RTO**. Khi nguồn dữ liệu bị xóa/cập nhật sai, việc **phục hồi an toàn vào môi trường cô lập và đối soát các giao dịch hợp lệ** quan trọng hơn thao tác quay ngược nhanh một database production.
+**Conclusion:** on Alibaba Cloud, a relational database protection plan goes beyond toggling backup schedules in RDS. For **RDS MySQL**, a verifiable strategy combines **full data backups, log backups/PITR covering a valid recovery window, pre-error target selection, clone restoration, business validation, RAM/VPC controls, budgeting, and RPO/RTO drills**. When live data suffers accidental deletion or corruption, **restoring safely into an isolated environment and reconciling valid transactions** matters far more than hastily rolling back a production database.

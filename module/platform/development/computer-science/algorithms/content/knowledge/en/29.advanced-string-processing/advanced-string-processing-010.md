@@ -1,91 +1,91 @@
-# Phép quay có thứ tự từ điển nhỏ nhất và thuật toán Booth
+# Lexicographically Minimal Cyclic Rotation and Booth's Algorithm
 
-## 1. Bài toán: tìm phép quay nhỏ nhất của một chuỗi
+## 1. The Problem: Finding the Minimal Rotation of a String
 
-Cho chuỗi S gồm n ký hiệu, một **phép quay vòng (cyclic rotation)** tại vị trí i là chuỗi tạo bởi cách lấy đoạn từ i tới cuối rồi nối đoạn từ đầu tới i−1:
+Given a string S of n symbols, a **cyclic rotation** at position i is the string formed by taking the slice from i to the end and appending the slice from the start up to `i−1`:
 
 ~~~text
 rotation(S, i) = S[i..n-1] + S[0..i-1]
 0 <= i < n
 ~~~
 
-Ví dụ với S = "baca":
+For example, with `S = "baca"`:
 
-| i (0-based) | rotation(S,i) |
+| i (0-based) | `rotation(S,i)` |
 | ---: | --- |
 | 0 | baca |
 | 1 | acab |
 | 2 | caba |
 | 3 | abac |
 
-So sánh từ điển, **"abac"** nhỏ nhất, nên phép quay tối thiểu bắt đầu tại **i=3**.
+Comparing lexicographically, **"abac"** is smallest, so the minimal rotation starts at **i=3**.
 
-Bài toán **minimum lexicographic rotation** yêu cầu tìm:
+The **minimum lexicographic rotation** problem asks for:
 
 ~~~text
 argmin_i rotation(S,i), 0 <= i < n
 ~~~
 
-Trong đó argmin là **chỉ số bắt đầu**, không phải chỉ giá trị chuỗi. Khi có nhiều i cho cùng một chuỗi tối thiểu, bài này quy ước **trả chỉ số nhỏ nhất**. Nếu cần chuỗi, dựng từ chỉ số ấy.
+Here `argmin` is the **starting index**, not solely the string value. When multiple indices i yield the same minimal string, this lesson adopts the convention of **returning the smallest index**. If the string is needed, construct it from that index.
 
-**Phép quay không phải đảo ngược chuỗi** và không phải hoán vị tùy ý: thứ tự tuần hoàn của các ký hiệu vẫn được giữ. Mỗi phép quay là một cách chọn điểm xuất phát trên vòng tròn.
+**A rotation is not a string reversal** and not an arbitrary permutation: the cyclic order of symbols is preserved. Each rotation simply chooses a starting point around the circle.
 
-### Đầu vào và đầu ra
+### Inputs and Outputs
 
-- Đầu vào: dãy S có n ký hiệu được sắp thứ tự hoàn toàn, có thể là ký tự, số hoặc token.
-- Đầu ra chính: chỉ số i nhỏ nhất sao cho rotation(S,i) bé nhất theo thứ tự từ điển.
-- Đầu ra tùy chọn: chính chuỗi được quay.
-- Với n=0, quy ước duy nhất là chỉ số 0, chuỗi kết quả rỗng.
-- Với n=1, chỉ số 0 và kết quả bằng đầu vào.
-- Với chuỗi tuần hoàn, có thể có nhiều chỉ số tạo cùng phép quay tối thiểu.
+- Input: sequence S of n totally ordered symbols, which may be characters, numbers, or tokens.
+- Primary output: smallest index i such that `rotation(S,i)` is lexicographically smallest.
+- Optional output: the rotated string itself.
+- For `n=0`, the unique convention is index 0, empty result string.
+- For `n=1`, index 0 and result equals input.
+- For periodic strings, multiple indices may yield the same minimal rotation.
 
-Bài này tập trung vào **thuật toán Booth O(n)** và các điều kiện để áp dụng đúng, không dùng sort tất cả n phép quay.
+This lesson focuses on **Booth's O(n) algorithm** and the conditions required to apply it properly, without sorting all n rotations.
 
-## 2. Thứ tự từ điển và quy ước ký hiệu
+## 2. Lexicographic Order and Symbol Conventions
 
-Hai chuỗi cùng độ dài được so sánh từ trái sang phải: ở **vị trí đầu tiên khác nhau**, chuỗi có ký hiệu nhỏ hơn theo thứ tự đã chọn sẽ đứng trước.
+Two strings of equal length are compared from left to right: at the **first differing position**, the string with the smaller symbol under the chosen order comes first.
 
 ~~~text
-"abac" < "acab"  vi tai vi tri thu 1: b < c
-"abac" < "baca"  vi tai vi tri thu 0: a < b
-"abab" = "abab"  neu moi ky hieu tuong ung bang nhau
+"abac" < "acab"  because at index 1: b < c
+"abac" < "baca"  because at index 0: a < b
+"abab" = "abab"  if every corresponding symbol is equal
 ~~~
 
-Vì các phép quay của S đều dài n, ta không cần quy tắc xử lý khi một chuỗi là tiền tố thực sự ngắn hơn chuỗi kia. Mọi phép so sánh chỉ nhìn tối đa n ký hiệu.
+Because all rotations of S have length n, we do not need a rule for when one string is a proper prefix of another. Every comparison inspects at most n symbols.
 
-**Phải quyết định chính xác đơn vị ký hiệu.** Với bảng chữ cái ASCII thường, Java char và Unicode code point cho cùng kết quả. Với Unicode nói chung, không phải lúc nào cũng vậy:
+**You must decide the exact symbol unit.** For plain ASCII alphabets, Java `char` and Unicode code points produce the same result. For general Unicode, that is not always true:
 
-- `String.compareTo` trong Java so sánh theo **đơn vị mã UTF-16 (char)**.
-- Thứ tự theo **Unicode code point** so sánh các giá trị Unicode vô hướng/số nguyên của từng code point.
-- **Thứ tự ngôn ngữ theo locale (collation)** là một hợp đồng khác; không được gọi là thứ tự Unicode mặc định.
-- **Grapheme cluster** (ký tự người dùng nhìn thấy) có thể gồm nhiều code point: quay theo code point có thể tách dấu khỏi chữ nền.
+- `String.compareTo` in Java compares by **UTF-16 code units (`char`)**.
+- **Unicode code point** order compares scalar/integer values of each code point.
+- **Locale-specific linguistic order (collation)** is a different contract; do not call it default Unicode order.
+- A **grapheme cluster** (user-perceived character) can span multiple code points: rotating by code point can split a combining mark from its base letter.
 
-Bài Java bên dưới cung cấp **hai API riêng**: phép quay theo UTF-16 code units tương thích thứ tự tự nhiên của `String.compareTo`, và phép quay theo Unicode code points. Chỉ số của hai API **không cùng đơn vị**.
+The Java code below provides **two separate APIs**: rotation by UTF-16 code units compatible with `String.compareTo`'s natural order, and rotation by Unicode code points. The indices of the two APIs are **in different units**.
 
-### Ví dụ UTF-16 và code point có thể khác nhau
+### Example Where UTF-16 and Code Points Differ
 
-Xét chuỗi gồm một ký hiệu U+1F600 (emoji) rồi U+E000 (ký hiệu vùng dùng riêng). Về code point:
+Consider a string consisting of U+1F600 (emoji) followed by U+E000 (Private Use Area symbol). By code points:
 
 ~~~text
 U+E000  <  U+1F600
 ~~~
 
-Do đó phép quay theo code point nhỏ nhất bắt đầu ở **code-point index 1**.
+Thus the minimal rotation by code points starts at **code-point index 1**.
 
-Nhưng emoji được mã hóa thành cặp UTF-16 surrogate `D83D DE00`; còn U+E000 là một đơn vị `E000`. Vì `D83D < E000`, phép quay theo **UTF-16 code units** nhỏ nhất lại bắt đầu tại **UTF-16 index 0**.
+However, the emoji encodes as UTF-16 surrogate pair `D83D DE00`, whereas U+E000 is a single unit `E000`. Since `D83D < E000`, the minimal rotation by **UTF-16 code units** starts at **UTF-16 index 0**.
 
-Đây không phải lỗi Booth: thứ tự ký hiệu ở hai bài toán là khác nhau. Nếu đầu vào chứa các surrogate không ghép cặp hợp lệ, phải có chính sách dữ liệu rõ ràng trước khi khẳng định xử lý Unicode chính xác.
+This is not a bug in Booth: the symbol ordering in the two problems differs. If input can contain unpaired surrogates, establish a clear data policy before claiming exact Unicode handling.
 
-## 3. Cách đơn giản: thử tất cả phép quay
+## 3. Simple Approach: Trying All Rotations
 
-Phương pháp dễ nghĩ nhất là:
+The most straightforward method is:
 
-1. Khởi tạo best=0.
-2. Với mỗi i từ 1 tới n−1, so rotation(S,i) với rotation(S,best) từ trái qua phải.
-3. Nếu rotation(S,i) nhỏ hơn, cập nhật best=i; nếu bằng thì giữ best cũ để ưu tiên chỉ số nhỏ.
-4. Trả best.
+1. Initialize `best=0`.
+2. For each i from 1 to `n−1`, compare `rotation(S,i)` against `rotation(S,best)` left to right.
+3. If `rotation(S,i)` is smaller, update `best=i`; on a tie, keep the old `best` to prefer the smaller index.
+4. Return `best`.
 
-Có thể so hai phép quay **mà không cần tạo String mới**:
+Two rotations can be compared **without allocating new Strings**:
 
 ~~~text
 compareRotations(S,i,j):
@@ -97,13 +97,13 @@ compareRotations(S,i,j):
     return 0
 ~~~
 
-Mỗi lần so có thể xem n ký hiệu; có n phép quay, nên tổng thời gian xấu nhất **O(n²)**. Trên chuỗi nhiều ký hiệu giống nhau, các so sánh thường phải đi rất xa mới gặp khác biệt, nên đây là một worst case thật.
+Each comparison may inspect n symbols across n rotations, yielding **O(n²)** worst-case time. On strings with many identical symbols, comparisons often scan far before finding a difference, so this is a real worst case.
 
-Bộ nhớ phụ chỉ O(1) nếu so bằng chỉ số modulo; nếu tạo s+s thì cần O(n) bộ nhớ thêm. Nếu tạo và giữ tất cả n rotation, bộ nhớ có thể O(n²). Sort n rotation còn tốn nhiều phép so sánh và không phải lời giải mong muốn khi n rất lớn.
+Extra space is only O(1) when indexing via modulo; constructing `s+s` takes O(n) extra space. Materializing and keeping all n rotations uses O(n²) space. Sorting all n rotations also incurs many comparisons and is undesirable for large n.
 
-### Ví dụ tại sao cách brute-force có vẻ hợp lý
+### Example Showing Why Brute Force Looks Plausible
 
-Với S="baca", ta so:
+For `S="baca"`, we compare:
 
 ~~~text
 best=0: baca
@@ -112,40 +112,40 @@ i=2:  caba > acab -> best=1
 i=3:  abac < acab -> best=3
 ~~~
 
-Kết quả best=3. Tuy nhiên với chuỗi dài một triệu ký hiệu, O(n²) là không chấp nhận được. Booth giải đúng cùng bài toán trong **O(n)** bằng cách loại hàng loạt vị trí ứng viên sau một lần so sánh.
+Result `best=3`. Yet for strings of a million symbols, O(n²) is unacceptable. Booth solves the exact same problem in **O(n)** by eliminating whole ranges of candidates after a single mismatch.
 
-## 4. Ý tưởng Booth: hai ứng viên và độ dài tiền tố khớp
+## 4. Booth's Idea: Two Candidates and Matched Prefix Length
 
-Một biến thể phổ biến của **thuật toán Booth** dùng ba chỉ số:
+A common variant of **Booth's algorithm** maintains three indices:
 
 ~~~text
-i : vi tri bat dau cua ung vien quay thu nhat
-j : vi tri bat dau cua ung vien quay thu hai
-k : so ky hieu lien tiep da so bang nhau
+i : starting position of first rotation candidate
+j : starting position of second rotation candidate
+k : number of consecutive equal symbols compared so far
 ~~~
 
-Khởi tạo:
+Initialization:
 
 ~~~text
 i=0, j=1, k=0
 ~~~
 
-Ở mỗi bước, so hai ký hiệu:
+At each step, compare two symbols:
 
 ~~~text
 a = S[(i+k) mod n]
 b = S[(j+k) mod n]
 ~~~
 
-Nếu a==b, tăng k và tiếp tục so ký hiệu sau. Nếu có khác biệt:
+If `a==b`, increment k and continue to the next symbol. On a mismatch:
 
-- **a>b:** rotation bắt đầu ở i tệ hơn rotation bắt đầu ở j. Các vị trí từ i tới i+k cũng bị loại bởi một lập luận **loại ứng viên theo đoạn**, nên dời i tới i+k+1; nếu i chạm hoặc vượt j thì dời i tới j+1 để hai ứng viên khác nhau.
-- **a<b:** làm tương tự với phía j: dời j tới j+k+1; nếu j chạm/vượt i thì dời j tới i+1.
-- Sau mỗi mismatch, đặt k=0.
+- **`a>b`:** the rotation starting at i is worse than the rotation starting at j. Positions from i through `i+k` are also eliminated by a **range-elimination argument**, so jump i to `i+k+1`; if i reaches or passes j, set i to `j+1` to keep the two candidates distinct.
+- **`a<b`:** symmetrically for j: jump j to `j+k+1`; if j reaches/passes i, set j to `i+1`.
+- After every mismatch, reset `k=0`.
 
-Dừng khi i hoặc j ra khỏi miền [0,n−1], hoặc khi k=n nghĩa là hai phép quay bằng nhau hoàn toàn. Trả **min(i,j)**. Với n=0, trả 0 ngay và không truy cập modulo n.
+Stop when i or j leaves `[0,n−1]`, or when `k=n`, meaning the two rotations are completely equal. Return **`min(i,j)`**. For `n=0`, return 0 immediately without computing modulo n.
 
-### Giả mã chuẩn
+### Standard Pseudocode
 
 ~~~text
 booth(S):
@@ -179,19 +179,19 @@ booth(S):
     return min(i,j)
 ~~~
 
-Đây là **biến thể hai ứng viên** của Booth, không phải phiên bản dùng một mảng failure function/KMP trong một số tài liệu. Cả hai có thể tìm phép quay từ điển nhỏ nhất với thời gian tuyến tính; bài này đi sâu vào phiên bản ba chỉ số vì dễ thấy cơ chế loại ứng viên.
+This is the **two-candidate variant** of Booth, distinct from the version using a KMP failure-function array in some texts. Both find the lexicographically minimal rotation in linear time; this lesson details the three-index variant because its candidate-elimination mechanism is transparent.
 
-### Tại sao phải kiểm `k < n`?
+### Why Check `k < n`?
 
-Nếu mọi ký hiệu của hai phép quay đều bằng nhau trong suốt n vị trí, ta đã xác nhận **hai rotation bằng nhau**. Tiếp tục so quá n có thể lặp vô hạn trên cấu trúc vòng. Vì vậy k=n là điều kiện dừng chủ động; tie được xử lý theo chỉ số nhỏ hơn.
+If all symbols of both rotations match across all n positions, we have confirmed **the two rotations are identical**. Continuing past n would loop indefinitely around the cyclic structure. Thus `k=n` is an explicit stopping condition; ties resolve to the smaller index.
 
-### Tại sao phải giữ i khác j?
+### Why Keep i Distinct from j?
 
-Nếu một chỉ số đuổi kịp chỉ số kia, thuật toán sẽ so **một rotation với chính nó** và có thể mất ý nghĩa loại ứng viên. Hai câu lệnh điều chỉnh i<=j và j<=i loại tình trạng trùng ứng viên. Khi một chỉ số chạm n, vòng lặp kết thúc và ứng viên còn lại là kết quả.
+If one index catches up to the other, the algorithm would compare **a rotation with itself**, losing its elimination invariant. The adjustments `i<=j` and `j<=i` prevent candidate collision. Once either index reaches n, the loop terminates and the remaining candidate is the answer.
 
-## 5. Mô phỏng Booth trên chuỗi "baca"
+## 5. Tracing Booth on "baca"
 
-S="baca", n=4, đánh chỉ số:
+`S="baca"`, n=4, indexed:
 
 ~~~text
 Index:   0 1 2 3
@@ -203,126 +203,126 @@ R2 = caba
 R3 = abac
 ~~~
 
-Trace biến i,j,k **trước khi so ký hiệu**:
+Trace variables `i,j,k` **before each symbol comparison**:
 
-| Lượt | i | j | k | S[(i+k)%4] | S[(j+k)%4] | Xử lý |
+| Turn | i | j | k | `S[(i+k)%4]` | `S[(j+k)%4]` | Action |
 | ---: | ---: | ---: | ---: | --- | --- | --- |
-| 1 | 0 | 1 | 0 | b | a | b>a → i=2 |
-| 2 | 2 | 1 | 0 | c | a | c>a → i=3 |
-| 3 | 3 | 1 | 0 | a | a | k=1 |
-| 4 | 3 | 1 | 1 | b | c | b<c → j=4 |
+| 1 | 0 | 1 | 0 | b | a | `b>a` → `i=2` |
+| 2 | 2 | 1 | 0 | c | a | `c>a` → `i=3` |
+| 3 | 3 | 1 | 0 | a | a | `k=1` |
+| 4 | 3 | 1 | 1 | b | c | `b<c` → `j=4` |
 
-Vì j=n=4, dừng và trả **min(3,4)=3**, rotation tối thiểu là **"abac"**.
+Since `j=n=4`, stop and return **`min(3,4)=3`**, minimal rotation **"abac"**.
 
-Ở lượt 3, hai rotation cùng có ký hiệu đầu 'a'. Thuật toán không chỉ so ký hiệu đầu: nó tăng k rồi tìm **vị trí khác đầu tiên**. Khi nhận thấy 'b'<'c', Booth biết có thể loại một **đoạn ứng viên** phía j.
+On turn 3, both rotations start with `'a'`. The algorithm does not stop at the first symbol: it increments k to locate the **first differing position**. Seeing `'b'<'c'`, Booth knows it can discard a **whole range of candidates** on j's side.
 
-### Trace khác: "banana"
+### Another Trace: "banana"
 
-Với S="banana" (n=6), phép quay nhỏ nhất là:
+For `S="banana"` (n=6), the minimal rotation is:
 
 ~~~text
 i=5 -> abanan
 ~~~
 
-Những rotation bắt đầu ở vị trí 1 và 3 cũng bắt đầu bằng 'a' nhưng lần lượt là "ananab" và "anaban". Ta phải so sâu hơn ký tự đầu mới phân biệt được:
+Rotations starting at positions 1 and 3 also begin with `'a'`, giving `"ananab"` and `"anaban"` respectively. Deeper comparison past the first character distinguishes them:
 
 ~~~text
 abanan < anaban < ananab
 ~~~
 
-Booth trả chỉ số **5** mà không cần tạo hoặc lưu tất cả sáu chuỗi quay.
+Booth returns index **5** without constructing or storing all six rotated strings.
 
-## 6. Vì sao có thể loại cả đoạn i..i+k?
+## 6. Why Can We Discard the Entire Range i..i+k?
 
-Đây là ý tưởng đúng đắn cốt lõi của Booth.
+This is the core correctness argument of Booth's algorithm.
 
-Giả sử tại một bước ta có:
+Suppose at some step we have:
 
 ~~~text
-S[i+t] == S[j+t] voi moi t=0..k-1
+S[i+t] == S[j+t] for all t=0..k-1
 S[i+k] >  S[j+k]
 ~~~
 
-Các chỉ số truy cập được hiểu theo modulo n. Nghĩa là hai rotation tại i và j có chung k ký hiệu đầu, nhưng tại ký hiệu thứ k rotation tại i lớn hơn.
+Indices are taken modulo n. That means the rotations at i and j share their first k symbols, while at offset k the rotation at i is larger.
 
-Xét một vị trí dịch thêm t với 0≤t≤k. So rotation bắt đầu ở **i+t** với rotation bắt đầu ở **j+t**:
+Consider any shift `t` with `0≤t≤k`. Compare the rotation starting at **`i+t`** with the rotation starting at **`j+t`**:
 
-- Chúng vẫn khớp trong **k−t ký hiệu đầu**, do phần tiền tố khớp ban đầu.
-- Ký hiệu tiếp theo lần lượt là S[i+k] và S[j+k].
-- Vì S[i+k]>S[j+k], rotation tại i+t **lớn hơn** rotation tại j+t.
+- They still match in their **first `k−t` symbols**, due to the initial matched prefix.
+- Their next symbols are `S[i+k]` and `S[j+k]`.
+- Because `S[i+k]>S[j+k]`, the rotation at `i+t` is **strictly greater** than the rotation at `j+t`.
 
-Vậy mỗi ứng viên bắt đầu ở i,i+1,...,i+k đều có một rotation khác nhỏ hơn nó; **không thể là lời giải tối thiểu**. Ta được phép bỏ qua cả đoạn và chuyển i tới i+k+1. Trường hợp S[i+k]<S[j+k] đối xứng: bỏ j..j+k.
+Hence every candidate starting at `i,i+1,...,i+k` has a strictly smaller rotation; **none of them can be minimal**. We may safely skip the entire range and advance i to `i+k+1`. The case `S[i+k]<S[j+k]` is symmetric: discard `j..j+k`.
 
-Điểm quan trọng là **bỏ k+1 vị trí sau khi chỉ cần so tới mismatch ở độ lệch k**, chứ không lần lượt so từng rotation từ đầu. Những bước điều chỉnh để i và j không trùng nhau vẫn giữ một đại diện ứng viên còn lại; không làm hồi sinh ứng viên đã bị chứng minh là tệ hơn.
+The key is **skipping `k+1` candidates after scanning just up to a mismatch at offset k**, rather than testing each rotation from scratch. Adjustments keeping i and j distinct retain a valid surviving candidate and never resurrect an eliminated one.
 
-### Trường hợp các rotation bằng nhau
+### When Rotations Are Identical
 
-Nếu k=n, hai rotation giống nhau ở đủ n ký hiệu. Cả hai cùng đạt cùng giá trị; quy tắc argmin ưu tiên **chỉ số nhỏ**. Cách `return min(i,j)` phù hợp với tie-breaking này. Với chuỗi tuần hoàn, Booth vẫn trả chỉ số xuất hiện sớm nhất trong những rotation tối thiểu; có thể xác minh bằng vét cạn các trường hợp nhỏ.
+If `k=n`, the two rotations match across all n symbols. Both achieve the exact same string value; the `argmin` rule prefers the **smaller index**. Returning `min(i,j)` matches this tie-breaking rule. On periodic strings, Booth still returns the earliest index among minimal rotations, which can be verified exhaustively on small cases.
 
-### Tính đúng dưới mọi bảng chữ cái
+### Correctness Under Any Alphabet
 
-Lập luận chỉ sử dụng **so sánh thứ tự toàn phần giữa các ký hiệu** và tính tuần hoàn. Nó không phụ thuộc ký hiệu là chữ cái Latin, số nguyên hay code point. Điều kiện thiết yếu là comparator nhất quán, không thay đổi trong lúc thuật toán chạy.
+The proof uses only **total ordering comparisons between symbols** and cyclic indexing. It does not depend on whether symbols are Latin letters, integers, or code points. The essential requirement is a consistent comparator that never changes while the algorithm runs.
 
-## 7. Phân tích thời gian O(n) bằng thế năng
+## 7. O(n) Time Analysis via Potential Function
 
-Nhìn vòng while, ta có thể lo ngại việc k trở lại 0 nhiều lần gây O(n²). Nhưng cả i và j chỉ **tăng** và mỗi mismatch dời ít nhất một ứng viên vượt qua toàn bộ phần đã khớp.
+Looking at the `while` loop, one might worry that resetting `k` to 0 repeatedly could cause O(n²). However, both i and j **only increase**, and every mismatch advances at least one candidate past the entire matched segment.
 
-Đặt thế năng:
+Define the potential:
 
 ~~~text
 Phi = i + j + k
 ~~~
 
-- Nếu hai ký hiệu bằng nhau, k tăng 1, nên Phi tăng 1.
-- Nếu khác nhau, giả sử i được cập nhật: i tăng **ít nhất k+1**, rồi k trở về 0. Độ tăng của Phi ít nhất (k+1)−k=1. Trường hợp cập nhật j tương tự.
-- Việc điều chỉnh i=j+1 hoặc j=i+1 chỉ có thể tăng thêm ứng viên, không giảm thế năng.
+- If two symbols match, k increases by 1, so `Phi` increases by 1.
+- If they differ, suppose i updates: i increases by **at least `k+1`**, and k resets to 0. The net increase in `Phi` is at least `(k+1)−k=1`. Updating j is symmetric.
+- Adjusting `i=j+1` or `j=i+1` can only increase the candidate further, never decreasing `Phi`.
 
-Trong suốt thời gian còn chạy, i,j≤n và k≤n; vì vậy Phi bị chặn bởi O(n). Mỗi vòng lặp làm Phi tăng ít nhất 1, nên số vòng lặp **O(n)**. Mỗi vòng chỉ thực hiện O(1) phép đọc/so sánh/cộng và modulo, nên tổng thời gian **O(n)**.
+While the loop runs, `i,j≤n` and `k≤n`, so `Phi` is bounded by O(n). Every iteration increases `Phi` by at least 1, so there are **O(n)** iterations. Each iteration performs O(1) reads, comparisons, additions, and modulo operations, giving **O(n)** total time.
 
-### Bộ nhớ phụ
+### Auxiliary Space
 
-Với đầu vào đã cho phép truy cập ký hiệu O(1) theo chỉ số:
+Given O(1) indexed access to input symbols:
 
-- Thuật toán hai con trỏ chỉ dùng i,j,k và vài biến tạm: **O(1) bộ nhớ phụ**.
-- Không cần xây chuỗi S+S nếu dùng modulo.
-- Nếu tạo S+S để thuận tiện truy cập, thời gian/bộ nhớ xây chuỗi là O(n), và bộ nhớ phụ tăng lên O(n).
-- Nếu chuyển String Java sang mảng `int[]` Unicode code points, việc chuyển đó cần **O(n) bộ nhớ**; bản thân vòng Booth vẫn O(1) ngoài mảng.
-- Nếu cần trả ra chuỗi quay dài n, riêng đầu ra cần O(n) ký hiệu; không thể coi toàn bộ công việc có bộ nhớ O(1) nếu tính cả kết quả.
+- The two-pointer algorithm uses only `i,j,k` and a few temporaries: **O(1) auxiliary space**.
+- Constructing `S+S` is unnecessary when using modulo.
+- If `S+S` is built for convenience, building takes O(n) time and auxiliary space grows to O(n).
+- If converting a Java `String` to an `int[]` of Unicode code points, conversion takes **O(n) space**; Booth's loop itself uses O(1) beyond the array.
+- If returning the rotated string of length n, the output itself requires O(n) symbols; the full task cannot be called O(1) total space when including output.
 
-### Chú ý với chỉ số lớn
+### Note on Large Indices
 
-Trong Java, i,j,k là int. Biểu thức i+k có thể vượt int nếu n rất lớn gần giới hạn. Chương trình dùng phép cộng long trước khi modulo và chặn chỉ số ứng viên vào n để tránh tràn int. Đó là một chi tiết triển khai; không thay đổi thuật toán hay độ phức tạp.
+In Java, `i,j,k` are `int`. The sum `i+k` could overflow `int` if n is close to `Integer.MAX_VALUE`. The code uses `long` addition before modulo and caps candidate indices at n to avoid `int` overflow. That is an implementation safeguard and does not change the algorithm or complexity.
 
-## 8. Chuỗi tuần hoàn và nhiều phép quay tối thiểu
+## 8. Periodic Strings and Multiple Minimal Rotations
 
-Một chuỗi có thể có nhiều điểm bắt đầu tạo **cùng một rotation nhỏ nhất**. Ví dụ:
+A string can have multiple starting positions producing **the same minimal rotation**. For example:
 
-| S | Các vị trí nhỏ nhất | Rotation nhỏ nhất |
+| S | Minimal positions | Minimal rotation |
 | --- | --- | --- |
-| aaaa | 0,1,2,3 | aaaa |
-| abab | 0,2 | abab |
-| baba | 1,3 | abab |
-| abcabc | 0,3 | abcabc |
-| caba | 1 | abac |
-| banana | 5 | abanan |
+| `aaaa` | `0,1,2,3` | `aaaa` |
+| `abab` | `0,2` | `abab` |
+| `baba` | `1,3` | `abab` |
+| `abcabc` | `0,3` | `abcabc` |
+| `caba` | `1` | `abac` |
+| `banana` | `5` | `abanan` |
 
-Một vị trí trả về là đủ để dựng **giá trị rotation tối thiểu**. Nhưng nếu đề yêu cầu **mọi chỉ số** đạt cực tiểu, cần xử lý tính chu kỳ.
+Returning one position suffices to build the **minimal rotation value**. However, if a problem asks for **all indices** achieving the minimum, periodicity must be handled.
 
-### Chu kỳ nguyên thủy p
+### Primitive Period p
 
-Đặt p là **chu kỳ lặp ngắn nhất chia hết n** sao cho S gồm n/p lần lặp của một khối độ dài p. Nếu chuỗi không phải lặp của khối ngắn hơn, p=n.
+Let p be the **shortest period dividing n** such that S consists of `n/p` repetitions of a block of length p. If S is not a repetition of a shorter block, `p=n`.
 
-Các rotation bắt đầu tại i và i+p (mod n) là như nhau. Nếu r là chỉ số Booth, tập vị trí sinh **cùng rotation tối thiểu** là:
+Rotations starting at i and `i+p (mod n)` are identical. If r is Booth's index, the set of all positions producing the **same minimal rotation** is:
 
 ~~~text
 {(r + t*p) mod n | t=0..n/p-1}
 ~~~
 
-Sắp xếp tập này nếu yêu cầu trả indices tăng dần.
+Sort this set if ascending indices are required.
 
-Ví dụ "baba": p=2, r=1, tập {1,3}. "aaaa": p=1,r=0, tập {0,1,2,3}.
+For example, `"baba"`: `p=2`, `r=1`, set `{1,3}`. `"aaaa"`: `p=1`, `r=0`, set `{0,1,2,3}`.
 
-Có thể tìm p bằng prefix-function của KMP:
+You can find p using KMP's prefix function:
 
 ~~~text
 q = n - pi[n-1]
@@ -332,59 +332,59 @@ else:
     p=n
 ~~~
 
-Với n=0, không áp dụng biểu thức pi[n-1]; xử lý riêng. Đây là bổ trợ khi cần **mọi vị trí** hoặc phát hiện chuỗi tuần hoàn, không phải yêu cầu bắt buộc của Booth khi chỉ cần một chỉ số.
+When `n=0`, do not evaluate `pi[n-1]`; handle separately. This is an add-on when **all positions** or period detection are needed, not required by Booth when only one index is needed.
 
-### Giá trị tối thiểu khác với chỉ số tối thiểu
+### Minimal Value Differs from Minimal Index
 
-Hai chuỗi "abab" và "baba" có cùng **giá trị phép quay tối thiểu** là "abab", nhưng **chỉ số trả về** lần lượt là 0 và 1. Đừng so hai chuỗi theo chỉ số Booth như một mã định danh: chỉ số phụ thuộc cách nhập chuỗi ban đầu.
+Two strings `"abab"` and `"baba"` share the same **minimal rotation value** `"abab"`, yet their **returned indices** are 0 and 1, respectively. Never compare two strings by their Booth index as a canonical identifier: the index depends on the original string's starting alignment.
 
-## 9. Chọn kiểu chỉ số: UTF-16 hay Unicode code points?
+## 9. Choosing Index Units: UTF-16 or Unicode Code Points?
 
-Trong Java, `String.length()` trả số **đơn vị mã UTF-16**, không nhất thiết là số ký tự người dùng nhìn thấy. Một code point ngoài BMP thường chiếm hai `char`.
+In Java, `String.length()` returns the number of **UTF-16 code units**, not necessarily user-perceived characters. A non-BMP code point usually takes two `char`s.
 
-### Thứ tự UTF-16 giống String.compareTo
+### UTF-16 Order Matching String.compareTo
 
-Nếu đề xác định thứ tự như `String.compareTo` trong Java, có thể dùng:
+If a problem defines order as Java's `String.compareTo`, you can use:
 
 ~~~java
 int n = s.length();
 int value = s.charAt(index);
 ~~~
 
-Chạy Booth trên các giá trị char này. Chỉ số kết quả là **UTF-16 offset**, dùng được với `substring(index)`.
+Run Booth over these `char` values. The resulting index is a **UTF-16 offset**, usable directly with `substring(index)`.
 
-Một phép quay theo code unit có thể bắt đầu **ở giữa một cặp surrogate** nếu chuỗi có emoji; khi đó kết quả chưa chắc là một chuỗi Unicode well-formed, dù phép so sánh UTF-16 vẫn có nghĩa ở mức code units. Đừng âm thầm gọi đó là quay theo Unicode code points.
+A code-unit rotation can start **in the middle of a surrogate pair** if the string contains emoji; the resulting string might not be well-formed Unicode, even though UTF-16 code-unit comparison is well-defined. Never silently call that rotating by Unicode code points.
 
-### Thứ tự theo Unicode code point
+### Unicode Code Point Order
 
-Nếu đơn vị bài toán là Unicode code point, dùng:
+If the problem unit is Unicode code points, use:
 
 ~~~java
 int[] cp = s.codePoints().toArray();
 ~~~
 
-Chạy Booth trên mảng int này và dựng kết quả bằng `StringBuilder.appendCodePoint`. Chỉ số trả về là **vị trí trong mảng code points**, không phải UTF-16 offset. API `codePoints()` xử lý những surrogate được ghép cặp thành code point; với dữ liệu Unicode lỗi có surrogate lẻ, cần chính sách tiền xử lý rõ ràng.
+Run Booth on this `int` array and build the output via `StringBuilder.appendCodePoint`. The returned index is a **position in the code-point array**, not a UTF-16 offset. `codePoints()` groups valid surrogate pairs into single code points; for malformed Unicode inputs with unpaired surrogates, define an explicit preprocessing policy.
 
-### Locale và grapheme clusters
+### Locale and Grapheme Clusters
 
-Nếu bài yêu cầu thứ tự từ điển theo tiếng Việt có dấu, alphabet hóa theo ngôn ngữ có thể khác thứ tự mã số Unicode. Phải **định nghĩa comparator/ngữ nghĩa token** trước khi chạy thuật toán. Tương tự, nếu muốn giữ nguyên các grapheme cluster (chữ + dấu kết hợp), hãy tách thành token theo quy tắc Unicode grapheme segmentation, rồi so token theo tiêu chí đã định; quay code points trực tiếp có thể tách một cụm.
+If a problem requires Vietnamese accented dictionary order, linguistic alphabetization can differ from Unicode scalar order. You must **define the comparator/token semantics** before running the algorithm. Similarly, to keep grapheme clusters intact (base letter + combining marks), segment into grapheme tokens per Unicode segmentation rules and compare tokens under the chosen order; rotating code points directly can split a cluster.
 
-Thuật toán Booth hoạt động trên **dãy token có thứ tự toàn phần**; nó không tự giải quyết normalization NFC/NFD hoặc collation locale.
+Booth operates on **any totally ordered sequence of tokens**; it does not automatically perform NFC/NFD normalization or locale collation.
 
-## 10. Java 17: cài đặt Booth chạy độc lập
+## 10. Java 17: Standalone Booth Implementation
 
-Chương trình minh họa hai kiểu so sánh:
+The program illustrates both comparison modes:
 
-- `smallestUtf16Start(s)`: trả offset UTF-16 của phép quay nhỏ nhất theo char order; không cấp phát mảng ký hiệu.
-- `minimalUtf16Rotation(s)`: dựng chuỗi kết quả từ offset.
-- `smallestCodePointStart(s)`: trả index theo Unicode code points.
-- `minimalCodePointRotation(s)`: dựng chuỗi bằng appendCodePoint, không tách surrogate pair hợp lệ.
-- `bruteIndex(a)`: oracle độc lập O(n²) cho dãy số nguyên.
-- `exhaustiveCheck()`: so Booth với brute force trên **88.573 chuỗi** độ dài 0–10 thuộc bảng chữ cái ba ký hiệu.
+- `smallestUtf16Start(s)`: returns UTF-16 offset of minimal rotation in `char` order; allocates no symbol array.
+- `minimalUtf16Rotation(s)`: builds the rotated string from that offset.
+- `smallestCodePointStart(s)`: returns index in Unicode code points.
+- `minimalCodePointRotation(s)`: builds string via `appendCodePoint`, never splitting valid surrogate pairs.
+- `bruteIndex(a)`: independent O(n²) oracle for integer arrays.
+- `exhaustiveCheck()`: compares Booth against brute force across **88,573 strings** of length 0–10 over a three-symbol alphabet.
 
-Không cần thư viện ngoài JDK 17. Hàm core nhận một accessor `IntUnaryOperator`, nên dùng được cho UTF-16 charAt hoặc mảng code point mà không lặp mã Booth.
+Requires no external libraries beyond JDK 17. The core routine takes an `IntUnaryOperator` accessor, working for both UTF-16 `charAt` and code-point arrays without duplicating Booth's logic.
 
-**Lưu toàn bộ mã vào `MinimalRotationBoothDemo.java`:**
+**Save the entire code to `MinimalRotationBoothDemo.java`:**
 
 ~~~java
 import java.util.List;
@@ -553,14 +553,14 @@ public class MinimalRotationBoothDemo {
 }
 ~~~
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ~~~bash
 javac MinimalRotationBoothDemo.java
 java MinimalRotationBoothDemo
 ~~~
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ~~~text
 [] -> index 0, rotation []
@@ -577,19 +577,19 @@ mixed code-point count = 2
 exhaustive test cases = 88573
 ~~~
 
-### Giải thích tính độc lập và độ phức tạp của mã
+### Explanation of Code Independence and Complexity
 
-`smallestUtf16Start` sử dụng `s::charAt`, không tạo S+S hay mảng ký hiệu, nên riêng việc **tìm chỉ số** có O(n) thời gian và O(1) bộ nhớ phụ đối với String đầu vào.
+`smallestUtf16Start` uses `s::charAt`, without creating `S+S` or a symbol array, so **finding the index** alone takes O(n) time and O(1) auxiliary space relative to the input `String`.
 
-`smallestCodePointStart` tạo `int[] cp` có m phần tử, m là số code point: O(m) thời gian/bộ nhớ để chuẩn bị dữ liệu, rồi Booth O(m) thời gian, O(1) phụ ngoài mảng. `minimalCodePointRotation` tạo StringBuilder và kết quả dài m code points.
+`smallestCodePointStart` allocates `int[] cp` of m elements, where m is the code point count: O(m) time/space to prepare the data, then Booth in O(m) time and O(1) extra beyond the array. `minimalCodePointRotation` builds a `StringBuilder` and output of m code points.
 
-Mã tránh việc cộng i+k bằng int khi chuỗi rất dài: `(long)i+k` được modulo rồi ép về int; khi tăng chỉ số ứng viên, dùng `Math.min(n, ...)` để không vượt miền int. Bản chất thuật toán tuyến tính không đổi.
+The code avoids `int` overflow in `i+k` on huge strings: `(long)i+k` is reduced modulo n before casting to `int`, and advancing candidate indices uses `Math.min(n, ...)` to stay within `int` range. The linear nature of the algorithm stays unchanged.
 
-**Không đánh đồng chỉ số:** `smallestUtf16Start` và `smallestCodePointStart` có thể khác nhau ngay cả khi cùng một String. Khi cần dùng `substring`, chỉ truyền UTF-16 offset; nếu có code-point index, hãy chuyển offset bằng `s.offsetByCodePoints(0,index)` hoặc dựng bằng mảng code point.
+**Never equate the two index types:** `smallestUtf16Start` and `smallestCodePointStart` can differ even on the exact same `String`. When calling `substring`, pass only UTF-16 offsets; if you hold a code-point index, convert via `s.offsetByCodePoints(0,index)` or build from the code-point array.
 
-### Kiểm brute-force độc lập
+### Independent Brute-Force Verification
 
-Hàm brute so từng rotation bằng modulo, không dùng logic i,j,k của Booth, nên là oracle hợp lý trên chuỗi nhỏ. Có 3^n chuỗi với bảng chữ cái ba ký hiệu ở độ dài n; tổng n=0..10 là:
+The brute function compares each rotation via modulo without using Booth's `i,j,k` logic, serving as a valid oracle on small strings. There are `3^n` strings over a three-symbol alphabet of length n; summing `n=0..10` gives:
 
 ~~~text
 1 + 3 + 9 + ... + 3^10
@@ -597,69 +597,69 @@ Hàm brute so từng rotation bằng modulo, không dùng logic i,j,k của Boot
 = 88573
 ~~~
 
-Chương trình so cả **chỉ số** (không chỉ giá trị rotation) của Booth với brute, nên nó kiểm luôn tie-breaking ở chuỗi lặp như "aaaa" và "baba". Nếu sai, chương trình ném `AssertionError` với n/encoding và hai chỉ số; nếu đúng, in số ca đã kiểm.
+The program compares Booth's **index** (not just rotation value) against brute force, thereby testing tie-breaking on periodic strings like `"aaaa"` and `"baba"` too. On mismatch, it throws `AssertionError` with `n/encoding` and both indices; otherwise it prints the count of verified cases.
 
-## 11. Chứng minh kết quả thuật toán
+## 11. Proof of Algorithm Correctness
 
-Chứng minh dựa trên ba ý chính: (1) mỗi lần loại một đoạn ứng viên đều an toàn, (2) các con trỏ tiến tới khi chỉ còn một ứng viên phù hợp, (3) tổng số lần so tuyến tính.
+The proof rests on three points: (1) every candidate-range elimination is safe, (2) pointers advance until only one valid candidate remains, (3) total comparisons are linear.
 
-**Bước 1 – Loại ứng viên an toàn.** Với hai rotation tại i và j có k ký hiệu đầu bằng nhau, nếu ký hiệu sau đó của i lớn hơn, mọi rotation bắt đầu từ i đến i+k đều lớn hơn một rotation tương ứng bắt đầu từ j+t. Không có ứng viên nào trong đoạn ấy là **giá trị nhỏ nhất**. Trường hợp đối xứng loại đoạn j..j+k.
+**Step 1 – Safe candidate elimination.** Given rotations at i and j sharing k leading symbols, if the next symbol at i is larger, every rotation from i through `i+k` is strictly greater than a corresponding rotation starting at `j+t`. None of those candidates can be **minimal**. Symmetrically, the other branch eliminates `j..j+k`.
 
-**Bước 2 – Không mất ứng viên tối ưu.** Mỗi lần tăng i hoặc j chỉ bỏ một đoạn đã được chứng minh tệ hơn một rotation khác. Việc điều chỉnh để hai con trỏ không trùng nhau giữ hai vị trí ứng viên khác nhau và không làm một vị trí đã loại trở nên tối ưu. Khi một con trỏ đạt n, chỉ còn ứng viên tối ưu ở phía kia; khi k=n, hai rotation đang so bằng nhau nên chọn chỉ số nhỏ hơn. Mọi cập nhật luôn tiến về phía trước.
+**Step 2 – Never losing the optimal candidate.** Every advance of i or j discards only a range proven worse than another rotation. Adjustments preventing pointer collision keep two distinct candidate positions without reviving eliminated positions. Once a pointer reaches n, only the other side's candidate remains optimal; when `k=n`, the two compared rotations are equal so the smaller index is selected. Every update strictly progresses forward.
 
-**Bước 3 – Chi phí tuyến tính.** Thế năng i+j+k tăng ít nhất 1 mỗi lượt, bị chặn O(n), nên O(n) so sánh. Vì mỗi so và cập nhật là O(1), tổng thời gian O(n).
+**Step 3 – Linear cost.** Potential `i+j+k` grows by at least 1 each iteration and is bounded by O(n), giving O(n) comparisons. Since each comparison and update is O(1), total time is O(n).
 
-**Kết luận:** với n>0 và thứ tự ký hiệu nhất quán, Booth trả chỉ số nhỏ nhất của phép quay có thứ tự từ điển nhỏ nhất, dùng O(n) thời gian và O(1) biến bổ sung. Với n=0 quy ước trả 0 được xử lý trực tiếp.
+**Conclusion:** for `n>0` and a consistent symbol order, Booth returns the smallest index of the lexicographically minimal rotation in O(n) time and O(1) extra variables. For `n=0`, returning 0 by convention is handled directly.
 
-### Tại sao kiểm thử vét cạn vẫn hữu ích?
+### Why Is Exhaustive Testing Still Valuable?
 
-Chứng minh nêu lý do toán học. Kiểm thử vét cạn kiểm **cài đặt cụ thể** có sai chỉ số, tie-break, reset k hoặc modulo không. Hai việc bổ sung cho nhau: kiểm thử 88.573 ca nhỏ không phải chứng minh tổng quát, nhưng rất hiệu quả để phát hiện lỗi off-by-one.
+The proof provides mathematical certainty. Exhaustive testing verifies whether the **concrete implementation** has bugs in indexing, tie-breaking, resetting k, or modulo arithmetic. Both complement each other: testing 88,573 small cases is not a general proof, yet it is highly effective at catching off-by-one bugs.
 
-## 12. Những lỗi triển khai hay gặp
+## 12. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Sửa thế nào |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| So ký hiệu đầu thay vì toàn rotation | Sai trên chuỗi nhiều ký hiệu đầu giống nhau | So tới mismatch qua k |
-| Sau mismatch chỉ tăng i/j một đơn vị | Dễ thành O(n²) | Bỏ cả k+1 ứng viên |
-| Quên reset k=0 sau mismatch | So sai tiền tố mới | Reset ngay mỗi lần dời |
-| Không kiểm k<n | Có thể so lặp mãi khi rotation bằng nhau | Dừng khi k=n |
-| Để i và j trở thành cùng vị trí | So một rotation với chính nó | Điều chỉnh i<=j hoặc j<=i |
-| Không xử lý n=0 | Modulo 0 hoặc truy cập ngoài mảng | Trả 0 trước vòng lặp |
-| Trả chỉ số 1-based khi đề yêu cầu 0-based | Sai đầu ra | Công bố chỉ số 0-based |
-| Không quy ước tie | Kết quả không ổn định trên chuỗi tuần hoàn | Chọn vị trí nhỏ nhất |
-| Dùng `s.substring(i)` với code-point index | Cắt sai/giữa surrogate | Dùng offsetByCodePoints hoặc appendCodePoint |
-| Xem `String.length()` là số Unicode ký tự | Sai với emoji | Dùng codePoints nếu cần |
-| So theo UTF-16 nhưng nói theo Unicode code points | Sai ngữ nghĩa thứ tự | Chọn đơn vị trước |
-| Quên normalization NFC/NFD | Hai biểu diễn hiển thị giống nhau nhưng khác ký hiệu | Chuẩn hóa nếu hợp đồng yêu cầu |
-| Dùng comparator locale không nhất quán | So không ổn định | Chốt so sánh toàn phần |
-| Tạo tất cả n rotation rồi sort | O(n²) bộ nhớ/thời gian lớn | Dùng Booth |
-| Bắt đầu k=1 | Bỏ qua ký hiệu đầu khác nhau | k=0 |
-| Dùng i+k kiểu int gần giới hạn | Có thể overflow chỉ số | Dùng phép cộng long |
-| Tự nối s+s ở n rất lớn | Tốn bộ nhớ và có thể tràn kích thước | Truy cập modulo |
-| Dùng thuật toán trên chuỗi thay đổi khi đang chạy | So sánh không còn nhất quán | Dữ liệu bất biến |
-| Nhầm rotation với đảo ngược | Bài toán khác | Chỉ nối hậu tố + tiền tố |
-| Dùng chỉ số Booth làm khóa đại diện lớp quay | Hai đầu vào cùng lớp có chỉ số khác | Dùng giá trị rotation tối thiểu |
+| Comparing only the first symbol instead of full rotation | Fails on strings with many equal leading symbols | Compare until mismatch via k |
+| Incrementing i/j by only 1 after a mismatch | Degrades to O(n²) | Skip all `k+1` candidates |
+| Forgetting to reset `k=0` after mismatch | Compares wrong prefix on next pair | Reset immediately on every jump |
+| Omitting `k<n` check | Can loop forever when rotations are equal | Stop when `k=n` |
+| Allowing i and j to become equal | Compares a rotation with itself | Adjust `i<=j` or `j<=i` |
+| Not handling `n=0` | Modulo by 0 or out-of-bounds access | Return 0 before loop |
+| Returning 1-based index when 0-based is required | Wrong output | Specify 0-based indexing |
+| Not defining tie-breaking | Unstable results on periodic strings | Pick smallest index |
+| Calling `s.substring(i)` with a code-point index | Slices wrongly / splits surrogate | Use `offsetByCodePoints` or `appendCodePoint` |
+| Treating `String.length()` as Unicode character count | Breaks on emoji | Use `codePoints` if needed |
+| Comparing UTF-16 while claiming Unicode code points | Wrong ordering semantics | Choose symbol unit upfront |
+| Forgetting NFC/NFD normalization | Visually identical forms differ in symbols | Normalize if contract requires |
+| Using an inconsistent locale comparator | Unstable comparisons | Fix a total ordering |
+| Generating all n rotations then sorting | High O(n²) memory/time | Use Booth |
+| Starting at `k=1` | Skips differing first symbols | Start at `k=0` |
+| Computing `int` `i+k` near `Integer.MAX_VALUE` | Potential index overflow | Use `long` arithmetic |
+| Concatenating `s+s` for massive n | Wastes memory and risks array limits | Index via modulo |
+| Running Booth on a string mutated mid-run | Comparisons lose consistency | Immutable input |
+| Confusing rotation with string reversal | Different problem | Concatenate suffix + prefix only |
+| Using Booth index as a canonical class key | Two inputs in the same rotation class have different indices | Use the minimal rotation string value |
 
-## 13. Các trường hợp biên cần kiểm
+## 13. Edge Cases to Check
 
-### Chuỗi rỗng và một ký hiệu
+### Empty String and Single Symbol
 
 ~~~text
 S=""      -> index 0, rotation ""
 S="a"     -> index 0, rotation "a"
 ~~~
 
-Trường hợp rỗng không có n vị trí hợp lệ theo định nghĩa thông thường, nhưng nhiều API quy ước trả 0 cho chuỗi rỗng để hoạt động nhất quán. Hãy ghi rõ quy ước nếu đề thực tế khác.
+The empty case has no valid position in the usual `0..n−1` sense, yet many APIs conventionally return 0 for consistency. Document the convention explicitly if an actual problem specifies otherwise.
 
-### Tất cả ký hiệu giống nhau
+### All Symbols Identical
 
 ~~~text
 S="aaaa" -> index 0, rotation "aaaa"
 ~~~
 
-Mọi vị trí là tối ưu; trả vị trí nhỏ nhất. k có thể tăng tới n. Nếu bỏ điều kiện k<n, vòng so có thể không kết thúc.
+Every position is optimal; return the smallest position. k grows up to n. Omitting `k<n` causes an infinite comparison loop.
 
-### Chuỗi tuần hoàn
+### Periodic Strings
 
 ~~~text
 S="abab"   -> index 0, rotation "abab"
@@ -667,9 +667,9 @@ S="baba"   -> index 1, rotation "abab"
 S="abcabc" -> index 0, rotation "abcabc"
 ~~~
 
-Nhiều vị trí cho cùng rotation, nhưng trả chỉ số xuất hiện sớm nhất.
+Multiple positions yield the same rotation, yet the earliest index is returned.
 
-### Chuỗi không tuần hoàn
+### Non-Periodic Strings
 
 ~~~text
 S="baca"       -> index 3, rotation "abac"
@@ -678,49 +678,49 @@ S="bbaaccaadd" -> index 2, rotation "aaccaaddbb"
 S="abcab"      -> index 3, rotation "ababc"
 ~~~
 
-Đặc biệt ở "banana", nhiều vị trí bắt đầu bằng 'a'. Thuật toán phải so sâu, không chọn 'a' đầu tiên một cách máy móc.
+Especially in `"banana"`, multiple positions start with `'a'`. The algorithm must compare deeply instead of mechanically picking the first `'a'`.
 
-### Ký hiệu lạ và Unicode
+### Unusual Symbols and Unicode
 
-- Chữ hoa và chữ thường: theo mã số ASCII/Unicode, 'A'<'a'; không tự chuyển về chữ thường nếu đề không yêu cầu.
-- Khoảng trắng và dấu câu là ký hiệu hợp lệ nếu đầu vào chứa chúng.
-- NUL hoặc ký hiệu 0 trong dãy số không phải ký tự kết thúc khi dùng độ dài n tường minh.
-- Unicode emoji có thể chiếm hai UTF-16 `char`; phải chọn API chính xác.
-- Chuỗi chuẩn hóa Unicode khác nhau có thể hiển thị giống nhau mà dãy code points khác; làm rõ trước khi so.
-- Grapheme clusters có thể gồm ký hiệu nền và dấu kết hợp; quay theo code point có thể tách cụm.
+- Uppercase and lowercase: by ASCII/Unicode values, `'A'<'a'`; do not lowercase unless required.
+- Whitespace and punctuation are valid symbols if present in input.
+- NUL or symbol 0 in numeric sequences is not a string terminator when explicit length n is used.
+- Unicode emoji can take two UTF-16 `char`s; pick the right API.
+- Strings with different Unicode normalizations can look alike yet have different code-point sequences; clarify before comparing.
+- Grapheme clusters may combine a base symbol with combining marks; code-point rotation can split clusters.
 
-## 14. Kiểm thử bằng oracle và thuộc tính
+## 14. Testing with Oracles and Properties
 
-### Oracle O(n²)
+### O(n²) Oracle
 
-Trên chuỗi nhỏ, liệt kê mỗi vị trí i, so rotation(S,i) với rotation(S,best) từng ký hiệu bằng modulo. Nếu rotation ứng viên **nhỏ hơn**, cập nhật best; nếu bằng, giữ vị trí cũ. Sau khi xét xong, best là chỉ số nhỏ nhất trong các phép quay tối thiểu.
+On small strings, iterate over each position i and compare `rotation(S,i)` with `rotation(S,best)` symbol by symbol using modulo. If the candidate is **strictly smaller**, update `best`; on equality, keep the older position. After checking all positions, `best` is the smallest index among minimal rotations.
 
-### Các thuộc tính đáng kiểm
+### Properties Worth Checking
 
-1. Nếu n=0, trả 0; nếu n>0, kết quả thuộc [0,n−1].
-2. Rotation được trả có đúng n ký hiệu và cùng multiset ký hiệu với S.
-3. Với mọi i, rotation(S,best)≤rotation(S,i).
-4. Nếu có nhiều i tạo giá trị tối thiểu, best là **i nhỏ nhất**.
-5. Kết quả của Booth trùng oracle trên tất cả chuỗi nhỏ đã sinh.
-6. Nếu S tuần hoàn theo p, các rotation tại best+tp modulo n tạo cùng giá trị.
-7. Nếu chỉ quay đầu vào một bước, **giá trị tối thiểu** không đổi, dù best index có thể đổi.
-8. Nếu áp dụng Booth vào chính chuỗi rotation tối thiểu, best index là 0.
-9. So theo UTF-16 code units phải trùng thứ tự `String.compareTo` trên các rotation được dựng từ code units.
-10. So theo Unicode code points phải trùng comparator trên mảng code points.
-11. Đầu vào không bị sửa bởi API; kết quả có thể dựng lại đúng từ index.
-12. Các chuỗi có ký hiệu giống nhau dài phải hoàn thành trong thời gian tuyến tính, không rơi về O(n²).
+1. If `n=0`, return 0; if `n>0`, result lies in `[0,n−1]`.
+2. Returned rotation has length n and the same symbol multiset as S.
+3. For every i, `rotation(S,best)≤rotation(S,i)`.
+4. If multiple i achieve the minimum, `best` is the **smallest i**.
+5. Booth matches the oracle across all generated small strings.
+6. If S has period p, rotations at `best+tp mod n` produce the same value.
+7. Rotating the input by one step leaves the **minimal value** unchanged, though `best` index shifts.
+8. Running Booth on the minimal rotation string itself yields `best` index 0.
+9. UTF-16 code-unit order matches `String.compareTo` across code-unit rotations.
+10. Unicode code-point order matches a comparator over code-point arrays.
+11. The API never mutates input; the result can be reconstructed accurately from the returned index.
+12. Long all-identical strings finish in linear time without degrading to O(n²).
 
-### Sinh trường hợp ngẫu nhiên
+### Generating Random Cases
 
-Sinh các chuỗi độ dài 0..100 từ alphabet kích thước 2,3,5, kể cả các khối lặp dài, xen kẽ, và ký hiệu nhỏ nhất nằm gần cuối. Với n≤100, dùng oracle O(n²) để đối chiếu. Với n lớn, so cả invariant và thời gian chạy, nhưng đừng lấy benchmark làm thay chứng minh độ phức tạp.
+Generate strings of length `0..100` over alphabets of size 2, 3, 5, including long repeated blocks, alternating patterns, and minimal symbols near the end. For `n≤100`, verify against the O(n²) oracle. For large n, verify invariants and runtime behavior, though never treat benchmarks as a substitute for complexity proofs.
 
-Thử riêng Unicode code points ngoài BMP, đầu vào có dấu kết hợp và những cặp surrogate không hợp lệ theo chính sách dữ liệu. Không so code-point index trực tiếp với UTF-16 index, vì khác đơn vị.
+Test non-BMP Unicode code points, combining marks, and unpaired surrogates per your data policy separately. Never directly compare a code-point index against a UTF-16 index, as they have different units.
 
-## 15. Ứng dụng trong thuật toán chuỗi nâng cao
+## 15. Applications in Advanced String Algorithms
 
-### Chuẩn hóa chuỗi tuần hoàn
+### Canonicalizing Cyclic Strings
 
-Nếu hai chuỗi được xem là tương đương khi một chuỗi là **phép quay** của chuỗi kia, có thể tính minimal rotation cho từng chuỗi và so **giá trị** chuẩn hóa.
+When two strings are considered equivalent if one is a **rotation** of the other, compute each string's minimal rotation and compare their canonical **values**.
 
 ~~~text
 S1="abab"
@@ -729,72 +729,72 @@ S2="baba"
 minRotation(S1)="abab"
 minRotation(S2)="abab"
 
-=> S1 va S2 tuong duong duoi phep quay
+=> S1 and S2 are rotation-equivalent
 ~~~
 
-Đây là ý tưởng xây **canonical representation** cho những chuỗi vòng, ví dụ dữ liệu vòng tròn, mô tả chuỗi DNA vòng ở mức mô hình hoặc mẫu tuần hoàn. Khi áp dụng, ký hiệu, chiều dài và tiêu chí so phải thống nhất.
+This builds a **canonical representation** for cyclic sequences, such as circular buffers, idealized circular DNA models, or periodic patterns. When applying it, symbols, lengths, and comparison criteria must match.
 
-### Phân loại lớp tương đương
+### Equivalence-Class Grouping
 
-Với tập nhiều chuỗi cùng độ dài, tính giá trị minimal rotation rồi nhóm theo kết quả. Các chuỗi cùng lớp quay sẽ có cùng giá trị đại diện, bất kể cách chọn điểm bắt đầu.
+Given many strings of the same length, compute each string's minimal rotation value and group by result. Strings in the same rotation class share the exact same representative regardless of starting point.
 
-Chi phí cho mỗi chuỗi độ dài n là O(n) để tìm index và O(n) để dựng canonical string. Nếu dùng hash để nhóm, phải xử lý va chạm theo ngữ nghĩa bằng cách so chuỗi khi cần; bản thân Booth không phải hàm băm.
+Cost per length-n string is O(n) to find the index and O(n) to build the canonical string. If hashing groups, resolve collisions semantically by string comparison when required; Booth itself is not a hash function.
 
-### Rotation khác reversal
+### Rotation vs. Reversal
 
-Nếu đề coi hai chuỗi tương đương dưới cả **quay và đảo ngược**, đó là lớp tương đương kiểu bracelet/dihedral, khác bài toán chỉ quay. Có thể so minimalRotation(S) với minimalRotation(reverse(S)) và chọn giá trị nhỏ hơn **theo đúng đơn vị ký hiệu**.
+If a problem treats two strings as equivalent under both **rotation and reversal**, that is bracelet/dihedral equivalence, distinct from pure cyclic rotation. You can compare `minimalRotation(S)` against `minimalRotation(reverse(S))` and pick the smaller value **in the exact symbol unit**.
 
-Không tự thêm đảo ngược nếu đề chỉ hỏi cyclic rotation, vì sẽ thay đổi tập ứng viên.
+Never add reversal unless the problem specifies it, as that alters the equivalence class.
 
-### Liên hệ với các thuật toán khác
+### Connections to Other Algorithms
 
-- **KMP/prefix function:** hữu ích để tìm chu kỳ nguyên thủy p và liệt kê mọi vị trí tạo cùng phép quay.
-- **Duval/Lyndon factorization:** một họ kỹ thuật khác liên quan thứ tự từ điển và chuỗi tuần hoàn; có biến thể tìm minimal rotation tuyến tính.
-- **Suffix array:** có thể hỗ trợ bài toán phức tạp hơn về nhiều hậu tố/chuỗi con, nhưng không cần xây suffix array chỉ để tìm một minimal rotation.
-- **String matching:** để kiểm S2 có phải rotation của S1, có thể tìm S2 như một chuỗi con dài n trong S1+S1; khi chỉ cần giá trị chuẩn hóa nhất quán, Booth là một lựa chọn tự nhiên.
+- **KMP / prefix function:** useful for finding the primitive period p and listing all positions yielding the same rotation.
+- **Duval / Lyndon factorization:** another family of techniques tied to lexicographic order and periodic strings; has linear-time minimal rotation variants.
+- **Suffix array:** supports richer multi-suffix/substring queries, yet building a suffix array solely for one minimal rotation is overkill.
+- **String matching:** to test whether `S2` is a rotation of `S1`, search for `S2` as a length-n substring inside `S1+S1`; when a consistent canonical value is needed, Booth is a natural choice.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-1. Liệt kê mọi rotation của "baca" và kiểm index tối thiểu bằng tay.
-2. Liệt kê mọi rotation của "banana"; xác nhận index5.
-3. Mô phỏng bảng i,j,k của Booth trên "baca".
-4. Mô phỏng i,j,k trên "bbaaccaadd"; đối chiếu index2.
-5. Chứng minh tại mismatch sau k ký hiệu khớp, có thể loại k+1 vị trí ứng viên.
-6. Viết lại chứng minh O(n) bằng thế năng i+j+k.
-7. Cài brute-force O(n²) không tạo tất cả rotation.
-8. Sinh toàn bộ chuỗi độ dài 0..8 từ alphabet {0,1,2}; so chỉ số Booth và brute.
-9. Phân biệt so bằng giá trị rotation và tie-break chỉ số nhỏ nhất.
-10. Xác định các chỉ số tối ưu của "aaaa", "baba" và "abcabc".
-11. Dùng KMP prefix function tìm chu kỳ nguyên thủy của "abcabc" và "abab".
-12. Với chu kỳ p, chứng minh các vị trí cách nhau p tạo cùng rotation.
-13. Cài API trả mọi chỉ số minimal rotation theo p và Booth index.
-14. Viết phiên bản Booth trên `int[]` gồm số âm và số dương, dùng thứ tự tăng dần.
-15. Cài API theo UTF-16 charAt, kiểm khớp comparator `String.compareTo`.
-16. Cài API theo Unicode code points và dựng StringBuilder appendCodePoint.
-17. Tìm input có code-point index khác UTF-16 index; giải thích bằng surrogate.
-18. Kiểm ký tự có dấu dưới NFC/NFD và giải thích vì sao cần hợp đồng chuẩn hóa.
-19. Cài canonicalization của chuỗi modulo phép quay và nhóm 100 chuỗi theo lớp.
-20. Mở rộng lớp tương đương cho phép đảo ngược, chỉ rõ đó không còn là bài Booth ban đầu.
-21. Xử lý chuỗi dài một triệu ký hiệu mà không nối S+S; đo bộ nhớ phụ.
-22. Kiểm all-equal n lớn để tránh vòng lặp vô hạn khi k tăng đến n.
-23. Sửa lỗi thử nghiệm bỏ reset k=0 và tìm phản ví dụ.
-24. Sửa lỗi để hai ứng viên i=j và tìm ca gây hành vi không đúng.
-25. Giải thích vì sao indices của hai chuỗi cùng lớp quay không nhất thiết bằng nhau.
-26. Nêu điều kiện đối với comparator để phép loại ứng viên vẫn đúng.
+1. List all rotations of `"baca"` and find the minimal index by hand.
+2. List all rotations of `"banana"`; verify index 5.
+3. Trace Booth's `i,j,k` table on `"baca"`.
+4. Trace `i,j,k` on `"bbaaccaadd"`; verify index 2.
+5. Prove that on a mismatch after k matching symbols, all `k+1` candidates can be discarded.
+6. Rewrite the O(n) proof using potential `i+j+k`.
+7. Implement O(n²) brute force without materializing all rotations.
+8. Generate all strings of length `0..8` over `{0,1,2}`; compare Booth and brute-force indices.
+9. Distinguish comparing by rotation value vs. smallest-index tie-breaking.
+10. Find all optimal indices for `"aaaa"`, `"baba"`, and `"abcabc"`.
+11. Use KMP prefix function to find the primitive period of `"abcabc"` and `"abab"`.
+12. Given period p, prove positions separated by p yield identical rotations.
+13. Implement an API returning all minimal rotation indices from p and Booth's index.
+14. Write a Booth variant on `int[]` containing negative and positive integers in ascending order.
+15. Implement the UTF-16 `charAt` API and verify consistency with `String.compareTo`.
+16. Implement the Unicode code-point API and build output with `StringBuilder.appendCodePoint`.
+17. Find an input whose code-point index differs from its UTF-16 index; explain via surrogates.
+18. Test accented characters under NFC/NFD and explain why a normalization contract is required.
+19. Implement string canonicalization modulo rotation and group 100 strings by equivalence class.
+20. Extend equivalence to allow reversal, noting why it is no longer pure Booth.
+21. Process a string of one million symbols without concatenating `S+S`; measure auxiliary memory.
+22. Test large all-equal strings to confirm no infinite loop when k reaches n.
+23. Introduce an experimental bug omitting `k=0` reset and find a counterexample.
+24. Introduce an experimental bug allowing `i=j` and find a failing test case.
+25. Explain why indices of two strings in the same rotation class need not match.
+26. State the requirements on a comparator for candidate elimination to stay valid.
 
-## 17. Checklist và tổng kết
+## 17. Checklist and Summary
 
-Trước khi sử dụng Booth, hãy kiểm tra:
+Before using Booth's algorithm, check:
 
-- Đề cần **giá trị** phép quay nhỏ nhất hay **chỉ số bắt đầu**?
-- Chỉ số yêu cầu 0-based hay 1-based; với tie chọn chỉ số nào?
-- Đơn vị ký hiệu là byte, UTF-16 char, Unicode code point hay token?
-- Comparator có nhất quán và phản ánh đúng thứ tự từ điển của đề không?
-- n=0, n=1, chuỗi all-equal và chuỗi tuần hoàn đã được xử lý chưa?
-- Hai ứng viên i,j có luôn khác nhau, k có bị giới hạn dưới n không?
-- Khi mismatch có bỏ trọn k+1 vị trí và reset k đúng không?
-- Có tránh tràn i+k ở n rất lớn và tránh nhân đôi chuỗi không cần thiết không?
-- Nếu cần dựng chuỗi kết quả, chỉ số đang dùng có cùng đơn vị với API dựng chuỗi không?
-- Có kiểm chứng bằng oracle O(n²) trên chuỗi nhỏ và trên Unicode đặc biệt không?
+- Does the problem want the minimal rotation **value** or **starting index**?
+- Are indices 0-based or 1-based; which index breaks ties?
+- Are symbols bytes, UTF-16 `char`s, Unicode code points, or tokens?
+- Is the comparator consistent and aligned with the problem's lexicographic order?
+- Are `n=0`, `n=1`, all-equal strings, and periodic strings handled?
+- Do candidates `i,j` always remain distinct, and is `k` bounded below n?
+- On mismatch, are all `k+1` positions skipped and is `k` properly reset?
+- Is `i+k` overflow avoided for huge n, and is unnecessary string doubling avoided?
+- When constructing the result string, does the index unit match the string-building API?
+- Has it been verified against an O(n²) oracle on small strings and special Unicode cases?
 
-**Kết luận:** thuật toán Booth tìm **phép quay có thứ tự từ điển nhỏ nhất** của một dãy trong **O(n) thời gian** và **O(1) bộ nhớ phụ** nếu có truy cập ký hiệu O(1). Sức mạnh nằm ở việc so hai phép quay đến ký hiệu khác đầu tiên rồi **loại cả một đoạn các điểm bắt đầu chắc chắn không tối ưu**, thay vì kiểm từng rotation từ đầu. Với Java, cần đặc biệt thống nhất ngữ nghĩa **UTF-16 code units** so với **Unicode code points**, xử lý chuỗi rỗng, tie của chuỗi tuần hoàn và xác minh bằng brute force trên các ca nhỏ.
+**Conclusion:** Booth's algorithm finds the **lexicographically minimal cyclic rotation** of a sequence in **O(n) time** and **O(1) auxiliary space** when O(1) symbol access is available. Its strength lies in comparing two rotations until their first differing symbol and **discarding an entire range of non-optimal starting points**, instead of testing every rotation from scratch. In Java, carefully align **UTF-16 code units** vs. **Unicode code points**, handle empty strings, manage periodic ties, and verify against brute force on small cases.

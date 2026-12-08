@@ -1,34 +1,34 @@
-# XMLHttpRequest: gửi request bất đồng bộ và kiểm soát ranh giới bảo mật
+# XMLHttpRequest: Sending Asynchronous Requests and Controlling Security Boundaries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vai trò của XMLHttpRequest (XHR) trong việc gửi HTTP request từ JavaScript.
-2. Mô tả vòng đời request qua readyState và các event load, error, timeout, abort, progress.
-3. Dùng open, setRequestHeader, responseType, timeout và send đúng thứ tự.
-4. Phân biệt lỗi HTTP với lỗi mạng/CORS và xử lý status chính xác.
-5. Cấu hình withCredentials và hiểu cookie, Same-Origin Policy, CORS và preflight.
-6. Upload file bằng FormData, theo dõi tiến độ và xử lý hủy request.
-7. Phòng XSS, CSRF, lộ dữ liệu và lỗi xử lý response không an toàn.
-8. Kiểm thử XHR bằng Chrome DevTools và so sánh XHR với Fetch API.
+1. Explain the role of XMLHttpRequest (XHR) in sending HTTP requests from JavaScript.
+2. Describe the request lifecycle via `readyState` and the events `load`, `error`, `timeout`, `abort`, and `progress`.
+3. Use `open`, `setRequestHeader`, `responseType`, `timeout`, and `send` in the right order.
+4. Distinguish HTTP errors from network/CORS errors and handle statuses accurately.
+5. Configure `withCredentials` and understand cookies, Same-Origin Policy, CORS, and preflight.
+6. Upload files using `FormData`, track progress, and handle request cancellation.
+7. Prevent XSS, CSRF, data leaks, and unsafe response-handling bugs.
+8. Test XHR with Chrome DevTools and compare XHR with the Fetch API.
 
-> **Bối cảnh:** Module Browser Security phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; đồng thời thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers. Bài này tập trung vào XMLHttpRequest, cách browser thực hiện request, đọc response và áp dụng các chính sách bảo mật.
+> **Context:** The Browser Security module analyzes security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms, while practicing defense against XSS, CSRF, and clickjacking using CSP, Trusted Types, and security headers. This lesson focuses on XMLHttpRequest, how the browser executes requests, reads responses, and enforces security policies.
 
-## 1. XMLHttpRequest là gì?
+## 1. What is XMLHttpRequest?
 
-XMLHttpRequest (XHR) là API của browser cho phép JavaScript gửi HTTP request và nhận response mà không cần điều hướng toàn bộ trang. Tên API có chữ XML từ lịch sử phát triển, nhưng XHR có thể xử lý JSON, text, Blob, ArrayBuffer, document và nhiều kiểu response khác.
+XMLHttpRequest (XHR) is a browser API that allows JavaScript to send HTTP requests and receive responses without navigating the entire page. The API name includes "XML" for historical reasons, yet XHR can handle JSON, text, `Blob`, `ArrayBuffer`, documents, and many other response types.
 
-XHR thường được dùng để:
+XHR is commonly used to:
 
-- Đọc dữ liệu JSON từ backend.
-- Gửi dữ liệu biểu mẫu.
-- Upload file và theo dõi tiến độ.
-- Tải file nhị phân.
-- Hủy request hoặc đặt timeout.
-- Gửi request cross-origin khi server cho phép qua CORS.
+- Read JSON data from a backend.
+- Submit form data.
+- Upload files and track progress.
+- Download binary files.
+- Abort requests or set timeouts.
+- Send cross-origin requests when permitted by the server via CORS.
 
-Ví dụ GET JSON:
+`GET` JSON example:
 
     const xhr = new XMLHttpRequest();
     xhr.open("GET", "/api/products", true);
@@ -48,30 +48,30 @@ Ví dụ GET JSON:
 
     xhr.send();
 
-Tham số true trong open() yêu cầu request bất đồng bộ. Đây là chế độ nên dùng cho ứng dụng web.
+The `true` parameter in `open()` requests an asynchronous request. This is the mode that should be used for web applications.
 
-### XHR không bỏ qua chính sách bảo mật của browser
+### XHR does not bypass browser security policies
 
-XHR vẫn chịu:
+XHR remains subject to:
 
 - Same-Origin Policy.
-- CORS đối với request cross-origin.
-- Cookie policy, SameSite, Secure và các giới hạn credential.
-- CSP connect-src.
+- CORS for cross-origin requests.
+- Cookie policy, `SameSite`, `Secure`, and credential restrictions.
+- CSP `connect-src`.
 - Mixed content rules.
-- Secure context và các điều kiện mạng của browser.
+- Secure context and browser networking conditions.
 
-Việc dùng XHR thay Fetch không tạo quyền đọc dữ liệu từ origin khác. Server vẫn phải xác thực và authorization cho mọi endpoint.
+Using XHR instead of Fetch does not grant permission to read data from another origin. The server must still perform authentication and authorization for every endpoint.
 
-## 2. Tạo và gửi request: open(), setRequestHeader(), send()
+## 2. Creating and sending requests: `open()`, `setRequestHeader()`, `send()`
 
-Một request XHR cơ bản có ba bước:
+A basic XHR request has three steps:
 
-1. Tạo object XMLHttpRequest.
-2. Gọi open() để thiết lập method và URL.
-3. Cấu hình header, responseType, timeout, event listener rồi gọi send().
+1. Create an `XMLHttpRequest` object.
+2. Call `open()` to set the method and URL.
+3. Configure headers, `responseType`, `timeout`, event listeners, and then call `send()`.
 
-Ví dụ:
+Example:
 
     const xhr = new XMLHttpRequest();
 
@@ -86,16 +86,16 @@ Ví dụ:
       theme: "dark"
     }));
 
-### open(method, url, async, username, password)
+### `open(method, url, async, username, password)`
 
-- method: HTTP method như GET, POST, PUT, PATCH hoặc DELETE.
-- url: URL request; thường dùng URL tương đối cùng origin cho API nội bộ.
-- async: true để bất đồng bộ; nếu bỏ qua, mặc định là true.
-- username/password: tham số xác thực HTTP cũ; tránh nhúng credential vào code hoặc URL.
+- `method`: HTTP method such as `GET`, `POST`, `PUT`, `PATCH`, or `DELETE`.
+- `url`: request URL; typically a same-origin relative URL for internal APIs.
+- `async`: `true` for asynchronous; if omitted, defaults to `true`.
+- `username`/`password`: legacy HTTP authentication parameters; avoid embedding credentials in code or URLs.
 
-open() chuẩn bị request và chuyển readyState sang OPENED. Gọi open() lại trên một XHR đang dùng sẽ reset trạng thái request trước đó.
+`open()` prepares the request and transitions `readyState` to `OPENED`. Calling `open()` again on an in-use XHR resets the previous request state.
 
-Không nối chuỗi URL từ dữ liệu không tin cậy mà không kiểm tra. Với query parameter, dùng URL và URLSearchParams:
+Do not concatenate URLs from untrusted data without validation. For query parameters, use `URL` and `URLSearchParams`:
 
     const url = new URL("/api/search", location.origin);
     url.searchParams.set("q", userSearchText);
@@ -104,54 +104,54 @@ Không nối chuỗi URL từ dữ liệu không tin cậy mà không kiểm tra
     xhr.open("GET", url, true);
     xhr.send();
 
-Không đặt password, bearer token hoặc session secret trong query string; URL có thể xuất hiện trong history, log và telemetry.
+Do not put passwords, bearer tokens, or session secrets in query strings; URLs can appear in history, logs, and telemetry.
 
-### setRequestHeader()
+### `setRequestHeader()`
 
-Gọi setRequestHeader() sau open() và trước send():
+Call `setRequestHeader()` after `open()` and before `send()`:
 
     xhr.open("POST", "/api/orders", true);
     xhr.setRequestHeader("Content-Type", "application/json");
     xhr.setRequestHeader("X-CSRF-Token", csrfToken);
     xhr.send(JSON.stringify(order));
 
-Gọi setRequestHeader() trước open() hoặc sau send() sẽ gây InvalidStateError.
+Calling `setRequestHeader()` before `open()` or after `send()` throws `InvalidStateError`.
 
-Một số header bị browser cấm JavaScript tự đặt, ví dụ Host, Cookie, Origin, Content-Length, Connection và các header có prefix Sec- hoặc Proxy-. Browser tự quản lý những header này để bảo vệ protocol và ranh giới bảo mật.
+Certain headers are forbidden from being set by JavaScript, such as `Host`, `Cookie`, `Origin`, `Content-Length`, `Connection`, and headers prefixed with `Sec-` or `Proxy-`. The browser manages these headers automatically to protect the protocol and security boundaries.
 
-Không cố đặt Cookie bằng setRequestHeader(). Cookie được gửi theo cookie jar và chính sách credential của browser.
+Do not try to set `Cookie` with `setRequestHeader()`. Cookies are sent according to the browser's cookie jar and credential policies.
 
-### send(body)
+### `send(body)`
 
-GET/HEAD thường gọi send() không có body:
+`GET`/`HEAD` typically call `send()` without a body:
 
     xhr.open("GET", "/api/profile", true);
     xhr.send();
 
-POST/PUT/PATCH có thể gửi string, FormData, Blob, ArrayBuffer, URLSearchParams hoặc các kiểu body được hỗ trợ.
+`POST`/`PUT`/`PATCH` can send a string, `FormData`, `Blob`, `ArrayBuffer`, `URLSearchParams`, or other supported body types.
 
-Nếu gửi JSON, tự serialize và đặt Content-Type phù hợp. Nếu gửi FormData, không tự đặt multipart Content-Type; browser phải tạo boundary:
+When sending JSON, serialize it manually and set the appropriate `Content-Type`. When sending `FormData`, do not manually set a multipart `Content-Type`; the browser must generate the boundary:
 
     const form = new FormData();
-    form.append("title", "Báo cáo");
+    form.append("title", "Report");
     form.append("attachment", fileInput.files[0]);
 
     xhr.open("POST", "/api/upload", true);
     xhr.send(form);
 
-## 3. Vòng đời request: readyState
+## 3. Request lifecycle: `readyState`
 
-XHR có thuộc tính readyState với năm trạng thái:
+XHR has a `readyState` property with five states:
 
-| Giá trị | Tên | Ý nghĩa |
+| Value | Name | Meaning |
 | --- | --- | --- |
-| 0 | UNSENT | Object đã tạo nhưng chưa gọi open() |
-| 1 | OPENED | Đã gọi open(); request có thể được cấu hình và gửi |
-| 2 | HEADERS_RECEIVED | Response header đã được nhận |
-| 3 | LOADING | Response body đang được nhận |
-| 4 | DONE | Request đã hoàn tất hoặc kết thúc do lỗi/abort/timeout |
+| 0 | `UNSENT` | Object created, `open()` not yet called |
+| 1 | `OPENED` | `open()` called; request can be configured and sent |
+| 2 | `HEADERS_RECEIVED` | Response headers have been received |
+| 3 | `LOADING` | Response body is being received |
+| 4 | `DONE` | Request has completed or terminated due to error/abort/timeout |
 
-Theo dõi thay đổi:
+Monitoring changes:
 
     xhr.onreadystatechange = () => {
       console.log("readyState:", xhr.readyState);
@@ -161,38 +161,38 @@ Theo dõi thay đổi:
       }
     };
 
-readystatechange có thể chạy nhiều lần. Chỉ xử lý response cuối khi readyState là DONE và phải kiểm tra status.
+`readystatechange` can fire multiple times. Only process the final response when `readyState` is `DONE`, and always check `status`.
 
-### readyState không phải kết quả thành công
+### `readyState` is not a success result
 
-DONE chỉ có nghĩa request đã kết thúc. Nó không có nghĩa HTTP response thành công.
+`DONE` only means the request has finished. It does not mean the HTTP response succeeded.
 
-Ví dụ:
+Examples:
 
-- HTTP 200: request hoàn tất và server trả thành công.
-- HTTP 404: request hoàn tất nhưng resource không tồn tại.
-- HTTP 500: request hoàn tất nhưng server gặp lỗi.
-- Network/CORS failure: request có thể kết thúc với status 0 và event error.
-- abort hoặc timeout: request kết thúc nhưng không có response hoàn chỉnh để xử lý như thành công.
+- HTTP 200: request completed and server returned success.
+- HTTP 404: request completed, but the resource does not exist.
+- HTTP 500: request completed, but the server encountered an error.
+- Network/CORS failure: request may finish with status `0` and an `error` event.
+- `abort` or `timeout`: request ended without a complete response to process as success.
 
-Không dùng điều kiện readyState === 4 làm điều kiện duy nhất để render dữ liệu.
+Do not use `readyState === 4` as the sole condition for rendering data.
 
-## 4. Các event của XMLHttpRequest
+## 4. XMLHttpRequest events
 
-XHR cung cấp event để theo dõi request:
+XHR provides events to track requests:
 
-| Event | Ý nghĩa |
+| Event | Meaning |
 | --- | --- |
-| loadstart | Bắt đầu tải |
-| progress | Có tiến độ truyền dữ liệu |
-| readystatechange | readyState thay đổi |
-| load | Hoàn tất trao đổi HTTP ở mức request, kể cả status 4xx/5xx |
-| error | Lỗi mạng hoặc request bị browser chặn, ví dụ CORS |
-| timeout | Quá thời gian timeout |
-| abort | Request bị hủy |
-| loadend | Kết thúc sau load, error, timeout hoặc abort |
+| `loadstart` | Transfer started |
+| `progress` | Data transfer progress occurred |
+| `readystatechange` | `readyState` changed |
+| `load` | HTTP exchange completed at the request level, including 4xx/5xx statuses |
+| `error` | Network error or request blocked by the browser, e.g., CORS |
+| `timeout` | Exceeded timeout duration |
+| `abort` | Request was cancelled |
+| `loadend` | Finished after `load`, `error`, `timeout`, or `abort` |
 
-Ví dụ:
+Example:
 
     xhr.addEventListener("loadstart", () => {
       console.log("Request started");
@@ -218,9 +218,9 @@ Ví dụ:
       console.log("Request finished");
     });
 
-### load không có nghĩa status 2xx
+### `load` does not mean a 2xx status
 
-XHR phát load khi nhận được HTTP response, kể cả response 404 hoặc 500. Trong handler load, phải kiểm tra status:
+XHR fires `load` when an HTTP response is received, even for 404 or 500 responses. Inside the `load` handler, always check `status`:
 
     xhr.addEventListener("load", () => {
       if (xhr.status >= 200 && xhr.status < 300) {
@@ -230,13 +230,13 @@ XHR phát load khi nhận được HTTP response, kể cả response 404 hoặc 
       }
     });
 
-Event error dành cho lỗi ở tầng mạng hoặc chính sách browser. Do CORS cố ý che response cross-origin không được phép, JavaScript thường không nhận được chi tiết server để phân biệt chính xác nguyên nhân.
+The `error` event is for network-layer or browser-policy failures. Because CORS intentionally hides disallowed cross-origin responses, JavaScript typically receives no server details to distinguish the exact cause.
 
-## 5. Đọc status và response
+## 5. Reading `status` and `response`
 
-### status và statusText
+### `status` and `statusText`
 
-status là mã HTTP:
+`status` is the HTTP code:
 
     if (xhr.status === 204) {
       // No Content
@@ -246,23 +246,23 @@ status là mã HTTP:
       // Success
     }
 
-statusText là mô tả dạng text do browser cung cấp; không dùng nó làm logic phân nhánh vì có thể rỗng hoặc khác nhau.
+`statusText` is a text description provided by the browser; do not use it for branching logic because it may be empty or vary.
 
-status có thể bằng 0 khi request chưa có response HTTP hợp lệ, bị abort, timeout hoặc bị browser chặn. Không coi status 0 là một mã HTTP server trả về.
+`status` can be `0` when the request has not received a valid HTTP response, was aborted, timed out, or was blocked by the browser. Do not treat status `0` as an HTTP code returned by the server.
 
-### responseType
+### `responseType`
 
-Đặt responseType trước send():
+Set `responseType` before `send()`:
 
-| Giá trị | Kiểu dữ liệu |
+| Value | Data type |
 | --- | --- |
-| "" hoặc "text" | String |
-| "json" | Object/array hoặc null nếu không parse được |
-| "blob" | Blob |
-| "arraybuffer" | ArrayBuffer |
-| "document" | Document trong môi trường được hỗ trợ |
+| `""` or `"text"` | String |
+| `"json"` | Object/array, or `null` if parsing fails |
+| `"blob"` | `Blob` |
+| `"arraybuffer"` | `ArrayBuffer` |
+| `"document"` | `Document` in supported environments |
 
-Ví dụ JSON:
+JSON example:
 
     xhr.responseType = "json";
 
@@ -272,46 +272,46 @@ Ví dụ JSON:
       }
     };
 
-Với responseType là json, browser parse JSON cho ứng dụng. Nếu body rỗng hoặc JSON không hợp lệ, response có thể là null. Vẫn cần kiểm tra schema và kiểu dữ liệu trước khi sử dụng.
+With `responseType` set to `json`, the browser parses JSON for the application. If the body is empty or invalid JSON, `response` may be `null`. You must still validate the schema and data types before using it.
 
-### responseText
+### `responseText`
 
-responseText chỉ hợp lệ khi responseType là "" hoặc "text". Đọc responseText khi responseType là json, blob hoặc arraybuffer có thể gây InvalidStateError.
+`responseText` is only valid when `responseType` is `""` or `"text"`. Reading `responseText` when `responseType` is `json`, `blob`, or `arraybuffer` can throw `InvalidStateError`.
 
     xhr.responseType = "text";
     xhr.onload = () => {
       const text = xhr.responseText;
     };
 
-### Đọc response header
+### Reading response headers
 
-XHR có:
+XHR provides:
 
-- getResponseHeader(name): đọc một response header.
-- getAllResponseHeaders(): đọc danh sách header mà browser cho phép JavaScript nhìn thấy.
+- `getResponseHeader(name)`: reads a single response header.
+- `getAllResponseHeaders()`: reads the list of headers the browser allows JavaScript to see.
 
-Ví dụ:
+Example:
 
     const contentType = xhr.getResponseHeader("Content-Type");
     const etag = xhr.getResponseHeader("ETag");
 
-Với response cross-origin, JavaScript chỉ đọc được các response header safelisted và header server công khai qua Access-Control-Expose-Headers. Set-Cookie là forbidden response-header name; không thể mở nó cho JavaScript bằng Access-Control-Expose-Headers.
+For cross-origin responses, JavaScript can only read safelisted response headers and headers exposed by the server via `Access-Control-Expose-Headers`. `Set-Cookie` is a forbidden response-header name; it cannot be exposed to JavaScript using `Access-Control-Expose-Headers`.
 
-## 6. Timeout, abort và quản lý request
+## 6. Timeout, abort, and request management
 
-### timeout
+### `timeout`
 
-timeout tính bằng milliseconds:
+`timeout` is specified in milliseconds:
 
     xhr.timeout = 10000;
 
-Khi hết thời gian, browser kết thúc request và phát timeout, sau đó loadend. Giá trị mặc định 0 nghĩa là không đặt timeout ở cấp XHR.
+When the time expires, the browser terminates the request and fires `timeout`, followed by `loadend`. The default value `0` means no XHR-level timeout is set.
 
-Đặt timeout trước send(). Với synchronous XHR trên main thread, các thuộc tính timeout và responseType có giới hạn và có thể gây InvalidAccessError; đây là một lý do nữa để không dùng synchronous XHR.
+Set `timeout` before `send()`. For synchronous XHR on the main thread, properties like `timeout` and `responseType` have restrictions and can throw `InvalidAccessError`; this is another reason not to use synchronous XHR.
 
-### abort()
+### `abort()`
 
-Hủy request:
+Cancelling a request:
 
     const xhr = new XMLHttpRequest();
     xhr.open("GET", "/api/search?q=browser", true);
@@ -321,11 +321,11 @@ Hủy request:
       xhr.abort();
     });
 
-abort() kết thúc request và phát event abort/loadend. Handler cần phân biệt abort do người dùng với lỗi server để tránh hiển thị thông báo sai.
+`abort()` terminates the request and fires `abort`/`loadend`. Handlers must distinguish user-initiated aborts from server errors to avoid displaying misleading error messages.
 
-### Tránh request cũ ghi đè kết quả mới
+### Preventing stale requests from overwriting newer results
 
-Khi người dùng gõ tìm kiếm liên tục, request trước có thể trả về sau request mới. Hủy request cũ:
+When a user types search queries continuously, an earlier request may return after a newer request. Abort the older request:
 
     let activeRequest = null;
 
@@ -352,16 +352,16 @@ Khi người dùng gõ tìm kiếm liên tục, request trước có thể trả
       xhr.send();
     }
 
-Việc so sánh activeRequest với xhr ngăn handler của request cũ cập nhật UI nếu một request khác đã thay thế nó.
+Comparing `activeRequest` with `xhr` prevents an older request's handler from updating the UI if another request has replaced it.
 
-## 7. Progress event và upload file
+## 7. Progress events and file uploads
 
-XHR có hai event target liên quan tới tiến độ:
+XHR has two event targets related to progress:
 
-- xhr: tiến độ nhận response.
-- xhr.upload: tiến độ gửi request body, hữu ích khi upload file.
+- `xhr`: progress receiving the response.
+- `xhr.upload`: progress sending the request body, useful for file uploads.
 
-Ví dụ:
+Example:
 
     const xhr = new XMLHttpRequest();
 
@@ -385,9 +385,9 @@ Ví dụ:
     xhr.open("POST", "/api/files", true);
     xhr.send(formData);
 
-### FormData và multipart boundary
+### `FormData` and multipart boundaries
 
-Khi gửi FormData, không tự set Content-Type:
+When sending `FormData`, do not set `Content-Type` manually:
 
     const formData = new FormData();
     formData.append("description", descriptionInput.value);
@@ -396,60 +396,60 @@ Khi gửi FormData, không tự set Content-Type:
     xhr.open("POST", "/api/files", true);
     xhr.send(formData);
 
-Browser tự thêm multipart/form-data cùng boundary phù hợp. Nếu tự đặt Content-Type mà thiếu boundary đúng, server có thể không parse được body.
+The browser automatically adds `multipart/form-data` with the appropriate boundary. Setting `Content-Type` manually without the proper boundary can prevent the server from parsing the body.
 
-### Kiểm tra file ở server
+### Server-side file validation
 
-Client-side validation giúp trải nghiệm tốt hơn nhưng không phải ranh giới bảo mật. Server phải:
+Client-side validation improves UX, but it is not a security boundary. The server must:
 
-- Xác thực người dùng và authorization cho endpoint upload.
-- Chống CSRF nếu request dùng cookie session.
-- Giới hạn kích thước và số lượng file.
-- Kiểm tra nội dung thực tế, không chỉ tin extension hoặc MIME type do client gửi.
-- Dùng allowlist loại file nếu nghiệp vụ cho phép.
-- Quét malware hoặc xử lý file theo threat model.
-- Lưu file ngoài webroot hoặc trong object storage có quyền truy cập kiểm soát.
-- Tạo tên file phía server, tránh path traversal.
-- Không render filename hoặc metadata như HTML không tin cậy.
+- Authenticate the user and authorize access to the upload endpoint.
+- Protect against CSRF if the request uses session cookies.
+- Limit file size and file count.
+- Inspect actual file contents, rather than trusting client-sent extensions or MIME types.
+- Use an allowlist of file types if business requirements allow.
+- Scan for malware or process files according to the threat model.
+- Store files outside the webroot or in access-controlled object storage.
+- Generate filenames server-side to prevent path traversal.
+- Never render filenames or metadata as untrusted HTML.
 
-### Upload cross-origin
+### Cross-origin uploads
 
-Upload cross-origin có thể kích hoạt CORS preflight, đặc biệt khi dùng custom header hoặc gắn listener vào xhr.upload. Server cần cho phép origin, method và request header phù hợp. Không mở wildcard credential chỉ để làm upload hoạt động.
+Cross-origin uploads can trigger a CORS preflight, especially when using custom headers or attaching listeners to `xhr.upload`. The server must allow the appropriate origin, method, and request headers. Do not open wildcard credentials just to make uploads work.
 
-## 8. Same-Origin Policy và CORS với XHR
+## 8. Same-Origin Policy and CORS with XHR
 
-XHR cùng origin có thể đọc response theo quyền của document. Với origin khác, browser áp dụng CORS để quyết định JavaScript có được phép đọc response hay không.
+Same-origin XHR can read responses under the document's permissions. For other origins, the browser enforces CORS to decide whether JavaScript is permitted to read the response.
 
-Ví dụ trang:
+For example, a page at:
 
     https://app.example.test
 
-gọi API:
+calling an API at:
 
     https://api.example.test
 
-Đây là cross-origin vì hostname khác nhau, dù cùng domain gốc.
+is cross-origin because the hostnames differ, even though they share the root domain.
 
-### Request đơn giản và preflight
+### Simple requests and preflight
 
-Một số request cross-origin đáp ứng điều kiện CORS safelisted có thể được gửi mà không cần preflight. Ví dụ phổ biến là GET hoặc POST với tập header và Content-Type được safelist.
+Certain cross-origin requests satisfying CORS-safelisted conditions can be sent without preflight. Common examples are `GET` or `POST` with safelisted headers and `Content-Type`.
 
-Request có thể cần preflight OPTIONS khi:
+A request may require an `OPTIONS` preflight when:
 
-- Dùng method ngoài GET, HEAD, POST.
-- Có request header không safelisted, ví dụ X-CSRF-Token hoặc X-Client-Version.
-- Dùng Content-Type không safelisted như application/json.
-- Có các điều kiện khác theo CORS protocol.
+- Using a method other than `GET`, `HEAD`, or `POST`.
+- Including a non-safelisted request header, such as `X-CSRF-Token` or `X-Client-Version`.
+- Using a non-safelisted `Content-Type` such as `application/json`.
+- Meeting other conditions under the CORS protocol.
 
-Browser gửi OPTIONS để hỏi server có cho phép origin, method và request header hay không. Chỉ khi preflight thành công, browser mới tiếp tục request thực tế.
+The browser sends `OPTIONS` to ask the server whether the origin, method, and request headers are allowed. Only when preflight succeeds does the browser proceed with the actual request.
 
-Preflight request không mang credential như cookie hoặc HTTP authentication, kể cả khi XHR được cấu hình withCredentials=true. Tuy vậy, nếu request thực tế là credentialed, response preflight vẫn phải đáp ứng các quy tắc CORS cho credential, gồm origin cụ thể và Access-Control-Allow-Credentials: true. Request thực tế sau preflight mới được gửi credential nếu cookie policy và các điều kiện khác cho phép.
+A preflight request does not carry credentials such as cookies or HTTP authentication, even when XHR is configured with `withCredentials=true`. However, if the actual request is credentialed, the preflight response must still satisfy credentialed CORS rules, including a specific origin and `Access-Control-Allow-Credentials: true`. Only the actual request after preflight sends credentials if cookie policies and other conditions allow.
 
-Ngoài ra, một số điều kiện khác cũng làm request cần preflight. Ví dụ, gắn event listener vào đối tượng xhr.upload cho request cross-origin có thể khiến browser thực hiện preflight. Khi debug, hãy xem OPTIONS trong Network thay vì chỉ suy luận từ method POST.
+Additionally, certain other conditions cause a request to require preflight. For instance, attaching an event listener to `xhr.upload` for a cross-origin request can cause the browser to perform a preflight. When debugging, look for `OPTIONS` in Network instead of inferring solely from the `POST` method.
 
-### Ví dụ preflight
+### Preflight example
 
-Trang gọi:
+The page calls:
 
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "https://api.example.test/orders", true);
@@ -457,14 +457,14 @@ Trang gọi:
     xhr.setRequestHeader("X-Request-ID", "demo-123");
     xhr.send(JSON.stringify({ productId: 42 }));
 
-Browser có thể gửi OPTIONS trước:
+The browser may send `OPTIONS` first:
 
     OPTIONS /orders HTTP/1.1
     Origin: https://app.example.test
     Access-Control-Request-Method: POST
     Access-Control-Request-Headers: content-type,x-request-id
 
-Server trả response cho preflight:
+The server returns the preflight response:
 
     HTTP/1.1 204 No Content
     Access-Control-Allow-Origin: https://app.example.test
@@ -472,98 +472,98 @@ Server trả response cho preflight:
     Access-Control-Allow-Headers: Content-Type, X-Request-ID
     Access-Control-Max-Age: 600
 
-Sau đó browser mới gửi POST thực tế. Server vẫn phải xác thực và authorization cho POST; preflight thành công không chứng minh người gọi được phép tạo đơn.
+Only then does the browser send the actual `POST`. The server must still authenticate and authorize the `POST`; a successful preflight does not prove the caller is allowed to create an order.
 
-### CORS không phải authorization
+### CORS is not authorization
 
-CORS kiểm soát browser có cung cấp response cross-origin cho JavaScript hay không. Nó không thay thế xác thực hoặc kiểm tra quyền trên server.
+CORS controls whether the browser exposes a cross-origin response to JavaScript. It does not replace server-side authentication or permission checks.
 
-Một client ngoài browser như curl hoặc backend service không bị CORS của browser áp dụng theo cùng cách. Vì vậy, endpoint không được dựa vào CORS để bảo vệ dữ liệu hoặc ngăn người dùng trái phép.
+Non-browser clients such as `curl` or backend services are not constrained by browser CORS in the same way. Therefore, endpoints must not rely on CORS to protect data or block unauthorized users.
 
-## 9. Cookie và withCredentials
+## 9. Cookies and `withCredentials`
 
-XHR có thuộc tính withCredentials để kiểm soát credential trong request cross-origin:
+XHR has a `withCredentials` property to control credentials in cross-origin requests:
 
     xhr.withCredentials = true;
 
-Đặt trước send(). Mặc định là false đối với request cross-origin.
+Set it before `send()`. It defaults to `false` for cross-origin requests.
 
-### Cùng origin
+### Same-origin
 
-Với request same-origin, browser gửi cookie phù hợp theo cookie jar và policy của browser. withCredentials không cần bật để gửi cookie same-origin.
+For same-origin requests, the browser sends matching cookies according to the cookie jar and browser policies. `withCredentials` does not need to be enabled to send same-origin cookies.
 
 ### Cross-origin
 
-Với request cross-origin:
+For cross-origin requests:
 
-- Mặc định withCredentials là false; credential cross-origin không được gửi theo chế độ này.
-- Nếu cần cookie/credential, đặt withCredentials = true trước send().
-- Server phải trả Access-Control-Allow-Credentials: true.
-- Access-Control-Allow-Origin phải là origin cụ thể, không được là * khi credential được cho phép.
-- Cookie vẫn chịu Secure, SameSite, domain/path, third-party cookie restrictions và các chính sách privacy của browser.
+- By default `withCredentials` is `false`; cross-origin credentials are not sent under this mode.
+- If cookies/credentials are needed, set `withCredentials = true` before `send()`.
+- The server must return `Access-Control-Allow-Credentials: true`.
+- `Access-Control-Allow-Origin` must be a specific origin and cannot be `*` when credentials are allowed.
+- Cookies remain subject to `Secure`, `SameSite`, domain/path, third-party cookie restrictions, and browser privacy policies.
 
-Ví dụ response:
+Example response:
 
     Access-Control-Allow-Origin: https://app.example.test
     Access-Control-Allow-Credentials: true
     Vary: Origin
 
-Không dùng kết hợp:
+Do not use the combination:
 
     Access-Control-Allow-Origin: *
     Access-Control-Allow-Credentials: true
 
-cho credentialed CORS request; browser sẽ không chấp nhận kết hợp wildcard này.
+for credentialed CORS requests; browsers will reject this wildcard combination.
 
-### withCredentials không có nghĩa là gửi mọi cookie
+### `withCredentials` does not mean every cookie is sent
 
-Cookie chỉ được gửi nếu domain, path, Secure, SameSite và chính sách browser cho phép. Bật withCredentials không vượt qua third-party cookie blocking hoặc SameSite restrictions.
+Cookies are only sent if domain, path, `Secure`, `SameSite`, and browser policies allow. Enabling `withCredentials` does not bypass third-party cookie blocking or `SameSite` restrictions.
 
-### Không thể đọc Set-Cookie từ JavaScript
+### `Set-Cookie` cannot be read from JavaScript
 
-Set-Cookie là forbidden response header. Dù server gửi Set-Cookie, XHR không thể đọc nó qua getResponseHeader() hoặc Access-Control-Expose-Headers. Browser tự xử lý cookie theo chính sách.
+`Set-Cookie` is a forbidden response header. Even if the server sends `Set-Cookie`, XHR cannot read it via `getResponseHeader()` or `Access-Control-Expose-Headers`. The browser handles cookies according to policy.
 
-## 10. CORS không tự bảo vệ khỏi CSRF
+## 10. CORS does not automatically protect against CSRF
 
-Đây là điểm quan trọng khi sử dụng XHR với cookie session.
+This is an important point when using XHR with cookie sessions.
 
-Một website độc hại có thể gửi một số request cross-origin đơn giản bằng form hoặc các cơ chế browser khác. CORS thường ngăn JavaScript đọc response, nhưng không nhất thiết ngăn request được gửi hoặc server xử lý.
+A malicious website can send certain simple cross-origin requests via forms or other browser mechanisms. CORS generally prevents JavaScript from reading the response, but does not necessarily prevent the request from being sent or processed by the server.
 
-Vì vậy, endpoint thay đổi trạng thái như chuyển tiền, đổi email, tạo đơn hoặc cập nhật mật khẩu phải có CSRF defense:
+Therefore, state-changing endpoints such as money transfers, email changes, order creation, or password updates must have CSRF defenses:
 
-- Cookie session dùng SameSite phù hợp.
-- CSRF token gắn với session và được server xác minh.
-- Kiểm tra Origin và/hoặc Referer theo chính sách phù hợp.
-- Chỉ chấp nhận method và content type phù hợp với thiết kế.
-- Không thực hiện thay đổi trạng thái qua GET.
-- Với API same-origin, có thể yêu cầu custom header và từ chối request không có header đó; vẫn cần kiểm tra CORS và các đường truy cập khác.
+- Session cookies using appropriate `SameSite`.
+- Session-bound CSRF tokens verified by the server.
+- `Origin` and/or `Referer` checks per appropriate policy.
+- Accepting only methods and content types aligned with the design.
+- Never performing state changes via `GET`.
+- For same-origin APIs, optionally requiring a custom header and rejecting requests lacking it; CORS and other access paths must still be checked.
 
-### XHR và custom CSRF header
+### XHR and custom CSRF headers
 
-Ví dụ:
+Example:
 
     xhr.open("POST", "/api/profile/email", true);
     xhr.setRequestHeader("Content-Type", "application/json");
     xhr.setRequestHeader("X-CSRF-Token", csrfToken);
     xhr.send(JSON.stringify({ email: newEmail }));
 
-Server phải xác minh token, session và quyền thay đổi email. Chỉ gửi header từ frontend mà không kiểm tra ở backend không tạo ra bảo vệ.
+The server must verify the token, session, and permission to change the email. Sending the header from the frontend without backend verification provides no protection.
 
-Đối với cross-origin, custom header thường kích hoạt preflight. Preflight có thể giúp browser ngăn request không được CORS cho phép, nhưng không thay thế CSRF token và kiểm tra server.
+For cross-origin requests, custom headers typically trigger preflight. Preflight can help the browser prevent requests not allowed by CORS, but it does not replace CSRF tokens and server checks.
 
-## 11. XSS và xử lý response an toàn
+## 11. XSS and safe response handling
 
-XHR không tự làm sạch nội dung response. Nếu server trả dữ liệu do người dùng kiểm soát, ứng dụng phải xử lý theo đúng context khi render.
+XHR does not automatically sanitize response content. If the server returns user-controlled data, the application must handle it properly for the rendering context.
 
-Ví dụ không an toàn:
+Unsafe example:
 
     xhr.onload = () => {
       resultContainer.innerHTML = xhr.responseText;
     };
 
-Nếu response chứa HTML độc hại hoặc dữ liệu phản chiếu chưa encode, việc gán innerHTML có thể tạo DOM XSS.
+If the response contains malicious HTML or unencoded reflected data, assigning `innerHTML` can create DOM XSS.
 
-Ưu tiên textContent khi chỉ cần hiển thị văn bản:
+Prefer `textContent` when only displaying plain text:
 
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
@@ -571,7 +571,7 @@ Nếu response chứa HTML độc hại hoặc dữ liệu phản chiếu chưa 
       }
     };
 
-Nếu response là JSON:
+If the response is JSON:
 
     xhr.responseType = "json";
     xhr.onload = () => {
@@ -583,23 +583,23 @@ Nếu response là JSON:
       resultContainer.textContent = data.message;
     };
 
-Không dùng dữ liệu response trong eval, Function, setTimeout với string, URL nguy hiểm hoặc HTML sink mà không có kiểm soát. JSON parse thành công không đồng nghĩa dữ liệu đã an toàn để render.
+Do not pass response data to `eval`, `Function`, `setTimeout` with strings, dangerous URLs, or HTML sinks without controls. Successful JSON parsing does not mean the data is safe to render.
 
-### XHR và CSP connect-src
+### XHR and CSP `connect-src`
 
-Content Security Policy directive connect-src kiểm soát các đích kết nối mà XHR, Fetch, WebSocket và một số API mạng có thể truy cập.
+The Content Security Policy `connect-src` directive controls the connection targets accessible to XHR, Fetch, WebSocket, and certain network APIs.
 
-Ví dụ:
+Example:
 
     Content-Security-Policy: default-src 'self'; connect-src 'self' https://api.example.test
 
-Nếu XHR bị CSP chặn, Console có thể hiển thị vi phạm connect-src. Đây là lỗi policy ở browser, khác với HTTP 403 hoặc CORS response.
+If XHR is blocked by CSP, the Console may display a `connect-src` violation. This is a browser policy error, distinct from an HTTP 403 or CORS response.
 
-## 12. Upload, download và response nhị phân
+## 12. Uploads, downloads, and binary responses
 
-### Download Blob
+### Downloading a `Blob`
 
-Đặt responseType là blob:
+Set `responseType` to `blob`:
 
     const xhr = new XMLHttpRequest();
     xhr.open("GET", "/api/reports/monthly", true);
@@ -618,9 +618,9 @@ Nếu XHR bị CSP chặn, Console có thể hiển thị vi phạm connect-src.
 
     xhr.send();
 
-Trong ứng dụng thực, kiểm tra Content-Type, kích thước, status và quyền tải file. Không tin tên file từ response nếu chưa validate.
+In real applications, verify `Content-Type`, size, status, and download permissions. Do not trust filenames from responses without validation.
 
-### Download ArrayBuffer
+### Downloading an `ArrayBuffer`
 
     xhr.responseType = "arraybuffer";
 
@@ -631,25 +631,25 @@ Trong ứng dụng thực, kiểm tra Content-Type, kích thước, status và q
       }
     };
 
-Không cấp phát buffer không giới hạn từ response lớn. Dùng giới hạn ở server và kiểm soát kích thước dữ liệu.
+Do not allocate unbounded buffers from large responses. Enforce limits on the server and control data sizes.
 
-## 13. Đồng bộ XHR và vì sao không nên dùng
+## 13. Synchronous XHR and why not to use it
 
-XHR có thể được mở ở chế độ đồng bộ bằng:
+XHR can be opened in synchronous mode using:
 
     xhr.open("GET", "/api/data", false);
 
-Trong document main thread, request đồng bộ sẽ chặn JavaScript cho tới khi request hoàn tất. UI có thể đứng, animation dừng và browser không xử lý tương tác bình thường.
+On the document main thread, a synchronous request blocks JavaScript until the request completes. The UI can freeze, animations stop, and the browser cannot process normal interactions.
 
-Synchronous XHR trên main thread đã bị deprecated và bị hạn chế trong nhiều tình huống. Một số thuộc tính như timeout và responseType không thể dùng theo cách thông thường với synchronous XHR trên Window.
+Synchronous XHR on the main thread is deprecated and restricted in many situations. Some properties such as `timeout` and `responseType` cannot be used normally with synchronous XHR on `Window`.
 
-Trong Worker, một số trường hợp synchronous XHR vẫn được hỗ trợ, nhưng vẫn cần đánh giá độ trễ và khả năng hủy. Với giao diện web, ưu tiên async XHR hoặc Fetch.
+In Workers, some cases of synchronous XHR remain supported, though latency and cancellation must still be evaluated. For web interfaces, prefer async XHR or Fetch.
 
-Không dùng synchronous XHR trong beforeunload/unload để cố gửi dữ liệu cuối phiên. Nếu cần gửi telemetry khi trang rời đi, cân nhắc navigator.sendBeacon() hoặc fetch với keepalive theo đúng giới hạn và yêu cầu dữ liệu.
+Do not use synchronous XHR in `beforeunload`/`unload` to try sending end-of-session data. If you need to send telemetry upon page exit, consider `navigator.sendBeacon()` or `fetch` with `keepalive` within data limits and requirements.
 
-## 14. Xây dựng helper XHR có xử lý lỗi
+## 14. Building an XHR helper with error handling
 
-Ví dụ helper GET JSON:
+`GET` JSON helper example:
 
     function getJson(url, options = {}) {
       return new Promise((resolve, reject) => {
@@ -685,7 +685,7 @@ Ví dụ helper GET JSON:
       });
     }
 
-Sử dụng:
+Usage:
 
     try {
       const products = await getJson("/api/products");
@@ -694,186 +694,186 @@ Sử dụng:
       showSafeErrorMessage(error.message);
     }
 
-Trong helper production:
+In a production helper:
 
-- Validate URL để chỉ gọi endpoint mong muốn.
-- Xử lý status 204 hoặc response null nếu API có thể trả body rỗng.
-- Validate schema của JSON.
-- Không hiển thị raw server error chứa stack trace hoặc dữ liệu nhạy cảm.
-- Nếu cần hủy từ UI, trả về hoặc giữ reference XHR để gọi abort().
-- Tránh retry tự động với request thay đổi trạng thái nếu không có idempotency key.
+- Validate URLs to call only intended endpoints.
+- Handle status 204 or `null` responses if the API may return an empty body.
+- Validate the JSON schema.
+- Do not display raw server errors containing stack traces or sensitive data.
+- If UI cancellation is needed, return or retain an XHR reference to call `abort()`.
+- Avoid automatic retries on state-changing requests without an idempotency key.
 
-### Retry và idempotency
+### Retries and idempotency
 
-Không retry POST tạo đơn hoặc thanh toán chỉ vì client không nhận được response. Server có thể đã xử lý request trước khi kết nối bị đứt.
+Do not retry an order-creation or payment `POST` merely because the client did not receive a response. The server may already have processed the request before the connection dropped.
 
-Với thao tác cần retry:
+For operations requiring retries:
 
-- Thiết kế idempotency key ở server.
-- Xác định rõ method và semantics.
-- Giới hạn số lần retry và dùng backoff.
-- Không retry lỗi 4xx như validation/authorization theo cách mù quáng.
-- Với timeout, xác minh trạng thái nghiệp vụ trước khi gửi lại thao tác.
+- Design idempotency keys on the server.
+- Define methods and semantics clearly.
+- Bound retry counts and use backoff.
+- Do not blindly retry 4xx errors such as validation/authorization failures.
+- On timeouts, verify business state before resending the operation.
 
-## 15. So sánh XMLHttpRequest với Fetch API
+## 15. Comparing XMLHttpRequest and the Fetch API
 
-| Khía cạnh | XMLHttpRequest | Fetch |
+| Aspect | XMLHttpRequest | Fetch |
 | --- | --- | --- |
-| API | Event/callback và readyState | Promise |
-| Đọc response | response, responseText | Response.json(), text(), blob() |
-| Upload progress | Có xhr.upload progress event | Fetch chuẩn không có upload progress event tương đương phổ biến |
-| Download progress | Có progress event | Có thể đọc stream body |
-| Hủy request | xhr.abort() | AbortController |
-| Timeout | Thuộc tính timeout | Thường dùng AbortController/AbortSignal.timeout |
-| CORS/credentials | withCredentials | credentials |
-| HTTP 404/500 | Phát load; phải kiểm tra status | Promise vẫn resolve; phải kiểm tra response.ok/status |
-| Synchronous mode | Có API cũ nhưng không nên dùng trên main thread | Không có synchronous Fetch |
-| Response headers | getResponseHeader() | Headers API |
+| API | Events/callbacks and `readyState` | Promise |
+| Reading response | `response`, `responseText` | `Response.json()`, `text()`, `blob()` |
+| Upload progress | Has `xhr.upload` progress event | Standard Fetch lacks a widely available equivalent upload progress event |
+| Download progress | Has `progress` event | Can read stream body |
+| Cancelling request | `xhr.abort()` | `AbortController` |
+| Timeout | `timeout` property | Typically uses `AbortController`/`AbortSignal.timeout` |
+| CORS/credentials | `withCredentials` | `credentials` |
+| HTTP 404/500 | Fires `load`; must check `status` | Promise still resolves; must check `response.ok`/`status` |
+| Synchronous mode | Legacy API exists, should not be used on main thread | No synchronous Fetch |
+| Response headers | `getResponseHeader()` | `Headers` API |
 
-Fetch là lựa chọn phù hợp cho phần lớn request mới vì Promise API dễ kết hợp với async/await. XHR vẫn hữu ích khi cần upload progress hoặc đang tích hợp codebase cũ.
+Fetch is the right choice for most new requests because the Promise API pairs cleanly with `async`/`await`. XHR remains useful when upload progress is needed or when integrating with legacy codebases.
 
-Hai API đều chịu Same-Origin Policy, CORS, CSP connect-src, cookie policy và các kiểm soát server. Chuyển từ XHR sang Fetch không tự sửa lỗi authorization, CSRF hoặc XSS.
+Both APIs are subject to the Same-Origin Policy, CORS, CSP `connect-src`, cookie policy, and server controls. Switching from XHR to Fetch does not automatically fix authorization, CSRF, or XSS vulnerabilities.
 
-## 16. Kiểm thử XHR bằng Chrome DevTools
+## 16. Testing XHR with Chrome DevTools
 
-Thực hiện trên local/staging với tài khoản và dữ liệu giả.
+Perform testing on local/staging using mock accounts and test data.
 
-### Bước 1 — Quan sát request
+### Step 1 — Observe requests
 
-1. Mở DevTools → Network.
-2. Chọn bộ lọc Fetch/XHR.
-3. Thực hiện thao tác trong ứng dụng.
-4. Chọn request và kiểm tra URL, method, status, request headers và response.
-5. Kiểm tra Initiator để tìm đoạn code tạo XHR.
+1. Open DevTools → Network.
+2. Select the Fetch/XHR filter.
+3. Perform actions in the application.
+4. Select a request and inspect URL, method, status, request headers, and response.
+5. Check Initiator to locate the code creating the XHR.
 
-### Bước 2 — Phân biệt HTTP error và network/CORS error
+### Step 2 — Distinguish HTTP errors from network/CORS errors
 
-Tạo hai trường hợp trong môi trường test:
+Create two test cases in the test environment:
 
-- Endpoint trả HTTP 404: XHR vẫn phát load và status là 404.
-- Endpoint cross-origin không có CORS phù hợp: browser chặn JavaScript đọc response và XHR có thể phát error với status 0.
+- Endpoint returns HTTP 404: XHR still fires `load` and `status` is 404.
+- Cross-origin endpoint without valid CORS: the browser blocks JavaScript from reading the response and XHR may fire `error` with status `0`.
 
-Quan sát Console và Network. Không kết luận server không nhận request chỉ vì JavaScript báo CORS; request đơn giản có thể đã tới server.
+Inspect Console and Network. Do not conclude the server did not receive the request solely because JavaScript reports CORS; a simple request may have reached the server.
 
-### Bước 3 — Kiểm tra preflight
+### Step 3 — Inspect preflight
 
-Gửi request cross-origin với Content-Type application/json hoặc custom header. Quan sát OPTIONS trong Network:
+Send a cross-origin request with `Content-Type: application/json` or a custom header. Observe `OPTIONS` in Network:
 
-- Origin.
-- Access-Control-Request-Method.
-- Access-Control-Request-Headers.
-- Access-Control-Allow-Origin.
-- Access-Control-Allow-Methods.
-- Access-Control-Allow-Headers.
+- `Origin`.
+- `Access-Control-Request-Method`.
+- `Access-Control-Request-Headers`.
+- `Access-Control-Allow-Origin`.
+- `Access-Control-Allow-Methods`.
+- `Access-Control-Allow-Headers`.
 
-Nếu preflight thất bại, browser không gửi request thực tế theo luồng đó.
+If preflight fails, the browser does not send the actual request in that flow.
 
-### Bước 4 — Kiểm tra credentials
+### Step 4 — Inspect credentials
 
-Trong staging:
+In staging:
 
-1. Gọi API cross-origin khi withCredentials=false.
-2. Thử với withCredentials=true.
-3. Kiểm tra ACAO là origin cụ thể và ACAC=true.
-4. Kiểm tra cookie có được gửi theo SameSite/Secure và third-party cookie policy hay không.
-5. Không dùng cookie production hoặc tài khoản thật cho bài lab.
+1. Call a cross-origin API with `withCredentials=false`.
+2. Try with `withCredentials=true`.
+3. Verify ACAO is a specific origin and ACAC=`true`.
+4. Check whether cookies are sent according to `SameSite`/`Secure` and third-party cookie policies.
+5. Do not use production cookies or real accounts for lab exercises.
 
-### Bước 5 — Kiểm tra upload
+### Step 5 — Inspect uploads
 
-1. Upload một file test nhỏ bằng FormData.
-2. Quan sát xhr.upload progress.
-3. Hủy request giữa chừng.
-4. Kiểm tra event abort/loadend.
-5. Thử file vượt giới hạn và xác nhận server từ chối.
+1. Upload a small test file using `FormData`.
+2. Observe `xhr.upload` progress.
+3. Abort the request mid-flight.
+4. Check `abort`/`loadend` events.
+5. Test an oversized file and confirm the server rejects it.
 
-### Bước 6 — Kiểm tra CSP
+### Step 6 — Inspect CSP
 
-Trong staging, tạm loại API host khỏi connect-src. Xác nhận XHR bị browser chặn và Console chỉ ra directive vi phạm. Khôi phục policy sau test.
+In staging, temporarily remove the API host from `connect-src`. Confirm XHR is blocked by the browser and Console identifies the violated directive. Restore the policy after testing.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Ca kiểm thử | Điều kiện | Kết quả mong đợi |
+| Test case | Condition | Expected result |
 | --- | --- | --- |
-| Same-origin GET | Endpoint trả JSON 200 | load, status 200, response JSON |
-| HTTP 404 | Server trả 404 | load vẫn chạy; ứng dụng xử lý status |
-| HTTP 500 | Server trả 500 | load chạy; không coi là thành công |
-| CORS bị chặn | Cross-origin thiếu ACAO phù hợp | error/status 0, response không đọc được |
-| Preflight thành công | OPTIONS cho phép method/header | Browser gửi request thực tế |
-| Preflight thất bại | Server từ chối method/header | Request thực tế bị browser chặn |
-| Credentialed CORS | withCredentials true, ACAO cụ thể, ACAC true | Cookie chỉ gửi nếu cookie policy cho phép |
-| Wildcard với credentials | ACAO * và ACAC true | Browser không chấp nhận response |
-| Timeout | Server chậm hơn xhr.timeout | timeout rồi loadend |
-| Abort | Gọi xhr.abort() | abort rồi loadend |
-| Upload progress | FormData file đủ lớn | xhr.upload phát progress khi có thể |
-| CSP connect-src | API host bị loại khỏi policy | Browser chặn request theo CSP |
-| Response XSS | Response chứa chuỗi HTML test | textContent hiển thị literal, không thực thi |
-| Retry POST | Mạng mất response sau khi server xử lý | Không gửi lại mù; dùng idempotency/status check |
+| Same-origin GET | Endpoint returns JSON 200 | `load`, status 200, JSON response |
+| HTTP 404 | Server returns 404 | `load` still runs; application handles status |
+| HTTP 500 | Server returns 500 | `load` runs; not treated as success |
+| Blocked by CORS | Cross-origin missing valid ACAO | `error`/status 0, response unreadable |
+| Preflight succeeds | `OPTIONS` allows method/headers | Browser sends actual request |
+| Preflight fails | Server rejects method/headers | Actual request blocked by browser |
+| Credentialed CORS | `withCredentials` true, specific ACAO, ACAC true | Cookies sent only if cookie policy permits |
+| Wildcard with credentials | ACAO `*` and ACAC `true` | Browser rejects response |
+| Timeout | Server slower than `xhr.timeout` | `timeout` then `loadend` |
+| Abort | Call `xhr.abort()` | `abort` then `loadend` |
+| Upload progress | `FormData` file large enough | `xhr.upload` fires `progress` when possible |
+| CSP `connect-src` | API host excluded from policy | Browser blocks request per CSP |
+| Response XSS | Response contains test HTML string | `textContent` displays literally, does not execute |
+| Retry POST | Network drops response after server processed | Do not resend blindly; use idempotency/status check |
 
-## 17. Sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ readyState DONE là HTTP thành công | Có thể render response 404/500 | Kiểm tra status và schema |
-| Nghĩ event load chỉ chạy với 2xx | Bỏ sót xử lý HTTP error | Phân biệt load với status |
-| Coi CORS error là server chắc chắn chưa nhận request | Request đơn giản có thể đã được gửi | Kiểm tra server log và Network |
-| Đặt header sau send() | InvalidStateError hoặc header không áp dụng | Đặt sau open và trước send |
-| Tự set Cookie/Origin | Browser cấm một số forbidden header | Để browser quản lý cookie và Origin |
-| Gửi FormData nhưng tự đặt multipart Content-Type | Boundary sai, server parse lỗi | Để browser tự đặt Content-Type |
-| Dùng withCredentials như cách vượt SameSite | Cookie vẫn có thể bị browser chặn | Kiểm tra cookie attributes và third-party policy |
-| Nghĩ CORS ngăn CSRF | Request đơn giản vẫn có thể được gửi | CSRF token, SameSite và kiểm tra Origin |
-| Gán responseText vào innerHTML | DOM XSS | Dùng textContent hoặc sanitizer đúng cách |
-| Dùng synchronous XHR | Đóng băng UI và hành vi lỗi thời | Dùng async XHR hoặc Fetch |
-| Retry POST sau timeout | Tạo giao dịch trùng | Idempotency key và xác minh trạng thái |
-| Bỏ qua abort/timeout event | UI kẹt trạng thái loading | Xử lý loadend và trạng thái request |
-| Đọc Set-Cookie qua getResponseHeader | Không thể truy cập forbidden response header | Để browser xử lý cookie; kiểm tra cookie qua DevTools |
+| Thinking `readyState === DONE` means HTTP success | May render 404/500 responses | Check `status` and schema |
+| Thinking `load` only fires for 2xx | Misses HTTP error handling | Separate `load` from `status` |
+| Assuming CORS error means server never received request | Simple requests may have been sent | Check server logs and Network |
+| Setting headers after `send()` | `InvalidStateError` or headers not applied | Set after `open` and before `send` |
+| Manually setting `Cookie`/`Origin` | Browser forbids certain header names | Let the browser manage cookies and `Origin` |
+| Sending `FormData` while setting multipart `Content-Type` | Wrong boundary, server fails to parse | Let the browser set `Content-Type` |
+| Using `withCredentials` to bypass `SameSite` | Cookies can still be blocked by browser | Check cookie attributes and third-party policies |
+| Thinking CORS prevents CSRF | Simple requests can still be sent | CSRF tokens, `SameSite`, and `Origin` validation |
+| Assigning `responseText` to `innerHTML` | DOM XSS | Use `textContent` or a proper sanitizer |
+| Using synchronous XHR | Freezes UI and deprecated behavior | Use async XHR or Fetch |
+| Retrying `POST` after timeout | Creates duplicate transactions | Idempotency keys and state verification |
+| Ignoring `abort`/`timeout` events | UI stuck in loading state | Handle `loadend` and request state |
+| Reading `Set-Cookie` via `getResponseHeader` | Cannot access forbidden response header | Let browser handle cookies; inspect cookies via DevTools |
 
-## 18. Câu hỏi củng cố
+## 18. Review questions
 
-**Câu 1.** XHR có thể đọc response cross-origin chỉ vì server trả HTTP 200 không?
+**Question 1.** Can XHR read a cross-origin response simply because the server returns HTTP 200?
 
-**Giải đáp:** Không. Browser vẫn cần CORS hợp lệ để JavaScript đọc response cross-origin.
+**Answer:** No. The browser still requires valid CORS for JavaScript to read cross-origin responses.
 
-**Câu 2.** readyState DONE có nghĩa request thành công không?
+**Question 2.** Does `readyState === DONE` mean the request succeeded?
 
-**Giải đáp:** Không. Request có thể kết thúc với HTTP 404/500, network error, timeout hoặc abort. Cần kiểm tra event và status.
+**Answer:** No. The request could end with HTTP 404/500, a network error, timeout, or abort. Check events and `status`.
 
-**Câu 3.** withCredentials mặc định là gì đối với cross-origin XHR?
+**Question 3.** What is the default of `withCredentials` for cross-origin XHR?
 
-**Giải đáp:** Mặc định false. Nếu cần credential cross-origin, đặt true trước send và server phải cấu hình ACAO cụ thể cùng ACAC true; cookie vẫn chịu SameSite và browser privacy policy.
+**Answer:** Defaults to `false`. If cross-origin credentials are needed, set `true` before `send` and the server must configure a specific ACAO and ACAC `true`; cookies remain subject to `SameSite` and browser privacy policies.
 
-**Câu 4.** CORS có ngăn CSRF không?
+**Question 4.** Does CORS prevent CSRF?
 
-**Giải đáp:** Không. CORS chủ yếu kiểm soát JavaScript đọc response. Request đơn giản vẫn có thể được gửi; endpoint thay đổi trạng thái cần CSRF defense.
+**Answer:** No. CORS primarily controls JavaScript reading responses. Simple requests can still be sent; state-changing endpoints require CSRF defense.
 
-**Câu 5.** Vì sao không tự đặt Content-Type khi gửi FormData?
+**Question 5.** Why should you not set `Content-Type` manually when sending `FormData`?
 
-**Giải đáp:** Browser cần tạo multipart boundary và gắn boundary vào Content-Type. Tự đặt header thường làm thiếu boundary đúng.
+**Answer:** The browser needs to generate a multipart boundary and attach it to `Content-Type`. Setting the header manually usually omits the proper boundary.
 
-**Câu 6.** XHR upload progress được nghe ở đâu?
+**Question 6.** Where is XHR upload progress listened for?
 
-**Giải đáp:** Qua xhr.upload, còn progress trên xhr theo dõi quá trình nhận response.
+**Answer:** Via `xhr.upload`, while `progress` on `xhr` tracks receiving the response.
 
-**Câu 7.** Có nên dùng synchronous XHR trong main thread không?
+**Question 7.** Should synchronous XHR be used on the main thread?
 
-**Giải đáp:** Không. Nó chặn UI, đã deprecated và bị giới hạn trong nhiều trường hợp. Dùng async XHR hoặc Fetch.
+**Answer:** No. It blocks the UI, is deprecated, and is restricted in many cases. Use async XHR or Fetch.
 
-**Câu 8.** Vì sao không đưa responseText vào innerHTML?
+**Question 8.** Why should `responseText` not be passed into `innerHTML`?
 
-**Giải đáp:** Response có thể chứa HTML hoặc input chưa tin cậy; innerHTML có thể tạo DOM XSS. Dùng textContent hoặc sanitizer đã được đánh giá.
+**Answer:** Responses can contain HTML or untrusted input; `innerHTML` can create DOM XSS. Use `textContent` or a vetted sanitizer.
 
-## 19. Tổng kết
+## 19. Summary
 
-XMLHttpRequest là API gửi HTTP request từ JavaScript với vòng đời bất đồng bộ, trạng thái readyState và các event để theo dõi tải, lỗi, timeout, abort và progress. Cấu hình request theo thứ tự open, set header/responseType/timeout rồi send; khi xử lý kết quả phải phân biệt HTTP status với lỗi mạng hoặc CORS.
+XMLHttpRequest is an API for sending HTTP requests from JavaScript with an asynchronous lifecycle, `readyState` states, and events to track loading, errors, timeouts, aborts, and progress. Configure requests in order: `open`, set headers/`responseType`/`timeout`, then `send`; when handling results, distinguish HTTP status from network or CORS errors.
 
-XHR vẫn tuân theo Same-Origin Policy, CORS, cookie policy và CSP connect-src. withCredentials chỉ cho phép browser tham gia gửi/nhận credential cross-origin khi server và cookie policy cho phép; nó không vượt SameSite hoặc third-party cookie restrictions. CORS không phải authorization và không thay CSRF defense.
+XHR still adheres to the Same-Origin Policy, CORS, cookie policies, and CSP `connect-src`. `withCredentials` only permits the browser to participate in sending/receiving cross-origin credentials when server and cookie policies allow; it does not bypass `SameSite` or third-party cookie restrictions. CORS is not authorization and does not replace CSRF defense.
 
-Với response, validate dữ liệu và schema trước khi sử dụng; dùng textContent thay innerHTML cho text không tin cậy. Upload file phải được kiểm tra ở server. Tránh synchronous XHR, retry POST mù quáng và lưu credential trong URL. Dùng DevTools để kiểm tra preflight, request header, cookie behavior, CSP, progress và lỗi thực tế.
+For responses, validate data and schemas before use; use `textContent` instead of `innerHTML` for untrusted text. File uploads must be validated on the server. Avoid synchronous XHR, blind `POST` retries, and storing credentials in URLs. Use DevTools to verify preflights, request headers, cookie behavior, CSP, progress, and actual errors.
 
-## Tài liệu tham khảo
+## References
 
-1. [WHATWG — XMLHttpRequest Standard](https://xhr.spec.whatwg.org/): đặc tả XHR, lifecycle, event, request và response.
-2. [MDN — XMLHttpRequest](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest): hướng dẫn API và ví dụ sử dụng.
-3. [MDN — Using XMLHttpRequest](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest_API/Using_XMLHttpRequest): request, response, upload và progress.
-4. [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): preflight, credential và response header.
-5. [MDN — CSP connect-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/connect-src): kiểm soát XHR, Fetch và các kết nối script.
-6. [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF token, cookie và kiểm tra request.
+1. [WHATWG — XMLHttpRequest Standard](https://xhr.spec.whatwg.org/): XHR specification, lifecycle, events, requests, and responses.
+2. [MDN — XMLHttpRequest](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest): API guide and usage examples.
+3. [MDN — Using XMLHttpRequest](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest_API/Using_XMLHttpRequest): requests, responses, uploads, and progress.
+4. [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): preflight, credentials, and response headers.
+5. [MDN — CSP connect-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/connect-src): controlling XHR, Fetch, and script-initiated connections.
+6. [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF tokens, cookies, and request validation.

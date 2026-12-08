@@ -1,96 +1,96 @@
-# Trung vị, phân vị và kết quả khi có nhiều giá trị bằng nhau
+# Median, Quantiles, and Results When Many Values Are Equal
 
-Khi một thuật toán cần tìm **phần tử nhỏ thứ k**, **trung vị (median)** hoặc **phân vị (quantile/percentile)**, không nhất thiết phải sắp xếp toàn bộ dữ liệu. Có thể dùng thuật toán *selection* để tìm đúng giá trị ở một thứ hạng. Tuy nhiên, các câu hỏi như “phân vị 75% bằng bao nhiêu?”, “trung vị của mảng chẵn là gì?” hoặc “nếu nhiều phần tử bằng nhau thì phần tử thứ k là phần tử nào?” cần được **định nghĩa rõ** trước khi chọn thuật toán.
+When an algorithm needs to find the **k-th smallest element**, **median**, or **quantile/percentile**, sorting the entire dataset is not strictly necessary. A *selection* algorithm can find the exact value at a rank. However, questions such as "what is the 75th percentile?", "what is the median of an even-length array?", or "if multiple elements are equal, which one is the k-th element?" must be **clearly defined** before choosing an algorithm.
 
-Bài học này thuộc nhóm **Chọn và thứ tự (selection and ordering)**. Ta sẽ tách bạch **thứ hạng với giá trị**, giải thích **trung vị và các quy ước tính phân vị**, chứng minh lựa chọn bằng phân hoạch ba miền xử lý giá trị trùng, phân tích độ phức tạp, rồi cài đặt Java 17+ chạy được và kiểm thử đối chiếu.
+This lesson belongs to **Selection and Ordering**. We will separate **rank from value**, explain **medians and quantile calculation conventions**, prove selection via three-way partitioning that handles duplicates, analyze complexity, and build a runnable Java 17+ implementation with reference verification tests.
 
-## 1. Thứ tự thống kê: hạng k không phải là “giá trị phân biệt thứ k”
+## 1. Order Statistics: Rank k Is Not the "k-th Distinct Value"
 
-Cho dãy có `n>0` phần tử, khi sắp tăng không giảm ta nhận được:
+Given a sequence of `n>0` elements, sorting in non-decreasing order produces:
 
 ```text
 a(0) <= a(1) <= ... <= a(n-1)
 ```
 
-Ở đây `a(k)` là **giá trị ở hạng k (zero-based)**, còn ký hiệu `a_(r)` trong thống kê thường dùng **hạng r (one-based)** với `r=k+1`. Nếu có phần tử trùng, **mỗi lần xuất hiện vẫn chiếm một hạng**.
+Here `a(k)` is the **value at zero-based rank k**, while the notation `a_(r)` in statistics commonly uses **one-based rank r** with `r=k+1`. If duplicates exist, **each occurrence still occupies a rank**.
 
-Ví dụ:
+Example:
 
 ```text
-Dữ liệu gốc: [9, 2, 5, 2, 1, 2]
-Đã sắp:     [1, 2, 2, 2, 5, 9]
-Chỉ số k:     0  1  2  3  4  5
-Hạng r:       1  2  3  4  5  6
+Original data: [9, 2, 5, 2, 1, 2]
+Sorted:        [1, 2, 2, 2, 5, 9]
+Index k:        0  1  2  3  4  5
+Rank r:         1  2  3  4  5  6
 ```
 
-- Hạng 0 theo chỉ số có giá trị `1`; các hạng `1,2,3` đều có giá trị `2`.
-- **Phần tử nhỏ thứ 3** nếu đánh số thứ hạng từ **1** có giá trị `2`, tức `a(2)=2`.
-- **Giá trị phân biệt thứ 3** là `5` nếu chỉ đếm `1,2,5,9`. Đây là **một bài toán khác**, yêu cầu bỏ trùng trước khi xếp hạng.
+- Zero-based rank 0 has value `1`; ranks `1,2,3` all have value `2`.
+- The **3rd smallest element** using **1-based** rank numbering has value `2`, i.e. `a(2)=2`.
+- The **3rd distinct value** is `5` if counting only `1,2,5,9`. That is **a different problem**, requiring deduplication before ranking.
 
-Một thuật toán chọn đúng hạng `k` phải trả **giá trị** ở hạng ấy, không cần chỉ rõ **đối tượng/vị trí gốc nào** khi nhiều đối tượng có khóa bằng nhau. Nếu đề cần đúng bản ghi gốc hoặc thứ tự ổn định giữa các khóa bằng nhau, phải quy định tiêu chí phụ (ví dụ `(key, originalIndex)`), không thể suy ra từ kết quả selection trên số nguyên.
+An algorithm selecting exact rank `k` must return the **value** at that rank, without needing to identify **which original object/position** was chosen when multiple objects share equal keys. If the problem requires the exact original record or stable ordering among equal keys, a secondary criterion (e.g., `(key, originalIndex)`) must be specified; it cannot be inferred from integer selection output.
 
-## 2. Trung vị: cần thống nhất quy ước khi số phần tử chẵn
+## 2. Median: Agreeing on a Convention for Even Counts
 
-Với dữ liệu đã sắp tăng và `n>0`:
+With ascending sorted data and `n>0`:
 
-- Nếu `n` **lẻ**: trung vị thông dụng là `a(n/2)` (chỉ số zero-based; chia nguyên).
-- Nếu `n` **chẵn**: trung vị thông dụng của mẫu số là **trung bình số học** của hai giá trị giữa: `(a(n/2-1)+a(n/2))/2`.
+- If `n` is **odd**: the standard median is `a(n/2)` (zero-based index; integer division).
+- If `n` is **even**: the standard sample median is the **arithmetic mean** of the two middle values: `(a(n/2-1)+a(n/2))/2`.
 
-Ví dụ:
+Examples:
 
-| Dãy đã sắp | `n` | Hai hoặc một phần tử giữa | Trung vị thông dụng |
+| Sorted sequence | `n` | Middle element(s) | Standard median |
 | --- | ---: | --- | ---: |
 | `[1,2,2,2,5]` | 5 | `a(2)=2` | `2` |
-| `[1,2,2,2,5,9]` | 6 | `a(2)=2` và `a(3)=2` | `2` |
-| `[1,2,9,10]` | 4 | `2` và `9` | `5.5` |
-| `[-10,-1,4,9]` | 4 | `−1` và `4` | `1.5` |
-| `[Integer.MIN_VALUE,Integer.MAX_VALUE]` | 2 | hai cực trị `int` | `−0.5` |
+| `[1,2,2,2,5,9]` | 6 | `a(2)=2` and `a(3)=2` | `2` |
+| `[1,2,9,10]` | 4 | `2` and `9` | `5.5` |
+| `[-10,-1,4,9]` | 4 | `−1` and `4` | `1.5` |
+| `[Integer.MIN_VALUE,Integer.MAX_VALUE]` | 2 | two `int` extrema | `−0.5` |
 
-**Không nhầm với lower median và upper median.** Ở `n` chẵn, một số bài toán thuật toán định nghĩa “trung vị dưới” bằng `a(n/2−1)`, “trung vị trên” bằng `a(n/2)`, thay vì trả trung bình. Ví dụ `[1,2,9,10]` có lower median `2`, upper median `9` và trung vị số học `5.5`. **Đọc đặc tả** để chọn đúng kết quả.
+**Do not confuse with lower median and upper median.** For even `n`, some algorithm problems define the "lower median" as `a(n/2−1)` and the "upper median" as `a(n/2)`, instead of returning the average. For example, `[1,2,9,10]` has lower median `2`, upper median `9`, and arithmetic median `5.5`. **Read the specification** to return the right result.
 
-Để tính trung vị số học của hai `int` trong Java, **không** viết:
+To compute the arithmetic median of two `int`s in Java, **do not** write:
 
 ```java
-// Có thể sai do tràn int trước khi chia:
+// Can fail due to int overflow before division:
 double wrong = (left + right) / 2.0;
 
-// Đúng trên toàn miền int: mở rộng trước khi cộng.
+// Correct over the entire int range: widen before adding.
 double correct = ((long) left + (long) right) / 2.0;
 ```
 
-Đây là đoạn minh họa. Tổng hai số kiểu `int` có thể tràn khi tính bằng `int`, dù kết quả trung bình vẫn nằm trong miền giá trị an toàn.
+This is an illustrative snippet. The sum of two `int`s can overflow `int` even when their average lies well within safe range.
 
-**Mảng rỗng không có trung vị.** Một API cần quy định báo lỗi, trả một kiểu tùy chọn, hoặc dùng hợp đồng khác; không nên tự ý trả `0` vì `0` có thể là trung vị hoàn toàn hợp lệ của một mảng khác.
+**An empty array has no median.** An API must specify throwing an error, returning an optional type, or another contract; never return `0` arbitrarily because `0` can be a completely valid median of another array.
 
-## 3. Phân vị và percentile: không có một công thức duy nhất
+## 3. Quantiles and Percentiles: There Is No Single Formula
 
-“Phân vị `p`” thường dùng `p∈[0,1]`; “percentile `q`” dùng `q∈[0,100]` và `p=q/100`. Ký hiệu `Q(0.75)` tương ứng **phân vị 75%**. Nhưng các thư viện và tài liệu có thể chọn **quy ước khác nhau**, đặc biệt với dữ liệu nhỏ, giá trị trùng, và khi `p·n` không nguyên.
+"Quantile `p`" typically uses `p∈[0,1]`; "percentile `q`" uses `q∈[0,100]` with `p=q/100`. Notation `Q(0.75)` corresponds to the **75th percentile**. However, libraries and references may adopt **different conventions**, especially for small datasets, duplicate values, and when `p·n` is non-integer.
 
-Cần ghi rõ **phương pháp tính**. Hai quy ước thường gặp là:
+Always state the **calculation method**. Two common conventions are:
 
-### 3.1. Nearest-rank — chọn một giá trị thực sự có trong dữ liệu
+### 3.1. Nearest-Rank — Choosing a Value Actually Present in the Data
 
-Với `n>0` và `0<p≤1`, đặt:
+For `n>0` and `0<p≤1`, set:
 
 ```text
-r = ceil(p * n)       // hạng từ 1 tới n
+r = ceil(p * n)       // rank from 1 to n
 Q_nearest(p) = a(r-1)
 ```
 
-Đây là quy ước **nearest-rank**. Nếu API cần hỗ trợ `p=0`, ta quy định riêng `Q_nearest(0)=a(0)` (giá trị nhỏ nhất). Đây là **quy ước mở rộng**, không lấy `ceil(0*n)-1=-1` làm chỉ số.
+This is the **nearest-rank** convention. If an API must support `p=0`, define separately `Q_nearest(0)=a(0)` (the minimum value). This is an **extended convention**, not using `ceil(0*n)-1=-1` as an index.
 
-Với `a=[1,2,2,2,5,9]`, `n=6`:
+With `a=[1,2,2,2,5,9]`, `n=6`:
 
-- `p=0.25`: `ceil(1.5)=2`, hạng 2 có giá trị `2`.
-- `p=0.50`: `ceil(3)=3`, hạng 3 có giá trị `2`.
-- `p=0.75`: `ceil(4.5)=5`, hạng 5 có giá trị `5`.
-- `p=0.90`: `ceil(5.4)=6`, hạng 6 có giá trị `9`.
+- `p=0.25`: `ceil(1.5)=2`, rank 2 has value `2`.
+- `p=0.50`: `ceil(3)=3`, rank 3 has value `2`.
+- `p=0.75`: `ceil(4.5)=5`, rank 5 has value `5`.
+- `p=0.90`: `ceil(5.4)=6`, rank 6 has value `9`.
 
-Nearest-rank **luôn trả một giá trị xuất hiện trong mẫu**. Tuy nhiên, `Q_nearest(0.5)` với `n` chẵn trả **trung vị dưới** `a(n/2−1)`, không phải luôn là trung vị số học của hai vị trí giữa. Ví dụ `[1,2,9,10]`: `Q_nearest(0.5)=2`, nhưng trung vị số học là `5.5`.
+Nearest-rank **always returns a value present in the sample**. However, `Q_nearest(0.5)` for even `n` returns the **lower median** `a(n/2−1)`, not always the arithmetic mean of the two middle positions. For example, `[1,2,9,10]`: `Q_nearest(0.5)=2`, whereas the arithmetic median is `5.5`.
 
-### 3.2. Nội suy tuyến tính theo hạng (một quy ước rất phổ biến)
+### 3.2. Linear Interpolation by Rank (A Very Common Convention)
 
-Một quy ước phổ biến khác (thường gọi là **type 7**) dùng:
+Another widespread convention (often called **type 7**) uses:
 
 ```text
 h = (n - 1) * p
@@ -99,80 +99,80 @@ t = h - j
 Q_linear(p) = (1-t) * a(j) + t * a(min(j+1, n-1))
 ```
 
-Với `p=0`, trả min; `p=1`, trả max. Nếu `h` nằm giữa hai chỉ số, công thức **nội suy** giữa hai giá trị liền kề. Phân vị có thể **không phải phần tử xuất hiện trong dữ liệu**.
+For `p=0`, return min; `p=1`, return max. When `h` falls between two indices, the formula **interpolates** between two adjacent values. The quantile may **not be an element appearing in the data**.
 
-Trên cùng dãy `[1,2,2,2,5,9]`:
+On the same sequence `[1,2,2,2,5,9]`:
 
-- `Q_linear(0.25)`: `h=1.25`, nội suy giữa `2` và `2`, cho `2.0`.
-- `Q_linear(0.50)`: `h=2.5`, nội suy giữa `2` và `2`, cho `2.0`.
-- `Q_linear(0.75)`: `h=3.75`, nội suy giữa `a(3)=2` và `a(4)=5`, cho `2+0.75·3=4.25`.
-- `Q_linear(0.90)`: `h=4.5`, nội suy giữa `5` và `9`, cho `7.0`.
+- `Q_linear(0.25)`: `h=1.25`, interpolating between `2` and `2` gives `2.0`.
+- `Q_linear(0.50)`: `h=2.5`, interpolating between `2` and `2` gives `2.0`.
+- `Q_linear(0.75)`: `h=3.75`, interpolating between `a(3)=2` and `a(4)=5` gives `2+0.75·3=4.25`.
+- `Q_linear(0.90)`: `h=4.5`, interpolating between `5` and `9` gives `7.0`.
 
-| `p` | Nearest-rank | Nội suy `h=(n−1)p` |
+| `p` | Nearest-rank | Interpolation `h=(n−1)p` |
 | ---: | ---: | ---: |
-| 0 | `1` (theo quy ước mở rộng) | `1.0` |
+| 0 | `1` (by extended convention) | `1.0` |
 | 0.25 | `2` | `2.0` |
 | 0.50 | `2` | `2.0` |
 | 0.75 | `5` | `4.25` |
 | 0.90 | `9` | `7.0` |
 | 1.00 | `9` | `9.0` |
 
-**Kết luận quan trọng:** Hai đáp án `5` và `4.25` cho phân vị 75% **có thể đều đúng** nếu được tính theo hai quy ước khác nhau. Trong bài thi, API, báo cáo thống kê hoặc sản phẩm dữ liệu, cần nêu rõ quy ước thay vì gọi chung “percentile” rồi ngầm giả sử mọi hệ thống giống nhau.
+**Key conclusion:** both answers `5` and `4.25` for the 75th percentile **can be right** under different conventions. In exams, APIs, statistical reports, or data products, specify the convention explicitly instead of saying "percentile" and assuming every system agrees.
 
-Với `n` chẵn, phân vị nội suy type 7 tại `p=0.5` bằng trung bình hai phần tử giữa, đúng với trung vị số học đã định nghĩa ở mục 2.
+For even `n`, type-7 interpolated quantile at `p=0.5` equals the mean of the two middle elements, matching the arithmetic median defined in Section 2.
 
-## 4. Nhiều giá trị bằng nhau: “giá trị tại hạng k” có thể là một khoảng hạng
+## 4. Many Equal Values: "Value at Rank k" Can Span a Rank Interval
 
-Gọi một giá trị `v` xuất hiện `m≥1` lần trong dãy. Đặt:
+Suppose a value `v` appears `m≥1` times in the sequence. Let:
 
-- `L(v) = # {x | x < v}`: số phần tử **nhỏ hơn** `v`.
-- `U(v) = # {x | x ≤ v}`: số phần tử **nhỏ hơn hoặc bằng** `v`.
-- `m = U(v)−L(v)`: số phần tử bằng `v`.
+- `L(v) = # {x | x < v}`: number of elements **less than** `v`.
+- `U(v) = # {x | x ≤ v}`: number of elements **less than or equal to** `v`.
+- `m = U(v)−L(v)`: number of elements equal to `v`.
 
-Trong dãy đã sắp, **tất cả các chỉ số `k∈[L(v),U(v))` có cùng kết quả selection là `v`**. Ví dụ `[1,2,2,2,5,9]` có `L(2)=1`, `U(2)=4`, nên:
+In the sorted sequence, **all indices `k∈[L(v),U(v))` share the same selection result `v`**. For example, `[1,2,2,2,5,9]` has `L(2)=1`, `U(2)=4`, so:
 
 ```text
 k = 1, 2, 3  ->  select(k) = 2
-Khoảng hạng của giá trị 2: [1,4) (zero-based)
+Rank interval of value 2: [1,4) (zero-based)
 ```
 
-Điều này khác với **tìm một vị trí gốc duy nhất**. Nếu ba bản ghi có cùng khóa `2`, lựa chọn theo khóa không thể xác định bản ghi nào được chọn ở “hạng thứ 2” nếu không có điều kiện phụ; còn giá trị khóa trả về thì xác định duy nhất.
+This differs from **finding a single original position**. If three records share key `2`, key-based selection cannot determine which record is selected at "rank 2" without a secondary condition; yet the returned key value is uniquely determined.
 
-Trong một mảng đã sắp, `L(v)` chính là **lower bound** (chỉ số đầu tiên có giá trị `≥v`), và `U(v)` là **upper bound** (chỉ số đầu tiên có giá trị `>v`). Với dữ liệu chưa sắp, vẫn có thể tính hai số đếm bằng một lần quét `O(n)`; không cần sort chỉ để biết số lượng bằng `v`.
+In a sorted array, `L(v)` is the **lower bound** (first index with value `≥v`), and `U(v)` is the **upper bound** (first index with value `>v`). On unsorted data, both counts can still be computed in a single `O(n)` scan; sorting is unnecessary just to count elements equal to `v`.
 
-Nếu `v` không xuất hiện, ta có `L(v)=U(v)`: khoảng hạng `[L,U)` rỗng. Khi đó không được tuyên bố có “đối tượng tại giá trị `v`”, dù vị trí chèn của `v` là xác định.
+If `v` does not appear, `L(v)=U(v)`: the rank interval `[L,U)` is empty. One must not claim there is an "object at value `v`," even though the insertion position of `v` is well-defined.
 
-### Xếp hạng và empirical CDF
+### Ranking and the Empirical CDF
 
-Một cách mô tả khác là **hàm phân phối thực nghiệm**:
+Another description is the **empirical cumulative distribution function (CDF)**:
 
 ```text
-F_n(v) = (# phần tử <= v) / n = U(v) / n
+F_n(v) = (# elements <= v) / n = U(v) / n
 ```
 
-Với dãy `[1,2,2,2,5,9]`, tại `v=2`: `F_n(2)=4/6`, còn tỷ lệ **nhỏ hơn nghiêm ngặt** `2` là `1/6`. Ba bản sao của `2` tạo một **bước nhảy** có độ lớn `3/6` trong hàm phân phối thực nghiệm. Vì thế hỏi “percentile rank của giá trị 2” cũng phải nêu rõ dùng tỷ lệ `<`, tỷ lệ `≤`, hay quy ước trung điểm nhóm bằng nhau.
+For `[1,2,2,2,5,9]` at `v=2`: `F_n(2)=4/6`, while the proportion **strictly less** than `2` is `1/6`. Three copies of `2` create a **jump** of size `3/6` in the empirical CDF. Therefore, asking for the "percentile rank of value 2" must also specify whether it uses `<`, `≤`, or the midpoint convention for ties.
 
-**Đếm bản sao khác với bỏ trùng.** Nếu bỏ mọi giá trị trùng trước khi tính trung vị/phân vị, bài toán thay đổi sang thống kê trên **tập giá trị phân biệt**; các tần suất quan sát không còn được tính đúng.
+**Counting occurrences differs from deduplicating.** Removing all duplicate values before computing medians/quantiles changes the problem to statistics over the **set of distinct values**; observed frequencies are no longer reflected accurately.
 
-## 5. Tìm phần tử hạng k bằng sắp xếp hoặc selection
+## 5. Finding the Rank-k Element via Sorting or Selection
 
-Giả sử cần lấy giá trị có hạng `k`, `0≤k<n`:
+Suppose we want the value at rank `k`, `0≤k<n`:
 
-| Hướng giải | Thời gian | Bộ nhớ phụ | Khi nào hợp lý |
+| Approach | Time | Auxiliary space | When reasonable |
 | --- | --- | --- | --- |
-| Sao chép rồi sắp xếp và lấy `a[k]` | Thông thường `O(n log n)` với sorting phù hợp | Ít nhất `O(n)` nếu giữ input bằng bản sao; thêm chi phí sort | Cần nhiều hạng, cần toàn bộ thứ tự, hoặc ưu tiên đơn giản |
-| Duyệt tuyến tính lấy min/max | `O(n)` | `O(1)` | Chỉ cần `k=0` hoặc `k=n−1` |
-| **Quickselect phân hoạch hai/ba miền** | **Kỳ vọng `O(n)`** nếu pivot ngẫu nhiên phù hợp; xấu nhất `O(n²)` | `O(1)` phụ cho bản tại chỗ; `O(n)` nếu sao chép input | Cần một vài hạng, không cần sort toàn bộ |
-| Median-of-medians (pivot xác định) | `O(n)` trường hợp xấu nhất với thiết kế đúng | Phụ thuộc cài đặt | Cần bảo đảm xấu nhất; thuật toán và hằng số phức tạp hơn |
-| Đếm tần suất trong miền giá trị nhỏ | `O(n+K)` nếu có `K` giá trị khóa khả dĩ và xây bảng tần suất | `O(K)` | Miền giá trị nhỏ, đặc biệt nhiều giá trị lặp |
+| Copy, sort, and read `a[k]` | Typically `O(n log n)` with suitable sort | At least `O(n)` if preserving input via copy; plus sort overhead | Many ranks needed, full order needed, or simplicity preferred |
+| Linear scan for min/max | `O(n)` | `O(1)` | Only `k=0` or `k=n−1` needed |
+| **Two/three-way Quickselect** | **Expected `O(n)`** with proper random pivot; `O(n²)` worst-case | `O(1)` extra for in-place; `O(n)` if copying input | A few ranks needed, full sort unnecessary |
+| Median-of-medians (deterministic pivot) | `O(n)` worst-case with proper design | Implementation-dependent | Worst-case bound needed; algorithm and constants more complex |
+| Frequency counting in small domain | `O(n+K)` if `K` possible keys and frequency table built | `O(K)` | Small value range, especially with many duplicates |
 
-Với nhiều truy vấn phân vị trên **cùng input tĩnh**, một lần sort `O(n log n)` rồi trả các hạng thường thuận tiện hơn so với chạy quickselect độc lập cho từng truy vấn. Nếu có `q` truy vấn và mỗi truy vấn chọn một hạng độc lập, thời gian kỳ vọng có thể đến `O(qn)`; một bản sắp xếp duy nhất thường dùng `O(n log n+q)` cho truy vấn giá trị đơn lẻ (hoặc thêm thao tác nội suy `O(1)` mỗi truy vấn).
+With many quantile queries on **the same static input**, sorting once in `O(n log n)` and answering ranks afterward is often more convenient than running quickselect independently per query. With `q` independent rank queries, expected time can reach `O(qn)`; a single sort typically takes `O(n log n+q)` for single-value lookups (plus `O(1)` interpolation per query).
 
-**Trạng thái input:** Quickselect thường **hoán đổi phần tử tại chỗ** để phân hoạch; nếu yêu cầu bảo toàn mảng đầu vào, cần làm việc trên một bản sao. Trả một **giá trị** không đồng nghĩa đã sắp được toàn mảng. Sau quickselect, các phần tử ngoài các vùng phân hoạch có thể vẫn lộn xộn.
+**Input state:** Quickselect typically **swaps elements in-place** to partition; if preserving the input array is required, work on a copy. Returning a **value** does not mean the whole array has been sorted. After quickselect, elements outside the partitioned regions may still be out of order.
 
-## 6. Ba miền nhỏ hơn — bằng — lớn hơn giúp xử lý tie
+## 6. Three Regions (<, =, >) Handle Ties Cleanly
 
-Mẫu quickselect hai miền có thể không tận dụng được việc nhiều phần tử bằng pivot. Một cách rõ ràng hơn là phân hoạch **ba miền** theo pivot `p`:
+A two-way quickselect pattern may fail to exploit many elements equal to the pivot. A cleaner approach is **three-way partitioning** around pivot `p`:
 
 ```text
 [lo .. lt-1] : < p
@@ -180,69 +180,69 @@ Mẫu quickselect hai miền có thể không tận dụng được việc nhi�
 [gt+1 .. hi] : > p
 ```
 
-Dùng ba con trỏ `lt`, `i`, `gt` với khoảng xử lý `[lo,hi]` **đóng**. Ban đầu `lt=i=lo` và `gt=hi`. Duyệt khi `i≤gt`:
+Use three pointers `lt`, `i`, `gt` on the **closed** active interval `[lo,hi]`. Initially `lt=i=lo` and `gt=hi`. Loop while `i≤gt`:
 
-- Nếu `a[i]<p`: đổi `a[i]` với `a[lt]` rồi tăng **cả** `lt` và `i`.
-- Nếu `a[i]>p`: đổi `a[i]` với `a[gt]` rồi **giảm `gt`**, **không tăng `i`** vì phần tử vừa đưa từ cuối lên `i` chưa được kiểm tra.
-- Nếu `a[i]==p`: tăng `i` vì phần tử thuộc miền giữa.
+- If `a[i]<p`: swap `a[i]` with `a[lt]` and increment **both** `lt` and `i`.
+- If `a[i]>p`: swap `a[i]` with `a[gt]` and **decrement `gt`**, **do not increment `i`** because the element moved from the end into `i` has not been examined yet.
+- If `a[i]==p`: increment `i` since the element belongs to the middle region.
 
-**Bất biến bên trong phân hoạch:**
+**Partitioning loop invariant:**
 
 ```text
 [lo,lt)    : < p
 [lt,i)     : = p
-[i,gt]     : chưa phân loại
+[i,gt]     : unclassified
 (gt,hi]    : > p
 ```
 
-Mỗi bước giảm số phần tử chưa phân loại, nên vòng phân hoạch kết thúc. Sau khi hoàn thành, nếu:
+Each step reduces the unclassified count, so the partition loop terminates. Upon completion:
 
-- `k<lt`: giá trị hạng `k` chắc chắn nằm ở miền nhỏ hơn pivot; chỉ cần xét `[lo,lt−1]`.
-- `k>gt`: chỉ cần xét miền lớn hơn pivot `[gt+1,hi]`.
-- **`lt≤k≤gt`:** đáp án **chính là pivot**, bất kể miền giữa dài bao nhiêu.
+- `k<lt`: the rank-`k` value definitely lies in the `< pivot` region; examine only `[lo,lt−1]`.
+- `k>gt`: examine only the `> pivot` region `[gt+1,hi]`.
+- **`lt≤k≤gt`:** the answer **is the pivot**, regardless of how long the middle region is.
 
-Đây là điểm mạnh khi có **rất nhiều giá trị bằng nhau**: nếu cả mảng đều là `7`, chỉ một lượt phân hoạch `O(n)` đã có `lt=lo` và `gt=hi`, nên trả ngay giá trị `7` mà không cần tiếp tục tách từng bản sao.
+This is a major advantage when **very many values are equal**: if the entire array consists of `7`s, a single `O(n)` partition pass gives `lt=lo` and `gt=hi`, returning `7` immediately without splitting duplicates one by one.
 
-### Vì sao không bỏ sót hạng k?
+### Why Is Rank k Never Missed?
 
-Giả sử ba miền có `c_<` phần tử nhỏ hơn pivot, `c_=` phần tử bằng pivot và `c_>` phần tử lớn hơn. Trong thứ tự tăng, mọi phần tử nhỏ hơn đứng trước mọi phần tử bằng, và mọi phần tử lớn hơn đứng sau. Do đó:
+Suppose the three regions have `c_<` elements less than the pivot, `c_=` elements equal to the pivot, and `c_>` elements greater. In ascending order, every smaller element precedes every equal element, and every larger element follows. Hence:
 
-- Nếu `k` nằm trước miền bằng, chỉ phần nhỏ hơn mới có thể chứa hạng k.
-- Nếu `k` thuộc miền bằng, giá trị ở mọi hạng trong đó đều là pivot.
-- Nếu `k` nằm sau miền bằng, chỉ phần lớn hơn mới có thể chứa hạng k.
+- If `k` falls before the equal region, only the smaller part can contain rank k.
+- If `k` falls in the equal region, the value at every rank there is the pivot.
+- If `k` falls after the equal region, only the larger part can contain rank k.
 
-Phân hoạch không cần sắp xếp nội bộ từng miền để quyết định **miền chứa hạng k**; phép đếm kích thước miền là đủ. Với pivot được chọn từ chính đoạn hiện tại, miền bằng luôn **không rỗng**, và mỗi lần đi tiếp phạm vi giảm nghiêm ngặt. Do đó thuật toán kết thúc.
+Partitioning does not need to sort inside each region to decide **which region contains rank k**; region counts suffice. Because the pivot is drawn from the active segment itself, the equal region is always **non-empty**, and each continuation strictly shrinks the range. Therefore the algorithm terminates.
 
-### Có giữ được thứ tự ban đầu không?
+### Is Original Order Preserved?
 
-Phân hoạch ba miền với phép swap **không ổn định**: hai bản ghi có cùng khóa có thể đổi thứ tự tương đối. Điều đó **không ảnh hưởng đến giá trị hạng k**. Nhưng nếu đề yêu cầu chọn bản ghi có khóa bằng nhau theo thời gian đến hoặc theo chỉ số gốc, phải bổ sung comparator gồm khóa phụ, ví dụ thứ tự toàn phần `(score, originalIndex)`; khi ấy không còn “bằng nhau” chỉ theo `score` nữa.
+Three-way partitioning with swaps is **not stable**: two records with the same key can reverse relative order. That **does not affect the rank-k value**. However, if the problem requires selecting among tied records by arrival time or original index, add a comparator with a secondary key, such as the total order `(score, originalIndex)`; then they are no longer "tied" on `score` alone.
 
-## 7. Chọn pivot và độ phức tạp của quickselect
+## 7. Pivot Choice and Quickselect Complexity
 
-Một vòng phân hoạch trên đoạn có `m` phần tử tốn **`Θ(m)`** thời gian. Quickselect chỉ tiếp tục trên **một** trong hai miền không chứa pivot, không xử lý cả hai như quicksort.
+One partition pass on an `m`-element segment takes **`Θ(m)`** time. Quickselect continues on only **one** of the two non-pivot regions, rather than processing both like quicksort.
 
-- Nếu pivot chia khá cân bằng, công việc có dạng `T(n)=T(cn)+Θ(n)` với `0<c<1`, nên `T(n)=Θ(n)`.
-- Nếu pivot liên tục là cực trị của đoạn và loại được rất ít phần tử, tổng thời gian có thể là `n+(n−1)+...=Θ(n²)`.
-- Chọn **pivot ngẫu nhiên** độc lập, phân bố đều trong đoạn hiện tại, cho **thời gian kỳ vọng `Θ(n)`** trong mô hình phân tích chuẩn, dù trường hợp xấu nhất vẫn `Θ(n²)`. Cài đặt dùng bộ tạo số giả ngẫu nhiên với seed cố định để kiểm thử lặp lại; seed cố định **không phải cam kết** chống mọi input xấu.
-- Phân hoạch ba miền cải thiện rõ rệt trường hợp nhiều khóa trùng, vì nó loại toàn bộ nhóm bằng pivot **trong một lần**. Nó không biến quickselect thành thuật toán có bảo đảm `O(n)` xấu nhất khi mọi khóa phân biệt.
+- If pivots split fairly evenly, work follows `T(n)=T(cn)+Θ(n)` with `0<c<1`, so `T(n)=Θ(n)`.
+- If pivots are repeatedly extrema of the segment and eliminate very few elements, total time can reach `n+(n−1)+...=Θ(n²)`.
+- Picking a **random pivot** independently and uniformly in the active range yields **expected `Θ(n)` time** in the standard analysis model, though worst case remains `Θ(n²)`. Implementations use a pseudorandom generator with a fixed seed for reproducible testing; a fixed seed is **not a guarantee** against all bad inputs.
+- Three-way partitioning greatly improves inputs with many duplicate keys because it removes the entire equal-to-pivot group **at once**. It does not turn quickselect into a worst-case `O(n)` algorithm when all keys are distinct.
 
-**Bộ nhớ:** Bản phân hoạch vòng lặp và sửa mảng tại chỗ cần `O(1)` bộ nhớ phụ (không kể đầu vào). Nếu tạo bản sao để không thay input, thêm `O(n)` thời gian và `O(n)` bộ nhớ. Nếu đệ quy thay vì vòng lặp, còn phải tính stack.
+**Space:** an iterative in-place partition requires `O(1)` auxiliary space (excluding input). Cloning to preserve input adds `O(n)` time and `O(n)` space. Using recursion instead of a loop also incurs call stack space.
 
-**Nhiều truy vấn:** Tìm trung vị của mảng chẵn cần **hai hạng giữa**; nếu gọi quickselect riêng hai lần trên hai bản sao, thời gian **kỳ vọng vẫn `O(n)`** vì số lần chọn là hằng số hai, nhưng thực hiện nhiều phép quét hơn một triển khai multi-select chuyên dụng. Phân vị tuyến tính cũng có thể cần hai hạng kề. Nếu có rất nhiều phân vị thì sort một lần có thể tiết kiệm hơn.
+**Multiple queries:** finding the median of an even-length array requires **two middle ranks**; calling quickselect twice on two separate clones still runs in **expected `O(n)`** time since two is a constant, though it performs more scans than a dedicated multi-select implementation. Linear quantiles may also need two adjacent ranks. For very many quantiles, sorting once can be more economical.
 
-## 8. Java 17+ — median, nearest-rank, phân vị nội suy và hạng tie
+## 8. Java 17+ — Median, Nearest-Rank, Interpolated Quantile, and Tie Intervals
 
-Chương trình sau có hợp đồng rõ ràng:
+The following program has clear contracts:
 
-- `selectKth(input,k)` trả **giá trị** ở thứ hạng zero-based `k`, **không sửa input** vì làm trên `clone()`.
-- `median(input)` trả trung vị số học, dùng `long` khi cộng hai phần tử giữa.
-- `nearestRankQuantile(input,p)` dùng `ceil(p*n)−1` với `p∈(0,1]` và **mở rộng `p=0` thành min**.
-- `linearQuantile(input,p)` dùng công thức nội suy `h=(n−1)p`.
-- `rankRange(input,value)` trả `[L,U)` bằng **đếm tuyến tính** trên input chưa sắp.
-- Mảng rỗng không có selection/median/quantile; `null` không hợp lệ; `p` phải nằm trong `[0,1]` và không là NaN.
-- Chương trình đối chiếu exhaustive với `Arrays.sort` trên các mảng nhỏ, bao gồm nhiều giá trị trùng.
+- `selectKth(input,k)` returns the **value** at zero-based rank `k`, **without modifying input** by working on `clone()`.
+- `median(input)` returns the arithmetic median, using `long` when adding the two middle elements.
+- `nearestRankQuantile(input,p)` uses `ceil(p*n)−1` for `p∈(0,1]` and **extends `p=0` to min**.
+- `linearQuantile(input,p)` uses the interpolation formula `h=(n−1)p`.
+- `rankRange(input,value)` returns `[L,U)` via **linear counting** on unsorted input.
+- Empty arrays have no selection/median/quantile; `null` is invalid; `p` must lie in `[0,1]` and not be NaN.
+- The program exhaustively cross-checks against `Arrays.sort` on small arrays, including heavy duplicates.
 
-Lưu thành **QuantileSelectionDemo.java**:
+Save as **QuantileSelectionDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -258,7 +258,7 @@ public class QuantileSelectionDemo {
     }
 
     private static void checkProbability(double p) {
-        // Điều kiện sau loại cả NaN và các giá trị ngoài [0,1].
+        // Condition rejects both NaN and values outside [0,1].
         if (!(p >= 0.0 && p <= 1.0)) {
             throw new IllegalArgumentException("p must be in [0,1]");
         }
@@ -270,7 +270,7 @@ public class QuantileSelectionDemo {
         a[j] = temp;
     }
 
-    // Trả giá trị tại hạng k zero-based; không giữ thứ tự các phần tử.
+    // Returns value at zero-based rank k; does not preserve element order.
     private static int selectInPlace(int[] a, int k,
                                      SplittableRandom random) {
         int lo = 0;
@@ -298,14 +298,14 @@ public class QuantileSelectionDemo {
             } else if (k > gt) {
                 lo = gt + 1;
             } else {
-                return a[k]; // Mọi phần tử trong [lt,gt] bằng pivot.
+                return a[k]; // Every element in [lt,gt] equals pivot.
             }
         }
 
         throw new AssertionError("unreachable");
     }
 
-    // Public API: tạo bản sao để bảo toàn input.
+    // Public API: clones to preserve input.
     static int selectKth(int[] input, int k) {
         requireNonempty(input);
         if (k < 0 || k >= input.length) {
@@ -332,7 +332,7 @@ public class QuantileSelectionDemo {
         requireNonempty(input);
         checkProbability(p);
 
-        // Quy ước riêng p=0 trả min.
+        // Extended convention: p=0 returns min.
         int k = (p == 0.0)
                 ? 0
                 : (int) Math.ceil(p * input.length) - 1;
@@ -351,13 +351,13 @@ public class QuantileSelectionDemo {
         int lowValue = selectKth(input, lo);
         int highValue = selectKth(input, hi);
 
-        // Hiệu tính ở double để tránh tràn int.
+        // Compute difference in double to prevent int overflow.
         return lowValue
                 + fractional * ((double) highValue - lowValue);
     }
 
-    // Trả khoảng [L,U) hạng có cùng value.
-    // Nếu value không tồn tại, L=U là vị trí chèn theo giá trị.
+    // Returns rank interval [L,U) having the same value.
+    // If value is absent, L=U is the value-based insertion index.
     static int[] rankRange(int[] input, int value) {
         Objects.requireNonNull(input, "input");
         int less = 0;
@@ -472,14 +472,14 @@ public class QuantileSelectionDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac -encoding UTF-8 QuantileSelectionDemo.java
 java QuantileSelectionDemo
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 Sorted: [1, 2, 2, 2, 5, 9]
@@ -502,87 +502,87 @@ Input unchanged: true
 Small exhaustive check: OK (3905 arrays)
 ```
 
-### Giải thích kiểm thử và giới hạn
+### Explaining Tests and Limitations
 
-- Các hạng `k=1,2,3` đều trả `2` vì ba bản sao của `2` chiếm ba vị trí liên tiếp trong thứ tự đã sắp, không phải vì thuật toán nhầm.
-- Với cùng `p=0.75`, nearest-rank trả `5`, nội suy type 7 trả `4.25`: **phải xác định quy ước trước khi so sánh các kết quả**.
-- Khi hai số nguyên cực trị tạo cặp giữa của mảng chẵn, phép cộng qua `long` trả median `−0.5` đúng, không overflow.
-- `rankRange(sample,2)=[1,4)`: nếu hỏi một “hạng của giá trị 2”, câu trả lời chính xác là **cả ba hạng zero-based `1,2,3`**, trừ khi đề quy định cách phá hòa.
-- Hàm kiểm thử sinh `5+25+125+625+3125=3905` mảng có độ dài từ 1 đến 5, với các giá trị `−2,−1,0,1,2`; đối chiếu mọi `k`, trung vị và năm phân vị mẫu với bản đã sort. Các ca lặp nhiều giá trị được đưa vào có chủ đích.
-- Trong `selectKth`, seed `2026L` giúp lần chạy có thể tái lập; các phần tử **không** được cam kết giữ đúng thứ tự sau phân hoạch trên bản sao. Tính kỳ vọng thời gian được phân tích theo mô hình pivot ngẫu nhiên, không phải bảo đảm với một seed cố định.
-- Hàm `checkSmallCases` chủ yếu xác minh các **giá trị trả về**, không chứng minh các thuộc tính tổng quát của mọi mảng lớn. Chứng minh phân hoạch và đường chọn miền ở mục 6 mới là lý do thuật toán đúng.
+- Ranks `k=1,2,3` all return `2` because three copies of `2` occupy three consecutive positions in sorted order, not because the algorithm made a mistake.
+- For the same `p=0.75`, nearest-rank returns `5` while type-7 interpolation returns `4.25`: **specify the convention before comparing results**.
+- When two extreme integers form the middle pair of an even-length array, adding via `long` returns the exact median `−0.5` without overflow.
+- `rankRange(sample,2)=[1,4)`: if asked for "the rank of value 2," the exact answer is **all three zero-based ranks `1,2,3`**, unless the problem specifies a tie-breaker.
+- The verification function generates `5+25+125+625+3125=3905` arrays of lengths 1 through 5 over `−2,−1,0,1,2`, checking every `k`, the median, and five sample quantiles against the sorted copy. Heavy-duplicate cases are included intentionally.
+- In `selectKth`, seed `2026L` makes runs reproducible; elements are **not** guaranteed to retain exact order after partitioning on the clone. Expected time is analyzed under random pivots, not as a guarantee for one fixed seed.
+- `checkSmallCases` mainly verifies **return values**, not general properties on all large arrays. The partitioning and region-selection proof in Section 6 is why the algorithm is correct.
 
-### Lưu ý khi tối ưu lại code
+### Notes on Optimizing the Code
 
-Ví dụ ưu tiên hợp đồng **không sửa input** và sự rõ nghĩa của từng hàm. Vì vậy `median` của mảng chẵn và `linearQuantile` có thể tạo **hai bản sao** và chạy selection hai lần để lấy hai hạng kề. Nếu cần phục vụ rất nhiều truy vấn, nên cân nhắc sort một bản sao rồi tra trực tiếp, hoặc một phương án **multi-select** thay vì lặp lại selection độc lập.
+The example prioritizes the **non-mutating input** contract and clarity of each function. Thus `median` for even arrays and `linearQuantile` may create **two copies** and run selection twice to fetch two adjacent ranks. If many queries must be served, consider sorting a single copy and indexing directly, or a **multi-select** approach instead of repeating independent selections.
 
-Nếu input là các bản ghi có khóa bằng nhau, việc đưa chúng vào `int[]` làm mất các trường phụ; muốn trả đúng bản ghi gốc phải thiết kế kiểu dữ liệu và chính sách tie-break trước khi partition.
+If inputs are records with equal keys, putting them into `int[]` drops auxiliary fields; to return the exact original record, design the data type and tie-breaking policy before partitioning.
 
-## 9. Trường hợp biên và các lựa chọn thiết kế
+## 9. Edge Cases and Design Choices
 
-**Mảng rỗng:** Không có hạng `k`, trung vị hay phân vị; ném `IllegalArgumentException` là lựa chọn của API ví dụ. Có thể thiết kế API trả `OptionalDouble`, nhưng không tự gán một con số làm đáp án.
+**Empty array:** no rank `k`, median, or quantile exists; throwing `IllegalArgumentException` is the example API's choice. You may design an API returning `OptionalDouble`, but never invent a number as the answer.
 
-**Một phần tử:** Mọi `p∈[0,1]` đều cho cùng giá trị; trung vị bằng phần tử đó.
+**Single element:** every `p∈[0,1]` gives the same value; the median equals that element.
 
-**Tất cả giá trị bằng nhau:** Mọi hạng đều cho cùng một giá trị; phân hoạch ba miền nhanh chóng nhận diện toàn bộ đoạn bằng pivot. Nearest-rank và nội suy đều trả cùng con số.
+**All values equal:** every rank gives the same value; three-way partitioning quickly identifies the whole segment as equal to the pivot. Both nearest-rank and interpolation return the same number.
 
-**Nhiều ties ở vị trí ranh giới:** Nearest-rank có thể giữ nguyên một giá trị trong cả khoảng `p`; nội suy chỉ thay đổi giữa các giá trị khác nhau khi `h` nằm qua ranh giới đó. Không được coi các kết quả trùng giá trị là lỗi của thuật toán.
+**Many ties at boundary positions:** nearest-rank can hold one value steady across an interval of `p`; interpolation only shifts between distinct values as `h` crosses that boundary. Do not treat repeated values as an algorithm bug.
 
-**Số âm, cực trị `int`:** Selection chỉ so sánh `<` và `>`, không cần đổi dấu hay tính hiệu khóa. Median chẵn và nội suy phải tránh overflow trước khi đổi sang kiểu đủ rộng.
+**Negative numbers, `int` extrema:** selection only compares `<` and `>`, requiring no sign flips or key differences. Even-length medians and interpolation must avoid overflow before widening to a sufficient type.
 
-**Giá trị `p` không hợp lệ:** `p<0`, `p>1`, NaN, hoặc vô cực không có nghĩa trong hai API này; cần từ chối. Khi chuyển từ percentile `q` theo thang 0..100 sang `p=q/100`, ghi rõ đơn vị của tham số.
+**Invalid `p` values:** `p<0`, `p>1`, NaN, or infinity make no sense in these two APIs and must be rejected. When converting from percentile `q` on a 0..100 scale to `p=q/100`, document the parameter's unit clearly.
 
-**Dữ liệu có trọng số:** Một quan sát xuất hiện nhiều lần tương đương trọng số nguyên tương ứng trong một số phân tích, nhưng **weighted quantile** tổng quát có định nghĩa riêng; không thể lấy công thức `ceil(p*n)` khi `n` không còn là tổng trọng số thích hợp.
+**Weighted data:** an observation appearing multiple times corresponds to an integer weight in some analyses, yet general **weighted quantiles** have their own definition; you cannot apply `ceil(p*n)` when `n` is no longer the appropriate total weight.
 
-**Dữ liệu luồng (streaming):** Khi không thể lưu toàn bộ input, quickselect trên mảng không áp dụng trực tiếp. Median có thể được duy trì bằng **hai heap** khi cho phép bộ nhớ theo số phần tử; phân vị xấp xỉ trên stream lớn dùng các cấu trúc tóm tắt chuyên biệt với sai số đã định nghĩa. Không nên gọi một kết quả **xấp xỉ** là percentile chính xác nếu hợp đồng cần kết quả exact.
+**Streaming data:** when the full input cannot be stored, array-based quickselect does not apply directly. A median can be maintained with **two heaps** when memory proportional to element count is allowed; approximate quantiles over large streams use specialized summary structures with defined error bounds. Never call an **approximate** result an exact percentile if the contract requires exactness.
 
-**Có cần thứ tự ổn định không?** Đối với **giá trị selection**, chỉ cần quan hệ thứ tự của khóa. Nếu chọn bản ghi, cặp `(key,originalIndex)` tạo thứ tự toàn phần để phá hòa nhưng **thay đổi định nghĩa hạng** so với chỉ dùng khóa. Đây là yêu cầu đặc tả, không phải chi tiết implementation.
+**Is stable ordering needed?** For **value selection**, only key ordering is needed. When selecting records, `(key,originalIndex)` creates a total order to break ties, yet **changes the rank definition** compared to keys alone. That is a specification requirement, not an implementation detail.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-1. **Nhầm zero-based và one-based.** Hạng nhỏ thứ `r` thông thường tương ứng `k=r−1` trong Java. Sai một đơn vị có thể không lộ khi nhiều phần tử trùng.
-2. **Nhầm trung vị với nearest-rank 50%.** Với `n` chẵn, nearest-rank thường trả trung vị dưới, còn median số học là trung bình hai vị trí giữa.
-3. **Không nêu quy ước phân vị.** Các công thức khác nhau cho kết quả khác nhau; test đúng phải dựa vào đúng chuẩn API/đề bài.
-4. **Bỏ trùng trước khi xếp hạng.** Nếu đề tính theo **quan sát**, tần suất của giá trị phải được giữ. Bỏ trùng làm thay đổi phân phối và phân vị.
-5. **Tưởng có một chỉ số gốc duy nhất khi giá trị trùng.** Nếu chỉ so sánh khóa, rank k xác định giá trị nhưng không chỉ ra bản ghi gốc nào.
-6. **Chỉ dùng phân hoạch hai miền rồi tiếp tục xử lý toàn bộ nhóm bằng pivot.** Có thể làm thừa công việc; ba miền `<,=,>` cho phép kết thúc ngay khi `k` nằm trong miền bằng.
-7. **Tăng `i` sau khi swap với `gt`.** Phần tử vừa chuyển từ phía phải vào vị trí `i` chưa được phân loại; bỏ qua nó làm sai phân hoạch.
-8. **Cộng hai `int` trước khi chia trung vị.** Có thể overflow; chuyển sang `long` trước khi cộng.
-9. **Nội suy bằng phép hiệu `int`.** `high−low` có thể tràn; đổi một toán hạng sang `double` trước khi trừ.
-10. **Tuyên bố quickselect luôn `O(n)`.** Pivot tệ liên tục có thể cho `Θ(n²)`; trung bình/kỳ vọng khác với bảo đảm xấu nhất.
-11. **Sửa input mà không được phép.** Partition hoán đổi thứ tự; nếu hợp đồng cần dữ liệu gốc, tạo working copy hoặc thiết kế API nhận quyền sửa rõ ràng.
-12. **Tin rằng một phép kiểm thử đã chứng minh đúng.** Test exhaustive trên miền nhỏ tìm phản ví dụ tốt nhưng không thay thế chứng minh bất biến, tiến triển và tính đúng với mọi input.
+1. **Confusing zero-based and one-based.** Standard `r`-th smallest rank corresponds to `k=r−1` in Java. An off-by-one bug can hide when many elements are duplicates.
+2. **Confusing median with 50% nearest-rank.** For even `n`, nearest-rank usually returns the lower median, whereas arithmetic median averages the two middle positions.
+3. **Omitting the quantile convention.** Different formulas give different results; valid tests must match the API/problem specification.
+4. **Deduplicating before ranking.** If the problem counts **observations**, value frequencies must be kept. Deduplication alters the distribution and quantiles.
+5. **Assuming a unique original index when values tie.** Comparing only keys determines the rank-k value, not which original record.
+6. **Using only two-way partitioning and reprocessing the equal-to-pivot group.** Does extra work; three regions `<,=,>` allow returning immediately when `k` lies in the equal region.
+7. **Incrementing `i` after swapping with `gt`.** The element moved from the right into `i` is unclassified; skipping it breaks partitioning.
+8. **Adding two `int`s before dividing for median.** Can overflow; cast to `long` before adding.
+9. **Interpolating with `int` subtraction.** `high−low` can overflow; cast one operand to `double` before subtracting.
+10. **Claiming quickselect is always `O(n)`.** Repeatedly bad pivots can produce `Θ(n²)`; expected/average time differs from worst-case guarantees.
+11. **Mutating input without permission.** Partitioning swaps positions; if the contract requires original data, make a working copy or expose mutation explicitly in the API.
+12. **Believing tests prove general correctness.** Exhaustive testing on small domains finds counterexamples well, but does not replace proving invariants, progress, and correctness for all inputs.
 
-## 11. Bài tự luyện
+## 11. Practice Exercises
 
-**Bài 1 — Hạng và bản sao.** Với `[4,1,4,2,4,3]`, viết dãy đã sắp, liệt kê giá trị tại từng hạng `k=0..5` và xác định khoảng hạng của giá trị `4`. Nếu đề hỏi “giá trị phân biệt thứ ba”, đáp án có giống chọn hạng `k=2` không?
+**Exercise 1 — Ranks and duplicates.** Given `[4,1,4,2,4,3]`, write the sorted sequence, list the value at each rank `k=0..5`, and find the rank interval of value `4`. If asked for the "third distinct value," is the answer the same as selecting rank `k=2`?
 
-*Gợi ý:* Dãy `[1,2,3,4,4,4]`; khoảng hạng của `4` là `[3,6)`.
+*Hint:* sorted `[1,2,3,4,4,4]`; rank interval of `4` is `[3,6)`.
 
-**Bài 2 — Trung vị chẵn.** Với `[1,2,9,10]`, tính lower median, upper median, trung vị số học, nearest-rank tại `p=0.5` và phân vị nội suy tại `p=0.5`. Giải thích lý do ít nhất hai kết quả khác nhau là hợp lệ theo những hợp đồng khác nhau.
+**Exercise 2 — Even-length median.** Given `[1,2,9,10]`, compute lower median, upper median, arithmetic median, nearest-rank at `p=0.5`, and interpolated quantile at `p=0.5`. Explain why at least two different answers are valid under different contracts.
 
-**Bài 3 — So sánh phân vị.** Dùng `[1,2,2,2,5,9]` để tính `Q(0.75)` và `Q(0.9)` theo cả nearest-rank và nội suy `(n−1)p`. Vì sao kết quả nội suy không nhất thiết xuất hiện trong dữ liệu?
+**Exercise 3 — Comparing quantiles.** Use `[1,2,2,2,5,9]` to compute `Q(0.75)` and `Q(0.9)` under both nearest-rank and `(n−1)p` interpolation. Why doesn't an interpolated result necessarily appear in the data?
 
-**Bài 4 — Phân hoạch ba miền.** Với `[7,2,7,1,7,9]` và pivot `7`, vẽ trạng thái các vùng `<7`, `=7`, `>7` sau mỗi bước của thuật toán Dutch national flag. Chứng minh bất biến `[lo,lt)<p`, `[lt,i)=p`, `(gt,hi]>p`.
+**Exercise 4 — Three-way partitioning.** With `[7,2,7,1,7,9]` and pivot `7`, trace the `<7`, `=7`, `>7` regions after each step of the Dutch national flag algorithm. Prove the invariants `[lo,lt)<p`, `[lt,i)=p`, `(gt,hi]>p`.
 
-**Bài 5 — Tất cả bằng nhau.** Với mảng `n` phần tử đều bằng `5`, lý giải vì sao quickselect ba miền trả đúng bất kỳ hạng `k` chỉ sau một lần phân hoạch và không cần đệ quy sâu.
+**Exercise 5 — All equal.** For an array of `n` elements all equal to `5`, explain why three-way quickselect returns any rank `k` accurately after just one partition pass without deep recursion.
 
-**Bài 6 — Input biên.** Tính trung vị của `[Integer.MIN_VALUE,Integer.MAX_VALUE]` và tìm cách cài Java không overflow. Kiểm tra cùng input với phân vị nội suy `p=0.5`.
+**Exercise 6 — Boundary inputs.** Compute the median of `[Integer.MIN_VALUE,Integer.MAX_VALUE]` and show how to implement it in Java without overflow. Check the same input with interpolated quantile `p=0.5`.
 
-**Bài 7 — Chọn phương án phù hợp.** Có `n=100000` giá trị và cần trả **1000 phân vị**. So sánh gọi quickselect mỗi lần, sort một bản sao một lần, hoặc xây cấu trúc hỗ trợ nhiều truy vấn. Nhớ tính chi phí copy input và tính chính xác của định nghĩa phân vị.
+**Exercise 7 — Choosing a fitting strategy.** Given `n=100000` values and needing **1000 quantiles**. Compare running quickselect each time, sorting a copy once, or building a multi-query structure. Remember to account for input copy cost and exact quantile definitions.
 
-**Bài 8 — Tie-break đối tượng.** Có các bản ghi `(score=80,id=A)`, `(score=80,id=B)`, `(score=80,id=C)`. Nếu đề muốn “bản ghi đứng thứ hai” trong ba bản ghi, cần bổ sung điều kiện nào? So sánh hai định nghĩa thứ tự: chỉ theo score và theo cặp `(score,id)`.
+**Exercise 8 — Object tie-breaking.** Given records `(score=80,id=A)`, `(score=80,id=B)`, `(score=80,id=C)`. If asked for the "second record" among the three, what condition must be added? Compare two ordering definitions: by score alone vs. by `(score,id)`.
 
-## 12. Checklist áp dụng
+## 12. Application Checklist
 
-1. **Thứ hạng:** Đề dùng `k` zero-based hay `r` one-based? Giá trị trùng được tính thành nhiều quan sát hay bị gộp?
-2. **Median:** Với `n` chẵn, đề cần trung bình hai giá trị giữa, lower median hay upper median?
-3. **Quantile:** Đã chốt nearest-rank, nội suy type 7 hay một quy ước khác? `p=0` và `p=1` được định nghĩa thế nào?
-4. **Ties:** Muốn trả **giá trị**, **khoảng hạng** hay **bản ghi gốc**? Có cần tiêu chí phụ để phá hòa?
-5. **Thuật toán:** Một vài hạng hay nhiều truy vấn? Chọn sort, quickselect ba miền, đếm tần suất hoặc cấu trúc khác theo chi phí thực tế.
-6. **Đúng đắn:** Bất biến phân hoạch `<,=,>` có giữ được không? Mỗi vòng có giảm vùng chưa xử lý, và nhánh nào chắc chắn chứa hạng `k`?
-7. **Bộ nhớ và mutation:** Có được hoán đổi input không? Nếu không, tính thêm chi phí `clone()` hoặc bản sao.
-8. **Trường hợp biên:** Mảng rỗng/một phần tử, toàn khóa bằng nhau, số âm, cực trị `int`, `p` không hợp lệ, nhiều giá trị trùng tại ranh giới.
-9. **Kiểm chứng:** Đối chiếu một thuật toán selection với kết quả sort trên input nhỏ; dùng **đúng quy ước phân vị** cho expected result và không nhầm test với chứng minh tổng quát.
+1. **Rank:** Does the problem use zero-based `k` or one-based `r`? Are duplicates counted as separate observations or collapsed?
+2. **Median:** For even `n`, does the problem want the average of the two middle values, lower median, or upper median?
+3. **Quantile:** Are nearest-rank, type-7 interpolation, or another convention fixed? How are `p=0` and `p=1` defined?
+4. **Ties:** Return **value**, **rank interval**, or **original record**? Is a secondary tie-breaker required?
+5. **Algorithm:** One/few ranks or many queries? Pick sort, three-way quickselect, frequency counting, or another structure by practical cost.
+6. **Correctness:** Are the `<,=,>` partition invariants preserved? Does every pass shrink the unexamined region, and which branch definitely contains rank `k`?
+7. **Space and mutation:** Is mutating the input allowed? If not, include `clone()` or copy cost.
+8. **Edge cases:** Empty/single-element array, all keys equal, negative numbers, `int` extrema, invalid `p`, heavy ties at boundaries.
+9. **Verification:** Cross-check a selection algorithm against sorting on small inputs; use the **exact quantile convention** for expected results and do not mistake tests for a general proof.
 
-**Tiêu chí hoàn thành:** Bạn xác định đúng giá trị tại hạng `k` khi có ties, tính được trung vị và ít nhất hai loại phân vị, chứng minh phân hoạch ba miền và lựa chọn miền chứa hạng `k`, viết Java 17+ bảo toàn input theo hợp đồng, và phân tích đúng thời gian, bộ nhớ cũng như những tình huống các quy ước quantile trả kết quả khác nhau.
+**Completion criteria:** You accurately determine the value at rank `k` with ties, compute medians and at least two quantile types, prove three-way partitioning and region selection for rank `k`, write Java 17+ preserving inputs per contract, and properly analyze time, space, and situations where quantile conventions give different answers.

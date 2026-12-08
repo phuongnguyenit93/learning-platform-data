@@ -1,130 +1,130 @@
-# Khởi động lại, tắt máy có trật tự và bảo toàn dữ liệu
+# Restarts, Graceful Shutdown, and Data Preservation
 
-Khởi động lại hoặc tắt máy là một quy trình phối hợp giữa ứng dụng, dịch vụ hệ thống, kernel, hệ thống tệp, thiết bị lưu trữ và firmware. Một thao tác shutdown đúng cách cho các thành phần thời gian hoàn tất công việc đang dở, ghi dữ liệu cần thiết xuống thiết bị, đóng tài nguyên và đưa hệ thống về trạng thái có thể khởi động lại an toàn. Nếu nguồn điện bị ngắt đột ngột hoặc máy bị reset cưỡng bức, dữ liệu còn trong bộ nhớ đệm có thể mất và cấu trúc đang cập nhật có thể cần phục hồi.
+Restarting or shutting down is a coordinated workflow across applications, system services, the kernel, filesystems, storage devices, and firmware. A proper shutdown gives components time to finish in-progress work, write required data to devices, close resources, and bring the system to a state from which it can safely start again. If power is cut abruptly or the machine undergoes a forced reset, data still held in caches may be lost and structures mid-update may require recovery.
 
-Bài học thuộc chương **Khởi động hệ thống** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Chủ đề kết nối quản lý tiến trình, tín hiệu, system call, bộ nhớ đệm, hệ thống tệp, cơ sở dữ liệu và thiết bị lưu trữ để giải thích vì sao “đóng ứng dụng”, “ghi file”, “tắt máy” và “dữ liệu đã bền vững” là những trạng thái khác nhau. Hiểu quy trình này giúp vận hành máy chủ, máy trạm và dịch vụ container an toàn hơn.
+This lesson belongs to the **System Boot** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. The topic connects process management, signals, system calls, caches, filesystems, databases, and storage devices to explain why "closing an application," "writing a file," "powering off," and "durable data" are distinct states. Understanding this workflow helps operate servers, workstations, and containerized services more safely.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt restart, shutdown, poweroff, halt và reset cưỡng bức.
-- Mô tả các giai đoạn tắt máy có trật tự từ ứng dụng tới firmware.
-- Giải thích cách service manager yêu cầu dịch vụ dừng và xử lý timeout.
-- Phân biệt dữ liệu trong page cache với dữ liệu đã được lưu bền vững.
-- Giải thích vai trò của fsync, writeback, journal, flush và FUA.
-- Mô tả WAL, checkpoint và recovery của cơ sở dữ liệu.
-- Phân biệt filesystem consistency với application-level transaction durability.
-- Thiết kế quy trình graceful shutdown cho ứng dụng và container.
-- Chọn cách restart/tắt máy phù hợp và kiểm tra trạng thái sau khi máy lên lại.
+- Distinguish restart, shutdown, poweroff, halt, and forced reset.
+- Describe the stages of a graceful shutdown from applications to firmware.
+- Explain how a service manager asks services to stop and handles timeouts.
+- Distinguish data in the page cache from data persisted durably.
+- Explain the roles of fsync, writeback, journals, flush, and FUA.
+- Describe database WAL, checkpoints, and recovery.
+- Distinguish filesystem consistency from application-level transaction durability.
+- Design a graceful shutdown workflow for applications and containers.
+- Choose an appropriate restart/shutdown method and verify state after the machine comes back up.
 
-## 1. Restart và shutdown có nghĩa gì?
+## 1. What do restart and shutdown mean?
 
-**Shutdown có trật tự** (*graceful shutdown*) là quá trình hệ điều hành chủ động yêu cầu các thành phần dừng hoạt động, hoàn tất hoặc hủy có kiểm soát công việc đang dở, đồng bộ dữ liệu và đóng tài nguyên trước khi chuyển sang trạng thái cuối. **Restart/reboot** thực hiện quy trình dừng hệ điều hành tương tự, sau đó khởi động lại máy. **Poweroff** yêu cầu nền tảng đưa máy về trạng thái tắt nguồn phù hợp.
+**Graceful shutdown** is the process where the operating system actively asks components to stop operating, finish or cleanly abort in-progress work, sync data, and close resources before transitioning to a final state. **Restart/reboot** performs a similar OS shutdown sequence and then starts the machine again. **Poweroff** requests the platform to place the machine into an appropriate powered-off state.
 
-Các thuật ngữ gần nhau nhưng không hoàn toàn đồng nghĩa:
+These terms are closely related, yet not completely synonymous:
 
-| Thuật ngữ | Ý nghĩa khái quát | Kết quả |
+| Term | General Meaning | Outcome |
 | --- | --- | --- |
-| Shutdown | Kết thúc phiên hoạt động của hệ điều hành theo quy trình dừng | Máy đi tới trạng thái tắt hoặc trạng thái được nền tảng chọn |
-| Reboot / Restart | Dừng hệ điều hành có trật tự rồi khởi động lại | Máy bắt đầu chu trình boot mới |
-| Poweroff | Dừng hệ điều hành và yêu cầu tắt nguồn | Máy chuyển sang trạng thái nguồn tắt |
-| Halt | Dừng thực thi hệ thống | Tùy hệ điều hành/nền tảng, máy có thể vẫn còn cấp nguồn |
-| Reset cưỡng bức | Khởi động lại phần cứng mà không hoàn tất quy trình shutdown thông thường | Công việc và dữ liệu đang đệm có thể mất |
-| Power loss | Mất nguồn điện ngoài ý muốn | Không có cơ hội chạy quy trình shutdown |
+| Shutdown | Terminates an operating system session following a stop sequence | Machine moves to a powered-off or platform-selected state |
+| Reboot / Restart | Stops the operating system cleanly and starts it again | Machine begins a new boot cycle |
+| Poweroff | Stops the operating system and requests power off | Machine transitions to the powered-off state |
+| Halt | Stops system execution | Depending on OS/platform, power may still remain supplied |
+| Forced reset | Restarts hardware without completing the normal shutdown sequence | In-flight work and buffered data may be lost |
+| Power loss | Unexpected loss of electrical power | No opportunity to run the shutdown sequence |
 
-Tên gọi và hành vi cụ thể phụ thuộc hệ điều hành, firmware, thiết bị và cấu hình. Trên máy chủ, reboot và poweroff thường là các yêu cầu quản trị riêng; nút nguồn vật lý cũng có thể được cấu hình để yêu cầu shutdown mềm thay vì cắt điện ngay.
+Exact names and behaviors depend on the operating system, firmware, device, and configuration. On servers, reboot and poweroff are usually distinct administrative actions; physical power buttons can also be configured to request a soft shutdown rather than immediately cutting power.
 
-### 1.1. Graceful shutdown và forced shutdown
+### 1.1. Graceful shutdown and forced shutdown
 
-Trong graceful shutdown, hệ thống có cơ hội:
+In a graceful shutdown, the system gets the chance to:
 
-- Ngừng nhận công việc mới.
-- Hoàn tất hoặc từ chối request đang xử lý.
-- Lưu trạng thái và checkpoint.
-- Ghi các buffer cần thiết.
-- Đóng socket, file descriptor và thiết bị.
-- Unmount filesystem theo thứ tự phù hợp.
+- Stop accepting new work.
+- Complete or reject in-flight requests.
+- Save state and checkpoints.
+- Flush required buffers.
+- Close sockets, file descriptors, and devices.
+- Unmount filesystems in the proper order.
 
-Trong forced shutdown, một hoặc nhiều bước này bị bỏ qua hoặc bị cắt ngắn. Ví dụ giữ nút nguồn cho tới khi máy tắt có thể cắt nguồn phần cứng mà không cho ứng dụng hay kernel hoàn tất việc ghi dữ liệu.
+In a forced shutdown, one or more of these steps are skipped or cut short. For example, holding the power button until the machine turns off can cut hardware power without letting applications or the kernel finish writing data.
 
-### 1.2. Tắt ứng dụng khác với tắt máy
+### 1.2. Closing an application differs from shutting down the machine
 
-Đóng một cửa sổ ứng dụng không nhất thiết dừng toàn bộ tiến trình nền; dừng một dịch vụ không nhất thiết dừng các dịch vụ phụ thuộc; và kết thúc một tiến trình không tự bảo đảm dữ liệu của nó đã bền vững trên thiết bị. Shutdown là quy trình ở cấp toàn hệ thống, điều phối nhiều thành phần theo thứ tự.
+Closing an application window does not necessarily stop all background processes; stopping one service does not necessarily stop dependent services; and terminating a process does not by itself guarantee its data is durable on the device. Shutdown is a system-wide workflow coordinating many components in order.
 
-## 2. Vì sao cần tắt máy có trật tự?
+## 2. Why is a graceful shutdown needed?
 
-Máy tính sử dụng nhiều tầng đệm để tăng hiệu năng. Dữ liệu có thể đang nằm trong:
+Computers use multiple caching layers to improve performance. Data may currently reside in:
 
-- Buffer của ứng dụng.
-- Bộ đệm thư viện runtime.
-- Page cache của kernel.
-- Hàng đợi ghi của block layer.
-- Cache bên trong SSD, HDD hoặc bộ điều khiển lưu trữ.
+- Application buffers.
+- Runtime library buffers.
+- The kernel page cache.
+- Block-layer write queues.
+- Caches inside an SSD, HDD, or storage controller.
 
-Một lệnh ghi thành công có thể chỉ có nghĩa dữ liệu đã được sao chép vào một tầng đệm dễ mất khi mất điện. Shutdown có trật tự giúp các tầng đệm thực hiện writeback và yêu cầu thiết bị hoàn tất những thao tác cần thiết theo giao thức lưu trữ.
+A successful write call may only mean data was copied into a volatile buffer that is lost on power loss. Graceful shutdown lets these buffer layers perform writeback and asks devices to complete required operations under storage protocols.
 
-### 2.1. Điều gì có thể xảy ra nếu tắt đột ngột?
+### 2.1. What can happen on an abrupt power-off?
 
-Giả sử ứng dụng cập nhật một file:
+Suppose an application updates a file:
 
-1. Ứng dụng thay đổi dữ liệu trong buffer.
-2. Runtime chuyển dữ liệu sang kernel.
-3. Kernel đánh dấu page cache là dirty.
-4. Kernel lên lịch ghi xuống thiết bị sau đó.
-5. Thiết bị có thể tiếp tục giữ dữ liệu trong cache nội bộ trước khi ghi vào media.
+1. The application modifies data in its buffer.
+2. The runtime transfers data to the kernel.
+3. The kernel marks page cache pages as dirty.
+4. The kernel schedules writing to the device later.
+5. The device may continue holding data in its internal cache before writing to media.
 
-Nếu mất nguồn ở bước giữa, nội dung mới có thể chưa tới vùng lưu trữ bền vững. File có thể còn dữ liệu cũ, dữ liệu mới một phần hoặc trạng thái phụ thuộc filesystem và thiết bị. Nếu nhiều file hoặc metadata được cập nhật cùng lúc, ứng dụng có thể thấy một trạng thái không nhất quán về mặt nghiệp vụ.
+If power fails midway, new content may not have reached persistent storage. The file may contain old data, partial new data, or a state depending on the filesystem and device. If multiple files or metadata items were updated simultaneously, the application may observe an inconsistent business state.
 
-### 2.2. Consistency và durability là hai thuộc tính khác nhau
+### 2.2. Consistency and durability are two different properties
 
-- **Consistency của filesystem:** cấu trúc filesystem vẫn thỏa các bất biến nội bộ, ví dụ metadata và tham chiếu block không bị hỏng theo cách filesystem không thể phục hồi.
-- **Durability của ứng dụng:** dữ liệu mà ứng dụng đã xác nhận commit vẫn tồn tại sau sự cố theo mức bảo đảm mà ứng dụng cam kết.
+- **Filesystem consistency:** filesystem structures still satisfy internal invariants—for instance, metadata and block references are not corrupted in a way the filesystem cannot recover from.
+- **Application durability:** data that the application confirmed as committed still survives crashes according to the guarantees promised by the application.
 
-Filesystem journal có thể giúp khôi phục metadata sau crash nhưng không tự bảo đảm mọi giao dịch nghiệp vụ đã được ghi đầy đủ. Ngược lại, ứng dụng có WAL có thể phục hồi giao dịch đã commit ngay cả khi một số data page chưa được ghi về vị trí cuối cùng.
+A filesystem journal can help recover metadata after a crash, yet does not by itself guarantee every business transaction was fully written. Conversely, an application with a WAL can recover committed transactions even when some data pages had not yet been written to their final locations.
 
-## 3. Các giai đoạn của shutdown có trật tự
+## 3. Stages of a graceful shutdown
 
-Quy trình cụ thể khác nhau giữa Linux, Windows, macOS và hệ thống nhúng. Một mô hình khái quát:
+Exact procedures vary across Linux, Windows, macOS, and embedded systems. A general model:
 
 ```mermaid
 flowchart TD
-    A["Người dùng / quản trị yêu cầu shutdown hoặc reboot"] --> B["Service manager bắt đầu dừng hệ thống"]
-    B --> C["Ngừng nhận công việc mới"]
-    C --> D["Dừng ứng dụng và dịch vụ có thứ tự"]
-    D --> E["Hoàn tất giao dịch, flush buffer, đóng file/socket"]
-    E --> F["Unmount filesystem và kết thúc thiết bị"]
-    F --> G["Kernel thực hiện bước cuối"]
-    G --> H{"Chế độ yêu cầu"}
-    H -->|Reboot| I["Reset / khởi động lại nền tảng"]
-    H -->|Poweroff| J["Yêu cầu firmware / ACPI tắt nguồn"]
-    I --> K["Boot sequence mới"]
+    A["User / admin requests shutdown or reboot"] --> B["Service manager begins stopping the system"]
+    B --> C["Stop accepting new work"]
+    C --> D["Stop applications and services in order"]
+    D --> E["Finish transactions, flush buffers, close files/sockets"]
+    E --> F["Unmount filesystems and shut down devices"]
+    F --> G["Kernel executes final steps"]
+    G --> H{"Requested mode"}
+    H -->|Reboot| I["Reset / restart platform"]
+    H -->|Poweroff| J["Request firmware / ACPI power off"]
+    I --> K["New boot sequence"]
 ```
 
-Sơ đồ thể hiện luồng logic; hệ điều hành có thể thực hiện một số bước song song, lặp lại hoặc theo thứ tự riêng. Một số dịch vụ phải dừng trước dịch vụ khác, ví dụ ứng dụng cần database còn hoạt động để hoàn tất giao dịch.
+The diagram shows a logical flow; operating systems may run some steps in parallel, repeat steps, or use their own ordering. Some services must stop before others—for example, an application needs the database still running to finish transactions.
 
-### 3.1. Nhận yêu cầu shutdown
+### 3.1. Receiving the shutdown request
 
-Yêu cầu có thể đến từ giao diện người dùng, lệnh quản trị, service manager, lịch bảo trì, nút nguồn hoặc chính sách nguồn. Hệ điều hành xác định chế độ cần thực hiện: restart, poweroff, sleep hay hibernate.
+Requests can originate from a user interface, administrative command, service manager, maintenance schedule, power button, or power policy. The operating system determines which mode to execute: restart, poweroff, sleep, or hibernate.
 
-Một yêu cầu shutdown hợp lệ thường đi qua API hệ thống và bộ quản lý dịch vụ để thông báo cho các tiến trình. Reset phần cứng hoặc mất điện không đi qua toàn bộ con đường này.
+A legitimate shutdown request typically goes through system APIs and the service manager to notify processes. Hardware resets or power losses bypass most of this path.
 
-### 3.2. Dừng nhận công việc mới
+### 3.2. Stopping new work
 
-Dịch vụ nên chuyển sang trạng thái draining:
+Services should transition into a draining state:
 
-- Đánh dấu instance không còn sẵn sàng nhận request mới.
-- Ngừng nhận kết nối mới hoặc ngừng lấy message từ queue.
-- Giữ các kết nối đang hoạt động trong khoảng thời gian có giới hạn.
-- Hoàn tất request có thể hoàn tất an toàn; từ chối hoặc hủy request còn lại theo chính sách.
-- Ngừng tạo background job mới.
+- Mark the instance no longer ready to receive new requests.
+- Stop accepting new connections or stop pulling messages from queues.
+- Keep active connections alive for a bounded period.
+- Finish requests that can complete safely; reject or cancel remaining ones per policy.
+- Stop spawning new background jobs.
 
-Trong hệ thống nhiều instance, load balancer hoặc orchestrator cần loại instance khỏi luồng traffic trước khi tiến trình dừng hoàn toàn. Nếu chỉ gửi tín hiệu dừng mà vẫn nhận request mới, thời gian shutdown có thể kéo dài hoặc request bị lỗi giữa chừng.
+In multi-instance systems, load balancers or orchestrators must remove the instance from traffic rotation before the process stops completely. If a stop signal is sent while new requests still arrive, shutdown can drag on or in-flight requests can fail mid-processing.
 
-### 3.3. Dừng dịch vụ theo quan hệ phụ thuộc
+### 3.3. Stopping services according to dependencies
 
-Các dịch vụ có dependency cần được dừng theo thứ tự phù hợp. Ví dụ:
+Services with dependencies must be stopped in the proper order. Example:
 
 ```text
-Ứng dụng web
+Web application
     |
     v
 Message broker / cache
@@ -132,47 +132,47 @@ Message broker / cache
     v
 Database / storage service
 
-Khi dừng:
-  ứng dụng ngừng nhận request và flush công việc
-  -> worker ngừng lấy message
-  -> broker/database được dừng sau khi client hoàn tất
+When stopping:
+  application stops accepting requests and flushes work
+  -> worker stops fetching messages
+  -> broker/database is stopped after clients finish
 ```
 
-Đây chỉ là ví dụ phụ thuộc; thứ tự thực tế do cấu hình service manager và kiến trúc ứng dụng quyết định. Dừng database trước khi ứng dụng hoàn tất có thể làm các request đang xử lý thất bại.
+This is only a dependency example; actual ordering is determined by service manager configuration and application architecture. Stopping the database before the application finishes can cause in-flight requests to fail.
 
-### 3.4. Đồng bộ dữ liệu và tháo filesystem
+### 3.4. Syncing data and unmounting filesystems
 
-Sau khi tiến trình dừng, kernel và các dịch vụ hệ thống hoàn tất writeback cần thiết, đóng thiết bị và unmount filesystem. Filesystem có thể được chuyển về trạng thái chỉ đọc trước khi tháo, tùy hệ thống và quy trình.
+After processes stop, the kernel and system services finish necessary writeback, close devices, and unmount filesystems. Filesystems may be switched to read-only state before unmounting, depending on the system and workflow.
 
-### 3.5. Chuyển trạng thái nguồn
+### 3.5. Transitioning power state
 
-Sau bước cuối của kernel, hệ điều hành yêu cầu nền tảng reset hoặc chuyển sang trạng thái tắt nguồn. Trên PC hiện đại, ACPI và firmware tham gia điều khiển trạng thái nguồn. Chi tiết phụ thuộc bo mạch, firmware, driver và nền tảng; không phải mọi thiết bị đều có cùng trình tự phần cứng.
+After the kernel's final steps, the operating system requests the platform to reset or enter a powered-off state. On modern PCs, ACPI and firmware participate in controlling power states. Details depend on the motherboard, firmware, drivers, and platform; not every device follows the same hardware sequence.
 
-## 4. Tiến trình và tín hiệu khi dừng dịch vụ
+## 4. Processes and signals when stopping services
 
-Trên hệ Unix-like, service manager thường dùng signal để yêu cầu tiến trình kết thúc. Signal là cơ chế thông báo bất đồng bộ; ứng dụng có thể cài handler cho một số signal và thực hiện cleanup phù hợp.
+On Unix-like systems, the service manager typically uses signals to ask processes to terminate. Signals are an asynchronous notification mechanism; applications can install handlers for certain signals and perform appropriate cleanup.
 
-### 4.1. SIGTERM và SIGKILL
+### 4.1. SIGTERM and SIGKILL
 
-- **SIGTERM:** yêu cầu tiến trình kết thúc. Tiến trình có thể bắt signal, dừng nhận công việc, hoàn tất phần đang xử lý và giải phóng tài nguyên.
-- **SIGKILL:** buộc kernel kết thúc tiến trình. Tiến trình không thể bắt, chặn hoặc bỏ qua signal này nên không có cơ hội chạy cleanup handler.
+- **SIGTERM:** requests the process to terminate. The process can catch the signal, stop accepting work, finish in-progress work, and release resources.
+- **SIGKILL:** forces the kernel to terminate the process. The process cannot catch, block, or ignore this signal, so it has no opportunity to run cleanup handlers.
 
-Các signal khác có ý nghĩa riêng; ví dụ SIGINT thường gắn với ngắt từ terminal. Không nên coi mọi signal đều là yêu cầu shutdown mềm.
+Other signals have distinct meanings; for instance, SIGINT is typically tied to terminal interrupts. Do not treat every signal as a graceful shutdown request.
 
-### 4.2. Quy trình dừng dịch vụ mẫu
+### 4.2. Sample service shutdown workflow
 
-Một dịch vụ server có thể xử lý SIGTERM theo các bước:
+A server service may handle SIGTERM with these steps:
 
-1. Đặt cờ shutting_down để ngăn tạo công việc mới.
-2. Rút instance khỏi readiness/health check.
-3. Ngừng accept kết nối mới và ngừng lấy message mới.
-4. Chờ request đang chạy trong giới hạn thời gian.
-5. Commit hoặc rollback giao dịch đang mở.
-6. Flush log và trạng thái bền vững cần thiết.
-7. Đóng file, socket, thread và các tài nguyên.
-8. Thoát tiến trình với mã trạng thái phù hợp.
+1. Set a shutting_down flag to prevent creating new work.
+2. Remove the instance from readiness/health checks.
+3. Stop accepting new connections and stop pulling new messages.
+4. Wait for in-flight requests within a time limit.
+5. Commit or rollback open transactions.
+6. Flush logs and required persistent state.
+7. Close files, sockets, threads, and resources.
+8. Exit the process with an appropriate status code.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```python
 def graceful_shutdown_coordinator():
@@ -187,49 +187,49 @@ def graceful_shutdown_coordinator():
     exit_process()
 ```
 
-Đây là giả mã mô tả trình tự của bộ điều phối shutdown, không phải API có sẵn của một framework cụ thể. Signal handler thực tế cần tuân thủ quy tắc an toàn của runtime; nhiều ứng dụng chỉ đặt một cờ hoặc đánh thức event loop trong handler rồi để bộ điều phối thực hiện cleanup ở ngữ cảnh an toàn.
+This is pseudocode illustrating the coordinator's shutdown sequence, not a built-in API of any specific framework. Real signal handlers must follow runtime safety rules; many applications simply set a flag or wake an event loop in the handler and let a coordinator perform cleanup in a safe context.
 
-### 4.3. Timeout và kết thúc cưỡng bức
+### 4.3. Timeouts and forced termination
 
-Service manager không thể chờ vô hạn một dịch vụ bị treo. Nó thường cho tiến trình một khoảng grace period. Khi hết thời gian, hệ thống có thể gửi SIGKILL hoặc dùng cơ chế tương đương để kết thúc tiến trình.
+A service manager cannot wait indefinitely for a hung service. It usually grants the process a grace period. Once time expires, the system may send SIGKILL or use an equivalent mechanism to terminate the process.
 
-Timeout quá ngắn có thể giết dịch vụ trước khi hoàn tất giao dịch hoặc flush dữ liệu. Timeout quá dài có thể khiến cả máy chậm tắt, kéo dài thời gian bảo trì. Cần đặt timeout dựa trên thời gian xử lý thực tế và có metric để phát hiện shutdown chậm.
+Too short a timeout can kill a service before it finishes transactions or flushes data. Too long a timeout can delay the whole machine from shutting down, extending maintenance windows. Set timeouts based on real processing times and maintain metrics to detect slow shutdowns.
 
-### 4.4. Tiến trình con và tài nguyên còn sót
+### 4.4. Child processes and leftover resources
 
-Tiến trình cha cần quản lý worker và tiến trình con của mình. Nếu chỉ kết thúc tiến trình cha mà không phối hợp với worker, công việc nền có thể bị cắt giữa chừng hoặc để lại trạng thái chưa hoàn tất. Trên Unix, tiến trình init/service manager còn có vai trò nhận nuôi và thu hồi tiến trình mồ côi; tuy nhiên, việc reaping không thay thế cleanup nghiệp vụ của ứng dụng.
+Parent processes must manage their workers and child processes. Terminating only the parent without coordinating with workers can cut background work short or leave incomplete state. On Unix, init/the service manager also adopts and reaps orphaned processes; however, reaping does not replace application-level cleanup.
 
-## 5. Linux và systemd: một quy trình điển hình
+## 5. Linux and systemd: a typical workflow
 
-Trên nhiều bản phân phối Linux dùng systemd, systemctl gửi yêu cầu tới systemd PID 1 để chuyển hệ thống tới target shutdown tương ứng. systemd dừng unit theo quan hệ dependency và thứ tự được cấu hình, rồi thực hiện các bước cuối của shutdown.
+On many Linux distributions using systemd, systemctl sends requests to systemd PID 1 to transition the system to the corresponding shutdown target. systemd stops units according to configured dependencies and ordering, then performs the final shutdown steps.
 
-### 5.1. Các lệnh thường dùng
+### 5.1. Common commands
 
 ```bash
-# Khởi động lại máy
+# Restart the machine
 sudo systemctl reboot
 
-# Tắt nguồn máy
+# Power off the machine
 sudo systemctl poweroff
 
-# Lên lịch tắt sau một phút
+# Schedule shutdown in one minute
 sudo shutdown -h +1
 
-# Hủy một lịch shutdown còn chờ
+# Cancel a pending scheduled shutdown
 sudo shutdown -c
 ```
 
-Tên lệnh và quyền thực thi phụ thuộc hệ thống. Trước khi dùng trên máy từ xa, cần xác nhận đúng host, có quyền truy cập console hoặc phương án khôi phục và không có tác vụ quan trọng đang chạy. Các lệnh trên chỉ là ví dụ học tập; bài này không thực hiện lệnh trên máy.
+Command names and execution privileges depend on the system. Before running them on a remote machine, verify you are on the right host, have console access or a recovery plan, and have no critical tasks running. The commands above are educational examples only; this lesson does not execute commands on a machine.
 
-### 5.2. systemd dừng unit
+### 5.2. systemd stopping units
 
-systemd quản lý service, mount, swap, socket, timer và các unit khác. Khi shutdown, nó chuyển qua các target và dừng unit theo dependency/order. Với service, các thuộc tính như TimeoutStopSec, KillMode và SendSIGKILL ảnh hưởng cách tiến trình được yêu cầu dừng và xử lý khi quá hạn.
+systemd manages services, mounts, swap, sockets, timers, and other units. During shutdown, it transitions through targets and stops units by dependency/order. For services, properties such as TimeoutStopSec, KillMode, and SendSIGKILL affect how processes are asked to stop and handled on timeout.
 
-Không nên giả định mọi service nhận cùng một chuỗi signal hoặc cùng timeout. Hành vi phụ thuộc unit file, phiên bản systemd và cấu hình service.
+Do not assume every service receives the same signal sequence or the same timeout. Behavior depends on the unit file, systemd version, and service configuration.
 
-### 5.3. Kiểm tra dịch vụ trước khi bảo trì
+### 5.3. Checking services before maintenance
 
-Một số lệnh quan sát hữu ích:
+Useful observation commands:
 
 ```bash
 systemctl --failed
@@ -237,35 +237,35 @@ systemctl status my-service
 journalctl -u my-service --since "1 hour ago"
 ```
 
-Các lệnh này chỉ đọc trạng thái và log. Chúng giúp xác định dịch vụ lỗi hoặc đang có hoạt động bất thường trước khi shutdown. Trên máy production, nên kết hợp health check của ứng dụng, trạng thái replication, hàng đợi và cảnh báo vận hành.
+These commands only read status and logs. They help identify failed services or abnormal activity before shutting down. On production machines, combine these with application health checks, replication status, queues, and operational alerts.
 
-## 6. Windows và các hệ điều hành khác
+## 6. Windows and other operating systems
 
-Windows cũng thực hiện quy trình shutdown có trật tự: thông báo cho ứng dụng và dịch vụ, chờ chúng dừng, flush dữ liệu hệ thống cần thiết và chuyển nền tảng sang trạng thái nguồn tương ứng. Ứng dụng có thể nhận thông báo kết thúc phiên hoặc sự kiện dừng dịch vụ để cleanup.
+Windows also performs a graceful shutdown sequence: notifying applications and services, waiting for them to stop, flushing required system data, and transitioning the platform to the corresponding power state. Applications can receive session-ending notifications or service-stop events to clean up.
 
-Ví dụ lệnh quản trị Windows:
+Example Windows administrative commands:
 
 ```powershell
-# Tắt máy sau 60 giây
+# Shut down after 60 seconds
 shutdown.exe /s /t 60
 
-# Khởi động lại sau 60 giây
+# Restart after 60 seconds
 shutdown.exe /r /t 60
 
-# Hủy yêu cầu shutdown đã lên lịch
+# Abort a scheduled shutdown request
 shutdown.exe /a
 ```
 
-Các tùy chọn thực tế còn có thể gồm force, reason và comment. Tùy chọn ép đóng ứng dụng có thể làm mất dữ liệu chưa lưu; chỉ sử dụng khi hiểu tác động. Giao diện và chính sách của Windows có thể khác theo phiên bản, domain policy và quyền người dùng.
+Real options may also include force, reason, and comment flags. Options that force-close applications can cause loss of unsaved data; use them only when you understand the impact. Windows UI and policies may differ by version, domain policy, and user permissions.
 
-Trên macOS, Linux, hệ điều hành nhúng và hypervisor, tên lệnh và quy trình dịch vụ khác nhau, nhưng các nguyên tắc chung vẫn giống nhau: ngừng nhận công việc, dừng dịch vụ, đồng bộ dữ liệu, đóng thiết bị và chuyển trạng thái nguồn.
+Across macOS, Linux, embedded operating systems, and hypervisors, command names and service workflows differ, yet the general principles remain the same: stop accepting work, stop services, sync data, close devices, and transition power state.
 
-## 7. Buffer, writeback và độ bền dữ liệu
+## 7. Buffers, writeback, and data durability
 
-Để hiểu vì sao shutdown cần đồng bộ dữ liệu, hãy theo dõi đường đi của một lần ghi file.
+To understand why shutdown must sync data, trace the path of a file write.
 
 ```text
-Ứng dụng
+Application
   |
   | write()
   v
@@ -282,311 +282,311 @@ Controller / device cache
 Flash cells / magnetic media
 ```
 
-Một lần write() thành công thường không có nghĩa dữ liệu đã nằm trên media bền vững. Kernel có thể chỉ nhận dữ liệu vào page cache và ghi xuống thiết bị sau đó.
+A successful write() usually does not mean data has reached persistent media. The kernel may simply accept data into the page cache and write it to the device later.
 
-### 7.1. Dirty page và background writeback
+### 7.1. Dirty pages and background writeback
 
-Page cache giữ các trang dữ liệu file trong RAM. Khi ứng dụng ghi, kernel có thể đánh dấu trang là dirty và lên lịch writeback. Writeback chạy nền để giảm lượng dữ liệu chưa ghi và tránh phải chờ toàn bộ thời gian thiết bị trong mỗi lần ghi.
+The page cache holds file data pages in RAM. When an application writes, the kernel may mark pages dirty and schedule writeback. Writeback runs in the background to reduce unwritten data and avoid waiting for full device latency on every write.
 
-Nếu máy shutdown có trật tự, kernel có cơ hội hoàn tất các ghi cần thiết. Nếu mất điện đột ngột, dirty page chỉ có trong RAM sẽ mất. Cơ chế journaling hoặc copy-on-write có thể bảo vệ một số cấu trúc filesystem, nhưng không tự khôi phục dữ liệu ứng dụng chưa được ghi.
+If the machine shuts down gracefully, the kernel gets the opportunity to complete required writes. On sudden power loss, dirty pages existing only in RAM are lost. Journaling or copy-on-write mechanisms can protect certain filesystem structures, but do not automatically recover unwritten application data.
 
-### 7.2. close() không đồng nghĩa durable
+### 7.2. close() does not mean durable
 
-Đóng file descriptor giải phóng tài nguyên của tiến trình và có thể làm runtime/kernel xử lý một số trạng thái. Tuy nhiên, close() thông thường không phải cam kết dữ liệu đã được lưu bền vững trên thiết bị. Ứng dụng cần dùng API đồng bộ phù hợp nếu yêu cầu durability.
+Closing a file descriptor releases process resources and may cause the runtime/kernel to handle some state. However, ordinary close() is not a guarantee that data has been stored durably on the device. Applications must use appropriate synchronization APIs if durability is required.
 
-### 7.3. fsync() và fdatasync()
+### 7.3. fsync() and fdatasync()
 
-Trên Unix-like:
+On Unix-like systems:
 
-- fsync(fd) yêu cầu đồng bộ dữ liệu file và metadata cần thiết để truy xuất dữ liệu đó.
-- fdatasync(fd) tập trung vào dữ liệu và metadata cần thiết để đọc lại dữ liệu; metadata không ảnh hưởng khả năng truy xuất có thể không cần đồng bộ.
+- fsync(fd) requests synchronization of file data and the metadata required to retrieve that data.
+- fdatasync(fd) focuses on data and metadata required to read the data back; metadata not affecting retrieval may not need synchronization.
 
-Kết quả thành công là bảo đảm theo hợp đồng của hệ điều hành và stack lưu trữ. Nếu thiết bị hoặc firmware báo hoàn tất sai trong khi dữ liệu vẫn ở cache volatile, mức bảo vệ thực tế có thể thấp hơn mong đợi.
+A successful return is a guarantee under the operating system and storage stack's contract. If the device or firmware falsely reports completion while data remains in a volatile cache, actual protection may be lower than expected.
 
-Ví dụ C:
+C example:
 
 ```c
 int fd = open("state.bin", O_WRONLY | O_CREAT, 0600);
 if (fd < 0) {
-    /* xử lý lỗi */
+    /* handle error */
 }
 
 if (write(fd, buffer, length) != length) {
-    /* xử lý partial write và lỗi */
+    /* handle partial write and error */
 }
 
 if (fsync(fd) < 0) {
-    /* không được coi dữ liệu là durable */
+    /* do not treat data as durable */
 }
 
 if (close(fd) < 0) {
-    /* xử lý lỗi đóng file */
+    /* handle close error */
 }
 ```
 
-Đây là ví dụ rút gọn. Mã thực tế phải xử lý partial write, EINTR, lỗi ở từng lần gọi, quyền file và trường hợp file đã tồn tại. Với file lớn, cần lặp write cho tới khi đủ dữ liệu.
+This is a simplified example. Real code must handle partial writes, EINTR, errors on every call, file permissions, and existing files. For large files, loop write until all data is written.
 
-### 7.4. Atomic rename và đồng bộ thư mục
+### 7.4. Atomic rename and directory synchronization
 
-Một mẫu cập nhật file an toàn thường là:
+A common safe file-update pattern is:
 
-1. Ghi nội dung mới vào file tạm trong cùng filesystem.
-2. fsync() file tạm để yêu cầu dữ liệu file được lưu bền vững.
-3. Đổi tên file tạm sang tên chính bằng thao tác rename.
-4. fsync() thư mục cha để đồng bộ thay đổi directory entry nếu cần durability qua crash.
+1. Write new content to a temporary file on the same filesystem.
+2. fsync() the temporary file to request file data be persisted durably.
+3. Rename the temporary file to the target name via rename.
+4. fsync() the parent directory to synchronize directory entry changes if durability across crashes is required.
 
 ```text
-state.tmp --write + fsync--> file mới bền vững
+state.tmp --write + fsync--> new durable file
     |
-    | rename trong cùng filesystem
+    | rename within same filesystem
     v
-state.dat --fsync parent directory--> tên mới được đồng bộ
+state.dat --fsync parent directory--> new name synchronized
 ```
 
-Rename trong cùng filesystem thường có tính nguyên tử đối với quan sát namespace: người đọc thấy tên trỏ tới file cũ hoặc file mới, thay vì một tên ở trạng thái nửa cập nhật. Nhưng atomicity của rename không tự bảo đảm durability sau mất điện; cần đồng bộ file và thư mục theo hợp đồng hệ điều hành/filesystem.
+Rename within the same filesystem is typically atomic with respect to namespace observation: readers see the name pointing to either the old file or the new file, rather than a half-updated name. Yet rename atomicity does not by itself guarantee durability after power loss; file and directory synchronization are needed per the OS/filesystem contract.
 
-### 7.5. Thiết bị lưu trữ và cache volatile
+### 7.5. Storage devices and volatile caches
 
-SSD, HDD và controller có thể có cache ghi riêng. Giao thức lưu trữ cung cấp lệnh flush hoặc cơ chế Force Unit Access (FUA) để yêu cầu dữ liệu tới vùng lưu trữ không mất khi mất nguồn theo hợp đồng thiết bị. Nếu thiết bị không tuân thủ lệnh hoặc firmware có lỗi, phần mềm không thể tự tạo ra bảo đảm vật lý tuyệt đối.
+SSDs, HDDs, and controllers can have their own write caches. Storage protocols provide flush commands or the Force Unit Access (FUA) mechanism to request that data reach non-volatile storage according to the device contract. If a device disobeys commands or has buggy firmware, software alone cannot create absolute physical guarantees.
 
-Thiết bị có power-loss protection (PLP) có thể dùng tụ điện hoặc nguồn dự phòng để hoàn tất ghi đang đệm khi mất điện. Đây là tính năng phần cứng hữu ích cho hệ thống yêu cầu durability, nhưng vẫn cần cấu hình và kiểm tra thiết bị phù hợp.
+Devices with power-loss protection (PLP) can use capacitors or backup power to finish buffered writes when power fails. This is a useful hardware feature for systems requiring durability, though proper device configuration and testing are still necessary.
 
-## 8. Journaling, filesystem và crash consistency
+## 8. Journaling, filesystems, and crash consistency
 
-Filesystem phải cập nhật cả dữ liệu file lẫn metadata như inode, directory entry, allocation bitmap và extent. Nếu mất điện giữa các bước, cấu trúc có thể không nhất quán nếu không có cơ chế phục hồi.
+Filesystems must update both file data and metadata such as inodes, directory entries, allocation bitmaps, and extents. If power fails midway, structures can become inconsistent without a recovery mechanism.
 
 ### 8.1. Journaling
 
-Filesystem journaling ghi một số thay đổi vào journal trước hoặc cùng quá trình cập nhật metadata chính. Sau crash, filesystem có thể replay hoặc loại bỏ giao dịch journal chưa hoàn tất để khôi phục các bất biến cấu trúc.
+A journaling filesystem writes certain changes to a journal before or alongside updating primary metadata. After a crash, the filesystem can replay or discard incomplete journal transactions to restore structural invariants.
 
-Các chế độ journaling khác nhau bảo vệ phạm vi khác nhau. Một số filesystem journal metadata nhưng dữ liệu file vẫn có thể bị cũ hoặc ghi một phần sau crash. Vì vậy, “filesystem journaled” không có nghĩa mọi lần ghi file đều được commit bền vững.
+Different journaling modes protect different scopes. Some filesystems journal metadata while file data can still be stale or partially written after a crash. Thus, "journaled filesystem" does not mean every file write is durably committed.
 
-### 8.2. Metadata consistency và application consistency
+### 8.2. Metadata consistency and application consistency
 
-Ví dụ một ứng dụng lưu đơn hàng gồm:
+For example, an application saving an order updates:
 
-- File order.json.
-- File payment.log.
-- File index trỏ tới đơn hàng.
+- order.json.
+- payment.log.
+- an index file pointing to the order.
 
-Filesystem có thể phục hồi metadata của cả ba file để cấu trúc thư mục hợp lệ, nhưng không đảm bảo ba nội dung phản ánh cùng một giao dịch. Nếu chỉ hai file được cập nhật trước khi mất điện, ứng dụng có thể thấy dữ liệu nghiệp vụ không đồng nhất.
+The filesystem can recover metadata for all three files so the directory structure is valid, yet does not guarantee the three contents reflect the same transaction. If only two files were updated before power loss, the application may see inconsistent business data.
 
-Ứng dụng cần transaction, journal riêng, write protocol hoặc cơ chế atomic update để bảo toàn bất biến nghiệp vụ.
+Applications need their own transactions, logs, write protocols, or atomic update mechanisms to preserve business invariants.
 
-### 8.3. fsck và recovery
+### 8.3. fsck and recovery
 
-Sau shutdown không sạch, hệ thống có thể:
+After an unclean shutdown, the system may:
 
-- Replay filesystem journal tự động.
-- Chạy kiểm tra filesystem khi phát hiện cần thiết.
-- Đánh dấu filesystem cần kiểm tra.
-- Khởi động vào chế độ recovery nếu lỗi nghiêm trọng.
+- Automatically replay the filesystem journal.
+- Run filesystem checks when deemed necessary.
+- Mark filesystems as needing checking.
+- Boot into recovery mode on severe errors.
 
-Các công cụ như fsck có thể kiểm tra/sửa cấu trúc filesystem tùy loại filesystem và trạng thái mount. Không nên chạy lệnh sửa filesystem trên filesystem đang mount read-write trừ khi tài liệu công cụ cho phép rõ ràng.
+Tools like fsck can check/repair filesystem structures depending on filesystem type and mount state. Do not run filesystem repair commands on a filesystem mounted read-write unless tool documentation explicitly allows it.
 
-## 9. Cơ sở dữ liệu: WAL, commit và checkpoint
+## 9. Databases: WAL, commits, and checkpoints
 
-Cơ sở dữ liệu thường cần bảo đảm giao dịch đã xác nhận không bị mất sau crash. Một kỹ thuật phổ biến là **Write-Ahead Logging (WAL)**.
+Databases typically need to guarantee that acknowledged transactions are not lost after a crash. A common technique is **Write-Ahead Logging (WAL)**.
 
-### 9.1. Nguyên tắc write-ahead
+### 9.1. The write-ahead principle
 
-WAL yêu cầu thông tin log đủ để phục hồi thay đổi được ghi bền vững trước khi data page tương ứng được ghi về vị trí cuối cùng. Khi commit, database ghi record commit vào log và đồng bộ log theo cấu hình durability. Sau crash, database dùng log để redo hoặc undo thay đổi cần thiết.
+WAL requires log information sufficient to recover changes to be durably written before the corresponding data pages are written to their final locations. On commit, the database writes a commit record to the log and syncs the log according to durability configuration. After a crash, the database uses the log to redo or undo necessary changes.
 
 ```text
 Transaction
    |
    v
-Ghi WAL records
+Write WAL records
    |
    v
-Ghi commit record
+Write commit record
    |
    v
-Flush WAL theo durability policy
+Flush WAL per durability policy
    |
    v
-Trả xác nhận commit
+Return commit acknowledgment
 
-Data pages có thể được ghi xuống sau đó
+Data pages can be written later
 ```
 
-Đây là mô hình khái quát. Chi tiết khác nhau theo database, chế độ synchronous/asynchronous commit, group commit, replication và cấu hình lưu trữ.
+This is a general model. Details vary by database, synchronous/asynchronous commit modes, group commit, replication, and storage configuration.
 
-### 9.2. Checkpoint
+### 9.2. Checkpoints
 
-Checkpoint ghi nhận một điểm phục hồi và giúp giới hạn lượng WAL cần quét khi khởi động lại. Database có thể đẩy dirty data page xuống storage, ghi checkpoint record và cập nhật metadata liên quan.
+A checkpoint records a recovery point and helps bound the amount of WAL that must be scanned upon restart. The database can push dirty data pages to storage, write a checkpoint record, and update related metadata.
 
-Checkpoint không nhất thiết làm log cũ bị xóa ngay lập tức; database chỉ có thể tái sử dụng hoặc truncate log khi các điều kiện phục hồi, replication và backup cho phép.
+A checkpoint does not necessarily mean old logs are deleted immediately; the database can only reuse or truncate logs when recovery, replication, and backup conditions allow.
 
-### 9.3. Shutdown database
+### 9.3. Database shutdown
 
-Khi được dừng có trật tự, database thường:
+When stopped cleanly, a database typically:
 
-- Ngừng nhận kết nối hoặc transaction mới theo chính sách.
-- Chờ hoặc hủy các transaction đang hoạt động.
-- Ghi/flush WAL cần thiết.
-- Thực hiện checkpoint hoặc shutdown checkpoint tùy engine.
-- Đóng file và giải phóng lock.
+- Stops accepting new connections or transactions per policy.
+- Waits for or aborts active transactions.
+- Writes/flushes required WAL records.
+- Performs a checkpoint or shutdown checkpoint depending on the engine.
+- Closes files and releases locks.
 
-Nếu database bị kill cưỡng bức hoặc mất nguồn, lần khởi động sau có thể chạy crash recovery. WAL giúp phục hồi transaction theo bảo đảm đã cấu hình; nó không có nghĩa mọi transaction chưa commit đều được giữ lại.
+If a database is forcibly killed or loses power, the next startup may run crash recovery. WAL helps recover transactions according to configured guarantees; it does not mean uncommitted transactions are preserved.
 
-### 9.4. Đồng bộ WAL và replica
+### 9.4. WAL synchronization and replicas
 
-Một database replicated có thể xác nhận commit sau khi log được ghi ở node chính, hoặc sau khi một số replica xác nhận, tùy consistency/durability policy. Shutdown một node cần tính tới replication lag và quorum. Dừng đồng thời quá nhiều node có thể làm cụm mất khả năng phục vụ hoặc mất quorum dù từng node đã tắt sạch.
+A replicated database may acknowledge a commit after the log is written on the primary node, or after a number of replicas confirm, depending on consistency/durability policies. Shutting down a node must account for replication lag and quorum. Stopping too many nodes simultaneously can cause a cluster to lose availability or quorum even if each node shut down cleanly.
 
-## 10. Shutdown trong dịch vụ, container và orchestration
+## 10. Shutdown in services, containers, and orchestration
 
-Ứng dụng hiện đại thường chạy trong container và được quản lý bởi orchestrator. Shutdown của container là một phần của quy trình dừng service, không thay thế shutdown của host.
+Modern applications often run in containers managed by an orchestrator. Container shutdown is part of the service-stopping workflow, not a replacement for host shutdown.
 
-### 10.1. Container nhận SIGTERM
+### 10.1. Containers receiving SIGTERM
 
-Khi runtime yêu cầu dừng container, tiến trình chính thường nhận SIGTERM trước. Runtime chờ trong khoảng grace period; nếu tiến trình không thoát đúng hạn, runtime có thể gửi SIGKILL.
+When a runtime requests a container to stop, the main process typically receives SIGTERM first. The runtime waits for a grace period; if the process does not exit in time, the runtime may send SIGKILL.
 
-Ứng dụng trong container cần:
+Applications inside containers must:
 
-- Xử lý SIGTERM trong tiến trình PID 1 hoặc init phù hợp.
-- Chuyển readiness sang false.
-- Ngừng nhận request/message mới.
-- Hoàn tất hoặc rollback công việc đang chạy.
-- Flush dữ liệu/log và đóng tài nguyên.
-- Thoát trước khi hết grace period.
+- Handle SIGTERM in PID 1 or an appropriate init.
+- Set readiness to false.
+- Stop accepting new requests/messages.
+- Complete or roll back in-flight work.
+- Flush data/logs and close resources.
+- Exit before the grace period expires.
 
-Nếu ứng dụng không xử lý signal, runtime có thể phải kết thúc cưỡng bức. Nếu PID 1 trong container là shell script không chuyển tiếp signal đúng cách, ứng dụng con có thể không nhận được yêu cầu dừng như mong muốn.
+If the application ignores signals, the runtime may have to forcibly terminate it. If PID 1 inside the container is a shell script that fails to forward signals properly, the child application may not receive the stop request as intended.
 
-### 10.2. Kubernetes và termination grace period
+### 10.2. Kubernetes and termination grace periods
 
-Trong Kubernetes, khi Pod bị xóa hoặc thay thế, kubelet thực hiện quy trình termination. Hook preStop (nếu có) chạy trong giai đoạn dừng; container nhận tín hiệu kết thúc và được cấp thời gian theo terminationGracePeriodSeconds. Khi hết thời gian, tiến trình còn lại có thể bị kết thúc cưỡng bức.
+In Kubernetes, when a Pod is deleted or replaced, kubelet runs a termination sequence. A preStop hook (if configured) runs during termination; the container receives a termination signal and is granted time according to terminationGracePeriodSeconds. When time expires, remaining processes may be forcibly terminated.
 
-Thời gian này phải đủ cho:
+This time must be sufficient for:
 
-- Load balancer/service endpoint ngừng gửi traffic tới Pod.
-- Ứng dụng drain request đang chạy.
-- Worker hoàn tất message hoặc đưa message về queue an toàn.
-- Database transaction và log được đóng đúng cách.
+- Load balancers/service endpoints to stop routing traffic to the Pod.
+- The application to drain in-flight requests.
+- Workers to complete messages or safely return messages to the queue.
+- Database transactions and logs to close cleanly.
 
-Không nên giả định mọi nền tảng gửi signal, cập nhật endpoint và chạy hook theo cùng thời điểm chính xác. Ứng dụng nên chịu được việc request mới vẫn đến trong một khoảng chuyển tiếp ngắn.
+Do not assume every platform delivers signals, updates endpoints, and runs hooks at the exact same instant. Applications should tolerate new requests arriving during a brief transition window.
 
-### 10.3. Host shutdown và container shutdown
+### 10.3. Host shutdown and container shutdown
 
-Khi host tắt, container runtime và orchestrator trên host cần dừng container theo chính sách. Nếu host mất nguồn hoặc bị reset cứng, container không có cơ hội xử lý SIGTERM. Vì vậy, dữ liệu bền vững cần được bảo vệ ở tầng ứng dụng, volume và storage; graceful shutdown chỉ giảm rủi ro chứ không thay thế backup hay crash recovery.
+When a host shuts down, the container runtime and orchestrator on the host must stop containers per policy. If the host loses power or undergoes a hard reset, containers have no chance to handle SIGTERM. Therefore, durable data must be protected at the application, volume, and storage layers; graceful shutdown reduces risk rather than replacing backups or crash recovery.
 
-## 11. Restart ứng dụng, restart dịch vụ và reboot máy
+## 11. Application restarts, service restarts, and machine reboots
 
-Các thao tác restart có phạm vi khác nhau:
+Restart operations have different scopes:
 
-| Phạm vi | Điều được khởi động lại | Tác động chính |
+| Scope | What is restarted | Main Impact |
 | --- | --- | --- |
-| Restart worker | Một tiến trình worker | Request/job đang xử lý cần được drain hoặc retry |
-| Restart service | Một dịch vụ cùng các tiến trình liên quan | Kết nối và trạng thái trong bộ nhớ của dịch vụ bị tạo lại |
-| Restart container/Pod | Container hoặc workload instance | Có thể đổi IP, node hoặc trạng thái local; volume có thể được giữ tùy cấu hình |
-| Reboot host | Toàn bộ hệ điều hành trên máy | Mọi process và service trên host bị dừng rồi khởi động lại |
-| Power cycle | Tắt nguồn rồi cấp nguồn lại | Tác động phần cứng mạnh hơn reboot logic, có thể làm mất cache volatile nếu không có bảo vệ |
+| Worker restart | One worker process | In-flight requests/jobs must be drained or retried |
+| Service restart | One service and its related processes | Connections and in-memory state of the service are recreated |
+| Container/Pod restart | A container or workload instance | May change IP, node, or local state; volumes may be preserved depending on configuration |
+| Host reboot | The entire operating system on the machine | Every process and service on the host stops and starts again |
+| Power cycle | Power off and power back on | Stronger hardware impact than a logical reboot; may lose volatile caches without protection |
 
-Restart một service thường nhanh hơn và giới hạn phạm vi ảnh hưởng, nhưng không giải quyết lỗi ở kernel, driver hoặc phần cứng. Reboot host có thể cần khi cập nhật kernel, firmware hoặc xử lý trạng thái hệ thống không thể phục hồi bằng restart service.
+Restarting a single service is usually faster and limits blast radius, yet does not resolve kernel, driver, or hardware errors. A host reboot may be required when updating the kernel, firmware, or resolving system states unrecoverable by restarting a service.
 
-### 11.1. Rolling restart
+### 11.1. Rolling restarts
 
-Với cụm nhiều node, có thể restart từng node theo đợt:
+With a multi-node cluster, nodes can be restarted in batches:
 
-1. Kiểm tra health, quorum, replication lag và capacity.
-2. Rút node khỏi traffic hoặc đánh dấu không sẵn sàng.
-3. Drain request và dừng service có trật tự.
-4. Restart node.
-5. Kiểm tra service, replication và health sau khi node lên lại.
-6. Đưa node trở lại traffic rồi chuyển sang node tiếp theo.
+1. Check health, quorum, replication lag, and capacity.
+2. Drain the node from traffic or mark it unready.
+3. Drain requests and stop services gracefully.
+4. Restart the node.
+5. Verify services, replication, and health after the node comes back up.
+6. Return the node to traffic and move to the next node.
 
-Rolling restart cần bảo đảm số node còn lại đủ capacity và quorum. Nếu ứng dụng chỉ chạy một instance hoặc database không có redundancy, restart có thể gây downtime.
+Rolling restarts must ensure remaining nodes hold enough capacity and quorum. If an application runs a single instance or a database lacks redundancy, restarting can cause downtime.
 
-## 12. Checklist trước và sau shutdown
+## 12. Pre- and post-shutdown checklists
 
-### 12.1. Trước khi tắt hoặc reboot
+### 12.1. Before shutting down or rebooting
 
-- Xác nhận đúng máy, môi trường và cửa sổ bảo trì.
-- Thông báo người dùng hoặc hệ thống phụ thuộc khi cần.
-- Kiểm tra job, giao dịch, batch và hàng đợi đang chạy.
-- Kiểm tra trạng thái database, replication, quorum và backup.
-- Ngừng nhận traffic mới và drain kết nối.
-- Đảm bảo ứng dụng có thời gian graceful shutdown phù hợp.
-- Lưu cấu hình hoặc dữ liệu quan trọng theo quy trình của ứng dụng.
-- Xác nhận có quyền truy cập console hoặc phương án khôi phục nếu máy không boot lại.
+- Confirm the correct host, environment, and maintenance window.
+- Notify users or dependent systems when necessary.
+- Check running jobs, transactions, batches, and queues.
+- Check database status, replication, quorum, and backups.
+- Stop accepting new traffic and drain connections.
+- Ensure applications have an adequate graceful shutdown window.
+- Save critical configurations or data per application procedures.
+- Confirm console access or recovery options if the machine fails to boot back up.
 
-### 12.2. Sau khi máy khởi động lại
+### 12.2. After the machine restarts
 
-- Kiểm tra boot log và lỗi filesystem/recovery.
-- Kiểm tra trạng thái service và tiến trình.
-- Kiểm tra database recovery, WAL replay và replication lag.
-- Kiểm tra mount, volume, dung lượng và quyền truy cập.
-- Xác nhận health check và readiness.
-- Kiểm tra log cho thấy shutdown trước đó có hoàn tất hay bị timeout/kill.
-- Chạy kiểm tra nghiệp vụ hoặc smoke test phù hợp.
+- Check boot logs and filesystem/recovery errors.
+- Check service and process status.
+- Check database recovery, WAL replay, and replication lag.
+- Check mounts, volumes, free space, and permissions.
+- Confirm health checks and readiness.
+- Check logs to see whether the prior shutdown completed cleanly or hit a timeout/kill.
+- Run appropriate business checks or smoke tests.
 
-### 12.3. Dấu hiệu shutdown không sạch
+### 12.3. Signs of an unclean shutdown
 
-Một số dấu hiệu:
+Some indicators:
 
-- Log cho thấy tiến trình bị SIGKILL hoặc timeout.
-- Database báo crash recovery hoặc WAL replay sau boot.
-- Filesystem yêu cầu journal replay hoặc kiểm tra.
-- Có file tạm, lock hoặc transaction chưa hoàn tất.
-- Service không khởi động được do dependency hoặc dữ liệu chưa hợp lệ.
-- Event log ghi nhận mất nguồn, bugcheck hoặc reset bất thường.
+- Logs show processes were killed by SIGKILL or timed out.
+- Databases report crash recovery or WAL replay on boot.
+- Filesystems require journal replay or checks.
+- Temporary files, locks, or incomplete transactions remain.
+- Services fail to start due to invalid dependencies or corrupted data.
+- Event logs record power loss, bugchecks, or unexpected resets.
 
-Crash recovery không nhất thiết có nghĩa dữ liệu đã hỏng; nhiều hệ thống được thiết kế để phục hồi sau crash. Tuy nhiên, cần kiểm tra trạng thái sau recovery và tìm nguyên nhân shutdown bất thường.
+Crash recovery does not necessarily mean data is corrupted; many systems are designed to recover after crashes. However, verify state after recovery and investigate the cause of the abnormal shutdown.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Common Misconception | Accurate Understanding |
 | --- | --- |
-| “Đóng file là dữ liệu đã nằm trên SSD.” | close() không tự bảo đảm durability; cần API đồng bộ và thiết bị tuân thủ flush/FUA. |
-| “Gọi sync một lần làm mọi giao dịch ứng dụng trở nên nguyên tử.” | Đồng bộ dữ liệu không tự tạo transaction atomicity giữa nhiều file hoặc nhiều thao tác. |
-| “Filesystem journal bảo đảm không mất dữ liệu file.” | Journal thường bảo vệ một số bất biến filesystem; dữ liệu ứng dụng vẫn có thể cũ hoặc ghi một phần. |
-| “SIGTERM và SIGKILL đều cho ứng dụng thời gian cleanup.” | SIGTERM có thể được xử lý; SIGKILL kết thúc tiến trình mà không chạy handler. |
-| “Restart và power cycle là một.” | Reboot logic không nhất thiết cắt nguồn hoàn toàn; power cycle đưa phần cứng qua trạng thái mất nguồn/cấp nguồn. |
-| “Database đã trả commit nghĩa là data page đã nằm đúng vị trí cuối.” | Với WAL, log commit có thể đã bền vững trong khi data page được ghi sau. |
-| “Tắt host sạch sẽ luôn giữ được mọi dữ liệu.” | Shutdown giảm rủi ro; lỗi thiết bị, firmware, phần mềm hoặc cấu hình durability vẫn có thể gây mất dữ liệu. |
-| “Container bị xóa thì dữ liệu volume luôn mất.” | Vòng đời dữ liệu phụ thuộc loại filesystem/volume và cấu hình storage; container writable layer khác persistent volume. |
-| “Rolling restart chỉ cần reboot từng node.” | Cần kiểm tra quorum, capacity, replication, drain traffic và readiness giữa các bước. |
+| "Closing a file means data is on the SSD." | close() does not guarantee durability; synchronization APIs and devices honoring flush/FUA are needed. |
+| "Calling sync once makes all application operations atomic." | Syncing data does not create transaction atomicity across multiple files or operations. |
+| "A filesystem journal guarantees no file data loss." | Journals usually protect certain filesystem invariants; application data can still be stale or partially written. |
+| "Both SIGTERM and SIGKILL give apps time to clean up." | SIGTERM can be handled; SIGKILL terminates the process without running handlers. |
+| "Restart and power cycle are the same." | A logical reboot does not necessarily cut power completely; a power cycle takes hardware through power-off/power-on states. |
+| "Database returning commit means data pages are at their final places." | With WAL, the commit log may be durable while data pages are written later. |
+| "A clean host shutdown always preserves all data." | Shutdown reduces risk; hardware, firmware, software, or durability-config bugs can still cause data loss. |
+| "Deleting a container always loses volume data." | Data lifecycle depends on filesystem/volume types and storage config; a container's writable layer differs from a persistent volume. |
+| "Rolling restart just means rebooting each node." | You must verify quorum, capacity, replication, traffic draining, and readiness between steps. |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** Shutdown có trật tự khác reset cưỡng bức ở điểm nào?
+**Question 1.** How does graceful shutdown differ from a forced reset?
 
-**Trả lời:** Shutdown có trật tự cho ứng dụng, dịch vụ, kernel và thiết bị thời gian dừng, đồng bộ dữ liệu và đóng tài nguyên. Reset cưỡng bức có thể bỏ qua các bước này.
+**Answer:** Graceful shutdown gives applications, services, the kernel, and devices time to stop, sync data, and close resources. A forced reset can skip these steps.
 
-**Câu 2.** Vì sao write() thành công chưa chắc dữ liệu đã bền vững?
+**Question 2.** Why does a successful write() not guarantee data is durable?
 
-**Trả lời:** Dữ liệu có thể mới được sao chép vào buffer runtime hoặc page cache của kernel, rồi được ghi xuống thiết bị sau đó.
+**Answer:** Data may only have been copied into a runtime buffer or the kernel page cache, to be written to the device later.
 
-**Câu 3.** SIGTERM khác SIGKILL như thế nào?
+**Question 3.** How does SIGTERM differ from SIGKILL?
 
-**Trả lời:** SIGTERM là yêu cầu kết thúc có thể được ứng dụng xử lý; SIGKILL không thể bị bắt hoặc bỏ qua và không cho tiến trình chạy cleanup handler.
+**Answer:** SIGTERM is a termination request that an application can handle; SIGKILL cannot be caught or ignored and does not let the process run cleanup handlers.
 
-**Câu 4.** fsync() có vai trò gì?
+**Question 4.** What is the role of fsync()?
 
-**Trả lời:** Yêu cầu hệ điều hành đồng bộ dữ liệu file và metadata cần thiết xuống tầng lưu trữ theo hợp đồng của hệ thống; durability thực tế còn phụ thuộc thiết bị và cache.
+**Answer:** It requests the operating system to synchronize file data and required metadata to the storage layer per the system contract; actual durability also depends on devices and caches.
 
-**Câu 5.** Vì sao cập nhật file bằng temp file, fsync, rename và fsync thư mục an toàn hơn ghi đè trực tiếp?
+**Question 5.** Why is updating a file via temp file, fsync, rename, and directory fsync safer than overwriting directly?
 
-**Trả lời:** Cách này kết hợp durability của nội dung mới với tính nguyên tử của rename trong cùng filesystem và đồng bộ directory entry để tăng khả năng phục hồi sau crash.
+**Answer:** This combines durability of the new content with the atomicity of rename within the same filesystem and directory entry synchronization to improve crash resilience.
 
-**Câu 6.** WAL giúp database phục hồi như thế nào?
+**Question 6.** How does WAL help a database recover?
 
-**Trả lời:** WAL ghi thông tin thay đổi và commit trước khi data page phải được ghi về vị trí cuối; khi khởi động, database dùng log để redo/undo theo quy tắc của engine.
+**Answer:** WAL writes change and commit records before data pages must be written to their final positions; on startup, the database uses the log to redo/undo per engine rules.
 
-**Câu 7.** Tại sao một filesystem có journal vẫn có thể để ứng dụng thấy dữ liệu nghiệp vụ không nhất quán?
+**Question 7.** Why can a journaled filesystem still leave an application seeing inconsistent business data?
 
-**Trả lời:** Journal chủ yếu bảo vệ cấu trúc filesystem; nó không tự tạo transaction nguyên tử giữa nhiều file hoặc nhiều bước nghiệp vụ.
+**Answer:** Journals mainly protect filesystem structure; they do not automatically provide atomic transactions across multiple files or business steps.
 
-**Câu 8.** Khi Kubernetes dừng Pod, vì sao cần đặt termination grace period?
+**Question 8.** When Kubernetes stops a Pod, why must a termination grace period be set?
 
-**Trả lời:** Để ứng dụng có thời gian ngừng nhận traffic, drain request, hoàn tất công việc, flush dữ liệu và thoát trước khi bị kết thúc cưỡng bức.
+**Answer:** So the application has time to stop receiving traffic, drain requests, finish work, flush data, and exit before being forcibly terminated.
 
-**Câu 9.** Reboot host có nhất thiết là biện pháp tốt nhất khi một service lỗi không?
+**Question 9.** Is rebooting the host necessarily the best measure when a single service fails?
 
-**Trả lời:** Không. Nếu lỗi chỉ nằm trong service, restart service có thể đủ và giới hạn phạm vi ảnh hưởng. Reboot cần thiết hơn khi vấn đề liên quan kernel, driver, firmware hoặc trạng thái toàn hệ thống.
+**Answer:** No. If the fault lies only within the service, restarting the service may suffice and limits blast radius. A reboot is more appropriate when the issue involves the kernel, drivers, firmware, or system-wide state.
 
-## Ghi nhớ
+## Takeaways
 
-Shutdown có trật tự là một quy trình từ ứng dụng tới phần cứng: ngừng nhận việc mới, drain công việc, dừng dịch vụ theo dependency, đồng bộ dữ liệu, đóng tài nguyên, unmount filesystem và chuyển nền tảng sang trạng thái reboot hoặc poweroff. SIGTERM cho tiến trình cơ hội cleanup; SIGKILL và mất nguồn không cho cơ hội đó.
+Graceful shutdown is a workflow stretching from applications down to hardware: stop accepting new work, drain in-flight work, stop services by dependency, sync data, close resources, unmount filesystems, and transition the platform to reboot or poweroff. SIGTERM gives processes a chance to clean up; SIGKILL and power loss deny that chance.
 
-Một lần ghi thành công hoặc đóng file chưa chắc dữ liệu đã bền vững. Page cache, writeback, thiết bị cache, fsync, flush/FUA, filesystem journal và database WAL giải quyết các phần khác nhau của bài toán. Filesystem consistency không thay thế application transaction durability. Với dịch vụ và container, cần readiness/draining, timeout phù hợp và recovery an toàn. Sau khi máy lên lại, hãy kiểm tra log, filesystem, database, replication và health trước khi đưa hệ thống trở lại phục vụ.
+A successful write or file close does not ensure data is durable. Page cache, writeback, device caches, fsync, flush/FUA, filesystem journals, and database WAL each solve different pieces of the puzzle. Filesystem consistency does not replace application transaction durability. For services and containers, design readiness/draining, appropriate timeouts, and safe recovery. After a machine comes back up, inspect logs, filesystems, databases, replication, and health before returning the system to service.

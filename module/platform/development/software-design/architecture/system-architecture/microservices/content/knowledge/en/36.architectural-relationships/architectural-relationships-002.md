@@ -1,40 +1,40 @@
-# Microservices và kiến trúc hướng sự kiện
+# Microservices and Event-Driven Architecture
 
-**Nhóm kiến thức:** Quan hệ kiến trúc trong Software Design, System Architecture và Microservices.
+**Knowledge Group:** Architectural Relationships in Software Design, System Architecture, and Microservices.
 
-Microservices và kiến trúc hướng sự kiện (Event-Driven Architecture – EDA) thường được sử dụng cùng nhau, nhưng chúng giải quyết hai chiều khác nhau của kiến trúc. **Microservices xác định cách chia hệ thống thành các đơn vị nghiệp vụ, dữ liệu và triển khai tương đối độc lập**; **EDA xác định cách các thành phần công bố và phản ứng với những sự kiện đã xảy ra**. Một hệ thống microservices có thể giao tiếp chủ yếu bằng HTTP/gRPC đồng bộ. Một ứng dụng đơn khối cũng có thể dùng domain event nội bộ. Kết hợp hai cách tiếp cận có thể giảm phụ thuộc thời gian giữa các dịch vụ, nhưng đồng thời đưa vào eventual consistency, duplicate delivery, ordering, retry, schema evolution và yêu cầu quan sát xuyên hệ thống.
+Microservices and Event-Driven Architecture (EDA) are frequently used together, yet they address two distinct architectural dimensions. **Microservices define how a system is partitioned into relatively independent business, data, and deployment units**; **EDA defines how components publish and react to events that have occurred**. A microservices system may communicate primarily via synchronous HTTP/gRPC. A monolithic application may also use internal domain events. Combining the two approaches can reduce temporal coupling between services, while introducing eventual consistency, duplicate delivery, ordering, retries, schema evolution, and cross-system observability requirements.
 
-Ví dụ trong thương mại điện tử, Checkout tạo đơn hàng rồi phát OrderCreated. Inventory giữ hàng, Payment xử lý thanh toán, Fulfillment chuẩn bị giao hàng và Notification gửi thông báo. Các consumer xử lý theo nhịp riêng; Checkout không phải gọi và chờ mọi dịch vụ phụ hoàn tất trong cùng một HTTP request. Tuy nhiên, event được publish không có nghĩa mọi bước nghiệp vụ đã hoàn tất. Một quy trình có thể vẫn đang PENDING, có thể thất bại ở bước sau và cần compensation.
+For example, in e-commerce, Checkout creates an order and emits `OrderCreated`. Inventory reserves stock, Payment processes payment, Fulfillment prepares shipment, and Notification sends alerts. Consumers process at their own pace; Checkout does not need to call and wait for every auxiliary service to finish within the same HTTP request. However, publishing an event does not mean every business step has completed. A process may remain `PENDING`, fail at a later step, and require compensation.
 
-Bài học này giải thích ranh giới giữa microservices và EDA, cách chọn sync/async, phân biệt command với event, domain event với integration event, queue với pub/sub, EDA với event sourcing, choreography với orchestration; sau đó trình bày transactional outbox, idempotency, ordering, saga, schema evolution, observability, security, kiểm thử và vận hành. Ví dụ dùng Java/Spring Boot và message broker.
+This lesson explains the boundary between microservices and EDA, how to choose sync vs. async, and how to distinguish commands from events, domain events from integration events, queues from pub/sub, EDA from event sourcing, and choreography from orchestration; it then covers transactional outbox, idempotency, ordering, sagas, schema evolution, observability, security, testing, and operations. Examples use Java/Spring Boot and a message broker.
 
-## 1. Hai khái niệm, hai câu hỏi kiến trúc
+## 1. Two Concepts, Two Architectural Questions
 
-**Microservices** tổ chức hệ thống thành các dịch vụ có capability nghiệp vụ, dữ liệu, contract và vòng đời triển khai tương đối độc lập. Một service nên có:
-- Bounded context hoặc capability được xác định.
-- Owner chịu trách nhiệm về code, dữ liệu và vận hành.
-- API/event contract được công bố.
-- Database/schema do service sở hữu.
-- Pipeline, SLO, dashboard và runbook.
-- Khả năng thay đổi mà không bắt buộc phát hành mọi service khác, khi contract vẫn tương thích.
+**Microservices** organize a system into services with relatively independent business capabilities, data, contracts, and deployment lifecycles. A service should have:
+- A defined bounded context or capability.
+- An owner responsible for code, data, and operations.
+- Published API/event contracts.
+- A database/schema owned by the service.
+- Pipelines, SLOs, dashboards, and runbooks.
+- The ability to change without requiring all other services to release, provided contracts remain compatible.
 
-**Event-Driven Architecture** tổ chức giao tiếp hoặc kích hoạt công việc quanh các event biểu diễn điều đã xảy ra. Producer phát sự kiện; một hoặc nhiều consumer đăng ký nhận và xử lý. Event có thể được chuyển qua queue, pub/sub, event bus hoặc distributed log.
+**Event-Driven Architecture** organizes communication or triggers work around events representing things that have happened. A producer emits an event; one or more consumers subscribe and process it. Events may travel via queues, pub/sub, an event bus, or a distributed log.
 
-| Câu hỏi | Microservices | EDA |
+| Question | Microservices | EDA |
 |---|---|---|
-| Chia hệ thống theo gì? | Domain/capability và ownership | Không tự xác định ranh giới |
-| Ai sở hữu dữ liệu? | Service owner | Event công bố thông tin qua ranh giới |
-| Giao tiếp thế nào? | Sync hoặc async | Chủ yếu event/message |
-| Deploy ra sao? | Theo contract của từng service | Producer/consumer cùng tồn tại nhiều schema version |
-| Khi consumer chậm? | Sync call có thể chờ hoặc timeout | Broker có thể đệm, consumer xử lý sau |
-| Consistency? | Tùy transaction boundary | Thường eventual giữa các consumer |
-| Quan sát? | Theo service và dependency | Thêm publish, delivery, lag, retry, DLQ và workflow |
+| How is the system partitioned? | By domain/capability and ownership | Does not define service boundaries by itself |
+| Who owns the data? | Service owner | Events publish information across boundaries |
+| How do components communicate? | Sync or async | Primarily events/messages |
+| How are deployments coordinated? | Per-service contracts | Producer/consumer coexist across schema versions |
+| What happens when a consumer is slow? | Sync calls may wait or time out | Broker can buffer; consumer processes later |
+| Consistency? | Depends on transaction boundaries | Typically eventual across consumers |
+| Observability? | Per service and dependency | Adds publish, delivery, lag, retry, DLQ, and workflows |
 
-**Microservices không bắt buộc dùng EDA**, và EDA không bắt buộc phải có microservices. Một hệ thống có thể dùng domain event nội bộ trong modular monolith rồi chỉ công bố integration event khi thật sự cần giao tiếp xuyên ranh giới.
+**Microservices do not require EDA**, and EDA does not require microservices. A system can use internal domain events inside a modular monolith and publish integration events only when cross-boundary communication is genuinely needed.
 
-## 2. Kết hợp microservices và EDA
+## 2. Combining Microservices and EDA
 
-Luồng đồng bộ:
+Synchronous flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -53,9 +53,9 @@ sequenceDiagram
     O-->>C: Order response
 ~~~
 
-Nếu tất cả lời gọi nằm trên critical path, thời gian phản hồi và khả năng thành công phụ thuộc vào Inventory, Payment và Notification. Một dependency chậm có thể kéo dài request hoặc gây timeout dây chuyền.
+If all calls sit on the critical path, response time and success depend on Inventory, Payment, and Notification. One slow dependency can stall requests or cause cascading timeouts.
 
-Luồng bất đồng bộ:
+Asynchronous flow:
 
 ~~~mermaid
 flowchart LR
@@ -71,59 +71,59 @@ flowchart LR
     N --> NDB[("Notification state")]
 ~~~
 
-Order Service ghi đơn và outbox trong cùng transaction local. Publisher chuyển event tới broker. Consumer cập nhật domain của mình và có thể phát event kết quả.
+Order Service writes the order and outbox row in the same local transaction. The publisher forwards events to the broker. Consumers update their own domains and may emit outcome events.
 
-Lợi ích:
-- Producer không cần biết toàn bộ consumer.
-- Consumer có thể scale và deploy riêng nếu contract tương thích.
-- Broker đệm message khi consumer tạm dừng.
-- Thêm consumer mới ít cần sửa producer.
-- Tác vụ không cần phản hồi tức thời được tách khỏi request chính.
-- Lỗi một consumer không nhất thiết làm request tạo đơn thất bại ngay.
+Benefits:
+- Producers do not need to know every consumer.
+- Consumers can scale and deploy independently if contracts remain compatible.
+- The broker buffers messages when consumers pause temporarily.
+- Adding new consumers rarely requires modifying the producer.
+- Tasks not requiring immediate responses are decoupled from the main request.
+- Failure in one consumer does not necessarily fail the order creation request immediately.
 
-Đánh đổi:
-- Trạng thái nghiệp vụ chưa hoàn tất khi API trả về.
-- Cần xử lý duplicate, retry, ordering và poison message.
-- Debug cần nối trace qua nhiều service.
-- Người dùng cần trạng thái trung gian và cách tra cứu.
-- Broker, schema registry, retention và on-call làm tăng chi phí.
-- Quy trình có thể thất bại sau khi request ban đầu đã được chấp nhận.
+Trade-offs:
+- Business state is incomplete when the API returns.
+- Must handle duplicates, retries, ordering, and poison messages.
+- Debugging requires correlating traces across multiple services.
+- Users need intermediate states and lookup mechanisms.
+- Brokers, schema registries, retention, and on-call duties increase costs.
+- Workflows can fail after the initial request was accepted.
 
-EDA giảm phụ thuộc đồng bộ nhưng làm tăng trách nhiệm quản lý trạng thái, deadline và bằng chứng xử lý.
+EDA reduces synchronous coupling while increasing responsibility for managing state, deadlines, and processing proof.
 
-## 3. Command và event khác nhau
+## 3. Commands vs. Events
 
-**Command** là yêu cầu một thành phần thực hiện hành động: ReserveInventory, AuthorizePayment, CapturePayment.
+A **Command** is a request for a component to perform an action: `ReserveInventory`, `AuthorizePayment`, `CapturePayment`.
 
-**Event** là thông báo một việc đã xảy ra: InventoryReserved, PaymentAuthorized, PaymentCaptured.
+An **Event** is a notification that something has happened: `InventoryReserved`, `PaymentAuthorized`, `PaymentCaptured`.
 
-| Đặc điểm | Command | Event |
+| Characteristic | Command | Event |
 |---|---|---|
-| Ý nghĩa | Yêu cầu hành động | Sự kiện đã xảy ra |
-| Cách đặt tên | Mệnh lệnh | Quá khứ/trạng thái đã xảy ra |
-| Người nhận | Handler được xác định | Một hoặc nhiều subscriber |
-| Kết quả | Có thể thành công hoặc thất bại | Có thể kích hoạt event khác |
-| Quyền quyết định | Bên nhận quyết định có thực hiện | Producer chịu trách nhiệm về sự thật công bố |
+| Meaning | Request for action | Fact that has occurred |
+| Naming | Imperative | Past tense / completed state |
+| Recipient | Designated handler | One or more subscribers |
+| Outcome | Can succeed or fail | May trigger other events |
+| Authority | Receiver decides whether to execute | Producer is accountable for the published fact |
 
-Không gọi một command là event chỉ vì gửi nó qua Kafka. Transport không thay đổi semantics.
+Do not call a command an event merely because it is sent over Kafka. The transport does not change the semantics.
 
-Ví dụ:
-1. Order Service phát ReserveStock.
-2. Inventory xử lý và phát InventoryReserved hoặc InventoryReservationRejected.
-3. Order Process Manager phản ứng với kết quả để tiếp tục hoặc hủy quy trình.
+Example:
+1. Order Service issues `ReserveStock`.
+2. Inventory processes it and emits `InventoryReserved` or `InventoryReservationRejected`.
+3. Order Process Manager reacts to the outcome to proceed or cancel the workflow.
 
-OrderCreated phải có nghĩa đơn đã được tạo và commit theo contract của Order Service, không phải “hãy tạo đơn giúp tôi”. Event không nên công bố một hành động chưa xảy ra như thể nó đã thành công.
+`OrderCreated` must mean the order has been created and committed under Order Service's contract, not "please create an order for me". An event should not announce an unexecuted action as though it has already succeeded.
 
-## 4. Domain event và integration event
+## 4. Domain Events vs. Integration Events
 
-**Domain event** biểu diễn điều có ý nghĩa bên trong bounded context: OrderPlaced, CreditLimitExceeded, ShipmentDispatched.
+A **Domain event** represents something meaningful inside a bounded context: `OrderPlaced`, `CreditLimitExceeded`, `ShipmentDispatched`.
 
-**Integration event** là thông tin được công bố qua ranh giới service để consumer khác phản ứng. Nó cần contract ổn định, schema/version và semantics rõ.
+An **Integration event** is information published across service boundaries for other consumers to react to. It requires a stable contract, schema/versioning, and clear semantics.
 
-Domain event có thể chứa chi tiết nội bộ. Không nhất thiết đưa nguyên domain object ra broker. Service nên chuyển thành integration event phù hợp với nhu cầu consumer.
+Domain events may contain internal details. Do not blindly push raw domain objects onto a broker. A service should map them to integration events tailored to consumer needs.
 
 ~~~text
-Domain event nội bộ:
+Internal domain event:
   OrderPlaced(orderId, customerId, internalPricingDecision,
               fraudSignals, domainMetadata)
 
@@ -132,11 +132,11 @@ Integration event:
                currency, totalAmount, occurredAt)
 ~~~
 
-Không phát fraud score, PII hoặc cấu trúc database nội bộ nếu consumer không cần. Integration contract nên ổn định theo nhu cầu sử dụng, không phản chiếu mọi thay đổi entity.
+Do not emit fraud scores, PII, or internal database structures if consumers do not need them. Integration contracts should remain stable around consumption needs rather than mirroring every entity change.
 
-## 5. Event notification và event-carried state transfer
+## 5. Event Notification vs. Event-Carried State Transfer
 
-**Event notification** chỉ thông báo có thay đổi; consumer gọi API producer nếu cần chi tiết.
+**Event notification** simply signals that a change occurred; consumers call the producer's API if they need details.
 
 ~~~json
 {
@@ -147,9 +147,9 @@ Không phát fraud score, PII hoặc cấu trúc database nội bộ nếu consu
 }
 ~~~
 
-Event nhỏ và ít sao chép dữ liệu, nhưng consumer lại phụ thuộc API availability và có thể tạo thêm lời gọi đồng bộ.
+Events are small with minimal data duplication, though consumers depend on API availability and may generate extra synchronous calls.
 
-**Event-carried state transfer** mang phần dữ liệu cần thiết để consumer cập nhật projection mà không gọi lại producer.
+**Event-carried state transfer** carries the data needed for consumers to update projections without calling back to the producer.
 
 ~~~json
 {
@@ -163,86 +163,86 @@ Event nhỏ và ít sao chép dữ liệu, nhưng consumer lại phụ thuộc A
 }
 ~~~
 
-Consumer xử lý độc lập hơn, đổi lại payload lớn và dữ liệu được sao chép. Chọn dựa trên nhu cầu:
-- Notification khi consumer chỉ cần biết có thay đổi.
-- State transfer khi consumer cần dữ liệu ổn định để xử lý offline.
-- Reference/token khi payload có dữ liệu nhạy cảm.
-- Version/freshness contract khi consumer không thể dùng snapshot cũ.
+Consumers operate more independently, at the cost of larger payloads and replicated data. Choose based on need:
+- Notification when consumers only need to know something changed.
+- State transfer when consumers need stable data for offline/independent processing.
+- References/tokens when payloads involve sensitive data.
+- Version/freshness contracts when consumers cannot rely on stale snapshots.
 
-## 6. Queue, pub/sub và distributed log
+## 6. Queues, Pub/Sub, and Distributed Logs
 
-**Point-to-point queue:** một message thường được một worker trong nhóm xử lý thành công; nhiều worker cạnh tranh để tăng throughput. Ví dụ job gửi email.
+**Point-to-point queue:** each message is typically processed successfully by one worker in a group; competing workers increase throughput. Example: email-sending jobs.
 
-**Publish/subscribe:** producer công bố event, nhiều subscription độc lập nhận thông điệp. Ví dụ OrderCreated cho Fulfillment và Analytics.
+**Publish/subscribe:** a producer publishes an event, and multiple independent subscriptions receive the message. Example: `OrderCreated` delivered to Fulfillment and Analytics.
 
-**Distributed append-only log:** event được ghi theo partition và consumer đọc theo offset; consumer group có thể replay trong giới hạn retention. Ví dụ Kafka.
+**Distributed append-only log:** events are written by partition and consumers read by offset; consumer groups can replay within retention limits. Example: Kafka.
 
-| Mô hình | Phù hợp | Cần hiểu |
+| Model | Best suited for | What to understand |
 |---|---|---|
-| Queue | Task được giao cho worker | Ack, visibility timeout, retry, DLQ |
-| Pub/sub | Một event có nhiều subscriber | Subscription, delivery, retention |
-| Log/stream | Replay và xử lý theo offset | Partition, ordering, offset |
-| Event bus | Routing theo type/attribute | Binding, routing rule, retry |
+| Queue | Tasks assigned to workers | Ack, visibility timeout, retries, DLQ |
+| Pub/sub | One event with multiple subscribers | Subscriptions, delivery, retention |
+| Log/stream | Replay and offset-based processing | Partitions, ordering, offsets |
+| Event bus | Routing by type/attributes | Bindings, routing rules, retries |
 
-Broker không có guarantee giống nhau. Queue managed, Kafka và pub/sub có semantics khác nhau. Thiết kế theo behavior thực tế của sản phẩm đang dùng; không giả định từ ngữ exactly-once hoặc FIFO có nghĩa giống nhau ở mọi lớp.
+Brokers do not provide identical guarantees. Managed queues, Kafka, and pub/sub systems have differing semantics. Design around the actual behavior of the product in use; do not assume terms like exactly-once or FIFO mean the same thing across every layer.
 
-## 7. Chọn giao tiếp đồng bộ hay bất đồng bộ
+## 7. Choosing Synchronous vs. Asynchronous Communication
 
-Không nên chuyển mọi HTTP call thành event.
+Do not convert every HTTP call into an event.
 
-| Tình huống | Cách thường phù hợp | Lý do |
+| Scenario | Typically Suitable Approach | Reason |
 |---|---|---|
-| Cần câu trả lời ngay | HTTP/gRPC sync | Request/response rõ |
-| Đọc dữ liệu nhỏ cần nhất quán ngay | Sync API | Tránh broker không cần thiết |
-| Tác vụ dài, không cần chờ | Async command/job | Giải phóng request thread |
-| Một sự kiện có nhiều consumer | Pub/sub event | Producer ít biết consumer |
-| Công việc nền có thể retry | Queue/stream | Buffer và retry |
-| Dựng read model | Event-carried state/CDC | Consumer cập nhật projection |
-| Quy trình nhiều domain | Saga/workflow | Theo dõi trạng thái và compensation |
+| Immediate answer needed | Sync HTTP/gRPC | Clear request/response |
+| Small read needing immediate consistency | Sync API | Avoids unnecessary broker overhead |
+| Long task, no need to wait | Async command/job | Frees request threads |
+| One event with many consumers | Pub/sub event | Producer knows little about consumers |
+| Background work that can be retried | Queue/stream | Buffering and retries |
+| Building read models | Event-carried state/CDC | Consumers update projections |
+| Cross-domain process | Saga/workflow | Tracks state and compensation |
 
-Quy tắc thực tế: dùng sync cho quyết định cần câu trả lời ngay; dùng async cho công việc có thể tiếp tục sau, fan-out hoặc cần tách thời điểm xử lý.
+Practical rule: use sync for decisions needing an immediate answer; use async for work that can continue later, fan-out, or temporal decoupling.
 
-Nếu Checkout cần biết Inventory giữ hàng trước khi xác nhận order, có thể gọi sync hoặc gửi command rồi trả trạng thái PENDING để workflow tiếp tục async. Lựa chọn phản ánh UX và business contract, không phải sở thích công nghệ.
+If Checkout must verify Inventory reservation before confirming an order, it can call synchronously or issue a command and return a `PENDING` status while the workflow continues asynchronously. The choice reflects UX and business contracts, not technology preference.
 
-## 8. EDA không đồng nghĩa event sourcing
+## 8. EDA Does Not Mean Event Sourcing
 
-**EDA** là các thành phần giao tiếp/kích hoạt xử lý qua event. Dữ liệu chính vẫn có thể nằm trong bảng trạng thái hiện tại.
+**EDA** means components communicate or trigger processing via events. Primary data can still reside in current-state tables.
 
-**Event sourcing** lưu thay đổi domain dưới dạng chuỗi event bất biến; event store là nguồn sự thật của lịch sử. Trạng thái hiện tại được dựng từ event, đôi khi dùng snapshot để tăng tốc.
+**Event sourcing** stores domain changes as a sequence of immutable events; the event store is the historical source of truth. Current state is derived from events, sometimes using snapshots for speed.
 
-| Tiêu chí | EDA thông thường | Event sourcing |
+| Criterion | Standard EDA | Event Sourcing |
 |---|---|---|
-| Event | Thông điệp tích hợp/notification | Nguồn sự thật của thay đổi |
-| Current state | DB trạng thái hiện tại | Có thể dựng từ event |
-| Replay | Tùy retention/semantics | Năng lực cốt lõi |
-| Audit | Có thể cần bổ sung | Lịch sử event rõ |
-| Độ phức tạp | Messaging và consistency | Thêm event store, replay, upcaster |
-| Phù hợp | Decoupling và async workflow | Audit mạnh, lịch sử domain quan trọng |
+| Events | Integration/notification messages | Source of truth for state changes |
+| Current state | Current-state DB | Derived from events |
+| Replay | Depends on retention/semantics | Core capability |
+| Auditing | May need to be added separately | Explicit event history |
+| Complexity | Messaging and consistency | Adds event store, replay, upcasters |
+| Fit | Decoupling and async workflows | Strong auditing, critical domain history |
 
-Không cần event sourcing chỉ vì dùng Kafka. DB truyền thống + transactional outbox có thể đáp ứng EDA mà không biến event log thành nguồn dữ liệu chính.
+You do not need event sourcing just because you use Kafka. A traditional DB + transactional outbox can support EDA without turning the event log into the primary database.
 
-## 9. Event boundary và event envelope
+## 9. Event Boundaries and Event Envelopes
 
-Event nên được phát bởi service sở hữu sự thật nghiệp vụ:
-- Orders phát OrderCreated khi đơn được commit.
-- Payments phát PaymentAuthorized khi provider xác nhận authorization theo contract.
-- Inventory phát StockReserved khi reservation thành công.
-- Fulfillment phát ShipmentDispatched khi shipment được bàn giao theo định nghĩa.
+Events should be emitted by the service that owns the business fact:
+- Orders emits `OrderCreated` when an order is committed.
+- Payments emits `PaymentAuthorized` when the provider confirms authorization per contract.
+- Inventory emits `StockReserved` when a reservation succeeds.
+- Fulfillment emits `ShipmentDispatched` when a shipment is handed over as defined.
 
-Không để service khác đọc bảng database rồi tự phát event thay owner.
+Do not let another service read a database table and emit events on the owner's behalf.
 
-Một event contract nên nêu:
-- Event type và owner.
-- Event ID duy nhất.
-- Aggregate ID và version.
+An event contract should specify:
+- Event type and owner.
+- Unique event ID.
+- Aggregate ID and version.
 - Schema version.
-- OccurredAt/publishedAt nếu cần.
-- Correlation/causation ID.
-- Payload và semantics.
+- `occurredAt`/`publishedAt` as needed.
+- Correlation/causation IDs.
+- Payload and semantics.
 - Partition key/ordering expectations.
-- PII classification, retention và compatibility policy.
+- PII classification, retention, and compatibility policy.
 
-Ví dụ envelope:
+Example envelope:
 
 ~~~json
 {
@@ -265,18 +265,18 @@ Ví dụ envelope:
 }
 ~~~
 
-Metadata hỗ trợ routing, idempotency, tracing và audit. Payload chứa dữ liệu nghiệp vụ cần thiết. Không đưa secret, token hoặc PII thô vào event nếu consumer không cần.
+Metadata supports routing, idempotency, tracing, and auditing. Payload carries necessary business data. Do not place secrets, tokens, or raw PII in events unless consumers require them.
 
-## 10. Transactional outbox: nối DB commit với publish
+## 10. Transactional Outbox: Bridging DB Commits and Publishing
 
-Một lỗi kinh điển:
-1. Order Service ghi Orders DB thành công.
-2. Process crash trước khi publish OrderCreated.
-3. Đơn tồn tại nhưng consumer không nhận event.
+A classic failure:
+1. Order Service writes to Orders DB successfully.
+2. Process crashes before publishing `OrderCreated`.
+3. The order exists, but consumers never receive the event.
 
-Nếu publish trước rồi DB rollback, consumer có thể xử lý event cho record không tồn tại. Đây là vấn đề dual-write giữa database và broker.
+If you publish first and then the DB rolls back, consumers may process an event for a nonexistent record. This is the dual-write problem between a database and a broker.
 
-**Transactional outbox** ghi trạng thái nghiệp vụ và event trong cùng transaction DB:
+**Transactional outbox** writes business state and the event in the same DB transaction:
 
 ~~~mermaid
 flowchart TD
@@ -288,18 +288,18 @@ flowchart TD
     B --> C["Consumers"]
 ~~~
 
-Quy trình:
-1. Bắt đầu transaction.
-2. Ghi Order.
-3. Ghi event vào Outbox.
-4. Commit một lần.
-5. Publisher đọc row chưa gửi và publish.
-6. Đánh dấu published theo cơ chế an toàn.
-7. Consumer xử lý idempotent.
+Flow:
+1. Begin transaction.
+2. Write Order.
+3. Write event into Outbox.
+4. Commit once.
+5. Publisher reads unsent rows and publishes.
+6. Mark published safely.
+7. Consumers process idempotently.
 
-Nếu crash sau publish nhưng trước khi đánh dấu, event có thể gửi lại. Outbox không tự bảo đảm exactly-once end-to-end; nó giảm khoảng hở giữa DB commit và ý định publish. Consumer vẫn cần idempotency.
+If a crash occurs after publishing but before marking, the event may be sent again. An outbox does not by itself guarantee end-to-end exactly-once delivery; it closes the gap between DB commit and intent to publish. Consumers still need idempotency.
 
-### 10.1. Bảng outbox mẫu
+### 10.1. Sample Outbox Table
 
 ~~~sql
 CREATE TABLE outbox_events (
@@ -319,11 +319,11 @@ CREATE INDEX idx_outbox_unpublished
     WHERE published_at IS NULL;
 ~~~
 
-Schema là ví dụ PostgreSQL. Production có thể dùng lease/claim, khóa hàng, CDC connector hoặc log-based publisher để tránh nhiều publisher xử lý cùng row. Cần retention, partitioning và cleanup theo audit policy.
+This schema is a PostgreSQL example. Production systems may use leases/claims, row locking, CDC connectors, or log-based publishers to prevent multiple publishers from processing the same row. Retention, partitioning, and cleanup are needed per audit policies.
 
-Publisher nên có retry giới hạn, backoff, event ID ổn định, metrics backlog/oldest age và xử lý poison row để một event lỗi không chặn toàn bảng.
+Publishers should have bounded retries, backoff, stable event IDs, backlog/oldest-age metrics, and poison-row handling so one bad event does not block the entire table.
 
-## 11. Java/Spring Boot: ghi domain và outbox trong transaction
+## 11. Java/Spring Boot: Writing Domain State and Outbox in a Transaction
 
 ~~~java
 import java.time.Instant;
@@ -398,20 +398,20 @@ class OrderApplicationService {
 }
 ~~~
 
-Ví dụ giả định repository dùng chung transaction manager và cùng database. Nếu outbox ở DB khác, transaction này không atomic. Timestamp nên tuân theo quy ước của hệ thống, không để client tùy ý quyết định thời điểm nghiệp vụ.
+This example assumes the repositories share a transaction manager and the same database. If the outbox resides in a different DB, this transaction is not atomic. Timestamps should follow system conventions rather than letting clients arbitrarily dictate business timestamps.
 
-## 12. Consumer idempotency và Inbox
+## 12. Consumer Idempotency and Inbox
 
-Broker có thể giao message nhiều lần:
-- Consumer xử lý xong nhưng ACK thất bại.
-- Process crash trước khi commit offset.
-- Publisher timeout và gửi lại.
-- Outbox publisher crash sau publish.
-- Retry policy của broker giao lại message.
+Brokers can deliver a message multiple times:
+- Consumer finishes processing, but the ACK fails.
+- Process crashes before committing offsets.
+- Publisher times out and resends.
+- Outbox publisher crashes after publishing.
+- Broker retry policies redeliver the message.
 
-Consumer nên **idempotent**: cùng một event được xử lý nhiều lần không tạo thêm hiệu ứng nghiệp vụ.
+Consumers should be **idempotent**: processing the same event multiple times produces no additional business side effects.
 
-Một bảng Inbox:
+An Inbox table:
 
 ~~~sql
 CREATE TABLE processed_messages (
@@ -422,14 +422,14 @@ CREATE TABLE processed_messages (
 );
 ~~~
 
-Trong cùng transaction local:
-1. Insert event ID vào Inbox.
-2. Nếu unique conflict, message đã xử lý; bỏ qua.
-3. Nếu insert mới, áp dụng thay đổi domain.
-4. Commit Inbox và state cùng transaction.
-5. ACK/commit offset theo semantics broker.
+Within the same local transaction:
+1. Insert the event ID into the Inbox.
+2. On unique conflict, the message was already processed; skip.
+3. On new insert, apply domain changes.
+4. Commit Inbox and state in the same transaction.
+5. ACK/commit offset according to broker semantics.
 
-Nếu đánh dấu processed và cập nhật domain ở hai transaction riêng, crash giữa hai bước có thể làm mất xử lý. Inbox và business update phải atomic trong cùng data store hoặc có giao thức recovery tương đương.
+If marking processed and updating the domain occur in separate transactions, a crash between steps can lose work. The Inbox and business update must be atomic in the same data store or have an equivalent recovery protocol.
 
 ~~~java
 @Service
@@ -461,85 +461,85 @@ class InventoryEventHandler {
 }
 ~~~
 
-Đây là ví dụ đơn giản. Reservation từ chối vì thiếu hàng là kết quả nghiệp vụ cần lưu và phát event, không phải exception để retry vô hạn. Nếu consumer gọi payment provider, Inbox local không thể atomic với provider; cần idempotency key, workflow state và reconciliation.
+This is a simplified example. A reservation rejected due to insufficient stock is a business outcome that should be persisted and emitted as an event, not thrown as an exception for infinite retries. If a consumer calls a payment provider, a local Inbox cannot be atomic with the provider; idempotency keys, workflow state, and reconciliation are needed.
 
-## 13. Delivery semantics
+## 13. Delivery Semantics
 
-**At-most-once:** message có thể mất nhưng không được giao lại theo cơ chế đó. Chỉ phù hợp dữ liệu có thể bỏ qua.
+**At-most-once:** messages may be lost but are not redelivered under that mechanism. Suitable only for expendable data.
 
-**At-least-once:** message được giao một hoặc nhiều lần đến khi xác nhận theo policy. Phổ biến vì giảm nguy cơ mất message, nhưng consumer phải xử lý duplicate.
+**At-least-once:** messages are delivered one or more times until acknowledged per policy. Common because it reduces message loss risk, though consumers must handle duplicates.
 
-**Exactly-once:** phải chỉ rõ phạm vi. Broker có thể hỗ trợ transaction/idempotent producer trong phạm vi của nó, nhưng không tự bảo đảm DB, payment provider và email chỉ tạo side effect một lần.
+**Exactly-once:** scope must be specified. A broker may support transactions/idempotent producers within its own boundaries, but it cannot automatically guarantee that databases, payment providers, and emails produce side effects only once.
 
-Đối với business workflow, cần:
-- Event ID ổn định.
-- Idempotency key theo nghiệp vụ.
+Business workflows require:
+- Stable event IDs.
+- Business-level idempotency keys.
 - Inbox/outbox.
-- Transaction boundary rõ.
-- Deduplication và reconciliation.
-- Retry có giới hạn.
-- Provider idempotency khi có hỗ trợ.
+- Clear transaction boundaries.
+- Deduplication and reconciliation.
+- Bounded retries.
+- Provider idempotency when supported.
 
-Không dựa vào nhãn exactly-once để bỏ kiểm soát ở các hệ thống bên ngoài broker.
+Do not rely on an "exactly-once" label to skip controls in systems outside the broker.
 
-## 14. Ordering, partition key và version
+## 14. Ordering, Partition Keys, and Versions
 
-Giả sử một Order có:
-- OrderCreated version 1.
-- OrderConfirmed version 2.
-- OrderCancelled version 3.
+Suppose an Order has:
+- `OrderCreated` version 1.
+- `OrderConfirmed` version 2.
+- `OrderCancelled` version 3.
 
-Nếu consumer nhận Cancelled trước Confirmed do retry hoặc partition khác nhau, state có thể sai.
+If a consumer receives `Cancelled` before `Confirmed` due to retries or differing partitions, state can become corrupted.
 
-Chiến lược:
-- Partition theo aggregate ID để event cùng aggregate vào cùng partition.
-- Gắn sequence/version tăng dần.
-- Consumer kiểm tra expected version.
-- Buffer event đến sớm nếu thiếu version trước.
-- Deduplicate và reconciliation khi có gap.
-- Không giả định thứ tự giữa các aggregate khác nhau.
+Strategies:
+- Partition by aggregate ID so events for the same aggregate land in the same partition.
+- Attach monotonically increasing sequences/versions.
+- Consumers check the expected version.
+- Buffer early events if prior versions are missing.
+- Deduplicate and reconcile when gaps occur.
+- Do not assume ordering across different aggregates.
 
-Kafka bảo đảm thứ tự trong một partition, không phải toàn bộ topic/cluster. Một queue FIFO có semantics và giới hạn khác. Chọn broker/key theo thứ tự nghiệp vụ cần giữ.
+Kafka guarantees order within a single partition, not across an entire topic or cluster. A FIFO queue has different semantics and limits. Choose brokers and keys based on the business ordering you need to preserve.
 
-Nếu projection chỉ cần trạng thái mới nhất, event cũ có thể bị bỏ qua theo version. Nhưng nếu event là business fact cần ghi sổ, bỏ event cũ có thể làm mất giao dịch hợp lệ. Phải phân biệt state replication với fact processing.
+If a projection only needs the latest state, older events may be skipped by version. However, if events are business facts to be recorded in a ledger, dropping older events can lose valid transactions. Distinguish state replication from fact processing.
 
-Không dùng wall-clock timestamp làm thứ tự duy nhất khi nhiều producer/region có clock skew. Aggregate version do owner phát hành thường đáng tin hơn.
+Do not rely solely on wall-clock timestamps for ordering when multiple producers/regions experience clock skew. Aggregate versions issued by the owner are generally more reliable.
 
-## 15. Retry, backoff và dead-letter queue
+## 15. Retries, Backoff, and Dead-Letter Queues
 
-Không phải lỗi nào cũng nên retry:
-- Network timeout tạm thời có thể retry.
-- Rate limit có thể retry sau thời gian chỉ định.
-- Database unavailable có thể retry có giới hạn.
-- Payload sai schema là lỗi permanent.
-- Business rejection như insufficient stock không nên retry vô hạn.
-- Authorization denied thường cần sửa cấu hình.
+Not all errors should be retried:
+- Transient network timeouts can be retried.
+- Rate limits can be retried after a specified delay.
+- Unavailable databases can be retried with limits.
+- Malformed schema payloads are permanent errors.
+- Business rejections like insufficient stock should not retry indefinitely.
+- Authorization denials usually require configuration fixes.
 
-Policy nên:
-1. Phân loại transient/permanent.
-2. Retry với exponential backoff và jitter.
-3. Đặt max attempts hoặc max delivery age.
-4. Ghi attempt/error metadata.
-5. Đưa poison message vào DLQ/quarantine.
-6. Alert theo DLQ depth và oldest message age.
-7. Inspect, sửa dữ liệu/code và replay có kiểm soát.
+Policies should:
+1. Classify transient vs. permanent errors.
+2. Retry with exponential backoff and jitter.
+3. Enforce max attempts or max delivery age.
+4. Record attempt/error metadata.
+5. Route poison messages to a DLQ/quarantine.
+6. Alert on DLQ depth and oldest message age.
+7. Inspect, fix data/code, and replay under control.
 
-DLQ có thể chứa PII và giao dịch; cần encryption, retention và quyền truy cập. Không log toàn bộ payload nhạy cảm.
+DLQs may contain PII and transactions; they require encryption, retention policies, and access controls. Do not log full sensitive payloads.
 
-Retry ngay lập tức có thể tạo retry storm. Giới hạn concurrency, dùng backoff, circuit breaker và backpressure để bảo vệ dependency. Không retry vô hạn một lỗi validation permanent.
+Immediate retries can trigger retry storms. Cap concurrency, use backoff, circuit breakers, and backpressure to protect dependencies. Never infinitely retry a permanent validation error.
 
-## 16. Saga: nhiều transaction local trong một workflow
+## 16. Sagas: Multiple Local Transactions in One Workflow
 
-Một giao dịch xuyên nhiều microservices thường không nằm trong một ACID transaction chung. **Saga** chia quy trình thành các transaction local; mỗi bước phát event/command và nếu thất bại thì thực hiện compensation theo nghiệp vụ.
+A transaction spanning multiple microservices generally does not fit within a single shared ACID transaction. A **Saga** splits the process into local transactions; each step emits events/commands and executes business compensation if a failure occurs.
 
-Ví dụ:
-1. Orders tạo Order PENDING.
-2. Inventory reserve stock.
-3. Payments authorize.
-4. Orders confirm.
-5. Fulfillment bắt đầu.
+Example:
+1. Orders creates a `PENDING` order.
+2. Inventory reserves stock.
+3. Payments authorizes.
+4. Orders confirms.
+5. Fulfillment starts.
 
-Nếu Payment bị từ chối, Orders yêu cầu Inventory release stock rồi đánh dấu OrderRejected.
+If Payment is declined, Orders instructs Inventory to release stock and marks `OrderRejected`.
 
 ~~~mermaid
 sequenceDiagram
@@ -555,60 +555,60 @@ sequenceDiagram
     O-->>O: OrderRejected
 ~~~
 
-**Compensation không phải rollback thời gian.** Nếu đã capture tiền, có thể phải refund; nếu đã gửi hàng, cần quy trình trả hàng. Một số side effect không thể đảo ngược hoàn toàn.
+**Compensation does not turn back time.** If funds were captured, a refund may be needed; if goods shipped, a return process is required. Some side effects cannot be completely reversed.
 
-Mỗi saga cần:
+Every saga needs:
 - Saga ID/correlation ID.
-- Trạng thái và bước hiện tại.
-- Timeout/deadline.
-- Idempotency cho command/event.
-- Compensation và retry policy.
-- Owner khi compensation thất bại.
-- Reconciliation cho trạng thái không xác định.
+- State and current step.
+- Timeouts/deadlines.
+- Idempotency for commands/events.
+- Compensation and retry policies.
+- An owner when compensation fails.
+- Reconciliation for indeterminate states.
 
-Nếu Payment provider timeout sau khi gửi authorize, không biết provider đã authorize chưa. Trước khi retry, cần query/reconcile bằng idempotency key; gửi lệnh mới có thể tạo authorization trùng.
+If the Payment provider times out after sending an authorization request, you do not know whether the provider authorized it. Before retrying, query/reconcile using the idempotency key; sending a new request could cause a duplicate authorization.
 
-## 17. Choreography và orchestration
+## 17. Choreography and Orchestration
 
-**Choreography:** mỗi service phản ứng với event và phát event tiếp theo, không có coordinator trung tâm.
+**Choreography:** each service reacts to events and emits subsequent events with no central coordinator.
 
-Ưu điểm: domain owner giữ hành động; phù hợp fan-out và luồng đơn giản. Đánh đổi: workflow nhiều nhánh khó nhìn, event chain khó debug và trạng thái tổng thể phân tán.
+Benefits: domain owners retain control of actions; suits fan-out and simple flows. Trade-offs: multi-branch workflows are hard to visualize, event chains are tough to debug, and overall state is scattered.
 
-**Orchestration:** một saga orchestrator/process manager giữ trạng thái và gửi command tới participant.
+**Orchestration:** a saga orchestrator/process manager holds state and sends commands to participants.
 
-Ưu điểm: luồng tổng thể, timeout và compensation rõ hơn. Đánh đổi: coordinator quan trọng cần HA, có thể biết quá nhiều logic domain và phải quản lý version workflow.
+Benefits: overall flow, timeouts, and compensation are clearer. Trade-offs: an important coordinator needs HA, risks absorbing too much domain logic, and requires workflow versioning.
 
-| Tiêu chí | Choreography | Orchestration |
+| Criterion | Choreography | Orchestration |
 |---|---|---|
-| Điều phối | Phân tán qua event | Workflow owner |
-| Phù hợp | Luồng đơn giản, fan-out | Nhiều bước/nhánh |
-| Quan sát | Cần correlation/flow view | Workflow state tập trung |
-| Rủi ro | Event chain rối | Coordinator thành điểm nghẽn |
-| Test | Kiểm tra tương tác event | Test state machine |
+| Coordination | Distributed via events | Workflow owner |
+| Best suited for | Simple flows, fan-out | Multi-step/branching flows |
+| Observability | Needs correlation/flow views | Centralized workflow state |
+| Risks | Tangled event chains | Coordinator becomes a bottleneck |
+| Testing | Testing event interactions | Testing a state machine |
 
-Nếu chỉ fan-out một event cho ba consumer độc lập, choreography tự nhiên. Nếu có nhiều bước, compensation, timeout và can thiệp thủ công, orchestration thường rõ ràng hơn. Orchestrator nên gửi command qua contract, không truy cập trực tiếp database của participant.
+When simply fanning out an event to three independent consumers, choreography is natural. When there are multiple steps, compensations, timeouts, and manual interventions, orchestration is usually clearer. An orchestrator should send commands through contracts rather than directly accessing participant databases.
 
-## 18. Eventual consistency và trải nghiệm người dùng
+## 18. Eventual Consistency and User Experience
 
-Khi Order Service commit đơn và phát OrderCreated, Inventory/Payment xử lý sau. Trong một khoảng thời gian:
-- Orders hiển thị PENDING.
-- Inventory đang RESERVING.
-- Payment chưa có transaction.
-- Notification chưa gửi.
+When Order Service commits an order and emits `OrderCreated`, Inventory/Payment process afterward. For a brief window:
+- Orders shows `PENDING`.
+- Inventory is `RESERVING`.
+- Payment has no transaction yet.
+- Notification has not been sent.
 
-Đây là eventual consistency nếu hệ thống hội tụ về trạng thái hợp lệ sau khi event được xử lý.
+This is eventual consistency if the system converges to a valid state once events are processed.
 
-Cần định nghĩa:
-- Người dùng thấy trạng thái trung gian nào?
-- Bao lâu là bình thường?
-- SLO freshness là bao nhiêu?
-- Quá deadline thì alert/escalation thế nào?
-- Có retry/replay không?
-- Nếu bước bị từ chối, trạng thái tổng thể là gì?
+Define:
+- Which intermediate states do users see?
+- How long is normal?
+- What is the freshness SLO?
+- How are deadline breaches alerted/escalated?
+- Are retries/replays supported?
+- If a step is rejected, what is the overall status?
 
-Eventual consistency không phải lý do để dữ liệu sai vô thời hạn. Phải có deadline, theo dõi lag, reconciliation và quy trình xử lý trạng thái không hội tụ.
+Eventual consistency is no excuse for indefinitely inconsistent data. Deadlines, lag tracking, reconciliation, and procedures for non-converging states are mandatory.
 
-Nếu API trả sau khi lưu Order PENDING, có thể dùng response:
+If an API returns after saving a `PENDING` order, it can use a response like:
 
 ~~~json
 {
@@ -619,419 +619,419 @@ Nếu API trả sau khi lưu Order PENDING, có thể dùng response:
 }
 ~~~
 
-Client poll status với backoff, nhận webhook, SSE/WebSocket hoặc push notification tùy use case. Contract phải nói rõ 202 Accepted là đã nhận yêu cầu, không đồng nghĩa thanh toán/đơn hàng hoàn tất.
+Clients poll status with backoff, receive webhooks, SSE/WebSockets, or push notifications depending on the use case. The contract must clarify that `202 Accepted` means the request was accepted, not that payment/order fulfillment is complete.
 
-## 19. Idempotency key cho request và side effect
+## 19. Idempotency Keys for Requests and Side Effects
 
-Client có thể timeout sau khi server commit đơn rồi gửi lại POST. Nếu không có idempotency, có thể tạo hai đơn.
+A client might time out after the server commits an order and resend the `POST`. Without idempotency, two orders could be created.
 
-Server lưu:
+The server stores:
 - Idempotency key.
 - Client/tenant scope.
-- Hash payload.
-- Kết quả/resource ID.
-- Trạng thái xử lý.
-- Expiry theo chính sách.
+- Payload hash.
+- Outcome/resource ID.
+- Processing state.
+- Policy-based expiry.
 
-Cùng key và cùng payload thì trả kết quả trước đó. Cùng key nhưng payload khác thì báo conflict.
+Same key and same payload returns the prior outcome. Same key with a different payload reports a conflict.
 
-Phân biệt:
-- Command ID chống xử lý lặp cùng yêu cầu.
-- Event ID chống giao event lặp.
-- Business idempotency key chống side effect nghiệp vụ trùng, ví dụ capture payment cho cùng order/attempt.
+Distinguish:
+- Command ID prevents reprocessing the same request.
+- Event ID prevents duplicate event delivery.
+- Business idempotency key prevents duplicate business side effects, such as capturing payment for the same order/attempt.
 
-Key phải ổn định qua retry của cùng thao tác; không tạo UUID mới ở mỗi lần client gửi lại.
+Keys must remain stable across retries of the same operation; do not generate a new UUID on each client retry.
 
-## 20. Schema evolution và versioning
+## 20. Schema Evolution and Versioning
 
-Producer có thể deploy độc lập với consumer, vì vậy schema phải hỗ trợ nhiều version cùng tồn tại.
+Producers can deploy independently of consumers, so schemas must support multiple coexisting versions.
 
-Nguyên tắc:
-- Thêm field optional có default/semantics rõ thường dễ tương thích.
-- Không đổi nghĩa field hiện tại mà giữ nguyên tên.
-- Không tái sử dụng field number Protobuf đã xóa.
-- Xử lý unknown enum/field theo serializer thực tế.
-- Version event khi thay đổi semantic hoặc contract-breaking.
-- Giữ fixture từ version lịch sử còn trong retention.
-- Có deprecation policy và consumer inventory.
+Principles:
+- Adding optional fields with clear defaults/semantics is typically easy to keep compatible.
+- Do not change an existing field's meaning while keeping its name.
+- Do not reuse deleted Protobuf field numbers.
+- Handle unknown enums/fields according to the actual serializer.
+- Version events when making semantic or contract-breaking changes.
+- Keep fixtures from historical versions still within retention.
+- Maintain deprecation policies and consumer inventories.
 
-Schema validation pass không bảo đảm semantic compatibility. Đổi amount từ đơn vị tiền lớn sang minor unit có thể vẫn là integer nhưng khiến consumer tính sai.
+Passing schema validation does not guarantee semantic compatibility. Changing an amount from major currency units to minor units may still pass as an integer while causing consumers to miscalculate.
 
-Schema registry có thể kiểm tra backward, forward, full hoặc transitive theo cấu hình. Cần biết chính xác chế độ và serializer đang chạy. Không chỉ nhìn việc đăng ký schema thành công.
+A schema registry can enforce backward, forward, full, or transitive compatibility depending on configuration. Know the exact mode and serializer running—do not rely solely on schema registration succeeding.
 
-Các lựa chọn:
-- Thêm field tương thích, giữ event type.
-- Tạo event type mới khi semantics thay đổi đáng kể.
-- Dùng adapter/upcaster khi replay event lịch sử.
-- Dual-publish trong migration window chỉ khi có event identity và consumer policy chống side effect trùng.
+Options:
+- Add compatible fields, keeping the event type.
+- Create a new event type when semantics change significantly.
+- Use adapters/upcasters when replaying historical events.
+- Dual-publish during a migration window only when event identity and consumer policies prevent duplicate side effects.
 
-## 21. Consumer group, scaling và backpressure
+## 21. Consumer Groups, Scaling, and Backpressure
 
-Trong Kafka, consumer group chia partition cho worker:
-- Số consumer hoạt động trong group bị giới hạn bởi số partition.
-- Tăng consumer quá số partition không tăng parallelism.
-- Restart/rebalance có thể tạm dừng xử lý.
-- Consumer chậm làm lag tăng.
-- Key ordering trong partition cần được giữ nếu business phụ thuộc.
+In Kafka, consumer groups divide partitions among workers:
+- Active consumers in a group are capped by the number of partitions.
+- Adding more consumers than partitions does not increase parallelism.
+- Restarts/rebalances can temporarily pause processing.
+- Slow consumers increase lag.
+- Key-based ordering within a partition must be preserved if business logic depends on it.
 
-Theo dõi:
-- Consumer lag theo partition.
+Monitor:
+- Consumer lag per partition.
 - Oldest unprocessed event age.
 - Processing latency.
 - Rebalance frequency/duration.
-- Error/retry/DLQ.
+- Errors/retries/DLQs.
 - Throughput.
-- Offset commit và duplicate behavior.
+- Offset commits and duplicate behavior.
 
-Khi producer nhanh hơn consumer, backlog tăng. Broker đệm nhưng không tạo năng lực vô hạn. Có thể giới hạn producer rate, tăng concurrency trong capacity, batch, giới hạn in-flight, pause partition, tách priority và scale downstream.
+When producers outpace consumers, backlogs grow. Brokers buffer messages, though capacity is finite. Options include rate-limiting producers, increasing concurrency within capacity, batching, capping in-flight work, pausing partitions, separating priorities, and scaling downstream.
 
-Không tăng worker vô hạn: nhiều consumer có thể làm DB pool quá tải. Không drop event quan trọng chỉ để giảm lag; cần replay/reconciliation có audit.
+Do not scale workers unboundedly: too many consumers can overwhelm DB pools. Never drop critical events just to reduce lag; use audited replay/reconciliation instead.
 
-## 22. Event time và processing time
+## 22. Event Time vs. Processing Time
 
-Một event có nhiều mốc:
-- Occurred time: lúc nghiệp vụ xảy ra.
-- Published time: lúc đưa vào broker.
-- Consumed time: lúc consumer nhận.
-- Processed time: lúc consumer hoàn tất.
-- Committed time: lúc state/offset được xác nhận.
+An event has multiple timestamps:
+- Occurred time: when the business fact happened.
+- Published time: when it entered the broker.
+- Consumed time: when a consumer received it.
+- Processed time: when a consumer finished.
+- Committed time: when state/offset was confirmed.
 
-Sự khác nhau giúp phân biệt producer delay, broker delay và consumer processing delay.
+These distinctions help separate producer delays, broker delays, and consumer processing delays.
 
-Với stream analytics, event có thể đến trễ hoặc sai thứ tự. Watermark biểu diễn mức thời gian event được xem là tương đối đầy đủ; nó không tự giải quyết event trễ. Chính sách late event phải nêu có cập nhật kết quả, lưu side output hay bỏ qua.
+For stream analytics, events may arrive late or out of order. A watermark indicates the point in time by which events are considered relatively complete; it does not automatically resolve late events. Late-event policies must state whether to update results, route to side outputs, or drop.
 
-Không dùng timestamp client làm nguồn duy nhất cho ordering/audit nếu client có thể gửi sai đồng hồ.
+Do not use client timestamps as the sole source for ordering/auditing if clients can send skewed clocks.
 
-## 23. Observability xuyên event flow
+## 23. Cross-Event-Flow Observability
 
-Một request HTTP có trace context; khi phát event, truyền context phù hợp để consumer nối luồng.
+An HTTP request carries trace context; when emitting events, propagate appropriate context so consumers can stitch the flow together.
 
-Metadata nên có:
-- traceparent/tracing context.
-- correlationId cho workflow.
-- causationId cho event/command trực tiếp.
-- eventId duy nhất.
-- aggregateId/version.
-- producer/consumer identity.
-- schema version.
+Metadata should include:
+- `traceparent`/tracing context.
+- `correlationId` for the workflow.
+- `causationId` for the direct parent event/command.
+- Unique `eventId`.
+- `aggregateId`/version.
+- Producer/consumer identity.
+- Schema version.
 
-Dashboard cần theo dõi:
-- Publish rate/error.
-- Outbox backlog và oldest age.
+Dashboards should monitor:
+- Publish rate/errors.
+- Outbox backlog and oldest age.
 - Broker availability/throughput.
-- Consumer lag và processing duration.
-- Retry attempts và DLQ depth.
-- Duplicate/dedup count.
+- Consumer lag and processing duration.
+- Retry attempts and DLQ depth.
+- Duplicate/dedup counts.
 - End-to-end business completion time.
-- Event age từ occurredAt đến processedAt.
-- Saga/workflow PENDING quá deadline.
+- Event age from `occurredAt` to `processedAt`.
+- Sagas/workflows `PENDING` past deadline.
 
-Broker khỏe nhưng consumer không commit offset hoặc business state không hội tụ vẫn là lỗi nghiệp vụ. Trace có sampling/retention; với giao dịch quan trọng vẫn cần business audit record bền vững gắn eventId/transaction ID.
+A healthy broker with consumers failing to commit offsets or business state failing to converge is still a business failure. Traces are subject to sampling and retention; critical transactions still require durable business audit records linked to `eventId`/transaction IDs.
 
-## 24. Security và privacy
+## 24. Security and Privacy
 
-Broker là mặt phẳng giao tiếp chứa dữ liệu nhiều service tiêu thụ. Cần:
-- Authentication cho producer/consumer.
-- Authorization theo topic/queue/action.
-- TLS/mTLS và encryption at rest.
-- Key/secret lifecycle.
-- Phân loại PII/secret trong payload.
+A broker is a communication plane holding data consumed by many services. Require:
+- Authentication for producers/consumers.
+- Authorization by topic/queue/action.
+- TLS/mTLS and encryption at rest.
+- Key/secret lifecycles.
+- Classification of PII/secrets in payloads.
 - Data minimization.
-- Retention/TTL theo mục đích.
-- Audit truy cập và thay đổi ACL.
+- Purpose-bound retention/TTL.
+- Auditing of access and ACL changes.
 - Schema validation.
-- Quyền truy cập DLQ/replay/export.
+- Access controls on DLQ/replay/exports.
 
-Consumer không cần địa chỉ đầy đủ có thể chỉ nhận customer reference. Nếu cần dữ liệu, gọi API có authorization hoặc nhận projection phù hợp.
+A consumer that does not need a full address can receive only a customer reference. If data is needed, it can call an authorized API or receive an appropriate projection.
 
-Event đã publish có thể khó thu hồi vì nhiều consumer đã lưu bản sao. Xóa topic không xóa mọi bản sao downstream, backup hay data lake. Thiết kế payload tối thiểu và retention trước khi phát.
+Published events can be hard to recall because multiple consumers store copies. Deleting a topic does not erase downstream copies, backups, or data lakes. Design minimal payloads and retention before publishing.
 
-## 25. Failure modes thường gặp
+## 25. Common Failure Modes
 
-| Failure mode | Biểu hiện | Kiểm soát |
+| Failure Mode | Symptom | Control |
 |---|---|---|
-| DB commit nhưng event mất | Consumer không biết record mới | Transactional outbox/CDC |
-| Event gửi trùng | Duplicate side effect | Event ID, Inbox, idempotency |
-| Event sai thứ tự | State regression | Partition key, version/sequence |
-| Consumer chết | Lag/backlog tăng | Retry, restart, autoscaling, alert |
-| Poison message | Một record lỗi lặp mãi | DLQ/quarantine, inspect/replay |
-| Schema incompatibility | Consumer parse thất bại | Contract tests, schema policy |
-| Retry storm | Dependency quá tải | Backoff, jitter, rate limit |
-| Mất correlation | Không nối được workflow | Trace context, correlation/causation |
-| Split-brain producer | Event conflict/duplicate | Single ownership, fencing |
-| Event loop | A phát B, B phát lại A | Causal design, loop guard |
-| Side effect timeout | Không biết đã thực hiện chưa | Provider idempotency, reconciliation |
-| Broker outage | Publish/consume dừng | Outbox backlog, HA, recovery plan |
+| DB commits, event lost | Consumers unaware of new record | Transactional outbox/CDC |
+| Duplicate event sent | Duplicate side effects | Event ID, Inbox, idempotency |
+| Out-of-order events | State regression | Partition keys, versions/sequences |
+| Consumer crash | Lag/backlog grows | Retries, restarts, autoscaling, alerts |
+| Poison message | One record fails repeatedly | DLQ/quarantine, inspect/replay |
+| Schema incompatibility | Consumer fails to parse | Contract tests, schema policies |
+| Retry storm | Dependency overloaded | Backoff, jitter, rate limits |
+| Lost correlation | Cannot trace workflow | Trace context, correlation/causation |
+| Split-brain producer | Conflicting/duplicate events | Single ownership, fencing |
+| Event loop | A emits B, B re-emits A | Causal design, loop guards |
+| Side effect timeout | Outcome unknown | Provider idempotency, reconciliation |
+| Broker outage | Publish/consume stops | Outbox backlog, HA, recovery plan |
 
-Thiết kế tốt giả định process có thể crash ở mọi thời điểm: trước publish, sau publish, trước DB commit, sau side effect và trước ACK. Mỗi điểm cần trạng thái phục hồi rõ.
+Good design assumes a process can crash at any moment: before publishing, after publishing, before DB commit, after a side effect, and before ACK. Each point requires a clear recovery state.
 
-## 26. CDC và event-driven integration
+## 26. CDC and Event-Driven Integration
 
-Change Data Capture đọc thay đổi từ transaction log của database và phát ra stream. Nó hữu ích khi tích hợp legacy khó sửa code, đồng bộ read model/search/data platform hoặc tránh dual-write trực tiếp.
+Change Data Capture reads changes from a database transaction log and emits streams. It is useful when integrating legacy systems whose code is hard to modify, syncing read models/search/data platforms, or avoiding direct dual writes.
 
-Nhưng CDC thường phát database change, không tự mang business semantics. Một row update không tự chứng minh OrderConfirmed theo nghĩa nghiệp vụ.
+However, CDC typically emits database changes without inherent business semantics. A row update does not inherently prove `OrderConfirmed` in a business sense.
 
-Phân biệt:
-- Business event: ý nghĩa domain do owner công bố.
-- CDC record: thay đổi ở storage layer.
-- Integration event: contract thiết kế cho consumer khác.
+Distinguish:
+- Business event: domain meaning published by the owner.
+- CDC record: storage-layer change.
+- Integration event: contract designed for other consumers.
 
-Có thể dùng CDC để vận chuyển outbox table, giữ business semantics và tận dụng transaction log. Không nên công bố toàn bộ bảng nội bộ làm contract lâu dài nếu schema không được thiết kế cho consumer.
+CDC can transport an outbox table, preserving business semantics while leveraging the transaction log. Avoid exposing entire internal tables as long-term contracts if schemas are not designed for consumers.
 
-## 27. Replay và rebuild read model
+## 27. Replay and Rebuilding Read Models
 
-Replay hữu ích khi consumer có bug đã sửa, cần dựng lại projection, thêm consumer mới hoặc chuyển broker/data store.
+Replay is useful when a consumer bug is fixed, projections need rebuilding, new consumers are added, or migrating brokers/data stores.
 
-Cần chuẩn bị:
-- Retention đủ dài hoặc archive.
-- Schema lịch sử đọc được.
-- Upcaster/adapter.
+Preparation needed:
+- Sufficient retention or archives.
+- Readable historical schemas.
+- Upcasters/adapters.
 - Idempotency/replay mode.
-- Tốc độ replay không làm nghẽn production.
-- Checkpoint và resume.
-- Reconciliation sau replay.
-- Tách side effect khỏi projection rebuild.
+- Replay rate throttling so production is not choked.
+- Checkpoints and resume capability.
+- Post-replay reconciliation.
+- Separating side effects from projection rebuilds.
 
-Replay không được gửi lại email/payment/shipment như event vừa xảy ra. Consumer cần phân biệt chế độ rebuild projection với chế độ side effect; có thể dùng consumer group/sink riêng hoặc replay adapter không có quyền external action.
+Replay must never re-send emails, payments, or shipments as newly occurring events. Consumers must separate projection-rebuild mode from side-effect mode; use separate consumer groups/sinks or replay adapters lacking external action permissions.
 
-## 28. Kiểm thử producer và consumer
+## 28. Testing Producers and Consumers
 
-Test strategy nên có nhiều tầng:
+A test strategy should span multiple layers:
 
-**Unit test**
-- Domain event được tạo đúng khi state transition hợp lệ.
-- Không phát event khi transaction nghiệp vụ thất bại.
-- Payload có đúng semantics.
+**Unit tests**
+- Domain events are created accurately on valid state transitions.
+- No events are emitted when business transactions fail.
+- Payloads carry accurate semantics.
 
-**Component test**
-- Outbox row và domain record commit cùng transaction.
-- Publisher claim/retry đúng.
-- Inbox và business update atomic.
-- DLQ/invalid payload được phân loại.
+**Component tests**
+- Outbox rows and domain records commit in the same transaction.
+- Publisher claims/retries properly.
+- Inbox and business updates are atomic.
+- DLQ/invalid payloads are classified correctly.
 
-**Contract test**
-- Producer schema tương thích với consumer versions.
-- Consumer xử lý unknown optional field/enum.
-- Semantic fixture đúng currency/status/version.
+**Contract tests**
+- Producer schemas remain compatible with consumer versions.
+- Consumers handle unknown optional fields/enums.
+- Semantic fixtures verify currency/status/version values.
 
-**Integration test**
-- Broker/serializer/partition thực.
-- Offset/ack/retry.
-- Duplicate delivery và consumer restart.
+**Integration tests**
+- Real brokers/serializers/partitions.
+- Offset/ack/retry behavior.
+- Duplicate delivery and consumer restarts.
 - Publisher crash windows.
 
-**End-to-end test**
-- Critical journey xuyên service.
-- Saga success và compensation.
-- Workflow timeout/replay.
+**End-to-end tests**
+- Critical cross-service journeys.
+- Saga success and compensation.
+- Workflow timeouts/replays.
 - Data reconciliation.
 
-Không chỉ test happy path. Crash, retry và duplicate thường quyết định EDA có an toàn hay không. Với Java, Testcontainers có thể chạy PostgreSQL và broker thật cho integration tests; không cần khởi động hạ tầng đó cho mọi unit test.
+Do not test only the happy path. Crashes, retries, and duplicates usually determine whether EDA is safe. With Java, Testcontainers can spin up real PostgreSQL and brokers for integration tests; there is no need to launch that infrastructure for every unit test.
 
-## 29. Chọn choreography hay orchestration
+## 29. Choosing Choreography or Orchestration
 
-Hỏi:
-- Có bao nhiêu bước và nhánh?
-- Compensation/timeout có phức tạp không?
-- Cần audit trạng thái tổng thể ở một nơi không?
-- Một team có ownership workflow không?
-- Consumer có thể phản ứng độc lập không?
-- Có nguy cơ event chain/vòng lặp khó hiểu không?
-- Có cần can thiệp thủ công không?
+Ask:
+- How many steps and branches are there?
+- Are compensation and timeouts complex?
+- Is centralized auditability of overall workflow state needed?
+- Does a single team own the workflow?
+- Can consumers react independently?
+- Is there a risk of hard-to-follow event chains or loops?
+- Is manual intervention needed?
 
-Nếu chỉ fan-out một event cho ba consumer độc lập, choreography tự nhiên. Nếu có nhiều bước, compensation, timeout và trạng thái tổng thể, orchestration có thể rõ hơn.
+If simply fanning out one event to three independent consumers, choreography is natural. If there are many steps, compensations, timeouts, and overall state tracking, orchestration can be clearer.
 
-Không dùng orchestrator để truy cập trực tiếp database của mọi service. Nó gửi command qua contract; mỗi domain vẫn sở hữu transaction và dữ liệu.
+Do not let an orchestrator directly access every service's database. It issues commands through contracts; each domain retains ownership of its transactions and data.
 
-## 30. Khi nào không nên dùng EDA?
+## 30. When Not to Use EDA
 
-EDA có thể không phù hợp khi:
-- Ứng dụng nhỏ, ít domain và transaction cần đơn giản.
-- Người dùng cần kết quả cuối trong một request ngắn.
-- Đội không có năng lực vận hành broker/consumer/replay.
-- Luồng event không giảm coupling thực sự.
-- Consumer luôn gọi ngược producer ngay sau khi nhận event.
-- Dữ liệu nhạy cảm khó phân phối qua nhiều bản sao.
-- Cần consistency mạnh xuyên nhiều bước và không có workflow/compensation phù hợp.
-- Message volume thấp nhưng broker tạo thêm nhiều hạ tầng và công vận hành.
+EDA may be unsuitable when:
+- The application is small with few domains and simple transactions.
+- Users need the final outcome within a single short request.
+- The team lacks operational capacity for brokers, consumers, and replay.
+- Event flows do not genuinely reduce coupling.
+- Consumers immediately call back to the producer upon every event.
+- Sensitive data cannot easily be distributed across multiple copies.
+- Strong multi-step consistency is required without suitable workflow/compensation designs.
+- Message volume is low, yet a broker introduces heavy infrastructure and operational work.
 
-Có thể bắt đầu bằng modular monolith với domain event nội bộ, rồi chuyển một số event thành integration contract khi có nhu cầu. Không cần xây broker trước khi xác định luồng nghiệp vụ và semantics.
+You can start with a modular monolith using internal domain events and promote selected events to integration contracts when needed. Do not stand up a broker before defining business flows and semantics.
 
-## 31. Case study: Checkout event-driven
+## 31. Case Study: Event-Driven Checkout
 
-**Bối cảnh:** Checkout gọi Inventory, Payment và Notification trong một request. Notification chậm khiến người dùng timeout dù order đã tạo.
+**Context:** Checkout calls Inventory, Payment, and Notification in a single request. Slow Notification causes user timeouts even after the order is created.
 
-Thiết kế:
-1. Checkout tạo Order PENDING và outbox event trong một transaction.
-2. API trả trạng thái cùng order ID.
-3. Inventory consumer nhận ReserveInventory.
-4. Inventory phát InventoryReserved hoặc InventoryRejected.
-5. Saga điều phối Payment authorization.
-6. Payment xác nhận thì Order chuyển CONFIRMED.
-7. Notification consumer gửi thông báo độc lập.
-8. Payment thất bại thì saga release inventory và đánh dấu rejected.
-9. Dashboard theo dõi order completion time, queue age, payment uncertainty và DLQ.
+Design:
+1. Checkout creates a `PENDING` order and an outbox event in one transaction.
+2. The API returns the status with the order ID.
+3. Inventory consumer receives `ReserveInventory`.
+4. Inventory emits `InventoryReserved` or `InventoryRejected`.
+5. Saga coordinates Payment authorization.
+6. Upon Payment confirmation, Order transitions to `CONFIRMED`.
+7. Notification consumer sends alerts independently.
+8. If Payment fails, the saga releases inventory and marks the order rejected.
+9. Dashboards track order completion time, queue age, payment uncertainty, and DLQs.
 
-Điều kiện thành công:
-- Không mất event sau DB commit.
-- Duplicate không tạo reservation/payment trùng.
-- Order không PENDING vô hạn.
-- Provider timeout được reconciliation.
-- Người dùng thấy trạng thái chính xác.
-- Notification lỗi không làm sai trạng thái đơn.
-- Có runbook DLQ/replay/compensation.
+Success criteria:
+- No events lost after DB commit.
+- Duplicates do not create duplicate reservations or payments.
+- Orders do not stay `PENDING` indefinitely.
+- Provider timeouts are reconciled.
+- Users see accurate status.
+- Notification failures do not corrupt order state.
+- DLQ/replay/compensation runbooks exist.
 
-EDA tách notification khỏi critical transaction nhưng không loại bỏ trách nhiệm quản lý workflow.
+EDA decouples notifications from the critical transaction without eliminating responsibility for workflow management.
 
-## 32. Case study: Notification consumer
+## 32. Case Study: Notification Consumer
 
-Order Service phát OrderConfirmed. Notification Service nhận event và gửi email/push.
+Order Service emits `OrderConfirmed`. Notification Service consumes the event and sends emails/push notifications.
 
-Cần giải quyết:
-- Email gửi trùng: idempotency theo event/recipient/template.
-- Provider timeout nhưng email đã gửi: reconcile nếu provider có delivery ID.
-- Template thay đổi: tách template logic khỏi event contract.
-- Consent thay đổi: kiểm tra policy hiện tại theo contract.
-- Queue backlog: SLO freshness và alert.
-- Replay lịch sử: không gửi lại email ngoài ý muốn.
+Issues to address:
+- Duplicate emails: idempotency by event/recipient/template.
+- Provider timeout after email sent: reconcile if the provider supplies a delivery ID.
+- Template changes: decouple template logic from the event contract.
+- Consent changes: check current policies per contract.
+- Queue backlog: freshness SLOs and alerts.
+- Historical replay: avoid unintended resending of emails.
 
-Notification xử lý async được, nhưng business policy và consent vẫn quyết định có gửi hay không.
+Notifications can run asynchronously, though business policies and user consent still govern whether to send.
 
-## 33. Case study: Analytics consumer và read model
+## 33. Case Study: Analytics Consumer and Read Models
 
-OrderCreated/PaymentCaptured có thể cập nhật dashboard analytics:
-- Consumer đọc event độc lập.
-- Chuẩn hóa và aggregate.
-- Lưu vào warehouse/read model.
-- Chấp nhận eventual consistency vài phút nếu báo cáo cho phép.
+`OrderCreated`/`PaymentCaptured` can update analytics dashboards:
+- Consumers read events independently.
+- Normalize and aggregate data.
+- Write to warehouse/read models.
+- Tolerate eventual consistency of a few minutes if reporting allows.
 
-Nếu Analytics lag, Checkout không nên bị block. Nhưng broker retention phải đủ, pipeline cần checkpoint, replay không nhân đôi doanh thu, late event cập nhật đúng business time và dashboard hiển thị freshness.
+If Analytics lags, Checkout must not block. However, broker retention must suffice, pipelines need checkpoints, replays must not double-count revenue, late events must update the proper business time, and dashboards must display freshness.
 
-Đây là lợi ích fan-out: producer không phải gọi Analytics đồng bộ trong giao dịch.
+This is the fan-out benefit: producers do not need to call Analytics synchronously during transactions.
 
-## 34. Chuyển từ synchronous sang EDA từng bước
+## 34. Migrating Step by Step from Synchronous to EDA
 
-Không rewrite mọi luồng một lần:
-1. Inventory synchronous calls và critical path.
-2. Chọn tác vụ không cần kết quả tức thời.
-3. Xác định event fact/command semantics.
-4. Tạo contract và owner.
-5. Thêm outbox cho producer.
-6. Xây một consumer idempotent.
-7. Thêm trạng thái workflow và API status.
-8. Đo end-to-end latency, lag và business completion.
-9. Chạy shadow/compare nếu phù hợp.
-10. Bỏ call sync cũ sau khi có bằng chứng.
-11. Diễn tập broker outage, duplicate, replay và DLQ.
+Do not rewrite every flow at once:
+1. Inventory synchronous calls and critical paths.
+2. Select tasks that do not need immediate results.
+3. Define event fact/command semantics.
+4. Establish contracts and owners.
+5. Add an outbox to the producer.
+6. Build an idempotent consumer.
+7. Add workflow states and a status API.
+8. Measure end-to-end latency, lag, and business completion.
+9. Run shadow/comparison tests if applicable.
+10. Remove old sync calls once evidence confirms readiness.
+11. Drill broker outages, duplicates, replays, and DLQs.
 
-Bắt đầu với Notification hoặc Analytics thường dễ hơn một bước tài chính khó đảo ngược. Chọn pilot có blast radius kiểm soát được.
+Starting with Notification or Analytics is usually easier than an irreversible financial step. Choose a pilot with a bounded blast radius.
 
-## 35. Chi phí và vận hành
+## 35. Costs and Operations
 
-EDA thêm broker/managed messaging, network, serialization, schema registry, outbox/inbox, consumer compute, DLQ/replay, telemetry và on-call.
+EDA adds brokers/managed messaging, networking, serialization, schema registries, outbox/inbox tables, consumer compute, DLQ/replay tooling, telemetry, and on-call load.
 
-Nó có thể giảm coupling đồng bộ, tải critical path và cho phép consumer scale riêng. Nhưng nếu event volume thấp, consumer ít và mọi luồng cần response ngay, broker có thể là overhead.
+It can reduce synchronous coupling, offload the critical path, and let consumers scale independently. Yet if event volumes are low, consumers are few, and all flows need immediate responses, a broker can be pure overhead.
 
-Đo:
-- Cost per event và per completed workflow.
+Measure:
+- Cost per event and per completed workflow.
 - Broker storage/retention.
 - Consumer idle capacity.
 - End-to-end processing latency.
 - Backlog age.
-- Retry/DLQ rate.
-- Operational toil và incident impact.
+- Retry/DLQ rates.
+- Operational toil and incident impact.
 
-Không thêm Kafka chỉ vì microservices. Managed queue hoặc outbox + worker có thể đủ cho use case nhỏ.
+Do not add Kafka just because you have microservices. Managed queues or an outbox + worker may suffice for smaller use cases.
 
-## 36. Anti-patterns thường gặp
+## 36. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| Dùng event cho mọi giao tiếp | Khó debug, eventual consistency không cần thiết | Chọn sync/async theo nhu cầu |
-| Phát event trước DB commit | Consumer thấy sự kiện không tồn tại | Transactional outbox |
-| DB rồi publish trực tiếp không outbox | Có thể mất event khi crash | Outbox hoặc CDC |
-| Consumer không idempotent | Duplicate side effect | Inbox/idempotency key |
-| Dùng timestamp để bảo đảm thứ tự | Clock skew/event trễ | Aggregate version/sequence |
-| Một topic cho mọi domain | Quyền và contract khó quản lý | Topic theo ownership |
-| Event mang toàn bộ entity | Lộ dữ liệu/coupling schema | Payload tối thiểu |
-| Consumer gọi ngược producer mọi lần | Async biến thành sync dependency | Read model/state transfer |
-| Retry vô hạn | Poison message/retry storm | Backoff, max attempts, DLQ |
-| Không theo dõi lag | Business workflow bị treo | Freshness/business SLO |
-| Gọi event sourcing là EDA | Chọn sai độ phức tạp | Phân biệt nguồn sự thật và transport |
-| Saga không có compensation | Workflow mắc kẹt | State machine/recovery |
-| Replay có side effect | Email/payment/shipment trùng | Replay-safe consumer |
-| Schema registry pass là đủ | Semantic mismatch | Contract tests |
-| Choreography quá nhiều bước | Luồng khó hiểu | Orchestrator khi phù hợp |
-| Không có owner cho event | Breaking change bất ngờ | Catalog và contract owner |
+| Using events for all communication | Hard to debug, unnecessary eventual consistency | Choose sync/async by need |
+| Emitting events before DB commit | Consumers see nonexistent state | Transactional outbox |
+| DB write then direct publish without outbox | Events lost on crash | Outbox or CDC |
+| Non-idempotent consumers | Duplicate side effects | Inbox/idempotency keys |
+| Relying on timestamps for ordering | Clock skew/late events | Aggregate versions/sequences |
+| One topic for every domain | Hard to manage permissions and contracts | Ownership-aligned topics |
+| Events carrying entire entities | Data exposure/schema coupling | Minimal payloads |
+| Consumers calling back producer every time | Async degrades into sync dependency | Read models/state transfer |
+| Infinite retries | Poison messages/retry storms | Backoff, max attempts, DLQ |
+| Not monitoring lag | Business workflows hang | Freshness/business SLOs |
+| Equating event sourcing with EDA | Wrong complexity level | Separate source of truth from transport |
+| Sagas without compensation | Stuck workflows | State machines/recovery |
+| Replay triggering side effects | Duplicate emails/payments/shipments | Replay-safe consumers |
+| Treating schema registry pass as enough | Semantic mismatches | Contract tests |
+| Overly long choreography chains | Hard-to-understand flows | Orchestrator when appropriate |
+| Events without owners | Unexpected breaking changes | Catalog and contract owners |
 
-## 37. Bài tập thực hành
+## 37. Practice Exercises
 
-**Bài A — chọn sync hay async:** Checkout gọi Inventory, Payment, Notification và Analytics. Phân loại bước nào cần câu trả lời ngay, bước nào event-driven. Nêu ảnh hưởng UX và SLO.
+**Exercise A — Choosing sync or async:** Checkout calls Inventory, Payment, Notification, and Analytics. Classify which steps require an immediate response and which can be event-driven. Explain the UX and SLO impacts.
 
-**Bài B — command/event:** Với ReserveInventory, InventoryReserved, CapturePayment và PaymentCaptured, phân loại command/event và xác định producer/owner.
+**Exercise B — Commands/events:** For `ReserveInventory`, `InventoryReserved`, `CapturePayment`, and `PaymentCaptured`, classify each as a command or event and identify the producer/owner.
 
-**Bài C — outbox crash:** DB commit thành công, publisher gửi event rồi crash trước khi đánh dấu published. Mô tả duplicate và cách consumer ngăn side effect trùng.
+**Exercise C — Outbox crash:** The DB commits successfully, the publisher sends the event, and then crashes before marking it published. Describe the duplicate delivery and how consumers prevent duplicate side effects.
 
-**Bài D — inbox atomicity:** Consumer insert processed_messages rồi crash trước update Inventory. Đề xuất transaction boundary để không mất xử lý.
+**Exercise D — Inbox atomicity:** A consumer inserts into `processed_messages` and crashes before updating Inventory. Propose a transaction boundary to avoid losing work.
 
-**Bài E — ordering:** OrderCreated v1, OrderConfirmed v2, OrderCancelled v3 đến sai thứ tự. Thiết kế partition key, aggregate version và xử lý gap.
+**Exercise E — Ordering:** `OrderCreated` v1, `OrderConfirmed` v2, and `OrderCancelled` v3 arrive out of order. Design partition keys, aggregate versions, and gap handling.
 
-**Bài F — saga:** Payment authorize thành công nhưng response timeout; Inventory reservation hết hạn. Xây state machine, reconciliation và compensation tránh capture/refund sai.
+**Exercise F — Saga:** Payment authorization succeeds, but the response times out; Inventory reservation expires. Build a state machine, reconciliation, and compensation to avoid erroneous captures/refunds.
 
-**Bài G — schema evolution:** Producer thêm enum PaymentState mới; consumer cũ dùng strict deserializer. Đề xuất contract/versioning và rollout sequence.
+**Exercise G — Schema evolution:** Producer adds a new `PaymentState` enum value; an older consumer uses a strict deserializer. Propose a contract/versioning and rollout sequence.
 
-**Bài H — event sourcing:** So sánh Orders dùng bảng trạng thái + outbox với event-sourced aggregate. Nêu yêu cầu audit/replay nào khiến event sourcing đáng giá.
+**Exercise H — Event sourcing:** Compare Orders using state tables + outbox versus an event-sourced aggregate. Identify audit/replay requirements that justify event sourcing.
 
-**Bài I — consumer lag:** Kafka lag tăng liên tục, broker vẫn healthy. Thiết kế dashboard, alert, backpressure và scale mà không làm DB quá tải.
+**Exercise I — Consumer lag:** Kafka lag grows continuously while the broker remains healthy. Design dashboards, alerts, backpressure, and scaling without overloading the DB.
 
-**Bài J — privacy:** Event chứa email/địa chỉ được phát tới 12 consumer và data lake. Xây data minimization, retention, deletion và audit policy.
+**Exercise J — Privacy:** An event containing email/address is broadcast to 12 consumers and a data lake. Design data minimization, retention, deletion, and audit policies.
 
-**Bài K — replay:** Rebuild Order Read Model từ 30 ngày event. Thiết kế consumer group, checkpoint, rate limit và cách ngăn gửi lại email/payment.
+**Exercise K — Replay:** Rebuild an Order Read Model from 30 days of events. Design consumer groups, checkpoints, rate limits, and safeguards to avoid resending emails/payments.
 
-**Bài L — choreography:** Quy trình có 8 event và 5 service. Vẽ dependency graph, chỉ ra điểm khó quan sát và khi nào chuyển sang orchestrator.
+**Exercise L — Choreography:** A process involves 8 events and 5 services. Sketch the dependency graph, highlight observability blind spots, and identify when to switch to an orchestrator.
 
-**Bài M — migration:** Chuyển Notification từ sync sang async. Viết lộ trình outbox, idempotency, consent, DLQ, SLO freshness và rollback.
+**Exercise M — Migration:** Move Notification from sync to async. Write a plan covering outbox, idempotency, consent, DLQs, freshness SLOs, and rollback.
 
-**Bài N — failure drill:** Broker ngừng publish 10 phút rồi hoạt động lại. Định nghĩa outbox backlog, recovery capacity, retry và điều kiện hệ thống trở lại bình thường.
+**Exercise N — Failure drill:** The broker stops accepting publishes for 10 minutes and recovers. Define outbox backlog behavior, recovery capacity, retries, and return-to-normal criteria.
 
-## 38. Checklist thiết kế EDA cho microservices
+## 38. EDA Design Checklist for Microservices
 
-1. Ranh giới service và owner rõ theo bounded context.
-2. Phân biệt command, domain event và integration event.
-3. Định nghĩa semantics: event phát khi nào và chứng minh điều gì.
-4. Chọn queue/pub-sub/log theo delivery và replay requirements.
-5. Xác định sync/async dựa vào UX và business deadline.
-6. Event envelope có ID, schema version, correlation và causation.
-7. Dùng outbox/CDC để tránh mất event giữa DB commit và publish.
-8. Consumer idempotent với Inbox hoặc cơ chế tương đương.
-9. Xác định ordering theo aggregate/partition key và version.
-10. Retry/backoff/DLQ có giới hạn và owner.
-11. Saga/workflow có timeout, compensation và reconciliation.
-12. Eventual consistency có SLO freshness và trạng thái người dùng.
-13. Schema evolution có compatibility tests và deprecation policy.
-14. Replay an toàn, không tái thực hiện external side effects.
-15. Observability xuyên workflow với trace/correlation và business metrics.
+1. Clear service boundaries and owners aligned with bounded contexts.
+2. Distinguish commands, domain events, and integration events.
+3. Define semantics: when events are emitted and what facts they prove.
+4. Choose queues/pub-sub/logs based on delivery and replay requirements.
+5. Determine sync/async based on UX and business deadlines.
+6. Event envelopes include ID, schema version, correlation, and causation.
+7. Use outbox/CDC to prevent losing events between DB commit and publish.
+8. Consumers are idempotent via Inbox or equivalent mechanisms.
+9. Define ordering via aggregate/partition keys and versions.
+10. Bounded retries/backoff/DLQs with clear ownership.
+11. Sagas/workflows include timeouts, compensation, and reconciliation.
+12. Eventual consistency has freshness SLOs and user-facing states.
+13. Schema evolution includes compatibility tests and deprecation policies.
+14. Safe replay without re-executing external side effects.
+15. Cross-workflow observability with traces/correlation and business metrics.
 16. Security/privacy: least privilege, data minimization, retention.
-17. Capacity/backpressure bảo vệ broker và downstream.
-18. Integration tests mô phỏng duplicate, crash, reorder và provider timeout.
-19. Runbook cho lag, DLQ, outbox backlog và replay.
-20. Đo TCO của broker, storage, telemetry và công vận hành.
+17. Capacity/backpressure protecting brokers and downstream systems.
+18. Integration tests simulating duplicates, crashes, reordering, and provider timeouts.
+19. Runbooks for lag, DLQs, outbox backlogs, and replays.
+20. Measure TCO of brokers, storage, telemetry, and operational effort.
 
-## 39. Ghi nhớ
+## 39. Key Takeaways
 
-- **Microservices chia hệ thống theo ranh giới sở hữu và triển khai; EDA tổ chức giao tiếp qua sự kiện.** Hai cách tiếp cận bổ trợ nhau nhưng không đồng nghĩa.
-- **Không phải mọi lời gọi nên chuyển thành event.** Sync phù hợp khi cần câu trả lời ngay; async phù hợp với công việc nền, fan-out và xử lý độc lập.
-- **Command yêu cầu hành động; event thông báo điều đã xảy ra.** Semantics rõ giúp consumer không hiểu sai trạng thái nghiệp vụ.
-- **Domain event và integration event khác mục đích.** Không công bố cấu trúc nội bộ hoặc dữ liệu nhạy cảm.
-- **Transactional outbox** giảm rủi ro mất event sau DB commit; **Inbox/idempotency** xử lý duplicate delivery.
-- **At-least-once phổ biến**, vì vậy consumer phải idempotent. Exactly-once phải giới hạn theo phạm vi thực tế.
-- **Ordering chỉ được bảo đảm trong phạm vi broker định nghĩa**, thường theo partition/key; dùng aggregate version để kiểm tra thứ tự nghiệp vụ.
-- **Saga** điều phối nhiều transaction local; compensation không phải rollback thời gian.
-- **Eventual consistency cần deadline và reconciliation**, không phải trạng thái chờ vô hạn.
-- **Event sourcing khác EDA**; không cần event store làm nguồn sự thật chỉ vì dùng broker.
-- **Schema evolution và replay** là một phần của contract.
-- **Observability phải theo business workflow**, không chỉ trạng thái broker.
-- **Security/privacy cần thiết kế trước khi event lan sang nhiều consumer**.
-- **EDA có cost floor và công vận hành**; dùng khi nó giải quyết nhu cầu thực.
+- **Microservices partition systems by ownership and deployment boundaries; EDA organizes communication through events.** The two approaches complement each other but are not synonymous.
+- **Not every call should become an event.** Sync fits when immediate answers are needed; async fits background tasks, fan-out, and independent processing.
+- **Commands request actions; events announce facts that occurred.** Clear semantics prevent consumers from misinterpreting business state.
+- **Domain events and integration events serve different purposes.** Do not expose internal structures or sensitive data.
+- **Transactional outbox** reduces the risk of lost events after DB commits; **Inbox/idempotency** handles duplicate delivery.
+- **At-least-once delivery is common**, so consumers must be idempotent. Exactly-once must be bounded to its practical scope.
+- **Ordering is only guaranteed within the broker's defined scope**, typically per partition/key; use aggregate versions to verify business order.
+- **Sagas** coordinate multiple local transactions; compensation does not turn back time.
+- **Eventual consistency requires deadlines and reconciliation**, not open-ended waiting.
+- **Event sourcing differs from EDA**; an event store is not required as the source of truth simply because you use a broker.
+- **Schema evolution and replay** are part of the contract.
+- **Observability must follow business workflows**, not just broker health.
+- **Security and privacy must be designed before events fan out to many consumers.**
+- **EDA carries a baseline cost and operational overhead**; use it when it solves real needs.
 
-Kết hợp microservices với kiến trúc hướng sự kiện có giá trị khi **mỗi service sở hữu rõ một capability, công bố những sự kiện có ý nghĩa nghiệp vụ, và consumer xử lý độc lập trong giới hạn nhất quán được công bố**. Thành công không nằm ở số topic hay broker, mà ở việc hệ thống chịu được chậm trễ, duplicate, lỗi và thay đổi phiên bản mà vẫn giữ đúng trạng thái nghiệp vụ và trải nghiệm người dùng.
+Combining microservices with event-driven architecture adds value when **each service clearly owns a capability, publishes events with clear business meaning, and consumers process independently within declared consistency boundaries**. Success lies not in the number of topics or brokers, but in the system's ability to withstand delays, duplicates, failures, and version changes while preserving accurate business state and user experience.

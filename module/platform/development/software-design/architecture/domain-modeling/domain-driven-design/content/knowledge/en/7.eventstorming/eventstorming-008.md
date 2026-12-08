@@ -1,631 +1,631 @@
-# Chuyển kết quả buổi trao đổi thành ví dụ, thuật ngữ và giả thuyết cần kiểm chứng
+# Turning Workshop Outcomes into Examples, Terminology, and Testable Hypotheses
 
-EventStorming giúp chuyên gia nghiệp vụ và đội phát triển cùng khám phá cách một lĩnh vực hoạt động thông qua sự kiện, quyết định, vai trò và các tình huống thực tế. Một workshop có thể tạo ra rất nhiều sticky note, dòng thời gian, câu hỏi và cuộc tranh luận có giá trị. Tuy nhiên, bảng workshop chỉ là dấu vết của quá trình khám phá. Nếu không tổng hợp và xác minh, nhóm dễ nhầm ý kiến cá nhân với quy tắc đã thống nhất, nhầm giả thuyết với sự thật hoặc đưa những thuật ngữ chưa rõ nghĩa vào mô hình phần mềm.
+EventStorming helps domain experts and development teams explore together how a domain operates through events, decisions, roles, and real-world scenarios. A workshop can generate many sticky notes, timelines, questions, and valuable debates. However, the workshop board is merely a trace of the discovery process. Without synthesis and verification, the team easily confuses personal opinions with agreed rules, confuses hypotheses with facts, or introduces ambiguous terms into the software model.
 
-Trong Domain-Driven Design (DDD), kết quả EventStorming cần được chuyển thành tri thức có thể sử dụng tiếp: ví dụ nghiệp vụ cụ thể, glossary theo ngữ cảnh, danh sách sự kiện và quy tắc đã xác nhận, cùng các giả thuyết và câu hỏi mở có người chịu trách nhiệm kiểm chứng. Các đầu ra này tạo cầu nối giữa hiểu biết trong workshop với Ubiquitous Language, mô hình miền, tiêu chí chấp nhận và những quyết định Strategic Design hoặc Tactical Design.
+In Domain-Driven Design (DDD), EventStorming outcomes must be turned into actionable knowledge: concrete business examples, context-specific glossaries, confirmed event and rule lists, along with hypotheses and open questions assigned to accountable owners for verification. These outputs bridge workshop insights to the Ubiquitous Language, domain model, acceptance criteria, and Strategic Design or Tactical Design decisions.
 
-Bài học này tập trung vào công việc sau workshop: làm sạch và cấu trúc hóa kết quả, tạo ví dụ có thể kiểm tra, chuẩn hóa thuật ngữ, quản lý giả thuyết, xác minh bằng bằng chứng và duy trì mối liên hệ giữa phát hiện với quyết định thiết kế.
+This lesson focuses on post-workshop work: cleaning up and structuring outcomes, creating testable examples, standardizing terminology, managing hypotheses, verifying with evidence, and maintaining traceability between discoveries and design decisions.
 
-## 1. Vì sao không thể dùng nguyên bảng workshop làm mô hình?
+## 1. Why Can't the Raw Workshop Board Be Used as the Model?
 
-Trong workshop, người tham gia thường viết nhanh để đưa hiểu biết ra ngoài, đặt câu hỏi, phản biện và điều chỉnh cách hiểu. Một sticky note có thể là sự kiện, lệnh, vai trò, chính sách, màn hình, hệ thống bên ngoài, câu hỏi hoặc một ý tưởng chưa được xác nhận. Màu sắc và vị trí giúp điều phối thảo luận, nhưng bản thân chúng không chứng minh một nội dung là đúng.
+During a workshop, participants write quickly to externalize knowledge, ask questions, challenge assumptions, and adjust understanding. A sticky note may be an event, command, role, policy, screen, external system, question, or unconfirmed idea. Colors and positions facilitate discussion, yet by themselves they do not prove any content is true.
 
-Một bảng EventStorming thường chứa:
+An EventStorming board typically contains:
 
-- Các sự kiện được kể lại từ kinh nghiệm hoặc tài liệu.
-- Các lệnh và quyết định được cho là tạo ra sự kiện.
-- Vai trò, người dùng hoặc hệ thống thực hiện hành động.
-- Chính sách hoặc quy trình tự động phản ứng với sự kiện.
-- Các hệ thống bên ngoài và điểm tích hợp.
-- Những câu hỏi, mâu thuẫn, giả định và vùng nóng (hotspot).
-- Các ý tưởng về trạng thái, dữ liệu, aggregate hoặc bounded context.
+- Events recounted from experience or documentation.
+- Commands and decisions thought to produce events.
+- Roles, users, or systems performing actions.
+- Policies or automated processes reacting to events.
+- External systems and integration points.
+- Questions, conflicts, assumptions, and hotspots.
+- Ideas about states, data, aggregates, or bounded contexts.
 
-Những nội dung này có độ tin cậy khác nhau. Một người có thể nhớ sai thời điểm; hai bộ phận có thể dùng cùng một từ với nghĩa khác nhau; một giải pháp kỹ thuật có thể bị hiểu nhầm là quy tắc nghiệp vụ. Do đó, nhóm cần tách **điều đã quan sát**, **điều được người có thẩm quyền xác nhận**, **điều đang được giả định** và **điều chưa biết**.
+These items vary in reliability. Someone may misremember timing; two departments may use the same word with different meanings; a technical solution may be mistaken for a business rule. Therefore, the team must separate **what was observed**, **what was confirmed by an authorized person**, **what is assumed**, and **what is unknown**.
 
-Kết quả tốt sau workshop không nhất thiết là một sơ đồ hoàn hảo. Đó là một tập tri thức có nguồn gốc, có ví dụ, có trạng thái xác nhận và có bước tiếp theo rõ ràng.
+A good post-workshop outcome is not necessarily a spotless diagram. It is a body of knowledge with provenance, examples, confirmation status, and clear next steps.
 
-## 2. Nhận diện các loại thông tin trên bảng EventStorming
+## 2. Identifying Information Types on an EventStorming Board
 
-Trước khi tổng hợp, cần phân loại các ghi chú theo vai trò của chúng trong mô hình nghiệp vụ. Màu sticky note thường được dùng theo quy ước phổ biến của EventStorming, nhưng mỗi nhóm có thể điều chỉnh. Hãy đọc cả nội dung và ngữ cảnh, không phân loại chỉ bằng màu.
+Before synthesizing, categorize notes by their role in the business model. Sticky note colors typically follow common EventStorming conventions, though each team may adapt them. Read both content and context, rather than classifying solely by color.
 
-| Loại thông tin | Câu hỏi nó trả lời | Cách nhận biết |
+| Information Type | Question It Answers | How to Recognize |
 |---|---|---|
-| Domain Event | Điều gì đã xảy ra có ý nghĩa với nghiệp vụ? | Thường viết ở thể quá khứ, ví dụ `Đơn hàng đã được xác nhận` |
-| Command | Ai hoặc thành phần nào yêu cầu một hành động? | Thường là động từ mệnh lệnh, ví dụ `Xác nhận đơn hàng` |
-| Actor/Role | Ai khởi tạo hoặc chịu trách nhiệm hành động? | Người mua, nhân viên kho, kế toán, hệ thống thanh toán |
-| Policy/Process | Sự kiện nào kích hoạt hành động tiếp theo và theo quy tắc nào? | “Khi thanh toán được ghi nhận, gửi yêu cầu xác nhận đơn” |
-| Read Model/View | Người ra quyết định cần nhìn thấy thông tin gì? | Màn hình tồn kho khả dụng, danh sách đơn chờ xử lý |
-| External System | Hệ thống hoặc tổ chức bên ngoài tham gia ở đâu? | Nhà cung cấp thanh toán, đơn vị vận chuyển |
-| Hotspot/Question | Điều gì chưa rõ, mâu thuẫn hoặc có rủi ro? | “Thanh toán đến sau khi reservation hết hạn thì sao?” |
-| Aggregate/Boundary candidate | Dữ liệu và quy tắc nào cần nhất quán cùng nhau? | Một nhóm ghi chú có cùng vòng đời và invariant cần bảo vệ |
+| Domain Event | What happened that is meaningful to the business? | Usually written in past tense, e.g., `OrderConfirmed` |
+| Command | Who or which component requests an action? | Usually an imperative verb, e.g., `ConfirmOrder` |
+| Actor/Role | Who initiates or is responsible for the action? | Buyer, warehouse clerk, accountant, payment system |
+| Policy/Process | Which event triggers the next action and under what rule? | "When payment is recorded, send order confirmation request" |
+| Read Model/View | What information does the decision-maker need to see? | Available stock screen, pending orders list |
+| External System | Where does an external system or organization participate? | Payment provider, shipping carrier |
+| Hotspot/Question | What is unclear, conflicting, or risky? | "What if payment arrives after the reservation expires?" |
+| Aggregate/Boundary candidate | Which data and rules must remain consistent together? | A group of notes sharing a lifecycle and invariants to protect |
 
-Không phải mọi ghi chú đều trở thành thành phần của mô hình miền. Một màn hình có thể chỉ là cách hiển thị; một bước nhập liệu có thể là chi tiết triển khai; một câu nói có thể là giả định cần xác minh. Việc phân loại nhằm làm rõ ý nghĩa trước khi quyết định giữ, gộp, đổi tên hoặc loại bỏ.
+Not every note becomes an element of the domain model. A screen may merely be a display view; a data-entry step may be an implementation detail; a remark may be an assumption needing verification. Classification clarifies meaning before deciding whether to keep, merge, rename, or discard.
 
-## 3. Quy trình tổng hợp sau workshop
+## 3. Post-Workshop Synthesis Process
 
-Nên thực hiện tổng hợp khi người tham gia còn nhớ ngữ cảnh của cuộc trao đổi. Thời điểm cụ thể tùy quy mô workshop, nhưng cần tránh để bảng và các quyết định rời rạc quá lâu.
+Synthesis should happen while participants still remember the context of the discussion. Exact timing depends on workshop scale, yet avoid letting the board and fragmented decisions sit idle too long.
 
-### Bước 1: Bảo toàn dấu vết gốc
+### Step 1: Preserve the Original Trace
 
-Lưu ảnh hoặc bản xuất của bảng workshop, ngày giờ, phạm vi, người tham gia và người điều phối. Ghi lại các quyết định đã được chốt trong buổi làm việc, các điểm chưa đồng thuận và những phần bị bỏ dở do thiếu thời gian.
+Save photos or exports of the workshop board, date and time, scope, participants, and facilitator. Record decisions finalized during the session, points lacking consensus, and parts left unfinished due to time constraints.
 
-Không sửa trực tiếp bản ghi gốc để làm cho nó trông nhất quán. Hãy tạo bản tổng hợp riêng và giữ tham chiếu đến vị trí hoặc mã ghi chú ban đầu. Khi cần diễn giải lại, người đọc có thể quay về ngữ cảnh gốc.
+Do not directly edit the original record just to make it look consistent. Create a separate synthesis document and maintain references to original note positions or IDs. When reinterpretation is needed, readers can trace back to the original context.
 
-### Bước 2: Tách nội dung theo loại
+### Step 2: Separate Content by Type
 
-Đưa các ghi chú vào nhóm sự kiện, command, actor, policy, read model, external system và hotspot. Nếu một ghi chú có thể thuộc nhiều loại, ghi lại câu hỏi cần xác nhận. Ví dụ, “Thanh toán thành công” là sự kiện nếu nó mô tả điều đã xảy ra; “Thanh toán” có thể là command nếu người dùng yêu cầu thực hiện giao dịch.
+Group notes into events, commands, actors, policies, read models, external systems, and hotspots. If a note could belong to multiple types, record a question needing confirmation. For example, "Payment succeeded" is an event if it describes what happened; "Pay" may be a command if the user requests executing the transaction.
 
-### Bước 3: Chuẩn hóa tên gọi nhưng giữ nguyên khác biệt
+### Step 3: Standardize Names While Preserving Differences
 
-Gộp các ghi chú trùng nghĩa, sửa lỗi chính tả và chọn cách diễn đạt rõ ràng. Tuy nhiên, không gộp hai thuật ngữ chỉ vì chúng có tên giống nhau. Nếu cùng một từ được dùng ở hai ngữ cảnh, ghi cả hai cách dùng và điều tra xem đó là một khái niệm hay hai mô hình riêng.
+Merge duplicate notes, fix typos, and choose clear phrasing. However, do not merge two terms merely because they share a name. If the same word is used in two contexts, record both usages and investigate whether it represents one concept or two separate models.
 
-### Bước 4: Dựng lại luồng và các nhánh
+### Step 4: Reconstruct Flows and Branches
 
-Sắp xếp sự kiện theo quan hệ thời gian và nhân quả đã được xác nhận. Ghi các nhánh điều kiện, luồng thất bại, hành động bù trừ và sự kiện đến muộn. Nếu thứ tự chưa rõ, biểu diễn nó như câu hỏi thay vì tự chọn một trình tự.
+Arrange events according to confirmed chronological and causal relationships. Record conditional branches, failure flows, compensating actions, and late-arriving events. If ordering is unclear, represent it as a question instead of picking a sequence arbitrarily.
 
-### Bước 5: Tạo ví dụ cụ thể
+### Step 5: Create Concrete Examples
 
-Với mỗi quy tắc hoặc quyết định quan trọng, viết một hay nhiều tình huống có dữ liệu đầu vào, điều kiện, hành động và kết quả. Bổ sung ví dụ biên và phản ví dụ để kiểm tra cách diễn giải.
+For each important rule or decision, write one or more scenarios with input data, conditions, actions, and outcomes. Add boundary examples and counterexamples to test interpretations.
 
-### Bước 6: Xây dựng glossary và danh sách giả thuyết
+### Step 6: Build a Glossary and Hypothesis List
 
-Định nghĩa thuật ngữ trong ngữ cảnh, ghi từ đồng nghĩa, khái niệm dễ nhầm lẫn và người xác nhận. Mỗi giả thuyết cần có bằng chứng hiện có, tác động nếu sai, cách kiểm chứng và người chịu trách nhiệm.
+Define terms in context, noting synonyms, easily confused concepts, and confirmers. Each hypothesis should include existing evidence, impact if wrong, verification method, and accountable owner.
 
-### Bước 7: Xác nhận lại với chuyên gia
+### Step 7: Re-validate with Experts
 
-Gửi bản tổng hợp cho người tham gia và người có thẩm quyền nghiệp vụ. Đi qua các ví dụ cụ thể, yêu cầu họ xác nhận hoặc sửa. Ghi rõ điều gì đã được xác nhận, điều gì chỉ được chấp nhận tạm thời và điều gì còn tranh luận.
+Send the synthesis to participants and business authorities. Walk through concrete examples and ask them to confirm or correct. Clearly record what is confirmed, what is temporarily accepted, and what remains debated.
 
-### Bước 8: Chuyển thành đầu vào cho thiết kế và phát triển
+### Step 8: Convert into Inputs for Design and Development
 
-Liên kết kết quả với câu chuyện nghiệp vụ, tiêu chí chấp nhận, kiểm thử, mô hình miền và quyết định kiến trúc. Không đưa một giả thuyết chưa kiểm chứng vào code như một quy tắc chính thức.
+Link outcomes to business stories, acceptance criteria, tests, domain models, and architectural decisions. Do not put an unverified hypothesis into code as an official rule.
 
-## 4. Chuyển Domain Event thành sự kiện có định nghĩa rõ
+## 4. Turning Domain Events into Clearly Defined Events
 
-Domain Event mô tả một điều có ý nghĩa nghiệp vụ đã xảy ra. Tên sự kiện thường dùng thể quá khứ để thể hiện sự kiện đã được ghi nhận, chẳng hạn `Đơn hàng đã được xác nhận`, `Hàng đã được giữ` hoặc `Yêu cầu hoàn tiền đã được chấp thuận`.
+A Domain Event describes something meaningful to the business that has happened. Event names usually use the past tense to show the occurrence has been recorded, such as `OrderConfirmed`, `StockReserved`, or `RefundRequestApproved`.
 
-### 4.1. Kiểm tra một ghi chú có thực sự là event
+### 4.1. Checking Whether a Note Is Truly an Event
 
-Hãy hỏi:
+Ask:
 
-- Điều này đã xảy ra hay mới chỉ là yêu cầu?
-- Có thể xác định thời điểm nó xảy ra không?
-- Có vai trò hoặc context nào chịu trách nhiệm ghi nhận nó không?
-- Nó có làm thay đổi hiểu biết hoặc trạng thái nghiệp vụ không?
-- Các bên liên quan có cần biết sự kiện này để đưa ra quyết định tiếp theo không?
+- Has this already happened, or is it still just a request?
+- Can the moment it happened be determined?
+- Is there a role or context responsible for recording it?
+- Does it change business understanding or state?
+- Do stakeholders need to know about this event to make subsequent decisions?
 
-“Xác nhận đơn hàng” thường là command hoặc hành động. “Đơn hàng đã được xác nhận” là event sau khi hành động thành công. “Đơn hàng đang chờ xác nhận” là trạng thái, không phải sự kiện. Phân biệt này giúp nhóm tránh phát event trước khi kết quả nghiệp vụ thực sự được xác nhận.
+"Confirm order" is usually a command or action. "Order confirmed" is the event after the action succeeds. "Order pending confirmation" is a state, not an event. This distinction helps the team avoid emitting events before business outcomes are truly confirmed.
 
-### 4.2. Viết định nghĩa sự kiện
+### 4.2. Writing Event Definitions
 
-Một định nghĩa hữu ích nên bao gồm:
+A useful definition should include:
 
-- Tên chuẩn của sự kiện.
-- Ý nghĩa nghiệp vụ và điều kiện để sự kiện xảy ra.
-- Context sở hữu và phát ra sự kiện.
-- Thời điểm được xem là sự kiện đã xảy ra.
-- Dữ liệu tối thiểu cần thiết để nhận diện sự kiện.
-- Những sự kiện hoặc quyết định có thể xảy ra trước và sau nó.
-- Các biến thể, ngoại lệ và trường hợp không phát sự kiện.
+- Canonical event name.
+- Business meaning and conditions for the event to occur.
+- Owning and emitting context.
+- Timestamp at which the event is considered to have occurred.
+- Minimum data needed to identify the event.
+- Events or decisions that can happen before and after it.
+- Variants, exceptions, and cases where the event is not emitted.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Định nghĩa minh họa |
+| Attribute | Illustrative Definition |
 |---|---|
-| Tên | `Đơn hàng đã được xác nhận` (`OrderConfirmed`) |
-| Context sở hữu | Sales Context |
-| Ý nghĩa | Đơn hàng đã vượt qua các điều kiện nghiệp vụ để được chấp nhận xử lý |
-| Điều kiện | Thông tin đơn hợp lệ, chính sách thanh toán và khả năng đáp ứng đã được kiểm tra theo quy định |
-| Thời điểm | Khi quyết định xác nhận được ghi nhận thành công |
-| Dữ liệu tham chiếu | Order ID, thời điểm xác nhận, phiên bản hoặc mã quyết định nếu cần |
-| Không có nghĩa là | Hàng đã được giao hoặc khách hàng đã nhận hàng |
+| Name | `Order Confirmed` (`OrderConfirmed`) |
+| Owning Context | Sales Context |
+| Meaning | Order has passed business criteria to be accepted for processing |
+| Conditions | Order info is valid, payment policy and fulfillment capability have been checked per regulations |
+| Timestamp | When the confirmation decision is successfully recorded |
+| Reference Data | Order ID, confirmation timestamp, version or decision code if needed |
+| Does Not Mean | Goods have been shipped or customer has received the goods |
 
-Định nghĩa “không có nghĩa là” đặc biệt hữu ích khi thuật ngữ dễ bị hiểu rộng. Nó giúp consumer không suy ra một kết quả mà event không cam kết.
+The "Does Not Mean" definition is especially helpful when a term is easily over-interpreted. It prevents consumers from inferring a result the event does not guarantee.
 
-### 4.3. Phát hiện event trùng lặp hoặc quá chi tiết
+### 4.3. Spotting Duplicate or Overly Granular Events
 
-Hai ghi chú có thể là cùng một sự kiện được diễn đạt khác nhau. Ngược lại, một ghi chú có thể đang gộp nhiều sự kiện khác nhau. Hãy so sánh điều kiện, chủ sở hữu, thời điểm và hậu quả nghiệp vụ trước khi gộp.
+Two notes may represent the same event phrased differently. Conversely, one note may conflate multiple distinct events. Compare conditions, owners, timing, and business consequences before merging.
 
-Ví dụ `Đơn hàng đã được tiếp nhận` và `Đơn hàng đã được xác nhận` có thể là hai sự kiện nếu tiếp nhận chỉ ghi nhận yêu cầu còn xác nhận là quyết định chấp nhận. Nếu doanh nghiệp dùng chúng cùng nghĩa, cần thống nhất một thuật ngữ. Không nên giữ cả hai chỉ vì chúng xuất hiện ở hai vị trí trên bảng.
+For example, `OrderReceived` and `OrderConfirmed` may be two events if receiving only records the request while confirming is the acceptance decision. If the business uses them synonymously, standardize on one term. Do not keep both merely because they appeared in two spots on the board.
 
-Một thao tác kỹ thuật như “bản ghi đã được cập nhật” thường không phải domain event nếu nó không mang ý nghĩa nghiệp vụ. Có thể giữ nó trong log kỹ thuật nhưng không nhất thiết đưa vào ngôn ngữ miền.
+A technical operation like "record updated" is usually not a domain event if it carries no business meaning. Keep it in technical logs without necessarily bringing it into the domain language.
 
-## 5. Chuyển Command và Policy thành quy tắc có thể kiểm tra
+## 5. Turning Commands and Policies into Testable Rules
 
-Command mô tả yêu cầu thực hiện một hành động. Policy mô tả cách hệ thống hoặc tổ chức phản ứng khi một sự kiện xảy ra. Cả hai cần được diễn giải thành điều kiện và kết quả cụ thể.
+A Command describes a request to perform an action. A Policy describes how the system or organization reacts when an event occurs. Both must be translated into concrete conditions and outcomes.
 
-### 5.1. Làm rõ command
+### 5.1. Clarifying Commands
 
-Với mỗi command, hãy ghi:
+For each command, record:
 
-- Ai hoặc thành phần nào gửi command?
-- Mục tiêu nghiệp vụ của command là gì?
-- Điều kiện nào phải thỏa mãn?
-- Ai có quyền yêu cầu hoặc phê duyệt?
-- Kết quả thành công và các lý do từ chối là gì?
-- Command có thể được gửi lặp không? Nếu có, xử lý ra sao?
+- Who or which component sends the command?
+- What is the business goal of the command?
+- Which conditions must be satisfied?
+- Who has authority to request or approve it?
+- What are the success outcomes and rejection reasons?
+- Can the command be sent repeatedly? If so, how is that handled?
 
-Ví dụ `ReserveStock` cần xác định số lượng, địa điểm, tham chiếu đơn, thời hạn mong muốn và điều kiện tồn kho. Nó không đồng nghĩa reservation chắc chắn được tạo. Kết quả có thể là chấp nhận, từ chối hoặc chưa xác định do lỗi giao tiếp.
+For example, `ReserveStock` needs quantity, location, order reference, desired expiration, and stock conditions. It does not guarantee a reservation will definitely be created. Outcomes may be accepted, rejected, or indeterminate due to communication failure.
 
-### 5.2. Làm rõ policy
+### 5.2. Clarifying Policies
 
-Policy thường có dạng: “Khi [event], nếu [điều kiện], [actor hoặc hệ thống] thực hiện [command]”. Ví dụ:
+A Policy typically follows the form: "When [event], if [condition], [actor or system] executes [command]". Example:
 
-> Khi `Thanh toán đã được ghi nhận`, nếu đơn vẫn còn hiệu lực và chưa bị hủy, Sales Context gửi yêu cầu xác nhận đơn.
+> When `PaymentRecorded` occurs, if the order is still valid and not cancelled, Sales Context sends an order confirmation request.
 
-Để biến câu này thành quy tắc có thể kiểm tra, cần hỏi:
+To turn this statement into a testable rule, ask:
 
-- Sự kiện thanh toán nào được xem là nguồn có thẩm quyền?
-- “Đơn còn hiệu lực” nghĩa là những trạng thái nào?
-- Nếu đơn bị hủy đồng thời thì quyết định nào có hiệu lực?
-- Nếu gửi command thất bại thì thử lại hay chuyển cho người xử lý?
-- Nếu event đến trùng lặp thì có tạo nhiều lần xác nhận không?
-- Ai sở hữu policy và ai được phép thay đổi nó?
+- Which payment event counts as the authoritative source?
+- Which statuses count as "order still valid"?
+- If the order is cancelled concurrently, which decision takes precedence?
+- If sending the command fails, do we retry or route to manual handling?
+- If the event arrives twice, does it confirm multiple times?
+- Who owns the policy and who is permitted to change it?
 
-Policy có thể thuộc một context hoặc là một phần của quy trình phối hợp nhiều context. Không nên đặt mọi policy vào cùng một nơi chỉ vì chúng đều có dạng “khi event thì command”.
+A Policy can belong to one context or be part of a cross-context coordination workflow. Do not lump all policies into one place merely because they share the "when event then command" pattern.
 
-## 6. Chuyển tình huống thành ví dụ nghiệp vụ
+## 6. Turning Scenarios into Business Examples
 
-Ví dụ cụ thể giúp kiểm tra xem mọi người có cùng hiểu một quy tắc hay không. Một phát biểu trừu tượng như “khách hàng thân thiết được giảm giá” chưa đủ để phát triển phần mềm. Cần biết khách hàng nào đủ điều kiện, thời điểm xác định hạng, mức giảm, cách làm tròn và trường hợp hoàn trả.
+Concrete examples verify whether everyone interprets a rule the same way. An abstract statement like "loyal customers receive a discount" is insufficient for software development. You need to know which customers qualify, when tier is evaluated, discount rate, rounding rules, and return scenarios.
 
-### 6.1. Cấu trúc một ví dụ tốt
+### 6.1. Structure of a Good Example
 
-Một ví dụ nên mô tả:
+An example should describe:
 
-1. **Bối cảnh:** ai tham gia và tình huống bắt đầu khi nào?
-2. **Dữ liệu:** những giá trị nào có liên quan?
-3. **Điều kiện:** quy tắc nào được áp dụng?
-4. **Hành động:** ai gửi command hoặc đưa ra quyết định?
-5. **Kết quả:** event, trạng thái hoặc phản hồi nào được tạo ra?
-6. **Giải thích:** vì sao kết quả đó đúng theo nghiệp vụ?
+1. **Context:** who participates and when does the scenario start?
+2. **Data:** which values are involved?
+3. **Conditions:** which rules apply?
+4. **Action:** who sends the command or makes the decision?
+5. **Outcome:** which events, states, or responses are produced?
+6. **Explanation:** why is that outcome correct according to the business?
 
-Ví dụ không cần chứa mọi field của hệ thống. Chỉ đưa dữ liệu cần thiết để làm rõ quy tắc.
+An example does not need every field in the system. Include only the data needed to clarify the rule.
 
-### 6.2. Dùng ví dụ đúng, phản ví dụ và giá trị biên
+### 6.2. Using Positive Examples, Counterexamples, and Boundary Values
 
-Với mỗi quy tắc quan trọng, hãy tạo:
+For each important rule, create:
 
-- Ví dụ thỏa điều kiện và được chấp nhận.
-- Phản ví dụ không thỏa điều kiện và bị từ chối.
-- Ví dụ ở ngay ranh giới giá trị hoặc thời gian.
-- Ví dụ có dữ liệu thiếu, sai hoặc đến muộn.
-- Ví dụ có hai hành động cạnh tranh hoặc xảy ra đồng thời.
+- A positive example that meets conditions and is accepted.
+- A counterexample that fails conditions and is rejected.
+- Examples right at value or time boundaries.
+- Examples with missing, invalid, or late data.
+- Examples with two competing or concurrent actions.
 
-Ví dụ về chính sách giữ hàng trong 10 phút (con số chỉ để minh họa):
+Example of a 10-minute stock reservation policy (numbers are illustrative only):
 
-| Tình huống | Thời điểm thanh toán được ghi nhận | Kết quả cần xác minh |
+| Scenario | Time Payment Is Recorded | Outcome to Verify |
 |---|---|---|
-| Thanh toán trước hạn | 9 phút sau khi giữ hàng | Có thể tiếp tục xác nhận đơn nếu các điều kiện khác đạt |
-| Thanh toán đúng thời điểm hết hạn | Đúng mốc 10 phút | Cần quy định rõ so sánh thời gian là trước hay không muộn hơn hạn |
-| Thanh toán sau hạn | 11 phút sau khi giữ hàng | Có thể từ chối, đối soát hoặc hoàn tiền theo chính sách |
-| Callback đến trùng lặp | Hai thông báo cùng một giao dịch | Không ghi nhận thanh toán hai lần |
-| Kết quả chưa xác định | Nhà cung cấp timeout | Cần truy vấn hoặc đối soát trước khi kết luận thất bại |
+| Payment before deadline | 9 minutes after stock reservation | Can proceed to confirm order if other conditions pass |
+| Payment right at expiration | Exactly at the 10-minute mark | Must specify clearly whether time comparison is strictly before or no later than deadline |
+| Payment after deadline | 11 minutes after stock reservation | May reject, reconcile, or refund per policy |
+| Duplicate callback | Two notifications for the same transaction | Do not record payment twice |
+| Indeterminate result | Provider times out | Must query or reconcile before concluding failure |
 
-Những ví dụ này làm lộ ra các khái niệm cần định nghĩa như thời điểm có hiệu lực, nguồn sự thật của thanh toán, reservation và idempotency. Không tự chọn kết quả nghiệp vụ nếu chuyên gia chưa xác nhận.
+These examples expose concepts needing definition such as effective timestamp, payment source of truth, reservation, and idempotency. Do not pick the business outcome yourself if experts have not confirmed it.
 
-### 6.3. Chuyển ví dụ thành tiêu chí chấp nhận
+### 6.3. Turning Examples into Acceptance Criteria
 
-Khi ví dụ đã được xác nhận, có thể diễn đạt thành tiêu chí chấp nhận theo Given/When/Then:
+Once an example is confirmed, it can be expressed as Given/When/Then acceptance criteria:
 
 ```gherkin
-Feature: Xác nhận đơn sau khi thanh toán
+Feature: Confirm order after payment
 
-  Scenario: Thanh toán được ghi nhận khi đơn còn hiệu lực
-    Given đơn hàng đang chờ thanh toán
-    And yêu cầu giữ hàng vẫn còn hiệu lực
-    When hệ thống ghi nhận thanh toán thành công
-    Then đơn hàng được xác nhận
-    And hệ thống ghi nhận sự kiện OrderConfirmed
+  Scenario: Payment is recorded while order is still valid
+    Given the order is awaiting payment
+    And the stock reservation is still valid
+    When the system records payment succeeded
+    Then the order is confirmed
+    And the system records the OrderConfirmed event
 
-  Scenario: Thông báo thanh toán được gửi lặp lại
-    Given giao dịch thanh toán đã được ghi nhận
-    When hệ thống nhận lại thông báo của cùng giao dịch
-    Then giao dịch không được ghi nhận lần thứ hai
+  Scenario: Duplicate payment notification is delivered
+    Given the payment transaction has already been recorded
+    When the system receives another notification for the same transaction
+    Then the transaction is not recorded a second time
 ```
 
-Đây là ví dụ cấu trúc. Các điều kiện và kết quả cụ thể cần dựa trên quy tắc đã được chuyên gia xác nhận. Tiêu chí chấp nhận nên đủ rõ để cả nghiệp vụ và kỹ thuật cùng đánh giá đúng/sai.
+This is a structural example. Specific conditions and outcomes must be based on rules confirmed by experts. Acceptance criteria should be clear enough for both business and technical roles to evaluate pass/fail.
 
-## 7. Xây dựng glossary từ ngôn ngữ trong workshop
+## 7. Building a Glossary from Workshop Language
 
-Ubiquitous Language cần được hình thành từ cách chuyên gia miền thực sự nói về nghiệp vụ, sau đó được chuẩn hóa và dùng nhất quán trong thảo luận, tài liệu và mã nguồn.
+The Ubiquitous Language must emerge from how domain experts actually talk about the business, then be standardized and used consistently in discussions, documentation, and source code.
 
-### 7.1. Thu thập các biến thể thuật ngữ
+### 7.1. Collecting Term Variants
 
-Ghi lại:
+Record:
 
-- Thuật ngữ xuất hiện trên bảng.
-- Từ đồng nghĩa hoặc cách gọi địa phương.
-- Từ viết tắt và tên gọi trong hệ thống cũ.
-- Cách gọi của các bộ phận khác nhau.
-- Những từ có vẻ giống nhau nhưng chỉ các khái niệm khác nhau.
-- Thuật ngữ mới được đề xuất trong workshop nhưng chưa được xác nhận.
+- Terms appearing on the board.
+- Synonyms or local phrasings.
+- Abbreviations and legacy system names.
+- Naming used by different departments.
+- Words that look alike yet refer to different concepts.
+- New terms proposed during the workshop yet not confirmed.
 
-Không xóa cách gọi cũ quá sớm. Nó có thể giúp tìm kiếm tài liệu, trao đổi với người dùng lâu năm hoặc ánh xạ dữ liệu lịch sử.
+Do not delete old names too early. They can help when searching documentation, talking with long-tenured users, or mapping historical data.
 
-### 7.2. Định nghĩa theo ngữ cảnh
+### 7.2. Defining Terms in Context
 
-Một glossary nên có các trường:
+A glossary should include these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Thuật ngữ chuẩn | Tên được nhóm chọn dùng trong context |
-| Định nghĩa | Ý nghĩa nghiệp vụ cụ thể |
-| Bounded Context | Nơi định nghĩa này có hiệu lực |
-| Từ đồng nghĩa | Cách gọi khác đang được sử dụng |
-| Khái niệm dễ nhầm | Những thuật ngữ gần giống cần phân biệt |
-| Ví dụ | Tình huống minh họa cách dùng |
-| Nguồn | Workshop, tài liệu, phỏng vấn hoặc dữ liệu hỗ trợ |
-| Người xác nhận | Chuyên gia hoặc vai trò có thẩm quyền |
-| Trạng thái | Đã xác nhận, tạm dùng, đang tranh luận |
+| Canonical Term | Name chosen by the team for use within the context |
+| Definition | Specific business meaning |
+| Bounded Context | Where this definition applies |
+| Synonyms | Other terms currently in use |
+| Easily Confused Concepts | Similar terms to distinguish |
+| Examples | Scenarios illustrating usage |
+| Source | Workshop, documents, interviews, or supporting data |
+| Confirmer | Authorized expert or role |
+| Status | Confirmed, provisional, under debate |
 
-Ví dụ:
+Example:
 
-| Thuật ngữ | Định nghĩa | Context | Phân biệt |
+| Term | Definition | Context | Distinction |
 |---|---|---|---|
-| Đơn được tạo | Yêu cầu mua hàng đã được ghi nhận và có định danh | Sales | Chưa có nghĩa là đã được chấp nhận |
-| Đơn được xác nhận | Đơn đã vượt qua điều kiện nghiệp vụ để xử lý | Sales | Khác với đơn được giao |
-| Reservation | Lượng hàng được giữ tạm thời cho một tham chiếu | Inventory | Không đồng nghĩa với hàng đã xuất kho |
-| Thanh toán được ghi nhận | Kết quả thanh toán được công nhận theo nguồn có thẩm quyền | Payment | Khác với việc người dùng chỉ khởi tạo thanh toán |
+| Order Created | Purchase request recorded with an identifier | Sales | Does not yet mean accepted |
+| Order Confirmed | Order has passed business criteria for processing | Sales | Distinct from shipped order |
+| Reservation | Stock quantity temporarily held for a reference | Inventory | Not synonymous with stock issued from warehouse |
+| Payment Recorded | Payment result recognized per an authoritative source | Payment | Distinct from user merely initiating payment |
 
-### 7.3. Xử lý một thuật ngữ có nhiều nghĩa
+### 7.3. Handling a Term with Multiple Meanings
 
-Nếu cùng một từ được dùng khác nhau ở các context, không nên ép tất cả dùng một định nghĩa. Ví dụ:
+If the same word is used differently across contexts, do not force everyone onto one definition. Examples:
 
-- Sales dùng “Customer” để chỉ người hoặc tổ chức mua hàng.
-- Support dùng “Customer” để chỉ người đang liên hệ yêu cầu trợ giúp.
-- Finance dùng “Account Holder” để chỉ pháp nhân chịu trách nhiệm thanh toán.
+- Sales uses "Customer" to mean the person or organization buying goods.
+- Support uses "Customer" to mean the person contacting for assistance.
+- Finance uses "Account Holder" to mean the legal entity responsible for payment.
 
-Các khái niệm có thể liên quan đến cùng một thực thể ngoài đời nhưng có vai trò và quy tắc khác nhau. Hãy ghi rõ định nghĩa theo context và xác định cách tham chiếu hoặc chuyển đổi giữa chúng.
+Concepts may relate to the same real-world entity yet carry different roles and rules. Clearly document definitions per context and specify how to reference or translate between them.
 
-## 8. Ghi nhận giả thuyết và điểm chưa thống nhất
+## 8. Recording Hypotheses and Unresolved Points
 
-Một workshop thường tạo ra nhiều câu hỏi chưa có câu trả lời. Thay vì bỏ qua hoặc tự quyết định, hãy biến chúng thành giả thuyết có thể kiểm chứng.
+A workshop often generates many unanswered questions. Rather than ignoring them or deciding unilaterally, turn them into testable hypotheses.
 
-### 8.1. Phân biệt các mức độ hiểu biết
+### 8.1. Distinguishing Levels of Knowledge
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 |---|---|---|
-| Quan sát được | Có bằng chứng trực tiếp về một việc đã xảy ra | Log ghi nhận callback thanh toán đến hai lần |
-| Đã xác nhận | Người có thẩm quyền và bằng chứng phù hợp đã xác nhận quy tắc | Finance xác nhận nguồn đối soát là căn cứ ghi nhận thanh toán |
-| Giả thuyết | Cách giải thích hợp lý nhưng chưa đủ bằng chứng | Callback trùng là nguyên nhân của giao dịch ghi nhận hai lần |
-| Câu hỏi mở | Chưa đủ dữ kiện hoặc chưa có quyết định | Thanh toán đến sau hạn giữ hàng được xử lý ra sao? |
-| Quyết định tạm thời | Cách xử lý được chấp thuận trong phạm vi hoặc thời gian giới hạn | Tạm giữ đơn để đối soát, đánh giá lại sau một tháng |
-| Bị bác bỏ | Đã kiểm chứng và không phù hợp | Log cho thấy giao dịch trùng đến từ retry nội bộ, không phải callback |
+| Observed | Direct evidence of something that occurred | Logs record payment callback arriving twice |
+| Confirmed | Authorized person and appropriate evidence confirmed the rule | Finance confirms the reconciliation source is the basis for recording payment |
+| Hypothesis | Plausible explanation without sufficient evidence yet | Duplicate callbacks caused the double-recorded transaction |
+| Open Question | Insufficient facts or no decision yet | How is payment arriving after reservation expiry handled? |
+| Provisional Decision | Approach approved within a limited scope or timeframe | Temporarily hold order for reconciliation; review after one month |
+| Refuted | Verified and found incorrect | Logs show duplicate transaction came from internal retry, not callback |
 
-Một nhận định được nhiều người đồng ý trong workshop chưa tự động là quy tắc đã xác nhận. Hãy ghi ai xác nhận, dựa trên nguồn nào và phạm vi áp dụng.
+A statement many people agree on in a workshop is not automatically a confirmed rule. Record who confirmed it, based on what source, and its applicability scope.
 
-### 8.2. Viết giả thuyết có thể kiểm chứng
+### 8.2. Writing Testable Hypotheses
 
-Một giả thuyết tốt có cấu trúc:
+A good hypothesis follows this structure:
 
-> Chúng tôi cho rằng [nhận định] trong [phạm vi] vì [bằng chứng hiện có]. Nếu đúng, chúng ta kỳ vọng quan sát được [kết quả]. Có thể kiểm chứng bằng [phương pháp] với [người hoặc nguồn dữ liệu].
+> We believe that [claim] within [scope] because of [existing evidence]. If true, we expect to observe [outcome]. This can be tested by [method] with [people or data sources].
 
-Ví dụ:
+Example:
 
-> Chúng tôi cho rằng callback thanh toán trùng có thể làm phát sinh hai lần ghi nhận trong Sales Context vì log có hai lần xử lý cùng mã giao dịch. Nếu giả thuyết đúng, các đơn bị ghi nhận trùng sẽ có cùng transaction reference và event đến trong một khoảng thời gian ngắn. Có thể kiểm chứng bằng cách đối chiếu log callback, payment ledger và lịch sử event của các đơn mẫu.
+> We believe that duplicate payment callbacks may cause double recording in the Sales Context because logs show two processing runs with the same transaction code. If this hypothesis is true, double-recorded orders will share the same transaction reference and have events arriving within a short window. This can be tested by cross-referencing callback logs, the payment ledger, and event history of sample orders.
 
-Giả thuyết này không khẳng định callback trùng là nguyên nhân cuối cùng. Nó xác định điều cần kiểm tra và dữ liệu có thể xác nhận hoặc bác bỏ.
+This hypothesis does not claim duplicate callbacks are the final root cause. It specifies what to check and what data can confirm or refute it.
 
-### 8.3. Phân loại câu hỏi mở
+### 8.3. Categorizing Open Questions
 
-Các câu hỏi có thể thuộc một trong những nhóm:
+Questions can fall into one of these categories:
 
-- **Ngữ nghĩa:** thuật ngữ hoặc trạng thái có nghĩa gì?
-- **Quy tắc:** điều kiện nào cho phép hoặc từ chối hành động?
-- **Quyền hạn:** ai có thể quyết định hoặc tạo ngoại lệ?
-- **Thời gian:** mốc nào có hiệu lực, thời hạn và thứ tự sự kiện ra sao?
-- **Dữ liệu:** nguồn sự thật, định danh và độ chính xác là gì?
-- **Tích hợp:** hệ thống nào phát thông tin, ai tiêu thụ và cách xử lý lỗi?
-- **Chiến lược:** năng lực thuộc subdomain hoặc bounded context nào?
-- **Thiết kế:** ranh giới aggregate hoặc trách nhiệm nào cần kiểm chứng bằng ví dụ?
+- **Semantics:** what does a term or status mean?
+- **Rules:** which conditions permit or reject an action?
+- **Authority:** who can decide or grant exceptions?
+- **Timing:** what are effective timestamps, deadlines, and event ordering?
+- **Data:** what are the source of truth, identifiers, and accuracy?
+- **Integration:** which system emits info, who consumes it, and how are errors handled?
+- **Strategy:** which subdomain or bounded context owns a capability?
+- **Design:** which aggregate boundaries or responsibilities need testing via examples?
 
-Phân loại giúp chọn người và phương pháp xác minh. Câu hỏi về chính sách cần chuyên gia có thẩm quyền; câu hỏi về tần suất lỗi có thể cần phân tích log; câu hỏi về ngôn ngữ có thể cần phỏng vấn nhiều vai trò.
+Categorization helps choose the right people and verification methods. Policy questions need authorized experts; error-frequency questions may need log analysis; language questions may need interviews across multiple roles.
 
-### 8.4. Ưu tiên giả thuyết theo tác động
+### 8.4. Prioritizing Hypotheses by Impact
 
-Không phải giả thuyết nào cũng cần giải quyết ngay. Ưu tiên dựa trên:
+Not every hypothesis needs immediate resolution. Prioritize based on:
 
-- Hậu quả nếu hiểu sai: tiền, quyền hạn, dữ liệu, cam kết khách hàng hoặc tuân thủ.
-- Mức độ lan rộng: một thao tác, một quy trình hay nhiều context.
-- Mức độ không chắc chắn và chất lượng bằng chứng hiện tại.
-- Khả năng kiểm chứng: có dữ liệu, chuyên gia hoặc tình huống thử nghiệm không?
-- Mức độ chặn công việc: quyết định này có đang ngăn thiết kế hoặc phát hành không?
-- Chi phí trì hoãn: có deadline, chính sách mới hoặc giao dịch đang bị ảnh hưởng không?
+- Consequence if misunderstood: money, authority, data, customer commitments, or compliance.
+- Blast radius: one operation, one process, or multiple contexts.
+- Level of uncertainty and quality of current evidence.
+- Testability: are data, experts, or test scenarios available?
+- Blocking impact: is this decision blocking design or release?
+- Cost of delay: are deadlines, new policies, or live transactions affected?
 
-Một giả thuyết rủi ro cao và dễ kiểm chứng nên được ưu tiên hơn một câu hỏi ít tác động nhưng khó có câu trả lời ngay.
+A high-risk, easily testable hypothesis should take priority over a low-impact question that is hard to answer quickly.
 
-## 9. Kiểm chứng giả thuyết bằng nhiều nguồn bằng chứng
+## 9. Verifying Hypotheses Using Multiple Sources of Evidence
 
-Không nên chỉ hỏi lại cùng người đã nêu giả thuyết rồi xem câu trả lời là xác minh độc lập. Hãy chọn phương pháp phù hợp với loại nhận định.
+Do not merely re-ask the same person who stated the hypothesis and treat their reply as independent verification. Choose methods suited to the claim type.
 
-### 9.1. Phỏng vấn chuyên gia nghiệp vụ
+### 9.1. Interviewing Domain Experts
 
-Phù hợp để làm rõ ý nghĩa, thẩm quyền, chính sách và những tình huống ít xuất hiện. Hãy đưa ví dụ cụ thể, yêu cầu chuyên gia dự đoán kết quả rồi hỏi lý do. Nếu các chuyên gia đưa ra kết quả khác nhau, ghi nhận sự khác biệt và tìm hiểu xem phạm vi áp dụng có khác nhau không.
+Suitable for clarifying meaning, authority, policies, and rare situations. Present concrete examples, ask experts to predict outcomes, and ask why. If experts give different results, record the difference and check whether applicability scopes differ.
 
-### 9.2. Quan sát quy trình thực tế
+### 9.2. Observing Actual Processes
 
-Theo dõi người thực hiện công việc, các bước kiểm tra, bảng tính, trao đổi thủ công và cách họ xử lý ngoại lệ. Quan sát giúp phát hiện khoảng cách giữa tài liệu, lời kể và hành vi thật. Cần hỏi lý do của thao tác; không mặc định thói quen hiện tại là chính sách mong muốn.
+Shadow people performing the work, checking their validation steps, spreadsheets, manual coordination, and exception handling. Observation reveals gaps between documentation, verbal accounts, and actual behavior. Ask why steps are done; do not assume current habits represent desired policy.
 
-### 9.3. Kiểm tra dữ liệu và lịch sử hệ thống
+### 9.3. Inspecting Data and System History
 
-Log, event history, báo cáo, dữ liệu giao dịch và lịch sử thay đổi có thể kiểm tra tần suất, trình tự và tác động của tình huống. Hãy xác định nguồn, thời gian lưu, độ đầy đủ và giới hạn của dữ liệu. Việc không tìm thấy một trường hợp trong log không chứng minh trường hợp đó không xảy ra nếu log không ghi nhận đầy đủ.
+Logs, event history, reports, transaction data, and change histories can verify frequency, ordering, and impact. Determine the data's source, retention period, completeness, and limitations. Not finding a case in logs does not prove it never happens if logging is incomplete.
 
-### 9.4. Đối chiếu tài liệu và quy định
+### 9.4. Cross-Checking Documentation and Regulations
 
-Quy trình vận hành, hợp đồng, chính sách, hướng dẫn và tài liệu đối tác có thể xác nhận hoặc phản bác một giả thuyết. Hãy ghi phiên bản và ngày hiệu lực. Tài liệu cũ có thể không phản ánh chính sách đang áp dụng.
+Operating procedures, contracts, policies, guidelines, and partner documentation can confirm or refute a hypothesis. Record version numbers and effective dates. Outdated documents may not reflect currently enforced policies.
 
-### 9.5. Thử nghiệm hoặc mô phỏng
+### 9.5. Running Experiments or Simulations
 
-Với quy tắc phức tạp, hãy tạo bộ ví dụ, mô phỏng hoặc prototype để chuyên gia xem kết quả. Ví dụ, mô phỏng các giao dịch thanh toán đến trước, đúng và sau thời hạn giữ hàng để xác nhận chính sách. Prototype giúp làm rõ cách hiểu nhưng không tự chứng minh rằng hành vi đó là chính sách chính thức.
+For complex rules, build example sets, simulations, or prototypes for experts to review outcomes. For instance, simulate payment transactions arriving before, at, and after reservation expiry to confirm policy. Prototypes clarify understanding yet do not by themselves prove that behavior is official policy.
 
-### 9.6. Ghi kết quả kiểm chứng
+### 9.6. Recording Verification Results
 
-Mỗi lần kiểm chứng cần ghi:
+Each verification check should record:
 
-- Giả thuyết được kiểm tra.
-- Phương pháp và nguồn bằng chứng.
-- Người tham gia hoặc người cung cấp dữ liệu.
-- Kết quả quan sát được.
-- Giới hạn của bằng chứng.
-- Kết luận: xác nhận, bác bỏ, điều chỉnh hoặc chưa đủ dữ liệu.
-- Quy tắc, ví dụ, glossary hoặc mô hình cần cập nhật.
+- Hypothesis tested.
+- Method and evidence source.
+- Participants or data providers.
+- Observed results.
+- Limitations of the evidence.
+- Conclusion: confirmed, rejected, revised, or insufficient data.
+- Rules, examples, glossary entries, or models needing updates.
 
-## 10. Quản lý nguồn gốc và khả năng truy vết
+## 10. Managing Provenance and Traceability
 
-Khi một quy tắc trong code bị hỏi lại, nhóm cần biết nó đến từ ví dụ nào, được chuyên gia nào xác nhận và dựa trên giả thuyết nào. Vì vậy, hãy duy trì liên kết giữa các artefact.
+When a rule in code is questioned later, the team needs to know which example it came from, which expert confirmed it, and which hypothesis it was based on. Therefore, maintain links among artifacts.
 
-Một chuỗi truy vết đơn giản:
+A simple traceability chain:
 
 ```mermaid
 flowchart TD
-    W[Workshop EventStorming] --> F[Phát hiện / Sticky note]
-    F --> H[Giả thuyết hoặc câu hỏi]
-    H --> V[Bằng chứng kiểm chứng]
-    V --> E[Ví dụ và quy tắc đã xác nhận]
+    W[EventStorming Workshop] --> F[Discovery / Sticky note]
+    F --> H[Hypothesis or question]
+    H --> V[Verification evidence]
+    V --> E[Confirmed examples and rules]
     E --> G[Glossary / Ubiquitous Language]
     E --> A[Acceptance Criteria / Tests]
-    G --> M[Mô hình miền]
+    G --> M[Domain model]
     A --> M
-    M --> D[Quyết định thiết kế]
+    M --> D[Design decisions]
 ```
 
-Mỗi artefact nên có mã hoặc đường dẫn tham chiếu ổn định. Ví dụ:
+Each artifact should have a stable ID or reference path. Examples:
 
-- `WS-02-NOTE-041`: ghi chú gốc trong workshop.
-- `Q-018`: câu hỏi về thanh toán sau hạn.
-- `H-007`: giả thuyết về callback trùng.
-- `EX-023`: ví dụ đã xác nhận về xử lý thanh toán lặp.
-- `TERM-012`: định nghĩa `PaymentRecorded` trong Payment Context.
-- `ADR-006`: quyết định thiết kế về idempotency.
+- `WS-02-NOTE-041`: original note from the workshop.
+- `Q-018`: question about late payments.
+- `H-007`: hypothesis about duplicate callbacks.
+- `EX-023`: confirmed example on handling duplicate payments.
+- `TERM-012`: definition of `PaymentRecorded` in Payment Context.
+- `ADR-006`: design decision on idempotency.
 
-Mã chỉ là một quy ước gợi ý. Điều quan trọng là có thể truy ngược từ quyết định đến bằng chứng và từ bằng chứng đến ngữ cảnh workshop.
+Codes are only an illustrative convention. What matters is being able to trace back from decisions to evidence and from evidence to workshop context.
 
-## 11. Ví dụ xuyên suốt: tổng hợp EventStorming cho quy trình đặt hàng
+## 11. End-to-End Example: Synthesizing EventStorming for an Ordering Process
 
-Giả sử workshop khám phá luồng đặt hàng trực tuyến có sự tham gia của bán hàng, kho, tài chính, chăm sóc khách hàng và đội phát triển. Bảng workshop có các ghi chú:
+Suppose a workshop explores an online ordering flow with participation from sales, warehouse, finance, customer support, and the development team. The workshop board contains these notes:
 
-- Khách hàng gửi đơn.
-- Đơn hàng được tạo.
-- Hàng được giữ.
-- Khách hàng thanh toán.
-- Thanh toán thành công.
-- Đơn hàng được xác nhận.
-- Kho chuẩn bị hàng.
-- Đơn hàng được giao cho đơn vị vận chuyển.
-- Khách hàng yêu cầu hủy.
-- Callback thanh toán đến hai lần.
-- Nếu thanh toán đến sau khi giữ hàng hết hạn thì xử lý thế nào?
+- Customer submits order.
+- Order is created.
+- Stock is reserved.
+- Customer pays.
+- Payment succeeds.
+- Order is confirmed.
+- Warehouse prepares goods.
+- Order is handed over to carrier.
+- Customer requests cancellation.
+- Payment callback arrives twice.
+- What happens if payment arrives after stock reservation expires?
 
-### 11.1. Phân loại và chuẩn hóa ghi chú
+### 11.1. Classifying and Standardizing Notes
 
-| Ghi chú workshop | Loại đề xuất | Cách xử lý khi tổng hợp |
+| Workshop Note | Proposed Type | Synthesis Action |
 |---|---|---|
-| Khách hàng gửi đơn | Command hoặc hành động của actor | Làm rõ command chính thức và điều kiện gửi |
-| Đơn hàng được tạo | Domain Event | Xác định thời điểm đơn có định danh và trạng thái ban đầu |
-| Hàng được giữ | Domain Event | Xác định context sở hữu reservation và điều kiện giữ |
-| Khách hàng thanh toán | Command/hoạt động bên ngoài | Phân biệt yêu cầu thanh toán với kết quả thanh toán |
-| Thanh toán thành công | Domain Event từ nguồn có thẩm quyền | Xác định provider, transaction reference và thời điểm ghi nhận |
-| Đơn hàng được xác nhận | Domain Event | Làm rõ điều kiện và người/context quyết định |
-| Kho chuẩn bị hàng | Command hoặc bước quy trình | Xác định ai khởi tạo và có sự kiện bắt đầu/kết thúc nào |
-| Đơn hàng được giao cho vận chuyển | Domain Event | Phân biệt bàn giao cho carrier với giao thành công cho khách |
-| Khách hàng yêu cầu hủy | Command | Làm rõ trạng thái nào được phép hủy |
-| Callback đến hai lần | Quan sát hoặc hotspot | Kiểm tra log và cơ chế chống xử lý trùng |
-| Thanh toán đến sau hạn | Câu hỏi mở | Tạo giả thuyết và yêu cầu người có thẩm quyền quyết định |
+| Customer submits order | Command or actor action | Clarify official command and submission conditions |
+| Order is created | Domain Event | Determine when the order gets an ID and initial status |
+| Stock is reserved | Domain Event | Identify context owning reservation and holding conditions |
+| Customer pays | Command / external activity | Distinguish payment request from payment outcome |
+| Payment succeeds | Domain Event from authoritative source | Identify provider, transaction reference, and recording time |
+| Order is confirmed | Domain Event | Clarify conditions and deciding person/context |
+| Warehouse prepares goods | Command or process step | Identify initiator and any start/end events |
+| Order handed over to carrier | Domain Event | Distinguish carrier handover from customer delivery |
+| Customer requests cancellation | Command | Clarify which statuses permit cancellation |
+| Callback arrives twice | Observation or hotspot | Inspect logs and deduplication mechanism |
+| Payment arrives after deadline | Open Question | Form hypothesis and ask authorized person to decide |
 
-### 11.2. Tạo ví dụ đã xác nhận và câu hỏi mở
+### 11.2. Creating Confirmed Examples and Open Questions
 
-Giả sử chuyên gia tài chính xác nhận rằng giao dịch chỉ được xem là thanh toán được ghi nhận khi có trạng thái thành công từ nguồn thanh toán được tổ chức công nhận và transaction reference hợp lệ. Nhóm có thể tạo ví dụ:
+Suppose the finance expert confirms that a transaction only counts as a recorded payment when there is a success status from an organization-approved payment source and a valid transaction reference. The team can create an example:
 
-**Ví dụ EX-023:** Đơn `ORD-1001` đang chờ thanh toán, reservation còn hiệu lực. Payment Context ghi nhận giao dịch `TX-901` thành công và phát `PaymentRecorded`. Sales Context nhận sự kiện, kiểm tra đơn vẫn hợp lệ rồi xác nhận đơn. Ví dụ cần được chuyên gia bán hàng xác nhận thêm về điều kiện đơn hợp lệ.
+**Example EX-023:** Order `ORD-1001` is awaiting payment with a valid reservation. Payment Context records transaction `TX-901` as successful and emits `PaymentRecorded`. Sales Context receives the event, checks that the order is still valid, and confirms the order. This example still needs confirmation from the sales expert regarding valid order conditions.
 
-Các câu hỏi vẫn mở:
+Questions still open:
 
-- Nếu `PaymentRecorded` đến sau khi reservation hết hạn, đơn được mở lại, từ chối hay hoàn tiền?
-- Nếu callback lặp nhưng transaction reference giống nhau, context nào chịu trách nhiệm chống ghi nhận trùng?
-- Nếu kho đã giải phóng hàng trước khi thanh toán được ghi nhận, có thể giữ lại hàng hay phải xử lý theo một quy trình khác?
-- Khách hàng có thể hủy đơn sau khi thanh toán nhưng trước khi kho chuẩn bị hàng không?
+- If `PaymentRecorded` arrives after the reservation expires, is the order reopened, rejected, or refunded?
+- If callbacks repeat with the same transaction reference, which context is responsible for preventing double recording?
+- If the warehouse already released stock before payment was recorded, can stock be re-reserved or must a different process run?
+- Can the customer cancel the order after paying yet before the warehouse prepares goods?
 
-Không nên viết các câu trả lời giả định thành quy tắc chính thức. Mỗi câu hỏi được giao cho vai trò có thẩm quyền và có phương pháp kiểm chứng.
+Do not write assumed answers as official rules. Assign each question to an authorized role with a verification method.
 
-### 11.3. Glossary sơ bộ
+### 11.3. Preliminary Glossary
 
-| Thuật ngữ | Định nghĩa sơ bộ | Context | Trạng thái |
+| Term | Preliminary Definition | Context | Status |
 |---|---|---|---|
-| OrderCreated | Đơn có định danh và được ghi nhận trong hệ thống bán hàng | Sales | Cần xác nhận trạng thái ban đầu |
-| StockReserved | Một lượng hàng được giữ cho tham chiếu đơn | Inventory | Cần xác nhận thời hạn và phạm vi |
-| PaymentRecorded | Thanh toán được ghi nhận theo nguồn có thẩm quyền | Payment | Đã xác nhận sơ bộ với Finance |
-| OrderConfirmed | Đơn vượt qua điều kiện để được xử lý | Sales | Cần xác nhận điều kiện đầy đủ |
-| ShipmentHandedOver | Hàng đã được bàn giao cho đơn vị vận chuyển | Fulfillment | Cần phân biệt với Delivered |
-| OrderCancelled | Đơn đã được hủy theo quy tắc nghiệp vụ | Sales | Cần làm rõ hậu quả theo trạng thái |
+| OrderCreated | Order has an identifier and is recorded in sales | Sales | Needs initial status confirmation |
+| StockReserved | A quantity of stock held for an order reference | Inventory | Needs duration and scope confirmation |
+| PaymentRecorded | Payment recorded per authoritative source | Payment | Provisionally confirmed with Finance |
+| OrderConfirmed | Order passed conditions for processing | Sales | Needs full condition confirmation |
+| ShipmentHandedOver | Goods handed over to shipping carrier | Fulfillment | Must distinguish from Delivered |
+| OrderCancelled | Order cancelled per business rules | Sales | Needs state-specific consequences clarified |
 
-### 11.4. Chuyển sang kiểm thử và mô hình
+### 11.4. Moving to Tests and Models
 
-Khi các ví dụ được xác nhận, nhóm có thể chuyển chúng thành acceptance criteria và kiểm thử hành vi. Các sự kiện có thể giúp xác định thay đổi trạng thái; quy tắc giữ hàng và xác nhận đơn là đầu vào để phân tích invariant; các câu hỏi về thanh toán trễ có thể dẫn đến quy trình đối soát hoặc bù trừ.
+Once examples are confirmed, the team can convert them into acceptance criteria and behavioral tests. Events help identify state transitions; stock reservation and order confirmation rules feed invariant analysis; late-payment questions may lead to reconciliation or compensation workflows.
 
-Tuy nhiên, không nên suy ra aggregate chỉ từ vị trí sticky note. Cần kiểm tra dữ liệu nào phải thay đổi nhất quán, ai sở hữu quy tắc và ranh giới giao dịch thực tế. Tương tự, việc hai sự kiện xuất hiện gần nhau trên timeline không chứng minh chúng phải nằm trong cùng bounded context.
+However, do not deduce aggregates solely from sticky note positions. Check which data must change consistently, who owns the rules, and real transaction boundaries. Similarly, two events appearing close together on a timeline do not prove they belong in the same bounded context.
 
-## 12. Mẫu artefact để dùng sau workshop
+## 12. Post-Workshop Artifact Templates
 
-### 12.1. Phiếu sự kiện
+### 12.1. Event Sheet
 
 ```text
 Event ID:
-Tên sự kiện chuẩn:
-Tên tiếng Anh (nếu dùng trong code/integration):
-Định nghĩa nghiệp vụ:
-Bounded Context sở hữu:
-Điều kiện phát sinh:
-Thời điểm có hiệu lực:
-Thông tin tham chiếu cần có:
-Sự kiện/command liên quan:
-Trường hợp không phát sự kiện:
-Nguồn workshop:
-Người xác nhận:
-Trạng thái:
+Canonical event name:
+English name (if used in code/integration):
+Business definition:
+Owning Bounded Context:
+Emission conditions:
+Effective timestamp:
+Required reference data:
+Related events/commands:
+Cases where event is not emitted:
+Workshop source:
+Confirmer:
+Status:
 ```
 
-### 12.2. Phiếu ví dụ nghiệp vụ
+### 12.2. Business Example Sheet
 
 ```text
 Example ID:
-Tên ngắn:
-Mục tiêu kiểm tra:
-Bối cảnh:
-Dữ liệu đầu vào:
-Điều kiện áp dụng:
-Hành động/command:
-Kết quả mong đợi:
-Giải thích nghiệp vụ:
-Ví dụ phản chứng hoặc tình huống biên:
-Quy tắc/thuật ngữ liên quan:
-Nguồn và người xác nhận:
-Trạng thái:
+Short name:
+Test objective:
+Context:
+Input data:
+Applicable conditions:
+Action/command:
+Expected outcome:
+Business explanation:
+Counterexample or boundary case:
+Related rules/terms:
+Source and confirmer:
+Status:
 ```
 
-### 12.3. Phiếu thuật ngữ
+### 12.3. Glossary Sheet
 
 ```text
 Term ID:
-Thuật ngữ chuẩn:
-Định nghĩa:
+Canonical term:
+Definition:
 Bounded Context:
-Từ đồng nghĩa/cách gọi cũ:
-Khái niệm dễ nhầm:
-Ví dụ sử dụng:
-Nguồn bằng chứng:
-Người xác nhận:
-Trạng thái:
-Ngày xem xét lại:
+Synonyms/legacy names:
+Easily confused concepts:
+Usage examples:
+Evidence source:
+Confirmer:
+Status:
+Review date:
 ```
 
-### 12.4. Phiếu giả thuyết
+### 12.4. Hypothesis Sheet
 
 ```text
 Hypothesis ID:
-Phát biểu giả thuyết:
-Phạm vi:
-Bằng chứng hiện có:
-Bằng chứng còn thiếu:
-Nếu đúng, kết quả kỳ vọng:
-Nếu sai, tác động:
-Phương pháp kiểm chứng:
-Người chịu trách nhiệm:
-Hạn cần có câu trả lời:
-Kết quả kiểm chứng:
-Kết luận: CONFIRMED / REJECTED / REVISED / UNKNOWN
-Artefact cần cập nhật:
+Hypothesis statement:
+Scope:
+Existing evidence:
+Missing evidence:
+If true, expected outcome:
+If false, impact:
+Verification method:
+Accountable owner:
+Answer due date:
+Verification result:
+Conclusion: CONFIRMED / REJECTED / REVISED / UNKNOWN
+Artifacts to update:
 ```
 
-### 12.5. Phiếu quyết định
+### 12.5. Decision Sheet
 
 ```text
 Decision ID:
-Vấn đề cần quyết định:
-Các phương án:
-Bằng chứng và ví dụ liên quan:
-Người có thẩm quyền:
-Quyết định:
-Lý do và đánh đổi:
-Phạm vi áp dụng:
-Ngày hiệu lực:
-Điều kiện xem xét lại:
-Các mô hình/tài liệu bị ảnh hưởng:
+Issue to decide:
+Options:
+Related evidence and examples:
+Authorized decision-maker:
+Decision:
+Rationale and trade-offs:
+Applicable scope:
+Effective date:
+Conditions for revisiting:
+Affected models/documents:
 ```
 
-## 13. Xác nhận kết quả với người tham gia
+## 13. Validating Outcomes with Participants
 
-Buổi review sau workshop không nên chỉ yêu cầu mọi người đọc tài liệu và trả lời “đúng rồi”. Hãy trình bày các ví dụ và yêu cầu họ dự đoán kết quả. Cách này giúp phát hiện thuật ngữ mơ hồ hoặc quy tắc chưa được nói ra.
+Post-workshop review sessions should not merely ask people to read a document and say "looks right". Present the examples and ask them to predict outcomes. This reveals ambiguous terms or unspoken rules.
 
-Một buổi xác nhận có thể đi theo trình tự:
+A validation session can follow this sequence:
 
-1. Nhắc lại mục tiêu và phạm vi workshop ban đầu.
-2. Trình bày các sự kiện đã chuẩn hóa và giải thích vì sao được xem là event.
-3. Đi qua luồng chính và các nhánh ngoại lệ.
-4. Kiểm tra glossary bằng ví dụ và khái niệm dễ nhầm.
-5. Xem các giả thuyết ưu tiên, bằng chứng hiện có và kết quả cần thu thập.
-6. Chốt người có thẩm quyền và thời điểm cần quyết định.
-7. Ghi nhận phần đã xác nhận, phần tạm thời và phần còn tranh luận.
+1. Restate the original workshop goal and scope.
+2. Present standardized events and explain why they qualify as events.
+3. Walk through the main flow and exception branches.
+4. Test the glossary using examples and easily confused concepts.
+5. Review priority hypotheses, current evidence, and data to collect.
+6. Confirm decision-makers and decision deadlines.
+7. Record what is confirmed, what is provisional, and what remains debated.
 
-Nếu hai chuyên gia đưa ra kết quả khác nhau cho cùng một ví dụ, đừng tự chọn câu trả lời. Hãy tìm hiểu xem họ đang nói về hai phân khúc, hai thời điểm, hai vai trò hay thực sự có bất đồng chính sách. Có thể cần một buổi làm việc riêng với người có thẩm quyền.
+If two experts give different answers for the same example, do not pick an answer yourself. Investigate whether they are talking about two segments, two points in time, two roles, or a genuine policy conflict. A dedicated session with an authorized decision-maker may be needed.
 
-## 14. Tổ chức quản lý và cập nhật artefact
+## 14. Organizing Artifact Management and Updates
 
-Kết quả EventStorming là tài liệu sống. Khi quy tắc thay đổi hoặc giả thuyết được xác minh, nhóm cần cập nhật các artefact liên quan và giữ lịch sử quyết định.
+EventStorming outcomes are living documents. When rules change or hypotheses are verified, the team needs to update related artifacts and preserve decision history.
 
-### 14.1. Chỉ định người chịu trách nhiệm
+### 14.1. Assigning Responsibilities
 
-Có thể phân vai:
+Roles can be assigned as:
 
-- **Facilitator:** giữ cấu trúc workshop và đảm bảo các góc nhìn được lắng nghe.
-- **Scribe/Knowledge curator:** tổng hợp ghi chú, glossary, ví dụ và liên kết nguồn.
-- **Domain expert:** xác nhận ý nghĩa và quy tắc nghiệp vụ.
-- **Product owner/process owner:** ưu tiên câu hỏi và điều phối quyết định.
-- **Developer/architect:** đánh giá khả năng mô hình hóa, tích hợp và kiểm thử.
+- **Facilitator:** keeps workshop structure and ensures all viewpoints are heard.
+- **Scribe/Knowledge curator:** synthesizes notes, glossary, examples, and source links.
+- **Domain expert:** confirms business meanings and rules.
+- **Product owner/process owner:** prioritizes questions and coordinates decisions.
+- **Developer/architect:** evaluates modeling feasibility, integration, and testing.
 
-Một người có thể đảm nhận nhiều vai trò trong nhóm nhỏ, nhưng trách nhiệm xác nhận nghiệp vụ cần rõ ràng.
+One person may cover multiple roles in a small team, yet business confirmation accountability must remain clear.
 
-### 14.2. Quản lý phiên bản và thay đổi
+### 14.2. Managing Versions and Changes
 
-Khi một định nghĩa thay đổi, hãy ghi ngày, lý do, người xác nhận và các ví dụ bị ảnh hưởng. Nếu thuật ngữ đã được dùng trong API hoặc dữ liệu lịch sử, cần xem xét tác động tương thích. Không âm thầm sửa định nghĩa khiến người đọc không biết mô hình đã thay đổi.
+When a definition changes, record the date, reason, confirmer, and affected examples. If a term is already used in APIs or historical data, assess compatibility impact. Do not silently edit definitions in a way that leaves readers unaware the model changed.
 
-### 14.3. Rà soát giả thuyết chưa giải quyết
+### 14.3. Reviewing Unresolved Hypotheses
 
-Định kỳ xem lại danh sách câu hỏi mở. Cập nhật trạng thái, người phụ trách, hạn và bằng chứng mới. Đóng một giả thuyết khi đã được xác nhận hoặc bác bỏ; nếu không thể kiểm chứng, ghi rõ lý do và quyết định chấp nhận rủi ro hoặc trì hoãn.
+Periodically review the open question list. Update status, owners, deadlines, and new evidence. Close a hypothesis once confirmed or refuted; if it cannot be verified, document the reason and the decision to accept risk or defer.
 
-## 15. Các lỗi thường gặp khi tổng hợp
+## 15. Common Synthesis Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 |---|---|---|
-| Coi mọi sticky note là sự thật | Giả định bị biến thành quy tắc | Gắn trạng thái và nguồn xác nhận cho từng phát hiện |
-| Chỉ chép lại bảng workshop | Không có định nghĩa, ví dụ và người chịu trách nhiệm | Cấu trúc hóa thành event, rule, glossary, example và hypothesis |
-| Chuẩn hóa bằng cách xóa khác biệt | Mất đi tín hiệu về nhiều mô hình hoặc ngữ cảnh | Giữ biến thể và định nghĩa theo context |
-| Nhầm command với event | Hệ thống có thể công bố sự kiện trước khi hành động thành công | Phân biệt yêu cầu, kết quả và trạng thái |
-| Viết ví dụ chỉ cho luồng thành công | Bỏ sót ngoại lệ và giá trị biên | Bổ sung phản ví dụ, trường hợp trễ, lặp và đồng thời |
-| Xem sự đồng thuận trong phòng họp là xác minh | Quy tắc thiếu thẩm quyền hoặc bằng chứng | Kiểm tra với chuyên gia và nguồn độc lập phù hợp |
-| Không ghi nguồn gốc | Không thể truy ngược lý do của mô hình | Dùng ID và liên kết workshop → giả thuyết → ví dụ → quyết định |
-| Chốt aggregate từ sơ đồ | Ranh giới giao dịch bị suy ra quá sớm | Kiểm tra invariant, vòng đời và quyền sở hữu dữ liệu |
-| Để câu hỏi mở không có chủ sở hữu | Phát hiện quan trọng bị quên | Giao người phụ trách và hạn kiểm chứng |
+| Treating every sticky note as fact | Assumptions become rules | Attach confirmation status and source to each finding |
+| Merely transcribing the workshop board | Lacks definitions, examples, and owners | Structure into events, rules, glossary, examples, and hypotheses |
+| Standardizing by erasing differences | Loses signals about multiple models or contexts | Keep variants and context-specific definitions |
+| Confusing command with event | System may publish events before actions succeed | Separate requests, outcomes, and states |
+| Writing examples only for the happy path | Misses exceptions and boundary values | Add counterexamples, late, duplicate, and concurrent cases |
+| Treating meeting consensus as verification | Rules lack authority or evidence | Verify with experts and appropriate independent sources |
+| Failing to record provenance | Cannot trace why the model exists | Use IDs linking workshop → hypothesis → example → decision |
+| Locking in aggregates from the diagram | Transaction boundaries deduced prematurely | Check invariants, lifecycles, and data ownership |
+| Leaving open questions unowned | Important findings get forgotten | Assign owners and verification deadlines |
 
-## 16. Checklist chất lượng đầu ra sau EventStorming
+## 16. Output Quality Checklist After EventStorming
 
-Trước khi xem kết quả workshop là đầu vào đáng tin cậy cho thiết kế, hãy kiểm tra:
+Before treating workshop outcomes as reliable design input, verify:
 
-- [ ] Bản ghi gốc, phạm vi, ngày và người tham gia đã được lưu.
-- [ ] Ghi chú đã được phân loại theo event, command, actor, policy, read model, external system và hotspot.
-- [ ] Tên event thể hiện điều đã xảy ra; command thể hiện yêu cầu hành động.
-- [ ] Các sự kiện trùng nghĩa, khác nghĩa và quan hệ thời gian đã được xem xét.
-- [ ] Quy tắc quan trọng có ví dụ đúng, phản ví dụ và trường hợp biên.
-- [ ] Glossary có định nghĩa theo bounded context và người xác nhận.
-- [ ] Giả thuyết được phân biệt với quan sát và quyết định đã xác nhận.
-- [ ] Mỗi giả thuyết quan trọng có phương pháp, người phụ trách và hạn kiểm chứng.
-- [ ] Bằng chứng và kết luận có thể truy ngược về ghi chú workshop.
-- [ ] Các chuyên gia liên quan đã review ví dụ và định nghĩa.
-- [ ] Acceptance criteria hoặc kiểm thử được liên kết với quy tắc đã xác nhận.
-- [ ] Các quyết định mô hình hóa không được suy ra chỉ từ vị trí sticky note.
+- [ ] Original records, scope, date, and participants are saved.
+- [ ] Notes are classified by event, command, actor, policy, read model, external system, and hotspot.
+- [ ] Event names express what happened; commands express action requests.
+- [ ] Duplicate meanings, distinct meanings, and timing relationships have been reviewed.
+- [ ] Important rules have positive examples, counterexamples, and boundary cases.
+- [ ] Glossary has definitions by bounded context and confirmers.
+- [ ] Hypotheses are separated from observations and confirmed decisions.
+- [ ] Every key hypothesis has a method, owner, and verification deadline.
+- [ ] Evidence and conclusions trace back to workshop notes.
+- [ ] Relevant experts have reviewed examples and definitions.
+- [ ] Acceptance criteria or tests are linked to confirmed rules.
+- [ ] Modeling decisions are not deduced solely from sticky note positions.
 
-## 17. Kết nối với các bước tiếp theo của DDD
+## 17. Connecting to Subsequent DDD Steps
 
-Kết quả được tổng hợp từ EventStorming bổ sung cho hoạt động khám phá nghiệp vụ và xây dựng Ubiquitous Language. Ví dụ giúp làm rõ quy tắc và trở thành tiêu chí chấp nhận. Glossary giúp đội phát triển dùng cùng thuật ngữ với chuyên gia. Danh sách event, command và policy cung cấp chất liệu để phân tích hành vi miền.
+Synthesized EventStorming outputs complement domain discovery and Ubiquitous Language building. Examples clarify rules and become acceptance criteria. The glossary helps developers use the same terms as experts. Lists of events, commands, and policies provide material for analyzing domain behavior.
 
-Những sự kiện và quy tắc đã xác nhận có thể được dùng để tìm invariant, vòng đời và ranh giới aggregate. Những thuật ngữ có nghĩa khác nhau hoặc quyền sở hữu khác nhau là đầu mối để xem xét subdomain, bounded context và context map. Các giả thuyết chưa giải quyết cần được kiểm chứng trước khi trở thành quyết định thiết kế quan trọng.
+Confirmed events and rules can be used to find invariants, lifecycles, and aggregate boundaries. Terms with different meanings or differing ownership are clues for examining subdomains, bounded contexts, and context maps. Unresolved hypotheses must be verified before becoming major design decisions.
 
-EventStorming không tự động tạo ra mô hình miền đúng. Giá trị của nó nằm ở việc giúp nhiều người cùng bộc lộ hiểu biết, nhìn thấy khác biệt và đặt ra câu hỏi tốt. Công việc tổng hợp, tạo ví dụ, chuẩn hóa thuật ngữ và kiểm chứng giả thuyết biến những phát hiện đó thành tri thức có thể dùng, kiểm tra và duy trì trong suốt quá trình phát triển phần mềm.
+EventStorming does not automatically generate a correct domain model. Its value lies in helping many people surface knowledge together, see differences, and ask good questions. Synthesizing, creating examples, standardizing terminology, and verifying hypotheses turn those discoveries into knowledge that can be used, tested, and maintained throughout software development.

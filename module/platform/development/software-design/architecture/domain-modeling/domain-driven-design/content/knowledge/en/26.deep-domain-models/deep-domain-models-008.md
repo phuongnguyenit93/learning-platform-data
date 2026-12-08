@@ -1,312 +1,312 @@
-# Giữ ví dụ nghiệp vụ làm bằng chứng trong quá trình tái cấu trúc
+# Preserving Business Examples as Evidence During Refactoring
 
-Tái cấu trúc (refactoring) một mô hình nghiệp vụ thường làm thay đổi cách code biểu diễn quy tắc, phân chia trách nhiệm hoặc tổ chức Aggregate. Mục tiêu là làm cho mô hình dễ hiểu và dễ thay đổi hơn trong khi hành vi nghiệp vụ đã được xác nhận vẫn đúng. Nhưng với hệ thống lâu năm, nhiều quy tắc chỉ tồn tại trong code, dữ liệu lịch sử, thao tác của người dùng hoặc kinh nghiệm của chuyên gia nghiệp vụ. Nếu bắt đầu di chuyển class và đổi tên method trước khi hiểu những quy tắc đó, nhóm có thể vô tình xóa một ngoại lệ quan trọng hoặc giữ lại một lỗi cũ như thể đó là chính sách.
+Refactoring a domain model often changes how code expresses rules, divides responsibilities, or organizes Aggregates. The goal is to make the model easier to understand and evolve while preserving confirmed business behavior. Yet in long-lived systems, many rules exist only in code, historical data, user habits, or domain experts' experience. If a team starts moving classes and renaming methods before understanding those rules, they can accidentally delete an important exception or preserve an old bug as though it were policy.
 
-**Ví dụ nghiệp vụ là bằng chứng để hiểu và kiểm tra hành vi trong quá trình tái cấu trúc.** Một ví dụ tốt mô tả hoàn cảnh, dữ liệu đầu vào, hành động và kết quả được mong đợi, kèm lý do nghiệp vụ và nguồn xác nhận. Các ví dụ được giữ lại thành bộ tình huống có thể chạy tự động, giúp nhóm so sánh hành vi trước và sau khi thay đổi mô hình.
+**Business examples serve as evidence for understanding and verifying behavior during refactoring.** A good example describes context, input data, action, and expected outcome, along with the business rationale and confirmation source. Preserved examples become an automated scenario suite, letting the team compare behavior before and after changing the model.
 
-Trong Domain-Driven Design (DDD), ví dụ cụ thể giúp chuyên gia nghiệp vụ và đội phát triển làm rõ ngôn ngữ chung, khám phá invariant, nhận diện ngoại lệ và xác định ranh giới mô hình. Bài này trình bày cách thu thập, xác nhận, lưu trữ và biến ví dụ thành bằng chứng kiểm thử; cách phân biệt hành vi được chấp nhận với hành vi legacy chưa rõ; và cách dùng bằng chứng đó để tái cấu trúc từng bước mà không đánh mất kiến thức nghiệp vụ.
+In Domain-Driven Design (DDD), concrete examples help domain experts and the development team clarify the ubiquitous language, uncover invariants, recognize exceptions, and define model boundaries. This lesson explains how to collect, validate, store, and convert examples into test evidence; how to distinguish accepted behavior from unclear legacy behavior; and how to use that evidence to refactor incrementally without losing business knowledge.
 
-`DOMAIN_DRIVEN_DESIGN` kết hợp strategic design qua subdomain, Bounded Context và Context Map với tactical design qua Entity, Value Object, Aggregate, Repository và Domain Event. Ví dụ nghiệp vụ cần được đặt trong đúng context và thuật ngữ của nó: cùng một từ có thể mang nghĩa khác ở hai context, và một kết quả đúng trong một quy trình chưa chắc đúng trong quy trình khác.
+`DOMAIN_DRIVEN_DESIGN` combines strategic design via subdomains, Bounded Contexts, and Context Maps with tactical design via Entities, Value Objects, Aggregates, Repositories, and Domain Events. Business examples must be anchored in their proper context and terminology: the same word can carry different meanings across two contexts, and an outcome valid in one process may not be valid in another.
 
-## 1. Vì sao cần giữ ví dụ trong quá trình tái cấu trúc?
+## 1. Why Preserve Examples During Refactoring?
 
-### 1.1. Code hiện tại không phải lúc nào cũng là đặc tả đúng
+### 1.1. Existing Code Is Not Always an Accurate Specification
 
-Một hàm cũ có thể chứa:
+A legacy function can contain:
 
-- Quy tắc nghiệp vụ đã được xác nhận.
-- Ngoại lệ được thêm sau một sự cố thực tế.
-- Cách xử lý dữ liệu lịch sử.
-- Workaround cho một hệ thống tích hợp cũ.
-- Lỗi chưa từng được phát hiện.
-- Hành vi ngẫu nhiên do thứ tự query hoặc thời điểm hệ thống.
+- Confirmed business rules.
+- Exceptions added after a real incident.
+- Handling for historical data.
+- Workarounds for a legacy integration.
+- Undiscovered bugs.
+- Accidental behavior caused by query ordering or system timing.
 
-Nếu chỉ đọc code, rất khó biết nhánh `if` nào là chính sách thật, nhánh nào là workaround và nhánh nào là bug. Ngược lại, nếu chỉ hỏi chuyên gia nghiệp vụ về quy trình lý tưởng, nhóm có thể bỏ qua những trường hợp đang xảy ra trong production.
+Reading code alone makes it hard to tell which `if` branch is true policy, which is a workaround, and which is a bug. Conversely, asking domain experts only about the ideal process risks missing cases actually occurring in production.
 
-Ví dụ cụ thể giúp đặt câu hỏi đúng: “Với yêu cầu chi phí 10 triệu đồng, người quản lý cùng phòng ban có thể duyệt không?”, “Nếu người yêu cầu chính là người duyệt thì sao?”, “Nếu khoản chi đã được thanh toán thì quy trình còn cho phép sửa không?”. Câu trả lời có thể làm lộ ra các ranh giới và invariant chưa được mô tả trong code.
+Concrete examples help ask the right questions: "For a 10 million VND expense claim, can a manager in the same department approve it?", "What if the requester is the approver?", "If the expense has already been paid, does the workflow still allow edits?" The answers can expose boundaries and invariants not documented in code.
 
-### 1.2. Tái cấu trúc thay đổi cấu trúc, không được tự ý đổi ý nghĩa
+### 1.2. Refactoring Changes Structure, Not Meaning Without Consent
 
-Khi chuyển logic từ một service lớn sang Domain Policy và Aggregate, nhóm có thể đổi:
+When moving logic from a large service into Domain Policies and Aggregates, a team may change:
 
-- Tên class và method.
-- Cách biểu diễn trạng thái.
-- Vị trí của quy tắc.
-- Cách tính hoặc truyền dữ liệu.
-- Cách lưu trữ và truy xuất.
+- Class and method names.
+- How state is represented.
+- Where rules reside.
+- How data is computed or passed.
+- How data is stored and retrieved.
 
-Trong một đợt refactor thuần túy, kết quả quan sát được của các tình huống đã được xác nhận cần giữ nguyên. Nếu nghiệp vụ muốn thay đổi kết quả, đó là thay đổi hành vi có chủ đích và cần được ghi nhận riêng, không nên trộn lẫn với việc làm sạch cấu trúc code.
+In a pure refactor, observable outcomes for confirmed scenarios must stay unchanged. If the business wants to change an outcome, that is an intentional behavioral change that must be recorded separately rather than mixed with code cleanup.
 
-### 1.3. Ví dụ tạo cầu nối giữa ngôn ngữ và code
+### 1.3. Examples Bridge Language and Code
 
-Một câu như “quản lý có thể duyệt khoản chi hợp lệ” quá rộng. Một ví dụ có thể cụ thể hóa:
+A sentence like "managers can approve valid expenses" is too broad. An example makes it concrete:
 
-> Khi nhân viên thuộc phòng Sales gửi khoản chi 8 triệu đồng, người quản lý Sales có hạn mức 10 triệu đồng và không phải người tạo yêu cầu, hệ thống cho phép phê duyệt nếu yêu cầu đang ở trạng thái đã gửi.
+> When a Sales employee submits an 8 million VND expense, a Sales manager with a 10 million VND limit who is not the requester may approve it if the claim is in submitted status.
 
-Từ ví dụ này, nhóm có thể nhận diện các khái niệm `Expense`, `Approver`, `Department`, `ApprovalLimit`, `Submitted` và hành vi `approve`. Đây là nguyên liệu để xây dựng mô hình miền, không phải chỉ là một dòng test.
+From this example, the team identifies concepts like `Expense`, `Approver`, `Department`, `ApprovalLimit`, `Submitted`, and the `approve` behavior. That is raw material for building the domain model, not just a test line.
 
-## 2. Ví dụ nghiệp vụ là gì và cần ghi lại những gì?
+## 2. What Is a Business Example and What Should Be Recorded?
 
-### 2.1. Một ví dụ phải đủ ngữ cảnh để người khác hiểu
+### 2.1. An Example Needs Enough Context for Others to Understand
 
-Một ví dụ nghiệp vụ hữu ích thường trả lời:
+A useful business example typically answers:
 
-1. Nó thuộc Bounded Context hoặc quy trình nào?
-2. Ai tham gia và họ đang giữ vai trò gì?
-3. Trạng thái ban đầu của đối tượng là gì?
-4. Dữ liệu hoặc điều kiện liên quan nào đang có?
-5. Hành động nào được thực hiện?
-6. Kết quả mong đợi là gì?
-7. Vì sao kết quả đó đúng theo nghiệp vụ?
-8. Ai xác nhận và xác nhận vào thời điểm nào?
+1. Which Bounded Context or process does it belong to?
+2. Who participates and what roles do they hold?
+3. What is the initial state of the objects?
+4. What relevant data or conditions are present?
+5. Which action is performed?
+6. What is the expected outcome?
+7. Why is that outcome right for the business?
+8. Who confirmed it and when?
 
-Nếu thiếu ngữ cảnh, cùng một đầu vào có thể cho kết quả khác nhau mà không ai biết lý do. Ví dụ, hạn mức 10 triệu đồng có thể áp dụng cho một cấp quản lý, một tenant hoặc một loại chi phí cụ thể.
+Without context, the same input can yield different outcomes with no one knowing why. For instance, a 10 million VND limit may apply to one management level, one tenant, or one expense category.
 
-### 2.2. Ghi ví dụ theo cấu trúc Given–When–Then
+### 2.2. Writing Examples in Given–When–Then Format
 
-Một cấu trúc dễ đọc:
+A readable structure:
 
 ```text
 Given:
-  Expense E-101 đã được gửi.
-  Người yêu cầu thuộc phòng Sales.
-  Approver M-10 thuộc phòng Sales.
-  M-10 có hạn mức 10.000.000 VND.
-  M-10 không phải người tạo yêu cầu.
-  Số tiền của E-101 là 8.000.000 VND.
+  Expense E-101 has been submitted.
+  The requester belongs to the Sales department.
+  Approver M-10 belongs to the Sales department.
+  M-10 has an approval limit of 10,000,000 VND.
+  M-10 is not the requester.
+  The amount of E-101 is 8,000,000 VND.
 
 When:
-  M-10 phê duyệt E-101.
+  M-10 approves E-101.
 
 Then:
-  E-101 chuyển sang trạng thái APPROVED.
-  Người phê duyệt được ghi nhận là M-10.
-  Hệ thống ghi nhận thời điểm phê duyệt.
+  E-101 transitions to APPROVED status.
+  The approver is recorded as M-10.
+  The system records the approval timestamp.
 
 Because:
-  Khoản chi nằm trong hạn mức và đáp ứng quy tắc tách nhiệm vụ.
+  The expense is within the limit and satisfies separation-of-duties rules.
 ```
 
-`Because` hoặc phần giải thích giúp giữ lại lý do nghiệp vụ. Khi quy tắc được thảo luận lại, nhóm có thể xem tại sao kết quả cũ từng được chọn.
+`Because` or an explanation note preserves the business rationale. When a rule is revisited, the team can see why the previous outcome was chosen.
 
-### 2.3. Một ví dụ không chỉ là bộ dữ liệu đầu vào và đầu ra
+### 2.3. An Example Is More Than Input and Output Data
 
-Đầu vào/đầu ra là cần thiết cho test, nhưng một ví dụ nghiệp vụ còn cần ngữ cảnh và ý nghĩa. Ví dụ “8.000.000 trả về true” không nói được:
+Inputs and outputs are required for tests, yet a business example also needs context and meaning. For instance, "8,000,000 returns true" fails to tell us:
 
-- Đây là tiền tệ nào?
-- Đang kiểm tra quyền duyệt hay đang tính tổng?
-- Hạn mức được tính theo từng khoản hay tổng theo tháng?
-- Có cần cùng phòng ban không?
-- Người duyệt có được là người yêu cầu không?
+- Which currency is this?
+- Are we checking approval authority or summing totals?
+- Is the limit per claim or monthly cumulative?
+- Must the department match?
+- Can the approver be the requester?
 
-Hãy giữ ví dụ ở mức mà chuyên gia nghiệp vụ có thể đọc và xác nhận, sau đó ánh xạ nó sang dữ liệu test.
+Keep examples at a level domain experts can read and confirm, then map them into test data.
 
-### 2.4. Metadata tối thiểu cho kho ví dụ
+### 2.4. Minimum Metadata for an Example Repository
 
-Có thể lưu mỗi ví dụ cùng các thông tin:
+Each example can be stored with:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `exampleId` | Định danh ổn định để liên kết tài liệu và test |
-| `context` | Bounded Context hoặc quy trình sở hữu ví dụ |
-| `scenario` | Tên tình huống ngắn, dùng ngôn ngữ nghiệp vụ |
-| `given/when/then` | Hoàn cảnh, hành động và kết quả |
-| `because` | Lý do nghiệp vụ |
-| `source` | Workshop, chuyên gia, ticket, hồ sơ hoặc quan sát production |
-| `owner` | Người chịu trách nhiệm xác nhận |
-| `confidence` | Đã xác nhận, chỉ quan sát, còn tranh luận hoặc chưa rõ |
-| `decisionDate` | Ngày chốt kết quả |
-| `modelVersion` | Phiên bản quy tắc hoặc mô hình áp dụng nếu cần |
+| `exampleId` | Stable identifier linking docs and tests |
+| `context` | Bounded Context or process owning the example |
+| `scenario` | Short scenario name in business language |
+| `given/when/then` | Context, action, and outcome |
+| `because` | Business rationale |
+| `source` | Workshop, expert, ticket, record, or production observation |
+| `owner` | Person responsible for confirmation |
+| `confidence` | Confirmed, observed only, disputed, or unknown |
+| `decisionDate` | Date the outcome was finalized |
+| `modelVersion` | Applied rule or model version if needed |
 
-Không nhất thiết phải tạo một nền tảng quản lý ví dụ riêng. Tài liệu, test source và issue tracker có thể đủ nếu nhóm giữ được liên kết và lịch sử quyết định.
+You do not necessarily need a dedicated example-management platform. Docs, test sources, and an issue tracker can suffice if the team maintains links and decision history.
 
-## 3. Thu thập ví dụ từ nhiều nguồn
+## 3. Collecting Examples from Multiple Sources
 
-### 3.1. Chuyên gia nghiệp vụ và người trực tiếp vận hành
+### 3.1. Domain Experts and Operations Staff
 
-Workshop với domain expert giúp làm rõ quy trình chính thức, ngoại lệ và ngôn ngữ. Tuy nhiên, người trực tiếp xử lý hồ sơ, hỗ trợ khách hàng hoặc vận hành hệ thống có thể biết những trường hợp hiếm mà tài liệu quy trình không đề cập.
+Workshops with domain experts clarify official processes, exceptions, and language. However, staff who directly process claims, support customers, or operate the system may know rare cases absent from process manuals.
 
-Hãy hỏi về tình huống cụ thể đã xảy ra, thay vì chỉ hỏi “quy tắc là gì?”. Ví dụ:
+Ask about specific scenarios that happened rather than simply "what is the rule?". Examples:
 
-- Lần gần nhất yêu cầu bị từ chối vì lý do nào?
-- Có trường hợp nào người dùng nghĩ rằng họ được phép nhưng hệ thống từ chối không?
-- Có trường hợp ngoại lệ nào được quản lý chấp thuận?
-- Khi dữ liệu thiếu hoặc đến muộn, nhân viên xử lý ra sao?
-- Có trường hợp nào phải sửa lại quyết định sau khi đã hoàn tất không?
+- What caused the most recent rejected request?
+- Are there cases where users thought they were allowed yet the system rejected them?
+- What exception cases have managers approved?
+- When data is missing or arrives late, how do staff handle it?
+- Are there cases where a decision had to be corrected after completion?
 
-### 3.2. Ticket, khiếu nại và incident
+### 3.2. Tickets, Complaints, and Incidents
 
-Support ticket và incident thường cung cấp bằng chứng về hành vi thực tế:
+Support tickets and incidents often provide evidence of actual behavior:
 
-- Người dùng nhập dữ liệu nào?
-- Hệ thống trả kết quả gì?
-- Kết quả đó đúng hay sai?
-- Có workaround nào được áp dụng?
-- Một thay đổi trước đây đã gây ra lỗi nào?
+- What input did the user enter?
+- What outcome did the system return?
+- Was that outcome right or wrong?
+- Were any workarounds applied?
+- Did a past change cause a bug?
 
-Không mặc định mọi kết quả production đều là quy tắc đúng. Một incident có thể chính là bằng chứng cho thấy hệ thống đang vi phạm mong muốn nghiệp vụ.
+Do not assume every production outcome is the right rule. An incident can be direct evidence that the system violates business expectations.
 
-### 3.3. Dữ liệu lịch sử và audit log
+### 3.3. Historical Data and Audit Logs
 
-Log, database record, event và lịch sử xử lý có thể giúp tìm tần suất và dạng ngoại lệ. Chúng cho biết hệ thống đã làm gì, nhưng không tự chứng minh tại sao điều đó đúng.
+Logs, database records, events, and processing histories help reveal the frequency and shape of exceptions. They show what the system did, though they do not prove why it was right.
 
-Khi dùng dữ liệu thực tế làm ví dụ, cần ẩn danh thông tin cá nhân, loại bỏ secret và giới hạn quyền truy cập. Chỉ giữ những thuộc tính cần thiết để hiểu quy tắc.
+When using real data as examples, anonymize personal information, strip secrets, and restrict access. Keep only attributes needed to understand the rule.
 
-### 3.4. Code hiện tại và test cũ
+### 3.4. Existing Code and Legacy Tests
 
-Code, test và tài liệu kỹ thuật giúp xác định behavior hiện tại. Hãy dùng chúng như nguồn quan sát, sau đó hỏi domain expert xem behavior đó có phải chính sách được chấp nhận không.
+Code, tests, and technical docs help establish current behavior. Use them as observation sources, then ask domain experts whether that behavior is accepted policy.
 
-Test cũ có thể đã được viết để phù hợp với implementation, không phải để xác nhận nghiệp vụ. Tên test như `shouldReturnTrueForTypeA` thường cung cấp ít ngữ cảnh hơn `managerCannotApproveOwnExpense`.
+Old tests may have been written to match the implementation rather than verify business rules. Test names like `shouldReturnTrueForTypeA` usually give far less context than `managerCannotApproveOwnExpense`.
 
-### 3.5. Kết hợp nguồn để tăng độ tin cậy
+### 3.5. Combining Sources to Increase Confidence
 
-Một ví dụ mạnh có thể được hỗ trợ bởi nhiều nguồn:
+A strong example can be backed by multiple sources:
 
 ```text
 Example EX-AP-014
-  Source 1: Workshop với Finance Lead
-  Source 2: Ticket FIN-283 về tự phê duyệt
-  Source 3: Audit record của một yêu cầu bị từ chối
-  Decision: người tạo không được tự phê duyệt
+  Source 1: Workshop with Finance Lead
+  Source 2: Ticket FIN-283 on self-approval
+  Source 3: Audit record of a rejected request
+  Decision: the creator cannot self-approve
   Confidence: CONFIRMED
 ```
 
-Khi nguồn mâu thuẫn, hãy ghi rõ mâu thuẫn và mở câu hỏi. Không chọn một nguồn chỉ vì nó dễ chuyển thành code.
+When sources conflict, document the conflict explicitly and open a question. Never pick one source simply because it is easier to code.
 
-## 4. Phân loại ví dụ trước khi dùng làm bằng chứng
+## 4. Classifying Examples Before Using Them as Evidence
 
-### 4.1. Bốn trạng thái quan trọng
+### 4.1. Four Important Statuses
 
-Không phải mọi ví dụ thu thập được đều có cùng mức độ tin cậy:
+Not all collected examples carry the same confidence level:
 
-| Trạng thái | Ý nghĩa | Cách dùng khi refactor |
+| Status | Meaning | How to Use During Refactoring |
 |---|---|---|
-| `CONFIRMED` | Domain expert hoặc owner có thẩm quyền đã xác nhận | Dùng làm đặc tả hành vi mục tiêu |
-| `OBSERVED` | Đã thấy trong code, log hoặc production nhưng chưa xác nhận là đúng | Dùng để đóng băng và tìm hiểu behavior hiện tại |
-| `DISPUTED` | Các bên đưa ra cách hiểu khác nhau | Giữ lại, chưa tự chọn một kết quả |
-| `UNKNOWN` | Thiếu dữ kiện hoặc không xác định được nguồn | Tạo câu hỏi và tìm thêm bằng chứng |
+| `CONFIRMED` | Confirmed by domain expert or authorized owner | Use as target behavior specification |
+| `OBSERVED` | Seen in code, logs, or production but not yet confirmed right | Use to freeze and understand current behavior |
+| `DISPUTED` | Stakeholders give differing interpretations | Retain without unilaterally choosing one outcome |
+| `UNKNOWN` | Missing facts or source cannot be determined | Open a question and gather more evidence |
 
-Có thể bổ sung `REJECTED` cho một hành vi đã được xác nhận là sai hoặc `DEPRECATED` cho ví dụ không còn thuộc chính sách hiện tại. Điều quan trọng là không đánh đồng “đã xảy ra” với “được phép xảy ra”.
+You can add `REJECTED` for behavior confirmed as wrong, or `DEPRECATED` for examples no longer under current policy. What matters is never equating "has happened" with "is allowed to happen."
 
-### 4.2. Phân biệt behavior hiện tại và behavior mục tiêu
+### 4.2. Distinguishing Current Behavior from Target Behavior
 
-Với một tình huống, có thể tồn tại hai kết quả:
+For a given scenario, two outcomes may exist:
 
-- **Observed behavior:** hệ thống cũ thực sự trả về điều gì?
-- **Expected business behavior:** doanh nghiệp xác nhận hệ thống nên làm gì?
+- **Observed behavior:** what does the legacy system actually return?
+- **Expected business behavior:** what does the business confirm the system should do?
 
-Nếu hai kết quả khác nhau, ghi nhận chênh lệch như một bug hoặc thay đổi nghiệp vụ cần phê duyệt. Không sửa test characterization để làm cho code mới pass mà không có quyết định.
+If the two outcomes differ, record the discrepancy as a bug or an unapproved business change. Do not edit characterization tests just to make new code pass without a decision.
 
-### 4.3. Không dùng ngoại lệ đơn lẻ làm quy tắc phổ quát
+### 4.3. Do Not Turn a Single Exception into a Universal Rule
 
-Một quản lý từng được cho phép duyệt khoản chi vượt hạn mức có thể là trường hợp ủy quyền đặc biệt, không phải chính sách chung. Hãy ghi lại điều kiện ủy quyền, thời hạn, phạm vi và người phê duyệt ngoại lệ.
+A manager once permitted to approve an over-limit expense may have been a special delegation, not general policy. Record the delegation conditions, expiration, scope, and who approved the exception.
 
-Một ví dụ biên có giá trị cao, nhưng chỉ có thể trở thành quy tắc sau khi xác định nó đại diện cho chính sách nào.
+An edge example is highly valuable, yet it can become a rule only after identifying which policy it represents.
 
-## 5. Từ ví dụ đến quy tắc và mô hình miền
+## 5. From Examples to Rules and Domain Models
 
-### 5.1. Nhóm ví dụ theo quy tắc chung
+### 5.1. Grouping Examples by Shared Rule
 
-Nhiều ví dụ có thể biểu hiện cùng một quy tắc. Ví dụ:
+Multiple examples can illustrate the same rule. For instance:
 
-| Ví dụ | Dữ kiện thay đổi | Kết quả | Quy tắc có thể rút ra |
+| Example | Varying Facts | Outcome | Derived Rule |
 |---|---|---|---|
-| EX-01 | 8 triệu, cùng phòng, người duyệt khác người yêu cầu | Cho phép bước duyệt cấp 1 | Trong hạn mức và đúng phạm vi |
-| EX-02 | 12 triệu, hạn mức 10 triệu | Cần cấp duyệt tiếp theo | Vượt hạn mức không thể được cấp này tự duyệt |
-| EX-03 | Người duyệt cũng là người yêu cầu | Từ chối | Tách nhiệm vụ |
-| EX-04 | Yêu cầu chưa được gửi | Không cho duyệt | Chỉ trạng thái `SUBMITTED` mới có thể duyệt |
+| EX-01 | 8M, same dept, approver differs from requester | Level 1 approval permitted | Within limit and proper scope |
+| EX-02 | 12M, limit 10M | Requires next approval tier | Above limit cannot be approved at this tier |
+| EX-03 | Approver is also requester | Rejected | Separation of duties |
+| EX-04 | Request not yet submitted | Disallow approval | Only `SUBMITTED` status can be approved |
 
-Đây là ví dụ minh họa; ngưỡng và kết quả thực tế phải do domain expert xác nhận. Nhóm ví dụ giúp tách quy tắc tổng quát khỏi các con số hoặc nhân vật cụ thể.
+These are illustrative examples; actual thresholds and outcomes must be confirmed by domain experts. Grouping examples helps separate general rules from specific numbers or actors.
 
-### 5.2. Dùng Example Mapping để khám phá quy tắc
+### 5.2. Using Example Mapping to Discover Rules
 
-Example Mapping là một kỹ thuật workshop giúp làm rõ một user story qua:
+Example Mapping is a workshop technique that clarifies a user story using:
 
-- **Story:** hành động hoặc nhu cầu đang thảo luận.
-- **Rules:** các quy tắc áp dụng.
-- **Examples:** ví dụ cụ thể minh họa từng quy tắc.
-- **Questions:** điều chưa rõ hoặc cần người có thẩm quyền quyết định.
+- **Story:** the action or need under discussion.
+- **Rules:** the applicable rules.
+- **Examples:** concrete examples illustrating each rule.
+- **Questions:** unclear points needing an authorized owner's decision.
 
-Ví dụ với story “Quản lý phê duyệt khoản chi”:
+Example for the story "Manager approves expense":
 
 ```text
-Story: Phê duyệt khoản chi
+Story: Approve expense
 
-Rule 1: Chỉ yêu cầu đã gửi mới được phê duyệt.
-  Example: SUBMITTED -> có thể tiếp tục kiểm tra quyền.
-  Example: DRAFT -> từ chối vì chưa gửi.
+Rule 1: Only submitted requests may be approved.
+  Example: SUBMITTED -> proceed to authority checks.
+  Example: DRAFT -> reject because not submitted.
 
-Rule 2: Người yêu cầu không được tự phê duyệt.
+Rule 2: Requesters cannot self-approve.
   Example: requesterId == approverId -> DENY.
 
-Rule 3: Khoản chi vượt hạn mức cần cấp phê duyệt khác.
-  Example: amount <= limit -> cấp hiện tại đủ điều kiện.
-  Example: amount > limit -> chuyển cấp tiếp theo.
+Rule 3: Over-limit expenses require another approval tier.
+  Example: amount <= limit -> current tier is eligible.
+  Example: amount > limit -> escalate to next tier.
 
-Question: Hạn mức tính theo từng khoản hay tổng theo tháng?
-Question: Khoản chi ngoại tệ quy đổi theo tỷ giá tại ngày nào?
+Question: Is the limit per claim or monthly cumulative?
+Question: Which date's exchange rate converts foreign-currency expenses?
 ```
 
-Các câu hỏi chưa được trả lời cần được giữ lại như việc cần làm, không biến thành giả định trong code.
+Unanswered questions must stay tracked as action items rather than turned into code assumptions.
 
-### 5.3. Tìm khái niệm và thuật ngữ từ ví dụ
+### 5.3. Finding Concepts and Terminology from Examples
 
-Ví dụ có thể làm rõ rằng “hạn mức” không phải chỉ là một con số. Nó có thể là `ApprovalLimit` gắn với cấp bậc, loại chi phí, đơn vị, thời gian hiệu lực và currency.
+Examples can reveal that "limit" is not just a number. It may be an `ApprovalLimit` tied to seniority, expense category, organizational unit, effective dates, and currency.
 
-Tương tự, “được duyệt” có thể có nhiều trạng thái: đủ điều kiện duyệt cấp một, đã được một cấp duyệt, đã được duyệt cuối cùng. Mô hình sâu xuất hiện khi nhóm tìm được các khái niệm và quy tắc giải thích được nhiều ví dụ mà không cần những nhánh `if` rời rạc.
+Similarly, "approved" may have several states: eligible for first-tier approval, approved by one tier, final approval granted. A deep model emerges when the team finds concepts and rules that explain multiple examples without scattered `if` branches.
 
-### 5.4. Giữ ngôn ngữ theo Bounded Context
+### 5.4. Keep Language Scoped by Bounded Context
 
-Một từ như `Approved` trong Expense Context có thể nghĩa là khoản chi đã được người có thẩm quyền duyệt; trong Payment Context, `Approved` có thể nghĩa là tổ chức phát hành thẻ chấp thuận giao dịch thanh toán.
+A word like `Approved` in the Expense Context may mean an expense claim was approved by an authorized manager; in the Payment Context, `Approved` may mean the card issuer authorized the payment transaction.
 
-Không dùng chung một định nghĩa chỉ vì hai context dùng cùng tên. Gắn ví dụ với context sở hữu và ghi rõ thuật ngữ theo ngữ cảnh.
+Do not share one definition merely because two contexts share a word. Anchor each example to its owning context and record terminology per context.
 
-## 6. Biến ví dụ thành bộ kiểm thử trước khi tái cấu trúc
+## 6. Turning Examples into a Test Suite Before Refactoring
 
-### 6.1. Characterization Test ghi lại hành vi hiện tại
+### 6.1. Characterization Tests Record Current Behavior
 
-Characterization test (test đặc tả hành vi hiện tại) được viết để quan sát và ghi nhận hệ thống đang hoạt động ra sao. Nó đặc biệt hữu ích khi refactor code legacy mà tài liệu không đầy đủ.
+A characterization test is written to observe and document how the system currently behaves. It is especially useful when refactoring legacy code with incomplete documentation.
 
-Quy trình:
+Process:
 
-1. Chọn một tình huống thực tế.
-2. Thiết lập dữ liệu và trạng thái đầu vào.
-3. Gọi implementation hiện tại.
-4. Ghi lại kết quả quan sát được.
-5. Đặt tên test theo tình huống nghiệp vụ.
-6. Đối chiếu kết quả với domain expert để xác định có phải behavior mong muốn không.
+1. Pick a realistic scenario.
+2. Set up input data and initial state.
+3. Call the existing implementation.
+4. Record the observed outcome.
+5. Name the test after the business scenario.
+6. Cross-check the outcome with domain experts to determine whether it is desired behavior.
 
-Characterization test ban đầu trả lời “code cũ đang làm gì?”, chưa tự trả lời “code nên làm gì?”.
+A characterization test initially answers "what is the old code doing?", not "what should the code do?".
 
-### 6.2. Specification Test ghi lại hành vi mục tiêu
+### 6.2. Specification Tests Record Target Behavior
 
-Sau khi ví dụ được xác nhận, tạo test đặc tả quy tắc mong muốn. Test này trở thành tiêu chí chấp nhận cho mô hình mới.
+Once an example is confirmed, create a test specifying the desired rule. This test becomes an acceptance criterion for the new model.
 
-Có thể giữ cả hai nhóm:
+You can keep both groups:
 
-- `legacy-characterization`: đóng băng observed behavior để phục vụ điều tra.
-- `domain-specification`: xác nhận behavior đã được duyệt.
+- `legacy-characterization`: freezes observed behavior for investigation.
+- `domain-specification`: verifies approved target behavior.
 
-Nếu observed behavior là bug, không nên giữ assertion bug như tiêu chí cuối cùng của mô hình mới. Có thể giữ test trong một nhóm mô tả legacy hoặc cập nhật test sau khi bug được ghi nhận và có quyết định sửa rõ ràng.
+If observed behavior is a bug, do not retain the buggy assertion as the final criterion for the new model. Keep the test in a legacy-describing suite or update it once the bug is documented and a clear fix decision is made.
 
-### 6.3. Test phải đi qua hành vi miền có ý nghĩa
+### 6.3. Tests Must Exercise Meaningful Domain Behavior
 
-Không chỉ test private helper hoặc cấu trúc class. Hãy gọi use case, domain service hoặc hành vi Aggregate mà người dùng/nghiệp vụ thực sự yêu cầu.
+Do not test only private helpers or class structures. Invoke the use case, domain service, or Aggregate behavior that users and the business actually request.
 
-Ví dụ tên test tốt:
+Examples of good test names:
 
 - `managerCannotApproveOwnExpense`
 - `expenseAboveApprovalLimitRequiresHigherApproval`
 - `draftExpenseCannotBeApproved`
 - `approvalRecordsActorAndDecisionTime`
 
-Tên như `testCalculate2` hoặc `shouldReturnFalse` không giúp người đọc hiểu chính sách.
+Names like `testCalculate2` or `shouldReturnFalse` do not help readers understand the policy.
 
-## 7. Ví dụ xuyên suốt: tái cấu trúc quy trình phê duyệt chi phí
+## 7. End-to-End Example: Refactoring an Expense Approval Flow
 
-### 7.1. Bối cảnh code legacy
+### 7.1. Legacy Code Context
 
-Giả sử hệ thống cũ có một service lớn:
+Suppose a legacy system has a large service:
 
 ```java
 public boolean approve(ExpenseRow row, UserRow user) {
@@ -322,53 +322,53 @@ public boolean approve(ExpenseRow row, UserRow user) {
 }
 ```
 
-Đoạn code này trộn truy cập dữ liệu, quyết định quyền, quy tắc nghiệp vụ và thay đổi trạng thái. Nó cũng có thể thiếu quy tắc về tenant, ngoại lệ ủy quyền, loại tiền hoặc cấp phê duyệt.
+This snippet mixes data access, authorization checks, business rules, and state mutation. It may also be missing rules around tenants, delegated authority, currencies, or approval tiers.
 
-Không nên lập tức chia hàm này thành năm class chỉ dựa trên cảm giác. Trước hết hãy tìm và xác nhận các ví dụ đang chứng minh hành vi cần bảo toàn.
+Do not immediately split this method into five classes based on intuition. First find and confirm examples proving the behavior to preserve.
 
-### 7.2. Tạo bảng ví dụ đã xác nhận
+### 7.2. Creating a Confirmed Example Table
 
-Giả sử domain expert xác nhận các quy tắc sau cho phạm vi minh họa:
+Suppose domain experts confirm the following rules for the illustrative scope:
 
-| ID | Trạng thái ban đầu | Người yêu cầu / người duyệt | Phòng ban | Số tiền / hạn mức | Kết quả mục tiêu |
+| ID | Initial Status | Requester / Approver | Department | Amount / Limit | Target Outcome |
 |---|---|---|---|---|---|
-| EX-AP-01 | SUBMITTED | Khác nhau | Cùng | 8 triệu / 10 triệu | Được duyệt cấp hiện tại |
-| EX-AP-02 | SUBMITTED | Khác nhau | Cùng | 12 triệu / 10 triệu | Cần cấp duyệt cao hơn |
-| EX-AP-03 | SUBMITTED | Trùng nhau | Cùng | 5 triệu / 10 triệu | Từ chối tự phê duyệt |
-| EX-AP-04 | DRAFT | Khác nhau | Cùng | 5 triệu / 10 triệu | Từ chối do chưa gửi |
-| EX-AP-05 | SUBMITTED | Khác nhau | Khác | 5 triệu / 10 triệu | Từ chối do sai phạm vi |
+| EX-AP-01 | SUBMITTED | Different | Same | 8M / 10M | Approved at current tier |
+| EX-AP-02 | SUBMITTED | Different | Same | 12M / 10M | Requires higher approval tier |
+| EX-AP-03 | SUBMITTED | Same | Same | 5M / 10M | Rejected for self-approval |
+| EX-AP-04 | DRAFT | Different | Same | 5M / 10M | Rejected as unsubmitted |
+| EX-AP-05 | SUBMITTED | Different | Different | 5M / 10M | Rejected for wrong scope |
 
-Các ví dụ này phải gắn với tenant, currency và loại chi phí nếu những thuộc tính đó ảnh hưởng đến policy thực tế. Bảng đơn giản chỉ là tập ví dụ cốt lõi đã được xác nhận cho bài toán minh họa.
+These examples must include tenant, currency, and expense type if those attributes affect real policy. The simplified table represents only the core confirmed examples for the illustrative problem.
 
-### 7.3. Characterization test trước khi đổi code
+### 7.3. Characterization Tests Before Changing Code
 
-Trước tiên, chạy các tình huống trên implementation cũ và ghi kết quả thực tế. Nếu EX-AP-02 đang trả `false`, cần hỏi: đó là đúng vì cấp này không được duyệt, hay sai vì hệ thống phải tạo bước chuyển cấp? Kết quả `false` có thể không đủ để phân biệt `DENIED` với `REQUIRES_ESCALATION`.
+First, run the scenarios against the legacy implementation and record actual outcomes. If `EX-AP-02` currently returns `false`, ask: is that right because this tier cannot approve, or wrong because the system must create an escalation step? Returning `false` may fail to distinguish `DENIED` from `REQUIRES_ESCALATION`.
 
-Nếu phát hiện chênh lệch, ghi lại:
+When discrepancies are found, record them:
 
 ```text
 EX-AP-02
 Observed legacy result: DENIED
 Expected business result: REQUIRES_HIGHER_APPROVAL
 Classification: CONFIRMED LEGACY DEFECT
-Decision: Refactor phải biểu diễn rõ trạng thái cần chuyển cấp.
+Decision: Refactor must explicitly represent the escalation state.
 ```
 
-Nhờ vậy, nhóm không nhầm việc bảo toàn behavior với bảo toàn bug.
+That keeps the team from confusing preserving behavior with preserving bugs.
 
-### 7.4. Rút ra mô hình sâu hơn
+### 7.4. Deriving a Deeper Model
 
-Từ các ví dụ, có thể nhận ra các khái niệm:
+From the examples, several concepts emerge:
 
-- `Expense`: Aggregate Root quản lý vòng đời yêu cầu.
-- `ExpenseStatus`: trạng thái miền thay cho chuỗi tự do.
-- `Approver`: vai trò nghiệp vụ có phạm vi.
-- `ApprovalLimit`: Value Object chứa số tiền và currency.
-- `ApprovalPolicy`: chính sách xác định cấp duyệt phù hợp.
-- `ApprovalDecision`: kết quả có ý nghĩa như `APPROVED`, `DENIED`, `REQUIRES_ESCALATION`.
-- `ApprovalRecord`: bằng chứng ai đã duyệt và vào thời điểm nào.
+- `Expense`: Aggregate Root managing the claim lifecycle.
+- `ExpenseStatus`: domain status replacing free-form strings.
+- `Approver`: scoped business role.
+- `ApprovalLimit`: Value Object holding amount and currency.
+- `ApprovalPolicy`: policy determining the proper approval tier.
+- `ApprovalDecision`: meaningful outcome such as `APPROVED`, `DENIED`, `REQUIRES_ESCALATION`.
+- `ApprovalRecord`: evidence of who approved and when.
 
-Một kiểu quyết định rõ ràng có thể là:
+An explicit decision type might look like:
 
 ```java
 public enum ApprovalOutcome {
@@ -378,11 +378,11 @@ public enum ApprovalOutcome {
 }
 ```
 
-Không nên dùng boolean nếu ba kết quả có ý nghĩa nghiệp vụ khác nhau. Tên và ranh giới cuối cùng cần được xác nhận với domain expert.
+Do not use a boolean when three outcomes carry distinct business meanings. Final names and boundaries must be confirmed with domain experts.
 
-### 7.5. Viết specification test cho model mới
+### 7.5. Writing Specification Tests for the New Model
 
-Ví dụ JUnit minh họa:
+Illustrative JUnit example:
 
 ```java
 @Test
@@ -414,76 +414,76 @@ void expenseAboveLimitRequiresHigherApproval() {
 }
 ```
 
-Đoạn code dùng helper tạo fixture để tập trung vào tình huống. Trong codebase thật, fixture phải tạo trạng thái Aggregate hợp lệ và không bỏ qua constructor/factory có trách nhiệm bảo vệ invariant.
+The snippet uses fixture helpers to keep focus on scenarios. In a real codebase, fixtures must build valid Aggregate states without bypassing constructors/factories responsible for protecting invariants.
 
-### 7.6. Refactor từng bước và giữ bằng chứng
+### 7.6. Refactor Incrementally and Keep Evidence
 
-Một trình tự an toàn:
+A safe sequence:
 
-1. Thêm characterization tests cho các trường hợp đang quan sát được.
-2. Domain expert phân loại từng kết quả: đúng, bug, ngoại lệ hoặc chưa rõ.
-3. Viết specification tests cho behavior đã được xác nhận.
-4. Tạo kiểu miền như `ApprovalLimit`, `ApprovalOutcome` và `ExpenseStatus`.
-5. Chuyển một quy tắc khỏi service lớn vào policy hoặc Aggregate phù hợp.
-6. Chạy lại toàn bộ ví dụ đã xác nhận sau mỗi bước.
-7. So sánh kết quả cũ/mới và xử lý mọi sai khác bằng quyết định rõ ràng.
-8. Loại bỏ code legacy khi không còn consumer và bằng chứng đã được chuyển sang test phù hợp.
+1. Add characterization tests for currently observed cases.
+2. Domain experts classify each outcome: right, bug, exception, or unclear.
+3. Write specification tests for confirmed behavior.
+4. Create domain types such as `ApprovalLimit`, `ApprovalOutcome`, and `ExpenseStatus`.
+5. Move one rule out of the large service into the proper policy or Aggregate.
+6. Re-run all confirmed examples after each step.
+7. Compare old/new results and resolve every discrepancy with an explicit decision.
+8. Remove legacy code once no consumers remain and evidence has moved to appropriate tests.
 
-## 8. Chọn tập ví dụ có độ bao phủ tốt
+## 8. Selecting an Example Set with Good Coverage
 
-### 8.1. Ví dụ bình thường (happy path)
+### 8.1. Happy Path Examples
 
-Cho thấy quy trình chính hoạt động như thế nào. Đây là điểm bắt đầu, không phải tập kiểm thử hoàn chỉnh.
+Show how the main process works. This is a starting point, not a complete test suite.
 
-### 8.2. Ví dụ biên (boundary)
+### 8.2. Boundary Examples
 
-Nếu hạn mức là 10 triệu, cần ít nhất các trường hợp:
+If the limit is 10 million, include at least:
 
-- 9.999.999.
-- 10.000.000.
-- 10.000.001.
+- 9,999,999.
+- 10,000,000.
+- 10,000,001.
 
-Chúng làm rõ điều kiện là `less than`, `less than or equal` hay một cách diễn giải khác. Không suy ra ranh giới từ tên biến; cần domain expert xác nhận.
+They clarify whether the condition is `less than`, `less than or equal`, or another interpretation. Never infer boundaries from variable names; ask domain experts to confirm.
 
-### 8.3. Ví dụ âm (negative)
+### 8.3. Negative Examples
 
-Cho thấy điều kiện nào khiến hành động bị từ chối:
+Show which conditions cause an action to be rejected:
 
-- Sai trạng thái.
-- Không đúng tenant hoặc đơn vị.
-- Không đủ quyền.
-- Thiếu dữ liệu bắt buộc.
-- Giá trị ngoài miền hợp lệ.
+- Wrong status.
+- Wrong tenant or unit.
+- Insufficient authority.
+- Missing required data.
+- Value outside valid domain bounds.
 
-### 8.4. Ví dụ ngoại lệ (exception)
+### 8.4. Exception Examples
 
-Ghi lại quy trình đặc biệt như người được ủy quyền, khoản chi khẩn cấp hoặc hồ sơ có quyết định cấp cao. Phải nêu rõ điều kiện, người có quyền, phạm vi và thời hạn.
+Record special flows such as delegated approvers, emergency expenses, or executive-approved claims. Specify preconditions, authorized actors, scope, and expiration.
 
-### 8.5. Ví dụ theo thời gian và lịch sử
+### 8.5. Time-Based and Historical Examples
 
-Một policy có thể thay đổi theo ngày hiệu lực. Cần ví dụ trước, tại và sau thời điểm chuyển chính sách; đồng thời phân biệt thời điểm nghiệp vụ với thời điểm hệ thống ghi nhận.
+A policy may change by effective date. Include examples before, at, and after policy transition points; also distinguish business effective time from system recording time.
 
-### 8.6. Ví dụ dữ liệu không hoàn hảo
+### 8.6. Imperfect Data Examples
 
-Hệ thống lâu năm có thể gặp dữ liệu thiếu, trạng thái không còn hỗ trợ, duplicate hoặc dữ liệu từ hệ thống ngoài. Ví dụ phải thể hiện hệ thống nên từ chối, cách ly, sửa hay tiếp tục xử lý như thế nào.
+Long-lived systems can encounter missing data, deprecated statuses, duplicates, or external data quirks. Examples must show whether the system rejects, quarantines, repairs, or proceeds.
 
-### 8.7. Dùng phân vùng và property-based testing bổ sung
+### 8.7. Complementing with Partitioning and Property-Based Testing
 
-Ví dụ cụ thể không thể liệt kê mọi tổ hợp. Hãy phân vùng đầu vào theo những yếu tố ảnh hưởng đến quy tắc và dùng property-based test cho invariant có thể diễn đạt tổng quát.
+Concrete examples cannot enumerate every combination. Partition inputs by factors affecting rules and use property-based tests for universally expressible invariants.
 
-Ví dụ, với mọi số lượng hợp lệ:
+For instance, for any valid quantity:
 
-- Số lượng của dòng hàng luôn lớn hơn 0.
-- Tổng đơn bằng tổng các dòng theo cùng chính sách rounding.
-- Một khoản đã được phê duyệt không thể được phê duyệt lần hai nếu nghiệp vụ không cho phép.
+- Line item quantity is always greater than 0.
+- Order total equals the sum of lines under the same rounding policy.
+- An already approved expense cannot be approved a second time if policy forbids it.
 
-Ví dụ nghiệp vụ giải thích tình huống quan trọng; property test giúp khám phá nhiều giá trị hơn ngoài những ví dụ đã viết.
+Business examples explain critical scenarios; property tests explore many more values beyond written examples.
 
-## 9. Giữ liên kết giữa ví dụ, quy tắc, test và code
+## 9. Maintaining Links Between Examples, Rules, Tests, and Code
 
 ### 9.1. Traceability
 
-Một ví dụ nên có thể truy ra:
+An example should trace cleanly:
 
 ```text
 Example ID
@@ -499,11 +499,11 @@ Example ID
    +--> Decision record and owner
 ```
 
-Ví dụ `EX-AP-03` có thể liên kết với rule “người yêu cầu không tự phê duyệt”, test `managerCannotApproveOwnExpense` và hành vi `Expense.approve` hoặc policy tương ứng.
+Example `EX-AP-03` can link to the rule "requesters do not self-approve," the test `managerCannotApproveOwnExpense`, and `Expense.approve` or its corresponding policy.
 
-### 9.2. Đặt ID ổn định trong test
+### 9.2. Put Stable IDs in Tests
 
-Có thể dùng ID trong tên test, display name hoặc tag:
+You can include IDs in test names, display names, or tags:
 
 ```java
 @Test
@@ -513,223 +513,223 @@ void requesterCannotApproveOwnExpense() {
 }
 ```
 
-ID giúp tìm ngược tài liệu workshop hoặc decision record. Không cần đưa mọi metadata vào tên method; giữ phần giải thích dài trong tài liệu hoặc fixture.
+IDs let you trace back to workshop notes or decision records. Do not cram all metadata into method names; keep long explanations in docs or fixtures.
 
-### 9.3. Ghi nhận quyết định thay đổi behavior
+### 9.3. Record Decisions That Change Behavior
 
-Nếu refactor làm thay đổi kết quả, lưu decision record ngắn:
+If a refactor changes an outcome, save a short decision record:
 
-- Ví dụ liên quan.
-- Behavior cũ và mới.
-- Lý do thay đổi.
-- Người có thẩm quyền xác nhận.
-- Thời điểm có hiệu lực.
-- Migration hoặc rollout cần thiết.
-- Test được thêm/sửa.
+- Related examples.
+- Old and new behavior.
+- Reason for the change.
+- Authorized approver.
+- Effective time.
+- Required migration or rollout.
+- Added/modified tests.
 
-Điều này giúp người bảo trì sau này hiểu vì sao test không còn khớp với output cũ.
+This helps future maintainers understand why tests no longer match legacy output.
 
-### 9.4. Cập nhật ví dụ khi nghiệp vụ thay đổi
+### 9.4. Update Examples When Business Rules Change
 
-Ví dụ không phải tài liệu bất biến mãi mãi. Khi chính sách thay đổi, giữ phiên bản cũ hoặc decision history nếu cần audit, đồng thời đánh dấu rõ ví dụ nào áp dụng cho phiên bản mới. Không sửa nội dung cũ rồi làm mất dấu vết tại sao hành vi từng khác.
+Examples are not immutable forever. When policy changes, keep old versions or decision history if required for audit, while marking clearly which examples apply to the new version. Do not overwrite old content and erase why behavior used to differ.
 
-## 10. Characterization Test, Golden Master và Specification Test
+## 10. Characterization Tests, Golden Masters, and Specification Tests
 
 ### 10.1. Characterization Test
 
-Ghi lại output hiện tại của code legacy cho đầu vào cụ thể. Phù hợp khi chưa hiểu hết behavior hoặc cần thay đổi cấu trúc mà chưa muốn thay behavior.
+Captures current output of legacy code for specific inputs. Fits when behavior is not yet fully understood or when restructuring without intending to alter behavior.
 
 ### 10.2. Golden Master Test
 
-Golden Master (hoặc approval test) lưu một output tham chiếu lớn rồi so sánh output sau thay đổi. Nó hữu ích cho báo cáo, tài liệu, tính toán phức tạp hoặc kết quả khó mô tả từng field.
+A Golden Master (or approval test) saves a large reference output and compares post-change output against it. It is useful for reports, documents, complex calculations, or outputs hard to assert field by field.
 
-Nhưng golden master có thể chứa dữ liệu biến động không thuộc semantics như ID ngẫu nhiên, timestamp hiện tại, thứ tự không ổn định hoặc đường dẫn máy local. Cần chuẩn hóa có chủ đích các field không mang ý nghĩa, đồng thời không loại bỏ field thực sự cần kiểm tra.
+However, a golden master can contain non-semantic volatile data such as random IDs, current timestamps, unstable ordering, or local file paths. Intentionally normalize meaningless fields without stripping fields that genuinely need verification.
 
-Không chấp nhận mọi output cũ chỉ vì nó được lưu trước đó. Golden master là ảnh chụp behavior hiện tại; domain expert vẫn cần xác nhận đó là kết quả mong muốn.
+Do not accept every legacy output merely because it was previously captured. A golden master is a snapshot of current behavior; domain experts must still confirm whether that is the desired result.
 
 ### 10.3. Specification Test
 
-Kiểm tra hành vi mục tiêu đã được thống nhất. Test thường được đặt theo quy tắc hoặc ví dụ đã xác nhận và có thể được dùng lâu dài như executable specification.
+Verifies agreed target behavior. Tests are usually named after confirmed rules or examples and serve long-term as executable specifications.
 
-### 10.4. So sánh ba loại
+### 10.4. Comparing the Three Types
 
-| Loại test | Điều nó chứng minh | Giới hạn |
+| Test Type | What It Proves | Limitation |
 |---|---|---|
-| Characterization | Implementation hiện tại cho kết quả gì với input đã chọn | Không chứng minh kết quả đó đúng nghiệp vụ |
-| Golden Master | Output hiện tại có giống output tham chiếu không | Dễ brittle nếu output chứa chi tiết không ổn định |
-| Specification | Implementation đáp ứng behavior mục tiêu đã xác nhận | Tập ví dụ hữu hạn không bao phủ mọi trường hợp |
+| Characterization | What the current implementation produces for chosen inputs | Does not prove that result is right for the business |
+| Golden Master | Whether current output matches a reference output | Brittle if output contains unstable details |
+| Specification | Whether the implementation satisfies confirmed target behavior | Finite example sets do not cover every case |
 
-Kết hợp chúng theo mục đích. Không dùng một loại test để thay thế hoàn toàn các loại còn lại.
+Combine them according to purpose. Do not use one type to completely replace the others.
 
-## 11. Kiểm soát thay đổi trong quá trình refactor
+## 11. Controlling Change During Refactoring
 
-### 11.1. Tách refactor cấu trúc khỏi thay đổi hành vi
+### 11.1. Separate Structural Refactoring from Behavior Changes
 
-Một thay đổi cấu trúc nên có diff dễ hiểu và giữ nguyên kết quả cho tập behavior đã xác nhận. Nếu cần thay behavior, hãy tạo thay đổi riêng với decision và acceptance criteria.
+A structural change should have a readable diff and preserve outcomes for the confirmed behavior set. If behavior must change, make it a separate change with its own decision and acceptance criteria.
 
-Việc tách này giúp khi test fail, nhóm biết đó là lỗi do refactor hay do quy tắc mới.
+This separation tells the team, when a test fails, whether the cause is a refactoring mistake or a new rule.
 
-### 11.2. Refactor theo lát cắt dọc
+### 11.2. Refactor in Vertical Slices
 
-Thay vì đổi toàn bộ module trong một lần, chọn một use case hoặc một nhóm quy tắc có ví dụ rõ. Di chuyển hành vi qua các bước nhỏ:
+Instead of rewriting an entire module at once, pick one use case or rule group with clear examples. Move behavior in small steps:
 
-1. Bảo vệ behavior bằng test.
-2. Tạo Value Object hoặc domain type cần thiết.
-3. Chuyển một quy tắc vào Domain Policy hoặc Aggregate.
-4. Cập nhật adapter/application service.
-5. Chạy test và kiểm tra persistence/integration.
-6. Loại bỏ code cũ đã không còn được gọi.
+1. Protect behavior with tests.
+2. Create necessary Value Objects or domain types.
+3. Move one rule into a Domain Policy or Aggregate.
+4. Update adapters/application services.
+5. Run tests and verify persistence/integration.
+6. Delete legacy code that is no longer called.
 
-### 11.3. Differential testing khi có thể chạy hai implementation
+### 11.3. Differential Testing When Two Implementations Can Run
 
-Trong một số hệ thống, có thể chạy implementation cũ và mới trên cùng input đã kiểm soát rồi so sánh kết quả. Đây là cách phát hiện sai khác nhanh, nhưng cần:
+In some systems, old and new implementations can run on controlled inputs and have their results compared. This catches discrepancies quickly, yet requires:
 
-- Không thực hiện side effect hai lần.
-- Cố định thời gian, random và external response.
-- Chuẩn hóa field không mang ý nghĩa.
-- Ghi rõ các sai khác đã được phê duyệt.
-- Không để implementation cũ quyết định kết quả production chỉ vì nó là baseline.
+- Never executing side effects twice.
+- Fixing time, randomness, and external responses.
+- Normalizing non-semantic fields.
+- Documenting approved discrepancies.
+- Never letting the legacy implementation dictate production outcomes solely because it is the baseline.
 
-### 11.4. Dùng feature flag hoặc shadow mode có kiểm soát
+### 11.4. Controlled Feature Flags or Shadow Mode
 
-Với thay đổi rủi ro cao, có thể chạy logic mới ở shadow mode để so sánh quyết định mà không thực hiện side effect. Kết quả shadow cần được log an toàn và phân tích theo ví dụ. Feature flag giúp rollout dần, nhưng không thay thế kiểm thử và quyết định nghiệp vụ.
+For high-risk changes, run new logic in shadow mode to compare decisions without triggering side effects. Shadow outputs must be logged safely and analyzed against examples. Feature flags support gradual rollout, yet do not replace testing and business sign-off.
 
-## 12. Khi ví dụ mâu thuẫn hoặc chưa đủ
+## 12. When Examples Conflict or Are Insufficient
 
-### 12.1. Ghi câu hỏi thay vì tự suy đoán
+### 12.1. Record Questions Instead of Guessing
 
-Ví dụ:
+Example:
 
 ```text
 Question Q-AP-07:
-  Hạn mức phê duyệt được tính trên từng hóa đơn hay tổng chi phí tháng?
+  Is the approval limit calculated per invoice or monthly total?
 
 Evidence:
-  EX-AP-02 cho thấy một hóa đơn vượt 10 triệu cần cấp cao hơn.
-  Báo cáo tháng có nhiều khoản nhỏ chưa đủ dữ kiện xác nhận cách cộng gộp.
+  EX-AP-02 shows a single invoice over 10 million requires a higher tier.
+  Monthly reports show many small claims lacking enough data to confirm aggregation.
 
 Owner: Finance Policy Owner
 Status: OPEN
 ```
 
-Khi chưa có câu trả lời, không nên viết policy tổng hợp tháng chỉ dựa trên tên `monthlyLimit` trong một bảng cũ.
+Until answered, do not write a monthly aggregation policy merely because an old table has a column named `monthlyLimit`.
 
-### 12.2. Phân biệt mâu thuẫn do thời điểm
+### 12.2. Distinguish Timing Conflicts
 
-Hai ví dụ có thể khác kết quả vì policy đã thay đổi. Hãy kiểm tra ngày hiệu lực, tenant, loại giao dịch, version hợp đồng và trạng thái trước khi kết luận chúng mâu thuẫn.
+Two examples can yield different outcomes because a policy changed. Check effective date, tenant, transaction type, contract version, and state before concluding they conflict.
 
-### 12.3. Phân biệt mâu thuẫn do context
+### 12.3. Distinguish Context Conflicts
 
-“Hủy” trong Order Context có thể có nghĩa yêu cầu hủy đơn; trong Fulfillment Context có thể có nghĩa dừng một lệnh giao hàng; trong Payment Context có thể là void authorization hoặc refund. Cần gắn ví dụ với context và thuật ngữ sở hữu.
+"Cancel" in the Order Context may mean requesting order cancellation; in the Fulfillment Context it may mean stopping a delivery instruction; in the Payment Context it may mean voiding authorization or issuing a refund. Anchor examples to their owning context and terminology.
 
-### 12.4. Khi chưa thể xác nhận, giới hạn phạm vi refactor
+### 12.4. Limit Refactor Scope When Unconfirmed
 
-Nếu một nhánh code có behavior chưa rõ và ảnh hưởng rủi ro cao, có thể giữ adapter hoặc policy cũ trong phạm vi hẹp trong khi thu thập thêm bằng chứng. Không cần tái cấu trúc mọi nhánh trong cùng một lần phát hành.
+If a code branch has unclear behavior and high risk, you can keep a legacy adapter or policy narrowly scoped while gathering more evidence. You do not have to refactor every branch in the same release.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-**Coi output của code cũ là đặc tả nghiệp vụ.** Nó có thể là bug hoặc workaround. Phân loại observed và confirmed trước khi đặt assertion cuối cùng.
+**Treating legacy code output as business specification.** It may be a bug or workaround. Separate observed from confirmed before writing final assertions.
 
-**Chỉ dùng ví dụ happy path.** Các lỗi thường xuất hiện ở ranh giới, ngoại lệ, thời điểm và dữ liệu không hoàn hảo. Thêm boundary, negative, exception và historical examples.
+**Using only happy path examples.** Bugs often surface at boundaries, exceptions, timing edges, and imperfect data. Add boundary, negative, exception, and historical examples.
 
-**Ví dụ thiếu ngữ cảnh.** Một con số hoặc boolean không nói được actor, tenant, currency, trạng thái hay thời điểm. Ghi Given–When–Then và lý do.
+**Examples lacking context.** A bare number or boolean fails to state actor, tenant, currency, status, or timestamp. Record Given–When–Then and rationale.
 
-**Để test phản ánh cấu trúc code.** Test private method hoặc tên class có thể cản refactor. Kiểm tra hành vi miền và use case có ý nghĩa.
+**Letting tests mirror code structure.** Testing private methods or class internals blocks refactoring. Test meaningful domain behavior and use cases.
 
-**Khóa chặt mọi chi tiết output trong golden master.** Timestamp, ID và thứ tự không ổn định làm test brittle. Chuẩn hóa chỉ các field không mang semantics.
+**Locking down every output detail in golden masters.** Unstable timestamps, IDs, and ordering make tests brittle. Normalize only non-semantic fields.
 
-**Sửa test cho pass mà không có quyết định.** Test fail có thể là bằng chứng refactor làm thay đổi behavior. Điều tra và ghi quyết định trước khi cập nhật expectation.
+**Editing tests to pass without a decision.** A failing test may prove refactoring altered behavior. Investigate and record a decision before updating expectations.
 
-**Không ghi nguồn và người xác nhận.** Người đọc sau này không biết ví dụ là giả định, quan sát hay chính sách đã duyệt. Lưu provenance và confidence.
+**Omitting sources and approvers.** Future readers cannot tell whether an example was an assumption, observation, or approved policy. Store provenance and confidence.
 
-**Gộp thay đổi nghiệp vụ vào refactor.** Khó xác định nguyên nhân khi behavior thay đổi. Tách commit/PR hoặc decision theo từng mục tiêu.
+**Mixing business changes into refactors.** Makes it hard to pinpoint why behavior shifted. Separate commits/PRs or decisions by goal.
 
-**Giữ mọi behavior legacy vĩnh viễn.** Một số behavior là bug đã được xác nhận. Đánh dấu và lên kế hoạch loại bỏ có kiểm soát.
+**Preserving all legacy behavior forever.** Some behavior is a confirmed bug. Mark it and plan controlled retirement.
 
-**Cho rằng vài ví dụ chứng minh toàn bộ quy tắc.** Ví dụ hữu hạn không bao phủ mọi tổ hợp. Bổ sung invariant, boundary analysis và property-based tests.
+**Assuming a few examples prove an entire rule.** Finite examples cannot cover every combination. Supplement with invariants, boundary analysis, and property-based tests.
 
-**Không phân biệt Bounded Context.** Cùng một từ có thể có nghĩa khác nhau. Gắn ví dụ với context và Published Language tương ứng.
+**Ignoring Bounded Contexts.** The same word can carry different meanings. Bind examples to their context and Published Language.
 
-## 14. Quy trình dùng ví dụ làm bằng chứng khi refactor
+## 14. Process for Using Examples as Evidence During Refactoring
 
 ```mermaid
 flowchart TD
-    A[Chọn Bounded Context và use case] --> B[Thu thập ví dụ từ domain expert, vận hành, ticket, data và code]
-    B --> C[Chuẩn hóa Given-When-Then và nguồn]
-    C --> D[Phân loại CONFIRMED / OBSERVED / DISPUTED / UNKNOWN]
-    D --> E[Nhóm ví dụ thành rule, question và domain terms]
-    E --> F[Viết characterization tests cho behavior hiện tại]
-    F --> G[Domain expert xác nhận behavior mục tiêu]
-    G --> H[Viết specification tests]
-    H --> I[Refactor từng lát cắt nhỏ]
-    I --> J[Chạy lại tests và so sánh sai khác]
-    J --> K{Sai khác đã được phê duyệt?}
-    K -->|Không| I
-    K -->|Có| L[Ghi decision, cập nhật model và traceability]
+    A[Choose Bounded Context and use case] --> B[Collect examples from domain experts, operations, tickets, data, and code]
+    B --> C[Standardize Given-When-Then and sources]
+    C --> D[Classify CONFIRMED / OBSERVED / DISPUTED / UNKNOWN]
+    D --> E[Group examples into rules, questions, and domain terms]
+    E --> F[Write characterization tests for current behavior]
+    F --> G[Domain experts confirm target behavior]
+    G --> H[Write specification tests]
+    H --> I[Refactor in small slices]
+    I --> J[Re-run tests and compare discrepancies]
+    J --> K{Discrepancy approved?}
+    K -->|No| I
+    K -->|Yes| L[Record decision, update model and traceability]
 ```
 
-Các bước thực hiện:
+Execution steps:
 
-1. Chọn một use case có ranh giới và owner rõ.
-2. Thu thập tình huống thực tế từ domain expert, vận hành, ticket, dữ liệu và code.
-3. Ghi Given–When–Then, lý do, nguồn và thời điểm.
-4. Phân loại ví dụ theo mức độ xác nhận.
-5. Dùng Example Mapping để nhóm thành rules, examples và questions.
-6. Tạo characterization tests cho behavior hiện tại.
-7. Xác nhận behavior mục tiêu và ghi nhận bug/ngoại lệ.
-8. Viết specification tests gắn với ví dụ đã xác nhận.
-9. Refactor từng bước nhỏ và chạy lại bộ test sau mỗi thay đổi.
-10. Phân tích mọi sai khác, ghi decision và cập nhật traceability.
-11. Giữ bộ ví dụ đại diện cùng mô hình mới để hỗ trợ thay đổi tiếp theo.
+1. Pick a use case with clear boundaries and an owner.
+2. Collect real scenarios from domain experts, operations, tickets, data, and code.
+3. Record Given–When–Then, rationale, source, and timestamp.
+4. Classify examples by confirmation status.
+5. Use Example Mapping to group into rules, examples, and questions.
+6. Create characterization tests for current behavior.
+7. Confirm target behavior and log bugs/exceptions.
+8. Write specification tests linked to confirmed examples.
+9. Refactor in small steps and re-run the test suite after each change.
+10. Analyze all discrepancies, record decisions, and update traceability.
+11. Keep a representative example suite alongside the new model to support future changes.
 
 ## 15. Checklist
 
-Trước và trong khi tái cấu trúc một mô hình nghiệp vụ, hãy kiểm tra:
+Before and during refactoring a domain model, check:
 
-- [ ] Ví dụ được gắn với Bounded Context và use case cụ thể.
-- [ ] Có Given, When, Then và lý do nghiệp vụ.
-- [ ] Có nguồn, người xác nhận, thời điểm và mức độ tin cậy.
-- [ ] Đã phân biệt behavior quan sát được với behavior được chấp nhận.
-- [ ] Ví dụ mâu thuẫn hoặc chưa rõ được ghi thành câu hỏi.
-- [ ] Có ví dụ happy path, boundary, negative, exception và historical.
-- [ ] Các ví dụ được nhóm thành rule và domain terms.
-- [ ] Characterization test được dùng để ghi nhận behavior legacy.
-- [ ] Specification test phản ánh behavior mục tiêu đã xác nhận.
-- [ ] Test kiểm tra hành vi miền, không phụ thuộc chi tiết implementation.
-- [ ] Golden master đã loại bỏ có chủ đích các field không ổn định.
-- [ ] Các thay đổi behavior có decision và owner phê duyệt.
-- [ ] Refactor được chia thành các bước nhỏ có thể kiểm tra.
-- [ ] Invariant và property-based tests bổ sung cho ví dụ hữu hạn.
-- [ ] Có liên kết từ example ID tới rule, test và model element.
-- [ ] Dữ liệu thực tế dùng làm fixture đã được ẩn danh và bảo vệ.
-- [ ] Ví dụ cũ được version/retire có kiểm soát khi chính sách thay đổi.
+- [ ] Examples are tied to a specific Bounded Context and use case.
+- [ ] Given, When, Then, and business rationale are present.
+- [ ] Source, confirmer, timestamp, and confidence level are recorded.
+- [ ] Observed behavior is distinguished from accepted behavior.
+- [ ] Conflicting or unclear examples are tracked as questions.
+- [ ] Happy path, boundary, negative, exception, and historical examples exist.
+- [ ] Examples are grouped into rules and domain terms.
+- [ ] Characterization tests document legacy behavior.
+- [ ] Specification tests reflect confirmed target behavior.
+- [ ] Tests verify domain behavior without depending on implementation details.
+- [ ] Golden masters intentionally strip unstable fields.
+- [ ] Behavior changes have decisions and owner sign-off.
+- [ ] Refactoring is broken into small testable steps.
+- [ ] Invariants and property-based tests supplement finite examples.
+- [ ] Links exist from example ID to rule, test, and model element.
+- [ ] Real data used as fixtures has been anonymized and protected.
+- [ ] Legacy examples are versioned/retired cleanly when policies change.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao output của code legacy không tự động là đặc tả nghiệp vụ?
-2. Một ví dụ Given–When–Then nên chứa những thông tin nào ngoài input và output?
-3. Characterization test khác specification test như thế nào?
-4. Khi một characterization test ghi nhận behavior sai, nhóm nên xử lý ra sao?
-5. Example Mapping giúp khám phá mô hình miền bằng cách nào?
-6. Vì sao cần có ví dụ boundary và exception bên cạnh happy path?
-7. Golden Master có rủi ro gì khi output chứa timestamp hoặc ID ngẫu nhiên?
-8. Làm thế nào để biết một từ trong ví dụ có nghĩa giống nhau ở hai Bounded Context?
-9. Khi refactor, vì sao nên tách thay đổi cấu trúc khỏi thay đổi behavior?
-10. Ví dụ nghiệp vụ cần liên kết với test và model element ra sao?
+1. Why is legacy code output not automatically a business specification?
+2. What information should a Given–When–Then example contain beyond inputs and outputs?
+3. How does a characterization test differ from a specification test?
+4. When a characterization test captures wrong behavior, how should the team handle it?
+5. How does Example Mapping help discover the domain model?
+6. Why are boundary and exception examples needed alongside the happy path?
+7. What risk do Golden Masters carry when output contains timestamps or random IDs?
+8. How do you know whether a word in an example shares the same meaning across two Bounded Contexts?
+9. During refactoring, why separate structural changes from behavior changes?
+10. How should business examples link to tests and model elements?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-- Câu 1: Code cũ có thể chứa bug, workaround hoặc behavior chưa được xác nhận. Nó chỉ chứng minh hệ thống đã làm gì, không chứng minh nghiệp vụ muốn gì.
-- Câu 2: Context, actor/role, trạng thái ban đầu, dữ kiện liên quan, hành động, kết quả, lý do và nguồn xác nhận.
-- Câu 3: Characterization ghi lại behavior hiện tại; specification kiểm tra behavior mục tiêu đã được xác nhận.
-- Câu 4: Giữ lại bằng chứng observed, phân loại bug, hỏi owner/domain expert, ghi quyết định rồi tạo hoặc cập nhật specification test cho behavior đúng.
-- Câu 5: Nó nhóm Story, Rules, Examples và Questions để làm rõ quy tắc, ngoại lệ và thuật ngữ trước khi thiết kế model.
-- Câu 6: Quy tắc thường sai ở ranh giới, ngoại lệ và trạng thái hiếm; chỉ happy path không thể làm rõ các điều kiện đó.
-- Câu 7: Test có thể fail do dữ liệu không mang semantics thay đổi. Cần normalize có chủ đích, nhưng giữ nguyên các field thực sự có ý nghĩa.
-- Câu 8: Gắn ví dụ với context sở hữu, định nghĩa thuật ngữ và contract của context đó; không suy ra nghĩa chung chỉ từ tên giống nhau.
-- Câu 9: Tách biệt giúp xác định test fail do refactor làm sai behavior hay do chính sách mới được phê duyệt.
-- Câu 10: Dùng example ID liên kết tới rule, test name/tag, Aggregate/Policy hoặc use case và decision record có owner.
+- Question 1: Legacy code can contain bugs, workarounds, or unconfirmed behavior. It only proves what the system did, not what the business wants.
+- Question 2: Context, actor/role, initial state, relevant facts, action, outcome, rationale, and confirmation source.
+- Question 3: Characterization records current behavior; specification checks confirmed target behavior.
+- Question 4: Keep the observed evidence, classify it as a bug, ask the owner/domain expert, record a decision, and then create or update a specification test for the right behavior.
+- Question 5: It organizes Story, Rules, Examples, and Questions to clarify rules, exceptions, and terminology before designing the model.
+- Question 6: Rules often break at boundaries, exceptions, and rare states; the happy path alone cannot clarify those conditions.
+- Question 7: Tests can fail when non-semantic data changes. Intentionally normalize those fields while preserving fields that actually carry meaning.
+- Question 8: Bind examples to their owning context, term definitions, and context contracts; do not infer shared meaning solely from matching names.
+- Question 9: Separation reveals whether a test failure came from refactoring breaking behavior or from an approved new policy.
+- Question 10: Use an example ID linking to the rule, test name/tag, Aggregate/Policy or use case, and a decision record with an owner.
 
-## Kết luận
+## Conclusion
 
-Ví dụ nghiệp vụ là bằng chứng giúp đội phát triển hiểu điều hệ thống cần làm và bảo toàn kiến thức khi mô hình thay đổi. Hãy thu thập ví dụ từ domain expert, vận hành, dữ liệu và code; ghi đủ ngữ cảnh, lý do và nguồn; phân biệt behavior đã quan sát với behavior được xác nhận. Characterization tests bảo vệ hiểu biết về hệ thống cũ, specification tests bảo vệ quy tắc mục tiêu, còn invariant và property-based tests mở rộng phạm vi kiểm tra. Khi mỗi ví dụ được liên kết với rule, thuật ngữ, test và quyết định, nhóm có thể tái cấu trúc từng bước, phát hiện bug cũ và làm sâu mô hình miền mà không vô tình đánh mất những điều nghiệp vụ đã học được.
+Business examples are evidence that helps the development team understand what the system must do and preserve knowledge as the model evolves. Collect examples from domain experts, operations, data, and code; record full context, rationale, and sources; and distinguish observed behavior from confirmed behavior. Characterization tests guard understanding of the legacy system, specification tests guard target rules, and invariant and property-based tests broaden verification coverage. When every example links to rules, terms, tests, and decisions, the team can refactor incrementally, uncover legacy bugs, and deepen the domain model without accidentally losing what the business has already learned.

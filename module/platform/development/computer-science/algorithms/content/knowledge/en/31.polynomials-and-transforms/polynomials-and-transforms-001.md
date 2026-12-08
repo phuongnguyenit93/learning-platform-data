@@ -1,78 +1,78 @@
-# Biểu diễn đa thức và đánh giá bằng sơ đồ Horner
+# Polynomial Representation and Evaluation via Horner's Method
 
-## Tổng quan và mục tiêu
+## Overview and Objectives
 
-Trong nhóm **Đa thức và biến đổi**, một đa thức cần được biểu diễn đúng hệ số và số mũ trước khi chương trình có thể tính giá trị, đạo hàm hoặc phần dư. **Sơ đồ Horner** (*Horner's method*) là phương pháp đánh giá đa thức bằng chuỗi phép nhân và cộng lồng nhau, không cần tính từng lũy thừa riêng.
+In the **Polynomials and Transforms** group, a polynomial must be represented with the correct coefficients and exponents before a program can compute its value, derivative, or remainder. **Horner's method** (Horner's scheme) is a method for evaluating a polynomial using a sequence of nested multiplications and additions, without computing each power separately.
 
-Với đa thức bậc n lưu bằng n+1 hệ số dense, Horner dùng **O(n) phép toán số học và O(1) bộ nhớ phụ**, một lựa chọn đơn giản, nhanh và dễ chứng minh. Kỹ thuật này còn dẫn đến **Horner mở rộng** tính đồng thời giá trị và đạo hàm, và **chia tổng hợp** cho một nhân tử dạng `x-r`.
+For a degree-n polynomial stored using n+1 dense coefficients, Horner's method uses **O(n) arithmetic operations and O(1) auxiliary memory**, making it a simple, fast, and easy-to-prove choice. This technique also leads to **extended Horner's method** for simultaneously computing the value and derivative, and **synthetic division** by a linear factor of the form `x-r`.
 
-Sau bài này, bạn cần biết:
+After this lesson, you should know how to:
 
-1. Biểu diễn đa thức bằng hệ số dense theo thứ tự tăng hoặc giảm số mũ, và biểu diễn sparse theo cặp số mũ–hệ số.
-2. Chuẩn hóa hệ số 0 ở bậc cao, phân biệt đa thức không và đa thức hằng.
-3. Suy ra biểu thức Horner lồng nhau, mô phỏng từng bước và chứng minh bằng bất biến.
-4. Đếm chính xác phép nhân/cộng; phân biệt O(n) phép toán với chi phí bit khi dùng `BigInteger`.
-5. Cài đặt Java 17+ với hệ số bất biến, giá trị lớn, modulo và điều kiện đầu vào.
-6. Tính `P(r)` và `P'(r)` trong một lượt Horner.
-7. Chia tổng hợp cho `x-r`, tìm thương Q và phần dư `P(r)`, vận dụng định lý nhân tử.
-8. Nhận biết sai số dấu phẩy động, overflow, sự khác nhau giữa đánh giá và tìm nghiệm.
-9. Kiểm thử bằng phép tính trực tiếp, đạo hàm độc lập, phép chia dựng lại và ví dụ số học modulo.
+1. Represent polynomials using dense coefficients in ascending or descending order of exponents, and sparse representations using exponent–coefficient pairs.
+2. Normalize trailing zero coefficients at higher degrees, distinguishing the zero polynomial from constant polynomials.
+3. Derive the nested Horner form, trace it step by step, and prove correctness using an invariant.
+4. Count multiplications/additions accurately; distinguish O(n) arithmetic operations from bit-level cost when using `BigInteger`.
+5. Implement in Java 17+ with immutable coefficients, large values, modulo arithmetic, and input validation.
+6. Compute `P(r)` and `P'(r)` in a single Horner pass.
+7. Perform synthetic division by `x-r` to find the quotient Q and remainder `P(r)`, and apply the factor theorem.
+8. Recognize floating-point rounding errors, overflow, and the difference between evaluation and root finding.
+9. Test using direct evaluation, independent derivatives, polynomial reconstruction from division, and modular arithmetic examples.
 
 ---
 
-## 1. Khái niệm đa thức và hệ số
+## 1. Polynomials and Coefficients
 
-Một đa thức một biến x với hệ số nguyên được viết:
+A univariate polynomial in x with integer coefficients is written as:
 
 \[
 P(x)=a_0+a_1x+a_2x^2+\cdots+a_nx^n.
 \]
 
-Trong đó:
+Where:
 
-- `a_i` là **hệ số** của `x^i`.
-- `i` là số mũ nguyên không âm.
-- `a_0` là **hệ số tự do**; luôn có `P(0)=a_0`.
-- Nếu `a_n\ne0`, n là **bậc** của đa thức và `a_n` là hệ số dẫn đầu.
+- `a_i` is the **coefficient** of `x^i`.
+- `i` is a non-negative integer exponent.
+- `a_0` is the **constant term**; we always have `P(0)=a_0`.
+- If `a_n\ne0`, n is the **degree** of the polynomial and `a_n` is the leading coefficient.
 
-Ví dụ xuyên suốt:
+Running example:
 
 \[
 \boxed{P(x)=2x^3-6x^2+2x-1}.
 \]
 
-Đa thức này có bậc 3, hệ số dẫn đầu 2 và hệ số tự do −1.
+This polynomial has degree 3, leading coefficient 2, and constant term −1.
 
-### 1.1. Đa thức hằng
+### 1.1. Constant Polynomials
 
-`C(x)=7` có bậc 0 và `C(r)=7` với mọi r. Những hệ số 0 có thể được cho thêm ở bậc cao nhưng không làm bậc thực tăng.
+`C(x)=7` has degree 0 and `C(r)=7` for all r. Zero coefficients can be appended at higher degrees without increasing the actual degree.
 
-### 1.2. Đa thức không
+### 1.2. The Zero Polynomial
 
-`Z(x)=0` là đa thức có tất cả hệ số bằng 0. Bậc của đa thức không thường được để **không xác định** hoặc theo quy ước lý thuyết là `-\infty`.
+`Z(x)=0` is the polynomial whose coefficients are all 0. The degree of the zero polynomial is usually left **undefined** or set by theoretical convention to `-\infty`.
 
-**Hợp đồng Java của bài:** lưu đa thức không bằng đúng mảng `[0]` và trả `degree()=-1` làm giá trị sentinel. Đây là **quy ước API**, không phải định nghĩa duy nhất của toán học.
+**Java API contract for this lesson:** store the zero polynomial as the exact array `[0]` and return `degree()=-1` as a sentinel value. This is an **API convention**, not the only mathematical definition.
 
-### 1.3. Tính giá trị khác với biến đổi đa thức
+### 1.3. Evaluation vs. Polynomial Transformations
 
-- **Đánh giá P(r):** trả một số ứng với giá trị của đa thức tại r.
-- **Lấy đạo hàm P'(x):** tạo một đa thức mới.
-- **Đánh giá đạo hàm P'(r):** trả một số.
-- **Chia P(x) cho x-r:** trả một đa thức thương và một số dư.
+- **Evaluating P(r):** returns a single number corresponding to the polynomial's value at r.
+- **Taking the derivative P'(x):** produces a new polynomial.
+- **Evaluating the derivative P'(r):** returns a single number.
+- **Dividing P(x) by x-r:** returns a quotient polynomial and a remainder.
 
-Các thao tác liên quan nhưng có kiểu kết quả khác nhau. Mã Java đặt chúng trong các phương thức riêng để tránh nhập nhằng.
+These operations are related but have different result types. The Java code places them in separate methods to avoid ambiguity.
 
 ---
 
-## 2. Biểu diễn dense tăng dần hoặc giảm dần số mũ
+## 2. Dense Representation in Ascending or Descending Exponent Order
 
-Với:
+For:
 
 \[
 P(x)=2x^3-6x^2+2x-1,
 \]
 
-mảng **tăng dần số mũ** (*ascending coefficients*) là:
+the **ascending coefficients** array is:
 
 ```text
 index:            0   1   2   3
@@ -80,65 +80,65 @@ coefficient:     -1   2  -6   2
 power of x:       0   1   2   3
 ```
 
-Tức `coeff[i]` là hệ số của `x^i`.
+That is, `coeff[i]` is the coefficient of `x^i`.
 
-Mảng **giảm dần số mũ** (*descending coefficients*) là:
-
-```text
-[2, -6, 2, -1]
-```
-
-vì phần tử đầu tiên là hệ số của `x^3`.
-
-### 2.1. Vì sao hướng lưu đặc biệt quan trọng?
-
-Mảng:
+The **descending coefficients** array is:
 
 ```text
 [2, -6, 2, -1]
 ```
 
-nếu hiểu theo giảm dần sẽ là:
+because the first element is the coefficient of `x^3`.
+
+### 2.1. Why Storage Order Matters So Much
+
+The array:
+
+```text
+[2, -6, 2, -1]
+```
+
+if interpreted in descending order is:
 
 \[
 2x^3-6x^2+2x-1,
 \]
 
-nhưng nếu hiểu theo tăng dần lại là:
+but if interpreted in ascending order it becomes:
 
 \[
 2-6x+2x^2-x^3.
 \]
 
-Chương trình vẫn có thể chạy hoàn toàn hợp lệ nhưng trả **giá trị sai bài toán**. Vì thế thứ tự hệ số phải là một phần bắt buộc của API.
+The program may still run completely cleanly yet return **the wrong answer for the problem**. Therefore, coefficient order must be an explicit, mandatory part of the API.
 
-**Quy ước toàn bộ chương trình Java bên dưới: hệ số được nhập theo thứ tự tăng dần số mũ.** Thuật toán Horner sẽ duyệt ngược từ cuối mảng về chỉ số 0.
+**Convention throughout the Java code below: coefficients are provided in ascending order of exponents.** Horner's algorithm will iterate backward from the end of the array down to index 0.
 
-### 2.2. Bảo toàn các hệ số 0 nằm giữa
+### 2.2. Preserving Intermediate Zero Coefficients
 
-Cho:
+Given:
 
 \[
 R(x)=x^2-1.
 \]
 
-Mảng tăng dần là:
+The ascending array is:
 
 ```text
 [-1, 0, 1]
 ```
 
-Số 0 ở index 1 biểu thị hệ số của x bằng 0. Nếu xóa nó và lưu `[-1,1]` thì đa thức biến thành `x-1`, **khác** đa thức ban đầu.
+The 0 at index 1 represents the coefficient of x being 0. If you remove it and store `[-1,1]`, the polynomial becomes `x-1`, which is **different** from the original polynomial.
 
-### 2.3. Chuẩn hóa số 0 ở bậc cao
+### 2.3. Normalizing High-Degree Trailing Zeros
 
-Nếu input tăng dần là:
+If the ascending input is:
 
 ```text
 [7, 2, 0, 0]
 ```
 
-thì đa thức thực tế chỉ là `7+2x`, bậc 1. Có thể xóa các số 0 ở **cuối mảng** khi không còn hệ số khác 0 ở bậc cao hơn:
+then the actual polynomial is just `7+2x`, of degree 1. You can strip zeros at the **end of the array** when there are no non-zero coefficients at higher degrees:
 
 ```text
 [7, 2, 0, 0] -> [7, 2]
@@ -146,17 +146,17 @@ thì đa thức thực tế chỉ là `7+2x`, bậc 1. Có thể xóa các số 
 [0, 0, 0]    -> [0]
 ```
 
-Không xóa số 0 ở **giữa** các hệ số có ý nghĩa.
+Do not remove zeros in the **middle** between significant coefficients.
 
-### 2.4. Biểu diễn sparse
+### 2.4. Sparse Representation
 
-Đa thức:
+The polynomial:
 
 \[
 S(x)=5x^{1\,000\,000}+2x^3-7
 \]
 
-chỉ có ba hệ số khác 0 nhưng bậc một triệu. Dense cần 1.000.001 ô, phần lớn đều bằng 0. Sparse chỉ lưu:
+has only three non-zero coefficients yet has degree one million. A dense representation needs 1,000,001 slots, most of which are 0. A sparse representation stores only:
 
 ```text
 (exponent, coefficient)
@@ -165,31 +165,31 @@ chỉ có ba hệ số khác 0 nhưng bậc một triệu. Dense cần 1.000.001
 (1000000, 5)
 ```
 
-Một `Map<Integer,BigInteger>` hoặc danh sách cặp đã sắp theo số mũ có thể tiết kiệm RAM.
+A `Map<Integer,BigInteger>` or a list of pairs sorted by exponent can save RAM.
 
-- **Dense:** phù hợp khi các số mũ liên tiếp hoặc đa thức có nhiều hạng tử, dễ tính đạo hàm và Horner.
-- **Sparse:** phù hợp khi bậc rất cao và số hạng khác 0 ít, cần giữ số mũ rõ ràng.
+- **Dense:** suitable when exponents are contiguous or the polynomial has many terms; easy to compute derivatives and Horner's method.
+- **Sparse:** suitable when the degree is very high and non-zero terms are few, requiring explicit exponent storage.
 
-Horner cơ bản dưới đây dành cho dense. Với sparse, có thể dùng Horner theo **khoảng cách số mũ** kết hợp lũy thừa nhanh; không nên cấp phát một mảng khổng lồ chỉ để chứa rất nhiều số 0.
+Basic Horner's method below is designed for dense arrays. For sparse polynomials, you can use Horner over **exponent gaps** combined with fast exponentiation; avoid allocating a huge array just to hold mostly zeros.
 
 ---
 
-## 3. Từ tổng đa thức sang dạng Horner
+## 3. From Polynomial Sum to Horner Form
 
-Viết đa thức theo bậc giảm:
+Write the polynomial in descending powers:
 
 \[
 P(x)=a_nx^n+a_{n-1}x^{n-1}+\cdots+a_1x+a_0.
 \]
 
-Nhóm nhân tử x từ các hạng tử có số mũ dương:
+Factor out x from all terms with positive exponents:
 
 \[
 P(x)=
 x(a_nx^{n-1}+a_{n-1}x^{n-2}+\cdots+a_1)+a_0.
 \]
 
-Tiếp tục nhóm bên trong, ta được:
+Continue factoring inward to obtain:
 
 \[
 \boxed{
@@ -198,70 +198,70 @@ P(x)=(\cdots((a_nx+a_{n-1})x+a_{n-2})x
 }
 \]
 
-Đây là **dạng lồng nhau** của Horner.
+This is Horner's **nested form**.
 
-Với `P(x)=2x^3-6x^2+2x-1`:
+For `P(x)=2x^3-6x^2+2x-1`:
 
 \[
 P(x)=((2x-6)x+2)x-1.
 \]
 
-### 3.1. Mô phỏng tại x=3
+### 3.1. Trace at x=3
 
 ```text
-Bắt đầu từ hệ số dẫn đầu: result = 2
-Bước 1: result = 2*3 - 6 = 0
-Bước 2: result = 0*3 + 2 = 2
-Bước 3: result = 2*3 - 1 = 5
+Start from the leading coefficient: result = 2
+Step 1: result = 2*3 - 6 = 0
+Step 2: result = 0*3 + 2 = 2
+Step 3: result = 2*3 - 1 = 5
 ```
 
-Vậy:
+Thus:
 
 \[
 \boxed{P(3)=5}.
 \]
 
-Kiểm chứng bằng tổng ban đầu:
+Verify against the original sum:
 
 \[
 2\cdot3^3-6\cdot3^2+2\cdot3-1
 =54-54+6-1=5.
 \]
 
-| Hệ số xét | Giá trị cũ | Nhân x=3 rồi cộng hệ số | Kết quả |
+| Coefficient | Old value | Multiply by x=3 and add coefficient | Result |
 | ---: | ---: | --- | ---: |
-| 2 | — | Khởi tạo | 2 |
+| 2 | — | Initialize | 2 |
 | −6 | 2 | `2·3−6` | 0 |
 | 2 | 0 | `0·3+2` | 2 |
 | −1 | 2 | `2·3−1` | 5 |
 
-### 3.2. Ví dụ có hệ số thiếu
+### 3.2. Example with Missing Coefficients
 
-Với:
+For:
 
 \[
 T(x)=3x^4-2x^3+5x-7,
 \]
 
-các hệ số giảm dần là:
+the descending coefficients are:
 
 ```text
 [3, -2, 0, 5, -7]
 ```
 
-Dạng Horner chuẩn:
+The standard Horner form:
 
 \[
 \boxed{T(x)=((((3x-2)x+0)x+5)x-7)}.
 \]
 
-Bước cộng 0 **không được bỏ cả phép nhân x**, vì hệ số của `x^2` bằng 0 nhưng số mũ vẫn phải giảm đúng một cấp.
+The step adding 0 **must not omit the multiplication by x**, because the coefficient of `x^2` is 0 while the exponent still needs to be scaled down by one level.
 
 ---
 
-## 4. Giả mã Horner và hướng duyệt
+## 4. Horner Pseudocode and Traversal Direction
 
-### 4.1. Dữ liệu tăng dần số mũ
+### 4.1. Ascending Exponent Input
 
 ```text
 HORNER_ASCENDING(a, x):
@@ -273,9 +273,9 @@ HORNER_ASCENDING(a, x):
     return result
 ```
 
-Mã dùng result=0 để xử lý mảng đã chuẩn hóa, kể cả đa thức không.
+Using `result=0` handles any normalized array, including the zero polynomial.
 
-### 4.2. Dữ liệu giảm dần số mũ
+### 4.2. Descending Exponent Input
 
 ```text
 HORNER_DESCENDING(a, x):
@@ -287,11 +287,11 @@ HORNER_DESCENDING(a, x):
     return result
 ```
 
-Hai cách chỉ khác hướng duyệt. Nếu API nhận mảng tăng dần mà bạn dùng phiên bản giảm dần, kết quả nhìn có vẻ hợp lý nhưng tương ứng với **một đa thức khác**.
+The two approaches differ only in traversal direction. If an API takes an ascending array and you use the descending loop, the result looks plausible but corresponds to **a different polynomial**.
 
-### 4.3. Khởi tạo từ hệ số dẫn đầu
+### 4.3. Initializing from the Leading Coefficient
 
-Với đa thức bậc n và hệ số a_n khác 0:
+For a polynomial of degree n with non-zero `a_n`:
 
 ```text
 result = a[n]
@@ -300,105 +300,105 @@ for i = n-1 down to 0:
     result = result*x + a[i]
 ```
 
-Phiên bản này thực hiện **đúng n phép nhân và n phép cộng**, thay vì thêm bước vô hại `0*x+a_n` như phiên bản result=0.
+This version performs **exactly n multiplications and n additions**, instead of the harmless extra `0*x+a_n` step in the `result=0` version.
 
-### 4.4. Những điểm kiểm tra nhanh
+### 4.4. Quick Sanity Check Points
 
-- `x=0`: luôn `P(0)=a_0`.
+- `x=0`: always `P(0)=a_0`.
 - `x=1`: `P(1)=a_0+a_1+\cdots+a_n`.
 - `x=-1`: `P(-1)=a_0-a_1+a_2-a_3+\cdots`.
 
-Với P của ví dụ:
+For our example P:
 
 \[
 P(0)=-1,\qquad P(1)=-3,\qquad P(-1)=-11.
 \]
 
-Đây là những test dễ kiểm tra mà không cần thuật toán khác phức tạp.
+These are easy test cases to verify without another complex algorithm.
 
 ---
 
-## 5. Chứng minh tính đúng bằng bất biến
+## 5. Correctness Proof via Loop Invariant
 
-Đặt:
+Define:
 
 \[
 H_i(x)=a_i+a_{i+1}x+\cdots+a_nx^{n-i}.
 \]
 
-Các đa thức hậu tố hệ số thỏa:
+These suffix polynomials satisfy:
 
 \[
 H_n(x)=a_n,\qquad
 H_i(x)=a_i+xH_{i+1}(x).
 \]
 
-Xét phiên bản khởi tạo `result=a_n` và lần lượt xử lý `a_{n-1},...,a_0`.
+Consider the version initialized with `result=a_n` that processes `a_{n-1},...,a_0` in order.
 
-**Bất biến:** sau khi xử lý a_i, giá trị result bằng `H_i(x)`.
+**Invariant:** after processing `a_i`, `result` equals `H_i(x)`.
 
-**Cơ sở:** lúc đầu result=a_n=H_n(x).
+**Base case:** initially `result=a_n=H_n(x)`.
 
-**Bước quy nạp:** nếu trước bước i có `result=H_{i+1}(x)`, sau phép:
+**Inductive step:** if before step i we have `result=H_{i+1}(x)`, after the operation:
 
 \[
 result\leftarrow result\cdot x+a_i
 \]
 
-ta được:
+we obtain:
 
 \[
 result=a_i+xH_{i+1}(x)=H_i(x).
 \]
 
-**Kết thúc:** sau bước i=0:
+**Termination:** after step i=0:
 
 \[
 result=H_0(x)=P(x).
 \]
 
-Do đó Horner tính đúng trong số học chính xác.
+Hence Horner's method computes the exact value under exact arithmetic.
 
-### 5.1. Số phép toán và độ phức tạp
+### 5.1. Operation Count and Complexity
 
-Với bậc n:
+For degree n:
 
-- **n phép nhân** khi dùng phiên bản khởi tạo từ a_n.
-- **n phép cộng**.
-- **O(1)** biến phụ cho riêng phép đánh giá.
+- **n multiplications** when initialized from `a_n`.
+- **n additions**.
+- **O(1)** auxiliary variables for the evaluation itself.
 
-Nếu mỗi phép số học có chi phí O(1), thời gian:
+If each arithmetic operation takes O(1) time, the complexity is:
 
 \[
 \boxed{T(n)=O(n)},\qquad
 \boxed{S_{\mathrm{extra}}(n)=O(1)}.
 \]
 
-Mảng hệ số đầu vào vẫn tốn O(n) bộ nhớ, và không được tính nhầm thành “bộ nhớ phụ O(1) của thuật toán”.
+The input coefficient array still uses O(n) memory and should not be mislabeled as "O(1) auxiliary space of the algorithm".
 
-### 5.2. Horner so với tính từng lũy thừa
+### 5.2. Horner vs. Computing Powers Directly
 
-Nếu tính riêng `x^i` từ đầu bằng i lần nhân cho từng i, tổng phép toán có thể O(n²).
+If each `x^i` is computed from scratch using i multiplications for each i, the total operations can be O(n²).
 
-Tuy nhiên, một cách tính trực tiếp có biến `power` duy trì `1,x,x²,...` cũng có thể đạt O(n) phép số học. Vì vậy **không được khẳng định mọi cách trực tiếp đều O(n²)**. Ưu thế của Horner là công thức rất gọn, dùng ít phép nhân và không cần lưu các lũy thừa.
+However, a direct evaluation that maintains a running `power` variable for `1,x,x²,...` also takes O(n) arithmetic operations. Therefore, **do not claim that every direct method is O(n²)**. Horner's advantage lies in its compact formula, fewer multiplications, and no need to maintain powers separately.
 
-### 5.3. BigInteger và chi phí bit
+### 5.3. BigInteger and Bit Cost
 
-Với `BigInteger`, số chữ số của các giá trị trung gian có thể tăng khi n hoặc x lớn. Một phép nhân BigInteger **không phải O(1)** nếu tính theo số bit.
+With `BigInteger`, the number of digits in intermediate values can grow when n or x is large. A single BigInteger multiplication is **not O(1)** when measured in bit operations.
 
-Do đó O(n) là cận **số bước số học** của Horner trong mô hình phép số học hằng số, không phải bảo đảm thời gian CPU O(n) trên mọi số nguyên khổng lồ.
+Thus O(n) bounds the **number of arithmetic steps** of Horner's method in the unit-cost arithmetic model, not a guarantee of O(n) CPU time on arbitrarily huge integers.
 
 ---
 
-## 6. Đánh giá với số âm và kết quả lớn
+## 6. Evaluation with Negative Inputs and Large Results
 
-Với:
+For:
 
 \[
 P(x)=2x^3-6x^2+2x-1,
 \]
 
-tại x=−2:
+at x=−2:
 
 \[
 P(-2)=2(-8)-6(4)+2(-2)-1
@@ -406,38 +406,38 @@ P(-2)=2(-8)-6(4)+2(-2)-1
 =\boxed{-45}.
 \]
 
-Tại `x=10^9`:
+At `x=10^9`:
 
 \[
 P(10^9)=2\cdot10^{27}-6\cdot10^{18}
 +2\cdot10^9-1.
 \]
 
-Kết quả chính xác:
+Exact result:
 
 ```text
 1999999994000000001999999999
 ```
 
-Giá trị này **vượt xa giới hạn long**. Nếu dùng `long` và nhân tràn trước khi tính xong, Java không tự ném ngoại lệ mà kết quả sẽ bị sai.
+This value **far exceeds the range of `long`**. If you use `long` and multiplication overflows before completion, Java does not throw an exception automatically and the result is silently wrong.
 
-**BigInteger** biểu diễn số nguyên lớn chính xác, phù hợp khi đầu vào và kết quả cần bảo đảm không tràn. Nó đổi lại chi phí tính toán và bộ nhớ theo kích thước số.
+**`BigInteger`** represents arbitrarily large integers accurately, making it suitable when inputs and outputs must be guaranteed overflow-free, at the cost of computation time and memory scaling with number size.
 
 ---
 
-## 7. Java 17+: chương trình hoàn chỉnh
+## 7. Java 17+: Complete Program
 
-Chương trình sử dụng lớp bất biến `Polynomial` và có các phép:
+The program uses an immutable `Polynomial` class and provides:
 
-- Đánh giá bằng Horner.
-- Đánh giá đồng thời `P(x)` và `P'(x)`.
-- Tạo đa thức đạo hàm.
-- Đánh giá modulo m.
-- Chia tổng hợp cho `x-root` với thương và phần dư.
-- Chuẩn hóa đa thức hằng/không.
-- Kiểm tra giới hạn đầu vào.
+- Evaluation using Horner's method.
+- Simultaneous evaluation of `P(x)` and `P'(x)`.
+- Constructing the derivative polynomial.
+- Evaluation modulo m.
+- Synthetic division by `x-root` returning quotient and remainder.
+- Normalization of constant/zero polynomials.
+- Input validation checks.
 
-**Tên tệp: `PolynomialHornerDemo.java`.** Tất cả hệ số nhập vào theo **thứ tự tăng số mũ**.
+**Filename: `PolynomialHornerDemo.java`.** All coefficients are passed in **ascending order of exponents**.
 
 ```java
 import java.math.BigInteger;
@@ -739,14 +739,14 @@ public final class PolynomialHornerDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ```bash
 javac PolynomialHornerDemo.java
 java PolynomialHornerDemo
 ```
 
-**Stdout kỳ vọng chính xác:**
+**Exact expected stdout:**
 
 ```text
 P coefficients asc: [-1, 2, -6, 2]
@@ -776,93 +776,93 @@ Constant division rejected: true
 Modulus 1 rejected: true
 ```
 
-### 7.1. Cách đọc cấu trúc dữ liệu Java
+### 7.1. Reading the Java Data Structure
 
-`Polynomial.of(-1,2,-6,2)` lưu `[-1,2,-6,2]` theo chiều tăng số mũ.
+`Polynomial.of(-1,2,-6,2)` stores `[-1,2,-6,2]` in ascending exponent order.
 
-Constructor:
+The constructor:
 
-- Kiểm tra dữ liệu null.
-- Nếu mảng rỗng, dùng biểu diễn chuẩn `[0]`.
-- Loại trailing zeros ở **bậc cao**.
-- Sao chép dữ liệu vào trường private để hạn chế thay đổi ngoài ý muốn.
+- Checks for null data.
+- If the array is empty, uses the canonical representation `[0]`.
+- Strips trailing zeros at **higher degrees**.
+- Copies the data into a private field to prevent unintended external mutation.
 
-Vì BigInteger bất biến, các phương thức tính toán không chỉnh sửa hệ số sau khi đối tượng đã tạo.
+Because `BigInteger` is immutable, computation methods do not alter coefficients after the object is constructed.
 
-### 7.2. Vì sao method evaluate đúng cho đa thức không?
+### 7.2. Why `evaluate` Works for the Zero Polynomial
 
-Mảng của đa thức không được chuẩn hóa thành `[0]`. Vòng Horner xử lý đúng một hệ số:
+The zero polynomial's array is normalized to `[0]`. The Horner loop processes a single coefficient:
 
 ```text
 result = 0
 result = result*x + 0 = 0
 ```
 
-Nó trả 0 với mọi x, còn `degree()` dùng riêng quy ước −1.
+It returns 0 for any x, while `degree()` specifically uses the −1 convention.
 
-### 7.3. Vì sao dùng record cho kết quả?
+### 7.3. Why Use Records for Results?
 
-`Evaluation` gom hai giá trị:
+`Evaluation` bundles two values:
 
 ```text
 value:       P(x)
 derivative:  P'(x)
 ```
 
-`DivisionResult` gom:
+`DivisionResult` bundles:
 
 ```text
 quotient:  Q(x)
 remainder: R
 ```
 
-Các record có accessor tự sinh (ví dụ `both.value()`) và thuận tiện hơn việc trả một mảng không có ý nghĩa tên trường.
+Records provide auto-generated accessors (e.g., `both.value()`) and are cleaner than returning an array without meaningful field names.
 
-### 7.4. Hạn chế cố ý của chương trình
+### 7.4. Intentional Limitations of the Program
 
-- API `Polynomial.of` nhận hệ số từ `long`, nhưng các phép tính về sau dùng `BigInteger`. Nếu đầu vào có hệ số **lớn hơn long ngay từ đầu**, cần cung cấp factory nhận `BigInteger[]` hoặc chuỗi số nguyên và kiểm tra đầu vào.
-- `evaluateModulo` yêu cầu `modulus≥2`. Về mặt toán học `mod 1` có thể quy về 0, nhưng mã chọn hợp đồng rõ ràng cho bài tập.
-- `divideByXMinus` yêu cầu bậc ít nhất 1. Trong toán học, có thể chia đa thức hằng cho `x-r` với thương 0 và dư bằng hằng; đây là **giới hạn API mẫu**, không phải cấm về mặt lý thuyết.
-- Không xử lý số thực vì tập trung vào **số học nguyên chính xác**. Nếu dùng double/BigDecimal cần xem xét sai số và làm tròn.
+- The `Polynomial.of` API accepts `long` coefficients, though subsequent computations use `BigInteger`. If inputs have coefficients **larger than `long` from the outset**, provide a factory accepting `BigInteger[]` or integer strings and validate them.
+- `evaluateModulo` requires `modulus≥2`. Mathematically `mod 1` reduces to 0, but the code chooses a clear contract for the exercises.
+- `divideByXMinus` requires degree at least 1. Mathematically, dividing a constant polynomial by `x-r` is valid with quotient 0 and remainder equal to that constant; this is a **sample API constraint**, not a theoretical prohibition.
+- Floating-point numbers are not handled because the focus is on **exact integer arithmetic**. Using `double` or `BigDecimal` requires addressing rounding and precision errors.
 
 ---
 
-## 8. Horner mở rộng tính P(r) và P'(r)
+## 8. Extended Horner to Compute P(r) and P'(r)
 
-Đạo hàm của:
+The derivative of:
 
 \[
 P(x)=a_0+a_1x+\cdots+a_nx^n
 \]
 
-là:
+is:
 
 \[
 P'(x)=a_1+2a_2x+\cdots+na_nx^{n-1}.
 \]
 
-Ta có thể tạo mảng đạo hàm rồi chạy Horner lần nữa. Nhưng **Horner mở rộng** tính cả hai chỉ trong một vòng.
+We could build the derivative array and run Horner's method a second time. However, **extended Horner's method** computes both in a single pass.
 
-### 8.1. Suy ra công thức
+### 8.1. Deriving the Formula
 
-Đặt:
+Recall:
 
 \[
 H_i(x)=a_i+xH_{i+1}(x).
 \]
 
-Lấy đạo hàm:
+Differentiate both sides:
 
 \[
 H_i'(x)=H_{i+1}(x)+xH_{i+1}'(x).
 \]
 
-Tại x=r, giả sử ta đang giữ:
+At x=r, suppose we currently hold:
 
 - `value=H_{i+1}(r)`.
 - `derivative=H'_{i+1}(r)`.
 
-Khi xử lý a_i:
+When processing `a_i`:
 
 \[
 \boxed{
@@ -876,9 +876,9 @@ newValue=value\cdot r+a_i.
 }
 \]
 
-**Phải tính newDerivative với value cũ.** Nếu cập nhật value trước, đạo hàm sẽ sử dụng `H_i` thay vì `H_{i+1}` và sai công thức tích.
+**`newDerivative` must be computed using the old `value`.** Updating `value` first would cause the derivative to use `H_i` instead of `H_{i+1}`, violating the product rule.
 
-### 8.2. Giả mã
+### 8.2. Pseudocode
 
 ```text
 value = 0
@@ -891,24 +891,24 @@ for i from n down to 0:
 return (value,derivative)
 ```
 
-### 8.3. Bảng tại r=3
+### 8.3. Trace Table at r=3
 
-Với hệ số giảm dần xử lý `2,-6,2,-1`:
+Processing descending coefficients `2,-6,2,-1`:
 
-| Hệ số | value cũ | derivative cũ | derivative mới | value mới |
+| Coefficient | Old `value` | Old `derivative` | New `derivative` | New `value` |
 | ---: | ---: | ---: | ---: | ---: |
 | 2 | 0 | 0 | 0 | 2 |
 | −6 | 2 | 0 | 2 | 0 |
 | 2 | 0 | 2 | 6 | 2 |
 | −1 | 2 | 6 | 20 | 5 |
 
-Vậy:
+Hence:
 
 \[
 \boxed{P(3)=5,\qquad P'(3)=20.}
 \]
 
-Kiểm tra đạo hàm trực tiếp:
+Verify by direct differentiation:
 
 \[
 P'(x)=6x^2-12x+2,
@@ -918,56 +918,56 @@ P'(x)=6x^2-12x+2,
 P'(3)=54-36+2=20.
 \]
 
-Tại x=−2:
+At x=−2:
 
 \[
 P'(-2)=6\cdot4-12(-2)+2=\boxed{50}.
 \]
 
-### 8.4. Đạo hàm đa thức hằng và không
+### 8.4. Derivative of Constant and Zero Polynomials
 
-Đạo hàm của một hằng số và của đa thức không đều là đa thức không. `derivative()` trả đối tượng `[0]` trong hai trường hợp ấy; Horner mở rộng trả derivative=0.
+The derivative of a constant and of the zero polynomial are both the zero polynomial. `derivative()` returns the `[0]` object in both cases; extended Horner returns `derivative=0`.
 
-### 8.5. Đạo hàm hình thức modulo
+### 8.5. Formal Derivative Modulo m
 
-Có thể lấy đạo hàm hệ số nguyên rồi xét modulo m. Tuy nhiên trong đặc trưng nguyên tố p, hệ số p trở thành 0 nên đạo hàm hình thức có thể khác trực giác trên số thực. Ví dụ `(x^p)'=p x^{p-1}\equiv0(mod p)`. Đừng áp mọi kết luận về bội nghiệm từ số thực vào modulo hợp số/nguyên tố mà không xét giả thiết.
+You can differentiate integer coefficients and then reduce modulo m. However, in prime characteristic p, the factor p becomes 0, so the formal derivative can behave counterintuitively compared to real numbers. For example, `(x^p)'=p x^{p-1}\equiv0(mod p)`. Do not apply conclusions about root multiplicity from the reals to prime or composite moduli without checking assumptions.
 
 ---
 
-## 9. Chia tổng hợp và định lý phần dư
+## 9. Synthetic Division and the Remainder Theorem
 
-Cho đa thức P bậc n≥1 và một số r. Ta có đẳng thức:
+Given a polynomial P of degree n≥1 and a number r, we have the identity:
 
 \[
 \boxed{P(x)=(x-r)Q(x)+R},
 \]
 
-với Q có bậc n−1 và R là hằng số.
+where Q has degree n−1 and R is a constant.
 
-Thay x=r:
+Substituting x=r:
 
 \[
 P(r)=(r-r)Q(r)+R=R.
 \]
 
-Vậy **phần dư khi chia cho x-r bằng P(r)**.
+Thus **the remainder when dividing by x-r equals P(r)**.
 
-### 9.1. Hệ số thương qua sơ đồ Horner
+### 9.1. Quotient Coefficients via Horner's Scheme
 
-Đặt:
+Set:
 
 \[
 b_n=a_n,
 \]
 
-và lần lượt:
+and successively compute:
 
 \[
 b_i=a_i+r b_{i+1}
-\quad\text{với }i=n-1,\ldots,0.
+\quad\text{for }i=n-1,\ldots,0.
 \]
 
-Khi đó:
+Then:
 
 \[
 R=b_0,
@@ -977,7 +977,7 @@ R=b_0,
 Q(x)=b_1+b_2x+\cdots+b_nx^{n-1}.
 \]
 
-Nếu mảng a tăng dần, q cũng được lưu tăng dần:
+If array `a` is ascending, `q` is also stored in ascending order:
 
 ```text
 q[n-1] = a[n]
@@ -986,7 +986,7 @@ for i=n-1 down to 1:
 remainder = a[0] + r*q[0]
 ```
 
-### 9.2. Ví dụ chia P cho x−3
+### 9.2. Example: Dividing P by x−3
 
 ```text
 3 |  2   -6    2   -1
@@ -995,64 +995,64 @@ remainder = a[0] + r*q[0]
      2    0    2    5
 ```
 
-- Thương: `Q(x)=2x^2+2`.
-- Mảng hệ số thương tăng dần: `[2,0,2]`.
-- Dư: `R=5`.
+- Quotient: `Q(x)=2x^2+2`.
+- Quotient array in ascending order: `[2,0,2]`.
+- Remainder: `R=5`.
 
-Kiểm chứng:
+Verification:
 
 \[
 (x-3)(2x^2+2)+5
 =2x^3-6x^2+2x-1=P(x).
 \]
 
-Phần dư khớp với `P(3)=5`.
+The remainder matches `P(3)=5`.
 
-### 9.3. Định lý nhân tử
+### 9.3. Factor Theorem
 
 \[
-\boxed{P(r)=0\iff(x-r)\text{ là nhân tử của }P(x).}
+\boxed{P(r)=0\iff(x-r)\text{ is a factor of }P(x).}
 \]
 
-Ví dụ:
+Example:
 
 \[
 R(x)=x^2-1=(x-1)(x+1).
 \]
 
-`R(1)=0` nên chia cho x−1 có dư 0, thương x+1 (mảng tăng dần `[1,1]`).
+`R(1)=0`, so dividing by x−1 yields remainder 0 and quotient x+1 (ascending array `[1,1]`).
 
-### 9.4. Nghiệm bội
+### 9.4. Multiple Roots
 
 \[
 F(x)=(x-2)^2=x^2-4x+4.
 \]
 
-Ta có:
+We have:
 
 \[
 F(2)=0,\quad F'(2)=0.
 \]
 
-Trên hệ số nguyên/thực, r=2 là nghiệm bội 2. Có thể kiểm tra bằng việc chia hai lần liên tiếp cho x−2, mỗi lần dư 0.
+Over integer/real coefficients, r=2 is a root of multiplicity 2. This can be verified by dividing twice in succession by x−2, getting remainder 0 each time.
 
-Trong đặc trưng p, đạo hàm hình thức có thể bằng 0 với đa thức như `x^p`; khi suy ra bội nghiệm cần chú ý đặc trưng của trường.
+In characteristic p, the formal derivative can vanish for polynomials like `x^p`; when inferring multiplicity, account for the characteristic of the field.
 
-### 9.5. Vì sao API từ chối chia hằng số?
+### 9.5. Why Does the API Reject Dividing Constants?
 
-Phương thức `divideByXMinus` yêu cầu degree≥1 để giữ mảng hệ số thương có n phần tử. Về mặt toán học, chia hằng số cho x−r là hợp lệ với thương 0, dư bằng hằng đó. Việc từ chối ở đây chỉ là lựa chọn API cho ví dụ dạy chia tổng hợp bậc ít nhất 1.
+The `divideByXMinus` method requires `degree≥1` to keep the quotient array at length n. Mathematically, dividing a constant polynomial by `x-r` is valid with quotient 0 and remainder equal to that constant. Rejecting it here is merely an API design choice for a sample focusing on synthetic division of degree at least 1.
 
 ---
 
-## 10. Horner trong số học modulo
+## 10. Horner's Method in Modular Arithmetic
 
-Cho môđun m≥2, ta cần:
+Given a modulus m≥2, we want:
 
 \[
 P(r)\bmod m.
 \]
 
-Vì đồng dư tương thích với cộng và nhân, có thể lấy dư **ở mỗi bước**:
+Because congruence is compatible with addition and multiplication, we can take the remainder **at every step**:
 
 ```text
 value = 0
@@ -1064,15 +1064,15 @@ for i=n down to 0:
 return value
 ```
 
-### 10.1. Ví dụ x=−2, m=17
+### 10.1. Example: x=−2, m=17
 
-Giá trị nguyên:
+Integer value:
 
 \[
 P(-2)=-45.
 \]
 
-Đại diện chuẩn:
+Canonical representative:
 
 \[
 -45=(-3)\cdot17+6
@@ -1080,48 +1080,48 @@ P(-2)=-45.
 \boxed{P(-2)\bmod17=6}.
 \]
 
-Khi m=17 và r=3, `P(3)=5` nên `P(3) mod17=5`.
+When m=17 and r=3, `P(3)=5`, so `P(3) mod17=5`.
 
-### 10.2. Hệ số âm và số âm trong Java
+### 10.2. Negative Coefficients and Negative Numbers in Java
 
-Với kiểu `long`, biểu thức `-45 % 17` trả số âm, không phải đại diện chuẩn 6. Một cách chuẩn hóa:
+With `long`, `-45 % 17` returns a negative number rather than the canonical representative 6. One way to normalize:
 
 ```java
 long rem = ((value % m) + m) % m;
 ```
 
-Tuy nhiên với m rất gần `Long.MAX_VALUE`, tổng `(value%m)+m` có nguy cơ tràn. `BigInteger.mod(m)` với m dương luôn trả đại diện không âm, nên mã dùng:
+However, when m is very close to `Long.MAX_VALUE`, `(value%m)+m` can overflow. `BigInteger.mod(m)` with positive m always returns a non-negative representative, so the code uses:
 
 ```java
 value = value.multiply(reducedX)
         .add(coefficient).mod(modulus);
 ```
 
-### 10.3. Không cần m nguyên tố
+### 10.3. Prime m Is Not Required
 
-Horner modulo chỉ dùng cộng và nhân. Môđun 8, 12 hay 17 đều dùng được. Yêu cầu môđun nguyên tố thường xuất hiện trong các bài toán cần **nghịch đảo nhân**, không phải trong phép đánh giá Horner.
+Modular Horner uses only addition and multiplication. Moduli like 8, 12, or 17 all work. Requiring a prime modulus typically arises in problems needing **multiplicative inverses**, not in Horner evaluation.
 
-### 10.4. Vấn đề overflow
+### 10.4. The Overflow Issue
 
-Lấy `%m` sau phép `value*x` **không cứu được tích đã tràn** trong long. Phải kiểm tra giới hạn trung gian hoặc dùng số học an toàn/BigInteger.
+Taking `%m` after `value*x` **cannot undo a product that already overflowed** in `long`. Intermediate bounds must be checked, or safe arithmetic / `BigInteger` must be used.
 
-### 10.5. Phân biệt modulo với kết quả nguyên
+### 10.5. Distinguishing Modular Output from Exact Integer Result
 
-`P(-2)=-45` là giá trị nguyên chính xác; `P(-2) mod17=6` là **đại diện của lớp đồng dư**. Không phải P ở x=−2 tự nhiên bằng 6 trong số học nguyên.
+`P(-2)=-45` is the exact integer value; `P(-2) mod17=6` is the **canonical representative of the congruence class**. It does not mean P at x=−2 equals 6 in ordinary integer arithmetic.
 
 ---
 
-## 11. Bậc, nghiệm và môđun hợp số
+## 11. Degree, Roots, and Composite Moduli
 
-Trong một trường, đa thức khác 0 bậc n có không quá n nghiệm phân biệt. Nhưng nếu xét modulo **hợp số**, cấu trúc hệ số có **ước của 0**, nên mệnh đề ấy không thể áp dụng tùy tiện.
+Over a field, a non-zero polynomial of degree n has at most n distinct roots. However, modulo a **composite number**, the coefficient ring contains **zero divisors**, so that theorem cannot be applied blindly.
 
-Ví dụ:
+Example:
 
 \[
 G(x)=x^2-1\pmod8.
 \]
 
-Các lớp dư:
+Residue classes:
 
 ```text
 x=1: 1 - 1 = 0 mod8
@@ -1130,73 +1130,73 @@ x=5: 25 - 1 = 24 = 0 mod8
 x=7: 49 - 1 = 48 = 0 mod8
 ```
 
-Vậy đa thức bậc 2 này có **4 nghiệm modulo 8**.
+Thus this degree-2 polynomial has **4 roots modulo 8**.
 
-**Horner vẫn đúng**, vì nó chỉ dùng tính phân phối của cộng và nhân. Điều thay đổi là những kết luận về nghiệm và phân tích nhân tử trong vành có ước của 0.
+**Horner's method still holds**, because it relies only on the distributive property of addition and multiplication. What changes are conclusions about root counts and factorization in rings with zero divisors.
 
 ---
 
-## 12. Sai số số thực và độ ổn định
+## 12. Floating-Point Error and Numerical Stability
 
-Khi dùng `double` thay BigInteger, các phép nhân/cộng có thể làm tròn. Horner thường nhanh và có tính chất sai số tốt so với nhiều cách đánh giá trực tiếp, nhưng **không bảo đảm mọi đáp án có sai số tương đối nhỏ**.
+When using `double` instead of `BigInteger`, multiplications and additions introduce rounding. Horner's method is generally fast and has good error properties compared to many direct evaluation schemes, yet it **does not guarantee small relative error on every answer**.
 
-Ví dụ:
+Example:
 
 \[
 G(x)=(x-1)^2=x^2-2x+1.
 \]
 
-Với x rất gần 1, giá trị thật rất nhỏ. Việc trừ những số gần bằng nhau có thể gây **triệt tiêu chữ số có nghĩa** (*catastrophic cancellation*).
+For x very close to 1, the true value is tiny. Subtracting nearly equal numbers can cause **catastrophic cancellation**.
 
-Horner:
+Horner form:
 
 \[
 G(x)=(x-2)x+1
 \]
 
-tiết kiệm phép nhân nhưng vẫn có thể bị ảnh hưởng bởi làm tròn; biểu diễn đã phân tích nhân tử `(x-1)(x-1)` có hành vi số học khác.
+saves multiplications but can still suffer from rounding; the factored representation `(x-1)(x-1)` exhibits different numerical behavior.
 
-### 12.1. Chọn kiểu dữ liệu
+### 12.1. Choosing a Data Type
 
-- **BigInteger:** kết quả nguyên chính xác, không tràn theo giới hạn long; chi phí tăng theo số bit.
-- **long:** nhanh nhưng chỉ đúng khi mọi giá trị trung gian nằm trong phạm vi.
-- **double:** biểu diễn số thực gần đúng, không phù hợp để đòi kết quả nguyên lớn tuyệt đối chính xác.
-- **BigDecimal:** số thập phân theo độ chính xác và quy tắc làm tròn được chọn; cần `MathContext` rõ ràng.
+- **BigInteger:** exact integer results, immune to `long` overflow; cost scales with bit length.
+- **long:** fast, but valid only when all intermediate values stay within range.
+- **double:** approximate floating-point representation, unsuitable when exact large integer answers are required.
+- **BigDecimal:** arbitrary-scale decimal with chosen precision and rounding rules; requires an explicit `MathContext`.
 
-Không nên dùng số thực double để rồi làm tròn thành số nguyên khi bài đòi kết quả toán học nguyên chính xác.
+Do not compute in `double` and round to an integer when exact mathematical integer results are required.
 
-### 12.2. Conditioning khác stability
+### 12.2. Conditioning vs. Stability
 
-- **Conditioning:** kết quả của bài toán có nhạy với thay đổi rất nhỏ ở input/hệ số không?
-- **Stability:** thuật toán có kiểm soát tốt sai số tính toán hay không?
+- **Conditioning:** is the problem's true output sensitive to tiny perturbations in the input or coefficients?
+- **Stability:** does the algorithm control computation rounding errors well?
 
-Horner thường là một thuật toán đánh giá tốt, nhưng nếu đa thức bị điều kiện kém tại điểm xét, ngay cả thuật toán tốt cũng có thể mất độ chính xác tương đối.
+Horner's method is generally a stable evaluation algorithm, but if the polynomial is ill-conditioned near the evaluation point, even a good algorithm can lose relative accuracy.
 
 ---
 
-## 13. Đánh giá sparse bằng khoảng trống số mũ
+## 13. Sparse Evaluation Using Exponent Gaps
 
-Với:
+For:
 
 \[
 S(x)=5x^{1\,000\,000}+2x^3-7,
 \]
 
-danh sách hạng sắp giảm dần:
+the descending list of terms is:
 
 ```text
 (1000000,5), (3,2), (0,-7)
 ```
 
-Ta viết:
+We write:
 
 \[
 S(x)=(5x^{999\,997}+2)x^3-7.
 \]
 
-Nếu cần số hạng rất thưa, có thể dùng lũy thừa nhị phân cho khoảng cách số mũ thay vì lặp 1.000.000 bước Horner dense.
+When terms are very sparse, binary exponentiation can be used for the exponent gaps instead of running 1,000,000 dense Horner iterations.
 
-Giả mã:
+Pseudocode:
 
 ```text
 SPARSE_HORNER(termsDescending, x):
@@ -1214,17 +1214,17 @@ SPARSE_HORNER(termsDescending, x):
     return value
 ```
 
-Điều kiện: các số mũ không âm, được sắp giảm dần, và các hạng trùng số mũ đã được gộp.
+Preconditions: exponents are non-negative, sorted in descending order, and duplicate exponents have already been combined.
 
-**Không nhất thiết sparse luôn nhanh hơn.** Khi có nhiều hệ số khác 0 liên tiếp, dense Horner rất đơn giản và không phải tính nhiều lũy thừa riêng.
+**Sparse is not always faster.** When many consecutive coefficients are non-zero, dense Horner is simple and avoids computing repeated separate powers.
 
 ---
 
-## 14. Biến đổi đa thức và công thức kiểm tra
+## 14. Polynomial Transformations and Verification Identities
 
-### 14.1. Đạo hàm bằng mảng hệ số
+### 14.1. Derivative via Coefficient Array
 
-Với:
+For:
 
 \[
 P(x)=\sum_{i=0}^n a_ix^i,
@@ -1234,51 +1234,51 @@ P(x)=\sum_{i=0}^n a_ix^i,
 P'(x)=\sum_{i=1}^n i a_i x^{i-1}.
 \]
 
-Mảng tăng dần của đạo hàm:
+Ascending array of the derivative:
 
 ```text
 [a1, 2*a2, 3*a3, ..., n*an]
 ```
 
-Ví dụ:
+Example:
 
 ```text
 P coefficients  = [-1, 2, -6, 2]
 P' coefficients = [2, -12, 6]
 ```
 
-### 14.2. Phép cộng
+### 14.2. Addition
 
-Hai đa thức dense `A(x),B(x)` có hệ số tổng tại bậc i bằng `a_i+b_i`, coi hệ số không tồn tại là 0. Sau cộng có thể cần chuẩn hóa nếu hệ số dẫn đầu bị triệt tiêu.
+Two dense polynomials `A(x),B(x)` have sum coefficient at degree i equal to `a_i+b_i`, treating missing coefficients as 0. After addition, normalization may be needed if leading coefficients cancel out.
 
-### 14.3. Phép nhân
+### 14.3. Multiplication
 
-Hệ số của `x^k` trong tích `A(x)B(x)`:
+The coefficient of `x^k` in `A(x)B(x)` is:
 
 \[
 c_k=\sum_{i+j=k}a_ib_j.
 \]
 
-Cách nhân dense ngây thơ O(nm) với hai đa thức bậc n,m. Nếu **chỉ cần giá trị của tích tại r**, không cần dựng cả tích:
+Naive dense multiplication takes O(nm) for degrees n,m. If you **only need the value of the product at r**, there is no need to construct the full product:
 
 \[
 (A B)(r)=A(r)B(r).
 \]
 
-Chạy Horner cho A và B rồi nhân hai kết quả có thể rẻ hơn dựng mảng tích đầy đủ.
+Running Horner on A and B and multiplying the two results can be much cheaper than building the full product array.
 
-### 14.4. Đa thức ghép
+### 14.4. Polynomial Composition
 
-Nếu `C(x)=A(B(x))`, để tính C(r):
+If `C(x)=A(B(x))`, to evaluate C(r):
 
-1. Tính `y=B(r)`.
-2. Dùng Horner tính `A(y)`.
+1. Compute `y=B(r)`.
+2. Use Horner's method to evaluate `A(y)`.
 
-Không cần dựng đa thức ghép C(x), vốn có thể có bậc rất lớn.
+There is no need to expand the composed polynomial C(x), whose degree could be huge.
 
-### 14.5. Các đẳng thức kiểm tra
+### 14.5. Verification Identities
 
-Với mọi r:
+For all r:
 
 \[
 (A+B)(r)=A(r)+B(r),
@@ -1292,33 +1292,33 @@ Với mọi r:
 (A(B(x)))(r)=A(B(r)).
 \]
 
-Những đẳng thức này giúp xây các bài test thuộc tính khi mở rộng thành thư viện thao tác đa thức.
+These identities help construct property-based tests when extending this into a polynomial manipulation library.
 
 ---
 
-## 15. Khi nào nên dùng Horner?
+## 15. When Should You Use Horner's Method?
 
-**Một đa thức dense, một điểm:** Horner cơ bản là lựa chọn tốt.
+**Single dense polynomial, single point:** basic Horner is the right choice.
 
-**Một đa thức dense, cần cả P(r) và P'(r):** Horner mở rộng.
+**Single dense polynomial, needing both P(r) and P'(r):** extended Horner.
 
-**Cần kiểm tra r có phải nghiệm:** tính `P(r)`. Nếu bằng 0, dùng định lý nhân tử; không nhất thiết phải chia toàn bộ.
+**Checking whether r is a root:** evaluate `P(r)`. If zero, apply the factor theorem; full division is not strictly necessary.
 
-**Cần thương khi chia cho x−r:** phép chia tổng hợp, dùng cùng ý tưởng Horner và lưu hệ số thương.
+**Needing the quotient when dividing by x−r:** synthetic division, using the same Horner pass while saving intermediate coefficients.
 
-**Tính modulo:** lấy modulo trong mỗi bước, bảo đảm không dùng kiểu số bị tràn trước phép lấy dư.
+**Modular evaluation:** reduce modulo m at each step, ensuring no data type overflows before the modulo operation.
 
-**Một đa thức bậc rất cao nhưng cực ít hạng:** sparse với khoảng cách số mũ có thể hiệu quả hơn.
+**Very high degree with extremely few terms:** sparse evaluation with exponent gaps can be more efficient.
 
-**Rất nhiều điểm đánh giá:** Horner riêng từng điểm tốn O(kn) phép số học với k điểm và bậc n. Một số thuật toán *multipoint evaluation* dùng cây tích/chia đa thức để giảm chi phí khi n,k rất lớn, nhưng khó triển khai hơn và có các giả thiết tính toán riêng.
+**Many evaluation points:** running Horner per point takes O(kn) arithmetic operations for k points and degree n. *Multipoint evaluation* algorithms using subproduct trees and polynomial division reduce asymptotic cost when n and k are very large, though they are harder to implement and carry their own computational overhead.
 
 ---
 
-## 16. Kiểm thử độc lập
+## 16. Independent Testing
 
-### 16.1. Oracle không dùng dạng Horner
+### 16.1. Non-Horner Oracle
 
-Một cách đánh giá trực tiếp bằng lũy thừa tích lũy:
+A direct evaluation using an accumulated power variable:
 
 ```text
 DIRECT_EVALUATE(a,x):
@@ -1332,11 +1332,11 @@ DIRECT_EVALUATE(a,x):
     return result
 ```
 
-Với số nguyên chính xác, kết quả này phải **bằng đúng** Horner cho mọi mảng hệ số và x. Cách tính khác thứ tự Horner, nên là oracle độc lập tốt.
+In exact integer arithmetic, this must **match** Horner's method for any coefficient array and x. Because it computes terms in a different order, it serves as a good independent oracle.
 
-### 16.2. Các test biên và giá trị
+### 16.2. Boundary and Value Tests
 
-| Hệ số tăng dần | x | Giá trị |
+| Ascending coefficients | x | Value |
 | --- | ---: | ---: |
 | `[-1,2,-6,2]` | 3 | 5 |
 | `[-1,2,-6,2]` | −2 | −45 |
@@ -1351,11 +1351,11 @@ Với số nguyên chính xác, kết quả này phải **bằng đúng** Horner
 | `[1,0,0,1]` | 2 | 9 |
 | `[0,0,1]` | −3 | 9 |
 
-### 16.3. Kiểm thử đạo hàm
+### 16.3. Testing Derivatives
 
-Tạo đa thức đạo hàm bằng `derivative()` rồi đánh giá độc lập bằng `evaluate(x)`. So kết quả với `evaluateAndDerivative(x).derivative()`.
+Construct the derivative polynomial via `derivative()` and evaluate it independently with `evaluate(x)`. Compare the result against `evaluateAndDerivative(x).derivative()`.
 
-Ví dụ P:
+Example P:
 
 ```text
 P'(3)  = 20
@@ -1363,212 +1363,212 @@ P'(-2) = 50
 P'(0)  = 2
 ```
 
-### 16.4. Kiểm thử chia tổng hợp
+### 16.4. Testing Synthetic Division
 
-Nếu `(Q,R)=divideByXMinus(r)`, phải đúng:
+If `(Q,R)=divideByXMinus(r)`, the following must hold:
 
 \[
 P(x)=(x-r)Q(x)+R.
 \]
 
-Đây là đẳng thức **về hệ số**, không chỉ tại một điểm. Có thể dựng lại mảng hệ số:
+This is an identity **in coefficients**, not just at a single point. You can reconstruct the coefficient array:
 
-- Với q_i của Q, thêm q_i vào hệ số `x^{i+1}`.
-- Trừ `r q_i` khỏi hệ số `x^i`.
-- Cộng R vào hệ số tự do.
+- For each `q_i` of Q, add `q_i` to the coefficient of `x^{i+1}`.
+- Subtract `r q_i` from the coefficient of `x^i`.
+- Add R to the constant term.
 
-Mảng thu được phải bằng P đã chuẩn hóa. Ngoài ra `R==P(r)` phải đúng.
+The resulting array must match normalized P. Additionally, `R==P(r)` must hold.
 
-### 16.5. Kiểm thử modulo
+### 16.5. Testing Modular Evaluation
 
-So:
+Compare:
 
 \[
 evaluateModulo(x,m)
 \]
 
-với:
+against:
 
 \[
 evaluate(x)\bmod m
 \]
 
-trên BigInteger với `m≥2`. Kết quả phải giống nhau và trong `0..m−1`.
+using `BigInteger` for `m≥2`. Both results must match and lie in `0..m−1`.
 
-### 16.6. Sinh kiểm thử ngẫu nhiên
+### 16.6. Randomized Test Generation
 
-Với bậc 0..8 và hệ số trong −8..8:
+For degrees 0..8 and coefficients in −8..8:
 
-1. Sinh mảng, gồm cả trailing zeros.
-2. Xây đối tượng Polynomial và kiểm tra chuẩn hóa.
-3. Chọn x từ −5 tới 5.
-4. So Horner với DIRECT_EVALUATE.
-5. So đạo hàm mở rộng với đạo hàm đánh giá độc lập.
-6. Nếu degree≥1, chia cho x−r và dựng lại P.
-7. Kiểm tra dư bằng P(r).
-8. Với m từ 2 tới 19, kiểm tra Horner modulo và modulo của giá trị nguyên.
+1. Generate arrays, including ones with trailing zeros.
+2. Construct `Polynomial` objects and verify normalization.
+3. Choose x from −5 to 5.
+4. Compare Horner against `DIRECT_EVALUATE`.
+5. Compare extended Horner derivative against evaluating `derivative()` independently.
+6. If `degree≥1`, divide by `x−r` and reconstruct P.
+7. Verify the remainder equals `P(r)`.
+8. For m from 2 to 19, verify modular Horner against the modulo of the exact integer evaluation.
 
-Bộ test này dễ phát hiện lỗi hệ số đảo thứ tự, cập nhật đạo hàm sai thứ tự, phép chia sai chỉ số và modulo âm.
-
----
-
-## 17. Lỗi thường gặp
-
-1. **Nhầm ascending và descending**, làm chương trình tính đa thức khác.
-2. **Xóa hệ số 0 nằm giữa**, làm các số mũ giảm sai.
-3. **Không chuẩn hóa hệ số 0 ở bậc cao** trước khi tính bậc.
-4. **Không quy định rõ bậc của đa thức không**, khiến code xử lý mảng rỗng không thống nhất.
-5. **Khởi tạo result từ a[0] rồi duyệt ngược**, cộng lặp hệ số tự do.
-6. **Duyệt mảng tăng dần từ trái sang phải bằng Horner**, sai hướng.
-7. **Bỏ bước nhân x khi hệ số bằng 0**, làm mất một cấp bậc.
-8. **Không cộng hệ số ở mỗi bước**, kết quả chỉ là tích lũy lũy thừa.
-9. **Dùng int/long khi kết quả có thể tràn**, sai im lặng.
-10. **Nghĩ lấy modulo cuối cùng sẽ sửa overflow của tích**, sai.
-11. **Dùng BigInteger.mod với m không dương**, vi phạm hợp đồng hàm.
-12. **Nhầm kết quả nguyên P(r) với đại diện P(r) mod m**.
-13. **Tính đạo hàm bằng value mới**, vi phạm công thức Horner mở rộng.
-14. **Dịch mảng đạo hàm sai một index**, ví dụ hệ số `i a_i` phải đặt ở index i−1.
-15. **Đưa luôn phần dư vào mảng thương**, làm thương sai bậc.
-16. **Nhầm chia cho x−r với chia cho x+r**, sai dấu trong synthetic division.
-17. **Chia đa thức hằng mà không xét quy ước API**, có thể tạo mảng thương rỗng và truy cập âm.
-18. **Không kiểm tra `R=P(r)`** sau synthetic division.
-19. **Tưởng P(r)=0 đủ kết luận r là nghiệm đơn**, có thể là nghiệm bội.
-20. **Áp “bậc n tối đa n nghiệm” cho modulo hợp số**, không đúng tổng quát.
-21. **Tuyên bố Horner luôn chính xác tuyệt đối với double**, bỏ sai số làm tròn.
-22. **Tuyên bố Horner là thuật toán O(n) duy nhất**, quên cách tính power tích lũy.
-23. **Nhầm O(n) phép số học với O(n) thời gian bit khi dùng BigInteger**.
-24. **Lưu đa thức sparse cực thưa thành dense khổng lồ** mà không cân nhắc tài nguyên.
-25. **Quên gộp hạng cùng số mũ trong sparse**, tính sai hệ số.
-26. **Cho phép sửa mảng hệ số nội bộ**, phá bất biến bậc và dữ liệu.
-27. **Không test x=0,1,−1**, bỏ các oracle đơn giản.
-28. **Không test đa thức không/hằng**, bỏ lỗi nhánh rỗng.
-29. **Không kiểm tra quotient bằng phép nhân dựng lại**, bỏ lỗi synthetic division.
-30. **Nhầm đánh giá tại r với tìm tất cả nghiệm của P(x)=0**.
+This test suite easily catches reversed coefficient order, wrong derivative update order, division index errors, and negative remainders.
 
 ---
 
-## 18. Bài tập tự kiểm tra
+## 17. Common Pitfalls
 
-### Bài 1 — Hệ số và bậc
-Cho `A(x)=4x^5-3x^2+7`. Viết mảng hệ số tăng dần và bậc.
+1. **Confusing ascending and descending order**, causing the program to evaluate a different polynomial.
+2. **Removing intermediate zero coefficients**, shifting higher exponents down erroneously.
+3. **Failing to normalize high-degree trailing zeros** before computing the degree.
+4. **Not defining the zero polynomial's degree clearly**, leading to inconsistent empty-array handling.
+5. **Initializing `result` to `a[0]` and looping backward**, repeatedly adding the constant term.
+6. **Scanning an ascending array left-to-right in Horner's method**, traversing in the wrong direction.
+7. **Skipping the multiplication by x when a coefficient is 0**, losing a degree level.
+8. **Forgetting to add the coefficient at each step**, computing only accumulated powers.
+9. **Using `int`/`long` when results can overflow**, failing silently.
+10. **Assuming a final modulo fixes an earlier product overflow**, which is false.
+11. **Calling `BigInteger.mod` with non-positive m**, violating the method contract.
+12. **Confusing the exact integer `P(r)` with the modular representative `P(r) mod m`**.
+13. **Updating `derivative` using the new `value`**, violating the extended Horner recurrence.
+14. **Shifting the derivative array by the wrong index**, e.g., `i a_i` must sit at index `i−1`.
+15. **Including the remainder in the quotient array**, giving the quotient the wrong degree.
+16. **Confusing division by `x−r` with `x+r`**, getting the sign wrong in synthetic division.
+17. **Dividing a constant polynomial without checking the API contract**, risking empty quotient arrays and negative indexing.
+18. **Not verifying `R=P(r)`** after synthetic division.
+19. **Assuming `P(r)=0` implies r is a simple root**, when it may be a multiple root.
+20. **Applying "degree n has at most n roots" to composite moduli**, which fails in general.
+21. **Claiming Horner is always exact with `double`**, ignoring rounding error.
+22. **Claiming Horner is the only O(n) algorithm**, forgetting running-power evaluation.
+23. **Confusing O(n) arithmetic steps with O(n) bit-level runtime on `BigInteger`**.
+24. **Storing an extremely sparse polynomial as a huge dense array** without considering memory limits.
+25. **Forgetting to merge terms with identical exponents in sparse form**, producing wrong coefficients.
+26. **Exposing the internal coefficient array for mutation**, breaking degree and data invariants.
+27. **Skipping tests at `x=0,1,−1`**, missing trivial oracles.
+28. **Skipping zero/constant polynomial tests**, leaving empty-branch bugs undetected.
+29. **Failing to verify the quotient via polynomial reconstruction**, missing synthetic division bugs.
+30. **Confusing evaluating at r with finding all roots of `P(x)=0`**.
 
-### Bài 2 — Hai hướng biểu diễn
-Mảng tăng dần `[-1,2,-6,2]` biểu diễn đa thức nào? Mảng giảm dần tương ứng?
+---
 
-### Bài 3 — Chuẩn hóa
-`[7,0,0]` và `[0,0,0]` sau chuẩn hóa là gì? Bậc theo hợp đồng Java?
+## 18. Self-Check Exercises
 
-### Bài 4 — Horner
-Tính `P(3)` với `P(x)=2x^3-6x^2+2x-1` theo Horner.
+### Exercise 1 — Coefficients and Degree
+Given `A(x)=4x^5-3x^2+7`. Write its ascending coefficient array and degree.
 
-### Bài 5 — Dạng lồng nhau
-Viết `T(x)=3x^4-2x^3+5x-7` thành Horner có đủ hạng hệ số 0.
+### Exercise 2 — Two Representation Orders
+Which polynomial does the ascending array `[-1,2,-6,2]` represent? What is its corresponding descending array?
 
-### Bài 6 — Điểm x=0
-Tại sao P(0) luôn là a0? Với P ví dụ, giá trị là bao nhiêu?
+### Exercise 3 — Normalization
+What do `[7,0,0]` and `[0,0,0]` become after normalization? What are their degrees under the Java contract?
 
-### Bài 7 — Điểm x=1
-Tính P(1) bằng cách cộng các hệ số.
+### Exercise 4 — Horner's Method
+Compute `P(3)` for `P(x)=2x^3-6x^2+2x-1` using Horner's method.
 
-### Bài 8 — Điểm x=−1
-Tính P(−1) bằng tổng luân phiên dấu.
+### Exercise 5 — Nested Form
+Write `T(x)=3x^4-2x^3+5x-7` in nested Horner form, including zero-coefficient terms.
 
-### Bài 9 — Hệ số ở giữa
-Tại sao `[-1,0,1]` không được rút thành `[-1,1]` trong dense?
+### Exercise 6 — Evaluation at x=0
+Why is `P(0)` always `a0`? What is its value for the example polynomial P?
 
-### Bài 10 — Phép toán
-Với bậc n, Horner khởi tạo từ a_n dùng bao nhiêu phép nhân/cộng?
+### Exercise 7 — Evaluation at x=1
+Compute `P(1)` by summing the coefficients.
 
-### Bài 11 — Oracle
-Viết cách đánh giá dùng biến `power` bắt đầu ở 1 thay vì dạng lồng Horner.
+### Exercise 8 — Evaluation at x=−1
+Compute `P(-1)` using the alternating sum of coefficients.
 
-### Bài 12 — Số âm
-Tính P(−2).
+### Exercise 9 — Intermediate Zeros
+Why can't `[-1,0,1]` be shortened to `[-1,1]` in dense representation?
 
-### Bài 13 — Giá trị lớn
-Vì sao P(10^9) không vừa long? Kết quả chính xác trong bài?
+### Exercise 10 — Operation Count
+For degree n, how many multiplications and additions does Horner initialized from `a_n` perform?
 
-### Bài 14 — Đạo hàm
-Tìm P'(x) và tính P'(3).
+### Exercise 11 — Oracle
+Write an evaluation method using a `power` variable initialized to 1 instead of Horner's nested form.
 
-### Bài 15 — Horner mở rộng
-Viết quy tắc cập nhật value và derivative, giải thích việc dùng oldValue.
+### Exercise 12 — Negative Input
+Compute `P(-2)`.
 
-### Bài 16 — Đạo hàm ở điểm âm
-Tính P'(−2).
+### Exercise 13 — Large Values
+Why doesn't `P(10^9)` fit in a `long`? What is the exact result in the lesson?
 
-### Bài 17 — Chia tổng hợp
-Chia P cho x−3, cho thương và dư.
+### Exercise 14 — Derivative
+Find `P'(x)` and compute `P'(3)`.
 
-### Bài 18 — Định lý phần dư
-Chứng minh dư khi chia cho x−r là P(r).
+### Exercise 15 — Extended Horner
+Write the update rules for `value` and `derivative`, and explain why `oldValue` must be used.
 
-### Bài 19 — Định lý nhân tử
-Cho R(x)=x²−1, tìm thương khi chia cho x−1.
+### Exercise 16 — Derivative at a Negative Point
+Compute `P'(-2)`.
 
-### Bài 20 — Nghiệm bội
-Cho F(x)=x²−4x+4, tính F(2),F'(2) và nhận xét.
+### Exercise 17 — Synthetic Division
+Divide P by `x−3`, giving the quotient and remainder.
 
-### Bài 21 — Modulo
-Tính P(−2) mod17.
+### Exercise 18 — Remainder Theorem
+Prove that the remainder upon dividing by `x−r` is `P(r)`.
 
-### Bài 22 — Môđun hợp số
-Horner có bắt buộc m nguyên tố khi đánh giá modulo không?
+### Exercise 19 — Factor Theorem
+Given `R(x)=x²−1`, find the quotient when dividing by `x−1`.
 
-### Bài 23 — Sparse
-Với `5x^{1000000}+2x^3-7`, nên lưu dense hay sparse?
+### Exercise 20 — Multiple Roots
+Given `F(x)=x²−4x+4`, compute `F(2)` and `F'(2)` and interpret the result.
 
-### Bài 24 — Sai số
-Horner dùng double có tuyệt đối chính xác cho mọi đa thức không?
+### Exercise 21 — Modulo
+Compute `P(-2) mod 17`.
 
-### Bài 25 — Nhiều điểm
-Cần đánh giá một đa thức bậc n ở k điểm. Horner riêng từng điểm tốn bao nhiêu phép toán?
+### Exercise 22 — Composite Modulus
+Does modular Horner require the modulus m to be prime?
 
-### Bài 26 — Dựng lại đa thức
-Nêu cách kiểm tra hệ số thương và dư bằng `(x-r)Q+R`.
+### Exercise 23 — Sparse Representation
+For `5x^{1000000}+2x^3-7`, should you store it as dense or sparse?
 
-### Bài 27 — Modulo 8
-Giải thích tại sao `x²−1` có bốn nghiệm 1,3,5,7 modulo 8.
+### Exercise 24 — Rounding Error
+Is Horner using `double` guaranteed to be exact for all polynomials?
 
-### Bài 28 — Số học Java
-So sánh long, BigInteger, double khi đề cần kết quả **nguyên chính xác** rất lớn.
+### Exercise 25 — Multipoint Evaluation
+Suppose you need to evaluate a degree-n polynomial at k points. How many operations does running Horner independently at each point take?
 
-### Đáp án gợi ý
+### Exercise 26 — Reconstructing the Polynomial
+State how to verify the quotient and remainder using `(x-r)Q+R`.
 
-1. `[7,0,-3,0,0,4]`, bậc 5.
-2. `2x³−6x²+2x−1`, mảng giảm dần `[2,-6,2,-1]`.
-3. `[7]` bậc 0; `[0]` bậc −1 theo quy ước.
+### Exercise 27 — Modulo 8
+Explain why `x²−1` has four roots (1, 3, 5, 7) modulo 8.
+
+### Exercise 28 — Java Arithmetic Types
+Compare `long`, `BigInteger`, and `double` when a problem requires very large **exact integer** results.
+
+### Suggested Answers
+
+1. `[7,0,-3,0,0,4]`, degree 5.
+2. `2x³−6x²+2x−1`, descending array `[2,-6,2,-1]`.
+3. `[7]` of degree 0; `[0]` of degree −1 by convention.
 4. `((2·3−6)·3+2)·3−1=5`.
 5. `((((3x−2)x+0)x+5)x−7)`.
-6. Các hạng có x mũ dương đều thành 0; P(0)=−1.
+6. All terms with positive powers of x vanish; `P(0)=−1`.
 7. `2−6+2−1=−3`.
 8. `−2−6−2−1=−11`.
-9. `[-1,0,1]` là x²−1, trong khi `[-1,1]` là x−1.
-10. n phép nhân và n phép cộng sau khi khởi tạo từ a_n.
-11. `power=1,result=0`; theo i từ 0 tới n, cộng `a_i*power` rồi `power*=x`.
+9. `[-1,0,1]` represents `x²−1`, whereas `[-1,1]` represents `x−1`.
+10. n multiplications and n additions after initializing from `a_n`.
+11. `power=1,result=0`; for i from 0 to n, add `a_i*power` then set `power*=x`.
 12. −45.
-13. `1999999994000000001999999999`, vượt giới hạn long.
-14. `P'(x)=6x²−12x+2`, nên P'(3)=20.
-15. `derivative=derivative*r+oldValue`; `value=oldValue*r+a_i`; đổi thứ tự sẽ sai đạo hàm.
+13. `1999999994000000001999999999`, which exceeds `Long.MAX_VALUE`.
+14. `P'(x)=6x²−12x+2`, so `P'(3)=20`.
+15. `derivative=derivative*r+oldValue`; `value=oldValue*r+a_i`; reversing the order produces the wrong derivative.
 16. 50.
-17. Thương `2x²+2`, dư 5.
-18. Trong `P(x)=(x-r)Q(x)+R`, thế x=r cho P(r)=R.
-19. `R(x)=(x-1)(x+1)` nên thương x+1, dư 0.
-20. F(2)=0 và F'(2)=0, là nghiệm bội 2 trên hệ số nguyên.
-21. `−45 mod17=6`.
-22. Không, cộng và nhân hợp lệ modulo mọi m dương.
-23. Sparse do chỉ ba hệ số khác 0 và bậc quá lớn.
-24. Không; double có sai số làm tròn và có thể mất chữ số khi triệt tiêu.
-25. O(kn) phép số học.
-26. Dựng lại `P=(x-r)Q+R` theo hệ số và kiểm tra R=P(r).
-27. Với các x lẻ 1,3,5,7, `x²−1` chia hết cho 8; môđun hợp số có ước của 0 nên cận nghiệm theo bậc không áp trực tiếp.
-28. BigInteger là lựa chọn cho số nguyên lớn chính xác; long chỉ đúng khi mọi trung gian không tràn; double chỉ gần đúng.
+17. Quotient `2x²+2`, remainder 5.
+18. In `P(x)=(x-r)Q(x)+R`, substituting `x=r` gives `P(r)=R`.
+19. `R(x)=(x-1)(x+1)`, so the quotient is `x+1` and the remainder is 0.
+20. `F(2)=0` and `F'(2)=0`, indicating a root of multiplicity 2 over integer coefficients.
+21. `−45 mod 17 = 6`.
+22. No; addition and multiplication are valid modulo any positive m.
+23. Sparse, because there are only three non-zero coefficients and the degree is huge.
+24. No; `double` has rounding error and can lose precision through cancellation.
+25. O(kn) arithmetic operations.
+26. Reconstruct `P=(x-r)Q+R` coefficient-by-coefficient and check `R=P(r)`.
+27. For odd x in {1,3,5,7}, `x²−1` is divisible by 8; composite moduli have zero divisors, so the degree bound on root counts does not apply directly.
+28. `BigInteger` is the choice for large exact integers; `long` is valid only when all intermediate values avoid overflow; `double` is only approximate.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-**Horner là cách đánh giá đa thức bằng nhân–cộng lồng nhau.** Với mảng hệ số tăng dần số mũ `[a0,a1,...,an]`, duyệt từ hệ số bậc cao về a0:
+**Horner's method evaluates a polynomial through nested multiplication and addition.** Given an ascending coefficient array `[a0,a1,...,an]`, iterate from the highest-degree coefficient down to `a0`:
 
 ```text
 result = 0
@@ -1576,11 +1576,11 @@ for i from n downTo 0:
     result = result*x + a[i]
 ```
 
-Phương pháp tốn **O(n) phép số học** và **O(1) bộ nhớ phụ**. Horner mở rộng dùng đồng thời hai biến:
+The method uses **O(n) arithmetic operations** and **O(1) auxiliary space**. Extended Horner maintains two variables simultaneously:
 
 ```text
 derivative = derivative*x + OLD_value
 value      = value*x + coefficient
 ```
 
-để tính `P(x)` và `P'(x)`. Chia tổng hợp cho `x-r` cho phần dư **P(r)** và thương có thể khôi phục bằng các hệ số trung gian. Với môđun m, lấy phần dư trong từng bước Horner; với số nguyên lớn phải tránh overflow. Luôn kiểm tra quy ước **thứ tự hệ số**, chuẩn hóa số 0 ở bậc cao, phân biệt dense/sparse và xác minh bằng oracle độc lập.
+to compute both `P(x)` and `P'(x)`. Synthetic division by `x-r` produces the remainder **P(r)** and recovers the quotient from intermediate values. For modular evaluation modulo m, take the remainder at every Horner step; for large integers, guard against overflow. Always verify the **coefficient order convention**, normalize trailing high-degree zeros, distinguish dense from sparse representations, and validate against an independent oracle.

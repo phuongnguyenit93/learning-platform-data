@@ -1,8 +1,8 @@
-# Giá trị, biến, tên và trạng thái trong chương trình
+# Values, Variables, Names, and Program State
 
-## 1. Từ một dòng lệnh đến trạng thái của chương trình
+## 1. From a Single Line of Code to Program State
 
-Xét ba dòng Python:
+Consider three lines of Python:
 
 ~~~python
 score = 7
@@ -10,210 +10,210 @@ score = score + 2
 passed = score >= 8
 ~~~
 
-Kết quả cuối cùng là `score` biểu diễn giá trị 9 và `passed` biểu diễn giá trị `True`. Tuy nhiên, nếu chỉ nói “chương trình lưu ba dòng” thì chưa giải thích được **vì sao** kết quả thay đổi. Ta cần phân biệt:
+The final result is that `score` represents the value 9 and `passed` represents the value `True`. However, simply saying "the program stores three lines" does not explain **why** the result changes. We need to distinguish:
 
-- **Giá trị (value):** dữ liệu mà phép tính thao tác, như 7, 9, `True`, chuỗi `"Đạt"` hoặc một danh sách.
-- **Tên (name/identifier):** ký hiệu trong mã nguồn dùng để chỉ tới một thực thể hay giá trị theo ngữ nghĩa ngôn ngữ, như `score`.
-- **Biến (variable):** khái niệm cho phép truy cập hoặc theo dõi dữ liệu có thể khác nhau theo thời gian. Tùy ngôn ngữ, biến có thể được mô hình hóa như **vị trí lưu trữ có tên** hoặc như **liên kết giữa tên và đối tượng**.
-- **Phép gán (assignment):** thao tác thay đổi liên kết hoặc nội dung của vị trí lưu trữ, tùy ngôn ngữ.
-- **Trạng thái chương trình (program state):** tập thông tin cần thiết để xác định những bước tiếp theo của chương trình trong mô hình xét, chẳng hạn giá trị các biến, đối tượng trong bộ nhớ, ngăn xếp lời gọi và vị trí lệnh hiện tại.
+- **Value:** the data that an operation acts on, such as 7, 9, `True`, the string `"Passed"`, or a list.
+- **Name / identifier:** a symbol in source code used to refer to an entity or value according to language semantics, such as `score`.
+- **Variable:** a concept that allows accessing or tracking data that can vary over time. Depending on the language, a variable may be modeled as a **named storage location** or as a **binding between a name and an object**.
+- **Assignment:** an operation that changes the binding or the contents of a storage location, depending on the language.
+- **Program state:** the set of information needed to determine the next steps of a program in the model being considered, such as variable values, objects in memory, the call stack, and the current instruction position.
 
-Bài này thuộc chương **Nền tảng lập trình** trong module khoa học máy tính cơ bản. Mục tiêu không chỉ là thuộc cú pháp biến mà là hiểu cách **tư duy logic, biểu diễn thông tin, thuật toán và trạng thái thực thi** liên kết với nhau. Những khái niệm này tiếp tục xuất hiện khi học cấu trúc dữ liệu, hệ điều hành, mạng, cơ sở dữ liệu, tính đúng chương trình và xử lý đồng thời.
+This lesson belongs to the **Programming Foundations** chapter in the computer science fundamentals module. The goal is not merely to memorize variable syntax, but to understand how **logical thinking, information representation, algorithms, and execution state** connect with one another. These concepts continue to appear when studying data structures, operating systems, networking, databases, program correctness, and concurrency.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt tên, giá trị, đối tượng, kiểu, vị trí lưu trữ và trạng thái.
-2. Giải thích phép gán, đọc biến, cập nhật và những sai lầm về dấu `=`.
-3. Phân biệt **gán lại tên** với **thay đổi đối tượng** và hiểu aliasing.
-4. Hiểu phạm vi (scope), thời gian sống (lifetime), tham số hàm và biến cục bộ.
-5. Theo dõi trạng thái qua các bước lệnh, vòng lặp và lời gọi hàm.
-6. Nhận diện các bẫy về tham chiếu, sao chép, giá trị mặc định, closure, dữ liệu chia sẻ.
-7. Thiết kế chương trình dễ kiểm thử bằng bất biến và hạn chế tác dụng phụ không cần thiết.
+1. Distinguish among name, value, object, type, storage location, and state.
+2. Explain assignment, reading variables, updates, and misconceptions about the `=` sign.
+3. Distinguish **rebinding a name** from **mutating an object**, and understand aliasing.
+4. Understand scope, lifetime, function parameters, and local variables.
+5. Trace state across statement steps, loops, and function calls.
+6. Identify pitfalls involving references, copying, default values, closures, and shared data.
+7. Design testable programs using immutability and by limiting unnecessary side effects.
 
-## 2. Giá trị là gì?
+## 2. What Is a Value?
 
-**Giá trị** là một phần dữ liệu mà chương trình có thể tạo, đọc, so sánh, lưu hoặc truyền cho hàm. Ví dụ:
+A **value** is a piece of data that a program can create, read, compare, store, or pass to a function. For example:
 
-| Ví dụ Python | Ý nghĩa dữ liệu | Một cách phân loại |
+| Python example | Data meaning | One classification |
 | --- | --- | --- |
-| `42` | Số nguyên bốn mươi hai | `int` |
-| `3.5` | Số gần đúng dạng dấu phẩy động | `float` |
-| `True` | Giá trị đúng | `bool` |
-| `"xin chào"` | Chuỗi ký tự | `str` |
-| `None` | Giá trị đặc biệt biểu thị không có giá trị thông thường | `NoneType` |
-| `[2, 4, 6]` | Danh sách ba phần tử | `list` |
-| `{"id": 7, "active": True}` | Ánh xạ khóa–giá trị | `dict` |
-| `(1, 2)` | Bộ hai phần tử | `tuple` |
+| `42` | The integer forty-two | `int` |
+| `3.5` | Floating-point approximate number | `float` |
+| `True` | Boolean true value | `bool` |
+| `"xin chào"` | Character string | `str` |
+| `None` | Special value indicating the absence of a normal value | `NoneType` |
+| `[2, 4, 6]` | A three-element list | `list` |
+| `{"id": 7, "active": True}` | Key–value mapping | `dict` |
+| `(1, 2)` | A two-element tuple | `tuple` |
 
-Một **literal** là cách viết trực tiếp một số loại giá trị trong mã nguồn, như `7`, `"abc"` hoặc `True`. Một giá trị cũng có thể **được tính ra** từ biểu thức:
+A **literal** is a direct syntactic representation of certain kinds of values in source code, such as `7`, `"abc"`, or `True`. A value can also **be computed** from an expression:
 
 ~~~python
 base = 10
-price = base * 1.08   # biểu thức tạo ra giá trị số
-label = "CS" + "-101" # biểu thức tạo ra chuỗi mới
+price = base * 1.08   # expression produces a numeric value
+label = "CS" + "-101" # expression produces a new string
 ~~~
 
-**Không phải mọi giá trị đều có một tên do người lập trình đặt.** Biểu thức `2 + 3` tạo ra kết quả 5 mà không bắt buộc phải gắn với tên.
+**Not every value has a programmer-assigned name.** The expression `2 + 3` produces the result 5 without needing to be bound to a name.
 
-### 2.1. Biểu diễn của giá trị và giá trị có thể phân biệt nhau
+### 2.1. A Value's Representation and the Value Itself Can Be Distinguished
 
-Trong hệ thống số nhị phân, số nguyên 13 có thể được biểu diễn bằng chuỗi bit `00001101` trong một vùng 8 bit không dấu. Một giá trị số học **không phải** bản thân chuỗi ký tự `"13"`, cũng không đồng nhất với cách biểu diễn nhị phân của nó.
+In the binary number system, the integer 13 can be represented by the bit string `00001101` in an unsigned 8-bit region. A numeric value **is not** the character string `"13"` itself, nor is it identical to its binary representation.
 
 ~~~python
 a = 13
 b = "13"
 
-print(a == b)       # False: số nguyên khác chuỗi
+print(a == b)       # False: integer differs from string
 print(a + 2)        # 15
 print(b + "2")      # '132'
 ~~~
 
-Một chuỗi là dữ liệu văn bản; một số nguyên là giá trị số học. Cần **chuyển đổi kiểu có chủ đích** nếu muốn biến chuỗi thành số.
+A string is textual data; an integer is a numeric value. **Intentional type conversion** is required if you want to turn a string into a number.
 
-### 2.2. Giá trị và kiểu
+### 2.2. Values and Types
 
-**Kiểu (type)** cho biết một tập giá trị và những phép toán hoặc hành vi có ý nghĩa đối với chúng trong một mô hình ngôn ngữ.
+A **type** specifies a set of values and the operations or behaviors that are meaningful for them in a language model.
 
-- Với số nguyên có thể cộng, nhân, so sánh.
-- Với chuỗi có thể nối và tìm đoạn con.
-- Với danh sách có thể lấy phần tử theo chỉ số, thêm/xóa nếu cấu trúc có thể thay đổi.
-- Với giá trị Boolean có thể dùng điều kiện và các phép toán logic.
+- Integers can be added, multiplied, and compared.
+- Strings can be concatenated and searched for substrings.
+- Lists can be indexed, and elements can be added or removed if the structure is mutable.
+- Boolean values can be used in conditions and logical operations.
 
-Ngôn ngữ khác nhau có thể quy định **cùng ký hiệu nhưng hành vi khác nhau**. Ví dụ `+` có thể cộng số hoặc nối chuỗi; tùy ngôn ngữ, cộng hai kiểu khác nhau sẽ bị từ chối hoặc dẫn đến chuyển đổi tự động.
+Different languages may specify **the same symbol with different behaviors**. For example, `+` may add numbers or concatenate strings; depending on the language, adding two different types may be rejected or trigger automatic conversion.
 
-## 3. Tên, biến và liên kết không phải lúc nào cũng là một thứ
+## 3. Names, Variables, and Bindings Are Not Always the Same Thing
 
-Xét:
+Consider:
 
 ~~~python
 temperature = 28
 ~~~
 
-Ở mức mã nguồn, `temperature` là một **tên hợp lệ**. Trong Python, lệnh gán liên kết tên đó với một **đối tượng số nguyên** có giá trị 28 trong một namespace thích hợp.
+At the source-code level, `temperature` is a **valid name**. In Python, the assignment statement binds that name to an **integer object** with value 28 in the appropriate namespace.
 
-Trong C:
+In C:
 
 ~~~c
 int temperature = 28;
 ~~~
 
-`temperature` là một biến kiểu `int` có **vùng lưu trữ và kiểu** đã được khai báo; phép gán đặt giá trị 28 vào vùng đó.
+`temperature` is an `int` variable with a declared **storage location and type**; the assignment places the value 28 into that location.
 
-Cả hai giúp viết biểu thức `temperature + 2`, nhưng **mô hình đối tượng và lưu trữ không hệt nhau**.
+Both allow writing the expression `temperature + 2`, but **the object and storage models are not identical**.
 
-### 3.1. Hai mô hình hữu ích để hình dung
+### 3.1. Two Useful Mental Models
 
-**Mô hình vị trí lưu trữ** (gần với biến kiểu `int` của C):
+**Storage-location model** (close to C `int` variables):
 
 ~~~text
-Tên: temperature
+Name: temperature
        |
        v
-+----------------+
-| ô lưu trữ int  |
-| giá trị: 28    |
-+----------------+
++-------------------+
+| int storage cell  |
+| value: 28         |
++-------------------+
 ~~~
 
-**Mô hình liên kết tên–đối tượng** (phù hợp để học Python):
+**Name–object binding model** (well suited for learning Python):
 
 ~~~text
-Tên temperature ------> Đối tượng int(28)
+Name temperature ------> int(28) object
 ~~~
 
-Nếu chạy `temperature = 30`:
+If you execute `temperature = 30`:
 
-- Trong mô hình C, nội dung ô `int` được ghi thành 30.
-- Trong mô hình Python, tên `temperature` được liên kết lại với một đối tượng biểu diễn 30; đối tượng 28 trước đó không bị “sửa thành” 30.
+- In the C model, the contents of the `int` cell are overwritten with 30.
+- In the Python model, the name `temperature` is rebound to an object representing 30; the previous object 28 is not "modified into" 30.
 
-Không nên xem sơ đồ học tập này là bản vẽ chính xác của mọi tối ưu hóa ở runtime. Trình biên dịch có thể giữ giá trị trong thanh ghi hoặc tối ưu mất một số phép ghi; ta đang mô tả **ngữ nghĩa mà chương trình quan sát được**.
+Do not treat these pedagogical diagrams as exact blueprints of every runtime optimization. A compiler may keep values in registers or optimize away certain writes; we are describing **program-observable semantics**.
 
-### 3.2. Biến có nhất thiết thay đổi được?
+### 3.2. Must a Variable Be Mutable?
 
-Một **tên** có thể được liên kết lại hoặc không, tùy ngôn ngữ và khai báo. Một **đối tượng** có thể thay đổi hoặc bất biến, đó là một trục độc lập.
+A **name** may or may not be rebound, depending on the language and declaration. An **object** may be mutable or immutable—that is an independent axis.
 
-Ví dụ trong JavaScript:
+For example, in JavaScript:
 
 ~~~javascript
 const items = [1, 2];
-items.push(3);       // hợp lệ: sửa chính mảng
-// items = [4, 5];   // TypeError: không gán lại binding const
+items.push(3);       // valid: mutates the array itself
+// items = [4, 5];   // TypeError: cannot reassign a const binding
 ~~~
 
-`const` ngăn **gán lại liên kết**, không tự làm đối tượng mảng thành bất biến sâu.
+`const` prevents **rebinding the binding**, not automatically making the array object deeply immutable.
 
-Trong Python, không có từ khóa biến hằng tương đương `const` ở cấp độ ràng buộc chung; quy ước tên viết hoa như `MAX_RETRIES` là quy ước về ý định, không tự ngăn gán lại. Chú thích kiểu `Final` giúp công cụ kiểm tra tĩnh nêu ý định, nhưng không mặc nhiên khóa runtime.
+In Python, there is no general-purpose binding-level constant keyword equivalent to `const`; uppercase naming conventions like `MAX_RETRIES` signal intent, not automatic prevention of rebinding. The `Final` type annotation helps static type checkers express intent, but does not lock rebinding at runtime by default.
 
-### 3.3. Tên có thể trỏ tới cùng một đối tượng
+### 3.3. Names Can Point to the Same Object
 
 ~~~python
 x = [10, 20]
 y = x
 ~~~
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Tên x -----+
+Name x ----+
            |
            v
        [10, 20]
            ^
            |
-Tên y -----+
+Name y ----+
 ~~~
 
-Cả hai tên có thể quan sát **cùng một danh sách**. Hai tên không có nghĩa hai bản sao dữ liệu. Nội dung này được gọi là **aliasing**, sẽ được phân tích ở mục sau.
+Both names can observe **the same list**. Two names do not mean two copies of the data. This is called **aliasing**, which will be analyzed in a later section.
 
-## 4. Phép gán: chuyển trạng thái, không phải đẳng thức toán học
+## 4. Assignment: A State Transition, Not a Mathematical Equation
 
-Trong toán học, biểu thức:
+In mathematics, the expression:
 
 \[
 x=x+1
 \]
 
-là một đẳng thức **vô nghiệm** trên các số nguyên thông thường. Trong nhiều ngôn ngữ lập trình, cú pháp:
+is an equation with **no solution** over ordinary integers. In many programming languages, the syntax:
 
 ~~~python
 x = x + 1
 ~~~
 
-là **một lệnh cập nhật**. Để đọc đúng:
+is **an update statement**. To read it accurately:
 
-1. Đánh giá vế phải `x + 1` bằng giá trị `x` trong trạng thái **trước** khi gán.
-2. Gán/đặt lại liên kết của `x` với kết quả theo ngữ nghĩa ngôn ngữ.
-3. Tiếp tục chương trình trong trạng thái **sau** lệnh gán.
+1. Evaluate the right-hand side `x + 1` using the value of `x` in the state **before** the assignment.
+2. Assign/rebind `x` to the result according to the language semantics.
+3. Continue the program in the state **after** the assignment.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước: x = 5
-Đọc vế phải: 5 + 1 = 6
-Sau: x = 6
+Before: x = 5
+Evaluate right-hand side: 5 + 1 = 6
+After: x = 6
 ~~~
 
-Phép gán là một **chuyển trạng thái** từ trạng thái trước sang trạng thái sau, không phải một định lý nói `5=6`.
+Assignment is a **state transition** from a prior state to a subsequent state, not a theorem claiming `5=6`.
 
-### 4.1. Mô hình ánh xạ trạng thái đơn giản
+### 4.1. A Simple State-Mapping Model
 
-Nếu mô hình hóa trạng thái của các biến số nguyên bằng một ánh xạ:
+If we model the state of integer variables as a mapping:
 
 \[
 \sigma:\text{Name}\longrightarrow\text{Value},
 \]
 
-thì trước bước gán, `σ(x)=5`; sau `x = x + 1`:
+then before the assignment step, `σ(x)=5`; after `x = x + 1`:
 
 \[
 \sigma'(x)=\sigma(x)+1=6.
 \]
 
-Các tên khác giữ giá trị như trước, trừ khi phép đánh giá có tác dụng phụ hoặc ngôn ngữ có những cơ chế cập nhật liên quan.
+Other names keep their previous values, unless evaluation has side effects or the language has related update mechanisms.
 
-Mô hình này phù hợp để học **thuật toán tuần tự trên các giá trị đơn giản**. Với đối tượng có thể sửa và tham chiếu, ta cần thêm một **bộ nhớ đối tượng (heap/store)** vào mô hình, bởi việc sửa đối tượng có thể ảnh hưởng nhiều tên cùng lúc.
+This model works well for learning **sequential algorithms on simple values**. With mutable objects and references, we need to add an **object store (heap/store)** to the model, because mutating an object can affect multiple names at once.
 
-### 4.2. Thứ tự câu lệnh có ảnh hưởng
+### 4.2. Statement Order Matters
 
 ~~~python
 x = 2
@@ -224,9 +224,9 @@ print(x)  # 9
 print(y)  # 2
 ~~~
 
-`y = x` lấy liên kết/giá trị hiện có theo ngữ nghĩa Python; sau đó `x` được liên kết lại với 9. Đối tượng số nguyên được xem là **bất biến**, nên việc đổi liên kết `x` không đổi số nguyên mà `y` đang chỉ tới.
+`y = x` takes the existing binding/value according to Python semantics; then `x` is rebound to 9. Integer objects are treated as **immutable**, so changing the binding of `x` does not change the integer that `y` points to.
 
-Với danh sách thì khác vì có thể thay **nội dung đối tượng**:
+With a list it is different because **the object's contents** can be changed:
 
 ~~~python
 x = [2]
@@ -237,20 +237,20 @@ print(x)  # [9]
 print(y)  # [9]
 ~~~
 
-Sự khác biệt không phải “Python gán số theo giá trị nhưng gán list theo tham chiếu” theo một cơ chế truyền đối số đặc biệt; trong Python, tên luôn liên kết với **đối tượng**, nhưng số nguyên bất biến còn danh sách có thể bị sửa.
+The difference is not that "Python assigns numbers by value but lists by reference" via some special argument-passing mechanism; in Python, names always bind to **objects**, but integers are immutable while lists can be mutated.
 
-## 5. Đọc biến, biến chưa khởi tạo và các lỗi tên
+## 5. Reading Variables, Uninitialized Variables, and Name Errors
 
-Trong chương trình, **đọc** một biến đòi phải có giá trị hoặc liên kết hợp lệ ở thời điểm đó.
+In a program, **reading** a variable requires a valid value or binding to exist at that point.
 
 ~~~python
 def total_price(price: int, quantity: int) -> int:
     return price * quantity
 ~~~
 
-Hai tham số `price` và `quantity` có giá trị khi hàm được gọi hợp lệ.
+The two parameters `price` and `quantity` have values when the function is validly called.
 
-Ngược lại:
+By contrast:
 
 ~~~python
 def broken(flag: bool) -> int:
@@ -259,34 +259,34 @@ def broken(flag: bool) -> int:
     return result
 ~~~
 
-Khi `flag=False`, đường thực thi chưa thực hiện gán `result` trước lệnh `return`. Trong Python, do `result` được gán ở một nhánh trong thân hàm, nó được xem là tên cục bộ, và đường chạy trên gây `UnboundLocalError`.
+When `flag=False`, the execution path does not execute the assignment to `result` before `return`. In Python, because `result` is assigned in a branch inside the function body, it is treated as a local name, and that execution path raises `UnboundLocalError`.
 
-### 5.1. Khai báo không đồng nghĩa khởi tạo trong mọi ngôn ngữ
+### 5.1. Declaration Does Not Mean Initialization in Every Language
 
-Ở một số ngôn ngữ, chương trình bắt buộc khởi tạo biến trước khi đọc hoặc có kiểm tra ở thời điểm biên dịch. Ở C, đọc một biến tự động chưa khởi tạo có thể dẫn đến hành vi không được bảo đảm, và một số trường hợp thuộc **undefined behavior** theo quy tắc ngôn ngữ.
+In some languages, the program must initialize a variable before reading it or has compile-time checks. In C, reading an uninitialized automatic variable gives no guaranteed behavior, and certain cases fall under **undefined behavior** according to language rules.
 
 ~~~c
 int n;
-/* Không đọc n ở đây khi nó chưa được khởi tạo. */
+/* Do not read n here while it is uninitialized. */
 n = 5;
 ~~~
 
-Không nên giả định “biến vừa khai báo có giá trị 0” ở mọi vị trí và mọi ngôn ngữ. Các biến có **static storage duration** của C có quy tắc khởi tạo khác với biến cục bộ tự động chưa có initializer.
+Do not assume "a newly declared variable starts at 0" in every location and every language. Variables with **static storage duration** in C have different initialization rules from automatic local variables without an initializer.
 
-### 5.2. Tên chưa được định nghĩa khác tên có giá trị None
+### 5.2. An Undefined Name Differs from a Name with Value None
 
 ~~~python
 x = None
 print(x)          # None
 
-# print(y)        # NameError nếu y chưa tồn tại trong phạm vi tìm tên
+# print(y)        # NameError if y does not exist in the lookup scope
 ~~~
 
-Tên `x` có liên kết hợp lệ tới đối tượng `None`. Còn `y` chưa có liên kết thì không thể đọc. “Giá trị rỗng/không có dữ liệu” và “tên chưa được định nghĩa” là hai tình huống khác nhau.
+The name `x` has a valid binding to the `None` object. Meanwhile, `y` has no binding and cannot be read. "Empty/absent value" and "undefined name" are two distinct situations.
 
-### 5.3. Tại sao đặt tên rõ ràng giúp đúng đắn?
+### 5.3. Why Clear Naming Supports Correctness
 
-So sánh:
+Compare:
 
 ~~~python
 a = 24
@@ -294,7 +294,7 @@ b = 60
 c = a * b
 ~~~
 
-với:
+with:
 
 ~~~python
 hours_per_day = 24
@@ -302,31 +302,31 @@ minutes_per_hour = 60
 minutes_per_day = hours_per_day * minutes_per_hour
 ~~~
 
-Cả hai có thể tính cùng một số, nhưng tên ở ví dụ sau cung cấp **ý nghĩa nghiệp vụ, đơn vị và quan hệ**. Chúng giảm khả năng vô tình cộng một giá trị tính bằng giây với một giá trị tính bằng phút.
+Both compute the same number, but the names in the second example convey **domain meaning, units, and relationships**. They reduce the chance of accidentally adding a value in seconds to a value in minutes.
 
-Tên tốt không thay kiểm tra kiểu hay thử nghiệm, nhưng tạo nền cho **đặc tả và bảo trì**.
+Good names do not replace type checking or testing, but they lay a foundation for **specification and maintenance**.
 
-## 6. Toán tử, biểu thức và tác dụng phụ
+## 6. Operators, Expressions, and Side Effects
 
-**Biểu thức (expression)** là đoạn cú pháp được đánh giá để tạo kết quả hoặc hành vi tùy ngôn ngữ. **Câu lệnh (statement)** chỉ đạo một thao tác như gán, rẽ nhánh, lặp hoặc trả về.
+An **expression** is a syntactic construct that is evaluated to produce a result or behavior depending on the language. A **statement** directs an action such as assignment, branching, looping, or returning.
 
 ~~~python
-subtotal = 200 + 50  # biểu thức số học bên phải
-if subtotal >= 250:  # biểu thức điều kiện
-    print("Đủ ngưỡng") # câu lệnh gọi hàm có tác dụng phụ I/O
+subtotal = 200 + 50  # arithmetic expression on the right-hand side
+if subtotal >= 250:  # conditional expression
+    print("Threshold met") # expression statement calling a function with I/O side effect
 ~~~
 
-Trong Python, phép gán thường là một câu lệnh; biểu thức điều kiện mang kết quả Boolean hoặc được diễn giải theo quy tắc truthiness.
+In Python, assignment is typically a statement; a conditional expression produces a Boolean result or is interpreted according to truthiness rules.
 
-### 6.1. Tác dụng phụ (side effect)
+### 6.1. Side Effects
 
-Một hàm có **tác dụng phụ** nếu khi thực thi nó thay đổi trạng thái có thể quan sát bên ngoài kết quả trả về, như:
+A function has a **side effect** if, during execution, it modifies observable state outside its return value, such as:
 
-- Sửa danh sách được truyền vào.
-- Ghi tệp hoặc cơ sở dữ liệu.
-- Gửi dữ liệu qua mạng.
-- Thay đổi biến toàn cục.
-- In ra terminal.
+- Mutating a list passed in as an argument.
+- Writing to a file or database.
+- Sending data over a network.
+- Modifying a global variable.
+- Printing to the terminal.
 
 ~~~python
 def pure_square(x: int) -> int:
@@ -334,37 +334,37 @@ def pure_square(x: int) -> int:
 
 def record_square(x: int, output: list[int]) -> int:
     result = x * x
-    output.append(result)  # sửa list
+    output.append(result)  # mutates list
     return result
 ~~~
 
-`pure_square` là một hàm **thuần trong mô hình số nguyên và tính toán hiện tại**: cùng đầu vào cho cùng đầu ra và không thay đổi trạng thái bên ngoài. `record_square` vừa trả giá trị vừa làm thay đổi danh sách `output`.
+`pure_square` is a **pure function in the current integer and computation model**: the same input yields the same output and it changes no external state. `record_square` both returns a value and mutates the `output` list.
 
-Những tính chất này có ý nghĩa khi viết test, song song hóa hoặc lập luận về thuật toán.
+These properties matter when writing tests, parallelizing, or reasoning about algorithms.
 
-### 6.2. Điều kiện ngắn mạch (short-circuit)
+### 6.2. Short-Circuit Conditions
 
 ~~~python
 items = []
 if items and items[0] > 0:
-    print("Phần tử đầu tiên dương")
+    print("First element is positive")
 ~~~
 
-Trong Python, `and` đánh giá toán hạng trái trước và **không đánh giá toán hạng phải** nếu bên trái đã falsy. Vì `items` rỗng là falsy, `items[0]` không bị truy cập, tránh `IndexError`.
+In Python, `and` evaluates the left operand first and **does not evaluate the right operand** if the left side is already falsy. Because an empty `items` is falsy, `items[0]` is not accessed, avoiding an `IndexError`.
 
-Tuy nhiên, biểu thức có tác dụng phụ cần được xem kỹ: bỏ đánh giá vế phải có thể làm thay đổi lượng I/O hoặc số lần cập nhật.
+However, expressions with side effects need careful inspection: skipping evaluation of the right-hand side can change the amount of I/O or the number of updates performed.
 
-### 6.3. Thứ tự đánh giá phụ thuộc ngôn ngữ
+### 6.3. Evaluation Order Depends on the Language
 
-Đừng suy rằng mọi ngôn ngữ đánh giá tất cả toán hạng theo cùng thứ tự. Python quy định nhiều thứ tự đánh giá từ trái sang phải; C/C++ có những quy tắc sequencing khác và một số biểu thức với các sửa đổi không được sắp thứ tự hợp lệ có thể gây hành vi không xác định.
+Do not infer that all languages evaluate all operands in the same order. Python specifies left-to-right evaluation in many cases; C/C++ have different sequencing rules, and certain expressions with unsequenced modifications can cause undefined behavior.
 
-Hướng lập trình an toàn là **tránh đặt nhiều thay đổi trạng thái phụ thuộc nhau trong cùng biểu thức khó đọc**. Nếu thứ tự quan trọng, hãy tách thành những câu lệnh rõ ràng.
+A safe programming practice is to **avoid placing multiple interdependent state mutations in a single hard-to-read expression**. If order matters, split them into explicit statements.
 
-## 7. Gán lại tên khác với sửa đối tượng
+## 7. Rebinding a Name vs. Mutating an Object
 
-Một tên có thể thay đổi liên kết trong khi đối tượng cũ vẫn tồn tại. Ngược lại, một đối tượng có thể bị sửa nội dung mà liên kết tên không đổi.
+A name can change its binding while the old object still exists. Conversely, an object can have its contents modified while the name's binding stays the same.
 
-### 7.1. Rebinding: thay đối tượng mà tên trỏ đến
+### 7.1. Rebinding: Changing Which Object a Name Points To
 
 ~~~python
 items = [1, 2]
@@ -375,20 +375,20 @@ print(items)  # [3, 4]
 print(alias)  # [1, 2]
 ~~~
 
-Lệnh `items = [3,4]` tạo một danh sách mới và liên kết `items` với nó. `alias` vẫn trỏ tới danh sách ban đầu.
+The statement `items = [3,4]` creates a new list and binds `items` to it. `alias` still points to the original list.
 
 ~~~text
-Trước:
+Before:
 items ----+
           +---> [1, 2]
 alias ----+
 
-Sau:
+After:
 items --------> [3, 4]
 alias --------> [1, 2]
 ~~~
 
-### 7.2. Mutation: sửa chính đối tượng
+### 7.2. Mutation: Modifying the Object Itself
 
 ~~~python
 items = [1, 2]
@@ -399,11 +399,11 @@ print(items)  # [1, 2, 3]
 print(alias)  # [1, 2, 3]
 ~~~
 
-`append` thay đổi danh sách ban đầu, nên cả hai tên cùng quan sát thay đổi.
+`append` modifies the original list, so both names observe the change.
 
-**Quy tắc để suy luận:** với một lệnh, hãy hỏi “nó thay đổi **liên kết tên** hay thay đổi **nội dung đối tượng**?”. Nếu là thay đổi đối tượng, hãy tìm tất cả tên/đường dẫn có thể cùng tham chiếu đến đối tượng đó.
+**Rule of thumb for reasoning:** for any statement, ask "does it change a **name binding** or change **object contents**?". If it mutates an object, look for all names/paths that may reference that same object.
 
-### 7.3. Phép gán tăng cường có thể khác theo kiểu
+### 7.3. Augmented Assignment Can Differ by Type
 
 ~~~python
 x = 5
@@ -413,7 +413,7 @@ x += 1
 print(x, y)  # 6 5
 ~~~
 
-`int` trong Python bất biến, nên `x += 1` dẫn tới liên kết `x` với giá trị mới.
+In Python, `int` is immutable, so `x += 1` binds `x` to a new value.
 
 ~~~python
 x = [1, 2]
@@ -424,50 +424,50 @@ print(x)  # [1, 2, 3]
 print(y)  # [1, 2, 3]
 ~~~
 
-Với Python `list`, phép `+=` thường mở rộng **chính danh sách hiện có**, nên `y` cũng thấy thay đổi.
+For a Python `list`, `+=` typically extends **the existing list**, so `y` also sees the change.
 
-Không nên thay đổi `x = x + [3]` và `x += [3]` một cách máy móc nếu chương trình có alias. Hai biểu thức có thể khác nhau về **identity và tác dụng phụ** đối với list.
+Do not mechanically rewrite `x = x + [3]` and `x += [3]` back and forth if the program has aliases. The two expressions can differ in **identity and side effects** for lists.
 
-## 8. Bằng nhau về giá trị và cùng một đối tượng
+## 8. Value Equality vs. Object Identity
 
-Với đối tượng, cần phân biệt:
+For objects, distinguish between:
 
-- **Equality (`==` trong Python):** hai đối tượng có được coi là bằng nhau về nội dung/ngữ nghĩa không?
-- **Identity (`is` trong Python):** hai biểu thức có trỏ tới **cùng một đối tượng** không?
+- **Equality (`==` in Python):** are the two objects considered equal in content/semantics?
+- **Identity (`is` in Python):** do the two expressions point to **the exact same object**?
 
 ~~~python
 a = [1, 2]
 b = [1, 2]
 c = a
 
-print(a == b)  # True: nội dung bằng nhau
-print(a is b)  # False: hai list được tạo riêng
-print(a is c)  # True: cùng đối tượng
+print(a == b)  # True: equal contents
+print(a is b)  # False: two separately created lists
+print(a is c)  # True: same object
 ~~~
 
-### 8.1. Không dùng is để so sánh số hoặc chuỗi thông thường
+### 8.1. Do Not Use `is` to Compare Ordinary Numbers or Strings
 
 ~~~python
 x = 1000
 y = 1000
 
-print(x == y)  # so sánh giá trị, đúng
-# Không dựa vào x is y để kiểm tra hai số có bằng nhau không.
+print(x == y)  # value comparison, True
+# Do not rely on x is y to check whether two numbers are equal.
 ~~~
 
-Runtime có thể **tái sử dụng/intern** một số đối tượng trong những ngữ cảnh nhất định; không được dựa vào `is` để so sánh số nguyên hoặc chuỗi có cùng nội dung.
+The runtime may **reuse/intern** certain objects in specific contexts; never rely on `is` to compare integers or strings for equal content.
 
-Một trường hợp phổ biến dùng `is` đúng mục đích:
+A common valid use of `is`:
 
 ~~~python
 value = None
 if value is None:
-    print("Không có dữ liệu")
+    print("No data")
 ~~~
 
-`None` là singleton trong Python, nên kiểm tra identity thích hợp.
+`None` is a singleton in Python, so an identity check is appropriate.
 
-### 8.2. Tham chiếu chia sẻ: dễ gây lỗi qua nhiều hàm
+### 8.2. Shared References: A Common Source of Cross-Function Bugs
 
 ~~~python
 def add_tag(tags: list[str]) -> None:
@@ -480,13 +480,13 @@ add_tag(original)
 print(alias)  # ['urgent', 'new']
 ~~~
 
-Hàm không trả về danh sách mới; nó **sửa đối tượng do phía gọi cung cấp**. Nếu phía gọi mong không có thay đổi trạng thái, đây là lỗi hợp đồng, dù code không có ngoại lệ.
+The function does not return a new list; it **mutates the object provided by the caller**. If the caller expected no state change, this is a contract violation, even though the code raises no exception.
 
-## 9. Sao chép dữ liệu: một tên mới không phải bản sao mới
+## 9. Copying Data: A New Name Is Not a New Copy
 
-Nếu cần xử lý dữ liệu mà **không sửa nguồn**, trước hết phải xác định việc tạo bản sao sẽ sao chép ở mức nào.
+If you need to process data **without modifying the source**, you must first determine at what level the copy is made.
 
-### 9.1. Gán hai tên cho cùng đối tượng
+### 9.1. Binding Two Names to the Same Object
 
 ~~~python
 original = [10, 20]
@@ -496,9 +496,9 @@ other[0] = 99
 print(original)  # [99, 20]
 ~~~
 
-`other = original` **không sao chép** nội dung list. Hai tên trỏ tới cùng một đối tượng.
+`other = original` **does not copy** the list contents. Both names point to the same object.
 
-### 9.2. Sao chép nông (shallow copy)
+### 9.2. Shallow Copy
 
 ~~~python
 original = [[1], [2]]
@@ -514,9 +514,9 @@ shallow[0].append(9)
 print(original)                 # [[1, 9], [2]]
 ~~~
 
-`copy()` tạo **list ngoài mới**, nhưng các phần tử bên trong vẫn là những tham chiếu cũ. Thêm một phần tử vào list ngoài mới không làm tăng độ dài list gốc; sửa list con được chia sẻ thì cả hai thấy tác động.
+`copy()` creates a **new outer list**, but the inner elements are still the old references. Appending an element to the new outer list does not increase the original list's length; mutating a shared inner list affects both.
 
-### 9.3. Sao chép sâu (deep copy)
+### 9.3. Deep Copy
 
 ~~~python
 from copy import deepcopy
@@ -529,28 +529,28 @@ print(original)     # [[1], [2]]
 print(independent)  # [[1, 9], [2]]
 ~~~
 
-`deepcopy` cố gắng sao chép đệ quy đồ thị đối tượng theo những quy tắc của thư viện; nó có cơ chế ghi nhớ để xử lý tham chiếu trùng và nhiều cấu trúc vòng.
+`deepcopy` attempts to recursively copy an object graph according to library rules; it maintains a memoization mechanism to handle duplicate references and many cyclic structures.
 
-Tuy nhiên, **không phải mọi tài nguyên đều sao chép sâu được theo nghĩa độc lập hoàn toàn**: file handle, socket, kết nối cơ sở dữ liệu, khóa và các đối tượng do thư viện quản lý có thể có cách sao chép đặc biệt hoặc không được hỗ trợ. Cần hiểu hợp đồng kiểu đối tượng, không mặc định gọi `deepcopy` sẽ tạo bản sao đúng cho mọi thứ.
+However, **not every resource can be deep-copied in the sense of complete independence**: file handles, sockets, database connections, locks, and library-managed objects may have special copying semantics or be unsupported. You must understand the object type's contract rather than assuming `deepcopy` creates a valid copy for everything.
 
-### 9.4. Chi phí bộ nhớ và thuật toán
+### 9.4. Memory and Algorithmic Cost
 
-- `other = original`: gán một liên kết, thông thường O(1).
-- `original.copy()` với `n` phần tử: sao chép `n` tham chiếu, thường **O(n)** thời gian/bộ nhớ cho list ngoài.
-- `deepcopy`: chi phí phụ thuộc toàn bộ đồ thị đối tượng có thể truy cập, không chỉ độ dài list ngoài.
+- `other = original`: assigns one binding, typically O(1).
+- `original.copy()` with `n` elements: copies `n` references, typically **O(n)** time/memory for the outer list.
+- `deepcopy`: cost depends on the entire reachable object graph, not just the outer list's length.
 
-Đây là ví dụ cho thấy một quyết định về **ngữ nghĩa trạng thái** cũng làm thay đổi **độ phức tạp tài nguyên**.
+This is an example showing how a decision about **state semantics** also changes **resource complexity**.
 
-## 10. Phạm vi của tên (scope): ở đâu một tên được tìm thấy?
+## 10. Scope of a Name: Where Is a Name Found?
 
-**Scope (phạm vi)** xác định vùng chương trình mà một khai báo hoặc liên kết tên có thể được tham chiếu theo quy tắc của ngôn ngữ.
+**Scope** determines the region of a program in which a declaration or name binding can be referenced under the language's rules.
 
-Trong Python, một cách nhớ thường dùng cho tra cứu tên không được gán tại vị trí đọc là **LEGB**:
+In Python, a common mnemonic for looking up a name that is not assigned at the read site is **LEGB**:
 
-1. **L — Local:** phạm vi của hàm hiện tại.
-2. **E — Enclosing:** những phạm vi hàm bao quanh.
-3. **G — Global:** namespace cấp module.
-4. **B — Builtins:** tên có sẵn như `len`, `range`.
+1. **L — Local:** the current function's scope.
+2. **E — Enclosing:** any enclosing function scopes.
+3. **G — Global:** the module-level namespace.
+4. **B — Builtins:** built-in names such as `len`, `range`.
 
 ~~~python
 value = "module"
@@ -568,9 +568,9 @@ print(outer())  # inner
 print(value)    # module
 ~~~
 
-Tên `value` bên trong `inner` là tên cục bộ **che khuất (shadow)** những tên cùng chữ ở phạm vi bên ngoài. Shadowing không tự sửa giá trị của các biến cùng tên ở phạm vi khác.
+The name `value` inside `inner` is a local name that **shadows** names spelled the same in outer scopes. Shadowing does not automatically modify the values of variables with the same name in other scopes.
 
-### 10.1. Tên cục bộ và UnboundLocalError
+### 10.1. Local Names and `UnboundLocalError`
 
 ~~~python
 count = 10
@@ -580,15 +580,15 @@ def broken():
     count = 20
 ~~~
 
-Trong Python, vì thân `broken` chứa phép gán `count=20`, `count` được xem là biến cục bộ trong hàm (nếu không khai báo `global`). Do đó đọc `count` trước khi nó được gán sẽ gây `UnboundLocalError`, dù module có `count=10`.
+In Python, because the body of `broken` contains the assignment `count=20`, `count` is treated as a local variable inside the function (unless declared `global`). Therefore, reading `count` before it is assigned raises `UnboundLocalError`, even though the module has `count=10`.
 
-Sửa theo mục đích:
+Fix according to intent:
 
-- Nếu chỉ cần đọc giá trị global, **không gán** cùng tên trong hàm.
-- Nếu cần tạo giá trị mới cục bộ, đặt một tên khác.
-- Nếu thật sự phải thay trạng thái module, dùng `global` một cách có chủ đích và cân nhắc tác động phụ.
+- If you only need to read the global value, **do not assign** to the same name inside the function.
+- If you need to create a new local value, use a different name.
+- If you genuinely must mutate module state, use `global` intentionally and consider side effects.
 
-### 10.2. global thay liên kết trong namespace module
+### 10.2. `global` Changes Bindings in the Module Namespace
 
 ~~~python
 counter = 0
@@ -601,9 +601,9 @@ increment_global()
 print(counter)  # 1
 ~~~
 
-Từ khóa `global` chỉ rõ phép gán `counter` trong hàm là gán tới **namespace cấp module**. Nó không phải một cơ chế đồng bộ luồng hoặc thay đổi tính chất nguyên tử của phép tăng.
+The `global` keyword specifies that assigning to `counter` inside the function assigns to **the module-level namespace**. It is not a thread-synchronization mechanism and does not make the increment atomic.
 
-### 10.3. nonlocal cho tên ở hàm bao quanh
+### 10.3. `nonlocal` for Names in Enclosing Functions
 
 ~~~python
 def make_counter():
@@ -622,28 +622,28 @@ print(next_number())  # 1
 print(next_number())  # 2
 ~~~
 
-`nonlocal` cho biết phép gán `count` trong `increment` cập nhật liên kết ở phạm vi hàm bao quanh gần nhất thích hợp, không tạo tên cục bộ mới.
+`nonlocal` indicates that assigning to `count` inside `increment` updates the binding in the nearest appropriate enclosing function scope rather than creating a new local name.
 
-Nếu thay `count += 1` mà **không có `nonlocal`**, Python sẽ xem `count` là cục bộ của `increment` và lỗi khi đọc trước khi gán.
+If you replace `count += 1` **without `nonlocal`**, Python treats `count` as local to `increment` and fails when reading it before assignment.
 
-### 10.4. Scope không giống lifetime
+### 10.4. Scope Is Not Lifetime
 
-Một tên có thể **không nhìn thấy từ một vị trí mã nguồn** nhưng đối tượng được liên kết với nó vẫn còn sống qua một closure hoặc một tham chiếu khác.
+A name may be **invisible from a given source location** while the object bound to it remains alive through a closure or another reference.
 
-Ví dụ, `count` trong `make_counter` không thể được truy cập trực tiếp bằng tên từ bên ngoài, nhưng closure `next_number` vẫn giữ khả năng truy cập trạng thái đã được tạo.
+For example, `count` inside `make_counter` cannot be accessed directly by name from outside, yet the closure `next_number` retains access to the created state.
 
-## 11. Lifetime: khi nào vùng dữ liệu hoặc đối tượng còn tồn tại?
+## 11. Lifetime: When Does a Storage Region or Object Still Exist?
 
-**Lifetime (thời gian sống)** là khoảng thời gian một thực thể lưu trữ hoặc đối tượng tồn tại theo ngữ nghĩa ngôn ngữ/runtime.
+**Lifetime** is the duration during which a storage entity or object exists under the language/runtime semantics.
 
-Đừng đồng nhất các khái niệm:
+Do not conflate these concepts:
 
-- **Scope:** phạm vi mã mà tên được tìm thấy.
-- **Lifetime:** thời gian đối tượng/vùng lưu trữ còn tồn tại.
-- **Reachability:** có đường tham chiếu từ những gốc runtime được xét tới đối tượng không?
-- **Ownership:** khái niệm/quy tắc về quyền quản lý hoặc sửa một tài nguyên trong một số ngôn ngữ.
+- **Scope:** the region of code where a name can be resolved.
+- **Lifetime:** how long an object/storage region continues to exist.
+- **Reachability:** whether there is a reference path from the considered runtime roots to the object.
+- **Ownership:** a concept/rule regarding the right to manage or mutate a resource in certain languages.
 
-### 11.1. Hàm trả đối tượng còn sống sau lời gọi
+### 11.1. A Function Returning an Object That Outlives the Call
 
 ~~~python
 def create_group():
@@ -654,44 +654,44 @@ students = create_group()
 print(students)  # ['A', 'B']
 ~~~
 
-Tên cục bộ `group` không còn dùng trong một lần gọi sau khi hàm trả về, nhưng danh sách vẫn được tham chiếu bởi `students`. Vì vậy không thể suy rằng “hàm kết thúc thì mọi đối tượng tạo trong hàm đều biến mất”.
+The local name `group` is no longer in use for that call once the function returns, but the list is still referenced by `students`. Therefore, you cannot conclude "once a function finishes, every object created inside it disappears."
 
-### 11.2. Stack frame và heap ở mức mô hình
+### 11.2. Stack Frames and Heap at the Conceptual Level
 
-Khi gọi hàm, runtime thường quản lý thông tin như tham số, biến cục bộ, địa chỉ quay về và trạng thái thực thi trong một **activation record / stack frame**, hoặc cấu trúc tương đương theo cài đặt.
+When a function is called, the runtime typically manages information such as parameters, local variables, the return address, and execution state in an **activation record / stack frame**, or an equivalent implementation-defined structure.
 
-Những đối tượng có thời gian sống vượt khỏi một lời gọi có thể được quản lý trong **heap hoặc bộ nhớ đối tượng**. Nhưng cách bố trí thực tế phụ thuộc ngôn ngữ và trình biên dịch: tối ưu hóa có thể đặt dữ liệu trong thanh ghi, vùng stack hoặc cấu trúc khác.
+Objects whose lifetime extends beyond a single call may be managed on the **heap or object store**. However, actual layout depends on the language and compiler: optimizations may place data in registers, stack regions, or other structures.
 
 ~~~text
-Lời gọi hàm
+Function call
   |
-  +-- frame: tên và trạng thái thực thi hiện tại
+  +-- frame: local names and current execution state
   |
-  +-- tham chiếu ------> đối tượng có thể sống lâu hơn lời gọi
+  +-- reference ------> object that may outlive the call
 ~~~
 
-Đây là sơ đồ giải thích, không phải cam kết mọi ngôn ngữ đều có heap và stack giống hệt nhau.
+This is an explanatory diagram, not a guarantee that every language has identical stack and heap structures.
 
-### 11.3. Thu gom rác và quản lý tài nguyên
+### 11.3. Garbage Collection and Resource Management
 
-Python có cơ chế quản lý vòng đời đối tượng, trong CPython thường có **reference counting** kết hợp bộ thu gom chu trình; các runtime Python khác có thể có cơ chế khác.
+Python has automatic object lifecycle management; in CPython this typically uses **reference counting** combined with a cyclic garbage collector, while other Python runtimes may use different mechanisms.
 
-Không nên dựa vào thời điểm một đối tượng trở nên không còn tham chiếu để đóng file, hoàn thành giao dịch hoặc giải phóng khóa. Với tài nguyên bên ngoài, nên dùng **quản lý tài nguyên tường minh**:
+Do not rely on the moment an object becomes unreferenced to close files, finish transactions, or release locks. For external resources, use **explicit resource management**:
 
 ~~~python
 with open("example.txt", "w", encoding="utf-8") as f:
-    f.write("Một dòng ví dụ")
+    f.write("An example line")
 ~~~
 
-Ví dụ này chỉ minh họa cú pháp Python và không yêu cầu chạy hoặc tạo tệp trong bài học. `with` giúp đóng file khi rời khối trong những tình huống được hỗ trợ bởi context manager.
+This example merely illustrates Python syntax and does not require running or creating files during the lesson. `with` ensures the file is closed when exiting the block in situations supported by the context manager.
 
-**Thu gom bộ nhớ** không thay cho việc quản lý đúng socket, file, transaction hoặc lock.
+**Memory collection** does not replace properly managing sockets, files, transactions, or locks.
 
-## 12. Truyền tham số: Python, C và các quy tắc dễ nhầm
+## 12. Parameter Passing: Python, C, and Easily Confused Rules
 
-Khi gọi một hàm, dữ liệu được đưa tới tham số của hàm. Những ngôn ngữ khác nhau có ngữ nghĩa truyền đối số khác nhau.
+When calling a function, data is passed to the function's parameters. Different languages have different argument-passing semantics.
 
-### 12.1. Python: tham số là tên cục bộ liên kết tới đối tượng được truyền
+### 12.1. Python: Parameters Are Local Names Bound to Passed Objects
 
 ~~~python
 def change_number(x: int) -> None:
@@ -702,7 +702,7 @@ change_number(number)
 print(number)  # 5
 ~~~
 
-Tham số `x` ban đầu liên kết tới đối tượng số nguyên mà `number` truyền vào; `x=99` chỉ **gán lại tên cục bộ `x`**, không thay liên kết `number` trong phía gọi.
+The parameter `x` initially binds to the integer object passed via `number`; `x=99` merely **rebinds the local name `x`**, leaving `number`'s binding in the caller unchanged.
 
 ~~~python
 def change_list(items: list[int]) -> None:
@@ -713,11 +713,11 @@ change_list(values)
 print(values)  # [5, 99]
 ~~~
 
-Ở đây tham số `items` và `values` cùng trỏ đến **một đối tượng list**; `append` sửa đối tượng ấy.
+Here the parameter `items` and `values` point to **the same list object**; `append` mutates that object.
 
-Một cách diễn đạt dễ hiểu là **call by sharing** hoặc **pass object references by value** ở mức mô hình. Không nên mô tả Python như có hai cơ chế truyền tham số khác nhau chỉ vì `int` và `list` cho kết quả quan sát khác nhau.
+A clear way to describe this at a conceptual level is **call by sharing** or **pass object references by value**. Do not describe Python as having two different parameter-passing mechanisms simply because `int` and `list` produce different observable results.
 
-### 12.2. Rebinding bên trong hàm không sửa list của phía gọi
+### 12.2. Rebinding Inside a Function Does Not Modify the Caller's List
 
 ~~~python
 def replace_list(items: list[int]) -> None:
@@ -728,7 +728,7 @@ replace_list(values)
 print(values)  # [5]
 ~~~
 
-Nếu muốn bên gọi nhận danh sách mới, hãy **trả về** và gán lại rõ ràng:
+If you want the caller to receive a new list, **return** it and reassign explicitly:
 
 ~~~python
 def replace_list(items: list[int]) -> list[int]:
@@ -739,9 +739,9 @@ values = replace_list(values)
 print(values)  # [100, 200]
 ~~~
 
-### 12.3. C: đối số được truyền theo giá trị
+### 12.3. C: Arguments Are Passed by Value
 
-Trong C, tham số thông thường nhận **bản sao của giá trị đối số**:
+In C, ordinary parameters receive **a copy of the argument's value**:
 
 ~~~c
 void set_to_99(int x) {
@@ -751,12 +751,12 @@ void set_to_99(int x) {
 int main(void) {
     int number = 5;
     set_to_99(number);
-    /* number vẫn là 5 */
+    /* number is still 5 */
     return 0;
 }
 ~~~
 
-Nếu muốn hàm sửa giá trị của biến ở bên gọi, có thể truyền **địa chỉ** bằng con trỏ:
+If you want a function to modify the caller's variable, you can pass **its address** via a pointer:
 
 ~~~c
 void set_to_99(int *p) {
@@ -766,27 +766,27 @@ void set_to_99(int *p) {
 int main(void) {
     int number = 5;
     set_to_99(&number);
-    /* number giờ là 99 */
+    /* number is now 99 */
     return 0;
 }
 ~~~
 
-Ngay cả trong ví dụ con trỏ, **giá trị con trỏ** cũng được sao chép vào tham số `p`; phép `*p=99` sửa vùng nhớ mà con trỏ chỉ đến. Đây là khác biệt giữa **gán lại tham số con trỏ** và **ghi qua con trỏ**.
+Even in the pointer example, **the pointer value** is copied into parameter `p`; `*p=99` modifies the memory location that the pointer points to. This is the difference between **reassigning a pointer parameter** and **writing through a pointer**.
 
-### 12.4. Hiểu hợp đồng thay vì ghi nhớ khẩu hiệu
+### 12.4. Understand the Contract Instead of Memorizing Slogans
 
-Để hiểu một lời gọi hàm, hãy hỏi:
+To understand a function call, ask:
 
-1. Những đối tượng nào được **chia sẻ** giữa hàm và phía gọi?
-2. Hàm có thể **gán lại tham số** hay **sửa đối tượng/vùng lưu trữ**?
-3. Những thay đổi nào bên ngoài hàm có thể quan sát?
-4. Hàm có trả về một giá trị hoặc một đối tượng mới không?
+1. Which objects are **shared** between the function and the caller?
+2. Can the function **rebind a parameter** or **mutate an object/storage location**?
+3. What changes outside the function are observable?
+4. Does the function return a value or a new object?
 
-Các câu hỏi này chính xác và hữu ích hơn quy tắc mơ hồ “kiểu đơn giản truyền theo giá trị, kiểu phức tạp truyền theo tham chiếu”.
+These questions are more accurate and useful than the vague rule "simple types pass by value, complex types pass by reference."
 
-## 13. Closure: hàm cũng có thể mang theo trạng thái
+## 13. Closures: Functions Can Also Carry State
 
-Một **closure** là hàm có thể truy cập những liên kết từ phạm vi từ vựng nơi nó được tạo, ngay cả sau khi lời gọi hàm bao quanh đã hoàn tất.
+A **closure** is a function that can access bindings from the lexical scope in which it was created, even after the enclosing function call has finished.
 
 ~~~python
 def make_multiplier(factor: int):
@@ -802,9 +802,9 @@ print(double(5))  # 10
 print(triple(5))  # 15
 ~~~
 
-`multiply` đọc `factor` từ phạm vi bao quanh. Mỗi lần gọi `make_multiplier` có thể tạo một closure mang liên kết với một giá trị `factor` khác.
+`multiply` reads `factor` from the enclosing scope. Each call to `make_multiplier` can create a closure carrying a binding to a different `factor` value.
 
-### 13.1. Closure có trạng thái thay đổi được
+### 13.1. Closures with Mutable State
 
 ~~~python
 def make_counter():
@@ -826,9 +826,9 @@ print(c1())  # 2
 print(c2())  # 1
 ~~~
 
-Hai lần gọi `make_counter` tạo **hai trạng thái riêng** cho `count`. Tuy nhiên, nếu nhiều nơi cùng giữ tham chiếu tới **cùng một closure `c1`**, chúng chia sẻ trạng thái của `c1`.
+Two calls to `make_counter` create **two separate states** for `count`. However, if multiple places hold references to **the same closure `c1`**, they share `c1`'s state.
 
-### 13.2. Bẫy late binding trong vòng lặp
+### 13.2. Late-Binding Pitfall in Loops
 
 ~~~python
 functions = []
@@ -838,9 +838,9 @@ for i in range(3):
 print([f() for f in functions])  # [2, 2, 2]
 ~~~
 
-Trong Python, các lambda này đọc tên `i` tại **thời điểm được gọi**, không chụp giá trị `i` tại mỗi lượt lặp theo cách người mới thường tưởng. Khi vòng lặp kết thúc, `i=2`, nên cả ba trả 2.
+In Python, these lambdas read the name `i` at **call time**, not capturing the value of `i` on each iteration as beginners often imagine. When the loop ends, `i=2`, so all three return 2.
 
-Nếu cần lưu giá trị tại mỗi lượt, có thể dùng tham số mặc định:
+If you need to store each iteration's value, you can use a default parameter:
 
 ~~~python
 functions = []
@@ -850,11 +850,11 @@ for i in range(3):
 print([f() for f in functions])  # [0, 1, 2]
 ~~~
 
-Giá trị mặc định được **đánh giá khi biểu thức định nghĩa hàm được thực thi**, nên nó giữ giá trị `i` tương ứng ở thời điểm tạo mỗi lambda.
+Default values are **evaluated when the function definition expression executes**, so it retains the corresponding `i` value at the time each lambda is created.
 
-## 14. Giá trị mặc định có thể thay đổi: một lỗi trạng thái rất phổ biến
+## 14. Mutable Default Values: A Very Common State Bug
 
-### 14.1. Một list mặc định được tạo một lần
+### 14.1. A Default List Is Created Once
 
 ~~~python
 def add_item(item, items=[]):
@@ -862,12 +862,12 @@ def add_item(item, items=[]):
     return items
 
 print(add_item("A"))  # ['A']
-print(add_item("B"))  # ['A', 'B'] - có thể gây bất ngờ
+print(add_item("B"))  # ['A', 'B'] - can be surprising
 ~~~
 
-Trong Python, biểu thức tạo list mặc định `[]` được đánh giá khi **định nghĩa hàm được thực thi**, không phải mỗi lần gọi. Các lần gọi bỏ qua `items` sử dụng lại cùng một đối tượng list mặc định; trạng thái của lần trước được mang sang lần sau.
+In Python, the default list expression `[]` is evaluated when **the function definition is executed**, not on each call. Calls that omit `items` reuse the same default list object; state from the previous call carries over to the next.
 
-### 14.2. Cách viết phù hợp khi cần danh sách mới cho mỗi lần gọi
+### 14.2. Appropriate Pattern When Each Call Needs a New List
 
 ~~~python
 def add_item(item, items=None):
@@ -880,9 +880,9 @@ print(add_item("A"))  # ['A']
 print(add_item("B"))  # ['B']
 ~~~
 
-Quy tắc `items=None` rồi tạo list mới là một cách tránh chia sẻ vô ý. Nếu phía gọi **cố ý truyền một list**, hàm này vẫn **sửa chính list đó**, và hợp đồng phải nêu rõ.
+The `items=None` pattern followed by creating a new list avoids unintended sharing. If the caller **intentionally passes a list**, this function still **mutates that list**, and the contract must state so clearly.
 
-Một thiết kế hoàn toàn không sửa đầu vào có thể dùng:
+A design that never mutates its input can use:
 
 ~~~python
 def append_copy(item, items=None):
@@ -891,83 +891,83 @@ def append_copy(item, items=None):
     return base
 ~~~
 
-Ở đây nếu `items` là một list, ta tạo **bản sao nông** của list ngoài; các đối tượng con bên trong vẫn có thể được chia sẻ.
+Here, if `items` is a list, we create a **shallow copy** of the outer list; inner child objects may still be shared.
 
-## 15. Phân biệt tính bất biến của tên, đối tượng và cấu trúc lồng nhau
+## 15. Distinguishing Immutability of Names, Objects, and Nested Structures
 
-Có ba câu hỏi khác nhau:
+There are three separate questions:
 
-1. **Tên có được gán lại không?**
-2. **Đối tượng mà tên trỏ đến có được sửa nội dung không?**
-3. **Những đối tượng nằm bên trong có được sửa không?**
+1. **Can the name be rebound?**
+2. **Can the object the name points to have its contents modified?**
+3. **Can objects nested inside it be modified?**
 
-Xét:
+Consider:
 
 ~~~python
 record = ("An", [8, 9])
-# record[0] = "Binh"    # TypeError: tuple không cho gán vị trí
+# record[0] = "Binh"    # TypeError: tuple does not support item assignment
 
 record[1].append(10)
 print(record)           # ('An', [8, 9, 10])
 ~~~
 
-`tuple` không cho thay tham chiếu tại vị trí `record[1]`, nhưng nó đang chứa một **list có thể thay đổi**. Vì vậy tính bất biến của container ngoài không có nghĩa toàn bộ **đồ thị đối tượng** bên trong bất biến sâu.
+A `tuple` does not allow replacing the reference at `record[1]`, yet it contains a **mutable list**. Thus, immutability of the outer container does not mean the entire nested **object graph** is deeply immutable.
 
-### 15.1. Giá trị bất biến giúp giảm bề mặt lỗi
+### 15.1. Immutable Values Reduce the Bug Surface
 
-Khi dùng số nguyên, chuỗi hoặc tuple chứa những thành phần bất biến, ta thường dễ lập luận hơn:
+When using integers, strings, or tuples containing immutable components, reasoning is usually easier:
 
-- Một hàm khác không thể sửa âm thầm chính một đối tượng số nguyên.
-- Giá trị có thể dùng làm khóa cho một số cấu trúc nếu đáp ứng thêm điều kiện hashable.
-- Những thay đổi cần được biểu diễn bằng **giá trị/đối tượng mới**, dễ theo dõi đường cập nhật.
+- Another function cannot silently mutate an integer object itself.
+- Values can serve as keys in certain structures if they also satisfy hashability requirements.
+- Changes must be represented by **new values/objects**, making update paths easy to trace.
 
-Tuy nhiên, **immutable không đồng nghĩa không có trạng thái**: một tên vẫn có thể được gán lại sang giá trị mới, một chương trình vẫn có trạng thái ở bộ phận khác, và dữ liệu bất biến vẫn có thể được lưu trong biến thay đổi được.
+However, **immutable does not mean stateless**: a name can still be rebound to a new value, a program still has state elsewhere, and immutable data can still be stored inside a mutable variable.
 
-### 15.2. Tối ưu tài nguyên với dữ liệu bất biến
+### 15.2. Resource Optimization with Immutable Data
 
-Chia sẻ các đối tượng bất biến có thể tiết kiệm bộ nhớ và thuận tiện trong hệ thống đồng thời, vì bên đọc không phải lo đối tượng bị sửa nội dung qua một alias khác. Nhưng nếu mỗi cập nhật phải tạo một cấu trúc mới rất lớn, chi phí bộ nhớ/thời gian có thể tăng; có thể dùng **cấu trúc dữ liệu bền vững (persistent data structure)** với chia sẻ cấu trúc để cân bằng.
+Sharing immutable objects can save memory and is convenient in concurrent systems, because readers need not worry about an object's contents being mutated through another alias. However, if every update must create a very large new structure, memory/time cost may increase; **persistent data structures** with structural sharing can be used to balance this.
 
-Việc lựa chọn giữa cập nhật tại chỗ và tạo giá trị mới liên quan trực tiếp đến **độ phức tạp, khả năng kiểm thử và đồng thời**.
+Choosing between in-place updates and creating new values directly affects **complexity, testability, and concurrency**.
 
-## 16. Kiểu động và kiểu tĩnh: kiểm tra nào xảy ra ở đâu?
+## 16. Dynamic vs. Static Typing: Where Do Checks Happen?
 
-Trong Python, **tên không được cố định một kiểu giá trị** bởi khai báo thông thường:
+In Python, **a name is not fixed to a single value type** by ordinary declarations:
 
 ~~~python
 value = 10
 value = "mười"
 ~~~
 
-Hai lệnh là hợp lệ theo ngữ nghĩa Python. Nhưng những phép toán sau đó vẫn cần dùng **giá trị có kiểu phù hợp**:
+Both statements are valid under Python semantics. However, subsequent operations still require **values of compatible types**:
 
 ~~~python
 value = "mười"
 # value + 1     # TypeError
 ~~~
 
-Python là ngôn ngữ **định kiểu động (dynamically typed)**: đối tượng mang kiểu, và các phép toán được kiểm tra/giải quyết theo ngữ nghĩa runtime.
+Python is a **dynamically typed** language: objects carry types, and operations are checked/resolved according to runtime semantics.
 
-Trong một ngôn ngữ định kiểu tĩnh như C:
+In a statically typed language like C:
 
 ~~~c
 int value = 10;
-/* value = "mười";  // Không tương thích kiểu như một phép gán int thông thường */
+/* value = "mười";  // Type incompatible as an ordinary int assignment */
 ~~~
 
-Biến `value` có kiểu đã khai báo; nhiều lỗi không tương thích được phát hiện khi biên dịch.
+The variable `value` has a declared type; many incompatibilities are caught at compile time.
 
-### 16.1. Chú thích kiểu trong Python không khóa runtime
+### 16.1. Type Annotations in Python Do Not Lock Runtime Behavior
 
 ~~~python
 age: int = 20
-age = "twenty"  # Python runtime không tự ngăn chỉ vì annotation
+age = "twenty"  # Python runtime does not block this solely because of the annotation
 ~~~
 
-Một **type checker tĩnh** có thể cảnh báo gán sai kiểu này, nhưng nếu chỉ chạy Python thông thường, annotation không mặc nhiên áp đặt cơ chế từ chối phép gán.
+A **static type checker** can warn about this mismatched assignment, but if you simply run standard Python, annotations do not automatically enforce rejection of assignments.
 
-Muốn kiểm tra dữ liệu đầu vào từ mạng/tệp, vẫn cần **validation runtime** hoặc một thư viện/kiểu có hợp đồng kiểm tra phù hợp.
+To validate input data from the network or files, **runtime validation** or a library/type with an appropriate checking contract is still required.
 
-### 16.2. Chuyển đổi kiểu rõ ràng
+### 16.2. Explicit Type Conversion
 
 ~~~python
 raw_age = "21"
@@ -975,13 +975,13 @@ age = int(raw_age)
 print(age + 1)  # 22
 ~~~
 
-Cú pháp `int("21")` chuyển chuỗi hợp lệ thành số nguyên. Nếu chuỗi không thể phân tích thành số, có thể ném `ValueError`, cần được xử lý ở ranh giới dữ liệu ngoài.
+`int("21")` converts a valid string to an integer. If the string cannot be parsed as a number, it can raise `ValueError`, which must be handled at the external data boundary.
 
-Đừng mặc định những biến số được lưu trong JSON, CSV hay trường form HTML đã có đúng kiểu Python mong muốn; dữ liệu vận chuyển qua mạng thường cần **giải mã, xác thực và chuyển đổi**.
+Do not assume that numeric values stored in JSON, CSV, or HTML form fields already have the desired Python type; data transported over a network usually needs **decoding, validation, and conversion**.
 
-## 17. Tên biến tốt là một phần của đặc tả
+## 17. Good Variable Names Are Part of the Specification
 
-Các tên như `time`, `price`, `count` có ích hơn `a`, `b`, `c`, nhưng đôi khi vẫn chưa đủ rõ. Khi hệ thống có nhiều đơn vị hoặc miền dữ liệu, nên làm rõ ý nghĩa:
+Names like `time`, `price`, `count` are better than `a`, `b`, `c`, yet sometimes still not clear enough. When a system has multiple units or data domains, clarify the meaning:
 
 ~~~python
 duration_seconds = 90
@@ -991,35 +991,35 @@ student_id = "STU-104"
 is_completed = True
 ~~~
 
-Những tên này gợi ý:
+These names convey:
 
-- Đơn vị đo (giây, mili-giây).
-- Miền giá trị (điểm từ 0 đến 10).
-- Loại định danh (mã học viên).
-- Ý nghĩa Boolean (đã hoàn thành hay chưa).
+- Units of measurement (seconds, milliseconds).
+- Value domain (score out of 10).
+- Identifier kind (student ID).
+- Boolean meaning (whether completed or not).
 
-### 17.1. Đặt tên và tránh che khuất builtins
+### 17.1. Naming and Avoiding Shadowing Builtins
 
-Trong Python:
+In Python:
 
 ~~~python
 numbers = [3, 5, 7]
 total = sum(numbers)
 ~~~
 
-Nếu gán `sum = 0` ở cùng phạm vi, ta sẽ che khuất tên builtin `sum` và sau đó `sum(numbers)` gây lỗi khi cố gọi một số nguyên như hàm.
+If you assign `sum = 0` in the same scope, you shadow the builtin name `sum`, and later `sum(numbers)` fails when attempting to call an integer as a function.
 
-Nên tránh dùng những tên như `list`, `dict`, `sum`, `str` cho biến khi không có lý do rõ ràng, đặc biệt trong mã học tập.
+Avoid using names like `list`, `dict`, `sum`, `str` for variables without clear reason, especially in learning code.
 
-### 17.2. Không dùng tên để truyền thông tin bí mật
+### 17.2. Do Not Use Names to Pass Sensitive Information
 
-Tên biến có thể xuất hiện trong stack trace, log hoặc công cụ phân tích. Không được nhét mật khẩu, token hoặc dữ liệu cá nhân vào **tên ký hiệu** hoặc commit chúng như giá trị literal chỉ để tiện thử nghiệm. Dữ liệu nhạy cảm phải được quản lý bằng cơ chế cấu hình và bí mật phù hợp, không phải một biến có tên “secret” là đủ.
+Variable names can appear in stack traces, logs, or analysis tools. Do not embed passwords, tokens, or personal data in **symbol names** or commit them as literal values just for testing convenience. Sensitive data must be managed through proper configuration and secret-management mechanisms; naming a variable "secret" is not enough.
 
-## 18. Theo dõi trạng thái từng bước (state tracing)
+## 18. Step-by-Step State Tracing
 
-Một trong những kỹ năng cơ bản nhất khi học lập trình là **mô phỏng bằng tay** các câu lệnh và ghi lại trạng thái sau từng bước.
+One of the most fundamental skills in learning programming is **hand-simulating** statements and recording the state after each step.
 
-Xét:
+Consider:
 
 ~~~python
 balance = 100
@@ -1029,22 +1029,22 @@ fee = fee + 2
 balance = balance - fee
 ~~~
 
-Bảng theo dõi:
+Trace table:
 
-| Bước | Câu lệnh vừa thực hiện | `balance` | `fee` |
+| Step | Statement just executed | `balance` | `fee` |
 | ---: | --- | ---: | ---: |
-| 0 | Chưa khởi tạo | Chưa có | Chưa có |
-| 1 | `balance = 100` | 100 | Chưa có |
+| 0 | Uninitialized | Undefined | Undefined |
+| 1 | `balance = 100` | 100 | Undefined |
 | 2 | `fee = 5` | 100 | 5 |
 | 3 | `balance = balance - fee` | 95 | 5 |
 | 4 | `fee = fee + 2` | 95 | 7 |
 | 5 | `balance = balance - fee` | 88 | 7 |
 
-Chìa khóa: tại **mỗi bước**, vế phải được đánh giá từ trạng thái hiện hành, sau đó phép gán làm thay đổi trạng thái cho bước kế tiếp.
+The key: at **each step**, the right-hand side is evaluated from the current state, and then the assignment changes the state for the next step.
 
-### 18.1. Trạng thái gồm nhiều hơn các biến được in ra
+### 18.1. State Includes More Than Printed Variables
 
-Nếu chương trình còn giữ một danh sách:
+If the program also keeps a list:
 
 ~~~python
 balance = 100
@@ -1054,31 +1054,31 @@ balance -= 5
 history.append(balance)
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 balance = 95
 history = [100, 95]
 ~~~
 
-Một bảng chỉ ghi `balance` mà bỏ qua đối tượng `history` sẽ không mô tả đầy đủ trạng thái có thể quan sát được.
+A trace table that records only `balance` while omitting the `history` object will not fully describe the observable state.
 
-Ở mức mô hình chung, ta có thể dùng:
+At a general modeling level, we can write:
 
 \[
 State=(pc,\ environment,\ store,\ external\ state),
 \]
 
-trong đó:
+where:
 
-- `pc` (*program counter*) chỉ vị trí lệnh/điều khiển đang thực hiện.
-- `environment` ánh xạ những tên trong phạm vi tới vị trí hoặc đối tượng.
-- `store` chứa những dữ liệu/đối tượng có thể thay đổi.
-- `external\ state` đại diện một phần trạng thái bên ngoài được mô hình hóa như tệp, cơ sở dữ liệu, hàng đợi hoặc thông điệp.
+- `pc` (*program counter*) indicates the current instruction/control position being executed.
+- `environment` maps names in scope to locations or objects.
+- `store` holds mutable data/objects.
+- `external\ state` represents the modeled external state such as files, databases, queues, or messages.
 
-Không phải mọi mô hình cần đủ bốn phần; một bài toán số học tuần tự có thể chỉ cần bảng các biến số nguyên.
+Not every model needs all four parts; a sequential arithmetic problem may only need a table of integer variables.
 
-### 18.2. Sơ đồ chuyển trạng thái
+### 18.2. State Transition Diagram
 
 ~~~text
 S0: balance=100, fee=5
@@ -1096,18 +1096,18 @@ S2: balance=95, fee=7
 S3: balance=88, fee=7
 ~~~
 
-Khi học logic và kiểm chứng chương trình, các bước dạng `S_i → S_{i+1}` là nền tảng để nói về **tính đúng** của từng thao tác và cả chuỗi thực thi.
+When studying logic and program verification, steps of the form `S_i → S_{i+1}` are the foundation for reasoning about **the correctness** of individual operations and the whole execution sequence.
 
-## 19. Vòng lặp: trạng thái, bất biến và tính kết thúc
+## 19. Loops: State, Invariants, and Termination
 
-Vòng lặp là nơi một số biến thay đổi nhiều lần; vì vậy cần phân biệt:
+A loop is where some variables change many times; therefore, distinguish:
 
-1. **Biến điều khiển**: chỉ số, bộ đếm, cờ dừng.
-2. **Biến tích lũy**: tổng, tích, nghiệm tốt nhất.
-3. **Dữ liệu đầu vào**: có thể không đổi hoặc bị sửa theo đặc tả.
-4. **Bất biến**: mệnh đề phải đúng ở những điểm kiểm tra định trước.
+1. **Control variables**: indices, counters, stop flags.
+2. **Accumulator variables**: sums, products, best solution so far.
+3. **Input data**: may stay unchanged or be modified per specification.
+4. **Invariants**: predicates that must hold at predetermined checkpoints.
 
-Ví dụ tính tổng từ 1 đến `n`:
+Example summing from 1 to `n`:
 
 ~~~python
 def sum_1_to_n(n: int) -> int:
@@ -1124,9 +1124,9 @@ def sum_1_to_n(n: int) -> int:
     return total
 ~~~
 
-### 19.1. Lập bất biến
+### 19.1. Establishing the Invariant
 
-Ở đầu mỗi lần kiểm tra điều kiện:
+At the start of each condition check:
 
 \[
 0\le i\le n,
@@ -1136,55 +1136,55 @@ def sum_1_to_n(n: int) -> int:
 total=\sum_{k=1}^{i}k=\frac{i(i+1)}{2}.
 \]
 
-**Khởi tạo:** `i=0`, `total=0`, tổng rỗng là 0.
+**Initialization:** `i=0`, `total=0`; the empty sum is 0.
 
-**Duy trì:** giả sử đúng tại `i<n`. Thân vòng tăng `i` thành `i+1` và cộng chính giá trị đó vào `total`. Theo công thức tổng số nguyên liên tiếp:
+**Maintenance:** assume it holds at `i<n`. The loop body increments `i` to `i+1` and adds that exact value to `total`. By the sum of consecutive integers formula:
 
 \[
 \frac{i(i+1)}{2}+(i+1)=\frac{(i+1)(i+2)}{2},
 \]
 
-nên bất biến tiếp tục đúng.
+so the invariant continues to hold.
 
-**Kết thúc:** khi điều kiện `i<n` sai và `i≤n` vẫn đúng, có `i=n`. Vậy:
+**Termination:** when the condition `i<n` is false and `i≤n` still holds, we have `i=n`. Thus:
 
 \[
 total=\frac{n(n+1)}{2}.
 \]
 
-**Tính kết thúc:** đại lượng `n-i` là số nguyên không âm ở đầu vòng và giảm 1 mỗi lượt cho đến 0, nên vòng lặp dừng.
+**Guaranteed termination:** the quantity `n-i` is a non-negative integer at the start of the loop and decreases by 1 each iteration down to 0, so the loop terminates.
 
-Đây là minh họa của **đúng đắn toàn phần** trên đầu vào số nguyên `n≥0` theo ngữ nghĩa số nguyên Python và những giả định đã nêu.
+This illustrates **total correctness** on integer inputs `n≥0` under Python integer semantics and the stated assumptions.
 
-### 19.2. Lỗi trạng thái khi quên cập nhật biến điều khiển
+### 19.2. State Error When Forgetting to Update the Control Variable
 
 ~~~python
 i = 0
 while i < 3:
     print(i)
-    # Thiếu i += 1
+    # Missing i += 1
 ~~~
 
-Với điều kiện và trạng thái này, `i` không đổi, nên vòng lặp không có tiến triển tới điều kiện dừng. Một lỗi nhỏ trong việc cập nhật trạng thái khiến chương trình có thể chạy mãi.
+With this condition and state, `i` never changes, so the loop makes no progress toward the termination condition. A small error in updating state can cause the program to run forever.
 
-**Độ đúng của phép tính** và **tính kết thúc** cần được xem như hai yêu cầu riêng.
+**Correctness of computation** and **termination** must be treated as two separate requirements.
 
-### 19.3. Vòng lặp không nhất thiết cần biến thay đổi bên ngoài
+### 19.3. Loops Do Not Necessarily Need External Mutable Variables
 
-Một hàm đệ quy cũng thể hiện tiến triển trạng thái thông qua **tham số của những lời gọi liên tiếp**, chẳng hạn `countdown(n-1)`. Trạng thái có thể nằm trong **ngăn xếp lời gọi**, không chỉ trong một biến được cập nhật bằng `+=`.
+A recursive function also expresses state progression through **parameters of successive calls**, such as `countdown(n-1)`. State can live on the **call stack**, not only in a variable updated with `+=`.
 
-## 20. Hàm thuần, trạng thái được cô lập và khả năng kiểm thử
+## 20. Pure Functions, Isolated State, and Testability
 
-Khi một hàm chỉ phụ thuộc đầu vào và trả kết quả, ta dễ mô tả nó bằng quan hệ toán học hơn.
+When a function depends only on its inputs and returns a result, it is easier to describe as a mathematical relation.
 
 ~~~python
 def calculate_total(price: int, quantity: int) -> int:
     return price * quantity
 ~~~
 
-Theo giả định đầu vào là số nguyên hợp lệ, `calculate_total(7,3)` luôn trả 21 và không sửa đối tượng bên ngoài.
+Assuming inputs are valid integers, `calculate_total(7,3)` always returns 21 and modifies no external object.
 
-Ngược lại:
+By contrast:
 
 ~~~python
 tax_rate = 0.1
@@ -1193,28 +1193,28 @@ def total_with_tax(price: float) -> float:
     return price * (1 + tax_rate)
 ~~~
 
-Hàm phụ thuộc vào tên ở module `tax_rate`. Nếu tên đó được gán lại từ nơi khác, cùng `price` có thể cho kết quả khác. Nó không thuần theo mô hình trạng thái module thay đổi được.
+This function depends on the module-level name `tax_rate`. If that name is rebound elsewhere, the same `price` can yield a different result. It is not pure under a mutable module-state model.
 
-### 20.1. Truyền phụ thuộc thành tham số
+### 20.1. Passing Dependencies as Parameters
 
 ~~~python
 def total_with_tax(price: float, tax_rate: float) -> float:
     return price * (1 + tax_rate)
 ~~~
 
-Bây giờ các thông tin dùng tính toán được biểu diễn rõ trong tham số. Kết quả dễ tái lập và dễ kiểm thử.
+Now the information used in the calculation is expressed explicitly in the parameters. Results are reproducible and easy to test.
 
-### 20.2. Lợi ích của trạng thái cục bộ
+### 20.2. Benefits of Local State
 
-- **Dễ hiểu:** biết chính xác dữ liệu nào ảnh hưởng kết quả.
-- **Dễ kiểm thử:** không cần chuẩn bị và hoàn nguyên biến toàn cục ở mỗi test.
-- **Dễ tái sử dụng:** hàm hoạt động với nhiều ngữ cảnh.
-- **Dễ song song hóa:** ít rủi ro tranh chấp dữ liệu chia sẻ.
-- **Dễ chứng minh:** điều kiện trước và sau thường mô tả bằng đầu vào/đầu ra rõ ràng.
+- **Easier to understand:** you know exactly which data affects the result.
+- **Easier to test:** no need to set up and restore global variables in every test.
+- **Easier to reuse:** the function works across multiple contexts.
+- **Easier to parallelize:** lower risk of contention over shared data.
+- **Easier to prove:** preconditions and postconditions are usually stated clearly in terms of inputs and outputs.
 
-Điều này không có nghĩa mọi chương trình phải hoàn toàn không có trạng thái. Ứng dụng thực tế cần lưu tiến độ, giao dịch, cache và kết nối; mục tiêu là **giữ tác dụng phụ rõ ràng và quản lý ranh giới của chúng**.
+This does not mean every program must be completely stateless. Real applications need to store progress, transactions, caches, and connections; the goal is to **keep side effects explicit and manage their boundaries**.
 
-### 20.3. Tách logic thuần khỏi thao tác I/O
+### 20.3. Separating Pure Logic from I/O Operations
 
 ~~~python
 def eligible(completed: bool, exam_score: float) -> bool:
@@ -1222,15 +1222,15 @@ def eligible(completed: bool, exam_score: float) -> bool:
 
 
 def process_record(record: dict) -> bool:
-    # Thao tác với dữ liệu bên ngoài là phần bao quanh.
+    # Interaction with external data is the surrounding layer.
     return eligible(record["completed"], record["exam_score"])
 ~~~
 
-Hàm `eligible` dễ kiểm thử bằng bảng chân lý và các giá trị biên. Hàm `process_record` còn cần xử lý thiếu khóa, sai kiểu, dữ liệu không hợp lệ hoặc việc lấy bản ghi từ DB ở lớp gọi bên ngoài. Tách logic giúp mỗi lớp có **hợp đồng và kiểm thử phù hợp**.
+`eligible` is easy to test using truth tables and boundary values. `process_record` also needs to handle missing keys, wrong types, invalid data, or fetching records from a DB in an outer calling layer. Separating logic gives each layer **appropriate contracts and tests**.
 
-## 21. Đối tượng có trạng thái: đóng gói hành vi và bất biến
+## 21. Stateful Objects: Encapsulating Behavior and Invariants
 
-Một đối tượng có thể gói nhiều giá trị liên quan thành **trạng thái nội bộ**, đồng thời cung cấp phương thức để cập nhật chúng theo quy tắc.
+An object can bundle related values into **internal state** while providing methods to update them according to rules.
 
 ~~~python
 class Wallet:
@@ -1263,124 +1263,124 @@ print(wallet.withdraw(50))  # True
 print(wallet.balance)       # 70
 ~~~
 
-**Bất biến mong muốn:**
+**Desired invariant:**
 
 \[
 balance\ge 0.
 \]
 
-Nếu chỉ gọi các phương thức theo hợp đồng với số nguyên phù hợp và không can thiệp trực tiếp vào thuộc tính nội bộ, bất biến này được giữ:
+If only the methods are called according to contract with appropriate integers and internal attributes are not modified directly, this invariant is preserved:
 
-- Khởi tạo kiểm tra số dư không âm.
-- Nạp chỉ tăng số dư bằng một số dương.
-- Rút từ chối số tiền vượt quá số dư.
+- Initialization checks for a non-negative balance.
+- Deposit only increases the balance by a positive number.
+- Withdrawal rejects amounts exceeding the balance.
 
-### 21.1. Đóng gói trong Python dựa nhiều vào quy ước
+### 21.1. Encapsulation in Python Relies Heavily on Convention
 
-Tên `_balance` biểu thị thuộc tính **dùng nội bộ theo quy ước**, không phải một vùng bí mật tuyệt đối có runtime cấm mọi truy cập. Người gọi vẫn có thể cố tình sửa `wallet._balance`.
+The name `_balance` indicates an attribute **intended for internal use by convention**, not an absolute secret area where the runtime blocks all access. Callers could still intentionally modify `wallet._balance`.
 
-Nếu hệ thống cần bảo đảm mạnh hơn, có thể cần những ranh giới module, kiểm tra riêng, thiết kế bất biến hoặc cơ chế quyền truy cập/kiểu do ngôn ngữ khác cung cấp.
+If the system requires stronger guarantees, it may need module boundaries, dedicated checks, immutable designs, or access/type mechanisms provided by another language.
 
-### 21.2. Bất biến lớp không tự bảo đảm tính đồng thời
+### 21.2. Class Invariants Do Not Automatically Guarantee Concurrency Safety
 
-Hai lời gọi `withdraw` đồng thời có thể cùng đọc số dư cũ và gây sai sót nếu những bước kiểm tra/trừ tiền không được thực hiện nguyên tử theo môi trường chạy. Ví dụ ở trên **chỉ minh họa ngữ nghĩa tuần tự**, không phải một ví điện tử an toàn giao dịch thực tế.
+Two concurrent `withdraw` calls could both read the old balance and cause errors if the check/deduction steps are not executed atomically in the runtime environment. The example above **only illustrates sequential semantics**, not a transaction-safe real-world e-wallet.
 
-Đối với tiền thật hoặc số dư lưu ở DB, còn cần giao dịch, tính nhất quán, chống gửi trùng và xử lý lỗi vận hành.
+For real money or balances stored in a DB, transactions, consistency, idempotency against duplicate requests, and operational error handling are also required.
 
-## 22. Trạng thái chia sẻ và đồng thời
+## 22. Shared State and Concurrency
 
-Giả sử hai luồng cùng cập nhật một biến đếm:
+Suppose two threads simultaneously update a counter variable:
 
 ~~~text
 counter = 0
 
-Luồng A: đọc counter -> 0
-Luồng B: đọc counter -> 0
-Luồng A: ghi counter = 1
-Luồng B: ghi counter = 1
+Thread A: read counter -> 0
+Thread B: read counter -> 0
+Thread A: write counter = 1
+Thread B: write counter = 1
 
-counter cuối = 1, dù có hai lần tăng.
+final counter = 1, despite two increments.
 ~~~
 
-Đây là ví dụ **lost update**. Mỗi luồng thực hiện một phép tăng có vẻ hợp lý nếu xét riêng, nhưng khi xen kẽ, trạng thái cuối không đáp ứng điều kiện mong muốn.
+This is an example of a **lost update**. Each thread performs an increment that looks reasonable in isolation, but when interleaved, the final state fails to satisfy the desired condition.
 
-### 22.1. Đọc–sửa–ghi khác một phép toán nguyên tử
+### 22.1. Read–Modify–Write Differs from an Atomic Operation
 
-Biểu thức `counter += 1` có thể được giải thích thành nhiều bước logic: đọc giá trị, tính kết quả, ghi giá trị mới. **Không được mặc định** toàn bộ là một bước nguyên tử chỉ vì được viết trên một dòng.
+The expression `counter += 1` can be interpreted as multiple logical steps: read value, compute result, write new value. **Never assume** the entire thing is a single atomic step just because it is written on one line.
 
-Cách xử lý có thể gồm:
+Solutions may include:
 
-- Dùng **lock/mutex** bảo vệ vùng cập nhật quan trọng.
-- Dùng **atomic operation** do ngôn ngữ/runtime/hệ điều hành cung cấp.
-- Dùng cơ chế truyền thông điệp thay vì chia sẻ dữ liệu có thể sửa.
-- Đưa cập nhật vào một **giao dịch cơ sở dữ liệu** với ràng buộc và mức cô lập phù hợp.
+- Using a **lock/mutex** to protect the critical update region.
+- Using **atomic operations** provided by the language/runtime/operating system.
+- Using message passing instead of sharing mutable data.
+- Placing updates inside a **database transaction** with appropriate constraints and isolation levels.
 
-Cần áp dụng đúng cơ chế cho nền tảng cụ thể. Không nên dựa vào GIL của một bản triển khai Python như một chứng minh nguyên tử của mọi thao tác ghép hoặc mọi cấu hình Python.
+Apply the right mechanism for the specific platform. Do not rely on the GIL of a particular Python implementation as proof of atomicity for compound operations or all Python configurations.
 
-### 22.2. Hai vấn đề khác nhau: dữ liệu bị thay đổi và dữ liệu bị quan sát
+### 22.2. Two Distinct Issues: Mutated Data and Observed Data
 
-Một thuật toán có thể cần **ảnh chụp nhất quán (snapshot)** của trạng thái, không chỉ tránh viết đè. Nếu một luồng đọc số dư rồi đọc lịch sử giao dịch tại hai thời điểm khác nhau, nó có thể thấy một cặp dữ liệu chưa từng tồn tại đồng thời theo quy tắc nghiệp vụ.
+An algorithm may need a **consistent snapshot** of state, not just protection against overwrites. If a thread reads a balance and then reads transaction history at two different times, it may observe a pair of values that never coexisted under business rules.
 
-Đó là lý do hệ thống dữ liệu dùng các mức cô lập và giao thức cập nhật có tổ chức. Khái niệm “trạng thái chương trình” mở rộng thành **trạng thái chia sẻ giữa tác vụ**, không còn chỉ là các biến trong một hàm.
+That is why data systems use isolation levels and structured update protocols. The notion of "program state" expands to **shared state across tasks**, no longer just variables inside one function.
 
-## 23. Trạng thái tạm thời, trạng thái lưu bền và trạng thái phân tán
+## 23. Ephemeral State, Persistent State, and Distributed State
 
-Không phải mọi thay đổi trạng thái đều có cùng thời gian sống hoặc mức độ tin cậy.
+Not all state changes have the same lifetime or reliability guarantees.
 
-| Loại trạng thái | Nơi thường được giữ | Ví dụ | Điều cần quan tâm |
+| State type | Where typically kept | Example | Key concerns |
 | --- | --- | --- | --- |
-| **Cục bộ trong hàm** | Frame hoặc cấu trúc runtime | `total` khi tính tổng | Scope, lifetime, khởi tạo |
-| **Trong đối tượng** | Bộ nhớ của tiến trình | `wallet._balance` trong ví dụ | Aliasing, quyền sửa, bất biến |
-| **Trong bộ nhớ đệm** | RAM/cache | Kết quả truy vấn mới nhất | Hết hạn, nhất quán, invalidation |
-| **Trong tệp** | Lưu trữ bền vững | Tệp cấu hình đã ghi | Lỗi I/O, quyền ghi, đồng bộ dữ liệu |
-| **Trong cơ sở dữ liệu** | Hệ quản trị dữ liệu | Tiến độ học viên | Giao dịch, ràng buộc, cạnh tranh |
-| **Trong nhiều dịch vụ** | Nhiều tiến trình/máy | Trạng thái đơn hàng phân tán | Thông điệp trễ, retry, dữ liệu không đồng bộ |
+| **Local in function** | Frame or runtime structure | `total` while summing | Scope, lifetime, initialization |
+| **In an object** | Process memory | `wallet._balance` in example | Aliasing, mutation rights, invariants |
+| **In cache** | RAM/cache | Latest query result | Expiration, consistency, invalidation |
+| **In a file** | Persistent storage | Written configuration file | I/O errors, write permissions, data sync |
+| **In a database** | Database management system | Student progress | Transactions, constraints, contention |
+| **Across multiple services** | Multiple processes/machines | Distributed order state | Delayed messages, retries, out-of-sync data |
 
-### 23.1. Một biến trong RAM không tự là dữ liệu bền vững
+### 23.1. A Variable in RAM Is Not Automatically Persistent Data
 
 ~~~python
 progress = {"lesson_id": 12, "completed": True}
 ~~~
 
-Biến `progress` chỉ tồn tại trong tiến trình theo ngữ nghĩa runtime. Nếu tiến trình kết thúc, trạng thái này không tự được lưu vào DB hay tệp.
+The variable `progress` exists only within the process under runtime semantics. If the process terminates, this state is not automatically saved to a DB or file.
 
-Để tiến độ học viên tồn tại qua lần đăng nhập sau, cần một thao tác lưu bền và xử lý lỗi tương ứng. Bằng chứng “đã gán `completed=True` trong RAM” **không đồng nghĩa** “bản ghi dữ liệu đã được commit thành công”.
+For student progress to survive across subsequent logins, a durable write operation and corresponding error handling are required. Evidence that "`completed=True` was assigned in RAM" **does not mean** "the data record was successfully committed."
 
-### 23.2. Trạng thái và sự kiện khác nhau
+### 23.2. State and Events Are Different
 
-Hệ thống có thể lưu **trạng thái hiện tại**:
+A system may store **current state**:
 
 ~~~text
 lesson.completed = true
 ~~~
 
-hoặc lưu một **sự kiện**:
+or store an **event**:
 
 ~~~text
 StudentCompletedLesson(student_id, lesson_id, timestamp)
 ~~~
 
-Trạng thái là ảnh chụp kết quả hiện hành; sự kiện mô tả một biến cố dùng để suy ra hoặc cập nhật trạng thái. Nếu sự kiện được xử lý nhiều lần do retry, hệ thống cần thiết kế tránh cộng điểm hoặc cấp chứng chỉ trùng.
+State is a snapshot of the current outcome; an event describes an occurrence used to derive or update state. If an event is processed multiple times due to retries, the system must be designed to avoid awarding duplicate points or certificates.
 
-### 23.3. Không có một “biến toàn cục” chung giữa mọi máy
+### 23.3. There Is No Single Shared "Global Variable" Across All Machines
 
-Một biến module trong dịch vụ A thường chỉ thuộc tiến trình/instance A. Dịch vụ B hoặc instance khác không tự chia sẻ cùng vùng bộ nhớ này. Muốn phối hợp trạng thái, cần dùng DB, message queue, RPC, bộ nhớ chia sẻ thực sự hoặc một cơ chế đồng bộ phù hợp.
+A module variable in service A typically belongs only to process/instance A. Service B or another instance does not automatically share that memory region. To coordinate state, you need a DB, message queue, RPC, actual shared memory, or an appropriate synchronization mechanism.
 
-Đây là bước nối kiến thức biến và trạng thái ở cấp chương trình với **hệ điều hành, mạng và hệ thống phân tán**.
+This bridges program-level variables and state with **operating systems, networking, and distributed systems**.
 
-## 24. Debug trạng thái: quan sát đúng thứ mình cần biết
+## 24. Debugging State: Observing Exactly What You Need to Know
 
-Một chương trình có thể cho kết quả sai vì **giá trị**, **liên kết tên**, **tác dụng phụ** hoặc **thứ tự thực thi** không giống giả định của người viết.
+A program can produce wrong results because **values**, **name bindings**, **side effects**, or **execution order** differ from the author's assumptions.
 
-Một chiến lược debug hữu ích là:
+A useful debugging strategy is:
 
-1. Xác định **trạng thái mong đợi** trước và sau thao tác.
-2. Đặt điểm quan sát tại ranh giới quan trọng (đầu hàm, cuối hàm, trước/sau vòng lặp, lúc lỗi).
-3. Quan sát **giá trị** và, khi có đối tượng chia sẻ, quan sát cả **identity/quan hệ tham chiếu**.
-4. So sánh trạng thái thực tế với **bất biến hoặc điều kiện sau** đã viết.
-5. Dùng một đầu vào nhỏ nhất có thể tái hiện lỗi.
+1. Identify the **expected state** before and after the operation.
+2. Place observation points at key boundaries (function entry, function exit, before/after loops, at errors).
+3. Observe **values** and, when shared objects exist, also observe **identity/reference relationships**.
+4. Compare actual state against the written **invariant or postcondition**.
+5. Use the smallest possible input that reproduces the bug.
 
-### 24.1. In giá trị không cho biết toàn bộ quan hệ alias
+### 24.1. Printing Values Does Not Reveal All Alias Relationships
 
 ~~~python
 a = [1, 2]
@@ -1393,11 +1393,11 @@ print(a is b)   # False
 print(a is c)   # True
 ~~~
 
-Nếu chỉ in nội dung, bạn không thể phân biệt `b` là bản sao hay một alias của `a`. Khi lỗi liên quan đến dữ liệu bị sửa “từ đâu đó”, câu hỏi identity thường có ích hơn.
+If you only print contents, you cannot tell whether `b` is a copy or an alias of `a`. When bugs involve data being mutated "from somewhere," identity questions are often more helpful.
 
-Trong Python, hàm `id()` trả một định danh của đối tượng trong thời gian sống của nó theo ngữ nghĩa Python, nhưng **không được coi một giá trị `id()` là địa chỉ bộ nhớ ổn định trên mọi runtime**.
+In Python, `id()` returns an identifier for an object during its lifetime under Python semantics, but **an `id()` value must not be treated as a stable memory address across all runtimes**.
 
-### 24.2. Snapshot để so sánh trước và sau
+### 24.2. Snapshots for Before-and-After Comparison
 
 ~~~python
 from copy import deepcopy
@@ -1411,27 +1411,27 @@ print(before)  # {'marks': [7, 8]}
 print(data)    # {'marks': [7, 8, 9]}
 ~~~
 
-Trong ví dụ này, `deepcopy` tạo một bản sao đủ độc lập cho cấu trúc dictionary/list đơn giản. Với tài nguyên đặc biệt như socket, transaction hoặc đối tượng có hành vi sao chép tùy chỉnh, không nên sử dụng `deepcopy` một cách mù quáng.
+In this example, `deepcopy` creates a sufficiently independent copy for a simple dictionary/list structure. For special resources like sockets, transactions, or objects with custom copy behavior, do not use `deepcopy` blindly.
 
-### 24.3. Debugger và bước thực thi
+### 24.3. Debuggers and Execution Stepping
 
-Các trình gỡ lỗi (*debugger*) thường hỗ trợ:
+Debuggers typically support:
 
-- **Breakpoint:** tạm dừng tại một dòng hoặc điều kiện.
-- **Step over / step into:** đi qua dòng lệnh hoặc đi vào lời gọi hàm.
-- **Watch:** theo dõi giá trị của một biểu thức/biến.
-- **Call stack:** xem chuỗi lời gọi và các frame hiện tại.
-- **Conditional breakpoint:** dừng khi một thuộc tính trạng thái được thỏa.
+- **Breakpoint:** pause at a line or condition.
+- **Step over / step into:** step across a statement or enter a function call.
+- **Watch:** monitor the value of an expression/variable.
+- **Call stack:** inspect the call chain and current frames.
+- **Conditional breakpoint:** stop when a state property holds.
 
-Đặc biệt, khi có nhiều luồng, việc dừng để quan sát có thể **thay đổi lịch chạy** và làm lỗi tranh chấp biến mất. Với lỗi đồng thời, cần kết hợp log, kiểm thử tái lập có kiểm soát và công cụ phân tích phù hợp.
+In particular, when multiple threads exist, pausing to observe can **alter scheduling** and make race-condition bugs disappear. For concurrency bugs, combine logging, controlled reproducible tests, and appropriate analysis tools.
 
-### 24.4. Log phải tôn trọng dữ liệu nhạy cảm
+### 24.4. Logging Must Respect Sensitive Data
 
-Trạng thái có thể chứa token xác thực, điểm cá nhân hoặc thông tin thanh toán. Không nên log toàn bộ đối tượng chỉ để debug. Hãy ghi những trường tối thiểu cần thiết, dùng mã định danh/độ đo có kiểm soát và tuân quy định bảo vệ dữ liệu.
+State can contain auth tokens, personal grades, or payment information. Do not log entire objects just for debugging. Log only the minimal necessary fields, use controlled identifiers/metrics, and comply with data-protection rules.
 
-## 25. Kiểm thử và chứng minh một thao tác cập nhật trạng thái
+## 25. Testing and Proving a State-Update Operation
 
-Ví dụ một hàm tăng bộ đếm điểm khi hoàn thành một bài học.
+Consider a function that increments a score counter upon completing a lesson.
 
 ~~~python
 def add_completed_lesson(completed: int, delta: int = 1) -> int:
@@ -1440,15 +1440,15 @@ def add_completed_lesson(completed: int, delta: int = 1) -> int:
     return completed + delta
 ~~~
 
-### 25.1. Điều kiện trước và sau
+### 25.1. Preconditions and Postconditions
 
-Đối với đầu vào số nguyên hợp lệ:
+For valid integer inputs:
 
-- **Điều kiện trước:** `completed≥0` và `delta>0`.
-- **Điều kiện sau:** `result=completed+delta` và `result>completed`.
-- **Không có mutation:** hàm không sửa một đối tượng trạng thái được truyền vào; giá trị `completed` của phía gọi không bị thay đổi do tham chiếu qua một đối tượng số nguyên.
+- **Precondition:** `completed≥0` and `delta>0`.
+- **Postcondition:** `result=completed+delta` and `result>completed`.
+- **No mutation:** the function does not mutate a passed-in state object; the caller's `completed` value is not modified through an integer object reference.
 
-Có thể diễn đạt bằng logic Hoare:
+This can be expressed in Hoare logic:
 
 \[
 \{completed\ge0\ \land\ delta>0\}
@@ -1458,9 +1458,9 @@ result:=completed+delta
 \{result=completed+delta\ \land\ result>completed\}.
 \]
 
-Ở đây ký hiệu `:=` biểu thị thao tác gán trong đặc tả, tránh nhầm với đẳng thức toán học.
+Here `:=` denotes assignment in the specification, avoiding confusion with mathematical equality.
 
-### 25.2. Test giá trị biên
+### 25.2. Boundary-Value Tests
 
 ~~~python
 def test_add_completed_lesson():
@@ -1474,49 +1474,49 @@ def test_add_completed_lesson():
         except ValueError:
             pass
         else:
-            raise AssertionError("Đầu vào không hợp lệ đã được chấp nhận")
+            raise AssertionError("Invalid input was accepted")
 ~~~
 
-Các test này kiểm tra **những trường hợp đã chọn**, không tự chứng minh đúng cho mọi số nguyên. Mặt khác, phép cộng số nguyên Python theo mô hình đã nêu đủ đơn giản để lập luận hình thức về quan hệ kết quả.
+These tests check **selected cases**; they do not by themselves prove correctness for all integers. On the other hand, Python integer addition under the stated model is simple enough for formal reasoning about the result relationship.
 
-### 25.3. Phân tích tĩnh bổ sung gì?
+### 25.3. What Does Static Analysis Add?
 
-Một type checker có thể cảnh báo nếu người gọi truyền chuỗi thay vì số nguyên theo annotation. Một bộ phân tích luồng có thể kiểm tra xem hàm có gọi một nhánh cập nhật sai điều kiện không.
+A type checker can warn if a caller passes a string instead of an integer according to annotations. A flow analyzer can check whether a function calls an update branch under invalid conditions.
 
-Nhưng **không phải mọi type checker tự kiểm tra miền giá trị** `completed≥0` hoặc tính kết thúc của mọi hàm. Với dữ liệu đến từ API hay DB, validation runtime vẫn có vai trò riêng.
+However, **not every type checker automatically verifies value domains** like `completed≥0` or termination for all functions. For data coming from APIs or DBs, runtime validation still plays its own role.
 
-### 25.4. Khi cập nhật dữ liệu bền vững
+### 25.4. When Persisting State Updates
 
-Nếu hoàn thành bài học được lưu vào DB, hàm trả về số mới **chưa đủ** để chứng minh hệ thống đã ghi thành công. Ngoài điều kiện trước/sau của phép cộng, cần kiểm tra giao dịch, idempotency, lỗi mạng, quyền học viên và quy tắc chống cập nhật trùng.
+If lesson completion is saved to a DB, returning the new number **is not enough** to prove the system wrote it successfully. Beyond preconditions/postconditions of addition, you must check transactions, idempotency, network errors, student permissions, and duplicate-update prevention rules.
 
-Đây là ví dụ tại sao cần phân biệt **trạng thái của một hàm thuần** với **trạng thái nghiệp vụ của hệ thống**.
+This illustrates why we must distinguish **the state of a pure function** from **the business state of a system**.
 
-## 26. Những ngộ nhận phổ biến và cách sửa
+## 26. Common Misconceptions and How to Fix Them
 
-| Ngộ nhận | Giải thích đúng |
+| Misconception | Accurate explanation |
 | --- | --- |
-| “Tên biến chính là giá trị.” | Tên là ký hiệu/đường truy cập; giá trị hoặc đối tượng là dữ liệu mà tên có thể chỉ tới. |
-| “Phép gán `x=x+1` là phương trình toán học.” | Trong lập trình đó là thao tác cập nhật trạng thái, không phải đẳng thức. |
-| “Python gán số theo giá trị, list theo tham chiếu bằng hai cơ chế khác nhau.” | Tên Python liên kết với đối tượng; số nguyên bất biến còn list có thể sửa. |
-| “Viết `b=a` là tạo bản sao dữ liệu.” | Thường chỉ tạo liên kết/chép giá trị; với Python list, hai tên cùng trỏ một đối tượng. |
-| “`==` và `is` giống nhau.” | `==` so sánh equality, `is` kiểm tra identity. |
-| “Bất biến của tuple nghĩa là mọi thứ bên trong không đổi.” | Tuple không cho gán lại phần tử, nhưng đối tượng con mutable vẫn có thể bị sửa. |
-| “Tham số hàm thay đổi thì biến ở phía gọi luôn thay đổi.” | Rebinding tên cục bộ khác mutation dữ liệu được chia sẻ. |
-| “Biến cục bộ luôn biến mất hoàn toàn khi hàm trả về.” | Closure hoặc tham chiếu được trả về có thể giữ đối tượng/trạng thái còn sống. |
-| “List mặc định trong tham số Python được tạo lại mỗi lần gọi.” | Mặc định mutable thường được đánh giá một lần tại lúc định nghĩa hàm. |
-| “Mọi vòng lặp đều cần biến toàn cục.” | Trạng thái có thể ở biến cục bộ, tham số đệ quy hoặc cấu trúc bất biến. |
-| “Một dòng `counter+=1` luôn nguyên tử.” | Phụ thuộc mô hình thực thi và loại thao tác; với đồng thời phải có bảo đảm rõ. |
-| “Đã gán dữ liệu vào dict nghĩa là đã lưu vào DB.” | Cập nhật RAM khác commit dữ liệu bền vững. |
-| “Đặt tên `MAX` viết hoa trong Python khiến nó thành hằng số.” | Đây chủ yếu là quy ước, không phải khóa gán lại tại runtime. |
-| “Có type annotation nghĩa là Python tự từ chối mọi kiểu sai khi gán.” | Annotation phục vụ công cụ và tài liệu; cần validation runtime nếu yêu cầu. |
-| “Một test thành công chứng minh chương trình đúng với mọi trạng thái.” | Test chỉ quan sát các đầu vào và trạng thái đã kiểm tra, trừ khi bao phủ hết miền hữu hạn hợp lệ. |
-| “Đặt tên `secret` làm dữ liệu trở nên an toàn.” | Bảo mật đòi cơ chế lưu, truy cập và bảo vệ dữ liệu, không phải chỉ là cách đặt tên. |
+| "A variable name is the value itself." | A name is a symbol/access path; a value or object is the data the name can point to. |
+| "Assignment `x=x+1` is a mathematical equation." | In programming it is a state-update operation, not an equality assertion. |
+| "Python passes/assigns numbers by value and lists by reference using two different mechanisms." | Python names bind to objects; integers are immutable whereas lists can be mutated. |
+| "Writing `b=a` creates a copy of the data." | It usually only creates a binding/copies a reference; for a Python list, both names point to one object. |
+| "`==` and `is` are the same." | `==` compares equality; `is` checks identity. |
+| "Tuple immutability means nothing inside can change." | A tuple prevents rebinding its slots, but mutable child objects can still be mutated. |
+| "If a function parameter changes, the caller's variable always changes." | Rebinding a local name differs from mutating shared data. |
+| "Local variables always vanish completely when a function returns." | Closures or returned references can keep objects/state alive. |
+| "A mutable default list in a Python parameter is recreated on every call." | Mutable defaults are normally evaluated once at function definition time. |
+| "Every loop needs global variables." | State can live in local variables, recursive parameters, or immutable structures. |
+| "A single line `counter+=1` is always atomic." | Depends on execution model and operation type; concurrency requires explicit guarantees. |
+| "Assigning data into a dict means it is saved in the DB." | Updating RAM differs from committing persistent data. |
+| "Naming `MAX` in uppercase in Python makes it a constant." | That is primarily a convention, not a runtime lock against rebinding. |
+| "Having a type annotation means Python automatically rejects wrong types on assignment." | Annotations serve tooling and documentation; runtime validation is needed if required. |
+| "One passing test proves the program is correct for all states." | Tests only observe tested inputs and states unless covering the entire valid finite domain. |
+| "Naming something `secret` makes the data secure." | Security requires proper storage, access control, and data protection mechanisms, not just naming. |
 
-## 27. Bài tập thực hành có đáp án
+## 27. Practice Exercises with Answers
 
-### Bài 1. Theo dõi hai phép gán
+### Exercise 1. Tracing Two Assignments
 
-**Đề:** Kết quả của đoạn mã sau?
+**Prompt:** What is the output of the following code?
 
 ~~~python
 x = 3
@@ -1525,23 +1525,23 @@ x = x * 2
 print(x, y)
 ~~~
 
-**Lời giải:** `y=5` được tính khi `x=3`. Sau đó `x=6`. Đầu ra: `6 5`. Việc cập nhật `x` không tự tính lại giá trị đã gán cho `y`.
+**Solution:** `y=5` is computed while `x=3`. Then `x=6`. Output: `6 5`. Updating `x` does not recompute the value already assigned to `y`.
 
-### Bài 2. Phép gán có phải đẳng thức không?
+### Exercise 2. Is Assignment an Equation?
 
-**Đề:** Vì sao `count = count + 1` hợp lệ trong nhiều ngôn ngữ dù `count=count+1` vô lý như một đẳng thức số học?
+**Prompt:** Why is `count = count + 1` valid in many languages even though `count=count+1` is nonsensical as an arithmetic equation?
 
-**Lời giải:** Dấu `=` ở câu lệnh này có nghĩa **gán kết quả của biểu thức vế phải** vào biến/tên bên trái, tức chuyển trạng thái. Không phải kiểm tra hai biểu thức bằng nhau. Trong Python, so sánh bằng nhau dùng `==`.
+**Solution:** In this statement, `=` means **assign the result of the right-hand expression** to the variable/name on the left, i.e., a state transition. It does not test whether two expressions are equal. In Python, equality comparison uses `==`.
 
-### Bài 3. Giá trị khác tên
+### Exercise 3. Value vs. Name
 
-**Đề:** `price=120`. “price” là gì, “120” là gì?
+**Prompt:** `price=120`. What is "price", and what is "120"?
 
-**Lời giải:** `price` là **tên** dùng trong mã, còn `120` là một **giá trị số nguyên**, được biểu diễn bằng literal. Theo mô hình Python, tên `price` được liên kết tới đối tượng mang giá trị 120.
+**Solution:** `price` is a **name** used in code, while `120` is an **integer value** represented by a literal. In the Python model, the name `price` is bound to an object holding the value 120.
 
-### Bài 4. Aliasing
+### Exercise 4. Aliasing
 
-**Đề:** Kết quả của đoạn sau?
+**Prompt:** What is the output of the following?
 
 ~~~python
 a = [2, 4]
@@ -1550,11 +1550,11 @@ a[1] = 9
 print(b)
 ~~~
 
-**Lời giải:** `[2,9]`, vì `a` và `b` trỏ tới **cùng list** và `a[1]=9` thay đổi đối tượng đó.
+**Solution:** `[2,9]`, because `a` and `b` point to **the same list** and `a[1]=9` mutates that object.
 
-### Bài 5. Gán lại không phải mutation
+### Exercise 5. Rebinding Is Not Mutation
 
-**Đề:** Tại sao kết quả sau khác bài 4?
+**Prompt:** Why does the following output differ from Exercise 4?
 
 ~~~python
 a = [2, 4]
@@ -1563,17 +1563,17 @@ a = [2, 9]
 print(b)
 ~~~
 
-**Lời giải:** `b` vẫn là `[2,4]`. Lệnh `a=[2,9]` tạo list khác và **gán lại tên `a`**; không sửa list đang được `b` tham chiếu.
+**Solution:** `b` remains `[2,4]`. The statement `a=[2,9]` creates another list and **rebinds the name `a`**; it does not mutate the list referenced by `b`.
 
-### Bài 6. Equality và identity
+### Exercise 6. Equality and Identity
 
-**Đề:** Cho `a=[1]`, `b=[1]`, `c=a`. Các phép `a==b`, `a is b`, `a is c` có kết quả gì?
+**Prompt:** Given `a=[1]`, `b=[1]`, `c=a`. What are the results of `a==b`, `a is b`, `a is c`?
 
-**Lời giải:** Lần lượt `True`, `False`, `True`. Hai list có thể có nội dung bằng nhau mà là hai đối tượng khác; `c` được gán cùng đối tượng với `a`.
+**Solution:** `True`, `False`, `True`, respectively. Two lists can have equal contents while being two distinct objects; `c` is bound to the same object as `a`.
 
-### Bài 7. Sao chép nông
+### Exercise 7. Shallow Copy
 
-**Đề:** Cho:
+**Prompt:** Given:
 
 ~~~python
 a = [[1], [2]]
@@ -1582,11 +1582,11 @@ b[0].append(7)
 print(a)
 ~~~
 
-**Lời giải:** `[[1,7],[2]]`. `b` là list ngoài khác, nhưng list con tại vị trí 0 vẫn được chia sẻ. Muốn không sửa list con gốc, cần sao chép các list con hoặc dùng cách phù hợp như `deepcopy` với dữ liệu đơn giản.
+**Solution:** `[[1,7],[2]]`. `b` is a different outer list, but the inner list at index 0 is still shared. To avoid modifying the original inner list, copy the inner lists or use an appropriate method such as `deepcopy` for simple data.
 
-### Bài 8. Phạm vi cục bộ
+### Exercise 8. Local Scope
 
-**Đề:** Chuyện gì xảy ra?
+**Prompt:** What happens?
 
 ~~~python
 total = 10
@@ -1599,11 +1599,11 @@ print(f())
 print(total)
 ~~~
 
-**Lời giải:** In lần lượt `3` rồi `10`. `total` trong `f` là biến cục bộ, che khuất tên cấp module mà không cập nhật nó.
+**Solution:** Prints `3` then `10`. `total` inside `f` is a local variable, shadowing the module-level name without updating it.
 
-### Bài 9. UnboundLocalError
+### Exercise 9. UnboundLocalError
 
-**Đề:** Vì sao hàm sau lỗi?
+**Prompt:** Why does the following function fail?
 
 ~~~python
 level = 2
@@ -1613,18 +1613,18 @@ def next_level():
     return level
 ~~~
 
-**Lời giải:** Do có phép gán `level` trong hàm, Python xem đó là tên cục bộ. Vế phải cố đọc biến cục bộ trước khi được gán. Có thể sửa bằng cách truyền giá trị làm tham số:
+**Solution:** Because there is an assignment to `level` in the function, Python treats it as a local name. The right-hand side tries to read the local variable before it has been assigned. It can be fixed by passing the value as a parameter:
 
 ~~~python
 def next_level(level):
     return level + 1
 ~~~
 
-Cách này tách rõ đầu vào–đầu ra, không cần trạng thái toàn cục.
+This cleanly separates input and output without needing global state.
 
-### Bài 10. Tham số và số nguyên
+### Exercise 10. Parameters and Integers
 
-**Đề:** Kết quả?
+**Prompt:** Output?
 
 ~~~python
 def bump(x):
@@ -1635,11 +1635,11 @@ bump(n)
 print(n)
 ~~~
 
-**Lời giải:** `5`. Phép cập nhật trong hàm chỉ làm thay đổi **liên kết tên tham số `x`** với số nguyên mới; số nguyên bất biến và liên kết `n` của phía gọi không đổi.
+**Solution:** `5`. The update inside the function only changes **the binding of parameter `x`** to a new integer; integers are immutable and the caller's binding `n` is unchanged.
 
-### Bài 11. Tham số và danh sách
+### Exercise 11. Parameters and Lists
 
-**Đề:** Kết quả?
+**Prompt:** Output?
 
 ~~~python
 def bump(items):
@@ -1650,11 +1650,11 @@ bump(n)
 print(n)
 ~~~
 
-**Lời giải:** `[5,1]`. `items` và `n` cùng tham chiếu một list, còn `append` sửa chính đối tượng ấy.
+**Solution:** `[5,1]`. `items` and `n` reference the same list, and `append` mutates that object itself.
 
-### Bài 12. Mutable default
+### Exercise 12. Mutable Default
 
-**Đề:** Điều gì xảy ra?
+**Prompt:** What happens?
 
 ~~~python
 def f(x, history=[]):
@@ -1665,11 +1665,11 @@ print(f(1))
 print(f(2))
 ~~~
 
-**Lời giải:** Lần lượt `[1]` và `[1,2]` vì các lần gọi mặc định chia sẻ một list được tạo khi định nghĩa hàm. Nếu cần list mới, dùng tham số mặc định `None` và tạo `[]` trong thân hàm.
+**Solution:** `[1]` and `[1,2]` respectively, because default calls share a single list created when the function was defined. If a fresh list is needed, use default `None` and create `[]` inside the function body.
 
-### Bài 13. Closure late binding
+### Exercise 13. Closure Late Binding
 
-**Đề:** Kết quả?
+**Prompt:** Output?
 
 ~~~python
 functions = []
@@ -1679,110 +1679,107 @@ for i in range(3):
 print([f() for f in functions])
 ~~~
 
-**Lời giải:** `[2,2,2]` trong ngữ nghĩa Python ở ví dụ. Mỗi lambda đọc tên `i` khi được gọi sau khi vòng lặp kết thúc. Cách tạo các giá trị 0,1,2 là `lambda i=i: i` ở thời điểm tạo từng lambda.
+**Solution:** `[2,2,2]` under the Python semantics in the example. Each lambda reads the name `i` when called after the loop finishes. A way to capture 0,1,2 is `lambda i=i: i` at the time each lambda is created.
 
-### Bài 14. Chứng minh vòng lặp
+### Exercise 14. Proving a Loop
 
-**Đề:** Với hàm `sum_1_to_n` ở mục 19, hãy nêu bất biến và đại lượng chứng minh dừng.
+**Prompt:** For `sum_1_to_n` in Section 19, state the invariant and the termination measure.
 
-**Lời giải:** Ở đầu vòng, `0≤i≤n` và `total=i(i+1)/2`. Đại lượng `n-i` là số nguyên không âm, giảm 1 mỗi lượt. Khi `i=n`, hậu điều kiện `total=n(n+1)/2` được suy ra.
+**Solution:** At the start of the loop, `0≤i≤n` and `total=i(i+1)/2`. The quantity `n-i` is a non-negative integer that decreases by 1 each iteration. When `i=n`, the postcondition `total=n(n+1)/2` follows.
 
-### Bài 15. Sao chép dữ liệu và chi phí
+### Exercise 15. Copying Data and Cost
 
-**Đề:** Với list gồm `n` tham chiếu, thao tác `b=a.copy()` có thời gian và bộ nhớ phụ thế nào theo `n`?
+**Prompt:** For a list of `n` references, what are the time and auxiliary space complexity of `b=a.copy()` in terms of `n`?
 
-**Lời giải:** Thường **O(n)** thời gian và **O(n)** bộ nhớ để sao chép các tham chiếu của list ngoài; không sao chép sâu toàn bộ các đối tượng con. Trong khi đó `b=a` thường O(1) vì chỉ sao chép liên kết tới cùng đối tượng.
+**Solution:** Typically **O(n)** time and **O(n)** space to copy the outer list's references; it does not deep-copy all child objects. Meanwhile, `b=a` is typically O(1) because it only copies a binding to the same object.
 
-### Bài 16. Bất biến đối tượng
+### Exercise 16. Object Invariants
 
-**Đề:** Một ví điện tử có số dư không âm. Vì sao cho phép mọi nơi viết trực tiếp `wallet.balance=-100` gây nguy hiểm?
+**Prompt:** An e-wallet must have a non-negative balance. Why is allowing any caller to directly write `wallet.balance=-100` dangerous?
 
-**Lời giải:** Việc cập nhật không thông qua các phương thức xác thực phá bất biến `balance≥0`. Cần kiểm soát đường cập nhật, lập hợp đồng, kiểm tra dữ liệu và với hệ thống thật còn cần giao dịch, đồng thời và phân quyền.
+**Solution:** Updating without going through validated methods breaks the `balance≥0` invariant. Update paths must be controlled, contracts established, data validated, and real systems also require transactions, concurrency control, and authorization.
 
-### Bài 17. Cập nhật đồng thời
+### Exercise 17. Concurrent Updates
 
-**Đề:** Hai luồng cùng tăng `counter`, nhưng kết quả chỉ tăng 1. Vì sao?
+**Prompt:** Two threads both increment `counter`, yet the result only increases by 1. Why?
 
-**Lời giải:** Hai thao tác đọc–sửa–ghi có thể xen kẽ; cả hai cùng đọc giá trị cũ rồi ghi cùng giá trị mới, gây **lost update**. Cần đồng bộ hoặc thao tác nguyên tử trong nền tảng phù hợp.
+**Solution:** The two read–modify–write operations can interleave; both read the old value and then write the same new value, causing a **lost update**. Synchronization or atomic operations for the appropriate platform are needed.
 
-### Bài 18. RAM khác DB
+### Exercise 18. RAM vs. DB
 
-**Đề:** Một endpoint gán `student["completed"]=True` trong một dict rồi trả HTTP 200. Có đủ để chứng minh kết quả đã được lưu lâu dài trong cơ sở dữ liệu không?
+**Prompt:** An endpoint sets `student["completed"]=True` in a dict and returns HTTP 200. Is that enough to prove the result was durably saved in the database?
 
-**Lời giải:** Chưa. Đây chỉ chứng minh dict trong bộ nhớ đã bị sửa trong một đường chạy. Cần bước ghi bền vững và kiểm tra giao dịch/commit, xử lý lỗi và điều kiện đồng thời.
+**Solution:** No. It only shows that an in-memory dict was modified along one execution path. Durable persistence and checks for transaction/commit, error handling, and concurrency conditions are required.
 
-### Bài 19. Kiểu và validation
+### Exercise 19. Types and Validation
 
-**Đề:** Với `score: float = 7.5`, câu lệnh `score="bảy"` có bị Python runtime từ chối chỉ vì annotation không?
+**Prompt:** Given `score: float = 7.5`, will `score="seven"` be rejected by the Python runtime solely because of the annotation?
 
-**Lời giải:** Không. Type checker tĩnh có thể cảnh báo, nhưng annotation không phải cơ chế khóa kiểu tự động lúc gán trong Python. Dữ liệu từ API vẫn cần validation runtime nếu thuộc tính kiểu và miền là bắt buộc.
+**Solution:** No. A static type checker may warn, but annotations are not an automatic type-locking mechanism on assignment in Python. Data from APIs still needs runtime validation if type and domain properties are mandatory.
 
-### Bài 20. Phân biệt tính đúng và khả năng kiểm thử
+### Exercise 20. Distinguishing Correctness and Testability
 
-**Đề:** Một hàm đọc biến global `tax_rate` rồi trả tiền thuế. Vì sao truyền `tax_rate` làm tham số có thể tốt hơn?
+**Prompt:** A function reads a global variable `tax_rate` and returns the tax amount. Why can passing `tax_rate` as a parameter be better?
 
-**Lời giải:** Điều kiện ảnh hưởng kết quả trở nên rõ ràng, giảm phụ thuộc trạng thái ẩn, giúp test tái lập và chứng minh quan hệ giữa đầu vào–đầu ra. Tuy nhiên, nếu toàn hệ thống phải dùng một mức thuế cấu hình, vẫn cần cơ chế lấy cấu hình đúng và quản lý thay đổi ở ranh giới nghiệp vụ.
+**Solution:** The conditions affecting the result become explicit, reducing hidden state dependencies and making tests reproducible and input–output relationships easier to prove. However, if the whole system must use a configured tax rate, a proper mechanism to fetch configuration and manage changes at the business boundary is still needed.
 
-## 28. Checklist trước khi sử dụng hoặc cập nhật một biến
+## 28. Checklist Before Using or Updating a Variable
 
-Khi đọc mã có nhiều tên và đối tượng, hãy kiểm tra:
+When reading code with many names and objects, check:
 
-1. **Tên này tồn tại trong scope nào?** Local, enclosing, module hay builtin?
-2. **Giá trị hiện hành là gì?** Nó được tạo hoặc cập nhật ở bước nào?
-3. **Đang đọc, gán lại hay sửa đối tượng?** Ba thao tác có tác động khác nhau.
-4. **Đối tượng mutable hay immutable?** Có alias khác cùng quan sát mutation không?
-5. **Có cần bản sao không?** Sao chép nông đủ hay cần dữ liệu con độc lập?
-6. **Tham số hàm có thể sửa dữ liệu phía gọi không?** Hợp đồng đã nêu rõ chưa?
-7. **Có trạng thái ẩn nào tác động kết quả không?** Global, closure, cache, clock hoặc I/O?
-8. **Biến đã được khởi tạo trên mọi đường thực thi chưa?**
-9. **Kiểu và miền giá trị được bảo đảm ở đâu?** Type checker, runtime validation hay giả định của người gọi?
-10. **Đơn vị đo và tên biến có rõ không?** Giây khác mili-giây, điểm khác phần trăm.
-11. **Có bất biến nào phải giữ sau khi cập nhật không?** Số dư, chỉ số, tổng, trạng thái nghiệp vụ?
-12. **Thứ tự đánh giá và tác dụng phụ có rõ không?** Có phụ thuộc vào một chi tiết ngôn ngữ ít người biết?
-13. **Trạng thái có cần sống qua lời gọi hàm hoặc lần chạy ứng dụng không?** Heap/object khác lưu bền DB.
-14. **Có nhiều luồng/tiến trình cùng truy cập không?** Cần cơ chế đồng bộ hay snapshot?
-15. **Có lỗi khi dữ liệu rỗng, thiếu, trùng hoặc sai kiểu không?**
-16. **Cần quan sát bằng gì?** Bảng trace, debugger, unit test, bất biến, log có kiểm soát.
-17. **Thay đổi này ảnh hưởng tài nguyên ra sao?** Sao chép nông, sao chép sâu, mutation tại chỗ, tạo đối tượng mới?
-18. **Tên này có được đặt sao cho người khác hiểu ý định không?**
+1. **Which scope does this name belong to?** Local, enclosing, module, or builtin?
+2. **What is its current value?** At which step was it created or updated?
+3. **Is it reading, rebinding, or mutating an object?** The three operations have different effects.
+4. **Is the object mutable or immutable?** Do other aliases observe mutations?
+5. **Is a copy needed?** Is a shallow copy enough, or must child data be independent?
+6. **Can a function parameter mutate the caller's data?** Is the contract explicit?
+7. **Does hidden state affect the result?** Global, closure, cache, clock, or I/O?
+8. **Is the variable initialized on every execution path?**
+9. **Where are type and value range guaranteed?** Type checker, runtime validation, or caller assumptions?
+10. **Are measurement units and variable names clear?** Seconds vs. milliseconds, points vs. percentages.
+11. **Must any invariant hold after the update?** Balance, index, sum, business status?
+12. **Are evaluation order and side effects clear?** Does it rely on an obscure language detail?
+13. **Does state need to outlive a function call or application run?** Heap/object vs. DB persistence.
+14. **Can multiple threads/processes access it concurrently?** Are synchronization or snapshots needed?
+15. **What happens on empty, missing, duplicate, or mistyped data?**
+16. **How should it be observed?** Trace tables, debuggers, unit tests, invariants, controlled logs.
+17. **How does this change affect resources?** Shallow copy, deep copy, in-place mutation, allocating new objects?
+18. **Is the name chosen so others understand the intent?**
 
-## 29. Bảng thuật ngữ cốt lõi
+## 29. Core Glossary
 
-| Thuật ngữ | Cách hiểu ngắn gọn |
+| Term | Concise meaning |
 | --- | --- |
-| **Value** | Dữ liệu được dùng trong tính toán, chẳng hạn số, chuỗi hoặc cấu trúc tổng hợp |
-| **Literal** | Cách viết trực tiếp một giá trị hoặc cấu trúc giá trị trong mã |
-| **Name / Identifier** | Ký hiệu dùng để tham chiếu tới một thực thể theo quy tắc ngôn ngữ |
-| **Variable** | Cơ chế giữ/truy cập dữ liệu có thể thay đổi theo trạng thái, tùy mô hình ngôn ngữ |
-| **Binding / Rebinding** | Liên kết hoặc liên kết lại tên với đối tượng/giá trị |
-| **Assignment** | Phép gán cập nhật liên kết hoặc vị trí lưu trữ |
-| **Object** | Thực thể dữ liệu có giá trị/kiểu/identity theo mô hình đối tượng của ngôn ngữ |
-| **Identity** | Quan hệ hai tham chiếu có trỏ tới cùng một đối tượng hay không |
-| **Equality** | Quan hệ hai giá trị/đối tượng được coi là bằng nhau theo ngữ nghĩa |
-| **Mutation** | Thay đổi nội dung của một đối tượng hoặc trạng thái có thể sửa |
-| **Aliasing** | Nhiều tên/đường dẫn cùng tham chiếu tới một vị trí hoặc đối tượng |
-| **Shallow copy** | Sao chép lớp ngoài, thường chia sẻ các đối tượng con |
-| **Deep copy** | Sao chép các thành phần bên trong theo quy tắc của kiểu/thư viện |
-| **Scope** | Phạm vi mã mà một tên có thể được tra cứu |
-| **Lifetime** | Khoảng thời gian một đối tượng/vùng lưu trữ tồn tại |
-| **Closure** | Hàm có quyền truy cập những liên kết từ phạm vi từ vựng bao quanh |
-| **State** | Thông tin đủ để mô tả trạng thái thực thi trong mô hình đã chọn |
-| **Side effect** | Thay đổi trạng thái có thể quan sát ngoài kết quả trả về |
-| **Pure function** | Hàm có kết quả phụ thuộc đầu vào và không có tác dụng phụ quan sát được trong mô hình |
-| **Invariant** | Mệnh đề được duy trì tại những điểm xác định trong chương trình |
-| **Atomicity** | Bảo đảm một thao tác hoặc nhóm thao tác được quan sát như một đơn vị không bị xen kẽ theo mô hình |
-| **Persistent state** | Trạng thái tồn tại lâu dài nhờ cơ chế lưu trữ có hợp đồng về độ bền |
-| **Type checking** | Kiểm tra những quan hệ kiểu theo hệ kiểu và phạm vi của công cụ/ngôn ngữ |
+| **Value** | Data used in computation, such as numbers, strings, or composite structures |
+| **Literal** | Direct syntactic representation of a value or value structure in code |
+| **Name / Identifier** | Symbol used to refer to an entity under language rules |
+| **Variable** | Mechanism for holding/accessing data that can vary with state, depending on the language model |
+| **Binding / Rebinding** | Associating or re-associating a name with an object/value |
+| **Assignment** | Operation that updates a binding or storage location |
+| **Object** | Data entity having value/type/identity according to the language's object model |
+| **Identity** | Whether two references point to the exact same object |
+| **Equality** | Whether two values/objects are considered equal semantically |
+| **Mutation** | Changing the contents of a mutable object or state |
+| **Aliasing** | Multiple names/paths referencing the same location or object |
+| **Shallow copy** | Copying the outer layer, typically sharing child objects |
+| **Deep copy** | Copying inner components according to type/library rules |
+| **Scope** | Region of code in which a name can be resolved |
+| **Lifetime** | Duration during which an object/storage region exists |
+| **Closure** | Function with access to bindings from its enclosing lexical scope |
+| **State** | Information sufficient to describe execution status in the chosen model |
+| **Side effect** | Observable state change beyond the return value |
+| **Pure function** | Function whose output depends on inputs and has no observable side effects in the model |
+| **Invariant** | Predicate maintained at specified points in a program |
+| **Atomicity** | Guarantee that an operation or group of operations is observed as an un-interleaved unit in the model |
+| **Persistent state** | State that endures across runs via a storage mechanism with a durability contract |
+| **Type checking** | Checking type relationships under the type system and scope of the tool/language |
 
-## 30. Tổng kết: hiểu biến là hiểu cách chương trình tiến triển
+## 30. Summary: Understanding Variables Means Understanding How Programs Evolve
 
-**Giá trị** là dữ liệu. **Tên** là cách mã nguồn nhắc tới dữ liệu hoặc thực thể. **Biến và phép gán** biểu diễn sự thay đổi theo thời gian, nhưng mô hình cụ thể khác nhau giữa ngôn ngữ: đôi khi là ghi vào một ô nhớ, đôi khi là liên kết lại tên với đối tượng.
+**Values** are data. **Names** are how source code refers to data or entities. **Variables and assignments** represent change over time, though exact models vary across languages: sometimes writing to a memory cell, sometimes rebinding a name to an object.
 
-**Trạng thái chương trình** không chỉ là vài biến số nguyên. Nó còn có thể bao gồm đối tượng mutable được chia sẻ, closure, ngăn xếp lời gọi, dữ liệu trong bộ nhớ, giao dịch cơ sở dữ liệu và thông điệp trong hệ thống phân tán. Khi hai tên cùng chỉ một đối tượng, mutation có thể tạo tác động ở nơi khác; khi hai tác vụ cùng cập nhật, một thao tác đúng riêng lẻ có thể tạo kết quả sai do xen kẽ.
+**Program state** is not merely a few integer variables. It can also include shared mutable objects, closures, the call stack, in-memory data, database transactions, and messages in distributed systems. When two names point to one object, mutation can cause effects elsewhere; when two tasks update together, an operation valid in isolation can produce wrong results due to interleaving.
 
-Muốn viết phần mềm đáng tin cậy, hãy **phân biệt gán lại tên với sửa đối tượng**, khai báo rõ điều kiện trước/sau, quản lý phạm vi và trạng thái chia sẻ, viết hàm thuần khi phù hợp, kiểm tra đầu vào và xác định bất biến cho từng thao tác quan trọng.
+To write reliable software, **distinguish rebinding a name from mutating an object**, declare preconditions/postconditions clearly, manage scope and shared state, write pure functions when appropriate, validate inputs, and identify invariants for every critical operation.
 
-Từ những khái niệm nhỏ này, người học có thể tiếp cận **thuật toán, cấu trúc dữ liệu, chứng minh độ đúng, tối ưu tài nguyên và thiết kế hệ thống** với một mô hình tư duy nhất quán: mỗi câu lệnh đọc một trạng thái, thực hiện một phép tính hoặc tác dụng phụ, rồi đưa chương trình sang trạng thái kế tiếp theo những quy tắc có thể phân tích và kiểm chứng.
-
-
-
+From these small concepts, learners can approach **algorithms, data structures, correctness proofs, resource optimization, and system design** with a consistent mental model: each statement reads a state, performs a computation or side effect, and transitions the program to the next state according to rules that can be analyzed and verified.

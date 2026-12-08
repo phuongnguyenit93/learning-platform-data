@@ -1,43 +1,43 @@
-# Proxy và kiểu thực tế gây khác biệt so với kỳ vọng
+# Proxies and Actual Runtime Types Differing from Expectations
 
-## 1. Tình huống: inject thành công nhưng đối tượng “không giống” implementation
+## 1. Situation: Injection Succeeds, Yet the Object "Does Not Look Like" the Implementation
 
-Khi học **Dependency Injection (DI)**, ta thường bắt đầu bằng constructor injection và composition root:
+When learning **Dependency Injection (DI)**, we usually start with constructor injection and a composition root:
 
 ```java
 BookingStore store = new InMemoryBookingStore();
 BookingService service = new BookingService(store);
 ```
 
-Nếu service nhận trực tiếp `InMemoryBookingStore`, đối tượng mà nó giữ chính là implementation đã được tạo. Nhưng khi sử dụng **DI container**, lời gọi inject có thể cấp cho service một **proxy** — một đối tượng đại diện triển khai hợp đồng phù hợp, tiếp nhận phương thức rồi chuyển lời gọi đến **đối tượng đích** (*target*) theo một chính sách nhất định.
+If the service directly receives `InMemoryBookingStore`, the object it holds is the exact implementation that was created. However, when using a **DI container**, injection may supply the service with a **proxy**—a representative object implementing a compatible contract that intercepts method calls and forwards them to a **target object** according to a specific policy.
 
-Triệu chứng khi đó rất dễ gây hiểu lầm:
+The symptoms then are easy to misunderstand:
 
-- `store instanceof BookingStore` là `true`, nhưng `store.getClass()` không phải `InMemoryBookingStore.class`.
-- `(InMemoryBookingStore) store` có thể ném `ClassCastException`.
-- Container báo lỗi khi một constructor yêu cầu **kiểu implementation cụ thể**, dù có bean triển khai interface tương ứng.
-- Ứng dụng khởi động thành công, nhưng lần gọi đầu qua proxy mới phát hiện lỗi tạo target.
-- Hai request đi qua **cùng một tham chiếu proxy**, nhưng nhận **target khác nhau**.
-- Một phương thức có annotation giao dịch/bảo mật chạy đúng khi gọi từ ngoài nhưng không chạy như kỳ vọng khi gọi qua `this` bên trong target.
+- `store instanceof BookingStore` is `true`, yet `store.getClass()` is not `InMemoryBookingStore.class`.
+- `(InMemoryBookingStore) store` may throw a `ClassCastException`.
+- The container reports an error when a constructor requests a **concrete implementation type**, even though a bean implementing the corresponding interface exists.
+- The application starts up successfully, yet the first call through the proxy reveals a target-creation failure.
+- Two requests pass through **the exact same proxy reference**, yet receive **different targets**.
+- A method with a transaction/security annotation runs properly when called externally, yet fails to behave as expected when called via `this` inside the target.
 
-**Không nên vội kết luận “DI inject sai object”.** Có thể container đã cấp đúng một đối tượng theo **hợp đồng**; vấn đề là code đang kỳ vọng **runtime class, danh tính, thời điểm khởi tạo hoặc phạm vi sống** của đối tượng đó giống target.
+**Do not jump to concluding "DI injected the wrong object."** The container may have supplied an object completely valid under the **contract**; the issue is that code is expecting the **runtime class, identity, initialization timing, or lifetime** of that object to match the target.
 
-Bài này thuộc chương **Chẩn đoán DI** trong module **DEPENDENCY_INJECTION**. Mục tiêu của module là học **Dependency Injection và Inversion of Control (IoC)** để tách việc sử dụng phụ thuộc khỏi việc tạo/lắp ghép object; thực hành **constructor injection**, **composition root**, **scope và vòng đời**, kiểm thử bằng **Java thuần** trước khi mở rộng sang DI container. Ở đây, ta dùng công cụ của JDK để tái hiện lỗi và thiết lập quy trình chẩn đoán có thể áp dụng khi làm việc với framework.
+This lesson belongs to the **DI Diagnostics** chapter in the **DEPENDENCY_INJECTION** module. The module's goal is learning **Dependency Injection and Inversion of Control (IoC)** to separate using dependencies from creating/wiring objects; practicing **constructor injection**, **composition root**, **scope and lifecycle**, and testing in **plain Java** before extending to DI containers. Here, we use JDK tools to reproduce errors and establish a diagnostic workflow applicable when working with frameworks.
 
-> **Mục tiêu:** Trước một lỗi liên quan proxy, phân biệt được **kiểu yêu cầu lúc compile**, **kiểu của tham chiếu được inject lúc runtime**, **target thực sự thực hiện lời gọi**, và **chính sách chọn target theo scope/thời điểm**.
+> **Goal:** Faced with a proxy-related error, distinguish **compile-time requested type**, **runtime class of the injected reference**, **the actual target executing the call**, and **the policy selecting the target by scope/timing**.
 
-## 2. Bốn khái niệm phải tách ra trước khi debug
+## 2. Four Concepts to Separate Before Debugging
 
-Trong một lần chạy có proxy, hãy gọi tên rõ bốn thứ:
+During a run involving a proxy, explicitly name four things:
 
-| Khái niệm | Ví dụ | Câu hỏi cần trả lời |
+| Concept | Example | Question to Answer |
 | --- | --- | --- |
-| **Injection point / required type** | Tham số `BookingService(BookingStore store)` | Consumer yêu cầu **kiểu nào**? |
-| **Injected object / proxy** | Một JDK proxy thực thi `BookingStore` | Consumer **thật sự giữ tham chiếu đến object nào**? |
-| **Target object** | `InMemoryBookingStore` | Object nào thực hiện logic lưu dữ liệu cuối cùng? |
-| **Target-resolution policy** | Lazy, singleton, request scope, AOP chain | Proxy lấy/chọn target **khi nào** và **theo điều kiện nào**? |
+| **Injection point / required type** | Parameter `BookingService(BookingStore store)` | Which **type** does the consumer request? |
+| **Injected object / proxy** | A JDK proxy implementing `BookingStore` | Which **object does the consumer actually hold a reference to**? |
+| **Target object** | `InMemoryBookingStore` | Which object executes the final persistence logic? |
+| **Target-resolution policy** | Lazy, singleton, request scope, AOP chain | **When** and **under what conditions** does the proxy obtain/select the target? |
 
-Sơ đồ object graph đơn giản:
+Simple object graph diagram:
 
 ```mermaid
 flowchart LR
@@ -46,31 +46,31 @@ flowchart LR
     PROXY["BookingStore proxy #1"]
     TARGET["InMemoryBookingStore target #1"]
 
-    ROOT -. "tạo/đăng ký" .-> PROXY
-    ROOT -. "inject" .-> SERVICE
+    ROOT -. "creates/registers" .-> PROXY
+    ROOT -. "injects" .-> SERVICE
     SERVICE -->|"field store"| PROXY
-    PROXY -. "giải quyết khi gọi"| TARGET
+    PROXY -. "resolves on call" .-> TARGET
 ```
 
-**Lưu ý về mũi tên:** cạnh `BookingService -> proxy` là một **tham chiếu được giữ**. Cạnh `proxy -> target` có thể chỉ là **quan hệ ủy quyền lúc gọi**: target có thể chưa tồn tại, có thể được tạo một lần, hoặc có thể thay đổi theo scope. Không nên suy từ sơ đồ đơn giản này rằng mọi proxy đều có field cố định trỏ tới một target duy nhất.
+**Note on arrows:** the `BookingService -> proxy` edge is a **retained reference**. The `proxy -> target` edge may merely be a **call-time delegation relationship**: the target might not exist yet, might be created once, or might change per scope. Do not infer from this simple diagram that every proxy holds a fixed field pointing to a single target.
 
-### Tham chiếu được nhận không nhất thiết là target
+### The Received Reference Is Not Necessarily the Target
 
 ```java
-// Ví dụ ý tưởng:
+// Conceptual example:
 BookingStore injected = obtainProxyFromContainer();
 BookingStore actualTarget = resolveTargetForCurrentScope();
 
 boolean sameObject = injected == actualTarget;
 ```
 
-Nếu proxy và target là hai object riêng, `sameObject` bằng `false`. Tuy nhiên, bản thân tên hàm trên chỉ minh họa khái niệm: **không có API chuẩn JDK chung cho mọi container** để “lấy target”, và việc cố mở proxy trong code nghiệp vụ thường là dấu hiệu sai ranh giới.
+If proxy and target are two separate objects, `sameObject` evaluates to `false`. However, these function names merely illustrate the concept: **there is no universal standard JDK API across all containers** to "extract the target," and trying to unwrap proxies inside business code is usually a sign of broken boundaries.
 
-Điều quan trọng không phải là service có thể lấy target ra hay không; điều quan trọng là service **không cần** lấy target ra nếu hợp đồng được thiết kế phù hợp.
+What matters is not whether the service can extract the target; what matters is that the service **does not need** to extract the target when the contract is designed properly.
 
-## 3. Kiểu tĩnh, kiểu runtime và kiểu target không đồng nhất
+## 3. Static Type, Runtime Type, and Target Type Are Not Identical
 
-Giả sử interface nghiệp vụ:
+Suppose the business interface is:
 
 ```java
 interface BookingStore {
@@ -78,7 +78,7 @@ interface BookingStore {
 }
 ```
 
-Service nhận nó:
+The service receives it:
 
 ```java
 final class BookingService {
@@ -90,85 +90,85 @@ final class BookingService {
 }
 ```
 
-Có ba lớp thông tin:
+There are three layers of information:
 
-1. **Kiểu tĩnh ở điểm inject:** `BookingStore`. Trình biên dịch chỉ cần một object gán được cho kiểu này.
-2. **Class runtime của object được inject:** có thể là lớp triển khai thật, lớp JDK proxy sinh động hoặc một subclass proxy của framework.
-3. **Class của target:** có thể là `InMemoryBookingStore`, một adapter JDBC, hoặc class khác trong một scope cụ thể.
+1. **Static type at injection point:** `BookingStore`. The compiler only needs an object assignable to this type.
+2. **Runtime class of the injected object:** may be the real implementing class, a dynamically generated JDK proxy class, or a framework subclass proxy.
+3. **Class of the target:** may be `InMemoryBookingStore`, a JDBC adapter, or another class within a given scope.
 
-Để debug đúng:
+To debug accurately:
 
-| Biểu thức | Điều nó xác nhận | Điều **không** được kết luận |
+| Expression | What It Confirms | What Must **Not** Be Concluded |
 | --- | --- | --- |
-| `obj instanceof BookingStore` | `obj` tương thích với interface `BookingStore`. | `obj` chính là `InMemoryBookingStore`. |
-| `obj.getClass()` | Class runtime của **đối tượng tham chiếu hiện tại**. | Class của target luôn trùng với kết quả đó. |
-| `obj.getClass() == InMemoryBookingStore.class` | Object có **đúng class** đó, không phải subclass. | Một subclass proxy có cùng hành vi sẽ thỏa phép so sánh này. |
-| `obj instanceof InMemoryBookingStore` | Object là instance của class đó hoặc subclass của nó. | Mọi proxy qua interface đều thỏa. |
-| `Proxy.isProxyClass(obj.getClass())` | Class đó do **JDK dynamic proxy** sinh ra. | Nhận diện được mọi proxy của mọi framework. |
-| `obj == target` | Hai tham chiếu trỏ tới cùng object. | Hai object khác nhau thì luôn có hành vi khác. |
-| `obj.equals(target)` | Kết quả theo quy tắc equality của object được gọi. | Có thể thay cho kiểm tra danh tính `==`. |
+| `obj instanceof BookingStore` | `obj` is compatible with the `BookingStore` interface. | `obj` itself is `InMemoryBookingStore`. |
+| `obj.getClass()` | Runtime class of **the current reference object**. | The target's class always matches that result. |
+| `obj.getClass() == InMemoryBookingStore.class` | Object has that **exact class**, not a subclass. | A subclass proxy with the same behavior satisfies this check. |
+| `obj instanceof InMemoryBookingStore` | Object is an instance of that class or its subclass. | Every interface-based proxy satisfies this. |
+| `Proxy.isProxyClass(obj.getClass())` | That class was generated by **JDK dynamic proxy**. | Detects every proxy from every framework. |
+| `obj == target` | Two references point to the same object. | Two distinct objects always behave differently. |
+| `obj.equals(target)` | Result per equality rules of the invoked object. | Can substitute for `==` identity checks. |
 
-**Đặc biệt:** `getClass()` là method của `Object`, trả class thực của receiver; nó không phải một API “unwrap target” của DI container. Nếu receiver là proxy, nó mô tả proxy.
+**Specifically:** `getClass()` is an `Object` method returning the actual class of the receiver; it is not a DI container "unwrap target" API. If the receiver is a proxy, it describes the proxy.
 
-### Hai cơ chế proxy dễ bị nhầm
+### Two Proxy Mechanisms Easily Confused
 
-**JDK dynamic proxy:** do `java.lang.reflect.Proxy` tạo, thường dựa trên **interface**. Nó có thể thực thi `BookingStore` nhưng **không phải** một `InMemoryBookingStore`. Vì vậy cast về concrete class có thể lỗi.
+**JDK dynamic proxy:** created by `java.lang.reflect.Proxy`, usually based on **interfaces**. It can implement `BookingStore` yet **is not** an `InMemoryBookingStore`. Therefore, casting to a concrete class can fail.
 
-**Subclass-based proxy:** framework tạo một lớp con của một class phù hợp. Khi ấy `proxy instanceof TargetClass` **có thể đúng**, nhưng `proxy.getClass() == TargetClass.class` vẫn có thể sai vì class runtime là subclass. Các ràng buộc của `final` class, `final`/`private` method và constructor tùy kỹ thuật/framework.
+**Subclass-based proxy:** the framework generates a subclass of a suitable class. In that case `proxy instanceof TargetClass` **can be true**, yet `proxy.getClass() == TargetClass.class` can still be false because the runtime class is a subclass. Constraints on `final` classes, `final`/`private` methods, and constructors depend on the technique/framework.
 
-Không nên chẩn đoán mọi proxy theo quy tắc của JDK dynamic proxy: một số container tạo interface proxy, một số dùng subclass proxy, một số không proxy tại điểm inject đang xét. **Cấu hình và phiên bản framework** mới quyết định cơ chế chính xác.
+Do not diagnose every proxy using JDK dynamic proxy rules: some containers create interface proxies, some use subclass proxies, and some do not proxy at the injection point in question. **Framework configuration and version** determine the exact mechanism.
 
-## 4. Bảng triệu chứng → nguyên nhân có thể → bằng chứng cần tìm
+## 4. Symptom → Possible Cause → Evidence to Look For
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bằng chứng xác nhận | Hướng sửa trước tiên |
+| Symptom | Possible Cause | Confirming Evidence | First Direction to Fix |
 | --- | --- | --- | --- |
-| `ClassCastException` khi ép `BookingStore` về `JdbcBookingStore` | Object được inject là interface proxy hoặc implementation khác. | Kiểu constructor; class runtime; có phải JDK proxy; bean definition. | Tránh cast; dùng contract phù hợp hoặc điều chỉnh registration đúng. |
-| Lỗi giải quyết bean cho concrete type | Container tạo proxy chỉ tương thích interface, hoặc bean chưa đăng ký/không đúng candidate. | Error chain; kiểu injection point; danh sách bean; proxy mode. | Inject interface nếu hợp đồng đủ; xem cấu hình proxy và bean resolution. |
-| `getClass() == Implementation.class` trả false | Receiver là proxy hoặc subclass. | `getClass()`, `instanceof` và cơ chế proxy. | Không chọn nhánh nghiệp vụ bằng exact runtime class. |
-| Method có annotation AOP không chạy như mong đợi | Lời gọi không đi qua proxy, annotation không áp dụng ở kiểu proxy đó, hoặc chưa bật cơ chế advice. | Call path, proxy creation, interceptor config. | Chẩn đoán đường gọi và cấu hình; tách collaborator nếu cần. |
-| Constructor inject thành công nhưng lần gọi đầu thất bại | Proxy/lazy provider trì hoãn khởi tạo target; target phụ thuộc tài nguyên ngoài. | Timestamp tạo bean/target, factory log, nested exception. | Kiểm tra validation/readiness/factory và thời điểm lỗi. |
-| Cùng proxy nhưng dữ liệu khác giữa hai request | Scoped proxy tra target theo context từng request. | Proxy identity, scope metadata, target identity theo request. | Kiểm tra scope đúng kỳ vọng; tránh giữ target request ngoài scope. |
-| Lỗi không có active scope trong background task | Task chạy ngoài request context. | Executor/thread, thời điểm request kết thúc, scope lookup. | Truyền dữ liệu tường minh; quản lý context/lifetime hợp lệ. |
-| Hai lần gọi `equals`/`toString` gây hành vi lạ | Proxy có handler xử lý method của `Object` khác kỳ vọng. | Equality contract của proxy; log interceptor. | Không dùng `equals`/`toString` để đoán target identity. |
-| Object bị đóng hoặc mất tài nguyên sau request | Consumer đóng dependency dùng chung, hoặc lifetime của target sai. | Ai gọi `close()`; owner, scope, shutdown logs. | Chỉnh ownership và lifecycle. |
-| Test bằng `new Service(fake)` PASS nhưng production FAIL | Test không chạy container/proxy/registration hoặc adapter thật. | Đường test vs đường production, proxy/advice có chạy không. | Giữ unit test và thêm integration/wiring test thích hợp. |
+| `ClassCastException` casting `BookingStore` to `JdbcBookingStore` | Injected object is an interface proxy or different implementation. | Constructor type; runtime class; is it a JDK proxy; bean definition. | Avoid casting; use proper contract or adjust registration appropriately. |
+| Bean resolution failure for concrete type | Container builds interface-only proxy, or bean unregistered/wrong candidate. | Error chain; injection point type; bean list; proxy mode. | Inject interface if contract suffices; inspect proxy config and bean resolution. |
+| `getClass() == Implementation.class` returns false | Receiver is a proxy or subclass. | `getClass()`, `instanceof`, and proxy mechanism. | Do not branch business logic by exact runtime class. |
+| AOP-annotated method fails to run as expected | Call bypasses proxy, annotation inapplicable to that proxy kind, or advice disabled. | Call path, proxy creation, interceptor config. | Diagnose call path and config; extract collaborator if needed. |
+| Constructor injection succeeds yet first call fails | Proxy/lazy provider defers target creation; target depends on external resource. | Bean/target creation timestamps, factory logs, nested exception. | Check validation/readiness/factory and error timing. |
+| Same proxy yields different data across two requests | Scoped proxy looks up target per request context. | Proxy identity, scope metadata, target identity per request. | Verify expected scope; avoid retaining request target outside scope. |
+| No active scope error in background task | Task runs outside request context. | Executor/thread, request end time, scope lookup. | Pass data explicitly; manage valid context/lifetime. |
+| Two `equals`/`toString` calls cause odd behavior | Proxy handler handles `Object` methods differently than expected. | Proxy equality contract; interceptor logs. | Never use `equals`/`toString` to infer target identity. |
+| Object closed or loses resource after request | Consumer closes shared dependency, or target lifetime is wrong. | Who calls `close()`; owner, scope, shutdown logs. | Fix ownership and lifecycle. |
+| `new Service(fake)` tests PASS yet production FAILS | Tests do not run container/proxy/registration or real adapter. | Test path vs. production path, whether proxy/advice executes. | Keep unit tests and add appropriate integration/wiring tests. |
 
-Bảng trên là **giả thuyết chẩn đoán**, không phải bảng tra lỗi với kết luận chắc chắn. Một exception có thể là hệ quả của nhiều lỗi kết hợp: đăng ký thiếu bean, nhiều candidate, cấu hình proxy sai kiểu, lỗi target factory hoặc scope không còn hoạt động. Phải đọc **nguyên nhân gốc** (*root cause*) và tái hiện tối thiểu trước khi thay code.
+The table above lists **diagnostic hypotheses**, not a lookup table of guaranteed conclusions. An exception can result from multiple combined causes: missing bean registration, multiple candidates, wrong proxy type config, target factory failure, or inactive scope. Always read the **root cause** and produce a minimal reproduction before editing code.
 
-## 5. Quy trình chẩn đoán từng bước, từ hợp đồng ra runtime
+## 5. Step-by-Step Diagnostic Workflow, from Contract to Runtime
 
-Một quy trình ngắn giúp không bắt đầu bằng việc sửa annotation tùy hứng:
+A concise workflow helps avoid randomly tweaking annotations:
 
-1. **Xác định phương thức đang thất bại và điểm inject.** Constructor/field yêu cầu kiểu gì? Method nào được gọi?
-2. **Đọc toàn bộ chuỗi exception.** Tìm exception gốc và lớp code thực sự ném nó; phân biệt lỗi lúc resolve bean với lỗi sau khi method chạy.
-3. **Phân biệt object được inject và target.** Quan sát class runtime của reference, nhưng đừng tự động kết luận target class từ đó.
-4. **Xác nhận proxy mechanism.** JDK interface proxy, subclass proxy, lazy provider, scoped proxy hay AOP wrapper? Có thể kết hợp nhiều cơ chế.
-5. **Kiểm tra khả năng gán kiểu.** Required type ở injection point có tương thích với **kiểu proxy mà container cấp** không?
-6. **Kiểm tra lúc target được tạo.** Bootstrap, lần gọi đầu, mỗi request hay một factory riêng? Lỗi khởi tạo có bị trì hoãn không?
-7. **Theo dõi đường gọi thực tế.** Caller có gọi qua proxy hay target tự gọi `this.method()`?
-8. **Xem scope và threading.** Target có thuộc đúng request không; task có chạy ngoài scope hay sau shutdown không?
-9. **Xem ownership, concurrency và tài nguyên.** Consumer có đóng object mượn; nhiều request có cùng target mutable không?
-10. **Đối chiếu test đúng tầng.** Unit test fake cho business behavior; integration test cho proxy, profile, advice và lifecycle.
+1. **Identify the failing method and injection point.** What type does the constructor/field ask for? Which method was called?
+2. **Read the entire exception chain.** Locate the root exception and the code layer that actually threw it; distinguish bean resolution errors from post-method errors.
+3. **Separate the injected object from the target.** Observe the reference's runtime class, without automatically inferring the target class from it.
+4. **Confirm the proxy mechanism.** JDK interface proxy, subclass proxy, lazy provider, scoped proxy, or AOP wrapper? Multiple mechanisms may combine.
+5. **Check type assignability.** Is the required type at the injection point compatible with **the proxy type the container supplies**?
+6. **Check when the target is created.** Bootstrap, first call, per request, or a separate factory? Is initialization failure deferred?
+7. **Trace the actual call path.** Does the caller invoke through the proxy, or does the target call `this.method()` internally?
+8. **Inspect scope and threading.** Does the target belong to the right request; does a task run out of scope or after shutdown?
+9. **Inspect ownership, concurrency, and resources.** Does a consumer close a borrowed object; do multiple requests share a mutable target?
+10. **Align tests with the right layers.** Fake unit tests for business behavior; integration tests for proxies, profiles, advice, and lifecycles.
 
-Ghi nhận bằng chứng cụ thể, ví dụ: “Điểm inject yêu cầu `BookingStore`; class runtime là JDK proxy, phép cast sang `JdbcBookingStore` thất bại; gọi qua interface vẫn thành công”. Báo cáo này hữu ích hơn câu “Spring inject sai kiểu”.
+Record concrete evidence, for example: "Injection point requires `BookingStore`; runtime class is a JDK proxy; casting to `JdbcBookingStore` fails; calling through interface succeeds." This report is far more useful than "Spring injected the wrong type."
 
-### Chẩn đoán không đồng nghĩa log mọi dữ liệu
+### Diagnosing Does Not Mean Logging Every Piece of Data
 
-Khi quan sát object graph, chỉ nên ghi những dữ liệu an toàn như **kiểu, scope định nghĩa, số instance, mốc khởi tạo và phương thức**. Tránh log token, connection string có mật khẩu, dữ liệu khách hàng hoặc toàn bộ object qua `toString()` mà không biết nội dung.
+When observing the object graph, log only safe metadata such as **types, defined scopes, instance counts, creation timestamps, and method names**. Avoid logging tokens, connection strings containing passwords, customer data, or entire objects via `toString()` without knowing what it outputs.
 
-## 6. Java thuần: tự tái hiện chênh lệch giữa proxy và target
+## 6. Plain Java: Reproducing Proxy vs. Target Divergence Yourself
 
-Mã dưới đây chạy với **JDK 11 trở lên**, không cần Spring, JUnit hay DI container. Ví dụ sử dụng `Proxy.newProxyInstance(...)` và `InvocationHandler` để tạo một **JDK dynamic proxy** với target được khởi tạo **lazy**.
+The code below runs with **JDK 11 or later**, needing no Spring, JUnit, or DI container. The example uses `Proxy.newProxyInstance(...)` and `InvocationHandler` to build a **JDK dynamic proxy** with a **lazily** initialized target.
 
-Ta chủ động định nghĩa handler để quan sát:
+We intentionally define the handler to observe:
 
-- Proxy đã tồn tại ngay sau wiring, nhưng **target chưa được tạo**.
-- Proxy tương thích kiểu `BookingStore` nhưng không phải class `InMemoryBookingStore`.
-- Cast về concrete class thất bại, trong khi lời gọi qua interface hoạt động.
-- Lần gọi nghiệp vụ đầu tạo target; lần sau dùng lại target.
-- `equals`, `hashCode` và `toString` trong **proxy của bài** được handler xử lý bằng identity của proxy mà không làm target khởi tạo.
+- The proxy exists right after wiring, while **the target has not been created yet**.
+- The proxy is type-compatible with `BookingStore` yet is not of class `InMemoryBookingStore`.
+- Casting to the concrete class fails, whereas calls through the interface work.
+- The first business call creates the target; subsequent calls reuse the target.
+- `equals`, `hashCode`, and `toString` in **this lesson's proxy** are handled by the handler using the proxy's identity without initializing the target.
 
-Lưu **toàn bộ** mã sau thành `Main.java`:
+Save **all** of the code below as `Main.java`:
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -342,14 +342,14 @@ public class Main {
 }
 ```
 
-### Biên dịch và chạy
+### Compile and Run
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả **dự kiến**:
+**Expected** output:
 
 ```text
 Target sau constructor injection: 0
@@ -368,31 +368,31 @@ Số target đã tạo: 1
 Proxy == target? false
 ```
 
-**Điều cần rút ra:**
+**Key takeaways:**
 
-- `BookingService` nhận một `BookingStore` hợp lệ; không cần biết object đó có phải `InMemoryBookingStore` hay không.
-- Cast sang implementation sai vì receiver là **JDK dynamic proxy** sinh từ interface.
-- `getClass()` và `Proxy.isProxyClass(...)` mô tả **object được inject**, không cần target được tạo.
-- Hai lời gọi nghiệp vụ đi qua handler; handler chỉ chạy factory **một lần** khi thành công.
-- `injected == realTarget.get()` bằng `false`: proxy và target là hai instance riêng.
-- Việc handler không tạo target khi gọi `toString` là **quy tắc của mã bài này**, không phải cam kết cho mọi framework.
+- `BookingService` receives a valid `BookingStore`; it does not need to know whether that object is `InMemoryBookingStore`.
+- Casting to the implementation fails because the receiver is a **JDK dynamic proxy** generated from the interface.
+- `getClass()` and `Proxy.isProxyClass(...)` describe the **injected object**, without requiring the target to be created.
+- Both business calls go through the handler; the handler invokes the factory **only once** upon success.
+- `injected == realTarget.get()` is `false`: the proxy and target are two distinct instances.
+- The handler not creating the target on `toString` is a **rule of this lesson's code**, not a guarantee for every framework.
 
-`AtomicReference<InMemoryBookingStore>` chỉ dùng để **quan sát trong chương trình chẩn đoán**. Code nghiệp vụ không nên cần biết cách lấy target concrete để hoạt động.
+`AtomicReference<InMemoryBookingStore>` is used solely for **observation in the diagnostic program**. Business code should never need to extract the concrete target to function.
 
-### Chỉ đổi một dòng cấu hình ở composition root
+### Changing Just One Configuration Line at the Composition Root
 
-Nếu cấp thẳng target:
+If you supply the target directly:
 
 ```java
 BookingStore injected = new InMemoryBookingStore();
 BookingService service = new BookingService(injected);
 ```
 
-thì `Proxy.isProxyClass(injected.getClass())` sẽ là `false`, `injected instanceof InMemoryBookingStore` là `true`, và không có handler chặn lời gọi. **Chữ ký constructor `BookingService(BookingStore)` không thay đổi.** Đây chính là lợi ích của tách việc sử dụng dependency khỏi việc lắp ghép.
+then `Proxy.isProxyClass(injected.getClass())` will be `false`, `injected instanceof InMemoryBookingStore` is `true`, and no handler intercepts calls. **The constructor signature `BookingService(BookingStore)` does not change.** That is the benefit of separating dependency usage from wiring.
 
-## 7. Kiểm thử Java thuần để ngăn kết luận sai về proxy
+## 7. Plain Java Tests to Prevent False Conclusions About Proxies
 
-Thêm class `ProxyDiagnosticsTest` **bên ngoài class `Main`** ở cuối tệp `Main.java` của mục 6. Bài test dùng những assertion không phụ thuộc tên class proxy do JDK sinh ra.
+Add the `ProxyDiagnosticsTest` class **outside the `Main` class** at the end of `Main.java` from section 6. The test uses assertions that do not rely on JDK-generated proxy class names.
 
 ```java
 class ProxyDiagnosticsTest {
@@ -521,74 +521,74 @@ class ProxyDiagnosticsTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java ProxyDiagnosticsTest
 ```
 
-Trong quá trình chạy có thể xuất hiện những dòng `PROXY gọi: ...` do handler chẩn đoán chủ động in ra. Dòng cuối khi mọi assertion thành công:
+During execution, `PROXY gọi: ...` lines may print from the diagnostic handler. Final line when all assertions succeed:
 
 ```text
 PASS: nhận diện proxy, target và lỗi tạo muộn
 ```
 
-### Tại sao test không so sánh tên class proxy?
+### Why Doesn't the Test Compare Proxy Class Names?
 
-Tên class sinh bởi JVM hoặc thư viện có thể thay đổi theo runtime, phiên bản và cấu hình. Một assertion kiểu:
+Class names generated by the JVM or libraries can vary across runtimes, versions, and configurations. An assertion like:
 
 ```java
-// Không nên phụ thuộc tên sinh động cụ thể.
+// Should not depend on specific dynamically generated names.
 check(proxy.getClass().getName().equals("com.sun.proxy.$Proxy0"), "...");
 ```
 
-rất giòn, và không dùng được để nhận diện các kiểu proxy khác. Với bài này, kiểm tra `Proxy.isProxyClass(...)` vì **ta biết rõ đang dùng JDK dynamic proxy**. Với framework khác, nên xem API chẩn đoán đã được framework hỗ trợ hoặc metadata về bean definition, không đoán từ chuỗi tên lớp.
+is brittle, and fails to recognize other proxy kinds. In this lesson, we check `Proxy.isProxyClass(...)` because **we explicitly know we are using a JDK dynamic proxy**. With other frameworks, rely on diagnostic APIs supported by the framework or bean definition metadata, rather than guessing from class name strings.
 
-### Giới hạn của bài test
+### Scope of the Test
 
-Bài test xác minh **proxy do chính ta xây bằng JDK**. Nó không chứng minh proxy AOP của Spring có cùng `equals`/`hashCode`, cùng chính sách cache target hay cùng xử lý lỗi. Muốn biết điều đó, cần **integration test đi qua container thật** và cấu hình thực tế.
+The test verifies **a proxy we built ourselves using the JDK**. It does not prove Spring's AOP proxy has identical `equals`/`hashCode`, target caching policies, or error handling. To know that, you need **integration tests running through the real container** and actual configuration.
 
-## 8. Chẩn đoán lỗi cast và yêu cầu concrete class
+## 8. Diagnosing Cast Errors and Concrete Class Requirements
 
-Xét một service có constructor:
+Consider a service with the constructor:
 
 ```java
-// Mẫu chữ ký gây khó cho JDK interface proxy.
+// Signature pattern that causes trouble for JDK interface proxies.
 BookingService(InMemoryBookingStore store)
 ```
 
-Nếu container đang cấp một proxy **chỉ triển khai `BookingStore`**, object đó không phải `InMemoryBookingStore`. Khi điểm inject yêu cầu concrete class, container có thể **không cung cấp được đối tượng tương thích kiểu**, hoặc một phép cast trong code có thể lỗi.
+If the container provides a proxy **implementing only `BookingStore`**, that object is not an `InMemoryBookingStore`. When an injection point requires a concrete class, the container may **fail to provide a type-compatible object**, or a cast in code may throw.
 
-Điều cần làm:
+What to do:
 
-1. Đọc đúng **required type** tại injection point, bao gồm generic và qualifier nếu có.
-2. Xem implementation nào được đăng ký và kiểu proxy container thực sự tạo.
-3. Phân biệt **thiếu bean**, **nhiều bean tương thích**, **proxy không tương thích kiểu** và **lỗi khi factory tạo target**.
-4. Nếu consumer chỉ cần hành vi của `BookingStore`, đổi constructor sang **`BookingStore`** là một hướng phù hợp với DIP.
-5. Nếu consumer thật sự cần API riêng của concrete class, xem lại thiết kế hợp đồng hoặc cấu hình cách proxy phù hợp; đừng cast trong mọi method để né vấn đề.
+1. Read the exact **required type** at the injection point, including generics and qualifiers if present.
+2. Check which implementation is registered and what proxy kind the container actually creates.
+3. Distinguish **missing bean**, **multiple matching beans**, **type-incompatible proxy**, and **factory error creating target**.
+4. If the consumer only needs `BookingStore` behavior, changing the constructor to **`BookingStore`** aligns well with DIP.
+5. If the consumer genuinely needs concrete-class-specific APIs, review the contract design or configure the appropriate proxy mode; do not scatter casts across methods to dodge the issue.
 
-**Không phải mọi lỗi inject concrete class đều do proxy.** Một bean có thể chưa được đăng ký, nằm ngoài component scan, bị vô hiệu bởi profile, không thỏa qualifier hoặc có nhiều ứng viên. Phải kiểm tra nguồn thông tin của container trước khi kết luận.
+**Not every concrete-class injection failure is caused by a proxy.** A bean might be unregistered, outside component scan, disabled by profile, fail a qualifier, or have multiple candidates. Check the container's metadata before concluding.
 
-### Đừng dùng exact class để chọn hành vi nghiệp vụ
+### Never Use Exact Class to Choose Business Behavior
 
-Phản ví dụ:
+Anti-example:
 
 ```java
 if (store.getClass() == JdbcBookingStore.class) {
-    // Làm một chuyện riêng cho JDBC...
+    // Do something specific to JDBC...
 }
 ```
 
-Ngay cả khi `JdbcBookingStore` là target thật, cách viết này khiến use case lệ thuộc công nghệ; nếu receiver là proxy/subclass proxy, nhánh còn có thể không chạy. Nếu hành vi khác nhau theo môi trường, hãy để **composition root** chọn implementation; nếu chọn theo dữ liệu từng request, cung cấp **typed strategy selector** hoặc policy rõ ràng.
+Even when `JdbcBookingStore` is the real target, this couples the use case to technology; if the receiver is a proxy/subclass proxy, the branch may not execute at all. If behavior varies by environment, let the **composition root** pick the implementation; if selected per request data, provide a **typed strategy selector** or explicit policy.
 
-### Có nên “unwrap” mọi proxy?
+### Should You "Unwrap" Every Proxy?
 
-Thường **không**. “Unwrap” có thể bỏ qua interceptor, bỏ qua scope, hoặc làm consumer giữ target lâu hơn vòng đời hợp lệ. Chỉ nên sử dụng API kiểm tra target/bean của framework ở nơi chẩn đoán hoặc integration test khi nó được hỗ trợ rõ ràng; đừng dùng cách suy đoán implementation từ tên lớp rồi truy cập nội bộ proxy.
+Usually **no**. "Unwrapping" can bypass interceptors, bypass scopes, or cause a consumer to retain a target beyond its valid lifetime. Only use framework-supported target/bean inspection APIs in diagnostics or integration tests when explicitly supported; never guess implementations from class names and reach into proxy internals.
 
-## 9. Chẩn đoán target tạo muộn: startup PASS chưa chắc lần dùng đầu PASS
+## 9. Diagnosing Deferred Target Creation: Startup PASS Does Not Mean First-Use PASS
 
-Một **lazy proxy** có thể được tạo và inject thành công, nhưng target chỉ xuất hiện khi method đầu tiên cần nó.
+A **lazy proxy** can be created and injected successfully, yet the target appears only when the first method needs it.
 
 Timeline:
 
@@ -600,37 +600,37 @@ sequenceDiagram
     participant Factory as Target Factory
     participant Target as BookingStore Target
 
-    Root->>Proxy: Tạo proxy
+    Root->>Proxy: Create proxy
     Root->>Service: Inject BookingStore proxy
-    Note over Service,Factory: Target chưa nhất thiết tồn tại
+    Note over Service,Factory: Target does not necessarily exist yet
     Service->>Proxy: markConfirmed(B-101)
-    Proxy->>Factory: Tạo/resolve target
-    alt Target tạo thành công
+    Proxy->>Factory: Create/resolve target
+    alt Target created successfully
         Factory-->>Proxy: target
         Proxy->>Target: markConfirmed(B-101)
-        Target-->>Service: Kết quả qua proxy
-    else Factory thất bại
+        Target-->>Service: Result through proxy
+    else Factory fails
         Factory-->>Proxy: exception
         Proxy-->>Service: exception
     end
 ```
 
-Nếu lỗi chỉ xuất hiện ở lần dùng đầu, hãy hỏi:
+If an error surfaces only on first use, ask:
 
-- **Constructor của target có thực sự chạy ở bootstrap không?** Có lazy initialization hoặc factory provider không?
-- **Có validate cấu hình sớm không?** URL thiếu hoặc định dạng sai có thể được phát hiện ở startup dù target tạo muộn.
-- **Client đã kết nối thật chưa?** `new HttpClient(...)` không nhất thiết kiểm tra được dịch vụ ngoài đang khỏe.
-- **Lỗi thuộc factory, proxy hay nghiệp vụ của target?** Đọc stack trace và cause chain.
-- **Thử lại có xảy ra không?** Một lazy handler có thể cache lỗi, thử lại hoặc tạo target mới tùy thiết kế.
-- **Sau khi tạo thành công, ai đóng resource?** Proxy, scope manager hoặc graph owner phải có chính sách vòng đời rõ.
+- **Did the target's constructor actually run at bootstrap?** Is there lazy initialization or a factory provider?
+- **Is configuration validated early?** Missing URLs or bad formats can be caught at startup even if the target is created lazily.
+- **Has the client actually connected?** `new HttpClient(...)` does not necessarily check whether the external service is healthy.
+- **Does the error belong to the factory, the proxy, or target business logic?** Read the stack trace and cause chain.
+- **Does retrying occur?** A lazy handler may cache failures, retry, or build a fresh target depending on design.
+- **Once created successfully, who closes the resource?** The proxy, scope manager, or graph owner must have an explicit lifecycle policy.
 
-Trong `LazyStoreHandler` của ví dụ, nếu factory ném lỗi thì field `target` vẫn null. Lần gọi sau sẽ **thử lại**. Đây là chính sách riêng của handler: không nên suy rằng mọi DI container đều retry như vậy.
+In `LazyStoreHandler` from the example, if the factory throws, the `target` field stays null. Subsequent calls **retry**. That is specific to this handler's policy: do not assume every DI container retries the same way.
 
-**Phân biệt ba mốc:** tham chiếu proxy hợp lệ, target được tạo thành công, và dịch vụ ngoài đã được chứng minh sẵn sàng. Đây là ba bảo đảm khác nhau.
+**Distinguish three milestones:** a valid proxy reference, successful target creation, and proven external service readiness. These are three different guarantees.
 
-## 10. Scoped proxy: cùng tham chiếu, target thay đổi theo request
+## 10. Scoped Proxy: Same Reference, Target Changes Per Request
 
-Một lỗi khác xảy ra khi service dùng chung giữ proxy của dependency theo request. Tham chiếu `RequestContext` trong service có thể **không đổi**, nhưng proxy giải quyết **target khác nhau** tùy request đang hoạt động.
+Another error occurs when a shared service holds a proxy for a request-scoped dependency. The `RequestContext` reference in the service may remain **unchanged**, yet the proxy resolves **different targets** depending on the active request.
 
 ```mermaid
 flowchart TD
@@ -642,34 +642,34 @@ flowchart TD
     TARGETB["RequestContext target B"]
 
     SERVICE -->|"field"| PROXY
-    A -. "kích hoạt scope"| TARGETA
-    B -. "kích hoạt scope"| TARGETB
-    PROXY -. "khi đang xử lý A"| TARGETA
-    PROXY -. "khi đang xử lý B"| TARGETB
+    A -. "activates scope" .-> TARGETA
+    B -. "activates scope" .-> TARGETB
+    PROXY -. "while handling A" .-> TARGETA
+    PROXY -. "while handling B" .-> TARGETB
 ```
 
-Những điều cần kiểm chứng:
+What to verify:
 
-| Câu hỏi | Cách nhìn đúng |
+| Question | Accurate View |
 | --- | --- |
-| `proxy` có giữ nguyên giữa A và B? | Có thể có, nếu proxy sống cùng service singleton. |
-| `targetA == targetB`? | Thường không nếu mỗi request có target riêng, nhưng cần xem scope contract cụ thể. |
-| Vì sao một field `final RequestContext` vẫn trả dữ liệu khác theo request? | Field giữ **proxy**, còn proxy tra target theo scope mỗi khi gọi. |
-| Điều gì xảy ra ngoài request? | Framework có thể báo không có active scope/target. |
-| Vì sao async task dùng proxy bị lỗi? | Task có thể chạy ở thread/context khác hoặc sau khi request scope kết thúc. |
-| Có thể cache target A để dùng sau request? | Thường không an toàn: phá ranh giới vòng đời và có nguy cơ trộn dữ liệu. |
+| Does `proxy` remain the same between A and B? | Possibly yes, if the proxy lives alongside the singleton service. |
+| Is `targetA == targetB`? | Usually no if each request gets its own target, though check the specific scope contract. |
+| Why does a `final RequestContext` field return different data per request? | The field holds the **proxy**, and the proxy looks up the target by scope on each call. |
+| What happens outside a request? | The framework may report no active scope/target. |
+| Why do async tasks using the proxy fail? | Tasks may run on another thread/context or after the request scope ended. |
+| Can target A be cached for use after the request? | Usually unsafe: breaks lifecycle boundaries and risks mixing data. |
 
-Để debug, không nên chỉ log `System.identityHashCode(proxy)` một lần rồi tuyên bố mọi request dùng cùng context. Cần quan sát **scope activation và target mà framework giải quyết trong từng lời gọi** bằng cơ chế chẩn đoán được hỗ trợ.
+For debugging, do not log `System.identityHashCode(proxy)` once and claim every request shares the same context. Observe **scope activation and the target resolved by the framework on each call** using supported diagnostic mechanisms.
 
-### Khi bất đồng bộ xuất hiện
+### When Asynchrony Appears
 
-`CompletableFuture`, `ExecutorService` hoặc message listener có thể chạy ở thread khác. DI không tự truyền `ThreadLocal`/request scope/security context qua mọi async boundary. Thay vì để một background task giữ target request-scoped, hãy truyền **command/value object chứa dữ liệu cần thiết đã được kiểm tra** và thiết kế việc xác thực/quyền, resource lifetime và context propagation phù hợp.
+`CompletableFuture`, `ExecutorService`, or message listeners may execute on different threads. DI does not automatically propagate `ThreadLocal`/request scopes/security contexts across every async boundary. Instead of letting a background task hold a request-scoped target, pass a **command/value object carrying validated required data** and design authentication/authorization, resource lifetimes, and context propagation appropriately.
 
-Nếu cần scoped proxy để tích hợp, hãy kiểm tra đúng cơ chế propagation của framework và test trường hợp không có active scope. Không dùng thử một request thành công làm bằng chứng rằng background task luôn có cùng context.
+If a scoped proxy is needed for integration, verify the framework's exact propagation mechanism and test the inactive-scope case. Do not treat a single succeeding request as proof that background tasks always share the same context.
 
-## 11. AOP proxy: vì sao annotation “không chạy”?
+## 11. AOP Proxy: Why Annotations "Don't Run"?
 
-Nhiều framework áp dụng giao dịch, bảo mật, cache hoặc metrics bằng **interceptor/proxy**. Khi lời gọi đi **qua proxy**, interceptor có cơ hội chạy. Nhưng trong một cơ chế **proxy-based interception**, lời gọi nội bộ qua `this` có thể đi thẳng đến method trên target và **bỏ qua proxy bên ngoài**.
+Many frameworks apply transactions, security, caching, or metrics via **interceptors/proxies**. When calls pass **through the proxy**, interceptors have a chance to run. However, in a **proxy-based interception** mechanism, internal calls via `this` can go straight to the target method and **bypass the outer proxy**.
 
 ```mermaid
 sequenceDiagram
@@ -679,58 +679,58 @@ sequenceDiagram
     participant Advice as Interceptor
 
     Caller->>Proxy: confirm()
-    Proxy->>Advice: Advice quanh confirm()
+    Proxy->>Advice: Advice around confirm()
     Advice->>Target: confirm()
     Target->>Target: this.persist()
-    Note over Target: persist() không đi qua proxy ngoài
-    Target-->>Advice: Kết quả
-    Advice-->>Proxy: Hoàn tất
-    Proxy-->>Caller: Kết quả
+    Note over Target: persist() bypasses outer proxy
+    Target-->>Advice: Result
+    Advice-->>Proxy: Done
+    Proxy-->>Caller: Result
 ```
 
-Phản ví dụ khái niệm:
+Conceptual anti-example:
 
 ```java
-// Mã khái niệm; không phải chương trình JDK thuần.
+// Conceptual code; not a plain JDK program.
 class BookingOperations {
     void confirm() {
-        persist(); // self-invocation trên this.
+        persist(); // self-invocation on this.
     }
 
     @Transactional
     void persist() {
-        // Nếu advice chỉ áp khi gọi qua proxy,
-        // lời gọi từ confirm() có thể bỏ qua nó.
+        // If advice applies only when called through proxy,
+        // the call from confirm() may bypass it.
     }
 }
 ```
 
-**Không phải mọi cơ chế interception đều giống nhau.** Aspect weaving, proxy based AOP và các container khác có giới hạn khác nhau; visibility, phương thức `final`, kiểu proxy và cấu hình transaction đều quan trọng.
+**Not every interception mechanism is the same.** Aspect weaving, proxy-based AOP, and different containers have distinct limitations; visibility, `final` methods, proxy kinds, and transaction config all matter.
 
-### Checklist cho trường hợp annotation không có hiệu lực
+### Checklist When an Annotation Has No Effect
 
-1. Đối tượng caller giữ có đúng là **proxy được container quản lý** không, hay được tạo bằng `new` trực tiếp?
-2. Cơ chế AOP/proxy có được bật và có interceptor tương ứng không?
-3. Annotation đang áp cho **method/class nào**? Method đó có thể được intercept bằng cơ chế proxy hiện tại không?
-4. Lời gọi từ ngoài đi qua proxy hay target gọi chính nó qua `this`?
-5. Có nhiều instance/context khiến caller giữ một object không do container quản lý không?
-6. Có lỗi transaction scope hoặc async boundary làm thay đổi ngữ cảnh không?
-7. Test có đi qua proxy thật không? Unit test bằng `new Service(fake)` **không chứng minh** lời gọi AOP đã diễn ra.
+1. Is the object held by the caller actually the **container-managed proxy**, or was it created directly with `new`?
+2. Is the AOP/proxy mechanism enabled and is the corresponding interceptor active?
+3. On **which method/class** is the annotation placed? Can that method be intercepted under the current proxy mechanism?
+4. Do external calls go through the proxy, or does the target call itself via `this`?
+5. Are there multiple instances/contexts causing the caller to hold an unmanaged object?
+6. Is a transaction scope or async boundary altering the context?
+7. Do tests go through the real proxy? Unit tests using `new Service(fake)` **do not prove** AOP invocations occur.
 
-Nếu transaction là bảo đảm cốt lõi, hãy viết **integration test ở đường gọi thực**, không chỉ kiểm tra method có annotation trong mã nguồn.
+If transactions are a core guarantee, write **integration tests along the real call path**, rather than just seeing the annotation in source code.
 
-### Có nên sửa bằng cách tự gọi `ApplicationContext.getBean(this)`?
+### Should You Fix It by Calling `ApplicationContext.getBean(this)`?
 
-Không nên chọn đây làm cách mặc định. Nó đưa container lookup vào logic ứng dụng, khiến dependency ẩn và có thể làm phức tạp vòng đời hoặc tạo vòng tham chiếu. Thường nên xem lại **transaction boundary**, tách cộng tác viên qua constructor khi hợp lý, hoặc dùng cơ chế interception/framework được cấu hình đúng.
+Do not pick this as the default fix. It introduces container lookups into application logic, hides dependencies, and can complicate lifecycles or create circular references. Usually it is better to review **transaction boundaries**, extract a collaborator via constructor where sensible, or configure interception/framework mechanisms properly.
 
-## 12. Bình đẳng, hash code và logging: những bẫy nhỏ nhưng tốn thời gian
+## 12. Equality, Hash Code, and Logging: Small Yet Time-Consuming Traps
 
-Khi có proxy, `equals`, `hashCode` và `toString` có thể do handler/interceptor xử lý. **Không có một quy tắc equality chung cho mọi framework proxy**.
+With proxies, `equals`, `hashCode`, and `toString` may be handled by handlers/interceptors. **There is no single universal equality rule across all framework proxies.**
 
-Trong ví dụ mục 6, handler cố ý định nghĩa:
+In the section 6 example, the handler deliberately defines:
 
 ```java
-// Trong handler của bài:
+// In this lesson's handler:
 case "equals":
     return proxy == args[0];
 case "hashCode":
@@ -739,117 +739,117 @@ case "toString":
     return "DiagnosticBookingStoreProxy";
 ```
 
-Vì vậy, `proxy.equals(proxy)` đúng, `proxy.equals(target)` sai, và `proxy.toString()` **không khởi tạo target**. Đây chỉ là semantics do bài học viết.
+Thus, `proxy.equals(proxy)` is true, `proxy.equals(target)` is false, and `proxy.toString()` **does not initialize the target**. These are strictly semantics written for this lesson.
 
-Các vấn đề thực tế:
+Practical pitfalls:
 
-- Dùng proxy làm key trong `HashMap` rồi so sánh bằng equality của target có thể cho kết quả khác dự đoán.
-- Dùng `getClass()` để kiểm tra “cùng loại entity” sẽ loại nhầm subclass proxy nếu đó không phải mục tiêu.
-- Log `toString()` có thể đi qua interceptor, tải target hoặc làm lộ dữ liệu tùy implementation.
-- So sánh identity giữa hai proxy không chứng minh chúng dùng hai backend/target độc lập.
-- Hai proxy khác nhau **có thể** ủy quyền đến cùng một target, và một proxy **có thể** ủy quyền đến nhiều target theo scope.
+- Using a proxy as a `HashMap` key and comparing against target equality can yield unexpected results.
+- Using `getClass()` to check "same entity type" will falsely reject subclass proxies when that is not intended.
+- Logging `toString()` may invoke interceptors, trigger lazy target loading, or expose data depending on implementation.
+- Comparing identity between two proxies does not prove they use two independent backends/targets.
+- Two different proxies **can** delegate to the same target, and one proxy **can** delegate to multiple targets by scope.
 
-Đừng dùng đối tượng proxy làm nguồn suy luận nghiệp vụ về danh tính một booking. Danh tính nghiệp vụ thường được biểu diễn bằng ID/value object rõ ràng; danh tính object Java chỉ liên quan tới tham chiếu trong object graph.
+Do not use proxy objects as the source of business inference about a booking's identity. Business identity is typically represented by an explicit ID/value object; Java object identity concerns references in the object graph.
 
-## 13. Debug proxy cùng với scope, thread safety và ownership
+## 13. Debugging Proxies Alongside Scope, Thread Safety, and Ownership
 
-Proxy có thể hỗ trợ lazy, scope hoặc AOP, nhưng không bảo đảm target được dùng chung một cách an toàn:
+Proxies can support laziness, scoping, or AOP, yet do not guarantee the target is shared safely:
 
-| Tình huống | Điều cần kiểm tra |
+| Situation | What to Check |
 | --- | --- |
-| Một lazy proxy cache một target singleton có `HashMap` mutable | Target có thread-safe khi nhiều request cùng gọi không? |
-| Một scoped proxy tra target request-specific | Scope có active đúng request và không bị truyền nhầm sang task khác không? |
-| Proxy tạo client tốn tài nguyên ở lần dùng đầu | Có xử lý lỗi factory và dọn resource nếu khởi tạo một phần thất bại không? |
-| Consumer gọi `close()` trên dependency inject | Consumer có thật sự là owner không, hay client được nhiều bean dùng chung? |
-| Container shutdown trong khi task còn chạy | Có dừng nhận task, chờ tác vụ và đóng theo thứ tự phù hợp không? |
-| Target hoặc proxy được cache trong biến static toàn cục | Có làm rò scope, giữ dữ liệu cũ hoặc phá shutdown không? |
+| A lazy proxy caches a singleton target with a mutable `HashMap` | Is the target thread-safe when concurrent requests call it? |
+| A scoped proxy resolves a request-specific target | Is the scope active for the right request and not leaked to another task? |
+| Proxy constructs a heavy client on first use | Are factory errors handled and partially created resources cleaned up on failure? |
+| Consumer calls `close()` on an injected dependency | Is the consumer truly the owner, or is the client shared across multiple beans? |
+| Container shuts down while tasks are still running | Does it stop accepting tasks, await in-flight work, and close in the right order? |
+| Target or proxy cached in a global static variable | Does it leak scope, retain stale data, or break shutdown? |
 
-**Constructor injection** giúp hợp đồng rõ ràng; nó không làm target thread-safe. `volatile` trong lazy handler giúp công bố reference đúng theo Java Memory Model, nhưng không làm `HashSet` bên trong target an toàn cho cập nhật đồng thời.
+**Constructor injection** clarifies contracts; it does not make targets thread-safe. `volatile` in the lazy handler publishes the reference properly per the Java Memory Model, yet does not make the `HashSet` inside the target safe for concurrent updates.
 
-Ví dụ `InMemoryBookingStore` trong mục 6 dùng `HashSet` để minh họa lần lượt từng lời gọi; không nên đem instance này phục vụ nhiều thread mà không thay bằng implementation có bảo đảm đồng thời phù hợp.
+The `InMemoryBookingStore` in section 6 uses `HashSet` to illustrate sequential calls; do not serve concurrent threads with this instance without switching to an implementation with appropriate concurrency guarantees.
 
-**Resource ownership:** Nếu proxy/lifecycle manager quản lý target có kết nối/luồng, business service thường chỉ là consumer. Đừng tự đóng tài nguyên dùng chung sau mỗi request. Và nếu target factory mở socket rồi ném exception **trước khi trả target**, factory cần tự dọn phần nội bộ đã mở; proxy không thể đóng một object chưa từng được bàn giao thành công.
+**Resource ownership:** If a proxy/lifecycle manager manages a target holding connections/threads, the business service is usually just a consumer. Do not close shared resources after each request. And if a target factory opens sockets and throws **before returning the target**, the factory must clean up what it opened internally; the proxy cannot close an object never handed over.
 
-## 14. Phân tầng kiểm thử để khoanh vùng nguyên nhân
+## 14. Layering Tests to Isolate the Root Cause
 
-Một lỗi DI đôi khi chỉ xuất hiện ở production vì đơn vị kiểm thử không chạy cấu hình proxy thật. Ta cần phân biệt:
+A DI bug sometimes surfaces only in production because unit tests do not run the real proxy configuration. We must distinguish:
 
-| Điều muốn chứng minh | Cách kiểm thử hợp lý | Không chứng minh được điều gì? |
+| What You Want to Prove | Appropriate Test | What Does It Not Prove? |
 | --- | --- | --- |
-| `BookingService` gọi `BookingStore` đúng và xử lý dữ liệu đúng | Unit test Java thuần bằng fake, inject qua constructor. | Không chứng minh container đang tạo JDK/subclass proxy. |
-| JDK proxy tự viết chuyển tiếp, tạo target lazy và xử lý lỗi | `ProxyDiagnosticsTest` ở mục 7. | Không chứng minh proxy của Spring có cùng semantics. |
-| Container đăng ký bean và chọn đúng ứng viên | Wiring/context integration test. | Không tự chứng minh adapter có đúng logic nghiệp vụ. |
-| Runtime reference có kiểu tương thích injection point | Container integration test với cấu hình thực. | Không bảo đảm backend/network đã sẵn sàng. |
-| Advice transaction/security chạy đúng | Integration test **gọi qua proxy thật**. | Không đủ chỉ nhìn annotation hoặc gọi target trực tiếp. |
-| Request-scoped proxy chọn đúng target | Integration test trong hai scope/request rõ ràng. | Không chứng minh async propagation tự động. |
-| Lazy target chỉ tạo khi cần | Kiểm thử số lần factory và thời điểm gọi trong cấu hình thật. | Không chứng minh backend luôn khỏe về sau. |
-| Resource đóng đúng lúc shutdown | Lifecycle/integration test theo owner và scope. | Không thể suy từ việc bean có interface `AutoCloseable`. |
+| `BookingService` calls `BookingStore` and processes data properly | Plain Java unit test with fakes, constructor-injected. | Does not prove the container builds JDK/subclass proxies. |
+| Hand-written JDK proxy forwards, lazily builds target, and handles errors | `ProxyDiagnosticsTest` in section 7. | Does not prove Spring proxies share the exact same semantics. |
+| Container registers bean and chooses the right candidate | Wiring/context integration test. | Does not itself prove the adapter's business logic is right. |
+| Runtime reference type is compatible with injection point | Container integration test with real configuration. | Does not guarantee backend/network readiness. |
+| Transaction/security advice runs properly | Integration test **calling through the real proxy**. | Checking annotations or calling target directly is insufficient. |
+| Request-scoped proxy selects the right target | Integration test across two distinct scopes/requests. | Does not prove automatic async propagation. |
+| Lazy target created only when needed | Verify factory invocation count and call timing under real config. | Does not prove backend stays healthy later. |
+| Resources close properly at shutdown | Lifecycle/integration test per owner and scope. | Cannot be inferred merely from implementing `AutoCloseable`. |
 
-Khi test fail, hãy khoanh vùng:
+When tests fail, isolate by layer:
 
-1. **Unit test fail:** thường cần kiểm tra logic consumer/hợp đồng fake.
-2. **Unit pass, proxy unit fail:** handler, delegation, identity hoặc lazy semantics sai.
-3. **Proxy unit pass, container integration fail:** bean registration, proxy mode, scope hoặc advice configuration có vấn đề.
-4. **Container integration pass, production fail:** dữ liệu, hạ tầng ngoài, concurrency, configuration drift hoặc thời gian/scope thực tế khác.
+1. **Unit test fails:** typically inspect consumer logic or fake contracts.
+2. **Unit passes, proxy unit fails:** handler, delegation, identity, or lazy semantics are broken.
+3. **Proxy unit passes, container integration fails:** bean registration, proxy mode, scope, or advice configuration is broken.
+4. **Container integration passes, production fails:** data, external infrastructure, concurrency, configuration drift, or real timing/scope differs.
 
-Đây là chiến lược phân lớp **bằng chứng**, không phải khẳng định mọi lỗi chỉ có một nguyên nhân ở một tầng.
+This is a strategy for layering **evidence**, not a claim that every bug has only one cause in a single layer.
 
-## 15. Runbook chẩn đoán có thể áp dụng cho một lỗi thực tế
+## 15. Diagnostic Runbook Applicable to a Real Incident
 
-Khi phát sinh lỗi proxy/kiểu runtime, hãy điền bảng dưới đây trước khi sửa code:
+When a proxy/runtime-type error occurs, fill in the table below before editing code:
 
-| Thông tin cần thu thập | Ví dụ ghi nhận |
+| Information to Gather | Example Note |
 | --- | --- |
-| Điểm inject | `BookingService(BookingStore store)` |
-| Kiểu yêu cầu | `BookingStore`, không phải concrete class |
-| Bean/adapter dự kiến | `JdbcBookingStore` ở production |
-| Class runtime được cấp | JDK dynamic proxy (xác nhận qua API phù hợp) |
-| Target được giải quyết | JDBC adapter khi lần dùng đầu |
-| Thời điểm lỗi | Sau startup, ở `confirm("B-101")` |
-| Exception gốc | Lỗi factory/kết nối hoặc cast, theo cause chain |
-| Thread/scope | Request HTTP, hay background task ngoài scope |
-| Đường gọi | Controller → proxy → interceptor → target |
-| Bảo đảm bị thiếu | Interface compatibility, active scope, hoặc backend readiness |
-| Test tái hiện | Unit proxy + integration context |
-| Thay đổi cần kiểm chứng | Injection type/cấu hình proxy, không sửa ngẫu nhiên annotation |
+| Injection point | `BookingService(BookingStore store)` |
+| Required type | `BookingStore`, not concrete class |
+| Expected bean/adapter | `JdbcBookingStore` in production |
+| Supplied runtime class | JDK dynamic proxy (confirmed via appropriate API) |
+| Resolved target | JDBC adapter on first use |
+| Failure timing | Post-startup, inside `confirm("B-101")` |
+| Root exception | Factory/connection error or cast, per cause chain |
+| Thread/scope | HTTP request, or background task out of scope |
+| Call path | Controller → proxy → interceptor → target |
+| Missing guarantee | Interface compatibility, active scope, or backend readiness |
+| Reproduction test | Proxy unit + context integration |
+| Change to verify | Injection type/proxy config, not random annotation edits |
 
-### Những việc nên thử trước
+### What to Try First
 
-- Kiểm tra **constructor signature** và nơi thực sự tạo/cấp object.
-- Ghi class runtime của injected object trong môi trường kiểm soát (không ghi dữ liệu nhạy cảm).
-- Nếu biết chắc là JDK proxy, kiểm tra `Proxy.isProxyClass(...)`; nếu không, dùng cơ chế chẩn đoán được framework hỗ trợ.
-- So sánh lần chạy **inject target trực tiếp** và **inject proxy** trong một test nhỏ để xác định hành vi chỉ có ở proxy.
-- Theo dõi log tạo target, scope activation và nguyên nhân gốc của exception.
-- Tái hiện lời gọi **qua proxy từ ngoài** và **self-invocation** nếu liên quan AOP.
-- Xác định caller đang giữ **proxy được inject** hay một object tự tạo bằng `new`.
-- Chỉ sửa sau khi đã có một **giả thuyết kiểm chứng được** và test chống tái phát.
+- Inspect the **constructor signature** and where objects are actually created/supplied.
+- Log the runtime class of the injected object in a controlled environment (without logging sensitive data).
+- If known to be a JDK proxy, check `Proxy.isProxyClass(...)`; otherwise use framework-supported diagnostic mechanisms.
+- Compare **direct target injection** vs. **proxy injection** in a small test to isolate proxy-specific behavior.
+- Trace target creation logs, scope activation, and exception root causes.
+- Reproduce calls **through the proxy from outside** vs. **self-invocation** if AOP is involved.
+- Verify whether the caller holds the **injected proxy** or an object created via `new`.
+- Fix only after forming a **testable hypothesis** and regression test.
 
-Không bắt đầu bằng việc đổi mọi bean sang `@Primary`, thêm qualifier tùy ý hoặc tắt AOP. Những thay đổi này có thể chỉ **che triệu chứng**, tạo sai lệch khác và không giải quyết gốc rễ.
+Do not begin by switching every bean to `@Primary`, adding arbitrary qualifiers, or turning off AOP. Such changes can simply **mask symptoms**, create different mismatches, and fail to fix the root cause.
 
-## 16. Sai lầm thường gặp khi chẩn đoán
+## 16. Common Diagnostic Pitfalls
 
-| Sai lầm | Vì sao dẫn tới kết luận sai? | Cách làm tốt hơn |
+| Pitfall | Why It Leads to Wrong Conclusions | Better Practice |
 | --- | --- | --- |
-| “Inject thành công nghĩa là target đã được tạo.” | Proxy/lazy có thể chưa khởi tạo target. | Theo dõi factory/target readiness riêng. |
-| “`getClass()` sẽ trả class implementation.” | Nó trả class của object được inject, có thể là proxy. | Xác định lớp proxy và target như hai khái niệm. |
-| “`Proxy.isProxyClass` trả false nghĩa là không có proxy.” | Nó chỉ nhận diện **JDK dynamic proxy**. | Kiểm tra cơ chế subclass proxy/framework khác. |
-| “`instanceof Interface` nghĩa là cast về Implementation an toàn.” | Interface proxy có thể không kế thừa implementation. | Consumer phụ thuộc contract, tránh cast. |
-| “Dùng `getClass() == Target.class` là cách phân biệt adapter.” | Subclass proxy khiến exact-class check sai. | Chọn adapter ở composition root/typed policy. |
-| “Cùng một proxy nên luôn cùng target.” | Scoped proxy có thể tra nhiều target. | Xem scope/target resolution theo request. |
-| “Hai proxy khác nhau nên hai database độc lập.” | Hai proxy có thể dùng chung backend/target. | Kiểm tra dữ liệu và ownership thực tế. |
-| “Annotation đã có nên advice chắc chắn chạy.” | Có thể self-invocation hoặc gọi target ngoài proxy. | Test đường proxy thực và cấu hình interceptor. |
-| “Unit test với fake chứng minh transaction proxy đúng.” | Fake bỏ qua container/AOP. | Thêm integration test qua proxy thật. |
-| “Constructor inject proxy nên hoàn toàn an toàn đa luồng.” | Target mutable vẫn có race. | Đánh giá contract concurrency của target. |
-| “Lỗi `ClassCastException` thì buộc container cấp concrete class.” | Làm consumer gắn với implementation và có thể phá abstraction. | Xem lại required contract; chỉ dùng concrete khi thực sự cần. |
-| “Unwrap target để gọi thẳng sẽ giải quyết mọi lỗi.” | Có thể bỏ qua scope, security, transaction và lifecycle. | Sửa contract/configuration/call path thay vì bypass proxy. |
-| “`toString()` vô hại và luôn chỉ in tên class.” | Handler có thể có side effect hoặc lộ dữ liệu. | Log thông tin chẩn đoán đã được kiểm soát. |
-| “DI container phải tự dọn mọi target tạo lỗi một phần.” | Tài nguyên mở trong factory trước khi trả target có thể chưa đăng ký lifecycle. | Factory tự dọn phần chưa bàn giao; owner đóng phần đã sở hữu. |
+| "Injection succeeded means target was created." | Proxy/lazy may not have initialized target yet. | Track factory/target readiness separately. |
+| "`getClass()` returns the implementation class." | It returns the injected object's class, which may be a proxy. | Treat proxy class and target class as two distinct concepts. |
+| "`Proxy.isProxyClass` returning false means no proxy." | It detects only **JDK dynamic proxies**. | Check subclass proxies or other framework mechanisms. |
+| "`instanceof Interface` means casting to Implementation is safe." | Interface proxies may not extend implementations. | Consumers depend on contracts; avoid casting. |
+| "Checking `getClass() == Target.class` distinguishes adapters." | Subclass proxies break exact-class checks. | Select adapters at composition root/typed policy. |
+| "Same proxy always means same target." | Scoped proxies can resolve multiple targets. | Inspect scope/target resolution per request. |
+| "Two different proxies mean two independent databases." | Two proxies can share the same backend/target. | Verify actual data and ownership. |
+| "Annotation is present so advice definitely runs." | Self-invocation or direct non-proxied target calls may occur. | Test the actual proxy call path and interceptor config. |
+| "Unit tests with fakes prove transaction proxies work." | Fakes bypass container/AOP. | Add integration tests through real proxies. |
+| "Constructor-injecting a proxy guarantees full thread safety." | Mutable targets can still race. | Evaluate the target's concurrency contract. |
+| "`ClassCastException` means force container to give concrete class." | Couples consumer to implementation and can break abstraction. | Review required contract; use concrete only when truly needed. |
+| "Unwrapping target to call directly solves everything." | Can bypass scopes, security, transactions, and lifecycles. | Fix contract/configuration/call path instead of bypassing proxy. |
+| "`toString()` is harmless and only prints class name." | Handlers may have side effects or leak data. | Log controlled diagnostic details. |
+| "DI container must auto-clean any partially failed target." | Resources opened inside factory before returning may lack lifecycle registration. | Factory cleans unreturned parts; owner closes owned parts. |
 
-## 17. Bài thực hành tự đánh giá
+## 17. Self-Assessment Practice Exercises
 
-### Bài 1 — Dự đoán runtime type
+### Exercise 1 — Predicting Runtime Types
 
-Với `Main.java` ở mục 6, dự đoán kết quả của:
+With `Main.java` in section 6, predict the results of:
 
 ```java
 Proxy.isProxyClass(injected.getClass());
@@ -858,64 +858,64 @@ injected instanceof InMemoryBookingStore;
 injected.getClass() == InMemoryBookingStore.class;
 ```
 
-Biểu thức nào kiểm tra hợp đồng, biểu thức nào kiểm tra concrete type, biểu thức nào chỉ kiểm tra một **cơ chế proxy cụ thể**? Vì sao cùng một reference không thể bị ép sang `InMemoryBookingStore` trong ví dụ?
+Which expression checks the contract, which checks concrete types, and which checks only a **specific proxy mechanism**? Why cannot that same reference be cast to `InMemoryBookingStore` in the example?
 
-### Bài 2 — Định vị thời điểm lỗi
+### Exercise 2 — Pinpointing Failure Timing
 
-Đổi factory của `newLazyProxy(...)` thành lambda ném `IllegalStateException("Không khởi tạo được target")`. Lỗi có xuất hiện khi tạo `BookingService` không? Nó xuất hiện khi lệnh nào được gọi? Nếu gọi tiếp, handler có thử factory lần nữa không?
+Change the `newLazyProxy(...)` factory to a lambda throwing `IllegalStateException("Cannot initialize target")`. Does the error appear when creating `BookingService`? Which statement triggers it? If called again, does the handler retry the factory?
 
-### Bài 3 — Thay injection type
+### Exercise 3 — Changing Injection Type
 
-Một constructor đang nhận `JdbcBookingStore` và container inject proxy chỉ triển khai `BookingStore`. Hãy giải thích sự không tương thích kiểu; sửa consumer để chỉ cần `BookingStore`. Có trường hợp nào việc đổi sang interface **không đủ** để khắc phục, chẳng hạn bean chưa đăng ký hoặc target factory lỗi?
+A constructor accepts `JdbcBookingStore` while the container injects a proxy implementing only `BookingStore`. Explain the type incompatibility; refactor the consumer to require only `BookingStore`. Are there cases where switching to the interface is **not enough** to fix things, such as an unregistered bean or failing target factory?
 
-### Bài 4 — Scoped proxy
+### Exercise 4 — Scoped Proxy
 
-Một singleton service giữ `RequestAuditContext` proxy. Vẽ object graph trước và sau hai request A, B. Chỉ ra identity của proxy, identity của hai target, và đường gọi nào có thể thất bại khi không có active request scope.
+A singleton service holds a `RequestAuditContext` proxy. Draw the object graph before and after two requests A and B. Indicate the proxy's identity, the identities of the two targets, and which call path can fail when no active request scope exists.
 
-### Bài 5 — Self-invocation
+### Exercise 5 — Self-Invocation
 
-Giả sử `confirm()` trong target gọi `this.persist()` còn advice giao dịch chỉ áp khi đi qua proxy. Hãy so sánh `controller -> proxy.persist()` với `controller -> proxy.confirm() -> target.persist()`. Vì sao hai đường gọi có thể khác nhau? Test nào nên chứng minh điều này?
+Suppose `confirm()` on the target calls `this.persist()` while transactional advice applies only when going through the proxy. Compare `controller -> proxy.persist()` with `controller -> proxy.confirm() -> target.persist()`. Why can the two call paths differ? What test should prove this?
 
-### Bài 6 — Phân biệt loại lỗi
+### Exercise 6 — Classifying Error Types
 
-Bạn gặp ba hiện tượng:
+You observe three phenomena:
 
-- Không có bean phù hợp cho điểm inject.
-- Có bean, nhưng runtime reference không cast được về concrete class.
-- Đã inject thành công, nhưng lần gọi đầu bị lỗi tạo target.
+- No matching bean exists for the injection point.
+- A bean exists, yet the runtime reference cannot cast to the concrete class.
+- Injection succeeded, yet the first call hits a target-creation error.
 
-Hãy xếp mỗi hiện tượng vào một nhóm: **registration/resolution**, **proxy type compatibility**, hoặc **deferred target creation**. Với mỗi nhóm, nêu bằng chứng cần thu thập trước khi sửa.
+Assign each phenomenon to one category: **registration/resolution**, **proxy type compatibility**, or **deferred target creation**. For each category, state what evidence to collect before fixing.
 
-### Bài 7 — Scope, async và dữ liệu
+### Exercise 7 — Scope, Async, and Data
 
-Một background job được gửi vào executor sau khi request HTTP kết thúc. Job giữ một scoped proxy và cố lấy `tenantId` từ request context. Hãy đề xuất thiết kế command phù hợp để job có dữ liệu cần thiết, đồng thời vẫn thực hiện kiểm tra quyền và quản lý tài nguyên đúng vòng đời.
+A background job is submitted to an executor after an HTTP request finishes. The job holds a scoped proxy and tries to fetch `tenantId` from the request context. Propose a command design so the job receives needed data while still enforcing permission checks and proper resource lifecycle management.
 
-### Bài 8 — Debug có giới hạn
+### Exercise 8 — Bounded Debugging
 
-Viết một danh sách thông tin chẩn đoán an toàn (class runtime, bean name, scope, method, timestamp, exception cause). Những thông tin nào **không nên** in ra log, chẳng hạn token hay toàn bộ request? Khi nào việc gọi `toString()` trên object có proxy có thể gây tác dụng phụ?
+Write a list of safe diagnostic fields (runtime class, bean name, scope, method, timestamp, exception cause). Which details should **not** be printed to logs, such as tokens or full requests? When can calling `toString()` on a proxied object cause side effects?
 
-### Gợi ý tự đối chiếu
+### Self-Check Hints
 
-- **Bài 1:** `Proxy.isProxyClass` đúng với JDK proxy của ví dụ; `instanceof BookingStore` đúng; hai kiểm tra concrete class sai. Interface proxy không kế thừa `InMemoryBookingStore`.
-- **Bài 2:** constructor consumer không chạy factory; lỗi xuất hiện ở lần gọi method cần target. Handler minh họa không cache lỗi nên lần dùng sau thử lại.
-- **Bài 3:** interface proxy không gán được cho tham số concrete implementation; consumer nên yêu cầu hợp đồng nếu đủ. Nhưng vẫn phải kiểm tra bean registration, qualifier, scope và factory.
-- **Bài 4:** singleton service có thể giữ cùng proxy; scope A/B cấp hai target khác nhau. Ngoài scope, resolve target có thể thất bại tùy framework.
-- **Bài 5:** self-invocation qua `this` thường bỏ qua proxy-based interceptor của method được gọi nội bộ; cần integration test đường gọi thật.
-- **Bài 6:** lần lượt là registration/resolution, proxy type compatibility và deferred target creation; stack trace, type metadata, log khởi tạo giúp phân biệt.
-- **Bài 7:** truyền một command/value object chứa dữ liệu cần thiết đã được kiểm tra, quản lý ngữ cảnh bảo mật và executor theo chính sách; không giữ request-scoped target quá lifetime.
-- **Bài 8:** log tối thiểu có thể giúp nhận diện cơ chế proxy và vị trí lỗi, nhưng không in secret, dữ liệu cá nhân không cần thiết hoặc giả định `toString()` vô hại.
+- **Exercise 1:** `Proxy.isProxyClass` is true for the example's JDK proxy; `instanceof BookingStore` is true; both concrete-class checks are false. An interface proxy does not extend `InMemoryBookingStore`.
+- **Exercise 2:** Consumer constructor does not run the factory; the error appears on the first method call needing the target. The illustrative handler does not cache errors, so subsequent calls retry.
+- **Exercise 3:** An interface proxy is not assignable to a concrete implementation parameter; the consumer should require the contract if sufficient. Yet you must still verify bean registration, qualifiers, scopes, and factories.
+- **Exercise 4:** The singleton service can retain the same proxy; scopes A/B supply two different targets. Outside a scope, resolving the target can fail depending on the framework.
+- **Exercise 5:** Self-invocation via `this` typically bypasses proxy-based interceptors on the internally called method; integration tests along the real call path are needed.
+- **Exercise 6:** Respectively registration/resolution, proxy type compatibility, and deferred target creation; stack traces, type metadata, and init logs help distinguish them.
+- **Exercise 7:** Pass a command/value object holding validated needed data, managing security context and executor per policy; do not retain request-scoped targets beyond their lifetime.
+- **Exercise 8:** Minimal logs help identify proxy mechanisms and failure sites, without printing secrets, unnecessary personal data, or assuming `toString()` is side-effect-free.
 
-## 18. Kết luận và checklist nhanh
+## 18. Conclusion and Quick Checklist
 
-Trước khi quyết định sửa code do một sự cố proxy, hãy xác nhận:
+Before deciding to edit code for a proxy incident, confirm:
 
-- [ ] Đã biết **kiểu constructor yêu cầu** và **object runtime được inject**.
-- [ ] Không dùng `getClass()`/cast concrete class để suy luận nghiệp vụ khi chỉ cần interface.
-- [ ] Đã phân biệt **JDK interface proxy**, **subclass proxy** và **target trực tiếp**.
-- [ ] Đã biết **target tạo lúc nào**, **theo scope nào**, và ai sở hữu vòng đời.
-- [ ] Đã kiểm tra **đường gọi qua proxy** nếu hành vi AOP/transaction/security quan trọng.
-- [ ] Đã tách lỗi **resolve bean**, lỗi **kiểu proxy**, lỗi **khởi tạo target** và lỗi **nghiệp vụ runtime**.
-- [ ] Đã giữ unit test service bằng fake và bổ sung integration test cho proxy/container khi cần.
-- [ ] Đã thu thập log/bằng chứng vừa đủ, tránh lộ dữ liệu nhạy cảm.
+- [ ] Identified both the **constructor-required type** and the **injected runtime object**.
+- [ ] Not using `getClass()`/concrete-class casts for business logic when an interface suffices.
+- [ ] Distinguished **JDK interface proxy**, **subclass proxy**, and **direct target**.
+- [ ] Identified **when the target is created**, **under which scope**, and who owns its lifecycle.
+- [ ] Verified the **call path through the proxy** if AOP/transaction/security behavior matters.
+- [ ] Separated **bean resolution errors**, **proxy type errors**, **target initialization errors**, and **runtime business errors**.
+- [ ] Kept fake-based service unit tests and added proxy/container integration tests where needed.
+- [ ] Collected just enough logs/evidence while avoiding exposure of sensitive data.
 
-**Ghi nhớ:** DI container có thể cấp một **tham chiếu proxy hợp lệ theo hợp đồng** dù **class runtime khác class target**. Điều này có thể ảnh hưởng tới ép kiểu, identity, lazy initialization, scoped context và AOP interception, nhưng không làm constructor injection mất giá trị. Chẩn đoán đúng nghĩa là tách **required type**, **injected object**, **target** và **target-resolution policy**, rồi kiểm tra từng giả thuyết bằng Java thuần và integration test ở ranh giới framework thích hợp.
+**Remember:** A DI container can supply a **contract-valid proxy reference** whose **runtime class differs from the target class**. This can affect casting, identity, lazy initialization, scoped contexts, and AOP interception, yet does not diminish the value of constructor injection. Sound diagnostics mean separating **required type**, **injected object**, **target**, and **target-resolution policy**, then verifying each hypothesis with plain Java and integration tests at the proper framework boundaries.

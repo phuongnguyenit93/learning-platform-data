@@ -1,17 +1,17 @@
-# Maven: Cấu hình phiên bản Java bằng `maven.compiler.release`
+# Maven: Configuring the Java Version with `maven.compiler.release`
 
-> **Build Tool Maven · Biên dịch và JDK**  
-> Bài thực hành dành cho Maven 3.x, **JDK 17+**, và Maven Compiler Plugin **3.14.1**. Phần lưu ý về JDK 8 và Maven 4 được phân biệt rõ khi cần.
+> **Build Tool Maven · Compilation and JDK**  
+> Hands-on guide for Maven 3.x, **JDK 17+**, and Maven Compiler Plugin **3.14.1**. Notes regarding JDK 8 and Maven 4 are clearly distinguished where needed.
 
-## 1. Mục tiêu của `maven.compiler.release`
+## 1. Purpose of `maven.compiler.release`
 
-Trong dự án Java dùng Maven, ta thường cần trả lời ba câu hỏi:
+In a Maven-based Java project, we generally need to answer three questions:
 
-1. Mã nguồn được phép sử dụng **cú pháp Java phiên bản nào**?
-2. File `.class` tạo ra có thể được **JVM phiên bản nào đọc**?
-3. Mã được phép gọi **những API chuẩn Java SE có từ phiên bản nào**?
+1. Which **Java syntax version** is the source code allowed to use?
+2. Which **JVM version** can read the generated `.class` files?
+3. Which **standard Java SE APIs** from which version is the code allowed to call?
 
-Cấu hình:
+The configuration:
 
 ```xml
 <properties>
@@ -19,15 +19,15 @@ Cấu hình:
 </properties>
 ```
 
-giải quyết cả ba câu hỏi **ở bước biên dịch bằng `javac` có hỗ trợ `--release`**. Maven Compiler Plugin lấy giá trị của property `maven.compiler.release` để cấu hình tham số `--release 17` cho Java compiler. Khi đó:
+answers all three questions **at compile time using `javac` with `--release` support**. Maven Compiler Plugin uses the `maven.compiler.release` property value to pass `--release 17` to the Java compiler. As a result:
 
-- Ngôn ngữ Java bị giới hạn theo **source level 17**.
-- Bytecode được tạo cho **class-file format của Java 17**.
-- Các **API Java SE công khai** mà compiler cho phép tham chiếu được giới hạn theo Java 17 (không vô tình dùng API Java 21 khi target Java 17).
+- The Java language is restricted to **source level 17**.
+- Bytecode is generated for the **Java 17 class-file format**.
+- Public **Java SE APIs** that the compiler permits referencing are restricted to Java 17 (preventing accidental use of Java 21 APIs when targeting Java 17).
 
-**Điểm cần phân biệt:** `maven.compiler.release=17` không có nghĩa Maven **tự cài hoặc tự chọn JDK 17**. Nếu máy dùng JDK 21 hỗ trợ target release 17, Maven có thể biên dịch cho Java 17 bằng JDK 21. Nếu trình biên dịch chỉ là JDK 11, nó không thể biên dịch cho một release **tương lai** như 17. Khi cần chọn chính xác JDK thực thi compiler, phải kiểm soát `JAVA_HOME`, CI image hoặc **Maven Toolchains**.
+**Key distinction:** `maven.compiler.release=17` does not mean Maven **automatically installs or selects JDK 17**. If the machine uses JDK 21, which supports target release 17, Maven can compile for Java 17 using JDK 21. If the compiler is only JDK 11, it cannot compile for a **future** release like 17. When you need to select the exact JDK executing the compiler, you must control `JAVA_HOME`, the CI image, or **Maven Toolchains**.
 
-Lệnh kiểm tra đầu tiên trên mọi máy:
+The first verification commands to run on any machine:
 
 ```bash
 java -version
@@ -35,35 +35,35 @@ javac -version
 mvn -version
 ```
 
-Trong đó `mvn -version` thường báo JVM mà **Maven đang chạy**; nếu compiler được chọn bằng toolchain hoặc fork riêng, JDK thực sự dùng cho bước compile có thể **khác**.
+Here, `mvn -version` typically reports the JVM that **Maven itself is running on**; if the compiler is selected via a toolchain or a separate fork, the actual JDK used for compilation may be **different**.
 
-### Kết quả cần đạt sau bài
+### Expected Learning Outcomes
 
-- Viết được POM Java 17 hợp lệ với `maven.compiler.release`.
-- Phân biệt `release` với `source`/`target` và version của Maven/JDK.
-- Chạy được project mẫu và xác minh class file có `major version: 61` cho Java 17.
-- Hiểu vì sao `--release 8` từ JDK 17 có thể từ chối `List.of`, dù `-source 8 -target 8` vẫn có thể biên dịch code đó.
-- Xử lý các lỗi `release version ... not supported`, `UnsupportedClassVersionError`, thiếu API và IDE/CI dùng sai JDK.
-- Biết cách đặt property ở parent multi-module và khi nào cần Toolchains.
+- Write a valid Java 17 POM using `maven.compiler.release`.
+- Distinguish `release` from `source`/`target` and from the Maven/JDK versions.
+- Run the sample project and verify that the class file has `major version: 61` for Java 17.
+- Understand why `--release 8` on JDK 17 rejects `List.of`, even though `-source 8 -target 8` may still compile that code.
+- Troubleshoot `release version ... not supported`, `UnsupportedClassVersionError`, missing APIs, and IDE/CI using the wrong JDK.
+- Know how to configure properties in a multi-module parent POM and when Toolchains are needed.
 
-## 2. Maven Compiler Plugin đứng ở đâu trong build?
+## 2. Where does Maven Compiler Plugin sit in the build?
 
-Maven có **lifecycle phases** như `validate`, `compile`, `test-compile`, `test`, `package`, `verify`. Với project `packaging=jar`, Maven có default lifecycle bindings để gọi Compiler Plugin vào những phases biên dịch phù hợp:
+Maven has **lifecycle phases** such as `validate`, `compile`, `test-compile`, `test`, `package`, and `verify`. For a `packaging=jar` project, Maven defines default lifecycle bindings to invoke the Compiler Plugin in the appropriate compilation phases:
 
-- **`compiler:compile`**: biên dịch mã chính trong `src/main/java` sang `target/classes`.
-- **`compiler:testCompile`**: biên dịch mã test trong `src/test/java` sang `target/test-classes` (với test classpath).
+- **`compiler:compile`**: compiles main code in `src/main/java` into `target/classes`.
+- **`compiler:testCompile`**: compiles test code in `src/test/java` into `target/test-classes` (with the test classpath).
 
-Khi chạy:
+When running:
 
 ```bash
 mvn clean compile
 ```
 
-Maven chạy các phases tới `compile` của default lifecycle sau khi clean. Compiler Plugin nhận các tham số cấu hình. Property `maven.compiler.release` được ánh xạ tới tham số **`release`** của compiler goal; nó không phải property của Java runtime hay flag trực tiếp cho chương trình ứng dụng.
+Maven runs phases up to `compile` of the default lifecycle after `clean`. The Compiler Plugin receives configuration parameters. The `maven.compiler.release` property maps to the **`release`** parameter of the compiler goal; it is not a Java runtime property or a direct flag for the application program.
 
-Một POM chuẩn nên **ghim phiên bản Maven Compiler Plugin**. Không nên chỉ dựa vào plugin version mặc định/ngẫu nhiên của Maven distribution hay parent POM để kỳ vọng mọi máy hiểu `release` giống nhau.
+A standard POM should **pin the Maven Compiler Plugin version**. Do not rely solely on the default/arbitrary plugin version from a Maven distribution or parent POM and expect every machine to interpret `release` identically.
 
-### 2.1. Đặt property gọn ở mức POM
+### 2.1. Setting the property cleanly at the POM level
 
 ```xml
 <properties>
@@ -72,11 +72,11 @@ Một POM chuẩn nên **ghim phiên bản Maven Compiler Plugin**. Không nên 
 </properties>
 ```
 
-Đây là **fragment** đặt trong `<project>`. Nó chỉ phát huy tác dụng khi Maven Compiler Plugin được thực thi với version hỗ trợ property. Từ Maven Compiler Plugin **3.6**, tham số `release` và property `maven.compiler.release` được hỗ trợ; ở các version mới có thêm xử lý tương thích cho JDK 8.
+This is a **fragment** placed inside `<project>`. It only takes effect when the Maven Compiler Plugin executes with a version that supports the property. Starting from Maven Compiler Plugin **3.6**, the `release` parameter and `maven.compiler.release` property are supported; newer versions include additional compatibility handling for JDK 8.
 
-### 2.2. Đặt trực tiếp trong plugin
+### 2.2. Setting directly inside the plugin
 
-Một cách tương đương về ý nghĩa:
+A semantically equivalent approach:
 
 ```xml
 <build>
@@ -93,32 +93,32 @@ Một cách tương đương về ý nghĩa:
 </build>
 ```
 
-Đây cũng là fragment POM, chưa phải file độc lập.
+This is also a POM fragment, not a standalone file.
 
-**Nên chọn cách nào?** Với dự án chỉ dùng một target Java chung, property `<maven.compiler.release>17</maven.compiler.release>` dễ đọc, dễ kế thừa ở parent và dễ điều chỉnh qua Maven user property. Với nhu cầu cấu hình phức tạp theo executions hoặc toolchain, block `<configuration>` có thể phù hợp.
+**Which approach should you choose?** For a project using a single common Java target, `<maven.compiler.release>17</maven.compiler.release>` is easy to read, easy to inherit from a parent, and easy to override via a Maven user property. For complex requirements across executions or toolchains, a `<configuration>` block may be more suitable.
 
-**Tránh cấu hình mâu thuẫn:** đừng đặt property `maven.compiler.release=17` ở một nơi nhưng `<release>11</release>` hoặc `source`/`target` khác ở nơi khác rồi đoán kết quả. Khi plugin configuration chỉ định giá trị tường minh, Maven có các quy tắc property interpolation và parameter injection riêng; hãy xem effective POM và log compiler thay vì tự giả định một thứ tự override chung.
+**Avoid conflicting configuration:** do not set `maven.compiler.release=17` in one place and `<release>11</release>` or different `source`/`target` values in another, and then guess the result. When plugin configuration specifies an explicit value, Maven follows its own property interpolation and parameter injection rules; inspect the effective POM and compiler logs rather than assuming a universal override order.
 
-## 3. Vì sao `--release` tốt hơn chỉ `-source` và `-target`?
+## 3. Why is `--release` better than just `-source` and `-target`?
 
-Trước Java 9, lập trình viên thường dùng hai cờ `javac`:
+Before Java 9, developers typically used two `javac` flags:
 
-- `-source N`: giới hạn cú pháp/ngôn ngữ ở mức N.
-- `-target N`: chọn **định dạng bytecode** thích hợp với phiên bản JVM mục tiêu.
+- `-source N`: restricts syntax/language features to level N.
+- `-target N`: selects the **bytecode format** compatible with the target JVM version.
 
-Nhưng hai cờ này **không tự hạn chế tập API của JDK hiện tại**. Bạn có thể compile bằng JDK 17 với `-source 8 -target 8`, vô tình gọi một method chỉ mới xuất hiện ở Java 9+, rồi chạy trên JVM 8 bị lỗi liên kết method/class.
+However, these two flags **do not automatically restrict the API set of the current JDK**. You could compile on JDK 17 with `-source 8 -target 8`, accidentally call a method introduced in Java 9+, and hit a method/class linkage error when running on JVM 8.
 
-`javac --release N` (bắt đầu từ **JDK 9**) đồng thời đặt **ngôn ngữ, bytecode và tập Java SE platform APIs** theo release N. Nó thay thế cách phải tự cấu hình bootclasspath/system path để compile ngược về Java cũ trong nhiều trường hợp.
+`javac --release N` (introduced in **JDK 9**) simultaneously sets **language level, bytecode, and the set of Java SE platform APIs** to release N. It replaces having to manually configure bootclasspath/system paths to cross-compile to older Java versions in many cases.
 
-| Khía cạnh | `-source 8` | `-target 8` | `--release 8` khi dùng JDK mới hỗ trợ |
+| Aspect | `-source 8` | `-target 8` | `--release 8` on a supporting newer JDK |
 | --- | --- | --- | --- |
-| Giới hạn cú pháp Java | Có | Không trực tiếp | **Có** |
-| Tạo class file phù hợp Java 8 | Không phải vai trò chính | **Có** | **Có** |
-| Ngăn sử dụng Java SE API chỉ có từ Java 9+ | **Không tự đảm bảo** | **Không** | **Có** |
-| Có nghĩa là compiler đang chạy trên JDK 8 | Không | Không | **Không** |
-| Có nghĩa third-party libraries tự động tương thích Java 8 | Không | Không | **Không** |
+| Restricts Java syntax | Yes | Not directly | **Yes** |
+| Produces Java 8-compatible class files | Not primary role | **Yes** | **Yes** |
+| Prevents using Java SE APIs introduced in Java 9+ | **Not guaranteed** | **No** | **Yes** |
+| Means the compiler is running on JDK 8 | No | No | **No** |
+| Means third-party libraries automatically support Java 8 | No | No | **No** |
 
-Với Maven Compiler Plugin, cấu hình legacy:
+With Maven Compiler Plugin, the legacy configuration:
 
 ```xml
 <properties>
@@ -127,7 +127,7 @@ Với Maven Compiler Plugin, cấu hình legacy:
 </properties>
 ```
 
-không mang bảo đảm API như:
+does not provide the same API guarantee as:
 
 ```xml
 <properties>
@@ -135,11 +135,11 @@ không mang bảo đảm API như:
 </properties>
 ```
 
-Trên JDK 9+ hỗ trợ release 8, cách thứ hai được khuyến nghị. Apache Maven Compiler Plugin cũng khuyến nghị dùng `maven.compiler.release` thay cho cấu hình chỉ có `source`/`target` với plugin version mới.
+On JDK 9+ supporting release 8, the second approach is recommended. Apache Maven Compiler Plugin also recommends using `maven.compiler.release` instead of `source`/`target`-only configuration with modern plugin versions.
 
-### 3.1. Thí nghiệm độc lập: Java 8 cú pháp, nhưng API Java 9
+### 3.1. Standalone experiment: Java 8 syntax, Java 9 API
 
-Tạo thư mục thử nghiệm **riêng** (không cần Maven) và file `ApiProbe.java`:
+Create a **separate** test directory (no Maven needed) and the file `ApiProbe.java`:
 
 ```java
 import java.util.List;
@@ -154,28 +154,28 @@ public final class ApiProbe {
 }
 ```
 
-Đây là Java source dùng cú pháp Java 8-compatible, nhưng gọi `List.of` — API **chỉ có từ Java 9**. Khi dùng **JDK 17**:
+This is Java source using Java 8-compatible syntax, but calling `List.of` — an API **only available since Java 9**. Using **JDK 17**:
 
 ```bash
 javac -source 8 -target 8 ApiProbe.java
 java ApiProbe
 ```
 
-Thông thường `javac` có thể biên dịch mã này (có thể có warning về bootstrap class path/system modules path), bởi vì bộ API được thấy vẫn là từ JDK 17. Chạy trên JDK 17, stdout:
+Normally `javac` can compile this code (possibly emitting a warning about bootstrap class path/system modules path), because the visible APIs are still those of JDK 17. Running on JDK 17, stdout is:
 
 ```text
 2
 ```
 
-Nhưng class file của bản build `-target 8` chỉ có **định dạng** Java 8; nếu chạy trên JVM 8, `java.util.List` không có static method `of`, nên khi thực thi lời gọi đó sẽ gặp lỗi kiểu `NoSuchMethodError`. Kết quả trên JVM 17 **không chứng minh** ứng dụng chạy được trên JVM 8.
+However, the class file built with `-target 8` only has the Java 8 **format**; if executed on JVM 8, `java.util.List` has no static `of` method, so executing that call will fail with an error like `NoSuchMethodError`. Passing on JVM 17 **does not prove** the application runs on JVM 8.
 
-Bây giờ thử **độc lập**, vẫn dùng JDK 17:
+Now test **independently**, still using JDK 17:
 
 ```bash
 javac --release 8 ApiProbe.java
 ```
 
-Lần này compiler phải **từ chối sử dụng `List.of`** vì API đó không thuộc Java 8. Có thể gặp thông báo dạng:
+This time the compiler must **reject using `List.of`** because that API does not belong to Java 8. You may see a message such as:
 
 ```text
 error: cannot find symbol
@@ -183,42 +183,42 @@ error: cannot find symbol
     location: interface java.util.List
 ```
 
-Đây là **trích dạng thông báo** thay vì bản cam kết từng dấu/khoảng trắng của `javac`; cách trình bày khác nhau theo JDK. Thí nghiệm cho thấy `--release` phát hiện vấn đề **ngay lúc compile** thay vì để ứng dụng lỗi khi triển khai trên JVM cũ.
+This is a **representative message excerpt** rather than a character-for-character guarantee of `javac` output; formatting varies by JDK. The experiment demonstrates that `--release` catches the issue **at compile time** instead of letting the application fail when deployed to an older JVM.
 
-**Không nhầm với dependency từ Maven Central:** `--release` kiểm soát **Java SE platform API** và compiler target, không xác minh version bytecode/API của mọi thư viện bên thứ ba. Nếu dependency được compile cho Java 21 nhưng bạn đang dùng compiler/JDK 17, vẫn có thể gặp lỗi class-file version incompatibility khi đọc JAR đó.
+**Do not confuse with dependencies from Maven Central:** `--release` controls **Java SE platform APIs** and the compiler target; it does not verify the bytecode/API version of every third-party library. If a dependency was compiled for Java 21 while you use compiler/JDK 17, you can still encounter class-file version incompatibility errors when reading that JAR.
 
-## 4. Các con số release và class-file version
+## 4. Release numbers and class-file versions
 
-Một số mốc thông dụng:
+Common milestones:
 
-| Java release | Cấu hình property | Class-file major version |
+| Java release | Property configuration | Class-file major version |
 | --- | --- | --- |
 | Java 8 | `<maven.compiler.release>8</maven.compiler.release>` | **52** |
 | Java 11 | `<maven.compiler.release>11</maven.compiler.release>` | **55** |
 | Java 17 | `<maven.compiler.release>17</maven.compiler.release>` | **61** |
 | Java 21 | `<maven.compiler.release>21</maven.compiler.release>` | **65** |
 
-**Release number** là con số `8`, `11`, `17`, `21`, **không** viết `1.17`. Định dạng version như `1.8` thường thấy ở cấu hình Java cũ không nên mang sang `--release 17` thành `1.17`.
+The **release number** is `8`, `11`, `17`, `21` — **never** write `1.17`. Version formats like `1.8` seen in older Java configurations must not be carried over to `--release 17` as `1.17`.
 
-**Không phải mọi bản `javac` đều hỗ trợ mọi release lịch sử.** Một compiler JDK mới chỉ hỗ trợ một tập target xác định và có thể bỏ các release quá cũ. Compiler JDK 11 không thể target 17; JDK 17 không thể target 21. Để kiểm tra target nào được hỗ trợ, tham khảo `javac --help` của JDK thực sự dùng:
+**Not every `javac` build supports every historical release.** A newer JDK compiler only supports a defined set of targets and may drop overly old releases. A JDK 11 compiler cannot target 17; JDK 17 cannot target 21. To check which targets are supported, consult `javac --help` for the JDK actually in use:
 
 ```bash
 javac --help
 ```
 
-Dòng `--release` liệt kê các phiên bản khả dụng trong JDK. Nếu đang dùng Maven Toolchains, `javac` trên shell có thể **không phải** compiler mà plugin đã chọn; cần kiểm tra toolchain/configuration.
+The `--release` line lists the versions available in that JDK. If you are using Maven Toolchains, `javac` on your shell may **not** be the compiler chosen by the plugin; check your toolchain/configuration.
 
-## 5. Ví dụ Maven + Java 17 hoàn chỉnh, chạy được
+## 5. Complete, runnable Maven + Java 17 example
 
-Mục tiêu thực hành:
+Practice objectives:
 
-- Tạo project `release-configuration-demo` dùng Java 17.
-- Chỉ định `maven.compiler.release=17` trong POM, ghim Compiler Plugin `3.14.1`.
-- Dùng **Java record** (ngôn ngữ chuẩn từ Java 16) và `String.isBlank()` (Java 11+) trong source. Hai tính năng đều hợp lệ với target Java 17.
-- Build bằng Maven, chạy trực tiếp class (không cần third-party JAR), kiểm tra bytecode major version **61**.
-- Cố tình thử target 11 để hiểu compile error khi source dùng record.
+- Create a `release-configuration-demo` project using Java 17.
+- Specify `maven.compiler.release=17` in the POM and pin Compiler Plugin `3.14.1`.
+- Use a **Java record** (standard language feature since Java 16) and `String.isBlank()` (Java 11+) in source code. Both features are valid for target Java 17.
+- Build with Maven, run the class directly (no third-party JARs needed), and verify bytecode major version **61**.
+- Intentionally test target 11 to observe the compile error when source code uses a record.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory structure
 
 ```text
 release-configuration-demo/
@@ -231,11 +231,11 @@ release-configuration-demo/
                     └── Main.java
 ```
 
-Cần JDK 17+ với compiler thích hợp, Maven 3.x, và quyền truy cập remote repository nếu máy chưa có plugin Maven trong cache. Không cần test dependencies.
+Requires JDK 17+ with an appropriate compiler, Maven 3.x, and remote repository access if Maven plugins are not yet cached locally. No test dependencies are needed.
 
-### 5.2. POM đầy đủ
+### 5.2. Complete POM
 
-Tạo file `release-configuration-demo/pom.xml`:
+Create `release-configuration-demo/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -267,18 +267,18 @@ Tạo file `release-configuration-demo/pom.xml`:
 </project>
 ```
 
-**Vì sao đủ?**
+**Why is this sufficient?**
 
-- `<modelVersion>4.0.0</modelVersion>` xác định mô hình Maven POM hiện hành.
-- `<packaging>jar</packaging>` chọn lifecycle mặc định cho JAR.
-- `<maven.compiler.release>17</maven.compiler.release>` yêu cầu compiler target Java 17.
-- `<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>` giúp xử lý source text thống nhất, không thay thế tính năng `--release`.
-- Compiler Plugin version `3.14.1` hỗ trợ property `maven.compiler.release`.
-- Không cần chỉ định thêm `<maven.compiler.source>` hoặc `<maven.compiler.target>` trong bài mẫu; `release` đã cung cấp ba ràng buộc cần thiết.
+- `<modelVersion>4.0.0</modelVersion>` identifies the standard Maven POM model.
+- `<packaging>jar</packaging>` selects the default JAR lifecycle.
+- `<maven.compiler.release>17</maven.compiler.release>` instructs the compiler to target Java 17.
+- `<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>` ensures consistent source text decoding; it does not replace `--release`.
+- Compiler Plugin version `3.14.1` supports the `maven.compiler.release` property.
+- There is no need to specify `<maven.compiler.source>` or `<maven.compiler.target>` in this sample; `release` already supplies the three required constraints.
 
-### 5.3. Java class hoàn chỉnh
+### 5.3. Complete Java class
 
-Tạo file `release-configuration-demo/src/main/java/org/example/Main.java`:
+Create `release-configuration-demo/src/main/java/org/example/Main.java`:
 
 ```java
 package org.example;
@@ -301,19 +301,19 @@ public final class Main {
 }
 ```
 
-Đây là mã **Java 17 hợp lệ**, dùng nested record `BuildInfo` và `String.isBlank`. Nested record được xem là nested static member, nên có thể sử dụng trực tiếp bên trong static `main`.
+This is **valid Java 17 code**, using the nested record `BuildInfo` and `String.isBlank`. A nested record is implicitly a static nested member, so it can be instantiated directly inside static `main`.
 
-**Giải thích class:**
+**Class explanation:**
 
-- Tên class `Main` khớp tên file `Main.java`.
-- Package `org.example` khớp thư mục `org/example`.
-- `BuildInfo` là một record có accessor `tool()` và `javaRelease()`.
-- `String.isBlank()` trả `true` cho chuỗi chỉ chứa khoảng trắng.
-- Không có `Math.random`, thời gian, locale hay I/O file ngoài, nên output có thể so sánh chính xác.
+- Class name `Main` matches filename `Main.java`.
+- Package `org.example` matches directory `org/example`.
+- `BuildInfo` is a record providing accessors `tool()` and `javaRelease()`.
+- `String.isBlank()` returns `true` for a string containing only whitespace.
+- There is no `Math.random`, current time, locale dependency, or external file I/O, so the output is deterministic and can be compared exactly.
 
-### 5.4. Biên dịch và chạy
+### 5.4. Compile and run
 
-Tại thư mục `release-configuration-demo`:
+Inside the `release-configuration-demo` directory:
 
 ```bash
 java -version
@@ -323,149 +323,149 @@ mvn clean compile
 java -cp target/classes org.example.Main
 ```
 
-Stdout **chính xác của lệnh Java cuối cùng**:
+**Exact stdout of the final Java command**:
 
 ```text
 Maven targets Java 17
 blank=true
 ```
 
-Lệnh `mvn clean compile` có nhiều Maven log, không phải chỉ hai dòng trên. Hai dòng là output do chương trình Java viết ra, không tính Maven log.
+The `mvn clean compile` command outputs extensive Maven logs, not just those two lines. The two lines are the output written by the Java program, excluding Maven logs.
 
-**Vì sao có thể dùng `java -cp target/classes` ở đây?** `Main` chỉ phụ thuộc JDK classes và chính class nested record đã được compiler tạo trong `target/classes`; không có JAR bên thứ ba. Nếu project thật có external dependencies, phải bổ sung runtime classpath hoặc dùng Maven Exec Plugin/packaging phù hợp.
+**Why does `java -cp target/classes` work here?** `Main` only depends on JDK classes and the nested record class generated by the compiler in `target/classes`; there are no third-party JARs. If a real project has external dependencies, you must include the runtime classpath or use the Maven Exec Plugin / appropriate packaging.
 
-### 5.5. Kiểm tra class-file major version
+### 5.5. Verify the class-file major version
 
-Sau khi biên dịch:
+After compiling:
 
 ```bash
 javap -verbose -classpath target/classes org.example.Main
 ```
 
-Tìm dòng:
+Look for the line:
 
 ```text
 major version: 61
 ```
 
-Đây là dấu hiệu bytecode của **Java 17**. `javap` là công cụ đi cùng JDK, không phải Maven plugin. Nó đọc class file đã tạo; kiểm tra này tốt hơn việc chỉ suy đoán từ POM, đặc biệt khi dự án có parent/profile/plugin configuration phức tạp.
+This is the bytecode signature of **Java 17**. `javap` is a tool bundled with the JDK, not a Maven plugin. It reads the generated class file; this verification is far more reliable than guessing from the POM, especially when a project has complex parents, profiles, or plugin configurations.
 
-Bạn cũng có thể kiểm tra nested record:
+You can also inspect the nested record:
 
 ```bash
 javap -verbose -classpath target/classes 'org.example.Main$BuildInfo'
 ```
 
-Lệnh quote `'...'` ở trên phù hợp với nhiều shell Unix, nhưng cách quote tên class chứa `$` **khác trên Windows PowerShell/cmd**; dùng đường dẫn class file trong `target/classes` khi cần hoặc quote theo shell. Để tránh khác biệt, chỉ cần kiểm tra `org.example.Main` ở lệnh đầu tiên là đủ cho kết luận về target compiler của ví dụ.
+Quoting with `'...'` above works in many Unix shells, whereas quoting a class name containing `$` **differs in Windows PowerShell/cmd**; use the class file path inside `target/classes` when needed or quote according to your shell. To avoid shell differences, inspecting `org.example.Main` in the first command is sufficient to verify the compiler target in this example.
 
-**Lưu ý quan trọng:** bytecode major version **chỉ xác nhận format**. Nó không tự chứng minh API Java SE mới hơn chưa được gọi; chính `--release` giúp compiler kiểm soát API trong quá trình build. Ngoài ra, major version không chứng nhận các dependencies runtime có bytecode tương thích.
+**Important note:** the bytecode major version **only confirms the file format**. It does not by itself prove that newer Java SE APIs were not called; `--release` is what enforces API checks during the build. Additionally, the major version does not certify that runtime dependencies have compatible bytecode.
 
-### 5.6. Đóng gói JAR
+### 5.6. Packaging the JAR
 
 ```bash
 mvn clean package
 jar tf target/release-configuration-demo-1.0.0.jar
 ```
 
-JAR sẽ chứa `org/example/Main.class` và class file của `BuildInfo` cùng metadata manifest. Tuy nhiên, POM mẫu **không cấu hình `Main-Class`**, nên **không** hứa rằng:
+The JAR will contain `org/example/Main.class`, the `BuildInfo` class file, and manifest metadata. However, the sample POM **does not configure `Main-Class`**, so there is **no** guarantee that:
 
 ```bash
 java -jar target/release-configuration-demo-1.0.0.jar
 ```
 
-sẽ chạy chương trình: `java -jar` cần manifest phù hợp. Dùng `java -cp target/classes org.example.Main` là cách đơn giản, chính xác cho bài này.
+will run the program: `java -jar` requires a proper manifest entry. Running `java -cp target/classes org.example.Main` is the simple, accurate approach for this lesson.
 
-## 6. Thực nghiệm đổi release và quan sát lỗi
+## 6. Experiment: changing release and observing errors
 
-Từ project mẫu với Java record ở mục 5, thử **tạm override property** mà không sửa POM:
+Using the sample project with the Java record from Section 5, try **temporarily overriding the property** without editing the POM:
 
 ```bash
 mvn clean compile -Dmaven.compiler.release=11
 ```
 
-Với Compiler Plugin đọc user property này, compiler phải **từ chối source có `record`**, vì record là tính năng ngôn ngữ mới hơn Java 11. Lỗi có thể có dạng:
+With the Compiler Plugin reading this user property, the compiler must **reject source code containing `record`**, because records are a language feature newer than Java 11. The error may look like:
 
 ```text
 records are not supported in -source 11
 (use -source 16 or higher to enable records)
 ```
 
-Block chỉ minh họa **thông điệp chính**; dòng lỗi, vị trí và cách format phụ thuộc JDK/plugin. Build thất bại **đúng ý đồ**. Sau đó khôi phục lệnh:
+This block only illustrates the **core message**; error line numbers, positions, and formatting depend on the JDK and plugin. The build fails **intentionally**. Afterward, restore by running:
 
 ```bash
 mvn clean compile
 ```
 
-để target trở lại Java 17 theo POM.
+so the target returns to Java 17 per the POM.
 
-### 6.1. Dùng release lớn hơn JDK compiler
+### 6.1. Using a release higher than the JDK compiler
 
-Nếu **javac 17** đang được dùng, chạy:
+If **javac 17** is in use, running:
 
 ```bash
 mvn clean compile -Dmaven.compiler.release=21
 ```
 
-sẽ không thể target Java 21 bằng compiler JDK 17. Một lỗi thường gặp:
+cannot target Java 21 using a JDK 17 compiler. A typical error is:
 
 ```text
 error: release version 21 not supported
 ```
 
-Đây là lỗi về **năng lực compiler**, không phải lỗi code của `Main`. Muốn build Java 21, cần **compiler JDK 21+ hỗ trợ target 21**, sau đó thiết lập Maven/JDK toolchain tương ứng. Chỉ sửa POM `release=21` không cài compiler mới.
+This is an error about **compiler capability**, not a bug in `Main`. To build Java 21, you need a **JDK 21+ compiler supporting target 21**, and must configure Maven or a JDK toolchain accordingly. Simply changing `release=21` in the POM does not install a newer compiler.
 
-### 6.2. Chạy bytecode Java 17 trên JVM quá cũ
+### 6.2. Running Java 17 bytecode on an older JVM
 
-Nếu file `Main.class` có major version 61 nhưng chạy bằng JVM Java 11 (hỗ trợ tối đa major 55), quá trình nạp class sẽ thất bại với dạng lỗi:
+If `Main.class` has major version 61 and is run on a Java 11 JVM (which supports at most major 55), class loading fails with an error such as:
 
 ```text
 java.lang.UnsupportedClassVersionError:
 ... has been compiled by a more recent version of the Java Runtime
 ```
 
-Đây là **dạng lỗi điển hình**; đừng so từng chữ của stacktrace. Giải pháp không phải đổi `java -version` hiển thị trong IDE một cách hình thức. Hãy:
+This is a **typical error pattern**; do not match the stacktrace word for word. The fix is not superficially changing the `java -version` displayed in an IDE. Instead:
 
-1. Xác định **JDK/JRE thật sự chạy ứng dụng**.
-2. Quyết định runtime tối thiểu dự án cam kết hỗ trợ.
-3. Dùng compiler với `maven.compiler.release` không lớn hơn runtime mục tiêu.
-4. Nếu code dùng API/ngôn ngữ mới, sửa code hoặc nâng runtime; không ép compiler tạo bytecode thấp hơn bằng flag mâu thuẫn.
+1. Identify the **JDK/JRE actually running the application**.
+2. Decide the minimum runtime version the project commits to support.
+3. Use a compiler with `maven.compiler.release` no higher than the target runtime.
+4. If the code uses newer APIs/syntax, rewrite the code or upgrade the runtime; do not force the compiler to emit lower bytecode via conflicting flags.
 
-### 6.3. Release 17 có dùng được trên JDK 21?
+### 6.3. Does release 17 work on JDK 21?
 
-Có, **nếu javac JDK 21 hỗ trợ `--release 17`**, nó có thể biên dịch Java source theo Java 17 platform API và tạo major 61. `mvn -version` có thể in JVM 21, trong khi output vẫn nhắm Java 17.
+Yes, **if JDK 21's `javac` supports `--release 17`**, it can compile Java source against Java 17 platform APIs and produce major 61. `mvn -version` may print JVM 21 while the output still targets Java 17.
 
-Điều này là ví dụ của **cross-compilation** (*biên dịch cho release khác với JDK đang chạy*), không phải Maven đã đổi JVM của process thành 17.
+This is an example of **cross-compilation** (*compiling for a release different from the running JDK*), not Maven changing the process's JVM to 17.
 
-### 6.4. Cẩn trọng khi thử nghiệm override trên project thật
+### 6.4. Caution when testing overrides on real projects
 
-Trong demo, property nằm ở cấp POM và plugin không có `<release>` tường minh khác. Vì thế việc truyền `-Dmaven.compiler.release=11` hoặc `=21` giúp minh họa user property.
+In the demo, the property is at the POM level and the plugin has no other explicit `<release>`. Thus, passing `-Dmaven.compiler.release=11` or `=21` effectively demonstrates the user property.
 
-Với dự án thật có parent inheritance, profiles, plugin executions, system properties hoặc `<configuration><release>...</release></configuration>`, đừng tự tin rằng một flag CLI luôn thắng mọi cấu hình. Hãy đọc effective POM và kiểm tra class file thực tế sau `clean compile`.
+In real-world projects with parent inheritance, profiles, plugin executions, system properties, or `<configuration><release>...</release></configuration>`, never assume a CLI flag always overrides every setting. Inspect the effective POM and verify the actual class file after `clean compile`.
 
-## 7. `maven.compiler.release` không cài JDK và không đổi runtime
+## 7. `maven.compiler.release` neither installs a JDK nor changes the runtime
 
-Một lỗi phổ biến là đặt:
+A common mistake is setting:
 
 ```xml
 <maven.compiler.release>17</maven.compiler.release>
 ```
 
-rồi kết luận “mọi developer đều đang dùng JDK 17”. Điều đó **sai**. Property chỉ chọn target Java release **khi Maven Compiler Plugin được gọi**.
+and concluding "every developer is now using JDK 17." That is **false**. The property only selects the target Java release **when the Maven Compiler Plugin is invoked**.
 
-Bốn thực thể khác nhau:
+Four distinct entities:
 
-| Thực thể | Quyết định bởi | Kiểm tra |
+| Entity | Determined by | How to check |
 | --- | --- | --- |
-| Java runtime chạy Maven | Thường là `JAVA_HOME`, PATH, launcher Maven | `mvn -version` |
-| Java compiler dùng cho project | JDK chạy Maven, Toolchains, `fork`/`executable`, plugin config | Compiler/plugin log, toolchain selection |
-| Java release của bytecode/API | `maven.compiler.release` / Compiler Plugin `<release>` | `javap -verbose`, kiểm tra compiler flags |
-| Java runtime chạy ứng dụng/tests | Lệnh `java`, container, CI runner, Surefire/Failsafe JDK config | `java -version`, test runtime logs |
+| Java runtime running Maven | Typically `JAVA_HOME`, PATH, Maven launcher | `mvn -version` |
+| Java compiler used by the project | JDK running Maven, Toolchains, `fork`/`executable`, plugin config | Compiler/plugin log, toolchain selection |
+| Java release of bytecode/APIs | `maven.compiler.release` / Compiler Plugin `<release>` | `javap -verbose`, check compiler flags |
+| Java runtime running app/tests | `java` command, container, CI runner, Surefire/Failsafe JDK config | `java -version`, test runtime logs |
 
-### 7.1. `JAVA_HOME` và `PATH`
+### 7.1. `JAVA_HOME` and `PATH`
 
-Trên Linux/macOS, khi Maven cần Java từ một đường dẫn xác định, thường cấu hình `JAVA_HOME` là **thư mục gốc JDK**, không phải `.../bin/java`. Trên Windows, Maven script/IDE có thể chọn JDK từ biến môi trường hoặc cấu hình toolchain.
+On Linux/macOS, when Maven needs Java from a specific location, `JAVA_HOME` is usually set to the **JDK root directory**, not `.../bin/java`. On Windows, the Maven script or IDE may pick a JDK from environment variables or toolchain configuration.
 
-Để kiểm tra, dùng:
+To inspect, run:
 
 ```bash
 mvn -version
@@ -473,39 +473,39 @@ java -version
 javac -version
 ```
 
-Nếu ba lệnh báo phiên bản khác nhau, cần xem lại cách khởi chạy Maven/IDE và `JAVA_HOME`/PATH. Nhưng ngay cả khi cùng version, **Maven Toolchains** hoặc plugin compiler `executable` vẫn có thể chọn compiler khác.
+If the three commands report different versions, review how Maven/IDE is launched along with `JAVA_HOME` and `PATH`. Even when the versions match, **Maven Toolchains** or plugin compiler `executable` settings can still select a different compiler.
 
-### 7.2. Maven Wrapper không thay thế JDK setup
+### 7.2. Maven Wrapper does not replace JDK setup
 
-Maven Wrapper (`mvnw`) giúp nhóm chuẩn hóa **Maven distribution/version** được dùng. Nó **không mặc nhiên cài JDK 17** hoặc bảo đảm OS/CI đã cung cấp `javac` target phù hợp.
+Maven Wrapper (`mvnw`) helps teams standardize the **Maven distribution/version** used. It **does not automatically install JDK 17** or guarantee that the OS/CI already provides a suitable target `javac`.
 
-Một pipeline ổn định cần chỉ rõ:
+A reliable pipeline must explicitly specify:
 
-- JDK distribution/version trong CI runner, hoặc Maven Toolchains.
-- Maven version (Wrapper hoặc image chuẩn).
-- Maven Compiler Plugin version.
-- `maven.compiler.release` là hợp đồng target.
-- Runtime version cho ứng dụng và tests.
+- The JDK distribution/version in the CI runner, or Maven Toolchains.
+- The Maven version (Wrapper or standardized image).
+- The Maven Compiler Plugin version.
+- `maven.compiler.release` as the target contract.
+- The runtime version for the application and tests.
 
-### 7.3. IDE có thể biên dịch khác Maven
+### 7.3. IDEs may compile differently from Maven
 
-IDE thường có lựa chọn riêng cho **Project SDK**, **language level**, **bytecode target** và **Maven runner JDK**. Nếu IDE chạy được nhưng `mvn clean compile` lỗi, hoặc ngược lại, hãy xem Maven importer/runner JDK, `JAVA_HOME`, effective POM và compiler log.
+IDEs typically maintain separate settings for **Project SDK**, **language level**, **bytecode target**, and **Maven runner JDK**. If the IDE runs fine while `mvn clean compile` fails, or vice versa, check the Maven importer/runner JDK, `JAVA_HOME`, effective POM, and compiler logs.
 
-**Lấy Maven CLI trên CI làm đường kiểm chứng cuối** cho artifact Maven, không chỉ dựa vào nút Run trong IDE.
+**Use the Maven CLI in CI as the final source of truth** for Maven artifacts, rather than relying solely on the Run button in an IDE.
 
-## 8. Khi cần đúng JDK: Maven Toolchains
+## 8. When you need an exact JDK: Maven Toolchains
 
-`maven.compiler.release` quy định **target**; Maven Toolchains có thể chọn **JDK compiler cụ thể** độc lập với JDK đang chạy Maven. Đây là giải pháp tốt cho dự án có chính sách “compile bằng JDK 17” ngay cả khi Maven được chạy trên một JDK khác.
+`maven.compiler.release` specifies the **target**; Maven Toolchains can select a **specific compiler JDK** independent of the JDK running Maven. This is a solid solution for projects enforcing a "compile with JDK 17" policy even when Maven runs on another JDK.
 
-### 8.1. Ý tưởng của Toolchains
+### 8.1. The Toolchains concept
 
-Maven Toolchains kết hợp:
+Maven Toolchains combines:
 
-1. File **`toolchains.xml`** trên máy build để mô tả JDK installations có sẵn.
-2. Maven Toolchains Plugin hoặc cấu hình compiler plugin để yêu cầu một JDK có properties phù hợp.
-3. Các plugin **toolchain-aware** như Maven Compiler Plugin sẽ sử dụng JDK được chọn.
+1. A **`toolchains.xml`** file on the build machine describing installed JDKs.
+2. The Maven Toolchains Plugin or compiler plugin configuration requesting a JDK with matching properties.
+3. **Toolchain-aware** plugins such as the Maven Compiler Plugin using the selected JDK.
 
-Một `toolchains.xml` **minh họa** (đường dẫn JDK phải tồn tại thật trên máy):
+An **illustrative** `toolchains.xml` (the JDK path must actually exist on the machine):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -516,17 +516,17 @@ Một `toolchains.xml` **minh họa** (đường dẫn JDK phải tồn tại th
             <version>17</version>
         </provides>
         <configuration>
-            <jdkHome>/opt/jdk-17</jdkHome>
+            <jdkHome>/opt/jdks/jdk-17</jdkHome>
         </configuration>
     </toolchain>
 </toolchains>
 ```
 
-Thông thường file ở `~/.m2/toolchains.xml`. Trên Windows, `jdkHome` là đường dẫn native hợp lệ tới JDK, không phải `/opt/jdk-17`. Đường dẫn `/opt/jdk-17` trong ví dụ chỉ đúng **nếu đó là JDK17 thực tế** trên Linux/macOS; không copy nguyên vào môi trường khác.
+Typically this file is at `~/.m2/toolchains.xml`. On Windows, `jdkHome` is a valid native path to the JDK, not `/opt/jdk-17`. The `/opt/jdk-17` path in the example is only valid **if that is an actual JDK 17 installation** on Linux/macOS; do not copy it verbatim to another environment.
 
-### 8.2. Chọn toolchain trực tiếp trong Compiler Plugin
+### 8.2. Selecting a toolchain directly in the Compiler Plugin
 
-**Fragment** plugin để dùng với POM có `maven.compiler.release=17`:
+Plugin **fragment** to use with a POM having `maven.compiler.release=17`:
 
 ```xml
 <plugin>
@@ -541,13 +541,13 @@ Thông thường file ở `~/.m2/toolchains.xml`. Trên Windows, `jdkHome` là �
 </plugin>
 ```
 
-Maven Compiler Plugin hỗ trợ `jdkToolchain` và sẽ tìm JDK đáp ứng khai báo từ toolchains. **Đừng dùng đoạn này nếu bạn chưa định nghĩa JDK thích hợp trên máy** — sẽ không tự tải hoặc cài JDK.
+Maven Compiler Plugin supports `jdkToolchain` and looks up a matching JDK from toolchains. **Do not use this snippet if you have not defined an appropriate JDK on the machine** — it will not automatically download or install a JDK.
 
-**Lưu ý matching version:** Toolchains có thể nhận diện version là `17`, `17.0.x` hoặc theo format khác; yêu cầu version exact `17` có thể **không** match entry lưu `17.0.12`. Tài liệu Maven khuyên dùng version range phù hợp khi cần chấp nhận cả patch releases, ví dụ `[17,18)` trong cấu hình yêu cầu.
+**Version matching note:** Toolchains may identify versions as `17`, `17.0.x`, or other formats; requesting exact version `17` may **not** match an entry recorded as `17.0.12`. Maven documentation recommends using a suitable version range when patch releases should be accepted, such as `[17,18)` in the requirement configuration.
 
-### 8.3. Toolchains Plugin dùng chung cho nhiều plugin
+### 8.3. Toolchains Plugin shared across multiple plugins
 
-Khi muốn compiler, Javadoc và một số goals tương thích cùng nhìn thấy selected JDK, có thể sử dụng `maven-toolchains-plugin` và profile/toolchain configuration của project. Dưới đây là **fragment ý tưởng** dùng một toolchain duy nhất:
+When you want the compiler, Javadoc, and compatible goals to see the same selected JDK, you can use `maven-toolchains-plugin` and project profile/toolchain configuration. Below is a **conceptual fragment** using a single toolchain:
 
 ```xml
 <plugin>
@@ -571,20 +571,20 @@ Khi muốn compiler, Javadoc và một số goals tương thích cùng nhìn th�
 </plugin>
 ```
 
-Trong Maven Toolchains Plugin, goal `toolchain` có default lifecycle binding ở `validate` phù hợp bản plugin được mô tả; Maven sau đó để các toolchain-aware plugins lấy toolchain từ session. Khi sử dụng, cần đối chiếu Maven Toolchains Plugin/version và file toolchains thực tế.
+In Maven Toolchains Plugin, the `toolchain` goal has a default lifecycle binding to `validate` for the described plugin version; Maven then makes the selected toolchain available in the session for toolchain-aware plugins. When using it, check the Maven Toolchains Plugin/version and the actual `toolchains.xml` file.
 
-**Quan trọng:** Toolchains chỉ ảnh hưởng **những plugins hỗ trợ Toolchains**. Không phải mọi plugin hay lệnh Java shell tự động chuyển sang JDK17 vì một toolchain đã được chọn. Chạy unit tests/runtime trong CI trên phiên bản Java mong muốn là việc riêng.
+**Important:** Toolchains only affects **plugins that support Toolchains**. Not every plugin or Java shell command automatically switches to JDK 17 just because a toolchain was selected. Running unit tests/runtime in CI on the desired Java version is a separate concern.
 
-## 9. Java 8 và Maven Compiler Plugin 3.13.0+ có một ngoại lệ quan trọng
+## 9. Java 8 and Maven Compiler Plugin 3.13.0+ have an important exception
 
-`javac --release` chỉ xuất hiện từ **JDK 9**. JDK 8 **không hiểu** option `--release`. Nhưng Apache Maven Compiler Plugin từ **3.13.0** có xử lý đặc biệt:
+`javac --release` only appeared in **JDK 9**. JDK 8 **does not recognize** the `--release` option. However, starting in **3.13.0**, Apache Maven Compiler Plugin includes special handling:
 
-- Khi chạy compiler `javac` trên **JDK 9+**, `maven.compiler.release=8` được truyền tương ứng với `--release 8` (nếu target 8 còn được hỗ trợ).
-- Khi chạy compiler `javac` trên **JDK 8** với plugin version **3.13.0+**, plugin có thể **chuyển `release=8` thành `source=8`/`target=8`** để tương thích vì JDK 8 không hỗ trợ `--release`.
-- Cách chuyển này **không phải** `javac 8` bỗng hỗ trợ `--release`. Nó không làm JDK8 compiler có thể biên dịch Java 17 hay truy cập API Java17.
-- Với plugin **cũ hơn 3.13.0** hoặc compilerId khác `javac`, cần xử lý theo tài liệu/plugin version riêng, có thể dùng profile điều kiện theo JDK.
+- When running the `javac` compiler on **JDK 9+**, `maven.compiler.release=8` translates to `--release 8` (assuming target 8 is still supported).
+- When running `javac` on **JDK 8** with plugin version **3.13.0+**, the plugin can **translate `release=8` into `source=8`/`target=8`** for compatibility because JDK 8 lacks `--release`.
+- This translation **does not** mean `javac 8` suddenly supports `--release`. It does not enable a JDK 8 compiler to compile Java 17 or access Java 17 APIs.
+- For plugins **older than 3.13.0** or a `compilerId` other than `javac`, handle according to that plugin version's documentation, potentially using JDK-conditional profiles.
 
-Điều này giải thích vì sao một POM dùng:
+This explains why a POM using:
 
 ```xml
 <properties>
@@ -592,19 +592,19 @@ Trong Maven Toolchains Plugin, goal `toolchain` có default lifecycle binding �
 </properties>
 ```
 
-có thể biên dịch bằng **JDK 8 hoặc JDK 17** (với Maven Compiler Plugin 3.14.1 hỗ trợ). Trên JDK8, compiler dùng API JDK8 gốc và `source`/`target` tương ứng; trên JDK17, `--release 8` giới hạn Java SE API. **Hãy kiểm tra compiler version thật**, không chỉ đọc tên property.
+can compile under **either JDK 8 or JDK 17** (with Maven Compiler Plugin 3.14.1). On JDK 8, the compiler uses native JDK 8 APIs and matching `source`/`target`; on JDK 17, `--release 8` restricts Java SE APIs. **Always verify the real compiler version**, not just the property name.
 
-### 9.1. Câu hỏi thường gặp: đặt release 17 khi Maven chạy JDK 8?
+### 9.1. FAQ: setting release 17 while Maven runs on JDK 8?
 
-Không hợp lệ với compiler JDK8. Dù plugin mới có compatibility fallback, `javac 8` **không có khả năng biên dịch cú pháp/API/target 17**. Bạn cần một **JDK compiler 17+**. Plugin không tự tạo năng lực của compiler.
+Invalid with a JDK 8 compiler. Despite the newer plugin's compatibility fallback, `javac 8` **cannot compile Java 17 syntax, APIs, or target**. You need a **JDK 17+ compiler**. A plugin cannot invent compiler capabilities.
 
-### 9.2. Target release quá cũ trên JDK quá mới
+### 9.2. Target release too old on a very new JDK
 
-Nếu compiler mới không còn hỗ trợ Java release cổ điển, `--release N` có thể báo target N không được hỗ trợ. Hãy dùng compiler/toolchain phù hợp với phiên bản legacy, hoặc nâng mục tiêu runtime sau khi đánh giá tương thích. Không nên hack bootclasspath/classfile bytecode bằng script không kiểm soát để “ép” tương thích.
+If a newer compiler no longer supports a legacy Java release, `--release N` may report that target N is unsupported. Use an appropriate compiler/toolchain for the legacy version, or raise the runtime target after evaluating compatibility. Do not hack bootclasspaths or classfile bytecode with uncontrolled scripts to "force" compatibility.
 
-## 10. Parent POM và multi-module: một release chung, nhu cầu khác nhau
+## 10. Parent POM and multi-module: one shared release, varying needs
 
-Trong một reactor nhiều module, parent POM có thể quy định target Java chung:
+In a multi-module reactor, the parent POM can specify a shared Java target:
 
 ```xml
 <properties>
@@ -625,11 +625,11 @@ Trong một reactor nhiều module, parent POM có thể quy định target Java
 </build>
 ```
 
-Đây là **fragment** đặt trong parent POM phù hợp, không phải file POM hoàn chỉnh. Khi child có quan hệ `<parent>` hợp lệ, properties và plugin management được kế thừa theo model Maven, còn Compiler Plugin được áp dụng qua lifecycle/plugin declaration hiệu lực.
+This is a **fragment** placed in an appropriate parent POM, not a complete POM file. When a child has a valid `<parent>` relationship, properties and plugin management are inherited per the Maven model, and the Compiler Plugin applies via effective lifecycle/plugin declarations.
 
-**Không nhầm aggregation với inheritance:** POM root liệt kê `<modules>` không đủ để mọi module tự nhận property `maven.compiler.release=17`; mỗi module cần quan hệ parent/management hoặc cấu hình riêng phù hợp.
+**Do not confuse aggregation with inheritance:** a root POM listing `<modules>` is not enough for every module to inherit `maven.compiler.release=17`; each module needs a parent/management relationship or its own configuration.
 
-Nếu một module thực sự phải target Java 11 còn các module khác target 17, có thể override:
+If one module truly must target Java 11 while others target 17, you can override:
 
 ```xml
 <properties>
@@ -637,111 +637,111 @@ Nếu một module thực sự phải target Java 11 còn các module khác targ
 </properties>
 ```
 
-trong POM child **có Java source/API tương thích 11**. Không copy một module chứa Java record 17 sang module target11 rồi mong Maven tự chuyển đổi ngôn ngữ.
+in the child POM **whose Java sources/APIs are Java 11-compatible**. Do not copy a module containing Java 17 records into a module targeting 11 and expect Maven to downlevel the language automatically.
 
-### 10.1. Một release chung không đồng nghĩa compatibility giữa mọi module
+### 10.1. A shared release does not imply compatibility across every module
 
-Giả sử `api` target Java 17, `service` target Java 11 nhưng `service` phụ thuộc `api`. Khi compiler đọc API bytecode Java17 (major61), compiler JDK11 không thể đọc class đó; ngay cả khi dùng JDK17 compiler target11, runtime Java11 cũng không đọc được JAR Java17. Cần thiết kế **đồ thị phụ thuộc nhất quán với runtime tối thiểu**.
+Suppose `api` targets Java 17, `service` targets Java 11, and `service` depends on `api`. When a compiler reads Java 17 API bytecode (major 61), a JDK 11 compiler cannot read that class; even if a JDK 17 compiler targets 11, a Java 11 runtime cannot load a Java 17 JAR. You must design a **dependency graph consistent with the minimum runtime**.
 
-Nếu có mô-đun Java 11 cần dùng một API nội bộ, thư viện cung cấp API nên được compile cho Java 11 hoặc thấp hơn, trừ khi API được tách/đóng gói theo mô hình tương thích khác. `maven.compiler.release` chỉ kiểm soát đầu ra **của module đang compile**, không tự rewrite classes trong dependencies.
+If a Java 11 module needs to use an internal API, the library providing that API should be compiled for Java 11 or lower, unless the API is separated or packaged under a different compatibility scheme. `maven.compiler.release` only controls the output **of the module currently being compiled**; it does not rewrite classes in dependencies.
 
-### 10.2. Profile khác nhau có thể thay release
+### 10.2. Different profiles can change the release
 
-Ví dụ một profile CI có thể đặt `maven.compiler.release` khác local. Nhưng với team lớn, thay compiler target ngầm theo OS/JDK/file activation có thể khiến cùng commit tạo artifact không tương thích. Nên thống nhất target release làm cấu hình rõ ràng, versioned cùng code, và kiểm tra effective POM trong pipeline.
+For example, a CI profile might set a different `maven.compiler.release` than local builds. However, for large teams, implicitly changing the compiler target based on OS, JDK, or file activation can cause the same commit to yield incompatible artifacts. Standardize the target release as an explicit configuration versioned with the code, and inspect the effective POM in pipelines.
 
-Chỉ dùng profile khác release nếu thực sự xây dựng/kiểm thử một **ma trận compatibility** và code hỗ trợ những releases được chọn.
+Only use profiles with different releases if you are genuinely building/testing a **compatibility matrix** and the code supports all selected releases.
 
-### 10.3. Khác biệt giữa Compiler Plugin main và test
+### 10.3. Differences between main and test in Compiler Plugin
 
-Maven Compiler Plugin có tham số `testRelease`, ánh xạ qua property:
+Maven Compiler Plugin has a `testRelease` parameter mapped to the property:
 
 ```xml
 <maven.compiler.testRelease>17</maven.compiler.testRelease>
 ```
 
-Đây là property cho **`compiler:testCompile`**. Thông thường giữ main/test Java target nhất quán để giảm bất ngờ, nhưng có dự án muốn test source dùng JDK mới hơn main artifact. Khi đó phải đảm bảo **test compiler và test runtime** hỗ trợ mức mới, và xác nhận compiler/plugin settings không gây mâu thuẫn. Không nghĩ `testRelease` tự nâng JDK chạy Surefire/Failsafe.
+This property is for **`compiler:testCompile`**. Usually keeping main and test Java targets consistent avoids surprises, though some projects want test sources to use a newer JDK than the main artifact. In that case, ensure both the **test compiler and test runtime** support the newer level and verify that compiler/plugin settings do not conflict. Do not assume `testRelease` automatically upgrades the JDK running Surefire/Failsafe.
 
-## 11. `release` và các phần khác của hệ build
+## 11. `release` and other parts of the build system
 
-### 11.1. `maven.compiler.release` không quản lý Maven version
+### 11.1. `maven.compiler.release` does not manage the Maven version
 
-Maven core có version riêng (ví dụ Maven 3.9.x). Compiler Plugin có version riêng (ví dụ 3.14.1). Java compiler/JDK cũng có version riêng. Một project có thể dùng Maven 3.9.x + Compiler Plugin 3.14.1 + JDK 21 để target Java 17. Không gọi cả ba là “Maven Java version”.
+Maven core has its own version (e.g., Maven 3.9.x). Compiler Plugin has its own version (e.g., 3.14.1). The Java compiler/JDK also has its own version. A project can use Maven 3.9.x + Compiler Plugin 3.14.1 + JDK 21 to target Java 17. Do not refer to all three as the "Maven Java version."
 
-### 11.2. `release` không đặt dependency versions
+### 11.2. `release` does not set dependency versions
 
-Property này không chọn Java compatibility của third-party artifacts. Một JAR được phát hành với class file major 65 (Java 21) **không thể** được sử dụng trực tiếp bởi Java 17 runtime chỉ vì project của bạn có `<maven.compiler.release>17</...>`.
+This property does not select Java compatibility for third-party artifacts. A JAR published with class file major 65 (Java 21) **cannot** be used directly by a Java 17 runtime simply because your project has `<maven.compiler.release>17</maven.compiler.release>`.
 
-Với dependencies, kiểm tra tài liệu minimum supported Java, versions đã dùng và chạy tests trên runtime mục tiêu. Khi cần, có thể dùng Maven Enforcer hoặc build-time bytecode checks bổ sung theo chính sách tổ chức.
+For dependencies, check their documented minimum supported Java version, the versions in use, and run tests on the target runtime. When necessary, use Maven Enforcer or build-time bytecode checks according to organizational policy.
 
-### 11.3. `release` không quyết định Java runtime của tests
+### 11.3. `release` does not decide the Java runtime for tests
 
-`maven-surefire-plugin`, `maven-failsafe-plugin` và `exec-maven-plugin` có cơ chế riêng để chọn JVM/classpath. Nếu compile ra class Java17 nhưng test runner chạy JDK11, tests có thể fail trước cả khi tới assertions. Cần kiểm tra thực tế `java.version` trong test JVM hoặc cấu hình JDK/toolchain của test plugin.
+`maven-surefire-plugin`, `maven-failsafe-plugin`, and `exec-maven-plugin` have their own mechanisms for selecting a JVM/classpath. If you compile Java 17 classes while the test runner executes on JDK 11, tests can fail before reaching any assertions. Check the actual `java.version` in the test JVM or configure the JDK/toolchain on the test plugin.
 
-### 11.4. `release` không bảo đảm build tái lập tuyệt đối
+### 11.4. `release` does not guarantee strictly reproducible builds
 
-Hai compiler khác nhau hỗ trợ cùng `--release 17` có thể có khác biệt chi tiết trong classfile, diagnostics hoặc annotation processing; dependency versions, plugin versions, OS, locale và timestamps cũng có thể làm artifacts khác. Property này là **một phần của hợp đồng compatibility**, không phải toàn bộ cơ chế reproducible builds.
+Two different compilers supporting the same `--release 17` can differ in classfile details, diagnostics, or annotation processing; dependency versions, plugin versions, OS, locale, and timestamps can also alter artifacts. This property is **one part of the compatibility contract**, not the entire reproducible builds mechanism.
 
-### 11.5. Module system, internal JDK APIs và `--release`
+### 11.5. Module system, internal JDK APIs, and `--release`
 
-Khi dùng `--release`, compiler giới hạn **documented platform APIs** cho release mục tiêu. Nó không cho dùng tùy tiện internal APIs của JDK khác hoặc mở module bằng các flags phá encapsulation trái với ràng buộc `--release`. Nếu project cần internal API, nên thay bằng API chuẩn hoặc tái thiết kế; không khuyến khích vô hiệu hóa kiểm tra release.
+When using `--release`, the compiler restricts access to **documented platform APIs** for the target release. It forbids arbitrary usage of internal JDK APIs or opening modules with flags that break encapsulation in violation of `--release` constraints. If a project needs an internal API, replace it with a standard API or redesign; disabling release checks is discouraged.
 
-## 12. Chẩn đoán sai cấu hình
+## 12. Diagnosing misconfigurations
 
 ### 12.1. `error: release version 17 not supported`
 
-**Khả năng:** Compiler thực tế là JDK11 hoặc cũ hơn, hoặc compiler khác không hỗ trợ target17.
+**Likely cause:** The actual compiler is JDK 11 or older, or another compiler that does not support target 17.
 
-**Xử lý:**
+**Resolution:**
 
-1. Chạy `mvn -version` để xem Maven JVM.
-2. Xem Compiler Plugin đang fork hay dùng `jdkToolchain`.
-3. Kiểm tra `javac -version` của **đúng JDK** compiler.
-4. Chọn compiler JDK17+ hoặc giảm release khi code/API thực sự hỗ trợ release thấp hơn.
-5. Chạy `mvn clean compile` lại.
+1. Run `mvn -version` to check the Maven JVM.
+2. Check whether Compiler Plugin is forking or using `jdkToolchain`.
+3. Check `javac -version` of the **exact** compiler JDK.
+4. Select a JDK 17+ compiler, or lower `release` if code/APIs genuinely support an older release.
+5. Run `mvn clean compile` again.
 
-Đừng thay `maven.compiler.release=11` chỉ để build xanh khi code và runtime requirement là 17.
+Do not change `maven.compiler.release=11` just to get a green build when both code and runtime requirements are 17.
 
 ### 12.2. `invalid target release: 17`
 
-Thường là phiên bản compiler/target không phù hợp. Nguyên nhân có thể là dự án dùng `-target` thay vì `--release`, plugin cũ, toolchain sai hoặc JDK thực tế cũ. Cách điều tra tương tự mục trên, nhưng cần xem **flags thực tế** chứ không suy luận theo tên lỗi.
+Usually indicates a compiler/target version mismatch. Possible causes include using `-target` instead of `--release`, an outdated plugin, a wrong toolchain, or an older actual JDK. Investigation follows the section above, inspecting **actual compiler flags** rather than guessing from the error name.
 
-### 12.3. `invalid flag: --release` trên JDK8
+### 12.3. `invalid flag: --release` on JDK 8
 
-`javac 8` không biết `--release`. Với Compiler Plugin **3.13.0+** và default `javac` compilerId, `maven.compiler.release=8` được plugin chuyển tương thích sang `source`/`target` khi JDK8; plugin quá cũ hoặc compilerId khác có thể không có fallback.
+`javac 8` does not recognize `--release`. With Compiler Plugin **3.13.0+** and the default `javac` `compilerId`, `maven.compiler.release=8` is translated compatibly to `source`/`target` on JDK 8; older plugins or other `compilerId` implementations may lack this fallback.
 
-Nếu project target17, **không có cách cấu hình nào khiến compiler JDK8 hiểu Java17**. Cần dùng JDK17+.
+If the project targets 17, **no configuration can make a JDK 8 compiler understand Java 17**. JDK 17+ is required.
 
 ### 12.4. `records are not supported in -source 11`
 
-Code đang dùng cú pháp từ Java phiên bản cao hơn target. Record được standardize ở Java 16, nên không có trong source level11. Phương án: giữ target17 nếu runtime cho phép; hoặc viết lại code bằng class thông thường/API tương thích 11 nếu cần hỗ trợ Java11.
+The code uses syntax from a Java version newer than the target. Records were standardized in Java 16, so they do not exist in source level 11. Options: keep target 17 if the runtime allows it, or rewrite the code with standard classes and Java 11-compatible APIs if Java 11 must be supported.
 
-### 12.5. `package ... does not exist` hoặc `cannot find symbol` khi target thấp
+### 12.5. `package ... does not exist` or `cannot find symbol` on a lower target
 
-Có thể code dùng API Java SE mới mà release target chưa cung cấp (ví dụ `List.of` khi `release=8`). Đừng nhầm với lỗi dependency thiếu trên Maven Central. Kiểm tra package/class thuộc **JDK API hay third-party JAR** và lý do compiler không tìm thấy.
+The code may use a newer Java SE API not present in the target release (such as `List.of` when `release=8`). Do not confuse this with a missing Maven Central dependency error. Check whether the package/class belongs to the **JDK API or a third-party JAR** and why the compiler cannot find it.
 
-### 12.6. `UnsupportedClassVersionError` khi chạy
+### 12.6. `UnsupportedClassVersionError` at runtime
 
-Class đã được compile cho Java mới hơn runtime. Dùng `javap -verbose` xem **major version** của class bị lỗi và đối chiếu JVM chạy thật. Có thể lỗi thuộc **dependency JAR**, không phải class của module bạn.
+A class was compiled for a newer Java version than the runtime. Use `javap -verbose` to inspect the **major version** of the failing class and compare it against the running JVM. The error may come from a **dependency JAR**, not your module's classes.
 
-### 12.7. `NoSuchMethodError` trên runtime Java cũ
+### 12.7. `NoSuchMethodError` on an older Java runtime
 
-Nếu chỉ dùng `-source`/`-target` cũ nhưng compile với API JDK mới, class bytecode có thể có format cũ và vẫn gọi method không có trong runtime cũ. Thí nghiệm `List.of` ở phần 3 minh họa. Dùng `--release` phù hợp và kiểm thử trên runtime đích.
+If only older `-source`/`-target` were set while compiling against newer JDK APIs, class bytecode can carry the older format while still invoking a method absent in the older runtime. The `List.of` experiment in Section 3 illustrates this. Use `--release` properly and test on the target runtime.
 
-### 12.8. `--release` kết hợp `-source`/`-target` không hợp lệ
+### 12.8. Invalid combination of `--release` and `-source`/`-target`
 
-`javac` có giới hạn về việc kết hợp `--release` với `-source`/`-target` hoặc một số module/system options. Nếu POM có cả property `release` và những options thấp hơn, đừng mặc định compiler tự xử lý xung đột như mong muốn. Tốt nhất **chỉ dùng một chiến lược release rõ ràng**, bỏ cấu hình legacy trùng lặp, rồi xác minh output.
+`javac` restricts combining `--release` with `-source`/`-target` or certain module/system options. If a POM defines both `release` and lower-level options, do not assume the compiler resolves the conflict as desired. It is best to **use a single explicit release strategy**, remove redundant legacy configuration, and verify the output.
 
-### 12.9. Maven CLI khác IntelliJ/Eclipse/VS Code
+### 12.9. Maven CLI differs from IntelliJ/Eclipse/VS Code
 
-IDE có thể dùng JDK riêng để chạy Maven hoặc compiler nội bộ. Kiểm tra Maven runner JDK, project SDK, annotation processing, `JAVA_HOME`, PATH và bản POM effective. Chạy `mvn clean compile` bên ngoài IDE để cô lập nguyên nhân.
+An IDE may use its own JDK to run Maven or an internal compiler. Check the Maven runner JDK, project SDK, annotation processing, `JAVA_HOME`, PATH, and effective POM. Run `mvn clean compile` outside the IDE to isolate the cause.
 
-### 12.10. Test compile thành công nhưng chạy test lỗi
+### 12.10. Test compile succeeds, but running tests fails
 
-Có thể test source target thấp nhưng Surefire chạy trên JDK không tương thích, hoặc third-party test engine cần Java mới hơn. Cần kiểm tra runtime của process test, không chỉ `maven.compiler.testRelease`.
+Test sources may have a lower target while Surefire runs on an incompatible JDK, or a third-party test engine requires a newer Java version. Inspect the runtime of the test process, not just `maven.compiler.testRelease`.
 
-## 13. Quy trình debug có thể lặp lại
+## 13. Repeatable debugging workflow
 
-Chạy trong thư mục project:
+Run in the project directory:
 
 ```bash
 mvn -version
@@ -752,133 +752,133 @@ mvn clean compile
 javap -verbose -classpath target/classes org.example.Main
 ```
 
-Nếu compile lỗi và cần thêm thông tin:
+If compilation fails and more detail is needed:
 
 ```bash
 mvn -e clean compile
 mvn -X clean compile
 ```
 
-- `-e` hiển thị thông tin nguyên nhân/stacktrace sâu hơn.
-- `-X` bật debug log Maven, có thể thấy thông tin compiler/plugin execution và toolchain. Log dài và có thể chứa thông tin nội bộ; **không chia sẻ công khai nếu chưa lọc dữ liệu nhạy cảm**.
-- `effective-pom.xml` giúp tìm `<properties>`, compiler plugin version, `<configuration>` và inheritance sau profiles.
-- `javap` kiểm tra kết quả bytecode **sau khi compile thành công**. Không đọc file từ build cũ: dùng `clean compile` để tránh artifact cache gây nhầm.
+- `-e` prints deeper cause/stacktrace information.
+- `-X` enables Maven debug logging, revealing compiler/plugin execution and toolchain details. The log is verbose and may contain internal details; **do not share it publicly without redacting sensitive data**.
+- `effective-pom.xml` helps inspect `<properties>`, compiler plugin version, `<configuration>`, and inheritance after profile activation.
+- `javap` verifies bytecode results **after successful compilation**. Do not read files from an old build: use `clean compile` to avoid misleading cached artifacts.
 
-### 13.1. Đánh giá cấu hình trong CI
+### 13.1. Evaluating configuration in CI
 
-Một job CI tối thiểu nên cố định JDK và build phase:
+A minimal CI job should fix the JDK and build phase:
 
 ```bash
 mvn -B -V clean verify
 ```
 
-`-B` bật batch mode; `-V` in Maven version trong log. Trước đó CI phải cung cấp đúng JDK; không có flag nào trong lệnh này tự cài Java17.
+`-B` enables batch mode; `-V` prints the Maven version in the log. Beforehand, CI must provision the proper JDK; no flag in this command installs Java 17.
 
-Ghi rõ trong cấu hình pipeline/README:
+Document clearly in pipeline config or README:
 
-- Maven version (hoặc Maven Wrapper).
+- Maven version (or Maven Wrapper).
 - Compiler Plugin version.
-- `maven.compiler.release` hợp đồng runtime.
-- JDK distribution/version trên CI.
-- Maven Toolchain nếu dùng.
-- Target runtime và các nhóm tests chạy bằng Java version nào.
+- `maven.compiler.release` runtime contract.
+- JDK distribution/version on CI.
+- Maven Toolchain if used.
+- Target runtime and which Java versions run which test suites.
 
-### 13.2. Kiểm thử ma trận JDK
+### 13.2. JDK matrix testing
 
-Nếu sản phẩm cần hỗ trợ runtime Java17, có thể xây/test bằng JDK17 và JDK21 **với cùng release17**, kết hợp một bước chạy test trên JDK17. Khi dùng JDK21 compiler target17, kết quả biên dịch nên được kiểm soát API Java17; nhưng tests chỉ chạy JDK21 không thay thế việc chạy trên JVM17.
+If the product must support the Java 17 runtime, you can build and test on both JDK 17 and JDK 21 **with the same `release=17`**, combined with a test step on JDK 17. When compiling with JDK 21 targeting 17, Java 17 APIs are checked at compile time; however, running tests only on JDK 21 does not replace running on JVM 17.
 
-Nếu sản phẩm cần hỗ trợ Java11, toàn bộ code/dependencies phải thực sự đáp ứng điều kiện đó. Không chỉ hạ `target=11` rồi tin bytecode/ API của third-party JAR cũng tự hạ theo.
+If the product must support Java 11, all code and dependencies must genuinely meet that requirement. Do not just lower `target=11` and assume third-party JAR bytecode and APIs automatically downgrade as well.
 
-## 14. Những ngộ nhận hay gặp
+## 14. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| `maven.compiler.release=17` tự cài JDK17 | Không, nó chỉ cấu hình target compiler |
-| `mvn -version` báo Java21 thì không thể tạo Java17 class | Có thể dùng `--release 17` nếu compiler hỗ trợ |
-| `java -version` trên terminal chắc chắn là compiler Maven dùng | Toolchains, fork hoặc IDE có thể chọn compiler khác |
-| `source=8,target=8` luôn đảm bảo chạy được trên Java8 | Không, code có thể gọi API JDK9+ |
-| `--release 8` chỉ thay tên của `-target 8` | Không, nó còn kiểm soát source level và Java SE API |
-| `release=17` cho phép dùng API Java21 | Không trên compiler hỗ trợ `--release`; API public chỉ tới Java17 |
-| `release=17` làm dependency Java21 chạy được trên Java17 | Không, third-party classfiles vẫn có mức riêng |
-| Plugin version và Java version là một | Không, Maven, Compiler Plugin và JDK có version riêng |
-| Ghim plugin version là đủ để chọn compiler JDK | Không, phải kiểm soát JAVA_HOME/Toolchains |
-| `maven.compiler.release=17` luôn yêu cầu đúng JDK17 | Có thể compile với JDK mới hơn hỗ trợ `--release 17` |
-| JDK11 có thể compile release17 nếu đổi POM | Không, compiler phải có khả năng target17 |
-| JDK8 hiểu trực tiếp flag `--release 8` | Không; plugin mới có thể tự chuyển sang source/target |
-| `maven.compiler.testRelease` tự chọn JVM chạy tests | Không, đó là tham số test compiler |
-| JAR có bytecode major61 nghĩa chắc chắn dependencies runtime đều tương thích 17 | Không, kiểm tra dependencies và runtime |
-| Đặt source, target và release trộn lẫn luôn an toàn | Có thể mâu thuẫn/không được javac chấp nhận |
-| Root POM có modules là đủ để child kế thừa release | Child phải có inheritance/configuration phù hợp |
-| IDE Build SUCCESS chứng minh Maven CI sử dụng cùng JDK | Không, runner JDK và compiler path có thể khác |
-| Java11 runtime sẽ tự chạy class Java17 nếu code không dùng feature mới | Không, classfile major61 đã quá mới đối với JVM11 |
-| Maven Wrapper đồng thời cố định Maven và Java | Wrapper chủ yếu cố định Maven distribution |
-| `--release` làm artifact hoàn toàn reproducible | Chưa đủ: compiler, plugins, dependencies, timestamps... còn ảnh hưởng |
+| `maven.compiler.release=17` installs JDK 17 automatically | No, it only configures the compiler target |
+| `mvn -version` shows Java 21 so it cannot produce Java 17 classes | It can use `--release 17` if the compiler supports it |
+| `java -version` in the terminal is definitely the compiler Maven uses | Toolchains, fork, or IDE may select a different compiler |
+| `source=8,target=8` always guarantees running on Java 8 | No, code can still call JDK 9+ APIs |
+| `--release 8` is just a renamed `-target 8` | No, it also enforces source level and Java SE APIs |
+| `release=17` allows using Java 21 APIs | No, on a compiler supporting `--release`, public APIs stop at Java 17 |
+| `release=17` makes a Java 21 dependency run on Java 17 | No, third-party classfiles keep their own version |
+| Plugin version and Java version are the same thing | No, Maven, Compiler Plugin, and JDK have separate versions |
+| Pinning the plugin version is enough to pick the compiler JDK | No, you must control `JAVA_HOME`/Toolchains |
+| `maven.compiler.release=17` always requires JDK 17 itself | You can compile with a newer JDK that supports `--release 17` |
+| JDK 11 can compile release 17 if you edit the POM | No, the compiler must be capable of targeting 17 |
+| JDK 8 understands the `--release 8` flag directly | No; newer plugins can fall back to source/target |
+| `maven.compiler.testRelease` selects the JVM that runs tests | No, it is a test compiler parameter |
+| A JAR with major 61 bytecode guarantees all runtime dependencies support 17 | No, verify dependencies and runtime |
+| Mixing source, target, and release is always safe | Can conflict or be rejected by `javac` |
+| A root POM with `<modules>` is enough for children to inherit release | Children need proper inheritance or configuration |
+| IDE Build SUCCESS proves Maven CI uses the same JDK | No, runner JDK and compiler paths can differ |
+| A Java 11 runtime will run Java 17 classes if code uses no new features | No, classfile major 61 is already too new for JVM 11 |
+| Maven Wrapper pins both Maven and Java | Wrapper primarily pins the Maven distribution |
+| `--release` makes artifacts completely reproducible | Insufficient: compiler, plugins, dependencies, timestamps, etc. also affect output |
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge self-check
 
-**Câu 1.** Property nào của Maven Compiler Plugin đặt Java release?  
-**Đáp án:** `maven.compiler.release`, ví dụ `<maven.compiler.release>17</maven.compiler.release>`.
+**Question 1.** Which Maven Compiler Plugin property sets the Java release?  
+**Answer:** `maven.compiler.release`, e.g., `<maven.compiler.release>17</maven.compiler.release>`.
 
-**Câu 2.** `--release 17` bảo đảm ba điều gì khi compiler hỗ trợ?  
-**Đáp án:** Ngôn ngữ ở mức Java17, class file target Java17 và chỉ sử dụng documented Java SE platform API của release17.
+**Question 2.** What three things does `--release 17` enforce when supported by the compiler?  
+**Answer:** Java 17 language level, Java 17 target class files, and restricting usage to documented Java SE platform APIs of release 17.
 
-**Câu 3.** Đang dùng JDK21, đặt release17, classfile major version gì?  
-**Đáp án:** **61**, nếu build thành công và compiler tuân theo target.
+**Question 3.** Using JDK 21 with release 17, what is the classfile major version?  
+**Answer:** **61**, provided the build succeeds and the compiler honors the target.
 
-**Câu 4.** Tại sao `-source 8 -target 8` trên JDK17 có thể compile `List.of`?  
-**Đáp án:** Source/target không tự giới hạn JDK APIs; `List.of` có trong JDK17 đang dùng để compile nhưng không có trong Java8 runtime.
+**Question 4.** Why can `-source 8 -target 8` on JDK 17 compile `List.of`?  
+**Answer:** `source`/`target` do not restrict JDK APIs; `List.of` exists in the JDK 17 used for compiling even though it does not exist in a Java 8 runtime.
 
-**Câu 5.** Nếu chạy `javac --release 8 ApiProbe.java` có `List.of`, kỳ vọng gì?  
-**Đáp án:** Lỗi compiler vì `List.of` không thuộc Java8 API.
+**Question 5.** If you run `javac --release 8 ApiProbe.java` containing `List.of`, what do you expect?  
+**Answer:** A compiler error because `List.of` does not belong to the Java 8 API.
 
-**Câu 6.** Tại sao đổi `maven.compiler.release` thành 21 trên JDK17 compiler thất bại?  
-**Đáp án:** JDK17 không hỗ trợ compile target release tương lai 21.
+**Question 6.** Why does changing `maven.compiler.release` to 21 fail on a JDK 17 compiler?  
+**Answer:** JDK 17 does not support compiling for future target release 21.
 
-**Câu 7.** JDK8 có dùng `--release` không?  
-**Đáp án:** `javac 8` không hỗ trợ. Compiler Plugin 3.13+ có thể chuyển `release=8` thành source/target khi dùng JDK8 mặc định.
+**Question 7.** Does JDK 8 use `--release`?  
+**Answer:** `javac 8` does not support it. Compiler Plugin 3.13+ can translate `release=8` to source/target when using the default JDK 8 compiler.
 
-**Câu 8.** Dùng `mvn -version` thấy Java21 thì có chắc `javac` thực thi là JDK21?  
-**Đáp án:** Không nếu Toolchains/fork/executable chọn compiler khác.
+**Question 8.** If `mvn -version` shows Java 21, is the executing `javac` guaranteed to be JDK 21?  
+**Answer:** No, if Toolchains/fork/`executable` selects a different compiler.
 
-**Câu 9.** Làm thế nào xác minh bytecode của ví dụ đúng Java17?  
-**Đáp án:** `javap -verbose -classpath target/classes org.example.Main`, đọc `major version: 61`.
+**Question 9.** How do you verify that the example's bytecode is compiled for Java 17?  
+**Answer:** `javap -verbose -classpath target/classes org.example.Main`, reading `major version: 61`.
 
-**Câu 10.** Root POM có `<modules>` nhưng child không có quan hệ parent. Child tự nhận `maven.compiler.release` không?  
-**Đáp án:** Không do `<modules>` thuần; cần inheritance/configuration thực sự.
+**Question 10.** A root POM defines `<modules>` without a parent relationship on the child. Does the child inherit `maven.compiler.release`?  
+**Answer:** Not from `<modules>` alone; actual inheritance or explicit configuration is required.
 
-**Câu 11.** Main code target Java11, test code có thể biên dịch mức17 không?  
-**Đáp án:** Có thể cấu hình `maven.compiler.testRelease` khi phù hợp, nhưng test compiler/runtime phải hỗ trợ17; không được hiểu là nâng runtime sản phẩm.
+**Question 11.** Main code targets Java 11; can test code be compiled at level 17?  
+**Answer:** Yes, `maven.compiler.testRelease` can be configured when appropriate, but the test compiler and runtime must support 17; this must not be mistaken for upgrading the production runtime.
 
-**Câu 12.** `release=17` có làm một dependency JAR compiled for Java21 chạy trên JVM17 không?  
-**Đáp án:** Không. Dependency vẫn có classfile/API requirements riêng, cần chọn phiên bản tương thích.
+**Question 12.** Does `release=17` make a dependency JAR compiled for Java 21 run on JVM 17?  
+**Answer:** No. Dependencies retain their own classfile/API requirements; pick a compatible dependency version.
 
-**Câu 13.** Vì sao `UnsupportedClassVersionError` có thể đến từ thư viện ngoài dù module có `release=17`?  
-**Đáp án:** Runtime còn phải nạp classes của dependencies; một JAR ngoài có major version cao hơn JVM.
+**Question 13.** Why can `UnsupportedClassVersionError` come from an external library even when your module uses `release=17`?  
+**Answer:** The runtime also loads dependency classes; an external JAR may have a major version higher than the JVM.
 
-**Câu 14.** Nếu Maven Compiler Plugin dùng cấu hình `<release>11</release>` riêng, nhưng parent property là17, có nên suy ra release cuối bằng cách đọc mỗi property?  
-**Đáp án:** Không. Xem effective POM và compiler arguments; tránh mâu thuẫn trong thiết kế.
+**Question 14.** If Maven Compiler Plugin defines its own `<release>11</release>` while the parent property is 17, should you deduce the final release just by reading the property?  
+**Answer:** No. Inspect the effective POM and compiler arguments; avoid conflicting configuration in design.
 
-## 16. Checklist áp dụng vào dự án thật
+## 16. Checklist for applying to real projects
 
-- [ ] Biết runtime tối thiểu dự án cần hỗ trợ là Java bao nhiêu.
-- [ ] Ghim Maven Compiler Plugin version tương thích.
-- [ ] Chọn `<maven.compiler.release>N</maven.compiler.release>` khi dùng JDK/compiler hỗ trợ.
-- [ ] Không giữ cấu hình `source`/`target` mâu thuẫn với `release`.
-- [ ] Phân biệt JDK chạy Maven, JDK chạy compiler và JVM chạy ứng dụng/test.
-- [ ] Dùng `mvn -version`, `javac -version` và toolchain/plugin log để xác định JDK thực.
-- [ ] Compiler không cũ hơn target release, và phải hỗ trợ target đã chọn.
-- [ ] Chạy `mvn clean compile`, sau đó dùng `javap` kiểm tra major version.
-- [ ] Thử trên runtime mục tiêu, không chỉ runtime mới nhất đang cài.
-- [ ] Biết `--release` ngăn gọi Java SE API mới hơn, nhưng không kiểm soát mọi third-party JAR.
-- [ ] Nếu dùng multi-module, xác định property inheritance từ đúng parent.
-- [ ] Nếu cần JDK cố định, cấu hình Maven Toolchains và JDK installations cho từng máy/CI.
-- [ ] Đánh giá phiên bản main/test compiler khác nhau trước khi chỉnh `maven.compiler.testRelease`.
-- [ ] Không coi Maven Wrapper là công cụ cài JDK.
-- [ ] Cấu hình CI chạy `clean verify` và tests trên Java runtime được hỗ trợ.
-- [ ] Khi thấy lỗi version, đọc đúng classfile/error/compiler JDK thay vì chỉ sửa số trong POM.
-- [ ] Không tuyên bố artifact hoàn toàn reproducible chỉ vì có một thuộc tính `release`.
+- [ ] Know the minimum Java runtime version the project must support.
+- [ ] Pin a compatible Maven Compiler Plugin version.
+- [ ] Choose `<maven.compiler.release>N</maven.compiler.release>` when using a supporting JDK/compiler.
+- [ ] Do not keep `source`/`target` configurations that conflict with `release`.
+- [ ] Distinguish the JDK running Maven, the JDK running the compiler, and the JVM running the app/tests.
+- [ ] Use `mvn -version`, `javac -version`, and toolchain/plugin logs to identify the actual JDK.
+- [ ] Ensure the compiler is not older than the target release and supports the chosen target.
+- [ ] Run `mvn clean compile`, then check the major version with `javap`.
+- [ ] Test on the target runtime, not only on the latest installed runtime.
+- [ ] Understand that `--release` prevents calling newer Java SE APIs, but does not police every third-party JAR.
+- [ ] For multi-module builds, verify property inheritance from the right parent.
+- [ ] If an exact JDK is required, configure Maven Toolchains and JDK installations on each machine/CI.
+- [ ] Evaluate main vs. test compiler differences before setting `maven.compiler.testRelease`.
+- [ ] Do not treat Maven Wrapper as a JDK installer.
+- [ ] Configure CI to run `clean verify` and tests on supported Java runtimes.
+- [ ] When encountering version errors, inspect the offending classfile, error message, and compiler JDK instead of blindly changing POM numbers.
+- [ ] Do not claim artifacts are fully reproducible solely because `release` is set.
 
-## 17. Nguồn chính thức
+## 17. Official sources
 
 1. [Apache Maven Compiler Plugin — Setting the `--release` of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html)
 2. [Apache Maven Compiler Plugin — Setting `-source` and `-target`](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-source-and-target.html)
@@ -891,4 +891,4 @@ Nếu sản phẩm cần hỗ trợ Java11, toàn bộ code/dependencies phải 
 9. [JEP 247 — Compile for Older Platform Versions (`--release`)](https://openjdk.org/jeps/247)
 10. [Apache Maven — Introduction to the POM: Parent Inheritance](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 
-**Thông điệp cuối bài:** `maven.compiler.release` là **hợp đồng phiên bản Java đầu ra** của Maven Compiler Plugin, không phải lệnh cài hoặc chuyển JDK. Với JDK 9+ thích hợp, `--release` mạnh hơn chỉ `source`/`target` vì kiểm soát **cú pháp, bytecode và Java SE platform API** cùng lúc. Hãy xác minh bằng `mvn -version`, biên dịch sạch và `javap`, rồi chạy tests trên đúng runtime mục tiêu.
+**Closing takeaway:** `maven.compiler.release` is the **output Java version contract** of the Maven Compiler Plugin, not an instruction to install or switch JDKs. With JDK 9+ where supported, `--release` is stronger than `source`/`target` alone because it controls **syntax, bytecode, and Java SE platform APIs** together. Verify with `mvn -version`, clean compilation, and `javap`, then run tests on the actual target runtime.

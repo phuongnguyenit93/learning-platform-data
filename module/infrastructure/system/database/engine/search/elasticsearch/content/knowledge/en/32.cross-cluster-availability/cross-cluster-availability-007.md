@@ -1,101 +1,101 @@
-# Giảm chức năng tìm kiếm khi cluster gặp sự cố
+# Degrading Search Functionality During Cluster Incidents
 
-Một hệ thống tìm kiếm có thể tiếp tục phục vụ người dùng khi một node, một shard copy hoặc một remote cluster gặp sự cố, nhưng kết quả có thể không còn đầy đủ hoặc độ trễ tăng cao. Thiết kế **graceful degradation** giúp dịch vụ duy trì phần chức năng còn an toàn, thông báo rõ giới hạn dữ liệu và tránh để retry hoặc truy vấn nặng làm sự cố lan rộng.
+A search system can continue serving users when a node, a shard copy, or a remote cluster encounters an outage, although results may become incomplete or latency may rise. Designing **graceful degradation** enables the service to keep safe capabilities running, clearly communicate data limitations, and prevent retries or heavy queries from amplifying the outage.
 
-Bài học thuộc chương **Sẵn sàng và liên cluster** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung đi từ trạng thái green/yellow/red, shard availability và partial search results đến timeout, circuit breaker ở ứng dụng, fallback cache, Cross-cluster Search (CCS), cấu hình remote cluster optional/required và cách kiểm chứng trạng thái từng cluster.
+This lesson belongs to the **Cross-Cluster Availability** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The content progresses from green/yellow/red health states, shard availability, and partial search results to timeouts, application circuit breakers, cache fallbacks, Cross-Cluster Search (CCS), optional/required remote cluster settings, and per-cluster status verification.
 
-Nguyên tắc xuyên suốt là: **phân biệt kết quả rỗng với kết quả không đầy đủ; phân biệt dữ liệu cũ với dữ liệu mới; chỉ bỏ qua nguồn dữ liệu đã được xác định là optional; giữ nguyên quyền truy cập và điều kiện nghiệp vụ trong mọi chế độ dự phòng**.
+The guiding principle throughout is: **distinguish empty results from incomplete results; distinguish stale data from live data; skip only data sources explicitly designated as optional; preserve access permissions and business rules across every fallback mode**.
 
-## 1. Graceful degradation trong tìm kiếm
+## 1. Graceful degradation in search
 
-Graceful degradation là cách dịch vụ tiếp tục cung cấp một phần giá trị khi một dependency không còn đáp ứng đầy đủ. Với Elasticsearch, sự cố có thể giới hạn ở một replica, một primary shard, một node, toàn bộ cluster hoặc một remote cluster trong truy vấn liên cluster.
+Graceful degradation is how a service continues delivering partial value when a dependency can no longer fulfill requests completely. With Elasticsearch, failures may be scoped to a replica, a primary shard, a node, an entire cluster, or a remote cluster in cross-cluster queries.
 
-Ví dụ một trang tìm kiếm sản phẩm có thể có các chức năng:
+For example, a product search page might offer features such as:
 
-- Tìm sản phẩm theo từ khóa.
-- Lọc theo thương hiệu, giá và tồn kho.
-- Hiển thị tổng số kết quả và facet.
-- Sắp xếp theo mức độ liên quan, giá hoặc độ mới.
-- Gợi ý autocomplete.
-- Kết hợp dữ liệu sản phẩm hiện tại với dữ liệu lưu trữ ở remote cluster.
+- Searching products by keywords.
+- Filtering by brand, price, and inventory.
+- Displaying total hit counts and facets.
+- Sorting by relevance, price, or recency.
+- Autocomplete suggestions.
+- Combining current product data with archive data on a remote cluster.
 
-Khi cluster thiếu một replica, tìm kiếm vẫn có thể chạy đầy đủ trên primary shards đang hoạt động nhưng khả năng chịu lỗi giảm. Khi một primary shard không có bản sao hoạt động, dữ liệu thuộc shard đó có thể không truy cập được. Khi một remote cluster không kết nối được, CCS có thể bỏ qua nguồn đó nếu được cấu hình optional. Khi toàn bộ Elasticsearch không truy cập được, ứng dụng cần dùng cache phù hợp hoặc trả trạng thái unavailable.
+When a cluster loses a replica, search can still run completely on active primary shards, though fault tolerance drops. When a primary shard has no active copy, data in that shard may become unreachable. When a remote cluster disconnects, CCS can skip that source if configured as optional. When Elasticsearch becomes completely unreachable, the application must serve an appropriate cache or return an unavailable status.
 
-Không phải mọi chức năng đều nên bị tắt cùng lúc. Hãy xác định phần nào có thể giảm, phần nào phải giữ chính xác và phần nào phải từ chối phục vụ nếu thiếu dữ liệu.
+Not all features should be disabled at once. Identify which parts can degrade, which must stay exact, and which must refuse service if data is missing.
 
-### 1.1. Mục tiêu của chế độ suy giảm
+### 1.1. Goals of degraded mode
 
-Một thiết kế tốt hướng tới bốn mục tiêu:
+A solid design targets four goals:
 
-1. Giữ endpoint phản hồi trong deadline hợp lý.
-2. Bảo toàn tính đúng đắn và quyền truy cập của dữ liệu được trả về.
-3. Thông báo rõ kết quả đầy đủ, một phần hay lấy từ cache.
-4. Giới hạn tải phát sinh để hệ thống có thời gian phục hồi.
+1. Keep endpoints responding within reasonable deadlines.
+2. Preserve accuracy and access controls for returned data.
+3. Explicitly indicate whether results are complete, partial, or served from cache.
+4. Cap generated load so the system has headroom to recover.
 
-Graceful degradation không có nghĩa là luôn trả HTTP 200. Nếu dữ liệu thiếu khiến kết quả có thể gây quyết định sai, trả lỗi rõ ràng là lựa chọn an toàn hơn.
+Graceful degradation does not mean always returning HTTP 200. If missing data could lead to bad decisions, returning an explicit error is the safer option.
 
-### 1.2. Phân biệt các trạng thái kết quả
+### 1.2. Distinguishing result states
 
-| Trạng thái ứng dụng | Ý nghĩa | Ví dụ |
+| Application state | Meaning | Example |
 | --- | --- | --- |
-| Complete | Tất cả nguồn bắt buộc và shard liên quan hoàn tất | Search không timeout, không shard failure |
-| Partial | Một số shard hoặc nguồn optional không đóng góp dữ liệu | CCS bỏ qua một remote cluster |
-| Stale | Kết quả lấy từ cache hoặc bản sao có độ trễ đã biết | Cache kết quả phổ biến cập nhật cách đây 3 phút |
-| Unavailable | Không thể tạo kết quả đáng tin cậy | Không có primary shard cần thiết và không có fallback |
-| Empty | Search hoàn tất nhưng không có document khớp | 0 hits, không có lỗi hay nguồn bị bỏ qua |
+| Complete | All required sources and relevant shards completed | Search without timeouts or shard failures |
+| Partial | Some shards or optional sources did not contribute data | CCS skipped a remote cluster |
+| Stale | Results served from cache or a replica with known lag | Popular results cache updated 3 minutes ago |
+| Unavailable | Cannot produce reliable results | Required primary shard missing with no fallback |
+| Empty | Search completed with zero matching documents | 0 hits, no errors or skipped sources |
 
-Không gộp Empty, Partial và Unavailable thành cùng một response rỗng. Nếu giao diện hiển thị “Không tìm thấy kết quả” trong khi Elasticsearch thực tế bị lỗi, người dùng có thể hiểu sai dữ liệu.
+Never collapse Empty, Partial, and Unavailable into the same empty response. If the UI shows "No results found" when Elasticsearch actually errored out, users may misinterpret the data.
 
-## 2. Hiểu cluster health trước khi giảm chức năng
+## 2. Understanding cluster health before degrading features
 
-Elasticsearch báo cluster health bằng ba trạng thái chính:
+Elasticsearch reports cluster health using three main states:
 
-| Trạng thái | Ý nghĩa về shard | Tác động thường gặp |
+| State | Shard meaning | Typical impact |
 | --- | --- | --- |
-| Green | Tất cả primary và replica shards được cấp phát | Đủ số shard copies theo cấu hình |
-| Yellow | Tất cả primary shards được cấp phát, có replica chưa được cấp phát | Search vẫn có thể truy cập dữ liệu; redundancy giảm và tải có thể tập trung |
-| Red | Có ít nhất một primary shard chưa được cấp phát | Dữ liệu của shard đó không khả dụng; search trên index bị ảnh hưởng có thể lỗi hoặc trả partial results |
+| Green | All primary and replica shards are allocated | Configured shard copy count is met |
+| Yellow | All primary shards are allocated; some replicas are unassigned | Search can still access data; redundancy is reduced and load may concentrate |
+| Red | At least one primary shard is unassigned | Data in that shard is unavailable; searches on affected indices may fail or return partial results |
 
-Health của index được quyết định bởi shard có trạng thái xấu nhất trong index. Cluster health toàn cục cũng bị chi phối bởi index xấu nhất. Vì vậy, một cluster red không nhất thiết mọi index đều không thể search; cần kiểm tra health của index mà request thực sự sử dụng.
+An index's health is determined by its worst-performing shard. Global cluster health is governed by the worst index. Consequently, a red cluster does not automatically mean no index can be searched; inspect the health of the specific indices a request actually queries.
 
-### 2.1. Yellow không đồng nghĩa search đã hỏng
+### 2.1. Yellow does not mean search is broken
 
-Khi cluster yellow, primary shard vẫn hoạt động. Search có thể tiếp tục dùng primary copies. Tuy nhiên:
+When a cluster is yellow, primary shards remain active. Searches can continue using primary copies. However:
 
-- Một replica copy không còn để phục vụ failover hoặc phân phối search.
-- Tải có thể dồn lên ít node hơn.
-- Một lỗi node tiếp theo có thể làm primary shard mất khả năng phục vụ.
-- Một số thao tác quản trị hoặc lifecycle có thể bị trì hoãn cho tới khi health phục hồi.
+- A replica copy is missing for failover or search distribution.
+- Load may concentrate onto fewer nodes.
+- A subsequent node failure could make primary shards unavailable.
+- Certain administrative or lifecycle tasks may pause until health recovers.
 
-Không tự động tắt search chỉ vì cluster yellow. Hãy giảm tải không thiết yếu nếu cần, cảnh báo vận hành và ưu tiên phục hồi replica.
+Do not automatically turn off search merely because the cluster is yellow. Shed non-essential load if needed, alert operators, and prioritize replica recovery.
 
-### 2.2. Red chỉ ra primary shard chưa sẵn sàng
+### 2.2. Red indicates unready primary shards
 
-Khi primary shard unassigned, dữ liệu nằm trong shard đó không có bản sao hoạt động để phục vụ request. Search vào index bị ảnh hưởng có thể:
+When a primary shard is unassigned, data in that shard has no active copy to serve requests. Searches hitting the affected index may:
 
-- Trả kết quả partial nếu cho phép partial results.
-- Trả lỗi nếu request yêu cầu all-or-nothing.
-- Không trả kết quả nếu tất cả shard cần thiết đều không sẵn sàng.
+- Return partial results if partial results are permitted.
+- Return an error if the request requires all-or-nothing.
+- Return no results if all required shards are unavailable.
 
-Một index khác vẫn có thể search đầy đủ nếu các shard của nó hoạt động. Vì vậy, kiểm tra index-level health trước khi kết luận toàn bộ search service bị outage.
+Other indices can still be fully searchable if their shards are active. Therefore, check index-level health before declaring a full search service outage.
 
-### 2.3. Kiểm tra cluster và index health
+### 2.3. Inspecting cluster and index health
 
 ~~~http
 GET /_cluster/health?filter_path=status,active_shards,unassigned_shards,unassigned_primary_shards
 ~~~
 
-Kiểm tra index cụ thể:
+Inspect a specific index:
 ~~~http
 GET /_cluster/health/catalog-products?level=shards
 ~~~
 
-Xem shard allocation:
+Inspect shard allocation:
 ~~~http
 GET /_cat/shards/catalog-products?v=true&h=index,shard,prirep,state,node,unassigned.reason&s=state
 ~~~
 
-Nếu shard unassigned, dùng allocation explain để biết lý do:
+If shards are unassigned, use allocation explain to find why:
 ~~~http
 POST /_cluster/allocation/explain
 Content-Type: application/json
@@ -107,54 +107,54 @@ Content-Type: application/json
 }
 ~~~
 
-Không ép allocate stale shard hoặc xóa dữ liệu shard để đổi health sang green khi chưa xác định bản sao nào có dữ liệu đúng.
+Never force-allocate a stale shard or delete shard data just to turn health green before determining which copy holds valid data.
 
-## 3. Shard availability và search routing
+## 3. Shard availability and search routing
 
-Mỗi primary shard có thể có một hoặc nhiều replica copies. Search request có thể được gửi tới một shard copy đủ điều kiện, không nhất thiết luôn tới primary.
+Each primary shard may have one or more replica copies. Search requests can route to any eligible shard copy, not strictly the primary.
 
-Elasticsearch mặc định dùng **adaptive replica selection** để chọn node dựa trên các tín hiệu như:
+Elasticsearch defaults to **adaptive replica selection** to choose nodes based on signals such as:
 
-- Thời gian phản hồi trước đó giữa coordinating node và node đích.
-- Thời gian node đó xử lý các search trước.
-- Độ dài queue của search thread pool trên node.
-- Shard allocation awareness và các bản sao đủ điều kiện.
+- Prior response times between the coordinating node and target node.
+- How long that node took to process earlier searches.
+- Search thread pool queue depth on the node.
+- Shard allocation awareness and eligible copies.
 
-Cơ chế này giúp tránh gửi search vào node đang quá tải khi có replica khác khỏe hơn.
+This mechanism avoids sending searches to overloaded nodes when healthier replicas exist.
 
-### 3.1. Khi một node mất kết nối
+### 3.1. When a node disconnects
 
-Nếu node chứa một shard copy bị lỗi:
+If a node hosting a shard copy fails:
 
-1. Cluster phát hiện node rời cluster.
-2. Nếu còn một shard copy active, Elasticsearch có thể tiếp tục phục vụ dữ liệu từ copy đó.
-3. Replica còn lại có thể được promote thành primary nếu cần.
-4. Cluster tìm cách phục hồi redundancy bằng cách cấp phát replica mới.
-5. Search routing chọn các shard copies còn hoạt động.
+1. The cluster detects the node leaving.
+2. If an active shard copy remains, Elasticsearch can continue serving data from that copy.
+3. A remaining replica can be promoted to primary if needed.
+4. The cluster attempts to restore redundancy by allocating a new replica.
+5. Search routing targets remaining active shard copies.
 
-Trong khoảng chuyển trạng thái, request có thể tăng latency hoặc gặp lỗi tạm thời. Ứng dụng nên có deadline và retry giới hạn cho các lỗi phù hợp.
+During state transitions, requests may see elevated latency or transient errors. Applications should enforce deadlines and bounded retries for eligible errors.
 
-### 3.2. Không có shard copy khả dụng
+### 3.2. No available shard copies
 
-Nếu không còn primary hoặc replica active cho shard cần search, dữ liệu thuộc shard đó không thể được truy vấn tại thời điểm đó. Replica không phải backup độc lập; nếu mọi bản sao bị mất hoặc hỏng, cần quy trình restore từ snapshot hoặc nguồn dữ liệu khác.
+If neither a primary nor an active replica remains for a searched shard, data in that shard cannot be queried at that moment. Replicas are not independent backups; if all copies are lost or corrupted, restore procedures from snapshots or another data source are required.
 
-### 3.3. Search routing và preference
+### 3.3. Search routing and preferences
 
-Mặc định, Elasticsearch chọn các shard copies đủ điều kiện. Có thể dùng preference để giới hạn hoặc ổn định lựa chọn shard trong một số use case:
+By default, Elasticsearch picks among eligible shard copies. You can use `preference` to constrain or stabilize shard selection in specific use cases:
 
 ~~~http
 GET /catalog-products/_search?preference=_local
 ~~~
 
-Giá trị **_local** ưu tiên shard copy trên node nhận request và có thể fallback sang node khác nếu không có copy local. Preference tùy chỉnh có thể giúp request lặp lại dùng cùng shard copies để tăng cache locality, nhưng shard relocation hoặc failure có thể làm thay đổi routing.
+The **_local** value prefers shard copies on the receiving node and can fall back to other nodes if no local copy exists. Custom preferences help repeated requests hit the same shard copies for cache locality, though shard relocations or failures can alter routing.
 
-Không dùng preference để cố định request vào một node đang lỗi hoặc để thay thế cơ chế failover.
+Never use `preference` to pin requests to an unhealthy node or as a substitute for failover mechanisms.
 
-## 4. Partial search results và hợp đồng dữ liệu
+## 4. Partial search results and data contracts
 
-Search API mặc định cho phép trả partial results khi shard failures hoặc shard request timeout xảy ra. Query parameter **allow_partial_search_results** có thể điều khiển hành vi từng request. Giá trị mặc định hiện hành là **true**; có thể đặt cluster default bằng **search.default_allow_partial_results**.
+The Search API allows partial results by default when shard failures or shard request timeouts occur. The query parameter **allow_partial_search_results** controls per-request behavior. The current default is **true**; a cluster default can be set via **search.default_allow_partial_results**.
 
-### 4.1. Cho phép partial results
+### 4.1. Allowing partial results
 
 ~~~http
 GET /catalog-products/_search?allow_partial_search_results=true
@@ -169,9 +169,9 @@ Content-Type: application/json
 }
 ~~~
 
-Khi có shard failure, response có thể chứa hits từ shard thành công và metadata mô tả shard lỗi. Đây là lựa chọn phù hợp khi sản phẩm chấp nhận kết quả một phần, chẳng hạn tìm kiếm khám phá không mang tính quyết định.
+On shard failures, the response can contain hits from succeeded shards plus metadata describing failed shards. This suits products that tolerate incomplete results, such as non-critical exploratory search.
 
-### 4.2. Yêu cầu kết quả đầy đủ
+### 4.2. Requiring complete results
 
 ~~~http
 GET /catalog-products/_search?allow_partial_search_results=false
@@ -186,13 +186,13 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu shard failure xảy ra, request trả lỗi thay vì trả partial results. Dùng chế độ nghiêm ngặt khi tính đầy đủ là điều kiện bắt buộc, ví dụ tra cứu tồn kho cho giao dịch hoặc báo cáo đối soát.
+If a shard failure occurs, the request errors out rather than returning partial results. Use strict mode when completeness is mandatory, such as inventory lookups for transactions or reconciliation reports.
 
-Chọn chế độ theo hợp đồng nghiệp vụ. Không bật partial results cho mọi API chỉ vì muốn giảm HTTP 5xx.
+Choose the mode per business contract. Do not enable partial results on every API solely to reduce HTTP 5xx counts.
 
-### 4.3. Đọc metadata trong response
+### 4.3. Reading metadata in responses
 
-Một response search có các trường cần kiểm tra:
+A search response includes fields that must be checked:
 ~~~json
 {
   "took": 38,
@@ -223,34 +223,34 @@ Một response search có các trường cần kiểm tra:
 }
 ~~~
 
-Ứng dụng cần đọc ít nhất:
+Applications must inspect at least:
 
-- **timed_out**: có shard vượt thời gian search cho phép hay không.
-- **_shards.failed**: số shard không trả kết quả thành công.
-- **_shards.failures**: chi tiết lỗi shard.
-- **_shards.successful**: số shard hoàn tất.
-- **hits.total.relation**: **eq** là số đếm chính xác; **gte** là cận dưới.
-- **terminated_early**: query có bị dừng sớm theo **terminate_after** hay không.
+- **timed_out**: whether any shard exceeded the search timeout.
+- **_shards.failed**: count of shards that failed to return results.
+- **_shards.failures**: detailed shard errors.
+- **_shards.successful**: count of completed shards.
+- **hits.total.relation**: **eq** is an exact count; **gte** is a lower bound.
+- **terminated_early**: whether the query stopped early due to **terminate_after**.
 
-**_shards.skipped** thường có thể phản ánh shard được bỏ qua hợp lệ trong can-match prefilter; không tự động xem mọi skipped shard là lỗi.
+**_shards.skipped** often reflects shards legitimately skipped during the can-match prefilter; do not automatically treat every skipped shard as an error.
 
-### 4.4. HTTP 200 không chứng minh kết quả đầy đủ
+### 4.4. HTTP 200 does not prove complete results
 
-Khi **allow_partial_search_results=true**, Elasticsearch có thể trả HTTP 200 kèm **timed_out=true** hoặc **_shards.failed > 0**. Ứng dụng phải đánh giá metadata và hợp đồng dữ liệu trước khi gắn nhãn response là complete.
+When **allow_partial_search_results=true**, Elasticsearch can return HTTP 200 alongside **timed_out=true** or **_shards.failed > 0**. Applications must evaluate metadata and data contracts before labeling a response as complete.
 
-Nếu ứng dụng chỉ kiểm tra HTTP status, người dùng có thể nhận kết quả thiếu mà không được thông báo.
+If an application checks only HTTP status, users may receive missing results with no warning.
 
-### 4.5. Phân biệt count chính xác và count giới hạn
+### 4.5. Distinguishing exact counts from bounded counts
 
-**hits.total.relation = gte** có thể xuất hiện khi **track_total_hits** đặt ngưỡng hoặc tắt exact count. Điều này không nhất thiết là shard failure. Giao diện phải hiểu đây là số lượng tối thiểu hoặc không có exact count, không hiển thị như tổng chính xác.
+**hits.total.relation = gte** can occur when **track_total_hits** sets a threshold or disables exact counting. This does not indicate a shard failure. The UI should interpret this as a minimum count or lack of exact count, rather than displaying it as an exact total.
 
 ### 4.6. Early termination
 
-**terminate_after** có thể dừng thu thập hits sớm trên từng shard. Nếu response có **terminated_early: true**, kết quả đã được giới hạn theo yêu cầu. Chỉ dùng cho chức năng kiểm tra có/không hoặc use case chấp nhận giới hạn; không dùng làm cách âm thầm cắt kết quả cho chức năng yêu cầu ranking đầy đủ.
+**terminate_after** can stop hit collection early per shard. If a response includes **terminated_early: true**, results were capped as requested. Use this only for existence checks or limit-tolerant use cases; never use it to silently truncate results for features requiring full ranking.
 
-## 5. Timeout và deadline khi Elasticsearch chậm
+## 5. Timeouts and deadlines when Elasticsearch is slow
 
-Mặc định, search request không tự timeout ở cấp search nếu không cấu hình. Có thể truyền **timeout** trong Search API để giới hạn thời gian query phase trên từng shard.
+By default, search requests do not automatically time out at the search level unless configured. You can pass **timeout** in the Search API to cap query-phase execution per shard.
 
 ~~~http
 GET /catalog-products/_search
@@ -266,47 +266,47 @@ Content-Type: application/json
 }
 ~~~
 
-Timeout này áp dụng riêng theo shard, bắt đầu khi query phase trên shard đó chạy. Nó không phải deadline tổng bao phủ toàn bộ network, queue, fetch, coordinator reduction và xử lý ở application. Khi một shard vượt timeout, response có thể có **timed_out: true** và kết quả không đầy đủ.
+This timeout applies individually per shard, starting when the query phase begins on that shard. It is not a total deadline covering networking, queues, fetch phases, coordinator reduction, and application processing. When a shard exceeds the timeout, the response may return **timed_out: true** with incomplete results.
 
-### 5.1. Ba lớp timeout
+### 5.1. Three timeout layers
 
-| Lớp | Ví dụ | Mục tiêu |
+| Layer | Example | Goal |
 | --- | --- | --- |
-| Client/application deadline | 500 ms cho toàn request API | Giới hạn thời gian người dùng chờ |
-| Elasticsearch search timeout | 150 ms trong body search | Giới hạn query phase trên mỗi shard |
-| Gateway/proxy timeout | 700 ms | Giới hạn thời gian kết nối và chờ upstream |
+| Client/application deadline | 500 ms for the entire API request | Cap user wait time |
+| Elasticsearch search timeout | 150 ms in search body | Cap query phase per shard |
+| Gateway/proxy timeout | 700 ms | Cap connection and upstream wait time |
 
-Các timeout phải có thứ tự và ngân sách rõ ràng. Nếu proxy timeout trước application, ứng dụng có thể vẫn tiếp tục xử lý request đã bị người dùng bỏ. Nếu application deadline quá ngắn so với Elasticsearch, nhiều request có thể bị hủy trong khi tài nguyên đã được sử dụng.
+Timeouts must have clear ordering and budgets. If a proxy times out before the application, the application may keep processing a request the user already abandoned. If the application deadline is too tight relative to Elasticsearch, many requests get canceled after already consuming cluster resources.
 
-### 5.2. Deadline tổng ở application
+### 5.2. Total deadline in the application
 
-Ứng dụng nên truyền một deadline tổng cho search operation và hủy công việc khi deadline hết nếu client/API hỗ trợ. Search timeout phía Elasticsearch là một lớp bảo vệ bổ sung, không thay thế deadline tổng.
+Applications should propagate an overall deadline for search operations and cancel work upon expiration when clients/APIs support it. Elasticsearch's search timeout is an extra safeguard, not a replacement for an overall deadline.
 
-Có thể cấu hình cluster-level default search timeout bằng setting **search.default_search_timeout** ở các phiên bản hỗ trợ. Kiểm tra version và hành vi setting trước khi áp dụng toàn cluster vì nó ảnh hưởng mọi search request không có timeout riêng.
+A cluster-level default search timeout can be configured via **search.default_search_timeout** in supported versions. Verify version and setting behavior before applying cluster-wide since it affects every search request lacking an explicit timeout.
 
-### 5.3. Timeout không đồng nghĩa kết quả rỗng
+### 5.3. Timeout does not mean empty results
 
-Nếu **timed_out=true**, không hiển thị “Không tìm thấy kết quả”. Gắn trạng thái partial hoặc timeout và áp dụng chính sách fallback phù hợp. Nếu tính đầy đủ bắt buộc, trả lỗi có thể retry hoặc thông báo dịch vụ tạm thời không khả dụng.
+If **timed_out=true**, never display "No results found." Tag the state as partial or timed out and apply the appropriate fallback policy. If completeness is mandatory, return a retryable error or indicate temporary service unavailability.
 
-## 6. Giảm công việc tìm kiếm khi cluster chịu tải
+## 6. Shedding search work under cluster load
 
-Khi cluster thiếu tài nguyên, cần giảm công việc không thiết yếu trước khi queue và circuit breaker tiếp tục tăng.
+When a cluster is resource-constrained, shed non-essential work before queues and circuit breakers climb further.
 
-Các cách giảm chi phí có thể gồm:
+Ways to reduce cost include:
 
-- Giới hạn **size** và số field trả về.
-- Tắt exact hit count nếu giao diện không cần.
-- Bỏ aggregation/facets không thiết yếu trong chế độ suy giảm.
-- Giới hạn thời gian range và số index được truy vấn.
-- Hạn chế deep pagination.
-- Tạm tắt autocomplete hoặc suggest tốn tài nguyên.
-- Giới hạn concurrency ở application.
-- Rate limit các client hoặc tenant gây burst.
-- Ưu tiên query đơn giản và truy vấn dữ liệu gần đây.
+- Capping **size** and returned fields.
+- Disabling exact hit counts if the UI does not require them.
+- Dropping non-essential aggregations/facets in degraded mode.
+- Restricting time ranges and queried index counts.
+- Limiting deep pagination.
+- Temporarily disabling expensive autocomplete or suggest features.
+- Limiting application concurrency.
+- Rate-limiting bursty clients or tenants.
+- Favoring simpler queries and recent data.
 
-### 6.1. Chế độ search cơ bản
+### 6.1. Basic search mode
 
-Ví dụ request đầy đủ có hits và facets:
+Example full request with hits and facets:
 
 ~~~http
 GET /catalog-products/_search
@@ -344,7 +344,7 @@ Content-Type: application/json
 }
 ~~~
 
-Chế độ suy giảm có thể bỏ aggregation, giới hạn hit count và chỉ trả một trang nhỏ:
+Degraded mode can drop aggregations, disable exact hit counting, and return a smaller page:
 
 ~~~http
 GET /catalog-products/_search
@@ -380,114 +380,114 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là thay đổi hợp lệ khi product contract cho phép ẩn exact count và facets. Không bỏ filter quyền truy cập, tenant hoặc điều kiện bảo mật khi chuyển sang chế độ nhẹ hơn.
+This adjustment is valid when the product contract permits hiding exact counts and facets. Never drop access-control, tenant, or security filters when switching to a lighter mode.
 
-### 6.2. Không thay đổi semantics âm thầm
+### 6.2. Do not alter semantics silently
 
-Nếu bỏ aggregation, count hoặc một filter có ảnh hưởng kết quả, phải phản ánh điều đó trong response hoặc UI. Không nên trả facet từ cache cũ nhưng hits mới mà không cho biết thời điểm dữ liệu khác nhau.
+If aggregations, counts, or filters affecting results are omitted, reflect that in the response or UI. Never serve facets from stale cache alongside live hits without disclosing the timestamp mismatch.
 
-### 6.3. Ưu tiên theo loại query
+### 6.3. Prioritizing by query class
 
-Một chính sách mẫu:
+Sample policy:
 
-| Query class | Khi tải cao | Lý do |
+| Query class | Under high load | Rationale |
 | --- | --- | --- |
-| Exact lookup theo ID/SKU | Ưu tiên | Thường có chi phí thấp và có giá trị trực tiếp |
-| Search từ khóa cơ bản | Giữ với giới hạn hit | Duy trì chức năng chính |
-| Faceted aggregation | Giảm hoặc tạm tắt | Có thể tốn CPU/heap |
-| Autocomplete | Rate limit hoặc tạm tắt | Lưu lượng cao, nhiều request lặp |
-| Reporting dài hạn | Chuyển sang async hoặc hoãn | Không cần cạnh tranh với interactive search |
-| Vector/hybrid search nặng | Giảm candidate hoặc fallback lexical | Có thể tiêu thụ nhiều tài nguyên |
+| Exact ID/SKU lookup | Prioritize | Typically low cost and high direct value |
+| Basic keyword search | Keep with capped hits | Preserves core functionality |
+| Faceted aggregations | Reduce or pause | Can consume heavy CPU/heap |
+| Autocomplete | Rate-limit or pause | High traffic, many repetitive requests |
+| Long-running reporting | Move to async or defer | Should not compete with interactive search |
+| Heavy vector/hybrid search | Reduce candidates or fall back to lexical | Can consume significant resources |
 
-Thứ tự ưu tiên phải dựa trên SLA và giá trị nghiệp vụ của hệ thống, không phải quy tắc chung cho mọi sản phẩm.
+Priority order must reflect your system's SLAs and business value rather than universal rules.
 
-## 7. Circuit breaker, bulkhead và retry ở application
+## 7. Application circuit breakers, bulkheads, and retries
 
-Nếu Elasticsearch chậm hoặc trả 429, application có thể vô tình làm sự cố nặng hơn bằng cách gửi thêm request, retry đồng loạt hoặc giữ quá nhiều request đang chờ.
+When Elasticsearch slows down or returns 429s, applications can inadvertently worsen the outage by firing more requests, retrying in lockstep, or holding too many pending calls.
 
-### 7.1. Circuit breaker ở application
+### 7.1. Application circuit breakers
 
-Circuit breaker ở application thường có ba trạng thái:
+An application circuit breaker typically has three states:
 
-- **Closed**: request được phép đi tới Elasticsearch; theo dõi lỗi và latency.
-- **Open**: tạm ngừng gửi request tới dependency khi lỗi vượt ngưỡng; dùng fallback hoặc trả unavailable.
-- **Half-open**: cho một số request thử nghiệm đi qua để xác định dependency đã hồi phục chưa.
+- **Closed**: requests flow to Elasticsearch; errors and latency are tracked.
+- **Open**: temporarily stops sending requests to the dependency once errors breach thresholds; uses a fallback or returns unavailable.
+- **Half-open**: permits a few probe requests through to check whether the dependency has recovered.
 
-Circuit breaker giúp giảm request vô ích khi dependency đang outage. Nó khác với Elasticsearch circuit breaker: Elasticsearch circuit breaker bảo vệ JVM heap của node; application circuit breaker bảo vệ luồng gọi dependency và tránh cascading failure.
+Circuit breakers eliminate futile requests during dependency outages. They differ from Elasticsearch circuit breakers: Elasticsearch circuit breakers protect node JVM heap; application circuit breakers protect caller threads and prevent cascading failures.
 
-### 7.2. Bulkhead và concurrency limit
+### 7.2. Bulkheads and concurrency limits
 
-Tách pool hoặc semaphore cho các nhóm search khác nhau:
+Separate pools or semaphores for distinct search classes:
 
 - Interactive search.
 - Autocomplete.
-- Reporting/aggregation.
+- Reporting/aggregations.
 - Cross-cluster search.
 
-Nếu reporting chiếm hết connection hoặc worker của ứng dụng, interactive search có thể bị ảnh hưởng. Bulkhead giới hạn mức tài nguyên một nhóm được phép sử dụng.
+If reporting consumes every application connection or worker, interactive search suffers. Bulkheads cap how many resources a single group may consume.
 
-### 7.3. Retry có giới hạn
+### 7.3. Bounded retries
 
-Elasticsearch có thể trả HTTP 429 **TOO_MANY_REQUESTS** khi thread pool hoặc tài nguyên bị bão hòa. Có thể retry một số request, nhưng cần exponential backoff và jitter để tránh mọi client retry cùng lúc.
+Elasticsearch can return HTTP 429 **TOO_MANY_REQUESTS** when thread pools or resources saturate. Certain requests can be retried, using exponential backoff and jitter so all clients do not retry simultaneously.
 
-Nguyên tắc:
+Principles:
 
-- Giới hạn số lần retry và tổng retry budget.
-- Chỉ retry lỗi tạm thời; không retry lỗi mapping, authentication hoặc query syntax.
-- Tôn trọng deadline tổng của request.
-- Thêm jitter vào thời gian chờ.
-- Giảm concurrency khi 429 tăng kéo dài.
-- Không retry ngay lập tức trong vòng lặp.
-- Không retry một request đã hết hạn hoặc người dùng đã hủy.
+- Cap retry count and total retry budget.
+- Retry only transient failures; never retry mapping, authentication, or query syntax errors.
+- Respect the overall request deadline.
+- Add jitter to wait times.
+- Reduce concurrency if 429s persist.
+- Never retry immediately in a tight loop.
+- Never retry an expired request or one canceled by the user.
 
-Search request là thao tác đọc nên thường có thể retry có giới hạn; tuy nhiên retry vẫn tiêu thụ tài nguyên và có thể trả snapshot dữ liệu khác nếu index thay đổi giữa hai lần.
+Search requests are read operations and are generally safe to retry within bounds; however, retries still consume resources and can observe a slightly different data snapshot if indices change between attempts.
 
-### 7.4. Không tăng queue chỉ để che overload
+### 7.4. Do not grow queues just to mask overload
 
-Queue dài làm request chờ lâu và giữ thêm công việc trong bộ nhớ. Khi rejection tăng, điều tra query cost, node hotspot, CPU/heap, disk, traffic burst và shard fan-out. Điều tiết tải thường hiệu quả hơn việc chỉ tăng queue capacity.
+Long queues increase wait times and retain extra work in memory. When rejections spike, investigate query cost, node hotspots, CPU/heap, disk, traffic bursts, and shard fan-out. Shedding or throttling load is usually more effective than merely expanding queue capacity.
 
-## 8. Cache và fallback khi Elasticsearch không khả dụng
+## 8. Cache and fallbacks when Elasticsearch is unavailable
 
-Cache là một lựa chọn dự phòng hữu ích cho các truy vấn phổ biến hoặc dữ liệu ít thay đổi. Cache cần có freshness metadata và được thiết kế theo quyền truy cập.
+Caching is a useful fallback for popular queries or slowly changing data. Caches require freshness metadata and access-control-aware design.
 
-### 8.1. Các kiểu fallback
+### 8.1. Fallback types
 
-| Fallback | Phù hợp khi | Giới hạn |
+| Fallback | Suitable when | Limitations |
 | --- | --- | --- |
-| Cache kết quả phổ biến | Query lặp lại, dữ liệu thay đổi chậm | Có thể stale |
-| Cache theo danh mục/landing page | Trang chủ, danh mục nổi bật | Không đáp ứng query tùy ý |
-| Danh sách curated/static | Tìm kiếm khám phá không bắt buộc cá nhân hóa | Nội dung ít linh hoạt |
-| Replica/DR cluster đã đồng bộ | Cần tiếp tục search khi cluster chính lỗi | Có replication lag và quy trình chuyển hướng |
-| Thông báo unavailable | Không có fallback đủ tin cậy | Người dùng không thể search tạm thời |
+| Popular query cache | Repeated queries, slow-changing data | Can become stale |
+| Category/landing page cache | Homepages, featured categories | Cannot serve arbitrary queries |
+| Curated/static lists | Exploratory search without strict personalization | Less flexible content |
+| Synchronized replica/DR cluster | Must continue search when primary cluster fails | Replication lag and cutover procedures |
+| Unavailable notice | No reliable fallback exists | Users temporarily cannot search |
 
-Không gọi một fallback cache là kết quả live. Response cần cho biết nguồn và thời điểm dữ liệu được tạo.
+Never present a cached fallback as live results. Responses should disclose the source and timestamp when data was generated.
 
-### 8.2. Cache key phải chứa ngữ cảnh quyền
+### 8.2. Cache keys must include permission context
 
-Nếu kết quả phụ thuộc tenant, user role, region hoặc ACL, cache key phải bao gồm các yếu tố ảnh hưởng đến tập kết quả. Không dùng cache chung cho các user khác quyền nếu có thể làm lộ document.
+If results depend on tenant, user role, region, or ACLs, cache keys must incorporate every factor affecting the result set. Never share caches across users with differing permissions if documents could leak.
 
-Mọi fallback phải giữ lại tenant filter, access-control filter và chính sách ẩn dữ liệu. Không bỏ security filter để “cứu” search.
+Every fallback must preserve tenant filters, access-control filters, and data-hiding rules. Never strip security filters to "save" search.
 
-### 8.3. Cache freshness và stale-while-revalidate
+### 8.3. Cache freshness and stale-while-revalidate
 
-Một chiến lược có thể:
+A viable strategy:
 
-1. Dùng cache mới trong TTL bình thường.
-2. Khi Elasticsearch chậm, trả cache còn trong stale window và đánh dấu **stale**.
-3. Chỉ refresh cache khi dependency hồi phục và request được giới hạn.
-4. Khi dữ liệu vượt stale window hoặc rủi ro nghiệp vụ cao, trả unavailable.
+1. Serve fresh cache within normal TTL.
+2. When Elasticsearch slows down, serve cache within the stale window and mark it **stale**.
+3. Refresh cache only once the dependency recovers and under rate limits.
+4. When data exceeds the stale window or business risk is high, return unavailable.
 
-Stale-while-revalidate không phù hợp với dữ liệu cần chính xác tức thời như tồn kho để checkout, trạng thái thanh toán hoặc quyền truy cập.
+Stale-while-revalidate is unsuitable for data requiring real-time accuracy such as checkout inventory, payment status, or access permissions.
 
-### 8.4. Không biến lỗi thành empty cache entry
+### 8.4. Never cache errors as empty entries
 
-Nếu request tới Elasticsearch lỗi, không lưu response lỗi như một kết quả tìm kiếm rỗng. Cache negative result chỉ khi search thực sự hoàn tất và xác nhận không có hits, đồng thời có TTL hợp lý.
+If an Elasticsearch request fails, never store the error response as an empty search result. Cache negative results only when a search genuinely completes with zero hits, and apply an appropriate TTL.
 
-## 9. Thiết kế response cho partial, stale và unavailable
+## 9. Designing responses for partial, stale, and unavailable states
 
-API application nên cung cấp trạng thái rõ ràng để frontend và downstream service không phải tự suy luận từ HTTP status.
+Application APIs should return explicit status indicators so frontends and downstream services do not have to infer meaning from HTTP status alone.
 
-Ví dụ response partial:
+Example partial response:
 
 ~~~json
 {
@@ -502,13 +502,13 @@ Ví dụ response partial:
     "omitted_sources": [
       "archive"
     ],
-    "message": "Một phần dữ liệu lưu trữ hiện chưa khả dụng."
+    "message": "Some archive data is currently unavailable."
   },
   "data_as_of": "2026-11-29T10:15:00Z"
 }
 ~~~
 
-Ví dụ response stale:
+Example stale response:
 
 ~~~json
 {
@@ -519,77 +519,77 @@ Ví dụ response stale:
   "degradation": {
     "reason": "search_cluster_unavailable",
     "source": "application_cache",
-    "message": "Đang hiển thị dữ liệu đã lưu gần nhất."
+    "message": "Displaying most recently cached data."
   },
   "data_as_of": "2026-11-29T10:12:00Z"
 }
 ~~~
 
-Ví dụ unavailable:
+Example unavailable response:
 
 ~~~json
 {
   "status": "unavailable",
   "error": {
     "code": "SEARCH_TEMPORARILY_UNAVAILABLE",
-    "message": "Tìm kiếm tạm thời không khả dụng. Vui lòng thử lại sau."
+    "message": "Search is temporarily unavailable. Please try again later."
   }
 }
 ~~~
 
-Đây là response contract ở application, không phải schema mặc định của Elasticsearch.
+These are application-level response contracts, not Elasticsearch's default schema.
 
-### 9.1. Gợi ý ánh xạ trạng thái
+### 9.1. Suggested status mapping
 
-| Tình huống | Trạng thái ứng dụng | Hành vi HTTP có thể chọn |
+| Scenario | Application status | Possible HTTP behavior |
 | --- | --- | --- |
-| Search đầy đủ | complete | 200 |
-| Partial results được nghiệp vụ chấp nhận | partial | 200 với metadata rõ |
-| Dữ liệu từ cache | stale | 200 với freshness rõ |
-| Dependency quá tải và không có fallback | unavailable | 503 |
-| Request không hợp lệ | client error | 4xx |
-| Người dùng không có quyền | forbidden | 403 |
+| Complete search | complete | 200 |
+| Partial results accepted by business | partial | 200 with clear metadata |
+| Data from cache | stale | 200 with clear freshness |
+| Dependency overloaded with no fallback | unavailable | 503 |
+| Invalid request | client error | 4xx |
+| User lacks permissions | forbidden | 403 |
 
-Không trả 200 cho mọi trường hợp. Status code phải nhất quán với API contract và client behavior.
+Do not return 200 for every case. Status codes must remain consistent with API contracts and client behavior.
 
-## 10. Khi nào nên chấp nhận partial results?
+## 10. When should partial results be accepted?
 
-Partial results hữu ích nếu sản phẩm ưu tiên availability và người dùng hiểu rằng kết quả có thể thiếu. Tuy nhiên, partial data có thể làm sai tổng số, ranking, facet và phân trang.
+Partial results help if the product prioritizes availability and users understand data may be incomplete. However, partial data can skew totals, ranking, facets, and pagination.
 
-### 10.1. Use case có thể chấp nhận
+### 10.1. Acceptable use cases
 
-- Search khám phá nội dung công khai.
-- Tìm kiếm log/observability khi một vùng dữ liệu tạm thời mất kết nối.
-- Gợi ý hoặc autocomplete không mang tính quyết định.
-- Dashboard có nhãn dữ liệu không đầy đủ.
-- CCS tìm kiếm nhiều nguồn độc lập, một số nguồn đã được xác định là optional.
+- Exploratory search over public content.
+- Log/observability search when one data region temporarily disconnects.
+- Non-critical suggestions or autocomplete.
+- Dashboards clearly labeled as incomplete data.
+- CCS across multiple independent sources where certain sources are designated optional.
 
-### 10.2. Use case nên yêu cầu đầy đủ
+### 10.2. Use cases requiring completeness
 
-- Đối soát tài chính hoặc kiểm toán.
-- Kiểm tra quyền, compliance hoặc fraud.
-- Tính tồn kho để xác nhận giao dịch.
-- Báo cáo chính thức cần tổng số chính xác.
-- Tìm kiếm trong dữ liệu mà bỏ sót một shard có thể làm người dùng đưa ra quyết định nguy hiểm.
-- Truy vấn nghiệp vụ cần tất cả remote clusters bắt buộc.
+- Financial reconciliation or auditing.
+- Permission checks, compliance, or fraud detection.
+- Inventory checks to confirm transactions.
+- Official reports requiring exact totals.
+- Searches where omitting a shard could cause dangerous user decisions.
+- Business queries requiring all mandatory remote clusters.
 
-### 10.3. Tác động lên ranking và pagination
+### 10.3. Impact on ranking and pagination
 
-Nếu một shard hoặc remote cluster bị bỏ qua:
+If a shard or remote cluster is skipped:
 
-- Một document đáng lẽ đứng đầu có thể không xuất hiện.
-- Score/rank trong tập kết quả còn lại có thể không phản ánh toàn bộ corpus.
-- Facet counts có thể thấp hơn thực tế.
-- hits.total có thể không chính xác hoặc chỉ là lower bound.
-- Trang tiếp theo có thể không nhất quán với trang trước khi nguồn phục hồi.
+- A document that should rank first may be absent.
+- Scores/ranks across remaining results may not reflect the full corpus.
+- Facet counts may be lower than reality.
+- `hits.total` may be inaccurate or only a lower bound.
+- Subsequent pages may become inconsistent with earlier pages once the source recovers.
 
-Vì vậy, khi partial, cân nhắc ẩn exact total/facets, không cho người dùng export dữ liệu đầy đủ và tránh tuyên bố kết quả đã được sắp xếp trên toàn bộ tập dữ liệu.
+Therefore, during partial mode, consider hiding exact totals/facets, disabling full data exports, and avoiding claiming results are sorted across the entire dataset.
 
-## 11. Cross-cluster search và remote cluster optional/required
+## 11. Cross-cluster search and optional/required remote clusters
 
-Cross-cluster search (CCS) cho phép một request search trên local cluster và một hoặc nhiều remote clusters. Một remote cluster có thể là nguồn bắt buộc hoặc optional tùy nghiệp vụ.
+Cross-cluster search (CCS) lets one request query the local cluster and one or more remote clusters. A remote cluster can be a required or optional source depending on business rules.
 
-Ví dụ:
+Example:
 ~~~http
 GET /catalog-products-*,archive:catalog-products-*/_search
 Content-Type: application/json
@@ -603,26 +603,26 @@ Content-Type: application/json
 }
 ~~~
 
-Response CCS có thêm metadata **_clusters** để mô tả trạng thái search trên từng cluster.
+CCS responses include **_clusters** metadata describing search status per cluster.
 
 ### 11.1. skip_unavailable
 
-Setting **cluster.remote.<cluster_alias>.skip_unavailable** quyết định cách CCS xử lý khi remote cluster không khả dụng hoặc trả lỗi theo các điều kiện được hỗ trợ.
+The **cluster.remote.<cluster_alias>.skip_unavailable** setting controls how CCS behaves when a remote cluster is unavailable or errors under supported conditions.
 
-- **true**: remote cluster được xem là optional; nếu không kết nối được, CCS có thể bỏ qua cluster đó và trả kết quả từ nguồn còn lại.
-- **false**: remote cluster là required; nếu cluster không khả dụng hoặc search trên tất cả shard của cluster thất bại, toàn bộ CCS request có thể thất bại.
+- **true**: the remote cluster is considered optional; if unreachable, CCS can skip it and return results from remaining sources.
+- **false**: the remote cluster is required; if unavailable or searches fail on all of its shards, the entire CCS request can fail.
 
-Không chọn true cho mọi remote cluster theo thói quen. Nếu thiếu dữ liệu remote làm kết quả không còn đúng, cluster đó phải là required.
+Do not set `true` on every remote cluster out of habit. If missing remote data invalidates the result, that cluster must be required.
 
-### 11.2. Thay đổi mặc định ở Elasticsearch 8.15
+### 11.2. Default change in Elasticsearch 8.15
 
-Từ Elasticsearch 8.15, mặc định của **skip_unavailable** đổi từ false sang true. Trước 8.15, mặc định là false. Giá trị này được quyết định ở local/querying cluster nơi cấu hình remote cluster.
+Starting in Elasticsearch 8.15, the default for **skip_unavailable** changed from `false` to `true`. Prior to 8.15, the default was `false`. This value is evaluated on the local/querying cluster where the remote cluster is configured.
 
-Khi nâng cấp, cấu hình không ghi rõ **skip_unavailable** có thể đổi hành vi mà không cần thay đổi request. Nên đặt tường minh từng remote alias để tránh khác biệt giữa version hoặc môi trường.
+During upgrades, configurations omitting **skip_unavailable** can change behavior without altering requests. Explicitly configure each remote alias to avoid discrepancies across versions or environments.
 
-### 11.3. Cấu hình optional và required tường minh
+### 11.3. Explicit optional and required configuration
 
-Ví dụ dynamic cluster settings khi remote aliases đã được khai báo:
+Example dynamic cluster settings when remote aliases are already registered:
 ~~~http
 PUT /_cluster/settings
 Content-Type: application/json
@@ -635,21 +635,21 @@ Content-Type: application/json
 }
 ~~~
 
-Trong ví dụ:
-- **archive** là nguồn lịch sử optional; khi mất kết nối, search có thể tiếp tục với local và nguồn khác.
-- **regulatory** là nguồn bắt buộc; nếu không truy cập được, ứng dụng không được coi kết quả là đầy đủ.
+In this example:
+- **archive** is an optional historical source; when disconnected, search continues using local and other sources.
+- **regulatory** is a required source; if unreachable, the application must not treat results as complete.
 
-Kiểm tra cấu hình hiệu lực sau thay đổi và ghi rõ lý do nghiệp vụ cho mỗi alias.
+Verify effective settings after changes and document business justification per alias.
 
-### 11.4. Partial shard failure trên remote cluster
+### 11.4. Partial shard failures on remote clusters
 
-**skip_unavailable=true** chủ yếu cho phép bỏ qua remote cluster không khả dụng và một số lỗi remote theo CCS semantics. Nếu ít nhất một shard của remote cluster trả kết quả trong khi shard khác lỗi, Elasticsearch vẫn có thể dùng phần dữ liệu thành công và đánh dấu cluster là partial, bất kể skip_unavailable.
+**skip_unavailable=true** primarily allows skipping an unavailable remote cluster and certain remote errors per CCS semantics. If at least one shard on a remote cluster returns results while other shards fail, Elasticsearch can still use the succeeded portion and mark the cluster as partial, regardless of `skip_unavailable`.
 
-Do đó, skip_unavailable=true không bảo đảm remote cluster chỉ có hai trạng thái all-or-nothing. Trong chế độ này, CCS cũng bỏ qua tham số allow_partial_search_results và cluster default tương ứng khi search trên remote; remote search vẫn có thể trả partial results. Nếu ít nhất một shard remote trả kết quả còn shard khác lỗi, Elasticsearch vẫn có thể dùng phần thành công và đánh dấu cluster là partial. Application phải đọc **_clusters.details** và shard failure metadata.
+Thus, `skip_unavailable=true` does not enforce strictly all-or-nothing outcomes for a remote cluster. In this mode, CCS also ignores `allow_partial_search_results` and its cluster default during remote search; remote search can still return partial results. If at least one remote shard responds while others fail, Elasticsearch may use partial data and mark the cluster `partial`. Applications must read **_clusters.details** and shard failure metadata.
 
-## 12. Đọc _clusters trong response CCS
+## 12. Reading _clusters in CCS responses
 
-Khi search một hoặc nhiều remote clusters, response có thể chứa:
+When searching one or more remote clusters, the response can contain:
 ~~~json
 {
   "took": 120,
@@ -688,48 +688,48 @@ Khi search một hoặc nhiều remote clusters, response có thể chứa:
 }
 ~~~
 
-HTTP 200 không có nghĩa tất cả remote sources đều đóng góp dữ liệu. Trong ví dụ, archive bị skipped và 80 hits chỉ phản ánh các nguồn đã search thành công.
+HTTP 200 does not mean every remote source contributed data. In this example, `archive` was `skipped` and the 80 hits reflect only the clusters searched successfully.
 
-### 12.1. Các trạng thái cluster
+### 12.1. Cluster statuses
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| running | Search trên cluster vẫn đang chạy, thường gặp ở async search chưa hoàn tất |
-| successful | Search trên tất cả shard liên quan của cluster hoàn tất |
-| partial | Một phần shard thành công, một phần shard lỗi hoặc search bị gián đoạn |
-| skipped | Remote cluster optional không khả dụng nên bị bỏ qua |
-| failed | Search trên cluster required thất bại |
+| running | Search on the cluster is still executing, typical in incomplete async searches |
+| successful | Search completed on all relevant shards of the cluster |
+| partial | Some shards succeeded while others failed or search was interrupted |
+| skipped | Optional remote cluster was unavailable and skipped |
+| failed | Search on a required cluster failed |
 
-Các counter ở _clusters tổng hợp số cluster trong từng trạng thái. details cho biết trạng thái theo alias, index expression, thời gian và shard results nếu có.
+Counters under `_clusters` summarize cluster counts in each state. `details` reports per-alias status, index expressions, timings, and shard results where applicable.
 
-### 12.2. Điều kiện ứng dụng nên kiểm tra
+### 12.2. Conditions applications should check
 
-Với CCS, tối thiểu kiểm tra:
+For CCS, check at minimum:
 
-- **_clusters.failed > 0**: có nguồn required thất bại.
-- **_clusters.skipped > 0**: có nguồn optional bị bỏ qua.
-- **_clusters.partial > 0**: có nguồn chỉ trả một phần.
-- **_clusters.running > 0**: async search chưa hoàn tất.
-- **_shards.failed > 0**: có shard failure ở phạm vi response.
-- **timed_out = true**: một phần search vượt timeout.
+- **_clusters.failed > 0**: a required source failed.
+- **_clusters.skipped > 0**: an optional source was skipped.
+- **_clusters.partial > 0**: a source returned partial results only.
+- **_clusters.running > 0**: async search is still running.
+- **_shards.failed > 0**: shard failures occurred within response scope.
+- **timed_out = true**: part of the search timed out.
 
-Nếu skipped hoặc partial tăng, không tự động gắn response thành complete chỉ vì HTTP 200.
+If `skipped` or `partial` rises, never automatically classify the response as complete just because HTTP 200 returned.
 
 ### 12.3. Async search
 
-CCS async search có thể trả trạng thái đang chạy và cập nhật _clusters khi từng cluster hoàn thành. Trường **is_partial** cho biết kết quả hiện tại có partial hay không; **is_running** cho biết search vẫn đang thực thi.
+CCS async search can return a running status and update `_clusters` as individual clusters finish. The **is_partial** field indicates whether current results are partial; **is_running** indicates whether execution continues.
 
-Khi dùng async search:
+When using async search:
 
-- Đặt wait_for_completion_timeout phù hợp.
-- Poll theo nhịp có backoff, không polling liên tục.
-- Theo dõi is_running, is_partial và _clusters.
-- Chỉ công bố kết quả cuối khi trạng thái hoàn tất hoặc sản phẩm chủ động chấp nhận snapshot partial.
-- Hủy search không còn cần thiết và quản lý keep-alive/result retention.
+- Set an appropriate `wait_for_completion_timeout`.
+- Poll with backoff rather than tight polling loops.
+- Inspect `is_running`, `is_partial`, and `_clusters`.
+- Publish final results only upon completion or when the product explicitly accepts partial snapshots.
+- Cancel unneeded searches and manage keep-alive/result retention.
 
-## 13. Kiểm tra remote cluster trước và trong khi search
+## 13. Checking remote clusters before and during search
 
-Có hai API thường được dùng để kiểm tra CCS.
+Two APIs are commonly used to inspect CCS readiness.
 
 ### 13.1. Remote info
 
@@ -737,9 +737,9 @@ Có hai API thường được dùng để kiểm tra CCS.
 GET /_remote/info
 ~~~
 
-API cho biết local cluster hiện có kết nối tới remote clusters như thế nào, ví dụ connected, số node kết nối, mode và skip_unavailable.
+This API shows how the local cluster is currently connected to remote clusters, including `connected`, connected node counts, mode, and `skip_unavailable`.
 
-Tuy nhiên, connected=true chỉ mô tả trạng thái kết nối từ local cluster tại thời điểm kiểm tra. Nó không bảo đảm user có quyền search remote index, mọi shard đều active hoặc remote cluster vẫn khỏe khi request tiếp theo chạy.
+However, `connected=true` only reflects connectivity from the local cluster at check time. It does not guarantee the user has remote search permissions, all shards are active, or the remote cluster stays healthy for the next request.
 
 ### 13.2. Resolve cluster
 
@@ -747,117 +747,117 @@ Tuy nhiên, connected=true chỉ mô tả trạng thái kết nối từ local c
 GET /_resolve/cluster/catalog-products-*,archive:catalog-products-*
 ~~~
 
-**_resolve/cluster** chủ động thử kết nối remote clusters trong index expression và trả thông tin về:
+**_resolve/cluster** actively attempts to contact remote clusters in an index expression and reports:
 
-- Remote cluster có kết nối được không.
-- skip_unavailable đang true hay false.
-- Có index, alias hoặc data stream khớp expression không.
-- Có khả năng gặp lỗi query hoặc authorization không.
-- Version của cluster.
+- Whether the remote cluster is reachable.
+- Whether `skip_unavailable` is `true` or `false`.
+- Whether indices, aliases, or data streams match the expression.
+- Whether query or authorization errors are likely.
+- The cluster version.
 
-API này hữu ích trước CCS để quyết định nguồn nào được đưa vào request hoặc cần báo unavailable. Nó cần privilege phù hợp, thường gồm view_index_metadata cho các index được resolve.
+This API is useful before CCS to decide which sources to include or flag as unavailable. It requires appropriate privileges, typically including `view_index_metadata` for resolved indices.
 
-### 13.3. Preflight không thay thế xử lý lỗi trong request
+### 13.3. Preflight does not replace in-request error handling
 
-Remote cluster có thể disconnect sau khi preflight thành công. Do đó, application vẫn phải đọc _clusters trong response thực tế. Health check và resolve chỉ giúp chuẩn bị; chúng không khóa trạng thái cluster trong suốt thời gian query.
+A remote cluster can disconnect after preflight succeeds. Therefore, applications must still read `_clusters` in actual search responses. Health checks and resolve prepare the call; they do not lock cluster state throughout query execution.
 
-### 13.4. Kiểm tra privilege riêng với connectivity
+### 13.4. Checking privileges separately from connectivity
 
-Một remote cluster connected không có nghĩa user được phép search dữ liệu. Thiếu remote privileges có thể biểu hiện thành shard/query errors. Kiểm tra security privileges, remote index permissions và API key scope khi điều tra lỗi CCS.
+A connected remote cluster does not mean the user is authorized to search data. Missing remote privileges can surface as shard/query errors. Inspect security privileges, remote index permissions, and API key scopes when investigating CCS failures.
 
-## 14. Chiến lược chọn nguồn dữ liệu
+## 14. Data source selection strategies
 
-Với nhiều cluster, hãy phân loại nguồn theo vai trò:
+With multiple clusters, classify sources by role:
 
-| Nguồn | Vai trò | Khi không khả dụng |
+| Source | Role | When unavailable |
 | --- | --- | --- |
-| Local catalog | Nguồn chính cho search sản phẩm hiện tại | Nếu lỗi, chỉ fallback khi có cache/DR đủ mới |
-| Archive cluster | Dữ liệu lịch sử bổ sung | Có thể skip nếu sản phẩm chấp nhận thiếu lịch sử |
-| Regulatory cluster | Dữ liệu bắt buộc cho kiểm tra compliance | Fail closed nếu không truy cập được |
-| Analytics cluster | Dữ liệu thống kê/facet phụ | Có thể ẩn panel hoặc dùng cache có nhãn |
-| DR cluster | Bản sao dự phòng | Chỉ failover theo runbook và freshness threshold |
+| Local catalog | Primary source for current product search | On error, fall back only if cache/DR is fresh enough |
+| Archive cluster | Supplemental historical data | Can skip if product tolerates missing history |
+| Regulatory cluster | Mandatory data for compliance checks | Fail closed if unreachable |
+| Analytics cluster | Secondary stats/facet data | Can hide panels or use labeled cache |
+| DR cluster | Standby copy | Fail over only per runbook and freshness thresholds |
 
 ### 14.1. Required sources
 
-Một nguồn là required nếu thiếu nó khiến câu trả lời sai về bản chất. Ví dụ search toàn bộ hồ sơ tuân thủ không thể bỏ qua cluster chứa một vùng dữ liệu bắt buộc.
+A source is required if omitting it makes the answer fundamentally wrong. For instance, searching all compliance records cannot skip a cluster holding a mandatory data region.
 
-Đặt skip_unavailable=false và application contract phải trả lỗi khi nguồn đó thất bại.
+Set `skip_unavailable=false` and enforce an application contract returning an error if that source fails.
 
 ### 14.2. Optional sources
 
-Một nguồn là optional nếu dữ liệu của nó chỉ bổ sung trải nghiệm và kết quả từ nguồn còn lại vẫn có ý nghĩa. Ví dụ archive cluster chứa dữ liệu cũ mà trang tìm kiếm có thể tạm thời chỉ hiển thị dữ liệu hiện hành.
+A source is optional if its data merely enriches the experience and results from remaining sources remain meaningful. For example, an archive cluster holds older records while the search page can temporarily show current data only.
 
-Đặt skip_unavailable=true, nhưng giao diện phải báo rằng một phần lịch sử chưa có.
+Set `skip_unavailable=true`, but have the UI disclose that some historical data is unavailable.
 
-### 14.3. Không dùng wildcard thay cho source policy
+### 14.3. Do not substitute wildcards for source policies
 
-Một wildcard search có thể vô tình mở rộng sang index hoặc remote cluster mới. Quản lý rõ aliases, index patterns và source classification. Khi thêm remote cluster, cần review skip_unavailable, privilege, mapping compatibility và ý nghĩa dữ liệu trước khi đưa vào query mix.
+Wildcard searches can unintentionally expand to newly added indices or remote clusters. Explicitly manage aliases, index patterns, and source classifications. When adding a remote cluster, review `skip_unavailable`, privileges, mapping compatibility, and data semantics before adding it to the query mix.
 
-## 15. Failover sang cache hoặc DR cluster
+## 15. Failing over to cache or a DR cluster
 
-Nếu local cluster không phục vụ được search, có thể dùng cache hoặc một cluster dự phòng. Hai lựa chọn có đặc tính khác nhau.
+If the local cluster cannot serve searches, you can use a cache or a standby cluster. The two options have distinct properties.
 
 ### 15.1. Cache fallback
 
-Cache phù hợp với query phổ biến, dữ liệu ít thay đổi và yêu cầu phản hồi nhanh. Phải có:
+Caching fits popular queries, slowly changing data, and fast-response demands. It requires:
 
-- TTL và stale window rõ.
-- Timestamp dữ liệu.
-- Cache key chứa tenant/security context.
-- Cơ chế invalidation hoặc refresh.
-- Giới hạn số lượng entry và memory.
-- Quy tắc loại bỏ kết quả quá cũ.
+- Clear TTL and stale window.
+- Data timestamp.
+- Cache keys containing tenant/security context.
+- Invalidation or refresh mechanisms.
+- Entry count and memory caps.
+- Eviction rules for overly stale results.
 
 ### 15.2. DR/search replica cluster
 
-Một cluster dự phòng có thể nhận dữ liệu qua snapshot/restore, CCR follower hoặc pipeline replication. Trước khi chuyển traffic, xác minh:
+A standby cluster can receive data via snapshot/restore, CCR followers, or pipeline replication. Before routing traffic, verify:
 
-- Follower/index đã bắt kịp tới mức chấp nhận được.
-- Mapping, analyzers và aliases tương thích.
-- Security roles/API keys đã có.
-- Query templates và runtime configuration sẵn sàng.
-- DNS/load balancer có thể chuyển hướng.
-- Có quy trình quay lại cluster chính.
+- Followers/indices are caught up to an acceptable point.
+- Mappings, analyzers, and aliases are compatible.
+- Security roles/API keys exist.
+- Query templates and runtime configurations are ready.
+- DNS/load balancers can shift routing.
+- A failback procedure back to the primary cluster exists.
 
-Không xem replica hoặc CCR follower như bản sao đồng bộ tuyệt đối. Luôn có thể có replication lag và khoảng thời gian dữ liệu chưa được chuyển.
+Never treat replicas or CCR followers as strictly synchronous copies. Replication lag and unshipped data windows can always exist.
 
-### 15.3. Read failover không tự động là write failover
+### 15.3. Read failover is not automatically write failover
 
-Một DR cluster có thể phục vụ read-only search. Chuyển cả indexing/write traffic cần quy trình riêng để tránh split-brain, duplicate writes hoặc mất dữ liệu. Bài học này tập trung vào degraded read/search path; không tự động promote DR cluster thành nơi ghi.
+A DR cluster can serve read-only searches. Shifting indexing/write traffic requires a separate procedure to prevent split-brain, duplicate writes, or data loss. This lesson focuses on degraded read/search paths; never automatically promote a DR cluster into a write destination.
 
-## 16. Bảo vệ tính đúng đắn trong chế độ suy giảm
+## 16. Protecting correctness in degraded mode
 
-Một phần kết quả có thể vẫn hữu ích nhưng không được làm sai các ràng buộc bảo mật hoặc nghiệp vụ.
+Partial results can remain helpful, yet must never violate security or business constraints.
 
-- Không bỏ tenant filter, ACL hoặc document-level security.
-- Không trả dữ liệu từ cache của tenant khác.
-- Không hiển thị count partial như exact count.
-- Không cho export/reporting chính thức từ dữ liệu partial.
-- Không thực hiện giao dịch dựa trên kết quả tồn kho stale.
-- Không coi một nguồn optional bị skip là không có document.
-- Không lưu partial result vào cache complete.
-- Không dùng fallback cũ hơn freshness threshold của nghiệp vụ.
-- Không che giấu lỗi authorization bằng cách skip nguồn bắt buộc.
+- Never drop tenant filters, ACLs, or document-level security.
+- Never serve cached data belonging to another tenant.
+- Never display partial counts as exact counts.
+- Never allow official exports/reporting from partial data.
+- Never execute transactions based on stale inventory results.
+- Never treat a skipped optional source as having zero documents.
+- Never store partial results in a complete-results cache.
+- Never serve fallback data older than the business freshness threshold.
+- Never mask authorization errors by skipping a required source.
 
-Nếu response có cả hits và facets từ các nguồn khác thời điểm, phải ghi rõ freshness hoặc bỏ phần không đáng tin.
+If a response combines hits and facets from sources at different timestamps, clearly disclose freshness or omit the unreliable portion.
 
-## 17. Giám sát và cảnh báo
+## 17. Monitoring and alerting
 
-Một dashboard availability nên quan sát cả Elasticsearch và application.
+An availability dashboard should observe both Elasticsearch and the application.
 
-| Lớp | Chỉ số | Điều cần phát hiện |
+| Layer | Metrics | What to detect |
 | --- | --- | --- |
 | Cluster | Health, active/unassigned primary shards | Primary shard unavailable |
-| Index | Health theo index, shard allocation | Index quan trọng bị ảnh hưởng |
-| Search response | timed_out, _shards.failed, partial result ratio | Kết quả thiếu hoặc timeout |
-| CCS | _clusters.skipped, partial, failed, running | Remote source không ổn định |
-| Remote connectivity | /_remote/info, resolve status | Kết nối liên cluster |
-| Load | Search queue, rejected, 429 | Quá tải |
-| JVM | Heap, GC, circuit breaker | Memory pressure |
-| Application | p95/p99, error rate, circuit state | Người dùng bị ảnh hưởng |
-| Fallback | Cache hit, stale age, DR lag | Chất lượng dữ liệu dự phòng |
+| Index | Per-index health, shard allocation | Critical indices impacted |
+| Search response | `timed_out`, `_shards.failed`, partial result ratio | Missing results or timeouts |
+| CCS | `_clusters.skipped`, `partial`, `failed`, `running` | Unstable remote sources |
+| Remote connectivity | `/_remote/info`, resolve status | Cross-cluster connectivity |
+| Load | Search queue, rejected, 429 | Overload |
+| JVM | Heap, GC, circuit breakers | Memory pressure |
+| Application | p95/p99, error rate, circuit state | User impact |
+| Fallback | Cache hit rate, stale age, DR lag | Fallback data quality |
 
-### 17.1. API quan sát
+### 17.1. Diagnostic APIs
 
 ~~~http
 GET /_cluster/health?filter_path=status,*_shards
@@ -879,48 +879,48 @@ GET /_nodes/stats/breaker,jvm,thread_pool
 GET /_remote/info
 ~~~
 
-Các counter như rejected và breaker trips có thể tích lũy từ lúc node khởi động; hãy theo dõi delta/rate theo cửa sổ thay vì chỉ đọc giá trị tổng.
+Counters like rejections and breaker trips accumulate since node startup; monitor deltas/rates over windows rather than reading raw totals alone.
 
-### 17.2. Alert theo tác động
+### 17.2. Impact-based alerting
 
-Alert ưu tiên:
+Priority alerts:
 
-- Primary shard của index quan trọng unassigned.
-- Search partial ratio hoặc timeout tăng.
+- Primary shard of a critical index unassigned.
+- Rising search partial ratio or timeout rate.
 - Required remote cluster failed.
-- Optional remote cluster skipped vượt ngưỡng.
-- HTTP 429/rejected tăng kéo dài.
-- Application circuit breaker mở.
-- Cache fallback trả dữ liệu vượt stale window.
+- Optional remote cluster skipped above threshold.
+- Sustained rise in HTTP 429/rejections.
+- Application circuit breaker opened.
+- Cache fallback returning data beyond stale window.
 
-Không page chỉ vì cluster yellow nếu user-facing SLO vẫn ổn và redundancy đang được phục hồi; vẫn cần ticket/cảnh báo vận hành phù hợp.
+Do not page solely for yellow cluster status if user-facing SLAs remain healthy and redundancy is actively recovering; still generate appropriate operational tickets/alerts.
 
-## 18. Runbook xử lý sự cố search
+## 18. Search incident response runbook
 
-Khi nhận cảnh báo search degraded:
+Upon receiving a degraded search alert:
 
-1. Xác định route, tenant và query class bị ảnh hưởng.
-2. Kiểm tra application latency, timeout, error rate và circuit breaker.
-3. Kiểm tra Elasticsearch cluster health và index health cụ thể.
-4. Xem unassigned shards và allocation explain.
-5. Kiểm tra search queue, rejected, breaker và node pressure.
-6. Với CCS, xem /_remote/info, _resolve/cluster và _clusters response.
-7. Xác định source nào required/optional.
-8. Chọn partial, cache fallback hoặc unavailable theo hợp đồng.
-9. Giảm concurrency, tắt feature không thiết yếu hoặc rate limit khi overload.
-10. Khôi phục cluster/remote connectivity và chờ shard recovery.
-11. Xác nhận kết quả complete trước khi tắt degraded mode.
-12. Ghi lại thời gian, nguyên nhân, phạm vi dữ liệu thiếu và freshness của fallback.
+1. Identify affected routes, tenants, and query classes.
+2. Check application latency, timeouts, error rates, and circuit breakers.
+3. Inspect Elasticsearch cluster health and specific index health.
+4. Check unassigned shards and allocation explain.
+5. Check search queues, rejections, breakers, and node pressure.
+6. For CCS, check `/_remote/info`, `_resolve/cluster`, and `_clusters` responses.
+7. Identify which sources are required vs. optional.
+8. Choose partial, cache fallback, or unavailable per contract.
+9. Reduce concurrency, disable non-essential features, or rate-limit during overload.
+10. Restore cluster/remote connectivity and wait for shard recovery.
+11. Verify complete results before exiting degraded mode.
+12. Record outage duration, root cause, missing data scope, and fallback freshness.
 
-Không bật lại toàn bộ feature cùng lúc khi cluster vừa phục hồi. Tăng tải theo từng bước để tránh recovery traffic và search traffic tạo overload lần nữa.
+Never re-enable all features simultaneously as soon as the cluster recovers. Ramp load gradually so recovery traffic and search traffic do not trigger another overload.
 
-## 19. Lab: mô phỏng degraded search và CCS optional source
+## 19. Lab: simulating degraded search and CCS optional sources
 
-Lab cần hai Elasticsearch clusters: local cluster và ít nhất một remote cluster. Dùng môi trường kiểm thử riêng; không ngắt kết nối cluster production để mô phỏng lỗi.
+The lab requires two Elasticsearch clusters: a local cluster and at least one remote cluster. Use a dedicated test environment; never disconnect production clusters to simulate failures.
 
-### Bước 1. Chuẩn bị nguồn dữ liệu
+### Step 1. Prepare data sources
 
-Tạo index có cùng mapping đơn giản trên local và remote:
+Create an index with identical simple mappings on local and remote:
 
 ~~~http
 PUT /catalog-products
@@ -946,27 +946,27 @@ Content-Type: application/json
 }
 ~~~
 
-Nạp một số document khác nhau vào local và remote để có thể nhận biết nguồn nào đóng góp kết quả.
+Ingest distinct documents into local and remote so you can identify which source contributes results.
 
-### Bước 2. Cấu hình remote cluster
+### Step 2. Configure remote cluster
 
-Khai báo remote alias, security và connection mode theo môi trường lab. Đảm bảo local coordinating node có remote_cluster_client role và kết nối remote đã được xác thực.
+Declare the remote alias, security, and connection mode per your lab environment. Ensure the local coordinating node has the `remote_cluster_client` role and remote connectivity is authenticated.
 
-### Bước 3. Kiểm tra kết nối
+### Step 3. Verify connectivity
 
 ~~~http
 GET /_remote/info
 ~~~
 
-Sau đó resolve index expression:
+Then resolve the index expression:
 
 ~~~http
 GET /_resolve/cluster/catalog-products,archive:catalog-products
 ~~~
 
-Xác nhận alias, index match, connected state và skip_unavailable.
+Verify the alias, matched indices, connected state, and `skip_unavailable`.
 
-### Bước 4. Đánh dấu archive là optional
+### Step 4. Mark archive as optional
 
 ~~~http
 PUT /_cluster/settings
@@ -979,9 +979,9 @@ Content-Type: application/json
 }
 ~~~
 
-Chỉ áp dụng nếu archive thực sự optional đối với sản phẩm.
+Apply only if `archive` is truly optional for the product.
 
-### Bước 5. Chạy CCS bình thường
+### Step 5. Run normal CCS
 
 ~~~http
 GET /catalog-products,archive:catalog-products/_search
@@ -996,19 +996,19 @@ Content-Type: application/json
 }
 ~~~
 
-Kiểm tra hits, _shards và _clusters. Xác nhận cả local và archive đều ở trạng thái successful.
+Inspect `hits`, `_shards`, and `_clusters`. Confirm both local and `archive` report `successful`.
 
-### Bước 6. Mô phỏng remote unavailable trong lab
+### Step 6. Simulate remote unavailable in lab
 
-Trong môi trường thử nghiệm, chặn network hoặc dừng remote cluster theo cách có thể khôi phục. Không thay đổi dữ liệu hoặc allocation trên local cluster.
+In the test environment, block networking or stop the remote cluster in a recoverable manner. Do not alter data or allocations on the local cluster.
 
-Chạy lại cùng CCS request. Khi remote alias optional và không kết nối được, response có thể vẫn là HTTP 200 nhưng _clusters.skipped tăng và details của archive có status skipped.
+Re-run the same CCS request. When the remote alias is optional and unreachable, the response can still return HTTP 200, while `_clusters.skipped` increments and `archive` details report `skipped`.
 
-### Bước 7. Kiểm tra ứng dụng phân loại partial
+### Step 7. Verify application classifies partial state
 
-Application phải đọc _clusters.skipped và trả trạng thái partial, ví dụ thông báo rằng dữ liệu archive tạm thời chưa có. Không hiển thị kết quả như một search hoàn chỉnh.
+The application must read `_clusters.skipped` and return a `partial` state, for example informing users that archive data is temporarily unavailable. Do not display results as a complete search.
 
-### Bước 8. Đổi archive thành required
+### Step 8. Switch archive to required
 
 ~~~http
 PUT /_cluster/settings
@@ -1021,15 +1021,15 @@ Content-Type: application/json
 }
 ~~~
 
-Khi remote không khả dụng, chạy lại request và quan sát CCS failure. Ứng dụng phải trả unavailable/error theo contract thay vì dùng hits local như kết quả đầy đủ.
+While remote remains unavailable, re-run the request and observe the CCS failure. The application must return `unavailable`/error per contract instead of presenting local hits as complete results.
 
-### Bước 9. Thử partial shard results ở local
+### Step 9. Test partial shard results locally
 
-Gọi search với allow_partial_search_results=true và quan sát metadata. Sau đó thử false để xác nhận request strict trả lỗi khi có shard failure. Không chủ động làm hỏng shard trên cluster dùng chung; dùng kịch bản fault injection được phê duyệt trong lab riêng.
+Execute searches with `allow_partial_search_results=true` and inspect metadata. Then test `false` to verify strict requests fail on shard errors. Never intentionally corrupt shards on shared clusters; use approved fault-injection scenarios in an isolated lab.
 
-### Bước 10. Kiểm tra timeout và fallback
+### Step 10. Test timeout and fallback
 
-Chạy query có timeout ngắn:
+Run a query with a short timeout:
 
 ~~~http
 GET /catalog-products/_search
@@ -1043,83 +1043,83 @@ Content-Type: application/json
 }
 ~~~
 
-Kết quả phụ thuộc tải và dữ liệu; không giả định request chắc chắn timeout. Kiểm tra timed_out, shard metadata và application deadline. Cuối cùng tắt remote outage, chờ kết nối hồi phục, xác nhận _clusters successful rồi mới đưa ứng dụng về complete mode.
+Outcomes depend on load and data; do not assume the request is guaranteed to time out. Inspect `timed_out`, shard metadata, and application deadlines. Finally, end the remote outage simulation, wait for connectivity recovery, confirm `_clusters` reports `successful`, and only then return the application to complete mode.
 
-## 20. Lỗi thường gặp khi giảm chức năng
+## 20. Common mistakes when degrading search
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Xem yellow là toàn bộ search outage | Tắt chức năng không cần thiết | Kiểm tra primary và index-level health |
-| Xem red là mọi index đều hỏng | Mất khả năng phục vụ index còn khỏe | Xác định index/shard bị ảnh hưởng |
-| Chỉ kiểm tra HTTP 200 | Bỏ qua partial results | Kiểm tra timed_out, _shards và _clusters |
-| Trả 0 hits khi Elasticsearch timeout | Người dùng tưởng dữ liệu không tồn tại | Phân biệt Empty với Unavailable |
-| Bật partial cho mọi query | Dữ liệu quan trọng có thể thiếu | Chọn policy theo nghiệp vụ |
-| Coi skip_unavailable=true là kết quả đầy đủ | Remote data có thể bị bỏ qua | Kiểm tra _clusters.skipped và partial |
-| Không đặt skip_unavailable tường minh | Upgrade 8.15 có thể đổi behavior mặc định | Cấu hình rõ từng remote alias |
-| Chỉ gọi /_remote/info để xác nhận remote khỏe | Kết nối có thể thay đổi sau kiểm tra | Kiểm tra response CCS và resolve khi cần |
-| Retry ngay khi nhận 429 | Tạo retry storm | Exponential backoff, jitter và giới hạn retry |
-| Tăng queue để hết rejection | Queue backlog và latency tăng | Giảm tải và xử lý bottleneck |
-| Dùng cache stale cho tồn kho/permission | Quyết định sai hoặc rò dữ liệu | Đặt freshness threshold và giữ ACL |
-| Bỏ filter để query chạy nhanh | Vi phạm security/business constraints | Giữ filter bắt buộc trong mọi mode |
-| Dùng partial data cho export/đối soát | Báo cáo thiếu dữ liệu | Fail closed hoặc chạy lại khi đầy đủ |
-| Chuyển read sang DR nhưng không kiểm tra lag | Kết quả cũ ngoài mức chấp nhận | Kiểm tra replication freshness và runbook |
+| Treating yellow as a full search outage | Disables features unnecessarily | Inspect primaries and index-level health |
+| Treating red as all indices broken | Loses service for healthy indices | Identify affected indices/shards |
+| Checking only HTTP 200 | Ignores partial results | Inspect `timed_out`, `_shards`, and `_clusters` |
+| Returning 0 hits on Elasticsearch timeout | Users assume data does not exist | Distinguish Empty from Unavailable |
+| Enabling partial results for all queries | Critical data may be omitted | Select policy per business requirement |
+| Treating `skip_unavailable=true` as complete results | Remote data may have been skipped | Inspect `_clusters.skipped` and `partial` |
+| Omitting explicit `skip_unavailable` | Upgrading to 8.15 changes default behavior | Explicitly configure each remote alias |
+| Calling only `/_remote/info` to confirm remote health | Connectivity can change after check | Inspect CCS responses and resolve when needed |
+| Immediate retry on 429 | Triggers retry storms | Use exponential backoff, jitter, and bounded retries |
+| Growing queues to eliminate rejections | Queue backlog and latency rise | Shed load and resolve bottlenecks |
+| Using stale cache for inventory/permissions | Wrong decisions or data leaks | Enforce freshness thresholds and preserve ACLs |
+| Dropping filters to make queries faster | Violates security/business constraints | Keep mandatory filters in all modes |
+| Using partial data for exports/reconciliation | Reports miss records | Fail closed or rerun when complete |
+| Routing reads to DR without checking lag | Data staleness exceeds acceptable levels | Check replication freshness and runbooks |
 
-## 21. Checklist production
+## 21. Production checklist
 
-- [ ] Đã phân loại Empty, Complete, Partial, Stale và Unavailable.
-- [ ] Đã xác định SLO và deadline tổng ở application.
-- [ ] Đã kiểm tra health ở cấp cluster và index.
-- [ ] Đã xác định primary shards nào ảnh hưởng search.
-- [ ] Đã hiểu yellow là replica thiếu và red là primary thiếu.
-- [ ] Đã quyết định endpoint nào cho phép partial results.
-- [ ] Đã kiểm tra timed_out, _shards.failed và failure details.
-- [ ] Đã phân biệt hits.total.relation với shard failure.
-- [ ] Đã đọc terminated_early nếu dùng early termination.
-- [ ] Đã phân loại từng remote cluster là optional hoặc required.
-- [ ] Đã đặt skip_unavailable tường minh cho từng alias.
-- [ ] Đã rà soát thay đổi mặc định skip_unavailable từ Elasticsearch 8.15.
-- [ ] Đã kiểm tra _clusters.skipped, partial, failed và running.
-- [ ] Đã có cache/DR fallback với freshness metadata.
-- [ ] Cache key bảo toàn tenant và authorization context.
-- [ ] Đã giữ ACL và business filters trong degraded mode.
-- [ ] Đã có application circuit breaker, bulkhead và concurrency limit.
-- [ ] Retry có giới hạn, backoff và jitter.
-- [ ] Đã có dashboard và alert cho shard health, 429, timeout và CCS.
-- [ ] Đã diễn tập local shard failure và remote cluster outage.
-- [ ] Đã có tiêu chí vào/ra degraded mode và quy trình phục hồi.
+- [ ] Classified Empty, Complete, Partial, Stale, and Unavailable states.
+- [ ] Defined SLOs and overall application deadlines.
+- [ ] Checked health at both cluster and index levels.
+- [ ] Identified which primary shards affect search.
+- [ ] Understood yellow means missing replicas and red means missing primaries.
+- [ ] Decided which endpoints permit partial results.
+- [ ] Inspected `timed_out`, `_shards.failed`, and failure details.
+- [ ] Distinguished `hits.total.relation` from shard failures.
+- [ ] Checked `terminated_early` if using early termination.
+- [ ] Classified every remote cluster as optional or required.
+- [ ] Set `skip_unavailable` explicitly for each alias.
+- [ ] Reviewed the `skip_unavailable` default change starting in Elasticsearch 8.15.
+- [ ] Inspected `_clusters.skipped`, `partial`, `failed`, and `running`.
+- [ ] Implemented cache/DR fallback with freshness metadata.
+- [ ] Preserved tenant and authorization context in cache keys.
+- [ ] Maintained ACLs and business filters in degraded mode.
+- [ ] Implemented application circuit breakers, bulkheads, and concurrency limits.
+- [ ] Bounded retries with backoff and jitter.
+- [ ] Built dashboards and alerts for shard health, 429s, timeouts, and CCS.
+- [ ] Rehearsed local shard failures and remote cluster outages.
+- [ ] Defined criteria for entering/exiting degraded mode and recovery workflows.
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-check exercises
 
-1. Graceful degradation trong search service nhằm giải quyết những vấn đề nào?
-2. Phân biệt Empty, Partial, Stale và Unavailable.
-3. Cluster yellow khác red ở primary và replica allocation như thế nào?
-4. Vì sao cluster red không có nghĩa tất cả index đều không thể search?
-5. Adaptive replica selection giúp search tiếp tục khi node quá tải ra sao?
-6. Khi nào search request có thể trả partial results?
-7. allow_partial_search_results=false thay đổi hành vi thế nào?
-8. Vì sao HTTP 200 chưa đủ để kết luận kết quả search đầy đủ?
-9. Phân biệt timed_out, _shards.failed và hits.total.relation.
-10. Search timeout trong request áp dụng ở phạm vi nào?
-11. Vì sao application vẫn cần deadline tổng dù đã đặt Elasticsearch timeout?
-12. Khi nào nên giảm exact hit count, aggregation hoặc autocomplete?
-13. Phân biệt Elasticsearch circuit breaker và application circuit breaker.
-14. Retry 429 cần backoff và jitter vì sao?
-15. Những điều kiện nào khiến cache fallback không an toàn?
-16. skip_unavailable=true và false khác nhau thế nào?
-17. Vì sao cần đặt skip_unavailable tường minh sau khi nâng cấp lên Elasticsearch 8.15?
-18. Đọc _clusters.skipped, partial và failed để xác định nguồn nào đang lỗi như thế nào?
-19. /_remote/info và /_resolve/cluster khác nhau ra sao?
-20. Thiết kế degraded search policy cho local catalog, archive optional và regulatory required.
+1. What problems does graceful degradation aim to solve in a search service?
+2. Distinguish Empty, Partial, Stale, and Unavailable.
+3. How does a yellow cluster differ from a red cluster in primary and replica allocation?
+4. Why does a red cluster not mean every index is unsearchable?
+5. How does adaptive replica selection help search continue when a node is overloaded?
+6. When can a search request return partial results?
+7. How does `allow_partial_search_results=false` change behavior?
+8. Why is HTTP 200 insufficient to conclude search results are complete?
+9. Distinguish `timed_out`, `_shards.failed`, and `hits.total.relation`.
+10. What scope does the search timeout inside a request apply to?
+11. Why does an application still need an overall deadline despite setting an Elasticsearch timeout?
+12. When should you drop exact hit counts, aggregations, or autocomplete?
+13. Distinguish Elasticsearch circuit breakers from application circuit breakers.
+14. Why do 429 retries require backoff and jitter?
+15. Under what conditions is cache fallback unsafe?
+16. How do `skip_unavailable=true` and `false` differ?
+17. Why must `skip_unavailable` be set explicitly after upgrading to Elasticsearch 8.15?
+18. How do you read `_clusters.skipped`, `partial`, and `failed` to pinpoint which source is failing?
+19. How do `/_remote/info` and `/_resolve/cluster` differ?
+20. Design a degraded search policy across local catalog, optional archive, and required regulatory clusters.
 
-## 23. Tổng kết
+## 23. Summary
 
-Giảm chức năng tìm kiếm khi cluster gặp sự cố cần dựa trên phạm vi shard và giá trị nghiệp vụ của từng nguồn dữ liệu. Yellow thường vẫn phục vụ được search qua primary shards; red báo có primary shard không khả dụng và chỉ phần dữ liệu bị ảnh hưởng mới nhất thiết mất khả năng truy cập. Search API có thể trả partial results, vì vậy ứng dụng phải đọc timed_out, _shards.failed và các failure details thay vì chỉ nhìn HTTP status.
+Degrading search functionality during cluster incidents must be guided by shard scope and the business value of each data source. Yellow clusters usually continue serving searches via primary shards; red indicates unavailable primary shards, and only affected data necessarily loses searchability. The Search API can return partial results, so applications must inspect `timed_out`, `_shards.failed`, and failure details rather than looking at HTTP status alone.
 
-Với CCS, skip_unavailable phân biệt remote cluster optional và required. Kể từ Elasticsearch 8.15, mặc định đã đổi sang true, nên cần cấu hình tường minh từng alias. _clusters cho biết remote source successful, partial, skipped hoặc failed; HTTP 200 vẫn có thể bỏ qua dữ liệu từ một remote cluster.
+With CCS, `skip_unavailable` separates optional from required remote clusters. Since Elasticsearch 8.15, the default switched to `true`, making explicit per-alias configuration essential. `_clusters` reports whether remote sources were `successful`, `partial`, `skipped`, or `failed`; HTTP 200 can still omit data from a remote cluster.
 
-Ở tầng application, dùng deadline, circuit breaker, bulkhead, retry có giới hạn và cache fallback có freshness metadata. Giữ nguyên tenant/ACL filters trong mọi chế độ; không biến partial thành empty hoặc stale thành live. Khi cluster phục hồi, chỉ trở lại complete mode sau khi shard và remote sources đã đáp ứng điều kiện health, freshness và correctness.
+At the application tier, apply deadlines, circuit breakers, bulkheads, bounded retries, and cache fallbacks carrying freshness metadata. Preserve tenant/ACL filters in all modes; never turn partial into empty or stale into live. Once clusters recover, return to complete mode only after shards and remote sources meet health, freshness, and correctness requirements.
 
-### Tài liệu tham khảo
+### References
 
 - [Elasticsearch – The search API](https://www.elastic.co/docs/solutions/search/the-search-api)
 - [Elasticsearch – Run a search API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-search)

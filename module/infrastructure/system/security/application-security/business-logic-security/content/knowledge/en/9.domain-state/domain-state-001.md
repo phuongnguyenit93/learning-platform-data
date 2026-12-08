@@ -1,188 +1,188 @@
-# Từ vựng trạng thái trong mô hình nghiệp vụ
+# State Vocabulary in Domain Modeling
 
-## 1. Vì sao tên trạng thái liên quan đến bảo mật?
+## 1. Why Do State Names Matter for Security?
 
-**Từ vựng trạng thái** (*state vocabulary*) là tập thuật ngữ có định nghĩa rõ để mô tả tình trạng của đối tượng nghiệp vụ tại một thời điểm. Từ vựng này giúp người phụ trách nghiệp vụ, lập trình viên, kiểm thử và vận hành hiểu cùng một điều khi sử dụng một mã như `APPROVED`, `IN_PROGRESS` hoặc `CANCELLED`.
+A **state vocabulary** is a set of well-defined terms describing the condition of a business object at a given point in time. This vocabulary helps business owners, developers, testers, and operators mean the same thing when using a code such as `APPROVED`, `IN_PROGRESS`, or `CANCELLED`.
 
-Một tên mơ hồ có thể làm sai quyết định:
+An ambiguous name can lead to wrong decisions:
 
-- `SUCCESS` là gửi request thành công hay đã thu tiền?
-- `APPROVED` là quản lý duyệt nội dung hay ngân hàng chấp nhận thanh toán?
-- `CANCELLED` là hủy giao hàng, hủy quyền giữ chỗ hay đã hoàn tiền?
-- `PENDING` đang chờ ai, chờ bằng chứng gì và trong bao lâu?
-- `FAILED` là có kết luận thất bại hay chỉ là chưa nhận response?
+- Does `SUCCESS` mean the request was sent successfully, or that money has been captured?
+- Does `APPROVED` mean a manager approved the content, or that the bank accepted the payment?
+- Does `CANCELLED` mean shipment was cancelled, reservation was cancelled, or a refund has been issued?
+- What is `PENDING` waiting for, what evidence is it waiting for, and for how long?
+- Does `FAILED` mean a confirmed failure conclusion, or merely that no response has been received yet?
 
-Nếu các thành phần hiểu khác nhau, một service có thể xuất hàng sau khi service khác mới chỉ đưa lệnh thanh toán vào hàng đợi. Mọi enum đều hợp lệ về kiểu nhưng quy tắc “chỉ xuất sau khi đủ điều kiện” vẫn bị phá vỡ.
+If components interpret these differently, one service may ship goods after another service has only enqueued a payment command. Every enum value is type-valid, yet the rule "only ship after prerequisites are met" is still broken.
 
-Bài học thuộc chương **Domain State** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. Sau bài học, bạn có thể:
+This lesson belongs to the **Domain State** chapter of the **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY** module. After this lesson, you can:
 
-- Viết định nghĩa trạng thái có đối tượng, phạm vi và bằng chứng.
-- Phân biệt trạng thái với command, event, guard, dữ kiện và nhãn hiển thị.
-- Tách các chiều phê duyệt, thanh toán và giao hàng khi chúng có ý nghĩa độc lập.
-- Biểu diễn trạng thái trong Java và hợp đồng dữ liệu mà không ngầm tạo quyền.
-- Thiết kế tình huống kiểm tra các cách hiểu sai có thể dẫn đến lạm dụng logic.
+- Write state definitions that specify the target object, scope, and evidence.
+- Distinguish states from commands, events, guards, facts, and display labels.
+- Separate approval, payment, and fulfillment dimensions when they have independent semantics.
+- Represent states in Java and data contracts without implicitly granting authority.
+- Design test scenarios for misinterpretations that could lead to logic abuse.
 
-## 2. Trạng thái cần một ngôn ngữ chung
+## 2. State Needs a Shared Language
 
-### 2.1. Mỗi từ phải có một nghĩa trong bối cảnh đã chọn
+### 2.1. Each Term Must Have One Meaning in the Chosen Context
 
-Câu “đơn đã được chấp nhận” có thể chỉ:
+The phrase "the order has been accepted" might mean:
 
-- Hệ thống đã nhận dữ liệu.
-- Đơn đã qua kiểm tra đầu vào.
-- Quản lý đã duyệt.
-- Thanh toán đã được xác nhận.
-- Kho đã nhận nhiệm vụ.
-- Đơn đã được giao.
+- The system received the input data.
+- The order passed input validation.
+- A manager approved it.
+- Payment has been confirmed.
+- The warehouse accepted the task.
+- The order has been delivered.
 
-Hãy xác định đang nói về đối tượng và quyết định nào. Có thể dùng các thuật ngữ cụ thể như `PENDING_REVIEW`, `CAPTURE_CONFIRMED` hoặc `RELEASED` trong những chiều tương ứng.
+Identify which object and which decision are being referred to. Specific terms such as `PENDING_REVIEW`, `CAPTURE_CONFIRMED`, or `RELEASED` can be used in their respective dimensions.
 
-Khái niệm *ubiquitous language* trong Domain-Driven Design nhấn mạnh ngôn ngữ chung, chặt chẽ giữa người phát triển và người hiểu nghiệp vụ. Xem [Martin Fowler: Ubiquitous Language](https://martinfowler.com/bliki/UbiquitousLanguage.html).
+The *ubiquitous language* concept in Domain-Driven Design emphasizes a shared, rigorous language between developers and domain experts. See [Martin Fowler: Ubiquitous Language](https://martinfowler.com/bliki/UbiquitousLanguage.html).
 
-Một từ không cần có cùng nghĩa trong mọi hệ thống. Nhưng trong một hợp đồng hoặc ngữ cảnh nghiệp vụ, ý nghĩa phải được chỉ rõ và dùng nhất quán.
+A term does not need the exact same meaning across every system. However, within a single contract or business context, its meaning must be explicitly specified and used consistently.
 
-### 2.2. Tên mã, nhãn và định nghĩa là ba thứ khác nhau
+### 2.2. Code Identifiers, Display Labels, and Definitions Are Three Different Things
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Mã ổn định | `approval.approved` | Dùng trong hợp đồng, lưu trữ hoặc trao đổi theo thiết kế |
-| Tên Java | `ApprovalState.APPROVED` | Biểu diễn có kiểu trong chương trình |
-| Nhãn tiếng Việt | Đã phê duyệt | Hiển thị cho người dùng |
-| Định nghĩa | Có quyết định duyệt hợp lệ cho phiên bản nội dung xác định | Làm căn cứ hiểu và kiểm tra |
+| Stable code | `approval.approved` | Used in contracts, storage, or interchange by design |
+| Java name | `ApprovalState.APPROVED` | Typed representation in code |
+| Display label | Approved | Shown to users |
+| Definition | A valid approval decision exists for a specific content version | Basis for shared understanding and verification |
 
-Đổi nhãn dịch thuật không nên vô tình đổi mã lưu trữ. Đổi tên hằng Java cũng không nên tự làm dữ liệu lịch sử mất nghĩa.
+Changing a localized UI label should not accidentally alter a stored code. Renaming a Java constant should not strip historical data of its meaning either.
 
-Ngược lại, chỉ giữ nguyên mã mà thay ý nghĩa của nó vẫn là thay đổi hợp đồng. Các consumer cũ có thể tiếp tục thực hiện một quyết định không còn đúng.
+Conversely, keeping the same code while changing its meaning is still a breaking contract change. Legacy consumers may continue acting on a decision that no longer holds true.
 
-## 3. Phân biệt những thuật ngữ nền tảng
+## 3. Distinguishing Foundational Terms
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| State — trạng thái | Một tình trạng được mô hình hóa trong vòng đời của đối tượng | Đề nghị đang chờ duyệt |
-| Status — trường/mã trạng thái | Cách một hệ thống biểu diễn hoặc công bố trạng thái | `approvalStatus` trong response |
-| Command — lệnh/yêu cầu | Ý định muốn hệ thống thực hiện hành động; có thể bị từ chối | `ApproveOrder` |
-| Event — sự kiện | Mệnh đề về điều đã xảy ra ở phạm vi được định nghĩa | `OrderApproved` |
-| Transition — chuyển trạng thái | Thay đổi hợp lệ từ trạng thái nguồn sang đích | Chờ duyệt → Đã duyệt |
-| Guard — điều kiện chuyển | Điều kiện phải thỏa để một chuyển tiếp được chấp nhận | Đúng quyền, đúng phiên bản, không tự duyệt |
-| Invariant — bất biến | Quy tắc phải được duy trì trong phạm vi đã xác định | Không xuất hàng hai lần cho cùng quyền xuất |
-| Fact — dữ kiện | Thông tin làm căn cứ, có thể chi tiết hơn mã trạng thái | Số tiền, tiền tệ và tham chiếu khoản thu |
-| Projection — mô hình đọc | Biểu diễn được tạo từ dữ liệu có thẩm quyền cho mục đích đọc | Nhãn “Đang xử lý” trên trang đơn |
-| Terminal state — trạng thái kết thúc | Trạng thái kết thúc của một vòng đời hoặc chiều cụ thể | Đã từ chối một lần đề nghị |
+| State | A modeled condition in an object's lifecycle | Request is awaiting review |
+| Status | How a system represents or exposes a state field/code | `approvalStatus` in a response |
+| Command | An intent asking the system to perform an action; may be rejected | `ApproveOrder` |
+| Event | A statement about something that has occurred within a defined scope | `OrderApproved` |
+| Transition | A valid change from a source state to a target state | Pending review → Approved |
+| Guard | A condition that must hold for a transition to be accepted | Valid permission, matching version, no self-approval |
+| Invariant | A rule that must hold across a defined scope | Never ship twice for the same release authorization |
+| Fact | Supporting information, potentially more detailed than a state code | Amount, currency, and capture reference |
+| Projection | A read model derived from authoritative data for querying/display | "Processing" badge on the order page |
+| Terminal state | An ending state of a specific lifecycle or dimension | Rejected for a review round |
 
-Không có một quy tắc đặt tên phổ quát buộc mọi dự án dùng `State` và `Status` theo đúng hai hàng đầu. Điều quan trọng là dự án ghi rõ cách dùng và không gán quyền dựa trên sự nhầm lẫn đó.
+There is no universal naming rule forcing every project to use `State` and `Status` strictly as shown in the first two rows. What matters is that the project documents its usage clearly and never grants authority based on confusion between them.
 
-### 3.1. Lệnh chưa phải sự kiện thành công
+### 3.1. A Command Is Not Yet a Successful Event
 
-Client gửi `ApproveOrder` chưa làm đơn thành `APPROVED`. Backend còn phải kiểm tra và commit quyết định.
+A client sending `ApproveOrder` does not make the order `APPROVED`. The backend still has to validate and commit the decision.
 
-Sự kiện `PaymentRequestAccepted` có thể chỉ nói ý định thanh toán đã được nhận. Nó không đồng nghĩa `PaymentCaptureConfirmed`. Mỗi sự kiện phải nói đúng giai đoạn mà nó chứng minh.
+A `PaymentRequestAccepted` event may only mean the payment intent was received. It is not synonymous with `PaymentCaptureConfirmed`. Every event must state accurately the stage it proves.
 
-Nếu sự kiện khẳng định một quyết định nghiệp vụ đã được lưu, cách phát sự kiện phải phù hợp với việc commit đó. Không công bố “đã duyệt” cho một transaction đã rollback.
+If an event asserts that a business decision has been persisted, event emission must align with that commit. Never publish "approved" for a rolled-back transaction.
 
-### 3.2. Điều kiện UI chưa phải quyền hoặc trạng thái có thẩm quyền
+### 3.2. UI Conditions Are Not Permissions or Authoritative State
 
-`canApprove=true` trong response có thể giúp UI hiển thị nút. Nó là kết quả tính tại một thời điểm, không phải credential cho request tiếp theo.
+`canApprove=true` in a response can help the UI render a button. It is a point-in-time evaluation result, not a credential for the next request.
 
-Backend phải kiểm tra lại khi xử lý hành động. Trong thời gian người dùng xem trang, đơn có thể đã đổi nội dung, được người khác duyệt hoặc quyền người gọi đã thay đổi.
+The backend must re-check everything when handling the action. While the user was viewing the page, the order's content may have changed, someone else may have approved it, or the caller's permissions may have changed.
 
-### 3.3. Không trộn trạng thái request với trạng thái nghiệp vụ
+### 3.3. Do Not Mix Request Status with Business State
 
-HTTP 200, một future hoàn tất hoặc message đã được enqueue đều nói về một giai đoạn xử lý kỹ thuật. Ý nghĩa nghiệp vụ phụ thuộc hợp đồng cụ thể.
+HTTP 200, a completed future, or an enqueued message all describe stages of technical processing. Business meaning depends on the specific contract.
 
-Một API trả “đã tiếp nhận” phải giúp bên gọi phân biệt đang chờ với đã hoàn tất. Nếu dùng cùng chữ `SUCCESS` cho mọi lớp, các thành phần sau có thể cấp hàng hoặc quyền truy cập quá sớm.
+An API returning "accepted" must enable the caller to distinguish pending from completed. Using the same `SUCCESS` string across every layer can cause downstream components to release goods or grant access too early.
 
-## 4. Định nghĩa một trạng thái phải trả lời được gì?
+## 4. What Must a State Definition Answer?
 
-Một mục từ vựng nên có:
+A vocabulary entry should include:
 
-- **Đối tượng:** đơn, đề nghị, payment operation hay shipment?
-- **Chiều trạng thái:** phê duyệt, thanh toán, giao hàng hoặc xử lý lỗi?
-- **Ý nghĩa:** mệnh đề nghiệp vụ nào đang được khẳng định?
-- **Bằng chứng:** dữ liệu hoặc quyết định nào cho phép khẳng định?
-- **Nguồn quản lý:** thành phần nào có quyền tạo hoặc cập nhật?
-- **Không suy ra:** điều gì tên này không chứng minh?
-- **Điều kiện vào/ra:** tóm tắt chuyển tiếp và điều kiện liên quan.
-- **Dữ liệu được sửa:** trường nào còn được thay đổi?
-- **Thời gian:** có thời hạn hay phải làm rõ sau một mốc không?
-- **Tính kết thúc:** kết thúc chiều nào, còn nghĩa vụ nào?
-- **Phiên bản và truy vết:** mã hợp đồng, actor, dữ kiện liên quan.
+- **Object:** order, request, payment operation, or shipment?
+- **State dimension:** approval, payment, fulfillment, or error handling?
+- **Meaning:** what business proposition is being asserted?
+- **Evidence:** what data or decision justifies the assertion?
+- **Authoritative source:** which component has authority to create or update it?
+- **Do not infer:** what does this name *not* prove?
+- **Entry/exit conditions:** summary of relevant transitions and guards.
+- **Mutable data:** which fields may still change?
+- **Time semantics:** is there a deadline or follow-up clarification after a cutoff?
+- **Finality:** which dimension ends here, and what obligations remain?
+- **Versioning and traceability:** contract version, actor, and related facts.
 
-Không nhất thiết mọi mục từ đều có tài liệu dài. Nhưng với trạng thái làm căn cứ cho tiền, hàng hoặc quyền, thiếu nghĩa và bằng chứng dễ tạo sai sót nghiêm trọng.
+Not every entry requires lengthy documentation. However, for states governing money, goods, or permissions, missing meaning and missing evidence easily cause severe flaws.
 
-### Mục từ mẫu: APPROVED
+### Sample Entry: APPROVED
 
-| Thuộc tính | Định nghĩa minh họa |
+| Attribute | Illustrative Definition |
 |---|---|
-| Đối tượng | Đơn mua hàng cần phê duyệt |
-| Chiều | Phê duyệt |
-| Mã | `approval.approved` |
-| Ý nghĩa | Có quyết định duyệt được hệ thống chấp nhận cho một phiên bản nội dung |
-| Bằng chứng | Người duyệt, thời điểm, căn cứ quyền và phiên bản/digest nội dung |
-| Không suy ra | Chưa khẳng định đã thu tiền, đã giữ đủ hàng hoặc đã giao |
-| Trường quan trọng | Số tiền, mặt hàng và nội dung phải gắn với quyết định duyệt |
-| Khi sửa nội dung | Xử lý lại hiệu lực phê duyệt theo chính sách |
-| Khi dùng để thực thi | Kiểm tra quyết định còn áp dụng cho nội dung và điều kiện hiện tại |
-| Truy vết | Liên hệ lệnh yêu cầu, quyết định đã commit và sự kiện tương ứng |
+| Object | Purchase order requiring approval |
+| Dimension | Approval |
+| Code | `approval.approved` |
+| Meaning | A system-accepted approval decision exists for a specific content version |
+| Evidence | Approver, timestamp, permission basis, and content version/digest |
+| Do not infer | Does not assert funds were captured, inventory was reserved, or goods were shipped |
+| Critical fields | Amount, line items, and content must be bound to the approval decision |
+| On content edit | Re-evaluate approval validity according to policy |
+| On execution | Verify the decision still applies to current content and conditions |
+| Traceability | Links requesting command, committed decision, and corresponding event |
 
-Một cờ `approved=true` không mang đủ thông tin của mục từ này. Tuy nhiên, một giá trị boolean được tính từ dữ liệu có thẩm quyền vẫn có thể hữu ích như một thuộc tính dẫn xuất; vấn đề là không để nó thay thế toàn bộ ý nghĩa và bằng chứng.
+A single `approved=true` flag does not carry enough information for this entry. Still, a boolean computed from authoritative data can be useful as a derived property; the problem is letting it replace the full meaning and evidence.
 
-## 5. Xây dựng bộ từ vựng cho một ví dụ đơn hàng
+## 5. Building a Vocabulary for an Order Example
 
-### 5.1. Giả định nghiệp vụ
+### 5.1. Business Assumptions
 
-Ví dụ trong bài dùng đơn mua hàng có ba chiều:
+The example in this lesson uses a purchase order with three dimensions:
 
-1. Phê duyệt nội dung.
-2. Xác nhận một nghiệp vụ thu tiền toàn bộ.
-3. Cho phép và thực hiện xuất hàng.
+1. Content approval.
+2. Confirmation of a full payment capture operation.
+3. Authorization and execution of shipment.
 
-Đơn có tổng tiền dương, dùng VND, cần phê duyệt trước khi bắt đầu thu tiền. Chỉ được cấp quyền xuất khi nội dung được duyệt còn phù hợp và khoản thu đã được xác nhận.
+The order has a positive total amount in VND and requires approval before initiating payment. Release for shipment may only be granted when the approved content remains valid and payment capture has been confirmed.
 
-Bộ từ vựng thanh toán dưới đây xét một ngữ cảnh/operation toàn bộ của đơn. Retry kỹ thuật vẫn có thể xảy ra cho cùng operation. Các tình huống nhiều lần thu, nhiều attempt độc lập, thu từng phần, hoàn tiền hoặc quyết toán được mô hình hóa thêm ở hệ thống thực tế; chúng chưa nằm trong bộ enum tối thiểu của ví dụ.
+The payment vocabulary below models a single whole-order payment context/operation. Technical retries may still occur for the same operation. Multi-capture flows, multiple independent attempts, partial captures, refunds, or settlement are modeled further in real-world systems; they are omitted from this minimal example enum.
 
-### 5.2. Chiều phê duyệt
+### 5.2. Approval Dimension
 
-| Mã Java | Nghĩa | Không tự chứng minh |
+| Java Code | Meaning | Does Not Prove by Itself |
 |---|---|---|
-| `DRAFT` | Nội dung đang được chuẩn bị, chưa gửi vào vòng duyệt này | Không có quyền thực thi chỉ vì dữ liệu đã được lưu |
-| `PENDING_REVIEW` | Nội dung đã được gửi và đang chờ quyết định có thẩm quyền | Chưa được duyệt |
-| `APPROVED` | Có quyết định duyệt hợp lệ cho phiên bản nội dung xác định | Chưa có bằng chứng thanh toán hoặc giao hàng |
-| `REJECTED` | Vòng duyệt đã có quyết định từ chối | Không xóa dữ kiện thanh toán nếu bên ngoài đã phát sinh ngoại lệ |
+| `DRAFT` | Content is being prepared and has not been submitted into this review round | No execution rights merely because data was saved |
+| `PENDING_REVIEW` | Content has been submitted and is awaiting an authoritative decision | Not yet approved |
+| `APPROVED` | A valid approval decision exists for a specific content version | No proof of payment or shipment |
+| `REJECTED` | The review round ended in a rejection decision | Does not erase payment facts if external exceptions already occurred |
 
-Chính sách có thể cho sửa rồi tạo vòng duyệt mới. Nếu có, cần nhận diện vòng/phiên bản để không dùng quyết định cũ cho nội dung mới.
+Policy may allow editing and starting a new review round. If so, rounds/versions must be identified so old decisions are never applied to new content.
 
-### 5.3. Chiều thanh toán
+### 5.3. Payment Dimension
 
-| Mã Java | Nghĩa trong mô hình này | Bằng chứng hoặc giới hạn |
+| Java Code | Meaning in This Model | Evidence or Limit |
 |---|---|---|
-| `NOT_STARTED` | Chưa chấp nhận ý định bắt đầu operation thanh toán đang xét | Không được suy ra chỉ vì response cũ bị mất |
-| `IN_PROGRESS` | Operation đã được chấp nhận và chưa có kết luận cuối | Có operation ID và ý định bền vững; chưa đủ để xuất hàng |
-| `CAPTURE_CONFIRMED` | Đã xác minh khoản thu phù hợp cho toàn bộ nội dung cần trả | Đúng giao dịch, bên nhận, số tiền, tiền tệ và loại xác nhận |
-| `FAILED_CONFIRMED` | Có kết luận đủ thẩm quyền rằng operation này thất bại và không còn kết quả thành công có thể đến theo hợp đồng | Khác với timeout hoặc lỗi kết nối |
-| `OUTCOME_UNKNOWN` | Chưa đủ bằng chứng để kết luận đã thu hay chưa | Cần làm rõ; không tự gửi một operation mới |
+| `NOT_STARTED` | No intent to start the payment operation under consideration has been accepted | Must not be inferred simply because an old response was lost |
+| `IN_PROGRESS` | The operation was accepted and has no final outcome yet | Has an operation ID and durable intent; insufficient to ship goods |
+| `CAPTURE_CONFIRMED` | Verified capture matching the full payable content | Correct transaction, payee, amount, currency, and confirmation type |
+| `FAILED_CONFIRMED` | Authoritative conclusion that this operation failed and no success outcome can still arrive per contract | Distinct from a timeout or connection error |
+| `OUTCOME_UNKNOWN` | Insufficient evidence to conclude whether capture occurred or not | Requires clarification/reconciliation; do not blindly submit a new operation |
 
-Tên `CAPTURE_CONFIRMED` được dùng để tránh nhầm việc chấp nhận request hoặc giữ hạn mức thẻ với bằng chứng thu tiền. Ý nghĩa chính xác của dữ liệu từ nhà cung cấp phải được ánh xạ theo hợp đồng.
+The name `CAPTURE_CONFIRMED` is chosen to avoid confusing request acceptance or a card authorization hold with capture evidence. The exact meaning of provider data must be mapped according to the integration contract.
 
-Trạng thái này cũng chưa khẳng định đã quyết toán hoặc đã đối soát xong. Nếu các bước đó là tài sản cần bảo vệ, cần từ vựng và dữ liệu riêng.
+This state also does not assert that settlement or reconciliation has completed. If those steps protect valuable assets, they require separate vocabulary and data.
 
-### 5.4. Chiều thực hiện đơn
+### 5.4. Fulfillment Dimension
 
-| Mã Java | Nghĩa | Không tự chứng minh |
+| Java Code | Meaning | Does Not Prove by Itself |
 |---|---|---|
-| `NOT_RELEASED` | Chưa cấp quyền xuất cho lần thực hiện đang xét | Không nói phê duyệt hoặc thanh toán đang ở đâu |
-| `RELEASED` | Đã cấp quyền xuất theo định danh và điều kiện nghiệp vụ | Chưa chắc hàng đã rời kho |
-| `SHIPPED` | Có bằng chứng xuất/bàn giao được hệ thống chấp nhận theo quy trình | Chưa chắc khách đã nhận hoặc không thể trả hàng |
-| `CANCELLED` | Luồng thực hiện này đã bị hủy và không được cấp xuất theo đường bình thường | Không tự khẳng định chưa thu hoặc đã hoàn tiền |
+| `NOT_RELEASED` | Release authorization has not been granted for this fulfillment run | Says nothing about where approval or payment stands |
+| `RELEASED` | Release authorization granted with identity and business conditions checked | Does not guarantee goods have left the warehouse |
+| `SHIPPED` | System-accepted proof of dispatch/handover per process | Does not guarantee customer delivery or preclude returns |
+| `CANCELLED` | This fulfillment flow was cancelled and cannot proceed via normal release | Does not assert payment was not captured or was refunded |
 
-Cùng một đơn có thể có nhiều chiều đồng thời. Việc `fulfillment=CANCELLED` không được dùng để tự xóa một xác nhận thu tiền đã xảy ra.
+A single order can have multiple dimensions active simultaneously. Setting `fulfillment=CANCELLED` must not automatically erase an already-occurred capture confirmation.
 
-## 6. Một đối tượng có thể có nhiều chiều trạng thái
+## 6. One Object Can Have Multiple State Dimensions
 
-### 6.1. Tách khi các câu hỏi khác nhau
+### 6.1. Split When the Questions Differ
 
-Một trường `orderStatus` chứa lẫn `APPROVED`, `PAID`, `SHIPPED` và `REFUNDED` dễ làm mất thông tin. Đổi sang `PAID` có thể khiến hệ thống không còn biết phiên bản nào đã được duyệt; đổi sang `CANCELLED` có thể che mất nghĩa vụ xử lý khoản thu.
+A single `orderStatus` field mixing `APPROVED`, `PAID`, `SHIPPED`, and `REFUNDED` easily loses information. Transitioning to `PAID` may make the system forget which version was approved; transitioning to `CANCELLED` may hide an obligation to handle captured funds.
 
-Có thể biểu diễn:
+It can be represented as:
 
 ```text
 approvalState    = APPROVED
@@ -190,40 +190,40 @@ paymentState     = CAPTURE_CONFIRMED
 fulfillmentState = NOT_RELEASED
 ```
 
-Các chiều riêng giúp nói đồng thời nhiều mệnh đề. Chúng vẫn có quan hệ điều kiện; tách field không làm mọi tổ hợp đều được phép đi qua luồng bình thường.
+Separate dimensions express multiple facts concurrently. They still have conditional relationships; separating fields does not make every combination permissible through the normal flow.
 
-Các mô hình statechart cũng có cách biểu diễn những vùng trạng thái đồng thời có hiệu lực. [W3C SCXML](https://www.w3.org/TR/scxml/#parallel) mô tả khái niệm này; nó không buộc một mô hình nghiệp vụ phải dùng nhiều thread hoặc một engine SCXML cụ thể.
+Statechart models also provide a way to represent concurrent active state regions. [W3C SCXML](https://www.w3.org/TR/scxml/#parallel) describes this concept; it does not require a business model to use multiple threads or a specific SCXML engine.
 
-### 6.2. Các tổ hợp mang ý nghĩa khác nhau
+### 6.2. Different Combinations Carry Different Meanings
 
-| Phê duyệt | Thanh toán | Thực hiện | Ý nghĩa đối với cấp quyền xuất |
+| Approval | Payment | Fulfillment | Meaning for Release Authorization |
 |---|---|---|---|
-| `APPROVED` | `NOT_STARTED` | `NOT_RELEASED` | Chưa đủ bằng chứng thu tiền |
-| `APPROVED` | `IN_PROGRESS` | `NOT_RELEASED` | Chưa hoàn tất điều kiện thanh toán |
-| `APPROVED` | `OUTCOME_UNKNOWN` | `NOT_RELEASED` | Phải làm rõ, không coi là đã thu hoặc chưa thu |
-| `APPROVED` | `CAPTURE_CONFIRMED` | `NOT_RELEASED` | Đủ nhóm điều kiện trạng thái tối thiểu, còn các guard khác |
-| `PENDING_REVIEW` | `CAPTURE_CONFIRMED` | `NOT_RELEASED` | Có tình trạng cần xử lý ngoại lệ; không tự bỏ bước duyệt |
-| `APPROVED` | `CAPTURE_CONFIRMED` | `RELEASED` | Đã có quyền xuất, không tạo thêm quyền xuất mới |
-| `APPROVED` | `CAPTURE_CONFIRMED` | `SHIPPED` | Không lặp nghiệp vụ xuất của cùng lần thực hiện |
-| `APPROVED` | `CAPTURE_CONFIRMED` | `CANCELLED` | Không xuất; khoản thu có thể cần xử lý riêng |
+| `APPROVED` | `NOT_STARTED` | `NOT_RELEASED` | Insufficient payment capture evidence |
+| `APPROVED` | `IN_PROGRESS` | `NOT_RELEASED` | Payment condition not yet completed |
+| `APPROVED` | `OUTCOME_UNKNOWN` | `NOT_RELEASED` | Must clarify; treat neither as captured nor uncaptured |
+| `APPROVED` | `CAPTURE_CONFIRMED` | `NOT_RELEASED` | Minimal state prerequisites met; other guards still apply |
+| `PENDING_REVIEW` | `CAPTURE_CONFIRMED` | `NOT_RELEASED` | Exceptional condition requiring handling; do not skip approval |
+| `APPROVED` | `CAPTURE_CONFIRMED` | `RELEASED` | Release already granted; do not create a duplicate release |
+| `APPROVED` | `CAPTURE_CONFIRMED` | `SHIPPED` | Do not repeat fulfillment release for the same run |
+| `APPROVED` | `CAPTURE_CONFIRMED` | `CANCELLED` | Do not ship; captured funds may require separate handling |
 
-Không dùng phép “trạng thái lớn hơn hoặc bằng PAID” dựa vào thứ tự enum để suy ra quyền xuất. Mối quan hệ nghiệp vụ không nhất thiết là một trục tăng dần.
+Do not use comparisons like "state greater than or equal to PAID" based on enum order to infer release authority. Business relationships are not necessarily a monotonically increasing axis.
 
-### 6.3. Khi nào dùng state, field hay reason?
+### 6.3. When to Use State, Field, or Reason?
 
-| Thông tin | Cách biểu diễn có thể phù hợp |
+| Information | Potentially Suitable Representation |
 |---|---|
-| Giai đoạn quyết định hành động tiếp theo và trách nhiệm xử lý | State |
-| Số tiền, thời hạn, số lượng, actor hoặc phiên bản | Field/dữ kiện |
-| Lý do từ chối hoặc lỗi chi tiết | Reason code đi kèm state |
-| Điều kiện được tính từ dữ liệu hiện tại | Thuộc tính dẫn xuất hoặc guard |
-| Nội dung gọn cho giao diện | Nhãn/projection |
+| Stage determining next actions and handling responsibility | State |
+| Amount, deadline, quantity, actor, or version | Field/fact |
+| Rejection reason or detailed error | Reason code accompanying a state |
+| Condition computed from current data | Derived property or guard |
+| Concise text for UI | Label/projection |
 
-Không cần tạo một enum state riêng cho mỗi giá trị số tiền. Ngược lại, nếu “chờ kiểm tra thủ công” có người nhận việc, SLA và các bước ra/vào riêng, nó có thể cần trạng thái rõ thay vì một cờ bị bỏ quên.
+There is no need to create a separate enum state for every monetary amount. Conversely, if "awaiting manual review" has an assignee, SLA, and distinct entry/exit steps, it may need an explicit state instead of an overlooked flag.
 
-### 6.4. Nhiều boolean cho cùng một chiều có thể tạo mâu thuẫn
+### 6.4. Multiple Booleans for the Same Dimension Can Conflict
 
-Trong một vòng duyệt với một kết quả tổng hợp, các cờ độc lập:
+Within a single review round that has one aggregate outcome, independent flags:
 
 ```text
 isDraft = false
@@ -232,13 +232,13 @@ isApproved = true
 isRejected = false
 ```
 
-không nói rõ đơn còn chờ hay đã được duyệt. Một enum cho kết quả của vòng duyệt giúp tránh biểu diễn hai giá trị loại trừ nhau trong cùng field.
+leave unclear whether the order is still pending or already approved. Using one enum for the review round outcome avoids representing mutually exclusive values simultaneously.
 
-Điều này không có nghĩa mọi boolean đều sai. Các dữ kiện độc lập hoặc giá trị dẫn xuất vẫn có thể là boolean; cần định nghĩa nó thuộc đối tượng, chiều và thời điểm nào.
+This does not mean every boolean is wrong. Independent facts or derived values can still be booleans; define clearly which object, dimension, and point in time they belong to.
 
-## 7. Minh họa Java: vocabulary có kiểu
+## 7. Java Illustration: Typed Vocabulary
 
-Ví dụ Java 17 sau biểu diễn ba chiều đã định nghĩa. Hàm bên trong chỉ kiểm tra nhóm điều kiện trạng thái tối thiểu; nó không tự cấp quyền hoặc thực hiện xuất hàng.
+The following Java 17 example models the three defined dimensions. The method inside checks only the minimal state prerequisites; it does not grant authority or execute shipment by itself.
 
 ```java
 import java.util.Objects;
@@ -289,70 +289,70 @@ public final class OrderStateVocabulary {
 }
 ```
 
-Từ vựng có kiểu giúp tránh so sánh nhầm một trạng thái phê duyệt với trạng thái thanh toán. Nó không chứng minh dữ liệu đầu vào có nguồn đáng tin.
+A typed vocabulary prevents accidentally comparing an approval state with a payment state. It does not prove that input data came from a trusted source.
 
-Trước khi cấp quyền xuất, use case còn phải kiểm tra:
+Before granting release authorization, the use case must still verify:
 
-- Người gọi có quyền hành động trên đúng đối tượng và tenant.
-- Quyết định duyệt còn gắn với nội dung đang thực thi.
-- Bằng chứng thu tiền khớp số tiền, tiền tệ và giao dịch.
-- Tồn kho hoặc quyền phân bổ còn phù hợp.
-- Chưa có quyền xuất cho cùng nghiệp vụ.
-- Các điều kiện được bảo vệ đến điểm ghi khi có cạnh tranh.
+- The caller has permission to act on the specific object and tenant.
+- The approval decision remains bound to the content being executed.
+- Capture evidence matches the amount, currency, and transaction.
+- Inventory or allocation eligibility remains valid.
+- No release authorization already exists for the same business operation.
+- Conditions remain protected up to the point of write under concurrency.
 
-Ví dụ không từ chối mọi tổ hợp bất thường ngay ở constructor. Một sự kiện bên ngoài có thể làm xuất hiện sự thật “đã thu tiền nhưng đơn bị hủy”; hệ thống cần lưu và giải quyết, thay vì không thể biểu diễn tình trạng đó.
+The example does not reject every unusual combination in the constructor. An external event may produce the truth "funds were captured while the order was cancelled"; the system needs to record and resolve that situation rather than being unable to represent it.
 
-## 8. Phân biệt đang chờ, thất bại, chưa rõ và hết hạn
+## 8. Distinguishing In-Progress, Failed, Unknown, and Expired
 
-### 8.1. IN_PROGRESS phải có điểm chờ
+### 8.1. IN_PROGRESS Must Define What It Is Waiting On
 
-Một trạng thái đang xử lý cần nói rõ:
+An in-progress state needs to clarify:
 
-- Operation hoặc công việc nào đã được chấp nhận.
-- Thành phần nào đang chịu trách nhiệm.
-- Bằng chứng nào sẽ cho phép chuyển tiếp.
-- Khi quá hạn thì tra cứu, đối soát hoặc chuyển xử lý ra sao.
+- Which operation or job was accepted.
+- Which component holds responsibility.
+- Which evidence will allow the next transition.
+- How lookup, reconciliation, or escalation works upon timeout.
 
-Không để `IN_PROGRESS` chỉ là nhãn chung cho mọi trường hợp không biết. Nếu đủ điều kiện kết luận rằng kết quả đã không còn xác định được bằng luồng thông thường, vocabulary nên biểu diễn tình trạng đó và quy trình làm rõ.
+Do not let `IN_PROGRESS` become a catch-all label for every unknown case. When conditions indicate the outcome can no longer be determined via the normal flow, the vocabulary should represent that condition and the clarification process.
 
-### 8.2. Timeout không tự là FAILED_CONFIRMED
+### 8.2. Timeout Does Not Automatically Mean FAILED_CONFIRMED
 
 ```text
-Ứng dụng gửi lệnh.
-Nhà cung cấp thực hiện.
-Response bị mất.
+Application sends command.
+Provider executes it.
+Response is lost.
 ```
 
-Ứng dụng chưa có bằng chứng thành công nhưng cũng chưa có bằng chứng không thực hiện. Gán `FAILED_CONFIRMED` rồi tạo một nghiệp vụ mới có thể dẫn đến thu tiền hai lần.
+The application has neither proof of success nor proof of non-execution. Assigning `FAILED_CONFIRMED` and creating a new operation can cause double charging.
 
-`OUTCOME_UNKNOWN` là mô tả về mức biết của hệ thống. Nó không nói tiền đang ở một trạng thái vật lý riêng; cần giữ tham chiếu và nghĩa vụ làm rõ.
+`OUTCOME_UNKNOWN` describes the system's state of knowledge. It does not say money is in some special physical state; references and clarification obligations must be retained.
 
-Tương tự, “không tìm thấy” trong một nguồn có độ trễ không luôn đủ làm kết luận cuối. Điều kiện vào `FAILED_CONFIRMED` phải dựa trên hợp đồng và bằng chứng được chấp nhận.
+Similarly, "not found" in an eventually consistent or delayed source is not always enough for a final conclusion. Entry conditions for `FAILED_CONFIRMED` must rest on the contract and accepted evidence.
 
-### 8.3. Tên EXPIRED phải có đối tượng và hệ quả
+### 8.3. EXPIRED Must Name Its Object and Consequence
 
-Một session, báo giá, challenge hoặc reservation có thể hết hạn. Chúng không nhất thiết hết hạn cùng lúc hoặc có cùng tác dụng:
+A session, quote, challenge, or reservation can expire. They do not necessarily expire together or have the same effect:
 
-| Đối tượng hết hạn | Hệ quả có thể có | Điều không tự xảy ra |
+| Expired Object | Potential Consequence | What Does Not Happen Automatically |
 |---|---|---|
-| Session | Không còn dùng credential đó theo quyền cũ | Không tự hoàn tiền hoặc trả tồn |
-| Báo giá | Không tiếp tục chấp nhận giá theo hiệu lực cũ | Không tự thay nội dung đã được khách xác nhận |
-| Challenge | Không chấp nhận xác nhận mới theo challenge đó | Không xóa bằng chứng giao dịch đã hoàn tất |
-| Reservation | Không được xác nhận theo thời hạn cũ; cần xử lý giải phóng theo policy | Bộ đếm tồn không tự đồng bộ chỉ vì thời gian đã trôi qua |
+| Session | Credential can no longer be used with old privileges | Does not automatically refund payment or release inventory |
+| Quote | Prior price validity is no longer accepted | Does not automatically alter content already confirmed by customer |
+| Challenge | New confirmations under that challenge are rejected | Does not erase evidence of an already completed transaction |
+| Reservation | Cannot be confirmed under the old deadline; release according to policy | Inventory counters do not self-sync merely because time elapsed |
 
-Hệ thống phải kiểm tra thời hạn theo nguồn thời gian tin cậy ở điểm quyết định. Nếu lưu cả trạng thái và deadline, cần xác định cách xử lý khi field vẫn là `ACTIVE` nhưng thời gian đã vượt hạn.
+The system must check expiration against a trusted time source at the decision point. If both a state and a deadline are stored, define how to handle cases where the field is still `ACTIVE` after the deadline has passed.
 
-### 8.4. Kết thúc của chiều này chưa kết thúc mọi nghĩa vụ
+### 8.4. Ending One Dimension Does Not End All Obligations
 
-`REJECTED` có thể kết thúc một vòng duyệt. `SHIPPED` có thể kết thúc lần xuất kho, nhưng đơn còn giao nhận hoặc đổi trả. `CANCELLED` ở giao hàng có thể vẫn để lại khoản thu cần xử lý.
+`REJECTED` may end one review round. `SHIPPED` may end warehouse dispatch, while delivery or returns remain. `CANCELLED` in fulfillment may still leave captured funds needing resolution.
 
-Do đó cần chỉ rõ terminal đối với **đối tượng và vòng đời nào**. Không dùng một từ “closed” chung để ngừng mọi xử lý sự kiện liên quan.
+Therefore, specify which **object and lifecycle** a state is terminal for. Do not use a generic "closed" label to stop all handling of related events.
 
-## 9. Từ vựng là nền cho chuyển trạng thái
+## 9. Vocabulary Is the Foundation for State Transitions
 
-### 9.1. Tên state chưa đủ mô tả một mũi tên
+### 9.1. A State Name Alone Does Not Describe an Arrow
 
-Một chiều phê duyệt đơn giản có thể là:
+A simple approval dimension might be:
 
 ```mermaid
 stateDiagram-v2
@@ -362,26 +362,26 @@ stateDiagram-v2
     PENDING_REVIEW --> REJECTED: RejectOrder
 ```
 
-Mỗi mũi tên còn cần guard. Chẳng hạn, `ApproveOrder` phải kiểm tra quyền người duyệt, không tự duyệt theo chính sách, nội dung đầy đủ và phiên bản vẫn đúng.
+Each arrow still needs guards. For example, `ApproveOrder` must check the approver's permissions, enforce no self-approval per policy, verify content completeness, and ensure the version still matches.
 
-Nếu cho sửa sau từ chối hoặc sau duyệt, cần bổ sung luồng rõ về vòng duyệt mới và hiệu lực quyết định cũ. Không mặc định thêm một phép gán về `DRAFT` ở bất kỳ đâu cũng an toàn.
+If editing after rejection or after approval is allowed, add explicit flows for a new review round and the validity of old decisions. Never assume adding a transition back to `DRAFT` from anywhere is safe.
 
-OWASP nhấn mạnh kiểm soát các bước và dữ liệu đã được chấp thuận ở phía server. Xem [Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#25-application-should-control-which-transaction-state-transitions-are-allowed).
+OWASP emphasizes server-side control over steps and approved data. See [Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#25-application-should-control-which-transaction-state-transitions-are-allowed).
 
-### 9.2. Quyền và trạng thái là các điều kiện khác nhau
+### 9.2. Permissions and State Are Separate Conditions
 
-| Quyền đối tượng | Điều kiện trạng thái | Quyết định sơ bộ |
+| Object Permission | State Condition | Preliminary Decision |
 |---|---|---|
-| Không có | Đúng | Vẫn phải từ chối hành động ngoài quyền |
-| Có | Sai | Không thực hiện qua đường bình thường |
-| Không có | Sai | Không thực hiện |
-| Có | Đúng | Còn kiểm tra các guard và bất biến khác |
+| Missing | Met | Must still reject unauthorized action |
+| Present | Not met | Do not execute via normal flow |
+| Missing | Not met | Do not execute |
+| Present | Met | Must still check remaining guards and invariants |
 
-Một nhân viên có role duyệt không được duyệt đơn ngoài phạm vi. Một chủ đơn có quyền sửa cũng không được sửa tự do nội dung đã dùng cho một giao dịch đang thực thi.
+An employee with an approver role must not approve orders outside their scope. An order owner with edit rights must not freely modify content already tied to an executing transaction.
 
-### 9.3. Tránh API chỉ nhận trạng thái đích rồi gán
+### 9.3. Avoid APIs That Accept a Target State and Assign It Directly
 
-Ví dụ đầu vào:
+Example input:
 
 ```http
 PATCH /orders/order-73/status
@@ -392,117 +392,117 @@ Content-Type: application/json
 }
 ```
 
-Chuỗi `SHIPPED` có thể là một enum hợp lệ. Nhưng tính hợp lệ của mã không chứng minh có quyền xuất, đã thu tiền hoặc hàng đã được bàn giao.
+The string `SHIPPED` may be a valid enum value. However, code validity does not prove release authority, payment capture, or physical handover.
 
-Một hợp đồng theo hành động như `ReleaseForShipment` giúp nêu ý định rõ hơn. Backend chọn chuyển tiếp dựa trên trạng thái hiện tại và dữ kiện, đồng thời giữ bằng chứng.
+An intent-driven contract such as `ReleaseForShipment` expresses intent much more clearly. The backend selects the transition based on current state and facts while preserving evidence.
 
-Nếu cần công cụ migration hoặc ngoại lệ, đó là một đường có quyền và quy tắc riêng. Không để nó trở thành một cách sửa status tùy ý mà các API khác phải tin.
+If a migration or exception tool is needed, it is a separate path with its own authorization and rules. Do not turn it into an arbitrary status-patching endpoint that other APIs trust.
 
-## 10. Trạng thái phải gắn với dữ kiện và điểm ghi
+## 10. State Must Be Bound to Facts and the Point of Write
 
-### 10.1. Mã state là bản tóm tắt, không thay thế chứng cứ
+### 10.1. State Codes Are Summaries, Not Replacements for Evidence
 
-`APPROVED` cần liên hệ với quyết định và nội dung. `CAPTURE_CONFIRMED` cần liên hệ với giao dịch, số tiền, tiền tệ và nguồn xác nhận. `SHIPPED` cần liên hệ với lần xuất và bằng chứng tương ứng.
+`APPROVED` must link to the decision and content. `CAPTURE_CONFIRMED` must link to the transaction, amount, currency, and confirmation source. `SHIPPED` must link to the fulfillment run and corresponding proof.
 
-Nếu chỉ có enum nhưng không biết điều gì cho phép chuyển vào đó, các service sau có thể tin một khẳng định không được bảo vệ.
+If only an enum exists without knowing what authorized the transition into it, downstream services may trust an unprotected assertion.
 
-Không nhận `approved=true`, `paid=true` hoặc trạng thái tương đương từ client như dữ kiện có thẩm quyền. OWASP đề cập biểu diễn workflow phía server và kiểm tra từng chuyển tiếp trong [Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html#enforce-workflows-as-explicit-state-machines).
+Never accept `approved=true`, `paid=true`, or equivalent client-supplied state as authoritative fact. OWASP covers enforcing server-side workflows and validating every transition in [Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html#enforce-workflows-as-explicit-state-machines).
 
-### 10.2. Phân biệt các loại phiên bản
+### 10.2. Distinguish Types of Versions
 
-| Phiên bản | Mục đích |
+| Version | Purpose |
 |---|---|
-| Phiên bản nội dung | Xác định mặt hàng, giá, số lượng hoặc dữ liệu nào đã được duyệt |
-| Phiên bản cập nhật/aggregate | Phát hiện ghi cạnh tranh theo cơ chế được chọn |
-| Phiên bản schema | Xác định cách giải nghĩa hợp đồng hoặc payload |
-| Phiên bản policy | Xác định quy tắc đã dùng để ra quyết định |
+| Content version | Identifies which items, prices, quantities, or data were approved |
+| Update/aggregate version | Detects concurrent writes under the chosen concurrency mechanism |
+| Schema version | Defines how to interpret a contract or payload |
+| Policy version | Identifies which rules were used to make a decision |
 
-Không dùng một giá trị duy nhất cho các nghĩa này chỉ vì chúng đều là số. Ví dụ, tăng phiên bản kỹ thuật do nhận một sự kiện không nhất thiết là đổi nội dung cần khách hoặc quản lý duyệt.
+Do not overload a single value for all these meanings simply because they are all numbers. For example, incrementing a technical version due to receiving an event does not necessarily change content requiring customer or manager approval.
 
-### 10.3. Kiểm tra trên snapshot chưa bảo vệ được lúc ghi
+### 10.3. Snapshot Checks Do Not Protect the Point of Write
 
-Một người có thể đọc đơn ở `PENDING_REVIEW`, nhưng người khác vừa từ chối trước khi lệnh duyệt được ghi. Nếu bỏ qua điều kiện hiện tại hoặc phiên bản, lệnh cũ có thể ghi đè quyết định mới.
+One user may read an order as `PENDING_REVIEW`, while another rejects it just before the approval command is written. Ignoring the current condition or version lets the stale command overwrite the newer decision.
 
-Transaction, khóa hoặc cập nhật có điều kiện cần bảo vệ đúng trạng thái và dữ kiện liên quan tại điểm thay đổi. Khi xung đột, nạp và đánh giá lại theo chính sách, không chỉ thay version rồi áp dụng quyết định cũ.
+Transactions, locks, or conditional updates must protect the relevant state and facts at the point of mutation. On conflict, reload and re-evaluate against policy rather than blindly swapping the version and reapplying the stale decision.
 
-Idempotency cũng cần dùng đúng định danh nghiệp vụ. Request lặp khi đối tượng đã chuyển tiếp có thể trả kết quả cũ hoặc bị từ chối theo hợp đồng, nhưng không được tạo tác dụng phụ lần nữa.
+Idempotency must also use the right business identity. A repeated request after the object has already transitioned may return the prior outcome or be rejected per contract, but must never execute side effects a second time.
 
-## 11. Biểu diễn được ngoại lệ mà không làm sai sự thật
+## 11. Represent Exceptions Without Falsifying Reality
 
-### 11.1. Tổ hợp không được tạo qua luồng bình thường vẫn có thể xuất hiện
+### 11.1. Combinations Not Produced by the Happy Path Can Still Occur
 
-Giả sử hệ thống đã hủy thực hiện đơn, sau đó nhận bằng chứng có thẩm quyền rằng khoản thu thực sự đã hoàn tất.
+Suppose the system cancelled fulfillment, then received authoritative evidence that payment capture actually completed.
 
-Không nên:
+Do not:
 
-- Đổi `fulfillmentState` về đang mở rồi xuất hàng chỉ để tổ hợp “đẹp”.
-- Bỏ qua khoản thu vì đơn đang hủy.
-- Gán thanh toán thất bại để khớp với quyết định hủy.
-- Dùng một mã `ERROR` chung rồi mất tham chiếu tiền.
+- Reset `fulfillmentState` back to open and ship goods just to make the combination look "clean".
+- Ignore the captured payment because the order is cancelled.
+- Mark payment as failed to match the cancellation decision.
+- Collapse everything into a generic `ERROR` code and lose the payment reference.
 
-Có thể cần giữ đồng thời:
+It may be necessary to hold concurrently:
 
 ```text
 fulfillmentState = CANCELLED
 paymentState = CAPTURE_CONFIRMED
-resolution = cần xử lý ngoại lệ theo chính sách
+resolution = requires exception handling per policy
 ```
 
-Từ vựng `resolution` phải được định nghĩa nếu đưa vào mô hình. Nó không thay thế các dữ kiện tiền và giao hàng.
+Any `resolution` vocabulary introduced into the model must be explicitly defined. It does not replace the payment and fulfillment facts.
 
-Phải phân biệt **ngăn một command tạo kết quả trái quy tắc** với **ghi nhận bằng chứng về một tình trạng đã xảy ra bên ngoài**. Trường hợp sau cần lưu sự thật, chặn các bước không được phép và thực hiện đối soát hoặc xử lý bù phù hợp.
+Distinguish **preventing a command from producing an invalid outcome** from **recording evidence of a condition that already occurred externally**. The latter requires recording the truth, blocking disallowed next steps, and executing appropriate reconciliation or compensation.
 
-### 11.2. Xác định chính xác đối tượng mang trạng thái
+### 11.2. Identify Exactly Which Object Holds the State
 
-Nếu cho phép nhiều payment attempt, một attempt thất bại không chứng minh đơn chưa được thanh toán: attempt khác có thể đã thành công.
+If multiple payment attempts are allowed, one failed attempt does not prove the order is unpaid: another attempt may have succeeded.
 
-Nếu có nhiều shipment, một shipment đã giao không chứng minh toàn bộ đơn đã hoàn tất. Nếu có nhiều người duyệt, một người đã duyệt không đồng nghĩa kết quả tổng hợp đã đạt chính sách.
+If multiple shipments exist, one delivered shipment does not prove the whole order is complete. If multiple approvers exist, one approval does not mean the aggregate outcome satisfies policy.
 
-Khi mở rộng ví dụ, phải xác định các state thuộc:
+When extending the example, define whether states belong to:
 
-- Một attempt hay toàn bộ payment operation.
-- Một lần thực hiện hay toàn bộ đơn.
-- Một quyết định cá nhân hay kết quả của vòng duyệt.
-- Một khoản hoàn hay tổng hoàn của giao dịch.
+- A single attempt or the entire payment operation.
+- A single fulfillment run or the entire order.
+- An individual decision or the review round outcome.
+- A single refund or the transaction's total refunded amount.
 
-Sau đó mới viết quy tắc tổng hợp. Không dùng cùng field để âm thầm đổi từ nghĩa “một phần” sang “toàn bộ”.
+Only then write aggregation rules. Never use the same field to silently shift from "partial" to "total" semantics.
 
-### 11.3. Nguồn trạng thái bên ngoài phải được ánh xạ
+### 11.3. External State Sources Must Be Mapped
 
-| Thông tin nhận được | Cách hiểu cần kiểm tra |
+| Received Information | Interpretation to Verify |
 |---|---|
-| Request được tiếp nhận | Có thể mới đủ cho `IN_PROGRESS` |
-| Hạn mức thẻ được giữ | Chưa tự là `CAPTURE_CONFIRMED`; có thể cần state/dữ kiện riêng |
-| Xác nhận thu tiền | Chỉ chuyển khi khớp giao dịch, số tiền, tiền tệ và nguồn được chấp nhận |
-| Timeout sau khi có thể đã gửi | Có thể cần `OUTCOME_UNKNOWN`, không tự là thất bại |
-| Mã “failed” từ nhà cung cấp | Phải biết là thất bại giai đoạn nào và đã đủ kết luận cuối chưa |
-| Mã mới chưa biết | Chưa đủ căn cứ để cấp kết quả nhạy cảm; cần xử lý dữ liệu và vận hành có kiểm soát |
+| Request accepted | May only suffice for `IN_PROGRESS` |
+| Card limit held (auth hold) | Not automatically `CAPTURE_CONFIRMED`; may need distinct state/facts |
+| Capture confirmation | Transition only when transaction, amount, currency, and accepted source match |
+| Timeout after possible send | May require `OUTCOME_UNKNOWN`, not automatic failure |
+| Provider "failed" code | Must know which stage failed and whether it is a final conclusion |
+| Unknown new code | Insufficient basis for sensitive outcomes; requires controlled data and operational handling |
 
-Một chữ ký webhook hợp lệ chứng minh nguồn theo mô hình xác minh, không tự chứng minh giá trị `status` có cùng nghĩa với enum nội bộ.
+A valid webhook signature proves origin per the verification model; it does not prove that the external `status` value has the same semantics as an internal enum.
 
-Với mã chưa biết, có thể cần từ chối ánh xạ, lưu bằng chứng, đưa vào luồng cách ly/làm rõ và cảnh báo. Không tự map sang trạng thái thành công. Cách ACK, retry hoặc giữ message phải được thiết kế để không mất dữ liệu và không tạo vòng lặp lỗi vô hạn.
+For unknown codes, it may be necessary to reject mapping, preserve raw evidence, route to quarantine/clarification, and alert. Never auto-map to a success state. ACK, retry, or retention behavior must be designed to avoid losing data or creating infinite error loops.
 
-### 11.4. Sự kiện cũ không tự được ghi đè trạng thái mới
+### 11.4. Stale Events Must Not Overwrite Newer State
 
-Sau `CAPTURE_CONFIRMED`, một sự kiện “đang xử lý” đến muộn không được tùy ý đưa operation về `IN_PROGRESS`.
+After `CAPTURE_CONFIRMED`, a delayed "in progress" event must not arbitrarily revert the operation to `IN_PROGRESS`.
 
-Cần dùng ID sự kiện, operation, phiên bản hoặc quy tắc chuyển tiếp theo hợp đồng. Timestamp của nhiều nguồn không tự tạo ra thứ tự nghiệp vụ đáng tin để dùng nguyên tắc “thời gian lớn hơn luôn thắng”.
+Use event IDs, operation IDs, versions, or contract transition rules. Timestamps from multiple sources do not establish reliable business ordering for a "latest timestamp wins" rule.
 
-Lặp lại một sự kiện hợp lệ cũng không tạo thêm lần cấp hàng, cộng tiền hoặc gửi lệnh. Ý nghĩa state phải đi cùng điều kiện xử lý lặp của đối tượng.
+Repeating a valid event must also not trigger extra releases, balance credits, or outbound commands. State semantics must pair with deduplication conditions on the target object.
 
-## 12. Mã lưu trữ và hợp đồng phải ổn định
+## 12. Stored Codes and Contracts Must Be Stable
 
-### 12.1. Tránh dùng ordinal làm ý nghĩa lâu dài
+### 12.1. Avoid Using Ordinals for Long-Term Meaning
 
-Trong Java, `ordinal()` là vị trí hằng trong khai báo enum. Thêm hoặc đổi thứ tự có thể làm cùng một số trỏ đến nghĩa khác nếu dùng vị trí đó như hợp đồng lưu trữ.
+In Java, `ordinal()` is the position of a constant in the enum declaration. Adding or reordering constants causes the same integer to point to a different meaning if that position is used as a persistence contract.
 
-Tài liệu [Java SE 17: Enum](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Enum.html) mô tả `ordinal()`, `name()` và `valueOf()`. Từ đặc tính vị trí của ordinal, cần chọn mã tường minh hoặc một hợp đồng được quản lý nếu muốn dữ liệu giữ nghĩa qua phiên bản.
+The [Java SE 17: Enum](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Enum.html) documentation describes `ordinal()`, `name()`, and `valueOf()`. Given ordinal's positional nature, choose explicit codes or a managed contract if persisted data must retain meaning across versions.
 
-Nếu dùng tên hằng làm mã, hãy coi việc đổi tên là thay đổi hợp đồng. `toString()` có thể phục vụ hiển thị; không mặc nhiên dùng nó làm giao thức ổn định khi có thể bị thay đổi.
+If constant names are used as codes, treat renaming a constant as a breaking contract change. `toString()` can serve display purposes; do not assume it is a stable protocol if it might change.
 
-### 12.2. Ánh xạ mã tường minh
+### 12.2. Explicit Code Mapping
 
-Hàm minh họa sau có thể đặt trong lớp `OrderStateVocabulary` đã nêu. Nó nhận mã hợp đồng của chiều phê duyệt và từ chối giá trị không được biết:
+The illustrative method below could live in the `OrderStateVocabulary` class shown earlier. It accepts contract codes for the approval dimension and rejects unknown values:
 
 ```java
 public static ApprovalState approvalFromCode(String code) {
@@ -523,21 +523,21 @@ public static ApprovalState approvalFromCode(String code) {
 }
 ```
 
-Hàm không phải một endpoint cho phép client gán state. Chuyển được chuỗi sang enum chỉ là bước giải nghĩa dữ liệu; use case vẫn kiểm tra ai được yêu cầu thay đổi và chuyển tiếp nào hợp lệ.
+This method is not an endpoint allowing clients to assign states. Parsing a string into an enum is merely a data interpretation step; the use case still checks who may request changes and which transitions are valid.
 
-Không dùng kiểu fallback:
+Avoid fallbacks such as:
 
 ```text
-Không parse được → APPROVED
-Không có field → CAPTURE_CONFIRMED
-Mã lạ → trạng thái cao nhất
+Unparseable → APPROVED
+Missing field → CAPTURE_CONFIRMED
+Unknown code → highest state
 ```
 
-Cũng không tự map lỗi parse sang trạng thái ban đầu rồi cho bắt đầu nghiệp vụ lại. “Chưa hiểu dữ liệu cũ” khác với “đối tượng mới được tạo hợp lệ”.
+Also avoid automatically mapping parse errors to an initial state and letting the workflow restart. "Cannot understand legacy data" is not the same as "newly created valid object."
 
-### 12.3. Tách schema, nhãn dịch thuật và state machine
+### 12.3. Separate Schema, Display Labels, and State Machine
 
-Một response có thể có cấu trúc như:
+A response might be structured like:
 
 ```json
 {
@@ -554,135 +554,135 @@ Một response có thể có cấu trúc như:
 }
 ```
 
-Đây là ví dụ dữ liệu trả về, không phải request cấp quyền. Nhãn `display` được tạo từ trạng thái và chính sách hiển thị; consumer nghiệp vụ không nên parse câu tiếng Việt để quyết định xuất hàng.
+This is a response data example, not an authorization request. The `display` label is generated from states and display policy; business consumers should never parse localized UI strings to decide whether to ship goods.
 
-Nếu mô hình đọc cập nhật chậm, cần xác định nó được dùng để hiển thị hay đủ thẩm quyền cho quyết định nào. Một projection cũ không được tự thay thế nguồn ghi khi đang tranh chấp tài nguyên.
+If a read model updates asynchronously, define whether it is for display only or authoritative for any decision. A stale projection must not replace the write source when contending for resources.
 
-Ràng buộc database giới hạn tập mã có thể giúp chặn giá trị không hợp lệ về miền. Nó không tự kiểm tra mọi chuyển tiếp, quyền người gọi hoặc bằng chứng tài chính.
+Database constraints limiting allowed code sets can block domain-invalid values. They do not automatically enforce every transition, caller permission, or financial proof.
 
-## 13. Duy trì và thay đổi từ vựng an toàn
+## 13. Maintaining and Evolving Vocabulary Safely
 
-### 13.1. Thống nhất ý nghĩa với người hiểu nghiệp vụ
+### 13.1. Align Meaning with Domain Experts
 
-Một buổi làm rõ từ vựng có thể đi theo các bước:
+A vocabulary clarification session can follow these steps:
 
-1. Chọn một đối tượng và một quyết định có hậu quả cụ thể.
-2. Thu thập các từ đang được UI, API, vận hành và nghiệp vụ sử dụng.
-3. Viết nghĩa, bằng chứng và điều không được suy ra của từng từ.
-4. Tách các chiều đang bị gộp.
-5. Dựng vài luồng đúng, sai và ngoại lệ để kiểm tra cách hiểu.
-6. Chọn mã ổn định, nơi quản lý và cách ánh xạ.
-7. Liên kết từ vựng với guard, dữ kiện và tình huống kiểm chứng.
+1. Pick one object and one consequential decision.
+2. Collect the terms currently used across UI, API, operations, and business teams.
+3. Document the meaning, evidence, and disallowed inferences for each term.
+4. Separate conflated dimensions.
+5. Walk through valid, invalid, and exceptional flows to test understanding.
+6. Choose stable codes, authoritative ownership, and mapping rules.
+7. Link the vocabulary to guards, facts, and verification scenarios.
 
-Trong các ngữ cảnh khác nhau, cùng một từ có thể có nghĩa khác nhau. Khi trao đổi, dùng hợp đồng và phép ánh xạ rõ, không cần ép mọi hệ thống có một enum toàn cục chứa mọi ý nghĩa.
+Across different contexts, the same word may carry different meanings. Across boundaries, use explicit contracts and mappings rather than forcing every system to share one global enum containing every nuance.
 
-### 13.2. Đổi nghĩa là thay đổi hợp đồng
+### 13.2. Changing Meaning Is a Contract Change
 
-Nếu trước đây `SUCCESS` chỉ có nghĩa gửi request thành công, không được đổi toàn bộ dữ liệu lịch sử thành `CAPTURE_CONFIRMED` chỉ bằng một migration thay chuỗi.
+If `SUCCESS` previously meant only that a request was sent, never convert all historical records to `CAPTURE_CONFIRMED` with a simple string-replacement migration.
 
-Cần biết có đủ dữ kiện lịch sử để xác định khoản thu hay không. Nếu thiếu, giữ được nguồn gốc và đưa vào quy trình phân loại/làm rõ phù hợp. Một giá trị chưa rõ không được nâng thành quyền hoặc bằng chứng thành công.
+Determine whether enough historical facts exist to verify capture. If lacking, preserve provenance and route records into an appropriate classification/clarification process. An unknown value must never be promoted into authority or proof of success.
 
-Nếu cần một trạng thái xử lý dữ liệu lịch sử như “chờ phân loại”, phải định nghĩa nó tường minh và quy định hành động được phép. Điều đó khác với fallback âm thầm khi parser gặp lỗi.
+If a state for handling historical data such as "pending classification" is needed, define it explicitly and specify allowed actions. That differs from silent fallbacks when a parser fails.
 
-### 13.3. Xem xét mọi bên đọc và ghi
+### 13.3. Consider Every Reader and Writer
 
-Khi thêm state mới, cần xem:
+When adding a new state, review:
 
-- Service nào tạo mã và service nào hiểu mã.
-- API cũ, consumer cũ và công cụ vận hành có xử lý được không.
-- Có nhánh mặc định nào vô tình cho phép hành động không.
-- Báo cáo, cache và nhãn UI có làm người dùng hiểu sai không.
-- Dữ liệu hiện tại được chuyển đổi dựa trên bằng chứng gì.
-- Nếu triển khai nhiều phiên bản cùng lúc, thông điệp mới được xử lý ra sao.
-- Khi rollback, hệ thống có tiếp tục hiểu dữ liệu đã tạo hay không.
+- Which service produces the code and which services interpret it.
+- Whether legacy APIs, legacy consumers, and operational tools can handle it.
+- Whether any default branch accidentally permits an action.
+- Whether reports, caches, and UI labels might mislead users.
+- What evidence existing data conversions rely on.
+- How new messages are handled during rolling deployments with multiple active versions.
+- Whether the system can still interpret newly created data if rolled back.
 
-Không chỉ sửa enum rồi coi mọi bên đã cùng hiểu. Có thể cần triển khai tương thích, kiểm soát bên phát mã mới và quy trình khôi phục trước khi bật hành vi.
+Never simply edit an enum and assume every party shares the new understanding. Compatibility rollouts, producer gating, and recovery procedures may be required before enabling new behavior.
 
-### 13.4. Trạng thái cần giữ được ngữ cảnh trong audit
+### 13.4. States Need Traceable Context in Audit
 
-Một lần chuyển tiếp nên đủ để liên hệ đối tượng, trạng thái trước/sau, actor thực hiện, command/event, phiên bản và mã lý do khi cần.
+A transition record should be able to link the object, before/after states, executing actor, command/event, version, and reason code when needed.
 
-`REJECTED` có thể đi kèm reason code nhưng không nên tạo một state mới cho mọi câu diễn giải. Lý do tự do cần được xử lý và giới hạn như dữ liệu không tin cậy.
+`REJECTED` can carry a reason code without creating a new state for every explanatory sentence. Free-text reasons must be handled and bounded as untrusted data.
 
-Audit hỗ trợ hiểu quá trình, không tự hợp thức hóa một chuyển tiếp trái quyền. Những dữ kiện nhạy cảm hoặc credential không nên được ghi chỉ để làm dấu vết đầy đủ hơn.
+Audit helps explain what happened; it does not retroactively legitimize an unauthorized transition. Sensitive facts or credentials must not be logged merely to make audit trails more complete.
 
-## 14. Kiểm thử ý nghĩa của từ vựng
+## 14. Testing Vocabulary Semantics
 
-Các tình huống dưới đây là gợi ý kiểm chứng, không phải kết quả kiểm thử đã chạy cho một dự án.
+The scenarios below are verification suggestions, not test results run against a specific project.
 
-| Tình huống | Kỳ vọng nghiệp vụ |
+| Scenario | Expected Business Behavior |
 |---|---|
-| Đơn mới được tạo hợp lệ | Có trạng thái ban đầu rõ trong từng chiều |
-| Đang chờ duyệt nhưng client gửi `APPROVED` | Không biến dữ liệu client thành quyết định duyệt |
-| Người không có quyền gọi lệnh đúng trạng thái | Vẫn bị chặn |
-| Cờ UI nói có thể duyệt nhưng snapshot đã thay đổi | Backend đánh giá lại tại điểm quyết định |
-| State là APPROVED nhưng nội dung đã đổi | Không dùng quyết định cũ khi chính sách yêu cầu duyệt lại |
-| API chỉ tiếp nhận thanh toán thành công | Chưa chuyển thành `CAPTURE_CONFIRMED` |
-| Timeout sau khi có thể gửi lệnh | Không tự kết luận `FAILED_CONFIRMED` |
-| Xác nhận nguồn đúng nhưng sai số tiền/tiền tệ | Không dùng làm bằng chứng thu đủ cho đơn |
-| Đã cấp quyền xuất, nhận lại cùng command/event | Không tạo thêm quyền xuất hoặc trừ tồn lần nữa |
-| Đơn hủy nhận xác nhận thu đến muộn | Lưu sự thật, không tự xuất; có hướng xử lý ngoại lệ |
-| Sự kiện IN_PROGRESS cũ đến sau capture | Không ghi đè trạng thái đã xác nhận trái quy tắc |
-| Session hoặc reservation vượt deadline | Thực hiện đúng điều kiện hiệu lực, không chỉ nhìn field cũ |
-| Nhận mã mới hoặc thiếu mã | Không fallback thành thành công hay tự tái khởi tạo nghiệp vụ |
-| Thay thứ tự hằng enum | Dữ liệu theo mã hợp đồng không đổi nghĩa |
-| Dữ liệu cũ có SUCCESS nhưng thiếu chứng cứ | Không đoán thành thu tiền thành công |
-| UI đổi nhãn tiếng Việt | Không đổi ý nghĩa mã hoặc policy |
-| Mở rộng nhiều payment attempt | Thất bại một attempt không tự xóa thành công của attempt khác |
-| API quản trị sửa trạng thái | Vẫn có quyền, quy tắc ngoại lệ và bằng chứng phù hợp |
+| Newly created valid order | Has clear initial state in each dimension |
+| Client sends `APPROVED` while pending review | Does not turn client input into an approval decision |
+| Unauthorized user invokes valid-state command | Still blocked |
+| UI flag says approvable, but snapshot changed | Backend re-evaluates at decision point |
+| State is `APPROVED`, but content changed | Does not reuse old decision when policy requires re-approval |
+| API only accepts payment request | Does not transition to `CAPTURE_CONFIRMED` |
+| Timeout after command may have been sent | Does not automatically conclude `FAILED_CONFIRMED` |
+| Valid-source confirmation with wrong amount/currency | Not accepted as full capture evidence for the order |
+| Already released, duplicate command/event arrives | Does not grant extra release or deduct stock again |
+| Cancelled order receives late capture confirmation | Records truth without auto-shipping; routes to exception handling |
+| Stale `IN_PROGRESS` event arrives after capture | Does not overwrite confirmed state illegally |
+| Session or reservation passes deadline | Enforces validity conditions, not just stale stored field |
+| Unknown or missing code received | Never falls back to success or auto-restarts workflow |
+| Enum constant order changes | Contract-coded stored data retains meaning |
+| Legacy data has `SUCCESS` without proof | Does not guess payment capture succeeded |
+| UI localized label changes | Does not alter code meaning or policy |
+| Extended to multiple payment attempts | Failure of one attempt does not erase success of another |
+| Admin status-adjustment API | Still enforces permissions, exception rules, and evidence |
 
-Có thể dùng unit test cho định nghĩa policy và mapping, integration test cho nguồn dữ liệu và cập nhật có điều kiện, kiểm thử luồng cho sự kiện ngoài, retry và cạnh tranh.
+Unit tests suit policy definitions and mappings; integration tests cover data sources and conditional updates; end-to-end/flow tests cover external events, retries, and concurrency.
 
-Phép kiểm tra quan trọng là kết quả nghiệp vụ: tiền, hàng, quyền, trạng thái và bằng chứng có giữ đúng nghĩa sau chuỗi hành động hay không. Chỉ kiểm tra string thuộc một danh sách chưa đủ.
+The decisive check is the business outcome: money, goods, permissions, state, and evidence must preserve exact meaning across action sequences. Simply checking that a string belongs to a list is not enough.
 
-## 15. Mẫu ghi một mục từ trạng thái
+## 15. Template for Documenting a State Entry
 
-Có thể sử dụng mẫu sau trong tài liệu của dự án:
+The following template can be used in project documentation:
 
 ```text
-Tên/mã:
-- Mã ổn định và nhãn hiển thị.
+Name/code:
+- Stable code and display label.
 
-Đối tượng và chiều:
-- State này thuộc bản ghi, operation hay vòng đời nào?
+Object and dimension:
+- Which record, operation, or lifecycle does this state belong to?
 
-Định nghĩa:
-- Những điều gì đúng khi hệ thống công bố state này?
+Definition:
+- What holds true when the system publishes this state?
 
-Bằng chứng:
-- Dữ kiện, quyết định và nguồn nào làm căn cứ?
+Evidence:
+- Which facts, decisions, and sources substantiate it?
 
-Không suy ra:
-- State này không chứng minh những kết quả liên quan nào?
+Do not infer:
+- Which related outcomes does this state NOT prove?
 
-Vào/ra:
-- Những command/event và guard nào có ý nghĩa?
+Entry/exit:
+- Which commands/events and guards apply?
 
-Dữ liệu:
-- Trường nào được sửa, trường nào phải giữ nguyên hoặc duyệt lại?
+Data:
+- Which fields may be edited, and which must remain frozen or re-approved?
 
-Thời gian:
-- Có deadline, điều kiện hết hiệu lực hoặc quy trình làm rõ không?
+Time:
+- Are there deadlines, expiration conditions, or clarification flows?
 
-Kết thúc/ngoại lệ:
-- Kết thúc chiều nào và còn nghĩa vụ gì?
-- Biểu diễn sự thật bất thường ra sao?
+Finality/exceptions:
+- Which dimension ends, and what obligations remain?
+- How are anomalous truths represented?
 
-Hợp đồng:
-- Ai đọc/ghi, phiên bản nào, mã lạ và migration xử lý thế nào?
+Contract:
+- Who reads/writes, which version, and how are unknown codes and migrations handled?
 
-Kiểm chứng:
-- Tình huống nào phân biệt được nghĩa đúng với cách hiểu sai?
+Verification:
+- Which scenarios distinguish the right meaning from misinterpretations?
 ```
 
-Đối với một hành động nhạy cảm, từ vựng chỉ hoàn chỉnh khi các bên có thể cùng giải thích vì sao trạng thái đó được công bố và nó cho phép xem xét bước gì tiếp theo. Quyền thực thi vẫn phải được quyết định cùng dữ kiện, ngữ cảnh và cơ chế nhất quán.
+For sensitive actions, a vocabulary is only complete when all parties can explain why the state was published and what next steps it permits evaluating. Execution authority must still be decided alongside facts, context, and consistency mechanisms.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Martin Fowler: Ubiquitous Language](https://martinfowler.com/bliki/UbiquitousLanguage.html) — ngôn ngữ chung và tính chặt chẽ của mô hình miền.
-- [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html) — workflow phía server, kiểm tra trạng thái và cạnh tranh.
-- [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) — trình tự giao dịch và bảo vệ nội dung đã được chấp thuận.
-- [W3C SCXML](https://www.w3.org/TR/scxml/) — mô tả state, transition, điều kiện và các vùng trạng thái.
-- [Java SE 17: Enum](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Enum.html) — tên và vị trí hằng enum trong Java.
+- [Martin Fowler: Ubiquitous Language](https://martinfowler.com/bliki/UbiquitousLanguage.html) — shared language and domain model rigor.
+- [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html) — server-side workflows, state checks, and concurrency.
+- [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) — transaction ordering and protecting approved content.
+- [W3C SCXML](https://www.w3.org/TR/scxml/) — modeling states, transitions, conditions, and parallel state regions.
+- [Java SE 17: Enum](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Enum.html) — enum constant names and ordinals in Java.
 
-Bộ trạng thái, lớp Java và chính sách đơn hàng trong bài là minh họa. Khi áp dụng, cần xác định từ vựng theo quy tắc nghiệp vụ, hợp đồng tích hợp và bằng chứng mà hệ thống thực sự có.
+The state sets, Java classes, and order policies in this lesson are illustrative. When applying them, define the vocabulary according to business rules, integration contracts, and the evidence your system actually holds.

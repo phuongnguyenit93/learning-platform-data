@@ -1,29 +1,29 @@
-# Tách xử lý đầu vào và tạo phản hồi khỏi mã nghiệp vụ
+# Separating Input Handling and Response Creation from Business Code
 
-Trong ứng dụng web theo kiến trúc **MODEL_VIEW_CONTROLLER (MVC)**, Controller thường là nơi nhận HTTP request, chuyển dữ liệu đầu vào, gọi xử lý và trả View hoặc response. Nếu Controller đồng thời chứa quy tắc nghiệp vụ, truy vấn dữ liệu, định dạng thông báo và quyết định nội dung phản hồi, nó sẽ trở thành điểm tập trung của nhiều trách nhiệm. Khi đó, thay đổi giao diện hoặc thêm một API mới có thể buộc nhóm sửa cả logic nghiệp vụ vốn không liên quan đến HTTP.
+In web applications following the **MODEL_VIEW_CONTROLLER (MVC)** architecture, the Controller is typically where HTTP requests are received, input data is transformed, processing is invoked, and a View or response is returned. If the Controller also contains business rules, data queries, message formatting, and response content decisions, it becomes a focal point of multiple responsibilities. Then, changing the UI or adding a new API can force the team to edit business logic unrelated to HTTP.
 
-Một cải tiến quan trọng là **tách xử lý đầu vào và tạo phản hồi khỏi mã nghiệp vụ**. Controller và các adapter trình bày chịu trách nhiệm chuyển đổi giữa giao thức web với lời gọi ứng dụng. Application Service điều phối use case; Domain Model và policy bảo vệ quy tắc nghiệp vụ. Kết quả use case được chuyển thành ViewModel hoặc Response DTO ở ranh giới trình bày.
+An important improvement is **separating input handling and response creation from business code**. The Controller and presentation adapters handle translating between the web protocol and application calls. The Application Service orchestrates the use case; the Domain Model and policies protect business rules. Use case results are converted into a ViewModel or Response DTO at the presentation boundary.
 
-Sự phân tách này giúp cùng một use case có thể được gọi từ trang HTML, REST API, tác vụ nền hoặc message handler mà không phải sao chép quy tắc. Nó cũng làm cho kiểm thử dễ định vị hơn: kiểm tra binding ở web layer, kiểm tra quy tắc ở domain/application và kiểm tra dữ liệu trình bày ở mapper/ViewModel.
+This separation allows the same use case to be called from an HTML page, a REST API, a background job, or a message handler without duplicating rules. It also makes testing easier to target: test binding at the web layer, rules at the domain/application layer, and presentation data in mappers/ViewModels.
 
-## 1. Nhận diện vấn đề: Controller đang làm quá nhiều việc
+## 1. Identifying the Problem: The Controller Is Doing Too Much
 
-Một Controller bắt đầu đơn giản có thể dần tích lũy nhiều trách nhiệm:
+A Controller that starts simple can gradually accumulate many responsibilities:
 
-- Đọc path, query, form field và JSON body.
-- Chuyển đổi kiểu, kiểm tra định dạng và giá trị bắt buộc.
-- Lấy danh tính người dùng và kiểm tra quyền.
-- Tìm entity trong database.
-- Tính giá, phí, trạng thái hoặc điều kiện nghiệp vụ.
-- Gọi nhiều repository và dịch vụ bên ngoài.
-- Quản lý transaction.
-- Chuyển exception thành mã HTTP.
-- Định dạng tiền tệ, ngày tháng, nhãn trạng thái.
-- Tạo ViewModel, JSON response, redirect và thông báo.
+- Reading path, query, form fields, and JSON body.
+- Converting types, checking format, and verifying required values.
+- Retrieving user identity and checking permissions.
+- Finding entities in the database.
+- Calculating prices, fees, status, or business conditions.
+- Calling multiple repositories and external services.
+- Managing transactions.
+- Translating exceptions into HTTP status codes.
+- Formatting currency, dates, and status labels.
+- Building ViewModels, JSON responses, redirects, and notifications.
 
-Một số trách nhiệm thuộc ranh giới HTTP; một số thuộc use case; một số thuộc domain; một số chỉ phục vụ hiển thị. Khi chúng bị trộn trong cùng một phương thức, Controller khó đọc, khó kiểm thử và khó tái sử dụng.
+Some responsibilities belong to the HTTP boundary; some belong to the use case; some belong to the domain; some are only for display. When they are mixed in the same method, the Controller becomes hard to read, hard to test, and hard to reuse.
 
-### Ví dụ Controller quá tải
+### Example of an Overloaded Controller
 
 ```java
 @PostMapping("/orders")
@@ -43,11 +43,11 @@ String createOrder(
         throw new AccessDeniedException("Not allowed");
     }
     if (quantity <= 0 || quantity > 100) {
-        model.addAttribute("error", "Số lượng không hợp lệ");
+        model.addAttribute("error", "Invalid quantity");
         return "orders/new";
     }
     if (product.getAvailableQuantity() < quantity) {
-        model.addAttribute("error", "Sản phẩm không đủ tồn kho");
+        model.addAttribute("error", "Insufficient product stock");
         return "orders/new";
     }
 
@@ -55,40 +55,40 @@ String createOrder(
     Order order = new Order(customer, product, quantity, total);
     orderRepository.save(order);
 
-    model.addAttribute("message", "Đã tạo đơn " + order.getId());
+    model.addAttribute("message", "Created order " + order.getId());
     return "orders/success";
 }
 ```
 
-Đoạn code minh họa nhiều vấn đề cùng lúc: Controller tự truy vấn, tự kiểm tra quyền sở hữu, tự quyết định tồn kho, tự tính tổng tiền, tạo entity và lưu dữ liệu. Quy tắc tạo đơn chỉ có thể chạy qua HTTP handler này; một tác vụ nền hoặc API khác rất dễ phải sao chép logic.
+This code illustrates multiple issues at once: the Controller queries data itself, checks ownership itself, decides stock availability itself, calculates total price, creates the entity, and persists data. The order creation rule can only run through this HTTP handler; a background job or another API would easily end up duplicating the logic.
 
-## 2. Xác định ranh giới trách nhiệm
+## 2. Defining Responsibility Boundaries
 
-Một cách phân chia thường dùng trong MVC là:
+A common division in MVC is:
 
-| Trách nhiệm | Nơi phù hợp | Ví dụ |
+| Responsibility | Appropriate Place | Example |
 |---|---|---|
-| Nhận HTTP path/query/body/header | Controller hoặc web adapter | `@PathVariable`, `@RequestBody` |
-| Chuyển đổi và kiểm tra cú pháp | Binding/converter/Request DTO | UUID hợp lệ, ngày đúng định dạng |
-| Kiểm tra ràng buộc đầu vào | Request DTO/Form Object validator | Tên không rỗng, số lượng trong giới hạn đầu vào |
-| Điều phối một hành động ứng dụng | Application Service/Use Case | `CreateOrderUseCase` |
-| Bảo vệ bất biến và quy tắc miền | Domain Model/Policy | Không xác nhận đơn rỗng |
-| Đọc/ghi dữ liệu | Repository/Infrastructure | Tải sản phẩm, lưu đơn |
-| Chuyển kết quả thành dữ liệu cho View | Presenter/Mapper/ViewModel factory | Nhãn trạng thái, tổng tiền hiển thị |
-| Render HTML hoặc JSON | View/Serializer/Response adapter | Thymeleaf, JSON converter |
-| Ánh xạ lỗi sang HTTP | Exception handler/Controller advice | 404, 409, 422 |
+| Receiving HTTP path/query/body/headers | Controller or web adapter | `@PathVariable`, `@RequestBody` |
+| Type conversion and syntax checking | Binding/converter/Request DTO | Valid UUID, properly formatted date |
+| Checking input constraints | Request DTO/Form Object validator | Non-blank name, quantity within input bounds |
+| Orchestrating an application action | Application Service/Use Case | `CreateOrderUseCase` |
+| Protecting invariants and domain rules | Domain Model/Policy | Do not confirm an empty order |
+| Reading/writing data | Repository/Infrastructure | Load product, save order |
+| Converting results into View data | Presenter/Mapper/ViewModel factory | Status label, formatted total |
+| Rendering HTML or JSON | View/Serializer/Response adapter | Thymeleaf, JSON converter |
+| Mapping errors to HTTP | Exception handler/Controller advice | 404, 409, 422 |
 
-Ranh giới có thể khác nhau theo kích thước ứng dụng, nhưng nguyên tắc là mã nghiệp vụ không nên phụ thuộc vào chi tiết HTTP hoặc template engine. Ngược lại, Controller có thể biết HTTP nhưng không nên trở thành nơi định nghĩa chính sách nghiệp vụ.
+Boundaries can vary by application size, but the principle is that business code should not depend on HTTP details or template engines. Conversely, the Controller can know HTTP but should not become where business policies are defined.
 
-### Luồng dữ liệu sau khi tách
+### Data Flow After Separation
 
 ```mermaid
 flowchart TD
     R[HTTP Request] --> C[Controller / Input Adapter]
     C --> B[Bind, Convert, Validate Input]
-    B -->|Hợp lệ| CMD[Command hoặc Query]
+    B -->|Valid| CMD[Command or Query]
     CMD --> A[Application Service / Use Case]
-    A --> D[Domain Model và Policy]
+    A --> D[Domain Model and Policy]
     A --> RP[Repository Port]
     RP --> DB[(Database / Infrastructure)]
     DB --> RP
@@ -98,20 +98,20 @@ flowchart TD
     MAP --> VM[ViewModel / Response DTO]
     VM --> V[View / Serializer]
     V --> HTTP[HTTP Response]
-    B -->|Không hợp lệ| ERR[Input Error Response]
+    B -->|Invalid| ERR[Input Error Response]
     A -->|Application/Domain Error| EH[Exception Mapper]
     EH --> HTTP
 ```
 
-Controller chuyển đổi giao thức thành input cho use case. Use case không cần biết request đến từ form HTML hay JSON. Kết quả use case không nhất thiết là HTML hoặc HTTP response; adapter trình bày quyết định cách biểu diễn.
+The Controller translates the protocol into input for the use case. The use case does not need to know whether the request came from an HTML form or JSON. The use case result is not necessarily HTML or an HTTP response; the presentation adapter decides how to represent it.
 
-## 3. Tách dữ liệu đầu vào khỏi Domain Model
+## 3. Separating Input Data from the Domain Model
 
-Không nên mặc định bind trực tiếp request vào entity nghiệp vụ. Request có cấu trúc và quyền cập nhật riêng; Domain Model có trạng thái và bất biến riêng.
+You should not bind requests directly into business entities by default. Requests have their own structure and update permissions; the Domain Model has its own state and invariants.
 
-### Request DTO hoặc Form Object
+### Request DTO or Form Object
 
-DTO đầu vào mô tả những trường client được phép gửi:
+An input DTO describes the fields the client is allowed to send:
 
 ```java
 public record CreateOrderRequest(
@@ -121,11 +121,11 @@ public record CreateOrderRequest(
 ) {}
 ```
 
-Request DTO không cần chứa `ownerId`, `status`, `total`, `approvedAt` hoặc những trường do server quyết định. Controller nhận DTO, lấy actor từ security context và chuyển thành command.
+The Request DTO does not need to contain `ownerId`, `status`, `total`, `approvedAt`, or fields decided by the server. The Controller receives the DTO, gets the actor from the security context, and converts it into a command.
 
-### Command cho use case
+### Command for the Use Case
 
-Command mô tả ý định thực hiện một hành động ứng dụng:
+A Command describes the intent to perform an application action:
 
 ```java
 public record CreateOrderCommand(
@@ -137,9 +137,9 @@ public record CreateOrderCommand(
 ) {}
 ```
 
-Command có thể dùng ID và kiểu dữ liệu của application/domain thay vì kiểu HTTP. Không nhất thiết tạo một command class cho mọi endpoint; hãy tạo khi nó làm rõ use case và ranh giới dữ liệu.
+A Command can use application/domain IDs and types instead of HTTP types. It is not mandatory to create a command class for every endpoint; create one when it clarifies the use case and data boundary.
 
-### Controller chuyển Request DTO thành Command
+### Controller Converting a Request DTO into a Command
 
 ```java
 @RestController
@@ -176,23 +176,23 @@ class OrderController {
 }
 ```
 
-`CurrentUser` là abstraction ở tầng web/application adapter để lấy danh tính đã xác thực; ví dụ không yêu cầu Domain Model phụ thuộc `Principal`, `HttpServletRequest` hoặc Spring Security. `CustomerId` có thể được xác định từ actor hoặc từ một quy tắc chọn khách hàng đã được kiểm tra; không tin một `customerId` tùy ý nếu người dùng không được phép tạo đơn cho khách hàng đó.
+`CurrentUser` is an abstraction at the web/application adapter layer to obtain the authenticated identity; for instance, it avoids forcing the Domain Model to depend on `Principal`, `HttpServletRequest`, or Spring Security. `CustomerId` can be determined from the actor or from a verified customer-selection rule; do not trust an arbitrary `customerId` if the user is not allowed to place orders for that customer.
 
-## 4. Phân biệt binding, input validation và business rule
+## 4. Distinguishing Binding, Input Validation, and Business Rules
 
-Tách xử lý đầu vào không có nghĩa mọi validation đều phải nằm ở Controller. Có nhiều lớp kiểm tra với mục đích khác nhau:
+Separating input handling does not mean every validation must sit in the Controller. There are multiple layers of checks with different purposes:
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ | Nơi thực hiện |
+| Validation Layer | Question | Example | Where Performed |
 |---|---|---|---|
-| Binding/conversion | Giá trị có chuyển thành kiểu mong đợi không? | UUID sai định dạng | Framework converter |
-| Input validation | Dữ liệu có đáp ứng hợp đồng request không? | Số lượng phải từ 1 đến 100 | Request DTO/Form validator |
-| Business validation | Hành động có hợp lệ trong trạng thái hiện tại không? | Sản phẩm còn được bán không? | Application/domain |
-| Authorization | Actor có được thực hiện hành động trên tài nguyên này không? | Người dùng có quyền tạo đơn cho khách hàng này? | Security policy/use case |
-| Persistence constraint | Dữ liệu có vi phạm ràng buộc lưu trữ không? | Mã đơn duy nhất | Database và data layer |
+| Binding/conversion | Can the value be converted to the expected type? | Malformed UUID | Framework converter |
+| Input validation | Does the data satisfy the request contract? | Quantity must be from 1 to 100 | Request DTO/Form validator |
+| Business validation | Is the action valid in the current state? | Is the product still for sale? | Application/domain |
+| Authorization | Is the actor allowed to perform this action on this resource? | Is the user allowed to create an order for this customer? | Security policy/use case |
+| Persistence constraint | Does the data violate storage constraints? | Unique order code | Database and data layer |
 
-Validation ở client chỉ cải thiện trải nghiệm. Server vẫn phải kiểm tra lại. Một số điều kiện như tồn kho hoặc trạng thái đơn có thể thay đổi giữa lúc người dùng mở form và lúc submit; chúng cần được xác minh trong use case/transaction.
+Client-side validation only improves user experience. The server must still re-check. Some conditions such as stock or order status can change between when the user opens the form and when they submit; they need to be verified inside the use case/transaction.
 
-### Ví dụ kiểm tra ở Domain Model
+### Example Check in the Domain Model
 
 ```java
 public void addLine(Product product, int quantity) {
@@ -206,11 +206,11 @@ public void addLine(Product product, int quantity) {
 }
 ```
 
-Domain Model bảo vệ bất biến dù lời gọi đến từ web, batch job hay test. Controller không thể là nơi duy nhất bảo vệ điều kiện này.
+The Domain Model protects invariants whether the call comes from the web, a batch job, or a test. The Controller cannot be the only place protecting these conditions.
 
-## 5. Đưa điều phối nghiệp vụ vào Application Service
+## 5. Moving Business Orchestration into the Application Service
 
-Application Service nhận command/query, tải dữ liệu cần thiết, gọi domain behavior, phối hợp repository và quản lý transaction boundary của use case.
+The Application Service receives commands/queries, loads necessary data, invokes domain behavior, coordinates repositories, and manages the transaction boundary of the use case.
 
 ```java
 public interface CreateOrderUseCase {
@@ -257,21 +257,21 @@ class CreateOrderService implements CreateOrderUseCase {
 }
 ```
 
-Đây là ví dụ minh họa. Trong hệ thống thực tế, kiểm tra và giữ tồn kho cần thao tác nguyên tử hoặc cơ chế concurrency phù hợp; chỉ đọc số lượng còn hàng rồi lưu đơn có thể tạo race condition. Application service điều phối use case, còn Domain Model bảo vệ các bất biến nội tại.
+This is an illustrative example. In a real system, checking and reserving stock requires atomic operations or appropriate concurrency mechanisms; merely reading available stock and then saving the order can cause race conditions. The application service orchestrates the use case, while the Domain Model protects internal invariants.
 
-Không nên chuyển toàn bộ code từ Controller sang một service lớn rồi giữ nguyên mọi trách nhiệm. Hãy phân chia rõ: use case điều phối, domain chứa quy tắc, repository truy cập dữ liệu và mapper chuẩn bị representation.
+Do not move all code from the Controller into one giant service while keeping all responsibilities mixed. Divide clearly: the use case orchestrates, the domain holds rules, repositories access data, and mappers prepare representations.
 
-## 6. Tách dữ liệu đầu ra khỏi kết quả nghiệp vụ
+## 6. Separating Output Data from Business Results
 
-Kết quả use case nên diễn đạt điều đã xảy ra ở mức ứng dụng, không cần mang chi tiết template hoặc HTTP.
+A use case result should express what happened at the application level without carrying template or HTTP details.
 
-Ví dụ:
+For example:
 
 ```java
 public record OrderCreatedResult(OrderId orderId) {}
 ```
 
-Đối với một use case khác, kết quả có thể chứa thông tin cần cho caller:
+For another use case, the result may contain information needed by the caller:
 
 ```java
 public record OrderSummaryResult(
@@ -281,7 +281,7 @@ public record OrderSummaryResult(
 ) {}
 ```
 
-Adapter trình bày chuyển kết quả này thành response DTO hoặc ViewModel:
+The presentation adapter converts this result into a response DTO or ViewModel:
 
 ```java
 public record OrderCreatedResponse(String id, String message) {}
@@ -290,16 +290,16 @@ public final class OrderResponseMapper {
     public OrderCreatedResponse toResponse(OrderCreatedResult result) {
         return new OrderCreatedResponse(
                 result.orderId().value().toString(),
-                "Đơn hàng đã được tạo.");
+                "The order has been created.");
     }
 }
 ```
 
-Mapper đặt ở presentation/API adapter vì message và hình dạng response thuộc hợp đồng giao tiếp. Nếu một thông điệp cần dịch, dùng message code hoặc message source ở lớp trình bày thay vì lưu câu văn HTTP trong Domain Model.
+The mapper lives in the presentation/API adapter because messages and response shapes belong to the communication contract. If a message needs translation, use a message code or message source at the presentation layer instead of storing HTTP wording in the Domain Model.
 
-### ViewModel cho server-rendered View
+### ViewModel for Server-Rendered Views
 
-Một ViewModel có thể chứa dữ liệu đã định dạng và các cờ hiển thị:
+A ViewModel can contain formatted data and display flags:
 
 ```java
 public record OrderDetailViewModel(
@@ -310,16 +310,16 @@ public record OrderDetailViewModel(
 ) {}
 ```
 
-`showCancelAction` chỉ hỗ trợ giao diện hiển thị nút. Khi người dùng gửi request hủy, backend vẫn phải kiểm tra quyền và điều kiện hủy trong use case. Không dùng cờ giao diện làm cơ chế authorization.
+`showCancelAction` only helps the UI render the button. When the user submits a cancel request, the backend must still check permissions and cancellation conditions in the use case. Do not use UI flags as an authorization mechanism.
 
-## 7. Tách Query và Command khi nhu cầu đọc khác nhu cầu ghi
+## 7. Separating Query and Command When Read Needs Differ from Write Needs
 
-Một số màn hình cần dữ liệu đã tổng hợp, định dạng hoặc join từ nhiều nguồn; trong khi use case ghi cần Domain Entity để bảo vệ hành vi. Có thể tách:
+Some screens need aggregated, formatted, or multi-source joined data, whereas write use cases need Domain Entities to protect behavior. You can separate:
 
-- **Command path:** nhận ý định thay đổi, kiểm tra quyền và quy tắc, thay đổi Model và lưu.
-- **Query path:** lấy projection/DTO phù hợp với màn hình, không cần tải toàn bộ entity nếu không cần.
+- **Command path:** receives intent to change, checks permissions and rules, mutates the Model, and saves.
+- **Query path:** retrieves a projection/DTO tailored to the screen without needing to load the full entity when unnecessary.
 
-Ví dụ:
+For example:
 
 ```java
 public interface OrderQueryService {
@@ -331,11 +331,11 @@ public interface CancelOrderUseCase {
 }
 ```
 
-Đây là cách phân chia trách nhiệm đọc/ghi, có thể dùng mà không cần triển khai đầy đủ CQRS với hai database hoặc event sourcing. Chỉ tách query/command khi hình dạng dữ liệu và yêu cầu xử lý thực sự khác nhau.
+This is a read/write separation of responsibilities that can be used without implementing full CQRS with two databases or event sourcing. Only separate query/command when data shapes and processing requirements actually differ.
 
-## 8. Tạo phản hồi ở đúng adapter
+## 8. Creating Responses in the Right Adapter
 
-Một use case có thể được gọi bởi nhiều adapter:
+One use case can be invoked by multiple adapters:
 
 ```mermaid
 flowchart TD
@@ -351,20 +351,20 @@ flowchart TD
     MSG --> MR[Message Ack / Event]
 ```
 
-Mỗi adapter có cách biểu diễn kết quả riêng:
+Each adapter has its own way of representing the result:
 
-- HTML Controller có thể redirect và đưa flash message.
-- REST Controller có thể trả `201 Created`, `Location` và JSON body.
-- Job có thể ghi log, metric hoặc kết quả batch.
-- Message handler có thể acknowledge, retry hoặc phát event tiếp theo.
+- An HTML Controller can redirect and attach a flash message.
+- A REST Controller can return `201 Created`, `Location`, and a JSON body.
+- A Job can record logs, metrics, or batch results.
+- A Message handler can acknowledge, retry, or emit downstream events.
 
-Application Service không nên trả về `ModelAndView`, `ResponseEntity`, `IActionResult`, template name hoặc đối tượng request framework. Những kiểu đó gắn use case với một adapter cụ thể.
+An Application Service should not return `ModelAndView`, `ResponseEntity`, `IActionResult`, template names, or request framework objects. Those types tie the use case to a specific adapter.
 
-## 9. Xử lý lỗi: giữ ngữ nghĩa ở ứng dụng, ánh xạ ở giao thức
+## 9. Error Handling: Keep Semantics in the Application, Map at the Protocol
 
-Use case và Domain Model nên biểu diễn lỗi có ý nghĩa với hành động: `OrderNotFoundException`, `OrderNotEditableException`, `ProductUnavailableException`. Web adapter chuyển chúng thành status, View hoặc response body.
+Use cases and Domain Models should express errors meaningful to the action: `OrderNotFoundException`, `OrderNotEditableException`, `ProductUnavailableException`. The web adapter translates them into statuses, Views, or response bodies.
 
-Ví dụ Spring MVC:
+Spring MVC example:
 
 ```java
 @RestControllerAdvice
@@ -374,8 +374,8 @@ class ApiExceptionHandler {
     ResponseEntity<ProblemDetail> handleNotFound() {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.NOT_FOUND,
-                "Không tìm thấy đơn hàng được yêu cầu.");
-        problem.setTitle("Không tìm thấy tài nguyên");
+                "The requested order was not found.");
+        problem.setTitle("Resource not found");
         problem.setProperty("code", "ORDER_NOT_FOUND");
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem);
     }
@@ -384,54 +384,54 @@ class ApiExceptionHandler {
     ResponseEntity<ProblemDetail> handleConflict() {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.CONFLICT,
-                "Đơn hàng không còn ở trạng thái cho phép chỉnh sửa.");
-        problem.setTitle("Không thể thực hiện thao tác");
+                "The order is no longer in an editable state.");
+        problem.setTitle("Operation cannot be performed");
         problem.setProperty("code", "ORDER_NOT_EDITABLE");
         return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
     }
 }
 ```
 
-Trong server-rendered MVC, exception handler hoặc Controller có thể chuyển lỗi sang ViewModel lỗi. Lỗi binding/validation của request thường được xử lý tại web boundary để giữ lại dữ liệu form an toàn. Lỗi nghiệp vụ được ánh xạ theo ngữ nghĩa use case.
+In server-rendered MVC, an exception handler or Controller can translate errors into an error ViewModel. Request binding/validation errors are usually handled at the web boundary to safely preserve form data. Business errors are mapped according to use case semantics.
 
-Không trả stack trace, SQL hoặc message nội bộ của database cho client. Logging chi tiết thuộc hạ tầng quan sát; thông báo người dùng thuộc response adapter.
+Do not return stack traces, SQL, or internal database messages to clients. Detailed logging belongs to observability infrastructure; user-facing messages belong to the response adapter.
 
-## 10. Bảo mật: tách input không đồng nghĩa tin input
+## 10. Security: Separating Input Does Not Mean Trusting Input
 
-Request DTO giới hạn trường được bind, nhưng không tự chứng minh người gửi có quyền thực hiện hành động.
+A Request DTO limits bound fields, but does not by itself prove the sender has permission to perform the action.
 
-Các nguyên tắc:
+Principles:
 
-- Lấy actor từ danh tính đã xác thực, không tin `actorId` hoặc `ownerId` do client tự khai.
-- Chỉ nhận các trường mà use case cho phép client điều khiển.
-- Kiểm tra quyền trên tài nguyên trong application/policy với dữ liệu có thẩm quyền.
-- Không dùng hidden field hoặc ViewModel flag làm bằng chứng quyền.
-- Validate cú pháp ở boundary và kiểm tra business rule ở tầng có thẩm quyền.
-- Áp dụng CSRF protection cho luồng xác thực dựa trên cookie khi phù hợp.
-- Escape dữ liệu người dùng khi render HTML.
-- Không đưa token, mật khẩu hoặc dữ liệu nhạy cảm vào response lỗi/log.
+- Obtain the actor from the authenticated identity; do not trust `actorId` or `ownerId` self-reported by the client.
+- Only accept fields that the use case allows the client to control.
+- Check permissions on resources in application/policy using authoritative data.
+- Do not use hidden fields or ViewModel flags as proof of permission.
+- Validate syntax at the boundary and verify business rules in the authoritative layer.
+- Apply CSRF protection for cookie-based authentication flows where appropriate.
+- Escape user data when rendering HTML.
+- Do not include tokens, passwords, or sensitive data in error responses/logs.
 
-Ví dụ, request tạo đơn có thể gửi `productId` và `quantity`, nhưng giá, trạng thái thanh toán và người sở hữu cần được xác định từ backend. Nếu sản phẩm có giá theo hợp đồng khách hàng, use case phải tải và áp dụng chính sách giá hiện hành.
+For example, an order creation request can send `productId` and `quantity`, while price, payment status, and owner must be determined by the backend. If a product has customer-contract pricing, the use case must load and apply the active pricing policy.
 
-## 11. Transaction và side effect thuộc luồng use case
+## 11. Transactions and Side Effects Belong to the Use Case Flow
 
-Controller không nên tự mở transaction chỉ để gom các lệnh repository. Transaction thường bao quanh một use case hoặc một thao tác ghi có ý nghĩa nghiệp vụ.
+A Controller should not open a transaction just to group repository calls. A transaction typically wraps a use case or a business-meaningful write operation.
 
-Ví dụ tạo đơn có thể cần:
+For example, creating an order may require:
 
-1. Kiểm tra actor có quyền tạo đơn.
-2. Xác minh sản phẩm và giá.
-3. Giữ hoặc trừ tồn kho bằng cơ chế concurrency phù hợp.
-4. Tạo đơn và dòng hàng.
-5. Ghi sự kiện cần phát sau commit.
+1. Checking that the actor has permission to create the order.
+2. Verifying the product and price.
+3. Reserving or deducting stock with an appropriate concurrency mechanism.
+4. Creating the order and order lines.
+5. Recording events to be published after commit.
 
-Application service điều phối transaction và các bước cần tính nguyên tử trong database. Gọi email, thanh toán hoặc dịch vụ ngoài có thể cần outbox, saga hoặc workflow riêng; không giữ transaction database mở trong lúc chờ mạng nếu không cần thiết.
+The application service orchestrates the transaction and steps requiring database atomicity. Calling email, payment, or external services may require an outbox, saga, or separate workflow; do not hold database transactions open while waiting on network calls unnecessarily.
 
-Việc tách Controller không tự giải quyết transaction. Ranh giới transaction phải được chọn theo tính nhất quán của use case.
+Splitting the Controller does not automatically solve transactions. Transaction boundaries must be chosen according to use case consistency.
 
-## 12. Xử lý file upload và input đặc biệt
+## 12. Handling File Uploads and Special Inputs
 
-Một số input không nên chuyển thẳng thành byte array lớn trong Command hoặc Domain Entity. Với file upload, web adapter có thể nhận `MultipartFile`, kiểm tra giới hạn giao thức và chuyển thành abstraction phù hợp như stream, metadata và storage reference.
+Some inputs should not be converted straight into a large byte array inside a Command or Domain Entity. For file uploads, the web adapter can receive a `MultipartFile`, check protocol limits, and convert it into a suitable abstraction such as a stream, metadata, and storage reference.
 
 ```java
 public record UploadDocumentCommand(
@@ -443,62 +443,62 @@ public record UploadDocumentCommand(
 ) {}
 ```
 
-`InputStreamSource` ở đây là abstraction minh họa; ứng dụng có thể định nghĩa port riêng để tránh phụ thuộc Spring. Use case cần kiểm tra quyền, kích thước, loại nội dung thực tế, tên lưu an toàn và chính sách lưu trữ. Không tin phần mở rộng hoặc MIME type do client gửi.
+`InputStreamSource` here is an illustrative abstraction; the application can define its own port to avoid depending on Spring. The use case must check permissions, size, actual content type, safe storage naming, and storage policy. Do not trust file extensions or MIME types sent by the client.
 
-Adapter trình bày quyết định trả `201`, trang xem trước hoặc lỗi upload; domain/application không cần biết file đến từ `MultipartFile`.
+The presentation adapter decides whether to return `201`, a preview page, or an upload error; domain/application does not need to know the file came from `MultipartFile`.
 
-## 13. Refactor Controller lớn theo từng bước
+## 13. Refactoring Large Controllers Step by Step
 
-Không cần viết lại toàn bộ ứng dụng để tách trách nhiệm. Có thể refactor tăng dần, giữ nguyên hành vi quan sát được.
+You do not need to rewrite the entire application to separate responsibilities. You can refactor incrementally while preserving observable behavior.
 
-### Bước 1: Ghi nhận hợp đồng hiện tại
+### Step 1: Record the Current Contract
 
-Liệt kê URL, HTTP method, input, status, response, redirect, flash message và lỗi. Viết hoặc bổ sung test bảo vệ các trường hợp quan trọng trước khi di chuyển code.
+List URL, HTTP method, inputs, status, responses, redirects, flash messages, and errors. Write or supplement tests protecting critical cases before moving code.
 
-### Bước 2: Tạo Request DTO/Form Object
+### Step 2: Create a Request DTO / Form Object
 
-Tách các tham số rời rạc thành object mô tả input của endpoint. Chỉ giữ trường client được phép gửi. Thêm conversion và validation phù hợp.
+Extract scattered parameters into an object describing the endpoint's input. Keep only fields the client is allowed to send. Add appropriate conversion and validation.
 
-### Bước 3: Tạo Command/Query
+### Step 3: Create a Command/Query
 
-Chuyển input web thành kiểu dữ liệu use case. Lấy actor từ security context và đưa vào command qua ID/abstraction phù hợp.
+Convert web inputs into use case data types. Get the actor from the security context and pass it into the command via an appropriate ID/abstraction.
 
-### Bước 4: Di chuyển điều phối sang Application Service
+### Step 4: Move Orchestration to an Application Service
 
-Đưa việc tải dữ liệu, phối hợp repository và gọi domain behavior vào use case. Chọn transaction boundary phù hợp.
+Move data loading, repository coordination, and domain behavior calls into the use case. Choose an appropriate transaction boundary.
 
-### Bước 5: Chuyển quy tắc về Domain Model/Policy
+### Step 5: Move Rules to the Domain Model/Policy
 
-Nếu điều kiện nghiệp vụ đang nằm trong Controller hoặc service thủ tục, đưa bất biến vào entity/value object/domain service phù hợp. Không chuyển validation cú pháp HTTP vào Domain Model.
+If business conditions live in the Controller or procedural services, move invariants into appropriate entities/value objects/domain services. Do not move HTTP syntax validation into the Domain Model.
 
-### Bước 6: Tạo kết quả ứng dụng và ViewModel/Response DTO
+### Step 6: Create Application Results and ViewModel / Response DTO
 
-Use case trả kết quả trung lập với HTTP. Adapter map kết quả thành dữ liệu hiển thị hoặc JSON.
+Have the use case return a protocol-neutral result. The adapter maps the result into display data or JSON.
 
-### Bước 7: Tách exception mapping và thông báo
+### Step 7: Separate Exception Mapping and Messages
 
-Ánh xạ lỗi có ngữ nghĩa sang status/View. Giữ mã lỗi ổn định và thông báo an toàn; không để Domain Model trả template name hoặc câu văn HTTP.
+Map semantic errors to statuses/Views. Keep error codes stable and messages safe; do not let the Domain Model return template names or HTTP wording.
 
-### Bước 8: Xóa code cũ và xác minh hành vi
+### Step 8: Remove Old Code and Verify Behavior
 
-Sau khi test xác nhận luồng mới, xóa phần nghiệp vụ cũ khỏi Controller. Kiểm tra lại response, authorization, transaction, logging và trường hợp lỗi.
+Once tests confirm the new flow, delete the old business logic from the Controller. Re-check responses, authorization, transactions, logging, and error cases.
 
 ```mermaid
 flowchart TD
-    A[Controller nhiều trách nhiệm] --> B[Đặc tả request/response và thêm test]
-    B --> C[Tách Request DTO / Form]
-    C --> D[Tạo Command / Query]
-    D --> E[Chuyển điều phối vào Use Case]
-    E --> F[Đưa bất biến vào Domain / Policy]
-    F --> G[Tạo Result và ViewModel / Response DTO]
-    G --> H[Tách error mapping]
-    H --> I[Xóa logic trùng trong Controller]
-    I --> J[Chạy test và so sánh hành vi]
+    A[Controller with many responsibilities] --> B[Specify request/response and add tests]
+    B --> C[Extract Request DTO / Form]
+    C --> D[Create Command / Query]
+    D --> E[Move orchestration into Use Case]
+    E --> F[Move invariants into Domain / Policy]
+    F --> G[Create Result and ViewModel / Response DTO]
+    G --> H[Separate error mapping]
+    H --> I[Delete duplicate logic in Controller]
+    I --> J[Run tests and compare behavior]
 ```
 
-## 14. Ví dụ trước và sau khi refactor
+## 14. Before and After Refactoring Example
 
-### Trước: Controller biết chi tiết nghiệp vụ và response
+### Before: Controller Knows Business and Response Details
 
 ```java
 @PostMapping("/orders/{id}/cancel")
@@ -509,19 +509,19 @@ String cancel(@PathVariable UUID id, Principal principal, Model model) {
         throw new AccessDeniedException("Forbidden");
     }
     if (order.getStatus() == OrderStatus.SHIPPED) {
-        model.addAttribute("error", "Đơn đã giao, không thể hủy");
+        model.addAttribute("error", "Shipped orders cannot be cancelled");
         model.addAttribute("order", order);
         return "orders/detail";
     }
 
     order.setStatus(OrderStatus.CANCELLED);
     orderRepository.save(order);
-    model.addAttribute("message", "Đã hủy đơn hàng");
+    model.addAttribute("message", "Order cancelled");
     return "orders/detail";
 }
 ```
 
-### Sau: Controller chuyển input, use case thực hiện hành động
+### After: Controller Passes Input, Use Case Executes Action
 
 ```java
 @PostMapping("/orders/{id}/cancel")
@@ -533,7 +533,7 @@ String cancel(
     cancelOrder.execute(new CancelOrderCommand(
             new OrderId(id), new UserId(principal.getName())));
 
-    flash.addFlashAttribute("notice", "Đã gửi yêu cầu hủy đơn hàng.");
+    flash.addFlashAttribute("notice", "Order cancellation requested.");
     return "redirect:/orders/" + id;
 }
 ```
@@ -569,105 +569,105 @@ public void cancel() {
 }
 ```
 
-Ví dụ sau là phác thảo; chính sách hủy thực tế phải theo nghiệp vụ sản phẩm. Controller không còn tự quyết định trạng thái nào được hủy. Domain Model bảo vệ điều kiện chuyển trạng thái; policy kiểm tra quyền; application service điều phối; Controller quyết định redirect và thông báo.
+The "after" example is a sketch; actual cancellation policies must follow product business rules. The Controller no longer decides which states can be cancelled. The Domain Model protects state transition conditions; the policy checks permissions; the application service orchestrates; the Controller decides redirects and notifications.
 
-## 15. Kiểm thử sau khi tách
+## 15. Testing After Separation
 
-Khi trách nhiệm được phân chia, test có thể tập trung vào đúng lớp:
+When responsibilities are divided, tests can focus on the right layer:
 
-| Loại test | Điều cần xác minh | Ví dụ |
+| Test Type | What to Verify | Example |
 |---|---|---|
-| Controller/Web test | Binding, validation, route, status và mapping | UUID sai trả 400; input hợp lệ gọi use case |
-| Application service test | Điều phối, quyền, repository và transaction intent | Actor không có quyền không lưu đơn |
-| Domain unit test | Bất biến và state transition | Đơn đã giao không thể hủy |
-| Repository integration test | Query, mapping và persistence | Lưu rồi tải lại trạng thái đúng |
-| Presenter/Mapper test | Kết quả ứng dụng thành ViewModel đúng | Status `CANCELLED` hiển thị nhãn đã hủy |
-| End-to-end test | Luồng người dùng hoàn chỉnh | Submit form, redirect và xem kết quả |
+| Controller/Web test | Binding, validation, route, status, and mapping | Invalid UUID returns 400; valid input calls use case |
+| Application service test | Orchestration, permissions, repositories, and transaction intent | Unauthorized actor does not save order |
+| Domain unit test | Invariants and state transitions | Delivered order cannot be cancelled |
+| Repository integration test | Queries, mapping, and persistence | Save then reload preserves status |
+| Presenter/Mapper test | Application result to correct ViewModel | Status `CANCELLED` displays cancelled label |
+| End-to-end test | Complete user flow | Submit form, redirect, and view result |
 
-### Một số test quan trọng
+### Important Tests
 
-- Request thiếu trường hoặc sai định dạng không gọi use case.
-- Request có field ngoài hợp đồng không thay đổi owner, role, price hoặc status.
-- Use case từ chối actor không đủ quyền.
-- Domain Model từ chối chuyển trạng thái không hợp lệ ngay cả khi được gọi ngoài web.
-- Lỗi nghiệp vụ được ánh xạ thành status và error code phù hợp.
-- Mapper không đưa dữ liệu nhạy cảm vào ViewModel/Response DTO.
-- Sau refactor, URL, status, redirect và nội dung phản hồi vẫn theo hợp đồng hiện tại.
+- Requests missing fields or having invalid format do not invoke the use case.
+- Requests containing out-of-contract fields do not alter owner, role, price, or status.
+- The use case rejects actors without sufficient permissions.
+- The Domain Model rejects invalid state transitions even when called outside the web.
+- Business errors are mapped to appropriate status and error codes.
+- Mappers do not put sensitive data into ViewModels/Response DTOs.
+- After refactoring, URLs, statuses, redirects, and response contents still follow the existing contract.
 
-Không nên kiểm thử mọi lớp chỉ bằng mock. Domain test nên chạy trực tiếp logic miền; repository test cần database phù hợp; web test cần MVC infrastructure thực để kiểm tra binding và exception handling.
+Do not test every layer exclusively with mocks. Domain tests should run domain logic directly; repository tests need a suitable database; web tests need real MVC infrastructure to check binding and exception handling.
 
-## 16. Những lỗi refactor thường gặp
+## 16. Common Refactoring Mistakes
 
-### Chỉ chuyển toàn bộ code sang một Service lớn
+### Moving All Code into One Giant Service
 
-Controller ngắn hơn nhưng service mới chứa HTTP request, ViewModel, SQL và quy tắc. Hãy tách theo trách nhiệm và giữ application service tập trung vào use case.
+The Controller becomes shorter, but the new service holds HTTP requests, ViewModels, SQL, and rules. Separate by responsibility and keep application services focused on use cases.
 
-### Để Application Service nhận `HttpServletRequest` hoặc `ModelAndView`
+### Letting Application Services Accept `HttpServletRequest` or `ModelAndView`
 
-Use case bị khóa vào Spring MVC. Chuyển dữ liệu cần thiết thành command/query và trả kết quả trung lập với giao thức.
+The use case becomes locked to Spring MVC. Convert needed data into commands/queries and return protocol-neutral results.
 
-### Trả entity trực tiếp cho View hoặc JSON
+### Returning Entities Directly to Views or JSON
 
-Response có thể lộ field nội bộ, kích hoạt lazy loading hoặc phụ thuộc schema persistence. Dùng ViewModel/Response DTO khi hợp đồng trình bày khác với entity.
+Responses can expose internal fields, trigger lazy loading, or couple to persistence schemas. Use a ViewModel/Response DTO when the presentation contract differs from the entity.
 
-### Đưa mọi validation vào Controller
+### Putting All Validation in the Controller
 
-Điều kiện nghiệp vụ có thể bị bỏ qua khi use case được gọi từ batch hoặc API khác. Controller xử lý binding/input; domain/application bảo vệ quy tắc và quyền.
+Business conditions can be bypassed when the use case is called from a batch job or another API. The Controller handles binding/input; domain/application protects rules and permissions.
 
-### Đưa mọi validation vào Domain Model
+### Putting All Validation in the Domain Model
 
-Domain không cần biết chuỗi ngày trong query string hoặc thông báo lỗi của form. Conversion và cú pháp thuộc adapter; bất biến thuộc domain.
+The domain does not need to know date strings in query parameters or form error messages. Conversion and syntax belong to adapters; invariants belong to the domain.
 
-### Tạo interface và mapper cho mọi class
+### Creating Interfaces and Mappers for Every Class
 
-Abstraction chỉ có ích khi nó tạo ranh giới, thay thế implementation hoặc hợp đồng có ý nghĩa. Tránh lớp chuyển tiếp không có trách nhiệm rõ.
+Abstractions are only helpful when they create a boundary, swap implementations, or define a meaningful contract. Avoid pass-through layers with no clear responsibility.
 
-### Dùng ViewModel flag thay authorization
+### Using ViewModel Flags Instead of Authorization
 
-Ẩn nút trên giao diện không ngăn request trực tiếp. Use case phải kiểm tra quyền khi thực hiện hành động.
+Hiding buttons in the UI does not prevent direct requests. The use case must check permissions when executing the action.
 
-### Làm mất thông tin lỗi khi chuyển tầng
+### Losing Error Information Across Layers
 
-Nếu mọi lỗi bị đổi thành `RuntimeException` chung, Controller không thể ánh xạ chính xác. Giữ lỗi có ngữ nghĩa hoặc application error code ổn định.
+If every error is converted into a generic `RuntimeException`, the Controller cannot map it accurately. Keep semantic errors or stable application error codes.
 
-### Thay đổi hợp đồng HTTP trong lúc refactor mà không chủ đích
+### Unintentionally Changing the HTTP Contract During Refactoring
 
-Refactor cấu trúc nên giữ URL, status, response schema và hành vi quan sát được, trừ khi có thay đổi API được lên kế hoạch riêng.
+Structural refactors should preserve URLs, statuses, response schemas, and observable behavior unless a separate API change is planned.
 
-## 17. Khi nào chưa cần tách thêm lớp?
+## 17. When Is Further Splitting Not Needed Yet?
 
-Không phải Controller nào cũng cần một chuỗi Controller → Mapper → Facade → Interactor → Service → Manager cho một thao tác đơn giản. Nếu endpoint chỉ đọc một danh sách, không có quy tắc phức tạp và query service đã tạo ViewModel phù hợp, thêm nhiều lớp có thể làm khó theo dõi hơn.
+Not every Controller needs a chain of Controller → Mapper → Facade → Interactor → Service → Manager for a simple operation. If an endpoint only reads a list with no complex rules and a query service already produces an appropriate ViewModel, adding more layers can make it harder to follow.
 
-Nên tách khi có dấu hiệu cụ thể:
+Split when specific signs appear:
 
-- Quy tắc nghiệp vụ bị lặp ở nhiều endpoint hoặc adapter.
-- Controller có nhiều nhánh nghiệp vụ và khó test.
-- View/HTTP type đang xâm nhập vào application/domain.
-- Request model và entity có tập trường/quyền cập nhật khác nhau.
-- Cùng use case cần được gọi từ web, job hoặc message handler.
-- Logic trình bày phức tạp cần test độc lập.
-- Transaction hoặc authorization đang bị thực hiện rải rác.
+- Business rules are duplicated across multiple endpoints or adapters.
+- The Controller has many business branches and is hard to test.
+- View/HTTP types are leaking into application/domain.
+- The request model and entity have different field sets or update permissions.
+- The same use case needs to be invoked from web, jobs, or message handlers.
+- Complex presentation logic needs independent testing.
+- Transactions or authorization are being done inconsistently across places.
 
-Giữ thiết kế vừa đủ: một Form Object, một use case và một ViewModel có thể đã đủ cho một màn hình; chỉ thêm port, policy hoặc presenter khi chúng làm rõ một ranh giới cần thiết.
+Keep the design just enough: one Form Object, one use case, and one ViewModel may already suffice for a screen; only add ports, policies, or presenters when they clarify a necessary boundary.
 
-## 18. Checklist thiết kế trước khi hoàn tất
+## 18. Design Checklist Before Completion
 
-- [ ] Controller chỉ xử lý giao thức, binding, điều phối và chọn response.
-- [ ] Request DTO/Form Object chỉ nhận các trường client được phép gửi.
-- [ ] Danh tính actor được lấy từ ngữ cảnh đã xác thực.
-- [ ] Input validation và business rule được phân biệt.
-- [ ] Application Service thể hiện một use case có ý nghĩa.
-- [ ] Domain Model/Policy bảo vệ bất biến và quyền nghiệp vụ.
-- [ ] Repository chỉ chịu trách nhiệm truy cập dữ liệu theo hợp đồng.
-- [ ] Transaction boundary phù hợp với use case.
-- [ ] Kết quả use case không phụ thuộc HTTP hoặc template engine.
-- [ ] ViewModel/Response DTO chỉ chứa dữ liệu được phép trình bày.
-- [ ] Exception được ánh xạ thành response an toàn và nhất quán.
-- [ ] Test bao phủ binding, use case, domain behavior và response mapping.
-- [ ] Refactor giữ nguyên hành vi quan sát được nếu không có thay đổi hợp đồng được yêu cầu.
+- [ ] Controller only handles protocol, binding, orchestration dispatch, and response selection.
+- [ ] Request DTO/Form Object only accepts fields the client is allowed to send.
+- [ ] Actor identity is obtained from an authenticated context.
+- [ ] Input validation and business rules are distinguished.
+- [ ] Application Service represents a meaningful use case.
+- [ ] Domain Model/Policy protects invariants and business permissions.
+- [ ] Repository is only responsible for data access according to contract.
+- [ ] Transaction boundary aligns with the use case.
+- [ ] Use case result does not depend on HTTP or a template engine.
+- [ ] ViewModel/Response DTO only contains data allowed to be presented.
+- [ ] Exceptions are mapped into safe and consistent responses.
+- [ ] Tests cover binding, use cases, domain behavior, and response mapping.
+- [ ] Refactor preserves observable behavior if no contract change was requested.
 
-## Kết luận
+## Conclusion
 
-Tách xử lý đầu vào và tạo phản hồi khỏi mã nghiệp vụ giúp Controller giữ vai trò adapter của HTTP, còn application/domain chịu trách nhiệm thực hiện hành động và bảo vệ quy tắc. Request DTO/Form Object mô tả dữ liệu client được phép gửi; Command/Query diễn đạt ý định use case; Application Service điều phối; Domain Model và Policy bảo vệ bất biến; ViewModel/Response DTO được tạo ở ranh giới trình bày.
+Separating input handling and response creation from business code helps the Controller maintain its role as an HTTP adapter, while application/domain takes responsibility for executing actions and protecting rules. Request DTOs/Form Objects describe the data clients are allowed to send; Commands/Queries express use case intent; Application Services orchestrate; Domain Models and Policies protect invariants; and ViewModels/Response DTOs are built at the presentation boundary.
 
-Khi refactor, hãy bắt đầu từ hợp đồng request/response, thêm test bảo vệ hành vi, tách input, di chuyển điều phối vào use case, đưa quy tắc về domain và tạo output model phù hợp. Không cần thêm lớp chỉ để làm Controller ngắn; mục tiêu là đặt mỗi quyết định ở đúng nơi để cùng một nghiệp vụ có thể được sử dụng qua nhiều adapter, kiểm thử độc lập và thay đổi giao diện mà không làm xáo trộn quy tắc cốt lõi.
+When refactoring, start from the request/response contract, add tests protecting behavior, separate inputs, move orchestration into use cases, move rules back to the domain, and create appropriate output models. There is no need to add classes just to make Controllers short; the goal is to put every decision in the right place so the same business logic can be used across adapters, tested independently, and have its UI changed without disrupting core rules.

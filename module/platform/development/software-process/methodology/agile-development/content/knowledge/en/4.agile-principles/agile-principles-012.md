@@ -1,349 +1,349 @@
-# Thường xuyên nhìn lại và điều chỉnh cách làm
+# Reflecting Regularly and Adjusting How the Team Works
 
-## 1. Nguyên tắc Agile thứ 12: nhìn lại để thay đổi hành vi
+## 1. Agile Principle 12: Reflecting to Change Behavior
 
-Nguyên tắc thứ 12 của Agile đề cập đến việc **định kỳ cùng nhau suy ngẫm cách làm việc để hiệu quả hơn, sau đó điều chỉnh hành vi cho phù hợp**. Điểm quan trọng nằm ở cả hai vế:
+The twelfth principle of Agile emphasizes **regularly reflecting together on how to become more effective, then tuning and adjusting behavior accordingly**. Importance rests equally on both halves:
 
-1. **Nhìn lại (reflect):** Nhóm xem xét điều đã xảy ra, kết quả đạt được, khó khăn, nguyên nhân và những điều vừa học được.
-2. **Điều chỉnh (tune and adjust):** Nhóm chọn thay đổi cụ thể, áp dụng trong công việc tiếp theo và kiểm tra thay đổi đó có giúp ích không.
+1. **Reflect:** The team inspects what happened, outcomes achieved, difficulties, root causes, and what was just learned.
+2. **Tune and adjust:** The team picks a concrete change, applies it in upcoming work, and checks whether that change actually helped.
 
-Nếu chỉ họp tổng kết nhưng không làm gì khác đi, nhóm chưa thực hiện trọn vẹn nguyên tắc này. Ngược lại, nếu liên tục thay đổi quy trình dựa trên cảm tính mà không quan sát kết quả, nhóm dễ tạo ra xáo trộn và khó biết biện pháp nào thực sự hiệu quả.
+Holding review meetings without changing anything leaves the principle half-fulfilled. Conversely, constantly changing processes on gut feel without observing outcomes creates churn and hides which changes actually worked.
 
-Nguyên tắc này phù hợp với mục tiêu của module **AGILE_DEVELOPMENT**: phát triển phần mềm thích ứng qua phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục. User story, product backlog, Scrum, Kanban, Extreme Programming (XP) hay các chỉ số dòng công việc đều có thể cung cấp thông tin để nhóm đưa ra quyết định cải tiến. Tuy nhiên, **không một framework hay chỉ số nào tự động thay thế được việc cùng học hỏi và thay đổi cách làm**.
+This principle aligns with the **AGILE_DEVELOPMENT** module's goal: adaptive software development through early feedback, incremental delivery, and continuous improvement. User stories, product backlogs, Scrum, Kanban, Extreme Programming (XP), and workflow metrics all supply evidence for improvement decisions. Yet **no framework or metric automatically replaces learning together and changing how you work**.
 
-### Vì sao cần “thường xuyên”?
+### Why "At Regular Intervals"?
 
-Công việc phát triển phần mềm chứa nhiều điều chưa biết: yêu cầu thay đổi, độ khó kỹ thuật chỉ lộ ra khi triển khai, sự phụ thuộc giữa thành viên, phản hồi từ người dùng và sự cố khi tích hợp. Nếu chỉ đánh giá sau nhiều tháng, nhóm có thể lặp lại cùng một vấn đề qua nhiều đợt bàn giao.
+Software development carries substantial unknowns: shifting requirements, technical complexity uncovered only during build, cross-member dependencies, user feedback, and integration issues. Evaluating only after many months lets the same problems repeat across multiple deliveries.
 
-Nhìn lại theo nhịp phù hợp giúp:
+Reflecting on an appropriate rhythm helps:
 
-- **Phát hiện vấn đề sớm:** một bước bàn giao thường chậm, nhiều công việc bị chặn hoặc yêu cầu liên tục phải làm rõ.
-- **Giữ lại thực hành tốt:** biết vì sao một thay đổi nhỏ đã giúp giảm lỗi hoặc cải thiện giao tiếp.
-- **Điều chỉnh theo bối cảnh:** cách phối hợp tốt ở nhóm ba người có thể không còn phù hợp khi nhóm mở rộng hoặc làm việc phân tán.
-- **Trao quyền cải tiến:** người trực tiếp thực hiện công việc có cơ hội nêu vấn đề và đề xuất thay đổi.
-- **Tăng khả năng thích ứng:** nhóm không chờ một cuộc cải tổ lớn mới sửa cách làm.
+- **Spot issues early:** a delivery stage chronically lags, many items stall blocked, or requirements repeatedly need clarification.
+- **Keep effective practices:** recognize why a small tweak lowered defects or smoothed communication.
+- **Adapt to context:** coordination habits suited to a three-person team break down as the team grows or turns distributed.
+- **Empower improvement:** the people doing the work surface friction and propose changes.
+- **Raise adaptability:** teams avoid waiting for a massive reorganization to fix daily habits.
 
-“Thường xuyên” không bắt buộc đồng nghĩa với “ngày nào cũng họp hồi tưởng”. Nhóm cần một nhịp đủ ngắn để học kịp thời nhưng đủ dài để quan sát tác động của thay đổi. Trong Scrum, Sprint Retrospective tạo ra một nhịp rõ ràng; với Kanban, nhóm có thể xem lại luồng công việc theo lịch phù hợp với dịch vụ và tốc độ giao hàng.
+"Regular intervals" does not mandate daily retrospectives. Teams need a cadence short enough to learn promptly yet long enough to observe a change's impact. In Scrum, the Sprint Retrospective provides a clear rhythm; in Kanban, teams review workflow on a cadence suited to their service and delivery speed.
 
-## 2. Nhìn lại điều gì?
+## 2. What Should We Reflect On?
 
-Cải tiến không nên chỉ xoay quanh câu hỏi “Ai làm chậm?”. Một nhóm hiệu quả xem xét **hệ thống làm việc**: mục tiêu, luồng công việc, phối hợp, thực hành kỹ thuật, chất lượng và khả năng nhận phản hồi.
+Improvement should never revolve solely around "Who slowed us down?" Effective teams examine their **work system**: goals, workflow, collaboration, technical practices, quality, and feedback responsiveness.
 
-| Khía cạnh | Câu hỏi cần nhìn lại | Ví dụ bằng chứng |
+| Dimension | Questions to Examine | Example Evidence |
 | --- | --- | --- |
-| **Giá trị sản phẩm** | Phần đã giao có giúp người dùng làm việc tốt hơn không? | Tỷ lệ hoàn tất tác vụ, phản hồi sử dụng, mức sử dụng tính năng |
-| **Làm rõ yêu cầu** | User story và tiêu chí chấp nhận có đủ rõ khi bắt đầu? | Câu hỏi nghiệp vụ bị chờ, số lần phải làm lại do hiểu sai |
-| **Product backlog** | Công việc được ưu tiên và chia nhỏ hợp lý chưa? | Hạng mục tồn lâu, việc quá lớn, hạng mục đổi ưu tiên liên tục |
-| **Dòng công việc** | Công việc chậm ở bước nào, có quá nhiều việc đang làm không? | Work in Progress (WIP), cycle time, tuổi công việc, thời gian bị chặn |
-| **Chất lượng kỹ thuật** | Điều gì làm lỗi lọt qua hoặc tích hợp khó khăn? | Lỗi sau phát hành, kết quả kiểm thử, sự cố CI, nợ kỹ thuật |
-| **Cộng tác** | Việc trao đổi và ra quyết định có thông suốt? | Thời gian chờ review, chờ phản hồi, phụ thuộc giữa nhóm |
-| **Khả năng duy trì nhịp độ** | Cách làm hiện tại có bền vững đối với con người? | Làm thêm kéo dài, việc gián đoạn, phản hồi về tải công việc |
+| **Product value** | Did delivered work help users perform better? | Task completion rates, usage feedback, feature adoption |
+| **Requirement clarity** | Were user stories and acceptance criteria clear enough at start? | Waiting business questions, rework from misunderstandings |
+| **Product backlog** | Is work ordered and sliced reasonably? | Aging items, oversized stories, constant priority churn |
+| **Workflow** | Where does work stall, and is too much in progress? | Work in Progress (WIP), cycle time, work item age, blocked time |
+| **Technical quality** | What lets bugs escape or makes integration painful? | Post-release defects, test results, CI failures, tech debt |
+| **Collaboration** | Do communication and decisions flow smoothly? | Review wait times, feedback waits, cross-team dependencies |
+| **Sustainable pace** | Is the current pace healthy for the people doing it? | Prolonged overtime, interruptions, workload feedback |
 
-Ví dụ, khi Sprint thường xuyên không đạt mục tiêu, nhóm có thể phát hiện câu chuyện thực tế không phải “lập trình viên ước lượng kém”, mà là:
+For example, when Sprints repeatedly miss goals, the team may discover the real story is not "engineers estimate poorly," but:
 
-- Product Backlog Item quá lớn, chỉ tích hợp được vào cuối Sprint.
-- Tiêu chí chấp nhận chỉ được làm rõ sau khi đã viết mã.
-- Công việc đang thực hiện quá nhiều, mọi người liên tục chuyển ngữ cảnh.
-- Phản hồi của người có thẩm quyền đến muộn.
-- Kiểm thử hồi quy thủ công khiến thời gian hoàn tất khó dự đoán.
+- Product Backlog Items are too large and integrate only near Sprint end.
+- Acceptance criteria get clarified only after coding starts.
+- Too much WIP forces constant context switching.
+- Authorized stakeholder feedback arrives late.
+- Manual regression testing makes completion timing unpredictable.
 
-Nhìn vào quy trình và điều kiện làm việc giúp nhóm nhận diện **điểm có thể cải thiện**, thay vì quy lỗi mặc định cho một cá nhân.
+Inspecting processes and working conditions reveals **actionable system improvements** rather than blaming individuals by default.
 
-## 3. Chu trình cải tiến liên tục
+## 3. The Continuous Improvement Loop
 
-Một vòng nhìn lại có thể diễn đạt thành **quan sát → hiểu → chọn thay đổi → thử → đo → điều chỉnh**.
+A reflection cycle can be framed as **observe → understand → pick a change → try → measure → adjust**.
 
 ~~~mermaid
 flowchart TD
-    A["Quan sát công việc và kết quả thực tế"]
-    B["Cùng nhìn lại điều tốt, điều chưa tốt"]
-    C["Tìm nguyên nhân và chọn vấn đề ưu tiên"]
-    D["Đề xuất một cải tiến nhỏ có thể thử"]
-    E["Áp dụng trong một khoảng thời gian rõ ràng"]
-    F["Kiểm tra tác động và rút kinh nghiệm"]
+    A["Observe work and actual outcomes"]
+    B["Reflect together on what went well and poorly"]
+    C["Diagnose causes and pick priority issue"]
+    D["Propose one small testable improvement"]
+    E["Apply over a defined time window"]
+    F["Check impact and capture lessons"]
     A --> B --> C --> D --> E --> F
-    F -->|"Tiếp tục, sửa hoặc dừng thử nghiệm"| A
+    F -->|"Keep, tune, or stop experiment"| A
 ~~~
 
-### Bước 1: Thu thập dữ liệu và tình huống cụ thể
+### Step 1: Gather Concrete Data and Scenarios
 
-Nên kết hợp **dữ liệu định lượng** (thời gian chờ review, số công việc còn dang dở, lỗi sau phát hành) và **quan sát định tính** (một tình huống giao tiếp bị hiểu nhầm, trải nghiệm của thành viên, phản hồi người dùng).
+Combine **quantitative data** (review wait times, unfinished work counts, post-release bugs) with **qualitative observations** (a miscommunication incident, teammate experience, user comments).
 
-Đừng bắt đầu bằng kết luận “nhóm thiếu kỷ luật” nếu chưa chỉ ra được điều gì đã xảy ra. Ví dụ quan sát cụ thể hơn là: “Trong sáu hạng mục hoàn thành muộn của đợt vừa rồi, bốn hạng mục chờ làm rõ tiêu chí chấp nhận hơn một ngày”.
+Never open with conclusions like "the team lacks discipline" without concrete evidence. A sharper observation: "In six late items last cycle, four waited over a day for acceptance-criteria clarification."
 
-### Bước 2: Tạo không gian để mọi người cùng nói
+### Step 2: Create Space for Everyone to Speak
 
-Mọi thành viên liên quan cần cơ hội mô tả sự việc và đưa góc nhìn của mình. Người điều phối nên tách **sự kiện** khỏi **suy đoán**, hạn chế việc một người có tiếng nói lớn áp đặt cách giải thích.
+Every involved member needs room to describe events and share perspectives. Facilitators should separate **facts** from **speculation** and keep louder voices from dominating interpretations.
 
-Một cuộc nhìn lại chỉ hữu ích khi mọi người đủ an toàn để nói về sai sót và khó khăn mà không sợ bị làm nhục hoặc trừng phạt vì đã lên tiếng. Điều này không loại bỏ trách nhiệm cá nhân; nó giúp tìm và xử lý nguyên nhân hiệu quả hơn.
+Reflection works only when people feel safe discussing errors and struggles without fear of shaming or punishment for speaking up. This never erases accountability; it makes diagnosing and fixing causes far more effective.
 
-### Bước 3: Tìm nguyên nhân có thể tác động
+### Step 3: Find Actionable Root Causes
 
-Đi từ triệu chứng đến cơ chế gây ra vấn đề. Ví dụ: “Kiểm thử luôn dồn cuối đợt” có thể liên quan tới user story quá lớn, thiếu dữ liệu kiểm thử, hệ thống CI không ổn định hoặc giới hạn về môi trường. **Không giả định nguyên nhân đầu tiên được nêu ra là đúng**.
+Move from symptom to underlying mechanism. For example, "testing always piles up at cycle end" may stem from oversized user stories, missing test data, flaky CI, or environment limits. **Never assume the first stated cause is the true one.**
 
-Các kỹ thuật như “5 Whys” giúp đào sâu vấn đề, nhưng cần đối chiếu bằng chứng và chấp nhận có **nhiều nguyên nhân đồng thời**. Một chuỗi hỏi “tại sao” quá đơn giản có thể che khuất nguyên nhân hệ thống.
+Techniques like "5 Whys" help dig deeper, provided you cross-check evidence and allow **multiple contributing causes**. Overly linear "why" chains can obscure systemic factors.
 
-### Bước 4: Chọn một thay đổi đủ nhỏ
+### Step 4: Pick One Small Enough Change
 
-Thay vì kết luận “cần giao tiếp tốt hơn”, hãy thử một hành động có thể quan sát:
+Instead of concluding "we need better communication," pick an observable action:
 
-> “Trong hai tuần tới, mỗi user story được đưa vào trạng thái đang làm cần có ví dụ về trường hợp thành công và thất bại; nếu còn câu hỏi nghiệp vụ quan trọng, nhóm sẽ làm rõ trước khi bắt đầu phần phụ thuộc vào câu trả lời.”
+> "For the next two weeks, every user story entering active work must include happy-path and failure examples; if key business questions remain open, clarify them before starting dependent work."
 
-Thay đổi tốt có **đối tượng áp dụng, người thúc đẩy, thời gian thử và dấu hiệu kiểm chứng**. Nếu vấn đề nằm ngoài quyền xử lý của nhóm, cần ghi rõ ai có thể giúp gỡ vướng và cách chuyển vấn đề tới họ.
+Good changes name **scope, champion, trial duration, and verification signals**. If an issue sits outside team control, record who can unblock it and how to escalate.
 
-### Bước 5: Thử trong công việc thật
+### Step 5: Try It in Real Work
 
-Đưa hành động vào bảng công việc hoặc nơi nhóm vẫn theo dõi nhiệm vụ; nhắc lại vào thời điểm phù hợp. Quan sát tác động trong quá trình làm, không đợi đến cuộc hồi tưởng tiếp theo mới nhớ rằng nhóm đã thống nhất thay đổi gì.
+Put the action item on the shared board or task tracker and revisit it during daily work. Observe effects as the cycle unfolds rather than remembering only at the next retrospective what the team agreed to change.
 
-### Bước 6: Đánh giá và quyết định
+### Step 6: Evaluate and Decide
 
-Ở lần nhìn lại tiếp theo, hỏi: **“Chúng ta đã thực sự thử chưa? Kết quả nào thay đổi? Bằng chứng đủ thuyết phục chưa? Có tác dụng phụ nào?”**
+At the next reflection session, ask: **"Did we actually run the experiment? What changed? Is the evidence convincing? Were there side effects?"**
 
-Sau đó quyết định **tiếp tục**, **điều chỉnh** hoặc **dừng** thử nghiệm. Nếu thay đổi chưa được thực hiện, không thể kết luận nó vô hiệu; cần xem điều gì ngăn việc áp dụng.
+Then decide to **continue**, **tune**, or **stop** the experiment. If the change was never tried, you cannot call it ineffective—find out what prevented adoption.
 
-## 4. Ví dụ thực tế: cải thiện luồng hoàn thành user story
+## 4. Practical Example: Improving User Story Completion Flow
 
-Một nhóm xây dựng nền tảng học trực tuyến gồm người phát triển, người kiểm thử và Product Owner. Nhóm thường khởi động nhiều user story cùng lúc nhưng gần cuối Sprint vẫn còn nhiều việc chờ kiểm thử. Một số hạng mục được báo “code xong” song chưa đáp ứng Definition of Done.
+An e-learning platform team of developers, testers, and a Product Owner routinely opens many user stories at once, leaving items piled in testing near Sprint end. Several items get marked "code complete" without meeting the Definition of Done.
 
-### Trước khi nhìn lại
+### Before Reflecting
 
-Ở một Sprint kéo dài hai tuần, nhóm thấy:
+During a two-week Sprint, the team observes:
 
-- Mở cùng lúc tám user story nhưng chỉ bốn story đáp ứng Definition of Done vào cuối Sprint.
-- Nhiều pull request chờ phản hồi đến ngày cuối.
-- Kiểm thử bắt đầu muộn vì tính năng được tích hợp theo từng khối lớn.
-- Nhóm khó đánh giá tiến độ khi mỗi thành viên đều có rất nhiều việc “đang làm”.
+- Eight user stories opened simultaneously, yet only four meet Definition of Done by Sprint end.
+- Many pull requests sit awaiting review until the final day.
+- Testing starts late because features integrate in huge chunks.
+- Progress feels murky while everyone carries multiple "in progress" items.
 
-Đó là **dữ liệu của ví dụ giả định**, không phải ngưỡng đánh giá chung cho mọi nhóm. Nhóm cần kiểm tra bối cảnh và định nghĩa “hoàn thành” nhất quán.
+These are **hypothetical example figures**, not universal benchmarks. Teams must check their own context and maintain a consistent definition of "done."
 
-### Trong buổi nhìn lại
+### During the Retrospective
 
-Nhóm đặt câu hỏi: “Điều gì khiến công việc dồn về cuối?” và lập sơ đồ:
+Asking "What pushes work to the end?", the team sketches:
 
 ~~~text
-User story lớn
+Oversized user stories
     ↓
-Phát triển nhiều ngày mới có phiên bản tích hợp
+Days of coding before first integrated build
     ↓
-Pull request lớn và khó review
+Huge, hard-to-review pull requests
     ↓
-Kiểm thử bắt đầu muộn
+Testing starts late
     ↓
-Phát hiện lỗi lúc gần hết Sprint
+Bugs surface right before Sprint end
     ↓
-Nhiều việc dở dang, khó hoàn tất đúng hạn
+Unfinished work piles up, missing expectations
 ~~~
 
-Sau khi đối chiếu một số hạng mục, nhóm đồng ý thử **hai thay đổi nhỏ** trong Sprint tiếp theo:
+Checking several recent items, they agree to test **two small changes** next Sprint:
 
-1. Chia user story thành các lát cắt dọc có thể kiểm thử và tích hợp, thay vì tách riêng toàn bộ giao diện, API và cơ sở dữ liệu thành những phần không sử dụng được.
-2. Hạn chế mở công việc mới khi đã có quá nhiều hạng mục đang phát triển hoặc chờ review; ưu tiên cùng hoàn tất việc gần xong.
+1. Split user stories into testable, integrable vertical slices rather than building disconnected full UI, API, and database layers.
+2. Cap opening new work when too many items sit in development or review; swarm to finish near-done items first.
 
-Nhóm gắn người phụ trách thúc đẩy từng thử nghiệm và cùng thống nhất cách quan sát: số hạng mục đang làm, thời gian chờ review, tỷ lệ hạng mục đáp ứng Definition of Done và việc có phải làm thêm cuối Sprint hay không.
+They assign champions per experiment and agree on signals: WIP counts, review wait times, ratio of items meeting Definition of Done, and end-of-Sprint overtime.
 
-### Ở lần nhìn lại sau
+### At the Next Retrospective
 
-Nếu số hạng mục tồn cuối Sprint giảm và không xuất hiện dấu hiệu giảm chất lượng, nhóm có cơ sở tiếp tục thực hành mới. Nếu thời gian review vẫn dài dù pull request đã nhỏ, cần xem thêm lịch làm việc, quy tắc phân công reviewer hoặc độ phức tạp kỹ thuật.
+If unfinished carry-over drops without quality slipping, the team has grounds to keep the changes. If reviews stay slow despite smaller pull requests, investigate schedules, reviewer assignment rules, or technical complexity.
 
-**Bài học:** Cải tiến được xác nhận bằng thay đổi của cách làm và kết quả, không bằng số lượng ý kiến hay hành động được liệt kê trong biên bản.
+**Lesson:** Improvement is confirmed by changed habits and outcomes—not by how many opinions or action items fill meeting notes.
 
-## 5. Tổ chức một buổi nhìn lại hiệu quả
+## 5. Running an Effective Retrospective
 
-Buổi nhìn lại, thường gọi là *retrospective*, là một cách thực hành nguyên tắc 12. Nó không nhất thiết phải trang trọng, nhưng nên có cấu trúc giúp mọi người đi đến hành động.
+A reflection session—commonly called a *retrospective*—is one way to practice Principle 12. It need not be formal, yet needs enough structure to reach concrete action.
 
-### Một chương trình mẫu trong 50 phút
+### Sample 50-Minute Agenda
 
-| Thời lượng gợi ý | Hoạt động | Đầu ra mong muốn |
+| Suggested Duration | Activity | Expected Output |
 | --- | --- | --- |
-| 5 phút | Nhắc mục tiêu, nguyên tắc trao đổi và hành động cải tiến kỳ trước | Cùng hiểu buổi họp nhằm học hỏi và thay đổi |
-| 10 phút | Mỗi người ghi điều tốt, khó khăn và dữ liệu quan sát | Có đủ góc nhìn trước khi thảo luận |
-| 15 phút | Gom nhóm, làm rõ tình huống, chọn vấn đề ưu tiên và tìm nguyên nhân | Nhóm đồng ý vấn đề đáng xử lý nhất |
-| 10 phút | Đề xuất phương án, chọn một hoặc hai thử nghiệm khả thi | Hành động cụ thể với người thúc đẩy và hạn thử |
-| 10 phút | Thống nhất cách theo dõi, tiêu chí kiểm chứng và cách chia sẻ kết quả | Biết khi nào, bằng gì sẽ đánh giá hiệu quả |
+| 5 min | Revisit purpose, discussion norms, and previous improvement actions | Shared focus on learning and adapting |
+| 10 min | Silent note-taking on positives, difficulties, and observed data | Diverse perspectives captured before debate |
+| 15 min | Group themes, clarify cases, pick priority issue, explore causes | Agreement on top issue worth tackling |
+| 10 min | Brainstorm options, pick one or two feasible experiments | Concrete actions with champions and trial duration |
+| 10 min | Align on tracking, verification signals, and sharing outcomes | Clarity on when and how effectiveness is judged |
 
-Đây là **ví dụ bố trí thời gian**, không phải khuôn mẫu bắt buộc. Với nhóm lớn hoặc vấn đề phức tạp, có thể cần thời gian khác; một số vấn đề nhạy cảm nên được trao đổi trước qua kênh phù hợp để tránh gây áp lực công khai.
+This is an **illustrative timebox**, not a rigid template. Larger teams or thorny topics may need adjustments; sensitive interpersonal issues belong in private channels rather than public boards.
 
-### Quy tắc giúp thảo luận an toàn và thực chất
+### Ground Rules for Safe, Substantive Discussion
 
-- **Nói về sự kiện và tác động:** “Ba pull request chờ review hơn hai ngày” hữu ích hơn “Ai đó không hỗ trợ đồng đội”.
-- **Giả định mọi người đã hành động trong giới hạn thông tin và điều kiện họ có:** sau đó kiểm tra điều kiện nào cần thay đổi.
-- **Cho mọi người thời gian suy nghĩ độc lập:** có thể viết ý kiến trước khi thảo luận để hạn chế việc nhóm đi theo người lên tiếng đầu tiên.
-- **Cho phép bất đồng có căn cứ:** tìm sự hiểu biết chung, không cần ép đồng thuận giả tạo.
-- **Tôn trọng điều cần bảo mật:** vấn đề nhân sự nhạy cảm hoặc thông tin khách hàng không nhất thiết phải công khai trên bảng retrospective.
-- **Theo dõi điều đã thống nhất:** đầu buổi sau quay lại xem tiến độ cải tiến của buổi trước.
+- **Cite facts and impact:** "Three pull requests waited over two days for review" works better than "People aren't supporting teammates."
+- **Assume everyone acted reasonably given their information and constraints:** then ask which conditions need fixing.
+- **Allow silent reflection first:** independent note-taking avoids anchoring everyone to whoever speaks first.
+- **Welcome evidence-based disagreement:** seek shared understanding instead of forced consensus.
+- **Respect confidentiality:** sensitive personnel issues or private customer details do not belong on open retro boards.
+- **Follow up on commitments:** open the next session by checking prior actions.
 
-Người điều phối có thể là Scrum Master, một thành viên nhóm hoặc người phù hợp khác. Điều quan trọng là họ giúp duy trì cuộc trao đổi cân bằng và hướng vào hành động, không dùng buổi họp để đánh giá thành tích cá nhân.
+The facilitator can be a Scrum Master, a teammate, or another fitting person. Their role is keeping discussion balanced and action-focused—never grading individual performance.
 
-## 6. Những kỹ thuật nhìn lại có thể sử dụng
+## 6. Reflection Techniques to Choose From
 
-Các kỹ thuật sau là **công cụ tổ chức thảo luận**, không phải yêu cầu bắt buộc của Agile. Chọn kỹ thuật phù hợp với vấn đề và mức độ trưởng thành của nhóm.
+These techniques are **discussion facilitation tools**, not mandatory Agile rules. Pick one matching your issue and team maturity.
 
-| Kỹ thuật | Cách thực hiện ngắn gọn | Khi nào hữu ích |
+| Technique | Brief Execution | When Helpful |
 | --- | --- | --- |
-| **Start – Stop – Continue** | Liệt kê việc nên bắt đầu, dừng và tiếp tục | Nhóm mới làm retrospective, muốn đi đến hành động nhanh |
-| **4Ls: Liked, Learned, Lacked, Longed for** | Ghi điều thích, điều học được, điều thiếu, điều mong có | Muốn nhận diện cả học hỏi và nhu cầu hỗ trợ |
-| **Timeline** | Đặt sự kiện quan trọng theo thời gian, so sánh góc nhìn | Đợt làm việc có nhiều thay đổi hoặc sự cố khó nhớ |
-| **5 Whys** | Hỏi nhiều lần vì sao hiện tượng xảy ra, kiểm chứng từng giả thuyết | Có một vấn đề nổi bật cần đào sâu |
-| **Sơ đồ luồng công việc** | Vẽ từ yêu cầu đến bàn giao, đánh dấu nơi chờ đợi | Lead time dài, công việc bị tắc hoặc nhiều lần bàn giao |
-| **Health check / khảo sát nhóm** | Thành viên đánh giá cảm nhận về mục tiêu, tập trung, phối hợp, học hỏi | Muốn theo dõi tình trạng nhóm qua thời gian |
+| **Start – Stop – Continue** | List habits to begin, halt, and keep | Newer teams wanting quick path to action |
+| **4Ls: Liked, Learned, Lacked, Longed for** | Note positives, insights, gaps, and wishes | Highlighting both learning and support needs |
+| **Timeline** | Plot key events chronologically, compare perspectives | Cycles with heavy change or complex incidents |
+| **5 Whys** | Ask why repeatedly and verify each causal hypothesis | One prominent problem needing deeper diagnosis |
+| **Workflow mapping** | Trace intake to delivery, mark waiting stages | Long lead times, stalled work, heavy handoffs |
+| **Team health check / survey** | Members rate clarity, focus, collaboration, learning | Tracking team sentiment trends over time |
 
-Ví dụ với **Start – Stop – Continue**:
+Example using **Start – Stop – Continue**:
 
-| Start — Bắt đầu | Stop — Dừng | Continue — Tiếp tục |
+| Start | Stop | Continue |
 | --- | --- | --- |
-| Thêm ví dụ kiểm thử vào user story trước khi bắt đầu | Mở thêm hạng mục mới khi bảng đang nghẽn ở bước review | Tích hợp mã hằng ngày và trao đổi sớm khi có trở ngại |
+| Adding test examples to user stories before starting | Opening new items when review column is congested | Daily code integration and raising blockers early |
 
-Sau khi thu thập ý kiến, nhóm **phải ưu tiên**: không phải mọi dòng trong ba cột đều trở thành hành động. Nên chọn ít thay đổi nhưng thực hiện đến nơi đến chốn.
+After gathering notes, the team **must prioritize**: not every sticky note becomes an action item. Choose a few changes and follow through thoroughly.
 
-## 7. Viết hành động cải tiến sao cho có thể kiểm chứng
+## 7. Writing Verifiable Improvement Actions
 
-Một biên bản retrospective dễ thất bại nếu chỉ viết “cải thiện giao tiếp”, “review nhanh hơn” hoặc “nâng cao chất lượng”. Những câu này mô tả mong muốn, chưa nói nhóm sẽ làm gì khác.
+Retrospective notes often fail when they stop at "improve communication," "review faster," or "raise quality." Those express wishes, not what the team will actually do differently.
 
-Hãy dùng mẫu:
+Use this pattern:
 
-> **Vấn đề quan sát được → thay đổi sẽ thử → người thúc đẩy → thời gian áp dụng → tín hiệu đánh giá → ngày xem lại.**
+> **Observed issue → experiment to try → champion → trial window → evaluation signals → review date.**
 
-Ví dụ:
+Example:
 
-| Thành phần | Nội dung |
+| Element | Content |
 | --- | --- |
-| Vấn đề | Nhiều user story bị chặn vì câu hỏi về quy tắc nghiệp vụ chưa được giải đáp |
-| Giả thuyết | Làm rõ trường hợp ngoại lệ trước khi bắt đầu sẽ giảm chờ đợi khi triển khai |
-| Thử nghiệm | Trước khi đưa story vào làm, người phát triển và đại diện nghiệp vụ cùng xem ví dụ đầu vào, kết quả kỳ vọng và trường hợp lỗi |
-| Người thúc đẩy | Một thành viên được nhóm đồng ý theo dõi việc tổ chức trao đổi; các thành viên liên quan cùng thực hiện |
-| Thời gian | Thử trong hai tuần tiếp theo |
-| Tín hiệu | Số story bị chặn vì câu hỏi nghiệp vụ, thời gian chờ làm rõ, số lần phải làm lại do hiểu sai |
-| Xem lại | Retrospective tiếp theo: tiếp tục, chỉnh sửa hay dừng thử nghiệm |
+| Issue | Several user stories stalled awaiting answers on business rules |
+| Hypothesis | Clarifying edge cases before starting work will cut implementation waits |
+| Experiment | Before pulling a story, developer and business rep review input, expected output, and error examples |
+| Champion | One teammate volunteers to prompt alignment chats; involved members participate |
+| Timeframe | Run for the next two weeks |
+| Signals | Blocked stories due to business questions, clarification wait time, misunderstanding rework |
+| Review | Next retrospective: keep, tune, or stop experiment |
 
-Không nhất thiết áp dụng cứng một mẫu hành động cho mọi vấn đề. Nhưng ít nhất nhóm cần trả lời được: **“Tuần tới ai sẽ làm gì khác, và làm sao biết việc đó có ích?”**
+Do not force every issue through a heavy template. At minimum, answer: **"Next week, who will do what differently, and how will we know it helped?"**
 
-### Đưa việc cải tiến vào công việc hằng ngày
+### Embedding Improvements Into Daily Work
 
-Tùy cách quản lý, nhóm có thể ghi hành động vào bảng Kanban, Sprint Backlog, danh sách hành động nhóm hoặc một khu vực cải tiến riêng. Nếu hành động tiêu tốn công sức đáng kể, hãy làm rõ năng lực cần dành cho nó khi lập kế hoạch; nếu không, cải tiến thường bị công việc tính năng đẩy xuống cuối danh sách.
+Depending on workflow, place action items on the Kanban board, Sprint Backlog, team action list, or dedicated improvement lane. If an action takes substantial effort, account for its capacity during planning—otherwise feature work pushes improvements to the bottom every cycle.
 
-Đôi khi hành động thuộc phạm vi kỹ thuật: tăng độ tin cậy của pipeline CI, bổ sung kiểm thử tự động cho luồng thường lỗi, hoặc điều chỉnh quy tắc review. Đôi khi đó là thay đổi tổ chức: cần người quyết định rõ hơn hoặc giảm phụ thuộc vào nhóm khác. **Chọn giải pháp dựa trên nguyên nhân**, không cố biến mọi vấn đề thành một cuộc họp mới.
+Sometimes improvements are technical: stabilizing CI pipelines, automating tests on fragile flows, or revising review rules. Sometimes they are organizational: clarifying decision owners or easing cross-team dependencies. **Match the fix to the cause** rather than turning every problem into another meeting.
 
-## 8. Đo kết quả cải tiến mà không biến chỉ số thành mục tiêu sai
+## 8. Measuring Improvement Without Turning Metrics Into Bad Targets
 
-Chỉ số giúp nhóm kiểm chứng giả thuyết, nhưng chúng có giới hạn. Cần thống nhất định nghĩa, khoảng thời gian và bối cảnh trước khi so sánh.
+Metrics test hypotheses yet carry limits. Align on definitions, timeframes, and context before comparing periods.
 
-| Chỉ số hoặc tín hiệu | Diễn giải | Lưu ý khi sử dụng |
+| Metric or Signal | Interpretation | Usage Caution |
 | --- | --- | --- |
-| **Cycle time** | Thời gian từ khi bắt đầu thực hiện một hạng mục đến khi hoàn tất theo ranh giới quy trình đã định | Giữ nhất quán điểm bắt đầu/kết thúc; xem phân bố, không chỉ số trung bình |
-| **Lead time** | Thời gian từ khi ghi nhận yêu cầu theo điểm bắt đầu đã thống nhất đến khi đáp ứng hoặc bàn giao | Phải nêu rõ điểm mốc vì các tổ chức định nghĩa khác nhau |
-| **Work in Progress (WIP)** | Số hạng mục đang nằm trong các trạng thái thực hiện | WIP cao có thể liên quan đến nhiều chuyển ngữ cảnh và thời gian hoàn tất dài |
-| **Throughput** | Số hạng mục hoàn tất trong một khoảng thời gian | Cần để ý kích thước hạng mục; không dùng để xếp hạng thành tích cá nhân |
-| **Thời gian bị chặn** | Hạng mục chờ quyết định, quyền truy cập, môi trường, review hoặc phụ thuộc | Giúp nhận diện nút nghẽn ngoài công việc lập trình |
-| **Lỗi sau phát hành** | Lỗi được phát hiện sau khi tính năng đến môi trường hoặc người dùng đã định nghĩa | Đọc cùng mức độ nghiêm trọng và thay đổi quy mô phát hành |
-| **Tỷ lệ hoàn tất tác vụ người dùng** | Người dùng có đạt được mục đích trên phần đã giao? | Cần kịch bản và cách đo nhất quán |
-| **Phản hồi từ thành viên** | Mức rõ ràng mục tiêu, tải công việc, khả năng được hỗ trợ | Không nên xem một khảo sát cảm nhận đơn lẻ là kết luận đầy đủ |
+| **Cycle time** | Time from active start to completion within defined boundaries | Keep start/end consistent; inspect distributions, not averages alone |
+| **Lead time** | Time from agreed intake point to delivery | State exact boundaries since organizations define them differently |
+| **Work in Progress (WIP)** | Count of items currently in active states | High WIP correlates with context switching and long completion times |
+| **Throughput** | Items finished in a time period | Watch item size; never use to rank individuals |
+| **Blocked time** | Time awaiting decisions, access, environments, reviews, or dependencies | Surfaces non-coding bottlenecks |
+| **Escaped defects** | Bugs discovered after reaching defined environment or users | Read alongside severity and release volume |
+| **User task completion** | Can users accomplish goals on delivered capabilities? | Keep scenarios and measurement consistent |
+| **Team feedback** | Clarity of goals, workload, supportiveness | Never treat a single sentiment poll as conclusive |
 
-Ví dụ, sau khi giới hạn WIP, nhóm thấy cycle time giảm. Đây là tín hiệu đáng mừng, nhưng cần xem có sự thay đổi khác đồng thời không: hạng mục nhỏ hơn, ít sự cố hơn, số thành viên khác đi hoặc quy tắc tính “Done” đã đổi. **Tương quan chưa đủ chứng minh nguyên nhân**; một thử nghiệm nhỏ, có quan sát trước/sau và ghi rõ bối cảnh sẽ giúp nhóm học đáng tin cậy hơn.
+Suppose after limiting WIP, cycle time drops. That is encouraging—yet check what else shifted at the same time: smaller items, fewer outages, staffing shifts, or relaxed "Done" criteria. **Correlation does not prove causation**; small experiments with before/after tracking and recorded context support sounder learning.
 
-Các số liệu dùng để cải thiện hệ thống làm việc không nên trở thành công cụ gây áp lực cá nhân. Khi người ta bị thưởng/phạt chỉ theo số story đóng hoặc velocity, họ có động lực chia việc giả tạo, tránh việc khó hoặc giảm chất lượng, làm chỉ số đẹp nhưng kết quả sản phẩm xấu hơn.
+System-improvement metrics must never become tools for individual pressure. Rewarding or punishing people strictly on closed stories or velocity encourages artificial splitting, dodging hard tasks, and cutting quality—polishing numbers while hurting product outcomes.
 
-## 9. Áp dụng nguyên tắc trong Scrum, Kanban và XP
+## 9. Applying the Principle in Scrum, Kanban, and XP
 
 ### Scrum: Sprint Retrospective
 
-Trong Scrum, **Sprint Retrospective** là sự kiện để Scrum Team lập kế hoạch tăng chất lượng và hiệu quả. Nhóm xem Sprint vừa qua về con người, tương tác, quy trình, công cụ và **Definition of Done**; nhận diện điều đã tốt, những vấn đề gặp phải và phương án cải thiện. Những cải tiến có tác động lớn có thể được triển khai sớm nhất có thể, thậm chí đưa vào Sprint Backlog của Sprint tiếp theo.
+In Scrum, the **Sprint Retrospective** is an event for the Scrum Team to plan ways to increase quality and effectiveness. The team inspects how the last Sprint went regarding individuals, interactions, processes, tools, and the **Definition of Done**—identifying what went well, problems encountered, and how they were or were not solved. Impactful improvements can be enacted as soon as possible, even added to the Sprint Backlog for the next Sprint.
 
-Cần phân biệt với hai hoạt động dễ bị nhầm:
+Distinguish clearly from two frequently confused events:
 
-| Hoạt động | Câu hỏi trung tâm | Trọng tâm |
+| Event | Central Question | Focus |
 | --- | --- | --- |
-| **Sprint Review** | Sản phẩm tạo ra giá trị gì, môi trường và ưu tiên đã thay đổi thế nào? | Kiểm tra kết quả sản phẩm, trao đổi với các bên liên quan, điều chỉnh hướng đi |
-| **Sprint Retrospective** | Scrum Team có thể cải thiện cách làm việc thế nào? | Kiểm tra và điều chỉnh quy trình, tương tác, chất lượng, hiệu quả làm việc |
-| **Daily Scrum** | Tiến độ đến Sprint Goal ra sao, cần điều chỉnh kế hoạch ngắn hạn thế nào? | Kiểm tra tiến độ để thích ứng hằng ngày, không thay thế retrospective |
+| **Sprint Review** | What value did the product create, and how did environment/priorities shift? | Inspect product outcomes, collaborate with stakeholders, adapt direction |
+| **Sprint Retrospective** | How can the Scrum Team improve how it works? | Inspect and adapt processes, interactions, quality, and effectiveness |
+| **Daily Scrum** | How is progress toward the Sprint Goal, and how should short-term plans adapt? | Daily progress adaptation; never replaces retrospectives |
 
-Ví dụ, tại Sprint Review, khách hàng chỉ ra người học khó tìm khóa phù hợp. Đây là phản hồi về **sản phẩm**. Tại Sprint Retrospective, Scrum Team nhận thấy phản hồi thử nghiệm thường đến quá muộn do chỉ cho người học xem vào cuối Sprint. Nhóm thống nhất thử kiểm tra bản mẫu sớm hơn. Đây là cải tiến **cách làm** giúp nhận phản hồi sản phẩm tốt hơn.
+For instance, at Sprint Review, customers point out learners struggle to find courses—that is **product** feedback. At Sprint Retrospective, the Scrum Team notices pilot feedback arrived too late because users saw work only at Sprint end—so they decide to test prototypes earlier. That is a **process** improvement enabling better product feedback.
 
-### Kanban: cải thiện dòng chảy dựa trên quan sát
+### Kanban: Flow Improvement Grounded in Observation
 
-Kanban không yêu cầu mọi đội phải tổ chức Sprint. Nhóm có thể cải tiến liên tục qua việc xem bảng công việc, chính sách luồng, các hạng mục bị chặn và các cuộc đánh giá theo nhịp phù hợp.
+Kanban does not require Sprints. Teams improve continuously by reviewing their boards, flow policies, blocked items, and service reviews on a fitting cadence.
 
-Ví dụ, khi nhận ra cột “Đang review” luôn có nhiều hạng mục, nhóm xem lại chính sách WIP, cách phân phối người review, độ lớn pull request và thời gian chờ. Nhóm thử giới hạn thêm công việc mới khi review đang nghẽn, rồi quan sát cycle time và chất lượng. Mục tiêu là cải thiện luồng công việc **dựa trên bằng chứng của hệ thống**, không chỉ “làm mọi người bận hơn”.
+For example, seeing "In Review" chronically full prompts examining WIP limits, reviewer distribution, pull request sizes, and wait times. They try capping new pulls while reviews bottleneck, then watch cycle time and quality. The goal is improving flow **from system evidence**, not merely "keeping everyone busier."
 
-### Extreme Programming (XP): cải thiện cả thực hành kỹ thuật
+### Extreme Programming (XP): Improving Technical Practices Too
 
-XP chú trọng phản hồi nhanh, chất lượng và khả năng thay đổi an toàn. Các thực hành như lập trình cặp, phát triển hướng kiểm thử, tích hợp liên tục, tái cấu trúc mã và giao bản nhỏ có thể trở thành **đối tượng được đánh giá và điều chỉnh** khi nhóm quan sát thấy vấn đề.
+XP emphasizes rapid feedback, quality, and safe changeability. Practices like pair programming, TDD, continuous integration, refactoring, and small releases can themselves be **inspected and tuned** when problems arise.
 
-Chẳng hạn, nếu lỗi hồi quy xuất hiện sau mỗi lần tích hợp, nhóm có thể thử bổ sung kiểm thử tự động cho những luồng quan trọng, rút ngắn thời gian từ lúc thay đổi mã đến lúc có kết quả CI và đánh giá lại sau một số đợt giao hàng.
+For example, if regressions follow integrations, the team might add automated tests on vital paths, shrink time from commit to CI feedback, and reassess after several deliveries.
 
-**Điểm chung:** Dù nhóm dùng Scrum, Kanban, XP hay phối hợp các thực hành, nguyên tắc thứ 12 vẫn là duy trì vòng học hỏi thực tế rồi chuyển thành cải tiến có thể kiểm chứng. Không cần đổi tên cuộc họp cho “đúng Agile” nếu cách làm hiện tại đã đáp ứng được mục tiêu đó.
+**Common thread:** Whether using Scrum, Kanban, XP, or a mix, Principle 12 means keeping a practical learning loop alive and turning lessons into verifiable adjustments. You do not need to rename meetings to sound "Agile" if your current rhythm achieves that goal.
 
-## 10. Khi nhóm phân tán hoặc làm việc với nhiều nhóm khác
+## 10. Distributed Teams and Multi-Team Environments
 
-Nhóm làm việc từ xa có thể thu thập ý kiến bất đồng bộ trước buổi họp, dùng bảng trực tuyến để mọi người cùng thấy dữ liệu, rồi thảo luận có thời hạn. Điều phối viên cần chú ý sự khác biệt múi giờ, khả năng phát biểu và ngôn ngữ, tránh coi sự im lặng là đồng thuận.
+Remote teams can gather observations asynchronously beforehand, use shared online boards so everyone sees the same data, and keep live discussions timeboxed. Facilitators must mind time zones, speaking space, and language differences—never mistaking silence for agreement.
 
-Với nhiều nhóm cùng phát triển một sản phẩm, có những vấn đề **nằm ngoài phạm vi một nhóm**, như môi trường kiểm thử chung, phụ thuộc tích hợp hoặc quy trình phê duyệt phát hành. Một retrospective cấp nhóm vẫn có thể mô tả bằng chứng và đề xuất cải tiến, nhưng cần chỉ rõ ai có quyền giải quyết và cách phối hợp liên nhóm.
+When multiple teams share one product, some issues **exceed one team's scope**—such as shared test environments, integration dependencies, or release sign-offs. A single-team retrospective can still document evidence and propose fixes while naming decision owners and cross-team coordination paths.
 
-Không nên đưa mọi vấn đề lên lãnh đạo hoặc mở một cuộc họp mới. Ưu tiên xử lý ở cấp có thể tác động trực tiếp, chỉ chuyển cấp những trở ngại thực sự vượt quyền quyết định hoặc nguồn lực của nhóm.
+Do not escalate every issue upward or spawn unnecessary new meetings. Fix what sits within direct reach, and escalate only blockers genuinely exceeding team authority or resources.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-**1. Họp hồi tưởng đều đặn nhưng không thực hiện hành động.** Mỗi lần họp lại nghe những vấn đề giống nhau. Cách khắc phục là mở đầu bằng việc xem lại hành động kỳ trước, giới hạn số cải tiến mới và chọn tín hiệu kiểm chứng rõ.
+**1. Holding retrospectives regularly with zero follow-through.** Every session replays the same complaints. Fix by reviewing last cycle's action items first, limiting new actions, and naming clear verification signals.
 
-**2. Biến retrospective thành buổi đổ lỗi.** Tập trung vào “ai gây lỗi” làm thành viên che giấu vấn đề và hạn chế học hỏi. Nên xem điều kiện quy trình, thông tin và kỹ thuật đã góp phần gây lỗi thế nào; trách nhiệm cụ thể vẫn có thể được xử lý qua kênh phù hợp.
+**2. Turning retrospectives into blame sessions.** Hunting "who caused the bug" drives concealment and stifles learning. Examine how process, info, and engineering conditions contributed; address individual accountability through appropriate channels.
 
-**3. Liệt kê quá nhiều hành động.** Danh sách dài khiến không hành động nào có đủ thời gian hoặc người thúc đẩy. Chọn một hoặc hai cải tiến có giá trị cao và khả thi trong đợt tiếp theo.
+**3. Listing too many action items.** Long lists leave nothing enough time or ownership. Pick one or two high-impact, feasible changes per cycle.
 
-**4. Chọn giải pháp trước khi hiểu nguyên nhân.** Ví dụ mọi khó khăn giao tiếp đều dẫn tới quyết định “họp hằng ngày thêm 30 phút”. Nếu nguyên nhân thật là thiếu người ra quyết định, nhiều cuộc họp hơn có thể chỉ làm gián đoạn công việc.
+**4. Jumping to solutions before understanding causes.** Every communication hiccup turns into "add 30 minutes to daily meetings." If missing decision owners caused the delay, extra meetings only add interruptions.
 
-**5. Chỉ đo hoạt động, không đo kết quả.** Số buổi họp, số đề xuất hoặc số action được ghi không bảo đảm lead time giảm hay chất lượng cải thiện. Đo thay đổi ở vấn đề ban đầu và xem cả tác dụng phụ.
+**5. Measuring activity instead of results.** Meeting counts, suggestion counts, or recorded action counts do not prove lead time fell or quality rose. Measure shifts in the original problem plus side effects.
 
-**6. Chỉ nhận xét điều tiêu cực.** Nếu nhóm không nhận diện điều đang hoạt động tốt, họ có thể vô tình bỏ đi thực hành hữu ích. Cần hỏi cả “điều gì giúp chúng ta thành công, nên giữ lại?”.
+**6. Discussing only negatives.** Ignoring what works risks accidentally dropping helpful habits. Also ask "what helped us succeed that we should keep?"
 
-**7. Chờ đến cuối dự án mới nhìn lại.** Khi dự án kết thúc, nhiều cơ hội sửa lỗi đã mất. Thực hiện nhìn lại ở nhịp phù hợp và bổ sung khi có sự cố hoặc thay đổi lớn.
+**7. Waiting until project end to reflect.** By then, most chances to correct course are gone. Reflect on a steady rhythm and also after major incidents or shifts.
 
-**8. Coi một công thức retrospective là bắt buộc.** Mỗi nhóm có bối cảnh khác nhau. Có thể đổi kỹ thuật, độ dài hoặc cách thu thập phản hồi, miễn là vẫn học và có điều chỉnh hành vi rõ ràng.
+**8. Treating one retro format as mandatory.** Contexts differ. Vary facilitation formats, durations, or input methods as long as learning yields clear behavior changes.
 
-**9. Thay đổi mọi thứ quá nhanh.** Nếu nhóm liên tục thay WIP, cách chia story, lịch họp và tiêu chí Done trong cùng một tuần, khó xác định thay đổi nào hữu ích. Ưu tiên thử nghiệm nhỏ, quan sát đủ lâu và ghi rõ bối cảnh.
+**9. Changing too much at once.** Altering WIP, story slicing, meeting cadences, and Done criteria all in the same week obscures which change helped. Run small, observable trials with clear context.
 
-## 12. Bài tập tình huống
+## 12. Case Exercise
 
-Một nhóm phát triển ứng dụng thương mại điện tử thường kết thúc Sprint với nhiều hạng mục “gần xong”. Trong ba Sprint gần đây, kiểm thử phát hiện lỗi tích hợp ở cuối Sprint. Thành viên nói rằng:
+An e-commerce team repeatedly ends Sprints with many "nearly done" items. Over the last three Sprints, QA finds integration bugs right at the end. Teammates note:
 
-- Người phát triển đợi đến khi tính năng “đủ lớn” mới mở pull request.
-- Người kiểm thử chỉ nhận bản có thể kiểm tra vào ngày áp chót.
-- Một số câu hỏi về quy tắc giảm giá chưa có người quyết định kịp thời.
-- Các buổi retrospective trước đều ghi “cần cải thiện giao tiếp”, nhưng chưa có thay đổi cụ thể.
+- Developers wait until features feel "big enough" before opening pull requests.
+- Testers receive testable builds only on the second-to-last day.
+- Several discount-rule questions wait days for timely decisions.
+- Past retrospectives wrote "need better communication," with no concrete change.
 
-**Câu hỏi 1:** Những quan sát trên gợi ý ít nhất ba nguyên nhân hoặc điểm nghẽn nào?  
-**Câu hỏi 2:** Hãy đề xuất **một** thử nghiệm cải tiến thực hiện trong Sprint tiếp theo.  
-**Câu hỏi 3:** Ai cần tham gia, cần quan sát tín hiệu gì và khi nào quyết định giữ hay điều chỉnh?  
-**Câu hỏi 4:** Nhóm nên làm gì nếu nguyên nhân chính là thiếu người có quyền quyết định quy tắc giảm giá?
+**Question 1:** Which three root causes or bottlenecks do these observations suggest?  
+**Question 2:** Propose **one** concrete improvement experiment for next Sprint.  
+**Question 3:** Who must participate, what signals will you watch, and when will you decide to keep or adjust?  
+**Question 4:** What should the team do if the main cause is missing someone empowered to decide discount rules?
 
-### Gợi ý lời giải
+### Suggested Analysis
 
-Có thể nhận diện ba nhóm vấn đề: **lô công việc quá lớn và tích hợp muộn**, **kiểm thử bắt đầu muộn**, **chờ quyết định nghiệp vụ**. Chúng có thể tác động lẫn nhau; cần xem dữ liệu thực tế để phân biệt nguyên nhân với hiện tượng.
+Three intertwined issues stand out: **oversized work batches with late integration**, **late testing**, and **waiting on business decisions**. Because they reinforce each other, inspect real item data to separate root causes from symptoms.
 
-Một phương án thử nghiệm:
+One viable experiment:
 
-> “Trong Sprint tới, chia các hạng mục thay đổi quy tắc giảm giá thành lát cắt có thể kiểm thử; mở pull request nhỏ và chạy kiểm thử tích hợp khi một lát cắt sẵn sàng, thay vì chờ đến cuối Sprint.”
+> "Next Sprint, slice discount-rule changes into testable increments; open small pull requests and run integration tests as soon as each slice is ready rather than waiting until Sprint end."
 
-Nhóm có thể giao một thành viên thúc đẩy việc chia nhỏ và một người phối hợp làm rõ yêu cầu với Product Owner hoặc đại diện nghiệp vụ. Tín hiệu quan sát gồm **thời gian chờ review, thời điểm có bản tích hợp để kiểm thử, số lỗi tích hợp phát hiện gần cuối Sprint** và việc các hạng mục có đáp ứng Definition of Done hay không.
+Assign one champion to prompt smaller slicing and one person to align clarifications with the Product Owner or business rep. Watch **review wait times, when integrated builds reach QA, late-Sprint integration defects**, and whether items meet the Definition of Done.
 
-Trong Sprint Retrospective tiếp theo, cả nhóm xem thử nghiệm có được thực hiện, kết quả thay đổi ra sao và có tác dụng phụ không. Nếu vấn đề chính là người có quyền quyết định không sẵn sàng, nhóm nên làm rõ cơ chế phản hồi và **chuyển trở ngại đúng nơi có thẩm quyền**; không thể giải quyết hoàn toàn bằng việc yêu cầu lập trình viên họp nhiều hơn.
+At next Sprint Retrospective, verify whether the experiment actually ran, what shifted, and any side effects. If unavailable decision-makers remain the core blocker, establish clear response expectations and **escalate the organizational impediment**—asking engineers to hold more meetings cannot fix missing authority.
 
-### Tự luyện: biến nhận xét mơ hồ thành hành động
+### Self-Practice: Turn Vague Wishes Into Experiments
 
-Hãy viết lại ba phát biểu sau dưới dạng thử nghiệm có người thúc đẩy, thời hạn và tín hiệu đánh giá:
+Rewrite these three statements as experiments with a champion, timeframe, and evaluation signals:
 
-1. “Chúng ta cần giao tiếp tốt hơn.”
-2. “Review code phải nhanh hơn.”
-3. “Cần giảm lỗi production.”
+1. "We need better communication."
+2. "Code reviews must be faster."
+3. "We need fewer production bugs."
 
-Ví dụ với câu 2: “Trong hai tuần tới, nhóm sẽ dành một khung thời gian review ngắn mỗi ngày làm việc và ưu tiên pull request đã chờ lâu; một thành viên ghi nhận thời gian chờ từ lúc yêu cầu review đến lúc có phản hồi đầu tiên. Retrospective tiếp theo kiểm tra xu hướng và quyết định duy trì hay điều chỉnh.” Đây chỉ là **giả thuyết thử nghiệm**, không phải quy định cố định rằng mọi nhóm phải có khung review mỗi ngày.
+Example for #2: "For the next two weeks, the team will reserve a short daily review window and prioritize oldest waiting PRs; one member tracks wait time from review request to first response. Next retrospective checks the trend to keep or adjust." This is an **experimental hypothesis**, not a permanent rule requiring daily review blocks everywhere.
 
-## 13. Kiểm tra nhanh trước khi kết thúc một lần nhìn lại
+## 13. Quick Pre-Close Check for Any Retrospective
 
-Hãy đối chiếu năm câu hỏi:
+Verify five questions:
 
-1. **Có bằng chứng cụ thể không?** Nhóm nhìn vào tình huống, kết quả hoặc dữ liệu nào?
-2. **Đã hiểu nguyên nhân đến mức đủ hành động chưa?** Còn giả thuyết nào chưa kiểm chứng?
-3. **Có thay đổi nhỏ, khả thi không?** Công việc tiếp theo sẽ khác trước ở điểm nào?
-4. **Có người thúc đẩy và thời điểm xem lại không?** Ai giúp hành động không bị quên?
-5. **Có cách biết cải tiến thành công hay thất bại không?** Nhóm dự kiến đo hoặc quan sát dấu hiệu gì?
+1. **Is it grounded in concrete evidence?** Which cases, outcomes, or data did we examine?
+2. **Do we understand causes well enough to act?** Which assumptions remain unverified?
+3. **Is there a small, feasible change?** What will look different in upcoming work?
+4. **Are champion and review date named?** Who ensures the action isn't forgotten?
+5. **Can we tell whether it succeeded or failed?** What signs or measures will we watch?
 
-Nguyên tắc **“Thường xuyên nhìn lại và điều chỉnh cách làm”** biến cải tiến liên tục thành hoạt động có thể thực hiện: **quan sát trung thực, cùng học hỏi, thử một thay đổi có chủ đích và kiểm tra tác động**. Sản phẩm được cải thiện qua phản hồi của người dùng; chính **cách nhóm tạo ra sản phẩm** cũng cần được cải thiện qua phản hồi của những người thực hiện công việc.
+The principle **"Reflect regularly and adjust"** turns continuous improvement into concrete action: **observe honestly, learn together, test a deliberate change, and check impact**. Products improve through user feedback; **how the team builds the product** must likewise improve through feedback from the people doing the work.

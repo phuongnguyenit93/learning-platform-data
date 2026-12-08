@@ -1,14 +1,14 @@
-# Tháo phụ thuộc vòng bằng điều chỉnh trách nhiệm và quyền sở hữu
+# Breaking Circular Dependencies by Adjusting Responsibilities and Ownership
 
-Phụ thuộc vòng xuất hiện khi hai hoặc nhiều package, module hoặc thành phần cần biết lẫn nhau theo một chu trình. Ví dụ, Application phụ thuộc Infrastructure để dùng repository, trong khi Infrastructure lại import Application để gọi service. Chu trình này làm ranh giới tầng mất ý nghĩa: thay đổi ở một phía dễ kéo theo phía còn lại, khó kiểm thử độc lập và có thể khiến hệ thống build hoặc khởi động phức tạp.
+Circular dependencies occur when two or more packages, modules, or components must know about one another in a cycle. For example, Application depends on Infrastructure to use a repository, while Infrastructure imports Application to call a service. Such cycles erode layer boundaries: changes on one side easily ripple to the other, independent testing becomes difficult, and system builds or startup can become complicated.
 
-Cách tháo phụ thuộc vòng bền vững là xem lại trách nhiệm và quyền sở hữu: thành phần nào thực sự cần khả năng đó, hợp đồng nên thuộc về ai, và implementation nào nên phụ thuộc vào hợp đồng. Đôi khi cần đảo hướng phụ thuộc bằng interface/port; đôi khi cần tách một khái niệm dùng chung có ngữ nghĩa ổn định; cũng có trường hợp phải chuyển trách nhiệm về đúng module sở hữu nó.
+A sustainable way to break circular dependencies is to re-examine responsibilities and ownership: which component actually needs the capability, who should own the contract, and which implementation should depend on that contract. Sometimes dependency direction must be inverted with an interface/port; sometimes a shared concept with stable semantics should be extracted; and sometimes a responsibility must be moved to the module that owns it.
 
-Trong module **Học tổ chức phần mềm theo kiến trúc phân tầng**, việc tháo chu trình giúp giữ hướng phụ thuộc hợp lý giữa Presentation, Application, Domain và Data Access/Infrastructure. Mục tiêu là làm rõ quyền sở hữu và giới hạn thay đổi, không phải chỉ làm cho công cụ build hết báo lỗi.
+In the **Learning Software Organization with Layered Architecture** module, breaking cycles keeps dependency direction sound across Presentation, Application, Domain, and Data Access/Infrastructure. The goal is to clarify ownership and bound change impact—not merely to silence build tool errors.
 
-## 1. Phụ thuộc vòng là gì?
+## 1. What is a circular dependency?
 
-Một phụ thuộc vòng xảy ra khi có một đường đi từ thành phần A qua các thành phần khác rồi quay lại A. Ví dụ:
+A circular dependency occurs when there is a path from component A through other components and back to A. For example:
 
 ~~~mermaid
 flowchart LR
@@ -16,13 +16,13 @@ flowchart LR
     I --> A
 ~~~
 
-Ở mức package, có thể thấy chu trình:
+At the package level, you may see a cycle:
 
-- Package application.order import lớp trong infrastructure.persistence.
-- Package infrastructure.persistence import use case hoặc service trong application.order.
-- Hai package không thể thay đổi độc lập; một số cấu trúc module còn không thể biên dịch nếu chúng được tách thành các module build riêng.
+- Package `application.order` imports classes in `infrastructure.persistence`.
+- Package `infrastructure.persistence` imports use cases or services in `application.order`.
+- The two packages cannot change independently; some module setups will not even compile if split into separate build modules.
 
-Chu trình cũng có thể xuất hiện ở cấp module:
+Cycles can also appear at the module level:
 
 ~~~mermaid
 flowchart LR
@@ -31,42 +31,42 @@ flowchart LR
     M3 --> M1
 ~~~
 
-Cần phân biệt phụ thuộc mã nguồn với luồng gọi lúc chạy. Một Application service gọi interface repository, còn adapter Infrastructure triển khai interface đó là một cách thiết kế hợp lệ: mã nguồn Infrastructure phụ thuộc vào hợp đồng do Application sở hữu, nhưng luồng gọi lúc chạy đi từ Application qua interface tới adapter. Đây không phải chu trình phụ thuộc mã nguồn.
+Distinguish source code dependencies from runtime call flows. An Application service calling a repository interface while an Infrastructure adapter implements that interface is a valid design: Infrastructure source code depends on a contract owned by Application, whereas the runtime call flows from Application through the interface to the adapter. That is not a source-code dependency cycle.
 
-Ngoài ra, Spring có thể gặp circular bean dependency khi bean A cần bean B và bean B cần bean A trong lúc khởi tạo. Đây là vấn đề ở đồ thị object lúc chạy, có liên quan nhưng không hoàn toàn giống phụ thuộc package/module. Sửa bằng cách bật cơ chế xử lý circular reference hoặc dùng lazy injection có thể làm ứng dụng khởi động được, nhưng thường che giấu việc trách nhiệm đang đan xen. Hãy tìm nguyên nhân thiết kế trước khi chọn giải pháp cấu hình.
+Additionally, Spring can encounter a circular bean dependency when bean A requires bean B and bean B requires bean A during initialization. This is an issue in the runtime object graph—related to, yet not identical with, package/module dependencies. Fixing it by enabling circular reference handling or using lazy injection can get the application to boot, but it often masks intertwined responsibilities. Look for the design root cause before picking a configuration workaround.
 
-## 2. Vì sao phụ thuộc vòng làm hệ thống khó thay đổi?
+## 2. Why do circular dependencies make a system hard to change?
 
-Một chu trình thường tạo ra một số vấn đề:
+A cycle typically causes several problems:
 
-- **Không rõ quyền sở hữu:** hai module cùng định nghĩa hoặc sửa cùng một khái niệm, không có bên chịu trách nhiệm cuối cùng.
-- **Thay đổi lan truyền:** thay đổi một DTO, interface hoặc entity buộc nhiều module cập nhật đồng thời.
-- **Khó kiểm thử riêng:** để kiểm thử một package phải dựng thêm các thành phần ở phía còn lại.
-- **Khó tái sử dụng:** module muốn được dùng ở nơi khác lại kéo theo cả module phụ thuộc ngược.
-- **Build và triển khai bị ràng buộc:** module không thể build độc lập hoặc phải build theo một nhóm lớn.
-- **Khó hiểu luồng điều khiển:** người đọc phải lần qua nhiều lớp để biết ai sở hữu quy tắc và ai chỉ cung cấp kỹ thuật.
+- **Unclear ownership:** two modules both define or mutate the same concept, with no single party ultimately responsible.
+- **Cascading changes:** modifying a DTO, interface, or entity forces multiple modules to update simultaneously.
+- **Hard to test in isolation:** testing one package requires standing up components from the other side.
+- **Hard to reuse:** reusing a module elsewhere pulls along the reverse-dependent modules as well.
+- **Coupled builds and deployments:** modules cannot be built independently or must be built as a large group.
+- **Hard-to-follow control flow:** readers must trace across multiple layers to see who owns rules and who only provides technical mechanics.
 
-Không phải mọi liên kết hai chiều ở runtime đều là lỗi. Hai object có thể giữ tham chiếu qua lại vì mô hình miền cần điều đó. Nhưng phụ thuộc mã nguồn giữa các tầng hoặc module cần được kiểm soát rõ. Đặc biệt, Domain không nên import Presentation hoặc Infrastructure chỉ để gọi một tiện ích kỹ thuật.
+Not every bidirectional link at runtime is a bug. Two objects can hold references to each other when the domain model requires it. However, source-code dependencies between layers or modules must be strictly controlled. In particular, Domain should not import Presentation or Infrastructure merely to invoke a technical utility.
 
-## 3. Tìm chu trình trước khi sửa
+## 3. Finding cycles before fixing them
 
-Đừng bắt đầu bằng cách chuyển file sang một package khác theo cảm tính. Trước tiên hãy xác định các nút và cạnh trong đồ thị phụ thuộc:
+Do not start by moving files into another package by intuition. First identify the nodes and edges in the dependency graph:
 
-- Nút có thể là package, module build, service hoặc bean.
-- Cạnh A → B nghĩa là A cần biết mã nguồn hoặc hợp đồng của B.
-- Một chu trình là đường đi có thể quay về nút ban đầu.
+- Nodes can be packages, build modules, services, or beans.
+- Edge `A -> B` means A needs to know the source code or contract of B.
+- A cycle is a path that returns to the starting node.
 
-Có thể dùng IDE, công cụ phân tích dependency, Gradle/Maven dependency report hoặc công cụ kiểm tra kiến trúc như ArchUnit để tìm liên kết. Khi phân tích, phân loại từng cạnh:
+You can use your IDE, dependency analysis tools, Gradle/Maven dependency reports, or architecture verification tools like ArchUnit to find links. During analysis, classify each edge:
 
-| Loại phụ thuộc | Ví dụ | Câu hỏi cần đặt |
+| Dependency type | Example | Question to ask |
 |---|---|---|
-| Kiểu dữ liệu | Application import JPA entity | Kiểu này thuộc ngữ nghĩa của tầng nào? |
-| Gọi service | Infrastructure gọi trực tiếp Application service | Có cần một port hoặc event không? |
-| Repository | Application phụ thuộc Spring Data interface | Application có đang biết framework lưu trữ không? |
-| DTO | Hai tầng dùng chung một DTO tổng hợp | Hợp đồng này phục vụ giao thức hay use case? |
-| Tiện ích | Hai module cùng import một helper | Helper có ý nghĩa ổn định và chủ sở hữu rõ ràng không? |
+| Data type | Application imports JPA entity | Which layer's semantics does this type belong to? |
+| Service call | Infrastructure directly calls Application service | Is a port or event needed? |
+| Repository | Application depends on Spring Data interface | Is Application aware of the storage framework? |
+| DTO | Two layers share a composite DTO | Does this contract serve the protocol or the use case? |
+| Utility | Two modules import the same helper | Does the helper have stable meaning and a clear owner? |
 
-Ví dụ, đồ thị có thể trông như sau:
+For example, the graph might look like:
 
 ~~~text
 application.order
@@ -78,18 +78,18 @@ infrastructure.persistence
   -> domain.order
 ~~~
 
-Ở đây, application.order cần repository JPA để lưu đơn hàng, còn adapter persistence cần application.order để lấy kiểu command hoặc gọi service. Cả hai chiều đều có thể được giải quyết bằng cách đưa hợp đồng về đúng phía sở hữu.
+Here, `application.order` needs the JPA repository to save orders, while the persistence adapter needs `application.order` to fetch command types or call a service. Both directions can be resolved by placing contracts on the proper owning side.
 
-Khi chu trình đi qua nhiều module, hãy tìm strongly connected component (SCC): nhóm các nút mà mỗi nút đều có đường đi tới mọi nút còn lại. Một SCC có nhiều module thường là dấu hiệu cần xem xét ranh giới module hoặc quyền sở hữu hợp đồng. Không nhất thiết phải tách tất cả các cạnh trong SCC; hãy chọn cạnh có ý nghĩa sai rõ nhất.
+When a cycle spans multiple modules, look for strongly connected components (SCCs): groups of nodes where every node has a path to every other node. A multi-module SCC usually signals the need to review module boundaries or contract ownership. You do not necessarily have to cut every edge in the SCC; start with the edge whose direction is most clearly wrong.
 
-## 4. Đặt hợp đồng ở phía cần khả năng đó
+## 4. Placing the contract on the side that needs the capability
 
-Một cách tháo vòng phổ biến là để bên cần một khả năng định nghĩa interface, còn bên cung cấp khả năng triển khai interface đó.
+A common way to break a cycle is to let the side needing a capability define the interface, while the side providing that capability implements it.
 
-Ví dụ ban đầu có phụ thuộc ngược:
+Initial example with a reverse dependency:
 
 ~~~java
-// Application gọi trực tiếp implementation của Infrastructure
+// Application directly calls Infrastructure implementation
 public class PlaceOrderService {
     private final JpaOrderRepositoryAdapter repository;
 
@@ -99,9 +99,9 @@ public class PlaceOrderService {
 }
 ~~~
 
-Nếu adapter cũng import Application để dùng command hoặc gọi service, hai module bị khóa vào nhau.
+If the adapter also imports Application to use commands or call services, the two modules are locked together.
 
-Chuyển sang port do Application sở hữu:
+Switch to an Application-owned port:
 
 ~~~java
 package com.example.shop.application.port;
@@ -112,7 +112,7 @@ public interface OrderStore {
 }
 ~~~
 
-Application service chỉ phụ thuộc hợp đồng:
+The Application service depends only on the contract:
 
 ~~~java
 package com.example.shop.application.order;
@@ -136,7 +136,7 @@ public class PlaceOrderService {
 }
 ~~~
 
-Infrastructure phụ thuộc vào port để triển khai:
+Infrastructure depends on the port to implement it:
 
 ~~~java
 package com.example.shop.infrastructure.persistence;
@@ -162,7 +162,7 @@ public class JpaOrderStoreAdapter implements OrderStore {
 }
 ~~~
 
-Đồ thị phụ thuộc sau thay đổi:
+Dependency graph after the change:
 
 ~~~mermaid
 flowchart LR
@@ -176,38 +176,38 @@ flowchart LR
     I --> D
 ~~~
 
-Cả Application và Infrastructure cùng biết hợp đồng OrderStore; Infrastructure biết Domain model cần ánh xạ. Application không cần import JpaOrderStoreAdapter hoặc Spring Data. Lúc chạy, dependency injection cung cấp adapter phù hợp.
+Both Application and Infrastructure know the `OrderStore` contract; Infrastructure knows the Domain model it must map. Application does not need to import `JpaOrderStoreAdapter` or Spring Data. At runtime, dependency injection provides the appropriate adapter.
 
-Port nên diễn đạt nhu cầu của use case, không sao chép nguyên vẹn interface của thư viện. Nếu interface có các kiểu như EntityManager, JpaRepository hoặc Page của Spring Data, chi tiết framework vẫn đang rò vào tầng cao.
+Ports should express use case needs rather than copying library interfaces verbatim. If an interface exposes types like `EntityManager`, `JpaRepository`, or Spring Data `Page`, framework details are still leaking into higher layers.
 
-## 5. Chuyển kiểu dữ liệu về đúng chủ sở hữu
+## 5. Moving data types back to their rightful owners
 
-Một chu trình thường tồn tại vì hai module dùng chung một kiểu nhưng không thống nhất ai sở hữu nó. Ví dụ, Application định nghĩa OrderRequest, còn Infrastructure import kiểu này để dựng entity; đồng thời Application import entity để xử lý use case.
+A cycle often persists because two modules share a type without agreeing on who owns it. For example, Application defines `OrderRequest`, and Infrastructure imports it to construct entities; meanwhile Application imports entities to execute use cases.
 
-Hãy tách kiểu theo ngữ nghĩa:
+Separate types by semantics:
 
-- Presentation sở hữu request/response DTO của HTTP.
-- Application sở hữu command, query, input/output model và port của use case.
-- Domain sở hữu entity, value object và quy tắc miền.
-- Infrastructure sở hữu JPA entity, projection kỹ thuật và kiểu của client bên ngoài.
+- Presentation owns HTTP request/response DTOs.
+- Application owns use case commands, queries, input/output models, and ports.
+- Domain owns entities, value objects, and domain rules.
+- Infrastructure owns JPA entities, technical projections, and external client types.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Presentation: mô tả JSON client gửi
+// Presentation: describes JSON sent by the client
 public record PlaceOrderRequest(
         UUID productId,
         int quantity
 ) {}
 
-// Application: mô tả ý định của ca sử dụng
+// Application: describes the intent of the use case
 public record PlaceOrderCommand(
         CustomerId customerId,
         ProductId productId,
         Quantity quantity
 ) {}
 
-// Domain: biểu diễn khái niệm nghiệp vụ
+// Domain: represents a business concept
 public record Quantity(int value) {
     public Quantity {
         if (value <= 0) {
@@ -216,7 +216,7 @@ public record Quantity(int value) {
     }
 }
 
-// Infrastructure: cấu trúc lưu trữ, ví dụ rút gọn
+// Infrastructure: storage structure, condensed example
 @Entity
 public class OrderJpaEntity {
     @Id
@@ -228,13 +228,13 @@ public class OrderJpaEntity {
 }
 ~~~
 
-Presentation ánh xạ request thành command. Application dùng command để gọi Domain. Adapter Infrastructure chuyển đổi giữa Domain và JPA entity. Việc có mapping ở ranh giới không phải dấu hiệu kiến trúc sai; đó là cách giữ mỗi tầng sở hữu biểu diễn phù hợp với trách nhiệm của nó.
+Presentation maps requests into commands. Application uses commands to invoke Domain. Infrastructure adapters translate between Domain and JPA entities. Having mapping at boundaries is not a sign of bad architecture; it is how each layer keeps representations aligned with its responsibilities.
 
-Không nên tạo một module common để chứa tất cả DTO và entity chỉ nhằm phá chu trình. Nếu common lại import Application hoặc Infrastructure thì chu trình chỉ được chuyển vị trí. Nếu common chứa kiểu không có ngữ nghĩa chung ổn định, nó sẽ trở thành nơi phụ thuộc tập trung.
+Do not create a `common` module to hold every DTO and entity solely to break a cycle. If `common` imports Application or Infrastructure, the cycle has only been relocated. If `common` holds types without stable shared semantics, it turns into a dependency magnet.
 
-## 6. Tách abstraction dùng chung khi có ngữ nghĩa thật sự chung
+## 6. Extracting a shared abstraction when semantics are truly shared
 
-Đôi khi hai module phụ thuộc lẫn nhau vì cả hai cùng cần một khái niệm thực sự độc lập, ví dụ Money, Currency hoặc một kiểu định danh dùng chung trong cùng miền. Có thể tách khái niệm đó thành module nhỏ hơn, có chủ sở hữu rõ ràng và không phụ thuộc ngược vào hai module ban đầu.
+Sometimes two modules depend on each other because both genuinely need an independent concept—such as `Money`, `Currency`, or a shared identifier within the same domain. You can extract that concept into a smaller module with clear ownership that has no reverse dependencies on the original two modules.
 
 ~~~mermaid
 flowchart TD
@@ -245,15 +245,15 @@ flowchart TD
     B --> S
 ~~~
 
-Cách này phù hợp khi module mới chứa một tập kiểu nhỏ, ổn định và có ý nghĩa độc lập. Không nên đưa logic điều phối của Orders hoặc Billing vào Shared chỉ để làm đồ thị không còn chu trình. Module shared phải có API hẹp, quy tắc tương thích và người chịu trách nhiệm.
+This approach fits when the new module holds a small, stable set of independently meaningful types. Do not move orchestration logic from Orders or Billing into Shared simply to remove cycles from the graph. A shared module must have a narrow API, compatibility rules, and an explicit owner.
 
-Nếu khái niệm chỉ có ý nghĩa trong một bounded context, không nhất thiết phải dùng chung một class giữa các context. Có thể để mỗi context sở hữu kiểu riêng và ánh xạ ở ranh giới. Hai kiểu có cùng tên hoặc cùng cấu trúc không nhất thiết phải là cùng một hợp đồng.
+If a concept makes sense only inside one bounded context, you do not have to share a single class across contexts. Each context can own its own type and map at the boundary. Two types with the same name or structure do not necessarily represent the same contract.
 
-## 7. Tách giao tiếp hai chiều bằng event hoặc mediator khi phù hợp
+## 7. Decoupling bidirectional communication with events or a mediator when appropriate
 
-Một chu trình khác xuất hiện khi hai module gọi service của nhau trực tiếp. Ví dụ, OrderService gọi BillingService để thu tiền, còn BillingService gọi OrderService để cập nhật trạng thái đơn.
+Another cycle appears when two modules call each other's services directly. For instance, `OrderService` calls `BillingService` to charge payment, while `BillingService` calls `OrderService` to update order status.
 
-Trước khi chuyển sang event, hãy xác định liệu hai bước có thật sự cần gọi đồng bộ hay không. Nếu Billing chỉ cần thông báo rằng thanh toán đã được xác nhận, nó có thể phát một event; Order xử lý event đó qua một handler do phía Order sở hữu.
+Before switching to events, determine whether the two steps truly require synchronous calls. If Billing only needs to notify that payment was confirmed, it can publish an event; Orders handles that event via an Orders-owned handler.
 
 ~~~mermaid
 flowchart LR
@@ -264,34 +264,34 @@ flowchart LR
     H --> O
 ~~~
 
-Event tách phụ thuộc trực tiếp giữa hai module, nhưng tạo ra các yêu cầu mới: schema event, versioning, xử lý lặp, thứ tự, retry và eventual consistency. Nếu cần kết quả tức thời, có thể dùng một port ở phía gọi và adapter ở phía tích hợp. Event không phải cách sửa mặc định cho mọi chu trình.
+Events remove direct dependencies between two modules, but introduce new requirements: event schemas, versioning, duplicate handling, ordering, retries, and eventual consistency. If an immediate result is required, use a port on the caller side and an adapter on the integration side. Events are not the default fix for every cycle.
 
-Một mediator hoặc application orchestrator cũng có thể điều phối nhiều module mà không để chúng gọi trực tiếp lẫn nhau. Tuy nhiên, mediator cần có trách nhiệm rõ ràng và không nên trở thành một service trung tâm chứa toàn bộ nghiệp vụ của các module.
+A mediator or application orchestrator can also coordinate multiple modules without letting them call each other directly. However, a mediator must have a clear responsibility and should not become a central service holding all business logic across modules.
 
-## 8. Điều chỉnh trách nhiệm thay vì chỉ di chuyển interface
+## 8. Adjusting responsibilities rather than merely moving interfaces
 
-Có những chu trình xuất hiện vì một module đang làm việc thuộc trách nhiệm của module khác. Ví dụ:
+Some cycles arise because one module is doing work that belongs to another module. For example:
 
-- Infrastructure gọi Application để yêu cầu Application tự chuyển đổi JPA entity.
-- Domain gọi một service gửi email vì nghiệp vụ cần thông báo.
-- Presentation truy cập repository vì Application chưa có use case phù hợp.
-- Một module báo cáo gọi ngược vào module đơn hàng để lấy dữ liệu nội bộ thay vì dùng query contract.
+- Infrastructure calls Application to ask Application to convert JPA entities itself.
+- Domain calls an email-sending service because the business requires notifications.
+- Presentation accesses a repository because Application lacks the needed use case.
+- A reporting module calls back into the orders module to fetch internal data instead of using a query contract.
 
-Hãy chuyển trách nhiệm về đúng tầng:
+Move responsibilities back to the right layer:
 
-| Trách nhiệm đặt sai | Điều chỉnh |
+| Misplaced responsibility | Adjustment |
 |---|---|
-| Application biết JPA entity và repository của Spring | Đưa port và kiểu dữ liệu use case vào Application; adapter Infrastructure ánh xạ |
-| Domain gửi email hoặc gọi HTTP | Domain thể hiện sự kiện/ý định; Application điều phối, Infrastructure thực hiện |
-| Presentation truy cập database trực tiếp | Tạo use case/query port trong Application |
-| Infrastructure gọi ngược controller hoặc application service | Để adapter thực hiện port; hoặc phát event để use case thích hợp xử lý |
-| Shared module chứa logic riêng của nhiều module | Đưa logic về module sở hữu; chỉ giữ kiểu thực sự dùng chung |
+| Application knows JPA entities and Spring repositories | Put ports and use case data types in Application; Infrastructure adapters map them |
+| Domain sends emails or makes HTTP calls | Domain expresses events/intent; Application orchestrates, Infrastructure executes |
+| Presentation accesses the database directly | Create a use case/query port in Application |
+| Infrastructure calls back into controllers or application services | Have adapters implement ports, or emit events for the appropriate use case to handle |
+| Shared module holds module-specific logic for many modules | Return logic to owning modules; keep only genuinely shared types |
 
-Nếu chỉ chuyển interface mà vẫn để tầng thấp quyết định quy tắc nghiệp vụ, chu trình có thể biến mất về mặt import nhưng quyền sở hữu vẫn sai. Hãy kiểm tra cả vị trí định nghĩa, dữ liệu mà interface sử dụng và nơi quyết định hành vi.
+If you only move an interface while still letting a lower layer decide business rules, import cycles may vanish, yet ownership remains wrong. Check interface location, data types used by the interface, and where behavior decisions are made.
 
-## 9. Phân biệt chu trình module với circular bean trong Spring
+## 9. Distinguishing module cycles from circular beans in Spring
 
-Spring có thể báo lỗi tạo bean khi A phụ thuộc B và B phụ thuộc A qua constructor injection. Ví dụ:
+Spring reports bean creation errors when A depends on B and B depends on A via constructor injection. For example:
 
 ~~~java
 @Service
@@ -305,37 +305,37 @@ public class BillingService {
 }
 ~~~
 
-Cả hai bean cần nhau để khởi tạo, nên container không thể tạo một bean hoàn chỉnh trước bean còn lại theo cách thông thường.
+Both beans require each other for instantiation, so the container cannot construct one completely before the other under normal initialization.
 
-Cách xử lý tốt thường là thay đổi trách nhiệm:
+Better fixes usually adjust responsibilities:
 
-- Tách use case điều phối hai thao tác thành một application service thứ ba.
-- Định nghĩa port ở phía cần khả năng và để adapter cung cấp.
-- Dùng event nếu phản hồi không cần đồng bộ.
-- Tách logic dùng chung thành một thành phần nhỏ có ý nghĩa độc lập.
+- Extract a third application service for the use case orchestrating both operations.
+- Define a port on the side needing the capability and have an adapter provide it.
+- Use events if synchronous feedback is unnecessary.
+- Extract shared logic into a small, independently meaningful component.
 
-Dùng @Lazy hoặc setter injection đôi khi có thể trì hoãn việc giải quyết tham chiếu, nhưng không tự loại bỏ coupling. Chỉ dùng khi có lý do vòng đời cụ thể và đã hiểu tác động. Không bật circular reference toàn cục để che một chu trình thiết kế.
+Using `@Lazy` or setter injection can sometimes defer reference resolution, but does not eliminate coupling. Use them only for specific lifecycle reasons whose impact is understood. Do not enable global circular references just to hide a design cycle.
 
-## 10. Quy trình refactor tăng dần trong hệ thống hiện có
+## 10. Incremental refactoring workflow in an existing system
 
-Tháo phụ thuộc vòng trong hệ thống đang chạy cần giữ hành vi và giảm rủi ro. Có thể thực hiện theo từng bước:
+Breaking circular dependencies in a running system requires preserving behavior and minimizing risk. You can proceed step by step:
 
-1. **Ghi nhận chu trình:** xác định package/module/bean tham gia và các import hoặc lời gọi tạo thành vòng.
-2. **Xác định mục tiêu:** chọn hướng phụ thuộc mong muốn dựa trên trách nhiệm của các tầng.
-3. **Tìm chủ sở hữu hợp đồng:** quyết định interface và kiểu dữ liệu thuộc Application, Domain, Presentation hay provider bên ngoài.
-4. **Tạo abstraction hẹp:** định nghĩa port hoặc query contract chỉ chứa khả năng thực sự cần.
-5. **Viết adapter:** chuyển implementation hiện tại sang adapter phụ thuộc port và ánh xạ kiểu ở ranh giới.
-6. **Chuyển callers:** thay phụ thuộc lớp cụ thể bằng interface; dùng constructor injection.
-7. **Xóa đường phụ thuộc cũ:** gỡ import, method chuyển tiếp và kiểu dùng chung không còn cần thiết.
-8. **Kiểm tra lại đồ thị:** xác minh chu trình đã biến mất ở cấp package/module/bean mà không tạo vòng mới.
-9. **Chạy kiểm thử phù hợp:** unit test use case, adapter integration test và test luồng quan trọng.
-10. **Triển khai theo lát nhỏ:** nếu thay đổi rộng, giữ các bước tương thích tạm thời rồi xóa adapter cũ sau khi callers đã chuyển hết.
+1. **Record the cycle:** identify participating packages/modules/beans and the imports or calls forming the loop.
+2. **Define the target:** choose the desired dependency direction based on layer responsibilities.
+3. **Identify contract ownership:** decide whether interfaces and data types belong to Application, Domain, Presentation, or an external provider.
+4. **Create a narrow abstraction:** define a port or query contract containing only the capabilities actually needed.
+5. **Write an adapter:** move the current implementation into an adapter depending on the port and mapping types at the boundary.
+6. **Migrate callers:** replace concrete class dependencies with the interface using constructor injection.
+7. **Remove old dependency paths:** remove obsolete imports, forwarding methods, and shared types.
+8. **Re-check the graph:** verify the cycle is gone at package/module/bean levels without introducing a new cycle.
+9. **Run appropriate tests:** use case unit tests, adapter integration tests, and critical flow tests.
+10. **Roll out in small slices:** if changes are broad, keep temporary compatibility steps and remove old adapters once all callers migrate.
 
-Một refactor tốt có thể thay đổi package hoặc module trong nhiều commit nhỏ. Không nên di chuyển hàng loạt file và đổi tên cùng lúc nếu điều đó khiến khó xác định thay đổi nào gây lỗi.
+A good refactoring can adjust packages or modules across several small commits. Avoid moving and renaming large numbers of files simultaneously if doing so makes it difficult to pinpoint which change caused an error.
 
-## 11. Kiểm soát hướng phụ thuộc bằng kiểm thử kiến trúc
+## 11. Enforcing dependency direction with architecture tests
 
-Sau khi tháo chu trình, cần ngăn nó quay lại. Có thể dùng ArchUnit để kiểm tra package Domain không phụ thuộc Presentation hoặc Infrastructure:
+After breaking a cycle, prevent it from returning. You can use ArchUnit to verify that the Domain package does not depend on Presentation or Infrastructure:
 
 ~~~java
 @AnalyzeClasses(packages = "com.example.shop")
@@ -364,36 +364,35 @@ class LayerRulesTest {
 }
 ~~~
 
-Các rule cần điều chỉnh theo package thật của dự án. Nếu dùng module build riêng, Gradle/Maven cũng có thể ngăn module khai báo dependency trái hướng. Architecture test không thay thế review thiết kế, nhưng biến một số nguyên tắc thành kiểm tra tự động.
+Rules must match the project's real package layout. When using separate build modules, Gradle/Maven can also prevent modules from declaring reverse dependencies. Architecture tests do not replace design reviews, but they turn key rules into automated checks.
 
-Cũng cần kiểm tra dependency graph của Spring context nếu ứng dụng có nhiều bean. Một bài test khởi động context giúp phát hiện circular bean dependency, nhưng không thay thế kiểm tra dependency source giữa package/module.
+Also verify the Spring context dependency graph if the application has many beans. A context startup test helps catch circular bean dependencies, though it does not replace source dependency checks across packages/modules.
 
-## 12. Các lỗi thường gặp khi tháo phụ thuộc vòng
+## 12. Common mistakes when breaking circular dependencies
 
-| Cách xử lý | Vì sao chưa đủ | Cách tiếp cận tốt hơn |
+| Approach | Why it falls short | Better approach |
 |---|---|---|
-| Chuyển interface vào package common tùy tiện | Không xác định chủ sở hữu và có thể tạo coupling mới | Đặt port ở phía cần khả năng; chỉ tách shared type khi có ngữ nghĩa độc lập |
-| Dùng @Lazy để Spring khởi động | Che circular bean reference, không sửa trách nhiệm | Tách orchestration, port hoặc event |
-| Tạo một module Shared chứa mọi thứ | Shared trở thành nơi tập trung phụ thuộc | Giữ module nhỏ, ổn định và có owner |
-| Chuyển class qua package nhưng giữ nguyên imports | Đồ thị phụ thuộc không thay đổi | Kiểm tra cạnh phụ thuộc sau mỗi bước |
-| Dùng event cho mọi lời gọi | Thêm eventual consistency và vận hành không cần thiết | Chọn event khi giao tiếp bất đồng bộ phù hợp nghiệp vụ |
-| Tạo interface cho từng class | Tăng abstraction nhưng không giải quyết quyền sở hữu | Tạo interface khi có ranh giới, khả năng thay thế hoặc nhu cầu kiểm thử thực |
-| Xóa một cạnh nhưng bỏ mất hành vi | Hệ thống build được nhưng use case không còn hoàn chỉnh | Viết test hành vi trước và sau refactor |
+| Moving interfaces into a `common` package arbitrarily | Fails to establish ownership and can introduce new coupling | Place ports on the side needing the capability; extract shared types only when independently meaningful |
+| Using `@Lazy` to make Spring boot | Masks circular bean references without fixing responsibilities | Separate orchestration, ports, or events |
+| Creating a `Shared` module holding everything | `Shared` turns into a dependency bottleneck | Keep modules small, stable, and explicitly owned |
+| Moving classes across packages while keeping the same imports | Dependency graph remains unchanged | Check dependency edges after every step |
+| Using events for every call | Adds eventual consistency and unnecessary operational complexity | Choose events when asynchronous communication fits the business |
+| Creating an interface for every class | Adds abstraction without solving ownership | Create interfaces where boundaries, substitutability, or real testing needs exist |
+| Deleting an edge while dropping behavior | System builds, yet use cases become incomplete | Write behavioral tests before and after refactoring |
 
-## 13. Checklist xác minh sau refactor
+## 13. Post-refactoring verification checklist
 
-Sau khi thay đổi, hãy xác minh:
+After making changes, verify:
 
-1. Đồ thị package/module không còn chu trình ở ranh giới đã chọn.
-2. Domain không import Presentation, Infrastructure hoặc framework kỹ thuật.
-3. Application phụ thuộc vào port/contract thay vì adapter cụ thể.
-4. Infrastructure triển khai hợp đồng và giữ mapping kỹ thuật bên trong.
-5. Presentation gọi use case, không truy cập persistence trực tiếp.
-6. Không có module common mới chứa trách nhiệm chưa rõ chủ sở hữu.
-7. Spring context khởi động mà không cần circular bean workaround.
-8. Unit test, integration test và architecture test đều kiểm tra đúng ranh giới.
-9. Hành vi nghiệp vụ trước và sau refactor vẫn tương đương.
-10. Các abstraction tạm thời hoặc adapter chuyển tiếp đã được lên kế hoạch loại bỏ.
+1. Package/module graphs contain no cycles across chosen boundaries.
+2. Domain does not import Presentation, Infrastructure, or technical frameworks.
+3. Application depends on ports/contracts instead of concrete adapters.
+4. Infrastructure implements contracts and keeps technical mappings internal.
+5. Presentation calls use cases and does not access persistence directly.
+6. No new `common` module holds unowned responsibilities.
+7. Spring context boots without circular bean workarounds.
+8. Unit tests, integration tests, and architecture tests validate the right boundaries.
+9. Business behavior before and after refactoring remains equivalent.
+10. Temporary abstractions or transitional adapters are scheduled for removal.
 
-Tháo phụ thuộc vòng bằng điều chỉnh trách nhiệm và quyền sở hữu là một hoạt động thiết kế, không chỉ là thao tác sửa import. Khi hợp đồng nằm ở nơi có ngữ nghĩa phù hợp, tầng cần khả năng phụ thuộc vào abstraction và tầng kỹ thuật triển khai abstraction đó, hệ thống có thể giữ hướng phụ thuộc rõ ràng. Refactor từng bước cùng kiểm thử kiến trúc giúp loại bỏ chu trình mà vẫn bảo toàn hành vi của hệ thống hiện có.
-
+Breaking circular dependencies by adjusting responsibilities and ownership is a design activity, not merely an import-editing exercise. When contracts sit where their semantics belong, higher layers depend on abstractions, and technical layers implement those abstractions, the system can maintain clear dependency direction. Incremental refactoring combined with architecture tests eliminates cycles while preserving the behavior of the existing system.

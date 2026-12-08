@@ -1,124 +1,124 @@
-# Nhánh và cận cho bài toán người du lịch
+# Branch and Bound for the Traveling Salesperson Problem
 
-**Bài toán người du lịch** (*Traveling Salesperson Problem – TSP*) yêu cầu tìm một hành trình có tổng chi phí nhỏ nhất, xuất phát từ một thành phố, thăm **mỗi thành phố còn lại đúng một lần** rồi quay về điểm xuất phát. Nếu xem thành phố là đỉnh và tuyến đi là cạnh/cung, đó là bài tìm **chu trình Hamilton có trọng số nhỏ nhất**.
+The **Traveling Salesperson Problem (TSP)** asks for a tour of minimum total cost that starts at one city, visits **every other city exactly once**, and returns to the starting city. Viewing cities as vertices and routes as edges/arcs, this is the problem of finding a **minimum-weight Hamiltonian cycle**.
 
-**Nhánh và cận** (*branch and bound – B&B*) giải bài toán tối ưu này bằng cách kết hợp **tìm kiếm có hệ thống** và **chứng minh rằng nhiều nhánh không thể cải thiện nghiệm tốt nhất đã tìm thấy**. Ta xây từng đoạn đường, giữ một **cận trên** từ một hành trình hoàn chỉnh và tính **cận dưới** cho mọi cách hoàn thành nhánh hiện tại. Khi cận dưới đã không thể tốt hơn cận trên, ta bỏ cả cây con mà **không cần liệt kê tất cả hoán vị**.
+**Branch and bound (B&B)** solves this optimization problem by combining **systematic search** with **proofs that many branches cannot improve upon the best solution already found**. We build path segments one by one, keep an **upper bound** from a complete tour, and compute a **lower bound** over all ways to complete the current branch. Once the lower bound can no longer beat the upper bound, we discard the entire subtree **without enumerating all permutations**.
 
-Ba điều cần hiểu trước khi lập trình:
+Three things to understand before coding:
 
-1. **Ràng buộc lời giải:** Xuất phát ở một đỉnh cố định, mỗi đỉnh khác xuất hiện đúng một lần, phải có cung quay về đỉnh xuất phát.
-2. **Cận dưới phải an toàn:** Giá trị ước lượng phải **không lớn hơn** chi phí của bất kỳ cách hoàn tất hợp lệ nào từ trạng thái hiện tại. Cận “ước lượng nhanh” nhưng quá lớn có thể cắt mất nghiệm tối ưu.
-3. **Khôi phục trạng thái khi quay lui:** Khi thử một thành phố tiếp theo, phải đánh dấu đã thăm, tiếp tục tìm kiếm rồi **bỏ đánh dấu** trước khi thử nhánh khác.
+1. **Solution constraints:** Start at a fixed vertex, visit every other vertex exactly once, and have an arc returning to the start vertex.
+2. **Lower bound must be safe:** The estimated value must be **no larger than** the cost of any valid completion from the current state. A "quick estimate" bound that is too high can prune away the optimal solution.
+3. **Restore state when backtracking:** After trying a next city, mark it visited, continue searching, and then **unmark** it before trying another branch.
 
-Bài học phân biệt bài toán có hướng/bất đối xứng với vô hướng/đối xứng; trình bày cận dưới dựa trên **cạnh đi ra tối thiểu của mỗi đỉnh chưa thăm**; dùng hành trình tham lam làm **cận trên ban đầu**, rồi kiểm chứng kết quả bằng một chương trình **Java 17+** chạy được. Các trường hợp có **cung bị thiếu, chi phí bằng 0, greedy mắc ngõ cụt, không tồn tại hành trình, một hoặc không có thành phố** đều được xử lý rõ.
+This lesson distinguishes directed/asymmetric problems from undirected/symmetric ones; presents a lower bound based on **minimum outgoing arcs of each unvisited vertex**; uses a greedy tour as an **initial upper bound**; and verifies results with a runnable **Java 17+** program. Cases with **missing arcs, zero-cost arcs, greedy dead ends, no tour existing, one city, or zero cities** are all explicitly handled.
 
-## 1. Phát biểu bài toán và mô hình dữ liệu
+## 1. Problem Statement and Data Model
 
-Cho n thành phố, đánh số 0..n−1. Định nghĩa `cost[u][v]` là chi phí đi trực tiếp từ u sang v; có thể là khoảng cách, thời gian hoặc chi phí tiền tệ, miễn mô hình được dùng nhất quán.
+Given n cities numbered `0..n−1`. Define `cost[u][v]` as the direct cost from u to v; this can be distance, time, or monetary cost, as long as the model is consistent.
 
-Trong bài này, ta dùng:
+In this lesson, we use:
 
-- **Ma trận có hướng** `int[][] cost`; không bắt buộc `cost[u][v] = cost[v][u]`. TSP đối xứng là trường hợp riêng khi các giá trị tương ứng bằng nhau.
-- Chi phí của cung có thật là **số nguyên không âm**, kể cả 0.
-- Giá trị **-1** biểu diễn **không có cung** từ u tới v.
-- Đường chéo `cost[u][u] = -1` vì không dùng cung tự nối một thành phố trong hành trình thông thường.
-- Điểm xuất phát cố định là thành phố **0**; mọi lời giải đều bắt đầu và kết thúc ở 0.
+- A **directed matrix** `int[][] cost`; `cost[u][v] = cost[v][u]` is not required. Symmetric TSP is the special case where corresponding entries are equal.
+- Actual arc costs are **non-negative integers**, including 0.
+- The value **-1** represents **no arc** from u to v.
+- Diagonal `cost[u][u] = -1` because self-loops are not used in a standard tour.
+- The fixed starting city is city **0**; every solution begins and ends at 0.
 
-Đối với n≥2, một hành trình ứng viên phải có dạng:
+For `n≥2`, a candidate tour must have the form:
 
 ```text
 0 -> v1 -> v2 -> ... -> v(n-1) -> 0
 
 {v1, v2, ..., v(n-1)} = {1, 2, ..., n-1}
-mỗi vi xuất hiện đúng một lần
-mọi cung liên tiếp đều tồn tại
+each vi appears exactly once
+every consecutive arc exists
 
-Tổng chi phí =
+Total cost =
     cost[0][v1]
   + cost[v1][v2]
   + ...
   + cost[v(n-1)][0]
 ```
 
-Cần tìm **chi phí nhỏ nhất** và có thể trả thêm **một hành trình tối ưu**.
+Find the **minimum total cost**, and optionally return **an optimal tour**.
 
-**Không được nhầm với đường đi Hamilton:** Đường Hamilton chỉ đi qua mỗi đỉnh một lần và có thể kết thúc ở bất kỳ đỉnh nào. TSP ở đây đòi **quay về điểm đầu**, nên một đường đi qua đủ n đỉnh nhưng thiếu cung về 0 **không phải nghiệm**.
+**Do not confuse with a Hamiltonian path:** A Hamiltonian path visits each vertex once and may end at any vertex. TSP here requires **returning to the start**, so a path through all n vertices lacking the return arc to 0 is **not a solution**.
 
-### Quy ước cho trường hợp rất nhỏ
+### Conventions for Very Small Cases
 
-Để API thống nhất, chương trình áp dụng:
+For a consistent API, the program applies:
 
-- **n=0:** Trả chi phí 0, hành trình `[]`, coi đó là nghiệm rỗng theo quy ước của chương trình, không có cung nào.
-- **n=1:** Trả chi phí 0, hành trình `[0,0]`, biểu diễn đứng tại thành phố duy nhất; không yêu cầu một self-loop có thật.
-- **n≥2:** Bắt buộc có đủ các cung của chu trình. Nếu không tồn tại chu trình Hamilton, trả chi phí **-1** và hành trình `[]`. Do mọi chi phí cung không âm, -1 không lẫn với một chi phí hợp lệ.
+- **n=0:** Return cost 0, tour `[]`, treated as an empty solution by program convention with no arcs.
+- **n=1:** Return cost 0, tour `[0,0]`, representing staying at the single city; no real self-loop required.
+- **n≥2:** All cycle arcs must exist. If no Hamiltonian cycle exists, return cost **-1** and tour `[]`. Since all arc costs are non-negative, -1 never collides with a valid cost.
 
-Nếu một đề thi/ứng dụng yêu cầu n≥2 hoặc quy định khác cho hành trình một đỉnh, cần điều chỉnh tiền điều kiện và các trường hợp cơ sở. Không được mặc định quy ước ở một API là định nghĩa duy nhất của TSP.
+If an exam/application requires `n≥2` or a different convention for a single-vertex tour, adjust preconditions and base cases accordingly. Never assume one API's convention is the sole definition of TSP.
 
-## 2. Một ví dụ đầy đủ về TSP đối xứng
+## 2. Complete Example of Symmetric TSP
 
-Xét bốn thành phố với ma trận chi phí:
+Consider four cities with cost matrix:
 
-| Từ / đến | 0 | 1 | 2 | 3 |
+| From / to | 0 | 1 | 2 | 3 |
 | --- | ---: | ---: | ---: | ---: |
 | **0** | – | 10 | 15 | 20 |
 | **1** | 10 | – | 35 | 25 |
 | **2** | 15 | 35 | – | 30 |
 | **3** | 20 | 25 | 30 | – |
 
-Một hành trình hợp lệ:
+A valid tour:
 
 ```text
 0 -> 1 -> 3 -> 2 -> 0
 
-Chi phí = 10 + 25 + 30 + 15 = 80
+Cost = 10 + 25 + 30 + 15 = 80
 ```
 
-Hành trình ngược `0->2->3->1->0` cũng có chi phí 80 vì ma trận đối xứng. Nhưng **không phải mọi thứ tự thăm đều tối ưu**; chẳng hạn:
+The reverse tour `0->2->3->1->0` also costs 80 because the matrix is symmetric. Yet **not every visitation order is optimal**; for instance:
 
 ```text
 0 -> 1 -> 2 -> 3 -> 0
-Chi phí = 10 + 35 + 30 + 20 = 95
+Cost = 10 + 35 + 30 + 20 = 95
 ```
 
-Ta muốn chứng minh không tồn tại hành trình nào có chi phí dưới 80, nhưng **không muốn liệt kê hết hoán vị** nếu có thể cắt bớt nhánh.
+We want to prove no tour has cost below 80, without **enumerating all permutations** if branches can be pruned.
 
-Với n thành phố, cố định điểm đầu là 0 loại bỏ những cách viết chu trình chỉ khác nhau ở việc xoay điểm xuất phát. Số thứ tự còn lại trong bài có hướng đầy đủ là `(n−1)!`. Trong bài đối xứng, hai chiều ngược nhau có cùng chi phí, nhưng chương trình B&B tổng quát bên dưới **không tự loại đối xứng đảo chiều**.
+With n cities, fixing the start at 0 eliminates cycle notations differing only by starting rotation. Remaining orderings in a complete directed graph number `(n−1)!`. In symmetric TSP, opposite directions have equal cost, though the general B&B program below **does not automatically eliminate reverse-direction symmetry**.
 
-## 3. Nhánh và cận khác gì quay lui thông thường?
+## 3. How Does Branch and Bound Differ from Plain Backtracking?
 
-**Quay lui (backtracking)** xây lời giải từng bước và loại ngay lựa chọn **vi phạm ràng buộc cứng**. Ví dụ, không được đi đến một thành phố đã thăm; không được dùng một cung -1.
+**Backtracking** builds a solution step by step and immediately rejects choices that **violate hard constraints**. For example, never visit an already-visited city; never traverse a `-1` arc.
 
-**Nhánh và cận (branch and bound)** còn loại một nhánh **vẫn có thể hoàn thành hợp lệ** nhưng **không thể đạt chi phí tốt hơn** nghiệm đã có. Đây là cắt nhánh theo **giá trị mục tiêu**, không chỉ theo tính hợp lệ.
+**Branch and bound** also discards a branch that **can still be completed validly** yet **cannot beat the cost** of an already-found solution. This is pruning by **objective value**, not merely validity.
 
-Ví dụ đã có hành trình hoàn chỉnh trị giá 80. Tại trạng thái đang xét, nếu chứng minh mọi hành trình tiếp theo đều tốn **ít nhất 85**, ta bỏ nhánh ấy mà không cần liệt kê hết các cách đi tiếp. Trái lại, nếu chỉ dự đoán “chắc sẽ tốn 85” bằng heuristic không bảo đảm, **không được dùng dự đoán đó để loại nhánh** trong bộ giải yêu cầu tối ưu tuyệt đối.
+For instance, we already have a complete tour costing 80. At the current state, if we prove every continuation costs **at least 85**, we discard that branch without listing all continuations. Conversely, if an unguaranteed heuristic merely guesses "probably costs 85," **never use that guess to discard branches** in a solver requiring exact optimality.
 
-### Các thuật ngữ quan trọng
+### Key Terminology
 
-| Khái niệm | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Incumbent** | Hành trình hoàn chỉnh tốt nhất đã tìm thấy tại thời điểm hiện tại |
-| **Cận trên (upper bound, UB)** | Chi phí của incumbent; vì là hành trình hợp lệ nên không nhỏ hơn tối ưu thật |
-| **Cận dưới (lower bound, LB)** | Giá trị được chứng minh **không vượt quá** chi phí mọi cách hoàn thành từ một trạng thái |
-| **Phân nhánh (branching)** | Thử mỗi thành phố chưa thăm có cung đi tới từ thành phố cuối |
-| **Cắt nhánh (pruning)** | Bỏ một trạng thái/ứng viên khi bất khả thi hoặc khi LB≥UB |
-| **Hoàn tác (undo)** | Bỏ dấu đã thăm sau khi thử nhánh để không ảnh hưởng nhánh khác |
-| **Best-first / depth-first** | Hai thứ tự duyệt cây tìm kiếm; bài này dùng DFS với thử cung rẻ trước |
+| **Incumbent** | Best complete tour found up to the current moment |
+| **Upper bound (UB)** | Cost of the incumbent; since it is a valid tour, no smaller than the true optimum |
+| **Lower bound (LB)** | Value proven **never to exceed** the cost of any completion from a state |
+| **Branching** | Trying each unvisited city reachable by an arc from the last city |
+| **Pruning** | Discarding a state/candidate when infeasible or when `LB≥UB` |
+| **Undo** | Unmarking visited after trying a branch so it does not affect sibling branches |
+| **Best-first / depth-first** | Two search-tree traversal orders; this lesson uses DFS trying cheap arcs first |
 
-**Lưu ý chiều bất đẳng thức:** Với bài **tối thiểu hóa**, cắt khi **LB ≥ UB**. Nếu bài là **tối đa hóa**, ý nghĩa cận và phép so sánh phải đảo phù hợp. Không thể lấy nguyên điều kiện trên cho bài tối đa.
+**Watch the inequality direction:** For **minimization**, prune when **`LB ≥ UB`**. If the problem were **maximization**, bound meanings and comparisons would flip accordingly. Never copy the condition above blindly to maximization.
 
-## 4. Trạng thái tìm kiếm của TSP
+## 4. TSP Search State
 
-Mỗi nút của cây tìm kiếm được mô tả bởi:
+Each node of the search tree is described by:
 
-- `last`: thành phố cuối cùng trong đường đi hiện tại.
-- `visited[v]`: đã đến thành phố v hay chưa.
-- `depth`: số thành phố đã đưa vào đường đi (bao gồm 0).
-- `path[0..depth−1]`: thứ tự thăm tương ứng.
-- `spent`: tổng chi phí các cung đã đi.
-- `best`: chi phí hành trình hoàn chỉnh tốt nhất tìm được.
-- `bestPath`: hành trình hoàn chỉnh đạt giá trị best, nếu đã có.
+- `last`: last city in the current path.
+- `visited[v]`: whether city v has been visited yet.
+- `depth`: number of cities placed in the path so far (including 0).
+- `path[0..depth−1]`: corresponding visit order.
+- `spent`: sum of costs of traversed arcs.
+- `best`: cost of the best complete tour found.
+- `bestPath`: complete tour achieving `best`, if one exists yet.
 
-Ban đầu:
+Initially:
 
 ```text
 last = 0
@@ -127,60 +127,60 @@ visited[1..n-1] = false
 depth = 1
 path[0] = 0
 spent = 0
-best = +infinity nếu chưa có hành trình hoàn chỉnh
+best = +infinity if no complete tour exists yet
 ```
 
-Một bước đi từ last sang đỉnh v:
+One step from `last` to vertex `v`:
 
 ```text
-Điều kiện:
+Conditions:
     not visited[v]
     cost[last][v] >= 0
 
-Hành động:
+Actions:
     visited[v] = true
     path[depth] = v
     spent' = spent + cost[last][v]
 
-Đệ quy:
+Recurse:
     SEARCH(v, depth+1, spent')
 
-Hoàn tác:
+Undo:
     visited[v] = false
 ```
 
-**Không đi về 0 trước khi đã thăm hết các thành phố.** Vì 0 được đánh dấu đã thăm ngay từ đầu, vòng lặp chọn thành phố kế tiếp chỉ xét 1..n−1. Sau khi `depth=n`, ta mới kiểm tra **cung đóng chu trình last->0**.
+**Do not return to 0 before visiting all cities.** Because 0 is marked visited at the start, the loop selecting the next city checks only `1..n−1`. Only once `depth=n` do we check the **cycle-closing arc `last->0`**.
 
-### Trường hợp đã thăm đủ n thành phố
+### When All n Cities Have Been Visited
 
-Nếu `depth=n`:
+If `depth=n`:
 
-- Có cung `last->0`: hành trình hợp lệ, giá trị `spent+cost[last][0]`; nếu **nhỏ hơn best** thì cập nhật incumbent và sao chép path thêm 0 vào cuối.
-- Không có cung `last->0`: đường hiện tại chỉ là một **đường Hamilton**, không phải chu trình; loại.
-- Không tìm thấy hành trình nào khi duyệt xong: bài toán TSP trên đồ thị có cung thiếu có thể **không có nghiệm**.
+- Arc `last->0` exists: valid tour of cost `spent+cost[last][0]`; if **strictly less than `best`**, update incumbent and copy `path` with `0` appended at the end.
+- No arc `last->0`: current path is only a **Hamiltonian path**, not a cycle; discard.
+- No tour found by the end of search: TSP on a graph with missing arcs can be **infeasible (no solution)**.
 
-Chỉ gán `bestPath` khi thực sự có **một chu trình hoàn chỉnh hợp lệ**. Cận dưới nhỏ không bao giờ tự chứng minh tồn tại một chu trình.
+Assign `bestPath` only when there truly is **a valid complete cycle**. A small lower bound never proves a cycle exists.
 
-## 5. Cận trên ban đầu: nearest-neighbor greedy
+## 5. Initial Upper Bound: Nearest-Neighbor Greedy
 
-Nếu bắt đầu với `best=+infinity`, trong giai đoạn đầu ta cắt theo giá trị rất ít. Một mẹo hữu ích là tìm trước **một hành trình hợp lệ**, dù chưa chắc tối ưu, làm **cận trên**.
+If starting with `best=+infinity`, early pruning by value is minimal. A useful trick is finding **a valid tour first**, even if suboptimal, as an **upper bound**.
 
-Heuristic **láng giềng gần nhất** (*nearest-neighbor*):
+**Nearest-neighbor** heuristic:
 
-1. Bắt đầu tại 0.
-2. Khi còn thành phố chưa thăm, chọn một thành phố v chưa thăm mà cung từ last tới v có **chi phí nhỏ nhất**.
-3. Nếu hòa chi phí, chọn **chỉ số nhỏ nhất** để đầu ra tái lập được.
-4. Nếu không còn cung tới một thành phố chưa thăm, heuristic **thất bại**.
-5. Sau khi thăm hết, chỉ chấp nhận nếu có cung từ last về 0.
+1. Start at 0.
+2. While unvisited cities remain, choose an unvisited city `v` such that the arc from `last` to `v` has **minimum cost**.
+3. On cost ties, pick the **smallest index** for deterministic output.
+4. If no arc exists to any unvisited city, the heuristic **fails**.
+5. After visiting all cities, accept only if an arc exists from `last` back to 0.
 
-Nếu tạo được hành trình, đặt `best=greedyCost` và `bestPath=greedyPath`.
+If a tour is built, set `best=greedyCost` and `bestPath=greedyPath`.
 
-### Nearest-neighbor KHÔNG chứng minh tối ưu
+### Nearest-Neighbor Does NOT Prove Optimality
 
-TSP có hướng sau cho thấy greedy có thể kém tối ưu:
+The following directed TSP shows greedy can be suboptimal:
 
 ```text
-Ma trận (dấu - nghĩa là không dùng cung tự nối):
+Matrix (- means no self-loop / no arc):
 
      0  1  2  3
 0:   -  1  5  9
@@ -189,25 +189,25 @@ Ma trận (dấu - nghĩa là không dùng cung tự nối):
 3:   2  6  6  -
 ```
 
-Greedy từ 0 chọn 1 (chi phí 1), sau đó chọn 3 (1), rồi 2 (6), cuối cùng về 0 (3):
+Greedy from 0 picks 1 (cost 1), then 3 (1), then 2 (6), finally returning to 0 (3):
 
 ```text
 0 -> 1 -> 3 -> 2 -> 0
-Chi phí greedy = 1 + 1 + 6 + 3 = 11
+Greedy cost = 1 + 1 + 6 + 3 = 11
 ```
 
-Nhưng hành trình:
+Yet the tour:
 
 ```text
 0 -> 1 -> 2 -> 3 -> 0
-Chi phí = 1 + 2 + 1 + 2 = 6
+Cost = 1 + 2 + 1 + 2 = 6
 ```
 
-mới là tối ưu. Vì vậy **greedy=11 chỉ là cận trên**, không thể dùng làm kết luận cuối.
+is optimal. Thus **greedy=11 is only an upper bound**, never a final conclusion.
 
-### Greedy có thể thất bại dù TSP vẫn có nghiệm
+### Greedy Can Fail Even When TSP Has a Solution
 
-Với ma trận cung thiếu:
+With a sparse matrix:
 
 ```text
      0  1  2  3
@@ -217,101 +217,101 @@ Với ma trận cung thiếu:
 3:   2  -  1  -
 ```
 
-Greedy đi `0->1->2` rồi **không có cung từ 2 sang 3**; nó thất bại. Nhưng có chu trình Hamilton:
+Greedy walks `0->1->2`, then **has no arc from 2 to 3**; it fails. Yet a Hamiltonian cycle exists:
 
 ```text
 0 -> 2 -> 1 -> 3 -> 0
-Chi phí = 2 + 1 + 2 + 2 = 7
+Cost = 2 + 1 + 2 + 2 = 7
 ```
 
-Do đó nếu greedy thất bại, **không được kết luận TSP vô nghiệm**. Chỉ giữ `best=+infinity` rồi để nhánh-và-cận tìm tiếp; một nhánh khác vẫn có thể hoàn thành.
+Therefore if greedy fails, **never conclude TSP has no solution**. Simply keep `best=+infinity` and let branch-and-bound search; another branch can still succeed.
 
-## 6. Thiết kế một cận dưới an toàn cho TSP có hướng
+## 6. Designing a Safe Lower Bound for Directed TSP
 
-Ta cần ước lượng chi phí hoàn tất của một đường đi từng phần mà **không lớn hơn** chi phí hoàn tất thực sự.
+We need to estimate the completion cost of a partial path so that it is **no larger than** the actual completion cost.
 
-Giả sử:
+Suppose:
 
-- `last` là thành phố cuối đã thăm.
-- `U` là **tập thành phố chưa thăm**, không chứa thành phố xuất phát 0.
-- `spent` là chi phí đã đi.
-- Mọi chi phí cung **không âm**; cung -1 nghĩa là không có đường.
+- `last` is the last visited city.
+- `U` is the **unvisited city set**, excluding start city 0.
+- `spent` is the cost traversed so far.
+- All arc costs are **non-negative**; `-1` means no arc.
 
-### 6.1. Trường hợp chưa thăm hết: U khác rỗng
+### 6.1. Case Not All Visited Yet: U Non-Empty
 
-Trong bất kỳ chu trình Hamilton hoàn tất nào từ trạng thái hiện tại:
+In any complete Hamiltonian cycle completing the current state:
 
-1. `last` phải đi tới **một thành phố nào đó trong U**.
-2. Mỗi thành phố `u∈U` phải có đúng **một cung đi ra**, dẫn tới một thành phố khác chưa thăm hoặc dẫn về 0; không được dẫn về một thành phố đã đi qua trước đó.
-3. Các cung ấy, cộng những cung đã đi, tạo nên hành trình hoàn chỉnh.
+1. `last` must exit to **some city in U**.
+2. Each city `u∈U` must have **one outgoing arc**, leading to another unvisited city or back to 0; it cannot go to an already-visited city.
+3. Those arcs, plus the already-traversed arcs, form the complete tour.
 
-Định nghĩa:
+Define:
 
 ```text
 A(last,U) =
     min cost[last][v]
-    với v ∈ U và tồn tại cung last -> v
+    over v ∈ U where arc last -> v exists
 
 B(u,U) =
     min(
-        cost[u][0] nếu có cung u -> 0,
-        cost[u][v] với v ∈ U, v != u, có cung u -> v
+        cost[u][0] if arc u -> 0 exists,
+        cost[u][v] over v ∈ U, v != u, where arc u -> v exists
     )
 
 LB(state) =
     spent + A(last,U) + SUM_{u∈U} B(u,U)
 ```
 
-Nếu không tồn tại cung hợp lệ để tính `A` hoặc một `B(u,U)`, đặt `LB=+infinity`: trạng thái **không có cách hoàn tất** theo các điều kiện cần đó.
+If no valid arc exists to compute `A` or any `B(u,U)`, set `LB=+infinity`: the state **cannot be completed** under those necessary conditions.
 
-Tại sao các tập ứng viên đi ra được giới hạn như vậy?
+Why are outgoing candidate sets restricted this way?
 
-- Cung rời last phải đi tới **chưa thăm**, vì còn thành phố phải đi và không thể trở lại 0 sớm.
-- Mỗi u chưa thăm, khi đến lượt rời u, chỉ có thể đi sang **một u khác chưa thăm khi đó** hoặc về 0 lúc cuối. Tập các ứng viên `(U\{u})∪{0}` là một **tập cho phép rộng hơn hoặc bằng** các cung thực tế theo thứ tự đi trong tương lai.
-- Bỏ các ràng buộc như **mỗi đỉnh chỉ nhận một cung đi vào** làm cận yếu hơn, nhưng **không làm cận quá cao**.
+- The arc leaving `last` must go to an **unvisited** vertex, since cities remain to visit and we cannot return to 0 early.
+- Each unvisited `u`, when its turn comes to leave `u`, can only go to **another city unvisited at that time** or back to 0 at the very end. The candidate set `(U\{u})∪{0}` is a **superset of** the actual allowed future outgoing arcs.
+- Dropping constraints like **each vertex receives only one incoming arc** weakens the bound, yet **never makes the bound too high**.
 
-### 6.2. Chứng minh LB không vượt chi phí của mọi cách hoàn tất
+### 6.2. Proving LB Never Exceeds Any Completion's Cost
 
-Xét **một hành trình hoàn tất hợp lệ bất kỳ** từ trạng thái hiện tại.
+Consider **any valid complete tour** from the current state.
 
-- Hành trình ấy có một cung rời `last` sang `v∈U`. Theo định nghĩa min, `A(last,U)≤cost[last][v]`.
-- Với mỗi `u∈U`, hành trình ấy dùng đúng một cung rời u sang một đỉnh khác trong U hoặc về 0. Theo định nghĩa min, `B(u,U)≤chi phí cung rời u trong hành trình ấy`.
-- Cộng các bất đẳng thức trên cho **những cung đi ra từ các đỉnh khác nhau**, cộng `spent`, thu được:
-
-```text
-LB(state) <= tổng chi phí hành trình hoàn tất.
-```
-
-Vì điều này đúng với **mọi** hành trình hoàn tất hợp lệ, LB là **cận dưới chấp nhận được (admissible lower bound)** cho phần cây tìm kiếm ấy.
-
-**Cảnh báo:** Các cung đạt min khi tính LB có thể kết hợp thành chu trình nhỏ tách biệt (*subtour*) hoặc có hai cung đi vào một đỉnh. **Chúng không nhất thiết tạo thành một tour hợp lệ.** Điều đó không khiến LB sai; nó chỉ khiến LB **thấp hơn** đáp án thật và cắt ít nhánh hơn. Nhánh-và-cận đòi cận **không quá lạc quan về chi phí tối thiểu**, chứ không đòi cận tự tạo được nghiệm.
-
-### 6.3. Trường hợp đã thăm hết: U rỗng
-
-Khi không còn thành phố nào chưa thăm, chỉ còn cung về 0:
+- That tour has an arc leaving `last` to some `v∈U`. By definition of min, `A(last,U)≤cost[last][v]`.
+- For each `u∈U`, that tour uses one arc leaving `u` to another vertex in `U` or back to 0. By definition of min, `B(u,U)≤cost of the arc leaving u in that tour`.
+- Summing these inequalities over **outgoing arcs from distinct vertices** plus `spent` yields:
 
 ```text
-LB = spent + cost[last][0], nếu có cung last -> 0
-LB = +infinity, nếu không có cung ấy
+LB(state) <= total cost of the complete tour.
 ```
 
-Chương trình Java xử lý trạng thái này trực tiếp ở **lá đệ quy**, không gọi hàm cận dành cho U khác rỗng.
+Since this holds for **every** valid complete tour, LB is an **admissible lower bound** for that search subtree.
 
-### 6.4. Vì sao chi phí không âm hữu ích?
+**Warning:** The minimum-cost arcs chosen in computing LB can form disconnected small cycles (*subtours*) or place two incoming arcs on one vertex. **They do not need to form a valid tour.** That does not make LB wrong; it only makes LB **lower** than the true answer and prunes fewer branches. Branch-and-bound requires bounds **not to overestimate minimum cost**, not to construct a valid solution by themselves.
 
-Vì mọi cung có chi phí ≥0, nếu ở trạng thái từng phần đã có:
+### 6.3. Case All Visited: U Empty
+
+When no unvisited cities remain, only the return arc to 0 remains:
+
+```text
+LB = spent + cost[last][0], if arc last -> 0 exists
+LB = +infinity, if no such arc exists
+```
+
+The Java program handles this state directly at the **recursion leaf**, without calling the bound function meant for non-empty `U`.
+
+### 6.4. Why Are Non-Negative Costs Helpful?
+
+Since every arc has cost `≥0`, if at a partial state we already have:
 
 ```text
 spent >= best
 ```
 
-thì mọi cách hoàn thành sẽ có tổng chi phí ≥spent≥best. Có thể cắt ngay mà không cần tính LB.
+then every completion will have total cost `≥spent≥best`. We can prune immediately without computing LB.
 
-Nếu cho phép cạnh âm, điều này **không còn đúng**: một cung âm về sau có thể làm tổng chi phí giảm. Cận dưới dựa trên các cung đi ra vẫn có thể được thiết kế cho trường hợp âm khi cẩn thận, nhưng chương trình này **cố ý từ chối trọng số âm**, trừ -1 dùng làm sentinel không tồn tại cung.
+If negative edges were allowed, this would **no longer hold**: a later negative arc could lower total cost. Lower bounds based on outgoing arcs can still be crafted carefully for negative weights, yet this program **deliberately rejects negative weights**, reserving `-1` as the missing-arc sentinel.
 
-## 7. Ví dụ tính cận dưới từng bước
+## 7. Step-by-Step Lower Bound Calculation Example
 
-Dùng lại ma trận có hướng ở phần 5:
+Reusing the directed matrix from Section 5:
 
 ```text
      0  1  2  3
@@ -321,15 +321,15 @@ Dùng lại ma trận có hướng ở phần 5:
 3:   2  6  6  -
 ```
 
-Ban đầu `last=0`, `U={1,2,3}`, `spent=0`.
+Initially `last=0`, `U={1,2,3}`, `spent=0`.
 
-**Cung đi ra từ last=0 tới U:**
+**Arc leaving `last=0` to `U`:**
 
 ```text
 A(0,U) = min(1,5,9) = 1
 ```
 
-**Mỗi thành phố trong U cần ít nhất một cung đi ra:**
+**Each city in `U` needs at least one outgoing arc:**
 
 ```text
 B(1,U) = min(
@@ -351,7 +351,7 @@ B(3,U) = min(
 ) = 2
 ```
 
-Do đó:
+Therefore:
 
 ```text
 LB(root) = spent + A + B1 + B2 + B3
@@ -359,9 +359,9 @@ LB(root) = spent + A + B1 + B2 + B3
          = 5
 ```
 
-Ta biết **không tour nào rẻ hơn 5**. Cận này chưa chứng minh một tour giá 5 tồn tại; nghiệm tối ưu thực tế là 6.
+We know **no tour is cheaper than 5**. This bound does not prove a tour of cost 5 exists; the actual optimum is 6.
 
-### Sau khi chọn 0->1
+### After Choosing 0->1
 
 ```text
 path = [0,1], last=1, U={2,3}, spent=1
@@ -374,36 +374,36 @@ B(3,U) = min(cost[3][0]=2, cost[3][2]=6) = 2
 LB = 1 + 1 + 1 + 2 = 5
 ```
 
-Nhánh này vẫn phải được xét khi `best=11` từ greedy, vì LB=5 <11. Một nhánh khác của trạng thái này tìm được:
+This branch must still be explored when `best=11` from greedy, since `LB=5 < 11`. Another branch from this state finds:
 
 ```text
 0 -> 1 -> 2 -> 3 -> 0
-Tổng = 1+2+1+2 = 6
+Total = 1+2+1+2 = 6
 ```
 
-Lúc đó best giảm từ 11 xuống 6. Từ đây, mọi trạng thái có LB≥6 đều có thể bị cắt nếu chỉ cần tìm **một** tour tối ưu.
+Then `best` drops from 11 to 6. From here on, any state with `LB≥6` can be pruned if only **one** optimal tour is needed.
 
-### Vì sao có thể cắt khi LB bằng best?
+### Why Can We Prune When LB Equals `best`?
 
-Giả sử đang có một tour hợp lệ giá 6 và LB của một nhánh mới bằng 6. Nhánh đó có thể chứa tour giá 6 nhưng **không thể chứa tour rẻ hơn 6**. Nếu mục tiêu là **giá trị tối ưu và một nghiệm**, không cần thăm nhánh ấy: incumbent đã tốt bằng. Nếu muốn **liệt kê mọi tour tối ưu** hoặc áp dụng tiêu chí phụ như tour từ điển nhỏ nhất, không thể cắt các nhánh hòa theo cách đơn giản này.
+Suppose a valid tour of cost 6 already exists and a new branch has `LB=6`. That branch might contain a tour of cost 6, yet **cannot contain a tour cheaper than 6**. If the goal is **the optimal value and one solution**, there is no need to visit that branch: the incumbent is already just as good. If you want to **list all optimal tours** or apply a secondary criterion such as lexicographically smallest tour, you cannot prune tied branches this way.
 
-## 8. Phát biểu quy tắc cắt tỉa chính xác
+## 8. Stating Exact Pruning Rules
 
-Với `best` là chi phí một tour **đã được kiểm chứng hợp lệ**, các điều kiện cắt an toàn gồm:
+With `best` being the cost of a **verified valid** tour, safe pruning conditions include:
 
-1. **Cạnh không tồn tại:** Không được đi qua `cost[last][next] = -1`.
-2. **Đã thăm:** Không chọn một thành phố từng thăm; không trở về 0 khi chưa đủ n.
-3. **Không thể tiếp diễn:** Cận dưới trả +∞ do một thành phố bắt buộc rời đi không có cung hợp lệ.
-4. **Cận dưới đã không tốt hơn:** `LB(state) >= best`.
-5. **Chi phí hiện tại đã đủ lớn:** `spent >= best`, an toàn nhờ chi phí cung không âm.
+1. **Missing edge:** Never traverse `cost[last][next] = -1`.
+2. **Already visited:** Never pick an already-visited city; never return to 0 before all n cities are visited.
+3. **Cannot continue:** Lower bound returns `+∞` because a city that must be exited has no valid arc.
+4. **Lower bound can no longer beat best:** `LB(state) >= best`.
+5. **Current cost already too high:** `spent >= best`, safe because arc costs are non-negative.
 
-**Quan trọng:** Không được so LB với **chi phí greedy chưa tạo thành tour**. Nếu greedy đi đến ngõ cụt hoặc không quay về 0, nó **không phải cận trên hợp lệ**. Chỉ dùng nó khi đã có một chu trình Hamilton hợp lệ.
+**Important:** Never compare LB against a **greedy cost that failed to form a complete tour**. If greedy hits a dead end or cannot return to 0, it is **not a valid upper bound**. Use it only when a valid Hamiltonian cycle was completed.
 
-### Nhánh-và-cận không bỏ qua tính hợp lệ của tour
+### Branch-and-Bound Never Skips Tour Validity
 
-Hàm LB có thể cho một số nhỏ dù không tồn tại hành trình hoàn tất. Điều đó chỉ làm ta tốn thêm lượt tìm kiếm; cuối cùng DFS vẫn kiểm tra mọi cung được chọn và cung cuối về 0. Ngược lại, một cận được tính bằng giả định quá chặt có thể đánh giá cao sai chi phí và loại mất lời giải tối ưu. Vì vậy **tính an toàn của LB quan trọng hơn độ “mạnh” của một heuristic**.
+The LB function can return a small number even when no complete tour exists. That merely causes extra search; ultimately DFS still verifies every chosen arc and the final return arc to 0. Conversely, a bound computed with overly strong assumptions can overestimate cost and drop the optimal solution. Therefore **LB safety matters more than heuristic "strength."**
 
-## 9. Giả mã đầy đủ của DFS nhánh-và-cận
+## 9. Complete Pseudocode of DFS Branch-and-Bound
 
 ```text
 BEST = +infinity
@@ -431,157 +431,157 @@ SEARCH(last, depth, spent):
         return
 
     for each unvisited city v with edge(last,v):
-        // Thử cung rẻ trước để dễ cải thiện BEST sớm.
+        // Try cheaper arcs first to improve BEST sooner.
         newCost = spent + cost[last][v]
         if newCost >= BEST:
-            continue              // chỉ đúng vì cost >= 0
+            continue              // valid only because cost >= 0
 
         visited[v] = true
         path[depth] = v
         SEARCH(v, depth + 1, newCost)
-        visited[v] = false          // hoàn tác
+        visited[v] = false          // undo
 
 SEARCH(0, 1, 0)
 ```
 
-Hàm `LOWER_BOUND` ở đây dùng đúng công thức min-cung-đi-ra của phần 6, không tự dùng chi phí cạnh ngắn nhất toàn đồ thị như cận đầy đủ.
+`LOWER_BOUND` here uses the exact min-outgoing-arc formula of Section 6, not simply the shortest edge in the entire graph as the full bound.
 
-Trong code, thứ tự thử ứng viên được sắp theo chi phí cung tăng dần; nếu chi phí bằng nhau, thử thành phố có **chỉ số nhỏ hơn** trước. Đây là heuristic **thứ tự nhánh**, không phải phép bỏ nhánh; nó có thể tăng cơ hội tìm được một incumbent tốt sớm, nhưng không tự bảo đảm tối ưu.
+In the code, candidate trial order is sorted by ascending arc cost; on equal cost, cities with **smaller index** come first. This is a **branch-ordering** heuristic, not a branch-pruning rule; it can increase the chance of finding a strong incumbent early, without guaranteeing optimality on its own.
 
-### Bất biến trạng thái khi quay lui
+### Backtracking State Invariants
 
-Trước mỗi lời gọi `SEARCH`:
+Before every `SEARCH` call:
 
 - `path[0] = 0`.
-- `path[0..depth−1]` gồm **depth thành phố phân biệt**.
-- `visited[v]=true` đúng cho những thành phố trong đoạn path đã chọn, không có thành phố khác.
-- Mọi cung liên tiếp trong path đều tồn tại.
-- `spent` bằng đúng tổng chi phí những cung trong path.
-- `best=+infinity` nếu chưa có tour hợp lệ, hoặc bằng chi phí một tour hợp lệ trong `bestTour`.
+- `path[0..depth−1]` consists of **`depth` distinct cities**.
+- `visited[v]=true` holds for exactly the cities in the selected path prefix, and no others.
+- Every consecutive arc in `path` exists.
+- `spent` equals the exact sum of costs of arcs in `path`.
+- `best=+infinity` if no valid tour exists yet, or equals the cost of a valid tour stored in `bestTour`.
 
-Bước gán/đệ quy/hoàn tác giữ nguyên bất biến. Chỉ cập nhật best ở lá có **cung quay về 0 hợp lệ** hoặc từ greedy tour đã kiểm chứng.
+Assignment/recursion/undo preserves the invariant. `best` updates only at leaves with a **valid return arc to 0** or from a verified greedy tour.
 
-## 10. Chứng minh tính đúng của thuật toán
+## 10. Proving Correctness of the Algorithm
 
-### 10.1. Tính hợp lệ của mọi tour được nhận
+### 10.1. Validity of Every Accepted Tour
 
-Một đường đi được mở rộng chỉ bằng một thành phố chưa thăm có cung thực. Sau n mức, nó chứa 0 và mọi thành phố khác **đúng một lần**. Nếu còn cung về 0, đó là chu trình Hamilton hợp lệ; chương trình tính đúng tổng chi phí bằng cách cộng các cung đã đi và cung quay về.
+A path extends only by an unvisited city with a real arc. After n levels, it contains 0 and every other city **exactly once**. If an arc back to 0 exists, it is a valid Hamiltonian cycle; the program computes total cost accurately by summing traversed arcs and the return arc.
 
-Greedy cũng chỉ được chấp nhận nếu đi đủ mọi thành phố và quay được về 0. Vì vậy `bestTour` được lưu luôn là **một tour thực sự hợp lệ**.
+Greedy is also accepted only if it visits all cities and returns to 0. Thus stored `bestTour` is always **an actually valid tour**.
 
-### 10.2. Mọi tour có thể biểu diễn thành một nhánh
+### 10.2. Every Tour Can Be Represented as a Branch
 
-Cố định một tour hợp lệ:
+Fix any valid tour:
 
 ```text
 0 -> v1 -> v2 -> ... -> v(n-1) -> 0
 ```
 
-Nếu chưa cắt theo bound, tại mức đầu DFS có thể chọn v1, ở mức sau chọn v2, v.v. Mỗi vi chưa thăm trước khi đến lượt, và các cung của tour đều tồn tại. Vì thuật toán thử mọi ứng viên tiếp diễn hợp lệ, tour này được biểu diễn bởi một đường đi trong cây tìm kiếm.
+Without bound pruning, at the first level DFS can pick `v1`, at the next level `v2`, and so on. Each `vi` is unvisited before its turn, and all arcs of the tour exist. Since the algorithm tries every valid continuing candidate, this tour is represented by a path in the search tree.
 
-### 10.3. Chỉ cắt nhánh không thể cải thiện incumbent
+### 10.3. Only Branches Incapable of Improving the Incumbent Are Pruned
 
-Nếu cắt vì không còn cung bắt buộc, nhánh không có cách hoàn tất. Nếu cắt vì LB≥best, theo chứng minh ở phần 6, mọi cách hoàn tất đều có tổng chi phí ≥LB≥best. Do best là **chi phí một tour hợp lệ**, bất kỳ tour bị cắt nào cũng **không tốt hơn** tour đã biết.
+If pruned because a required arc is missing, the branch has no completion. If pruned because `LB≥best`, by the proof in Section 6 every completion has total cost `≥LB≥best`. Since `best` is the **cost of a valid tour**, any pruned tour is **no better than** the already-known tour.
 
-Nếu cắt vì spent≥best, tổng chi phí phần còn lại không âm, nên mọi tour hoàn tất có chi phí ≥spent≥best. Không mất cơ hội tìm tour rẻ hơn.
+If pruned because `spent≥best`, total remaining cost is non-negative, so every completion costs `≥spent≥best`. No opportunity to find a cheaper tour is lost.
 
-Vậy không có nhánh chứa tour **cải thiện best** bị loại sai.
+Hence no branch containing a tour **improving `best`** is wrongly discarded.
 
-### 10.4. Kết luận tối ưu và kết thúc
+### 10.4. Optimality and Termination
 
-Nếu có một tour tối ưu T*, thì thuật toán hoặc xét đến nó và cập nhật best, hoặc cắt nhánh chứa nó khi đã có incumbent có chi phí **không lớn hơn** T*. Theo định nghĩa tối ưu, incumbent đó phải có cùng chi phí tối ưu. Vì thế kết quả cuối cùng là tối ưu.
+If an optimal tour `T*` exists, the algorithm either reaches it and updates `best`, or prunes the branch containing it when an incumbent costing **no more than `T*`** already exists. By definition of optimality, that incumbent must share the optimal cost. Thus the final result is optimal.
 
-Nếu không tồn tại chu trình Hamilton, greedy không thể tạo incumbent, và DFS không thể cập nhật best ở lá. Nó trả “không có nghiệm”.
+If no Hamiltonian cycle exists, greedy fails to build an incumbent, and DFS cannot update `best` at any leaf. It returns "no solution."
 
-Mỗi bước xuống cây đệ quy đánh dấu thêm một thành phố chưa thăm; depth tăng nghiêm ngặt tới n. Mỗi mức thử hữu hạn thành phố, nên thuật toán kết thúc.
+Each step down the recursion tree marks one more unvisited city; `depth` strictly increases up to n. Each level tries finitely many cities, so the algorithm terminates.
 
-**Chứng minh không phụ thuộc B&B may mắn tìm được nhánh tốt.** Dù greedy rất kém hoặc không có tour, điều kiện cắt an toàn vẫn đủ giữ tính đúng. Greedy và thứ tự thử cạnh chỉ ảnh hưởng **số nhánh đã xét**, không ảnh hưởng tối ưu cuối cùng.
+**The proof does not rely on B&B luckily finding a good branch.** Even if greedy is very poor or finds no tour, safe pruning conditions suffice to preserve correctness. Greedy and edge trial order affect only **the number of branches examined**, not the final optimum.
 
-## 11. Độ phức tạp thời gian và bộ nhớ
+## 11. Time and Memory Complexity
 
-### Vét cạn
+### Brute Force
 
-Cố định điểm đầu 0, có thể có tới `(n−1)!` thứ tự thăm các thành phố còn lại trong đồ thị đầy đủ có hướng. Kiểm tra mỗi tour mất O(n) nếu cộng lại toàn bộ chi phí, nên vét cạn tốn cỡ **O(n·(n−1)!)** thời gian nếu chỉ duyệt mỗi hoán vị một lần và tính chi phí cuối.
+Fixing start 0 leaves up to `(n−1)!` visitation orders of the remaining cities in a complete directed graph. Checking each tour takes `O(n)` if summing all costs from scratch, so brute force takes around **O(n·(n−1)!)** time when inspecting each permutation once and computing final cost.
 
-### Nhánh và cận
+### Branch and Bound
 
-Trong trường hợp xấu, B&B vẫn có thể phải duyệt một số lượng rất lớn các đường đi từng phần. Cận dưới **không bảo đảm** luôn cắt được đủ nhánh để đưa thời gian về đa thức.
+In the worst case, B&B may still visit a huge number of partial paths. A lower bound **does not guarantee** pruning enough branches to achieve polynomial time.
 
-Với code ở phần 13:
+In the code of Section 13:
 
-- Tiền xử lý danh sách ứng viên rẻ trước cho từng đỉnh: O(n² log n) thời gian, O(n²) bộ nhớ.
-- Greedy tìm một tour: O(n²) thời gian với ma trận hoặc danh sách đã sắp; không bảo đảm tour tồn tại.
-- Mỗi lần tính LB đơn giản quét những thành phố chưa thăm và các ứng viên cung đi ra, nên **O(n²)** thời gian.
-- Số trạng thái DFS ở trường hợp xấu không vượt bậc giai thừa, xét theo các hoán vị từng phần của n−1 thành phố.
-- Cận trên thời gian tổng quát an toàn là **O(n²·n!)** nếu tính cả LB và chi phí lựa chọn tại mọi trạng thái. Kết quả thực tế phụ thuộc mức độ cắt nhánh và chất lượng incumbent.
+- Precomputing cheapest-first candidate lists per vertex: `O(n² log n)` time, `O(n²)` memory.
+- Greedy tour search: `O(n²)` time with matrix or sorted lists; does not guarantee a tour exists.
+- Each simple LB computation scans unvisited cities and outgoing arc candidates, taking **O(n²)** time.
+- Worst-case DFS states do not exceed factorial order over partial permutations of `n−1` cities.
+- A safe general time upper bound is **O(n²·n!)** counting LB and selection work across all states. Actual runtime depends on pruning strength and incumbent quality.
 
-**Bộ nhớ:** Ma trận chi phí O(n²), bảng thứ tự ứng viên O(n²), visited/path/bestTour O(n), đệ quy sâu tối đa n. Tổng bộ nhớ **O(n²)**, chưa tính chi phí riêng của máy ảo/đối tượng Java.
+**Memory:** Cost matrix `O(n²)`, candidate order table `O(n²)`, `visited`/`path`/`bestTour` `O(n)`, max recursion depth n. Total memory **O(n²)**, excluding JVM/Java object overhead.
 
-### Vì sao không nên tuyên bố “B&B luôn nhanh”?
+### Why Shouldn't You Claim "B&B Is Always Fast"?
 
-Một LB rất yếu (ví dụ chỉ lấy chi phí hiện tại) có thể không loại được nhiều nhánh trước khi duyệt gần hết tất cả tour. Một LB chặt hơn giúp giảm số nhánh, nhưng tính LB có thể tốn thêm CPU. B&B là chiến lược **khai thác cấu trúc và giới hạn chi phí**, không phải lời bảo đảm giải TSP lớn trong thời gian đa thức.
+A very weak LB (e.g., using only current spent cost) may fail to eliminate many branches before exploring almost all tours. A tighter LB reduces branches, yet computing LB can consume more CPU. B&B is a strategy for **exploiting structure and cost bounds**, not a guarantee of solving large TSPs in polynomial time.
 
-**TSP tối ưu tổng quát là NP-hard**, và biến thể quyết định “có tour Hamilton chi phí ≤B không?” có dạng NP-complete trong mô hình thích hợp. Sự khó khăn của bài là lý do những thuật toán chính xác có thể tăng rất nhanh theo n.
+**General optimal TSP is NP-hard**, and its decision variant "is there a Hamiltonian tour of cost ≤B?" is NP-complete in the standard model. Problem hardness is why exact algorithms can grow very rapidly with n.
 
-## 12. So sánh với các phương pháp TSP khác
+## 12. Comparison with Other TSP Methods
 
-| Phương pháp | Độ phức tạp điển hình | Bảo đảm kết quả |
+| Method | Typical complexity | Result guarantee |
 | --- | --- | --- |
-| Vét cạn mọi hoán vị | O(n·(n−1)!) | Tối ưu nếu xét đủ tour hợp lệ |
-| **Nhánh và cận** | Vẫn có thể giai thừa; giảm nhánh nhờ LB và UB | **Tối ưu chính xác** nếu LB admissible và duyệt/cắt đúng |
-| Held–Karp DP theo tập con | O(n²·2ⁿ) thời gian, O(n·2ⁿ) bộ nhớ | **Tối ưu chính xác** với trạng thái và chuyển đầy đủ |
-| Nearest-neighbor greedy | O(n²) kiểu ma trận thông dụng | Tour khả thi nếu tìm được, **không có bảo đảm tối ưu** |
-| 2-opt / local search | Phụ thuộc số vòng cải thiện và cách chọn cặp | Cải thiện heuristic, có thể mắc tối ưu cục bộ |
+| Brute force all permutations | `O(n·(n−1)!)` | Optimal if all valid tours are checked |
+| **Branch and bound** | Still potentially factorial; prunes via LB and UB | **Exact optimum** if LB admissible and search/pruning valid |
+| Held–Karp subset DP | `O(n²·2ⁿ)` time, `O(n·2ⁿ)` memory | **Exact optimum** with complete states and transitions |
+| Nearest-neighbor greedy | `O(n²)` on standard matrix | Feasible tour if found, **no optimality guarantee** |
+| 2-opt / local search | Depends on passes and pair selection | Heuristic improvement, can get stuck in local optima |
 
-**Held–Karp** thường biểu diễn:
+**Held–Karp** is usually formulated as:
 
 ```text
 dp[S][v] =
-    chi phí nhỏ nhất đi từ 0,
-    thăm chính xác các thành phố trong S
-    và kết thúc ở v.
+    minimum cost starting from 0,
+    visiting exactly the cities in S,
+    and ending at v.
 
 dp[S∪{u}][u] =
     min(dp[S∪{u}][u],
         dp[S][v] + cost[v][u])
 
-Kết quả:
+Result:
     min_v(dp[ALL][v] + cost[v][0])
 ```
 
-Phải bỏ các cung không tồn tại, đảm bảo 0 chỉ là đầu và đích, và kiểm tra kết thúc có cung về 0. Khác với B&B, Held–Karp **gộp** nhiều đường đi cùng tập đã thăm và đỉnh cuối vào một trạng thái; đổi lại dùng bộ nhớ theo số tập con, thường rất lớn.
+Missing arcs must be excluded, 0 must only be start and end, and the closing arc back to 0 must be checked. Unlike B&B, Held–Karp **merges** paths sharing the same visited set and last vertex into one state; in return it uses subset-exponential memory, often very large.
 
-### TSP đối xứng có thể dùng cận mạnh hơn
+### Symmetric TSP Can Use Stronger Bounds
 
-Với đồ thị **vô hướng, đối xứng, trọng số không âm**, có thể xây LB từ:
+For **undirected, symmetric, non-negative-weight** graphs, LB can be built from:
 
-- **Cây khung nhỏ nhất (MST)** trên các thành phố chưa thăm, cộng kết nối cần thiết từ hai đầu đường hiện tại;
-- Cận **1-tree** (*one-tree relaxation*) và tối ưu hóa nhân tử Lagrange;
-- Relaxation bậc đỉnh, ràng buộc số cung vào/ra;
-- Một tour tốt từ nearest-neighbor, 2-opt hoặc heuristic khác để làm UB.
+- **Minimum spanning tree (MST)** over unvisited cities, plus required connections from both ends of the current path;
+- **1-tree** (*one-tree relaxation*) bounds and Lagrangian multiplier optimization;
+- Vertex-degree relaxations and in/out arc constraints;
+- A good tour from nearest-neighbor, 2-opt, or another heuristic as UB.
 
-Những cận này thường chặt hơn hoặc được dùng trong bộ giải quy mô lớn, nhưng cần chứng minh tương ứng và cài đặt đúng các trường hợp đặc biệt. **Không tự lấy MST của ma trận có hướng bất đối xứng** rồi coi nó là cận an toàn cho TSP có hướng: đối tượng cây khung và chi phí hai chiều không còn cùng ý nghĩa.
+These bounds are often tighter or used in large-scale solvers, yet require corresponding proofs and careful handling of special cases. **Never blindly take an MST on an asymmetric directed matrix** and treat it as a safe bound for directed TSP: spanning tree objects and two-way costs no longer match.
 
-### TSP có hướng và bài toán gán
+### Directed TSP and the Assignment Problem
 
-Với TSP có hướng, một relaxation có thể chọn cung sao cho mỗi thành phố có **một cung vào và một cung ra** mà chưa cấm subtour; đó là kiểu **assignment relaxation**. Chi phí tối ưu của bài toán thoải ràng buộc subtour là một cận dưới tiềm năng, vì mọi tour Hamilton đều là một phép gán hợp lệ đặc biệt.
+For directed TSP, a relaxation can select arcs so each city has **one incoming and one outgoing arc** without forbidding subtours; this is the **assignment relaxation**. The optimal cost of the subtour-relaxed problem is a potential lower bound, because every Hamiltonian tour is a special valid assignment.
 
-Cận min-cung-đi-ra trong mã Java thậm chí **không yêu cầu các cung đi vào phân biệt**, nên thường yếu hơn assignment relaxation nhưng dễ giải thích và dễ chứng minh đúng.
+The min-outgoing-arc bound in the Java code **does not even require distinct incoming arcs**, so it is typically weaker than the assignment relaxation, yet easier to explain and prove correct.
 
-## 13. Chương trình Java 17+ hoàn chỉnh
+## 13. Complete Java 17+ Program
 
-Chương trình cài đặt:
+The program implements:
 
-1. **Kiểm tra dữ liệu:** Ma trận vuông; phần đường chéo là -1; ngoài đường chéo chỉ được -1 hoặc trọng số nguyên không âm. Có thể là đồ thị **có hướng và thiếu cung**.
-2. **Greedy ban đầu:** Láng giềng gần nhất, thử cung giá thấp trước, hòa theo chỉ số thành phố.
-3. **LB admissible:** Min-cung-đi-ra từ last tới tập chưa thăm cộng min-cung-đi-ra của mỗi đỉnh chưa thăm tới một đỉnh khác chưa thăm hoặc thành phố 0.
-4. **DFS nhánh-và-cận:** Thử thành phố tiếp theo theo trọng số cung tăng; prune khi LB≥best, không thể hoàn tất hoặc chi phí hiện tại đã ≥best.
-5. **Lưu tour tối ưu:** Nếu tìm tour tốt hơn, sao chép path và nối 0.
-6. **Thống kê:** `expanded` là số lần vào thủ tục DFS; `pruned` là số nhánh/lượt thử bị loại do cận, chi phí không cải thiện hoặc không có cung về 0 ở lá. Hai con số này phụ thuộc thứ tự thử và heuristic.
+1. **Input validation:** Square matrix; diagonal entries `-1`; off-diagonal entries only `-1` or non-negative integer weights. Supports **directed and sparse graphs**.
+2. **Initial greedy:** Nearest neighbor, trying lowest-cost arcs first, breaking ties by city index.
+3. **Admissible LB:** Min outgoing arc from `last` to unvisited set plus min outgoing arc from each unvisited vertex to another unvisited vertex or city 0.
+4. **DFS branch-and-bound:** Tries next cities in ascending arc-weight order; prunes when `LB≥best`, incomplete/impossible, or current cost already `≥best`.
+5. **Save optimal tour:** When a better tour is found, copies `path` and appends 0.
+6. **Statistics:** `expanded` counts entries into the DFS procedure; `pruned` counts branches/attempts discarded by bound, non-improving cost, or missing return arc to 0 at a leaf. Both depend on trial order and heuristics.
 
-Để tránh tràn `int` khi cộng nhiều cung, chi phí tổng và cận dùng **long**; bản thân trọng số cung là **int không âm**. Với n là số nguyên int và mọi cung tối đa `Integer.MAX_VALUE`, tổng tối đa của n cung vẫn nằm trong long về mặt toán học nếu có thể cấp phát được ma trận n×n. Code dùng `Math.addExact` để không bỏ qua tràn nếu mô hình đầu vào thay đổi sau này.
+To prevent `int` overflow when summing many arcs, total costs and bounds use **`long`**, while arc weights are **non-negative `int`**. With `int` `n` and every arc at most `Integer.MAX_VALUE`, the max sum of `n` arcs still fits mathematically in `long` whenever an `n×n` matrix can be allocated. The code uses `Math.addExact` so overflow is never ignored if the input model changes later.
 
-Lưu file **`TspBranchAndBoundDemo.java`**:
+Save as **`TspBranchAndBoundDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -618,8 +618,8 @@ public class TspBranchAndBoundDemo {
             order = buildOrder(distance);
         }
 
-        // Moi dong sap xep thanh pho dich 1..n-1
-        // theo gia cung tang dan, hoa theo chi so.
+        // For each row, sort destination cities 1..n-1
+        // by ascending arc cost, tie-breaking by index.
         private static int[][] buildOrder(int[][] d) {
             int n = d.length;
             int[][] sorted = new int[n][Math.max(0, n - 1)];
@@ -648,7 +648,7 @@ public class TspBranchAndBoundDemo {
             return sorted;
         }
 
-        // Heuristic chi sinh CAN TREN neu la chu trinh day du.
+        // Heuristic produces an UPPER BOUND only if it forms a full cycle.
         private Tour nearestNeighbor() {
             boolean[] seen = new boolean[n];
             int[] candidatePath = new int[n + 1];
@@ -686,8 +686,8 @@ public class TspBranchAndBoundDemo {
             return new Tour(spent, candidatePath);
         }
 
-        // U khac rong: spent + min(last->U)
-        // + sum_{u in U} min(u->(U\{u} hoac 0)).
+        // Non-empty U: spent + min(last->U)
+        // + sum_{u in U} min(u->(U\{u} or 0)).
         private long lowerBound(int last, long spent) {
             long leaveLast = INF;
             for (int v = 1; v < n; v++) {
@@ -728,7 +728,7 @@ public class TspBranchAndBoundDemo {
         private void dfs(int last, int depth, long spent) {
             expanded++;
 
-            // Moi thanh pho da tham: kiem tra cung dong vong.
+            // All cities visited: check closing arc.
             if (depth == n) {
                 if (distance[last][0] < 0) {
                     pruned++;
@@ -761,7 +761,7 @@ public class TspBranchAndBoundDemo {
                 long nextCost = Math.addExact(
                         spent, distance[last][next]);
 
-                // Hop le vi moi chi phi cung deu khong am.
+                // Valid because all arc costs are non-negative.
                 if (nextCost >= best) {
                     pruned++;
                     continue;
@@ -770,7 +770,7 @@ public class TspBranchAndBoundDemo {
                 visited[next] = true;
                 path[depth] = next;
                 dfs(next, depth + 1, nextCost);
-                visited[next] = false; // hoan tac
+                visited[next] = false; // undo
             }
         }
 
@@ -919,14 +919,14 @@ public class TspBranchAndBoundDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ```bash
 javac TspBranchAndBoundDemo.java
 java TspBranchAndBoundDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Symmetric 4: greedy=80, optimum=80, tour=[0, 1, 3, 2, 0], expanded=10, pruned=6
@@ -943,33 +943,33 @@ Bad diagonal: diagonal must be -1
 Bad weight: weights must be nonnegative or -1
 ```
 
-### Vì sao một số test chỉ mở rộng một trạng thái?
+### Why Do Some Tests Expand Only One State?
 
-Ở **Zero costs**, greedy tìm ngay chu trình trị giá 0. Chi phí cung đều không âm, nên **không thể có chu trình rẻ hơn 0**. Cận dưới của gốc cũng bằng 0, thỏa `LB≥best`, nên DFS cắt ngay ở gốc, còn giữ hành trình hợp lệ của greedy.
+In **Zero costs**, greedy immediately finds a cycle of cost 0. All arc costs are non-negative, so **no cycle can be cheaper than 0**. The root's lower bound is also 0, satisfying `LB≥best`, so DFS prunes right at the root while retaining greedy's valid tour.
 
-Ở **All ones** và **Two cities**, greedy đã tìm được hành trình trùng giá trị cận dưới tại gốc. Khi cận dưới bằng incumbent, B&B có thể kết luận không có nhánh nào cải thiện được incumbent, dù chưa tự mở rộng tới lá; điều này **không phải lỗi**.
+In **All ones** and **Two cities**, greedy already found a tour matching the root lower bound. When the lower bound equals the incumbent, B&B can conclude no branch can improve the incumbent without expanding down to leaves; this is **not a bug**.
 
-### Trường hợp greedy thất bại
+### Cases Where Greedy Fails
 
-**Greedy dead end** cho `greedy=none` nhưng B&B vẫn tìm được tour trị giá 7. Điều đó xác nhận code chỉ dùng greedy **nếu đã khép được chu trình**, còn ngõ cụt greedy không khiến thuật toán chính trả “không có nghiệm” sai.
+**Greedy dead end** yields `greedy=none`, yet B&B still finds a tour of cost 7. This confirms the code uses greedy **only if it closes a cycle**, and a greedy dead end never causes the main algorithm to falsely report "no solution."
 
-**Sparse impossible** không có cung cần thiết để hoàn thiện bất kỳ tour nào. Thuật toán không gán một cost tùy tiện; trả `optimum=none` và mảng tour rỗng.
+**Sparse impossible** lacks the arcs required to complete any tour. The algorithm does not invent an arbitrary cost; it returns `optimum=none` and an empty tour array.
 
-### Vì sao cần hai trường hợp n=0 và n=1?
+### Why Are Both Cases `n=0` and `n=1` Needed?
 
-Nếu n=1 mà gọi vòng quay về 0 theo ma trận đường chéo -1, thuật toán sẽ tưởng thiếu self-loop và trả không có nghiệm. Ta quy ước ở một thành phố có hành trình “đứng tại chỗ” giá 0; n=0 cũng có nghiệm rỗng theo quy ước API. Với n≥2, quy tắc phải có cung đóng chu trình được áp dụng đầy đủ.
+If `n=1` ran the return-to-0 check against the `-1` diagonal, the algorithm would think a self-loop was missing and return no solution. By convention, one city has a "stay in place" tour of cost 0; `n=0` also has an empty solution by API convention. For `n≥2`, the cycle-closing arc requirement applies strictly.
 
-### Các bộ đếm không phải độ phức tạp lý thuyết
+### Counters Are Not Theoretical Complexity
 
-Các con số expanded/pruned chỉ đo **một lần thực thi với thứ tự thử cụ thể**. Nếu đổi tie-break, thứ tự thử cung, cận trên greedy hoặc công thức LB, số nút có thể đổi dù chi phí tối ưu không đổi. Không nên suy từ một test có expanded=1 rằng TSP là bài toán dễ tổng quát.
+`expanded`/`pruned` only measure **one run under a specific trial order**. Changing tie-breaking, arc trial order, greedy upper bound, or LB formula can change node counts without changing optimal cost. Never conclude from a test with `expanded=1` that TSP is easy in general.
 
-## 14. Kiểm tra tính đúng của code và các rủi ro cài đặt
+## 14. Code Correctness Checks and Implementation Risks
 
-### 14.1. Bảo toàn mảng input
+### 14.1. Preserving the Input Matrix
 
-Code không thay nội dung của ma trận `matrix`; chỉ dựng một bảng thứ tự thành phố theo chi phí cung. Trong DFS, chỉ thay mảng `visited` và `path` nội bộ.
+The code never mutates `matrix`; it builds a separate per-city table ordered by arc cost. In DFS, only internal `visited` and `path` arrays change.
 
-Sau mỗi nhánh:
+After each branch:
 
 ```java
 visited[next] = true;
@@ -978,24 +978,24 @@ dfs(next, depth + 1, nextCost);
 visited[next] = false;
 ```
 
-Ô `path[depth]` không nhất thiết phải đặt về 0 vì `depth` quy định phần prefix hiện đang có hiệu lực và sẽ được ghi đè ở nhánh khác. **Tuy nhiên visited[next] phải trở về false**; nếu quên, những nhánh sau sẽ tưởng thành phố ấy đã thăm và có thể bỏ mất tour tối ưu.
+`path[depth]` does not need resetting to 0 because `depth` defines the active prefix and it will be overwritten on another branch. **However, `visited[next]` must return to false**; forgetting it causes later branches to see the city as already visited and miss optimal tours.
 
-### 14.2. Sao chép hành trình khi thấy nghiệm tốt hơn
+### 14.2. Copying the Tour When a Better Solution Is Found
 
-Khi tìm thấy một tour tốt hơn, phải **sao chép** path. Nếu chỉ đặt `bestPath=path`, các lần quay lui sau sẽ ghi đè nội dung cùng mảng, khiến cuối cùng bestCost đúng nhưng đường đi được trả **không tương ứng**.
+When a better tour is found, you must **copy** `path`. Simply setting `bestPath=path` lets later backtracking overwrite the same array, leaving `bestCost` right while returning an **inconsistent** path.
 
-Code dùng:
+The code uses:
 
 ```java
 bestPath = Arrays.copyOf(path, n + 1);
 bestPath[n] = 0;
 ```
 
-Greedy cũng được sao chép khi làm incumbent. Vì vậy kết quả giữ nguyên sau khi DFS tiếp tục thử các nhánh khác.
+Greedy is also cloned when initializing the incumbent. Thus results remain intact as DFS continues exploring other branches.
 
-### 14.3. Cắt sớm theo spent khi trọng số không âm
+### 14.3. Early Pruning by `spent` When Weights Are Non-Negative
 
-Ở mỗi cung mới:
+On each new arc:
 
 ```java
 if (nextCost >= best) {
@@ -1004,144 +1004,144 @@ if (nextCost >= best) {
 }
 ```
 
-Điều kiện này đúng với **tối thiểu hóa** khi mọi cung còn lại có chi phí ≥0. Nếu cho phép chi phí âm, một tour hoàn chỉnh có thể rẻ hơn nextCost sau khi thêm các cung âm, nên cắt ở đây sẽ sai. Chương trình xác thực ngoài đường chéo không có giá trị dưới -1.
+This condition is valid for **minimization** when all remaining arcs have cost `≥0`. If negative costs were allowed, a complete tour could become cheaper than `nextCost` after adding negative arcs, making this pruning wrong. The program validates no off-diagonal entry is below `-1`.
 
-### 14.4. Tránh nhầm -1 với số âm hợp lệ
+### 14.4. Avoiding Confusion Between `-1` and Valid Negative Numbers
 
-Ở đồ thị thiếu cung, -1 biểu diễn **không có tuyến đường**. Nếu một bài thực tế cho phép chi phí âm, không nên cố dùng đồng thời -1 làm trọng số âm và sentinel; hãy đổi biểu diễn tồn tại cung thành boolean riêng hoặc một kiểu dữ liệu có trường `exists`, rồi chứng minh lại điều kiện prune.
+On sparse graphs, `-1` represents **no route**. If a real application allows negative costs, never try to use `-1` simultaneously as both a negative weight and a sentinel; switch edge existence to a separate boolean or a record with an `exists` field, then re-prove pruning conditions.
 
-### 14.5. Không làm hỏng đường đi khi dùng đồ thị bất đối xứng
+### 14.5. Never Corrupting Paths on Asymmetric Graphs
 
-Không được tự thay `cost[u][v]` bằng `cost[v][u]`. Trong TSP có hướng, `0->1` có thể rất rẻ nhưng `1->0` rất đắt hoặc không tồn tại. Chi phí tour phải dùng đúng **hướng của từng cung**.
+Never silently replace `cost[u][v]` with `cost[v][u]`. In directed TSP, `0->1` can be very cheap while `1->0` is very expensive or nonexistent. Tour cost must strictly follow **the direction of each arc**.
 
-Chương trình cài đặt **một bộ giải hỗ trợ đồ thị có hướng**; khi ma trận tình cờ đối xứng, nó vẫn chạy đúng TSP vô hướng có cùng trọng số.
+The program implements **a solver supporting directed graphs**; when a matrix happens to be symmetric, it solves undirected TSP with the same weights accurately.
 
-### 14.6. Greedy upper bound không phải lower bound
+### 14.6. Greedy Upper Bound Is Not a Lower Bound
 
-Nếu greedy tìm được tour giá 11, nó chứng minh **tối ưu ≤11**, không chứng minh **tối ưu ≥11**. Chỉ cận dưới admissible mới cho mệnh đề “mọi tour trong nhánh có chi phí ít nhất LB”. Nhầm chiều bất đẳng thức sẽ phá toàn bộ logic cắt.
+If greedy finds a tour costing 11, it proves **optimum `≤11`**, not **optimum `≥11`**. Only an admissible lower bound justifies saying "every tour in the branch costs at least LB." Flipping the inequality breaks all pruning logic.
 
-### 14.7. Không có cung khác với cung miễn phí
+### 14.7. Missing Arc vs. Zero-Cost Arc
 
-`cost[u][v]=-1`: không được dùng.
-`cost[u][v]=0`: cung có thật và chi phí bằng 0.
+`cost[u][v]=-1`: unusable.  
+`cost[u][v]=0`: real arc with cost 0.
 
-Nếu viết điều kiện `cost[u][v] > 0` để kiểm tra cung tồn tại, ta loại sai các tuyến đường miễn phí và có thể trả “không có nghiệm” hoặc chi phí không tối ưu.
+Writing `cost[u][v] > 0` to check arc existence wrongly discards zero-cost routes and can return "no solution" or a suboptimal cost.
 
-## 15. Những lỗi phổ biến
+## 15. Common Mistakes
 
-1. **Không quay lại điểm xuất phát.** Một đường Hamilton đi đủ n thành phố chưa chắc có cung đóng chu trình.
-2. **Tìm kiếm bắt đầu từ mọi thành phố không cần thiết.** Cố định thành phố 0 loại những cách xoay điểm xuất phát khi chu trình có thứ tự.
-3. **Quên visited[0]=true.** Có thể quay về 0 giữa chừng rồi thăm trùng.
-4. **Cho phép thăm một thành phố hai lần.** Vi phạm điều kiện tour Hamilton.
-5. **Không khôi phục visited sau DFS thất bại.** Các nhánh khác bị ô nhiễm trạng thái.
-6. **Gán bestPath tham chiếu tới path đang thay đổi.** Hành trình cuối có thể sai dù chi phí đúng.
-7. **Cập nhật incumbent từ đường chưa khép chu trình.** Cận trên không hợp lệ có thể gây cắt mất nghiệm tối ưu.
-8. **Dùng greedy như chứng minh tối ưu.** Greedy có thể cho 11 trong khi tối ưu 6.
-9. **Greedy mắc ngõ cụt rồi trả không có nghiệm.** Có thể tồn tại tour theo thứ tự thăm khác.
-10. **Cắt nhánh dựa vào một ước lượng không được chứng minh là LB.** Nếu ước lượng cao hơn chi phí thật, có thể mất nghiệm tối ưu.
-11. **Nhầm LB≥UB thành LB≤UB.** Trong bài tối thiểu, chỉ khi LB đã không tốt hơn UB mới cắt theo bound.
-12. **Dùng cận theo cạnh nhỏ nhất toàn đồ thị rồi cộng thiếu/sai số cung.** Phải tính đúng số cung còn phải đi; nếu chỉ cần cận đơn giản, chọn công thức chứng minh được.
-13. **Đếm trùng chi phí đã đi.** LB ở đây là spent cộng tối thiểu **những cung chưa đi**, không cộng lại một cung thuộc prefix.
-14. **Cộng cung về 0 quá sớm.** Khi còn thành phố chưa thăm, không được quay về 0.
-15. **Quên cung về 0 ở lá.** Tạo đáp án quá thấp nhưng hành trình không khép kín.
-16. **Bỏ trường hợp n=0 hoặc n=1.** Các quy ước đặc biệt cần được công bố rõ.
-17. **Coi -1 là cạnh giá -1.** Sentinel biểu diễn không có cung, không phải một cơ hội giảm chi phí.
-18. **Coi chi phí 0 là cạnh không tồn tại.** Cung trọng số 0 vẫn hợp lệ.
-19. **Mặc định ma trận đối xứng khi đề có hướng.** Đảo chiều hành trình có thể thay đổi chi phí hoặc mất cung.
-20. **Dùng int cộng chi phí của nhiều cung.** Có thể tràn và khiến cắt nhánh sai; dùng long.
-21. **Dùng +∞ như một tour hợp lệ.** Nếu không có incumbent, không được suy ra tour tồn tại chỉ vì LB hữu hạn.
-22. **Cho rằng cận min-cung-đi-ra tự tạo tour.** Các cung min độc lập có thể tạo subtour hay xung đột cung vào; chúng chỉ cho LB.
-23. **Không phân biệt cắt vì bất khả thi và cắt vì không thể cải thiện.** Hai lý do cùng hợp lệ nhưng có ý nghĩa khác nhau khi debug.
-24. **Cắt nhánh hòa khi phải liệt kê mọi tour tối ưu.** `LB≥best` chỉ thích hợp cho một tour/chi phí tối ưu, không để đếm tất cả tour tối ưu.
-25. **Sắp thứ tự thử rẻ trước rồi nghĩ bản thân nó là chứng minh.** Đây là heuristic tăng tốc, không cắt bất cứ ứng viên nào.
-26. **Nhầm tour đối xứng với có hướng.** Trong đồ thị có hướng, tour đảo chiều không nhất thiết có cùng chi phí.
-27. **Tuyên bố B&B luôn chạy đa thức.** Trường hợp xấu vẫn có số nhánh bùng nổ giai thừa.
-28. **Dùng MST của đồ thị bất đối xứng như một bound hiển nhiên.** Phải chọn relaxation đúng cho mô hình có hướng.
-29. **Quên chi phí tính LB.** Mỗi nút trong code quét O(n²), nên giảm nút chưa chắc giảm tổng thời gian trên input rất nhỏ.
-30. **Không kiểm thử đồ thị không có tour.** Tour không tồn tại là một đầu ra hợp lệ của bài TSP có cung thiếu.
-31. **Coi mọi vòng lặp qua các đỉnh là có thể thăm 0 lại.** Ở trạng thái chưa đủ n, 0 phải bị loại khỏi các ứng viên.
-32. **Đặt greedy cost làm best khi không có cung quay về 0.** Một đường đi qua đủ đỉnh nhưng thiếu cạnh đóng vòng chưa phải upper bound.
-33. **Không kiểm tra ma trận vuông và chỉ số.** Một ô hàng ngắn gây lỗi truy cập không đáng có.
-34. **Đếm số node expanded như số tour hoàn chỉnh.** Một lời gọi DFS có thể ở trạng thái từng phần; có thể cắt trước khi đến lá.
-35. **Khẳng định LB càng lớn càng đúng.** LB lớn hơn nhưng **không admissible** là sai; cần vừa đủ lớn vừa không vượt chi phí hoàn tất khả thi.
+1. **Not returning to the starting city.** A Hamiltonian path visiting n cities may lack the cycle-closing arc.
+2. **Unnecessarily starting search from every city.** Fixing city 0 eliminates rotational duplicates of ordered cycles.
+3. **Forgetting `visited[0]=true`.** Can return to 0 prematurely and revisit cities.
+4. **Allowing a city to be visited twice.** Violates Hamiltonian tour rules.
+5. **Not restoring `visited` after failed DFS.** Contaminates sibling branches.
+6. **Setting `bestPath` as a reference to the mutating `path`.** Final tour can be corrupted despite right cost.
+7. **Updating incumbent from an unclosed path.** An invalid upper bound can prune away optimal solutions.
+8. **Treating greedy as an optimality proof.** Greedy can give 11 while the optimum is 6.
+9. **Greedy hitting a dead end and returning no solution.** A tour may exist in another visitation order.
+10. **Pruning based on an estimate unproven to be an LB.** An overestimate can lose the optimal solution.
+11. **Confusing `LB≥UB` with `LB≤UB`.** In minimization, prune only when LB can no longer beat UB.
+12. **Using the global minimum edge and adding the wrong number of arcs.** Must count exact remaining arcs; if wanting a simple bound, pick a provable formula.
+13. **Double-counting already-traversed cost.** LB here is `spent` plus minimum **untraversed** arcs, never re-adding prefix arcs.
+14. **Including the return arc to 0 too early.** While unvisited cities remain, returning to 0 is forbidden.
+15. **Forgetting the return arc to 0 at leaves.** Produces an artificially low answer that is not a closed cycle.
+16. **Omitting `n=0` or `n=1`.** Special-case conventions should be documented explicitly.
+17. **Treating `-1` as an arc of cost -1.** The sentinel means missing arc, not a cost discount.
+18. **Treating cost 0 as a missing arc.** Zero-weight arcs are still valid.
+19. **Assuming symmetry when the problem is directed.** Reversing a tour can change cost or hit missing arcs.
+20. **Using `int` to sum many arc costs.** Can overflow and break pruning; use `long`.
+21. **Treating `+∞` as a valid tour.** Without an incumbent, a finite LB does not imply a tour exists.
+22. **Assuming min-outgoing-arc selection builds a tour.** Independent minimums can form subtours or in-degree conflicts; they provide only an LB.
+23. **Conflating pruning for infeasibility with pruning for non-improvement.** Both are valid yet mean different things when debugging.
+24. **Pruning tied branches when all optimal tours must be listed.** `LB≥best` suits one tour / optimal cost, not counting all optimal tours.
+25. **Sorting cheapest first and thinking that itself is a proof.** That is a speedup heuristic, pruning zero candidates.
+26. **Confusing symmetric with directed tours.** In directed graphs, reversed tours need not share costs.
+27. **Claiming B&B always runs in polynomial time.** Worst cases still blow up factorially.
+28. **Using MST of an asymmetric graph as an obvious bound.** Must choose a relaxation valid for directed models.
+29. **Forgetting LB computation cost.** Each node in the code scans `O(n²)`, so fewer nodes may not reduce runtime on tiny inputs.
+30. **Not testing graphs with no tour.** Infeasibility is a valid output for TSP with missing arcs.
+31. **Thinking any loop through vertices can revisit 0.** When fewer than n vertices are visited, 0 must stay excluded from candidates.
+32. **Setting `best` to greedy cost without a return arc to 0.** A path through all vertices lacking the closing edge is not an upper bound.
+33. **Not validating square matrix and bounds.** A short row causes unexpected indexing errors.
+34. **Counting `expanded` nodes as complete tours.** A DFS call may be a partial state pruned before reaching a leaf.
+35. **Claiming a larger LB is always more accurate.** A larger LB that is **not admissible** is wrong; it must be tight while never exceeding feasible completion cost.
 
-## 16. Bài tập thực hành có đáp án
+## 16. Practice Exercises with Answers
 
-**Bài 1.** Viết định nghĩa tour Hamilton và công thức tổng chi phí trong TSP xuất phát ở 0.
+**Exercise 1.** Write the definition of a Hamiltonian tour and total cost formula in TSP starting at 0.
 
-**Đáp án:** Tour có dạng `0->v1->...->v(n−1)->0` với các thành phố vi là hoán vị của 1..n−1, mọi cung tồn tại. Tổng chi phí là tổng trọng số n cung liên tiếp của chu trình.
+**Answer:** A tour has the form `0->v1->...->v(n−1)->0` where `vi` is a permutation of `1..n−1` and all arcs exist. Total cost is the sum of weights of the n consecutive arcs in the cycle.
 
-**Bài 2.** Với ma trận đối xứng bốn thành phố ở phần 2, chi phí của tour `0->1->3->2->0` là bao nhiêu?
+**Exercise 2.** With the four-city symmetric matrix in Section 2, what is the cost of `0->1->3->2->0`?
 
-**Đáp án:** 10+25+30+15=**80**, là tối ưu với dữ liệu mẫu.
+**Answer:** `10+25+30+15=80`, which is optimal for the sample data.
 
-**Bài 3.** Tại sao cố định điểm đầu 0 không loại mất lời giải tối ưu?
+**Exercise 3.** Why does fixing start 0 never eliminate optimal solutions?
 
-**Đáp án:** Một chu trình Hamilton đi qua tất cả đỉnh có thể được **xoay cách viết** để bắt đầu tại 0 mà không đổi thứ tự chu trình hay tổng chi phí. Điều này đúng cả đồ thị có hướng, vì chỉ xoay chứ **không đảo chiều**.
+**Answer:** Any Hamiltonian cycle visiting all vertices can be **cyclically rotated** to begin at 0 without altering cyclic order or total cost. This holds for directed graphs too, since it rotates without **reversing**.
 
-**Bài 4.** Với greedy 11 và LB của một trạng thái bằng 8, có được cắt không?
+**Exercise 4.** Given greedy 11 and state LB 8, can we prune?
 
-**Đáp án:** Chưa được. Có thể tồn tại tour hoàn tất trong nhánh trị giá 8,9 hoặc10, tốt hơn incumbent 11. Chỉ cắt theo LB khi LB≥11.
+**Answer:** Not yet. Completions in the branch might cost 8, 9, or 10, beating incumbent 11. Prune by LB only when `LB≥11`.
 
-**Bài 5.** Nếu đã có tour hợp lệ giá 6 và LB của nhánh bằng 6, có thể cắt không?
+**Exercise 5.** Given a valid tour costing 6 and a branch LB of 6, can we prune?
 
-**Đáp án:** Có nếu chỉ cần chi phí tối ưu và một tour. Nhánh không thể cải thiện giá trị 6. Không dùng cắt hòa nếu cần liệt kê **tất cả** tour đồng tối ưu.
+**Answer:** Yes if only optimal cost and one tour are needed. The branch cannot improve upon 6. Do not prune ties if **all** tied optimal tours must be listed.
 
-**Bài 6.** Với trạng thái `last=0,U={1,2,3},spent=0` của ma trận directed trap, tính LB.
+**Exercise 6.** For state `last=0,U={1,2,3},spent=0` of the directed trap matrix, compute LB.
 
-**Đáp án:** Cung rẻ nhất rời 0 có giá 1; min cung rời các đỉnh 1,2,3 tương ứng là 1,1,2. Vì vậy LB=0+1+1+1+2=**5**. Đây là cận dưới, không phải tour chi phí 5.
+**Answer:** Cheapest arc leaving 0 costs 1; min outgoing arcs from `1,2,3` are `1,1,2` respectively. Thus `LB=0+1+1+1+2=5`. This is a lower bound, not a tour of cost 5.
 
-**Bài 7.** Greedy `0->1->3->2->0` có chi phí 11 nhưng tồn tại tour `0->1->2->3->0` có chi phí 6. Vậy greedy cung cấp loại cận nào?
+**Exercise 7.** Greedy `0->1->3->2->0` costs 11 yet `0->1->2->3->0` costs 6. What kind of bound does greedy provide?
 
-**Đáp án:** **Cận trên UB=11**, vì nó là một tour hợp lệ. Đường chi phí 6 chứng minh UB ban đầu chưa tối ưu.
+**Answer:** **Upper bound `UB=11`**, since it is a valid tour. The cost-6 path shows the initial UB was not optimal.
 
-**Bài 8.** Ở ma trận greedy dead end, tại sao greedy báo thất bại nhưng B&B vẫn tìm được đường?
+**Exercise 8.** In the greedy dead-end matrix, why does greedy report failure yet B&B finds a tour?
 
-**Đáp án:** Greedy đi 0->1->2 thì thiếu cung sang 3. B&B quay lui thử 0->2->1->3->0 với chi phí 7, nên greedy thất bại không có nghĩa đồ thị vô nghiệm.
+**Answer:** Greedy goes `0->1->2` and has no arc to 3. B&B backtracks and tries `0->2->1->3->0` with cost 7, so greedy failing does not mean the graph has no tour.
 
-**Bài 9.** Nếu một đỉnh u chưa thăm không có cung tới bất kỳ đỉnh chưa thăm khác hoặc về 0, nhánh đó có thể hoàn thành không?
+**Exercise 9.** If an unvisited vertex `u` has no arc to any other unvisited vertex or back to 0, can that branch be completed?
 
-**Đáp án:** Không. Trong tour hoàn chỉnh, u bắt buộc phải có cung đi ra đến một đỉnh tiếp theo hợp lệ. Thiếu tất cả cung ấy là chứng cứ bất khả thi.
+**Answer:** No. In a complete tour, `u` must have an outgoing arc to a valid next vertex. Missing all such arcs is proof of infeasibility.
 
-**Bài 10.** Chi phí đã đi là 50 và incumbent là 49, các cung đều không âm. Cần tính LB nữa không?
+**Exercise 10.** Cost spent so far is 50 and incumbent is 49, all arcs non-negative. Do we still need to compute LB?
 
-**Đáp án:** Không. Tổng chi phí hoàn tất không thể nhỏ hơn 50≥49, nên có thể cắt ngay bằng spent.
+**Answer:** No. Total completion cost cannot be below `50≥49`, so we can prune immediately via `spent`.
 
-**Bài 11.** Vì sao cận `spent + min(last->U) + Σ min(outgoing(u))` vẫn đúng dù những cung min có thể tạo subtour?
+**Exercise 11.** Why is `spent + min(last->U) + Σ min(outgoing(u))` still valid even if those min arcs form subtours?
 
-**Đáp án:** Vì mỗi cung min có chi phí **không lớn hơn** cung đi ra tương ứng của bất kỳ tour hoàn tất nào. Ta đã bỏ bớt ràng buộc kết nối/in-degree, làm cận thấp hoặc bằng chi phí thật; cận không cần tự tạo tour.
+**Answer:** Because each min arc costs **no more than** the corresponding outgoing arc of any valid completion. We relaxed connectivity/in-degree constraints, making the bound at or below real cost; bounds need not form valid tours themselves.
 
-**Bài 12.** Với n=5 và điểm đầu cố định, có bao nhiêu hoán vị của bốn thành phố còn lại trong đồ thị đầy đủ có hướng?
+**Exercise 12.** With `n=5` and fixed start, how many permutations of the remaining four cities exist in a complete directed graph?
 
-**Đáp án:** `(5−1)!=4!=24` tour có thứ tự xuất phát ở 0 trước khi xét chi phí. Trong TSP đối xứng có thể ghép các tour đảo chiều cùng chi phí, nhưng code mẫu không làm bước giảm đối xứng đó.
+**Answer:** `(5−1)!=4!=24` tours starting at 0 before considering costs. In symmetric TSP, reverse-direction tours with equal cost could be paired, though the sample code does not perform that symmetry reduction.
 
-**Bài 13.** Tại sao phải sao chép path khi tìm được best mới?
+**Exercise 13.** Why must `path` be copied when a new `best` is found?
 
-**Đáp án:** Vì path là mảng làm việc tiếp tục bị sửa trong các nhánh đệ quy sau. Nếu bestPath trỏ chung mảng, đường cuối có thể không khớp chi phí best; `Arrays.copyOf` tạo bản lưu độc lập.
+**Answer:** Because `path` is a working array mutated in later recursive branches. If `bestPath` pointed to the same array, the final path might not match `best` cost; `Arrays.copyOf` creates an independent snapshot.
 
-**Bài 14.** Với n=3, các cung có chi phí 0 tạo tour 0->1->2->0. Best và kết quả B&B có gì đặc biệt?
+**Exercise 14.** With `n=3`, zero-cost arcs form tour `0->1->2->0`. What is notable about `best` and the B&B run?
 
-**Đáp án:** Best=0 là cận trên hợp lệ từ một tour. Vì mọi chi phí khác đều không âm, không có tour nào rẻ hơn 0. B&B có thể cắt ở gốc nếu LB cũng bằng 0.
+**Answer:** `Best=0` is a valid upper bound from a tour. Since all other costs are non-negative, no tour can be cheaper than 0. B&B can prune right at the root if LB is also 0.
 
-**Bài 15.** Vì sao TSP có cung thiếu cần giá trị “không tồn tại cung” khác với 0?
+**Exercise 15.** Why does TSP with missing arcs need a "no arc" value distinct from 0?
 
-**Đáp án:** Cung 0 vẫn là một tuyến đi hợp lệ không tốn chi phí; sentinel -1 mới biểu diễn cung không có thật. Nhầm sẽ bỏ mất tour tối ưu hoặc nhận đường không tồn tại.
+**Answer:** Cost 0 is still a valid zero-cost route; sentinel `-1` represents an absent arc. Confusing them drops optimal tours or accepts nonexistent paths.
 
-**Bài 16.** So sánh B&B và Held–Karp về bộ nhớ.
+**Exercise 16.** Compare B&B and Held–Karp on memory.
 
-**Đáp án:** B&B DFS với ma trận và thứ tự ứng viên dùng O(n²) bộ nhớ nhưng thời gian xấu nhất vẫn giai thừa. Held–Karp DP theo tập con dùng O(n·2ⁿ) bộ nhớ và O(n²·2ⁿ) thời gian, đổi bộ nhớ lớn để gộp nhiều đường vào cùng trạng thái.
+**Answer:** DFS B&B with matrix and candidate order uses `O(n²)` memory yet remains factorial in worst-case time. Held–Karp subset DP uses `O(n·2ⁿ)` memory and `O(n²·2ⁿ)` time, trading heavy memory to merge paths into shared states.
 
-**Bài 17.** Nếu cần in **tất cả tour tối ưu**, cần thay đổi gì về cắt nhánh?
+**Exercise 17.** To print **all optimal tours**, what must change in pruning?
 
-**Đáp án:** Không được loại toàn bộ nhánh chỉ vì LB==best. Cần quản lý các nhánh hòa, thu thập mọi tour cùng giá trị tối ưu và xử lý đối xứng/định nghĩa “khác tour” theo yêu cầu.
+**Answer:** Never discard an entire branch solely because `LB==best`. Tied branches must be managed, collecting every tour with optimal cost and handling symmetry/"distinct tour" definitions per specification.
 
-**Bài 18.** Có được dùng cắt `spent>=best` khi trọng số có thể âm không?
+**Exercise 18.** Can `spent>=best` pruning be used when weights can be negative?
 
-**Đáp án:** Không. Một cung âm tương lai có thể giảm tổng, nên spent không còn là cận dưới của chi phí hoàn chỉnh. Muốn hỗ trợ cung âm phải sửa mô hình sentinel, cận và chứng minh cắt; mã mẫu không hỗ trợ.
+**Answer:** No. A future negative arc can reduce the sum, so `spent` is no longer a lower bound on complete cost. Supporting negative arcs requires revising the sentinel model, bound, and pruning proof; the sample code does not support them.
 
-## Ghi nhớ
+## Key Takeaways
 
-**TSP nhánh-và-cận** xây đường từ 0, chọn từng thành phố **chưa thăm**, tính chi phí đã đi, rồi quay về 0 khi đã đi đủ n đỉnh. Tìm trước một tour bằng greedy cho **cận trên UB** nếu có thể, nhưng **không coi greedy là nghiệm tối ưu**. Với tập U chưa thăm, một cận dưới an toàn cho đồ thị có hướng trọng số không âm là:
+**Branch-and-bound TSP** builds paths from 0, selects **unvisited** cities step by step, tracks spent cost, and returns to 0 after visiting all n vertices. Finding a greedy tour upfront supplies an **upper bound UB** if one is found, yet **never treats greedy as the optimal solution**. For unvisited set U, a safe lower bound for non-negative-weight directed graphs is:
 
 ```text
 LB = spent
@@ -1152,4 +1152,4 @@ LB = spent
      )
 ```
 
-Chỉ xét **cung thật có chi phí ≥0**; cung -1 là không tồn tại. Nếu không còn cung bắt buộc, nhánh vô nghiệm. Khi `LB≥best` từ một tour đã xác thực, nhánh **không thể cải thiện** và được cắt an toàn. Sau mọi nhánh thất bại, phải **hoàn tác visited**. Tính đúng đến từ **cận dưới admissible và duyệt đủ các ứng viên không bị cắt**, không đến từ việc greedy “thường tốt”. B&B có thể nhanh hơn vét cạn nhiều trong thực tế nhưng **trường hợp xấu vẫn tăng giai thừa**.
+Consider only **real arcs with cost `≥0`**; `-1` indicates no arc. If a required arc is missing, the branch is infeasible. When `LB≥best` against a verified tour, the branch **cannot improve** and is safely pruned. After every failed branch, **`visited` must be undone**. Correctness comes from **an admissible lower bound and exploring all unpruned candidates**, not from greedy "usually being good." B&B can be far faster than brute force in practice, yet **worst-case runtime still grows factorially**.

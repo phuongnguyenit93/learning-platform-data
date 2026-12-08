@@ -1,261 +1,260 @@
-# Lộ trình xây dựng chiến lược từ bối cảnh đến quyết định phát hành
+# Roadmap for Building a Strategy from Context to Release Decisions
 
-Một chiến lược kiểm thử tốt giúp nhóm trả lời được năm câu hỏi: sản phẩm cần đạt chất lượng nào, điều gì có thể làm chất lượng đó thất bại, cần kiểm tra những phần nào, bằng cách nào và dựa trên bằng chứng nào để quyết định phát hành. Chiến lược nối mục tiêu kinh doanh với hoạt động kiểm thử và quyết định kỹ thuật. Nó định hướng cách kiểm thử trong suốt vòng đời sản phẩm, thay vì chỉ liệt kê các trường hợp kiểm thử cho một đợt bàn giao.
+A good testing strategy helps a team answer five questions: what quality the product must achieve, what could cause that quality to fail, which parts need checking, how to check them, and what evidence justifies a release decision. The strategy connects business goals to testing activities and technical decisions. It guides testing throughout the product lifecycle, rather than merely listing test cases for a single delivery.
 
-Chiến lược không phải tài liệu cố định. Khi phạm vi sản phẩm, kiến trúc, mức độ rủi ro hoặc dữ liệu vận hành thay đổi, nhóm cần xem lại các giả định và điều chỉnh cách kiểm thử tương ứng.
+A strategy is not a static document. When product scope, architecture, risk levels, or operational data change, the team must review assumptions and adjust testing accordingly.
 
-## 1. Hiểu bối cảnh trước khi chọn cách kiểm thử
+## 1. Understand Context Before Choosing How to Test
 
-Điểm bắt đầu là hiểu sản phẩm được xây dựng cho ai và thành công có nghĩa là gì. Nếu chưa hiểu bối cảnh, nhóm dễ chọn những bài kiểm thử thuận tiện để thực hiện nhưng bỏ sót những lỗi gây ảnh hưởng lớn đến người dùng hoặc hoạt động kinh doanh.
+The starting point is understanding who the product is built for and what success means. Without understanding context, teams easily pick tests that are convenient to run while missing defects that heavily impact users or the business.
 
-Hãy thu thập thông tin từ các nguồn phù hợp:
+Gather information from appropriate sources:
 
-- **Mục tiêu và quy trình nghiệp vụ:** sản phẩm giải quyết vấn đề gì, luồng nào tạo ra giá trị chính, kết quả nào được xem là thành công.
-- **Người dùng và môi trường sử dụng:** nhóm người dùng, thiết bị, trình duyệt, mạng, ngôn ngữ, khả năng tiếp cận và các tình huống sử dụng thực tế.
-- **Phạm vi thay đổi:** tính năng mới, phần được sửa, phần dùng chung có thể bị ảnh hưởng và các hệ thống phụ thuộc.
-- **Kiến trúc và dữ liệu:** ranh giới dịch vụ, API, cơ sở dữ liệu, hàng đợi, bên thứ ba, cơ chế xác thực và luồng dữ liệu quan trọng.
-- **Ràng buộc:** thời hạn, ngân sách, năng lực nhóm, môi trường kiểm thử, quy định bảo mật hoặc lưu trữ dữ liệu.
-- **Lịch sử chất lượng:** lỗi đã xảy ra, sự cố production, khu vực thường xuyên phát sinh lỗi và những bài học từ lần phát hành trước.
+- **Business goals and processes:** what problem the product solves, which flows create core value, and what outcomes count as success.
+- **Users and usage environments:** user groups, devices, browsers, networks, languages, accessibility needs, and real-world usage scenarios.
+- **Change scope:** new features, modified areas, shared components that could be impacted, and dependent systems.
+- **Architecture and data:** service boundaries, APIs, databases, queues, third parties, authentication mechanisms, and critical data flows.
+- **Constraints:** deadlines, budget, team capacity, test environments, security regulations, or data retention rules.
+- **Quality history:** past defects, production incidents, defect-prone areas, and lessons from previous releases.
 
-Các câu hỏi sau giúp kiểm tra xem nhóm đã hiểu đủ bối cảnh chưa:
+The following questions help check whether the team understands enough context:
 
-1. Người dùng sẽ gặp hậu quả gì nếu luồng chính bị lỗi?
-2. Dữ liệu hoặc giao dịch nào không được phép mất, sai lệch hay xử lý lặp?
-3. Hệ thống nào nằm ngoài quyền kiểm soát của nhóm nhưng có thể làm tính năng thất bại?
-4. Có yêu cầu pháp lý, bảo mật, hiệu năng hoặc khả năng tiếp cận nào phải đáp ứng?
-5. Điều gì đã thay đổi kể từ lần phát hành gần nhất?
+1. What consequences will users face if a primary flow fails?
+2. Which data or transactions must never be lost, corrupted, or processed twice?
+3. Which systems outside the team's control could cause the feature to fail?
+4. Are there legal, security, performance, or accessibility requirements that must be satisfied?
+5. What has changed since the most recent release?
 
-Ghi rõ nguồn thông tin và giả định chưa được xác minh. Một giả định quan trọng chưa có bằng chứng cần trở thành rủi ro hoặc việc cần làm, thay vì được xem như sự thật.
+Document information sources and unverified assumptions. An important assumption lacking evidence should become a risk or action item rather than being treated as fact.
 
-## 2. Chuyển bối cảnh thành mục tiêu chất lượng
+## 2. Translate Context into Quality Objectives
 
-Mục tiêu chất lượng mô tả kết quả mà người dùng và hệ thống cần đạt. Chúng phải đủ cụ thể để nhóm có thể thiết kế phép kiểm tra và đánh giá kết quả.
+Quality objectives describe the outcomes users and the system must achieve. They must be concrete enough for the team to design checks and evaluate results.
 
-Tùy sản phẩm, mục tiêu có thể bao gồm:
+Depending on the product, objectives may include:
 
-| Khía cạnh chất lượng | Câu hỏi cần trả lời | Ví dụ về bằng chứng |
+| Quality Dimension | Question to Answer | Evidence Example |
 |---|---|---|
-| Tính đúng đắn chức năng | Hệ thống có thực hiện đúng quy tắc nghiệp vụ không? | Kết quả của các luồng chính, quy tắc tính toán và trường hợp biên |
-| Tính toàn vẹn dữ liệu | Dữ liệu có được lưu và cập nhật chính xác không? | Đối chiếu dữ liệu trước và sau giao dịch, kiểm tra ràng buộc |
-| Độ tin cậy | Hệ thống có xử lý lỗi và phục hồi đúng cách không? | Kiểm thử timeout, retry, mất kết nối và phục hồi |
-| Hiệu năng và khả năng mở rộng | Hệ thống có đáp ứng tải dự kiến không? | Độ trễ, thông lượng và mức sử dụng tài nguyên dưới tải |
-| Bảo mật và quyền riêng tư | Người dùng có chỉ truy cập được dữ liệu được phép không? | Kiểm tra phân quyền, xác thực, rò rỉ dữ liệu và xử lý bí mật |
-| Khả năng sử dụng và tiếp cận | Người dùng mục tiêu có thể hoàn thành công việc không? | Đánh giá luồng thao tác, bàn phím, trình đọc màn hình |
-| Tương thích | Sản phẩm có hoạt động trên môi trường được hỗ trợ không? | Kết quả trên các trình duyệt, thiết bị và phiên bản được hỗ trợ |
+| Functional correctness | Does the system follow business rules accurately? | Results of main flows, calculation rules, and boundary cases |
+| Data integrity | Is data stored and updated accurately? | Comparing data before and after transactions, checking constraints |
+| Reliability | Does the system handle errors and recover properly? | Timeout, retry, dropped connection, and recovery tests |
+| Performance and scalability | Does the system meet expected load? | Latency, throughput, and resource usage under load |
+| Security and privacy | Can users access only authorized data? | Authorization, authentication, data leakage, and secret handling tests |
+| Usability and accessibility | Can target users complete their tasks? | Evaluating workflows, keyboard usage, and screen readers |
+| Compatibility | Does the product work on supported environments? | Results across supported browsers, devices, and versions |
 
-Một mục tiêu có thể kiểm chứng thường có bốn phần: đối tượng hoặc luồng được xét, điều kiện đo, ngưỡng chấp nhận và cách thu thập bằng chứng. Chẳng hạn, thay vì ghi “trang thanh toán phải nhanh”, hãy xác định luồng thanh toán, loại tải, môi trường đo, chỉ số độ trễ và ngưỡng đã được chủ sở hữu sản phẩm thống nhất.
+A verifiable objective typically has four parts: the target object or flow, measurement conditions, acceptance thresholds, and how evidence is collected. For example, instead of writing “the checkout page must be fast,” define the checkout flow, load profile, measurement environment, latency metric, and thresholds agreed with the product owner.
 
-Không cần áp dụng mọi thuộc tính chất lượng cho mọi sản phẩm. Hãy chọn những thuộc tính gắn với bối cảnh, sau đó xếp thứ tự ưu tiên theo tác động đối với người dùng, nghiệp vụ và vận hành.
+Every quality attribute does not need to apply to every product. Choose attributes tied to context, then rank priorities by impact on users, business, and operations.
 
-## 3. Đánh giá rủi ro để xác định thứ tự ưu tiên
+## 3. Assess Risk to Determine Priorities
 
-Rủi ro chất lượng là khả năng một vấn đề trong sản phẩm gây ra hậu quả không mong muốn. Chiến lược kiểm thử dựa trên rủi ro tập trung nỗ lực vào nơi thất bại có khả năng xảy ra hoặc gây thiệt hại lớn nhất.
+Quality risk is the likelihood that a product issue will cause undesirable consequences. A risk-based testing strategy focuses effort where failures are most likely to occur or cause the greatest harm.
 
-Có thể bắt đầu bằng cách chấm từng rủi ro theo hai chiều:
+Start by scoring each risk along two dimensions:
 
-- **Khả năng xảy ra:** mức độ dễ phát sinh lỗi, xét đến độ phức tạp, tần suất thay đổi, lịch sử lỗi và số lượng phụ thuộc.
-- **Mức độ ảnh hưởng:** hậu quả đối với người dùng, dữ liệu, doanh thu, an toàn, tuân thủ và khả năng vận hành.
+- **Likelihood:** how easily defects arise, considering complexity, change frequency, defect history, and number of dependencies.
+- **Impact severity:** consequences for users, data, revenue, safety, compliance, and operability.
 
-Điểm ưu tiên có thể được ước lượng bằng khả năng xảy ra nhân với mức độ ảnh hưởng. Đây là công cụ hỗ trợ thảo luận, không phải phép đo chính xác. Với rủi ro nghiêm trọng như lộ dữ liệu hoặc xử lý sai giao dịch tài chính, nhóm nên đặt mức ưu tiên cao ngay cả khi xác suất xảy ra thấp.
+Priority scores can be estimated as likelihood multiplied by impact severity. This is a discussion aid, not an exact measurement. For severe risks like data leaks or financial transaction errors, teams should assign high priority even when likelihood is low.
 
-Ví dụ về danh mục rủi ro:
+Example risk register:
 
-| Rủi ro | Khả năng xảy ra | Mức độ ảnh hưởng | Hướng kiểm thử |
+| Risk | Likelihood | Impact Severity | Testing Direction |
 |---|---|---|---|
-| Một giao dịch bị ghi nhận hai lần khi người dùng gửi lại yêu cầu | Trung bình | Rất cao | Kiểm thử idempotency, retry, timeout và đối chiếu dữ liệu |
-| Người dùng xem được dữ liệu của tài khoản khác | Thấp đến trung bình | Rất cao | Kiểm thử phân quyền ở API và giao diện, thử truy cập chéo tài khoản |
-| Tồn kho không được cập nhật đồng nhất giữa các dịch vụ | Trung bình | Cao | Kiểm thử tích hợp, xử lý đồng thời và phục hồi thông điệp |
-| Bố cục không phù hợp trên một kích thước màn hình ít phổ biến | Trung bình | Trung bình | Kiểm thử giao diện trên các nhóm thiết bị đại diện |
+| A transaction is recorded twice when user retries request | Medium | Very high | Test idempotency, retries, timeouts, and data reconciliation |
+| User can view another account's data | Low to medium | Very high | Test authorization at API and UI layers, test cross-account access |
+| Inventory updates inconsistently across services | Medium | High | Test integration, concurrency, and message recovery |
+| Layout breaks on an uncommon screen size | Medium | Medium | Test UI across representative device groups |
 
-Mỗi rủi ro nên có mô tả, nguyên nhân hoặc điều kiện kích hoạt, hậu quả, mức ưu tiên, cách phát hiện, biện pháp giảm thiểu và người chịu trách nhiệm theo dõi. Danh mục này cần được cập nhật khi có thay đổi kiến trúc, yêu cầu hoặc dữ liệu lỗi mới.
+Each risk should have a description, cause or trigger condition, consequence, priority, detection approach, mitigation measure, and accountable owner. Update this register whenever architecture, requirements, or new defect data changes.
 
-## 4. Xác định phạm vi và giới hạn kiểm thử
+## 4. Define Testing Scope and Boundaries
 
-Sau khi hiểu mục tiêu và rủi ro, hãy xác định rõ phạm vi. Phạm vi tốt giúp nhóm phân bổ thời gian hợp lý và giúp người ra quyết định hiểu phần nào đã được kiểm tra.
+After understanding objectives and risks, define scope clearly. A good scope helps the team allocate time wisely and helps decision-makers see what has been checked.
 
-Phân chia phạm vi thành ba nhóm:
+Split scope into three groups:
 
-- **Trong phạm vi:** chức năng, dịch vụ, luồng dữ liệu, môi trường và thuộc tính chất lượng sẽ được kiểm thử.
-- **Ngoài phạm vi:** nội dung không được kiểm thử trong đợt này, kèm lý do và tác động của việc loại trừ.
-- **Phụ thuộc hoặc chưa chắc chắn:** dịch vụ bên thứ ba, dữ liệu, môi trường hoặc quyết định đang chờ xác nhận.
+- **In scope:** features, services, data flows, environments, and quality attributes to test.
+- **Out of scope:** items excluded in this cycle, along with reasons and the impact of exclusion.
+- **Dependencies or uncertainties:** third-party services, data, environments, or pending decisions.
 
-Không nên ghi “không kiểm thử” mà không giải thích hệ quả. Ví dụ, nếu không thể kiểm thử trực tiếp một nhà cung cấp thanh toán trong môi trường thử nghiệm, nhóm có thể kiểm thử hợp đồng API bằng dữ liệu mô phỏng và ghi rõ phần hành vi của nhà cung cấp vẫn cần được xác nhận bằng bằng chứng khác.
+Do not simply write “not tested” without explaining consequences. For example, if a payment provider cannot be tested directly in the test environment, the team can test the API contract with simulated data and explicitly note that provider behavior still requires verification via other evidence.
 
-Phạm vi cũng cần phản ánh tác động lan truyền. Một thay đổi nhỏ ở thư viện xác thực dùng chung có thể ảnh hưởng nhiều luồng hơn một tính năng giao diện lớn nhưng độc lập.
+Scope must also reflect blast radius. A small change in a shared authentication library can affect more flows than a large yet isolated UI feature.
 
-## 5. Chọn các lớp kiểm thử và kỹ thuật phù hợp
+## 5. Select Appropriate Test Layers and Techniques
 
-Không có một lớp kiểm thử đơn lẻ nào chứng minh được toàn bộ chất lượng. Hãy phối hợp nhiều lớp sao cho lỗi được phát hiện sớm, phản hồi đủ nhanh và các rủi ro quan trọng được kiểm tra trong điều kiện gần thực tế.
+No single test layer proves all quality. Combine multiple layers so defects are caught early, feedback is fast enough, and major risks are checked under realistic conditions.
 
-| Lớp hoặc hoạt động | Mục tiêu chính | Khi nào hữu ích |
+| Layer or Activity | Primary Goal | When Useful |
 |---|---|---|
-| Rà soát tĩnh | Phát hiện vấn đề trong yêu cầu, thiết kế, mã nguồn và cấu hình trước khi chạy hệ thống | Khi làm rõ yêu cầu, rà soát thay đổi hoặc kiểm tra bảo mật |
-| Kiểm thử đơn vị | Xác minh logic nhỏ trong phạm vi hẹp | Với quy tắc nghiệp vụ, phép tính và nhánh điều kiện |
-| Kiểm thử thành phần | Kiểm tra một thành phần cùng các phụ thuộc được kiểm soát | Khi cần xác minh hành vi của module hoặc dịch vụ riêng |
-| Kiểm thử tích hợp | Xác minh các thành phần trao đổi dữ liệu và phối hợp đúng | Với API, cơ sở dữ liệu, hàng đợi và hệ thống phụ thuộc |
-| Kiểm thử hợp đồng | Xác minh các bên tuân thủ giao diện và cấu trúc trao đổi đã thống nhất | Khi nhiều nhóm phát triển dịch vụ độc lập |
-| Kiểm thử đầu cuối | Kiểm tra một hành trình thực tế qua nhiều thành phần | Với các luồng người dùng hoặc nghiệp vụ quan trọng |
-| Kiểm thử chấp nhận | Xác nhận sản phẩm đáp ứng nhu cầu và tiêu chí nghiệp vụ | Trước khi bàn giao hoặc phát hành |
-| Kiểm thử phi chức năng | Đánh giá hiệu năng, bảo mật, độ tin cậy, khả năng tiếp cận và các thuộc tính khác | Khi các thuộc tính đó tạo thành rủi ro đáng kể |
+| Static review | Catch issues in requirements, designs, code, and configs before running the system | When clarifying requirements, reviewing changes, or checking security |
+| Unit testing | Verify small logic units in a narrow scope | For business rules, calculations, and conditional branches |
+| Component testing | Check a component alongside controlled dependencies | When verifying behavior of an isolated module or service |
+| Integration testing | Verify components exchange data and coordinate properly | For APIs, databases, queues, and dependent systems |
+| Contract testing | Verify parties adhere to agreed interfaces and schemas | When multiple teams develop independent services |
+| End-to-end testing | Check a real user journey across multiple components | For critical user or business flows |
+| Acceptance testing | Confirm the product meets needs and business criteria | Before handover or release |
+| Non-functional testing | Evaluate performance, security, reliability, accessibility, and other attributes | When those attributes pose significant risk |
 
-Các lớp kiểm thử nên bổ sung cho nhau. Kiểm thử đơn vị thường nhanh và dễ khoanh vùng lỗi; kiểm thử tích hợp phát hiện vấn đề ở ranh giới; kiểm thử đầu cuối xác minh hành trình thực tế nhưng thường chậm và nhạy cảm với thay đổi môi trường. Vì vậy, hãy đặt phần lớn kiểm tra logic ổn định ở lớp phù hợp, đồng thời giữ đủ kiểm thử tích hợp và đầu cuối cho các rủi ro xuyên suốt.
+Test layers should complement one another. Unit tests are usually fast and easy to isolate; integration tests catch boundary issues; end-to-end tests verify real journeys yet tend to be slow and sensitive to environment shifts. Place most stable logic checks at lower layers while keeping enough integration and end-to-end tests for cross-cutting risks.
 
-Chọn kỹ thuật thiết kế kiểm thử theo đặc điểm của quy tắc:
+Select test design techniques based on rule characteristics:
 
-- **Phân vùng tương đương:** chia đầu vào thành các nhóm được xử lý tương tự, sau đó chọn đại diện từ mỗi nhóm.
-- **Phân tích giá trị biên:** tập trung vào giới hạn tối thiểu, tối đa và giá trị ngay sát giới hạn.
-- **Bảng quyết định:** kiểm tra tổ hợp điều kiện và kết quả, hữu ích với quy tắc nghiệp vụ có nhiều nhánh.
-- **Chuyển trạng thái:** xác minh trạng thái hợp lệ, chuyển đổi được phép và chuyển đổi phải bị từ chối.
-- **Kiểm thử tổ hợp:** dùng kỹ thuật như pairwise khi nhiều tham số tạo ra số tổ hợp lớn.
-- **Kiểm thử thăm dò:** người kiểm thử chủ động tìm hiểu hệ thống, đặt giả thuyết và điều chỉnh phép thử theo kết quả quan sát.
-- **Kiểm thử dựa trên thuộc tính:** xác minh một quy luật tổng quát trên nhiều dữ liệu được sinh tự động, khi bài toán phù hợp.
+- **Equivalence partitioning:** split inputs into similarly handled groups, then pick representatives from each group.
+- **Boundary value analysis:** focus on minimum, maximum, and boundary-adjacent values.
+- **Decision tables:** test combinations of conditions and outcomes, helpful for multi-branch business rules.
+- **State transitions:** verify valid states, allowed transitions, and transitions that must be rejected.
+- **Combinatorial testing:** use techniques like pairwise when multiple parameters produce a large number of combinations.
+- **Exploratory testing:** testers actively explore the system, form hypotheses, and adapt tests based on observations.
+- **Property-based testing:** verify a general invariant across automatically generated inputs when suitable for the problem.
 
-Ví dụ, với chức năng đặt hàng, bảng quyết định có thể kết hợp trạng thái tồn kho, trạng thái thanh toán và quyền mua để xác định đơn hàng có được tạo hay không. Kiểm thử chuyển trạng thái có thể xác minh một đơn hàng đã hủy không được chuyển ngược sang trạng thái đang giao.
+For instance, in ordering, a decision table can combine inventory status, payment status, and purchase permissions to determine whether an order is created. State-transition testing can verify a canceled order cannot move back to shipping.
 
-## 6. Chuẩn bị môi trường và dữ liệu kiểm thử
+## 6. Prepare Test Environments and Data
 
-Kết quả kiểm thử chỉ đáng tin khi môi trường và dữ liệu đủ phù hợp với mục tiêu kiểm tra.
+Test results are only trustworthy when environments and data match the testing goals well enough.
 
-Môi trường cần có cấu hình, phiên bản dịch vụ, quyền truy cập và các phụ thuộc được kiểm soát. Hãy ghi nhận những khác biệt so với production vì chúng có thể làm thay đổi hành vi, chẳng hạn như cấu hình cache, giới hạn tài nguyên hoặc cách xử lý callback từ bên ngoài.
+Environments need controlled configurations, service versions, permissions, and dependencies. Document differences from production because they can alter behavior—such as caching config, resource limits, or how external callbacks are handled.
 
-Dữ liệu kiểm thử nên:
+Test data should:
 
-- Đại diện cho dữ liệu hợp lệ, dữ liệu biên, dữ liệu không hợp lệ và tình huống hiếm nhưng có hậu quả lớn.
-- Có thể tạo lại hoặc khôi phục để các lần chạy có kết quả so sánh được.
-- Được cô lập giữa các lần chạy để tránh phụ thuộc vào thứ tự thực thi.
-- Không chứa dữ liệu cá nhân hoặc bí mật thật nếu không có cơ chế bảo vệ và quyền sử dụng phù hợp.
-- Bao gồm dữ liệu lớn, dữ liệu thiếu, dữ liệu trùng và dữ liệu không nhất quán khi các trường hợp đó liên quan đến rủi ro.
+- Represent valid data, boundary data, invalid data, and rare high-consequence scenarios.
+- Be reproducible or restorable so runs yield comparable results.
+- Be isolated across runs to prevent execution-order dependencies.
+- Contain no real personal data or production secrets without proper safeguards and authorization.
+- Include large datasets, missing data, duplicate data, and inconsistent data when those relate to risks.
 
-Với phụ thuộc bên ngoài, cân nhắc dùng sandbox, stub, mock hoặc service virtualization. Cách mô phỏng phải phản ánh đúng hợp đồng và các tình huống lỗi quan trọng. Mô phỏng không thể thay thế hoàn toàn việc xác minh với hệ thống thật; chiến lược cần ghi rõ giới hạn đó và xác định nơi thu thập bằng chứng bổ sung.
+For external dependencies, consider sandboxes, stubs, mocks, or service virtualization. Simulations must accurately mirror contracts and key failure scenarios. Simulation cannot wholly replace real-system verification; the strategy must note those limits and specify where supplementary evidence is collected.
 
-## 7. Xây dựng cách tự động hóa và phản hồi
+## 7. Build Automation and Feedback Loops
 
-Tự động hóa có giá trị khi giúp nhóm nhận phản hồi nhanh, lặp lại được và đủ tin cậy. Không phải phép kiểm thử nào cũng nên tự động hóa. Hãy ưu tiên những kiểm tra có tần suất chạy cao, kết quả xác định được, rủi ro đáng kể và chi phí bảo trì hợp lý.
+Automation adds value when it gives the team fast, repeatable, and reliable feedback. Not every test should be automated. Prioritize checks with high execution frequency, deterministic outcomes, substantial risk, and reasonable maintenance cost.
 
-Một luồng phản hồi thường gồm:
+A typical feedback flow includes:
 
-1. Kiểm tra định dạng, phân tích tĩnh và rà soát cấu hình.
-2. Chạy kiểm thử đơn vị và kiểm thử thành phần.
-3. Chạy kiểm thử hợp đồng và tích hợp.
-4. Chạy nhóm kiểm thử đầu cuối trọng yếu.
-5. Chạy các kiểm tra phi chức năng theo lịch, theo thay đổi hoặc trước mốc phát hành phù hợp.
-6. Lưu kết quả, log, báo cáo và thông tin phiên bản để có thể truy vết.
+1. Formatting checks, static analysis, and configuration reviews.
+2. Unit and component tests.
+3. Contract and integration tests.
+4. Core end-to-end test suite.
+5. Non-functional checks on schedule, per change, or before appropriate release milestones.
+6. Retaining results, logs, reports, and version metadata for traceability.
 
-Mỗi kiểm tra tự động cần có người hoặc nhóm chịu trách nhiệm khi thất bại. Kiểm thử không ổn định (flaky test) làm giảm niềm tin vào pipeline: hãy theo dõi tỷ lệ không ổn định, điều tra nguyên nhân và sửa hoặc cách ly có thời hạn kèm người phụ trách. Không nên bỏ qua lỗi chỉ vì một bài kiểm thử từng thất bại ngẫu nhiên.
+Every automated check needs a person or team responsible when it fails. Flaky tests erode pipeline trust: track flakiness rates, investigate root causes, and fix or time-box quarantine with an assigned owner. Do not dismiss a failure solely because a test has flaked before.
 
-Với kiểm thử thủ công, hãy ghi lại mục tiêu khám phá, phạm vi, dữ liệu sử dụng, môi trường, phát hiện và phần chưa thể xác minh. Kết quả thủ công cũng cần tạo ra bằng chứng có thể xem xét lại.
+For manual testing, document exploration goals, scope, data used, environment, findings, and unverified areas. Manual outcomes must also produce reviewable evidence.
 
-## 8. Thiết lập điều kiện bắt đầu, kết thúc và tiêu chí phát hành
+## 8. Establish Entry, Exit, and Release Criteria
 
-Điều kiện bắt đầu (entry criteria) xác định khi nào một hoạt động kiểm thử đã sẵn sàng. Ví dụ: yêu cầu đủ rõ, bản dựng có thể triển khai, môi trường hoạt động, dữ liệu đã chuẩn bị và các phụ thuộc thiết yếu sẵn sàng.
+Entry criteria determine when a testing activity is ready to start—e.g., requirements are clear enough, a deployable build exists, the environment works, data is prepared, and essential dependencies are available.
 
-Điều kiện kết thúc (exit criteria) xác định khi nào có đủ bằng chứng để kết thúc một giai đoạn kiểm thử. Ví dụ:
+Exit criteria determine when sufficient evidence exists to conclude a test phase. For example:
 
-- Các luồng nghiệp vụ quan trọng đã được kiểm tra theo phạm vi thống nhất.
-- Những kiểm tra bắt buộc đã chạy trên đúng phiên bản ứng viên phát hành.
-- Không còn lỗi nghiêm trọng chưa có phương án xử lý được phê duyệt.
-- Các ngưỡng chất lượng đã thống nhất được đáp ứng hoặc có sai lệch được ghi nhận.
-- Rủi ro còn lại, phần chưa kiểm thử và giới hạn môi trường đã được công khai.
-- Bằng chứng kiểm thử có thể truy vết đến bản dựng và cấu hình tương ứng.
+- Critical business flows have been tested per agreed scope.
+- Mandatory checks ran on the exact release candidate build.
+- No severe defects remain without an approved remediation plan.
+- Agreed quality thresholds are met or deviations are documented.
+- Residual risks, untested areas, and environment limitations are openly stated.
+- Test evidence is traceable to the corresponding build and configuration.
 
-Exit criteria và quyết định phát hành có liên quan nhưng không đồng nhất. Nhóm kiểm thử cung cấp bằng chứng và đánh giá rủi ro; người có thẩm quyền phát hành cân nhắc thêm mức độ chấp nhận rủi ro, nhu cầu kinh doanh, kế hoạch triển khai và khả năng phục hồi.
+Exit criteria and release decisions are related but not identical. The testing team supplies evidence and risk evaluation; release authorities also weigh risk tolerance, business needs, rollout plans, and recovery capability.
 
-Có thể chuẩn hóa quyết định thành ba hướng:
+Decisions can be standardized into three paths:
 
-| Quyết định | Điều kiện thường gặp | Hành động |
+| Decision | Typical Conditions | Action |
 |---|---|---|
-| Phát hành | Các tiêu chí bắt buộc đạt, rủi ro còn lại nằm trong mức chấp nhận | Tiến hành theo kế hoạch phát hành |
-| Phát hành có điều kiện | Còn sai lệch đã được đánh giá, có biện pháp giảm thiểu, người chịu trách nhiệm và thời hạn xử lý | Ghi nhận chấp thuận rủi ro, giới hạn phạm vi hoặc triển khai theo từng giai đoạn |
-| Chưa phát hành | Có lỗi hoặc thiếu bằng chứng khiến rủi ro vượt mức chấp nhận | Hoãn phát hành, xử lý vấn đề và kiểm thử lại |
+| Release | Mandatory criteria met, residual risks within acceptable bounds | Proceed per release plan |
+| Conditional release | Evaluated deviations remain with mitigations, accountable owner, and resolution deadline | Record risk acceptance, limit scope, or roll out in stages |
+| Hold release | Defects or missing evidence push risk beyond acceptable bounds | Delay release, fix issues, and retest |
 
-Mọi ngoại lệ phải nêu rõ rủi ro, tác động, lý do chấp nhận, biện pháp giám sát, người phê duyệt và thời điểm xem xét lại. Không nên dùng một tỷ lệ kiểm thử thành công tổng thể để che khuất một lỗi nghiêm trọng ở luồng trọng yếu.
+Every exception must state risk, impact, acceptance rationale, monitoring measures, approver, and review date. Never use a high overall pass rate to hide a critical defect in an essential flow.
 
-## 9. Thu thập bằng chứng và chọn chỉ số có ý nghĩa
+## 9. Collect Evidence and Choose Meaningful Metrics
 
-Bằng chứng kiểm thử giúp người khác hiểu nhóm đã kiểm tra điều gì, trong điều kiện nào và kết quả có ý nghĩa ra sao. Một báo cáo hữu ích thường gắn với phiên bản ứng viên phát hành, môi trường, dữ liệu, thời điểm chạy, kết quả, lỗi đã biết và các giới hạn.
+Test evidence helps others understand what the team tested, under what conditions, and what the outcomes mean. A useful report typically ties to the release candidate version, environment, data, execution time, results, known defects, and limitations.
 
-Có thể theo dõi các nhóm chỉ số sau:
+Track the following metric groups:
 
-- **Mức độ bao phủ rủi ro:** những rủi ro ưu tiên cao nào đã có phép kiểm tra và bằng chứng.
-- **Tình trạng lỗi:** số lượng lỗi theo mức độ nghiêm trọng, thời gian xử lý và lỗi tái xuất hiện.
-- **Chất lượng sau phát hành:** lỗi lọt ra production, sự cố theo phiên bản và thời gian phát hiện.
-- **Hiệu quả phản hồi:** thời gian pipeline, thời gian nhận biết lỗi và thời gian khôi phục.
-- **Độ tin cậy của kiểm thử:** tỷ lệ bài kiểm thử không ổn định, thời gian bảo trì và số lần chạy lại.
+- **Risk coverage:** which high-priority risks have checks and evidence.
+- **Defect status:** defect counts by severity, resolution time, and reopened defects.
+- **Post-release quality:** defects escaped to production, incidents by version, and time to detect.
+- **Feedback efficiency:** pipeline runtime, time to detect failures, and recovery time.
+- **Test reliability:** flaky test rate, maintenance time, and rerun counts.
 
-Mỗi chỉ số cần có định nghĩa, nguồn dữ liệu, chu kỳ xem xét và người chịu trách nhiệm. Chỉ số chỉ hữu ích khi dẫn đến hành động. Ví dụ, tỷ lệ pass cao nhưng chưa kiểm tra rủi ro lộ dữ liệu không phải bằng chứng đủ để phát hành. Tương tự, số lượng test case lớn không tự chứng minh rằng các luồng quan trọng đã được bao phủ.
+Each metric needs a definition, data source, review cadence, and owner. Metrics are only useful when they drive action. For instance, a high pass rate without checking data-leakage risk is insufficient release proof. Similarly, a large test count does not prove key flows are covered.
 
-Nên kết hợp chỉ số định lượng với đánh giá định tính về các giả định, vùng chưa kiểm thử và mức độ tin cậy của bằng chứng.
+Combine quantitative metrics with qualitative assessments of assumptions, untested gaps, and evidence confidence.
 
-## 10. Chuẩn bị phát hành và học từ vận hành
+## 10. Prepare for Release and Learn from Operations
 
-Kiểm thử trước phát hành giảm rủi ro nhưng không thể chứng minh rằng mọi tình huống production đều đã được mô phỏng. Chiến lược cần nối hoạt động kiểm thử với giám sát và phản hồi sau triển khai.
+Pre-release testing lowers risk but cannot prove every production condition was simulated. The strategy must connect testing to post-deployment monitoring and feedback.
 
-Trước khi phát hành, xác định:
+Before release, define:
 
-- Chỉ số và log cần theo dõi cho các luồng quan trọng.
-- Ngưỡng cảnh báo và người nhận cảnh báo.
-- Cách triển khai từng phần, canary hoặc dùng feature flag nếu phù hợp.
-- Điều kiện dừng triển khai, rollback hoặc tắt tính năng.
-- Quy trình xác minh nhanh sau triển khai.
-- Người chịu trách nhiệm điều phối khi có sự cố.
+- Metrics and logs to monitor for critical flows.
+- Alert thresholds and alert recipients.
+- Phased rollouts, canaries, or feature flags where appropriate.
+- Conditions to halt rollout, roll back, or toggle off features.
+- Post-deployment quick verification procedures.
+- Who coordinates incident response.
 
-Sau phát hành, so sánh hành vi thực tế với mục tiêu chất lượng. Phân tích lỗi lọt, sự cố, phản hồi người dùng và các cảnh báo để cập nhật danh mục rủi ro. Khi một lỗi xuất hiện, hãy xem xét bổ sung kiểm thử ở lớp có thể phát hiện lỗi sớm nhất mà vẫn tái hiện được nguyên nhân; đồng thời kiểm tra xem tiêu chí phát hành hoặc khả năng quan sát có cần điều chỉnh không.
+After release, compare real behavior against quality objectives. Analyze escaped defects, incidents, user feedback, and alerts to update the risk register. When a defect surfaces, consider adding tests at the earliest layer capable of reproducing the root cause, and check whether release criteria or observability need adjustment.
 
-## 11. Ví dụ: xây dựng chiến lược cho luồng thanh toán
+## 11. Example: Building a Strategy for a Payment Flow
 
-Giả sử một sản phẩm thương mại điện tử bổ sung luồng thanh toán mới. Mục tiêu là người dùng có thể thanh toán đơn hàng, nhận kết quả rõ ràng và không bị tính tiền hai lần khi mạng chập chờn.
+Suppose an e-commerce product adds a new payment flow. The goal is for users to pay for orders, receive clear results, and never be double-charged when the network flickers.
 
-Từ bối cảnh đó, nhóm có thể xây dựng chuỗi quyết định như sau:
+From that context, the team builds a decision chain:
 
-| Bối cảnh hoặc rủi ro | Mục tiêu chất lượng | Cách kiểm thử và bằng chứng |
+| Context or Risk | Quality Objective | Testing Approach and Evidence |
 |---|---|---|
-| Người dùng gửi lại yêu cầu khi không nhận được phản hồi | Một đơn hàng không tạo ra nhiều giao dịch thu tiền | Kiểm thử timeout, retry và idempotency; đối chiếu mã giao dịch và dữ liệu đơn hàng |
-| Nhà cung cấp thanh toán phản hồi chậm hoặc không sẵn sàng | Hệ thống thể hiện trạng thái nhất quán và có thể phục hồi | Kiểm thử lỗi mạng, callback đến trễ, callback lặp và cơ chế đối soát |
-| Người dùng thay đổi giỏ hàng trong lúc thanh toán | Số tiền được thu khớp với đơn hàng được xác nhận | Kiểm thử đồng thời, giá thay đổi và dữ liệu giỏ hàng cũ |
-| API thanh toán bị gọi từ tài khoản không có quyền | Chỉ chủ thể hợp lệ mới có thể thực hiện giao dịch | Kiểm thử xác thực, phân quyền và truy cập chéo tài khoản |
-| Lượng truy cập tăng vào giờ cao điểm | Luồng thanh toán đáp ứng ngưỡng hiệu năng đã thống nhất | Kiểm thử tải với kịch bản gần thực tế; lưu độ trễ, thông lượng và lỗi |
+| User resends request when no response arrives | One order must not produce multiple charges | Timeout, retry, and idempotency tests; reconcile transaction IDs and order records |
+| Payment provider responds slowly or is unavailable | System displays consistent status and can recover | Network error, delayed callback, duplicate callback, and reconciliation tests |
+| User modifies cart during payment | Charged amount matches confirmed order | Concurrency, price-change, and stale-cart data tests |
+| Payment API called by unauthorized account | Only valid principals can execute transactions | Authentication, authorization, and cross-account access tests |
+| Traffic spikes during peak hours | Checkout flow meets agreed performance thresholds | Load tests with realistic scenarios; capture latency, throughput, and errors |
 
-Từ bảng này, nhóm chọn các lớp kiểm thử: kiểm thử đơn vị cho quy tắc tính tiền, kiểm thử thành phần cho trạng thái đơn hàng, kiểm thử hợp đồng với nhà cung cấp thanh toán, kiểm thử tích hợp cho callback và lưu trữ, kiểm thử đầu cuối cho hành trình mua hàng. Kiểm thử bảo mật và tải được thực hiện theo mức rủi ro và tiêu chí đã thống nhất.
+From this table, the team picks test layers: unit tests for pricing rules, component tests for order state, contract tests with the payment provider, integration tests for callbacks and persistence, and end-to-end tests for the purchase journey. Security and load tests run per agreed risk levels and criteria.
 
-Trước khi phát hành, nhóm kiểm tra rằng các giao dịch thử nghiệm không tạo khoản thu trùng, trạng thái đơn hàng và giao dịch khớp nhau, lỗi nhà cung cấp được xử lý theo thiết kế, các kiểm tra phân quyền đạt và ngưỡng hiệu năng được đáp ứng. Nếu còn một vấn đề chưa thể kiểm chứng, vấn đề đó phải được ghi thành rủi ro với biện pháp giảm thiểu và người có thẩm quyền quyết định có chấp nhận hay không.
+Before release, the team checks that test transactions create no duplicate charges, order and transaction states match, provider errors follow design, authorization checks pass, and performance thresholds are met. If an issue remains unverified, it must be logged as a risk with mitigations and an authorized decision on acceptance.
 
-Ví dụ này cho thấy chiến lược bắt đầu từ hậu quả có thể xảy ra với người dùng, rồi mới lựa chọn lớp kiểm thử và bằng chứng. Danh sách test case là kết quả của quá trình đó, không phải điểm xuất phát duy nhất.
+This example shows a strategy starts from potential user consequences, then selects test layers and evidence. A test case list is an output of that process, not the sole starting point.
 
-## 12. Duy trì chiến lược như một quyết định có thể xem lại
+## 12. Maintaining the Strategy as a Reviewable Decision
 
-Một tài liệu chiến lược đủ dùng nên giúp người khác hiểu và thực hiện được các quyết định của nhóm. Có thể tổ chức tài liệu theo cấu trúc sau:
+A sufficient strategy document should help others understand and act on the team's decisions. It can be structured as follows:
 
-1. **Bối cảnh:** mục tiêu sản phẩm, người dùng, kiến trúc, thay đổi và ràng buộc.
-2. **Mục tiêu chất lượng:** thuộc tính cần bảo đảm, ngưỡng và cách đo.
-3. **Danh mục rủi ro:** tác động, khả năng xảy ra, ưu tiên và chủ sở hữu.
-4. **Phạm vi:** phần được kiểm thử, phần loại trừ và các phụ thuộc.
-5. **Cách tiếp cận:** lớp kiểm thử, kỹ thuật, mức tự động hóa và hoạt động thủ công.
-6. **Môi trường và dữ liệu:** cấu hình, nguồn dữ liệu, cách cô lập và giới hạn mô phỏng.
-7. **Điều kiện kiểm thử:** entry criteria, exit criteria và tiêu chí phát hành.
-8. **Bằng chứng và báo cáo:** chỉ số, nơi lưu kết quả và khả năng truy vết.
-9. **Vận hành sau phát hành:** giám sát, rollout, rollback và vòng phản hồi.
-10. **Giả định và quyết định còn mở:** nội dung cần xác minh, người phụ trách và thời hạn xem xét.
+1. **Context:** product goals, users, architecture, changes, and constraints.
+2. **Quality objectives:** attributes to protect, thresholds, and measurement methods.
+3. **Risk register:** impact, likelihood, priority, and owners.
+4. **Scope:** tested parts, exclusions, and dependencies.
+5. **Approach:** test layers, techniques, automation extent, and manual activities.
+6. **Environments and data:** configs, data sources, isolation, and simulation limits.
+7. **Testing conditions:** entry criteria, exit criteria, and release criteria.
+8. **Evidence and reporting:** metrics, storage locations, and traceability.
+9. **Post-release operations:** monitoring, rollout, rollback, and feedback loops.
+10. **Open assumptions and decisions:** items needing verification, owners, and review deadlines.
 
-Sơ đồ dưới đây thể hiện mạch xây dựng chiến lược và vòng phản hồi sau phát hành:
+The diagram below illustrates the strategy-building flow and post-release feedback loop:
 
 ~~~mermaid
 flowchart TD
-    A["Bối cảnh sản phẩm và thay đổi"] --> B["Mục tiêu chất lượng"]
-    B --> C["Đánh giá và xếp hạng rủi ro"]
-    C --> D["Xác định phạm vi và phụ thuộc"]
-    D --> E["Chọn lớp, kỹ thuật và môi trường kiểm thử"]
-    E --> F["Thực thi và thu thập bằng chứng"]
-    F --> G["Đánh giá tiêu chí kết thúc"]
-    G --> H{"Đủ điều kiện phát hành?"}
-    H -->|Có| I["Phê duyệt và triển khai"]
-    H -->|Chưa| J["Giảm thiểu rủi ro, sửa lỗi, kiểm thử lại"]
+    A["Product and change context"] --> B["Quality objectives"]
+    B --> C["Risk assessment and ranking"]
+    C --> D["Define scope and dependencies"]
+    D --> E["Select layers, techniques, and test environments"]
+    E --> F["Execute and collect evidence"]
+    F --> G["Evaluate exit criteria"]
+    G --> H{"Ready for release?"}
+    H -->|Yes| I["Approve and deploy"]
+    H -->|No| J["Mitigate risk, fix defects, retest"]
     J --> F
-    I --> K["Giám sát và thu thập phản hồi"]
-    K --> L["Cập nhật mục tiêu và danh mục rủi ro"]
+    I --> K["Monitor and gather feedback"]
+    K --> L["Update objectives and risk register"]
     L --> A
 ~~~
 
-Hãy xem lại chiến lược khi có thay đổi đáng kể về yêu cầu, kiến trúc, phụ thuộc, dữ liệu, mức tải, sự cố hoặc mức độ chấp nhận rủi ro. Mỗi lần cập nhật nên nêu điều gì đã thay đổi, quyết định nào bị ảnh hưởng và bằng chứng nào hỗ trợ quyết định mới.
+Review the strategy whenever significant changes occur in requirements, architecture, dependencies, data, load levels, incidents, or risk tolerance. Each update should state what changed, which decisions were affected, and what evidence supports the new decision.
 
-Một chiến lược kiểm thử có giá trị khi nó giúp nhóm tập trung vào rủi ro quan trọng, tạo ra bằng chứng đáng tin và đưa ra quyết định phát hành minh bạch. Chất lượng của chiến lược được thể hiện qua khả năng giải thích vì sao nhóm kiểm thử những gì đã chọn, điều gì vẫn chưa chắc chắn và ai chịu trách nhiệm với rủi ro còn lại.
-
+A testing strategy has value when it keeps the team focused on critical risks, generates trustworthy evidence, and supports transparent release decisions. Strategy quality shows in the ability to explain why the team chose what it tests, what remains uncertain, and who is accountable for residual risk.

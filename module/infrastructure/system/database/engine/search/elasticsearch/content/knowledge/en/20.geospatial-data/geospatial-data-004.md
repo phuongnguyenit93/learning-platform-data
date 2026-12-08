@@ -1,83 +1,82 @@
-# Quan hệ hình học intersects, within, contains và disjoint trong Elasticsearch
+# Spatial Relations: intersects, within, contains, and disjoint in Elasticsearch
 
-## 1. Bài toán: tìm document theo quan hệ giữa hai vùng địa lý
+## 1. Problem statement: finding documents by the relation between two geographic regions
 
-Một ứng dụng bản đồ thường lưu các vùng địa lý như ranh giới quận, khu giao hàng, vùng cấm, khu vực phục vụ hoặc tuyến đường. Khi người dùng chọn một khu vực trên bản đồ, hệ thống cần trả lời những câu hỏi như:
+A mapping application often stores geographic regions such as district boundaries, delivery zones, restricted zones, service areas, or routes. When a user selects a region on a map, the system needs to answer questions like:
 
-- Những quận nào giao với vùng đang chọn?
-- Khu vực giao hàng nào nằm hoàn toàn bên trong vùng phục vụ?
-- Vùng nào bao trọn một điểm giao nhận hoặc một khu vực nhỏ?
-- Những vùng nào không chạm vào vùng quy hoạch?
+- Which districts intersect with the selected region?
+- Which delivery zones lie completely inside a service area?
+- Which region fully encloses a drop-off point or a small area?
+- Which regions do not touch a planning zone?
 
-Đây là các câu hỏi về **quan hệ hình học** giữa hai hình. Elasticsearch cung cấp truy vấn `geo_shape` với bốn quan hệ phổ biến:
+These are questions about **spatial relations** between two shapes. Elasticsearch provides the `geo_shape` query with four common relations:
 
-- `intersects`: hai hình có ít nhất một điểm chung.
-- `within`: hình được lưu trong document nằm hoàn toàn bên trong hình truy vấn.
-- `contains`: hình được lưu trong document bao chứa toàn bộ hình truy vấn.
-- `disjoint`: hai hình không có điểm chung.
+- `intersects`: the two shapes share at least one point.
+- `within`: the shape stored in the document lies completely inside the query shape.
+- `contains`: the shape stored in the document completely encloses the query shape.
+- `disjoint`: the two shapes share no points.
 
-Bài học thuộc chương **Dữ liệu địa lý** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục và tìm kiếm toàn văn trên document, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Ở bài này, trọng tâm là dùng dữ liệu không gian để lọc document theo quan hệ hình học, đồng thời hiểu đúng chiều so sánh giữa hình đã lập chỉ mục và hình trong truy vấn.
+This lesson belongs to the **Geospatial Data** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing and full-text search on documents, mapping, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backup, and Java or Spring Data Elasticsearch integration. In this lesson, the focus is on using spatial data to filter documents by geometric relations while understanding the exact comparison direction between the indexed shape and the query shape.
 
-Sau bài học, bạn có thể chọn đúng relation, viết truy vấn Query DSL, tạo dữ liệu GeoJSON để thử nghiệm và nhận diện các giới hạn quan trọng về tọa độ, đường biên, loại hình học và hiệu năng.
+After this lesson, you will be able to choose the right relation, write Query DSL queries, generate GeoJSON data for testing, and recognize important limitations regarding coordinates, boundaries, geometry types, and performance.
 
-## 2. Hai hình tham gia phép so sánh
+## 2. Two shapes participating in the comparison
 
-Mỗi truy vấn quan hệ không gian so sánh hai đối tượng:
+Every spatial relation query compares two objects:
 
-- **D — document geometry**: hình học đã được lập chỉ mục trong field `geo_shape` của document.
-- **Q — query geometry**: hình học được gửi trong request tìm kiếm.
+- **D — document geometry**: the geometry indexed in a document's `geo_shape` field.
+- **Q — query geometry**: the geometry sent in the search request.
 
-Cần giữ cố định cách gọi này khi đọc tên relation. Elasticsearch so sánh hình trong document với hình truy vấn; vì vậy `within` và `contains` có chiều ngược nhau.
+Keep this naming fixed when reading relation names. Elasticsearch compares the shape in the document against the query shape; therefore `within` and `contains` have opposite directions.
 
-| Relation | Điều kiện | Cách đọc từ document |
+| Relation | Condition | How to read from the document |
 |---|---|---|
-| `intersects` | D ∩ Q ≠ ∅ | Hình trong document chạm hoặc giao với hình truy vấn. |
-| `disjoint` | D ∩ Q = ∅ | Hình trong document không có điểm chung với hình truy vấn. |
-| `within` | D ⊆ Q | Toàn bộ hình trong document nằm trong hình truy vấn. |
-| `contains` | D ⊇ Q | Hình trong document bao trọn hình truy vấn. |
+| `intersects` | D ∩ Q ≠ ∅ | The shape in the document touches or intersects the query shape. |
+| `disjoint` | D ∩ Q = ∅ | The shape in the document shares no points with the query shape. |
+| `within` | D ⊆ Q | The entire shape in the document lies inside the query shape. |
+| `contains` | D ⊇ Q | The shape in the document completely encloses the query shape. |
 
-Ví dụ, document lưu ranh giới một quận và query gửi lên một vùng hình chữ nhật nhỏ:
+For example, documents store district boundaries and a query sends a small rectangular region:
 
-- Nếu hình chữ nhật cắt qua ranh giới quận, `intersects` có thể trả về quận đó.
-- Nếu toàn bộ quận nằm trong hình chữ nhật lớn, `within` trả về quận đó.
-- Nếu quận bao trọn hình chữ nhật nhỏ, `contains` trả về quận đó.
-- Nếu quận không có điểm chung với hình chữ nhật, `disjoint` trả về quận đó.
+- If the rectangle cuts across a district boundary, `intersects` can return that district.
+- If the entire district lies inside a large rectangle, `within` returns that district.
+- If a district completely encloses the small rectangle, `contains` returns that district.
+- If a district shares no points with the rectangle, `disjoint` returns that district.
 
-Có thể ghi nhớ hai quan hệ bao hàm như sau:
+You can memorize the two containment relations as follows:
 
 ```text
-WITHIN:    document geometry D nằm trong query geometry Q
-           Q bao quanh D
+WITHIN:    document geometry D is inside query geometry Q
+           Q surrounds D
 
-CONTAINS:  document geometry D bao quanh query geometry Q
-           Q nằm trong D
+CONTAINS:  document geometry D surrounds query geometry Q
+           Q is inside D
 ```
 
-Đừng suy luận chiều quan hệ chỉ từ tên tiếng Anh. Hãy luôn hỏi: “Hình nào đang được lưu trong document, hình nào được gửi trong query?”
+Do not infer relation direction solely from the English word. Always ask: "Which shape is stored in the document, and which shape is sent in the query?"
 
-## 3. Chọn kiểu dữ liệu địa lý phù hợp
+## 3. Choosing the right geospatial field type
 
-Elasticsearch có hai kiểu field địa lý thường gặp:
+Elasticsearch has two common geospatial field types:
 
-| Kiểu field | Dữ liệu | Trường hợp sử dụng |
+| Field type | Data | Use cases |
 |---|---|---|
-| `geo_point` | Một điểm kinh độ/vĩ độ hoặc danh sách điểm | Vị trí cửa hàng, thiết bị, người dùng, trạm giao nhận. |
-| `geo_shape` | Điểm, đường, polygon và các hình phức hợp | Ranh giới hành chính, vùng phục vụ, khu vực cấm, tuyến hoặc vùng địa lý. |
+| `geo_point` | A latitude/longitude point or list of points | Store, device, user, or pickup/drop-off station locations. |
+| `geo_shape` | Points, lines, polygons, and composite shapes | Administrative boundaries, service areas, restricted zones, routes, or geographic regions. |
 
-Nếu chỉ cần tìm cửa hàng trong bán kính một điểm trung tâm, `geo_point` kết hợp `geo_distance` thường là lựa chọn phù hợp. Nếu cần kiểm tra hai vùng có giao nhau, vùng này có nằm trong vùng kia hay không, hãy dùng `geo_shape`.
+If you only need to find stores within a radius of a center point, `geo_point` combined with `geo_distance` is usually the right choice. If you need to check whether two regions intersect or whether one region lies inside another, use `geo_shape`.
 
-Truy vấn `geo_shape` cũng có thể tìm trên field `geo_point` trong một số quan hệ phù hợp với dữ liệu điểm. Tuy nhiên, các ví dụ chính trong bài dùng field `geo_shape` để làm rõ cả bốn quan hệ giữa hai hình.
+The `geo_shape` query can also search on a `geo_point` field for relations applicable to point data. However, the main examples in this lesson use a `geo_shape` field to clarify all four relations between two shapes.
 
-## 4. GeoJSON và thứ tự tọa độ
+## 4. GeoJSON and coordinate order
 
-Elasticsearch nhận hình địa lý theo GeoJSON hoặc Well-Known Text (WKT). Với GeoJSON, tọa độ trong mảng được viết theo thứ tự:
+Elasticsearch accepts geographic shapes in GeoJSON or Well-Known Text (WKT). In GeoJSON, coordinates in arrays are written in the order:
 
 ```text
 [longitude, latitude]
-[kinh độ, vĩ độ]
 ```
 
-Ví dụ một điểm gần Thành phố Hồ Chí Minh:
+Example of a point near Ho Chi Minh City:
 
 ```json
 {
@@ -86,13 +85,13 @@ Ví dụ một điểm gần Thành phố Hồ Chí Minh:
 }
 ```
 
-Không đảo thành `[10.7769, 106.7009]`. Thứ tự sai có thể làm tọa độ vượt phạm vi hợp lệ hoặc đưa hình đến vị trí hoàn toàn khác.
+Do not reverse this to `[10.7769, 106.7009]`. The wrong order can push coordinates out of valid bounds or place the shape in a completely different location.
 
-### 4.1. Polygon phải khép kín
+### 4.1. Polygons must be closed
 
-Một polygon GeoJSON có mảng tọa độ gồm các vòng. Vòng ngoài phải khép kín: tọa độ đầu và cuối giống nhau. Một polygon có ít nhất ba đỉnh khác nhau, do đó vòng ngoài thường có tối thiểu bốn cặp tọa độ khi tính cả điểm đóng vòng.
+A GeoJSON polygon has a coordinate array composed of rings. The outer ring must be closed: the first and last coordinates match. A polygon has at least three distinct vertices, so the outer ring typically has at least four coordinate pairs when including the closing point.
 
-Ví dụ hình chữ nhật:
+Example rectangle:
 
 ```json
 {
@@ -109,26 +108,26 @@ Ví dụ hình chữ nhật:
 }
 ```
 
-Vòng trên được viết theo thứ tự ngược chiều kim đồng hồ trong mặt phẳng kinh độ/vĩ độ. Với dữ liệu thực tế có polygon phức tạp, lỗ bên trong hoặc đi qua đường đổi ngày quốc tế, cần tuân theo quy tắc orientation và kiểm tra hình học trước khi lập chỉ mục.
+The ring above is written in counterclockwise order in the longitude/latitude plane. For real-world data with complex polygons, interior holes, or crossings over the International Date Line, follow orientation rules and validate geometries before indexing.
 
-### 4.2. Các dạng hình thường gặp
+### 4.2. Common shape types
 
-| GeoJSON type | Ý nghĩa | Ví dụ ứng dụng |
+| GeoJSON type | Meaning | Application example |
 |---|---|---|
-| `Point` | Một điểm | Vị trí một kho hàng. |
-| `MultiPoint` | Nhiều điểm | Các cổng ra vào của một khu vực. |
-| `LineString` | Một đường gồm nhiều đỉnh | Tuyến đường hoặc đường biên dạng tuyến. |
-| `MultiLineString` | Nhiều đường | Mạng lưới tuyến. |
-| `Polygon` | Một vùng kín | Ranh giới một quận. |
-| `MultiPolygon` | Nhiều vùng kín | Một khu vực gồm nhiều phần tách rời. |
-| `GeometryCollection` | Tập hình có thể khác loại | Bộ hình tổng hợp. |
-| `Envelope` | Hình chữ nhật bao | Hình chữ nhật theo góc trên trái và dưới phải. |
+| `Point` | A single point | Location of a warehouse. |
+| `MultiPoint` | Multiple points | Entry/exit gates of an area. |
+| `LineString` | A line with multiple vertices | A route or linear boundary. |
+| `MultiLineString` | Multiple lines | A route network. |
+| `Polygon` | A closed region | Boundary of a district. |
+| `MultiPolygon` | Multiple closed regions | A region composed of disconnected parts. |
+| `GeometryCollection` | Collection of potentially mixed shapes | Composite geometry set. |
+| `Envelope` | Bounding rectangle | Rectangle defined by top-left and bottom-right corners. |
 
-Không phải mọi relation đều hỗ trợ mọi kiểu hình. Riêng relation `within` không hỗ trợ hình học dạng đường (`LineString` và các hình đường tương ứng) trong truy vấn `geo_shape`. Hãy kiểm tra loại hình ở cả dữ liệu được index và query geometry trước khi áp dụng relation này.
+Not every relation supports every shape type. Specifically, the `within` relation does not support line geometries (`LineString` and corresponding line shapes) in `geo_shape` queries. Check shape types in both indexed data and the query geometry before applying this relation.
 
-## 5. Mapping field geo_shape
+## 5. Mapping a geo_shape field
 
-Muốn lưu hình địa lý, khai báo field là `geo_shape` trong mapping:
+To store geographic shapes, declare the field as `geo_shape` in the mapping:
 
 ```http
 PUT /service-areas
@@ -157,19 +156,19 @@ PUT /service-areas
 }
 ```
 
-Field `boundary` lưu hình học. Các field `area_id`, `area_name` và `status` phục vụ nhận diện, hiển thị và lọc nghiệp vụ.
+The `boundary` field stores the geometry. `area_id`, `area_name`, and `status` serve identification, display, and business filtering.
 
-Mapping nên được thiết kế trước khi index dữ liệu. Không nên để cùng một field lúc chứa chuỗi địa chỉ, lúc chứa GeoJSON, lúc lại chứa một đối tượng không gian khác. Khi cần tìm theo vị trí điểm và theo ranh giới vùng, có thể lưu hai field riêng với kiểu dữ liệu phù hợp.
+Mappings should be designed before indexing data. Avoid putting an address string at one time, GeoJSON at another, and a different spatial object later in the same field. When you need to search by both point location and region boundary, store two separate fields with appropriate data types.
 
-Kiểm tra mapping sau khi tạo:
+Verify the mapping after creation:
 
 ```http
 GET /service-areas/_mapping
 ```
 
-## 6. Cấu trúc truy vấn geo_shape
+## 6. Structure of a geo_shape query
 
-Một truy vấn cơ bản có dạng:
+A basic query has the form:
 
 ```http
 GET /service-areas/_search
@@ -196,16 +195,16 @@ GET /service-areas/_search
 }
 ```
 
-Các thành phần:
+Components:
 
-- `geo_shape`: query dùng để so sánh quan hệ không gian.
-- `boundary`: field được lập chỉ mục trong mapping.
-- `shape`: hình học gửi trực tiếp trong request.
-- `relation`: phép quan hệ cần áp dụng.
+- `geo_shape`: query used to compare spatial relations.
+- `boundary`: indexed field in the mapping.
+- `shape`: geometry sent directly in the request.
+- `relation`: the relation operation to apply.
 
-Nếu không chỉ định `relation`, Elasticsearch dùng `intersects` làm mặc định. Dù vậy, nên ghi rõ relation trong truy vấn nghiệp vụ để người đọc hiểu ý định và tránh phụ thuộc vào mặc định.
+If `relation` is omitted, Elasticsearch uses `intersects` by default. Even so, specify the relation explicitly in production queries so readers understand the intent and avoid relying on defaults.
 
-Có thể đặt truy vấn trong `bool.filter` khi quan hệ địa lý là điều kiện lọc:
+You can place the query inside `bool.filter` when the spatial relation is a filtering condition:
 
 ```http
 GET /service-areas/_search
@@ -243,26 +242,26 @@ GET /service-areas/_search
 }
 ```
 
-Cách viết này chỉ trả các vùng đang hoạt động và thỏa quan hệ không gian. Điều kiện trong filter dùng để giới hạn kết quả, không nhằm xếp hạng document theo độ liên quan văn bản.
+This returns only active regions satisfying the spatial relation. Conditions in `filter` restrict results rather than ranking documents by text relevance.
 
-## 7. Quan hệ intersects
+## 7. The intersects relation
 
-`intersects` khớp khi hình trong document và hình truy vấn có ít nhất một điểm chung:
+`intersects` matches when the document shape and the query shape share at least one point:
 
 [
 D \cap Q \ne \varnothing
 ]
 
-Điểm chung có thể nằm trong phần bên trong hoặc trên đường biên của hình. Vì vậy hai polygon chỉ tiếp xúc ở một cạnh hoặc một điểm vẫn có thể được xem là giao nhau.
+The shared point can lie in the interior or on the boundary of a shape. Therefore, two polygons that only touch along an edge or at a single point can still be considered intersecting.
 
-### 7.1. Trường hợp sử dụng
+### 7.1. Use cases
 
-- Tìm các quận giao với vùng ngập dự báo.
-- Tìm khu vực phục vụ có chạm vào vùng giao hàng được chọn.
-- Tìm thửa đất giao với hành lang quy hoạch.
-- Tìm tuyến hoặc vùng có liên quan đến một khu vực bản đồ.
+- Finding districts intersecting a forecasted flood zone.
+- Finding service areas that touch a selected delivery zone.
+- Finding land parcels intersecting a planning corridor.
+- Finding routes or regions relevant to a map area.
 
-### 7.2. Ví dụ Query DSL
+### 7.2. Query DSL example
 
 ```http
 GET /service-areas/_search
@@ -289,28 +288,28 @@ GET /service-areas/_search
 }
 ```
 
-Đọc truy vấn: trả về document có `boundary` chạm hoặc giao với polygon nhỏ trong request. Document có thể nằm một phần trong polygon, bao trọn polygon, hoặc chỉ tiếp xúc với đường biên của polygon.
+Reading the query: returns documents whose `boundary` touches or intersects the small polygon in the request. A document may lie partially inside the polygon, enclose the polygon, or merely touch the polygon's boundary.
 
-`intersects` là relation mặc định và thường là lựa chọn phù hợp khi câu hỏi nghiệp vụ là “những vùng nào có liên quan về mặt không gian đến khu vực này?”.
+`intersects` is the default relation and is usually the right choice when the business question is "which regions are spatially related to this area?"
 
-## 8. Quan hệ within
+## 8. The within relation
 
-`within` khớp khi toàn bộ hình được lưu trong document nằm trong hình truy vấn:
+`within` matches when the entire shape stored in the document lies inside the query shape:
 
 [
 D \subseteq Q
 ]
 
-Hình truy vấn đóng vai trò vùng bao. Elasticsearch trả về những document có hình không vượt ra ngoài vùng đó. Theo cách triển khai của Elasticsearch, hình nằm trên đường biên cũng được tính trong quan hệ bao hàm này.
+The query shape acts as the enclosing region. Elasticsearch returns documents whose shapes do not extend outside that region. Under Elasticsearch's current implementation, shapes lying on the boundary are also included in this containment relation.
 
-### 8.1. Trường hợp sử dụng
+### 8.1. Use cases
 
-- Tìm các quận nằm hoàn toàn trong vùng quy hoạch.
-- Tìm khu giao hàng nằm hoàn toàn trong vùng phục vụ.
-- Tìm các khu vực nằm trọn trong một vùng quản lý.
-- Tìm polygon đã lập chỉ mục nằm bên trong một polygon truy vấn lớn hơn.
+- Finding districts located completely inside a planning zone.
+- Finding delivery zones located completely inside a service area.
+- Finding areas entirely inside a management zone.
+- Finding indexed polygons lying inside a larger query polygon.
 
-### 8.2. Ví dụ Query DSL
+### 8.2. Query DSL example
 
 ```http
 GET /service-areas/_search
@@ -337,35 +336,35 @@ GET /service-areas/_search
 }
 ```
 
-Đọc truy vấn: chỉ trả về các document có `boundary` nằm hoàn toàn trong hình chữ nhật lớn. Một vùng chỉ giao một phần hoặc vượt ra ngoài hình chữ nhật sẽ không thỏa `within`.
+Reading the query: returns only documents whose `boundary` lies completely inside the large rectangle. A region that only partially intersects or extends outside the rectangle will not satisfy `within`.
 
-### 8.3. Lỗi thường gặp khi dùng within
+### 8.3. Common mistake when using within
 
-Người mới thường gửi polygon nhỏ trong query rồi đặt `within`, sau đó thắc mắc vì sao vùng lớn chứa polygon nhỏ không xuất hiện. Đó là do chiều quan hệ:
+Beginners often send a small polygon in the query with `within` and then wonder why the large region containing that small polygon does not show up. That happens because of the relation direction:
 
-- Polygon nhỏ nằm trong vùng lớn: document nhỏ, query lớn → `within`.
-- Document là vùng lớn bao polygon nhỏ: document lớn, query nhỏ → `contains`.
+- Small polygon inside large region: small document, large query → `within`.
+- Document is the large region enclosing the small polygon: large document, small query → `contains`.
 
-Ngoài ra, relation `within` không hỗ trợ hình học dạng đường. Nếu dữ liệu là đường tuyến, hãy chọn relation phù hợp như `intersects` hoặc chuyển bài toán sang phép kiểm tra khác được hỗ trợ.
+Additionally, the `within` relation does not support line geometries. If the data consists of routes/lines, choose a supported relation like `intersects` or reformulate the problem into a supported check.
 
-## 9. Quan hệ contains
+## 9. The contains relation
 
-`contains` khớp khi hình được lưu trong document bao trọn hình truy vấn:
+`contains` matches when the shape stored in the document completely encloses the query shape:
 
 [
 D \supseteq Q
 ]
 
-Document geometry là hình bao ngoài; query geometry là hình cần được chứa hoàn toàn.
+The document geometry is the outer enclosing shape; the query geometry is the shape that must be completely contained.
 
-### 9.1. Trường hợp sử dụng
+### 9.1. Use cases
 
-- Tìm quận chứa một vùng giao nhận nhỏ.
-- Tìm polygon khuôn viên bao trọn một điểm hoặc một vùng được chọn.
-- Tìm khu vực quản lý bao trọn một polygon con.
-- Tìm vùng dịch vụ có thể chứa toàn bộ vùng giao hàng yêu cầu.
+- Finding the district that contains a small delivery zone.
+- Finding a campus polygon enclosing a selected point or area.
+- Finding a management zone enclosing a sub-polygon.
+- Finding service areas capable of covering an entire requested delivery zone.
 
-### 9.2. Ví dụ Query DSL
+### 9.2. Query DSL example
 
 ```http
 GET /service-areas/_search
@@ -392,37 +391,37 @@ GET /service-areas/_search
 }
 ```
 
-Đọc truy vấn: tìm document có hình `boundary` bao trọn polygon nhỏ trong request. Một document chỉ giao một phần với polygon nhỏ không thỏa điều kiện.
+Reading the query: finds documents whose `boundary` shape completely encloses the small polygon in the request. A document that only partially intersects the small polygon does not satisfy the condition.
 
-### 9.3. Phân biệt contains và within
+### 9.3. Distinguishing contains and within
 
-Hai truy vấn có thể dùng cùng một cặp hình nhưng trả về những document khác nhau:
+Two queries can use the same pair of shapes yet return different documents:
 
-| Hình trong document | Hình truy vấn | Relation đúng |
+| Shape in document | Query shape | Correct relation |
 |---|---|---|
-| Khu vực nhỏ | Vùng bao lớn | `within` |
-| Khu vực lớn | Vùng cần kiểm tra nhỏ | `contains` |
+| Small area | Large enclosing region | `within` |
+| Large area | Small region to check | `contains` |
 
-Nếu kết quả trống, trước khi tăng độ phức tạp truy vấn hãy kiểm tra xem bạn có đang đảo chiều hai hình hay không.
+If results are empty, before increasing query complexity, check whether you have reversed the direction of the two shapes.
 
-## 10. Quan hệ disjoint
+## 10. The disjoint relation
 
-`disjoint` khớp khi hai hình không có điểm chung:
+`disjoint` matches when the two shapes share no points:
 
 [
 D \cap Q = \varnothing
 ]
 
-Đây là quan hệ đối lập với `intersects` trong mô hình hình học: nếu hai hình có điểm chung thì không disjoint, và nếu không có điểm chung thì disjoint.
+This is the opposite of `intersects` in the geometric model: if two shapes share a point they are not disjoint, and if they share no points they are disjoint.
 
-### 10.1. Trường hợp sử dụng
+### 10.1. Use cases
 
-- Tìm vùng không chạm vào khu vực hạn chế.
-- Tìm các vùng địa lý nằm tách biệt khỏi vùng sự cố.
-- Loại các khu vực có giao cắt với vùng quy hoạch.
-- Phát hiện những vùng không có liên hệ không gian với một polygon đã chọn.
+- Finding regions that do not touch a restricted area.
+- Finding geographic regions separated from an incident zone.
+- Excluding areas that intersect with a planning zone.
+- Detecting regions with no spatial overlap with a selected polygon.
 
-### 10.2. Ví dụ Query DSL
+### 10.2. Query DSL example
 
 ```http
 GET /service-areas/_search
@@ -449,19 +448,19 @@ GET /service-areas/_search
 }
 ```
 
-Đọc truy vấn: trả về các document có hình `boundary` hoàn toàn không có điểm chung với polygon ở phía đông. Nếu vùng của document chạm vào query polygon, kể cả chỉ tại một điểm trên biên, document không thỏa `disjoint`.
+Reading the query: returns documents whose `boundary` shape shares absolutely no points with the polygon to the east. If a document's region touches the query polygon, even at a single boundary point, the document does not satisfy `disjoint`.
 
-### 10.3. Cẩn trọng với tập kết quả lớn
+### 10.3. Beware of large result sets
 
-Một query geometry nhỏ có thể không giao với phần lớn document trong index. Khi đó `disjoint` có thể trả về rất nhiều kết quả. Hãy kết hợp thêm filter theo tenant, trạng thái, loại khu vực hoặc phạm vi nghiệp vụ để giới hạn dữ liệu cần xét.
+A small query geometry may not intersect the majority of documents in an index. In that case, `disjoint` can return a very large number of results. Combine additional filters by tenant, status, area type, or business scope to bound the candidate data.
 
-Nếu mục tiêu là “các vùng không giao với vùng A nhưng vẫn thuộc thành phố B và đang hoạt động”, hãy thể hiện cả ba điều kiện trong `bool.filter`. Đừng kỳ vọng relation địa lý tự áp dụng các quy tắc nghiệp vụ khác.
+If the goal is "regions not intersecting region A that still belong to city B and are active", express all three conditions in `bool.filter`. Do not expect the spatial relation to apply other business rules automatically.
 
-## 11. Thực hành: tạo index và dữ liệu mẫu
+## 11. Practice: creating an index and sample data
 
-Các ví dụ thực hiện trong Kibana Dev Tools Console hoặc bằng Elasticsearch REST API. Dùng index riêng `lab-geo-relations-004` để tránh tác động đến dữ liệu ứng dụng.
+Run the examples in Kibana Dev Tools Console or via the Elasticsearch REST API. Use a dedicated index `lab-geo-relations-004` to avoid impacting application data.
 
-### 11.1. Tạo index
+### 11.1. Create the index
 
 ```http
 PUT /lab-geo-relations-004
@@ -482,11 +481,11 @@ PUT /lab-geo-relations-004
 }
 ```
 
-Nếu index đã tồn tại, kiểm tra mapping và dữ liệu trước khi tiếp tục. Không xóa index có dữ liệu cần giữ.
+If the index already exists, inspect its mapping and data before proceeding. Do not delete an index containing data you need to keep.
 
-### 11.2. Index hai polygon liền kề
+### 11.2. Index two adjacent polygons
 
-Document `north` là polygon phía bắc. Document `south` là polygon phía nam. Hai polygon có chung cạnh tại vĩ độ 10.80.
+Document `north` is the northern polygon. Document `south` is the southern polygon. The two polygons share an edge at latitude 10.80.
 
 ```http
 PUT /lab-geo-relations-004/_doc/north?refresh=wait_for
@@ -526,9 +525,9 @@ PUT /lab-geo-relations-004/_doc/south?refresh=wait_for
 }
 ```
 
-Trong lab, tọa độ chỉ nhằm minh họa phép toán không gian. Đây không phải ranh giới hành chính chính thức và không nên dùng làm dữ liệu bản đồ thực tế.
+In the lab, coordinates are solely for illustrating spatial operations. These are not official administrative boundaries and should not be used as real map data.
 
-### 11.3. Kiểm tra document đã được index
+### 11.3. Verify indexed documents
 
 ```http
 GET /lab-geo-relations-004/_search
@@ -539,13 +538,13 @@ GET /lab-geo-relations-004/_search
 }
 ```
 
-Xác nhận có hai document và field `boundary` xuất hiện trong `_source`. Nếu search chưa nhìn thấy document mới, kiểm tra trạng thái refresh và phản hồi của lệnh index.
+Confirm there are two documents and the `boundary` field appears in `_source`. If search does not yet show the new documents, check the refresh status and indexing command responses.
 
-## 12. Chạy bốn quan hệ trên cùng dữ liệu
+## 12. Running all four relations on the same dataset
 
-### 12.1. Intersects: query cắt qua đường ranh chung
+### 12.1. Intersects: query crossing the shared boundary
 
-Polygon truy vấn kéo dài từ vĩ độ 10.75 đến 10.85, do đó cắt qua cả vùng phía nam lẫn phía bắc:
+The query polygon spans from latitude 10.75 to 10.85, thus cutting across both the southern and northern regions:
 
 ```http
 GET /lab-geo-relations-004/_search
@@ -573,11 +572,11 @@ GET /lab-geo-relations-004/_search
 }
 ```
 
-Kết quả mong đợi: `north` và `south`. Polygon query giao với phần bên trong của cả hai document.
+Expected results: `north` and `south`. The query polygon intersects the interior of both documents.
 
-### 12.2. Within: query lớn bao trọn các document
+### 12.2. Within: large query enclosing the documents
 
-Polygon truy vấn bao quanh cả hai vùng:
+The query polygon surrounds both regions:
 
 ```http
 GET /lab-geo-relations-004/_search
@@ -605,11 +604,11 @@ GET /lab-geo-relations-004/_search
 }
 ```
 
-Kết quả mong đợi: `north` và `south`, vì toàn bộ hình của mỗi document nằm trong hình truy vấn.
+Expected results: `north` and `south`, because each document's entire shape lies inside the query shape.
 
-### 12.3. Contains: document phía bắc bao query nhỏ
+### 12.3. Contains: northern document enclosing a small query
 
-Polygon query nằm hoàn toàn trong document `north`:
+The query polygon lies completely inside document `north`:
 
 ```http
 GET /lab-geo-relations-004/_search
@@ -637,11 +636,11 @@ GET /lab-geo-relations-004/_search
 }
 ```
 
-Kết quả mong đợi: `north`. Document `south` không bao trọn polygon query.
+Expected result: `north`. Document `south` does not enclose the query polygon.
 
-### 12.4. Disjoint: query nằm ngoài cả hai document
+### 12.4. Disjoint: query outside both documents
 
-Polygon truy vấn được đặt ở phía đông, tách khỏi hai vùng mẫu:
+The query polygon is placed to the east, separated from both sample regions:
 
 ```http
 GET /lab-geo-relations-004/_search
@@ -669,24 +668,24 @@ GET /lab-geo-relations-004/_search
 }
 ```
 
-Kết quả mong đợi: `north` và `south`, vì cả hai polygon đều không có điểm chung với query polygon.
+Expected results: `north` and `south`, because neither polygon shares any point with the query polygon.
 
-### 12.5. Tổng hợp kết quả lab
+### 12.5. Summary of lab results
 
-| Query geometry | Relation | Document dự kiến |
+| Query geometry | Relation | Expected documents |
 |---|---|---|
-| Polygon cắt qua ranh chung | `intersects` | north, south |
-| Polygon lớn bao quanh cả hai | `within` | north, south |
-| Polygon nhỏ nằm trong north | `contains` | north |
-| Polygon tách biệt phía đông | `disjoint` | north, south |
+| Polygon crossing shared boundary | `intersects` | north, south |
+| Large polygon surrounding both | `within` | north, south |
+| Small polygon inside north | `contains` | north |
+| Separate polygon to the east | `disjoint` | north, south |
 
-Kết quả trên dựa trên chính hai polygon mẫu đã index. Nếu tự thay tọa độ, hãy vẽ hoặc kiểm tra hình học trước rồi mới kết luận danh sách hit.
+The results above are based on the exact two indexed sample polygons. If you change coordinates yourself, plot or inspect the geometries first before concluding the hit list.
 
-## 13. Dùng hình đã index trong một index khác
+## 13. Using a shape indexed in another index
 
-Khi một query shape được tái sử dụng nhiều lần, có thể lưu hình trong một index riêng và tham chiếu bằng `indexed_shape`. Cách này tránh gửi lại một GeoJSON lớn trong mỗi request.
+When a query shape is reused many times, you can store the shape in a separate index and reference it using `indexed_shape`. This avoids resending a large GeoJSON payload in every request.
 
-Ví dụ index chứa hình truy vấn:
+Example index containing query shapes:
 
 ```http
 PUT /saved-geometries
@@ -717,7 +716,7 @@ PUT /saved-geometries/_doc/target-zone?refresh=wait_for
 }
 ```
 
-Truy vấn tham chiếu hình đã lưu:
+Query referencing the saved shape:
 
 ```http
 GET /lab-geo-relations-004/_search
@@ -737,13 +736,13 @@ GET /lab-geo-relations-004/_search
 }
 ```
 
-Trong ví dụ này, field `boundary` của document đích được so sánh với hình ở `saved-geometries/target-zone`, đọc từ path `geometry`. Tài khoản thực thi cần có quyền đọc index chứa hình được tham chiếu.
+In this example, the `boundary` field of target documents is compared against the shape at `saved-geometries/target-zone`, read from path `geometry`. The executing account needs read permission on the index containing the referenced shape.
 
-Dùng inline `shape` khi hình nhỏ và chỉ dùng một vài lần. Dùng `indexed_shape` khi hình lớn hoặc được tái sử dụng, đồng thời quản lý vòng đời và quyền truy cập của index chứa hình.
+Use inline `shape` when the shape is small and only used a few times. Use `indexed_shape` when the shape is large or reused, while managing the lifecycle and access permissions of the shapes index.
 
-## 14. Kết hợp quan hệ địa lý với điều kiện nghiệp vụ
+## 14. Combining spatial relations with business conditions
 
-Một truy vấn thực tế thường có nhiều điều kiện: trạng thái vùng, tenant, loại dịch vụ, thời gian hiệu lực và quan hệ địa lý. Dùng `bool.filter` để biểu diễn các điều kiện bắt buộc:
+Real-world queries often include multiple conditions: zone status, tenant, service type, effective time, and spatial relation. Use `bool.filter` to express mandatory conditions:
 
 ```http
 GET /service-areas/_search
@@ -786,148 +785,147 @@ GET /service-areas/_search
 }
 ```
 
-Các điều kiện trong filter đều phải thỏa mãn. Query này chỉ xét vùng đang hoạt động của tenant `tenant-42` và có quan hệ giao với polygon đã gửi.
+All conditions in `filter` must be satisfied. This query only evaluates active zones of tenant `tenant-42` that intersect the submitted polygon.
 
-Nếu cần tìm kiếm văn bản rồi ưu tiên kết quả theo độ liên quan, có thể kết hợp `must` hoặc `should` cho truy vấn văn bản và `filter` cho điều kiện địa lý. Quan hệ không gian thường là điều kiện đủ/không đủ để nhận document; không nên kỳ vọng nó tự sắp xếp kết quả theo khoảng cách hoặc mức độ gần tâm vùng.
+If you need text search and want to prioritize results by relevance, combine `must` or `should` for text queries with `filter` for geospatial conditions. Spatial relations are typically binary match/no-match conditions; do not expect them to automatically rank results by distance or proximity to a region's center.
 
-## 15. Khác biệt với các truy vấn địa lý khác
+## 15. Differences from other geospatial queries
 
-Bốn relation trong bài không thay thế mọi truy vấn địa lý:
+The four relations in this lesson do not replace all geospatial queries:
 
-| Nhu cầu | Query thường phù hợp |
+| Requirement | Commonly suited query |
 |---|---|
-| Hình có giao với một hình khác không? | `geo_shape` với `intersects`. |
-| Hình document nằm trọn trong hình query? | `geo_shape` với `within`. |
-| Hình document bao trọn hình query? | `geo_shape` với `contains`. |
-| Hình document không giao với hình query? | `geo_shape` với `disjoint`. |
-| Điểm cách một tọa độ bao nhiêu mét? | `geo_distance`. |
-| Điểm hoặc hình có giao với hình chữ nhật? | `geo_bounding_box` hoặc `geo_shape`, tùy kiểu dữ liệu và mục tiêu. |
-| Tổng hợp document theo ô bản đồ | Geo-grid aggregation phù hợp như geotile hoặc geohash. |
+| Does a shape intersect another shape? | `geo_shape` with `intersects`. |
+| Does the document shape lie completely inside the query shape? | `geo_shape` with `within`. |
+| Does the document shape completely enclose the query shape? | `geo_shape` with `contains`. |
+| Does the document shape have no overlap with the query shape? | `geo_shape` with `disjoint`. |
+| How many meters is a point from a coordinate? | `geo_distance`. |
+| Does a point or shape intersect a rectangle? | `geo_bounding_box` or `geo_shape`, depending on data type and goal. |
+| Aggregating documents by map cells | Appropriate geo-grid aggregation such as `geotile` or `geohash`. |
 
-Ví dụ, “tìm cửa hàng trong bán kính 5 km quanh người dùng” là câu hỏi khoảng cách trên bề mặt Trái Đất. Không nên thay nó bằng `intersects` trên một hình chữ nhật xấp xỉ nếu nghiệp vụ yêu cầu bán kính chính xác.
+For example, "find stores within a 5 km radius of the user" is an Earth-surface distance question. Do not replace it with `intersects` on an approximate rectangle if the business requires an exact radius.
 
-## 16. Giới hạn hình học và độ chính xác
+## 16. Geometric limitations and accuracy
 
-Quan hệ không gian cần được hiểu cùng cách Elasticsearch lưu và xử lý hình.
+Spatial relations must be understood alongside how Elasticsearch stores and processes shapes.
 
-### 16.1. Mô hình tọa độ hai chiều
+### 16.1. Two-dimensional coordinate model
 
-Dữ liệu `geo_shape` dùng tọa độ WGS-84 theo thứ tự kinh độ/vĩ độ. Tuy nhiên, các predicate quan hệ của `geo_shape` được thực hiện bằng mô hình hình học 2D của Lucene trên các tọa độ đó; đây không phải phép đo đường trắc địa trên ellipsoid Trái Đất.
+`geo_shape` data uses WGS-84 coordinates in longitude/latitude order. However, `geo_shape` relation predicates are executed using Lucene's 2D geometric model on those coordinates; they are not geodesic measurements on Earth's ellipsoid.
 
-Với vùng rất rộng hoặc ở vĩ độ cao, kết quả hình học 2D có thể khác trực giác dựa trên cung tròn lớn hoặc khoảng cách địa cầu. Nếu nghiệp vụ cần tính khoảng cách trên bề mặt Trái Đất, hãy dùng truy vấn khoảng cách phù hợp và xác minh bằng dữ liệu địa lý chuyên dụng.
+For very large regions or high latitudes, 2D geometric results may differ from intuition based on great-circle arcs or globe distances. If business logic requires surface distance calculations on Earth, use an appropriate distance query and verify with dedicated geospatial data.
 
-### 16.2. Đường biên và phép so sánh
+### 16.2. Boundaries and comparison
 
-`intersects` đúng khi hai hình có ít nhất một điểm chung, kể cả điểm nằm trên đường biên. Do đó hai polygon chỉ tiếp xúc cạnh vẫn có thể trả về kết quả giao nhau.
+`intersects` is true when two shapes share at least one point, including points on the boundary. Thus, two polygons that only touch along an edge can still return an intersecting result.
 
-Đối với `within`, Elasticsearch tính cả trường hợp hình document nằm trên đường biên của query geometry theo cách triển khai hiện tại. Nếu ứng dụng yêu cầu quy tắc pháp lý hoặc GIS nghiêm ngặt về nội/ngoại biên, cần kiểm thử với các trường hợp biên cụ thể thay vì giả định mọi thư viện GIS có cùng định nghĩa.
+For `within`, Elasticsearch includes the case where the document shape lies on the boundary of the query geometry under the current implementation. If the application requires strict legal or GIS rules regarding interior vs. boundary, test specific boundary cases rather than assuming all GIS libraries share the exact same definition.
 
-### 16.3. Độ phân giải và biểu diễn đã index
+### 16.3. Resolution and indexed representation
 
-Elasticsearch chia hình thành các phần tam giác và lập chỉ mục biểu diễn đó trong cấu trúc BKD. Hình truy vấn cũng được lượng tử hóa để phù hợp độ chính xác của dữ liệu index. Vì vậy, query GeoJSON trông giống hệt giá trị `_source` không đồng nghĩa với một phép so sánh chuỗi hoặc equality giữa hai đối tượng JSON.
+Elasticsearch decomposes shapes into triangular parts and indexes that representation in a BKD structure. The query shape is also quantized to match the precision of the indexed data. Therefore, a GeoJSON query looking identical to `_source` does not equate to a string comparison or exact JSON object equality check.
 
-Không dùng `geo_shape` để kiểm tra hai JSON có giống nhau từng byte. Nếu cần định danh một ranh giới hoặc phiên bản hình học, hãy lưu thêm mã định danh, version hoặc hash ở field keyword.
+Do not use `geo_shape` to check whether two JSON objects are byte-for-byte identical. If you need to identify a boundary or geometry version, store an additional identifier, version, or hash in a keyword field.
 
-### 16.4. Polygon phức tạp và đường đổi ngày quốc tế
+### 16.4. Complex polygons and the International Date Line
 
-Số lượng đỉnh ảnh hưởng đến công việc tessellation và kích thước dữ liệu không gian. Polygon có nhiều đỉnh, nhiều lỗ hoặc nhiều phần tách rời cần được kiểm tra và đơn giản hóa phù hợp trước khi index.
+Vertex count affects tessellation work and spatial data size. Polygons with many vertices, holes, or disjoint parts should be checked and appropriately simplified before indexing.
 
-Với polygon đi qua đường đổi ngày quốc tế, orientation có thể ảnh hưởng cách Elasticsearch diễn giải và chia polygon. Hãy đọc tài liệu mapping `geo_shape`, dùng orientation nhất quán và thử các mẫu vượt kinh tuyến 180 độ trong môi trường kiểm thử.
+For polygons crossing the International Date Line, orientation can affect how Elasticsearch interprets and splits the polygon. Read the `geo_shape` mapping documentation, use consistent orientation, and test samples crossing the 180-degree meridian in a test environment.
 
-### 16.5. Mảng hình học trong một field
+### 16.5. Arrays of geometries in a single field
 
-Khi một field `geo_shape` trong document chứa một mảng các hình, Elasticsearch xem các hình đó như một hình tổng hợp cho mục đích truy vấn. Nếu cần quản lý từng vùng độc lập, truy vấn, cập nhật hoặc phân quyền riêng, cân nhắc lưu mỗi vùng thành một document riêng hoặc dùng `MultiPolygon` khi chúng thực sự tạo thành một đối tượng logic.
+When a `geo_shape` field in a document contains an array of shapes, Elasticsearch treats those shapes as a single composite shape for querying purposes. If you need to manage each region independently, query, update, or enforce separate permissions on each, consider storing each region as its own document or using `MultiPolygon` when they truly form one logical entity.
 
-## 17. Hiệu năng và cách thiết kế dữ liệu
+## 17. Performance and data design
 
-Truy vấn hình học có chi phí phụ thuộc vào dữ liệu và hình query. Một số nguyên tắc thực tế:
+Geometric query cost depends on the data and the query shape. Practical principles:
 
-- **Giảm số đỉnh không cần thiết**: polygon càng phức tạp, công việc tessellation khi index càng lớn.
-- **Chọn đúng kiểu field**: chỉ lưu `geo_shape` khi cần hình học; vị trí điểm đơn thuần có thể dùng `geo_point`.
-- **Lọc nghiệp vụ trước trong cùng bool query**: giới hạn tenant, trạng thái, loại đối tượng hoặc khoảng thời gian để giảm tập document cần xét.
-- **Giữ query geometry hợp lý**: tránh gửi polygon quá chi tiết hoặc bao phủ phạm vi không cần thiết.
-- **Đo bằng dữ liệu đại diện**: benchmark cả query phổ biến, query rộng và query có nhiều đỉnh.
-- **Chú ý disjoint**: điều kiện “không giao” thường có thể trả về phần lớn index; hãy thêm các điều kiện giới hạn phạm vi phù hợp.
-- **Quản lý hình dùng chung**: nếu nhiều truy vấn tham chiếu cùng hình, cân nhắc `indexed_shape` và theo dõi quyền truy cập, phiên bản của hình.
+- **Reduce unnecessary vertices**: the more complex a polygon, the heavier tessellation becomes during indexing.
+- **Choose the right field type**: only store `geo_shape` when geometry is needed; plain point locations can use `geo_point`.
+- **Filter business attributes first in the same bool query**: restrict tenant, status, entity type, or time range to narrow the candidate documents.
+- **Keep query geometries reasonable**: avoid sending overly detailed polygons or covering needlessly broad areas.
+- **Measure with representative data**: benchmark common queries, wide queries, and high-vertex queries.
+- **Watch out for disjoint**: a "non-intersecting" condition can return most of the index; add appropriate scope-limiting conditions.
+- **Manage shared shapes**: if many queries reference the same shape, consider `indexed_shape` and track permissions and shape versions.
 
-Không có một con số cố định cho số đỉnh hoặc thời gian truy vấn phù hợp với mọi cluster. Hãy đo latency, CPU, kích thước index và độ chính xác trên dữ liệu thật.
+There is no fixed number of vertices or query latency suitable for every cluster. Measure latency, CPU, index size, and accuracy on real data.
 
-## 18. Xử lý lỗi và kiểm tra kết quả
+## 18. Troubleshooting and verifying results
 
-Khi truy vấn không trả kết quả như dự kiến, kiểm tra theo thứ tự:
+When a query does not return expected results, check in order:
 
-1. Field truy vấn có được mapping là `geo_shape` không?
-2. Tên field trong Query DSL có đúng với mapping không?
-3. Tọa độ có theo thứ tự longitude, latitude không?
-4. Polygon đã khép kín và có cấu trúc vòng hợp lệ chưa?
-5. Query shape có nằm đúng khu vực mà bạn định chọn không?
-6. Relation có đúng chiều so sánh D với Q không?
-7. Có đang dùng `within` cho hình học dạng đường không?
-8. Document đã được refresh và có dữ liệu trong field chưa?
-9. Có filter nghiệp vụ nào loại document trước khi xét địa lý không?
-10. Có khác biệt về precision, orientation hoặc đường đổi ngày quốc tế không?
+1. Is the queried field mapped as `geo_shape`?
+2. Does the field name in Query DSL match the mapping?
+3. Are coordinates in longitude, latitude order?
+4. Is the polygon closed and does it have a valid ring structure?
+5. Is the query shape placed in the region you intended to select?
+6. Is the relation in the right comparison direction (D vs. Q)?
+7. Are you using `within` on a line geometry?
+8. Has the document been refreshed and does the field contain data?
+9. Is another business filter excluding the document before spatial evaluation?
+10. Are there differences due to precision, orientation, or the International Date Line?
 
-Các lỗi thường gặp:
+Common issues:
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Không có hit dù hai vùng có vẻ giao nhau | Đảo kinh độ/vĩ độ, hình không khép kín hoặc query đặt sai tọa độ. | Kiểm tra GeoJSON và vẽ lại hai hình. |
-| `within` không trả vùng lớn chứa polygon query | Đảo chiều relation. | Nếu document là hình lớn bao query, thử `contains`. |
-| `contains` không trả vùng nhỏ nằm trong query lớn | Đảo chiều relation. | Nếu document nhỏ nằm trong query lớn, dùng `within`. |
-| `intersects` trả cả vùng chỉ chạm biên | Tiếp xúc biên vẫn là giao nhau. | Xác định quy tắc nghiệp vụ có tính tiếp xúc là giao hay không. |
-| `within` báo lỗi với đường tuyến | Relation không hỗ trợ geometry dạng đường. | Chọn relation được hỗ trợ hoặc đổi cách biểu diễn bài toán. |
-| Truy vấn `disjoint` trả quá nhiều document | Phần lớn hình không giao với query. | Thêm filter theo tenant, trạng thái hoặc phạm vi. |
-| Query tham chiếu hình đã index không chạy | Sai index/id/path hoặc thiếu quyền đọc index nguồn. | Kiểm tra document hình và quyền truy cập. |
-| Kết quả gần đúng khác hệ GIS khác | Mô hình 2D, precision hoặc semantics khác nhau. | Xây dựng bộ kiểm thử đối chiếu theo quy tắc nghiệp vụ. |
+| No hits even though two regions appear to intersect | Swapped longitude/latitude, unclosed shape, or misplaced query coordinates. | Inspect GeoJSON and re-plot both shapes. |
+| `within` does not return a large region containing the query polygon | Reversed relation direction. | If the document is the larger shape enclosing the query, try `contains`. |
+| `contains` does not return a small region inside a large query | Reversed relation direction. | If the small document lies inside a large query, use `within`. |
+| `intersects` returns regions only touching at the edge | Boundary contact still counts as intersection. | Decide whether business rules count edge contact as intersecting. |
+| `within` errors on lines | Relation does not support line geometries. | Choose a supported relation or reformulate the problem. |
+| `disjoint` query returns too many documents | Most shapes do not intersect the query. | Add filters by tenant, status, or scope. |
+| Query referencing an indexed shape fails | Wrong index/id/path or missing read permission on source index. | Check the shape document and access permissions. |
+| Approximate results differ from external GIS | Differences in 2D model, precision, or semantics. | Build a cross-check test suite based on business rules. |
 
-Nếu query chạy trên nhiều index có mapping khác nhau, có thể cân nhắc `ignore_unmapped: true` trong truy vấn `geo_shape`. Khi đó field không được mapping sẽ bị bỏ qua và không tạo hit cho query này; mặc định `false` sẽ phát sinh lỗi nếu field không được mapping. Chỉ bật tùy chọn này khi việc bỏ qua index thiếu field là hành vi mong muốn.
+If a query runs across multiple indices with different mappings, consider `ignore_unmapped: true` in the `geo_shape` query. Unmapped fields are then skipped and produce no hits for that query; the default `false` raises an error if a field is unmapped. Only enable this option when ignoring indices missing the field is desired behavior.
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-Dùng index `lab-geo-relations-004` với hai document `north` và `south` đã tạo ở phần trước.
+Use the `lab-geo-relations-004` index with the two documents `north` and `south` created earlier.
 
-**Bài 1 — Chọn relation.** Document lưu polygon một quận. Query gửi polygon lớn bao quanh hoàn toàn quận. Chọn relation nào để tìm quận đó?
+**Exercise 1 — Choose relation.** A document stores a district polygon. The query sends a large polygon completely surrounding the district. Which relation finds that district?
 
-*Đáp án:* `within`, vì hình document nằm trong query geometry.
+*Answer:* `within`, because the document shape lies inside the query geometry.
 
-**Bài 2 — Đảo chiều.** Document lưu polygon một quận lớn, query gửi polygon nhỏ nằm hoàn toàn bên trong quận. Chọn relation nào?
+**Exercise 2 — Reverse direction.** A document stores a large district polygon, and the query sends a small polygon completely inside the district. Which relation should you choose?
 
-*Đáp án:* `contains`, vì hình document bao trọn query geometry.
+*Answer:* `contains`, because the document shape completely encloses the query geometry.
 
-**Bài 3 — Tiếp xúc biên.** Hai polygon chỉ có chung một cạnh, không chồng phần bên trong. Chúng có thể thỏa `intersects` không?
+**Exercise 3 — Boundary contact.** Two polygons share only a single edge without overlapping interiors. Can they satisfy `intersects`?
 
-*Đáp án:* Có. Hai hình có các điểm trên cạnh chung, do đó giao của chúng không rỗng.
+*Answer:* Yes. The two shapes share points along the common edge, so their intersection is non-empty.
 
-**Bài 4 — Disjoint.** Query polygon đặt cách xa cả hai vùng mẫu. Relation nào trả về cả hai document?
+**Exercise 4 — Disjoint.** A query polygon is placed far away from both sample zones. Which relation returns both documents?
 
-*Đáp án:* `disjoint`.
+*Answer:* `disjoint`.
 
-**Bài 5 — Tọa độ.** GeoJSON point của một vị trí tại kinh độ 106.7 và vĩ độ 10.8 phải viết theo thứ tự nào?
+**Exercise 5 — Coordinates.** How must a GeoJSON point at longitude 106.7 and latitude 10.8 be written?
 
-*Đáp án:* `[106.7, 10.8]`, tức longitude trước latitude.
+*Answer:* `[106.7, 10.8]`, i.e., longitude before latitude.
 
-**Bài 6 — Đường tuyến.** Field lưu LineString và query dùng relation `within`. Vấn đề cần kiểm tra là gì?
+**Exercise 6 — Lines.** A field stores a LineString and the query uses relation `within`. What issue needs checking?
 
-*Đáp án:* Relation `within` không hỗ trợ hình học dạng đường trong geo_shape query. Cần chọn phép quan hệ phù hợp hoặc thay đổi cách mô hình hóa.
+*Answer:* The `within` relation does not support line geometries in `geo_shape` queries. Choose an appropriate relation or change the modeling approach.
 
-**Bài 7 — Filter nghiệp vụ.** Viết truy vấn chỉ tìm vùng có `status=active`, thuộc `tenant_id=tenant-42` và giao với một polygon cho trước.
+**Exercise 7 — Business filters.** Write a query finding only regions with `status=active`, belonging to `tenant_id=tenant-42`, and intersecting a given polygon.
 
-*Đáp án:* Đặt hai term query và geo_shape query trong cùng mảng `bool.filter`.
+*Answer:* Place the two `term` queries and the `geo_shape` query inside the same `bool.filter` array.
 
-**Bài 8 — Đánh giá hiệu năng.** Vì sao polygon có hàng chục nghìn đỉnh có thể làm quá trình index và truy vấn tốn kém?
+**Exercise 8 — Performance evaluation.** Why can a polygon with tens of thousands of vertices make indexing and querying expensive?
 
-*Đáp án:* Elasticsearch cần phân rã hình thành biểu diễn tam giác để lập chỉ mục không gian; số đỉnh lớn làm tăng công việc tessellation, dữ liệu index và chi phí xử lý.
+*Answer:* Elasticsearch must decompose the shape into a triangular representation for spatial indexing; a large vertex count increases tessellation work, indexed data size, and processing cost.
 
-**Bài 9 — Đối chiếu GIS.** Một hệ GIS bên ngoài cho kết quả khác Elasticsearch tại vùng gần cực hoặc polygon rất lớn. Cần kiểm tra điều gì?
+**Exercise 9 — GIS cross-check.** An external GIS system gives different results from Elasticsearch near the poles or for very large polygons. What should be checked?
 
-*Đáp án:* Cách diễn giải tọa độ, mô hình 2D so với geodesic, orientation, precision và semantics của predicate trong từng hệ thống.
+*Answer:* Coordinate interpretation, 2D vs. geodesic models, orientation, precision, and predicate semantics in each system.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [Elastic — Geoshape query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-shape-query): cấu trúc `geo_shape` query, inline shape, indexed shape, bốn relation và `ignore_unmapped`.
-- [Elastic — Geoshape field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/geo-shape): mapping `geo_shape`, GeoJSON, WKT, thứ tự tọa độ, các loại geometry và cách lập chỉ mục hình.
-- [Elastic — Geo queries](https://www.elastic.co/docs/reference/query-languages/query-dsl/geo-queries): tổng quan truy vấn địa lý và phân biệt các query theo nhu cầu.
-- [Elastic — Shape query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-shape-query): tham khảo quan hệ hình học cho hệ tọa độ Cartesian, phân biệt với dữ liệu địa lý.
+- [Elastic — Geoshape query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-shape-query): `geo_shape` query structure, inline shape, indexed shape, the four relations, and `ignore_unmapped`.
+- [Elastic — Geoshape field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/geo-shape): `geo_shape` mapping, GeoJSON, WKT, coordinate order, geometry types, and how shapes are indexed.
+- [Elastic — Geo queries](https://www.elastic.co/docs/reference/query-languages/query-dsl/geo-queries): overview of geospatial queries and distinguishing queries by need.
+- [Elastic — Shape query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-shape-query): reference on spatial relations for Cartesian coordinate systems, distinct from geographic data.
 
-**Ghi nhớ:** `intersects` kiểm tra có điểm chung; `disjoint` kiểm tra không có điểm chung; `within` yêu cầu hình trong document nằm trong hình truy vấn; `contains` yêu cầu hình trong document bao trọn hình truy vấn. Hãy xác định rõ D và Q trước khi chọn relation, dùng đúng thứ tự longitude/latitude, kiểm tra cấu trúc GeoJSON và đánh giá giới hạn 2D của phép tính không gian trong Elasticsearch.
-
+**Remember:** `intersects` checks for shared points; `disjoint` checks for no shared points; `within` requires the document shape to lie inside the query shape; `contains` requires the document shape to enclose the query shape. Clearly identify D and Q before choosing a relation, use proper longitude/latitude order, validate GeoJSON structure, and evaluate the 2D limitations of spatial calculations in Elasticsearch.

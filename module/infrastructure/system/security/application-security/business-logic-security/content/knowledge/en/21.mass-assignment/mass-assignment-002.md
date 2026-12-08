@@ -1,36 +1,36 @@
-# Command object allowlist — Giới hạn dữ liệu được phép gán vào lệnh nghiệp vụ
+# Command object allowlist
 
-## 1. Command object phải giới hạn ý định mà client được biểu đạt
+## 1. A command object must limit the intent a client can express
 
-**Command object allowlist** là cách thiết kế đối tượng đầu vào chỉ chứa những trường mà caller được phép đề nghị thay đổi cho một use case cụ thể. Các giá trị nhận dạng chủ thể, trạng thái có thẩm quyền và dữ liệu suy ra được lấy từ nguồn server, không tự động nhận từ payload.
+A **command object allowlist** is the practice of designing an input object that contains only the fields a caller is allowed to propose changing for a specific use case. Subject identifiers, authoritative state, and derived data are obtained from server sources, never automatically accepted from the payload.
 
-Ví dụ, command sửa nội dung đơn nháp có thể cho đổi tiêu đề, ghi chú và các sản phẩm/số lượng được đề nghị. Nó không nên có `approvedBy`, `tenantId`, `ownerId`, `approvalRequired` hoặc tổng tiền mà client được tự ghi vào entity.
+For example, a command to edit draft order content may allow changing the title, note, and proposed products/quantities. It should not contain `approvedBy`, `tenantId`, `ownerId`, `approvalRequired`, or a total amount that the client can write directly into the entity.
 
-Bài thuộc chương **Mass Assignment** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Mục tiêu là ngăn người gọi lợi dụng binding hoặc mapping quá rộng để sửa giá, đổi quyền, chiếm ownership hoặc bỏ qua bước phê duyệt.
+This lesson belongs to the **Mass Assignment** chapter of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. The goal is to prevent callers from exploiting overly broad binding or mapping to alter prices, change permissions, take over ownership, or bypass approval steps.
 
-Mass assignment không đòi hỏi payload phải sai định dạng. Một field như `approvalState = APPROVED` có thể đúng enum nhưng vẫn không được phép xuất hiện trong command sửa nháp.
+Mass assignment does not require a malformed payload. A field such as `approvalState = APPROVED` may be a valid enum value yet still not be permitted in a draft-editing command.
 
-OWASP khuyến nghị dùng DTO dành riêng cho những field được phép nhận và allowlist khi binding vào một object có thêm thuộc tính. DTO/allowlist giới hạn dữ liệu ghi được, nhưng không thay thế authorization trên object và operation. [OWASP Mass Assignment Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html).
+OWASP recommends using dedicated DTOs for accepted fields and allowlisting when binding into objects with additional attributes. DTOs/allowlists restrict writable data, yet do not replace object- and operation-level authorization. [OWASP Mass Assignment Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html).
 
-## 2. Mass assignment đi qua ranh giới tin cậy như thế nào?
+## 2. How does mass assignment cross the trust boundary?
 
-### 2.1. Ví dụ binding trực tiếp entity
+### 2.1. Example of direct entity binding
 
 ```java
-// Ví dụ không an toàn để phân tích.
+// Unsafe example for analysis.
 public PurchaseOrder update(UUID orderId, PurchaseOrder submitted) {
     submitted.setId(orderId);
     return repository.save(submitted);
 }
 ```
 
-Giả sử `submitted` được tạo trực tiếp từ request. Entity có thể chứa cả field người dùng được sửa lẫn field chỉ server được quản lý. Việc ép ID bằng path không tự bảo vệ các field còn lại.
+Suppose `submitted` is constructed directly from the request. The entity may contain both user-editable fields and server-only managed fields. Forcing the ID from the path does not automatically protect the remaining fields.
 
-Một payload có thể thử:
+A payload might attempt:
 
 ```json
 {
-  "title": "Đề nghị mua thiết bị",
+  "title": "Equipment purchase request",
   "approvalState": "APPROVED",
   "approvalRequired": false,
   "ownerPrincipalId": "attacker-controlled-principal",
@@ -47,83 +47,83 @@ Một payload có thể thử:
 }
 ```
 
-Giá trị ID ở đây chỉ minh họa ý đồ; hệ thống thật còn phải parse đúng kiểu. Ngay cả khi mọi giá trị đều được biểu diễn đúng kiểu, các thuộc tính nhạy cảm vẫn không thuộc quyền của action sửa nội dung nháp.
+The ID values here only illustrate intent; a real system must still parse exact types. Even when all values are validly typed, the sensitive attributes still fall outside the authority of the draft-editing action.
 
-### 2.2. Binding vào immutable object cũng cần xét bề mặt nhận dữ liệu
+### 2.2. Binding into an immutable object also requires inspecting the ingestion surface
 
-Không có setter hoặc dùng Java record không tự loại bỏ mass assignment. Nếu constructor nhận `isAdmin`, `ownerId` hoặc `approvalState` từ dữ liệu bên ngoài, attacker vẫn có thể thử cấp giá trị cho chúng.
+Having no setters or using a Java record does not automatically eliminate mass assignment. If the constructor accepts `isAdmin`, `ownerId`, or `approvalState` from external data, an attacker can still attempt to supply values for them.
 
-Điều cần kiểm soát là tập input được chấp nhận và nguồn của từng giá trị, không chỉ hình thức mutable/immutable của class.
+What must be controlled is the set of accepted inputs and the source of each value, not merely the mutable/immutable form of the class.
 
-### 2.3. Mapping sau DTO có thể mở lại lỗ hổng
+### 2.3. Mapping after a DTO can reopen the vulnerability
 
-Một hệ thống có DTO vẫn có thể không an toàn nếu sau đó:
+A system with DTOs can still be unsafe if it subsequently:
 
-- Giữ mọi field lạ trong `Map<String, Object>` rồi merge vào entity.
-- Dùng một DTO lớn chung cho requester, reviewer và quản trị.
-- Tự động copy mọi property cùng tên từ request sang domain.
-- Dùng entity trong object lồng nhau hoặc cho ORM attach/merge graph do client cung cấp.
-- Nhận một chuỗi đường dẫn property rồi gọi setter/reflection tùy ý.
+- Retains all unknown fields in a `Map<String, Object>` and merges them into the entity.
+- Uses one large shared DTO for requesters, reviewers, and administrators.
+- Automatically copies every property with a matching name from request to domain.
+- Uses entities in nested objects or lets the ORM attach/merge a client-supplied graph.
+- Accepts a property path string and invokes arbitrary setters/reflection.
 
-Mapper không tự là lỗ hổng trong mọi trường hợp. Rủi ro là mapping tự động làm bề mặt ghi mở rộng khi DTO/entity được thêm field, trong khi use case chưa được xem xét lại.
+A mapper is not inherently a vulnerability in every case. The risk is automatic mapping expanding the write surface whenever fields are added to DTOs/entities while the use case has not been re-evaluated.
 
-## 3. Phân loại field theo nguồn và ý nghĩa
+## 3. Classifying fields by source and semantics
 
-Ví dụ use case thay toàn bộ nội dung một đơn nháp:
+Example use case of replacing the entire content of a draft order:
 
-| Field hoặc nhóm dữ liệu | Caller có được đề nghị không? | Cách xử lý |
+| Field or data group | Can the caller propose it? | Handling |
 | --- | --- | --- |
-| `title`, `requesterNote` | Có | Kiểm tra độ dài/giá trị và áp vào đúng action |
-| `lines[].productId` | Có, như reference được lựa chọn | Xác minh sản phẩm/tenant/quyền sử dụng, không bind product entity |
-| `lines[].quantity` | Có | Kiểm tra số lượng, tổng hợp và cap nghiệp vụ |
-| `expectedVersion` | Có, như điều kiện trước | So sánh với version server; không gán làm version hiện tại |
-| Order ID từ URL | Có, như selector | Tìm trong scope đã xác minh và kiểm tra quyền trên object |
-| Tenant và principal thực hiện | Không lấy từ body làm thẩm quyền | Từ xác thực và tenant context đã được kiểm chứng |
-| Owner, creator, requester nghiệp vụ | Không đổi qua command này | Action riêng nếu nghiệp vụ cho phép |
-| State/phê duyệt/người duyệt | Không | Domain operation tương ứng quyết định |
-| Đơn giá, tiền tệ, tổng tiền có thẩm quyền | Không tự ghi từ body | Tra/tính từ dữ liệu server và policy |
-| Audit timestamp, lý do cấp quyền, dấu vết nội bộ | Không giả mạo qua payload | Server ghi bằng chứng thật theo operation |
+| `title`, `requesterNote` | Yes | Validate length/value and apply to the exact action |
+| `lines[].productId` | Yes, as a selected reference | Verify product/tenant/usage permission; do not bind product entity |
+| `lines[].quantity` | Yes | Validate quantity, aggregate limits, and business caps |
+| `expectedVersion` | Yes, as a precondition | Compare against server version; do not assign as current version |
+| Order ID from URL | Yes, as a selector | Look up in verified scope and check permission on the object |
+| Acting tenant and principal | Not taken from body as authority | From verified authentication and tenant context |
+| Business owner, creator, requester | Not modified via this command | Separate action if business rules permit |
+| State/approval/approver | No | Determined by corresponding domain operation |
+| Authoritative unit price, currency, total | Not written from body | Looked up/calculated from server data and policy |
+| Audit timestamp, grant reason, internal traces | Not forged via payload | Server records genuine evidence per operation |
 
-Một field được phép nhập không có nghĩa giá trị của nó đã được phép sử dụng. Product ID hợp lệ vẫn có thể thuộc tenant khác; quantity đúng kiểu vẫn có thể vượt giới hạn sản phẩm.
+A field allowed as input does not mean its value is permitted for use. A valid product ID may still belong to another tenant; a validly typed quantity may still exceed product limits.
 
-Đặc biệt, `expectedVersion` là dữ liệu caller được gửi nhưng chỉ để phát hiện stale write. Copy nó vào `entity.version` rồi lưu sẽ làm mất ý nghĩa kiểm soát concurrency.
+In particular, `expectedVersion` is caller-submitted data meant solely to detect stale writes. Copying it into `entity.version` and saving defeats concurrency control.
 
-## 4. Một command cho một ý định nghiệp vụ rõ ràng
+## 4. One command for one clear business intent
 
-### 4.1. Tách sửa nội dung khỏi chuyển trạng thái và đổi quyền
+### 4.1. Separate content editing from state transitions and permission changes
 
-| Use case | Input nghiệp vụ có thể cần | Những giá trị server quyết định |
+| Use case | Business input potentially needed | Server-decided values |
 | --- | --- | --- |
-| Thay nội dung draft | Title, note, sản phẩm/số lượng, version kỳ vọng | Tenant, owner, giá, tổng tiền, version mới |
-| Submit | Object ID và version/ngữ cảnh cần xác nhận | Trạng thái đích và vòng duyệt |
-| Approve | Version/nội dung được xem, mã lý do hoặc bằng chứng cần thiết | Actor reviewer, quyết định được chấp nhận, state tổng hợp |
-| Đề nghị chuyển owner | Target ID và epoch/version kỳ vọng | Source owner, actor thật, deadline và policy chuyển |
-| Cấp role | Chủ thể đích, role/scope đề nghị, thời hạn trong hợp đồng | Grantor thật và giới hạn được phép cấp |
+| Replace draft content | Title, note, products/quantities, expected version | Tenant, owner, price, total, new version |
+| Submit | Object ID and version/context to confirm | Target state and approval round |
+| Approve | Version/content viewed, reason code, or required evidence | Reviewer actor, accepted decision, aggregate state |
+| Propose owner transfer | Target ID and expected epoch/version | Source owner, real actor, deadline, and transfer policy |
+| Grant role | Target subject, proposed role/scope, contract duration | Real grantor and permitted grant limits |
 
-Không nên gom tất cả thành `UpdatePurchaseOrderRequest` có mọi field rồi dựa vào việc frontend chỉ gửi một phần. Backend phải biết action đang được yêu cầu và quyền tương ứng.
+Do not lump everything into an `UpdatePurchaseOrderRequest` containing every field and rely on the frontend only sending a subset. The backend must know which action is requested and its corresponding permissions.
 
-### 4.2. Allowlist theo use case khác allowlist theo vai trò
+### 4.2. Per-use-case allowlist vs. per-role allowlist
 
-Một số field có thể hợp lệ với use case đặc biệt, ví dụ đề nghị override giá. Đó không phải lý do đưa `unitPrice` vào command sửa draft của mọi caller.
+Some fields may be valid for a special use case, such as proposing a price override. That is not a reason to include `unitPrice` in every caller's draft-editing command.
 
-Có thể tạo command/endpoint riêng với capability, lý do và policy riêng. Nếu sản phẩm cần field-level authorization động trong cùng use case, phải xác minh tập field được đề nghị trước khi mutate, không chỉ bỏ qua field thiếu quyền rồi báo thành công như đã áp toàn bộ ý định.
+You can create a dedicated command/endpoint with its own capability, rationale, and policy. If a product requires dynamic field-level authorization within the same use case, it must verify the proposed field set before mutating, rather than silently ignoring unauthorized fields and reporting success as if the entire intent was applied.
 
-Trong hợp đồng minh họa của bài, payload chứa field ngoài allowlist bị từ chối cả command. Không có phần cập nhật hợp lệ nào được commit trước khi phát hiện field bị cấm ở cuối payload.
+In this lesson's illustrative contract, a payload containing a field outside the allowlist causes the entire command to be rejected. No valid partial update is committed before a forbidden field is detected at the end of the payload.
 
-### 4.3. Không dùng denylist làm cơ chế duy nhất
+### 4.3. Do not rely on a denylist as the sole mechanism
 
 ```java
-// Dễ bị thiếu khi entity bổ sung field nhạy cảm mới.
+// Easy to miss gaps when new sensitive fields are added to the entity.
 copyAllPropertiesExcept(request, entity, "isAdmin", "ownerId");
 ```
 
-Khi thêm `approvalRequired`, `creditLimit` hoặc một object nested mới, denylist cũ có thể không biết để chặn. Allowlist hướng ngược lại: không có lý do rõ ràng thì field mới không tự trở thành input được phép của use case.
+When `approvalRequired`, `creditLimit`, or a new nested object is added, an old denylist may not know to block it. An allowlist works in the opposite direction: without an explicit reason, a new field does not automatically become a permitted input for the use case.
 
-## 5. DTO và command nội bộ trong Java
+## 5. DTOs and internal commands in Java
 
-### 5.1. Request model chỉ có field được phép nhận
+### 5.1. Request model contains only accepted fields
 
-Ví dụ dùng Jakarta Validation:
+Example using Jakarta Validation:
 
 ```java
 public record ReplaceDraftContentRequest(
@@ -140,13 +140,13 @@ public record RequestedLineRequest(
 ) {}
 ```
 
-Các annotation thuộc Jakarta Validation; `UUID` và `List` thuộc thư viện Java chuẩn. Đây là các kiểu minh họa, có thể đặt ở những file phù hợp khi triển khai thật.
+The annotations belong to Jakarta Validation; `UUID` and `List` belong to the standard Java library. These are illustrative types that can be placed in appropriate files during real implementation.
 
-Policy ví dụ là **thay toàn bộ nội dung được phép sửa**: request phải có đủ title, note, lines và expectedVersion. `requesterNote = ""` có thể dùng để xóa nội dung ghi chú; `null` không tự được coi là cùng ý nghĩa. Partial update cần hợp đồng khác.
+The example policy is **full replacement of editable content**: the request must provide title, note, lines, and expectedVersion. `requesterNote = ""` may be used to clear the note content; `null` is not automatically treated as having the same meaning. Partial updates require a different contract.
 
-Nested DTO chỉ có product ID và quantity. Nó không phải `Product` hoặc `PurchaseOrderLine` entity có thêm giá, tenant, association và field nội bộ.
+The nested DTO contains only product ID and quantity. It is not a `Product` or `PurchaseOrderLine` entity carrying price, tenant, associations, and internal fields.
 
-### 5.2. Tạo command bằng mapping tường minh
+### 5.2. Construct the command via explicit mapping
 
 ```java
 public record RequestedLine(UUID productId, int quantity) {}
@@ -164,7 +164,7 @@ public record ReplaceDraftContentCommand(
 }
 ```
 
-Ví dụ adapter HTTP:
+HTTP adapter example:
 
 ```java
 @PutMapping("/purchase-orders/{orderId}/draft-content")
@@ -191,21 +191,21 @@ public DraftReceipt replaceDraftContent(
 }
 ```
 
-Ở đây actor và verified tenant context là đối số riêng lấy từ cơ chế tin cậy; chúng không được deserialize từ request body. Order ID vẫn là selector do caller chọn và sẽ được kiểm tra trên object trong application service.
+Here, actor and verified tenant context are separate arguments obtained from trusted mechanisms; they are not deserialized from the request body. Order ID remains a caller-chosen selector and will be verified on the object in the application service.
 
-Record không làm mọi object chứa bên trong bất biến. Defensive copy giúp command không dùng một list bị thay đổi sau khi đã kiểm tra. Các đường gọi không qua HTTP cũng phải thực hiện validation/domain checks phù hợp, không giả định `@Valid` của controller đã chạy cho tất cả caller.
+A record does not make every object contained inside immutable. Defensive copying prevents the command from using a list modified after validation. Non-HTTP entry paths must also perform appropriate validation/domain checks, rather than assuming controller `@Valid` ran for all callers.
 
-### 5.3. Không quay lại dùng raw payload sau mapping
+### 5.3. Do not fall back to the raw payload after mapping
 
-Sau khi tạo command, các bước giá, domain và persistence dùng command cùng dữ kiện server. Không truyền thêm `rawBody`, map field thừa hoặc entity client bên cạnh để một helper phía sau tự tìm thuộc tính “còn thiếu”.
+Once the command is constructed, pricing, domain, and persistence steps use the command and server facts. Do not additionally pass `rawBody`, an extra-fields map, or a client entity alongside so a downstream helper can look up "missing" properties.
 
-Nếu internal command chứa các field do server bổ sung, không tái sử dụng nguyên class đó làm public request model. Việc type có một constructor tiện lợi không có nghĩa mọi constructor argument đều được client quyền quyết định.
+If an internal command contains server-added fields, do not reuse that exact class as the public request model. A type having a convenient constructor does not mean every constructor argument is for the client to decide.
 
-## 6. Xử lý tại application service và domain
+## 6. Processing at the application service and domain
 
-### 6.1. Kiểm tra trước khi mutate entity
+### 6.1. Validate before mutating the entity
 
-Một luồng xử lý minh họa:
+An illustrative processing flow:
 
 ```java
 public DraftReceipt replaceDraftContent(
@@ -253,13 +253,13 @@ public DraftReceipt replaceDraftContent(
 }
 ```
 
-Đây là khung dùng `TransactionTemplate` của Spring; các dependency là hợp đồng minh họa, chưa phải chương trình hoàn chỉnh có thể chép chạy ngay.
+This is a skeleton using Spring's `TransactionTemplate`; the dependencies are illustrative contracts, not a complete program ready to copy and run directly.
 
-Điểm quan trọng là domain không nhận một entity đã bị client mutate rồi mới xem có hợp lệ không. Các reference, quantity và dữ liệu giá được kiểm tra/tạo trước khi áp thay đổi có chủ đích.
+The key point is that the domain does not receive an entity already mutated by the client and then check if it is valid. References, quantities, and pricing data are verified/constructed before applying deliberate changes.
 
-### 6.2. Chỉ ghi các thay đổi thuộc operation
+### 6.2. Write only the changes belonging to the operation
 
-Với header đơn, câu SQL có thể có dạng:
+For the order header, the SQL statement might look like:
 
 ```sql
 UPDATE purchase_order
@@ -274,23 +274,23 @@ WHERE tenant_id = :verified_tenant_id
   AND version = :expected_version;
 ```
 
-Tenant, owner, creator và approval state không nằm trong tập field được action này ghi từ client. Tổng tiền được cập nhật từ kết quả server, không từ property cùng tên trong request.
+Tenant, owner, creator, and approval state are not in the set of fields written from the client by this action. The total amount is updated from the server result, not from a similarly named property in the request.
 
-Việc thay các dòng hàng cần đúng semantics đã chọn: các dòng mới/được cập nhật phải có tenant, parent, ID và giá do server quản lý. Trong mô hình thay toàn bộ ở đây, payload không được tự gắn một line entity có sẵn của object khác vào đơn.
+Replacing order lines must follow the chosen semantics: new/updated lines must have server-managed tenant, parent, ID, and price. In the full-replacement model here, the payload must not attach an existing line entity belonging to another object into the order.
 
-Kiểm tra số hàng cập nhật và giữ thay đổi header/lines, audit, outbox, idempotency trong cùng transaction. Mọi writer liên quan phải tuân state/version và giao thức khóa tương ứng.
+Verify the updated row count and keep header/line updates, audit, outbox, and idempotency in the same transaction. Every related writer must follow the corresponding state/version and locking protocol.
 
-### 6.3. Validation và allowlist bảo vệ những việc khác nhau
+### 6.3. Validation and allowlisting protect different things
 
-`@Min(1)` chặn một quantity âm nhưng không quyết định caller có được sửa quantity trong đơn này không. `@NotNull` trên owner ID không làm field đó thành input được phép.
+`@Min(1)` blocks a negative quantity, yet does not decide whether the caller is permitted to edit quantity on this order. `@NotNull` on an owner ID does not make that field an allowed input.
 
-Ngược lại, DTO không có owner field vẫn chưa ngăn caller sửa object người khác bằng path ID. Cần cả tập field được phép, authorization theo object, validation giá trị và invariant của operation.
+Conversely, a DTO lacking an owner field still does not stop a caller from modifying someone else's object via the path ID. You need all of: allowed field set, object authorization, value validation, and operation invariants.
 
-## 7. Allowlist phải đi hết object graph
+## 7. The allowlist must cover the entire object graph
 
-### 7.1. Nested entity là đường mở lại bề mặt ghi
+### 7.1. Nested entities are a path that reopens the write surface
 
-Ví dụ một DTO nhìn có vẻ gọn nhưng vẫn nguy hiểm:
+Example of a DTO that looks concise yet remains dangerous:
 
 ```java
 public record EditDraftRequest(
@@ -299,37 +299,37 @@ public record EditDraftRequest(
 ) {}
 ```
 
-Nếu `PurchaseOrderLine` có `unitPrice`, `approvedQuantity`, `tenantId` hoặc quan hệ `product.owner`, người gọi có thể thử gán vào những field đó. Root DTO không có `isAdmin` không chứng minh nested graph an toàn.
+If `PurchaseOrderLine` has `unitPrice`, `approvedQuantity`, `tenantId`, or a `product.owner` relationship, callers can attempt to assign those fields. The root DTO lacking `isAdmin` does not prove the nested graph is safe.
 
-Mỗi node nhận dữ liệu cần schema/DTO phù hợp với command. Cho phép `lines` không đồng nghĩa cho phép mọi descendant của `lines`.
+Every node receiving data needs a schema/DTO suited to the command. Allowing `lines` does not mean allowing every descendant of `lines`.
 
-### 7.2. ID trong nested object chỉ là reference cần xác minh
+### 7.2. IDs inside nested objects are only references requiring verification
 
-Nếu use case cho client gửi line ID để sửa một dòng hiện có, phải kiểm tra line thuộc đúng parent và tenant, đồng thời xác định field nào được đổi trên dòng đó.
+If a use case lets the client send a line ID to edit an existing line, you must verify that the line belongs to the exact parent and tenant, and define which fields are modifiable on that line.
 
-Nếu chỉ cần chọn sản phẩm, nhận `productId` rồi server tải sản phẩm hợp lệ. Không để object `product` client gửi được ORM merge như một sản phẩm mới hoặc bản cập nhật của catalog.
+If only selecting a product is needed, accept `productId` and have the server load the valid product. Do not allow a client-submitted `product` object to be merged by the ORM as a new product or catalog update.
 
-### 7.3. Cẩn thận với map mở rộng và metadata
+### 7.3. Be careful with open maps and metadata
 
-Một trường `extensions` hoặc `metadata` có thể hợp lệ để lưu dữ liệu người dùng. Nhưng nó cần namespace, giới hạn kiểu/kích thước và cách dùng rõ ràng.
+An `extensions` or `metadata` field may be valid for storing user data. However, it needs a clear namespace, type/size bounds, and usage rules.
 
-Không flatten metadata vào entity, trộn nó vào biến policy hoặc diễn giải key như `approvalRequired`, `role` hay đường dẫn property có thẩm quyền. Dữ liệu tùy biến vẫn là dữ liệu, không tự trở thành lệnh quản trị.
+Do not flatten metadata into the entity, mix it into policy variables, or interpret keys like `approvalRequired`, `role`, or authoritative property paths. Custom data remains data; it never automatically becomes an administrative command.
 
-## 8. Phân biệt JSON body với form/model binding trong Spring
+## 8. Distinguishing JSON body from form/model binding in Spring
 
-### 8.1. `@RequestBody` đi qua message converter
+### 8.1. `@RequestBody` goes through a message converter
 
-Spring đọc và deserialize `@RequestBody` thông qua `HttpMessageConverter`; `@Valid` có thể áp Bean Validation lên đối tượng đã tạo. Vì vậy bề mặt JSON cần được kiểm soát ở request type, converter/parser và mapping phù hợp. [Spring Framework: RequestBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html).
+Spring reads and deserializes `@RequestBody` via `HttpMessageConverter`; `@Valid` can apply Bean Validation to the created object. Therefore, the JSON surface must be controlled at the request type, converter/parser, and appropriate mapping. [Spring Framework: RequestBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html).
 
-Không coi `@Valid` là allowlist field. Nó kiểm tra các constraint của object đã deserialize, không tự tuyên bố field nào là ý định nghiệp vụ hợp lệ.
+Do not treat `@Valid` as a field allowlist. It validates constraints on the already-deserialized object; it does not declare which fields represent valid business intent.
 
-Với hợp đồng strict của ví dụ, cấu hình và kiểm thử converter để từ chối unknown property cả ở root lẫn nested object, đồng thời xử lý duplicate key và coercion theo hợp đồng. Không giả định mọi cấu hình mặc định của framework/ứng dụng đều giống nhau.
+For the strict contract in the example, configure and test the converter to reject unknown properties at both root and nested objects, while handling duplicate keys and coercion per contract. Do not assume every default configuration across frameworks/applications behaves identically.
 
-Nếu một API chọn bỏ qua unknown field vì tương thích, việc bỏ qua không tự là mass assignment miễn field đó thật sự không được bind, map hoặc dùng về sau. Tuy nhiên, nó không cung cấp hành vi từ chối rõ của ví dụ và cần được kiểm chứng đến tận đường ghi.
+If an API chooses to ignore unknown fields for compatibility, ignoring them is not itself mass assignment provided those fields are genuinely never bound, mapped, or used downstream. However, it does not provide the explicit rejection behavior of the example and must be verified all the way to the write path.
 
-### 8.2. Property binding của `@ModelAttribute` có cơ chế khác
+### 8.2. Property binding of `@ModelAttribute` uses a different mechanism
 
-Với một form DTO riêng chỉ chỉnh title/note/version, có thể giới hạn property binding:
+With a dedicated form DTO editing only title/note/version, property binding can be restricted:
 
 ```java
 @InitBinder("editDraftForm")
@@ -338,152 +338,152 @@ void configureEditDraftForm(WebDataBinder binder) {
 }
 ```
 
-Đoạn này dành cho `WebDataBinder` và property binding của model/form tương ứng. Nó không tự trở thành allowlist deserialize JSON cho mọi `@RequestBody`.
+This snippet applies to `WebDataBinder` and property binding of the corresponding model/form. It does not automatically become a JSON deserialization allowlist for every `@RequestBody`.
 
-Spring khuyến nghị model chuyên cho web binding hoặc constructor binding phù hợp; nếu dùng property binding thì cần giới hạn các property được gán bằng `allowedFields`. Phải xét cả nested graph và các tham số constructor được nhận. [Spring Framework: Model Design và InitBinder](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-initbinder.html#webmvc-ann-initbinder-model-design).
+Spring recommends models dedicated to web binding or appropriate constructor binding; if using property binding, bindable properties should be restricted via `allowedFields`. Both the nested graph and accepted constructor parameters must be examined. [Spring Framework: Model Design and InitBinder](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-initbinder.html#webmvc-ann-initbinder-model-design).
 
-Nếu yêu cầu từ chối field bị suppress, ứng dụng phải kiểm tra/xử lý kết quả binding phù hợp; việc field không được gán không mặc nhiên có nghĩa request đã bị trả lỗi.
+If rejecting suppressed fields is required, the application must inspect/handle the binding result appropriately; a field not being assigned does not automatically mean the request returned an error.
 
-### 8.3. Constructor binding chỉ an toàn với constructor có input đúng
+### 8.3. Constructor binding is only safe with a constructor taking the right inputs
 
-Một form immutable chỉ nhận những field chỉnh sửa hợp lệ có thể giảm bề mặt property binding. Nhưng constructor nhận sẵn `approved`, `ownerId` hoặc `roles` từ request vẫn là một hợp đồng quá rộng cho action sửa nháp.
+An immutable form accepting only valid editable fields can reduce the property-binding surface. Yet a constructor already accepting `approved`, `ownerId`, or `roles` from the request remains an overly broad contract for a draft-editing action.
 
-Đừng dùng “không có setter” hoặc một annotation serialization đơn lẻ như bằng chứng thay cho việc kiểm tra nguồn của từng field và mọi đường binding thực tế.
+Do not rely on "no setters" or a single serialization annotation as proof in place of verifying the source of each field and every actual binding path.
 
-## 9. Partial update và JSON Patch cần allowlist riêng
+## 9. Partial updates and JSON Patch need separate allowlists
 
-### 9.1. Missing, null và giá trị rỗng không giống nhau
+### 9.1. Missing, null, and empty values are not the same
 
-| Input trong partial update | Ý nghĩa cần định nghĩa |
+| Input in partial update | Semantics to define |
 | --- | --- |
-| Không có field | Giữ nguyên hoặc không yêu cầu thay đổi |
-| Field bằng `null` | Xóa giá trị nếu field cho phép, hoặc từ chối |
-| Chuỗi rỗng | Một giá trị thật, có thể hợp lệ với note nhưng không hợp lệ với title |
-| Array rỗng | Yêu cầu thay tập phần tử thành rỗng, chịu invariant tương ứng |
+| Field omitted | Leave unchanged or no change requested |
+| Field equal to `null` | Clear value if the field allows it, or reject |
+| Empty string | A real value, potentially valid for note yet invalid for title |
+| Empty array | Request to replace the element set with empty, subject to invariants |
 
-Một DTO chỉ dùng field nullable có thể không phân biệt được thiếu với null nếu adapter không giữ thông tin hiện diện. Có thể dùng kiểu biểu diễn thay đổi ba trạng thái như giữ nguyên/đặt giá trị/xóa, hoặc một định dạng patch được thiết kế rõ.
+A DTO using only nullable fields cannot distinguish missing from null if the adapter does not preserve presence information. You can use a three-state change representation such as keep/set-value/clear, or a well-designed patch format.
 
-Không dùng cách merge tất cả field từ entity tách rời với giá trị mặc định, vì một field bị thiếu có thể làm mất cờ hoặc dữ liệu quan trọng.
+Do not merge all fields from a detached entity with default values, because an omitted field can wipe important flags or data.
 
-### 9.2. JSON Patch không phải quyền sửa mọi path
+### 9.2. JSON Patch is not permission to edit every path
 
-JSON Patch mô tả một chuỗi operation tác động lên JSON document, với path và một số operation có cả nguồn `from`. Chuẩn đó định nghĩa cách sửa document, không định nghĩa actor được sửa property nghiệp vụ nào. [RFC 6902: JSON Patch](https://www.rfc-editor.org/rfc/rfc6902.html).
+JSON Patch describes a sequence of operations targeting a JSON document, with paths and a `from` source on certain operations. That standard defines how to modify a document, not which business properties an actor is allowed to edit. [RFC 6902: JSON Patch](https://www.rfc-editor.org/rfc/rfc6902.html).
 
-Nếu hỗ trợ patch cho nội dung nháp, cần giới hạn operation và path được phép theo profile API. Ví dụ chỉ patch một representation gồm title, note và cấu trúc dòng hàng được phép, sau đó chuyển kết quả thành command đã validate.
+If supporting patch for draft content, restrict allowed operations and paths per the API profile. For instance, patch only a representation consisting of allowed title, note, and line structure, then convert the result into a validated command.
 
-Không cho patch trực tiếp representation toàn bộ entity rồi chỉ kiểm tra vài field cuối cùng. Những điểm cần xem xét:
+Do not allow patching the entire entity representation directly and checking only a few fields at the end. Points to examine:
 
-- Path được parse/canonicalize đúng quy tắc JSON Pointer; không chỉ dùng `startsWith("/lines")` để cho mọi nested field.
-- `replace /lines` có thể mang một subtree chứa giá hoặc tenant; subtree vẫn phải theo schema allowlist.
-- Nếu hỗ trợ `copy` hoặc `move`, cần xét quyền đọc nguồn và thay đổi đích, cùng invariant bị ảnh hưởng.
-- `test` trên field bí mật có thể thành một phép dò giá trị; không mặc định mọi operation không ghi đều được phép.
-- Các bước patch có thứ tự và có thể đổi vị trí array; policy cần đánh giá đúng target thực tế hoặc giới hạn representation đủ hẹp.
+- Paths are parsed/canonicalized per JSON Pointer rules; do not simply use `startsWith("/lines")` to allow all nested fields.
+- `replace /lines` can carry a subtree containing price or tenant; the subtree must still follow the allowlist schema.
+- If supporting `copy` or `move`, consider source read permission, destination change permission, and affected invariants.
+- `test` on a secret field can become a value-probing oracle; do not assume every non-write operation is permitted.
+- Patch steps are ordered and can shift array positions; policy must evaluate the actual target or constrain the representation narrowly enough.
 
-Toàn command phải được kiểm tra và áp nguyên tử theo hợp đồng. Không mutate entity đang managed sau từng operation rồi mới phát hiện một path bị cấm ở cuối.
+The entire command must be validated and applied atomically per contract. Do not mutate a managed entity operation-by-operation only to discover a forbidden path at the end.
 
-## 10. Giữ allowlist qua mapper, persistence và xử lý nền
+## 10. Preserving the allowlist across mappers, persistence, and background processing
 
-### 10.1. Explicit mapping tạo ranh giới thay đổi dễ rà soát
+### 10.1. Explicit mapping creates a reviewable change boundary
 
-Thay vì tự động copy mọi property, có thể gọi các phương thức domain có chủ đích hoặc cấu hình mapping chỉ cho các trường đã chọn.
+Instead of automatically copying every property, invoke purposeful domain methods or configure mappings only for selected fields.
 
-Nếu sau này DTO/entity có thêm `approvalRequired`, việc thêm field đó không nên tự làm nó đi từ payload đến database. Thay đổi contract/mapping phải được xem xét như thay đổi thẩm quyền input, không chỉ là bổ sung một property tiện dùng.
+If `approvalRequired` is later added to a DTO/entity, adding that field should not automatically route it from payload to database. Contract/mapping changes must be reviewed as input-authority changes, not merely adding a convenient property.
 
-### 10.2. Domain method cần giữ đúng invariant
+### 10.2. Domain methods must preserve invariants
 
-Một setter công khai `setState()` trong một utility generic có thể mở lại đường bỏ qua workflow. Domain operation như `submit`, `approve`, `replaceDraftContent` phải kiểm tra điều kiện riêng và không nhận một state đích tùy ý do client chọn.
+A public `setState()` setter in a generic utility can reopen a workflow bypass path. Domain operations such as `submit`, `approve`, and `replaceDraftContent` must verify their own preconditions and never accept an arbitrary client-chosen target state.
 
-Tương tự, creator/requester, ownership hoặc role không được thay theo một command sửa mô tả. Muốn thay quan hệ đó cần action có permission, binding dữ liệu và audit riêng.
+Similarly, creator/requester, ownership, or role must not change via a description-editing command. Changing such relationships requires a dedicated action with separate permissions, data binding, and audit.
 
-### 10.3. Message và import không phải nguồn mặc định đáng tin
+### 10.3. Messages and imports are not trusted by default
 
-Một worker nhận JSON rồi `convertValue` thành entity có thể lặp lại cùng lỗi mass assignment của controller. Phải xác minh producer/scope, dùng schema command phù hợp và kiểm tra invariant ở application/domain boundary.
+A worker receiving JSON and calling `convertValue` into an entity can repeat the exact same mass assignment flaw as a controller. Verify the producer/scope, use an appropriate command schema, and enforce invariants at the application/domain boundary.
 
-Các adapter có thể khác nhau về cách parse, nhưng không được khác nhau về việc field nào có thẩm quyền. Không thêm endpoint admin/import “cập nhật mọi field” rồi dùng nó cho request thông thường để vượt giới hạn của DTO chính.
+Adapters may differ in how they parse, yet must never differ on which fields are authoritative. Do not add an admin/import "update all fields" endpoint and use it for regular requests to bypass the primary DTO's restrictions.
 
-### 10.4. Database không tự biết field nào caller được phép gửi
+### 10.4. The database does not know which fields the caller is allowed to send
 
-Enum, foreign key và `CHECK` có thể xác nhận dữ liệu hợp lệ về kiểu/quan hệ, nhưng `APPROVED` vẫn là một giá trị enum hợp lệ và một owner ID khác vẫn có thể là foreign key tồn tại.
+Enums, foreign keys, and `CHECK` constraints can verify valid types/relationships, yet `APPROVED` is still a valid enum value and another owner ID can still be an existing foreign key.
 
-Constraint hỗ trợ invariant lưu trữ, không thay cho command contract và authorization. Quyền database tối thiểu, state/version và các lệnh ghi có chủ đích vẫn cần được kết hợp.
+Constraints support storage invariants, not command contracts and authorization. Least-privilege database rights, state/version checks, and purposeful writes must still be combined.
 
-## 11. Audit, idempotency và khả năng thay đổi an toàn
+## 11. Audit, idempotency, and safe changeability
 
-### 11.1. Ghi nhận field bị cấm mà không sao chép payload nhạy cảm
+### 11.1. Recording forbidden fields without copying sensitive payloads
 
-Có thể log action, actor/tenant đã xác minh, field/path bị từ chối ở mức cần thiết, reason code, request ID và version schema/policy. Giới hạn số path, độ dài và nội dung log để payload lồng sâu hoặc rất lớn không gây chi phí lần hai.
+You can log the action, verified actor/tenant, rejected field/path to the necessary extent, reason code, request ID, and schema/policy version. Bound path count, length, and log content so deeply nested or oversized payloads do not cause secondary costs.
 
-Không cần ghi nguyên token, dữ liệu riêng tư hoặc toàn bộ entity để chứng minh có field thừa. Client không có quyền trên object cũng không nên nhận lỗi chứa giá trị nội bộ của object đó.
+There is no need to log full tokens, private data, or the entire entity just to prove extra fields were present. A client without permission on an object should also not receive errors containing internal values of that object.
 
-### 11.2. Replay phải gắn với đúng command đã được chấp nhận
+### 11.2. Replay must bind to the exact accepted command
 
-Fingerprint idempotency dùng semantic input đã được định nghĩa rõ cùng order ID/version và namespace tenant/principal/action. Không dùng một map raw rồi thực thi bằng DTO đã loại field theo quy tắc khác mà không có hợp đồng nhất quán.
+The idempotency fingerprint uses clearly defined semantic inputs along with order ID/version and tenant/principal/action namespace. Do not fingerprint a raw map and then execute with a DTO that strips fields under different rules without a consistent contract.
 
-Trong API strict của ví dụ, payload ngoài allowlist bị từ chối trước khi bước nghiệp vụ thực thi; không có thay đổi nhạy cảm nào được áp chỉ vì key từng hợp lệ.
+In the example's strict API, payloads outside the allowlist are rejected before business steps execute; no sensitive changes are applied simply because a key was previously valid.
 
-Retry thành công trả receipt lịch sử theo policy quyền đọc, không chạy mapper lần nữa lên entity hiện tại. Nếu key dùng lại với nội dung khác, từ chối xung đột.
+A retry of a completed command returns the historical receipt per read-permission policy without re-running the mapper on the current entity. If a key is reused with different content, reject as a conflict.
 
-### 11.3. Thêm field là một thay đổi security contract
+### 11.3. Adding a field is a security contract change
 
-Khi bổ sung field vào command, cần chỉ rõ nguồn, người được nhập, giá trị cho phép, ảnh hưởng đến state/giá/quyền và các mapping đi xuống.
+When adding a field to a command, explicitly specify its source, who may supply it, allowed values, impact on state/price/permissions, and downstream mappings.
 
-Một field xuất hiện trong response không có nghĩa phải có trong request. Không dùng chung read model và write command chỉ để giảm số class nếu chúng có thẩm quyền dữ liệu khác nhau.
+A field appearing in a response does not mean it belongs in a request. Do not share read models and write commands just to reduce class count when they carry different data authority.
 
-Các field role-dependent hoặc nested mới cần được kiểm tra ở những adapter hiện có. Không chỉ cập nhật schema tài liệu mà bỏ quên converter, mapper hoặc đường import cũ.
+New role-dependent or nested fields must be verified across existing adapters. Do not update only the documentation schema while forgetting converters, mappers, or legacy import paths.
 
-## 12. Kiểm thử allowlist bằng payload đúng kiểu nhưng sai thẩm quyền
+## 12. Testing the allowlist with validly typed but unauthorized payloads
 
-### 12.1. Baseline và tập field bị cấm
+### 12.1. Baseline and forbidden field set
 
-Bắt đầu bằng một request sửa draft hợp lệ, sau đó thêm lần lượt field nhạy cảm hoặc thay cấu trúc nested. Quan sát cả response và dữ liệu đã commit.
+Start with a valid draft-edit request, then incrementally add sensitive fields or alter nested structures. Observe both the response and committed data.
 
-| Tình huống | Kết quả cần bảo đảm |
+| Scenario | Guarantee required |
 | --- | --- |
-| Title/note/lines hợp lệ trên draft được phép | Chỉ nội dung được phép và dữ liệu server suy ra thay đổi |
-| Thêm `approvalState`, `approvedBy`, `approvalRequired` | Không bỏ qua quy trình; API strict từ chối toàn command |
-| Thêm tenant/owner/creator/requester trong body | Không đổi quan hệ có thẩm quyền qua action này |
-| Thêm đơn giá/tổng tiền ở root hoặc line | Không ghi giá client vào dữ liệu có thẩm quyền |
-| Field bị cấm có giá trị giống hệt hiện tại | Vẫn xử lý theo contract field, không mở đường gán về sau |
-| Nested product/entity có field nội bộ | Không merge object graph ngoài allowlist |
-| Line ID của parent hoặc tenant khác | Không attach/hijack child object |
-| Product ID hợp lệ nhưng ngoài phạm vi | Bị authorization/reference policy chặn |
-| Field thừa trong array item hoặc sâu trong object | Không chỉ kiểm tra root |
-| Map metadata chứa tên field nhạy cảm | Không flatten hoặc diễn giải thành policy/domain property |
-| DTO immutable/constructor có input nhạy cảm | Không coi thiếu setter là cơ chế bảo vệ đủ |
-| JSON có unknown/duplicate field hoặc coercion bất ngờ | Hành vi đúng contract converter/parser được chọn |
-| Form có property path ngoài `allowedFields` | Không gán property; nếu yêu cầu strict thì trả lỗi phù hợp |
-| Chỉ đặt `@InitBinder` rồi gửi JSON `@RequestBody` | Kiểm thử xác nhận JSON có cơ chế bảo vệ riêng |
-| Partial update thiếu/null/rỗng | Không vô tình xóa hoặc reset dữ liệu ngoài ý định |
-| JSON Patch có path/from nhạy cảm hoặc subtree rộng | Không bypass allowlist qua path, copy/move/test hoặc replace cả object |
-| Caller có role cao nhưng không quyền trên order | Không nhầm allowlist field với quyền object |
-| Order không còn draft hoặc version cũ | Không sửa nội dung dựa trên kiểm tra lỗi thời |
-| Lỗi mapper/persistence/audit/outbox | Không có phần cập nhật commit dở dang |
-| Retry cùng key, nội dung khác | Không tái dùng kết quả như thể cùng command |
-| Thêm field mới vào entity hoặc read DTO | Không tự mở thêm field ghi của command hiện có |
-| Gửi cùng ý đồ qua message/import/mobile adapter | Cùng ranh giới input và invariant được giữ |
+| Valid title/note/lines on permitted draft | Only allowed content and server-derived data change |
+| Add `approvalState`, `approvedBy`, `approvalRequired` | Does not bypass workflow; strict API rejects whole command |
+| Add tenant/owner/creator/requester in body | Does not change authoritative relationships via this action |
+| Add unit price/total at root or line level | Does not write client price into authoritative data |
+| Forbidden field has the exact same value as current | Still handled per field contract, does not open a future write path |
+| Nested product/entity has internal fields | Does not merge object graph outside allowlist |
+| Line ID from another parent or tenant | Does not attach/hijack child object |
+| Valid product ID outside scope | Blocked by authorization/reference policy |
+| Extra field in array item or deep inside object | Checks not limited to root |
+| Metadata map contains sensitive field names | Not flattened or interpreted as policy/domain properties |
+| Immutable DTO/constructor with sensitive inputs | Lack of setters is not treated as sufficient protection |
+| JSON with unknown/duplicate fields or unexpected coercion | Behavior matches chosen converter/parser contract |
+| Form has property path outside `allowedFields` | Property not bound; if strict required, returns proper error |
+| Only configure `@InitBinder` then send JSON `@RequestBody` | Tests confirm JSON has its own protection mechanism |
+| Partial update missing/null/empty | Does not accidentally clear or reset unintended data |
+| JSON Patch with sensitive path/from or broad subtree | Does not bypass allowlist via paths, copy/move/test, or full-object replace |
+| High-role caller without permission on the order | Field allowlist is not confused with object permission |
+| Order no longer draft or stale version | Content not modified based on stale checks |
+| Mapper/persistence/audit/outbox failure | No partially committed update |
+| Retry with same key, different content | Does not reuse result as if same command |
+| Add new field to entity or read DTO | Does not automatically open new writable field on existing command |
+| Send same intent via message/import/mobile adapter | Same input boundary and invariants preserved |
 
-### 12.2. Quan sát biến đổi, không chỉ mã lỗi
+### 12.2. Observe mutations, not just error codes
 
-Với payload bị từ chối, kiểm tra owner, tenant, creator, requester, approval state, giá, tổng tiền, child relationships và dữ liệu quyết định vẫn không bị đổi trái phép. Không được có outbox phê duyệt hoặc tác dụng ngoài chỉ vì binder/mapper đã chạy trước khi trả lỗi.
+For rejected payloads, verify owner, tenant, creator, requester, approval state, price, total, child relationships, and decision data remain unaltered illegally. There must be no approval outbox or external side effects just because a binder/mapper ran before returning an error.
 
-Với request hợp lệ, xác nhận các field chỉ server quản lý vẫn giữ nguồn đúng: actor từ xác thực, tenant từ context, giá từ catalog/policy và version tăng theo lần ghi thành công.
+For valid requests, confirm server-managed fields retain their true sources: actor from authentication, tenant from context, price from catalog/policy, and version incremented per successful write.
 
-Với concurrency, dùng transaction thật để tạo trường hợp state/owner/version thay đổi trước lần ghi. Command có đúng allowlist vẫn cần quyền và precondition hiện tại.
+For concurrency, use real transactions to trigger cases where state/owner/version changes before the write. A command matching the allowlist still requires current permissions and preconditions.
 
-Các DTO, khung Java và câu SQL trong bài là minh họa thiết kế; chúng chưa được chạy như một ứng dụng hoàn chỉnh.
+The DTOs, Java skeletons, and SQL statements in this lesson are design illustrations; they have not been executed as a complete application.
 
-## 13. Bài tập áp dụng
+## 13. Application exercise
 
-Một API đang dùng `UpdateOrderDto` chung cho sửa nháp, phê duyệt, chuyển owner và import. DTO có title, lines, owner, tenant, state, reviewer, total và một map metadata. Controller dùng một hàm copy property rồi gọi repository save.
+An API currently uses a shared `UpdateOrderDto` for draft editing, approval, owner transfer, and import. The DTO has title, lines, owner, tenant, state, reviewer, total, and a metadata map. The controller uses a property-copy function and then calls repository save.
 
-Hãy thiết kế lại:
+Redesign it:
 
-1. Tách những command nào theo ý định nghiệp vụ và liệt kê field client được phép gửi cho từng command.
-2. Chỉ rõ nguồn server cho actor, tenant, ownership, giá, state và audit metadata.
-3. Thiết kế nested DTO sao cho client chọn sản phẩm/số lượng nhưng không sửa catalog hoặc attach child object của người khác.
-4. Định nghĩa hợp đồng JSON unknown/duplicate field, form binding và partial update nếu cần.
-5. Viết mapping tường minh và domain operation thay cho copy toàn bộ property.
-6. Giữ authorization, state/version, idempotency và transaction ở đâu để các adapter đều tuân cùng invariant?
-7. Bổ sung kiểm thử chứng minh một field mới của entity/read model không tự trở thành quyền ghi mới.
+1. Which commands should be separated by business intent, and which client-submitted fields are allowed for each command?
+2. Specify server sources for actor, tenant, ownership, price, state, and audit metadata.
+3. Design nested DTOs so the client selects product/quantity without editing the catalog or attaching someone else's child object.
+4. Define the contract for JSON unknown/duplicate fields, form binding, and partial updates if needed.
+5. Write explicit mapping and domain operations instead of copying all properties.
+6. Where do authorization, state/version, idempotency, and transactions live so all adapters obey the same invariants?
+7. Add tests proving a new field on the entity/read model does not automatically become a new write permission.
 
-Allowlist của command có giá trị khi nó tạo một ranh giới input rõ từ adapter đến domain và persistence. Chỉ dữ liệu đúng use case được phép đi qua ranh giới đó; giá trị có thẩm quyền được server xác định và mọi thay đổi vẫn phải thỏa quyền trên đối tượng cùng quy tắc nghiệp vụ tại lúc ghi.
+A command allowlist delivers value when it establishes a clear input boundary from adapter to domain and persistence. Only data fitting the use case is allowed across that boundary; authoritative values are determined by the server, and every change must still satisfy object permissions and business rules at write time.

@@ -1,108 +1,108 @@
-# Readiness khác với dữ liệu nghiệp vụ đã sẵn sàng như thế nào?
+# How Does I/O Readiness Differ from Business Data Readiness?
 
-Trong lập trình mạng bất đồng bộ, **readiness** có nghĩa là hệ điều hành báo một thao tác I/O *có khả năng tiến triển mà không phải chờ lâu trên socket*. Readiness **không có nghĩa** ứng dụng đã nhận đủ một yêu cầu, đã giải mã được thông điệp, hoặc đã có kết quả nghiệp vụ để trả về. Đây là sự phân biệt nền tảng khi dùng Java NIO và Netty.
+In asynchronous network programming, **readiness** means the operating system signals that an I/O operation *can likely make progress without blocking on the socket*. Readiness **does not mean** the application has received a complete request, decoded a message, or produced a business result to return. This is a foundational distinction when working with Java NIO and Netty.
 
-Bài học thuộc chương **Nền tảng mạng** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Hiểu đúng readiness sẽ giúp bạn thiết kế client/server bất đồng bộ với `EventLoop`, `Channel` và pipeline; chọn codec cho TCP/UDP; quản lý `ByteBuf`, backpressure và TLS; viết kiểm thử `EmbeddedChannel`; đồng thời tránh chặn event loop khi dữ liệu ứng dụng còn thiếu.
+This lesson belongs to the **Networking Fundamentals** chapter of module `RUNTIME_NETWORK_ENGINE_NETTY`. Understanding readiness properly helps you design asynchronous clients/servers with `EventLoop`, `Channel`, and pipelines; pick codecs for TCP/UDP; manage `ByteBuf`, backpressure, and TLS; write `EmbeddedChannel` tests; and avoid blocking the event loop when application data is still incomplete.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Phân biệt **I/O readiness**, **byte đã đọc được**, **frame hoàn chỉnh** và **yêu cầu nghiệp vụ hợp lệ**.
-2. Diễn giải ý nghĩa của `OP_ACCEPT`, `OP_CONNECT`, `OP_READ`, `OP_WRITE` trong Java NIO, cùng giới hạn của từng loại tín hiệu.
-3. Giải thích tại sao TCP có thể chuyển một thông điệp thành nhiều lần đọc hoặc gộp nhiều thông điệp trong một lần đọc.
-4. Dùng decoder trong pipeline Netty để chỉ chuyển **message hoàn chỉnh** đến handler nghiệp vụ.
-5. Phân biệt socket có thể ghi, `Channel.isWritable()`, future ghi thành công và việc đối tác **đã xử lý** phản hồi.
-6. Kiểm thử tình huống dữ liệu đến từng phần bằng `EmbeddedChannel`.
+1. Distinguish **I/O readiness**, **readable bytes**, **a complete frame**, and **a valid business request**.
+2. Interpret the meaning of `OP_ACCEPT`, `OP_CONNECT`, `OP_READ`, and `OP_WRITE` in Java NIO, along with each signal's limits.
+3. Explain why TCP can deliver one message across multiple reads or merge multiple messages into a single read.
+4. Use decoders in a Netty pipeline so only **complete messages** reach business handlers.
+5. Distinguish a writable socket, `Channel.isWritable()`, a successful write future, and the peer **having processed** the response.
+6. Test partial-data arrival scenarios with `EmbeddedChannel`.
 
-**Tiền đề:** Java cơ bản, TCP là dòng byte, UDP là datagram; nên biết sơ lược `Selector` và `ByteBuffer`. Tên “readiness” ở đây nói về **khả năng thực hiện I/O**, không phải readiness probe của hệ thống triển khai hay trạng thái “đã sẵn sàng phục vụ” của một dịch vụ.
+**Prerequisites:** Basic Java, TCP as a byte stream, UDP as datagrams; familiarity with `Selector` and `ByteBuffer` helps. "Readiness" here refers to **readiness to perform I/O**, not a deployment readiness probe or a service's "ready to serve" health status.
 
-## 2. Bốn lớp trạng thái khác nhau
+## 2. Four Distinct State Layers
 
-Một kết nối có thể báo “có thể đọc” trong khi ứng dụng **chưa có đủ dữ liệu** để thực hiện một thao tác nghiệp vụ.
+A connection can report "readable" even while the application **does not yet have enough data** to perform a business operation.
 
-| Lớp | Ai xác định? | Ví dụ trạng thái | Chưa thể kết luận điều gì? |
+| Layer | Determined by | Example state | What cannot be concluded yet? |
 | --- | --- | --- | --- |
-| **I/O readiness** | Kernel, selector, transport | Socket có tín hiệu có thể đọc | Chưa chắc đọc được bao nhiêu byte, chưa chắc có nguyên một message |
-| **Byte đã có trong bộ đệm** | Socket read, Netty `ByteBuf` | Đã nhận 3 byte của một frame 9 byte | Chưa đủ một frame |
-| **Thông điệp ứng dụng hoàn chỉnh** | Frame decoder, message decoder | Đã ghép đủ prefix, payload; giải mã UTF-8 được | Chưa chắc JSON/protocol hợp lệ hoặc được phép thực hiện |
-| **Nghiệp vụ có thể xử lý/hoàn tất** | Validation, authentication, logic và dịch vụ phụ thuộc | Request hợp lệ, được cấp quyền, dữ liệu phụ thuộc đáp ứng | Chưa chắc phản hồi đã được client nhận và áp dụng |
+| **I/O readiness** | Kernel, selector, transport | Socket signals readable | Does not tell how many bytes can be read, or whether a full message is present |
+| **Bytes buffered** | Socket read, Netty `ByteBuf` | Received 3 bytes of a 9-byte frame | Not enough for one frame yet |
+| **Complete application message** | Frame decoder, message decoder | Assembled prefix and payload; UTF-8 decodes cleanly | JSON/protocol may still be invalid or unauthorized |
+| **Business-processable / complete** | Validation, authentication, logic, downstream services | Valid request, authorized, dependencies responded | Does not prove the client received and applied the reply |
 
-Các điều kiện này không đồng nhất và không thể suy ra lẫn nhau. Trong một thiết kế tốt, mỗi lớp chịu trách nhiệm về **điều kiện hoàn thành** của chính mình.
+These conditions are not identical and cannot be deduced from one another. In a sound design, each layer owns its own **completion condition**.
 
 ~~~mermaid
 flowchart TD
-    A["Kernel / transport<br/>socket báo I/O readiness"] --> B["EventLoop đọc được một số byte"]
-    B --> C{"Đã có đủ frame?"}
-    C -->|"Chưa"| D["Decoder giữ phần byte còn thiếu<br/>chờ sự kiện đọc tiếp"]
+    A["Kernel / transport<br/>socket signals I/O readiness"] --> B["EventLoop reads some bytes"]
+    B --> C{"Full frame received?"}
+    C -->|"No"| D["Decoder buffers partial bytes<br/>waits for next read event"]
     D --> B
-    C -->|"Rồi"| E["Decoder tạo message hoàn chỉnh"]
-    E --> F{"Message hợp lệ và có quyền?"}
-    F -->|"Không"| G["Trả lỗi theo giao thức / đóng nếu cần"]
-    F -->|"Có"| H["Handler nghiệp vụ xử lý"]
-    H --> I["Encoder + hàng đợi ghi outbound"]
+    C -->|"Yes"| E["Decoder emits complete message"]
+    E --> F{"Valid and authorized message?"}
+    F -->|"No"| G["Return protocol error / close if needed"]
+    F -->|"Yes"| H["Business handler processes"]
+    H --> I["Encoder + outbound write queue"]
 ~~~
 
-**Một ví dụ dễ nhớ:** người đưa thư đã tới cửa là *readiness*; trong tay bạn có một phần phong bì là *byte đã nhận*; mở ra và đọc đủ lá thư là *frame hoàn chỉnh*; kiểm tra chữ ký và thực hiện yêu cầu trong thư mới là *nghiệp vụ*.
+**An easy analogy:** the mail carrier arriving at your door is *readiness*; holding part of an envelope is *bytes received*; opening and reading the entire letter is a *complete frame*; verifying the signature and executing the instructions in the letter is *business processing*.
 
-## 3. Readiness trong Java NIO thực sự thông báo điều gì?
+## 3. What Does Readiness in Java NIO Actually Notify?
 
-`Selector` theo dõi nhiều `SelectableChannel` ở chế độ không chặn. Khi gọi `select()`, chương trình nhận tập `SelectionKey` có thao tác quan tâm đã ở trạng thái sẵn sàng. Đó là **gợi ý để thử thao tác I/O**, không phải cam kết rằng một giao thức ứng dụng đã hoàn tất.
+A `Selector` monitors multiple `SelectableChannel`s in non-blocking mode. Calling `select()` returns a set of `SelectionKey`s whose registered operations are ready. That is a **hint to attempt an I/O operation**, not a guarantee that an application protocol exchange is complete.
 
-| Readiness | Thao tác thường thực hiện tiếp | Điều phải xử lý |
+| Readiness | Typical next operation | What must be handled |
 | --- | --- | --- |
-| `OP_ACCEPT` | `ServerSocketChannel.accept()` | Một kết nối mới có thể được chấp nhận; `accept()` vẫn có thể trả về `null` trong tình huống trạng thái thay đổi |
-| `OP_CONNECT` | `SocketChannel.finishConnect()` | Kết nối không chặn có thể hoàn tất hoặc thất bại; cần kiểm tra kết quả/ngoại lệ |
-| `OP_READ` | `SocketChannel.read(ByteBuffer)` | Có thể đọc một phần byte, gặp EOF (`-1`), hoặc có lần đọc trả `0`; không đảm bảo frame đầy đủ |
-| `OP_WRITE` | `SocketChannel.write(ByteBuffer)` | Có khả năng ghi vào bộ đệm gửi, nhưng số byte ghi có thể nhỏ hơn dữ liệu còn lại, thậm chí bằng `0` |
+| `OP_ACCEPT` | `ServerSocketChannel.accept()` | A new connection may be accepted; `accept()` can still return `null` if state changes |
+| `OP_CONNECT` | `SocketChannel.finishConnect()` | Non-blocking connect may succeed or fail; check return value/exceptions |
+| `OP_READ` | `SocketChannel.read(ByteBuffer)` | May read partial bytes, hit EOF (`-1`), or read `0` bytes; does not guarantee a full frame |
+| `OP_WRITE` | `SocketChannel.write(ByteBuffer)` | Socket send buffer can accept writes, though bytes written may be less than remaining data, or even `0` |
 
-Giả sử selector báo `OP_READ`. Kết quả đọc ở phía Java có thể là:
+Suppose the selector signals `OP_READ`. A Java read might look like:
 
 ~~~java
-// Minh họa trong vòng xử lý key.isReadable() của Java NIO.
+// Illustration inside Java NIO's key.isReadable() loop.
 ByteBuffer scratch = ByteBuffer.allocate(4096);
-int n = socketChannel.read(scratch); // SocketChannel đang ở non-blocking mode.
+int n = socketChannel.read(scratch); // SocketChannel is in non-blocking mode.
 
 if (n > 0) {
     scratch.flip();
-    // Đưa đúng n byte mới nhận vào bộ đệm tích lũy của giao thức.
-    // Chỉ parse request khi bộ đệm tích lũy đã chứa đủ frame.
+    // Append the exact n newly received bytes to the protocol's accumulation buffer.
+    // Parse requests only once the accumulation buffer holds a full frame.
 } else if (n == 0) {
-    // Hiện chưa lấy được byte nào; không suy ra request rỗng.
+    // No bytes currently available; do not infer an empty request.
 } else {
-    // n == -1: phía đối tác đã kết thúc luồng đọc (EOF).
-    // Xử lý dữ liệu chưa hoàn chỉnh và đóng kết nối phù hợp.
+    // n == -1: peer closed the input stream (EOF).
+    // Handle any incomplete data and close the connection cleanly.
 }
 ~~~
 
-Đây là đoạn **minh họa logic**, chưa phải server đầy đủ: nó cần quản lý `SelectionKey`, bộ đệm tích lũy giữa nhiều lần đọc, lỗi I/O và dọn dẹp tài nguyên. Sai lầm thường gặp là đặt parser vào nhánh `n > 0` rồi giả định “đã đọc được byte” đồng nghĩa “đủ request”.
+This snippet **illustrates the logic**, not a complete server: it still needs `SelectionKey` management, cross-read accumulation buffers, I/O error handling, and resource cleanup. A common mistake is putting the parser inside the `n > 0` branch and assuming "bytes were read" means "a complete request arrived."
 
-Readiness cũng không đồng nghĩa “mọi thao tác sẽ luôn thành công”. Socket có thể bị đóng, điều kiện thay đổi hoặc tiến trình khác tiêu thụ dữ liệu trước lúc thao tác. Chương trình vẫn cần xử lý giá trị trả về và exception.
+Readiness also does not guarantee "every operation will succeed." A socket can close, conditions can change, or another consumer can read the data before the call executes. Code must always handle return values and exceptions.
 
-## 4. TCP: có thể đọc được nhưng chưa có nguyên thông điệp
+## 4. TCP: Readable Does Not Mean a Whole Message Is Present
 
-TCP vận chuyển **dòng byte có thứ tự**, không lưu ranh giới giữa các lần gọi `write()` của ứng dụng. Một lần ghi phía gửi có thể được nhận ở nhiều lần đọc phía nhận; nhiều lần ghi cũng có thể được trả về trong cùng một lần đọc. Không có quan hệ 1–1 giữa lần `channelRead()` và request.
+TCP transports an **ordered byte stream** without preserving boundaries between application `write()` calls. One sender write may arrive across multiple receiver reads; multiple sender writes may arrive inside one read. There is no 1-to-1 relationship between `channelRead()` and a request.
 
-Xét giao thức ví dụ:
+Consider an example protocol:
 
 ~~~text
-Frame TCP = [4 byte unsigned length, big-endian] [payload UTF-8]
+TCP Frame = [4-byte unsigned length, big-endian] [UTF-8 payload]
 
-Payload: "HELLO" = 5 byte
-Toàn bộ frame (9 byte):
+Payload: "HELLO" = 5 bytes
+Entire frame (9 bytes):
 00 00 00 05  48 45 4C 4C 4F
 | prefix |  | H  E  L  L  O  |
 ~~~
 
-Kernel có thể giao byte cho ứng dụng theo các đợt:
+The kernel may deliver bytes to the application in chunks:
 
-| Đợt đọc | Byte mới | Tổng byte tích lũy | Có đủ frame chưa? |
+| Read pass | New bytes | Accumulated bytes | Is frame complete? |
 | --- | --- | --- | --- |
-| 1 | `00 00` | 2 byte, prefix chưa đủ | **Chưa** |
-| 2 | `00 05 48` | 5 byte, biết cần 5 byte payload nhưng chỉ có `H` | **Chưa** |
-| 3 | `45 4C 4C 4F` | 9 byte, đủ 4 byte prefix + 5 byte payload | **Rồi**: phát một message `HELLO` |
+| 1 | `00 00` | 2 bytes, prefix incomplete | **No** |
+| 2 | `00 05 48` | 5 bytes, know 5 payload bytes needed, only `H` present | **No** |
+| 3 | `45 4C 4C 4F` | 9 bytes, full 4-byte prefix + 5-byte payload | **Yes**: emit one `HELLO` message |
 
-Có thể thay ba đợt trên bằng **một đợt 9 byte** hoặc bằng nhiều đợt nhỏ hơn. Giao thức vẫn phải cho ra **đúng một** message `HELLO`. Nếu phía gửi chuyển liên tục hai frame, một đợt đọc có thể chứa cả hai; decoder phải phát ra **hai** message.
+Those three passes could equally arrive as **one 9-byte read** or even smaller chunks. The protocol must still produce **exactly one** `HELLO` message. If the sender streams two frames back-to-back, a single read may contain both; the decoder must emit **two** messages.
 
 ~~~mermaid
 sequenceDiagram
@@ -110,56 +110,56 @@ sequenceDiagram
     participant K as Kernel / socket
     participant N as Netty EventLoop
     participant D as Frame decoder
-    participant H as Handler nghiệp vụ
-    C->>K: Gửi frame [length=5][HELLO]
-    K-->>N: Có thể đọc; nhận 2 byte
+    participant H as Business handler
+    C->>K: Send frame [length=5][HELLO]
+    K-->>N: Readable; receives 2 bytes
     N->>D: 00 00
-    Note over D: Chờ thêm prefix
-    K-->>N: Có thể đọc; nhận 3 byte
+    Note over D: Wait for rest of prefix
+    K-->>N: Readable; receives 3 bytes
     N->>D: 00 05 H
-    Note over D: Đã biết độ dài; còn thiếu 4 byte
-    K-->>N: Có thể đọc; nhận 4 byte
+    Note over D: Length known; 4 bytes still missing
+    K-->>N: Readable; receives 4 bytes
     N->>D: E L L O
-    D->>H: String "HELLO" (một message)
+    D->>H: String "HELLO" (one message)
 ~~~
 
-**Lưu ý:** “Đã có prefix” chỉ giúp biết số byte còn thiếu. Phải kiểm tra giới hạn tối đa trước khi cấp phát/đợi payload; không nên tin độ dài do client khai báo một cách vô điều kiện.
+**Note:** "Having the prefix" only tells you how many bytes remain. Enforce a maximum size limit before allocating or waiting for the payload; never blindly trust a client-declared length.
 
-### 4.1. Vì sao đọc thêm một lần chưa chắc đủ?
+### 4.1. Why Might Calling Read Again Still Not Be Enough?
 
-Nếu đang thiếu 4 byte, gọi `read()` lần nữa trong event loop không đảm bảo nhận được 4 byte ngay. Một lời gọi không chặn có thể trả `0`; vòng lặp đọc liên tục chỉ để “đợi đủ request” có thể biến thành **busy loop**, chiếm CPU mà không tạo tiến triển. Nếu chuyển sang đọc chặn hoặc `Thread.sleep()` thì những Channel khác dùng chung event loop bị ảnh hưởng.
+If 4 bytes are still missing, calling `read()` again immediately on the event loop does not guarantee getting those 4 bytes right away. A non-blocking read may return `0`; looping continuously just to "wait for the full request" creates a **busy loop**, burning CPU without progress. Switching to blocking reads or `Thread.sleep()` stalls all other Channels sharing that event loop.
 
-Cách đúng là giữ trạng thái giải mã qua các lần đọc và **trả quyền điều khiển cho EventLoop** để nhận đợt byte tiếp theo khi có. Netty cung cấp những decoder hỗ trợ cơ chế này.
+The right pattern is preserving decoding state across reads and **returning control to the EventLoop** to receive the next batch of bytes when available. Netty provides decoders built around this model.
 
-### 4.2. Byte có sẵn cũng chưa đồng nghĩa dữ liệu hợp lệ
+### 4.2. Available Bytes Do Not Mean Valid Data Either
 
-Ngay cả khi frame hoàn chỉnh, handler vẫn phải kiểm tra:
+Even with a complete frame, the handler still has to validate:
 
-- **Định dạng:** UTF-8, JSON, protobuf, số phiên bản và trường bắt buộc có hợp lệ không?
-- **Ngữ nghĩa:** số tiền có âm không, request ID có hợp lệ không, thời điểm có hết hạn không?
-- **Bảo mật:** client đã xác thực chưa, có quyền gọi thao tác này không?
-- **Trạng thái nghiệp vụ:** bản ghi có tồn tại không, đơn hàng đã xử lý trước đó chưa, phụ thuộc bên ngoài có đang sẵn sàng không?
+- **Format:** are UTF-8, JSON, protobuf, version numbers, and required fields valid?
+- **Semantics:** is the amount non-negative, the request ID valid, the timestamp unexpired?
+- **Security:** has the client authenticated and is it authorized for this operation?
+- **Business state:** does the record exist, has the order already been processed, are external dependencies ready?
 
-Decoder xác định “đủ bytes để giải mã”. **Handler nghiệp vụ** quyết định có thể xử lý yêu cầu và trả kết quả gì. Vì vậy không nên đưa validation nghiệp vụ vào phép kiểm `isReadable()` của `ByteBuf`.
+The decoder determines "enough bytes to decode." The **business handler** decides whether the request can be executed and what response to send. Never put business validation into `ByteBuf.isReadable()`.
 
-## 5. Netty chuyển readiness thành sự kiện và thông điệp như thế nào?
+## 5. How Does Netty Turn Readiness into Events and Messages?
 
-Với transport NIO, `EventLoop` quản lý Channel và thực hiện các thao tác I/O khi thích hợp. Netty chuyển dữ liệu đọc được thành các sự kiện `channelRead(...)` qua `ChannelPipeline`. Nếu handler đầu tiên nhận `ByteBuf` thô, **mỗi message ở đây chỉ là một phần byte được Netty đọc trong đợt đó**, chưa chắc ứng với một request. Muốn handler nghiệp vụ nhận request hoàn chỉnh, hãy lắp **framing decoder** trước.
+With the NIO transport, an `EventLoop` manages Channels and performs I/O when appropriate. Netty turns read bytes into `channelRead(...)` events flowing down `ChannelPipeline`. If the first handler receives a raw `ByteBuf`, **each message here is only whatever chunk Netty read in that turn**, not necessarily a complete request. To ensure business handlers receive complete requests, install a **framing decoder** ahead of them.
 
-### 5.1. Pipeline cho giao thức có length-prefix
+### 5.1. Pipeline for a Length-Prefixed Protocol
 
-Trong `ChannelInitializer<SocketChannel>.initChannel(SocketChannel ch)`, có thể cấu hình:
+In `ChannelInitializer<SocketChannel>.initChannel(SocketChannel ch)`, you can configure:
 
 ~~~java
 ch.pipeline()
-    // Đầu vào: đợi đủ 4-byte length prefix và payload.
-    // maxFrameLength=1024 tính cả 4 byte prefix.
+    // Inbound: wait for full 4-byte length prefix and payload.
+    // maxFrameLength=1024 includes the 4-byte prefix.
     .addLast("frameDecoder",
         new LengthFieldBasedFrameDecoder(1024, 0, 4, 0, 4))
     .addLast("stringDecoder",
         new StringDecoder(StandardCharsets.UTF_8))
 
-    // Đầu ra (traversal chạy ngược từ handler nghiệp vụ):
+    // Outbound (traversed backwards from business handler):
     // String -> ByteBuf -> [length-prefix + bytes].
     .addLast("lengthPrepender", new LengthFieldPrepender(4))
     .addLast("stringEncoder",
@@ -167,8 +167,8 @@ ch.pipeline()
     .addLast("business", new SimpleChannelInboundHandler<String>() {
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, String request) {
-            // Chỉ được gọi khi frame đầy đủ đã được giải mã.
-            // Đây là điểm bắt đầu validation và xử lý nghiệp vụ.
+            // Only invoked once a complete frame has been decoded.
+            // Validation and business processing start here.
             if (!request.equals("HELLO")) {
                 ctx.writeAndFlush("ERROR:unknown-command");
                 return;
@@ -178,103 +178,103 @@ ch.pipeline()
 
         @Override
         public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-            // Trong sản phẩm thật: ghi log có kiểm soát, phân loại lỗi.
+            // In production: controlled logging and error classification.
             ctx.close();
         }
     });
 ~~~
 
-Các import tương ứng nằm trong `io.netty.handler.codec`, `io.netty.handler.codec.string`, `io.netty.channel` và `java.nio.charset.StandardCharsets`. Đây là **đoạn cấu hình pipeline**, chưa bao gồm `ServerBootstrap` và phần khởi động server.
+The imports come from `io.netty.handler.codec`, `io.netty.handler.codec.string`, `io.netty.channel`, and `java.nio.charset.StandardCharsets`. This is a **pipeline configuration snippet**, omitting `ServerBootstrap` and server startup.
 
-Cách đọc cấu hình:
+Reading this configuration:
 
-1. `LengthFieldBasedFrameDecoder(1024, 0, 4, 0, 4)` đọc trường độ dài bắt đầu tại offset `0`, dài `4` byte; không điều chỉnh length, loại `4` byte prefix khỏi đầu ra, và áp giới hạn **1.024 byte cho toàn frame**.
-2. `StringDecoder` chỉ nhận payload byte đã đủ frame rồi chuyển thành `String`. Nếu cần kiểm tra UTF-8 nghiêm ngặt, áp dụng chính sách giải mã/validation rõ ràng thay vì dựa vào việc đã có `String`.
-3. `SimpleChannelInboundHandler<String>` xử lý một chuỗi hoàn chỉnh. Điều này **không tự bảo đảm** chuỗi là request hợp lệ hoặc handler không chặn.
-4. `ctx.writeAndFlush("ACK:HELLO")` đi **ngược** trong pipeline: qua `StringEncoder` để tạo byte, rồi `LengthFieldPrepender` để thêm 4 byte độ dài trước khi gửi. Vị trí outbound handler rất quan trọng.
-5. Tầng gửi phải thống nhất **byte order** (ví dụ big-endian) và cách tính độ dài theo **số byte payload**, không theo `String.length()` (số ký tự/mã đơn vị UTF-16).
+1. `LengthFieldBasedFrameDecoder(1024, 0, 4, 0, 4)` reads a `4`-byte length field starting at offset `0`, applies no length adjustment, strips the `4`-byte prefix from output, and enforces a **1,024-byte total frame limit**.
+2. `StringDecoder` only receives payload bytes from complete frames and converts them into `String`. If strict UTF-8 validation is needed, apply explicit decoding/validation policies rather than relying solely on having a `String`.
+3. `SimpleChannelInboundHandler<String>` handles a complete string. That **does not automatically guarantee** the string is a valid request or that the handler is non-blocking.
+4. `ctx.writeAndFlush("ACK:HELLO")` travels **backwards** through the pipeline: through `StringEncoder` to produce bytes, then `LengthFieldPrepender` to prepend the 4-byte length before sending. Outbound handler ordering matters.
+5. The sending side must agree on **byte order** (e.g., big-endian) and compute length from **payload byte count**, not `String.length()` (UTF-16 code units).
 
-Với giao thức theo dòng, có thể thay decoder độ dài bằng `LineBasedFrameDecoder` hoặc `DelimiterBasedFrameDecoder`. Với định dạng không có ranh giới rõ, phải thiết kế quy tắc framing trước khi viết parser.
+For line-based protocols, replace the length decoder with `LineBasedFrameDecoder` or `DelimiterBasedFrameDecoder`. For formats without natural delimiters, design framing rules before writing a parser.
 
-### 5.2. Những callback dễ bị hiểu sai
+### 5.2. Callbacks Commonly Misinterpreted
 
-| API / sự kiện | Nó thực sự nói gì? | Nó **không** chứng minh |
+| API / event | What does it actually say? | What does it **not** prove? |
 | --- | --- | --- |
-| `channelActive()` | Channel đã hoạt động theo vòng đời transport | Đã có request; TLS đã bắt tay xong; đã xác thực client |
-| `channelRead(ctx, msg)` | Một message được handler trước chuyển đến, có thể là `ByteBuf` thô hoặc object đã decode | Mọi loại `msg` đều là request đầy đủ |
-| `channelReadComplete()` | Kết thúc một chu kỳ đọc của Channel | Đã kết thúc frame, request hoặc stream ứng dụng |
-| `ByteBuf.isReadable()` | `readableBytes() > 0` tại thời điểm gọi | Payload đầy đủ hoặc hợp lệ |
-| `channelInactive()` | Kết nối không còn hoạt động | Những byte/frame còn thiếu sẽ tiếp tục đến |
-| `SslHandler.handshakeFuture()` thành công | Bắt tay TLS đã hoàn thành theo Netty | Request ứng dụng đã đến hoặc được chấp thuận nghiệp vụ |
+| `channelActive()` | Channel is active in its transport lifecycle | Request arrived; TLS handshake completed; client authenticated |
+| `channelRead(ctx, msg)` | One message forwarded by the preceding handler—could be raw `ByteBuf` or decoded object | Every `msg` is a full request |
+| `channelReadComplete()` | One Channel read batch finished | End of a frame, request, or application stream |
+| `ByteBuf.isReadable()` | `readableBytes() > 0` at call time | Payload is complete or valid |
+| `channelInactive()` | Connection is no longer active | Missing bytes/frames will still arrive |
+| `SslHandler.handshakeFuture()` succeeds | TLS handshake finished per Netty | Application request arrived or is business-authorized |
 
-**Quy tắc:** tầng trước có thể giao **ByteBuf thô**, **frame**, hoặc **đối tượng ứng dụng**; luôn biết kiểu dữ liệu mà handler phía trước đã cam kết tạo ra. Không suy luận tính hoàn chỉnh chỉ từ tên callback.
+**Rule:** the preceding stage may emit a **raw ByteBuf**, a **frame**, or an **application object**; always know the exact type contract of the prior handler. Never deduce completeness from a callback's name alone.
 
-## 6. Chiều ghi: writable không có nghĩa đối tác đã nhận xong
+## 6. Write Side: Writable Does Not Mean the Peer Finished Receiving
 
-Readiness còn tồn tại ở **chiều ghi**. Khi `OP_WRITE` sẵn sàng, socket có thể nhận **một phần** dữ liệu mới vào bộ đệm gửi của hệ điều hành. Nó không báo “client đã đọc hết phản hồi”.
+Readiness also exists on the **write side**. When `OP_WRITE` is ready, the socket can accept **some** new data into the OS send buffer. It does not mean "the client finished reading the reply."
 
-Ví dụ Java NIO khi một `ByteBuffer` chứa dữ liệu chưa gửi:
+Java NIO example when a `ByteBuffer` holds unsent bytes:
 
 ~~~java
-// Minh họa ở callback writable của non-blocking SocketChannel.
+// Illustration inside the writable callback of a non-blocking SocketChannel.
 int wrote = socketChannel.write(pendingBytes);
-// write() tăng position theo số byte đã nhận vào socket send buffer.
+// write() advances position by the number of bytes accepted into the socket send buffer.
 
 if (pendingBytes.hasRemaining()) {
-    // Vẫn còn byte cần ghi: tiếp tục quan tâm OP_WRITE.
+    // Bytes remain to be written: keep interest in OP_WRITE.
     key.interestOps(key.interestOps() | SelectionKey.OP_WRITE);
 } else {
-    // Hết dữ liệu chờ: bỏ OP_WRITE để tránh vòng lặp đánh thức liên tục.
+    // No pending data left: clear OP_WRITE to avoid waking up in a tight loop.
     key.interestOps(key.interestOps() & ~SelectionKey.OP_WRITE);
 }
 ~~~
 
-Một `OP_WRITE` có thể liên tục được báo khi socket còn chỗ; vì thế đăng ký quan tâm ghi mãi mà không có gì để ghi gây **busy loop**. Trong Netty, cơ chế vận chuyển và hàng đợi outbound đã xử lý phần lớn chi tiết này; code ứng dụng nên dựa trên API của Netty thay vì thao tác `SelectionKey` trực tiếp.
+`OP_WRITE` can remain continuously ready whenever the socket has free buffer space; leaving write interest enabled with nothing to write causes a **busy loop**. In Netty, the transport and outbound queue handle most of these mechanics; application code should use Netty's APIs rather than manipulating `SelectionKey` directly.
 
-Ba khái niệm khác nhau cần phân biệt:
+Three distinct concepts to separate:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **Socket write readiness** | Hệ điều hành báo có khả năng ghi thêm vào bộ đệm socket; lời gọi ghi vẫn có thể ghi một phần |
-| **`Channel.isWritable()`** | Netty đánh giá khả năng ghi dựa vào trạng thái Channel và hàng đợi outbound, chịu tác động của ngưỡng `WriteBufferWaterMark` |
-| **`ChannelFuture` của `writeAndFlush()` hoàn tất thành công** | Thao tác ghi của Netty hoàn tất theo hợp đồng của nó; **không phải** xác nhận nghiệp vụ phía nhận đã xử lý message |
+| **Socket write readiness** | OS signals ability to write more into the socket buffer; the write call may still write only a partial chunk |
+| **`Channel.isWritable()`** | Netty's writability assessment based on Channel state and outbound queue, governed by `WriteBufferWaterMark` |
+| **`ChannelFuture` of `writeAndFlush()` succeeding** | Netty's write operation completed per its contract; **not** business confirmation that the receiver processed the message |
 
-Nếu cần chắc chắn đối tác đã **xử lý** yêu cầu, hãy thiết kế **ACK ở tầng ứng dụng**, gắn request ID, timeout và cơ chế xử lý gửi lại khi phù hợp. TCP có đảm bảo truyền dòng byte theo thứ tự trong kết nối đang hoạt động, nhưng future ghi phía gửi không thay thế ACK nghiệp vụ.
+If you must know the peer **processed** a request, design an **application-level ACK** with request IDs, timeouts, and appropriate retry handling. TCP guarantees ordered byte delivery while the connection stays up, but a sender's write future never replaces a business ACK.
 
-### 6.1. Backpressure nối ba tầng với nhau
+### 6.1. Backpressure Connects Three Layers
 
-Giả sử ứng dụng sinh phản hồi nhanh hơn đường mạng hoặc client có thể đọc. Hàng đợi outbound tăng lên; chỉ nhìn “socket đã sẵn sàng ghi” không giải quyết được việc **đầu ra đang chậm hơn đầu vào**.
+Suppose an application generates responses faster than the network or client can read them. The outbound queue grows; watching only "is the socket writable" will not fix **output being slower than input**.
 
-Với Netty:
+In Netty:
 
-- Theo dõi `Channel.isWritable()` và `channelWritabilityChanged()`; khi Channel không writable, **tạm dừng/giảm tốc** nguồn sinh thông điệp và dùng hàng đợi **có giới hạn**.
-- Cấu hình `WriteBufferWaterMark` theo sức chứa ứng dụng; ngưỡng high/low điều khiển trạng thái writable, không tự giới hạn toàn bộ dữ liệu ứng dụng có thể tích lũy ở nơi khác.
-- Có thể điều tiết đọc qua `AUTO_READ`/`ChannelConfig.setAutoRead(false)` hoặc gọi `read()` chủ động, nhưng phải có đường **bật đọc trở lại**; nếu tắt mãi sẽ gây nghẽn.
-- Tránh `Thread.sleep()`, I/O chặn, gọi `sync()` hoặc `await()` trong event loop để “đợi writable” hay “đợi đủ frame”: điều đó cản các Channel khác dùng cùng EventLoop.
+- Observe `Channel.isWritable()` and `channelWritabilityChanged()`; when the Channel becomes unwritable, **pause/throttle** message producers and use **bounded** queues.
+- Size `WriteBufferWaterMark` to application capacity; high/low thresholds control writability, not total memory accumulated elsewhere in the app.
+- You can throttle reads via `AUTO_READ`/`ChannelConfig.setAutoRead(false)` or explicit `read()` calls, provided there is a path to **re-enable reads**; leaving reads off indefinitely stalls the channel.
+- Never use `Thread.sleep()`, blocking I/O, `sync()`, or `await()` inside an event loop to "wait for writable" or "wait for a full frame": that blocks every other Channel sharing that EventLoop.
 
-Backpressure là **chính sách kiểm soát lượng công việc trong ứng dụng**, còn I/O readiness là tín hiệu của tầng vận chuyển. Cả hai cần phối hợp.
+Backpressure is an **application policy controlling work in flight**, while I/O readiness is a transport-layer signal. Both must work together.
 
-## 7. Hai trường hợp đặc biệt: TLS và UDP
+## 7. Two Special Cases: TLS and UDP
 
-### TLS: socket active nhưng plaintext chưa sẵn sàng
+### TLS: Socket Active, Plaintext Not Ready Yet
 
-Trong kết nối TLS, TCP đã thiết lập chỉ là điều kiện cần. `SslHandler` còn phải thực hiện handshake và giải mã ciphertext trước khi các handler ứng dụng thấy plaintext. Khi cần xác nhận handshake hoàn tất, dùng cơ chế theo dõi `SslHandler.handshakeFuture()` hoặc sự kiện TLS phù hợp. **`channelActive()` của TCP không chứng minh handshake đã thành công**; handshake thành công lại cũng không bảo đảm request ứng dụng đầy đủ hay được phép.
+On a TLS connection, an established TCP socket is only a prerequisite. `SslHandler` must still perform the handshake and decrypt ciphertext before application handlers see plaintext. When you need to confirm handshake completion, observe `SslHandler.handshakeFuture()` or appropriate TLS events. **TCP's `channelActive()` does not prove the handshake succeeded**; nor does a successful handshake guarantee an application request is complete or authorized.
 
-Phân tách hợp lý: **TCP transport → TLS handshake/decryption → protocol framing → authentication/authorization → business logic**.
+A clean separation: **TCP transport → TLS handshake/decryption → protocol framing → authentication/authorization → business logic**.
 
-### UDP: có ranh giới datagram nhưng chưa chắc đủ nghiệp vụ
+### UDP: Datagram Boundaries Exist, Yet Business Completeness May Not
 
-UDP không giống dòng byte TCP. Mỗi `DatagramPacket` là một datagram có ranh giới riêng, nên không cần “ghép lại TCP stream” bằng length-prefix. Tuy vậy:
+UDP is not a TCP byte stream. Each `DatagramPacket` is an individually bounded datagram, so you do not need length-prefix framing to "split a TCP stream." Still:
 
-- Datagram có thể mất, trùng hoặc tới sai thứ tự; một datagram cũng có thể không chứa toàn bộ giao dịch nghiệp vụ khi ứng dụng chủ động chia thông điệp thành nhiều mảnh.
-- Socket có thể readable vì **một** datagram đã tới, nhưng một nghiệp vụ cần **nhiều** datagram hoặc cần xác minh sequence, checksum, timeout.
-- Đừng hiểu “một datagram đã nhận” thành “toàn bộ giao dịch đã hoàn tất”. Nếu thiết kế phân mảnh/tái lắp ghép ở tầng ứng dụng, phải đặt giới hạn kích thước và thời gian lưu các mảnh.
+- Datagrams can be lost, duplicated, or reordered; a single datagram might also not hold an entire business transaction when the app chunks messages into parts.
+- A socket may be readable because **one** datagram arrived, while a business workflow requires **multiple** datagrams or sequence, checksum, and timeout verification.
+- Never equate "one datagram received" with "entire transaction complete." If implementing application-layer fragmentation/reassembly, bound buffer sizes and retention lifetimes.
 
-## 8. Kiểm chứng bằng EmbeddedChannel
+## 8. Verifying with `EmbeddedChannel`
 
-Kiểm thử nên tái hiện hai tình huống quan trọng: **một frame đến nhiều đợt** và **nhiều frame đến cùng một đợt**. Không cần mở cổng mạng hay đoán cách kernel thực tế chia byte; `EmbeddedChannel` đưa các mảnh `ByteBuf` qua decoder một cách xác định.
+Tests should reproduce two key scenarios: **one frame arriving in multiple chunks** and **multiple frames arriving in one chunk**. Without opening network ports or guessing how the kernel splits bytes, `EmbeddedChannel` feeds `ByteBuf` chunks through decoders deterministically.
 
-Ví dụ Java với Netty 4.x và JUnit 5:
+Java example using Netty 4.x and JUnit 5:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -335,51 +335,51 @@ class FrameReadinessTest {
 }
 ~~~
 
-Test đầu chứng minh **đã có dữ liệu từ hai đợt đọc vẫn chưa đủ để phát message**; test sau chứng minh **một đợt nhận có thể chứa hai message**. Decoder sẽ quản lý phần byte còn thiếu giữa các lần `writeInbound(...)`. Dùng `finishAndReleaseAll()` để dọn tài nguyên và message còn lại trong Channel giả lập.
+The first test proves **receiving bytes across two reads still does not emit a message until complete**; the second proves **one read can yield two messages**. The decoder manages partial bytes between `writeInbound(...)` calls. Call `finishAndReleaseAll()` to clean up resources and leftover messages in the embedded Channel.
 
-**Mở rộng bộ kiểm thử:** prefix không đầy đủ rồi đóng kết nối; length âm/không hợp lệ hoặc vượt giới hạn; payload rỗng; nhiều frame liên tiếp; chuỗi UTF-8 nhiều byte bị chia ở ranh giới; client đọc chậm; inbound message được giữ ngoài callback có được `retain()/release()` đúng không. Không nên kỳ vọng tất cả lỗi đều được xử lý bằng cùng một exception hay cùng một đường đóng kết nối.
+**Expanding the test suite:** incomplete prefix followed by close; negative/invalid or over-limit length; empty payload; multiple consecutive frames; multi-byte UTF-8 characters split at read boundaries; slow-reading client; verifying `retain()/release()` when inbound messages are kept past the callback. Do not expect all failure modes to throw the same exception or follow the same close path.
 
-## 9. Các lỗi thường thấy và cách nhận diện
+## 9. Common Mistakes and How to Spot Them
 
-| Hiện tượng | Nhầm lẫn gốc | Hướng xử lý |
+| Symptom | Root confusion | Remedy |
 | --- | --- | --- |
-| JSON parser thỉnh thoảng báo thiếu dấu `}` khi tải cao | Mỗi `channelRead()` bị coi là một request | Đặt frame decoder trước JSON parser; test split/coalesce |
-| Đọc TCP thấy `n == 0` rồi tưởng client gửi request rỗng | Readiness bị hiểu thành dữ liệu chắc chắn có sẵn | Chỉ parse khi nhận đủ số byte yêu cầu; xử lý riêng `0` và EOF |
-| Kết quả bị dính `HELLOWORLD` | Hai message bị gộp thành một lần đọc | Có delimiter, length field hoặc quy tắc framing cụ thể |
-| Client không nhận được phản hồi dù future ghi thành công | Future gửi bị coi là ACK nghiệp vụ | Theo dõi phản hồi/ACK phía client, timeout và request ID |
-| CPU cao dù lưu lượng thấp | Liên tục quan tâm `OP_WRITE` mà không có dữ liệu chờ, hoặc spin chờ frame | Chỉ yêu cầu writable khi thực sự cần; để decoder chờ đợt đọc sau |
-| Socket TCP đã kết nối nhưng giải mã dữ liệu lỗi | Chưa phân biệt TLS ciphertext với plaintext, hoặc chưa hoàn tất handshake | Đặt `SslHandler` đúng vị trí; kiểm tra handshake và thứ tự pipeline |
-| Event loop bị chậm khi phụ thuộc database trả lời chậm | Chặn callback đọc để “đợi dữ liệu nghiệp vụ sẵn sàng” | Chuyển thao tác chặn sang executor phù hợp; quay lại callback bất đồng bộ |
-| RAM tăng khi client đọc chậm | Chỉ quan tâm readiness, thiếu backpressure | Theo dõi outbound queue, writability và giới hạn hàng đợi |
+| JSON parser occasionally fails with missing `}` under load | Each `channelRead()` treated as one request | Put a frame decoder before the JSON parser; test split/coalesce |
+| TCP read returns `n == 0`, mistaken for an empty request | Readiness treated as guaranteed data availability | Parse only when required bytes arrive; handle `0` and EOF separately |
+| Output merges into `HELLOWORLD` | Two messages coalesced into one read | Add delimiter, length field, or explicit framing rules |
+| Client misses response despite write future succeeding | Write future treated as business ACK | Track client-side reply/ACK, timeouts, and request IDs |
+| High CPU despite low traffic | `OP_WRITE` left enabled with nothing to write, or spin-waiting for frames | Request writability only when needed; let decoder wait for next read |
+| TCP socket connected yet data fails to decode | TLS ciphertext confused with plaintext, or handshake incomplete | Place `SslHandler` properly; check handshake and pipeline order |
+| Event loop stalls when database slows down | Blocking read callback to "wait for business data readiness" | Offload blocking ops to an appropriate executor; return via async callback |
+| RAM grows when client reads slowly | Watching only readiness without backpressure | Monitor outbound queues, writability, and cap queue sizes |
 
-Khi debug, hãy ghi log hoặc metric **tại từng ranh giới**: số byte nhận; số frame decoder phát; số message parse hợp lệ; số yêu cầu được phép xử lý; số phản hồi được xếp hàng/ghi lỗi. Các con số này giúp xác định sự cố ở lớp nào thay vì chỉ nhìn số lần `channelRead()`.
+When debugging, log or emit metrics **at each boundary**: bytes received; frames emitted by decoder; messages parsed cleanly; requests admitted for execution; replies queued/write-failed. Those counts isolate which layer is misbehaving instead of looking only at `channelRead()` count.
 
-## 10. Thực hành và câu hỏi tự kiểm tra
+## 10. Practice and Self-Check Questions
 
-**Bài thực hành A — nhận diện trạng thái:** Với frame `[00 00 00 05][HELLO]`, hãy lập bảng sự kiện khi nhận lần lượt `00`, `00 00`, `05 H E`, `L L O`. Ở mỗi lần, ghi rõ “socket readable?”, “bao nhiêu byte đã tích lũy?”, “đủ frame?”, “handler nghiệp vụ đã chạy?”.
+**Exercise A — Identify state:** For frame `[00 00 00 05][HELLO]`, build an event table when receiving `00`, `00 00`, `05 H E`, and `L L O` sequentially. For each turn, record "socket readable?", "how many bytes accumulated?", "full frame?", and "did business handler run?".
 
-**Bài thực hành B — tránh ngộ nhận:** Đổi test `EmbeddedChannel` để truyền một phần header, một phần payload rồi chèn frame thứ hai vào cùng buffer cuối; chứng minh cuối cùng nhận đúng hai `String` theo thứ tự.
+**Exercise B — Avoid assumptions:** Modify the `EmbeddedChannel` test to send part of a header, part of a payload, and then append a second frame inside the final buffer; prove both `String`s are received in order.
 
-**Bài thực hành C — mô phỏng chậm:** Xây handler sinh nhiều phản hồi và client đọc chậm. Quan sát `Channel.isWritable()`, số byte chờ ghi và `channelWritabilityChanged()`; thiết kế điểm tạm ngừng sinh dữ liệu và khởi động lại khi Channel cho phép.
+**Exercise C — Simulate slowness:** Build a handler producing many replies with a slow-reading client. Observe `Channel.isWritable()`, pending write bytes, and `channelWritabilityChanged()`; design where to pause data generation and resume when allowed.
 
-Tự trả lời các câu sau trước khi học sâu hơn:
+Answer these yourself before moving deeper:
 
-1. `SelectionKey.isReadable()` báo true có thể chứng minh một request đã đủ byte hay chưa? Vì sao?
-2. Sự khác nhau giữa `ByteBuf.readableBytes() > 0` và decoder phát một message là gì?
-3. Vì sao `channelReadComplete()` không thể dùng làm ký hiệu “cuối request TCP”?
-4. `OP_WRITE`, `Channel.isWritable()` và future `writeAndFlush()` bảo đảm những điều khác nhau nào?
-5. Vì sao `channelActive()` không đủ để khẳng định kết nối TLS đã sẵn sàng xử lý request?
-6. Nếu một phản hồi đã ghi xong mà client báo chưa nhận được kết quả nghiệp vụ, cần xác minh tại tầng nào?
+1. Does `SelectionKey.isReadable()` returning true prove a request has enough bytes? Why?
+2. What is the difference between `ByteBuf.readableBytes() > 0` and a decoder emitting a message?
+3. Why can't `channelReadComplete()` serve as an "end of TCP request" marker?
+4. What different things do `OP_WRITE`, `Channel.isWritable()`, and a `writeAndFlush()` future guarantee?
+5. Why is `channelActive()` insufficient to claim a TLS connection is ready for requests?
+6. If a reply finished writing yet the client reports not receiving the business outcome, which layers need verification?
 
-**Tiêu chí hoàn thành:** bạn có thể phân biệt bốn lớp trạng thái bằng ví dụ cụ thể, dựng pipeline có framing decoder và viết test cho dữ liệu bị chia/gộp. Từ đó, các chủ đề `ByteBuf`, backpressure, TLS và lập trình không chặn với `EventLoop` sẽ dễ hiểu và ít lỗi hơn.
+**Completion criteria:** you can distinguish the four state layers with concrete examples, build a pipeline with a framing decoder, and write tests for split/coalesced data. From here, `ByteBuf`, backpressure, TLS, and non-blocking `EventLoop` programming become much clearer and less error-prone.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [Java NIO `SelectionKey` (Java SE API)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/SelectionKey.html): các operation readiness.
-- [Java NIO `SocketChannel` (Java SE API)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/SocketChannel.html): non-blocking read/write và connect.
-- [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html): Channel, EventLoop, pipeline và handler.
-- [`LengthFieldBasedFrameDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html): thông số và giới hạn frame.
-- [`EmbeddedChannel` API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html): kiểm thử inbound/outbound.
-- [Netty reference-counted objects](https://netty.io/wiki/reference-counted-objects.html): trách nhiệm quản lý bộ nhớ khi chuyển giao ByteBuf.
+- [Java NIO `SelectionKey` (Java SE API)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/SelectionKey.html): readiness operations.
+- [Java NIO `SocketChannel` (Java SE API)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/SocketChannel.html): non-blocking read/write and connect.
+- [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html): Channel, EventLoop, pipeline, and handlers.
+- [`LengthFieldBasedFrameDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html): parameters and frame limits.
+- [`EmbeddedChannel` API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html): inbound/outbound testing.
+- [Netty reference-counted objects](https://netty.io/wiki/reference-counted-objects.html): memory management responsibilities when passing `ByteBuf`s.
 
-*Phạm vi phiên bản:* ví dụ Netty sử dụng các API của dòng 4.x; hãy chọn dependency và hành vi tương ứng với phiên bản dự án đang triển khai.
+*Version scope:* Netty examples use 4.x APIs; choose dependencies and behaviors matching your project's target version.

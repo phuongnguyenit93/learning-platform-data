@@ -1,56 +1,56 @@
-# Xây dựng ứng dụng MVC tối giản không phụ thuộc nền tảng
+# Building a Minimal Platform-Independent MVC Application
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Trong bài thực hành này, bạn sẽ xây dựng một ứng dụng quản lý sách nhỏ theo Model–View–Controller (MVC). Ứng dụng hỗ trợ xem danh sách, tìm kiếm và thêm sách. Phần lõi được viết bằng Java thuần, không phụ thuộc Spring MVC, Servlet API, JavaFX hay một framework giao diện cụ thể.
+In this hands-on exercise, you will build a small book management application following Model–View–Controller (MVC). The application supports listing, searching, and adding books. The core is written in plain Java, without depending on Spring MVC, Servlet API, JavaFX, or any specific UI framework.
 
-Ta dùng giao diện dòng lệnh làm một View adapter để có thể chạy ứng dụng ngay. Sau đó, bài học chỉ ra cách thay View dòng lệnh bằng View HTML và HTTP adapter mà không phải viết lại quy tắc nghiệp vụ.
+We use a command-line interface as a View adapter so the application can run immediately. Afterward, the lesson shows how to replace the console View with an HTML View and HTTP adapter without rewriting business rules.
 
-Sau khi hoàn thành, bạn sẽ có thể:
+After completing this exercise, you will be able to:
 
-- Phân chia Model, View và Controller theo trách nhiệm.
-- Tách use case khỏi database và framework.
-- Dùng interface để đảo chiều phụ thuộc của persistence.
-- Chuyển request hoặc thao tác người dùng thành command.
-- Trả dữ liệu trình bày qua View Model.
-- Kiểm tra validation đầu vào và invariant nghiệp vụ ở đúng tầng.
-- Thay adapter giao diện hoặc lưu trữ mà không thay đổi phần lõi.
+- Separate Model, View, and Controller by responsibility.
+- Decouple use cases from databases and frameworks.
+- Use an interface to invert the persistence dependency.
+- Convert user requests or actions into commands.
+- Return presentation data via a View Model.
+- Validate input and business invariants at the right layers.
+- Replace the UI or storage adapter without modifying the core.
 
-**Yêu cầu:** JDK 17 trở lên và một terminal. Không cần Maven, Gradle hoặc thư viện bên ngoài. Bài dùng Java 17 record, switch expression dạng cơ bản và collection API.
+**Requirements:** JDK 17 or later and a terminal. No Maven, Gradle, or external libraries required. The exercise uses Java 17 records, basic switch expressions, and the collection API.
 
-## 2. Ứng dụng sẽ được xây dựng
+## 2. The Application to Build
 
-Người dùng có thể chọn một trong các thao tác:
+Users can choose one of the following operations:
 
-| Lựa chọn | Hành vi |
+| Choice | Behavior |
 |---|---|
-| 1 | Xem toàn bộ sách |
-| 2 | Tìm sách theo tiêu đề, tác giả hoặc ISBN |
-| 3 | Thêm sách mới |
-| 0 | Thoát ứng dụng |
+| 1 | View all books |
+| 2 | Search books by title, author, or ISBN |
+| 3 | Add a new book |
+| 0 | Exit application |
 
-Mỗi sách có mã định danh, tiêu đề, tác giả và ISBN. Ứng dụng kiểm tra trường bắt buộc và từ chối ISBN trùng. Dữ liệu được lưu trong bộ nhớ để bài tập tập trung vào MVC; khi ứng dụng kết thúc, dữ liệu mẫu sẽ mất.
+Each book has an identifier, title, author, and ISBN. The application validates required fields and rejects duplicate ISBNs. Data is stored in memory so the exercise focuses on MVC; when the application exits, sample data is lost.
 
-Luồng xử lý:
+Processing flow:
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng] --> V[ConsoleBookView]
-    V -->|Thao tác và input| C[BookController]
-    C -->|Gọi use case| S[BookService]
-    S -->|Đọc/ghi qua interface| R[BookRepository]
+    U[User] --> V[ConsoleBookView]
+    V -->|Action and input| C[BookController]
+    C -->|Invoke use case| S[BookService]
+    S -->|Read/write via interface| R[BookRepository]
     I[InMemoryBookRepository] -. implements .-> R
     I --> S
     S --> C
-    C -->|View Model / kết quả| V
+    C -->|View Model / result| V
     V --> U
 ~~~
 
-Trong bài này, Model gồm Domain Model và application service thực hiện use case. Repository interface là hợp đồng lưu trữ mà application cần; implementation trong bộ nhớ thuộc infrastructure. Controller điều phối thao tác và chuyển kết quả thành dữ liệu dành cho View. View nhận input và trình bày kết quả.
+In this exercise, the Model consists of the Domain Model and the application service executing use cases. The repository interface is the storage contract needed by the application; the in-memory implementation belongs to infrastructure. The Controller coordinates actions and converts results into data for the View. The View receives input and presents results.
 
-## 3. Tạo cấu trúc dự án
+## 3. Create the Project Structure
 
-Tạo các thư mục và file sau:
+Create the following directories and files:
 
 ~~~text
 mvc-books/
@@ -84,11 +84,11 @@ mvc-books/
             BookControllerSmokeTest.java
 ~~~
 
-Package được chia theo trách nhiệm. Không bắt buộc dự án nào cũng cần nhiều package như vậy; với bài tập này, cách chia giúp nhìn rõ phần miền, use case, adapter lưu trữ và giao diện.
+Packages are divided by responsibility. Not every project requires this many packages; for this exercise, this layout makes the domain, use cases, storage adapter, and UI clearly visible.
 
-## 4. Xây dựng Model: Domain Entity và lỗi nghiệp vụ
+## 4. Build the Model: Domain Entity and Business Exceptions
 
-Tạo `domain/Book.java`:
+Create `domain/Book.java`:
 
 ~~~java
 package demo.mvc.domain;
@@ -99,45 +99,45 @@ import java.util.UUID;
 
 public record Book(UUID id, String title, String author, String isbn) {
     public Book {
-        Objects.requireNonNull(id, "id không được null");
+        Objects.requireNonNull(id, "id must not be null");
         title = required(title, "title");
         author = required(author, "author");
         isbn = required(isbn, "isbn")
                 .replaceAll("[\\s-]", "")
                 .toUpperCase(Locale.ROOT);
         if (isbn.isBlank()) {
-            throw new IllegalArgumentException("isbn không hợp lệ");
+            throw new IllegalArgumentException("isbn is invalid");
         }
     }
 
     private static String required(String value, String field) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(field + " không được để trống");
+            throw new IllegalArgumentException(field + " must not be blank");
         }
         return value.trim();
     }
 }
 ~~~
 
-`Book` là Domain Model. Constructor bảo vệ invariant tối thiểu: ID, tiêu đề, tác giả và ISBN phải có giá trị. ISBN được chuẩn hóa bằng cách bỏ khoảng trắng, dấu gạch nối và chuyển thành chữ hoa. Vì chuẩn hóa nằm trong Model, mọi nguồn tạo sách đều có cùng quy tắc, dù dữ liệu đến từ console, HTTP hay import.
+`Book` is the Domain Model. The constructor enforces minimal invariants: ID, title, author, and ISBN must have values. The ISBN is normalized by removing whitespace and hyphens and converting to uppercase. Because normalization lives in the Model, all sources creating a book share the same rule, whether data comes from the console, HTTP, or an import.
 
-Tạo `domain/DuplicateIsbnException.java`:
+Create `domain/DuplicateIsbnException.java`:
 
 ~~~java
 package demo.mvc.domain;
 
 public final class DuplicateIsbnException extends RuntimeException {
     public DuplicateIsbnException(String isbn) {
-        super("ISBN đã tồn tại: " + isbn);
+        super("ISBN already exists: " + isbn);
     }
 }
 ~~~
 
-Đây là lỗi nghiệp vụ có ý nghĩa cụ thể. Controller có thể chuyển lỗi này thành thông báo phù hợp với form; View không cần biết cách database phát hiện trùng.
+This is a business exception with specific meaning. The Controller can translate this error into a message suitable for the form; the View does not need to know how the database detects duplicates.
 
-## 5. Khai báo hợp đồng lưu trữ
+## 5. Declare the Storage Contract
 
-Tạo `application/BookRepository.java`:
+Create `application/BookRepository.java`:
 
 ~~~java
 package demo.mvc.application;
@@ -153,11 +153,11 @@ public interface BookRepository {
 }
 ~~~
 
-`BookService` cần đọc và lưu sách, nhưng không cần biết dữ liệu nằm trong `Map`, file, PostgreSQL hay một dịch vụ từ xa. Interface này là port của application layer. Adapter lưu trữ sẽ triển khai hợp đồng đó.
+`BookService` needs to read and save books, but it does not need to know whether data resides in a `Map`, a file, PostgreSQL, or a remote service. This interface is a port of the application layer. The storage adapter implements that contract.
 
-## 6. Viết application service
+## 6. Write the Application Service
 
-Tạo `application/BookService.java`:
+Create `application/BookService.java`:
 
 ~~~java
 package demo.mvc.application;
@@ -211,19 +211,19 @@ public final class BookService {
 }
 ~~~
 
-Service thực hiện các use case của ứng dụng:
+The service implements the application's use cases:
 
-- `list()` lấy danh sách sách.
-- `search()` lọc theo tiêu đề, tác giả hoặc ISBN.
-- `create()` tạo Domain Entity, kiểm tra ISBN đã tồn tại và lưu sách.
+- `list()` retrieves the list of books.
+- `search()` filters by title, author, or ISBN.
+- `create()` creates a Domain Entity, checks whether the ISBN already exists, and saves the book.
 
-Service không import `javafx`, `jakarta.servlet`, Spring MVC hoặc kiểu dữ liệu của console. Nó nhận dữ liệu qua tham số và giữ biến tạm trong phạm vi phương thức. Vì vậy, cùng use case có thể được gọi từ nhiều adapter.
+The service does not import `javafx`, `jakarta.servlet`, Spring MVC, or console data types. It receives data through parameters and keeps temporary variables within method scope. Therefore, the same use cases can be invoked from multiple adapters.
 
-Kiểm tra trùng trước khi lưu giúp phản hồi sớm. Khi dùng database thật, hai request đồng thời vẫn có thể cùng vượt qua bước kiểm tra; cần unique constraint trên cột ISBN và chuyển lỗi constraint thành `DuplicateIsbnException` hoặc lỗi nghiệp vụ tương ứng.
+Checking for duplicates before saving provides early feedback. When using a real database, two concurrent requests can still both pass the check; a unique constraint on the ISBN column is needed, and constraint errors should be translated into `DuplicateIsbnException` or an equivalent business error.
 
-## 7. Tạo adapter lưu trữ trong bộ nhớ
+## 7. Create the In-Memory Storage Adapter
 
-Tạo `infrastructure/InMemoryBookRepository.java`:
+Create `infrastructure/InMemoryBookRepository.java`:
 
 ~~~java
 package demo.mvc.infrastructure;
@@ -265,13 +265,13 @@ public final class InMemoryBookRepository implements BookRepository {
 }
 ~~~
 
-Adapter này dùng `ConcurrentHashMap` để bảo vệ thao tác thêm theo ISBN trong trường hợp có nhiều thread. `putIfAbsent` bảo đảm chỉ một sách có thể được thêm cho cùng key trong adapter này. Danh sách được sắp xếp theo tiêu đề để kết quả hiển thị ổn định.
+This adapter uses `ConcurrentHashMap` to protect ISBN insertion when multiple threads are involved. `putIfAbsent` guarantees that only one book can be inserted for the same key in this adapter. The list is sorted by title so displayed results are stable.
 
-Đây là implementation dành cho bài thực hành, không phải database bền vững. Khi thay bằng JDBC hoặc JPA, chỉ cần tạo implementation khác của `BookRepository` và cấu hình composition root để dùng implementation mới.
+This is an implementation for the hands-on exercise, not a durable database. When replacing it with JDBC or JPA, you only need to create another `BookRepository` implementation and configure the composition root to use the new implementation.
 
-## 8. Tạo hợp đồng dữ liệu cho View
+## 8. Create the Data Contract for the View
 
-Không đưa Domain Entity trực tiếp vào View nếu giao diện chỉ cần một phần dữ liệu. Tạo một View Model riêng.
+Do not pass Domain Entities directly to the View if the UI only needs part of the data. Create a dedicated View Model.
 
 `presentation/BookForm.java`:
 
@@ -330,7 +330,7 @@ public record CreateBookResult(
 
     public static CreateBookResult success(UUID id) {
         return new CreateBookResult(
-                true, id, "Đã tạo sách thành công.", Map.of());
+                true, id, "Book created successfully.", Map.of());
     }
 
     public static CreateBookResult failure(
@@ -340,11 +340,11 @@ public record CreateBookResult(
 }
 ~~~
 
-`BookRow` và `BookListPage` là dữ liệu trình bày. `CreateBookResult` mô tả kết quả thao tác và lỗi gắn với trường. Những kiểu này không phụ thuộc HTTP status, template engine hoặc control cụ thể.
+`BookRow` and `BookListPage` are presentation data. `CreateBookResult` describes the operation outcome and field-level errors. These types do not depend on HTTP statuses, template engines, or specific UI controls.
 
-## 9. Viết Controller
+## 9. Write the Controller
 
-Tạo `presentation/BookController.java`:
+Create `presentation/BookController.java`:
 
 ~~~java
 package demo.mvc.presentation;
@@ -374,18 +374,18 @@ public final class BookController {
     public CreateBookResult create(BookForm form) {
         if (form == null) {
             return CreateBookResult.failure(
-                    "Dữ liệu biểu mẫu không hợp lệ.",
-                    Map.of("form", "Vui lòng nhập lại dữ liệu."));
+                    "Invalid form data.",
+                    Map.of("form", "Please re-enter the data."));
         }
 
         Map<String, String> errors = new LinkedHashMap<>();
-        requireText(form.title(), "title", "Tiêu đề", errors);
-        requireText(form.author(), "author", "Tác giả", errors);
+        requireText(form.title(), "title", "Title", errors);
+        requireText(form.author(), "author", "Author", errors);
         requireText(form.isbn(), "isbn", "ISBN", errors);
 
         if (!errors.isEmpty()) {
             return CreateBookResult.failure(
-                    "Vui lòng kiểm tra các trường được đánh dấu.", errors);
+                    "Please check the highlighted fields.", errors);
         }
 
         try {
@@ -396,8 +396,8 @@ public final class BookController {
             return CreateBookResult.success(created.id());
         } catch (DuplicateIsbnException exception) {
             return CreateBookResult.failure(
-                    "Không thể tạo sách.",
-                    Map.of("isbn", "ISBN này đã được sử dụng."));
+                    "Unable to create book.",
+                    Map.of("isbn", "This ISBN is already in use."));
         }
     }
 
@@ -407,7 +407,7 @@ public final class BookController {
             String label,
             Map<String, String> errors) {
         if (value == null || value.isBlank()) {
-            errors.put(field, label + " không được để trống.");
+            errors.put(field, label + " must not be blank.");
         }
     }
 
@@ -424,13 +424,13 @@ public final class BookController {
 }
 ~~~
 
-Controller tiếp nhận thao tác từ View, gọi Service và chuẩn bị dữ liệu trình bày. Validation trong Controller giúp phản hồi lỗi nhập liệu ngay trên form. `Book` vẫn tự bảo vệ invariant và Service vẫn kiểm tra ISBN duy nhất; không được chỉ dựa vào Controller vì Service có thể được gọi từ một adapter khác.
+The Controller receives actions from the View, invokes the Service, and prepares presentation data. Validation in the Controller provides immediate input error feedback on the form. `Book` still protects its own invariants and the Service still checks ISBN uniqueness; you must not rely solely on the Controller because the Service may be called from another adapter.
 
-Controller trả `BookListPage` thay vì trả `Book` trực tiếp. Nhờ vậy, View chỉ phụ thuộc vào dữ liệu nó cần hiển thị. Phương thức `toPage` chuyển Domain Entity thành View Model tại ranh giới presentation.
+The Controller returns `BookListPage` instead of returning `Book` directly. Thus, the View only depends on the data it needs to display. The `toPage` method converts Domain Entities into a View Model at the presentation boundary.
 
-## 10. Định nghĩa View và triển khai giao diện dòng lệnh
+## 10. Define the View and Implement the Command-Line Interface
 
-Tạo `view/BookView.java`:
+Create `view/BookView.java`:
 
 ~~~java
 package demo.mvc.view;
@@ -444,9 +444,9 @@ public interface BookView {
 }
 ~~~
 
-Interface này mô tả khả năng trình bày kết quả. Controller không cần biết View dùng terminal, HTML, JavaFX hay một UI toolkit khác.
+This interface describes the capability to present results. The Controller does not need to know whether the View uses a terminal, HTML, JavaFX, or another UI toolkit.
 
-Tạo `view/ConsoleBookView.java`:
+Create `view/ConsoleBookView.java`:
 
 ~~~java
 package demo.mvc.view;
@@ -477,12 +477,12 @@ public final class ConsoleBookView implements BookView {
         boolean running = true;
         while (running) {
             output.println();
-            output.println("=== QUẢN LÝ SÁCH ===");
-            output.println("1. Xem danh sách");
-            output.println("2. Tìm kiếm");
-            output.println("3. Thêm sách");
-            output.println("0. Thoát");
-            output.print("Chọn: ");
+            output.println("=== BOOK MANAGEMENT ===");
+            output.println("1. List books");
+            output.println("2. Search");
+            output.println("3. Add book");
+            output.println("0. Exit");
+            output.print("Choose: ");
 
             String choice = input.nextLine().trim();
             switch (choice) {
@@ -490,22 +490,22 @@ public final class ConsoleBookView implements BookView {
                 case "2" -> searchBooks();
                 case "3" -> createBook();
                 case "0" -> running = false;
-                default -> output.println("Lựa chọn không hợp lệ.");
+                default -> output.println("Invalid choice.");
             }
         }
-        output.println("Đã thoát ứng dụng.");
+        output.println("Application exited.");
     }
 
     private void searchBooks() {
-        output.print("Nhập từ khóa: ");
+        output.print("Enter keyword: ");
         String query = input.nextLine();
         showBookList(controller.search(query));
     }
 
     private void createBook() {
-        output.print("Tiêu đề: ");
+        output.print("Title: ");
         String title = input.nextLine();
-        output.print("Tác giả: ");
+        output.print("Author: ");
         String author = input.nextLine();
         output.print("ISBN: ");
         String isbn = input.nextLine();
@@ -522,9 +522,9 @@ public final class ConsoleBookView implements BookView {
     @Override
     public void showBookList(BookListPage page) {
         output.println();
-        output.println("--- DANH SÁCH SÁCH ---");
+        output.println("--- BOOK LIST ---");
         if (page.isEmpty()) {
-            output.println("Không tìm thấy sách phù hợp.");
+            output.println("No matching books found.");
             return;
         }
 
@@ -543,11 +543,11 @@ public final class ConsoleBookView implements BookView {
 }
 ~~~
 
-`ConsoleBookView` phụ thuộc vào `BookController` để phát thao tác và nhận kết quả. Nó chỉ xử lý nhập/xuất terminal. Nếu đổi sang giao diện web, phần nhập liệu và render sẽ thay đổi; `BookService`, `Book`, repository port và phần lớn Controller/View Model vẫn có thể được giữ lại.
+`ConsoleBookView` depends on `BookController` to dispatch actions and receive results. It only handles terminal input/output. If switched to a web UI, input handling and rendering change; `BookService`, `Book`, the repository port, and most of the Controller/View Model can still be retained.
 
-## 11. Composition Root: lắp ghép các thành phần
+## 11. Composition Root: Wire the Components Together
 
-Tạo `Main.java`:
+Create `Main.java`:
 
 ~~~java
 package demo.mvc;
@@ -573,13 +573,13 @@ public final class Main {
 }
 ~~~
 
-`Main` là composition root: nơi tạo implementation cụ thể và nối các dependency. Các lớp nghiệp vụ không tự tìm hoặc tự tạo dependency của mình. Khi thay `InMemoryBookRepository` bằng `JdbcBookRepository`, thay đổi chủ yếu nằm ở chỗ lắp ghép này.
+`Main` is the composition root: the place where concrete implementations are instantiated and dependencies are wired. Business classes do not look up or instantiate their own dependencies. When replacing `InMemoryBookRepository` with `JdbcBookRepository`, changes mainly occur in this wiring location.
 
-## 12. Biên dịch và chạy ứng dụng
+## 12. Compile and Run the Application
 
-Mở terminal tại thư mục `mvc-books`.
+Open a terminal in the `mvc-books` directory.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force out | Out-Null
@@ -588,7 +588,7 @@ javac -d out $files
 java -cp out demo.mvc.Main
 ~~~
 
-Trên macOS/Linux hoặc shell có `find`:
+On macOS/Linux or a shell with `find`:
 
 ~~~bash
 mkdir -p out
@@ -596,31 +596,31 @@ javac -d out $(find src/main/java -name '*.java')
 java -cp out demo.mvc.Main
 ~~~
 
-Nếu biên dịch thành công, menu quản lý sách xuất hiện. Thử thêm một sách, liệt kê, tìm theo một phần tiêu đề rồi thêm lại cùng ISBN để quan sát lỗi trùng.
+If compilation succeeds, the book management menu appears. Try adding a book, listing, searching by a partial title, and then adding the same ISBN again to observe the duplicate error.
 
-Ví dụ phiên chạy:
+Example session:
 
 ~~~text
-=== QUẢN LÝ SÁCH ===
-1. Xem danh sách
-2. Tìm kiếm
-3. Thêm sách
-0. Thoát
-Chọn: 3
-Tiêu đề: Clean Architecture
-Tác giả: Robert C. Martin
+=== BOOK MANAGEMENT ===
+1. List books
+2. Search
+3. Add book
+0. Exit
+Choose: 3
+Title: Clean Architecture
+Author: Robert C. Martin
 ISBN: 978-0132350884
-Đã tạo sách thành công.
+Book created successfully.
 
---- DANH SÁCH SÁCH ---
+--- BOOK LIST ---
 6c2d... | Clean Architecture | Robert C. Martin | 9780132350884
 ~~~
 
-ID thực tế được sinh ngẫu nhiên nên mỗi lần chạy sẽ khác.
+The actual ID is randomly generated so it will differ on each run.
 
-## 13. Kiểm tra hành vi Controller không cần framework
+## 13. Test Controller Behavior Without a Framework
 
-Vì `BookController` không phụ thuộc Spring hoặc Servlet API, có thể kiểm tra nó bằng một chương trình Java nhỏ. Tạo `src/test/java/demo/mvc/BookControllerSmokeTest.java`:
+Because `BookController` does not depend on Spring or the Servlet API, it can be tested with a small Java program. Create `src/test/java/demo/mvc/BookControllerSmokeTest.java`:
 
 ~~~java
 package demo.mvc;
@@ -638,26 +638,26 @@ public final class BookControllerSmokeTest {
         var controller = new BookController(new BookService(repository));
 
         var invalid = controller.create(
-                new BookForm(" ", "Tác giả", "9780000000001"));
-        check(!invalid.success(), "Form rỗng phải bị từ chối");
+                new BookForm(" ", "Author", "9780000000001"));
+        check(!invalid.success(), "Blank form must be rejected");
         check(invalid.fieldErrors().containsKey("title"),
-                "Phải có lỗi ở trường title");
+                "There must be an error on the title field");
 
         var created = controller.create(new BookForm(
                 "Clean Architecture",
                 "Robert C. Martin",
                 "978-0132350884"));
-        check(created.success(), "Sách hợp lệ phải được tạo");
+        check(created.success(), "Valid book must be created");
 
         var duplicate = controller.create(new BookForm(
-                "Bản sao", "Tác giả khác", "9780132350884"));
-        check(!duplicate.success(), "ISBN trùng phải bị từ chối");
+                "Copy", "Another Author", "9780132350884"));
+        check(!duplicate.success(), "Duplicate ISBN must be rejected");
         check(duplicate.fieldErrors().containsKey("isbn"),
-                "Lỗi trùng phải gắn với trường isbn");
+                "Duplicate error must be attached to the isbn field");
 
         var results = controller.search("clean");
         check(results.rows().size() == 1,
-                "Tìm kiếm phải trả về đúng một sách");
+                "Search must return exactly one book");
 
         System.out.println("PASS: BookController smoke test");
     }
@@ -670,7 +670,7 @@ public final class BookControllerSmokeTest {
 }
 ~~~
 
-Biên dịch cả source chính và test rồi chạy:
+Compile both main and test sources and run:
 
 ~~~powershell
 New-Item -ItemType Directory -Force out | Out-Null
@@ -679,19 +679,19 @@ javac -d out $files
 java -cp out demo.mvc.BookControllerSmokeTest
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PASS: BookController smoke test
 ~~~
 
-Đây là smoke test không dùng test framework để giữ bài tập không phụ thuộc thư viện. Trong dự án thực tế, có thể chuyển các tình huống này thành JUnit test, thêm fake/mock cho các dependency và kiểm tra cả lỗi persistence.
+This is a smoke test without a test framework to keep the exercise dependency-free. In a real project, these scenarios can be converted into JUnit tests, adding fakes/mocks for dependencies and testing persistence failures as well.
 
-## 14. Thay adapter console bằng adapter web
+## 14. Replace the Console Adapter with a Web Adapter
 
-Phần lõi không biết request HTTP, status code hoặc template engine. Một ứng dụng Spring MVC có thể tạo adapter web nhận request, gọi Controller lõi và chuyển kết quả thành Model/View/redirect.
+The core has no knowledge of HTTP requests, status codes, or template engines. A Spring MVC application can create a web adapter that receives requests, calls the core Controller, and converts the result into a Model/View/redirect.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 @Controller
@@ -728,71 +728,71 @@ public class BookHttpAdapter {
 }
 ~~~
 
-Đây là adapter minh họa; cần các import Spring MVC và đăng ký `BookController` lõi cùng dependency của nó thành bean. Trong ứng dụng thực tế, có thể đặt tên lớp là `BookWebController` để phân biệt rõ HTTP adapter với Controller độc lập nền tảng. Có thể dùng Bean Validation trên Form DTO và `BindingResult` ở adapter web; phần kiểm tra invariant và quy tắc nghiệp vụ vẫn phải được giữ trong core.
+This is an illustrative adapter; it requires Spring MVC imports and registering the core `BookController` along with its dependencies as beans. In a real application, you might name the class `BookWebController` to clearly distinguish the HTTP adapter from the platform-independent Controller. You can use Bean Validation on the Form DTO and `BindingResult` in the web adapter; invariant checks and business rules must still remain in the core.
 
-Template `books/list.html` có thể lặp qua `page.rows()` để hiển thị danh sách; `books/form.html` hiển thị `result.fieldErrors`. Nếu thay console bằng web, chỉ adapter và View thay đổi. Domain Model, Service và repository contract vẫn không cần import Spring MVC.
+The `books/list.html` template can iterate over `page.rows()` to display the list; `books/form.html` displays `result.fieldErrors`. When replacing the console with the web, only the adapter and View change. The Domain Model, Service, and repository contract still do not need Spring MVC imports.
 
-Với một dự án web thuần, cũng có thể bỏ Controller lõi và để `BookWebController` gọi trực tiếp `BookService`. Bài tập giữ Controller độc lập để thể hiện rõ cách tách điều phối và dữ liệu trình bày khỏi nền tảng giao diện.
+For a pure web project, you could also omit the core Controller and have `BookWebController` call `BookService` directly. This exercise keeps the independent Controller to clearly demonstrate how to separate coordination and presentation data from the UI platform.
 
-## 15. Kiểm tra ranh giới kiến trúc
+## 15. Verify Architectural Boundaries
 
-Sau khi chạy ứng dụng, xem lại các import và dependency:
+After running the application, review the imports and dependencies:
 
-| Thành phần | Được biết | Không nên biết |
+| Component | Allowed to know | Should not know |
 |---|---|---|
-| `Book` | Java cơ bản và quy tắc miền | Spring, Servlet, console, database driver |
-| `BookService` | Domain Model và `BookRepository` interface | HTTP request, template, `System.in`, JDBC cụ thể |
-| `BookRepository` | Hợp đồng đọc/ghi sách | Cách View hiển thị dữ liệu |
-| `InMemoryBookRepository` | Repository interface và collection Java | Controller, FXML, HTML template |
-| `BookController` | Service, Form và View Model | Terminal, Servlet API, Spring annotation |
-| `ConsoleBookView` | Controller và I/O terminal | SQL hoặc quy tắc ISBN duy nhất |
-| `Main` | Các implementation cụ thể để lắp ghép | Quy tắc nghiệp vụ chi tiết |
+| `Book` | Basic Java and domain rules | Spring, Servlet, console, database driver |
+| `BookService` | Domain Model and `BookRepository` interface | HTTP request, template, `System.in`, specific JDBC |
+| `BookRepository` | Book read/write contract | How the View displays data |
+| `InMemoryBookRepository` | Repository interface and Java collections | Controller, FXML, HTML template |
+| `BookController` | Service, Form, and View Model | Terminal, Servlet API, Spring annotations |
+| `ConsoleBookView` | Controller and terminal I/O | SQL or ISBN uniqueness rules |
+| `Main` | Concrete implementations for wiring | Detailed business rules |
 
-Dependency direction quan trọng hơn số lượng package. Application phụ thuộc vào repository abstraction; implementation lưu trữ phụ thuộc vào abstraction để triển khai nó. Domain không cần biết adapter nào đang được sử dụng.
+Dependency direction matters more than package count. The application depends on the repository abstraction; the storage implementation depends on the abstraction to implement it. The domain does not need to know which adapter is being used.
 
-## 16. Bài tập mở rộng
+## 16. Extension Exercises
 
-Hoàn thành các thay đổi sau để củng cố ranh giới MVC:
+Complete the following changes to reinforce MVC boundaries:
 
-1. **Thêm cập nhật sách:** tạo use case `rename` và kiểm tra ID sách tồn tại trước khi cập nhật.
-2. **Thêm xóa sách:** xác định kết quả khi ID không tồn tại và không để View truy cập Repository trực tiếp.
-3. **Thêm sắp xếp:** cho phép sắp xếp theo tiêu đề hoặc tác giả; giữ quy tắc sắp xếp ở application/query layer.
-4. **Thêm phân trang:** đưa page number và page size vào query model; giới hạn page size ở server.
-5. **Thêm repository lưu file:** tạo adapter khác của `BookRepository`, giữ nguyên `BookService` nếu hợp đồng không đổi.
-6. **Thêm database:** triển khai JDBC/JPA adapter và unique constraint cho ISBN.
-7. **Thêm web View:** tạo Spring MVC adapter và template; không đưa `HttpServletRequest` vào `BookService`.
-8. **Thêm quyền:** truyền Actor đã xác thực vào use case và kiểm tra quyền trên từng sách.
+1. **Add book update:** create a `rename` use case and verify the book ID exists before updating.
+2. **Add book deletion:** define the outcome when an ID does not exist and do not let the View access the Repository directly.
+3. **Add sorting:** allow sorting by title or author; keep sorting rules in the application/query layer.
+4. **Add pagination:** include page number and page size in the query model; cap page size on the server.
+5. **Add a file-based repository:** create another adapter of `BookRepository`, keeping `BookService` unchanged if the contract does not change.
+6. **Add a database:** implement a JDBC/JPA adapter and a unique constraint for ISBN.
+7. **Add a web View:** create a Spring MVC adapter and templates; do not pass `HttpServletRequest` into `BookService`.
+8. **Add authorization:** pass the authenticated Actor into the use case and check permissions per book.
 
-Với mỗi thay đổi, hãy xác định lớp nào phải sửa và lý do. Nếu một thay đổi về giao diện buộc phải sửa Domain Model hoặc SQL, xem lại hướng phụ thuộc.
+For each change, identify which classes must be modified and why. If a UI change forces changes to the Domain Model or SQL, review the dependency direction.
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion Criteria
 
-Bạn hoàn thành bài khi có thể xác nhận:
+You have completed the exercise when you can confirm:
 
-- [ ] Ứng dụng biên dịch và chạy bằng JDK 17 trở lên.
-- [ ] Có thể liệt kê, tìm kiếm và thêm sách.
-- [ ] Form thiếu tiêu đề, tác giả hoặc ISBN bị từ chối với lỗi theo trường.
-- [ ] ISBN được chuẩn hóa và không thể thêm trùng.
-- [ ] Controller không truy cập trực tiếp repository hoặc database.
-- [ ] View không chứa quy tắc nghiệp vụ hoặc truy vấn dữ liệu.
-- [ ] Service không phụ thuộc HTTP, console hoặc framework UI.
-- [ ] Có thể thay repository implementation qua composition root.
-- [ ] Smoke test chạy và in `PASS: BookController smoke test`.
+- [ ] The application compiles and runs with JDK 17 or later.
+- [ ] Books can be listed, searched, and added.
+- [ ] Forms missing title, author, or ISBN are rejected with field-level errors.
+- [ ] ISBNs are normalized and duplicates cannot be added.
+- [ ] The Controller does not access the repository or database directly.
+- [ ] The View contains no business rules or data queries.
+- [ ] The Service does not depend on HTTP, console, or UI frameworks.
+- [ ] The repository implementation can be swapped via the composition root.
+- [ ] The smoke test runs and prints `PASS: BookController smoke test`.
 
-## 18. Lỗi thường gặp khi thực hành
+## 18. Common Mistakes During Practice
 
-- **Đặt SQL trong Controller:** làm Controller phụ thuộc persistence và khó kiểm thử.
-- **Để View tự kiểm tra ISBN trùng:** quy tắc bị gắn với một giao diện và có thể bị bỏ qua bởi adapter khác.
-- **Trả Domain Entity trực tiếp cho View:** giao diện bị phụ thuộc cấu trúc miền; dùng View Model khi cần hợp đồng trình bày riêng.
-- **Để Service đọc `System.in` hoặc ghi `System.out`:** application layer bị gắn với console.
-- **Tạo Repository bằng `new` trong Service:** khó thay adapter và khó kiểm thử; tiêm qua constructor.
-- **Chỉ kiểm tra ISBN ở Controller:** Service có thể được gọi từ đường khác; invariant cần được bảo vệ ở Model/application và storage.
-- **Cho rằng kiểm tra trùng trước khi insert đủ an toàn:** database thực tế cần unique constraint để xử lý request đồng thời.
-- **Dùng một singleton mutable để giữ sách đang chọn:** request hoặc màn hình khác có thể ghi đè state; dùng biến cục bộ hoặc state có scope rõ.
-- **Tạo quá nhiều lớp chuyển tiếp:** mỗi abstraction nên tạo ranh giới hoặc trách nhiệm có ý nghĩa.
+- **Putting SQL in the Controller:** couples the Controller to persistence and makes it hard to test.
+- **Letting the View check duplicate ISBNs itself:** the rule becomes tied to one UI and can be bypassed by another adapter.
+- **Returning Domain Entities directly to the View:** the UI becomes coupled to domain structure; use a View Model when a separate presentation contract is needed.
+- **Letting the Service read `System.in` or write `System.out`:** the application layer becomes tied to the console.
+- **Instantiating the Repository with `new` inside the Service:** makes swapping adapters and testing difficult; inject via constructor.
+- **Validating ISBN only in the Controller:** the Service can be invoked from other paths; invariants need protection in the Model/application and storage.
+- **Assuming pre-insert duplicate checking alone is safe:** real databases need a unique constraint to handle concurrent requests.
+- **Using a mutable singleton to hold the currently selected book:** other requests or screens can overwrite state; use local variables or clearly scoped state.
+- **Creating too many pass-through classes:** each abstraction should establish a meaningful boundary or responsibility.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Ứng dụng nhỏ này thể hiện MVC bằng một phần lõi Java độc lập nền tảng: Domain Model bảo vệ dữ liệu, application service thực hiện use case, Controller điều phối thao tác và tạo View Model, còn View nhận input và trình bày kết quả. Repository interface tách use case khỏi cách lưu trữ; composition root nối các implementation cụ thể.
+This small application demonstrates MVC with a platform-independent Java core: the Domain Model protects data, the application service executes use cases, the Controller coordinates actions and builds View Models, and the View receives input and presents results. The Repository interface decouples use cases from storage; the composition root wires concrete implementations.
 
-Console chỉ là một adapter để chạy bài tập. Khi chuyển sang Spring MVC, JavaFX hoặc một giao diện khác, adapter đầu vào/đầu ra có thể thay đổi trong khi Model và use case vẫn giữ nguyên. Giá trị của thiết kế nằm ở ranh giới trách nhiệm và hướng phụ thuộc rõ ràng, giúp ứng dụng dễ kiểm thử, dễ thay đổi và không bị khóa vào một nền tảng.
+The console is merely an adapter to run the exercise. When moving to Spring MVC, JavaFX, or another interface, the input/output adapter can change while the Model and use cases remain intact. The value of the design lies in clear responsibility boundaries and dependency direction, making the application easier to test, easier to change, and free from lock-in to a single platform.

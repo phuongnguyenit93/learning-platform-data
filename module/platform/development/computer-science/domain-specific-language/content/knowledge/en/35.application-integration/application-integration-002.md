@@ -1,21 +1,21 @@
-# API của host
+# Host API
 
-## 1. API của host trong tích hợp ứng dụng DSL là gì?
+## 1. What is a Host API in DSL Application Integration?
 
-Trong một ứng dụng có nhúng ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), **host** là ứng dụng hoặc nền tảng chứa DSL runtime, compiler, editor hay plugin engine. Host có thể là một IDE, server, desktop application, workflow platform hoặc một dịch vụ nghiệp vụ.
+In an application with an embedded Domain-Specific Language (DSL), the **host** is the application or platform that houses the DSL runtime, compiler, editor, or plugin engine. A host can be an IDE, server, desktop application, workflow platform, or business service.
 
-**API của host (host API)** là tập hợp interface, service, context, event và capability mà host cung cấp để chương trình DSL, plugin hoặc extension tương tác với ứng dụng chủ.
+A **host API** is the set of interfaces, services, contexts, events, and capabilities that the host provides so a DSL program, plugin, or extension can interact with the host application.
 
-Ví dụ, một workflow DSL được nhúng trong ứng dụng quản lý đơn hàng có thể cần:
+For example, a workflow DSL embedded in an order management application may need to:
 
-- Đọc thông tin đơn hàng.
-- Kiểm tra quyền của người dùng.
-- Ghi một quyết định vào hệ thống.
-- Phát event để các thành phần khác xử lý.
-- Ghi log và báo tiến độ.
-- Truy cập cấu hình hoặc tài nguyên được host quản lý.
+- Read order information.
+- Check user permissions.
+- Record a decision in the system.
+- Emit events for other components to handle.
+- Write logs and report progress.
+- Access configurations or resources managed by the host.
 
-Thay vì cho mã DSL truy cập trực tiếp database, file system hoặc object nội bộ của ứng dụng, host công bố các capability có kiểm soát:
+Instead of letting DSL code directly access the database, filesystem, or internal application objects, the host exposes controlled capabilities:
 
 ~~~text
 DSL source
@@ -36,87 +36,87 @@ Host API boundary
     +---- Resource resolver
 ~~~
 
-Host API là hợp đồng giữa DSL runtime và ứng dụng chủ. Nó cho phép DSL thực hiện công việc trong môi trường thực tế, đồng thời giúp host kiểm soát quyền, vòng đời, dữ liệu và tác dụng phụ.
+The host API is the contract between the DSL runtime and the host application. It enables the DSL to do work in a real environment while letting the host control permissions, lifecycle, data, and side effects.
 
-## 2. Vai trò của host và DSL runtime
+## 2. Roles of the Host and the DSL Runtime
 
-Host và DSL runtime có trách nhiệm khác nhau.
+The host and the DSL runtime have distinct responsibilities.
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary responsibility |
 |---|---|
-| Host application | Quản lý người dùng, tài nguyên, cấu hình và dịch vụ của ứng dụng |
-| DSL compiler | Phân tích, kiểm tra kiểu và biên dịch source DSL |
-| DSL runtime | Thực thi chương trình hoặc process đã biên dịch |
-| Host API | Cung cấp capability cho runtime và extension |
-| Adapter | Chuyển contract DSL sang API/service cụ thể của host |
-| Plugin/extension | Bổ sung cú pháp, hàm, validator hoặc hành vi được cho phép |
+| Host application | Manages users, resources, configuration, and application services |
+| DSL compiler | Parses, type-checks, and compiles DSL source |
+| DSL runtime | Executes compiled programs or processes |
+| Host API | Provides capabilities to the runtime and extensions |
+| Adapter | Translates the DSL contract to specific host APIs/services |
+| Plugin/extension | Adds permitted syntax, functions, validators, or behaviors |
 
-Host không nhất thiết phải biết chi tiết mọi câu lệnh DSL. Runtime cũng không nên phụ thuộc vào implementation nội bộ của ứng dụng chủ.
+The host does not necessarily need to know the details of every DSL statement. Likewise, the runtime should not depend on internal implementation details of the host application.
 
-### 2.1 Host chịu trách nhiệm gì?
+### 2.1 What is the Host Responsible For?
 
-Host thường chịu trách nhiệm:
+The host is typically responsible for:
 
-- Khởi tạo và đóng runtime.
-- Cấp configuration và service.
-- Xác thực danh tính và kiểm tra quyền.
-- Quản lý transaction hoặc resource scope.
-- Cung cấp clock, logging và tracing.
-- Phát và nhận event.
-- Quản lý cancellation, timeout và quota.
-- Cô lập execution context giữa các request hoặc tenant.
-- Lưu kết quả và audit theo chính sách của ứng dụng.
+- Initializing and shutting down the runtime.
+- Providing configuration and services.
+- Authenticating identity and checking permissions.
+- Managing transactions or resource scopes.
+- Providing the clock, logging, and tracing.
+- Emitting and receiving events.
+- Managing cancellation, timeouts, and quotas.
+- Isolating execution contexts across requests or tenants.
+- Persisting results and audit records according to application policy.
 
-### 2.2 DSL runtime chịu trách nhiệm gì?
+### 2.2 What is the DSL Runtime Responsible For?
 
-Runtime chịu trách nhiệm:
+The runtime is responsible for:
 
-- Chạy semantics đã định nghĩa của DSL.
-- Quản lý variable, scope và evaluation.
-- Gọi capability qua host API contract.
-- Trả kết quả và diagnostic theo kiểu đã công bố.
-- Tuân thủ cancellation và execution budget.
+- Running the defined semantics of the DSL.
+- Managing variables, scopes, and evaluation.
+- Calling capabilities through the host API contract.
+- Returning results and diagnostics in the published types.
+- Respecting cancellation and execution budgets.
 
-Runtime không nên tự suy đoán quyền truy cập chỉ từ tên hàm hoặc biến trong source DSL.
+The runtime should not infer access permissions solely from function or variable names in the DSL source.
 
-## 3. Xác định ranh giới host API
+## 3. Defining the Host API Boundary
 
-Trước khi thiết kế interface, cần xác định những phần nào được phép đi qua ranh giới.
+Before designing interfaces, you need to determine what is allowed to cross the boundary.
 
-Một số ví dụ:
+Some examples:
 
-| Nhu cầu của DSL | Host API phù hợp |
+| DSL need | Suitable host API |
 |---|---|
-| Tra cứu đơn hàng | OrderReader |
-| Cập nhật trạng thái | OrderCommands |
-| Kiểm tra quyền | Authorization |
-| Gửi thông báo | NotificationPublisher |
-| Ghi audit | AuditSink |
-| Lấy thời gian hiện tại | Clock |
-| Đọc file được cấp quyền | ResourceResolver |
-| Phát event | EventPublisher |
+| Look up an order | OrderReader |
+| Update status | OrderCommands |
+| Check permissions | Authorization |
+| Send notifications | NotificationPublisher |
+| Record audit | AuditSink |
+| Get current time | Clock |
+| Read permitted files | ResourceResolver |
+| Emit events | EventPublisher |
 
-### 3.1 API theo capability
+### 3.1 Capability-Based APIs
 
-Nên cấp cho runtime những capability cụ thể cần thiết. Ví dụ, một policy DSL chỉ cần đọc thông tin đơn hàng có thể nhận OrderReader mà không cần OrderWriter.
+Grant the runtime only the specific capabilities it needs. For example, a policy DSL that only needs to read order information can receive `OrderReader` without receiving `OrderWriter`.
 
-### 3.2 API theo miền nghiệp vụ
+### 3.2 Business-Domain APIs
 
-Tên interface nên phản ánh domain, chẳng hạn PaymentService, CustomerDirectory hoặc InventoryReservation. Tránh công bố một interface tổng quát như ApplicationUtils với hàng trăm method không liên quan.
+Interface names should reflect the domain, such as `PaymentService`, `CustomerDirectory`, or `InventoryReservation`. Avoid exposing a catch-all interface like `ApplicationUtils` with hundreds of unrelated methods.
 
-### 3.3 Giữ implementation phía sau interface
+### 3.3 Keep Implementations Behind Interfaces
 
-Host có thể thay database, message broker hoặc framework nội bộ mà không đổi DSL contract nếu interface công khai vẫn giữ nguyên semantics.
+The host can swap databases, message brokers, or internal frameworks without breaking the DSL contract if the public interfaces preserve their semantics.
 
-### 3.4 Tránh rò rỉ implementation
+### 3.4 Avoid Implementation Leakage
 
-Không nên để API công khai trả về ORM entity, servlet request, UI widget hoặc object nội bộ của framework nếu DSL runtime không cần các chi tiết đó. Dùng DTO hoặc domain value object ổn định.
+Public APIs should not return ORM entities, servlet requests, UI widgets, or internal framework objects if the DSL runtime does not need those details. Use DTOs or stable domain value objects.
 
-## 4. Thiết kế interface của host API
+## 4. Designing Host API Interfaces
 
-Một host API nên nhỏ, có kiểu rõ, mô tả đúng hành vi và dễ mock khi kiểm thử.
+A host API should be small, strongly typed, accurately describe its behavior, and be easy to mock during testing.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface OrderReader {
@@ -132,17 +132,17 @@ public interface OrderCommands {
 }
 ~~~
 
-### 4.1 Interface nhỏ và tập trung
+### 4.1 Small, Focused Interfaces
 
-Tách thao tác đọc và ghi giúp cấp quyền theo nhu cầu. Interface nhỏ cũng giúp test doubles đơn giản và hạn chế dependency.
+Separating reads and writes helps grant permissions on a least-privilege basis. Small interfaces also simplify test doubles and limit dependencies.
 
-### 4.2 Dùng kiểu miền
+### 4.2 Use Domain Types
 
-OrderId, Money, CustomerId và OrderStatus diễn đạt ý nghĩa rõ hơn string hoặc number chung. Kiểu miền giúp compiler và API phát hiện nhầm lẫn sớm.
+`OrderId`, `Money`, `CustomerId`, and `OrderStatus` express meaning more clearly than generic strings or numbers. Domain types help the compiler and API catch mix-ups early.
 
-### 4.3 Trả kết quả có kiểu
+### 4.3 Return Typed Results
 
-Một thao tác nghiệp vụ có thể trả:
+A business operation can return:
 
 ~~~java
 public sealed interface OrderUpdateResult {
@@ -153,27 +153,27 @@ public sealed interface OrderUpdateResult {
 }
 ~~~
 
-Kiểu kết quả tường minh giúp DSL xử lý các outcome đã biết. Lỗi hạ tầng có thể được biểu diễn bằng exception hoặc error result theo contract thống nhất.
+Explicit result types help the DSL handle known outcomes. Infrastructure errors can be represented by exceptions or error results according to a consistent contract.
 
-### 4.4 Không trả null mơ hồ
+### 4.4 Avoid Ambiguous Nulls
 
-Nếu không tìm thấy tài nguyên, dùng Optional hoặc result type. Null không nên đồng thời có nghĩa không tìm thấy, không có quyền, dữ liệu thiếu và service lỗi.
+If a resource is not found, use `Optional` or a result type. Null should not simultaneously mean not found, unauthorized, missing data, and service error.
 
-### 4.5 API đồng bộ và bất đồng bộ
+### 4.5 Synchronous and Asynchronous APIs
 
-Nếu thao tác có thể chờ I/O lâu, host API có thể dùng CompletionStage, Future hoặc abstraction async riêng:
+If an operation may wait on long I/O, the host API can use `CompletionStage`, `Future`, or a dedicated async abstraction:
 
 ~~~java
 CompletionStage<Optional<OrderView>> findById(OrderId id);
 ~~~
 
-Runtime cần định nghĩa cách await, cancellation và timeout cho lời gọi bất đồng bộ.
+The runtime needs to define how asynchronous calls are awaited, cancelled, and timed out.
 
-## 5. Host context và execution context
+## 5. Host Context and Execution Context
 
-DSL runtime thường cần một context cho mỗi lần thực thi. Context chứa thông tin về lần chạy hiện tại và những capability được phép sử dụng.
+The DSL runtime typically needs a context for each execution. The context contains information about the current run and the capabilities permitted for use.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface HostContext {
@@ -186,39 +186,39 @@ public interface HostContext {
 }
 ~~~
 
-Đây là interface minh họa; API thực tế có thể dùng dependency injection thay cho service lookup.
+This is an illustrative interface; real APIs may use dependency injection instead of service lookup.
 
-### 5.1 Execution identity
+### 5.1 Execution Identity
 
-executionId định danh một lần chạy DSL. Nó giúp liên kết log, trace, task, event và audit record.
+`executionId` identifies a single DSL run. It helps correlate logs, traces, tasks, events, and audit records.
 
-### 5.2 Tenant context
+### 5.2 Tenant Context
 
-Ứng dụng nhiều tenant cần giữ tenant identity xuyên suốt execution. Runtime không được dùng context của tenant khác khi tái sử dụng worker hoặc thread.
+Multi-tenant applications must preserve tenant identity throughout the execution. The runtime must not use another tenant's context when reusing a worker or thread.
 
 ### 5.3 Principal
 
-Principal biểu diễn người dùng hoặc service identity mà lần chạy đại diện. Host cần phân biệt người khởi tạo execution với identity mà handler dùng để truy cập tài nguyên.
+The principal represents the user or service identity on whose behalf the run is acting. The host must distinguish between the identity that initiated the execution and the identity that handlers use to access resources.
 
 ### 5.4 Clock
 
-Tiêm Clock giúp DSL có thời gian nhất quán và kiểm thử được. Không nên để mỗi hàm tự gọi system clock nếu kết quả cần tái lập.
+Injecting a `Clock` gives the DSL consistent and testable time. Do not let individual functions call the system clock directly if results need to be reproducible.
 
-### 5.5 Cancellation token
+### 5.5 Cancellation Token
 
-Runtime có thể kiểm tra token trước hoặc trong thao tác dài. Host cần định nghĩa task nào hỗ trợ cancellation và cách báo trạng thái khi bị hủy.
+The runtime can inspect the token before or during long operations. The host must define which tasks support cancellation and how status is reported when cancelled.
 
-### 5.6 Context scope
+### 5.6 Context Scope
 
-Context nên có phạm vi rõ: application, tenant, session, process hoặc request. Không lưu dữ liệu request-specific trong singleton service.
+Contexts should have clear scopes: application, tenant, session, process, or request. Never store request-specific data in singleton services.
 
-## 6. Cung cấp service cho DSL runtime
+## 6. Providing Services to the DSL Runtime
 
-Host cần một cơ chế để runtime tìm và gọi service.
+The host needs a mechanism for the runtime to discover and invoke services.
 
-### 6.1 Constructor injection
+### 6.1 Constructor Injection
 
-Với số service cố định, constructor injection là cách đơn giản và dễ kiểm tra:
+With a fixed set of services, constructor injection is simple and easy to test:
 
 ~~~java
 public final class WorkflowRuntime {
@@ -235,34 +235,34 @@ public final class WorkflowRuntime {
 }
 ~~~
 
-### 6.2 Service registry
+### 6.2 Service Registry
 
-Một registry có thể đăng ký capability theo type hoặc ID:
+A registry can register capabilities by type or ID:
 
 ~~~java
 registry.register(OrderReader.class, orderReader);
 registry.register(Authorization.class, authorization);
 ~~~
 
-Registry hữu ích khi host cho phép extension hoặc service thay đổi theo tenant. Cần kiểm tra service type, scope và quyền trước khi cấp.
+A registry is useful when the host allows extensions or services vary by tenant. Service types, scopes, and permissions must be verified before granting access.
 
-### 6.3 Dependency injection container
+### 6.3 Dependency Injection Container
 
-Host có thể dùng DI container sẵn có để tạo adapter và runtime. Tuy nhiên, không nên để DSL runtime phụ thuộc trực tiếp vào container cụ thể nếu muốn giữ tính portable.
+The host can use an existing DI container to instantiate adapters and the runtime. However, the DSL runtime should not depend directly on a specific container if portability is desired.
 
-### 6.4 Không dùng global service locator tùy tiện
+### 6.4 Avoid Arbitrary Global Service Locators
 
-Global static registry khiến dependency khó nhìn thấy, khó cô lập trong test và dễ rò rỉ giữa execution. Nếu cần registry, hãy gắn nó vào context hoặc runtime instance có lifecycle rõ.
+Global static registries make dependencies hard to see, hard to isolate in tests, and prone to leaking across executions. If a registry is needed, bind it to a context or runtime instance with a clear lifecycle.
 
-### 6.5 Service scope
+### 6.5 Service Scope
 
-Service có thể là singleton, tenant-scoped, session-scoped hoặc execution-scoped. Chọn scope phù hợp với state và thread safety của service.
+Services can be singleton, tenant-scoped, session-scoped, or execution-scoped. Choose a scope that matches the service's state and thread safety.
 
-## 7. Ánh xạ DSL function tới host service
+## 7. Mapping DSL Functions to Host Services
 
-DSL thường biểu diễn lời gọi host API dưới dạng function hoặc action.
+DSLs typically represent host API calls as functions or actions.
 
-Ví dụ source DSL:
+Example DSL source:
 
 ~~~text
 let order = host.orders.find(orderId)
@@ -272,7 +272,7 @@ if order.status == "PENDING" {
 }
 ~~~
 
-Compiler có thể resolve host.orders.find thành một function descriptor đã đăng ký. Runtime gọi implementation thông qua một adapter.
+The compiler can resolve `host.orders.find` to a registered function descriptor. The runtime invokes the implementation through an adapter.
 
 ~~~text
 DSL call
@@ -290,109 +290,109 @@ Runtime adapter
 Host service
 ~~~
 
-### 7.1 Function descriptor
+### 7.1 Function Descriptor
 
-Descriptor có thể chứa:
+A descriptor may contain:
 
-- Tên hoặc ID ổn định.
-- Kiểu tham số.
-- Kiểu kết quả.
-- Capability cần thiết.
-- Tính thuần hoặc side effect.
+- Stable name or ID.
+- Parameter types.
+- Return type.
+- Required capabilities.
+- Purity or side effects.
 - Async/sync behavior.
-- Timeout và cancellation support.
-- Phiên bản contract.
+- Timeout and cancellation support.
+- Contract version.
 
-### 7.2 Static type checking
+### 7.2 Static Type Checking
 
-Nếu function nhận OrderId, compiler nên từ chối truyền CustomerId. Kiểm tra trước execution giúp phát hiện lỗi cấu hình sớm và cung cấp source location.
+If a function expects `OrderId`, the compiler should reject passing `CustomerId`. Checking before execution catches configuration errors early and provides source locations.
 
-### 7.3 Overload resolution
+### 7.3 Overload Resolution
 
-Nếu có nhiều function cùng tên, DSL cần quy tắc overload rõ ràng. Không nên chọn theo reflection order hoặc cách ép kiểu ngầm không xác định.
+If multiple functions share a name, the DSL needs unambiguous overload rules. Do not choose based on reflection order or nondeterministic implicit casts.
 
-### 7.4 Host namespace
+### 7.4 Host Namespaces
 
-Namespace như host.orders hoặc app.notifications giúp phân biệt function tích hợp với function built-in của ngôn ngữ.
+Namespaces like `host.orders` or `app.notifications` distinguish integrated functions from built-in language functions.
 
-### 7.5 Không cho phép gọi tùy ý
+### 7.5 Disallow Arbitrary Invocation
 
-Không nên cho source DSL truyền tên class hoặc method bất kỳ để reflection gọi trực tiếp. Chỉ những function đã được đăng ký và cấp quyền mới được resolve.
+Do not let DSL source pass arbitrary class or method names to be called via reflection. Only registered and authorized functions should be resolved.
 
-## 8. Dữ liệu qua host API
+## 8. Data Crossing the Host API
 
-Host API cần xác định cách chuyển dữ liệu giữa DSL type system và domain model.
+The host API must define how data is transferred between the DSL type system and the domain model.
 
-### 8.1 DTO và domain object
+### 8.1 DTOs and Domain Objects
 
-DTO là cấu trúc dữ liệu trao đổi. Domain object có thể chứa behavior, invariant và dependency nội bộ. Thường nên trả DTO hoặc immutable view thay vì để DSL sửa trực tiếp entity đang được quản lý bởi ORM.
+DTOs are data structures for exchange. Domain objects may contain behavior, invariants, and internal dependencies. It is usually better to return DTOs or immutable views rather than letting the DSL directly mutate ORM-managed entities.
 
 ### 8.2 Mapping
 
-Adapter chịu trách nhiệm chuyển:
+The adapter is responsible for converting:
 
-- DSL primitive sang kiểu miền.
-- DSL record sang request DTO.
-- Host result sang DSL value.
-- Host error sang error type của runtime.
+- DSL primitives to domain types.
+- DSL records to request DTOs.
+- Host results to DSL values.
+- Host errors to runtime error types.
 
-### 8.3 Null và missing
+### 8.3 Null and Missing
 
-Contract phải phân biệt field không có, null và giá trị mặc định nếu chúng có semantics khác nhau.
+The contract must distinguish absent fields, null, and default values if they have different semantics.
 
-### 8.4 Decimal và tiền tệ
+### 8.4 Decimals and Currency
 
-Không nên dùng floating-point cho phép tính tiền cần chính xác. Dùng Money hoặc decimal type có currency, scale và rounding policy.
+Do not use floating-point types for monetary calculations requiring exactness. Use `Money` or a decimal type with currency, scale, and a rounding policy.
 
-### 8.5 Date, time và timezone
+### 8.5 Date, Time, and Timezone
 
-Phân biệt Instant, LocalDate, LocalDateTime và ZonedDateTime. Host API cần công bố timezone và precision.
+Distinguish `Instant`, `LocalDate`, `LocalDateTime`, and `ZonedDateTime`. The host API must publish timezone and precision expectations.
 
-### 8.6 Collection và pagination
+### 8.6 Collections and Pagination
 
-Không nên trả toàn bộ tập dữ liệu lớn trong một lần gọi. Dùng page/cursor hoặc stream với giới hạn và cancellation.
+Do not return massive datasets in a single call. Use pages/cursors or streams with limits and cancellation.
 
-### 8.7 Immutable data
+### 8.7 Immutable Data
 
-Giá trị trả về nên immutable hoặc có ownership rõ. Nếu DSL sửa object chia sẻ với host, có thể phá invariant và tạo race condition.
+Returned values should be immutable or have clear ownership. If the DSL mutates an object shared with the host, it can break invariants and create race conditions.
 
-## 9. Giao dịch và tác dụng phụ
+## 9. Transactions and Side Effects
 
-Một function host có thể chỉ đọc dữ liệu hoặc tạo side effect.
+A host function may only read data or may produce side effects.
 
-| Loại thao tác | Ví dụ | Cân nhắc |
+| Operation kind | Example | Considerations |
 |---|---|---|
-| Read-only | Đọc đơn hàng | Snapshot, quyền đọc, cache |
-| Pure computation | Tính phí | Determinism |
-| Local write | Cập nhật trạng thái | Transaction, validation |
-| External effect | Gửi email | Retry, idempotency |
-| Event publication | Phát OrderApproved | Outbox, ordering |
+| Read-only | Read order | Snapshots, read permissions, caching |
+| Pure computation | Calculate fee | Determinism |
+| Local write | Update status | Transactions, validation |
+| External effect | Send email | Retries, idempotency |
+| Event publication | Emit OrderApproved | Outbox, ordering |
 
-### 9.1 Read/write separation
+### 9.1 Read/Write Separation
 
-Tách query và command giúp API thể hiện rõ thao tác nào có side effect. Có thể áp dụng nguyên tắc CQRS khi phù hợp, nhưng không cần áp dụng một kiến trúc phức tạp cho mọi DSL.
+Separating queries and commands makes it clear which operations have side effects. CQRS principles can be applied where appropriate, without forcing an overly complex architecture onto every DSL.
 
-### 9.2 Transaction boundary
+### 9.2 Transaction Boundaries
 
-Host cần quyết định transaction bao quanh một function, một task, một process step hay toàn bộ execution. Một transaction dài qua nhiều lời gọi mạng thường không phù hợp.
+The host must decide whether a transaction wraps a single function, a task, a process step, or an entire execution. A long transaction spanning multiple network calls is usually inappropriate.
 
-### 9.3 Không giữ transaction trong lúc chờ người dùng
+### 9.3 Do Not Hold Transactions While Waiting for Users
 
-Nếu workflow có bước phê duyệt kéo dài, không giữ database transaction mở suốt thời gian đó. Lưu trạng thái và mở transaction mới khi tiếp tục.
+If a workflow has a long-running approval step, do not hold a database transaction open for the entire wait. Persist state and open a new transaction when resuming.
 
 ### 9.4 Idempotency
 
-Với command có thể được retry, dùng idempotency key gắn với execution hoặc business operation. Host cần xác định cùng key nhưng payload khác nhau được xử lý thế nào.
+For commands that may be retried, use an idempotency key tied to the execution or business operation. The host must specify how the same key with a different payload is handled.
 
 ### 9.5 Outbox
 
-Nếu cập nhật database và phát event phải nhất quán, host có thể ghi event vào outbox trong cùng transaction rồi publisher phát sau.
+If updating the database and publishing an event must be consistent, the host can write the event to an outbox within the same transaction and let a publisher emit it afterward.
 
-## 10. Events và callback từ host
+## 10. Events and Callbacks from the Host
 
-Host có thể thông báo thay đổi cho runtime hoặc extension qua event.
+The host can notify the runtime or extensions of changes via events.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface HostEventListener {
@@ -400,55 +400,55 @@ public interface HostEventListener {
 }
 ~~~
 
-Event có thể gồm:
+Events may include:
 
-- ApplicationStarted.
-- WorkspaceOpened.
-- DocumentChanged.
-- ConfigurationUpdated.
-- UserSignedOut.
-- ResourceDeleted.
-- ExecutionCancelled.
+- `ApplicationStarted`.
+- `WorkspaceOpened`.
+- `DocumentChanged`.
+- `ConfigurationUpdated`.
+- `UserSignedOut`.
+- `ResourceDeleted`.
+- `ExecutionCancelled`.
 
-### 10.1 Event contract
+### 10.1 Event Contract
 
-Event nên có ID, type, timestamp, schema version, source và payload có kiểu.
+An event should have an ID, type, timestamp, schema version, source, and typed payload.
 
-### 10.2 Subscribe và unsubscribe
+### 10.2 Subscribe and Unsubscribe
 
-Extension cần đăng ký listener và hủy đăng ký khi dispose. Nếu không, host có thể giữ reference đến plugin đã đóng, gây memory leak.
+Extensions must register listeners and unregister them upon disposal. Otherwise, the host may retain references to a closed plugin, causing memory leaks.
 
-### 10.3 Event ordering
+### 10.3 Event Ordering
 
-Nếu thứ tự quan trọng, contract cần nói rõ ordering guarantee và scope, chẳng hạn theo document hoặc aggregate.
+If ordering matters, the contract must specify ordering guarantees and scope, such as per document or per aggregate.
 
-### 10.4 Duplicate event
+### 10.4 Duplicate Events
 
-Event có thể được phát lại. Listener nên xử lý idempotent hoặc deduplicate khi event có side effect.
+Events may be redelivered. Listeners should handle them idempotently or deduplicate when events have side effects.
 
-### 10.5 Không chặn event thread
+### 10.5 Do Not Block the Event Thread
 
-Callback không nên thực hiện I/O dài trên UI thread hoặc event dispatch thread. Host cần quy định callback chạy trên executor nào.
+Callbacks should not perform long I/O on the UI thread or event dispatch thread. The host must specify which executor callbacks run on.
 
 ### 10.6 Backpressure
 
-Nếu event đến nhanh hơn consumer xử lý, cần queue limit, coalescing, dropping policy hoặc flow control.
+If events arrive faster than consumers can process them, queue limits, coalescing, dropping policies, or flow control are required.
 
-## 11. Đồng bộ, bất đồng bộ và concurrency
+## 11. Synchronous, Asynchronous, and Concurrency
 
-Host API có thể được gọi từ nhiều execution cùng lúc.
+Host APIs may be called from multiple executions simultaneously.
 
-### 11.1 Thread-safety contract
+### 11.1 Thread-Safety Contract
 
-Mỗi service cần công bố có thread-safe hay không. Nếu không, runtime phải serialize lời gọi hoặc tạo instance riêng theo execution.
+Every service must document whether it is thread-safe. If not, the runtime must serialize calls or create separate instances per execution.
 
-### 11.2 Không chia sẻ mutable context
+### 11.2 Do Not Share Mutable Contexts
 
-Không dùng một mutable context chung cho mọi process. Mỗi execution cần state riêng hoặc immutable snapshot.
+Do not use a single mutable context across processes. Each execution needs its own state or an immutable snapshot.
 
-### 11.3 Async API
+### 11.3 Async APIs
 
-Lời gọi async giúp runtime không chặn worker trong lúc chờ I/O:
+Async calls prevent the runtime from blocking workers while waiting on I/O:
 
 ~~~java
 CompletionStage<PaymentResult> charge(
@@ -457,25 +457,25 @@ CompletionStage<PaymentResult> charge(
 );
 ~~~
 
-### 11.4 Executor ownership
+### 11.4 Executor Ownership
 
-Host nên quy định ai quản lý thread pool và lifecycle của executor. Plugin không nên tự tạo thread không giới hạn.
+The host should define who manages thread pools and executor lifecycles. Plugins should not spawn unbounded threads on their own.
 
-### 11.5 Cancellation propagation
+### 11.5 Cancellation Propagation
 
-Nếu process bị cancel, runtime cần truyền cancellation tới async operation và host service. Service phải nói rõ cancellation có thể dừng operation thật hay chỉ dừng chờ kết quả.
+If a process is cancelled, the runtime must propagate cancellation to async operations and host services. Services must specify whether cancellation stops the underlying operation or merely stops waiting for the result.
 
-### 11.6 Timeout
+### 11.6 Timeouts
 
-Timeout ở runtime không bảo đảm server ngoài đã dừng xử lý. Command có side effect vẫn cần idempotency.
+A timeout in the runtime does not guarantee that an external server has stopped processing. Commands with side effects still need idempotency.
 
 ### 11.7 Reentrancy
 
-Host callback có thể gọi lại runtime hoặc kích hoạt event khác. Cần xác định API có hỗ trợ reentrant call không để tránh deadlock hoặc recursion không giới hạn.
+Host callbacks may invoke the runtime again or trigger other events. You must define whether the API supports reentrant calls to avoid deadlocks or unbounded recursion.
 
-## 12. Lifecycle của host API và runtime
+## 12. Lifecycle of the Host API and Runtime
 
-Host API thường được sử dụng trong nhiều giai đoạn:
+Host APIs are typically used across multiple phases:
 
 ~~~text
 Host startup
@@ -504,35 +504,35 @@ Host shutdown
 
 ### 12.1 Initialization
 
-Service cần được khởi tạo trước khi runtime có thể gọi. Nếu service phụ thuộc vào configuration hoặc credential, initialization phải báo lỗi rõ khi thiếu.
+Services must be initialized before the runtime can call them. If a service depends on configuration or credentials, initialization must fail clearly when they are missing.
 
 ### 12.2 Registration
 
-Host đăng ký function, type, event listener và capability trước khi compile hoặc execute chương trình cần chúng.
+The host registers functions, types, event listeners, and capabilities before compiling or executing programs that require them.
 
 ### 12.3 Activation
 
-Extension có thể có bước activate sau khi host kiểm tra dependency và permission.
+Extensions may have an activation step after the host verifies dependencies and permissions.
 
 ### 12.4 Shutdown
 
-Host nên ngừng nhận execution mới, yêu cầu execution đang chạy hoàn tất hoặc cancel theo deadline, sau đó dispose resource.
+The host should stop accepting new executions, let running executions complete or cancel within a deadline, and then dispose of resources.
 
-### 12.5 Idempotent dispose
+### 12.5 Idempotent Disposal
 
-Dispose nên an toàn khi được gọi lặp theo contract, hoặc runtime phải bảo đảm chỉ gọi đúng một lần.
+Disposal should be safe to call repeatedly per contract, or the runtime must guarantee it is called exactly once.
 
-### 12.6 Long-running process
+### 12.6 Long-Running Processes
 
-Một process DSL có thể tồn tại lâu hơn một phiên bản service. Host cần quyết định process tiếp tục dùng API snapshot cũ, được migrate hay dừng an toàn khi deploy.
+A DSL process may outlive a single service version. The host must decide whether running processes continue using an old API snapshot, are migrated, or are safely stopped during deployment.
 
-## 13. Error handling qua host boundary
+## 13. Error Handling Across the Host Boundary
 
-Lỗi từ host service cần được chuyển thành dạng mà DSL runtime hiểu.
+Errors from host services must be translated into a form the DSL runtime understands.
 
-### 13.1 Error categories
+### 13.1 Error Categories
 
-Có thể phân loại:
+Errors can be categorized as:
 
 - Validation error.
 - Not found.
@@ -543,41 +543,41 @@ Có thể phân loại:
 - Dependency unavailable.
 - Internal host error.
 
-### 13.2 Stable error code
+### 13.2 Stable Error Codes
 
-DSL nên dựa vào error code ổn định thay vì parse message. Message có thể được dịch hoặc thay đổi để dễ hiểu hơn.
+DSLs should rely on stable error codes rather than parsing messages. Messages may be localized or reworded for clarity.
 
-### 13.3 Recoverable và fatal
+### 13.3 Recoverable vs. Fatal
 
-Một lỗi validation có thể được xử lý bằng nhánh nghiệp vụ. Một lỗi runtime corruption có thể buộc dừng execution. Contract phải phân biệt.
+A validation error may be handled by a business branch. A runtime corruption error may force execution to stop. The contract must distinguish them.
 
-### 13.4 Không nuốt lỗi
+### 13.4 Do Not Swallow Errors
 
-Adapter không nên bắt mọi exception rồi trả null hoặc success mặc định. Cần chuyển đổi lỗi có chủ ý và giữ nguyên cause/correlation.
+Adapters should not catch all exceptions and return null or a default success. Errors must be intentionally translated while preserving cause and correlation.
 
-### 13.5 Error isolation
+### 13.5 Error Isolation
 
-Lỗi của một extension không nên làm hỏng toàn bộ host nếu extension được thiết kế để chạy cô lập. Host cần xác định lỗi nào được phép propagate.
+A failure in one extension should not bring down the entire host if the extension is designed to run isolated. The host must define which errors are allowed to propagate.
 
 ### 13.6 Diagnostics
 
-Diagnostic nên liên kết function call với source location trong DSL, function ID, error code và execution ID.
+Diagnostics should link a function call to its source location in the DSL, function ID, error code, and execution ID.
 
-## 14. Security và capability control
+## 14. Security and Capability Control
 
-Host API là một ranh giới bảo mật quan trọng vì DSL có thể chạy source do người dùng hoặc tenant cung cấp.
+The host API is a critical security boundary because a DSL may execute source provided by users or tenants.
 
-### 14.1 Least privilege
+### 14.1 Least Privilege
 
-Chỉ cấp capability cần thiết. DSL dùng để tính giá không cần quyền xóa customer hoặc đọc file hệ thống.
+Grant only necessary capabilities. A DSL used for pricing does not need permission to delete customers or read system files.
 
-### 14.2 Authentication và authorization
+### 14.2 Authentication and Authorization
 
-Host xác định principal, sau đó kiểm tra quyền trên từng resource/action. Có thể kiểm tra ở thời điểm compile để phát hiện sớm và kiểm tra lại khi execute để bảo vệ tài nguyên.
+The host identifies the principal and checks permissions for each resource/action. Checks can occur at compile time to catch errors early and again at execution time to protect resources.
 
-### 14.3 Capability allowlist
+### 14.3 Capability Allowlist
 
-Một execution có thể nhận danh sách function được phép:
+An execution may receive a list of permitted functions:
 
 ~~~text
 allowedCapabilities:
@@ -586,106 +586,106 @@ allowedCapabilities:
   - audit.write
 ~~~
 
-Compiler có thể báo lỗi nếu source tham chiếu function ngoài allowlist; runtime vẫn phải kiểm tra quyền để tránh bypass.
+The compiler can report an error if the source references a function outside the allowlist; the runtime must still enforce permissions to prevent bypasses.
 
-### 14.4 Tenant isolation
+### 14.4 Tenant Isolation
 
-Mọi truy vấn phải được giới hạn theo tenant context. Không chỉ tin tenantId do source DSL truyền vào; host cần xác thực tenant từ execution identity.
+All queries must be scoped by tenant context. Never trust a `tenantId` passed directly by DSL source; the host must verify the tenant from the execution identity.
 
-### 14.5 Resource limits
+### 14.5 Resource Limits
 
-Giới hạn thời gian, số lần gọi API, số record đọc, kích thước payload, memory và concurrency để tránh abuse.
+Limit execution time, API call counts, records read, payload sizes, memory, and concurrency to prevent abuse.
 
-### 14.6 Secret handling
+### 14.6 Secret Handling
 
-Không expose secret như biến DSL thông thường. Host nên cung cấp reference hoặc operation chuyên biệt, che dữ liệu trong log và giới hạn scope.
+Do not expose secrets as ordinary DSL variables. The host should provide dedicated references or operations, redact values in logs, and restrict scope.
 
 ### 14.7 Sandboxing
 
-Host API capability control không thay thế sandbox nếu DSL cho phép chạy script hoặc native code. Cần cô lập process/runtime khi threat model yêu cầu.
+Host API capability control does not replace a sandbox if the DSL permits running scripts or native code. Process/runtime isolation is needed when the threat model demands it.
 
-### 14.8 Audit
+### 14.8 Auditing
 
-Ghi nhận ai hoặc service nào khởi chạy execution, function/capability nào được gọi, resource bị tác động và kết quả ở mức cần thiết. Không ghi secret hoặc payload nhạy cảm không cần thiết.
+Record who or which service initiated the execution, which functions/capabilities were called, affected resources, and outcomes at the necessary level. Avoid logging unnecessary secrets or sensitive payloads.
 
-## 15. API cho editor và Language Server
+## 15. APIs for Editors and Language Servers
 
-Trong ứng dụng IDE, host API có thể cung cấp chức năng cho DSL editor.
+In an IDE application, the host API can provide features for the DSL editor.
 
-Ví dụ:
+For example:
 
-- Lấy nội dung document và URI.
-- Truy cập workspace/project.
-- Đăng diagnostics.
-- Cung cấp completion items.
-- Hiển thị hover và code actions.
-- Đọc configuration.
-- Theo dõi document change.
-- Resolve symbol và navigation.
+- Retrieving document content and URI.
+- Accessing workspace/project.
+- Publishing diagnostics.
+- Providing completion items.
+- Showing hovers and code actions.
+- Reading configuration.
+- Watching document changes.
+- Resolving symbols and navigation.
 
-### 15.1 Editor context
+### 15.1 Editor Context
 
-API nên cung cấp document snapshot có version. Khi xử lý async, server cần kiểm tra document version trước khi publish diagnostics để tránh kết quả cũ ghi đè kết quả mới.
+The API should provide versioned document snapshots. When processing asynchronously, the server must check the document version before publishing diagnostics so stale results do not overwrite newer ones.
 
-### 15.2 UI thread
+### 15.2 UI Thread
 
-Thao tác cập nhật UI phải chạy trên UI thread theo contract của host. Parsing và semantic analysis nặng nên chạy ngoài UI thread.
+UI update operations must run on the UI thread according to the host's contract. Heavy parsing and semantic analysis should run off the UI thread.
 
-### 15.3 Workspace scope
+### 15.3 Workspace Scope
 
-Một editor có thể mở nhiều project. Service cần nhận workspace/project context rõ ràng thay vì dùng active project toàn cục.
+An editor may have multiple projects open. Services should receive an explicit workspace/project context rather than relying on a global active project.
 
-### 15.4 Capability negotiation
+### 15.4 Capability Negotiation
 
-Language Server chỉ nên dùng extension method mà client đã quảng bá. Host API có thể cung cấp abstraction chung để runtime không phụ thuộc một editor cụ thể.
+A Language Server should only use extension methods advertised by the client. The host API can provide a common abstraction so the runtime does not depend on a specific editor.
 
-## 16. API cho ứng dụng server và workflow platform
+## 16. APIs for Server Applications and Workflow Platforms
 
-Trong server, host API thường kết nối DSL với domain service và infrastructure.
+On servers, host APIs typically connect the DSL to domain services and infrastructure.
 
-### 16.1 Request-scoped context
+### 16.1 Request-Scoped Context
 
-Một lần thực thi có thể nhận request ID, tenant, principal, locale, deadline và correlation ID.
+An execution may receive a request ID, tenant, principal, locale, deadline, and correlation ID.
 
-### 16.2 Service identity
+### 16.2 Service Identity
 
-Execution nền có thể chạy sau khi HTTP request ban đầu đã kết thúc. Host cần xác định service identity hoặc delegation token có thời hạn, không giữ session object không còn hợp lệ.
+Background executions may run after the initial HTTP request has finished. The host must establish a service identity or time-bounded delegation token rather than holding onto an invalid session object.
 
-### 16.3 Transaction và workflow boundary
+### 16.3 Transaction and Workflow Boundaries
 
-Host cần phối hợp transaction với process step. Không giữ transaction mở trong suốt một workflow kéo dài.
+The host must coordinate transactions with process steps. Do not hold a transaction open throughout a long-running workflow.
 
-### 16.4 Queue và background execution
+### 16.4 Queues and Background Execution
 
-Host API có thể cho runtime enqueue task, lưu execution state và resume sau khi worker restart.
+The host API can allow the runtime to enqueue tasks, persist execution state, and resume after a worker restart.
 
-### 16.5 Multi-instance deployment
+### 16.5 Multi-Instance Deployment
 
-Nếu nhiều host instance cùng xử lý, context và service registry phải phù hợp với phân tán. Không giả định singleton trong memory được chia sẻ toàn cluster.
+If multiple host instances process work, contexts and service registries must support distributed environments. Do not assume in-memory singletons are shared across the cluster.
 
-## 17. API cho desktop và embedded application
+## 17. APIs for Desktop and Embedded Applications
 
-Ứng dụng desktop có thể cung cấp API để DSL điều khiển tài liệu, project hoặc thiết bị ngoại vi.
+Desktop applications can provide APIs for a DSL to control documents, projects, or peripheral devices.
 
-### 17.1 Native resource wrapper
+### 17.1 Native Resource Wrappers
 
-Không nên expose native handle tùy ý cho DSL. Dùng wrapper có ownership và lifecycle rõ.
+Do not expose arbitrary native handles to the DSL. Use wrappers with clear ownership and lifecycles.
 
-### 17.2 UI action
+### 17.2 UI Actions
 
-DSL có thể yêu cầu host mở dialog hoặc thông báo, nhưng cần xác định action có blocking hay async và có thể chạy khi ứng dụng ở background không.
+A DSL may ask the host to open dialogs or notifications, but you must define whether the action is blocking or async and whether it can run while the application is in the background.
 
-### 17.3 File access
+### 17.3 File Access
 
-File API nên dùng URI hoặc resource handle được cấp quyền thay vì path tuyệt đối tùy ý.
+File APIs should use permitted URIs or resource handles instead of arbitrary absolute paths.
 
-### 17.4 Device access
+### 17.4 Device Access
 
-Nếu host tích hợp máy in, camera hoặc thiết bị, cần permission, timeout, resource cleanup và xử lý thiết bị mất kết nối.
+If the host integrates printers, cameras, or devices, permissions, timeouts, resource cleanup, and handling of device disconnects are required.
 
-## 18. Host API và plugin architecture
+## 18. Host API and Plugin Architecture
 
-Host có thể mở rộng API bằng plugin:
+The host can extend its API using plugins:
 
 ~~~text
 Host
@@ -699,47 +699,47 @@ Host
        +-- Editor extension
 ~~~
 
-### 18.1 Extension descriptor
+### 18.1 Extension Descriptor
 
-Plugin descriptor có thể khai báo ID, version, API compatibility range, dependencies, capabilities và configuration schema.
+A plugin descriptor can declare ID, version, API compatibility range, dependencies, capabilities, and configuration schema.
 
-### 18.2 Registration contract
+### 18.2 Registration Contract
 
-Plugin đăng ký function, type, event listener hoặc service thông qua API được host cung cấp.
+Plugins register functions, types, event listeners, or services via APIs provided by the host.
 
-### 18.3 Dependency resolution
+### 18.3 Dependency Resolution
 
-Host cần kiểm tra plugin dependency và version range trước activation. Không activate plugin nếu capability bắt buộc không có.
+The host must verify plugin dependencies and version ranges before activation. Do not activate a plugin if required capabilities are absent.
 
-### 18.4 Failure isolation
+### 18.4 Failure Isolation
 
-Host cần xác định plugin lỗi khi khởi tạo thì có làm ứng dụng không khởi động hay chỉ disable extension đó.
+The host must decide whether a plugin failing during initialization prevents the application from starting or merely disables that extension.
 
-### 18.5 Unload
+### 18.5 Unloading
 
-Khi unload plugin, cần hủy listener, task, thread, cache và reference. Nếu plugin có execution đang chạy, host phải drain hoặc cancel theo policy.
+When unloading a plugin, listeners, tasks, threads, caches, and references must be cleaned up. If the plugin has running executions, the host must drain or cancel them according to policy.
 
-## 19. Versioning của host API
+## 19. Versioning the Host API
 
-Host API có thể được dùng bởi nhiều phiên bản runtime và plugin. Vì vậy, cần chính sách versioning rõ.
+The host API may be used by multiple versions of runtimes and plugins. Therefore, a clear versioning policy is needed.
 
-### 19.1 API version riêng
+### 19.1 Separate API Version
 
-Version của host API không nhất thiết trùng với version của ứng dụng. Có thể công bố API level hoặc capability set riêng.
+The host API version does not have to match the application version. A separate API level or capability set can be published.
 
-### 19.2 Semantic versioning
+### 19.2 Semantic Versioning
 
-Nếu dùng SemVer:
+If using SemVer:
 
-- MAJOR cho breaking changes.
-- MINOR cho capability mới tương thích.
-- PATCH cho sửa lỗi không đổi contract.
+- MAJOR for breaking changes.
+- MINOR for backward-compatible new capabilities.
+- PATCH for bug fixes that do not alter the contract.
 
-Phải định nghĩa public API surface để biết phần nào được bảo đảm.
+The public API surface must be defined so it is clear which parts are guaranteed.
 
-### 19.3 Capability negotiation
+### 19.3 Capability Negotiation
 
-Thay vì chỉ kiểm tra version number, runtime/plugin có thể hỏi host hỗ trợ capability nào:
+Instead of checking only a version number, a runtime/plugin can ask the host which capabilities it supports:
 
 ~~~java
 if (host.supports("orders.read.v2")) {
@@ -747,25 +747,25 @@ if (host.supports("orders.read.v2")) {
 }
 ~~~
 
-Capability nên có ID ổn định và semantics được tài liệu hóa.
+Capabilities should have stable IDs and documented semantics.
 
 ### 19.4 Deprecation
 
-Khi thay API:
+When changing an API:
 
-1. Giới thiệu API mới.
-2. Duy trì API cũ trong support window.
-3. Đánh dấu deprecated và cung cấp adapter.
-4. Theo dõi usage.
-5. Loại bỏ theo major release hoặc lịch đã công bố.
+1. Introduce the new API.
+2. Maintain the old API during a support window.
+3. Mark it deprecated and provide an adapter.
+4. Track usage.
+5. Remove it in a major release or on a published schedule.
 
-### 19.5 Long-lived execution
+### 19.5 Long-Lived Executions
 
-Process đã khởi chạy có thể tham chiếu function descriptor cũ. Host cần giữ implementation tương thích, snapshot contract hoặc migrate execution ở checkpoint an toàn.
+Already-started processes may reference old function descriptors. The host needs to keep compatible implementations, snapshot contracts, or migrate executions at safe checkpoints.
 
-## 20. Adapter và anti-corruption layer
+## 20. Adapters and Anti-Corruption Layers
 
-Host API không nhất thiết phản chiếu trực tiếp API của hệ thống ngoài. Adapter chuyển đổi giữa hai mô hình.
+The host API does not necessarily mirror the APIs of external systems directly. Adapters translate between the two models.
 
 ~~~text
 DSL runtime
@@ -780,33 +780,33 @@ Adapter
 External system API
 ~~~
 
-Ví dụ, DSL gọi OrderReader.findById. Adapter có thể lấy dữ liệu từ REST service hôm nay và database repository ngày mai mà DSL không cần thay đổi.
+For example, the DSL calls `OrderReader.findById`. An adapter can fetch data from a REST service today and a database repository tomorrow without the DSL needing to change.
 
-### 20.1 Mapping types
+### 20.1 Mapping Types
 
-Adapter chuyển domain value, DTO và error giữa hai contract.
+The adapter converts domain values, DTOs, and errors between the two contracts.
 
-### 20.2 Mapping errors
+### 20.2 Mapping Errors
 
-HTTP 404 có thể chuyển thành NotFound; HTTP 429 thành RateLimited; timeout thành DependencyUnavailable hoặc Timeout theo contract.
+HTTP 404 can map to `NotFound`; HTTP 429 to `RateLimited`; timeouts to `DependencyUnavailable` or `Timeout` according to the contract.
 
-### 20.3 Retry và circuit breaker
+### 20.3 Retries and Circuit Breakers
 
-Adapter có thể áp dụng retry có chọn lọc, timeout và circuit breaker. Không retry lỗi nghiệp vụ hoặc command không idempotent một cách mù quáng.
+Adapters can apply selective retries, timeouts, and circuit breakers. Do not blindly retry business errors or non-idempotent commands.
 
-### 20.4 Anti-corruption layer
+### 20.4 Anti-Corruption Layer
 
-Nếu hệ thống ngoài có mô hình dữ liệu hoặc thuật ngữ khác, adapter giữ sự khác biệt đó khỏi DSL domain model.
+If an external system uses a different data model or terminology, the adapter keeps those differences out of the DSL domain model.
 
-### 20.5 Tránh adapter làm mất semantics
+### 20.5 Avoid Adapters That Lose Semantics
 
-Không chuyển mọi lỗi thành false hoặc mọi giá trị thiếu thành empty string. Giữ lại distinction quan trọng của nguồn.
+Do not convert all errors to `false` or all missing values to empty strings. Preserve important distinctions from the source.
 
-## 21. Configuration của host API
+## 21. Host API Configuration
 
-Host API có thể phụ thuộc endpoint, timeout, quota hoặc feature.
+The host API may depend on endpoints, timeouts, quotas, or feature flags.
 
-### 21.1 Configuration model
+### 21.1 Configuration Model
 
 ~~~java
 public record HostApiConfiguration(
@@ -816,175 +816,175 @@ public record HostApiConfiguration(
 ) {}
 ~~~
 
-### 21.2 Configuration scope
+### 21.2 Configuration Scope
 
-Phân biệt application-wide, tenant-specific và execution-specific configuration. Không đặt secret hoặc user context vào global configuration.
+Distinguish application-wide, tenant-specific, and execution-specific configuration. Do not put secrets or user context into global configuration.
 
-### 21.3 Immutable snapshot
+### 21.3 Immutable Snapshots
 
-Mỗi execution có thể dùng một configuration snapshot để hành vi nhất quán trong suốt lần chạy.
+Each execution can use a configuration snapshot so behavior remains consistent throughout the run.
 
-### 21.4 Dynamic update
+### 21.4 Dynamic Updates
 
-Nếu host hỗ trợ reload, cần quy định execution đang chạy dùng snapshot cũ hay nhận thay đổi mới.
+If the host supports reloading, specify whether in-flight executions use the old snapshot or pick up new changes.
 
-### 21.5 Secret provider
+### 21.5 Secret Providers
 
-Credential nên được resolve từ secret manager theo service identity và scope cần thiết. Không lưu credential thô trong DSL source hoặc plugin descriptor.
+Credentials should be resolved from a secret manager using the required service identity and scope. Do not store raw credentials in DSL source or plugin descriptors.
 
-## 22. Observability và diagnostics
+## 22. Observability and Diagnostics
 
-Host API cần giúp người vận hành hiểu runtime đã gọi service nào và kết quả ra sao.
+The host API must help operators understand which services the runtime called and what the outcomes were.
 
-### 22.1 Structured logs
+### 22.1 Structured Logs
 
-Log có thể gồm:
+Logs may include:
 
-- executionId.
-- tenantId.
-- functionId.
-- serviceName.
-- duration.
-- result category.
-- errorCode.
-- correlationId.
+- `executionId`.
+- `tenantId`.
+- `functionId`.
+- `serviceName`.
+- `duration`.
+- `result category`.
+- `errorCode`.
+- `correlationId`.
 
-Không log toàn bộ argument nếu chúng chứa thông tin nhạy cảm.
+Do not log full arguments if they contain sensitive information.
 
 ### 22.2 Metrics
 
-Metrics hữu ích gồm số lần gọi theo function, latency, error rate, timeout, retry, quota rejection, active execution và queue depth.
+Useful metrics include call counts per function, latency, error rate, timeouts, retries, quota rejections, active executions, and queue depth.
 
-### 22.3 Distributed tracing
+### 22.3 Distributed Tracing
 
-Một trace có thể nối DSL execution, host adapter và lời gọi service ngoài. Propagate trace context qua async boundary.
+A trace can connect the DSL execution, host adapter, and external service calls. Propagate trace context across async boundaries.
 
-### 22.4 Source mapping
+### 22.4 Source Mapping
 
-Khi host call thất bại, diagnostic nên trỏ về function call trong source DSL bằng source range đã lưu từ compiler.
+When a host call fails, the diagnostic should point back to the function call in the DSL source using source ranges preserved by the compiler.
 
-### 22.5 Audit trail
+### 22.5 Audit Trail
 
-Với command nhạy cảm, ghi ai gọi, function nào, resource nào, outcome và execution identity. Giữ audit payload ở mức tối thiểu cần thiết.
+For sensitive commands, record who called it, which function, which resource, the outcome, and the execution identity. Keep audit payloads to the minimum required.
 
-## 23. Kiểm thử host API
+## 23. Testing the Host API
 
-Host API nên được kiểm thử ở cấp interface, adapter và tích hợp với runtime.
+The host API should be tested at the interface level, adapter level, and runtime integration level.
 
-### 23.1 Unit test cho adapter
+### 23.1 Adapter Unit Tests
 
-Kiểm tra mapping request/response, type conversion, error conversion, timeout và cancellation.
+Verify request/response mapping, type conversion, error conversion, timeouts, and cancellation.
 
-### 23.2 Contract test
+### 23.2 Contract Tests
 
-Kiểm tra implementation tuân thủ interface contract: kiểu, outcome, error code, thread-safety assumptions và idempotency behavior.
+Verify that implementations adhere to the interface contract: types, outcomes, error codes, thread-safety assumptions, and idempotency behavior.
 
-### 23.3 Runtime integration test
+### 23.3 Runtime Integration Tests
 
-Chạy chương trình DSL gọi host function và xác nhận:
+Run a DSL program that calls host functions and verify:
 
-- Function được resolve đúng.
-- Input được kiểm tra kiểu.
-- Capability được kiểm tra.
-- Output được map về DSL value.
-- Source location xuất hiện trong diagnostic.
+- Functions resolve correctly.
+- Inputs are type-checked.
+- Capabilities are checked.
+- Outputs map back to DSL values.
+- Source locations appear in diagnostics.
 
-### 23.4 Security test
+### 23.4 Security Tests
 
-Kiểm tra permission denied, tenant isolation, function ngoài allowlist, secret redaction và resource limits.
+Verify permission denials, tenant isolation, disallowed functions, secret redaction, and resource limits.
 
-### 23.5 Concurrency test
+### 23.5 Concurrency Tests
 
-Chạy nhiều execution đồng thời để phát hiện context leakage, shared mutable state và race condition.
+Run multiple concurrent executions to detect context leakage, shared mutable state, and race conditions.
 
-### 23.6 Lifecycle test
+### 23.6 Lifecycle Tests
 
-Kiểm tra startup, partial initialization failure, cancellation, shutdown và plugin unload.
+Verify startup, partial initialization failures, cancellation, shutdown, and plugin unloading.
 
-### 23.7 Compatibility test
+### 23.7 Compatibility Tests
 
-Chạy plugin/runtime version cũ với host API mới trong ma trận version được hỗ trợ.
+Run older plugin/runtime versions against newer host APIs across the supported version matrix.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-### Expose toàn bộ application object
+### Exposing the Entire Application Object
 
-DSL có thể truy cập quá nhiều chi tiết nội bộ và bị khóa vào framework của host.
+The DSL gains access to too many internal details and becomes locked to the host's framework.
 
-**Cách khắc phục:** công bố interface nhỏ theo capability và domain.
+**Fix:** expose small interfaces organized by capability and domain.
 
-### Dùng global mutable context
+### Using Global Mutable Context
 
-Execution của tenant hoặc người dùng này có thể nhìn thấy dữ liệu của execution khác.
+Executions belonging to one tenant or user can see data from another execution.
 
-**Cách khắc phục:** tạo context theo scope và truyền tường minh.
+**Fix:** create scoped contexts and pass them explicitly.
 
-### Dùng reflection để gọi method tùy ý
+### Using Reflection to Call Arbitrary Methods
 
-Source DSL có thể gọi cả method nội bộ hoặc không an toàn.
+DSL source can invoke internal or unsafe methods.
 
-**Cách khắc phục:** function registry, descriptor và allowlist.
+**Fix:** function registries, descriptors, and allowlists.
 
-### Không định nghĩa lifecycle
+### Not Defining Lifecycle
 
-Service bị dispose quá sớm hoặc listener/plugin bị giữ lại sau shutdown.
+Services are disposed of too early, or listeners/plugins remain retained after shutdown.
 
-**Cách khắc phục:** công bố initialization, activation, drain và dispose semantics.
+**Fix:** publish clear initialization, activation, drain, and disposal semantics.
 
-### Không xác định thread model
+### Not Defining a Threading Model
 
-Callback cập nhật UI từ background thread hoặc service không thread-safe bị gọi đồng thời.
+Callbacks update the UI from a background thread, or non-thread-safe services are called concurrently.
 
-**Cách khắc phục:** định nghĩa executor, thread safety và async contract.
+**Fix:** define executors, thread safety, and async contracts.
 
-### Trả null hoặc exception không có cấu trúc
+### Returning Null or Unstructured Exceptions
 
-DSL không phân biệt not found, permission denied và service unavailable.
+The DSL cannot distinguish not found, permission denied, and service unavailable.
 
-**Cách khắc phục:** result type và error code ổn định.
+**Fix:** typed results and stable error codes.
 
-### Không giới hạn capability
+### Not Limiting Capabilities
 
-Một script hoặc plugin có thể truy cập tài nguyên vượt phạm vi nghiệp vụ.
+A script or plugin can access resources beyond its business scope.
 
-**Cách khắc phục:** least privilege, capability allowlist và tenant isolation.
+**Fix:** least privilege, capability allowlists, and tenant isolation.
 
-### Adapter che giấu lỗi
+### Adapters Hiding Errors
 
-Adapter trả default khi service ngoài lỗi, khiến quyết định nghiệp vụ sai.
+Adapters return default values when external services fail, leading to wrong business decisions.
 
-**Cách khắc phục:** mapping error tường minh và không biến lỗi thành success giả.
+**Fix:** explicit error mapping and never turning errors into fake successes.
 
-### Không version hóa API
+### Not Versioning the API
 
-Plugin cũ không chạy sau khi host nâng cấp.
+Old plugins break after the host is upgraded.
 
-**Cách khắc phục:** API version, capability negotiation, compatibility matrix và deprecation policy.
+**Fix:** API versioning, capability negotiation, compatibility matrices, and deprecation policies.
 
-## 25. Quy trình thiết kế host API
+## 25. Host API Design Process
 
-Khi tích hợp DSL vào ứng dụng, có thể thực hiện:
+When integrating a DSL into an application, you can follow these steps:
 
-1. **Xác định use case:** DSL cần đọc, ghi hoặc phát sinh hành động gì?
-2. **Xác định trust boundary:** ai viết source, ai khởi chạy và dữ liệu nào không tin cậy?
-3. **Chọn capability:** chỉ công bố service cần thiết.
-4. **Thiết kế contract:** kiểu, input/output, errors, nullability và semantics.
-5. **Định nghĩa context:** execution, tenant, principal, clock, deadline và cancellation.
-6. **Chọn service scope:** singleton, tenant, session hoặc execution.
-7. **Thiết kế function registry:** ID, type signature, permissions và side-effect metadata.
-8. **Xác định transaction:** command boundary, idempotency và event publication.
-9. **Định nghĩa async/thread model:** executor, timeout, cancellation và backpressure.
-10. **Thiết kế lifecycle:** startup, registration, activation, drain và disposal.
-11. **Bảo vệ API:** authentication, authorization, allowlist, quotas và secret handling.
-12. **Version hóa:** API level, capability negotiation và deprecation.
-13. **Bổ sung observability:** logs, metrics, traces, diagnostics và audit.
-14. **Kiểm thử:** adapter, contract, runtime, security, concurrency và compatibility.
+1. **Identify use cases:** what does the DSL need to read, write, or trigger?
+2. **Identify trust boundaries:** who writes the source, who triggers execution, and what data is untrusted?
+3. **Select capabilities:** expose only the required services.
+4. **Design contracts:** types, inputs/outputs, errors, nullability, and semantics.
+5. **Define contexts:** execution, tenant, principal, clock, deadline, and cancellation.
+6. **Choose service scopes:** singleton, tenant, session, or execution.
+7. **Design the function registry:** IDs, type signatures, permissions, and side-effect metadata.
+8. **Define transactions:** command boundaries, idempotency, and event publication.
+9. **Define the async/threading model:** executors, timeouts, cancellation, and backpressure.
+10. **Design the lifecycle:** startup, registration, activation, drain, and disposal.
+11. **Protect the API:** authentication, authorization, allowlists, quotas, and secret handling.
+12. **Version:** API levels, capability negotiation, and deprecation.
+13. **Add observability:** logs, metrics, traces, diagnostics, and auditing.
+14. **Test:** adapters, contracts, runtime, security, concurrency, and compatibility.
 
-## 26. Ví dụ tổng hợp: host API cho DSL xử lý đơn hàng
+## 26. Comprehensive Example: Host API for an Order Processing DSL
 
-Một ứng dụng thương mại điện tử nhúng DSL để mô tả chính sách phê duyệt.
+An e-commerce application embeds a DSL to describe approval policies.
 
-### 26.1 Host contracts
+### 26.1 Host Contracts
 
 ~~~java
 public interface OrderReader {
@@ -1003,9 +1003,9 @@ public interface AuditSink {
 }
 ~~~
 
-Host chỉ cấp OrderReader, OrderCommands và AuditSink cho policy runtime.
+The host only grants `OrderReader`, `OrderCommands`, and `AuditSink` to the policy runtime.
 
-### 26.2 DSL source
+### 26.2 DSL Source
 
 ~~~text
 let order = host.orders.find(input.orderId)
@@ -1023,9 +1023,9 @@ host.audit.record("ORDER_APPROVED")
 return decision.approve()
 ~~~
 
-Đây là cú pháp minh họa. Compiler cần resolve các host function và kiểm tra kiểu trước khi execution.
+This is illustrative syntax. The compiler must resolve the host functions and type-check before execution.
 
-### 26.3 Runtime flow
+### 26.3 Runtime Flow
 
 ~~~text
 User submits order
@@ -1053,41 +1053,41 @@ Host records decision and result
 
 ### 26.4 Security
 
-Host kiểm tra principal có quyền đọc và approve order tương ứng. DSL không được tự chọn tenant khác bằng cách truyền một tenantId tùy ý.
+The host verifies that the principal has permission to read and approve the corresponding order. The DSL cannot switch to another tenant by passing an arbitrary `tenantId`.
 
-### 26.5 Transaction
+### 26.5 Transactions
 
-Approval command và audit record cần consistency theo yêu cầu nghiệp vụ. Host có thể ghi quyết định và outbox event trong một transaction; không nên để DSL tự mở connection database.
+The approval command and audit record require consistency according to business rules. The host can write the decision and an outbox event within a single transaction; the DSL should not open database connections on its own.
 
-### 26.6 Failure handling
+### 26.6 Failure Handling
 
-Nếu OrderReader không khả dụng, runtime trả DependencyUnavailable. Không được coi lỗi đó là order không tồn tại hoặc tự động approve.
+If `OrderReader` is unavailable, the runtime returns `DependencyUnavailable`. It must not treat that error as the order not existing or automatically approve it.
 
 ### 26.7 Observability
 
-Log và trace liên kết executionId, orderId, principal, functionId và correlationId. Audit ghi outcome nhưng không lưu toàn bộ input nhạy cảm.
+Logs and traces link `executionId`, `orderId`, `principal`, `functionId`, and `correlationId`. Auditing records the outcome without storing all sensitive inputs.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. Host và DSL runtime có trách nhiệm khác nhau như thế nào?
-2. Host API là hợp đồng giữa những thành phần nào?
-3. Vì sao nên công bố capability nhỏ thay vì toàn bộ application object?
-4. Constructor injection và service registry có ưu nhược điểm gì?
-5. Execution context cần những thông tin nào?
-6. Function descriptor hỗ trợ compiler và runtime ra sao?
-7. Vì sao không nên cho DSL gọi method tùy ý bằng reflection?
-8. DTO và domain entity nên được sử dụng qua boundary như thế nào?
-9. Host API cần xử lý null, money, time và pagination ra sao?
-10. Transaction boundary và idempotency có vai trò gì?
-11. Event listener cần unsubscribe khi nào?
-12. Thread safety, executor ownership và cancellation cần được định nghĩa ra sao?
-13. Host runtime nên shutdown theo thứ tự nào?
-14. Error code ổn định giúp DSL xử lý lỗi như thế nào?
-15. Capability allowlist và tenant isolation bảo vệ host ra sao?
-16. Host API cho editor khác host API cho server ở những điểm nào?
-17. Plugin API cần công bố lifecycle và capability nào?
-18. Versioning và capability negotiation giúp hỗ trợ plugin cũ như thế nào?
-19. Adapter và anti-corruption layer có tác dụng gì?
-20. Cần những loại test nào để kiểm tra host API?
+1. How do the responsibilities of the host and the DSL runtime differ?
+2. Which components is the host API a contract between?
+3. Why should small capability-based interfaces be exposed instead of the entire application object?
+4. What are the pros and cons of constructor injection versus a service registry?
+5. What information does an execution context need?
+6. How do function descriptors support the compiler and runtime?
+7. Why should a DSL not be allowed to call arbitrary methods via reflection?
+8. How should DTOs and domain entities be used across the boundary?
+9. How does a host API need to handle null, money, time, and pagination?
+10. What roles do transaction boundaries and idempotency play?
+11. When do event listeners need to unsubscribe?
+12. How should thread safety, executor ownership, and cancellation be defined?
+13. In what order should a host runtime shut down?
+14. How do stable error codes help a DSL handle errors?
+15. How do capability allowlists and tenant isolation protect the host?
+16. In what ways does a host API for an editor differ from a host API for a server?
+17. What lifecycles and capabilities should a plugin API expose?
+18. How do versioning and capability negotiation help support older plugins?
+19. What is the purpose of adapters and anti-corruption layers?
+20. What kinds of tests are needed to verify a host API?
 
-API của host là cầu nối có kiểm soát giữa DSL và ứng dụng chủ. Khi capability, context, dữ liệu, lifecycle, error, concurrency, security và versioning được định nghĩa rõ, DSL có thể tích hợp sâu với ứng dụng mà vẫn giữ được ranh giới ổn định, dễ kiểm thử và dễ tiến hóa.
+The host API is a controlled bridge between the DSL and the host application. When capabilities, contexts, data, lifecycles, errors, concurrency, security, and versioning are clearly defined, a DSL can integrate deeply with an application while maintaining a stable, testable, and evolvable boundary.

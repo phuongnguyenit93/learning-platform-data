@@ -1,47 +1,47 @@
-# Kiểm thử repository với cơ sở dữ liệu và cơ chế lưu trữ thực tế
+# Testing Repositories with Real Databases and Storage Mechanisms
 
-Repository là ranh giới giúp tầng ứng dụng hoặc domain truy cập dữ liệu mà không cần biết chi tiết SQL, ORM hay hệ quản trị cơ sở dữ liệu. Unit test với repository giả có thể kiểm tra cách ca sử dụng phối hợp các thành phần, nhưng không chứng minh repository thật truy vấn đúng, ánh xạ dữ liệu đúng hoặc tuân thủ hành vi của hệ quản trị đang dùng. Vì vậy, cần có kiểm thử tích hợp repository với cơ sở dữ liệu và cơ chế lưu trữ thực tế của ứng dụng.
+A repository is the boundary that allows the application or domain layer to access data without knowing the details of SQL, ORM, or the database management system. Unit tests with fake repositories can verify how a use case coordinates components, but they do not prove that the real repository queries accurately, maps data properly, or complies with the target database engine's behavior. Therefore, repository integration tests against the application's real database and storage mechanisms are necessary.
 
-Trong module SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED — học tổ chức phần mềm theo kiến trúc phân tầng — bài học này tập trung vào cách kiểm tra adapter lưu trữ ở đúng ranh giới: dùng engine phù hợp, schema và migration thực tế, kiểm tra ánh xạ và truy vấn, transaction, constraint, phân trang và hành vi đồng thời. Mục tiêu là xác minh hợp đồng lưu trữ trong môi trường gần với production, đồng thời giữ cho test có dữ liệu độc lập, kết quả lặp lại được và thời gian chạy hợp lý.
+In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module — learning to organize software with a layered architecture — this lesson focuses on testing the persistence adapter at the proper boundary: using the appropriate engine, real schemas and migrations, testing mapping and queries, transactions, constraints, pagination, and concurrency behavior. The goal is to verify the persistence contract in an environment close to production while keeping test data isolated, results repeatable, and execution times reasonable.
 
-## 1. Vì sao cần kiểm thử repository với storage thực?
+## 1. Why test repositories with real storage?
 
-Một unit test có thể mock OrderRepository và xác minh PlaceOrderService gọi save(order). Điều đó kiểm tra luồng điều phối của application, nhưng không kiểm tra các vấn đề có thể chỉ xuất hiện khi repository thật làm việc với database:
+A unit test might mock `OrderRepository` and verify that `PlaceOrderService` calls `save(order)`. That checks application orchestration, but it misses issues that only surface when the real repository interacts with a database:
 
-- Tên bảng, tên cột hoặc kiểu dữ liệu trong mapping không khớp schema.
-- Quan hệ JPA, cascade, orphan removal hoặc fetch strategy không hoạt động như mong đợi.
-- JPQL, native SQL hoặc derived query sai cú pháp hay cho kết quả khác dự kiến.
-- Unique constraint, khóa ngoại, CHECK constraint hoặc NOT NULL không được áp dụng như thiết kế.
-- Giá trị enum, thời gian, số thập phân hoặc kiểu định danh bị chuyển đổi sai.
-- Transaction, flush, locking và hành vi đồng thời khác với giả định của ứng dụng.
-- Phân trang hoặc sắp xếp cho kết quả không ổn định khi có nhiều bản ghi trùng khóa sắp xếp.
+- Table names, column names, or data types in mappings do not match the schema.
+- JPA relationships, cascades, orphan removal, or fetch strategies do not work as expected.
+- JPQL, native SQL, or derived queries have syntax errors or return unexpected results.
+- Unique constraints, foreign keys, CHECK constraints, or NOT NULL rules are not enforced as designed.
+- Enum values, timestamps, decimals, or identifier types are converted incorrectly.
+- Transactions, flushing, locking, and concurrency behavior differ from application assumptions.
+- Pagination or sorting yields unstable results when multiple records tie on the sort key.
 
-Một cơ sở dữ liệu nhúng có thể chạy nhanh và phù hợp cho một số test, nhưng nó không luôn tương đương PostgreSQL, MySQL, SQL Server hoặc hệ quản trị production. Khác biệt về dialect SQL, kiểu dữ liệu, collation, constraint, isolation và locking có thể khiến test xanh trong môi trường nhúng nhưng ứng dụng lỗi khi triển khai.
+An embedded database may run fast and work for some tests, but it is not always equivalent to PostgreSQL, MySQL, SQL Server, or the production engine. Differences in SQL dialect, data types, collation, constraints, isolation, and locking can make tests pass in an embedded environment while the application fails when deployed.
 
-Do đó, hãy chọn mức test theo điều cần xác minh. Unit test dùng fake/mock để kiểm tra application. Repository integration test dùng engine thật để kiểm tra adapter và mapping. Application integration test có thể khởi động Spring và kiểm tra transaction qua nhiều repository. Không cần biến mọi unit test thành test database; cần đặt test storage tại những ranh giới mà mock không thể xác minh.
+Therefore, choose the test level based on what needs verification. Unit tests use fakes/mocks to test application logic. Repository integration tests use a real engine to verify adapters and mappings. Application integration tests can boot Spring and verify transactions spanning multiple repositories. You do not need to turn every unit test into a database test; place storage tests at the boundaries where mocks cannot verify behavior.
 
-## 2. Phạm vi của repository integration test
+## 2. Scope of a repository integration test
 
-Một repository integration test thường khởi tạo repository thật, persistence provider thật và database engine thật. Nó nên kiểm tra các hành vi mà hợp đồng repository công bố:
+A repository integration test typically initializes the real repository, real persistence provider, and a real database engine. It should verify the behaviors published by the repository contract:
 
-| Hành vi | Điều cần xác minh |
+| Behavior | What to verify |
 |---|---|
-| Lưu và tải | Bản ghi được ghi và đọc lại với giá trị, kiểu dữ liệu và quan hệ đúng. |
-| Truy vấn theo điều kiện | Kết quả khớp bộ lọc, trạng thái, thời gian và điều kiện biên. |
-| Cập nhật và xóa | Thay đổi được lưu; xóa có hành vi đúng với quan hệ và cascade. |
-| Ràng buộc dữ liệu | Unique, foreign key, NOT NULL và CHECK được thực thi. |
-| Mapping ORM | Enum, ngày giờ, decimal, embedded/value type và quan hệ được ánh xạ đúng. |
-| Phân trang và sắp xếp | Page size, tổng số bản ghi, thứ tự và tie-breaker chính xác. |
-| Transaction | Flush, rollback và ranh giới commit có hành vi phù hợp. |
-| Đồng thời | Optimistic/pessimistic locking hoặc cập nhật có điều kiện ngăn trạng thái sai. |
+| Save and load | Records are written and read back with accurate values, types, and relationships. |
+| Conditional queries | Results match filters, statuses, time ranges, and boundary conditions. |
+| Update and delete | Changes persist; deletions behave properly with relationships and cascades. |
+| Data constraints | Unique, foreign key, NOT NULL, and CHECK constraints are enforced. |
+| ORM mapping | Enums, date/times, decimals, embedded/value types, and relationships map accurately. |
+| Pagination and sorting | Page size, total count, ordering, and tie-breakers are accurate. |
+| Transactions | Flush, rollback, and commit boundaries behave appropriately. |
+| Concurrency | Optimistic/pessimistic locking or conditional updates prevent invalid states. |
 
-Không phải test nào cũng cần kiểm tra tất cả các mục. Hãy tập trung vào hợp đồng thực tế của repository và các rủi ro do engine, ORM hoặc schema tạo ra. Các quy tắc nghiệp vụ phức tạp vẫn nên được kiểm tra trong domain/application test; repository test chỉ xác minh phần lưu trữ và truy vấn liên quan.
+Not every test needs to check all items. Focus on the actual repository contract and risks introduced by the engine, ORM, or schema. Complex business rules still belong in domain/application tests; repository tests only verify the related storage and querying behavior.
 
-## 3. Chọn đúng database engine cho test
+## 3. Choosing the right database engine for tests
 
-Nếu production dùng PostgreSQL, test quan trọng về SQL, mapping, constraint hoặc locking nên chạy trên PostgreSQL. Nếu production dùng MySQL, hãy kiểm tra trên MySQL. Với MongoDB, Redis hoặc một cơ chế lưu trữ khác, hãy dùng đúng loại server và phiên bản tương thích với production khi hành vi của nó là điều cần xác minh.
+If production runs PostgreSQL, critical tests for SQL, mapping, constraints, or locking should run on PostgreSQL. If production runs MySQL, test on MySQL. For MongoDB, Redis, or another storage mechanism, use a matching server type and compatible version whenever its behavior is what you need to verify.
 
-Có thể dùng Testcontainers để tạo database tạm thời trong container cho mỗi test suite hoặc test class. Ví dụ dưới đây dùng PostgreSQL và Spring Boot 3.1 trở lên, nơi có annotation ServiceConnection để Spring Boot lấy thông tin kết nối từ container:
+You can use Testcontainers to spin up ephemeral containers for each test suite or test class. The example below uses PostgreSQL with Spring Boot 3.1+, where `@ServiceConnection` lets Spring Boot obtain connection details from the container:
 
 ~~~java
 @DataJpaTest
@@ -84,17 +84,17 @@ class OrderRepositoryIntegrationTest {
 }
 ~~~
 
-Các annotation có vai trò khác nhau:
+Each annotation serves a distinct role:
 
-- @DataJpaTest tạo test slice cho JPA, cấu hình repository và EntityManager cần thiết.
-- @Testcontainers quản lý vòng đời container trong JUnit.
-- @Container khai báo container mà test sử dụng.
-- @ServiceConnection cung cấp cấu hình kết nối cho Spring Boot từ container.
-- @AutoConfigureTestDatabase với Replace.NONE ngăn test slice tự thay datasource bằng database nhúng.
+- `@DataJpaTest` creates a JPA test slice, configuring repositories and the required `EntityManager`.
+- `@Testcontainers` manages container lifecycles in JUnit.
+- `@Container` declares the container used by the test.
+- `@ServiceConnection` supplies connection configuration to Spring Boot from the container.
+- `@AutoConfigureTestDatabase` with `Replace.NONE` prevents the test slice from replacing the datasource with an embedded database.
 
-Đoạn mã giả định dự án đã khai báo dependency test cho Spring Boot, JUnit, Testcontainers PostgreSQL và có các lớp OrderJpaEntity, OrderJpaRepository phù hợp. Nếu dùng Spring Boot trước phiên bản 3.1, có thể cấu hình URL, username và password bằng DynamicPropertySource thay cho ServiceConnection.
+This code assumes the project declares test dependencies for Spring Boot, JUnit, and Testcontainers PostgreSQL, along with matching `OrderJpaEntity` and `OrderJpaRepository` classes. On Spring Boot versions prior to 3.1, configure URL, username, and password with `@DynamicPropertySource` instead of `@ServiceConnection`.
 
-Một cấu hình Maven minh họa cho dependency test (phiên bản nên được quản lý bởi Spring Boot BOM hoặc version catalog của dự án):
+An illustrative Maven test dependency configuration (versions should be managed by the Spring Boot BOM or project version catalog):
 
 ~~~xml
 <dependency>
@@ -119,13 +119,13 @@ Một cấu hình Maven minh họa cho dependency test (phiên bản nên đư�
 </dependency>
 ~~~
 
-Testcontainers cần môi trường có thể chạy container, thường là Docker Engine hoặc môi trường tương thích. Nếu môi trường CI không cung cấp runtime container, có thể dùng database test được quản lý riêng, nhưng phải bảo đảm mỗi lần chạy có schema và dữ liệu độc lập.
+Testcontainers requires an environment capable of running containers, typically Docker Engine or a compatible runtime. If CI lacks a container runtime, a dedicated managed test database can be used, provided each run maintains isolated schemas and data.
 
-## 4. Kiểm tra lưu, tải và mapping thật
+## 4. Testing save, load, and real mapping
 
-Một test lưu/tải không nên chỉ xác minh object trả về từ phương thức save có cùng giá trị với object đầu vào. Với ORM, object có thể vẫn nằm trong persistence context và được trả lại từ bộ nhớ mà chưa được ghi hoặc đọc từ database.
+A save/load test should not merely verify that the object returned by `save` matches the input object. With an ORM, the object may still sit in the persistence context and be returned from memory without ever being written to or read from the database.
 
-Trong test JPA, gọi flush để buộc Hibernate gửi thay đổi xuống database, sau đó clear persistence context để lần đọc tiếp theo phải lấy dữ liệu từ storage:
+In JPA tests, call `flush` to force Hibernate to send changes to the database, then `clear` the persistence context so the subsequent read must fetch from storage:
 
 ~~~java
 @Test
@@ -151,22 +151,22 @@ void persistsOrderLinesAndReloadsThem() {
 }
 ~~~
 
-Ví dụ trên giả định phương thức withLines tạo entity và gắn quan hệ hai chiều đúng theo mapping. Nếu quan hệ JPA dùng mappedBy, helper phải gán cả phía sở hữu quan hệ để ORM ghi khóa ngoại đúng.
+The example assumes `withLines` builds the entity and wires the bidirectional relationship according to mapping. If a JPA relationship uses `mappedBy`, the helper must also set the owning side so the ORM writes the foreign key properly.
 
-Kiểm tra reload giúp phát hiện lỗi mapping mà test chỉ nhìn object trong bộ nhớ có thể bỏ qua. Với quan hệ lazy, hãy truy cập quan hệ trong phạm vi persistence context hợp lệ hoặc chủ động dùng fetch query phù hợp. Đừng vô tình biến test thành kiểm tra lazy loading sau khi EntityManager đã đóng, trừ khi đó chính là hành vi cần xác minh.
+Testing reloads catches mapping errors that checking in-memory objects would miss. For lazy relationships, access them within an active persistence context or intentionally use an appropriate fetch query. Do not accidentally turn tests into checks of lazy loading after `EntityManager` closes unless that is specifically the behavior under test.
 
-Các kiểu dữ liệu cần kiểm tra cẩn thận gồm:
+Data types to inspect carefully include:
 
-- BigDecimal: precision, scale và cách lưu số tiền; tránh so sánh tiền bằng double.
-- Instant, LocalDateTime, OffsetDateTime: múi giờ, độ chính xác và quy ước lưu trữ.
-- Enum: cách lưu tên hoặc ordinal; dùng STRING thường tránh việc đổi thứ tự enum làm thay đổi ý nghĩa dữ liệu cũ.
-- UUID: kiểu cột và cách driver chuyển đổi.
-- Value object/embedded type: các cột thành phần được ghi và đọc đúng.
-- Quan hệ: khóa ngoại, cascade, orphan removal và thứ tự nạp dữ liệu.
+- `BigDecimal`: precision, scale, and monetary storage; avoid comparing money using `double`.
+- `Instant`, `LocalDateTime`, `OffsetDateTime`: timezones, precision, and storage conventions.
+- `Enum`: stored as string name or ordinal; `STRING` typically prevents enum reordering from corrupting existing data meaning.
+- `UUID`: column type and driver conversion.
+- Value objects/embedded types: component columns are written and read properly.
+- Relationships: foreign keys, cascades, orphan removal, and fetch order.
 
-## 5. Kiểm tra truy vấn, lọc, sắp xếp và phân trang
+## 5. Testing queries, filtering, sorting, and pagination
 
-Một repository không chỉ lưu và tải theo ID. Các truy vấn tìm kiếm thường là phần quan trọng của hợp đồng dữ liệu. Ví dụ:
+A repository does more than save and load by ID. Search queries are often a vital part of the data contract. For example:
 
 ~~~java
 public interface OrderJpaRepository
@@ -180,7 +180,7 @@ public interface OrderJpaRepository
 }
 ~~~
 
-Test nên tạo nhiều bản ghi với customer, status và thời điểm khác nhau, sau đó xác minh cả điều kiện lọc lẫn thứ tự:
+Tests should insert multiple records with differing customers, statuses, and timestamps, then verify both filter predicates and ordering:
 
 ~~~java
 @Test
@@ -206,15 +206,15 @@ void filtersAndPagesOrdersInExpectedOrder() {
 }
 ~~~
 
-Các hàm seedOrder và instant chỉ là helper minh họa. Khi nhiều bản ghi có cùng createdAt, nên thêm một tiêu chí sắp xếp ổn định như id để phân trang không thay đổi ngẫu nhiên giữa các lần truy vấn. Hãy kiểm tra trang đầu, trang cuối, trang rỗng, page size và tổng số phần tử khi hợp đồng repository yêu cầu.
+`seedOrder` and `instant` are illustrative helpers. When multiple rows share the same `createdAt`, add a deterministic tie-breaker such as `id` so pagination does not shift randomly across queries. Verify first pages, last pages, empty pages, page sizes, and total element counts when required by the repository contract.
 
-Đừng chỉ dùng một bản ghi trong test truy vấn. Một điều kiện WHERE sai hoặc thiếu bộ lọc có thể vẫn trả kết quả đúng khi dataset quá đơn giản. Dữ liệu test nên có cả bản ghi khớp và không khớp, các giá trị biên và những trường hợp có thể gây nhầm lẫn.
+Do not insert only a single record when testing queries. An incorrect `WHERE` clause or missing filter can still appear to return the right answer on an overly simplistic dataset. Test datasets should contain both matching and non-matching records, boundary values, and tricky edge cases.
 
-## 6. Kiểm tra constraint và lỗi lưu trữ
+## 6. Testing constraints and storage failures
 
-Database là lớp bảo vệ quan trọng cho tính toàn vẹn dữ liệu, đặc biệt khi có nhiều tiến trình hoặc đường ghi. Test cần xác minh schema thực sự từ chối dữ liệu vi phạm các ràng buộc đã thiết kế.
+The database is an important safeguard for data integrity, especially when multiple processes or write paths exist. Tests should verify that the schema actively rejects data violating designed constraints.
 
-Ví dụ, nếu email phải duy nhất, có thể kiểm tra unique constraint bằng cách flush sau lần lưu thứ hai:
+For example, if email must be unique, test the unique constraint by flushing after saving a second record:
 
 ~~~java
 @Test
@@ -229,33 +229,33 @@ void rejectsDuplicateEmail() {
 }
 ~~~
 
-Trong một số cấu hình, ngoại lệ có thể xuất hiện ngay ở repository.save; trong cấu hình khác, nó chỉ xuất hiện lúc flush hoặc commit. Test nên chủ động flush để quan sát lỗi database tại thời điểm có thể dự đoán. Sau lỗi constraint, transaction hiện tại thường đã bị đánh dấu rollback-only; không nên tiếp tục dùng transaction đó để kiểm tra nhiều hành vi khác.
+In some configurations, the exception may occur immediately during `repository.save`; in others, it appears only upon `flush` or commit. Tests should explicitly flush to observe database errors at a predictable point. After a constraint violation, the current transaction is usually marked rollback-only; do not continue using that transaction to assert additional behaviors.
 
-Các ràng buộc cần cân nhắc kiểm tra:
+Constraints worth considering for tests:
 
-- UNIQUE: không cho phép trùng khóa nghiệp vụ.
-- NOT NULL: trường bắt buộc không thể bị bỏ trống.
-- FOREIGN KEY: không tạo dữ liệu con tham chiếu tới bản ghi không tồn tại.
-- CHECK: giá trị phải nằm trong miền lưu trữ cho phép.
-- Optimistic version: không ghi đè cập nhật mới hơn.
-- Cascade/orphan removal: thêm hoặc xóa bản ghi con theo đúng vòng đời đã định nghĩa.
+- `UNIQUE`: prevents duplicate business keys.
+- `NOT NULL`: required columns cannot be left null.
+- `FOREIGN KEY`: child rows cannot reference non-existent parent rows.
+- `CHECK`: values must fall within allowed storage ranges.
+- Optimistic version: prevents overwriting newer updates.
+- Cascade/orphan removal: adds or removes child records according to defined lifecycle rules.
 
-Không nên dựa duy nhất vào annotation JPA để suy ra schema production. Nếu ứng dụng dùng Flyway hoặc Liquibase, hãy chạy migration thật trong test và kiểm tra repository trên schema được tạo từ migration. Cấu hình tạo schema tự động từ entity có thể che giấu việc migration bị thiếu hoặc sai.
+Do not rely solely on JPA annotations to infer the production schema. If the application uses Flyway or Liquibase, run real migrations in tests and verify repositories against the migrated schema. Auto-generating schemas from entities can hide missing or broken migrations.
 
-## 7. Transaction và rollback trong test
+## 7. Transactions and rollback in tests
 
-@DataJpaTest thường chạy mỗi test trong một transaction và rollback khi test kết thúc. Điều này giúp dữ liệu test không rò sang test khác, nhưng có thể che giấu một số vấn đề nếu test không hiểu transaction được quản lý như thế nào.
+`@DataJpaTest` typically runs each test in a transaction and rolls back when the test finishes. This prevents test data from leaking into other tests, but it can hide certain issues if you do not understand how transactions are managed.
 
-Một số điểm cần lưu ý:
+Points to keep in mind:
 
-- Thay đổi có thể chỉ nằm trong persistence context cho đến khi gọi flush.
-- Flush kiểm tra câu SQL và nhiều constraint tức thời, nhưng constraint trì hoãn có thể chỉ được kiểm tra lúc commit.
-- Test chạy trong transaction có thể không phản ánh chính xác hành vi của một request mới dùng transaction khác.
-- Gọi phương thức @Transactional từ cùng một đối tượng có thể không đi qua proxy Spring, giống như khi chạy ứng dụng thật.
-- Async task hoặc thread khác không tự tham gia transaction của test hiện tại.
-- Test rollback cuối phương thức không chứng minh hành vi commit thành công.
+- Changes may stay only in the persistence context until `flush` is called.
+- Flushing checks SQL statements and immediate constraints, whereas deferred constraints may only be checked on commit.
+- A test running inside a transaction may not accurately reflect a fresh request using a separate transaction.
+- Calling a `@Transactional` method on the same object bypasses the Spring proxy, just as in production.
+- Async tasks or separate threads do not automatically join the current test's transaction.
+- A test rolling back at method end does not prove successful commit behavior.
 
-Khi cần xác minh commit hoặc ranh giới transaction thực tế, có thể dùng một test không chạy trong transaction bao ngoài, hoặc chủ động điều khiển transaction test. Ví dụ với Spring Test:
+When you need to verify real commits or transaction boundaries, use a test without an outer wrapping transaction, or explicitly control the test transaction. For example, with Spring Test:
 
 ~~~java
 @Test
@@ -263,102 +263,101 @@ void committedDataIsVisibleToANewTransaction() {
     TestTransaction.flagForCommit();
     TestTransaction.end();
 
-    // Bắt đầu transaction mới hoặc truy vấn qua một context mới
-    // để xác minh dữ liệu đã được commit.
+    // Start a new transaction or query via a fresh context
+    // to verify the data has been committed.
 }
 ~~~
 
-Ví dụ này chỉ minh họa cách điều khiển transaction của test; cần cấu hình test phù hợp và bảo đảm dữ liệu được tạo trong transaction đang kiểm tra. Với kiểm thử rollback, hãy xác minh dữ liệu không tồn tại sau khi transaction bị rollback bằng một transaction hoặc EntityManager mới.
+This example only illustrates how to control the test transaction; configure the test appropriately and ensure data is created inside the transaction under test. For rollback tests, verify data does not exist after rollback using a fresh transaction or `EntityManager`.
 
-Không nên mặc định mọi test repository phải kiểm tra commit. Hãy dùng rollback mặc định để cô lập dữ liệu cho test thông thường; chỉ tạo test commit/rollback chuyên biệt khi đó là một phần của hợp đồng cần bảo vệ.
+Do not force every repository test to verify commits. Use default rollback for isolation in regular tests; write dedicated commit/rollback tests only when that behavior is part of the contract to protect.
 
-## 8. Kiểm tra locking và truy cập đồng thời
+## 8. Testing locking and concurrent access
 
-Một test repository chạy tuần tự không phát hiện được mọi lỗi cạnh tranh dữ liệu. Nếu ứng dụng dùng optimistic locking, pessimistic locking hoặc cập nhật có điều kiện, cần có test kiểm tra hành vi tương ứng.
+Sequential repository tests cannot detect data race bugs. If the application relies on optimistic locking, pessimistic locking, or conditional updates, write tests verifying those behaviors.
 
-Với optimistic locking, hai transaction đọc cùng version, transaction thứ nhất cập nhật và commit, transaction thứ hai cố ghi từ version cũ. Test cần xác minh transaction thứ hai nhận lỗi xung đột thay vì ghi đè dữ liệu mới.
+For optimistic locking, two transactions read the same version, the first updates and commits, and the second attempts to write using the stale version. The test must verify the second transaction receives a conflict error rather than overwriting newer data.
 
-Với pessimistic locking, cần xác minh câu truy vấn lấy khóa và hành vi khi transaction khác muốn cập nhật cùng bản ghi. Những test này thường cần hai transaction độc lập, hai EntityManager hoặc hai thread, và đồng bộ hóa bằng latch/barrier thay vì dùng sleep để đoán thời điểm.
+For pessimistic locking, verify the lock-acquiring query and behavior when another transaction tries to update the same row. Such tests typically need two independent transactions, two `EntityManager`s or threads, synchronized with latches/barriers rather than `Thread.sleep` guesses.
 
-Một test concurrency nên:
+A concurrency test should:
 
-1. Tạo dữ liệu ban đầu đã commit.
-2. Khởi chạy hai transaction độc lập cùng đọc hoặc cập nhật tài nguyên.
-3. Đồng bộ thời điểm để tạo ra tình huống tranh chấp có chủ đích.
-4. Xác minh chỉ kết quả hợp lệ được commit hoặc một transaction nhận conflict.
-5. Đọc lại trạng thái cuối cùng từ database và kiểm tra bất biến.
+1. Create committed initial data.
+2. Launch two independent transactions reading or updating the resource.
+3. Synchronize timing to deliberately induce contention.
+4. Verify only valid outcomes commit or one transaction receives a conflict.
+5. Re-read final state from the database and verify invariants.
 
-Không nên kiểm thử cạnh tranh bằng cách dùng chung một EntityManager hoặc cùng một transaction cho hai thread. Persistence context của JPA không được thiết kế để chia sẻ an toàn giữa các thread. Test concurrency cũng nên chạy riêng khi cần, vì có thể tốn thời gian và nhạy với tài nguyên CI.
+Do not test concurrency by sharing a single `EntityManager` or transaction across two threads. JPA persistence contexts are not designed to be shared safely across threads. Concurrency tests should also be run selectively when needed, as they can be slower and sensitive to CI resources.
 
-## 9. Quản lý dữ liệu test để kết quả lặp lại được
+## 9. Managing test data for repeatable results
 
-Một repository test tốt phải độc lập với thứ tự chạy và dữ liệu của test khác. Một số thực hành hữu ích:
+A good repository test is independent of execution order and data from other tests. Helpful practices include:
 
-- Tạo ID và dữ liệu riêng cho mỗi test; không phụ thuộc một bản ghi có sẵn trong database dùng chung.
-- Dùng transaction rollback cho test thông thường nếu phù hợp với cách test được cấu hình.
-- Nếu test cần commit, dọn dữ liệu rõ ràng hoặc dùng schema/database riêng theo test suite.
-- Không phụ thuộc thứ tự thực thi test và không dùng chung dữ liệu có thể bị nhiều test sửa đồng thời.
-- Dùng clock cố định hoặc thời gian rõ ràng khi kiểm tra trường timestamp.
-- Đặt tên dữ liệu có tính duy nhất để tránh va chạm constraint.
-- Tránh cleanup bằng cách xóa toàn bộ bảng nếu test đang chạy song song trên cùng database.
-- Chỉ dùng dữ liệu mẫu tĩnh khi nó được tạo và quản lý rõ ràng trong phạm vi test.
+- Generate unique IDs and data per test; do not rely on pre-existing records in a shared database.
+- Use transaction rollback for regular tests where appropriate for the test setup.
+- If a test must commit, clean up data explicitly or isolate schemas/databases per test suite.
+- Do not depend on test execution order or share mutable records across concurrent tests.
+- Use a fixed clock or explicit timestamps when testing timestamp fields.
+- Give data unique names to avoid constraint collisions.
+- Avoid cleaning up by truncating all tables if tests run in parallel against the same database.
+- Use static seed data only when created and managed explicitly within test scope.
 
-Nếu test chạy song song, mỗi worker hoặc suite cần schema/database riêng, hoặc dữ liệu có khóa riêng và cơ chế cleanup an toàn. Một container dùng chung có thể tiết kiệm thời gian khởi động nhưng cần tránh test xóa hoặc thay đổi dữ liệu của nhau.
+If tests run in parallel, each worker or suite needs its own schema/database, or isolated keys with safe cleanup. Sharing a container can save startup time, provided tests do not delete or alter each other's data.
 
-## 10. Migration và cấu hình gần production
+## 10. Migrations and production-like configuration
 
-Repository test chỉ đáng tin khi schema mà nó sử dụng phản ánh cách ứng dụng được triển khai. Nếu production tạo schema bằng Flyway hoặc Liquibase, test tích hợp nên chạy chính các migration đó thay vì chỉ để Hibernate tự tạo bảng từ entity.
+Repository tests are only trustworthy when the schema they run on reflects how the application is deployed. If production creates schemas with Flyway or Liquibase, integration tests should execute those migrations rather than letting Hibernate auto-generate tables from entities.
 
-Một cấu hình thường gặp là bật migration trong profile test và đặt Hibernate ở chế độ validate hoặc không tự tạo schema. Cách cụ thể phụ thuộc Spring Boot, database và quy ước dự án. Hãy bảo đảm:
+A common setup enables migrations in the test profile and sets Hibernate to validate mode or disables schema auto-generation. Specific configuration depends on Spring Boot, the database, and project conventions. Ensure:
 
-- Phiên bản database/container phù hợp với phiên bản production cần hỗ trợ.
-- Migration được chạy từ trạng thái schema ban đầu sạch.
-- Test phát hiện migration lỗi hoặc thiếu index/constraint.
-- Kiểu dữ liệu, collation, timezone và extension cần thiết được cấu hình giống môi trường mục tiêu.
-- Test không vô tình dùng H2 trong khi production dùng PostgreSQL nếu đang kiểm tra hành vi đặc thù PostgreSQL.
+- The database/container version matches the supported production version.
+- Migrations run from a clean initial schema state.
+- Tests catch broken migrations or missing indexes/constraints.
+- Data types, collations, timezones, and required extensions match the target environment.
+- Tests do not accidentally fall back to H2 when production uses PostgreSQL if PostgreSQL-specific behavior is under test.
 
-Không nhất thiết phải sao chép toàn bộ cấu hình production hoặc dữ liệu production vào test. Chỉ mô phỏng các đặc điểm kỹ thuật có ảnh hưởng tới hợp đồng repository. Không dùng dữ liệu cá nhân hoặc dữ liệu production nhạy cảm làm fixture test.
+You do not need to replicate all production settings or copy production data into tests. Only model the technical characteristics that affect the repository contract. Never use personal data or sensitive production records as test fixtures.
 
-## 11. Chọn công cụ và mức kiểm thử phù hợp
+## 11. Selecting the right tools and test level
 
-Spring có một số test slice và công cụ khác nhau:
+Spring provides several test slices and tools:
 
-| Công cụ | Phạm vi phù hợp | Khi nên dùng |
+| Tool | Appropriate scope | When to use |
 |---|---|---|
-| @DataJpaTest | Entity, repository JPA, EntityManager và cấu hình persistence liên quan. | Kiểm tra mapping, query, constraint và hành vi JPA. |
-| @JdbcTest | JDBC components và JdbcTemplate. | Kiểm tra SQL, row mapper và repository dùng JDBC. |
-| @SpringBootTest | Toàn bộ Spring application context. | Kiểm tra tích hợp repository với transaction manager, service, event hoặc cấu hình rộng hơn. |
-| Testcontainers | Chạy database/broker/storage thật trong container. | Cần engine gần production và test có thể quản lý vòng đời môi trường. |
-| Embedded database | Database nhúng như H2. | Test nhanh cho logic SQL/JPA đơn giản không phụ thuộc đặc tính riêng của production engine. |
+| `@DataJpaTest` | Entities, JPA repositories, `EntityManager`, and persistence configuration. | Testing mappings, queries, constraints, and JPA behavior. |
+| `@JdbcTest` | JDBC components and `JdbcTemplate`. | Testing SQL, row mappers, and JDBC repositories. |
+| `@SpringBootTest` | Full Spring application context. | Testing repository integration with transaction managers, services, events, or broader wiring. |
+| Testcontainers | Runs real databases/brokers/storage in containers. | When a production-like engine is needed and tests can manage lifecycle. |
+| Embedded database | In-memory database such as H2. | Fast tests for simple SQL/JPA logic independent of production-engine specifics. |
 
-Với MongoDB hoặc Redis, có thể dùng Testcontainers module tương ứng hoặc một instance test được quản lý riêng. Hãy kiểm tra đúng cơ chế lưu trữ mà repository đang sử dụng; một test với PostgreSQL không xác minh được hành vi của MongoDB, và ngược lại.
+For MongoDB or Redis, use the corresponding Testcontainers module or a dedicated managed test instance. Always test the exact storage engine the repository uses; a PostgreSQL test does not verify MongoDB behavior, and vice versa.
 
-Đừng dùng @SpringBootTest cho mọi repository test nếu @DataJpaTest đã đủ. Test slice thường khởi động nhanh hơn và cho biết lỗi nằm ở mapping hoặc repository. Dùng full application context khi cần xác minh cấu hình transaction, security, event hoặc wiring giữa nhiều tầng.
+Do not use `@SpringBootTest` for every repository test when `@DataJpaTest` suffices. Test slices usually start faster and clearly indicate when failures reside in mapping or repository code. Reserve full application contexts for verifying transaction configuration, security, events, or cross-layer wiring.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-- **Mock repository trong test được gọi là repository integration test:** mock không chạy SQL, ORM hoặc database engine.
-- **Dùng database nhúng nhưng kết luận production database hoạt động đúng:** dialect và hành vi có thể khác nhau.
-- **Không flush hoặc clear persistence context:** test có thể chỉ kiểm tra object trong bộ nhớ thay vì dữ liệu đã lưu.
-- **Dùng schema tự sinh thay cho migration production:** test không phát hiện migration thiếu hoặc sai.
-- **Chỉ tạo một bản ghi để kiểm tra truy vấn:** điều kiện lọc và sắp xếp sai có thể không bị phát hiện.
-- **Không kiểm tra constraint:** ứng dụng có thể dựa vào quy tắc mà database không bảo vệ.
-- **Giả định rollback test bao phủ mọi tình huống:** commit, async và transaction độc lập cần test riêng.
-- **Dùng sleep trong test concurrency:** kết quả phụ thuộc tốc độ máy và dễ chập chờn.
-- **Dùng chung database test có dữ liệu không được cô lập:** test phụ thuộc thứ tự và có thể làm hỏng nhau.
+- **Calling a test with a mocked repository a repository integration test:** mocks execute no SQL, ORM, or database engine.
+- **Using an embedded database and concluding the production database works:** dialects and behavior can differ.
+- **Skipping flush or clearing the persistence context:** tests may inspect in-memory objects instead of persisted data.
+- **Using auto-generated schemas instead of production migrations:** tests miss missing or faulty migrations.
+- **Inserting only one record to test queries:** faulty filters and sorting can go undetected.
+- **Ignoring constraints:** the application may rely on invariants the database does not enforce.
+- **Assuming rollback tests cover all cases:** commits, async flows, and independent transactions need separate tests.
+- **Using sleep in concurrency tests:** outcomes depend on machine speed and become flaky.
+- **Sharing a test database without isolated data:** tests become order-dependent and interfere with one another.
 
-## 13. Quy trình xây dựng repository test
+## 13. Workflow for building repository tests
 
-Khi thêm hoặc thay đổi một repository, hãy thực hiện:
+When adding or modifying a repository:
 
-1. Xác định hợp đồng repository: phương thức lưu, tải, lọc, sắp xếp, phân trang và các ràng buộc mà nó phải giữ.
-2. Chọn đúng storage engine và phiên bản cần xác minh; ưu tiên container hoặc môi trường test được quản lý có thể tái tạo.
-3. Khởi tạo schema bằng migration giống production và cấu hình ORM phù hợp.
-4. Viết test cho lưu/tải, mapping, truy vấn, constraint và các trường hợp biên.
-5. Flush và clear persistence context khi cần chứng minh dữ liệu đã đi qua database.
-6. Kiểm tra transaction, locking và đồng thời cho những hành vi có rủi ro.
-7. Bảo đảm dữ liệu test được cô lập, cleanup an toàn và test có thể chạy độc lập.
-8. Chạy test trong môi trường CI có storage phù hợp và ghi nhận phiên bản engine khi cần chẩn đoán.
+1. Define the repository contract: save, load, filter, sort, paginate methods, and constraints it must preserve.
+2. Select the right storage engine and version to verify; prefer containers or reproducible managed test environments.
+3. Initialize the schema using production-matching migrations and configure the ORM properly.
+4. Write tests for save/load, mapping, queries, constraints, and boundary cases.
+5. Flush and clear the persistence context whenever you need proof data went through the database.
+6. Test transactions, locking, and concurrency for risky behaviors.
+7. Ensure test data is isolated, cleanup is safe, and tests can run independently.
+8. Run tests in a CI environment with suitable storage and log engine versions for diagnostics.
 
-Repository integration test là một phần của chiến lược kiểm thử phân tầng. Unit test xác minh quy tắc domain và điều phối application; repository test xác minh adapter lưu trữ với engine, schema và transaction thật; application integration test xác minh các tầng phối hợp qua cấu hình runtime. Khi test tập trung vào đúng hợp đồng và dùng storage phù hợp với production, nhóm có thể phát hiện sớm lỗi mapping, truy vấn và tính nhất quán mà mock không thể bộc lộ.
-
+Repository integration tests are a core part of a layered testing strategy. Unit tests verify domain rules and application orchestration; repository tests verify persistence adapters against real engines, schemas, and transactions; application integration tests verify layers coordinate through runtime wiring. When tests focus on the right contracts and use storage matching production, teams catch mapping, query, and consistency bugs early that mocks could never uncover.

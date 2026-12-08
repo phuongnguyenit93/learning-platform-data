@@ -1,599 +1,599 @@
-# Lập lịch đa lõi, gắn luồng với CPU và cân bằng tải
+# Multicore Scheduling, CPU Affinity, and Load Balancing
 
-Máy tính hiện đại thường có nhiều lõi CPU và mỗi lõi có thể hỗ trợ một hoặc nhiều luồng phần cứng. Hệ điều hành phải quyết định luồng phần mềm nào chạy trên CPU logic nào, khi nào chuyển luồng và khi nào di chuyển công việc sang CPU khác. Việc chọn vị trí chạy ảnh hưởng tới mức sử dụng CPU, độ trễ, tính công bằng, cache, bộ nhớ NUMA và năng lượng.
+Modern computers typically have multiple CPU cores, and each core may support one or more hardware threads. The operating system must decide which software thread runs on which logical CPU, when to switch threads, and when to move work to another CPU. Placement choices affect CPU utilization, latency, fairness, caches, NUMA memory, and power.
 
-**Lập lịch đa lõi** (*multicore scheduling*) là quá trình phân phối các luồng có thể chạy tới nhiều CPU logic. **CPU affinity** mô tả tập CPU mà một luồng được phép hoặc được ưu tiên chạy trên đó. **Cân bằng tải** (*load balancing*) điều chỉnh vị trí công việc để tránh một CPU quá tải trong khi CPU khác nhàn rỗi. Ba khái niệm liên hệ chặt chẽ: scheduler cần cân bằng tải nhưng cũng phải cân nhắc chi phí di chuyển luồng và dữ liệu.
+**Multicore scheduling** is the process of distributing runnable threads across multiple logical CPUs. **CPU affinity** describes the set of CPUs on which a thread is permitted or preferred to run. **Load balancing** adjusts work placement to prevent one CPU from being overloaded while another sits idle. These three concepts are closely linked: the scheduler must balance load while weighing the cost of migrating threads and data.
 
-Bài học thuộc chương **Luồng và lập lịch** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Nội dung kết nối tiến trình, luồng, scheduler, cache CPU, SMT, NUMA và hệ điều hành để giải thích cách một hệ thống đa lõi phân phối công việc. Người học sẽ biết cách đọc CPU topology, hiểu affinity mask, phân tích migration và chọn chính sách phù hợp với workload.
+This lesson belongs to the **Threads and Scheduling** chapter of the `COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS` module. It connects processes, threads, schedulers, CPU caches, SMT, NUMA, and operating systems to explain how a multi-core system distributes work. Learners will know how to read CPU topology, understand affinity masks, analyze migration, and select policies suited to a workload.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt package, physical core, logical CPU và hardware thread.
-- Mô tả cách scheduler phân phối luồng trên hệ thống nhiều CPU.
-- Phân biệt global run queue và per-CPU run queue.
-- Giải thích CPU affinity, hard affinity và soft affinity.
-- Mô tả push balancing, pull balancing và work stealing.
-- Phân tích lợi ích và chi phí của CPU migration.
-- Giải thích ảnh hưởng của SMT, cache hierarchy và NUMA tới vị trí chạy.
-- Nhận diện khác biệt giữa CPU có năng lực đồng nhất và kiến trúc heterogeneous.
-- Dùng công cụ hệ điều hành để quan sát topology, affinity và migration.
-- Đề xuất cách cân bằng tải mà vẫn giữ locality và độ trễ phù hợp.
+- Distinguish package, physical core, logical CPU, and hardware thread.
+- Describe how the scheduler distributes threads across multi-CPU systems.
+- Distinguish a global run queue from per-CPU run queues.
+- Explain CPU affinity, hard affinity, and soft affinity.
+- Describe push balancing, pull balancing, and work stealing.
+- Analyze benefits and costs of CPU migration.
+- Explain how SMT, cache hierarchy, and NUMA affect execution placement.
+- Identify differences between homogeneous CPUs and heterogeneous architectures.
+- Use OS tools to inspect topology, affinity, and migration.
+- Propose load balancing strategies that preserve locality and meet latency targets.
 
-## 1. CPU đa lõi và các đơn vị xử lý
+## 1. Multi-Core CPUs and Processing Units
 
-Trước khi nói về lập lịch, cần phân biệt các khái niệm phần cứng. Một hệ thống có thể có nhiều socket, mỗi socket có nhiều lõi, và mỗi lõi có thể cung cấp nhiều CPU logic thông qua SMT.
+Before discussing scheduling, we must distinguish hardware concepts. A system can have multiple sockets, each socket can have multiple cores, and each core can expose multiple logical CPUs via SMT.
 
-### 1.1. Package, core và logical CPU
+### 1.1. Package, Core, and Logical CPU
 
-- **CPU package/socket:** cụm bộ xử lý vật lý được lắp trên bo mạch chủ.
-- **Physical core:** lõi xử lý độc lập bên trong package, có pipeline và một phần tài nguyên thực thi riêng.
-- **Logical CPU:** đơn vị mà hệ điều hành nhìn thấy và có thể lập lịch một luồng phần mềm lên đó.
-- **Hardware thread/SMT thread:** một luồng phần cứng trong một physical core; một core có thể cung cấp nhiều logical CPU bằng SMT.
+- **CPU package/socket:** physical processor assembly mounted on the motherboard.
+- **Physical core:** independent processing core inside a package, with its own pipeline and portion of execution resources.
+- **Logical CPU:** the unit seen by the operating system onto which a software thread can be scheduled.
+- **Hardware thread / SMT thread:** a hardware execution context within a physical core; one core can provide multiple logical CPUs using SMT.
 
-Ví dụ một CPU có 8 physical core và SMT 2-way có thể hiển thị 16 logical CPU. Điều đó không có nghĩa máy có hiệu năng tương đương 16 physical core: hai logical CPU cùng core chia sẻ một số tài nguyên như execution units, cache hoặc bandwidth nội bộ.
+For example, a CPU with 8 physical cores and 2-way SMT may present 16 logical CPUs. That does not mean the machine has the performance of 16 physical cores: two logical CPUs on the same core share certain resources such as execution units, caches, or internal bandwidth.
 
-### 1.2. SMP và hệ thống nhiều bộ xử lý
+### 1.2. SMP and Multiprocessor Systems
 
-Trong mô hình **SMP (Symmetric Multiprocessing)**, các CPU có vai trò tương đương và hệ điều hành có thể lập lịch công việc trên bất kỳ CPU nào trong tập được phép, tùy affinity và chính sách.
+In the **SMP (Symmetric Multiprocessing)** model, CPUs have equivalent roles and the OS can schedule work on any CPU in the allowed set, subject to affinity and policy.
 
-Các hệ thống hiện đại còn có topology phức tạp:
+Modern systems also have complex topologies:
 
-- Nhiều socket với kết nối liên socket.
-- Nhiều cache domain hoặc shared last-level cache.
-- Nhiều NUMA node với vùng RAM có độ trễ truy cập khác nhau.
-- Core có năng lực khác nhau trong kiến trúc heterogeneous.
+- Multiple sockets with inter-socket interconnects.
+- Multiple cache domains or shared last-level caches.
+- Multiple NUMA nodes with RAM regions having different access latencies.
+- Cores with differing capabilities in heterogeneous architectures.
 
-Vì vậy, scheduler không chỉ nhìn thấy “có bao nhiêu CPU”; nó còn cần biết CPU nào gần nhau, chia sẻ tài nguyên nào và có năng lực xử lý ra sao.
+Thus, the scheduler does not just see "how many CPUs exist"; it also needs to know which CPUs are close to each other, which resources they share, and what compute capacity they have.
 
-### 1.3. CPU logic không phải đơn vị hiệu năng đồng nhất
+### 1.3. Logical CPUs Are Not Uniform Performance Units
 
-Hai logical CPU có thể khác nhau vì:
+Two logical CPUs can differ because:
 
-- Một logical CPU là SMT sibling của CPU khác.
-- Một CPU nằm trên NUMA node khác.
-- Một core có xung nhịp hoặc năng lực khác.
-- CPU đang bị giới hạn bởi nhiệt độ, power limit hoặc cgroup quota.
+- One logical CPU is an SMT sibling of another CPU.
+- One CPU resides on a different NUMA node.
+- One core has a different clock frequency or capability.
+- A CPU is constrained by thermals, power limits, or cgroup quotas.
 
-Số lượng CPU logic là thông tin cần thiết nhưng chưa đủ để dự đoán throughput.
+The count of logical CPUs is necessary information, but insufficient by itself to predict throughput.
 
-## 2. Scheduler phân phối luồng như thế nào?
+## 2. How Does the Scheduler Distribute Threads?
 
-Scheduler chọn một luồng runnable để chạy trên CPU logic. Một luồng đang blocked vì chờ I/O hoặc lock không thể được chọn cho tới khi điều kiện chờ được đáp ứng.
+The scheduler selects a runnable thread to run on a logical CPU. A thread blocked waiting for I/O or a lock cannot be selected until its wait condition is satisfied.
 
-### 2.1. Run queue
+### 2.1. Run Queue
 
-**Run queue** là nơi quản lý các luồng đủ điều kiện chạy. Tùy thiết kế hệ điều hành, có thể có:
+A **run queue** tracks threads eligible to run. Depending on OS design, there may be:
 
-- Một hàng đợi toàn cục cho nhiều CPU.
-- Một run queue riêng cho từng CPU.
-- Nhiều hàng đợi theo nhóm, ưu tiên, deadline hoặc scheduling class.
+- One global queue for multiple CPUs.
+- A separate run queue per CPU.
+- Multiple queues by group, priority, deadline, or scheduling class.
 
-Scheduler chọn luồng từ hàng đợi phù hợp rồi chuyển trạng thái của luồng sang Running.
+The scheduler picks a thread from the appropriate queue and transitions it to the Running state.
 
-### 2.2. Global run queue
+### 2.2. Global Run Queue
 
-Với một hàng đợi toàn cục, mọi CPU có thể lấy công việc từ cùng một nguồn.
+With a single global queue, every CPU pulls work from the same source.
 
-Ưu điểm:
+Advantages:
 
-- Công việc dễ chia sẻ giữa CPU.
-- Ít cần cơ chế cân bằng giữa nhiều hàng đợi riêng.
-- Một luồng runnable có thể được CPU rảnh lấy ngay.
+- Work is easily shared across CPUs.
+- Minimal need for balancing across separate queues.
+- A runnable thread can be picked up immediately by any idle CPU.
 
-Nhược điểm:
+Disadvantages:
 
-- Nhiều CPU có thể tranh chấp lock hoặc cấu trúc hàng đợi.
-- Việc truy cập cấu trúc toàn cục có thể tạo contention.
-- Khó giữ locality nếu luồng liên tục được chạy trên CPU khác nhau.
+- Multiple CPUs can contend on locks or queue structures.
+- Accessing global structures can create contention.
+- Harder to maintain locality if threads keep running on different CPUs.
 
-### 2.3. Per-CPU run queue
+### 2.3. Per-CPU Run Queue
 
-Nhiều scheduler hiện đại dùng run queue riêng cho từng CPU hoặc từng nhóm CPU. CPU thường ưu tiên chạy luồng đang nằm trong queue cục bộ của nó.
+Many modern schedulers use separate run queues for each CPU or CPU group. A CPU generally prefers running threads already in its local queue.
 
-Ưu điểm:
+Advantages:
 
-- Giảm tranh chấp trên một hàng đợi toàn cục.
-- Dễ giữ luồng gần cache và dữ liệu đã dùng.
-- Có thể cải thiện khả năng mở rộng trên máy nhiều lõi.
+- Reduces contention on a single global queue.
+- Easier to keep threads near the caches and data they already used.
+- Improves scalability on many-core machines.
 
-Nhược điểm:
+Disadvantages:
 
-- Một CPU có thể có queue dài trong khi CPU khác rảnh.
-- Cần cơ chế cân bằng tải để di chuyển luồng.
-- Di chuyển luồng có thể làm mất cache locality hoặc NUMA locality.
+- One CPU can build up a long queue while another CPU sits idle.
+- Requires load balancing to migrate threads.
+- Migrating threads can lose cache locality or NUMA locality.
 
-### 2.4. Luồng được chọn theo nhiều yếu tố
+### 2.4. Thread Selection Considers Multiple Factors
 
-Scheduler có thể xét:
+The scheduler may weigh:
 
-- Mức ưu tiên và scheduling class.
-- Thời gian đã chạy, thời gian chờ và fairness.
-- CPU affinity và tập CPU khả dụng.
-- CPU đang rảnh hay bận.
-- Cache topology, NUMA node và SMT sibling.
-- Năng lực CPU và trạng thái năng lượng.
-- Deadline hoặc giới hạn thời gian thực nếu có.
+- Priority level and scheduling class.
+- Runtime used, wait time, and fairness.
+- CPU affinity and available CPU set.
+- Whether CPUs are idle or busy.
+- Cache topology, NUMA node, and SMT siblings.
+- CPU capacity and power state.
+- Deadlines or real-time constraints if applicable.
 
-Không có một thuật toán duy nhất tối ưu cho mọi workload.
+No single algorithm is optimal for every workload.
 
-## 3. Mục tiêu của lập lịch đa lõi
+## 3. Goals of Multi-Core Scheduling
 
-Một scheduler thường phải cân bằng nhiều mục tiêu có thể xung đột.
+A scheduler must balance multiple potentially conflicting goals.
 
-### 3.1. Tận dụng CPU
+### 3.1. CPU Utilization
 
-Nếu một CPU có nhiều luồng runnable trong khi CPU khác rảnh, hệ thống có thể chưa tận dụng hết năng lực xử lý. Cân bằng tải giúp phân phối công việc để tăng throughput.
+If one CPU has many runnable threads while another CPU sits idle, the system may be underutilizing compute capacity. Load balancing distributes work to raise throughput.
 
-### 3.2. Giảm thời gian chờ và tail latency
+### 3.2. Reducing Waiting Time and Tail Latency
 
-Một request tương tác có thể bị chậm nếu thread của nó nằm trong run queue dài. Đưa công việc tới CPU rảnh có thể giảm thời gian chờ, nhưng migration và cache cold có thể làm request tiếp theo chạy chậm hơn.
+An interactive request may be delayed if its thread sits in a long run queue. Moving work to an idle CPU can reduce wait time, though migration and cold caches may make subsequent work slower.
 
 ### 3.3. Fairness
 
-Scheduler cần tránh để một nhóm luồng chiếm CPU quá lâu khiến luồng khác bị đói tài nguyên. Fairness có thể được xét theo thread, process, user, cgroup hoặc scheduling class.
+The scheduler must avoid letting one group of threads monopolize CPUs and starve others. Fairness can be evaluated per thread, process, user, cgroup, or scheduling class.
 
-### 3.4. Giữ locality
+### 3.4. Preserving Locality
 
-Luồng thường chạy hiệu quả hơn trên CPU gần dữ liệu và cache mà nó đã sử dụng. Scheduler có thể ưu tiên giữ luồng ở CPU cũ nếu việc di chuyển không đem lại lợi ích đủ lớn.
+A thread generally runs more efficiently on a CPU close to the data and caches it has already warmed. The scheduler may prefer keeping a thread on its previous CPU unless migration yields a large enough benefit.
 
-### 3.5. Năng lượng và nhiệt độ
+### 3.5. Power and Thermals
 
-Trên thiết bị di động hoặc hệ thống có power budget, scheduler có thể gom tải vào ít core hoặc chọn core tiết kiệm năng lượng. Khi cần độ trễ thấp hoặc throughput cao, nó có thể ưu tiên core mạnh hơn.
+On mobile devices or power-constrained systems, the scheduler may consolidate load onto fewer cores or pick energy-efficient cores. When low latency or high throughput is needed, it may favor higher-performance cores.
 
-Một quyết định cân bằng tải tốt không nhất thiết là làm số luồng runnable trên mọi CPU bằng nhau; nó cần xét năng lực CPU và mục tiêu hệ thống.
+A good load-balancing decision does not necessarily equalize runnable thread counts on every CPU; it must consider CPU capacity and system goals.
 
-## 4. CPU affinity là gì?
+## 4. What Is CPU Affinity?
 
-**CPU affinity** là ràng buộc hoặc gợi ý về tập CPU mà một luồng có thể chạy. Affinity có thể do ứng dụng, quản trị viên, runtime, container hoặc scheduler thiết lập.
+**CPU affinity** is a constraint or hint specifying the set of CPUs on which a thread can run. Affinity may be set by the application, administrator, runtime, container, or scheduler.
 
-### 4.1. Affinity mask
+### 4.1. Affinity Mask
 
-Affinity thường được biểu diễn bằng một bit mask hoặc tập ID CPU. Nếu một luồng có affinity mask gồm CPU 0, 2 và 4, scheduler chỉ được chạy luồng trên các CPU trong tập đó, miễn các ràng buộc khác cũng cho phép.
+Affinity is commonly represented as a bitmask or set of CPU IDs. If a thread has an affinity mask containing CPUs 0, 2, and 4, the scheduler may only run the thread on CPUs within that set, provided other constraints also permit.
 
 ```text
-CPU khả dụng:  0  1  2  3  4  5  6  7
-Affinity mask: 1  0  1  0  1  0  0  0
+Available CPUs:  0  1  2  3  4  5  6  7
+Affinity mask:   1  0  1  0  1  0  0  0
 
-Luồng được phép chạy trên: CPU 0, CPU 2, CPU 4
+Thread allowed to run on: CPU 0, CPU 2, CPU 4
 ```
 
-Affinity mask không bảo đảm luồng sẽ chạy trên mọi CPU trong tập; nó chỉ giới hạn nơi luồng được phép chạy.
+An affinity mask does not guarantee a thread will run on every CPU in the set; it only restricts where the thread is allowed to run.
 
-### 4.2. Hard affinity
+### 4.2. Hard Affinity
 
-**Hard affinity** là ràng buộc bắt buộc. Scheduler không được chạy luồng ngoài tập CPU được phép.
+**Hard affinity** is a mandatory constraint. The scheduler cannot run the thread outside its allowed CPU set.
 
-Hard affinity hữu ích khi:
+Hard affinity is useful when:
 
-- Ứng dụng cần giữ thread trong một tập CPU đã dành riêng.
-- Cần giảm migration để giữ cache locality.
-- Workload realtime cần kiểm soát CPU placement.
-- Một process phải tuân theo cpuset hoặc giới hạn của container.
+- An application needs to keep threads within a dedicated CPU set.
+- Migration must be reduced to preserve cache locality.
+- Real-time workloads need controlled CPU placement.
+- A process must obey a cpuset or container limit.
 
-Nếu tập CPU quá hẹp, các luồng có thể tranh chấp trên vài CPU trong khi CPU khác rảnh.
+If the CPU set is too narrow, threads may contend on a few CPUs while others sit idle.
 
-### 4.3. Soft affinity
+### 4.3. Soft Affinity
 
-**Soft affinity** là xu hướng hoặc gợi ý giữ luồng trên CPU đã chạy trước đó hoặc CPU gần dữ liệu của nó. Scheduler có thể bỏ qua gợi ý nếu cần cân bằng tải, đáp ứng ưu tiên hoặc tránh CPU quá tải.
+**Soft affinity** is a tendency or hint to keep a thread on the CPU where it previously ran or near its data. The scheduler may override the hint if needed to balance load, satisfy priorities, or avoid an overloaded CPU.
 
-Soft affinity cho phép scheduler giữ locality mà vẫn có quyền di chuyển luồng khi lợi ích cân bằng lớn hơn chi phí migration.
+Soft affinity allows the scheduler to preserve locality while retaining the freedom to migrate threads when balancing gains outweigh migration costs.
 
-### 4.4. Affinity của thread và process
+### 4.4. Thread vs. Process Affinity
 
-Trên nhiều hệ điều hành, affinity được đặt ở cấp thread. Một process đa luồng có thể có các thread với affinity khác nhau. Một số giao diện cho phép đặt affinity cho process và áp dụng cho các thread hiện có hoặc mới theo quy tắc riêng của hệ điều hành.
+On many operating systems, affinity is set at the thread level. A multithreaded process can have threads with different affinities. Some interfaces allow setting affinity for a process and applying it to existing or new threads according to OS-specific rules.
 
-Không nên giả định đặt affinity một lần cho process luôn tự động áp dụng giống nhau cho mọi thread trong mọi runtime. Cần kiểm tra API và hành vi cụ thể.
+Do not assume setting process affinity once applies identically to all threads in every runtime. Verify the specific API and behavior.
 
-## 5. Cân bằng tải giữa các CPU
+## 5. Load Balancing Across CPUs
 
-Khi dùng per-CPU run queue, scheduler cần phát hiện mất cân bằng và di chuyển công việc khi phù hợp.
+When using per-CPU run queues, the scheduler must detect imbalance and migrate work when appropriate.
 
-### 5.1. Push balancing
+### 5.1. Push Balancing
 
-**Push balancing** xảy ra khi một CPU hoặc bộ cân bằng chủ động đẩy một hay nhiều luồng khỏi CPU đang quá tải sang CPU ít tải hơn.
+**Push balancing** occurs when a CPU or balancer proactively pushes one or more threads off an overloaded CPU onto a less-loaded CPU.
 
-Ví dụ, CPU 0 có nhiều luồng runnable trong khi CPU 3 đang rảnh. Bộ cân bằng có thể chọn một luồng phù hợp trên CPU 0 và chuyển nó sang CPU 3.
+For example, CPU 0 has many runnable threads while CPU 3 is idle. The balancer can pick a suitable thread on CPU 0 and move it to CPU 3.
 
-### 5.2. Pull balancing
+### 5.2. Pull Balancing
 
-**Pull balancing** xảy ra khi CPU rảnh hoặc ít tải tìm và lấy luồng từ CPU khác đang quá tải.
+**Pull balancing** occurs when an idle or lightly loaded CPU searches for and pulls threads from another overloaded CPU.
 
-Cách này giúp CPU rảnh tự tìm việc khi không có đủ công việc cục bộ.
+This lets idle CPUs seek work when they do not have enough local work.
 
-### 5.3. Work stealing
+### 5.3. Work Stealing
 
-**Work stealing** là một biến thể phổ biến trong runtime song song: worker không còn việc sẽ lấy một phần công việc từ queue của worker khác. Cách triển khai có thể dùng deque, lấy từ đầu hoặc cuối queue để giảm tranh chấp.
+**Work stealing** is a popular variant in parallel runtimes: a worker that runs out of tasks takes part of the work from another worker's queue. Implementations often use a deque, stealing from the opposite end of the queue to reduce contention.
 
-Work stealing thường được dùng trong task scheduler của runtime, thư viện song song và hệ thống xử lý tác vụ. Nó có liên quan tới load balancing nhưng không đồng nghĩa hoàn toàn với thuật toán scheduler của kernel.
+Work stealing is widely used in runtime task schedulers, parallel libraries, and task execution frameworks. It is related to load balancing, though not identical to kernel scheduler algorithms.
 
-### 5.4. Cân bằng định kỳ và khi CPU rảnh
+### 5.4. Periodic and Idle-Time Balancing
 
-Scheduler có thể cân bằng:
+The scheduler can balance:
 
-- Định kỳ để phát hiện queue bị lệch.
-- Khi CPU rảnh và không có luồng runnable cục bộ.
-- Khi một luồng được đánh thức hoặc trở nên runnable.
-- Khi có thay đổi affinity hoặc CPU topology.
+- Periodically to detect skewed queues.
+- When a CPU becomes idle with no local runnable threads.
+- When a thread is woken up or becomes runnable.
+- When affinity or CPU topology changes.
 
-Cân bằng quá thường xuyên gây migration không cần thiết; cân bằng quá chậm có thể để một CPU quá tải trong thời gian dài.
+Balancing too frequently causes unnecessary migrations; balancing too slowly leaves a CPU overloaded for extended periods.
 
-### 5.5. Scheduler domain và topology
+### 5.5. Scheduler Domains and Topology
 
-Hệ điều hành có thể tổ chức CPU thành các nhóm theo topology:
+Operating systems can organize CPUs into hierarchical groups by topology:
 
-- SMT siblings trong cùng physical core.
-- Các core chia sẻ last-level cache.
-- Các core trong cùng socket.
-- Các socket hoặc NUMA node khác nhau.
+- SMT siblings within the same physical core.
+- Cores sharing a last-level cache.
+- Cores within the same socket.
+- Different sockets or NUMA nodes.
 
-Scheduler có thể ưu tiên cân bằng trong nhóm gần nhau trước, sau đó mới di chuyển qua nhóm xa hơn. Điều này giữ locality tốt hơn nhưng đôi khi làm một nhóm CPU bận trong khi nhóm khác còn dư năng lực.
+The scheduler may prefer balancing within nearby groups first before migrating across distant groups. This preserves locality better, though it can occasionally leave one group busy while another has spare capacity.
 
-## 6. Đo tải: không chỉ đếm số thread
+## 6. Measuring Load: Not Just Counting Threads
 
-Hai CPU có cùng số luồng runnable vẫn có thể có tải khác nhau nếu mỗi luồng dùng lượng CPU khác nhau hoặc CPU có năng lực khác nhau.
+Two CPUs with the same number of runnable threads can still have different loads if each thread consumes a different amount of CPU or if CPUs have different capacities.
 
-### 6.1. Run queue length
+### 6.1. Run Queue Length
 
-Run queue length cho biết số luồng runnable đang chờ hoặc được quản lý để chạy trên CPU. Chỉ số này hữu ích nhưng không trực tiếp biểu diễn mức sử dụng CPU hay độ phức tạp công việc.
+Run queue length shows how many runnable threads are waiting or queued to run on a CPU. This metric is useful, yet does not directly express CPU utilization or work complexity.
 
-Một queue có 4 luồng CPU-bound có thể tạo tải khác queue có 4 luồng sắp block vì I/O.
+A queue with 4 CPU-bound threads creates a very different load from a queue with 4 threads about to block on I/O.
 
-### 6.2. CPU utilization
+### 6.2. CPU Utilization
 
-CPU utilization cho biết tỷ lệ thời gian CPU bận trong khoảng đo. CPU 100% có thể đang xử lý công việc hữu ích hoặc lãng phí thời gian trong spin loop, lock contention và busy polling.
+CPU utilization shows the fraction of time a CPU is busy during a measurement interval. A CPU at 100% may be doing useful work or wasting cycles in spin loops, lock contention, and busy polling.
 
-### 6.3. Load average
+### 6.3. Load Average
 
-Trên Linux, load average phản ánh số tác vụ runnable và một số tác vụ ở trạng thái uninterruptible sleep trong các cửa sổ thời gian. Nó không phải phần trăm CPU utilization và cần được diễn giải theo số CPU, trạng thái I/O và loại workload.
+On Linux, load average reflects the number of runnable tasks and certain uninterruptible sleep tasks over time windows. It is not a CPU utilization percentage and must be interpreted relative to CPU count, I/O state, and workload type.
 
-Ví dụ load average 8 trên máy 8 CPU khác với load average 8 trên máy 2 CPU. Nhưng ngay cả tỷ lệ này cũng không cho biết đầy đủ độ trễ hay nguyên nhân nghẽn.
+For instance, a load average of 8 on an 8-CPU machine differs from a load average of 8 on a 2-CPU machine. Even this ratio does not fully reveal latency or root bottlenecks.
 
-### 6.4. Capacity-aware load
+### 6.4. Capacity-Aware Load
 
-Trên hệ thống có core năng lực khác nhau, scheduler cần xét năng lực CPU. Một luồng CPU-bound trên core nhỏ có thể chiếm tỷ lệ utilization cao hơn nhưng hoàn thành ít công việc hơn so với cùng luồng trên core mạnh.
+On systems with heterogeneous core capacities, the scheduler must consider CPU capacity. A CPU-bound thread on a small core may show higher utilization percentage while completing less work than the same thread on a big core.
 
-Vì vậy, cân bằng tải hiện đại có thể dùng capacity, utilization và mức bận tương đối thay vì chỉ đếm số thread.
+Therefore, modern load balancing can use capacity, utilization, and relative busyness rather than merely counting threads.
 
-## 7. CPU migration và chi phí locality
+## 7. CPU Migration and Locality Costs
 
-**CPU migration** là việc một luồng được chuyển từ CPU logic này sang CPU logic khác. Migration có thể là kết quả của load balancing, affinity change, CPU hotplug hoặc scheduler placement.
+**CPU migration** is moving a thread from one logical CPU to another logical CPU. Migration can result from load balancing, affinity changes, CPU hotplug, or scheduler placement.
 
-### 7.1. Lợi ích của migration
+### 7.1. Benefits of Migration
 
-- Chuyển công việc khỏi CPU quá tải.
-- Tận dụng CPU đang rảnh.
-- Đưa luồng tới core có năng lực cao hơn.
-- Đáp ứng affinity hoặc chính sách quản lý tài nguyên.
-- Giúp hệ thống đạt throughput hoặc latency mục tiêu.
+- Moves work off an overloaded CPU.
+- Utilizes idle CPUs.
+- Places threads onto higher-capacity cores.
+- Satisfies affinity or resource management policies.
+- Helps the system meet target throughput or latency.
 
-### 7.2. Cache locality bị ảnh hưởng
+### 7.2. Impact on Cache Locality
 
-Luồng thường tái sử dụng instruction và data đã nằm trong cache của CPU trước đó. Khi di chuyển sang CPU khác, luồng có thể phải nạp lại working set từ cache chia sẻ hoặc RAM.
+A thread often reuses instructions and data already resident in the previous CPU's caches. After moving to another CPU, the thread may need to reload its working set from shared caches or RAM.
 
-Migration không tự động xóa toàn bộ cache. Cache line vẫn có thể còn trong LLC hoặc được chia sẻ theo topology. Nhưng CPU đích có thể không có các line nóng trong cache riêng, dẫn tới cache miss và tăng latency.
+Migration does not automatically wipe all caches. Cache lines may still reside in the LLC or be shared according to topology. However, the target CPU may lack hot lines in its private caches, causing cache misses and higher latency.
 
-### 7.3. TLB và address-space locality
+### 7.3. TLB and Address-Space Locality
 
-TLB giữ translation địa chỉ ảo sang địa chỉ vật lý. Khi luồng chạy trên CPU khác, TLB của CPU đích có thể chưa có translation cần thiết. Một số kiến trúc dùng ASID/PCID để giữ translation theo address space; dù vậy, TLB miss và page-table walk vẫn có thể phát sinh.
+The TLB holds virtual-to-physical address translations. When a thread runs on a different CPU, the target CPU's TLB may lack the required translations. Some architectures use ASID/PCID to retain translations by address space; even so, TLB misses and page-table walks can still occur.
 
-### 7.4. Migration và context switch không giống nhau
+### 7.4. Migration vs. Context Switch
 
-Context switch là CPU chuyển từ một luồng sang luồng khác trên CPU logic. CPU migration là một luồng chuyển từ CPU logic này sang CPU logic khác.
+A context switch is a CPU switching from one thread to another on a logical CPU. CPU migration is one thread moving from one logical CPU to another logical CPU.
 
-Hai sự kiện có thể xảy ra cùng nhau: luồng A bị deschedule trên CPU 0 rồi được schedule trên CPU 2. Nhưng một context switch có thể xảy ra mà không migration, và migration có thể được thực hiện qua lần deschedule/reschedule phù hợp.
+Both can happen together: thread A is descheduled on CPU 0 and later scheduled on CPU 2. However, a context switch can happen without migration, and migration can happen via appropriate deschedule/reschedule steps.
 
-### 7.5. Khi nào nên tránh migration?
+### 7.5. When Should Migration Be Avoided?
 
-Nếu luồng có working set lớn và CPU hiện tại chưa quá tải, giữ luồng tại chỗ có thể tốt hơn. Nếu CPU hiện tại quá tải nghiêm trọng hoặc luồng cần deadline, lợi ích chuyển sang CPU rảnh có thể vượt chi phí cache cold.
+If a thread has a large working set and its current CPU is not overloaded, keeping it in place may be better. If the current CPU is severely overloaded or the thread has a deadline, the gain from moving to an idle CPU can outweigh cold-cache costs.
 
-Không nên tối ưu bằng cách giảm mọi migration xuống 0. Mục tiêu là tránh migration không có ích, đồng thời vẫn cân bằng được tải.
+Do not optimize by trying to reduce migrations to zero. The goal is avoiding useless migrations while still balancing load.
 
-## 8. SMT và chia sẻ tài nguyên trong một core
+## 8. SMT and Resource Sharing Within a Core
 
-SMT cho phép một physical core duy trì trạng thái của nhiều hardware thread và phát lệnh từ nhiều luồng để tăng khả năng sử dụng execution resources.
+SMT allows one physical core to maintain state for multiple hardware threads and issue instructions from multiple threads to increase utilization of execution resources.
 
-### 8.1. SMT sibling
+### 8.1. SMT Siblings
 
-Hai logical CPU là SMT sibling nếu chúng thuộc cùng physical core. Hệ điều hành có thể lập lịch hai software thread lên hai logical CPU này, nhưng chúng chia sẻ một phần tài nguyên phần cứng.
+Two logical CPUs are SMT siblings if they belong to the same physical core. The OS can schedule two software threads onto these two logical CPUs, but they share portions of hardware resources.
 
-### 8.2. Lợi ích
+### 8.2. Benefits
 
-- Tận dụng execution unit khi một hardware thread bị stall.
-- Tăng throughput tổng thể cho một số workload.
-- Giảm thời gian CPU core nhàn rỗi do phụ thuộc dữ liệu hoặc cache miss.
+- Utilizes execution units when one hardware thread stalls.
+- Increases overall throughput for certain workloads.
+- Reduces core idle cycles caused by data dependencies or cache misses.
 
-### 8.3. Tranh chấp
+### 8.3. Contention
 
-- Hai thread CPU-bound có thể tranh chấp execution ports, cache và bandwidth.
-- Một thread memory-intensive có thể ảnh hưởng thread sibling.
-- Tổng throughput có thể tăng nhưng latency của từng thread có thể xấu đi.
+- Two CPU-bound threads can contend for execution ports, caches, and bandwidth.
+- A memory-intensive thread can impact its sibling thread.
+- Total throughput may rise while per-thread latency worsens.
 
-Scheduler có thể cân nhắc dùng physical core riêng trước khi dùng SMT sibling, hoặc dùng SMT để lấp đầy tài nguyên còn trống. Chính sách phù hợp tùy workload và CPU.
+The scheduler may prefer separate physical cores before using SMT siblings, or use SMT to fill remaining capacity. The best policy depends on workload and CPU.
 
-### 8.4. SMT không nhân đôi năng lực core
+### 8.4. SMT Does Not Double Core Capacity
 
-Một core có hai logical CPU không tương đương hai physical core. Mức tăng throughput phụ thuộc workload; có workload gần như không được lợi hoặc thậm chí chậm hơn do contention.
+One core presenting two logical CPUs is not equivalent to two physical cores. Throughput gains depend on the workload; some workloads see almost no gain or even slow down due to contention.
 
-## 9. NUMA và vị trí bộ nhớ
+## 9. NUMA and Memory Placement
 
-**NUMA (Non-Uniform Memory Access)** là kiến trúc trong đó thời gian truy cập bộ nhớ phụ thuộc vị trí CPU và vùng RAM. Mỗi NUMA node thường có CPU và memory gần nhau; CPU có thể truy cập memory node khác qua liên kết liên node với độ trễ hoặc băng thông khác.
+**NUMA (Non-Uniform Memory Access)** is an architecture where memory access time depends on CPU location and RAM region. Each NUMA node typically contains nearby CPUs and memory; a CPU can access another node's memory over inter-node links with different latency or bandwidth.
 
-### 9.1. Local và remote memory
+### 9.1. Local and Remote Memory
 
-Nếu thread chạy trên CPU thuộc node 0 và truy cập trang RAM thuộc node 0, đó thường là local memory access. Nếu trang nằm ở node 1, CPU có thể phải truy cập remote memory.
+If a thread runs on a CPU in node 0 and accesses a RAM page in node 0, that is usually a local memory access. If the page resides in node 1, the CPU may have to perform a remote memory access.
 
-Remote access không nhất thiết luôn chậm hơn rất nhiều, nhưng có thể tăng latency và tiêu thụ băng thông liên kết giữa các node.
+Remote access is not always dramatically slower, yet it can increase latency and consume inter-node link bandwidth.
 
-### 9.2. First-touch placement
+### 9.2. First-Touch Placement
 
-Một số hệ điều hành dùng chính sách first-touch: trang vật lý thường được cấp từ NUMA node của CPU đầu tiên chạm/ghi vào trang đó, tùy policy và cấu hình.
+Some operating systems use a first-touch policy: physical pages are typically allocated from the NUMA node of the CPU that first touches/writes the page, depending on policy and configuration.
 
-Nếu một thread khởi tạo toàn bộ mảng trên node 0 rồi nhiều thread trên node 1 xử lý mảng, các thread node 1 có thể truy cập remote memory thường xuyên.
+If one thread initializes an entire array on node 0 and then multiple threads on node 1 process the array, the threads on node 1 may frequently perform remote memory accesses.
 
-### 9.3. CPU affinity và memory affinity
+### 9.3. CPU Affinity and Memory Affinity
 
-Giữ thread gần CPU không đủ nếu dữ liệu của thread nằm ở node khác. Với workload NUMA-sensitive, cần cân nhắc đồng thời:
+Keeping a thread close to a CPU is not enough if its data resides on another node. For NUMA-sensitive workloads, consider together:
 
-- CPU affinity hoặc CPU placement.
-- Memory policy và vị trí cấp phát trang.
-- Cách phân chia dữ liệu giữa worker.
-- Cách khởi tạo dữ liệu song song theo node.
+- CPU affinity or CPU placement.
+- Memory policy and page allocation placement.
+- How data is partitioned across workers.
+- Parallel data initialization per node.
 
-### 9.4. Cân bằng CPU có thể làm locality bộ nhớ xấu đi
+### 9.4. CPU Balancing Can Degrade Memory Locality
 
-Di chuyển thread sang CPU rảnh ở node khác có thể giảm run queue nhưng tăng remote memory access. Scheduler và runtime phải cân bằng giữa tải CPU và memory locality.
+Moving a thread to an idle CPU on another node can shorten the run queue while increasing remote memory access. The scheduler and runtime must balance CPU load against memory locality.
 
-Với workload lớn, phân vùng dữ liệu theo NUMA node và giữ worker gần dữ liệu thường có lợi. Tuy nhiên, nếu một node quá tải, migration vẫn có thể cần thiết.
+For large workloads, partitioning data by NUMA node and keeping workers near their data often helps. Still, if one node is overloaded, migration may remain necessary.
 
-## 10. Heterogeneous multicore và capacity-aware scheduling
+## 10. Heterogeneous Multicore and Capacity-Aware Scheduling
 
-Một số bộ xử lý có các core với năng lực và đặc tính năng lượng khác nhau, ví dụ nhóm core hiệu năng cao và nhóm core tiết kiệm năng lượng.
+Some processors feature cores with differing performance and power characteristics, such as high-performance cores and power-efficient cores.
 
-### 10.1. Core mạnh và core tiết kiệm
+### 10.1. Big Cores and Efficient Cores
 
-Core hiệu năng cao có thể xử lý nhanh tác vụ nặng nhưng tiêu thụ năng lượng lớn hơn. Core tiết kiệm phù hợp tác vụ nền hoặc tải nhẹ kéo dài.
+High-performance cores execute heavy tasks quickly at higher power draw. Efficient cores suit background tasks or sustained light loads.
 
-### 10.2. Scheduler cần hiểu capacity
+### 10.2. The Scheduler Must Be Capacity-Aware
 
-Scheduler có thể xem xét:
+The scheduler can consider:
 
-- Mức utilization của thread.
-- Năng lực tương đối của từng core.
-- Yêu cầu latency và deadline.
-- Trạng thái nhiệt và power budget.
-- Mức tiêu thụ năng lượng của placement.
+- Thread utilization level.
+- Relative capacity of each core.
+- Latency and deadline requirements.
+- Thermal state and power budget.
+- Energy efficiency of placement.
 
-Đưa mọi thread lên core mạnh nhất có thể gây tiêu thụ điện và nhiệt cao. Đưa mọi thread lên core tiết kiệm có thể làm tác vụ tương tác chậm.
+Putting every thread on the strongest cores can cause high power draw and heat. Putting every thread on efficient cores can make interactive tasks sluggish.
 
-### 10.3. Placement có thể thay đổi theo tải
+### 10.3. Placement Can Shift with Load
 
-Một thread có thể được chạy trên core tiết kiệm khi tải thấp và chuyển sang core mạnh khi cần phản hồi nhanh hoặc có burst CPU. Việc di chuyển vẫn có chi phí locality; scheduler cần cân nhắc lợi ích hiệu năng/năng lượng so với chi phí đó.
+A thread may run on an efficient core under low load and move to a performance core when fast response or a CPU burst is needed. Migration still carries locality costs; the scheduler must weigh performance/energy gains against that cost.
 
-### 10.4. Không đồng nhất heterogeneous với NUMA
+### 10.4. Do Not Confuse Heterogeneous Cores with NUMA
 
-NUMA nói về tính không đồng đều của truy cập bộ nhớ giữa các node. Heterogeneous core nói về khác biệt năng lực hoặc đặc tính core. Một hệ thống có thể có một trong hai hoặc cả hai; scheduler cần xét đúng topology của nền tảng.
+NUMA concerns non-uniform memory access across nodes. Heterogeneous cores concern differences in core capability or characteristics. A system can have either or both; the scheduler must account for the actual platform topology.
 
-## 11. Affinity, isolation và workload đặc biệt
+## 11. Affinity, Isolation, and Special Workloads
 
-Affinity có thể hữu ích cho workload nhạy latency hoặc cần kiểm soát tài nguyên, nhưng ràng buộc CPU quá chặt có thể làm hệ thống kém linh hoạt.
+Affinity can help latency-sensitive workloads or resource control, yet overly strict CPU constraints can reduce system flexibility.
 
-### 11.1. CPU isolation
+### 11.1. CPU Isolation
 
-Một số hệ thống dành riêng một tập CPU cho workload nhất định để giảm nhiễu từ tác vụ nền. CPU isolation có thể kết hợp:
+Some systems dedicate a set of CPUs to a specific workload to minimize noise from background tasks. CPU isolation may combine:
 
-- Affinity/cpuset để giới hạn task.
-- Điều chỉnh IRQ affinity để định tuyến interrupt phù hợp.
-- Quản lý kernel thread và housekeeping task.
-- Giảm timer tick hoặc tác vụ nền trên CPU được cô lập theo cấu hình hệ điều hành.
+- Affinity/cpuset to confine tasks.
+- Tuning IRQ affinity to route interrupts appropriately.
+- Managing kernel threads and housekeeping tasks.
+- Reducing timer ticks or background tasks on isolated CPUs according to OS configuration.
 
-Isolation không chỉ là đặt affinity cho một process. Nếu interrupt, kernel thread hoặc housekeeping vẫn chạy trên CPU đó, workload vẫn có thể bị gián đoạn.
+Isolation is not merely setting affinity on one process. If interrupts, kernel threads, or housekeeping still run on that CPU, the workload can still experience jitter.
 
-### 11.2. Realtime workload
+### 11.2. Real-Time Workloads
 
-Thread realtime có deadline hoặc yêu cầu latency nghiêm ngặt. Affinity có thể giúp dự đoán vị trí chạy, nhưng cần cân nhắc:
+Real-time threads have strict deadlines or latency requirements. Affinity can make execution location predictable, but you must verify:
 
-- CPU có đủ capacity cho worst-case execution time không.
-- Interrupt và kernel activity có gây jitter không.
-- Các thread ưu tiên cao có thể làm thread khác bị starvation không.
-- Lock và shared resource có gây priority inversion không.
+- Whether the CPU has enough capacity for worst-case execution time.
+- Whether interrupts and kernel activity cause jitter.
+- Whether high-priority threads can starve other threads.
+- Whether locks and shared resources can cause priority inversion.
 
-Pin một thread realtime vào CPU bận không bảo đảm nó chạy đúng hạn.
+Pinning a real-time thread to a busy CPU does not guarantee it will run on time.
 
-### 11.3. Cgroup và cpuset
+### 11.3. Cgroups and Cpusets
 
-Trên Linux, cpuset/cgroup có thể giới hạn tập CPU và NUMA memory node mà một nhóm tiến trình được sử dụng. Đây là cơ chế quản lý tài nguyên ở cấp nhóm, thường được container runtime hoặc orchestrator dùng.
+On Linux, `cpuset`/cgroup controls can restrict the set of CPUs and NUMA memory nodes a process group may use. This is a group-level resource management mechanism commonly used by container runtimes or orchestrators.
 
-Một thread có affinity mask rộng nhưng bị cgroup giới hạn hẹp vẫn chỉ chạy được trên phần giao của các tập CPU cho phép. Khi chẩn đoán affinity, cần xem cả ràng buộc thread, process và cgroup.
+A thread with a broad affinity mask that is constrained by a narrow cgroup can still only run on the intersection of allowed CPU sets. When diagnosing affinity, inspect thread, process, and cgroup constraints together.
 
-## 12. Quan sát topology và affinity trên Linux
+## 12. Observing Topology and Affinity on Linux
 
-Các lệnh sau giúp quan sát cấu hình; đầu ra phụ thuộc kernel, CPU, quyền và bản phân phối.
+The following commands inspect configuration; output depends on kernel, CPU, privileges, and distribution.
 
-### 12.1. Xem topology CPU
+### 12.1. Viewing CPU Topology
 
 ```bash
 lscpu
 
-# Xem CPU, core, socket và NUMA theo dạng bảng
+# View CPUs, cores, sockets, and NUMA in table form
 lscpu -e
 
-# Xem các NUMA node và bộ nhớ tương ứng
+# View NUMA nodes and corresponding memory
 numactl --hardware
 ```
 
-Lệnh lscpu giúp nhận diện CPU logic, core, socket và cache topology. numactl --hardware hiển thị node NUMA và khoảng cách truy cập nếu nền tảng cung cấp.
+`lscpu` helps identify logical CPUs, cores, sockets, and cache topology. `numactl --hardware` displays NUMA nodes and access distances if exposed by the platform.
 
-### 12.2. Xem thread đang chạy trên CPU nào
+### 12.2. Viewing Which CPU a Thread Is Running On
 
 ```bash
-# Cột PSR thường hiển thị CPU logic mà thread gần đây đang chạy
+# The PSR column usually shows the logical CPU the thread recently ran on
 ps -eLo pid,tid,psr,comm
 
-# Quan sát thống kê CPU theo khoảng thời gian
+# Observe CPU statistics over time intervals
 mpstat -P ALL 1
 ```
 
-Một mẫu PSR là ảnh chụp tại thời điểm quan sát; thread có thể được migration ngay sau đó. Không nên suy ra affinity chỉ từ một giá trị PSR.
+A `PSR` sample is a point-in-time snapshot; the thread may migrate immediately afterward. Do not infer affinity from a single `PSR` reading.
 
-### 12.3. Đặt affinity cho một chương trình
+### 12.3. Setting Affinity for a Program
 
 ```bash
-# Chạy chương trình trên CPU 2 và CPU 3
+# Run a program on CPU 2 and CPU 3
 taskset -c 2,3 ./workload
 
-# Xem affinity của một PID
+# View affinity of a PID
 taskset -pc 1234
 
-# Đặt affinity cho PID
+# Set affinity for a PID
 taskset -pc 2,3 1234
 ```
 
-Các lệnh là ví dụ thao tác trên Linux. Cần xác nhận CPU ID nằm trong tập được phép bởi hệ thống và cgroup; việc thay đổi affinity trên máy production có thể ảnh hưởng latency hoặc throughput. Bài học không thực hiện các lệnh này trên máy.
+These commands are Linux usage examples. Verify that CPU IDs lie within the set permitted by the system and cgroups; changing affinity on production hosts can affect latency or throughput. This lesson does not execute these commands on your machine.
 
-### 12.4. Xem memory placement
+### 12.4. Viewing Memory Placement
 
 ```bash
 numastat
 numastat -p 1234
 ```
 
-numastat có thể giúp nhận diện phân bố memory theo NUMA node, nhưng cần kết hợp với topology, CPU placement và workload. Phân bố memory không đồng đều tự nó chưa chứng minh có vấn đề.
+`numastat` helps identify memory distribution by NUMA node, though it must be combined with topology, CPU placement, and workload analysis. Uneven memory distribution alone does not prove a problem.
 
-## 13. Ví dụ: cân bằng một server 8 CPU logic
+## 13. Example: Balancing an 8-Logical-CPU Server
 
-Giả sử một máy có 8 logical CPU được chia thành hai nhóm cache/NUMA gần nhau. Server có 12 worker thread:
+Suppose a machine has 8 logical CPUs divided into two nearby cache/NUMA groups. The server has 12 worker threads:
 
-- Worker 0–5 xử lý CPU-bound.
-- Worker 6–11 xử lý request chờ I/O xen kẽ với xử lý CPU ngắn.
-- Ban đầu, 10 worker tập trung ở CPU 0–3 và chỉ 2 worker ở CPU 4–7.
+- Workers 0–5 perform CPU-bound processing.
+- Workers 6–11 handle requests waiting on I/O interleaved with short CPU work.
+- Initially, 10 workers are clustered on CPUs 0–3 and only 2 workers on CPUs 4–7.
 
-### 13.1. Nhận diện mất cân bằng
+### 13.1. Identifying Imbalance
 
-Giả sử trong một cửa sổ đo:
+Suppose during a measurement window:
 
-| Nhóm CPU | Runnable worker trung bình | CPU utilization |
+| CPU Group | Average Runnable Workers | CPU Utilization |
 | --- | ---: | ---: |
 | CPU 0–3 | 6 | 95% |
 | CPU 4–7 | 1 | 25% |
 
-Các con số giả định cho thấy nhóm đầu có thể quá tải trong khi nhóm sau còn dư năng lực. Tuy nhiên, cần kiểm tra worker đang runnable hay blocked, affinity mask, CPU capacity, SMT sibling và NUMA placement trước khi di chuyển.
+These hypothetical numbers suggest the first group may be overloaded while the second has spare capacity. Still, check whether workers are runnable or blocked, affinity masks, CPU capacity, SMT siblings, and NUMA placement before migrating.
 
-### 13.2. Thực hiện cân bằng
+### 13.2. Performing Balancing
 
-Scheduler có thể:
+The scheduler can:
 
-1. Tìm worker runnable có thể di chuyển mà không vi phạm hard affinity.
-2. Ưu tiên CPU đích còn capacity và gần dữ liệu của worker.
-3. Di chuyển một số worker sang CPU 4–7.
-4. Theo dõi run queue, latency, cache miss và remote memory access sau migration.
-5. Dừng di chuyển nếu chi phí locality lớn hơn lợi ích giảm queue.
+1. Find runnable workers eligible to move without violating hard affinity.
+2. Prefer target CPUs with spare capacity located near the worker's data.
+3. Migrate some workers to CPUs 4–7.
+4. Monitor run queues, latency, cache misses, and remote memory accesses after migration.
+5. Stop migrating if locality cost exceeds the benefit of shortening queues.
 
-### 13.3. Vì sao không chia đều máy móc?
+### 13.3. Why Not Split Evenly by Brute Force?
 
-Nếu CPU 0–3 nằm gần memory node chứa dữ liệu nóng còn CPU 4–7 ở node khác, chuyển tất cả worker sang nhóm sau có thể làm remote memory access tăng. Nếu các CPU là SMT sibling của ít physical core hơn, số logical CPU cũng không đại diện cho capacity độc lập.
+If CPUs 0–3 sit near the memory node holding hot data while CPUs 4–7 are on another node, moving too many workers to the second group can spike remote memory access. If CPUs are SMT siblings of fewer physical cores, logical CPU counts also do not represent independent capacity.
 
-Mục tiêu là phân phối tải theo capacity và locality, không chỉ làm số worker trên mỗi CPU bằng nhau.
+The goal is distributing load by capacity and locality, not merely equalizing worker counts per CPU.
 
-## 14. Quy trình phân tích và tinh chỉnh affinity
+## 14. Process for Analyzing and Tuning Affinity
 
-Khi một ứng dụng đa luồng có throughput thấp hoặc tail latency cao, nên thực hiện theo trình tự:
+When a multithreaded application has low throughput or high tail latency, proceed in order:
 
-1. Xác định CPU topology: socket, physical core, SMT sibling, cache và NUMA.
-2. Đo CPU utilization, run queue, context switch, migration và latency.
-3. Kiểm tra affinity mask, cpuset, quota và scheduling policy.
-4. Phân biệt CPU-bound, I/O-bound và thời gian chờ lock.
-5. Xác định working set và vị trí memory của workload.
-6. Đặt giả thuyết: quá tải, migration nhiều, remote memory hay SMT contention.
-7. Thay đổi một yếu tố tại một thời điểm, ví dụ worker count hoặc affinity.
-8. Đo lại throughput, p95/p99, CPU, cache miss, migration và NUMA counters.
-9. Giữ thay đổi chỉ khi cải thiện được mục tiêu mà không vi phạm fairness hoặc SLO khác.
+1. Identify CPU topology: sockets, physical cores, SMT siblings, caches, and NUMA.
+2. Measure CPU utilization, run queues, context switches, migrations, and latency.
+3. Check affinity masks, cpusets, quotas, and scheduling policies.
+4. Separate CPU-bound time, I/O-bound time, and lock wait time.
+5. Identify the workload's working set and memory placement.
+6. Form hypotheses: overload, excessive migration, remote memory, or SMT contention.
+7. Change one factor at a time, such as worker count or affinity.
+8. Re-measure throughput, p95/p99, CPU, cache misses, migrations, and NUMA counters.
+9. Keep a change only if it improves target metrics without violating fairness or other SLOs.
 
-### 14.1. Khi nào nên dùng affinity?
+### 14.1. When Should Affinity Be Used?
 
-- Workload có locality mạnh và thread ổn định.
-- Benchmark cần kiểm soát CPU placement để giảm nhiễu.
-- Hệ thống realtime hoặc latency-sensitive cần giới hạn tập CPU.
-- Ứng dụng NUMA-aware đã phân vùng dữ liệu theo node.
-- Cần cô lập workload khỏi tác vụ nền hoặc noisy neighbor.
+- Workloads with strong locality and long-lived threads.
+- Benchmarks requiring controlled CPU placement to reduce noise.
+- Real-time or latency-sensitive systems needing bounded CPU sets.
+- NUMA-aware applications that partition data by node.
+- Isolating workloads from background tasks or noisy neighbors.
 
-### 14.2. Khi nào nên để scheduler tự quyết định?
+### 14.2. When Should the Scheduler Decide Automatically?
 
-- Workload thay đổi theo thời gian.
-- Thread thường block và wake up ở nhiều CPU.
-- Hệ thống có nhiều loại core hoặc topology phức tạp mà ứng dụng không hiểu rõ.
-- Cần scheduler tự cân bằng tải và xử lý CPU hotplug.
-- Chưa có số liệu chứng minh affinity thủ công cải thiện hiệu năng.
+- Workloads that vary over time.
+- Threads that frequently block and wake across many CPUs.
+- Systems with mixed core types or complex topologies that the application does not understand well.
+- When the scheduler needs to dynamically balance load and handle CPU hotplug.
+- When no data proves manual pinning improves performance.
 
-### 14.3. Những lỗi khi pin thread
+### 14.3. Mistakes When Pinning Threads
 
-- Pin quá nhiều thread vào một CPU hoặc một nhóm nhỏ CPU.
-- Pin thread vào SMT sibling đang chạy workload nặng.
-- Đặt CPU affinity mà bỏ qua cgroup/cpuset.
-- Giữ thread trên CPU gần nhưng dữ liệu ở NUMA node xa.
-- Cô lập CPU nhưng quên IRQ và kernel housekeeping.
-- Dùng một cấu hình affinity cho mọi máy có topology khác nhau.
+- Pinning too many threads onto one CPU or a tiny group of CPUs.
+- Pinning threads onto an SMT sibling already running heavy work.
+- Setting CPU affinity while ignoring cgroup/cpuset limits.
+- Keeping threads on nearby CPUs while their data sits on a remote NUMA node.
+- Isolating CPUs while forgetting IRQs and kernel housekeeping.
+- Applying one static affinity configuration across machines with different topologies.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Common Misstatement | Accurate Understanding |
 | --- | --- |
-| “8 logical CPU nghĩa là 8 physical core.” | Logical CPU có thể bao gồm SMT sibling; cần xem số physical core và topology. |
-| “Affinity bảo đảm thread luôn chạy trên CPU được chọn.” | Affinity chỉ giới hạn tập CPU; scheduler vẫn chọn CPU cụ thể và có thể bị ràng buộc khác chi phối. |
-| “Pin thread luôn tăng hiệu năng.” | Pin có thể giảm locality disruption nhưng gây mất cân bằng và tranh chấp. |
-| “Load balancing chỉ cần chia đều số thread.” | Cần xét runnable time, CPU capacity, SMT, cache và NUMA. |
-| “CPU migration luôn xóa toàn bộ cache.” | Cache line có thể vẫn nằm trong cache chia sẻ; migration chủ yếu có thể làm locality kém và tăng miss. |
-| “Context switch và CPU migration là một.” | Context switch đổi luồng trên CPU; migration đổi CPU logic mà luồng chạy. |
-| “CPU 100% luôn là làm việc hữu ích.” | CPU có thể bận spin, polling, lock contention hoặc xử lý retry. |
-| “Load average là phần trăm CPU.” | Load average là chỉ số số tác vụ runnable và một số tác vụ uninterruptible, không phải utilization percentage. |
-| “SMT nhân đôi năng lực của core.” | SMT chia sẻ tài nguyên; throughput tăng tùy workload và có thể có contention. |
-| “NUMA chỉ là có nhiều socket.” | NUMA mô tả độ trễ/băng thông truy cập memory không đồng nhất; một số hệ thống có thể có nhiều node trong một socket. |
-| “Cô lập CPU chỉ cần taskset.” | Còn cần xem cpuset, IRQ, kernel thread và housekeeping task. |
-| “Cân bằng tải luôn nên di chuyển thread sang CPU rảnh nhất.” | CPU rảnh có thể ở xa dữ liệu hoặc là core yếu; cần cân nhắc capacity và locality. |
+| "8 logical CPUs means 8 physical cores." | Logical CPUs may include SMT siblings; inspect physical core count and topology. |
+| "Affinity guarantees a thread always runs on the chosen CPU." | Affinity only restricts the allowed CPU set; the scheduler picks specific CPUs and other constraints can apply. |
+| "Pinning threads always boosts performance." | Pinning can reduce locality disruption, yet can cause imbalance and contention. |
+| "Load balancing just means equalizing thread counts." | Runnable time, CPU capacity, SMT, caches, and NUMA must be considered. |
+| "CPU migration always flushes the entire cache." | Cache lines may remain in shared caches; migration mainly degrades private-cache locality and raises misses. |
+| "Context switch and CPU migration are the same thing." | Context switching changes threads on a CPU; migration changes which logical CPU a thread runs on. |
+| "100% CPU always means useful work." | The CPU may be spinning, polling, waiting on lock contention, or retrying. |
+| "Load average is CPU percentage." | Load average counts runnable and certain uninterruptible tasks, not utilization percentage. |
+| "SMT doubles core capacity." | SMT shares resources; throughput gain varies by workload and contention can occur. |
+| "NUMA just means multiple sockets." | NUMA describes non-uniform memory latency/bandwidth; some systems can have multiple nodes within a single socket. |
+| "CPU isolation only requires taskset." | You also need to account for cpusets, IRQs, kernel threads, and housekeeping tasks. |
+| "Load balancing should always move threads to the idlest CPU." | An idle CPU may be far from data or be a weaker core; consider capacity and locality. |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Phân biệt physical core và logical CPU.
+**Question 1.** Distinguish a physical core from a logical CPU.
 
-**Trả lời:** Physical core là lõi xử lý vật lý; logical CPU là đơn vị scheduler nhìn thấy. Một core có thể cung cấp nhiều logical CPU qua SMT.
+**Answer:** A physical core is a physical processing core; a logical CPU is the unit visible to the scheduler. One core can provide multiple logical CPUs via SMT.
 
-**Câu 2.** CPU affinity có tác dụng gì?
+**Question 2.** What does CPU affinity do?
 
-**Trả lời:** Giới hạn hoặc định hướng tập CPU mà thread được phép chạy, giúp kiểm soát placement và có thể giữ locality.
+**Answer:** Restricts or guides the set of CPUs on which a thread is allowed to run, helping control placement and potentially preserve locality.
 
-**Câu 3.** Phân biệt hard affinity và soft affinity.
+**Question 3.** Distinguish hard affinity and soft affinity.
 
-**Trả lời:** Hard affinity là ràng buộc bắt buộc; soft affinity là xu hướng scheduler cố gắng giữ nhưng có thể bỏ qua để cân bằng tải.
+**Answer:** Hard affinity is a mandatory constraint; soft affinity is a scheduler preference that can be overridden to balance load.
 
-**Câu 4.** Push balancing và pull balancing khác nhau thế nào?
+**Question 4.** How do push balancing and pull balancing differ?
 
-**Trả lời:** Push chủ động đẩy thread khỏi CPU quá tải; pull để CPU rảnh tìm và lấy thread từ CPU khác.
+**Answer:** Push proactively moves threads off an overloaded CPU; pull has an idle CPU seek and take threads from another CPU.
 
-**Câu 5.** Vì sao CPU migration có thể làm latency tăng?
+**Question 5.** Why can CPU migration increase latency?
 
-**Trả lời:** CPU đích có thể chưa có cache line hoặc TLB translation cần thiết; dữ liệu cũng có thể nằm ở NUMA node xa.
+**Answer:** The destination CPU may lack required cache lines or TLB translations; data may also reside on a remote NUMA node.
 
-**Câu 6.** Tại sao không thể dùng số thread runnable để cân bằng tải một cách máy móc?
+**Question 6.** Why can't runnable thread count alone be used mechanically for load balancing?
 
-**Trả lời:** Thread có mức sử dụng CPU khác nhau và CPU có capacity khác nhau; cần xét utilization, workload, SMT và topology.
+**Answer:** Threads consume different amounts of CPU and CPUs have different capacities; utilization, workload, SMT, and topology must be considered.
 
-**Câu 7.** SMT có lợi ích và giới hạn gì?
+**Question 7.** What are the benefits and limits of SMT?
 
-**Trả lời:** SMT có thể tận dụng execution unit khi một hardware thread stall, nhưng các sibling chia sẻ tài nguyên nên không tương đương hai physical core.
+**Answer:** SMT can utilize execution units when one hardware thread stalls, but siblings share resources and are not equivalent to two physical cores.
 
-**Câu 8.** First-touch NUMA placement có thể gây vấn đề gì?
+**Question 8.** What problem can first-touch NUMA placement cause?
 
-**Trả lời:** Nếu một thread trên node này khởi tạo dữ liệu mà thread trên node khác thường xuyên dùng, các lần truy cập có thể trở thành remote memory access.
+**Answer:** If one thread on one node initializes data frequently accessed by threads on another node, those accesses may become remote memory accesses.
 
-**Câu 9.** Vì sao đặt affinity cho thread nhưng bỏ qua cpuset có thể không đạt kết quả mong muốn?
+**Question 9.** Why might setting thread affinity while ignoring cpuset fail to achieve the expected placement?
 
-**Trả lời:** Tập CPU thực sự được phép là giao của affinity và các giới hạn cấp nhóm như cpuset/cgroup; ràng buộc ngoài có thể thu hẹp tập CPU.
+**Answer:** The actual permitted CPU set is the intersection of affinity and group limits like cpuset/cgroup; external constraints can narrow the CPU set.
 
-**Câu 10.** Khi nào nên để scheduler tự cân bằng thay vì pin thread thủ công?
+**Question 10.** When should the scheduler balance automatically instead of pinning threads manually?
 
-**Trả lời:** Khi workload biến động, topology phức tạp, chưa có bằng chứng pin thread cải thiện hiệu năng hoặc cần scheduler thích nghi với tải và CPU availability.
+**Answer:** When workloads fluctuate, topology is complex, there is no evidence pinning helps performance, or the scheduler must adapt to load and CPU availability.
 
-## Ghi nhớ
+## Key Takeaways
 
-Scheduler đa lõi phân phối các luồng runnable trên logical CPU, đồng thời cân nhắc ưu tiên, fairness, capacity và topology. CPU affinity giới hạn hoặc định hướng vị trí chạy; hard affinity là ràng buộc, soft affinity là xu hướng. Per-CPU run queue giúp giảm contention nhưng cần push/pull balancing hoặc work stealing để xử lý mất cân bằng.
+A multi-core scheduler distributes runnable threads across logical CPUs while balancing priority, fairness, capacity, and topology. CPU affinity restricts or guides execution placement; hard affinity is a constraint, while soft affinity is a preference. Per-CPU run queues reduce contention but require push/pull balancing or work stealing to resolve imbalance.
 
-Di chuyển luồng có thể tận dụng CPU rảnh nhưng cũng làm cache, TLB và NUMA locality kém đi. Logical CPU qua SMT không tương đương physical core; NUMA làm chi phí truy cập bộ nhớ phụ thuộc vị trí; heterogeneous core có capacity và đặc tính năng lượng khác nhau. Hãy quan sát topology, affinity, run queue, migration, cache và memory placement trước khi pin thread. Mục tiêu là cân bằng tải theo năng lực và locality, đồng thời đáp ứng throughput, latency, fairness và năng lượng của workload.
+Migrating threads can utilize idle CPUs, yet also degrades cache, TLB, and NUMA locality. Logical CPUs via SMT are not equivalent to physical cores; NUMA makes memory access cost depend on location; heterogeneous cores have differing capacities and power characteristics. Inspect topology, affinity, run queues, migrations, caches, and memory placement before pinning threads. The goal is balancing load according to capacity and locality while meeting the workload's throughput, latency, fairness, and energy targets.

@@ -1,120 +1,120 @@
-# CPU, RAM, I/O và giới hạn tài nguyên của máy build
+# CPU, RAM, I/O, and Build Machine Resource Limits
 
-Hiệu năng build Java phụ thuộc vào nhiều yếu tố của máy thực thi. CPU xử lý biên dịch, phân tích mã và chạy test; RAM giữ dữ liệu, heap của JVM, class metadata và các tiến trình build; I/O đọc mã nguồn, dependency, ghi class file, báo cáo và cache. Mạng cũng ảnh hưởng khi build phải tải dependency hoặc truy cập remote build cache.
+Java build performance depends on multiple characteristics of the execution machine. CPU handles compilation, code analysis, and test execution; RAM holds data, JVM heaps, class metadata, and build processes; I/O reads sources and dependencies, and writes class files, reports, and caches. Network also matters when builds download dependencies or access a remote build cache.
 
-Một máy có nhiều lõi CPU chưa chắc build nhanh nếu thiếu RAM, ổ đĩa chậm hoặc nhiều tiến trình tranh chấp tài nguyên. Ngược lại, tăng heap hoặc tăng số worker không phải lúc nào cũng cải thiện tốc độ. Khi số worker quá cao, các tiến trình có thể tranh CPU, RAM và I/O, khiến thời gian hoàn thành tăng lên hoặc build thất bại do hết bộ nhớ.
+A machine with many CPU cores is not guaranteed to build fast if it lacks RAM, has slow storage, or suffers from resource contention across processes. Conversely, increasing heap or worker counts does not always improve speed. When worker counts are too high, processes contend for CPU, RAM, and I/O, lengthening completion time or failing builds due to out-of-memory errors.
 
-Để tối ưu máy build, cần xác định nút thắt trước, sau đó điều chỉnh mức song song, bộ nhớ, cache, ổ đĩa và giới hạn CI theo số liệu thực tế. Bài học này tập trung vào CPU, RAM, I/O và cách các giới hạn tài nguyên tác động tới Maven, Gradle và quy trình build Java.
+To optimize a build machine, identify the bottleneck first, then tune parallelism, memory, caches, storage, and CI limits using real metrics. This lesson focuses on CPU, RAM, I/O, and how resource limits impact Maven, Gradle, and Java build pipelines.
 
-## 1. Ba nhóm tài nguyên chính
+## 1. Three Primary Resource Groups
 
-Một build thường sử dụng đồng thời nhiều tài nguyên:
+A build typically uses multiple resources concurrently:
 
-| Tài nguyên | Công việc tiêu biểu | Dấu hiệu thiếu hoặc quá tải |
+| Resource | Typical Work | Signs of Shortage or Overload |
 | --- | --- | --- |
-| CPU | Biên dịch Java, phân tích mã, nén JAR, chạy test, xử lý annotation processor | CPU sử dụng cao kéo dài, worker phải chờ, thời gian CPU lớn |
-| RAM | Heap JVM, class metadata, compiler, test JVM, Gradle/Maven daemon, tiến trình fork | GC thường xuyên, heap gần đầy, swap/pagefile, OOM hoặc tiến trình bị hệ điều hành kết thúc |
-| Disk I/O | Đọc source/dependency, ghi class file, archive, báo cáo, cache và file tạm | Disk active time cao, độ trễ đọc/ghi lớn, queue dài, build chậm dù CPU còn rảnh |
-| Network I/O | Tải dependency, truy cập repository, remote build cache | Thời gian chờ tải cao, request retry, độ trễ hoặc băng thông mạng thấp |
+| CPU | Compiling Java, analyzing code, compressing JARs, running tests, annotation processing | Sustained high CPU usage, queued workers, large CPU time |
+| RAM | JVM heaps, class metadata, compilers, test JVMs, Gradle/Maven daemons, forked processes | Frequent GC, near-full heap, swapping/pagefile usage, OOMs, or OS killing processes |
+| Disk I/O | Reading sources/dependencies, writing class files, archives, reports, caches, and temp files | High disk active time, high read/write latency, long queues, slow build despite idle CPU |
+| Network I/O | Downloading dependencies, accessing repositories, remote build caches | High download wait times, request retries, high latency, or low bandwidth |
 
-Ba nhóm CPU, RAM và disk I/O thường được nhắc cùng nhau vì chúng ảnh hưởng trực tiếp tới khả năng xử lý trên máy. Network I/O cũng là yếu tố quan trọng, đặc biệt với build sạch hoặc pipeline không có cache cục bộ.
+CPU, RAM, and disk I/O are frequently discussed together because they directly govern on-machine throughput. Network I/O is also critical, especially for clean builds or pipelines without local caches.
 
-Các tài nguyên có quan hệ với nhau. Ví dụ, tăng số worker có thể làm CPU bận hơn nhưng đồng thời tăng số JVM và lượng RAM cần thiết. Nếu RAM không đủ, hệ điều hành phải swap hoặc kết thúc tiến trình; khi đó build có thể chậm hơn dù CPU có nhiều lõi.
+Resources interact with one another. For instance, increasing worker counts keeps more CPUs busy while simultaneously increasing active JVMs and RAM demand. If RAM is insufficient, the OS starts swapping or kills processes; the build can become slower even with many CPU cores.
 
-## 2. CPU: số lõi, mức song song và tranh chấp
+## 2. CPU: Core Counts, Parallelism, and Contention
 
-CPU thực hiện phần tính toán của build. Những công việc thường tiêu thụ CPU gồm:
+The CPU performs the computational work of a build. CPU-intensive tasks include:
 
-- Biên dịch source Java thành bytecode.
-- Chạy annotation processor hoặc compiler plugin.
-- Phân tích mã tĩnh, kiểm tra chất lượng và tạo báo cáo.
-- Chạy unit test hoặc integration test.
-- Nén, ký và đóng gói artifact.
-- Chạy các tác vụ sinh mã hoặc công cụ ngoài.
+- Compiling Java sources into bytecode.
+- Running annotation processors or compiler plugins.
+- Static code analysis, quality checks, and report generation.
+- Running unit or integration tests.
+- Compressing, signing, and packaging artifacts.
+- Running code generators or external tools.
 
-### Số lõi không phải là số worker tối ưu
+### Core Count Is Not the Optimal Worker Count
 
-Một CPU có nhiều lõi có thể xử lý nhiều công việc đồng thời. Tuy nhiên, mỗi worker/task có thể cần RAM và I/O riêng. Nếu máy có 8 lõi logic, không có nghĩa đặt 32 worker sẽ nhanh hơn 8 worker.
+A multi-core CPU can run multiple tasks concurrently. However, each worker/task may require its own RAM and I/O. Having 8 logical cores does not mean setting 32 workers will be faster than 8 workers.
 
-Mức song song phù hợp phụ thuộc vào:
+Appropriate parallelism depends on:
 
-- Số lõi vật lý và logic.
-- CPU quota mà container hoặc CI runner được cấp.
-- Mức sử dụng CPU của từng task.
-- Bộ nhớ tiêu thụ trên mỗi worker hoặc test JVM.
-- Mức đọc/ghi của các task.
-- Các tiến trình khác đang chạy trên máy.
+- Physical and logical core count.
+- CPU quota allocated to the container or CI runner.
+- Per-task CPU usage.
+- Memory footprint per worker or test JVM.
+- Read/write intensity of tasks.
+- Other processes running on the machine.
 
-Một task biên dịch có thể sử dụng nhiều CPU trong một khoảng thời gian; một task khác có thể chủ yếu chờ disk hoặc network. Tăng worker chỉ có lợi nếu còn tài nguyên để chạy thêm công việc và dependency graph có đủ task độc lập.
+A compilation task may consume substantial CPU for a burst; another task may mostly wait on disk or network. Adding workers helps only when spare resources exist and the dependency graph has enough independent tasks.
 
-### CPU quota trong container và CI
+### CPU Quotas in Containers and CI
 
-Máy ảo hoặc container có thể nhìn thấy nhiều CPU logic nhưng chỉ được cấp một phần CPU quota. Ví dụ, host có 32 lõi nhưng container chỉ được giới hạn tương đương 4 CPU. Nếu công cụ build tự nhận diện số CPU không đúng với quota, nó có thể tạo quá nhiều worker.
+VMs or containers may see many host logical CPUs while being allocated only a fractional CPU quota. For example, a host has 32 cores while the container is capped at the equivalent of 4 CPUs. If a build tool detects core counts inaccurately relative to the quota, it may spawn too many workers.
 
-Hãy kiểm tra giới hạn thực tế của runner/container, không chỉ xem cấu hình máy host. Trên Linux có thể xem thông tin CPU và cgroup; trong CI, thông số runner thường được công bố trong cấu hình job hoặc tài liệu nền tảng.
+Check actual runner/container limits rather than assuming host specs. On Linux, inspect CPU and cgroup limits; in CI, runner specs are typically documented in job configs or platform docs.
 
-### CPU utilization cao chưa chắc là vấn đề
+### High CPU Utilization Is Not Automatically a Problem
 
-CPU sử dụng gần 100% trong lúc biên dịch có thể là dấu hiệu tốt: máy đang tận dụng CPU. Chỉ số này đáng lo khi đi cùng thời gian build dài bất thường, nhiệt độ cao, giảm xung, hàng đợi công việc lớn hoặc tác vụ quan trọng bị tranh chấp.
+CPU near 100% during compilation can be a good sign: the machine is utilizing compute capacity. It becomes concerning when paired with abnormally long build times, high temperatures, thermal throttling, long task queues, or contention over critical tasks.
 
-Ngược lại, CPU thấp trong khi build vẫn chậm có thể cho thấy task đang chờ I/O, mạng, lock, tiến trình con hoặc một tác vụ tuần tự chưa thể chạy song song.
+Conversely, low CPU while a build remains slow indicates tasks are waiting on I/O, network, locks, child processes, or a sequential task that cannot yet run in parallel.
 
-## 3. Điều chỉnh mức song song trong Gradle
+## 3. Tuning Parallelism in Gradle
 
-Gradle có thể thực hiện các task độc lập song song khi build được cấu hình phù hợp. Có hai khái niệm cần phân biệt:
+Gradle can run independent tasks concurrently when configured appropriately. Distinguish two concepts:
 
-- **Song song giữa các project:** cho phép các project độc lập trong multi-project build được thực thi đồng thời.
-- **Worker/task parallelism:** giới hạn số worker mà Gradle có thể sử dụng cho các công việc.
+- **Inter-project parallelism:** allows independent projects in a multi-project build to execute concurrently.
+- **Worker/task parallelism:** caps how many workers Gradle can use for concurrent work.
 
-### Bật parallel project execution
+### Enabling Parallel Project Execution
 
-Có thể bật bằng command line:
+Enable via command line:
 
     ./gradlew build --parallel
 
-Hoặc trong gradle.properties:
+Or in `gradle.properties`:
 
     org.gradle.parallel=true
 
-Tùy chọn này hữu ích trong multi-project build khi các project có thể được xử lý độc lập. Gradle vẫn phải tuân thủ quan hệ phụ thuộc; những task có dependency chưa hoàn tất không thể chạy trước.
+This option helps in multi-project builds where projects can be processed independently. Gradle still obeys dependency relationships; tasks with incomplete dependencies cannot run early.
 
-Không phải mọi build đều tăng tốc khi bật parallel. Nếu project có nhiều phụ thuộc chéo, task không độc lập hoặc máy đã bão hòa CPU/RAM, lợi ích có thể nhỏ hoặc âm.
+Not every build speeds up with parallel enabled. If projects have heavy cross-dependencies, tasks are not independent, or the machine is already saturated on CPU/RAM, gains may be small or negative.
 
-### Giới hạn số worker
+### Limiting Worker Count
 
-Có thể đặt giới hạn worker:
+Set a worker cap:
 
     ./gradlew build --max-workers=4
 
-Hoặc trong gradle.properties:
+Or in `gradle.properties`:
 
     org.gradle.workers.max=4
 
-Giới hạn này điều khiển số worker Gradle dùng để thực thi công việc song song. Nó không có nghĩa mọi task luôn có một process riêng, và cũng không thay thế việc giới hạn heap của từng JVM hoặc process fork.
+This limit controls how many workers Gradle uses for parallel work. It does not mean every task runs in a separate process, nor does it replace heap limits for individual JVMs or forked processes.
 
-Hãy bắt đầu bằng giá trị gần với CPU quota thực tế, sau đó đo thời gian và RAM. Với task nặng bộ nhớ, số worker tối ưu có thể thấp hơn số lõi CPU.
+Start near the actual CPU quota, then measure time and RAM. For memory-heavy tasks, the optimal worker count may be below the CPU core count.
 
-### Worker API và process riêng
+### Worker API and Separate Processes
 
-Plugin có thể dùng Gradle Worker API để chạy công việc trong process hiện tại, classloader riêng hoặc process worker riêng. Mỗi lựa chọn có chi phí CPU, RAM và khởi tạo khác nhau. Một plugin tạo nhiều process con có thể làm tổng mức tiêu thụ tài nguyên vượt xa số worker nhìn thấy ở một cấu hình đơn giản.
+Plugins can use the Gradle Worker API to execute work in-process, in isolated classloaders, or in separate worker processes. Each choice carries different CPU, RAM, and startup costs. A plugin spawning many child processes can push total resource consumption far past what a simple worker limit suggests.
 
-Khi điều tra số tiến trình Java tăng cao, hãy xem cả Gradle daemon, compiler daemon nếu có, test worker và process do plugin tạo ra.
+When investigating a high count of Java processes, check the Gradle daemon, any compiler daemon, test workers, and plugin-spawned processes.
 
-## 4. Điều chỉnh mức song song trong Maven
+## 4. Tuning Parallelism in Maven
 
-Maven hỗ trợ parallel build ở cấp reactor bằng tùy chọn -T:
+Maven supports parallel reactor builds via `-T`:
 
     mvn -T 1C clean verify
 
-Trong đó 1C biểu thị mức song song theo số lõi mà Maven nhận diện. Có thể chỉ định số thread cụ thể:
+Here `1C` expresses parallelism relative to the core count Maven detects. You can also specify a fixed thread count:
 
     mvn -T 4 clean verify
 
-Parallel reactor hữu ích khi các module độc lập hoặc có quan hệ phụ thuộc được mô tả chính xác. Maven vẫn tuân thủ thứ tự reactor dependency. Một số plugin hoặc goal có thể không an toàn khi chạy song song; cần kiểm tra tài liệu plugin và kết quả build trước khi bật rộng rãi.
+The parallel reactor helps when modules are independent or dependencies are accurately declared. Maven still honors reactor dependency ordering. Certain plugins or goals may not be thread-safe; review plugin docs and build results before enabling broadly.
 
-### Song song trong Surefire
+### Parallelism in Surefire
 
-Maven Surefire có cơ chế fork JVM và chạy test song song. Ví dụ:
+Maven Surefire can fork JVMs and run tests in parallel. Example:
 
     <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -126,64 +126,64 @@ Maven Surefire có cơ chế fork JVM và chạy test song song. Ví dụ:
         </configuration>
     </plugin>
 
-forkCount điều khiển số fork JVM cho test theo cấu hình plugin. Có thể dùng biểu thức theo CPU như 1C ở các phiên bản Surefire hỗ trợ.
+`forkCount` controls the number of forked test JVMs per plugin configuration. Core-relative expressions like `1C` are supported in compatible Surefire versions.
 
-Nếu vừa chạy reactor với -T vừa tăng forkCount, tổng số JVM test có thể tăng đáng kể. Ví dụ 4 module chạy song song và mỗi module có 2 test fork có thể tạo nhiều tiến trình test cùng lúc. Cần tính tổng tài nguyên, không chỉ nhìn một thông số riêng lẻ.
+Combining reactor `-T` with high `forkCount` multiplies total test JVMs. For example, 4 modules building concurrently with 2 test forks each can spawn many simultaneous test processes. Sum total resources rather than looking at a single parameter in isolation.
 
-## 5. RAM: heap, metaspace và tiến trình build
+## 5. RAM: Heap, Metaspace, and Build Processes
 
-Build Java thường chạy trong một hoặc nhiều JVM. RAM được dùng cho:
+Java builds typically execute across one or more JVMs. RAM is consumed by:
 
-- Heap của Gradle daemon hoặc Maven process.
-- Metaspace chứa metadata của class.
-- Code cache của JIT.
-- Thread stack.
-- Bộ nhớ native của compiler, ZIP, TLS và thư viện native.
-- Heap của test JVM hoặc process fork.
-- Bộ nhớ của các tiến trình ngoài như Node, Docker hoặc công cụ phân tích.
+- Heap of the Gradle daemon or Maven process.
+- Metaspace holding class metadata.
+- JIT code cache.
+- Thread stacks.
+- Native memory for compilers, ZIP, TLS, and native libraries.
+- Heaps of test JVMs or forked processes.
+- Memory of external processes such as Node, Docker, or analysis tools.
 
-Vì vậy, tổng RAM cần thiết lớn hơn giá trị heap được cấu hình. Nếu mỗi JVM được cấp heap 2 GB và có 5 JVM cùng chạy, chỉ riêng heap tối đa đã có thể lên tới 10 GB, chưa tính metaspace, native memory và hệ điều hành.
+Hence, total RAM needed exceeds configured heap values. If 5 JVMs run concurrently with 2 GB heap each, max heap alone can reach 10 GB before counting metaspace, native memory, and the OS.
 
-### Heap không phải tổng bộ nhớ của process
+### Heap Is Not Total Process Memory
 
-Tùy chọn -Xmx giới hạn heap tối đa của JVM:
+`-Xmx` caps maximum JVM heap:
 
     -Xmx2g
 
-Nó không giới hạn toàn bộ resident memory của process ở 2 GB. Process còn dùng metaspace, stack, code cache và native memory. Đặt -Xmx quá cao trên máy ít RAM có thể khiến nhiều JVM cạnh tranh và hệ điều hành bắt đầu swap hoặc kết thúc process.
+It does not cap total resident memory of the process at 2 GB. Processes also use metaspace, stacks, code cache, and native memory. Setting `-Xmx` too high on a memory-tight machine can force JVMs to compete, triggering OS swapping or process termination.
 
-### Dấu hiệu thiếu RAM
+### Signs of Insufficient RAM
 
-Các triệu chứng phổ biến:
+Common symptoms:
 
-- JVM báo java.lang.OutOfMemoryError: Java heap space.
-- JVM báo Metaspace nếu vùng class metadata không đủ.
-- Build process bị hệ điều hành hoặc container OOM killer kết thúc.
-- Máy dùng swap/pagefile liên tục và phản hồi chậm.
-- GC hoạt động thường xuyên, thời gian pause tăng.
-- Test fork thất bại ngẫu nhiên khi nhiều module chạy đồng thời.
+- JVM throws `java.lang.OutOfMemoryError: Java heap space`.
+- JVM reports `Metaspace` errors when class metadata space is exhausted.
+- Build processes are killed by the OS or container OOM killer.
+- The machine swaps/pages continuously and turns sluggish.
+- GC runs constantly with rising pause times.
+- Test forks fail intermittently when multiple modules run concurrently.
 
-Không phải mọi OutOfMemoryError đều được giải quyết bằng cách tăng -Xmx. Cần xác định loại lỗi, process nào hết bộ nhớ và liệu có memory leak hoặc số worker quá cao hay không.
+Not every `OutOfMemoryError` is solved by raising `-Xmx`. Identify the error type, which process ran out of memory, and whether a memory leak or excessive worker count is involved.
 
-## 6. Cấu hình bộ nhớ cho Gradle daemon
+## 6. Configuring Memory for the Gradle Daemon
 
-Gradle daemon là JVM chạy Gradle build và có thể được tái sử dụng giữa các lần chạy. Có thể cấu hình JVM arguments trong gradle.properties:
+The Gradle daemon is the JVM running Gradle builds and can be reused across runs. Configure JVM arguments in `gradle.properties`:
 
     org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
 
-Ví dụ trên đặt heap tối đa 3 GB và giới hạn metaspace 1 GB. Đây chỉ là giá trị minh họa; cần điều chỉnh theo RAM được cấp, số worker và loại build.
+This example sets a 3 GB max heap and 1 GB metaspace cap. These are illustrative values only; tune for available RAM, worker count, and build type.
 
-Không nên tăng heap vô hạn. Hãy theo dõi GC, mức sử dụng bộ nhớ và thời gian build. Nếu daemon dùng heap thấp nhưng các test JVM hoặc compiler process mới là nơi hết bộ nhớ, thay đổi org.gradle.jvmargs có thể không giải quyết đúng vấn đề.
+Do not raise heap indefinitely. Monitor GC, memory usage, and build duration. If the daemon uses little heap while test JVMs or compiler processes run out of memory, changing `org.gradle.jvmargs` will not fix the true problem.
 
-Có thể dừng daemon khi cần giải phóng process hoặc chẩn đoán trạng thái:
+You can stop daemons to free processes or reset state:
 
     ./gradlew --stop
 
-Lệnh này dừng các Gradle daemon liên quan tới Gradle user home hiện tại. Lần build sau có thể khởi động daemon mới.
+This stops Gradle daemons associated with the current Gradle user home. The next build starts a fresh daemon.
 
-## 7. Bộ nhớ cho test JVM và worker process
+## 7. Memory for Test JVMs and Worker Processes
 
-Test có thể chạy trong JVM riêng. Nếu test suite dùng nhiều dữ liệu, mock lớn, framework nặng hoặc khởi tạo application context, test JVM có thể cần heap riêng.
+Tests may run in separate JVMs. If test suites handle large datasets, large mocks, heavy frameworks, or application context initialization, test JVMs may need dedicated heap sizing.
 
 Gradle:
 
@@ -191,7 +191,7 @@ Gradle:
         maxHeapSize = "1g"
     }
 
-Thiết lập này áp dụng giới hạn heap cho test process do task quản lý. Nếu chạy nhiều test worker song song, tổng bộ nhớ có thể gần bằng số worker nhân với mức heap tối đa, cộng overhead.
+This applies the heap cap to test processes managed by the task. When running multiple test workers in parallel, total memory approaches worker count times max heap, plus overhead.
 
 Maven Surefire:
 
@@ -206,168 +206,168 @@ Maven Surefire:
         </configuration>
     </plugin>
 
-argLine truyền JVM arguments cho forked test process. Cấu hình này không nhất thiết thay đổi heap của Maven process chính.
+`argLine` passes JVM arguments to forked test processes. This configuration does not alter the heap of the main Maven process.
 
-Nếu test chạy song song, hãy cân đối forkCount, số module song song và heap của từng test JVM. Tăng forkCount trong khi RAM đã đầy thường làm build kém ổn định hơn.
+When running tests in parallel, balance `forkCount`, concurrent modules, and each test JVM's heap. Raising `forkCount` when RAM is full typically destabilizes the build.
 
-## 8. Ước lượng ngân sách RAM
+## 8. Estimating a RAM Budget
 
-Một cách lập kế hoạch đơn giản là ước lượng tổng bộ nhớ đỉnh:
+A simple planning approach is estimating peak total memory:
 
-    Tổng RAM cần
+    Total RAM needed
       ≈ Gradle/Maven process
-      + số worker × RAM trung bình mỗi worker
-      + test JVM/process con
-      + hệ điều hành và dịch vụ nền
-      + phần dự phòng
+      + worker count × average RAM per worker
+      + test JVMs / child processes
+      + OS and background services
+      + headroom
 
-Ví dụ máy CI có 16 GB RAM. Nếu hệ điều hành và agent cần khoảng 3 GB, còn khoảng 13 GB cho build. Nếu Gradle daemon dùng tối đa 3 GB, ba test JVM mỗi process có thể dùng 2 GB và các process khác cần thêm 1 GB, tổng đã gần 10 GB trước phần native overhead. Chạy thêm nhiều worker có thể đẩy máy tới giới hạn.
+For example, consider a CI machine with 16 GB RAM. If the OS and agent need roughly 3 GB, about 13 GB remain for the build. If the Gradle daemon uses up to 3 GB, three test JVMs may each take 2 GB, and other processes need 1 GB, the total already nears 10 GB before native overhead. Launching more workers could push the machine to its limit.
 
-Không nên dùng công thức này như một phép đo chính xác. Heap tối đa không đồng nghĩa với heap thực tế luôn được sử dụng, còn native memory thay đổi theo tải. Hãy dùng số liệu đỉnh từ CI hoặc hệ điều hành để hiệu chỉnh.
+Do not treat this formula as an exact measurement. Max heap does not mean full heap is always allocated, and native memory varies with load. Calibrate using peak metrics from CI or the OS.
 
-## 9. Disk I/O: đọc source và ghi đầu ra
+## 9. Disk I/O: Reading Sources and Writing Outputs
 
-Build thường thực hiện nhiều thao tác file:
+Builds perform extensive file operations:
 
-- Quét source tree và tài nguyên.
-- Đọc JAR, POM và metadata dependency.
-- Ghi class file và generated source.
-- Tạo JAR/WAR và các archive tạm.
-- Ghi test report, log và kết quả phân tích.
-- Đọc/ghi local build cache và Gradle/Maven cache.
+- Scanning source trees and resources.
+- Reading JARs, POMs, and dependency metadata.
+- Writing class files and generated sources.
+- Creating JAR/WAR files and temporary archives.
+- Writing test reports, logs, and analysis outputs.
+- Reading/writing local build caches and Gradle/Maven caches.
 
-Ổ SSD thường có độ trễ thấp và xử lý nhiều thao tác ngẫu nhiên tốt hơn HDD. Tuy nhiên, tốc độ thực tế còn phụ thuộc loại SSD, dung lượng trống, filesystem, controller, mã hóa, antivirus và tải I/O đồng thời.
+SSDs typically offer lower latency and better random I/O throughput than HDDs. However, actual speed depends on SSD class, free space, filesystem, controller, encryption, antivirus, and concurrent I/O load.
 
-### Dấu hiệu disk là nút thắt
+### Signs Disk Is the Bottleneck
 
-- CPU không bận nhưng build vẫn chậm.
-- Disk active time hoặc queue length cao.
-- Nhiều task cùng đọc/ghi thư mục build và cache.
-- Build chậm rõ rệt khi chạy trên HDD hoặc volume mạng.
-- Thời gian giải nén dependency hoặc tạo archive chiếm tỷ lệ lớn.
+- CPU is largely idle yet the build remains slow.
+- Disk active time or queue length is high.
+- Many tasks read/write build and cache directories concurrently.
+- Builds slow noticeably on HDDs or network volumes.
+- Unpacking dependencies or archiving consumes a large fraction of time.
 
-Nếu disk là nút thắt, tăng worker có thể làm tình hình tệ hơn vì nhiều task tranh cùng một thiết bị.
+If disk is the bottleneck, adding workers can worsen performance because more tasks contend over the same storage device.
 
-### Dung lượng trống cũng quan trọng
+### Free Space Also Matters
 
-Build cần chỗ cho:
+Builds need space for:
 
-- Source và checkout.
-- Local dependency cache.
-- Gradle user home và Maven local repository.
-- Thư mục build của các module.
-- File tạm, báo cáo và artifact.
-- Docker layer hoặc image nếu pipeline sử dụng container.
+- Sources and checkouts.
+- Local dependency caches.
+- Gradle user home and Maven local repository.
+- Module build directories.
+- Temporary files, reports, and artifacts.
+- Docker layers or images if pipelines use containers.
 
-Khi dung lượng gần đầy, thao tác ghi có thể thất bại hoặc hiệu năng giảm. CI runner dùng chung cần dọn workspace và cache theo chính sách phù hợp, nhưng không nên xóa dữ liệu cần thiết giữa các job đang chạy.
+When free space runs low, writes can fail or performance degrades. Shared CI runners need workspace and cache cleanup policies, without deleting data actively needed by running jobs.
 
-## 10. File system, antivirus và workspace
+## 10. Filesystems, Antivirus, and Workspaces
 
-Hiệu năng file phụ thuộc filesystem và cách workspace được đặt.
+File performance depends on the filesystem and workspace placement.
 
-Một số yếu tố cần xem:
+Factors to check:
 
-- Workspace trên ổ cục bộ hay network share.
-- Filesystem có hỗ trợ thao tác metadata nhanh không.
-- Antivirus hoặc endpoint security có quét mọi file .class, JAR và file tạm không.
-- File watcher hoặc indexing service có hoạt động quá mức không.
-- Cache và workspace có nằm trên volume được mã hóa hoặc đồng bộ cloud không.
+- Whether the workspace sits on a local drive or network share.
+- Whether the filesystem handles fast metadata operations.
+- Whether antivirus or endpoint security scans every `.class`, JAR, and temp file.
+- Whether file watchers or indexing services run aggressively.
+- Whether caches and workspaces sit on encrypted or cloud-synced volumes.
 
-Trên Windows, antivirus có thể quét các file mới tạo trong build directory hoặc cache. Không nên tự ý tắt bảo vệ của tổ chức; hãy phối hợp với quản trị viên để đánh giá chính sách exclusion an toàn cho thư mục build/cache nếu số liệu cho thấy đây là nút thắt.
+On Windows, antivirus software may scan newly created files in build or cache directories. Do not unilaterally disable organizational security protections; collaborate with administrators to evaluate safe exclusion policies for build/cache directories if measurements show this is a bottleneck.
 
-Tránh đặt thư mục build tạm trên ổ mạng có độ trễ cao nếu build tạo hàng nghìn file nhỏ. Với CI, dùng workspace cục bộ và cache có chủ đích thường dễ dự đoán hơn.
+Avoid placing temporary build directories on high-latency network drives when builds generate thousands of small files. On CI, local workspaces and deliberate caching are usually more predictable.
 
-## 11. Network I/O và repository
+## 11. Network I/O and Repositories
 
-Build sạch thường cần tải:
+Clean builds often need to download:
 
-- Plugin và dependency.
-- POM, Gradle Module Metadata và repository metadata.
-- Sources hoặc Javadoc nếu được yêu cầu.
-- Toolchain hoặc distribution của Gradle/Maven Wrapper.
-- Artifact từ remote build cache.
+- Plugins and dependencies.
+- POMs, Gradle Module Metadata, and repository metadata.
+- Sources or Javadoc if requested.
+- Toolchains or Gradle/Maven Wrapper distributions.
+- Artifacts from remote build caches.
 
-Nếu mạng chậm, DNS lỗi, TLS handshake lâu hoặc repository manager quá tải, build có thể chờ lâu dù CPU và RAM còn dư.
+If network speed is low, DNS is slow, TLS handshakes lag, or the repository manager is overloaded, builds wait even with spare CPU and RAM.
 
-### Local dependency cache
+### Local Dependency Cache
 
-Gradle lưu dependency cache trong Gradle User Home; Maven mặc định dùng local repository dưới ~/.m2/repository. Khi dependency đã có sẵn và còn hợp lệ, công cụ có thể tránh tải lại nội dung.
+Gradle stores its dependency cache in Gradle User Home; Maven defaults to the local repository under `~/.m2/repository`. When dependencies are already present and valid, tools avoid re-downloading contents.
 
-Cache giúp giảm tải mạng nhưng không nên được coi là nguồn bảo đảm tính tái lập. Version động, SNAPSHOT hoặc changing module vẫn có thể cần kiểm tra metadata theo chính sách cập nhật.
+Caching reduces network load, though it should not be viewed as guaranteeing reproducibility. Dynamic versions, `SNAPSHOT` artifacts, or changing modules may still trigger metadata checks per update policies.
 
-### Repository manager nội bộ
+### Internal Repository Managers
 
-Tổ chức có thể dùng repository manager làm proxy/cache cho Maven Central và các nguồn công khai. Cấu hình này giúp giảm request ra Internet, quản lý quyền truy cập và kiểm soát nguồn dependency.
+Organizations may run a repository manager as a proxy/cache for Maven Central and public sources. This cuts outbound Internet requests, manages access, and controls dependency sources.
 
-Nếu nhiều runner đồng thời tải cùng một dependency, proxy cache có thể giảm tải mạng. Tuy nhiên, repository manager cần đủ CPU, RAM, disk và băng thông để không trở thành nút thắt chung.
+If many runners download the same dependency concurrently, a proxy cache reduces external network load. Still, the repository manager needs sufficient CPU, RAM, disk, and bandwidth so it does not become a shared bottleneck.
 
 ### Remote Build Cache
 
-Remote Build Cache có thể giảm lượng công việc tính toán nhưng cũng tạo thêm network I/O. Nếu task output lớn hoặc mạng chậm, tải cache có thể mất nhiều thời gian hơn chạy lại task tại chỗ.
+A remote build cache can cut compute work while adding network I/O. If task outputs are large or networks are slow, downloading cached outputs can take longer than re-running the task locally.
 
-Hãy so sánh thời gian cache lookup/download với thời gian thực thi task. Một cache hit không tự động đồng nghĩa với thời gian ngắn hơn trong mọi trường hợp.
+Compare cache lookup/download times against task execution time. A cache hit does not automatically mean faster builds in every case.
 
-## 12. Tác động kết hợp giữa CPU, RAM và I/O
+## 12. Combined Impact of CPU, RAM, and I/O
 
-Các tài nguyên không hoạt động độc lập.
+Resources do not operate independently.
 
-Ví dụ tăng số worker:
+Example of raising worker count:
 
-    Số worker tăng
+    Worker count increases
         |
-        +--> Nhiều task chạy đồng thời
+        +--> More tasks run concurrently
         |       |
-        |       +--> CPU sử dụng tăng
-        |       +--> RAM cho process/thread tăng
-        |       +--> Disk I/O tăng
+        |       +--> CPU utilization rises
+        |       +--> RAM for processes/threads rises
+        |       +--> Disk I/O rises
         |
-        +--> Có thể giảm thời gian chờ nếu còn tài nguyên
+        +--> Can reduce wait time if spare resources exist
                 |
-                +--> Nếu quá tải: GC/swap/I/O queue tăng
+                +--> If overloaded: GC/swap/I/O queues rise
                          |
-                         +--> Tổng thời gian build tăng
+                         +--> Total build time increases
 
-Một build có thể chuyển từ CPU-bound sang memory-bound khi tăng song song. Ví dụ, 4 worker có thể chạy tốt trên máy 8 GB RAM, nhưng 12 worker tạo nhiều test JVM và khiến máy swap. Kết quả là CPU không còn được tận dụng hiệu quả vì process liên tục chờ bộ nhớ và I/O.
+A build can shift from CPU-bound to memory-bound as parallelism increases. For example, 4 workers may run well on an 8 GB RAM machine, while 12 workers spawn too many test JVMs and force swapping. As a result, CPU goes underutilized while processes wait on memory and I/O.
 
-Do đó, tối ưu song song phải xét đồng thời số lõi, RAM, disk và network.
+Therefore, tuning parallelism must consider core counts, RAM, disk, and network together.
 
-## 13. Xác định nút thắt bằng số liệu
+## 13. Identifying Bottlenecks with Data
 
-Không nên thay đổi nhiều thông số cùng lúc rồi kết luận nguyên nhân từ một lần build. Hãy đo một baseline, thay đổi một yếu tố, sau đó đo lại trong điều kiện tương đương.
+Do not change multiple parameters at once and infer causes from a single run. Measure a baseline, change one factor, then re-measure under equivalent conditions.
 
-### Ghi thời gian build
+### Recording Build Timing
 
-Với Gradle:
+With Gradle:
 
     ./gradlew clean build --profile
 
-Tùy phiên bản Gradle, task profile tạo báo cáo thời gian cấu hình và thực thi task trong thư mục báo cáo của build. Build Scan cũng có thể cung cấp thông tin chi tiết nếu tổ chức bật plugin và dịch vụ tương ứng.
+Depending on Gradle version, profiling generates a configuration and task timing report in the build reports directory. Build Scans can also provide detailed data if enabled by the organization.
 
-Với Maven, có thể bật log thời gian hoặc dùng plugin/CI timing phù hợp. Log debug:
+With Maven, enable timing logs or use appropriate plugins/CI timings. Debug logs:
 
     mvn -X clean verify
 
-cung cấp nhiều thông tin nhưng không phải lúc nào cũng là cách tốt nhất để đo hiệu năng vì log quá chi tiết có thể làm thay đổi tải và kích thước output.
+provide extensive detail, though they are not always ideal for timing measurements because verbose logging alters load and output volume.
 
-### Theo dõi CPU và RAM trên Windows
+### Monitoring CPU and RAM on Windows
 
-PowerShell có thể liệt kê tiến trình Java:
+PowerShell can list Java processes:
 
     Get-Process java,javaw -ErrorAction SilentlyContinue |
       Select-Object Id,CPU,WorkingSet64,PrivateMemorySize64
 
-WorkingSet64 biểu thị lượng RAM hiện đang nằm trong working set của process; PrivateMemorySize64 biểu thị bộ nhớ riêng của process. Các số liệu này không tương đương heap JVM.
+`WorkingSet64` shows RAM currently in the process's working set; `PrivateMemorySize64` shows private process memory. These values are not identical to JVM heap.
 
-Có thể mở Task Manager hoặc Resource Monitor để xem:
+You can open Task Manager or Resource Monitor to view:
 
-- CPU theo process.
+- CPU per process.
 - Memory/commit.
-- Disk active time, response time và queue.
+- Disk active time, response time, and queue depth.
 - Network throughput.
 
-### Theo dõi trên Linux
+### Monitoring on Linux
 
-Các lệnh thường dùng:
+Common commands:
 
     top
     htop
@@ -376,162 +376,162 @@ Các lệnh thường dùng:
     iostat -xz 1
     df -h
 
-Chúng giúp xem CPU, RAM, swap, hoạt động block device, độ trễ I/O và dung lượng đĩa. Tùy hệ thống, iostat có thể cần gói sysstat.
+These show CPU, RAM, swap, block device activity, I/O latency, and free disk space. Depending on the distro, `iostat` may require the `sysstat` package.
 
-### Theo dõi JVM
+### Monitoring the JVM
 
-Nếu có JDK phù hợp, có thể dùng:
+With a suitable JDK installed, you can use:
 
     jcmd <pid> GC.heap_info
     jcmd <pid> VM.flags
     jstat -gc <pid> 1000
 
-Các lệnh này giúp quan sát heap, JVM flags và hoạt động GC của process Java. Hãy xác định đúng PID của Gradle daemon, Maven process hoặc test worker; các process có thể có cấu hình khác nhau.
+These commands inspect heap, JVM flags, and GC activity of a Java process. Identify the right PID for the Gradle daemon, Maven process, or test worker; processes may carry different configurations.
 
-## 14. Phân biệt CPU-bound, memory-bound và I/O-bound
+## 14. Distinguishing CPU-Bound, Memory-Bound, and I/O-Bound
 
-### CPU-bound
+### CPU-Bound
 
-Dấu hiệu:
+Signs:
 
-- CPU bận liên tục.
-- RAM và disk còn đủ.
-- Tăng worker trong giới hạn hợp lý có thể giảm thời gian.
-- Các task compiler hoặc phân tích mã chiếm phần lớn thời gian.
+- CPU stays continuously busy.
+- RAM and disk have sufficient headroom.
+- Raising workers within sensible limits reduces time.
+- Compiler or code analysis tasks dominate duration.
 
-Hướng xử lý:
+Resolution direction:
 
-- Dùng mức song song phù hợp với CPU quota.
-- Tận dụng task graph độc lập.
-- Bật incremental compilation và cache khi phù hợp.
-- Giảm công việc phân tích hoặc sinh mã không cần thiết.
-- Tránh chạy nhiều tiến trình nền nặng cùng lúc.
+- Align parallelism with CPU quota.
+- Leverage independent task graphs.
+- Enable incremental compilation and caching where appropriate.
+- Reduce unnecessary analysis or code generation work.
+- Avoid running heavy background workloads simultaneously.
 
-### Memory-bound
+### Memory-Bound
 
-Dấu hiệu:
+Signs:
 
-- Heap gần giới hạn hoặc GC thường xuyên.
-- Có swap/pagefile hoặc container OOM.
-- Build ổn định khi chạy ít worker nhưng lỗi khi chạy song song.
-- Test fork thất bại khi số process tăng.
+- Heap approaches limits or GC runs frequently.
+- Swapping/paging or container OOMs occur.
+- Builds succeed with few workers yet fail when parallelized.
+- Test forks crash when process counts increase.
 
-Hướng xử lý:
+Resolution direction:
 
-- Giảm max-workers, Maven -T hoặc test forkCount.
-- Điều chỉnh heap cho đúng process bị thiếu bộ nhớ.
-- Tăng RAM runner nếu có thể.
-- Kiểm tra memory leak và dữ liệu test quá lớn.
-- Tránh cấp heap tối đa quá cao cho mọi JVM.
+- Reduce `max-workers`, Maven `-T`, or test `forkCount`.
+- Tune heap for the specific process running short of memory.
+- Increase runner RAM if feasible.
+- Check for memory leaks and oversized test datasets.
+- Avoid allocating huge max heaps to every JVM.
 
-### I/O-bound
+### I/O-Bound
 
-Dấu hiệu:
+Signs:
 
-- CPU thấp hoặc không được sử dụng hết.
-- Disk queue/latency cao hoặc network chậm.
-- Tải dependency, giải nén hoặc ghi nhiều file chiếm thời gian.
-- Tăng worker làm disk contention nặng hơn.
+- CPU is low or underutilized.
+- Disk queues/latency are high or network is slow.
+- Downloading dependencies, unpacking, or writing many files dominates time.
+- Adding workers worsens disk contention.
 
-Hướng xử lý:
+Resolution direction:
 
-- Dùng SSD cục bộ và workspace phù hợp.
-- Tận dụng dependency cache và repository proxy.
-- Đặt remote cache gần runner và đo lợi ích thực tế.
-- Giảm thao tác file lặp lại hoặc tạo nhiều file tạm.
-- Kiểm tra antivirus, network share và dung lượng trống.
+- Use local SSDs and appropriate workspaces.
+- Leverage dependency caches and repository proxies.
+- Place remote caches near runners and measure actual benefit.
+- Cut repetitive file operations or excess temporary files.
+- Check antivirus exclusions, network shares, and free disk space.
 
-Một build có thể đồng thời chịu nhiều nút thắt. Hãy xác định phần chiếm thời gian lớn nhất trước khi tối ưu.
+A build can suffer from multiple bottlenecks simultaneously. Address the largest time consumer first before tuning secondary areas.
 
-## 15. Tối ưu CI runner và container
+## 15. Optimizing CI Runners and Containers
 
-CI thường chạy nhiều job trên máy ảo hoặc container có giới hạn tài nguyên. Một job build có thể bị giới hạn:
+CI typically runs jobs in resource-limited VMs or containers. A build job may be constrained by:
 
-- CPU quota hoặc số vCPU.
-- RAM tối đa.
-- Disk quota và tốc độ volume.
+- CPU quota or vCPU count.
+- Maximum RAM.
+- Disk quota and volume throughput.
 - Network throughput.
-- Số process hoặc thread.
-- Thời gian chạy tối đa của job.
+- Process or thread limits.
+- Maximum job timeout.
 
-### Tránh cấu hình dựa trên host thay vì quota
+### Avoid Configuring for the Host Instead of the Quota
 
-Nếu container chỉ được cấp 4 CPU và 8 GB RAM, không nên cấu hình build như thể nó có 32 CPU và 64 GB RAM. Kiểm tra công cụ có nhận diện đúng giới hạn container hay không. Khi cần, đặt rõ max-workers và JVM heap theo giới hạn job.
+If a container is allocated 4 CPUs and 8 GB RAM, do not configure the build as though it had 32 CPUs and 64 GB RAM. Verify whether tools accurately detect container limits. When needed, set `max-workers` and JVM heaps explicitly to fit job limits.
 
-### Không cộng dồn quá nhiều lớp song song
+### Do Not Stack Too Many Parallelism Layers
 
-Một pipeline có thể đồng thời:
+A pipeline can simultaneously:
 
-- Chạy nhiều module/project song song.
-- Chạy test fork song song.
-- Chạy nhiều test thread trong mỗi fork.
-- Chạy nhiều job CI trên cùng host.
+- Run multiple modules/projects in parallel.
+- Run forked test JVMs in parallel.
+- Run multiple test threads inside each fork.
+- Run multiple CI jobs on the same host.
 
-Mỗi lớp song song đều có chi phí. Hãy tính tổng số process và thread có thể hoạt động cùng lúc. Với runner nhỏ, mức song song vừa phải thường ổn định hơn.
+Every layer of concurrency carries overhead. Sum the total processes and threads that can run simultaneously. On small runners, moderate parallelism is generally more reliable.
 
-### Tách job theo đặc tính tài nguyên
+### Splitting Jobs by Resource Profile
 
-Có thể tách:
+You can separate:
 
-- Job compile/static analysis có xu hướng CPU-bound.
-- Job integration test có thể cần RAM và dịch vụ ngoài.
-- Job package/signing có thể cần I/O hoặc CPU.
-- Job tải dependency/cache có thể bị giới hạn mạng.
+- Compile/static analysis jobs, which tend to be CPU-bound.
+- Integration test jobs, which may require RAM and external services.
+- Packaging/signing jobs, which may need I/O or CPU.
+- Dependency/cache warm-up jobs, which may be network-bound.
 
-Việc tách job chỉ hữu ích nếu chi phí checkout, khởi động và truyền artifact không lớn hơn lợi ích. Hãy đo tổng thời gian pipeline thay vì chỉ thời gian của từng job.
+Splitting jobs helps only if checkout, startup, and artifact-transfer overhead do not outweigh the benefit. Measure total pipeline duration rather than individual job durations alone.
 
-## 16. Tác động của Gradle daemon và Maven process
+## 16. Impact of the Gradle Daemon and Maven Processes
 
-### Gradle daemon
+### Gradle Daemon
 
-Gradle daemon là process JVM chạy lâu dài để tái sử dụng trạng thái và tránh chi phí khởi động JVM ở các lần build. Nó có thể giữ heap, class metadata và một số dữ liệu trong bộ nhớ giữa các lần chạy.
+The Gradle daemon is a long-lived JVM process that reuses state and avoids JVM startup overhead across runs. It retains heap, class metadata, and cached data between builds.
 
-Daemon giúp build lặp lại nhanh hơn, nhưng trên runner có RAM rất hạn chế, nhiều daemon hoặc nhiều job cùng chạy có thể làm tăng áp lực bộ nhớ. Có thể kiểm tra process Java và dừng daemon khi cần:
+Daemons speed up repeated builds, though on tightly memory-constrained runners, multiple daemons or concurrent jobs can raise memory pressure. You can inspect Java processes and stop daemons when needed:
 
     ./gradlew --stop
 
-Không nên tắt daemon mặc định chỉ vì thấy có process Java đang chạy. Hãy cân nhắc workload, số job và chi phí khởi động lại.
+Do not disable the daemon by default merely because a Java process remains active. Weigh workload patterns, job counts, and restart penalties.
 
-### Maven process
+### Maven Processes
 
-Maven thường chạy trong một JVM cho mỗi invocation, trừ khi có cơ chế wrapper hoặc daemon riêng của hệ sinh thái được sử dụng. Test plugin có thể fork thêm JVM. Maven JVM và test JVM có heap riêng, nên phải kiểm soát cả hai.
+Maven typically runs in one JVM per invocation unless a wrapper/daemon mechanism from the ecosystem is used. Test plugins may fork additional JVMs. The Maven JVM and test JVMs have separate heaps, so both must be controlled.
 
-Maven JVM options có thể được cung cấp qua MAVEN_OPTS hoặc cấu hình phù hợp trong môi trường. Ví dụ:
+Maven JVM options can be supplied via `MAVEN_OPTS` or appropriate environment settings. Example:
 
     MAVEN_OPTS="-Xmx2g -XX:MaxMetaspaceSize=768m"
 
-Trên Windows PowerShell, có thể đặt biến môi trường cho phiên terminal:
+On Windows PowerShell, set the environment variable for the terminal session:
 
     $env:MAVEN_OPTS = "-Xmx2g -XX:MaxMetaspaceSize=768m"
 
-Giá trị này chỉ là ví dụ; chọn theo RAM và số process thực tế.
+These values are examples only; choose based on available RAM and active process counts.
 
-## 17. Đo trước và sau khi thay đổi cấu hình
+## 17. Measuring Before and After Configuration Changes
 
-Một quy trình tối ưu thực tế:
+A practical optimization workflow:
 
-1. Ghi nhận cấu hình runner: CPU quota, RAM, loại disk và giới hạn container.
-2. Chạy build baseline trong điều kiện ổn định.
-3. Ghi thời gian tổng, thời gian task, CPU peak, RAM peak, disk/network và số process.
-4. Xác định nút thắt chính.
-5. Thay đổi một thông số, ví dụ max-workers hoặc heap.
-6. Chạy lại cùng commit và cùng cache condition.
-7. So sánh cả thời gian lẫn độ ổn định.
-8. Lặp lại với một vài giá trị hợp lý và ghi lại cấu hình tốt nhất.
+1. Record runner specs: CPU quota, RAM, disk type, and container limits.
+2. Run a baseline build under stable conditions.
+3. Record total time, task times, peak CPU, peak RAM, disk/network, and process count.
+4. Identify the primary bottleneck.
+5. Adjust one parameter, such as `max-workers` or heap.
+6. Re-run on the same commit and under the same cache conditions.
+7. Compare both speed and stability.
+8. Iterate across a few sensible values and document the best configuration.
 
-Không nên so sánh build sạch với build cache nóng mà không ghi rõ. Một lần build có thể nhanh hơn vì dependency cache, Configuration Cache hoặc Build Cache được tái sử dụng, chứ không phải vì CPU/RAM được tối ưu.
+Do not compare a clean build with a warm-cache build without noting it. A build might run faster because the dependency cache, Configuration Cache, or Build Cache was reused rather than due to CPU/RAM tuning.
 
-Nên phân biệt:
+Distinguish between:
 
-- Build sạch, cache lạnh.
-- Build tăng dần, cache nóng.
-- Build với remote cache.
-- Build sau khi thay đổi một tệp source.
-- Build test hoặc integration test riêng.
+- Clean build, cold cache.
+- Incremental build, warm cache.
+- Build with remote cache.
+- Build after modifying a single source file.
+- Separate test or integration test runs.
 
-## 18. Ví dụ điều chỉnh Gradle cho runner giới hạn tài nguyên
+## 18. Example Gradle Tuning for Resource-Limited Runners
 
-Giả sử CI runner có 4 CPU và 8 GB RAM. Một cấu hình khởi đầu thận trọng có thể là:
+Suppose a CI runner has 4 CPUs and 8 GB RAM. A conservative starting configuration could be:
 
     # gradle.properties
     org.gradle.workers.max=3
@@ -539,30 +539,30 @@ Giả sử CI runner có 4 CPU và 8 GB RAM. Một cấu hình khởi đầu th�
     org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8
     org.gradle.caching=true
 
-Nếu build tương thích, có thể bật thêm:
+If the build is compatible, you can also enable:
 
     org.gradle.configuration-cache=true
 
-Đối với test task:
+For test tasks:
 
     tasks.withType(Test).configureEach {
         maxHeapSize = "1g"
         maxParallelForks = 1
     }
 
-Đây chỉ là cấu hình ban đầu để đo, không phải công thức tối ưu cho mọi runner. Nếu task nặng RAM, giảm workers hoặc fork. Nếu CPU còn dư và RAM ổn định, có thể thử tăng workers. Nếu build bị I/O-bound, tăng song song thường không giải quyết gốc rễ.
+This is an initial baseline for measurement, not a universal formula for every runner. If tasks are RAM-heavy, lower workers or forks. If CPU headroom remains and RAM is stable, try increasing workers. If the build is I/O-bound, adding parallelism usually fails to solve the root cause.
 
-## 19. Ví dụ điều chỉnh Maven cho runner giới hạn tài nguyên
+## 19. Example Maven Tuning for Resource-Limited Runners
 
-Với runner có khoảng 4 CPU, có thể bắt đầu bằng:
+On a runner with roughly 4 CPUs, you can start with:
 
     mvn -T 2 clean verify
 
-Sau đó theo dõi CPU và RAM trước khi thử:
+Then monitor CPU and RAM before trying:
 
     mvn -T 1C clean verify
 
-Đối với Surefire:
+For Surefire:
 
     <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -575,74 +575,74 @@ Sau đó theo dõi CPU và RAM trước khi thử:
         </configuration>
     </plugin>
 
-Nếu nhiều module chạy song song, forkCount của mỗi module có thể nhân tổng số test JVM. Hãy bắt đầu với số fork thấp và chỉ tăng khi RAM còn dư và test suite thật sự có thể chạy độc lập.
+When multiple modules build concurrently, each module's `forkCount` multiplies total test JVMs. Start with low fork counts and raise them only when RAM headroom exists and test suites run independently.
 
-## 20. Dung lượng, cache và dọn dẹp
+## 20. Disk Space, Caches, and Cleanup
 
-Cache dependency và build output có thể chiếm dung lượng lớn. Việc xóa cache liên tục làm tăng network I/O và thời gian tải lại dependency. Ngược lại, để cache phát triển không giới hạn có thể làm đầy disk.
+Dependency caches and build outputs can occupy substantial disk space. Continuously purging caches raises network I/O and dependency download times. Conversely, letting caches grow unchecked can fill the disk.
 
-Một chính sách hợp lý cần:
+A sensible policy should:
 
-- Giữ cache cần thiết để build lặp lại nhanh.
-- Dùng cache cleanup hoặc retention policy phù hợp.
-- Theo dõi dung lượng workspace và Gradle/Maven user home.
-- Xóa output của job đã kết thúc theo chính sách CI.
-- Không xóa cache đang được job khác sử dụng.
-- Dùng remote cache khi có lợi ích và hạ tầng đáng tin cậy.
+- Retain caches needed for fast repeated builds.
+- Apply suitable cache cleanup or retention policies.
+- Monitor workspace and Gradle/Maven user home disk usage.
+- Clean outputs of completed jobs per CI policy.
+- Never delete caches actively in use by other jobs.
+- Use remote caches where beneficial and backed by reliable infrastructure.
 
-Lệnh Gradle clean thường xóa build output của project, không xóa toàn bộ Gradle dependency cache hoặc remote Build Cache. Maven clean xóa thư mục target của project, không xóa toàn bộ ~/.m2/repository.
+Gradle's `clean` typically deletes project build outputs, not the entire Gradle dependency cache or remote Build Cache. Maven `clean` deletes a project's `target` directory, not `~/.m2/repository`.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-### Đặt worker bằng số lõi CPU mà không đo RAM
+### Setting Workers Equal to CPU Cores Without Measuring RAM
 
-Task và test JVM có thể tiêu thụ nhiều RAM. Số worker bằng số lõi không đảm bảo máy đủ bộ nhớ.
+Tasks and test JVMs can consume substantial RAM. Matching worker count to core count does not guarantee sufficient memory.
 
-### Tăng heap để chữa mọi lỗi build
+### Raising Heap to Fix Every Build Failure
 
-Lỗi có thể đến từ metaspace, native memory, container limit, memory leak hoặc quá nhiều process. Tăng -Xmx có thể làm tình hình tệ hơn.
+Failures can stem from metaspace, native memory, container limits, memory leaks, or too many processes. Raising `-Xmx` can make things worse.
 
-### Bật parallel ở mọi nơi
+### Enabling Parallel Everywhere
 
-Một số task không độc lập hoặc plugin không an toàn khi chạy song song. Tăng concurrency có thể gây race condition, xung đột file hoặc lỗi không ổn định.
+Some tasks are not independent or plugins are not thread-safe. Increasing concurrency can cause race conditions, file conflicts, or flaky failures.
 
-### Nhầm CPU thấp với CPU yếu
+### Confusing Low CPU with Weak CPU
 
-CPU thấp có thể do build đang chờ disk, mạng, lock hoặc dependency chưa sẵn sàng. Cần đo thời gian chờ và I/O.
+Low CPU usage may indicate the build is waiting on disk, network, locks, or unready dependencies. Measure wait times and I/O.
 
-### Bỏ qua dung lượng disk
+### Ignoring Disk Space
 
-Build có thể thất bại khi workspace, cache hoặc thư mục tạm hết dung lượng. Kiểm tra free space cùng với RAM/CPU.
+Builds can fail when workspaces, caches, or temp directories run out of space. Monitor free space alongside RAM and CPU.
 
-### So sánh hai build trong điều kiện khác nhau
+### Comparing Two Builds Under Different Conditions
 
-Build cache nóng, dependency cache, daemon và Configuration Cache có thể làm thay đổi thời gian. Phải ghi rõ điều kiện đo.
+Warm build caches, dependency caches, daemons, and Configuration Cache can skew timings. Always document measurement conditions.
 
-## 22. Checklist đánh giá máy build
+## 22. Build Machine Evaluation Checklist
 
-| Hạng mục | Cần xác nhận |
+| Item | What to Verify |
 | --- | --- |
-| CPU | Số lõi, CPU quota, mức sử dụng và hiện tượng throttling |
-| RAM | RAM được cấp, heap từng JVM, metaspace, native memory, swap và OOM |
-| Worker | Gradle max-workers, parallel project execution, Maven -T |
-| Test process | Gradle maxParallelForks, Surefire forkCount và heap test JVM |
-| Disk | SSD/HDD, latency, queue, dung lượng trống và filesystem |
-| Network | Độ trễ repository, băng thông, proxy và remote cache |
-| Cache | Dependency cache, up-to-date, Build Cache, Configuration Cache |
-| CI/container | CPU/RAM/disk quota, process limit và số job đồng thời |
-| Đo lường | Baseline, peak resource usage, thời gian task và điều kiện cache |
+| CPU | Core count, CPU quota, utilization, and throttling |
+| RAM | Allocated RAM, per-JVM heap, metaspace, native memory, swap, and OOMs |
+| Workers | Gradle `max-workers`, parallel project execution, Maven `-T` |
+| Test processes | Gradle `maxParallelForks`, Surefire `forkCount`, and test JVM heap |
+| Disk | SSD/HDD, latency, queue depth, free space, and filesystem |
+| Network | Repository latency, bandwidth, proxy, and remote cache |
+| Caches | Dependency cache, up-to-date, Build Cache, Configuration Cache |
+| CI/containers | CPU/RAM/disk quotas, process limits, and concurrent job counts |
+| Measurement | Baseline, peak resource usage, task times, and cache state |
 
-## 23. Nguyên tắc tối ưu
+## 23. Optimization Principles
 
-- Đo trước khi thay đổi cấu hình.
-- Điều chỉnh song song theo CPU quota và RAM, không chỉ theo số lõi.
-- Giới hạn worker và test fork để tránh tạo quá nhiều JVM.
-- Cấp heap cho đúng process đang thiếu bộ nhớ.
-- Theo dõi metaspace, native memory và swap, không chỉ heap.
-- Dùng SSD cục bộ cho workspace/cache nếu có thể.
-- Kiểm tra network và repository manager khi build chờ tải dependency.
-- Duy trì cache theo chính sách, tránh xóa cache không cần thiết.
-- Tách job theo đặc tính tài nguyên khi tổng pipeline có lợi.
-- So sánh build trong điều kiện giống nhau và kiểm tra độ ổn định qua nhiều lần chạy.
+- Measure before changing configuration.
+- Tune parallelism to CPU quota and RAM, not core count alone.
+- Cap workers and test forks to avoid spawning too many JVMs.
+- Allocate heap to the specific process short on memory.
+- Watch metaspace, native memory, and swap, not just heap.
+- Use local SSDs for workspaces/caches whenever possible.
+- Check network and repository managers when builds stall downloading dependencies.
+- Maintain caches under policy and avoid unnecessary cache deletion.
+- Split jobs by resource profile when total pipeline duration benefits.
+- Compare builds under identical conditions and verify stability across repeated runs.
 
-Máy build hoạt động tốt khi CPU, RAM, disk và network được cân bằng với đặc điểm của task. Tăng concurrency chỉ có lợi khi tài nguyên còn dư; tăng heap chỉ có ích khi đúng JVM đang thiếu heap; cache chỉ giúp khi kết quả có thể tái sử dụng và chi phí truy cập cache thấp hơn công việc phải làm lại. Đo đúng nút thắt rồi điều chỉnh từng yếu tố sẽ tạo ra build nhanh và ổn định hơn.
+Build machines perform best when CPU, RAM, disk, and network are balanced with task characteristics. Raising concurrency helps only when spare resources exist; raising heap helps only when the right JVM is heap-starved; caching helps only when results are reusable and cache lookup costs less than redoing the work. Measure the true bottleneck and tune one factor at a time for faster, more reliable builds.

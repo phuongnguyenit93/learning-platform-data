@@ -1,73 +1,73 @@
-# Cơ chế hết hạn chủ động và hết hạn khi truy cập trong Redis
+# Active and Passive Expiration Mechanisms in Redis
 
-## 1. Vì sao Redis cần hai cơ chế hết hạn?
+## 1. Why Does Redis Need Two Expiration Mechanisms?
 
-Redis lưu dữ liệu dạng khóa–giá trị, hỗ trợ String, Hash, Set, Sorted Set, Streams và nhiều cấu trúc khác. Trong cache, session, mã xác thực một lần hay dữ liệu tạm, mỗi khóa có thể được gắn **TTL (time to live)** để giới hạn thời gian tồn tại. Nhưng TTL đặt ra hai vấn đề khác nhau:
+Redis stores key–value data, supporting String, Hash, Set, Sorted Set, Streams, and many other structures. In caches, sessions, one-time verification codes, or temporary data, each key can be assigned a **TTL (time to live)** to bound its lifetime. Yet TTL poses two distinct problems:
 
-1. **Tính đúng đắn khi truy cập:** một khóa đã quá thời hạn không được trả về như dữ liệu còn hiệu lực.
-2. **Thu hồi tài nguyên:** bộ nhớ của khóa hết hạn cần được giải phóng kể cả khi không có người dùng nào đọc khóa đó nữa.
+1. **Correctness on access:** a key past its expiration must not be returned as valid data.
+2. **Resource reclamation:** memory occupied by expired keys must be freed even if no user ever reads those keys again.
 
-Redis giải quyết bằng hai cơ chế bổ sung cho nhau:
+Redis solves this with two complementary mechanisms:
 
-- **Hết hạn khi truy cập (passive expiration / lazy expiration):** khi một thao tác đụng tới khóa đã hết hạn, Redis phát hiện thời hạn đã qua và xử lý khóa như không còn tồn tại.
-- **Hết hạn chủ động (active expiration):** Redis định kỳ kiểm tra những khóa có thời hạn và xóa các khóa hết hạn ngay cả khi không ai truy cập.
+- **Passive expiration (lazy expiration):** when an operation touches an expired key, Redis detects that the deadline has passed and treats the key as no longer existing.
+- **Active expiration:** Redis periodically samples keys with expirations and deletes expired ones even when nobody accesses them.
 
-Vì hai cơ chế này hoạt động đồng thời, việc một lệnh `GET` trả về `nil` không cho biết chắc khóa đã bị xóa từ trước bởi vòng quét chủ động hay vừa bị phát hiện hết hạn lúc truy cập. Đây là điểm cần hiểu khi thiết kế cache, theo dõi bộ nhớ và chẩn đoán hiệu năng.
+Because both mechanisms run concurrently, a `GET` returning `nil` does not tell you whether the key was already removed earlier by active scanning or just caught as expired during access. This distinction is essential when designing caches, monitoring memory, and diagnosing performance.
 
-**Mục tiêu học tập**
+**Learning Objectives**
 
-- Phân biệt thời điểm khóa **hết hiệu lực về mặt logic** và thời điểm Redis **thu hồi bộ nhớ**.
-- Giải thích cơ chế hết hạn khi truy cập và cách Redis quét chủ động các khóa có TTL.
-- Thao tác với `EXPIRE`, `PEXPIRE`, `TTL`, `PTTL`, `PERSIST` và `SET ... EX/PX`.
-- Đọc các chỉ số quan sát liên quan tới expiration, phân biệt expiration với eviction.
-- Vận dụng TTL khi thiết kế cache, session, ứng dụng Java và Redis có replication.
+- Distinguish when a key **logically expires** from when Redis **reclaims memory**.
+- Explain passive expiration and how Redis actively scans keys with TTLs.
+- Work with `EXPIRE`, `PEXPIRE`, `TTL`, `PTTL`, `PERSIST`, and `SET ... EX/PX`.
+- Read observability metrics related to expiration, distinguishing expiration from eviction.
+- Apply TTLs when designing caches, sessions, Java applications, and replicated Redis deployments.
 
-## 2. TTL được lưu và hiểu như thế nào?
+## 2. How Is TTL Stored and Interpreted?
 
-Redis không bắt buộc mọi khóa đều có TTL. Khóa không có thời hạn sẽ tồn tại cho tới khi ứng dụng xóa, ghi đè, cơ chế eviction lựa chọn hoặc máy chủ mất dữ liệu vì nguyên nhân khác.
+Redis does not require every key to have a TTL. A key without an expiration stays until the application deletes it, overwrites it, eviction selects it, or the server loses data for another reason.
 
-Với khóa có thời hạn, Redis lưu một **mốc thời gian hết hạn tuyệt đối** (độ chính xác mili giây) bên cạnh thông tin giá trị. Các lệnh như `EXPIRE key seconds` và `PEXPIRE key milliseconds` chuyển thời lượng được yêu cầu thành thời điểm hết hạn. Redis so sánh mốc này với đồng hồ hệ thống để xác định khóa còn hiệu lực hay không.
+For keys with an expiration, Redis stores an **absolute expiration timestamp** (millisecond precision) alongside the value metadata. Commands like `EXPIRE key seconds` and `PEXPIRE key milliseconds` convert the requested duration into an expiration timestamp. Redis compares this timestamp against the system clock to decide whether the key is still valid.
 
-Ví dụ về diễn tiến thời gian (đơn vị chỉ để minh họa):
+Timeline example (timestamps for illustration only):
 
 ```text
 12:00:00.000   SET cache:product:42 "A" EX 10
-               └── Hạn hết hiệu lực = 12:00:10.000
+               └── Expiration deadline = 12:00:10.000
 
-12:00:04.000   GET cache:product:42  -> "A" (còn hiệu lực)
-12:00:10.000   Đã tới hạn TTL
-12:00:10.200   Không có ai đọc; bộ nhớ có thể chưa được thu hồi
+12:00:04.000   GET cache:product:42  -> "A" (still valid)
+12:00:10.000   TTL deadline reached
+12:00:10.200   No readers; memory may not be reclaimed yet
 12:00:11.000   GET cache:product:42  -> nil
-               └── Do vòng quét chủ động đã xóa trước đó,
-                   hoặc do kiểm tra hết hạn lúc GET.
+               └── Either active scan deleted it earlier,
+                   or expiration check ran during GET.
 ```
 
-Sự phân biệt rất quan trọng:
+An important distinction:
 
-| Khái niệm | Ý nghĩa | Có bảo đảm diễn ra đúng tại mốc TTL không? |
+| Concept | Meaning | Guaranteed at exact TTL deadline? |
 | --- | --- | --- |
-| **Hết hiệu lực logic** | Đồng hồ đã vượt hạn; thao tác đọc bình thường không được coi khóa là còn sống. | Thời hạn được xác định theo đồng hồ, nhưng Redis không cung cấp một lịch chạy callback thời gian thực chính xác tuyệt đối. |
-| **Phát hiện khi truy cập** | Redis kiểm tra hạn khi một thao tác liên quan tới khóa. | Xảy ra khi đường xử lý truy cập thực hiện kiểm tra; có thể khóa đã được xóa từ trước. |
-| **Thu hồi chủ động** | Vòng xử lý nền của server chọn và xóa các khóa đã quá hạn. | Có độ trễ tùy tải, số khóa có TTL và ngân sách CPU. |
-| **Giải phóng bộ nhớ thực tế** | Bộ nhớ sử dụng bởi khóa được giải phóng hoặc đưa vào cơ chế thu hồi tương ứng. | Phụ thuộc cách xóa, cấu trúc giá trị, cấp phát bộ nhớ và cấu hình lazy freeing. |
+| **Logical expiration** | Clock passed deadline; normal reads must not treat the key as alive. | Expiration is clock-based, but Redis does not provide an exact real-time callback scheduler. |
+| **Detection on access** | Redis checks expiration when an operation touches the key. | Happens when the access path checks; the key may already have been deleted beforehand. |
+| **Active reclamation** | Server background cycles select and delete expired keys. | Lag depends on load, number of expiring keys, and CPU budget. |
+| **Actual memory release** | Memory used by the key is freed or handed to the appropriate allocator/reclamation mechanism. | Depends on deletion method, value structure, allocator behavior, and lazy-freeing configuration. |
 
-TTL **không phải thời gian được làm mới tự động sau mỗi lần đọc**. Một khóa đặt `EX 30` vẫn có cùng hạn sau `GET`, trừ khi ứng dụng chủ động gia hạn bằng lệnh thích hợp. Nếu yêu cầu *sliding expiration* (gia hạn khi người dùng hoạt động), phải thiết kế thao tác gia hạn riêng và chấp nhận những tình huống tranh chấp có thể xảy ra.
+TTL is **not automatically refreshed after every read**. A key set with `EX 30` keeps the same deadline after a `GET`, unless the application explicitly extends it with an appropriate command. If *sliding expiration* (extending on user activity) is required, implement an explicit renewal operation and account for possible concurrency races.
 
-## 3. Hết hạn khi truy cập: passive expiration
+## 3. Expiration on Access: Passive Expiration
 
-Khi xử lý một thao tác tra cứu khóa, Redis có thể đối chiếu thời điểm hết hạn của khóa với đồng hồ hiện tại. Nếu hạn đã qua, server xem khóa là không còn hiệu lực; trên primary, Redis có thể xóa khóa ngay trong đường xử lý này và trả kết quả phù hợp với một khóa không tồn tại.
+When processing a key lookup, Redis can compare the key's expiration timestamp against the current clock. If the deadline has passed, the server treats the key as invalid; on a primary, Redis can delete the key inline on this path and return the result appropriate for a non-existent key.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng truy cập khóa] --> B{Khóa có tồn tại trong DB?}
-    B -->|Không| E[Trả kết quả cho khóa không tồn tại]
-    B -->|Có| C{Có TTL và đã quá hạn?}
-    C -->|Không| D[Xử lý khóa còn hiệu lực]
-    C -->|Có| F[Áp dụng xử lý hết hạn]
+    A[Application accesses key] --> B{Does key exist in DB?}
+    B -->|No| E[Return result for non-existent key]
+    B -->|Yes| C{Has TTL and past deadline?}
+    C -->|No| D[Process valid key]
+    C -->|Yes| F[Apply expiration handling]
     F --> E
 ```
 
-Ví dụ, trên Redis standalone thử nghiệm:
+Example on a standalone test Redis instance:
 
 ```redis
 SET lab:passive "hello" EX 3
@@ -75,7 +75,7 @@ GET lab:passive
 TTL lab:passive
 ```
 
-Sau hơn ba giây thực tế, chạy:
+After more than three actual seconds, run:
 
 ```redis
 GET lab:passive
@@ -83,91 +83,91 @@ EXISTS lab:passive
 TTL lab:passive
 ```
 
-Kết quả thông thường là `nil` cho `GET`, `0` cho `EXISTS` và `-2` cho `TTL`. Tuy nhiên, ví dụ này **không cô lập riêng passive expiration**, vì vòng hết hạn chủ động có thể đã dọn khóa trước khi lệnh `GET` được gửi.
+Typical results are `nil` for `GET`, `0` for `EXISTS`, and `-2` for `TTL`. However, this example **does not isolate passive expiration on its own**, because active expiration may already have cleaned up the key before `GET` arrived.
 
-**Ưu điểm:** Redis không cần duyệt mọi khóa liên tục; việc đọc giá trị đã quá hạn vẫn nhận ngữ nghĩa của một khóa không tồn tại. **Giới hạn:** một khóa hết hạn nhưng không bao giờ được truy cập có thể tiếp tục chiếm bộ nhớ cho đến khi vòng chủ động xử lý.
+**Advantage:** Redis does not need to scan every key continuously; reads of past-due values still receive non-existent-key semantics. **Limitation:** an expired key that is never accessed again could continue occupying memory until active expiration handles it.
 
-Một số câu lệnh khác ngoài `GET` cũng phải xét tính tồn tại/hết hạn của khóa. Khi chẩn đoán, nên tập trung vào ngữ nghĩa cuối cùng của lệnh, không giả định chỉ riêng `GET` mới kích hoạt kiểm tra.
+Commands beyond `GET` also evaluate key existence/expiration. When diagnosing behavior, focus on final command semantics rather than assuming only `GET` triggers checks.
 
-## 4. Hết hạn chủ động: active expiration
+## 4. Active Expiration: Background Cleanup
 
-Nếu chỉ kiểm tra khi truy cập, một cache có hàng triệu khóa hết hạn nhưng không được đọc lại có thể giữ bộ nhớ vô ích rất lâu. Vì vậy Redis chạy các chu kỳ xử lý hết hạn **chủ động** như một phần công việc định kỳ của server.
+If checks only happened on access, a cache with millions of expired keys that are never read again would hold memory needlessly for a long time. Therefore, Redis runs **active** expiration cycles as part of the server's periodic work.
 
-Ở mức khái niệm, quá trình gồm:
+Conceptually, the process consists of:
 
-1. Chọn các khóa **có metadata thời hạn** từ cấu trúc quản lý expiration; không duyệt toàn bộ dữ liệu trên mỗi vòng.
-2. Kiểm tra các hạn được chọn so với thời gian hiện tại.
-3. Xóa những khóa đã quá hạn, cập nhật thống kê và tiếp tục khi vẫn còn ngân sách xử lý.
-4. Dừng hoặc điều chỉnh cường độ kiểm tra để tránh chiếm quá nhiều CPU và trì hoãn phục vụ lệnh.
-5. Lặp lại ở những chu kỳ kế tiếp; khóa chưa được kiểm tra sẽ được xử lý ở lần khác hoặc khi có truy cập.
+1. Sampling keys **that have expiration metadata** from the expiration tracking structure; it does not scan the entire dataset every cycle.
+2. Checking sampled deadlines against the current time.
+3. Deleting expired keys, updating statistics, and continuing while CPU/time budget remains.
+4. Stopping or throttling inspection intensity to avoid consuming too much CPU and delaying command serving.
+5. Repeating in subsequent cycles; keys not sampled yet will be handled later or upon access.
 
 ```mermaid
 flowchart TD
-    A[Chu kỳ xử lý hết hạn] --> B[Chọn mẫu khóa có TTL]
-    B --> C{Khóa đã quá hạn?}
-    C -->|Có| D[Xóa và cập nhật thống kê]
-    C -->|Không| E[Giữ nguyên]
-    D --> F{Còn ngân sách xử lý?}
+    A[Expiration cycle] --> B[Sample keys with TTL]
+    B --> C{Key past deadline?}
+    C -->|Yes| D[Delete and update stats]
+    C -->|No| E[Keep]
+    D --> F{Processing budget left?}
     E --> F
-    F -->|Có| B
-    F -->|Không| G[Kết thúc chu kỳ]
-    G --> H[Chu kỳ tiếp theo]
+    F -->|Yes| B
+    F -->|No| G[End cycle]
+    G --> H[Next cycle]
 ```
 
-Sơ đồ là mô hình học thuật: Redis có thuật toán và các vòng xử lý nhanh/chậm được tối ưu theo phiên bản, không chỉ một vòng lặp cố định như minh họa.
+This diagram is a conceptual model: Redis uses fast/slow loops and algorithms optimized across versions, not just a single naive fixed loop as illustrated.
 
-### Vì sao Redis không duyệt toàn bộ khóa theo từng mili giây?
+### Why Doesn't Redis Scan Every Key Every Millisecond?
 
-Quét toàn bộ keyspace khi số khóa lớn sẽ tốn CPU, làm tăng độ trễ các thao tác đọc/ghi và khó mở rộng. Redis thay vào đó giữ metadata TTL riêng, sử dụng cách lấy mẫu/ưu tiên để phát hiện khóa đã hết hạn. Những bản Redis hiện đại có thêm kỹ thuật cải thiện lựa chọn khóa sắp hết hạn; từ Redis 6, thuật toán active expiration đã được tăng cường bằng **radix tree làm gợi ý** để hạn chế thời gian giữ các khóa đã hết hạn nhưng chưa bị xóa.
+Scanning the entire keyspace when key counts are large consumes heavy CPU, increases read/write latency, and scales poorly. Instead, Redis keeps separate TTL metadata and uses sampling/prioritization to detect expired keys. Modern Redis versions improve selection of keys expiring soon; since Redis 6, the active expiration algorithm uses a **radix tree as a hint** to reduce how long expired keys linger before deletion.
 
-Không nên suy ra rằng mọi khóa sẽ được xóa vật lý chính xác tại mili giây hết hạn. Tốc độ thu hồi phụ thuộc số lượng khóa có TTL, tỷ lệ đã hết hạn, tải hệ thống, phiên bản Redis và ngân sách công việc dành cho expiration.
+Do not assume every key is physically deleted at the exact millisecond of expiration. Reclamation speed depends on how many keys have TTLs, the proportion expired, system load, Redis version, and the work budget allocated to expiration.
 
-### Cấu hình ảnh hưởng chi phí CPU
+### Configuration Affecting CPU Cost
 
-Trong những bản Redis có hỗ trợ, `active-expire-effort` điều chỉnh nỗ lực dành cho việc hết hạn chủ động; giá trị phổ biến nằm trong khoảng **1–10**, mặc định thường là `1`. Tăng nỗ lực có thể giảm số khóa hết hạn chưa được dọn nhưng làm Redis dành thêm CPU cho công việc này.
+In Redis versions that support it, `active-expire-effort` tunes the effort devoted to active expiration; typical values range from **1–10**, defaulting usually to `1`. Increasing effort can reduce uncollected expired keys, at the cost of Redis spending more CPU on cleanup.
 
-Khi có quyền và đang làm việc trên môi trường thử nghiệm:
+With proper permissions on a test environment:
 
 ```redis
 CONFIG GET active-expire-effort
 CONFIG GET hz
 ```
 
-`hz` ảnh hưởng nhịp xử lý định kỳ của server, nhưng không nên hiểu là mỗi lần đúng `1/hz` giây Redis sẽ kiểm tra toàn bộ các khóa TTL. Các tham số và cách triển khai có thể thay đổi theo bản Redis và nhà cung cấp dịch vụ. Không tăng cấu hình chỉ vì nhìn thấy khóa chưa dọn; cần đo tình trạng thực tế và độ trễ trước.
+`hz` affects the server's periodic task frequency, though you should not interpret it as Redis checking every TTL key every `1/hz` seconds. Parameters and implementations vary by Redis version and managed service provider. Do not raise settings solely because expired keys haven't been swept yet; measure actual state and latency first.
 
-## 5. Passive và active kết hợp ra sao?
+## 5. How Do Passive and Active Work Together?
 
-Hai cơ chế phục vụ hai mục tiêu khác nhau và cùng hoạt động trên dữ liệu có thời hạn.
+Both mechanisms serve different goals and operate concurrently on expiring data.
 
-| Tiêu chí | Hết hạn khi truy cập (passive) | Hết hạn chủ động (active) |
+| Criterion | Passive expiration | Active expiration |
 | --- | --- | --- |
-| Kích hoạt | Thao tác đụng đến khóa và kiểm tra thời hạn. | Công việc định kỳ do Redis server thực hiện. |
-| Cần có client truy cập khóa? | Có, đối với cơ chế này. | Không. |
-| Phạm vi | Những khóa được thao tác truy cập. | Những khóa có TTL được chọn để kiểm tra. |
-| Mục đích nổi bật | Trả ngữ nghĩa đúng cho dữ liệu đã hết hiệu lực. | Thu hồi bộ nhớ của khóa không còn được truy cập. |
-| Chi phí | Một phần chi phí nằm trên đường xử lý lệnh. | Tiêu tốn ngân sách CPU của các chu kỳ expiration. |
-| Hạn chế | Không dọn được khóa không ai đụng tới. | Không bảo đảm xóa mọi khóa đúng tức thời tại deadline. |
+| Trigger | Operation touching a key checks its expiration. | Periodic background task executed by the Redis server. |
+| Requires client access? | Yes, for this mechanism. | No. |
+| Scope | Keys targeted by incoming operations. | Keys with TTLs sampled for inspection. |
+| Primary purpose | Return correct semantics for invalidated data. | Reclaim memory of keys no longer accessed. |
+| Cost | Small overhead on the command execution path. | Consumes CPU budget during expiration cycles. |
+| Limitation | Cannot clean up untouched keys. | Does not guarantee deleting every key instantaneously at its deadline. |
 
-Ví dụ một hệ thống dùng Redis để cache kết quả tìm kiếm:
+Example of a system using Redis to cache search results:
 
-- `cache:search:q1` được truy cập liên tục. Khi TTL hết, lượt truy cập tiếp theo sẽ không nhận kết quả cũ; khóa có thể bị xóa qua passive expiration nếu chưa được dọn.
-- `cache:search:q2` có TTL 60 giây rồi không ai truy cập nữa. Active expiration giúp dọn khóa này để trả lại bộ nhớ.
-- Nếu số lượng lớn khóa cùng hết hạn vào một thời điểm, vòng chủ động phải chia công việc theo ngân sách. Các khóa đã hết hạn có thể chưa được thu hồi hết ngay, nhưng không nên được trả về như dữ liệu còn hiệu lực qua truy cập Redis thông thường.
+- `cache:search:q1` is accessed continuously. Once its TTL expires, the next access will not receive the stale result; the key may be deleted via passive expiration if not already swept.
+- `cache:search:q2` had a 60-second TTL and nobody accesses it again. Active expiration cleans up this key to return memory.
+- If a huge batch of keys expire at the same instant, the active loop splits the work according to its budget. Expired keys might not all be reclaimed immediately, yet normal Redis reads will not return them as valid data.
 
-**Kết luận kỹ thuật cần phân biệt:** TTL là quy tắc về **tính hợp lệ của dữ liệu**; active expiration là cơ chế Redis dùng để **dọn dữ liệu quá hạn**. Không dựa vào thời điểm thu hồi vật lý để hẹn thực hiện chính xác một hành động nghiệp vụ.
+**Key technical distinction:** TTL is a rule about **data validity**; active expiration is the mechanism Redis uses to **sweep overdue data**. Do not rely on physical reclamation timing to schedule a business action at an exact moment.
 
-## 6. Thực hành với các lệnh TTL
+## 6. Practicing TTL Commands
 
-### Đặt thời hạn bằng một lệnh ghi
+### Setting Expiration in a Single Write Command
 
 ```redis
 SET lab:token:1 "abc" EX 60
 SET lab:token:2 "xyz" PX 1500
 ```
 
-`EX` nhận thời lượng bằng giây, `PX` bằng mili giây. Đặt giá trị và TTL trong cùng lệnh giúp tránh tình trạng lệnh ghi thành công nhưng thao tác gán TTL riêng sau đó bị lỗi hoặc ứng dụng bị dừng.
+`EX` takes duration in seconds; `PX` takes milliseconds. Setting value and TTL in the same command avoids the failure mode where the write succeeds but a separate TTL command fails or the app crashes in between.
 
-Các lệnh đặt thời hạn cho khóa đã tồn tại:
+Commands to set expiration on an already-existing key:
 
 ```redis
 SET lab:session:42 "active"
@@ -177,15 +177,15 @@ PEXPIRE lab:session:42 2500
 TTL lab:session:42
 ```
 
-Redis còn hỗ trợ đặt mốc tuyệt đối bằng `EXPIREAT` (giây theo Unix epoch) hoặc `PEXPIREAT` (mili giây theo Unix epoch). Đây vẫn là cơ chế hết hạn Redis, không phải lịch callback đảm bảo được phát tại thời điểm đó.
+Redis also supports absolute timestamps with `EXPIREAT` (Unix epoch seconds) or `PEXPIREAT` (Unix epoch milliseconds). This remains Redis key expiration, not a guaranteed callback fired at that timestamp.
 
-### Đọc kết quả `TTL` và `PTTL`
+### Reading `TTL` and `PTTL` Results
 
-| Giá trị trả về | Diễn giải |
+| Return value | Interpretation |
 | --- | --- |
-| Số không âm | Thời gian còn lại: `TTL` tính giây, `PTTL` tính mili giây. |
-| `-1` | Khóa tồn tại nhưng không có thời hạn hết hạn. |
-| `-2` | Khóa không tồn tại, bao gồm trường hợp đã quá hạn. |
+| Non-negative number | Remaining time: `TTL` in seconds, `PTTL` in milliseconds. |
+| `-1` | Key exists but has no expiration time. |
+| `-2` | Key does not exist, including when already past its deadline. |
 
 ```redis
 SET lab:permanent "value"
@@ -196,11 +196,11 @@ PERSIST lab:permanent
 TTL lab:permanent
 ```
 
-`PERSIST` bỏ thời hạn hiện có nhưng giữ nguyên giá trị khóa; sau đó `TTL` trở về `-1` nếu khóa vẫn tồn tại. Thời gian đo được giảm theo đồng hồ, nên kết quả không nhất thiết bằng đúng giá trị ban đầu.
+`PERSIST` removes an existing expiration while preserving the key's value; `TTL` afterward returns `-1` if the key still exists. Measured remaining time decreases with the clock, so results need not match the initial value exactly.
 
-### Ghi đè và cập nhật có giữ TTL hay không?
+### Do Overwrites and Updates Preserve TTL?
 
-Các thao tác chỉnh sửa giá trị mà không thay thế toàn bộ khóa, chẳng hạn `INCR` trên String số hoặc `HSET` trên Hash, thông thường **giữ TTL hiện có** của khóa. Ngược lại, thao tác `SET key value` thông thường **xóa TTL cũ** khi ghi đè giá trị, trừ khi sử dụng tùy chọn giữ thời hạn `KEEPTTL` trên bản Redis hỗ trợ.
+Operations that modify a value without replacing the entire key, such as `INCR` on a numeric String or `HSET` on a Hash, normally **keep the key's existing TTL**. Conversely, a plain `SET key value` operation **clears the old TTL** when overwriting the value, unless the `KEEPTTL` option is used on a supported Redis version.
 
 ```redis
 SET lab:counter 10 EX 60
@@ -213,23 +213,23 @@ SET lab:counter 40 KEEPTTL
 TTL lab:counter
 ```
 
-Nếu yêu cầu mọi phiên đăng nhập phải hết hạn, cần thiết kế nhất quán các đường ghi và cập nhật để không vô tình biến một session có TTL thành khóa tồn tại vô thời hạn.
+If every login session must expire, design all write and update paths consistently so you do not accidentally turn a TTL-bound session into an indefinitely persistent key.
 
-Một số lệnh `EXPIRE` hỗ trợ các điều kiện như `NX`, `XX`, `GT`, `LT` trên Redis 7.0 trở lên. Các điều kiện này giúp tránh việc gia hạn hoặc thu ngắn thời hạn trái với quy tắc nghiệp vụ; luôn kiểm tra phiên bản máy chủ trước khi sử dụng.
+Expiration commands such as `EXPIRE` support conditions like `NX`, `XX`, `GT`, `LT` on Redis 7.0+. These conditions prevent extending or shortening lifetimes contrary to business rules; always verify server version before using them.
 
-## 7. Hết hạn khác gì với loại bỏ do thiếu bộ nhớ (eviction)?
+## 7. How Does Expiration Differ from Eviction?
 
-**Expiration** xảy ra vì thời hạn của khóa đã đến. **Eviction** là cơ chế Redis lựa chọn khóa để giải phóng bộ nhớ khi chịu áp lực giới hạn `maxmemory` theo chính sách cấu hình.
+**Expiration** happens because a key's deadline has arrived. **Eviction** is the mechanism Redis uses to select keys to free memory under `maxmemory` pressure according to the configured policy.
 
-| Thuộc tính | Expiration | Eviction |
+| Attribute | Expiration | Eviction |
 | --- | --- | --- |
-| Lý do | Khóa đã quá thời điểm hết hạn. | Redis cần xử lý giới hạn bộ nhớ theo chính sách. |
-| Khóa bắt buộc có TTL? | Có, muốn tự hết hạn theo thời gian. | Tùy chính sách: `allkeys-*` có thể chọn khóa không có TTL; `volatile-*` chỉ xét khóa có TTL. |
-| Có thể xảy ra khi bộ nhớ còn nhiều? | Có. | Thường liên quan áp lực `maxmemory`. |
-| Khóa có thể mất trước TTL? | Không do expiration thuần túy. | Có, nếu khóa là ứng viên eviction. |
-| Chỉ số quan sát | `expired_keys`. | `evicted_keys`. |
+| Reason | Key has passed its expiration time. | Redis must enforce memory limits per policy. |
+| Must the key have a TTL? | Yes, to expire automatically by time. | Depends on policy: `allkeys-*` can pick keys without TTL; `volatile-*` only considers keys with TTL. |
+| Can it happen with plenty of free memory? | Yes. | Normally tied to `maxmemory` pressure. |
+| Can a key vanish before its TTL? | Not from pure expiration. | Yes, if the key is an eviction candidate. |
+| Metric to observe | `expired_keys`. | `evicted_keys`. |
 
-Ví dụ, một khóa cache có `EX 300` không được đảm bảo sẽ tồn tại đủ 300 giây nếu Redis đang dùng chính sách eviction cho phép đẩy khóa đó ra sớm. Trái lại, ngay cả với chính sách `noeviction`, những khóa đã hết thời hạn vẫn tiếp tục được xử lý hết hạn.
+For example, a cache key with `EX 300` is not guaranteed to survive the full 300 seconds if Redis uses an eviction policy allowing early removal. Conversely, even under `noeviction`, keys that reach their expiration continue to expire as usual.
 
 ```redis
 INFO stats
@@ -237,35 +237,35 @@ INFO memory
 CONFIG GET maxmemory-policy
 ```
 
-`CONFIG GET` có thể bị giới hạn quyền trên dịch vụ Redis quản lý. Khi phân tích cache miss, hãy đối chiếu `expired_keys` với `evicted_keys`, thay vì quy mọi khóa biến mất cho TTL.
+`CONFIG GET` may be restricted on managed Redis services. When investigating cache misses, compare `expired_keys` and `evicted_keys` instead of blaming every disappearance on TTL.
 
-## 8. Replication, persistence và thời điểm hết hạn
+## 8. Replication, Persistence, and Expiration Timing
 
-### Primary và replica
+### Primary and Replica
 
-Khi Redis chạy replication, primary giữ vai trò quyết định việc xóa khóa do hết hạn và **truyền sự kiện xóa tương ứng tới replica** để chúng đồng bộ trạng thái. Replica kết nối với primary thường không tự xóa khóa theo chu trình expiration độc lập giống primary; tuy vậy nó có thể kiểm tra thời hạn logic để không trả giá trị đã hết hiệu lực trong một số tình huống đọc.
+In Redis replication, the primary decides when keys are deleted due to expiration and **propagates the corresponding delete event to replicas** so their state stays synchronized. Replicas connected to a primary typically do not delete keys on an independent expiration schedule like the primary; however, they can check logical expiration so they do not return stale values on certain read paths.
 
-Điều này giúp giảm nguy cơ primary và replica tự ý xóa khóa theo những lịch khác nhau. Khi một replica được nâng lên thành primary, nó tiếp quản trách nhiệm xử lý expiration. Không dùng replication như một lịch bảo đảm thông báo đúng lúc TTL bằng 0.
+This reduces the risk of primaries and replicas deleting keys on divergent schedules. If a replica is promoted to primary, it takes over expiration handling. Do not use replication as a timer guaranteeing notifications right when TTL hits 0.
 
 ```text
-Ứng dụng ── SET session:42 ... EX 60 ──> Primary
-                                              │
-                                              ├── Truyền ghi + metadata TTL
-                                              v
-                                           Replica
+Application ── SET session:42 ... EX 60 ──> Primary
+                                               │
+                                               ├── Propagates write + TTL metadata
+                                               v
+                                            Replica
 
-Hết hạn trên primary ── xóa khóa ──> Truyền thao tác xóa tới replica
+Expires on primary ── deletes key ──> Propagates delete operation to replica
 ```
 
-### RDB, AOF và đồng hồ hệ thống
+### RDB, AOF, and System Clock
 
-Redis lưu thông tin thời hạn để khóa không vô tình trở thành vĩnh viễn sau khi dữ liệu được nạp lại từ RDB/AOF. Hạn tồn tại dưới dạng mốc thời gian tuyệt đối; khi nạp dữ liệu, khóa đã hết hạn không nên được khôi phục thành dữ liệu còn hiệu lực. Điều này cũng có nghĩa **đồng hồ máy chủ rất quan trọng**: thay đổi thời gian hệ thống hoặc di chuyển file dữ liệu sang máy có đồng hồ sai có thể ảnh hưởng mạnh đến thời điểm hết hạn.
+Redis persists expiration metadata so keys do not accidentally become permanent after reloading from RDB/AOF. Expirations are stored as absolute timestamps; upon reload, keys already past their expiration should not be restored as valid data. This also means the **server clock is critical**: changing system time or moving data files to a host with a skewed clock can heavily affect expiration timing.
 
-Khi thiết kế hệ thống, cần đồng bộ đồng hồ qua cơ chế vận hành phù hợp, xác định chính sách khôi phục và kiểm thử những dữ liệu có TTL ngắn. TTL của khóa không phải nguồn đáng tin cậy duy nhất để thực thi nghĩa vụ pháp lý hoặc các nghiệp vụ cần độ chính xác thời gian tuyệt đối.
+When designing systems, keep clocks synchronized via proper operational tooling, define recovery policies, and test short-TTL data. Key TTL is not a standalone source of truth for legal obligations or workflows requiring exact absolute timing.
 
-## 9. Quan sát và chẩn đoán hiệu năng expiration
+## 9. Observing and Diagnosing Expiration Performance
 
-### Các chỉ số nên theo dõi
+### Metrics to Monitor
 
 ```redis
 INFO stats
@@ -273,63 +273,63 @@ INFO keyspace
 INFO memory
 ```
 
-| Nhóm chỉ số | Cách đọc | Lưu ý khi diễn giải |
+| Metric group | How to read | Interpretation notes |
 | --- | --- | --- |
-| `expired_keys` trong `INFO stats` | Tổng số khóa bị loại bỏ do hết hạn trong thời gian thống kê. | Là bộ đếm tích lũy, không phải số khóa vừa hết hạn trong một giây; cần tính chênh lệch giữa hai lần đo. |
-| `evicted_keys` trong `INFO stats` | Số khóa bị loại bỏ do cơ chế eviction. | Phân biệt với expiration; có thể tăng trong lúc TTL vẫn còn. |
-| `dbN:keys`, `dbN:expires`, `dbN:avg_ttl` trong `INFO keyspace` | Ước lượng quy mô keyspace, số khóa có TTL và thời gian sống trung bình theo DB. | Thống kê có thể thay đổi giữa các thời điểm và không thể hiện danh sách từng khóa. |
-| `used_memory` trong `INFO memory` | Bộ nhớ Redis đang dùng. | Bộ nhớ còn phụ thuộc cấu trúc dữ liệu, phân mảnh, replication và nhiều thành phần khác. |
-| Độ trễ/CPU của server | Dùng công cụ giám sát và tính năng latency phù hợp. | Cần đối chiếu với lưu lượng lệnh và tải chung, không suy từ một chỉ số TTL. |
+| `expired_keys` in `INFO stats` | Total keys removed due to expiration over the counter's lifetime. | Cumulative counter, not keys expired in the last second; compute deltas between two samples. |
+| `evicted_keys` in `INFO stats` | Number of keys removed due to eviction policy. | Separate from expiration; can rise while TTLs remain. |
+| `dbN:keys`, `dbN:expires`, `dbN:avg_ttl` in `INFO keyspace` | Estimates of keyspace size, keys with TTL, and average TTL per DB. | Point-in-time estimates that do not list individual keys. |
+| `used_memory` in `INFO memory` | Memory currently used by Redis. | Also depends on data structures, fragmentation, replication buffers, and other components. |
+| Server latency / CPU | Use appropriate monitoring tools and latency features. | Correlate with command traffic and overall load; do not infer from a single TTL metric. |
 
-Ví dụ lấy mẫu `expired_keys` tại hai thời điểm:
+Example sampling `expired_keys` at two timestamps:
 
 ```text
 t0: expired_keys = 50,000
 t1: expired_keys = 53,000
-Khoảng đo = 60 giây
-Tốc độ trung bình ≈ (53,000 - 50,000) / 60 = 50 khóa/giây
+Interval = 60 seconds
+Average rate ≈ (53,000 - 50,000) / 60 = 50 keys/sec
 ```
 
-Đây chỉ là tốc độ khóa **đã được xóa do hết hạn** trong khoảng đo. Không thể từ đó suy ra chính xác có bao nhiêu khóa vừa vượt qua mốc TTL, bao nhiêu được xóa bởi active hay passive, hoặc CPU đã tiêu tốn bao nhiêu.
+This only measures the rate of keys **deleted due to expiration** during the window. From it alone, you cannot determine exactly how many keys just passed their TTL, how many were removed actively vs. passively, or how much CPU was spent.
 
-### Keyspace notifications có thay thế bộ hẹn giờ không?
+### Can Keyspace Notifications Replace a Scheduler?
 
-Redis có thể phát *keyspace notifications* cho sự kiện `expired` nếu được cấu hình, ví dụ thông qua nhóm sự kiện `Ex` trong `notify-keyspace-events`. Một subscriber có thể thấy khóa bị xóa vì hết hạn, nhưng sự kiện được phát **khi Redis thực sự xóa khóa**, nên có thể đến sau thời hạn TTL; đôi khi active expiration đã xóa trước khi ứng dụng đọc.
+Redis can publish *keyspace notifications* for `expired` events when configured, for instance via the `Ex` event flags in `notify-keyspace-events`. A subscriber can observe when a key is deleted due to expiration, but the event fires **when Redis actually deletes the key**, which can lag past the TTL deadline; sometimes active expiration sweeps it before any read occurs.
 
-Thông báo dựa trên Pub/Sub không có lưu bền cho subscriber vắng mặt, do đó **không phù hợp để thay thế hàng đợi công việc bền vững hoặc scheduler** trong các nghiệp vụ cần xử lý chính xác một lần hay bảo đảm không bỏ sót. Nếu cần chạy tác vụ vào thời điểm định trước, nên dùng scheduler/queue với cơ chế xử lý trễ, retry và idempotency riêng; TTL chỉ có nhiệm vụ quản lý tính hợp lệ của khóa.
+Pub/Sub notifications offer no durable persistence for disconnected subscribers, making them **unsuitable as a replacement for a durable job queue or scheduler** in workflows requiring exact-once or guaranteed delivery. If a task must run at a scheduled time, use a scheduler/queue with delay handling, retries, and idempotency; TTL's sole job is managing key validity.
 
-## 10. Các sai lầm phổ biến
+## 10. Common Misconceptions
 
-| Hiện tượng hoặc suy luận | Vấn đề | Cách xử lý |
+| Symptom or assumption | Problem | Fix |
 | --- | --- | --- |
-| “Không có ai `GET`, khóa sẽ không bao giờ tự xóa.” | Bỏ qua active expiration. | Redis có vòng xử lý chủ động, dù có thể không thu hồi tức thì tại deadline. |
-| “TTL = 0 nghĩa là đã có callback chính xác tại giây đó.” | Nhầm hạn logic với sự kiện xóa và thông báo. | Đừng dùng TTL như timer nghiệp vụ thời gian thực. |
-| “Đặt `EX 60` xong cứ `GET` là TTL tự làm mới.” | `GET` không tự gia hạn TTL. | Nếu cần sliding expiration, thiết kế thao tác gia hạn rõ ràng. |
-| “`SET` lên khóa có TTL vẫn giữ hạn cũ.” | `SET` thông thường xóa TTL trước đó khi ghi đè. | Dùng `KEEPTTL` nếu hỗ trợ và phù hợp, hoặc đặt lại TTL có chủ đích. |
-| “Bộ nhớ còn cao sau giờ hết hạn nghĩa là Redis không hoạt động.” | Thu hồi chủ động có độ trễ; bộ cấp phát và cấu trúc dữ liệu còn ảnh hưởng memory. | Theo dõi chỉ số theo khoảng thời gian, workload, phiên bản và cấu hình. |
-| “Mọi cache miss đều do TTL.” | Eviction, xóa thủ công, sai key, chọn sai DB, failover cũng có thể gây miss. | So sánh `expired_keys`, `evicted_keys` và đường truy cập ứng dụng. |
-| “Chỉ cần tăng `active-expire-effort` lên tối đa.” | Có thể đổi chi phí CPU lấy tốc độ dọn, làm tăng độ trễ. | Đo trước và sau trong môi trường phù hợp, cân bằng CPU/latency. |
-| “Sự kiện `expired` là lịch phát thông báo chắc chắn.” | Thời điểm dọn có thể trễ, Pub/Sub không lưu sự kiện bị lỡ. | Dùng queue/scheduler bền vững cho công việc nghiệp vụ. |
+| "If nobody calls `GET`, the key will never be deleted." | Ignores active expiration. | Redis runs background cleanup, even if reclamation is not instantaneous at the deadline. |
+| "TTL = 0 means an exact callback fires at that second." | Confuses logical expiration with deletion and notification events. | Never use TTL as a real-time business timer. |
+| "After setting `EX 60`, calling `GET` refreshes the TTL." | `GET` does not auto-extend TTL. | If sliding expiration is needed, build an explicit renewal operation. |
+| "`SET` on a key with a TTL preserves the old expiration." | Plain `SET` clears the prior TTL when overwriting. | Use `KEEPTTL` where supported and appropriate, or explicitly reapply TTL. |
+| "Memory stays high after expiration means Redis is broken." | Active reclamation has lag; allocators and data structures also affect memory. | Track metrics over time alongside workload, version, and configuration. |
+| "Every cache miss is caused by TTL." | Eviction, manual deletion, wrong key, wrong DB, or failover can also cause misses. | Compare `expired_keys`, `evicted_keys`, and application access paths. |
+| "Just crank `active-expire-effort` to max." | Trades CPU cost for faster sweeps, potentially raising latency. | Measure before and after in an appropriate environment, balancing CPU and latency. |
+| "`expired` events are guaranteed on-time triggers." | Deletion timing can lag and Pub/Sub drops missed events. | Use a durable queue/scheduler for business workflows. |
 
-## 11. Thiết kế thực tế cho cache và session trong ứng dụng Java
+## 11. Practical Cache and Session Design in Java Applications
 
-**Cache sản phẩm:** giả sử ứng dụng Java nạp thông tin sản phẩm từ hệ thống gốc và muốn cache tối đa 5 phút. Dùng một lệnh đặt giá trị cùng TTL:
+**Product cache:** suppose a Java application loads product data from the source of truth and wants to cache it for at most 5 minutes. Use a single command setting both value and TTL:
 
 ```redis
 SET catalog:product:42 "{\"id\":42,\"name\":\"Book\"}" EX 300
 ```
 
-Lần truy cập sau deadline trả về cache miss; ứng dụng phải tải lại và ghi cache mới. Nếu cần hạn chế nhiều request cùng tải lại khi cùng miss (*cache stampede*), hãy thiết kế thêm cơ chế đồng bộ hoặc làm mới sớm phù hợp. TTL đơn thuần không giải quyết được tranh chấp này.
+Access after the deadline produces a cache miss; the app reloads and writes a fresh cache entry. To limit multiple concurrent requests from reloading simultaneously on a miss (*cache stampede*), add synchronization or early-refresh mechanisms. TTL alone does not solve that contention.
 
-**Session:** khóa session có thể được đặt thời hạn 30 phút:
+**Sessions:** a session key can be given a 30-minute lifetime:
 
 ```redis
 SET auth:session:123 "opaque-session-value" EX 1800
 ```
 
-Nếu chính sách yêu cầu phiên hết hạn sau 30 phút **không hoạt động**, thao tác hợp lệ khi người dùng còn hoạt động cần gia hạn TTL; nếu yêu cầu kết thúc không muộn hơn một mốc tuyệt đối, không được gia hạn vượt mốc đó. Không dùng riêng việc nhận sự kiện `expired` để quyết định cho phép hay từ chối request; mỗi request phải tự kiểm tra tính hợp lệ của phiên.
+If policy requires sessions to expire after 30 minutes of **inactivity**, valid user activity should extend the TTL; if policy requires ending no later than an absolute time, never extend past that cutoff. Do not rely solely on `expired` event delivery to allow or deny requests; every request must validate session validity directly.
 
-**Jedis/Lettuce:** nhiều client Java hỗ trợ trực tiếp các tùy chọn hết hạn của `SET`. Ví dụ thao tác đồng bộ bằng Lettuce (Redis standalone hoặc endpoint Redis tương thích, khi thư viện và kết nối đã được cấu hình):
+**Jedis/Lettuce:** many Java clients natively support `SET` expiration options. Example synchronous usage with Lettuce (standalone Redis or compatible endpoint, once library and connection are configured):
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -343,7 +343,7 @@ public class ExpiringCacheExample {
             String key = "catalog:product:42";
             conn.sync().set(key, "cached-value", SetArgs.Builder.ex(300));
 
-            String cachedValue = conn.sync().get(key); // Có thể null sau khi hết hạn.
+            String cachedValue = conn.sync().get(key); // May be null after expiration.
             Long remainingSeconds = conn.sync().ttl(key);
             System.out.println("value=" + cachedValue + ", ttl=" + remainingSeconds);
         } finally {
@@ -353,17 +353,17 @@ public class ExpiringCacheExample {
 }
 ```
 
-Ví dụ minh họa API TTL; dự án thực tế cần cấu hình TLS, xác thực, connection pool và khả năng xử lý lỗi theo môi trường. Khi dùng Redis Cluster, client phải hỗ trợ định tuyến slot và topology; **active/passive expiration vẫn áp dụng cho khóa trên node chịu trách nhiệm**, không làm thay đổi nguyên tắc hash slot.
+This example demonstrates the TTL API; production projects require TLS, authentication, connection pooling, and environment-appropriate error handling. In Redis Cluster, clients must support slot routing and topology; **active/passive expiration still applies to keys on their owning node**, without altering hash slot rules.
 
-### Tránh mọi khóa hết hạn đúng cùng một thời điểm
+### Avoiding All Keys Expiring at the Exact Same Time
 
-Nếu tạo hàng trăm nghìn khóa cache với `EX 300` trong cùng một đợt, nhiều khóa có thể đồng loạt hết hạn sau 5 phút, khiến hàng loạt request tải lại dữ liệu. Hãy cân nhắc phân tán thời hạn một cách có giới hạn (*TTL jitter*) cho loại dữ liệu cho phép, ví dụ TTL trong khoảng 270–330 giây thay vì tất cả đúng 300 giây. Đây là **quyết định nghiệp vụ**, không áp dụng ngẫu nhiên cho token bảo mật hay các hạn bắt buộc phải chính xác. Jitter giúp dàn đều việc làm mới cache, nhưng không bảo đảm sẽ xóa khóa vật lý ngay tại mỗi deadline.
+If hundreds of thousands of cache keys are created with `EX 300` in one batch, many keys can expire together after 5 minutes, causing a burst of source-reload requests. Consider adding bounded randomness (*TTL jitter*) for data where permissible, such as choosing TTLs between 270–330 seconds instead of all exactly 300 seconds. This is a **business decision**; never apply random jitter to security tokens or strict deadlines. Jitter spreads out cache refreshes, though it does not guarantee physical deletion at each exact deadline.
 
-## 12. Bài thực hành và câu hỏi tự kiểm tra
+## 12. Practice Labs and Self-Check Questions
 
-### Thực hành A — Quan sát hạn logic
+### Lab A — Observing Logical Expiration
 
-Trên Redis thử nghiệm, đặt một khóa có TTL ngắn:
+On a test Redis instance, set a key with a short TTL:
 
 ```redis
 SET lab:expire:a "A" PX 5000
@@ -371,9 +371,9 @@ PTTL lab:expire:a
 GET lab:expire:a
 ```
 
-Sau hơn 5 giây thực tế, gọi `GET`, `EXISTS`, `PTTL` và ghi nhận kết quả. Giải thích vì sao không thể xác định chỉ từ `GET` rằng khóa được dọn bằng passive hay active.
+After more than 5 actual seconds, call `GET`, `EXISTS`, `PTTL` and record the outputs. Explain why you cannot tell from `GET` alone whether the key was removed passively or actively.
 
-### Thực hành B — So sánh ghi đè và thay đổi giá trị
+### Lab B — Comparing Overwrites and In-Place Modifications
 
 ```redis
 SET lab:expire:counter 1 EX 120
@@ -386,25 +386,25 @@ PERSIST lab:expire:counter
 TTL lab:expire:counter
 ```
 
-Giải thích khi nào kết quả là một số dương, khi nào là `-1`, và sự khác nhau giữa sửa giá trị và ghi đè khóa. Thử xóa khóa bằng `DEL lab:expire:counter`, sau đó kiểm tra `TTL` có `-2` hay không.
+Explain when results are positive, when they are `-1`, and the difference between modifying a value and overwriting a key. Try deleting the key with `DEL lab:expire:counter`, then verify whether `TTL` returns `-2`.
 
-### Thực hành C — Đọc chỉ số
+### Lab C — Reading Metrics
 
-Lấy `INFO stats` và `INFO keyspace` ở hai thời điểm cách nhau một khoảng xác định. Tính chênh lệch `expired_keys` và `evicted_keys`; so sánh để nhận diện hai nguyên nhân mất khóa. Không cố dùng số liệu này để đo riêng tỷ lệ passive/active hoặc đánh giá CPU mà không có các số liệu khác.
+Capture `INFO stats` and `INFO keyspace` at two points separated by a fixed interval. Compute the deltas for `expired_keys` and `evicted_keys`; compare them to distinguish the two causes of key disappearance. Do not attempt to use these numbers alone to measure the passive/active ratio or evaluate CPU without additional metrics.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao một khóa đã hết TTL vẫn có thể còn chiếm bộ nhớ trong một thời gian?
-2. Passive expiration và active expiration được kích hoạt khác nhau thế nào?
-3. Một khóa có `EX 60` được `GET` sau 30 giây. Redis có tự gia hạn thêm 60 giây không?
-4. `TTL` trả `-1` và `-2` khác nhau thế nào? Lệnh nào bỏ TTL mà vẫn giữ giá trị?
-5. Vì sao `SET key value` sau khi `EXPIRE key 30` có thể làm mất TTL?
-6. Vì sao khóa có TTL 300 giây có thể bị loại bỏ trước 300 giây trên máy chủ có áp lực bộ nhớ?
-7. Vì sao không nên dùng keyspace notification `expired` làm hệ thống nhắc việc phải chạy chính xác một lần?
-8. Khi tăng `active-expire-effort`, cần theo dõi thêm chỉ số vận hành nào để đánh giá tác động?
+1. Why can a key past its TTL still occupy memory for some time?
+2. How are passive expiration and active expiration triggered differently?
+3. A key with `EX 60` is `GET`-ed after 30 seconds. Does Redis automatically extend it by 60 more seconds?
+4. How do `TTL` return values `-1` and `-2` differ? Which command removes TTL while keeping the value?
+5. Why can `SET key value` after `EXPIRE key 30` strip the TTL?
+6. Why can a key with a 300-second TTL disappear before 300 seconds on a server under memory pressure?
+7. Why should `expired` keyspace notifications not be used as a system requiring exact-once reminder execution?
+8. When increasing `active-expire-effort`, what additional operational metrics should be monitored to evaluate impact?
 
-## 13. Tổng kết
+## 13. Summary
 
-Redis dùng **passive expiration** để xử lý các khóa hết hạn trong lúc truy cập và **active expiration** để chủ động thu hồi các khóa đã quá hạn dù không được đọc lại. Hai cơ chế kết hợp nhằm vừa bảo đảm dữ liệu quá hạn không còn được sử dụng như dữ liệu hợp lệ, vừa giảm bộ nhớ bị giữ bởi dữ liệu không dùng nữa.
+Redis uses **passive expiration** to handle expired keys during access and **active expiration** to proactively reclaim overdue keys even when nobody reads them again. Together, these two mechanisms ensure stale data is no longer served as valid while reducing memory held by unused data.
 
-Khi thiết kế cache, session và ứng dụng Java, cần đặt TTL theo đúng nghiệp vụ, hiểu `SET` có thể xóa hạn cũ, phân biệt `expired_keys` với `evicted_keys`, và không dùng thời điểm xóa vật lý hay thông báo `expired` làm bộ hẹn giờ thời gian thực. Theo dõi CPU, độ trễ và phân bố TTL giúp lựa chọn cấu hình expiration phù hợp với tải của từng Redis deployment.
+When designing caches, sessions, and Java applications, set TTLs aligned with business rules, remember that `SET` can clear prior expirations, distinguish `expired_keys` from `evicted_keys`, and never treat physical deletion timing or `expired` notifications as real-time timers. Monitoring CPU, latency, and TTL distributions helps choose expiration settings suited to each Redis deployment's workload.

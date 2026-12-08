@@ -1,58 +1,58 @@
-# Giới hạn tài nguyên, kế hoạch mở rộng và kiểm thử sức tải Redis
+# Resource Limits, Scaling Plans, and Load Testing for Redis
 
-## 1. Bài toán triển khai: Redis nhanh đến đâu là đủ?
+## 1. Deployment Problem: How Fast Is Fast Enough for Redis?
 
-Một hệ thống bán hàng sử dụng Redis cho cache thông tin sản phẩm, Hash lưu phiên làm việc, Sorted Set xếp hạng, Set đánh dấu quyền truy cập và Stream chuyển sự kiện giữa các worker. Tải trung bình là 12.000 lệnh/giây, tăng lên 35.000 lệnh/giây trong khung giờ khuyến mãi. Khi dữ liệu còn ít, p99 của lệnh GET là 2 ms; sau vài tháng, p99 tăng lên 25 ms, thỉnh thoảng có lỗi ghi khi hệ thống vừa tạo RDB.
+An e-commerce system uses Redis for product information caching, Hashes for sessions, Sorted Sets for rankings, Sets for access flags, and Streams for passing events between workers. Average load is 12,000 commands/second, rising to 35,000 commands/second during promotional hours. When the dataset was small, GET p99 was 2 ms; after a few months, p99 climbed to 25 ms, with occasional write errors whenever the system created an RDB snapshot.
 
-Không thể giải quyết tình huống này chỉ bằng việc tăng số CPU hoặc nâng `maxmemory`. Redis có nhiều giới hạn ảnh hưởng lẫn nhau: bộ nhớ dành cho dataset, buffer, copy-on-write; số lệnh CPU xử lý; băng thông mạng; tệp persistence; kết nối client; và cách phân bố key. Cần xác định **tài nguyên nào đang bão hòa**, **lượng tải phải đáp ứng trong tương lai** và **một phương án mở rộng đã đạt kiểm thử**.
+This cannot be solved merely by adding CPUs or raising `maxmemory`. Redis has interacting limits: memory for the dataset, buffers, and copy-on-write; commands processed by CPU; network bandwidth; persistence files; client connections; and key distribution. You must determine **which resource is saturating**, **what future load must be supported**, and **a scaling plan verified by testing**.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-1. Nhận diện các giới hạn RAM, CPU, disk, network, file descriptor, connection và đặc điểm lệnh của Redis.
-2. Ước lượng dung lượng theo số key, kích thước thực tế của String/Hash/Set/Sorted Set/Streams, TTL, tăng trưởng và bộ nhớ ngoài dataset.
-3. Chọn giữa tối ưu key, tăng tài nguyên máy, read replica và Redis Cluster; hiểu chi phí nhất quán và vận hành của từng lựa chọn.
-4. Thiết kế bài kiểm thử tải phản ánh phân bố lệnh, kích thước dữ liệu, concurrency, pipeline, persistence, failover và ứng dụng Java.
-5. Đọc kết quả throughput, độ trễ p95/p99, error/eviction, replica lag để quyết định ngưỡng vận hành và điều kiện mở rộng.
+1. Identify RAM, CPU, disk, network, file descriptor, connection, and command-profile limits in Redis.
+2. Estimate capacity by key count, real sizes of String/Hash/Set/Sorted Set/Streams, TTLs, growth, and non-dataset memory.
+3. Choose among key optimization, scaling up machine resources, read replicas, and Redis Cluster; understand each choice's consistency and operational costs.
+4. Design load tests reflecting command distributions, data sizes, concurrency, pipelining, persistence, failover, and Java applications.
+5. Interpret throughput, p95/p99 latency, errors/evictions, and replica lag to set operational thresholds and scaling triggers.
 
-Phạm vi là Redis Open Source ở chế độ standalone, Sentinel hoặc Cluster; khi dùng dịch vụ quản lý, giới hạn quota, cấu hình persistence và API mở rộng phải đối chiếu với nhà cung cấp. Các con số trong bài là **giả định minh họa**, không phải benchmark chính thức hoặc cấu hình mặc định phù hợp mọi môi trường.
+The scope covers open-source Redis in standalone, Sentinel, or Cluster mode; with managed services, quotas, persistence settings, and scaling APIs must be checked against the provider. Numbers in this lesson are **illustrative assumptions**, not official benchmarks or universal defaults.
 
-## 2. Mô hình nút thắt tài nguyên
+## 2. Resource Bottleneck Model
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng Java, API, worker] -->|GET/SET/HGET/XADD...| B[Client connections]
-    B --> C[Network + TLS + bộ đệm]
-    C --> D[Redis xử lý lệnh]
-    D --> E[Dataset trên RAM]
-    D --> F[AOF và RDB]
+    A[Java app, API, workers] -->|GET/SET/HGET/XADD...| B[Client connections]
+    B --> C[Network + TLS + buffers]
+    C --> D[Redis command processing]
+    D --> E[In-RAM dataset]
+    D --> F[AOF and RDB]
     D --> G[Replication]
     G --> H[Replica]
     E --> I[Eviction, TTL, fragmentation]
     F --> J[Disk I/O + fork/COW]
-    D --> K[Latency và throughput]
+    D --> K[Latency and throughput]
     C --> K
     I --> K
     J --> K
 ```
 
-| Tài nguyên | Dấu hiệu giới hạn | Chỉ số cần đo | Phản ứng thường gặp |
+| Resource | Limit symptoms | Metrics to measure | Typical responses |
 | --- | --- | --- | --- |
-| RAM | Tăng eviction, lỗi OOM của lệnh ghi, tiến trình bị OOMKilled | `used_memory`, `used_memory_rss`, `used_memory_peak`, `mem_not_counted_for_evict`, RSS/container limit | Giảm lượng dữ liệu, chỉnh TTL/policy, tăng RAM hoặc chia shard |
-| CPU | Throughput không tăng khi thêm client, p99 cao khi chạy lệnh nặng | CPU của **từng process/core**, `INFO commandstats`, `SLOWLOG`, latency | Tối ưu lệnh và kiểu key; phân tải sang nhiều primary |
-| Network | Băng thông đạt giới hạn, latency tăng cùng response lớn hoặc replication | Bytes/s vào/ra, network drops/retransmits, p99 từ client | Giảm payload, nén có cân nhắc, đặt client gần node, tăng băng thông |
-| Disk/persistence | `fsync` chậm, AOF rewrite/RDB thất bại, hết disk | `INFO persistence`, disk throughput, latency, free space, fork/COW | Đổi thiết kế lưu bền, bổ sung disk và headroom, sắp lịch rewrite |
-| Connection/FD | Không nhận thêm client, timeout, output buffer tăng | `connected_clients`, `rejected_connections`, `blocked_clients`, FD limit | Reuse/pool connection, đặt `maxclients` theo FD, xử lý slow consumers |
-| Phân bố key | Một node/shard quá tải còn node khác rảnh; hot key gây nghẽn | CPU/node, slot/key traffic, top keys từ sampling, application metrics | Đổi cách phân vùng, phân tán hot key, cache cục bộ có kiểm soát |
-| Hệ thống ngoài Redis | Ứng dụng chậm nhưng Redis xử lý nhanh | Client end-to-end latency, GC JVM, DNS, pool wait, network RTT | Tối ưu client/đường mạng trước khi tăng node Redis |
+| RAM | Rising evictions, OOM write errors, process `OOMKilled` | `used_memory`, `used_memory_rss`, `used_memory_peak`, `mem_not_counted_for_evict`, RSS/container limit | Reduce data volume, tune TTL/policy, add RAM, or shard |
+| CPU | Throughput plateaus as clients increase, high p99 on heavy commands | **Per-process/core** CPU, `INFO commandstats`, `SLOWLOG`, latency | Optimize commands and key designs; split load across primaries |
+| Network | Bandwidth saturated, latency grows with large responses or replication | Bytes/s in/out, network drops/retransmits, client-side p99 | Shrink payloads, consider compression carefully, co-locate clients, add bandwidth |
+| Disk/persistence | Slow `fsync`, AOF rewrite/RDB fails, disk full | `INFO persistence`, disk throughput, latency, free space, fork/COW | Change persistence design, add disk and headroom, schedule rewrites |
+| Connections/FD | Rejecting new clients, timeouts, growing output buffers | `connected_clients`, `rejected_connections`, `blocked_clients`, FD limit | Reuse/pool connections, set `maxclients` within FD limits, fix slow consumers |
+| Key distribution | One node/shard overloaded while peers sit idle; hot key bottleneck | Per-node CPU, slot/key traffic, sampled top keys, app metrics | Change partitioning, distribute hot keys, use controlled local caching |
+| Systems outside Redis | App is slow while Redis executes quickly | Client end-to-end latency, JVM GC, DNS, pool wait, network RTT | Optimize client/network path before adding Redis nodes |
 
-Một Redis instance chủ yếu thực thi lệnh trên luồng xử lý chính; phiên bản hiện đại có thể dùng các luồng phục vụ I/O hoặc công việc nền, nhưng **tăng số lõi của cùng một instance không làm một lệnh hoặc một hot key tự động chạy song song trên nhiều lõi**. Lệnh có độ phức tạp O(N), Lua script chạy lâu, response rất lớn hoặc thao tác trên key có kích thước bất thường vẫn có thể làm các client khác phải chờ.
+A Redis instance executes commands primarily on its main processing thread; modern versions can use I/O or background threads, yet **adding CPU cores to one instance does not automatically parallelize a single command or hot key across cores**. O(N) commands, slow Lua scripts, huge responses, or operations on abnormally large keys still block other clients.
 
-## 3. Thu thập đường cơ sở trước khi thiết kế giới hạn
+## 3. Collecting a Baseline Before Designing Limits
 
-Trong môi trường kiểm thử hoặc trên hệ thống đang được phép quan sát, lấy số liệu trong cả ngày thường, giờ cao điểm và các thời điểm có `BGSAVE`, AOF rewrite, replica resync. Lệnh chỉ đọc:
+In a test environment or authorized observable system, gather metrics across normal days, peak hours, and windows with `BGSAVE`, AOF rewrite, and replica resync. Read-only commands:
 
 ```bash
-# Thay host/port/ACL và kênh xác thực phù hợp môi trường.
+# Replace host/port/ACL and authentication channel to match your environment.
 redis-cli -h 127.0.0.1 -p 6379 INFO server
 redis-cli -h 127.0.0.1 -p 6379 INFO memory
 redis-cli -h 127.0.0.1 -p 6379 MEMORY STATS
@@ -67,46 +67,46 @@ redis-cli -h 127.0.0.1 -p 6379 CONFIG GET maxmemory-policy
 redis-cli -h 127.0.0.1 -p 6379 CONFIG GET maxclients
 ```
 
-Với Redis Cluster, thu thập **trên từng primary và replica**, kèm `CLUSTER INFO`, `CLUSTER NODES` (hoặc API topology do nhà cung cấp cho phép). `INFO` của một node không đại diện toàn cluster. Thu thập các bộ đếm theo chu kỳ và tính tốc độ bằng chênh lệch giá trị chia cho số giây đo; chẳng hạn:
+With Redis Cluster, collect **across every primary and replica**, alongside `CLUSTER INFO` and `CLUSTER NODES` (or provider-permitted topology APIs). `INFO` from one node does not represent the entire cluster. Sample counters periodically and compute rates by dividing deltas over elapsed seconds; for example:
 
 \[
-QPS_{\text{thuc\ te}} \approx
+QPS_{\text{actual}} \approx
 \frac{\Delta\text{total\_commands\_processed}}{\Delta t}
 \]
 
-Tương tự, `total_net_input_bytes` và `total_net_output_bytes` cho phép ước lượng lưu lượng mạng. `instantaneous_ops_per_sec` hữu ích để quan sát nhanh nhưng là chỉ báo tức thời, không thay thế phân vị tải hoặc dữ liệu được lưu theo thời gian. **Một số metric chỉ tồn tại ở phiên bản hoặc cấu hình tương ứng**; nếu thiếu, ghi nhận thay vì tự điền bằng 0.
+Similarly, `total_net_input_bytes` and `total_net_output_bytes` estimate network traffic. `instantaneous_ops_per_sec` helps quick inspection yet is an instantaneous gauge, not a substitute for load percentiles or time-series metrics. **Some metrics exist only in specific versions or configs**; if absent, note that rather than filling in zero.
 
-Cần lập thêm bảng từ ứng dụng: số request/giây theo API, số lệnh Redis/request, tỉ lệ GET/HGET/ZRANGE/XADD/SET, kích thước key/value, tỉ lệ cache hit, TTL, số kết nối, thời gian chờ pool, p50/p95/p99 end-to-end, số lỗi timeout và retry. **Retry** có thể nhân tải thực lên Redis: 20.000 request/giây với trung bình 1,5 lệnh Redis/request là 30.000 ops/giây, chưa kể retry hoặc Stream consumer.
+Also build an application table: requests/second per API, Redis commands/request, GET/HGET/ZRANGE/XADD/SET mix, key/value sizes, cache hit ratio, TTLs, connection counts, pool wait times, end-to-end p50/p95/p99, timeouts, and retries. **Retries** can multiply real Redis load: 20,000 requests/second averaging 1.5 Redis commands/request equals 30,000 ops/second, before counting retries or Stream consumers.
 
-## 4. Quy hoạch bộ nhớ: `maxmemory` không phải giới hạn RSS
+## 4. Memory Planning: `maxmemory` Is Not the RSS Limit
 
-### 4.1. Nhiều lớp sử dụng RAM
+### 4.1. Multiple Layers of RAM Consumption
 
-Các khái niệm thường bị nhầm:
+Frequently confused concepts:
 
-- `used_memory`: bộ nhớ Redis cấp phát thông qua allocator cho cấu trúc dữ liệu và phần nội bộ; không bằng toàn bộ bộ nhớ vật lý tiến trình đang chiếm.
-- `used_memory_dataset`: ước lượng phần bộ nhớ dataset, giúp theo dõi phần tăng trưởng thực tế ngoài overhead cố định.
-- `used_memory_rss`: resident set size được hệ điều hành báo; có thể lớn hơn `used_memory` do fragmentation, allocator và vùng nhớ liên quan.
-- `mem_not_counted_for_evict`: bộ nhớ Redis loại khỏi phép so ngưỡng eviction, đặc biệt các buffer liên quan persistence/replication; nó **vẫn tiêu thụ RAM thực**.
-- `maxmemory`: ngưỡng Redis dùng để kích hoạt cơ chế xử lý vượt bộ nhớ theo policy; **không phải một chốt chặn cứng của cgroup/RSS**, và không bao phủ mọi bộ nhớ tăng thêm khi fork hay đẩy dữ liệu qua mạng.
-- **Copy-on-write (COW)**: lúc `BGSAVE` hoặc rewrite tạo tiến trình con, các trang nhớ ban đầu được chia sẻ; nếu tiến trình chính tiếp tục ghi, những trang bị thay đổi có thể được sao chép làm tăng RAM đỉnh. Mức tăng phụ thuộc mẫu ghi và thời lượng fork/rewrite.
-- Buffer của client, replication, AOF, networking, allocator, module, hệ điều hành và JVM của ứng dụng ở máy khác là các khoản cần tính riêng khi lập ngân sách.
+- `used_memory`: memory Redis allocated via its allocator for data structures and internals; not equal to total physical RAM held by the process.
+- `used_memory_dataset`: estimated dataset memory, useful for tracking real data growth apart from fixed overhead.
+- `used_memory_rss`: resident set size reported by the OS; can exceed `used_memory` due to fragmentation, allocator behavior, and related regions.
+- `mem_not_counted_for_evict`: memory excluded from Redis's eviction threshold check, notably persistence/replication buffers; it **still consumes real RAM**.
+- `maxmemory`: threshold triggering Redis's configured over-memory policy; **not a hard cgroup/RSS cap**, and does not cover extra memory allocated during fork or network buffering.
+- **Copy-on-write (COW):** when `BGSAVE` or rewrite spawns a child process, memory pages start shared; as the main process mutates data, modified pages are copied, raising peak RAM. Growth depends on write patterns and fork/rewrite duration.
+- Client, replication, AOF, networking, allocator, module, OS, and application-host JVM buffers are separate budgets to account for.
 
-`mem_fragmentation_ratio` là tín hiệu tham khảo, không đủ để kết luận thất thoát bộ nhớ khi dataset còn nhỏ. Xem thêm `allocator_frag_ratio`, `allocator_rss_ratio`, `rss_overhead_ratio` (nếu phiên bản cung cấp), và kiểm tra bộ nhớ ở cấp OS/container.
+`mem_fragmentation_ratio` is a reference hint, insufficient on its own to diagnose leaks when the dataset is tiny. Inspect `allocator_frag_ratio`, `allocator_rss_ratio`, `rss_overhead_ratio` (if provided by your version), and OS/container memory stats.
 
-### 4.2. Chọn eviction policy dựa vào ý nghĩa dữ liệu
+### 4.2. Choose Eviction Policy Based on Data Semantics
 
-| Policy | Hành vi khi đạt giới hạn | Phù hợp khi |
+| Policy | Behavior at limit | Suitable when |
 | --- | --- | --- |
-| `noeviction` | Lệnh cần cấp phát thêm bộ nhớ có thể trả lỗi, trong khi nhiều lệnh đọc vẫn phục vụ | Dữ liệu không được phép tự mất bởi eviction; ứng dụng phải xử lý lỗi và có kế hoạch capacity |
-| `allkeys-lru`, `allkeys-lfu` | Có thể loại key bất kỳ theo heuristic recency/frequency gần đúng | Cache có thể tái tạo và chấp nhận cache miss |
-| `allkeys-random` | Loại key ngẫu nhiên | Workload đặc thù không hưởng lợi đáng kể từ LRU/LFU |
-| `volatile-lru`, `volatile-lfu`, `volatile-ttl`, `volatile-random` | Chỉ chọn trong các key có expiry | Muốn giữ key không TTL, nhưng phải chấp nhận lỗi ghi nếu không còn key phù hợp để evict |
+| `noeviction` | Commands needing memory allocation fail while many reads keep serving | Data must not be dropped automatically via eviction; app handles errors and has capacity plans |
+| `allkeys-lru`, `allkeys-lfu` | May evict any key via approximate recency/frequency heuristics | Cache is reconstructible and tolerates cache misses |
+| `allkeys-random` | Evicts random keys | Specialized workloads gaining little from LRU/LFU |
+| `volatile-lru`, `volatile-lfu`, `volatile-ttl`, `volatile-random` | Selects only among keys with expiry | Want to protect non-TTL keys while accepting write errors if no evictable keys remain |
 
-Ví dụ cấu hình **chỉ dành cho một instance cache có thể tái tạo**, với RAM của container lớn hơn đáng kể ngân sách Redis:
+Sample config **strictly for a reconstructible cache instance**, with container RAM significantly larger than the Redis budget:
 
 ```conf
-# redis.conf — giá trị minh họa, phải xác nhận qua bài load test
+# redis.conf — illustrative values, must be verified via load testing
 maxmemory 3gb
 maxmemory-policy allkeys-lfu
 maxclients 5000
@@ -114,7 +114,7 @@ appendonly yes
 appendfsync everysec
 ```
 
-Ví dụ giới hạn container trên Kubernetes (trích phần `resources` của một container, không phải manifest hoàn chỉnh):
+Sample Kubernetes container limits (excerpt of `resources` for one container, not a full manifest):
 
 ```yaml
 resources:
@@ -126,46 +126,46 @@ resources:
     memory: "8Gi"
 ```
 
-`3gb` trong `redis.conf`, mức RSS thực và `8Gi` giới hạn container là các đại lượng khác nhau. Cần đo peak COW, allocator, replication buffers và chi phí chạy AOF/RDB trước khi triển khai. Giới hạn CPU có thể gây throttling, còn `maxclients 5000` vẫn phụ thuộc file descriptor limit của tiến trình/hệ điều hành.
+`3gb` in `redis.conf`, live RSS, and the `8Gi` container limit are distinct quantities. Measure peak COW, allocator overhead, replication buffers, and AOF/RDB cost before deploying. CPU limits can cause throttling, and `maxclients 5000` remains bounded by the process/OS file descriptor limit.
 
-**Không dùng chính sách cache để quản lý dữ liệu nghiệp vụ không thể tái tạo**. Nếu Stream đại diện sự kiện duy nhất hoặc Sorted Set lưu kết quả chưa có nguồn bù, việc dùng `allkeys-lru` có thể làm mất dữ liệu hợp lệ. Tách workload có cách quản lý mất dữ liệu khác nhau sang các instance/cluster phù hợp thường giúp bảo đảm chính sách rõ hơn.
+**Never use cache eviction policies for non-reconstructible business data.** If a Stream holds unique events or a Sorted Set stores unbacked scores, `allkeys-lru` can drop valid state. Separating workloads with different loss tolerances onto appropriate instances/clusters enforces cleaner policies.
 
-TTL làm giảm dữ liệu tích tụ, nhưng hàng triệu key hết hạn cùng một giây có thể tạo tải CPU hoặc cache stampede ở lớp ứng dụng. Với cache, cân nhắc thêm jitter hợp lý vào TTL, giới hạn kích thước bộ sưu tập và cơ chế làm mới có điều tiết; việc này không được làm sai điều kiện hết hạn bắt buộc của nghiệp vụ.
+TTLs curb unbounded growth, yet millions of keys expiring in the same second can spike CPU or trigger an application cache stampede. For caches, consider adding reasonable jitter to TTLs, bounding collection sizes, and throttling refreshes without violating mandatory business expiration rules.
 
-### 4.3. Ví dụ tính dung lượng RAM
+### 4.3. RAM Sizing Calculation Example
 
-Giả sử một hệ thống dự kiến có:
+Suppose a system projects:
 
-- 4.000.000 key hoạt động; **đo trên dữ liệu đại diện** được mức trung bình 420 byte/key qua mẫu `MEMORY USAGE` cho cả key và value.
-- Tăng 25% số key trong kỳ kế hoạch.
-- Ngân sách overhead bổ sung 35% cho các cấu trúc toàn cục, sai số lấy mẫu và chi phí tăng trưởng (đây là **giả định cần đo lại**, không phải một hệ số Redis cố định).
-- Dự phòng 0,4 GB buffer, 1,2 GB COW khi tải ghi cao và 0,7 GB fragmentation/phần khác.
+- 4,000,000 active keys; **measured on representative data**, averaging 420 bytes/key via `MEMORY USAGE` sampling for keys and values combined.
+- 25% key count growth over the planning horizon.
+- 35% extra overhead budget for global structures, sampling error, and growth cost (an **assumption to re-measure**, not a fixed Redis constant).
+- Reserves of 0.4 GB for buffers, 1.2 GB for COW under heavy writes, and 0.7 GB for fragmentation/misc.
 
 \[
 \begin{aligned}
-M_{\text{mau}} &= 4{,}000{,}000 \times 420\ \mathrm{B}
+M_{\text{sample}} &= 4{,}000{,}000 \times 420\ \mathrm{B}
 =1.68\ \mathrm{GB}\\
-M_{\text{tang truong}}&=1.68\times1.25=2.10\ \mathrm{GB}\\
-M_{\text{du kien co overhead}}&=2.10\times1.35=2.835\ \mathrm{GB}\\
-M_{\text{tong truoc headroom}}&=2.835+0.4+1.2+0.7=5.135\ \mathrm{GB}
+M_{\text{growth}}&=1.68\times1.25=2.10\ \mathrm{GB}\\
+M_{\text{projected with overhead}}&=2.10\times1.35=2.835\ \mathrm{GB}\\
+M_{\text{total before headroom}}&=2.835+0.4+1.2+0.7=5.135\ \mathrm{GB}
 \end{aligned}
 \]
 
-Nếu đặt mục tiêu không dùng quá 75% giới hạn RAM trong kịch bản đỉnh dự tính:
+Targeting no more than 75% of RAM limit under projected peak conditions:
 
 \[
-M_{\text{han muc}}\ \ge\frac{5.135}{0.75}\approx6.85\ \mathrm{GB}.
+M_{\text{limit}}\ \ge\frac{5.135}{0.75}\approx6.85\ \mathrm{GB}.
 \]
 
-Một giới hạn RAM khoảng 8 GiB có thể là **điểm bắt đầu để thử nghiệm**, còn `maxmemory` phải thấp hơn đáng kể giới hạn RSS/container để dành chỗ cho buffer, COW và các khoản ngoài ngưỡng. Không thể lấy thẳng kết quả 6,85 GB làm giá trị `maxmemory`. Kích thước RSS khi `BGSAVE`, việc nhân bản dữ liệu ở replica và đặc điểm allocator cần được đo trong bài kiểm thử thực.
+An ~8 GiB RAM limit is a reasonable **starting point for testing**, while `maxmemory` must sit well below RSS/container limits to leave room for buffers, COW, and uncounted overhead. Never plug 6.85 GB straight in as `maxmemory`. Measure RSS during `BGSAVE`, replica duplication, and allocator behavior in actual tests.
 
-Khi dùng Kubernetes, thiết lập `resources.requests.memory` và `resources.limits.memory` dựa trên dữ liệu đo, và kiểm tra sự kiện OOMKilled. Container bị kernel OOM kill có thể xảy ra **trước khi** cơ chế eviction bảo vệ được mọi loại bộ nhớ phụ trợ.
+In Kubernetes, set `resources.requests.memory` and `resources.limits.memory` from measured data and watch for `OOMKilled` events. Kernel OOM kills can happen **before** eviction protects auxiliary memory allocations.
 
-## 5. Giảm chi phí trên mỗi key trước khi thêm máy
+## 5. Cutting Per-Key Cost Before Adding Hardware
 
-### Đo đúng dữ liệu thật
+### Measure Real Data Properly
 
-Sử dụng `MEMORY USAGE` với key mẫu ở các nhóm độ lớn và định dạng:
+Run `MEMORY USAGE` on sample keys across size tiers and formats:
 
 ```bash
 redis-cli -p 6379 MEMORY USAGE product:123
@@ -175,34 +175,34 @@ redis-cli -p 6379 TTL session:123
 redis-cli -p 6379 INFO keyspace
 ```
 
-`MEMORY USAGE` của cấu trúc lồng nhau có thể dùng sampling nên chưa chắc phản ánh mọi phần tử; cần lấy mẫu theo phân phối thực tế: key nhỏ/lớn, TTL ngắn/dài, các bảng Hash có số field khác nhau, Set/ZSet lớn, Stream dài. Không quét toàn bộ bằng `KEYS *` trên production để đo kích thước. Dùng sampling hoặc `SCAN` với tốc độ giới hạn khi cần khảo sát; ngay cả `SCAN` cũng tốn CPU nếu quét quá thường xuyên.
+`MEMORY USAGE` on nested structures uses sampling and may miss outliers; sample across real distributions: small/large keys, short/long TTLs, Hashes with varying field counts, large Sets/ZSets, long Streams. Never scan everything with `KEYS *` in production to measure sizes. Use sampling or rate-limited `SCAN` when surveying; even `SCAN` consumes CPU if run too frequently.
 
-### Thiết kế cấu trúc phù hợp
+### Design Appropriate Structures
 
-| Workload | Cấu trúc và kiểm soát | Rủi ro nếu bỏ qua |
+| Workload | Structure and controls | Risks if neglected |
 | --- | --- | --- |
-| Cache đối tượng nhỏ | String hoặc Hash, giới hạn TTL, dùng `MGET`/pipeline hợp lý | Key quá nhiều gây overhead; value lớn tăng network |
-| Session người dùng | Hash, thời hạn truy cập rõ ràng và chính sách gia hạn | Session giữ mãi, vượt RAM dự tính |
-| Danh sách thành viên/đánh dấu | Set hoặc Bitmap nếu mô hình dữ liệu phù hợp | Set tăng không giới hạn, lệnh `SMEMBERS` trả hàng triệu phần tử |
-| Ranking | Sorted Set, chỉ truy vấn cửa sổ cần thiết; chủ động cắt bớt khi nghiệp vụ cho phép | `ZRANGE` quá rộng, chi phí ghi và trả dữ liệu |
-| Stream | `XADD ... MAXLEN ~` hoặc giới hạn retention có tính đến consumer và độ tin cậy | Stream/pending entries tích lũy vô hạn, cắt sự kiện trước khi được tiêu thụ |
-| Key chứa dữ liệu lớn | Chia nhỏ theo miền nghiệp vụ; `UNLINK` để giải phóng bất đồng bộ khi thích hợp | `DEL` trên key cực lớn hoặc thao tác O(N) làm tăng độ trễ |
+| Small object cache | String or Hash, bounded TTL, sensible `MGET`/pipelining | Too many keys add overhead; oversized values inflate network |
+| User sessions | Hash, explicit expiry and renewal policy | Sessions retained forever, exhausting projected RAM |
+| Membership/flag lists | Set or Bitmap if data model fits | Unbounded Sets, `SMEMBERS` returning millions of items |
+| Rankings | Sorted Set, query only needed windows; trim proactively where allowed | Overly broad `ZRANGE`, expensive writes and payloads |
+| Streams | `XADD ... MAXLEN ~` or retention limits mindful of consumers and reliability | Unbounded Streams/pending entries, or trimming unconsumed events |
+| Large-value keys | Split by business domain; `UNLINK` for async deletion where suitable | `DEL` on giant keys or O(N) ops stalling latency |
 
-Việc sử dụng mã hóa tiết kiệm bộ nhớ như listpack phụ thuộc kích cỡ và cấu hình Redis; Hash nhỏ và Hash có hàng triệu field có overhead rất khác nhau. Cần thử với dữ liệu thật, không chỉ chọn loại dữ liệu theo tên. Với hot key có số lần đọc cực lớn, một instance vẫn có thể thành nút thắt dù tổng RAM thấp. Có thể áp dụng cache tại client, phân lớp cache, hoặc phân tán đọc bằng các bản sao có chính sách nhất quán phù hợp.
+Compact encodings like listpack depend on element sizes and Redis configuration; small Hashes and million-field Hashes carry vastly different overheads. Test with real data rather than picking types by name alone. For heavily read hot keys, one instance can bottleneck even with low total RAM. Consider client-side caching, tiered caching, or read distribution via replicas with matching consistency policies.
 
-## 6. Giới hạn CPU, độ trễ và chi phí lệnh
+## 6. CPU Limits, Latency, and Command Cost
 
-**Số lệnh/giây (ops/s) không đồng nghĩa số giao dịch/giây.** Một endpoint API có thể chạy 8 lệnh Redis, một `EVAL` có thể bao gồm nhiều thao tác, và một lần `HGETALL` có thể tạo response lớn hơn hàng nghìn lần so với `GET`.
+**Commands/second (ops/s) does not equal transactions/second.** One API endpoint might issue 8 Redis commands, one `EVAL` might execute dozens of ops, and one `HGETALL` can return thousands of times more bytes than a `GET`.
 
-Các nhóm cần thận trọng:
+Categories needing caution:
 
-- Lệnh đọc toàn bộ collection lớn (`KEYS`, `HGETALL`, `SMEMBERS`, `LRANGE` phạm vi lớn, `ZRANGE` phạm vi lớn) có thể chặn luồng xử lý và tiêu tốn băng thông. Chọn truy vấn giới hạn, phân trang hoặc thiết kế chỉ số lại.
-- Lua script và Redis Functions có tính nguyên tử ở cấp Redis, nhưng logic chạy lâu khiến các lệnh khác phải chờ; không chạy duyệt toàn bộ keyspace trong script phục vụ đường nóng.
-- Pipelining giảm số vòng RTT giữa client và server, cải thiện throughput; pipeline quá sâu làm tăng bộ đệm, độ trễ chờ và khả năng tăng tải đột ngột. So sánh ít nhất `P=1` với độ sâu pipeline ứng dụng thực dùng.
-- Lệnh ghi ở mức cao làm tăng dirty pages khi fork, tác động COW và I/O persistence, có thể làm p99 cao dù CPU chưa bão hòa.
-- CPU quota/throttling trong container có thể tạo đỉnh độ trễ dù trung bình CPU của host còn rảnh. Đo CPU throttling và giới hạn tiến trình thực tế, không chỉ số lõi quảng cáo.
+- Full scans of large collections (`KEYS`, `HGETALL`, `SMEMBERS`, wide `LRANGE`, wide `ZRANGE`) block the main thread and consume bandwidth. Use bounded queries, pagination, or secondary indexing.
+- Lua scripts and Redis Functions execute atomically inside Redis, yet long scripts block all other commands; never iterate the entire keyspace inside hot-path scripts.
+- Pipelining reduces client–server RTTs and boosts throughput; overly deep pipelines bloat buffers, queuing latency, and burst risk. Compare at least `P=1` against the app's actual pipeline depth.
+- Heavy write rates increase dirty pages during fork, amplifying COW and persistence I/O and raising p99 even before CPU saturates.
+- Container CPU quotas/throttling can cause latency spikes even when host average CPU looks idle. Measure actual CPU throttling and process limits, not just advertised core counts.
 
-Chẩn đoán:
+Diagnostics:
 
 ```bash
 redis-cli -p 6379 INFO commandstats
@@ -211,165 +211,165 @@ redis-cli -p 6379 LATENCY DOCTOR
 redis-cli -p 6379 INFO cpu
 ```
 
-`SLOWLOG` theo thời gian **thực thi lệnh ở server**, thường không tính chi phí truyền dữ liệu và thời gian chờ ngoài Redis; `LATENCY DOCTOR` hữu ích khi cơ chế latency monitor đã được bật và có dữ liệu. Khi thấy p99 ở ứng dụng cao mà slowlog trống, phải kiểm tra đường mạng, client pool, retry, JVM GC và buffer thay vì vội kết luận không có sự cố.
+`SLOWLOG` measures **server-side command execution time**, excluding network transfer and external queuing; `LATENCY DOCTOR` helps when the latency monitor is enabled and populated. When app p99 spikes while slowlog stays empty, inspect networking, client pools, retries, JVM GC, and buffers instead of assuming nothing is wrong.
 
-## 7. Kết nối, mạng, persistence và replication
+## 7. Connections, Networking, Persistence, and Replication
 
-### 7.1. Connection và file descriptor
+### 7.1. Connections and File Descriptors
 
-`maxclients` giới hạn số client kết nối nhưng có thể bị giới hạn thực tế bởi `ulimit -n`, cấu hình hệ điều hành và file descriptor Redis cần cho hoạt động nội bộ. Kết nối mở/đóng theo từng HTTP request gây chi phí xác thực/TLS và tạo nhiều socket ngắn sống; ứng dụng Java nên **tái sử dụng client/connection phù hợp thư viện**, kiểm soát timeout và giới hạn hàng đợi.
+`maxclients` caps client connections yet is practically bounded by `ulimit -n`, OS limits, and file descriptors Redis reserves internally. Opening/closing connections per HTTP request adds auth/TLS overhead and short-lived sockets; Java apps should **reuse clients/connections appropriately per library**, bound timeouts, and cap queues.
 
-Client chậm nhận kết quả có thể làm output buffer tăng; Pub/Sub subscriber, consumer đọc response lớn và replica có kiểu buffer đặc thù. Theo dõi `connected_clients`, `blocked_clients`, `rejected_connections` và các client có output buffer lớn bằng công cụ phù hợp; không tăng `maxclients` vô hạn khi RAM hoặc FD không đủ. Với blocking Stream operations như `XREADGROUP ... BLOCK`, phân biệt kết nối blocking hợp lệ và hiện tượng nghẽn không mong muốn.
+Slow-reading clients swell output buffers; Pub/Sub subscribers, large-response readers, and replicas each have distinct buffer behaviors. Monitor `connected_clients`, `blocked_clients`, `rejected_connections`, and large output buffers using proper tools; never raise `maxclients` blindly without sufficient RAM and FDs. With blocking Stream commands like `XREADGROUP ... BLOCK`, distinguish valid blocking listeners from unintended stalls.
 
-### 7.2. Network là phần của capacity
+### 7.2. Network Is Part of Capacity
 
-Một hệ thống gửi 30.000 lệnh/giây, trong đó 85% là GET với payload trả về 512 byte, có dữ liệu trả về **ít nhất**:
+A system issuing 30,000 commands/second, 85% GETs returning 512-byte payloads, generates **at least**:
 
 \[
 30{,}000\times 0.85\times512\approx13.1\ \mathrm{MB/s}
 \]
 
-Chưa tính protocol RESP, key, TCP/TLS, các lệnh khác và lưu lượng replica. Nếu ứng dụng đặt khác vùng (region), RTT có thể chi phối p99 ngay cả khi Redis có khả năng thực thi lệnh rất nhanh. Đo packet loss, băng thông nội bộ, RTT, tỷ lệ retransmit, TLS cost, traffic replication và traffic backup cùng lúc.
+before RESP framing, key names, TCP/TLS headers, other commands, and replica traffic. When applications sit in a different region, RTT can dominate p99 even when Redis executes commands in microseconds. Measure packet loss, internal bandwidth, RTT, retransmit rates, TLS overhead, replication traffic, and backup traffic together.
 
-### 7.3. Disk và quy trình lưu bền
+### 7.3. Disk and Persistence Workflows
 
-RDB và AOF có thể dùng chung RAM nhưng tạo chi phí I/O và COW rất khác nhau. `appendfsync always` tăng yêu cầu đồng bộ đĩa; `everysec` thường là thỏa hiệp về độ trễ/durability; `no` để hệ điều hành quyết định thời điểm flush. Chọn theo mục tiêu mất dữ liệu chấp nhận được, không chỉ theo điểm throughput của benchmark.
+RDB and AOF may share RAM yet produce very different I/O and COW profiles. `appendfsync always` maximizes disk sync frequency; `everysec` is a typical latency/durability compromise; `no` leaves flushing to the OS. Choose by acceptable data loss, not benchmark throughput scores alone.
 
-Khi `BGSAVE`, AOF rewrite hoặc replication full sync diễn ra, disk cần chỗ cho các tệp tạm và dataset; nếu chỉ đủ chỗ chứa tệp cuối cùng thì vẫn có thể thất bại. Mở rộng bộ nhớ còn kéo theo thời gian fork, thời gian truyền full resync, thời gian tải backup và thời gian restore. Bài kiểm thử phải đo **peak disk usage**, `latest_fork_usec`, các trạng thái `rdb_*`/`aof_*` và độ trễ ghi khi persistence hoạt động.
+During `BGSAVE`, AOF rewrites, or full replication syncs, disk needs space for both temporary files and live datasets; sizing only for final file size will fail. Growing memory also increases fork times, full-resync transfer duration, backup upload time, and restore duration. Tests must measure **peak disk usage**, `latest_fork_usec`, `rdb_*`/`aof_*` statuses, and write latency during persistence.
 
-### 7.4. Replication không làm tăng write capacity của primary
+### 7.4. Replication Does Not Increase Primary Write Capacity
 
-Replica có thể phục vụ một phần đọc nếu ứng dụng chấp nhận dữ liệu trễ, nhưng primary vẫn nhận và truyền mọi thay đổi xuống replica. Mỗi replica tiêu thụ RAM, network và CPU; trong initial sync có thể tạo thêm chi phí lớn. Tăng replica không chia sẻ lưu lượng **ghi** của cùng một key. Phải quan sát replica lag, full resync và failover, đồng thời giải thích cho ứng dụng các trường hợp đọc ngay sau ghi có thể thấy dữ liệu cũ.
+Replicas can offload some reads if apps accept stale data, yet the primary still receives and streams every mutation to replicas. Each replica consumes RAM, network, and CPU; initial syncs add heavy overhead. Adding replicas never scales **write** throughput for the same key. Monitor replica lag, full resyncs, and failover, and account for stale read-after-write behavior in applications.
 
-## 8. Quyết định mở rộng: sửa workload, tăng cấu hình hay chia shard?
+## 8. Scaling Decisions: Fix Workload, Scale Up, or Shard?
 
-| Cách mở rộng | Giải quyết tốt | Điều kiện và giới hạn |
+| Scaling approach | Solves well | Conditions and limitations |
 | --- | --- | --- |
-| Giảm dữ liệu/TTL, gọn key, chia collection lớn, sửa lệnh | RAM, CPU, response lớn, hot key | Cần hiểu nghiệp vụ và giữ đúng semantics |
-| Tăng RAM và tài nguyên của node (*scale up*) | Dataset lớn, memory pressure, disk/IOPS | RAM tăng không tự động giải quyết một command thread quá tải |
-| Tăng read replica | Nhiều truy vấn đọc; có thể phân tải đọc | Chấp nhận replication lag, bổ sung RAM, replication traffic, failover |
-| Thêm Redis primary/shard (*scale out*) | Tổng dataset, throughput ghi phân tán qua nhiều key | Cần Redis Cluster hoặc sharding ở ứng dụng; giới hạn multi-key, cân bằng hash slots, overhead vận hành |
-| Cache ở ứng dụng/near-cache, phân tán hot key | Read hotspot rất lớn | Cần invalidation, TTL, chính sách chấp nhận stale data |
-| Tách workload thành nhiều Redis deployment | Cache, session, Stream có SLO và policy khác nhau | Thêm chi phí quản lý, monitoring, backup và deployment |
+| Shrink data/TTLs, compact keys, split large collections, fix commands | RAM, CPU, huge responses, hot keys | Requires domain understanding while preserving semantics |
+| Add RAM and node resources (*scale up*) | Large datasets, memory pressure, disk/IOPS | Adding RAM does not fix a saturated command thread |
+| Add read replicas | Heavy reads; read offloading | Accepts replication lag, adds RAM, replication traffic, failover concerns |
+| Add Redis primaries/shards (*scale out*) | Total dataset size, write throughput distributed across keys | Needs Redis Cluster or app sharding; multi-key limits, hash-slot balance, ops overhead |
+| App-level / near caching, split hot keys | Extreme read hotspots | Requires invalidation, TTLs, stale-data tolerance |
+| Split workloads into separate Redis deployments | Cache, sessions, Streams with differing SLOs/policies | Adds management, monitoring, backup, and deployment cost |
 
-### Redis Cluster hoạt động thế nào khi thêm node?
+### How Does Redis Cluster Behave When Adding Nodes?
 
-Cluster phân chia key vào **16.384 hash slot**; mỗi primary sở hữu một tập slot. Thêm primary tạo năng lực xử lý và RAM mới **sau khi** phân phối lại slot/dữ liệu. Khi resharding, dữ liệu di chuyển gây tải CPU, network và có thể làm tăng latency; cần đo trong điều kiện có traffic thật.
+Cluster distributes keys across **16,384 hash slots**; each primary owns a subset. Adding a primary adds CPU and RAM **only after** slots and data are rebalanced. During resharding, data migration consumes CPU and network and can raise latency; measure under realistic traffic.
 
 ```mermaid
 flowchart LR
-    A[Trước: Primary A 50% slot] --> C[Chuyển một phần slot]
-    B[Trước: Primary B 50% slot] --> C
-    C --> D[Sau: A 33% slot]
-    C --> E[Sau: B 33% slot]
-    C --> F[Sau: C 34% slot]
+    A[Before: Primary A 50% slots] --> C[Migrate subset of slots]
+    B[Before: Primary B 50% slots] --> C
+    C --> D[After: A 33% slots]
+    C --> E[After: B 33% slots]
+    C --> F[After: C 34% slots]
 ```
 
-Số phần trăm là minh họa; phân phối tài nguyên hiệu quả phụ thuộc cả **số key, kích cỡ và độ nóng**, không chỉ số slot. Một slot chứa hot key có thể vẫn quá tải dù chuyển nhiều slot khác.
+Percentages are illustrative; effective resource balance depends on **key counts, sizes, and hotness**, not slot counts alone. One slot containing a hot key can stay overloaded even after migrating many other slots.
 
-Trong Redis Cluster, lệnh nhiều key/transaction/Lua liên quan nhiều key thường phải dùng key cùng slot. Hash tag giúp đặt các key cần thao tác chung vào một slot, ví dụ `cart:{u42}:items` và `cart:{u42}:total`. Tuy nhiên, dùng **một** hash tag cho toàn bộ hệ thống (ví dụ `{global}`) dồn tất cả lên một primary, vô hiệu hóa mục tiêu sharding. Chọn tag theo miền nhất quán nhỏ cần thiết, như user/order, rồi kiểm tra độ lệch phân phối.
+In Redis Cluster, multi-key commands/transactions/Lua scripts touching multiple keys usually require keys in the same slot. Hash tags group co-operated keys into one slot, e.g., `cart:{u42}:items` and `cart:{u42}:total`. However, putting **one** hash tag across the whole system (such as `{global}`) funnels everything onto one primary, defeating sharding. Scope tags to the smallest consistency boundary needed, like user or order, and check distribution skew.
 
-Khi có HA, mỗi primary thường có replica; tăng từ ba primary lên sáu primary (mỗi primary một replica) có thể phải cấp **12 Redis process**. Dung lượng dataset logic chỉ được chia giữa sáu primary, trong khi tổng RAM dành cho các bản replica và replication cũng tăng theo topology. Kế hoạch capacity cần tính theo **từng role** và cả cụm.
+With HA, each primary usually has a replica; growing from three primaries to six primaries (one replica each) can require **12 Redis processes**. The logical dataset splits across six primaries, while total RAM for replicas and replication grows with the topology. Capacity plans must budget **per role** and cluster-wide.
 
-### Kế hoạch triển khai thay đổi an toàn
+### Plan for Rolling Out Changes Safely
 
-1. Chốt số liệu và điều kiện mở rộng: tải dự đoán, các ngưỡng đạt SLO và tài nguyên đã tiệm cận giới hạn.
-2. Chọn phương án ưu tiên tối ưu workload, tăng dung lượng node hoặc thêm shard/replica theo nút thắt đã xác minh.
-3. Tạo môi trường tương đương, phục hồi dataset đại diện và chạy load test đủ nóng; tránh so sánh một hệ thống rỗng với hệ thống production nhiều tháng dữ liệu.
-4. Đối với Cluster, xác nhận các thư viện Redis client (kể cả Java Lettuce/Jedis) hỗ trợ redirect/topology và kiểm thử multi-key, `MOVED`, `ASK`, failover, resharding.
-5. Chạy thử khi resharding và failover; theo dõi lag, p99, lỗi, tiến độ di chuyển slot, disk và bộ nhớ COW.
-6. Chỉ mở traffic khi dữ liệu và routing ổn định; triển khai theo đợt, có mốc quan sát và phương án quay lui đã diễn tập.
+1. Lock in metrics and scaling triggers: projected load, SLO thresholds, and nearing resource limits.
+2. Choose workload optimization, vertical scaling, or adding shards/replicas matching the verified bottleneck.
+3. Build an equivalent staging environment, restore a representative dataset, and warm it up before load testing; never compare an empty test box against production holding months of data.
+4. For Cluster, confirm Redis client libraries (including Java Lettuce/Jedis) handle redirects/topology and test multi-key, `MOVED`, `ASK`, failover, and resharding.
+5. Test during resharding and failover; watch lag, p99, errors, slot migration rate, disk, and COW memory.
+6. Open traffic only once data and routing stabilize; roll out gradually with observation checkpoints and a drilled rollback plan.
 
-## 9. Dự báo capacity: từ lưu lượng nghiệp vụ đến mục tiêu đo được
+## 9. Capacity Forecasting: From Business Traffic to Measurable Targets
 
-Giả sử thống kê ba tháng gần đây cho thấy cao điểm 30.000 lệnh Redis/giây; 85% đọc, 15% ghi. Tháng tới dự kiến tải cao điểm tăng 50%, tức:
+Suppose the past three months peaked at 30,000 Redis commands/second: 85% reads, 15% writes. Next month's peak is projected to grow 50%:
 
 \[
 Q_{\text{peak}}=30{,}000\times1.5=45{,}000\ \text{ops/s}.
 \]
 
-Đội vận hành quyết định không đặt tải dự báo vượt quá 70% **throughput bền vững đã kiểm chứng tại SLO** (headroom cho biến động). Vậy sức tải cần chứng minh:
+Operations decides projected load must stay below 70% of **sustained throughput verified at SLO** (headroom for variance). Required proven capacity:
 
 \[
 Q_{\text{required}}\ge\frac{45{,}000}{0.7}
 \approx64{,}300\ \text{ops/s}.
 \]
 
-Đây là yêu cầu kiểm thử, **không phải** lời khẳng định một node bất kỳ có thể xử lý 64.300 ops/giây. Đổi từ request API sang Redis ops cần tính đủ các lệnh, pipeline, retry, background worker và thao tác bảo trì. Nếu dữ liệu tăng 25%/quý, ngoài QPS còn phải dự báo RAM và thời gian full sync/restore theo quý.
+This is a testing requirement, **not** a claim that an arbitrary single node handles 64,300 ops/second. Translating API requests into Redis ops must include all commands, pipelines, retries, background workers, and maintenance. If data grows 25%/quarter, forecast RAM and full sync/restore times quarterly alongside QPS.
 
-Ví dụ bảng ngưỡng chấp nhận (toàn bộ giá trị là minh họa; thực tế chọn theo SLO sản phẩm):
+Example acceptance threshold table (all values illustrative; set per product SLOs):
 
-| Hạng mục | Mục tiêu ví dụ |
+| Item | Sample target |
 | --- | --- |
-| Tải đỉnh dự báo | 45.000 ops/s; 85% đọc, 15% ghi |
-| Capacity cần chứng minh | Ít nhất 64.300 ops/s tại cùng phân phối workload |
-| Độ trễ từ ứng dụng | GET p99 ≤ 10 ms; ghi p99 ≤ 20 ms |
-| Lỗi | Không có timeout lặp lại; error rate < 0,1% ngoài lỗi được chủ ý tạo trong fault test |
-| Bộ nhớ | Không OOMKilled; headroom container ≥ 20% ở kịch bản kiểm thử đã định nghĩa |
-| Cache | Eviction trong ngưỡng chính sách chấp nhận; với dữ liệu không được mất thì 0 eviction ngoài dự kiến |
-| Persistence | `BGSAVE`/AOF rewrite hoàn tất; không tạo lỗi khi chạy đồng thời tải đỉnh |
-| HA | Khi primary failover, dịch vụ phục hồi trong SLO và không vượt ngưỡng mất dữ liệu đã chấp nhận |
+| Projected peak load | 45,000 ops/s; 85% read, 15% write |
+| Capacity to prove | At least 64,300 ops/s at matching workload mix |
+| App-observed latency | GET p99 ≤ 10 ms; write p99 ≤ 20 ms |
+| Errors | No recurring timeouts; error rate < 0.1% outside intentional fault tests |
+| Memory | Zero `OOMKilled`; container headroom ≥ 20% under defined test scenario |
+| Cache | Evictions within policy limits; 0 unexpected evictions for non-droppable data |
+| Persistence | `BGSAVE`/AOF rewrite completes without errors during peak load |
+| HA | Across primary failover, service recovers within SLO and within acceptable data loss |
 
-Tính headroom cho **mỗi primary**. Nếu tổng 64.300 ops/s chia cho ba primary thì trung bình khoảng 21.433 ops/s/node, nhưng thực tế một primary có thể nhận tới 40% traffic. Với hệ số lệch 1,2 so với trung bình, primary nóng nhất cần khả năng vượt `21.433 × 1,2 ≈ 25.720 ops/s` ở cùng SLO. Cách chính xác hơn là đo phân phối thực tế theo slot, key và endpoint; không dùng cân bằng trung bình làm giả thiết duy nhất.
+Calculate headroom **per primary**. Dividing 64,300 ops/s across three primaries averages ~21,433 ops/s/node, yet in practice one primary might handle 40% of traffic. With a 1.2 skew factor over the mean, the hottest primary must sustain over `21,433 × 1.2 ≈ 25,720 ops/s` at the same SLO. Better yet, measure real distribution by slot, key, and endpoint rather than relying solely on uniform averages.
 
-## 10. Thiết kế kiểm thử sức tải phản ánh thực tế
+## 10. Designing Realistic Load Tests
 
-### 10.1. Phân biệt các bài test
+### 10.1. Distinguishing Test Types
 
-| Bài kiểm thử | Cách chạy | Câu hỏi cần trả lời |
+| Test type | How to run | Question answered |
 | --- | --- | --- |
-| **Baseline** | Tải bình thường, cấu hình hiện tại, dataset đã warm | Hệ thống hiện tại ổn định ở mức nào? |
-| **Load/step** | Tăng từng bậc 30% → 50% → 70% → 100% → 120% tải mục tiêu | Ở mức nào p99/error vượt SLO? |
-| **Stress** | Tăng cho tới khi chạm nút thắt có kiểm soát | Nút thắt đầu tiên là gì, hệ thống thất bại ra sao? |
-| **Spike** | Tăng tải đột ngột rồi trở về bình thường | Queue/retry, cache stampede, client pool phản ứng thế nào? |
-| **Soak/endurance** | Giữ tải gần đỉnh nhiều giờ | Có memory leak, tăng fragmentation, AOF/disk, lag tích lũy không? |
-| **Persistence under load** | `BGSAVE`, rewrite, full sync trong khi có ghi | Fork/COW, fsync và latency đỉnh biến đổi ra sao? |
-| **Failover/reshard** | Ngắt primary có kiểm soát hoặc di chuyển slot trong lab | Client tự khôi phục, tỷ lệ lỗi và thời gian gián đoạn thế nào? |
+| **Baseline** | Normal traffic, current config, warmed dataset | How stable is the system today? |
+| **Load/step** | Ramp in steps 30% → 50% → 70% → 100% → 120% target load | Where do p99/errors breach SLO? |
+| **Stress** | Push up to the bottleneck in a controlled manner | What breaks first, and how does the system degrade? |
+| **Spike** | Sudden burst followed by return to baseline | How do queues/retries, cache stampede, and client pools react? |
+| **Soak/endurance** | Hold near-peak load for hours | Are there memory leaks, fragmentation growth, AOF/disk bloat, or accumulating lag? |
+| **Persistence under load** | Trigger `BGSAVE`, rewrite, full sync while writing | How do fork/COW, fsync, and tail latency shift? |
+| **Failover/reshard** | Controlled primary cut or slot migration in lab | Do clients self-recover, and what are error rates and outage duration? |
 
-Mỗi bài phải ghi bối cảnh: Redis version, OS/kernel, cấu hình, số CPU/RAM, cgroup limits, disk, network, topology primary/replica, TLS, ACL, persistence, policy, benchmark tool, tỷ lệ lệnh, kích thước dữ liệu, key cardinality, TTL, seed và ngày chạy. So sánh hai lần test chỉ có ý nghĩa khi các điều kiện liên quan có thể đối chiếu.
+Record context for every test: Redis version, OS/kernel, config, CPU/RAM, cgroup limits, disk, network, primary/replica topology, TLS, ACL, persistence, policy, benchmark tool, command mix, data sizes, key cardinality, TTLs, seed, and run date. Comparing two tests is meaningful only when relevant conditions match.
 
-### 10.2. Dataset thử phải đủ lớn và đúng hình dạng
+### 10.2. Test Datasets Must Be Large Enough and Properly Shaped
 
-Dùng mẫu gần với production nhưng đã khử dữ liệu nhạy cảm: số key; phân bố giá trị từ vài byte tới vài KB; tỉ lệ cache hit/miss; TTL; số field trong Hash; số member/score trong Sorted Set; độ dài Stream; số consumer group/pending; các hot key chiếm phần lớn traffic; và tỷ lệ read/write thay đổi theo giờ.
+Use sanitized production-like samples: key count; value sizes from bytes to KB; cache hit/miss ratios; TTLs; Hash field counts; Sorted Set member/score counts; Stream lengths; consumer groups/pending counts; hot keys dominating traffic; and time-varying read/write mixes.
 
-Không chỉ gửi lệnh vào một key có sẵn. Thao tác `SET` liên tục trên một key không tạo tăng trưởng bộ nhớ thực tế; còn `GET` trên các key chưa tồn tại đo **miss** nhiều hơn **hit**. Nếu hệ thống cache cần hit rate 90%, phải nạp dữ liệu trước và lập trình bộ sinh tải tạo đúng tỷ lệ 90/10.
+Never hammer a single existing key. Repeated `SET` on one key creates zero memory growth, while `GET` on nonexistent keys measures **misses** rather than **hits**. If caching expects a 90% hit rate, preload data and script the generator for a 90/10 split.
 
-Đối với Java, nên kiểm thử từ service hoặc harness dùng đúng thư viện Lettuce/Jedis, cấu hình timeout, connection reuse, TLS, retry/backoff, serialization, async/pipeline và threads. Đo cả thời gian **chờ trước khi gửi lệnh** (pool/queue) lẫn round-trip Redis; JVM GC hoặc thread starvation có thể là điểm nghẽn riêng.
+For Java, test from the service or a harness using the exact Lettuce/Jedis client, timeouts, connection reuse, TLS, retry/backoff, serialization, async/pipelining, and thread pools. Measure **pre-send wait time** (pool/queue) alongside Redis round-trip; JVM GC or thread starvation can be an independent bottleneck.
 
-### 10.3. Đặt ngưỡng thoát và lưu dữ liệu
+### 10.3. Define Abort Thresholds and Capture Aligned Telemetry
 
-Trước khi chạy, thống nhất giới hạn dừng thử như OOMKilled, throughput sụp, error rate tăng kéo dài, mất dữ liệu hoặc disk đạt ngưỡng an toàn. Hạn chế tác động đến hệ thống dùng chung: môi trường thử riêng, workload đã được chuẩn bị và không chạy `FLUSHALL`, `CONFIG SET`, `DEBUG` hoặc `redis-benchmark` trực tiếp trên production thiếu kế hoạch và quyền phù hợp.
+Before running, agree on stop triggers: `OOMKilled`, throughput collapse, sustained error spikes, data loss, or disk safety thresholds. Isolate impact from shared systems: use dedicated test environments, prepared workloads, and never run `FLUSHALL`, `CONFIG SET`, `DEBUG`, or `redis-benchmark` straight on production without authorization and planning.
 
-Lưu đồng thời metric client và server theo **cùng mốc thời gian** (UTC/NTP). Đường thời gian gồm tải đầu vào, throughput hoàn tất, p50/p95/p99, lỗi, retry, CPU/quota throttling, memory/RSS/COW, eviction, network, persistence, cluster state, replication lag và sự kiện backup/failover.
+Store client and server metrics on **synchronized timestamps** (UTC/NTP). Timelines should include offered load, completed throughput, p50/p95/p99, errors, retries, CPU/quota throttling, memory/RSS/COW, evictions, network, persistence, cluster state, replication lag, and backup/failover events.
 
-## 11. Thực hành `redis-benchmark` để tìm giới hạn ban đầu
+## 11. Practicing `redis-benchmark` to Find Baseline Limits
 
-`redis-benchmark` cài cùng hệ công cụ Redis, hữu ích để thử nhanh mức throughput của lệnh và ảnh hưởng của concurrency/pipelining. Lệnh dưới đây giả định **Redis thử nghiệm tại localhost:6380** và dữ liệu có thể thay đổi:
+`redis-benchmark` ships with Redis tools and quickly checks raw command throughput and concurrency/pipelining effects. Commands below assume a **test Redis at localhost:6380** whose data may be modified:
 
 ```bash
-# Trường hợp 1: không pipeline, 50 kết nối, value 512 byte,
-# chọn key ngẫu nhiên trong tập 1.000.000 key.
+# Case 1: no pipelining, 50 connections, 512-byte values,
+# random keys across a 1,000,000-key space.
 redis-benchmark -h 127.0.0.1 -p 6380 \
   -t set,get -n 1000000 -c 50 -P 1 -d 512 -r 1000000 --csv
 
-# Trường hợp 2: cùng cấu hình nhưng pipeline 8 lệnh;
-# so sánh throughput và các phân vị độ trễ.
+# Case 2: same config with pipeline depth 8;
+# compare throughput and latency percentiles.
 redis-benchmark -h 127.0.0.1 -p 6380 \
   -t set,get -n 1000000 -c 50 -P 8 -d 512 -r 1000000 --csv
 ```
 
-Tham số chính:
+Key flags:
 
-- `-n`: tổng số request **cho mỗi bài lệnh** được benchmark theo cách công cụ chạy; không phải số người dùng hay số API transaction.
-- `-c`: số client connection mô phỏng.
-- `-P`: độ sâu pipeline; `-P 8` tăng số lệnh đang chờ kết quả trên mỗi kết nối.
-- `-d`: kích thước payload cho `SET`/`GET` của công cụ.
-- `-r`: thay đổi ngẫu nhiên key trong một không gian key xác định; không tạo tỷ lệ hit/miss nghiệp vụ chuẩn.
-- `--csv`: xuất kết quả dễ lưu để so sánh; cần giữ cả các phân vị và dữ liệu theo thời gian từ hệ giám sát.
+- `-n`: total requests **per command test** as run by the tool; not user count or API transactions.
+- `-c`: simulated client connections.
+- `-P`: pipeline depth; `-P 8` batches 8 in-flight commands per connection.
+- `-d`: payload size for `SET`/`GET`.
+- `-r`: randomizes keys across a keyspace; does not synthesize a realistic business hit/miss ratio.
+- `--csv`: CSV output for easy archiving; retain latency percentiles and time-series monitoring data too.
 
-Để đo `GET` có hit rate xác định, cần **preload** dataset rồi chạy harness có tỷ lệ hit/miss được kiểm soát. Nếu dùng `redis-benchmark -t set,get`, các pha SET và GET không tự chứng minh rằng tải 85% đọc/15% ghi đã được mô phỏng. Những kiểu lệnh như `HGET`, `ZADD`, `ZREVRANGE`, `XADD` và `XREADGROUP` nên mô phỏng bằng công cụ có script/harness phù hợp như `memtier_benchmark`, YCSB hoặc chương trình Java chuyên dụng.
+To measure `GET` at a specific hit rate, **preload** the dataset and run a harness controlling hit/miss ratios. Running `redis-benchmark -t set,get` executes sequential SET and GET phases rather than an 85% read / 15% write mix. Workloads with `HGET`, `ZADD`, `ZREVRANGE`, `XADD`, and `XREADGROUP` should be simulated using scripted tools like `memtier_benchmark`, YCSB, or custom Java harnesses.
 
-Đo server trong khi benchmark:
+Poll server stats during benchmarks:
 
 ```bash
 redis-cli -p 6380 INFO stats
@@ -380,20 +380,20 @@ redis-cli -p 6380 INFO commandstats
 redis-cli -p 6380 SLOWLOG GET 10
 ```
 
-Ví dụ ghi kết quả thử (các số giả lập để minh họa cách kết luận, **không phải kết quả đo**):
+Sample test log (simulated numbers illustrating how to draw conclusions, **not measured benchmarks**):
 
-| Tải đề nghị | Throughput hoàn tất | GET p99 | Lỗi | Kết luận |
+| Offered load | Completed throughput | GET p99 | Errors | Conclusion |
 | --- | ---: | ---: | ---: | --- |
-| 20.000 ops/s | 19.950 ops/s | 3 ms | 0% | Đạt |
-| 40.000 ops/s | 39.800 ops/s | 6 ms | 0% | Đạt |
-| 65.000 ops/s | 64.400 ops/s | 9 ms | 0,02% | Cần kiểm tra thêm độ bền tải và persistence |
-| 80.000 ops/s | 68.000 ops/s | 40 ms | 3% | Quá điểm bão hòa; không coi 80k là capacity đạt |
+| 20,000 ops/s | 19,950 ops/s | 3 ms | 0% | Pass |
+| 40,000 ops/s | 39,800 ops/s | 6 ms | 0% | Pass |
+| 65,000 ops/s | 64,400 ops/s | 9 ms | 0.02% | Needs further soak and persistence tests |
+| 80,000 ops/s | 68,000 ops/s | 40 ms | 3% | Past saturation; do not claim 80k capacity |
 
-Thông thường đường cong throughput tăng theo tải rồi phẳng, trong khi p99 và error tăng mạnh. **Capacity bền vững** là tải cao nhất đáp ứng đồng thời SLO, lỗi, độ ổn định và headroom qua đủ kịch bản; không phải giá trị requests/second lớn nhất được ghi trong một thử nghiệm vài chục giây.
+Typically throughput rises with load and then flattens while p99 and errors spike. **Sustained capacity** is the highest load simultaneously meeting SLOs, error bounds, stability, and headroom across scenarios—never the peak ops/s observed in a brief burst.
 
-## 12. Công thức phân tích latency và concurrency
+## 12. Formulas for Analyzing Latency and Concurrency
 
-Một request qua nhiều lớp có thể có:
+A request traversing multiple layers experiences:
 
 \[
 T_{\text{client}} =
@@ -404,83 +404,83 @@ T_{\text{response}}+
 T_{\text{JVM\ scheduling}}.
 \]
 
-Số đo `SLOWLOG` không chứa toàn bộ các thành phần này. Đối với những mẫu tải ổn định, Little's Law là công cụ kiểm tra tương quan giữa throughput, độ trễ trung bình và số thao tác đang xử lý:
+`SLOWLOG` excludes most of these components. Under steady load patterns, Little's Law correlates throughput, average latency, and concurrency:
 
 \[
 L=\lambda W.
 \]
 
-Chẳng hạn throughput 40.000 ops/s và **thời gian trung bình** một thao tác đi từ lúc gửi đến lúc nhận kết quả là 2 ms, số thao tác đang thực thi hoặc chờ phản hồi trung bình xấp xỉ `40.000 × 0,002 = 80`. Không suy ra đúng 80 TCP connection: pipelining cho phép nhiều thao tác in-flight trên một connection, và mỗi connection có thể rảnh giữa các đợt. **Không dùng p99 thay W** trong công thức này; W là giá trị trung bình trên cùng ranh giới đo.
+For example, at 40,000 ops/s and **average** round-trip latency of 2 ms from send to receipt, average in-flight or waiting operations equal roughly `40,000 × 0.002 = 80`. Do not equate this to 80 TCP connections: pipelining allows multiple in-flight commands per connection, and connections may idle between bursts. **Never substitute p99 for W** in this formula; W is the mean over the same measurement boundary.
 
-Người học nên so ba đường:
+Compare three curves:
 
-1. **Offered load:** công cụ đề nghị bao nhiêu thao tác/giây.
-2. **Completed throughput:** bao nhiêu thao tác được trả kết quả thành công/giây.
-3. **Latency distributions và error:** các thao tác có bị queue, timeout hoặc retry hay không.
+1. **Offered load:** how many ops/second the generator attempts to send.
+2. **Completed throughput:** how many ops/second succeed.
+3. **Latency distributions and errors:** whether operations queue, time out, or retry.
 
-Một harness “closed loop” chờ response mới gửi request có thể tự giảm offered load khi Redis chậm, che đi hiện tượng quá tải. Nếu mục tiêu là phát hiện queue và tail latency khi traffic thực tế đến theo thời gian, cân nhắc “open loop” với tốc độ đến được điều khiển và báo cáo rõ cách công cụ đo latency để tránh thiên lệch (*coordinated omission*).
+A "closed-loop" harness waiting for each response before sending the next slows its offered load when Redis slows down, masking overload. To detect queuing and tail latency under realistic arrival rates, consider "open-loop" generation with controlled arrival rates and report measurement methods clearly to avoid *coordinated omission*.
 
-## 13. So sánh phương án mở rộng bằng cùng một bộ test
+## 13. Comparing Scaling Options Using the Same Test Suite
 
-Đặt cùng dataset, tỷ lệ lệnh và ngưỡng tải rồi thử bốn phương án:
+Hold dataset, command mix, and load targets constant while comparing four options:
 
-| Phương án | Kỳ vọng | Điều bắt buộc phải quan sát |
+| Option | Expectation | Mandatory observations |
 | --- | --- | --- |
-| A. Một primary cũ, tối ưu TTL và key | RAM giảm, ít thao tác O(N) | Tính đúng dữ liệu, hit rate, CPU, p99 |
-| B. Một primary RAM lớn hơn | Chứa nhiều dữ liệu hơn, ít eviction | CPU có còn bão hòa không? COW và thời gian restore có tăng? |
-| C. Một primary + replica phục vụ đọc | Read throughput có thể tăng khi chấp nhận stale read | Replica lag, read-after-write, full sync, băng thông |
-| D. N primary + replica trong Cluster | Phân tán dataset và write/read theo slot | Hot slot, cross-slot, resharding, failover, traffic từng node |
+| A. Existing primary, tuned TTLs and keys | Lower RAM, fewer O(N) ops | Data correctness, hit rate, CPU, p99 |
+| B. Larger-RAM single primary | Holds more data, fewer evictions | Is CPU still saturating? Do COW and restore times grow? |
+| C. Primary + read replicas | Read throughput may rise if stale reads tolerated | Replica lag, read-after-write, full sync, bandwidth |
+| D. N primaries + replicas in Cluster | Distributes dataset and writes/reads by slot | Hot slots, cross-slot, resharding, failover, per-node traffic |
 
-Không so sánh throughput tổng của cluster sáu primary với một instance nếu chỉ ghi vào **một** key. Tạo đủ key phân tán qua slot, đo phân bố tải. Với các operation nhiều key, kết quả benchmark phải phản ánh giới hạn slot thay vì giả định chúng làm việc xuyên shard như standalone.
+Never compare a six-primary cluster's aggregate throughput against one instance while writing to **a single key**. Generate enough keys distributed across slots and measure balance. For multi-key operations, benchmarks must reflect slot constraints rather than assuming cross-shard execution like standalone.
 
-Khi chọn scale-out, công suất mới không tự xuất hiện ngay sau thao tác thêm node. Phải chờ resharding/migration phù hợp và xác nhận các endpoint của ứng dụng Java làm việc ổn định sau redirect. Với phiên bản hoặc khách hàng yêu cầu Redis Cluster-aware client, dùng đúng kiểu kết nối cluster và cơ chế refresh topology tương ứng.
+When scaling out, new capacity does not appear immediately upon adding a node. Wait for resharding/migration and verify Java app endpoints handle redirects stably. When using Redis Cluster, ensure Cluster-aware clients and matching topology refresh settings are active.
 
-## 14. Kiểm thử khi có sự cố và thao tác bảo trì
+## 14. Testing Faults and Maintenance Operations
 
-### Persistence dưới tải
+### Persistence Under Load
 
-Trong lab, chạy workload ghi liên tục với TTL và cấu trúc dữ liệu đại diện, đo baseline rồi cho phép một lần `BGSAVE` hoặc `BGREWRITEAOF`. So sánh:
+In the lab, run a continuous write workload with representative TTLs and data structures, record baseline, then trigger one `BGSAVE` or `BGREWRITEAOF`. Compare:
 
-- p95/p99 và số timeout trước, trong, sau fork và thời gian rewrite.
-- `used_memory_rss`, peak memory của container, `rdb_last_cow_size`/`aof_last_cow_size` nếu phiên bản có, `latest_fork_usec`.
-- Disk queue, free space, thời gian hoàn tất, log lỗi persistence và khả năng khôi phục bản dữ liệu đã lưu.
+- p95/p99 and timeouts before, during, and after fork and rewrite duration.
+- `used_memory_rss`, container peak memory, `rdb_last_cow_size`/`aof_last_cow_size` if supported, and `latest_fork_usec`.
+- Disk queue, free space, completion time, persistence error logs, and ability to restore saved artifacts.
 
-Nếu write rate cao làm COW vượt RAM limit, giảm `maxmemory` hoặc tăng RAM có thể cần thiết; cũng phải xem cách ứng dụng ghi và lịch các công việc nền. Không thay cấu hình persistence chỉ để bài test có throughput đẹp hơn rồi dùng con số đó cho một production đang bật AOF.
+If high write rates push COW past RAM limits, lowering `maxmemory` or adding RAM may be necessary; also review write patterns and background schedules. Never disable persistence just to make benchmark numbers look nicer if production runs with AOF enabled.
 
-### Failover và replica resynchronization
+### Failover and Replica Resynchronization
 
-Trong cluster/lab có dữ liệu kiểm thử, mô phỏng primary không khả dụng, đo thời gian từ **client bắt đầu gặp lỗi** đến khi throughput và p99 trở lại ngưỡng. Kiểm tra kết nối Java có cập nhật topology, retry giới hạn, idempotency khi thao tác ghi không rõ đã thành công hay chưa, và thứ tự/sự lặp lại của Stream consumer. Theo dõi bộ nhớ/disk/network của node mới làm primary trong giai đoạn phục hồi.
+In a test cluster, make a primary unavailable and measure time from **first client error** until throughput and p99 return within limits. Verify Java connections refresh topology, apply bounded retries, maintain idempotency for unknown write outcomes, and verify Stream consumer ordering/duplicates. Watch memory/disk/network on the newly promoted primary during recovery.
 
-### Resharding và network pressure
+### Resharding and Network Pressure
 
-Chuyển một nhóm slot khi đang phát tải, so sánh độ trễ theo slot/node, số `MOVED`/`ASK`/retry và lỗi `CROSSSLOT` hoặc `TRYAGAIN` của lệnh nhiều key. Quan sát key nóng có đổi chủ hay vẫn gây nghẽn. Bài thử phải dùng đúng topology và client tương thích, không dùng raw Redis standalone client cho workflow Cluster.
+Migrate a group of slots under load, comparing per-slot/node latency, `MOVED`/`ASK`/retry counts, and `CROSSSLOT` or `TRYAGAIN` errors on multi-key commands. Watch whether a hot key changes owners or remains a bottleneck. Tests must use matching topology and Cluster-aware clients, not standalone clients against Cluster workflows.
 
-### Cache stampede và TTL đồng loạt
+### Cache Stampede and Simultaneous TTL Expirations
 
-Cho nhiều key phổ biến hết hạn trong một khoảng rất hẹp, đo số request đổ về database nguồn, thời gian tái làm nóng cache, p99 Redis và p99 API. Nếu Redis vẫn khỏe nhưng database nguồn sập, đó cũng là thất bại capacity của hệ thống tổng thể. Kiểm thử TTL jitter, request coalescing, stale-while-revalidate (nếu ứng dụng cho phép) và giới hạn concurrency của việc tái nạp.
+Expire many popular keys within a tight window and measure traffic slamming the origin database, cache warm-up time, Redis p99, and API p99. If Redis stays healthy while the origin DB collapses, that is still a system-wide capacity failure. Test TTL jitter, request coalescing, stale-while-revalidate (if permitted), and refill concurrency limits.
 
-## 15. Đọc kết quả và tìm nút thắt thực
+## 15. Reading Results and Finding the True Bottleneck
 
-| Quan sát | Giả thuyết ưu tiên | Cách xác nhận |
+| Observation | Priority hypothesis | How to confirm |
 | --- | --- | --- |
-| Throughput phẳng, một CPU core gần bão hòa, p99 tăng | Lệnh/command thread giới hạn | `INFO commandstats`, `SLOWLOG`, xác định lệnh nặng; giảm O(N) hoặc chia shard |
-| CPU thấp nhưng client p99 cao, network RTT lớn | Client pool, mạng, TLS, cross-region | So server latency với end-to-end, test từ cùng AZ/VPC |
-| `used_memory` chưa tới `maxmemory` nhưng container OOM | RSS, COW, fragmentation, buffers ngoài eviction | Ghép `used_memory_rss`, COW, cgroup memory peak và tiến trình con |
-| `evicted_keys` tăng, hit rate giảm | Cache vượt ngân sách `maxmemory` | Theo dõi eviction rate và keyspace_hits/misses, phân tích TTL và working set |
-| `noeviction` trả OOM cho ghi, đọc vẫn hoạt động | Dataset vượt ngưỡng, chưa có cách mở rộng | Kiểm tra memory, growth, lỗi ghi, tăng capacity có kiểm soát |
-| Disk đầy vào lúc rewrite | Thiếu không gian tạm cho persistence | Đo dung lượng đỉnh giữa rewrite, AOF growth, RDB temp |
-| Replica lag tăng sau khi thêm read replicas | Primary/network/replication buffer bị tải | So write rate, byte replication, full sync và lag |
-| Một primary quá tải dù cluster còn nhiều RAM | Hot slot/hot key hoặc phân bố không đều | So traffic và CPU theo primary, đo top key/slot |
-| `SLOWLOG` ít nhưng app timeouts nhiều | Queue/retry/client/GC | Log thời điểm chờ pool, GC, RTT, error và latency histogram |
+| Throughput flat, one CPU core near saturation, p99 rising | Command/main thread bottleneck | `INFO commandstats`, `SLOWLOG`, find heavy commands; cut O(N) or shard |
+| Low CPU yet high client p99, large network RTT | Client pool, network, TLS, cross-region | Compare server latency vs. end-to-end; test from same AZ/VPC |
+| `used_memory` below `maxmemory` yet container OOM | RSS, COW, fragmentation, uncounted buffers | Combine `used_memory_rss`, COW, cgroup peak memory, and child processes |
+| `evicted_keys` rising, hit rate falling | Cache exceeds `maxmemory` budget | Track eviction rate and `keyspace_hits`/`misses`, analyze TTL and working set |
+| `noeviction` returns OOM on writes, reads still succeed | Dataset at cap without expansion plan | Check memory, growth, write errors, scale capacity cleanly |
+| Disk fills during rewrite | Lacks temporary space for persistence | Measure peak usage mid-rewrite, AOF growth, RDB temp files |
+| Replica lag grows after adding read replicas | Primary/network/replication buffer overloaded | Compare write rate, replication bytes, full syncs, and lag |
+| One primary overloaded while cluster has ample RAM | Hot slot/hot key or skewed distribution | Compare per-primary traffic and CPU; inspect top keys/slots |
+| `SLOWLOG` quiet yet many app timeouts | Queue/retry/client/GC | Log pool wait times, GC, RTT, errors, and latency histograms |
 
-Mỗi giả thuyết cần phép thử thay đổi **một nhóm biến chính** và so kết quả với baseline. Đừng tăng đồng thời `maxmemory`, số replica, số client và pipeline rồi kết luận không rõ thay đổi nào thực sự giải quyết vấn đề.
+Test each hypothesis by varying **one main set of variables** and comparing against baseline. Never raise `maxmemory`, replica count, client count, and pipelining simultaneously and guess which change solved the issue.
 
-### Mẫu biên bản nghiệm thu hiệu năng
+### Sample Performance Acceptance Report
 
 ```yaml
 test_id: redis-deployment-load-20261129-a
 redis_mode: cluster
-redis_version: "ghi-chinh-xac-tu-INFO-server"
+redis_version: "exact-value-from-INFO-server"
 topology: "3-primary-3-replica"
 dataset_keys: 4000000
 workload:
@@ -489,7 +489,7 @@ workload:
   value_bytes_p50: 512
   peak_offered_ops_per_sec: 45000
   pipeline_depth: 4
-  java_client: "Lettuce-hoac-Jedis-va-phien-ban-thuc-te"
+  java_client: "Lettuce-or-Jedis-and-exact-version"
 slos:
   get_p99_ms_max: 10
   write_p99_ms_max: 20
@@ -506,38 +506,38 @@ observations:
 decision: "pending"
 ```
 
-Các giá trị `null` có nghĩa **chưa đo**; không điền số dự kiến thành kết quả thực. Biên bản cần kèm đồ thị thời gian, log lỗi, thay đổi cấu hình đã áp dụng và cách tái tạo bài test.
+`null` values mean **not yet measured**; never fill projected estimates in as real results. Attach time-series graphs, error logs, applied config diffs, and reproduction steps to the report.
 
-## 16. Checklist triển khai trước khi nhận traffic production
+## 16. Pre-Production Deployment Checklist
 
-- [ ] Có số liệu workload của ứng dụng: Redis ops/API request, peak QPS, cơ cấu lệnh, key cardinality, payload, TTL, hit/miss, hot keys và dự báo tăng trưởng.
-- [ ] Đã đo RAM theo key mẫu, `used_memory`, RSS, `mem_not_counted_for_evict`, COW và giới hạn container; lựa chọn `maxmemory-policy` đúng mức chấp nhận mất dữ liệu.
-- [ ] Có ngân sách cho disk persistence, rewrite, full resync, network và backup/restore; đã kiểm thử khi các hoạt động này trùng tải cao.
-- [ ] Đã chọn scale-up, replica hoặc Cluster dựa trên nút thắt; ước lượng riêng primary/replica, số node và vùng lỗi.
-- [ ] Các lệnh nhiều key/Lua/transaction, key tag và client Java đã được kiểm tra trên topology sẽ triển khai.
-- [ ] Load test đủ dữ liệu, có baseline/step/spike/soak/persistence; đo p95/p99, throughput thành công, lỗi, tài nguyên và giới hạn dừng.
-- [ ] Có thử nghiệm failover/reshard, retry/idempotency và cache stampede phù hợp phạm vi dịch vụ.
-- [ ] Xác định ngưỡng cảnh báo: p99, error, headroom, eviction, lag, disk, fork/COW, hot shard và tuổi backup.
-- [ ] Kết quả sức tải bền vững lớn hơn đỉnh dự báo sau khi áp dụng hệ số headroom; có bằng chứng đã đạt SLO trong kịch bản xấu được chọn.
-- [ ] Có người chịu trách nhiệm ra quyết định mở rộng, lịch kiểm tra tăng trưởng và runbook rollback/restore đã được diễn tập.
+- [ ] Application workload metrics collected: Redis ops/API request, peak QPS, command mix, key cardinality, payload sizes, TTLs, hit/miss, hot keys, and growth forecast.
+- [ ] Sampled key RAM, `used_memory`, RSS, `mem_not_counted_for_evict`, COW, and container limits measured; `maxmemory-policy` matches data loss tolerance.
+- [ ] Budgeted disk persistence, rewrites, full resyncs, networking, and backup/restore; tested overlapping with peak load.
+- [ ] Selected scale-up, replicas, or Cluster based on verified bottlenecks; sized primaries/replicas, node counts, and failure domains separately.
+- [ ] Multi-key/Lua/transactions, hash tags, and Java clients verified on target topology.
+- [ ] Load tests run with realistic data covering baseline/step/spike/soak/persistence; recorded p95/p99, completed throughput, errors, resources, and stop limits.
+- [ ] Tested failover/reshard, retry/idempotency, and cache stampede appropriate to service scope.
+- [ ] Defined alert thresholds: p99, errors, headroom, evictions, lag, disk, fork/COW, hot shards, and backup age.
+- [ ] Sustained capacity exceeds projected peak after headroom factor; evidence proves SLO compliance in chosen worst-case scenarios.
+- [ ] Clear owner for scaling decisions, growth review schedule, and drilled rollback/restore runbooks.
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-**Bài 1 — Tính capacity memory.** Một instance chứa 2,5 triệu session, trung bình 900 byte/session đo bằng `MEMORY USAGE`, tăng 40% trong 6 tháng. Ước lượng bộ nhớ dùng cho key, sau đó đưa thêm các giả định về overhead, COW, buffer, headroom. Giải thích vì sao cấu hình `maxmemory` không nên bằng memory limit của container.
+**Exercise 1 — Memory capacity calculation.** An instance holds 2.5 million sessions averaging 900 bytes/session via `MEMORY USAGE`, growing 40% in 6 months. Estimate key memory, then add assumptions for overhead, COW, buffers, and headroom. Explain why `maxmemory` must not equal the container memory limit.
 
-**Bài 2 — Phân biệt read scale và write scale.** Service có 90% lệnh GET và 10% SET. Đề xuất phương án dùng replica; nêu những trường hợp không thể đọc từ replica vì ứng dụng cần read-after-write. Nếu write throughput mới là nút thắt, đề xuất cách phân vùng key thay vì thêm replica.
+**Exercise 2 — Distinguishing read scaling vs. write scaling.** A service runs 90% `GET` and 10% `SET`. Propose using replicas; note cases where reading from replicas fails because the app needs read-after-write. If write throughput is the bottleneck instead, propose key partitioning rather than adding replicas.
 
-**Bài 3 — Tìm capacity thật.** Bài kiểm thử cho thấy tại 70.000 offered ops/s chỉ hoàn thành 58.000 ops/s, GET p99 là 55 ms và 2% request timeout; tại 45.000 offered ops/s hoàn thành 44.900 ops/s, GET p99 7 ms và không timeout. Với SLO p99 ≤ 10 ms, hãy giải thích vì sao công bố “Redis đạt 70.000 ops/s” là sai và cần thử thêm tải ở khoảng nào.
+**Exercise 3 — Finding true capacity.** Testing shows at 70,000 offered ops/s only 58,000 ops/s complete with GET p99 = 55 ms and 2% timeouts; at 45,000 offered ops/s, 44,900 ops/s complete with GET p99 = 7 ms and zero timeouts. Given SLO p99 ≤ 10 ms, explain why claiming "Redis achieves 70,000 ops/s" is wrong and what load range should be tested next.
 
-**Bài 4 — Redis Cluster.** Ba primary có CPU lần lượt 95%, 40%, 35% dù số hash slot tương đương. Thiết kế cách đo hot key/hot slot, phân tích tác động của `{global}` hash tag và đề xuất các lựa chọn resharding hoặc thay đổi mô hình key.
+**Exercise 4 — Redis Cluster.** Three primaries show CPU at 95%, 40%, and 35% despite roughly equal hash slot counts. Design how to measure hot keys/hot slots, analyze the impact of a `{global}` hash tag, and propose resharding or key-model changes.
 
-**Bài 5 — Runbook.** Viết kế hoạch một ngày thử tải trước nâng cấp: tạo dataset; warmup; tăng tải; chạy `BGSAVE`; mô phỏng failover trong lab; thu thập chỉ số; đưa ra tiêu chí “đạt/chưa đạt”. Trình bày cách kết quả này hỗ trợ lựa chọn giữ nguyên node, tăng RAM hoặc mở rộng Cluster.
+**Exercise 5 — Runbook.** Write a one-day pre-upgrade load test plan: dataset creation; warmup; load ramp; running `BGSAVE`; lab failover simulation; metric collection; and pass/fail criteria. Explain how results guide keeping existing nodes, adding RAM, or scaling out Cluster.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — Key eviction, `maxmemory` và memory ngoài ngưỡng eviction](https://redis.io/docs/latest/reference/eviction/)
-- [Redis — Redis benchmark, concurrency, pipelining và những sai lầm khi đo](https://redis.io/docs/latest/management/optimization/benchmarks/)
-- [Redis — Scaling Redis Cluster và hash slot](https://redis.io/docs/latest/management/scaling/)
+- [Redis — Key eviction, `maxmemory`, and memory outside eviction thresholds](https://redis.io/docs/latest/reference/eviction/)
+- [Redis — Redis benchmarks, concurrency, pipelining, and benchmarking pitfalls](https://redis.io/docs/latest/management/optimization/benchmarks/)
+- [Redis — Scaling Redis Cluster and hash slots](https://redis.io/docs/latest/management/scaling/)
 - [Redis — Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
 - [Redis — INFO command](https://redis.io/docs/latest/commands/info/)
 - [Redis — MEMORY USAGE command](https://redis.io/docs/latest/commands/memory-usage/)

@@ -1,139 +1,139 @@
-# Số lượng phần tử trong mô hình trừu tượng của DSL
+# Element Multiplicity in Abstract DSL Models
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích ý nghĩa của số lượng phần tử (multiplicity hoặc cardinality) trong mô hình trừu tượng của một DSL.
-- Đọc và diễn giải cận dưới, cận trên như 0..1, 1, 0..* và 1..*.
-- Phân biệt số lượng phần tử của một thuộc tính hoặc quan hệ với số lượng đối tượng của một lớp.
-- Xác định khi nào một giá trị là bắt buộc, tùy chọn, đơn lẻ hoặc một tập hợp.
-- Phân biệt multiplicity với kiểu dữ liệu, thứ tự và tính duy nhất của phần tử.
-- Ánh xạ số lượng phần tử trong mô hình trừu tượng với cú pháp DSL và kiểm tra tính hợp lệ của mô hình.
-- Thiết kế các ràng buộc số lượng phù hợp với quy tắc của miền và khả năng mở rộng của ngôn ngữ.
+- Explain the meaning of multiplicity (or cardinality) in the abstract model of a DSL.
+- Read and interpret lower and upper bounds such as `0..1`, `1`, `0..*`, and `1..*`.
+- Distinguish the multiplicity of an attribute or relationship from the total number of objects of a class.
+- Determine when a value is required, optional, single, or a collection.
+- Distinguish multiplicity from data type, ordering, and element uniqueness.
+- Map multiplicity in the abstract model to DSL syntax and model validity checking.
+- Design multiplicity constraints aligned with domain rules and language extensibility.
 
-## 1. Số lượng phần tử trong mô hình trừu tượng là gì?
+## 1. What Is Multiplicity in an Abstract Model?
 
-Mô hình trừu tượng (abstract model hoặc abstract syntax model) mô tả những khái niệm mà DSL biểu diễn và quan hệ giữa chúng. Mô hình có thể gồm lớp, kiểu, thuộc tính, tham chiếu và các ràng buộc. Nó tập trung vào ý nghĩa cấu trúc của chương trình DSL, không phụ thuộc hoàn toàn vào cách người dùng viết văn bản, dùng biểu tượng trực quan hay thao tác qua giao diện.
+An abstract model (or abstract syntax model) describes the concepts a DSL represents and the relationships between them. A model can include classes, types, attributes, references, and constraints. It focuses on the structural meaning of a DSL program, independent of whether users write text, use visual symbols, or interact via a UI.
 
-Một câu hỏi quan trọng khi mô hình hóa là: **mỗi đối tượng được phép có bao nhiêu giá trị hoặc liên kết ở một thuộc tính/quan hệ?** Số lượng phần tử (multiplicity) trả lời câu hỏi đó bằng cách quy định số lượng tối thiểu và tối đa.
+An important question in modeling is: **how many values or links is each object allowed to have for a given attribute or relationship?** Multiplicity answers this question by specifying the minimum and maximum allowed counts.
 
-Ví dụ, trong miền bán hàng:
+For example, in a sales domain:
 
-- Một Đơn hàng phải thuộc về đúng một Khách hàng.
-- Một Đơn hàng phải có ít nhất một Dòng đơn hàng.
-- Một Đơn hàng có thể chưa có Giao dịch thanh toán hoặc có nhiều giao dịch.
-- Một Đơn hàng có thể có hoặc không có ghi chú giao hàng.
+- An Order must belong to exactly one Customer.
+- An Order must have at least one OrderLine.
+- An Order may have no Payment transactions yet or multiple transactions.
+- An Order may or may not have a delivery note.
 
-Những quy tắc này có thể được mô tả bằng multiplicity:
+These rules can be expressed using multiplicity:
 
-| Thuộc tính/quan hệ của Đơn hàng | Số lượng | Ý nghĩa |
+| Attribute/relationship of Order | Multiplicity | Meaning |
 |---|---:|---|
-| customer | 1 | Bắt buộc có đúng một khách hàng |
-| lines | 1..* | Phải có ít nhất một dòng hàng |
-| payments | 0..* | Có thể không có hoặc có nhiều giao dịch |
-| deliveryNote | 0..1 | Có thể không có hoặc có một ghi chú |
+| customer | 1 | Must have exactly one customer |
+| lines | 1..* | Must have at least one line item |
+| payments | 0..* | May have zero or more transactions |
+| deliveryNote | 0..1 | May have zero or one note |
 
-Multiplicity giúp mô hình biểu diễn những giới hạn cấu trúc quan trọng ngay tại nơi khai báo thuộc tính hoặc quan hệ. Nhờ đó, công cụ DSL có thể phát hiện một mô hình thiếu thành phần bắt buộc hoặc chứa quá nhiều giá trị.
+Multiplicity enables the model to express important structural limits right where an attribute or relationship is declared. As a result, DSL tools can detect a model that is missing a required part or contains too many values.
 
-## 2. Cardinality và multiplicity
+## 2. Cardinality and Multiplicity
 
-Trong mô hình hóa phần mềm, hai thuật ngữ cardinality và multiplicity thường được dùng gần nghĩa nhau để nói về số lượng phần tử. Cách dùng có thể khác nhau giữa công cụ hoặc phương pháp mô hình hóa:
+In software modeling, the two terms `cardinality` and `multiplicity` are often used nearly interchangeably to refer to element counts. Usage can differ across tools or modeling methodologies:
 
-- **Multiplicity** thường nhấn mạnh khoảng số lượng được phép tại một thuộc tính hoặc đầu quan hệ, ví dụ 0..1 hoặc 1..*.
-- **Cardinality** thường được dùng để chỉ số lượng phần tử thực tế của một tập hợp hoặc số lượng thể hiện của một quan hệ.
+- **Multiplicity** usually emphasizes the allowed range of counts on an attribute or relationship end, such as `0..1` or `1..*`.
+- **Cardinality** is often used to refer to the actual number of elements in a set or the number of instances in a relationship.
 
-Trong bài học này, multiplicity là quy tắc giới hạn số lượng được mô hình khai báo; cardinality là số phần tử đang có trong một giá trị hoặc liên kết cụ thể. Ví dụ, multiplicity của lines là 1..*, còn cardinality hiện tại của danh sách lines trong một đơn hàng cụ thể có thể là 3.
+In this lesson, multiplicity is the rule declared by the model limiting the count; cardinality is the actual number of elements present in a concrete value or link. For example, the multiplicity of `lines` is `1..*`, whereas the current cardinality of the `lines` list in a specific order might be 3.
 
-Phân biệt này giúp tránh nhầm giữa **giới hạn được phép** và **số lượng đang tồn tại**. Một thuộc tính có multiplicity 1..* không có nghĩa mọi đối tượng luôn có cùng số lượng phần tử; nó chỉ yêu cầu mỗi đối tượng hợp lệ có ít nhất một phần tử.
+This distinction helps avoid confusing **allowed bounds** with **currently existing count**. An attribute with multiplicity `1..*` does not mean every object always has the same number of elements; it only requires each valid object to have at least one element.
 
-## 3. Cận dưới và cận trên
+## 3. Lower and Upper Bounds
 
-Multiplicity thường được viết dưới dạng:
+Multiplicity is typically written in the form:
 
 ~~~text
 lowerBound .. upperBound
 ~~~
 
-Trong đó:
+Where:
 
-- **Cận dưới (lower bound)** là số phần tử ít nhất phải có.
-- **Cận trên (upper bound)** là số phần tử nhiều nhất được phép có.
-- Dấu sao (*) thường biểu thị không giới hạn trên.
+- **Lower bound** is the minimum number of elements that must be present.
+- **Upper bound** is the maximum number of elements allowed.
+- An asterisk (`*`) usually denotes an unbounded upper limit.
 
-Ví dụ:
+Examples:
 
-| Multiplicity | Cận dưới | Cận trên | Ý nghĩa |
+| Multiplicity | Lower bound | Upper bound | Meaning |
 |---|---:|---:|---|
-| 0..1 | 0 | 1 | Không có hoặc có một |
-| 1 | 1 | 1 | Chính xác một |
-| 0..* | 0 | Không giới hạn | Không có hoặc có nhiều |
-| 1..* | 1 | Không giới hạn | Ít nhất một |
-| 2..5 | 2 | 5 | Từ hai đến năm |
-| 3..3 | 3 | 3 | Chính xác ba |
+| 0..1 | 0 | 1 | Zero or one |
+| 1 | 1 | 1 | Exactly one |
+| 0..* | 0 | Unbounded | Zero or more |
+| 1..* | 1 | Unbounded | At least one |
+| 2..5 | 2 | 5 | From two to five |
+| 3..3 | 3 | 3 | Exactly three |
 
-Một số công cụ cho phép viết 1 thay cho 1..1. Các công cụ khác có thể dùng cú pháp riêng, chẳng hạn dấu ? hoặc dấu * trong khai báo collection. Khi đọc mô hình, cần hiểu ý nghĩa của cận dưới và cận trên thay vì chỉ dựa vào ký hiệu.
+Some tools allow writing `1` instead of `1..1`. Other tools may use custom syntax, such as `?` or `*` in collection declarations. When reading a model, understand the meaning of lower and upper bounds rather than relying solely on notation.
 
-### 3.1. Cận dưới bằng 0: phần tử tùy chọn
+### 3.1. Lower Bound of 0: Optional Elements
 
-Nếu cận dưới là 0, đối tượng có thể không có giá trị hoặc liên kết đó.
+If the lower bound is 0, an object may have no value or link for that property.
 
-Ví dụ, một Đơn hàng có thể chưa được gán mã vận đơn:
+For example, an Order might not yet have a tracking code assigned:
 
 ~~~text
 Order
   trackingCode: String [0..1]
 ~~~
 
-Đơn hàng mới tạo có thể chưa có trackingCode. Khi đơn vị vận chuyển tiếp nhận, trường này có thể được gán một giá trị.
+A newly created order may not have a `trackingCode`. Once the carrier picks it up, this field can be assigned a value.
 
-### 3.2. Cận dưới bằng 1: phần tử bắt buộc
+### 3.2. Lower Bound of 1: Required Elements
 
-Nếu cận dưới là 1, đối tượng hợp lệ phải có ít nhất một giá trị hoặc liên kết.
+If the lower bound is 1, a valid object must have at least one value or link.
 
-Ví dụ, một Dòng đơn hàng phải tham chiếu đến đúng một Sản phẩm:
+For example, an OrderLine must reference exactly one Product:
 
 ~~~text
 OrderLine
   product: Product [1]
 ~~~
 
-Một dòng hàng không có sản phẩm sẽ không có ý nghĩa trong miền bán hàng, nên multiplicity 1 thể hiện quy tắc bắt buộc.
+A line item without a product makes no sense in a sales domain, so multiplicity `1` expresses a mandatory rule.
 
-### 3.3. Cận trên bằng 1: tối đa một phần tử
+### 3.3. Upper Bound of 1: At Most One Element
 
-Cận trên bằng 1 giới hạn số lượng ở mức một. Khi cận dưới là 0, thuộc tính có thể vắng mặt; khi cận dưới là 1, thuộc tính phải có đúng một giá trị.
+An upper bound of 1 caps the count at one. When the lower bound is 0, the attribute may be absent; when the lower bound is 1, the attribute must have exactly one value.
 
-### 3.4. Cận trên không giới hạn
+### 3.4. Unbounded Upper Limit
 
-Khi cận trên là *, mô hình không đặt một giới hạn cố định về số lượng phần tử. Điều đó không có nghĩa hệ thống thực tế có thể lưu vô hạn phần tử. Cơ sở dữ liệu, bộ nhớ, hiệu năng, chính sách và giới hạn vận hành vẫn có thể đặt ngưỡng riêng.
+When the upper bound is `*`, the model places no fixed limit on the number of elements. That does not mean the real system can store infinitely many elements. Databases, memory, performance, policies, and operational limits may still impose their own thresholds.
 
-### 3.5. Cận dưới và cận trên phải nhất quán
+### 3.5. Lower and Upper Bounds Must Be Consistent
 
-Một multiplicity hợp lệ phải có cận dưới không âm và cận trên không nhỏ hơn cận dưới. Ví dụ, 3..5 hợp lệ; 5..3 không hợp lệ. Nếu dùng * làm cận trên, nó đại diện cho không giới hạn theo quy ước của mô hình.
+A valid multiplicity must have a non-negative lower bound and an upper bound not less than the lower bound. For example, `3..5` is valid; `5..3` is invalid. If `*` is used as the upper bound, it represents unbounded according to model convention.
 
-## 4. Phân biệt số lượng thuộc tính với số lượng đối tượng
+## 4. Distinguishing Attribute Multiplicity from Object Count
 
-Đây là điểm dễ nhầm khi đọc mô hình lớp hoặc mô hình miền.
+This is a common point of confusion when reading class models or domain models.
 
-Giả sử có lớp Customer và lớp Order. Multiplicity 0..* ở đầu Order của quan hệ Customer–Order thường có nghĩa **mỗi Customer có thể liên kết với không hoặc nhiều Order**. Nó không có nghĩa hệ thống chỉ được tạo tối đa một khách hàng hay tổng số đơn hàng trong hệ thống bị giới hạn.
+Suppose there is a `Customer` class and an `Order` class. A multiplicity of `0..*` at the `Order` end of a `Customer–Order` relationship usually means **each Customer may be linked to zero or many Orders**. It does not mean the system can only create at most one customer or that the total number of orders in the system is capped.
 
-Cần đọc multiplicity tại từng đầu quan hệ theo đối tượng ở đầu đối diện:
+Multiplicity at each relationship end should be read with respect to an object at the opposite end:
 
 ~~~text
 Customer  1  <--------  0..*  Order
 ~~~
 
-Có thể diễn giải:
+This can be interpreted as:
 
-- Mỗi Order gắn với đúng một Customer.
-- Mỗi Customer có thể có không hoặc nhiều Order.
+- Each `Order` is associated with exactly one `Customer`.
+- Each `Customer` may have zero or more `Order`s.
 
-Multiplicity mô tả số liên kết được phép từ một đối tượng trong ngữ cảnh quan hệ. Nó không trực tiếp mô tả tổng số thể hiện của lớp trong toàn hệ thống.
+Multiplicity describes the number of links allowed from a single object in the context of that relationship. It does not directly describe the total number of instances of a class in the entire system.
 
-### 4.1. Multiplicity của thuộc tính
+### 4.1. Multiplicity of Attributes
 
-Một thuộc tính có thể lưu một giá trị hoặc nhiều giá trị:
+An attribute can store a single value or multiple values:
 
 ~~~text
 Customer
@@ -142,11 +142,11 @@ Customer
   phoneNumbers: String [0..*]
 ~~~
 
-Trong ví dụ này, name bắt buộc có đúng một giá trị; email có thể không có hoặc có một giá trị; phoneNumbers là một tập hợp có thể rỗng hoặc có nhiều số điện thoại.
+In this example, `name` must have exactly one value; `email` may have zero or one value; `phoneNumbers` is a collection that may be empty or contain multiple phone numbers.
 
-### 4.2. Multiplicity của quan hệ
+### 4.2. Multiplicity of Relationships
 
-Một quan hệ mô tả liên kết giữa các đối tượng:
+A relationship describes links between objects:
 
 ~~~text
 Order
@@ -155,48 +155,48 @@ Order
   payments: Payment [0..*]
 ~~~
 
-Ở đây, customer, lines và payments là các tham chiếu tới đối tượng khác. Số lượng cho biết một Order có thể hoặc phải liên kết với bao nhiêu đối tượng ở mỗi vai trò.
+Here, `customer`, `lines`, and `payments` are references to other objects. Multiplicity indicates how many objects an `Order` may or must link to in each role.
 
-## 5. Các dạng multiplicity thường gặp trong mô hình DSL
+## 5. Common Multiplicity Patterns in DSL Models
 
-### 5.1. Một-một (one-to-one)
+### 5.1. One-to-One
 
-Một đối tượng ở phía này liên kết với tối đa một đối tượng ở phía kia và ngược lại, theo giới hạn đã chọn.
+An object on one side links to at most one object on the other side, and vice versa, according to the chosen bounds.
 
-Ví dụ, trong một hệ thống giả định, mỗi Hồ sơ cá nhân có đúng một Tài khoản đăng nhập và mỗi Tài khoản đăng nhập thuộc đúng một Hồ sơ cá nhân:
+For example, in a hypothetical system, each Personal Profile has exactly one Login Account and each Login Account belongs to exactly one Personal Profile:
 
 ~~~text
 Profile.account: Account [1]
 Account.profile: Profile [1]
 ~~~
 
-Quan hệ một-một cần được xác định rõ cả hai đầu. Nếu một đầu là 0..1, đối tượng tương ứng có thể tồn tại mà chưa có liên kết.
+A one-to-one relationship must be clearly specified at both ends. If one end is `0..1`, the corresponding object can exist without the link.
 
-### 5.2. Một-nhiều (one-to-many)
+### 5.2. One-to-Many
 
-Một đối tượng có thể liên kết với nhiều đối tượng khác, trong khi mỗi đối tượng ở phía nhiều chỉ thuộc về một đối tượng ở phía một.
+One object can link to multiple other objects, while each object on the "many" side belongs to only one object on the "one" side.
 
-Ví dụ:
+Example:
 
 ~~~text
 Customer.orders: Order [0..*]
 Order.customer: Customer [1]
 ~~~
 
-Một khách hàng có thể chưa có đơn hàng hoặc có nhiều đơn hàng; mỗi đơn hàng thuộc về đúng một khách hàng.
+A customer may have no orders yet or many orders; each order belongs to exactly one customer.
 
-### 5.3. Nhiều-nhiều (many-to-many)
+### 5.3. Many-to-Many
 
-Một đối tượng ở mỗi phía có thể liên kết với nhiều đối tượng ở phía còn lại.
+An object on each side can link to multiple objects on the other side.
 
-Ví dụ, một Sinh viên có thể đăng ký nhiều Khóa học và một Khóa học có thể có nhiều Sinh viên:
+For example, a Student can enroll in multiple Courses and a Course can have multiple Students:
 
 ~~~text
 Student.courses: Course [0..*]
 Course.students: Student [0..*]
 ~~~
 
-Nếu quan hệ có dữ liệu riêng như ngày đăng ký, điểm số hoặc trạng thái, nên mô hình hóa nó thành một lớp liên kết, chẳng hạn Enrollment:
+If the relationship carries its own data such as registration date, grade, or status, it should be modeled as an association class, such as `Enrollment`:
 
 ~~~text
 Student.enrollments: Enrollment [0..*]
@@ -206,16 +206,16 @@ Enrollment.course: Course [1]
 Enrollment.registeredAt: DateTime [1]
 ~~~
 
-Cách này giúp biểu diễn thuộc tính và vòng đời của chính quan hệ đăng ký.
+This makes it possible to represent the attributes and lifecycle of the enrollment relationship itself.
 
-## 6. Số lượng phần tử và kiểu dữ liệu
+## 6. Multiplicity and Data Types
 
-Kiểu dữ liệu và multiplicity là hai khía cạnh khác nhau:
+Data type and multiplicity are two distinct dimensions:
 
-- **Kiểu dữ liệu** cho biết một giá trị thuộc loại nào, ví dụ String, Integer, Date hoặc Customer.
-- **Multiplicity** cho biết có bao nhiêu giá trị thuộc loại đó được phép hoặc bắt buộc xuất hiện.
+- **Data type** tells what kind of value is involved, such as `String`, `Integer`, `Date`, or `Customer`.
+- **Multiplicity** tells how many values of that type are allowed or required to appear.
 
-Ví dụ:
+Example:
 
 ~~~text
 email: String [0..1]
@@ -223,69 +223,69 @@ tags: String [0..*]
 quantity: Integer [1]
 ~~~
 
-email có kiểu String và tối đa một giá trị; tags có nhiều giá trị String; quantity có đúng một giá trị Integer.
+`email` has type `String` and at most one value; `tags` has multiple `String` values; `quantity` has exactly one `Integer` value.
 
-Không nên nhầm một thuộc tính có kiểu collection với multiplicity của thuộc tính. Ví dụ, khai báo tags: List<String> đã nói kiểu của giá trị là danh sách chuỗi, nhưng vẫn cần xác định danh sách có được rỗng không, có giới hạn số phần tử không và có cho phép trùng lặp không.
+Do not confuse a collection-typed attribute with attribute multiplicity. For example, declaring `tags: List<String>` already states the value's type is a list of strings, yet it still needs to be specified whether the list may be empty, whether there is a maximum element count, and whether duplicates are allowed.
 
-### 6.1. Optional không đồng nghĩa với collection rỗng
+### 6.1. Optional Is Not Equivalent to an Empty Collection
 
-Hai trường hợp sau có thể khác nhau:
+The following two cases can differ:
 
-- Một thuộc tính tùy chọn không có giá trị.
-- Một thuộc tính collection tồn tại nhưng không có phần tử.
+- An optional attribute has no value.
+- A collection attribute exists but has zero elements.
 
-Ví dụ:
+Example:
 
 ~~~text
 middleName: String [0..1]
 phoneNumbers: String [0..*]
 ~~~
 
-middleName có thể vắng mặt; phoneNumbers có thể là collection rỗng. Trong triển khai, trạng thái vắng mặt có thể được biểu diễn bằng null, Optional, trường không có trong JSON hoặc một cơ chế khác. Collection rỗng thường được biểu diễn bằng danh sách hoặc tập hợp có kích thước 0.
+`middleName` can be absent; `phoneNumbers` can be an empty collection. In an implementation, absence may be represented by `null`, `Optional`, an omitted JSON field, or another mechanism. An empty collection is usually represented by a list or set of size 0.
 
-Không nên gộp hai trạng thái này nếu miền cần phân biệt “chưa cung cấp” với “đã cung cấp danh sách nhưng hiện không có phần tử”.
+Do not conflate these two states if the domain needs to distinguish "not provided" from "a list was provided, currently containing no elements."
 
-### 6.2. Optional và giá trị null
+### 6.2. Optional and Null Values
 
-Multiplicity 0..1 không bắt buộc phải được triển khai bằng null. Nó chỉ quy định rằng có thể không có giá trị. Một hệ thống kiểu có thể biểu diễn bằng Optional<T>, kiểu nullable hoặc một cấu trúc khác.
+Multiplicity `0..1` does not mandate implementation via `null`. It simply specifies that a value may be absent. A type system can represent it using `Optional<T>`, a nullable type, or another construct.
 
-Nếu dùng null, cần xác định null có nghĩa là chưa biết, chưa cung cấp, không áp dụng hay bị xóa. Những ý nghĩa này không phải lúc nào cũng giống nhau.
+If `null` is used, define whether `null` means unknown, not provided, not applicable, or deleted. These meanings are not always identical.
 
-### 6.3. Kiểu collection và multiplicity
+### 6.3. Collection Types and Multiplicity
 
-Một số kiểu collection thường gặp:
+Common collection types:
 
-| Kiểu collection | Cho phép trùng lặp? | Có giữ thứ tự? | Ví dụ sử dụng |
+| Collection type | Duplicates allowed? | Order preserved? | Example usage |
 |---|---|---|---|
-| Set | Không | Thường không | Tập quyền truy cập |
-| Bag / Multiset | Có | Không nhất thiết | Các mặt hàng có thể lặp |
-| Sequence / List | Có | Có | Các bước trong quy trình |
-| Ordered Set | Không | Có | Danh sách mã duy nhất theo thứ tự |
+| Set | No | Usually no | Set of access permissions |
+| Bag / Multiset | Yes | Not necessarily | Items that can repeat |
+| Sequence / List | Yes | Yes | Steps in a workflow |
+| Ordered Set | No | Yes | Ordered list of unique codes |
 
-Multiplicity cho biết số lượng phần tử, còn kiểu collection xác định thêm cách tổ chức và quy tắc phần tử.
+Multiplicity specifies the number of elements, while the collection type further specifies element organization and rules.
 
-## 7. Thứ tự và tính duy nhất không phải multiplicity
+## 7. Ordering and Uniqueness Are Not Multiplicity
 
-Một mô hình có multiplicity 1..* vẫn chưa cho biết các phần tử có được trùng lặp hay không hoặc thứ tự có quan trọng hay không.
+A model with multiplicity `1..*` still does not state whether elements may repeat or whether order matters.
 
-### 7.1. Tính duy nhất (unique)
+### 7.1. Uniqueness
 
-Nếu một collection là unique, cùng một phần tử không được xuất hiện nhiều lần theo định nghĩa so sánh của mô hình. Nếu không unique, phần tử có thể lặp.
+If a collection is unique, the same element cannot appear multiple times according to the model's equality definition. If not unique, elements may repeat.
 
-Ví dụ:
+Examples:
 
-- roles có thể là tập hợp unique vì một người không cần có cùng một vai trò lặp nhiều lần.
-- orderLines có thể cho phép hai dòng cùng tham chiếu một sản phẩm nhưng có thể khác giá, khuyến mại hoặc ghi chú.
+- `roles` may be a unique set because a person does not need the same role repeated multiple times.
+- `orderLines` may allow two lines referencing the same product if they differ in price, promotion, or note.
 
-Cần xác định “trùng” nghĩa là cùng định danh đối tượng, cùng giá trị hay cùng toàn bộ nội dung. Với đối tượng có định danh, hai đối tượng khác nhau có thể có các thuộc tính giống hệt nhau mà vẫn không phải cùng một phần tử.
+Define whether "duplicate" means identical object identity, identical value, or identical full contents. For objects with identity, two distinct objects may have identical attributes and still not be the same element.
 
-### 7.2. Thứ tự (ordered)
+### 7.2. Ordering
 
-Nếu collection là ordered, vị trí phần tử có ý nghĩa. Ví dụ, các bước trong quy trình phê duyệt phải giữ thứ tự thực hiện. Nếu collection không ordered, công cụ không nên giả định phần tử đầu tiên hay phần tử cuối cùng có ý nghĩa đặc biệt.
+If a collection is ordered, element position carries meaning. For example, steps in an approval workflow must maintain execution order. If a collection is unordered, tools should not assume the first or last element has special significance.
 
-### 7.3. Kết hợp multiplicity, ordered và unique
+### 7.3. Combining Multiplicity, Ordered, and Unique
 
-Một mô hình có thể mô tả các thuộc tính độc lập:
+A model can describe these orthogonal properties:
 
 ~~~text
 approvalSteps: ApprovalStep [1..*]
@@ -301,13 +301,13 @@ lineItems: Product [0..*]
   unique = false
 ~~~
 
-Các tên thuộc tính trên chỉ là ký hiệu minh họa. Ngôn ngữ mô hình hoặc công cụ DSL thực tế có thể biểu diễn ordered và unique bằng cách khác.
+The property names above are illustrative notation. An actual modeling language or DSL tool may represent `ordered` and `unique` differently.
 
-## 8. Biểu diễn multiplicity trong mô hình trừu tượng
+## 8. Representing Multiplicity in an Abstract Model
 
-Mô hình trừu tượng có thể được biểu diễn bằng class diagram, metamodel, cấu trúc dữ liệu hoặc mô hình đối tượng. Một khai báo thuộc tính thường gồm tên, kiểu và giới hạn số lượng.
+An abstract model can be represented by a class diagram, metamodel, data structure, or object model. An attribute declaration typically consists of name, type, and count bounds.
 
-Ví dụ mô hình miền:
+Domain model example:
 
 ~~~text
 class Order {
@@ -325,29 +325,29 @@ class OrderLine {
 }
 ~~~
 
-Mô hình này cho biết:
+This model states:
 
-- Mỗi Order có đúng một id và một customer.
-- Mỗi Order có ít nhất một OrderLine.
-- Mỗi Order có thể có không hoặc nhiều Payment.
-- note có thể vắng mặt.
-- Mỗi OrderLine phải tham chiếu một Product, có quantity và unitPrice.
+- Each `Order` has exactly one `id` and one `customer`.
+- Each `Order` has at least one `OrderLine`.
+- Each `Order` may have zero or more `Payment`s.
+- `note` may be absent.
+- Each `OrderLine` must reference a `Product`, and have `quantity` and `unitPrice`.
 
-### 8.1. Multiplicity trong mô hình lớp
+### 8.1. Multiplicity in Class Models
 
-Trong UML, multiplicity thường được ghi ở đầu thuộc tính hoặc đầu quan hệ, chẳng hạn 1, 0..1, 0..* và 1..*. Với quan hệ hai lớp, phải đọc multiplicity tại đúng đầu liên kết.
+In UML, multiplicity is typically written on an attribute or at the end of a relationship, such as `1`, `0..1`, `0..*`, and `1..*`. With binary associations, multiplicity must be read at the appropriate link end.
 
-Ví dụ:
+Example:
 
 ~~~text
 Customer "1" -------- "0..*" Order
 ~~~
 
-Có thể đọc từ phía Order: mỗi Order gắn với đúng một Customer. Đọc từ phía Customer: mỗi Customer liên kết với không hoặc nhiều Order.
+Reading from the `Order` side: each `Order` is attached to exactly one `Customer`. Reading from the `Customer` side: each `Customer` is linked with zero or more `Order`s.
 
-### 8.2. Multiplicity trong metamodel
+### 8.2. Multiplicity in Metamodels
 
-Metamodel mô tả cấu trúc của các mô hình được tạo ra bằng DSL. Ví dụ, metamodel của DSL quy tắc có thể có các lớp Rule, Condition và Action:
+A metamodel describes the structure of models created with a DSL. For example, the metamodel of a rule DSL might have classes `Rule`, `Condition`, and `Action`:
 
 ~~~text
 Rule
@@ -357,24 +357,24 @@ Rule
   description: String [0..1]
 ~~~
 
-Mỗi Rule phải có tên, ít nhất một điều kiện và ít nhất một hành động; mô tả là tùy chọn. Khi người dùng viết một rule không có action, mô hình được tạo ra vi phạm multiplicity và cần bị từ chối hoặc yêu cầu bổ sung.
+Each `Rule` must have a name, at least one condition, and at least one action; description is optional. When a user writes a rule without any action, the resulting model violates multiplicity and must be rejected or require completion.
 
-### 8.3. Containment và tham chiếu
+### 8.3. Containment and References
 
-Một metamodel có thể phân biệt quan hệ chứa (containment) với tham chiếu thông thường:
+A metamodel may distinguish containment relationships from ordinary references:
 
-- Quan hệ chứa thể hiện một đối tượng con thuộc cấu trúc sở hữu của đối tượng cha.
-- Tham chiếu thông thường liên kết đến đối tượng khác mà không nhất thiết sở hữu vòng đời của nó.
+- Containment indicates that a child object belongs to the parent's ownership structure.
+- An ordinary reference links to another object without necessarily owning its lifecycle.
 
-Ví dụ, Rule có thể chứa các Condition và Action. Nhưng Rule có thể tham chiếu đến một kiểu miền hoặc một schema dùng chung mà không sở hữu chúng.
+For example, a `Rule` may contain `Condition` and `Action` nodes. Yet a `Rule` may reference a domain type or shared schema without owning it.
 
-Multiplicity vẫn cần được khai báo cho cả quan hệ chứa và tham chiếu. Việc một quan hệ là containment không tự quyết định số lượng phần tử.
+Multiplicity still must be declared for both containment and references. Whether a relationship is containment does not automatically determine the element count.
 
-## 9. Ánh xạ multiplicity từ cú pháp DSL sang mô hình
+## 9. Mapping Multiplicity from DSL Syntax to the Model
 
-Cú pháp cụ thể (concrete syntax) là cách người dùng viết hoặc thao tác với DSL. Mô hình trừu tượng lưu cấu trúc và ý nghĩa sau khi phân tích. Hai phần cần thống nhất về số lượng phần tử.
+Concrete syntax is how users write or interact with the DSL. The abstract model stores the structure and meaning after parsing. The two must agree on element counts.
 
-Giả sử DSL có cú pháp:
+Suppose a DSL has the syntax:
 
 ~~~text
 rule "free_shipping" {
@@ -383,7 +383,7 @@ rule "free_shipping" {
 }
 ~~~
 
-Mô hình trừu tượng có thể là:
+The abstract model might be:
 
 ~~~text
 Rule
@@ -392,9 +392,9 @@ Rule
   action: Action [1]
 ~~~
 
-Ở đây, grammar yêu cầu đúng một tên, một điều kiện và một hành động; metamodel cũng yêu cầu multiplicity 1 cho ba thuộc tính tương ứng.
+Here, the grammar requires exactly one name, one condition, and one action; the metamodel likewise requires multiplicity `1` for the three corresponding attributes.
 
-Nếu DSL cho phép nhiều điều kiện:
+If the DSL allows multiple conditions:
 
 ~~~text
 rule "priority_shipping" {
@@ -405,7 +405,7 @@ rule "priority_shipping" {
 }
 ~~~
 
-Metamodel có thể dùng:
+The metamodel can use:
 
 ~~~text
 Rule
@@ -413,118 +413,118 @@ Rule
   action: Action [1]
 ~~~
 
-Một luật phải có ít nhất một điều kiện, có thể có nhiều điều kiện và chỉ có một hành động chính.
+A rule must have at least one condition, may have many conditions, and has only one primary action.
 
-### 9.1. Grammar lặp và multiplicity
+### 9.1. Grammar Repetition and Multiplicity
 
-Nếu grammar cho phép một hoặc nhiều phần tử:
+If the grammar permits one or more elements:
 
 ~~~text
 conditionList ::= condition { "and" condition }
 ~~~
 
-thì multiplicity tương ứng thường là 1..*. Nếu grammar cho phép không hoặc nhiều:
+then the corresponding multiplicity is typically `1..*`. If the grammar permits zero or more:
 
 ~~~text
 conditionList ::= { condition }
 ~~~
 
-thì multiplicity thường là 0..*.
+then the multiplicity is typically `0..*`.
 
-Ký hiệu cụ thể phụ thuộc biến thể EBNF, nhưng nguyên tắc là số lần xuất hiện trong grammar cần phù hợp với giới hạn của mô hình.
+Specific notation depends on the EBNF variant, but the principle is that the number of occurrences allowed in the grammar should align with the bounds of the model.
 
-### 9.2. Không đồng nhất cú pháp với mô hình
+### 9.2. Syntax and Model Do Not Have to Match Identically
 
-Một cú pháp có thể dùng dấu ngoặc hoặc dấu phẩy để biểu diễn collection, trong khi mô hình chỉ lưu danh sách các đối tượng. Ngược lại, mô hình có thể có thuộc tính được hệ thống tự sinh hoặc mặc định mà người dùng không cần viết trực tiếp.
+Syntax may use brackets or commas to represent a collection, whereas the model simply stores a list of objects. Conversely, the model may have attributes that are system-generated or defaulted without the user writing them directly.
 
-Ví dụ, nếu mỗi Rule tự có ID do công cụ cấp, metamodel có thể quy định id [1] dù cú pháp nguồn không có trường id. Đây là giá trị do hệ thống tạo, không phải thành phần bị thiếu trong DSL source.
+For example, if each `Rule` automatically gets a tool-assigned ID, the metamodel may specify `id [1]` even though the source syntax has no `id` field. This is a system-generated value, not a missing element in the DSL source.
 
-### 9.3. Khi grammar và metamodel không khớp
+### 9.3. When Grammar and Metamodel Mismatch
 
-Có hai dạng sai lệch thường gặp:
+Two common discrepancies occur:
 
-- Grammar cho phép danh sách rỗng nhưng metamodel yêu cầu ít nhất một phần tử.
-- Grammar yêu cầu một thành phần nhưng metamodel lại cho phép vắng mặt.
+- The grammar allows an empty list while the metamodel requires at least one element.
+- The grammar requires a component while the metamodel allows it to be absent.
 
-Sai lệch có thể làm parser tạo ra mô hình không hợp lệ hoặc khiến người dùng viết cú pháp được parser chấp nhận nhưng bị validator từ chối. Cần quyết định rõ lớp nào chịu trách nhiệm kiểm tra và thông báo lỗi nên xuất hiện ở đâu.
+A mismatch can cause the parser to produce an invalid model, or allow users to write syntax accepted by the parser only to be rejected by the validator. Decide clearly which layer is responsible for checking and where error messages should appear.
 
-## 10. Kiểm tra multiplicity và tính hợp lệ của mô hình
+## 10. Checking Multiplicity and Model Validity
 
-Sau khi parser tạo mô hình trừu tượng, validator có thể kiểm tra số lượng phần tử.
+After the parser creates the abstract model, the validator can check element counts.
 
-Với một thuộc tính có cận dưới L và cận trên U, số lượng hiện tại n hợp lệ khi:
+For an attribute with lower bound `L` and upper bound `U`, the current count `n` is valid when:
 
 ~~~text
 L <= n <= U
 ~~~
 
-Nếu U là *, chỉ cần kiểm tra n >= L.
+If `U` is `*`, only `n >= L` needs to be checked.
 
-Ví dụ:
+Examples:
 
-| Thuộc tính | Multiplicity | Số phần tử hiện có | Kết quả |
+| Attribute | Multiplicity | Current count | Result |
 |---|---:|---:|---|
-| Rule.name | 1 | 1 | Hợp lệ |
-| Rule.conditions | 1..* | 0 | Không hợp lệ |
-| Rule.actions | 1..* | 2 | Hợp lệ |
-| Order.payments | 0..* | 0 | Hợp lệ |
-| Order.note | 0..1 | 2 | Không hợp lệ |
+| Rule.name | 1 | 1 | Valid |
+| Rule.conditions | 1..* | 0 | Invalid |
+| Rule.actions | 1..* | 2 | Valid |
+| Order.payments | 0..* | 0 | Valid |
+| Order.note | 0..1 | 2 | Invalid |
 
-### 10.1. Kiểm tra khi phân tích hay khi xác thực mô hình?
+### 10.1. Check During Parsing or During Model Validation?
 
-Một số ràng buộc số lượng có thể được grammar bảo đảm. Ví dụ, grammar yêu cầu một biểu thức sau dấu bằng thì parser không thể tạo phép gán thiếu biểu thức.
+Some count constraints can be enforced by the grammar. For instance, if the grammar requires an expression after `=`, the parser cannot produce an assignment missing an expression.
 
-Những ràng buộc khác phù hợp hơn với validator trên mô hình, đặc biệt khi:
+Other constraints are better suited to a model validator, especially when:
 
-- Mô hình được tạo từ nhiều nguồn.
-- Thành phần được bổ sung qua API hoặc giao diện trực quan.
-- Số lượng phụ thuộc vào cấu hình hoặc schema.
-- Cần báo lỗi theo khái niệm mô hình thay vì theo ký tự nguồn.
+- The model is constructed from multiple sources.
+- Elements are added via API or visual interface.
+- Counts depend on configuration or schema.
+- Errors need to be reported in terms of model concepts rather than source characters.
 
-Có thể kiểm tra multiplicity ở nhiều lớp để bảo vệ các ranh giới khác nhau, nhưng không nên đưa ra thông báo mâu thuẫn.
+Multiplicity can be checked across multiple layers to protect different boundaries, but contradictory error messages should be avoided.
 
-### 10.2. Thời điểm kiểm tra
+### 10.2. Timing of Checks
 
-Multiplicity có thể được kiểm tra:
+Multiplicity can be checked:
 
-- Khi người dùng đang soạn DSL để phản hồi sớm.
-- Sau khi parse để xác nhận AST/metamodel.
-- Khi lưu mô hình vào kho dữ liệu.
-- Trước khi thực thi hoặc sinh mã.
-- Khi dữ liệu runtime được nạp hoặc thay đổi.
+- While the user is authoring the DSL for early feedback.
+- After parsing to verify the AST/metamodel.
+- When saving the model to a repository.
+- Before execution or code generation.
+- When runtime data is loaded or modified.
 
-Với quy tắc cấu trúc tĩnh, kiểm tra càng sớm càng giúp người dùng sửa lỗi thuận tiện. Với dữ liệu động, vẫn cần kiểm tra lại tại thời điểm sử dụng.
+For static structural rules, earlier checking makes fixing errors easier for users. For dynamic data, re-checking at time of use is still necessary.
 
-### 10.3. Thông báo lỗi nên nêu giới hạn
+### 10.3. Error Messages Should State Bounds
 
-Thông báo tốt cho biết thuộc tính nào vi phạm, số lượng mong đợi và số lượng thực tế.
+Good error messages specify which attribute failed, the expected count, and the actual count.
 
-Ví dụ:
-
-~~~text
-Rule "free_shipping" không hợp lệ:
-  conditions yêu cầu ít nhất 1 phần tử nhưng hiện có 0.
-  Hãy thêm một điều kiện sau từ khóa when.
-~~~
-
-Hoặc:
+Example:
 
 ~~~text
-Order "ORD-204" chỉ được có tối đa 1 deliveryNote,
-nhưng mô hình hiện có 2 giá trị.
+Rule "free_shipping" is invalid:
+  conditions requires at least 1 element but currently has 0.
+  Add a condition after the when keyword.
 ~~~
 
-Thông báo theo miền giúp người viết hiểu điều gì cần sửa thay vì chỉ thấy một lỗi kiểu dữ liệu chung.
+Or:
 
-## 11. Ràng buộc số lượng phức tạp hơn
+~~~text
+Order "ORD-204" may have at most 1 deliveryNote,
+but the model currently has 2 values.
+~~~
 
-Multiplicity cơ bản chỉ giới hạn số lượng của một thuộc tính hoặc quan hệ. Nhiều quy tắc miền cần phối hợp nhiều thuộc tính hoặc phụ thuộc vào điều kiện.
+Domain-oriented messages help authors understand what to fix rather than seeing only a generic data-type error.
 
-### 11.1. Ràng buộc chính xác một trong nhiều lựa chọn
+## 11. More Complex Count Constraints
 
-Giả sử một phương thức giao hàng cần có đúng một trong hai thông tin: địa chỉ giao tận nơi hoặc điểm nhận hàng.
+Basic multiplicity only bounds the count of a single attribute or relationship. Many domain rules require coordinating multiple attributes or depending on conditions.
 
-Hai thuộc tính riêng có thể có multiplicity 0..1:
+### 11.1. Exactly-One-of-Many Constraint
+
+Suppose a delivery method requires exactly one of two pieces of information: a street delivery address or a pickup point.
+
+Each individual attribute can have multiplicity `0..1`:
 
 ~~~text
 Delivery
@@ -532,54 +532,54 @@ Delivery
   pickupPoint: PickupPoint [0..1]
 ~~~
 
-Nhưng chỉ hai multiplicity này chưa bảo đảm có đúng một giá trị. Chúng cho phép cả hai cùng vắng mặt hoặc cả hai cùng xuất hiện.
+However, those two multiplicities alone do not guarantee exactly one value is present. They permit both to be absent or both to be present.
 
-Cần thêm ràng buộc:
+An additional constraint is needed:
 
 ~~~text
 exactlyOne(address, pickupPoint)
 ~~~
 
-Ràng buộc này là minh họa cho một quy tắc ngữ nghĩa bổ sung. Công cụ thực tế có thể dùng OCL, constraint language hoặc mã validator.
+This constraint illustrates an additional semantic rule. Actual tools may use OCL, a constraint language, or validator code.
 
-### 11.2. Ràng buộc phụ thuộc điều kiện
+### 11.2. Conditional Constraints
 
-Ví dụ, nếu đơn hàng có trạng thái SHIPPED thì phải có ít nhất một mã vận đơn:
+For example, if an order has status `SHIPPED`, it must have at least one tracking code:
 
 ~~~text
 if order.status == SHIPPED
 then order.trackingCodes.size >= 1
 ~~~
 
-Multiplicity của trackingCodes có thể là 0..* vì trước khi giao hàng danh sách có thể rỗng. Quy tắc điều kiện mới bắt buộc có phần tử khi trạng thái thay đổi.
+The multiplicity of `trackingCodes` can be `0..*` because before shipping the list may be empty. The conditional rule enforces having elements once the state changes.
 
-### 11.3. Ràng buộc tổng số lượng
+### 11.3. Aggregate Count Constraints
 
-Một đơn hàng có thể giới hạn tối đa 100 dòng hàng:
+An order might limit line items to at most 100:
 
 ~~~text
 order.lines.size <= 100
 ~~~
 
-Đây có thể được biểu diễn trực tiếp bằng multiplicity 1..100 nếu giới hạn luôn áp dụng. Nếu giới hạn thay đổi theo loại khách hàng hoặc chính sách, cần validator phụ thuộc ngữ cảnh.
+This can be expressed directly via multiplicity `1..100` if the limit always applies. If the limit varies by customer tier or policy, a context-aware validator is needed.
 
-### 11.4. Ràng buộc giữa các đầu quan hệ
+### 11.4. Constraints Between Relationship Ends
 
-Trong quan hệ hai chiều, số lượng liên kết phải nhất quán. Nếu Order.customer trỏ tới Customer A thì Customer A.orders phải phản ánh Order đó nếu mô hình duy trì cả hai đầu tham chiếu.
+In a bidirectional relationship, link counts must stay consistent. If `Order.customer` points to `Customer A`, then `Customer A.orders` must reflect that `Order` if the model maintains both ends of the reference.
 
-Một mô hình cần quy định một đầu là nguồn chuẩn hay cả hai đầu đều được cập nhật đồng bộ. Nếu không, có thể xuất hiện quan hệ không nhất quán.
+A model must specify whether one end is the source of truth or both ends are updated synchronously. Otherwise, inconsistent relationships can arise.
 
-### 11.5. Multiplicity và khóa duy nhất
+### 11.5. Multiplicity and Unique Keys
 
-Multiplicity 1..* không bảo đảm các phần tử khác nhau. Nếu một danh sách cần không trùng lặp, cần thêm quy tắc unique. Nếu mỗi phần tử phải có mã duy nhất, cần ràng buộc uniqueness trên thuộc tính định danh.
+Multiplicity `1..*` does not guarantee distinct elements. If a list must have no duplicates, add a uniqueness rule. If each element must have a unique code, add a uniqueness constraint on the identifier attribute.
 
-Ví dụ, một Rule có thể có 1..* conditions và yêu cầu mỗi condition có ID riêng. Số lượng và tính duy nhất là hai ràng buộc độc lập.
+For example, a `Rule` may have `1..*` conditions and require each condition to have its own ID. Count and uniqueness are two independent constraints.
 
-## 12. Cách triển khai multiplicity trong công cụ DSL
+## 12. Implementing Multiplicity in DSL Tooling
 
-### 12.1. Lưu cận dưới và cận trên trong metamodel
+### 12.1. Storing Lower and Upper Bounds in the Metamodel
 
-Một công cụ có thể biểu diễn multiplicity như hai số nguyên:
+A tool can represent multiplicity as two integers:
 
 ~~~text
 Multiplicity {
@@ -588,9 +588,9 @@ Multiplicity {
 }
 ~~~
 
-Giá trị upperBound vắng mặt có thể biểu thị không giới hạn. Một số framework dùng giá trị đặc biệt như -1 cho cận trên không giới hạn; cần theo đúng quy ước của framework.
+An absent `upperBound` value can represent unbounded. Some frameworks use a sentinel value such as `-1` for an unbounded upper limit; follow the framework's convention consistently.
 
-Ví dụ:
+Examples:
 
 ~~~text
 Multiplicity(0, 1)
@@ -599,9 +599,9 @@ Multiplicity(0, unbounded)
 Multiplicity(1, unbounded)
 ~~~
 
-### 12.2. Hàm kiểm tra số lượng
+### 12.2. Count Validation Function
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 function validateMultiplicity(values, lower, upper):
@@ -616,29 +616,29 @@ function validateMultiplicity(values, lower, upper):
     return success
 ~~~
 
-Với thuộc tính đơn, có thể quy đổi số lượng thành 0 hoặc 1 tùy việc giá trị có tồn tại hay không. Với collection, dùng kích thước hiện tại.
+For single-valued attributes, the count can be normalized to `0` or `1` depending on whether a value exists. For collections, use the current size.
 
-### 12.3. Kiểm tra đầu vào trước khi tạo mô hình
+### 12.3. Checking Input Before Constructing the Model
 
-Một parser có thể phát hiện thiếu thành phần bắt buộc ngay trong cú pháp. Nhưng nếu mô hình được tạo bằng API, validator cần kiểm tra lại trước khi lưu hoặc thực thi.
+A parser can detect missing required elements directly in syntax. However, if a model is built via an API, the validator must re-check before saving or executing.
 
-Không nên chỉ dựa vào giao diện người dùng để bảo đảm multiplicity. API, importer, plugin hoặc mã sinh tự động cũng có thể tạo mô hình; tất cả các đường vào cần tuân theo cùng một quy tắc.
+Do not rely solely on the UI to enforce multiplicity. APIs, importers, plugins, or generated code can also create models; every entry path must follow the same rules.
 
-### 12.4. Hỗ trợ sinh biểu mẫu và editor
+### 12.4. Supporting Form and Editor Generation
 
-Multiplicity có thể giúp công cụ tự sinh giao diện:
+Multiplicity can help tools auto-generate user interfaces:
 
-- 1: hiển thị trường bắt buộc đơn.
-- 0..1: hiển thị trường đơn không bắt buộc.
-- 0..*: cho phép danh sách rỗng và thêm nhiều phần tử.
-- 1..*: yêu cầu ít nhất một mục.
-- 2..5: giới hạn số mục có thể thêm.
+- `1`: display a required single field.
+- `0..1`: display an optional single field.
+- `0..*`: allow an empty list and adding multiple items.
+- `1..*`: require at least one item.
+- `2..5`: limit how many items can be added.
 
-Editor có thể dùng cận dưới để cảnh báo khi còn thiếu phần tử và cận trên để vô hiệu hóa nút thêm. Tuy nhiên, giao diện chỉ hỗ trợ trải nghiệm; validator phía mô hình vẫn phải thực thi quy tắc.
+Editors can use the lower bound to warn when items are missing and the upper bound to disable the add button. However, the UI only assists the experience; model-side validators must still enforce the rules.
 
-## 13. Ví dụ tổng hợp: mô hình DSL cho quy trình phê duyệt
+## 13. Comprehensive Example: Approval Workflow DSL Model
 
-Giả sử DSL mô tả quy trình phê duyệt yêu cầu mua hàng. Mô hình trừu tượng gồm Process, Step, Approver và Condition.
+Suppose a DSL describes a purchase-request approval workflow. The abstract model consists of `Process`, `Step`, `Approver`, and `Condition`.
 
 ~~~text
 Process
@@ -659,17 +659,17 @@ Condition
   expression: BooleanExpression [1]
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- Mỗi Process có đúng một tên.
-- Mỗi Process phải có ít nhất một Step.
-- Description có thể không có.
-- Mỗi Step phải có ít nhất một Approver.
-- Một Step có thể không có điều kiện bổ sung hoặc có nhiều Condition.
-- Timeout là tùy chọn.
-- Mỗi Condition phải chứa đúng một biểu thức điều kiện.
+- Each `Process` has exactly one name.
+- Each `Process` must have at least one `Step`.
+- `Description` may be omitted.
+- Each `Step` must have at least one `Approver`.
+- A `Step` may have no extra conditions or multiple `Condition`s.
+- `Timeout` is optional.
+- Each `Condition` must contain exactly one condition expression.
 
-### 13.1. Cú pháp DSL minh họa
+### 13.1. Illustrative DSL Syntax
 
 ~~~text
 process "purchase_approval" {
@@ -684,129 +684,129 @@ process "purchase_approval" {
 }
 ~~~
 
-Parser có thể tạo một Process với một Step. Step có một Approver, hai Condition và một Timeout.
+The parser can construct a `Process` with one `Step`. The `Step` has one `Approver`, two `Condition`s, and one `Timeout`.
 
-### 13.2. Các mô hình không hợp lệ
+### 13.2. Invalid Models
 
-| Trường hợp | Quy tắc bị vi phạm |
+| Case | Violated rule |
 |---|---|
-| Process không có Step | steps yêu cầu 1..* |
-| Step không có Approver | approvers yêu cầu 1..* |
-| Step có hai giá trị timeout | timeout chỉ cho phép 0..1 |
-| Condition không có expression | expression yêu cầu 1 |
-| Process có hai tên | name chỉ cho phép 1 |
+| `Process` without `Step` | `steps` requires `1..*` |
+| `Step` without `Approver` | `approvers` requires `1..*` |
+| `Step` with two timeout values | `timeout` allows only `0..1` |
+| `Condition` without `expression` | `expression` requires `1` |
+| `Process` with two names | `name` allows only `1` |
 
-### 13.3. Những quy tắc multiplicity chưa đủ
+### 13.3. Where Multiplicity Rules Alone Are Insufficient
 
-Mô hình vẫn có thể thỏa multiplicity nhưng sai nghiệp vụ:
+A model can satisfy multiplicity and still be business-invalid:
 
-- Hai Step có cùng tên nếu tên phải duy nhất trong Process.
-- Một Approver tham chiếu đến Role không tồn tại.
-- Hai Condition mâu thuẫn nhau.
-- Timeout âm.
-- Một quy trình không có đường đi đến trạng thái kết thúc.
+- Two `Step`s with the same name if names must be unique within a `Process`.
+- An `Approver` referencing a nonexistent `Role`.
+- Two `Condition`s contradicting each other.
+- Negative `timeout`.
+- A workflow with no path to a terminal state.
 
-Những trường hợp này cần các ràng buộc ngữ nghĩa bổ sung. Multiplicity là một phần của tính hợp lệ cấu trúc, không phải toàn bộ định nghĩa về một mô hình hợp lệ.
+These cases require additional semantic constraints. Multiplicity is one part of structural validity, not the entire definition of a valid model.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-### 14.1. Dùng 0..* cho mọi thuộc tính collection
+### 14.1. Using `0..*` for Every Collection Attribute
 
-Đây là cách khai báo dễ viết nhưng có thể làm mô hình cho phép trạng thái vô nghĩa. Nếu một Rule bắt buộc phải có hành động, actions nên là 1..* thay vì 0..*.
+This is easy to write, yet it can allow meaningless states in the model. If a `Rule` must have actions, `actions` should be `1..*` rather than `0..*`.
 
-### 14.2. Dùng 1 khi thực tế cần tùy chọn
+### 14.2. Using `1` When Optionality Is Needed in Practice
 
-Nếu trường chưa có ở giai đoạn đầu của vòng đời đối tượng, multiplicity 1 có thể khiến việc tạo đối tượng trở nên bất khả thi hoặc buộc phải dùng giá trị giả. Hãy mô hình hóa đúng thời điểm và trạng thái.
+If a field is not yet available in the early stage of an object's lifecycle, multiplicity `1` can make object creation impossible or force dummy values. Model timing and states accurately.
 
-### 14.3. Nhầm 0..1 với 0..*
+### 14.3. Confusing `0..1` with `0..*`
 
-0..1 cho phép không hoặc một giá trị; 0..* cho phép không hoặc nhiều. Hai quy tắc tạo ra hành vi editor, API và validator khác nhau.
+`0..1` allows zero or one value; `0..*` allows zero or more. The two rules produce different editor, API, and validator behaviors.
 
-### 14.4. Cho phép danh sách rỗng nhưng nghiệp vụ yêu cầu phần tử
+### 14.4. Allowing Empty Lists When Business Rules Require Elements
 
-Một collection rỗng có thể hợp lệ về cấu trúc dữ liệu nhưng không hợp lệ trong miền. Hãy chọn cận dưới theo quy tắc thực tế.
+An empty collection may be valid as a data structure yet invalid in the domain. Choose lower bounds based on real rules.
 
-### 14.5. Nghĩ multiplicity bảo đảm duy nhất
+### 14.5. Thinking Multiplicity Guarantees Uniqueness
 
-1..* chỉ bảo đảm có ít nhất một phần tử. Nó không ngăn các phần tử trùng lặp. Cần ràng buộc unique hoặc dùng kiểu collection phù hợp.
+`1..*` only ensures at least one element. It does not prevent duplicate elements. Add a uniqueness constraint or use an appropriate collection type.
 
-### 14.6. Nghĩ multiplicity quyết định thứ tự
+### 14.6. Thinking Multiplicity Determines Order
 
-0..* không nói phần tử nào đứng trước. Nếu thứ tự ảnh hưởng đến ý nghĩa, cần mô hình hóa ordered hoặc dùng sequence.
+`0..*` says nothing about which element comes first. If order affects meaning, model `ordered` explicitly or use a sequence.
 
-### 14.7. Mô hình và grammar không nhất quán
+### 14.7. Inconsistency Between Model and Grammar
 
-Nếu grammar cho phép không có điều kiện nhưng metamodel yêu cầu ít nhất một điều kiện, người dùng có thể viết cú pháp được parser chấp nhận nhưng bị validator từ chối. Hãy đồng bộ các giới hạn hoặc giải thích rõ giai đoạn kiểm tra.
+If the grammar permits zero conditions while the metamodel requires at least one condition, users can write syntax accepted by the parser yet rejected by the validator. Synchronize bounds or clearly explain the checking phases.
 
-### 14.8. Bỏ qua dữ liệu được tạo từ API hoặc import
+### 14.8. Neglecting Data Created via API or Import
 
-Một mô hình có thể được tạo mà không qua parser DSL. Nếu chỉ kiểm tra multiplicity trong grammar, các đường tạo mô hình khác có thể đưa dữ liệu sai vào hệ thống. Validator cần được dùng tại ranh giới thích hợp.
+A model can be constructed without going through the DSL parser. If multiplicity is only checked in the grammar, other model-creation paths can introduce bad data into the system. Validators must be applied at appropriate boundaries.
 
-## 15. Hướng dẫn chọn multiplicity
+## 15. Guide to Choosing Multiplicity
 
-Khi thiết kế thuộc tính hoặc quan hệ, hãy lần lượt hỏi:
+When designing an attribute or relationship, ask in turn:
 
-1. Một đối tượng hợp lệ có thể không có giá trị này không?
-2. Nếu có, số lượng tối thiểu là bao nhiêu?
-3. Có giới hạn tối đa cố định không?
-4. Giá trị là một thuộc tính đơn hay một collection?
-5. Collection có cho phép trùng lặp không?
-6. Thứ tự phần tử có mang ý nghĩa không?
-7. Số lượng có phụ thuộc trạng thái hoặc loại đối tượng không?
-8. Có cần thêm ràng buộc liên thuộc tính hoặc uniqueness không?
-9. Grammar DSL có cho phép đúng số lượng mà metamodel yêu cầu không?
-10. Validator sẽ báo lỗi ở thời điểm nào và chỉ ra vị trí nào?
+1. Can a valid object lack this value?
+2. If yes/no, what is the minimum count?
+3. Is there a fixed maximum limit?
+4. Is the value a single attribute or a collection?
+5. Does the collection allow duplicates?
+6. Does element order carry meaning?
+7. Does the count depend on object state or type?
+8. Are additional cross-attribute or uniqueness constraints needed?
+9. Does the DSL grammar allow the exact counts required by the metamodel?
+10. When will the validator report errors and which location will it point to?
 
-Một số gợi ý:
+Some suggestions:
 
-| Nhu cầu miền | Multiplicity thường phù hợp |
-|---|---:|
-| Mỗi đơn hàng phải có một khách hàng | 1 |
-| Mỗi đơn hàng có ít nhất một dòng hàng | 1..* |
-| Khách hàng có thể chưa đặt đơn | 0..* |
-| Mã vận đơn chỉ có sau khi giao hàng | 0..1, kèm ràng buộc trạng thái |
-| Một quy trình cần từ hai đến năm người phê duyệt | 2..5 |
-| Một cấu hình có thể không có mô tả | 0..1 |
-| Một biểu thức có thể có nhiều đối số, kể cả không có | 0..* |
+| Domain requirement | Typically suitable multiplicity |
+|---|---|
+| Every order must have one customer | 1 |
+| Every order has at least one line item | 1..* |
+| A customer may not have placed any orders yet | 0..* |
+| Tracking code only exists after shipment | 0..1, with state constraint |
+| A workflow needs two to five approvers | 2..5 |
+| A configuration may lack a description | 0..1 |
+| An expression can have many arguments, including none | 0..* |
 
-Đây là gợi ý theo tình huống, không phải quy tắc cố định cho mọi miền. Hãy xác nhận với chuyên gia miền và các trường hợp thực tế trước khi chốt multiplicity.
+These are situational suggestions, not fixed rules for every domain. Confirm with domain experts and real cases before locking in multiplicities.
 
-## 16. Thay đổi multiplicity và tương thích mô hình
+## 16. Changing Multiplicity and Model Compatibility
 
-Multiplicity là một phần của hợp đồng cấu trúc. Thay đổi nó có thể ảnh hưởng đến dữ liệu, cú pháp, API, công cụ editor và chương trình DSL đã tồn tại.
+Multiplicity is part of the structural contract. Changing it can affect data, syntax, APIs, editor tools, and existing DSL programs.
 
-### 16.1. Nới lỏng cận dưới
+### 16.1. Relaxing the Lower Bound
 
-Đổi 1 thành 0..1 cho phép mô hình thiếu giá trị trước đây bắt buộc. Đây thường là thay đổi nới lỏng về cấu trúc, nhưng ứng dụng tiêu thụ có thể đang giả định giá trị luôn tồn tại và cần xử lý trường hợp vắng mặt.
+Changing `1` to `0..1` allows models to omit a previously required value. This is usually a structural relaxation, yet consuming applications may assume the value is always present and will need to handle absence.
 
-### 16.2. Siết chặt cận dưới
+### 16.2. Tightening the Lower Bound
 
-Đổi 0..1 thành 1 hoặc 0..* thành 1..* làm một số mô hình cũ trở nên không hợp lệ. Cần xác định cách bổ sung dữ liệu, giá trị mặc định hoặc quy trình di chuyển.
+Changing `0..1` to `1` or `0..*` to `1..*` makes some existing models invalid. You must define how to backfill data, supply default values, or run a migration process.
 
-### 16.3. Nới lỏng cận trên
+### 16.3. Relaxing the Upper Bound
 
-Đổi 0..1 thành 0..* cho phép nhiều phần tử hơn. API có thể cần chuyển từ giá trị đơn sang collection; grammar có thể cần hỗ trợ danh sách.
+Changing `0..1` to `0..*` allows multiple elements. APIs may need to switch from a single value to a collection; the grammar may need to support lists.
 
-### 16.4. Siết chặt cận trên
+### 16.4. Tightening the Upper Bound
 
-Đổi 0..* thành 0..1 hoặc 1..* thành 1 có thể làm dữ liệu cũ chứa nhiều phần tử không còn hợp lệ. Cần quy tắc chọn phần tử, gộp dữ liệu hoặc báo lỗi.
+Changing `0..*` to `0..1` or `1..*` to `1` can invalidate old data containing multiple elements. Rules are needed for selecting an element, merging data, or reporting errors.
 
-### 16.5. Quy trình thay đổi an toàn
+### 16.5. Safe Change Process
 
-- Xác định mô hình và tài liệu đang sử dụng thuộc tính.
-- Tìm các DSL source có số lượng phần tử không còn hợp lệ.
-- Đánh giá ảnh hưởng đến AST, API, schema và editor.
-- Thiết kế bước chuyển đổi dữ liệu nếu cần.
-- Cập nhật grammar, validator và ví dụ.
-- Ghi phiên bản mô hình và hướng dẫn di chuyển.
+- Identify models and documents currently using the attribute.
+- Find DSL sources whose element counts will become invalid.
+- Assess impact on AST, APIs, schemas, and editors.
+- Design data migration steps if needed.
+- Update grammar, validator, and examples.
+- Record model version and migration guidelines.
 
-Không nên thay đổi multiplicity chỉ để làm parser dễ viết hơn nếu điều đó làm sai quy tắc miền.
+Do not alter multiplicity just to make the parser easier to write if doing so distorts domain rules.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### Bài 1: Đọc multiplicity
+### Exercise 1: Reading Multiplicity
 
-Một mô hình có:
+A model contains:
 
 ~~~text
 Course
@@ -817,48 +817,48 @@ Course
   lessons: Lesson [1..*]
 ~~~
 
-Hãy giải thích số lượng hợp lệ của từng thuộc tính. Nêu một ví dụ mô hình hợp lệ và một ví dụ không hợp lệ.
+Explain the valid counts for each attribute. Give one valid model example and one invalid example.
 
-### Bài 2: Phân biệt số lượng và số đối tượng
+### Exercise 2: Distinguishing Multiplicity from Object Count
 
-Một Customer có multiplicity 0..* ở đầu quan hệ Order. Giải thích quy tắc này áp dụng cho mỗi Customer hay tổng số Order trong toàn hệ thống.
+`Customer` has multiplicity `0..*` at the `Order` end of its relationship. Explain whether this rule applies to each `Customer` or the total number of `Order`s across the entire system.
 
-### Bài 3: Chọn multiplicity cho quy trình
+### Exercise 3: Choosing Multiplicity for a Workflow
 
-Một quy trình phê duyệt có tên bắt buộc, mô tả tùy chọn, ít nhất một bước và mỗi bước có thể có nhiều người phê duyệt. Hãy đề xuất multiplicity cho từng thuộc tính và giải thích.
+An approval workflow has a required name, an optional description, at least one step, and each step can have multiple approvers. Propose multiplicities for each attribute and explain why.
 
-### Bài 4: Phân biệt optional và collection rỗng
+### Exercise 4: Distinguishing Optional from Empty Collection
 
-So sánh middleName: String [0..1] với phoneNumbers: String [0..*]. Giải thích khi nào hai trạng thái vắng mặt và rỗng cần được phân biệt trong miền.
+Compare `middleName: String [0..1]` with `phoneNumbers: String [0..*]`. Explain when absence and emptiness need to be distinguished in the domain.
 
-### Bài 5: Kết hợp multiplicity và unique
+### Exercise 5: Combining Multiplicity and Uniqueness
 
-Một danh sách roles có multiplicity 1..*. Hãy giải thích vì sao vẫn có thể xuất hiện cùng một vai trò nhiều lần và đề xuất thêm ràng buộc để ngăn điều đó.
+A `roles` list has multiplicity `1..*`. Explain why the same role could still appear multiple times and propose an additional constraint to prevent it.
 
-### Bài 6: Tìm ràng buộc còn thiếu
+### Exercise 6: Finding Missing Constraints
 
-Một Delivery có address [0..1] và pickupPoint [0..1]. Nghiệp vụ yêu cầu phải chọn đúng một trong hai. Hãy nêu các trạng thái mà multiplicity hiện tại cho phép và đề xuất ràng buộc bổ sung.
+A `Delivery` has `address [0..1]` and `pickupPoint [0..1]`. Business rules require choosing exactly one of the two. State which states the current multiplicities allow and propose a supplementary constraint.
 
-### Bài 7: Ánh xạ grammar sang metamodel
+### Exercise 7: Mapping Grammar to Metamodel
 
-Grammar có:
+A grammar contains:
 
 ~~~text
 argumentList ::= expression { "," expression }
 ~~~
 
-Hãy xác định multiplicity tương ứng của arguments trong metamodel. Nếu đổi thành:
+Determine the corresponding multiplicity of `arguments` in the metamodel. If changed to:
 
 ~~~text
 argumentList ::= [ expression { "," expression } ]
 ~~~
 
-thì giới hạn số lượng thay đổi ra sao?
+how do the count bounds change?
 
-### Bài 8: Đánh giá thay đổi mô hình
+### Exercise 8: Evaluating a Model Change
 
-Một thuộc tính approvers được đổi từ 1..* thành 0..*. Hãy phân tích ảnh hưởng tới tính hợp lệ của mô hình, giao diện chỉnh sửa, validator và các chương trình DSL hiện có.
+An `approvers` attribute is changed from `1..*` to `0..*`. Analyze the impact on model validity, editing UI, validator, and existing DSL programs.
 
-## Kết luận
+## Conclusion
 
-Số lượng phần tử (multiplicity) xác định số giá trị hoặc liên kết tối thiểu và tối đa mà một thuộc tính hay quan hệ trong mô hình trừu tượng được phép có. Cận dưới và cận trên giúp biểu diễn phần tử bắt buộc, tùy chọn, đơn lẻ và collection. Multiplicity cần được phân biệt với kiểu dữ liệu, số lượng đối tượng toàn hệ thống, thứ tự và tính duy nhất. Khi thiết kế DSL, grammar cụ thể và metamodel cần nhất quán về số lần xuất hiện; validator cần kiểm tra các giới hạn cấu trúc cùng những ràng buộc miền phức tạp hơn. Thay đổi multiplicity cũng cần được xem như thay đổi hợp đồng mô hình vì nó có thể ảnh hưởng dữ liệu, API, cú pháp và các chương trình DSL đã tồn tại.
+Multiplicity determines the minimum and maximum number of values or links an attribute or relationship in an abstract model is permitted to have. Lower and upper bounds express required, optional, single, and collection elements. Multiplicity must be distinguished from data types, system-wide object counts, ordering, and uniqueness. When designing a DSL, concrete grammar and metamodel must align on occurrence counts; validators must check structural bounds alongside more complex domain constraints. Changing multiplicity should also be treated as changing a model contract because it can affect data, APIs, syntax, and existing DSL programs.

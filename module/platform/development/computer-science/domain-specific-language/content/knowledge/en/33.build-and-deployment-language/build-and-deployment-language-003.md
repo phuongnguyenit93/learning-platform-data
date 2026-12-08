@@ -1,176 +1,176 @@
-# Đóng gói sản phẩm DSL
+# DSL Product Packaging
 
-Một ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) thường được phát triển cùng compiler, runtime, thư viện, plugin và công cụ hỗ trợ. Khi một dự án đã sẵn sàng chuyển từ môi trường phát triển sang kiểm thử hoặc production, nhóm cần cung cấp một đơn vị phân phối có thể cài đặt, cấu hình, chạy và nâng cấp một cách nhất quán. Công việc đó được gọi là **đóng gói sản phẩm** (*product packaging*).
+A Domain-Specific Language (DSL) is typically developed alongside a compiler, runtime, libraries, plugins, and supporting tooling. When a project is ready to move from development to testing or production, the team needs to deliver a distribution unit that can be installed, configured, run, and upgraded consistently. That work is called **product packaging**.
 
-Đóng gói sản phẩm là quá trình tập hợp mã nguồn hoặc artifact đã biên dịch, runtime cần thiết, metadata, dependency, cấu hình mặc định, tài liệu và thông tin phiên bản thành một hoặc nhiều package có cấu trúc xác định. Package phải mô tả rõ cách cài đặt, kiểm tra tính toàn vẹn, khởi chạy, cập nhật và gỡ bỏ sản phẩm. Với DSL, package còn cần bảo đảm compiler, runtime, plugin và phiên bản ngôn ngữ tương thích với nhau.
+Product packaging is the process of assembling source code or compiled artifacts, required runtimes, metadata, dependencies, default configurations, documentation, and version information into one or more structured packages. A package must clearly describe how to install, verify integrity, launch, update, and uninstall the product. For a DSL, the package must also ensure that the compiler, runtime, plugins, and language version are mutually compatible.
 
-Một package tốt giúp sản phẩm được chuyển giao từ nhóm phát triển sang nhóm vận hành hoặc khách hàng mà không phụ thuộc vào những file rời rạc trên máy lập trình viên. Nó cũng tạo cơ sở cho build tái lập, phân phối an toàn, rollback và kiểm soát vòng đời. Đóng gói vì vậy là một phần của quy trình xây dựng và triển khai sản phẩm, không chỉ là nén thư mục thành ZIP.
+A good package allows the product to be handed off from development to operations or customers without depending on loose files on a developer's machine. It also forms the basis for reproducible builds, secure distribution, rollbacks, and lifecycle control. Packaging is therefore an integral part of building and deploying a product, not merely compressing a directory into a ZIP file.
 
-## 1. Đóng gói sản phẩm là gì?
+## 1. What Is Product Packaging?
 
-### 1.1. Khái niệm
+### 1.1. Concept
 
-Package là đơn vị phân phối được tạo từ một sản phẩm hoặc thành phần phần mềm. Một package có thể chứa:
+A package is a unit of distribution created from a software product or component. A package may contain:
 
-- Source DSL hoặc model đã chuẩn hóa.
-- Artifact đã biên dịch như bytecode, IR hoặc mã sinh.
-- Runtime hoặc thông tin runtime dependency.
-- Plugin và thư viện phụ thuộc.
-- Manifest mô tả package.
-- Cấu hình mặc định và schema cấu hình.
-- Tài liệu, license và hướng dẫn cài đặt.
-- Checksum, chữ ký và metadata nguồn gốc build.
+- DSL sources or normalized models.
+- Compiled artifacts such as bytecode, IR, or generated code.
+- Runtime or runtime dependency information.
+- Plugins and dependent libraries.
+- A manifest describing the package.
+- Default configuration and configuration schema.
+- Documentation, licenses, and installation guides.
+- Checksums, signatures, and build provenance metadata.
 
-Không phải package nào cũng cần chứa tất cả các thành phần này. Thành phần cụ thể phụ thuộc vào người nhận, cách triển khai và mô hình cấp phép.
+Not every package needs to contain all of these components. The exact contents depend on the recipient, deployment approach, and licensing model.
 
-### 1.2. Phân biệt build, package và deploy
+### 1.2. Distinguishing Build, Package, and Deploy
 
-Ba hoạt động có liên quan nhưng khác mục tiêu:
+These three activities are related but have different goals:
 
-| Hoạt động | Mục tiêu | Ví dụ đầu ra |
+| Activity | Goal | Example output |
 |---|---|---|
-| Build | Biến source thành artifact có thể sử dụng | Bytecode, generated source, IR |
-| Package | Tập hợp artifact và metadata thành đơn vị phân phối | ZIP, JAR, OCI image |
-| Deploy | Đưa package vào môi trường và cấu hình để chạy | Release đang hoạt động |
+| Build | Transform source into usable artifacts | Bytecode, generated source, IR |
+| Package | Assemble artifacts and metadata into a distribution unit | ZIP, JAR, OCI image |
+| Deploy | Place a package into an environment and configure it to run | Running release |
 
-Build có thể tạo nhiều artifact. Packaging chọn và sắp xếp chúng theo cấu trúc sản phẩm. Deployment cài đặt package vào môi trường cụ thể, kết nối cấu hình và dịch vụ cần thiết.
+Building can produce multiple artifacts. Packaging selects and arranges them according to product layout. Deployment installs the package into a specific environment and wires up required configurations and services.
 
-### 1.3. Package không phải bản sao workspace
+### 1.3. A Package Is Not a Workspace Copy
 
-Workspace phát triển thường chứa:
+A development workspace often contains:
 
-- File tạm.
-- Cache.
-- Log debug.
+- Temporary files.
+- Caches.
+- Debug logs.
 - IDE metadata.
-- Test output.
-- Credential cục bộ.
-- File build trung gian.
+- Test outputs.
+- Local credentials.
+- Intermediate build files.
 
-Những nội dung này thường không thuộc sản phẩm phát hành. Package cần được tạo từ danh sách artifact được kiểm soát, tránh đóng gói toàn bộ thư mục làm việc.
+These contents do not belong in a release product. Packages must be constructed from a controlled list of artifacts rather than archiving the entire working directory.
 
-### 1.4. Package là hợp đồng chuyển giao
+### 1.4. A Package Is a Delivery Contract
 
-Người nhận package cần biết:
+Package recipients need to know:
 
-- Package chứa những gì.
-- Cần phiên bản runtime nào.
-- Cách cấu hình.
-- Cách xác minh tính toàn vẹn.
-- Cách cài đặt và khởi chạy.
-- Cách nâng cấp và rollback.
-- Những giới hạn hoặc tính năng được hỗ trợ.
+- What the package contains.
+- Which runtime version is required.
+- How to configure it.
+- How to verify integrity.
+- How to install and start it.
+- How to upgrade and roll back.
+- Which limitations or features are supported.
 
-Nếu các thông tin này không rõ, package có thể cài được trên máy tạo ra nó nhưng thất bại ở môi trường khác.
+If this information is unclear, a package may install on the machine that built it yet fail in other environments.
 
-## 2. Mục tiêu của đóng gói DSL
+## 2. Goals of DSL Packaging
 
-### 2.1. Tính nhất quán
+### 2.1. Consistency
 
-Cùng một package cần có cùng nội dung dù được cài trên máy developer, máy kiểm thử hay production. Khác biệt giữa các môi trường nên đến từ cấu hình bên ngoài được khai báo, không phải do package bị sửa thủ công.
+The same package should have identical contents whether installed on a developer machine, test machine, or production. Differences across environments should come from declared external configuration, not manual edits to the package.
 
-### 2.2. Tính đầy đủ
+### 2.2. Completeness
 
-Package phải có đủ artifact và dependency cần thiết để thực hiện chức năng được công bố. Nếu sản phẩm yêu cầu runtime hoặc plugin riêng, manifest cần mô tả rõ yêu cầu đó.
+The package must include all artifacts and dependencies needed to deliver its advertised functionality. If the product requires a separate runtime or plugin, the manifest must clearly specify that requirement.
 
-### 2.3. Tính tái lập
+### 2.3. Reproducibility
 
-Có thể tái tạo package từ source, toolchain, dependency và cấu hình build đã khóa. Điều này giúp điều tra sự cố và xác minh bản phát hành.
+It should be possible to recreate the package from locked sources, toolchains, dependencies, and build configuration. This aids incident investigation and release verification.
 
-### 2.4. Tính toàn vẹn
+### 2.4. Integrity
 
-Người nhận có thể xác minh package không bị thay đổi trong quá trình lưu trữ hoặc phân phối bằng checksum và chữ ký số.
+Recipients must be able to verify that the package was not altered during storage or distribution using checksums and digital signatures.
 
-### 2.5. Khả năng tương thích
+### 2.5. Compatibility
 
-Package phải khai báo phiên bản DSL, compiler, runtime, plugin API và nền tảng được hỗ trợ. Tránh cài một package lên môi trường không đáp ứng yêu cầu rồi chỉ phát hiện lỗi lúc chạy.
+The package must declare supported DSL, compiler, runtime, plugin API, and platform versions. Avoid installing a package onto an environment that fails requirements and only surfaces errors at runtime.
 
-### 2.6. Khả năng vận hành
+### 2.6. Operability
 
-Package cần hỗ trợ cài đặt, cấu hình, quan sát, nâng cấp và gỡ bỏ theo quy trình có thể tự động hóa.
+The package must support installation, configuration, observability, upgrades, and uninstallation through automatable workflows.
 
-### 2.7. Khả năng bảo trì
+### 2.7. Maintainability
 
-Artifact, dependency, license và nguồn gốc build cần được ghi nhận để tổ chức biết mình đang vận hành phiên bản nào và có thể xử lý lỗ hổng ra sao.
+Artifacts, dependencies, licenses, and build provenance must be recorded so the organization knows which versions it operates and how to respond to vulnerabilities.
 
-## 3. Những thành phần của sản phẩm DSL
+## 3. Components of a DSL Product
 
-### 3.1. Source DSL
+### 3.1. DSL Source
 
-Source có thể gồm:
+Sources may include:
 
-- File DSL.
-- Schema và model miền.
-- Rule, query hoặc workflow.
-- Template sinh mã.
-- Tài nguyên tham chiếu.
+- DSL files.
+- Schemas and domain models.
+- Rules, queries, or workflows.
+- Code generation templates.
+- Referenced resources.
 
-Source có thể được phân phối cho khách hàng để tùy chỉnh, hoặc chỉ được giữ nội bộ khi sản phẩm cung cấp runtime artifact.
+Sources can be distributed to customers for customization, or kept internal when the product distributes runtime artifacts.
 
-### 3.2. Artifact biên dịch
+### 3.2. Compiled Artifacts
 
-Compiler có thể tạo:
+The compiler can produce:
 
-- Abstract syntax tree đã tuần tự hóa.
+- Serialized abstract syntax trees.
 - Intermediate representation (IR).
 - Bytecode.
 - Generated source.
-- Query plan.
-- Metadata tối ưu.
+- Query plans.
+- Optimization metadata.
 
-Artifact cần gắn với compiler và phiên bản định dạng tương ứng.
+Artifacts must be tagged with the corresponding compiler and format version.
 
 ### 3.3. Runtime
 
-Runtime có thể là:
+The runtime may be:
 
-- Thư viện được nhúng trong ứng dụng.
-- Runtime service độc lập.
-- Engine chạy trong container.
-- Runtime module được cài cùng sản phẩm.
-- Hosted execution service.
+- A library embedded in an application.
+- A standalone runtime service.
+- An engine running in a container.
+- A runtime module installed alongside the product.
+- A hosted execution service.
 
-Package cần nói rõ runtime đã được bao gồm hay được cung cấp bên ngoài.
+The package must state clearly whether the runtime is bundled or provided externally.
 
-### 3.4. Plugin và extension
+### 3.4. Plugins and Extensions
 
-Plugin có thể cung cấp hàm miền, validator, backend, connector dữ liệu hoặc tính năng editor. Package có thể chứa plugin, khai báo dependency plugin hoặc yêu cầu người cài đặt lấy chúng từ registry.
+Plugins can provide domain functions, validators, backends, data connectors, or editor features. A package can embed plugins, declare plugin dependencies, or instruct the installer to fetch them from a registry.
 
-### 3.5. Dependency
+### 3.5. Dependencies
 
-Dependency gồm thư viện, plugin, runtime component, native library và dịch vụ ngoài. Cần phân biệt dependency được đóng gói cùng sản phẩm với dependency phải tồn tại trong môi trường triển khai.
+Dependencies include libraries, plugins, runtime components, native libraries, and external services. Distinguish dependencies bundled with the product from dependencies that must exist in the deployment environment.
 
 ### 3.6. Manifest
 
-Manifest mô tả package:
+A manifest describes the package:
 
-- ID và tên sản phẩm.
+- Product ID and name.
 - Version.
 - Artifact entry point.
-- DSL và runtime version.
-- Dependency.
-- Platform hoặc architecture.
-- Capability.
-- Cấu hình và resource.
-- Metadata build.
+- DSL and runtime versions.
+- Dependencies.
+- Platform or architecture.
+- Capabilities.
+- Configuration and resources.
+- Build metadata.
 
-### 3.7. Configuration schema
+### 3.7. Configuration Schema
 
-Schema cấu hình mô tả tham số được phép, kiểu dữ liệu, giá trị mặc định, giới hạn và trường bắt buộc. Secret cần được tham chiếu từ secret provider thay vì nhúng vào package.
+A configuration schema describes allowed parameters, data types, default values, constraints, and required fields. Secrets should be referenced from a secret provider rather than embedded in the package.
 
-### 3.8. Documentation và license
+### 3.8. Documentation and Licenses
 
-Package có thể chứa README, release notes, license, third-party notices, hướng dẫn vận hành và migration notes. Những nội dung này giúp người nhận hiểu quyền sử dụng và cách vận hành sản phẩm.
+Packages can contain READMEs, release notes, licenses, third-party notices, operations guides, and migration notes. These help recipients understand usage rights and how to operate the product.
 
-### 3.9. Test artifact
+### 3.9. Test Artifacts
 
-Test fixture và smoke test có thể được phân phối cùng package hoặc trong một gói kiểm chứng riêng. Không nên đưa toàn bộ dữ liệu thử nghiệm nhạy cảm vào package production.
+Test fixtures and smoke tests can be distributed with the package or in a separate verification bundle. Do not include full sensitive test datasets in production packages.
 
-## 4. Các mô hình đóng gói
+## 4. Packaging Models
 
-### 4.1. Source package
+### 4.1. Source Package
 
-Source package chứa DSL và tài nguyên để người nhận tự biên dịch:
+A source package contains DSL files and resources for the recipient to compile:
 
 ~~~text
 orders-dsl-source/
@@ -184,54 +184,54 @@ orders-dsl-source/
   README.md
 ~~~
 
-Ưu điểm là dễ tùy chỉnh và kiểm tra. Đổi lại, người nhận cần toolchain tương thích và có thể cần quyền truy cập source.
+Advantages are ease of customization and inspection. The trade-off is that recipients need a compatible toolchain and may need source access.
 
-### 4.2. Binary package
+### 4.2. Binary Package
 
-Binary package chứa artifact đã biên dịch như IR hoặc bytecode. Nó giảm yêu cầu build tại nơi cài đặt nhưng phụ thuộc vào runtime tương thích.
+A binary package contains compiled artifacts such as IR or bytecode. It reduces build requirements at installation time but depends on a compatible runtime.
 
-### 4.3. Self-contained package
+### 4.3. Self-Contained Package
 
-Package tự chứa runtime và dependency cần thiết. Người dùng có thể cài đặt mà không phải chuẩn bị nhiều thành phần riêng.
+A self-contained package bundles the runtime and required dependencies. Users can install it without preparing separate components.
 
-Ưu điểm là đơn giản khi triển khai; nhược điểm là package lớn hơn, cần cập nhật runtime trong mỗi lần phát hành và phải kiểm soát license của thành phần đi kèm.
+The advantage is deployment simplicity; drawbacks are larger package sizes, needing to update the runtime in every release, and managing licenses for bundled components.
 
-### 4.4. Thin package
+### 4.4. Thin Package
 
-Thin package chỉ chứa artifact của ứng dụng và khai báo dependency cần cài riêng. Mô hình này giảm kích thước nhưng cần dependency registry và quy trình resolution đáng tin cậy.
+A thin package contains only application artifacts and declares dependencies to be installed separately. This model reduces size but requires reliable dependency registries and resolution workflows.
 
-### 4.5. Plugin package
+### 4.5. Plugin Package
 
-Plugin package chỉ chứa extension cho một host đã có. Nó cần khai báo host API version, dependency và capability.
+A plugin package contains only an extension for an existing host. It must declare host API version, dependencies, and capabilities.
 
-### 4.6. Runtime service package
+### 4.6. Runtime Service Package
 
-Runtime service có thể được đóng gói thành container image hoặc binary service. Package thường chứa runtime, cấu hình mặc định và health endpoint.
+A runtime service can be packaged as a container image or binary service. The package typically includes the runtime, default configuration, and a health endpoint.
 
-### 4.7. Workbench distribution
+### 4.7. Workbench Distribution
 
-Workbench có thể được phân phối dưới dạng ứng dụng desktop, extension IDE hoặc dịch vụ web. Các thành phần giao diện và server có thể được đóng gói riêng.
+Workbenches can be distributed as desktop apps, IDE extensions, or web services. UI components and server components may be packaged separately.
 
-### 4.8. SaaS product
+### 4.8. SaaS Product
 
-Với sản phẩm SaaS, người dùng không nhận runtime package theo cách truyền thống. Nhà cung cấp triển khai server, còn khách hàng có thể nhận SDK, CLI, plugin hoặc package mô hình để tương tác.
+With SaaS products, users do not receive runtime packages in the traditional way. The provider deploys the server, while customers may receive an SDK, CLI, plugin, or model package to interact with it.
 
-### 4.9. Chọn mô hình
+### 4.9. Choosing a Model
 
-| Nhu cầu | Mô hình thường phù hợp |
+| Need | Typically suitable model |
 |---|---|
-| Khách hàng tự sửa DSL | Source package |
-| Chạy artifact đã biên dịch | Binary package |
-| Cài đặt đơn giản, ít dependency ngoài | Self-contained package |
-| Mở rộng host có sẵn | Plugin package |
-| Triển khai engine độc lập | Runtime service package |
-| Cung cấp môi trường phát triển | Workbench distribution |
+| Customers edit DSL themselves | Source package |
+| Run compiled artifacts | Binary package |
+| Simple installation, minimal external dependencies | Self-contained package |
+| Extend an existing host | Plugin package |
+| Deploy a standalone engine | Runtime service package |
+| Provide a development environment | Workbench distribution |
 
-## 5. Cấu trúc thư mục package
+## 5. Package Directory Structure
 
-### 5.1. Cấu trúc tham khảo
+### 5.1. Reference Layout
 
-Một package DSL có thể được tổ chức như sau:
+A DSL package can be organized as follows:
 
 ~~~text
 order-policy-2.4.0/
@@ -258,39 +258,39 @@ order-policy-2.4.0/
     SHA256SUMS
 ~~~
 
-Đây là cấu trúc minh họa. Package thực tế có thể dùng layout khác, miễn manifest xác định rõ vị trí và ý nghĩa của từng thành phần.
+This is an illustrative layout. Actual packages can use different layouts as long as the manifest clearly defines the location and meaning of each component.
 
-### 5.2. Tách source và artifact
+### 5.2. Separating Source and Artifacts
 
-Nếu sản phẩm có cả source và binary, nên đặt ở vị trí riêng hoặc tạo hai package. Điều này giúp kiểm soát quyền truy cập, kích thước và mục đích phân phối.
+If a product includes both source and binaries, place them in separate locations or create two packages. This helps control access rights, size, and distribution intent.
 
-### 5.3. Không đóng gói file không cần thiết
+### 5.3. Excluding Unnecessary Files
 
-Loại bỏ:
+Exclude:
 
-- Cache và temporary file.
-- Credential.
-- Log phát triển.
+- Caches and temporary files.
+- Credentials.
+- Development logs.
 - IDE workspace state.
-- Test output không cần thiết.
-- File backup cũ.
-- Dependency không được sử dụng.
+- Unnecessary test outputs.
+- Old backup files.
+- Unused dependencies.
 
-### 5.4. Đường dẫn tương đối
+### 5.4. Relative Paths
 
-Package nên dùng đường dẫn tương đối hoặc cơ chế resource lookup của runtime. Tránh hard-code đường dẫn máy build vì package cần chạy ở môi trường khác.
+Packages should use relative paths or the runtime's resource lookup mechanisms. Avoid hardcoding build-machine paths because the package needs to run in other environments.
 
-### 5.5. Quyền file
+### 5.5. File Permissions
 
-Với package chứa script hoặc executable, cần xác định quyền chạy. Không nên cấp quyền ghi cho toàn bộ file nếu chỉ cần đọc.
+For packages containing scripts or executables, executable permissions must be set appropriately. Do not grant write permissions to all files when only read access is needed.
 
-## 6. Manifest sản phẩm
+## 6. Product Manifest
 
-### 6.1. Vai trò
+### 6.1. Role
 
-Manifest là metadata có cấu trúc để công cụ cài đặt và runtime hiểu package mà không cần suy đoán từ tên file.
+The manifest is structured metadata allowing installers and runtimes to understand the package without guessing from filenames.
 
-### 6.2. Ví dụ manifest
+### 6.2. Manifest Example
 
 ~~~yaml
 product:
@@ -323,39 +323,39 @@ configuration:
   defaults: config/default.yml
 ~~~
 
-Đây là một schema khái niệm. Hệ thống thật cần quy định kiểu, required field, version range và cách xử lý metadata không nhận diện.
+This is a conceptual schema. A real system needs to specify types, required fields, version ranges, and how unrecognized metadata is handled.
 
 ### 6.3. Product ID
 
-Product ID cần ổn định và duy nhất trong registry hoặc phạm vi tổ chức. Tên hiển thị có thể đổi mà không làm thay đổi định danh package.
+The product ID must be stable and unique within the registry or organizational scope. Display names can change without altering package identity.
 
-### 6.4. Entry point
+### 6.4. Entry Point
 
-Entry point chỉ artifact hoặc module mà runtime cần nạp đầu tiên. Nó cần nằm trong phạm vi package và được kiểm tra trước khi thực thi.
+The entry point specifies the artifact or module that the runtime should load first. It must reside within the package boundaries and be verified before execution.
 
-### 6.5. Capability
+### 6.5. Capabilities
 
-Manifest có thể công bố capability như query execution, rule evaluation, streaming hoặc plugin extension. Runtime dùng thông tin này để xác định package có phù hợp với môi trường hay không.
+A manifest can advertise capabilities such as query execution, rule evaluation, streaming, or plugin extensions. The runtime uses this information to determine whether the package fits the environment.
 
-### 6.6. Manifest version
+### 6.6. Manifest Version
 
-Schema của manifest cũng cần version. Khi schema thay đổi, installer cần biết cách đọc phiên bản cũ hoặc từ chối package không tương thích.
+The manifest schema itself needs a version. When the schema changes, installers must know how to read older versions or reject incompatible packages.
 
-## 7. Quản lý phiên bản sản phẩm
+## 7. Product Versioning
 
-### 7.1. Product version
+### 7.1. Product Version
 
-Product version nhận diện một bản phát hành. Nó thường theo semantic versioning:
+The product version identifies a release. It typically follows semantic versioning:
 
-- MAJOR: thay đổi không tương thích.
-- MINOR: thêm tính năng tương thích ngược.
-- PATCH: sửa lỗi tương thích ngược.
+- `MAJOR`: incompatible changes.
+- `MINOR`: backward-compatible feature additions.
+- `PATCH`: backward-compatible bug fixes.
 
-Đây là quy ước phổ biến; tổ chức cần định nghĩa rõ phạm vi tương thích của sản phẩm.
+This is a common convention; the organization needs to clearly define the product's compatibility scope.
 
-### 7.2. Các version độc lập
+### 7.2. Independent Versions
 
-Một sản phẩm DSL có thể có nhiều version:
+A DSL product can have multiple versions:
 
 - Product version.
 - DSL language version.
@@ -366,43 +366,43 @@ Một sản phẩm DSL có thể có nhiều version:
 - Plugin version.
 - Schema version.
 
-Không nên giả định chúng luôn tăng cùng nhau.
+Do not assume they always increment together.
 
-### 7.3. Compatibility range
+### 7.3. Compatibility Ranges
 
-Manifest có thể khai báo khoảng runtime hoặc plugin API được hỗ trợ. Installer cần kiểm tra version thực tế trước khi cài.
+The manifest can declare supported ranges for runtime or plugin APIs. The installer must check actual versions before installing.
 
-### 7.4. Pre-release
+### 7.4. Pre-Release
 
-Các bản alpha, beta hoặc release candidate cần có nhãn riêng và không nên bị coi là bản stable nếu policy chưa cho phép.
+Alpha, beta, or release candidate builds need distinct labels and should not be treated as stable releases unless policy permits.
 
-### 7.5. Build metadata
+### 7.5. Build Metadata
 
-Build metadata có thể ghi commit, build number hoặc pipeline ID. Nó hữu ích cho truy vết nhưng không nhất thiết là một phần của thứ tự ưu tiên version.
+Build metadata can record commit, build number, or pipeline ID. It is useful for traceability, though it does not necessarily participate in version precedence ordering.
 
-### 7.6. Không tái sử dụng version
+### 7.6. Do Not Reuse Versions
 
-Một version đã phát hành nên trỏ đến nội dung bất biến. Nếu cần sửa artifact, hãy phát hành version mới thay vì ghi đè package cũ.
+A published version should point to immutable content. If an artifact needs fixes, publish a new version rather than overwriting the old package.
 
-## 8. Quản lý dependency
+## 8. Dependency Management
 
-### 8.1. Dependency trực tiếp và gián tiếp
+### 8.1. Direct and Indirect Dependencies
 
-Dependency trực tiếp được package khai báo rõ. Dependency gián tiếp được kéo vào bởi thư viện hoặc plugin khác. Cả hai đều cần được biết để kiểm soát tương thích và bảo mật.
+Direct dependencies are explicitly declared by the package. Indirect dependencies are pulled in by other libraries or plugins. Both must be known to manage compatibility and security.
 
-### 8.2. Dependency declaration
+### 8.2. Dependency Declarations
 
-Manifest cần khai báo:
+A manifest needs to declare:
 
 - Package ID.
-- Version hoặc version range.
-- Nguồn registry.
-- Capability hoặc module cần thiết.
-- Phạm vi bắt buộc hay tùy chọn.
+- Version or version range.
+- Registry source.
+- Required capabilities or modules.
+- Whether it is required or optional.
 
-### 8.3. Lockfile
+### 8.3. Lockfiles
 
-Lockfile ghi lại phiên bản cụ thể đã được resolve:
+A lockfile records the exact resolved versions:
 
 ~~~yaml
 dependencies:
@@ -414,70 +414,70 @@ dependencies:
     checksum: sha256:...
 ~~~
 
-Nhờ lockfile, build sau có thể dùng cùng tập dependency thay vì resolve một phiên bản mới theo thời điểm.
+With a lockfile, future builds can use the exact same dependency set rather than resolving newer versions over time.
 
-### 8.4. Dependency conflict
+### 8.4. Dependency Conflicts
 
-Hai plugin có thể yêu cầu hai version không tương thích của cùng thư viện. Package manager cần giải quyết bằng version constraint, isolation hoặc báo lỗi rõ ràng.
+Two plugins might require two incompatible versions of the same library. The package manager needs to resolve this through version constraints, isolation, or a clear error.
 
-### 8.5. Dependency optional
+### 8.5. Optional Dependencies
 
-Dependency optional chỉ cần khi một capability cụ thể được bật. Runtime cần kiểm tra capability trước khi gọi thành phần tùy chọn.
+Optional dependencies are only required when a specific capability is enabled. The runtime must check capability availability before invoking optional components.
 
 ### 8.6. Vendoring
 
-Vendoring đưa dependency vào package. Nó giúp cài đặt offline và cố định nội dung, nhưng làm tăng kích thước và trách nhiệm cập nhật bảo mật.
+Vendoring bundles dependencies directly inside the package. It supports offline installation and fixes contents, at the cost of increased size and security update responsibility.
 
-### 8.7. Dependency từ xa
+### 8.7. Remote Dependencies
 
-Nếu runtime tải dependency khi khởi chạy, cần kiểm soát registry, checksum, timeout, cache và chính sách offline. Không nên tải bản mới nhất một cách âm thầm trong production.
+If the runtime downloads dependencies at startup, registries, checksums, timeouts, caching, and offline policies must be controlled. Never silently fetch the latest version in production.
 
-## 9. Reproducible build
+## 9. Reproducible Builds
 
-### 9.1. Khái niệm
+### 9.1. Concept
 
-Reproducible build là khả năng tạo ra artifact giống nhau từ cùng source, toolchain, dependency và cấu hình build đã xác định.
+A reproducible build is the ability to produce identical artifacts from the same source, toolchain, dependencies, and defined build configuration.
 
-### 9.2. Những nguyên nhân gây khác biệt
+### 9.2. Sources of Divergence
 
-- Dependency không khóa version.
-- Timestamp được nhúng vào archive.
-- File được đóng gói theo thứ tự không xác định.
-- Locale hoặc timezone khác nhau.
-- Compiler version khác nhau.
-- Environment variable ảnh hưởng output.
-- Generated ID hoặc random value.
-- File path phụ thuộc máy build.
+- Unpinned dependency versions.
+- Timestamps embedded inside archives.
+- Files packaged in non-deterministic order.
+- Different locales or timezones.
+- Different compiler versions.
+- Environment variables affecting outputs.
+- Generated IDs or random values.
+- File paths dependent on the build machine.
 
-### 9.3. Khóa toolchain
+### 9.3. Pinning the Toolchain
 
-Ghi rõ compiler, runtime, package manager và phiên bản công cụ tạo package. Có thể dùng build container hoặc toolchain image đã cố định.
+Explicitly record the compiler, runtime, package manager, and packaging tool versions. A fixed build container or toolchain image can be used.
 
-### 9.4. Khóa dependency
+### 9.4. Pinning Dependencies
 
-Dùng lockfile và checksum. Không chỉ khóa dependency trực tiếp mà cần kiểm soát cả dependency bắc cầu.
+Use lockfiles and checksums. Pin not only direct dependencies but also control transitive dependencies.
 
-### 9.5. Chuẩn hóa archive
+### 9.5. Normalizing Archives
 
-Để tạo archive xác định, cần chuẩn hóa:
+To produce deterministic archives, normalize:
 
-- Thứ tự file.
-- Timestamp.
-- Permission.
+- File order.
+- Timestamps.
+- Permissions.
 - Encoding.
-- Metadata không cần thiết.
+- Unnecessary metadata.
 
-### 9.6. Build từ source revision
+### 9.6. Building from a Source Revision
 
-Mỗi package cần tham chiếu commit hoặc revision nguồn. Không build từ workspace có thay đổi chưa commit mà không ghi nhận.
+Every package should reference a source commit or revision. Do not build from a workspace with uncommitted changes without recording it.
 
-### 9.7. So sánh artifact
+### 9.7. Comparing Artifacts
 
-Có thể build hai lần trong môi trường sạch và so sánh checksum. Nếu khác, điều tra metadata không xác định hoặc dependency chưa khóa.
+Build twice in clean environments and compare checksums. If they differ, investigate non-deterministic metadata or unpinned dependencies.
 
-## 10. Build pipeline cho sản phẩm DSL
+## 10. Build Pipeline for DSL Products
 
-### 10.1. Các bước tổng quát
+### 10.1. General Steps
 
 ~~~mermaid
 flowchart TD
@@ -492,344 +492,344 @@ flowchart TD
     I --> J["Publish to Registry"]
 ~~~
 
-### 10.2. Parse và validation
+### 10.2. Parsing and Validation
 
-Kiểm tra cú pháp, schema, kiểu và semantics trước khi tạo artifact. Package không nên chứa model đã biết là không hợp lệ, trừ khi sản phẩm có mục đích phân phối source chưa biên dịch.
+Verify syntax, schemas, types, and semantics before creating artifacts. A package should not contain models known to be invalid, unless the product is intended to distribute uncompiled sources.
 
-### 10.3. Compile hoặc generate
+### 10.3. Compile or Generate
 
-Tạo IR, bytecode, generated source hoặc artifact tương ứng. Output cần được đặt trong thư mục build riêng.
+Produce IR, bytecode, generated source, or corresponding artifacts. Outputs should be placed in a dedicated build directory.
 
-### 10.4. Dependency resolution
+### 10.4. Dependency Resolution
 
-Resolve dependency theo manifest và lockfile. Nếu thiếu dependency bắt buộc hoặc có conflict, pipeline cần dừng.
+Resolve dependencies according to the manifest and lockfile. If required dependencies are missing or conflict, the pipeline must stop.
 
 ### 10.5. Assembly
 
-Tập hợp artifact, resource, config schema, documentation và license vào package layout.
+Gather artifacts, resources, config schemas, documentation, and licenses into the package layout.
 
-### 10.6. Metadata generation
+### 10.6. Metadata Generation
 
-Sinh manifest cuối cùng, SBOM, build provenance và checksum. Metadata phải mô tả đúng nội dung thực tế được đóng gói.
+Generate the final manifest, SBOM, build provenance, and checksums. Metadata must accurately describe the actual packaged contents.
 
 ### 10.7. Verification
 
-Kiểm tra archive có thể mở, manifest hợp lệ, entry point tồn tại, dependency đầy đủ và chữ ký có thể xác minh.
+Verify that the archive opens, the manifest is valid, entry points exist, dependencies are complete, and signatures verify.
 
 ### 10.8. Publish
 
-Đưa package bất biến lên registry hoặc kho artifact. Chỉ publish sau khi các bước xác minh thành công.
+Push the immutable package to a registry or artifact repository. Only publish after verification steps succeed.
 
-## 11. Định dạng package
+## 11. Package Formats
 
-### 11.1. ZIP và TAR
+### 11.1. ZIP and TAR
 
-ZIP và TAR phù hợp với package chứa nhiều file, resource và metadata. Chúng dễ phân phối và có thể được giải nén trên nhiều nền tảng.
+ZIP and TAR suit packages containing many files, resources, and metadata. They are easy to distribute and extract across platforms.
 
-### 11.2. JAR và module archive
+### 11.2. JAR and Module Archives
 
-Nếu compiler hoặc runtime dựa trên JVM, JAR có thể chứa class, resource và metadata. Package nhiều module có thể dùng một archive cấp cao hơn để chứa các JAR và manifest.
+If the compiler or runtime is JVM-based, JARs can hold classes, resources, and metadata. Multi-module packages can use a higher-level archive holding JARs and a manifest.
 
-### 11.3. Native package
+### 11.3. Native Packages
 
-Trên một số hệ điều hành, sản phẩm có thể được phân phối bằng installer hoặc package manager native. Những định dạng này có thể tích hợp quyền, service và uninstall.
+On some operating systems, products can be distributed via native installers or package managers. These formats can integrate permissions, services, and uninstallation.
 
-### 11.4. OCI container image
+### 11.4. OCI Container Images
 
-Runtime service có thể được đóng gói thành OCI image để triển khai trên container platform. Image cần có tag version bất biến hoặc digest, entrypoint, health check và metadata.
+Runtime services can be packaged as OCI images for deployment on container platforms. Images need immutable version tags or digests, entrypoints, health checks, and metadata.
 
-### 11.5. WebAssembly module
+### 11.5. WebAssembly Modules
 
-Một DSL runtime hoặc plugin có thể được đóng gói thành WebAssembly module nếu host hỗ trợ. Cần công bố import, export, ABI và giới hạn runtime.
+A DSL runtime or plugin can be packaged as a WebAssembly module if the host supports it. Imports, exports, ABI, and runtime limits must be published.
 
-### 11.6. Package manager riêng
+### 11.6. Custom Package Managers
 
-Một hệ sinh thái DSL có thể xây package format riêng để quản lý manifest, dependency, plugin và artifact. Format riêng cần có tài liệu, schema version và công cụ kiểm tra.
+A DSL ecosystem may build its own package format to manage manifests, dependencies, plugins, and artifacts. Custom formats need documentation, schema versions, and validation tools.
 
-### 11.7. Chọn định dạng
+### 11.7. Choosing a Format
 
-Chọn định dạng dựa trên:
+Choose a format based on:
 
-- Nền tảng triển khai.
-- Khả năng cài đặt và cập nhật.
-- Cách quản lý dependency.
-- Yêu cầu offline.
-- Kích thước artifact.
-- Cách ký và xác minh.
-- Tích hợp với registry hiện có.
+- Deployment platform.
+- Installation and update capabilities.
+- Dependency management approach.
+- Offline requirements.
+- Artifact size.
+- Signing and verification approach.
+- Integration with existing registries.
 
-## 12. Đóng gói cho nhiều nền tảng
+## 12. Multi-Platform Packaging
 
-### 12.1. OS và architecture
+### 12.1. OS and Architecture
 
-Native artifact có thể phụ thuộc OS và CPU architecture. Manifest cần công bố target như Linux x86_64, Linux ARM64 hoặc Windows x64.
+Native artifacts can depend on OS and CPU architecture. Manifests must advertise targets such as Linux x86_64, Linux ARM64, or Windows x64.
 
-### 12.2. Cross-compilation
+### 12.2. Cross-Compilation
 
-Cross-compilation tạo artifact cho target khác với máy build. Cần kiểm tra toolchain, native library và ABI của target.
+Cross-compilation builds artifacts for a target different from the build host. Check toolchains, native libraries, and target ABIs.
 
-### 12.3. Portable artifact
+### 12.3. Portable Artifacts
 
-IR hoặc bytecode có thể portable hơn native binary nếu runtime có trên các nền tảng. Tuy nhiên, plugin hoặc native connector vẫn có thể tạo phụ thuộc platform.
+IR or bytecode can be more portable than native binaries if the runtime exists across platforms. However, plugins or native connectors can still introduce platform dependencies.
 
-### 12.4. Platform matrix
+### 12.4. Platform Matrix
 
-CI có thể build và test từng target:
+CI can build and test each target:
 
 | Target | Build | Install test | Runtime smoke test |
 |---|---|---|---|
-| Linux x86_64 | Có | Có | Có |
-| Linux ARM64 | Có | Có | Có |
-| Windows x64 | Có | Có | Có |
-| macOS ARM64 | Theo hỗ trợ | Theo hỗ trợ | Theo hỗ trợ |
+| Linux x86_64 | Yes | Yes | Yes |
+| Linux ARM64 | Yes | Yes | Yes |
+| Windows x64 | Yes | Yes | Yes |
+| macOS ARM64 | As supported | As supported | As supported |
 
-Chỉ công bố target đã được kiểm chứng theo chính sách release.
+Only publish targets that have been verified according to release policy.
 
-### 12.5. Runtime matrix
+### 12.5. Runtime Matrix
 
-Nếu package hỗ trợ nhiều runtime version, cần kiểm tra tổ hợp DSL version, artifact format, runtime version và plugin API. Ma trận lớn có thể được rút gọn theo các tổ hợp được cam kết hỗ trợ.
+If a package supports multiple runtime versions, test combinations of DSL version, artifact format, runtime version, and plugin API. Large matrices can be narrowed to committed supported combinations.
 
-## 13. Cấu hình và môi trường
+## 13. Configuration and Environments
 
-### 13.1. Không đóng cứng cấu hình môi trường
+### 13.1. Do Not Hardcode Environment Configuration
 
-Package nên chứa default an toàn, còn endpoint, credential, region và tài nguyên production được cung cấp khi triển khai.
+Packages should include safe defaults, while endpoints, credentials, regions, and production resources are supplied at deployment time.
 
-### 13.2. Configuration schema
+### 13.2. Configuration Schema
 
-Schema cấu hình nên định nghĩa:
+Configuration schemas should define:
 
-- Tên trường.
-- Kiểu dữ liệu.
-- Required hay optional.
-- Default value.
-- Min/max hoặc pattern.
-- Secret flag.
-- Mô tả và ví dụ.
+- Field names.
+- Data types.
+- Required vs. optional.
+- Default values.
+- Min/max or patterns.
+- Secret flags.
+- Descriptions and examples.
 
-### 13.3. Environment-specific config
+### 13.3. Environment-Specific Config
 
-Có thể dùng cấu hình riêng cho development, staging và production, nhưng cần tránh tạo các package khác nhau chỉ vì endpoint hoặc secret khác nhau.
+Separate configurations can be used for development, staging, and production, but avoid creating different packages just because endpoints or secrets differ.
 
-### 13.4. Secret management
+### 13.4. Secret Management
 
-Không nhúng password, API key, certificate private key hoặc token vào package. Sử dụng secret manager, environment injection hoặc credential provider.
+Do not embed passwords, API keys, certificate private keys, or tokens into packages. Use a secret manager, environment injection, or credential provider.
 
-### 13.5. Configuration precedence
+### 13.5. Configuration Precedence
 
-Thứ tự ưu tiên có thể gồm:
+Precedence order may include:
 
-1. Giá trị mặc định trong package.
-2. File cấu hình môi trường.
-3. Environment variable.
-4. Secret provider.
-5. Tham số khởi chạy được cho phép.
+1. Default values inside the package.
+2. Environment configuration files.
+3. Environment variables.
+4. Secret providers.
+5. Permitted launch parameters.
 
-Quy tắc cần được công bố để tránh giá trị bị ghi đè ngoài ý muốn.
+Rules must be documented to prevent values from being unintentionally overridden.
 
-### 13.6. Validate trước khi chạy
+### 13.6. Validate Before Running
 
-Installer hoặc runtime nên validate cấu hình trước khi mở traffic. Lỗi cấu hình cần nêu trường, lý do và cách sửa mà không in secret.
+Installers or runtimes should validate configuration before opening traffic. Configuration errors should state the field, reason, and fix without printing secrets.
 
-## 14. Đóng gói runtime DSL
+## 14. Packaging DSL Runtimes
 
-### 14.1. Runtime embedded
+### 14.1. Embedded Runtime
 
-Runtime embedded được liên kết hoặc đóng gói trong ứng dụng chủ. Package ứng dụng cần chứa đúng thư viện runtime và plugin tương thích.
+An embedded runtime is linked or packaged inside a host application. The application package must include compatible runtime libraries and plugins.
 
-### 14.2. Runtime service
+### 14.2. Runtime Service
 
-Runtime service chạy độc lập, nhận request qua API hoặc message queue. Package cần mô tả port, protocol, health check, resource requirement và scaling behavior.
+A runtime service runs standalone, receiving requests via an API or message queue. The package must describe ports, protocols, health checks, resource requirements, and scaling behavior.
 
-### 14.3. Runtime version
+### 14.3. Runtime Version
 
-Artifact DSL cần khai báo runtime version hoặc khoảng version hỗ trợ. Runtime nên từ chối artifact có format không tương thích bằng lỗi rõ ràng.
+DSL artifacts must declare a runtime version or supported version range. The runtime should reject artifacts with incompatible formats using a clear error.
 
-### 14.4. Runtime dependency
+### 14.4. Runtime Dependencies
 
-Runtime có thể cần JRE, native library, database driver hoặc system package. Cần xác định dependency nào nằm trong image và dependency nào do nền tảng cung cấp.
+The runtime may require a JRE, native libraries, database drivers, or system packages. Identify which dependencies reside inside the image and which are supplied by the platform.
 
-### 14.5. Plugin runtime
+### 14.5. Runtime Plugins
 
-Nếu runtime nạp plugin động, manifest cần khóa plugin version và kiểm tra API compatibility trước khi khởi chạy.
+If the runtime loads plugins dynamically, the manifest must lock plugin versions and verify API compatibility before starting.
 
-### 14.6. Startup validation
+### 14.6. Startup Validation
 
-Trước khi phục vụ request, runtime có thể:
+Before serving requests, the runtime can:
 
-- Đọc manifest.
-- Xác minh artifact.
-- Kiểm tra runtime version.
-- Resolve plugin.
+- Read the manifest.
+- Verify artifacts.
+- Check runtime version.
+- Resolve plugins.
 - Validate config.
-- Nạp model và rule.
-- Khởi tạo dependency.
+- Load models and rules.
+- Initialize dependencies.
 
-Nếu bước bắt buộc thất bại, service không nên báo healthy.
+If a required step fails, the service must not report healthy.
 
-### 14.7. Graceful shutdown
+### 14.7. Graceful Shutdown
 
-Runtime cần dừng nhận request mới, hoàn tất hoặc hủy tác vụ đang chạy theo policy, đóng connection và giải phóng resource.
+The runtime must stop accepting new requests, finish or cancel in-flight tasks according to policy, close connections, and release resources.
 
-## 15. Tương thích và schema evolution
+## 15. Compatibility and Schema Evolution
 
-### 15.1. Compatibility contract
+### 15.1. Compatibility Contract
 
-Package cần mô tả:
+Packages must describe:
 
 - DSL language version.
 - IR format version.
 - Runtime API version.
 - Plugin API version.
 - Schema version.
-- Platform requirement.
+- Platform requirements.
 
-### 15.2. Backward compatibility
+### 15.2. Backward Compatibility
 
-Runtime mới có thể chạy artifact cũ nếu vẫn hỗ trợ format và semantics trước đó. Điều này cần được kiểm thử, không chỉ suy ra từ số version.
+A newer runtime can run older artifacts if it still supports prior formats and semantics. This must be tested, not merely inferred from version numbers.
 
-### 15.3. Forward compatibility
+### 15.3. Forward Compatibility
 
-Artifact mới chạy trên runtime cũ thường khó bảo đảm. Nếu runtime không hiểu node hoặc opcode mới, nó cần từ chối với diagnostic rõ thay vì bỏ qua.
+Newer artifacts running on older runtimes are generally hard to guarantee. If the runtime does not understand a new node or opcode, it must reject it with a clear diagnostic rather than ignoring it.
 
 ### 15.4. Migration
 
-Nếu package chứa schema hoặc state, release mới có thể cần migration. Migration cần có version nguồn, version đích, precondition và cách rollback.
+If a package includes schemas or state, a new release may require migration. Migrations need source version, target version, preconditions, and rollback procedures.
 
 ### 15.5. Deprecation
 
-API hoặc cú pháp sắp bị loại bỏ nên có giai đoạn cảnh báo. Release notes cần nêu thời điểm loại bỏ và hướng thay thế.
+APIs or syntax slated for removal should have a warning period. Release notes must state the removal timeline and replacement path.
 
-### 15.6. Không tự động nâng dependency ngoài ý muốn
+### 15.6. Avoid Unintended Automatic Dependency Upgrades
 
-Installer nên dùng version đã khóa hoặc policy đã duyệt. Việc tự lấy dependency mới nhất có thể thay đổi hành vi package mà không có release mới.
+Installers should use locked versions or approved policies. Automatically fetching the newest dependency can alter package behavior without a new release.
 
-## 16. Bảo mật chuỗi cung ứng phần mềm
+## 16. Software Supply Chain Security
 
-### 16.1. Package integrity
+### 16.1. Package Integrity
 
-Checksum như SHA-256 giúp phát hiện nội dung thay đổi. Người nhận cần kiểm tra checksum từ nguồn tin cậy.
+Checksums like SHA-256 detect content tampering. Recipients need to verify checksums from a trusted source.
 
-### 16.2. Chữ ký số
+### 16.2. Digital Signatures
 
-Chữ ký số xác nhận package được ký bởi khóa tương ứng và nội dung không bị sửa sau khi ký. Hệ thống cần quản lý private key an toàn và có quy trình xoay vòng, thu hồi khóa.
+Digital signatures confirm a package was signed by the corresponding key and has not been modified since signing. Systems must protect private keys securely and maintain key rotation and revocation procedures.
 
-### 16.3. Signing pipeline
+### 16.3. Signing Pipeline
 
-Chỉ ký artifact sau khi build và validation hoàn tất. Quyền ký nên được giới hạn trong pipeline release và không đặt private key trong source repository.
+Only sign artifacts after build and validation complete. Signing permissions should be restricted to the release pipeline, and private keys must never be stored in source repositories.
 
 ### 16.4. SBOM
 
-Software Bill of Materials (SBOM) liệt kê component và dependency có trong package. SBOM giúp xác định sản phẩm có sử dụng thư viện bị ảnh hưởng bởi lỗ hổng hay không.
+A Software Bill of Materials (SBOM) lists components and dependencies inside a package. SBOMs help identify whether a product uses libraries affected by vulnerabilities.
 
-### 16.5. Build provenance
+### 16.5. Build Provenance
 
-Provenance ghi nhận source revision, builder, pipeline, toolchain và tham số build. Nó giúp truy xuất package được tạo từ đâu và trong điều kiện nào.
+Provenance records source revision, builder, pipeline, toolchain, and build parameters. It helps trace where and under what conditions a package was created.
 
-### 16.6. Vulnerability scanning
+### 16.6. Vulnerability Scanning
 
-Quét dependency và image để phát hiện lỗ hổng đã biết. Kết quả cần được đánh giá theo mức độ, khả năng khai thác và policy release.
+Scan dependencies and images to detect known vulnerabilities. Results must be evaluated by severity, exploitability, and release policy.
 
-### 16.7. License scanning
+### 16.7. License Scanning
 
-Dependency có thể có license với nghĩa vụ phân phối hoặc thông báo riêng. Package cần bao gồm third-party notices và tuân thủ điều khoản áp dụng.
+Dependencies may carry licenses with specific distribution or notice obligations. Packages must include third-party notices and comply with applicable terms.
 
-### 16.8. Secret scanning
+### 16.8. Secret Scanning
 
-Quét package và repository để phát hiện credential vô tình được đóng gói. Nếu phát hiện secret, cần xử lý cả việc thu hồi credential chứ không chỉ xóa file khỏi archive.
+Scan packages and repositories to catch credentials accidentally packaged. If a secret is detected, revoke the credential rather than merely deleting the file from the archive.
 
-### 16.9. Package không đáng tin
+### 16.9. Untrusted Packages
 
-Installer cần xác minh chữ ký, nguồn registry và checksum trước khi cài. Không nên thực thi script cài đặt từ package chưa được tin cậy.
+Installers must verify signatures, registry sources, and checksums before installing. Never execute install scripts from untrusted packages.
 
-## 17. Registry và phân phối package
+## 17. Registries and Package Distribution
 
-### 17.1. Package registry
+### 17.1. Package Registries
 
-Registry lưu package cùng metadata để người dùng tìm, tải, xác minh và cài đặt. Có thể là registry public, registry nội bộ hoặc artifact repository.
+Registries store packages alongside metadata so users can discover, download, verify, and install them. They may be public registries, internal registries, or artifact repositories.
 
-### 17.2. Immutable artifact
+### 17.2. Immutable Artifacts
 
-Một version đã publish nên bất biến. Nếu cần sửa, phát hành version mới. Ghi đè package cũ làm mất khả năng tái lập và gây khó khăn khi điều tra.
+A published version should be immutable. If fixes are needed, publish a new version. Overwriting old packages breaks reproducibility and complicates investigations.
 
-### 17.3. Tags và channels
+### 17.3. Tags and Channels
 
-Registry có thể phân loại:
+Registries can categorize packages:
 
-- stable.
-- beta.
-- candidate.
-- long-term-support.
-- internal.
+- `stable`.
+- `beta`.
+- `candidate`.
+- `long-term-support`.
+- `internal`.
 
-Tag có thể di chuyển theo policy, còn version và digest nên nhận diện nội dung bất biến.
+Tags can move according to policy, while versions and digests should identify immutable content.
 
-### 17.4. Access control
+### 17.4. Access Control
 
-Quyền publish, pull và quản trị package cần được tách biệt. Không phải mọi developer đều cần quyền phát hành production.
+Publish, pull, and package administration permissions must be separated. Not every developer needs permission to publish production releases.
 
-### 17.5. Replication và mirror
+### 17.5. Replication and Mirrors
 
-Tổ chức có thể mirror package để triển khai trong mạng nội bộ hoặc môi trường offline. Mirror cần giữ checksum, signature và metadata nguồn gốc.
+Organizations can mirror packages for deployment in internal networks or offline environments. Mirrors must preserve checksums, signatures, and origin metadata.
 
 ### 17.6. Retention
 
-Policy retention xác định package và artifact được lưu bao lâu. Cần giữ đủ version để rollback, audit và đáp ứng yêu cầu hỗ trợ.
+Retention policies specify how long packages and artifacts are stored. Keep enough versions to support rollbacks, audits, and support commitments.
 
-### 17.7. Download reliability
+### 17.7. Download Reliability
 
-Package lớn có thể cần resumable download, cache hoặc chunking. Installer cần xác minh checksum sau khi tải hoàn tất.
+Large packages may need resumable downloads, caching, or chunking. Installers must verify checksums after downloads complete.
 
-## 18. Cài đặt, nâng cấp và gỡ bỏ
+## 18. Installation, Upgrade, and Uninstallation
 
 ### 18.1. Installation
 
-Quy trình cài đặt có thể:
+The installation process can:
 
-1. Xác minh package và chữ ký.
-2. Kiểm tra platform và runtime requirement.
-3. Resolve dependency.
-4. Validate cấu hình.
-5. Cài artifact vào vị trí quản lý.
-6. Đăng ký service hoặc plugin nếu cần.
-7. Chạy smoke check.
-8. Ghi nhận version đã cài.
+1. Verify the package and signature.
+2. Check platform and runtime requirements.
+3. Resolve dependencies.
+4. Validate configuration.
+5. Install artifacts into managed locations.
+6. Register services or plugins if needed.
+7. Run smoke checks.
+8. Record the installed version.
 
 ### 18.2. Upgrade
 
-Upgrade cần xác định:
+Upgrades need to determine:
 
-- Artifact nào được thay.
-- Có migration không.
-- Runtime có cần restart không.
-- Có thể nâng cấp rolling không.
-- Có tương thích với dữ liệu cũ không.
+- Which artifacts are replaced.
+- Whether migrations exist.
+- Whether the runtime needs a restart.
+- Whether rolling upgrades are possible.
+- Whether it is compatible with old data.
 
-### 18.3. Atomic installation
+### 18.3. Atomic Installation
 
-Nếu có thể, cài version mới vào thư mục riêng rồi chuyển active pointer sau khi xác minh thành công. Điều này giảm nguy cơ package đang chạy bị thay một phần.
+Where possible, install the new version into a separate directory and switch the active pointer after verification succeeds. This reduces the risk of partially replacing a running package.
 
 ### 18.4. Uninstall
 
-Gỡ sản phẩm cần phân biệt artifact, dữ liệu người dùng, cấu hình và log. Không nên xóa dữ liệu vận hành hoặc dữ liệu nghiệp vụ nếu chưa có policy rõ.
+Uninstalling a product must distinguish artifacts, user data, configuration, and logs. Do not delete operational or business data without an explicit policy.
 
-### 18.5. Side-by-side versions
+### 18.5. Side-by-Side Versions
 
-Có thể giữ nhiều version cùng lúc để rollback hoặc chạy migration. Cần quản lý port, data directory và plugin isolation để chúng không xung đột.
+Multiple versions can be kept concurrently for rollback or migration. Ports, data directories, and plugin isolation must be managed so they do not conflict.
 
-### 18.6. Migration hook
+### 18.6. Migration Hooks
 
-Nếu package hỗ trợ pre-install hoặc post-install hook, hook cần có hợp đồng, timeout, logging và quyền giới hạn. Không chạy script tùy ý với quyền quản trị nếu không cần thiết.
+If a package supports pre-install or post-install hooks, hooks need contracts, timeouts, logging, and restricted permissions. Do not run arbitrary scripts with administrative privileges unnecessarily.
 
-## 19. Triển khai và cấu hình theo môi trường
+## 19. Environment Deployment and Configuration
 
-### 19.1. Cùng package qua các môi trường
+### 19.1. Same Package Across Environments
 
-Một nguyên tắc quan trọng là tạo package một lần rồi promote cùng artifact qua development, staging và production. Cấu hình môi trường được cung cấp bên ngoài.
+A key principle is creating a package once and promoting the exact same artifact across development, staging, and production. Environment configuration is supplied externally.
 
-### 19.2. Environment overlay
+### 19.2. Environment Overlays
 
-Mỗi môi trường có thể có cấu hình overlay:
+Each environment can have an overlay configuration:
 
 ~~~yaml
 environment: production
@@ -841,161 +841,161 @@ connections:
     credentialRef: secret://prod/order-store
 ~~~
 
-### 19.3. Không sửa package sau khi build
+### 19.3. Do Not Modify Packages After Build
 
-Nếu cần thay endpoint hoặc secret, thay cấu hình triển khai. Sửa file bên trong package làm mất checksum và provenance, đồng thời khiến các môi trường chạy nội dung khác nhau.
+If endpoints or secrets need changing, change deployment configuration. Modifying files inside a package invalidates checksums and provenance and causes environments to run different contents.
 
-### 19.4. Deployment descriptor
+### 19.4. Deployment Descriptors
 
-Deployment descriptor mô tả resource, replica, network, volume, health check và policy. Nó có thể được đóng gói riêng để cùng package ứng dụng được triển khai trên nhiều môi trường.
+Deployment descriptors define resources, replicas, networks, volumes, health checks, and policies. They can be packaged separately so the same application package deploys across multiple environments.
 
-### 19.5. Health và readiness
+### 19.5. Health and Readiness
 
-Health check xác nhận process còn hoạt động. Readiness cần xác nhận runtime đã nạp package, dependency bắt buộc và sẵn sàng nhận traffic.
+Health checks confirm the process is alive. Readiness must confirm the runtime has loaded the package, required dependencies, and is ready to accept traffic.
 
-### 19.6. Rolling và blue-green deployment
+### 19.6. Rolling and Blue-Green Deployments
 
-Với runtime service, có thể dùng rolling hoặc blue-green deployment. Cần kiểm tra compatibility giữa version mới và dữ liệu hoặc message đang tồn tại.
+For runtime services, rolling or blue-green deployments can be used. Check compatibility between the new version and existing data or in-flight messages.
 
-## 20. Rollback và phục hồi
+## 20. Rollback and Recovery
 
-### 20.1. Rollback package
+### 20.1. Package Rollback
 
-Rollback chuyển active deployment về một package version trước đó. Nó đơn giản khi artifact bất biến và dữ liệu không bị migration phá hủy.
+Rollback switches the active deployment back to a previous package version. This is straightforward when artifacts are immutable and data has not been destructively migrated.
 
-### 20.2. Rollback dữ liệu
+### 20.2. Data Rollback
 
-Nếu release thay schema hoặc state, rollback code có thể không đủ. Cần migration ngược, compatibility window hoặc restore backup.
+If a release altered schemas or state, rolling back code alone may not suffice. Reverse migrations, compatibility windows, or backup restoration may be needed.
 
-### 20.3. Expand-contract migration
+### 20.3. Expand-Contract Migration
 
-Một chiến lược an toàn:
+A safe strategy:
 
-1. Thêm schema mới nhưng vẫn hỗ trợ schema cũ.
-2. Triển khai runtime hiểu cả hai.
-3. Chuyển dữ liệu và consumer.
-4. Xác nhận không còn phụ thuộc cũ.
-5. Loại bỏ schema cũ ở release sau.
+1. Add the new schema while still supporting the old schema.
+2. Deploy a runtime that understands both.
+3. Migrate data and consumers.
+4. Confirm no old dependencies remain.
+5. Remove the old schema in a later release.
 
-### 20.4. Rollback không luôn an toàn
+### 20.4. Rollback Is Not Always Safe
 
-Nếu phiên bản mới đã tạo dữ liệu mà runtime cũ không hiểu, quay lại có thể gây lỗi. Cần xác định rollback condition và kiểm thử trước.
+If the new version created data that the old runtime does not understand, reverting can cause failures. Define rollback conditions and test them beforehand.
 
-### 20.5. Recovery artifact
+### 20.5. Recovery Artifacts
 
-Giữ package, manifest, SBOM, signature và cấu hình release để có thể tái triển khai đúng version.
+Retain packages, manifests, SBOMs, signatures, and release configurations so exact versions can be redeployed.
 
-## 21. Offline và air-gapped packaging
+## 21. Offline and Air-Gapped Packaging
 
-### 21.1. Môi trường không có Internet
+### 21.1. Internet-Isolated Environments
 
-Một số tổ chức triển khai trong mạng nội bộ hoặc môi trường cách ly. Package cần chứa hoặc có thể truy xuất từ mirror mọi dependency bắt buộc.
+Some organizations deploy in internal networks or air-gapped environments. Packages must bundle or fetch from mirrors every required dependency.
 
-### 21.2. Dependency bundle
+### 21.2. Dependency Bundles
 
-Có thể tạo bundle chứa:
+A bundle can be created containing:
 
-- Package chính.
-- Plugin và thư viện phụ thuộc.
-- Runtime component.
-- Signature và checksum.
+- The main package.
+- Dependent plugins and libraries.
+- Runtime components.
+- Signatures and checksums.
 - SBOM.
-- Tài liệu cài đặt.
+- Installation documentation.
 
-### 21.3. Xác minh offline
+### 21.3. Offline Verification
 
-Public key hoặc trust root cần được đưa vào môi trường theo kênh tin cậy. Không nên bỏ qua signature chỉ vì installer không truy cập được registry.
+Public keys or trust roots must be brought into the environment via trusted channels. Never bypass signature checks just because the installer cannot reach an external registry.
 
-### 21.4. Cập nhật bảo mật
+### 21.4. Security Updates
 
-Môi trường offline vẫn cần quy trình nhập package đã quét và ký từ vùng trung gian. Cần theo dõi version và thời hạn hỗ trợ.
+Offline environments still need workflows to import scanned and signed packages from a staging zone. Track versions and support lifetimes.
 
-## 22. Tài liệu và trải nghiệm người nhận package
+## 22. Documentation and Package Recipient Experience
 
 ### 22.1. README
 
-README nên nêu:
+A README should state:
 
-- Sản phẩm dùng để làm gì.
-- Phiên bản và yêu cầu môi trường.
-- Cách cài đặt.
-- Cách cấu hình.
-- Cách chạy smoke test.
-- Cách xem log.
-- Cách nâng cấp và rollback.
-- Nơi nhận hỗ trợ.
+- What the product does.
+- Version and environment requirements.
+- How to install.
+- How to configure.
+- How to run smoke tests.
+- How to view logs.
+- How to upgrade and roll back.
+- Where to get support.
 
-### 22.2. Release notes
+### 22.2. Release Notes
 
-Release notes mô tả:
+Release notes describe:
 
-- Tính năng mới.
-- Lỗi đã sửa.
-- Thay đổi không tương thích.
-- Dependency được cập nhật.
-- Lỗ hổng đã xử lý.
-- Migration cần chạy.
-- Tính năng bị deprecated.
+- New features.
+- Fixed bugs.
+- Breaking changes.
+- Updated dependencies.
+- Addressed vulnerabilities.
+- Required migrations.
+- Deprecated features.
 
-### 22.3. Migration guide
+### 22.3. Migration Guide
 
-Migration guide cần có phiên bản nguồn, phiên bản đích, bước chuyển đổi, dữ liệu bị ảnh hưởng, điều kiện trước khi chạy và cách rollback.
+A migration guide must include source version, target version, conversion steps, affected data, preconditions, and rollback instructions.
 
-### 22.4. Third-party notices
+### 22.4. Third-Party Notices
 
-Thông báo license cần liệt kê các thành phần bên thứ ba theo nghĩa vụ phân phối. Không nên giả định mọi dependency có cùng license.
+License notices must list third-party components according to distribution obligations. Do not assume all dependencies share the same license.
 
-### 22.5. Runbook
+### 22.5. Runbooks
 
-Với runtime service, runbook mô tả cách kiểm tra health, xem log, xử lý lỗi, restart, scale và phục hồi.
+For runtime services, runbooks describe how to check health, inspect logs, troubleshoot errors, restart, scale, and recover.
 
-## 23. Kiểm chứng package trước khi phát hành
+## 23. Verifying Packages Before Release
 
-### 23.1. Kiểm tra cấu trúc
+### 23.1. Structural Checks
 
-Xác nhận archive có thể mở, manifest hợp lệ và mọi entry point đều tồn tại.
+Verify that the archive opens, the manifest is valid, and all entry points exist.
 
-### 23.2. Cài trong môi trường sạch
+### 23.2. Clean-Environment Installation
 
-Tạo môi trường không có dependency ngẫu nhiên từ máy build. Cài package để phát hiện file hoặc thư viện bị thiếu.
+Create an environment free of accidental dependencies from the build machine. Install the package to catch missing files or libraries.
 
-### 23.3. Smoke test
+### 23.3. Smoke Tests
 
-Chạy một ví dụ tối thiểu qua runtime và xác nhận output cơ bản. Smoke test không thay thế kiểm thử đầy đủ nhưng phát hiện lỗi đóng gói phổ biến.
+Run a minimal example through the runtime and verify basic output. Smoke tests do not replace full testing, but they catch common packaging mistakes.
 
-### 23.4. Compatibility test
+### 23.4. Compatibility Tests
 
-Kiểm tra package với các runtime và platform được công bố hỗ trợ.
+Test the package against all advertised supported runtimes and platforms.
 
-### 23.5. Reproducibility check
+### 23.5. Reproducibility Checks
 
-Build lại từ cùng revision và so sánh artifact theo policy.
+Rebuild from the same revision and compare artifacts according to policy.
 
-### 23.6. Signature verification
+### 23.6. Signature Verification
 
-Xác minh chữ ký và checksum bằng công cụ độc lập hoặc installer thật.
+Verify signatures and checksums using an independent tool or the real installer.
 
-### 23.7. License và SBOM check
+### 23.7. License and SBOM Checks
 
-Kiểm tra dependency, license notice và SBOM có khớp package hay không.
+Verify that dependencies, license notices, and SBOM match the package.
 
-### 23.8. Installation lifecycle test
+### 23.8. Installation Lifecycle Tests
 
-Thử install, upgrade, rollback và uninstall trong môi trường thử nghiệm. Xác nhận dữ liệu người dùng được bảo toàn theo policy.
+Exercise install, upgrade, rollback, and uninstall in a test environment. Verify user data is preserved according to policy.
 
-### 23.9. Package size
+### 23.9. Package Size
 
-Theo dõi kích thước package và thay đổi lớn giữa các release. Kích thước tăng đột ngột có thể do dependency trùng, file debug hoặc resource không cần thiết.
+Track package size and major changes across releases. Sudden size increases may indicate duplicate dependencies, debug files, or unnecessary resources.
 
-## 24. Ví dụ: đóng gói một sản phẩm rule DSL
+## 24. Example: Packaging a Rule DSL Product
 
-Giả sử sản phẩm Order Policy chứa:
+Suppose the Order Policy product contains:
 
-- Source DSL mô tả rule.
-- Compiler tạo IR.
-- Runtime đánh giá IR.
-- Plugin commerce cung cấp hàm tính thuế.
-- Schema mô tả input và output.
+- DSL source describing rules.
+- Compiler producing IR.
+- Runtime evaluating IR.
+- Commerce plugin providing tax calculation functions.
+- Schemas describing inputs and outputs.
 
 ### 24.1. Source
 
@@ -1008,9 +1008,9 @@ rule FreeShipping {
 
 ### 24.2. Build
 
-Pipeline parse và kiểm tra rule, resolve hàm, validate schema rồi tạo IR. Build ghi lại compiler version, DSL version và source revision.
+The pipeline parses and checks rules, resolves functions, validates schemas, and generates IR. The build records compiler version, DSL version, and source revision.
 
-### 24.3. Package layout
+### 24.3. Package Layout
 
 ~~~text
 order-policy-2.4.0/
@@ -1038,27 +1038,27 @@ order-policy-2.4.0/
 
 ### 24.4. Manifest
 
-Manifest khai báo product ID, version 2.4.0, DSL version, IR format, runtime range, plugin commerce version và entry point.
+The manifest declares product ID, version 2.4.0, DSL version, IR format, runtime range, commerce plugin version, and entry point.
 
-### 24.5. Cài đặt
+### 24.5. Installation
 
-Installer xác minh signature, kiểm tra platform, resolve runtime, cài package vào version directory và validate config.
+The installer verifies signatures, checks platform, resolves runtime, installs the package into a versioned directory, and validates configuration.
 
-### 24.6. Khởi chạy
+### 24.6. Startup
 
-Runtime nạp manifest, kiểm tra IR format, nạp plugin, kết nối dependency được cấu hình rồi báo readiness.
+The runtime loads the manifest, checks IR format, loads plugins, connects configured dependencies, and reports readiness.
 
-### 24.7. Nâng cấp
+### 24.7. Upgrade
 
-Release 2.5.0 có thể thêm rule mới và schema output mới. Package mới được cài song song, chạy smoke test rồi chuyển traffic. Nếu schema tương thích, rollback có thể quay lại 2.4.0.
+Release 2.5.0 may add new rules and a new output schema. The new package is installed side-by-side, runs smoke tests, and then shifts traffic. If schemas are compatible, rollback can revert to 2.4.0.
 
-### 24.8. Truy vết
+### 24.8. Traceability
 
-Khi một quyết định có lỗi, operator dùng product version, package digest, rule revision và plugin version để xác định đúng artifact đã tạo quyết định.
+When a decision has a bug, operators use the product version, package digest, rule revision, and plugin version to identify the exact artifacts that produced the decision.
 
-## 25. Ví dụ: đóng gói plugin DSL
+## 25. Example: Packaging a DSL Plugin
 
-Một plugin bổ sung validator cho workflow có thể có:
+A plugin adding a validator for workflows might have:
 
 ~~~text
 workflow-validator-1.2.0/
@@ -1074,143 +1074,143 @@ workflow-validator-1.2.0/
     sbom.json
 ~~~
 
-Manifest cần khai báo:
+The manifest must declare:
 
-- Plugin ID và version.
+- Plugin ID and version.
 - Plugin API version.
 - Host version range.
-- Extension point workflow.validator.
-- Dependency.
-- Capability được yêu cầu.
+- Extension point `workflow.validator`.
+- Dependencies.
+- Required capabilities.
 - Entry point.
 
-Host chỉ nạp plugin nếu version tương thích và policy cho phép capability. Khi nâng plugin, cần kiểm tra validator cũ và mới trên cùng fixture để phát hiện thay đổi diagnostics.
+The host only loads the plugin if versions are compatible and policy permits the capabilities. When upgrading a plugin, test both old and new validators on the same fixtures to detect diagnostic changes.
 
-## 26. Đóng gói và cấp phép
+## 26. Packaging and Licensing
 
-### 26.1. License của sản phẩm
+### 26.1. Product License
 
-Package có thể chứa license file hoặc metadata chỉ rõ quyền sử dụng. Nếu sản phẩm thương mại, installer có thể cần kiểm tra entitlement.
+Packages can include license files or metadata specifying usage rights. For commercial products, installers may need to check entitlements.
 
-### 26.2. License của dependency
+### 26.2. Dependency Licenses
 
-Dependency bên thứ ba có thể yêu cầu giữ copyright notice, cung cấp source hoặc tuân thủ điều kiện phân phối. Cần kiểm tra từng license.
+Third-party dependencies may require retaining copyright notices, providing source, or complying with distribution terms. Check every license.
 
-### 26.3. Runtime license
+### 26.3. Runtime License
 
-Runtime có thể được cấp phép riêng với compiler hoặc workbench. Manifest và tài liệu cần nói rõ thành phần nào được bao gồm.
+The runtime may be licensed separately from the compiler or workbench. Manifests and documentation must clarify which components are included.
 
-### 26.4. License server
+### 26.4. License Servers
 
-Nếu runtime cần license server, cần xác định hành vi khi server tạm thời không truy cập được, cách cache entitlement và cách xử lý hết hạn.
+If the runtime requires a license server, define behavior when the server is temporarily unreachable, how entitlements are cached, and how expiration is handled.
 
-### 26.5. Không nhúng credential cấp phép
+### 26.5. Do Not Embed Licensing Credentials
 
-Không đặt license key bí mật trong package công khai hoặc repository. Sử dụng cơ chế cấp phát và bảo vệ credential phù hợp.
+Do not put secret license keys inside public packages or repositories. Use appropriate issuance and credential-protection mechanisms.
 
-## 27. Quan sát và quản trị package trong production
+## 27. Package Observability and Governance in Production
 
-### 27.1. Package identity trong telemetry
+### 27.1. Package Identity in Telemetry
 
-Log và metrics nên ghi product version, package digest, runtime version và plugin set. Nhờ đó có thể phân biệt lỗi theo release.
+Logs and metrics should record product version, package digest, runtime version, and plugin set. This makes it possible to isolate errors by release.
 
-### 27.2. Release inventory
+### 27.2. Release Inventory
 
-Tổ chức cần biết package version nào đang chạy ở môi trường nào. Registry và deployment system có thể cung cấp inventory này.
+Organizations need to know which package version is running in which environment. Registries and deployment systems can supply this inventory.
 
-### 27.3. Patch management
+### 27.3. Patch Management
 
-Khi một dependency có lỗ hổng, SBOM giúp xác định package bị ảnh hưởng. Quy trình patch cần tạo package mới, ký và triển khai theo policy.
+When a dependency has a vulnerability, SBOMs identify affected packages. The patching process creates a new package, signs it, and deploys it per policy.
 
-### 27.4. Retention và audit
+### 27.4. Retention and Audit
 
-Giữ artifact và metadata đủ lâu để đáp ứng điều tra, rollback và yêu cầu audit. Không xóa package đang được một deployment tham chiếu.
+Retain artifacts and metadata long enough to support investigations, rollbacks, and audit requirements. Never delete a package referenced by an active deployment.
 
-### 27.5. End-of-life
+### 27.5. End-of-Life
 
-Khi một version hết hỗ trợ, cần công bố thời hạn, rủi ro và đường nâng cấp. Runtime có thể cảnh báo hoặc từ chối version không còn được phép theo policy.
+When a version reaches end-of-support, announce timelines, risks, and upgrade paths. Runtimes can warn on or reject versions no longer allowed by policy.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-### 28.1. Nén toàn bộ workspace
+### 28.1. Zipping the Entire Workspace
 
-Package chứa cache, log, file tạm và credential làm tăng kích thước, rủi ro bảo mật và khó tái lập. Nên đóng gói từ danh sách artifact rõ ràng.
+Packages containing caches, logs, temp files, and credentials increase size, security risk, and hurt reproducibility. Package from an explicit artifact list.
 
-### 28.2. Không có manifest
+### 28.2. Missing Manifest
 
-Nếu installer phải đoán entry point, runtime version hoặc dependency từ tên file, việc cài đặt dễ sai và khó tự động hóa.
+If installers must guess entry points, runtime versions, or dependencies from filenames, installation is error-prone and hard to automate.
 
-### 28.3. Không khóa dependency
+### 28.3. Unpinned Dependencies
 
-Build hôm nay và build tuần sau có thể resolve version khác nhau. Lockfile và checksum giúp giữ kết quả ổn định.
+Today's build and next week's build may resolve different versions. Lockfiles and checksums keep results stable.
 
-### 28.4. Đóng gói secret
+### 28.4. Packaging Secrets
 
-Credential trong archive có thể bị lộ qua registry, backup hoặc máy khách. Secret phải được cấp lúc triển khai.
+Credentials inside archives can leak through registries, backups, or client machines. Secrets must be provided at deployment time.
 
-### 28.5. Dùng package khác nhau cho từng môi trường
+### 28.5. Different Packages per Environment
 
-Tạo package riêng cho staging và production dễ dẫn đến khác biệt không kiểm soát. Nên promote cùng artifact và thay cấu hình bên ngoài.
+Building separate packages for staging and production easily leads to uncontrolled drift. Promote the same artifact and vary external configuration.
 
-### 28.6. Ghi đè version đã phát hành
+### 28.6. Overwriting Published Versions
 
-Thay nội dung của một version cũ phá tính bất biến, checksum và khả năng tái tạo. Phát hành version mới khi có thay đổi.
+Modifying contents of an old version breaks immutability, checksums, and reproducibility. Publish a new version for any change.
 
-### 28.7. Bỏ qua runtime compatibility
+### 28.7. Ignoring Runtime Compatibility
 
-Artifact compile thành công chưa chắc chạy trên runtime đích. Cần kiểm tra format version, plugin API và platform.
+An artifact compiling successfully does not guarantee it runs on the target runtime. Verify format versions, plugin APIs, and platforms.
 
-### 28.8. Không thử cài trong môi trường sạch
+### 28.8. Not Testing Clean-Environment Installation
 
-Máy build có thể vô tình cung cấp dependency mà package không chứa. Clean install test phát hiện lỗi này.
+The build machine may accidentally supply dependencies the package omitted. Clean install tests catch this flaw.
 
-### 28.9. Không có rollback plan
+### 28.9. Missing Rollback Plan
 
-Nâng cấp package có thể thay schema hoặc state. Cần xác định rollback có khả thi trước khi triển khai.
+Upgrading a package can change schemas or state. Verify rollback feasibility before deploying.
 
-### 28.10. Không tạo SBOM và provenance
+### 28.10. Omitting SBOM and Provenance
 
-Khi phát hiện lỗ hổng hoặc cần điều tra nguồn gốc, tổ chức sẽ khó xác định dependency và builder của package.
+When vulnerabilities emerge or origin investigations are needed, the organization will struggle to identify dependencies and builders of a package.
 
-## 29. Quy trình đóng gói sản phẩm DSL
+## 29. DSL Product Packaging Workflow
 
-Một quy trình thực tế có thể gồm:
+A practical workflow can include:
 
-1. **Xác định loại package:** source, binary, self-contained, plugin hay runtime service.
-2. **Xác định người nhận:** developer, khách hàng, operator, registry hoặc môi trường triển khai.
-3. **Lập artifact inventory:** source, IR, runtime, plugin, schema, resource và tài liệu.
-4. **Định nghĩa manifest:** product ID, version, entry point, compatibility và capability.
-5. **Khóa toolchain:** compiler, package manager, runtime và build environment.
-6. **Resolve dependency:** dùng version constraint và lockfile.
-7. **Build artifact:** parse, validate, compile hoặc generate.
-8. **Assemble package:** đặt file theo layout và loại bỏ nội dung không cần.
-9. **Sinh metadata:** manifest, SBOM, provenance, checksum và notices.
-10. **Ký package:** dùng key được bảo vệ trong release pipeline.
-11. **Kiểm chứng:** clean install, smoke test, compatibility và signature verification.
-12. **Publish:** đưa artifact bất biến lên registry.
-13. **Promote:** triển khai cùng package qua các môi trường với cấu hình riêng.
-14. **Theo dõi:** inventory, logs, metrics, version và lỗ hổng.
-15. **Nâng cấp hoặc rollback:** theo migration và compatibility policy.
+1. **Identify package type:** source, binary, self-contained, plugin, or runtime service.
+2. **Identify recipients:** developers, customers, operators, registries, or deployment environments.
+3. **Create artifact inventory:** sources, IR, runtime, plugins, schemas, resources, and documentation.
+4. **Define the manifest:** product ID, version, entry point, compatibility, and capabilities.
+5. **Pin the toolchain:** compiler, package manager, runtime, and build environment.
+6. **Resolve dependencies:** use version constraints and lockfiles.
+7. **Build artifacts:** parse, validate, compile, or generate.
+8. **Assemble the package:** lay out files and strip unnecessary contents.
+9. **Generate metadata:** manifest, SBOM, provenance, checksums, and notices.
+10. **Sign the package:** use protected keys inside the release pipeline.
+11. **Verify:** clean install, smoke test, compatibility, and signature verification.
+12. **Publish:** push the immutable artifact to a registry.
+13. **Promote:** deploy the same package across environments with environment-specific configuration.
+14. **Monitor:** inventory, logs, metrics, versions, and vulnerabilities.
+15. **Upgrade or roll back:** according to migration and compatibility policies.
 
-## 30. Câu hỏi tự đánh giá
+## 30. Self-Assessment Questions
 
-1. Đóng gói sản phẩm khác build và deploy như thế nào?
-2. Một DSL package có thể chứa những thành phần nào?
-3. Source package, binary package và self-contained package khác nhau ra sao?
-4. Manifest cần mô tả những trường nào?
-5. Vì sao product version khác DSL version và runtime version?
-6. Lockfile giúp reproducible build như thế nào?
-7. Những yếu tố nào khiến hai lần build tạo artifact khác nhau?
-8. ZIP, JAR, OCI image và WebAssembly module phù hợp với tình huống nào?
-9. Vì sao không nên nhúng secret vào package?
-10. Checksum, chữ ký số, SBOM và provenance có vai trò gì?
-11. Làm thế nào promote cùng một package qua nhiều môi trường?
-12. Rollback code khác rollback dữ liệu như thế nào?
-13. Package offline cần chứa hoặc tham chiếu những gì?
-14. Vì sao cần clean install và smoke test trước khi phát hành?
+1. How does product packaging differ from building and deploying?
+2. Which components can a DSL package contain?
+3. How do source packages, binary packages, and self-contained packages differ?
+4. Which fields should a manifest describe?
+5. Why does product version differ from DSL version and runtime version?
+6. How do lockfiles help reproducible builds?
+7. Which factors cause two builds to produce different artifacts?
+8. When are ZIP, JAR, OCI images, and WebAssembly modules appropriate?
+9. Why should secrets never be embedded in packages?
+10. What roles do checksums, digital signatures, SBOMs, and provenance play?
+11. How do you promote the same package across multiple environments?
+12. How does rolling back code differ from rolling back data?
+13. What must offline packages contain or reference?
+14. Why are clean installs and smoke tests needed before release?
 
-## Kết luận
+## Conclusion
 
-Đóng gói sản phẩm DSL là quá trình biến source, model, artifact biên dịch, runtime, plugin, dependency và metadata thành một đơn vị phân phối có thể cài đặt và vận hành. Một package đáng tin cậy cần có manifest rõ, version và dependency được khóa, cấu trúc ổn định, cấu hình tách khỏi môi trường, tài liệu đầy đủ và quy tắc tương thích xác định.
+DSL product packaging is the process of turning sources, models, compiled artifacts, runtimes, plugins, dependencies, and metadata into an installable and operable unit of distribution. A reliable package requires a clear manifest, pinned versions and dependencies, a stable layout, configuration separated from environments, thorough documentation, and well-defined compatibility rules.
 
-Quy trình phát hành nên tạo artifact tái lập, sinh SBOM và provenance, tạo checksum, ký số, kiểm tra trong môi trường sạch rồi publish package bất biến lên registry. Khi triển khai, cùng một artifact nên được promote qua các môi trường bằng cấu hình bên ngoài. Cài đặt, nâng cấp, migration, rollback và gỡ bỏ đều cần được thiết kế như một phần của vòng đời package. Nhờ vậy, sản phẩm DSL có thể được chuyển giao, kiểm soát và duy trì nhất quán từ máy phát triển đến production.
+The release pipeline should produce reproducible artifacts, generate SBOMs and provenance, compute checksums, apply digital signatures, test in clean environments, and publish immutable packages to registries. During deployment, the exact same artifact should be promoted across environments using external configuration. Installation, upgrades, migrations, rollbacks, and uninstallation must all be designed as part of the package lifecycle. This ensures DSL products can be delivered, governed, and maintained consistently from developer machines to production.

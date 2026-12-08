@@ -1,35 +1,35 @@
-# Chỉ mục đảo, term dictionary, posting list và vị trí token
+# Inverted Index, Term Dictionary, Posting List, and Token Positions
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Khi người dùng gõ `"brown fox"`, Elasticsearch không cần mở mọi document để dò chuỗi ký tự từ đầu đến cuối. Nó sử dụng **chỉ mục đảo (inverted index)** do Lucene xây dựng để tìm nhanh những document chứa các *term* liên quan, rồi kết hợp các danh sách kết quả, kiểm tra vị trí token và tính mức độ liên quan.
+When a user types `"brown fox"`, Elasticsearch does not need to open every document and scan character strings from start to finish. It uses an **inverted index** built by Lucene to quickly locate documents containing the relevant *terms*, then combines the result lists, checks token positions, and computes relevance scores.
 
-Bài học thuộc chương **Lucene và lưu trữ** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng đến việc sử dụng Elasticsearch để lập chỉ mục và tìm kiếm toàn văn, làm việc với mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Bài này đi sâu vào cấu trúc cốt lõi phía sau **tìm kiếm từ vựng**: `term dictionary`, `posting list` và `token position`. Những cấu trúc này giải thích nhiều hành vi của `match`, `term`, `match_phrase` và cách cấu hình `index_options`.
+This lesson belongs to the **Lucene and Storage** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers using Elasticsearch for indexing and full-text search, working with mappings, analyzers, Query DSL, relevance scoring, aggregations, and vector search, as well as practicing shard management, query optimization, security, backup, and Java or Spring Data Elasticsearch integration. This lesson dives into the core structures behind **lexical search**: `term dictionary`, `posting list`, and `token position`. These structures explain much of the behavior of `match`, `term`, `match_phrase`, and how `index_options` is configured.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả cách analyzer biến văn bản thành các token và cách Lucene tạo term cho từng trường.
-2. Tự xây một inverted index nhỏ, gồm term dictionary, danh sách document, tần suất và vị trí token.
-3. Giải thích cách truy vấn AND/OR và phrase/proximity tìm kiếm nhờ postings và positions.
-4. Phân biệt `positions` với `offsets`, `term vectors`, `_source` và `doc_values`.
-5. Dùng `_analyze`, `_termvectors` và các truy vấn `_search` để quan sát hành vi trên Elasticsearch.
-6. Hiểu tác động của segment, mapping và lựa chọn lưu trữ đối với dung lượng, độ chính xác và hiệu năng.
+1. Describe how an analyzer turns text into tokens and how Lucene creates terms per field.
+2. Manually construct a small inverted index, including a term dictionary, document lists, frequencies, and token positions.
+3. Explain how AND/OR queries and phrase/proximity searches work using postings and positions.
+4. Distinguish `positions` from `offsets`, `term vectors`, `_source`, and `doc_values`.
+5. Use `_analyze`, `_termvectors`, and `_search` queries to observe behavior in Elasticsearch.
+6. Understand the impact of segments, mappings, and storage choices on disk usage, accuracy, and performance.
 
-> **Phạm vi:** Các ví dụ diễn giải inverted index cho trường văn bản thông thường. Elasticsearch cũng hỗ trợ nhiều cơ chế lập chỉ mục khác như BKD trees cho một số kiểu số/địa lý, doc values cho truy cập theo cột và cấu trúc vector cho kNN. Không nên xem mọi kiểu dữ liệu trong Elasticsearch đều được lưu dưới dạng posting list văn bản giống nhau.
+> **Scope:** The examples illustrate the inverted index for standard text fields. Elasticsearch also supports many other indexing mechanisms such as BKD trees for certain numeric/geo types, doc values for column-oriented access, and vector structures for kNN. You should not assume every data type in Elasticsearch is stored as an identical text posting list.
 
-## 1. Từ tìm theo document sang tìm theo term
+## 1. From Document-Oriented Lookup to Term-Oriented Lookup
 
-### 1.1. Hai hướng tổ chức dữ liệu
+### 1.1. Two Ways of Organizing Data
 
-Giả sử có ba tài liệu:
+Suppose there are three documents:
 
-| Nhãn minh họa | Nội dung trường `body` |
+| Illustrative Label | `body` Field Content |
 |---|---|
 | A | `Quick brown fox jumps` |
 | B | `Quick blue fox runs` |
 | C | `Brown fox sleeps` |
 
-Một cách tổ chức hướng theo document có thể hình dung như sau:
+A document-oriented organization can be imagined as follows:
 
 ~~~text
 A -> "Quick brown fox jumps"
@@ -37,9 +37,9 @@ B -> "Quick blue fox runs"
 C -> "Brown fox sleeps"
 ~~~
 
-Nếu chỉ có cấu trúc này, câu hỏi “document nào chứa `fox`?” có thể buộc hệ thống xem văn bản từng document. Với quy mô lớn và nhiều lượt truy vấn, việc quét như vậy rất tốn kém.
+With only this structure, answering “which documents contain `fox`?” may force the system to inspect the text of each document. At large scale and high query volume, such scanning is very expensive.
 
-**Chỉ mục đảo** đổi chiều quan hệ: từ “document → các term” thành “term → những document có term”.
+An **inverted index** flips the direction of the relationship: from “document → terms” to “term → documents containing the term”.
 
 ~~~text
 body:blue  -> [B]
@@ -51,11 +51,11 @@ body:runs  -> [B]
 body:sleeps-> [C]
 ~~~
 
-Đây là **mô hình logic**, chưa phải định dạng byte thực tế của Lucene. Trong một index Lucene, dictionary và postings được tổ chức theo field và theo segment, có các kỹ thuật nén, skip và quản lý metadata. A/B/C chỉ là nhãn dùng trong bài học; chúng **không phải** `_id` hay doc ID nội bộ mà Lucene thực sự gán cho document.
+This is a **logical model**, not Lucene's actual byte format. Inside a Lucene index, the dictionary and postings are organized per field and per segment, using compression, skip data, and metadata management techniques. A/B/C are just labels used in this lesson; they are **not** the `_id` or internal doc ID that Lucene actually assigns to a document.
 
-### 1.2. Term là gì?
+### 1.2. What Is a Term?
 
-Một **term** có thể hiểu là một đơn vị từ vựng được lập chỉ mục trong **một field cụ thể**. Ví dụ:
+A **term** can be understood as an indexed lexical unit within **a specific field**. For example:
 
 ~~~text
 body:fox
@@ -63,89 +63,89 @@ title:fox
 category:book
 ~~~
 
-Ba mục này là các term khác nhau vì đường truy cập còn chứa **tên field**. Việc `fox` xuất hiện ở `body` không tự động làm `title:fox` khớp.
+These three entries are distinct terms because the lookup path also includes the **field name**. Having `fox` appear in `body` does not automatically make `title:fox` match.
 
-Đối với field `text`, term thường hình thành sau khi analyzer xử lý văn bản. Đối với field `keyword`, toàn bộ giá trị có thể được dùng như một đơn vị chính xác (sau xử lý normalizer nếu được cấu hình). Do vậy, cùng chuỗi JSON đầu vào nhưng mapping hoặc analyzer khác nhau có thể tạo ra các tập term khác nhau.
+For a `text` field, terms are typically formed after an analyzer processes the text. For a `keyword` field, the entire value can be used as a single exact unit (after normalizer processing if configured). Therefore, the same input JSON string with different mappings or analyzers can produce different sets of terms.
 
-Trong Lucene, việc lưu field, term và postings là nền tảng để các truy vấn truy xuất document mà không cần quét toàn bộ nội dung gốc.
+In Lucene, storing fields, terms, and postings is the foundation that enables queries to retrieve documents without scanning the entire original content.
 
-## 2. Tạo token: bước trước khi xây chỉ mục đảo
+## 2. Tokenization: The Step Before Building the Inverted Index
 
-### 2.1. Chuỗi xử lý analyzer
+### 2.1. The Analyzer Pipeline
 
-Ở mức khái niệm, pipeline phân tích một field `text` có thể gồm:
+At a conceptual level, the analysis pipeline for a `text` field may consist of:
 
 ~~~mermaid
 flowchart LR
-    I["Chuỗi đầu vào"] --> C["Char filters<br/>tùy chọn"]
+    I["Input string"] --> C["Char filters<br/>optional"]
     C --> T["Tokenizer"]
     T --> F["Token filters<br/>lowercase, stop, synonym..."]
     F --> O["Token stream<br/>term + position + offset"]
     O --> D["Term dictionary"]
-    O --> P["Posting lists<br/>và dữ liệu vị trí"]
+    O --> P["Posting lists<br/>and position data"]
 ~~~
 
-- **Char filter** xử lý ký tự đầu vào, ví dụ chuyển đổi mẫu ký tự hoặc chuẩn hóa một số dạng văn bản.
-- **Tokenizer** chia văn bản thành token.
-- **Token filter** có thể đổi chữ hoa/thường, giữ/bỏ token, stem từ, tạo từ đồng nghĩa hoặc thay đổi đặc tính khác của token stream.
-- **Token stream** mang thông tin gồm ký tự term, vị trí tương đối, vị trí ký tự trong chuỗi và một số thuộc tính khác; không phải mọi thuộc tính đều nhất thiết được ghi xuống postings.
+- **Char filter** processes input characters, for example transforming character patterns or normalizing certain text forms.
+- **Tokenizer** splits text into tokens.
+- **Token filter** can change uppercase/lowercase, keep/remove tokens, stem words, generate synonyms, or modify other attributes of the token stream.
+- **Token stream** carries information including term characters, relative position, character offsets in the string, and several other attributes; not every attribute is necessarily written to postings.
 
-Ví dụ dùng tokenizer `standard` và filter `lowercase`:
+Example using the `standard` tokenizer and `lowercase` filter:
 
 ~~~text
-Đầu vào: "Quick brown fox jumps"
+Input: "Quick brown fox jumps"
 
-Token     Vị trí (position)    Offset [start, end)
+Token     Position             Offset [start, end)
 quick     0                    [0, 5)
 brown     1                    [6, 11)
 fox       2                    [12, 15)
 jumps     3                    [16, 21)
 ~~~
 
-**Position** thể hiện thứ tự token trong luồng. **Offset** chỉ vị trí bắt đầu/kết thúc trong chuỗi ký tự; `[start, end)` nghĩa là bao gồm chỉ số đầu, không bao gồm chỉ số cuối.
+**Position** represents the order of a token in the stream. **Offset** indicates the start/end character positions in the string; `[start, end)` means inclusive of the start index and exclusive of the end index.
 
-Với ví dụ ASCII ở trên, việc đếm ký tự đơn giản. Khi dùng Unicode phức tạp, cách Elasticsearch/Lucene báo offset thường dựa trên **UTF-16 code unit**, không thể mặc định tương đương byte UTF-8 hoặc số ký tự người dùng nhìn thấy.
+With the ASCII example above, character counting is straightforward. With complex Unicode, the way Elasticsearch/Lucene reports offsets is typically based on **UTF-16 code units**, and should not be assumed equal to UTF-8 bytes or the number of user-perceived characters.
 
-### 2.2. Token không đồng nghĩa với từ theo ngôn ngữ tự nhiên
+### 2.2. Tokens Are Not Synonymous with Natural Language Words
 
-Một tokenizer dựa trên ranh giới dấu câu/khoảng trắng có thể coi những thành phần của một cụm tiếng Việt là các token riêng, dù chúng thuộc cùng một từ đa âm tiết. Ví dụ `"công nghệ thông tin"` có thể được tách theo từng tiếng nếu không có bộ phân tích tiếng Việt thích hợp.
+A tokenizer based on punctuation/whitespace boundaries may treat components of a Vietnamese phrase as separate tokens even though they belong to the same multi-syllable word. For example, `"công nghệ thông tin"` may be split syllable by syllable if an appropriate Vietnamese analyzer is not used.
 
-Vì vậy, hiệu quả của inverted index phụ thuộc mạnh vào **phân tích văn bản đầu vào**, đặc biệt ở:
+Therefore, the effectiveness of an inverted index depends heavily on **input text analysis**, especially regarding:
 
-- Tiếng Việt có/không dấu, từ ghép, viết tắt và biến thể cách viết.
-- Từ đồng nghĩa hoặc cách gọi sản phẩm khác nhau.
-- Lỗi gõ, tên riêng, thuật ngữ công nghệ.
-- Cấu hình analyzer lúc index so với search analyzer khi truy vấn.
+- Vietnamese with/without diacritics, compound words, abbreviations, and spelling variants.
+- Synonyms or different product naming conventions.
+- Typos, proper nouns, and technical terminology.
+- Index-time analyzer configuration versus search-time analyzer during queries.
 
-**Ví dụ:** nếu index tạo term `elastic` và `search`, nhưng câu người dùng nhập không được xử lý tương thích, query có thể không tìm được document như mong muốn. Lỗi khi đó nằm ở mapping/analyzer hoặc logic truy vấn, không nhất thiết do thiếu dữ liệu.
+**Example:** if indexing produces the terms `elastic` and `search`, but the user's input query is not processed compatibly, the query may fail to find the expected documents. In that case, the issue lies in the mapping/analyzer or query logic, not necessarily missing data.
 
-### 2.3. Vị trí token không phải lúc nào cũng tăng đúng 1
+### 2.3. Token Positions Do Not Always Increment by Exactly 1
 
-Với pipeline đơn giản, positions thường là `0, 1, 2...`. Nhưng khi filter bỏ stopword, khoảng cách vị trí giữa những token còn lại có thể lớn hơn 1. Một số filter xử lý synonym hoặc token graph còn có thể tạo **nhiều token cùng vị trí**, hoặc một token đại diện cho nhiều vị trí.
+In a simple pipeline, positions are typically `0, 1, 2...`. However, when a filter removes stopwords, the position gap between remaining tokens can be greater than 1. Some filters handling synonyms or token graphs can also produce **multiple tokens at the same position**, or a single token spanning multiple positions.
 
-Ví dụ minh họa giả định analyzer bỏ `the` nhưng giữ khoảng trống vị trí:
+Illustrative example assuming the analyzer removes `the` while preserving the position gap:
 
 ~~~text
-Chuỗi gốc: "the quick fox"
-the: position 0  -> bị bỏ
+Original string: "the quick fox"
+the: position 0  -> removed
 quick: position 1
 fox: position 2
 ~~~
 
-Kết quả không phải nhất thiết chuẩn hóa lại thành `quick@0`, `fox@1`. Chính khoảng trống vị trí có thể ảnh hưởng truy vấn cụm từ khi analyzer ở phía tìm kiếm cũng tham gia xử lý.
+The result is not necessarily re-normalized to `quick@0`, `fox@1`. This position gap itself can affect phrase queries when the search-side analyzer is also involved in processing.
 
-Đừng suy ra vị trí từ số thứ tự hiển thị của token: hãy quan sát thuộc tính `position` thực tế qua `_analyze` hoặc `_termvectors`.
+Do not infer positions from a token's display sequence number: observe the actual `position` attribute via `_analyze` or `_termvectors`.
 
-## 3. Term dictionary: từ term đến metadata của posting list
+## 3. Term Dictionary: From Term to Posting List Metadata
 
-### 3.1. Từ điển term chứa gì?
+### 3.1. What Does the Term Dictionary Contain?
 
-**Term dictionary** cung cấp cách tra cứu term trong từng field: term nào tồn tại, các thống kê như `docFreq`/`totalTermFreq` khi codec hỗ trợ, và thông tin để truy cập dữ liệu postings tương ứng.
+The **term dictionary** provides a way to look up terms within each field: which terms exist, statistics such as `docFreq`/`totalTermFreq` when supported by the codec, and information to access the corresponding postings data.
 
-Ở mô hình của ba document:
+In the three-document model:
 
 ~~~text
-Từ điển term cho field body (thứ tự từ vựng)
+Term dictionary for field body (lexicographical order)
 
 blue
 brown
@@ -156,20 +156,20 @@ runs
 sleeps
 ~~~
 
-Tra cứu `body:fox` bắt đầu từ dictionary, không cần duyệt lại các chuỗi `body` gốc.
+Looking up `body:fox` starts from the dictionary, without needing to scan the original `body` strings again.
 
-Term dictionary thường được tổ chức để hỗ trợ việc tìm kiếm term một cách hiệu quả, khai thác prefix và nén. Lucene sử dụng cấu trúc từ điển term theo các khối và một **term index** để định vị các khối; chi tiết có thể khác theo **Lucene version và codec**. Ví dụ, có phiên bản dùng cấu trúc FST cho một phần term index, còn codec đời mới có thể dùng một cấu trúc trie chuyên dụng. Khi học khái niệm, nên nhớ vai trò tra cứu thuật ngữ; không coi một cấu trúc file hay cây cụ thể là bất biến ở mọi phiên bản.
+The term dictionary is typically organized to support efficient term lookup, leveraging prefixes and compression. Lucene uses a block-based term dictionary structure and a **term index** to locate blocks; exact details can vary by **Lucene version and codec**. For example, some versions use an FST structure for part of the term index, while newer codecs may use a specialized trie structure. When learning the concept, focus on the role of term lookup; do not treat one specific file or tree structure as invariant across all versions.
 
-### 3.2. Phân biệt document frequency và total term frequency
+### 3.2. Distinguishing Document Frequency and Total Term Frequency
 
-Hai thống kê thường gặp:
+Two common statistics:
 
-- **Document frequency (df):** số document chứa term ít nhất một lần.
-- **Total term frequency (ttf):** tổng số lần term xuất hiện trong các document được xét.
+- **Document frequency (df):** the number of documents containing the term at least once.
+- **Total term frequency (ttf):** the total number of times the term appears across the considered documents.
 
-Ví dụ ba document ban đầu:
+Example from the initial three documents:
 
-| Term | Danh sách document | `df` | `ttf` |
+| Term | Document List | `df` | `ttf` |
 |---|---|---:|---:|
 | blue | B | 1 | 1 |
 | brown | A, C | 2 | 2 |
@@ -177,47 +177,47 @@ Ví dụ ba document ban đầu:
 | quick | A, B | 2 | 2 |
 | runs | B | 1 | 1 |
 
-Ở ví dụ này mỗi term chỉ xuất hiện tối đa một lần trong một document, nên nhiều dòng có `df = ttf`.
+In this example, each term appears at most once per document, so many rows have `df = ttf`.
 
-Nếu đổi nội dung A thành `"Quick quick fox"` thì đối với `quick`:
+If we change document A's content to `"Quick quick fox"`, then for `quick`:
 
 ~~~text
 Posting quick:
   A -> freq=2, positions=[0, 1]
   B -> freq=1, positions=[0]
 
-df(quick)  = 2  (có mặt trong A và B)
-ttf(quick) = 3  (hai lần trong A, một lần trong B)
+df(quick)  = 2  (present in A and B)
+ttf(quick) = 3  (twice in A, once in B)
 ~~~
 
-**Ghi chú:** các thống kê Lucene được tính trong bối cảnh segment/shard và có thể phản ánh cả đặc tính của document đã xóa nhưng chưa được merge dọn sạch. Không nên hiểu `df` lấy từ một API shard-local như một phép đếm doanh nghiệp chính xác trên toàn cluster.
+**Note:** Lucene statistics are computed in the context of a segment/shard and may reflect characteristics of deleted documents not yet cleaned up by merges. You should not treat `df` obtained from a shard-local API as an exact cluster-wide business count.
 
-### 3.3. Prefix, wildcard và từ điển term
+### 3.3. Prefix, Wildcard, and the Term Dictionary
 
-Một truy vấn prefix có thể tìm nhiều term bắt đầu bằng một chuỗi. Nhưng “tìm term trong dictionary” và “tìm document trong postings” là hai giai đoạn khác nhau. Một prefix quá rộng có thể mở rộng thành nhiều term, dẫn đến chi phí truy vấn cao dù dictionary cho phép tra term hiệu quả.
+A prefix query can match many terms starting with a given string. However, “finding terms in the dictionary” and “finding documents in postings” are two distinct phases. An overly broad prefix can expand into many terms, leading to high query cost even though the dictionary allows efficient term lookup.
 
-Vì vậy, không nên mặc định dùng wildcard đầu chuỗi hoặc fuzzy query rất rộng trên field nhiều thuật ngữ mà không benchmark. Tùy mục tiêu autocomplete, có thể dùng `search_as_you_type`, n-gram, prefix hoặc cấu hình chuyên dụng; mỗi lựa chọn thay đổi số lượng term và dung lượng index.
+Therefore, do not default to leading wildcards or very broad fuzzy queries on high-cardinality term fields without benchmarking. Depending on autocomplete goals, you can use `search_as_you_type`, n-grams, prefix, or specialized configurations; each option changes the number of terms and index size.
 
-## 4. Posting list: term xuất hiện ở những document nào?
+## 4. Posting List: Which Documents Does a Term Appear In?
 
-### 4.1. Posting là gì?
+### 4.1. What Is a Posting?
 
-Mỗi term có **posting list**, tức một dãy các **posting**. Ở mức khái niệm, một posting có thể chứa:
+Each term has a **posting list**, which is a sequence of **postings**. Conceptually, a posting can contain:
 
 ~~~text
 (term = body:fox)
-  -> (docID, frequency, positions, [offsets/payloads nếu được lập chỉ mục])
+  -> (docID, frequency, positions, [offsets/payloads if indexed])
 ~~~
 
-Document ID nội bộ trong Lucene khác `_id` công khai ở REST API. Nó có thể thay đổi khi segment được merge và document được viết lại. Không lưu Lucene doc ID để làm khóa nghiệp vụ bền vững trong hệ thống ngoài.
+Lucene's internal document ID differs from the public `_id` in the REST API. It can change when segments are merged and documents are rewritten. Never store Lucene doc IDs as durable business keys in an external system.
 
-Lucene thường tổ chức postings theo doc ID tăng dần để có thể tiến nhanh trong danh sách, giao/cộng các kết quả và tận dụng kỹ thuật nén/skip. Định dạng nhị phân cụ thể phụ thuộc codec và phiên bản; Lucene không lưu nguyên văn chuỗi JSON như bảng dưới đây.
+Lucene typically organizes postings in ascending doc ID order to advance quickly through lists, intersect/union results, and leverage compression/skip techniques. The specific binary format depends on the codec and version; Lucene does not store literal JSON strings like the table below.
 
-### 4.2. Posting list đầy đủ cho bộ dữ liệu nhỏ
+### 4.2. Full Posting List for the Small Dataset
 
-Với analyzer chuyển chữ thường và giữ các token theo thứ tự:
+With an analyzer that lowercases and preserves tokens in order:
 
-| Term | Posting list logic |
+| Term | Logical Posting List |
 |---|---|
 | `blue` | B: freq 1, positions [1] |
 | `brown` | A: freq 1, positions [1]; C: freq 1, positions [0] |
@@ -227,7 +227,7 @@ Với analyzer chuyển chữ thường và giữ các token theo thứ tự:
 | `runs` | B: freq 1, positions [3] |
 | `sleeps` | C: freq 1, positions [2] |
 
-Với `body:fox`:
+For `body:fox`:
 
 ~~~text
              term dictionary              posting list
@@ -237,51 +237,51 @@ body:fox ---------------------------> [A, f=1, pos=[2]]
                                         [C, f=1, pos=[1]]
 ~~~
 
-Bảng chỉ hiển thị dữ liệu cần cho bài toán. Postings thực tế có thể tách doc ID/tần suất khỏi vị trí và metadata khác để nén, lưu trữ và giải mã hiệu quả.
+The table only displays the data needed for the problem. Actual postings may separate doc IDs/frequencies from positions and other metadata for efficient compression, storage, and decoding.
 
-### 4.3. AND: giao các posting list
+### 4.3. AND: Intersecting Posting Lists
 
-Giả sử truy vấn yêu cầu document chứa **cả** `quick` và `fox`:
+Suppose a query requires documents containing **both** `quick` and `fox`:
 
 ~~~text
 P(quick) = [A, B]
 P(fox)   = [A, B, C]
              |
-             +----> Giao = [A, B]
+             +----> Intersection = [A, B]
 ~~~
 
-Về ý tưởng, Lucene có thể duyệt các posting list đã sắp xếp, chỉ giữ doc ID cùng xuất hiện. Với danh sách dài, skip/block-max và cấu trúc truy vấn giúp tối ưu việc bỏ qua hoặc chấm điểm những document không hứa hẹn, tùy trường hợp.
+Conceptually, Lucene can traverse sorted posting lists, keeping only doc IDs that appear together. For long lists, skip/block-max techniques and query structures help optimize skipping or scoring unpromising documents, depending on the case.
 
-**Không thể kết luận document nào có cụm `"quick fox"` chỉ từ kết quả giao**; A và B chứa cả hai term nhưng chúng có một từ nằm giữa.
+**You cannot conclude which documents contain the phrase `"quick fox"` from the intersection alone**; A and B contain both terms, but they have a word in between.
 
-### 4.4. OR: hợp các posting list
+### 4.4. OR: Unioning Posting Lists
 
-Với `brown OR blue`:
+For `brown OR blue`:
 
 ~~~text
 P(brown) = [A, C]
 P(blue)  = [B]
-Hợp       = [A, B, C]
+Union    = [A, B, C]
 ~~~
 
-Trong Elasticsearch, việc AND/OR ở cấp `match` phụ thuộc `operator`, còn truy vấn `bool` phối hợp `must`, `should`, `filter` và `must_not` với các quy tắc riêng. Posting list là nền để thực hiện, nhưng logic Query DSL quyết định cách kết hợp.
+In Elasticsearch, AND/OR behavior at the `match` level depends on `operator`, while a `bool` query coordinates `must`, `should`, `filter`, and `must_not` with their own rules. Posting lists provide the foundation for execution, while Query DSL logic determines how they are combined.
 
-### 4.5. Tần suất ảnh hưởng relevance scoring ra sao?
+### 4.5. How Does Frequency Affect Relevance Scoring?
 
-Khi một term xuất hiện nhiều lần trong một document, tần suất có thể đóng góp vào **BM25** hoặc thuật toán similarity khác. Tuy nhiên, việc một document có tần suất cao **không bảo đảm** đứng đầu:
+When a term appears multiple times in a document, its frequency can contribute to **BM25** or another similarity algorithm. However, a document having high frequency **does not guarantee** it ranks first:
 
-- Term hiếm và term phổ biến có mức độ phân biệt khác nhau, liên quan tới inverse document frequency.
-- Độ dài trường và cơ chế chuẩn hóa ảnh hưởng điểm.
-- Boost của field, query composition, filter và cách tính score có thể thay đổi thứ tự.
-- Một số cấu hình field/index không lưu frequencies hoặc norms, dẫn đến thông tin tính điểm khác đi.
+- Rare terms and common terms have different discriminative power, related to inverse document frequency.
+- Field length and normalization mechanisms affect the score.
+- Field boosts, query composition, filters, and score calculation methods can change ordering.
+- Some field/index configurations do not store frequencies or norms, resulting in different scoring information.
 
-Đối với `fox` xuất hiện ở cả A/B/C, bản thân term này ít giúp phân biệt hơn `jumps` chỉ xuất hiện ở A trong tập tài liệu mẫu. Đây là trực giác về IDF, chưa phải công thức điểm cụ thể.
+For `fox`, which appears in all of A/B/C, the term itself is less discriminative than `jumps`, which only appears in A in the sample dataset. This is the intuition behind IDF, not a specific scoring formula.
 
-## 5. Vị trí token: vì sao phrase query cần thông tin thứ tự?
+## 5. Token Positions: Why Do Phrase Queries Need Order Information?
 
-### 5.1. Vị trí là chỉ số trong token stream
+### 5.1. Position Is an Index in the Token Stream
 
-Tập vị trí của từng document:
+Token positions for each document:
 
 ~~~text
 A: quick@0  brown@1  fox@2  jumps@3
@@ -289,25 +289,25 @@ B: quick@0  blue@1   fox@2  runs@3
 C: brown@0  fox@1   sleeps@2
 ~~~
 
-Một posting list chỉ chứa doc ID sẽ giúp biết document có term. Nhưng để biết hai term **liền nhau theo thứ tự**, công cụ tìm kiếm cần thêm **position**.
+A posting list containing only doc IDs tells you which documents have a term. But to know whether two terms are **adjacent in order**, the search engine also needs **position**.
 
-Với cụm `"brown fox"` và khoảng cách cho phép bằng 0:
+For the phrase `"brown fox"` with an allowed gap of 0:
 
-- A: `brown@1`, `fox@2` → liền nhau, **khớp**.
-- B: không có `brown` → **không khớp**.
-- C: `brown@0`, `fox@1` → liền nhau, **khớp**.
+- A: `brown@1`, `fox@2` → adjacent, **match**.
+- B: no `brown` → **no match**.
+- C: `brown@0`, `fox@1` → adjacent, **match**.
 
-Với cụm `"quick fox"`:
+For the phrase `"quick fox"`:
 
-- A: `quick@0`, `fox@2` → có một token ở giữa, không khớp phrase chính xác.
-- B: `quick@0`, `fox@2` → không khớp phrase chính xác.
-- C: không có `quick` → không khớp.
+- A: `quick@0`, `fox@2` → one token in between, does not match exact phrase.
+- B: `quick@0`, `fox@2` → does not match exact phrase.
+- C: no `quick` → no match.
 
-Với `slop=1`, một số khoảng cách một token có thể được chấp nhận, nên A/B trở thành ứng viên khớp. Slop cũng có quy tắc với thứ tự, chuyển vị và token graph; không nên tự quy về “bỏ tối đa N từ” cho mọi trường hợp.
+With `slop=1`, a one-token gap can be accepted, so A/B become candidate matches. Slop also has rules for order, transpositions, and token graphs; you should not generalize it to “skip at most N words” for all cases.
 
-### 5.2. Phân biệt phrase query và boolean query
+### 5.2. Distinguishing Phrase Queries and Boolean Queries
 
-Hai câu truy vấn gần giống nhau về văn bản nhưng khác về ngữ nghĩa:
+Two queries that look similar in text but differ in semantics:
 
 ~~~json
 {
@@ -322,7 +322,7 @@ Hai câu truy vấn gần giống nhau về văn bản nhưng khác về ngữ n
 }
 ~~~
 
-Truy vấn trên yêu cầu cả hai term có mặt ở field; nó **không yêu cầu kề nhau**. Trong tập mẫu, A và C đều khớp; khi có document chứa `"brown dog fox"`, document đó vẫn có thể khớp kiểu AND.
+The query above requires both terms to be present in the field; it **does not require them to be adjacent**. In the sample set, both A and C match; if there is a document containing `"brown dog fox"`, that document can still match the AND query.
 
 ~~~json
 {
@@ -337,26 +337,26 @@ Truy vấn trên yêu cầu cả hai term có mặt ở field; nó **không yêu
 }
 ~~~
 
-Truy vấn phrase kiểm tra vị trí theo thứ tự, vì vậy document `"brown dog fox"` không khớp khi `slop=0`.
+A phrase query checks ordered positions, so a document containing `"brown dog fox"` does not match when `slop=0`.
 
-### 5.3. Position khác offset
+### 5.3. Position vs. Offset
 
-Hai thuộc tính thường đi kèm nhưng phục vụ mục đích khác nhau:
+Two attributes that often accompany each other but serve different purposes:
 
-| Thuộc tính | Ví dụ của token `fox` trong A | Công dụng |
+| Attribute | Example for token `fox` in A | Purpose |
 |---|---|---|
-| **Position** | 2 | Tìm cụm từ, khoảng cách tương đối và thứ tự token |
-| **Start offset** | 12 | Vị trí bắt đầu trong chuỗi |
-| **End offset** | 15 | Vị trí kết thúc trong chuỗi |
-| **Frequency** | 1 | Đếm số lần term xuất hiện trong document |
+| **Position** | 2 | Phrase search, relative distance, and token order |
+| **Start offset** | 12 | Start position in the string |
+| **End offset** | 15 | End position in the string |
+| **Frequency** | 1 | Count of how many times the term appears in the document |
 
-**Positions** trả lời “term thứ mấy trong dòng token?”. **Offsets** trả lời “đoạn ký tự nào tạo ra token này?”. Highlighting có thể cần offsets để trích đoạn đúng; phrase queries chủ yếu dựa vào positions.
+**Positions** answer “which token number in the token stream?”. **Offsets** answer “which character span produced this token?”. Highlighting may need offsets to extract the right snippet; phrase queries primarily rely on positions.
 
-Nếu analyzer thay đổi văn bản, offset cần được diễn giải theo quy tắc của analyzer và đặc điểm encoding. Không nên dùng position để cắt substring của `_source`.
+If an analyzer transforms text, offsets must be interpreted according to the analyzer's rules and encoding characteristics. You should not use positions to slice substrings of `_source`.
 
-### 5.4. Vị trí trong nhiều giá trị của một field
+### 5.4. Positions Across Multiple Values of a Field
 
-Elasticsearch cho phép field có nhiều giá trị:
+Elasticsearch allows a field to have multiple values:
 
 ~~~json
 {
@@ -364,32 +364,32 @@ Elasticsearch cho phép field có nhiều giá trị:
 }
 ~~~
 
-Khi các giá trị được phân tích trong một field, Elasticsearch có thể chèn **khoảng cách vị trí** giữa chúng (`position_increment_gap`). Điều này giúp một phrase query không dễ vô tình nối cuối giá trị thứ nhất với đầu giá trị thứ hai như thể là một câu liền nhau.
+When values are analyzed within a field, Elasticsearch can insert a **position gap** between them (`position_increment_gap`). This prevents a phrase query from accidentally bridging the end of the first value with the start of the second value as if they were one contiguous sentence.
 
-Cấu hình gap, analyzer và kiểu field ảnh hưởng hành vi thực tế. Nếu dữ liệu là nhiều phần độc lập, cần xem xét việc để phrase search băng qua ranh giới các phần có thật sự đúng nghiệp vụ không.
+Gap configuration, analyzer, and field type affect actual behavior. If data consists of multiple independent parts, examine whether allowing phrase search to cross boundaries between parts truly matches business semantics.
 
-### 5.5. Synonym và token graph: không thể chỉ nhớ một chuỗi vị trí
+### 5.5. Synonyms and Token Graphs: You Cannot Simply Store One Sequence of Positions
 
-Ví dụ `"nyc"` có thể tương đương `"new york city"`, nhưng hai cách diễn đạt có số token khác nhau. Với bộ lọc synonym dạng graph và truy vấn phrase, token stream có thể chứa nhiều đường đi hợp lệ. Elasticsearch/Lucene sử dụng thông tin vị trí, độ dài vị trí và rewrite phù hợp, chứ không đơn thuần so khớp một dãy số tăng 1.
+For example, `"nyc"` may be equivalent to `"new york city"`, yet the two expressions have different numbers of tokens. With graph-based synonym filters and phrase queries, the token stream can contain multiple valid paths. Elasticsearch/Lucene uses position information, position length, and appropriate query rewrites rather than simply matching a sequence incrementing by 1.
 
-Đây là lý do cần thử analyzer với dữ liệu thực, đặc biệt tiếng Việt, địa danh, tên riêng và cụm từ đồng nghĩa; đừng chọn một filter synonym chỉ vì truy vấn đơn từ đã hoạt động.
+This is why you must test analyzers with real data—especially Vietnamese, place names, proper nouns, and synonymous phrases; do not pick a synonym filter just because single-word queries worked.
 
-## 6. Những gì được lưu trong inverted index?
+## 6. What Is Stored in the Inverted Index?
 
 ### 6.1. `index_options`
 
-Đối với những kiểu field dựa trên term và có hỗ trợ thiết lập này, `index_options` xác định lượng thông tin được ghi trong inverted index.
+For term-based field types that support this setting, `index_options` determines how much information is recorded in the inverted index.
 
-| `index_options` | Dữ liệu có trong postings | Hệ quả chính |
+| `index_options` | Data Included in Postings | Primary Consequence |
 |---|---|---|
-| `docs` | Document nào chứa term | Hỗ trợ kiểm tra sự tồn tại của term; không có term frequency/position theo cấu hình |
-| `freqs` | Doc IDs và term frequency | Cung cấp tần suất để tính điểm khi similarity cần |
-| `positions` | Doc IDs, frequencies, positions | Cơ sở cho phrase và proximity queries |
-| `offsets` | Doc IDs, frequencies, positions, offsets | Có thêm vị trí ký tự, hữu ích cho một số cơ chế highlighting |
+| `docs` | Which documents contain the term | Supports checking term existence; no term frequency/position per configuration |
+| `freqs` | Doc IDs and term frequency | Provides frequencies for scoring when similarity requires them |
+| `positions` | Doc IDs, frequencies, positions | Foundation for phrase and proximity queries |
+| `offsets` | Doc IDs, frequencies, positions, offsets | Adds character positions, useful for some highlighting mechanisms |
 
-Các mức cao hơn bao gồm thông tin của mức trước. Trong **index thông thường**, `text` thường dùng `positions` mặc định; nhưng **một số index mode đặc biệt** có thể có mặc định khác. Nên kiểm tra tài liệu và mapping của phiên bản Elasticsearch đang chạy, nhất là khi làm việc với chế độ lưu trữ dạng cột hoặc các kiểu field chuyên biệt.
+Higher levels include the information of previous levels. In **standard indices**, `text` typically defaults to `positions`; however, **some special index modes** may have different defaults. Check the documentation and mapping of your running Elasticsearch version, especially when working with column-oriented storage modes or specialized field types.
 
-Ví dụ khai báo rõ dữ liệu vị trí:
+Example explicitly declaring position data:
 
 ~~~json
 {
@@ -404,45 +404,45 @@ Ví dụ khai báo rõ dữ liệu vị trí:
 }
 ~~~
 
-Giảm thông tin index có thể tiết kiệm một phần dung lượng, đổi lại một số kiểu truy vấn hoặc tính score không còn hoạt động như trước. Chẳng hạn, không thể yêu cầu phrase search chuẩn trên field không có positions và kỳ vọng Elasticsearch tự suy lại thứ tự term từ doc ID.
+Reducing indexed information can save some disk space, at the cost that certain query types or score calculations no longer work as before. For instance, you cannot require standard phrase search on a field without positions and expect Elasticsearch to infer term order from doc IDs alone.
 
-### 6.2. `term_vector` không phải là “bật posting list”
+### 6.2. `term_vector` Is Not “Enabling the Posting List”
 
-**Postings với positions** là cấu trúc phục vụ truy vấn tìm kiếm. **Term vectors** là cấu trúc theo **document → thông tin term**; Elasticsearch có thể lưu riêng để tiện lấy lại thông tin term, tần suất, vị trí hoặc offsets của document, tùy cấu hình.
+**Postings with positions** are the structure serving search queries. **Term vectors** are a **document → term information** structure; Elasticsearch can store them separately to conveniently retrieve a document's terms, frequencies, positions, or offsets, depending on configuration.
 
-Một số lựa chọn:
+Some options:
 
 ~~~text
-term_vector: no                       # Mặc định: không lưu riêng term vector
-term_vector: yes                      # Lưu danh sách term theo document
-term_vector: with_positions           # Thêm positions
-term_vector: with_offsets             # Thêm offsets
-term_vector: with_positions_offsets   # Thêm cả positions và offsets
+term_vector: no                       # Default: do not store separate term vectors
+term_vector: yes                      # Store per-document term list
+term_vector: with_positions           # Add positions
+term_vector: with_offsets             # Add offsets
+term_vector: with_positions_offsets   # Add both positions and offsets
 ~~~
 
-Nếu thiết lập `term_vector: no`, các postings vẫn có thể chứa positions vì `index_options` được cấu hình độc lập. Một phrase query không đòi bạn phải lưu term vectors. API `_termvectors` có thể **tạo thông tin động từ nguồn và analyzer khi có thể**, kể cả khi không lưu term vectors trước đó; vì vậy kết quả API không tự chứng minh field đang có stored term vectors.
+If `term_vector: no` is set, postings can still contain positions because `index_options` is configured independently. A phrase query does not require you to store term vectors. The `_termvectors` API can **generate information dynamically from the source and analyzer when possible**, even when term vectors were not previously stored; therefore, an API result does not by itself prove the field has stored term vectors.
 
-Lưu term vectors có thêm chi phí dung lượng; chỉ bật khi thực sự cần cho tính năng hoặc kiểu highlighting được lựa chọn, và đã đo lợi ích.
+Storing term vectors incurs extra disk overhead; enable it only when genuinely needed for a chosen feature or highlighter type and after measuring the benefit.
 
-### 6.3. Phân biệt các cấu trúc phục vụ cách đọc khác nhau
+### 6.3. Distinguishing Structures Serving Different Read Patterns
 
-| Cấu trúc | Hướng truy cập chính | Dùng cho |
+| Structure | Primary Access Direction | Used For |
 |---|---|---|
-| **Inverted index / postings** | Field + term → danh sách document | Match/term, điều kiện từ vựng, phrase/proximity |
-| **Term vectors** | Document + field → các term và metadata | Phân tích term/document, một số cách highlight |
-| **Doc values** | Document + field → giá trị dạng cột | Sorting, aggregation, script và một số phương thức truy xuất |
-| **`_source` / stored fields** | Document → dữ liệu để hiển thị/trả về | Fetch document, hiển thị dữ liệu gốc theo cấu hình |
-| **Norms** | Một số metadata liên quan đến field/document | Tính similarity theo độ dài/trọng số field khi áp dụng |
+| **Inverted index / postings** | Field + term → document list | Match/term, lexical conditions, phrase/proximity |
+| **Term vectors** | Document + field → terms and metadata | Term/document analysis, some highlighting methods |
+| **Doc values** | Document + field → column-oriented values | Sorting, aggregations, scripts, and certain retrieval methods |
+| **`_source` / stored fields** | Document → data to display/return | Fetching documents, displaying original data per configuration |
+| **Norms** | Field/document-related metadata | Length/field-weight similarity calculations where applicable |
 
-Một field có thể tham gia nhiều cách lưu trữ cùng lúc. Ví dụ `title` có thể được index thành tokens để tìm toàn văn, được trả ở `_source` và có subfield `title.keyword` để sort/aggregation. Bởi vậy, kích thước chỉ mục **không bằng** kích thước JSON gốc cộng một danh sách term đơn giản.
+A single field can participate in multiple storage structures simultaneously. For example, `title` can be indexed into tokens for full-text search, returned in `_source`, and have a `title.keyword` subfield for sorting/aggregations. Consequently, index size **does not equal** the original JSON size plus a simple list of terms.
 
-**Đặc biệt:** cấu trúc dành cho vector search hoặc giá trị số/địa lý có thể khác cơ chế term postings; những khả năng ấy vẫn nằm trong cùng sản phẩm Elasticsearch nhưng không nên đồng nhất về layout vật lý.
+**In particular:** structures for vector search or numeric/geo values can differ from term postings; those capabilities exist within the same Elasticsearch product, but their physical layouts should not be conflated.
 
-## 7. Segment, shard và cách Lucene tổ chức dữ liệu
+## 7. Segments, Shards, and How Lucene Organizes Data
 
-### 7.1. Một primary shard là một Lucene index
+### 7.1. A Primary Shard Is a Lucene Index
 
-Ở cấp lưu trữ tìm kiếm, một shard Elasticsearch dựa trên một Lucene index. Lucene index gồm nhiều **segment**. Mỗi segment chứa các dữ liệu được lập chỉ mục của một tập document, bao gồm từ điển term và postings liên quan.
+At the search storage layer, an Elasticsearch shard is backed by a Lucene index. A Lucene index consists of multiple **segments**. Each segment contains indexed data for a subset of documents, including the term dictionary and associated postings.
 
 ~~~mermaid
 flowchart TB
@@ -454,45 +454,45 @@ flowchart TB
     S2 --> D["Segment D<br/>term dictionary + postings"]
 ~~~
 
-Sơ đồ chỉ minh họa index có hai primary shards, không mô tả replica. Replica shard cũng có dữ liệu chỉ mục để phục vụ tìm kiếm và dự phòng, nhưng không phải “một posting list dùng chung qua toàn cluster”.
+The diagram only illustrates an index with two primary shards and does not show replicas. Replica shards also hold indexed data to serve search and redundancy, rather than having “one shared posting list across the entire cluster”.
 
-### 7.2. Term dictionary theo segment, không phải một bảng duy nhất toàn cluster
+### 7.2. Term Dictionaries Are Per-Segment, Not One Cluster-Wide Table
 
-Có thể tưởng tượng segment A có `fox -> [doc 1, doc 3]` và segment B có `fox -> [doc 2]`. Khi tìm `fox` trong một shard, Lucene cần phối hợp kết quả từ các segment đang được đọc, có tính đến document đã xóa/không còn hợp lệ.
+Imagine segment A has `fox -> [doc 1, doc 3]` and segment B has `fox -> [doc 2]`. When searching for `fox` in a shard, Lucene must coordinate results across the segments being read, accounting for deleted/invalid documents.
 
-Từ đó:
+From this:
 
-- **Doc IDs nội bộ thuộc ngữ cảnh segment/reader.** Sau merge, ID có thể được gán lại.
-- Tài liệu được cập nhật thường tương đương việc thay thế bản cũ bằng bản mới theo cơ chế index nội bộ; bản cũ có thể chưa biến mất vật lý ngay.
-- **Search refresh** mở góc nhìn tìm kiếm mới cho thay đổi gần đây.
-- **Segment merge** hợp nhất các segment phù hợp, bỏ bớt dữ liệu không còn sống và tối ưu layout theo chính sách Lucene/Elasticsearch.
-- **Flush/translog** liên quan đến checkpoint và độ bền, không đồng nghĩa với refresh hay merge.
+- **Internal doc IDs belong to the segment/reader context.** After a merge, IDs can be reassigned.
+- Updating a document usually corresponds to replacing the old version with a new one via the internal indexing mechanism; the old version may not disappear physically right away.
+- **Search refresh** opens a new search view for recent changes.
+- **Segment merge** combines eligible segments, discards dead data, and optimizes layout according to Lucene/Elasticsearch policies.
+- **Flush/translog** relates to checkpoints and durability, and is not synonymous with refresh or merge.
 
-Vì các segment có tính **bất biến (immutable)** theo mô hình cốt lõi, việc cập nhật thường không sửa trực tiếp một posting trong segment đã ghi như sửa một ô trong bảng. Điều này giải thích tại sao số lượng segment, chi phí merge và lượng xóa chưa được dọn ảnh hưởng dung lượng, I/O và hiệu năng.
+Because segments are **immutable** in the core model, updates generally do not modify a posting directly inside an already-written segment like editing a cell in a table. This explains why segment count, merge cost, and uncollected deletions affect disk space, I/O, and performance.
 
-### 7.3. Định dạng vật lý phụ thuộc codec/version
+### 7.3. Physical Formats Depend on Codec and Version
 
-Trong một codec Lucene cụ thể, dữ liệu có thể được chia ra các tệp kiểu:
+In a specific Lucene codec, data may be split across files such as:
 
 ~~~text
 .tim   term dictionary
 .tip   term index
-.doc   doc IDs, frequencies và skip data
+.doc   doc IDs, frequencies, and skip data
 .pos   token positions
-.pay   payloads và một số dữ liệu offsets
+.pay   payloads and some offset data
 ~~~
 
-Đây là **ví dụ về định dạng codec Lucene**, không phải API công khai mà ứng dụng cần mở/ghi, và không bảo đảm tên tệp/nội dung không đổi trong mọi bản Lucene. Lucene có thể dùng block packing, nén chênh lệch doc ID và nhiều kỹ thuật khác để tiết kiệm dung lượng. Khi học cấu trúc, hiểu **dictionary trỏ tới postings** quan trọng hơn ghi nhớ từng đuôi file.
+This is an **example of a Lucene codec format**, not a public API for applications to open/write, and file names/contents are not guaranteed to stay unchanged across all Lucene releases. Lucene may use block packing, doc ID delta compression, and other techniques to save space. When learning the architecture, understanding that **the dictionary points to postings** is more important than memorizing individual file extensions.
 
-**Không chỉnh sửa hoặc xóa thủ công file segment trong data path** để “tối ưu dictionary” hay “xóa posting” của Elasticsearch. Quản trị index, shard, snapshot/restore và vòng đời lưu trữ phải đi qua API và cơ chế được sản phẩm hỗ trợ.
+**Never manually edit or delete segment files in the data path** to “optimize the dictionary” or “delete postings” in Elasticsearch. Managing indices, shards, snapshot/restore, and storage lifecycle must go through supported APIs and mechanisms.
 
-## 8. Lab REST API: tự nhìn thấy token, term và positions
+## 8. REST API Lab: Seeing Tokens, Terms, and Positions Yourself
 
-Lab sử dụng index mới trong môi trường thực hành. Lệnh dưới đây tương thích cú pháp **Kibana Dev Tools Console** của Elasticsearch thông dụng. Tài khoản thực hành cần quyền quản lý index, ghi và đọc dữ liệu. Không chạy lên index production.
+The lab uses a new index in a practice environment. The commands below follow standard Elasticsearch **Kibana Dev Tools Console** syntax. The lab account needs permissions to manage indices, write, and read data. Do not run against production indices.
 
-### 8.1. Tạo mapping
+### 8.1. Create the Mapping
 
-Để kết quả dễ dự đoán, bài lab dùng tokenizer `standard` và filter `lowercase`, giữ stopwords thay vì xóa chúng. Trường `body` được cấu hình lưu positions trong postings; đồng thời lưu term vectors với positions và offsets để tiện quan sát. Cấu hình term vectors là **phục vụ bài lab**, không phải điều kiện bắt buộc của phrase search.
+For predictable results, the lab uses the `standard` tokenizer and `lowercase` filter, keeping stopwords rather than removing them. The `body` field is configured to store positions in postings, and also stores term vectors with positions and offsets for easy inspection. The term vectors configuration is **for this lab**, not a prerequisite for phrase search.
 
 ~~~http
 PUT /lucene_postings_demo
@@ -523,9 +523,9 @@ PUT /lucene_postings_demo
 }
 ~~~
 
-Với cluster đã có index cùng tên, request tạo sẽ lỗi. Hãy dùng index lab mới hoặc thực hiện trong môi trường được phép quản lý dữ liệu. Việc thay đổi analyzer hoặc `index_options` của field đã index có thể yêu cầu tạo index mới và reindex.
+On a cluster that already has an index with the same name, the creation request will fail. Use a new lab index or work in an environment where you are allowed to manage data. Changing the analyzer or `index_options` of an already indexed field may require creating a new index and reindexing.
 
-### 8.2. Dùng `_analyze` để quan sát token stream
+### 8.2. Use `_analyze` to Observe the Token Stream
 
 ~~~http
 POST /lucene_postings_demo/_analyze
@@ -535,7 +535,7 @@ POST /lucene_postings_demo/_analyze
 }
 ~~~
 
-Phản hồi rút gọn minh họa:
+Illustrative abbreviated response:
 
 ~~~json
 {
@@ -548,9 +548,9 @@ Phản hồi rút gọn minh họa:
 }
 ~~~
 
-Tên `type` hay metadata phụ thuộc tokenizer/version, nhưng những token ASCII và positions trong ví dụ được thiết kế để dễ đối chiếu. Nếu thấy kết quả khác, đọc lại mapping/analyzer thực tế trước khi suy luận.
+The `type` name or metadata depends on the tokenizer/version, but the ASCII tokens and positions in the example are designed for easy comparison. If you see different results, inspect the actual mapping/analyzer before drawing conclusions.
 
-### 8.3. Thêm ba document
+### 8.3. Index Three Documents
 
 ~~~http
 PUT /lucene_postings_demo/_doc/1?refresh=true
@@ -576,9 +576,9 @@ PUT /lucene_postings_demo/_doc/3?refresh=true
 }
 ~~~
 
-Ở đây `_id` là `1`, `2`, `3` để dễ đọc kết quả. **Chúng không nhất thiết là Lucene doc IDs**. `refresh=true` khiến tài liệu sẵn sàng cho search ngay sau lệnh ghi trong lab, nhưng làm tăng chi phí nếu dùng dày đặc ở hệ thống thực tế. Với production, ưu tiên chiến lược refresh phù hợp workload.
+Here `_id` is `1`, `2`, `3` for readability. **They are not necessarily Lucene doc IDs.** `refresh=true` makes the documents searchable immediately after the write command in the lab, but increases overhead if used heavily in real systems. In production, prefer a refresh strategy suited to the workload.
 
-### 8.4. Quan sát term vectors và positions
+### 8.4. Inspect Term Vectors and Positions
 
 ~~~http
 POST /lucene_postings_demo/_termvectors/1
@@ -591,7 +591,7 @@ POST /lucene_postings_demo/_termvectors/1
 }
 ~~~
 
-Trong phản hồi, hãy tìm dạng dữ liệu như sau (đã rút gọn và minh họa):
+In the response, look for data shaped like the following (abbreviated and illustrative):
 
 ~~~json
 {
@@ -616,9 +616,9 @@ Trong phản hồi, hãy tìm dạng dữ liệu như sau (đã rút gọn và m
 }
 ~~~
 
-Bạn sẽ thấy dữ liệu term khác ngoài hai term được trích ở ví dụ. Khi bật `term_statistics`, API có thể trả `doc_freq` và `ttf`; các thống kê này **ở phạm vi shard và mang tính tương đối**, không dùng thay cho số đếm chính xác trên toàn cluster. Tài liệu đã xóa nhưng chưa được dọn sạch và cách lựa chọn shard cũng có thể làm số liệu khác trực giác.
+You will see data for other terms besides the two excerpted in the example. When `term_statistics` is enabled, the API may return `doc_freq` and `ttf`; these statistics are **shard-scoped and approximate**, and should not be used in place of exact cluster-wide counts. Deleted documents not yet cleaned up and shard selection can also make numbers differ from intuition.
 
-Thử thêm:
+Try additionally:
 
 ~~~http
 POST /lucene_postings_demo/_termvectors/2
@@ -629,11 +629,11 @@ POST /lucene_postings_demo/_termvectors/2
 }
 ~~~
 
-Document 2 sẽ có `quick@0`, `blue@1` và `fox@2`. Đối chiếu với bảng posting list ở phần trước.
+Document 2 will have `quick@0`, `blue@1`, and `fox@2`. Cross-check with the posting list table in the earlier section.
 
-### 8.5. AND so với phrase
+### 8.5. AND vs. Phrase
 
-**Truy vấn AND:**
+**AND query:**
 
 ~~~http
 GET /lucene_postings_demo/_search
@@ -650,9 +650,9 @@ GET /lucene_postings_demo/_search
 }
 ~~~
 
-Kỳ vọng tìm thấy document `1` và `2` vì cả hai có `quick` và `fox`.
+Expect to find documents `1` and `2` because both contain `quick` and `fox`.
 
-**Phrase chính xác:**
+**Exact phrase:**
 
 ~~~http
 GET /lucene_postings_demo/_search
@@ -669,9 +669,9 @@ GET /lucene_postings_demo/_search
 }
 ~~~
 
-Kỳ vọng **không có hit** vì `quick@0` và `fox@2` không liền nhau trong cả hai document.
+Expect **no hits** because `quick@0` and `fox@2` are not adjacent in either document.
 
-**Phrase cho phép một vị trí giãn cách:**
+**Phrase allowing a one-position gap:**
 
 ~~~http
 GET /lucene_postings_demo/_search
@@ -688,7 +688,7 @@ GET /lucene_postings_demo/_search
 }
 ~~~
 
-Kỳ vọng document `1` và `2` có thể khớp vì giữa hai term có đúng một token. Thứ tự và điểm score giữa hai hit không phải mục tiêu của ví dụ.
+Expect documents `1` and `2` to be able to match because there is exactly one token between the two terms. Ordering and scores between the two hits are not the focus of this example.
 
 **Phrase `brown fox`:**
 
@@ -704,9 +704,9 @@ GET /lucene_postings_demo/_search
 }
 ~~~
 
-Kỳ vọng `1` và `3`. Trường hợp này cho thấy phrase sử dụng vị trí chứ không phải chỉ tập term của document.
+Expect `1` and `3`. This case shows that phrase queries use positions rather than only a document's set of terms.
 
-### 8.6. Phân biệt truy vấn `term` và `match`
+### 8.6. Distinguishing `term` and `match` Queries
 
 ~~~http
 GET /lucene_postings_demo/_search
@@ -719,7 +719,7 @@ GET /lucene_postings_demo/_search
 }
 ~~~
 
-Trong analyzer của lab, term được lưu là `quick` viết thường. Truy vấn `term` trên field `text` dùng giá trị term cung cấp, **không phân tích toàn văn đầu vào giống `match`**.
+With the lab's analyzer, the stored term is lowercase `quick`. A `term` query on a `text` field uses the exact term value provided and **does not perform full-text analysis on the input like `match`**.
 
 ~~~http
 GET /lucene_postings_demo/_search
@@ -732,7 +732,7 @@ GET /lucene_postings_demo/_search
 }
 ~~~
 
-Với index và cách lập chỉ mục đã tạo, `"Quick"` viết hoa thường không khớp term `quick` viết thường trong ví dụ. Trong khi đó:
+With the index and indexing setup created here, uppercase `"Quick"` usually does not match the lowercase `quick` term in the example. Meanwhile:
 
 ~~~http
 GET /lucene_postings_demo/_search
@@ -745,89 +745,89 @@ GET /lucene_postings_demo/_search
 }
 ~~~
 
-`match` phân tích chuỗi truy vấn theo analyzer thích hợp, vì vậy có thể tìm được những document chứa `quick`. Đây là khác biệt quan trọng khi chọn Query DSL.
+`match` analyzes the query string using the appropriate analyzer, so it can find documents containing `quick`. This is an important distinction when choosing Query DSL constructs.
 
-### 8.7. Kiểm tra phiên bản mapping và cấu hình
+### 8.7. Checking Mapping Version and Configuration
 
 ~~~http
 GET /lucene_postings_demo/_mapping
 ~~~
 
-Trong kết quả, tìm `body.index_options` và `body.term_vector`. Nếu triển khai thử một index khác với `index_options: docs`, cần hiểu rằng bạn đã bỏ tần suất và vị trí ở cấp postings; phrase query sử dụng positions sẽ không còn đủ dữ liệu. Không nhất thiết phải tạo index đó để hoàn thành bài lab.
+In the output, locate `body.index_options` and `body.term_vector`. If you test another index with `index_options: docs`, understand that you have omitted frequencies and positions at the postings level; phrase queries using positions will no longer have enough data. You do not have to create that index to complete the lab.
 
-## 9. Các lỗi hiểu sai thường gặp
+## 9. Common Misconceptions
 
-**Hiểu sai 1 — “Posting list luôn là danh sách `_id` bên ngoài API.”**  
-Không đúng. Lucene dùng doc ID nội bộ trong segment/reader. `_id` của Elasticsearch là định danh ứng dụng dùng khi gọi API; việc cập nhật/merge có thể làm doc ID nội bộ thay đổi.
+**Misconception 1 — “A posting list is always a list of external API `_id`s.”**  
+Incorrect. Lucene uses internal doc IDs within a segment/reader. Elasticsearch's `_id` is an application-level identifier used in API calls; updates/merges can cause internal doc IDs to change.
 
-**Hiểu sai 2 — “Term dictionary lưu lại toàn bộ văn bản gốc.”**  
-Không đúng. Dictionary phục vụ tra term và điều hướng tới postings. Muốn hiển thị văn bản gốc, Elasticsearch dùng dữ liệu lưu trữ thích hợp như `_source` hoặc stored fields theo cấu hình. Từ token hóa không thể luôn phục hồi chính xác dấu cách, chữ hoa và thứ tự ký tự ban đầu.
+**Misconception 2 — “The term dictionary stores the entire original text.”**  
+Incorrect. The dictionary serves term lookup and points to postings. To display original text, Elasticsearch uses appropriate stored data such as `_source` or stored fields per configuration. From tokenized terms alone, you cannot always faithfully reconstruct the original spaces, casing, and character order.
 
-**Hiểu sai 3 — “Có postings chứa doc ID thì đủ để tìm phrase.”**  
-Không đúng. Phrase/proximity cần positions hoặc một cơ chế tương đương phù hợp. Chỉ biết hai term cùng xuất hiện không cho biết chúng có kề nhau.
+**Misconception 3 — “Having postings with doc IDs is enough for phrase search.”**  
+Incorrect. Phrase/proximity queries require positions or a suitable equivalent mechanism. Knowing two terms co-occur does not tell you whether they are adjacent.
 
-**Hiểu sai 4 — “Position là vị trí ký tự.”**  
-Không đúng. Position biểu thị vị trí token; offset là khoảng ký tự. Với từ đồng nghĩa, stopword, nhiều giá trị và analyzer phức tạp, quan hệ giữa token, position và offset có thể không tuyến tính như ví dụ đơn giản.
+**Misconception 4 — “Position is a character offset.”**  
+Incorrect. Position represents token position; offset is the character span. With synonyms, stopwords, multi-value fields, and complex analyzers, the relationship between tokens, positions, and offsets may not be linear as in simple examples.
 
-**Hiểu sai 5 — “Muốn phrase search phải bật `term_vector`.”**  
-Không đúng. `index_options: positions` trong postings và việc lưu riêng term vectors là hai quyết định khác nhau. Stored term vectors chủ yếu giúp truy xuất metadata term của từng document cho các trường hợp cần thiết.
+**Misconception 5 — “Phrase search requires enabling `term_vector`.”**  
+Incorrect. `index_options: positions` in postings and separately storing term vectors are two different decisions. Stored term vectors mainly help retrieve per-document term metadata for specific use cases.
 
-**Hiểu sai 6 — “Mỗi Elasticsearch index có một term dictionary duy nhất.”**  
-Không đúng ở cấp vật lý. Elasticsearch phân chia index thành shard; từng shard dùng Lucene index gồm nhiều segment. Dictionary và postings được tổ chức theo segment và field, rồi kết quả được phối hợp khi truy vấn.
+**Misconception 6 — “Each Elasticsearch index has a single term dictionary.”**  
+Incorrect at the physical level. Elasticsearch splits an index into shards; each shard uses a Lucene index consisting of multiple segments. Dictionaries and postings are organized per segment and per field, and results are coordinated at query time.
 
-**Hiểu sai 7 — “Lặp lại term nhiều lần luôn giúp document thắng.”**  
-Không đúng. BM25 còn xét document frequency, độ dài field và các yếu tố khác. Có thể có boost, filter và lựa chọn similarity khác trong mapping/query.
+**Misconception 7 — “Repeating a term many times always makes a document win.”**  
+Incorrect. BM25 also accounts for document frequency, field length, and other factors. There may also be boosts, filters, and alternative similarity settings in the mapping/query.
 
-**Hiểu sai 8 — “Thay analyzer sẽ sửa ngay term dictionary cũ.”**  
-Không đúng. Dữ liệu đã index có term được sinh từ analyzer lúc ghi. Việc đổi analyzer cho dữ liệu cũ thường cần tạo index phù hợp và reindex; thay cách phân tích lúc query không tự viết lại postings hiện hữu.
+**Misconception 8 — “Changing an analyzer immediately fixes the old term dictionary.”**  
+Incorrect. Already-indexed data has terms generated by the analyzer at write time. Changing the analyzer for existing data typically requires creating an appropriate new index and reindexing; changing search-time analysis does not rewrite existing postings.
 
-## 10. Hệ quả cho thiết kế và vận hành Elasticsearch
+## 10. Implications for Elasticsearch Design and Operations
 
-### 10.1. Chọn mapping theo cách người dùng tìm kiếm
+### 10.1. Choose Mappings Based on How Users Search
 
-| Yêu cầu | Gợi ý |
+| Requirement | Recommendation |
 |---|---|
-| Tìm toàn văn theo tên/mô tả | Field `text` với analyzer phù hợp |
-| Lọc chính xác mã sản phẩm/trạng thái | Field `keyword` hoặc kiểu dữ liệu chuyên dụng |
-| Tìm cụm từ theo thứ tự | Bảo đảm positions sẵn có và analyzer đúng ngôn ngữ |
-| Sắp xếp/tổng hợp theo giá trị chính xác | `doc_values`/multi-field tương ứng, không dựa vào token của `text` |
-| Phân tích từng token trong tài liệu | `_analyze` và `_termvectors` khi cần; cân nhắc lưu term vectors |
-| Highlight theo vị trí từ trong văn bản | Xem cơ chế highlighter và nhu cầu offsets/term vectors phù hợp |
-| Truy vấn từ đồng nghĩa nhiều từ | Thiết kế synonym graph và search analyzer, kiểm thử phrase |
-| Gợi ý tiền tố thường xuyên | Benchmark prefix, n-gram hoặc search-as-you-type có kiểm soát |
+| Full-text search by name/description | `text` field with an appropriate analyzer |
+| Exact filtering on product codes/statuses | `keyword` field or specialized data type |
+| Ordered phrase search | Ensure positions are available and use a language-appropriate analyzer |
+| Sorting/aggregating by exact values | Appropriate `doc_values`/multi-field, do not rely on `text` tokens |
+| Analyzing individual tokens in a document | `_analyze` and `_termvectors` when needed; consider storing term vectors |
+| Highlighting by word position in text | Check highlighter mechanism and corresponding offsets/term vectors requirements |
+| Multi-word synonym queries | Design a synonym graph and search analyzer, and test phrase queries |
+| Frequent prefix suggestions | Benchmark prefix, n-gram, or controlled `search_as_you_type` |
 
-### 10.2. Nhiều term và nhiều positions nghĩa là nhiều dữ liệu index
+### 10.2. More Terms and More Positions Mean More Index Data
 
-Một analyzer phát sinh rất nhiều token (ví dụ n-gram dày đặc) có thể tăng kích thước term dictionary và postings. Giữ positions, offsets hoặc stored term vectors đều có thể tăng chi phí lưu trữ. Ngược lại, cắt giảm dữ liệu postings để tiết kiệm dung lượng có thể làm mất chức năng phrase và làm giảm thông tin scoring.
+An analyzer that generates very many tokens (such as dense n-grams) can increase the size of the term dictionary and postings. Keeping positions, offsets, or stored term vectors can all increase storage costs. Conversely, trimming postings data to save space can break phrase features and reduce scoring information.
 
-Cần đo trên workload thực tế:
+Measure on a realistic workload:
 
-- Số document và độ dài phân bố của field.
-- Số lượng term phân biệt và mức lặp.
-- Tỷ lệ truy vấn single term, phrase, fuzzy, prefix và multi-field.
-- Throughput ghi và tỷ lệ cập nhật/xóa.
-- Số segment, tốc độ merge, tải CPU/I/O, bộ nhớ và độ trễ tìm kiếm.
-- Chi phí disk theo mapping và analyzer đang dùng.
+- Number of documents and field length distribution.
+- Number of distinct terms and repetition levels.
+- Proportion of single-term, phrase, fuzzy, prefix, and multi-field queries.
+- Write throughput and update/delete ratio.
+- Segment count, merge rate, CPU/I/O load, memory, and search latency.
+- Disk cost under the active mapping and analyzer.
 
-Không có một cấu hình “nhỏ nhất” và “nhanh nhất” đồng thời đúng cho mọi ứng dụng.
+No single configuration is simultaneously the “smallest” and “fastest” for every application.
 
-### 10.3. Shard và segment ảnh hưởng cả truy vấn lẫn vận hành
+### 10.3. Shards and Segments Affect Both Queries and Operations
 
-Postings của một term nằm trong các cấu trúc theo segment; hệ thống có thể phải phối hợp kết quả giữa segment và shard. Nhiều shard/segment không đồng nghĩa nhanh hơn vô điều kiện. Shard quá nhỏ/nhiều có overhead; shard lớn gây thách thức khi recovery và di chuyển dữ liệu. Merge giúp kiểm soát số segment nhưng có chi phí tài nguyên.
+Postings for a term reside in per-segment structures; the system must coordinate results across segments and shards. More shards/segments do not unconditionally mean faster queries. Too many or overly small shards add overhead; overly large shards pose challenges for recovery and data movement. Merging controls segment count but consumes resources.
 
-Nên theo dõi các chỉ số về indexing, search, merge, segment count và tài nguyên, đồng thời đánh giá việc thay đổi shard/mapping trên tập dữ liệu giống production. Đừng chạy force merge thường xuyên trên index đang ghi chỉ vì muốn “gộp postings”; cần hiểu tác động và khuyến nghị cho từng trường hợp.
+Monitor indexing, search, merge, segment count, and resource metrics, and evaluate shard/mapping changes on production-like datasets. Do not run force merge frequently on actively written indices just to “consolidate postings”; understand its impact and recommendations for each scenario.
 
-### 10.4. Đừng biến cấu trúc Lucene thành API tích hợp nghiệp vụ
+### 10.4. Do Not Turn Lucene Structures into a Business Integration API
 
-Định danh ổn định cho ứng dụng nên là `_id` hoặc khóa nghiệp vụ được lưu rõ ràng, không dựa vào doc ID trong postings. Ứng dụng Java/Spring Data Elasticsearch nên dùng REST/Java client hoặc abstraction phù hợp để tìm kiếm và lấy document; việc mở trực tiếp tệp `.tim`, `.doc`, `.pos` của data path không phải cách tích hợp.
+Stable application identifiers should be `_id` or an explicitly stored business key, not doc IDs inside postings. Java/Spring Data Elasticsearch applications should use REST/Java clients or appropriate abstractions to search and retrieve documents; opening `.tim`, `.doc`, or `.pos` files directly from the data path is not a valid integration approach.
 
-Bảo mật và snapshot cũng áp dụng ở cấp cluster/index được hỗ trợ. Các thuật ngữ `term`/`posting` giải thích hoạt động search, không thay thế thiết kế quyền truy cập, refresh/recovery hay chính sách sao lưu.
+Security and snapshots also apply at the supported cluster/index level. Concepts like `term`/`posting` explain search behavior; they do not replace access-control design, refresh/recovery planning, or backup policies.
 
-## 11. Bài tập kiểm tra hiểu biết
+## 11. Comprehension Exercises
 
-### Bài 1 — Tự xây inverted index
+### Exercise 1 — Build an Inverted Index by Hand
 
-Với ba document:
+Given three documents:
 
 ~~~text
 D1: "red green red"
@@ -835,9 +835,9 @@ D2: "green blue"
 D3: "red blue blue"
 ~~~
 
-Giả sử analyzer lowercase, tách theo khoảng trắng, position bắt đầu từ 0. Hãy viết posting list cho từng term, kèm frequency và positions; tính `df` và `ttf`.
+Assume a lowercase, whitespace-splitting analyzer with positions starting at 0. Write the posting list for each term, including frequency and positions; compute `df` and `ttf`.
 
-**Đáp án tham khảo:**
+**Reference Answer:**
 
 | Term | Postings | `df` | `ttf` |
 |---|---|---:|---:|
@@ -845,52 +845,52 @@ Giả sử analyzer lowercase, tách theo khoảng trắng, position bắt đầ
 | `green` | D1: freq 1, pos [1]; D2: freq 1, pos [0] | 2 | 2 |
 | `blue` | D2: freq 1, pos [1]; D3: freq 2, pos [1,2] | 2 | 3 |
 
-### Bài 2 — AND/OR và phrase
+### Exercise 2 — AND/OR and Phrase
 
-Vẫn với D1–D3 ở trên, hãy tìm:
+Still using D1–D3 above, find:
 
-1. Document khớp `red AND green`.
-2. Document khớp `red OR green`.
-3. Document khớp cụm `"green red"` với slop 0.
-4. Document khớp cụm `"red green"` với slop 0.
+1. Documents matching `red AND green`.
+2. Documents matching `red OR green`.
+3. Documents matching the phrase `"green red"` with slop 0.
+4. Documents matching the phrase `"red green"` with slop 0.
 
-**Đáp án:** (1) D1; (2) D1, D2, D3; (3) D1 vì `green@1` đứng ngay trước `red@2`; (4) D1 vì `red@0` đứng ngay trước `green@1`. Đây là ví dụ cho thấy document có thể chứa cả hai cụm theo các vị trí khác nhau.
+**Answer:** (1) D1; (2) D1, D2, D3; (3) D1 because `green@1` immediately precedes `red@2`; (4) D1 because `red@0` immediately precedes `green@1`. This example shows that a single document can contain both phrases at different positions.
 
-### Bài 3 — Vì sao truy vấn hỏng?
+### Exercise 3 — Why Did the Query Fail?
 
-Một field `body` được cấu hình `index_options: docs` và bạn gửi `match_phrase` cho cụm hai từ. Hãy giải thích thiếu dữ liệu gì và hai hướng xử lý.
+A `body` field is configured with `index_options: docs` and you send a `match_phrase` query for a two-word phrase. Explain what data is missing and two ways to handle it.
 
-**Gợi ý:** postings thiếu positions. Nếu chức năng phrase là yêu cầu sản phẩm, tạo index/mapping phù hợp có positions rồi reindex dữ liệu. Nếu chỉ cần cả hai từ cùng xuất hiện, cân nhắc truy vấn kết hợp term/`match` với AND, nhưng đó là ngữ nghĩa khác phrase.
+**Hint:** Postings are missing positions. If phrase search is a product requirement, create an appropriate index/mapping with positions and reindex the data. If you only need both words to co-occur, consider combining term/`match` queries with AND, though that has different semantics from a phrase query.
 
-### Bài 4 — Bài thực hành có kiểm chứng
+### Exercise 4 — Verifiable Hands-On Practice
 
-Trên `lucene_postings_demo`, thực hiện lần lượt:
+On `lucene_postings_demo`, perform in order:
 
-1. Chạy `_analyze` với `"Quick brown fox jumps"`.
-2. Gọi `_termvectors/1` để tìm positions và offsets của `brown`, `fox`.
-3. Chạy `match_phrase` cho `"brown fox"` rồi `"quick fox"`.
-4. Đổi `slop` từ 0 sang 1 cho `"quick fox"`.
-5. Giải thích kết quả bằng bảng postings đã xây, không chỉ kể tên document được trả về.
+1. Run `_analyze` with `"Quick brown fox jumps"`.
+2. Call `_termvectors/1` to inspect positions and offsets of `brown` and `fox`.
+3. Run `match_phrase` for `"brown fox"` and then `"quick fox"`.
+4. Change `slop` from 0 to 1 for `"quick fox"`.
+5. Explain the results using the posting table you built, rather than just naming the returned documents.
 
-Nếu kết quả khác mong đợi, ghi lại mapping, analyzer, data, phiên bản Elasticsearch và request đầy đủ. Đây là những đầu vào cần thiết để giải thích khác biệt.
+If results differ from expectations, record the mapping, analyzer, data, Elasticsearch version, and full request. These inputs are needed to explain discrepancies.
 
-## 12. Ghi nhớ trọng tâm
+## 12. Key Takeaways
 
-- **Analyzer** quyết định token/term nào được tạo khi index và được dùng khi query.
-- **Term dictionary** giúp tra một term trong field và tìm đến metadata/posting list.
-- **Posting list** cho biết document chứa term; có thể đi kèm frequency, positions và offsets theo mapping.
-- **Positions** cho biết thứ tự/khoảng cách token, làm cơ sở cho phrase và proximity queries.
-- **Offsets** mô tả khoảng ký tự, hữu ích cho một số kiểu highlighting.
-- **Segment** là đơn vị lưu trữ Lucene bất biến; shard có thể gồm nhiều segment, và merge/refresh ảnh hưởng khả năng tìm kiếm/vận hành.
-- **`index_options` và `term_vector`** điều khiển những lớp dữ liệu khác nhau; không nhầm với `_source` và `doc_values`.
+- **Analyzers** determine which tokens/terms are created at index time and used at query time.
+- **The term dictionary** lets you look up a term within a field and locate its metadata/posting list.
+- **A posting list** identifies documents containing a term; it may include frequencies, positions, and offsets depending on the mapping.
+- **Positions** indicate token order/distance, forming the basis for phrase and proximity queries.
+- **Offsets** describe character spans, useful for certain highlighting modes.
+- **Segments** are immutable Lucene storage units; a shard can contain multiple segments, and merges/refreshes affect searchability and operations.
+- **`index_options` and `term_vector`** control different data layers; do not confuse them with `_source` and `doc_values`.
 
-Từ các khái niệm này, bạn có thể chuyển từ việc “thử Query DSL đến khi chạy” sang **giải thích vì sao một document khớp hoặc không khớp**, chọn mapping/analyzer phù hợp và nhận ra khi nào tối ưu chỉ mục làm thay đổi ngữ nghĩa tìm kiếm.
+With these concepts, you can move from “tweaking Query DSL until it works” to **explaining why a document matches or does not match**, choosing suitable mappings/analyzers, and recognizing when index optimizations alter search semantics.
 
-## Tài liệu tham khảo
+## References
 
-1. [Elastic — `index_options` mapping parameter](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/index-options): mức `docs`, `freqs`, `positions` và `offsets` trong inverted index.
-2. [Elastic — `term_vector` mapping parameter](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/term-vector): các dạng term vectors lưu theo document.
-3. [Elastic — Get term vector information API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-termvectors): positions, offsets, term statistics và giới hạn độ chính xác của thống kê.
-4. [Elastic — `doc_values`](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values): phân biệt inverted index phục vụ tìm theo term và cấu trúc theo cột phục vụ sort/aggregation.
-5. [Elastic — Merge settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/merge): quan hệ shard, Lucene index, segment và merge.
-6. [Apache Lucene — Lucene103PostingsFormat](https://lucene.apache.org/core/10_3_1/core/org/apache/lucene/codecs/lucene103/Lucene103PostingsFormat.html): ví dụ tài liệu codec mô tả term dictionary, term index, postings và token positions. Chi tiết thay đổi theo phiên bản Lucene.
+1. [Elastic — `index_options` mapping parameter](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/index-options): `docs`, `freqs`, `positions`, and `offsets` levels in the inverted index.
+2. [Elastic — `term_vector` mapping parameter](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/term-vector): per-document stored term vector options.
+3. [Elastic — Get term vector information API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-termvectors): positions, offsets, term statistics, and statistical accuracy limitations.
+4. [Elastic — `doc_values`](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values): distinguishing the inverted index for term lookup from column-oriented structures for sorting/aggregations.
+5. [Elastic — Merge settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/merge): relationship between shards, Lucene indices, segments, and merges.
+6. [Apache Lucene — Lucene103PostingsFormat](https://lucene.apache.org/core/10_3_1/core/org/apache/lucene/codecs/lucene103/Lucene103PostingsFormat.html): example codec documentation describing the term dictionary, term index, postings, and token positions. Details vary by Lucene version.

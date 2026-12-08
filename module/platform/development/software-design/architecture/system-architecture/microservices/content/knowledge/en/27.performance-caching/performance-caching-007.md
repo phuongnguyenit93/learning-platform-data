@@ -1,19 +1,19 @@
-# Cache stampede, khóa làm mới và ngăn nhiều yêu cầu tải lại đồng thời
+# Cache Stampede, Refresh Locks, and Preventing Concurrent Reloads
 
-> **Chủ đề:** Software Design / Software Architecture / System Architecture / Microservices  
-> **Nhóm kiến thức:** Hiệu năng và bộ nhớ đệm (Performance & Caching)  
-> **Mục tiêu:** Nhận biết tình trạng nhiều request cùng cache miss và tải lại một dữ liệu, thiết kế single-flight theo key, phối hợp khóa làm mới giữa các replica, bảo vệ database/API bằng giới hạn tải và bảo đảm kết quả đúng khi TTL hết, cache lỗi hoặc các tác vụ refresh cạnh tranh.
+> **Topic:** Software Design / Software Architecture / System Architecture / Microservices  
+> **Knowledge area:** Performance & Caching  
+> **Objective:** Recognize when multiple requests miss cache and reload the same data concurrently, design per-key single-flight, coordinate refresh locks across replicas, protect databases/APIs with load bounds, and guarantee correct results during TTL expiration, cache failures, or competing refreshes.
 
-## 1. Cache stampede là gì?
+## 1. What is a cache stampede?
 
-Cache thường giảm số lần gọi database hoặc dịch vụ phụ thuộc bằng cách phục vụ dữ liệu đã lưu. Nhưng khi một cache entry được nhiều người truy cập cùng hết hạn, hàng trăm hoặc hàng nghìn request có thể cùng thấy MISS và **đồng thời** chạy cùng một tác vụ nạp lại dữ liệu.
+Caches normally reduce database or downstream calls by serving stored entries. Yet when a heavily accessed cache entry expires, hundreds or thousands of requests can miss simultaneously and **concurrently** execute the exact same reload work.
 
-Hiện tượng này gọi là **cache stampede**; trong một số tài liệu còn gọi là cache dogpile, và nó có đặc điểm của thundering herd. Một lần miss đơn lẻ không phải vấn đề. Vấn đề là **công việc nạp lại cho cùng một key bị nhân lên theo số caller** thay vì chỉ thực hiện một lần rồi chia sẻ kết quả.
+This phenomenon is called a **cache stampede** (sometimes called a cache dogpile), exhibiting thundering-herd behavior. A single miss is harmless. The trouble is **multiplying reload work for the same key across all callers** instead of loading once and sharing the result.
 
-Giả sử sản phẩm A đang được quảng cáo và có 5.000 request/giây:
+Suppose Product A is on promotion and receives 5,000 requests/second:
 
 ~~~text
-                5.000 requests/second
+                5,000 requests/second
                          |
                          v
                   Cache GET(product:A)
@@ -36,78 +36,78 @@ Giả sử sản phẩm A đang được quảng cáo và có 5.000 request/giâ
            Timeouts and retries amplify load
 ~~~
 
-Nếu database mất 300 ms để đọc và dựng payload, trong thời gian chờ đó có thể có khoảng 1.500 request mới đến cùng key. Nếu tất cả đều gọi database, một lượt hết hạn TTL gây hàng nghìn truy vấn dư thừa. Khi database chậm lên 2 giây, số request tích tụ còn tăng nhiều hơn.
+If the database takes 300 ms to query and build the payload, roughly 1,500 new requests for that key can arrive during that window. If every request queries the DB, one TTL expiry sparks thousands of redundant queries. If the DB slows to 2 seconds, piled-up requests grow even larger.
 
-Một hiệu ứng vòng lặp nguy hiểm: DB chậm làm cache refresh kéo dài; nhiều caller tiếp tục miss; DB nhận thêm tải, càng chậm; client retry khiến tải tăng tiếp. Sự cố có thể lan sang những endpoint khác cùng sử dụng DB, pool kết nối hoặc CPU.
+A dangerous feedback loop forms: a slower DB stretches cache refresh time; more callers miss; DB load rises and slows further; client retries compound the load. The outage can spill over to unrelated endpoints sharing the DB, connection pool, or CPU.
 
-**Mục tiêu:** Khi nhiều caller cần cùng dữ liệu, chỉ có một số rất nhỏ tác vụ được phép tải từ nguồn trong một phạm vi phối hợp; các caller còn lại chia sẻ kết quả, dùng stale data khi hợp lệ hoặc được từ chối có kiểm soát.
+**Goal:** When many callers request the same data, allow only a tiny controlled number of origin loads per coordination scope; remaining callers share the result, use permitted stale data, or get rejected cleanly.
 
-## 2. Phân biệt những sự cố cache gần nhau
+## 2. Distinguishing related cache incidents
 
-| Tình huống | Điểm nổi bật | Ví dụ | Biện pháp chính |
+| Scenario | Defining trait | Example | Primary mitigation |
 |---|---|---|---|
-| Cache miss bình thường | Key chưa từng được lưu hoặc đã hết hạn | Lần đầu mở một SKU | Load rồi cache |
-| Cache stampede / dogpile | Nhiều caller cùng key nạp lại đồng thời | SKU hot vừa hết TTL | Single-flight, per-key refresh lock |
-| Hot-key expiration / breakdown | Một key cực nóng hết hạn | Giá khuyến mại đang viral | SWR, refresh-ahead, coalescing |
-| Cache avalanche | Nhiều key hết hạn cùng lúc, hoặc cache mất dữ liệu diện rộng | Restart Redis, TTL đồng loạt | TTL jitter, warmup có giới hạn |
-| Cache penetration | Nhiều truy vấn đến key không tồn tại | Bot dò ID giả | Negative caching, validation, rate limit |
-| Cache stampede sau failure | Nguồn lỗi khiến mỗi request tiếp tục thử làm mới | DB 503, miss liên tục | Breaker, retry budget, stale-if-error |
+| Normal cache miss | Key never cached or expired | First view of a SKU | Load and cache |
+| Cache stampede / dogpile | Many callers reload the same key concurrently | Hot SKU TTL just expired | Single-flight, per-key refresh lock |
+| Hot-key expiration / breakdown | One ultra-hot key expires | Viral promo price | SWR, refresh-ahead, coalescing |
+| Cache avalanche | Many keys expire together or widespread cache loss | Redis restart, synchronized TTLs | TTL jitter, bounded warm-up |
+| Cache penetration | Many queries for non-existent keys | Bot scanning fake IDs | Negative caching, validation, rate limits |
+| Post-failure stampede | Origin errors make every request retry refreshes | DB 503, continuous misses | Breakers, retry budgets, `stale-if-error` |
 
-Thuật ngữ trong thực tế có thể khác nhau. Khi điều tra, quan trọng hơn là xác định: bao nhiêu key miss, key nào nóng, bao nhiêu caller chờ, bao nhiêu loader thật sự chạy, nguồn dữ liệu đang chịu mức tải nào.
+Terminology varies in practice. During an incident, what matters is measuring: how many keys are missing, which keys are hot, how many callers are waiting, how many loaders are actually running, and how loaded the origin is.
 
-### 2.1. Những nguyên nhân kích hoạt phổ biến
+### 2.1. Common triggers
 
-- TTL hết hạn trên hot key.
-- Nhiều key cùng có TTL cố định và cùng được tạo ở một đợt warmup/deploy.
-- Cache bị eviction vì memory pressure.
-- Redis/Memcached restart, failover hoặc mất một shard.
-- Thay đổi schema/version key sau release khiến toàn bộ request nhìn thấy key mới chưa có dữ liệu.
-- Invalidation hàng loạt sau cập nhật bảng dữ liệu.
-- Cấu hình cache client gặp lỗi mạng, khiến hit bị coi là miss.
-- Loader bị timeout, thất bại, hoặc cache SET không thành công.
-- Retry không giới hạn từ nhiều tầng ứng dụng.
-- Single-flight chỉ áp dụng trong một pod, trong khi nhiều pod cùng miss.
+- Hot key TTL expiration.
+- Many keys created with identical fixed TTLs during a warm-up or deployment.
+- Cache evictions under memory pressure.
+- Redis/Memcached restarts, failovers, or shard loss.
+- Key schema/version changes on release causing every request to miss the new key.
+- Bulk invalidation after a database table update.
+- Cache client networking errors treating cache outages as cache misses.
+- Loader timeouts, failures, or failed `SET` writes.
+- Unbounded retries stacked across application tiers.
+- Single-flight scoped to a single Pod while multiple Pods miss simultaneously.
 
-**Đừng coi cache miss và cache backend unavailable là một trạng thái.** Cache chưa có entry và Redis đang lỗi hoàn toàn có thể cần chính sách khác nhau.
+**Never treat a cache miss and an unavailable cache backend as the same state.** An absent entry and a down Redis cluster often require completely different handling.
 
-## 3. Tác động đến năng lực và độ trễ của hệ thống
+## 3. Impact on system capacity and latency
 
-Định luật Little, trong trạng thái ổn định:
+Little's Law, in steady state:
 
 \[
 L = \lambda W
 \]
 
-Với \(\lambda\) là tốc độ đến/hoàn tất trung bình, \(W\) là thời gian trung bình công việc tồn tại trong hệ thống, \(L\) là số công việc trung bình đang có.
+Where $\lambda$ is average arrival/completion rate, $W$ is average time work stays in the system, and $L$ is average work items present.
 
-Ví dụ 2.000 request/s cùng chờ nạp key:
-- Loader mất 0,1 giây: có thể có khoảng 200 caller đang trong khoảng chờ.
-- Loader mất 1 giây: có thể có khoảng 2.000 caller đang chờ.
-- Nếu mỗi caller độc lập gọi DB, nhu cầu DB connection và query tăng mạnh.
-- Nếu chỉ một caller được làm loader, số caller chờ vẫn có thể lớn, nhưng DB chỉ thấy một lượt load cho key trong phạm vi single-flight.
+For example, 2,000 requests/second waiting to load a key:
+- Loader takes 0.1 s: roughly 200 callers waiting at any instant.
+- Loader takes 1 s: roughly 2,000 callers waiting.
+- If every caller independently hits the DB, connection and query demand surges.
+- If only one caller acts as loader, waiting callers may still number in the hundreds, yet the DB sees only one load for that key within the single-flight scope.
 
-Đây là phép minh họa trung bình, không phải cam kết p99 hay con số thực của một hệ thống mất ổn định. Cần quan sát queueing, fan-out, retry và timeout.
+This illustrates averages, not p99 guarantees or unstable overload behavior. Always watch queueing, fan-out, retries, and timeouts.
 
-### 3.1. Đo đúng nhu cầu từ request
+### 3.1. Measuring actual request demand
 
-Có thể chia hai đại lượng:
-- **Logical misses:** số request mà ban đầu không thấy cache entry phù hợp.
-- **Actual source loads:** số lượt thật sự truy vấn nguồn dữ liệu để nạp lại.
+Separate two quantities:
+- **Logical misses:** requests that initially find no valid cached entry.
+- **Actual source loads:** actual queries sent to the origin to reload data.
 
-Không chống stampede: actual source loads có thể gần số logical misses khi mọi request đều tự nạp. Có single-flight tốt: nhiều logical misses chia sẻ một actual source load.
+Without stampede protection, actual source loads can approach logical misses as every request reloads independently. With effective single-flight, many logical misses share one actual source load.
 
-Một thước đo minh họa:
+Illustrative metric:
 
 ~~~text
 coalescingFactor =
   eligibleMissRequests / max(actualSourceLoads, 1)
 ~~~
 
-Hệ số cao thường cho thấy hiệu quả gom lời gọi, nhưng không đủ để khẳng định người dùng được phục vụ tốt: có thể hàng nghìn request đang chờ một loader quá chậm. Cần kết hợp latency, stale served ratio, timeout và số waiter.
+A high ratio shows effective call coalescing, though it does not guarantee happy users: thousands of requests could still be waiting on one very slow loader. Pair it with latency, stale-served ratio, timeouts, and waiter counts.
 
-## 4. Cache-aside: điểm phát sinh stampede phổ biến
+## 4. Cache-aside: where stampedes commonly originate
 
-Mẫu cache-aside thông thường:
+Standard cache-aside flow:
 
 ~~~text
 GET /products/42
@@ -126,9 +126,9 @@ Cache GET
                    Return
 ~~~
 
-Khi 100 request vào cùng lúc, tất cả có thể thực hiện GET trước khi bất kỳ request nào SET cache. Nếu loader tốn 300 ms, đó là một cửa sổ rất rộng để nhiều request cùng chạy SELECT.
+When 100 requests arrive together, all can execute `GET` before any finishes `SET`. If the loader takes 300 ms, that wide window lets all 100 run `SELECT`.
 
-Một thiết kế an toàn hơn:
+Safer design:
 
 ~~~text
 GET /products/42
@@ -148,68 +148,68 @@ Cache GET
                     Return / fallback
 ~~~
 
-Không nên khóa toàn cache trong lúc gọi DB. Một key chậm không được làm chậm các key khác không liên quan. Khóa hoặc future phải được tổ chức **theo key**, kèm giới hạn tổng concurrent loads.
+Never lock the entire cache while querying the DB. One slow key must not stall unrelated keys. Locks or futures must be **per key**, backed by a cap on total concurrent loads.
 
-### 4.1. Định nghĩa key trước khi tối ưu
+### 4.1. Define keys before optimizing
 
-Ví dụ key product:42 là chưa đủ nếu payload phụ thuộc tenant, locale, currency hoặc quyền của người gọi. Có thể cần:
+Key `product:42` is insufficient if payloads depend on tenant, locale, currency, or caller permissions. You may need:
 
 ~~~text
 catalog:v3:tenant-9:locale-vi:currency-VND:product-42
 ~~~
 
-Không đưa secret, access token hoặc PII thô vào key. Dữ liệu theo quyền riêng tư có thể không phù hợp cho shared cache. **Sự chính xác và ranh giới dữ liệu quan trọng hơn việc cache hit nhiều.**
+Never put secrets, access tokens, or raw PII in keys. Privacy-scoped data may not belong in shared caches at all. **Correctness and data boundaries outrank cache hit rates.**
 
-## 5. Bộ chiến lược giảm stampede
+## 5. Toolkit for curbing stampedes
 
-| Cơ chế | Mục đích | Điều chưa giải quyết |
+| Mechanism | Purpose | What it leaves unsolved |
 |---|---|---|
-| TTL jitter | Tránh nhiều key hết hạn cùng một thời điểm | Một key nóng vẫn hết hạn |
-| Single-flight trong process | Gom caller cùng key vào một loader | Pod khác vẫn có loader riêng |
-| Distributed refresh lock | Phối hợp các pod làm mới cùng key | Lock expiry, split owner, stale write |
-| Soft TTL + stale-while-revalidate | Trả dữ liệu cũ trong lúc refresh | Chỉ phù hợp khi được phép stale |
-| Refresh-ahead | Nạp trước hạn sử dụng | Chi phí background work, scheduling |
-| Bounded loader executor | Giới hạn loads đồng thời | Có thể phải từ chối/đợi request |
-| Rate limit/backpressure | Bảo vệ DB/API trước nhu cầu quá năng lực | Không tạo thêm capacity |
-| Negative cache | Giảm truy vấn tới key xác nhận không tồn tại | Dữ liệu mới tạo có thể bị che tạm |
-| Circuit breaker và retry budget | Không dồn tải vào downstream đang lỗi | Cần fallback đúng hợp đồng |
-| Prewarm có kiểm soát | Tránh cold miss cho hot key quan trọng | Tốn dung lượng và công suất nguồn |
-| Versioned writes/fencing | Tránh loader cũ đè cache mới | Cần cơ chế ghi nguyên tử/đáng tin |
+| TTL jitter | Stop many keys expiring together | A single hot key still expires |
+| In-process single-flight | Coalesce same-key callers into one loader | Peer Pods still run their own loaders |
+| Distributed refresh lock | Coordinate Pods refreshing the same key | Lock expiry, split owners, stale writes |
+| Soft TTL + stale-while-revalidate | Serve stale during background refresh | Valid only where staleness is permitted |
+| Refresh-ahead | Reload ahead of expiry | Background compute cost, scheduling |
+| Bounded loader executor | Cap concurrent origin loads | May need to queue or reject requests |
+| Rate limits / backpressure | Shield DB/API beyond capacity | Does not create new capacity |
+| Negative caching | Curb repeated queries for absent keys | Newly created records may be temporarily hidden |
+| Circuit breakers & retry budgets | Stop piling load onto failing downstreams | Needs contract-compliant fallbacks |
+| Controlled prewarming | Avoid cold misses on critical hot keys | Uses cache space and origin capacity |
+| Versioned writes / fencing | Stop stale loaders overwriting fresh cache | Requires atomic/reliable write checks |
 
-Một thiết kế tốt thường dùng **nhiều lớp**, chứ không lựa chọn một cơ chế duy nhất. TTL jitter giúp tránh avalanche, single-flight giúp cùng key không nạp trùng, còn global admission control bảo vệ DB trước hàng nghìn key khác nhau miss.
+Strong designs layer **multiple defenses** rather than relying on one silver bullet. TTL jitter stops avalanches, single-flight deduplicates per-key loads, and global admission control shields the DB when thousands of distinct keys miss together.
 
-## 6. TTL jitter và hiện tượng hết hạn đồng loạt
+## 6. TTL jitter and synchronized expiration
 
-Giả sử sau deployment, service prewarm 50.000 key trong 5 giây, tất cả TTL bằng 600 giây. Sau 10 phút, 50.000 key có thể đồng loạt hết hạn, gây burst vào database.
+Suppose a service prewarms 50,000 keys in 5 seconds post-deploy, all with a 600-second TTL. Ten minutes later, all 50,000 can expire simultaneously, spiking database load.
 
-TTL jitter làm lệch thời hạn:
+TTL jitter spreads expirations:
 
 ~~~text
-baseTTL  = 600 giây
-jitter   = random(-60, +60) giây
+baseTTL  = 600 seconds
+jitter   = random(-60, +60) seconds
 actualTTL = baseTTL + jitter
 ~~~
 
-Có thể chọn jitter theo một khoảng chỉ làm giảm TTL để không vượt giới hạn dữ liệu được phép cũ. Phân bố ngẫu nhiên và khoảng thời gian phải có lý do dựa trên SLO, memory, truy cập và mức độ biến động dữ liệu.
+You can choose negative-only jitter so entries never outlive maximum allowed staleness. Base the distribution and window on SLOs, memory, traffic patterns, and data volatility.
 
-**Giới hạn:** chỉ có một entry cho hot key X. Bất kể TTL ngẫu nhiên là 553 hay 642 giây, nó vẫn hết hạn đúng một thời điểm. Hàng nghìn caller cùng miss key X cần single-flight hoặc phục vụ stale, không chỉ jitter.
+**Limitation:** hot key X has only one entry. Whether its randomized TTL is 553 or 642 seconds, it still expires at a single instant. Thousands of concurrent misses on key X require single-flight or stale serving, not jitter alone.
 
-### 6.1. Chọn TTL theo dữ liệu
+### 6.1. Choosing TTL by data type
 
-| Dữ liệu | Freshness contract | Chính sách có thể xét |
+| Data | Freshness contract | Candidate policy |
 |---|---|---|
-| Mô tả sản phẩm / ảnh | Cho phép cũ ít phút | Soft/hard TTL, SWR |
-| Danh sách gợi ý | Có thể cũ hoặc rỗng | Refresh-ahead, stale-if-error |
-| Giá hiển thị | Tùy chiến dịch và thời điểm hiệu lực | Event invalidation, version, TTL phù hợp |
-| Tồn kho khi chốt đơn | Cần kiểm tra/giữ hàng ở nguồn giao dịch | Cache hỗ trợ đọc, xác minh khi ghi |
-| Quyền truy cập bị thu hồi | Có yêu cầu bảo mật chặt | Không phục vụ stale ngoài policy |
-| Trạng thái thanh toán cuối | Không được xác nhận thành công giả | Đọc nguồn hoặc trạng thái đã xác minh |
+| Product descriptions / images | Few minutes stale allowed | Soft/hard TTL, SWR |
+| Recommendations | May be stale or empty | Refresh-ahead, `stale-if-error` |
+| Display pricing | Depends on campaigns and effective times | Event invalidation, versioning, fitting TTL |
+| Stock at order confirmation | Must verify/reserve at transactional store | Cache for display, verify on write |
+| Revoked access permissions | Strict security requirements | Never serve stale past policy |
+| Final payment status | Never fake confirmation | Query authoritative or verified state |
 
-Không có TTL mặc định phù hợp cho mọi loại. Đặt TTL là một quyết định về độ đúng, hiệu năng và chi phí.
+No default TTL fits all data. Setting TTLs is a correctness, performance, and cost decision.
 
-## 7. Single-flight trong một instance
+## 7. In-process single-flight
 
-**Single-flight** là kỹ thuật để những caller đồng thời cùng key chờ **một tác vụ load đang chạy**, thường thông qua map key → Future/Promise.
+**Single-flight** makes concurrent callers for the same key wait on **one active load**, typically via a `key -> Future/Promise` map.
 
 ~~~text
 Request A(keyX) ──┐
@@ -222,18 +222,18 @@ Request E(keyX) ──┘                      v
                                 Shared result
 ~~~
 
-Một key Y khác có thể load song song. Cần bảo đảm:
-1. Winner được chọn nguyên tử.
-2. Follower không tự gọi DB.
-3. Future được complete đúng một lần.
-4. Map entry được xóa cả khi thành công và thất bại.
-5. Cache được ghi theo thứ tự hợp lý trước khi mở khóa cho request mới.
-6. Khi một waiter hủy chờ, nó không phá shared load còn phục vụ waiter khác.
-7. Có thời hạn và giới hạn số key/future đang in-flight.
+Another key Y can load concurrently. Ensure:
+1. The winner is elected atomically.
+2. Followers never query the DB themselves.
+3. The future completes exactly once.
+4. The map entry is removed on both success and failure.
+5. The cache is populated in proper order before releasing new requests.
+6. One waiter canceling does not abort the shared load for other waiters.
+7. Timeouts and caps bound total in-flight keys/futures.
 
-### 7.1. Java: single-flight với ConcurrentHashMap
+### 7.1. Java: single-flight with `ConcurrentHashMap`
 
-Ví dụ JDK, giả định Cache và Repository là interface được triển khai theo ứng dụng:
+JDK example assuming application-provided `Cache` and `Repository` interfaces:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -269,7 +269,7 @@ public final class ProductReader {
         CompletableFuture<Product> prior = inFlight.putIfAbsent(key, mine);
 
         if (prior != null) {
-            // Dependent stage tránh trao future gốc cho caller.
+            // Dependent stage avoids handing the root future to callers.
             return prior.thenApply(v -> v);
         }
 
@@ -306,39 +306,39 @@ public final class ProductReader {
 }
 ~~~
 
-Các điểm cần hiểu:
+Key details:
 
-- putIfAbsent chọn winner trước khi khởi chạy loader; một key chỉ có một shared future đang đăng ký tại thời điểm đó.
-- previous.thenApply tạo stage cho follower, giúp một caller không trực tiếp điều khiển future gốc.
-- Ghi cache trước khi complete và remove để giảm khoảng trống tạo loader mới.
-- remove(key, mine) chỉ xóa đúng future của owner, tránh xóa entry mới không liên quan.
-- Loader executor phải có giới hạn worker/queue. Single-flight cùng key không bảo vệ trước hàng nghìn key khác nhau.
-- Cần deadline cho thao tác load và thời gian chờ của caller, phân loại lỗi để xử lý retry/fallback.
-- Nếu cache.put thất bại sau khi DB load thành công, ví dụ trên trả lỗi; một lựa chọn khác có thể trả dữ liệu vừa load và báo cache write failure riêng, tùy hợp đồng.
-- Bắt Throwable trong ví dụ nhằm không để future treo; trong triển khai thực cần phân biệt lỗi nghiêm trọng của runtime và quản lý log/exception phù hợp.
-- Code không xử lý per-tenant auth, multi-pod lock, stale policy hoặc shutdown. Đó là các lớp bổ sung.
+- `putIfAbsent` picks the winner before dispatching the loader; only one shared future is registered per key at a time.
+- `prior.thenApply` wraps a dependent stage for followers so no single caller can control or cancel the root future.
+- Populate cache before completing and removing the entry to minimize gaps that spawn duplicate loaders.
+- `remove(key, mine)` removes only the owner's future, preventing deletion of a subsequent unrelated entry.
+- `loaderExecutor` must have bounded workers and queues. Single-flight on one key does not protect against thousands of distinct keys missing together.
+- Enforce deadlines on both loading and caller waits, and classify errors for retry/fallback handling.
+- If `cache.put` fails after a successful DB load, this example fails the future; an alternative returns the loaded data while reporting cache write failure separately, depending on contract.
+- Catching `Throwable` prevents hanging futures; production code should distinguish fatal runtime errors and handle logging/exceptions appropriately.
+- This snippet omits per-tenant auth, multi-Pod locking, staleness policies, and shutdown hooks—add those as separate layers.
 
-### 7.2. Những race cần chú ý
+### 7.2. Races to watch out for
 
-**Future hoàn tất trước khi cache được cập nhật:** request mới đến có thể không thấy cache và tự tạo loader thứ hai. Chọn thứ tự put → complete → remove hợp lý.
+**Future completes before cache updates:** incoming requests see a cache miss and launch a second loader. Follow `put → complete → remove` ordering carefully.
 
-**Entry future lỗi không được xóa:** mọi caller về sau nhận lỗi cũ mãi. Phải remove sau lỗi hoặc dùng một failed-result cooldown riêng có TTL ngắn.
+**Failed future never removed:** all future callers keep receiving the stale exception. Always remove on failure, or use an explicit short-TTL failure cooldown.
 
-**Caller cancel shared future:** nếu đưa trực tiếp Future gốc ra ngoài, caller hủy có thể làm hỏng những caller khác. Bao một stage phụ thuộc hoặc dùng API chờ phù hợp.
+**Waiter cancels the shared future:** exposing the root `Future` lets one caller's cancel break everyone else. Wrap dependent stages or use dedicated wait APIs.
 
-**Lock quá thô:** synchronized quanh toàn bộ cache làm một key chậm chặn mọi key. Chỉ coalesce theo đúng key.
+**Coarse locking:** synchronizing on the entire cache lets one slow key block all keys. Coalesce strictly per key.
 
-**In-flight map tăng vô hạn:** traffic tới nhiều key ngẫu nhiên có thể làm map và executor đầy. Giới hạn số loader tổng, số waiter và rate của các key không hợp lệ.
+**Unbounded in-flight map:** floods of random keys can fill maps and executors. Cap total loaders, waiters, and invalid-key request rates.
 
-### 7.3. Caffeine và cache loader
+### 7.3. Caffeine and cache loaders
 
-Các thư viện như Caffeine có cơ chế loading cache và refresh theo key trong phạm vi cache instance, nhưng cần đọc đúng semantics của phiên bản đang dùng. Ví dụ refreshAfterWrite thường đánh dấu entry đủ điều kiện refresh khi được truy cập, không nhất thiết chạy theo đồng hồ cho mọi entry không còn ai đọc.
+Libraries like Caffeine offer loading caches and per-key refreshes within a single cache instance—read your exact version's semantics carefully. For example, `refreshAfterWrite` marks entries eligible for refresh on access rather than eagerly polling idle entries on a timer.
 
-Quan trọng nhất: một cache Caffeine ở mỗi JVM **không tự biến thành distributed single-flight**. Nếu 20 pod cùng có L1 miss, vẫn có thể có 20 source loaders khi L2/lock không bảo vệ.
+Crucially: a Caffeine cache per JVM **never automatically becomes distributed single-flight**. Across 20 Pods with L1 misses, you can still get 20 concurrent origin loads unless L2 or distributed coordination protects the origin.
 
-## 8. Nhiều pod cần khóa làm mới phân tán
+## 8. Multiple Pods need distributed refresh locks
 
-Một cache L2 như Redis được dùng chung bởi nhiều pod. Nếu L2 miss cùng key, local single-flight không đủ bảo vệ backend trên toàn cluster.
+Shared L2 caches like Redis serve many Pods. When L2 misses a hot key, local single-flight alone does not protect the backend cluster-wide.
 
 ~~~text
 Pod A          Pod B          Pod C
@@ -365,36 +365,36 @@ Pod A          Pod B          Pod C
                Return
 ~~~
 
-Khóa cần có phạm vi **một đối tượng cache**. Không đặt một global mutex cho tất cả dữ liệu nếu các key độc lập.
+Scope locks to **a single cache object**. Never put one global mutex across independent keys.
 
-### 8.1. Acquire lease an toàn hơn SETNX trần
+### 8.1. Acquiring a lease safely vs. bare `SETNX`
 
-Ví dụ Redis:
+Redis example:
 
 ~~~text
 SET refresh:product:42 <random-owner-token> NX PX 10000
 ~~~
 
-- NX: chỉ tạo lock nếu chưa có.
-- PX: thời hạn 10.000 ms, tránh lock tồn tại mãi khi owner chết.
-- Owner token ngẫu nhiên: nhận diện quyền xóa lock của đúng tác vụ.
+- `NX`: create only if absent.
+- `PX`: 10,000 ms expiry so locks cannot linger forever if the owner crashes.
+- Random owner token: identifies which task is authorized to delete the lock.
 
-Con số 10 giây chỉ minh họa. Phải chọn theo loader p99, pause/GC, network delay và yêu cầu phục hồi. Lease quá ngắn dễ hết trước khi owner hoàn tất; quá dài làm người khác đợi lâu khi owner chết.
+The 10-second duration is illustrative. Size leases from loader p99, GC/pause spikes, network delays, and recovery targets. Too-short leases expire mid-load; too-long leases stall recovery when owners die.
 
-### 8.2. Release phải kiểm owner nguyên tử
+### 8.2. Releasing must verify owner atomically
 
-Không được chỉ gọi DEL vì:
+Never blindly issue `DEL`:
 
 ~~~text
-A lấy lease
-A bị pause quá hạn
-Lease của A hết
-B lấy lease mới
-A tỉnh lại, DEL làm mất khóa B
-C có thể lấy lease thứ ba
+A acquires lease
+A pauses past expiry
+A's lease expires
+B acquires new lease
+A wakes up and runs DEL, deleting B's lock
+C can now acquire a third lock
 ~~~
 
-Một Lua script compare-and-delete minh họa:
+Illustrative compare-and-delete Lua script:
 
 ~~~lua
 if redis.call("GET", KEYS[1]) == ARGV[1] then
@@ -404,54 +404,54 @@ else
 end
 ~~~
 
-Chỉ xóa khi owner token hiện tại khớp với người gọi. Tuy nhiên, cơ chế này **chỉ bảo vệ thao tác unlock**; nó chưa ngăn owner A đã hết lease ghi dữ liệu cũ sau khi B ghi dữ liệu mới.
+This deletes only when the stored owner token matches the caller. Note that this **only protects the unlock operation**; it does not stop expired owner A from writing stale data after B wrote fresh data.
 
-### 8.3. Double-check cache sau khi lấy lock
+### 8.3. Double-check cache after acquiring the lock
 
-Một workflow refresh:
+Refresh workflow:
 
-1. GET key → MISS.
-2. Cố lấy lease.
-3. Khi lấy được lease, GET key lần nữa.
-4. Nếu một tác vụ khác vừa ghi cache trong lúc cạnh tranh, trả cache hit; không gọi DB nữa.
-5. Nếu vẫn miss, load DB trong deadline.
-6. Ghi cache có kiểm tra version khi cần.
-7. Release lease bằng so khớp owner.
-8. Trả dữ liệu hoặc lỗi/fallback đúng hợp đồng.
+1. `GET key` → `MISS`.
+2. Try acquiring lease.
+3. Once acquired, `GET key` again.
+4. If another worker populated the cache while racing for the lock, return the hit without hitting the DB.
+5. If still missing, load from DB within deadline.
+6. Write cache with version checks where needed.
+7. Release lease via owner-checked delete.
+8. Return data or contract-defined fallback/error.
 
-Nếu bỏ bước kiểm cache lần hai, các worker lấy lock nối tiếp nhau có thể tiếp tục tải cùng key dù entry đã được nạp.
+Skipping the second cache check lets queued lock contenders reload the exact same key right after it was just populated.
 
-### 8.4. Follower nên làm gì khi không lấy được lock?
+### 8.4. What should followers do when they lose the lock?
 
-Không busy-poll Redis mỗi 1 ms; hàng nghìn follower sẽ tạo quá tải mới lên Redis. Có thể:
-- Trả stale last-known-good nếu dữ liệu còn trong cửa sổ được phép.
-- Chờ boundedly, recheck cache theo backoff + jitter.
-- Dùng local future để một pod chỉ có một tác vụ poll/đợi đại diện cho key.
-- Dừng chờ khi request deadline hết.
-- Trả 503/429/fallback phù hợp nếu không thể đáp ứng chính xác.
-- Chỉ cố trở thành owner mới khi lease đã hết và vẫn có quyền/budget.
+Never busy-poll Redis every 1 ms; thousands of followers will overload Redis instead. Options:
+- Return last-known-good stale data if within permitted window.
+- Wait with bounded backoff + jitter and recheck cache.
+- Use a local future so each Pod runs at most one representative poller/waiter per key.
+- Stop waiting once the request deadline expires.
+- Return 503/429/fallback per contract when accurate results cannot be served.
+- Retry lock acquisition only after lease expiry and if budget/permissions remain.
 
-Khi có notification đánh thức waiter, vẫn cần recheck cache và xử lý notification mất, đến trước hoặc bị trùng. Không thể xem Pub/Sub không bền vững là cam kết giao hàng tuyệt đối.
+Even when wake-up notifications exist, always recheck cache and handle dropped, early, or duplicate notifications. Never treat non-durable Pub/Sub as guaranteed delivery.
 
-## 9. Vì sao lock hết hạn có thể làm kết quả bị cũ?
+## 9. Why expired locks can produce stale overwrites
 
-Một race xảy ra:
+Consider this race:
 
 ~~~text
-T0: A lấy lease L1 và đọc product version=10
-T1: A bị GC pause hoặc loader rất chậm
-T2: L1 hết hạn
-T3: B lấy lease L2
-T4: B đọc product version=11
-T5: B cache SET version=11
-T6: A tỉnh lại, cache SET version=10
+T0: A acquires lease L1 and reads product version=10
+T1: A hits a GC pause or very slow loader
+T2: L1 expires
+T3: B acquires lease L2
+T4: B reads product version=11
+T5: B writes cache SET version=11
+T6: A wakes up and writes cache SET version=10
 ~~~
 
-Dù B có khóa hợp lệ, bản cũ của A vẫn có thể ghi đè kết quả mới. Kiểm owner khi release không giải quyết race ghi.
+Even with a valid lock on B, A's delayed write overwrites newer data. Owner-checked unlock does not prevent stale cache writes.
 
-### 9.1. Version-aware conditional cache write
+### 9.1. Version-aware conditional cache writes
 
-Một hướng là lưu payload kèm source version:
+Store payloads alongside their source version:
 
 ~~~json
 {
@@ -463,13 +463,13 @@ Một hướng là lưu payload kèm source version:
 }
 ~~~
 
-Khi ghi, chỉ chấp nhận value mới nếu sourceVersion không nhỏ hơn version đã lưu. So sánh và ghi phải là thao tác nguyên tử trong backend cache hoặc tầng lưu trữ có hỗ trợ. Nếu tách GET version và SET payload thành hai lệnh không nguyên tử, race vẫn có thể xảy ra.
+On write, accept the new value only if `sourceVersion` is not lower than the stored version. Comparison and write must run atomically inside the cache backend or storage engine. Splitting `GET version` and `SET payload` into two non-atomic calls leaves the race open.
 
-Version phải mang ý nghĩa thứ tự đáng tin trong phạm vi aggregate/stream. Một timestamp cập nhật từ nhiều máy có clock skew không nhất thiết là version tăng đơn điệu.
+Versions must provide reliable ordering within the aggregate/stream. Wall-clock timestamps from multiple skew-prone machines are not guaranteed monotonic.
 
-### 9.2. Fencing token
+### 9.2. Fencing tokens
 
-Một cách khác là cấp fencing token tăng đơn điệu cho mỗi lần được trao quyền:
+Alternatively, issue a monotonically increasing fencing token on each lease grant:
 
 ~~~text
 A obtains fence = 101
@@ -479,16 +479,16 @@ Storage accepts write from B (102)
 Storage rejects delayed write from A (101)
 ~~~
 
-**Điều kiện bắt buộc:** nơi nhận side effect phải kiểm và lưu token cao nhất **nguyên tử**. Tạo token rồi chỉ log hoặc gửi theo request mà storage không kiểm tra sẽ không có tác dụng. Nguồn cấp token và semantics failover của hệ thống điều phối cũng phải được đánh giá.
+**Mandatory requirement:** the target receiving side effects must **atomically** validate and persist the highest token. Generating tokens only for logging or sending them when storage ignores them provides zero protection. Also assess the token generator and coordinator's failover semantics.
 
-Không dùng Redis lease như một bảo đảm exactly-once cho thao tác có side effect quan trọng như thanh toán. Những nghiệp vụ đó cần idempotency, transaction, reconciliation và state machine riêng.
+Never treat a Redis lease as an exactly-once guarantee for critical side effects like payments. Those operations need idempotency, transactions, reconciliation, and dedicated state machines.
 
-## 10. Soft TTL, hard TTL và stale-while-revalidate
+## 10. Soft TTL, hard TTL, and stale-while-revalidate
 
-Một số dữ liệu có thể được phục vụ khi hơi cũ, ví dụ danh sách gợi ý, ảnh đại diện, mô tả sản phẩm. Khi đó, thay vì xóa entry đúng lúc soft TTL hết hạn, có thể giữ dữ liệu cũ để trả ngay và refresh ngầm.
+Certain data—recommendations, avatars, product descriptions—tolerates brief staleness. Instead of deleting entries right when soft TTL expires, retain old copies to return immediately while refreshing asynchronously.
 
-- **Soft TTL / refreshAt:** thời điểm bắt đầu cần làm mới.
-- **Hard TTL / expiresAt:** sau thời điểm này không được trả dữ liệu cũ, trừ khi chính sách stale-if-error riêng cho phép.
+- **Soft TTL / `refreshAt`:** when background refresh should begin.
+- **Hard TTL / `expiresAt`:** past this point, never return stale data unless an explicit `stale-if-error` policy allows it.
 
 ~~~text
 T0: Entry written
@@ -508,18 +508,18 @@ Hard TTL reached
 EXPIRED
 ~~~
 
-Ví dụ minh họa:
-- 0–60 giây: dữ liệu fresh.
-- 60–180 giây: trả cache cũ, đồng thời refresh bất đồng bộ.
-- Sau 180 giây: không phục vụ cache cũ theo hợp đồng bình thường.
+Illustrative example:
+- 0–60 seconds: fresh.
+- 60–180 seconds: serve stale while refreshing asynchronously.
+- After 180 seconds: stop serving stale under normal contracts.
 
-Con số này không phù hợp với mọi dữ liệu. Nếu thông tin là quyền truy cập vừa bị thu hồi, không được tự cho phép stale 2 phút chỉ để đạt hit rate.
+These numbers do not fit all data. Recently revoked permissions must never get a 2-minute stale grace window just to boost hit rates.
 
-### 10.1. SWR vẫn cần single-flight
+### 10.1. SWR still requires single-flight
 
-Nếu mỗi request sau soft TTL đều tự tạo refresh task, SWR chỉ đổi stampede đồng bộ thành **background refresh stampede**. Cần per-key refresh ownership, bounded executor và cooldown/backoff sau lỗi.
+If every request arriving past soft TTL spawns its own refresh task, SWR turns a synchronous stampede into a **background refresh stampede**. Enforce per-key refresh ownership, bounded executors, and error cooldowns/backoff.
 
-### 10.2. State machine của entry
+### 10.2. Entry state machine
 
 ~~~text
 MISSING
@@ -547,64 +547,64 @@ STALE_REFRESHABLE
 EXPIRED / NOT_SERVABLE
 ~~~
 
-Không nên để refresh failure làm stale entry tiếp tục sống vô hạn nếu hợp đồng có hard freshness limit.
+Never let repeated refresh failures keep a stale entry alive past a hard freshness limit.
 
-### 10.3. Stale-if-error khác SWR
+### 10.3. `Stale-if-error` vs. SWR
 
-- **Stale-while-revalidate:** trả bản cũ có chủ đích trong lúc đang nạp bản mới.
-- **Stale-if-error:** khi không thể nạp bản mới vì lỗi, tạm trả last-known-good nếu chưa vượt cửa sổ được phép.
-- **Hard correctness limit:** điểm dừng buộc phải từ chối hoặc đọc nguồn chính xác, bất chấp hit rate.
+- **Stale-while-revalidate:** intentionally serves slightly stale data while fetching fresh data in the background.
+- **Stale-if-error:** serves last-known-good temporarily when fresh loading fails, within an explicit window.
+- **Hard correctness limit:** cutoff forcing rejection or authoritative reads regardless of hit rate.
 
-Cần đo stale age và stale served ratio để tránh việc HTTP 200 che giấu database đang lỗi.
+Monitor stale age and stale-served ratio so HTTP 200 responses never silently mask a failing database.
 
-## 11. Refresh-ahead và prewarming
+## 11. Refresh-ahead and prewarming
 
-**Refresh-ahead** làm mới dữ liệu trước khi hard TTL hết. Nó hữu ích cho tập hot key có thể dự báo, ví dụ SKU flash sale sắp bắt đầu hoặc danh mục được đọc liên tục.
+**Refresh-ahead** reloads entries before hard TTL expires, ideal for predictable hot keys such as upcoming flash-sale SKUs or continuously read catalogs.
 
-Các cách:
-1. Scheduler làm mới top hot keys theo chu kỳ có jitter.
-2. Trigger refresh khi entry gần soft TTL và có request.
-3. Event từ source thúc đẩy refresh hoặc invalidation.
-4. Prewarm tập key dự kiến dùng trước campaign.
-5. Background work queue có concurrency/rate giới hạn.
+Approaches:
+1. Periodic scheduler refreshing top hot keys with jitter.
+2. Triggering refresh on access when an entry nears soft TTL.
+3. Source change events driving proactive refresh or invalidation.
+4. Prewarming expected campaign keys before traffic hits.
+5. Concurrency- and rate-bounded background queues.
 
-Nhưng refresh-ahead **không miễn phí**. Nếu mọi pod cùng refresh 1.000 hot keys mỗi phút, nguồn sẽ chịu thêm số lần gọi nhân theo replica. Dùng một ownership scheme hoặc shared refresh lease. Khi có nhiều key, phải giữ ngân sách loader để không ảnh hưởng giao dịch chính.
+Refresh-ahead **is not free**. If every Pod refreshes 1,000 hot keys per minute independently, origin load multiplies by replica count. Use shared ownership or distributed refresh leases, and cap refresh budgets so background refreshes never starve live transactions.
 
-### 11.1. Tránh warmup toàn bộ đồng loạt
+### 11.1. Avoiding synchronized full warm-ups
 
-Khi một cluster restart, không khởi chạy hàng trăm pod rồi mỗi pod đọc hàng triệu key từ DB. Chia batch, jitter thời điểm, giới hạn số loader, ưu tiên hot key và đo impact. Nếu cluster có hàng trăm nghìn key không được truy cập thường xuyên, warmup tất cả còn lãng phí memory.
+After a cluster restart, never have hundreds of Pods simultaneously read millions of keys from the DB. Chunk batches, jitter start times, cap concurrent loaders, prioritize hot keys, and measure impact. Warming hundreds of thousands of cold keys wastes memory too.
 
-### 11.2. Event invalidation cần bảo đảm phiên bản
+### 11.2. Event invalidation requires version safety
 
-Giả sử loader A đọc version 10, source cập nhật version 11 và gửi invalidate, rồi A ghi version 10 vào cache. Đây là race giữa load và invalidation. Cần versioned cache writes, version floor hoặc key versioning khi consistency yêu cầu. Transactional outbox có thể giúp chuyển sự kiện cập nhật từ DB tới pipeline bền vững.
+Suppose loader A reads version 10, the source commits version 11 and emits invalidation, and then A writes version 10 into the cache. This is a load-vs-invalidation race. Use versioned cache writes, version floors, or versioned keys whenever consistency requires. Transactional outboxes help deliver DB updates reliably into the invalidation pipeline.
 
-## 12. Negative caching để chặn truy vấn key không tồn tại
+## 12. Negative caching to block missing-key floods
 
-Một key không tồn tại vẫn thường xuyên bị truy vấn: URL cũ, bot dò ID, dữ liệu sai tham chiếu. Nếu mọi request không tồn tại đều gọi DB, hệ thống có thể bị cache penetration.
+Non-existent keys get queried repeatedly: dead links, bots scanning IDs, broken references. If every miss hits the DB, the system suffers cache penetration.
 
-**Negative caching** lưu kết quả không tồn tại đã được xác minh với TTL ngắn:
+**Negative caching** stores verified non-existence with a short TTL:
 
 ~~~text
 key = product:9999999
 value = NOT_FOUND
-negativeTTL = 15 seconds  # ví dụ minh họa
+negativeTTL = 15 seconds  # illustrative example
 ~~~
 
-Những điều cần làm:
-- Chỉ negative-cache NOT_FOUND thực sự từ nguồn có thẩm quyền.
-- Không biến timeout, 500 hoặc lỗi kết nối thành NOT_FOUND.
-- Tách ranh giới tenant/authorization; tránh dùng negative cache để tiết lộ dữ liệu tồn tại cho người không có quyền.
-- Giữ TTL ngắn và invalidate khi dữ liệu có thể được tạo mới.
-- Giới hạn số negative entries tránh kẻ tấn công làm cache đầy bằng key ngẫu nhiên.
-- Kết hợp validation/rate limiting vì mỗi key ngẫu nhiên vẫn có thể đòi một truy vấn lần đầu.
+Rules:
+- Negative-cache only genuine `NOT_FOUND` responses from the authoritative source.
+- Never turn timeouts, 500s, or connection errors into `NOT_FOUND`.
+- Respect tenant/authorization boundaries; never use negative caching to leak record existence to unauthorized callers.
+- Keep TTLs short and invalidate when records can be newly created.
+- Bound negative entry counts so attackers cannot fill cache memory with random keys.
+- Pair with input validation and rate limiting because every unique random key still triggers an initial lookup.
 
-Single-flight chỉ gom request cùng key; khi attacker gửi hàng triệu key khác nhau, cần global budget bảo vệ nguồn.
+Single-flight coalesces identical keys; when attackers spray millions of distinct random keys, global load budgets protect the origin.
 
-## 13. Giới hạn tổng tải loader: single-flight theo key chưa đủ
+## 13. Capping total loader load: per-key single-flight is not enough
 
-Nếu Redis restart và 20.000 key khác nhau cùng miss, một loader/key vẫn tương đương 20.000 loader. Database có thể quá tải ngay cả khi mỗi key chỉ một winner.
+If Redis restarts and 20,000 distinct keys miss at once, one loader per key still means 20,000 loaders. The database can overload even with single-flight working per key.
 
-Một tầng admission control:
+Add an admission-control layer:
 
 ~~~text
 Cache Miss
@@ -624,37 +624,37 @@ Global loader semaphore / rate limiter
            +--> reject / degrade according to contract
 ~~~
 
-### 13.1. Concurrency limit và rate limit khác nhau
+### 13.1. Concurrency limit vs. rate limit
 
-- Concurrency limit: số loader đang chạy đồng thời.
-- Rate limit: số lượt bắt đầu loader mỗi giây.
-- Bounded queue: số waiter/tác vụ đang chờ.
-- Backpressure: thông báo hoặc điều tiết upstream để không sinh thêm việc vượt năng lực.
+- Concurrency limit: max active loaders running simultaneously.
+- Rate limit: max loader starts per second.
+- Bounded queue: max waiting callers/tasks.
+- Backpressure: signaling or throttling upstream so work does not exceed capacity.
 
-Một limiter 100 loads/s vẫn có thể tích 1.000 loader in-flight nếu mỗi load mất 10 giây. Một semaphore 100 slot có thể cho phép hàng nghìn loads/s nếu mỗi load rất ngắn. Cần chọn theo ranh giới thật của DB hoặc API provider.
+A 100 loads/s rate limiter can still pile up 1,000 in-flight loaders if each load takes 10 seconds. A 100-slot semaphore can sustain thousands of loads/s when each load is fast. Choose limits reflecting real DB or API provider bounds.
 
-### 13.2. Giới hạn toàn cluster hay trên mỗi pod?
+### 13.2. Cluster-wide vs. per-Pod limits
 
-Giả sử DB cho phép 80 concurrent cache-miss loads toàn hệ thống. Nếu có 20 pod và mỗi pod cho 80 slot, tổng giới hạn có thể là 1.600, sai ngân sách. Có thể phân bổ 4 slot/pod trong trường hợp replica count ổn định, hoặc dùng coordinated global limiter khi cần thích ứng HPA và traffic lệch pod.
+Suppose the DB supports 80 concurrent cache-miss loads system-wide. Across 20 Pods, giving each Pod 80 slots yields 1,600—20× over budget. Allocate 4 slots/Pod when replica counts are stable, or use a coordinated global limiter when HPA and traffic skew vary.
 
-Ngoài loader cache, DB còn nhận:
-- Transaction ghi nghiệp vụ.
+Remember the DB also serves:
+- Business write transactions.
 - Background consumers.
-- Batch/report jobs.
-- Queries của service khác.
-- Migration, backup và operational access.
+- Batch/reporting jobs.
+- Queries from other services.
+- Migrations, backups, and operational access.
 
-Bulkhead chỉ có tác dụng nếu giới hạn thật được tôn trọng ở nguồn hoặc qua một cơ chế phân bổ.
+Bulkheads only work if real capacity is respected at the origin or via coordinated budgets.
 
-### 13.3. Request deadline và chờ có giới hạn
+### 13.3. Request deadlines and bounded waiting
 
-Người dùng có 900 ms deadline, loader 500 ms và caller đã tiêu 400 ms trước khi tới cache. Việc xếp hàng thêm 300 ms rồi bắt đầu loader gần như chắc chắn không kịp. Cần xét remaining deadline, timeout nguồn, chi phí response và policy fallback.
+Suppose a user has a 900 ms deadline, the loader takes 500 ms, and 400 ms already elapsed before reaching cache. Queueing 300 ms before starting the loader makes missing the deadline almost certain. Check remaining deadlines, origin timeouts, response costs, and fallback policies.
 
-Đừng để một cache miss giữ worker/connection vô hạn chỉ vì có future đang chạy. Waiter có thể timeout mà loader vẫn tiếp tục phục vụ các waiter khác, tùy chính sách.
+Never let a cache miss hold a worker or connection past the caller's deadline merely because a shared future is running. Individual waiters can time out while the loader finishes for remaining waiters, depending on policy.
 
-## 14. Cache đa tầng L1/L2 và ranh giới phối hợp
+## 14. Multi-tier L1/L2 caches and coordination boundaries
 
-Một mô hình:
+A layered architecture:
 
 ~~~text
 Request
@@ -682,108 +682,108 @@ Global backend load budget
 Source DB / API
 ~~~
 
-L1 giảm độ trễ network, L2 chia sẻ cache giữa pod, local single-flight chặn nhiều request trong pod, distributed coordination chặn nhiều pod nạp cùng key và global limiter chặn nhiều key gây quá tải.
+L1 cuts network latency, L2 shares cache across Pods, local single-flight coalesces within a Pod, distributed coordination stops multiple Pods loading the same key, and global limiters prevent distinct-key storms from overloading the origin.
 
-### 14.1. Cache consistency giữa L1 và L2
+### 14.1. Cache consistency between L1 and L2
 
-Nếu L2 đã có version mới nhưng L1 một pod còn version cũ, người dùng vẫn có thể thấy stale. Thiết kế:
-- L1 TTL ngắn theo freshness contract.
-- Invalidation message có version từ source.
-- Key versioning hoặc version-aware replacement.
-- Periodic reconciliation nếu notification có thể mất.
-- Strict source verification ở thao tác nghiệp vụ bắt buộc.
+If L2 holds a newer version while one Pod's L1 retains an older copy, users can still see stale values. Design with:
+- Short L1 TTLs matched to freshness contracts.
+- Invalidation messages carrying source versions.
+- Key versioning or version-aware replacement.
+- Periodic reconciliation if notifications can drop.
+- Strict authoritative verification on critical business actions.
 
-Đừng xem Redis Pub/Sub thông thường là durable log. Nếu mất notification có thể gây hậu quả nghiêm trọng, cần cơ chế đảm bảo và phục hồi phù hợp.
+Never treat standard Redis Pub/Sub as a durable log. Where dropped notifications carry heavy impact, add reliable delivery and recovery.
 
-### 14.2. Tránh cache lẫn dữ liệu nhiều tenant
+### 14.2. Preventing cross-tenant cache pollution
 
-Cache key phải chứa những chiều ảnh hưởng payload: tenant, locale, loại khách hàng, currency, API version hoặc access scope khi cần. Không dùng một key chung cho dữ liệu riêng tư. Không dùng token hoặc password thô làm key. Nếu dữ liệu phụ thuộc quyền từng người, có thể không cache ở shared layer nếu không có thiết kế an toàn.
+Include every payload-affecting dimension in cache keys: tenant, locale, customer tier, currency, API version, or access scope where needed. Never share a generic key for private data, and never embed raw tokens or passwords in keys. If data depends on per-user permissions, evaluate whether shared-tier caching is safe at all.
 
-## 15. Race giữa update và refresh
+## 15. Races between updates and refreshes
 
-Một kịch bản nguy hiểm:
+A classic dangerous sequence:
 
 ~~~text
-T0: Loader A bắt đầu đọc product version 10
-T1: Admin cập nhật product thành version 11
-T2: Event invalidate cache được gửi
-T3: Redis key bị xóa
-T4: Loader A hoàn tất và SET version 10 với TTL mới
+T0: Loader A starts reading product version 10
+T1: Admin updates product to version 11
+T2: Cache invalidation event is sent
+T3: Redis key is deleted
+T4: Loader A finishes and SETS version 10 with a fresh TTL
 ~~~
 
-Sau T4, cache lại chứa bản cũ dù sự kiện invalidation đã được xử lý. Nếu chỉ dùng DEL khi dữ liệu thay đổi và SET vô điều kiện khi load, hệ thống có thể phục vụ dữ liệu lỗi thời trong cả một chu kỳ TTL mới.
+After `T4`, the cache holds stale data despite invalidation having run. Unconditional `DEL` on writes paired with unconditional `SET` on loads can keep stale entries alive for a full new TTL.
 
-Các hướng giảm race:
-- Lưu sourceVersion/rowVersion trong payload.
-- Cache write bằng compare-and-set nguyên tử, chỉ cho version không lùi.
-- Giữ một version watermark hoặc invalidation floor theo aggregate.
-- Dùng immutable/versioned cache keys và chuyển pointer theo cơ chế nguyên tử.
-- Khi dữ liệu cực nhạy, đọc nguồn xác thực ở bước ghi hoặc không phục vụ stale.
-- Kết hợp outbox và reconciliation để phát hiện event bị bỏ sót.
+Ways to mitigate this race:
+- Embed `sourceVersion`/`rowVersion` in cached payloads.
+- Write cache entries via atomic compare-and-set rejecting version regressions.
+- Maintain a per-aggregate version watermark or invalidation floor.
+- Use immutable/versioned cache keys and switch pointers atomically.
+- For highly sensitive data, read the authoritative source on writes or forbid stale reads.
+- Combine outboxes and reconciliation to catch missed events.
 
-**Không có bảo đảm exactly-once chỉ vì có khóa Redis.** Data version và transition phải được xác nhận tại nơi chứa dữ liệu thật khi nghiệp vụ yêu cầu.
+**A Redis lock never gives exactly-once guarantees.** Data versions and state transitions must be validated at the authoritative store when business rules require it.
 
-## 16. Timeout, retry và circuit breaker trong đường refresh
+## 16. Timeouts, retries, and circuit breakers on the refresh path
 
-Khi loader lỗi, nếu mọi caller retry ngay sẽ tạo thêm tải:
+When a loader fails, immediate retries by every caller amplify load:
 
 ~~~text
 One request: initial attempt + 2 retries = 3 loads
-1.000 logical misses/s -> up to 3.000 load attempts/s
+1,000 logical misses/s -> up to 3,000 load attempts/s
 ~~~
 
-Nếu Gateway, service và HTTP client đều retry độc lập, số attempts có thể nhân qua các tầng. Với cache miss, retry nên:
-- Chỉ áp cho lỗi tạm phù hợp.
-- Có max attempts và tổng deadline.
-- Backoff mũ và jitter.
-- Tôn trọng Retry-After/quota downstream.
-- Dừng khi không còn khả năng đáp ứng deadline.
-- Không khiến mọi follower tự retry trong khi winner vẫn đang xử lý.
-- Có circuit breaker/cooldown khi nguồn đang lỗi.
-- Giữ tính idempotent với thao tác có side effect.
+If Gateway, service, and HTTP client each retry independently, attempts multiply across tiers. For cache misses, retries should:
+- Apply only to eligible transient failures.
+- Enforce max attempts and overall deadlines.
+- Use exponential backoff with jitter.
+- Honor downstream `Retry-After` and quotas.
+- Stop once the remaining deadline can no longer succeed.
+- Never let every follower retry while the winner is still active.
+- Use circuit breakers/cooldowns when the origin is failing.
+- Preserve idempotency for operations with side effects.
 
-Không cache một timeout như kết luận “không có sản phẩm”; đây là hai trạng thái khác nhau. Trong trường hợp loader lỗi, có thể trả stale nếu hợp đồng cho phép hoặc trả lỗi có nghĩa rõ.
+Never cache a timeout as "product not found"; those are distinct states. On loader failure, serve permitted stale copies or return an explicit error.
 
-### 16.1. Circuit breaker không thay semaphore
+### 16.1. Circuit breakers do not replace semaphores
 
-Circuit breaker ngắt lời gọi khi dependency lỗi/chậm theo chính sách. Nhưng khi breaker đang closed, nhiều miss vẫn có thể làm cạn pool trước khi breaker quyết định mở. Cần concurrency limit/queue bound, timeout và rate budget song song.
+A circuit breaker trips after failures/slow calls cross thresholds. While the breaker remains `CLOSED`, a sudden surge of misses can still exhaust connection pools before the breaker opens. Keep concurrency limits, bounded queues, timeouts, and rate budgets active alongside breakers.
 
-### 16.2. Khi lock service lỗi
+### 16.2. When the lock/cache service fails
 
-Nếu Redis không tới được:
-- Dữ liệu có thể stale trong L1: cân nhắc sử dụng trong giới hạn.
-- Nguồn cần tính đúng đắn mạnh: fail safe hoặc truy vấn trực tiếp trong ngân sách cứng.
-- Không fail-open để tất cả request tự tải DB không giới hạn.
-- Ghi metric cache backend unavailable, fallback path và actual source loads.
-- Khi Redis hồi phục, tránh đồng loạt refill toàn bộ key trong một giây.
+If Redis becomes unreachable:
+- Data potentially cached stale in L1: evaluate serving within bounds.
+- Sources needing strict correctness: fail safe or query the origin within a hard budget.
+- Never fail open letting unlimited requests hit the DB.
+- Emit metrics for cache backend unavailability, fallback path usage, and actual source loads.
+- When Redis recovers, avoid refilling all keys in a single second.
 
-## 17. Observability: phát hiện stampede và chứng minh bảo vệ có tác dụng
+## 17. Observability: detecting stampedes and proving protection works
 
-| Metric | Kiểu | Ý nghĩa |
+| Metric | Type | Meaning |
 |---|---|---|
-| cache_lookup_total{result} | Counter | Hit/miss/stale/error |
-| cache_miss_requests_total | Counter | Số caller ban đầu thấy miss |
-| cache_source_load_total{outcome} | Counter | Số loader thật sự gọi nguồn |
-| cache_source_load_seconds | Histogram | p50/p95/p99 loader duration |
-| cache_inflight_loader | Gauge | Số loader đang chạy |
-| cache_waiter_count | Gauge | Số caller đang chờ kết quả |
-| cache_lock_attempt_total{result} | Counter | Lease acquired/contended/failed |
-| cache_lock_wait_seconds | Histogram | Thời gian chờ lock/kết quả |
-| cache_lease_expired_total | Counter | Lease hết khi loader chưa hoàn tất |
-| cache_refresh_total{result} | Counter | Refresh success/failure/timeout |
-| cache_stale_served_total | Counter | Số request được phục vụ stale |
-| cache_data_age_seconds | Histogram | Tuổi dữ liệu được trả |
-| cache_loader_rejected_total | Counter | Admission control chặn loader |
-| cache_backend_error_total | Counter | Lỗi Redis/cache |
-| cache_eviction_total | Counter | Eviction theo nguyên nhân |
-| cache_invalidation_total | Counter | Số sự kiện invalidate |
-| db_cache_reload_queries_total | Counter | DB queries do refresh/miss |
+| `cache_lookup_total{result}` | Counter | Hit/miss/stale/error |
+| `cache_miss_requests_total` | Counter | Callers initially seeing a miss |
+| `cache_source_load_total{outcome}` | Counter | Loaders actually querying the origin |
+| `cache_source_load_seconds` | Histogram | p50/p95/p99 loader duration |
+| `cache_inflight_loader` | Gauge | Currently executing loaders |
+| `cache_waiter_count` | Gauge | Callers waiting on shared results |
+| `cache_lock_attempt_total{result}` | Counter | Lease acquired/contended/failed |
+| `cache_lock_wait_seconds` | Histogram | Time waiting on locks/results |
+| `cache_lease_expired_total` | Counter | Leases expiring before loader completion |
+| `cache_refresh_total{result}` | Counter | Refresh success/failure/timeout |
+| `cache_stale_served_total` | Counter | Requests served stale entries |
+| `cache_data_age_seconds` | Histogram | Age of served cached data |
+| `cache_loader_rejected_total` | Counter | Loaders blocked by admission control |
+| `cache_backend_error_total` | Counter | Redis/cache errors |
+| `cache_eviction_total` | Counter | Evictions by reason |
+| `cache_invalidation_total` | Counter | Invalidation events processed |
+| `db_cache_reload_queries_total` | Counter | DB queries driven by misses/refreshes |
 
-Không gắn raw cache key, product ID, user ID, saga ID hoặc token vào metric label nếu chúng có cardinality lớn hoặc nhạy cảm. Dùng cache_name, endpoint, key_class, environment, tier, outcome. Để điều tra hot key cụ thể, dùng sampled logs hoặc top-K được bảo vệ quyền truy cập.
+Never put raw cache keys, product IDs, user IDs, saga IDs, or tokens into metric labels due to high cardinality and sensitivity. Use `cache_name`, `endpoint`, `key_class`, `environment`, `tier`, and `outcome`. To inspect specific hot keys, use sampled logs or access-controlled top-K trackers.
 
-### 17.1. Nhìn đồng thời cache và backend
+### 17.1. Correlating cache and backend signals
 
-Tín hiệu điển hình:
+Typical signature:
 
 ~~~text
 cache hit rate ↓
@@ -796,191 +796,191 @@ client retries ↑
 API p99 / 5xx ↑
 ~~~
 
-Nếu logical misses tăng mạnh nhưng actual loads chỉ tăng nhẹ, single-flight có thể đang hoạt động. Tuy nhiên nhiều waiter vẫn có thể chờ quá lâu; cần kiểm p99 end-to-end và stale response. Nếu source loads không tăng nhưng stale age liên tục tăng, refresh có thể chết âm thầm.
+If logical misses spike while actual loads climb only slightly, single-flight is likely working. Still check end-to-end p99 and stale rates, as many waiters may be stalling behind a slow loader. If source loads stay flat while stale age climbs steadily, background refreshes may have silently died.
 
-### 17.2. Alert theo hậu quả thực
+### 17.2. Alert on real impact
 
-- Actual source loads/s vượt ngân sách hoặc DB active connections gần trần.
-- Cache miss rate tăng đồng thời với DB p99/timeout.
-- Lock contention hoặc lease-expired rate tăng nhanh.
-- Stale served ratio cao và data age vượt policy.
-- Loader rejection tăng kéo dài.
-- Redis error rate/evictions tăng trùng với cache miss spike.
-- Cache key version thay đổi sau rollout khiến hit rate sụt trên mọi pod.
+- Actual source loads/s approaching budget or DB active connections nearing ceiling.
+- Cache miss rate rising alongside DB p99/timeouts.
+- Sharp rises in lock contention or lease expirations.
+- High stale-served ratio with data age breaching policy.
+- Sustained increases in loader rejections.
+- Redis errors/evictions spiking alongside cache misses.
+- Post-rollout cache key version changes crashing hit rates across all Pods.
 
-Không alert chỉ vì hit rate hơi thấp trên các key hiếm khi được truy cập; gắn ngưỡng với SLO và dependency saturation.
+Do not alert merely because hit rate dips on rarely accessed keys; tie thresholds to SLOs and dependency saturation.
 
-## 18. Load test cache stampede
+## 18. Load testing cache stampedes
 
-Một bài thử tốt cần chứng minh số loader, độ đúng dữ liệu và hành vi khi lỗi.
+A thorough test validates loader counts, data correctness, and failure handling.
 
-### 18.1. Cùng một hot key
+### 18.1. Single hot key
 
-1. Warm entry X trong cache.
-2. Chuẩn bị hàng nghìn caller cùng bắt đầu khi entry hết TTL.
-3. Đo cache miss, local coalescing, distributed lock contenders, số source calls.
-4. Kiểm tra DB p99, connection saturation và request p99.
-5. So sánh 1 pod với nhiều pod.
-6. Kiểm các response trả payload/version đúng.
+1. Warm entry X in cache.
+2. Have thousands of callers hit X simultaneously right as its TTL expires.
+3. Measure cache misses, local coalescing, distributed lock contention, and actual source calls.
+4. Check DB p99, connection saturation, and request p99.
+5. Compare 1 Pod vs. multiple Pods.
+6. Verify responses carry accurate payloads and versions.
 
-Kỳ vọng: local single-flight gom trong một process; distributed coordination giảm trùng giữa pod trong lease window. Dù có lease, cần bảo vệ stale write nếu owner vượt hạn.
+Expectation: local single-flight coalesces within each process; distributed coordination caps cross-Pod duplicates within lease windows; version/fencing guards block stale writes if an owner overruns its lease.
 
-### 18.2. Nhiều key hết hạn đồng loạt
+### 18.2. Mass simultaneous key expiration
 
-Tạo nhiều key bằng cùng TTL, rồi so sánh:
-- Không jitter.
-- Có jitter.
+Populate many keys with identical TTLs, then compare:
+- Without jitter.
+- With jitter.
 - Jitter + single-flight.
 - Jitter + global limiter.
-- Refresh-ahead và SWR.
+- Refresh-ahead and SWR.
 
-Đo peak actual loader concurrency, backend QPS, latency, số rejected requests và stale age. Một lần chạy tốt trên warm cache chưa chứng minh cold-start an toàn.
+Measure peak concurrent loaders, backend QPS, latency, rejected requests, and stale age. A clean run on a warm cache never proves cold-start safety.
 
-### 18.3. Tình huống lỗi cần thử
+### 18.3. Failure scenarios to test
 
-| Fault injection | Tín hiệu | Hành vi mong đợi |
+| Fault injection | Signal | Expected behavior |
 |---|---|---|
-| Loader chậm 10× | Waiters, p99 tăng | Không tạo loader vô hạn |
-| DB trả 503 | Refresh failures tăng | Breaker/backoff, không retry storm |
-| Holder lease chết | Lock tồn tại đến expiry | Worker khác có đường phục hồi |
-| Holder bị pause quá lease | Có owner kế tiếp | Version/fencing chặn stale overwrite |
-| Redis outage | Cache errors tăng | Không fail-open load DB vô hạn |
-| Cache SET thất bại | Load success nhưng cache error | Response/fallback theo policy |
-| Nhiều key không tồn tại | Negative cache/rate limit hoạt động | DB không bị đánh sập |
-| 20.000 key đồng thời miss | Global limiter bị sử dụng | DB trong ngân sách |
-| Source update giữa refresh | Version conflict | Cache không lùi version khi policy yêu cầu |
-| Rollout đổi key schema | Hit rate giảm | Warmup/rollout không tạo avalanche |
-| Cache entry bị eviction hàng loạt | Miss burst | Capacity và admission control bảo vệ nguồn |
+| Loader 10× slower | Waiters, p99 rise | No unbounded loader creation |
+| DB returns 503 | Refresh failures rise | Breaker/backoff active, no retry storm |
+| Lease holder dies | Lock held until expiry | Other workers recover cleanly |
+| Holder pauses past lease | New owner takes over | Version/fencing blocks stale overwrite |
+| Redis outage | Cache errors rise | No unbounded fail-open DB flooding |
+| Cache `SET` fails | Load succeeds, cache write errors | Response/fallback per policy |
+| Flood of missing keys | Negative cache / rate limits engage | DB shielded from flood |
+| 20,000 keys miss at once | Global limiter engages | DB stays within budget |
+| Source updates mid-refresh | Version conflict | Cache never regresses versions when policy forbids |
+| Rollout alters key schema | Hit rate drops | Warmup/rollout avoids avalanche |
+| Mass cache evictions | Miss burst | Capacity and admission control shield origin |
 
-Tất cả thử nghiệm tải phải ở môi trường được kiểm soát hoặc được cho phép; tránh tạo chi phí/side effect trên API thanh toán hoặc bên thứ ba thật.
+Run all load tests in controlled/authorized environments; never trigger real payments or external third-party side effects.
 
-## 19. Runbook khi cache miss khiến database nghẽn
+## 19. Runbook when cache misses bottleneck the database
 
-**Bước 1 — Bảo vệ dependency:** kiểm tra DB CPU, I/O, lock, active connections và p99. Giảm loader concurrency/rate theo ngân sách, tạm ngừng prewarm/reporting ít ưu tiên, chặn retry vô điều kiện.
+**Step 1 — Protect the dependency:** inspect DB CPU, I/O, locks, active connections, and p99. Lower loader concurrency/rate budgets, pause low-priority prewarms/reporting, and stop blind retries.
 
-**Bước 2 — Xác định loại sự cố:** một hot key hết hạn, nhiều key cùng TTL, Redis outage, eviction, thay đổi key version hay refresh failure? Đo logical misses, actual loaders và lock contention.
+**Step 2 — Classify the incident:** one hot key expired, synchronized multi-key TTLs, Redis outage, evictions, key version change, or refresh failures? Inspect logical misses, actual loaders, and lock contention.
 
-**Bước 3 — Khoanh vùng:** endpoint, cache namespace, tenant/cohort, release/config revision, region và các pod cùng bị ảnh hưởng.
+**Step 3 — Isolate scope:** affected endpoints, cache namespaces, tenants/cohorts, release/config revisions, regions, and Pods.
 
-**Bước 4 — Khôi phục theo hợp đồng:** nếu dữ liệu có thể stale, bật đường last-known-good trong giới hạn. Với dữ liệu bắt buộc mới, dùng bounded load hoặc trả lỗi phù hợp. Chọn warmup từng đợt, không flush toàn cache như phản xạ mặc định.
+**Step 4 — Recover per contract:** where staleness is permitted, serve bounded last-known-good. Where freshness is mandatory, bound loads or return explicit errors. Warm keys incrementally—never flush the entire cache as a knee-jerk reaction.
 
-**Bước 5 — Sửa nguyên nhân:** bổ sung single-flight nếu thiếu; chỉnh TTL jitter, distributed lock expiry, versioned write, executor bounds, retry budget hoặc truy vấn DB quá chậm.
+**Step 5 — Fix the root cause:** add missing single-flight; tune TTL jitter, distributed lock expirations, versioned writes, executor bounds, retry budgets, or slow SQL queries.
 
-**Bước 6 — Kiểm chứng:** actual source loads giảm, cache hit phục hồi, DB p99/active connections về vùng an toàn, stale age không vượt policy, không có payload cũ ghi đè mới, request quan trọng đạt SLO.
+**Step 6 — Verify recovery:** actual source loads drop, cache hits recover, DB p99 and active connections return to safe margins, stale age stays within policy, no stale overwrites occur, and critical requests meet SLOs.
 
-Không dùng “đặt TTL rất dài” để che lỗi consistency; nếu dữ liệu giá/tồn kho/authorization thay đổi, TTL dài có thể tạo hậu quả nghiệp vụ lớn hơn.
+Never set "very long TTLs" to paper over consistency bugs; if prices, stock, or permissions change, long TTLs create far worse business failures.
 
-## 20. Ví dụ kiến trúc cho flash sale
+## 20. Flash-sale architecture example
 
-Giả sử:
-- 25 pod API.
-- 12.000 request/s vào trang chi tiết sản phẩm.
-- Khoảng 300 SKU rất nóng.
-- DB chỉ có ngân sách 500 query/s dành cho cache refresh trong giờ cao điểm.
-- Mô tả và hình ảnh có thể stale 2 phút; giá khi checkout cần xác minh theo quy trình giao dịch.
-- L1 in-process cache và L2 Redis dùng chung.
+Suppose:
+- 25 API Pods.
+- 12,000 req/s hitting product detail pages.
+- ~300 ultra-hot SKUs.
+- DB budget allows only 500 queries/s for cache refreshes at peak.
+- Descriptions and images tolerate 2 minutes of staleness; checkout verifies prices transactionally.
+- L1 in-process cache + L2 shared Redis.
 
-Thiết kế có thể gồm:
-1. Tách key dữ liệu mô tả ít đổi khỏi stock/price cập nhật nhanh.
-2. Dùng L1 TTL ngắn có jitter để giảm Redis reads.
-3. Dùng L2 với soft/hard freshness timestamps và source version.
-4. Local single-flight theo key trong mỗi pod.
-5. Shared per-key refresh lease trên Redis, safe compare-and-delete.
-6. Version-aware cache write, không cho nguồn version cũ đè mới.
-7. Global loader concurrency/rate limit dựa vào 500 DB queries/s và chi phí query.
-8. Refresh-ahead cho tập SKU hot, giới hạn batch và có jitter.
-9. Stale-while-revalidate cho mô tả và danh sách gợi ý, không dùng stale inventory làm quyết định chốt đơn.
-10. Negative caching có giới hạn cho SKU được xác nhận không tồn tại.
-11. Theo dõi source loads, waiters, stale age, cache errors và completed orders.
+Design elements:
+1. Separate slowly changing descriptions from fast-changing stock/price keys.
+2. Short jittered L1 TTLs to reduce Redis read load.
+3. L2 entries carrying soft/hard freshness timestamps and `sourceVersion`.
+4. Per-key local single-flight inside every Pod.
+5. Shared per-key Redis refresh leases with safe compare-and-delete.
+6. Version-aware cache writes blocking older-version overwrites.
+7. Global loader concurrency/rate cap sized from the 500 DB queries/s budget and per-load query count.
+8. Bounded, jittered refresh-ahead for the hot SKU set.
+9. Stale-while-revalidate for descriptions and recommendations, never using stale stock to commit orders.
+10. Bounded negative caching for confirmed non-existent SKUs.
+11. Observability across source loads, waiters, stale age, cache errors, and completed orders.
 
-### 20.1. Tính ngân sách
+### 20.1. Budget math
 
-Nếu mỗi lần load một Product Detail cần 2 DB queries, ngân sách 500 queries/s cho đường này tương đương khoảng 250 loads/s theo giả định chi phí tương đối đồng nhất. Điều đó không đồng nghĩa có thể chạy 250 loader **đồng thời**; concurrency còn phụ thuộc thời gian truy vấn và mức saturation DB.
+If loading one Product Detail runs 2 DB queries, a 500 queries/s budget allows roughly 250 loads/s assuming uniform query cost. That does not mean 250 **concurrent** loaders; allowed concurrency also depends on query duration and DB saturation.
 
-Nếu 25 pod chỉ có local single-flight, mỗi hot key có thể vẫn có tới 25 loader cùng lúc. Với 300 hot key đồng loạt miss, số loader tiềm năng rất lớn. Distributed coordination và global limit cần bảo vệ cùng lúc. Còn nếu nhiều key đều làm mới thường xuyên, phải kiểm tra liệu 250 loads/s có đủ để giữ freshness SLO không; nếu không, cần giảm nhu cầu source load bằng data model/index/event update hoặc tăng năng lực nguồn.
+With only local single-flight across 25 Pods, each hot key can still trigger 25 concurrent loaders. If 300 hot keys miss together, potential loaders multiply sharply. Distributed coordination and global limits work together to cap that surge. Also check whether 250 loads/s suffices to meet freshness SLOs across hot keys; if not, cut origin query cost via better data models, indexes, event updates, or higher origin capacity.
 
-### 20.2. Cache là optimization, source vẫn phải đúng
+### 20.2. Caches optimize reads; the source guarantees correctness
 
-Một API có thể dùng stale giá hiển thị tạm thời nếu chính sách cho phép, nhưng bước thanh toán phải xác nhận giá cuối và trả thông tin rõ cho người dùng. Inventory reservation cần kiểm soát oversell ở source-of-truth. Không biến caching thành thay thế transaction hoặc authorization.
+An API can temporarily show stale display prices if policy allows, yet checkout must confirm final prices and communicate changes clearly. Inventory reservations must prevent overselling at the source of truth. Never use caching as a substitute for transactions or authorization.
 
-## 21. Những sai lầm thường gặp
+## 21. Common misconceptions
 
-**“Tăng TTL là hết stampede.”** TTL dài giảm tần suất miss nhưng một hot key vẫn sẽ hết hạn; còn tăng stale window có thể sai dữ liệu.
+**"Raising TTL eliminates stampedes."** Longer TTLs reduce frequency, yet a hot key still eventually expires—while wider staleness risks bad data.
 
-**“Jitter giải quyết mọi trường hợp.”** Jitter làm lệch thời điểm nhiều key hết hạn, không giảm nhiều request cùng một hot key khi key đó hết TTL.
+**"Jitter solves everything."** Jitter staggers when distinct keys expire; it does nothing for thousands of concurrent requests hitting one expired hot key.
 
-**“Redis tự gom các cache miss.”** Redis chia sẻ giá trị nhưng không tự gọi DB thay mọi pod. Nhiều pod vẫn thấy MISS đồng thời.
+**"Redis automatically coalesces cache misses."** Redis shares stored values, not origin loads across Pods. Pods still see `MISS` together.
 
-**“synchronized trong Java là khóa toàn cluster.”** Nó chỉ hoạt động trong JVM đó. Multi-pod cần cơ chế phối hợp riêng.
+**"Java `synchronized` locks the cluster."** It locks only within one JVM. Multi-Pod coordination requires shared state.
 
-**“Dùng SETNX là đã có mutex tuyệt đối.”** Lease có thể hết khi owner vẫn đang chạy; cần version/fencing cho stale write và release bằng owner token.
+**"`SETNX` gives a strict mutex."** Leases can expire while an owner is still running; pair with version/fencing checks against stale writes and token-checked releases.
 
-**“Một câu DEL là đủ nhả khóa.”** Owner cũ có thể xóa nhầm lock của owner mới sau lease expiry.
+**"A plain `DEL` safely unlocks."** An expired old owner can delete the next owner's valid lock.
 
-**“Có distributed lock là backend không thể quá tải.”** Nhiều key khác nhau vẫn tạo nhiều winner; giới hạn global loader mới bảo vệ ngân sách DB.
+**"Distributed locks prevent backend overload."** Distinct keys still create distinct lock winners; global loader limits are needed to stay inside DB budgets.
 
-**“Trả stale thì không cần quan sát lỗi.”** Nếu mọi response vẫn 200 nhưng dữ liệu cũ hàng giờ, người dùng có thể bị sai lệch mà dashboard chỉ báo xanh.
+**"Serving stale means we don't need error observability."** Returning HTTP 200 with hours-old data misleads users while dashboards stay green.
 
-**“Mọi failure đều nên negative-cache.”** Timeout không phải NOT_FOUND; authorization failure không phải missing product.
+**"Every failure should be negative-cached."** Timeouts are not `NOT_FOUND`; authorization failures are not missing products.
 
-**“Mỗi follower nên retry ngay để giảm latency.”** Điều này tạo retry storm và khiến DB recovery lâu hơn.
+**"Every follower should retry immediately to cut latency."** That triggers retry storms and slows DB recovery.
 
-**“Cache key càng đơn giản càng tốt.”** Bỏ tenant, currency, locale hoặc authorization scope có thể trả dữ liệu sai hay rò rỉ thông tin.
+**"Simpler cache keys are always better."** Omitting tenant, currency, locale, or access scope returns wrong data or leaks information.
 
-**“Flush Redis là cách nhanh nhất sửa cache.”** Flush toàn bộ trong giờ cao điểm có thể tạo cache avalanche nghiêm trọng.
+**"Flushing Redis is the fastest fix."** Flushing in peak hours can trigger a severe cache avalanche.
 
-**“Một shared future có thể bị bất kỳ waiter nào cancel.”** Cần đảm bảo một caller không vô tình hủy computation đang phục vụ những caller khác.
+**"Any waiter can cancel a shared future."** One caller cancelling must never abort computations serving other callers.
 
-**“Cache đúng khi đọc thì sẽ đúng khi ghi.”** Race giữa refresh và invalidation có thể làm version cũ ghi đè bản mới.
+**"If reads are right, writes take care of themselves."** Refresh-vs-invalidation races can still overwrite newer versions with old data.
 
-## 22. Bài tập tình huống
+## 22. Case study exercise
 
-Một hệ thống NewsFeed có 16 pod API, mỗi pod dùng Caffeine L1 và Redis L2. Feed nổi bật nhận 4.000 request/giây. Redis entry hết hạn sau 60 giây. DB cần 500 ms để dựng feed. Mỗi pod có synchronized riêng cho key. Khi Redis restart, API p99 tăng từ 90 ms lên 6 giây và DB connection pool cạn.
+A NewsFeed system runs 16 API Pods, each with Caffeine L1 and Redis L2. The featured feed receives 4,000 req/s. Redis entries expire after 60 s. Building the feed takes the DB 500 ms. Each Pod uses per-key `synchronized` blocks. When Redis restarts, API p99 jumps from 90 ms to 6 s and the DB connection pool exhausts.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao synchronized của từng pod không thể bảo đảm chỉ một source load trên toàn cluster?
-2. Trong một đợt miss một key, có thể có bao nhiêu loader nếu tất cả 16 pod cùng nhận traffic?
-3. Vì sao 16 loader/key vẫn gây sự cố khi hàng nghìn key đồng thời miss?
-4. Nếu Feed cho phép stale tối đa 120 giây, thiết kế soft TTL/hard TTL thế nào?
-5. Khi holder lease bị pause quá TTL và owner khác ghi version mới, chống ghi đè bằng gì?
-6. Metric nào giúp phân biệt logical miss với actual source load?
-7. Nếu DB trả 503, vì sao không nên để 4.000 caller cùng retry?
-8. Nếu cache L2 mất kết nối, fallback thế nào để DB không bị đổ tải vượt trần?
-9. Negative caching có giúp truy vấn feed key sai không? Điều kiện áp dụng?
-10. Khi source feed thay đổi, làm sao tránh refresh cũ ghi đè event invalidation mới?
+1. Why can't per-Pod `synchronized` enforce a single cluster-wide origin load?
+2. On a single-key miss storm, how many concurrent loaders can run across 16 traffic-receiving Pods?
+3. Why do 16 loaders/key still cause an outage when thousands of keys miss together?
+4. If the feed permits up to 120 s of staleness, how would you set soft TTL and hard TTL?
+5. When a lease holder pauses past TTL and a new owner writes a newer version, how do you block stale overwrites?
+6. Which metrics distinguish logical misses from actual source loads?
+7. If the DB returns 503, why shouldn't all 4,000 callers retry?
+8. If L2 disconnects, how should fallback protect the DB from crossing its cap?
+9. Does negative caching help invalid feed key queries, and under what conditions?
+10. When the source feed mutates, how do you stop an in-flight refresh from overwriting a newer invalidation?
 
-**Định hướng giải:** local single-flight giúp một loader/key/pod, nhưng 16 pod vẫn có thể tạo 16 loader. Dùng shared refresh ownership, version-aware writes, soft/hard TTL và stale response hợp lệ để giảm latency. Thêm global loader limiter bảo vệ DB trước nhiều key khác nhau. Khi nguồn lỗi, dùng backoff, breaker và budget; không coi lỗi 503 là dữ liệu không tồn tại. Dùng metric cache miss, source loads, lock contention, stale age, DB p99 và thời gian chờ của caller để kiểm chứng.
+**Solution direction:** local single-flight caps loaders at 1/key/Pod, meaning 16 Pods can still launch 16 loaders. Add shared refresh ownership, version-aware writes, soft/hard TTLs, and permitted stale responses to cut latency. Add a global loader limiter to shield the DB across distinct keys. On origin faults, apply backoff, circuit breakers, and retry budgets; never treat 503 as "not found." Verify using cache miss, source load, lock contention, stale age, DB p99, and caller wait metrics.
 
-## 23. Checklist áp dụng
+## 23. Implementation checklist
 
-1. **Phân loại dữ liệu:** stale có được phép không, hard freshness limit là gì?
-2. **Thiết kế key:** có phân biệt đúng tenant, locale, currency, version, permissions không?
-3. **Đo tải:** request/key, hot-key distribution, loader p95/p99 và backend QPS/connection budget.
-4. **TTL:** base TTL, jitter, soft/hard TTL và invalidation rules.
-5. **Single-flight local:** map/future per-key, lifecycle success/error/cancellation, bounded memory.
-6. **Coordination cross-pod:** per-key lease, owner token, timeout, safe release.
-7. **Chống stale writes:** version-aware atomic write hoặc fencing ở đích thực.
-8. **Double-check:** sau khi lấy lock, kiểm cache lần nữa trước khi gọi nguồn.
-9. **Follower policy:** stale response, bounded wait, jitter, fail fast theo contract.
-10. **Global budget:** concurrency limit, rate limit, bounded queue và backpressure.
-11. **Refresh policy:** refresh-ahead/SWR, không tạo một refresh task cho mỗi request.
-12. **Negative cache:** chỉ cho kết quả không tồn tại đã xác minh, TTL và size limit hợp lý.
-13. **Retry:** budget, deadline, backoff+jitter, circuit breaker và không retry nhiều tầng.
-14. **Consistency:** source version, invalidation race, L1/L2 divergence và transactional outbox khi cần.
-15. **Failure behavior:** Redis outage, DB 503, lease expiry, cache write fail, process crash.
-16. **Security:** không cache lẫn dữ liệu tenant/user, không cache secret, không trả stale authorization sai.
-17. **Observability:** logical miss, actual loaders, waiters, stale age, lock contention, error và DB saturation.
-18. **Load test:** hot key, many-key avalanche, multi-pod, holder crash, slow loader, Redis failover.
-19. **Runbook:** giới hạn tải, có khả năng warmup/rollback, đối chiếu dữ liệu sau sự cố.
-20. **Review lại theo traffic thật:** cache size, TTL, lock lease, top hot key, p99 và global headroom.
+1. **Classify data:** is staleness allowed, and what is the hard freshness limit?
+2. **Design keys:** isolate tenant, locale, currency, version, and permissions properly?
+3. **Measure load:** requests/key, hot-key skew, loader p95/p99, backend QPS/connection budgets.
+4. **TTLs:** base TTL, jitter, soft/hard TTLs, and invalidation rules.
+5. **Local single-flight:** per-key map/future, success/error/cancel lifecycle, bounded memory.
+6. **Cross-Pod coordination:** per-key lease, owner token, timeouts, safe atomic release.
+7. **Prevent stale writes:** version-aware atomic writes or target-side fencing.
+8. **Double-check:** recheck cache after acquiring lock before querying the source.
+9. **Follower policy:** stale serving, bounded waits, jitter, fail-fast per contract.
+10. **Global budget:** concurrency limit, rate limit, bounded queues, backpressure.
+11. **Refresh policy:** refresh-ahead/SWR without spawning one refresh task per request.
+12. **Negative caching:** strictly for verified non-existence with short TTLs and size caps.
+13. **Retries:** budgets, deadlines, backoff + jitter, circuit breakers, no multi-tier retry stacking.
+14. **Consistency:** source versions, invalidation races, L1/L2 divergence, transactional outbox where needed.
+15. **Failure modes:** Redis outage, DB 503, lease expiry, cache write failure, process crashes.
+16. **Security:** zero cross-tenant/user mixing, no secrets cached, no stale revoked permissions.
+17. **Observability:** logical misses, actual loaders, waiters, stale age, lock contention, errors, DB saturation.
+18. **Load testing:** hot keys, mass-key avalanches, multi-Pod runs, crashed holders, slow loaders, Redis failovers.
+19. **Runbook:** load shedding, controlled warm-up/rollback, post-incident data reconciliation.
+20. **Periodic review:** tune cache size, TTLs, lock leases, hot keys, p99, and global headroom against real traffic.
 
-## 24. Ghi nhớ cốt lõi
+## 24. Core Takeaways
 
-- **Cache stampede là việc nhiều caller cùng nạp lại dữ liệu do cache miss**, khiến áp lực lên DB/API tăng mạnh và có thể gây lỗi dây chuyền.
-- **TTL jitter** giúp phân tán nhiều key hết hạn; **single-flight** gom nhiều caller cùng key; **distributed refresh coordination** giảm loader trùng giữa pod; **global admission control** bảo vệ trước nhiều key cùng miss.
-- **Lease không đồng nghĩa quyền ghi vô hạn:** owner cũ có thể tiếp tục chạy sau khi lease hết. Cần so owner khi release và kiểm version/fencing khi ghi nếu freshness có yêu cầu.
-- **SWR và refresh-ahead** giúp người dùng không phải chờ mọi lần nạp, nhưng stale chỉ được dùng trong ranh giới nghiệp vụ cho phép.
-- **Negative cache, timeout, retry budget, breaker, bounded queue và backpressure** là các lớp bổ sung để xử lý key không tồn tại, nguồn lỗi và cache outage.
-- **Cache hit rate cao không đủ chứng minh hệ thống khỏe.** Phải đo actual loader calls, waiters, stale age, DB saturation, latency và tính đúng đắn của kết quả.
-- **Thiết kế phải chịu được cả cold start, hot key, Redis restart, lock expiry và source update racing with refresh**, đồng thời bảo vệ source-of-truth và quyền truy cập dữ liệu.
+- **Cache stampede is when many callers simultaneously reload data on a cache miss**, driving a sharp surge in DB/API pressure that can trigger cascading failures.
+- **TTL jitter** spreads out expiring keys; **single-flight** coalesces concurrent callers for the same key; **distributed refresh coordination** eliminates duplicate loaders across Pods; and **global admission control** protects against many distinct keys missing at once.
+- **A lease does not grant unbounded write authority:** a previous holder can keep running after its lease expires. Check ownership upon release and validate versions/fencing tokens on write whenever freshness matters.
+- **SWR and refresh-ahead** keep callers from blocking on every reload, but stale responses must remain strictly within acceptable business bounds.
+- **Negative caching, timeouts, retry budgets, circuit breakers, bounded queues, and backpressure** provide defense in depth for missing keys, origin outages, and cache failures.
+- **A high cache hit rate alone does not prove system health.** Measure actual loader calls, waiters, stale age, DB saturation, latency, and result correctness.
+- **The design must withstand cold starts, hot keys, Redis restarts, lock expirations, and source updates racing with refreshes**, while safeguarding the source of truth and data access boundaries.

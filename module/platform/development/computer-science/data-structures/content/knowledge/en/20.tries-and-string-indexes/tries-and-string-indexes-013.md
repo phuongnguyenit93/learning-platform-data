@@ -1,38 +1,38 @@
-# Trie bit cho khóa số nguyên và truy vấn theo bit
+# Bitwise Tries for Integer Keys and Bitwise Queries
 
-Trie thường được giới thiệu như cây lưu từ và tiền tố ký tự. Nhưng nếu thay bảng chữ cái bằng hai bit `0` và `1`, ta có **binary trie (bitwise trie)**: mỗi mức của cây biểu diễn một vị trí bit trong khóa số nguyên. Cấu trúc này cho phép đi theo biểu diễn nhị phân của một số, đếm khóa có chung tiền tố bit, và đặc biệt trả lời các truy vấn như tìm khóa tạo ra **XOR lớn nhất hoặc nhỏ nhất** với một giá trị cho trước.
+Tries are usually introduced as trees storing words and character prefixes. However, replacing the alphabet with the two bits `0` and `1` produces a **binary trie (bitwise trie)**: each level of the tree represents a bit position in an integer key. This structure allows stepping along a number's binary representation, counting keys sharing a bit prefix, and notably answering queries such as finding the key that yields the **maximum or minimum XOR** with a given value.
 
-Ví dụ, với khóa 4 bit, số `10` có biểu diễn `1010`. Khi truy vấn XOR với `0101`, ta muốn chọn một khóa sao cho kết quả XOR có giá trị lớn nhất. Vì bit cao có trọng số lớn hơn mọi tổ hợp bit thấp hơn, có thể tham lam chọn bit đối nghịch ở mỗi mức nếu nhánh đó tồn tại. Đây là điểm làm bitwise trie hữu ích trong các bài toán về XOR.
+For example, with 4-bit keys, the number `10` is represented as `1010`. When querying XOR against `0101`, we want to pick a key whose XOR result is as large as possible. Because higher bits carry greater weight than any combination of lower bits, we can greedily choose the opposite bit at each level whenever that branch exists. This property makes bitwise tries useful in XOR problems.
 
-Bài thuộc chương **Trie và chỉ mục chuỗi** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **Trie bit cho khóa số nguyên và truy vấn theo bit**, với độ rộng khóa cố định, quản lý số lần xuất hiện và các truy vấn XOR.
+This lesson belongs to the **Tries and String Indexes** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; it also teaches invariants, operations, and time/space complexity to choose suitable structures. This lesson focuses on **bitwise tries for integer keys and bitwise queries**, covering fixed key width, occurrence count management, and XOR queries.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích binary trie biểu diễn một khóa số nguyên bằng đường đi gồm các bit `0` và `1`.
-2. Giải thích vì sao cần chọn độ rộng bit `W` cố định và duyệt từ bit cao xuống bit thấp.
-3. Phân biệt một đường bit tồn tại với một khóa hoàn chỉnh đã được thêm.
-4. Thiết kế node có `count` để hỗ trợ khóa trùng, xóa và đếm số khóa trong một nhánh.
-5. Cài đặt `insert`, `contains`, `count`, `delete` và truy vấn tiền tố bit.
-6. Tìm khóa tạo XOR lớn nhất hoặc nhỏ nhất với một số truy vấn trong `O(W)`.
-7. Đếm số khóa thỏa `(x XOR y) < K` và tìm phần tử XOR nhỏ thứ `k`.
-8. Phân tích độ phức tạp thời gian `O(W)` và bộ nhớ `O(WN)` trong trường hợp xấu.
-9. Xử lý số nguyên âm, biểu diễn bù hai và quy tắc chuẩn hóa khóa nhất quán.
-10. Nhận diện ứng dụng trong maximum XOR pair, maximum subarray XOR và các truy vấn trên tập số.
+1. Explain how a binary trie represents an integer key as a path of `0` and `1` bits.
+2. Explain why a fixed bit width `W` must be chosen and traversed from most significant to least significant bit.
+3. Distinguish an existing bit path from a complete inserted key.
+4. Design nodes with `count` to support duplicate keys, deletion, and counting keys within a branch.
+5. Implement `insert`, `contains`, `count`, `delete`, and bit-prefix queries.
+6. Find the key yielding maximum or minimum XOR with a query value in `O(W)`.
+7. Count keys satisfying `(x XOR y) < K` and find the `k`-th smallest XOR element.
+8. Analyze `O(W)` time complexity and `O(WN)` worst-case space complexity.
+9. Handle negative integers, two's complement representation, and consistent key normalization rules.
+10. Recognize applications in maximum XOR pairs, maximum subarray XOR, and queries over number sets.
 
-## 2. Binary trie là gì?
+## 2. What Is a Binary Trie?
 
-Binary trie là một cây có hai nhánh có thể có ở mỗi node:
+A binary trie is a tree with two possible branches at each node:
 
-- Nhánh `0`: bit tại vị trí đang xét bằng `0`.
-- Nhánh `1`: bit tại vị trí đang xét bằng `1`.
+- Branch `0`: bit at the current position equals `0`.
+- Branch `1`: bit at the current position equals `1`.
 
-Với khóa `W` bit, mỗi khóa đi qua đúng `W` mức nếu ta luôn giữ cả các bit `0` ở đầu. Root đại diện cho tiền tố rỗng; mỗi node ở độ sâu `d` đại diện cho `d` bit cao đã đọc.
+For `W`-bit keys, every key passes through exactly `W` levels when leading `0` bits are always retained. The root represents the empty prefix; each node at depth `d` represents the `d` highest bits read so far.
 
-Ví dụ dùng độ rộng `W=4` và lưu các số `3`, `6`, `9`:
+Example using width `W=4` storing the numbers `3`, `6`, `9`:
 
-| Số thập phân | Biểu diễn 4 bit |
+| Decimal | 4-bit Representation |
 |---:|---|
 | 3 | `0011` |
 | 6 | `0110` |
@@ -52,99 +52,99 @@ Trie:
                        1     0       1
                       [3]   [6]     [9]
 
-Các đường đi:
+Paths:
 3 = 0 → 0 → 1 → 1
 6 = 0 → 1 → 1 → 0
 9 = 1 → 0 → 0 → 1
 ```
 
-Sơ đồ chỉ minh họa đường đi của từng khóa; các node có chung tiền tố được dùng chung trong một trie thực tế. Mỗi khóa được xác định bởi toàn bộ `W` bit, không phải chỉ bởi một node trung gian.
+The diagram illustrates each key's path; nodes sharing prefixes are shared in an actual trie. Each key is determined by all `W` bits, not merely by an intermediate node.
 
-## 3. Vì sao phải chọn độ rộng bit cố định?
+## 3. Why Must a Fixed Bit Width Be Chosen?
 
-Binary trie thường dùng độ rộng `W` cố định cho toàn bộ khóa trong một cấu trúc. Ví dụ:
+A binary trie typically uses a fixed width `W` for all keys in a single structure. For example:
 
-- `W=8`: biểu diễn số nguyên không dấu từ `0` đến `255`.
-- `W=16`: biểu diễn từ `0` đến `65.535`.
-- `W=32`: biểu diễn từ `0` đến `2^32−1`.
-- `W=64`: biểu diễn từ `0` đến `2^64−1`.
+- `W=8`: represents unsigned integers from `0` to `255`.
+- `W=16`: represents `0` to `65,535`.
+- `W=32`: represents `0` to `2^32−1`.
+- `W=64`: represents `0` to `2^64−1`.
 
-Nếu một số được viết `11` và số khác `0011`, chúng có cùng giá trị nhưng độ dài chuỗi bit khác nhau. Với khóa có độ rộng cố định, cả hai luôn được biểu diễn `0011` khi `W=4`.
+If one number is written `11` and another `0011`, they have the same value yet different bit-string lengths. With fixed-width keys, both are always represented as `0011` when `W=4`.
 
-Lợi ích:
+Benefits:
 
-1. Mọi khóa có đúng `W` mức.
-2. Vị trí bit có ý nghĩa thống nhất.
-3. So sánh và truy vấn XOR có thể xử lý từ bit `W−1` tới bit `0`.
-4. Chi phí mỗi truy vấn có cận `O(W)`.
+1. Every key has exactly `W` levels.
+2. Bit positions have uniform significance.
+3. Comparisons and XOR queries can be processed from bit `W−1` down to bit `0`.
+4. Each query's cost is bounded by `O(W)`.
 
-Nếu đổi `W` sau khi đã insert khóa, cấu trúc hiện tại không còn dùng chung một quy ước. Vì vậy cần chọn `W` theo miền dữ liệu trước khi xây trie; nếu muốn tăng độ rộng, phải chuyển đổi hoặc xây lại toàn bộ khóa.
+Changing `W` after keys have already been inserted breaks the shared convention. Choose `W` according to the data domain before building the trie; to increase width, convert or rebuild all keys.
 
-## 4. Duyệt bit từ cao xuống thấp
+## 4. Traversing Bits from High to Low
 
-Với số không dấu `x`, bit tại vị trí `i` là:
+For an unsigned integer `x`, the bit at position `i` is:
 
 \[
 \operatorname{bit}(x,i)=\left\lfloor\frac{x}{2^i}\right\rfloor\bmod 2.
 \]
 
-Với `W` bit, ta xét:
+With `W` bits, we examine:
 
 \[
 W-1,\ W-2,\ \ldots,\ 1,\ 0.
 \]
 
-Bit cao có trọng số lớn hơn. Ví dụ trong số 4 bit:
+Higher bits carry larger weights. For instance, in 4-bit numbers:
 
 ```text
 1000₂ = 8
 0111₂ = 7
 ```
 
-Chỉ riêng bit cao nhất đã có trọng số `8`, lớn hơn tổng trọng số của ba bit thấp `1+2+4=7`. Tổng quát:
+The single highest bit alone has weight `8`, exceeding the sum of all three lower bits `1+2+4=7`. In general:
 
 \[
 2^i > 2^i-1=\sum_{j=0}^{i-1}2^j.
 \]
 
-Vì thế, khi tối ưu giá trị XOR, quyết định ở bit cao quan trọng hơn mọi quyết định ở các bit thấp còn lại. Đây là cơ sở cho chiến lược tham lam trong truy vấn max-XOR/min-XOR.
+Consequently, when optimizing an XOR value, decisions at higher bits outweigh any decisions at all remaining lower bits. This underlies the greedy strategy in max-XOR/min-XOR queries.
 
-## 5. Cấu trúc node và các bất biến
+## 5. Node Structure and Invariants
 
-Một node có thể lưu:
+A node can store:
 
 ```text
 BitTrieNode:
-    child[0]       // nhánh có bit 0
-    child[1]       // nhánh có bit 1
-    count          // số khóa đi qua node, tính cả bản sao
-    terminal_count // số lần khóa hoàn chỉnh kết thúc tại node
+    child[0]       // branch with bit 0
+    child[1]       // branch with bit 1
+    count          // number of keys passing through node, including duplicates
+    terminal_count // number of complete keys ending at node
 ```
 
-Với độ rộng cố định `W`, mọi khóa kết thúc ở độ sâu `W`. `terminal_count` cho biết số lần khóa đó đã được insert. Có thể dùng `terminal` dạng boolean nếu không cho phép khóa trùng, nhưng `terminal_count` tổng quát hơn.
+With fixed width `W`, all keys end at depth `W`. `terminal_count` indicates how many times that key has been inserted. A boolean `terminal` can be used if duplicate keys are disallowed, though `terminal_count` is more general.
 
-Các bất biến:
+Invariants:
 
-1. Mỗi đường root tới độ sâu `W` biểu diễn đúng một giá trị `W` bit.
-2. `count(node)` bằng tổng số lần xuất hiện của mọi khóa nằm trong cây con node.
-3. `count(node) = count(child[0]) + count(child[1])` ở các mức chưa phải lá, nếu node chỉ chứa các khóa có đúng `W` bit.
-4. Ở độ sâu `W`, `count(node) = terminal_count(node)`.
-5. Node có `count=0` có thể được prune nếu không còn khóa nào dùng tới nó.
-6. Một node trung gian tồn tại không có nghĩa khóa tương ứng đã được insert hoàn chỉnh.
+1. Each path from root to depth `W` represents exactly one `W`-bit value.
+2. `count(node)` equals the sum of occurrences of all keys in `node`'s subtree.
+3. `count(node) = count(child[0]) + count(child[1])` at non-leaf levels, when the node holds only `W`-bit keys.
+4. At depth `W`, `count(node) = terminal_count(node)`.
+5. A node with `count=0` can be pruned if no remaining keys use it.
+6. The existence of an intermediate node does not imply the corresponding key was completely inserted.
 
-`count` đặc biệt hữu ích cho khóa trùng: nếu số `5` được insert ba lần, truy vấn đếm phải trả `3`, và ba bản sao đó chiếm ba vị trí trong thứ tự thống kê XOR.
+`count` is especially useful for duplicate keys: if `5` is inserted three times, count queries must return `3`, and those three copies occupy three positions in XOR order statistics.
 
-## 6. Insert một khóa W-bit
+## 6. Inserting a W-bit Key
 
-Để insert `x`:
+To insert `x`:
 
-1. Kiểm tra `x` là số nguyên không dấu trong miền `[0, 2^W)`.
-2. Tăng `root.count`.
-3. Với mỗi bit từ cao xuống thấp, đi vào nhánh `0` hoặc `1`; nếu node con chưa tồn tại thì tạo mới.
-4. Tăng `count` ở từng node đi qua.
-5. Tăng `terminal_count` ở node độ sâu `W`.
+1. Verify `x` is an unsigned integer in `[0, 2^W)`.
+2. Increment `root.count`.
+3. For each bit from high to low, enter branch `0` or `1`; create a new child node if missing.
+4. Increment `count` on each visited node.
+5. Increment `terminal_count` on the node at depth `W`.
 
-Mã giả:
+Pseudocode:
 
 ```text
 INSERT(x):
@@ -161,25 +161,25 @@ INSERT(x):
     node.terminal_count += 1
 ```
 
-Mỗi khóa đi qua đúng `W` mức, nên:
+Each key traverses exactly `W` levels, so:
 
 \[
 T_{\mathrm{insert}}=O(W).
 \]
 
-Nếu insert một khóa đã có, trie tăng count thay vì tạo một đường mới. Bộ nhớ không tăng thêm node cho bản sao đó.
+If an already present key is inserted, the trie increments counts instead of creating a new path. Memory does not add extra nodes for that copy.
 
-## 7. Tìm khóa chính xác và đếm số lần xuất hiện
+## 7. Exact Key Lookup and Occurrence Counting
 
-Để kiểm tra `x` có trong trie:
+To check whether `x` is in the trie:
 
-1. Đi theo từng bit từ `W−1` xuống `0`.
-2. Nếu thiếu nhánh ở bất kỳ mức nào, khóa không tồn tại.
-3. Sau `W` mức, kiểm tra `terminal_count > 0`.
+1. Follow each bit from `W−1` down to `0`.
+2. If a branch is missing at any level, the key does not exist.
+3. After `W` levels, check `terminal_count > 0`.
 
-Không được trả `true` chỉ vì đường đi tồn tại; node ở độ sâu nhỏ hơn `W` mới chỉ đại diện cho một tiền tố bit.
+Do not return `true` solely because the path exists; a node at depth smaller than `W` represents only a bit prefix.
 
-Mã giả:
+Pseudocode:
 
 ```text
 COUNT-EXACT(x):
@@ -192,22 +192,22 @@ CONTAINS(x):
     return COUNT-EXACT(x) > 0
 ```
 
-Độ phức tạp `O(W)`. Truy vấn này phân biệt rõ:
+Complexity is `O(W)`. This query clearly distinguishes:
 
-- `prefix exists`: có ít nhất một khóa bắt đầu bằng các bit đó.
-- `key exists`: toàn bộ `W` bit đã được insert và terminal count dương.
+- `prefix exists`: at least one key starts with those bits.
+- `key exists`: all `W` bits have been inserted and `terminal_count` is positive.
 
-## 8. Đếm khóa theo tiền tố bit
+## 8. Counting Keys by Bit Prefix
 
-Một tiền tố bit dài `p` xác định một nhánh con trong trie. Ví dụ với `W=8`, prefix `101` tương ứng với tất cả khóa có ba bit cao là `101`, tức miền:
+A bit prefix of length `p` identifies a subtree in the trie. For example, with `W=8`, prefix `101` corresponds to all keys whose top three bits are `101`, i.e., the range:
 
 \[
-10100000_2 \ \text{đến}\ 10111111_2.
+10100000_2 \ \text{to}\ 10111111_2.
 \]
 
-Sau khi đi theo `p` bit, `node.count` cho biết số khóa (tính cả bản sao) nằm trong nhánh đó.
+After following `p` bits, `node.count` gives the number of keys (including duplicates) in that subtree.
 
-Mã giả:
+Pseudocode:
 
 ```text
 COUNT-PREFIX(prefix, p):
@@ -220,19 +220,19 @@ COUNT-PREFIX(prefix, p):
     return node.count
 ```
 
-Truy vấn tốn `O(p)`. Cần xác định rõ `prefix` được mã hóa bằng đúng `p` bit; không được đọc nhầm các bit thấp hoặc bỏ mất số 0 ở đầu.
+The query takes `O(p)`. Ensure `prefix` is encoded with exactly `p` bits; do not misread low bits or drop leading zeros.
 
-## 9. Xóa một khóa và prune node rỗng
+## 9. Deleting a Key and Pruning Empty Nodes
 
-Khi xóa một lần xuất hiện của `x`:
+When deleting one occurrence of `x`:
 
-1. Lưu đường đi qua `W` node.
-2. Nếu thiếu nhánh hoặc `terminal_count=0`, trả về `false`.
-3. Giảm `terminal_count` tại lá.
-4. Giảm `count` trên root và mọi node của đường đi.
-5. Đi ngược đường đi, xóa node con có `count=0`.
+1. Record the path through `W` nodes.
+2. If a branch is missing or `terminal_count=0`, return `false`.
+3. Decrement `terminal_count` at the leaf.
+4. Decrement `count` on the root and every node along the path.
+5. Walk backward along the path, removing child nodes whose `count=0`.
 
-Mã giả:
+Pseudocode:
 
 ```text
 DELETE(x):
@@ -252,17 +252,17 @@ DELETE(x):
     return true
 ```
 
-Mỗi thao tác chỉ đi qua tối đa `W` mức, nên xóa tốn `O(W)`. Nếu có nhiều bản sao, một lần delete chỉ giảm một bản sao; đường đi chỉ được prune khi count về `0`.
+Each operation traverses at most `W` levels, so deletion takes `O(W)`. If multiple copies exist, one delete decrements only one copy; paths are pruned only when `count` drops to `0`.
 
-## 10. Truy vấn XOR lớn nhất
+## 10. Maximum XOR Query
 
-Cho một số truy vấn `x`, cần tìm khóa `y` trong trie sao cho:
+Given a query number `x`, find a key `y` in the trie such that:
 
 \[
 (x\oplus y)
 \]
 
-lớn nhất. Ký hiệu `⊕` là XOR theo từng bit:
+is maximized. The symbol `⊕` denotes bitwise XOR:
 
 | `x_i` | `y_i` | `(x XOR y)_i` |
 |---:|---:|---:|
@@ -271,66 +271,66 @@ lớn nhất. Ký hiệu `⊕` là XOR theo từng bit:
 | 1 | 0 | 1 |
 | 1 | 1 | 0 |
 
-Để làm bit XOR hiện tại bằng `1`, bit của `y` phải **đối nghịch** với bit của `x`.
+To make the current XOR bit equal `1`, `y`'s bit must be the **opposite** of `x`'s bit.
 
-Thuật toán tham lam từ bit cao xuống:
+Greedy algorithm from high bit to low bit:
 
-1. Tại bit `i`, đọc `b = bit(x,i)`.
-2. Ưu tiên nhánh `1−b`, vì XOR bit sẽ bằng `1`.
-3. Chỉ chọn nhánh đó nếu nó tồn tại và có `count > 0`.
-4. Nếu không, buộc phải chọn nhánh `b`, làm XOR bit bằng `0`.
-5. Tiếp tục tới bit thấp nhất.
+1. At bit `i`, read `b = bit(x,i)`.
+2. Prefer branch `1−b`, because the XOR bit will be `1`.
+3. Choose that branch only if it exists and has `count > 0`.
+4. Otherwise, fall back to branch `b`, yielding XOR bit `0`.
+5. Continue down to the lowest bit.
 
-### Vì sao tham lam là đúng?
+### Why Is Greedy Correct?
 
-Tại bit `i`, đặt được bit XOR bằng `1` đóng góp `2^i`. Tổng mọi bit thấp hơn chỉ có thể đóng góp tối đa `2^i−1`. Vì vậy không lựa chọn nào ở các bit thấp có thể bù lại việc bỏ lỡ một bit `1` cao hơn. Chọn nhánh đối nghịch nếu có là tối ưu tại từng mức và tối ưu toàn cục.
+At bit `i`, achieving an XOR bit of `1` contributes `2^i`. All lower bits combined can contribute at most `2^i−1`. Hence no choices at lower bits can compensate for missing a higher `1` bit. Taking the opposite branch whenever available is locally and globally optimal.
 
-Ví dụ:
+Example:
 
 ```text
 W = 4
-Trie chứa: 0011 (3), 0110 (6), 1001 (9)
-Query:     0101 (5)
+Trie contains: 0011 (3), 0110 (6), 1001 (9)
+Query:         0101 (5)
 
-Muốn XOR lớn nhất:
-bit 3: x=0, ưu tiên y=1 → chọn 1001
-bit 2: x=1, ưu tiên y=0
-bit 1: x=0, ưu tiên y=0
-bit 0: x=1, ưu tiên y=1
+Want max XOR:
+bit 3: x=0, prefer y=1 → choose 1001
+bit 2: x=1, prefer y=0
+bit 1: x=0, prefer y=0
+bit 0: x=1, prefer y=1
 
-Kết quả: 0101 XOR 1001 = 1100 (12)
+Result: 0101 XOR 1001 = 1100 (12)
 ```
 
-Trong ví dụ, nếu một nhánh đối nghịch không có khóa thì thuật toán chọn nhánh còn lại. Không được chỉ kiểm tra con trỏ khác `None`; khi hỗ trợ xóa, cần kiểm tra `child.count > 0`.
+In the example, if an opposite branch has no keys, the algorithm picks the other branch. Do not check only whether the pointer is non-`None`; when deletion is supported, check `child.count > 0`.
 
-## 11. Truy vấn XOR nhỏ nhất
+## 11. Minimum XOR Query
 
-Để tối thiểu hóa `x XOR y`, ta muốn bit XOR bằng `0` ở vị trí cao nhất có thể. Do đó:
+To minimize `x XOR y`, we want XOR bits to equal `0` at the highest possible positions. Therefore:
 
-1. Ưu tiên nhánh có bit giống `x`.
-2. Nếu nhánh đó không tồn tại hoặc `count=0`, chọn nhánh đối nghịch.
-3. Tiếp tục từ bit cao xuống thấp.
+1. Prefer the branch matching `x`'s bit.
+2. If that branch does not exist or `count=0`, pick the opposite branch.
+3. Continue from high bit to low bit.
 
-Ví dụ, nếu `x` có bit cao `1`, nhánh `1` tạo XOR bit `0`; chỉ khi không có khóa trong nhánh đó mới phải chọn nhánh `0`.
+For instance, if `x` has high bit `1`, branch `1` gives XOR bit `0`; only when no key exists in that branch must we take branch `0`.
 
-Độ phức tạp vẫn là `O(W)`. `min_xor` và `max_xor` dùng cùng một trie, chỉ khác nhánh ưu tiên.
+Complexity remains `O(W)`. `min_xor` and `max_xor` use the exact same trie, differing only in which branch is preferred.
 
-## 12. Truy vấn đếm số khóa có XOR nhỏ hơn K
+## 12. Counting Keys with XOR Less Than K
 
-Một truy vấn mạnh hơn là đếm số khóa `y` thỏa:
+A stronger query counts keys `y` satisfying:
 
 \[
 (x\oplus y)<K.
 \]
 
-Ta duyệt các bit từ cao xuống và so sánh bit XOR với bit tương ứng của `K`.
+We traverse bits from high to low, comparing the XOR bit against the corresponding bit of `K`.
 
-Tại bit `i`:
+At bit `i`:
 
-- Nếu bit `K` bằng `0`, bit XOR bắt buộc phải bằng `0` để tiền tố chưa lớn hơn `K`; chỉ đi theo nhánh có bit `y_i=x_i`.
-- Nếu bit `K` bằng `1`, mọi khóa có bit XOR `0` tại đây chắc chắn nhỏ hơn `K`, bất kể các bit sau. Cộng toàn bộ `count` của nhánh `y_i=x_i` vào đáp án; sau đó tiếp tục trên nhánh `y_i≠x_i`, nơi bit XOR bằng `1` và tiền tố vẫn bằng `K`.
+- If bit `K` is `0`, the XOR bit must be `0` so the prefix does not exceed `K`; follow only the branch with bit `y_i=x_i`.
+- If bit `K` is `1`, every key giving XOR bit `0` here is guaranteed smaller than `K`, regardless of trailing bits. Add the entire `count` of branch `y_i=x_i` to the answer; then continue down branch `y_i≠x_i`, where XOR bit is `1` and the prefix still matches `K`.
 
-Nếu nhánh tiếp tục không tồn tại, dừng và trả số đã cộng.
+If the continuation branch does not exist, stop and return the accumulated sum.
 
 ```text
 COUNT-XOR-LESS(x, K):
@@ -358,35 +358,35 @@ COUNT-XOR-LESS(x, K):
     return answer
 ```
 
-Độ phức tạp `O(W)`, không phụ thuộc trực tiếp vào số khóa `N` ngoài count đã lưu ở các node.
+Complexity is `O(W)`, independent of key count `N` apart from the counts maintained in nodes.
 
-### Ví dụ
+### Example
 
-Với `W=4`, `x=0101` và `K=1000₂=8`, ta đếm số khóa có XOR nhỏ hơn `8`. Khi bit cao nhất của `K` là `1`, mọi khóa tạo XOR bit cao `0` được cộng vào ngay; chỉ nhánh tạo XOR bit cao `1` cần xét tiếp các bit thấp.
+With `W=4`, `x=0101`, and `K=1000₂=8`, we count keys whose XOR is less than `8`. Since the highest bit of `K` is `1`, all keys producing high XOR bit `0` are added immediately; only the branch producing high XOR bit `1` needs further inspection at lower bits.
 
-## 13. Truy vấn XOR nhỏ thứ k
+## 13. k-th Smallest XOR Query
 
-Nếu cần lấy giá trị XOR nhỏ thứ `k` (đánh số từ `0`, có tính cả bản sao), ta có thể dùng `count` để chọn nhánh:
+If we need the `k`-th smallest XOR value (0-indexed, counting duplicates), we can use `count` to pick branches:
 
-1. Với mỗi bit, nhánh tạo XOR bit `0` luôn đứng trước nhánh tạo XOR bit `1`.
-2. Gọi `same_count` là số khóa trong nhánh tạo XOR bit `0`.
-3. Nếu `k < same_count`, đi nhánh đó.
-4. Nếu không, trừ `same_count` khỏi `k`, đặt bit XOR hiện tại thành `1` và đi nhánh còn lại.
+1. At each bit, the branch producing XOR bit `0` always precedes the branch producing XOR bit `1`.
+2. Let `same_count` be the number of keys in the branch producing XOR bit `0`.
+3. If `k < same_count`, take that branch.
+4. Otherwise, subtract `same_count` from `k`, set the current XOR bit to `1`, and take the other branch.
 
-Sau `W` mức, ta có giá trị XOR thứ `k` và khóa `y` tạo ra nó. Nếu có khóa trùng, các bản sao chiếm các vị trí liên tiếp trong thứ tự thống kê.
+After `W` levels, we have the `k`-th XOR value and the key `y` that produced it. With duplicate keys, copies occupy consecutive positions in order statistics.
 
-Độ phức tạp `O(W)`. Cần kiểm tra `0 ≤ k < root.count`; nếu không, truy vấn nằm ngoài phạm vi.
+Complexity is `O(W)`. Verify `0 ≤ k < root.count`; otherwise, the query is out of range.
 
-## 14. Cài đặt Python hoàn chỉnh
+## 14. Complete Python Implementation
 
-Đoạn code sau hỗ trợ:
+The following code supports:
 
-- Khóa không dấu có độ rộng `width` cố định.
-- Khóa trùng thông qua `count` và `terminal_count`.
+- Unsigned keys of fixed `width`.
+- Duplicate keys via `count` and `terminal_count`.
 - `insert`, `count_exact`, `contains`, `delete`.
-- `count_prefix` theo một chuỗi bit có độ dài đã cho.
+- `count_prefix` given a bit string of specified length.
 - `max_xor`, `min_xor`.
-- `count_xor_less_than` và `kth_xor`.
+- `count_xor_less_than` and `kth_xor`.
 
 ```python
 class _BitTrieNode:
@@ -575,9 +575,9 @@ class BinaryTrie:
         return xor_value, partner
 ```
 
-Các phương thức `max_xor`, `min_xor` và `kth_xor` trả về cặp `(xor_value, partner_key)`. Vì vậy ứng dụng vừa biết kết quả XOR vừa biết khóa trong trie đã tạo ra kết quả đó.
+The methods `max_xor`, `min_xor`, and `kth_xor` return the pair `(xor_value, partner_key)`. Thus the application learns both the XOR value and which key in the trie produced it.
 
-## 15. Ví dụ sử dụng
+## 15. Usage Example
 
 ```python
 trie = BinaryTrie(width=4)
@@ -586,36 +586,36 @@ for value in [3, 6, 9, 9]:
 
 print(trie.count_exact(9))       # 2
 print(trie.contains(6))          # True
-print(trie.count_prefix("00"))   # 1: chỉ có khóa 0011
+print(trie.count_prefix("00"))   # 1: only key 0011
 
-print(trie.max_xor(5))            # (12, 9), vì 0101 XOR 1001 = 1100
-print(trie.min_xor(5))            # (3, 6), vì 0101 XOR 0110 = 0011
+print(trie.max_xor(5))            # (12, 9), since 0101 XOR 1001 = 1100
+print(trie.min_xor(5))            # (3, 6), since 0101 XOR 0110 = 0011
 
 print(trie.count_xor_less_than(5, 8))
-print(trie.kth_xor(5, 0))         # XOR nhỏ nhất và khóa tạo ra nó
+print(trie.kth_xor(5, 0))         # Smallest XOR and the key producing it
 
-trie.delete(9)                    # Xóa một bản sao của 9
+trie.delete(9)                    # Remove one copy of 9
 print(trie.count_exact(9))       # 1
 ```
 
-Kết quả của `count_prefix("00")` là số lần xuất hiện của mọi khóa có hai bit cao `00`, tính cả bản sao. Với tập trên, chỉ khóa `3 = 0011` thuộc prefix đó.
+The result of `count_prefix("00")` is the occurrence count of all keys whose top two bits are `00`, including duplicates. In the set above, only key `3 = 0011` belongs to that prefix.
 
-## 16. Truy vấn max-XOR giữa hai phần tử trong một tập
+## 16. Max-XOR Pair Query in a Set
 
-Một bài toán phổ biến: tìm hai phần tử `a`, `b` trong mảng sao cho:
+A common problem: find two elements `a`, `b` in an array maximizing:
 
 \[
 \max_{a\ne b}(a\oplus b).
 \]
 
-Ta duyệt mảng:
+We scan the array:
 
-1. Insert phần tử đầu tiên vào trie.
-2. Với mỗi phần tử tiếp theo `x`, truy vấn `max_xor(x)` trên các phần tử đã thấy.
-3. Cập nhật đáp án.
-4. Insert `x` để các phần tử sau có thể ghép với nó.
+1. Insert the first element into the trie.
+2. For each subsequent element `x`, query `max_xor(x)` over elements seen so far.
+3. Update the answer.
+4. Insert `x` so later elements can pair with it.
 
-Mã giả:
+Pseudocode:
 
 ```text
 MAX-XOR-PAIR(values, W):
@@ -634,33 +634,33 @@ MAX-XOR-PAIR(values, W):
     return best
 ```
 
-Mỗi phần tử được insert một lần và mỗi phần tử sau phần tử đầu thực hiện một truy vấn `O(W)`, nên:
+Each element is inserted once and every element after the first runs one `O(W)` query, so:
 
 \[
 T=O(NW),\qquad S=O(NW)
 \]
 
-trong trường hợp xấu. Nếu cho phép hai vị trí có cùng giá trị, hai bản sao vẫn có thể tạo thành một cặp hợp lệ vì chúng là hai phần tử khác nhau trong mảng.
+in the worst case. If two indices may hold equal values, duplicate values can still form a valid pair since they are two distinct elements in the array.
 
-## 17. Maximum subarray XOR bằng prefix XOR
+## 17. Maximum Subarray XOR via Prefix XOR
 
-XOR có tính chất:
+XOR has the property:
 
 \[
 a_l\oplus a_{l+1}\oplus\cdots\oplus a_r
 =P_r\oplus P_{l-1},
 \]
 
-trong đó `P_i` là XOR của các phần tử từ đầu mảng tới vị trí `i`, và `P_{-1}=0`.
+where `P_i` is the XOR of elements from the start of the array up to position `i`, and `P_{-1}=0`.
 
-Do đó, để tìm subarray XOR lớn nhất:
+Therefore, to find the maximum subarray XOR:
 
-1. Insert prefix XOR ban đầu `0`.
-2. Duyệt từng phần tử và cập nhật prefix XOR hiện tại `p`.
-3. Tìm khóa `q` đã xuất hiện sao cho `p XOR q` lớn nhất.
-4. Cập nhật đáp án rồi insert `p`.
+1. Insert initial prefix XOR `0`.
+2. Scan each element and update current prefix XOR `p`.
+3. Find a previously seen key `q` maximizing `p XOR q`.
+4. Update the answer, then insert `p`.
 
-Mỗi truy vấn và insert tốn `O(W)`, tổng `O(NW)`.
+Each query and insert takes `O(W)`, totaling `O(NW)`.
 
 ```text
 values = [a0, a1, a2, ...]
@@ -675,217 +675,217 @@ for value in values:
     trie.insert(prefix)
 ```
 
-Việc insert `0` trước vòng lặp là cần thiết để xét các subarray bắt đầu tại chỉ số đầu tiên.
+Inserting `0` before the loop is required to cover subarrays starting at the first index.
 
-## 18. Số nguyên âm và biểu diễn bù hai
+## 18. Negative Integers and Two's Complement Representation
 
-Binary trie cơ bản trong bài nhận khóa không dấu `0 ≤ x < 2^W`. Nếu ứng dụng dùng số nguyên có dấu, phải chọn một quy ước biểu diễn.
+The basic binary trie in this lesson accepts unsigned keys `0 ≤ x < 2^W`. If the application uses signed integers, a representation convention must be chosen.
 
-### Truy vấn theo bit pattern bù hai
+### Querying on Two's Complement Bit Patterns
 
-Với số nguyên có dấu trong miền:
+For signed integers in the range:
 
 \[
 -2^{W-1}\le x\le 2^{W-1}-1,
 \]
 
-có thể lấy biểu diễn `W` bit theo bù hai:
+we can extract the `W`-bit two's complement pattern:
 
 ```python
 mask = (1 << W) - 1
 unsigned_bits = x & mask
 ```
 
-Ví dụ `W=8`:
+Example `W=8`:
 
-| Số có dấu | Bit pattern 8 bit |
+| Signed Number | 8-bit Bit Pattern |
 |---:|---|
 | `5` | `00000101` |
 | `-1` | `11111111` |
 | `-2` | `11111110` |
 | `-128` | `10000000` |
 
-Nếu mục tiêu là XOR trên bit pattern `W` bit, dùng cùng phép mask cho cả khóa lưu và giá trị truy vấn. Kết quả XOR được diễn giải như số không dấu `W` bit.
+If the goal is XOR over `W`-bit patterns, apply the exact same mask to both stored keys and query values. The XOR result is interpreted as a `W`-bit unsigned integer.
 
-### Khi cần thứ tự số có dấu
+### When Signed Numeric Order Is Needed
 
-Thứ tự unsigned của bit pattern bù hai không trùng thứ tự số nguyên có dấu: các số âm có bit cao `1` nên đứng sau các số không âm nếu so sánh unsigned.
+Unsigned order of two's complement bit patterns does not match signed integer order: negative numbers have high bit `1` and therefore sit after non-negative numbers under unsigned comparison.
 
-Nếu cần ánh xạ thứ tự signed tăng dần sang unsigned, lật bit dấu:
+To map ascending signed order to unsigned order, flip the sign bit:
 
 \[
 u=(x\ \&\ (2^W-1))\oplus 2^{W-1}.
 \]
 
-Phải áp dụng cùng phép biến đổi cho mọi khóa và mọi giá trị truy vấn. Vì cùng lật một bit ở cả hai toán hạng:
+Apply the exact same transformation to all keys and all query values. Because the same bit is flipped in both operands:
 
 \[
 (x\oplus 2^{W-1})\oplus(y\oplus 2^{W-1})=x\oplus y,
 \]
 
-nên giá trị XOR giữa hai toán hạng được bảo toàn. Tuy nhiên, hãy ghi rõ trie đang lưu raw bit pattern hay signed-order transform; không trộn hai quy ước trong một cấu trúc.
+the XOR value between two operands is preserved. Still, document explicitly whether the trie stores raw bit patterns or signed-order transformed keys; never mix the two conventions in one structure.
 
-## 19. Độ phức tạp thời gian và bộ nhớ
+## 19. Time and Space Complexity
 
-Đặt:
+Let:
 
-- `W`: số bit cố định của mỗi khóa.
-- `N`: tổng số lần insert hiện có, tính cả bản sao.
-- `U`: số khóa phân biệt đang được lưu.
-- `V`: số node thực tế trong trie.
+- `W`: fixed bit count per key.
+- `N`: total current insertions, including duplicates.
+- `U`: number of distinct stored keys.
+- `V`: actual number of nodes in the trie.
 
-Mỗi thao tác theo đường đi tối đa `W` bit:
+Each operation follows a path of at most `W` bits:
 
-| Thao tác | Độ phức tạp |
+| Operation | Complexity |
 |---|---:|
 | Insert | `O(W)` |
 | Contains / count exact | `O(W)` |
 | Delete | `O(W)` |
-| Count prefix dài `p` | `O(p)` |
+| Count prefix of length `p` | `O(p)` |
 | Max-XOR / min-XOR | `O(W)` |
-| Count XOR nhỏ hơn K | `O(W)` |
+| Count XOR less than K | `O(W)` |
 | K-th XOR | `O(W)` |
 
-Mỗi khóa phân biệt tạo tối đa `W` node mới:
+Each distinct key creates at most `W` new nodes:
 
 \[
 V\le 1+UW\le 1+NW.
 \]
 
-Do đó:
+Therefore:
 
 \[
 \boxed{S=O(UW)\subseteq O(NW).}
 \]
 
-Khóa trùng chỉ tăng `count` và `terminal_count`, không cần tạo thêm nhánh. Trong thực tế, số node có thể nhỏ hơn nhiều nhờ các tiền tố chung.
+Duplicate keys merely increment `count` and `terminal_count`, creating no extra branches. In practice, node count can be much smaller thanks to shared prefixes.
 
-Với `W=32` hoặc `W=64` cố định, mỗi truy vấn có thể xem là `O(1)` theo `N`, nhưng vẫn nên giữ ký hiệu `O(W)` để thể hiện số bước phụ thuộc độ rộng khóa.
+With fixed `W=32` or `W=64`, each query could be viewed as `O(1)` in `N`, yet keep the `O(W)` notation to reflect dependence on key width.
 
-## 20. So sánh với hash table và sort
+## 20. Comparison with Hash Tables and Sorting
 
-| Cấu trúc | Exact lookup | Max-XOR với một query | Prefix bit count | Bộ nhớ |
+| Structure | Exact Lookup | Max-XOR with Query | Prefix Bit Count | Memory |
 |---|---:|---:|---:|---:|
-| Hash table | Trung bình `O(1)` | Không có cách tổng quát `O(1)`; có thể cần duyệt `O(N)` | Không tự nhiên | `O(U)` |
-| Mảng đã sort | `O(log U)` | Có thể cần cấu trúc/truy vấn bổ sung | Binary search theo khoảng | `O(U)` |
+| Hash table | Average `O(1)` | No general `O(1)` way; may need `O(N)` scan | Not natural | `O(U)` |
+| Sorted array | `O(log U)` | Needs auxiliary structure/queries | Range binary search | `O(U)` |
 | Binary trie | `O(W)` | `O(W)` | `O(p)` | `O(UW)` worst-case |
-| Patricia/binary radix trie | Theo số bit/nút nén được duyệt | Theo số bit và nhãn cạnh | Theo prefix | Thường ít node hơn trie đầy đủ |
+| Patricia/binary radix trie | Proportional to inspected bits/compressed nodes | By bit count and edge labels | By prefix | Usually fewer nodes than full trie |
 
-Hash table rất tốt cho kiểm tra thành viên, nhưng không lưu cấu trúc tiền tố bit nên không trực tiếp hỗ trợ truy vấn max-XOR theo chiến lược tham lam. Binary trie dùng thêm bộ nhớ để có thể đưa ra quyết định theo từng bit.
+Hash tables excel at membership tests, yet store no bit-prefix structure and thus do not directly support greedy max-XOR queries. Binary tries trade extra memory for bit-by-bit decision making.
 
-## 21. Nén trie: Patricia trie và binary radix tree
+## 21. Compressing the Trie: Patricia Tries and Binary Radix Trees
 
-Binary trie cơ bản có thể tạo nhiều node một con liên tiếp. Nếu tập khóa thưa hoặc các khóa chỉ phân biệt ở vài vị trí bit, nhiều node trung gian không mang thông tin phân nhánh mới.
+A basic binary trie can create long chains of single-child nodes. If the key set is sparse or keys differ at only a few bit positions, many intermediate nodes carry no new branching information.
 
-**Patricia trie** (một dạng compressed binary trie) nén các đường đi chỉ có một nhánh thành cạnh có thông tin về vị trí bit phân biệt hoặc đoạn bit cần so sánh.
+A **Patricia trie** (a compressed binary trie) compresses single-branch paths into edges carrying information about distinguishing bit positions or bit slices to compare.
 
-Lợi ích:
+Benefits:
 
-- Giảm số node và pointer.
-- Có thể tiết kiệm bộ nhớ đáng kể khi dữ liệu thưa.
-- Giữ được khả năng tìm kiếm theo bit.
+- Reduces node and pointer count.
+- Can save considerable memory on sparse data.
+- Retains bit-level search capability.
 
-Đổi lại:
+Trade-offs:
 
-- Mỗi cạnh cần lưu vị trí bit hoặc nhãn bit.
-- Truy vấn phải xử lý các đoạn bit bị nén.
-- Insert/delete phức tạp hơn vì có thể phải tách hoặc gộp cạnh.
-- Phân tích `O(W)` cần tính số bit/nhãn thực sự được kiểm tra.
+- Each edge must store a bit position or bit label.
+- Queries must handle compressed bit segments.
+- Insert/delete are more complex because edges may need splitting or merging.
+- `O(W)` analysis must account for actually inspected bits/labels.
 
-Nếu `W` nhỏ và cố định, binary trie thường dễ triển khai và kiểm thử hơn. Nếu bộ nhớ là nút thắt, radix/Patricia trie đáng cân nhắc.
+When `W` is small and fixed, a binary trie is usually easier to implement and test. When memory is a bottleneck, a radix/Patricia trie is worth considering.
 
-## 22. Những lỗi thường gặp
+## 22. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 |---|---|---|
-| Không cố định `W` | Các khóa có độ dài khác nhau, vị trí bit lệch | Chọn width trước khi insert |
-| Bỏ các bit `0` ở đầu | Không còn đường đi cùng độ sâu | Luôn duyệt đủ `W` bit |
-| Duyệt từ bit thấp lên cao khi tìm max-XOR | Quyết định bit thấp trước có thể làm mất tối ưu ở bit cao | Duyệt MSB tới LSB |
-| Chọn nhánh đối nghịch mà không kiểm tra count | Đi vào nhánh đã bị xóa hết khóa | Kiểm tra `child.count > 0` |
-| Nhầm node tồn tại với khóa tồn tại | Prefix bị trả như một khóa hoàn chỉnh | Kiểm tra terminal count ở độ sâu `W` |
-| Không lưu count | Không xử lý đúng khóa trùng và truy vấn thống kê | Lưu count trên mỗi node |
-| Xóa một bản sao nhưng xóa cả đường | Mất các bản sao còn lại | Giảm count một đơn vị và chỉ prune khi bằng 0 |
-| Không cập nhật count ancestor khi delete | Max-XOR/k-th có thể chọn nhánh rỗng | Giảm count trên toàn đường đi |
-| Dùng XOR signed không rõ quy ước | Kết quả có thể khác do sign extension/width | Mask về `W` bit và ghi rõ cách diễn giải |
-| Dùng signed transform cho khóa nhưng không transform query | Truy vấn đi sai nhánh | Áp dụng cùng phép biến đổi cho cả hai |
-| Nghĩ max-XOR là tìm số lớn nhất | Chọn khóa sai vì mục tiêu là XOR, không phải giá trị khóa | Tham lam theo bit XOR |
-| Đếm `x XOR y < K` bằng cách duyệt tất cả khóa | Tốn `O(NW)` | Dùng count ở nhánh để cộng cả subtree |
-| Bỏ qua multiplicity trong k-th XOR | Sai thứ hạng khi có khóa trùng | Dùng `count` làm số phần tử mỗi nhánh |
-| Đánh giá bộ nhớ chỉ theo số khóa | Bỏ qua node trung gian và pointer | Dùng cận `O(UW)` |
+| Failing to fix `W` | Keys have differing lengths, bit positions misalign | Pick width before inserting |
+| Dropping leading `0` bits | Paths no longer share uniform depth | Always traverse all `W` bits |
+| Traversing low-to-high bits for max-XOR | Lower bit choices ruin optimality at higher bits | Traverse MSB to LSB |
+| Picking opposite branch without checking count | Enters a branch whose keys were all deleted | Check `child.count > 0` |
+| Confusing existing node with existing key | Prefix returned as a complete key | Check terminal count at depth `W` |
+| Not storing `count` | Fails on duplicate keys and order-statistics queries | Store `count` on every node |
+| Deleting one copy by removing the whole path | Loses remaining copies | Decrement `count` by one and prune only at 0 |
+| Not updating ancestor counts on delete | Max-XOR/k-th may pick empty branches | Decrement `count` along the entire path |
+| Using signed XOR without clear convention | Results can differ due to sign extension/width | Mask to `W` bits and document interpretation |
+| Applying signed transform to keys without transforming queries | Queries follow the wrong branch | Apply the exact same transform to both |
+| Thinking max-XOR means finding the largest number | Picks wrong key since objective is XOR, not key value | Be greedy on XOR bits |
+| Counting `x XOR y < K` by scanning all keys | Costs `O(NW)` | Use branch counts to add whole subtrees |
+| Ignoring multiplicity in k-th XOR | Wrong rank when duplicate keys exist | Use `count` as element count per branch |
+| Estimating space solely by key count | Ignores intermediate nodes and pointers | Use the `O(UW)` bound |
 
-## 23. Bài tập vận dụng
+## 23. Practice Exercises
 
-**Bài 1 — Biểu diễn.** Với `W=5`, số `13` đi theo đường bit nào?
+**Exercise 1 — Representation.** With `W=5`, what bit path does the number `13` follow?
 
-**Gợi ý:** `13 = 01101₂`, nên đường đi là `0 → 1 → 1 → 0 → 1`.
+**Hint:** `13 = 01101₂`, so the path is `0 → 1 → 1 → 0 → 1`.
 
-**Bài 2 — Prefix.** Với trie `W=8`, prefix bit `101` mô tả khoảng số nào?
+**Exercise 2 — Prefix.** In a `W=8` trie, what range of numbers does bit prefix `101` describe?
 
-**Gợi ý:** Từ `10100000₂` tới `10111111₂`, tức `160..191`.
+**Hint:** From `10100000₂` to `10111111₂`, i.e., `160..191`.
 
-**Bài 3 — Terminal.** Nếu đường đi 4 bit của `0011` tồn tại và `terminal_count=0`, `contains(3)` trả gì?
+**Exercise 3 — Terminal.** If the 4-bit path for `0011` exists and `terminal_count=0`, what does `contains(3)` return?
 
-**Gợi ý:** `false`; chỉ có đường đi chưa đủ để kết luận khóa đã được insert.
+**Hint:** `false`; an existing path alone is not enough to conclude the key was inserted.
 
-**Bài 4 — Khóa trùng.** Insert `7` ba lần rồi delete `7` một lần. `count_exact(7)` còn bao nhiêu?
+**Exercise 4 — Duplicate Keys.** Insert `7` three times then delete `7` once. What is `count_exact(7)`?
 
-**Gợi ý:** Hai bản sao.
+**Hint:** Two copies.
 
-**Bài 5 — Max-XOR.** Trie chứa `0011`, `0110`, `1001`; query `0101`. Khóa nào tạo XOR lớn nhất?
+**Exercise 5 — Max-XOR.** The trie contains `0011`, `0110`, `1001`; query `0101`. Which key produces the maximum XOR?
 
-**Gợi ý:** `1001`, vì `0101 XOR 1001 = 1100₂ = 12`.
+**Hint:** `1001`, because `0101 XOR 1001 = 1100₂ = 12`.
 
-**Bài 6 — Min-XOR.** Cùng tập trên và query `0101`, khóa nào tạo XOR nhỏ nhất?
+**Exercise 6 — Min-XOR.** Same set above and query `0101`, which key produces the minimum XOR?
 
-**Gợi ý:** `0110`, vì XOR bằng `0011₂ = 3`.
+**Hint:** `0110`, because XOR equals `0011₂ = 3`.
 
-**Bài 7 — Greedy proof.** Vì sao không thể chọn XOR bit thấp trước rồi sửa lại sau?
+**Exercise 7 — Greedy Proof.** Why can we not pick lower XOR bits first and fix them later?
 
-**Gợi ý:** Một bit cao `i` có trọng số `2^i`, lớn hơn tổng mọi bit thấp `2^i−1`; quyết định bit cao chi phối tối ưu.
+**Hint:** A high bit `i` has weight `2^i`, exceeding the sum of all lower bits `2^i−1`; higher-bit decisions dominate optimality.
 
-**Bài 8 — Count XOR.** Khi bit `K` tại vị trí hiện tại bằng `1`, vì sao có thể cộng toàn bộ nhánh tạo XOR bit `0`?
+**Exercise 8 — Count XOR.** When `K`'s bit at the current position is `1`, why can the entire branch yielding XOR bit `0` be added?
 
-**Gợi ý:** Tiền tố XOR đã nhỏ hơn tiền tố K tại bit cao nhất khác nhau; mọi hậu tố thấp hơn đều giữ kết quả nhỏ hơn K.
+**Hint:** The XOR prefix is already smaller than `K`'s prefix at the highest differing bit; all lower suffixes keep the result below `K`.
 
-**Bài 9 — K-th XOR.** Vì sao khi chọn thứ tự XOR tăng dần, phải xét nhánh tạo XOR bit `0` trước?
+**Exercise 9 — K-th XOR.** When choosing ascending XOR order, why must the branch yielding XOR bit `0` be checked first?
 
-**Gợi ý:** Với cùng tiền tố cao, bit hiện tại bằng 0 tạo giá trị nhỏ hơn bit 1.
+**Hint:** For the same high prefix, a current bit of 0 yields a smaller value than bit 1.
 
-**Bài 10 — Signed.** Trong biểu diễn bù hai 8 bit, `-1` có bit pattern nào?
+**Exercise 10 — Signed.** In 8-bit two's complement, what is the bit pattern of `-1`?
 
-**Gợi ý:** `11111111`.
+**Hint:** `11111111`.
 
-**Bài 11 — Độ phức tạp.** Có `U` khóa phân biệt, mỗi khóa rộng `W` bit. Cận bộ nhớ xấu nhất là gì?
+**Exercise 11 — Complexity.** There are `U` distinct keys, each `W` bits wide. What is the worst-case space bound?
 
-**Gợi ý:** `O(UW)` node, cộng một root.
+**Hint:** `O(UW)` nodes, plus one root.
 
-**Bài 12 — Maximum subarray XOR.** Vì sao phải insert prefix XOR `0` trước khi duyệt mảng?
+**Exercise 12 — Maximum Subarray XOR.** Why must prefix XOR `0` be inserted before iterating the array?
 
-**Gợi ý:** Để truy vấn được các subarray bắt đầu tại phần tử đầu tiên, vì `P_r XOR 0 = P_r`.
+**Hint:** To allow querying subarrays starting at the first element, since `P_r XOR 0 = P_r`.
 
-## 24. Checklist khi thiết kế bitwise trie
+## 24. Bitwise Trie Design Checklist
 
-Trước khi triển khai, hãy xác định:
+Before implementing, decide:
 
-1. **Width:** khóa rộng bao nhiêu bit và miền giá trị hợp lệ?
-2. **Bit order:** có duyệt từ MSB tới LSB không?
-3. **Leading zeros:** mọi khóa có cùng độ dài biểu diễn?
-4. **Signedness:** lưu unsigned, raw two's complement hay sign-bit transform?
-5. **Duplicates:** có cho phép bản sao và có lưu count?
-6. **Terminal:** node độ sâu `W` có phân biệt khóa đã insert?
-7. **Delete:** count trên toàn đường đi có giảm đúng và prune đúng lúc?
-8. **XOR objective:** max-XOR hay min-XOR; nhánh ưu tiên có đúng?
-9. **Empty trie:** truy vấn cực trị trả lỗi hay kết quả tùy chọn?
-10. **Statistical query:** count XOR nhỏ hơn K và k-th có tính multiplicity?
-11. **Memory:** `O(UW)` có phù hợp; có cần Patricia/radix compression?
-12. **Normalization:** mọi khóa và query có cùng phép mask/transform?
-13. **Complexity:** `O(W)` có được tách khỏi `O(NW)` tổng xây dựng?
-14. **Applications:** có thể dùng prefix XOR cho maximum subarray XOR không?
+1. **Width:** how many bits wide are keys and what is the valid value range?
+2. **Bit order:** do you traverse from MSB to LSB?
+3. **Leading zeros:** do all keys share the same representation length?
+4. **Signedness:** store unsigned, raw two's complement, or sign-bit transform?
+5. **Duplicates:** are duplicates permitted and is `count` stored?
+6. **Terminal:** do depth-`W` nodes distinguish inserted keys?
+7. **Delete:** are counts along the whole path decremented properly and pruned at the right time?
+8. **XOR objective:** max-XOR or min-XOR; is the preferred branch right?
+9. **Empty trie:** do extremum queries raise an error or return an optional result?
+10. **Statistical queries:** do count XOR less than K and k-th account for multiplicity?
+11. **Memory:** is `O(UW)` acceptable; is Patricia/radix compression needed?
+12. **Normalization:** do all keys and queries go through the same mask/transform?
+13. **Complexity:** is `O(W)` kept distinct from `O(NW)` total construction?
+14. **Applications:** can prefix XOR be used for maximum subarray XOR?
 
-## 25. Tổng kết
+## 25. Summary
 
-**Binary trie lưu khóa số nguyên bằng đường đi gồm `W` bit, từ bit cao xuống bit thấp.** Mỗi node có hai nhánh `0/1`; trường `count` cho biết số khóa đi qua node, còn `terminal_count` phân biệt khóa hoàn chỉnh và hỗ trợ bản sao. Với độ rộng cố định, insert, tìm, xóa và truy vấn theo bit đều đi qua tối đa `W` mức.
+**A binary trie stores integer keys via `W`-bit paths, from high bit to low bit.** Each node has two branches `0/1`; `count` tracks how many keys pass through the node, while `terminal_count` distinguishes complete keys and supports duplicates. With fixed width, insert, search, delete, and bitwise queries all traverse at most `W` levels.
 
-Trong truy vấn max-XOR, tại mỗi bit ta ưu tiên nhánh đối nghịch với bit của query nếu nhánh đó có khóa. Với min-XOR, ưu tiên nhánh cùng bit. Tính chất bit cao có trọng số lớn hơn tổng các bit thấp chứng minh chiến lược tham lam này. Lưu count còn cho phép đếm khóa có XOR nhỏ hơn `K` hoặc tìm XOR nhỏ thứ `k` trong `O(W)`.
+In max-XOR queries, at each bit we prefer the branch opposite the query's bit if that branch contains keys. For min-XOR, we prefer the matching bit branch. The property that a high bit outweighs the sum of all lower bits proves this greedy strategy. Storing `count` also enables counting keys with XOR less than `K` or finding the `k`-th smallest XOR in `O(W)`.
 
-Bộ nhớ xấu nhất là `O(UW)` với `U` khóa phân biệt; khóa trùng chỉ tăng count. Với số nguyên có dấu, phải cố định độ rộng và thống nhất cách diễn giải bù hai hoặc phép lật sign bit. **Chọn đúng width, bit order, duplicate semantics và signedness** là điều kiện để các truy vấn bit cho kết quả chính xác.
+Worst-case space is `O(UW)` for `U` distinct keys; duplicate keys only increment `count`. For signed integers, fix the width and standardize two's complement interpretation or sign-bit flipping. **Choosing the right width, bit order, duplicate semantics, and signedness** ensures bitwise queries yield accurate results.

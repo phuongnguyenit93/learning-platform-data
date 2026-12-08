@@ -1,36 +1,36 @@
-# Script MIME: định dạng nội dung và ranh giới thực thi JavaScript
+# Script MIME: content format and JavaScript execution boundaries
 
-**Chương:** Content type  
-**Mô-đun:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy (SOP), CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+**Chapter:** Content type  
+**Module:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — analyzing security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy (SOP), CORS, and isolation mechanisms; practicing XSS, CSRF, and clickjacking defenses using CSP, Trusted Types, security headers, and empirical behavior verification.
 
-MIME type của script cho trình duyệt biết response chứa loại nội dung nào. Với JavaScript, MIME type là một phần của quyết định tài nguyên có được xử lý như mã thực thi hay không. Server gửi sai Content-Type, browser có thể từ chối script, áp dụng quy tắc MIME sniffing hoặc xử lý khác nhau giữa classic script và module script.
+A script's MIME type tells the browser what kind of content a response contains. For JavaScript, the MIME type is part of the decision on whether a resource is treated as executable code. If the server sends the wrong `Content-Type`, the browser may reject the script, apply MIME sniffing rules, or behave differently between classic scripts and module scripts.
 
-Script MIME là một ranh giới bảo mật vì JavaScript chạy trong một origin có thể đọc DOM, gọi API bằng credential của trang và truy cập state mà script cùng origin được phép dùng. Nếu nội dung do người dùng kiểm soát bị phục vụ như JavaScript trên origin tin cậy, lỗi có thể trở thành stored/reflected XSS. Ngược lại, nếu script hợp lệ bị phục vụ với MIME sai, chức năng có thể hỏng trên một số browser hoặc khi bật strict MIME checking.
+Script MIME is a security boundary because JavaScript running in an origin can read the DOM, call APIs with the page's credentials, and access state permitted to same-origin scripts. If user-controlled content is served as JavaScript on a trusted origin, the flaw can become stored/reflected XSS. Conversely, if a legitimate script is served with the wrong MIME type, functionality can break on certain browsers or when strict MIME checking is enabled.
 
-Đặt đúng MIME type không tự làm JavaScript an toàn. Một file có Content-Type là JavaScript vẫn thực thi mã độc nếu nội dung đã bị chèn. X-Content-Type-Options: nosniff ngăn một số kiểu diễn giải MIME không đúng, nhưng không thay thế output encoding, CSP, Trusted Types, kiểm soát upload hay authorization.
+Setting the right MIME type does not by itself make JavaScript safe. A file with a JavaScript `Content-Type` will still execute malicious code if content has been injected. `X-Content-Type-Options: nosniff` prevents certain forms of improper MIME interpretation, but it does not replace output encoding, CSP, Trusted Types, upload controls, or authorization.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích MIME type, media type, essence và Content-Type response header.
-2. Nhận diện JavaScript MIME types và chọn text/javascript cho script.
-3. Phân biệt classic script, module script và data block trong thẻ script.
-4. Giải thích strict MIME checking và vai trò của X-Content-Type-Options: nosniff.
-5. Hiểu browser xử lý MIME sniffing khác nhau theo request destination và loại script.
-6. Phân tích cách type="module" tải dependency và áp dụng CORS.
-7. Phân biệt script MIME với MIME của JSON, import map và dữ liệu nhúng.
-8. Hiểu rủi ro khi upload/user content được phục vụ từ origin ứng dụng.
-9. Kết hợp CSP, SRI, CORS, CORP và nosniff để bảo vệ tài nguyên script.
-10. Kiểm tra Content-Type, response headers và hành vi thực thi trong DevTools.
+1. Explain MIME type, media type, essence, and the `Content-Type` response header.
+2. Recognize JavaScript MIME types and choose `text/javascript` for scripts.
+3. Distinguish classic scripts, module scripts, and data blocks inside `<script>` tags.
+4. Explain strict MIME checking and the role of `X-Content-Type-Options: nosniff`.
+5. Understand how browsers handle MIME sniffing differently by request destination and script kind.
+6. Analyze how `type="module"` fetches dependencies and applies CORS.
+7. Distinguish script MIME from MIME types for JSON, import maps, and embedded data.
+8. Understand the risks when uploads/user content are served from the application origin.
+9. Combine CSP, SRI, CORS, CORP, and `nosniff` to protect script resources.
+10. Inspect `Content-Type`, response headers, and execution behavior in DevTools.
 
-## 2. MIME type và Content-Type
+## 2. MIME types and Content-Type
 
-### 2.1. MIME type là gì?
+### 2.1. What is a MIME type?
 
-MIME type (media type) mô tả loại dữ liệu trong một representation. Trong HTTP, server thường khai báo bằng response header Content-Type.
+A MIME type (media type) describes the type of data in a representation. In HTTP, the server typically declares it via the `Content-Type` response header.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -40,100 +40,100 @@ X-Content-Type-Options: nosniff
 console.log("hello");
 ```
 
-text/javascript là media type; charset=utf-8 là parameter mô tả charset. Với JavaScript hiện đại, UTF-8 là lựa chọn chuẩn. Tránh dựa vào charset khác hoặc để server tự suy đoán encoding không nhất quán.
+`text/javascript` is the media type; `charset=utf-8` is a parameter describing the character set. For modern JavaScript, UTF-8 is the standard choice. Avoid relying on other charsets or letting the server guess encodings inconsistently.
 
-Một MIME type có cấu trúc tổng quát type/subtype và có thể có parameters. Khi so sánh loại nội dung, browser thường xét MIME essence (type/subtype sau khi parse), không so sánh cả chuỗi header bằng cách tìm một substring tùy ý. Ví dụ text/javascript; charset=utf-8 có essence là text/javascript.
+A MIME type has the general structure `type/subtype` and may include parameters. When comparing content types, browsers usually inspect the MIME essence (`type/subtype` after parsing), rather than comparing the entire header string by searching for an arbitrary substring. For example, `text/javascript; charset=utf-8` has the essence `text/javascript`.
 
-### 2.2. Content-Type được xác định ở server
+### 2.2. Content-Type is determined on the server
 
-Server, framework, reverse proxy hoặc object storage có thể quyết định MIME dựa trên extension, metadata hoặc cấu hình. Các lớp này có thể bất đồng:
+Servers, frameworks, reverse proxies, or object storage can determine MIME types based on extensions, metadata, or configuration. These layers can disagree:
 
-- File .js được gửi thành application/octet-stream.
-- File upload có tên .jpg nhưng nội dung là HTML/JavaScript.
-- CDN ghi đè Content-Type dựa trên extension.
-- Origin trả text/plain nhưng proxy đổi thành text/html.
-- Một route động trả JavaScript nhưng framework mặc định application/json.
+- A `.js` file is sent as `application/octet-stream`.
+- An uploaded file named `.jpg` actually contains HTML/JavaScript.
+- A CDN overwrites `Content-Type` based on the extension.
+- The origin returns `text/plain` while a proxy changes it to `text/html`.
+- A dynamic route returns JavaScript while the framework defaults to `application/json`.
 
-Không coi filename là bằng chứng về nội dung. Với asset do build pipeline tạo, cấu hình MIME theo loại artifact và kiểm tra header thực tế trên response đi qua CDN/proxy.
+Do not treat filenames as proof of content. For assets produced by a build pipeline, configure MIME types per artifact type and verify actual headers on responses passing through the CDN/proxy.
 
-### 2.3. MIME type của JavaScript
+### 2.3. JavaScript MIME types
 
-MIME type khuyến nghị cho JavaScript là:
+The recommended MIME type for JavaScript is:
 
 ```http
 Content-Type: text/javascript; charset=utf-8
 ```
 
-Một số MIME type lịch sử cũng được browser nhận diện là JavaScript MIME type, ví dụ application/javascript, application/ecmascript, text/ecmascript và các alias legacy. Chúng tồn tại vì lịch sử web; khi triển khai mới, ưu tiên text/javascript theo chuẩn hiện hành.
+Several historical MIME types are also recognized by browsers as JavaScript MIME types, such as `application/javascript`, `application/ecmascript`, `text/ecmascript`, and legacy aliases. They exist due to web history; for new deployments, prefer `text/javascript` per the current standard.
 
-Các essence thường gặp trong danh sách JavaScript MIME type gồm:
+Common essences in the JavaScript MIME type list include:
 
-| MIME essence | Ghi chú |
+| MIME essence | Notes |
 | --- | --- |
-| text/javascript | Khuyến nghị cho triển khai mới |
-| application/javascript | Alias phổ biến, tương thích rộng |
-| application/ecmascript, text/ecmascript | Alias lịch sử |
-| application/x-javascript, text/x-javascript | Alias legacy |
-| application/x-ecmascript, text/x-ecmascript | Alias legacy |
-| text/javascript1.0 đến text/javascript1.5 | Tên lịch sử |
-| text/jscript, text/livescript | Tên lịch sử |
+| `text/javascript` | Recommended for new deployments |
+| `application/javascript` | Common alias, widely compatible |
+| `application/ecmascript`, `text/ecmascript` | Historical aliases |
+| `application/x-javascript`, `text/x-javascript` | Legacy aliases |
+| `application/x-ecmascript`, `text/x-ecmascript` | Legacy aliases |
+| `text/javascript1.0` through `text/javascript1.5` | Historical names |
+| `text/jscript`, `text/livescript` | Historical names |
 
-Danh sách đầy đủ được định nghĩa trong MIME Sniffing Standard; bảng trên chỉ nêu các giá trị thường gặp. So sánh MIME essence đã parse, không tự suy ra từ extension hoặc substring.
+The complete list is defined in the MIME Sniffing Standard; the table above only lists common values. Compare the parsed MIME essence rather than inferring from extensions or substrings.
 
-Không tự tạo MIME type như text/js, application/x-my-javascript hoặc text/javascriptx rồi kỳ vọng browser coi đó là JavaScript MIME type. Một chuỗi trông giống tên JavaScript không đồng nghĩa là JavaScript MIME type hợp lệ.
+Never invent custom MIME types like `text/js`, `application/x-my-javascript`, or `text/javascriptx` expecting browsers to treat them as JavaScript MIME types. A string resembling the word JavaScript does not constitute a valid JavaScript MIME type.
 
-### 2.4. Phân biệt JavaScript MIME với JSON
+### 2.4. Distinguishing JavaScript MIME from JSON
 
-JSON thường được phục vụ với:
+JSON is normally served with:
 
 ```http
 Content-Type: application/json; charset=utf-8
 ```
 
-JSON là dữ liệu, không phải JavaScript source. Khi dùng fetch() để lấy JSON, parse bằng response.json() hoặc JSON.parse() theo đúng contract. Không đổi Content-Type JSON thành text/javascript để làm response “dễ chạy”; việc đó mở rộng bề mặt thực thi và có thể tạo JSON hijacking hoặc script inclusion risk trong thiết kế cũ.
+JSON is data, not JavaScript source. When using `fetch()` to retrieve JSON, parse it with `response.json()` or `JSON.parse()` per the API contract. Do not change JSON's `Content-Type` to `text/javascript` to make responses "easier to run"; doing so expands the execution surface and can introduce JSON hijacking or script inclusion risks in legacy designs.
 
-Một API trả JSON không nên biến thành endpoint JSONP bằng cách bọc dữ liệu vào callback tùy ý. JSONP là mô hình script execution cross-origin cũ, không phù hợp cho API mới.
+An API returning JSON should not be turned into a JSONP endpoint by wrapping data in an arbitrary callback. JSONP is a legacy cross-origin script execution pattern unsuitable for new APIs.
 
-## 3. Classic script và module script
+## 3. Classic scripts and module scripts
 
-### 3.1. Classic script
+### 3.1. Classic scripts
 
-Classic script là script HTML truyền thống:
+A classic script is a traditional HTML script:
 
 ```html
 <script src="/assets/app.js"></script>
 <script type="text/javascript" src="/assets/legacy.js"></script>
 ```
 
-Khi không có type hoặc type="text/javascript" (và một số alias tương thích), browser xử lý như classic JavaScript. async, defer, thứ tự tải và thời điểm thực thi ảnh hưởng cách script chạy nhưng không biến MIME type thành một loại khác.
+When `type` is omitted or set to `type="text/javascript"` (or certain compatible aliases), the browser processes it as classic JavaScript. `async`, `defer`, loading order, and execution timing affect when the script runs, but do not turn its MIME type into another type.
 
-Với classic external script, browser có lịch sử tương thích MIME lâu đời. Cách xử lý response không phải JavaScript MIME có thể phụ thuộc browser, request mode và nosniff. Vì vậy, không dựa vào MIME sniffing hoặc browser permissiveness để làm script hoạt động: server phải trả JavaScript MIME chính xác.
+For classic external scripts, browsers have a long history of MIME compatibility. Handling of non-JavaScript MIME responses can depend on the browser, request mode, and `nosniff`. Therefore, do not rely on MIME sniffing or browser permissiveness to make scripts work: the server must return an accurate JavaScript MIME type.
 
-### 3.2. Module script
+### 3.2. Module scripts
 
-Module script được khai báo bằng:
+A module script is declared with:
 
 ```html
 <script type="module" src="/assets/main.js"></script>
 ```
 
-Module script áp dụng strict MIME type checking. Response phải có JavaScript MIME type; browser không dùng cơ chế nới lỏng của classic script để chấp nhận tùy tiện text/plain hoặc application/octet-stream. Nếu MIME sai, module bị từ chối và thường xuất hiện lỗi trong Console.
+Module scripts enforce strict MIME type checking. The response must have a JavaScript MIME type; the browser does not apply the relaxed legacy rules of classic scripts to arbitrarily accept `text/plain` or `application/octet-stream`. If the MIME type is wrong, the module is rejected and an error typically appears in the Console.
 
-Module script mặc định được defer, chạy trong strict mode và có scope riêng. import/export tạo dependency graph; từng module dependency cũng phải được tải và kiểm tra MIME phù hợp. Một entry module có MIME đúng nhưng file dependency trả MIME sai vẫn khiến graph không tải thành công.
+Module scripts are deferred by default, run in strict mode, and have their own scope. `import`/`export` builds a dependency graph; every module dependency must also be fetched and pass MIME checks. An entry module with the right MIME type whose dependency returns the wrong MIME type will still cause the graph to fail loading.
 
-### 3.3. Bảng so sánh
+### 3.3. Comparison table
 
-| Thuộc tính | Classic script | Module script |
+| Property | Classic script | Module script |
 | --- | --- | --- |
-| Khai báo | script src hoặc type="text/javascript" | type="module" |
-| MIME | Phải trả JavaScript MIME; có lịch sử tương thích khác nhau | Strict JavaScript MIME check |
-| CORS | Classic script cross-origin mặc định có thể tải ở no-CORS mode | Luôn dùng CORS mode |
-| Dependency import | Không có cú pháp module import tĩnh | Có import/export và dependency graph |
-| Scope | Thường chia sẻ global scope | Module scope |
-| Strict mode | Phụ thuộc nội dung | Luôn strict mode |
-| Thời điểm mặc định | Parser-blocking nếu không async/defer | Defer mặc định |
+| Declaration | `<script src>` or `type="text/javascript"` | `type="module"` |
+| MIME | Should return JavaScript MIME; varies in historical compatibility | Strict JavaScript MIME check |
+| CORS | Cross-origin classic scripts default to no-CORS mode | Always uses CORS mode |
+| Dependency import | No static module import syntax | Supports `import`/`export` and dependency graph |
+| Scope | Usually shares global scope | Module scope |
+| Strict mode | Depends on content | Always strict mode |
+| Default timing | Parser-blocking unless `async`/`defer` | Deferred by default |
 
-### 3.4. nosniff và strict MIME checking
+### 3.4. nosniff and strict MIME checking
 
 Response header:
 
@@ -141,72 +141,72 @@ Response header:
 X-Content-Type-Options: nosniff
 ```
 
-Header này yêu cầu browser không MIME-sniff theo một số đường xử lý và chặn response không có MIME type phù hợp khi request destination là script hoặc stylesheet. Nó giúp ngăn một response text/plain/HTML bị browser diễn giải như script/style chỉ vì nội dung trông giống mã.
+This header instructs the browser not to MIME-sniff along certain processing paths and to block responses lacking an appropriate MIME type when the request destination is `script` or `stylesheet`. It prevents a `text/plain`/HTML response from being interpreted by the browser as script/style merely because the content looks like code.
 
-nosniff không sửa Content-Type sai; nó khiến lỗi cấu hình lộ rõ bằng cách browser chặn tài nguyên. Hãy sửa MIME ở server. Ngoài ra, nosniff không phải bộ lọc nội dung JavaScript và không ngăn script độc hại đã được phục vụ với JavaScript MIME hợp lệ.
+`nosniff` does not fix a wrong `Content-Type`; it surfaces configuration bugs by having the browser block the resource. Fix the MIME type on the server. Furthermore, `nosniff` is not a JavaScript content filter and does not stop malicious scripts already served with a valid JavaScript MIME type.
 
-## 4. MIME sniffing và cách browser diễn giải response
+## 4. MIME sniffing and how browsers interpret responses
 
-### 4.1. MIME sniffing là gì?
+### 4.1. What is MIME sniffing?
 
-MIME sniffing là quá trình browser suy luận loại nội dung từ response bytes và context khi header thiếu, mơ hồ hoặc trong các trường hợp tương thích được định nghĩa. Đây là cơ chế lịch sử giúp web tiếp tục hoạt động dù server cấu hình MIME không chính xác.
+MIME sniffing is the process by which a browser infers the content type from response bytes and context when headers are missing, ambiguous, or in defined compatibility cases. It is a historical mechanism that kept the web working even when servers misconfigured MIME types.
 
-Sniffing có thể gây rủi ro khi browser diễn giải nội dung theo cách server không dự định. Ví dụ, một file upload mà ứng dụng nghĩ là text/plain có thể chứa markup; nếu được mở trong context thực thi phù hợp và browser sniff thành HTML, nội dung có thể chạy script. Hành vi thực tế phụ thuộc request destination, response headers, browser và cách tài nguyên được điều hướng/tải.
+Sniffing can create risk when the browser interprets content in a way the server did not intend. For example, an uploaded file the application considers `text/plain` might contain markup; if opened in a suitable execution context and sniffed by the browser as HTML, the content can run scripts. Actual behavior depends on the request destination, response headers, browser, and how the resource is navigated to or loaded.
 
-### 4.2. Sniffing phụ thuộc request destination
+### 4.2. Sniffing depends on request destination
 
-Browser không xử lý mọi response theo một quy tắc chung. Một response được tải như script, stylesheet, image, document, font hoặc download có các thuật toán và kiểm tra khác nhau.
+Browsers do not treat every response with a single generic rule. A response loaded as a script, stylesheet, image, document, font, or download undergoes different algorithms and checks.
 
-| Request destination | Ví dụ | Điều cần kiểm tra |
+| Request destination | Example | What to check |
 | --- | --- | --- |
-| script | script src, module dependency | JavaScript MIME, nosniff, CORS nếu module/crossorigin |
-| style | link rel=stylesheet | text/css và nosniff |
-| document | điều hướng top-level, iframe | MIME document, sniffing, sandbox, CSP |
-| image | img src | image MIME và image decoding |
-| fetch/XHR | fetch API | Response MIME, parser do ứng dụng gọi, CORS |
-| download | link tải file | Content-Disposition, Content-Type và nơi lưu/mở file |
+| `script` | `<script src>`, module dependency | JavaScript MIME, `nosniff`, CORS if module/`crossorigin` |
+| `style` | `<link rel="stylesheet">` | `text/css` and `nosniff` |
+| `document` | top-level navigation, `<iframe>` | Document MIME, sniffing, `sandbox`, CSP |
+| `image` | `<img src>` | Image MIME and image decoding |
+| `fetch`/`XHR` | `fetch` API | Response MIME, app-invoked parser, CORS |
+| `download` | file download link | `Content-Disposition`, `Content-Type`, and storage/opening context |
 
-Không suy ra rằng một header nosniff sẽ chặn mọi dạng MIME confusion trên mọi destination. Theo Fetch, tác dụng trực tiếp của nosniff tập trung vào request destination script và style. Điều hướng document và download cần thêm biện pháp riêng.
+Do not assume that a single `nosniff` header prevents every form of MIME confusion across all destinations. Under Fetch, `nosniff`'s direct effect focuses on `script` and `style` request destinations. Document navigations and downloads require separate measures.
 
-### 4.3. MIME essence và parameter
+### 4.3. MIME essence and parameters
 
-MIME type được parse thành type/subtype và parameters. Các parameter như charset không làm một media type không hợp lệ trở thành JavaScript MIME type. Ví dụ:
+A MIME type is parsed into `type/subtype` and parameters. Parameters like `charset` do not turn an invalid media type into a valid JavaScript MIME type. For example:
 
-- text/javascript; charset=utf-8: JavaScript MIME hợp lệ.
-- application/json; charset=utf-8: JSON data.
-- text/plain; charset=utf-8: plain text, không phải JavaScript MIME.
-- text/html; charset=utf-8: HTML document, không phải JavaScript MIME.
-- application/octet-stream: binary generic, không phải JavaScript MIME.
+- `text/javascript; charset=utf-8`: valid JavaScript MIME.
+- `application/json; charset=utf-8`: JSON data.
+- `text/plain; charset=utf-8`: plain text, not JavaScript MIME.
+- `text/html; charset=utf-8`: HTML document, not JavaScript MIME.
+- `application/octet-stream`: generic binary, not JavaScript MIME.
 
-Không kiểm tra header bằng cách tìm chuỗi con như "javascript" trong raw value. Hãy parse media type theo chuẩn, so sánh essence với danh sách JavaScript MIME types được công nhận và xử lý trường hợp header thiếu/lặp/malformed theo policy fail-closed.
+Do not validate the header by searching for a substring like `"javascript"` in the raw value. Parse the media type per standard, compare its essence against the recognized list of JavaScript MIME types, and handle missing/duplicate/malformed headers with a fail-closed policy.
 
-### 4.4. nosniff không phải bộ lọc malware
+### 4.4. nosniff is not a malware filter
 
-Nếu response khai báo đúng text/javascript và chứa mã độc, browser vẫn có thể thực thi. nosniff không phân tích hành vi, không kiểm tra nguồn gốc nội dung và không xác thực publisher.
+If a response accurately declares `text/javascript` and contains malicious code, the browser can still execute it. `nosniff` does not analyze behavior, check content provenance, or verify the publisher.
 
-Các lớp bảo vệ khác nhau giải quyết vấn đề khác nhau:
+Different protection layers address different issues:
 
-- Content-Type đúng: khai báo loại representation.
-- nosniff: ngăn một số đường MIME sniffing cho script/style.
-- CSP: giới hạn nguồn và loại script được phép chạy.
-- SRI: kiểm tra nội dung script/style khớp integrity metadata.
-- CORS: kiểm soát quyền đọc response cross-origin và điều kiện fetch.
-- Authorization: quyết định user có được phép lấy dữ liệu.
-- Output encoding/safe DOM: ngăn input thành HTML/script trong ứng dụng.
+- Accurate `Content-Type`: declares the representation type.
+- `nosniff`: prevents certain MIME sniffing paths for scripts/styles.
+- CSP: restricts allowed script sources and types.
+- SRI: verifies script/style bytes match integrity metadata.
+- CORS: controls cross-origin response read access and fetch conditions.
+- Authorization: decides whether the user is permitted to retrieve the data.
+- Output encoding/safe DOM: prevents inputs from becoming HTML/script inside the app.
 
-### 4.5. Header bị thiếu hoặc bị ghi đè
+### 4.5. Missing or overwritten headers
 
-Nếu origin trả đúng MIME nhưng CDN, object storage hoặc reverse proxy ghi đè header, browser chỉ thấy response cuối cùng. Vì vậy, kiểm tra qua URL production/staging sau tất cả intermediary. Không chỉ kiểm tra response từ localhost origin.
+If the origin returns the right MIME type while a CDN, object storage, or reverse proxy overwrites the header, the browser only sees the final response. Therefore, test against production/staging URLs behind all intermediaries, not just against the localhost origin.
 
-Header trùng lặp hoặc không hợp lệ có thể được proxy gộp, ghi đè hoặc từ chối khác nhau. Đặt một Content-Type rõ ràng ở nơi response được tạo; tránh gửi nhiều giá trị Content-Type và kiểm tra config gateway có sửa header.
+Duplicate or invalid headers can be merged, overwritten, or rejected differently by proxies. Emit a single clear `Content-Type` where the response is generated; avoid sending multiple `Content-Type` values and check gateway configs for header modifications.
 
-## 5. Data block trong thẻ script
+## 5. Data blocks inside script tags
 
-### 5.1. type không phải JavaScript MIME
+### 5.1. Non-JavaScript MIME types
 
-Thẻ script có thể chứa data block thay vì JavaScript thực thi. Khi type attribute có giá trị không phải JavaScript MIME type và không phải loại script đặc biệt như module, browser xử lý phần tử theo data-block behavior của HTML thay vì chạy nội dung như JavaScript.
+A `<script>` tag can hold a data block instead of executable JavaScript. When the `type` attribute has a value that is neither a JavaScript MIME type nor a special script type like `module`, the browser treats the element according to HTML data-block behavior instead of executing its content as JavaScript.
 
-Ví dụ JSON nhúng:
+Embedded JSON example:
 
 ```html
 <script id="bootstrap-data" type="application/json">
@@ -214,7 +214,7 @@ Ví dụ JSON nhúng:
 </script>
 ```
 
-JavaScript đọc text và parse:
+JavaScript reads the text and parses it:
 
 ```javascript
 const node = document.querySelector("#bootstrap-data");
@@ -222,13 +222,13 @@ const config = JSON.parse(node.textContent);
 console.log(config.theme);
 ```
 
-type="application/json" không làm JSON thành executable script. Tuy nhiên, dữ liệu vẫn cần encode đúng khi được đưa vào HTML.
+`type="application/json"` does not make JSON an executable script. However, the data still needs proper encoding when embedded into HTML.
 
-### 5.2. Rủi ro kết thúc script element
+### 5.2. Script element breakout risk
 
-HTML parser nhận diện closing tag script ngay cả khi chuỗi đó xuất hiện bên trong nội dung text của script element. Nếu serialize dữ liệu không tin cậy thẳng vào data block, chuỗi chứa closing tag có thể kết thúc element sớm và chèn markup tiếp theo.
+The HTML parser recognizes the closing `</script>` tag even when that sequence appears inside the text content of a script element. If untrusted data is serialized directly into a data block, a string containing the closing tag can terminate the element early and inject subsequent markup.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```html
 <script type="application/json" id="data">
@@ -236,13 +236,13 @@ Ví dụ không an toàn:
 </script>
 ```
 
-Để nhúng JSON vào HTML, serialize theo quy tắc an toàn cho HTML script data: escape ký tự < thành Unicode escape \u003C (và cân nhắc escape >, &, U+2028/U+2029 tùy serializer). Tốt hơn, lấy JSON qua endpoint application/json và parse bằng fetch nếu không cần nhúng trực tiếp.
+To embed JSON into HTML, serialize according to rules safe for HTML script data: escape `<` into the Unicode escape `\u003C` (and consider escaping `>`, `&`, and `U+2028`/`U+2029` depending on the serializer). Better yet, fetch JSON from an `application/json` endpoint and parse it with `fetch` if direct embedding is unnecessary.
 
-Không dùng regex tự chế để sanitize JSON. Dùng serializer có chế độ safe-for-HTML hoặc escape các ký tự có thể làm thay đổi trạng thái HTML parser.
+Never use ad-hoc regexes to sanitize JSON. Use a serializer with an HTML-safe mode or escape characters that can alter HTML parser state.
 
-### 5.3. Import map và speculation rules
+### 5.3. Import maps and speculation rules
 
-HTML dùng một số type đặc biệt để nhúng dữ liệu điều khiển browser:
+HTML uses special types to embed browser-control data:
 
 ```html
 <script type="importmap">
@@ -262,46 +262,46 @@ HTML dùng một số type đặc biệt để nhúng dữ liệu điều khiể
 </script>
 ```
 
-Các block này không phải JavaScript source thông thường. Import map định tuyến module specifier; speculation rules cung cấp gợi ý prefetch/prerender. Chúng vẫn là dữ liệu có ảnh hưởng hành vi browser, vì vậy không đưa nội dung do user kiểm soát vào mà không validate và serialize an toàn.
+These blocks are not ordinary JavaScript source. Import maps route module specifiers; speculation rules provide prefetch/prerender hints. They are still data that alters browser behavior, so never inject user-controlled content into them without validation and safe serialization.
 
-Khi dùng import map hoặc script data block, đừng gắn type="text/javascript" chỉ để browser đọc nội dung. Hãy dùng đúng loại script/data block theo HTML Standard và đúng MIME của file ngoài nếu loại đó được tải từ URL.
+When using import maps or script data blocks, do not set `type="text/javascript"` just to make the browser read the content. Use the accurate script/data block type per the HTML Standard and the right external file MIME if loaded from a URL.
 
-### 5.4. Không dùng JSONP cho API mới
+### 5.4. Do not use JSONP for new APIs
 
-JSONP tải response bằng classic script và thực thi callback trong trang gọi. Vì script inclusion có thể cross-origin và không dùng CORS response-read model như fetch, JSONP dễ tạo bề mặt thực thi và rủi ro callback injection.
+JSONP loads responses via a classic script and executes a callback in the calling page. Because script inclusion works cross-origin and does not use the CORS response-read model like `fetch`, JSONP easily introduces execution surface and callback injection risks.
 
-Dùng fetch với CORS khi thật sự cần đọc API cross-origin. Xác thực/ủy quyền ở server; không xem CORS là xác thực. Không trả dữ liệu riêng tư dưới dạng JavaScript callback cho bất kỳ origin nào có thể nhúng script.
+Use `fetch` with CORS when cross-origin API reading is genuinely required. Authenticate/authorize on the server; do not treat CORS as authentication. Never return private data as a JavaScript callback to any origin capable of embedding a script.
 
-## 6. Cross-origin script, CORS và SRI
+## 6. Cross-origin scripts, CORS, and SRI
 
-### 6.1. Classic script cross-origin
+### 6.1. Cross-origin classic scripts
 
-Classic script từ origin khác có thể được nhúng bằng script src mà không cần CORS response header trong chế độ no-CORS thông thường:
+Classic scripts from another origin can be embedded via `<script src>` without CORS response headers in standard no-CORS mode:
 
 ```html
 <script src="https://cdn.example.test/library.js"></script>
 ```
 
-Đây là khả năng web lâu đời để tải thư viện từ CDN. Tuy nhiên, việc browser cho phép tải và thực thi không có nghĩa trang gọi được quyền đọc response body qua fetch hoặc truy cập DOM của origin cung cấp script. Script sau khi chạy thực thi trong environment của trang nhúng, nên nếu CDN bị compromise hoặc nội dung script bị thay đổi, tác động có thể xảy ra trong origin của ứng dụng.
+This is a long-standing web capability for loading libraries from CDNs. However, the browser allowing download and execution does not grant the calling page permission to read the response body via `fetch` or access the DOM of the script-providing origin. Once executed, the script runs in the embedding page's environment, so if the CDN is compromised or script content is altered, the impact occurs in the application's origin.
 
-Cross-origin classic script cũng thường có error details hạn chế nếu không bật CORS. Thuộc tính crossorigin có thể yêu cầu CORS mode để browser nhận lỗi chi tiết hơn và hỗ trợ SRI cho tài nguyên cross-origin.
+Cross-origin classic scripts also receive limited error details unless CORS is enabled. The `crossorigin` attribute can request CORS mode so the browser receives detailed error information and supports SRI for cross-origin resources.
 
-### 6.2. Module script luôn dùng CORS
+### 6.2. Module scripts always use CORS
 
-Module script fetch dùng CORS mode, kể cả khi module ở cùng origin. Với module cross-origin, server cần trả Access-Control-Allow-Origin phù hợp:
+Module script fetches use CORS mode, even when the module is same-origin. For cross-origin modules, the server must return an appropriate `Access-Control-Allow-Origin`:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
 Content-Type: text/javascript; charset=utf-8
 ```
 
-Nếu module server không cho phép origin gọi, browser chặn tải module. Mọi module dependency cross-origin trong graph cũng cần thỏa CORS. Cấu hình đúng ở entry module nhưng sai ở một dependency vẫn làm module graph thất bại.
+If the module server does not permit the calling origin, the browser blocks loading the module. Every cross-origin module dependency in the graph must also satisfy CORS. Configuring the entry module correctly while misconfiguring a dependency still breaks the module graph.
 
-Không dùng Access-Control-Allow-Origin: * với credentials. Nếu cần credentials, server phải trả origin cụ thể và Access-Control-Allow-Credentials: true; request cũng phải dùng credentials mode phù hợp.
+Do not use `Access-Control-Allow-Origin: *` with credentials. If credentials are required, the server must return the specific origin and `Access-Control-Allow-Credentials: true`; the request must also use the matching credentials mode.
 
 ### 6.3. crossorigin attribute
 
-Ví dụ tải classic script cross-origin ở anonymous CORS mode:
+Example loading a cross-origin classic script in anonymous CORS mode:
 
 ```html
 <script
@@ -310,16 +310,16 @@ Ví dụ tải classic script cross-origin ở anonymous CORS mode:
 </script>
 ```
 
-Các giá trị thường dùng:
+Common values:
 
-- anonymous: CORS request không gửi cross-origin credentials; same-origin credentials vẫn có thể được gửi theo quy tắc fetch.
-- use-credentials: request dùng credentials mode include; server cần CORS response cho origin cụ thể và cho phép credentials.
+- `anonymous`: the CORS request sends no cross-origin credentials; same-origin credentials may still be sent under fetch rules.
+- `use-credentials`: the request uses `include` credentials mode; the server must return a CORS response for the specific origin and allow credentials.
 
-Không thêm crossorigin tùy tiện nếu chưa hiểu ảnh hưởng tới cookie, CORS và CDN. Với script module, CORS mode đã là mặc định; thuộc tính crossorigin điều chỉnh credentials mode.
+Do not add `crossorigin` arbitrarily without understanding its effect on cookies, CORS, and CDNs. For module scripts, CORS mode is the default; the `crossorigin` attribute adjusts credentials mode.
 
 ### 6.4. Subresource Integrity
 
-SRI dùng integrity attribute để browser kiểm tra resource bytes khớp hash đã khai báo:
+SRI uses the `integrity` attribute so the browser verifies that resource bytes match the declared hash:
 
 ```html
 <script
@@ -329,50 +329,50 @@ SRI dùng integrity attribute để browser kiểm tra resource bytes khớp has
 </script>
 ```
 
-Nếu bytes không khớp, browser không thực thi tài nguyên. Hash phải được tạo từ đúng artifact đã review và cập nhật cùng release. Placeholder hash không hoạt động; ví dụ trên chỉ minh họa cấu trúc.
+If the bytes do not match, the browser refuses to execute the resource. The hash must be computed from the exact reviewed artifact and updated with each release. A placeholder hash will not work; the example above only illustrates the structure.
 
-Với cross-origin resource, SRI yêu cầu CORS check thành công; vì vậy thường cần crossorigin="anonymous" và server cho phép origin của ứng dụng. SRI bảo vệ khỏi thay đổi ngoài dự kiến của resource, nhưng không giúp nếu attacker có thể sửa cả file lẫn integrity hash trong HTML/build pipeline.
+For cross-origin resources, SRI requires the CORS check to succeed; thus `crossorigin="anonymous"` and server permission for the application origin are typically needed. SRI protects against unexpected resource modification, though it cannot help if an attacker can modify both the file and the integrity hash in the HTML/build pipeline.
 
-### 6.5. CORS không phải quyền thực thi hoặc authorization
+### 6.5. CORS is not execution permission or authorization
 
-CORS là cơ chế browser kiểm soát việc JavaScript đọc response cross-origin trong các request áp dụng CORS. Nó không xác thực người dùng, không quyết định script có được thực thi khi nhúng theo classic script no-CORS hay không, và không ngăn mọi request gửi tới server.
+CORS is a browser mechanism controlling whether JavaScript can read cross-origin responses in CORS-enabled requests. It does not authenticate users, does not determine whether a script can execute when embedded via a no-CORS classic script, and does not stop requests from reaching the server.
 
-Với API riêng tư, luôn xác thực session/token và authorization ở server. Không dựa vào CORS để bảo vệ dữ liệu nếu endpoint vẫn trả nội dung cho request không có quyền. CORS allowlist cần so sánh origin chính xác, không dùng suffix matching dễ bị giả mạo.
+For private APIs, always verify session/token authentication and authorization on the server. Do not rely on CORS to protect data if the endpoint still returns content to unauthorized requests. CORS allowlists must compare exact origins rather than using spoofable suffix matching.
 
-## 7. Script MIME và các đường dẫn dẫn tới XSS
+## 7. Script MIME and pathways to XSS
 
-### 7.1. User upload được phục vụ như JavaScript
+### 7.1. User uploads served as JavaScript
 
-Nếu ứng dụng cho upload file rồi phục vụ file đó từ origin ứng dụng với JavaScript MIME type, file có thể được nhúng như script và thực thi trong context của trang. Việc kiểm tra extension hoặc client-supplied Content-Type là không đủ.
+If an application accepts file uploads and serves them from the application origin with a JavaScript MIME type, those files can be embedded as scripts and executed in the page's context. Checking file extensions or client-supplied `Content-Type` is insufficient.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Tin filename .js hoặc MIME type do browser upload gửi lên.
-- Dùng extension để gán text/javascript mà không kiểm tra loại asset được phép.
-- Cho user upload file HTML/JS vào cùng origin với ứng dụng đăng nhập.
-- Phản chiếu nội dung upload trong trang mà không encode.
-- Dùng URL công khai có thể được nhúng bằng script src.
-- Cho phép sửa asset đã được SRI/CSP tin cậy mà không cập nhật release integrity.
+- Trusting a `.js` filename or the MIME type sent by the uploading browser.
+- Using extensions to assign `text/javascript` without verifying allowed asset types.
+- Allowing users to upload HTML/JS files to the same origin as the logged-in application.
+- Reflecting uploaded content inside the page without encoding.
+- Exposing a public URL embeddable via `<script src>`.
+- Allowing modification of assets trusted by SRI/CSP without updating release integrity.
 
-### 7.2. Tách origin cho nội dung không tin cậy
+### 7.2. Isolate origins for untrusted content
 
-Phục vụ user content từ một origin/site riêng không chia sẻ session cookie với ứng dụng chính. Ví dụ ứng dụng chính ở app.example.test và file user ở user-content.example-cdn.test hoặc một domain độc lập do tổ chức kiểm soát.
+Serve user content from a separate origin/site that does not share session cookies with the main application. For example, the main app sits at `app.example.test` and user files at `user-content.example-cdn.test` or an organization-controlled independent domain.
 
-Domain nội dung nên:
+The content domain should:
 
-- Không nhận cookie session của app chính; không đặt Domain cookie rộng.
-- Không có CORS allowlist rộng tới API riêng tư.
-- Trả Content-Type đúng hoặc application/octet-stream cho file tải xuống.
-- Dùng Content-Disposition: attachment khi nội dung cần tải về thay vì render.
-- Dùng X-Content-Type-Options: nosniff cho tài nguyên phù hợp.
-- Có CSP sandbox hoặc trang viewer cô lập nếu cần preview.
-- Giới hạn loại file, dung lượng, scan malware và xử lý archive an toàn.
+- Not receive the main app's session cookies; do not set broad `Domain` cookies.
+- Not have a broad CORS allowlist to private APIs.
+- Return accurate `Content-Type` or `application/octet-stream` for downloadable files.
+- Use `Content-Disposition: attachment` when content should be downloaded rather than rendered.
+- Use `X-Content-Type-Options: nosniff` for appropriate resources.
+- Have a CSP `sandbox` or isolated viewer page if previewing is needed.
+- Limit file types and size, scan for malware, and handle archives safely.
 
-Tách origin giảm tác động của nội dung thực thi; vẫn cần kiểm soát link, redirect, preview, CORS và cách người dùng mở file.
+Isolating origins reduces the impact of executable content; links, redirects, previews, CORS, and how users open files still require control.
 
-### 7.3. Content-Disposition và MIME
+### 7.3. Content-Disposition and MIME
 
-Content-Disposition: attachment yêu cầu browser xử lý response như file tải xuống trong các trường hợp phù hợp:
+`Content-Disposition: attachment` tells the browser to handle the response as a downloaded file in appropriate cases:
 
 ```http
 Content-Type: application/octet-stream
@@ -380,27 +380,27 @@ Content-Disposition: attachment; filename="download.bin"
 X-Content-Type-Options: nosniff
 ```
 
-Đây là cấu hình thường dùng cho file không cần render inline. Nó không phải một bảo đảm tuyệt đối rằng file không bao giờ được mở bằng ứng dụng khác sau khi tải. Không phục vụ file không tin cậy dưới cùng origin với ứng dụng nhạy cảm chỉ vì đã thêm attachment.
+This is a common configuration for files not needing inline rendering. It is not an absolute guarantee that the file will never be opened by another application after download. Never serve untrusted files under the same origin as a sensitive application merely because `attachment` was added.
 
-Nếu sản phẩm cần preview, dùng viewer origin riêng, sandbox iframe chặt và chỉ bật capability cần thiết. Với HTML/SVG, xem chúng như nội dung có thể thực thi; không nhúng trực tiếp bằng innerHTML hoặc iframe cùng origin.
+If the product needs previews, use a separate viewer origin, a strict sandboxed iframe, and enable only required capabilities. Treat HTML/SVG as potentially executable content; never embed them directly via `innerHTML` or a same-origin `iframe`.
 
-### 7.4. MIME đúng vẫn có thể là XSS
+### 7.4. Correct MIME can still cause XSS
 
-Attacker không cần MIME sniffing nếu có thể chèn mã vào file được phục vụ hợp lệ như text/javascript. Ví dụ một endpoint script tạo nội dung từ query parameter rồi trả JavaScript MIME có thể bị lợi dụng dù đã bật nosniff.
+An attacker does not need MIME sniffing if they can inject code into a file legitimately served as `text/javascript`. For instance, a script endpoint generating content from a query parameter and returning a JavaScript MIME type can be exploited even when `nosniff` is enabled.
 
-Do đó, cần kiểm soát cả nguồn nội dung và response type. Không tạo JavaScript bằng string concatenation từ input; không dùng eval/new Function; encode theo đúng output context; dùng safe DOM APIs; hạn chế script-src bằng CSP và áp dụng Trusted Types cho DOM sink khi phù hợp.
+Therefore, control both the content source and the response type. Never build JavaScript via string concatenation from user input; avoid `eval`/`new Function`; encode for the exact output context; use safe DOM APIs; restrict `script-src` with CSP; and apply Trusted Types to DOM sinks where appropriate.
 
-### 7.5. JSON không phải script nhưng có thể bị nhúng sai cách
+### 7.5. JSON is not a script, yet can be embedded improperly
 
-API JSON nên trả application/json và yêu cầu authorization phù hợp. Không biến JSON thành script bằng cách đặt text/javascript. Nếu dữ liệu JSON được đặt trong script data block, cần serialize safe-for-HTML để chuỗi closing script không thoát khỏi block.
+JSON APIs should return `application/json` and require appropriate authorization. Never turn JSON into a script by setting `text/javascript`. If JSON data is placed inside a script data block, serialize it safely for HTML so closing `</script>` strings cannot break out of the block.
 
-Các hệ thống legacy từng dùng JSON array hoặc JSONP để hỗ trợ script inclusion cross-origin. Không coi các kỹ thuật đó là ranh giới bảo mật; dùng CORS fetch, CSRF defense và authorization server-side.
+Legacy systems used JSON arrays or JSONP to support cross-origin script inclusion. Never treat those techniques as security boundaries; use CORS `fetch`, CSRF defenses, and server-side authorization.
 
-## 8. Cấu hình server và security headers
+## 8. Server configuration and security headers
 
-### 8.1. Trả MIME chính xác từ origin
+### 8.1. Return accurate MIME from the origin
 
-Node.js có thể đặt response header rõ ràng:
+Node.js can set explicit response headers:
 
 ```javascript
 import { createServer } from "node:http";
@@ -425,11 +425,11 @@ const server = createServer(async (request, response) => {
 server.listen(8080, "127.0.0.1");
 ```
 
-Ví dụ này giả định file app.js là asset build bất biến có filename/version phù hợp. Nếu nội dung file có thể thay đổi tại cùng URL, không đặt immutable với TTL dài; dùng versioned filename hoặc freshness policy phù hợp.
+This example assumes `app.js` is an immutable build asset with a suitable filename/version. If file contents can change at the same URL, do not set `immutable` with a long TTL; use versioned filenames or an appropriate freshness policy.
 
 ### 8.2. Nginx
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```nginx
 http {
@@ -456,62 +456,62 @@ http {
 }
 ```
 
-Kiểm tra file mime.types và thứ tự cấu hình trong hệ thống thực tế để tránh khai báo trùng hoặc bị location/server khác ghi đè. Đảm bảo MIME map cho .js và .mjs phù hợp với browser mục tiêu. Không dùng application/octet-stream cho mọi file script nếu browser cần JavaScript MIME.
+Inspect `mime.types` and configuration precedence in real deployments to avoid duplicate declarations or overrides by other `location`/`server` blocks. Ensure MIME mappings for `.js` and `.mjs` suit target browsers. Do not use `application/octet-stream` for all script files when browsers need a JavaScript MIME type.
 
 ### 8.3. Apache HTTP Server
 
-Ví dụ cấu hình MIME mapping:
+Example MIME mapping configuration:
 
 ```apache
 AddType text/javascript .js .mjs
 Header always set X-Content-Type-Options "nosniff"
 ```
 
-Cần bật module headers nếu dùng Header directive và kiểm tra VirtualHost/Directory/.htaccess có rule ghi đè. Kiểm tra response cuối bằng curl hoặc DevTools; cấu hình trong file chưa chứng minh header thực tế.
+Enable `mod_headers` when using the `Header` directive and check `VirtualHost`/`Directory`/`.htaccess` for overriding rules. Verify the final response with `curl` or DevTools; file configuration alone does not prove actual headers.
 
-### 8.4. CSP giới hạn nguồn script
+### 8.4. CSP restricts script sources
 
-CSP có thể giới hạn nguồn script và yêu cầu nonce/hash:
+CSP can restrict script sources and require nonces/hashes:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-RANDOM_PER_RESPONSE'; object-src 'none'; base-uri 'self'
 X-Content-Type-Options: nosniff
 ```
 
-Nonce phải được sinh ngẫu nhiên cho từng response, gắn đúng vào script được phép và không tái sử dụng giữa trang/session. Với ứng dụng phức tạp, cân nhắc strict-dynamic và hash theo threat model; tránh thêm unsafe-inline hoặc unsafe-eval chỉ để làm code cũ chạy mà chưa đánh giá.
+Nonces must be randomly generated per response, attached only to authorized scripts, and never reused across pages/sessions. For complex applications, consider `strict-dynamic` and hashes per threat model; avoid adding `unsafe-inline` or `unsafe-eval` just to make legacy code work without proper assessment.
 
-CSP không sửa MIME sai và không kiểm tra nội dung file. Một script độc hại từ nguồn được CSP tin cậy vẫn có thể chạy; SRI, dependency pinning và bảo vệ build pipeline vẫn quan trọng.
+CSP does not fix wrong MIME types and does not inspect file contents. A malicious script from a CSP-trusted source can still run; SRI, dependency pinning, and build pipeline security remain critical.
 
-### 8.5. Trusted Types và DOM sink
+### 8.5. Trusted Types and DOM sinks
 
-Trusted Types có thể yêu cầu dữ liệu đi qua policy được kiểm soát trước khi tới các DOM sink nguy hiểm như innerHTML. Ví dụ CSP:
+Trusted Types can require data to pass through a controlled policy before reaching dangerous DOM sinks such as `innerHTML`. Example CSP:
 
 ```http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html
 ```
 
-Trusted Types giảm một số đường DOM XSS nhưng không thay MIME validation, output encoding ở server hoặc CSP script-src. Không tạo policy trả nguyên input không tin cậy mà không sanitize; policy yếu có thể vô hiệu hóa lợi ích.
+Trusted Types reduces several DOM XSS pathways, yet does not replace MIME validation, server-side output encoding, or CSP `script-src`. Never create a policy that passes through untrusted input unsanitized; a weak policy negates the protection.
 
-### 8.6. CORP và resource isolation
+### 8.6. CORP and resource isolation
 
-Cross-Origin-Resource-Policy (CORP) cho phép server khai báo resource có thể được nhúng bởi context nào trong các request no-CORS phù hợp:
+`Cross-Origin-Resource-Policy` (CORP) lets servers declare which contexts may embed a resource in applicable no-CORS requests:
 
-- same-origin: chỉ context cùng origin được phép dùng resource theo CORP.
-- same-site: cho phép cùng site theo policy của browser.
-- cross-origin: cho phép nhúng cross-origin.
+- `same-origin`: only same-origin contexts are allowed to use the resource per CORP.
+- `same-site`: allows same-site usage per browser policy.
+- `cross-origin`: allows cross-origin embedding.
 
-Ví dụ resource riêng tư không nên bị nhúng ngoài origin có thể trả:
+For example, a private resource that should not be embedded outside its origin can return:
 
 ```http
 Cross-Origin-Resource-Policy: same-origin
 X-Content-Type-Options: nosniff
 ```
 
-Nếu ứng dụng cần tải script classic từ CDN trong no-CORS mode, CORP same-origin ở CDN có thể chặn tài nguyên. Chọn policy phù hợp với kiến trúc; module script và CORS resource có yêu cầu riêng. COEP: require-corp ở document còn yêu cầu tài nguyên cross-origin phải được tải qua CORS hoặc được cho phép bằng CORP.
+If an application needs to load classic scripts from a CDN in no-CORS mode, `CORP: same-origin` on the CDN can block the resource. Choose a policy fitting your architecture; module scripts and CORS resources have separate requirements. `COEP: require-corp` on a document further requires cross-origin resources to be loaded via CORS or permitted via CORP.
 
-### 8.7. Cache và deployment của script
+### 8.7. Script caching and deployment
 
-Script public versioned có thể cache lâu:
+Public versioned scripts can be cached long-term:
 
 ```http
 Content-Type: text/javascript; charset=utf-8
@@ -519,18 +519,18 @@ X-Content-Type-Options: nosniff
 Cache-Control: public, max-age=31536000, immutable
 ```
 
-Đặt filename có content hash hoặc version release. Khi deploy, HTML tham chiếu asset mới; không ghi đè nội dung tại URL immutable cũ. Nếu CDN/proxy thay đổi Content-Type, kiểm tra cả cache hit và miss; purge khi metadata bị cache sai.
+Give filenames a content hash or release version. On deploy, HTML references the new asset; never overwrite content at an old immutable URL. If a CDN/proxy modifies `Content-Type`, check both cache HIT and MISS; purge when wrong metadata is cached.
 
-## 9. Lab localhost: quan sát Script MIME trong browser
+## 9. Localhost lab: observing Script MIME in the browser
 
-Lab chạy hai HTTP server trên loopback:
+The lab runs two HTTP servers on loopback:
 
-- Trang test: http://127.0.0.1:8080
-- Script cross-origin: http://127.0.0.1:8081
+- Test page: `http://127.0.0.1:8080`
+- Cross-origin scripts: `http://127.0.0.1:8081`
 
-Hai URL khác origin. Server thứ hai cho phép CORS với origin của trang test để so sánh classic script và module script. Lab không dùng domain Internet hoặc dữ liệu thật.
+The two URLs have different origins. The second server allows CORS for the test page's origin so you can compare classic scripts and module scripts. The lab uses no Internet domains or real data.
 
-### 9.1. Tạo file script-mime-lab.mjs
+### 9.1. Create script-mime-lab.mjs
 
 ```javascript
 import { createServer } from "node:http";
@@ -542,7 +542,7 @@ function send(response, status, headers, body) {
 
 const page = [
   "<!doctype html>",
-  "<html lang='vi'>",
+  "<html lang='en'>",
   "<head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>Script MIME lab</title></head>",
   "<body>",
   "<h1>Script MIME lab</h1>",
@@ -684,155 +684,155 @@ crossServer.listen(8081, "127.0.0.1", () => {
 });
 ```
 
-### 9.2. Chạy lab
+### 9.2. Run the lab
 
-Trong thư mục chứa file:
+In the directory containing the file:
 
 ```bash
 node script-mime-lab.mjs
 ```
 
-Mở http://127.0.0.1:8080 trong browser. Mở DevTools → Console và Network. Reload trang sau khi mở DevTools để quan sát toàn bộ request.
+Open `http://127.0.0.1:8080` in a browser. Open DevTools → Console and Network. Reload the page after opening DevTools to observe all requests.
 
-### 9.3. Kết quả cần quan sát
+### 9.3. Results to observe
 
-| Script | Content-Type | nosniff | CORS | Kết quả cần kiểm tra |
+| Script | Content-Type | nosniff | CORS | Result to verify |
 | --- | --- | --- | --- | --- |
-| good.js | text/javascript | Có | Same-origin | Classic script chạy |
-| wrong.js | text/plain | Không | Same-origin | Quan sát browser có từ chối MIME hay không |
-| wrong-nosniff.js | text/plain | Có | Same-origin | Bị chặn theo nosniff |
-| html-nosniff.js | text/html | Có | Same-origin | Không thực thi như script |
-| module-good.js | text/javascript | Có | Same-origin | Module chạy |
-| module-wrong.js | text/plain | Không | Same-origin | Module bị strict MIME check từ chối |
-| classic-cors.js | text/javascript | Có | ACAO cho localhost | Classic script chạy |
-| classic-no-cors.js | text/javascript | Có | Không có ACAO | Classic script có thể chạy ở no-CORS mode |
-| module-cors.js | text/javascript | Có | ACAO cho localhost | Module chạy |
-| module-no-cors.js | text/javascript | Có | Không có ACAO | Module bị CORS check chặn |
+| `good.js` | `text/javascript` | Yes | Same-origin | Classic script executes |
+| `wrong.js` | `text/plain` | No | Same-origin | Observe whether browser rejects MIME |
+| `wrong-nosniff.js` | `text/plain` | Yes | Same-origin | Blocked due to `nosniff` |
+| `html-nosniff.js` | `text/html` | Yes | Same-origin | Does not execute as script |
+| `module-good.js` | `text/javascript` | Yes | Same-origin | Module executes |
+| `module-wrong.js` | `text/plain` | No | Same-origin | Module rejected by strict MIME check |
+| `classic-cors.js` | `text/javascript` | Yes | ACAO for localhost | Classic script executes |
+| `classic-no-cors.js` | `text/javascript` | Yes | No ACAO | Classic script can execute in no-CORS mode |
+| `module-cors.js` | `text/javascript` | Yes | ACAO for localhost | Module executes |
+| `module-no-cors.js` | `text/javascript` | Yes | No ACAO | Module blocked by CORS check |
 
-Classic script sai MIME không có nosniff có lịch sử tương thích khác nhau giữa browser; ghi lại kết quả của browser/version đang kiểm thử. Không lấy trường hợp permissive làm cấu hình production. Module script luôn yêu cầu JavaScript MIME type và CORS cho cross-origin module fetch.
+Wrong-MIME classic scripts without `nosniff` have varying historical compatibility across browsers; record results for the tested browser/version. Never adopt permissive behavior as a production configuration. Module scripts always require a JavaScript MIME type and CORS for cross-origin module fetches.
 
-### 9.4. Kiểm tra JSON data block
+### 9.4. Inspect the JSON data block
 
-Trong Console, kiểm tra kết quả json-data-block xuất hiện nhưng không có script nào chạy từ nội dung JSON. Mở endpoint /data.json trực tiếp hoặc dùng fetch để xem response Content-Type là application/json.
+In Console, confirm the `json-data-block` result appears without any script executing from the JSON content. Open the `/data.json` endpoint directly or via `fetch` to see the `application/json` response `Content-Type`.
 
-Thử thay JSON trong trang bằng dữ liệu chứa chuỗi closing script; quan sát vì sao serialize JSON an toàn cho HTML là cần thiết. Không dùng payload thực thi trên site bên ngoài; lab chỉ chạy loopback.
+Try replacing the JSON in the page with data containing a closing `</script>` string; observe why HTML-safe JSON serialization is necessary. Never test executable payloads on external sites; the lab runs strictly on loopback.
 
-### 9.5. Dọn lab
+### 9.5. Clean up the lab
 
-Dừng Node process bằng Ctrl+C. Đóng tab và xóa file lab khi không còn cần. Server chỉ bind vào loopback; không expose cổng 8080/8081 ra mạng LAN hoặc Internet khi chạy thử.
+Stop the Node processes with `Ctrl+C`. Close the tab and remove the lab file when no longer needed. The servers bind only to loopback; never expose ports 8080/8081 to a LAN or the Internet during testing.
 
-## 10. Kiểm tra MIME trong pipeline và môi trường triển khai
+## 10. Verifying MIME in pipelines and deployment environments
 
-### 10.1. Kiểm tra bằng curl
+### 10.1. Inspect with curl
 
-Dùng HEAD nếu server hỗ trợ đúng method, hoặc GET với response headers:
+Use `HEAD` if the server supports the method properly, or `GET` to check response headers:
 
 ```bash
 curl -I https://app.example.test/assets/app.js
 curl -sS -D - -o /dev/null https://app.example.test/assets/app.js
 ```
 
-Xác nhận tối thiểu:
+Verify at a minimum:
 
-- Status code đúng, không bị redirect sang trang login/HTML.
-- Content-Type là JavaScript MIME type, thường text/javascript; charset=utf-8.
-- X-Content-Type-Options là nosniff.
-- Cache-Control phù hợp với asset versioned hay response động.
-- CORS header đúng nếu module/SRI cross-origin cần.
-- CORP không vô tình chặn cách nhúng được thiết kế.
-- Content-Length/Content-Encoding phù hợp với response body.
+- Status code is correct, not redirected to a login/HTML page.
+- `Content-Type` is a JavaScript MIME type, typically `text/javascript; charset=utf-8`.
+- `X-Content-Type-Options` is `nosniff`.
+- `Cache-Control` matches versioned assets or dynamic responses.
+- CORS headers are accurate if cross-origin modules/SRI require them.
+- CORP does not accidentally block intended embedding.
+- `Content-Length`/`Content-Encoding` match the response body.
 
-HEAD và GET có thể đi qua middleware hoặc cache rule khác nhau. Khi điều tra lỗi, kiểm tra cả GET thực tế của browser, redirect chain và response cuối cùng.
+`HEAD` and `GET` may pass through different middleware or cache rules. When investigating bugs, check the browser's actual `GET`, the redirect chain, and the final response.
 
-### 10.2. Kiểm tra response qua CDN và reverse proxy
+### 10.2. Inspect responses via CDNs and reverse proxies
 
-So sánh response trực tiếp từ origin với response public qua CDN/proxy. Nếu origin trả text/javascript nhưng edge trả application/octet-stream, lỗi nằm ở mapping/metadata hoặc transformation trung gian. Nếu response HIT khác MISS, kiểm tra cache metadata và purge sau khi sửa.
+Compare direct responses from the origin with public responses through the CDN/proxy. If the origin returns `text/javascript` while the edge returns `application/octet-stream`, the fault lies in intermediary mappings/metadata or transformations. If HIT responses differ from MISS, check cache metadata and purge after fixing.
 
-Đối với module graph, kiểm tra từng dependency URL. Một module có thể tải thành công nhưng import bên trong trả HTML 404/login page hoặc MIME sai. DevTools Network sẽ hiển thị URL lỗi và response Content-Type.
+For module graphs, inspect every dependency URL. A module may load successfully while an internal import returns an HTML 404/login page or wrong MIME type. DevTools Network will show the failing URL and response `Content-Type`.
 
-### 10.3. Build artifact và filename
+### 10.3. Build artifacts and filenames
 
-Dùng asset pipeline tạo file .js/.mjs từ source và xuất ra thư mục static. Không cho upload tùy ý vào cùng namespace /assets/. Dùng filename có hash để cache dài hạn; đảm bảo mapping MIME cho cả .js và .mjs sau khi build/deploy.
+Use an asset pipeline to generate `.js`/`.mjs` files from source and output them into a static directory. Never allow arbitrary uploads into the same `/assets/` namespace. Use hashed filenames for long-term caching; ensure MIME mappings exist for both `.js` and `.mjs` after build/deploy.
 
-Nếu server chỉ map .js mà quên .mjs, module có thể trả application/octet-stream. Kiểm tra MIME map của object storage/CDN và test trên đúng deployment target.
+If the server maps `.js` while forgetting `.mjs`, modules may return `application/octet-stream`. Verify object storage/CDN MIME maps and test on the actual deployment target.
 
-### 10.4. Phân biệt MIME error với lỗi JavaScript khác
+### 10.4. Distinguishing MIME errors from other JavaScript errors
 
-Console có thể báo nhiều loại lỗi:
+Console can report various error categories:
 
-| Dấu hiệu | Nguyên nhân có thể |
+| Indicator | Possible cause |
 | --- | --- |
-| Refused to execute script because MIME type is not executable | Content-Type sai hoặc nosniff/strict check chặn |
-| Failed to load module script | MIME sai, CORS lỗi, network/404 hoặc redirect |
-| CORS policy blocked | ACAO/credentials không phù hợp |
-| Integrity check failed | SRI hash không khớp resource bytes |
-| Refused to load script due to CSP | script-src/nonce/hash không cho phép |
-| SyntaxError | Response được tải nhưng source không hợp lệ |
-| 404 trả HTML | URL sai hoặc auth redirect; browser nhận document thay script |
+| `Refused to execute script because MIME type is not executable` | Wrong `Content-Type` or blocked by `nosniff`/strict check |
+| `Failed to load module script` | Wrong MIME, CORS failure, network/404, or redirect |
+| `CORS policy blocked` | Missing/mismatched ACAO/credentials |
+| `Integrity check failed` | SRI hash does not match resource bytes |
+| `Refused to load script due to CSP` | `script-src`/nonce/hash does not allow it |
+| `SyntaxError` | Response loaded but source syntax is invalid |
+| `404` returning HTML | Wrong URL or auth redirect; browser received a document instead of script |
 
-Không sửa lỗi MIME bằng cách nới CSP hoặc tắt nosniff. Xác định lớp nào từ chối và sửa header/route ở đúng nơi.
+Never fix MIME errors by relaxing CSP or disabling `nosniff`. Identify which layer rejected the resource and fix the header/route at the right place.
 
-## 11. Ma trận kiểm thử Script MIME
+## 11. Script MIME test matrix
 
-Chạy trên các browser/version trong support matrix. Với mỗi test, lưu URL, request destination, status, Content-Type, nosniff, CORS, CSP/SRI nếu có và kết quả thực thi. Không lưu token hoặc response riêng tư trong test report.
+Run against browsers/versions in your support matrix. For each test, record the URL, request destination, status, `Content-Type`, `nosniff`, CORS, CSP/SRI if present, and execution outcome. Never store tokens or private responses in test reports.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| SM-01 | Classic script có text/javascript | Thực thi thành công |
-| SM-02 | Classic script có application/javascript | Tương thích theo browser; vẫn ưu tiên text/javascript |
-| SM-03 | Classic script text/plain và nosniff | Browser chặn thực thi |
-| SM-04 | Classic script text/plain không nosniff | Ghi nhận behavior từng browser; không dựa vào permissive behavior |
-| SM-05 | Classic script application/octet-stream và nosniff | Browser chặn như script |
-| SM-06 | Classic script response text/html và nosniff | Browser chặn như script |
-| SM-07 | Module script text/javascript | Thực thi thành công |
-| SM-08 | Module script text/plain | Strict MIME check từ chối |
-| SM-09 | Module dependency có MIME sai | Module graph thất bại |
-| SM-10 | Module cross-origin có ACAO hợp lệ | Tải thành công nếu các điều kiện khác đúng |
-| SM-11 | Module cross-origin thiếu ACAO | CORS check chặn |
-| SM-12 | Classic cross-origin no-CORS | Có thể tải/thực thi; không suy ra quyền đọc response |
-| SM-13 | Classic cross-origin với crossorigin=anonymous | CORS response phải hợp lệ |
-| SM-14 | SRI hash khớp | Resource được chấp nhận |
-| SM-15 | SRI hash không khớp | Browser từ chối thực thi |
-| SM-16 | SRI cross-origin thiếu CORS | Integrity fetch thất bại |
-| SM-17 | Script bị CSP script-src chặn | Browser không thực thi |
-| SM-18 | Script nonce đúng response | Chỉ script có nonce hợp lệ được phép theo policy |
-| SM-19 | JSON data block application/json | Không thực thi như JavaScript |
-| SM-20 | JSON data block chứa closing script không escape | Test xác nhận serializer không tạo parser breakout |
-| SM-21 | Import map có type phù hợp | Browser parse map theo HTML rules |
-| SM-22 | Response header Content-Type thiếu | Behavior được ghi nhận; server sửa để khai báo rõ |
-| SM-23 | Content-Type có parameter charset UTF-8 | Essence vẫn được nhận diện đúng |
-| SM-24 | MIME type tùy biến chứa substring javascript | Không được coi là JavaScript MIME hợp lệ |
-| SM-25 | File .mjs qua CDN | Response có JavaScript MIME đúng |
-| SM-26 | User upload HTML/SVG trên app origin | Không được phục vụ inline cùng origin tin cậy |
-| SM-27 | User upload có Content-Type giả | Server dùng policy nội dung riêng, không tin client header |
-| SM-28 | File tải về có attachment/octet-stream/nosniff | Browser xử lý theo download policy |
-| SM-29 | 404/login redirect cho script URL | Pipeline phát hiện HTML/redirect thay vì JS |
-| SM-30 | CDN cache HIT và MISS | Cả hai response giữ đúng MIME/security headers |
+| SM-01 | Classic script with `text/javascript` | Executes successfully |
+| SM-02 | Classic script with `application/javascript` | Compatible by browser; still prefer `text/javascript` |
+| SM-03 | Classic script `text/plain` and `nosniff` | Browser blocks execution |
+| SM-04 | Classic script `text/plain` without `nosniff` | Record per-browser behavior; do not rely on permissive behavior |
+| SM-05 | Classic script `application/octet-stream` and `nosniff` | Browser blocks as script |
+| SM-06 | Classic script returning `text/html` and `nosniff` | Browser blocks as script |
+| SM-07 | Module script `text/javascript` | Executes successfully |
+| SM-08 | Module script `text/plain` | Strict MIME check rejects |
+| SM-09 | Module dependency with wrong MIME | Module graph fails |
+| SM-10 | Cross-origin module with valid ACAO | Loads successfully if other checks pass |
+| SM-11 | Cross-origin module missing ACAO | Blocked by CORS check |
+| SM-12 | Cross-origin classic no-CORS | Can load/execute; does not imply response read permission |
+| SM-13 | Cross-origin classic with `crossorigin=anonymous` | CORS response must be valid |
+| SM-14 | Matching SRI hash | Resource accepted |
+| SM-15 | Mismatched SRI hash | Browser refuses execution |
+| SM-16 | Cross-origin SRI missing CORS | Integrity fetch fails |
+| SM-17 | Script blocked by CSP `script-src` | Browser does not execute |
+| SM-18 | Script nonce matching response | Only scripts with valid nonces allowed by policy |
+| SM-19 | JSON data block `application/json` | Does not execute as JavaScript |
+| SM-20 | JSON data block containing unescaped closing script | Test confirms serializer prevents parser breakout |
+| SM-21 | Import map with proper `type` | Browser parses map per HTML rules |
+| SM-22 | Missing `Content-Type` response header | Behavior recorded; server fixed to declare explicitly |
+| SM-23 | `Content-Type` with `charset=utf-8` parameter | Essence is still recognized properly |
+| SM-24 | Custom MIME type containing `javascript` substring | Not treated as a valid JavaScript MIME type |
+| SM-25 | `.mjs` file via CDN | Response has valid JavaScript MIME |
+| SM-26 | User-uploaded HTML/SVG on app origin | Not served inline on the trusted origin |
+| SM-27 | User upload with forged `Content-Type` | Server uses its own content policy, ignoring client headers |
+| SM-28 | Downloadable file with `attachment`/`octet-stream`/`nosniff` | Browser follows download policy |
+| SM-29 | 404/login redirect for script URL | Pipeline detects HTML/redirect instead of JS |
+| SM-30 | CDN cache HIT and MISS | Both responses preserve valid MIME/security headers |
 
-### 11.1. Kiểm thử hồi quy khi đổi MIME mapping
+### 11.1. Regression testing when changing MIME mappings
 
-Khi thay đổi web server, CDN, object storage hoặc build pipeline, chạy lại ít nhất classic script, module script, module dependency, cross-origin module, SRI và file upload. Kiểm tra cả staging và production canary nếu quy trình phát hành cho phép.
+When changing web servers, CDNs, object storage, or build pipelines, re-run at least classic scripts, module scripts, module dependencies, cross-origin modules, SRI, and file uploads. Verify in both staging and production canary if your release workflow permits.
 
-## 12. Kiểm tra bằng DevTools
+## 12. Inspecting with DevTools
 
 ### 12.1. Network panel
 
-1. Mở DevTools → Network.
-2. Bật Preserve log và Disable cache trong lúc kiểm thử.
-3. Reload trang để tải lại script.
-4. Lọc theo JS hoặc nhập URL script.
-5. Chọn request và xem Request Headers, Response Headers, status, initiator và timing.
-6. Xác nhận Content-Type, X-Content-Type-Options, Access-Control-Allow-Origin, Cross-Origin-Resource-Policy và Cache-Control.
-7. Mở Response để kiểm tra body thực tế; chú ý response HTML login/404 bị trả nhầm dưới URL .js.
-8. Kiểm tra từng module dependency, không chỉ entry module.
+1. Open DevTools → Network.
+2. Enable **Preserve log** and **Disable cache** while testing.
+3. Reload the page to re-fetch scripts.
+4. Filter by JS or enter the script URL.
+5. Select the request and inspect Request Headers, Response Headers, status, initiator, and timing.
+6. Confirm `Content-Type`, `X-Content-Type-Options`, `Access-Control-Allow-Origin`, `Cross-Origin-Resource-Policy`, and `Cache-Control`.
+7. Open **Response** to inspect the actual body; watch for HTML login/404 responses mistakenly returned under `.js` URLs.
+8. Inspect every module dependency, not just the entry module.
 
 ### 12.2. Console
 
-Console giúp phân biệt lỗi MIME, CORS, CSP, SRI, network và syntax. Đọc URL đầy đủ của resource bị từ chối; cùng một thông báo chung có thể đến từ response khác nhau. Nếu script bị block, xem Network để biết response status và headers.
+Console helps distinguish MIME, CORS, CSP, SRI, network, and syntax errors. Read the full URL of the rejected resource; the same generic message may originate from different responses. If a script is blocked, check Network for response status and headers.
 
-### 12.3. Kiểm tra trực tiếp response
+### 12.3. Inspecting responses directly
 
-Có thể dùng Console để fetch cùng-origin script URL và xem header:
+You can use Console to fetch a same-origin script URL and inspect headers:
 
 ```javascript
 const response = await fetch("/assets/app.js", { cache: "no-store" });
@@ -843,122 +843,122 @@ console.log({
 });
 ```
 
-Fetch chỉ đọc được response nếu same-origin hoặc CORS cho phép. Request này không thay thế kiểm tra request destination script: browser có thể áp dụng MIME check khác khi resource được nạp bằng script element/module loader.
+Fetch can only read responses if same-origin or permitted by CORS. This request does not replace testing the `script` request destination: browsers can apply different MIME checks when loading resources via `<script>` elements or module loaders.
 
-### 12.4. Kiểm tra server response bằng curl
+### 12.4. Checking server responses with curl
 
-Nếu DevTools cho thấy response bị cache, dùng query cache-buster chỉ trong staging hoặc purge URL theo runbook để so sánh. Đừng thêm query tùy tiện vào production nếu query có thể thay đổi routing/cache key. Kiểm tra redirect bằng curl với và không theo redirect để biết server trả gì ở từng hop.
+If DevTools shows a cached response, use a cache-buster query string only in staging or purge the URL per runbook to compare. Do not append arbitrary query strings in production if they alter routing or cache keys. Check redirects with `curl` both following and not following redirects to see what the server returns at each hop.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common misconceptions
 
-**“File có đuôi .js thì browser sẽ chạy.”** Sai. Browser xét response, request destination, script kind và MIME policy; extension không quyết định thay cho Content-Type.
+**“If a file ends in `.js`, the browser will run it.”** False. Browsers evaluate the response, request destination, script kind, and MIME policy; extensions do not override `Content-Type`.
 
-**“Content-Type application/json có thể dùng cho JavaScript vì JSON là subset của JavaScript.”** Sai. JSON là data representation; API nên trả application/json và được parse như dữ liệu.
+**“`Content-Type: application/json` can be used for JavaScript because JSON is a subset of JavaScript.”** False. JSON is a data representation; APIs should return `application/json` and be parsed as data.
 
-**“nosniff làm mọi nội dung độc hại không thể chạy.”** Sai. Script độc hại có JavaScript MIME hợp lệ vẫn có thể chạy nếu các policy khác cho phép.
+**“`nosniff` stops all malicious content from running.”** False. Malicious scripts with a valid JavaScript MIME type can still run if other policies allow them.
 
-**“Module script và classic script có cùng MIME behavior.”** Sai. Module script áp dụng strict MIME checking và CORS mode; classic script có lịch sử tương thích khác.
+**“Module scripts and classic scripts have the same MIME behavior.”** False. Module scripts enforce strict MIME checking and CORS mode; classic scripts have a different compatibility history.
 
-**“CORS ngăn mọi cross-origin script execution.”** Sai. Classic script có thể được nhúng cross-origin ở no-CORS mode; CORS chủ yếu kiểm soát response access và module fetch.
+**“CORS blocks all cross-origin script execution.”** False. Classic scripts can be embedded cross-origin in no-CORS mode; CORS primarily governs response access and module fetches.
 
-**“Nếu script tải được từ CDN thì origin của CDN đáng tin.”** Sai. Script chạy trong context trang nhúng; CDN compromise hoặc supply-chain attack có thể ảnh hưởng ứng dụng.
+**“If a script loads from a CDN, the CDN's origin is trusted.”** False. Scripts execute in the embedding page's context; a CDN compromise or supply-chain attack impacts the application.
 
-**“SRI thay thế CSP.”** Sai. SRI xác minh bytes của resource cụ thể; CSP giới hạn nguồn/script execution policy. Hai cơ chế bổ sung nhau.
+**“SRI replaces CSP.”** False. SRI verifies the bytes of specific resources; CSP restricts allowed sources and script execution policies. Both mechanisms complement each other.
 
-**“Content-Disposition attachment là đủ để cách ly upload.”** Sai. File vẫn có thể được mở bằng ứng dụng ngoài browser; cần origin riêng, MIME đúng, nosniff và policy preview/download.
+**“`Content-Disposition: attachment` is enough to isolate uploads.”** False. Files can still be opened by applications outside the browser; separate origins, accurate MIME, `nosniff`, and preview/download policies are needed.
 
-**“nosniff chặn MIME confusion cho document và download.”** Sai. Tác dụng trực tiếp của nosniff tập trung vào script/style request; document/download cần biện pháp riêng.
+**“`nosniff` prevents MIME confusion for documents and downloads.”** False. `nosniff`'s direct effect targets `script`/`style` requests; documents and downloads require separate measures.
 
-**“JSON trong script type=application/json không có rủi ro.”** Sai. Parser HTML vẫn nhận diện closing script; serialize dữ liệu an toàn để ngăn thoát khỏi data block.
+**“JSON inside `<script type="application/json">` carries no risk.”** False. The HTML parser still recognizes closing `</script>` tags; serialize data safely to prevent breaking out of the data block.
 
-**“MIME đúng đồng nghĩa nội dung an toàn.”** Sai. Content-Type phân loại representation, không xác minh nội dung hoặc publisher.
+**“Right MIME means safe content.”** False. `Content-Type` classifies representations; it does not verify contents or publishers.
 
-## 14. Checklist triển khai Script MIME
+## 14. Script MIME deployment checklist
 
-Trước khi phát hành, xác nhận:
+Before releasing, verify:
 
-1. **JavaScript MIME:** script response dùng text/javascript; charset=utf-8.
-2. **MIME map:** .js và .mjs được map đúng ở origin, proxy, CDN và object storage.
-3. **nosniff:** trả X-Content-Type-Options: nosniff trên response phù hợp.
-4. **Module graph:** entry và mọi dependency module có MIME hợp lệ.
-5. **CORS:** module cross-origin được allowlist; credentials chỉ bật khi thực sự cần.
-6. **Classic script:** hiểu rõ no-CORS behavior và không dựa vào MIME sniffing.
-7. **SRI:** pin hash cho script CDN quan trọng và cập nhật cùng release.
-8. **CSP:** script-src dùng nonce/hash/source allowlist; không nới unsafe-inline/unsafe-eval tùy tiện.
-9. **Trusted Types:** bảo vệ DOM sink phù hợp và không tạo policy passthrough cho input không tin cậy.
-10. **JSON:** API trả application/json; không dùng JSONP cho API mới.
-11. **Data block:** serialize JSON safe-for-HTML, escape closing script breakout.
-12. **Upload:** không tin extension/MIME do client gửi; tách user content khỏi app origin.
-13. **Download:** dùng Content-Disposition attachment và MIME download phù hợp.
-14. **Preview:** HTML/SVG không tin cậy chạy trong origin riêng hoặc sandbox chặt.
-15. **CORS authorization:** server xác thực user và kiểm tra quyền; không coi CORS là auth.
-16. **CORP/COEP:** chọn policy tương thích với kiến trúc nhúng tài nguyên.
-17. **Headers:** không để CDN/proxy ghi đè Content-Type hoặc security headers ngoài ý muốn.
-18. **Cache:** asset immutable có filename hash; response MIME/security header ổn định qua HIT/MISS.
-19. **Monitoring:** log MIME mismatch, module load failure và CSP/SRI reports theo cách không chứa dữ liệu nhạy cảm.
-20. **Testing:** chạy matrix trên browser/version mục tiêu, bao gồm upload và cross-origin.
-21. **Release:** kiểm tra build artifact và response sau deploy, không chỉ config file.
-22. **Incident response:** có thể rollback asset, purge cache, revoke publisher/dependency và điều tra script đã được tải.
+1. **JavaScript MIME:** script responses use `text/javascript; charset=utf-8`.
+2. **MIME map:** `.js` and `.mjs` are mapped properly at origin, proxy, CDN, and object storage.
+3. **nosniff:** return `X-Content-Type-Options: nosniff` on appropriate responses.
+4. **Module graph:** the entry and all module dependencies have valid MIME types.
+5. **CORS:** cross-origin modules are allowlisted; credentials are enabled only when genuinely needed.
+6. **Classic scripts:** no-CORS behavior is understood and MIME sniffing is never relied upon.
+7. **SRI:** pin hashes for critical CDN scripts and update them with releases.
+8. **CSP:** `script-src` uses nonces/hashes/source allowlists; never relax `unsafe-inline`/`unsafe-eval` arbitrarily.
+9. **Trusted Types:** protect appropriate DOM sinks and never create passthrough policies for untrusted inputs.
+10. **JSON:** APIs return `application/json`; never use JSONP for new APIs.
+11. **Data blocks:** serialize JSON safely for HTML, escaping closing `</script>` breakouts.
+12. **Uploads:** never trust client-sent extensions/MIME; isolate user content from the app origin.
+13. **Downloads:** use `Content-Disposition: attachment` and appropriate download MIME types.
+14. **Previews:** untrusted HTML/SVG runs in a separate origin or strict sandbox.
+15. **CORS authorization:** servers authenticate users and check permissions; never treat CORS as auth.
+16. **CORP/COEP:** select policies compatible with the resource embedding architecture.
+17. **Headers:** prevent CDNs/proxies from unexpectedly overwriting `Content-Type` or security headers.
+18. **Cache:** immutable assets have hashed filenames; MIME/security headers stay consistent across HIT/MISS.
+19. **Monitoring:** log MIME mismatches, module load failures, and CSP/SRI reports without storing sensitive data.
+20. **Testing:** run the matrix on target browsers/versions, including uploads and cross-origin cases.
+21. **Release:** inspect build artifacts and post-deploy responses, not just config files.
+22. **Incident response:** ability to roll back assets, purge caches, revoke publishers/dependencies, and investigate loaded scripts.
 
-## 15. Câu hỏi tự kiểm tra và ghi nhớ
+## 15. Self-check questions and key takeaways
 
-**Câu 1.** MIME type khuyến nghị cho JavaScript là gì?  
-**Đáp án:** text/javascript; charset=utf-8.
+**Q1.** What is the recommended MIME type for JavaScript?  
+**Answer:** `text/javascript; charset=utf-8`.
 
-**Câu 2.** Content-Type có quyết định nội dung có an toàn không?  
-**Đáp án:** Không. Nó khai báo loại representation, không xác minh publisher hoặc mã nguồn.
+**Q2.** Does `Content-Type` determine whether content is safe?  
+**Answer:** No. It declares the representation type; it does not verify the publisher or source code.
 
-**Câu 3.** nosniff làm gì với script/style?  
-**Đáp án:** Ngăn một số đường MIME sniffing và chặn response có MIME không phù hợp với request destination script/style.
+**Q3.** What does `nosniff` do for scripts/styles?  
+**Answer:** Prevents certain MIME sniffing paths and blocks responses whose MIME does not match `script`/`style` request destinations.
 
-**Câu 4.** Module script có strict MIME check không?  
-**Đáp án:** Có. Response phải có JavaScript MIME type.
+**Q4.** Do module scripts have strict MIME checking?  
+**Answer:** Yes. Responses must have a JavaScript MIME type.
 
-**Câu 5.** Module script cross-origin cần gì?  
-**Đáp án:** CORS response hợp lệ cho origin gọi; mọi dependency cross-origin cũng cần thỏa.
+**Q5.** What do cross-origin module scripts require?  
+**Answer:** A valid CORS response for the calling origin; every cross-origin dependency must also satisfy this.
 
-**Câu 6.** Classic script cross-origin mặc định có cần ACAO không?  
-**Đáp án:** Không trong no-CORS mode thông thường; nhưng response access, crossorigin mode và SRI có yêu cầu CORS riêng.
+**Q6.** Do cross-origin classic scripts require ACAO by default?  
+**Answer:** Not in standard no-CORS mode; however, response access, `crossorigin` mode, and SRI have separate CORS requirements.
 
-**Câu 7.** SRI xác minh điều gì?  
-**Đáp án:** Bytes tải về khớp hash integrity đã khai báo.
+**Q7.** What does SRI verify?  
+**Answer:** That downloaded bytes match the declared integrity hash.
 
-**Câu 8.** JSON có nên trả text/javascript không?  
-**Đáp án:** Không. JSON nên trả application/json và được parse như dữ liệu.
+**Q8.** Should JSON be returned as `text/javascript`?  
+**Answer:** No. JSON should return `application/json` and be parsed as data.
 
-**Câu 9.** Vì sao JSON trong script data block vẫn cần escape?  
-**Đáp án:** HTML parser vẫn nhận diện closing script và có thể kết thúc element sớm.
+**Q9.** Why does JSON inside a script data block still require escaping?  
+**Answer:** The HTML parser still recognizes closing `</script>` and can terminate the element prematurely.
 
-**Câu 10.** nosniff có ngăn XSS nếu script độc hại trả text/javascript không?  
-**Đáp án:** Không. MIME hợp lệ vẫn có thể thực thi; cần phòng vệ injection, CSP, Trusted Types và kiểm soát nguồn script.
+**Q10.** Does `nosniff` prevent XSS if a malicious script returns `text/javascript`?  
+**Answer:** No. Valid MIME scripts can still execute; injection defenses, CSP, Trusted Types, and script source controls are needed.
 
-**Câu 11.** Vì sao user upload cần origin riêng?  
-**Đáp án:** Để nội dung không tin cậy không chạy trong security principal/session của ứng dụng chính.
+**Q11.** Why do user uploads need a separate origin?  
+**Answer:** So untrusted content does not execute under the main application's security principal/session.
 
-**Câu 12.** Content-Disposition attachment có thay thế origin isolation không?  
-**Đáp án:** Không. Nó hỗ trợ download behavior nhưng không phải ranh giới bảo mật đầy đủ.
+**Q12.** Does `Content-Disposition: attachment` replace origin isolation?  
+**Answer:** No. It assists download behavior but is not a complete security boundary.
 
-**Câu 13.** CORP same-origin ảnh hưởng gì tới script CDN?  
-**Đáp án:** Có thể chặn resource được nhúng cross-origin trong no-CORS mode; policy phải phù hợp kiến trúc.
+**Q13.** How does `CORP: same-origin` affect CDN scripts?  
+**Answer:** It can block resources embedded cross-origin in no-CORS mode; policies must align with the architecture.
 
-**Câu 14.** Vì sao cần kiểm tra module dependency?  
-**Đáp án:** Mỗi module được fetch riêng và một dependency có MIME/CORS sai có thể làm cả module graph thất bại.
+**Q14.** Why inspect module dependencies?  
+**Answer:** Each module is fetched independently, and one dependency with wrong MIME/CORS can break the entire module graph.
 
-**Câu 15.** Khi Console báo MIME mismatch, nên sửa ở đâu?  
-**Đáp án:** Kiểm tra response cuối cùng và sửa mapping/header ở origin, proxy, CDN hoặc object storage; không tắt nosniff để che lỗi.
+**Q15.** When Console reports a MIME mismatch, where should you fix it?  
+**Answer:** Inspect the final response and fix the mapping/header at the origin, proxy, CDN, or object storage; never disable `nosniff` to hide the error.
 
-Script MIME là một phần của contract giữa server và browser. Server phải khai báo đúng representation, browser kiểm tra theo loại script và request destination, còn ứng dụng phải bảo vệ nội dung trước khi nó trở thành mã thực thi. text/javascript và nosniff là baseline cần có; module script còn yêu cầu strict MIME và CORS khi cross-origin.
+Script MIME is part of the contract between the server and the browser. The server must accurately declare the representation, the browser validates based on script kind and request destination, and the application must protect content before it becomes executable code. `text/javascript` and `nosniff` are the required baseline; module scripts additionally require strict MIME and CORS when cross-origin.
 
-MIME đúng không làm mã an toàn. Hãy kết hợp CSP, SRI, Trusted Types, output encoding, authorization và origin isolation cho user content. Kiểm tra response thực tế sau CDN/proxy và mọi dependency của module graph.
+Correct MIME does not make code safe. Combine CSP, SRI, Trusted Types, output encoding, authorization, and origin isolation for user content. Verify actual responses behind CDNs/proxies and across all dependencies in module graphs.
 
-**Browser chỉ nên thực thi resource khi loại nội dung, nguồn tải và nội dung thực tế đều phù hợp với chính sách của ứng dụng.**
+**The browser should only execute a resource when its content type, loading origin, and actual content all comply with the application's policy.**
 
-### Tài liệu tham khảo
+### References
 
 - [WHATWG — MIME Sniffing Standard](https://mimesniff.spec.whatwg.org/).
 - [WHATWG — HTML Standard: The script element](https://html.spec.whatwg.org/multipage/scripting.html#the-script-element).
 - [WHATWG — Fetch Standard](https://fetch.spec.whatwg.org/).
-- [IETF RFC 9239 — Updates to ECMAScript Media Types](https://www.rfc-editor.org/rfc/rfc9239).
+- [IETF RFC 9239 — Updates to ECMAScript Media Types](https://www.rfc-editor.org/rfc/rfc9239.html).
 - [MDN — MIME types](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/MIME_types).
 - [MDN — X-Content-Type-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Content-Type-Options).
 - [MDN — JavaScript modules](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules).

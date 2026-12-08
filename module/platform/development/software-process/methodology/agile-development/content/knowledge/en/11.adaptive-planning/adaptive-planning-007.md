@@ -1,508 +1,508 @@
-# Dành năng lực cho kiểm thử, tích hợp, bảo trì và việc phát sinh
+# Allocating Capacity for Testing, Integration, Maintenance, and Emergent Work
 
-## 1. Vì sao kế hoạch Agile phải tính cả công việc không tạo tính năng mới?
+## 1. Why Must Agile Plans Account for Non-Feature Work?
 
-Một nhóm phát triển nền tảng học trực tuyến vừa chọn các user story cho hai tuần tới: tìm khóa học, đăng ký khóa và nhận email xác nhận. Nếu chỉ tính thời gian viết mã cho ba tính năng, nhóm dễ cho rằng toàn bộ năng lực đã được sử dụng hết và mọi việc còn lại có thể xử lý “khi rảnh”. Nhưng để người học sử dụng ổn định, nhóm còn phải kiểm thử hành vi, tích hợp các thành phần, sửa lỗi, vận hành hệ thống, cập nhật phụ thuộc và xử lý những sự cố không thể dự đoán chính xác.
+A team building an online learning platform just selected user stories for the next two weeks: course search, course enrollment, and confirmation emails. If the team only counts coding time for those three features, it easily assumes all capacity is used up and everything else can wait "until we have spare time." Yet for learners to use the product reliably, the team also needs behavioral testing, component integration, bug fixing, system operations, dependency updates, and handling unpredictable incidents.
 
-Nếu không dành năng lực cho các công việc này, những điều sau thường xuất hiện:
+Without reserving capacity for these activities, the following commonly happens:
 
-- Phần lập trình được báo “xong”, nhưng kiểm thử và tích hợp phải dồn về cuối đợt.
-- Nhiều hạng mục chưa đạt **Definition of Done** (DoD), dù báo cáo tiến độ có vẻ tốt.
-- Mỗi lỗi production hoặc yêu cầu hỗ trợ lại kéo thành viên khỏi công việc đã lên kế hoạch.
-- Nhóm thường xuyên làm thêm giờ để bù phần việc vốn đã biết là sẽ xảy ra.
-- Việc bảo trì phòng ngừa bị hoãn, khiến thay đổi về sau chậm, đắt và rủi ro hơn.
+- Coding is reported "done," while testing and integration pile up at the end of the cycle.
+- Many items fail to meet the **Definition of Done** (DoD), even though progress reports look healthy.
+- Every production defect or support request pulls members away from planned work.
+- The team regularly works overtime to cover work that was predictable from the start.
+- Preventive maintenance gets deferred, making future changes slower, costlier, and riskier.
 
-**Lập kế hoạch thích ứng** (*adaptive planning*) là cách tạo kế hoạch đủ rõ để phối hợp, đồng thời giữ khả năng điều chỉnh khi có phản hồi mới hoặc thông tin ngoài dự kiến. Với module **AGILE_DEVELOPMENT**, mục tiêu là giao sản phẩm có giá trị theo từng phần tăng dần, nhận phản hồi sớm và liên tục cải tiến. Muốn làm được điều đó, kế hoạch phải phản ánh **toàn bộ năng lực cần để giao giá trị an toàn**, không chỉ thời gian gõ mã cho chức năng mới.
+**Adaptive planning** is creating a plan clear enough to coordinate while retaining the ability to adjust when new feedback or unexpected facts arrive. For the **AGILE_DEVELOPMENT** module, the aim is delivering valuable software incrementally, gathering early feedback, and improving continuously. To achieve that, plans must reflect **all capacity required to deliver value safely**, not only coding hours for new features.
 
-Một nguyên tắc thực dụng:
+A pragmatic rule:
 
-> **Lập kế hoạch cho công việc hoàn tất từ đầu đến cuối, bảo trì có chủ đích và phần bất định có khả năng xuất hiện; khi thực tế thay đổi, điều chỉnh phạm vi và thứ tự ưu tiên một cách minh bạch.**
+> **Plan for end-to-end completion work, deliberate maintenance, and likely uncertainty; when reality changes, adjust scope and priority order transparently.**
 
-Điều này không có nghĩa dự trữ một tỷ lệ phần trăm giống nhau cho mọi đội, cũng không có nghĩa kiểm thử hay sửa lỗi chỉ được thực hiện khi còn phần dự phòng. **Kiểm thử và tích hợp cần thiết để đạt DoD là một phần của chính công việc phải hoàn thành.**
+This does not mean keeping an identical reserve percentage across every team, nor doing testing or bug fixes only if buffer remains. **The testing and integration required to reach DoD are part of the core work itself.**
 
-## 2. Phân loại công việc để không bị bỏ sót
+## 2. Classifying Work So Nothing Gets Missed
 
-Một kế hoạch đáng tin cậy bắt đầu bằng việc nhìn thấy các loại nhu cầu đang dùng chung năng lực.
+A reliable plan starts by making visible all demand categories sharing team capacity.
 
-| Loại công việc | Ví dụ trên nền tảng học trực tuyến | Cách phản ánh trong kế hoạch |
+| Work Category | Example on Online Learning Platform | How to Reflect in Planning |
 | --- | --- | --- |
-| **Tạo năng lực sản phẩm** | Người học đăng ký được khóa học | Ước lượng lát cắt hoàn chỉnh, gồm triển khai, review, kiểm thử và tích hợp theo DoD |
-| **Kiểm thử và bảo đảm chất lượng** | Kiểm tra đăng ký trùng, phân quyền, các luồng thanh toán lỗi | Tính trong công việc liên quan hoặc công việc chất lượng riêng khi có mục tiêu độc lập |
-| **Tích hợp và phát hành** | Tích hợp API với giao diện, kiểm tra dữ liệu và pipeline, chuẩn bị triển khai | Tính rõ trong từng phần tăng dần hoặc trong hoạt động phát hành có phạm vi xác định |
-| **Bảo trì khắc phục** | Sửa lỗi gửi email xác nhận bị thất bại | Xếp ưu tiên theo tác động; dự kiến phần năng lực nếu thường xuyên xảy ra |
-| **Bảo trì phòng ngừa / nâng cấp** | Cập nhật thư viện hết hỗ trợ, nâng cấp chứng chỉ, cải thiện cảnh báo | Đặt vào backlog hoặc kế hoạch vận hành, cấp năng lực có chủ đích |
-| **Hỗ trợ và vận hành thường kỳ** | Hỗ trợ sự cố tài khoản, trả lời yêu cầu bộ phận chăm sóc khách hàng | Dựa trên lịch trực, thống kê và tải công việc thực tế |
-| **Khám phá và giảm rủi ro** | Thử với người dùng, làm rõ quy tắc hoàn tiền, thử tích hợp bên thứ ba | Nêu kết quả cần học, giới hạn thời gian và quyết định tiếp theo |
-| **Việc phát sinh khó dự đoán** | Đứt kết nối dịch vụ, lỗi nghiêm trọng, yêu cầu pháp lý khẩn | Có chính sách phân loại, phần năng lực dự phòng và cách điều chỉnh ưu tiên |
-| **Phối hợp và cải tiến** | Review, lập kế hoạch, retrospective, đào tạo cần thiết | Tính vào tính sẵn có và năng lực thực tế, không giả định là thời gian miễn phí |
+| **Building product capabilities** | Learner can enroll in a course | Estimate complete slice, including coding, review, testing, and integration per DoD |
+| **Testing and quality assurance** | Checking duplicate enrollment, permissions, failed payment flows | Included inside related work items or separate quality work when having an independent goal |
+| **Integration and release** | Integrating APIs with UI, checking data and pipelines, release prep | Counted explicitly inside increments or scoped release activities |
+| **Corrective maintenance** | Fixing failed confirmation email delivery | Prioritized by impact; reserve capacity if occurring regularly |
+| **Preventive maintenance / upgrades** | Updating end-of-life libraries, renewing certs, improving alerts | Placed in backlog or ops plan with intentional capacity |
+| **Routine support and operations** | Account incident support, answering customer-service requests | Based on rotation schedules, statistics, and actual workload |
+| **Discovery and risk reduction** | User trials, clarifying refund rules, testing third-party integrations | State learning outcome, timebox, and next decision |
+| **Unpredictable emergent work** | Service outages, severe defects, urgent regulatory demands | Have triage policies, reserve capacity, and reprioritization paths |
+| **Coordination and improvement** | Reviews, planning, retrospectives, needed training | Factor into availability and real capacity; do not assume it is free time |
 
-Hai lưu ý khi sử dụng bảng:
+Two cautions when using this table:
 
-1. **Tránh tính hai lần.** Nếu kiểm thử tích hợp của story đã nằm trong ước lượng hoàn tất story, không trừ lại toàn bộ thời gian đó dưới một khoản “kiểm thử chung”. Ngược lại, nếu có đợt nâng cấp hạ tầng độc lập thì cần thể hiện công việc ấy rõ ràng.
-2. **Phân loại để quản lý, không để dựng rào cản.** Một lỗi nghiêm trọng có thể liên quan chất lượng, vận hành và bảo trì cùng lúc. Điều quan trọng là biết ai xử lý, ảnh hưởng đến mục tiêu nào và nguồn năng lực đến từ đâu.
+1. **Avoid double-counting.** If a story's integration testing is already inside the story estimate, do not subtract that same time again under a general "testing bucket." Conversely, an independent infrastructure upgrade should be represented explicitly.
+2. **Classify to manage, not to build silos.** A severe defect can involve quality, operations, and maintenance at once. What matters is knowing who handles it, which goal is impacted, and where capacity comes from.
 
-## 3. Năng lực, khối lượng công việc và cam kết là ba khái niệm khác nhau
+## 3. Capacity, Workload, and Commitment Are Three Different Things
 
-**Năng lực (capacity)** là nguồn lực thực sự có thể dành cho công việc trong một khoảng thời gian, có xét nghỉ phép, trách nhiệm vận hành, phối hợp và những giới hạn khác.
+**Capacity** is the resources genuinely available for work over a period, accounting for leave, operational duties, coordination, and other limits.
 
-**Khối lượng công việc (workload/demand)** là toàn bộ nhu cầu đang chờ hoặc có khả năng xuất hiện.
+**Workload / demand** is all pending or likely incoming work.
 
-**Cam kết hoặc dự báo phạm vi** là quyết định nhóm và các bên liên quan thống nhất trên cơ sở mục tiêu, năng lực, rủi ro và điều còn chưa chắc chắn. Trong Scrum, **Sprint Goal** là cam kết của Sprint Backlog; danh sách Product Backlog Item được chọn là phần dự báo và kế hoạch có thể làm rõ hoặc thương lượng lại theo các quy tắc Scrum, chứ không phải lời cam kết cứng từng chi tiết bất kể thông tin mới.
+**Commitment or scope forecast** is what the team and stakeholders agree upon based on goals, capacity, risks, and remaining uncertainties. In Scrum, the **Sprint Goal** is the commitment of the Sprint Backlog; selected Product Backlog Items form a forecast and plan that can be clarified or renegotiated under Scrum rules, rather than a rigid promise on every detail regardless of new facts.
 
-Ba đại lượng không được coi là đồng nhất:
+These three must never be treated as identical:
 
 ~~~text
-Nhu cầu công việc: có thể lớn hơn rất nhiều năng lực
-        ↓ ưu tiên + chia nhỏ + xử lý phụ thuộc
-Năng lực thực tế: bị giới hạn bởi con người, thời gian và hệ thống
-        ↓ lựa chọn với mức bất định hợp lý
-Kế hoạch: mục tiêu, phạm vi dự kiến, chất lượng và cơ chế thích ứng
+Work demand: may vastly exceed capacity
+        | prioritize + split + handle dependencies
+Actual capacity: bounded by people, time, and systems
+        | select with appropriate uncertainty
+Plan: goal, projected scope, quality, and adaptation mechanism
 ~~~
 
-Một nhóm “bận 100%” không đồng nghĩa có dòng giao hàng tốt. Khi mọi người đều làm quá nhiều hạng mục, công việc chờ review và kiểm thử có thể tăng, thời gian hoàn thành kéo dài. Mục tiêu nên là **hoàn tất các lát cắt giá trị theo chất lượng đã thống nhất với nhịp có thể duy trì**, không phải làm đầy lịch của từng người.
+A team "100% busy" does not equal healthy delivery flow. When everyone works on too many items at once, items waiting for review and testing grow and completion times stretch. The goal should be **finishing value slices at agreed quality at a sustainable pace**, not packing every calendar slot.
 
-### 3.1. Ước lượng công việc đến khi thật sự Done
+### 3.1. Estimating Work Until It Is Truly Done
 
-Giả sử story “Người học đăng ký một khóa miễn phí” có các hoạt động:
+Suppose the story "Learner enrolls in a free course" involves these activities:
 
-| Hoạt động cần thiết | Ước lượng minh họa |
+| Needed Activity | Illustrative Estimate |
 | --- | ---: |
-| Làm rõ điều kiện đăng ký và ví dụ chấp nhận | 0,5 người-ngày |
-| Thực hiện giao diện, xử lý nghiệp vụ và dữ liệu | 2 người-ngày |
-| Review, điều chỉnh và tích hợp với hệ thống hiện có | 1 người-ngày |
-| Kiểm thử hành vi, lỗi, phân quyền và hồi quy phù hợp | 1,5 người-ngày |
-| Kiểm tra sẵn sàng vận hành và phần tài liệu cần thiết theo DoD | 0,5 người-ngày |
-| **Tổng công sức tham khảo để hoàn tất** | **5,5 người-ngày** |
+| Clarify enrollment conditions and acceptance examples | 0.5 person-days |
+| Implement UI, business logic, and data layer | 2 person-days |
+| Review, adjust, and integrate with existing system | 1 person-day |
+| Test behavior, errors, permissions, and needed regressions | 1.5 person-days |
+| Verify ops readiness and docs required by DoD | 0.5 person-days |
+| **Total reference effort to finish** | **5.5 person-days** |
 
-Đây là ví dụ ước lượng **công sức**, không phải khẳng định story sẽ hoàn thành sau đúng 5,5 ngày theo lịch. Một người kiểm thử có thể chỉ sẵn sàng ở một số thời điểm; hệ thống tích hợp có thể bị chặn; một số hoạt động diễn ra song song. Thời gian giao hàng thực tế chịu ảnh hưởng của phụ thuộc, hàng đợi và mức bất định.
+This is an **effort** estimate, not a claim the story finishes in exactly 5.5 calendar days. A tester may be available only at certain times; the integration environment may be blocked; some tasks run concurrently. Actual calendar delivery time depends on dependencies, queues, and uncertainty.
 
-Nhóm không nhất thiết phải tách mọi story thành bảng ngày công như trên. Nếu dùng story point hoặc throughput để dự báo, vẫn phải đảm bảo dữ liệu quá khứ và cách xác định Done **đã bao gồm công việc chất lượng**, không chỉ phần lập trình.
+Teams do not have to split every story into a person-day table like above. If using story points or throughput for forecasting, ensure historical data and Done definitions **already include quality work**, not just coding.
 
-### 3.2. Năng lực không hoàn toàn hoán đổi giữa các vai trò
+### 3.2. Capacity Is Not Fully Interchangeable Across Roles
 
-Ví dụ năm thành viên có tổng 25 người-ngày khả dụng không có nghĩa người kiểm thử, chuyên gia bảo mật hoặc người có quyền triển khai đều có thể được thay thế bởi những thành viên khác ngay lập tức.
+For instance, five members having 25 available person-days does not mean a tester, security specialist, or deployment owner can be substituted instantly by any other teammate.
 
-Nhóm nên xem thêm:
+The team should also check:
 
-- Ai hiểu quy tắc nghiệp vụ cần xác nhận?
-- Người nào có quyền truy cập môi trường hoặc phê duyệt thay đổi?
-- Luồng công việc đang nghẽn ở review, kiểm thử hay tích hợp?
-- Việc hỗ trợ khẩn cấp có kéo đúng chuyên gia then chốt khỏi một phần tăng dần không?
-- Cộng tác cặp, học chéo hoặc tự động hóa có thể giảm phụ thuộc trong tương lai không?
+- Who understands the business rules needing confirmation?
+- Who holds environment permissions or change approvals?
+- Is the workflow bottlenecked at review, testing, or integration?
+- Will urgent support pull the sole key specialist off an increment?
+- Can pairing, cross-training, or automation cut dependencies in the future?
 
-Chính vì thế, cộng tổng số ngày công chỉ là **điểm khởi đầu**. Kế hoạch còn cần kiểm tra ràng buộc kỹ năng, thời điểm sẵn sàng và khả năng tích hợp thực tế.
+Summing total person-days is therefore only a **starting point**. Plans must also check skill constraints, timing availability, and real integration readiness.
 
-## 4. Một ví dụ phân bổ năng lực trong hai tuần
+## 4. A Two-Week Capacity Allocation Example
 
-Giả sử nhóm có **5 người** trong giai đoạn **10 ngày làm việc**. Các số liệu sau hoàn toàn giả định để minh họa phương pháp:
+Suppose a team of **5 people** works across **10 working days**. All numbers below are purely hypothetical to illustrate the method:
 
-| Khoản tính năng lực | Người-ngày |
+| Capacity Line Item | Person-Days |
 | --- | ---: |
-| Tổng thời gian theo lịch: 5 × 10 | 50 |
-| Nghỉ phép và vắng mặt đã biết | −4 |
-| Phối hợp định kỳ, lập kế hoạch, làm rõ và cải tiến ngoài hạng mục riêng | −6 |
-| Hỗ trợ vận hành thường kỳ có thể dự đoán | −6 |
-| Dự phòng cho sự cố hoặc việc phát sinh chưa biết | −6 |
-| **Năng lực dự kiến có thể phân cho công việc đã lên kế hoạch** | **28** |
+| Total calendar time: 5 × 10 | 50 |
+| Known leave and absences | −4 |
+| Recurring coordination, planning, refinement, improvement outside specific items | −6 |
+| Predictable routine operational support | −6 |
+| Reserve for incidents or unknown emergent work | −6 |
+| **Projected capacity allocatable to planned work** | **28** |
 
-Nhóm có thể phân bổ **28 người-ngày** như sau:
+The team can allocate the **28 person-days** as follows:
 
-| Nhóm công việc đã lên kế hoạch | Người-ngày | Định nghĩa hoàn tất |
+| Planned Work Group | Person-Days | Definition of Done |
 | --- | ---: | --- |
-| Lát cắt giá trị mới, bao gồm toàn bộ review, kiểm thử, tích hợp cần thiết | 18 | Các hạng mục đáp ứng tiêu chí và DoD |
-| Bảo trì phòng ngừa và nâng cấp cần thiết | 7 | Rủi ro hoặc vấn đề bảo trì được xử lý, có bằng chứng kiểm tra |
-| Khám phá nhu cầu và giảm rủi ro kỹ thuật | 3 | Có kết luận và quyết định tiếp theo có thể hành động |
-| **Tổng** | **28** | |
+| New value slices, including all needed review, testing, integration | 18 | Items meet criteria and DoD |
+| Preventive maintenance and required upgrades | 7 | Risks or maintenance issues resolved with test evidence |
+| Demand discovery and technical risk reduction | 3 | Conclusions reached and actionable next decisions made |
+| **Total** | **28** | |
 
-**Giải thích quan trọng:**
+**Key clarifications:**
 
-- **6 ngày dự phòng** là năng lực dành cho sự không chắc chắn, **không phải 6 ngày mặc định phải tiêu hết**. Nếu việc phát sinh ít hơn dự kiến, nhóm có thể kéo thêm hạng mục nhỏ có giá trị hoặc cải tiến đã chuẩn bị, phù hợp mục tiêu và chính sách làm việc.
-- **18 ngày cho năng lực mới đã bao gồm kiểm thử và tích hợp cần thiết**. Không được lên kế hoạch 18 ngày viết mã rồi hy vọng kiểm thử làm vào thời gian khác.
-- **7 ngày bảo trì** thể hiện phần công việc đã biết có mục đích rõ, khác với 6 ngày dự phòng sự cố khó dự đoán. Nếu đợt đó có lỗi nghiêm trọng cần sửa, việc ưu tiên lại phải xét tác động thực tế.
-- **3 ngày khám phá** có thể tạo giá trị bằng cách giúp tránh đầu tư sai hướng, nhưng cần mô tả câu hỏi học hỏi và kết quả bàn giao.
-- Nếu một chuyên gia cần thiết không có thời gian đúng lúc, dù tổng 28 người-ngày vẫn còn, kế hoạch có thể phải thay đổi.
+- **6 reserve days** cover uncertainty—**not 6 days meant to be spent by default**. If fewer emergencies arise, the team can pull a small prepared valuable item or improvement aligned with goals and policies.
+- **18 days for new capabilities already includes necessary testing and integration.** Never plan 18 days of coding hoping testing happens in leftover time.
+- **7 maintenance days** represent known, purposeful work, distinct from the 6-day reserve for unpredictable incidents. If a critical bug hits during the cycle, reprioritize based on real impact.
+- **3 discovery days** add value by preventing misguided investment, yet need clear learning questions and outputs.
+- If a required specialist lacks availability when needed, the plan may still need adjustment even if total 28 person-days remain.
 
-**Không có tỷ lệ dự phòng chuẩn áp dụng cho mọi nhóm.** Phần 6/50 trong ví dụ chỉ minh họa tính toán. Nhóm cần điều chỉnh từ dữ liệu thực tế: số lần sự cố, phân bố công việc hỗ trợ, mùa cao điểm, thay đổi sản phẩm và mức độ rủi ro.
+**No universal reserve ratio fits every team.** The 6/50 share above merely illustrates arithmetic. Teams must tune reserves from real data: incident frequency, support distribution, peak seasons, product churn, and risk levels.
 
-### 4.1. Công thức tư duy và giới hạn
+### 4.1. Thinking Formula and Its Limits
 
-Có thể biểu diễn ở mức đơn giản:
+At a simple level:
 
 \[
-\text{Năng lực lập kế hoạch}
-= \text{Năng lực theo lịch}
-- \text{Vắng mặt}
-- \text{Trách nhiệm cố định}
-- \text{Công việc hỗ trợ dự kiến}
-- \text{Dự phòng biến động}
+\text{Planning capacity}
+= \text{Calendar capacity}
+- \text{Absences}
+- \text{Fixed responsibilities}
+- \text{Expected support work}
+- \text{Variability reserve}
 \]
 
-Đây là **công thức quản lý năng lực**, không phải phương trình dự báo chính xác năng suất. Các khoản trừ phải được định nghĩa sao cho **không trùng lặp**, và công việc hoàn tất vẫn phải được ước lượng từ đầu đến cuối.
+This is a **capacity management formula**, not an exact productivity equation. Deductions must be defined so they **do not overlap**, and completion work must still be estimated end-to-end.
 
-Nếu nhóm đã dùng dữ liệu throughput lịch sử có bao gồm công việc hỗ trợ và ngày nghỉ, không nên máy móc trừ toàn bộ các khoản đó thêm lần nữa. Có thể sử dụng một trong hai cách nhất quán: **dự báo theo năng lực phân bổ** hoặc **dự báo theo hiệu quả giao hàng thực tế**, rồi điều chỉnh khi bối cảnh thay đổi.
+If a team already uses historical throughput that naturally reflects support work and leave, do not mechanically subtract all those items a second time. Pick one consistent method: **allocated capacity forecasting** or **actual delivery-rate forecasting**, adjusting when context shifts.
 
-## 5. Dành năng lực cho kiểm thử từ sớm
+## 5. Reserving Capacity for Early Testing
 
-Kiểm thử là hoạt động đưa ra thông tin về rủi ro, chất lượng và sự phù hợp của sản phẩm. Kiểm thử không chỉ diễn ra sau khi lập trình viên thông báo hoàn tất.
+Testing provides information on risk, quality, and product fitness. Testing does not start only after developers announce coding is done.
 
-### 5.1. Kiểm thử trong toàn bộ vòng đời story
+### 5.1. Testing Across the Entire Story Lifecycle
 
-| Thời điểm | Hoạt động có thể làm | Lợi ích |
+| Stage | Possible Activities | Benefit |
 | --- | --- | --- |
-| **Khi làm rõ backlog** | Đặt ví dụ Given–When–Then, trường hợp biên, dữ liệu và rủi ro cần kiểm tra | Giảm hiểu nhầm yêu cầu |
-| **Khi thiết kế giải pháp** | Xem khả năng kiểm thử, xử lý lỗi, quyền truy cập và khả năng quan sát | Tránh tạo kiến trúc khó kiểm chứng |
-| **Khi triển khai** | Kiểm thử đơn vị, kiểm thử thành phần, kiểm tra thay đổi mã | Phát hiện lỗi gần nơi phát sinh |
-| **Khi tích hợp** | Kiểm tra hợp đồng API, dữ liệu, phân quyền và các luồng xuyên hệ thống | Tìm sai khác giữa các thành phần |
-| **Trước khi coi là Done** | Đối chiếu acceptance criteria, hồi quy và tiêu chuẩn DoD | Bảo đảm Increment đủ chất lượng |
-| **Sau khi phát hành** | Giám sát lỗi, phản hồi người dùng, số liệu sử dụng | Phát hiện rủi ro chỉ lộ ra trong môi trường thật |
+| **Backlog clarification** | Draft Given–When–Then examples, edge cases, data, and risks to check | Cuts requirement misunderstandings |
+| **Solution design** | Check testability, error handling, permissions, and observability | Avoids building hard-to-verify architecture |
+| **Implementation** | Unit tests, component tests, code change checks | Catches bugs near their origin |
+| **Integration** | Verify API contracts, data, permissions, and cross-system flows | Exposes mismatches between components |
+| **Before marking Done** | Check against acceptance criteria, regressions, and DoD standards | Ensures Increment meets quality |
+| **Post-release** | Error monitoring, user feedback, usage telemetry | Catches risks visible only in production |
 
-Ví dụ story đăng ký khóa học cần được kiểm tra cả trường hợp nhấn “Đăng ký” hai lần, mất kết nối khi gửi yêu cầu, người dùng không đủ quyền và hệ thống báo thành công khi dữ liệu chưa được lưu. Đợi đến cuối Sprint mới nghĩ tới những tình huống này có thể khiến kiến trúc và UI phải sửa gấp.
+For example, the enrollment story must test double-clicking "Enroll," connection loss on submit, unauthorized users, and ensuring success is not shown before data persists. Waiting until Sprint end to think of these cases can force rushed fixes to architecture and UI.
 
-### 5.2. Ưu tiên kiểm thử theo rủi ro
+### 5.2. Risk-Based Test Prioritization
 
-Không phải mọi thay đổi cần cùng một số bộ kiểm thử. Cần cân nhắc:
+Not every change needs identical test suites. Weigh:
 
-- Mức thiệt hại nếu lỗi xảy ra, như thanh toán trùng hoặc lộ dữ liệu người học.
-- Tần suất người dùng thực hiện hành vi.
-- Độ phức tạp tích hợp và mức thay đổi của các thành phần phụ thuộc.
-- Lịch sử lỗi, mức độ dễ quan sát và khả năng khôi phục.
-- Yêu cầu an toàn, bảo mật, tiếp cận và tiêu chuẩn tổ chức.
+- Damage if a bug occurs, such as double billing or exposing learner data.
+- How often users execute the behavior.
+- Integration complexity and churn across dependent components.
+- Defect history, observability, and recoverability.
+- Safety, security, accessibility, and organizational compliance standards.
 
-**Kiểm thử theo rủi ro không đồng nghĩa bỏ kiểm thử để chạy kịp tiến độ.** Mục tiêu là chọn cách kiểm chứng phù hợp; những chuẩn bắt buộc trong DoD và ràng buộc bên ngoài vẫn phải được đáp ứng.
+**Risk-based testing does not mean skipping tests to hit schedules.** The goal is picking suitable verification methods; mandatory DoD standards and external obligations must still be met.
 
-### 5.3. Nếu kiểm thử bị nghẽn thì thay đổi dòng làm việc
+### 5.3. If Testing Bottlenecks, Change Workflow
 
-Giả sử cuối Sprint có tám story “code xong” nhưng một người kiểm thử chỉ có thể kiểm tra đầy đủ hai story. Gọi tám story này là “gần Done” không tạo ra Increment hoàn tất.
+Suppose near Sprint end eight stories are "code-complete" while one tester can thoroughly verify only two. Calling all eight "almost Done" creates zero finished Increments.
 
-Nhóm có thể:
+The team can:
 
-1. Giảm số story mở đồng thời, ưu tiên **cùng hoàn tất** các story đang chờ.
-2. Chia story theo **lát cắt dọc**, tích hợp và kiểm thử từng phần nhỏ.
-3. Để Developers cùng chịu trách nhiệm chất lượng, hỗ trợ thiết lập kiểm thử và sửa lỗi sớm; không xem kiểm thử là việc riêng một chức danh.
-4. Tự động hóa các kiểm tra lặp lại khi chi phí bảo trì hợp lý.
-5. Làm rõ thời điểm cần người có chuyên môn kiểm thử, thay vì dồn yêu cầu review vào một ngày cuối.
+1. Reduce concurrently open stories; prioritize **finishing together** waiting stories.
+2. Split stories into **vertical slices**, integrating and testing small increments.
+3. Have Developers share quality accountability, supporting test setup and early bug fixes rather than treating testing as one job title's sole duty.
+4. Automate repetitive checks where maintenance cost makes sense.
+5. Clarify early when testing expertise is needed, rather than dumping review requests on the final day.
 
-**Không nên giải quyết nghẽn bằng cách tự ý hạ DoD** hoặc tuyên bố kiểm thử hồi quy cần thiết là “việc sau Sprint”.
+**Never solve bottlenecks by lowering DoD** or declaring necessary regression testing "next Sprint's job."
 
-## 6. Tích hợp liên tục và phát hành cũng cần năng lực
+## 6. Continuous Integration and Release Also Need Capacity
 
-Một tính năng có thể chạy trên máy của người phát triển nhưng thất bại khi kết nối cơ sở dữ liệu thật, dịch vụ email hoặc tính năng do nhóm khác xây. Tích hợp muộn làm tăng số giả định chưa kiểm chứng và khó xác định thay đổi nào gây lỗi.
+A feature may run on a developer's machine yet fail against a real database, email service, or another team's module. Late integration increases unverified assumptions and makes isolating failing changes harder.
 
-### 6.1. Hoạt động tích hợp thường bị đánh giá thiếu
+### 6.1. Commonly Underestimated Integration Activities
 
-- Đồng bộ giao diện, API và mô hình dữ liệu khi quy tắc nghiệp vụ đổi.
-- Chuẩn bị môi trường, cấu hình, quyền truy cập và dữ liệu kiểm thử.
-- Xử lý tương thích ngược của API hoặc migration.
-- Review thay đổi mã, xử lý xung đột và kiểm tra pipeline CI.
-- Kiểm thử luồng xuyên dịch vụ, quan sát log và hành vi lỗi.
-- Chuẩn bị cách triển khai, quan sát sau phát hành và phương án khôi phục khi rủi ro yêu cầu.
+- Aligning UI, APIs, and data models as business rules evolve.
+- Preparing environments, configs, access permissions, and test data.
+- Handling API backward compatibility or migrations.
+- Code reviews, merge conflicts, and CI pipeline checks.
+- Cross-service flow testing, log inspection, and error behavior checks.
+- Deployment prep, post-release monitoring, and rollback plans when risk warrants.
 
-Nhóm cần đưa các hoạt động này vào **cách đánh giá năng lực hoàn tất**, hoặc thành hạng mục rõ ràng khi chúng là công việc dùng chung. Tránh tình trạng nhiều thành viên làm xong nhánh riêng nhưng không ai còn thời gian tích hợp.
+Teams must include these activities in **completion capacity**, or as explicit backlog items when shared infrastructure work is involved. Avoid situations where members finish separate branches yet nobody has time left to integrate.
 
-### 6.2. Ví dụ luồng làm việc giảm dồn việc cuối đợt
+### 6.2. Example Workflow Reducing End-of-Cycle Pileups
 
 ~~~mermaid
 flowchart LR
-    A["Làm rõ lát cắt nhỏ"] --> B["Phát triển và kiểm thử sớm"]
-    B --> C["Review, tích hợp, kiểm tra CI"]
-    C --> D{"Đạt tiêu chí và DoD?"}
-    D -->|"Chưa"| B
-    D -->|"Có"| E["Increment có thể sử dụng"]
-    E --> F["Phát hành theo quyết định phù hợp"]
-    F --> G["Giám sát và nhận phản hồi"]
+    A["Clarify small slice"] --> B["Develop and test early"]
+    B --> C["Review, integrate, check CI"]
+    C --> D{"Meets criteria and DoD?"}
+    D -->|"No"| B
+    D -->|"Yes"| E["Usable Increment"]
+    E --> F["Release per appropriate decision"]
+    F --> G["Monitor and gather feedback"]
 ~~~
 
-Đây là một cách minh họa luồng liên tục. **Increment đáp ứng DoD có thể sử dụng** không đồng nghĩa **bắt buộc phát hành công khai ngay tại thời điểm Done**. Việc phát hành phụ thuộc quyết định sản phẩm, vận hành, quyền truy cập và những yêu cầu hiện hành.
+This illustrates a continuous flow. **An Increment meeting DoD is usable**, which does not mean **it must be publicly released the instant it hits Done**. Release depends on product, operational, permission, and regulatory decisions.
 
-Các thực hành như tích hợp thường xuyên, kiểm thử tự động, phân nhỏ thay đổi, quản lý cấu hình và theo dõi lỗi giúp kiểm soát rủi ro. Chúng cũng cần năng lực thiết lập và bảo trì; một pipeline CI có kiểm thử chập chờn sẽ tiêu hao thời gian nếu không được cải thiện.
+Practices like frequent integration, automated testing, small change sets, configuration management, and error tracking control risk. They also require setup and upkeep capacity; a flaky CI pipeline wastes time if left unimproved.
 
-### 6.3. Đo chi phí chờ tích hợp
+### 6.3. Measuring Integration Wait Costs
 
-Có thể quan sát:
+Observe:
 
-- Thời gian từ pull request sẵn sàng đến khi được review.
-- Số lần pipeline CI thất bại và nguyên nhân.
-- Số hạng mục đang chờ tích hợp.
-- Số lỗi chỉ phát hiện khi chạy luồng xuyên hệ thống.
-- Thời gian từ mã được tích hợp đến khi phần sản phẩm đủ điều kiện sử dụng.
+- Time from pull request ready to reviewed.
+- CI pipeline failure rates and causes.
+- Number of items queued waiting for integration.
+- Defects caught only during cross-system runs.
+- Time from code integration to product readiness for use.
 
-Những số liệu này giúp tìm nút nghẽn. Không nên dùng số lần commit hoặc dòng mã làm thước đo trực tiếp cho giá trị của cá nhân.
+These metrics locate bottlenecks. Never use commit counts or lines of code as direct measures of individual worth.
 
-## 7. Dành năng lực cho bảo trì và giảm rủi ro dài hạn
+## 7. Reserving Capacity for Maintenance and Long-Term Risk Reduction
 
-Bảo trì phần mềm gồm nhiều loại công việc:
+Software maintenance covers several types of work:
 
-| Loại | Ví dụ | Lý do không thể bỏ qua |
+| Type | Example | Why It Cannot Be Skipped |
 | --- | --- | --- |
-| **Khắc phục (corrective)** | Sửa lỗi hiển thị sai giá hoặc tạo đơn đăng ký trùng | Bảo vệ trải nghiệm và tính đúng đắn |
-| **Thích ứng (adaptive)** | Điều chỉnh hệ thống cho phiên bản API mới của nhà cung cấp | Giữ phần mềm hoạt động khi môi trường đổi |
-| **Hoàn thiện (perfective)** | Cải thiện tốc độ tìm kiếm, đơn giản hóa luồng xử lý | Tăng khả năng sử dụng và khả năng bảo trì |
-| **Phòng ngừa (preventive)** | Nâng cấp phụ thuộc có rủi ro, cải thiện kiểm thử, dọn mã khó thay đổi | Giảm xác suất và chi phí của vấn đề về sau |
+| **Corrective** | Fixing wrong price display or duplicate enrollments | Protects user experience and correctness |
+| **Adaptive** | Updating system for a provider's new API version | Keeps software working as environment evolves |
+| **Perfective** | Speeding up search, simplifying workflows | Improves usability and maintainability |
+| **Preventive** | Upgrading risky dependencies, stabilizing tests, cleaning brittle code | Cuts probability and cost of future failures |
 
-Không phải mọi việc “nợ kỹ thuật” đều khẩn như nhau. Khi xếp ưu tiên, nhóm nên mô tả **tác động thực tế**:
+Not all "technical debt" shares the same urgency. When prioritizing, describe **concrete impact**:
 
-> “Pipeline kiểm thử đăng ký khóa học thường thất bại không ổn định, khiến mỗi lần sửa lỗi phải chạy lại nhiều lần và chậm tích hợp. Chúng ta muốn ổn định bộ kiểm thử này để giảm thời gian chờ và phát hiện lỗi thật đáng tin cậy hơn.”
+> "The course-enrollment test pipeline fails flakily, forcing repeated reruns on every fix and slowing integration. We want to stabilize this suite to cut wait times and catch real regressions reliably."
 
-Mô tả này hữu ích hơn câu “Cần dành 20% thời gian sửa technical debt” nếu không biết sẽ sửa gì và đạt được điều gì.
+This is more actionable than "We need 20% of time for technical debt" without naming what gets fixed or achieved.
 
-### 7.1. Bảo trì đã biết và sự cố chưa biết
+### 7.1. Known Maintenance vs. Unknown Incidents
 
-Cần tách:
+Separate:
 
-- **Bảo trì đã biết:** Hạng mục có thể xếp ưu tiên và dự báo, như nâng cấp thư viện trước khi hết hỗ trợ.
-- **Sự cố chưa biết:** Nhu cầu không thể đoán chính xác hạng mục và thời điểm, nhưng có thể ước lượng mức tải từ lịch sử.
-- **Rủi ro đã biết nhưng chưa chắc xảy ra:** Ví dụ tích hợp dịch vụ mới có khả năng phát sinh lỗi môi trường; có thể dành thời gian giảm rủi ro sớm.
+- **Known maintenance:** Items that can be prioritized and forecast, like upgrading libraries before end-of-support.
+- **Unknown incidents:** Demand whose exact items and timing cannot be predicted, though load can be estimated from history.
+- **Known probabilistic risks:** e.g., integrating a new service likely to surface environment issues; time can be allocated early to reduce risk.
 
-Không nên dùng “phần dự phòng” làm nơi chứa tất cả bảo trì đã biết, vì như vậy nhóm không nhìn thấy chi phí cơ hội và không thể chủ động ưu tiên.
+Do not use "reserve buffer" as a dumping ground for all known maintenance, because doing so hides opportunity costs and prevents deliberate prioritization.
 
-### 7.2. Bảo trì cũng có giá trị sản phẩm
+### 7.2. Maintenance Creates Product Value Too
 
-Việc nâng cấp thư viện bảo mật không trực tiếp tạo thêm nút bấm cho người học, nhưng có thể bảo vệ dữ liệu và giảm khả năng gián đoạn. Cải thiện khả năng triển khai giúp các increment sau được giao an toàn hơn. Vì thế, Product Owner và nhóm cần cân nhắc giá trị của bảo trì **cùng với** tính năng mới, thay vì mặc định bảo trì không mang lại giá trị.
+Upgrading a security library does not add a visible button for learners, yet protects data and lowers outage probability. Improving deployability helps future increments ship more safely. Thus, the Product Owner and team should weigh maintenance value **alongside** new features, rather than assuming maintenance adds no value.
 
-Một số công việc bắt buộc theo chính sách bảo mật, pháp lý hoặc thời hạn hỗ trợ cần được thực hiện dù có ít lượt bình chọn trong backlog. Những ràng buộc này nên được thể hiện minh bạch.
+Work mandated by security policies, compliance, or support deadlines must be executed even if it gets few votes in the backlog. Make those constraints transparent.
 
-## 8. Việc phát sinh: có dự phòng nhưng vẫn cần chính sách rõ
+## 8. Emergent Work: Have Reserves, Still Need Clear Policies
 
-Không kế hoạch nào biết trước chính xác tất cả sự cố, yêu cầu hỗ trợ và thay đổi cần thực hiện. **Năng lực dự phòng** giúp nhóm tránh phải giả định rằng mọi thứ luôn diễn ra lý tưởng.
+No plan predicts every incident, support ticket, and required change accurately. **Reserve capacity** keeps teams from assuming everything always goes smoothly.
 
-Tuy nhiên, chỉ ghi “10% buffer” không giải quyết được câu hỏi quan trọng: **khi việc mới xuất hiện, ai đánh giá, làm thế nào để chọn ưu tiên và hạng mục nào chịu tác động?**
+However, merely writing "10% buffer" leaves key questions unanswered: **when new work appears, who evaluates it, how is priority decided, and which planned items take the hit?**
 
-### 8.1. Phân loại mức ưu tiên của việc phát sinh
+### 8.1. Triage Levels for Emergent Work
 
-| Nhóm tình huống | Ví dụ | Cách phản ứng |
+| Situation Group | Example | Response |
 | --- | --- | --- |
-| **Sự cố khẩn, ảnh hưởng nghiêm trọng** | Rò rỉ dữ liệu, thanh toán sai diện rộng, dịch vụ cốt lõi không hoạt động | Thực hiện quy trình ứng cứu/phê duyệt và ưu tiên an toàn; thông báo tác động lên kế hoạch |
-| **Lỗi quan trọng nhưng không khẩn** | Một nhóm thiết bị có lỗi hiển thị có cách khắc phục tạm | Đánh giá mức độ, ghi backlog và xếp ưu tiên phù hợp |
-| **Yêu cầu thay đổi sản phẩm** | Thêm bộ lọc khóa học theo phản hồi mới | Làm rõ giá trị, chi phí và điều phải hoãn hoặc đổi thứ tự |
-| **Hỗ trợ thường kỳ** | Tra cứu trạng thái đăng ký, xử lý tài khoản hợp lệ | Theo chính sách dịch vụ và tải dự kiến |
-| **Cơ hội cải tiến** | Giảm thời gian chạy pipeline từ 20 xuống 8 phút | Cân nhắc giá trị và tác động, đưa vào công việc đã lên kế hoạch |
+| **Urgent, severe-impact incident** | Data leak, widespread billing errors, core service outage | Run incident/approval procedures prioritizing safety; communicate plan impact |
+| **Important but non-urgent defect** | Display bug on one device group with a workaround | Assess severity, log in backlog, prioritize accordingly |
+| **Product change request** | Add course filter from new feedback | Clarify value, cost, and what must be deferred or reordered |
+| **Routine support** | Look up enrollment status, handle valid account requests | Follow service policies and projected load |
+| **Improvement opportunity** | Cut pipeline runtime from 20 to 8 minutes | Weigh value and impact; schedule into planned work |
 
-Nếu dùng **class of service** hoặc làn ưu tiên đặc biệt trong Kanban, phải định nghĩa tiêu chí “khẩn” nghiêm ngặt để không biến mọi yêu cầu của người có chức vụ thành việc khẩn. Cần nhìn rõ chi phí của việc ưu tiên: khi kéo một hạng mục khẩn vào, hạng mục nào sẽ bị trì hoãn?
+If using **classes of service** or an expedite lane in Kanban, define "urgent" strictly so not every senior stakeholder request becomes an emergency. Make priority trade-offs visible: pulling an urgent item in means which item gets delayed?
 
-### 8.2. Quy trình xử lý một việc ngoài kế hoạch
+### 8.2. Process for Handling Unplanned Work
 
 ~~~mermaid
 flowchart TD
-    A["Xuất hiện yêu cầu / sự cố"] --> B["Đánh giá tác động, mức khẩn và người có thẩm quyền"]
-    B --> C{"Cần ứng cứu ngay?"}
-    C -->|"Có"| D["Thực hiện quy trình sự cố và ưu tiên an toàn"]
-    C -->|"Không"| E["Đưa vào backlog / hàng đợi và xếp ưu tiên"]
-    D --> F["Ước lượng tác động đến năng lực và mục tiêu"]
+    A["Request / incident arrives"] --> B["Assess impact, urgency, and decision authority"]
+    B --> C{"Needs immediate response?"}
+    C -->|"Yes"| D["Execute incident workflow prioritizing safety"]
+    C -->|"No"| E["Place into backlog / queue and prioritize"]
+    D --> F["Estimate impact on capacity and goals"]
     E --> F
-    F --> G["Điều chỉnh phạm vi, WIP hoặc kế hoạch minh bạch"]
-    G --> H["Kiểm tra kết quả và cập nhật dữ liệu dự báo"]
+    F --> G["Adjust scope, WIP, or plan transparently"]
+    G --> H["Inspect results and update forecast data"]
 ~~~
 
-Một công việc khẩn có thể vượt qua một số bước chuẩn bị thông thường, nhưng **không được miễn các kiểm soát an toàn bắt buộc**. Nhóm cần thực hiện xử lý sự cố theo cơ chế được phê duyệt và đưa những công việc đang làm bị ảnh hưởng trở lại kế hoạch.
+Urgent work may bypass certain standard prep steps, yet **must never bypass mandatory safety controls**. Follow approved incident workflows and bring impacted in-flight work cleanly back into the plan.
 
-### 8.3. Khi phần dự phòng không đủ
+### 8.3. When Reserve Capacity Is Not Enough
 
-Giả sử trong bảng ở mục 4, nhóm dành **6 người-ngày** cho việc phát sinh, nhưng thực tế một sự cố nghiêm trọng tiêu tốn **8 người-ngày**.
+Suppose in section 4's table the team reserved **6 person-days** for emergent work, yet a severe incident consumes **8 person-days**.
 
-- Mức phát sinh vượt dự phòng là **8 − 6 = 2 người-ngày** theo giả định công sức đơn giản.
-- Nhóm cần đánh giá tác động thật đến những người đang xử lý, chuỗi phụ thuộc và hạng mục đã chọn.
-- Nếu không còn năng lực, nên **điều chỉnh ít nhất một phần phạm vi có công sức/rủi ro tương ứng**, thống nhất lại kế hoạch với người liên quan, hoặc có phương án hỗ trợ phù hợp.
-- **Không nên tự ý bỏ kiểm thử hoặc DoD để “tiết kiệm 2 ngày”.**
+- The overrun beyond reserve is **8 − 6 = 2 person-days** under simple effort math.
+- Assess real impact on affected people, dependency chains, and selected items.
+- Without remaining capacity, **adjust at least an equivalent portion of scope/risk**, realign the plan with stakeholders, or arrange suitable support.
+- **Never drop testing or DoD to "save 2 days."**
 
-Việc cân đối thực tế không luôn đơn giản bằng phép trừ 2 người-ngày: sự cố có thể lấy mất thời gian của người duy nhất biết cách tích hợp cổng thanh toán, khiến một hạng mục trì hoãn dài hơn. Vì vậy cần xem **nút nghẽn và khả năng sẵn sàng của vai trò**, không chỉ tổng số giờ.
+Real balancing is rarely simple subtraction of 2 person-days: an incident may pull away the sole engineer who knows payment-gateway integration, delaying an item far longer. Evaluate **bottlenecks and role availability**, not just total hours.
 
-Nếu ít việc phát sinh hơn dự kiến, nhóm có thể chọn thêm công việc có giá trị đã được làm rõ. Nhưng cần tránh lấp kín mọi khoảng trống bằng nhiều việc dở dang; hoàn thiện kiểm thử, bảo trì và giảm WIP thường mang lại ích lợi lớn hơn.
+If less emergent work occurs than expected, the team can pull additional clarified high-value work. Still, avoid stuffing every gap with unfinished items; finishing tests, maintenance, and lowering WIP often delivers greater benefit.
 
-## 9. Cân bằng công việc trong Scrum, Kanban và XP
+## 9. Balancing Work in Scrum, Kanban, and XP
 
-### 9.1. Scrum: năng lực hỗ trợ Sprint Goal và Increment
+### 9.1. Scrum: Capacity Supporting the Sprint Goal and Increment
 
-Trong Scrum, Sprint Planning cần cân nhắc **năng lực hiện tại, hiệu suất trước đó và Definition of Done** khi Developers dự báo PBI có thể hoàn thành. Công việc kiểm thử, tích hợp và bảo trì cần thiết không thể để ngoài kế hoạch chỉ vì không trực tiếp tạo UI.
+In Scrum, Sprint Planning should weigh **current capacity, past performance, and the Definition of Done** when Developers forecast achievable PBIs. Required testing, integration, and maintenance cannot sit outside the plan simply because they do not build UI directly.
 
-Điểm cần nhớ:
+Key points:
 
-- **Sprint Goal** là cam kết của Sprint Backlog; **DoD** là cam kết của Increment.
-- Developers lập kế hoạch công việc cần thiết để tạo Increment đáp ứng DoD, và cập nhật Sprint Backlog khi học được thông tin mới.
-- Product Owner chịu trách nhiệm về giá trị và thứ tự Product Backlog; Developers cùng trao đổi để điều chỉnh phạm vi trong Sprint mà không làm nguy hại Sprint Goal.
-- Nếu sự cố nghiêm trọng đe dọa Sprint Goal hoặc nhu cầu sản phẩm thay đổi, phải xử lý qua cơ chế Scrum phù hợp; không giả định Sprint là hợp đồng cố định mọi PBI.
-- Sprint Retrospective là cơ hội xem lại chất lượng kế hoạch, số việc phát sinh, nghẽn kiểm thử/tích hợp và các cải tiến cho Sprint tiếp.
+- **Sprint Goal** is the Sprint Backlog commitment; **DoD** is the Increment commitment.
+- Developers plan the work needed for a Done Increment and adapt the Sprint Backlog as new facts surface.
+- The Product Owner is accountable for value and Product Backlog order; Developers collaborate to negotiate Sprint scope without endangering the Sprint Goal.
+- If a severe incident threatens the Sprint Goal or product needs shift, handle it via Scrum mechanisms rather than treating a Sprint as a fixed contract for every PBI.
+- Sprint Retrospective inspects planning quality, emergent workload, testing/integration bottlenecks, and next-Sprint improvements.
 
-**Scrum không quy định tỷ lệ cố định “bao nhiêu phần trăm cho bảo trì” hay “bao nhiêu phần trăm buffer”.** Nhóm cần ra quyết định dựa trên sản phẩm, năng lực, rủi ro và dữ liệu thực tế.
+**Scrum does not prescribe fixed ratios like "X% for maintenance" or "Y% buffer."** Teams decide based on product, capacity, risk, and real data.
 
-### 9.2. Kanban: quản lý công việc đến liên tục
+### 9.2. Kanban: Managing Continuously Arriving Work
 
-Với Kanban, nhóm thường làm việc theo luồng liên tục, có thể phân loại công việc và trực quan hóa những hạng mục đang chờ/đang làm. Các chính sách như **WIP limits, quy tắc kéo công việc, class of service, cách xử lý hạng mục bị chặn** có thể giúp cân bằng công việc kế hoạch và việc đột xuất.
+With Kanban, teams typically run continuous flow, categorizing items and visualizing waiting/active work. Policies like **WIP limits, pull rules, classes of service, and blocked-item handling** balance planned and unplanned work.
 
-Ví dụ, nhóm hỗ trợ sản phẩm học trực tuyến có thể duy trì bảng:
+For example, an online learning support/product team might structure queues:
 
-| Hàng đợi | Ví dụ | Nguyên tắc phối hợp |
+| Queue | Example | Coordination Rule |
 | --- | --- | --- |
-| Phát triển giá trị mới | Lưu khóa yêu thích | Chỉ kéo khi còn khả năng xử lý trong các bước tiếp theo |
-| Bảo trì đã biết | Nâng cấp thư viện hoặc sửa lỗi phân quyền | Xếp ưu tiên theo tác động và rủi ro, không để tồn vô hạn |
-| Hỗ trợ thường kỳ | Xử lý yêu cầu tài khoản | Phân công luân phiên hoặc theo năng lực đã thống nhất |
-| Khẩn cấp | Sự cố thanh toán diện rộng | Chính sách ứng cứu riêng, giới hạn và theo dõi chi phí gián đoạn |
+| New value development | Save favorite courses | Pull only when downstream steps have capacity |
+| Known maintenance | Library upgrade or permission bug fix | Prioritize by impact and risk; do not let age endlessly |
+| Routine support | Account request handling | Rotate assignments or allocate agreed capacity |
+| Urgent | Widespread payment outage | Dedicated incident policy; cap and track disruption cost |
 
-Các chỉ số **work item age, cycle time, throughput, WIP, thời gian bị chặn** giúp nhóm nhận ra nơi công việc chậm lại. Không cần tổ chức Sprint nếu luồng công việc và bối cảnh không phù hợp.
+Metrics like **work item age, cycle time, throughput, WIP, and blocked time** reveal where work slows down. There is no need to force Sprints if workflow and context do not fit.
 
-### 9.3. Extreme Programming (XP): chất lượng là một phần của tốc độ bền vững
+### 9.3. Extreme Programming (XP): Quality Enables Sustainable Pace
 
-XP khuyến khích **kiểm thử tự động, phát triển hướng kiểm thử, tích hợp liên tục, tái cấu trúc mã và các đợt giao nhỏ**. Những thực hành này giúp nhóm giảm lỗi và duy trì khả năng đổi hướng khi học thêm.
+XP encourages **automated testing, test-driven development, continuous integration, refactoring, and small releases**. These practices reduce defects and preserve the ability to pivot as understanding grows.
 
-Nhưng chúng không miễn phí: thời gian thiết lập kiểm thử, bảo trì pipeline và cải thiện thiết kế cần nằm trong cách quản lý năng lực. Bỏ các hoạt động chất lượng để tăng số story hoàn tất trong ngắn hạn có thể làm giảm khả năng giao thay đổi ở những đợt sau.
+Yet they are not free: building tests, maintaining pipelines, and improving design must sit inside capacity planning. Skipping quality work to boost short-term story count can cripple future delivery capacity.
 
-### 9.4. Không có một cách phân bổ chung cho mọi framework
+### 9.4. No Single Allocation Model Fits All Frameworks
 
-| Vấn đề | Scrum | Kanban | XP |
+| Aspect | Scrum | Kanban | XP |
 | --- | --- | --- | --- |
-| Lập kế hoạch công việc | Sprint Planning, Sprint Goal, dự báo trong Sprint | Quyết định kéo việc và quản lý luồng liên tục | Lựa chọn story nhỏ, phản hồi thường xuyên |
-| Xử lý việc phát sinh | Đánh giá tác động tới Sprint Goal, thương lượng phạm vi phù hợp | Chính sách class of service, WIP và hàng đợi | Giao nhỏ, tích hợp và kiểm thử để thay đổi an toàn |
-| Chất lượng | Increment đáp ứng Definition of Done | Chính sách hoàn tất và tiêu chuẩn chất lượng phù hợp hệ thống | Kỷ luật kỹ thuật, kiểm thử và tích hợp thường xuyên |
-| Cải tiến | Sprint Retrospective | Xem lại luồng, chính sách và dữ liệu | Phản hồi nhanh về sản phẩm lẫn kỹ thuật |
+| Work planning | Sprint Planning, Sprint Goal, Sprint forecast | Pull decisions and continuous flow management | Small stories, frequent feedback |
+| Handling emergent work | Assess impact on Sprint Goal, negotiate scope | Class-of-service, WIP, and queue policies | Small deliveries, integration, and tests for safe changes |
+| Quality | Increments meeting Definition of Done | Completion policies and system-appropriate quality bars | Technical discipline, testing, and frequent integration |
+| Improvement | Sprint Retrospective | Review flow, policies, and metrics | Fast feedback on both product and engineering |
 
-Nhóm có thể kết hợp các kỹ thuật phù hợp, nhưng cần phân biệt đâu là yêu cầu của framework, đâu là working agreement tự chọn và đâu là ràng buộc tổ chức.
+Teams can combine suitable practices, while distinguishing framework rules from voluntary working agreements and organizational constraints.
 
-## 10. Dùng dữ liệu nào để điều chỉnh mức dự phòng?
+## 10. Which Data Helps Tune Reserve Capacity?
 
-Dự phòng quá ít khiến nhóm dễ vỡ kế hoạch; dự phòng quá nhiều có thể làm chậm việc giao tính năng có giá trị nếu khả năng đang bị để không. Điều quan trọng không phải chọn “con số đẹp” mà là **liên tục học từ mức biến động thực tế**.
+Too little reserve breaks plans often; too much reserve can slow valuable features if capacity sits idle. What matters is not picking a "magic number," but **continuously learning from real variability**.
 
-| Tín hiệu | Câu hỏi cần tìm hiểu | Cách tránh diễn giải sai |
+| Signal | Question to Investigate | Avoiding Misinterpretation |
 | --- | --- | --- |
-| **Số người-ngày hỗ trợ / sự cố mỗi giai đoạn** | Nhu cầu hỗ trợ thường xuyên ở mức nào, biến động ra sao? | Phân biệt sự cố bất thường với mức tải thông thường |
-| **Số lần thay đổi ưu tiên khẩn** | Điều gì khiến nhiều việc đang làm bị gián đoạn? | Không gọi mọi thay đổi backlog là sự cố |
-| **WIP và tuổi công việc** | Có nhiều việc đang dở, việc nào đang già đi vì chờ? | Hạng mục lớn và hạng mục bị chặn có hành vi khác nhau |
-| **Cycle time / throughput** | Luồng hoàn tất có ổn định hơn không? | Xem phân bố và loại công việc, tránh chỉ lấy trung bình |
-| **Lỗi sau phát hành** | Cắt giảm kiểm thử có tạo rủi ro không? | Đọc cùng mức nghiêm trọng, phạm vi và khả năng phát hiện |
-| **Thời gian chờ CI, review, môi trường** | Đang mất năng lực ở đâu? | Không quy mọi chờ đợi thành thiếu trách nhiệm cá nhân |
-| **Công việc bảo trì tồn đọng** | Có rủi ro nền tảng ngày càng tăng? | Phân biệt việc mang giá trị thực với mong muốn làm sạch mã chủ quan |
-| **Mức làm thêm ngoài kế hoạch** | Tải công việc có còn bền vững? | Xem ở cấp nhóm, tôn trọng quyền riêng tư và bối cảnh |
-| **Kết quả người dùng** | Các phần tăng dần có cải thiện hành trình người học? | Số tính năng giao không tự chứng minh giá trị |
+| **Support/incident person-days per period** | What is typical support load and how volatile is it? | Separate rare anomalies from regular baseline load |
+| **Frequency of urgent reprioritizations** | What causes active work to be interrupted? | Do not label every backlog tweak an incident |
+| **WIP and work item age** | Is too much open, and which items are aging in queues? | Large items and blocked items behave differently |
+| **Cycle time / throughput** | Is completion flow stabilizing? | Inspect distributions and work types, not just averages |
+| **Post-release defects** | Is cutting testing creating risk? | Read alongside severity, scope, and detection capability |
+| **Wait times for CI, review, environments** | Where is capacity leaking? | Do not blame every wait on individual accountability |
+| **Maintenance backlog growth** | Are foundational risks accumulating? | Separate real business value from subjective code-polishing desires |
+| **Unplanned overtime** | Is workload sustainable? | Examine at team level, respecting privacy and context |
+| **User outcomes** | Do increments improve learner journeys? | Delivered feature count alone does not prove value |
 
-### 10.1. Không dùng một trung bình che giấu biến động
+### 10.1. Never Let an Average Hide Variability
 
-Giả sử số người-ngày dành cho sự cố ở sáu giai đoạn gần nhất là: **2, 3, 2, 11, 3, 3**. Trung bình là **4 người-ngày**, nhưng năm trong sáu giai đoạn có mức **không quá 3**, trong khi có một giai đoạn vọt lên **11**.
+Suppose incident person-days across six recent periods were: **2, 3, 2, 11, 3, 3**. The average is **4 person-days**, yet five of six periods needed **at most 3**, while one period spiked to **11**.
 
-Nếu chỉ dành đúng 4 người-ngày cho mọi giai đoạn mà không có chính sách xử lý sự cố lớn, nhóm vẫn có nguy cơ thiếu năng lực trong đợt bất thường. Ngược lại, dành 11 người-ngày cho mọi giai đoạn có thể không hiệu quả nếu cơ chế xử lý sự cố lớn cho phép điều chỉnh kế hoạch minh bạch.
+Reserving exactly 4 person-days per cycle without an escalation policy for major incidents leaves the team exposed during abnormal spikes. Conversely, reserving 11 person-days every cycle may be wasteful if major incident protocols already allow transparent replanning.
 
-Nhóm nên xem **phân bố, nguyên nhân, tính thời vụ và mức rủi ro chấp nhận được**. Với dữ liệu ít, không nên tuyên bố một mức dự phòng bảo đảm xác suất hoàn thành nào đó; hãy thử và điều chỉnh cùng các bên liên quan.
+Look at **distribution, root causes, seasonality, and acceptable risk**. With sparse data, do not claim a reserve guarantees a specific completion probability; experiment and tune alongside stakeholders.
 
-### 10.2. Đo cải tiến, không xếp hạng cá nhân
+### 10.2. Measure Improvement, Not Individual Rankings
 
-Velocity, số story hoàn tất hoặc thời gian xử lý lỗi không nên được dùng như thước đo trực tiếp năng suất từng người. Chúng chịu ảnh hưởng của kích thước hạng mục, mức rủi ro, năng lực theo vai trò và các công việc không nhìn thấy.
+Velocity, stories completed, or bug-fix times should never directly measure individual productivity. They depend on item size, risk, role constraints, and invisible coordination work.
 
-Số liệu nên giúp trả lời **“Điều gì đang làm giảm khả năng giao giá trị và cách nào cải thiện được?”**. Khi nhóm bắt đầu tối ưu số task đóng mà bỏ qua kiểm thử và bảo trì, chỉ số có thể đẹp lên trong khi chất lượng và sự tin cậy giảm.
+Metrics should help answer **"What is reducing our ability to deliver value, and how can we improve it?"**. When teams optimize closed task counts by skipping testing and maintenance, numbers can look great while quality and trust erode.
 
-## 11. Quy trình sáu bước để lập kế hoạch thích ứng
+## 11. Six-Step Process for Adaptive Capacity Planning
 
-### Bước 1 — Xác định mục tiêu và tiêu chuẩn không được đánh đổi
+### Step 1 — Define Goals and Non-Negotiable Standards
 
-Làm rõ Product Goal, Sprint Goal nếu dùng Scrum, mức dịch vụ cần duy trì, các tiêu chuẩn chất lượng và điều kiện bắt buộc về dữ liệu, bảo mật, vận hành. Mục tiêu giúp nhóm quyết định công việc nào tạo giá trị lớn nhất; DoD và các ràng buộc bắt buộc giúp tránh “giao cho kịp” bằng cách hạ chất lượng.
+Clarify the Product Goal, Sprint Goal if using Scrum, service levels to uphold, quality bars, and mandatory data, security, and operational rules. Goals guide highest-value choices; DoD and hard constraints prevent "shipping on time" by cutting quality.
 
-### Bước 2 — Thu thập dữ liệu nhu cầu và năng lực
+### Step 2 — Gather Demand and Capacity Data
 
-Xem công việc các giai đoạn trước: bao nhiêu thời gian bị hút vào hỗ trợ, sửa lỗi, phối hợp và tích hợp; người nào sẽ vắng mặt; khi nào có phụ thuộc ngoài nhóm. Phân biệt công việc đã biết với rủi ro chưa biết.
+Inspect prior cycles: how much time went to support, bug fixes, coordination, and integration; who will be absent; when external dependencies arise. Separate known work from unknown risks.
 
-### Bước 3 — Dành năng lực cho hoạt động cần thiết
+### Step 3 — Allocate Capacity for Essential Activities
 
-Xác định phần năng lực cho công việc vận hành dự kiến, bảo trì đã biết và mức dự phòng phù hợp. **Kiểm thử, review, tích hợp cần để Done phải nằm trong ước lượng của công việc hoàn tất**, không để thành “việc dư”.
+Determine capacity for expected operational work, known maintenance, and appropriate reserves. **Testing, review, and integration needed for Done must sit inside completion estimates**, never left as "extra."
 
-### Bước 4 — Chọn lát cắt nhỏ theo giá trị và khả năng hoàn tất
+### Step 4 — Select Small Slices by Value and Completion Feasibility
 
-Chọn những hạng mục có lợi ích và mức rủi ro phù hợp, làm rõ acceptance criteria, phụ thuộc và quyền quyết định. Chia nhỏ theo hành vi người dùng có thể sử dụng, thay vì chỉ chia theo tầng kỹ thuật.
+Choose items with appropriate payoff and risk; clarify acceptance criteria, dependencies, and decision authority. Split by usable user behavior rather than only by technical layer.
 
-### Bước 5 — Theo dõi và điều chỉnh khi thực tế thay đổi
+### Step 5 — Monitor and Adapt When Reality Shifts
 
-Quan sát WIP, sự cố, chất lượng và việc bị chặn. Khi phát sinh nhu cầu, làm rõ điều gì bị ảnh hưởng; thương lượng lại thứ tự/phạm vi hoặc cách tổ chức công việc. Thông báo sớm khi mục tiêu có rủi ro; không đợi đến ngày cuối mới công bố rằng không thể hoàn tất.
+Track WIP, incidents, quality, and blockers. When new demand hits, clarify what is affected; renegotiate priority/scope or reorganize work. Surface risks early when goals are threatened; never wait until the final day to announce infeasibility.
 
-### Bước 6 — Nhìn lại và cải tiến khả năng dự báo
+### Step 6 — Reflect and Improve Forecasting
 
-So sánh dự kiến với thực tế, nhận diện vì sao khác biệt, cập nhật giả định về năng lực, DoD, sự cố và phụ thuộc. Mục đích là **quyết định kế hoạch lần sau tốt hơn**, không tìm người để quy lỗi khi môi trường thay đổi.
+Compare projections to actuals, diagnose gaps, and update assumptions about capacity, DoD, incidents, and dependencies. The goal is **better planning decisions next time**, not blaming people when environments change.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-**1. Chỉ ước lượng thời gian lập trình.** Review, kiểm thử, tích hợp và các điều kiện Done bị bỏ sót. Hãy nhìn công việc từ làm rõ nhu cầu tới Increment hoàn chỉnh.
+**1. Estimating only coding time.** Reviews, testing, integration, and Done conditions get left out. Look at work from clarification to completed Increment.
 
-**2. Dồn kiểm thử vào cuối Sprint.** Khi lỗi xuất hiện muộn, nhóm phải làm lại gấp và dễ vi phạm DoD. Kiểm tra sớm, chia story nhỏ, tích hợp thường xuyên.
+**2. Pushing testing to Sprint end.** Late defects force rushed rework and DoD violations. Test early, keep stories small, integrate often.
 
-**3. Cho rằng bảo trì là việc “không có giá trị”.** Bảo mật, độ ổn định và khả năng thay đổi là điều kiện để sản phẩm tiếp tục phục vụ người dùng.
+**3. Treating maintenance as "zero value."** Security, stability, and modifiability enable the product to keep serving users.
 
-**4. Gộp mọi thứ vào buffer.** Công việc bảo trì đã biết, hỗ trợ thường kỳ và sự cố bất định cần cách quản lý khác nhau. Gộp hết vào “dự phòng” che khuất ưu tiên.
+**4. Dumping everything into the buffer.** Known maintenance, routine support, and unpredictable incidents need distinct management. Merging them into "reserve" hides priorities.
 
-**5. Áp dụng tỷ lệ dự phòng cứng cho mọi đội.** Mỗi sản phẩm, môi trường vận hành và giai đoạn phát triển có mức biến động khác nhau. Dùng dữ liệu lịch sử và đánh giá rủi ro.
+**5. Enforcing a rigid buffer percentage on all teams.** Products, operational environments, and lifecycle phases vary in volatility. Use historical data and risk assessment.
 
-**6. Cộng hai lần cùng một công sức.** Ước lượng story đã gồm kiểm thử nhưng tiếp tục trừ kiểm thử thêm lần nữa sẽ làm số liệu không nhất quán. Xác định ranh giới chi phí và ghi rõ giả định.
+**6. Double-counting the same effort.** Estimating stories inclusive of testing while subtracting testing separately creates inconsistent math. Define cost boundaries and state assumptions clearly.
 
-**7. Coi mọi việc từ bên ngoài là khẩn cấp.** Khi tất cả đều được ưu tiên cao nhất, dòng công việc không còn ưu tiên thực chất. Dùng tiêu chí phân loại và quyền quyết định rõ.
+**7. Treating every external request as urgent.** When everything is top priority, real prioritization vanishes. Use clear triage criteria and decision authority.
 
-**8. Vẫn giữ nguyên mọi phạm vi sau sự cố lớn.** Nếu năng lực đã bị dùng để xử lý sự cố, cần điều chỉnh kế hoạch hoặc thảo luận nguồn lực và thời hạn; không mặc định làm thêm giờ để bù.
+**8. Keeping all original scope after a major incident.** If capacity was consumed handling an outage, adjust the plan or discuss resources and timelines; do not default to overtime.
 
-**9. Giảm kiểm thử hoặc hạ Definition of Done để “đạt tiến độ”.** Cách này biến phần việc chưa đủ chất lượng thành tiến độ giả và đẩy rủi ro sang người dùng/đợt sau.
+**9. Cutting testing or lowering DoD to "stay on schedule."** This turns sub-quality work into fake progress and pushes risk onto users and later cycles.
 
-**10. Lập kế hoạch 100% năng lực và nghĩ như vậy là tối ưu.** Không còn chỗ xử lý công việc phát sinh, học hỏi và gỡ nghẽn; nhiều việc đang làm có thể khiến thời gian hoàn thành tăng.
+**10. Planning at 100% capacity and calling it optimal.** Leaves zero room for emergent work, learning, and unblocking; high WIP lengthens turnaround times.
 
-**11. Tối ưu số lượng story thay vì kết quả người dùng.** Một Increment mang lại giá trị và hoạt động ổn định có thể quan trọng hơn nhiều hạng mục mã chưa tích hợp.
+**11. Optimizing story count over user outcomes.** One valuable, stable Increment can outweigh many unintegrated code items.
 
-**12. Quên phản hồi sau phát hành.** Tính năng đã triển khai vẫn cần quan sát lỗi, khả năng sử dụng và tác động. Phản hồi thực tế cung cấp thông tin cho kế hoạch thích ứng tiếp theo.
+**12. Forgetting post-release feedback.** Deployed features still need monitoring for bugs, usability, and impact. Real feedback informs the next adaptive plan.
 
-## 13. Bài tập tình huống: Sprint bị sự cố chiếm mất năng lực
+## 13. Case Exercise: Sprint Capacity Consumed by an Incident
 
-Một Scrum Team xây dựng hệ thống đăng ký khóa học có **5 người** trong Sprint gồm **10 ngày làm việc**. Nhóm dự kiến:
+A Scrum Team building a course-enrollment system has **5 people** in a **10-working-day** Sprint. They project:
 
-| Khoản | Số người-ngày |
+| Item | Person-Days |
 | --- | ---: |
-| Tổng theo lịch | 50 |
-| Nghỉ phép đã biết | 5 |
-| Hoạt động phối hợp cố định ngoài PBI | 6 |
-| Hỗ trợ thường kỳ | 7 |
-| Dự phòng việc phát sinh | 8 |
-| **Năng lực cho backlog đã lên kế hoạch** | **24** |
+| Calendar total | 50 |
+| Known leave | 5 |
+| Fixed coordination outside PBIs | 6 |
+| Routine support | 7 |
+| Reserve for emergent work | 8 |
+| **Capacity for planned backlog** | **24** |
 
-Nhóm dự kiến sử dụng 24 người-ngày cho:
+The team plans to allocate 24 person-days across:
 
-- **17 người-ngày**: Các user story cho phép đăng ký và quản lý khóa học; đã tính kiểm thử, review và tích hợp để đạt DoD.
-- **5 người-ngày**: Nâng cấp thư viện bảo mật và sửa cảnh báo vận hành đã biết.
-- **2 người-ngày**: Thử bản mẫu giao diện chọn khóa với người dùng.
+- **17 person-days**: User stories for course enrollment and management; includes testing, review, and integration to meet DoD.
+- **5 person-days**: Security library upgrades and fixing known operational alerts.
+- **2 person-days**: Prototyping course-selection UI with users.
 
-Đến giữa Sprint, hệ thống có một sự cố nghiêm trọng cần **11 người-ngày**, thay cho 8 ngày dự phòng. Người có quyền xử lý môi trường tích hợp cũng phải tham gia sự cố.
+Mid-Sprint, a severe incident consumes **11 person-days** instead of the 8-day reserve. The person authorized to handle the integration environment is also pulled into the incident.
 
-### Câu hỏi
+### Questions
 
-1. Tính tổng năng lực theo lịch và năng lực dành cho backlog; phép tính có nhất quán không?
-2. Sự cố vượt dự phòng bao nhiêu người-ngày?
-3. Nhóm nên làm gì với phạm vi Sprint để vẫn bảo vệ DoD và Sprint Goal?
-4. Nếu người phụ trách tích hợp bị kéo sang xử lý sự cố, vì sao không thể chỉ lấy tổng người-ngày còn lại để khẳng định công việc sẽ hoàn thành?
-5. Trong Sprint Retrospective, nên xem lại những dữ liệu và thỏa thuận nào để lập kế hoạch tốt hơn lần sau?
+1. Calculate calendar capacity and backlog capacity; is the arithmetic consistent?
+2. By how many person-days did the incident exceed the reserve?
+3. What should the team do with Sprint scope to protect DoD and the Sprint Goal?
+4. With the integration owner pulled into the incident, why can't you just use total remaining person-days to claim work will still finish?
+5. In the Sprint Retrospective, which data and agreements should be reviewed to plan better next time?
 
-### Gợi ý lời giải
+### Suggested Solution
 
-**Câu 1:** Tổng theo lịch là \(5 \times 10 = 50\) người-ngày. Năng lực dự kiến cho backlog là \(50 - 5 - 6 - 7 - 8 = 24\) người-ngày. Phân bổ \(17 + 5 + 2 = 24\) nhất quán, với giả định các khoản không bị đếm trùng.
+**Question 1:** Calendar total is \(5 \times 10 = 50\) person-days. Projected backlog capacity is \(50 - 5 - 6 - 7 - 8 = 24\) person-days. The allocation \(17 + 5 + 2 = 24\) is consistent, assuming items are not double-counted.
 
-**Câu 2:** Sự cố vượt dự phòng \(11 - 8 = 3\) người-ngày.
+**Question 2:** The incident exceeded reserve by \(11 - 8 = 3\) person-days.
 
-**Câu 3:** Nhóm cần xử lý sự cố theo cơ chế đã thống nhất, đánh giá tác động tới Sprint Goal và các hạng mục. Developers cùng Product Owner có thể làm rõ và thương lượng phạm vi trong Sprint phù hợp với Scrum; ưu tiên lát cắt giá trị quan trọng và công việc bảo mật bắt buộc, hoãn phần ít cấp thiết nếu cần. Thảo luận sớm với các bên liên quan về rủi ro, không tự rút ngắn kiểm thử bắt buộc.
+**Question 3:** Handle the incident per agreed protocols and evaluate impact on the Sprint Goal and selected items. Developers and the Product Owner clarify and renegotiate Sprint scope per Scrum; protect core value slices and mandatory security work, deferring lower-urgency items if needed. Discuss risks with stakeholders early without cutting required tests.
 
-**Câu 4:** Công việc có **phụ thuộc năng lực theo vai trò và thời điểm**. Ba người-ngày hao hụt ở đúng người có quyền tích hợp có thể chặn nhiều story, ngay cả khi người khác còn thời gian. Nhóm nên tìm phương án hỗ trợ hoặc đổi thứ tự công việc phù hợp thay vì giả định tất cả ngày công thay thế được nhau.
+**Question 4:** Work has **role- and timing-specific capacity dependencies**. Losing three person-days on the exact person authorized to integrate can block multiple stories even when teammates have spare hours. Find support options or reorder work rather than assuming all person-days are interchangeable.
 
-**Câu 5:** Xem lịch sử sự cố và thời gian khắc phục; cách phân loại mức khẩn; thời gian chờ môi trường, review và kiểm thử; WIP; tỷ lệ đạt DoD; mức làm thêm; mức phù hợp của dự phòng; và liệu có thể đào tạo chéo hoặc giảm phụ thuộc vào một cá nhân. Các thay đổi nên trở thành thử nghiệm cải tiến có người thúc đẩy và thời điểm đánh giá.
+**Question 5:** Review incident history and resolution time; urgency triage criteria; wait times for environments, reviews, and testing; WIP; DoD pass rates; overtime; reserve adequacy; and opportunities to cross-train or reduce single-person dependencies. Turn changes into improvement experiments with owners and review points.
 
-### Bài tập mở rộng
+### Follow-Up Exercise
 
-Giả sử giai đoạn sau không có sự cố lớn và chỉ dùng **2 trong 8 người-ngày dự phòng**. Nhóm có thể làm gì với năng lực còn lại? Hãy cân nhắc giữa:
+Suppose the next cycle sees no major incidents and uses only **2 of 8 reserved person-days**. What can the team do with the remaining capacity? Weigh between:
 
-- Kéo thêm một lát cắt giá trị nhỏ, đã được làm rõ và có khả năng hoàn tất đúng chất lượng.
-- Cải thiện kiểm thử tự động hoặc pipeline tích hợp đang gây chờ đợi.
-- Xử lý bảo trì phòng ngừa có rủi ro rõ.
-- Duy trì khả năng ứng phó nếu vẫn còn thời gian trong giai đoạn và bất định chưa kết thúc.
+- Pulling an additional small, clarified value slice achievable at proper quality.
+- Improving automated tests or integration pipelines that cause waiting.
+- Tackling preventive maintenance with clear risk.
+- Keeping response availability if time remains in the cycle and uncertainty persists.
 
-Không có đáp án “phải lấp đầy 6 ngày còn lại”. Quyết định phù hợp phụ thuộc mục tiêu, mức rủi ro và khả năng tạo ra **kết quả hoàn tất**.
+There is no rule saying "must fill all 6 leftover days." The right choice depends on goals, risk, and ability to produce **completed results**.
 
-## 14. Danh sách kiểm tra trước khi chốt kế hoạch
+## 14. Pre-Lock Planning Checklist
 
-Trước Sprint Planning hoặc kỳ bổ sung công việc tiếp theo, nhóm có thể tự hỏi:
+Before Sprint Planning or the next work replenishment:
 
-1. **Mục tiêu:** Phần giá trị nào quan trọng nhất với người dùng và mục tiêu sản phẩm?
-2. **Năng lực:** Ai thực sự sẵn sàng, có nghỉ phép, trực vận hành hoặc phụ thuộc kỹ năng nào?
-3. **Công việc hoàn tất:** Ước lượng đã bao gồm review, kiểm thử, tích hợp, bảo mật và DoD chưa?
-4. **Bảo trì:** Những vấn đề đã biết cần xử lý trong kỳ này là gì, rủi ro nếu hoãn?
-5. **Việc phát sinh:** Tải hỗ trợ và sự cố có lịch sử ra sao, cần chính sách ứng cứu nào?
-6. **Dự phòng:** Mức dự phòng có lý do và tránh đếm trùng với công việc đã lên kế hoạch không?
-7. **Dòng công việc:** WIP, hàng chờ review/kiểm thử và việc bị chặn có thể ảnh hưởng kết quả như thế nào?
-8. **Giới hạn:** Có yêu cầu bắt buộc nào về chất lượng, quyền truy cập, hợp đồng hoặc thời hạn không?
-9. **Thích ứng:** Khi năng lực giảm hoặc ưu tiên đổi, ai cần tham gia quyết định thay đổi phạm vi?
-10. **Phản hồi:** Sau khi giao phần tăng dần, nhóm đo giá trị và cải tiến cách làm bằng cách nào?
+1. **Goal:** Which value slice matters most to users and the product goal?
+2. **Capacity:** Who is genuinely available, considering leave, ops rotations, and skill dependencies?
+3. **Completion work:** Do estimates include review, testing, integration, security, and DoD?
+4. **Maintenance:** Which known issues must be handled this cycle, and what is the risk of deferring?
+5. **Emergent work:** What does history show for support and incidents, and what triage policy applies?
+6. **Reserve:** Is the reserve justified and free of double-counting against planned work?
+7. **Workflow:** How might WIP, review/test queues, and blocked items affect results?
+8. **Boundaries:** Are there mandatory requirements for quality, permissions, contracts, or deadlines?
+9. **Adaptation:** If capacity drops or priorities shift, who participates in scope decisions?
+10. **Feedback:** After delivering increments, how will the team measure value and improve processes?
 
-**Ghi nhớ:** **Kiểm thử và tích hợp là một phần của công việc để tạo Increment hoàn tất; bảo trì đã biết cần được ưu tiên và cấp năng lực rõ ràng; việc phát sinh cần mức dự phòng cùng chính sách xử lý; kế hoạch phải được điều chỉnh khi thực tế đổi khác.** Nhóm Agile hiệu quả không cố dùng hết mọi phút cho tính năng mới, mà duy trì khả năng giao giá trị đáng tin cậy, bảo vệ chất lượng, nhận phản hồi sớm và cải tiến liên tục.
+**Takeaway:** **Testing and integration are part of building a Done Increment; known maintenance requires explicit prioritization and capacity; emergent work needs reserves plus triage policies; and plans must adapt when reality shifts.** Effective Agile teams do not try to pack every minute with new features—they sustain reliable value delivery, protect quality, gather early feedback, and improve continuously.

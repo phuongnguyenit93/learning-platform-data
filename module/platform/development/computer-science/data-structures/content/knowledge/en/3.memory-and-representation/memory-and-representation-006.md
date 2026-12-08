@@ -1,12 +1,12 @@
-# Bí danh tham chiếu và thay đổi có thể quan sát từ nhiều nơi
+# Reference Aliasing and Observable Mutations Across Multiple Places
 
-Trong chương **Bộ nhớ và biểu diễn** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, hiểu cách dữ liệu nằm trong bộ nhớ quan trọng không kém việc biết độ phức tạp của thao tác. Một danh sách có thể được dùng trong nhiều hàm, một nút cây có thể được giữ bởi cả cấu trúc cây lẫn bảng tra cứu, và một đối tượng công việc có thể đồng thời xuất hiện trong hàng đợi và bảng băm. Khi một nơi thay đổi đối tượng, những nơi khác có thể **quan sát cùng thay đổi đó**.
+In the **Memory and Representation** chapter of **COMPUTER_SCIENCE_DATA_STRUCTURES**, understanding how data sits in memory is just as important as knowing operation complexity. A list may be used across multiple functions, a tree node may be held by both a tree structure and a lookup table, and a job object may simultaneously appear in a queue and a hash table. When one place mutates the object, other places can **observe the exact same change**.
 
-Hiện tượng này xuất phát từ **bí danh tham chiếu** (*reference aliasing*): nhiều tên, vị trí chứa hoặc đường dẫn truy cập cùng tham chiếu đến **một đối tượng**. Đây là kiến thức nền để xây dựng và sử dụng đúng mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời giúp phân tích các **bất biến cấu trúc**, chi phí thời gian và chi phí bộ nhớ của cách sao chép hay chia sẻ dữ liệu.
+This phenomenon stems from **reference aliasing**: multiple names, storage slots, or access paths referencing **a single object**. This is foundational for properly building and using arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; it also helps analyze **structural invariants**, time costs, and space costs of copying or sharing data.
 
-## 1. Mô hình tư duy: tên, tham chiếu và đối tượng
+## 1. Mental Model: Names, References, and Objects
 
-Xét đoạn Python:
+Consider the Python snippet:
 
 ```python
 scores = [10, 20, 30]
@@ -17,12 +17,12 @@ print(scores)              # [10, 20, 30, 40]
 print(current is scores)   # True
 ```
 
-Lệnh `current = scores` không tạo một danh sách mới. Nó ràng buộc hai tên với cùng đối tượng danh sách; phương thức `append` sửa đối tượng này. Vì vậy, đọc thông qua tên nào cũng thấy bốn phần tử.
+The statement `current = scores` does not create a new list. It binds two names to the same list object; the `append` method mutates that object. Hence, reading through either name sees four elements.
 
-Có thể hình dung trạng thái **trước khi `append`** như sau:
+We can visualize the state **before `append`** as follows:
 
 ```text
-  Biến/tên                       Đối tượng trong bộ nhớ
+  Variable/name                  Object in memory
   ┌─────────┐                 ┌─────────────────┐
   │ scores  │ ──────────────► │ [10, 20, 30]    │
   └─────────┘                 └─────────────────┘
@@ -32,89 +32,89 @@ Có thể hình dung trạng thái **trước khi `append`** như sau:
   └─────────┘
 ```
 
-Sau `current.append(40)`, cả hai đường tham chiếu dẫn tới **cùng** danh sách `[10, 20, 30, 40]`. Đây là sơ đồ khái niệm, không mô tả chính xác cách một trình thông dịch cụ thể bố trí con trỏ, header đối tượng hoặc bộ đệm ở địa chỉ vật lý.
+After `current.append(40)`, both reference paths lead to the **same** list `[10, 20, 30, 40]`. This is a conceptual diagram and does not describe the exact physical placement of pointers, object headers, or buffers by a specific interpreter.
 
-Ta cần phân biệt ba thứ:
+We must distinguish three things:
 
-1. **Tên hoặc ô chứa tham chiếu:** `scores`, `current`, trường của một object, phần tử của list, giá trị trong map, con trỏ `next` của nút.
-2. **Danh tính đối tượng (identity):** đối tượng nào đang được tham chiếu; hai tên có thể dẫn đến cùng đối tượng.
-3. **Giá trị/trạng thái đối tượng:** các phần tử hoặc thuộc tính hiện tại; trạng thái này có thể thay đổi nếu đối tượng khả biến.
+1. **Name or reference slot:** `scores`, `current`, an object's field, a list element, a map value, a node's `next` pointer.
+2. **Object identity:** which object is being referenced; two names can lead to the same object.
+3. **Object value/state:** current elements or attributes; this state can change if the object is mutable.
 
-### 1.1. Bằng giá trị chưa chắc cùng danh tính
+### 1.1. Equal Values Do Not Guarantee Same Identity
 
 ```python
 a = [1, 2]
 b = [1, 2]
 c = a
 
-print(a == b)   # True: nội dung bằng nhau.
-print(a is b)   # False: hai list khác nhau.
-print(a is c)   # True: cùng một list.
+print(a == b)   # True: equal contents.
+print(a is b)   # False: two different lists.
+print(a is c)   # True: the same list.
 
 a.append(3)
-print(b)        # [1, 2]: không bị ảnh hưởng.
-print(c)        # [1, 2, 3]: thấy thay đổi qua bí danh.
+print(b)        # [1, 2]: unaffected.
+print(c)        # [1, 2, 3]: sees change via alias.
 ```
 
-Trong Python, toán tử `==` thường kiểm tra tính bằng nhau theo định nghĩa của kiểu dữ liệu, còn `is` kiểm tra **cùng đối tượng**. Hàm `id(obj)` có thể hỗ trợ quan sát danh tính trong lúc đối tượng còn tồn tại, nhưng không nên coi giá trị trả về luôn là địa chỉ vật lý: chi tiết này tùy cách triển khai Python.
+In Python, the `==` operator usually checks equality as defined by the data type, while `is` checks **same object**. The `id(obj)` function can help inspect identity while the object is alive, though its return value should not be assumed to always be a physical address: this detail depends on the Python implementation.
 
-**Quy tắc nhận diện:** thay đổi quan sát được qua một tên khác là dấu hiệu hai đường truy cập cùng chạm đến một vùng trạng thái khả biến. Tuy vậy, kết quả giống nhau chưa đủ chứng minh dùng chung tham chiếu; hai đối tượng độc lập cũng có thể tình cờ mang cùng giá trị.
+**Identification rule:** a change observed via another name is a sign that two access paths touch a shared mutable state. However, identical results alone do not prove shared references; two independent objects can coincidentally hold equal values.
 
-## 2. Gán lại tên khác với sửa đối tượng
+## 2. Rebinding a Name vs. Mutating an Object
 
-Nhiều lỗi bắt đầu từ việc nhầm lẫn **gán lại tham chiếu** (*rebinding*) và **thay đổi đối tượng tại chỗ** (*mutation*).
+Many bugs begin by confusing **reference rebinding** (*rebinding*) with **in-place object mutation** (*mutation*).
 
-### 2.1. Gán lại chỉ đổi tên trỏ đến đâu
+### 2.1. Rebinding Only Changes Where the Name Points
 
 ```python
 left = [1, 2]
 right = left
 
-left = [9, 8]     # Tạo list mới, rồi gán lại tên left.
+left = [9, 8]     # Creates a new list, then rebinds name left.
 
 print(left)       # [9, 8]
 print(right)      # [1, 2]
 print(left is right)  # False
 ```
 
-Tên `right` vẫn giữ tham chiếu đến danh sách cũ. Việc gán lại `left` không sửa danh sách cũ.
+The name `right` still holds a reference to the old list. Rebinding `left` does not modify the old list.
 
-### 2.2. Sửa tại chỗ làm mọi bí danh quan sát được
+### 2.2. In-Place Mutation Is Visible to All Aliases
 
 ```python
 left = [1, 2]
 right = left
 
-left[0] = 9       # Sửa đối tượng chung.
-right.append(3)   # Tiếp tục sửa chính đối tượng đó.
+left[0] = 9       # Mutates the shared object.
+right.append(3)   # Continues mutating that exact object.
 
 print(left)       # [9, 2, 3]
 print(right)      # [9, 2, 3]
 ```
 
-Không chỉ `append`: gán chỉ số, `extend`, `clear`, `sort`, cập nhật giá trị của một `dict` và thay trường của một object khả biến đều có thể gây thay đổi mà các bí danh nhìn thấy.
+Not just `append`: index assignment, `extend`, `clear`, `sort`, updating a `dict` value, and mutating a mutable object's field can all produce changes visible to aliases.
 
-### 2.3. Cẩn thận với toán tử kết hợp
+### 2.3. Be Careful with Compound Operators
 
-Trong Python, hai biểu thức có vẻ gần nhau nhưng có thể có ngữ nghĩa khác nhau:
+In Python, two seemingly similar expressions can have different semantics:
 
 ```python
 first = [1, 2]
 alias = first
 
-first = first + [3]     # Tạo list mới rồi gán lại first.
+first = first + [3]     # Creates a new list and rebinds first.
 print(alias)            # [1, 2]
 
 first = alias
-first += [3]            # Với list, += sửa list hiện có.
+first += [3]            # For list, += mutates the existing list.
 print(alias)            # [1, 2, 3]
 ```
 
-Không suy rộng hành vi của `+=` cho mọi kiểu: với tuple bất biến, `+=` tạo tuple mới và gán lại tên; với nhiều kiểu đối tượng tự định nghĩa, cách xử lý do phương thức của kiểu quyết định. Khi kiểm tra code, hãy tìm hiểu **thao tác tạo giá trị mới hay sửa tại chỗ**.
+Do not generalize the behavior of `+=` across all types: for immutable tuples, `+=` creates a new tuple and rebinds the name; for custom object types, behavior is determined by the type's methods. When inspecting code, check whether **the operation creates a new value or mutates in place**.
 
-## 3. Bí danh có thể nằm sâu trong cấu trúc dữ liệu
+## 3. Aliases Can Lie Deep Inside Data Structures
 
-Chia sẻ không nhất thiết xuất hiện qua hai tên biến đứng cạnh nhau. Hai cấu trúc bề ngoài khác nhau vẫn có thể trỏ tới một **đối tượng con** chung.
+Sharing does not necessarily appear via two adjacent variable names. Two outwardly different structures can still point to a shared **child object**.
 
 ```python
 shared = {"status": "pending"}
@@ -128,7 +128,7 @@ print(queue_view[0]["status"])  # done
 print(queue_view[0] is index_view["task-01"])  # True
 ```
 
-Trong sơ đồ tham chiếu:
+In a reference diagram:
 
 ```text
 queue_view ──► list ──[0]─────────┐
@@ -141,15 +141,15 @@ queue_view ──► list ──[0]─────────┐
 index_view ──► dict ──["task-01"]┘
 ```
 
-Đây là mẫu thường gặp trong hệ thống:
+This is a common pattern in systems:
 
-- Một **queue** giữ các object công việc đang chờ.
-- Một **bảng băm** ánh xạ ID → object để tra cứu nhanh.
-- Có thể một **heap** hoặc **cây** cũng giữ tham chiếu đến chính object ấy nhằm ưu tiên hoặc sắp xếp.
+- A **queue** holds pending task objects.
+- A **hash table** maps ID → object for fast lookup.
+- Possibly a **heap** or **tree** also holds references to that very object for prioritization or ordering.
 
-Một thay đổi thuộc tính của công việc có thể xuất hiện qua cả ba cấu trúc. Nhưng **cấu trúc chỉ mục có thể không tự cập nhật**: nếu heap sắp theo `priority` và ta đổi trường `priority` tại chỗ, heap có thể không còn thỏa quan hệ cha–con. Truy cập đến cùng một object không đồng nghĩa mọi bất biến liên quan đều được duy trì tự động.
+An attribute change on the task becomes visible across all three structures. Yet **indexing structures may not update automatically**: if the heap is ordered by `priority` and we mutate `priority` in place, the heap may no longer satisfy the parent–child relationship. Reaching the same object does not mean all related invariants are automatically preserved.
 
-### 3.1. Tham chiếu chung khác với nội dung được sao chép
+### 3.1. Shared References vs. Copied Contents
 
 ```python
 x = {"count": 1}
@@ -162,38 +162,38 @@ print(a)  # [{'count': 2}]
 print(b)  # [{'count': 1}]
 ```
 
-Hai dictionary ban đầu có giá trị bằng nhau, nhưng `b` chứa đối tượng độc lập. Để suy ra việc thay đổi có lan sang nơi khác hay không, phải lần theo **đường tham chiếu**, không chỉ so sánh nội dung lúc đầu.
+Both dictionaries initially had equal values, yet `b` contains an independent object. To deduce whether a mutation propagates elsewhere, one must trace **reference paths**, not merely compare initial contents.
 
-## 4. Sao chép nông, sao chép sâu và bẫy danh sách lồng nhau
+## 4. Shallow Copy, Deep Copy, and the Nested-List Trap
 
-### 4.1. Bản sao nông chỉ tách lớp vỏ ngoài
+### 4.1. Shallow Copy Only Separates the Outer Shell
 
 ```python
 original = [["A"], ["B"]]
 shallow = original.copy()
 
-print(shallow is original)       # False: hai list ngoài khác nhau.
-print(shallow[0] is original[0]) # True: cùng list con đầu tiên.
+print(shallow is original)       # False: two different outer lists.
+print(shallow[0] is original[0]) # True: same first sub-list.
 
-shallow.append(["C"])           # Chỉ thay cấu trúc list ngoài shallow.
-shallow[0].append("X")          # Thay list con được chia sẻ.
+shallow.append(["C"])           # Only alters shallow's outer list structure.
+shallow[0].append("X")          # Mutates the shared sub-list.
 
 print(original)                 # [['A', 'X'], ['B']]
 print(shallow)                  # [['A', 'X'], ['B'], ['C']]
 ```
 
-Các cách phổ biến như `list.copy()`, `list[:]`, `dict.copy()` và `copy.copy(obj)` thường là **sao chép nông**: tạo container mới nhưng giữ các tham chiếu đến đối tượng con.
+Common methods like `list.copy()`, `list[:]`, `dict.copy()`, and `copy.copy(obj)` are typically **shallow copies**: they create a new container while keeping references to child objects.
 
-Bảng minh họa:
+Illustrative table:
 
-| Thao tác | List ngoài có là đối tượng khác? | Object con khả biến có bị chia sẻ? |
+| Operation | Is the Outer List a Different Object? | Are Mutable Child Objects Shared? |
 |---|---|---|
-| `alias = original` | Không | Có, vì toàn bộ cấu trúc là một. |
-| `shallow = original.copy()` | Có | Có, với các phần tử con được giữ nguyên tham chiếu. |
-| `deep = copy.deepcopy(original)` | Thông thường có | Các đối tượng con khả biến có thể được sao chép đệ quy, tùy loại đối tượng. |
-| Tạo list hoàn toàn mới từ các giá trị bất biến | Có | Không có trạng thái con khả biến cần lo ở những giá trị đó. |
+| `alias = original` | No | Yes, because the entire structure is the same one. |
+| `shallow = original.copy()` | Yes | Yes, for child elements whose references are retained. |
+| `deep = copy.deepcopy(original)` | Normally yes | Mutable child objects can be recursively copied, depending on object types. |
+| Build a brand new list from immutable values | Yes | No mutable child state to worry about for those values. |
 
-### 4.2. Bản sao sâu tách nhiều tầng đối tượng
+### 4.2. Deep Copy Separates Multiple Object Layers
 
 ```python
 from copy import deepcopy
@@ -207,11 +207,11 @@ print(original)  # [{'tags': ['important']}]
 print(deep)      # [{'tags': ['important', 'reviewed']}]
 ```
 
-`copy.deepcopy` sử dụng cơ chế ghi nhớ để giữ quan hệ chia sẻ/vòng tham chiếu trong nhiều đồ thị đối tượng, nhưng **không thể xem là lời hứa sao chép mọi tài nguyên**: file, socket, đối tượng gắn với hệ thống và một số lớp tự định nghĩa có quy tắc sao chép riêng. Các giá trị bất biến cũng có thể được tái sử dụng thay vì nhân bản.
+`copy.deepcopy` uses memoization to preserve sharing and cyclic reference relationships across many object graphs, yet **cannot be treated as a promise to copy every resource**: files, sockets, OS-bound objects, and some custom classes have their own copy rules. Immutable values may also be reused rather than duplicated.
 
-Nếu một cấu trúc có `N` đối tượng và `E` liên kết tham chiếu cần duyệt, một phép sao chép sâu tổng quát thường phải xử lý lượng công việc tỷ lệ với phần đồ thị có thể tới được: **O(N + E)** trong mô hình duyệt đồ thị đơn giản, cộng chi phí sao chép dữ liệu của từng đối tượng. Đây không phải bảo đảm cho mọi thư viện hay kiểu tùy biến.
+If a structure has `N` objects and `E` reference links to traverse, a general deep copy typically performs work proportional to the reachable portion of the graph: **O(N + E)** in a simple graph traversal model, plus the cost of copying each object's data. This is not a guarantee for all libraries or custom types.
 
-### 4.3. Bẫy tạo ma trận bằng phép nhân list
+### 4.3. The List-Multiplication Matrix Trap
 
 ```python
 wrong = [[0] * 3] * 2
@@ -221,9 +221,9 @@ print(wrong)                   # [[0, 7, 0], [0, 7, 0]]
 print(wrong[0] is wrong[1])    # True
 ```
 
-Phép nhân list ngoài lặp lại **tham chiếu đến cùng một hàng**; nó không tạo hai hàng độc lập.
+Outer list multiplication repeats **references to the same row**; it does not create two independent rows.
 
-Cách sửa:
+The fix:
 
 ```python
 correct = [[0] * 3 for _ in range(2)]
@@ -233,18 +233,18 @@ print(correct)                 # [[0, 7, 0], [0, 0, 0]]
 print(correct[0] is correct[1])  # False
 ```
 
-Trong ứng dụng như bảng điểm, ma trận kề hoặc lưới trò chơi, bẫy này có thể khiến cập nhật một hàng làm nhiều hàng đổi theo. Với ma trận có `r` hàng và `c` cột, cách nhân list ngoài ở ví dụ sai chỉ tạo **một** hàng gồm `c` phần tử rồi lặp `r` tham chiếu (O(c + r) thời gian và số ô tham chiếu được tạo); cách comprehension tạo đủ `r` hàng độc lập với tổng `r × c` ô (O(r × c) thời gian và bộ nhớ). Chúng có cả cấu trúc tham chiếu lẫn chi phí khác nhau.
+In applications like scoreboards, adjacency matrices, or game grids, this trap causes updating one row to alter multiple rows. For a matrix of `r` rows and `c` columns, the wrong outer-list multiplication only creates **one** row of `c` elements and repeats `r` references (O(c + r) time and reference slots created); the comprehension creates `r` independent rows totaling `r × c` cells (O(r × c) time and memory). They differ in both reference structure and cost.
 
-## 5. Truyền đối tượng vào hàm: thay đổi ở bên trong có thể lộ ra bên ngoài
+## 5. Passing Objects to Functions: Internal Mutations Can Leak Outward
 
-Python truyền **tham chiếu đến đối tượng qua tham số**: khi gọi hàm, tên tham số trong hàm được ràng buộc với chính đối tượng mà biểu thức đối số đánh giá ra. Điều này khác với ý tưởng mọi đối số đều được tạo bản sao nội dung.
+Python passes **object references via parameters**: on a function call, the parameter name inside the function is bound to the exact object that the argument expression evaluates to. This differs from the idea that every argument gets a content copy.
 
 ```python
 def add_item(items):
-    items.append("new")  # Sửa list mà caller truyền đến.
+    items.append("new")  # Mutates the list passed by caller.
 
 def replace_local(items):
-    items = ["other"]     # Chỉ gán lại tên cục bộ.
+    items = ["other"]     # Only rebinds the local name.
 
 tasks = ["old"]
 add_item(tasks)
@@ -254,9 +254,9 @@ replace_local(tasks)
 print(tasks)               # ['old', 'new']
 ```
 
-Bản thân lời gọi không tự sao chép danh sách. Nếu hàm hứa không thay đổi dữ liệu đầu vào, nó phải **tuân thủ hợp đồng đó**; ví dụ tạo bản mới trước khi sửa hoặc chỉ làm việc với các giá trị bất biến.
+The call itself does not copy the list. If a function promises not to mutate input data, it must **honor that contract**, e.g., by creating a new copy before modifying or working only with immutable values.
 
-### 5.1. Bẫy đối số mặc định khả biến
+### 5.1. Mutable Default Argument Trap
 
 ```python
 def collect_bad(item, bucket=[]):
@@ -264,12 +264,12 @@ def collect_bad(item, bucket=[]):
     return bucket
 
 print(collect_bad("A"))    # ['A']
-print(collect_bad("B"))    # ['A', 'B']: dùng chung list mặc định.
+print(collect_bad("B"))    # ['A', 'B']: shares the default list.
 ```
 
-Giá trị mặc định `[]` được tạo khi hàm được định nghĩa và được tái sử dụng qua các lời gọi không truyền `bucket`. Mỗi lời gọi sau lại sửa cùng đối tượng.
+The default value `[]` is created when the function is defined and reused across calls that omit `bucket`. Each subsequent call mutates the same object.
 
-Cách viết rõ ràng hơn:
+A clearer way to write it:
 
 ```python
 def collect(item, bucket=None):
@@ -282,23 +282,23 @@ print(collect("A"))        # ['A']
 print(collect("B"))        # ['B']
 ```
 
-Lưu ý: nếu người gọi **chủ động truyền** một list có sẵn làm `bucket`, hàm `collect` trên vẫn sửa list ấy. Đây là hợp đồng API cần mô tả, không phải lỗi tự động.
+Note: if a caller **explicitly passes** an existing list as `bucket`, `collect` above still mutates that list. That is an API contract to document, not an automatic bug.
 
-## 6. Khả biến, bất biến và mức độ chia sẻ an toàn
+## 6. Mutability, Immutability, and Safe Sharing Levels
 
-Một **đối tượng khả biến** có thể thay trạng thái tại chỗ, làm các bí danh thấy giá trị mới. Một **đối tượng bất biến** không cho thay trạng thái của chính nó sau khi tạo; nhiều tên cùng tham chiếu đến nó thường dễ kiểm soát hơn vì không thể sửa trạng thái trực tiếp.
+A **mutable object** can have its state modified in place, making new values visible to all aliases. An **immutable object** cannot have its own state modified after creation; having multiple names reference it is usually easier to reason about because its state cannot be directly mutated.
 
 ```python
 a = (1, 2)
 b = a
 
-a = a + (3,)    # Tạo tuple mới rồi gán lại a.
+a = a + (3,)    # Creates a new tuple and rebinds a.
 
 print(a)        # (1, 2, 3)
 print(b)        # (1, 2)
 ```
 
-Tuy nhiên, **bất biến bên ngoài không tự bảo đảm bất biến sâu**:
+However, **outer immutability does not guarantee deep immutability**:
 
 ```python
 outer = ({"count": 0},)
@@ -310,28 +310,28 @@ print(mirror[0]["count"])  # 1
 print(outer is mirror)     # True
 ```
 
-Ta không thay tham chiếu phần tử của tuple, nhưng dictionary nằm trong tuple vẫn khả biến và được chia sẻ. Câu hỏi đúng là: **có đường tham chiếu nào cho phép sửa trạng thái mà phần khác đang quan sát hay không?**
+We did not change the tuple's element reference, yet the dictionary inside the tuple remains mutable and shared. The right question is: **is there any reference path allowing mutation of state observed by another component?**
 
-Tương tự, đánh dấu một lớp dữ liệu là `frozen` theo cơ chế của thư viện có thể chặn việc gán lại các trường của lớp, nhưng chưa chắc chặn sửa đối tượng khả biến mà trường đang chứa. Khi cần snapshot hoàn toàn ổn định, phải kiểm tra cả đồ thị đối tượng liên quan.
+Similarly, marking a data class `frozen` via a library mechanism may block reassigning fields of the class, without necessarily blocking mutation of mutable objects held in those fields. When a completely stable snapshot is required, inspect the entire related object graph.
 
-## 7. Bí danh trong các cấu trúc dữ liệu cụ thể
+## 7. Aliasing in Specific Data Structures
 
-### 7.1. Mảng và mảng động
+### 7.1. Arrays and Dynamic Arrays
 
-Trong nhiều ngôn ngữ, biến mảng hoặc phần tử mảng có thể trực tiếp chứa giá trị hoặc tham chiếu tùy loại dữ liệu. Với `list` Python, các phần tử là tham chiếu đến đối tượng. Do vậy:
+In many languages, array variables or elements may directly hold values or references depending on the data type. In Python `list`, elements are object references. Therefore:
 
 ```python
 record = {"score": 10}
 array = [record]
-backup_array = array[:]       # List ngoài mới, record vẫn chung.
+backup_array = array[:]       # New outer list, record is still shared.
 
 record["score"] = 11
 print(backup_array[0]["score"])  # 11
 ```
 
-Khi mảng động cần mở rộng vùng chứa, cách cài đặt có thể cấp phát lại **bộ đệm các tham chiếu** và chuyển chúng sang vùng mới; điều đó không tự sao chép sâu các object được tham chiếu. Đừng nhầm việc thay bộ đệm của container với việc nhân bản đối tượng con.
+When a dynamic array needs to expand its storage, the implementation may reallocate the **buffer of references** and move them to the new region; this does not deep-copy the referenced objects. Do not confuse replacing the container's buffer with cloning child objects.
 
-### 7.2. Danh sách liên kết: chia sẻ cùng nút đuôi
+### 7.2. Linked Lists: Sharing the Same Tail Node
 
 ```python
 from dataclasses import dataclass
@@ -351,21 +351,21 @@ print(list_b.next.value)   # 99
 print(list_a.next is list_b.next)  # True
 ```
 
-Hai nút đầu `10` và `20` dẫn đến **cùng** nút đuôi. Ví dụ cho thấy chia sẻ cấu trúc giúp tái sử dụng bộ nhớ; nếu các nút khả biến, sửa đuôi tác động đến cả hai danh sách.
+The two head nodes `10` and `20` lead to the **same** tail node. This example shows how structural sharing reuses memory; if nodes are mutable, modifying the tail affects both lists.
 
 ```text
 list_a ──► [10 | next] ──┐
                          ▼
-                       [30 | ∅]  ← sau đó sửa thành [99 | ∅]
+                       [30 | ∅]  ← later mutated to [99 | ∅]
                          ▲
 list_b ──► [20 | next] ──┘
 ```
 
-Nếu một danh sách liên kết dùng chung nút mà thao tác xóa/sửa `next` không được thiết kế cho việc chia sẻ, nó có thể làm biến dạng đường đi của cấu trúc khác. Ngược lại, **danh sách liên kết bất biến bền vững** cho phép nhiều phiên bản chia sẻ đuôi an toàn hơn vì không ai sửa các nút cũ.
+If a linked list shares nodes while delete or `next`-update operations are not designed for sharing, it can corrupt the path of another structure. Conversely, **persistent immutable linked lists** allow multiple versions to share tails safely because no one mutates old nodes.
 
-### 7.3. Stack và queue: phần tử được đẩy vào có cần sao chép?
+### 7.3. Stacks and Queues: Must Pushed Elements Be Copied?
 
-Phụ thuộc đặc tả và cách triển khai. Ví dụ với `deque` trong Python:
+This depends on specification and implementation. For example, with Python's `deque`:
 
 ```python
 from collections import deque
@@ -378,11 +378,11 @@ task["status"] = "cancelled"
 print(queue[0]["status"])       # cancelled
 ```
 
-`queue.append(task)` lưu tham chiếu đến dictionary; nó không làm nhiệm vụ snapshot. Nếu hợp đồng hệ thống yêu cầu trạng thái công việc **tại thời điểm xếp hàng**, có thể cần lưu một giá trị bất biến, bản sao được kiểm soát hoặc snapshot riêng.
+`queue.append(task)` stores a reference to the dictionary; it does not take a snapshot. If the system contract requires the job's state **at enqueue time**, one may need to store an immutable value, a controlled copy, or a separate snapshot.
 
-Các stack, queue và deque có thể bảo toàn đúng quy tắc **LIFO/FIFO** nhưng giá trị bên trong vẫn đổi vì có bí danh bên ngoài. Bất biến về **thứ tự thao tác** không bảo đảm phần tử là bất biến.
+Stacks, queues, and deques can faithfully preserve **LIFO/FIFO** ordering rules while inner values still change due to external aliases. **Operation-order invariants** do not guarantee element immutability.
 
-### 7.4. Bảng băm: thay value và thay key là hai chuyện khác
+### 7.4. Hash Tables: Mutating Values vs. Mutating Keys Are Two Different Things
 
 ```python
 item = {"stock": 5}
@@ -392,23 +392,23 @@ item["stock"] = 4
 print(by_sku["SKU-01"]["stock"])  # 4
 ```
 
-Đây là chia sẻ object trong **giá trị (value)** của dictionary, thường hợp lệ nếu ứng dụng chủ ý chia sẻ trạng thái. Nhưng **khóa (key)** phải duy trì tính hashable và quan hệ bằng nhau/hàm băm nhất quán trong lúc nằm trong bảng; thay đổi những thuộc tính quyết định hash hoặc equality của một đối tượng dùng làm khóa có thể phá hỏng việc tra cứu.
+This is object sharing in dictionary **values**, which is usually valid if the application intentionally shares state. However, **keys** must remain hashable with consistent equality and hash functions while inside the table; mutating attributes that determine hash or equality of a key object can break lookups.
 
-Dictionary Python không nhận list trực tiếp làm khóa vì list không hashable. Tuy nhiên, có những lớp đối tượng tự định nghĩa có hash dựa trên trường khả biến; khi dùng các đối tượng đó làm khóa, cần thiết kế cẩn thận.
+Python dictionaries reject lists directly as keys because lists are unhashable. However, custom classes can define hashes based on mutable fields; when using such objects as keys, design carefully.
 
-### 7.5. Cây, heap và đồ thị
+### 7.5. Trees, Heaps, and Graphs
 
-**Cây:** một nút có thể được giữ bởi biến `root` và bởi bảng `node_by_id` để tra nhanh. Sửa nội dung nút qua bảng sẽ thấy qua cây. Nếu sửa trường khóa dùng cho thứ tự tìm kiếm mà không thực hiện thao tác cập nhật cây đúng chuẩn, có thể phá **invariant tìm kiếm** dù các tham chiếu đều còn hợp lệ.
+**Trees:** a node can be held by a `root` variable and by a `node_by_id` table for fast lookup. Mutating node contents via the table becomes visible through the tree. Mutating a key field used for search order without executing proper tree update operations can break the **search invariant** even while all references remain valid.
 
-**Heap:** nếu heap lưu các object khả biến và so sánh theo trường `priority`, sửa `priority` từ nơi khác không tự kích hoạt `sift-up`/`sift-down`. Một lần lấy phần tử ưu tiên nhất sau đó có thể trả kết quả sai về thứ tự. Thay vì sửa tùy ý, nên dùng API cập nhật ưu tiên, hoặc lưu mục mới và đánh dấu mục cũ là hết hiệu lực nếu triển khai hỗ trợ.
+**Heaps:** if a heap stores mutable objects and compares by a `priority` field, mutating `priority` from elsewhere does not automatically trigger `sift-up`/`sift-down`. A subsequent extraction of the highest-priority element may return results in the wrong order. Rather than arbitrary mutation, use a priority-update API, or insert a new entry and mark the old entry invalid if the implementation supports it.
 
-**Đồ thị:** một đỉnh có thể được nhiều cạnh hoặc nhiều danh sách kề tham chiếu. Sửa thuộc tính của đỉnh có thể lộ qua mọi vị trí giữ cùng object đỉnh. Nếu một cạnh được biểu diễn bằng **hai bản ghi khác nhau** ở hai danh sách kề của đồ thị vô hướng, sửa một bản ghi không mặc nhiên sửa bản còn lại. Cần biết biểu diễn cụ thể có chia sẻ object cạnh hay chỉ lưu hai bản sao thông tin cạnh.
+**Graphs:** a vertex may be referenced by multiple edges or adjacency lists. Mutating vertex attributes can show up everywhere holding that vertex object. If an edge is represented by **two separate records** in two adjacency lists of an undirected graph, mutating one record does not automatically update the other. One must know whether the specific representation shares an edge object or stores two copies of edge information.
 
-Bài học chung: **aliasing là quan hệ của biểu diễn bộ nhớ; invariant là điều kiện logic của cấu trúc**. Một thao tác có thể cập nhật đúng object được chia sẻ nhưng vẫn làm hỏng invariant của bảng chỉ mục, cây hoặc heap bao quanh object đó.
+General takeaway: **aliasing is a property of memory representation; an invariant is a logical condition of the structure**. An operation can accurately update a shared object while still breaking invariants of surrounding index tables, trees, or heaps.
 
-## 8. Đường tham chiếu và chu trình
+## 8. Reference Paths and Cycles
 
-Không phải mọi cấu trúc chỉ có một đường đi từ gốc đến một đối tượng. Các đồ thị có thể chứa nhiều đường dẫn và **chu trình**:
+Not every structure has only one path from a root to an object. Graphs can contain multiple paths and **cycles**:
 
 ```python
 node = []
@@ -417,46 +417,46 @@ node.append(node)
 print(node[0] is node)  # True
 ```
 
-List `node` chứa tham chiếu đến chính nó. Một thuật toán duyệt đệ quy không kiểm tra đỉnh/đối tượng đã thăm có thể đi mãi hoặc tràn ngăn xếp gọi hàm.
+The list `node` holds a reference to itself. A recursive traversal algorithm that does not check visited vertices/objects can loop forever or overflow the call stack.
 
-Trong cấu trúc đồ thị, thường cần một tập `visited` dùng **danh tính hoặc ID đỉnh** phù hợp để tránh thăm lại. Với object có thể thay đổi nội dung, cũng phải phân biệt ID ổn định của đỉnh và giá trị thuộc tính có thể thay đổi.
+In graph structures, a `visited` set using appropriate **vertex identity or ID** is usually required to avoid revisiting. For objects with mutable contents, also distinguish stable vertex IDs from mutable attribute values.
 
-Các phép sao chép sâu tổng quát cần cơ chế ghi nhớ các đối tượng đã sao chép để tránh đệ quy vô hạn và, trong trường hợp được hỗ trợ, bảo toàn quan hệ nhiều tham chiếu cùng trỏ đến một đối tượng.
+General deep-copy routines need a mechanism to memoize already-copied objects to avoid infinite recursion and, where supported, preserve relationships where multiple references point to one object.
 
-## 9. Chia sẻ dữ liệu để tiết kiệm bộ nhớ hay sao chép để tránh tác dụng phụ?
+## 9. Share Data to Save Memory or Copy to Avoid Side Effects?
 
-### 9.1. Lợi ích của chia sẻ
+### 9.1. Benefits of Sharing
 
-- **Giảm bản sao:** nhiều cấu trúc giữ tham chiếu đến cùng object thay vì nhân đôi toàn bộ nội dung.
-- **Giữ một nguồn trạng thái chung:** thay đổi hợp lệ qua một đường truy cập được nhìn thấy từ những nơi khác.
-- **Cập nhật ít dữ liệu:** thay trường một object dùng chung có thể chỉ tốn O(1), nếu không phải sửa chỉ mục hoặc các cấu trúc phụ.
-- **Xây cấu trúc bền vững:** các phiên bản bất biến chia sẻ phần lớn những nút không đổi mà vẫn giữ bản cũ.
+- **Fewer copies:** multiple structures hold references to the same object instead of duplicating entire contents.
+- **Single source of shared state:** valid updates via one access path are visible from other places.
+- **Low-data updates:** modifying a field on a shared object can take only O(1), provided indices or auxiliary structures do not need updates.
+- **Building persistent structures:** immutable versions share most unchanged nodes while retaining older versions.
 
-### 9.2. Rủi ro của chia sẻ
+### 9.2. Risks of Sharing
 
-- Hàm sửa đối số làm người gọi bất ngờ.
-- Một bản sao nông nhìn giống snapshot nhưng các phần tử con tiếp tục đổi.
-- Tổ chức phụ như heap/cây/chỉ mục mất invariant khi object được sửa “sau lưng” cấu trúc.
-- Dữ liệu đi qua API có thể bị người gọi sửa ngoài kiểm soát.
-- Trong mã chạy đồng thời, nhiều luồng cùng đọc/ghi trạng thái dùng chung có thể dẫn đến **race condition** nếu không được đồng bộ.
+- Functions mutating arguments surprise callers.
+- A shallow copy looks like a snapshot yet child elements continue changing.
+- Auxiliary organizations like heaps/trees/indices lose invariants when objects are mutated “behind the structure's back.”
+- Data crossing an API boundary may be mutated uncontrollably by callers.
+- In concurrent code, multiple threads reading/writing shared state can cause **race conditions** without synchronization.
 
-Aliasing tự nó **không đồng nghĩa có race**: trong chương trình tuần tự, thay đổi vẫn quan sát được mà không có vấn đề đồng thời. Khi có nhiều luồng/tác vụ chạy xen kẽ, cần xét quy tắc nhất quán và đồng bộ của ngôn ngữ/runtime; chỉ có tham chiếu chung không bảo đảm mọi chuỗi thao tác là nguyên tử hay có thứ tự quan sát đúng ý.
+Aliasing itself **does not imply a race condition**: in sequential programs, mutations are observable without concurrency issues. When multiple threads/tasks interleave, examine the language/runtime's consistency and synchronization rules; simply having shared references does not guarantee operations are atomic or observed in the intended order.
 
-## 10. Các chiến lược kiểm soát bí danh
+## 10. Strategies for Controlling Aliasing
 
-| Chiến lược | Cách làm | Chi phí/giới hạn |
+| Strategy | How It Works | Cost / Limitation |
 |---|---|---|
-| **Quy định quyền sở hữu (ownership)** | Chỉ một thành phần được sửa object; thành phần khác nhận tham chiếu chỉ đọc hoặc truy cập qua API. | Cần kỷ luật API hoặc cơ chế ngôn ngữ kiểm tra quyền truy cập. |
-| **Sao chép nông** | Tách container ngoài bằng `copy()`, slicing hoặc hàm tạo container phù hợp. | Sao chép `n` tham chiếu thường O(n) thời gian/bộ nhớ; object con vẫn dùng chung. |
-| **Sao chép sâu** | Nhân bản các phần con cần tách khỏi nguồn. | Thường tốn công và bộ nhớ theo kích thước đồ thị đối tượng; có hạn chế với một số tài nguyên/lớp. |
-| **Giá trị bất biến sâu** | Chỉ chia sẻ những đối tượng mà toàn bộ trạng thái liên quan không thể sửa. | Cập nhật cần tạo giá trị/phiên bản mới; tùy cấu trúc có thể tốn O(n) hoặc ít hơn. |
-| **Copy-on-write** | Nhiều nơi chia sẻ bản gốc, chỉ sao chép phần cần đổi khi có cập nhật. | Cần cơ chế phát hiện/chặn sửa trực tiếp vào bản được chia sẻ; không thể chỉ dùng copy nông tùy tiện. |
-| **Cấu trúc bền vững (persistent)** | Cập nhật tạo phiên bản mới và chia sẻ các nhánh cũ bất biến. | Chi phí cập nhật, truy cập và bộ nhớ phụ thuộc loại cấu trúc; giữ nhiều phiên bản có thể giữ nhiều nút sống. |
-| **Đóng gói thao tác cập nhật** | Chỉ sửa qua phương thức của cấu trúc, đồng thời cập nhật mọi chỉ mục và bảo toàn invariant. | Đòi hỏi thiết kế API và xử lý lỗi/đồng bộ phù hợp. |
+| **Ownership rules** | Only one component may mutate the object; others receive read-only references or access through an API. | Requires API discipline or language-level access checks. |
+| **Shallow copy** | Separates outer container via `copy()`, slicing, or appropriate container constructors. | Copying `n` references is typically O(n) time/space; child objects remain shared. |
+| **Deep copy** | Clones nested parts needing isolation from the source. | Typically costs time and memory proportional to object graph size; limitations on some resources/classes. |
+| **Deeply immutable values** | Share only objects whose entire relevant state cannot be mutated. | Updates require creating a new value/version; depending on structure, can cost O(n) or less. |
+| **Copy-on-write** | Multiple places share the original, copying only modified parts upon update. | Requires a mechanism to detect/intercept direct writes to shared data; arbitrary shallow copy alone won't suffice. |
+| **Persistent structures** | Updates produce a new version sharing old immutable branches. | Update, access, and memory costs depend on structure type; retaining many versions keeps many nodes alive. |
+| **Encapsulated update operations** | Mutate only through the structure's methods, updating all indices and preserving invariants simultaneously. | Requires proper API design and error/synchronization handling. |
 
-### 10.1. Ví dụ cập nhật bằng phiên bản mới
+### 10.1. Example: Updating via New Versions
 
-Với dữ liệu được biểu diễn bằng tuple các giá trị bất biến, việc tạo một phiên bản mới rõ ràng giúp trạng thái cũ không đổi:
+With data represented as tuples of immutable values, explicitly creating a new version leaves old state untouched:
 
 ```python
 history_v1 = ("queued", "running")
@@ -466,105 +466,105 @@ assert history_v1 == ("queued", "running")
 assert history_v2 == ("queued", "running", "done")
 ```
 
-Ở ví dụ này, nối tuple phải tạo tuple mới chứa các tham chiếu: thời gian và bộ nhớ phụ trợ đều là O(n), với `n` là chiều dài tuple kết quả. Một cấu trúc cây/vector bất biến bền vững có thể đạt mức sao chép đường đi O(log n) trong các cài đặt phù hợp; không được suy điều đó cho tuple.
+In this example, concatenating tuples creates a new tuple holding references: time and auxiliary space are both O(n), where `n` is the resulting tuple length. A persistent immutable tree/vector can achieve O(log n) path copying in suitable implementations; do not assume the same for tuples.
 
-### 10.2. Đóng gói sửa để duy trì nhiều cấu trúc
+### 10.2. Encapsulating Edits to Maintain Multiple Structures
 
-Giả sử một công việc có `id` và `priority` được lưu trong bảng tra cứu và heap. Phương án an toàn về mặt thiết kế là công khai một thao tác như:
+Suppose a task with `id` and `priority` is stored in a lookup table and a heap. A safe design exposes an operation such as:
 
 ```text
 update_priority(task_id, new_priority):
-    1. Tìm đúng công việc qua chỉ mục ID.
-    2. Cập nhật mục ưu tiên theo cơ chế heap hỗ trợ.
-    3. Khôi phục invariant heap và chỉ mục ID → vị trí.
-    4. Chỉ sau khi hoàn tất mới cho bên ngoài quan sát trạng thái mới.
+    1. Locate the exact task via the ID index.
+    2. Update the priority entry via the mechanism supported by the heap.
+    3. Restore the heap invariant and ID → position index.
+    4. Only after completion expose the new state externally.
 ```
 
-Đây là **giả mã mô tả hợp đồng**, không phải hàm Python có thể chạy trực tiếp. Một cài đặt khác có thể thêm bản ghi ưu tiên mới và đánh dấu bản cũ không còn hiệu lực. Điểm quan trọng là **không cho phép sửa trực tiếp trường làm khóa thứ tự qua một bí danh ngoài API**.
+This is **pseudocode describing a contract**, not a runnable Python function. Another implementation might insert a new priority record and mark the old record invalid. The key point is **never allowing direct mutation of ordering keys via an external alias outside the API**.
 
-## 11. So sánh chi phí bộ nhớ và cập nhật
+## 11. Comparing Memory and Update Costs
 
-Gọi `n` là số phần tử trong một container phẳng, `N` là số đối tượng có thể tới được và `E` là số liên kết tham chiếu của đồ thị đối tượng. Những độ phức tạp sau là mô hình phổ biến, không phải cam kết của mọi kiểu dữ liệu:
+Let `n` be the number of elements in a flat container, `N` the number of reachable objects, and `E` the number of reference links in the object graph. The following complexities represent common models, not guarantees for every data type:
 
-| Thao tác | Thời gian | Bộ nhớ bổ sung | Các bí danh khác quan sát gì? |
+| Operation | Time | Extra Memory | What Do Other Aliases Observe? |
 |---|---:|---:|---|
-| Tạo tên bí danh `b = a` | O(1) | O(1) cho tham chiếu | Cùng object; sửa tại chỗ qua một tên hiện qua tên kia. |
-| Gán lại tên `a = new_value` | O(1) cho phép ràng buộc, không tính tạo `new_value` | O(1) cho ràng buộc | Các tên khác vẫn trỏ đến object cũ. |
-| Sửa một phần tử của list theo chỉ số | O(1) | O(1) | Mọi bí danh của list thấy phần tử mới. |
-| Sao chép nông list `a.copy()` | O(n) | O(n) cho list mới | Không chia sẻ list ngoài nhưng có thể chia sẻ object con. |
-| Sao chép sâu đồ thị thông thường | Thường O(N + E), cộng chi phí dữ liệu đối tượng | Theo kích thước phần được sao chép | Đối tượng khả biến đã tách có thể được sửa độc lập, tùy chính sách sao chép. |
-| Tạo tuple mới từ tuple cũ bằng nối | O(n) | O(n) | Tuple cũ không đổi, nhưng object con nếu khả biến vẫn có thể dùng chung. |
-| Thêm đầu danh sách liên kết bền vững | O(1) | O(1) cho nút đầu mới | Đuôi cũ được chia sẻ an toàn nếu nút không thể sửa. |
-| Cập nhật một nút trong cây bền vững cân bằng bằng path copying | O(log n) | O(log n) nút mới | Phiên bản cũ giữ nguyên, các nhánh không đổi có thể chia sẻ. |
+| Create alias name `b = a` | O(1) | O(1) for reference | Same object; in-place mutation via one name appears via the other. |
+| Rebind name `a = new_value` | O(1) for binding, excluding creating `new_value` | O(1) for binding | Other names still point to the old object. |
+| Mutate a list element by index | O(1) | O(1) | All aliases of the list see the new element. |
+| Shallow copy list `a.copy()` | O(n) | O(n) for new list | Does not share outer list, though child objects may be shared. |
+| General graph deep copy | Typically O(N + E), plus object data cost | Proportional to copied portion | Isolated mutable objects can be mutated independently, depending on copy policy. |
+| Create new tuple from old by concatenation | O(n) | O(n) | Old tuple unchanged, though mutable child objects if any may still be shared. |
+| Prepend to persistent linked list | O(1) | O(1) for new head node | Old tail safely shared if nodes are immutable. |
+| Update one node in balanced persistent tree via path copying | O(log n) | O(log n) new nodes | Old version preserved, unchanged branches can be shared. |
 
-Chi phí thời gian không phải tiêu chí duy nhất. Sao chép sâu giúp cô lập nhưng tăng bộ nhớ; chia sẻ tham chiếu có thể tiết kiệm bộ nhớ nhưng đòi hỏi hợp đồng sửa chặt chẽ. Một cách biểu diễn hợp lý phải cân bằng cả hiệu năng và tính đúng của invariant.
+Time cost is not the sole criterion. Deep copying isolates state yet increases memory; sharing references saves memory yet demands strict mutation contracts. A sound representation balances performance with invariant correctness.
 
-## 12. Tình huống thực tế
+## 12. Real-World Scenarios
 
-### Tình huống A: Ứng dụng quản lý đơn hàng
+### Scenario A: Order Management Application
 
-`by_id` là bảng băm chứa các object đơn hàng, `pending` là queue giữ các đơn chờ xử lý. Cả hai cùng chứa tham chiếu đến từng đơn. Khi một chức năng đặt `status = "cancelled"` qua `by_id`, chức năng đọc queue có thể thấy trạng thái hủy; tuy nhiên **đơn vẫn nằm trong queue** nếu không có thao tác loại nó ra. Quyết định thiết kế: khi lấy phần tử từ queue, kiểm tra trạng thái; hoặc cập nhật đồng thời quy tắc quản lý hàng đợi.
+`by_id` is a hash table holding order objects; `pending` is a queue holding orders awaiting processing. Both hold references to each order. When a feature sets `status = "cancelled"` via `by_id`, the queue reader can see the cancelled status; however, **the order remains in the queue** unless removed. Design decision: check status when dequeuing, or simultaneously update queue management rules.
 
-### Tình huống B: Tạo lịch làm việc thử nghiệm
+### Scenario B: Creating a Draft Work Schedule
 
-Một chức năng dùng `copy()` để tạo bản nháp lịch gồm danh sách các ca làm. Danh sách ca mới là list khác, nhưng mỗi ca vẫn là dictionary chung. Thay giờ bắt đầu trong bản nháp vô tình sửa lịch chính. Quyết định thiết kế: sao chép những ca có thể sửa, biểu diễn ca bằng giá trị bất biến hoặc áp dụng cơ chế phiên bản riêng.
+A feature uses `copy()` to create a schedule draft consisting of a list of shifts. The new shift list is a different list, yet each shift remains a shared dictionary. Changing a start time in the draft accidentally alters the main schedule. Design decision: copy mutable shifts, represent shifts as immutable values, or apply a dedicated versioning mechanism.
 
-### Tình huống C: Thuật toán trên đồ thị
+### Scenario C: Graph Algorithms
 
-Hai đường duyệt tìm tới cùng một object đỉnh. Nếu đánh dấu `visited = True` ngay trên object đỉnh, một lượt duyệt khác dùng chung đồ thị có thể thấy dấu đã thăm và bỏ qua đỉnh cần xử lý. Quyết định thiết kế: giữ tập `visited` riêng cho mỗi lượt chạy, sử dụng ID đỉnh ổn định, hoặc đặt quy tắc reset và đồng bộ rõ ràng.
+Two traversal paths reach the same vertex object. If `visited = True` is marked directly on the vertex object, another traversal sharing the graph sees the visited mark and skips vertices that need processing. Design decision: keep a separate `visited` set per run, use stable vertex IDs, or define explicit reset and synchronization rules.
 
-### Tình huống D: Bảng xếp hạng và heap
+### Scenario D: Leaderboards and Heaps
 
-Một object người chơi nằm trong bảng băm theo ID và trong heap theo điểm. Sửa điểm qua bảng băm làm giá trị điểm mới xuất hiện trong heap nhưng **không di chuyển vị trí của object theo thứ tự heap**. Quyết định thiết kế: chỉ đổi điểm qua API duy trì heap, hoặc xây một chỉ mục phù hợp cho thao tác thường xuyên thay điểm.
+A player object resides in a hash table by ID and in a heap by score. Mutating score via the hash table makes the new score value appear in the heap yet **does not relocate the object's position in heap order**. Design decision: only modify scores through an API that maintains the heap, or build an index suitable for frequent score updates.
 
-## 13. Cách truy tìm lỗi do bí danh
+## 13. How to Trace Aliasing Bugs
 
-Khi một giá trị “tự nhiên thay đổi” ở nơi không dự kiến, hãy kiểm tra theo trình tự:
+When a value “changes on its own” in an unexpected place, inspect in sequence:
 
-1. **Xác định object thực sự bị đổi.** Ghi lại kiểu và danh tính trong phạm vi cần thiết; với Python có thể dùng `is` cho hai đường tham chiếu nghi ngờ.
-2. **Lần theo đường trỏ tới object.** Tên biến, phần tử list, value trong dict, trường object, `next` của linked list, nút cây, cạnh đồ thị.
-3. **Tìm thao tác sửa tại chỗ.** Ví dụ `append`, `sort`, gán chỉ số, cập nhật dictionary, sửa trường, đổi `next`.
-4. **Phân biệt gán lại và mutation.** `x = new_list` chỉ đổi ràng buộc của `x`; `x[:] = values` sửa list hiện có.
-5. **Kiểm tra bản sao nông.** Hãy hỏi những phần tử con nào vẫn được chia sẻ.
-6. **Kiểm tra invariant phụ thuộc.** Sau khi sửa một object, heap/cây/chỉ mục/bảng băm còn hợp lệ không?
-7. **Sửa tại ranh giới đúng.** Sao chép, bất biến hóa dữ liệu hoặc buộc cập nhật qua API có kiểm soát; thêm kiểm tra tình huống có hai đường tham chiếu chung.
+1. **Identify the actual object that changed.** Record its type and identity within the relevant scope; in Python, use `is` on two suspected reference paths.
+2. **Trace paths pointing to the object.** Variable names, list elements, dict values, object fields, linked list `next`, tree nodes, graph edges.
+3. **Find in-place mutation operations.** E.g., `append`, `sort`, index assignment, dictionary updates, field edits, changing `next`.
+4. **Distinguish rebinding from mutation.** `x = new_list` only changes `x`'s binding; `x[:] = values` mutates the existing list.
+5. **Inspect shallow copies.** Ask which child elements remain shared.
+6. **Check dependent invariants.** After mutating an object, are heaps, trees, indices, and hash tables still valid?
+7. **Fix at the right boundary.** Copy, make data immutable, or enforce updates through a controlled API; add tests covering two shared reference paths.
 
-Một kỹ thuật thử nghiệm đơn giản là cố ý tạo hai bí danh rồi thực hiện cập nhật qua một đường; nếu hành vi của đường còn lại nằm ngoài hợp đồng mong muốn, thiết kế cần được điều chỉnh.
+A simple testing technique is intentionally creating two aliases and performing updates through one path; if the other path's behavior violates the intended contract, the design needs adjustment.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**Câu 1.** Cho `a = [1, 2]` và `b = a`. Sau `a = [3]`, `b` chứa gì?
+**Question 1.** Given `a = [1, 2]` and `b = a`. After `a = [3]`, what does `b` contain?
 
-**Đáp án:** `b` vẫn là `[1, 2]` vì `a` được gán tham chiếu mới, đối tượng list cũ không bị sửa.
+**Answer:** `b` is still `[1, 2]` because `a` was rebound to a new reference, leaving the old list object unmutated.
 
-**Câu 2.** Với `a = [[1], [2]]`, `b = a[:]`, sau `b[0].append(5)` thì `a` là gì?
+**Question 2.** With `a = [[1], [2]]`, `b = a[:]`, after `b[0].append(5)`, what is `a`?
 
-**Đáp án:** `[[1, 5], [2]]` vì `b` là bản sao nông; cả hai list ngoài giữ tham chiếu đến cùng list con đầu tiên.
+**Answer:** `[[1, 5], [2]]` because `b` is a shallow copy; both outer lists retain references to the same first sub-list.
 
-**Câu 3.** Tại sao `[[0] * 3] * 2` không phải cách an toàn để tạo hai hàng độc lập trong Python?
+**Question 3.** Why is `[[0] * 3] * 2` not a safe way to create two independent rows in Python?
 
-**Đáp án:** Hai vị trí hàng cùng trỏ đến một list con. Sửa phần tử hàng thứ nhất làm hàng thứ hai phản ánh cùng thay đổi. Dùng comprehension tạo mới từng hàng.
+**Answer:** Both row slots point to the same sub-list. Modifying an element of the first row makes the second row reflect the same change. Use a comprehension to create each row anew.
 
-**Câu 4.** Một object được tham chiếu trong bảng băm và heap. Vì sao thay `priority` bằng cách sửa trực tiếp object có thể nguy hiểm?
+**Question 4.** An object is referenced in both a hash table and a heap. Why can changing `priority` by directly mutating the object be dangerous?
 
-**Đáp án:** Tất cả bí danh thấy giá trị mới, nhưng heap không tự sắp xếp lại khi một object bị sửa bên ngoài cơ chế heap. Bất biến thứ tự ưu tiên có thể bị phá vỡ.
+**Answer:** All aliases see the new value, yet the heap does not automatically re-sort when an object is mutated outside the heap mechanism. The priority order invariant can break.
 
-**Câu 5.** Một tuple chứa dictionary có phải bất biến hoàn toàn không?
+**Question 5.** Is a tuple containing a dictionary completely immutable?
 
-**Đáp án:** Không. Tuple không cho thay phần tử của nó, nhưng dictionary được tham chiếu bên trong vẫn có thể sửa. Đây là khác biệt giữa bất biến vỏ ngoài và bất biến sâu.
+**Answer:** No. The tuple disallows replacing its elements, yet the referenced dictionary inside can still be mutated. This is the difference between outer-shell immutability and deep immutability.
 
-**Câu 6.** Vì sao hai danh sách liên kết bất biến có thể chia sẻ cùng đuôi mà không cần sao chép toàn bộ?
+**Question 6.** Why can two immutable linked lists share the same tail without copying everything?
 
-**Đáp án:** Vì các nút đuôi không thể sửa, cả hai phiên bản có thể cùng trỏ đến chúng mà vẫn duy trì giá trị lịch sử. Thêm một nút mới ở đầu chỉ cần O(1) thời gian và một nút mới.
+**Answer:** Because tail nodes cannot be mutated, both versions can point to them while preserving historical values. Prepending a new head node only takes O(1) time and one new node.
 
-**Câu 7.** Chia sẻ một object giữa hai hàm có đồng nghĩa xảy ra tranh chấp dữ liệu (*data race*) không?
+**Question 7.** Does sharing an object between two functions imply a data race (*data race*) occurs?
 
-**Đáp án:** Không. Chia sẻ tham chiếu chỉ tạo khả năng cùng truy cập trạng thái. Race liên quan đến các thao tác chạy xen kẽ/đồng thời và thiếu đồng bộ thích hợp; bài toán phụ thuộc mô hình thực thi của ngôn ngữ.
+**Answer:** No. Reference sharing only creates the ability to access shared state. A race involves interleaved/concurrent operations lacking proper synchronization; the issue depends on the language's execution model.
 
-## Ghi nhớ
+## Takeaways
 
-- **Bí danh tham chiếu** xuất hiện khi nhiều tên hoặc đường truy cập dẫn tới **cùng đối tượng**; thay đổi tại chỗ đối tượng khả biến có thể quan sát từ mọi bí danh.
-- **Gán lại tham chiếu** thay đổi một đường trỏ; **mutation** thay đổi trạng thái của đối tượng đang được chia sẻ.
-- **Bản sao nông** tách container ngoài nhưng thường giữ tham chiếu đến các đối tượng con; **bản sao sâu** cần xét chính sách sao chép và chi phí đồ thị đối tượng.
-- Trong bảng băm, heap, cây và đồ thị, **cập nhật object được chia sẻ không tự bảo đảm invariant của các chỉ mục và cấu trúc bao quanh**.
-- Chia sẻ giúp tiết kiệm bộ nhớ; bản sao, bất biến, ownership và cập nhật qua API có kiểm soát giúp quản lý tác dụng phụ. Luôn đánh giá cả **tính đúng**, **độ phức tạp thời gian** và **bộ nhớ** theo nhu cầu bài toán.
+- **Reference aliasing** occurs when multiple names or access paths lead to the **same object**; in-place mutations of a mutable object are observable from all aliases.
+- **Reference rebinding** changes one pointer path; **mutation** alters the state of the shared object.
+- **Shallow copies** separate the outer container while usually retaining references to child objects; **deep copies** require considering copy policies and object-graph costs.
+- In hash tables, heaps, trees, and graphs, **updating a shared object does not automatically guarantee the invariants of surrounding indices and structures**.
+- Sharing saves memory; copies, immutability, ownership, and controlled API updates manage side effects. Always evaluate **correctness**, **time complexity**, and **memory** according to the problem's needs.

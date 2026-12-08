@@ -1,26 +1,26 @@
-# Phê duyệt hoàn tiền (Refund approval)
+# Refund approval
 
-Phê duyệt hoàn tiền là quyết định cho phép thực hiện một nghĩa vụ hoàn cụ thể, trong phạm vi và điều kiện đã xác định. Nó không phải một cờ `approved=true` do client gửi và cũng không chứng minh tiền đã được trả về cho khách.
+Refund approval is the decision permitting the execution of a specific refund obligation, within a defined scope and under defined conditions. It is not an `approved=true` flag sent by the client, nor does it prove that money has been returned to the customer.
 
-Trong chương **Refund Rules**, chủ đề này bảo vệ điểm giao giữa quyền hạn con người và tác động tài chính của hệ thống. Một quy trình có thể kiểm tra đúng số tiền nhưng vẫn bị lạm dụng nếu người đề nghị tự duyệt, sửa người nhận sau khi duyệt hoặc dùng cùng approval cho nhiều lần hoàn. Bài học tập trung vào business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử các tình huống tấn công logic.
+In the **Refund Rules** chapter, this topic protects the intersection between human authority and the system's financial impact. A workflow might validate amounts accurately yet still be abused if the requester self-approves, changes the recipient after approval, or reuses the same approval for multiple refunds. This lesson focuses on business invariants, state machines, object-level permissions, transactions, idempotency, and testing logic attack scenarios.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đủ điều kiện hoàn, được phê duyệt và đã thực hiện hoàn.
-- Thiết kế phê duyệt gắn với một snapshot bất biến của nội dung nghiệp vụ.
-- Áp dụng nguyên tắc tách người đề nghị và người duyệt, hạn mức và phạm vi quyền.
-- Phân xử các yêu cầu đồng thời để không duyệt hoặc hoàn vượt ngân sách.
-- Xử lý thay đổi nội dung, thu hồi, hết hạn và kết quả thanh toán chưa rõ mà vẫn giữ được audit.
+- Distinguish between being eligible for refund, being approved, and having executed a refund.
+- Design approvals bound to an immutable snapshot of business content.
+- Apply separation of requester and approver, thresholds, and permission scopes.
+- Arbitrate concurrent requests so approvals or refunds never exceed budget.
+- Handle content edits, revocations, expirations, and unclear payment outcomes while preserving auditability.
 
-## 1. Ba câu hỏi phải được trả lời riêng
+## 1. Three questions that must be answered separately
 
-| Câu hỏi | Loại quyết định | Ví dụ |
+| Question | Decision type | Example |
 | --- | --- | --- |
-| Khoản này có được hoàn không? | Eligibility | Hàng trả đã được tiếp nhận theo quy trình, capture có thật và còn phần được hoàn |
-| Ai được cho phép hoàn khoản này? | Approval | Người duyệt đúng phạm vi, đủ hạn mức và không phải người đề nghị |
-| Tiền đã được hoàn chưa? | Execution | Operation hoàn đã có kết quả thành công được xác nhận từ nguồn thanh toán |
+| Can this item be refunded? | Eligibility | Returned goods received per workflow, capture is real, and refundable portion remains |
+| Who is permitted to approve this item? | Approval | Approver within right scope, sufficient limit, and not the requester |
+| Has the money been refunded yet? | Execution | Refund operation has a confirmed success outcome from the payment source |
 
-Ba câu trả lời có thể khác nhau tại cùng thời điểm:
+The three answers can differ at the same point in time:
 
 ```text
 eligibility = ELIGIBLE
@@ -28,31 +28,31 @@ approval = APPROVED
 execution = PENDING
 ```
 
-Trạng thái trên có nghĩa khoản hoàn đã được phép nhưng chưa có kết quả tiền cuối cùng. Giao diện không được hiển thị “đã hoàn tiền” chỉ vì quy trình phê duyệt xong.
+This state means the refund has been permitted, yet has no final monetary outcome. The UI must not display "refunded" merely because the approval workflow finished.
 
-Ngược lại, một giao dịch còn số dư có thể hoàn không đồng nghĩa mọi người dùng đều được quyết định hoàn số đó. Ngân sách tài chính là giới hạn cần thiết, không thay thế quyền hạn và căn cứ nghiệp vụ.
+Conversely, a transaction having remaining refundable balance does not mean every user is authorized to decide to refund it. Financial budget is a necessary boundary, not a substitute for authority and business basis.
 
-## 2. Xác định đối tượng cần phê duyệt
+## 2. Identifying the object to be approved
 
-### 2.1. Request, snapshot, approval và operation
+### 2.1. Request, snapshot, approval, and operation
 
-Một thiết kế có thể tách các đối tượng:
+A design may separate these objects:
 
-| Đối tượng | Vai trò |
+| Object | Role |
 | --- | --- |
-| Refund case | Hồ sơ nghiệp vụ, như hủy hàng, trả hàng hoặc thu thừa |
-| Refund request | Đề nghị hoàn một phạm vi cụ thể của hồ sơ |
-| Request revision/snapshot | Phiên bản nội dung được người duyệt xem xét |
-| Approval decision | Phiếu quyết định của một chủ thể trên đúng revision |
-| Approval permit | Quyền thực thi được cấp sau khi đủ điều kiện phê duyệt |
-| Refund obligation/operation | Nghĩa vụ và thao tác thực hiện khoản hoàn đã được phép |
-| Execution attempt | Lần thử kỹ thuật gọi hệ thống thanh toán |
+| Refund case | Business case, such as cancellation, return, or over-collection |
+| Refund request | Proposal to refund a specific scope of the case |
+| Request revision/snapshot | Content version reviewed by the approver |
+| Approval decision | Decision vote of a principal on the exact revision |
+| Approval permit | Execution right granted after approval conditions are satisfied |
+| Refund obligation/operation | Obligation and operation executing the permitted refund |
+| Execution attempt | Technical attempt calling the payment system |
 
-Một case có thể có nhiều request từng phần hợp lệ. Một request có thể có nhiều revision sau khi sửa nội dung. Nhiều lần thử mạng không được tạo nhiều nghĩa vụ hoàn cho cùng khoản đã duyệt.
+One case can have multiple valid partial requests. One request can have multiple revisions after content edits. Multiple network retries must not create multiple refund obligations for the same approved item.
 
-### 2.2. Snapshot phải chứa những gì?
+### 2.2. What must a snapshot contain?
 
-Nội dung trọng yếu nên bao gồm:
+Critical content should include:
 
 ```text
 tenant_id
@@ -68,32 +68,32 @@ requester_business_identity
 policy_version + required_approval_route
 ```
 
-Các tham chiếu chứng từ phải gắn với phiên bản hoặc bằng chứng được bảo vệ phù hợp. Nếu một tài liệu sau khi duyệt vẫn có thể bị thay toàn bộ mà giữ cùng ID, snapshot chỉ lưu ID đó chưa đủ để biết người duyệt đã xem nội dung nào.
+Document references must bind to versions or appropriately protected evidence. If a document can still be completely replaced after approval while keeping the same ID, a snapshot storing only that ID is insufficient to know what content the approver saw.
 
-Không cần sao chép dữ liệu thanh toán nhạy cảm vào snapshot. Dùng tham chiếu đã xác minh và thông tin hiển thị được phép, nhưng phải đủ để phân biệt nguồn tiền, đích hoàn và phạm vi quyết định.
+Sensitive payment data need not be copied into the snapshot. Use verified references and permitted display info, yet sufficient to distinguish source of funds, refund destination, and decision scope.
 
-Server tạo snapshot chuẩn hóa và fingerprint. Người duyệt gửi request ID, revision và quyết định; server đối chiếu với bản đang có. Một hash do client tự tính không tự bảo đảm nội dung đã được duyệt là đúng.
+The server generates the canonical snapshot and fingerprint. The approver submits request ID, revision, and decision; the server verifies against the current record. A client-computed hash does not guarantee the approved content is valid.
 
-### 2.3. Trường nào thay đổi thì phải duyệt lại?
+### 2.3. Which field changes require re-approval?
 
-Theo mô hình của bài học, các thay đổi trọng yếu tạo revision mới và làm các phiếu cũ không còn được tính cho revision mới, gồm:
+Under this lesson's model, material changes create a new revision and make prior votes no longer count toward the new revision, including:
 
-- Số tiền, tiền tệ hoặc phân bổ vào capture nguồn.
-- Đơn, dòng hàng, số lượng hoặc căn cứ được hoàn.
-- Đích nhận tiền hay phương thức hoàn.
-- Lý do có ảnh hưởng tới chính sách.
-- Bằng chứng hoặc điều kiện eligibility liên quan đến quyết định.
-- Nội dung làm thay đổi tuyến duyệt hoặc điều kiện kiểm soát.
+- Amount, currency, or allocation across source captures.
+- Order, line items, quantities, or refundable basis.
+- Payout destination or refund method.
+- Reason affecting policy.
+- Evidence or eligibility conditions relevant to the decision.
+- Content altering the approval route or control conditions.
 
-Kể cả giảm số tiền cũng cần được xử lý theo quy tắc phiên bản đã công bố, không tự tái sử dụng phiếu trên một snapshot khác. Ghi chú bổ sung không ảnh hưởng quyết định có thể được lưu dạng append-only nếu chính sách cho phép.
+Even reducing the amount must follow published versioning rules, rather than automatically reusing votes on a different snapshot. Supplemental notes that do not affect the decision may be stored append-only if policy permits.
 
-Approval không phải một chữ ký cho “mọi nội dung tương lai” của request.
+Approval is not a signature for "any future content" of the request.
 
-## 3. Các bất biến bảo mật nghiệp vụ
+## 3. Business security invariants
 
-### 3.1. Phê duyệt chỉ có hiệu lực trên đúng nội dung
+### 3.1. Approval is valid only on the exact content
 
-Một quyết định có thể được ràng buộc bởi:
+A decision may be bound by:
 
 ```text
 ApprovalBinding = (
@@ -105,146 +105,146 @@ ApprovalBinding = (
 )
 ```
 
-Khi nội dung không còn khớp, approval không được dùng để tạo operation theo nội dung mới. Endpoint thực thi cũng không nhận một `amount` hoặc `destination` tùy ý rồi dựa vào một approval ID hợp lệ để bỏ qua đối chiếu.
+When content no longer matches, the approval must not be used to create an operation under the new content. Execution endpoints must also not accept an arbitrary `amount` or `destination` and rely on a valid approval ID to skip verification.
 
-### 3.2. Người đề nghị không tự tạo đủ điều kiện duyệt
+### 3.2. Requesters do not self-satisfy approval conditions
 
-Với quy tắc tách người đề nghị và người duyệt:
+Under the requester–approver separation rule:
 
 ```text
 requester_business_identity != counted_approver_business_identity
 ```
 
-Nếu cần hai người duyệt, phải có hai danh tính nghiệp vụ khác nhau, đúng vai trò và phạm vi. Hai phiên đăng nhập hoặc hai tài khoản liên kết cùng một người không mặc nhiên là hai người độc lập.
+If two approvers are required, there must be two distinct business identities with the right roles and scopes. Two login sessions or two accounts linked to the same person do not automatically constitute two independent people.
 
-Service account thực thi không được trở thành cách che người khởi tạo. Audit cần giữ cả người đề nghị ban đầu và service thực hiện thay. Việc service ID khác requester ID không có nghĩa đã thỏa điều kiện tách trách nhiệm.
+An executing service account must not become a way to obscure the initiator. Audits must retain both the original requester and the service acting on their behalf. A service ID differing from the requester ID does not mean separation of duties has been satisfied.
 
-Cơ chế này không tự ngăn được thông đồng giữa những người khác nhau. Nó tạo ràng buộc, bằng chứng và điểm kiểm soát để giảm nguy cơ một người tự quyết toàn bộ luồng.
+This mechanism does not by itself prevent collusion between different individuals. It creates constraints, evidence, and control points to reduce the risk of one person unilaterally deciding the entire flow.
 
-### 3.3. Số đã hoàn và số đang giữ chỗ không vượt giới hạn
+### 3.3. Refunded and reserved amounts do not exceed limits
 
-Với một capture, trong mô hình cơ bản chưa xét tranh chấp hoặc điều chỉnh đặc biệt:
+For a capture, in the basic model without disputes or special adjustments:
 
 ```text
-C = số tiền đã thu thành công
-R = số tiền đã hoàn thành công
-H = số tiền được giữ chỗ cho các nghĩa vụ hoàn chưa giải quyết
+C = succeeded captured amount
+R = succeeded refunded amount
+H = amount reserved for unresolved refund obligations
 
-Khi cấp thêm quyền hoàn x:
+When granting additional refund right x:
     x > 0
     R + H + x <= C
 ```
 
-Giới hạn hoàn theo case hoặc dòng hàng có thể nhỏ hơn phần tiền còn lại của capture. Ví dụ, mới chấp nhận trả một sản phẩm thì không được dùng số dư của cả đơn để hoàn thêm những sản phẩm khác.
+Refund limits by case or line item may be smaller than the capture's remaining balance. For example, if only one item return is accepted, the rest of the order's balance cannot be used to refund other items.
 
-Cần bảo vệ cả hai lớp:
+Both layers must be protected:
 
 ```text
-Tiền nguồn còn được phép hoàn
-VÀ
-Quyền hưởng hoàn còn lại của căn cứ nghiệp vụ
+Remaining refundable source funds
+AND
+Remaining refund entitlement of the business basis
 ```
 
-Nếu có tranh chấp, reversal, nhiều phương thức hoặc hạn chế theo nguồn tiền, mô hình phải bổ sung các điều kiện liên quan. Công thức cơ bản không thay thế chính sách của nghiệp vụ và tích hợp.
+If there are disputes, reversals, multiple methods, or source restrictions, the model must add the relevant conditions. The basic formula does not replace business and integration policies.
 
-### 3.4. Một approval không tạo nhiều nghĩa vụ hoàn
+### 3.4. One approval does not create multiple refund obligations
 
-Permit được cấp cho đúng một nghĩa vụ nghiệp vụ có nội dung đã duyệt. Retry kỹ thuật không tiêu thêm tiền và không sinh nghĩa vụ mới.
+A permit is granted for exactly one business obligation with the approved content. Technical retries do not consume extra funds and do not spawn new obligations.
 
-Có thể dùng các ràng buộc như:
+Constraints such as these may be used:
 
 ```text
 UNIQUE (tenant_id, request_id, revision, effective_approver_identity)
-UNIQUE (tenant_id, approval_permit_id) trên nghĩa vụ hoàn được tạo
+UNIQUE (tenant_id, approval_permit_id) on created refund obligations
 UNIQUE (tenant_id, refund_obligation_id, financial_effect_type)
 ```
 
-Đây là ý tưởng ràng buộc, không phải DDL hoàn chỉnh. Nếu cho phép rút phiếu hoặc thay quyết định, cần lưu hành động kế tiếp có liên kết và xác định rõ phiếu nào còn hiệu lực, thay vì ghi đè lịch sử.
+These are constraint ideas, not complete DDL. If withdrawing votes or replacing decisions is allowed, record a linked subsequent action and clearly determine which vote remains effective, rather than overwriting history.
 
-Không unique trên toàn order vì có thể cần hoàn nhiều lần từng phần. Tính duy nhất phải bám đúng request, căn cứ và hiệu ứng.
+Do not enforce uniqueness across the entire order because multiple partial refunds may be needed. Uniqueness must track the exact request, basis, and effect.
 
-### 3.5. Không được hợp thức hóa một khoản hoàn sai bằng cách duyệt
+### 3.5. A wrong refund cannot be legitimized by approval
 
-Approval không làm một capture không tồn tại trở thành có thật, không biến authorization chưa thu thành số dư có thể hoàn và không cho phép vượt số tiền hoặc quyền theo đối tượng.
+Approval does not make a non-existent capture real, does not turn an uncaptured authorization into refundable balance, and does not permit exceeding amounts or object-level permissions.
 
-Các điều kiện nền tảng phải được kiểm tra ở server khi đề nghị, khi chốt phê duyệt và tại điểm thực thi phù hợp. Người duyệt có thẩm quyền vẫn phải làm việc trong các bất biến của hệ thống.
+Foundational conditions must be checked server-side at request submission, at approval finalization, and at appropriate execution points. Authorized approvers must still operate within the system's invariants.
 
-## 4. Thiết kế chính sách phê duyệt theo phạm vi
+## 4. Designing scoped approval policies
 
-### 4.1. Vai trò chung chưa đủ
+### 4.1. A generic role is insufficient
 
-Quyền `refund:approve` nên được đánh giá cùng các thuộc tính:
+The `refund:approve` permission should be evaluated alongside attributes:
 
 ```text
-người duyệt
-tenant / đơn vị kinh doanh / merchant account
-đơn và capture nguồn
-số tiền + tiền tệ
-loại lý do và mức rủi ro
-người đề nghị
-đích hoàn
-trạng thái hồ sơ và bằng chứng
+approver
+tenant / business unit / merchant account
+order and source capture
+amount + currency
+reason type and risk level
+requester
+refund destination
+case status and evidence
 ```
 
-Một nhân viên được duyệt cho đơn vị A không được duyệt đơn vị B chỉ vì đoán được request ID. Người có hạn mức cao ở một tiền tệ không mặc nhiên có cùng hạn mức số học ở mọi tiền tệ.
+A staff member authorized to approve for unit A cannot approve unit B merely by guessing a request ID. Someone with a high limit in one currency does not automatically hold the same numerical limit in every currency.
 
-### 4.2. Một tuyến duyệt minh họa
+### 4.2. An illustrative approval route
 
-Các mức sau chỉ minh họa cách biểu diễn chính sách nội bộ:
+The levels below only illustrate how internal policy can be expressed:
 
-| Trường hợp | Điều kiện phê duyệt minh họa |
+| Case | Illustrative approval condition |
 | --- | --- |
-| Hoàn thông thường, giá trị nhỏ | Một người duyệt độc lập đúng phạm vi |
-| Giá trị vượt ngưỡng của nhóm | Cấp có hạn mức tương ứng hoặc thêm cấp duyệt |
-| Đổi đích hoàn, lý do ngoại lệ | Tuyến kiểm soát riêng và bằng chứng bổ sung |
-| Dấu hiệu chia nhỏ hoặc hồ sơ rủi ro | Đánh giá theo tổng phạm vi liên quan, có thể yêu cầu nhiều người |
+| Routine refund, small value | One independent approver within right scope |
+| Value exceeding group threshold | Tier with matching limit or additional approval tier |
+| Changed destination, exception reason | Dedicated control route and supplemental evidence |
+| Signs of splitting or risky case | Evaluated against cumulative related scope, may require multiple people |
 
-Không lấy bảng minh họa làm quy tắc mặc định cho mọi doanh nghiệp. Chính sách thực tế phải chỉ rõ ngưỡng, cách tính, vai trò và thời điểm kiểm tra.
+Do not treat the illustrative table as a universal default rule for every business. Actual policy must specify exact thresholds, calculation methods, roles, and check timings.
 
-Nếu cần so ngưỡng giữa nhiều tiền tệ, phải có quy tắc quy đổi, nguồn tỷ giá và thời điểm cố định phù hợp cho quyết định. Không cộng trực tiếp các con số ở các tiền tệ khác nhau hoặc để client chọn tỷ giá nhằm đổi tuyến duyệt.
+If thresholds must be compared across currencies, establish conversion rules, exchange-rate sources, and an appropriate fixed timestamp for the decision. Do not directly sum figures in different currencies or let the client choose an exchange rate to alter the approval route.
 
-### 4.3. Ngăn chia nhỏ để né ngưỡng
+### 4.3. Preventing splitting to evade thresholds
 
-Một ngưỡng chỉ áp dụng cho từng request có thể bị vượt qua bằng nhiều request nhỏ. Cần định nghĩa nhóm cộng dồn, chẳng hạn theo case, capture, order hoặc chủ thể và khoảng thời gian theo chính sách.
+A threshold applied only per request can be bypassed via multiple small requests. Define aggregation groups, such as by case, capture, order, or principal and time window per policy.
 
-Nhóm phải tính đúng những khoản có liên quan, kể cả các khoản đang được duyệt hoặc đã giữ chỗ nếu chính sách yêu cầu. Không chỉ nhìn số đã hoàn cuối cùng trong khi các đề nghị khác đang chờ.
+The group must accurately count relevant items, including approved or reserved items if policy requires. Do not look only at finalized refunds while other proposals are pending.
 
-Việc kiểm tra tổng và chốt tuyến duyệt phải được phân xử khi nhiều request đồng thời. Nếu hai request cùng đọc một tổng cũ, cả hai có thể lọt vào tuyến thấp dù tổng sau đó vượt ngưỡng.
+Total checks and approval-route locking must be arbitrated when multiple requests run concurrently. If two requests read the same stale total, both might slip into the lower route even though the subsequent total exceeds the threshold.
 
-Dấu vết đề nghị bị rút hoặc từ chối vẫn có thể cần cho đánh giá lạm dụng. Không để thao tác rút request tự xóa lịch sử đã dùng để phát hiện chia nhỏ.
+Traces of withdrawn or rejected proposals may still be needed for abuse evaluation. Do not let withdrawing a request erase history used to detect splitting.
 
-## 5. State machine của phê duyệt và quyền thực thi
+## 5. State machine of approval and execution rights
 
-### 5.1. Vòng đời request
+### 5.1. Request lifecycle
 
-Một mô hình minh họa:
+An illustrative model:
 
 ```text
 DRAFT -> SUBMITTED -> IN_REVIEW -> APPROVED
                          |
                          +-----> REJECTED
                          |
-                         +-----> NEEDS_CHANGES -> revision mới
+                         +-----> NEEDS_CHANGES -> new revision
 
-SUBMITTED / IN_REVIEW -> WITHDRAWN hoặc EXPIRED
+SUBMITTED / IN_REVIEW -> WITHDRAWN or EXPIRED
 ```
 
-Quy tắc chuyển trạng thái cần được kiểm tra ở server:
+State transition rules must be enforced server-side:
 
-| Chuyển trạng thái | Điều kiện chính |
+| Transition | Primary condition |
 | --- | --- |
-| `DRAFT -> SUBMITTED` | Nội dung đầy đủ, đối tượng đúng quyền, đủ điều kiện để đưa vào duyệt |
-| `SUBMITTED -> IN_REVIEW` | Snapshot đã cố định và tuyến duyệt được xác định |
-| `IN_REVIEW -> APPROVED` | Đủ phiếu hợp lệ, còn đủ ngân sách và đủ điều kiện cấp quyền thực thi |
-| `IN_REVIEW -> NEEDS_CHANGES` | Có yêu cầu sửa; nội dung mới phải theo revision mới |
-| `IN_REVIEW -> REJECTED` | Có quyết định từ chối đúng quyền và lý do |
-| `WITHDRAWN / EXPIRED` | Đóng đề nghị theo chính sách; không xóa lịch sử |
+| `DRAFT -> SUBMITTED` | Complete content, valid object permissions, eligible to enter review |
+| `SUBMITTED -> IN_REVIEW` | Snapshot fixed and approval route determined |
+| `IN_REVIEW -> APPROVED` | Sufficient valid votes, sufficient remaining budget, and eligible to grant execution right |
+| `IN_REVIEW -> NEEDS_CHANGES` | Edit requested; new content must follow a new revision |
+| `IN_REVIEW -> REJECTED` | Authorized rejection decision with reason |
+| `WITHDRAWN / EXPIRED` | Proposal closed per policy; history not deleted |
 
-Một phiếu duyệt đã được ghi không nhất thiết làm request thành approved ngay. Có thể còn thiếu cấp duyệt hoặc điều kiện cuối. Response nên phân biệt “đã ghi phiếu của bạn” với “đã hoàn tất phê duyệt”.
+One recorded approval vote does not necessarily make the request approved immediately. Another approval tier or final condition may still be missing. Responses should distinguish "your vote was recorded" from "approval completed."
 
-### 5.2. Permit có vòng đời riêng
+### 5.2. Permits have their own lifecycle
 
-Sau khi chốt approval, hệ thống có thể cấp permit:
+After finalizing approval, the system can issue a permit:
 
 ```text
 ACTIVE -> CONSUMED
@@ -254,18 +254,18 @@ ACTIVE -> CONSUMED
    +----> EXPIRED
 ```
 
-- `ACTIVE`: còn được sử dụng để tạo đúng nghĩa vụ hoàn đã duyệt.
-- `CONSUMED`: đã gắn với nghĩa vụ/operation thực thi, không được tạo khoản khác.
-- `REVOKED`: quyền chưa sử dụng đã bị thu hồi theo quyết định hợp lệ.
-- `EXPIRED`: quyền chưa sử dụng đã hết thời hạn.
+- `ACTIVE`: still usable to create the exact approved refund obligation.
+- `CONSUMED`: bound to an execution obligation/operation, cannot create another item.
+- `REVOKED`: unused right revoked by a valid decision.
+- `EXPIRED`: unused right has passed its deadline.
 
-Trong mô hình của bài, `expires_at` là hạn để consume permit và tạo operation được cấp quyền. Nó không tự biến operation đã được tạo hoặc gửi ra ngoài thành thất bại.
+In this lesson's model, `expires_at` is the deadline to consume the permit and create the authorized operation. It does not automatically turn an already-created or externally sent operation into a failure.
 
-Nếu chính sách cần một hạn gửi thực tế tới provider, phải mô hình hóa thêm deadline và cổng kiểm tra tương ứng. Không suy ra rằng một thời hạn tạo operation cũng tự bảo đảm thời điểm request mạng được gửi.
+If policy requires an actual dispatch deadline to the provider, model an additional deadline and corresponding check gate. Do not infer that an operation-creation deadline also guarantees when the network request is sent.
 
-### 5.3. Trạng thái thực thi không được trộn với quyết định phê duyệt
+### 5.3. Execution status must not be mixed with approval decisions
 
-Một operation có thể theo luồng:
+An operation may follow this flow:
 
 ```text
 CREATED -> PROCESSING -> PENDING -> SUCCEEDED
@@ -273,34 +273,34 @@ CREATED -> PROCESSING -> PENDING -> SUCCEEDED
                  +-> UNKNOWN -> PENDING / SUCCEEDED / FAILED_FINAL
 ```
 
-Approval vẫn có thể được ghi nhận là đã được cấp, còn permit đã consumed và operation đang unknown. Đó là ba thông tin khác nhau.
+Approval may still be recorded as granted, while the permit is consumed and the operation is unknown. Those are three separate facts.
 
-Với mô hình bảo thủ, một operation thất bại cuối không tự làm permit đã consumed trở lại active. Nếu cần tái cấp hoặc đổi phương án thực thi, phải có quyết định được chính sách cho phép, kiểm tra lại ngân sách và chứng minh không còn hiệu ứng chưa rõ từ lần trước.
+Under a conservative model, a final-failed operation does not automatically make a consumed permit active again. If re-issuance or changing execution plan is needed, it requires a policy-permitted decision, budget re-check, and proof no unclear effect remains from the prior attempt.
 
-Retry kỹ thuật cho cùng tác vụ chưa biết kết quả dùng cùng định danh nghiệp vụ và cơ chế chống trùng phù hợp. Nó không phải một request hoàn mới được miễn duyệt.
+Technical retries for the same unknown-outcome task use the same business identifier and appropriate deduplication. It is not a new refund request exempt from approval.
 
-## 6. Chốt phê duyệt trong transaction
+## 6. Finalizing approval inside a transaction
 
-### 6.1. Chọn thời điểm giữ ngân sách
+### 6.1. Choosing when to reserve budget
 
-Bài học chọn mô hình **giữ ngân sách khi phê duyệt cuối được chốt**, cùng lúc cấp permit active:
+This lesson adopts the model of **reserving budget when final approval is finalized**, simultaneously issuing an active permit:
 
 ```text
-Draft / đang xem xét:
-    chưa chiếm ngân sách hoàn trong mô hình minh họa
+Draft / under review:
+    does not occupy refund budget yet in the illustrative model
 
-Chốt phê duyệt:
-    kiểm tra lại + claim tiền nguồn + claim quyền hưởng theo case
-    + cấp permit + lưu audit trong cùng transaction
+Finalizing approval:
+    re-check + claim source funds + claim case entitlement
+    + issue permit + save audit in the same transaction
 ```
 
-Cách này tránh để bản nháp tự giữ tiền vô thời hạn. Đổi lại, một request đã được người duyệt xem xét vẫn có thể không được chốt vì ngân sách đã thay đổi. Giao diện cần báo đúng lý do, không tự giảm số tiền để làm request vượt qua bước cuối.
+This approach prevents drafts from holding money indefinitely. In return, a request reviewed by an approver might still fail finalization if the budget changed. The UI must report the exact reason, never silently reducing the amount to push the request through the final step.
 
-Hệ thống có thể chọn giữ sớm hơn nếu nghiệp vụ cần, nhưng phải quy định thời hạn, giới hạn và cách giải phóng. Mọi ngân sách đang giữ đều phải xuất hiện trong kiểm tra cạnh tranh.
+A system may choose to reserve earlier if the business requires, provided it defines deadlines, limits, and release rules. Any held budget must appear in concurrency checks.
 
-### 6.2. Luồng ghi phiếu và cấp permit
+### 6.2. Vote recording and permit issuance flow
 
-Đoạn dưới là **mã giả**, tập trung vào ranh giới quyết định:
+The snippet below is **pseudocode**, focusing on decision boundaries:
 
 ```text
 approveRefund(context, command, idempotencyKey):
@@ -367,31 +367,31 @@ approveRefund(context, command, idempotencyKey):
     return response after successful commit
 ```
 
-Các điều kiện và số liệu được dùng để chốt phải nằm trong cùng ranh giới cạnh tranh. Hai transaction cùng thấy “còn đủ tiền” trước khi khóa không được cùng claim vượt giới hạn.
+Conditions and figures used for finalization must lie within the same concurrency boundary. Two transactions that both saw "enough money" before locking must not both claim past the limit.
 
-Nếu request đã chốt, một action trùng phải replay hoặc trả trạng thái hiện tại phù hợp, không cấp permit lần nữa. Unique constraint hỗ trợ quyết định này nhưng không thay logic số lượng và quyền hạn.
+If the request is already finalized, a duplicate action must replay or return the appropriate current state, without issuing a permit again. Unique constraints support this decision but do not replace quantity and authority logic.
 
-### 6.3. Chốt tuyến duyệt tại trạng thái thật
+### 6.3. Finalizing approval route against true state
 
-Giả sử một request lúc nộp chỉ cần một người duyệt. Trước khi chốt, request khác cùng nhóm khiến tổng cộng dồn đi vào tuyến cần hai người.
+Suppose a request required only one approver when submitted. Before finalization, another request in the same group pushes the cumulative total into a two-approver route.
 
-Bước chốt phải đánh giá lại tuyến theo chính sách và tổng có thẩm quyền. Phiếu đã ghi có thể vẫn là một phiếu hợp lệ, nhưng chưa đủ để cấp permit. Không giữ kết luận “chỉ cần một người” từ màn hình cũ rồi bỏ qua tổng mới.
+The finalization step must re-evaluate the route against current policy and authoritative totals. The recorded vote may still be valid, yet insufficient to issue a permit. Do not keep the "only one person needed" conclusion from an old screen and ignore the new total.
 
-Với nhiều cấp, cần kiểm tra đúng vai trò của từng phiếu, không chỉ `count(approvals) >= 2`. Hai người cùng cấp thấp không thay thế một cấp có thẩm quyền cao nếu chính sách yêu cầu cấp đó.
+With multiple tiers, verify the exact role of each vote, not just `count(approvals) >= 2`. Two lower-tier people do not replace one higher-authority tier if policy requires that tier.
 
-### 6.4. Bằng chứng và quyền có thể đổi trong lúc chờ
+### 6.4. Evidence and permissions can change while waiting
 
-Đánh giá quyền tại thời điểm ghi phiếu và tại các cổng mà chính sách quy định. Nếu chính sách yêu cầu quyền hoặc approval còn hiệu lực khi chốt, các phiếu đã bị thu hồi hoặc không còn đủ điều kiện không được tiếp tục tính.
+Evaluate permissions at vote recording and at gates prescribed by policy. If policy requires permissions or approvals to remain valid at finalization, revoked or ineligible votes must no longer be counted.
 
-Snapshot lưu policy version để giải thích quyết định, nhưng không nên trở thành cách vượt qua lệnh chặn hoặc thu hồi có hiệu lực ngay. Cần quy định rõ thay đổi nào làm request phải đánh giá lại, thay đổi nào chỉ áp dụng cho đề nghị mới.
+Snapshots store policy versions to explain decisions, yet should not become a way to bypass immediate blocks or revocations. Clearly specify which changes force re-evaluation and which apply only to new proposals.
 
-Không mở rộng mặc nhiên một quyền đã hết hạn chỉ vì request từng được xem là hợp lệ.
+Do not implicitly extend an expired permission merely because the request was once considered valid.
 
-## 7. Sử dụng permit và thực hiện hoàn tiền
+## 7. Consuming the permit and executing the refund
 
-### 7.1. Consume đúng permit, không nhận nội dung tiền mới
+### 7.1. Consume the exact permit, do not accept new money content
 
-Executor nên nhận permit ID hoặc nghĩa vụ đã được cấp quyền, rồi đọc nội dung bất biến từ server:
+The executor should accept a permit ID or authorized obligation, then read immutable content from the server:
 
 ```text
 consumeRefundPermit(permitId):
@@ -416,263 +416,263 @@ consumeRefundPermit(permitId):
     return obligation
 ```
 
-Việc “transfer claim” là thay đổi chủ thể giữ chỗ trong cùng transaction, không phải giải phóng ngân sách rồi claim lại ở bước khác. Nếu có khoảng trống, một request khác có thể dùng mất phần tiền đã duyệt.
+"Transfer claim" means changing the reservation holder within the same transaction, not releasing the budget and re-claiming it in another step. If there is a gap, another request could consume the approved money.
 
-Operation phải dùng đúng capture, số tiền, tiền tệ và đích hoàn đã duyệt. Không nhận `refundAmount` hoặc `destination` mới từ message bên ngoài rồi coi permit là giấy phép chung.
+The operation must use the exact approved capture, amount, currency, and destination. Do not accept a new `refundAmount` or `destination` from an external message and treat the permit as a blanket license.
 
-### 7.2. Đích hoàn cần chính sách riêng
+### 7.2. Refund destination needs a dedicated policy
 
-Thông thường, hệ thống nên áp dụng đích hoàn phù hợp với nguồn thanh toán và khả năng của phương thức. Không tự chuyển tiền sang một tài khoản bất kỳ vì người gọi gửi được số tài khoản.
+Normally, the system should apply a refund destination matching the payment source and method capabilities. Do not transfer money to an arbitrary account just because the caller passed an account number.
 
-Nếu nghiệp vụ hỗ trợ ngoại lệ, cần xác minh người nhận, căn cứ, phạm vi và tuyến duyệt riêng. Một approval cho hoàn về nguồn cũ không được dùng cho phương án chuyển sang ví hoặc tài khoản khác.
+If the business supports exceptions, verify the beneficiary, basis, scope, and dedicated approval route. An approval for refunding to the original source must not be used for transferring to another wallet or bank account.
 
-Tham chiếu đích cần đủ ổn định để không bị thay nội dung sau khi duyệt. Quyền sửa cấu hình người nhận và quyền duyệt ngoại lệ cũng cần được đánh giá trong mô hình tách trách nhiệm.
+Destination references must be stable enough not to have their content altered after approval. Permissions to edit recipient configuration and approve exceptions must also be evaluated under the separation-of-duties model.
 
-### 7.3. Gọi provider ngoài transaction database
+### 7.3. Calling the provider outside the database transaction
 
-Worker gửi đúng operation với provider idempotency key ổn định theo thiết kế tích hợp. Không giữ transaction khóa ngân sách trong lúc chờ mạng.
+Workers send the exact operation with a stable provider idempotency key per integration design. Do not hold budget-locking transactions while waiting on the network.
 
-Các kết quả phải được phân loại:
+Outcomes must be classified:
 
-| Kết quả | Tác động |
+| Outcome | Impact |
 | --- | --- |
-| Thành công có bằng chứng đúng operation | Chuyển tiền đang giữ chỗ thành số đã hoàn, đúng một lần |
-| Đang xử lý | Giữ claim, tiếp tục theo dõi |
-| Timeout hoặc chưa rõ | Giữ trạng thái chưa biết và claim; tra cứu/retry cùng định danh |
-| Thất bại cuối được xác minh | Đóng operation theo chính sách, giải phóng claim phù hợp đúng một lần |
-| Kết quả không khớp hoặc mâu thuẫn | Giữ bằng chứng và đối soát, không đoán kết quả |
+| Succeeded with evidence matching operation | Convert reserved funds to refunded amount, exactly once |
+| Processing | Keep claim, continue tracking |
+| Timeout or unclear | Keep unknown state and claim; query/retry with same identifier |
+| Verified final failure | Close operation per policy, release matching claim exactly once |
+| Mismatched or conflicting result | Keep evidence and reconcile, do not guess outcome |
 
-API response và webhook có thể cùng báo thành công. Cần chống trùng theo hiệu ứng nghiệp vụ, không chỉ theo event ID của từng delivery.
+API responses and webhooks can both report success. Deduplicate by business effect, not solely by each delivery's event ID.
 
-Chữ ký webhook hợp lệ vẫn cần được đối chiếu với provider, merchant account, môi trường, capture nguồn, số tiền và tiền tệ. Approval không làm một webhook sai đối tượng trở thành hợp lệ.
+Valid webhook signatures still need verification against provider, merchant account, environment, source capture, amount, and currency. Approval does not make a mis-targeted webhook valid.
 
-### 7.4. Retry không được tái tạo nghĩa vụ
+### 7.4. Retries must not recreate obligations
 
-Nếu worker chết sau khi provider có thể đã nhận request, lần chạy tiếp theo phải tìm lại cùng operation. Không tạo một refund request mới, xin một approval mới rồi gửi thêm tiền khi lần cũ chưa rõ kết quả.
+If a worker crashes after the provider may have received the request, the next run must recover the same operation. Do not create a new refund request, obtain a new approval, and send more money while the prior attempt's outcome is unclear.
 
-Một lần thử kỹ thuật mới vẫn chịu giới hạn của cùng nghĩa vụ. Nếu cần đổi provider hoặc phương án sau thất bại cuối, chính sách phải quy định cách bảo đảm không còn khả năng hoàn trùng, nội dung còn được phép và có cần duyệt lại hay không.
+A new technical attempt remains subject to the same obligation's limits. If switching providers or plans after final failure is needed, policy must define how to ensure no duplicate refund remains possible, whether content is still allowed, and whether re-approval is required.
 
-Không chuyển `UNKNOWN` thành thất bại chỉ để giải phóng ngân sách và mở đường cho một khoản khác.
+Do not flip `UNKNOWN` to failed merely to release budget and clear the path for another item.
 
-## 8. Thu hồi, hết hạn và hủy yêu cầu
+## 8. Revoking, expiring, and cancelling requests
 
-### 8.1. Thu hồi cạnh tranh với consume phải có một điểm phân xử
+### 8.1. Revocation racing with consumption must have one arbitration point
 
-Cả hai thao tác cần khóa hoặc cập nhật có điều kiện trên cùng permit:
+Both operations must lock or conditionally update the same permit:
 
 ```text
-Nếu thu hồi thắng:
+If revocation wins:
     ACTIVE -> REVOKED
-    không tạo operation mới
-    giải phóng claim theo điều kiện an toàn
+    do not create new operation
+    release claim under safe conditions
 
-Nếu consume thắng:
+If consume wins:
     ACTIVE -> CONSUMED
-    đã có nghĩa vụ thực thi
-    thu hồi không được giả định rằng tiền chưa thể di chuyển
+    execution obligation already exists
+    revocation must not assume money cannot move
 ```
 
-Khi operation đã được tạo, việc dừng cần theo state machine thực thi. Nếu request đã gửi ra ngoài hoặc kết quả chưa rõ, phải đối soát; không chỉ đổi permit thành revoked rồi giải phóng tiền.
+Once an operation has been created, stopping it must follow the execution state machine. If the request was sent externally or outcome is unclear, reconcile; do not merely set permit to revoked and release funds.
 
-Tương tự, một job hết hạn chỉ được giải phóng claim của permit chưa consumed khi đã phân xử nguyên tử với executor. Không chọn theo timestamp rồi cập nhật nhiều bảng rời rạc.
+Similarly, an expiration job may only release claims of unconsumed permits when atomically arbitrated with the executor. Do not select by timestamp and update multiple tables piecemeal.
 
-### 8.2. Hết hạn không xóa khoản hoàn đã xảy ra
+### 8.2. Expiration does not erase refunds that already happened
 
-Approval hết thời hạn không làm một refund thành công trở lại chưa hoàn. Nếu provider phản hồi muộn cho operation đã được cấp quyền đúng lúc, cần xử lý theo sự thật và điều kiện thực thi đã cam kết.
+An expired approval does not make a succeeded refund unrefunded. If the provider responds late for an operation authorized on time, handle it according to reality and committed execution conditions.
 
-Sai sót phê duyệt hoặc kết quả ngoài dự kiến phải đi qua quy trình điều tra và sửa sai. Không sửa audit, đổi số tiền của operation cũ hoặc gán trạng thái khác để che việc tiền đã di chuyển.
+Approval errors or unexpected outcomes must go through investigation and correction workflows. Do not edit audits, change old operation amounts, or assign a different status to hide that money moved.
 
-### 8.3. Tránh giữ ngân sách vô thời hạn
+### 8.3. Avoiding holding budget indefinitely
 
-Permit active nhưng không được thực thi có thể làm các khoản hoàn hợp lệ khác bị chặn. Cần thời hạn, giới hạn số permit đang mở, đối soát và người chịu trách nhiệm xử lý.
+Active permits that are not executed can block other valid refunds. Require expiration times, caps on open permits, reconciliation, and assigned owners.
 
-Giải phóng claim chỉ an toàn khi có bằng chứng chưa phát sinh tác động bên ngoài hoặc kết quả cuối xác nhận không có hoàn. Các nghĩa vụ đang pending/unknown không phải ngân sách rỗi.
+Releasing claims is safe only with evidence that no external effect occurred or final outcome confirmed no refund. Pending/unknown obligations are not idle budget.
 
-## 9. Ví dụ số và các kết quả cần phân biệt
+## 9. Numerical examples and outcomes to distinguish
 
-### 9.1. Chốt duyệt không được bỏ qua khoản đang chờ
+### 9.1. Finalizing approval must not ignore pending items
 
-Giả sử cùng một capture:
+Suppose the same capture:
 
 ```text
-Đã thu C = 1.000.000
-Đã hoàn thành công R = 200.000
-Đang giữ cho một nghĩa vụ khác H = 100.000
+Captured C = 1,000,000
+Succeeded refunds R = 200,000
+Held for another obligation H = 100,000
 
-Ngân sách chưa claim = 1.000.000 - 200.000 - 100.000 = 700.000
+Unclaimed budget = 1,000,000 - 200,000 - 100,000 = 700,000
 ```
 
-Một request mới xin hoàn 500.000, có căn cứ đủ điều kiện và đủ phiếu đúng tuyến:
+A new request asks to refund 500,000, with eligible grounds and sufficient votes on the right route:
 
-| Bước | R đã hoàn | H đang giữ | Ngân sách chưa claim |
+| Step | Refunded R | Reserved H | Unclaimed budget |
 | --- | ---: | ---: | ---: |
-| Trước khi chốt request mới | 200.000 | 100.000 | 700.000 |
-| Chốt duyệt và cấp permit 500.000 | 200.000 | 600.000 | 200.000 |
-| Consume permit, chưa rõ kết quả provider | 200.000 | 600.000 | 200.000 |
-| Hoàn 500.000 thành công | 700.000 | 100.000 | 200.000 |
+| Before finalizing new request | 200,000 | 100,000 | 700,000 |
+| Finalize approval and issue 500,000 permit | 200,000 | 600,000 | 200,000 |
+| Consume permit, provider outcome unclear | 200,000 | 600,000 | 200,000 |
+| 500,000 refund succeeds | 700,000 | 100,000 | 200,000 |
 
-Nếu một request khác xin 300.000 trong lúc permit 500.000 còn active hoặc operation còn unknown, không được chốt thêm 300.000 trên nguồn tiền này vì chỉ còn 200.000 chưa claim.
+If another request asks for 300,000 while the 500,000 permit is active or the operation is unknown, an additional 300,000 must not be finalized on this source of funds because only 200,000 remains unclaimed.
 
-Nếu permit 500.000 hết hạn trước khi được consume và đã xác minh không có operation thực thi, việc giải phóng đưa `H` về 100.000. Nhưng nếu operation đang unknown, thời hạn permit không cho phép giải phóng 500.000.
+If the 500,000 permit expires before being consumed and no execution operation is verified to exist, releasing brings `H` back to 100,000. However, if the operation is unknown, permit expiration does not permit releasing 500,000.
 
-Giả sử case đầu chỉ xác nhận quyền hưởng hoàn 500.000. Sau khi đã claim hoặc hoàn đủ phần đó, request khác cùng case không được dùng 200.000 còn lại của capture để hoàn thêm nếu chưa có căn cứ mới.
+Suppose the first case only verified a refund entitlement of 500,000. After claiming or refunding that full portion, another request on the same case must not use the capture's remaining 200,000 to refund more without a new basis.
 
-### 9.2. Sửa nội dung sau khi duyệt
+### 9.2. Editing content after approval
 
-Request R-10 revision 3 được duyệt hoàn 500.000 về đích đã xác minh. Người đề nghị sửa thành 600.000 hoặc đổi đích nhận rồi gọi executor với cùng permit.
+Request R-10 revision 3 is approved to refund 500,000 to the verified destination. The requester edits it to 600,000 or changes the destination and then calls the executor with the same permit.
 
-Kết quả cần đạt:
+Required outcome:
 
-- Revision mới không khớp binding của permit cũ.
-- Executor không sử dụng nội dung mới để gửi tiền.
-- Muốn thực hiện nội dung mới phải đi qua luồng revision và phê duyệt phù hợp.
-- Claim cũ được xử lý theo trạng thái permit/operation, không cộng hoặc giải phóng tùy tiện.
+- The new revision does not match the old permit's binding.
+- The executor does not use the new content to send money.
+- Executing the new content must go through the appropriate revision and approval flow.
+- The old claim is handled per permit/operation state, never arbitrarily added to or released.
 
-Ngay cả khi capture còn đủ tiền, thiếu phê duyệt cho nội dung mới vẫn là lý do chặn. Ngân sách còn dư không sửa được lỗi quyền hạn.
+Even when the capture still has enough money, lacking approval for the new content remains a blocking reason. Remaining budget does not fix an authority failure.
 
-### 9.3. Hai request nhỏ có thể thuộc một quyết định lớn
+### 9.3. Two small requests can belong to one large decision
 
-Giả sử chính sách nội bộ yêu cầu hai người duyệt khi tổng giá trị trong cùng nhóm đạt từ 500.000. Người đề nghị tách thành hai request 350.000 cùng case.
+Suppose internal policy requires two approvers when total value in the same group reaches 500,000 or more. The requester splits into two 350,000 requests on the same case.
 
-Nếu xét riêng từng request, cả hai có thể đi qua tuyến một người. Nếu đánh giá theo nhóm đúng chính sách, tổng liên quan là 700.000 và cần tuyến tương ứng.
+Evaluated individually, both could pass through a single-approver route. Evaluated by the policy's group, the related total is 700,000 and requires the corresponding route.
 
-Hai request chạy đồng thời vẫn phải bị phân xử trên nhóm cộng dồn. Không thể chỉ tính tổng ở giao diện hoặc một job sau khi tiền đã được gửi.
+Two concurrently running requests must still be arbitrated on the cumulative group. You cannot sum only in the UI or in a post-payout job.
 
-Các con số này minh họa một chính sách, không phải ngưỡng chung bắt buộc. Giá trị bảo vệ nằm ở việc chính sách được định nghĩa và thực thi nhất quán.
+These numbers illustrate a policy, not mandatory universal thresholds. The protective value lies in policies being clearly defined and consistently enforced.
 
-## 10. Các đường vòng cần được kiểm soát
+## 10. Bypass paths that must be controlled
 
-### 10.1. Portal quản trị không phải ngoại lệ mặc định
+### 10.1. Admin portals are not a default exception
 
-Nếu API khách hàng kiểm tra đầy đủ nhưng portal hỗ trợ cho sửa `approved` hoặc gọi refund trực tiếp, đường quản trị trở thành nơi bỏ qua quy trình.
+If customer APIs perform full checks yet the support portal allows editing `approved` or calling refund directly, the admin path becomes a workflow bypass.
 
-Mọi đường tạo hiệu ứng hoàn phải đi qua cổng cấp quyền phù hợp: API, batch, consumer, công cụ hỗ trợ và tích hợp nội bộ. Một script vận hành có credential mạnh cũng không nên âm thầm tạo khoản hoàn không gắn căn cứ và người chịu trách nhiệm.
+Every path creating a refund effect must pass through appropriate authorization gates: APIs, batches, consumers, support tools, and internal integrations. An operational script with strong credentials must also not silently create refunds detached from basis and accountable actors.
 
-Nếu có quy trình khẩn cấp, cần quyền riêng, phạm vi, hạn mức, lý do và audit theo chính sách. Nó không được tồn tại như một tham số do người đề nghị tự bật.
+If an emergency workflow exists, it requires dedicated permissions, scope, limits, reason, and audit per policy. It must not exist as a parameter toggled by the requester.
 
-### 10.2. Không dùng tốc độ xử lý để bỏ tách trách nhiệm
+### 10.2. Do not use processing speed to bypass separation of duties
 
-Request chờ lâu không làm người đề nghị tự có quyền duyệt. Cơ chế chuyển người xử lý hoặc ủy quyền phải được cấp đúng phạm vi và thời hạn.
+A long-waiting request does not grant the requester permission to approve. Reassignment or delegation mechanisms must be granted with appropriate scope and duration.
 
-Nếu có ủy quyền, xác định danh tính nghiệp vụ nào được tính để bảo vệ tính độc lập. Không tính một người vừa dưới danh nghĩa cá nhân vừa dưới danh nghĩa ủy quyền thành hai người duyệt cho cùng quyết định.
+If delegation exists, define which business identity is counted to preserve independence. Do not count one person both individually and as a delegate as two approvers for the same decision.
 
-Quyền thay tuyến duyệt, chỉnh hạn mức và sửa cấu hình cũng có thể ảnh hưởng trực tiếp đến khả năng hoàn tiền; các thay đổi đó cần được bảo vệ và truy nguyên phù hợp.
+Permissions to alter approval routes, adjust limits, and edit configurations can also directly impact refund capacity; those changes must be appropriately protected and traceable.
 
-### 10.3. Nếu có phê duyệt tự động, phải mô hình hóa đúng
+### 10.3. If auto-approval exists, model it properly
 
-Một số hệ thống cho phép rule tự động duyệt các trường hợp đủ điều kiện. Đây phải là tuyến chính sách rõ ràng, với rule version, điều kiện, hạn mức và chủ thể hệ thống được ghi nhận.
+Some systems allow rules to auto-approve eligible cases. This must be an explicit policy route, with rule version, conditions, limits, and recorded system principal.
 
-Không tạo một phiếu giả mang danh người duyệt để làm đủ số lượng. Cũng không cho request tự chọn `approvalMode=AUTO` để tránh tuyến thủ công.
+Do not fabricate a fake vote under a human approver's name to satisfy quorum. Nor let requests self-select `approvalMode=AUTO` to evade manual routes.
 
-Những trường hợp bắt buộc có người duyệt độc lập theo chính sách không được thỏa bằng việc gọi service account khác tên. Cần phân biệt quyết định tự động được cho phép với việc giả lập tách trách nhiệm.
+Cases mandating independent human approvers under policy must not be satisfied by calling a differently named service account. Distinguish permitted automated decisions from faking separation of duties.
 
-### 10.4. Giao diện duyệt phải thể hiện đúng quyết định
+### 10.4. The approval UI must reflect the exact decision
 
-Người duyệt cần nhìn được số tiền, tiền tệ, nguồn thu, phần hàng/case, đích hoàn, lý do, bằng chứng và các khoản liên quan ảnh hưởng tới ngưỡng.
+Approvers must see amount, currency, source capture, item/case portion, refund destination, reason, evidence, and related items affecting thresholds.
 
-Nút duyệt phải gửi revision đang xem. Nếu request đã thay đổi, yêu cầu tải lại nội dung để quyết định trên bản mới, thay vì tự duyệt bản hiện tại với dữ liệu mà người duyệt chưa xem.
+The approve button must submit the revision currently viewed. If the request changed, require reloading content to decide on the new version, rather than automatically approving the current version with data the approver never saw.
 
-Ẩn nút chỉ hỗ trợ trải nghiệm. Các endpoint vẫn phải kiểm tra quyền, revision và điều kiện vì người gọi có thể gửi request ngoài giao diện.
+Hiding buttons only aids UX. Endpoints must still verify permissions, revision, and conditions because callers can send requests outside the UI.
 
-## 11. Audit và đối soát phê duyệt
+## 11. Approval audit and reconciliation
 
-### 11.1. Chuỗi căn cứ cần nối được từ case đến khoản hoàn
+### 11.1. Chain of basis must link from case to payout
 
-Audit cần trả lời:
+Audits must answer:
 
-| Câu hỏi | Dữ liệu cần liên kết |
+| Question | Data to link |
 | --- | --- |
-| Vì sao được hoàn? | Case, chứng từ, bằng chứng và phiên bản liên quan |
-| Đã đề nghị nội dung gì? | Request, revision, snapshot và fingerprint |
-| Ai đã quyết định? | Danh tính nghiệp vụ, vai trò/phạm vi, hình thức duyệt |
-| Đủ tuyến theo quy tắc nào? | Policy version, tuyến, phiếu được tính và tổng liên quan tại quyết định |
-| Được cấp quyền bao nhiêu? | Permit, phân bổ nguồn tiền, quyền hưởng và hạn dùng |
-| Quyền đã được sử dụng chưa? | Consumption, obligation, operation và tác vụ thực thi |
-| Tiền thực tế ra sao? | Provider reference, kết quả, thời điểm và hiệu ứng đã áp dụng |
-| Có sửa, rút hoặc thu hồi không? | Hành động kế tiếp, người thao tác, lý do và liên kết quyết định trước |
+| Why was it refunded? | Case, documents, evidence, and relevant versions |
+| What content was proposed? | Request, revision, snapshot, and fingerprint |
+| Who decided? | Business identity, role/scope, approval mode |
+| By which rules was quorum met? | Policy version, route, counted votes, and related total at decision |
+| How much authority was granted? | Permit, source-fund allocations, entitlements, and expiration |
+| Was the authority used? | Consumption, obligation, operation, and execution tasks |
+| What happened to the money? | Provider reference, outcome, timestamps, and applied effects |
+| Was it edited, withdrawn, or revoked? | Subsequent actions, actor, reason, and link to prior decision |
 
-Lưu cả người thao tác trực tiếp và người khởi tạo nghiệp vụ nếu service làm thay. Không thay requester bằng service ID rồi mất dấu chủ thể ban đầu.
+Store both the direct operator and the business initiator if a service acts on their behalf. Do not replace the requester with a service ID and lose track of the original principal.
 
-Phiếu bị từ chối, lỗi quyền hoặc retry không phải phê duyệt thành công. Audit cần phân loại để không nhầm số lần gọi API với số quyết định có hiệu lực.
+Rejected votes, permission errors, or retries are not succeeded approvals. Audits must classify them so API call counts are not mistaken for effective decisions.
 
-### 11.2. Bảo vệ lịch sử và dữ liệu nhạy cảm
+### 11.2. Protecting history and sensitive data
 
-Không cho tài khoản ứng dụng thông thường sửa/xóa quyết định đã ghi để che sai sót. Nếu rút phiếu, thay revision hoặc sửa sai, lưu hành động mới có quan hệ rõ với bản cũ.
+Do not allow regular application accounts to edit/delete recorded decisions to hide mistakes. If withdrawing votes, changing revisions, or correcting errors, record a new action explicitly linked to the old record.
 
-Append-only ở ứng dụng vẫn cần quyền lưu trữ, backup và quy trình vận hành phù hợp; nó không tự bảo vệ trước mọi quyền quản trị hạ tầng. Mức bảo vệ phải phù hợp yêu cầu điều tra của hệ thống.
+Application-level append-only still requires appropriate storage permissions, backups, and operational procedures; it does not by itself protect against all infrastructure admin privileges. Protection levels must match the system's investigation requirements.
 
-Không lưu bí mật, thông tin thanh toán nhạy cảm hoặc toàn bộ tài liệu cá nhân không cần thiết vào từng bản ghi. API audit, export và truy cập bằng chứng phải kiểm tra tenant và phạm vi quyền.
+Do not store secrets, sensitive payment info, or unnecessary full personal documents in every record. Audit, export, and evidence-access APIs must enforce tenant and permission scopes.
 
-Reason code nên được chuẩn hóa, ghi chú có giới hạn và được hiển thị như dữ liệu. Không để nội dung ghi chú thay thế một căn cứ cần được xác minh.
+Reason codes should be standardized, notes length-bounded, and displayed strictly as data. Never let free-text notes substitute for verified grounds.
 
-### 11.3. Đối soát quyền đã cấp với tiền đã di chuyển
+### 11.3. Reconciling granted authority with moved money
 
-Các kiểm tra có giá trị gồm:
+Valuable checks include:
 
-- Có permit active nhưng không còn đủ hoặc không còn đúng claim liên kết.
-- Có operation refund nhưng không có permit/căn cứ phù hợp với tuyến chính sách.
-- Một permit liên kết nhiều nghĩa vụ ngoài quy tắc cho phép.
-- Snapshot của operation không khớp nội dung được duyệt.
-- Request đã sửa nhưng phiếu của revision cũ vẫn đang được tính.
-- Số đã hoàn hoặc đang giữ chỗ vượt capture nguồn hoặc quyền hưởng theo case.
-- Permit revoked/expired nhưng executor vẫn tạo operation sau điểm chặn có hiệu lực.
-- Operation đã thành công nhưng claim chưa được tiêu thụ, hoặc operation unknown mà claim đã bị giải phóng.
-- Request chia nhỏ, đổi đích hoặc dùng quyền ngoại lệ với tần suất bất thường.
+- An active permit exists without sufficient or matching linked claims.
+- A refund operation exists without a permit/basis matching the policy route.
+- One permit links to multiple obligations outside permitted rules.
+- The operation's snapshot does not match approved content.
+- The request was edited while votes from an old revision are still counted.
+- Refunded or reserved amounts exceed the source capture or case entitlement.
+- Permit was revoked/expired yet the executor still created an operation past the effective blocking point.
+- Operation succeeded yet claim was not consumed, or operation is unknown while claim was released.
+- Split requests, changed destinations, or exception permissions occurring at abnormal frequency.
 
-Đối soát phải xét cùng mốc và nguồn dữ liệu thích hợp. Một projection chậm có thể chưa phản ánh permit đã consumed; cần xác minh trước khi tự động giải phóng ngân sách.
+Reconciliation must examine consistent timestamps and appropriate data sources. A lagging projection may not yet reflect a consumed permit; verify before automatically releasing budget.
 
-Khi phát hiện sai lệch, giữ bằng chứng và chặn đúng phạm vi cần thiết. Không tự gán request thành approved hoặc operation thành failed để làm báo cáo khớp.
+When discrepancies are found, preserve evidence and block the exact necessary scope. Do not arbitrarily set requests to approved or operations to failed just to make reports reconcile.
 
-## 12. Kiểm thử các tình huống lạm dụng logic
+## 12. Testing logic abuse scenarios
 
-Mỗi ca cần xác minh response, revision, phiếu có hiệu lực, permit, claim, operation, hiệu ứng tiền và audit sau xử lý.
+Each test case must verify response, revision, effective votes, permit, claim, operation, monetary effect, and post-processing audit.
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Required outcome |
 | --- | --- |
-| Người đề nghị tự duyệt | Không được tính phiếu khi chính sách yêu cầu độc lập |
-| Dùng hai tài khoản cùng danh tính nghiệp vụ để đủ hai người | Không tính thành hai chủ thể độc lập |
-| Reviewer đúng vai trò nhưng sai tenant/đơn vị/hạn mức | Từ chối trên đúng đối tượng và phạm vi |
-| Client gửi `approved=true` hoặc `force=true` | Không thay thế quyết định server và tuyến duyệt |
-| Sửa số tiền, tiền tệ, nguồn hoặc đích sau khi duyệt | Binding không khớp; không dùng approval cũ cho nội dung mới |
-| Reviewer bấm duyệt từ màn hình revision cũ | Conflict hoặc yêu cầu đọc lại; không tự duyệt bản chưa xem |
-| Hai người cùng chốt phiếu cuối | Chỉ một permit và một bộ claim cuối được tạo |
-| Cùng một reviewer gửi nhiều request đồng thời | Một phiếu hiệu lực theo quy tắc, không tăng giả quorum |
-| Hai request cùng tranh ngân sách còn lại | Tổng claim không vượt nguồn tiền và quyền hưởng |
-| Chia nhỏ request để né ngưỡng | Tuyến được tính theo nhóm và thời điểm chính sách quy định |
-| Cùng key, cùng nội dung, retry sau mất response | Replay quyết định; không tạo thêm phiếu/permit/claim |
-| Cùng key nhưng đổi request, revision hoặc quyết định | Xung đột nội dung, không áp dụng ý định mới |
-| Consume cùng permit nhiều lần hoặc qua nhiều worker | Cùng nghĩa vụ, không tạo nhiều khoản hoàn |
-| Thu hồi/hết hạn đồng thời với consume | Có một kết quả phân xử; không vừa giải phóng claim vừa cho thực thi |
-| Operation unknown rồi job hết hạn chạy | Không giải phóng claim chỉ dựa vào deadline của permit |
-| Reviewer bị thu hồi quyền trong lúc chờ | Áp dụng kiểm tra hiệu lực theo chính sách tại cổng liên quan |
-| Lỗi ghi outbox khi chốt hoặc consume | Rollback các thay đổi cục bộ liên quan, không để trạng thái lệch |
-| API response và webhook cùng báo refund thành công | Một hiệu ứng tiền, claim được tiêu thụ đúng một lần |
-| Event đúng chữ ký nhưng sai merchant/capture/tiền tệ | Không áp dụng vào khoản hoàn đang xét; giữ bằng chứng để đối soát |
-| Nhân viên hỗ trợ gọi đường hoàn trực tiếp không có căn cứ | Không bỏ qua cổng quyền và phê duyệt |
-| Đổi sang đích nhận tiền khác qua message thực thi | Không chấp nhận nội dung ngoài snapshot được cấp quyền |
+| Requester self-approves | Vote not counted when policy requires independence |
+| Using two accounts with same business identity to pass two-person rule | Not counted as two independent principals |
+| Reviewer has right role but wrong tenant/unit/limit | Rejected on exact object and scope |
+| Client sends `approved=true` or `force=true` | Does not replace server decision and approval route |
+| Edit amount, currency, source, or destination after approval | Binding mismatch; old approval not used for new content |
+| Reviewer clicks approve from stale revision screen | Conflict or reload required; does not auto-approve unviewed version |
+| Two people finalize last vote concurrently | Only one permit and one final claim set created |
+| Same reviewer sends multiple concurrent requests | One effective vote per rule, no inflated quorum |
+| Two requests contend for remaining budget | Total claims do not exceed source funds and entitlements |
+| Split requests to evade threshold | Route calculated by policy-defined group and timing |
+| Same key, same content, retry after lost response | Decision replayed; no extra votes/permits/claims created |
+| Same key but changed request, revision, or decision | Content conflict, new intent not applied |
+| Consume same permit multiple times or across workers | Same obligation, does not create multiple refunds |
+| Revocation/expiration concurrent with consume | Single arbitrated outcome; never both releases claim and allows execution |
+| Operation unknown then expiration job runs | Does not release claim based solely on permit deadline |
+| Reviewer has permissions revoked while waiting | Validity checks applied per policy at relevant gates |
+| Outbox write fails during finalization or consume | Related local changes roll back, no skewed state left behind |
+| API response and webhook both report refund succeeded | Single monetary effect, claim consumed exactly once |
+| Validly signed event with wrong merchant/capture/currency | Not applied to current refund; evidence retained for reconciliation |
+| Support staff calls direct refund path without basis | Does not bypass permission and approval gates |
+| Switch to different payout destination via execution message | Content outside authorized snapshot rejected |
 
-Các ca race cần điều phối để thao tác chạm cùng thời điểm kiểm tra và cập nhật; chạy tuần tự không chứng minh được tính an toàn đồng thời.
+Race cases must coordinate operations to hit check and update points simultaneously; sequential runs do not prove concurrency safety.
 
-Kiểm tra cả đường hợp lệ: hai cấp duyệt đúng vai trò, nhiều request từng phần không trùng căn cứ, rút request trước thực thi, permit hết hạn chưa dùng và retry cùng operation. Cơ chế bảo vệ quá rộng không nên khóa mọi khoản hoàn khác của cùng order nếu chúng có căn cứ và ngân sách độc lập hợp lệ.
+Also test valid paths: two-tier approval with proper roles, multiple non-overlapping partial requests, withdrawing before execution, expiring unused permits, and retrying the same operation. Overly broad protections should not block other valid refunds on the same order when they have independent valid grounds and budgets.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercises
 
-### Bài tập 1: Phê duyệt cũ có đủ cho nội dung mới không?
+### Exercise 1: Is an old approval sufficient for new content?
 
-Request R-1 revision 2 đề nghị hoàn 400.000 về nguồn thanh toán gốc và đã được duyệt. Sau đó một API hỗ trợ sửa thành 900.000, đổi đích nhận rồi gọi refund với cùng approval ID. Capture còn dư đủ 900.000.
+Request R-1 revision 2 proposes refunding 400,000 to the original payment source and is approved. Afterward, a support API edits it to 900,000, changes the payout destination, and calls refund with the same approval ID. The capture still has 900,000 remaining.
 
-Hãy chỉ ra những điều kiện phải chặn dù ngân sách còn đủ.
+Identify the conditions that must block this even though sufficient budget remains.
 
-**Gợi ý giải:** Số tiền và đích không còn khớp snapshot được duyệt. Nội dung mới cần revision và tuyến duyệt phù hợp; quyền sửa của nhân viên cũng cần được kiểm tra riêng. Executor không được nhận nội dung mới cùng một approval ID rồi thực hiện. Ngân sách còn đủ chỉ thỏa một giới hạn tài chính, không tạo ra phê duyệt cho thay đổi.
+**Solution hint:** Amount and destination no longer match the approved snapshot. The new content requires a new revision and appropriate approval route; the staff member's edit permission must also be checked separately. The executor must not accept new content with the old approval ID and execute it. Sufficient remaining budget satisfies only a financial limit, never generating approval for changes.
 
-### Bài tập 2: Đồng thời và ngân sách đang chờ
+### Exercise 2: Concurrency and pending budget
 
-Một capture có `C = 900.000`, `R = 300.000` và `H = 200.000`. Hai request khác nhau, mỗi request xin hoàn 250.000 và đều có căn cứ hợp lệ, cùng đi tới bước chốt.
+A capture has `C = 900,000`, `R = 300,000`, and `H = 200,000`. Two different requests, each requesting a 250,000 refund with valid grounds, reach the finalization step concurrently.
 
-Hãy tính ngân sách chưa claim và kết quả phân xử.
+Calculate unclaimed budget and the arbitration outcome.
 
-**Gợi ý giải:** Ngân sách chưa claim là `900.000 - 300.000 - 200.000 = 400.000`. Nếu request thứ nhất claim 250.000, `H` tăng lên 450.000 và chỉ còn 150.000 chưa claim. Request thứ hai không được chốt nguyên vẹn 250.000. Không được bỏ qua 200.000 đang chờ hoặc tự giảm nội dung của request thứ hai mà vẫn dùng approval cho số tiền cũ.
+**Solution hint:** Unclaimed budget is `900,000 - 300,000 - 200,000 = 400,000`. If the first request claims 250,000, `H` rises to 450,000 and only 150,000 remains unclaimed. The second request cannot be finalized in full for 250,000. Do not ignore the pending 200,000 or silently lower the second request's content while keeping the approval for the old amount.
 
-Nếu nghĩa vụ thứ nhất đã được gửi nhưng unknown, hết thời hạn của permit không làm 250.000 đó trở lại ngân sách rỗi. Cần biết kết quả thực thi trước khi giải phóng theo quy trình.
+If the first obligation was already dispatched and is unknown, permit expiration does not return that 250,000 to idle budget. Execution outcome must be known before releasing per workflow.
 
-Phê duyệt hoàn tiền có giá trị khi người duyệt biết chính xác mình đang cho phép điều gì, hệ thống giữ nguyên phạm vi quyết định đó và mọi hiệu ứng được gắn với căn cứ đã duyệt. Các thao tác sửa, retry, thu hồi và đối soát phải giữ được chuỗi ràng buộc ấy trong suốt vòng đời khoản hoàn.
+Refund approval is meaningful when approvers know precisely what they are permitting, the system preserves that decision's scope, and every effect binds to the approved basis. Editing, retrying, revoking, and reconciling operations must preserve that binding chain throughout the refund lifecycle.

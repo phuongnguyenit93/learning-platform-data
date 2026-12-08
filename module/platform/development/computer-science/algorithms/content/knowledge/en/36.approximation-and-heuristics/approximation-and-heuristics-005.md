@@ -1,57 +1,57 @@
-# Xấp xỉ người du lịch trong trường hợp thỏa bất đẳng thức tam giác
+# Approximating the Traveling Salesperson Problem Under the Triangle Inequality
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong phần **Xấp xỉ và kinh nghiệm**, bài toán người du lịch (*Traveling Salesperson Problem — TSP*) là ví dụ kinh điển cho việc phân biệt **tìm tối ưu chính xác**, **thuật toán kinh nghiệm (*heuristic*)** và **thuật toán xấp xỉ có bảo đảm (*approximation algorithm*)**.
+In the **Approximation and Heuristics** section, the *Traveling Salesperson Problem (TSP)* is a classic example for distinguishing **exact optimization**, **heuristic algorithms**, and **approximation algorithms with guarantees**.
 
-Bài toán TSP tổng quát rất khó: không có thuật toán đa thức giải tối ưu chính xác nào được biết cho mọi trường hợp, và phiên bản quyết định của TSP là NP-complete theo các kết quả chuẩn của lý thuyết độ phức tạp. Tuy nhiên, khi khoảng cách giữa các thành phố thỏa **bất đẳng thức tam giác**, ta có thể xây một chu trình với chi phí **không vượt quá hai lần chi phí tối ưu** bằng một **cây khung nhỏ nhất (MST)**.
+General TSP is very hard: no polynomial-time exact algorithm is known for all cases, and the decision version of TSP is NP-complete according to standard complexity theory results. However, when distances between cities satisfy the **triangle inequality**, we can construct a tour whose cost is **at most twice the optimal cost** using a **minimum spanning tree (MST)**.
 
-Bảo đảm cơ bản:
+Core guarantee:
 
 \[
-\boxed{\operatorname{cost}(\text{tour xấp xỉ})\le 2\,\operatorname{OPT}.}
+\boxed{\operatorname{cost}(\text{approximate tour})\le 2\,\operatorname{OPT}.}
 \]
 
-Đây là thuật toán **2-approximation**, không phải tuyên bố rằng nó luôn tìm được nghiệm tối ưu.
+This is a **2-approximation** algorithm, not a claim that it always finds an optimal solution.
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-1. Phát biểu chính xác **symmetric metric TSP**: đồ thị đầy đủ, vô hướng, trọng số không âm, đối xứng và thỏa bất đẳng thức tam giác.
-2. Hiểu vì sao **MST là cận dưới** của chi phí tour tối ưu.
-3. Xây thuật toán **double-tree / MST preorder**: MST → duyệt cây → bỏ lượt thăm lặp → khép chu trình.
-4. Chứng minh không tăng chi phí khi **shortcut** nhờ bất đẳng thức tam giác.
-5. Chứng minh toàn bộ bất đẳng thức `cost ≤ 2 MST ≤ 2 OPT` đúng điều kiện.
-6. Cài đặt Java 17+ dùng **Prim O(n²)** trên ma trận khoảng cách và DFS preorder lặp, tránh tràn tổng bằng `BigInteger`.
-7. Kiểm chứng trên ví dụ có tour xấp xỉ chi phí **18** và tối ưu chính xác **14**.
-8. Nhận diện phản ví dụ cho **trọng số không thỏa tam giác**, nơi bảo đảm 2 lần có thể thất bại.
-9. Nắm mở rộng **Christofides** với tỉ lệ **3/2** trong trường hợp TSP metric đối xứng.
-10. Phân biệt bảo đảm lý thuyết với heuristic như **nearest neighbor**, **2-opt** và dữ liệu kiểm thử ngẫu nhiên.
+1. State **symmetric metric TSP** precisely: complete, undirected graph with nonnegative, symmetric weights satisfying the triangle inequality.
+2. Understand why **the MST is a lower bound** on the optimal tour cost.
+3. Construct the **double-tree / MST preorder** algorithm: MST → tree traversal → shortcut repeated visits → close the cycle.
+4. Prove that **shortcutting** never increases cost thanks to the triangle inequality.
+5. Prove the full inequality `cost ≤ 2 MST ≤ 2 OPT` under its proper conditions.
+6. Implement in Java 17+ using **O(n²) Prim's algorithm** on a distance matrix and iterative DFS preorder, avoiding sum overflow with `BigInteger`.
+7. Verify on an example with approximate tour cost **18** and exact optimum **14**.
+8. Identify a counterexample with **non-triangle weights**, where the factor-2 guarantee fails.
+9. Understand the **Christofides** extension achieving ratio **3/2** for symmetric metric TSP.
+10. Distinguish theoretical guarantees from heuristics like **nearest neighbor**, **2-opt**, and randomized benchmark data.
 
 ---
 
-## 1. Phát biểu bài toán người du lịch
+## 1. Formulation of the Traveling Salesperson Problem
 
-Cho n thành phố đánh số:
+Given n cities numbered:
 
 \[
 V=\{0,1,\ldots,n-1\}.
 \]
 
-Có một hàm chi phí:
+There is a cost function:
 
 \[
 d:V\times V\to\mathbb R_{\ge0}.
 \]
 
-Một **tour** bắt đầu ở một thành phố, thăm **mỗi thành phố đúng một lần**, sau đó quay về thành phố khởi đầu.
+A **tour** starts at one city, visits **each city exactly once**, and returns to the starting city.
 
-Với thứ tự thăm là hoán vị:
+For a visiting order given by permutation:
 
 \[
 \pi=(\pi_0,\pi_1,\ldots,\pi_{n-1}),
 \]
 
-chi phí tour:
+the tour cost is:
 
 \[
 \boxed{
@@ -61,139 +61,139 @@ C(\pi)=
 }
 \]
 
-Mục tiêu:
+Objective:
 
 \[
 \boxed{\operatorname{OPT}=\min_\pi C(\pi).}
 \]
 
-Vì tour là một chu trình nên trong TSP đối xứng, thay đổi điểm bắt đầu chỉ xoay vòng thứ tự, còn đảo chiều tour cũng không đổi chi phí. Để tiện cho chương trình và kiểm thử, bài này luôn bắt đầu/kết thúc tại thành phố **0**.
+Because a tour is a cycle, in symmetric TSP shifting the starting point merely rotates the order, and reversing the tour also leaves cost unchanged. For program and testing convenience, this lesson always starts and ends at city **0**.
 
-### 1.1. TSP tổng quát và TSP metric khác nhau
+### 1.1. General TSP vs. Metric TSP
 
-Ở TSP trọng số tùy ý, có thể tồn tại:
+In TSP with arbitrary weights, it can happen that:
 
 \[
 d(a,c)>d(a,b)+d(b,c).
 \]
 
-Nghĩa là đi thẳng từ a đến c **đắt hơn** đi qua b. Khi ấy thao tác bỏ b khỏi một hành trình có thể **làm tăng chi phí**. Bảo đảm MST 2-approx ở bài này sẽ không được chứng minh.
+That means going directly from a to c is **more expensive** than going through b. Then removing b from a walk can **increase the cost**. The MST 2-approx guarantee in this lesson cannot be proven there.
 
-Với **metric TSP**, điều kiện tam giác bảo đảm đi thẳng không đắt hơn một đường đi có chặng trung gian. Đây chính là điểm tạo nên thuật toán xấp xỉ có chứng minh.
+In **metric TSP**, the triangle condition guarantees a direct edge is no more expensive than a multi-hop path. That is precisely what enables a provable approximation algorithm.
 
-### 1.2. Bản quyết định và bản tối ưu
+### 1.2. Decision vs. Optimization Version
 
-- **Phiên bản quyết định:** có một tour với chi phí ≤K không?
-- **Phiên bản tối ưu:** tìm tour có chi phí nhỏ nhất.
+- **Decision version:** does there exist a tour of cost ≤K?
+- **Optimization version:** find a tour of minimum cost.
 
-Bài này giải phiên bản **tối ưu theo nghĩa xấp xỉ**: xuất một tour hợp lệ có chi phí bị chặn so với `OPT`, không nhất thiết tìm `OPT`.
+This lesson solves the **optimization version in the approximate sense**: output a valid tour whose cost is bounded relative to `OPT`, without necessarily finding `OPT`.
 
 ---
 
-## 2. Giả thiết của symmetric metric TSP
+## 2. Assumptions of Symmetric Metric TSP
 
-Ta xét đồ thị **đầy đủ vô hướng** có trọng số khoảng cách `d(u,v)`.
+We consider a **complete undirected** graph with distance weights `d(u,v)`.
 
-Những điều kiện chính:
+Main conditions:
 
-### 2.1. Không âm
+### 2.1. Nonnegativity
 
 \[
 \boxed{d(u,v)\ge0.}
 \]
 
-Giá trị 0 giữa hai thành phố khác nhau có thể xuất hiện nếu hai thành phố có cùng tọa độ hoặc trong khoảng cách ngắn nhất trên đồ thị có cạnh trọng số 0. Khi cho phép điều này, tên gọi chính xác về toán học có thể là **pseudometric**; chứng minh 2-approx vẫn hoạt động với các điều kiện không âm, đối xứng, `d(u,u)=0` và tam giác.
+A distance of 0 between two distinct cities can occur if two cities share coordinates or in shortest-path distances on a graph with zero-weight edges. When this is allowed, the strict mathematical term may be **pseudometric**; the 2-approx proof still works under nonnegativity, symmetry, `d(u,u)=0`, and the triangle inequality.
 
-### 2.2. Đối xứng
+### 2.2. Symmetry
 
 \[
 \boxed{d(u,v)=d(v,u).}
 \]
 
-Cạnh u–v và v–u có cùng chi phí.
+Edge u–v and edge v–u have the same cost.
 
-**Không được tự áp dụng chứng minh MST double-tree cho asymmetric TSP (ATSP)**, ngay cả khi dữ liệu có một dạng bất đẳng thức tam giác có hướng.
+**Do not automatically apply the MST double-tree proof to asymmetric TSP (ATSP)**, even if the data satisfies a directed form of the triangle inequality.
 
-### 2.3. Tự khoảng cách bằng 0
+### 2.3. Zero Self-Distance
 
 \[
 \boxed{d(u,u)=0.}
 \]
 
-Chương trình dùng ma trận `long[][]` và kiểm tra chính xác điều kiện này.
+The program uses a `long[][]` matrix and checks this condition directly.
 
-### 2.4. Bất đẳng thức tam giác
+### 2.4. Triangle Inequality
 
-Với mọi ba thành phố u,v,w:
+For every three cities u, v, w:
 
 \[
 \boxed{d(u,w)\le d(u,v)+d(v,w).}
 \]
 
-Ta có thể lặp nhiều lần để suy ra:
+Applying this repeatedly yields:
 
 \[
 d(v_0,v_k)\le
 \sum_{i=0}^{k-1}d(v_i,v_{i+1}).
 \]
 
-Đây là **bất đẳng thức chuỗi**: đi thẳng từ điểm đầu đến cuối không đắt hơn một đường đi nhiều chặng.
+This is the **chain inequality**: going directly from start to end is no more expensive than a multi-leg path.
 
-### 2.5. Đồ thị đầy đủ
+### 2.5. Complete Graph
 
-Mọi cặp thành phố phân biệt đều có khoảng cách, để việc **đi thẳng giữa hai thành phố** sau shortcut luôn hợp lệ.
+Every pair of distinct cities has a distance, so **going directly between two cities** after shortcutting is always valid.
 
-Nếu mạng đường ban đầu thưa, có thể xét **metric closure**: trọng số giữa hai thành phố là độ dài **đường đi ngắn nhất** giữa chúng trong một mạng liên thông vô hướng có trọng số không âm. Khoảng cách đường đi ngắn nhất là đối xứng và thỏa tam giác.
+If the original road network is sparse, one can consider the **metric closure**: the weight between two cities is the **shortest-path** length between them in a connected undirected network with nonnegative weights. Shortest-path distances are symmetric and satisfy the triangle inequality.
 
-Chú ý một cạnh của metric closure có thể tương ứng với **một đường đi qua các đỉnh trung gian** của mạng đường gốc. Phải phân biệt tour trong metric closure với hành trình vật lý triển khai thành đường đi trên mạng ban đầu.
+Note that an edge in the metric closure may correspond to a **path through intermediate vertices** in the original road network. Distinguish a tour in the metric closure from a physical route expanded into walks on the original network.
 
-### 2.6. Ví dụ metric hợp lệ
+### 2.6. Valid Metric Examples
 
-**Khoảng cách Euclid 2D:**
+**2D Euclidean distance:**
 
 \[
 d(i,j)=\sqrt{(x_i-x_j)^2+(y_i-y_j)^2}.
 \]
 
-**Khoảng cách Manhattan:**
+**Manhattan distance:**
 
 \[
 d(i,j)=|x_i-x_j|+|y_i-y_j|.
 \]
 
-Cả hai đều không âm, đối xứng và thỏa tam giác. Java demo dùng **ma trận khoảng cách Manhattan nguyên** để tránh vấn đề làm tròn khi xác minh bất đẳng thức tam giác.
+Both are nonnegative, symmetric, and satisfy the triangle inequality. The Java demo uses an **integer Manhattan distance matrix** to avoid rounding issues when auditing the triangle inequality.
 
 ---
 
-## 3. Tại sao phải xấp xỉ?
+## 3. Why Approximate?
 
-Với một thành phố xuất phát cố định là 0, ta có khoảng:
+With a fixed starting city 0, there are roughly:
 
 \[
 (n-1)!
 \]
 
-thứ tự thăm cần cân nhắc theo cách vét cạn ngây thơ.
+visiting orders to check under naive brute force.
 
-Với TSP đối xứng, một tour và tour đảo ngược tương đương về chi phí, nên có thể loại bớt một nửa các thứ tự ở n≥3, nhưng số trường hợp vẫn tăng **giai thừa**.
+For symmetric TSP, a tour and its reversal have equal cost, halving the search space for n≥3, yet the number of cases still grows **factorially**.
 
-Các thuật toán chính xác như quy hoạch động Held–Karp có cận:
+Exact algorithms such as Held–Karp dynamic programming achieve:
 
 \[
 O(n^2 2^n)
 \]
 
-về thời gian theo triển khai chuẩn, tốt hơn vét cạn về bậc nhưng vẫn **hàm mũ**. Chúng phù hợp hơn khi n nhỏ/vừa và cần tối ưu chính xác.
+time in standard implementations, polynomial-factor better than factorial brute force yet still **exponential**. They fit better when n is small/moderate and exact optimality is required.
 
-Với n lớn, có thể ưu tiên:
+For large n, one may prefer:
 
-- Thuật toán xấp xỉ có **tỉ lệ được chứng minh**.
-- Heuristic chất lượng tốt trong thực nghiệm.
-- Thuật toán chính xác kết hợp cận, nhánh và cận, hoặc solver tối ưu chuyên dụng nếu tài nguyên cho phép.
+- An approximation algorithm with a **proven ratio**.
+- A heuristic with strong empirical quality.
+- An exact algorithm with bounding, branch-and-bound, or specialized solvers if resources allow.
 
-### 3.1. "2-approximation" nghĩa là gì?
+### 3.1. What Does “2-approximation” Mean?
 
-Với một bài toán **tối thiểu hóa** có chi phí không âm, thuật toán ρ-approximation thỏa:
+For a **minimization** problem with nonnegative costs, a ρ-approximation algorithm satisfies:
 
 \[
 \boxed{
@@ -203,160 +203,160 @@ Với một bài toán **tối thiểu hóa** có chi phí không âm, thuật t
 }
 \]
 
-với mọi đầu vào thuộc phạm vi giả thiết.
+for all inputs within the assumptions.
 
-Ở đây `\rho=2`. Nếu OPT=0, cách nói "tỉ lệ" `C_{\mathrm{alg}}/\operatorname{OPT}` không xác định; phải dùng dạng **bất đẳng thức chi phí**. Dạng `C_{\mathrm{alg}}\le2\operatorname{OPT}` vẫn có nghĩa và buộc `C_{\mathrm{alg}}=0` khi OPT=0.
+Here `\rho=2`. If OPT=0, the “ratio” `C_{\mathrm{alg}}/\operatorname{OPT}` is undefined; use the **cost inequality** form. The inequality `C_{\mathrm{alg}}\le2\operatorname{OPT}` remains meaningful and forces `C_{\mathrm{alg}}=0` when OPT=0.
 
-### 3.2. Chứng minh xấp xỉ không nhất thiết biết OPT
+### 3.2. Proving an Approximation Without Knowing OPT
 
-Trong bài toán thực tế, ta thường **không biết OPT** vì tính nó rất khó. Tuy nhiên có thể chứng minh:
+In practice, we rarely **know OPT** because computing it is very hard. Nevertheless, we can prove:
 
 \[
 C_{\mathrm{alg}}\le2\operatorname{OPT}
 \]
 
-bằng cách liên hệ với một **cận dưới tính được nhanh**. Cận dưới ấy là **chi phí MST**.
+by relating it to a **quickly computable lower bound**. That lower bound is the **MST weight**.
 
 ---
 
-## 4. MST: cận dưới của tour tối ưu
+## 4. MST: A Lower Bound on the Optimal Tour
 
-**Cây khung** (*spanning tree*) nối tất cả n đỉnh mà không có chu trình, gồm n−1 cạnh khi n≥1.
+A **spanning tree** connects all n vertices without cycles, having n−1 edges when n≥1.
 
-**Cây khung nhỏ nhất** (*minimum spanning tree, MST*) là cây khung có tổng trọng số cạnh nhỏ nhất.
+A **minimum spanning tree (MST)** is a spanning tree with minimum total edge weight.
 
-Gọi:
+Let:
 
 \[
 W=\operatorname{weight}(\mathrm{MST}).
 \]
 
-### 4.1. Chứng minh W≤OPT
+### 4.1. Proof That W≤OPT
 
-Lấy một tour TSP tối ưu trên n≥2 đỉnh. Nó đi qua tất cả các đỉnh và quay về điểm xuất phát.
+Take an optimal TSP tour on n≥2 vertices. It visits all vertices and returns to the start.
 
-**Bỏ một cạnh** khỏi chu trình ấy sẽ để lại một đường đi nối tất cả n đỉnh, tức một cây khung với n−1 cạnh.
+**Removing one edge** from that cycle leaves a path connecting all n vertices—that is, a spanning tree with n−1 edges.
 
-Vì trọng số cạnh không âm, tổng trọng số của cây này **không lớn hơn** chi phí tour đã bỏ cạnh.
+Because edge weights are nonnegative, the total weight of this tree is **at most** the cost of the tour before removing the edge.
 
-MST là cây khung nhẹ nhất, vì thế:
+The MST is the lightest spanning tree, so:
 
 \[
 \boxed{
-W\le\operatorname{cost}(\text{tour bỏ một cạnh})
+W\le\operatorname{cost}(\text{tour minus one edge})
 \le\operatorname{OPT}.
 }
 \]
 
-Với n=1, theo quy ước chi phí MST và tour đều 0; kết luận vẫn đúng.
+For n=1, by convention both MST and tour costs are 0; the conclusion still holds.
 
-### 4.2. MST chưa phải tour TSP
+### 4.2. An MST Is Not Yet a TSP Tour
 
-MST chỉ có n−1 cạnh, có thể có nhiều lá hoặc đỉnh bậc lớn. Nó **không nhất thiết là một chu trình**.
+An MST has only n−1 edges and may have many leaves or high-degree vertices. It is **not necessarily a cycle**.
 
-Ví dụ một cây hình sao có nhiều lá: muốn đi từ lá này sang lá khác dọc theo cây phải đi qua tâm nhiều lần, vi phạm điều kiện tour TSP "thăm mỗi thành phố đúng một lần" theo thứ tự.
+For instance, in a star tree with many leaves, traveling from one leaf to another along the tree passes through the center repeatedly, violating the TSP tour requirement to “visit each city once” in sequence.
 
-Do đó không thể chỉ xuất MST rồi tuyên bố đã giải TSP. Ta cần biến cây thành một hành trình kín, sau đó **shortcut** các lần thăm lặp.
+Hence we cannot just output the MST and claim to have solved TSP. We must turn the tree into a closed walk and then **shortcut** repeated visits.
 
-### 4.3. MST là cận dưới chứ không phải đáp án
+### 4.3. MST Is a Lower Bound, Not the Answer
 
-Nếu `W=10` và thuật toán tìm tour `C=18`, ta biết:
+If `W=10` and the algorithm finds a tour of cost `C=18`, we know:
 
 \[
 10\le\operatorname{OPT}\le18.
 \]
 
-Nếu còn chứng minh 2-approx, ta có:
+If 2-approx is also proven, we have:
 
 \[
 18\le2\operatorname{OPT}.
 \]
 
-Thông tin này không cho biết OPT chính xác là 10, 14 hay 18 nếu chưa giải bài toán tối ưu.
+This information does not tell whether OPT is 10, 14, or 18 without solving the optimization problem.
 
 ---
 
-## 5. Ý tưởng double-tree: nhân đôi các cạnh của MST
+## 5. Double-Tree Idea: Doubling the MST Edges
 
-Từ MST có tổng trọng số W:
+Starting from an MST of total weight W:
 
-1. Nhân đôi **mỗi cạnh** của MST.
-2. Nhận một **đa đồ thị** liên thông trong đó mỗi bậc đỉnh là số chẵn.
-3. Đa đồ thị liên thông có mọi bậc chẵn có **chu trình Euler**.
-4. Đi theo chu trình Euler; mỗi cạnh MST đã được nhân đôi nên tổng chi phí hành trình đúng:
+1. Double **each edge** of the MST.
+2. Obtain a connected **multigraph** where every vertex has even degree.
+3. A connected multigraph with all even degrees has an **Eulerian tour**.
+4. Follow the Eulerian tour; each MST edge was doubled, so the total walk cost is exactly:
 
 \[
 \boxed{2W}.
 \]
 
-Hành trình Euler đi qua các đỉnh có thể **nhiều lần**. Nhưng trong TSP ta chỉ muốn ghi một lần mỗi thành phố trước khi về điểm bắt đầu.
+The Eulerian walk may visit vertices **multiple times**. Yet in TSP we only want each city recorded once before returning to the start.
 
-Ta cần **shortcut** để bỏ những lượt thăm lặp.
+We need **shortcutting** to skip repeated visits.
 
-### 5.1. Thao tác shortcut
+### 5.1. The Shortcut Operation
 
-Giả sử trong hành trình có đoạn:
+Suppose the walk contains the segment:
 
 ```text
 a -> b -> c
 ```
 
-nhưng b đã được ghé trước đó và ta không muốn ghi lại b.
+but b was already visited earlier and we do not want to record b again.
 
-Ta thay đoạn này bằng:
+We replace this segment by:
 
 ```text
 a -> c
 ```
 
-Bất đẳng thức tam giác:
+The triangle inequality:
 
 \[
 d(a,c)\le d(a,b)+d(b,c)
 \]
 
-đảm bảo đoạn mới **không đắt hơn** đoạn cũ.
+guarantees the new segment is **no more expensive** than the old one.
 
-Nếu phải bỏ liên tiếp nhiều đỉnh đã ghé, áp dụng bất đẳng thức tam giác lặp lại:
+If multiple consecutive already-visited vertices must be skipped, apply the triangle inequality repeatedly:
 
 \[
 d(a,z)\le
 d(a,v_1)+d(v_1,v_2)+\cdots+d(v_k,z).
 \]
 
-Khi đồ thị đầy đủ, cạnh trực tiếp a–z luôn tồn tại.
+When the graph is complete, the direct edge a–z always exists.
 
-### 5.2. Vì sao không thể làm điều đó với trọng số tùy ý?
+### 5.2. Why Does This Fail with Arbitrary Weights?
 
-Nếu:
+If:
 
 \[
 d(a,b)=1,\quad d(b,c)=1,\quad d(a,c)=100,
 \]
 
-đi qua b tốn 2, còn shortcut đi trực tiếp a→c tốn 100. **Chi phí tăng**, nên không có lập luận "shortcut không làm tăng chi phí".
+going via b costs 2, whereas shortcutting directly a→c costs 100. **Cost increases**, so there is no argument that “shortcutting never increases cost”.
 
-Đây là lý do giả thiết **tam giác** là thiết yếu trong chứng minh.
+This is why the **triangle** assumption is essential to the proof.
 
 ---
 
-## 6. Thuật toán MST preorder
+## 6. The MST Preorder Algorithm
 
-Ta có thể cài phiên bản 2-approx **không cần xây rõ đa đồ thị nhân đôi và chu trình Euler**.
+We can implement the 2-approx **without explicitly building the doubled multigraph and Eulerian tour**.
 
-### 6.1. Mối liên hệ với DFS preorder
+### 6.1. Connection to DFS Preorder
 
-Chọn một gốc của MST, ví dụ thành phố 0. Duyệt cây bằng DFS và **ghi mỗi đỉnh ngay khi lần đầu gặp** (preorder).
+Pick a root of the MST, e.g., city 0. Traverse the tree with DFS and **record each vertex when first encountered** (preorder).
 
-Chuỗi thứ tự gặp đầu tiên:
+The first-visit sequence:
 
 \[
 v_0=0,v_1,\ldots,v_{n-1}
 \]
 
-chứa **mỗi thành phố đúng một lần**.
+contains **each city exactly once**.
 
-Xuất tour:
+Output tour:
 
 \[
 \boxed{
@@ -364,13 +364,13 @@ Xuất tour:
 }
 \]
 
-Đường đi vòng quanh các cạnh cây theo DFS thực tế sẽ đi qua một số đỉnh nhiều lần. Nhưng nếu bỏ hết các lần ghé lặp trong hành trình đó, chuỗi còn lại đúng là **preorder**. Do shortcut không tăng chi phí:
+A full DFS walk around the tree edges visits some vertices multiple times. Removing all repeat visits from that walk leaves precisely the **preorder** sequence. Since shortcutting never increases cost:
 
 \[
 C_{\mathrm{preorder}}\le2W.
 \]
 
-### 6.2. Giả mã
+### 6.2. Pseudocode
 
 ```text
 METRIC_TSP_2_APPROX(d):
@@ -386,63 +386,63 @@ METRIC_TSP_2_APPROX(d):
     return tour, tourCost(tour)
 ```
 
-**Chú ý:** "require triangle inequality" là một **tiền điều kiện toán học** của bảo đảm xấp xỉ. Không phải cài đặt nào cũng kiểm tra hết ba chỉ số để xác thực điều kiện này, vì kiểm tra toàn bộ tam giác bằng cách ngây thơ tốn O(n³).
+**Note:** “require triangle inequality” is a **mathematical precondition** for the approximation guarantee. Not every implementation checks all triples to verify it, because checking all triangles naively takes O(n³).
 
-### 6.3. Vì sao DFS preorder tạo tour hợp lệ?
+### 6.3. Why Does DFS Preorder Yield a Valid Tour?
 
-MST là một cây liên thông chứa đủ n thành phố. DFS trên cây từ gốc 0 gặp được tất cả đỉnh. Mỗi đỉnh được ghi đúng lúc lần đầu nên preorder không lặp. Thêm 0 ở cuối tạo một hành trình khép kín.
+The MST is a connected tree spanning all n cities. DFS on the tree from root 0 reaches every vertex. Each vertex is recorded upon first discovery, so preorder has no duplicates. Appending 0 at the end forms a closed tour.
 
-Vì bài đang xét **đồ thị đầy đủ**, mỗi cặp thành phố liên tiếp trong preorder đều có cạnh. Do đó chuỗi ấy tạo một tour hợp lệ.
+Because we are in a **complete graph**, every consecutive pair in preorder has an edge. Hence the sequence forms a valid tour.
 
-### 6.4. Có thể chọn DFS hoặc BFS không?
+### 6.4. Can We Choose DFS or BFS?
 
-Bảo đảm double-tree gắn với **thứ tự đi quanh cây** và việc shortcut từ **hành trình đi mỗi cạnh của cây hai lần**. DFS preorder có cấu trúc ấy.
+The double-tree guarantee is tied to a **walk around the tree** and shortcutting a **walk traversing every tree edge twice**. DFS preorder has that structure.
 
-Thứ tự BFS bất kỳ **không mặc nhiên** là shortcut của một hành trình đi đúng hai lần mỗi cạnh, nên không thể chuyển nguyên chứng minh 2W cho BFS tùy ý. Muốn khẳng định BFS cũng có một bảo đảm cụ thể, phải có chứng minh riêng.
+An arbitrary BFS order is **not automatically** a shortcut of a walk traversing each tree edge twice, so the 2W proof cannot simply be transferred to arbitrary BFS. Claiming BFS has a specific bound would require its own proof.
 
 ---
 
-## 7. Chứng minh tỉ lệ xấp xỉ 2
+## 7. Proof of Approximation Ratio 2
 
-Gọi `T^*` là tour tối ưu và:
+Let `T^*` be an optimal tour and:
 
 \[
 \operatorname{OPT}=\operatorname{cost}(T^*).
 \]
 
-Gọi `W` là trọng số MST, `E` là hành trình Euler trên các cạnh MST nhân đôi, `H` là tour sau shortcut (hoặc preorder).
+Let `W` be the MST weight, `E` be the Eulerian walk on the doubled MST edges, and `H` be the shortcut (or preorder) tour.
 
-### Bước 1: MST không nặng hơn tour tối ưu
+### Step 1: MST Is No Heavier Than the Optimal Tour
 
-Bỏ một cạnh của T* để tạo cây khung, nên:
+Removing one edge from T* leaves a spanning tree, so:
 
 \[
 \boxed{W\le\operatorname{OPT}.}
 \]
 
-### Bước 2: Nhân đôi MST cho hành trình có chi phí 2W
+### Step 2: Doubling the MST Gives a Walk of Cost 2W
 
-Trong đa đồ thị nhân đôi MST, mỗi cạnh có hai bản sao, tổng trọng số:
+In the doubled MST multigraph, every edge has two copies, total weight:
 
 \[
 \boxed{\operatorname{cost}(E)=2W.}
 \]
 
-Mọi bậc chẵn và đồ thị liên thông, nên chu trình Euler tồn tại.
+All degrees are even and the multigraph is connected, so an Eulerian tour exists.
 
-### Bước 3: Shortcut không làm tăng chi phí
+### Step 3: Shortcutting Does Not Increase Cost
 
-Với mọi lượt ghé một đỉnh đã xuất hiện trước đó, thay chuỗi nhiều chặng bằng cạnh trực tiếp. Nhờ bất đẳng thức tam giác:
+Whenever visiting a previously seen vertex, replace the multi-leg path with a direct edge. By the triangle inequality:
 
 \[
 \boxed{\operatorname{cost}(H)\le\operatorname{cost}(E)=2W.}
 \]
 
-Bỏ lần lặp không làm mất thành phố nào vì lần đầu của mỗi thành phố vẫn được giữ. Đồ thị đầy đủ đảm bảo cạnh đi tắt tồn tại.
+Skipping repeats loses no cities because each city's first visit is kept. Completeness guarantees the shortcut edge exists.
 
-### Bước 4: Ghép hai cận
+### Step 4: Combine Both Bounds
 
-Từ W≤OPT:
+From W≤OPT:
 
 \[
 \boxed{
@@ -450,39 +450,39 @@ Từ W≤OPT:
 }
 \]
 
-Đây là định lý 2-approx.
+This is the 2-approx theorem.
 
-### 7.1. Những giả thiết dùng ở từng bước
+### 7.1. Assumptions Used at Each Step
 
-| Bước | Giả thiết quan trọng |
+| Step | Crucial Assumption |
 | --- | --- |
-| MST≤OPT | Tour qua tất cả đỉnh, cạnh không âm |
-| Nhân đôi MST | Đồ thị vô hướng, cây liên thông |
-| Có Euler tour | Đa đồ thị liên thông, mọi bậc chẵn |
-| Shortcut không tăng | **Bất đẳng thức tam giác** |
-| Shortcut vẫn có cạnh | **Đồ thị đầy đủ** / metric closure |
-| Chi phí đi ngược như đi xuôi | **Đối xứng** |
-| Tour hợp lệ | Giữ lần xuất hiện đầu của từng đỉnh rồi về gốc |
+| MST≤OPT | Tour visits all vertices, nonnegative edges |
+| Double MST | Undirected graph, connected tree |
+| Eulerian tour exists | Connected multigraph, all degrees even |
+| Shortcutting does not increase cost | **Triangle inequality** |
+| Shortcut edge exists | **Complete graph** / metric closure |
+| Reverse edge costs same as forward | **Symmetry** |
+| Valid tour | Keep first visit of each vertex and return to root |
 
-Không được bỏ bất đẳng thức tam giác hoặc đối xứng rồi lặp lại nguyên chứng minh.
+Never drop the triangle inequality or symmetry and repeat the same proof.
 
-### 7.2. Bảo đảm xấu nhất và kết quả thực tế
+### 7.2. Worst-Case Guarantee vs. Practical Results
 
-2-approx là bảo đảm **trên mọi instance hợp lệ**. Trong một instance cụ thể, tour có thể:
+2-approx is a guarantee **across all valid instances**. On a particular instance, the tour may:
 
-- Bằng OPT.
-- Tốt hơn đáng kể so với cận 2×OPT.
-- Gần cận trên trong một số cấu hình.
+- Equal OPT.
+- Be much better than 2×OPT.
+- Approach the upper bound on certain configurations.
 
-Không được viết "thuật toán luôn trả đúng gấp 2 OPT". **Bất đẳng thức** cho phép nó trả chính xác OPT hoặc bất kỳ giá trị nào ở giữa.
+Never write “the algorithm always returns twice OPT”. The **inequality** permits returning OPT itself or anything in between.
 
 ---
 
-## 8. Ví dụ năm thành phố Manhattan: kết quả 18, tối ưu 14
+## 8. Five-City Manhattan Example: Result 18, Optimum 14
 
-Chọn năm thành phố (tọa độ nguyên):
+Choose five cities (integer coordinates):
 
-| Thành phố | Tọa độ |
+| City | Coordinates |
 | ---: | --- |
 | 0 | (0,0) |
 | 1 | (2,0) |
@@ -490,13 +490,13 @@ Chọn năm thành phố (tọa độ nguyên):
 | 3 | (1,3) |
 | 4 | (3,3) |
 
-Dùng khoảng cách Manhattan:
+Using Manhattan distance:
 
 \[
 d(i,j)=|x_i-x_j|+|y_i-y_j|.
 \]
 
-Ma trận:
+Matrix:
 
 \[
 D=
@@ -509,42 +509,42 @@ D=
 \end{bmatrix}.
 \]
 
-Ma trận đối xứng, không âm, đường chéo 0 và thỏa tam giác vì được dựng từ khoảng cách Manhattan.
+The matrix is symmetric, nonnegative, zero on the diagonal, and satisfies the triangle inequality because it comes from Manhattan distances.
 
-### 8.1. Chọn MST bằng Prim từ đỉnh 0
+### 8.1. Building the MST with Prim's Algorithm from Vertex 0
 
-Với cách giải quyết hòa là chọn đỉnh có ID nhỏ hơn và chỉ cập nhật khóa khi có cạnh **nhỏ hơn nghiêm ngặt**, Prim tìm cây:
+Breaking ties by smaller vertex ID and updating keys only on **strictly smaller** edges, Prim finds the tree:
 
 ```text
 0
-|-- 1 (trong so 2)
-|   |-- 2 (trong so 2)
+|-- 1 (weight 2)
+|   |-- 2 (weight 2)
 |
-|-- 3 (trong so 4)
-    |-- 4 (trong so 2)
+|-- 3 (weight 4)
+    |-- 4 (weight 2)
 ```
 
-Các cạnh:
+Edges:
 
-| Cạnh cây | Trọng số |
+| Tree Edge | Weight |
 | --- | ---: |
 | 0–1 | 2 |
 | 1–2 | 2 |
 | 0–3 | 4 |
 | 3–4 | 2 |
-| **Tổng MST** | **10** |
+| **MST Total** | **10** |
 
-Mảng cha theo ID:
+Parent array by ID:
 
 ```text
 parent = [-1, 0, 1, 0, 3]
 ```
 
-Nút 0 là gốc nên parent[0]=-1.
+Node 0 is the root so `parent[0]=-1`.
 
-### 8.2. DFS preorder
+### 8.2. DFS Preorder
 
-Khi duyệt các con theo ID tăng dần:
+Visiting children in ascending ID order:
 
 ```text
 preorder = [0, 1, 2, 3, 4]
@@ -556,7 +556,7 @@ Tour:
 0 -> 1 -> 2 -> 3 -> 4 -> 0
 ```
 
-Chi phí từng chặng:
+Leg costs:
 
 \[
 d(0,1)=2,
@@ -578,39 +578,39 @@ d(3,4)=2,
 d(4,0)=6.
 \]
 
-Tổng:
+Total:
 
 \[
 \boxed{C_{\mathrm{preorder}}=2+2+6+2+6=18.}
 \]
 
-### 8.3. Bảo đảm lý thuyết
+### 8.3. Theoretical Guarantee
 
-Vì W=10:
+Since W=10:
 
 \[
 C_{\mathrm{preorder}}=18\le 2W=20.
 \]
 
-Để thấy OPT của ví dụ nhỏ, dùng oracle vét cạn; một tour tối ưu là:
+To see OPT for this small example, use a brute-force oracle; one optimal tour is:
 
 ```text
 0 -> 1 -> 2 -> 4 -> 3 -> 0
 ```
 
-Chi phí:
+Cost:
 
 \[
 2+2+4+2+4=\boxed{14}.
 \]
 
-Vét cạn mọi thứ tự thăm với điểm xuất phát cố định xác nhận:
+Brute-forcing all visiting orders with fixed start confirms:
 
 \[
 \boxed{\operatorname{OPT}=14.}
 \]
 
-Tỉ lệ thực tế:
+Actual ratio:
 
 \[
 \frac{C_{\mathrm{preorder}}}{\operatorname{OPT}}
@@ -619,28 +619,28 @@ Tỉ lệ thực tế:
 \approx\boxed{1.285714}.
 \]
 
-Chuỗi bất đẳng thức:
+Chain of inequalities:
 
 \[
 \boxed{18\le20\le28=2\cdot14}.
 \]
 
-Kết luận: thuật toán 2-approx **không nhất thiết đạt tối ưu** nhưng trong ví dụ này tốt hơn đáng kể so với cận xấu nhất.
+Conclusion: the 2-approx algorithm **need not achieve OPT**, yet in this example performs significantly better than its worst-case bound.
 
-### 8.4. Vì sao ví dụ này hữu ích?
+### 8.4. Why Is This Example Helpful?
 
-Nó tránh hai cách hiểu sai:
+It prevents two misconceptions:
 
-- "Đã dùng MST thì tour luôn tối ưu" — **sai**, 18>14.
-- "2-approx luôn trả đúng 2×OPT" — **sai**, 18<28.
+- “Using an MST always gives an optimal tour” — **false**, 18>14.
+- “2-approx always returns 2×OPT” — **false**, 18<28.
 
-Nó cũng minh họa việc một cạnh shortcut như 2→3 có trọng số 6, dù trên MST đường đi 2→1→0→3 có trọng số 2+2+4=8, nên cạnh trực tiếp **không đắt hơn** đường đi theo cây.
+It also illustrates a shortcut edge like 2→3 of weight 6, whereas on the MST the path 2→1→0→3 has weight 2+2+4=8, so the direct edge is **no more expensive** than the tree path.
 
 ---
 
-## 9. Phản ví dụ khi không có bất đẳng thức tam giác
+## 9. Counterexample Without the Triangle Inequality
 
-Xét bốn thành phố với ma trận đối xứng:
+Consider four cities with symmetric matrix:
 
 \[
 D=
@@ -652,17 +652,17 @@ D=
 \end{bmatrix}.
 \]
 
-Ta có:
+We have:
 
 \[
 d(1,2)=99>1+1=d(1,0)+d(0,2),
 \]
 
-nên **không phải metric**.
+so it is **not a metric**.
 
 ### 9.1. MST
 
-Prim chọn cây hình sao:
+Prim chooses the star tree:
 
 ```text
 0--1 (1)
@@ -670,91 +670,91 @@ Prim chọn cây hình sao:
 0--3 (1)
 ```
 
-Do đó:
+Hence:
 
 \[
 \boxed{W=3}.
 \]
 
-### 9.2. Preorder từ gốc 0
+### 9.2. Preorder from Root 0
 
-Với thứ tự con [1,2,3]:
+With child order [1,2,3]:
 
 ```text
 0 -> 1 -> 2 -> 3 -> 0
 ```
 
-Chi phí:
+Cost:
 
 \[
 1+99+2+1=\boxed{103}.
 \]
 
-Trong khi:
+Meanwhile:
 
 \[
 2W=6.
 \]
 
-Bất đẳng thức:
+The inequality:
 
 \[
 C_{\mathrm{preorder}}\le2W
 \]
 
-đã **thất bại**.
+has **failed**.
 
-### 9.3. Tour tốt hơn rất nhiều
+### 9.3. A Much Better Tour
 
-Một tour là:
+Another tour is:
 
 ```text
 0 -> 1 -> 3 -> 2 -> 0
 ```
 
-Chi phí:
+Cost:
 
 \[
 1+2+2+1=\boxed{6}.
 \]
 
-Oracle vét cạn xác nhận OPT=6. Tỉ lệ ở ví dụ này:
+The brute-force oracle confirms OPT=6. Ratio in this example:
 
 \[
 \frac{103}{6}\approx17.1667,
 \]
 
-**lớn hơn 2** rất nhiều.
+which is **much larger than 2**.
 
-Nếu tăng trọng số d(1,2)=M mà giữ các cạnh khác, với M>2, preorder có chi phí M+4 trong khi vẫn có tour chi phí 6. Tỉ lệ có thể tăng **không bị chặn bởi một hằng số** khi M tăng. Đây là phản ví dụ rõ ràng cho việc áp dụng bảo đảm 2-approx ở TSP **không metric**.
+If we increase d(1,2)=M while keeping other edges unchanged, for M>2, preorder costs M+4 while a tour of cost 6 still exists. The ratio can grow **unboundedly** as M increases. This is a crisp counterexample against applying the 2-approx guarantee to **non-metric** TSP.
 
-### 9.4. Chỉ có đối xứng chưa đủ
+### 9.4. Symmetry Alone Is Not Enough
 
-Ma trận phản ví dụ vẫn đối xứng và không âm. Vì vậy chỉ kiểm tra:
+The counterexample matrix is still symmetric and nonnegative. Therefore checking only:
 
 ```text
 d[i][j] == d[j][i]
 d[i][j] >= 0
 ```
 
-không đủ để khẳng định metric; còn phải bảo đảm **tam giác**.
+is not enough for a metric; the **triangle inequality** must also hold.
 
 ---
 
-## 10. Java 17+: MST preorder, kiểm tra metric và oracle
+## 10. Java 17+: MST Preorder, Metric Check, and Oracle
 
-Chương trình sau là ví dụ **độc lập có thể biên dịch/chạy**, tập trung vào tính đúng:
+The following program is a **standalone compilable/runnable** example focused on correctness:
 
-- Đầu vào là ma trận `long[][]`, đại diện chi phí nguyên không âm.
-- Kiểm tra kích thước vuông, đường chéo 0, không âm và **đối xứng** ở mức O(n²).
-- Cung cấp phép **kiểm tra tam giác riêng** O(n³) bằng `BigInteger` để tránh tràn khi cộng hai trọng số rất lớn.
-- Dựng MST bằng **Prim O(n²)** trên ma trận đầy đủ, có xử lý cạnh trọng số `Long.MAX_VALUE` mà không dùng giá trị ấy làm sentinel "vô cực".
-- Duyệt DFS preorder **dùng ngăn xếp**, tránh stack overflow khi cây rất sâu.
-- Tạo tour khép kín và cộng trọng số bằng `BigInteger`, tránh tràn khi nhiều cạnh lớn.
-- Cung cấp oracle TSP **vét cạn hàm mũ**, chỉ cho n≤10 để kiểm tra ví dụ nhỏ.
-- Minh họa trường hợp một thành phố, hai thành phố, khoảng cách 0 giữa các thành phố khác nhau, trọng số cực đại, dữ liệu không metric, dữ liệu không đối xứng/âm.
+- Input is a `long[][]` matrix representing nonnegative integer costs.
+- Checks square dimensions, zero diagonal, nonnegativity, and **symmetry** in O(n²).
+- Provides a separate **triangle inequality check** in O(n³) using `BigInteger` to avoid overflow when adding two very large weights.
+- Builds the MST using **O(n²) Prim's algorithm** on the complete matrix, handling edges of weight `Long.MAX_VALUE` without using that value as an “infinity” sentinel.
+- Traverses DFS preorder **using an explicit stack**, avoiding stack overflow on deep trees.
+- Constructs the closed tour and sums weights using `BigInteger`, avoiding overflow across many large edges.
+- Provides an **exponential brute-force** TSP oracle, restricted to n≤10 for testing small examples.
+- Demonstrates 1-city, 2-city, zero-distance between distinct cities, max `long` weights, non-metric data, and asymmetric/negative inputs.
 
-**Tệp: `MetricTspApproximationDemo.java`**
+**File: `MetricTspApproximationDemo.java`**
 
 ```java
 import java.math.BigInteger;
@@ -1147,16 +1147,16 @@ public final class MetricTspApproximationDemo {
 }
 ```
 
-### 10.1. Lệnh chạy
+### 10.1. Run Commands
 
-Yêu cầu JDK 17 trở lên:
+Requires JDK 17 or higher:
 
 ```bash
 javac MetricTspApproximationDemo.java
 java MetricTspApproximationDemo
 ```
 
-**Stdout kỳ vọng:**
+**Expected stdout:**
 
 ```text
 Metric valid: true
@@ -1182,200 +1182,200 @@ Asymmetric rejected: true
 Negative rejected: true
 ```
 
-### 10.2. Phân biệt `validateBasic` và `validateMetric`
+### 10.2. Distinguishing `validateBasic` and `validateMetric`
 
-`validateBasic` kiểm tra:
+`validateBasic` checks:
 
-- Ít nhất một thành phố.
-- Ma trận vuông n×n.
+- At least one city.
+- Square n×n matrix.
 - `d[i][i]=0`.
-- Mọi trọng số không âm.
-- Đối xứng `d[i][j]=d[j][i]`.
+- All weights nonnegative.
+- Symmetry `d[i][j]=d[j][i]`.
 
-Chi phí kiểm tra là **O(n²)**.
+Validation cost is **O(n²)**.
 
-`validateMetric` gọi kiểm tra cấu trúc rồi thử:
+`validateMetric` calls the basic structural checks and then tests:
 
 \[
 d(i,j)\le d(i,k)+d(k,j)
 \]
 
-cho mọi bộ ba (i,j,k), nên chi phí **O(n³)**.
+for all triples (i,j,k), costing **O(n³)**.
 
-Hàm `approximateAssumingMetric` chủ ý **không tự động gọi kiểm tra tam giác O(n³)**, nhằm giữ thời gian chạy chính O(n²) khi đầu vào đã được biết chắc là metric (ví dụ được dựng từ Manhattan hoặc Euclid, hoặc từ shortest-path metric).
+The method `approximateAssumingMetric` intentionally **does not automatically run the O(n³) triangle check**, preserving O(n²) running time when inputs are already known to be metric (e.g., built from Manhattan, Euclidean, or shortest-path metrics).
 
-**Nếu cần xác minh một ma trận tùy ý**, hãy gọi `validateMetric` trước; toàn bộ quy trình khi ấy tốn O(n³) do bước xác minh, dù bản thân thuật toán MST-preorder vẫn O(n²).
+**To verify an arbitrary matrix**, call `validateMetric` first; the combined pipeline then takes O(n³) due to the audit step, while MST-preorder itself remains O(n²).
 
-### 10.3. Vì sao dùng `BigInteger`?
+### 10.3. Why Use `BigInteger`?
 
-Nếu mỗi cạnh có trọng số `long` không âm, tổng n cạnh có thể vượt giới hạn:
+If each edge has a nonnegative `long` weight, the sum of n edges can exceed:
 
 \[
 2^{63}-1.
 \]
 
-Ví dụ hai thành phố cách nhau `Long.MAX_VALUE`:
+For instance, two cities separated by `Long.MAX_VALUE`:
 
 ```text
 0 -> 1 -> 0
 ```
 
-chi phí:
+costs:
 
 \[
 2(2^{63}-1)=
 \boxed{18446744073709551614}.
 \]
 
-Giá trị ấy không vừa long có dấu. Mã giữ mỗi trọng số trong long nhưng **cộng tổng bằng BigInteger**.
+That value does not fit in a signed `long`. The code stores each edge weight in `long` while **accumulating sums with `BigInteger`**.
 
-Khi kiểm tra tam giác, việc viết trực tiếp:
+In the triangle check, directly writing:
 
 ```java
 d[i][k] + d[k][j]
 ```
 
-cũng có thể tràn long. Mã chuyển từng số sang BigInteger **trước phép cộng**.
+could also overflow `long`. The code converts each operand to `BigInteger` **before addition**.
 
-### 10.4. Vì sao Prim dùng `hasKey[]`?
+### 10.4. Why Does Prim Use `hasKey[]`?
 
-Một triển khai Prim thường khởi tạo:
+A typical Prim implementation initializes:
 
 ```java
 key[v] = Long.MAX_VALUE;
 ```
 
-để biểu diễn vô cực. Nhưng trong bài này **cạnh thực sự có thể có trọng số Long.MAX_VALUE**. Nếu chỉ cập nhật khi `weight<key[v]`, một cạnh như vậy có thể bị bỏ qua nhầm.
+to represent infinity. Yet here **a real edge can have weight `Long.MAX_VALUE`**. Updating only when `weight<key[v]` could mistakenly ignore such an edge.
 
-Mã dùng:
+The code uses:
 
 ```java
 boolean[] hasKey;
 long[] key;
 ```
 
-để tách “chưa có ứng viên” khỏi “ứng viên có trọng số Long.MAX_VALUE”. Đây là kỹ thuật tổng quát giúp tránh sentinel trùng giá trị dữ liệu hợp lệ.
+to separate “no candidate yet” from “candidate of weight `Long.MAX_VALUE`”. This general technique avoids colliding a sentinel with valid data values.
 
-### 10.5. Vì sao duyệt DFS lặp?
+### 10.5. Why Use Iterative DFS?
 
-MST có thể là một đường thẳng rất sâu. DFS đệ quy với n lớn có thể gây `StackOverflowError` ở Java.
+An MST can be a very deep path. Recursive DFS on large n can trigger `StackOverflowError` in Java.
 
-Code dùng:
+The code uses:
 
 ```java
 ArrayDeque<Integer> stack
 ```
 
-và đẩy con theo thứ tự ngược để khi pop nhận **thứ tự ID tăng dần**.
+and pushes children in reverse order so popping visits **ascending vertex IDs**.
 
-Vì các con được đưa vào danh sách theo thứ tự vertex ID từ nhỏ đến lớn, cách duyệt này cho đầu ra **xác định** trong ví dụ.
+Because children are inserted in ascending vertex ID order, this traversal gives **deterministic** output in the examples.
 
-### 10.6. Cách giải quyết hòa trong Prim
+### 10.6. Tie-Breaking in Prim's Algorithm
 
-Khi có nhiều ứng viên MST cùng trọng số, code:
+When multiple MST candidates share the same weight, the code:
 
-- Chọn đỉnh nhỏ nhất theo ID khi khóa bằng nhau (do vòng quét tăng dần và chỉ thay khi nhỏ hơn nghiêm ngặt).
-- Cập nhật `parent[v]` khi cạnh mới **nhỏ hơn** khóa hiện tại, không cập nhật khi bằng nhau.
+- Picks the smallest-ID vertex when keys tie (via ascending scan and strict `<`).
+- Updates `parent[v]` when the new edge is **strictly smaller** than the current key, leaving ties unchanged.
 
-Do đó mảng cha và preorder trong ví dụ được xác định. Một thuật toán Prim khác có thể chọn MST khác và tour khác nhưng **vẫn đúng**, miễn tuân các bất biến và điều kiện metric.
+Hence the parent array and preorder in the examples are deterministic. Another Prim run might pick a different tied MST and tour while **remaining valid**, provided invariants and metric conditions hold.
 
-### 10.7. Oracle vét cạn tách biệt thuật toán xấp xỉ
+### 10.7. Brute-Force Oracle Separate from Approximation
 
-`bruteOptimal` có độ phức tạp hàm mũ/giai thừa theo số thành phố, bị giới hạn n≤10. Nó chỉ dùng để biết OPT của các ví dụ nhỏ và kiểm chứng:
+`bruteOptimal` has exponential/factorial complexity in the number of cities and is capped at n≤10. It is used solely to determine OPT on small examples and verify:
 
 \[
 C_{\mathrm{alg}}\le2\operatorname{OPT}.
 \]
 
-Với n lớn, không nên gọi oracle này để “đảm bảo 2-approx”, vì chứng minh toán học đã cho bảo đảm mà **không cần biết OPT**.
+On large n, never call this oracle “to ensure 2-approx”, because the mathematical proof already establishes the guarantee **without knowing OPT**.
 
-### 10.8. Quy ước n=1 và n=2
+### 10.8. Conventions for n=1 and n=2
 
-Theo định nghĩa chu trình Hamilton đơn trong lý thuyết đồ thị, các trường hợp n<3 có thể được xem là suy biến. Mã dùng quy ước **hành trình khép kín**:
+Under graph-theoretic simple Hamiltonian cycles, cases with n<3 may be treated as degenerate. The code adopts the **closed walk** convention:
 
-- n=1: `[0,0]`, chi phí 0.
-- n=2: `[0,1,0]`, phải đi từ 0 tới 1 rồi quay lại 0.
+- n=1: `[0,0]`, cost 0.
+- n=2: `[0,1,0]`, going from 0 to 1 and back to 0.
 
-Quy ước này thuận tiện cho bài toán người du lịch ở dạng thăm thành phố và quay về điểm xuất phát; không nên nhầm với chu trình đơn tối thiểu ba đỉnh trong một số định nghĩa lý thuyết đồ thị.
+This convention is convenient for the TSP framing of visiting cities and returning home; do not confuse it with simple cycles requiring at least three vertices in some graph theory definitions.
 
 ---
 
-## 11. Phân tích độ phức tạp
+## 11. Complexity Analysis
 
-Giả sử ma trận d có n hàng và n cột, được cung cấp sẵn và đã biết thỏa metric.
+Assume the matrix d has n rows and n columns, already provided and known to be metric.
 
-### 11.1. Prim trên đồ thị đầy đủ
+### 11.1. Prim on a Complete Graph
 
-Mỗi trong n bước:
+In each of n steps:
 
-- Quét n đỉnh để chọn ứng viên nhẹ nhất.
-- Quét n đỉnh để cập nhật khóa.
+- Scan n vertices to pick the lightest candidate.
+- Scan n vertices to update keys.
 
-Chi phí:
+Cost:
 
 \[
 \boxed{O(n^2)}.
 \]
 
-Không cần hàng đợi ưu tiên cho đồ thị đầy đủ biểu diễn bằng ma trận; Prim O(n²) thường đơn giản và phù hợp.
+No priority queue is needed for a complete graph represented as an adjacency matrix; O(n²) Prim is simple and well suited.
 
-### 11.2. Duyệt MST
+### 11.2. MST Traversal
 
-Cây có n−1 cạnh. Dựng danh sách con và DFS preorder:
+The tree has n−1 edges. Building child lists and DFS preorder take:
 
 \[
 \boxed{O(n)}.
 \]
 
-### 11.3. Tính chi phí tour
+### 11.3. Computing Tour Cost
 
-Tour chứa n cạnh nếu tính cả chặng quay về gốc (theo quy ước n≥2). Cộng n trọng số:
+The tour contains n edges including the return edge (under the n≥2 convention). Summing n weights takes:
 
 \[
 \boxed{O(n)}
 \]
 
-phép cộng số nguyên theo mô hình chi phí đơn vị; dùng BigInteger để tránh tràn số tổng.
+integer additions in the unit-cost model; `BigInteger` prevents sum overflow.
 
-### 11.4. Tổng thời gian
+### 11.4. Total Time
 
-Nếu không tính lần kiểm chứng tam giác vì đã biết tiền điều kiện:
+Excluding the triangle check when the precondition is already known:
 
 \[
 \boxed{T(n)=O(n^2).}
 \]
 
-Khi gọi `validateMetric` để kiểm tra mọi bộ ba:
+When calling `validateMetric` to verify all triples:
 
 \[
 \boxed{T_{\mathrm{with\ audit}}(n)=O(n^3).}
 \]
 
-Phải nói rõ hai trường hợp, không vừa thực hiện triple-loop O(n³) lại vừa tuyên bố cả chương trình chỉ O(n²).
+State both cases clearly; never run the O(n³) triple-loop and still report the entire pipeline as O(n²).
 
-### 11.5. Bộ nhớ
+### 11.5. Space
 
-- Ma trận khoảng cách đầu vào: **O(n²)** ô.
-- `used`, `hasKey`, `key`, `parent`, danh sách con, stack DFS, preorder, tour: **O(n)** tổng bộ nhớ phụ.
-- `BigInteger` cho tổng có nhiều hơn 64 bit khi n lớn, nhưng với n trọng số long, độ dài kết quả chỉ tăng cỡ O(log n) bit, không thay đổi kết luận O(n) cho các mảng phụ trong mô hình thường dùng.
+- Input distance matrix: **O(n²)** entries.
+- `used`, `hasKey`, `key`, `parent`, child lists, DFS stack, preorder, tour: **O(n)** total auxiliary space.
+- `BigInteger` totals exceed 64 bits when n is large, though for n `long` weights the bit length grows only by O(log n) bits, leaving the O(n) auxiliary space conclusion intact in standard models.
 
-Vì vậy:
+Hence:
 
 \[
 \boxed{
-\text{Bộ nhớ phụ của MST-preorder}=O(n)
+\text{Auxiliary space of MST-preorder}=O(n)
 }
 \]
 
-**ngoài ma trận O(n²) được cung cấp**.
+**excluding the provided O(n²) matrix**.
 
-Oracle vét cạn có stack và `visited` O(n), nhưng **thời gian hàm mũ** và chỉ dùng n nhỏ.
+The brute-force oracle uses O(n) stack and `visited` space, yet takes **exponential time** and is for small n only.
 
 ---
 
-## 12. Christofides: mở rộng với tỉ lệ 3/2
+## 12. Christofides: Extension to Ratio 3/2
 
-Thuật toán double-tree đạt bảo đảm 2. Với **symmetric metric TSP**, thuật toán **Christofides** (Christofides–Serdyukov) cải thiện cận lên:
+The double-tree algorithm achieves factor 2. For **symmetric metric TSP**, the **Christofides** (Christofides–Serdyukov) algorithm improves the bound to:
 
 \[
 \boxed{
@@ -1383,74 +1383,74 @@ C_{\mathrm{Christofides}}\le\frac32\operatorname{OPT}.
 }
 \]
 
-Ý tưởng vẫn xuất phát từ MST, nhưng thay vì **nhân đôi toàn bộ cạnh cây**, ta chỉ thêm những cạnh cần thiết để mọi đỉnh có bậc chẵn.
+The idea still starts from an MST, but instead of **doubling every tree edge**, we add only the edges needed to make every vertex degree even.
 
-### 12.1. Bước 1: Xây MST
+### 12.1. Step 1: Build an MST
 
-Tìm MST T với trọng số W:
+Find an MST T of weight W:
 
 \[
 W\le\operatorname{OPT}.
 \]
 
-### 12.2. Bước 2: Lấy các đỉnh bậc lẻ
+### 12.2. Step 2: Collect Odd-Degree Vertices
 
-Gọi U là tập các đỉnh bậc lẻ của T.
+Let U be the set of odd-degree vertices in T.
 
-Theo định lý bắt tay:
+By the handshaking lemma:
 
 \[
 \sum_{v\in V}\deg(v)=2|E|,
 \]
 
-nên số đỉnh bậc lẻ luôn **chẵn**.
+the number of odd-degree vertices is always **even**.
 
-### 12.3. Bước 3: Ghép cặp trọng số nhỏ nhất
+### 12.3. Step 3: Minimum-Weight Matching
 
-Tìm **minimum-weight perfect matching** M trên tập U, với khoảng cách d của metric.
+Find a **minimum-weight perfect matching** M on U using the metric distances d.
 
-Matching ghép mỗi đỉnh trong U vào đúng một cạnh. Sau khi thêm các cạnh M vào T:
+The matching pairs every vertex in U with a single matching edge. Adding M to T:
 
-- Đỉnh bậc lẻ của T tăng bậc thêm 1 ⇒ bậc chẵn.
-- Đỉnh vốn chẵn không bị thêm cạnh matching ⇒ giữ bậc chẵn.
+- Odd-degree vertices of T increase degree by 1 ⇒ even degree.
+- Even-degree vertices receive no matching edge ⇒ stay even.
 
-Kết quả là một đa đồ thị liên thông, mọi đỉnh bậc chẵn.
+The result is a connected multigraph where all vertices have even degree.
 
-**Lưu ý quan trọng:** tìm **minimum-weight perfect matching** trong đồ thị tổng quát không đồng nghĩa với ghép tham lam các cặp gần nhau nhất. Dùng matching tham lam tùy ý có thể phá bảo đảm 3/2.
+**Important note:** finding a **minimum-weight perfect matching** in general graphs is not the same as greedily pairing nearest neighbors. Arbitrary greedy matching can break the 3/2 guarantee.
 
-### 12.4. Bước 4: Euler và shortcut
+### 12.4. Step 4: Eulerian Tour and Shortcutting
 
-Tìm chu trình Euler trên đa đồ thị T∪M. Chi phí:
+Find an Eulerian tour in the multigraph T∪M. Cost:
 
 \[
 W+w(M).
 \]
 
-Shortcut các đỉnh lặp nhờ tam giác để nhận tour TSP có chi phí:
+Shortcut repeated vertices using the triangle inequality to obtain a TSP tour of cost:
 
 \[
 C\le W+w(M).
 \]
 
-### 12.5. Vì sao matching không vượt OPT/2?
+### 12.5. Why Does the Matching Cost at Most OPT/2?
 
-Xét tour tối ưu T*. Giữ các đỉnh thuộc U theo thứ tự xuất hiện trên T*, bỏ qua đỉnh không thuộc U bằng shortcut. Ta nhận một chu trình qua tất cả đỉnh của U có tổng chi phí **không vượt OPT**.
+Consider an optimal tour T*. Keep only the vertices in U in the order they appear along T*, skipping non-U vertices by shortcutting. This yields a cycle over all vertices of U with total cost **at most OPT**.
 
-Vì |U| chẵn, các cạnh của chu trình này có thể chia thành **hai perfect matchings xen kẽ** trên U.
+Since |U| is even, the edges of this cycle can be partitioned into **two alternating perfect matchings** on U.
 
-Tổng chi phí hai matching đó đúng bằng chi phí chu trình trên U. Do đó ít nhất một matching có chi phí:
+The sum of weights of those two matchings equals the cycle's cost over U. Thus at least one matching has weight:
 
 \[
 \le\frac{\operatorname{OPT}}2.
 \]
 
-M là **matching nhỏ nhất** trên U, nên:
+Since M is a **minimum-weight** perfect matching on U:
 
 \[
 \boxed{w(M)\le\frac{\operatorname{OPT}}2.}
 \]
 
-### 12.6. Ghép cận 3/2
+### 12.6. Combining for the 3/2 Bound
 
 \[
 C\le W+w(M)
@@ -1459,109 +1459,109 @@ C\le W+w(M)
 =\boxed{\frac32\operatorname{OPT}}.
 \]
 
-Đây là cận xấp xỉ **1.5**.
+This is the **1.5** approximation bound.
 
-### 12.7. Chi phí cài đặt
+### 12.7. Implementation Cost
 
-Christofides là thuật toán đa thức nếu dùng thuật toán minimum-weight perfect matching tổng quát đúng, nhưng phần matching phức tạp hơn Prim/DFS rất nhiều. Vì vậy bài này cung cấp **mã chạy hoàn chỉnh cho 2-approx**, còn Christofides được trình bày như **mở rộng lý thuyết với chứng minh cận**.
+Christofides is polynomial-time given an exact general-graph minimum-weight perfect matching algorithm, yet general matching is vastly more intricate than Prim/DFS. Therefore this lesson provides **complete runnable code for 2-approx**, while presenting Christofides as a **theoretical extension with its bound proof**.
 
-Không nên nói chỉ cần “MST + ghép mỗi đỉnh lẻ với hàng xóm gần nhất” là tự có 1.5-approx.
+Never claim “MST + pair each odd vertex with its nearest neighbor” automatically achieves 1.5-approx.
 
-### 12.8. Giới hạn của kết quả
+### 12.8. Scope Limits
 
-Cả 2-approx double-tree và 1.5-approx Christofides ở đây dùng giả thiết **đồ thị đầy đủ, không âm, đối xứng, thỏa tam giác**.
+Both 2-approx double-tree and 1.5-approx Christofides here assume a **complete, nonnegative, symmetric, triangle-inequality** graph.
 
-Kết quả này không chuyển nguyên vẹn sang **asymmetric TSP** hoặc TSP tùy ý không thỏa tam giác.
+These results do not carry over directly to **asymmetric TSP** or arbitrary non-metric TSP.
 
 ---
 
-## 13. Thuật toán xấp xỉ và heuristic có gì khác?
+## 13. How Do Approximation Algorithms and Heuristics Differ?
 
-### 13.1. Thuật toán xấp xỉ
+### 13.1. Approximation Algorithms
 
-Một thuật toán có bảo đảm tỉ lệ ρ nếu đã có chứng minh:
+An algorithm has guarantee factor ρ if it is proved that:
 
 \[
 C_{\mathrm{alg}}\le\rho\,\operatorname{OPT}
 \]
 
-trên mọi input hợp lệ của lớp đang xét.
+for every valid input in the class considered.
 
-Ví dụ:
+Examples:
 
-- MST preorder: 2-approx cho symmetric metric TSP.
-- Christofides: 3/2-approx cho symmetric metric TSP.
+- MST preorder: 2-approx for symmetric metric TSP.
+- Christofides: 3/2-approx for symmetric metric TSP.
 
-### 13.2. Nearest neighbor
+### 13.2. Nearest Neighbor
 
-Heuristic **láng giềng gần nhất**:
+The **nearest neighbor** heuristic:
 
-1. Bắt đầu từ 0.
-2. Chọn thành phố chưa thăm có khoảng cách nhỏ nhất từ thành phố hiện tại.
-3. Lặp tới khi thăm đủ.
-4. Quay về 0.
+1. Start at 0.
+2. Pick the unvisited city closest to the current city.
+3. Repeat until all cities are visited.
+4. Return to 0.
 
-Dễ cài, thường nhanh, nhưng **không tự có bảo đảm 2-approx** chỉ vì đang dùng metric. Muốn nói cận nào, phải dựa vào phân tích riêng của heuristic đó.
+Easy to implement and usually fast, yet it **does not automatically carry a 2-approx guarantee** merely because the input is a metric. Any claimed bound must come from an analysis specific to that heuristic.
 
 ### 13.3. 2-opt
 
-2-opt là heuristic cải thiện tour bằng cách thay hai cạnh bằng hai cạnh khác tương ứng với việc đảo một đoạn thứ tự tour. Nếu thay đổi làm giảm chi phí thì áp dụng và lặp.
+2-opt is an improvement heuristic that replaces two tour edges with two other edges, reversing a tour segment. If the swap reduces cost, apply it and repeat.
 
-2-opt thường cải thiện lời giải ban đầu trong thực nghiệm, nhưng **bản thân thao tác tìm tour tốt hơn cục bộ không chứng minh bảo đảm 2 lần** nếu ta bắt đầu từ một tour tùy ý.
+2-opt typically improves initial tours empirically, yet **local cost reduction alone does not prove a factor-2 guarantee** when starting from an arbitrary tour.
 
-### 13.4. Kết hợp có bảo đảm và heuristic
+### 13.4. Combining Guaranteed Algorithms and Heuristics
 
-Một chiến lược thực tế:
+A practical strategy:
 
-1. Chạy **MST preorder** để có tour H với `C(H)≤2OPT`.
-2. Chạy **2-opt chỉ chấp nhận thay đổi không làm tăng chi phí**.
-3. Trả tour được cải thiện H'.
+1. Run **MST preorder** to obtain a tour H with `C(H)≤2OPT`.
+2. Run **2-opt accepting only moves that do not increase cost**.
+3. Return the improved tour H'.
 
-Khi đó:
+Then:
 
 \[
 C(H')\le C(H)\le2\operatorname{OPT}.
 \]
 
-Vì heuristic chỉ **giảm hoặc giữ nguyên chi phí**, bảo đảm 2-approx của tour khởi tạo **được giữ nguyên**.
+Because the heuristic only **reduces or preserves cost**, the 2-approx guarantee of the starting tour **is preserved**.
 
-Nếu heuristic sau đó có thể làm tour tệ hơn, ta phải giữ lại lời giải tốt nhất hoặc chứng minh lại cận.
+If a subsequent heuristic can make the tour worse, keep the best-seen solution or re-prove the bound.
 
-### 13.5. Đo chất lượng thực nghiệm
+### 13.5. Measuring Empirical Quality
 
-Với n nhỏ biết OPT:
+For small n where OPT is known:
 
 \[
-\text{tỉ lệ thực nghiệm}
+\text{empirical ratio}
 =
 \frac{C_{\mathrm{alg}}}{\operatorname{OPT}}.
 \]
 
-Với n lớn không biết OPT, có thể báo:
+For large n where OPT is unknown, one can report:
 
-- Chi phí tour.
-- Chi phí MST W là **cận dưới**.
-- Tỉ lệ `C_{\mathrm{alg}}/W`, nếu W>0, là một **cận trên có thể tính được cho tỉ lệ thực tế** vì `W≤OPT`.
-- Thời gian chạy.
-- Thống kê trên nhiều bộ dữ liệu, nhiều seed nếu có ngẫu nhiên.
+- Tour cost.
+- MST weight W as a **lower bound**.
+- Ratio `C_{\mathrm{alg}}/W`, when W>0, as a **computable upper bound on the actual ratio** since `W≤OPT`.
+- Running time.
+- Statistics across multiple datasets and seeds if randomized.
 
-Không được gọi `C/W` là "tỉ lệ với OPT chính xác", vì W thường nhỏ hơn OPT.
+Never call `C/W` “the ratio to exact OPT”, since W is typically strictly smaller than OPT.
 
 ---
 
-## 14. Trường hợp biên và lưu ý triển khai
+## 14. Edge Cases and Implementation Notes
 
-### 14.1. Một hoặc hai thành phố
+### 14.1. One or Two Cities
 
-Với n=1, mã demo trả hành trình `[0,0]` chi phí 0.
+For n=1, the demo returns `[0,0]` of cost 0.
 
-Với n=2, khoảng cách hai chiều d(0,1)=d(1,0)=7, tour `[0,1,0]` có chi phí 14.
+For n=2 with symmetric distance d(0,1)=d(1,0)=7, tour `[0,1,0]` has cost 14.
 
-Đây là **quy ước hành trình khép kín** trong TSP, không nhất thiết là chu trình Hamilton đơn theo định nghĩa đồ thị thường yêu cầu ít nhất ba đỉnh.
+This is the **closed-walk convention** for TSP, not necessarily a simple Hamiltonian cycle in graph theory definitions requiring at least three vertices.
 
-### 14.2. Khoảng cách bằng 0 giữa hai thành phố khác nhau
+### 14.2. Zero Distance Between Distinct Cities
 
-Ví dụ:
+Example:
 
 \[
 D=
@@ -1572,119 +1572,119 @@ D=
 \end{bmatrix}.
 \]
 
-Ma trận vẫn có tính không âm, đối xứng, đường chéo 0 và tam giác. MST có tổng 5; tour 0→1→2→0 chi phí 10. Cận:
+The matrix remains nonnegative, symmetric, zero on the diagonal, and triangle-valid. MST weight is 5; tour 0→1→2→0 costs 10. Bound:
 
 \[
 10\le2\cdot5.
 \]
 
-Không được **gộp hai thành phố** chỉ vì khoảng cách giữa chúng bằng 0 nếu bài toán yêu cầu thăm từng ID.
+Do not **merge two cities** simply because the distance between them is 0 if the problem requires visiting every city ID.
 
-### 14.3. Nhiều MST đồng hạng
+### 14.3. Multiple Tied MSTs
 
-Khi có nhiều cây khung nhỏ nhất, Prim có thể tìm một trong số đó. Tour preorder phụ thuộc:
+When multiple minimum spanning trees exist, Prim may find any one of them. The preorder tour depends on:
 
-- Cây MST được chọn.
-- Gốc.
-- Thứ tự duyệt các con.
+- Which MST is chosen.
+- The root.
+- Child traversal order.
 
-Các tour có thể khác nhau về chi phí nhưng vẫn **đạt cận 2** nếu giải đúng và input metric.
+Resulting tours may differ in cost while **still meeting the factor-2 bound** when implemented properly on metric inputs.
 
-### 14.4. Trọng số lớn
+### 14.4. Large Weights
 
-Với `long`, cộng n cạnh vào một `long` có thể tràn. Dùng `BigInteger` cho tổng chi phí.
+With `long`, summing n edges in a `long` can overflow. Use `BigInteger` for total cost.
 
-Cần phân biệt **so sánh cạnh đơn** trong Prim (long đủ vì từng trọng số là long) và **tổng cả tour** (có thể lớn hơn long).
+Distinguish **comparing single edges** in Prim (`long` suffices since each weight is a `long`) from **summing the entire tour** (which can exceed `long`).
 
-### 14.5. Dữ liệu đối xứng nhưng không thỏa tam giác
+### 14.5. Symmetric Data Violating the Triangle Inequality
 
-`validateBasic` có thể chấp nhận, nhưng bảo đảm xấp xỉ **không áp dụng**. Nếu đầu vào bất kỳ, cần xác minh tam giác hoặc có chứng minh nó xuất phát từ một hàm khoảng cách metric.
+`validateBasic` may accept it, yet the approximation guarantee **does not apply**. On arbitrary inputs, verify the triangle inequality or prove the distances come from a metric function.
 
-### 14.6. Dữ liệu Euclid double
+### 14.6. Double Euclidean Data
 
-Nếu tính khoảng cách Euclid từ tọa độ double, có sai số làm tròn; các bất đẳng thức tam giác toán học vẫn đúng nhưng việc kiểm tra từng phép so sánh trên máy có thể bị ảnh hưởng ở những trường hợp rất sát ngưỡng.
+Computing Euclidean distances from `double` coordinates introduces rounding error; mathematically the triangle inequality holds, yet machine comparisons can fail on near-collinear edge cases.
 
-Mã demo dùng trọng số long và BigInteger trong kiểm toán tam giác để có ví dụ xác định. Với dữ liệu double, cần chính sách tolerance và số học ổn định thích hợp — không được tự làm tròn thành long nếu thay đổi bài toán.
+The demo uses `long` weights and `BigInteger` in the triangle audit for exact deterministic examples. With `double` inputs, use an appropriate tolerance policy and numerically stable arithmetic—never blindly round to `long` if that alters the problem.
 
-### 14.7. Đồ thị không đầy đủ
+### 14.7. Incomplete Graphs
 
-Không thể shortcut từ a sang c nếu cạnh trực tiếp không tồn tại. Một cách tiếp cận là làm việc trên **metric closure** của mạng đường vô hướng liên thông, nơi d(u,v) là đường đi ngắn nhất và mọi cặp có khoảng cách. Nhưng cần quản lý việc mở rộng các cạnh metric thành đường đi thực tế; đoạn đường vật lý có thể đi qua những thành phố trung gian.
+One cannot shortcut from a to c if no direct edge exists. One approach is working on the **metric closure** of a connected nonnegative undirected road network, where d(u,v) is shortest-path distance and every pair has a distance. Still, manage expanding metric edges back into actual paths; physical segments may pass through intermediate cities.
 
-### 14.8. Đồ thị có hướng
+### 14.8. Directed Graphs
 
-Đối với TSP bất đối xứng, chu trình Euler của cây vô hướng nhân đôi không tương thích cách tính chi phí các cung có hướng. Không được dùng kết quả 2-approx này cho ATSP nếu chưa có thuật toán và chứng minh riêng.
-
----
-
-## 15. Những lỗi phổ biến
-
-1. **Áp 2-approx cho mọi TSP**, quên điều kiện metric.
-2. **Chỉ kiểm tra không âm/đối xứng**, bỏ bất đẳng thức tam giác.
-3. **Áp cho đồ thị không đầy đủ** mà không xử lý metric closure.
-4. **Áp cho TSP có hướng** mà không chứng minh riêng.
-5. **Nói MST là tour**, trong khi nó chỉ là cây.
-6. **Duyệt preorder rồi quên trở về gốc**, tạo đường đi chứ không phải chu trình.
-7. **Thăm lặp thành phố trong tour cuối**, không shortcut.
-8. **Bỏ lần xuất hiện đầu của một đỉnh**, khiến tour thiếu thành phố.
-9. **Dùng thứ tự BFS tùy ý** rồi khẳng định 2-approx từ chứng minh DFS double-tree.
-10. **Nói shortcut luôn không tăng chi phí**, quên tam giác.
-11. **Cho rằng W=MST=OPT**, sai vì MST chỉ là cận dưới.
-12. **Cho rằng tour thuật toán luôn có chi phí đúng 2W**, trong khi shortcut có thể giảm.
-13. **Cho rằng 2-approx luôn có chi phí đúng 2OPT**, nhầm cận với đẳng thức.
-14. **Không chứng minh cả hai cận `C≤2W` và `W≤OPT`**.
-15. **Quên độ dài input là số bit**, nhất là khi trọng số lớn.
-16. **Dùng tổng long cho nhiều cạnh**, dẫn đến overflow.
-17. **Dùng Long.MAX_VALUE làm sentinel key chưa có**, bỏ sót cạnh hợp lệ có đúng trọng số đó.
-18. **Dùng DFS đệ quy với MST sâu**, có thể StackOverflowError.
-19. **Nhầm O(n²) của Prim với O(n³) của kiểm toán tam giác**, báo sai thời gian cả pipeline.
-20. **Dùng oracle vét cạn để gọi là thuật toán xấp xỉ đa thức**, trong khi oracle chỉ để test.
-21. **Thấy cùng đầu ra trên vài test rồi coi là chứng minh 2-approx**, thử nghiệm không thay chứng minh.
-22. **Không xử lý tie deterministically khi muốn stdout cố định**, làm test dễ sai giả.
-23. **Bỏ tình huống một hoặc hai thành phố**, gây lỗi index/định nghĩa.
-24. **Gộp thành phố khi khoảng cách giữa chúng bằng 0**, thay đổi số lần phải ghé.
-25. **Nói Christofides dùng greedy matching**, sai với yêu cầu perfect matching trọng số nhỏ nhất.
-26. **Nói Christofides 1.5 áp cho asymmetric TSP**, không đúng phạm vi.
-27. **Không kiểm tra tính hợp lệ của tour đầu ra**, có thể thiếu hoặc trùng ID.
-28. **So kết quả tour từng ID với oracle dù có nhiều tour tối ưu đồng hạng**, nên so chi phí/cấu trúc.
-29. **Cho rằng 2-opt tự sinh bảo đảm 2-approx từ tour bất kỳ**, không được suy ra.
-30. **Đo chất lượng bằng C/MST rồi gọi đó là C/OPT**, hai đại lượng khác nhau.
-31. **Quên đường đi ngắn nhất trong metric closure có thể đi qua đỉnh trung gian**, nhầm lộ trình metric và lộ trình vật lý.
-32. **Thực hiện shortcut bằng cách cộng khoảng cách qua đỉnh đã bỏ**, thay vì dùng cạnh trực tiếp d(a,c) của metric.
-33. **Không kiểm tra tam giác đúng chiều `d(a,c)≤d(a,b)+d(b,c)`**, đảo bất đẳng thức.
-34. **Quên đối xứng khi tính Euler tree traversal**, chiều quay về có thể có chi phí khác.
-35. **Tin rằng thuật toán 2-approx đã giải được TSP tối ưu**, mặc dù có ví dụ 18>14.
+For asymmetric TSP, an Eulerian walk on a doubled undirected tree does not match directed arc costs. Never apply this 2-approx result to ATSP without its own algorithm and proof.
 
 ---
 
-## 16. Kiểm thử độc lập và các bất biến
+## 15. Common Mistakes
 
-### 16.1. Tour hợp lệ
+1. **Applying 2-approx to all TSP**, forgetting the metric condition.
+2. **Checking only nonnegativity/symmetry**, omitting the triangle inequality.
+3. **Applying to incomplete graphs** without handling metric closure.
+4. **Applying to directed TSP** without a separate proof.
+5. **Calling the MST a tour**, when it is only a tree.
+6. **Doing preorder and forgetting to return to the root**, creating a path instead of a cycle.
+7. **Visiting cities repeatedly in the final tour**, failing to shortcut.
+8. **Skipping the first occurrence of a vertex**, leaving cities missing from the tour.
+9. **Using an arbitrary BFS order** and claiming 2-approx from the DFS double-tree proof.
+10. **Saying shortcutting never increases cost**, forgetting the triangle inequality.
+11. **Thinking W=MST=OPT**, wrong because MST is only a lower bound.
+12. **Thinking the algorithm's tour always costs exactly 2W**, when shortcutting can reduce it.
+13. **Thinking 2-approx always costs exactly 2OPT**, confusing an upper bound with equality.
+14. **Failing to prove both bounds `C≤2W` and `W≤OPT`**.
+15. **Forgetting input size is measured in bits**, especially with large weights.
+16. **Using a `long` sum across multiple edges**, causing overflow.
+17. **Using `Long.MAX_VALUE` as an “unvisited key” sentinel**, skipping valid edges of that exact weight.
+18. **Using recursive DFS on deep MSTs**, risking `StackOverflowError`.
+19. **Confusing Prim's O(n²) with the triangle audit's O(n³)**, misstating the full pipeline complexity.
+20. **Calling the brute-force oracle a polynomial approximation algorithm**, when the oracle is only for testing.
+21. **Seeing matching output on a few tests and treating it as a 2-approx proof**, as tests do not replace proofs.
+22. **Failing to break ties deterministically when stable stdout is expected**, causing flaky tests.
+23. **Omitting 1-city or 2-city edge cases**, causing indexing or definitional bugs.
+24. **Merging cities at zero distance**, altering visit counts.
+25. **Saying Christofides uses greedy matching**, violating the minimum-weight perfect matching requirement.
+26. **Saying Christofides 1.5 applies to asymmetric TSP**, which is out of scope.
+27. **Failing to validate the output tour**, risking missing or duplicate IDs.
+28. **Comparing tour ID sequences verbatim against an oracle when optimal tours tie**, instead of comparing cost/validity.
+29. **Assuming 2-opt automatically guarantees 2-approx from an arbitrary tour**, which does not follow.
+30. **Measuring quality by C/MST and calling it C/OPT**, conflating two distinct quantities.
+31. **Forgetting shortest paths in metric closure can traverse intermediate vertices**, confusing metric hops with physical routes.
+32. **Implementing shortcuts by summing distances through skipped vertices**, instead of using direct metric edge d(a,c).
+33. **Checking the triangle inequality in the wrong direction**, reversing `d(a,c)≤d(a,b)+d(b,c)`.
+34. **Forgetting symmetry in the Euler tree walk**, as return legs could otherwise differ in cost.
+35. **Believing the 2-approx algorithm solves TSP optimally**, despite the 18>14 example.
 
-Với n≥2, một tour hợp lệ dạng mảng độ dài n+1 phải:
+---
 
-1. Có `tour[0]=0`.
-2. Có `tour[n]=0`.
-3. `tour[0..n-1]` là hoán vị của `0..n-1`.
-4. Không có ID ngoài phạm vi.
-5. Chi phí tính từ các cạnh liên tiếp khớp giá trị báo.
+## 16. Independent Testing and Invariants
 
-Với n=1, quy ước `[0,0]`, chi phí0.
+### 16.1. Valid Tour
 
-### 16.2. MST hợp lệ
+For n≥2, a valid tour array of length n+1 must:
 
-Mảng `parent` phải mô tả cây:
+1. Have `tour[0]=0`.
+2. Have `tour[n]=0`.
+3. Have `tour[0..n-1]` be a permutation of `0..n-1`.
+4. Have no out-of-range IDs.
+5. Have edge-sum cost match the reported cost.
 
-- parent[0]=-1.
-- Mỗi v≠0 có đúng một cha trong 0..n−1.
-- Không có chu trình trong các cạnh cha.
-- Từ gốc0 có thể đến mọi đỉnh.
-- Tổng trọng số cạnh cha bằng `mstWeight`.
+For n=1, convention `[0,0]`, cost 0.
 
-Với n nhỏ, có thể so trọng số Prim với Kruskal để phát hiện bug MST; hai cây có thể khác nhau khi có cạnh hòa nhưng **trọng số tối ưu bằng nhau**.
+### 16.2. Valid MST
 
-### 16.3. Bất đẳng thức kiểm thử
+The `parent` array must describe a tree:
 
-Trên input metric:
+- `parent[0]=-1`.
+- Each v≠0 has a single parent in `0..n−1`.
+- No cycles among parent edges.
+- Every vertex is reachable from root 0.
+- Sum of parent edge weights equals `mstWeight`.
+
+For small n, Prim's total weight can be cross-checked against Kruskal's to catch MST bugs; the two trees may differ on ties, yet **their optimal weights must match**.
+
+### 16.3. Test Inequalities
+
+On metric inputs:
 
 \[
 \boxed{
@@ -1692,258 +1692,258 @@ W\le OPT\le C_{\mathrm{alg}}\le2W\le2OPT.
 }
 \]
 
-Trong thực tế, `OPT≤C_{\mathrm{alg}}` đúng vì C_alg là một tour hợp lệ; hai cận chính của chứng minh là `W≤OPT` và `C_alg≤2W`.
+In fact, `OPT≤C_{\mathrm{alg}}` holds because `C_alg` is a valid tour; the two core proof bounds are `W≤OPT` and `C_{\mathrm{alg}}≤2W`.
 
-Nếu dùng oracle chính xác cho n nhỏ, hãy kiểm tra tất cả các bất đẳng thức ấy.
+When using an exact oracle for small n, verify all of these inequalities.
 
-### 16.4. Oracle vét cạn
+### 16.4. Brute-Force Oracle
 
-Với n≤10, đặt gốc0 và duyệt mọi hoán vị của các thành phố 1..n−1. Với mỗi tour, cộng chi phí các cạnh và cạnh về0, lấy nhỏ nhất.
+For n≤10, fix root 0 and enumerate all permutations of cities `1..n−1`. For each tour, sum edge costs including the return to 0 and take the minimum.
 
-Khi n lớn, việc thử mọi hoán vị là không thực tế, nhưng chứng minh 2-approx vẫn áp dụng.
+For large n, enumerating all permutations is impractical, yet the 2-approx proof still applies.
 
-### 16.5. Các bộ test định hướng
+### 16.5. Targeted Test Suite
 
-| Dữ liệu | Kỳ vọng |
+| Input | Expectation |
 | --- | --- |
-| Ma trận Manhattan 5 thành phố ở mục 8 | MST10, tour18, OPT14 |
-| Hai thành phố cách nhau7 | Tour `[0,1,0]`, chi phí14 |
-| Một thành phố | `[0,0]`, chi phí0 |
-| Ba đỉnh có cạnh 0 giữa hai ID | Metric hợp lệ, tour chi phí10 |
-| Hai thành phố cách nhau `Long.MAX_VALUE` | Tour `2×Long.MAX_VALUE` dưới dạng BigInteger |
-| Ma trận không metric mục 9 | Kiểm tra tam giác thất bại; preorder103, OPT6 |
-| Ma trận không đối xứng | Từ chối đầu vào |
-| Trọng số âm | Từ chối đầu vào |
-| Ma trận không vuông | Từ chối đầu vào |
-| Đường chéo khác0 | Từ chối đầu vào |
-| Có nhiều cạnh cùng trọng số | Tour có thể khác về thứ tự nhưng vẫn hợp lệ và đạt cận |
-| Nhiều thành phố trùng tọa độ | Các ID vẫn xuất hiện đúng một lần |
+| 5-city Manhattan matrix from Section 8 | MST 10, tour 18, OPT 14 |
+| Two cities distance 7 apart | Tour `[0,1,0]`, cost 14 |
+| One city | `[0,0]`, cost 0 |
+| Three vertices with a 0-edge between two IDs | Valid metric, tour cost 10 |
+| Two cities `Long.MAX_VALUE` apart | Tour `2×Long.MAX_VALUE` as `BigInteger` |
+| Non-metric matrix from Section 9 | Triangle check fails; preorder 103, OPT 6 |
+| Asymmetric matrix | Input rejected |
+| Negative weight | Input rejected |
+| Non-square matrix | Input rejected |
+| Nonzero diagonal | Input rejected |
+| Multiple tied edge weights | Tour order may vary, remains valid and meets bound |
+| Coincident cities | All IDs still appear once each |
 
-### 16.6. Sinh ngẫu nhiên metric hợp lệ
+### 16.6. Generating Valid Random Metric Instances
 
-Thay vì sinh ma trận ngẫu nhiên tùy ý (có thể vi phạm tam giác), hãy:
+Instead of generating arbitrary matrices (which may violate the triangle inequality):
 
-1. Sinh n điểm 2D nguyên, chẳng hạn tọa độ trong [−10,10].
-2. Đặt:
+1. Sample n integer 2D points, e.g., coordinates in `[−10,10]`.
+2. Set:
    \[
    d(i,j)=|x_i-x_j|+|y_i-y_j|.
    \]
-3. Dựng MST và tour preorder.
-4. Kiểm tra tour hợp lệ.
-5. Kiểm tra `C≤2W`.
-6. Với n≤8, dùng oracle vét cạn để kiểm tra `W≤OPT≤C≤2OPT`.
-7. Cho phép điểm trùng tọa độ để kiểm thử trọng số 0.
-8. Thử nhiều seed cố định để tái hiện lỗi.
+3. Build the MST and preorder tour.
+4. Check tour validity.
+5. Check `C≤2W`.
+6. For n≤8, use the brute-force oracle to check `W≤OPT≤C≤2OPT`.
+7. Allow duplicate point coordinates to test zero-weight edges.
+8. Run multiple fixed seeds to reproduce bugs.
 
-Mô hình Prim–preorder và oracle độc lập đã được đối chiếu trên **1.500 bộ dữ liệu Manhattan ngẫu nhiên** với n từ 2 đến 7; trong mỗi trường hợp, tour là hoán vị hợp lệ và các cận `C≤2W`, `W≤OPT`, `C≤2OPT` đều đạt.
+The Prim–preorder model and independent oracle were cross-checked across **1,500 random Manhattan datasets** with n from 2 to 7; in every case, the tour was a valid permutation and all bounds `C≤2W`, `W≤OPT`, `C≤2OPT` held.
 
-**Quan trọng:** kiểm thử ngẫu nhiên hỗ trợ kiểm tra cài đặt. Nó **không thay thế** chứng minh lý thuyết cho mọi metric input.
+**Important:** random testing supports verifying the implementation. It **does not replace** the theoretical proof for all metric inputs.
 
-### 16.7. Test phá giả thiết
+### 16.7. Assumption-Breaking Test
 
-Cố ý tạo ma trận `d(1,2)=99`, còn `d(1,0)=d(0,2)=1`. `validateMetric` phải từ chối.
+Intentionally construct `d(1,2)=99`, with `d(1,0)=d(0,2)=1`. `validateMetric` must reject it.
 
-Nếu cố chạy `approximateAssumingMetric` trên dữ liệu này, nó có thể xuất tour nhưng không còn bảo đảm. Ở ví dụ mục 9, chi phí tour103, OPT6. Đây là test tốt để xác nhận phạm vi áp dụng đã được giải thích rõ.
+Forcibly running `approximateAssumingMetric` on this input may still produce a tour, yet without the guarantee. In Section 9's example, tour cost is 103 while OPT is 6. This is a great test for confirming the scope of applicability is clearly understood.
 
-### 16.8. Test số nguyên cực lớn
+### 16.8. Extreme Integer Test
 
-Với n=2 và d=Long.MAX_VALUE:
+With n=2 and `d=Long.MAX_VALUE`:
 
-- Prim phải **không** nhầm cạnh hợp lệ với khóa vô cực.
+- Prim must **not** confuse a valid edge with an infinity sentinel.
 - `mstWeight=9223372036854775807`.
 - `tourCost=18446744073709551614`.
 
-Đây là test trực tiếp cho `hasKey[]` và BigInteger.
+This directly tests `hasKey[]` and `BigInteger`.
 
 ---
 
-## 17. Câu hỏi thường nhầm
+## 17. Frequently Confused Questions
 
-### “Nếu tôi có MST, tại sao không luôn tìm được tour tối ưu?”
+### “If I have an MST, why doesn't it always find the optimal tour?”
 
-MST chỉ là cận dưới và không phải chu trình. Thứ tự preorder có thể buộc dùng những cạnh shortcut chưa tối ưu. Ví dụ n=5, MST10 nhưng tour preorder18, còn OPT14.
+An MST is only a lower bound and not a cycle. Preorder traversal can force suboptimal shortcut edges. For example, at n=5, MST is 10 while preorder tour is 18 and OPT is 14.
 
-### “Tôi có cần nhân đôi cạnh cây trong code?”
+### “Do I need to double tree edges in code?”
 
-Không cần nếu dùng DFS preorder: nó tạo đúng thứ tự những lần gặp đầu tiên từ một hành trình đi quanh cây và áp dụng shortcut. Việc nhân đôi cạnh là **công cụ chứng minh**; preorder là một cách cài đơn giản.
+No, if using DFS preorder: it produces the exact sequence of first visits from a walk around the tree and applies shortcuts. Doubling edges is a **proof device**; preorder is a simple implementation.
 
-### “Shortcut nghĩa là bỏ qua thành phố chưa thăm?”
+### “Does shortcutting mean skipping unvisited cities?”
 
-**Không.** Chỉ bỏ **lượt xuất hiện lặp**, giữ **lần xuất hiện đầu của mỗi thành phố**. Tour cuối phải thăm đủ n ID.
+**No.** Only **repeat occurrences** are skipped, keeping the **first visit of each city**. The final tour must visit all n IDs.
 
-### “Nếu đồ thị chỉ có đường đi gián tiếp, có thể áp dụng không?”
+### “If the graph only has indirect paths, can this still apply?”
 
-Có thể áp dụng trên **metric closure** của đồ thị vô hướng liên thông không âm, dùng khoảng cách đường đi ngắn nhất giữa mỗi cặp. Cần phân biệt hành trình metric với lộ trình vật lý triển khai.
+It can apply to the **metric closure** of a connected nonnegative undirected graph, using shortest-path distances between every pair. Distinguish the metric tour from the expanded physical route.
 
-### “Nếu trọng số đối xứng và không âm, có đủ cho 2-approx chưa?”
+### “If weights are symmetric and nonnegative, is that enough for 2-approx?”
 
-**Chưa.** Phải có bất đẳng thức tam giác. Phản ví dụ bốn đỉnh cho tour103 trong khi OPT6.
+**Not yet.** The triangle inequality is required. The four-vertex counterexample gives tour 103 vs. OPT 6.
 
-### “Christofides có phải chỉ đổi DFS sang BFS?”
+### “Is Christofides just switching DFS to BFS?”
 
-**Không.** Christofides bổ sung một **minimum-weight perfect matching trên các đỉnh bậc lẻ của MST** rồi tìm Euler tour, shortcut. BFS không thay thế bước matching.
+**No.** Christofides adds a **minimum-weight perfect matching on the odd-degree vertices of the MST**, then finds an Eulerian tour and shortcuts it. BFS does not replace matching.
 
-### “Nếu chạy 2-opt từ tour MST và nó luôn giảm chi phí, mất bảo đảm 2-approx không?”
+### “If I run cost-decreasing 2-opt starting from the MST tour, do I lose the 2-approx guarantee?”
 
-**Không.** Vì tour mới không đắt hơn tour đã có bảo đảm, cận vẫn được giữ. Nhưng 2-opt không tự cung cấp cận ấy nếu xuất phát từ tour tùy ý.
+**No.** Since the new tour is no more expensive than the guaranteed tour, the bound is preserved. However, 2-opt does not create that bound on its own from an arbitrary start.
 
-### “Có thể khẳng định không bao giờ tìm được TSP tối ưu trong thời gian đa thức không?”
+### “Can we claim TSP can never be solved optimally in polynomial time?”
 
-Không. Điều đó liên quan các câu hỏi độ phức tạp chưa giải quyết. Ta có thể nói TSP quyết định tổng quát là NP-complete, chưa biết thuật toán đa thức tối ưu cho mọi trường hợp, và có những thuật toán xấp xỉ đa thức khi bổ sung giả thiết metric.
+No. That touches unresolved complexity questions. We can say general decision TSP is NP-complete, no polynomial exact algorithm is known for all cases, and polynomial approximation algorithms exist under metric assumptions.
 
 ---
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-### Bài 1
-Phát biểu bài toán TSP tối ưu và điều kiện một tour hợp lệ.
+### Exercise 1
+State the optimization TSP problem and the conditions for a valid tour.
 
-### Bài 2
-Nêu bốn giả thiết quan trọng của symmetric metric TSP.
+### Exercise 2
+List four key assumptions of symmetric metric TSP.
 
-### Bài 3
-Viết bất đẳng thức tam giác và giải thích ý nghĩa khi shortcut.
+### Exercise 3
+Write the triangle inequality and explain its role during shortcutting.
 
-### Bài 4
-Tại sao đồ thị không đầy đủ gây khó cho việc shortcut?
+### Exercise 4
+Why does an incomplete graph complicate shortcutting?
 
-### Bài 5
-Giải thích vì sao MST là cận dưới của tour tối ưu.
+### Exercise 5
+Explain why an MST is a lower bound on the optimal tour.
 
-### Bài 6
-Tại sao MST chưa phải tour TSP?
+### Exercise 6
+Why is an MST not yet a TSP tour?
 
-### Bài 7
-Nhân đôi tất cả cạnh MST tạo đồ thị có tính chất bậc đỉnh gì?
+### Exercise 7
+What vertex-degree property arises from doubling all MST edges?
 
-### Bài 8
-Giải thích vì sao đồ thị MST nhân đôi có Euler tour.
+### Exercise 8
+Explain why the doubled MST graph has an Eulerian tour.
 
-### Bài 9
-Vì sao chi phí Euler tour bằng 2W?
+### Exercise 9
+Why does the Eulerian tour have cost 2W?
 
-### Bài 10
-Trình bày các bước MST preorder.
+### Exercise 10
+Outline the steps of MST preorder.
 
-### Bài 11
-Vì sao preorder chứa mỗi thành phố đúng một lần?
+### Exercise 11
+Why does preorder contain each city exactly once?
 
-### Bài 12
-Viết hai bất đẳng thức dẫn tới `C≤2OPT`.
+### Exercise 12
+Write the two inequalities leading to `C≤2OPT`.
 
-### Bài 13
-2-approx có nghĩa tour luôn có chi phí đúng 2OPT không?
+### Exercise 13
+Does 2-approx mean the tour always costs exactly 2OPT?
 
-### Bài 14
-Với ma trận Manhattan năm thành phố ở mục 8, tổng MST bằng bao nhiêu?
+### Exercise 14
+For the five-city Manhattan matrix in Section 8, what is the MST total?
 
-### Bài 15
-Với cùng dữ liệu, tour preorder và chi phí của nó là gì?
+### Exercise 15
+For the same data, what is the preorder tour and its cost?
 
-### Bài 16
-Nêu một tour tối ưu của ví dụ năm thành phố và chi phí.
+### Exercise 16
+Give an optimal tour for the five-city example and its cost.
 
-### Bài 17
-Tính tỉ lệ thực nghiệm của tour18 với OPT14.
+### Exercise 17
+Compute the empirical ratio of tour 18 to OPT 14.
 
-### Bài 18
-Với d(1,2)=99, d(1,0)=d(0,2)=1, giả thiết nào bị vi phạm?
+### Exercise 18
+With d(1,2)=99, d(1,0)=d(0,2)=1, which assumption is violated?
 
-### Bài 19
-Với ma trận không metric mục 9, tour preorder và tour tốt có chi phí gì?
+### Exercise 19
+For Section 9's non-metric matrix, what are the preorder tour cost and the good tour cost?
 
-### Bài 20
-Nếu có n=2 thành phố cách nhau7, tour và chi phí là gì?
+### Exercise 20
+With n=2 cities at distance 7, what are the tour and cost?
 
-### Bài 21
-Vì sao cần BigInteger để cộng tour từ các cạnh kiểu long?
+### Exercise 21
+Why is `BigInteger` needed when summing tour edges of type `long`?
 
-### Bài 22
-Vì sao không nên dùng Long.MAX_VALUE làm sentinel "chưa có khóa" trong Prim?
+### Exercise 22
+Why should `Long.MAX_VALUE` not be used as an “unseen key” sentinel in Prim?
 
-### Bài 23
-Phân biệt thời gian Prim O(n²) và kiểm tra mọi tam giác O(n³).
+### Exercise 23
+Distinguish Prim's O(n²) time from checking all triangles in O(n³).
 
-### Bài 24
-Christofides chọn tập U như thế nào?
+### Exercise 24
+How does Christofides choose the set U?
 
-### Bài 25
-Vì sao số đỉnh bậc lẻ trong cây luôn chẵn?
+### Exercise 25
+Why is the number of odd-degree vertices in a tree always even?
 
-### Bài 26
-Thành phần nào của Christofides phải được tối ưu thật sự, không chỉ tham lam?
+### Exercise 26
+Which component of Christofides must be truly optimal rather than greedy?
 
-### Bài 27
-Viết cận trên chi phí matching trong Christofides.
+### Exercise 27
+Write the upper bound on matching cost in Christofides.
 
-### Bài 28
-Từ MST+matching, suy ra bảo đảm 3/2 như thế nào?
+### Exercise 28
+From MST+matching, how is the 3/2 guarantee derived?
 
-### Bài 29
-Nếu cải thiện tour 2-approx bằng 2-opt chỉ giảm chi phí, bảo đảm còn giữ không?
+### Exercise 29
+If a 2-approx tour is improved with strictly cost-reducing 2-opt, is the guarantee kept?
 
-### Bài 30
-Tại sao cực đại tỉ lệ trong vài nghìn test không phải chứng minh bảo đảm xấu nhất?
+### Exercise 30
+Why is the maximum observed ratio over thousands of tests not a proof of the worst-case bound?
 
-### Bài 31
-Vì sao metric closure từ đường đi ngắn nhất trên đồ thị vô hướng liên thông không âm thỏa tam giác?
+### Exercise 31
+Why does the metric closure of shortest paths on a connected nonnegative undirected graph satisfy the triangle inequality?
 
-### Bài 32
-Nếu W=0, có nên tính `C/W` để ước lượng chất lượng không?
+### Exercise 32
+If W=0, should `C/W` be computed to estimate quality?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Chọn thứ tự thăm mọi thành phố đúng một lần rồi về gốc, sao cho tổng chi phí nhỏ nhất.
-2. Đồ thị đầy đủ, trọng số không âm, đối xứng, bất đẳng thức tam giác; thường thêm `d(i,i)=0`.
-3. `d(a,c)≤d(a,b)+d(b,c)`; bỏ điểm trung gian không làm tăng tổng chi phí.
-4. Có thể không tồn tại cạnh trực tiếp nối hai thành phố sau shortcut.
-5. Bỏ một cạnh khỏi tour tối ưu tạo cây khung; MST nhẹ nhất nên `W≤OPT`.
-6. Nó là cây không có chu trình, chưa phải hành trình thăm mọi thành phố rồi quay về.
-7. Mỗi đỉnh có bậc chẵn vì bậc trong cây được nhân đôi.
-8. Liên thông và mọi bậc chẵn nên có chu trình Euler.
-9. Mỗi cạnh MST được đi đúng hai lần, tổng là 2W.
-10. Tìm MST, chọn gốc0, DFS preorder, nối các thành phố theo thứ tự xuất hiện đầu, quay về0.
-11. DFS trên cây liên thông gặp tất cả và ghi mỗi đỉnh lúc gặp đầu tiên.
-12. `C≤2W` do shortcut, `W≤OPT` do cận dưới ⇒ `C≤2OPT`.
-13. Không, chi phí có thể bằng OPT hoặc nằm giữa OPT và 2OPT.
+1. Choose an order visiting every city once and returning to the start so total cost is minimized.
+2. Complete graph, nonnegative weights, symmetry, triangle inequality; typically also `d(i,i)=0`.
+3. `d(a,c)≤d(a,b)+d(b,c)`; skipping intermediate vertices never increases total cost.
+4. Direct edges between cities after shortcutting might not exist.
+5. Removing one edge from an optimal tour yields a spanning tree; MST is lightest so `W≤OPT`.
+6. It is an acyclic tree, not a closed tour visiting every city once and returning.
+7. Every vertex has even degree because tree degrees are doubled.
+8. Connected and all degrees even implies an Eulerian tour exists.
+9. Each MST edge is traversed twice, summing to 2W.
+10. Find an MST, pick root 0, DFS preorder, connect cities by first-visit order, return to 0.
+11. DFS on a connected tree visits all vertices and records each on first discovery.
+12. `C≤2W` from shortcutting and `W≤OPT` from the lower bound ⇒ `C≤2OPT`.
+13. No, cost can equal OPT or lie anywhere between OPT and 2OPT.
 14. `W=10`.
 15. `0→1→2→3→4→0`, `C=18`.
 16. `0→1→2→4→3→0`, `OPT=14`.
 17. `18/14=9/7≈1.285714`.
-18. Bất đẳng thức tam giác vì 99>1+1.
-19. Preorder103, tour tốt và OPT6.
-20. `0→1→0`, chi phí14.
-21. Tổng n trọng số long có thể vượt Long.MAX_VALUE.
-22. Cạnh hợp lệ cũng có thể nặng đúng Long.MAX_VALUE, sẽ bị nhầm với vô cực.
-23. Prim quét n đỉnh qua n vòng; kiểm toán triple-loop có n³ bộ ba.
-24. U là tập các đỉnh có bậc lẻ trong MST.
-25. Tổng bậc bằng 2|E| chẵn, nên số bậc lẻ phải chẵn.
-26. **Minimum-weight perfect matching** trên U.
+18. Triangle inequality, since 99>1+1.
+19. Preorder 103, good tour and OPT 6.
+20. `0→1→0`, cost 14.
+21. The sum of n `long` weights can exceed `Long.MAX_VALUE`.
+22. A valid edge can also weigh `Long.MAX_VALUE` and would be mistaken for infinity.
+23. Prim scans n vertices over n rounds; the triple-loop audit checks n³ triples.
+24. U is the set of odd-degree vertices in the MST.
+25. Total degree sum is 2|E|, even, so the count of odd degrees must be even.
+26. **Minimum-weight perfect matching** on U.
 27. `w(M)≤OPT/2`.
 28. `C≤W+w(M)≤OPT+OPT/2=3OPT/2`.
-29. Có, `C_{\mathrm{new}}≤C_{\mathrm{old}}≤2OPT`.
-30. Test chỉ xét một tập hữu hạn, không thay chứng minh cho mọi instance.
-31. Đường đi ngắn nhất u→w không dài hơn đường ghép u→v và v→w; đồ thị vô hướng làm khoảng cách đối xứng.
-32. Không; chia cho 0 không xác định. Dùng bất đẳng thức chi phí `C≤2OPT` thay cho tỉ số.
+29. Yes, `C_{\mathrm{new}}≤C_{\mathrm{old}}≤2OPT`.
+30. Tests cover only a finite set, not a proof for all instances.
+31. The shortest path u→w is no longer than concatenating paths u→v and v→w; undirectedness gives symmetry.
+32. No; division by 0 is undefined. Use cost inequality `C≤2OPT` instead of a ratio.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong **symmetric metric TSP**:
+In **symmetric metric TSP**:
 
 \[
 \boxed{d(u,w)\le d(u,v)+d(v,w).}
 \]
 
-Thuật toán **MST preorder**:
+**MST preorder** algorithm:
 
-1. Tính MST T và trọng số W.
-2. Duyệt DFS preorder T từ một gốc cố định.
-3. Ghép các thành phố theo thứ tự gặp đầu tiên.
-4. Thêm cạnh về gốc.
+1. Compute an MST T and weight W.
+2. Run DFS preorder on T from a fixed root.
+3. Visit cities in first-discovery order.
+4. Add the return edge to the root.
 
-Chứng minh:
+Proof:
 
 \[
 \boxed{
@@ -1953,11 +1953,11 @@ C_{\mathrm{tour}}
 }
 \]
 
-- **MST** là cận dưới vì bỏ một cạnh của tour tối ưu cho cây khung.
-- **2W** là hành trình Euler của MST nhân đôi.
-- **Shortcut** không tăng chi phí nhờ **tam giác**.
-- **Preorder** tạo tour không lặp thành phố, tương đương shortcut từ hành trình đi quanh cây.
+- **MST** is a lower bound because removing one edge from an optimal tour gives a spanning tree.
+- **2W** is the cost of the Eulerian walk on the doubled MST.
+- **Shortcutting** does not increase cost thanks to the **triangle inequality**.
+- **Preorder** produces a duplicate-free tour, equivalent to shortcutting the tree walk.
 
-Đây là **bảo đảm xấu nhất ≤2OPT**, không phải thuật toán luôn tối ưu và cũng không phải kết quả đúng cho TSP phi metric hoặc có hướng.
+This is a **worst-case ≤2OPT guarantee**, not an exact optimal solver and not valid for non-metric or directed TSP.
 
-Với symmetric metric TSP, **Christofides** cải thiện thành `3OPT/2` bằng MST + **matching hoàn hảo trọng số nhỏ nhất trên các đỉnh bậc lẻ** + Euler + shortcut. Trong thực hành, có thể dùng heuristic giảm chi phí từ một tour đã có bảo đảm để vừa cải thiện kết quả vừa **giữ nguyên cận xấp xỉ**.
+For symmetric metric TSP, **Christofides** improves the bound to `3OPT/2` via MST + **minimum-weight perfect matching on odd-degree vertices** + Eulerian tour + shortcutting. In practice, cost-reducing heuristics can be run starting from a guaranteed tour to improve quality while **preserving the approximation bound**.

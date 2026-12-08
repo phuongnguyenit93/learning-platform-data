@@ -1,50 +1,50 @@
-# Thiết kế parent, BOM và ứng dụng nhiều mô-đun với Apache Maven
+# Designing Parent, BOM, and Multi-Module Applications with Apache Maven
 
-## 1. Mục tiêu của bài thực hành tổng hợp
+## 1. Objectives of This Comprehensive Practice
 
-Khi một ứng dụng Java lớn dần, việc giữ mọi class trong một Maven project và khai báo phiên bản dependencies lặp lại ở nhiều `pom.xml` trở nên khó bảo trì. Maven có ba cơ chế liên quan nhưng **không đồng nghĩa**:
+As a Java application grows, keeping every class in one Maven project and repeating dependency versions across multiple `pom.xml` files becomes hard to maintain. Maven has three related mechanisms that are **not synonymous**:
 
-1. **Parent POM (kế thừa):** chuẩn hóa thuộc tính Java, plugin versions, plugin configuration và những chính sách build mà project con kế thừa.
-2. **BOM (Bill of Materials):** công bố danh mục phiên bản nhất quán trong `<dependencyManagement>` để các project khác có thể **import**, dù không sử dụng parent POM của bên phát hành.
-3. **Multi-module Reactor (tổng hợp):** tập hợp modules bằng `<modules>` để Maven sắp xếp và build các project liên quan theo quan hệ dependencies.
+1. **Parent POM (inheritance):** standardizes Java properties, plugin versions, plugin configurations, and build policies inherited by child projects.
+2. **BOM (Bill of Materials):** publishes a consistent catalog of versions inside `<dependencyManagement>` that other projects can **import**, even without inheriting the publisher's parent POM.
+3. **Multi-module Reactor (aggregation):** gathers modules using `<modules>` so Maven orders and builds related projects according to dependency relationships.
 
-Bài tập xây một hệ thống **Java 17 + Maven 3.9.x (POM model 4.0.0)**, gồm:
+This exercise builds a **Java 17 + Maven 3.9.x (POM model 4.0.0)** system consisting of:
 
-- BOM độc lập `edu.demo:commerce-bom:1.0.0`.
-- Parent kiêm aggregator `edu.demo:commerce-parent:1.0.0`.
-- Ba module: `commerce-api`, `pricing-engine`, `checkout-app`.
-- Consumer **không kế thừa parent**, chỉ import BOM và dùng hai library modules từ Maven repository.
-- Tests JUnit Jupiter 5: **3 tests ở API, 2 ở engine, 2 ở app, 2 ở consumer**.
-- Các lệnh build, install, chạy ứng dụng và xác minh dependency versions/scope.
-- Phép thử lỗi có chủ đích và phương pháp CI/release đúng thứ tự.
+- A standalone BOM `edu.demo:commerce-bom:1.0.0`.
+- A combined parent and aggregator `edu.demo:commerce-parent:1.0.0`.
+- Three modules: `commerce-api`, `pricing-engine`, `checkout-app`.
+- A consumer that **does not inherit from parent**, only importing the BOM and consuming two library modules from the Maven repository.
+- JUnit Jupiter 5 tests: **3 tests in API, 2 in engine, 2 in app, 2 in consumer**.
+- Build, install, run, and version/scope verification commands.
+- Deliberate error tests and an ordered CI/release procedure.
 
-**Kết quả cần đạt:** một lần Maven Reactor build có thể compile/package các modules theo đúng thứ tự, các modules dùng cùng phiên bản thư viện mà không copy version vào từng POM, và consumer độc lập resolve được **JAR + POM + BOM + parent POM** từ một repository hợp lệ.
+**Target outcome:** a single Maven Reactor build compiles/packages the modules in the proper order, the modules share library versions without copying versions into every POM, and an independent consumer resolves **JAR + POM + BOM + parent POM** from a valid repository.
 
-Bài ưu tiên thiết kế **chạy được từ source sạch**, thay vì chỉ đặt XML minh họa cạnh nhau mà không có chuỗi build rõ ràng.
+This lesson prioritizes a design that **runs from clean source**, rather than placing illustrative XML snippets side by side without a clear build chain.
 
-## 2. Phân biệt chính xác parent, aggregator và BOM
+## 2. Accurately Distinguishing Parent, Aggregator, and BOM
 
-| Khái niệm | Nằm ở đâu? | Tác dụng | Không tự làm gì? |
+| Concept | Where does it live? | Effect | What does it NOT do automatically? |
 | --- | --- | --- | --- |
-| Parent POM | Child khai báo `<parent>` | Kế thừa properties, dependency/plugin management và cấu hình phù hợp | Không tự thêm tất cả siblings vào classpath |
-| Aggregator | Root khai báo `<modules>` | Gom modules thành một Reactor build | Không tạo quan hệ dependency chỉ vì cùng modules |
-| BOM | POM `packaging=pom` có `<dependencyManagement>` | Quản lý versions của các dependencies được khai báo | Không kéo mọi JAR trong BOM vào classpath |
-| Module dependency | Child có `<dependencies>` trỏ GAV khác | Thêm classpath relation và tạo cạnh sắp xếp Reactor | Không quản lý plugin compiler/surefire |
-| Plugin management | Parent có `<pluginManagement>` | Chuẩn hóa plugin version/default config | Không tự kích hoạt mọi custom plugin goal |
-| Project dependency management | Parent/BOM có `<dependencyManagement>` | Quản lý GAV/version/scope khi dependency được dùng | Không tạo một direct dependency mới |
+| Parent POM | Child declares `<parent>` | Inherits properties, dependency/plugin management, and appropriate config | Does not automatically add all siblings to classpath |
+| Aggregator | Root declares `<modules>` | Groups modules into one Reactor build | Does not create dependency relationships just from being co-listed |
+| BOM | `packaging=pom` POM with `<dependencyManagement>` | Manages versions of declared dependencies | Does not pull every JAR in the BOM onto the classpath |
+| Module dependency | Child has `<dependencies>` pointing to another GAV | Adds classpath relation and creates a Reactor ordering edge | Does not manage compiler/surefire plugins |
+| Plugin management | Parent has `<pluginManagement>` | Standardizes plugin versions/default config | Does not automatically trigger every custom plugin goal |
+| Project dependency management | Parent/BOM has `<dependencyManagement>` | Manages GAV/version/scope when a dependency is used | Does not create a new direct dependency |
 
-**Mô hình suy nghĩ đúng:**
+**Accurate mental model:**
 
-- “Build cùng nhau” = **aggregation**.
-- “Kế thừa chuẩn build” = **parent**.
-- “Dùng chung phiên bản dependencies” = **dependencyManagement/BOM**.
-- “Dùng class của nhau” = **dependency thật trong `<dependencies>`**.
+- "Build together" = **aggregation**.
+- "Inherit build standards" = **parent**.
+- "Share dependency versions" = **`dependencyManagement`/BOM**.
+- "Use each other's classes" = **real dependency inside `<dependencies>`**.
 
-Một POM có thể đồng thời là parent và aggregator. Nhưng **BOM không cần là parent**, và một BOM tốt cho consumer có thể phát hành độc lập để tránh buộc consumer kế thừa cả cấu hình build của hệ thống bên phát hành.
+One POM can serve as both parent and aggregator. However, **a BOM does not need to be a parent**, and a good consumer-facing BOM can be released independently to avoid forcing consumers to inherit the publisher's entire build configuration.
 
-## 3. Kiến trúc của ví dụ
+## 3. Architecture of the Example
 
-Toàn bộ project thực hành:
+Complete practice project layout:
 
 ```text
 commerce-lab/
@@ -70,7 +70,7 @@ commerce-lab/
     └── src/test/java/edu/demo/client/ClientAppTest.java
 ```
 
-**Quan hệ Maven Reactor:**
+**Maven Reactor Relationships:**
 
 ```text
 commerce-parent (packaging=pom)
@@ -83,49 +83,49 @@ commerce-parent (packaging=pom)
       |         v
       +-- checkout-app   (depends on commerce-api + pricing-engine)
 
-commerce-bom   (POM riêng, build/install trước)
+commerce-bom   (separate POM, built/installed first)
       |
-      +---- import bởi commerce-parent
-      +---- import bởi standalone-client
+      +---- imported by commerce-parent
+      +---- imported by standalone-client
 
-standalone-client (POM độc lập, build sau install)
+standalone-client (independent POM, built after install)
       |
       +---- dependency: commerce-api
       +---- dependency: pricing-engine
 ```
 
-**Chủ ý về vòng phụ thuộc:** BOM được giữ ở project **riêng ngoài Reactor** và **install trước**. Root parent import BOM đã có trong repository, sau đó các modules trong Reactor resolve lẫn nhau. Như vậy ví dụ không dựa vào việc một Maven 3 build phải import một BOM chưa được install nhưng đang được build cùng Reactor. Với một hệ thống khác có quy trình publication riêng, có thể thiết kế BOM là module được release độc lập; vẫn phải tôn trọng thứ tự resolve và published metadata.
+**Intentional cycle avoidance:** the BOM is kept in a **separate project outside the Reactor** and **installed first**. The root parent imports the BOM already present in the repository, and then modules inside the Reactor resolve one another. Thus the example does not rely on a Maven 3 build importing an uninstalled BOM that is being built in the same Reactor. In another system with its own publication pipeline, a BOM could be designed as an independently released module; you still must respect resolution order and published metadata.
 
-## 4. Phiên bản, điều kiện môi trường và quy ước
+## 4. Versions, Environment Requirements, and Conventions
 
-Ví dụ sử dụng:
+The example uses:
 
-- Maven **3.9.x**; Maven 4 có thể build POM model `4.0.0` khi plugins và JDK tương thích, nhưng **không yêu cầu Maven 4** ở bài này.
-- JDK **17+** với `maven.compiler.release=17`.
+- Maven **3.9.x**; Maven 4 can build POM model `4.0.0` when plugins and JDK are compatible, but **Maven 4 is not required** in this lesson.
+- JDK **17+** with `maven.compiler.release=17`.
 - Maven Compiler Plugin `3.13.0`.
 - Maven Surefire Plugin `3.2.5`.
 - Maven Resources Plugin `3.3.1`, Clean Plugin `3.3.2`, JAR Plugin `3.4.2`, Install Plugin `3.1.2`.
 - JUnit Jupiter `5.10.2`.
-- Apache Commons Lang `3.14.0`, được code của engine sử dụng thật.
+- Apache Commons Lang `3.14.0`, genuinely used by the engine code.
 
-Các phiên bản được chọn nhằm cố định bài thực hành, **không khẳng định mới nhất** hoặc phù hợp mọi security baseline. Nếu dự án của tổ chức có BOM, mirror hoặc JDK policy khác, chọn các phiên bản đã được duyệt rồi thử lại toàn bộ build.
+Versions are chosen to pin the exercise, **not claiming to be the latest** or suitable for every security baseline. If your organization's project uses a different BOM, mirror, or JDK policy, pick approved versions and re-test the entire build.
 
-Tên GAV trong ví dụ:
+GAV names in the example:
 
-| Vai trò | GAV | Packaging |
+| Role | GAV | Packaging |
 | --- | --- | --- |
 | BOM | `edu.demo:commerce-bom:1.0.0` | `pom` |
 | Parent + aggregator | `edu.demo:commerce-parent:1.0.0` | `pom` |
-| Module API | `edu.demo:commerce-api:1.0.0` | `jar` |
-| Module engine | `edu.demo:pricing-engine:1.0.0` | `jar` |
-| Module app | `edu.demo:checkout-app:1.0.0` | `jar` |
-| Consumer ngoài | `edu.demo:standalone-client:1.0.0` | `jar` |
+| API module | `edu.demo:commerce-api:1.0.0` | `jar` |
+| Engine module | `edu.demo:pricing-engine:1.0.0` | `jar` |
+| App module | `edu.demo:checkout-app:1.0.0` | `jar` |
+| External consumer | `edu.demo:standalone-client:1.0.0` | `jar` |
 
-**Dùng đúng GAV** trong BOM và child POM. Sai một chữ của `artifactId` có thể làm Maven tìm một artifact khác hoặc báo missing dependency.
+**Use exact GAVs** in the BOM and child POMs. A single-character typo in `artifactId` can make Maven look for a different artifact or report a missing dependency.
 
-## 5. Thiết kế BOM độc lập
+## 5. Designing the Standalone BOM
 
-File `commerce-bom/pom.xml` là một **project không có Java source**. Nó ghi versions tập trung cho các artifacts cùng hệ và thư viện ngoài:
+File `commerce-bom/pom.xml` is a **project with no Java source**. It records centralized versions for sibling artifacts and external libraries:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -187,22 +187,22 @@ File `commerce-bom/pom.xml` là một **project không có Java source**. Nó gh
 </project>
 ```
 
-### 5.1. Tại sao BOM không có `<parent>`?
+### 5.1. Why Does the BOM Have No `<parent>`?
 
-Trong thiết kế thực hành này, BOM **cố ý không kế thừa** `commerce-parent`. Khi một consumer chỉ cần version catalog, Maven không phải tải thêm parent build POM của BOM. BOM vì thế có thể install hoặc deploy **trước** parent, tránh dependency vòng:
+In this practical design, the BOM **intentionally does not inherit** from `commerce-parent`. When a consumer only wants the version catalog, Maven does not have to fetch the BOM's build parent POM as well. Thus the BOM can be installed or deployed **before** the parent, avoiding a circular dependency:
 
 ```text
-BOM → parent?    (KHÔNG, trong ví dụ này)
-Parent → import BOM    (CÓ)
+BOM → parent?    (NO, in this example)
+Parent → import BOM    (YES)
 ```
 
-Một BOM của hệ thống thực **có thể** có parent hợp lệ, nhưng lúc đó cả parent chain cần được publish và resolve bởi consumers. Độc lập giúp demo rõ ràng và portable hơn.
+A BOM in a real system **can** have a valid parent, in which case the entire parent chain must be published and resolvable by consumers. Keeping it standalone makes the demo clearer and more portable.
 
-### 5.2. Vì sao BOM chỉ có dependencyManagement?
+### 5.2. Why Does the BOM Only Contain `dependencyManagement`?
 
-`<dependencyManagement>` **không tự đưa** `commerce-api`, `pricing-engine`, Commons Lang hoặc JUnit vào classpath của một project import BOM. Nó chỉ cung cấp **metadata phiên bản** khi project khai báo dependency thật.
+`<dependencyManagement>` **does not automatically pull** `commerce-api`, `pricing-engine`, Commons Lang, or JUnit onto the classpath of a project importing the BOM. It only supplies **version metadata** when a project declares a real dependency.
 
-Ví dụ consumer sau import BOM có thể viết:
+For instance, a consumer after importing the BOM can write:
 
 ```xml
 <dependency>
@@ -211,20 +211,20 @@ Ví dụ consumer sau import BOM có thể viết:
 </dependency>
 ```
 
-Maven lấy version `1.0.0` từ BOM, nhưng **chỉ** vì consumer có dependency này. Nếu không khai báo, engine không tự xuất hiện.
+Maven takes version `1.0.0` from the BOM, **only** because the consumer has this dependency. Without declaring it, `pricing-engine` does not appear automatically.
 
-### 5.3. Vì sao BOM dùng `packaging=pom` trong Maven 3?
+### 5.3. Why Does the BOM Use `packaging=pom` in Maven 3?
 
-Đây là cú pháp BOM tiêu chuẩn cho Maven 3/POM model `4.0.0`. Maven 4 model `4.1.0` có thêm `packaging=bom` trong build model, nhưng không cần tính năng đó để minh họa một BOM có thể import được bởi Maven 3. Khi phát hành BOM mới bằng Maven 4, vẫn phải kiểm **consumer POM** tương thích.
+This is the standard BOM syntax for Maven 3 / POM model `4.0.0`. Maven 4 model `4.1.0` adds `packaging=bom` in the build model, which is not needed to demonstrate a BOM importable by Maven 3. When releasing a new BOM with Maven 4, you still must check **consumer POM** compatibility.
 
-## 6. Import BOM vào parent kiêm aggregator
+## 6. Importing the BOM into the Parent/Aggregator
 
-File `commerce-parent/pom.xml` dùng hai cơ chế khác nhau:
+File `commerce-parent/pom.xml` uses two different mechanisms:
 
-- `<modules>` cho **Reactor aggregation**.
-- `<dependencyManagement>` `scope=import`, `type=pom` để **nhập BOM**.
+- `<modules>` for **Reactor aggregation**.
+- `<dependencyManagement>` with `scope=import`, `type=pom` to **import the BOM**.
 
-POM hoàn chỉnh:
+Complete POM:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -304,25 +304,25 @@ POM hoàn chỉnh:
 </project>
 ```
 
-### 6.1. Vì sao không đưa JUnit vào `<dependencies>` của root?
+### 6.1. Why Not Put JUnit into the Root's `<dependencies>`?
 
-Nếu root parent khai báo JUnit trong `<dependencies>` thông thường, child modules **kế thừa một dependency thật** theo Maven inheritance; điều này có thể khiến mọi child có JUnit dù không dùng.
+If the root parent declares JUnit inside regular `<dependencies>`, child modules **inherit a real dependency** via Maven inheritance; this can give every child JUnit even if unused.
 
-Ở ví dụ này parent **chỉ import BOM vào `dependencyManagement`**, còn modules quyết định dependency nào cần. Chỉ các modules có tests mới khai báo JUnit test dependency, làm classpath rõ hơn.
+In this example the parent **only imports the BOM into `dependencyManagement`**, while modules decide which dependencies they need. Only modules with tests declare the JUnit test dependency, keeping classpaths cleaner.
 
-### 6.2. PluginManagement khác Plugins
+### 6.2. `pluginManagement` vs. `plugins`
 
-`<pluginManagement>` chỉ định **version/configuration defaults** cho plugins khi chúng được dùng. Với các child packaging `jar`, những lifecycle goals mặc định như compiler, Surefire, JAR Plugin được Maven liên kết, nên chúng có thể nhận cấu hình/version đã quản lý.
+`<pluginManagement>` specifies **default versions/configurations** for plugins when they are used. For child modules with `jar` packaging, default lifecycle goals such as Compiler, Surefire, and JAR Plugin are bound by Maven, so they inherit the managed configuration/versions.
 
-Nhưng nếu có một plugin custom goal không thuộc default lifecycle, nó **không tự chạy** chỉ vì xuất hiện trong `pluginManagement`. Phải khai báo plugin thực sự ở `<build><plugins>` và execution/goal phù hợp.
+However, if there is a custom plugin goal outside the default lifecycle, it **does not run automatically** just because it appears in `pluginManagement`. You must declare the plugin explicitly under `<build><plugins>` with the appropriate execution/goal.
 
-### 6.3. Parent không được import BOM từ “chính mình”
+### 6.3. The Parent Must Not Import a BOM from "Itself"
 
-Vì `commerce-bom` tồn tại ngoài `commerce-parent` Reactor, BOM được cài trước khi Maven bắt đầu dựng effective POM của parent/children. Maven 3 không phải giải quyết một BOM mới chỉ tồn tại dưới dạng source module chưa vào repository.
+Because `commerce-bom` lives outside the `commerce-parent` Reactor, the BOM is installed before Maven begins constructing the effective POMs of parent/children. Maven 3 does not have to resolve a new BOM that exists only as an uninstalled source module inside the same Reactor.
 
-**Trình tự build bắt buộc của lab:** BOM install → parent Reactor install → consumer verify.
+**Mandatory build sequence for this lab:** BOM install → parent Reactor install → consumer verify.
 
-## 7. Module API: cấu hình POM
+## 7. API Module: POM Configuration
 
 File `commerce-parent/commerce-api/pom.xml`:
 
@@ -354,11 +354,11 @@ File `commerce-parent/commerce-api/pom.xml`:
 </project>
 ```
 
-Phần `<parent>` khai báo **full GAV**; child không phải lặp lại `groupId=edu.demo`, `version=1.0.0`. `relativePath` giúp Maven tìm parent source POM khi checkout đủ repository. BOM import trong parent sẽ cung cấp JUnit version 5.10.2 cho child.
+`<parent>` declares the **full GAV**; the child does not repeat `groupId=edu.demo` or `version=1.0.0`. `relativePath` helps Maven find the parent source POM when the full repository is checked out. The BOM imported in the parent supplies JUnit version 5.10.2 to the child.
 
-**Lưu ý:** `relativePath=../pom.xml` là quan hệ inheritance, **không** phải cách thêm source của module khác vào compile classpath.
+**Note:** `relativePath=../pom.xml` is an inheritance relationship, **not** a way to add another module's sources to the compile classpath.
 
-## 8. API Java 17: Product.java
+## 8. Java 17 API: `Product.java`
 
 File `commerce-parent/commerce-api/src/main/java/edu/demo/api/Product.java`:
 
@@ -378,9 +378,9 @@ public record Product(String sku, long cents) {
 }
 ```
 
-`record` là cú pháp Java hiện đại và được hỗ trợ ở `release=17`. Constructor compact kiểm invariant: SKU không rỗng và giá không âm. `Product` không phụ thuộc Commons Lang; module API có thể dùng độc lập chỉ với JDK.
+`record` is modern Java syntax supported at `release=17`. The compact constructor checks invariants: non-blank SKU and non-negative price. `Product` has no dependency on Commons Lang; the API module can be used standalone with just the JDK.
 
-### 8.1. API unit tests
+### 8.1. API Unit Tests
 
 File `commerce-parent/commerce-api/src/test/java/edu/demo/api/ProductTest.java`:
 
@@ -419,9 +419,9 @@ class ProductTest {
 }
 ```
 
-**Kỳ vọng API: 3 tests, failures 0, errors 0, skipped 0.** Trường hợp `Product(" tea ", 2500)` giữ nguyên SKU có khoảng trắng; việc normalize SKU thuộc engine ở phần sau, tránh API tự biến đổi dữ liệu mà test không ghi nhận.
+**API expectation: 3 tests, 0 failures, 0 errors, 0 skipped.** The `Product(" tea ", 2500)` case preserves whitespace in the SKU; SKU normalization belongs to the engine in the next section, avoiding unrecorded data mutation in the API.
 
-## 9. Module pricing-engine: POM và dependencies có scope đúng
+## 9. `pricing-engine` Module: POM and Properly Scoped Dependencies
 
 File `commerce-parent/pricing-engine/pom.xml`:
 
@@ -461,15 +461,15 @@ File `commerce-parent/pricing-engine/pom.xml`:
 </project>
 ```
 
-Đây là **chỗ kết nối cả ba cơ chế**:
+This is **where all three mechanisms connect**:
 
-- **Inheritance:** child nhận compiler release/plugin configuration từ parent.
-- **BOM:** dependency entries không có `<version>`, vì parent import BOM quản lý `commerce-api=1.0.0`, Commons Lang 3.14.0, JUnit 5.10.2.
-- **Reactor:** vì `pricing-engine` có dependency thật tới `commerce-api`, Maven xây API trước engine.
+- **Inheritance:** the child receives compiler release and plugin configuration from the parent.
+- **BOM:** dependency entries omit `<version>` because the parent imports the BOM managing `commerce-api=1.0.0`, Commons Lang 3.14.0, and JUnit 5.10.2.
+- **Reactor:** because `pricing-engine` has a real dependency on `commerce-api`, Maven builds API before engine.
 
-Nếu chỉ có `<module>commerce-api</module>` trong parent mà engine **không khai báo `<dependency>`** tới API, Java compiler của engine sẽ không tự thấy `edu.demo.api.Product`.
+If the parent only had `<module>commerce-api</module>` without `pricing-engine` **declaring `<dependency>`** on API, the engine's Java compiler would not automatically see `edu.demo.api.Product`.
 
-## 10. Pricing logic dùng dependency ngoài thật
+## 10. Pricing Logic Using a Real External Dependency
 
 File `commerce-parent/pricing-engine/src/main/java/edu/demo/pricing/PriceFormatter.java`:
 
@@ -494,26 +494,26 @@ public final class PriceFormatter {
 }
 ```
 
-`PriceFormatter` sử dụng **hai APIs khác nhau**:
+`PriceFormatter` uses **two distinct APIs**:
 
-1. `edu.demo.api.Product` từ sibling `commerce-api` **đã được engine khai báo**.
-2. `org.apache.commons.lang3.StringUtils` từ Commons Lang **đã được BOM quản lý version** và engine khai báo dependency thật.
+1. `edu.demo.api.Product` from sibling `commerce-api` **already declared by the engine**.
+2. `org.apache.commons.lang3.StringUtils` from Commons Lang **managed by the BOM** and explicitly declared as a dependency by the engine.
 
-Stdout khi gọi Java expression:
+Stdout when evaluating the Java expression:
 
 ```java
 PriceFormatter.format(new Product(" tea ", 2500))
 ```
 
-trả về:
+returns:
 
 ```text
 SKU TEA: 2500 cents
 ```
 
-Đây là **biểu thức minh họa**, không phải một Java file chạy độc lập. `CheckoutApp` ở phần sau có `main`.
+This is an **illustrative expression**, not a standalone runnable Java file. `CheckoutApp` later has `main`.
 
-### 10.1. Engine tests
+### 10.1. Engine Tests
 
 File `commerce-parent/pricing-engine/src/test/java/edu/demo/pricing/PriceFormatterTest.java`:
 
@@ -541,9 +541,9 @@ class PriceFormatterTest {
 }
 ```
 
-**Engine có 2 JUnit tests.** Nếu bỏ Commons Lang dependency hoặc đặt sai scope `test`, main compile của `PriceFormatter` sẽ fail. Nếu engine không khai báo `commerce-api`, Java compiler không tìm được class `Product`.
+**Engine has 2 JUnit tests.** If you remove the Commons Lang dependency or mistakenly give it `test` scope, main compilation of `PriceFormatter` fails. If engine does not declare `commerce-api`, the Java compiler cannot find class `Product`.
 
-## 11. Module checkout-app: phụ thuộc trực tiếp cả API và engine
+## 11. `checkout-app` Module: Directly Depending on Both API and Engine
 
 File `commerce-parent/checkout-app/pom.xml`:
 
@@ -583,11 +583,11 @@ File `commerce-parent/checkout-app/pom.xml`:
 </project>
 ```
 
-Tại sao app khai báo **trực tiếp cả API lẫn engine**? Vì app source import `Product` và `PriceFormatter` trực tiếp. `Product` cũng có thể xuất hiện bắc cầu qua engine, nhưng dựa vào bắc cầu để sử dụng API trực tiếp làm code dễ vỡ khi engine thay dependency graph. Maven khuyến nghị khai báo trực tiếp thư viện mà source dùng trực tiếp.
+Why does the app declare **both API and engine directly**? Because app source imports `Product` and `PriceFormatter` directly. `Product` could also arrive transitively via engine, but relying on transitivity for directly used APIs makes code brittle if engine changes its dependency graph. Maven recommends directly declaring libraries that source uses directly.
 
-Vì app không import `StringUtils`, nó **không cần khai báo Commons Lang trực tiếp**. Khi chạy, Commons Lang sẽ đến từ dependency bắc cầu của engine theo compile/runtime scope, miễn published POM của engine có metadata đúng.
+Because the app does not import `StringUtils`, it **does not need to declare Commons Lang directly**. At runtime, Commons Lang arrives via engine's transitive dependency under compile/runtime scope, provided engine's published POM has proper metadata.
 
-## 12. Java application có main() và test
+## 12. Java Application with `main()` and Tests
 
 File `commerce-parent/checkout-app/src/main/java/edu/demo/app/CheckoutApp.java`:
 
@@ -612,13 +612,13 @@ public final class CheckoutApp {
 }
 ```
 
-Sau khi project được compile và runtime classpath đúng, stdout **chính xác của riêng Java main**:
+Once the project is compiled and the runtime classpath is correct, the **exact stdout of Java `main` alone** is:
 
 ```text
 CHECKOUT => SKU TEA: 2500 cents
 ```
 
-Lưu ý: Maven Jar Plugin tạo JAR **bình thường**, không phải fat JAR. Do đó lệnh `java -jar checkout-app-1.0.0.jar` **không phải** demo đúng nếu chưa khai báo `Main-Class` và gộp/cấp đủ dependencies. Phần lệnh chạy dưới đây dùng **Maven Exec Plugin runtime classpath** để tránh sai lầm này.
+Note: Maven JAR Plugin creates a **normal** JAR, not a fat JAR. Hence `java -jar checkout-app-1.0.0.jar` is **not** a valid demo unless `Main-Class` is declared and dependencies are bundled/supplied. The run commands below use **Maven Exec Plugin runtime classpath** to avoid this mistake.
 
 File `commerce-parent/checkout-app/src/test/java/edu/demo/app/CheckoutAppTest.java`:
 
@@ -645,67 +645,67 @@ class CheckoutAppTest {
 }
 ```
 
-**Checkout app có 2 JUnit tests.**
+**Checkout app has 2 JUnit tests.**
 
-## 13. Kịch bản build đúng thứ tự bằng Bash
+## 13. Ordered Build Script in Bash
 
-Chạy tại thư mục `commerce-lab/` trên Linux/macOS. Cần Maven 3.9.x/JDK 17+ và quyền truy cập Maven Central hoặc mirror được phép.
+Run from `commerce-lab/` on Linux/macOS. Requires Maven 3.9.x / JDK 17+ and access to Maven Central or an authorized mirror.
 
-Tạo **local Maven repository riêng** để chứng minh thứ tự install và không tác động cache người dùng:
+Create a **dedicated local Maven repository** to prove install ordering and avoid affecting the user's cache:
 
 ```bash
 REPO="$(mktemp -d)"
 
-# 1. Publish version catalog vào chính local repository thử nghiệm.
+# 1. Publish the version catalog into this test local repository.
 mvn -B -ntp "-Dmaven.repo.local=$REPO" \
     -f commerce-bom/pom.xml clean install
 
-# 2. Build cả Reactor: parent + 3 module, rồi install artifacts.
+# 2. Build the full Reactor: parent + 3 modules, then install artifacts.
 mvn -B -ntp "-Dmaven.repo.local=$REPO" \
     -f commerce-parent/pom.xml clean install
 
-# 3. Consumer độc lập resolve BOM và libraries từ repository vừa install.
+# 3. Independent consumer resolves the BOM and libraries from the newly installed repository.
 mvn -B -ntp "-Dmaven.repo.local=$REPO" \
     -f standalone-client/pom.xml clean verify
 ```
 
-Các lệnh ở bước 3 yêu cầu **các file của consumer được tạo theo phần 15–17**. Bash variables tồn tại trong cùng shell; nếu mở terminal khác, `$REPO` không còn tự có giá trị cũ.
+Step 3 requires **the consumer files created per Sections 15–17**. Bash variables persist only within the same shell; if you open another terminal, `$REPO` will no longer hold its previous value.
 
-Kỳ vọng theo thứ tự:
+Expected order of events:
 
-1. BOM `commerce-bom:1.0.0` được install như một POM artifact, **không tạo Java JAR**.
-2. Parent `commerce-parent:1.0.0` đọc BOM từ repository vừa install; Reactor build `commerce-api` → `pricing-engine` → `checkout-app` theo dependencies thực.
-3. `clean install` chạy các tests của modules, package JARs và install cả parent POM/modules.
-4. Consumer ở một project **ngoài parent Reactor** đọc BOM và các published POM/JAR qua GAV, không dùng `target/classes` của sibling project.
+1. BOM `commerce-bom:1.0.0` is installed as a POM artifact, **creating no Java JAR**.
+2. Parent `commerce-parent:1.0.0` reads the BOM from the newly installed repository; the Reactor builds `commerce-api` → `pricing-engine` → `checkout-app` per actual dependencies.
+3. `clean install` runs module tests, packages JARs, and installs both the parent POM and modules.
+4. The consumer in a project **outside the parent Reactor** reads the BOM and published POM/JARs by GAV without using sibling projects' `target/classes`.
 
-**Không dùng `mvn deploy` lên production** trong bài tập. `install` chỉ lưu artifacts vào local repository của phiên thử nghiệm.
+**Do not run `mvn deploy` to production** in this exercise. `install` only stores artifacts in the test session's local repository.
 
-### 13.1. Nếu chỉ muốn kiểm modules mà chưa install
+### 13.1. If You Only Want to Check Modules Without Installing
 
-Sau khi BOM đã install, có thể:
+After the BOM has been installed, you can run:
 
 ```bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" \
     -f commerce-parent/pom.xml clean verify
 ```
 
-Bước này đủ để kiểm Reactor compile/test/package nhưng **chưa install** API/engine parent POM để consumer chạy riêng. Khi kiểm độc lập, dùng `install` hoặc publish staging repository trước.
+This is enough to verify Reactor compile/test/package, though it **does not yet install** API/engine/parent POM for the standalone consumer to run. When testing independently, run `install` or publish to a staging repository first.
 
-### 13.2. Tại sao build BOM trước?
+### 13.2. Why Build the BOM First?
 
-Maven cần resolve BOM ở lúc **xây model** của parent, trước khi compiler/test chạy. BOM độc lập có thể được install ngay cả khi các JAR mà nó quản lý version chưa được tạo, vì dependencyManagement **không tải tất cả managed JARs** chỉ để import catalog.
+Maven must resolve the BOM while **building the parent's model**, before compiler/tests run. A standalone BOM can be installed even when the JARs whose versions it manages have not yet been built, because `dependencyManagement` **does not download all managed JARs** just to import the catalog.
 
-Nếu chạy parent build khi BOM chưa có trong local/remote repo, Maven thường báo:
+If you run the parent build before the BOM exists in a local/remote repo, Maven typically reports:
 
 ```text
 Non-resolvable import POM: edu.demo:commerce-bom:pom:1.0.0
 ```
 
-Đây là **model resolution error**, không phải lỗi Java import và cũng không được sửa bằng cách xóa unit tests. Cách đúng là publish BOM trước hoặc dùng một BOM version đã được tổ chức phát hành.
+This is a **model resolution error**, not a Java import error, and must not be "fixed" by deleting unit tests. The proper solution is publishing the BOM first or referencing a BOM version already released by the organization.
 
-## 14. Chạy trên Windows PowerShell
+## 14. Running on Windows PowerShell
 
-Từ `commerce-lab/`, tạo isolated Maven local repository:
+From `commerce-lab/`, create an isolated Maven local repository:
 
 ```powershell
 $repo = Join-Path $env:TEMP (
@@ -731,13 +731,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-`Guid.NewGuid()` ngăn dùng lại một repo cũ chứa phiên bản thử nghiệm. **Đừng xóa** `~/.m2/repository` để reset bài tập; repo riêng tránh ảnh hưởng build của dự án khác. Nếu dùng Maven Wrapper, thay `mvn` bằng command wrapper phù hợp **nhất quán cho cả ba lệnh** và kiểm version thật.
+`Guid.NewGuid()` prevents reusing an old repo containing stale test versions. **Do not delete** `~/.m2/repository` to reset the exercise; a separate repo avoids impacting other projects' builds. If using Maven Wrapper, replace `mvn` consistently with the wrapper command **for all three invocations** and verify the real version.
 
-PowerShell sử dụng backtick để nối dòng; backtick phải nằm cuối dòng, không có trailing spaces. Không dùng cú pháp Bash `\` để nối dòng trong PowerShell.
+PowerShell uses backticks for line continuation; the backtick must be the last character on the line with no trailing spaces. Do not use Bash `\` line continuation in PowerShell.
 
-## 15. Consumer độc lập: import BOM nhưng không kế thừa parent
+## 15. Independent Consumer: Importing the BOM Without Inheriting Parent
 
-File `standalone-client/pom.xml` **không** chứa `<parent>edu.demo:commerce-parent...</parent>`. Consumer chỉ cần version catalog và dependencies của mình:
+File `standalone-client/pom.xml` **does not** contain `<parent>edu.demo:commerce-parent...</parent>`. The consumer only needs the version catalog and its own dependencies:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -820,19 +820,19 @@ File `standalone-client/pom.xml` **không** chứa `<parent>edu.demo:commerce-pa
 </project>
 ```
 
-### 15.1. Vì sao consumer cần tự pin plugin versions?
+### 15.1. Why Does the Consumer Need to Pin Plugin Versions Itself?
 
-BOM quản lý **project dependencies**, không tự quản lý Maven Compiler, Surefire hay JAR Plugins. Consumer không kế thừa parent nên nó cần pin build plugins của riêng nó (hoặc kế thừa parent/organizational build policy khác).
+A BOM manages **project dependencies**, not Maven Compiler, Surefire, or JAR Plugins. Because the consumer does not inherit the parent, it must pin its own build plugins (or inherit a separate parent/organizational build policy).
 
-Đây là **ranh giới thiết kế chủ đích**: một công ty có thể cho consumer dùng version catalog mà **không buộc họ dùng compiler level, test runner và plugin policy** của publisher.
+This is an **intentional design boundary**: a company can let consumers use its version catalog without **forcing them to adopt the publisher's compiler level, test runner, and plugin policy**.
 
-### 15.2. Vì sao import BOM không tự “import parent POM” của consumer?
+### 15.2. Why Does Importing a BOM Not "Import the Parent POM" for the Consumer?
 
-`<dependencyManagement>` với `type=pom`/`scope=import` lấy **managed dependency entries** từ BOM. Nó **không** biến BOM thành parent để kế thừa `<build><plugins>`, `<modules>` hay arbitrary project properties theo đúng nghĩa parent inheritance.
+`<dependencyManagement>` with `type=pom`/`scope=import` imports **managed dependency entries** from the BOM. It **does not** turn the BOM into a parent to inherit `<build><plugins>`, `<modules>`, or arbitrary project properties in the sense of parent inheritance.
 
-Tuy nhiên, JAR modules đã publish có thể khai báo **parent riêng của chúng** trong POM. Khi resolve `pricing-engine`, Maven vẫn có thể cần tải `commerce-parent:1.0.0` để xây effective dependency model của artifact đó. Đây là nhu cầu **transitive artifact metadata resolution**, không phải consumer đang trực tiếp kế thừa parent.
+However, published JAR modules may declare **their own parent** inside their POMs. When resolving `pricing-engine`, Maven may still need to fetch `commerce-parent:1.0.0` to build that artifact's effective dependency model. That is a requirement of **transitive artifact metadata resolution**, not the consumer directly inheriting the parent.
 
-## 16. Java consumer: gọi các module đã install
+## 16. Java Consumer: Calling the Installed Modules
 
 File `standalone-client/src/main/java/edu/demo/client/ClientApp.java`:
 
@@ -857,15 +857,15 @@ public final class ClientApp {
 }
 ```
 
-Kết quả stdout **của riêng chương trình Java**:
+Stdout **of the Java program alone**:
 
 ```text
 CONSUMER => SKU SUGAR: 175 cents
 ```
 
-Vì consumer gọi cả `Product` và `PriceFormatter`, nó khai báo trực tiếp **cả API lẫn engine**. Commons Lang không được import trực tiếp trong consumer source, nên nó đến qua runtime dependency của `pricing-engine`.
+Because the consumer calls both `Product` and `PriceFormatter`, it declares **both API and engine** directly. Commons Lang is not imported directly in the consumer's source, so it arrives via `pricing-engine`'s runtime dependency.
 
-## 17. JUnit tests của consumer độc lập
+## 17. JUnit Tests of the Independent Consumer
 
 File `standalone-client/src/test/java/edu/demo/client/ClientAppTest.java`:
 
@@ -894,11 +894,11 @@ class ClientAppTest {
 }
 ```
 
-**Consumer có 2 tests.** Chúng được compile/run trong **một Maven project khác**. Nếu `pricing-engine` JAR không có trên repository hoặc published POM không có parent/dependency metadata hợp lệ, consumer có thể fail dù Reactor producer `verify` đã pass.
+**The consumer has 2 tests.** They are compiled/run in **a different Maven project**. If the `pricing-engine` JAR is absent from the repository or its published POM lacks valid parent/dependency metadata, the consumer can fail even though the producer Reactor `verify` passed.
 
-### 17.1. Đừng lẫn Maven Reactor test với consumer test
+### 17.1. Do Not Confuse Maven Reactor Tests with Consumer Tests
 
-Có hai đợt độc lập:
+There are two separate runs:
 
 ```text
 Producer: commerce-parent Reactor
@@ -912,13 +912,13 @@ Consumer: standalone-client
   ClientAppTest:   2 tests
 ```
 
-**Tổng cộng 9 tests trên hai Maven invocations**, không phải một Surefire report có 9 tests.
+**Total of 9 tests across two Maven invocations**, not a single Surefire report containing 9 tests.
 
-## 18. Chạy Java main với đúng Maven runtime classpath
+## 18. Running Java `main` with the Proper Maven Runtime Classpath
 
-Sau `clean install` của producer và `clean verify` của consumer, có thể chạy app bằng **Exec Maven Plugin** để không tự dựng classpath thiếu Commons Lang.
+After `clean install` of producer and `clean verify` of consumer, you can run the app via **Exec Maven Plugin** so you don't manually build a classpath missing Commons Lang.
 
-Bash — dùng cùng `$REPO`:
+Bash — using the same `$REPO`:
 
 ```bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" \
@@ -928,13 +928,13 @@ mvn -B -ntp "-Dmaven.repo.local=$REPO" \
     -Dexec.classpathScope=runtime
 ```
 
-Dòng Java main in:
+Java main prints:
 
 ```text
 CHECKOUT => SKU TEA: 2500 cents
 ```
 
-Với consumer:
+For the consumer:
 
 ```bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" \
@@ -944,15 +944,15 @@ mvn -B -ntp "-Dmaven.repo.local=$REPO" \
     -Dexec.classpathScope=runtime
 ```
 
-Dòng Java main in:
+Java main prints:
 
 ```text
 CONSUMER => SKU SUGAR: 175 cents
 ```
 
-Maven console còn in `[INFO]` và `BUILD SUCCESS`; **không coi hai chuỗi trên là nguyên văn toàn bộ Maven stdout**. `exec.classpathScope=runtime` dùng project runtime dependency graph, phù hợp bài kiểm chứng Commons Lang được kéo bắc cầu.
+Maven console also prints `[INFO]` and `BUILD SUCCESS`; **do not treat those two strings as the verbatim full Maven stdout**. `exec.classpathScope=runtime` uses the project runtime dependency graph, verifying that Commons Lang was pulled transitively.
 
-PowerShell (với `$repo` còn trong shell):
+PowerShell (with `$repo` still in shell):
 
 ```powershell
 mvn -B -ntp "-Dmaven.repo.local=$repo" `
@@ -970,18 +970,18 @@ mvn -B -ntp "-Dmaven.repo.local=$repo" `
 if ($LASTEXITCODE -ne 0) { throw 'Consumer run failed' }
 ```
 
-Các lệnh `exec:java` là **smoke test sau build**, không thay cho JUnit tests và không biến JAR thường thành executable/fat JAR.
+These `exec:java` commands are **post-build smoke tests**; they do not replace JUnit tests and do not turn a plain JAR into an executable/fat JAR.
 
-## 19. Kiểm chứng Maven Reactor và thứ tự build
+## 19. Verifying Maven Reactor and Build Order
 
-Khi gọi:
+When running:
 
 ```bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" \
     -f commerce-parent/pom.xml clean verify
 ```
 
-Reactor cần xử lý:
+the Reactor processes:
 
 ```text
 commerce-parent    (pom)
@@ -990,11 +990,11 @@ pricing-engine     (jar; depends on commerce-api)
 checkout-app       (jar; depends on api + engine)
 ```
 
-Thứ tự giữa ba JAR modules là **bắt buộc bởi dependencies thực**, không chỉ bởi danh sách `<modules>`. Maven Reactor sorting xét project dependencies và các quan hệ đã được instantiated. `dependencyManagement`/`pluginManagement` **không tự tạo cạnh sắp xếp**.
+The order among the three JAR modules is **enforced by real dependencies**, not merely by the order in `<modules>`. Maven Reactor sorting inspects project dependencies and instantiated relationships. `dependencyManagement`/`pluginManagement` **do not create ordering edges**.
 
-### 19.1. Dùng `-pl` và `-am` đúng nghĩa
+### 19.1. Using `-pl` and `-am` Properly
 
-Muốn build app và những modules cần thiết:
+To build the app and its required modules:
 
 ```bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" \
@@ -1002,27 +1002,27 @@ mvn -B -ntp "-Dmaven.repo.local=$REPO" \
     -pl :checkout-app -am clean verify
 ```
 
-- `-pl :checkout-app`: chọn project có artifactId tương ứng.
-- `-am`: also make, build các Reactor project **phụ thuộc cần thiết**.
-- Nếu thiếu `-am`, chỉ chọn app trong một local repo chưa có API/engine có thể fail dependency resolution.
-- `-amd`: also make dependents, dùng để build các modules **phụ thuộc vào project được chọn**, là chiều ngược với `-am`.
-- `-rf`: resume from module sau khi build fail, có thể cần bảo đảm những dependencies trước đó đã install/có trong reactor phù hợp.
+- `-pl :checkout-app`: selects the project with that `artifactId`.
+- `-am`: also make, builds the **required upstream Reactor projects**.
+- Without `-am`, selecting only `checkout-app` against a local repo lacking API/engine fails dependency resolution.
+- `-amd`: also make dependents, builds modules **depending on the selected project**, the opposite direction of `-am`.
+- `-rf`: resume from module after a build failure; ensure prior dependencies are installed or present in the reactor appropriately.
 
-**Không dùng `-pl` để “tăng tốc” nhưng bỏ qua các modules cần kiểm trong release QA**. Tối ưu local workflow và kiểm chứng cả hệ là hai mục tiêu khác nhau.
+**Do not use `-pl` to "speed up" builds by skipping modules required in release QA.** Optimizing local workflow and verifying the whole system are separate goals.
 
-### 19.2. Root và module POM độc lập
+### 19.2. Root vs. Standalone Module POM
 
-Chạy lệnh từ root `commerce-parent` giúp Reactor biết đủ graph. Chạy:
+Running from the `commerce-parent` root gives the Reactor the full graph. Running:
 
 ```bash
 mvn -f commerce-parent/pricing-engine/pom.xml verify
 ```
 
-chỉ với module đó có thể cần `commerce-api` đã install trong Maven local repository; `relativePath` giúp tìm parent POM, nhưng không tự đưa toàn bộ sibling modules vào Reactor. Khi học multi-module, nên bắt đầu với `-f commerce-parent/pom.xml` và `-pl/-am` rõ ràng.
+on a single module may require `commerce-api` to already be installed in the local Maven repository; `relativePath` helps locate the parent POM, but does not automatically bring sibling modules into the Reactor. When learning multi-module builds, start explicitly with `-f commerce-parent/pom.xml` and `-pl/-am`.
 
-## 20. Xác minh phiên bản hiệu lực bằng Dependency Plugin
+## 20. Verifying Effective Versions with Dependency Plugin
 
-Sau khi BOM install, đọc dependency tree của engine bằng full plugin coordinates:
+After BOM install, inspect the dependency tree of `pricing-engine` using full plugin coordinates:
 
 ```bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" \
@@ -1030,9 +1030,9 @@ mvn -B -ntp "-Dmaven.repo.local=$REPO" \
     org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-Lệnh đọc tree cho một module độc lập có thể cần `commerce-api` đã được install; vì phần 13 chạy `clean install` producer trước, điều kiện này được đáp ứng.
+Running `tree` for an individual module may require `commerce-api` already installed; since Section 13 ran `clean install` on producer first, this requirement is satisfied.
 
-Một phần tree mong đợi:
+Expected excerpt of the tree:
 
 ```text
 edu.demo:pricing-engine:jar:1.0.0
@@ -1042,9 +1042,9 @@ edu.demo:pricing-engine:jar:1.0.0
    ... JUnit transitive test artifacts ...
 ```
 
-Đây là **sơ đồ rút gọn**, không phải output Maven nguyên văn; trong thực tế còn JUnit Platform và các artifacts bắc cầu khác.
+This is a **condensed diagram**, not verbatim Maven output; in reality JUnit Platform and other transitive artifacts also appear.
 
-Kiểm `standalone-client`:
+Check `standalone-client`:
 
 ```bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" \
@@ -1052,9 +1052,9 @@ mvn -B -ntp "-Dmaven.repo.local=$REPO" \
     org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-Kỳ vọng thấy `commerce-api:1.0.0`, `pricing-engine:1.0.0`, Commons Lang 3.14.0 qua engine và JUnit 5.10.2 ở test scope.
+Expect `commerce-api:1.0.0`, `pricing-engine:1.0.0`, Commons Lang 3.14.0 via engine, and JUnit 5.10.2 in test scope.
 
-### 20.1. Dùng effective POM để hiểu inheritance và import
+### 20.1. Using Effective POM to Understand Inheritance and Import
 
 ```bash
 mvn -B "-Dmaven.repo.local=$REPO" \
@@ -1062,31 +1062,31 @@ mvn -B "-Dmaven.repo.local=$REPO" \
     org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ```
 
-Ở effective POM của engine, kiểm:
+In `pricing-engine`'s effective POM, check:
 
-- `groupId`/`version` inherited từ parent.
+- `groupId`/`version` inherited from parent.
 - `maven.compiler.release=17`.
-- Plugin versions/config từ `pluginManagement`.
-- `dependencyManagement` entries từ BOM.
-- `commons-lang3`, `commerce-api` và JUnit đã có **versions được quản lý**.
+- Plugin versions/config from `pluginManagement`.
+- `dependencyManagement` entries from the BOM.
+- `commons-lang3`, `commerce-api`, and JUnit have **managed versions**.
 
-`effective-pom` là **effective build model**, còn `dependency:tree` cho graph dependencies thực sự được resolve. Cả hai hữu ích; không thay thế nhau.
+`effective-pom` is the **effective build model**, whereas `dependency:tree` shows the actually resolved dependency graph. Both are useful; neither replaces the other.
 
-### 20.2. Khi local dependency mediation chọn version khác
+### 20.2. When Local Dependency Mediation Selects Another Version
 
-Một BOM quản lý version, nhưng project vẫn có thể override version tường minh trong `<dependencies>` hoặc nhận một chính sách `dependencyManagement` khác có độ ưu tiên phù hợp. Khi nhiều BOM cùng quản lý một GAV, thứ tự import và declarations trực tiếp có thể ảnh hưởng version được chọn.
+A BOM manages versions, yet a project can override a version explicitly in `<dependencies>` or receive another `dependencyManagement` policy with higher precedence. When multiple BOMs manage the same GAV, import order and direct declarations can affect the chosen version.
 
-Để tránh khó đoán, **đừng import hai BOM có cùng GAV nhưng versions xung đột mà không có quy tắc rõ ràng**. Đọc effective POM và dependency tree của chính consumer, không chỉ tin rằng “BOM cuối được khai báo luôn thắng” hoặc “nearest wins giải quyết mọi trường hợp”.
+To avoid surprises, **do not import two BOMs with conflicting versions for the same GAV without a clear precedence rule**. Inspect the consumer's own effective POM and dependency tree rather than merely trusting "last declared BOM wins" or "nearest wins handles every case."
 
-## 21. BOM không quản lý plugins
+## 21. BOMs Do Not Manage Plugins
 
-Một hiểu nhầm thường gặp:
+A common misconception:
 
 ```xml
 <dependencyManagement> ... import BOM ... </dependencyManagement>
 ```
 
-sẽ **không pin Maven Compiler Plugin, Surefire Plugin hay JAR Plugin**. BOM là cơ chế của project dependencies. Versions/config của build plugins nên đặt trong:
+will **not pin Maven Compiler Plugin, Surefire Plugin, or JAR Plugin**. A BOM is a project-dependency mechanism. Build plugin versions/configurations should be placed in:
 
 ```xml
 <build>
@@ -1098,42 +1098,42 @@ sẽ **không pin Maven Compiler Plugin, Surefire Plugin hay JAR Plugin**. BOM l
 </build>
 ```
 
-của parent, hoặc trong `<build><plugins>` của project consumer riêng.
+of the parent, or inside `<build><plugins>` of a separate consumer project.
 
-Với example, `commerce-parent` quản lý plugin versions, còn `commerce-bom` quản lý JUnit/Commons/API versions. Đó là **ranh giới trách nhiệm** giúp consumer lấy version catalog mà không bị buộc kế thừa cấu hình build của tác giả.
+In our example, `commerce-parent` manages plugin versions, while `commerce-bom` manages JUnit/Commons/API versions. That is a **separation of responsibilities** allowing consumers to adopt the version catalog without being forced to inherit the author's build setup.
 
-## 22. Scope compile, runtime, test và transitive dependencies
+## 22. Compile, Runtime, Test Scopes, and Transitive Dependencies
 
-Trong lab:
+In this lab:
 
-| Dependency | Khai báo ở đâu? | Scope | Hệ quả |
+| Dependency | Where declared? | Scope | Consequence |
 | --- | --- | --- | --- |
-| API | engine POM | compile mặc định | Engine compile/run được với Product |
-| Commons Lang | engine POM | compile mặc định | Engine dùng StringUtils; consumer nhận bắc cầu |
-| JUnit | từng module test và consumer | test | Chỉ phục vụ test, không truyền như app runtime |
-| Engine | app/consumer POM | compile mặc định | Dùng PriceFormatter |
-| API | app/consumer POM | compile mặc định | Dùng trực tiếp Product |
+| API | engine POM | `compile` (default) | Engine compiles/runs with `Product` |
+| Commons Lang | engine POM | `compile` (default) | Engine uses `StringUtils`; consumer gets it transitively |
+| JUnit | each test module and consumer | `test` | Test-only, does not propagate as app runtime |
+| Engine | app/consumer POM | `compile` (default) | Uses `PriceFormatter` |
+| API | app/consumer POM | `compile` (default) | Directly uses `Product` |
 
-BOM có thể khai báo `<scope>` trong managed entry, nhưng **ví dụ này để từng module quyết định scope**; JUnit luôn ở test scope, Commons là compile khi engine cần nó.
+A BOM can declare `<scope>` in a managed entry, but **this example lets each module choose its scope**; JUnit is always in test scope, Commons is compile since engine needs it.
 
-Nếu consumer chỉ import BOM nhưng **không có `<dependency>`**, nó không nhận các JAR trong catalog. Nếu consumer có direct dependency tới engine nhưng code source cũng trực tiếp import Product, nên có direct API dependency như ví dụ — không dựa vào bắc cầu dù Maven hiện tại có thể vẫn compile.
+If a consumer only imports the BOM with **no `<dependency>`**, it receives none of the catalog's JARs. If a consumer declares a direct dependency on engine while its source also imports `Product` directly, it should declare a direct API dependency as in the example — do not rely on transitivity even if current Maven compiles it.
 
-### 22.1. Optional/provided và exclusions
+### 22.1. Optional/Provided and Exclusions
 
-Khi một dependency upstream đánh dấu `optional=true`, dùng scope `provided` hoặc có `<exclusions>`, downstream không mặc định nhận nó như một runtime transitive dependency bình thường. Nếu ai đó thay Commons Lang trong engine sang `provided`, unit tests ở engine vẫn có thể pass nhưng consumer runtime có thể thiếu `StringUtils`.
+When an upstream dependency is marked `optional=true`, uses `provided` scope, or has `<exclusions>`, downstream does not receive it as a normal runtime transitive dependency by default. If someone changes Commons Lang in engine to `provided`, engine's unit tests can still pass while consumer runtime fails due to missing `StringUtils`.
 
-Vì vậy consumer smoke phải thực sự chạy `PriceFormatter.format`, không chỉ kiểm class/API có trong JAR.
+Thus consumer smoke tests must actually run `PriceFormatter.format`, not merely check that classes/APIs exist in a JAR.
 
-## 23. Kiểm metadata sau install: POM và JAR là hai artifact khác nhau
+## 23. Checking Metadata After Install: POM and JAR Are Two Distinct Artifacts
 
-Lệnh producer:
+The producer command:
 
 ```bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" \
     -f commerce-parent/pom.xml clean install
 ```
 
-tạo/cài artifacts dự kiến trong Maven local repo:
+creates/installs the expected artifacts in the local Maven repo:
 
 ```text
 edu/demo/commerce-parent/1.0.0/commerce-parent-1.0.0.pom
@@ -1145,29 +1145,29 @@ edu/demo/checkout-app/1.0.0/checkout-app-1.0.0.pom
 edu/demo/checkout-app/1.0.0/checkout-app-1.0.0.jar
 ```
 
-Và BOM cài ở bước trước:
+And the BOM installed in the earlier step:
 
 ```text
 edu/demo/commerce-bom/1.0.0/commerce-bom-1.0.0.pom
 ```
 
-Đây là **đường dẫn kiểu Maven repository** được mong đợi cho local install; repository thực có thể thêm metadata/checksum/tracking files.
+These are the expected **Maven repository-style paths** for local install; real repositories may add metadata/checksum/tracking files.
 
-**Không chỉ nhìn JAR:** published `pricing-engine.pom` có `<parent>` tới `commerce-parent`; consumer phải resolve được parent POM để xây dependency metadata. Parent lại import BOM, nên **cả BOM + parent POM phải có mặt ở repository được consumer phép đọc**.
+**Do not look only at JARs:** the published `pricing-engine.pom` has a `<parent>` pointing to `commerce-parent`; the consumer must resolve the parent POM to construct dependency metadata. The parent in turn imports the BOM, so **both the BOM and parent POM must be present in a repository readable by the consumer**.
 
-Nếu chỉ copy `pricing-engine.jar` thủ công mà quên POM/parent/BOM, consumer có thể compile được một vài class nhưng không nhận Commons Lang transitive dependency đúng. Dùng Maven install/deploy qua project POM đầy đủ.
+If you manually copy only `pricing-engine.jar` while forgetting the POM/parent/BOM, the consumer might compile some classes yet fail to receive Commons Lang transitively. Always use Maven install/deploy via the full project POM.
 
-## 24. Kế hoạch deploy thật: thứ tự và bất biến
+## 24. Real Deployment Plan: Order and Immutability
 
-Ở production, `install` **không** phân phối artifact cho máy/CI khác. Cần `deploy` đến repository staging/production theo quyền/phê duyệt.
+In production, `install` **does not** distribute artifacts to other machines or CI. You need `deploy` to a staging/production repository under proper permissions/approvals.
 
-Một trình tự phát hành hợp lý cho cấu trúc lab:
+A sound release sequence for the lab's structure:
 
 ```text
 BOM 1.0.0
    |
    v
-Deploy BOM POM đến repository staging
+Deploy BOM POM to staging repository
    |
    v
 Parent + modules source build
@@ -1176,45 +1176,45 @@ Parent + modules source build
 Deploy parent POM, API JAR/POM, engine JAR/POM, app JAR/POM
    |
    v
-Fresh consumer job dùng repository staging
+Fresh consumer job using staging repository
    |
    v
-Kiểm dependency graph, compile, tests, runtime smoke
+Verify dependency graph, compile, tests, runtime smoke
    |
    v
-Approve/promote đúng candidate đã QA
+Approve/promote exact QA'd candidate
 ```
 
-**Quan trọng:**
+**Important:**
 
-- BOM quản lý các module GAV 1.0.0, nhưng không nhất thiết tải chúng lúc chính BOM được build.
-- Parent import BOM; CI producer cần repository có BOM version đó.
-- Published child POMs có parent reference nên **parent POM cũng phải deploy**.
-- Consumer đọc đủ BOM, parent, modules; thiếu một phần sẽ fail dù local developer có thể đã cache.
-- Không redeploy đè release version `1.0.0` không đổi khi đã được phát hành như một immutable release.
-- Với SNAPSHOT, dùng update policy/metadata phù hợp và kiểm artifact provenance; đừng coi cùng GAV là cùng byte.
-- Credentials lưu trong `settings.xml`/CI secret store, không ghi vào POM public hoặc log.
-- Consumer run trên **local repository mới** để tránh vô tình lấy artifact cũ từ cache.
+- The BOM manages module GAVs 1.0.0 without necessarily downloading them when the BOM itself is built.
+- Parent imports the BOM; producer CI needs the repository to contain that BOM version.
+- Published child POMs contain a parent reference, so **the parent POM must also be deployed**.
+- Consumer reads BOM, parent, and modules; missing any part will fail even if a developer's local cache happened to have it.
+- Do not redeploy over an unchanged release version `1.0.0` once published as an immutable release.
+- For SNAPSHOTs, use appropriate update policies/metadata and verify artifact provenance; do not treat matching GAVs as matching bytes.
+- Store credentials in `settings.xml`/CI secret stores, never in public POMs or logs.
+- Run consumer verification against a **fresh local repository** to avoid accidentally picking up stale artifacts from cache.
 
-### 24.1. Có nên phát hành BOM chung version với tất cả modules?
+### 24.1. Should the BOM Share the Exact Same Version as All Modules?
 
-Ví dụ giữ `1.0.0` cho BOM và modules để dễ học. Hệ thống thật có thể dùng:
+The example keeps `1.0.0` for both BOM and modules for ease of learning. Real systems may use:
 
-- **Release train:** BOM version tương ứng một tập versions đã được QA chung.
-- **Independent module versions:** BOM `2026.11` quản lý API `2.4.1`, engine `3.1.0` và JUnit/Commons versions khác.
-- **Enterprise platform BOM:** một BOM kết hợp nhiều thư viện được phê duyệt, với quy tắc nâng version và compatibility.
+- **Release train:** a BOM version corresponding to a set of versions QA'd together.
+- **Independent module versions:** BOM `2026.11` managing API `2.4.1`, engine `3.1.0`, and separate JUnit/Commons versions.
+- **Enterprise platform BOM:** a BOM combining multiple approved libraries with upgrade and compatibility rules.
 
-Không có quy tắc Maven bắt BOM GAV phải cùng version với mọi artifact mà nó quản lý. Version alignment là **quyết định release policy**.
+No Maven rule requires a BOM GAV to share the exact version of every artifact it manages. Version alignment is a **release policy decision**.
 
-## 25. CI pipeline: kiểm theo stage và giữ evidence
+## 25. CI Pipeline: Staged Verification and Evidence Retention
 
-Một pipeline rút gọn:
+A concise pipeline:
 
 ```text
-Checkout + chọn JDK17/Maven3.9.x
+Checkout + select JDK 17 / Maven 3.9.x
         |
         v
-BOM validate/install hoặc resolve BOM release từ approved repo
+BOM validate/install or resolve released BOM from approved repo
         |
         v
 Parent Reactor clean verify
@@ -1235,226 +1235,226 @@ Dependency tree + published POM QA
 Release approval
 ```
 
-Nên lưu evidence:
+Evidence to retain:
 
-| Artifact/report | Điều cần chứng minh |
+| Artifact/report | What it proves |
 | --- | --- |
-| `commerce-api/target/surefire-reports/TEST-edu.demo.api.ProductTest.xml` | 3 tests chạy thật |
-| `pricing-engine/target/surefire-reports/TEST-edu.demo.pricing.PriceFormatterTest.xml` | 2 tests chạy thật |
-| `checkout-app/target/surefire-reports/TEST-edu.demo.app.CheckoutAppTest.xml` | 2 tests chạy thật |
-| `standalone-client/target/surefire-reports/TEST-edu.demo.client.ClientAppTest.xml` | 2 tests chạy thật |
-| Published BOM `.pom` | GAV/managed versions đúng |
-| Published parent `.pom` | Parent metadata và BOM import resolve được |
-| Published API/engine JAR+POM | Classpath/metadata đầy đủ |
-| Consumer dependency tree | Chọn đúng versions và scopes |
-| Runtime smoke stdout | Commons Lang transitive đủ cho engine |
-| Maven/JDK version + commit | Khả năng tái hiện build |
-| Repository/staging/checksum | Xác định candidate dùng để QA |
+| `commerce-api/target/surefire-reports/TEST-edu.demo.api.ProductTest.xml` | 3 tests actually ran |
+| `pricing-engine/target/surefire-reports/TEST-edu.demo.pricing.PriceFormatterTest.xml` | 2 tests actually ran |
+| `checkout-app/target/surefire-reports/TEST-edu.demo.app.CheckoutAppTest.xml` | 2 tests actually ran |
+| `standalone-client/target/surefire-reports/TEST-edu.demo.client.ClientAppTest.xml` | 2 tests actually ran |
+| Published BOM `.pom` | GAV/managed versions accurate |
+| Published parent `.pom` | Parent metadata and BOM import resolve |
+| Published API/engine JAR+POM | Complete classpath/metadata |
+| Consumer dependency tree | Proper versions and scopes selected |
+| Runtime smoke stdout | Transitive Commons Lang sufficient for engine |
+| Maven/JDK version + commit | Build reproducibility |
+| Repository/staging/checksum | Identifies exact candidate QA'd |
 
-Mỗi Surefire XML thuộc **Maven project cụ thể**, không phải một file chung tổng 9 tests. Nếu module không có test hoặc Surefire bị skip, không đánh dấu toàn pipeline PASS chỉ vì `BUILD SUCCESS` ở một mục lẻ.
+Each Surefire XML belongs to a **specific Maven project**, not a single combined 9-test file. If a module has no tests or Surefire was skipped, do not mark the whole pipeline PASS simply because `BUILD SUCCESS` appeared on one isolated run.
 
-### 25.1. Nên dùng reactor khi nào, consumer độc lập khi nào?
+### 25.1. When to Use Reactor vs. Independent Consumer?
 
-- **Reactor build** xác minh dependencies giữa modules trong source checkout và kết quả compile/test/package.
-- **Independent consumer** xác minh artifact/published POM trên repository và runtime classpath ngoài checkout.
-- Hai phép kiểm **bổ sung cho nhau**, không thay nhau.
+- **Reactor build** verifies inter-module dependencies within a source checkout and compile/test/package results.
+- **Independent consumer** verifies published artifacts/POMs in a repository and the runtime classpath outside the checkout.
+- Both checks **complement each other**; neither replaces the other.
 
-Một Reactor có thể cung cấp sibling class outputs mà chưa cần artifact đã deploy; vậy `mvn clean verify` xanh chưa chứng minh metadata/các artifacts publish đầy đủ.
+A Reactor can supply sibling class outputs without requiring deployed artifacts; thus a green `mvn clean verify` alone does not prove published metadata/artifacts are complete.
 
-## 26. Negative tests: sửa một biến và biết lỗi phải xảy ra
+## 26. Negative Tests: Changing One Variable and Knowing What Must Fail
 
-Các thử nghiệm sau chỉ thực hiện trên **copy/branch học tập**, không phá release thật.
+Perform these experiments only on a **learning copy/branch**, without breaking real releases.
 
-### 26.1. Chưa install BOM mà chạy parent
+### 26.1. Running Parent Without Installing the BOM
 
-Dùng một local Maven repo mới chưa có `commerce-bom:1.0.0`, rồi chạy parent. Kỳ vọng **Non-resolvable import POM** vì parent import BOM. Cách sửa: install/deploy BOM trước, không thêm BOM vào classpath test.
+Use a fresh local Maven repo lacking `commerce-bom:1.0.0`, then run parent. Expect **Non-resolvable import POM** because parent imports the BOM. Fix: install/deploy BOM first, rather than adding the BOM to the test classpath.
 
-### 26.2. Chỉ có `<modules>`, bỏ dependency tới API
+### 26.2. Having `<modules>` Only, Removing the Dependency on API
 
-Trong `pricing-engine/pom.xml`, bỏ `<dependency>` tới `commerce-api` nhưng giữ import `Product` trong Java. Kỳ vọng `package edu.demo.api does not exist` hoặc cannot find symbol ở compile. **Aggregation không tự tạo classpath.**
+In `pricing-engine/pom.xml`, remove the `<dependency>` on `commerce-api` while keeping `import edu.demo.api.Product` in Java. Expect `package edu.demo.api does not exist` or cannot find symbol at compile time. **Aggregation does not create a classpath.**
 
-### 26.3. Chỉ có dependencyManagement, bỏ dependency thật
+### 26.3. Having `dependencyManagement` Only, Removing the Real Dependency
 
-Trong `pricing-engine/pom.xml`, bỏ entry Commons Lang khỏi `<dependencies>` nhưng BOM vẫn quản lý version. Compiler sẽ không thấy `StringUtils`. **Managed dependency không được tự thêm vào classpath.**
+In `pricing-engine/pom.xml`, remove the Commons Lang entry from `<dependencies>` while the BOM still manages its version. The compiler will not find `StringUtils`. **Managed dependencies are not automatically added to the classpath.**
 
-### 26.4. Thay JUnit sang compile scope
+### 26.4. Switching JUnit to `compile` Scope
 
-Nếu JUnit trong child không khai báo `<scope>test</scope>`, nó có thể theo compile mặc định, khiến unit testing library rơi vào graph không cần thiết và có thể lan sang downstream. Build có thể vẫn pass, nhưng đó là **QA về dependency hygiene**, không phải “đã đúng” chỉ vì pass.
+If JUnit in a child omits `<scope>test</scope>`, it defaults to `compile`, causing the unit testing library to leak into the main graph and potentially propagate downstream. The build may still pass, making this a **dependency hygiene QA failure**, not "correct" just because it passes.
 
-### 26.5. Bỏ parent POM khi publish
+### 26.5. Omitting the Parent POM When Publishing
 
-Copy chỉ `pricing-engine-1.0.0.jar` và `.pom` sang một repository thử nghiệm mà không publish `commerce-parent`/BOM. Consumer từ fresh local repo có thể fail `Non-resolvable parent POM`. Đừng tạo POM tối giản để che vấn đề; publish đúng metadata chain hoặc thiết kế consumer POM/flatten strategy có kiểm chứng.
+Copy only `pricing-engine-1.0.0.jar` and `.pom` into a test repository without publishing `commerce-parent`/BOM. A consumer on a fresh local repo fails with `Non-resolvable parent POM`. Do not craft a stripped-down POM to hide the issue; publish the complete metadata chain or design a verified consumer POM/flatten strategy.
 
-### 26.6. Consumer phụ thuộc engine nhưng chạy thiếu Commons Lang
+### 26.6. Consumer Depends on Engine Yet Lacks Commons Lang at Runtime
 
-Nếu published engine POM bị mất Commons Lang dependency hoặc scope sai, consumer có thể có `PriceFormatter.class` nhưng khi gọi method lại gặp `NoClassDefFoundError` cho `StringUtils`. Consumer runtime smoke là phép thử có giá trị.
+If the published engine POM loses its Commons Lang dependency or gets the wrong scope, the consumer may have `PriceFormatter.class` yet hit `NoClassDefFoundError` for `StringUtils` when calling the method. Consumer runtime smoke tests are a valuable check.
 
-### 26.7. App dùng `java -jar` nhưng JAR không executable
+### 26.7. Running the App with `java -jar` When the JAR Is Not Executable
 
-`checkout-app` packaging `jar` mặc định không gộp dependencies và không khai báo Main-Class. Lỗi khi chạy bằng `java -jar` không chứng minh multi-module thiết kế sai. Dùng Maven Exec Plugin hoặc thiết kế executable JAR riêng với manifests/runtime dependency management phù hợp.
+`checkout-app`'s default `jar` packaging neither bundles dependencies nor declares `Main-Class`. Failing when invoked with `java -jar` does not prove the multi-module design is wrong. Use Maven Exec Plugin or design a dedicated executable JAR with appropriate manifest/runtime dependency management.
 
-### 26.8. Quên `-am` khi chỉ chọn checkout-app
+### 26.8. Forgetting `-am` When Selecting Only `checkout-app`
 
-Trong repo chưa install API/engine, `mvn -pl :checkout-app clean verify` có thể fail resolution vì chỉ chọn app. Bổ sung `-am` để Reactor build modules cần thiết; không sửa `groupId`/`version` ngẫu nhiên.
+In a repo where API/engine are not yet installed, `mvn -pl :checkout-app clean verify` fails resolution because only `checkout-app` is selected. Add `-am` so the Reactor builds required upstream modules; do not randomly alter `groupId`/`version`.
 
-## 27. Lỗi thực tế và bảng chẩn đoán
+## 27. Real-World Errors and Diagnostic Table
 
-| Triệu chứng | Nguyên nhân ưu tiên | Hướng xử lý |
+| Symptom | Priority cause | Resolution |
 | --- | --- | --- |
-| `Non-resolvable import POM` | BOM chưa ở repository/mirror hoặc GAV sai | Install/publish BOM trước |
-| `Non-resolvable parent POM` | Parent chưa publish/relativePath sai | Publish parent; kiểm POM chain |
-| `No version for dependency` | BOM chưa import hoặc GAV không được quản lý | Effective POM và BOM version |
-| Compiler không thấy `Product` | Thiếu direct API dependency | Thêm `<dependencies>` vào module đúng |
-| Compiler không thấy `StringUtils` | Thiếu Commons Lang hoặc scope sai | Xem tree/scopes/BOM |
-| Test compile thiếu JUnit | Test dependency thiếu | Khai báo JUnit test scope |
-| `release version 17 not supported` | JDK Maven/compiler quá cũ | `mvn -version`, toolchains |
-| JUnit tests chạy 0 | Surefire discovery/config sai | `failIfNoTests`, TEST XML |
-| Tests module API PASS, app FAIL | Graph/version khác hoặc logic khác | Reactor summary, module reports |
-| `-pl` không build API | Quên `-am` | Dùng `-am` hoặc install prerequisites |
-| Consumer không resolve engine | Chưa install/deploy JAR+POM | Kiểm repository/GAV |
-| Consumer nhận engine cũ | Local cache hoặc SNAPSHOT policy | Fresh repo, artifact provenance |
-| Runtime thiếu Commons Lang | Engine POM không truyền transitive dependency | Published POM và tree |
-| Parent có `<modules>` nhưng child không kế thừa | Child thiếu `<parent>` | Parent GAV trong child |
-| BOM import không quản lý plugins | Nhầm dependencyManagement/pluginManagement | Pin plugins trong parent/consumer |
-| Dùng `packaging=jar` cho parent | Parent aggregator không đúng packaging | Parent `packaging=pom` |
-| Dùng JUnit scope compile trong mọi module | Scope policy quá rộng | JUnit test scope |
-| Build IDE xanh, CI đỏ | IDE JDK/Maven/settings khác | Wrapper + `mvn -version`, effective POM |
-| HTTP 401/403 repository | Server ID/credentials/quyền | Settings/CI secrets, không tắt TLS |
-| `-o` fail ở repo mới | Artifacts chưa cache | Build online qua approved repo |
-| BOM có version release nhưng modules SNAPSHOT | Catalog không khớp GAV | Đồng bộ version/release plan |
-| Plugin version thay đổi ngầm | Parent không pin plugin | pluginManagement và effective POM |
-| `dependency:tree` thiếu managed dependency | BOM chỉ quản lý, child không khai báo | Thêm actual dependency |
-| `jar tf` thiếu class | Packaging/source roots khác | Compiler/JAR config, build logs |
-| Consumer tests pass nhưng staged deploy fail | Consumer dùng local install cache | Fresh-cache staging test |
-| Circular project dependency | API import engine hoặc module dependency vòng | Tách API domain, sửa graph |
-| Multi-module build quá chậm | Build phạm vi lớn hơn cần thiết | `-pl/-am` cho dev, full verify cho release |
+| `Non-resolvable import POM` | BOM absent from repo/mirror or GAV typo | Install/publish BOM first |
+| `Non-resolvable parent POM` | Parent unpublished / wrong `relativePath` | Publish parent; check POM chain |
+| `No version for dependency` | BOM not imported or GAV unmanaged | Check effective POM and BOM version |
+| Compiler cannot find `Product` | Missing direct API dependency | Add `<dependencies>` to the right module |
+| Compiler cannot find `StringUtils` | Missing Commons Lang or wrong scope | Inspect tree/scopes/BOM |
+| Test compile missing JUnit | Missing test dependency | Declare JUnit in test scope |
+| `release version 17 not supported` | Maven/compiler JDK too old | `mvn -version`, toolchains |
+| 0 JUnit tests ran | Wrong Surefire discovery/config | `failIfNoTests`, TEST XML |
+| API module tests PASS, app FAILS | Different graph/version or logic | Reactor summary, module reports |
+| `-pl` fails to build API | Forgot `-am` | Use `-am` or install prerequisites |
+| Consumer cannot resolve engine | JAR+POM not installed/deployed | Check repository/GAV |
+| Consumer gets stale engine | Local cache or SNAPSHOT policy | Fresh repo, artifact provenance |
+| Runtime missing Commons Lang | Engine POM fails to propagate transitive dependency | Published POM and tree |
+| Parent has `<modules>` but child doesn't inherit | Child missing `<parent>` | Parent GAV in child |
+| BOM import does not manage plugins | Confused `dependencyManagement`/`pluginManagement` | Pin plugins in parent/consumer |
+| Used `packaging=jar` for parent | Invalid packaging for parent aggregator | Parent `packaging=pom` |
+| JUnit in `compile` scope everywhere | Overly broad scope policy | JUnit test scope |
+| Build green in IDE, red in CI | Different IDE JDK/Maven/settings | Wrapper + `mvn -version`, effective POM |
+| Repository HTTP 401/403 | Server ID/credentials/permissions | Settings/CI secrets; do not disable TLS |
+| `-o` fails on fresh repo | Artifacts not cached | Build online via approved repo |
+| BOM has release version while modules are SNAPSHOT | Catalog mismatches GAV | Align version/release plan |
+| Plugin version silently changes | Parent didn't pin plugin | `pluginManagement` and effective POM |
+| `dependency:tree` lacks managed dependency | BOM only manages; child didn't declare | Add actual dependency |
+| `jar tf` missing class | Different packaging/source roots | Compiler/JAR config, build logs |
+| Consumer tests pass, staged deploy fails | Consumer relied on local install cache | Fresh-cache staging test |
+| Circular project dependency | API imports engine or cyclic module deps | Separate domain API, fix graph |
+| Multi-module build too slow | Building broader scope than needed | `-pl/-am` for dev, full verify for release |
 
-### 27.1. Thứ tự debug hiệu quả
+### 27.1. Effective Debugging Order
 
-1. Chạy đúng Maven/JDK, kiểm `mvn -version`.
-2. Xác nhận BOM POM `edu.demo:commerce-bom:1.0.0` có sẵn.
-3. Kiểm parent GAV và `<relativePath>`.
-4. Kiểm `<modules>` đúng folders và các child `<parent>` đúng.
-5. Đọc effective POM và dependency tree.
-6. Kiểm dependency thật (API/engine/Commons/JUnit) và scopes.
-7. Kiểm Reactor Summary, module bị lỗi và Surefire XML.
-8. Kiểm POM/JAR installed, không chỉ project `target`.
-9. Chạy independent consumer từ repository sạch khi kiểm release.
-10. Ghi nguyên nhân và cách sửa có bằng chứng.
+1. Run the right Maven/JDK; verify `mvn -version`.
+2. Confirm BOM POM `edu.demo:commerce-bom:1.0.0` is available.
+3. Check parent GAV and `<relativePath>`.
+4. Verify `<modules>` match folders and children have matching `<parent>`.
+5. Read effective POM and dependency tree.
+6. Verify real dependencies (API/engine/Commons/JUnit) and scopes.
+7. Check Reactor Summary, failing module, and Surefire XML.
+8. Check installed POMs/JARs, not only project `target`.
+9. Run an independent consumer from a clean repository when validating a release.
+10. Document root cause and fix with evidence.
 
-## 28. Mở rộng thiết kế cho production
+## 28. Scaling the Design for Production
 
-### 28.1. Parent nhiều cấp
+### 28.1. Multi-Level Parents
 
-Tổ chức có thể có `corporate-build-parent` → `commerce-parent` → child modules. Mỗi tầng nên giữ trách nhiệm rõ: security/license/tools ở corporate parent, cấu hình Java/test/release ở commerce parent, cấu hình riêng trong module.
+An organization may have `corporate-build-parent` → `commerce-parent` → child modules. Each tier should keep clear responsibilities: security/licensing/tooling in the corporate parent, Java/test/release settings in the commerce parent, and module-specific settings in each module.
 
-**Không dùng parent POM như một túi chứa toàn bộ dependencies mà mọi child phải nhận.** Ưu tiên `dependencyManagement` và quản lý plugin phù hợp.
+**Do not use a parent POM as a grab-bag of dependencies forced upon every child.** Prefer `dependencyManagement` and proper plugin management.
 
-### 28.2. BOM nhiều nền tảng
+### 28.2. Multi-Platform BOMs
 
-Một platform có thể import BOM từ Spring, Jakarta, JUnit hoặc BOM nội bộ. Phải hiểu các managed GAV xung đột và precedence, kiểm effective POM của từng module. Không dùng `LATEST` hay version ranges không kiểm soát trong BOM release catalog.
+A platform can import BOMs from Spring, Jakarta, JUnit, or internal BOMs. Understand conflicting managed GAVs and precedence, and inspect each module's effective POM. Do not use `LATEST` or uncontrolled version ranges in a release BOM catalog.
 
-### 28.3. Multi-repository thay vì monorepo
+### 28.3. Multi-Repository Instead of Monorepo
 
-Nếu API, engine và app nằm ở các repositories độc lập, **không có Reactor chung** để resolve từ source checkout. Khi đó mỗi artifact cần được publish đúng thứ tự và BOM cần trỏ versions đã thực sự tồn tại trên repository. `-am` không thể build các project ở một repository khác nếu chúng không thuộc Reactor graph hiện tại.
+If API, engine, and app reside in separate repositories, there is **no shared Reactor** resolving from source checkouts. Each artifact must be published in order and the BOM must point to versions that actually exist in the repository. `-am` cannot build projects in another repository if they are not part of the current Reactor graph.
 
-### 28.4. Java modules khác Maven modules
+### 28.4. Java Modules vs. Maven Modules
 
-Maven `<module>` là cách aggregate project. Java Platform Module System dùng `module-info.java` với `requires`/`exports`; hai cơ chế này khác nhau. Project Maven multi-module **không bắt buộc** dùng JPMS.
+Maven `<module>` is how projects are aggregated. The Java Platform Module System uses `module-info.java` with `requires`/`exports`; these two mechanisms are distinct. A Maven multi-module project is **not required** to use JPMS.
 
-### 28.5. Maven 4 và model 4.1.0
+### 28.5. Maven 4 and Model 4.1.0
 
-Bài demo dùng POM `modelVersion=4.0.0` để chạy được với Maven 3. Maven 4 có tính năng `<subprojects>`, parent/version inference và `packaging=bom` ở model `4.1.0`, nhưng chuyển source POM sang model mới có tác động tới **source build compatibility với Maven 3**. Đừng đổi đồng loạt nếu CI/IDE/release tooling còn dùng Maven 3. Một BOM consumer vẫn cần metadata tương thích với công cụ tiêu thụ.
+This demo uses POM `modelVersion=4.0.0` so it runs on Maven 3. Maven 4 introduces `<subprojects>`, parent/version inference, and `packaging=bom` in model `4.1.0`, though converting source POMs to the new model affects **source build compatibility with Maven 3**. Do not switch wholesale if CI/IDE/release tooling still runs Maven 3. A consumer-facing BOM still needs metadata compatible with consuming tools.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-**1. Vì sao cùng một project có thể vừa là parent vừa là aggregator?**
+**1. Why can the same project serve as both parent and aggregator?**
 
-Vì inheritance và aggregation độc lập: root có `<modules>`, children có `<parent>`. Một POM `packaging=pom` có thể thực hiện cả hai vai trò.
+Because inheritance and aggregation are independent: root declares `<modules>`, while children declare `<parent>`. A `packaging=pom` POM can fulfill both roles.
 
-**2. BOM import có tự kéo tất cả JAR mà BOM quản lý vào classpath không?**
+**2. Does importing a BOM pull every JAR managed by the BOM onto the classpath?**
 
-Không. BOM chỉ quản lý metadata versions cho các dependencies được khai báo.
+No. A BOM only manages version metadata for dependencies that are explicitly declared.
 
-**3. Parent `pluginManagement` có tự chạy mọi plugin goals không?**
+**3. Does parent `pluginManagement` automatically execute every plugin goal?**
 
-Không. Nó quản lý cấu hình/version. Default lifecycle plugins có thể nhận quản lý; custom goals cần plugin usage/execution rõ ràng.
+No. It manages configuration/versions. Default lifecycle plugins inherit that management; custom goals require explicit plugin usage/executions.
 
-**4. Vì sao engine POM thiếu `<version>` ở commerce-api mà vẫn build được?**
+**4. Why does the engine POM build without `<version>` on `commerce-api`?**
 
-Do parent import BOM quản lý version `commerce-api:1.0.0`. Maven Reactor còn có API project cùng GAV để build đúng thứ tự.
+Because the parent imports the BOM managing `commerce-api:1.0.0`. The Maven Reactor also builds the API project with that same GAV in the proper order.
 
-**5. Nếu engine chỉ thêm `<module>commerce-api</module>` vào root mà bỏ `<dependency>` tới API thì sao?**
+**5. What happens if root adds `<module>commerce-api</module>` while engine omits `<dependency>` on API?**
 
-Engine không có classpath dependency tới API, nên Java compiler không tự tìm được `Product`.
+Engine has no classpath dependency on API, so the Java compiler cannot find `Product`.
 
-**6. Tại sao cần install BOM trước parent?**
+**6. Why must the BOM be installed before the parent?**
 
-Vì parent phải resolve BOM import khi xây model. BOM trong bài được thiết kế độc lập và có thể publish trước ngay cả khi managed modules chưa được build.
+Because the parent must resolve the BOM import when constructing its model. The BOM in this lesson is standalone and can be published even before the managed modules are built.
 
-**7. Consumer độc lập có phải kế thừa commerce-parent không?**
+**7. Must the independent consumer inherit `commerce-parent`?**
 
-Không. Nó import BOM để quản lý versions và tự pin build plugins. Nhưng engine POM đã publish vẫn có thể tham chiếu commerce-parent trong metadata chain.
+No. It imports the BOM to manage versions and pins its own build plugins. However, the published engine POM may still reference `commerce-parent` in its metadata chain.
 
-**8. Tại sao consumer khai báo trực tiếp API dù engine đã phụ thuộc API?**
+**8. Why does the consumer declare API directly even though engine already depends on API?**
 
-Vì consumer source cũng import `Product` trực tiếp; khai báo direct dependency giúp classpath contract rõ, không dựa tình cờ vào transitive graph.
+Because the consumer's own source imports `Product` directly; declaring a direct dependency keeps the classpath contract explicit rather than relying accidentally on the transitive graph.
 
-**9. Vì sao `mvn clean verify` ở Reactor chưa đủ chứng minh release metadata?**
+**9. Why is Reactor `mvn clean verify` insufficient to prove release metadata?**
 
-Vì Reactor có thể resolve sibling artifacts từ source outputs, trong khi independent consumer cần JAR/POM/BOM/parent đã install/deploy.
+Because the Reactor can resolve sibling artifacts from source outputs, whereas an independent consumer requires installed/deployed JAR/POM/BOM/parent artifacts.
 
-**10. Có nên chỉ deploy JAR `pricing-engine` mà bỏ POM?**
+**10. Should you deploy only `pricing-engine`'s JAR and omit its POM?**
 
-Không. Maven cần POM để resolve transitive dependencies và parent/BOM metadata; chỉ có JAR có thể che lỗi runtime.
+No. Maven needs the POM to resolve transitive dependencies and parent/BOM metadata; deploying only the JAR can hide runtime errors.
 
-**11. Khi nào `-pl :checkout-app -am` hữu ích?**
+**11. When is `-pl :checkout-app -am` useful?**
 
-Khi developer chỉ muốn build app cùng các Reactor dependencies cần thiết, thay vì full test tất cả modules không liên quan. Release gate vẫn cần kế hoạch kiểm toàn hệ.
+When a developer only wants to build the app along with its required Reactor dependencies, instead of running full tests for unrelated modules. Release gates still require a full-system test plan.
 
-**12. BOM và parent phải có cùng artifact version không?**
+**12. Must the BOM and parent share the exact same artifact version?**
 
-Không bắt buộc. Version alignment là quyết định release policy; chỉ cần quản lý/công bố versions chính xác và kiểm chúng tồn tại.
+Not required. Version alignment is a release policy choice; just manage/publish exact versions and verify they exist.
 
-## 30. Checklist nghiệm thu bài thực hành
+## 30. Practice Acceptance Checklist
 
-- [ ] Maven 3.9.x/JDK 17+ được xác nhận bằng `mvn -version`?
-- [ ] Project có đúng folder/POM/source/test paths?
-- [ ] `commerce-bom` là POM độc lập, `packaging=pom`?
-- [ ] BOM quản lý versions API, engine, app, Commons Lang và JUnit?
-- [ ] BOM không chứa child `<modules>` hoặc Java sources không cần?
-- [ ] BOM được install trước parent?
-- [ ] `commerce-parent` vừa là aggregator vừa làm parent?
-- [ ] Root có `<modules>` API, engine, app?
-- [ ] Mọi child có `<parent>` GAV và relativePath đúng?
-- [ ] Parent import BOM với `<type>pom</type>` và `<scope>import</scope>`?
-- [ ] Parent quản lý Java release 17 và plugin versions?
-- [ ] Modules khai báo dependencies thật, không dựa vào BOM/aggregation để có classpath?
-- [ ] API code chỉ dùng Java standard library?
-- [ ] Engine dùng thật Commons Lang và có API direct dependency?
-- [ ] App dùng API + engine và khai báo cả hai trực tiếp?
-- [ ] JUnit chỉ ở test scope trong modules/consumer?
-- [ ] Có 3 API, 2 engine, 2 app tests chạy và pass?
-- [ ] Producer Reactor `clean install` thành công?
-- [ ] Parent POM, BOM POM và các JAR/POM đã install đủ?
-- [ ] Consumer độc lập không có parent commerce-parent?
-- [ ] Consumer import BOM và resolve API/engine version không cần viết lại?
-- [ ] Consumer 2 JUnit tests pass từ local repository đã install?
-- [ ] Runtime smoke app in `CHECKOUT => SKU TEA: 2500 cents`?
-- [ ] Runtime smoke consumer in `CONSUMER => SKU SUGAR: 175 cents`?
-- [ ] `dependency:tree` hiển thị các artifact/scopes đúng?
-- [ ] Effective POM cho thấy inheritance/plugin management/BOM import?
-- [ ] `-pl/-am` được dùng đúng hướng khi build module?
-- [ ] Đã tách local install và remote staging deployment?
-- [ ] Đã kiểm consumer từ fresh cache nếu mục tiêu là release/provenance?
-- [ ] Không ghi passwords/tokens hoặc repository path cá nhân vào POM?
-- [ ] Không redeploy đè release GAV đã immutable?
-- [ ] CI lưu Surefire XML, Maven/JDK versions, artifact metadata và approvals?
-- [ ] Không tuyên bố đã chạy Maven nếu mới chỉ kiểm cú pháp/tài liệu?
+- [ ] Maven 3.9.x/JDK 17+ confirmed via `mvn -version`?
+- [ ] Project has exact folder/POM/source/test paths?
+- [ ] `commerce-bom` is a standalone POM with `packaging=pom`?
+- [ ] BOM manages versions for API, engine, app, Commons Lang, and JUnit?
+- [ ] BOM has no child `<modules>` or unnecessary Java sources?
+- [ ] BOM was installed before parent?
+- [ ] `commerce-parent` acts as both aggregator and parent?
+- [ ] Root has `<modules>` API, engine, app?
+- [ ] Every child has exact `<parent>` GAV and `relativePath`?
+- [ ] Parent imports BOM with `<type>pom</type>` and `<scope>import</scope>`?
+- [ ] Parent manages Java release 17 and plugin versions?
+- [ ] Modules declare real dependencies without relying on BOM/aggregation for classpath?
+- [ ] API code uses only the Java standard library?
+- [ ] Engine genuinely uses Commons Lang and has a direct API dependency?
+- [ ] App uses API + engine and declares both directly?
+- [ ] JUnit is in test scope only across modules/consumer?
+- [ ] 3 API, 2 engine, and 2 app tests ran and passed?
+- [ ] Producer Reactor `clean install` succeeded?
+- [ ] Parent POM, BOM POM, and all JAR/POMs installed completely?
+- [ ] Independent consumer has no `commerce-parent` parent?
+- [ ] Consumer imports BOM and resolves API/engine versions without rewriting them?
+- [ ] Consumer's 2 JUnit tests pass from the installed local repository?
+- [ ] Runtime smoke app prints `CHECKOUT => SKU TEA: 2500 cents`?
+- [ ] Runtime smoke consumer prints `CONSUMER => SKU SUGAR: 175 cents`?
+- [ ] `dependency:tree` shows the right artifacts and scopes?
+- [ ] Effective POM demonstrates inheritance/plugin management/BOM import?
+- [ ] `-pl/-am` used in the right direction when building a module?
+- [ ] Separated local `install` from remote staging deployment?
+- [ ] Tested consumer from fresh cache if validating release/provenance?
+- [ ] No passwords/tokens or personal repository paths written into POMs?
+- [ ] Did not redeploy over an immutable release GAV?
+- [ ] CI stores Surefire XML, Maven/JDK versions, artifact metadata, and approvals?
+- [ ] Did not claim Maven ran if only syntax/docs were checked?
 
-**Kết luận:** thiết kế Maven multi-module tốt cần phân ranh giới **parent kế thừa cấu hình**, **BOM quản lý phiên bản** và **aggregator/Reactor tổ chức build**. Parent có thể đồng thời là aggregator nhưng BOM không phải parent của consumer. Với POM model 4.0.0, một BOM độc lập được install/publish trước, parent import BOM và quản lý plugins, còn modules khai báo những **dependencies thật** để Maven sắp xếp/compile. Để chứng minh thiết kế không chỉ hoạt động trong source checkout, hãy build/install parent + modules rồi kiểm một **consumer độc lập** sử dụng JAR/POM/BOM/parent từ repository, chạy tests và runtime smoke trên classpath đúng.
+**Conclusion:** Good Maven multi-module design separates **parent build inheritance**, **BOM version management**, and **aggregator/Reactor build orchestration**. A parent can also be an aggregator, while a BOM need not be a consumer's parent. With POM model 4.0.0, a standalone BOM is installed/published first, the parent imports the BOM and manages plugins, and modules declare **real dependencies** so Maven orders and compiles them properly. To prove the design works outside a source checkout, build/install parent + modules and verify an **independent consumer** using JAR/POM/BOM/parent from the repository, running tests and runtime smoke checks on the proper classpath.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)

@@ -1,138 +1,138 @@
-# Tối ưu chi phí NAT, load balancer, CDN và egress trên Alibaba Cloud
+# Optimizing NAT, Load Balancer, CDN, and Egress Costs on Alibaba Cloud
 
-## 1. Mục tiêu học tập và bài toán thực tế
+## 1. Learning Objectives and Real-World Problem
 
-Khi ứng dụng chuyển lên Alibaba Cloud, hóa đơn mạng có thể tăng dù chi phí ECS/ACK và RDS không thay đổi đáng kể. Nguyên nhân có thể là một ứng dụng trong VPC gửi quá nhiều request ra Internet qua NAT Gateway, ALB tạo nhiều kết nối mới, ảnh lớn được tải trực tiếp từ OSS qua endpoint public, CDN liên tục phải lấy nội dung từ origin hoặc traffic giữa các region đi qua một đường truyền có tính phí. Nếu chỉ giảm số instance ECS mà không phân tích đường đi của bytes, nhóm có thể không giải quyết được phần chi phí lớn nhất.
+When applications move onto Alibaba Cloud, network bills can rise sharply even while ECS/ACK and RDS spend barely changes. Causes include an application inside a VPC sending excessive requests to the Internet through a NAT Gateway, an ALB churning new connections, large images served directly from OSS public endpoints, CDN repeatedly fetching uncached content from origin, or inter-region traffic crossing a billable link. Shrinking ECS instances without analyzing the byte path often misses the largest cost driver.
 
-**Tối ưu chi phí mạng** là thiết kế lại đường đi của dữ liệu, phương pháp tính phí, cache, kết nối và quyền truy cập sao cho **giảm tổng chi phí đã đo** nhưng vẫn đáp ứng độ trễ, thông lượng, độ tin cậy và yêu cầu bảo mật.
+**Network cost optimization** means redesigning data paths, billing modes, caching, connections, and access controls to **lower measured total cost** while preserving latency, throughput, reliability, and security requirements.
 
-Bài thuộc chương **Quản lý chi phí** của module `CLOUD_PROVIDERS_ALIBABA`. Module bao quát tài khoản/RAM, VPC, ECS, OSS, cơ sở dữ liệu, container, serverless, giám sát và kiểm soát chi phí. Trọng tâm bài này là bốn nhóm chi phí có tương tác chặt chẽ: **NAT Gateway, load balancer, CDN và lưu lượng egress**.
+This lesson belongs to the **Cost Management** chapter of module `CLOUD_PROVIDERS_ALIBABA`. The module spans accounts/RAM, VPC, ECS, OSS, databases, containers, serverless, monitoring, and cost control. This lesson focuses on four tightly coupled cost areas: **NAT Gateway, load balancers, CDN, and egress traffic**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Vẽ sơ đồ đường dữ liệu và xác định chỗ phát sinh phí theo **sản phẩm, chiều truyền, region, thời gian và đơn vị đo**.
-2. Phân biệt phí Internet NAT Gateway với phí EIP/Cloud Data Transfer (CDT), không nhầm **CU** với **LCU**.
-3. Hiểu các thành phần phí của ALB và lý do tăng connection churn, bytes hoặc rule evaluations có thể đẩy chi phí.
-4. Tính cache hit ratio, origin fetch ratio và ảnh hưởng của CDN tới OSS/ALB và tổng phí phân phối nội dung.
-5. Lựa chọn đúng **OSS internal endpoint**, kết nối private, data transfer plan và mô hình băng thông theo tình huống.
-6. Xây baseline từ Billing/Cost Analysis, CloudMonitor, SLS và telemetry ứng dụng; định lượng chi phí trước/sau tối ưu.
-7. Đề xuất thay đổi có **ngưỡng SLO, bảo mật, rollback, hạn mức** và xác nhận tiết kiệm bằng số liệu thực tế.
+1. Diagram data paths and locate charges by **product, direction, region, time, and billing unit**.
+2. Separate Internet NAT Gateway charges from EIP/Cloud Data Transfer (CDT) charges, never confusing **CU** with **LCU**.
+3. Understand ALB billing components and why connection churn, bytes, or rule evaluations drive up costs.
+4. Compute cache hit ratio, origin fetch ratio, and CDN's impact on OSS/ALB and total delivery spend.
+5. Select **OSS internal endpoints**, private connectivity, data transfer plans, and bandwidth modes per scenario.
+6. Build baselines from Billing/Cost Analysis, CloudMonitor, SLS, and app telemetry, quantifying pre/post-optimization spend.
+7. Propose changes backed by **SLOs, security, rollbacks, and caps**, verifying savings with real billing data.
 
-**Tình huống xuyên suốt:** nền tảng `commerce-saas` chạy Spring Boot `order-api` trên ACK, ứng dụng truy cập OSS, RDS và dịch vụ thanh toán ngoài Internet. Khách hàng tải ảnh từ CDN, các API động qua ALB, pod private gọi đối tác qua Internet NAT Gateway. Bài toán là tìm cách giảm chi phí mà không làm lộ dữ liệu, tăng độ trễ hoặc ngừng phục vụ.
+**Running scenario:** the `commerce-saas` platform runs Spring Boot `order-api` on ACK, accessing OSS, RDS, and an external Internet payment gateway. Customers load images from CDN, dynamic APIs hit an ALB, and private pods reach partners via an Internet NAT Gateway. The task is cutting costs without exposing data, hurting latency, or causing downtime.
 
-> **Lưu ý về giá:** các cách tính phí của Alibaba Cloud có thể thay đổi theo **ngày, region, edition, phương thức mua, resource plan và tính năng**. Các đơn giá USD trong phần bài tập chỉ là **giả định toán học**, không phải báo giá Alibaba Cloud. Khi áp dụng thực tế, đối chiếu thông tin Billing/Cost Analysis, trang Pricing chính thức và báo giá tại thời điểm triển khai.
+> **Pricing note:** Alibaba Cloud billing formulas vary by **date, region, edition, purchase mode, resource plans, and features**. USD prices in exercises are **mathematical assumptions**, not Alibaba Cloud quotes. Always verify against Billing/Cost Analysis, official Pricing pages, and live quotes at deployment time.
 
-## 2. Bản đồ đường truyền và nguồn phát sinh phí
+## 2. Mapping Data Paths and Fee Sources
 
 ```mermaid
 flowchart TB
-    U[Khách hàng Internet] -->|Ảnh, JS, CSS| CDN[Alibaba Cloud CDN]
-    CDN -->|Origin fetch khi cache miss| OSS[(OSS bucket)]
+    U[Internet Client] -->|Images, JS, CSS| CDN[Alibaba Cloud CDN]
+    CDN -->|Origin fetch on cache miss| OSS[(OSS bucket)]
     U -->|HTTPS API| ALB[Public ALB + EIP]
     ALB --> ACK[ACK: Spring Boot order-api]
     ACK --> RDS[(RDS private endpoint)]
-    ACK -->|OSS internal endpoint cùng region| OSS
-    ACK -->|HTTPS gọi payment API| NAT[Internet NAT Gateway]
+    ACK -->|Same-region OSS internal endpoint| OSS
+    ACK -->|HTTPS calling payment API| NAT[Internet NAT Gateway]
     NAT --> EIP[EIP / CDT]
-    EIP --> PAY[Payment API trên Internet]
+    EIP --> PAY[Internet Payment API]
     M[CloudMonitor / SLS / Billing] -.-> CDN
     M -.-> ALB
     M -.-> NAT
     M -.-> EIP
 ```
 
-Sơ đồ trên thể hiện **các luồng khác nhau**, không có nghĩa mọi packet đều đi qua cả NAT, ALB và CDN. Ví dụ:
+This diagram shows **distinct flows**, not a claim that every packet traverses NAT, ALB, and CDN together. For example:
 
-- Client gọi `https://api.example.com/orders`: qua **public ALB** tới pod ACK, không mặc nhiên qua Internet NAT Gateway.
-- Pod ACK gọi API thanh toán ngoài Internet: đi qua **NAT + EIP** nếu route table/VPC được thiết kế như vậy.
-- Pod đọc OSS cùng region bằng **internal endpoint**: không cần đi qua public EIP theo luồng truy cập nội bộ đã cấu hình.
-- Client tải ảnh từ CDN: phía client dùng **CDN edge**, chỉ một phần request/cache miss tới OSS origin.
+- Client calls `https://api.example.com/orders`: goes via **public ALB** to ACK pods, not through the Internet NAT Gateway by default.
+- ACK pod calls an Internet payment API: goes via **NAT + EIP** when VPC route tables direct it there.
+- Pod reads same-region OSS via **internal endpoint**: avoids the public EIP route along that configured internal path.
+- Client fetches images from CDN: served by **CDN edge**, hitting OSS origin only on cache misses.
 
-### 2.1. “Egress” nghĩa là ra khỏi ranh giới nào?
+### 2.1. "Egress" Relative to Which Boundary?
 
-| Điểm nhìn | Egress là gì? | Có nhất thiết tính phí không? |
+| Vantage Point | What Is Egress? | Always Billed? |
 | --- | --- | --- |
-| Pod/container | Bytes rời pod tới dependency hoặc client | Không. Có thể chỉ là traffic nội VPC/cluster |
-| NAT Gateway | Traffic được NAT xử lý, cả chiều đi và về tùy meter | **CU** có thể dựa trên tổng traffic xử lý, không đồng nghĩa Internet outbound |
-| EIP/CDT | Bytes từ EIP/cloud product đi ra Internet | Với mode pay-by-data-transfer, thường tính **outbound**; inbound theo quy tắc sản phẩm |
-| ALB | Bytes/connection/rules được ALB xử lý | Có thể ảnh hưởng **LCU**; public ALB còn có EIP traffic |
-| CDN | Traffic từ edge đến end user, thêm request/value-added | Phí theo phương thức CDN; không giống EIP trực tiếp |
-| OSS | Bytes trả về client qua public, CDN origin hoặc internal endpoint | Mỗi đường có đơn giá/loại phí khác; internal cùng region tránh phí outbound Internet |
-| Cross-region | Bytes đi giữa region/cloud networks | Có thể có phí riêng theo CEN/peering/CDT/GA tùy kiến trúc |
+| Pod/container | Bytes leaving pod to dependency or client | No. May be intra-VPC/cluster traffic. |
+| NAT Gateway | Traffic processed by NAT, both directions per meter | **CU** can meter total processed traffic, not just Internet outbound. |
+| EIP/CDT | Bytes from EIP/cloud product to the Internet | Under pay-by-data-transfer, typically bills **outbound**; inbound per product rules. |
+| ALB | Bytes/connections/rules processed by ALB | Drives **LCU**; public ALB also incurs EIP traffic. |
+| CDN | Edge-to-end-user traffic, plus requests/value-added | Billed per CDN method; differs from direct EIP. |
+| OSS | Bytes returned via public, CDN origin, or internal endpoints | Each path has distinct fees; same-region internal avoids OSS Internet outbound. |
+| Cross-region | Bytes crossing regions/cloud networks | Separate fees via CEN/peering/CDT/GA depending on architecture. |
 
-**Bài học quan trọng:** “network egress 2 TB” chưa đủ để ước tính tiền. Cần biết **ai gửi, ai nhận, region nào, loại endpoint, sản phẩm nào ghi meter và traffic direction nào bị tính phí**.
+**Key lesson:** "2 TB network egress" is insufficient to estimate costs. You need **sender, receiver, regions, endpoint types, which product meters it, and which traffic direction is billed**.
 
-### 2.2. Giữ tách biệt các nhóm hóa đơn
+### 2.2. Keeping Bill Groups Separate
 
-| Nhóm | Ví dụ các khoản phí | Lỗi diễn giải phổ biến |
+| Group | Example Charges | Common Misinterpretations |
 | --- | --- | --- |
-| Internet NAT Gateway | Instance fee + CU theo dữ liệu xử lý; EIP gắn ngoài có bill riêng | Coi CU là phí Internet outbound và bỏ sót EIP |
-| ALB | Instance fee + LCU + Internet data transfer của EIP đối với public ALB | Cộng 4 loại LCU như 4 khoản độc lập |
-| CLB/NLB | Model phí riêng, tùy thế hệ và cách cấu hình | Sao chép bảng giá ALB sang NLB/CLB |
-| CDN | Basic traffic/bandwidth + HTTPS requests và dịch vụ cộng thêm nếu bật | Chỉ nhìn traffic CDN mà bỏ origin fetch, requests/logs |
-| OSS | Outbound Internet, origin traffic, request, storage, replication | Coi CDN cache hit làm OSS hoàn toàn miễn phí |
-| Internet data transfer | EIP/ECS/CDT hoặc phương thức bandwidth | Nhầm outbound từ Internet vào cloud là traffic bị tính như outbound |
-| Cross-region/CDN origin | Truyền dữ liệu liên vùng, chuyển vùng, fetch origin | Coi mọi đường private là miễn phí |
+| Internet NAT Gateway | Instance fee + CU by processed data; attached EIP bills separately | Treating CU as Internet outbound and overlooking EIP |
+| ALB | Instance fee + LCU + public ALB EIP Internet transfer | Adding the 4 LCU dimensions as 4 independent fees |
+| CLB/NLB | Separate pricing models by generation and config | Copying ALB pricing sheets onto NLB/CLB |
+| CDN | Basic traffic/bandwidth + HTTPS requests and enabled add-ons | Checking CDN traffic while ignoring origin fetch, requests, and logs |
+| OSS | Internet outbound, origin traffic, requests, storage, replication | Assuming CDN cache hits make OSS completely free |
+| Internet data transfer | EIP/ECS/CDT or bandwidth modes | Mistaking inbound Internet traffic for billed outbound |
+| Cross-region/CDN origin | Inter-region transfers, cross-region links, origin fetches | Assuming all private links are free |
 
-## 3. Bắt đầu từ hóa đơn, không bắt đầu từ phỏng đoán
+## 3. Start from the Bill, Not from Guesses
 
-Trước khi đổi route, thay NAT hoặc mua resource plan, hãy xác định **dữ liệu tài chính và dữ liệu kỹ thuật** trong cùng khoảng thời gian.
+Before changing routes, swapping NATs, or buying resource plans, align **financial data and engineering telemetry** over the exact same window.
 
-### 3.1. Những nguồn cần kết hợp
+### 3.1. Sources to Combine
 
-| Nguồn trên Alibaba Cloud | Dữ liệu nên lấy | Mục đích |
+| Alibaba Cloud Source | Data to Extract | Purpose |
 | --- | --- | --- |
-| **Expenses and Costs → Cost Analysis** | Chi phí theo product, region, billing item, instance ID, account, tag, ngày/tháng | Tìm dịch vụ nào đang tăng tiền |
-| **Bill Details / Cost Details** | Khoản phí thực tế, thời gian, usage, giá/giảm giá, loại thanh toán | Kiểm chứng meter và số tiền đã tính |
-| **CloudMonitor** | NAT traffic, connections, EIP throughput, ALB metrics, ECS/ACK network | Tìm nguyên nhân kỹ thuật của mức sử dụng |
-| **CDN Console/analytics** | Edge traffic, requests, byte/request hit ratio, back-to-origin traffic, bandwidth peak | Ước mức giảm origin và hiệu quả CDN |
-| **OSS usage/billing** | Public egress, origin traffic, requests, storage và versioning | Phân biệt tải ảnh trực tiếp và qua CDN |
-| **SLS và application logs** | URL, status code, object size, tenant/route, user-agent, request ID | Tìm endpoint hoặc client tạo traffic bất thường |
-| **ActionTrail / IaC history** | Ai tạo NAT/EIP/ALB/CDN rule hoặc sửa routing | Giải thích hóa đơn tăng sau một change |
+| **Expenses and Costs → Cost Analysis** | Spend by product, region, billing item, instance ID, account, tag, day/month | Find which service is climbing |
+| **Bill Details / Cost Details** | Actual line charges, timestamps, usage, rates/discounts, billing modes | Verify meters and billed amounts |
+| **CloudMonitor** | NAT traffic, connections, EIP throughput, ALB metrics, ECS/ACK network | Find technical drivers behind usage |
+| **CDN Console/analytics** | Edge traffic, requests, byte/request hit ratios, back-to-origin traffic, peak bandwidth | Quantify origin offload and CDN efficiency |
+| **OSS usage/billing** | Public egress, origin traffic, requests, storage, versioning | Distinguish direct image downloads from CDN |
+| **SLS and app logs** | URLs, status codes, object sizes, tenants/routes, user-agents, request IDs | Spot endpoints or clients causing abnormal traffic |
+| **ActionTrail / IaC history** | Who created NAT/EIP/ALB/CDN rules or edited routes | Tie spend spikes to changes |
 
-Cost Analysis có **độ trễ cập nhật**, không phải bộ đo chi phí real-time. Tài liệu Alibaba Cloud năm 2026 nêu dữ liệu Cost Analysis được tổng hợp từ bill đã chốt, có độ trễ khoảng một ngày; chi phí tháng hiện tại có thể cập nhật chậm thêm so với chi tiết hóa đơn. Vì vậy dùng CloudMonitor/CDN traffic metrics khi xử lý spike ngay lúc đang diễn ra, rồi **đối soát bằng bill sau khi dữ liệu được finalize**.
+Cost Analysis has **update latency**, not real-time metering. 2026 Alibaba Cloud docs note Cost Analysis aggregates from finalized bills with roughly a one-day lag; current-month numbers may lag detailed bills further. Use CloudMonitor/CDN traffic metrics for live spike triage, then **reconcile against finalized bills**.
 
-### 3.2. Mẫu phân tích theo resource
+### 3.2. Per-Resource Analysis Template
 
 ```text
-Window:       2026-11-01 → 2026-11-07 (timezone được ghi rõ)
+Window:       2026-11-01 → 2026-11-07 (explicit timezone)
 Account:      <Alibaba Cloud account / cost center>
-Region:       <ap-southeast-1 hoặc vùng thực tế>
+Region:       <ap-southeast-1 or actual region>
 Environment:  production
 Product:      NAT Gateway / ALB / CDN / EIP / OSS / CDT
-Resource ID:  <instance hoặc bucket/domain liên quan>
+Resource ID:  <instance or bucket/domain>
 Billing item: <instance-hour / CU / LCU / data-transfer / request>
 Usage unit:   <GiB / GB / GiB-month / LCU-hour / requests>
-Quantity:     <giá trị thực tế>
-Unit price:   <theo hóa đơn, gồm điều chỉnh/chiết khấu nếu có>
-Amount:       <USD/VND, thuế và loại tiền được tách>
+Quantity:     <actual value>
+Unit price:   <per bill, including adjustments/discounts>
+Amount:       <USD/VND, taxes and currency separated>
 Business KPI: <successful orders, API requests, CDN GB served>
-Owner:        <team chịu trách nhiệm>
+Owner:        <accountable team>
 ```
 
-**Không cộng số liệu meter ở các tầng để ra tổng bytes thực của hệ thống.** Một request có thể được đo ở ALB, EIP và app network vì nó đi qua nhiều lớp. Khi tính **chi phí**, các billable items khác nhau có thể được cộng để ra tổng hóa đơn; nhưng khi tính “lưu lượng duy nhất” phải tránh đếm cùng bytes nhiều lần.
+**Never sum metered bytes across layers to compute "unique system bytes."** One request is counted at ALB, EIP, and app NICs because it crosses multiple layers. When computing **cost**, distinct billable items do sum into the invoice total; when measuring "unique traffic," avoid counting the same bytes multiple times.
 
-### 3.3. Phân bổ theo team/tenant
+### 3.3. Allocating by Team/Tenant
 
-Khi tạo tài nguyên, dùng tag hoặc quy ước tên ổn định như `environment`, `team`, `service`, `cost-center`. Với dịch vụ hỗ trợ, bật **Cost Allocation Tags** để filter/allocate bill. CDN domain, NAT hoặc ALB dùng chung nhiều tenant cần một **quy tắc phân bổ phụ** từ số request/GB/traffic nghiệp vụ, vì tag của resource dùng chung không tự biết tenant nào tạo tải.
+Apply consistent tags/naming like `environment`, `team`, `service`, `cost-center`. Enable **Cost Allocation Tags** where supported to filter/allocate bills. Shared CDN domains, NATs, or ALBs serving multiple tenants need a **secondary allocation rule** from business requests/GB/traffic, because resource tags alone cannot tell which tenant drove load.
 
-Ví dụ: ALB dùng chung bởi 3 team, không nên chia phí đều 1/3 nếu một team tạo 90% dữ liệu truyền; cũng không nên quy hết phí LCU theo RPS nếu dimension tính phí cao nhất trong giờ là concurrent connections của một workload khác.
+Example: an ALB shared across 3 teams should not split 1/3 each if one team drives 90% of transferred bytes; nor should LCU fees split purely by RPS if another team's persistent connections dominate the hourly LCU peak.
 
-## 4. Internet NAT Gateway: các khoản phí và cách tối ưu
+## 4. Internet NAT Gateway: Fees and Optimizations
 
-**Internet NAT Gateway** cho phép những tài nguyên private trong VPC đi Internet qua **SNAT** và có thể công bố dịch vụ vào VPC qua **DNAT** theo cấu hình. NAT là **network translation**, không phải công cụ cache. Phần lớn request ra ngoài vẫn được chuyển tiếp tới Internet và có thể tạo phí ở cả gateway lẫn EIP.
+**Internet NAT Gateway** lets private VPC resources reach the Internet via **SNAT** and expose VPC services via **DNAT**. NAT performs **network address translation**, not caching. Outbound requests still traverse the Internet and can incur fees at both the gateway and the EIP.
 
-### 4.1. Phân tách phí instance, CU và EIP
+### 4.1. Separating Instance, CU, and EIP Fees
 
-Theo tài liệu Alibaba Cloud NAT Gateway cập nhật **26/10/2026**:
+Per Alibaba Cloud NAT Gateway docs updated **26/10/2026**:
 
-1. Internet NAT Gateway và VPC NAT Gateway theo cơ chế hiện hành có **instance fee** tính theo thời gian tồn tại và **CU fee** theo năng lực xử lý/lưu lượng.
-2. Từ **26/09/2025**, CU của NAT Gateway được tính theo **traffic xử lý trong giờ**, không còn lấy giá trị lớn nhất giữa số kết nối mới, kết nối đồng thời và dữ liệu như các tài liệu cũ. Luôn dùng tài liệu phù hợp thời điểm hóa đơn.
-3. Traffic xử lý cho CU tính **hai chiều inbound và outbound trước xử lý NAT** theo quy tắc sản phẩm; đơn vị meter được tài liệu mô tả theo **GiB** (1 GiB = 2^30 bytes), dù đôi khi tài liệu dùng chữ “GB”.
-4. EIP gắn Internet NAT có **cơ chế tính phí riêng**: public IP retention/configuration theo điều kiện và Internet outbound data transfer hoặc bandwidth.
-5. Một số mô hình NAT có tài nguyên plan/kiểu dự phòng AZ khác nhau; kiểm tra điều kiện region, instance type và scope được khấu trừ.
+1. Internet NAT Gateways and VPC NAT Gateways currently incur an **instance fee** by lifetime and a **CU fee** by processed traffic/capacity.
+2. Since **26/09/2025**, NAT Gateway CU is calculated from **hourly processed traffic**, no longer taking the maximum of new connections, concurrent connections, and data volume as older docs described. Always match rules to the bill's date.
+3. Processed traffic for CU counts **both inbound and outbound traffic prior to NAT translation** per product rules; docs express the unit in **GiB** (1 GiB = 2^30 bytes), though occasionally "GB" appears in text.
+4. EIPs attached to Internet NAT follow **their own billing**: public IP retention/config fees as applicable plus Internet outbound data transfer or bandwidth.
+5. Some NAT models vary by resource plans or AZ redundancy; verify region, instance type, and plan offset scope.
 
-Mô hình **khái niệm** cho một khoảng thời gian:
+**Conceptual** model over a window:
 
 ```text
 C_NAT = instance_hours × P_NAT_instance_hour
@@ -143,105 +143,105 @@ C_public_path = C_NAT
               + C_other_applicable_network_items
 ```
 
-Trong công thức, `processed_CU` phải tính theo meter thực tế và đơn vị Alibaba Cloud quy định; không lấy `Internet outbound bytes` thay cho `NAT processed bytes`. Cùng một luồng có thể có cả **phí CU xử lý ở NAT** và **phí Internet outbound ở EIP**; đây là hai loại phí của hai dịch vụ, không phải hóa đơn tự tính trùng.
+`processed_CU` must match Alibaba Cloud's exact meter and unit; never substitute `Internet outbound bytes` for `NAT processed bytes`. One flow can incur both **NAT processing CU** and **EIP Internet outbound**—two separate services billing distinct items, not duplicate billing.
 
-### 4.2. SNAT/DNAT và lỗi routing làm tăng tiền
+### 4.2. SNAT/DNAT and Routing Mistakes That Inflate Bills
 
-Với `order-api` trong ACK:
+For `order-api` on ACK:
 
-- Nếu pod gọi `https://api.payment.example` và route đi qua NAT, NAT xử lý traffic, EIP phục vụ đường public.
-- Nếu pod tải ảnh OSS **cùng region** nhưng dùng public endpoint rồi route qua NAT, có thể phát sinh khoản phí/traffic không cần thiết.
-- Nếu khách gọi API qua public ALB, request không mặc nhiên đi qua Internet NAT dành cho outbound pod.
-- Nếu có nhiều NAT gateways hoặc DNAT rules không dùng nữa, **instance fee vẫn có thể phát sinh khi resource còn tồn tại**, ngay cả lúc traffic thấp.
+- Pods calling `https://api.payment.example` via NAT incur NAT processing plus EIP public outbound.
+- Pods reading **same-region** OSS via public endpoints routed through NAT incur unnecessary gateway/egress fees.
+- Customers calling public ALB do not hit the pod-outbound Internet NAT Gateway by default.
+- Unused NAT gateways or stale DNAT rules keep accruing **instance fees while existing**, even with low traffic.
 
-Nên lập bảng `source subnet → destination → route table → NAT/EIP → actual endpoint`. Với ACK, còn phải kiểm tra CNI, node/pod route và các đường egress từ sidecar, telemetry collector, image pull, worker.
+Map `source subnet → destination → route table → NAT/EIP → actual endpoint`. On ACK, check CNI, node/pod routing, and egress from sidecars, telemetry collectors, image pulls, and workers.
 
-### 4.3. Phương án tối ưu NAT
+### 4.3. NAT Optimization Options
 
-| Biện pháp | Phần phí có thể giảm | Điều kiện an toàn |
+| Measure | Fees Reduced | Safety Preconditions |
 | --- | --- | --- |
-| Dùng OSS internal endpoint khi nguồn và bucket cùng region | Traffic đi public EIP/NAT, OSS Internet egress trong luồng đó | Endpoint nội bộ thực sự được sử dụng, SDK/DNS/region đúng |
-| Dùng internal/private endpoint tới RDS, Tair và cloud API khi được hỗ trợ | Public path và các kết nối Internet không cần thiết | Network policy, RAM và dịch vụ hỗ trợ |
-| Gộp hoặc xóa NAT rỗi đúng lúc | Instance fee | Không có subnet/DR route/DNAT phụ thuộc, vẫn giữ HA |
-| Giảm polling/outbound retries vô ích | NAT processed CU, EIP traffic, connection pressure | Có caching, backoff/jitter và SLO |
-| Nén payload/giảm log upload ra ngoài | Bytes được NAT xử lý và Internet outbound | Không đổi tính đúng, kiểm tra CPU/latency |
-| Phân biệt kết nối lâu và ngắn | Connection churn, overhead TCP/TLS | Không giữ socket vô hạn gây resource exhaustion |
-| Mua NAT resource plan khi ổn định | Đơn giá hiệu dụng của mục được plan bao phủ | Region/scope, hết hạn và usage vượt plan |
-| Tách môi trường/tenant chi phí lớn | Dễ chargeback và bảo vệ quota | Không nhân đôi NAT/route vô ích hoặc làm tăng chi phí tổng |
+| Use OSS internal endpoint when caller and bucket share region | Public EIP/NAT traffic, OSS Internet egress on that path | Confirm internal endpoint is used, SDK/DNS/region match |
+| Use internal/private endpoints for RDS, Tair, cloud APIs where supported | Public paths and unnecessary Internet hops | Network policies, RAM, service support |
+| Consolidate or remove verified idle NATs | Instance fees | No dependent subnets/DR routes/DNATs; HA preserved |
+| Cut wasteful polling and outbound retries | NAT processed CU, EIP traffic, connection load | Caching, backoff/jitter, SLO checks |
+| Compress payloads / avoid shipping debug logs externally | Bytes processed by NAT and Internet outbound | Preserves correctness; check CPU/latency |
+| Tune persistent vs. short connections | Connection churn, TCP/TLS overhead | Avoid unbounded open sockets exhausting resources |
+| Buy NAT resource plans when steady | Effective rate of covered items | Region/scope, expiration, overage |
+| Isolate high-spend environments/tenants | Easier chargeback and quota isolation | Avoid needlessly duplicating NATs and raising total cost |
 
-**Không tối ưu bằng cách cho pod private có public EIP riêng hàng loạt** mà chưa đánh giá phí IP/EIP, bảo mật, khả năng audit và operational complexity. Một cách bỏ NAT có thể làm hóa đơn NAT giảm nhưng phí EIP hoặc rủi ro an ninh tăng.
+**Never replace NAT by slapping public EIPs onto every private pod** without weighing EIP fees, security posture, auditability, and operational complexity. Dropping NAT can inflate EIP bills and security risk.
 
-### 4.4. Ví dụ giả định về NAT CU
+### 4.4. Hypothetical NAT CU Example
 
-Trong một giờ, NAT xử lý **60 GiB outbound** và **40 GiB inbound** (theo meter xử lý):
+In one hour, NAT processes **60 GiB outbound** and **40 GiB inbound** (per processing meter):
 
 ```text
 NAT processed traffic = 60 + 40 = 100 GiB
 NAT CU in this simplified example ≈ 100 CUs
 ```
 
-Phí CU ước bằng `100 × price_per_CU` ở giá và loại instance tương ứng. **Không** tính 60 CU chỉ vì doanh nghiệp quen gọi `egress` là outbound Internet. Ngược lại, hóa đơn EIP pay-by-data-transfer theo quy tắc outbound được đo độc lập, có thể không đúng 60 GiB vì packet/path/meter khác.
+Estimated CU fee equals `100 × price_per_CU` for that rate and tier. **Do not** compute 60 CUs merely because "egress" colloquially means outbound. Meanwhile, the pay-by-data-transfer EIP bills outbound independently and may not equal exactly 60 GiB due to packet/path/metering differences.
 
-## 5. EIP, Internet Shared Bandwidth và Cloud Data Transfer
+## 5. EIP, Internet Shared Bandwidth, and Cloud Data Transfer
 
-### 5.1. Phương thức tính phí EIP
+### 5.1. EIP Billing Modes
 
-Elastic IP Address (EIP) cung cấp public IPv4 gắn với ECS, NAT hoặc load balancer theo hỗ trợ. Các lựa chọn thường gặp:
+Elastic IP Address (EIP) supplies a public IPv4 attachable to supported ECS, NAT, or load balancers. Common options:
 
-- **Pay-by-data-transfer:** trả theo lượng **outbound Internet data transfer**; inbound Internet thường không tính theo meter outbound EIP. Ngoài traffic, có thể có **EIP configuration/public IP retention fee** tùy tình trạng liên kết/loại resource.
-- **Pay-by-bandwidth:** trả theo cấu hình băng thông/điều kiện sản phẩm, có thể có phí giữ EIP, thích hợp với lưu lượng ổn định ở một số tình huống.
-- **Internet Shared Bandwidth:** dùng chung tài nguyên băng thông công cộng theo nhóm EIP được hỗ trợ; cần so billing mode và bandwidth peak để xác định lợi ích.
-- **Cloud Data Transfer (CDT):** dịch vụ hợp nhất một số bill data transfer của các sản phẩm được hỗ trợ, không phải công cụ tăng băng thông vật lý.
+- **Pay-by-data-transfer:** bills by **outbound Internet data transfer**; inbound Internet is normally free under EIP outbound metering. May also incur **EIP configuration/retention fees** depending on binding status/resource type.
+- **Pay-by-bandwidth:** bills by configured bandwidth capacity and duration, plus retention fees if applicable; suited to steady traffic near a cap.
+- **Internet Shared Bandwidth:** pools public bandwidth across supported EIPs; evaluate billing modes and concurrent peaks.
+- **Cloud Data Transfer (CDT):** consolidates data transfer billing across eligible products; it is not a physical bandwidth booster.
 
-Các nguồn đều phải được kiểm tra bằng **instance/billing mode cụ thể**. Tài liệu CDT năm 2026 mô tả một số lượng lưu lượng miễn phí và đơn giá bậc thang theo region/sản phẩm đủ điều kiện, nhưng không được mặc định mọi tài khoản/instance có cùng miễn phí hoặc chuyển được giữa mode tính phí. Một số sản phẩm yêu cầu chuyển/upgrade sang CDT và **không thể đảo ngược** theo quy định hiện hành; cần review trước khi chuyển.
+Verify against the **exact instance/billing mode**. 2026 CDT docs describe regional free quotas and tiered pricing for eligible products/regions, yet never assume every account/instance gets the same free tier or can switch modes freely. Upgrading certain products to CDT **may be irreversible** under current rules; review before switching.
 
-### 5.2. Chọn pay-by-data-transfer hay pay-by-bandwidth
+### 5.2. Choosing Pay-by-Data-Transfer vs. Pay-by-Bandwidth
 
-| Mẫu traffic | Lựa chọn cần cân nhắc | Cách đánh giá |
+| Traffic Pattern | Option to Evaluate | How to Assess |
 | --- | --- | --- |
-| Traffic thấp, biến động mạnh | Pay-by-data-transfer | Tổng GB, giá bậc và quota, không trả băng thông dư |
-| Traffic liên tục gần một peak ổn định | Pay-by-bandwidth hoặc Shared Bandwidth | Chi phí băng thông cam kết vs GB thật, SLA và giới hạn |
-| Nhiều EIP có đỉnh tải xen kẽ | Shared Bandwidth có thể hiệu quả | Đo tổng peak **đồng thời**, không chỉ cộng max từng EIP |
-| Nhiều sản phẩm đủ điều kiện cùng region | CDT tiered pricing/resource plan có thể giảm phí | Kiểm tra hỗ trợ/meter, chuyển billing mode và quy tắc khấu trừ |
-| Traffic chủ yếu nội bộ/VPC | Thiết kế private route trước khi chọn EIP | Không trả phí Internet cho luồng vốn có thể đi private |
+| Low, bursty traffic | Pay-by-data-transfer | Total GB, tiers, quotas; avoid paying for idle bandwidth |
+| Steady traffic near a consistent peak | Pay-by-bandwidth or Shared Bandwidth | Committed bandwidth cost vs. actual GB, SLA, caps |
+| Multiple EIPs with staggered peaks | Shared Bandwidth often helps | Measure **concurrent** aggregate peak, not sum of individual maxes |
+| Many eligible products in one region | CDT tiered pricing/resource plans | Check support/metering, mode switch, deduction rules |
+| Mostly internal/VPC traffic | Fix private routing before sizing EIP | Never pay Internet fees for intra-cloud traffic |
 
-### 5.3. Lưu lượng theo chiều: đừng nhầm
+### 5.3. Traffic Direction: Do Not Confuse
 
-Ví dụ client tải 1 GiB dữ liệu **từ Internet vào ECS** qua EIP, sau đó ECS gửi 100 MiB kết quả ra Internet. Với EIP pay-by-data-transfer, meter tính outbound của EIP thường dựa trên **100 MiB gửi ra**, không cộng 1 GiB inbound thành Internet outbound. Tuy nhiên request có thể tạo traffic trên các dịch vụ khác và có chi phí khác (storage, NAT processed CU khi qua NAT...).
+Suppose a client uploads 1 GiB **from Internet into ECS** via EIP, and ECS returns a 100 MiB response. Under EIP pay-by-data-transfer, EIP outbound metering normally counts **the 100 MiB sent out**, not 1.1 GiB. Yet that request still creates load elsewhere (storage, NAT processed CU if passing NAT).
 
-**Ngoại lệ:** một số dịch vụ/thành phần CDN, GA, cross-region có meter “dominant direction” hoặc dạng riêng, vì vậy không áp mệnh đề “chỉ outbound luôn tính phí” cho mọi network SKU của Alibaba Cloud.
+**Exception:** certain CDN, GA, and cross-region services meter "dominant direction" or special rules—never apply "only outbound bills" blindly to every Alibaba Cloud network SKU.
 
-### 5.4. CDT không phải một loại gateway
+### 5.4. CDT Is Not a Network Gateway
 
-Cloud Data Transfer **ghi nhận và tính phí dữ liệu theo chính sách**, không tạo một “đường đi mới” thay Internet NAT hoặc ALB. Chuyển sang CDT chỉ thay cơ chế bill cho sản phẩm đủ điều kiện, không tự tối ưu số byte ứng dụng truyền hoặc sửa vấn đề bảo mật.
+Cloud Data Transfer **meters and bills traffic per policy**; it does not create a new network path replacing Internet NAT or ALB. Switching to CDT alters billing mechanics for eligible services without reducing bytes sent by your app or fixing security bugs.
 
-Tài liệu CDT cập nhật năm 2026 nêu:
+2026 CDT docs note:
 
-- Internet transfers được tính theo vùng/nhóm dịch vụ đủ điều kiện, với các tier tùy quy định.
-- Cross-region transfers có thể được tính riêng, không nhất thiết được hưởng tier Internet.
-- Pay-by-bandwidth instances không tự động dùng quota Internet của mode pay-by-data-transfer.
-- Sau khi service được bật/upgrade billing CDT, việc hoàn tác có thể bị hạn chế.
+- Internet transfers aggregate by region/eligible product group under tiered rules.
+- Cross-region transfers are billed separately and do not automatically use Internet tiers.
+- Pay-by-bandwidth instances do not automatically consume pay-by-data-transfer free Internet quotas.
+- Once a service upgrades/enables CDT billing, reverting may be restricted.
 
-Vì vậy một dự án có nhiều NAT/EIP/ECS/CLB cần **đối chiếu Product → Billing item → Mode** thay vì chỉ nhìn tên CDT trên hóa đơn.
+Projects using multiple NATs/EIPs/ECS/CLBs must trace **Product → Billing item → Mode** rather than reacting solely to the CDT label on the bill.
 
-## 6. ALB: instance fee, LCU và Internet egress
+## 6. ALB: Instance Fee, LCU, and Internet Egress
 
-**Application Load Balancer (ALB)** là bộ cân bằng tải Layer 7 cho HTTP/HTTPS, hỗ trợ rule/routing và nhiều tính năng ứng dụng. Phí ALB pay-as-you-go theo tài liệu cập nhật **20/08/2026** có ba nhóm chính:
+**Application Load Balancer (ALB)** is a Layer 7 HTTP/HTTPS load balancer supporting rich routing rules. Pay-as-you-go ALB billing per docs updated **20/08/2026** has three components:
 
-1. **Instance fee** theo edition và số giờ tồn tại.
-2. **Load Balancer Capacity Unit (LCU) fee** theo mức tài nguyên sử dụng trong giờ.
-3. **Internet data transfer fee** qua EIP liên kết khi là **public ALB**. Private ALB không có phần Internet traffic này, nhưng vẫn có instance fee và LCU.
+1. **Instance fee** by edition and active hours.
+2. **Load Balancer Capacity Unit (LCU) fee** by hourly resource consumption.
+3. **Internet data transfer fee** via attached EIP for **public ALBs**. Private ALBs skip public Internet transfer fees while still incurring instance and LCU fees.
 
-### 6.1. Cách tính LCU: lấy chiều lớn nhất, không cộng bốn chiều
+### 6.1. How LCU Works: Maximum Dimension, Not Sum of Four
 
-ALB tính LCU theo bốn dimensions:
+ALB evaluates LCU across four dimensions:
 
-- **New connections**: số kết nối mới mỗi giây.
-- **Concurrent connections**: số kết nối đang duy trì.
-- **Processed data**: lượng dữ liệu được ALB xử lý.
-- **Rule evaluations**: số lần/chi phí đánh giá các routing rules theo phương pháp sản phẩm.
+- **New connections:** new connections per second.
+- **Concurrent connections:** active concurrent connections.
+- **Processed data:** bytes processed by ALB.
+- **Rule evaluations:** routing rule evaluations per product formula.
 
-Mô hình:
+Model:
 
 ```text
 LCUs_for_an_hour = max(
@@ -256,67 +256,67 @@ C_ALB_hour = instance_fee_hour
            + public_EIP_Internet_egress_fee_if_applicable
 ```
 
-**Không tính** `LCU_new + LCU_concurrent + LCU_bytes + LCU_rules` như bốn phí cộng thêm. Một dimension có mức cao nhất là cơ sở tính LCU trong mô hình đã mô tả; khi tối ưu dimension không phải nút chi phối, phí LCU **có thể không giảm ngay**.
+**Do not sum** `LCU_new + LCU_concurrent + LCU_bytes + LCU_rules` as four additive charges. The highest single dimension sets LCU for that hour in this model; optimizing a non-dominant dimension **may leave LCU charges unchanged**.
 
-Ví dụ một giờ có `LCUs_new = 4`, `LCUs_concurrent = 6`, `LCUs_bytes = 3` và `LCUs_rules = 2`:
+Example hour with `LCUs_new = 4`, `LCUs_concurrent = 6`, `LCUs_bytes = 3`, and `LCUs_rules = 2`:
 
 ```text
 Billable ALB LCUs for the hour = max(4, 6, 3, 2) = 6
 ```
 
-Khi giảm new connections từ 4 xuống 2 nhưng concurrent connections vẫn 6, billable LCUs **vẫn 6**. Muốn giảm tiền phải biết dimension nào cao nhất tại từng giờ; **không suy từ một counter chung**.
+Cutting new connections from 4 to 2 while concurrent connections stay 6 leaves billable LCUs at **6**. To cut bills, identify which dimension dominates each hour rather than guessing from one aggregate counter.
 
-### 6.2. Tối ưu theo dimension đang chi phối
+### 6.2. Optimizing the Dominant Dimension
 
-| Dimension/chi phí | Nguyên nhân tăng | Phương án điều tra/tối ưu |
+| Dimension / Fee | Why It Rises | Investigation / Optimization |
 | --- | --- | --- |
-| New connections | Client tạo TCP/TLS mới liên tục, keep-alive bị vô hiệu | Kiểm tra keep-alive/HTTP2, timeout, connection pooling, bot traffic |
-| Concurrent connections | WebSocket, streaming, idle timeout, session lâu | Điều chỉnh thời gian giữ kết nối phù hợp SLO và nhu cầu |
-| Processed bytes | Payload quá lớn, response chưa nén, ảnh đi qua API | Compression khi phù hợp, đưa static asset qua CDN/OSS |
-| Rule evaluations | Quá nhiều listener/path/header rules và traffic match phức tạp | Gom rule hợp lý, bỏ rule rác, kiểm tra precedence và security |
-| Instance fee | ALB rỗi còn tồn tại, preview/test ALB không dọn | Inventory ALB theo owner, lifecycle cleanup sau approval |
-| Public Internet egress | API trả payload nặng, bot scraping, client tải file qua ALB | Giảm payload, cache nội dung hợp lệ, tách static asset qua CDN |
+| New connections | Clients constantly open new TCP/TLS connections; keep-alive disabled | Check keep-alive/HTTP2, timeouts, connection pooling, bot traffic |
+| Concurrent connections | WebSockets, streaming, long idle timeouts, sticky sessions | Tune idle timeouts to match SLOs and real app needs |
+| Processed bytes | Oversized payloads, uncompressed responses, images flowing through API | Enable safe compression; offload static assets to CDN/OSS |
+| Rule evaluations | Proliferating listener/path/header rules and complex regex matching | Consolidate rules, purge dead rules, check precedence and security |
+| Instance fee | Idle ALBs, uncleaned preview/test ALBs | Inventory ALBs by owner; clean up after approval |
+| Public Internet egress | Heavy API payloads, bot scraping, file downloads proxied via ALB | Trim payloads, cache valid content, serve static files via CDN |
 
-**Giảm kết nối không được phá SLO.** Timeout rất thấp có thể tăng new-connection churn; timeout quá dài có thể giữ quá nhiều concurrent connections. Thay đổi phải dựa trên meter chi phối, đo p95 và thất bại TLS/connection sau rollout.
+**Connection tuning must not break SLOs.** Overly aggressive timeouts increase new-connection churn; overly long timeouts hold concurrent connections. Base edits on the dominant meter and monitor p95 plus TLS/connection errors post-rollout.
 
-### 6.3. ALB Resource Plans và reserved LCUs
+### 6.3. ALB Resource Plans and Reserved LCUs
 
-Alibaba Cloud có **ALB resource plans** dùng để khấu trừ phần phí instance và LCU theo điều kiện sản phẩm; chúng **không khấu trừ Internet data transfer EIP**. Một số cấu hình ALB LCU reservation có quy tắc riêng: phần LCU đã đặt trước không được khấu trừ bởi resource plan, chỉ phần usage vượt reserved capacity mới có thể dùng plan theo hỗ trợ.
+Alibaba Cloud offers **ALB resource plans** offsetting instance and LCU fees per product terms; they **do not offset EIP Internet data transfer**. Reserved LCU configurations follow specific rules: pre-reserved LCUs are not offset by resource plans, and plans offset only overage beyond reserved capacity where supported.
 
-Không mua resource plan chỉ vì hóa đơn ALB cao: trước tiên kiểm tra tăng do **LCU/instance** hay do **Internet egress**. Nếu phần lớn phí nằm ở EIP, mua ALB resource plan sẽ không tự giải quyết phần phí đó.
+Do not buy an ALB resource plan blindly just because ALB-related spend is high: check first whether the cost sits in **LCU/instance** or **Internet egress**. If EIP dominates, an ALB resource plan won't fix it.
 
-### 6.4. ALB, NLB và CLB không dùng chung bảng tính
+### 6.4. ALB, NLB, and CLB Do Not Share One Pricing Sheet
 
-| Sản phẩm | Loại tải phổ biến | Lưu ý về bill và tối ưu |
+| Product | Typical Traffic | Billing and Optimization Notes |
 | --- | --- | --- |
-| **ALB** | HTTP/HTTPS L7, header/path routing | Instance + LCU + EIP egress; LCU theo bốn dimensions |
-| **NLB** | TCP/UDP/TLS Layer 4 | Pricing/LCU và thuộc tính mạng riêng; cần tra tài liệu NLB |
-| **CLB** | Legacy TCP/UDP/HTTP/HTTPS | Có thể có instance, LCU hoặc specification, public IP, bandwidth/data transfer theo mode và thời điểm |
+| **ALB** | L7 HTTP/HTTPS, header/path routing | Instance + LCU + EIP egress; LCU takes max of four dimensions |
+| **NLB** | L4 TCP/UDP/TLS | Separate LCU/network specs; consult NLB docs |
+| **CLB** | Legacy TCP/UDP/HTTP/HTTPS | May bill instance, LCU or spec, public IP, bandwidth/data transfer by mode/vintage |
 
-Đổi CLB sang ALB hoặc NLB chỉ vì nghe “rẻ hơn” có thể làm mất tính năng, thay health checks, public IP/DNS, throughput hoặc gây downtime. Cần so **tổng chi phí và đặc tính nghiệp vụ**, chạy canary và kiểm thử đường về trước khi migration.
+Migrating CLB to ALB or NLB solely because it "sounds cheaper" risks dropping features, altering health checks, changing public IPs/DNS, or causing downtime. Compare **total cost and functional parity**, run canaries, and keep rollback paths.
 
-### 6.5. ALB trong ACK và tài nguyên rò rỉ
+### 6.5. ALB in ACK and Leaked Resources
 
-Kubernetes Service/Ingress và controller của ACK có thể tạo hoặc tham chiếu ALB/CLB tùy cấu hình. Khi xóa deployment/Ingress, phải xác minh load balancer, listener, server group, EIP và DNS/rule đã được giải phóng hoặc vẫn còn phục vụ workload khác. Không tự động xóa ALB vì “không có pod” nếu nhiều namespace đang dùng chung nó.
+Kubernetes Services/Ingresses and ACK controllers may create or bind ALBs/CLBs depending on config. When deleting Deployments/Ingresses, verify whether load balancers, listeners, server groups, EIPs, and DNS records were freed or remain shared by other workloads. Never delete an ALB just because "no pods matched" if multiple namespaces share it.
 
-Nếu gom nhiều dịch vụ vào ALB dùng chung, tiết kiệm instance fee có thể đổi lấy **blast radius**, coupling của routing rules, giới hạn LCU chung và việc khó phân bổ chi phí. Cần cân bằng isolation và tổng chi phí.
+Packing many services onto one shared ALB saves instance fees at the cost of **blast radius**, coupled routing rules, shared LCU limits, and harder cost allocation. Balance isolation against total spend.
 
-## 7. CDN: tối ưu phân phối nội dung, không chỉ bật cache
+## 7. CDN: Optimizing Content Delivery, Not Just Turning On Cache
 
-**Content Delivery Network (CDN)** lưu bản sao nội dung phù hợp trên POP gần người dùng. Khi cache hit, edge phục vụ request mà không truy cập origin, giúp giảm độ trễ và origin load. Khi cache miss hoặc nội dung hết hạn, edge có thể fetch lại từ OSS/ALB/ECS origin.
+**Content Delivery Network (CDN)** caches eligible content on edge POPs close to users. On cache hits, edges respond without touching origin, lowering latency and origin load. On cache misses or expirations, edges fetch from OSS/ALB/ECS origins.
 
-### 7.1. Phí CDN bao gồm những gì?
+### 7.1. What Makes Up a CDN Bill?
 
-Tài liệu Alibaba Cloud CDN cập nhật **19/10/2026** mô tả:
+Per Alibaba Cloud CDN docs updated **19/10/2026**:
 
-- **Basic service:** có thể tính theo outbound edge data transfer hoặc peak bandwidth tùy billing method/region và hình thức mua.
-- **Value-added services:** HTTPS requests, QUIC, real-time log delivery và các tính năng được bật phù hợp. Không mặc định “CDN chỉ tính theo GB”.
-- **Resource plans:** chỉ bù trừ các loại usage đủ điều kiện, khi vượt plan/hết hạn có thể chuyển pay-as-you-go.
-- **DCDN/Edge Security Acceleration:** cách tính phí riêng cho dynamic acceleration; không lấy bảng phí CDN static áp cho DCDN.
+- **Basic service:** billed by edge outbound data transfer or peak bandwidth depending on billing method/region and purchase option.
+- **Value-added services:** HTTPS requests, QUIC, real-time log delivery, and enabled add-ons. Never assume "CDN only bills per GB."
+- **Resource plans:** offset only eligible usage types; excess or expired usage reverts to pay-as-you-go.
+- **DCDN/Edge Security Acceleration:** separate pricing for dynamic acceleration; never apply static CDN tables to DCDN.
 
-**Origin traffic:** nếu origin là OSS, các request CDN lấy nội dung từ OSS có thể tạo **OSS origin traffic fee** cùng phí CDN edge. Nếu origin là ALB/ECS, cần xác định đường truyền và meter outbound tương ứng. Cache hit giúp giảm origin load nhưng không làm CDN edge delivery miễn phí.
+**Origin traffic:** with an OSS origin, CDN fetches from OSS can incur **OSS origin traffic fees** alongside CDN edge fees. With ALB/ECS origins, check path and outbound metering. Cache hits reduce origin load without making CDN edge delivery free.
 
-### 7.2. Hai loại cache hit ratio
+### 7.2. Two Cache Hit Ratios
 
 ```text
 request_hit_ratio = cache_hit_requests / total_CDN_requests
@@ -324,39 +324,39 @@ request_hit_ratio = cache_hit_requests / total_CDN_requests
 byte_hit_ratio ≈ (edge_bytes - origin_fetch_bytes) / edge_bytes
 ```
 
-Theo Alibaba Cloud, **byte hit ratio** rất quan trọng để đánh giá phần tải origin được giảm. Công thức giản lược thứ hai cần dùng đúng meter, cùng khoảng thời gian và điều chỉnh khi có prefetch, byte-range, compression, tiered cache hoặc phương pháp thống kê đặc thù. Request hit ratio và byte hit ratio **không giống nhau**: 9 trên 10 request nhỏ hit cache vẫn có thể có 1 video lớn miss, khiến phần lớn bytes đi về origin.
+Per Alibaba Cloud, **byte hit ratio** is critical for measuring origin-offload effectiveness. The simplified second formula requires matching meters, identical windows, and adjustments for prefetching, byte-ranges, compression, tiered caching, or platform reporting definitions. Request hit ratio and byte hit ratio **are not identical**: 9 out of 10 tiny requests hitting cache alongside 1 large video miss still pushes most bytes to origin.
 
-Ví dụ: CDN phục vụ 2.000 GB cho khách, origin fetch 400 GB; byte hit ratio xấp xỉ `(2.000 - 400)/2.000 = 80%`. Nếu cải thiện lên 95% dưới cùng traffic distribution, origin fetch lý thuyết còn `2.000 × 5% = 100 GB`, giảm khoảng **300 GB**. Phí CDN delivery 2.000 GB **không tự giảm** nếu số byte khách tải không đổi; khoản giảm chủ yếu có thể đến từ origin fee, backend work và đường mạng fetch.
+Example: CDN delivers 2,000 GB to clients while fetching 400 GB from origin; byte hit ratio is roughly `(2,000 - 400)/2,000 = 80%`. Raising it to 95% under the same traffic theoretically cuts origin fetch to `2,000 × 5% = 100 GB`, saving roughly **300 GB**. The 2,000 GB CDN edge delivery fee **does not drop** if client downloads stay flat; savings accrue mainly on origin fees, backend compute, and origin network hops.
 
-### 7.3. Những nguyên nhân cache hit thấp
+### 7.3. Causes of Low Cache Hit Ratio
 
-| Nguyên nhân | Hệ quả | Hướng xử lý |
+| Cause | Consequence | Fix |
 | --- | --- | --- |
-| TTL quá ngắn, mọi file nhanh hết hạn | Origin fetch nhiều | Chọn Cache-Control/TTL theo vòng đời dữ liệu |
-| Ảnh được tạo với query string ngẫu nhiên | Cache key phân mảnh, cùng nội dung có nhiều key | Chuẩn hóa cache key nếu an toàn và nội dung tương đương |
-| URL version không bất biến, purge liên tục | Miss tăng, chi phí origin tăng | Dùng content-hash filenames cho static assets |
-| Response có `no-store` hoặc header cấm cache | POP không lưu theo chính sách | Chỉ bỏ cấm cache với tài nguyên công khai phù hợp |
-| Vary theo Cookie/User-Agent quá nhiều | Cache phân mảnh | Giảm biến thể chỉ khi không rò rỉ nội dung cá nhân |
-| Nội dung có signed URL/token riêng từng user | Cache khó dùng chung | Thiết kế authorization tại edge/origin và cache key an toàn |
-| Request malware/bot/scraping | CDN requests/bytes tăng không tạo giá trị | WAF/rate limit/anti-bot theo chính sách |
-| Nội dung vốn động/personalized | Cache sai có nguy cơ lộ dữ liệu | Để origin xử lý hoặc dùng edge rules riêng được kiểm thử |
+| TTL too short; files expire rapidly | Heavy origin fetches | Tune `Cache-Control`/TTL to content lifecycle |
+| Images requested with random query strings | Fragmented cache keys for identical content | Normalize cache keys if safe and content matches |
+| Non-immutable URLs; frequent purges | Higher misses and origin cost | Use content-hashed filenames for static assets |
+| `no-store` or cache-blocking headers | POPs skip caching per policy | Relax restrictions only for genuinely public assets |
+| Varying on `Cookie` or `User-Agent` excessively | Cache fragmentation | Reduce variants only without leaking personalized content |
+| Per-user signed URLs/tokens | Hard to share cached objects | Handle auth at edge/origin with safe cache keys |
+| Bots/scrapers/malware floods | Pointless CDN requests/bytes | Apply WAF/rate limits/anti-bot per policy |
+| Dynamic/personalized payloads | Wrong caching risks data leaks | Let origin serve or use thoroughly tested edge rules |
 
-**Không tăng TTL mù quáng.** Hóa đơn origin giảm nhưng khách có thể nhận giá tồn kho cũ, ảnh đã xóa, dữ liệu tenant khác hoặc thông tin nhạy cảm. Phân loại cache **public static** và **private/user-specific** là bước bắt buộc.
+**Never raise TTLs blindly.** Origin bills drop while users see stale prices/inventory, deleted images, another tenant's data, or sensitive leaks. Classifying **public static** vs. **private/user-specific** assets is mandatory.
 
-### 7.4. Gợi ý cache policy theo loại tài nguyên
+### 7.4. Cache Policy Guidelines by Asset Type
 
-| Tài nguyên | Cách cache thường phù hợp | Điều phải bảo vệ |
+| Asset | Typical Appropriate Caching | What to Protect |
 | --- | --- | --- |
-| JS/CSS có hash trong filename | TTL dài, version bất biến | Build thay file mới khi phát hành |
-| Logo/ảnh sản phẩm công khai | TTL tương đối dài + purge/version khi cập nhật | Quyền publish và độ tươi nội dung |
-| API catalog không nhạy cảm | TTL ngắn có kiểm soát, có thể cache theo key | Stale pricing/inventory |
-| Giỏ hàng/đơn hàng user | Không shared-cache theo user một cách vô thức | Authentication, authorization và tenant isolation |
-| Signed file download | Theo policy ký URL và cache key đã xét bảo mật | Không để edge trả file cho người chưa được phép |
-| Live/real-time dữ liệu thường xuyên đổi | Cân nhắc DCDN hoặc không cache | Độ trễ và chi phí dịch vụ tương ứng |
+| Content-hashed JS/CSS | Long TTL, immutable versions | Builds emit new filenames on every release |
+| Public logos/product images | Moderately long TTL + purge/version on updates | Publish permissions and freshness |
+| Non-sensitive catalog APIs | Short controlled TTL, keyed safely | Stale pricing/inventory |
+| User carts/orders | Never shared-cache blindly across users | AuthN, AuthZ, and tenant isolation |
+| Signed file downloads | Follow URL-signing and security-reviewed cache key policy | Never serve unauthorized users from edge |
+| Rapidly changing live data | Consider DCDN or bypass cache | Freshness and corresponding service fees |
 
-### 7.5. CDN không luôn rẻ hơn direct serving
+### 7.5. CDN Is Not Always Cheaper Than Direct Serving
 
-Với file nhỏ, ít người dùng và tỷ lệ cache miss cao, CDN có thể bổ sung phí edge/request trong khi origin vẫn trả hầu hết nội dung. Với nội dung static phổ biến, CDN thường giảm origin bytes và tải ứng dụng. Quyết định phải dựa vào **tổng chi phí**:
+For tiny files, sparse users, and high miss rates, CDN adds edge/request fees while origin still serves most content. For popular static files, CDN typically cuts origin bytes and backend load. Base decisions on **total cost**:
 
 ```text
 C_static_with_CDN =
@@ -372,78 +372,78 @@ C_static_direct =
   + C_other_direct_path_charges
 ```
 
-Không cộng lại origin bytes vào CDN edge bytes như thể đó là cùng một usage. Đây là hai chặng được sản phẩm khác nhau đo và có thể có hai khoản phí; giữ tách biệt để tính tiền và đánh giá tiết kiệm.
+Never add origin bytes into CDN edge bytes as if they were one usage pool. They are two separate hops metered by distinct products; track them separately when summing bills and measuring savings.
 
-## 8. Egress tối ưu từ kiến trúc: private endpoints và region placement
+## 8. Architectural Egress Optimization: Private Endpoints and Region Placement
 
-### 8.1. OSS internal endpoint cùng region
+### 8.1. Same-Region OSS Internal Endpoints
 
-Alibaba Cloud có endpoint OSS nội bộ dạng:
+Alibaba Cloud provides internal OSS endpoints shaped like:
 
 ```text
 oss-<region-id>-internal.aliyuncs.com
 <bucket-name>.oss-<region-id>-internal.aliyuncs.com
 ```
 
-Ví dụ một app ECS/ACK ở `cn-hangzhou` truy cập bucket OSS cùng region qua `oss-cn-hangzhou-internal.aliyuncs.com`; theo tài liệu OSS, đường internal **không phát sinh phí outbound Internet traffic cho phần truy cập đó**, nhưng các phí request/storage và thao tác OSS vẫn có thể áp dụng.
+For example, an ECS/ACK app in `cn-hangzhou` accessing a same-region bucket via `oss-cn-hangzhou-internal.aliyuncs.com` avoids **OSS outbound Internet traffic fees** on that path per OSS docs, though request/storage and operation fees still apply.
 
-Với `order-api` và OSS cùng `ap-southeast-1`, cấu hình SDK endpoint nội bộ tương ứng **nếu endpoint được hỗ trợ cho đường mạng đó**. Không chỉ sửa domain string rồi tin là đã tối ưu: cần kiểm tra DNS, route table, security policies, SDK request signing, bucket region và traffic metric thực tế.
+With `order-api` and OSS both in `ap-southeast-1`, configure the matching internal SDK endpoint **where supported by that network path**. Do not just change the string and assume optimization worked: verify DNS resolution, route tables, security policies, SDK signing, bucket region, and live traffic metrics.
 
-**Không dùng internal endpoint của một region từ client ngoài region rồi mong đây là đường miễn phí.** Theo tài liệu OSS, internal endpoint chủ yếu phù hợp cloud resources trong cùng region; cross-region/public traffic có quy tắc khác và có thể thất bại kết nối.
+**Never point an out-of-region client at one region's internal endpoint expecting a free route.** Per OSS docs, internal endpoints target cloud resources within the same region; cross-region/public calls follow different rules and will likely fail.
 
-### 8.2. Kiểm tra SDK và kết nối
+### 8.2. Verifying SDK and Connectivity
 
-Một ví dụ cấu hình **mang tính khái niệm** cho Spring Boot, không phải auto-configuration chuẩn của mọi OSS SDK:
+A **conceptual** Spring Boot configuration (not standard auto-configuration for every OSS SDK):
 
 ```yaml
 app:
   oss:
     region: ap-southeast-1
-    # Dùng endpoint nội bộ đúng region trên workload Alibaba Cloud cùng region.
+    # Use same-region internal endpoint for Alibaba Cloud workloads in the same region.
     endpoint: https://oss-ap-southeast-1-internal.aliyuncs.com
     bucket: commerce-static-private
 ```
 
-Ứng dụng phải sử dụng các giá trị này khi khởi tạo OSS client theo phiên bản SDK đang dùng. Ưu tiên **RAM role/STS** cho pod/ECS thay vì hardcode AccessKey; dùng bucket private và quyền đọc/ghi theo resource prefix. Không bật public-read bucket chỉ để bớt dùng NAT.
+Initialize the OSS client with these values per your SDK version. Prefer **RAM roles/STS** for pods/ECS instead of hardcoded AccessKeys; keep buckets private with prefix-scoped permissions. Never make buckets public-read merely to bypass NAT.
 
-Sau khi thay, kiểm tra:
+After changing, verify:
 
-1. API đọc/ghi OSS thành công bằng quyền đúng, không có AccessDenied.
-2. Endpoint thực tế được DNS giải thành internal route phù hợp, không bị proxy chuyển ra public.
-3. Traffic qua NAT/EIP giảm theo đúng luồng OSS, CloudMonitor không báo lỗi mạng.
-4. Latency và tỷ lệ lỗi không tăng; đã xác minh với object đủ lớn để nhận biết khác biệt.
-5. Khi fallback sang public endpoint do sự cố, có alert để biết **chi phí lẫn đường bảo mật** đã thay đổi.
+1. Read/write OSS API calls succeed with proper permissions and zero `AccessDenied`.
+2. DNS resolves the endpoint to an internal route rather than leaking through a public proxy.
+3. NAT/EIP traffic drops on that OSS path without CloudMonitor network errors.
+4. Latency and error rates stay flat or improve on representative object sizes.
+5. Alerts fire if anything falls back to public endpoints, flagging both **cost and security path** changes.
 
-### 8.3. Cross-region và đa AZ
+### 8.3. Cross-Region and Multi-AZ
 
-Traffic trong **cùng region** qua private endpoint thường khác Internet egress; nhưng cross-region replication, VPC peering/CEN hoặc Global Accelerator có thể có phí riêng. Không xem private address là “free” trong mọi kiến trúc.
+Same-region private endpoint traffic differs from Internet egress; however, cross-region replication, VPC peering/CEN, or Global Accelerator carry their own fees. Never treat every private IP as "free" in every topology.
 
-Không đặt app và dữ liệu ở hai region khác nhau chỉ vì một bên có ECS rẻ hơn. Tổng chi phí phải gồm:
+Never split application and data across two regions just because ECS looks cheaper in one. Total cost must weigh:
 
-- App compute và managed database/storage tại mỗi region;
-- cross-region transfer và backup/replication;
-- latency request và throughput nghiệp vụ;
-- egress Internet và CDN origin fetch;
-- availability/DR, tuân thủ nơi lưu dữ liệu và vận hành.
+- App compute and managed database/storage in each region;
+- cross-region transfer and backups/replication;
+- request latency and business throughput;
+- Internet egress and CDN origin fetches;
+- availability/DR, data residency laws, and operational overhead.
 
-**Điểm cân bằng:** co-location trong cùng region có thể giảm latency/egress, nhưng đừng đánh đổi yêu cầu DR, data residency hay HA để tiết kiệm vài phần trăm chi phí mạng.
+**Balance point:** same-region co-location cuts latency and egress, yet never sacrifice DR, data residency, or HA just to shave a few percent off networking.
 
-## 9. Bảng kiểm đường dữ liệu theo use case
+## 9. Data Path Checklist by Use Case
 
-| Luồng | Đường phù hợp để đánh giá | Phí cần kiểm chứng | Rủi ro thường gặp |
+| Flow | Path to Evaluate | Fees to Verify | Common Risks |
 | --- | --- | --- | --- |
-| Client → `order-api` công khai | HTTPS qua ALB/WAF, ACK private backend | ALB instance/LCU + public EIP/CDT, WAF | Mở trực tiếp pod/ECS để “tránh ALB” |
-| Pod ACK → RDS cùng region | RDS private endpoint, SG/RAM/DB auth | RDS/network theo SKU; tránh public egress | Dùng public RDS endpoint hoặc zone placement không phù hợp |
-| Pod ACK → OSS cùng region | OSS internal endpoint, private IAM | OSS requests/storage; tránh public outbound | SDK mặc định dùng public endpoint |
-| Pod ACK → payment API ngoài Internet | NAT + EIP hoặc kiến trúc approved | NAT instance/CU, EIP outbound/CDT | Retry storm, tốn bandwidth, thiếu allowlist |
-| Client → static files | CDN → OSS origin | CDN edge + request + OSS origin traffic | Hit ratio thấp, cache nhầm file private |
-| Tải file động theo user | Backend authorization/signed URL phù hợp | ALB/EIP hoặc OSS/CDN theo policy | CDN cache leak, signed URL quá dài hạn |
-| Cross-region DR replication | Kết nối được dịch vụ hỗ trợ, chọn region | Cross-region traffic, replication/storage | Coi traffic private là free |
-| Logs/telemetry export | SLS/ARMS/private endpoint khi hỗ trợ | Ingest/index/storage/network tương ứng | Export log debug lớn qua NAT tới bên ngoài |
+| Client → public `order-api` | HTTPS via ALB/WAF, private ACK backend | ALB instance/LCU + public EIP/CDT, WAF | Exposing pods/ECS directly to "skip ALB" |
+| ACK Pod → same-region RDS | RDS private endpoint, SG/RAM/DB auth | RDS/network per SKU; avoid public egress | Using public RDS endpoint or poor AZ placement |
+| ACK Pod → same-region OSS | OSS internal endpoint, private IAM | OSS requests/storage; avoid public outbound | SDK defaulting to public endpoint |
+| ACK Pod → Internet payment API | NAT + EIP or approved egress design | NAT instance/CU, EIP outbound/CDT | Retry storms, bandwidth bloat, missing allowlists |
+| Client → static files | CDN → OSS origin | CDN edge + requests + OSS origin traffic | Low hit ratio, accidentally caching private files |
+| User-specific file downloads | Backend AuthZ / short-lived signed URLs | ALB/EIP or OSS/CDN per policy | CDN cache leaks, overly long signed URLs |
+| Cross-region DR replication | Service-supported links, planned regions | Cross-region traffic, replication/storage | Assuming private links are free |
+| Logs/telemetry export | SLS/ARMS/private endpoints where supported | Ingest/index/storage/network per tier | Shipping verbose debug logs over NAT to external tools |
 
-## 10. Mô hình định lượng tổng hóa đơn mạng
+## 10. Quantitative Model for Total Network Spend
 
-Để so sánh các phương án, định nghĩa chi phí trên **một kỳ** (ví dụ một tháng) theo billable items không bị cộng sai:
+To compare designs cleanly, sum non-overlapping billable items over **one period** (e.g., one month):
 
 ```text
 C_total_network =
@@ -456,55 +456,55 @@ C_total_network =
   + C_cross_region_and_other_network
 ```
 
-Đây là **khung phân rã**, không phải công thức giá chính thức. Nếu một loại usage đã được bill dưới CDT thì không cộng lại một dòng EIP “giả định” cho **cùng một meter**. Ngược lại, NAT CU và EIP outbound là **hai billable items khác nhau** khi cùng một luồng đi qua cả hai sản phẩm.
+This is a **decomposition framework**, not an official pricing formula. If usage bills under CDT, do not add a duplicate "hypothetical" EIP line for **the same meter**. Conversely, NAT CU and EIP outbound are **two distinct billable items** when a flow passes through both.
 
-### 10.1. Ví dụ tháng giả định
+### 10.1. Hypothetical Monthly Example
 
-Giả sử tổ chức có các billable items sau. Đơn giá được đặt chỉ để thực hành cách tính, không đại diện region hay ngày nào:
+Assume these billable items with synthetic unit rates solely for calculation practice, representing no specific region or date:
 
-| Khoản | Usage giả định | Đơn giá giả định | Chi phí giả định |
+| Item | Hypothetical Usage | Hypothetical Unit Price | Hypothetical Cost |
 | --- | ---: | ---: | ---: |
-| NAT instance | 730 giờ | 0,04 USD/giờ | 29,20 USD |
-| NAT processed CU | 1.500 CU | 0,03 USD/CU | 45,00 USD |
-| EIP outbound của NAT | 500 GB | 0,09 USD/GB | 45,00 USD |
-| ALB instance | 730 giờ | 0,02 USD/giờ | 14,60 USD |
-| ALB LCU | 1.200 LCU-giờ | 0,008 USD/LCU-giờ | 9,60 USD |
-| Public EIP egress của ALB | 700 GB | 0,09 USD/GB | 63,00 USD |
-| CDN edge outbound | 2.400 GB | 0,04 USD/GB | 96,00 USD |
-| CDN HTTPS requests | 10.000.000 request | 0,005 USD/10.000 request | 5,00 USD |
-| OSS origin fetch | 400 GB | 0,02 USD/GB | 8,00 USD |
-| **Tổng giả định** | | | **315,40 USD** |
+| NAT instance | 730 hours | USD 0.04/hour | USD 29.20 |
+| NAT processed CU | 1,500 CU | USD 0.03/CU | USD 45.00 |
+| NAT EIP outbound | 500 GB | USD 0.09/GB | USD 45.00 |
+| ALB instance | 730 hours | USD 0.02/hour | USD 14.60 |
+| ALB LCU | 1,200 LCU-hours | USD 0.008/LCU-hour | USD 9.60 |
+| ALB public EIP egress | 700 GB | USD 0.09/GB | USD 63.00 |
+| CDN edge outbound | 2,400 GB | USD 0.04/GB | USD 96.00 |
+| CDN HTTPS requests | 10,000,000 requests | USD 0.005/10,000 requests | USD 5.00 |
+| OSS origin fetch | 400 GB | USD 0.02/GB | USD 8.00 |
+| **Hypothetical Total** | | | **USD 315.40** |
 
-Trong bảng, **NAT CU** được lấy từ traffic xử lý của NAT (bao gồm các chiều theo meter), trong khi EIP outbound là một meter khác. Số 730 giờ chỉ là ước lượng tháng. Không áp dụng hệ số giá này lên hóa đơn thật; nhiều tài nguyên có billing cycle/rounding và unit GB/GiB khác nhau, chưa kể thuế, chiết khấu, reservation hoặc resource plan.
+Here **NAT CU** comes from NAT processed traffic (covering metered directions), while EIP outbound is a separate meter. 730 hours is a monthly approximation. Never apply these synthetic factors to real bills; actual cycles, rounding, GB vs. GiB units, taxes, discounts, reservations, and resource plans differ.
 
-### 10.2. Vì sao chọn đúng biện pháp quan trọng?
+### 10.2. Why Picking the Right Lever Matters
 
-Giả sử mục tiêu giảm `C_total` từ 315,40 USD/tháng xuống thấp hơn. Có ít nhất ba chiến lược khác nhau:
+Suppose we want to lower `C_total` below USD 315.40/month. Consider three strategies:
 
-1. **Giảm NAT path:** chuyển lưu lượng OSS private đi đúng internal endpoint, giảm processed CU và có thể giảm EIP outbound; phải đo số bytes thực tế của luồng này.
-2. **Giảm ALB LCU:** chỉ hiệu quả nếu tối ưu đúng dimension đang chi phối, chẳng hạn byte hoặc new connections.
-3. **Tăng CDN hit ratio:** có thể giảm phí origin và tải backend nhưng **không chắc** làm giảm edge outbound fee nếu khách vẫn tải cùng lượng file.
+1. **Trim NAT path:** move internal OSS traffic to internal endpoints, cutting processed CU and potentially EIP outbound; measure actual flow bytes first.
+2. **Cut ALB LCU:** works only if you target the dominant dimension, such as bytes or new connections.
+3. **Boost CDN hit ratio:** cuts origin fees and backend load, yet **rarely lowers edge outbound fees** when user downloads stay constant.
 
-Không được cộng “tiết kiệm 20% NAT + 20% CDN + 20% EIP” như ba tỷ lệ trên cùng một nền chi phí. Hãy tính **mỗi dòng bill** thay đổi bao nhiêu khi hành vi traffic thay đổi, rồi đối soát tổng mới.
+Never add "save 20% NAT + 20% CDN + 20% EIP" against one combined baseline. Calculate **each bill line's delta** as traffic shifts, then re-sum the new total.
 
-### 10.3. Ví dụ cải thiện CDN
+### 10.3. CDN Improvement Example
 
-Giả sử CDN vẫn phục vụ **2.000 GB/tháng**, chỉ có origin traffic thay đổi:
+Suppose CDN still delivers **2,000 GB/month**, changing only origin fetch rate:
 
 ```text
-Origin traffic ban đầu:      2,000 × 20% = 400 GB
-Origin traffic sau tối ưu:   2,000 ×  5% = 100 GB
-Giảm origin traffic:         400 - 100 = 300 GB
+Initial origin traffic:         2,000 × 20% = 400 GB
+Post-optimization origin:       2,000 ×  5% = 100 GB
+Origin traffic saved:           400 - 100 = 300 GB
 
-Giả định giá origin:         0.02 USD/GB
-Tiết kiệm origin ước tính:   300 × 0.02 = 6 USD
+Assumed origin rate:            0.02 USD/GB
+Estimated origin savings:       300 × 0.02 = 6 USD
 ```
 
-Nếu cache tối ưu còn giảm số lần CPU/DB query của origin thì có thể có khoản tiết kiệm khác, nhưng chỉ được ghi nhận khi **đo resource usage hoặc hóa đơn thật**. Nếu nội dung có tỉ lệ không cache được cao hoặc cache phải invalidation thường xuyên, tính toán có thể không đúng.
+If better caching also cuts origin CPU/DB queries, extra savings may follow—count them only when **proven by telemetry or actual bills**. If content is mostly uncacheable or purged constantly, savings may not materialize.
 
-### 10.4. Chọn KPI đúng: chi phí trên một kết quả nghiệp vụ
+### 10.4. Choosing the Right KPI: Cost per Business Outcome
 
-Tổng phí mạng có thể tăng khi doanh nghiệp tăng trưởng. Mục tiêu thường nên là giảm:
+Total network spend naturally rises as a business grows. Track efficiency ratios instead:
 
 ```text
 Network cost per 1,000 successful orders
@@ -516,132 +516,132 @@ CDN origin GiB / CDN edge GiB
 OSS public egress GiB / downloaded content GiB
 ```
 
-Phân bổ phí dùng chung (ALB/CDN/NAT) cho đơn hàng phải có quy tắc rõ; không chia toàn bộ CDN marketing images cho API tạo đơn hàng nếu KPI đó không thực sự tạo những bytes ấy.
+Splitting shared ALB/CDN/NAT costs onto orders requires clear rules; do not dump 100% of CDN marketing-image bytes onto order-creation APIs if those APIs don't trigger them.
 
-## 11. Tối ưu bằng thay đổi ứng dụng và giao thức
+## 11. Optimizing via Application and Protocol Changes
 
-Không phải mọi cải tiến đều cần thay resource cloud. Với Spring Boot và frontend:
+Not every fix requires changing cloud resources. For Spring Boot and frontends:
 
-### 11.1. Giảm kích thước payload đúng chỗ
+### 11.1. Trim Payloads Where It Counts
 
-- Phân trang, projection và bỏ field không dùng của JSON API để giảm outbound ALB/EIP.
-- Dùng compression phù hợp cho JSON/HTML/text; tránh nén lại hình ảnh JPEG/AVIF đã nén hoặc payload nhỏ đến mức CPU overhead cao hơn lợi ích.
-- Chọn ảnh đúng kích thước/format, responsive images và lazy-loading; giảm edge delivery CDN và origin fetch khi khách không tải ảnh không cần thiết.
-- Dùng cache headers phù hợp cho static assets; version filenames theo content hash để tránh purge ồ ạt.
-- Tránh tự động gửi full debug logs/traces đến dịch vụ ngoài Internet qua NAT; thay bằng pipeline quan sát nội vùng nếu hợp lệ.
+- Paginate, project fields, and drop unused JSON fields to shrink ALB/EIP outbound.
+- Compress JSON/HTML/text sensibly; avoid re-compressing already-compressed JPEG/AVIF images or tiny payloads where CPU overhead exceeds bandwidth saved.
+- Use right-sized formats, responsive images, and lazy loading to avoid wasted CDN edge and origin bytes.
+- Set proper cache headers and content-hashed filenames for static assets to avoid mass purges.
+- Avoid shipping full debug logs/traces across NAT to external Internet services; use regional private observability pipelines where valid.
 
-### 11.2. Connection reuse và timeout
+### 11.2. Connection Reuse and Timeouts
 
-- HTTP client backend nên dùng connection pooling và keep-alive với giới hạn **max connections**/idle timeout phù hợp.
-- Phối hợp HTTP/2 với ALB/edge khi được hỗ trợ, nhưng không giả định nó luôn giảm bill: metrics LCU và CPU phụ thuộc traffic cụ thể.
-- Tránh retry không giới hạn và retry đồng bộ. Dùng exponential backoff/jitter và timeout budget.
-- Theo dõi `newConnections`, `activeConnections`, request latency và lỗi theo bước rollout; giảm dimension này có thể tăng dimension kia.
+- Backend HTTP clients should use connection pooling and keep-alive with bounded **max connections** and idle timeouts.
+- Pair HTTP/2 on ALB/edge where supported without assuming it always cuts bills: LCU and CPU impacts depend on traffic shape.
+- Eliminate unbounded synchronous retries; use exponential backoff/jitter and timeout budgets.
+- Track `newConnections`, `activeConnections`, latency, and errors per rollout step; shrinking one dimension can inflate another.
 
-### 11.3. Cache đúng ở đúng tầng
+### 11.3. Cache at the Right Layer
 
-| Tầng cache | Phù hợp | Tránh |
+| Cache Tier | Fits | Avoid |
 | --- | --- | --- |
-| Browser cache | Asset versioned, nội dung public ổn định | Dữ liệu nhạy cảm hoặc cần revoke tức thời |
-| CDN edge cache | Ảnh/JS/CSS và API public có policy đúng | Nội dung theo user/tenant không được partition an toàn |
-| App cache/Tair | Metadata/cấu hình và query đọc nhiều | Lưu kết quả private dưới key không chứa tenant |
-| Database query optimization | Giảm số truy vấn và kích thước response | Cache che stale business state hoặc bỏ index/constraint |
+| Browser cache | Versioned assets, stable public content | Sensitive data or assets needing instant revocation |
+| CDN edge cache | Images/JS/CSS and policy-safe public APIs | Unpartitioned per-user or per-tenant content |
+| App cache/Tair | Metadata/configs and read-heavy queries | Keying private results without tenant identifiers |
+| Database query tuning | Fewer queries and smaller result sets | Caching over stale state or skipping needed indexes |
 
-Giảm egress phải song hành với **security review**. Một cache key bỏ query parameter để tăng hit ratio có thể làm hai user nhận cùng file dù token/tenant khác nhau.
+Egress cuts must pair with **security review**. Stripping a query parameter from a cache key to boost hit ratios can hand two tenants the exact same file despite differing tokens.
 
-## 12. Quy trình tối ưu có kiểm chứng trong production
+## 12. Production-Safe Verification Workflow
 
-### Bước 1 — Lập baseline ít nhất một chu kỳ tải phù hợp
+### Step 1 — Baseline Over a Representative Load Cycle
 
-Thu bill theo ngày/giờ, metrics cùng timezone và business traffic. Ghi số đỉnh weekday, weekend, peak campaign. Tách môi trường prod, staging, sandbox; kiểm tra ALB/EIP/NAT/CDN test còn sống không.
+Collect daily/hourly bills, time-zone-aligned metrics, and business traffic. Record weekday, weekend, and campaign peaks. Separate prod, staging, and sandbox; check for lingering test ALBs/EIPs/NATs/CDNs.
 
-### Bước 2 — Vẽ network/data flow
+### Step 2 — Map Network/Data Flows
 
-Cho mỗi luồng `source → destination`, ghi:
+For every `source → destination` flow, note:
 
-- VPC/subnet, DNS endpoint, route table, egress NAT/EIP/ALB/CDN.
-- Region/AZ và số bytes theo chiều.
-- SSL/TLS, IAM và dữ liệu có nhạy cảm không.
-- Billing product/item và owner.
+- VPC/subnet, DNS endpoint, route table, NAT/EIP/ALB/CDN path.
+- Region/AZ and directional byte volume.
+- SSL/TLS, IAM, and data sensitivity.
+- Billing product/item and owner.
 
-Nếu thiếu lưu lượng kỹ thuật, dùng CloudMonitor/SLS/VPC logs khi dịch vụ hỗ trợ và phù hợp quyền; không bật log toàn traffic vô thời hạn vì bản thân ingestion/index/storage có thể tăng hóa đơn.
+Where technical telemetry is missing, use CloudMonitor/SLS/VPC flow logs within authorized scope—do not leave full-traffic logging on indefinitely, as ingestion/index/storage fees add up.
 
-### Bước 3 — Tìm 3 khoản chi phí lớn nhất
+### Step 3 — Rank the Top 3 Cost Drivers
 
-Ví dụ: `public EIP outbound`, `NAT processed CU` và `CDN back-to-origin`. Xếp theo:
+E.g., `public EIP outbound`, `NAT processed CU`, and `CDN back-to-origin`. Prioritize by:
 
 ```text
 Expected monthly savings
 ÷ implementation effort + operational risk
 ```
 
-Đây là tư duy ưu tiên, không phải công thức cộng số vô hướng chuẩn. Ghi cả giả định, mức chắc chắn, owner và yếu tố bảo mật/SLO.
+Treat this as prioritization thinking, not an exact scalar formula. Document assumptions, confidence, owners, and security/SLO impacts.
 
-### Bước 4 — Thiết kế một thay đổi nhỏ
+### Step 4 — Design One Small Change
 
-Ví dụ đổi `order-api` từ OSS public endpoint sang internal endpoint trong cùng region cho một namespace staging trước; thiết lập guardrail về 5xx, latency, DNS, permission và traffic NAT. Đảm bảo có rollback config.
+For instance, switch `order-api` from the public OSS endpoint to the same-region internal endpoint in one staging namespace first, setting guardrails on 5xx, latency, DNS, permissions, and NAT traffic alongside a rollback config.
 
-### Bước 5 — Canary và quan sát
+### Step 5 — Canary and Observe
 
-Chỉ tăng phạm vi sau khi: API hoạt động, không phát sinh AccessDenied, latency không tăng, bytes NAT/EIP và OSS meter biến động theo kỳ vọng. Với cache CDN, đo request/byte hit ratio ở cùng nhóm content và so sánh backend origin errors.
+Expand only after confirming: APIs succeed, zero `AccessDenied`, latency stays flat, and NAT/EIP/OSS meters shift as predicted. For CDN caching, measure byte/request hit ratios on the same asset group alongside origin error rates.
 
-### Bước 6 — Đối soát hóa đơn và cập nhật kế hoạch
+### Step 6 — Reconcile Bills and Iterate
 
-Chờ billing finalized theo độ trễ sản phẩm. So cùng traffic mix hoặc chuẩn hóa `cost/GB`, `cost/request` và `cost/business event`. Nếu phát hiện chi phí “giảm” chỉ do traffic giảm, không được ghi nhận như kết quả tối ưu kỹ thuật. Tạo action item cho thay đổi tiếp theo.
+Wait for finalized billing per product latency. Compare identical traffic mixes or normalized `cost/GB`, `cost/request`, and `cost/business event`. If spend dropped solely because traffic fell, do not claim engineering savings. Queue the next action item.
 
-## 13. Giám sát, budget và chống tăng chi phí bất thường
+## 13. Monitoring, Budgets, and Preventing Cost Spikes
 
-### 13.1. Những cảnh báo có hành động cụ thể
+### 13.1. Actionable Alerts
 
-| Cảnh báo | Nguyên nhân khả dĩ | Hành động đầu tiên |
+| Alert | Probable Causes | First Response |
 | --- | --- | --- |
-| NAT processed bytes tăng gấp 3 trong 1 giờ | Retry storm, tải từ OSS public, log export | Xác định source subnet và destination, kiểm tra deploy gần nhất |
-| EIP/CDT outbound tăng đột biến | API trả file lớn, bot, dữ liệu export | Đối chiếu ALB/OSS/CDN và sự kiện truy cập |
-| ALB LCUs tăng dù RPS không tăng | Concurrent keep-alive/websocket, new connection churn, rule changes | Phân tích LCU dimension lớn nhất |
-| CDN hit ratio tụt mạnh | TTL, purge, file URL đổi, query string phân mảnh | Kiểm tra rules/origin cache headers và gần thời điểm deploy |
-| CDN requests/HTTPS fee tăng | Bot, client polling, cache revalidation | Theo user-agent/IP/rate và chính sách WAF |
-| OSS Internet outbound tăng | Client bỏ CDN hoặc backend dùng public endpoint | Kiểm tra Referer/access logs và SDK endpoint |
-| Chi phí tăng nhưng metrics không thấy thay đổi | Bill lag, resource plan hết hạn, resource rỗi, đổi billing mode | Đọc Bill Details và ActionTrail |
+| NAT processed bytes jumped 3× in 1 hour | Retry storm, public OSS pulls, log exports | Identify source subnet and destination; check recent deploys |
+| EIP/CDT outbound surged | Large API responses, bots, data exports | Cross-check ALB/OSS/CDN and access logs |
+| ALB LCUs rose while RPS stayed flat | Keep-alive/WebSocket concurrency, new-connection churn, rule edits | Identify dominant LCU dimension |
+| CDN hit ratio plunged | Short TTLs, purges, URL churn, query-string fragmentation | Check CDN rules, origin cache headers, and deploys |
+| CDN requests/HTTPS fees jumped | Bots, polling clients, cache revalidation | Check user-agents/IPs/rates and WAF rules |
+| OSS Internet outbound climbed | Clients bypassing CDN or backend using public endpoint | Check Referer/access logs and SDK endpoints |
+| Spend climbed while metrics stayed flat | Billing lag, expired resource plan, idle resources, mode switch | Inspect Bill Details and ActionTrail |
 
-Nên kết hợp **budget alerts** từ Expenses and Costs với **traffic/usage alerts** gần real-time. Bill không phải công cụ điều phối sự cố tức thời; CloudMonitor có thể thấy throughput spike trước khi tiền xuất hiện trên Cost Analysis.
+Combine Expenses and Costs **budget alerts** with near-real-time **traffic/usage alerts**. Bills cannot drive live incident response; CloudMonitor surfaces throughput spikes well before spend hits Cost Analysis.
 
-### 13.2. Tagging và hygiene
+### 13.2. Tagging and Hygiene
 
-Các quy tắc nên được đưa vào IaC/CI:
+Bake these into IaC/CI:
 
-1. Tài nguyên NAT, EIP, ALB, CDN domain có owner, environment và cost center rõ.
-2. Sau test/preview phải dọn ALB, EIP, rule, NAT và các dependency không còn dùng.
-3. Có lịch review **unbound EIP** hoặc EIP retention/configuration fee, nhưng không xóa tài nguyên thuộc DR mà chưa phê duyệt.
-4. Có quota/cảnh báo usage để phát hiện key bị lộ hoặc traffic bất thường.
-5. Tách production và non-production bill để không che khuất resource test.
-6. Review resource plan trước hạn, ghi rõ nhóm meter được bao phủ và usage còn lại.
+1. Every NAT, EIP, ALB, and CDN domain carries owner, environment, and cost center.
+2. Clean up temporary preview/test ALBs, EIPs, rules, and NATs post-test.
+3. Periodically audit **unbound EIPs** and retention/config fees without deleting approved DR assets.
+4. Set usage quotas/alerts to catch leaked keys or abusive traffic.
+5. Separate production and non-production bills so test waste never hides.
+6. Review resource plans before expiration, tracking covered meters and remaining usage.
 
-### 13.3. Rủi ro bảo mật khi tối ưu sai
+### 13.3. Security Risks from Bad Optimizations
 
-**Không chấp nhận** những biện pháp như:
+**Reject** shortcuts such as:
 
-- Mở bucket OSS public-read chứa hóa đơn riêng tư chỉ để CDN cache dễ hơn.
-- Bỏ WAF/ALB auth/SSL hoặc để API public trên ECS vì muốn giảm instance fee.
-- Chuyển RDS private sang public endpoint không có kiểm soát.
-- Gộp mọi tenant vào một cache key hoặc bỏ authorization headers khỏi cache key khi nội dung thay đổi theo user.
-- Tắt log/audit bảo mật bắt buộc để tiết kiệm SLS ingestion.
-- Loại redundancy NAT/ALB hoặc đặt mọi backend vào một AZ khi SLO yêu cầu HA.
+- Making a private invoice bucket public-read just to make CDN caching easier.
+- Stripping WAF/ALB auth/SSL or exposing APIs directly on ECS to save ALB instance fees.
+- Exposing private RDS over uncontrolled public endpoints.
+- Sharing one cache key across tenants or omitting auth headers from user-specific cache keys.
+- Turning off mandatory security/audit logs to save SLS ingestion fees.
+- Removing NAT/ALB redundancy or collapsing multi-AZ backends into one AZ against HA SLOs.
 
-Tối ưu có chất lượng là giảm **chi phí không tạo giá trị** nhưng vẫn giữ mức độ tin cậy, bảo mật và khả năng truy vết.
+Quality optimization cuts **non-value spend** while upholding reliability, security, and traceability.
 
-## 14. Thực hành: xác định đường network đắt nhất
+## 14. Lab Exercise: Pinpointing the Most Expensive Network Path
 
-**Bối cảnh lab:** `order-api` chạy ACK private, file công khai phân phối qua CDN/OSS, public API qua ALB, payment API qua NAT/EIP. Không tạo traffic có chủ đích trên hệ thống thật nếu chưa có quyền và hạn mức kiểm thử.
+**Lab context:** `order-api` runs on private ACK, public assets serve via CDN/OSS, public APIs enter via ALB, and external payment calls exit via NAT/EIP. Never generate synthetic load against live production systems without authorization and caps.
 
-### Phần A — Chuẩn bị nguồn dữ liệu
+### Part A — Gather Data Sources
 
-1. Chọn account/region và time window 7 ngày có traffic đại diện; có thể dùng số liệu giả lập nếu không có quyền billing thật.
-2. Lấy NAT instance-hour, CU processed GiB, EIP outbound GiB, ALB instance-hour/LCU/egress, CDN edge GB/HTTPS requests, OSS origin GB.
-3. Ghi riêng traffic `order-api` gọi payment API, OSS internal/public, khách tải ảnh và API JSON.
-4. Đối chiếu số tiền trong Bill Details hoặc Cost Analysis, lưu link/bản xuất không có credential.
+1. Pick an account/region and a representative 7-day window; use synthetic numbers if lacking real billing access.
+2. Collect NAT instance-hours, CU processed GiB, EIP outbound GiB, ALB instance-hours/LCU/egress, CDN edge GB/HTTPS requests, and OSS origin GB.
+3. Separate traffic for `order-api` payment calls, internal/public OSS access, customer image loads, and JSON APIs.
+4. Cross-check figures in Bill Details or Cost Analysis, saving sanitized exports without credentials.
 
-### Phần B — Xây sơ đồ và ma trận phí
+### Part B — Build Diagram and Cost Matrix
 
-Vẽ đúng các luồng:
+Map exact paths:
 
 ```text
 Client ──HTTPS API──> Public ALB ──> ACK order-api ──> RDS private
@@ -652,31 +652,31 @@ Client ──HTTPS API──> Public ALB ──> ACK order-api ──> RDS priva
 Client ──static files──> CDN edge ──origin miss──> OSS
 ```
 
-Đánh dấu sản phẩm tính phí cho **từng mũi tên**, tránh đưa client → ALB vào “NAT processed CU” khi route không qua NAT.
+Label billable products on **each arrow**, keeping client → ALB traffic out of "NAT processed CU" when NAT isn't on that path.
 
-### Phần C — Bài toán số liệu
+### Part C — Quantitative Exercises
 
-Từ bảng Mục 10.1, xác định:
+Using Section 10.1's table, answer:
 
-- Phần phí đến từ NAT, EIP, ALB, CDN và OSS origin.
-- Một thay đổi tăng byte hit ratio từ 80% lên 95% với CDN delivery 2.000 GB làm giảm origin bao nhiêu GB?
-- Nếu một dimension LCU giảm còn 2 trong khi dimension lớn nhất vẫn là 6, ALB LCU trong giờ có giảm không?
-- Nếu bỏ NAT nhưng chuyển toàn bộ app sang public EIP, khoản nào biến mất và khoản nào vẫn phải tính?
-- Nếu OSS bucket đặt khác region với ứng dụng, vì sao nội dung không thể dùng internal endpoint cùng region như ví dụ?
+- What share comes from NAT, EIP, ALB, CDN, and OSS origin?
+- How many origin GB are saved if CDN delivery stays 2,000 GB while byte hit ratio rises from 80% to 95%?
+- If one LCU dimension drops to 2 while the largest dimension stays 6, does hourly ALB LCU drop?
+- If NAT is removed and apps get direct public EIPs instead, which charges vanish and which remain?
+- If the OSS bucket sits in a different region from the app, why can't it use a same-region internal endpoint as modeled?
 
-### Phần D — Thử thay đổi có kiểm soát
+### Part D — Controlled Lab Changes
 
-1. Với bucket test cùng region, cấu hình `order-api` dùng OSS internal endpoint; thử GET/PUT với role được phép, đo request latency.
-2. So NAT/EIP traffic trước/sau trong các cửa sổ có cùng tải, xác nhận không có thay đổi route ngoài ý muốn.
-3. Với file công khai không nhạy cảm trên CDN lab, tăng TTL hoặc dùng filename theo content hash, đo byte/request hit ratio và origin traffic.
-4. Thử thay đổi payload response hoặc connection reuse trên API test, quan sát kích thước response và ALB LCU dimension.
-5. Không triển khai bất kỳ thay đổi nào lên production nếu không có review/rollback và giới hạn traffic.
+1. With a same-region test bucket, point `order-api` at the OSS internal endpoint; test GET/PUT with an authorized role and measure latency.
+2. Compare NAT/EIP traffic before/after under identical load, confirming no unintended route shifts.
+3. For non-sensitive public lab assets on CDN, raise TTLs or switch to content-hashed filenames, measuring byte/request hit ratios and origin traffic.
+4. Adjust payload size or connection reuse on a test API, observing response size and ALB LCU dimensions.
+5. Never deploy any change to production without review, rollback plans, and traffic caps.
 
-### Phần E — Mẫu báo cáo nghiệm thu
+### Part E — Acceptance Report Template
 
 ```text
 SERVICE_NAME:                    CLOUD_PROVIDERS_ALIBABA
-Lesson:                          Tối ưu NAT, load balancer, CDN và egress
+Lesson:                          Optimizing NAT, Load Balancer, CDN, and Egress
 Region/account:                  <...>
 Analysis period/timezone:        <...>
 Traffic use case:                <API / static / payment / OSS>
@@ -697,77 +697,77 @@ Cost per business event:         <...>
 Residual risk and owner:         <...>
 ```
 
-**Tiêu chí đạt:** phân biệt đúng các meter, có bảng nguồn bill, không đếm nhầm NAT/EIP, nêu một thay đổi giảm bytes hoặc LCU tại dimension liên quan, tính được ví dụ tiết kiệm, chứng minh không gây lỗi ứng dụng/bảo mật và có báo cáo đối soát sau thay đổi.
+**Passing criteria:** distinguish meters cleanly, cite bill sources, avoid double-counting NAT/EIP, demonstrate one change shrinking bytes or the dominant LCU dimension, calculate savings accurately, prove zero app/security regressions, and reconcile finalized post-change bills.
 
-## 15. Checklist tối ưu chi phí mạng
+## 15. Network Cost Optimization Checklist
 
-- [ ] Có inventory NAT, EIP, ALB/NLB/CLB, CDN domain, OSS buckets theo owner/region.
-- [ ] Có sơ đồ source-destination và đường public/private cho những luồng chính.
-- [ ] Phân biệt NAT processed CU với Internet outbound EIP/CDT.
-- [ ] Dùng đúng model LCU của ALB và tìm dimension chi phối trước tối ưu.
-- [ ] CDN byte hit ratio và origin traffic được đo trên cùng cửa sổ.
-- [ ] Nội dung public static được cache hợp lý, nội dung private không shared-cache sai.
-- [ ] OSS internal endpoint chỉ dùng khi nguồn/bucket hỗ trợ cùng region; network/DNS đã kiểm chứng.
-- [ ] Các resource plan và billing mode có scope/quota/expiry được kiểm tra.
-- [ ] Cross-region replication và transit không bị coi là miễn phí.
-- [ ] Có tags và cost center hoặc phương pháp chargeback resource dùng chung.
-- [ ] Có cảnh báo traffic spike và budget/cost anomaly.
-- [ ] Mọi tối ưu có SLO, bảo mật, rollback và đối soát finalized bill.
-- [ ] Preview ALB/EIP/NAT/CDN rules không còn dùng đã được review để dọn.
+- [ ] Inventoried NATs, EIPs, ALB/NLB/CLBs, CDN domains, and OSS buckets by owner/region.
+- [ ] Diagrammed source-destination flows and public/private paths for major workloads.
+- [ ] Separated NAT processed CU from EIP/CDT Internet outbound.
+- [ ] Used ALB's max-dimension LCU model and identified the dominant dimension before tuning.
+- [ ] Measured CDN byte hit ratio and origin fetch across identical windows.
+- [ ] Cached public static content properly while keeping private data out of shared caches.
+- [ ] Used OSS internal endpoints only when caller/bucket share a supported region, verifying DNS/network.
+- [ ] Audited resource plans and billing modes for scope, quota, and expiry.
+- [ ] Accounted for cross-region replication and transit fees rather than assuming free.
+- [ ] Applied tags, cost centers, or allocation rules for shared resources.
+- [ ] Enabled traffic-spike alerts alongside budget/cost anomaly alerts.
+- [ ] Validated SLOs, security, rollbacks, and finalized bills for every change.
+- [ ] Audited stale preview/test ALB/EIP/NAT/CDN rules for cleanup.
 
-## 16. Sai lầm thường gặp
+## 16. Common Mistakes
 
-1. **Cộng NAT CU vào Internet outbound GiB như hai lượng traffic độc lập:** đây là hai **meter** có thể đo cùng đường đi, nhưng theo quy tắc khác.
-2. **Giả định NAT CU vẫn bằng max(new connections, active connections, bytes):** tài liệu NAT hiện hành đã thay đổi cách tính từ 26/09/2025.
-3. **Chỉ đọc phí NAT instance, bỏ qua EIP/CDT và processed traffic:** kết luận sai về giá thực của đường outbound.
-4. **Cộng bốn LCU dimension của ALB:** mô hình ALB sử dụng giá trị lớn nhất trong giờ, không phải tổng bốn giá trị.
-5. **Mua ALB resource plan với hy vọng giảm EIP data transfer:** plan không bao phủ loại phí Internet data transfer đó.
-6. **Dùng bảng ALB cho CLB/NLB:** sản phẩm và billing mode khác nhau.
-7. **Cho CDN cache dữ liệu riêng tư:** có nguy cơ lộ nội dung user/tenant khác.
-8. **Tăng cache hit rồi cho rằng edge GB giảm:** bytes khách hàng tải có thể giữ nguyên; khoản tiết kiệm ở origin.
-9. **Dùng ETag làm checksum bảo mật chung:** ETag không nhất thiết là MD5 trong mọi upload; cần checksum phù hợp nếu kiểm tra integrity.
-10. **Chuyển OSS public URL thành domain “internal” cho client Internet:** internal endpoint không dành cho client ngoài mạng/region tương ứng.
-11. **Coi mọi kết nối private/cross-region đều miễn phí:** giá còn phụ thuộc network product và region.
-12. **Lấy số Cost Analysis chưa cập nhật để đánh giá tác động trong 5 phút:** bill có độ trễ; dùng traffic metrics ngay và đối soát sau.
-13. **Chọn pay-by-bandwidth theo peak duy nhất:** phải tính tỷ lệ thời gian duy trì và traffic tổng, không chỉ một phút spike.
-14. **Gom hết ALB/NAT để giảm instance fee:** có thể tăng blast radius, coupling và điểm nghẽn.
-15. **Tắt logs/audit hoặc bỏ WAF để giảm tiền:** rủi ro bảo mật/tuân thủ có thể lớn hơn tiết kiệm.
-16. **Không dọn tài nguyên test:** EIP retention và ALB/NAT instance fee có thể tiếp tục phát sinh.
+1. **Adding NAT CU and Internet outbound GiB as two independent traffic volumes:** they are two distinct **meters** potentially observing the same path under different rules.
+2. **Assuming NAT CU still equals `max(new connections, active connections, bytes)`:** current NAT docs switched to processed traffic starting 26/09/2025.
+3. **Reading only NAT instance fees while ignoring EIP/CDT and processed CU:** severely underestimates outbound path costs.
+4. **Summing all four ALB LCU dimensions:** ALB bills the hourly maximum, not the sum of all four.
+5. **Buying an ALB resource plan hoping to cut EIP data transfer:** the plan does not cover that Internet transfer charge.
+6. **Applying ALB tables to CLB/NLB:** products and billing modes differ.
+7. **Caching private data in CDN:** risks exposing other users'/tenants' data.
+8. **Thinking higher cache hit cuts CDN edge GB:** client-downloaded edge bytes stay flat; savings happen at origin.
+9. **Treating ETag as a universal security checksum:** ETag is not always an MD5 across upload modes; use proper integrity checksums.
+10. **Switching OSS public URLs to "internal" domains for Internet clients:** internal endpoints are unreachable outside matching cloud regions/networks.
+11. **Assuming all private/cross-region connections are free:** pricing varies by network product and region.
+12. **Checking stale Cost Analysis 5 minutes after a fix:** bills lag; verify live traffic metrics immediately and reconcile bills later.
+13. **Picking pay-by-bandwidth from a single peak spike:** weigh sustained duration and total volume, not a one-minute burst.
+14. **Consolidating all ALBs/NATs solely to save instance fees:** increases blast radius, coupling, and bottlenecks.
+15. **Turning off logs/audits or dropping WAF to save money:** security/compliance losses outweigh savings.
+16. **Leaving test resources behind:** EIP retention and ALB/NAT instance fees keep ticking.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Tại sao nhìn tổng `2 TB network egress` chưa đủ để ước tính hóa đơn?
-2. NAT Gateway có những khoản phí nào ngoài lưu lượng Internet qua EIP?
-3. Từ 26/09/2025, NAT CU được tính dựa trên yếu tố nào trong tài liệu hiện hành?
-4. NAT xử lý 60 GiB outbound và 40 GiB inbound, bạn dự kiến bao nhiêu processed CU theo mô hình giản lược?
-5. EIP pay-by-data-transfer khác pay-by-bandwidth thế nào khi traffic nhiều spike ngắn?
-6. CDT là gateway mạng hay dịch vụ tính phí? Có nên mặc định mọi sản phẩm đều được áp quota của CDT không?
-7. Một giờ ALB có 4, 6, 3 và 2 LCUs theo bốn dimensions. Số billable LCUs của giờ đó là bao nhiêu?
-8. Vì sao giảm new connections không chắc giúp giảm tiền nếu concurrent connections đang là dimension lớn nhất?
-9. Với CDN phục vụ 2.000 GB và origin fetch 400 GB, byte hit ratio xấp xỉ bao nhiêu?
-10. Khi byte hit ratio tăng 80% lên 95% với cùng edge traffic, những khoản phí nào có thể giảm, khoản nào không tự giảm?
-11. Tại sao dữ liệu OSS cùng region nên dùng internal endpoint khi được hỗ trợ? Những khoản phí OSS nào vẫn còn?
-12. Một ứng dụng ở `ap-southeast-1` truy cập OSS bucket ở region khác, liệu có mặc nhiên dùng internal endpoint cùng region để miễn phí không?
-13. Vì sao không được dùng cùng cache key cho hai request mang dữ liệu riêng của hai tenant?
-14. Cost Analysis và CloudMonitor khác nhau như thế nào khi theo dõi đột biến phí trong một giờ?
-15. Khi tối ưu làm bill giảm 15% nhưng HTTP 5xx tăng từ 0,1% lên 3%, bạn kết luận gì?
-16. Hãy đề xuất ba thay đổi cho hệ thống có ảnh public qua ALB, pod thường xuyên tải OSS bằng endpoint public và CDN hit ratio thấp.
+1. Why is knowing total `2 TB network egress` insufficient to estimate a bill?
+2. Which NAT Gateway charges exist alongside EIP Internet transfer?
+3. Since 26/09/2025, what factor determines NAT CU in current documentation?
+4. If NAT processes 60 GiB outbound and 40 GiB inbound, roughly how many processed CUs apply under the simplified model?
+5. How does EIP pay-by-data-transfer differ from pay-by-bandwidth for traffic with brief spikes?
+6. Is CDT a network gateway or a billing service? Should you assume every product receives CDT quotas?
+7. An ALB hour records 4, 6, 3, and 2 LCUs across its four dimensions. How many LCUs are billed for that hour?
+8. Why might cutting new connections fail to cut ALB bills if concurrent connections remain the largest dimension?
+9. With CDN serving 2,000 GB and fetching 400 GB from origin, roughly what is the byte hit ratio?
+10. When byte hit ratio climbs from 80% to 95% at constant edge traffic, which costs drop and which stay flat?
+11. Why should same-region OSS access use internal endpoints where supported, and which OSS fees remain?
+12. If an app in `ap-southeast-1` reads an OSS bucket in another region, can it use a same-region internal endpoint for free transfer?
+13. Why must two tenants' private requests never share one CDN cache key?
+14. How do Cost Analysis and CloudMonitor differ when diagnosing a one-hour spend spike?
+15. If an optimization cuts bills by 15% while HTTP 5xx climbs from 0.1% to 3%, what is your verdict?
+16. Propose three changes for a system serving public images via ALB, pods pulling OSS over public endpoints, and low CDN hit ratio.
 
-## 18. Tài liệu chính thức để đối chiếu
+## 18. Official References to Verify Against
 
-Các tài liệu dưới đây là cơ sở kiểm tra cơ chế, phạm vi billing và khả năng hỗ trợ ở **thời điểm/region triển khai**. Không coi ví dụ đơn giá trong bài là giá hiện hành:
+Use these sources to check mechanics, billing scopes, and support for your **target region and deployment date**. Never treat synthetic lesson unit rates as live pricing:
 
-- [Alibaba Cloud — NAT Gateway billing](https://www.alibabacloud.com/help/en/nat-gateway/nat-gateway-billing): instance fee, CU processed traffic và EIP tính riêng.
-- [Alibaba Cloud — ALB billing rules](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-billing-rules): instance fee, LCU theo bốn dimensions và Internet egress.
-- [Alibaba Cloud — ALB billing overview](https://www.alibabacloud.com/help/en/slb/application-load-balancer/billing-overview): billing modes và resource plan.
-- [Alibaba Cloud — ALB resource plans](https://www.alibabacloud.com/help/en/slb/application-load-balancer/introduction-to-alb-resource-plans): scope khấu trừ, không bao gồm Internet data transfer.
-- [Alibaba Cloud — CDN billing overview](https://www.alibabacloud.com/help/en/cdn/product-overview/billing-overview): basic và value-added billing.
-- [Alibaba Cloud — Improve CDN cache hit ratios](https://www.alibabacloud.com/help/en/cdn/use-cases/increase-the-cache-hit-ratios-of-alibaba-cloud-cdn): byte/request hit ratio, cache và origin.
-- [Alibaba Cloud — OSS traffic fees](https://www.alibabacloud.com/help/en/oss/traffic-fees): Internet outbound, CDN origin traffic và internal endpoint.
-- [Alibaba Cloud — OSS access domains and network](https://www.alibabacloud.com/help/en/oss/user-guide/access-and-network-overview): private/internal endpoint cùng region.
-- [Alibaba Cloud — EIP billing FAQ](https://www.alibabacloud.com/help/en/eip/billing-faq): Internet inbound/outbound và IP retention fee.
-- [Alibaba Cloud — CDT billing](https://www.alibabacloud.com/help/en/cdt/billing-1): sản phẩm đủ điều kiện, Internet và cross-region transfer.
-- [Alibaba Cloud — Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/): phân tích theo resource/billing item và độ trễ dữ liệu hóa đơn.
-- [Alibaba Cloud — Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label): gắn tag và phân bổ chi phí.
+- [Alibaba Cloud — NAT Gateway billing](https://www.alibabacloud.com/help/en/nat-gateway/nat-gateway-billing): instance fees, CU processed traffic, and separate EIP billing.
+- [Alibaba Cloud — ALB billing rules](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-billing-rules): instance fees, four-dimension LCU, and Internet egress.
+- [Alibaba Cloud — ALB billing overview](https://www.alibabacloud.com/help/en/slb/application-load-balancer/billing-overview): billing modes and resource plans.
+- [Alibaba Cloud — ALB resource plans](https://www.alibabacloud.com/help/en/slb/application-load-balancer/introduction-to-alb-resource-plans): deduction scope excluding Internet data transfer.
+- [Alibaba Cloud — CDN billing overview](https://www.alibabacloud.com/help/en/cdn/product-overview/billing-overview): basic and value-added billing.
+- [Alibaba Cloud — Improve CDN cache hit ratios](https://www.alibabacloud.com/help/en/cdn/use-cases/increase-the-cache-hit-ratios-of-alibaba-cloud-cdn): byte/request hit ratios, caching, and origin load.
+- [Alibaba Cloud — OSS traffic fees](https://www.alibabacloud.com/help/en/oss/traffic-fees): Internet outbound, CDN origin traffic, and internal endpoints.
+- [Alibaba Cloud — OSS access domains and network](https://www.alibabacloud.com/help/en/oss/user-guide/access-and-network-overview): same-region private/internal endpoints.
+- [Alibaba Cloud — EIP billing FAQ](https://www.alibabacloud.com/help/en/eip/billing-faq): Internet inbound/outbound and IP retention fees.
+- [Alibaba Cloud — CDT billing](https://www.alibabacloud.com/help/en/cdt/billing-1): eligible products, Internet and cross-region transfer.
+- [Alibaba Cloud — Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/): analyzing by resource/billing item and billing data lag.
+- [Alibaba Cloud — Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label): tagging and cost allocation.
 
-**Điểm cần ghi nhớ:** tối ưu chi phí NAT, load balancer, CDN và egress bắt đầu từ **đường đi của byte và meter được ghi vào bill**. NAT có **instance + processed CU**, EIP/CDT đo **Internet traffic** theo mode, ALB có **instance + LCU + public EIP**, CDN có **edge delivery + dịch vụ bổ sung** và có thể phát sinh **origin traffic** ở OSS/ALB. Sử dụng endpoint nội bộ đúng vùng, cache an toàn, connection reuse và phương thức tính phí phù hợp có thể giảm chi phí; kết quả chỉ được công nhận khi có **baseline, SLO/bảo mật đạt và đối soát hóa đơn sau thay đổi**.
+**Key takeaway:** optimizing NAT, load balancer, CDN, and egress costs starts from **byte paths and billed meters**. NAT bills **instance + processed CU**, EIP/CDT meters **Internet traffic** by mode, ALB bills **instance + LCU + public EIP**, and CDN bills **edge delivery + add-ons** alongside potential **OSS/ALB origin traffic**. Same-region internal endpoints, safe caching, connection reuse, and aligned billing modes cut spend—verified only through **baselines, passing SLOs/security, and reconciled post-change bills**.

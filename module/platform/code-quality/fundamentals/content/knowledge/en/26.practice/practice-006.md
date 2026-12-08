@@ -1,44 +1,44 @@
-# Tách phụ thuộc thời gian hoặc I/O để tăng khả năng kiểm thử
+# Isolating Time or I/O Dependencies for Testability
 
-Một service kiểm tra subscription đã hết hạn, đọc dữ liệu từ file và ghi thông báo vào outbox. Logic nhìn qua khá đơn giản: lấy ngày hôm nay, so sánh với ngày hết hạn, rồi ghi những subscription cần nhắc. Nhưng khi test, service lại đọc đồng hồ thật và truy cập filesystem thật. Kết quả phụ thuộc ngày chạy, timezone, trạng thái file và quyền truy cập của máy. Test có thể xanh hôm nay nhưng thất bại vào ngày mai, hoặc phải dựng cả môi trường chỉ để kiểm tra một điều kiện ngày.
+A service checks expired subscriptions, reads data from a file, and writes notifications to an outbox. At first glance the logic seems simple: get today's date, compare against the expiry date, and emit reminders for expired subscriptions. Yet in tests, the service reads the real system clock and hits the real filesystem. Results depend on the run date, timezone, file state, and machine permissions. Tests can pass today and fail tomorrow, or require setting up a whole environment just to test a date comparison.
 
-Trong bài thực hành thuộc chương **Thực hành** của **CODE_QUALITY_FUNDAMENTALS**, bạn sẽ tách các phụ thuộc thời gian và I/O khỏi logic nghiệp vụ để kiểm thử được bằng dữ liệu xác định. Điều này phục vụ mục tiêu module: hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không**.
+In this practice lesson in the **Practice** chapter of **CODE_QUALITY_FUNDAMENTALS**, you will isolate time and I/O dependencies from business logic so tests run deterministically. This supports the module's goal: understanding the attributes that make source code **reliable, understandable, and changeable**.
 
-Bạn sẽ bắt đầu từ một đoạn Java có gọi trực tiếp `LocalDate.now()` và `Files`, sau đó tạo các ranh giới nhỏ để thay đồng hồ, nguồn dữ liệu và nơi gửi thông báo trong unit test. Cuối bài, adapter filesystem vẫn được kiểm tra bằng integration test trên thư mục tạm.
+You will start from Java code that calls `LocalDate.now()` and `Files` directly, then introduce small boundaries to swap out the clock, data source, and notification sink in unit tests. At the end, the filesystem adapters are still verified using integration tests in a temporary directory.
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you can:
 
-1. Nhận diện phụ thuộc không xác định như system clock, filesystem và network.
-2. Giải thích vì sao gọi trực tiếp thời gian hoặc I/O làm test khó tái lập.
-3. Tiêm `Clock` để kiểm soát ngày giờ trong test.
-4. Tách repository và notifier thành các interface có hợp đồng nhỏ.
-5. Viết unit test với fake để kiểm tra logic và side effect.
-6. Viết integration test cho adapter file bằng `@TempDir`.
-7. Kiểm tra trường hợp biên, lỗi I/O, timezone và giới hạn của thiết kế.
+1. Identify nondeterministic dependencies such as the system clock, filesystem, and network.
+2. Explain why calling time or I/O APIs directly makes tests hard to reproduce.
+3. Inject `Clock` to control dates and times in tests.
+4. Separate repositories and notifiers into interfaces with narrow contracts.
+5. Write unit tests with fakes to verify logic and side effects.
+6. Write integration tests for file adapters using `@TempDir`.
+7. Verify edge cases, I/O errors, timezones, and design boundaries.
 
-## 1. Bối cảnh và hợp đồng của bài tập
+## 1. Context and Exercise Contract
 
-Ứng dụng có danh sách subscription với ba trường:
+The application tracks subscriptions with three fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `id` | Mã subscription. |
-| `email` | Địa chỉ nhận thông báo. |
-| `expiresOn` | Ngày subscription hết hạn. |
+| `id` | Subscription identifier. |
+| `email` | Recipient address for notifications. |
+| `expiresOn` | Date the subscription expires. |
 
-Quy tắc nghiệp vụ trong bài:
+Business rules for this exercise:
 
-- Subscription hết hạn nếu `expiresOn` **nhỏ hơn ngày hôm nay**.
-- Subscription có `expiresOn` bằng hôm nay vẫn còn hiệu lực hết ngày đó.
-- Subscription có ngày hết hạn trong tương lai không được nhắc.
-- Mỗi subscription hết hạn tạo một dòng thông báo trong outbox.
-- Nếu đọc nguồn dữ liệu hoặc ghi outbox gặp lỗi I/O, service báo lỗi cho caller.
+- A subscription is expired if `expiresOn` is **strictly before today**.
+- A subscription whose `expiresOn` equals today remains active for the full day.
+- Subscriptions with future expiry dates are not reminded.
+- Each expired subscription produces one notification line in the outbox.
+- If reading the data source or writing to the outbox encounters an I/O error, the service propagates the error to the caller.
 
-Đây là hợp đồng đơn giản để thực hành. Hệ thống thật có thể cần quy tắc theo giờ, múi giờ của khách hàng, thời gian gia hạn, trạng thái hủy hoặc chính sách gửi nhắc trước ngày hết hạn. Không tự thêm các quy tắc ấy nếu chưa có yêu cầu.
+This is a simplified contract for practice. Real systems may require hourly rules, customer-specific timezones, grace periods, cancellation states, or advance reminder policies. Do not invent those rules unless requested.
 
-Ví dụ dữ liệu CSV:
+Sample CSV data:
 
 ```csv
 id,email,expiresOn
@@ -47,17 +47,17 @@ SUB-102,nam@example.test,2026-11-16
 SUB-103,mai@example.test,2026-11-20
 ```
 
-Nếu ngày nghiệp vụ là 2026-11-16:
+If the business date is 2026-11-16:
 
-| Subscription | Ngày hết hạn | Kết quả |
+| Subscription | Expiry Date | Result |
 | --- | --- | --- |
-| `SUB-101` | 2026-11-15 | Gửi nhắc. |
-| `SUB-102` | 2026-11-16 | Chưa gửi nhắc. |
-| `SUB-103` | 2026-11-20 | Chưa gửi nhắc. |
+| `SUB-101` | 2026-11-15 | Send reminder. |
+| `SUB-102` | 2026-11-16 | Do not remind. |
+| `SUB-103` | 2026-11-20 | Do not remind. |
 
-## 2. Nhận diện phụ thuộc trong code ban đầu
+## 2. Identifying Dependencies in the Initial Code
 
-Giả sử service cũ được viết như sau:
+Suppose the legacy service is written like this:
 
 **`LegacyExpiryReminder.java`**
 
@@ -101,27 +101,27 @@ final class LegacyExpiryReminder {
 }
 ```
 
-Đoạn code được cố ý giữ đơn giản để làm lộ các vấn đề:
+This snippet is kept intentionally simple to expose the coupling problems:
 
-1. `LocalDate.now()` đọc đồng hồ hệ thống, nên test không tự chọn được ngày.
-2. `Files.readAllLines()` truy cập filesystem thật.
-3. `Files.writeString()` vừa tạo side effect vừa nằm trong vòng lặp nghiệp vụ.
-4. Không thể thay nguồn subscription hoặc nơi gửi thông báo bằng fake một cách trực tiếp.
-5. Dữ liệu CSV sai định dạng có thể gây exception khó hiểu.
+1. `LocalDate.now()` reads the system clock, preventing tests from controlling the date.
+2. `Files.readAllLines()` accesses the real filesystem.
+3. `Files.writeString()` mixes side effects directly inside the business loop.
+4. Neither the subscription source nor notification sink can be swapped with a fake.
+5. Malformed CSV input can throw cryptic exceptions.
 
-Đoạn parser chỉ dành cho CSV đơn giản, trong đó các trường không chứa dấu phẩy hoặc dấu xuống dòng. CSV production cần parser tuân thủ định dạng, xử lý quoting, escaping và encoding theo hợp đồng.
+This parser handles only simple CSV where fields never contain commas or newlines. Production CSV requires a compliant parser handling quoting, escaping, and encoding per contract.
 
-### Câu hỏi trước khi sửa
+### Questions Before Refactoring
 
-- Phần nào là quy tắc nghiệp vụ có thể kiểm tra độc lập?
-- Phần nào chỉ là chi tiết lấy ngày hoặc đọc/ghi dữ liệu?
-- Test cần điều khiển ngày nào?
-- Làm thế nào xác nhận service không ghi thông báo cho subscription chưa hết hạn?
-- Khi ghi thông báo thứ hai thất bại sau khi dòng đầu đã ghi, hệ thống có thể ở trạng thái nào?
+- Which part is pure business logic testable on its own?
+- Which parts are merely details of obtaining dates or reading/writing data?
+- Which dates must tests control?
+- How do we verify the service does not emit notifications for active subscriptions?
+- If writing the second notification fails after the first already wrote, what state is the system left in?
 
-## 3. Phân biệt logic thuần và tác dụng phụ
+## 3. Separating Pure Logic From Side Effects
 
-Một cách chia trách nhiệm đơn giản:
+A straightforward split of responsibilities:
 
 ```mermaid
 flowchart LR
@@ -132,31 +132,31 @@ flowchart LR
     N --> OUT["File / email / queue adapter"]
 ```
 
-Service điều phối quy tắc. `Clock` cung cấp thời điểm hiện tại. Repository đọc dữ liệu. Notifier thực hiện side effect. Trong unit test, ba dependency này có thể được thay bằng fixed clock và fake.
+The service orchestrates the rule. `Clock` supplies the current time. The repository reads data. The notifier performs the side effect. In unit tests, all three dependencies can be replaced by a fixed clock and fakes.
 
-Không cần tạo interface cho mọi dòng code. Chỉ tách những ranh giới có lý do: thời gian có thể thay đổi kết quả; filesystem hoặc network là tác dụng phụ; các ranh giới này cần được kiểm soát trong test và có thể có nhiều implementation.
+You do not need interfaces for every line of code. Introduce boundaries only where justified: time changes results; filesystem or network produces side effects; and tests need control over boundaries that may also have multiple implementations.
 
-## 4. Bước 1 — Tách thời gian bằng `Clock`
+## 4. Step 1 — Isolate Time With `Clock`
 
-Java cung cấp `java.time.Clock` để truyền nguồn thời gian vào code. Thay vì gọi `LocalDate.now()` trực tiếp:
+Java provides `java.time.Clock` to inject a time source into code. Instead of calling `LocalDate.now()` directly:
 
 ```java
 LocalDate today = LocalDate.now();
 ```
 
-hãy dùng:
+use:
 
 ```java
 LocalDate today = LocalDate.now(clock);
 ```
 
-`Clock` là abstraction có sẵn trong JDK. Production có thể dùng clock hệ thống; test có thể dùng clock cố định.
+`Clock` is a standard JDK abstraction. Production uses a system clock; tests use a fixed clock.
 
-### Chọn timezone có chủ đích
+### Choose the Timezone Deliberately
 
-`LocalDate.now(clock)` lấy ngày theo timezone của `Clock`. Vì vậy, timezone là một phần của hợp đồng thời gian, không nên để nó vô tình phụ thuộc máy chạy.
+`LocalDate.now(clock)` derives the date in the `Clock`'s timezone. Thus timezone is part of the time contract and must never silently depend on whichever host runs the process.
 
-Ví dụ composition root của một hệ thống có ngày nghiệp vụ theo giờ Việt Nam:
+Example composition root for a system whose business date uses Vietnam time:
 
 ```java
 import java.time.Clock;
@@ -166,9 +166,9 @@ Clock businessClock =
         Clock.system(ZoneId.of("Asia/Ho_Chi_Minh"));
 ```
 
-Nếu hệ thống dùng UTC hoặc timezone khác, hãy cấu hình theo quy tắc nghiệp vụ thực tế. Không nên chọn timezone theo nơi đặt server nếu ngày nghiệp vụ được định nghĩa theo vùng của khách hàng.
+If a system uses UTC or another timezone, configure it according to actual business rules. Do not pick the timezone based on server location when business dates are defined in the customer's region.
 
-### Test dùng clock cố định
+### Testing With a Fixed Clock
 
 ```java
 import java.time.Clock;
@@ -180,13 +180,13 @@ Clock fixedClock = Clock.fixed(
         ZoneOffset.UTC);
 ```
 
-Mọi lần gọi `LocalDate.now(fixedClock)` đều cho ngày `2026-11-16` theo UTC. Test không phải chờ đến một thời điểm thật hoặc thay đổi đồng hồ máy.
+Every call to `LocalDate.now(fixedClock)` returns `2026-11-16` in UTC. Tests never wait for real time to pass or alter the machine's clock.
 
-**Lưu ý:** `Clock.fixed` cố định cả thời điểm và timezone. Nếu muốn kiểm tra chuyển ngày qua nửa đêm, hãy tạo các fixed clock khác nhau hoặc dùng `Clock.offset` với một clock có chủ đích. Tránh `Thread.sleep()` để đợi ngày/giờ thay đổi.
+**Note:** `Clock.fixed` freezes both the instant and the timezone. To test crossing midnight, construct distinct fixed clocks or use `Clock.offset` intentionally. Avoid `Thread.sleep()` to wait for date/time changes.
 
-## 5. Bước 2 — Tạo các kiểu dữ liệu và cổng I/O
+## 5. Step 2 — Define Data Types and I/O Ports
 
-Đầu tiên mô hình hóa subscription:
+First model a subscription:
 
 **`Subscription.java`**
 
@@ -211,7 +211,7 @@ public record Subscription(
 }
 ```
 
-Tiếp theo khai báo hai interface:
+Next declare the two interfaces:
 
 **`SubscriptionRepository.java`**
 
@@ -234,14 +234,14 @@ public interface ExpiryNotifier {
 }
 ```
 
-Hai interface biểu diễn hợp đồng ứng dụng cần:
+These two interfaces capture the application's contract:
 
-- Repository trả về danh sách subscription; caller không cần biết dữ liệu đến từ CSV, DB hay API.
-- Notifier nhận một subscription cần nhắc; caller không cần biết thông báo được ghi vào file, gửi email hay đẩy vào queue.
+- The repository returns the list of subscriptions; callers do not care whether data comes from CSV, DB, or an API.
+- The notifier receives one subscription to remind; callers do not care whether it writes to a file, sends an email, or pushes to a queue.
 
-`IOException` được giữ trong hợp đồng vì các adapter hiện tại có thể gặp lỗi I/O. Một hệ thống lớn có thể định nghĩa exception ứng dụng riêng, phân loại retryable/non-retryable hoặc dùng kết quả lỗi có cấu trúc. Bài tập giữ exception chuẩn để tập trung vào việc tách phụ thuộc.
+`IOException` stays in the contract because the current adapters can experience I/O errors. Larger systems might define custom application exceptions, classify retryable versus non-retryable failures, or return structured error results. This exercise keeps standard exceptions to stay focused on dependency isolation.
 
-## 6. Bước 3 — Viết service có thể kiểm thử
+## 6. Step 3 — Write the Testable Service
 
 **`ExpiryReminderService.java`**
 
@@ -280,19 +280,19 @@ public final class ExpiryReminderService {
 }
 ```
 
-Service không còn biết file path hoặc cách ghi file. Nó chỉ biết:
+The service no longer knows about file paths or file-writing details. It only:
 
-1. Lấy ngày theo clock đã được cung cấp.
-2. Đọc danh sách qua repository.
-3. Áp dụng điều kiện `expiresOn().isBefore(today)`.
-4. Gọi notifier cho những subscription hết hạn.
-5. Trả về số thông báo đã gửi thành công theo luồng thực thi.
+1. Gets today's date from the injected clock.
+2. Reads subscriptions through the repository.
+3. Evaluates `subscription.expiresOn().isBefore(today)`.
+4. Calls the notifier for expired subscriptions.
+5. Returns the count of notifications dispatched during execution.
 
-Biến `notified` chỉ tăng sau khi notifier hoàn tất. Nếu notifier ném `IOException` ở giữa vòng lặp, phương thức ném lỗi và các thông báo đã ghi trước đó vẫn có thể tồn tại. Đây là hành vi **partial side effect** cần hiểu rõ. Trong hệ thống thực, có thể cần transactional outbox, idempotency key, retry hoặc cơ chế lưu trạng thái gửi để tránh gửi trùng.
+`notified` increments only after `notifier.notifyExpired` returns. If the notifier throws `IOException` midway through the loop, the method fails with an exception while earlier notifications already emitted remain present. This is a **partial side effect** behavior you must understand. Production systems may require a transactional outbox, idempotency keys, retries, or delivery-state tracking to prevent duplicates.
 
-## 7. Bước 4 — Viết fake cho unit test
+## 7. Step 4 — Write Fakes for Unit Tests
 
-Fake là implementation đơn giản được viết để kiểm tra hành vi của code gọi nó. Fake trong bài sẽ giữ dữ liệu trong bộ nhớ và ghi lại subscription được thông báo.
+A fake is a simple working implementation built to test calling code. Our fakes keep data in memory and record notified subscriptions.
 
 **`InMemorySubscriptionRepository.java`**
 
@@ -334,9 +334,9 @@ final class RecordingExpiryNotifier implements ExpiryNotifier {
 }
 ```
 
-Hai fake này không truy cập filesystem hoặc network. Test có thể tạo dữ liệu tùy ý và kiểm tra chính xác những subscription được chọn.
+Neither fake touches the filesystem or network. Tests can supply arbitrary data and assert exactly which subscriptions were selected.
 
-### Unit test cho điều kiện ngày
+### Unit Tests for the Date Condition
 
 **`ExpiryReminderServiceTest.java`**
 
@@ -414,11 +414,11 @@ class ExpiryReminderServiceTest {
 }
 ```
 
-Test xác minh ba điểm: ngày trước hôm nay được nhắc, ngày bằng hôm nay chưa được nhắc, ngày trong tương lai chưa được nhắc. Giá trị expected được lấy từ hợp đồng bài tập, không được tính lại bằng cùng logic của service.
+These tests verify three cases: expiry before today triggers notification, expiry equal to today does not, and future expiry does not. Expected values come from the exercise contract rather than being recomputed with the service's logic.
 
-### Kiểm tra lỗi đọc repository
+### Testing Repository Read Failures
 
-Service cần giữ hành vi lỗi rõ ràng. Ta có thể dùng lambda vì `SubscriptionRepository` chỉ có một phương thức:
+The service must preserve explicit error behavior. We can use a lambda since `SubscriptionRepository` is a single-method interface:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -452,13 +452,13 @@ class ExpiryReminderFailureTest {
 }
 ```
 
-Vì repository đọc toàn bộ danh sách trước khi trả về, lỗi đọc xảy ra trước vòng lặp và không có thông báo nào được gửi. Nếu thiết kế repository streaming từng hàng, bảo đảm này có thể khác; cần xác định hợp đồng lỗi theo cách triển khai thực tế.
+Because the repository reads the full list before returning, a read failure occurs before the loop starts and sends zero notifications. If the repository streamed rows incrementally, that guarantee would differ; define failure contracts to match the actual implementation.
 
-## 8. Bước 5 — Đưa filesystem vào adapter riêng
+## 8. Step 5 — Move Filesystem Logic Into Dedicated Adapters
 
-Unit test của service không cần file thật. Tuy vậy, ta vẫn cần kiểm tra adapter CSV và adapter outbox để bảo đảm chúng đọc/ghi đúng định dạng.
+Service unit tests need no real files. Still, we must verify the CSV and outbox adapters so they read and write the right formats.
 
-### Adapter đọc CSV
+### CSV Reading Adapter
 
 **`CsvSubscriptionRepository.java`**
 
@@ -518,11 +518,11 @@ public final class CsvSubscriptionRepository
 }
 ```
 
-Adapter sở hữu chi tiết `Path`, UTF-8, parse ngày và cách báo lỗi theo dòng. Service không phải biết CSV được mã hóa ra sao.
+The adapter owns `Path`, UTF-8 encoding, date parsing, and line-numbered error messages. The service stays unaware of how CSV is serialized.
 
-Đây vẫn là parser CSV rút gọn: `split(",")` không xử lý dấu phẩy nằm trong field có quote, quote escape hoặc newline trong field. Nếu dữ liệu thật cần các trường hợp đó, dùng thư viện CSV phù hợp và kiểm tra adapter theo định dạng được cam kết.
+This remains a simplified CSV parser: `split(",")` does not handle commas inside quoted fields, escaped quotes, or embedded newlines. If real data needs those features, adopt a proper CSV library and test the adapter against the committed format.
 
-### Adapter ghi outbox file
+### Outbox File-Writing Adapter
 
 **`FileExpiryNotifier.java`**
 
@@ -558,11 +558,11 @@ public final class FileExpiryNotifier implements ExpiryNotifier {
 }
 ```
 
-Đây là adapter minh họa. File append không cung cấp đảm bảo exactly-once trong trường hợp process crash, chạy song song hoặc retry. Nếu outbox là cơ chế gửi thông báo production, cần thiết kế định danh idempotency, đồng bộ ghi, locking/transaction và worker giao nhận phù hợp.
+This is an illustrative adapter. Appending to a file does not provide exactly-once guarantees across process crashes, parallel runs, or retries. For a production notification outbox, design idempotency IDs, synchronized writes, locking/transactions, and an appropriate delivery worker.
 
-## 9. Bước 6 — Integration test với thư mục tạm
+## 9. Step 6 — Integration Tests With a Temporary Directory
 
-JUnit 5 cung cấp `@TempDir` để tạo thư mục riêng cho test. Mỗi test có thể dùng file đầu vào và outbox tách biệt, tránh phụ thuộc dữ liệu trên máy.
+JUnit 5 provides `@TempDir` to create isolated directories per test. Each test uses separate input and outbox files, avoiding dependencies on host data.
 
 **`FileAdaptersIntegrationTest.java`**
 
@@ -635,136 +635,136 @@ class FileAdaptersIntegrationTest {
 }
 ```
 
-Integration test này dùng filesystem thật nhưng **chỉ trong thư mục tạm do JUnit quản lý**. Nó kiểm tra cách repository đọc CSV và notifier append nội dung. Unit test trước đó vẫn là nơi kiểm tra phần lớn các trường hợp logic vì chúng chạy nhanh và ít phụ thuộc.
+This integration test touches the real filesystem, yet **only inside a JUnit-managed temporary directory**. It verifies CSV reading and outbox appending. Unit tests remain where most logic is tested because they run fast with minimal dependencies.
 
-### Chạy test trong dự án
+### Running Tests in a Project
 
-Nếu dự án đã cấu hình Gradle với JUnit Jupiter, lệnh thường dùng là:
+If a project configures Gradle with JUnit Jupiter, the typical command is:
 
 ```shell
 ./gradlew test
 ```
 
-Đây là hướng dẫn chạy trong project có task `test` và dependency JUnit 5 tương ứng. Bài tập này không thay đổi build file; nếu project dùng Maven hoặc cấu hình test khác, dùng lệnh và dependency theo dự án.
+This assumes a project with a `test` task and matching JUnit 5 dependencies. This exercise does not modify build files; if your project uses Maven or a different test setup, run the corresponding command and dependencies.
 
-## 10. Thực hành theo từng nhiệm vụ
+## 10. Step-by-Step Practice Tasks
 
-Hãy làm từng nhiệm vụ theo thứ tự. Không cần copy toàn bộ lời giải ngay; thử tự hoàn thành trước rồi đối chiếu với các ví dụ ở trên.
+Complete each task in order. Avoid copying the full solution immediately; try doing it yourself first and compare against the examples above.
 
-### Nhiệm vụ A — Tìm các nguồn không xác định
+### Task A — Find Nondeterministic Sources
 
-Đọc `LegacyExpiryReminder` và ghi ra:
+Read `LegacyExpiryReminder` and list:
 
-- Nơi đọc thời gian hệ thống.
-- Nơi đọc file.
-- Nơi ghi file.
-- Quy tắc nghiệp vụ nào đang trộn với I/O.
-- Những điều kiện nào khó test ổn định.
+- Where system time is read.
+- Where files are read.
+- Where files are written.
+- Which business rules are mixed with I/O.
+- Which conditions are hard to test reliably.
 
-**Kết quả mong đợi:** danh sách ít nhất ba phụ thuộc bên ngoài và một mô tả quy tắc hết hạn.
+**Expected deliverable:** a list of at least three external dependencies and a description of the expiry rule.
 
-### Nhiệm vụ B — Tiêm `Clock`
+### Task B — Inject `Clock`
 
-1. Thêm trường `Clock` vào service.
-2. Nhận clock qua constructor.
-3. Thay `LocalDate.now()` bằng `LocalDate.now(clock)`.
-4. Chọn timezone rõ ở composition root.
-5. Viết test cho hôm qua, hôm nay và ngày mai.
+1. Add a `Clock` field to the service.
+2. Receive the clock through the constructor.
+3. Replace `LocalDate.now()` with `LocalDate.now(clock)`.
+4. Select an explicit timezone at the composition root.
+5. Write tests for yesterday, today, and tomorrow.
 
-**Kết quả mong đợi:** test không phụ thuộc ngày thật và không dùng `sleep`.
+**Expected deliverable:** tests independent of the real date with zero `sleep` calls.
 
-### Nhiệm vụ C — Tách repository và notifier
+### Task C — Extract Repository and Notifier
 
-1. Tạo `SubscriptionRepository`.
-2. Tạo `ExpiryNotifier`.
-3. Chuyển phần quyết định subscription nào cần nhắc vào service.
-4. Viết fake trong bộ nhớ.
-5. Xác minh service không biết `Path`, `Files` hoặc định dạng CSV.
+1. Create `SubscriptionRepository`.
+2. Create `ExpiryNotifier`.
+3. Move the selection decision into the service.
+4. Write in-memory fakes.
+5. Verify the service knows nothing about `Path`, `Files`, or CSV format.
 
-**Kết quả mong đợi:** unit test không cần tạo file hoặc gọi network.
+**Expected deliverable:** unit tests requiring neither files nor network calls.
 
-### Nhiệm vụ D — Viết adapter thật
+### Task D — Implement Real Adapters
 
-1. Tạo `CsvSubscriptionRepository`.
-2. Tạo `FileExpiryNotifier`.
-3. Dùng UTF-8 rõ ràng.
-4. Xử lý dòng lỗi với thông báo có số dòng.
-5. Viết integration test bằng `@TempDir`.
+1. Create `CsvSubscriptionRepository`.
+2. Create `FileExpiryNotifier`.
+3. Specify UTF-8 explicitly.
+4. Handle malformed rows with line-numbered errors.
+5. Write integration tests using `@TempDir`.
 
-**Kết quả mong đợi:** adapter được kiểm tra riêng và không dùng file production.
+**Expected deliverable:** adapters verified independently without touching production files.
 
-### Nhiệm vụ E — Kiểm tra lỗi và giới hạn
+### Task E — Check Failure Modes and Limits
 
-Thử trả lời và viết test nếu phù hợp:
+Answer and write tests where appropriate:
 
-- File đầu vào không tồn tại thì sao?
-- File chỉ có header thì sao?
-- Ngày hết hạn không parse được thì sao?
-- Notifier lỗi sau khi đã ghi một thông báo thì service báo gì?
-- Nếu job chạy hai lần, có gửi trùng không?
-- Nếu chạy đồng thời hai instance, outbox có thể có dòng trùng không?
-- Ngày nghiệp vụ khác ngày UTC thì kết quả thay đổi thế nào?
+- What happens if the input file does not exist?
+- What happens if the file has only a header row?
+- What happens if an expiry date fails to parse?
+- What does the service report if the notifier fails after writing one notification?
+- If the job runs twice, can it emit duplicates?
+- If two instances run concurrently, can the outbox receive duplicate lines?
+- How do results change when the business date differs from the UTC date?
 
-**Kết quả mong đợi:** phân biệt được lỗi mà service xử lý, lỗi adapter báo lên và rủi ro cần thiết kế ở tầng vận hành.
+**Expected deliverable:** a clear distinction between errors handled by the service, errors propagated by adapters, and risks needing operational design.
 
-## 11. Bảng kiểm tra hành vi
+## 11. Behavior Verification Table
 
-Với clock cố định tại ngày `2026-11-16` theo UTC:
+With a fixed clock at `2026-11-16` UTC:
 
-| Input / tình huống | Kết quả kỳ vọng | Bằng chứng |
+| Input / Scenario | Expected Outcome | Evidence |
 | --- | --- | --- |
-| Hết hạn `2026-11-15` | Được nhắc | Unit test. |
-| Hết hạn `2026-11-16` | Không nhắc | Boundary test. |
-| Hết hạn `2026-11-17` | Không nhắc | Unit test. |
-| Danh sách rỗng | Trả `0`, không ghi | Unit test. |
-| Repository ném `IOException` | Lỗi được truyền lên, không gửi | Failure test. |
-| Outbox không ghi được | Lỗi được truyền lên | Adapter/integration test. |
-| CSV sai định dạng | Báo lỗi kèm số dòng | Repository test. |
-| Chạy service hai lần | Theo thiết kế hiện tại có thể ghi trùng | Test/đánh giá idempotency. |
+| Expired `2026-11-15` | Reminded | Unit test. |
+| Expires `2026-11-16` | Not reminded | Boundary test. |
+| Expires `2026-11-17` | Not reminded | Unit test. |
+| Empty list | Returns `0`, writes nothing | Unit test. |
+| Repository throws `IOException` | Error propagated, nothing sent | Failure test. |
+| Outbox unwritable | Error propagated | Adapter/integration test. |
+| Malformed CSV | Reports error with line number | Repository test. |
+| Service runs twice | Under current design, may write duplicates | Idempotency test/assessment. |
 
-Hai dòng cuối giúp nhận ra rằng **tách phụ thuộc không tự giải quyết mọi vấn đề**. Nó làm hành vi dễ kiểm thử hơn, nhờ đó nhóm có thể phát hiện và quyết định cách xử lý các vấn đề còn lại.
+The last two rows show that **isolating dependencies does not automatically solve all problems**. It makes behavior testable so the team can uncover and design around remaining issues.
 
-## 12. Các lỗi thiết kế thường gặp khi tách phụ thuộc
+## 12. Common Design Mistakes When Isolating Dependencies
 
-### Gọi `LocalDate.now()` ở nhiều nơi
+### Calling `LocalDate.now()` in Multiple Places
 
-Nếu mỗi lớp tự đọc clock, một thao tác chạy qua thời điểm nửa đêm có thể dùng hai ngày khác nhau. Hãy lấy thời điểm từ một clock được truyền vào và dùng nhất quán trong use case.
+If each class reads the clock independently, an operation spanning midnight can use two different dates. Capture the timestamp from a single injected clock and pass it consistently through the use case.
 
-### Dùng clock hệ thống trong test
+### Using System Clocks in Tests
 
-Test gọi `Clock.systemDefaultZone()` vẫn phụ thuộc máy. Unit test cần `Clock.fixed` hoặc clock điều khiển được. Production mới dùng clock hệ thống qua composition root.
+Tests calling `Clock.systemDefaultZone()` still depend on the host machine. Unit tests need `Clock.fixed` or a controllable clock. Only production uses the system clock via the composition root.
 
-### Dùng `Thread.sleep()` để chờ thời gian
+### Using `Thread.sleep()` to Wait for Time
 
-Sleep làm test chậm và không đảm bảo đúng thời điểm do scheduler, timezone hoặc tải máy. Dùng fixed clock và kiểm tra logic trực tiếp.
+Sleeping slows tests down and cannot guarantee exact timing under schedulers, timezones, or machine load. Use a fixed clock and test logic directly.
 
-### Mock mọi thứ
+### Mocking Everything
 
-Mock `LocalDate`, `Files`, từng helper và mọi object nhỏ làm test phản chiếu implementation, khó bảo trì. `Clock` là abstraction có sẵn; repository/notifier là ranh giới I/O có ý nghĩa. Chỉ tạo seam nơi cần điều khiển tác dụng phụ.
+Mocking `LocalDate`, `Files`, individual helpers, and small objects couples tests tightly to implementation details. `Clock` is a built-in abstraction; repository and notifier are meaningful I/O boundaries. Introduce seams only where side effects need control.
 
-### Interface không có ý nghĩa
+### Pointless Interfaces
 
-Tạo `IStringFormatter`, `IListFactory` hoặc interface cho một hàm thuần không cần thay thế chỉ để tăng số abstraction có thể làm code rối hơn. Hãy tách dependency có tính biến đổi, I/O hoặc cần được thay thế ở test.
+Creating `IStringFormatter`, `IListFactory`, or interfaces for pure functions that never vary just clutters code. Extract dependencies that are nondeterministic, perform I/O, or must be substituted in tests.
 
-### Đưa `Path` vào domain service
+### Letting `Path` Leak Into Domain Services
 
-Nếu service nghiệp vụ nhận `Path`, nó vẫn biết filesystem. Đưa `Path` vào adapter; domain/application chỉ nhận kiểu dữ liệu và hợp đồng cần thiết.
+If a business service accepts `Path`, it still knows about the filesystem. Keep `Path` in the adapter; domain/application services accept domain types and port contracts.
 
-### Nuốt lỗi I/O
+### Swallowing I/O Errors
 
-Không nên catch `IOException` rồi trả danh sách rỗng hoặc coi thông báo đã gửi. Làm vậy biến lỗi vận hành thành kết quả có vẻ hợp lệ. Nếu cần retry/fallback, định nghĩa rõ và test hành vi đó.
+Never catch `IOException` and return an empty list or pretend notifications succeeded. Doing so disguises operational failures as normal outcomes. If retries or fallbacks are needed, define and test them explicitly.
 
-### Giả định ghi file là exactly-once
+### Assuming File Writes Are Exactly-Once
 
-Append vào file không bảo đảm một thông báo chỉ xuất hiện một lần. Process có thể crash sau khi ghi nhưng trước khi cập nhật trạng thái; lần chạy lại có thể ghi lần nữa. Production cần idempotency hoặc outbox có trạng thái gửi.
+Appending to a file does not guarantee each notification appears only once. A process can crash after writing before updating state, and a rerun will append again. Production requires idempotency or a stateful outbox.
 
-### Quên charset và timezone
+### Forgetting Charsets and Timezones
 
-Charset mặc định và timezone mặc định của máy có thể khác giữa local, CI và production. Chỉ định UTF-8 và timezone theo hợp đồng.
+Default charsets and timezones vary across local machines, CI, and production. Specify UTF-8 and timezones explicitly per contract.
 
-## 13. Mở rộng: tách network I/O theo cùng nguyên tắc
+## 13. Extension: Isolating Network I/O With the Same Principle
 
-Nếu service cần gọi HTTP để kiểm tra trạng thái subscription, không nên để logic ngày tháng tự dựng HTTP client. Hãy tạo một port có ngữ nghĩa:
+If the service must call HTTP to check subscription status, keep HTTP client setup out of date logic. Define a semantic port:
 
 ```java
 interface SubscriptionStatusProvider {
@@ -772,101 +772,101 @@ interface SubscriptionStatusProvider {
 }
 ```
 
-Service dùng `SubscriptionStatusProvider`; adapter HTTP chịu trách nhiệm:
+The service uses `SubscriptionStatusProvider`; the HTTP adapter handles:
 
-- URL, header và authentication.
-- Timeout, retry và mapping HTTP status.
-- Parse response và xử lý schema không hợp lệ.
-- Logging/metrics phù hợp, không ghi secret.
+- URLs, headers, and authentication.
+- Timeouts, retries, and HTTP status mapping.
+- Response parsing and invalid schema handling.
+- Appropriate logging/metrics without leaking secrets.
 
-Unit test dùng fake provider để kiểm tra logic; adapter có contract/integration test với stub server hoặc môi trường phù hợp. Không nên dùng mock HTTP client ở mọi test nghiệp vụ nếu điều cần kiểm tra chỉ là quyết định của service.
+Unit tests use a fake provider to test business decisions; the adapter uses contract/integration tests against a stub server or suitable test environment. Avoid mocking low-level HTTP clients inside every business test when you only need to verify service decisions.
 
-### Timeout và retry cũng là một phần của hợp đồng
+### Timeouts and Retries Are Also Part of the Contract
 
-Tách interface không tự quyết định:
+Extracting an interface does not automatically decide:
 
-- Timeout bao lâu?
-- Lỗi nào retry được?
-- Retry có thể gây gửi thông báo hoặc giao dịch trùng không?
-- Có giới hạn số lần và backoff không?
-- Caller nhận exception, kết quả lỗi hay trạng thái pending?
+- How long is the timeout?
+- Which failures are retryable?
+- Can retries cause duplicate notifications or transactions?
+- What are the retry limits and backoff?
+- Does the caller receive an exception, an error result, or a pending state?
 
-Những quyết định này cần được mô tả và kiểm thử ở tầng adapter/use case phù hợp. Một fake luôn trả kết quả thành công không thể chứng minh xử lý timeout của HTTP adapter đúng.
+These decisions must be specified and tested in the appropriate adapter or use case. A fake that always succeeds cannot prove an HTTP adapter handles timeouts properly.
 
-## 14. Đánh giá kết quả sau refactor
+## 14. Evaluating Results After Refactoring
 
-Trước khi coi bài thực hành hoàn tất, so sánh:
+Before considering the exercise complete, compare:
 
-| Tiêu chí | Trước refactor | Sau refactor |
+| Criterion | Before Refactor | After Refactor |
 | --- | --- | --- |
-| Kiểm soát thời gian | Gọi `LocalDate.now()` trực tiếp. | Nhận `Clock` qua constructor. |
-| Unit test | Cần file và ngày hệ thống. | Dùng fixed clock và fake. |
-| Đọc dữ liệu | Service biết `Path` và CSV. | Repository adapter sở hữu filesystem/CSV. |
-| Gửi thông báo | Service gọi `Files.writeString`. | Notifier adapter sở hữu side effect. |
-| Test adapter | Khó phân biệt logic và I/O. | `@TempDir` kiểm tra adapter thật. |
-| Xử lý lỗi | Dễ trộn exception với logic. | Hợp đồng I/O khai báo rõ `IOException`. |
-| Rủi ro còn lại | Ngày không xác định, I/O gắn chặt. | Còn cần giải quyết idempotency, partial side effect và định dạng CSV thực tế. |
+| Time control | Calls `LocalDate.now()` directly. | Receives `Clock` via constructor. |
+| Unit tests | Needs real files and system date. | Uses fixed clock and fakes. |
+| Data reading | Service knows `Path` and CSV. | Repository adapter owns filesystem/CSV. |
+| Sending notifications | Service calls `Files.writeString`. | Notifier adapter owns side effect. |
+| Adapter tests | Hard to separate logic from I/O. | `@TempDir` verifies real adapters. |
+| Error handling | Exceptions mixed into business loop. | I/O contract explicitly declares `IOException`. |
+| Remaining risks | Nondeterministic date, tight I/O coupling. | Still needs idempotency, partial side-effect handling, and full CSV parsing. |
 
-Refactor tốt không có nghĩa code không còn rủi ro. Nó làm **ranh giới, giả định và hành vi dễ nhìn thấy và dễ kiểm chứng hơn**.
+A good refactor does not eliminate all risk. It makes **boundaries, assumptions, and behavior visible and verifiable**.
 
-## 15. Tiêu chí hoàn thành bài tập
+## 15. Exercise Completion Criteria
 
-Bạn có thể tự đánh dấu khi:
+Check yourself against these criteria:
 
-- [ ] Không còn gọi `LocalDate.now()` trực tiếp bên trong service nghiệp vụ.
-- [ ] Service nhận `Clock` qua constructor và timezone được cấu hình có chủ đích.
-- [ ] Service không trực tiếp dùng `Path`, `Files` hoặc format CSV.
-- [ ] Repository và notifier có interface/hợp đồng nhỏ, rõ nghĩa.
-- [ ] Unit test dùng fixed clock và fake, không phụ thuộc ngày máy.
-- [ ] Có test cho ngày trước, đúng ngày và sau ngày hết hạn.
-- [ ] Có test cho input lỗi và lỗi repository phù hợp hợp đồng.
-- [ ] Adapter file được kiểm tra bằng `@TempDir`.
-- [ ] Encoding và cách xử lý lỗi được chỉ định rõ.
-- [ ] Đã nhận diện partial side effect và nguy cơ gửi trùng.
-- [ ] Không dùng `Thread.sleep()` hoặc mock static clock để điều khiển ngày.
-- [ ] Các abstraction được tạo ra đều có lý do kiểm thử hoặc ranh giới kiến trúc.
+- [ ] No direct `LocalDate.now()` calls inside the business service.
+- [ ] Service receives `Clock` via constructor and timezone is configured deliberately.
+- [ ] Service does not directly use `Path`, `Files`, or CSV formatting.
+- [ ] Repository and notifier have small, clearly defined interfaces/contracts.
+- [ ] Unit tests use a fixed clock and fakes, independent of machine date.
+- [ ] Tests cover before, on, and after expiry date.
+- [ ] Tests cover invalid inputs and repository errors per contract.
+- [ ] File adapters are tested with `@TempDir`.
+- [ ] Encoding and error handling are explicitly specified.
+- [ ] Partial side effects and duplicate-send risks are identified.
+- [ ] No `Thread.sleep()` or static clock mocking used to control dates.
+- [ ] Every abstraction introduced serves a clear testing or architectural boundary.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Vì sao `LocalDate.now()` trực tiếp trong service làm unit test khó ổn định?
+**Question 1.** Why does calling `LocalDate.now()` directly inside a service make unit tests unstable?
 
-*Gợi ý:* Kết quả phụ thuộc ngày và timezone thật của máy, có thể đổi giữa các lần chạy hoặc qua nửa đêm. Tiêm `Clock` giúp test cố định thời điểm.
+*Hint:* Results depend on the machine's real date and timezone, which can change across runs or across midnight. Injecting `Clock` lets tests freeze the instant.
 
-**Câu 2.** `Clock.fixed` giải quyết vấn đề gì và không giải quyết vấn đề gì?
+**Question 2.** What does `Clock.fixed` solve, and what does it not solve?
 
-*Gợi ý:* Nó kiểm soát nguồn thời gian trong test; nó không kiểm tra timezone production được cấu hình đúng hay đồng hồ hệ thống thực có chính xác.
+*Hint:* It controls the time source in tests; it does not verify that production timezone configuration is right or that real host clocks are accurate.
 
-**Câu 3.** Vì sao `ExpiryReminderService` không nên nhận `Path`?
+**Question 3.** Why shouldn't `ExpiryReminderService` accept a `Path`?
 
-*Gợi ý:* `Path` là chi tiết filesystem. Service cần danh sách subscription và khả năng gửi thông báo; repository/notifier adapter chịu trách nhiệm I/O.
+*Hint:* `Path` is a filesystem detail. The service needs a list of subscriptions and a way to notify; repository and notifier adapters handle I/O.
 
-**Câu 4.** Unit test dùng fake notifier đã đủ chứng minh file outbox ghi đúng UTF-8 chưa?
+**Question 4.** Do unit tests with a fake notifier prove the outbox writes valid UTF-8?
 
-*Gợi ý:* Chưa. Fake chỉ kiểm tra service gọi notifier; cần integration test cho `FileExpiryNotifier` trên filesystem tạm.
+*Hint:* No. Fakes only verify the service invokes the notifier; integration tests on `FileExpiryNotifier` against a temporary filesystem are required.
 
-**Câu 5.** Nếu notifier ghi được một thông báo rồi ném lỗi ở thông báo tiếp theo, điều gì có thể xảy ra?
+**Question 5.** If the notifier writes one message and throws an error on the next, what can happen?
 
-*Gợi ý:* Một phần side effect đã tồn tại dù service báo lỗi. Cần hiểu partial completion và cân nhắc idempotency, trạng thái gửi hoặc transactional outbox.
+*Hint:* Partial side effects already occurred even though the service failed. Understand partial completion and consider idempotency, delivery-state tracking, or a transactional outbox.
 
-**Câu 6.** Vì sao `Thread.sleep()` không phải cách tốt để test logic hết hạn?
+**Question 6.** Why is `Thread.sleep()` a poor way to test expiry logic?
 
-*Gợi ý:* Test chậm, phụ thuộc scheduler và vẫn có thể chạy lệch thời điểm. Fixed clock cho kết quả xác định mà không phải chờ.
+*Hint:* Tests become slow, depend on OS scheduling, and can still cross boundaries unpredictably. Fixed clocks deliver deterministic results immediately.
 
-**Câu 7.** Có nên tạo interface cho mọi phương thức để test dễ hơn không?
+**Question 7.** Should we create an interface for every method to make testing easier?
 
-*Gợi ý:* Không. Tạo seam ở ranh giới có dependency biến đổi hoặc side effect; logic thuần thường có thể test trực tiếp.
+*Hint:* No. Create seams at boundaries with nondeterministic dependencies or side effects; pure logic can usually be tested directly.
 
-**Câu 8.** Nếu ngày nghiệp vụ tính theo timezone của khách hàng, chỉ tiêm một `Clock.systemUTC()` có đủ không?
+**Question 8.** If business dates follow the customer's timezone, is injecting `Clock.systemUTC()` sufficient?
 
-*Gợi ý:* Không nhất thiết. Hợp đồng phải xác định timezone dùng để quyết định ngày; có thể cần clock/zone theo tenant hoặc customer, và test các trường hợp qua nửa đêm.
+*Hint:* Not necessarily. The contract must define which timezone determines the date; per-tenant or per-customer clocks/zones and tests spanning midnight may be required.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Thời gian và I/O là các phụ thuộc không xác định** nếu service tự đọc đồng hồ hoặc tự truy cập hạ tầng.
-- **Tiêm `Clock`** giúp kiểm soát thời điểm và timezone trong test; dùng fixed clock thay vì `sleep`.
-- **Tách repository/notifier thành port nhỏ** giúp unit test tập trung vào quy tắc nghiệp vụ, còn adapter được kiểm tra riêng.
-- **Fake và integration test có vai trò khác nhau:** fake kiểm tra quyết định của service; `@TempDir` kiểm tra filesystem adapter thật.
-- **Không che giấu lỗi I/O hoặc giả định exactly-once.** Partial side effect, retry và idempotency cần hợp đồng riêng.
-- **Chỉ tạo abstraction có mục đích.** Mục tiêu là làm logic dễ kiểm chứng và thay đổi, không phải tăng số interface.
+- **Time and I/O are nondeterministic dependencies** whenever a service reads the system clock or calls infrastructure directly.
+- **Injecting `Clock`** controls timestamps and timezones in tests; use fixed clocks instead of `sleep`.
+- **Extracting repositories/notifiers into narrow ports** lets unit tests focus on business rules while adapters are tested separately.
+- **Fakes and integration tests serve distinct roles:** fakes verify service decisions; `@TempDir` verifies real filesystem adapters.
+- **Never hide I/O errors or assume exactly-once file writes.** Partial side effects, retries, and idempotency need their own contracts.
+- **Introduce abstractions purposefully.** The aim is making logic verifiable and changeable, not multiplying interfaces.
 
-**Câu hỏi khi gặp một test khó tái lập:** “Kết quả đang phụ thuộc vào thời gian, môi trường hay tác dụng phụ nào mà tôi chưa kiểm soát, và có thể đưa phụ thuộc đó qua một ranh giới nhỏ để kiểm tra riêng không?”
+**Question to ask whenever a test is hard to reproduce:** "Which uncontrolled time source, environment factor, or side effect does this outcome depend on, and can I isolate that dependency behind a narrow boundary for independent testing?"

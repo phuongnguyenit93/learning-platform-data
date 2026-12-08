@@ -1,39 +1,39 @@
-# Duyệt cây bằng đệ quy và chi phí ngăn xếp theo chiều cao
+# Recursive Tree Traversal and Height-Based Call Stack Cost
 
-## 1. Vì sao đệ quy phù hợp với cấu trúc cây?
+## 1. Why Does Recursion Fit Tree Structures?
 
-Một cây được tạo từ các cây con nhỏ hơn: nút gốc có các nút con, mỗi nút con lại có thể là gốc của một cây con. Cấu trúc tự lặp này phù hợp với tư duy **đệ quy** (*recursion*): xử lý nút hiện tại, rồi gọi cùng một thuật toán trên các cây con.
+A tree is built from smaller subtrees: the root node has child nodes, and each child node can itself be the root of a subtree. This self-similar structure naturally suits **recursive** thinking: process the current node, then invoke the same algorithm on the subtrees.
 
-Ví dụ, để duyệt toàn bộ cây, ta có thể:
+For example, to traverse an entire tree, you can:
 
-1. Xử lý nút hiện tại.
-2. Duyệt cây con trái.
-3. Duyệt cây con phải.
+1. Process the current node.
+2. Traverse the left subtree.
+3. Traverse the right subtree.
 
-Đổi thứ tự ba bước trên sẽ tạo ra những kiểu duyệt khác nhau. Khi gọi hàm đệ quy, chương trình cần lưu **nút đang xử lý**, **vị trí tiếp tục** và **các biến cục bộ** của mỗi lời gọi. Những thông tin này nằm trong **ngăn xếp lời gọi hàm** (*call stack*).
+Changing the order of these three steps produces different traversal orders. When calling a recursive function, the program must retain the **node currently being processed**, the **resumption point**, and the **local variables** of each call. That information lives in the **call stack**.
 
-Độ sâu của cây quyết định số lời gọi đệ quy có thể đang hoạt động đồng thời. Một cây có hàng triệu nút nhưng rất cân bằng có thể chỉ cần một số lượng khung lời gọi theo logarit; một cây lệch thành chuỗi có thể cần một khung cho gần như mỗi nút.
+The depth of the tree determines how many recursive calls can be active simultaneously. A tree with millions of nodes that is well-balanced may need only a logarithmic number of call frames; a tree skewed into a chain may need a frame for nearly every node.
 
-Trong chương **Duyệt và biến đổi cây** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, bài này giải thích các thứ tự duyệt, cách đệ quy sử dụng call stack và chi phí thời gian–bộ nhớ theo chiều cao. Các khái niệm liên hệ trực tiếp với **stack**, **queue**, cây tìm kiếm, heap và đồ thị; hiểu bất biến và chi phí của mỗi cấu trúc giúp chọn cách triển khai phù hợp.
+Within the **Tree Traversal and Transformation** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this lesson explains the traversal orders, how recursion uses the call stack, and time–memory costs in terms of height. These concepts tie directly to **stacks**, **queues**, search trees, heaps, and graphs; understanding each structure's invariants and costs helps you pick the right implementation.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Mô tả preorder, inorder và postorder trên cây nhị phân; preorder và postorder trên cây tổng quát.
-- Theo dõi các lời gọi hàm đang chờ trong call stack khi duyệt cây.
-- Giải thích vì sao duyệt toàn bộ cây tốn thời gian tuyến tính theo số nút, nhưng call stack chỉ cần tỷ lệ với chiều cao.
-- So sánh cây cân bằng với cây suy biến thành chuỗi.
-- Nhận biết giới hạn đệ quy, dữ liệu không phải cây và khi nào nên dùng stack tường minh hoặc BFS bằng queue.
+- Describe preorder, inorder, and postorder on binary trees; and preorder and postorder on general trees.
+- Trace pending function calls on the call stack during tree traversal.
+- Explain why traversing an entire tree takes linear time in the number of nodes, while the call stack scales only with height.
+- Compare balanced trees with degenerate chain-like trees.
+- Recognize recursion limits, non-tree inputs, and when to switch to an explicit stack or queue-based BFS.
 
-## 2. Cây và giả định của thuật toán
+## 2. Trees and Algorithm Assumptions
 
-Một **cây có gốc** (*rooted tree*) hữu hạn có một nút gốc; mỗi nút khác gốc có đúng một cha; các liên kết cha–con không tạo chu trình; mọi nút đều đi tới được từ gốc theo đúng một đường.
+A finite **rooted tree** has one root node; every node other than the root has exactly one parent; parent–child links form no cycles; and every node is reachable from the root by a single unique path.
 
-Trong bài, ta dùng hai kiểu biểu diễn:
+In this lesson, we use two representations:
 
-- **Cây nhị phân:** mỗi nút có tối đa hai liên kết `left` và `right`.
-- **Cây tổng quát:** mỗi nút có danh sách `children` chứa từ 0 con trở lên.
+- **Binary tree:** each node has at most two links, `left` and `right`.
+- **General tree:** each node has a `children` list containing 0 or more children.
 
-Ví dụ cây nhị phân:
+Binary tree example:
 
 ```text
              A
@@ -43,7 +43,7 @@ Ví dụ cây nhị phân:
         D   E
 ```
 
-Ví dụ cây tổng quát:
+General tree example:
 
 ```text
              A
@@ -53,82 +53,82 @@ Ví dụ cây tổng quát:
        E   F     G
 ```
 
-Các thuật toán đệ quy dưới đây giả định cấu trúc đầu vào **thực sự là cây**. Nếu một nút có thể được truy cập qua nhiều cha, hoặc có liên kết quay về tổ tiên, dữ liệu là DAG/đồ thị chứ không còn là cây thông thường. Khi đó cần quy tắc xử lý nút đã thăm và phát hiện chu trình.
+The recursive algorithms below assume the input structure is **truly a tree**. If a node can be reached through multiple parents, or if a link points back to an ancestor, the data is a DAG or general graph rather than a standard tree. In that case, you need rules for handling visited nodes and detecting cycles.
 
-### 2.1. Chiều cao và độ sâu dùng trong bài
+### 2.1. Height and Depth Used in This Lesson
 
-Để không lệch một đơn vị khi phân tích call stack, bài dùng quy ước:
+To avoid off-by-one confusion when analyzing the call stack, this lesson adopts the convention:
 
-- Độ sâu của gốc bằng `0`.
-- Chiều cao tính bằng **số cạnh** trên đường dài nhất từ nút xuống lá.
-- Nút lá có chiều cao `0`.
-- Cây rỗng có chiều cao `-1` theo quy ước đếm cạnh.
+- Depth of the root is `0`.
+- Height is measured as the **number of edges** on the longest path from a node down to a leaf.
+- A leaf node has height `0`.
+- An empty tree has height `-1` under the edge-counting convention.
 
-Nếu cây không rỗng có chiều cao `h`, đường dài nhất từ gốc đến lá có `h` cạnh và `h+1` nút.
+If a non-empty tree has height `h`, the longest root-to-leaf path has `h` edges and `h+1` nodes.
 
-Với cây ở hình trên, `A → B → D` có 2 cạnh, do đó chiều cao cây là `h = 2`. Một đường gọi đệ quy sâu nhất có các lời gọi cho `A`, `B`, `D`, tức **3 khung đang hoạt động**.
+For the tree illustrated above, `A → B → D` has 2 edges, so the tree's height is `h = 2`. The deepest recursive call path contains calls for `A`, `B`, and `D`—that is, **3 active frames**.
 
-## 3. Đệ quy hoạt động thế nào trong call stack?
+## 3. How Does Recursion Work on the Call Stack?
 
-Một lời gọi hàm chưa hoàn tất phải giữ lại đủ thông tin để tiếp tục sau khi lời gọi con trả về. Một **khung lời gọi** (*stack frame*) thường chứa:
+An unfinished function call must preserve enough state to resume after a child call returns. A **stack frame** typically holds:
 
-- Đối số, chẳng hạn nút hiện tại.
-- Biến cục bộ, chẳng hạn kết quả của cây con trái.
-- Vị trí thực thi tiếp theo sau khi lời gọi con kết thúc.
-- Thông tin phục vụ khôi phục môi trường thực thi và trả kết quả.
+- Arguments, such as the current node.
+- Local variables, such as the result from the left subtree.
+- The next execution point after the child call finishes.
+- Bookkeeping to restore the execution environment and return a value.
 
-Giả sử hàm duyệt cây gọi `visit(A)`, sau đó gọi `visit(B)`, rồi `visit(D)`. Khi đang ở `D`, các lời gọi `A` và `B` chưa kết thúc nên vẫn phải nằm trong call stack.
+Suppose a traversal calls `visit(A)`, then `visit(B)`, then `visit(D)`. While inside `D`, the calls for `A` and `B` have not finished yet and therefore remain on the call stack.
 
 ```text
-Đáy call stack
+Bottom of call stack
 ┌──────────────────────────────┐
-│ frame visit(A)               │  đang chờ duyệt cây con phải C
+│ frame visit(A)               │  waiting to traverse right subtree C
 ├──────────────────────────────┤
-│ frame visit(B)               │  đang chờ duyệt cây con phải E
+│ frame visit(B)               │  waiting to traverse right subtree E
 ├──────────────────────────────┤
-│ frame visit(D)               │  đang xử lý nút D
+│ frame visit(D)               │  currently processing node D
 └──────────────────────────────┘
-Đỉnh call stack
+Top of call stack
 ```
 
-Khi `visit(D)` trả về, frame `D` được lấy khỏi stack. Chương trình quay lại frame `B` và tiếp tục tại câu lệnh sau `visit(D)`, tức lời gọi `visit(E)`. Khi `B` hoàn tất, chương trình quay lại `A` để duyệt `C`.
+When `visit(D)` returns, frame `D` is popped from the stack. Execution resumes in frame `B` at the statement after `visit(D)`, namely the call `visit(E)`. Once `B` completes, execution returns to `A` to traverse `C`.
 
-Đây là nguyên tắc **LIFO**: lời gọi được tạo sau cùng hoàn tất trước, rồi chương trình quay lại lời gọi đã tạo nó.
+This is the **LIFO** principle: the most recently created call finishes first, and control returns to the call that invoked it.
 
-### 3.1. Đệ quy phải có trường hợp cơ sở
+### 3.1. Recursion Must Have a Base Case
 
-Một hàm đệ quy cần có **trường hợp cơ sở** (*base case*) để dừng:
+A recursive function needs a **base case** to terminate:
 
 ```python
 def visit(node):
     if node is None:
         return
-    # Xử lý node và các cây con
+    # Process node and its subtrees
 ```
 
-Với cây nhị phân, `None` biểu diễn một liên kết con không có nút. Nếu bỏ kiểm tra này, hàm có thể tiếp tục truy cập thuộc tính của `None` hoặc gọi sai vô hạn.
+In a binary tree, `None` represents a missing child link. Omitting this check can cause the function to access attributes on `None` or recurse invalidly without bound.
 
-### 3.2. Mỗi lời gọi giải quyết một bài toán nhỏ hơn
+### 3.2. Each Call Solves a Smaller Subproblem
 
-Với cây hợp lệ, lời gọi `visit(node.left)` và `visit(node.right)` chỉ xử lý các cây con. Những cây con này nhỏ hơn cây gốc hiện tại; một lá không có cây con nên kết thúc ngay.
+In a valid tree, `visit(node.left)` and `visit(node.right)` operate strictly on subtrees. Those subtrees are smaller than the current tree; a leaf has no subtrees and finishes immediately.
 
-Để chứng minh một thuật toán đệ quy trên cây đúng, thường cần nêu:
+To prove a recursive tree algorithm correct, you typically state:
 
-1. **Trường hợp cơ sở:** kết quả đúng khi nút không tồn tại hoặc là lá.
-2. **Giả thuyết quy nạp:** các lời gọi trên cây con trả kết quả đúng.
-3. **Bước kết hợp:** dùng kết quả các cây con và nút hiện tại để tạo kết quả đúng cho cả cây.
+1. **Base case:** the result is correct when the node does not exist or is a leaf.
+2. **Inductive hypothesis:** recursive calls on the subtrees return correct results.
+3. **Combination step:** combining the subtree results with the current node produces the correct result for the whole tree.
 
-## 4. Ba thứ tự duyệt cây nhị phân
+## 4. Three Binary Tree Traversal Orders
 
-Với cây nhị phân, ba thứ tự duyệt DFS phổ biến được đặt tên theo thời điểm xử lý **nút hiện tại** so với hai cây con:
+For binary trees, the three standard DFS traversal orders are named after when the **current node** is processed relative to its two subtrees:
 
-| Kiểu duyệt | Thứ tự | Mẫu ghi nhớ |
+| Traversal | Order | Mnemonic |
 | --- | --- | --- |
-| **Preorder** | Nút → Trái → Phải | NLR |
-| **Inorder** | Trái → Nút → Phải | LNR |
-| **Postorder** | Trái → Phải → Nút | LRN |
+| **Preorder** | Node → Left → Right | NLR |
+| **Inorder** | Left → Node → Right | LNR |
+| **Postorder** | Left → Right → Node | LRN |
 
-Áp dụng trên cây:
+Applied to the tree:
 
 ```text
              A
@@ -138,17 +138,17 @@ Với cây nhị phân, ba thứ tự duyệt DFS phổ biến được đặt t
         D   E
 ```
 
-| Kiểu duyệt | Kết quả |
+| Traversal | Result |
 | --- | --- |
 | Preorder | `A, B, D, E, C` |
 | Inorder | `D, B, E, A, C` |
 | Postorder | `D, E, B, C, A` |
 
-**Inorder là khái niệm đặc trưng của cây nhị phân** vì nó phân biệt cây con trái và phải. Với cây tổng quát có nhiều con, không có một quy ước inorder duy nhất được chấp nhận rộng rãi nếu đề bài không định nghĩa rõ.
+**Inorder is specific to binary trees** because it distinguishes left and right subtrees. For general trees with many children, there is no universally accepted single inorder convention unless the problem explicitly defines one.
 
-### 4.1. Preorder: xử lý cha trước con
+### 4.1. Preorder: Process Parent Before Children
 
-Trong preorder, ta xử lý nút hiện tại trước, rồi lần lượt duyệt trái và phải:
+In preorder, we process the current node first, then traverse left and right:
 
 ```text
 PREORDER(node):
@@ -159,16 +159,16 @@ PREORDER(node):
     PREORDER(node.right)
 ```
 
-Kết quả trên ví dụ là `A, B, D, E, C`.
+On the example tree, the result is `A, B, D, E, C`.
 
-Preorder phù hợp khi cần:
+Preorder is suitable when you need to:
 
-- Ghi lại cấu trúc cây theo thứ tự cha trước con.
-- Sao chép cây: tạo nút cha rồi mới tạo các cây con.
-- Tuần tự hóa cây khi định dạng lưu trữ có quy tắc biểu diễn nút rỗng hoặc cấu trúc con.
-- Xử lý cấu hình, thư mục hoặc cấu trúc lồng nhau từ ngoài vào trong.
+- Record tree structure in parent-before-child order.
+- Copy a tree: create the parent node before creating its subtrees.
+- Serialize a tree when the storage format specifies rules for empty nodes or child structure.
+- Process configurations, directories, or nested structures from outside in.
 
-### 4.2. Inorder: cây con trái trước, nút ở giữa
+### 4.2. Inorder: Left Subtree First, Node in the Middle
 
 ```text
 INORDER(node):
@@ -179,13 +179,13 @@ INORDER(node):
     INORDER(node.right)
 ```
 
-Với ví dụ, kết quả là `D, B, E, A, C`.
+On the example tree, the result is `D, B, E, A, C`.
 
-Trong **cây tìm kiếm nhị phân (BST)** thỏa bất biến khóa trái nhỏ hơn nút và khóa phải lớn hơn nút (hoặc có quy tắc xử lý khóa trùng nhất quán), inorder cho các khóa theo thứ tự tăng dần.
+In a **binary search tree (BST)** satisfying the invariant that left keys are smaller than the node and right keys are larger than the node (or with a consistent duplicate-key rule), inorder produces keys in ascending order.
 
-Inorder không tự sắp xếp một cây nhị phân bất kỳ. Nếu không có bất biến BST, kết quả chỉ là thứ tự duyệt trái–nút–phải.
+Inorder does not sort an arbitrary binary tree. Without the BST invariant, the result is simply the left–node–right traversal sequence.
 
-### 4.3. Postorder: xử lý con trước cha
+### 4.3. Postorder: Process Children Before Parent
 
 ```text
 POSTORDER(node):
@@ -196,44 +196,44 @@ POSTORDER(node):
     VISIT(node)
 ```
 
-Kết quả trên ví dụ là `D, E, B, C, A`.
+On the example tree, the result is `D, E, B, C, A`.
 
-Postorder phù hợp khi kết quả của nút cha phụ thuộc kết quả các con:
+Postorder is suitable when a parent node's result depends on its children's results:
 
-- Tính kích thước hoặc chiều cao cây con.
-- Giải phóng cây theo cách con được xử lý trước cha trong môi trường quản lý bộ nhớ thủ công.
-- Tính biểu thức dạng cây: hoàn tất các toán hạng trước phép toán.
-- Tính kích thước thư mục bằng cách cộng kích thước các thư mục con.
+- Computing subtree size or height.
+- Freeing a tree so children are handled before the parent in manual-memory environments.
+- Evaluating expression trees: finish operands before applying the operator.
+- Computing directory sizes by summing subdirectory sizes.
 
-### 4.4. Theo dấu call stack với preorder
+### 4.4. Tracing the Call Stack with Preorder
 
-Với preorder trên cây ví dụ, thứ tự các sự kiện chính là:
+For preorder on the example tree, the sequence of key events is:
 
 ```text
-Gọi visit(A)
+Call visit(A)
   VISIT A
-  Gọi visit(B)
+  Call visit(B)
     VISIT B
-    Gọi visit(D)
+    Call visit(D)
       VISIT D
-    D trả về
-    Gọi visit(E)
+    D returns
+    Call visit(E)
       VISIT E
-    E trả về
-  B trả về
-  Gọi visit(C)
+    E returns
+  B returns
+  Call visit(C)
     VISIT C
-  C trả về
-A trả về
+  C returns
+A returns
 
-Thứ tự VISIT: A, B, D, E, C
+VISIT order: A, B, D, E, C
 ```
 
-Khi lời gọi con trả về, chương trình tiếp tục ở frame cha. Các câu lệnh sau lời gọi con **không mất đi**; vị trí tiếp tục là một phần của trạng thái lời gọi.
+When a child call returns, execution resumes in the parent frame. Statements after the child call **are not lost**; the resumption position is part of the call state.
 
-## 5. Cài đặt ba kiểu duyệt bằng Python
+## 5. Implementing the Three Traversals in Python
 
-Dùng một lớp nút nhị phân đơn giản:
+Using a simple binary node class:
 
 ```python
 class BinaryNode:
@@ -289,19 +289,19 @@ print(ino)   # ['D', 'B', 'E', 'A', 'C']
 print(post)  # ['D', 'E', 'B', 'C', 'A']
 ```
 
-Ở đây hàm `visit` là callback. Ví dụ `pre.append` thêm giá trị vào list kết quả. Cách này giúp tách **chi phí duyệt cây** khỏi **cách lưu kết quả**:
+Here `visit` is a callback. For example, `pre.append` appends values to the result list. This separates **traversal cost** from **how results are stored**:
 
-- Các lời gọi đệ quy giữ tối đa một đường từ gốc xuống nút đang xử lý: `O(h+1)` frame.
-- Ba list `pre`, `ino`, `post` chứa kết quả: mỗi list có `O(n)` phần tử.
-- Nếu chỉ in, cộng dồn hoặc gửi kết quả qua callback và không lưu lại toàn bộ, phần bộ nhớ kết quả có thể không cần `O(n)`.
+- Recursive calls keep at most one path from root to the active node: `O(h+1)` frames.
+- The three lists `pre`, `ino`, and `post` hold the results: each list has `O(n)` elements.
+- If you only print, accumulate, or stream results via the callback without retaining everything, result memory need not be `O(n)`.
 
-Không nên viết hàm trả về list bằng cách nối các list con một cách lặp đi lặp lại nếu không phân tích chi phí sao chép. Ví dụ `return [node.value] + left_result + right_result` có thể tạo nhiều list trung gian và sao chép phần tử nhiều lần; tổng thời gian có thể vượt `O(n)`.
+Avoid writing list-returning functions that repeatedly concatenate sublists without analyzing copy cost. For example, `return [node.value] + left_result + right_result` creates many intermediate lists and copies elements multiple times; total time can exceed `O(n)`.
 
-## 6. Duyệt cây tổng quát bằng đệ quy
+## 6. Recursive Traversal of General Trees
 
-Với cây tổng quát, mỗi nút có danh sách con. Ta vẫn có thể duyệt **preorder** và **postorder**:
+For general trees, each node has a list of children. We can still traverse in **preorder** and **postorder**:
 
-**Preorder tổng quát:** xử lý nút hiện tại, sau đó lần lượt duyệt từng cây con theo thứ tự danh sách.
+**General preorder:** process the current node, then traverse each subtree in list order.
 
 ```python
 def preorder_general(node, visit):
@@ -313,7 +313,7 @@ def preorder_general(node, visit):
         preorder_general(child, visit)
 ```
 
-**Postorder tổng quát:** duyệt tất cả cây con trước, rồi xử lý nút hiện tại.
+**General postorder:** traverse all subtrees first, then process the current node.
 
 ```python
 def postorder_general(node, visit):
@@ -325,7 +325,7 @@ def postorder_general(node, visit):
     visit(node.value)
 ```
 
-Ví dụ:
+Example:
 
 ```python
 class TreeNode:
@@ -349,55 +349,55 @@ print(pre)   # ['A', 'B', 'E', 'F', 'C', 'D', 'G']
 print(post)  # ['E', 'F', 'B', 'C', 'G', 'D', 'A']
 ```
 
-**Thứ tự các anh chị em** trong kết quả phụ thuộc thứ tự của `children`. Nếu danh sách con thay đổi thứ tự, preorder và postorder cũng thay đổi theo.
+**Sibling order** in the result depends on the order of `children`. If the child list is reordered, preorder and postorder change accordingly.
 
-### 6.1. Vì sao cây tổng quát không có inorder mặc định?
+### 6.1. Why Do General Trees Lack a Default Inorder?
 
-Trong cây nhị phân, ta có đúng hai vị trí con có vai trò riêng: trái và phải. Inorder được định nghĩa là **trái → nút → phải**.
+In a binary tree, there are exactly two child positions with distinct roles: left and right. Inorder is defined as **left → node → right**.
 
-Với nút có 4 con, ta có nhiều cách đặt nút hiện tại vào giữa các cây con: trước tất cả, sau tất cả, giữa con thứ nhất và phần còn lại, hoặc theo một quy tắc riêng. Không có một lựa chọn tự nhiên duy nhất cho mọi bài toán.
+With a node that has 4 children, there are many ways to place the current node among its subtrees: before all, after all, between the first child and the rest, or via a custom rule. There is no single natural choice for all problems.
 
-Vì vậy, nếu đề bài yêu cầu “inorder của cây tổng quát”, cần **định nghĩa thứ tự cụ thể** trước khi viết thuật toán.
+Therefore, if a problem asks for "inorder of a general tree," a **specific order must be defined** before writing the algorithm.
 
-## 7. Vì sao thời gian duyệt là O(n)?
+## 7. Why Is Traversal Time O(n)?
 
-Gọi `n` là số nút của cây:
+Let `n` be the number of nodes in the tree:
 
-- Mỗi nút không rỗng được xử lý đúng một lần.
-- Mỗi liên kết cha–con được đi qua một số lần hằng số trong thuật toán duyệt chuẩn.
-- Với cây có gốc, số cạnh bằng `n-1` nếu cây không rỗng.
-- Mỗi lần gọi trên `None` kết thúc ngay; số lời gọi cơ sở này cũng tỷ lệ với số liên kết con được kiểm tra.
+- Every non-empty node is processed exactly once.
+- Every parent–child link is traversed a constant number of times in standard traversal.
+- In a non-empty rooted tree, the number of edges is `n-1`.
+- Each base-case call on `None` returns immediately; the count of base-case calls is also proportional to the number of child links checked.
 
-Do đó preorder, inorder, postorder trên cây nhị phân và preorder/postorder trên cây tổng quát đều có:
+Hence preorder, inorder, and postorder on binary trees, as well as preorder/postorder on general trees, all satisfy:
 
 \[
 \boxed{T(n)=O(n)}.
 \]
 
-Nếu callback `visit` có chi phí `O(1)`. Nếu callback tự thực hiện tìm kiếm, ghi file hoặc một phép toán khác, cần cộng chi phí đó vào tổng thời gian.
+This assumes the callback `visit` takes `O(1)` time. If the callback itself performs searching, file I/O, or another operation, add that cost to the total time.
 
-**Điểm quan trọng:** cây lệch không làm thuật toán duyệt bớt xử lý nút. Dù cây cân bằng hay thành chuỗi, muốn duyệt tất cả `n` nút vẫn cần ít nhất `Ω(n)` thời gian. Hình dạng cây chủ yếu ảnh hưởng **độ sâu lời gọi và bộ nhớ call stack**.
+**Key point:** a skewed tree does not cause the traversal to process fewer nodes. Whether the tree is balanced or a chain, visiting all `n` nodes still takes at least `Ω(n)` time. Tree shape primarily affects **call depth and call-stack memory**.
 
-## 8. Chi phí call stack phụ thuộc chiều cao cây
+## 8. Call Stack Cost Depends on Tree Height
 
-### 8.1. Một đường đi là giới hạn số frame đồng thời
+### 8.1. A Single Path Bounds Simultaneous Frames
 
-Trong DFS đệ quy, chương trình chỉ đi sâu vào **một cây con tại một thời điểm**. Các cây con còn lại chưa được xử lý sẽ được giữ dưới dạng vị trí tiếp tục trong frame của cha.
+In recursive DFS, the program descends into only **one subtree at a time**. Remaining unprocessed subtrees are remembered via resumption points in the parent's frame.
 
-Vì vậy, số frame đồng thời không bằng tổng số nút; nó bị chặn bởi số nút trên đường từ gốc đến nút hiện tại.
+Thus, the number of simultaneous frames does not equal the total node count; it is bounded by the number of nodes along the path from the root to the current node.
 
-Nếu chiều cao theo cạnh là `h`:
+If the height in edges is `h`:
 
-- Đường sâu nhất có `h+1` nút.
-- Call stack có tối đa khoảng `h+1` lời gọi `visit(node)` đang hoạt động, cộng một lượng hằng số tùy cách cài.
-- Bộ nhớ call stack phụ là `O(h+1)`, thường viết gọn `O(h)` với cây không rỗng và `h≥0`.
+- The deepest path has `h+1` nodes.
+- The call stack has at most about `h+1` active `visit(node)` calls, plus a constant overhead depending on the implementation.
+- Auxiliary call-stack memory is `O(h+1)`, often written concisely as `O(h)` for non-empty trees with `h≥0`.
 
-### 8.2. Cây cân bằng và cây suy biến
+### 8.2. Balanced vs. Degenerate Trees
 
-Xét hai cây có cùng `n=7` nút:
+Consider two trees with the same `n=7` nodes:
 
 ```text
-Cây nhị phân cân bằng:         Cây suy biến dạng chuỗi:
+Balanced binary tree:          Degenerate chain tree:
 
           A                           A
         /   \                           \
@@ -413,67 +413,67 @@ Cây nhị phân cân bằng:         Cây suy biến dạng chuỗi:
                                                      \
                                                       G
 
-h = 2 cạnh                    h = 6 cạnh
-frame tối đa ≈ 3              frame tối đa ≈ 7
+h = 2 edges                   h = 6 edges
+max frames ≈ 3                max frames ≈ 7
 ```
 
-Với cây nhị phân cân bằng, chiều cao có bậc `O(log n)`, nên call stack thường là `O(log n)`. Với cây lệch thành chuỗi, `h=n-1`, nên call stack là `O(n)`.
+For a balanced binary tree, height is on the order of `O(log n)`, so the call stack is typically `O(log n)`. For a skewed chain tree, `h=n-1`, so the call stack is `O(n)`.
 
-| Hình dạng cây | Chiều cao theo cạnh | Số frame sâu nhất (xấp xỉ) | Call stack |
+| Tree shape | Height in edges | Deepest frame count (approx.) | Call stack |
 | --- | ---: | ---: | --- |
-| Cây nhị phân cân bằng | `O(log n)` | `O(log n)` | `O(log n)` |
-| Cây nhị phân suy biến | `n-1` | `n` | `O(n)` |
-| Cây tổng quát hình sao | `1` | Khoảng 2 | `O(1)` |
-| Cây tổng quát dạng chuỗi | `n-1` | `n` | `O(n)` |
+| Balanced binary tree | `O(log n)` | `O(log n)` | `O(log n)` |
+| Degenerate binary tree | `n-1` | `n` | `O(n)` |
+| Star-shaped general tree | `1` | About 2 | `O(1)` |
+| Chain-shaped general tree | `n-1` | `n` | `O(n)` |
 
-**Cây hình sao** có thể chứa rất nhiều nút con ở gốc nhưng độ sâu đệ quy vẫn nhỏ: vòng lặp duyệt các con lần lượt, không gọi đệ quy đồng thời cho tất cả chúng. Đây là lý do **độ rộng** không trực tiếp làm tăng số frame đệ quy.
+A **star-shaped tree** can have many child nodes directly under the root yet still have small recursion depth: the loop iterates through children one by one rather than recursing on all of them simultaneously. This is why **width** does not directly increase the number of recursive frames.
 
-### 8.3. Ví dụ số lượng frame
+### 8.3. Frame Count Example
 
-Với cây một nhánh có `n=100.000` nút:
+On a single-branch tree with `n=100,000` nodes:
 
-- Thời gian duyệt: vẫn `O(100.000)`.
-- Độ sâu lớn nhất: `99.999` cạnh.
-- Một lời gọi đệ quy thông thường cho mỗi nút trên nhánh: gần `100.000` frame đồng thời.
+- Traversal time: still `O(100,000)`.
+- Maximum depth: `99,999` edges.
+- One ordinary recursive call per node along the branch: nearly `100,000` simultaneous frames.
 
-Với cây nhị phân cân bằng có khoảng `n=100.000` nút, chiều cao chỉ khoảng vài chục cạnh; số frame sâu nhất nhỏ hơn rất nhiều.
+On a balanced binary tree with about `n=100,000` nodes, height is only a few dozen edges; deepest frame count is vastly smaller.
 
-Đây là phân tích **tiệm cận**, không khẳng định một chương trình cụ thể chắc chắn chạy được với 100.000 frame. Runtime, kích thước frame và giới hạn stack quyết định ngưỡng thực tế.
+This is an **asymptotic** analysis; it does not claim a particular program is guaranteed to run with 100,000 frames. The runtime, frame size, and stack limit determine the practical threshold.
 
-## 9. Phân tích bộ nhớ đầy đủ: call stack không phải toàn bộ bộ nhớ
+## 9. Complete Memory Analysis: The Call Stack Is Not All Memory
 
-Khi báo độ phức tạp bộ nhớ, phải nói rõ đang tính **bộ nhớ phụ** nào:
+When reporting space complexity, specify which **auxiliary memory** is being counted:
 
-| Thành phần | Bộ nhớ | Có phụ thuộc chiều cao không? |
+| Component | Memory | Depends on height? |
 | --- | --- | --- |
-| Các nút cây đầu vào | `O(n)` | Không; đã tồn tại trước khi duyệt |
-| Call stack của DFS đệ quy | `O(h+1)` | Có |
-| List lưu thứ tự duyệt tất cả nút | `O(n)` | Không |
-| Bộ đếm hoặc biến tạm mỗi frame | `O(1)` mỗi frame | Tổng theo số frame là `O(h+1)` |
-| Queue của BFS | `O(w)` trong đó `w` là độ rộng lớn nhất cần giữ | Phụ thuộc bề rộng, không chỉ chiều cao |
+| Input tree nodes | `O(n)` | No; exists prior to traversal |
+| Recursive DFS call stack | `O(h+1)` | Yes |
+| List storing traversal order of all nodes | `O(n)` | No |
+| Counters or temp variables per frame | `O(1)` per frame | Total across frames is `O(h+1)` |
+| BFS queue | `O(w)` where `w` is max width held | Depends on breadth, not solely height |
 
-Nếu hàm chỉ gọi callback và không lưu kết quả, **bộ nhớ phụ chủ yếu là call stack `O(h+1)`**. Nếu tạo một list chứa thứ tự duyệt, tổng bộ nhớ phụ thành `O(n+h) = O(n)`.
+If the function only invokes a callback without storing results, **auxiliary memory is dominated by the `O(h+1)` call stack**. If it builds a list of the traversal order, total auxiliary memory becomes `O(n+h) = O(n)`.
 
-### 9.1. Độ rộng khác chiều cao
+### 9.1. Width Is Different from Height
 
-**Độ rộng** (*width*) của một tầng là số nút ở tầng đó; độ rộng lớn nhất là số nút nhiều nhất trên một tầng.
+The **width** of a level is the number of nodes on that level; maximum width is the largest number of nodes on any single level.
 
-Trong cây hình sao có 1 gốc và `n-1` lá:
+In a star tree with 1 root and `n-1` leaves:
 
-- Chiều cao theo cạnh là `1`.
-- DFS đệ quy chỉ có một lời gọi gốc và một lời gọi con đang hoạt động tại một thời điểm: `O(1)` frame.
-- BFS có thể đưa gần `n-1` nút lá vào queue sau khi mở rộng gốc: `O(n)` bộ nhớ queue.
+- Height in edges is `1`.
+- Recursive DFS has only one root call and one child call active at a time: `O(1)` frames.
+- BFS puts nearly `n-1` leaves into the queue after expanding the root: `O(n)` queue memory.
 
-Vì vậy:
+Thus:
 
-- **DFS đệ quy:** call stack theo chiều cao.
-- **BFS:** queue theo số nút chờ, thường được chặn bởi độ rộng.
+- **Recursive DFS:** call stack scales with height.
+- **BFS:** queue scales with waiting nodes, typically bounded by width.
 
-Không được lấy kết luận `O(h)` của đệ quy áp dụng cho queue BFS.
+Do not apply recursion's `O(h)` bound to a BFS queue.
 
-### 9.2. Đệ quy có trả về kết quả và chi phí trung gian
+### 9.2. Recursion That Returns Results and Intermediate Costs
 
-Một hàm tính kích thước cây:
+A function computing tree size:
 
 ```python
 def count_nodes(node):
@@ -486,9 +486,9 @@ def count_nodes(node):
     )
 ```
 
-Mỗi frame giữ kết quả trả về từ cây con trái trong lúc chờ cây con phải, cùng các biến cần thiết để hoàn tất phép cộng. Số frame vẫn tỷ lệ với `h+1`; phép cộng và trả về mỗi nút là hằng số, nên tổng thời gian `O(n)`.
+Each frame holds the left subtree's returned count while waiting for the right subtree, plus variables needed for the addition. Frame count still scales as `h+1`; adding and returning per node is constant work, so total time is `O(n)`.
 
-Nếu thay bằng:
+If replaced with:
 
 ```python
 def collect_values(node):
@@ -501,11 +501,11 @@ def collect_values(node):
     )
 ```
 
-các list trung gian có thể sao chép lại phần tử ở nhiều mức. **Đệ quy không tự bảo đảm thời gian tuyến tính**; cần phân tích cả công việc ngoài lời gọi con. Dùng callback, generator phù hợp hoặc một buffer kết quả được truyền vào thường tránh được kiểu nối list tốn kém này.
+the intermediate lists repeatedly copy elements across levels. **Recursion does not automatically guarantee linear time**; you must analyze the work outside child calls as well. Using callbacks, suitable generators, or passing a shared output buffer avoids such expensive list concatenation.
 
-## 10. Cài đặt duyệt không đệ quy bằng stack tường minh
+## 10. Non-Recursive Traversal Using an Explicit Stack
 
-Nếu cây có thể rất sâu, ta có thể chuyển call stack ngầm của runtime thành **stack dữ liệu** do chương trình tự quản lý. Ví dụ preorder nhị phân:
+If a tree may become very deep, you can replace the runtime's implicit call stack with a program-managed **data stack**. Binary preorder example:
 
 ```python
 def preorder_iterative(root, visit):
@@ -517,25 +517,25 @@ def preorder_iterative(root, visit):
         node = stack.pop()
         visit(node.value)
 
-        # Đẩy phải trước để trái được pop và xử lý trước.
+        # Push right first so left is popped and processed first.
         if node.right is not None:
             stack.append(node.right)
         if node.left is not None:
             stack.append(node.left)
 ```
 
-Thứ tự vẫn là **nút → trái → phải**, bởi stack LIFO lấy `left` ra trước sau khi ta đẩy `right` rồi `left`.
+The order remains **node → left → right**, because the LIFO stack pops `left` first after pushing `right` and then `left`.
 
-Với cây nhị phân, stack trong cách cài này thường có kích thước `O(h)` cho DFS preorder chuẩn, nhưng với cây tổng quát, nếu đẩy **tất cả con** của một nút lên stack cùng lúc thì có thể giữ nhiều anh chị em đang chờ; để giữ trạng thái theo một đường đi và tiến độ con, dùng frame `(node, next_child_index)`.
+For binary trees, the stack in this implementation typically has size `O(h)` for standard DFS preorder; however, on general trees, pushing **all children** of a node at once can hold many waiting siblings. To keep state strictly along one path plus child progress, use `(node, next_child_index)` frames.
 
-### 10.1. Frame tường minh cho cây tổng quát
+### 10.1. Explicit Frames for General Trees
 
 ```python
 def preorder_general_iterative(root, visit):
     if root is None:
         return
 
-    # Frame lưu nút và chỉ số con kế tiếp.
+    # Frame stores node and next child index.
     stack = [[root, 0]]
     visit(root.value)
 
@@ -551,64 +551,64 @@ def preorder_general_iterative(root, visit):
         stack.append([child, 0])
 ```
 
-Stack frame chỉ lưu **đường đang hoạt động** và vị trí con kế tiếp. Vì vậy bộ nhớ phụ là `O(h+1)`, kể cả khi một nút có rất nhiều con. Mã giả và mã Python trên giả định cấu trúc đầu vào là cây, không có chu trình hoặc nút dùng chung giữa nhiều cha.
+Stack frames store only the **active path** and next child position. Thus auxiliary memory is `O(h+1)`, even when a node has many children. Both the pseudocode and Python code assume the input is a tree, with no cycles or nodes shared across multiple parents.
 
-### 10.2. Đệ quy và stack tường minh
+### 10.2. Recursion vs. Explicit Stack
 
-| Tiêu chí | Đệ quy | Stack tường minh |
+| Criterion | Recursion | Explicit stack |
 | --- | --- | --- |
-| Lưu trạng thái | Runtime lưu frame | Chương trình lưu đối tượng/frame |
-| Cách diễn đạt | Gần với định nghĩa cây, ngắn gọn | Kiểm soát thứ tự và tiến độ rõ hơn |
-| Chi phí stack | `O(h+1)` frame | Phụ thuộc nội dung stack; frame theo đường đi là `O(h+1)` |
-| Giới hạn độ sâu | Bị giới hạn bởi runtime/call stack | Không dùng call stack sâu, nhưng vẫn cần RAM cho stack |
-| Tiếp tục sau mỗi con | Runtime tự lưu vị trí câu lệnh | Cần lưu `next_child_index` hoặc trạng thái tương đương |
-| Phù hợp | Cây vừa phải, định nghĩa đệ quy rõ | Cây sâu, cần kiểm soát, hoặc mô phỏng nhiều trạng thái |
+| State storage | Runtime stores frames | Program stores objects/frames |
+| Expressiveness | Close to tree definition, concise | Clearer control over order and progress |
+| Stack cost | `O(h+1)` frames | Depends on stack contents; path frames are `O(h+1)` |
+| Depth limit | Bounded by runtime/call stack | Avoids deep call stack, though still needs RAM for stack |
+| Resuming after each child | Runtime tracks statement position | Must store `next_child_index` or equivalent state |
+| Best fit | Moderate trees, clear recursive definition | Deep trees, fine control, or simulating multiple states |
 
-**Chuyển sang stack tường minh không loại bỏ chi phí bộ nhớ theo chiều cao.** Nó chỉ thay nơi lưu trạng thái và giúp tránh giới hạn đệ quy của ngôn ngữ/runtime.
+**Switching to an explicit stack does not eliminate height-based memory cost.** It only changes where state is stored and avoids language/runtime recursion limits.
 
-## 11. Khi nào đệ quy có thể gây vấn đề?
+## 11. When Can Recursion Cause Problems?
 
-### 11.1. Cây suy biến và giới hạn recursion
+### 11.1. Degenerate Trees and Recursion Limits
 
-Một cây dây có chiều cao `n-1`. Đệ quy duyệt cây phải giữ gần `n` frame cùng lúc. Với cây rất sâu, runtime có thể phát sinh lỗi vượt giới hạn đệ quy hoặc tràn stack.
+A chain tree has height `n-1`. Recursive traversal must hold nearly `n` frames simultaneously. On very deep trees, the runtime may raise a recursion-limit error or overflow the stack.
 
-Trong Python, `RecursionError` có thể xuất hiện khi vượt giới hạn đệ quy của interpreter. Không nên mặc định tăng giới hạn là giải pháp: mỗi frame vẫn tiêu tốn bộ nhớ, và giới hạn stack của môi trường có thể vẫn tồn tại.
+In Python, `RecursionError` occurs when exceeding the interpreter's recursion limit. Raising the limit should not be the default fix: every frame still consumes memory, and underlying environment stack limits may still apply.
 
-### 11.2. Tail recursion không phải lúc nào cũng được tối ưu
+### 11.2. Tail Recursion Is Not Always Optimized
 
-Một số ngôn ngữ/compiler có thể tối ưu lời gọi đệ quy ở vị trí cuối hàm (*tail-call optimization*). Nhưng:
+Some languages/compilers optimize recursive calls in the tail position (*tail-call optimization*). However:
 
-- Không phải ngôn ngữ nào cũng hỗ trợ.
-- Không phải runtime nào cũng bật hoặc bảo đảm tối ưu.
-- Duyệt cây thường cần xử lý thêm một cây con hoặc kết hợp kết quả **sau khi** lời gọi con trả về, nên không đơn giản là một lời gọi đuôi duy nhất.
+- Not all languages support it.
+- Not all runtimes enable or guarantee it.
+- Tree traversal usually has to process another subtree or combine results **after** a child call returns, so it is rarely a single tail call.
 
-Vì vậy, khi phân tích một chương trình, hãy tính theo **call stack thực tế của ngôn ngữ**; không tự giả định tail-call optimization.
+Therefore, when analyzing a program, account for the **language's actual call stack**; do not assume tail-call optimization.
 
-### 11.3. Đầu vào không phải cây
+### 11.3. Non-Tree Inputs
 
-Nếu một nút trỏ ngược về tổ tiên, đệ quy có thể lặp vô hạn cho tới khi runtime dừng vì tràn stack. Nếu hai cha cùng trỏ đến một nút, hàm có thể duyệt nút đó nhiều lần.
+If a node points back to an ancestor, recursion may loop infinitely until the runtime halts with a stack overflow. If two parents point to the same node, the function may traverse that node multiple times.
 
-Với đồ thị, cần dùng `visited` hoặc trạng thái `WHITE/GRAY/BLACK` phù hợp. Với DAG, cần quyết định muốn xử lý **mỗi đường đi** hay **mỗi nút duy nhất**; hai mục tiêu cho kết quả và chi phí khác nhau.
+For graphs, use `visited` or appropriate `WHITE/GRAY/BLACK` states. For DAGs, decide whether you want to process **every path** or **each unique node**; the two goals yield different results and costs.
 
-### 11.4. Sửa cây trong khi đang duyệt
+### 11.4. Modifying the Tree During Traversal
 
-Nếu callback xóa, thay hoặc thêm con vào nút hiện tại trong lúc vòng lặp `for child in node.children` đang chạy, thứ tự duyệt có thể thay đổi hoặc bỏ sót nút. API cần quy định:
+If the callback deletes, replaces, or adds children on the current node while `for child in node.children` is iterating, the traversal order may shift or skip nodes. An API should specify:
 
-- Cấm sửa cấu trúc trong lúc duyệt.
-- Duyệt trên snapshot của danh sách con.
-- Hoặc định nghĩa rõ hành vi khi cấu trúc thay đổi.
+- Prohibiting structural edits during traversal.
+- Iterating over a snapshot of the child list.
+- Or clearly defining behavior when the structure changes.
 
-Snapshot có thể cần thêm bộ nhớ tỷ lệ với số con được sao chép.
+A snapshot may require extra memory proportional to the copied child count.
 
-### 11.5. Tác dụng phụ và ngoại lệ
+### 11.5. Side Effects and Exceptions
 
-Nếu callback ném ngoại lệ, các frame đệ quy sẽ được tháo khi ngoại lệ lan truyền, nhưng phần còn lại của cây có thể chưa được duyệt. Nếu thuật toán đang biến đổi cây, cần xem xét tính nhất quán khi bị dừng giữa chừng.
+If the callback raises an exception, recursive frames unwind as the exception propagates, leaving the rest of the tree untraversed. If the algorithm is transforming the tree, consider consistency when interrupted midway.
 
-## 12. Biến đổi cây cũng thường dùng đệ quy
+## 12. Tree Transformations Also Commonly Use Recursion
 
-Duyệt chỉ quan sát hoặc gọi callback; **biến đổi** trả về cây mới hoặc sửa cấu trúc hiện tại. Cách thiết kế đệ quy vẫn dựa trên cây con.
+Traversal only observes or invokes a callback; **transformation** returns a new tree or modifies the existing structure. Recursive design still builds on subtrees.
 
-### 12.1. Đếm nút và tính chiều cao
+### 12.1. Counting Nodes and Computing Height
 
 ```python
 def count_nodes(node):
@@ -630,11 +630,11 @@ def height_edges(node):
     )
 ```
 
-Với quy ước chiều cao đếm cạnh, `height_edges(None) = -1`, do đó nút lá có chiều cao `1 + max(-1, -1) = 0`. Công thức này là ví dụ cho thấy **quy ước cây rỗng** giúp thống nhất trường hợp cơ sở.
+Under edge-counting height, `height_edges(None) = -1`, so a leaf has height `1 + max(-1, -1) = 0`. This formula illustrates how an **empty-tree convention** unifies the base case.
 
-### 12.2. Tạo cây phản chiếu
+### 12.2. Creating a Mirrored Tree
 
-Phản chiếu cây nhị phân đổi vị trí cây con trái và phải tại mọi nút:
+Mirroring a binary tree swaps left and right subtrees at every node:
 
 ```python
 def mirror(node):
@@ -648,9 +648,9 @@ def mirror(node):
     )
 ```
 
-Đây là cách tạo **cây mới** (không sửa cây gốc). Mỗi nút được tạo đúng một lần nên thời gian `O(n)`. Call stack sâu tối đa `O(h+1)`; cây kết quả cần `O(n)` bộ nhớ riêng.
+This creates a **new tree** (without mutating the original). Each node is created once, so time is `O(n)`. Call stack depth is at most `O(h+1)`; the resulting tree takes `O(n)` separate memory.
 
-Nếu muốn sửa tại chỗ:
+If you want to modify in place:
 
 ```python
 def mirror_in_place(node):
@@ -661,118 +661,118 @@ def mirror_in_place(node):
     mirror_in_place(node.right)
 ```
 
-Phiên bản tại chỗ không tạo nút mới nhưng **thay đổi cấu trúc đầu vào**. Nếu có tham chiếu khác đang dùng cây hoặc đang duyệt cây, cần cân nhắc tác động của thay đổi.
+The in-place version allocates no new nodes but **mutates the input structure**. If other references hold or traverse the tree, account for the side effects of the change.
 
-### 12.3. Tính tổng các giá trị
+### 12.3. Summing Values
 
-Nếu mỗi nút chứa số, tổng cây là:
+If every node holds a number, the tree sum is:
 
 \[
 sum(v)=value(v)+sum(left(v))+sum(right(v)).
 \]
 
-Trường hợp cơ sở là cây rỗng có tổng 0. Mỗi nút được đọc một lần, nên thời gian `O(n)`; bộ nhớ call stack `O(h+1)`, không tính cây đầu vào.
+The base case is an empty tree with sum 0. Each node is read once, so time is `O(n)` and call-stack memory is `O(h+1)`, excluding the input tree.
 
-## 13. So sánh DFS đệ quy với BFS
+## 13. Comparing Recursive DFS and BFS
 
-DFS đệ quy và BFS có thứ tự xử lý khác nhau:
+Recursive DFS and BFS differ in processing order:
 
-| Thuộc tính | DFS đệ quy | BFS |
+| Property | Recursive DFS | BFS |
 | --- | --- | --- |
-| Cấu trúc điều phối | Call stack | Queue |
-| Thứ tự | Đi sâu một nhánh rồi quay lui | Theo từng tầng từ gần gốc tới xa |
-| Đại lượng dễ tính | Postorder cho height/kết quả từ con | Depth và khoảng cách theo số cạnh trong cây/đồ thị không trọng số |
-| Bộ nhớ phụ | `O(h+1)` call stack | `O(w)` queue theo độ rộng lớn nhất |
-| Khi hữu ích | Xử lý lồng nhau, kết quả phụ thuộc cây con | Tìm theo tầng, tìm đường ít cạnh trong cây/đồ thị không trọng số |
+| Coordination structure | Call stack | Queue |
+| Order | Go deep down one branch, then backtrack | Level by level from closest to root outward |
+| Easily computed quantities | Postorder for height/child-dependent results | Depth and edge distance in trees/unweighted graphs |
+| Auxiliary memory | `O(h+1)` call stack | `O(w)` queue by maximum width |
+| When useful | Nested processing, subtree-dependent results | Level queries, shortest edge paths in unweighted trees/graphs |
 
-Trong cây có gốc, BFS gán:
+In a rooted tree, BFS assigns:
 
 \[
 depth(root)=0,\qquad depth(child)=depth(parent)+1.
 \]
 
-Để tính chiều cao của mọi nút, postorder DFS thuận tiện vì **con hoàn tất trước cha**. BFS không sai, nhưng nếu chỉ đi từ trên xuống thì chưa có chiều cao của các con để tính ngay cho cha; có thể lưu thứ tự rồi xử lý ngược.
+To compute the height of every node, postorder DFS is convenient because **children finish before their parent**. BFS is not wrong, but a top-down pass alone lacks children's heights when visiting the parent; you would need to save the order and process it in reverse.
 
-**Đừng nhầm call stack với stack ADT:** call stack là cơ chế runtime dùng để quản lý lời gọi hàm; một stack tường minh là cấu trúc dữ liệu do chương trình tạo ra, thường cài bằng mảng động hoặc danh sách liên kết.
+**Do not confuse the call stack with the stack ADT:** the call stack is a runtime mechanism for managing function calls; an explicit stack is a program-created data structure typically backed by a dynamic array or linked list.
 
-## 14. Quy trình phân tích một hàm đệ quy trên cây
+## 14. Checklist for Analyzing a Recursive Tree Function
 
-Khi đọc hoặc thiết kế hàm đệ quy, hãy trả lời:
+When reading or designing a recursive function, answer:
 
-1. **Đầu vào của một lời gọi là gì?** Một nút, một cây con, hay thêm trạng thái khác?
-2. **Trường hợp cơ sở là gì?** `None`, lá hay một trạng thái kết thúc khác?
-3. **Mỗi nút tạo bao nhiêu lời gọi con?** Hai với cây nhị phân, hoặc số phần tử trong `children` với cây tổng quát.
-4. **Công việc ở nút hiện tại diễn ra trước hay sau các con?** Điều này quyết định preorder/inorder/postorder.
-5. **Một nút được xử lý bao nhiêu lần?** Trong cây chuẩn, thường đúng một lần.
-6. **Chiều sâu lời gọi tối đa là bao nhiêu?** Theo số nút trên đường dài nhất, tức `h+1` với quy ước chiều cao cạnh.
-7. **Có lưu kết quả không?** List kết quả `O(n)`, call stack `O(h+1)`; cần tách hai khoản.
-8. **Đầu vào có chắc là cây không?** Nếu là đồ thị/DAG hoặc có chu trình, cần visited và chính sách riêng.
-9. **Runtime có giới hạn đệ quy không?** Nếu cây có thể rất sâu, cân nhắc stack tường minh.
-10. **Callback có sửa cây hoặc ném lỗi không?** Quy định hành vi và tính nhất quán khi duyệt.
+1. **What is the input of a call?** A single node, a subtree, or additional state?
+2. **What is the base case?** `None`, a leaf, or another termination condition?
+3. **How many child calls does each node make?** Two for binary trees, or `len(children)` for general trees.
+4. **Does the current node's work happen before or after its children?** This decides preorder/inorder/postorder.
+5. **How many times is a node processed?** In a standard tree, usually once.
+6. **What is the maximum call depth?** Number of nodes on the longest path, i.e., `h+1` under edge-counting height.
+7. **Are results stored?** A result list is `O(n)`, while the call stack is `O(h+1)`; report both separately.
+8. **Is the input guaranteed to be a tree?** If it is a graph/DAG or has cycles, you need `visited` and dedicated rules.
+9. **Does the runtime have a recursion limit?** If trees can get very deep, consider an explicit stack.
+10. **Can callbacks modify the tree or raise errors?** Specify behavior and consistency during traversal.
 
-### 14.1. Mẫu chứng minh tính đúng
+### 14.1. Correctness Proof Template
 
-Với preorder:
+For preorder:
 
-- Trường hợp cơ sở: cây rỗng không có nút cần thăm.
-- Giả sử lời gọi preorder trên mỗi cây con trả thứ tự đúng.
-- Xử lý gốc trước, sau đó ghép thứ tự đúng của cây con trái và cây con phải, nên kết quả đúng là NLR.
+- Base case: an empty tree has no nodes to visit.
+- Inductive hypothesis: preorder calls on each subtree return the correct order.
+- Processing the root first, then concatenating the correct orders of the left and right subtrees, yields exact NLR order.
 
-Với postorder, lập luận tương tự nhưng ghép kết quả hai cây con trước, rồi mới thêm gốc ở cuối.
+For postorder, the reasoning is analogous, combining both subtree results first and appending the root at the end.
 
-## 15. Các lỗi thường gặp
+## 15. Common Errors
 
-### Lỗi 1 — Không có trường hợp cơ sở
+### Error 1 — Missing Base Case
 
-Thiếu `if node is None: return` làm thuật toán truy cập nút không tồn tại hoặc không kết thúc đúng.
+Omitting `if node is None: return` causes the algorithm to access non-existent nodes or fail to terminate properly.
 
-### Lỗi 2 — Đặt `visit` sai vị trí
+### Error 2 — Placing `visit` in the Wrong Position
 
-Đưa `visit(node)` trước hai lời gọi con tạo preorder; đặt giữa hai lời gọi tạo inorder; đặt sau cả hai tạo postorder. Chỉ đổi một vị trí có thể làm thứ tự kết quả khác hoàn toàn.
+Putting `visit(node)` before both child calls produces preorder; between them produces inorder; after both produces postorder. Moving one line changes the output order completely.
 
-### Lỗi 3 — Nghĩ mọi cây đều có inorder
+### Error 3 — Assuming Every Tree Has Inorder
 
-Inorder trái–nút–phải dựa trên hai vị trí con trái/phải của cây nhị phân. Cây tổng quát cần một định nghĩa thứ tự riêng nếu muốn dùng khái niệm tương tự.
+Left–node–right inorder relies on the binary tree's two left/right child positions. General trees need an explicit ordering definition to use a similar concept.
 
-### Lỗi 4 — Coi call stack có O(n) cho mọi cây
+### Error 4 — Assuming Call Stack Is O(n) for Every Tree
 
-Call stack của DFS đệ quy phụ thuộc **chiều cao `h`**, không phải tổng số nút `n`. Nó có thể `O(log n)` với cây cân bằng hoặc `O(n)` với cây dây.
+Recursive DFS call stack depends on **height `h`**, not total node count `n`. It can be `O(log n)` on balanced trees or `O(n)` on chains.
 
-### Lỗi 5 — Coi mọi cây có n nút đều cao log n
+### Error 5 — Assuming Every n-Node Tree Has Height log n
 
-Chỉ những cây được bảo đảm cân bằng hoặc có hình dạng phù hợp mới có chiều cao logarit. Cây nhị phân bất kỳ có thể suy biến thành chuỗi.
+Only trees guaranteed to be balanced or suitably shaped have logarithmic height. An arbitrary binary tree can degenerate into a chain.
 
-### Lỗi 6 — Cộng bộ nhớ đầu ra vào call stack
+### Error 6 — Adding Output Memory into the Call Stack
 
-List thứ tự duyệt có `O(n)` phần tử; call stack có `O(h+1)` frame. Hãy báo riêng hai thành phần.
+The traversal-order list holds `O(n)` elements; the call stack holds `O(h+1)` frames. Report the two components separately.
 
-### Lỗi 7 — Dùng đệ quy cây cho đồ thị có chu trình
+### Error 7 — Using Tree Recursion on Cyclic Graphs
 
-Liên kết quay về tổ tiên có thể khiến lời gọi lặp vô hạn. Dùng `visited`/màu trạng thái hoặc xác thực đầu vào là cây.
+Links pointing back to ancestors can cause infinite recursion. Use `visited`/color states or validate that the input is a tree.
 
-### Lỗi 8 — Tưởng stack tường minh làm hết tốn bộ nhớ
+### Error 8 — Thinking an Explicit Stack Eliminates Memory Usage
 
-Stack tường minh vẫn phải lưu trạng thái đường đi và công việc đang chờ. Nó giúp chủ động quản lý và tránh giới hạn call stack, không xóa chi phí trạng thái.
+An explicit stack still stores path state and pending work. It gives manual control and avoids call-stack limits, without erasing state storage cost.
 
-### Lỗi 9 — Dùng đệ quy sâu mà không xét giới hạn runtime
+### Error 9 — Using Deep Recursion Without Checking Runtime Limits
 
-Cây lệch lớn có thể làm chương trình vượt recursion limit hoặc stack memory. Cân nhắc thuật toán lặp.
+Large skewed trees can exceed the recursion limit or stack memory. Consider iterative algorithms.
 
-### Lỗi 10 — Nối list kết quả ở mọi lời gọi
+### Error 10 — Concatenating Result Lists at Every Call
 
-Tạo list trung gian và nối lặp đi lặp lại có thể sao chép dữ liệu nhiều lần, làm thời gian vượt `O(n)`. Truyền callback hoặc buffer kết quả dùng chung thường phù hợp hơn.
+Creating intermediate lists and concatenating repeatedly can copy data many times, pushing runtime above `O(n)`. Passing a callback or shared output buffer is usually better.
 
-### Lỗi 11 — Không phân biệt thời gian và bộ nhớ
+### Error 11 — Failing to Distinguish Time and Space
 
-Một lượt duyệt vẫn cần `O(n)` thời gian ngay cả khi stack chỉ `O(h)`. Cây rộng hay sâu tác động tới cấu trúc bộ nhớ khác nhau.
+A full traversal still takes `O(n)` time even when the stack is only `O(h)`. Wide vs. deep trees affect memory structures differently.
 
-### Lỗi 12 — Sửa cây trong callback mà không quy định
+### Error 12 — Mutating the Tree Inside Callbacks Without a Policy
 
-Thay đổi danh sách con khi đang lặp có thể làm bỏ sót hoặc duyệt lặp nút. Chọn chính sách snapshot, cấm sửa hoặc xác định rõ semantics.
+Changing child lists while iterating can skip nodes or visit them twice. Choose a snapshot policy, forbid mutation, or specify exact semantics.
 
-## 16. Kiểm thử và xác nhận thứ tự duyệt
+## 16. Testing and Validating Traversal Order
 
-Với cây ví dụ `A(B(D,E), C)`, có thể kiểm tra:
+On the sample tree `A(B(D,E), C)`, you can verify:
 
 ```python
 assert pre == ["A", "B", "D", "E", "C"]
@@ -780,62 +780,62 @@ assert ino == ["D", "B", "E", "A", "C"]
 assert post == ["D", "E", "B", "C", "A"]
 ```
 
-Ngoài thứ tự, cần kiểm tra:
+Beyond order, test:
 
-1. **Cây rỗng:** không gọi callback lần nào.
-2. **Một nút:** cả ba thứ tự đều chỉ thăm gốc một lần.
-3. **Chỉ có con trái:** inorder phải thăm cây trái trước gốc.
-4. **Chỉ có con phải:** preorder thăm gốc trước cây phải.
-5. **Cây dây sâu:** đo độ sâu lớn nhất và xác định có vượt giới hạn đệ quy của runtime không.
-6. **Cây sao rộng:** DFS đệ quy không giữ tất cả con trong call stack cùng lúc; BFS có queue rộng.
-7. **Cây tổng quát:** giữ đúng thứ tự danh sách `children`.
-8. **Dữ liệu có chu trình hoặc nút nhiều cha:** phải từ chối hoặc dùng thuật toán đồ thị có trạng thái đã thăm.
-9. **Callback ném ngoại lệ:** xác nhận hành vi dừng và trạng thái cây.
-10. **Biến đổi cây:** kiểm tra cây nguồn có bị thay đổi ngoài ý muốn hay không.
+1. **Empty tree:** callback is never invoked.
+2. **Single node:** all three orders visit the root once.
+3. **Left child only:** inorder visits the left subtree before the root.
+4. **Right child only:** preorder visits the root before the right subtree.
+5. **Deep chain tree:** measure maximum depth and check whether it hits the runtime recursion limit.
+6. **Wide star tree:** recursive DFS does not hold all children on the call stack at once; BFS has a wide queue.
+7. **General tree:** preserves `children` list order.
+8. **Cyclic or multi-parent data:** must be rejected or handled with a graph algorithm tracking visited states.
+9. **Callback raises an exception:** verify stopping behavior and tree state.
+10. **Tree transformation:** verify whether the source tree is unintentionally mutated.
 
-Một tính chất tổng quát cho cây hợp lệ: mỗi nút được thăm **đúng một lần** trong một lượt preorder/inorder/postorder. Nếu callback ghi kết quả, số phần tử kết quả phải bằng `n`.
+A general property of valid trees: each node is visited **exactly once** in a preorder/inorder/postorder pass. If the callback records results, the output length must equal `n`.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Bài 1 — Thứ tự duyệt.** Với cây nhị phân gốc `A`, trái là `B`, phải là `C`; `B` có trái `D` và phải `E`. Viết preorder, inorder và postorder.
+**Exercise 1 — Traversal order.** For a binary tree with root `A`, left `B`, right `C`, where `B` has left `D` and right `E`, write preorder, inorder, and postorder.
 
-**Bài 2 — Theo dõi call stack.** Khi chạy preorder trên cây ở Bài 1, ngay lúc đang xử lý `D`, những frame nào còn hoạt động? Sau khi `D` trả về, lời gọi nào chạy tiếp?
+**Exercise 2 — Tracing the call stack.** While running preorder on the tree in Exercise 1, right when `D` is being processed, which frames are still active? After `D` returns, which call runs next?
 
-**Bài 3 — Độ sâu và số frame.** Một cây có chiều cao 5 cạnh theo quy ước đếm cạnh. Đường sâu nhất chứa bao nhiêu nút? Có khoảng bao nhiêu lời gọi `visit(node)` đồng thời trên đường đó?
+**Exercise 3 — Depth and frame count.** A tree has height 5 edges under edge-counting height. How many nodes are on the deepest path? Roughly how many `visit(node)` calls are simultaneously active along that path?
 
-**Bài 4 — Cùng n, khác h.** Hai cây đều có 1.023 nút: một cây nhị phân gần hoàn hảo và một cây suy biến thành chuỗi. So sánh bậc độ lớn của call stack khi duyệt đệ quy.
+**Exercise 4 — Same n, different h.** Two trees both have 1,023 nodes: one is a nearly perfect binary tree and one is a degenerate chain. Compare the order of magnitude of the call stack during recursive traversal.
 
-**Bài 5 — Cây tổng quát.** Nút `A` có con theo thứ tự `[B, C, D]`; `B` có `[E, F]`; `D` có `[G]`. Viết preorder và postorder. Vì sao không thể đưa ra inorder nếu đề không định nghĩa quy tắc?
+**Exercise 5 — General tree.** Node `A` has children in order `[B, C, D]`; `B` has `[E, F]`; `D` has `[G]`. Write preorder and postorder. Why can you not give an inorder sequence unless the problem defines a rule?
 
-**Bài 6 — Thời gian và bộ nhớ.** Một hàm duyệt gọi callback hằng số thời gian, không lưu kết quả. Hãy phân tích thời gian và bộ nhớ phụ theo `n` nút và chiều cao cạnh `h`.
+**Exercise 6 — Time and space.** A traversal calls a constant-time callback and stores no results. Analyze time and auxiliary space in terms of `n` nodes and edge height `h`.
 
-**Bài 7 — Chi phí list kết quả.** Nếu callback là `result.append`, tổng bộ nhớ phụ thay đổi thế nào? Vì sao không thể chỉ báo `O(h)` cho toàn bộ hàm?
+**Exercise 7 — Result list cost.** If the callback is `result.append`, how does total auxiliary memory change? Why is it inaccurate to report only `O(h)` for the whole function?
 
-**Bài 8 — DFS hay BFS?** Một cây hình sao có một gốc và 10.000 lá. So sánh call stack DFS đệ quy và queue BFS theo bậc độ lớn bộ nhớ phụ.
+**Exercise 8 — DFS or BFS?** A star tree has one root and 10,000 leaves. Compare the recursive DFS call stack and the BFS queue in terms of auxiliary memory order of magnitude.
 
-**Bài 9 — Cây không hợp lệ.** Một nút con được tham chiếu từ hai cha. Điều gì có thể xảy ra nếu dùng thuật toán duyệt cây chuẩn? Khi nào cần `visited`?
+**Exercise 9 — Invalid tree.** A child node is referenced by two parents. What can happen with a standard tree traversal algorithm? When is `visited` needed?
 
-**Bài 10 — Chuyển sang lặp.** Viết ý tưởng stack tường minh cho preorder cây nhị phân. Vì sao phải đẩy con phải trước con trái?
+**Exercise 10 — Converting to iterative.** Sketch the explicit-stack idea for binary tree preorder. Why must the right child be pushed before the left child?
 
-**Bài 11 — Biến đổi.** Hàm `mirror` trả cây phản chiếu mới. Số nút được tạo, thời gian và call stack phụ thuộc vào `n` và `h` thế nào?
+**Exercise 11 — Transformation.** Function `mirror` returns a new mirrored tree. How do the number of created nodes, time, and call stack depend on `n` and `h`?
 
-**Bài 12 — Giới hạn đệ quy.** Vì sao tăng recursion limit không phải lúc nào cũng giải quyết an toàn vấn đề cây sâu? Nêu một hướng thay thế.
+**Exercise 12 — Recursion limit.** Why does increasing the recursion limit not always safely solve deep-tree issues? Name one alternative.
 
-### Gợi ý đáp án
+### Answer Key
 
-- **Bài 1:** preorder `A, B, D, E, C`; inorder `D, B, E, A, C`; postorder `D, E, B, C, A`.
-- **Bài 2:** `visit(A)`, `visit(B)`, `visit(D)`; sau khi D trả về, frame B tiếp tục gọi `visit(E)`.
-- **Bài 3:** 6 nút trên đường sâu nhất, khoảng 6 frame nút đang hoạt động.
-- **Bài 4:** cây gần hoàn hảo có `O(log n)` frame; cây dây có `O(n)` frame.
-- **Bài 5:** preorder `A, B, E, F, C, D, G`; postorder `E, F, B, C, G, D, A`. Inorder cần quy tắc đặt nút hiện tại giữa nhiều cây con.
-- **Bài 6:** thời gian `O(n)`, call stack phụ `O(h+1)` (viết gọn `O(h)` với cây không rỗng).
-- **Bài 7:** list kết quả thêm `O(n)`, tổng bộ nhớ phụ `O(n+h)=O(n)`.
-- **Bài 8:** DFS đệ quy `O(1)` frame theo chiều cao 1; BFS có thể giữ `O(n)` nút lá trong queue.
-- **Bài 9:** có thể duyệt lặp một nút hoặc đệ quy vô hạn nếu có chu trình; dùng `visited` nếu xử lý đồ thị theo nút duy nhất.
-- **Bài 10:** đẩy phải trước, trái sau để LIFO lấy trái ra trước.
-- **Bài 11:** tạo `n` nút, thời gian `O(n)`, call stack `O(h+1)`, cây mới `O(n)` bộ nhớ.
-- **Bài 12:** mỗi frame vẫn tốn bộ nhớ; dùng DFS lặp với stack tường minh hoặc thuật toán phù hợp với độ sâu lớn.
+- **Exercise 1:** preorder `A, B, D, E, C`; inorder `D, B, E, A, C`; postorder `D, E, B, C, A`.
+- **Exercise 2:** `visit(A)`, `visit(B)`, `visit(D)`; after D returns, frame B continues by calling `visit(E)`.
+- **Exercise 3:** 6 nodes on the deepest path, roughly 6 active node frames.
+- **Exercise 4:** the nearly perfect tree uses `O(log n)` frames; the chain tree uses `O(n)` frames.
+- **Exercise 5:** preorder `A, B, E, F, C, D, G`; postorder `E, F, B, C, G, D, A`. Inorder requires a rule specifying where to place the current node among multiple subtrees.
+- **Exercise 6:** time `O(n)`, auxiliary call stack `O(h+1)` (concisely `O(h)` for non-empty trees).
+- **Exercise 7:** the result list adds `O(n)`, making total auxiliary memory `O(n+h)=O(n)`.
+- **Exercise 8:** recursive DFS uses `O(1)` frames for height 1; BFS may hold `O(n)` leaf nodes in the queue.
+- **Exercise 9:** it may traverse a node multiple times or recurse infinitely if a cycle exists; use `visited` if traversing a graph by unique vertex.
+- **Exercise 10:** push right first, then left, so LIFO pops left first.
+- **Exercise 11:** creates `n` nodes, time `O(n)`, call stack `O(h+1)`, new tree `O(n)` memory.
+- **Exercise 12:** every frame still consumes memory; use iterative DFS with an explicit stack or an algorithm suited to large depth.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-Đệ quy duyệt cây dựa trên việc **giải quyết nút hiện tại và gọi lại thuật toán cho các cây con**. Preorder xử lý nút trước con, inorder xử lý trái–nút–phải trên cây nhị phân, còn postorder xử lý các con trước nút. Một lượt duyệt chuẩn thăm mỗi nút một lần nên tốn **`O(n)` thời gian**. Call stack giữ các lời gọi đang chờ dọc theo một đường từ gốc xuống, vì vậy cần **`O(h+1)` bộ nhớ phụ**, với `h` là chiều cao theo cạnh; cây cân bằng có thể cần `O(log n)` frame, cây suy biến có thể cần `O(n)`. List kết quả, queue BFS và dữ liệu cây là các khoản bộ nhớ riêng. Khi cây có thể rất sâu hoặc runtime giới hạn đệ quy, hãy cân nhắc stack tường minh; nếu đầu vào là đồ thị có chu trình hoặc nhiều cha, phải bổ sung quy tắc đã thăm thay vì áp dụng đệ quy cây một cách máy móc.
+Recursive tree traversal works by **handling the current node and invoking the algorithm on its subtrees**. Preorder processes the node before its children, inorder processes left–node–right on binary trees, and postorder processes children before the node. A standard traversal visits each node once, taking **`O(n)` time**. The call stack holds pending calls along a single root-down path, thus needing **`O(h+1)` auxiliary memory**, where `h` is height in edges; balanced trees can use `O(log n)` frames, while degenerate trees can use `O(n)`. Result lists, BFS queues, and tree data are separate memory components. When trees can get very deep or the runtime restricts recursion, consider an explicit stack; if the input is a cyclic or multi-parent graph, add visited tracking rather than applying tree recursion blindly.

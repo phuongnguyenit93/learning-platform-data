@@ -1,109 +1,109 @@
 # SOP test
 
-> **Chương:** Kiểm thử  
-> **Chủ đề:** SOP test  
-> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly. Thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Testing  
+> **Topic:** SOP test  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyze security boundaries between the browser, origins, cookies, and web applications to understand Same-Origin Policy, CORS, and isolation mechanisms. Practice defending against XSS, CSRF, and clickjacking using CSP, Trusted Types, and security headers, and verify actual behavior.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Xác định chính xác hai URL có cùng origin hay khác origin.
-2. Thiết kế test case cho Same-Origin Policy (SOP) với scheme, host và port.
-3. Kiểm tra giới hạn đọc DOM, storage, window reference và dữ liệu từ frame khác origin.
-4. Phân biệt thao tác được phép gửi/nhúng với thao tác bị chặn đọc bởi SOP.
-5. Tách lỗi SOP khỏi lỗi CORS, CSP, CORP/COEP, cookie hoặc mixed content.
-6. Kiểm tra `postMessage()` an toàn giữa hai window khác origin.
-7. Dùng DevTools và một lab hai origin để xác minh behavior thực tế của browser.
-8. Viết kết luận kiểm thử có bằng chứng, không suy luận chỉ từ một thông báo Console.
+1. Determine accurately whether two URLs share the same origin or are cross-origin.
+2. Design test cases for the Same-Origin Policy (SOP) covering scheme, host, and port.
+3. Test restrictions on reading DOM, storage, window references, and data from cross-origin frames.
+4. Distinguish operations allowed to send/embed from operations blocked from reading by SOP.
+5. Separate SOP errors from CORS, CSP, CORP/COEP, cookie, or mixed content errors.
+6. Test secure `postMessage()` communication between two cross-origin windows.
+7. Use DevTools and a two-origin lab to verify actual browser behavior.
+8. Write test conclusions backed by evidence rather than inferring from a single Console message.
 
-## 1. Same-Origin Policy bảo vệ điều gì?
+## 1. What does the Same-Origin Policy protect?
 
-Same-Origin Policy (SOP) là một nhóm quy tắc của browser nhằm cô lập dữ liệu giữa các origin. Mục tiêu chính là ngăn một trang web tùy ý đọc dữ liệu riêng của trang khác đang mở trong cùng browser, ví dụ DOM, storage hoặc response mà trang kia có quyền truy cập.
+The Same-Origin Policy (SOP) is a set of browser rules that isolate data between origins. Its primary goal is to prevent one web page from arbitrarily reading private data belonging to another page open in the same browser, such as DOM, storage, or responses that the other page has access to.
 
-Hãy hình dung người dùng đăng nhập vào `https://bank.example` rồi mở một trang không tin cậy ở tab khác. Nếu không có SOP, script ở trang không tin cậy có thể thử đọc nội dung tài khoản, form hoặc dữ liệu trong trang ngân hàng. SOP giới hạn quyền truy cập chéo origin ở browser.
+Imagine a user signs in to `https://bank.example` and opens an untrusted page in another tab. Without SOP, scripts on the untrusted page could try to read account content, forms, or data inside the banking page. SOP restricts cross-origin access in the browser.
 
-SOP không phải một firewall chặn mọi request cross-origin. Browser vẫn cho phép nhiều loại request hoặc nhúng tài nguyên từ origin khác. Điều quan trọng là phân biệt:
+SOP is not a firewall blocking all cross-origin requests. Browsers still allow many kinds of requests or resource embedding from other origins. The key distinction is between:
 
-- **Gửi request hoặc nhúng resource:** có thể được phép tùy API, element và policy.
-- **Đọc response hoặc truy cập nội dung resource:** thường bị giới hạn bởi SOP, trừ khi cơ chế chia sẻ như CORS cho phép.
+- **Sending requests or embedding resources:** may be allowed depending on the API, element, and policy.
+- **Reading responses or accessing resource contents:** is generally restricted by SOP, unless a sharing mechanism such as CORS permits it.
 
-Do đó, một request đã xuất hiện trong Network panel không có nghĩa JavaScript gửi request được phép đọc response.
+Therefore, seeing a request appear in the Network panel does not mean the JavaScript that sent it is allowed to read the response.
 
-## 2. Xác định origin
+## 2. Determining origin
 
-Origin được xác định bởi bộ ba:
+An origin is defined by the tuple:
 
 ```text
 scheme + host + port
 ```
 
-Ví dụ:
+Examples:
 
-| URL | Origin | So với `https://app.example.test` |
+| URL | Origin | Compared to `https://app.example.test` |
 |---|---|---|
-| `https://app.example.test/home` | `https://app.example.test:443` | Cùng origin |
-| `https://app.example.test:443/profile` | `https://app.example.test:443` | Cùng origin |
-| `http://app.example.test` | `http://app.example.test:80` | Khác scheme |
-| `https://api.example.test` | `https://api.example.test:443` | Khác host |
-| `https://app.example.test:8443` | `https://app.example.test:8443` | Khác port |
-| `https://app.example.test:443` | `https://app.example.test:443` | Cùng origin dù path khác |
+| `https://app.example.test/home` | `https://app.example.test:443` | Same origin |
+| `https://app.example.test:443/profile` | `https://app.example.test:443` | Same origin |
+| `http://app.example.test` | `http://app.example.test:80` | Different scheme |
+| `https://api.example.test` | `https://api.example.test:443` | Different host |
+| `https://app.example.test:8443` | `https://app.example.test:8443` | Different port |
+| `https://app.example.test:443` | `https://app.example.test:443` | Same origin despite different path |
 
-Port mặc định được chuẩn hóa theo scheme: HTTP thường là 80, HTTPS thường là 443. Vì vậy `https://app.example.test` và `https://app.example.test:443` có cùng origin.
+Default ports are normalized by scheme: HTTP is typically 80, HTTPS is typically 443. Thus `https://app.example.test` and `https://app.example.test:443` share the same origin.
 
-Path, query và fragment không tham gia vào origin. Hai URL có path khác nhau vẫn cùng origin nếu scheme, host và port giống nhau.
+Path, query, and fragment do not participate in the origin. Two URLs with different paths still share the same origin if scheme, host, and port match.
 
-### 2.1. Same-origin và same-site không giống nhau
+### 2.1. Same-origin and same-site are not the same
 
-Hai URL có thể khác origin nhưng cùng site. Ví dụ:
+Two URLs can be cross-origin yet still be same-site. For example:
 
 - `https://app.example.test`
 - `https://api.example.test`
 
-Chúng khác host nên khác origin. Tuy nhiên, chúng thường cùng schemeful site vì cùng registrable domain `example.test`.
+They have different hosts, so they are cross-origin. However, they are usually the same schemeful site because they share the registrable domain `example.test`.
 
-Tương tự, `http://localhost:8080` và `http://localhost:8081` khác origin vì port khác, dù host và scheme giống nhau. Khác biệt này rất hữu ích để kiểm thử SOP cục bộ.
+Similarly, `http://localhost:8080` and `http://localhost:8081` are cross-origin because the ports differ, even though host and scheme match. This distinction is very useful for testing SOP locally.
 
-Cookie không được phân vùng theo port. Cookie được quản lý theo domain/host, path, Secure, SameSite và các thuộc tính liên quan; do đó hai port trên cùng host có thể cùng nhận cookie phù hợp. Đây là lý do không dùng cookie scope để suy luận hai URL có cùng origin.
+Cookies are not partitioned by port. Cookies are scoped by domain/host, path, `Secure`, `SameSite`, and related attributes; therefore, two ports on the same host can both receive matching cookies. This is why you should never use cookie scope to infer that two URLs share the same origin.
 
-### 2.2. Opaque origin và URL đặc biệt
+### 2.2. Opaque origins and special URLs
 
-Không phải mọi URL đều có origin dạng tuple thông thường:
+Not all URLs have a regular tuple origin:
 
-- `data:` thường có opaque origin duy nhất.
-- Iframe có `sandbox` nhưng không có `allow-same-origin` được gán opaque origin.
-- `about:blank` và một số document tạo động có thể kế thừa origin từ creator/opener tùy cách tạo.
-- `blob:` thường gắn với origin của context tạo blob URL.
-- `file:` có behavior khác nhau giữa browser và môi trường; không dùng file URL làm nền tảng cho test SOP có thể lặp lại.
+- `data:` typically has a unique opaque origin.
+- An iframe with `sandbox` and without `allow-same-origin` is assigned an opaque origin.
+- `about:blank` and some dynamically created documents may inherit an origin from their creator/opener depending on how they are created.
+- `blob:` is typically tied to the origin of the context that created the blob URL.
+- `file:` behaves differently across browsers and environments; do not use `file:` URLs as the basis for repeatable SOP tests.
 
-Khi test các trường hợp này, ghi nhận browser/version và cách document được tạo. Không suy luận origin chỉ bằng cách nhìn chuỗi URL.
+When testing these cases, record the browser/version and how the document was created. Do not infer origins solely by looking at the URL string.
 
-### 2.3. document.domain là cơ chế legacy
+### 2.3. document.domain is a legacy mechanism
 
-Một số ứng dụng cũ từng đặt document.domain về một domain cha chung để nới lỏng truy cập giữa các subdomain cùng site. Cơ chế này đã lỗi thời, có giới hạn và không phù hợp với kiến trúc mới; nó cũng làm thay đổi các giả định về origin và có thể xung đột với các tính năng isolation hiện đại. Khi kiểm thử ứng dụng legacy, ghi nhận cả hai document có đặt document.domain hay không. Với ứng dụng mới, dùng postMessage hoặc API server được thiết kế rõ ràng thay vì dựa vào document.domain.
+Some older applications set `document.domain` to a common parent domain to relax access between subdomains on the same site. This mechanism is deprecated, has limitations, and does not fit modern architectures; it also alters origin assumptions and can conflict with modern isolation features. When testing legacy applications, note whether both documents set `document.domain`. For new applications, use `postMessage` or clearly designed server APIs instead of relying on `document.domain`.
 
-## 3. Những gì SOP giới hạn
+## 3. What SOP restricts
 
-SOP áp dụng khác nhau tùy loại resource và API. Bảng dưới đây là mô hình thực hành khái quát:
+SOP applies differently depending on the resource type and API. The table below is a general practical model:
 
-| Thao tác từ origin A tới origin B | Behavior thường gặp |
+| Operation from origin A to origin B | Typical behavior |
 |---|---|
-| Đọc `iframe.contentDocument` của B | Bị chặn hoặc trả về `null`/ném SecurityError khi truy cập thuộc tính cross-origin |
-| Đọc DOM của window B | Bị giới hạn |
-| Đọc `localStorage`/IndexedDB của B | Bị chặn theo origin boundary |
-| Gọi `fetch()` tới B không có CORS | Request có thể được gửi, nhưng JavaScript không đọc được response |
-| Nhúng ảnh bằng `<img>` | Thường được phép; đọc pixel canvas có thể bị chặn do canvas bị taint |
-| Nhúng script classic bằng `<script src>` | Có thể được tải và thực thi; code chạy trong origin của document nhúng |
-| Nhúng stylesheet bằng `<link rel="stylesheet">` | Thường được phép, nhưng đọc CSSOM cross-origin bị giới hạn trừ khi đáp ứng điều kiện CORS |
-| Điều hướng tab/window tới B | Thường được phép |
-| Gửi form tới B | Có thể được phép; SOP không tự ngăn side effect tại server |
-| Gửi `window.postMessage()` giữa hai window | Được thiết kế để giao tiếp cross-origin có kiểm soát |
+| Reading `iframe.contentDocument` of B | Blocked, or returns `null`/throws `SecurityError` when accessing cross-origin properties |
+| Reading DOM of window B | Restricted |
+| Reading `localStorage`/IndexedDB of B | Blocked along the origin boundary |
+| Calling `fetch()` to B without CORS | Request may be sent, but JavaScript cannot read the response |
+| Embedding an image with `<img>` | Typically allowed; reading canvas pixels may be blocked because the canvas becomes tainted |
+| Embedding a classic script with `<script src>` | May load and execute; code runs in the embedding document's origin |
+| Embedding a stylesheet with `<link rel="stylesheet">` | Typically allowed, but reading cross-origin CSSOM is restricted unless CORS conditions are met |
+| Navigating a tab/window to B | Typically allowed |
+| Submitting a form to B | May be allowed; SOP does not automatically prevent side effects on the server |
+| Sending `window.postMessage()` between two windows | Designed for controlled cross-origin communication |
 
-Behavior chính xác còn phụ thuộc API, request mode, CORS headers, CSP, CORP/COEP và browser. Hãy test từng loại truy cập riêng thay vì kết luận “SOP chặn cross-origin” cho mọi trường hợp.
+Exact behavior also depends on the API, request mode, CORS headers, CSP, CORP/COEP, and browser. Test each access type individually rather than concluding "SOP blocks cross-origin" for every case.
 
-### 3.1. SOP và DOM access
+### 3.1. SOP and DOM access
 
-Trang A có thể giữ reference tới window của iframe B, nhưng không được đọc tùy ý DOM hoặc JavaScript state của B:
+Page A can hold a reference to iframe B's window, but cannot arbitrarily read B's DOM or JavaScript state:
 
 ```js
 const frame = document.querySelector('#remote-frame');
@@ -116,40 +116,40 @@ try {
 }
 ```
 
-Reference tới `contentWindow` không đồng nghĩa với quyền đọc document bên trong. Browser chỉ cho phép một tập thuộc tính Window hạn chế; truy cập `document` của frame khác origin bị giới hạn.
+Holding a reference to `contentWindow` does not mean permission to read the document inside. Browsers allow only a limited set of Window properties; accessing `document` of a cross-origin frame is restricted.
 
-### 3.2. SOP và storage
+### 3.2. SOP and storage
 
-Web Storage, IndexedDB và nhiều API lưu trữ được phân vùng theo origin. Trang A không thể trực tiếp đọc `localStorage` hoặc IndexedDB của B chỉ bằng cách biết URL của B.
+Web Storage, IndexedDB, and many storage APIs are partitioned by origin. Page A cannot directly read B's `localStorage` or IndexedDB merely by knowing B's URL.
 
-Storage partitioning và third-party context có thể bổ sung thêm lớp phân vùng theo top-level site. Vì vậy, kết quả thực tế còn phụ thuộc browser privacy features, iframe context và quyền truy cập storage.
+Storage partitioning and third-party contexts can add another partitioning layer by top-level site. Therefore, actual results also depend on browser privacy features, iframe context, and storage permissions.
 
-### 3.3. SOP không ngăn mọi cross-origin request
+### 3.3. SOP does not block all cross-origin requests
 
-Một trang độc hại vẫn có thể cố gửi request tới endpoint của website khác thông qua form, image, navigation hoặc một số request Fetch. Nếu browser đính kèm cookie phù hợp, server có thể nhận request và thực hiện side effect.
+A malicious page can still attempt to send requests to another website's endpoints via forms, images, navigation, or certain Fetch requests. If the browser attaches matching cookies, the server may receive the request and perform side effects.
 
-SOP chủ yếu bảo vệ việc đọc dữ liệu. Phòng chống request giả mạo làm thay đổi trạng thái cần CSRF token, SameSite cookie, kiểm tra Origin/Referer, Fetch Metadata và thiết kế method/authorization đúng. Không coi SOP là CSRF defense.
+SOP primarily protects reading data. Preventing forged state-changing requests requires CSRF tokens, `SameSite` cookies, `Origin`/`Referer` checks, Fetch Metadata, and proper HTTP method/authorization design. Do not treat SOP as a CSRF defense.
 
-## 4. Phân biệt SOP và CORS
+## 4. Distinguishing SOP and CORS
 
-SOP là quy tắc mặc định giới hạn quyền đọc cross-origin. CORS (Cross-Origin Resource Sharing) là cơ chế mà server dùng response headers để cho phép một số origin đọc response qua các API như Fetch/XHR.
+SOP is the default rule restricting cross-origin read access. CORS (Cross-Origin Resource Sharing) is the mechanism servers use via response headers to allow specific origins to read responses through APIs such as Fetch/XHR.
 
-Ví dụ server B trả:
+For example, server B returns:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
 Vary: Origin
 ```
 
-Nếu request được gửi từ origin đã cho phép và các điều kiện khác phù hợp, browser cho JavaScript đọc response. CORS không phải header mà client tự thêm để tự cấp quyền; quyền đọc được quyết định bởi response từ server và browser enforcement.
+If the request comes from an allowed origin and other conditions match, the browser lets JavaScript read the response. CORS is not a header the client adds to grant itself permission; read access is decided by the server's response and browser enforcement.
 
-### 4.1. Request đơn giản và preflight
+### 4.1. Simple requests and preflight
 
-Một số cross-origin request thuộc nhóm simple request có thể được gửi mà không cần preflight. Browser vẫn kiểm tra response CORS trước khi cho JavaScript đọc.
+Certain cross-origin requests fall under simple requests and can be sent without a preflight. The browser still checks the CORS response before allowing JavaScript to read it.
 
-Request có method/header/content type ngoài nhóm được xem là simple có thể cần preflight `OPTIONS`. Browser hỏi server liệu origin, method và headers có được phép trước khi gửi request chính.
+Requests with methods/headers/content types outside the simple criteria may require an `OPTIONS` preflight. The browser asks the server whether the origin, method, and headers are permitted before sending the main request.
 
-Ví dụ preflight response:
+Example preflight response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -160,11 +160,11 @@ Access-Control-Max-Age: 600
 Vary: Origin
 ```
 
-Preflight thành công chỉ cho phép browser tiếp tục gửi request chính. Response của request chính vẫn cần CORS headers phù hợp để JavaScript đọc được.
+A successful preflight only allows the browser to proceed with sending the main request. The main request's response still needs appropriate CORS headers for JavaScript to read it.
 
 ### 4.2. Credentialed CORS
 
-Nếu Fetch dùng `credentials: 'include'`, server phải trả origin cụ thể và:
+If Fetch uses `credentials: 'include'`, the server must return a specific origin and:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -172,88 +172,88 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Không dùng `Access-Control-Allow-Origin: *` cùng credentialed request. Browser không cho JavaScript đọc response credentialed nếu cấu hình wildcard như vậy.
+Do not use `Access-Control-Allow-Origin: *` with credentialed requests. The browser will not allow JavaScript to read a credentialed response with such a wildcard configuration.
 
-Cookie còn chịu quy tắc SameSite, Secure, domain/path, third-party cookie policy và browser privacy settings. `credentials: 'include'` không bảo đảm cookie luôn được gửi.
+Cookies remain subject to `SameSite`, `Secure`, domain/path, third-party cookie policies, and browser privacy settings. `credentials: 'include'` does not guarantee cookies will always be sent.
 
-### 4.3. CORS không phải authorization hoặc CSRF defense
+### 4.3. CORS is not authorization or CSRF defense
 
-CORS kiểm soát JavaScript browser có thể đọc response cross-origin. Nó không thay thế xác thực và phân quyền ở server. Một request đơn giản có thể tới server dù browser không cho JavaScript đọc response.
+CORS controls which browser JavaScript can read cross-origin responses. It does not replace server-side authentication and authorization. A simple request can reach the server even if the browser prevents JavaScript from reading the response.
 
-Vì vậy, server không được dựa vào CORS để ngăn mọi request trái phép hoặc side effect. Dùng authorization cho resource và CSRF protection cho thao tác thay đổi trạng thái.
+Therefore, servers must not rely on CORS to prevent unauthorized requests or side effects. Use authorization for resources and CSRF protection for state-changing actions.
 
-### 4.4. no-cors không vượt qua SOP
+### 4.4. no-cors does not bypass SOP
 
-`fetch(url, { mode: 'no-cors' })` không cấp quyền đọc response. Response thường là opaque: JavaScript không đọc được status, headers hoặc body theo cách thông thường. `no-cors` phù hợp với một số tình huống tải resource hạn chế, không phải workaround để đọc API.
+`fetch(url, { mode: 'no-cors' })` does not grant permission to read the response. The response is typically opaque: JavaScript cannot read the status, headers, or body normally. `no-cors` fits certain restricted resource-loading scenarios and is not a workaround to read APIs.
 
-## 5. Phân biệt SOP với CSP, CORP và COEP
+## 5. Distinguishing SOP from CSP, CORP, and COEP
 
-Các cơ chế này bảo vệ những ranh giới khác nhau:
+These mechanisms protect different boundaries:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| SOP | Giới hạn script truy cập dữ liệu giữa các origin |
-| CORS | Server cho phép origin cụ thể đọc response cross-origin |
-| CSP | Trang giới hạn nguồn tài nguyên và hành vi được phép |
-| CORP | Resource khai báo context cross-origin nào được phép nhúng |
-| COEP | Document yêu cầu các resource cross-origin đáp ứng điều kiện để tham gia cross-origin isolation |
-| COOP | Tách browsing context group trong các tình huống phù hợp, giảm liên kết window giữa site |
-| Permissions Policy | Kiểm soát một số browser features trong document và iframe |
+| SOP | Restricts script access to data across origins |
+| CORS | Server allows specific origins to read cross-origin responses |
+| CSP | Page restricts allowed resource sources and behaviors |
+| CORP | Resource declares which cross-origin contexts may embed it |
+| COEP | Document requires cross-origin resources to meet conditions for cross-origin isolation |
+| COOP | Separates browsing context groups where appropriate, reducing cross-site window links |
+| Permissions Policy | Controls specific browser features within documents and iframes |
 
-Một request có thể bị chặn bởi CSP trước khi tới network; có thể tải được nhưng bị CORS chặn đọc; hoặc bị CORP/COEP ngăn nhúng. Khi test thất bại, xác định lớp policy thực sự gây lỗi.
+A request may be blocked by CSP before hitting the network; it may load yet be blocked from reading by CORS; or it may be prevented from embedding by CORP/COEP. When a test fails, identify which policy layer actually caused the error.
 
-## 6. Kiểm thử SOP có hệ thống
+## 6. Testing SOP systematically
 
-### 6.1. Chuẩn bị hai origin
+### 6.1. Prepare two origins
 
-Dùng hai origin khác port trên cùng host:
+Use two different-port origins on the same host:
 
 - Origin A: `http://localhost:8080`
 - Origin B: `http://localhost:8081`
 
-Chúng khác origin vì port khác. Cách thiết lập này tránh phụ thuộc DNS công cộng và giúp quan sát SOP trong môi trường local.
+They are different origins because their ports differ. This setup avoids public DNS dependencies and lets you observe SOP locally.
 
-Không dùng hai path khác nhau trên cùng một port để giả lập cross-origin; path không tham gia vào origin.
+Do not use two different paths on the same port to simulate cross-origin; paths do not participate in the origin.
 
 ### 6.2. Test matrix
 
-| ID | Điều kiện | Thao tác | Kết quả mong đợi |
+| ID | Condition | Action | Expected result |
 |---|---|---|---|
-| SOP-01 | Cùng origin A | Fetch `/api/same` | JavaScript đọc được JSON |
-| SOP-02 | A gọi B không ACAO | Fetch `/api/no-cors` | Request xuất hiện nhưng Fetch reject vì CORS; JS không đọc body |
-| SOP-03 | A gọi B có ACAO đúng | Fetch `/api/allow-a` | JavaScript đọc được JSON |
-| SOP-04 | A gọi B bằng POST + custom header | Preflight OPTIONS rồi POST | OPTIONS được chấp nhận; request chính thành công |
-| SOP-05 | A nhúng iframe B | Đọc `contentWindow.document` | Bị chặn bởi SOP |
-| SOP-06 | A và iframe B dùng postMessage | Gửi PING/PONG với targetOrigin chính xác | Hai bên trao đổi message; mỗi bên xác minh origin/source |
-| SOP-07 | A nhúng ảnh từ B | Tải ảnh vào `<img>` | Ảnh có thể hiển thị |
-| SOP-08 | A vẽ ảnh B lên canvas không CORS | Gọi `getImageData()` | Canvas bị taint và thao tác đọc pixel ném SecurityError |
-| SOP-09 | Cùng host khác port | So sánh `location.origin` | Origin khác nhau |
-| SOP-10 | Cookie host-only trên localhost | Gọi B từ A với credentials phù hợp | Cookie không phân biệt port; việc gửi còn phụ thuộc SameSite/credentials/browser policy |
+| SOP-01 | Same origin A | Fetch `/api/same` | JavaScript reads the JSON |
+| SOP-02 | A calls B without ACAO | Fetch `/api/no-cors` | Request appears, but Fetch rejects due to CORS; JS cannot read body |
+| SOP-03 | A calls B with matching ACAO | Fetch `/api/allow-a` | JavaScript reads the JSON |
+| SOP-04 | A calls B with POST + custom header | `OPTIONS` preflight then POST | `OPTIONS` is accepted; main request succeeds |
+| SOP-05 | A embeds iframe B | Read `contentWindow.document` | Blocked by SOP |
+| SOP-06 | A and iframe B use `postMessage` | Send PING/PONG with exact `targetOrigin` | Both sides exchange messages; each verifies origin/source |
+| SOP-07 | A embeds image from B | Load image into `<img>` | Image may display |
+| SOP-08 | A draws B image onto canvas without CORS | Call `getImageData()` | Canvas is tainted and pixel read throws `SecurityError` |
+| SOP-09 | Same host different port | Compare `location.origin` | Origins differ |
+| SOP-10 | Host-only cookie on localhost | Call B from A with appropriate credentials | Cookies do not distinguish ports; sending still depends on `SameSite`/credentials/browser policy |
 
-Để kiểm tra SOP-10, đặt một cookie host-only trên host localhost khi truy cập B, sau đó từ A gọi endpoint B bằng Fetch với credentials include và cấu hình credentialed CORS chính xác. Server B có thể xác nhận cookie đã tới request; JavaScript không đọc được giá trị nếu cookie có HttpOnly. Hai port khác origin nhưng cookie host-only không có thuộc tính port, nên cùng host có thể nhận cookie. Kết quả vẫn phụ thuộc SameSite, Secure, scheme và browser privacy policy.
+To test SOP-10, set a host-only cookie on host `localhost` when visiting B, then from A call an endpoint on B using Fetch with `credentials: 'include'` and proper credentialed CORS headers. Server B can confirm the cookie arrived on the request; JavaScript cannot read the value if the cookie is `HttpOnly`. Although the two ports are cross-origin, host-only cookies have no port attribute, so the same host can receive the cookie. Results still depend on `SameSite`, `Secure`, scheme, and browser privacy policy.
 
-### 6.3. Thu thập bằng chứng
+### 6.3. Collecting evidence
 
-Với mỗi test, lưu:
+For each test, record:
 
-- URL của document nguồn và destination.
-- `location.origin` ở mỗi context.
-- API hoặc element được dùng.
-- Request method, mode, credentials và headers.
-- Status, response headers và redirect chain trong Network.
-- Console error đầy đủ.
-- Kết quả JavaScript quan sát được.
-- Browser/version và trạng thái privacy settings liên quan.
+- URLs of the source and destination documents.
+- `location.origin` in each context.
+- API or element used.
+- Request method, mode, credentials, and headers.
+- Status, response headers, and redirect chain in Network.
+- Full Console error.
+- Observed JavaScript outcome.
+- Browser/version and relevant privacy settings state.
 
-Không chỉ ghi “CORS error”. Một CORS error có thể là biểu hiện browser không cho JavaScript đọc response, trong khi request đã tới server. Phải đối chiếu Network panel và log phía server để biết request có được gửi hay không.
+Do not just write "CORS error". A CORS error may indicate the browser prevented JavaScript from reading the response while the request actually reached the server. Cross-reference the Network panel and server-side logs to confirm whether the request was sent.
 
-## 7. Kiểm thử postMessage giữa hai origin
+## 7. Testing postMessage between two origins
 
-SOP giới hạn việc đọc DOM của window khác origin, nhưng `window.postMessage()` được thiết kế để hai window trao đổi dữ liệu có kiểm soát.
+SOP restricts reading the DOM of a cross-origin window, whereas `window.postMessage()` is designed for controlled data exchange between two windows.
 
-### 7.1. Gửi với targetOrigin cụ thể
+### 7.1. Sending with a specific targetOrigin
 
-Từ trang A gửi message tới iframe B:
+From page A, send a message to iframe B:
 
 ```js
 const frame = document.querySelector('#remote-frame');
@@ -264,11 +264,11 @@ frame.contentWindow.postMessage(
 );
 ```
 
-Không dùng wildcard `*` khi biết chính xác origin đích và message có dữ liệu nhạy cảm. Nếu window đích điều hướng sang origin khác trước khi nhận message, targetOrigin cụ thể giúp browser không gửi message tới document mới không mong muốn.
+Do not use the `*` wildcard when the destination origin is known accurately and the message contains sensitive data. If the target window navigates to another origin before receiving the message, a specific `targetOrigin` prevents the browser from delivering the message to the unintended new document.
 
-### 7.2. Kiểm tra cả origin và source khi nhận
+### 7.2. Checking both origin and source on receipt
 
-Trang A:
+Page A:
 
 ```js
 const frame = document.querySelector('#remote-frame');
@@ -282,7 +282,7 @@ window.addEventListener('message', (event) => {
 });
 ```
 
-Trang B:
+Page B:
 
 ```js
 window.addEventListener('message', (event) => {
@@ -297,15 +297,15 @@ window.addEventListener('message', (event) => {
 });
 ```
 
-`event.origin` xác định origin của sender tại thời điểm gửi; `event.source` giúp ràng buộc đúng window/frame. Sau đó vẫn phải validate `event.data` theo schema và giới hạn độ dài payload. Origin hợp lệ không chứng minh mọi message từ origin đó đều đáng tin: bất kỳ script nào chạy trong cùng origin có thể gọi postMessage.
+`event.origin` identifies the sender's origin at send time; `event.source` binds to the specific window/frame. Afterward, still validate `event.data` by schema and payload length limits. A valid origin does not prove every message from that origin is trustworthy: any script running within that origin can call `postMessage`.
 
-Không gửi session token, cookie, password hoặc dữ liệu tài khoản qua message nếu không có thiết kế xác thực và nhu cầu rõ ràng. Nếu message mang lệnh, chỉ chấp nhận một allowlist command hẹp.
+Do not send session tokens, cookies, passwords, or account data via messages without a clear authentication design and justification. If a message carries commands, accept only a narrow command allowlist.
 
-## 8. Thực hiện SOP test trong DevTools
+## 8. Running SOP tests in DevTools
 
-### 8.1. Kiểm tra origin trực tiếp
+### 8.1. Inspecting origins directly
 
-Trên tab A và B, chạy trong Console:
+On tabs A and B, run in the Console:
 
 ```js
 ({
@@ -316,49 +316,49 @@ Trên tab A và B, chạy trong Console:
 });
 ```
 
-Ghi lại kết quả. `location.host` gồm hostname và port; `location.hostname` không gồm port. So sánh `location.origin` để kiểm tra tuple origin.
+Record the output. `location.host` includes hostname and port; `location.hostname` excludes port. Compare `location.origin` to check the origin tuple.
 
-### 8.2. Thử truy cập iframe
+### 8.2. Attempting iframe access
 
-1. Mở trang A có iframe trỏ tới B.
-2. Trong Console của A, lấy reference tới iframe.
-3. Thử đọc `frame.contentWindow.document.title`.
-4. Xác nhận browser báo SecurityError hoặc chặn truy cập thuộc tính cross-origin.
-5. Trong DevTools của frame B, xác nhận document B vẫn tải và chạy độc lập.
+1. Open page A containing an iframe pointing to B.
+2. In A's Console, get a reference to the iframe.
+3. Try reading `frame.contentWindow.document.title`.
+4. Confirm the browser reports a `SecurityError` or blocks cross-origin property access.
+5. In frame B's DevTools, confirm document B still loads and runs independently.
 
-Nếu iframe không tải, kiểm tra trước `X-Frame-Options`, CSP `frame-ancestors`, CSP `frame-src`, mixed content và network error. Đây có thể là lỗi nhúng frame chứ chưa phải bằng chứng SOP đã chặn DOM access.
+If the iframe fails to load, first check `X-Frame-Options`, CSP `frame-ancestors`, CSP `frame-src`, mixed content, and network errors. That would be a framing error rather than proof SOP blocked DOM access.
 
-### 8.3. Thử Fetch không CORS và có CORS
+### 8.3. Testing Fetch without and with CORS
 
-1. Từ A, fetch endpoint B không trả `Access-Control-Allow-Origin`.
-2. Xem Network: request có thể đã được gửi và server ghi nhận request.
-3. Xem Console: Fetch reject do CORS; JavaScript không đọc được body.
-4. Fetch endpoint B có ACAO khớp origin A.
-5. Xác nhận JavaScript đọc được JSON.
-6. Thử POST có custom header và xem OPTIONS preflight xuất hiện trước request chính.
+1. From A, fetch an endpoint on B that does not return `Access-Control-Allow-Origin`.
+2. Check Network: the request may have been sent and logged by the server.
+3. Check Console: Fetch rejects due to CORS; JavaScript cannot read the body.
+4. Fetch an endpoint on B with ACAO matching origin A.
+5. Confirm JavaScript can read the JSON.
+6. Try a POST with a custom header and observe the `OPTIONS` preflight appearing before the main request.
 
-Nếu preflight thất bại, request chính thường không được gửi. Nếu request đơn giản thất bại CORS, request có thể đã tới server nhưng response không được expose cho JavaScript.
+If preflight fails, the main request is typically not sent. If a simple request fails CORS, the request may have reached the server while the response is withheld from JavaScript.
 
-### 8.4. Thử canvas taint
+### 8.4. Testing canvas taint
 
-1. Nhúng ảnh từ B bằng `<img>` mà không đặt `crossOrigin`.
-2. Chờ ảnh load thành công.
-3. Vẽ ảnh lên canvas.
-4. Gọi `getImageData()` hoặc `toDataURL()`.
-5. Xác nhận browser ném SecurityError do canvas bị taint.
+1. Embed an image from B using `<img>` without setting `crossOrigin`.
+2. Wait for the image to load successfully.
+3. Draw the image onto a canvas.
+4. Call `getImageData()` or `toDataURL()`.
+5. Confirm the browser throws `SecurityError` because the canvas is tainted.
 
-Nếu resource B trả CORS header phù hợp và image được tải ở CORS mode với `crossOrigin` phù hợp, canvas có thể origin-clean. Việc ảnh hiển thị được không đồng nghĩa pixel có thể đọc.
+If resource B returns appropriate CORS headers and the image is loaded in CORS mode with matching `crossOrigin`, the canvas can remain origin-clean. An image displaying visually does not mean its pixels are readable.
 
-## 9. Thực hành: SOP lab với hai Node.js origin
+## 9. Practice: SOP lab with two Node.js origins
 
-Lab tạo hai HTTP server:
+The lab creates two HTTP servers:
 
-- A: `http://localhost:8080` — trang kiểm thử.
-- B: `http://localhost:8081` — API và iframe khác origin.
+- A: `http://localhost:8080` — testing page.
+- B: `http://localhost:8081` — cross-origin API and iframe.
 
-Lab cho phép quan sát same-origin fetch, cross-origin fetch không CORS, CORS allowlist, preflight, iframe DOM restriction, postMessage và canvas taint. Không dùng tài khoản, cookie hoặc dữ liệu thật.
+The lab lets you observe same-origin fetch, cross-origin fetch without CORS, CORS allowlisting, preflight, iframe DOM restrictions, `postMessage`, and canvas taint. Do not use real accounts, cookies, or data.
 
-### Bước 1 — Tạo file `sop-lab.cjs`
+### Step 1 — Create `sop-lab.cjs`
 
 ```js
 const http = require('node:http');
@@ -604,38 +604,38 @@ serverB.listen(8081, 'localhost', () => {
 });
 ```
 
-### Bước 2 — Chạy lab
+### Step 2 — Run the lab
 
 ```sh
 node sop-lab.cjs
 ```
 
-Mở `http://localhost:8080`. Nếu một trong hai port đang được dùng, đổi port trong `ORIGIN_A`/`ORIGIN_B` và các URL literal tương ứng trong `appJs`/`framePage`; giữ hai origin khác nhau.
+Open `http://localhost:8080`. If either port is in use, change the port in `ORIGIN_A`/`ORIGIN_B` and the corresponding URL literals in `appJs`/`framePage`; keep the two origins distinct.
 
-### Bước 3 — Thực hiện test
+### Step 3 — Run the tests
 
-1. Nhấn **Same-origin fetch**: nhận JSON thành công từ A.
-2. Nhấn **Cross-origin fetch without CORS**: B ghi nhận request nhưng A không đọc được response.
-3. Nhấn **Cross-origin fetch with CORS**: A đọc được JSON do B cho phép origin A.
-4. Nhấn **Cross-origin POST with preflight**: Network hiển thị OPTIONS trước POST; server chỉ cho phép origin A, method POST và hai header đã allowlist.
-5. Nhấn **Try reading iframe DOM**: browser chặn truy cập document B.
-6. Nhấn **Send postMessage PING**: B kiểm tra origin/source của A rồi trả PONG; A kiểm tra origin/source của B.
-7. Nhấn **Try reading remote image pixels**: ảnh có thể hiển thị nhưng canvas pixel access bị chặn do ảnh cross-origin không có CORS.
+1. Click **Same-origin fetch**: receives JSON successfully from A.
+2. Click **Cross-origin fetch without CORS**: B logs the request, but A cannot read the response.
+3. Click **Cross-origin fetch with CORS**: A reads the JSON because B allows origin A.
+4. Click **Cross-origin POST with preflight**: Network shows `OPTIONS` before `POST`; the server allows only origin A, method `POST`, and the two allowlisted headers.
+5. Click **Try reading iframe DOM**: the browser blocks accessing document B.
+6. Click **Send postMessage PING**: B checks A's origin/source and replies PONG; A checks B's origin/source.
+7. Click **Try reading remote image pixels**: the image can display, yet canvas pixel access is blocked because the cross-origin image lacks CORS.
 
-### Bước 4 — Đối chiếu Network và Console
+### Step 4 — Cross-reference Network and Console
 
-- `/api/no-cors` thường có request/response 200 trong Network dù Fetch ở A reject.
-- `/api/allow-a` có `Access-Control-Allow-Origin: http://localhost:8080`.
-- `/api/preflight` có OPTIONS 204 trước POST và các Access-Control-Allow-* phù hợp.
-- `/frame` tải được nhưng DOM của nó không đọc được từ A.
-- `postMessage` hoạt động vì hai phía xác minh origin và source.
-- `/pixel.svg` có thể tải và hiển thị; đọc pixel canvas thất bại.
+- `/api/no-cors` typically shows a 200 request/response in Network even though Fetch on A rejects.
+- `/api/allow-a` has `Access-Control-Allow-Origin: http://localhost:8080`.
+- `/api/preflight` has an `OPTIONS` 204 before `POST` and appropriate `Access-Control-Allow-*` headers.
+- `/frame` loads, yet its DOM cannot be read from A.
+- `postMessage` works because both sides verify origin and source.
+- `/pixel.svg` loads and displays; reading canvas pixels fails.
 
-Browser có thể hiển thị CORS failure như lỗi mạng cho JavaScript. Đối chiếu log server B để xác nhận request có đến server hay không.
+The browser may surface a CORS failure to JavaScript as a network error. Check server B's logs to confirm whether the request reached the server.
 
-### 9.1. Kiểm tra HTTP routes trước khi mở browser
+### 9.1. Checking HTTP routes before opening the browser
 
-Có thể kiểm tra server đang phục vụ đúng route và header bằng curl:
+You can verify the servers are serving the expected routes and headers with `curl`:
 
 ```sh
 curl -i http://localhost:8080/
@@ -644,7 +644,7 @@ curl -i http://localhost:8081/api/no-cors
 curl -i http://localhost:8081/api/allow-a -H "Origin: http://localhost:8080"
 ```
 
-Kiểm tra preflight:
+Check preflight:
 
 ```sh
 curl -i -X OPTIONS http://localhost:8081/api/preflight \
@@ -653,119 +653,119 @@ curl -i -X OPTIONS http://localhost:8081/api/preflight \
   -H "Access-Control-Request-Headers: content-type,x-lab-token"
 ```
 
-Curl chỉ xác minh server response. Curl không thực thi SOP/CORS enforcement của browser; cần mở trang A trong browser để kiểm tra việc JavaScript có được đọc response hay không.
+`curl` only verifies the server response. `curl` does not enforce browser SOP/CORS policies; you must open page A in a browser to test whether JavaScript is permitted to read the response.
 
-### 9.2. Dừng lab
+### 9.2. Stopping the lab
 
-Nhấn Ctrl+C trong terminal đang chạy Node.js. Hai server A và B sẽ dừng cùng tiến trình.
+Press Ctrl+C in the terminal running Node.js. Both servers A and B stop together with the process.
 
-## 10. Chẩn đoán kết quả SOP test
+## 10. Diagnosing SOP test results
 
-| Triệu chứng | Nguyên nhân có thể | Cách phân biệt |
+| Symptom | Possible cause | How to distinguish |
 |---|---|---|
-| Fetch reject nhưng server log có request | CORS không cho expose response | Kiểm tra ACAO và request trong Network |
-| Fetch reject và không có request chính | Preflight bị từ chối hoặc request bị chặn trước network | Tìm OPTIONS và Console error |
-| Iframe không hiển thị | X-Frame-Options, CSP frame-ancestors/frame-src, mixed content hoặc lỗi network | Kiểm tra response headers và Console trước khi test DOM |
-| Iframe hiển thị nhưng DOM access lỗi | SOP giới hạn đọc document cross-origin | Xác nhận origin A/B và SecurityError |
-| Ảnh hiển thị nhưng canvas read lỗi | Canvas bị taint bởi resource cross-origin không CORS | Kiểm tra `crossOrigin`, ACAO và request mode |
-| postMessage không có phản hồi | targetOrigin sai, frame chưa load hoặc validation quá chặt/sai | Kiểm tra event.origin, event.source và listener lifecycle |
-| CORS chỉ lỗi khi gửi credentials | ACAO wildcard, thiếu ACAC, cookie bị SameSite/privacy policy chặn | Kiểm tra response headers và cookie policy |
-| Kết quả khác giữa localhost và domain thật | Scheme/port/site/cookie hoặc HTTPS khác nhau | Ghi location.origin, site, port và cookie attributes |
-| Test file:// khác browser | Origin file có behavior đặc thù | Chuyển sang HTTP localhost để test có thể lặp lại |
+| Fetch rejects, but server log has the request | CORS does not expose the response | Check ACAO and the request in Network |
+| Fetch rejects and there is no main request | Preflight was denied or the request was blocked before network | Look for `OPTIONS` and Console errors |
+| Iframe does not display | `X-Frame-Options`, CSP `frame-ancestors`/`frame-src`, mixed content, or network error | Check response headers and Console before testing DOM |
+| Iframe displays, but DOM access fails | SOP restricts cross-origin document reading | Confirm A/B origins and `SecurityError` |
+| Image displays, but canvas read fails | Canvas tainted by non-CORS cross-origin resource | Check `crossOrigin`, ACAO, and request mode |
+| `postMessage` receives no reply | Wrong `targetOrigin`, frame not yet loaded, or overly strict/wrong validation | Check `event.origin`, `event.source`, and listener lifecycle |
+| CORS fails only when sending credentials | Wildcard ACAO, missing ACAC, cookie blocked by `SameSite`/privacy policy | Check response headers and cookie policy |
+| Results differ between localhost and real domain | Scheme/port/site/cookie or HTTPS differences | Record `location.origin`, site, port, and cookie attributes |
+| `file://` tests differ across browsers | `file` origins have special behavior | Switch to HTTP `localhost` for repeatable tests |
 
-### 10.1. Không nhầm lỗi browser với lỗi ứng dụng
+### 10.1. Do not confuse browser errors with application errors
 
-Khi browser chặn đọc response, JavaScript thường chỉ nhận một lỗi tổng quát. Body response và chi tiết CORS có thể không được expose cho script. Dùng DevTools và log server để xác định:
+When the browser blocks reading a response, JavaScript typically receives only a generic error. The response body and CORS details may not be exposed to scripts. Use DevTools and server logs to determine:
 
-- Request có được phát ra không?
-- Có OPTIONS preflight không?
-- Server trả status và headers gì?
-- Redirect có đổi origin không?
-- Response cuối cùng có đúng ACAO/ACAC không?
-- CSP/CORP/COEP có chặn request hoặc embedding trước đó không?
+- Was the request actually issued?
+- Was there an `OPTIONS` preflight?
+- What status and headers did the server return?
+- Did a redirect change the origin?
+- Did the final response have the right ACAO/ACAC headers?
+- Did CSP/CORP/COEP block the request or embedding earlier?
 
-Không tắt browser security flags để làm test “pass”. Điều đó thay đổi threat model và che khuất behavior cần kiểm tra.
+Do not disable browser security flags just to make tests "pass". Doing so changes the threat model and hides the behavior being tested.
 
-## 11. Mẫu ghi nhận kết quả kiểm thử
+## 11. Test result reporting template
 
-Mỗi test case nên ghi đầy đủ:
+Each test case should record full details:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Test ID | SOP-02 |
-| Browser/version | Chrome stable, version cụ thể |
-| Source origin | http://localhost:8080 |
-| Target origin | http://localhost:8081 |
-| Action | fetch('/api/no-cors') từ trang A |
-| Expected | Request có thể tới B, JavaScript không đọc được response |
-| Actual | Promise reject; Network cho thấy B trả 200 không có ACAO |
-| Evidence | Screenshot Network/Console, server log, response headers |
-| Verdict | PASS nếu actual khớp expected |
-| Notes | Không dùng Node fetch để kết luận browser CORS enforcement |
+| Browser/version | Chrome stable, specific version |
+| Source origin | `http://localhost:8080` |
+| Target origin | `http://localhost:8081` |
+| Action | `fetch('/api/no-cors')` from page A |
+| Expected | Request may reach B; JavaScript cannot read the response |
+| Actual | Promise rejected; Network shows B returned 200 without ACAO |
+| Evidence | Network/Console screenshots, server log, response headers |
+| Verdict | PASS if actual matches expected |
+| Notes | Do not use Node fetch to conclude browser CORS enforcement |
 
-### 11.1. Tiêu chí PASS/FAIL
+### 11.1. PASS/FAIL criteria
 
-- **PASS:** behavior quan sát được khớp expected result và có bằng chứng từ browser/network/server.
-- **FAIL:** browser cho phép đọc dữ liệu cross-origin trái với policy mong đợi, hoặc cơ chế allowlist/CORS/postMessage hoạt động rộng hơn thiết kế.
-- **BLOCKED/INCONCLUSIVE:** request không chạy vì lỗi môi trường, extension, CSP, DNS, TLS hoặc cấu hình test; chưa đủ bằng chứng kết luận SOP.
+- **PASS:** observed behavior matches the expected result with evidence from browser/network/server.
+- **FAIL:** the browser allows cross-origin data reads contrary to expected policy, or an allowlist/CORS/`postMessage` mechanism operates more broadly than designed.
+- **BLOCKED/INCONCLUSIVE:** the request did not run due to environment, extension, CSP, DNS, TLS, or test config issues; insufficient evidence to conclude on SOP.
 
-Phân biệt FAIL với INCONCLUSIVE giúp tránh báo cáo nhầm lỗi cấu hình môi trường thành lỗi SOP.
+Separating FAIL from INCONCLUSIVE prevents misreporting environment configuration errors as SOP bugs.
 
-## 12. Checklist kiểm thử SOP
+## 12. SOP testing checklist
 
-- [ ] Ghi chính xác scheme, host và port của mọi origin.
-- [ ] Xác nhận path/query/fragment không làm thay đổi origin.
-- [ ] Tách same-origin khỏi same-site.
-- [ ] Test ít nhất một cặp origin khác port.
-- [ ] Test đọc DOM iframe khác origin.
-- [ ] Test storage boundary khi có trang kiểm thử riêng.
-- [ ] Phân biệt request được gửi với response được JavaScript đọc.
-- [ ] Test Fetch không CORS và Fetch có ACAO allowlist.
-- [ ] Test preflight OPTIONS và request chính.
-- [ ] Test credentialed CORS nếu ứng dụng có cookie/credential.
-- [ ] Test postMessage bằng targetOrigin cụ thể, event.origin, event.source và schema.
-- [ ] Test ảnh cross-origin và canvas taint khi ứng dụng xử lý media.
-- [ ] Kiểm tra CSP, CORP, COEP, X-Frame-Options và mixed content nếu resource bị chặn.
-- [ ] Không dùng CORS như authorization hoặc CSRF defense.
-- [ ] Không dùng mode no-cors như cách vượt SOP.
-- [ ] Thu thập Network, Console và server log.
-- [ ] Ghi browser/version và privacy settings liên quan.
-- [ ] Không tắt browser security để làm test pass.
-- [ ] Dùng HTTP localhost thay file:// để kết quả có thể lặp lại.
-- [ ] Phân loại PASS, FAIL hoặc INCONCLUSIVE theo bằng chứng.
+- [ ] Record exact scheme, host, and port of every origin.
+- [ ] Confirm path/query/fragment do not alter the origin.
+- [ ] Separate same-origin from same-site.
+- [ ] Test at least one cross-port origin pair.
+- [ ] Test reading a cross-origin iframe's DOM.
+- [ ] Test storage boundaries when separate test pages exist.
+- [ ] Distinguish a sent request from a response readable by JavaScript.
+- [ ] Test Fetch without CORS and Fetch with an ACAO allowlist.
+- [ ] Test `OPTIONS` preflight and the main request.
+- [ ] Test credentialed CORS if the app uses cookies/credentials.
+- [ ] Test `postMessage` with a specific `targetOrigin`, `event.origin`, `event.source`, and schema.
+- [ ] Test cross-origin images and canvas taint when the app processes media.
+- [ ] Check CSP, CORP, COEP, `X-Frame-Options`, and mixed content if resources are blocked.
+- [ ] Never use CORS as authorization or CSRF defense.
+- [ ] Never use `no-cors` mode as a way to bypass SOP.
+- [ ] Collect Network, Console, and server logs.
+- [ ] Record browser/version and relevant privacy settings.
+- [ ] Never disable browser security to make tests pass.
+- [ ] Use HTTP `localhost` instead of `file://` for repeatable results.
+- [ ] Classify PASS, FAIL, or INCONCLUSIVE based on evidence.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**1.** Origin được xác định bởi những thành phần nào?  
-**Trả lời:** Scheme, host và port; path, query và fragment không tham gia vào origin.
+**1.** Which components determine an origin?  
+**Answer:** Scheme, host, and port; path, query, and fragment do not participate in the origin.
 
-**2.** `http://localhost:8080` và `http://localhost:8081` có cùng origin không?  
-**Trả lời:** Không. Port khác nhau nên origin khác nhau, dù chúng có thể cùng site.
+**2.** Do `http://localhost:8080` and `http://localhost:8081` share the same origin?  
+**Answer:** No. Their ports differ, so their origins differ, even though they may be same-site.
 
-**3.** SOP có chặn mọi request cross-origin không?  
-**Trả lời:** Không. Nhiều request/embedding vẫn được phép; SOP chủ yếu giới hạn việc đọc dữ liệu cross-origin.
+**3.** Does SOP block all cross-origin requests?  
+**Answer:** No. Many requests/embeddings are still permitted; SOP primarily restricts reading cross-origin data.
 
-**4.** Vì sao request B có thể xuất hiện trong Network nhưng Fetch ở A vẫn reject?  
-**Trả lời:** Request có thể đã tới server nhưng response không có CORS headers cho phép A đọc.
+**4.** Why can a request to B appear in Network while Fetch on A still rejects?  
+**Answer:** The request may have reached the server, yet the response lacks CORS headers permitting A to read it.
 
-**5.** CORS giải quyết phần nào của SOP?  
-**Trả lời:** CORS cho phép server opt-in để browser expose response cross-origin cho origin được chỉ định.
+**5.** Which part of SOP does CORS address?  
+**Answer:** CORS lets servers opt in so browsers expose cross-origin responses to specified origins.
 
-**6.** Khi nào browser gửi preflight OPTIONS?  
-**Trả lời:** Khi request không thuộc nhóm simple request, ví dụ dùng method hoặc header không được safelist.
+**6.** When does the browser send an `OPTIONS` preflight?  
+**Answer:** When a request does not qualify as a simple request, such as using non-safelisted methods or headers.
 
-**7.** Vì sao iframe B hiển thị được nhưng A không đọc được document B?  
-**Trả lời:** Browser có thể cho nhúng/navigate cross-origin nhưng SOP vẫn giới hạn quyền đọc DOM.
+**7.** Why can iframe B display while A cannot read document B?  
+**Answer:** Browsers may allow cross-origin embedding/navigation, while SOP still restricts reading the DOM.
 
-**8.** Vì sao ảnh cross-origin hiển thị nhưng canvas không đọc được pixel?  
-**Trả lời:** Ảnh có thể được tải để hiển thị, nhưng canvas bị taint nếu resource không được chia sẻ qua CORS phù hợp.
+**8.** Why does a cross-origin image display while canvas pixel reads fail?  
+**Answer:** Images can load for display, but the canvas becomes tainted unless the resource is shared via appropriate CORS headers.
 
-**9.** Vì sao phải kiểm tra cả event.origin và event.source khi nhận postMessage?  
-**Trả lời:** Origin xác minh nguồn theo origin; source ràng buộc đúng window/frame. Payload vẫn cần validate theo schema.
+**9.** Why must both `event.origin` and `event.source` be checked when receiving `postMessage`?  
+**Answer:** Origin verifies the sender by origin; source binds to the exact window/frame. Payloads must still be schema-validated.
 
-**10.** SOP có thay thế CSRF protection không?  
-**Trả lời:** Không. Request cross-origin có thể tới server và gây side effect dù response không đọc được; server vẫn cần CSRF defense và authorization.
+**10.** Does SOP replace CSRF protection?  
+**Answer:** No. Cross-origin requests can reach the server and cause side effects even if the response cannot be read; the server still needs CSRF defense and authorization.
 
-## Tổng kết
+## Summary
 
-SOP test phải bắt đầu bằng việc xác định đúng origin theo scheme, host và port. Sau đó kiểm tra riêng quyền đọc DOM/storage, Fetch, iframe, embedding, canvas và postMessage. Một request cross-origin có thể tới server mà JavaScript không đọc được response; CORS là cơ chế server opt-in cho quyền đọc, còn CSP/CORP/COEP và frame policies kiểm soát những lớp khác. Dùng hai localhost origin khác port để tái hiện behavior, thu thập bằng chứng từ Network, Console và server log, rồi phân loại PASS/FAIL/INCONCLUSIVE. SOP không thay authorization hoặc CSRF protection, và không nên bị vô hiệu hóa trong quá trình kiểm thử.
+SOP tests must begin by accurately identifying origins by scheme, host, and port. Then test DOM/storage reading, Fetch, iframes, embedding, canvas, and `postMessage` separately. A cross-origin request can reach the server while JavaScript cannot read the response; CORS is the server opt-in mechanism for read access, while CSP/CORP/COEP and frame policies control other layers. Use two different-port `localhost` origins to reproduce behavior, collect evidence from Network, Console, and server logs, and classify PASS/FAIL/INCONCLUSIVE. SOP does not replace authorization or CSRF protection and should not be disabled during testing.

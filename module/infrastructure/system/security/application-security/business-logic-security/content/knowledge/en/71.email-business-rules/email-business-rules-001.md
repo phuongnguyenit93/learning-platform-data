@@ -1,18 +1,18 @@
-# Email change authority — Thẩm quyền thay đổi địa chỉ email
+# Email change authority — Authority to Change an Email Address
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and Scope
 
-Trong chương **Email Business Rules**, đổi email là một thay đổi nghiệp vụ có thể ảnh hưởng đăng nhập, phục hồi tài khoản, nhận chứng từ và phê duyệt. Vì vậy, endpoint cập nhật email không nên được xem như cập nhật một chuỗi trong hồ sơ.
+In the **Email Business Rules** chapter, changing an email address is a business-level change that can affect login, account recovery, document delivery, and approvals. Therefore, an email update endpoint should not be treated as updating a string in a profile.
 
-Bài thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, tập trung ngăn bỏ qua bước xác minh, thao tác lên tài khoản khác, thay đích sau khi đã được duyệt và hoàn tất một yêu cầu nhiều lần. Trọng tâm là **thẩm quyền thực hiện thay đổi**; kiểm tra cú pháp hoặc gửi được thư chỉ là một phần nhỏ của quy trình.
+This lesson belongs to the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module and focuses on preventing verification bypasses, operating on another account, changing the target after approval, and completing a single request multiple times. The core focus is **authority to perform the change**; syntax validation or being able to send an email is only a small part of the workflow.
 
-Sau bài học, bạn cần phân biệt được người yêu cầu với chủ tài khoản, quyền kiểm soát email mới với quyền thay danh tính đang có, đồng thời thiết kế state machine, transaction, idempotency và kiểm thử tình huống lạm dụng.
+After this lesson, you should be able to distinguish the requester from the account owner, control over the new email address from the authority to change an existing identity, and design the state machine, transaction, idempotency, and abuse-case tests.
 
-Các endpoint, trạng thái và chính sách trong bài là thiết kế minh họa. Một hệ thống thực tế có thể chọn quy trình khác tùy vai trò email, cơ chế đăng nhập và mức nhạy cảm, nhưng phải bảo vệ các bất biến tương ứng.
+The endpoints, states, and policies in this lesson are illustrative designs. A real system may choose a different workflow depending on the email role, login mechanism, and sensitivity level, but it must protect the corresponding invariants.
 
-## 2. Tình huống: xác minh email của kẻ tấn công để đổi email nạn nhân
+## 2. Scenario: Verifying the Attacker's Email to Change the Victim's Email
 
-Nạn nhân có tài khoản nội bộ `USER-101`, email đang hoạt động `owner@example.invalid`. Kẻ tấn công có phiên của tài khoản khác hoặc chiếm được một phiên chưa có quyền thực hiện thao tác nhạy cảm, rồi gửi:
+The victim has an internal account `USER-101` with an active email address `owner@example.invalid`. An attacker holds a session for another account or has hijacked a session without permission to perform sensitive operations, and sends:
 
 ```http
 PATCH /users/USER-101/profile
@@ -26,114 +26,114 @@ Content-Type: application/json
 }
 ```
 
-Một lỗi trực tiếp là chỉ kiểm tra người gọi đã đăng nhập mà không kiểm tra quyền trên `USER-101`. Một lỗi khác tinh vi hơn: backend gửi link xác minh tới email mới, sau đó ai có link cũng đổi được email nạn nhân. Kẻ tấn công kiểm soát email mới nên dễ vượt qua bước này.
+A direct flaw is only checking that the caller is authenticated without checking authorization on `USER-101`. A more subtle flaw is when the backend sends a verification link to the new email address and then allows anyone holding that link to change the victim's email. Since the attacker controls the new email address, they can easily pass this step.
 
-Bằng chứng đọc được thư ở email mới chỉ nói về **quyền kiểm soát địa chỉ mới**. Nó không chứng minh người đó có quyền thay địa chỉ của tài khoản đang tồn tại. Phải có căn cứ độc lập dựa trên danh tính và cơ chế bảo vệ đã được thiết lập trước thay đổi.
+Proof of reading an email at the new address only demonstrates **control over the new address**. It does not prove that the person has the authority to change the address of an existing account. There must be an independent basis grounded in the existing identity and protective mechanisms established prior to the change.
 
-Ví dụ hậu quả dây chuyền: sau khi email đăng nhập bị đổi trái phép, kẻ tấn công dùng chức năng quên mật khẩu gửi link tới địa chỉ của mình. Nếu hệ thống còn tự cấp role theo domain email hoặc tự ghép tài khoản SSO theo email, thay đổi này có thể kéo theo tăng quyền ngoài phạm vi cập nhật contact.
+Example of a cascading consequence: after the login email is changed without authorization, the attacker uses the forgot-password feature to send a reset link to their own address. If the system also auto-assigns roles by email domain or auto-links SSO accounts by email, this change can lead to privilege escalation beyond updating a contact.
 
-## 3. Email đang đóng vai trò gì?
+## 3. What Role Is the Email Playing?
 
-| Vai trò | Ảnh hưởng của thay đổi | Quy tắc cần làm rõ |
+| Role | Impact of Change | Rule to Clarify |
 | --- | --- | --- |
-| Login alias | Đổi địa chỉ được dùng để tìm tài khoản khi đăng nhập | Khi nào alias cũ ngừng dùng, alias mới có được giữ chỗ không |
-| Recovery contact | Đổi nơi nhận thông tin phục hồi | Bằng chứng hiện có nào cho phép thay kênh phục hồi |
-| Notification contact | Đổi nơi nhận thông báo | Áp dụng với thông báo mới hay cả intent đang chờ |
-| Billing contact | Đổi nơi nhận chứng từ tài chính | Actor có quyền thay contact cho đối tượng/hợp đồng nào |
-| Approval channel | Đổi nơi nhận challenge hoặc yêu cầu phê duyệt | Không để thay kênh làm vô hiệu tách trách nhiệm |
-| Thuộc tính do IdP quản lý | Ứng dụng nhận email từ identity provider | Hệ thống nào là nguồn sự thật, thay đổi được đồng bộ theo quy tắc nào |
+| Login alias | Changes the address used to look up the account at login | When the old alias stops working, and whether the new alias is reserved |
+| Recovery contact | Changes where recovery information is sent | What existing evidence permits changing the recovery channel |
+| Notification contact | Changes where notifications are sent | Whether it applies to new notifications or also pending intents |
+| Billing contact | Changes where financial documents are sent | Which objects/contracts the actor is authorized to update contacts for |
+| Approval channel | Changes where approval challenges or requests are sent | Prevent channel changes from bypassing separation of duties |
+| IdP-managed attribute | The application receives the email from an identity provider | Which system is the source of truth, and by what rules changes are synced |
 
-Một form không nên âm thầm đổi mọi vai trò cùng lúc. Ví dụ, người được sửa billing contact của SHOP-A không vì thế được đổi login/recovery email của quản trị viên SHOP-A. Nếu sản phẩm cố ý dùng chung địa chỉ cho nhiều vai trò, quy trình phải áp điều kiện đủ cho toàn bộ tác động đó.
+A single form should not silently change every role at once. For example, someone authorized to edit the billing contact of SHOP-A does not thereby gain the authority to change the login/recovery email of SHOP-A's administrator. If a product intentionally shares one address across multiple roles, the workflow must enforce conditions sufficient for the full scope of that impact.
 
-Định danh ổn định của người dùng nên là ID nội bộ. Với OpenID Connect, cặp issuer–subject là căn cứ định danh ổn định theo đặc tả; email có thể đổi hoặc được tái sử dụng. `email_verified` không biến email thành định danh duy nhất hoặc bất biến. [Nguồn: OpenID Connect Core, mục 5.1 và 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+A user's stable identifier should be an internal ID. Under OpenID Connect, the issuer–subject pair is the stable identifier anchor per the specification; email addresses can change or be reused. `email_verified` does not turn an email address into a unique or immutable identifier. [Source: OpenID Connect Core, Sections 5.1 and 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-## 4. Ai được yêu cầu, xác minh và hoàn tất?
+## 4. Who May Request, Verify, and Complete?
 
-### 4.1. Tách actor, subject và các loại bằng chứng
+### 4.1. Separating Actor, Subject, and Types of Evidence
 
 ```text
-actor: người hoặc dịch vụ khởi tạo hành động
-subject: tài khoản/contact chịu thay đổi
-current binding: địa chỉ và vai trò đang có hiệu lực
-proposed binding: địa chỉ và vai trò được đề xuất
-change request: hồ sơ thay đổi với ID và version riêng
-authority evidence: bằng chứng cho phép thay đổi subject
-address proof: bằng chứng kiểm soát địa chỉ cụ thể
+actor: person or service initiating the action
+subject: account/contact undergoing the change
+current binding: currently effective address and role
+proposed binding: proposed address and role
+change request: change record with its own ID and version
+authority evidence: evidence authorizing a change to the subject
+address proof: evidence of control over a specific address
 ```
 
-Actor thường là chính subject, nhưng có thể là quản trị viên hoặc hỗ trợ được phân quyền. Quyền tạo hồ sơ không nhất thiết bằng quyền phê duyệt hay quyền commit. Không chuyển thành tự phục vụ chỉ bằng cách điền `userId` vào body.
+The actor is usually the subject themselves, but may be an authorized administrator or support staff. Permission to create a request does not necessarily equal permission to approve or commit it. Do not turn an operation into self-service merely by accepting `userId` in the request body.
 
-| Luồng | Điều kiện thẩm quyền minh họa | Điều không đủ |
+| Flow | Illustrative Authority Conditions | Insufficient Condition |
 | --- | --- | --- |
-| Tự đổi email tài khoản | Phiên đúng subject, xác thực lại bằng yếu tố đã ràng buộc, các proof theo policy | Chỉ sở hữu email mới |
-| Admin thay contact nghiệp vụ | Quyền quản trị đúng tenant và loại contact, bước duyệt nếu cần | Role admin không có phạm vi hoặc `isAdmin=true` trong request |
-| Hỗ trợ khôi phục khi mất kênh cũ | Luồng recovery riêng có bằng chứng, quyền vận hành và audit | Biết tên, số đơn hoặc không nhận được thư cũ |
-| Đồng bộ từ IdP | Nguồn được tin cậy, mapping issuer–subject và policy đồng bộ | Một claim email do client tự gửi |
+| Self-service account email change | Session matching the subject, re-authentication with a bound factor, proofs per policy | Owning only the new email |
+| Admin updating a business contact | Administrative authority scoped to the right tenant and contact type, approval step if needed | Unscoped admin role or `isAdmin=true` in the request |
+| Support recovery when old channel is lost | Dedicated recovery flow with evidence, operational authority, and audit | Knowing the name, order number, or claiming the old email is unreachable |
+| Sync from IdP | Trusted source, issuer–subject mapping, and sync policy | An email claim submitted directly by the client |
 
-### 4.2. Xác thực lại phải dùng điểm neo đã có
+### 4.2. Re-authentication Must Use an Existing Anchor
 
-Một phiên cũ bị chiếm không nên đủ để thay kênh phục hồi. Dùng mật khẩu hiện tại, passkey, MFA hoặc bằng chứng đã được thiết lập trước đó theo policy. Không cho xác minh email mới rồi dùng chính email mới làm yếu tố chứng minh quyền đổi tài khoản trong cùng luồng.
+An old hijacked session should not be enough to change a recovery channel. Use the current password, passkey, MFA, or previously established evidence according to policy. Do not allow verifying the new email and then using that same new email as the factor proving authority to change the account within the same flow.
 
-Bằng chứng xác thực lại cần có subject, mục đích, thời điểm, mức bảo đảm và liên kết với thay đổi được cho phép. Một kết quả xác thực lại cho thao tác ít nhạy cảm không tự dùng được cho mọi email hoặc mọi tài khoản.
+Re-authentication evidence should carry the subject, purpose, timestamp, assurance level, and a binding to the permitted change. A re-authentication result for a low-sensitivity action cannot automatically be reused for any email address or any account.
 
-OWASP mô tả thay email với địa chỉ đề xuất ở trạng thái pending, xác minh danh tính hiện có và thông điệp riêng tới địa chỉ cũ/mới. Quy trình được khuyến nghị khác nhau tùy có MFA hay không. [Nguồn: OWASP Authentication Cheat Sheet — Changing A User's Registered Email Address](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#changing-a-users-registered-email-address).
+OWASP describes changing an email address by keeping the proposed address in a pending state, verifying the existing identity, and sending separate messages to the old and new addresses. Recommended flows differ depending on whether MFA is enabled. [Source: OWASP Authentication Cheat Sheet — Changing A User's Registered Email Address](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#changing-a-users-registered-email-address).
 
-Bài học dùng một policy minh họa: tài khoản có yếu tố mạnh đã đăng ký cần xác thực lại bằng yếu tố đó và chứng minh kiểm soát email mới; tài khoản chỉ dùng mật khẩu cần mật khẩu hiện tại, proof từ địa chỉ cũ và mới. Cảnh báo gửi về địa chỉ cũ có vai trò riêng. Đây là lựa chọn thiết kế của ví dụ, không phải quy tắc áp dụng nguyên xi cho mọi ứng dụng.
+This lesson uses an illustrative policy: accounts with a registered strong factor must re-authenticate using that factor and prove control over the new email; password-only accounts require the current password plus proofs from both the old and new addresses. A warning alert sent to the old address serves a separate role. This is an example design choice, not a rule to be copied verbatim for every application.
 
-### 4.3. Recovery không phải cờ bỏ kiểm tra
+### 4.3. Recovery Is Not a Bypass Flag
 
-Khi không truy cập được email cũ hoặc mất yếu tố hiện có, chuyển sang luồng recovery riêng. Luồng đó cần mức bảo đảm được thiết kế rõ, quyền của nhân viên xử lý, giới hạn phạm vi và cơ chế phát hiện lạm dụng. Không thêm `skipOldEmailCheck=true` để frontend hoặc người hỗ trợ tự chọn.
+When the old email is inaccessible or existing factors are lost, transition to a dedicated recovery flow. That flow requires a clearly designed assurance level, staff authorization, scope limits, and abuse-detection mechanisms. Do not add `skipOldEmailCheck=true` for the frontend or support staff to toggle at will.
 
-Quản trị viên có thể cần khởi tạo yêu cầu thay mặt người dùng mà không được tự xác nhận thay người dùng. Nếu nghiệp vụ cho phép override đặc biệt, ghi actor thật, subject, căn cứ, người phê duyệt và tác động; không sửa log thành hành động do subject tự thực hiện.
+Administrators may need to initiate a request on a user's behalf without being allowed to confirm it on the user's behalf. If the business requires a special override, record the real actor, subject, basis, approver, and impact; do not rewrite the log to look as if the subject performed the action themselves.
 
-## 5. Các business invariants
+## 5. Business Invariants
 
-| Mã | Bất biến | Ví dụ vi phạm |
+| Code | Invariant | Example Violation |
 | --- | --- | --- |
-| E1 | Actor được phép thao tác đúng subject và đúng vai trò email | User A đổi recovery email của user B |
-| E2 | Authority proof dựa trên danh tính đã có, không chỉ email đề xuất | Xác minh hộp thư của attacker rồi chiếm tài khoản |
-| E3 | Email có hiệu lực chỉ đổi khi toàn bộ điều kiện policy đạt | Cập nhật email trước khi xác minh xong |
-| E4 | Proof gắn với đúng request, subject, purpose, target và version | Token cho địa chỉ A kích hoạt địa chỉ B |
-| E5 | Mỗi request chỉ commit một lần và không ghi đè thay đổi mới hơn | Hai yêu cầu song song cùng ghi cuối |
-| E6 | Định danh tài khoản, role và tài sản không bị tự chuyển theo email | Đổi domain rồi nhận quyền quản trị |
-| E7 | Tính duy nhất của alias tuân thủ realm và được bảo vệ khi cạnh tranh | Hai tài khoản cùng kích hoạt một login alias |
-| E8 | Kênh cũ/mới và dữ liệu pending không bị trộn | Link phục hồi gửi vào email mới chưa kích hoạt |
-| E9 | Kết quả commit và audit/outbox nhất quán | Gửi thông báo đã đổi dù transaction rollback |
-| E10 | Retry không tái sử dụng proof cho một thay đổi khác | Gửi lại confirm để đổi tiếp địa chỉ mà không xác thực lại |
+| E1 | Actor is authorized for the exact subject and email role | User A changes user B's recovery email |
+| E2 | Authority proof is grounded in the existing identity, not only the proposed email | Verifying the attacker's mailbox to take over the account |
+| E3 | Effective email changes only when all policy conditions are satisfied | Updating the email before verification finishes |
+| E4 | Proof is bound to the exact request, subject, purpose, target, and version | Token for address A activates address B |
+| E5 | Each request commits at most once and never overwrites a newer change | Two concurrent requests both perform a final write |
+| E6 | Account identity, roles, and assets do not automatically transfer with the email | Changing domain grants administrative privileges |
+| E7 | Alias uniqueness respects the realm and is protected under concurrency | Two accounts simultaneously activate the same login alias |
+| E8 | Old/new channels and pending data are never mixed | Recovery link sent to an unactivated new email |
+| E9 | Commit outcome and audit/outbox remain consistent | Sending a change-completed notice even though the transaction rolled back |
+| E10 | Retries do not reuse proof for a different change | Re-submitting confirmation to change to another address without re-authentication |
 
-Nếu thay đổi còn pending, email đang hoạt động và quyền đăng nhập/phục hồi vẫn theo binding hiện có, trừ khi tài khoản bị khóa theo một quy trình bảo mật riêng. Không cần làm tài khoản mất kênh hợp lệ chỉ để chứng minh email mới.
+While a change is pending, the active email and login/recovery permissions continue to follow the current binding, unless the account is locked by a separate security process. There is no need to strip an account of its valid channel merely to prove control of a new email.
 
-## 6. State machine cho hồ sơ thay đổi
+## 6. State Machine for a Change Request
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> WAITING_PROOFS: Thẩm quyền khởi tạo hợp lệ
-    WAITING_PROOFS --> READY: Đủ proof theo policy
-    READY --> COMMITTED: Kiểm tra cuối và commit nguyên tử
+    REQUESTED --> WAITING_PROOFS: Valid initiation authority
+    WAITING_PROOFS --> READY: Sufficient proofs per policy
+    READY --> COMMITTED: Final checks and atomic commit
     REQUESTED --> CANCELLED
     WAITING_PROOFS --> CANCELLED
     READY --> CANCELLED
     WAITING_PROOFS --> EXPIRED
     READY --> EXPIRED
-    WAITING_PROOFS --> SUPERSEDED: Thay bằng yêu cầu mới theo policy
+    WAITING_PROOFS --> SUPERSEDED: Replaced by new request per policy
     READY --> SUPERSEDED
 ```
 
-Proof trạng thái nên lưu riêng: xác thực lại hiện có, xác minh địa chỉ mới, xác nhận địa chỉ cũ nếu policy yêu cầu, phê duyệt quản trị nếu có. `READY` là kết quả máy chủ tính từ các proof hợp lệ; client không được gửi `ready=true`.
+Proof states should be stored separately: existing re-authentication, new-address verification, old-address confirmation if required by policy, and administrative approval if applicable. `READY` is computed by the server from valid proofs; the client must not send `ready=true`.
 
-Đổi email đề xuất trong một request phải tạo version mới và vô hiệu proof cũ, hoặc đóng request cũ rồi tạo request mới. Không dùng một ID request cho địa chỉ thay đổi liên tục trong khi giữ token đã phát hành.
+Changing the proposed email inside a request must create a new version and invalidate old proofs, or close the old request and create a new one. Do not keep a single request ID for a continuously changing target address while leaving previously issued tokens valid.
 
-Tại commit, kiểm tra lại hiệu lực các proof, trạng thái subject, version binding hiện tại, policy áp dụng và quyền actor. Nếu policy mới chặt hơn hoặc bằng chứng hết hạn, yêu cầu bổ sung hoặc khởi tạo lại theo quy tắc; không tự hạ điều kiện để hoàn tất request cũ.
+At commit time, re-verify proof validity, subject status, current binding version, applicable policy, and actor authority. If a newer policy is stricter or evidence has expired, require additional proof or re-initiation according to the rules; do not silently relax conditions to finish an old request.
 
-## 7. Giao thức API và bảo vệ proof
+## 7. API Protocol and Proof Protection
 
-### 7.1. Chỉ nhận đề xuất hợp lệ
+### 7.1. Accept Only Valid Proposals
 
 ```http
 POST /me/email-change-requests
 Authorization: Bearer <access-token>
-Idempotency-Key: <key-cua-command>
+Idempotency-Key: <command-key>
 Content-Type: application/json
 
 {
@@ -143,15 +143,15 @@ Content-Type: application/json
 }
 ```
 
-Subject lấy từ principal, không từ một `userId` tùy ý. Evidence ID là tham chiếu cần tra và kiểm tra, không phải bằng chứng chỉ vì nó có dạng UUID. Với luồng admin, dùng endpoint và quyền riêng có scope rõ thay vì cho `/me` nhận tham số giả mạo subject.
+The subject is derived from the principal, not from an arbitrary `userId`. The evidence ID is a reference that must be looked up and verified, not proof merely because it looks like a UUID. For administrative flows, use separate endpoints and clearly scoped permissions rather than letting `/me` accept a parameter that spoofs the subject.
 
-Không nhận `emailVerified`, `approved`, `skipMfa`, `role`, `recoveryEmail` hoặc trạng thái workflow ngoài hợp đồng. Validation phải áp trên server và DTO không nên bind trực tiếp vào entity người dùng.
+Do not accept `emailVerified`, `approved`, `skipMfa`, `role`, `recoveryEmail`, or workflow states outside the contract. Validation must be enforced server-side, and DTOs should not bind directly to user entities.
 
-Với phiên dựa trên cookie, các request đổi trạng thái cần cơ chế chống CSRF của framework được cấu hình đúng. Không để GET của link trong email trực tiếp commit thay đổi, vì trình quét hoặc preview có thể truy cập link. [Nguồn: OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+For cookie-based sessions, state-changing requests require properly configured framework CSRF protection. Do not let a GET request from an email link directly commit a change, because scanners or previews may access the link. [Source: OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-### 7.2. Một token chỉ chứng minh một việc
+### 7.2. One Token Proves Only One Thing
 
-Một bản ghi challenge có thể gồm:
+A challenge record may include:
 
 ```text
 challenge_id, token_digest, change_request_id, request_version
@@ -159,15 +159,15 @@ subject_id, purpose, target_binding_digest
 issued_at, expires_at, consumed_at, status
 ```
 
-Các purpose như `VERIFY_NEW_EMAIL`, `CONFIRM_OLD_EMAIL` và `REPORT_UNEXPECTED_CHANGE` phải tách biệt. Không để token cảnh báo hoặc hủy yêu cầu trở thành token xác minh địa chỉ mới.
+Purposes such as `VERIFY_NEW_EMAIL`, `CONFIRM_OLD_EMAIL`, and `REPORT_UNEXPECTED_CHANGE` must be kept separate. Do not let a warning or cancellation token become a token that verifies the new address.
 
-Token cần sinh ngẫu nhiên bằng nguồn mật mã, có đủ entropy, lưu verifier an toàn, có thời hạn và giới hạn thử. Với token ngẫu nhiên entropy cao có thể dùng digest phù hợp; nếu dùng mã ngắn cần thêm bảo vệ lưu trữ và hạn mức thử theo thiết kế. Token không nên chứa mật khẩu hoặc được ghi nguyên văn vào log.
+Tokens must be randomly generated from a cryptographic source with sufficient entropy, stored with a secure verifier, and enforce expiration and attempt limits. High-entropy random tokens can use an appropriate digest; short codes require additional storage protection and rate/attempt limits by design. Tokens should not contain passwords or be logged in plaintext.
 
-URL dùng origin cấu hình tin cậy. Trang xác minh không rò token qua analytics, tài nguyên bên thứ ba hoặc referrer; token trong link chỉ nên được dùng cho đúng challenge. Bấm link có thể mở trang xác nhận; POST tiếp theo đánh dấu proof sau kiểm tra, còn commit cuối vẫn theo authority của request.
+URLs should use a trusted configured origin. The verification page must not leak tokens via analytics, third-party resources, or the referrer header; a token in a link should only be usable for its exact challenge. Clicking the link may open a confirmation page; a subsequent POST marks the proof after verification, while the final commit still follows the request's authority rules.
 
-## 8. Mô hình dữ liệu và kiểm soát đồng thời
+## 8. Data Model and Concurrency Control
 
-### 8.1. Tách binding đang hoạt động khỏi đề xuất
+### 8.1. Separating Active Bindings from Proposals
 
 ```text
 account(
@@ -196,27 +196,27 @@ email_change_proof(
 )
 ```
 
-Địa chỉ cũ được lấy từ binding nội bộ và pin vào request. Không nhận `oldEmail` từ body rồi gửi proof hoặc cảnh báo tới địa chỉ đó. Địa chỉ đề xuất có thể được giữ riêng mà không được dùng như active login/recovery binding.
+The old address is read from the internal binding and pinned into the request. Do not accept `oldEmail` from the request body and send proofs or alerts to that address. The proposed address can be kept separately without being used as an active login/recovery binding.
 
-Chuẩn hóa địa chỉ cần chính sách nhất quán giữa đăng ký, đăng nhập, recovery và đổi email. Không tự bỏ dấu chấm, phần `+tag` hoặc coi mọi local-part không phân biệt hoa/thường chỉ vì một nhà cung cấp làm vậy. Lưu bản gốc phục vụ hiển thị và comparison key theo quy tắc được hỗ trợ; kiểm tra cú pháp không chứng minh quyền sở hữu.
+Address normalization requires a consistent policy across registration, login, recovery, and email change. Do not strip dots, drop `+tag` suffixes, or treat every local-part as case-insensitive just because one provider does so. Store the original address for display and a comparison key according to the supported rules; syntax validation does not prove ownership.
 
-Nếu login alias phải duy nhất trong một identity realm, dùng unique constraint trên `(identity_realm_id, comparison_key)` của tập alias có hiệu lực theo thiết kế. Tên domain không thay identity realm do máy chủ xác định. Nếu sản phẩm cho phép cùng email ở nhiều tài khoản/tenant, quy trình tìm tài khoản phải có ngữ cảnh rõ, không dùng email đơn lẻ để ghép chủ thể.
+If a login alias must be unique within an identity realm, enforce a unique constraint on `(identity_realm_id, comparison_key)` over the active alias set per design. A domain name does not replace the server-determined identity realm. If the product allows the same email across multiple accounts or tenants, account lookup flows must carry explicit context rather than matching a principal by email alone.
 
-### 8.2. Hai yêu cầu đổi cùng một tài khoản
+### 8.2. Two Change Requests for the Same Account
 
-Giả sử R1 đề xuất địa chỉ A và R2 đề xuất địa chỉ B, đều dựa trên `email_version=7`. Hệ thống có thể chọn chỉ một request đang mở, hoặc cho nhiều request nhưng chỉ một request commit trên version 7.
+Suppose R1 proposes address A and R2 proposes address B, both based on `email_version=7`. The system may allow only one open request at a time, or allow multiple requests where only one can commit against version 7.
 
-Với cách thứ hai, transaction commit R1 tăng version lên 8. R2 không còn khớp và phải bị từ chối hoặc chuyển `SUPERSEDED`; proof R2 không được cập nhật version rồi tự dùng lại. Nếu chỉ dùng last-write-wins, một link cũ có thể ghi đè thay đổi đã hoàn tất.
+Under the second approach, committing R1 advances the version to 8. R2 no longer matches and must be rejected or transitioned to `SUPERSEDED`; R2's proof must not have its version updated and be automatically reused. With naive last-write-wins, an old link could overwrite an already completed change.
 
-Hai tài khoản khác nhau cùng xác minh một alias cũng cần unique constraint tại thời điểm kích hoạt. Kiểm tra tồn tại trước transaction không đủ chặn cả hai cùng thắng. Nếu dùng giữ chỗ alias pending, quy định TTL, quyền gia hạn và hạn mức để tránh chiếm giữ vô hạn; việc giữ chỗ không tự cấp quyền sở hữu tài khoản.
+Two different accounts concurrently verifying the same alias also require a unique constraint at activation time. A pre-transaction existence check is not enough to stop both from winning. If pending alias reservations are used, define TTL, renewal authority, and quotas to prevent indefinite squatting; holding a reservation does not grant account ownership.
 
-### 8.3. Proof được nhận không đồng nghĩa đã commit
+### 8.3. Receiving a Proof Does Not Mean Committing
 
-Token dùng xác minh địa chỉ được consume khi proof được ghi nhận thành công. Kết quả proof lưu trong request chỉ có hiệu lực với đúng target/version. Commit cuối kiểm tra các proof đó và quyền hiện hành; nó không yêu cầu tái sử dụng token đã consume.
+An address verification token is consumed when the proof is successfully recorded. The proof result stored on the request is valid only for that exact target and version. The final commit verifies those proofs and current authority; it does not require reusing the already consumed token.
 
-Bằng chứng cấp quyền commit có thể có vòng đời riêng và chỉ dùng cho request đó. Nếu có thao tác gửi lại challenge, nêu rõ token cũ còn hiệu lực hay bị thay; khi request bị hủy/đổi target thì mọi proof liên quan không được tiếp tục kích hoạt binding.
+Commit authorization evidence can have its own lifecycle and be scoped solely to that request. If resending a challenge is supported, specify clearly whether the old token remains valid or is replaced; when a request is cancelled or its target changes, none of the associated proofs may continue to activate a binding.
 
-## 9. Commit trong Java: quyền, version và bằng chứng cùng một transaction
+## 9. Committing in Java: Authority, Version, and Proofs in One Transaction
 
 ```java
 public record CompleteEmailChangeCommand(
@@ -226,10 +226,10 @@ public record CompleteEmailChangeCommand(
 ) {}
 ```
 
-Command hoàn tất không nhận email mới, chủ thể mới hoặc cờ xác minh. Target và authority được lấy từ request đã được bảo vệ.
+The completion command does not accept a new email, a new subject, or a verification flag. The target and authority are retrieved from the protected request.
 
 ```java
-// Pseudocode: helper biểu diễn trách nhiệm, không phải API có sẵn.
+// Pseudocode: helpers represent responsibilities, not ready-made APIs.
 EmailChangeResult complete(
     Principal principal,
     CompleteEmailChangeCommand command
@@ -239,7 +239,7 @@ EmailChangeResult complete(
     );
 
     return transactions.required(() -> {
-        // Mọi luồng thay đổi phải dùng cùng thứ tự khóa.
+        // Every change flow must use the same lock ordering.
         var account = accounts.lock(reference.subjectId());
         var request = requests.lockForSubject(
             command.requestId(), account.subjectId()
@@ -278,125 +278,125 @@ EmailChangeResult complete(
 }
 ```
 
-Trong ví dụ, `replaceEmailAndAdvanceVersions` cập nhật binding và các version bảo mật theo policy. Các luồng xác minh, hủy, admin override và commit phải phối hợp khóa/version để request không bị sửa sau kiểm tra. Nếu bằng chứng hoặc policy nằm ở dịch vụ khác, transaction database không tự làm chúng nhất quán; cần giao thức hoặc giới hạn lỗi thời được thiết kế rõ.
+In this example, `replaceEmailAndAdvanceVersions` updates the binding and security versions according to policy. Verification, cancellation, admin override, and commit flows must coordinate locks/versions so a request cannot be modified after validation. If proofs or policies reside in another service, a database transaction alone will not keep them consistent; a well-designed protocol or staleness bound is required.
 
-`findAuthorizedReplay` chỉ trả kết quả tối thiểu sau kiểm tra actor còn được xem kết quả request, fingerprint command và trạng thái đã commit. Nó không cho token hoặc key trần truy cập dữ liệu subject khác. Nếu cùng request đã commit bằng key khác, state machine trả kết quả đã hoàn tất hoặc lỗi theo hợp đồng, không thực hiện lại thay đổi.
+`findAuthorizedReplay` returns only a minimal result after checking that the actor is still authorized to view the request outcome, matches the command fingerprint, and the state is committed. It does not allow a bare token or key to access another subject's data. If the same request was already committed under a different key, the state machine returns the completed outcome or an error per contract without performing the change again.
 
-Unique constraint cho alias, version của account và trạng thái request cùng bảo vệ các bất biến khác nhau. Không thay một trong các lớp này bằng việc chỉ kiểm tra `email != null` hoặc `token.valid=true`.
+The alias unique constraint, account version, and request state each protect distinct invariants. Do not replace any of these layers with mere `email != null` or `token.valid=true` checks.
 
-## 10. Tác động sau commit phải được quy định rõ
+## 10. Post-Commit Effects Must Be Explicitly Specified
 
-### 10.1. Phiên và token phục hồi
+### 10.1. Sessions and Recovery Tokens
 
-Sau thay email, token phục hồi hoặc challenge cũ không nên tiếp tục hoạt động như chưa có thay đổi nếu policy coi thay đổi này làm mất hiệu lực chúng. Có thể dùng `security_version` và kiểm tra version khi thực thi, hoặc cơ chế thu hồi cụ thể.
+After an email change, old recovery tokens or challenges should not remain active as if nothing changed if policy treats this change as invalidating them. You can use `security_version` checked at execution time, or an explicit revocation mechanism.
 
-Tăng một số trong database không tự vô hiệu JWT đang được chấp nhận offline. Muốn token chịu ảnh hưởng ngay tại resource server, cần kiểm tra trạng thái/version, introspection hoặc cơ chế tương ứng; nếu chỉ dựa vào TTL thì có cửa sổ hiệu lực cũ. Cũng phải xác định refresh token và phiên hiện tại bị xoay, thu hồi hoặc yêu cầu đăng nhập lại ra sao.
+Incrementing a number in the database does not automatically invalidate JWTs accepted offline. For tokens to be affected immediately at resource servers, enforce status/version checks, introspection, or an equivalent mechanism; relying solely on TTL leaves a stale validity window. You must also define how refresh tokens and active sessions are rotated, revoked, or required to re-authenticate.
 
-Không tự xóa MFA, cấp session có mức bảo đảm cao hơn hoặc tạo recovery token mới chỉ vì email mới đã được xác minh. Thay contact không phải chứng minh lại toàn bộ danh tính.
+Do not automatically remove MFA, issue a higher-assurance session, or generate new recovery tokens simply because a new email was verified. Changing a contact is not re-proving the entire identity.
 
-### 10.2. Thông báo và địa chỉ lịch sử
+### 10.2. Notifications and Historical Addresses
 
-Lưu outbox cảnh báo về địa chỉ cũ và thông báo phù hợp về địa chỉ mới dựa trên binding đã pin. Không đọc `account.currentEmail` sau commit để quyết định cả hai đích, vì khi đó cảnh báo cũ cũng có thể bị gửi tới địa chỉ mới.
+Persist outbox alerts for the old address and appropriate notifications for the new address using the pinned bindings. Do not read `account.currentEmail` after commit to decide both destinations, because the old-address warning could then also be sent to the new address.
 
-Phân biệt thư xác minh trước commit, cảnh báo yêu cầu đổi, thông báo hoàn tất và thông báo hủy. Chúng có purpose và nội dung tối thiểu riêng. Provider chấp nhận email không đồng nghĩa người dùng đã xác nhận; receipt gửi thư không được cập nhật trạng thái proof.
+Distinguish pre-commit verification emails, change-request warnings, completion notices, and cancellation notices. Each has its own purpose and minimal content. Provider acceptance of an email does not mean the user confirmed anything; a delivery receipt must not update proof state.
 
-Nếu worker retry sau khi contact đổi tiếp, không tự chuyển thư cũ sang đích mới nhất. Dùng binding và purpose của sự kiện lịch sử, kiểm tra điều kiện gửi phù hợp; dữ liệu pending không được trở thành đích nhận hóa đơn, OTP hoặc thông tin nhạy cảm ngoài mục đích.
+If a worker retries after the contact changes again, do not automatically redirect old messages to the latest destination. Use the binding and purpose from the historical event and re-check appropriate delivery conditions; pending data must never become a destination for invoices, OTPs, or sensitive information outside its intended purpose.
 
-### 10.3. Không chuyển tài sản và quyền theo chuỗi email
+### 10.3. Do Not Transfer Assets and Permissions by Email String
 
-Đơn hàng, hóa đơn, tenant membership, grant và audit gắn với subject/contact ID nội bộ. Đổi email không chuyển chúng sang người khác có cùng địa chỉ trong tương lai.
+Orders, invoices, tenant memberships, grants, and audit records belong to internal subject/contact IDs. Changing an email does not transfer them to another person who later holds that address.
 
-Với SSO, quyết định email là thuộc tính do IdP quản lý hay contact riêng của ứng dụng. Không để local update và lần đồng bộ kế tiếp ghi đè lẫn nhau không có policy. Không ghép hai tài khoản theo cùng email chỉ vì một IdP trả `email_verified=true`; account linking cần luồng có thẩm quyền riêng.
+With SSO, decide whether email is an IdP-managed attribute or an application-managed contact. Do not allow local updates and subsequent syncs to overwrite each other without a policy. Do not merge two accounts sharing an email merely because an IdP returns `email_verified=true`; account linking requires its own authorized flow.
 
-Một domain doanh nghiệp có thể là điều kiện kiểm tra, nhưng thay sang email cùng domain không tự cấp role, chuyển tenant hoặc đổi chủ hợp đồng. Nếu nghiệp vụ có onboarding theo domain, thực thi nó như quy trình riêng với ràng buộc xác minh và cấp quyền rõ ràng.
+A corporate domain may serve as a validation condition, but changing to an email on that domain must not automatically grant roles, switch tenants, or transfer contract ownership. If the business supports domain-based onboarding, implement it as a separate workflow with explicit verification and authorization constraints.
 
-## 11. Idempotency, gửi lại và xử lý lỗi
+## 11. Idempotency, Resends, and Error Handling
 
-| Thao tác | Đơn vị chống trùng | Điều phải giữ ổn định |
+| Operation | Deduplication Unit | What Must Stay Stable |
 | --- | --- | --- |
-| Tạo change request | Actor/subject, operation và idempotency key | Target, role và version binding ban đầu |
-| Gửi lại challenge | Request, purpose và generation do server quản lý | Đích được pin và chính sách token cũ |
-| Nộp proof | Challenge ID và token đã consume | Request, target và purpose |
-| Commit | Request và trạng thái cuối; key command theo scope | Subject, binding mới và audit/outbox |
-| Phát thông báo | Event, binding, purpose và delivery intent | Không đổi đích khi retry |
+| Create change request | Actor/subject, operation, and idempotency key | Target, role, and initial binding version |
+| Resend challenge | Request, purpose, and server-managed generation | Pinned destination and old-token policy |
+| Submit proof | Challenge ID and consumed token | Request, target, and purpose |
+| Commit | Request and terminal state; scoped command key | Subject, new binding, and audit/outbox |
+| Send notification | Event, binding, purpose, and delivery intent | Destination unchanged on retry |
 
-Cùng key với target khác phải trả xung đột, không tái sử dụng kết quả cho một email khác. Client không được tự tăng generation hoặc bỏ qua rate limit bằng việc tạo request không giới hạn.
+Reusing the same key with a different target must return a conflict rather than reusing the outcome for another email. Clients must not be allowed to increment generations themselves or bypass rate limits by creating unlimited requests.
 
-Nếu commit rollback do alias xung đột, không đánh dấu request thành công và không gửi thư hoàn tất từ bên trong transaction chưa commit. Nếu commit thành công nhưng client timeout, retry trả trạng thái request thay vì bắt đầu thay đổi tiếp theo.
+If a commit rolls back due to an alias conflict, do not mark the request as successful and do not send a completion email from inside an uncommitted transaction. If the commit succeeds but the client times out, a retry returns the request status rather than starting another change.
 
-Giới hạn gửi theo tài khoản, actor và địa chỉ đích phù hợp để giảm email bombing hoặc quấy rối người sở hữu địa chỉ khác. Phản hồi và trang trạng thái cũng cần tránh tiết lộ một email thuộc tài khoản nào ngoài phạm vi được phép. Hạn mức không thay thế quyền trên subject.
+Apply appropriate rate limits per account, actor, and target address to mitigate email bombing or harassment of other address owners. Responses and status pages must also avoid revealing which account owns an email outside the authorized scope. Rate limits do not replace authorization checks on the subject.
 
-## 12. Audit và các tín hiệu lạm dụng
+## 12. Audit and Abuse Signals
 
-Một quyết định quan trọng cần ghi được:
+An important decision should record:
 
 ```text
 actor_id, subject_id, identity_realm_id
 request_id, request_version, email_role
-old_binding_id, proposed_binding_id hoặc tham chiếu đã bảo vệ
+old_binding_id, proposed_binding_id or protected reference
 expected_email_version, resulting_email_version
 policy_version, authority_evidence_reference
-proof purposes và mức bảo đảm, không ghi token
+proof purposes and assurance levels, without logging tokens
 state_before, state_after, decision, reason_code
-correlation_id, thời điểm quyết định và commit
+correlation_id, decision and commit timestamps
 ```
 
-Không ghi mật khẩu hiện tại, mã OTP, token xác minh hoặc full URL chứa secret. Địa chỉ đầy đủ và hồ sơ recovery cần vùng lưu hạn chế quyền; log vận hành có thể dùng binding ID và địa chỉ đã che.
+Never log current passwords, OTP codes, verification tokens, or full URLs containing secrets. Full addresses and recovery records require restricted-access storage; operational logs can use binding IDs and masked addresses.
 
-Theo dõi đổi email ngay sau recovery, nhiều yêu cầu liên tiếp từ cùng actor, thay đổi quản trị hàng loạt, liên tục đổi target, cố dùng proof sai purpose hoặc thử commit request đã superseded. Lưu actor quản trị thật để phát hiện lạm dụng quyền hỗ trợ.
+Monitor email changes immediately after recovery, repeated requests from the same actor, bulk administrative changes, repeated target changes, attempts to use a proof for the wrong purpose, or attempts to commit a superseded request. Preserve the true administrative actor to detect support-privilege abuse.
 
-Thông báo có thể thất bại nhưng commit vẫn tồn tại; cần trạng thái delivery và xử lý vận hành rõ. Không sửa audit thành chưa đổi chỉ vì gửi cảnh báo không thành công, cũng không tự hoàn tác về email cũ qua một link không có thẩm quyền. Hoàn tác là một thay đổi nhạy cảm riêng vì địa chỉ cũ có thể không còn an toàn.
+Notification delivery may fail while the commit still stands; clear delivery status and operational handling are required. Do not alter the audit log to say the change did not happen merely because an alert failed to send, and do not automatically revert to the old email via an unauthorized link. Reverting is a separate sensitive change because the old address may no longer be secure.
 
-## 13. Ma trận kiểm thử tấn công logic
+## 13. Logic Attack Test Matrix
 
-Kiểm tra cả response, binding, alias, request/proof state, security version, audit và envelope email. Phản hồi lỗi không đủ nếu email hoạt động đã bị thay.
+Verify the response, bindings, aliases, request/proof state, security version, audit log, and email envelope. An error response is not enough if the active email was still changed.
 
-| Tình huống | Kết quả mong đợi | Bằng chứng |
+| Scenario | Expected Outcome | Evidence |
 | --- | --- | --- |
-| User A sửa user ID thành B | Chặn theo quyền đối tượng | Binding B không đổi |
-| Phiên hợp lệ nhưng thiếu xác thực lại cần thiết | Không kích hoạt email | Không có commit grant hợp lệ |
-| Chỉ xác minh hộp thư mới của attacker | Không đủ quyền đổi tài khoản | Request chưa đạt READY/commit conditions |
-| Body thêm `emailVerified=true` hoặc `skipMfa` | Từ chối field ngoài hợp đồng | Proof chỉ do server ghi |
-| Token xác minh A dùng cho target B | Chặn | Target digest/version được kiểm tra |
-| Token cảnh báo/hủy dùng để verify email mới | Chặn sai purpose | Không sinh proof sai loại |
-| Hai request dựa trên cùng email version | Chỉ một commit hợp lệ theo policy | Request còn lại stale/superseded |
-| Hai subject cùng claim một alias | Unique constraint giữ đúng invariant | Không có hai active alias trái policy |
-| Admin khác tenant yêu cầu thay contact | Chặn | Scope không bị mở rộng |
-| Gửi lại challenge sau khi target đổi | Token cũ không kích hoạt target mới | Proof gắn đúng request version |
-| Token hết hạn hoặc đã consume bị phát lại | Không tạo proof/commit mới | Trạng thái dùng một lần được giữ |
-| GET do trình quét email truy cập link | Không tự đổi email | Chỉ hiển thị, không commit |
-| Cookie session bị dùng từ website khác | Chặn theo cơ chế CSRF phù hợp | Request state-changing không vượt boundary |
-| Bằng chứng reauth hết hạn trước commit | Yêu cầu bằng chứng còn hiệu lực | Không dùng proof cũ vô hạn |
-| Alias xung đột làm transaction lỗi | Rollback đầy đủ | Không có binding mới/audit thành công giả |
-| Commit thành công, client timeout rồi retry | Không đổi lần hai | Một kết quả và event theo hợp đồng |
-| Worker cảnh báo chạy sau commit | Đích cũ và mới đúng purpose | Không đọc nhầm currentEmail cho cả hai |
-| Reset token phát hành trước thay đổi được dùng lại | Theo policy thu hồi đã thiết kế | Version/status thực sự được kiểm tra |
-| Đổi email sang domain công ty | Không tự cấp thêm role/tenant | Membership và quyền không thay ngầm |
-| IdP trả email trùng tài khoản local | Không tự ghép tài khoản | Mapping issuer–subject giữ đúng |
-| Recovery thiếu kênh cũ | Dùng quy trình riêng, không bật skip flag | Có authority/audit của nhánh recovery |
+| User A changes user ID to B | Blocked by object-level authorization | Binding B remains unchanged |
+| Valid session missing required re-authentication | Email is not activated | No valid commit grant exists |
+| Verifying only the attacker's new mailbox | Insufficient authority to change account | Request does not reach READY/commit conditions |
+| Body includes `emailVerified=true` or `skipMfa` | Out-of-contract fields rejected | Proofs are written only by the server |
+| Verification token for A used for target B | Blocked | Target digest/version checked |
+| Warning/cancellation token used to verify new email | Blocked for wrong purpose | No mismatched proof created |
+| Two requests based on the same email version | Only one valid commit per policy | Remaining request is stale/superseded |
+| Two subjects concurrently claim one alias | Unique constraint preserves invariant | No two active aliases violate policy |
+| Admin from another tenant requests contact change | Blocked | Scope is not expanded |
+| Challenge resent after target changes | Old token does not activate new target | Proof bound to exact request version |
+| Expired or consumed token replayed | No new proof/commit created | One-time use state preserved |
+| Email scanner performs GET on link | Does not automatically change email | Display only, no commit |
+| Cookie session used from another website | Blocked by appropriate CSRF protection | State-changing request cannot cross boundary |
+| Reauth evidence expires before commit | Valid evidence required | Old proof not accepted indefinitely |
+| Alias conflict causes transaction failure | Full rollback | No new binding or fake success audit |
+| Commit succeeds, client times out then retries | Not changed a second time | One outcome and event per contract |
+| Alert worker runs after commit | Old and new destinations match purpose | Does not mistakenly read `currentEmail` for both |
+| Pre-change reset token reused | Follows designed revocation policy | Version/status actually checked |
+| Changing email to corporate domain | Does not auto-grant roles/tenants | Membership and permissions unchanged silently |
+| IdP returns email matching local account | Accounts not auto-merged | Issuer–subject mapping preserved |
+| Recovery lacking old channel | Uses dedicated flow, no skip flag enabled | Authority/audit reflects recovery branch |
 
-Kiểm thử cạnh tranh cần barrier để hai commit hoặc claim alias chồng lấn thực sự. Thử lỗi sau khi proof được nhận, trước commit, sau commit và trước khi client nhận kết quả; xác minh mỗi cửa sổ lỗi giữ đúng bất biến.
+Concurrency tests should use a barrier so that two commits or alias claims genuinely overlap. Inject failures after proof receipt, before commit, after commit, and before the client receives the response; verify that each failure window preserves all invariants.
 
-## 14. Bài tập áp dụng
+## 14. Applied Exercises
 
-### Bài tập 1: Lập ma trận quyền
+### Exercise 1: Build an Authority Matrix
 
-Một hệ thống có email đăng nhập, email phục hồi và billing contact. Xác định quyền tự phục vụ, admin tenant và hỗ trợ cho từng loại. Chỉ ra bằng chứng nào được phép thay loại nào và vì sao quyền sửa billing contact không đủ đổi recovery email.
+A system has a login email, a recovery email, and a billing contact. Define permissions for self-service, tenant admin, and support for each type. Specify which evidence permits changing which type, and why permission to edit a billing contact is insufficient to change the recovery email.
 
-### Bài tập 2: Thiết kế hai yêu cầu song song
+### Exercise 2: Design Two Concurrent Requests
 
-R1 và R2 cùng dựa trên email version 7 nhưng khác target. Viết timeline cho tạo request, nhận proof và commit. Nêu transaction/constraint nào ngăn R2 ghi đè R1 khi người dùng mở một link cũ.
+R1 and R2 are both based on email version 7 but have different targets. Write a timeline for request creation, proof receipt, and commit. Specify which transaction/constraint prevents R2 from overwriting R1 when the user opens an old link.
 
-### Bài tập 3: Recovery và SSO
+### Exercise 3: Recovery and SSO
 
-Người dùng không vào được email cũ, đăng nhập qua IdP và muốn đổi contact trong ứng dụng. Xác định hệ thống nào có thẩm quyền đối với login identity và contact, cách bảo vệ account linking và cách recovery không bị dùng để hạ mức bảo đảm.
+A user cannot access their old email, logs in via an IdP, and wants to change their contact inside the application. Determine which system has authority over login identity versus contact, how to protect account linking, and how recovery is prevented from being used to downgrade assurance.
 
-### Bài tập 4: Chuyển bất biến thành assertion
+### Exercise 4: Turn Invariants into Assertions
 
-Viết assertion rằng mọi commit có đủ proof gắn với cùng subject, target và request version; không có proof cho email A kích hoạt email B; mỗi request có tối đa một kết quả commit; mọi cảnh báo dùng đúng binding lịch sử và purpose.
+Write assertions verifying that every commit has complete proofs bound to the same subject, target, and request version; no proof for email A activates email B; each request has at most one commit result; and every alert uses the correct historical binding and purpose.
 
-## 15. Các điểm cần ghi nhớ
+## 15. Key Takeaways
 
-Thẩm quyền đổi email phải neo vào danh tính đang được bảo vệ, không chỉ vào địa chỉ mới. Pending request, proof theo purpose, xác thực lại và kiểm tra quyền trên subject ngăn việc xác minh hộp thư của attacker trở thành đổi tài khoản nạn nhân.
+Authority to change an email must be anchored in the protected existing identity, not solely in the new address. Pending requests, purpose-scoped proofs, re-authentication, and subject-level authorization prevent verifying an attacker's mailbox from turning into taking over a victim's account.
 
-State machine, unique constraint, version và transaction bảo vệ thay đổi khi request cạnh tranh hoặc bị retry. Sau commit, phiên, recovery, notification và SSO cần chính sách nhất quán; email đổi không đồng nghĩa quyền, tài sản hoặc chủ thể tài khoản được chuyển theo.
+A state machine, unique constraints, versioning, and transactions protect changes against concurrent requests and retries. After commit, sessions, recovery, notifications, and SSO need consistent policies; changing an email address does not transfer permissions, assets, or account ownership.

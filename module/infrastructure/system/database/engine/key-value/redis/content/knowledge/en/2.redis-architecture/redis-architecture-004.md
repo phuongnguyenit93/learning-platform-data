@@ -1,62 +1,62 @@
-# Tính nguyên tử của một lệnh và giới hạn giữa nhiều lệnh
+# Single-Command Atomicity and Boundaries Across Multiple Commands
 
-## 1. Vì sao tính nguyên tử là nền tảng khi dùng Redis?
+## 1. Why Is Atomicity Fundamental When Using Redis?
 
-Redis là hệ thống dữ liệu khóa–giá trị thường được dùng làm cache, bộ đếm, kho trạng thái phiên, hàng đợi và nơi phối hợp các tác vụ đồng thời. Nhiều ứng dụng và nhiều tiến trình có thể gửi lệnh đến cùng một Redis server. Nếu hai ứng dụng cùng cập nhật một khóa, điều quan trọng không chỉ là **lệnh nào chạy nhanh hơn**, mà còn là **đơn vị thao tác nào được Redis bảo đảm thực hiện trọn vẹn**.
+Redis is a key-value data store commonly used as a cache, counter, session store, queue, and coordinator for concurrent tasks. Many applications and processes can send commands to the same Redis server. When two applications update the same key, what matters is not only **which command runs faster**, but also **which unit of operation Redis guarantees to execute completely**.
 
-**Tính nguyên tử (atomicity)** của một thao tác nghĩa là các client khác không quan sát được trạng thái trung gian của thao tác đó: xét theo thứ tự thực thi trên một Redis server, thao tác hoàn tất trước khi thao tác tiếp theo can thiệp vào dữ liệu liên quan. Đối với các lệnh thông thường như `INCR`, `HSET`, `LPUSH` hoặc `ZINCRBY`, Redis thực thi một lệnh như một đơn vị nguyên tử trên server.
+**Atomicity** of an operation means that other clients cannot observe an intermediate state of that operation: according to the execution order on a single Redis server, the operation completes before the next operation can touch the relevant data. For ordinary commands like `INCR`, `HSET`, `LPUSH`, or `ZINCRBY`, Redis executes a single command as an atomic unit on the server.
 
-Điều này **không** có nghĩa rằng một chuỗi lệnh do ứng dụng gửi lên cũng tự động nguyên tử. Ví dụ, hai lệnh `GET` rồi `SET` vẫn là hai thao tác độc lập; client khác có thể cập nhật khóa ở giữa.
+This does **not** mean that a sequence of commands sent by an application is automatically atomic. For example, two commands—`GET` followed by `SET`—remain two independent operations; another client can update the key in between.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-- Phân biệt nguyên tử của **một lệnh** với sự phối hợp **nhiều lệnh**.
-- Nhận ra các lỗi cạnh tranh dữ liệu như *lost update*, kiểm tra rồi hành động (*check-then-act*) và khoảng trống giữa ghi dữ liệu với gán TTL.
-- Chọn đúng công cụ: lệnh tích hợp sẵn, `MULTI/EXEC`, `WATCH` hoặc Lua script.
-- Hiểu phạm vi bảo đảm khi có replication, Redis Cluster, persistence và nhiều Redis server.
+- Distinguish single-command atomicity from coordinating **multiple commands**.
+- Recognize data race bugs such as *lost updates*, *check-then-act*, and the gap between writing data and setting a TTL.
+- Choose the right tool: built-in commands, `MULTI/EXEC`, `WATCH`, or Lua scripts.
+- Understand guarantee boundaries with replication, Redis Cluster, persistence, and multiple Redis servers.
 
-## 2. Redis thực thi lệnh như thế nào?
+## 2. How Does Redis Execute Commands?
 
-Trong mô hình Redis thông thường, phần xử lý lệnh và thay đổi cấu trúc dữ liệu chủ yếu được thực thi tuần tự trên luồng thực thi chính của **một Redis server**. Redis có thể sử dụng luồng phụ cho một số tác vụ I/O hoặc công việc nền; điều đó không làm cho hai lệnh sửa cùng dữ liệu được chạy đồng thời trong phần thực thi lệnh chính.
+In the standard Redis model, command processing and data-structure mutations are primarily executed sequentially on the main execution thread of **a single Redis server**. Redis may use auxiliary threads for certain I/O or background tasks; that does not cause two commands modifying the same data to run concurrently in the main command execution path.
 
-Giả sử khóa `counter:views` đang có giá trị `10`:
+Suppose key `counter:views` currently holds `10`:
 
 ~~~text
 Client A                  Redis server                 Client B
    |                           |                           |
    |------ INCR counter:views ->|                           |
-   |                           | 10 -> 11 (trọn một lệnh)   |
+   |                           | 10 -> 11 (single command) |
    |<------------ 11 ----------|                           |
    |                           |<--- INCR counter:views ---|
-   |                           | 11 -> 12 (trọn một lệnh)   |
+   |                           | 11 -> 12 (single command) |
    |                           |------------ 12 ---------->|
 ~~~
 
-Kết quả cuối là `12` bất kể Redis xếp A trước B hay B trước A. Mỗi lần `INCR` vừa đọc giá trị hiện tại vừa tăng và ghi lại trong **cùng một lệnh Redis**. Client còn lại không thể chen một lệnh vào giữa phần đọc và phần ghi nội bộ của `INCR`.
+The final result is `12` regardless of whether Redis schedules A before B or B before A. Each `INCR` reads the current value, increments it, and writes it back within **a single Redis command**. The other client cannot insert a command between the internal read and write steps of `INCR`.
 
-Phạm vi cần nhớ:
+Scope to remember:
 
-1. Bảo đảm này áp dụng cho xử lý lệnh trên **một Redis server**, không tự động mở rộng thành một giao dịch phân tán giữa nhiều server.
-2. “Nguyên tử” nói về khả năng xen ngang của thao tác khác; nó **khác** với việc dữ liệu đã được ghi bền xuống ổ đĩa hoặc đã có mặt trên replica.
-3. Những lệnh có cơ chế **chờ** như `BLPOP` hoặc `XREAD BLOCK` có thể đăng ký trạng thái chờ rồi nhường server xử lý các client khác. Không nên diễn giải “một lệnh nguyên tử” thành “mọi lệnh đều chiếm server trong suốt thời gian chờ”.
+1. This guarantee applies to command processing on **one Redis server**; it does not automatically extend into a distributed transaction across multiple servers.
+2. "Atomic" describes protection against interleaving by other operations; it is **distinct** from data being durably persisted to disk or present on replicas.
+3. Waiting commands such as `BLPOP` or `XREAD BLOCK` can register a wait state and yield the server to process other clients. Do not interpret "one atomic command" as "every command occupies the server for its entire wait duration."
 
-## 3. Bẫy kinh điển: `GET` rồi `SET` làm mất cập nhật
+## 3. Classic Trap: `GET` Then `SET` Causes Lost Updates
 
-Giả sử `SET counter:orders 100` đã được thực hiện. Hai ứng dụng A và B đều muốn tăng bộ đếm thêm một đơn vị nhưng tự viết logic “đọc–tính–ghi”:
+Suppose `SET counter:orders 100` has been executed. Both application A and application B want to increment the counter by one, but write their own "read–compute–write" logic:
 
 ~~~text
-Thời điểm    Client A                      Client B
+Time         Client A                      Client B
 t1           GET counter:orders -> 100
 t2                                         GET counter:orders -> 100
 t3           SET counter:orders 101
 t4                                         SET counter:orders 101
 
-Giá trị cuối: 101. Kỳ vọng đúng: 102.
+Final value: 101. Expected value: 102.
 ~~~
 
-Từng `GET` và từng `SET` đều là lệnh nguyên tử, nhưng **toàn bộ chuỗi `GET → cộng 1 → SET` không nguyên tử**. B ghi đè kết quả của A. Đây là lỗi *lost update* (mất cập nhật).
+Each `GET` and each `SET` is an atomic command, but **the overall `GET → add 1 → SET` sequence is not atomic**. B overwrites A's result. This is a *lost update* bug.
 
-Cách xử lý đúng khi chỉ cần tăng một bộ đếm:
+The right way to handle simply incrementing a counter:
 
 ~~~redis
 SET counter:orders 100
@@ -66,11 +66,11 @@ GET counter:orders
 # "102"
 ~~~
 
-Không cần khóa ở phía ứng dụng vì `INCR` đã diễn đạt chính xác phép cập nhật mong muốn. Với các kiểu dữ liệu khác, nên ưu tiên lệnh có sẵn thực hiện trọn thao tác: `HINCRBY` cho field trong Hash, `ZINCRBY` cho điểm trong Sorted Set, `SADD` để thêm phần tử vào Set, `LPUSH` hoặc `RPUSH` để thêm vào List.
+No application-side lock is needed because `INCR` expresses the exact intended update. For other data types, prefer built-in commands that perform the complete operation: `HINCRBY` for a Hash field, `ZINCRBY` for a Sorted Set score, `SADD` to add members to a Set, and `LPUSH` or `RPUSH` to add items to a List.
 
-### Ví dụ trong ứng dụng Java
+### Example in a Java Application
 
-Với Lettuce, các luồng hoặc instance Java có thể cùng cập nhật bộ đếm thông qua một lệnh `INCR`:
+With Lettuce, multiple Java threads or instances can safely update a counter using a single `INCR` command:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -83,7 +83,7 @@ public class AtomicCounterDemo {
         try (StatefulRedisConnection<String, String> connection = client.connect()) {
             RedisCommands<String, String> redis = connection.sync();
             Long newValue = redis.incr("metrics:views:home");
-            System.out.println("Lượt xem mới: " + newValue);
+            System.out.println("New views: " + newValue);
         } finally {
             client.shutdown();
         }
@@ -91,74 +91,74 @@ public class AtomicCounterDemo {
 }
 ~~~
 
-Thay `redis.incr(...)` bằng hai lần gọi `redis.get(...)` và `redis.set(...)` sẽ tạo lại khoảng trống cạnh tranh, dù cả hai lệnh được gọi từ cùng một hàm Java. `synchronized` trong một JVM cũng không bảo vệ được khi có nhiều instance ứng dụng.
+Replacing `redis.incr(...)` with two calls—`redis.get(...)` and `redis.set(...)`—reintroduces the race window, even if both commands are invoked from the same Java method. `synchronized` within one JVM also cannot protect against multiple application instances.
 
-## 4. “Kiểm tra rồi hành động” cũng có thể sai
+## 4. "Check-Then-Act" Can Also Fail
 
-Hãy xét kho hàng còn một sản phẩm. Hai client cùng thực hiện:
+Consider an inventory item with 1 unit remaining. Two clients simultaneously execute:
 
 ~~~text
-GET stock:sku-42         # mỗi client đều thấy 1
-Nếu số lượng > 0:
-    DECR stock:sku-42    # cả hai có thể cùng giảm
+GET stock:sku-42         # each client sees 1
+If quantity > 0:
+    DECR stock:sku-42    # both can decrement together
 ~~~
 
-`DECR` riêng lẻ là nguyên tử, nhưng điều kiện “chỉ giảm nếu còn hàng” nằm **ngoài** lệnh. Do đó, hai client có thể đều vượt qua kiểm tra ban đầu và cuối cùng đưa tồn kho xuống `-1`. Một phép tăng/giảm nguyên tử không tự thực thi mọi ràng buộc nghiệp vụ quanh nó.
+`DECR` alone is atomic, but the condition "decrement only if stock remains" sits **outside** the command. Consequently, both clients can pass the initial check and ultimately drive inventory down to `-1`. An atomic increment/decrement does not automatically enforce surrounding business constraints.
 
-Các biến thể của lỗi này rất phổ biến:
+Variants of this bug are very common:
 
-- Đọc số dư rồi trừ tiền bằng `SET` mà không kiểm tra lại số dư.
-- `EXISTS` một khóa rồi `SET` khóa đó, giả định không ai khác tạo khóa ở giữa.
-- `GET` giá trị hiện tại rồi quyết định `DEL`, trong lúc client khác có thể thay giá trị.
-- Đọc nhiều khóa bằng những lệnh riêng để tạo báo cáo, rồi giả định tất cả phản ánh cùng một thời điểm.
+- Reading a balance and deducting funds with `SET` without re-verifying the balance.
+- Calling `EXISTS` on a key and then `SET` on it, assuming no one else creates the key in between.
+- Calling `GET` on the current value and then deciding to `DEL`, while another client may replace the value in the meantime.
+- Reading multiple keys with separate commands to build a report, assuming all values reflect the exact same point in time.
 
-Nguyên tắc thiết kế: **đưa điều kiện kiểm tra và thay đổi trạng thái vào cùng một đơn vị được Redis bảo đảm**, hoặc sử dụng cơ chế phát hiện xung đột rồi thử lại.
+Design principle: **combine the check and state change into a single Redis-guaranteed unit**, or use a conflict-detection mechanism with retries.
 
-## 5. Khi nào chỉ cần một lệnh Redis?
+## 5. When Is a Single Redis Command Enough?
 
-Redis đã cung cấp nhiều lệnh đủ biểu đạt bài toán mà không cần giao dịch:
+Redis already provides many commands expressive enough to solve common problems without transactions:
 
-| Nhu cầu | Chuỗi dễ gặp lỗi | Lựa chọn phù hợp |
+| Need | Error-Prone Sequence | Appropriate Choice |
 |---|---|---|
-| Tăng bộ đếm | `GET` → cộng → `SET` | `INCR` / `INCRBY` |
-| Tăng một trường Hash | `HGET` → cộng → `HSET` | `HINCRBY` |
-| Cộng điểm xếp hạng | `ZSCORE` → cộng → `ZADD` | `ZINCRBY` |
-| Chỉ tạo khóa khi chưa tồn tại | `EXISTS` → `SET` | `SET key value NX` |
-| Ghi giá trị đồng thời đặt TTL | `SET` → `EXPIRE` | `SET key value EX seconds` hoặc `PX milliseconds` |
-| Đổi giá trị và lấy giá trị cũ | `GET` → `SET` | `GETSET` hoặc tùy chọn `GET` của `SET` |
-| Thêm phần tử duy nhất | `SISMEMBER` → `SADD` | `SADD` (trả số phần tử mới được thêm) |
+| Increment a counter | `GET` → add → `SET` | `INCR` / `INCRBY` |
+| Increment a Hash field | `HGET` → add → `HSET` | `HINCRBY` |
+| Add to a leaderboard score | `ZSCORE` → add → `ZADD` | `ZINCRBY` |
+| Create a key only if absent | `EXISTS` → `SET` | `SET key value NX` |
+| Write a value and set TTL together | `SET` → `EXPIRE` | `SET key value EX seconds` or `PX milliseconds` |
+| Swap a value and get the old one | `GET` → `SET` | `GETSET` or the `GET` option on `SET` |
+| Add a unique element | `SISMEMBER` → `SADD` | `SADD` (returns count of newly added elements) |
 
-Ví dụ đặt giá trị cache với TTL trong cùng một lệnh:
+Example of setting a cached value with a TTL in one command:
 
 ~~~redis
-SET cache:product:42 "{ \"name\": \"Bút\", \"price\": 15000 }" EX 60
+SET cache:product:42 "{ \"name\": \"Pen\", \"price\": 15000 }" EX 60
 ~~~
 
-Redis đặt giá trị **và** thời gian hết hạn như một thao tác. Nếu dùng `SET` rồi `EXPIRE`, ứng dụng có thể lỗi hoặc đứt kết nối sau `SET`; khi đó khóa có thể tồn tại mà không có TTL. Client khác cũng có thể đọc dữ liệu trong khoảng giữa hai lệnh.
+Redis sets the value **and** expiration time as a single operation. If you use `SET` followed by `EXPIRE`, the application could crash or lose connection after `SET`; the key would then persist without a TTL. Other clients could also read the key in the gap between the two commands.
 
-**Lưu ý:** Lệnh mạnh hơn không tự động bảo đảm quy tắc nghiệp vụ phức tạp. `DECR` bảo đảm phép trừ nguyên tử, nhưng vẫn cho phép số âm. Nếu cần điều kiện “chỉ trừ khi còn hàng”, phải kết hợp điều kiện với cập nhật theo các cách ở phần tiếp theo.
+**Note:** A more expressive command does not automatically enforce complex business rules. `DECR` guarantees an atomic subtraction, yet still allows negative numbers. If you need "decrement only when stock > 0," you must combine the condition with the update using the approaches in the following sections.
 
-## 6. Pipelining giúp giảm độ trễ, không tạo giao dịch
+## 6. Pipelining Reduces Latency, Not Create Transactions
 
-Khi **pipeline**, client gửi nhiều lệnh liên tiếp mà không đợi phản hồi của từng lệnh; nhờ đó giảm số vòng trao đổi mạng (*round trip*). Tuy nhiên, pipeline là tối ưu hiệu năng truyền lệnh, **không tạo bảo đảm nguyên tử cho cả nhóm lệnh**.
+When **pipelining**, a client sends multiple commands back-to-back without waiting for each command's individual reply; this reduces network *round trips*. However, pipelining is a command-transmission optimization and **does not provide atomicity guarantees for the group of commands**.
 
 ~~~text
 Client A pipeline: GET k; SET k 11
 Client B:          SET k 99
 ~~~
 
-Không được xây dựng tính đúng đắn dựa trên giả định rằng mọi lệnh nằm trong cùng pipeline sẽ luôn được coi là một giao dịch không thể xen ngang. Trình tự thực tế còn phụ thuộc cách server nhận và xử lý dữ liệu từ các kết nối. Trong một kết nối, các lệnh vẫn được xử lý theo thứ tự gửi, nhưng điều đó không loại bỏ can thiệp từ kết nối khác giữa những lệnh độc lập.
+Correctness must not depend on assuming all commands inside the same pipeline are always treated as an uninterruptible transaction. Actual execution order depends on how the server receives and processes data from connections. Within a single connection, commands are still processed in send order, but that does not prevent interference from other connections between independent commands.
 
-Một pipeline `GET` rồi `SET` vì thế **không sửa** được lỗi mất cập nhật. Nếu yêu cầu là “tăng 1”, hãy gửi một lệnh `INCR`; nếu cần nhóm điều kiện và cập nhật, cân nhắc `WATCH` hoặc Lua.
+A pipeline of `GET` followed by `SET` therefore **does not fix** lost updates. If the requirement is "increment by 1," send a single `INCR` command; if conditional updates are needed, consider `WATCH` or Lua.
 
-## 7. `MULTI/EXEC`: thực thi cả nhóm lệnh liên tiếp
+## 7. `MULTI/EXEC`: Executing a Group of Commands Back-to-Back
 
-Redis hỗ trợ giao dịch bằng:
+Redis supports transactions using:
 
-- `MULTI`: bắt đầu chế độ xếp hàng lệnh.
-- Các lệnh sau `MULTI`: được trả về `QUEUED`, chưa thực thi ngay.
-- `EXEC`: thực thi các lệnh đã xếp hàng theo thứ tự, **không cho lệnh của client khác xen vào giữa nhóm này** trên cùng Redis server.
-- `DISCARD`: hủy nhóm lệnh đang xếp hàng trước khi `EXEC`.
+- `MULTI`: enters command-queuing mode.
+- Commands after `MULTI`: receive `QUEUED` and do not execute immediately.
+- `EXEC`: executes the queued commands in order, **preventing commands from other clients from interleaving inside this group** on the same Redis server.
+- `DISCARD`: cancels the queued commands before `EXEC`.
 
 ~~~redis
 MULTI
@@ -168,13 +168,13 @@ EXPIRE metrics:orders:today 86400
 EXEC
 ~~~
 
-Trong lúc `EXEC` thực thi, client khác không quan sát được trạng thái sau lệnh `INCR` thứ nhất nhưng trước lệnh `INCR` thứ hai. Đây là thuộc tính hữu ích khi phải cập nhật nhiều khóa trên cùng server.
+While `EXEC` runs, other clients cannot observe the state after the first `INCR` and before the second `INCR`. This property is useful when updating multiple keys on the same server.
 
-Tuy nhiên, **`MULTI/EXEC` không tự bảo vệ được quyết định dựa trên giá trị đọc trước `MULTI`**. Nếu client gửi `GET stock:sku-42` rồi mới `MULTI`/`DECR`/`EXEC`, client khác vẫn có thể thay đổi tồn kho sau `GET` và trước `EXEC`. Đưa `GET` vào giữa `MULTI` và `EXEC` cũng không giúp xử lý điều kiện ở ứng dụng: phản hồi của `GET` lúc đó chỉ là `QUEUED`; giá trị thật chỉ đến sau khi `EXEC` hoàn tất.
+However, **`MULTI/EXEC` cannot protect a decision made from a value read before `MULTI`**. If a client runs `GET stock:sku-42` and only then runs `MULTI`/`DECR`/`EXEC`, another client can still change inventory after `GET` and before `EXEC`. Putting `GET` between `MULTI` and `EXEC` also does not enable conditional branching in the application: `GET`'s reply at queue time is merely `QUEUED`; the actual value only arrives after `EXEC` finishes.
 
-### Không có rollback kiểu cơ sở dữ liệu quan hệ
+### No Relational-Database-Style Rollback
 
-Một đặc điểm rất dễ nhầm: Redis **không tự khôi phục các lệnh đã thực thi thành công** nếu một lệnh phía sau gặp lỗi lúc thực thi.
+A commonly misunderstood trait: Redis **does not roll back previously succeeded commands** if a later command encounters an error at execution time.
 
 ~~~redis
 SET demo:kind "hello"
@@ -185,63 +185,63 @@ SET demo:b 2
 EXEC
 ~~~
 
-`LPUSH demo:kind x` sẽ lỗi `WRONGTYPE` vì `demo:kind` là String, không phải List; nhưng `SET demo:a 1` và `SET demo:b 2` vẫn có thể được thực hiện thành công. Giao dịch Redis bảo đảm **nhóm lệnh không bị xen ngang khi `EXEC`**, chứ không cung cấp rollback toàn bộ như nhiều hệ quản trị SQL.
+`LPUSH demo:kind x` fails with `WRONGTYPE` because `demo:kind` is a String, not a List; yet `SET demo:a 1` and `SET demo:b 2` can still succeed. A Redis transaction guarantees **the group of commands is not interleaved during `EXEC`**, rather than providing full rollback like many SQL databases.
 
-Cần phân biệt hai thời điểm lỗi:
+Distinguish two error phases:
 
-| Thời điểm | Ví dụ | Hệ quả |
+| Phase | Example | Outcome |
 |---|---|---|
-| Lỗi khi xếp hàng | Sai cú pháp hoặc sai số tham số trước `EXEC` | Giao dịch được đánh dấu lỗi, `EXEC` từ chối thực thi nhóm lệnh (Redis hiện đại) |
-| Lỗi khi thực thi | `WRONGTYPE`, phép toán trên giá trị không hợp lệ | Lệnh lỗi trả lỗi; các lệnh khác trong nhóm vẫn được thực thi |
+| Error at queue time | Syntax error or wrong argument count before `EXEC` | Transaction is marked as errored; `EXEC` refuses to execute the group (modern Redis) |
+| Error at execution time | `WRONGTYPE`, operation on an invalid value | The failing command returns an error; other commands in the group still execute |
 
-Chỉ sử dụng `MULTI/EXEC` khi các thao tác độc lập với giá trị trả về của lệnh đứng trước, hoặc khi điều kiện xung đột được xử lý bằng `WATCH`.
+Only use `MULTI/EXEC` when operations do not depend on the return value of a preceding command, or when conflict conditions are handled via `WATCH`.
 
-## 8. `WATCH`: kiểm tra xung đột và thử lại
+## 8. `WATCH`: Conflict Detection and Retries
 
-`WATCH` hỗ trợ **optimistic locking**: theo dõi một hoặc nhiều khóa trước khi bắt đầu `MULTI`. Nếu khóa được theo dõi bị thay đổi bởi thao tác khác trước khi `EXEC`, giao dịch sẽ bị hủy; client nhận kết quả `EXEC` rỗng (*nil/null*) và có thể thử lại từ đầu.
+`WATCH` provides **optimistic locking**: it monitors one or more keys before starting `MULTI`. If a watched key is modified by another operation before `EXEC`, the transaction is aborted; the client receives a *nil/null* `EXEC` response and can retry from the beginning.
 
-Quy trình giảm tồn kho có điều kiện:
+Conditional inventory-decrement flow:
 
 ~~~text
-Lặp cho đến khi thành công hoặc hết số lần thử:
+Loop until success or max retries reached:
     WATCH stock:sku-42
     current = GET stock:sku-42
-    nếu current không hợp lệ hoặc current <= 0:
+    if current is invalid or current <= 0:
         UNWATCH
-        trả về "hết hàng"
+        return "out of stock"
 
     MULTI
     DECR stock:sku-42
     result = EXEC
 
-    nếu result là nil:
-        # có xung đột giữa WATCH và EXEC
-        # đọc lại dữ liệu và thử lại
-        tiếp tục vòng lặp
-    ngược lại:
-        trả về "đặt hàng thành công"
+    if result is nil:
+        # conflict occurred between WATCH and EXEC
+        # re-read data and retry
+        continue loop
+    else:
+        return "order succeeded"
 ~~~
 
-Giả sử hai client cùng đọc tồn kho bằng `1`:
+Suppose two clients both read stock as `1`:
 
-1. A và B đều `WATCH` khóa rồi đọc giá trị `1`.
-2. A chạy `MULTI`, `DECR`, `EXEC` thành công; tồn kho trở thành `0`.
-3. B gọi `EXEC`: Redis nhận thấy khóa đã thay đổi, **không thực thi `DECR` của B**.
-4. B đọc lại thấy `0` và kết thúc với kết quả hết hàng.
+1. Both A and B `WATCH` the key and read `1`.
+2. A runs `MULTI`, `DECR`, `EXEC` and succeeds; stock becomes `0`.
+3. B calls `EXEC`: Redis detects the key changed and **does not execute B's `DECR`**.
+4. B re-reads `0` and finishes with an out-of-stock result.
 
-Lưu ý khi triển khai:
+Implementation notes:
 
-- `WATCH`, `GET`, `MULTI` và `EXEC` phải đi trên **cùng một kết nối Redis**. Khi dùng Java connection pool, không để các bước bị phân tán sang những connection khác nhau.
-- `WATCH` chỉ kiểm tra xung đột, không tự chạy lại logic ứng dụng. Hãy đặt giới hạn số lần thử, cân nhắc backoff khi cạnh tranh cao và kiểm tra lại điều kiện nghiệp vụ sau mỗi lần xung đột.
-- `EXEC` thành công đồng nghĩa nhóm lệnh đã được thực thi trên server, không đồng nghĩa mọi lệnh trong nhóm đều không lỗi hoặc dữ liệu đã bền vững trên replica/đĩa.
-- Khóa có thể bị cập nhật, xóa, hết hạn hoặc bị eviction trong cửa sổ theo dõi. Các thay đổi do hết hạn cũng có thể khiến `EXEC` bị hủy (từ Redis 6.0.9).
-- Sau `EXEC`, `DISCARD` hoặc `UNWATCH`, trạng thái theo dõi được giải phóng tương ứng; cần thiết lập lại `WATCH` cho lần thử tiếp theo.
+- `WATCH`, `GET`, `MULTI`, and `EXEC` must run on **the same Redis connection**. When using a Java connection pool, do not let these steps scatter across different connections.
+- `WATCH` only detects conflicts; it does not automatically re-run application logic. Cap retry counts, consider backoff under high contention, and re-verify business conditions after each conflict.
+- A successful `EXEC` means the command group executed on the server; it does not mean every command in the group succeeded without runtime errors or that data is already durable on replicas/disk.
+- A key can be updated, deleted, expired, or evicted during the watch window. Expiration changes can also cause `EXEC` to abort (since Redis 6.0.9).
+- After `EXEC`, `DISCARD`, or `UNWATCH`, watch state is cleared accordingly; you must re-establish `WATCH` for the next retry attempt.
 
-`WATCH` phù hợp khi nghiệp vụ cần đọc giá trị để quyết định và mức xung đột vừa phải. Khi cần xử lý nhanh một điều kiện ngắn, Lua thường gọn hơn vì không cần vòng lặp qua nhiều lượt mạng.
+`WATCH` fits cases where business logic must read values to decide and contention is moderate. When a short condition needs fast handling, Lua is often cleaner because it avoids retry loops across multiple network round trips.
 
-## 9. Lua script: kiểm tra và cập nhật trong một lượt server
+## 9. Lua Scripts: Check and Update in One Server Turn
 
-Redis cho phép thực thi Lua script với `EVAL`; các thao tác Redis bên trong một script được thực thi như một đơn vị nguyên tử xét từ các client khác trên cùng server. Vì vậy, ứng dụng có thể đọc tồn kho, so sánh và giảm tồn kho mà không xuất hiện khoảng trống giữa thao tác kiểm tra và ghi.
+Redis allows executing Lua scripts with `EVAL`; Redis operations inside a script execute as an atomic unit from the viewpoint of other clients on the same server. Thus, an application can read stock, compare it, and decrement it with no gap between check and write.
 
 ~~~redis
 SET stock:sku-42 1
@@ -255,7 +255,7 @@ return redis.call('DECR', KEYS[1])
 " 1 stock:sku-42
 ~~~
 
-Với ví dụ này, script trả `0` khi hết hàng và trả số tồn kho mới khi giảm thành công. Trường hợp đang có `1` và giảm xuống `0` cũng trả `0`, nên **không thể dùng riêng giá trị trả về để phân biệt hai tình huống**. Nên thiết kế hợp đồng trả kết quả rõ ràng, ví dụ:
+In this example, the script returns `0` when out of stock and returns the new stock count when decremented. However, going from `1` down to `0` also returns `0`, so **the return value alone cannot distinguish those two cases**. Design an explicit return contract, for example:
 
 ~~~redis
 SET stock:sku-42 1
@@ -268,35 +268,35 @@ end
 local remaining = redis.call('DECR', KEYS[1])
 return {1, remaining}
 " 1 stock:sku-42
-# {1, 0}: thành công, còn 0
-# {0, 0}: từ chối, không còn hàng
+# {1, 0}: succeeded, 0 remaining
+# {0, 0}: rejected, out of stock
 ~~~
 
-Các đoạn `EVAL` được xuống dòng để dễ đọc. Khi chạy với `redis-cli`, có thể viết script thành một dòng hoặc lưu script thành file `.lua` và dùng `redis-cli --eval`.
+`EVAL` snippets are formatted across lines for readability. When running with `redis-cli`, you can write the script on one line or save it to a `.lua` file and use `redis-cli --eval`.
 
-`KEYS[1]` là tên khóa được truyền vào script, `ARGV[...]` dùng cho tham số thông thường. Trong Redis Cluster, script truy cập nhiều khóa phải tuân theo ràng buộc phân vùng/slot của cluster.
+`KEYS[1]` is a key name passed to the script, while `ARGV[...]` holds regular parameters. In Redis Cluster, scripts touching multiple keys must satisfy cluster partitioning/slot constraints.
 
-**Giới hạn của Lua:**
+**Lua limitations:**
 
-- Script chạy dài hoặc duyệt tập dữ liệu quá lớn có thể làm chậm xử lý các lệnh khác trên server. Giữ logic ngắn, có giới hạn số phép thao tác và tránh quét dữ liệu lớn.
-- Tính nguyên tử **không đồng nghĩa với rollback**. Nếu script đã thực hiện một thay đổi rồi gặp lỗi runtime, thay đổi trước đó không tự động được hoàn tác. Cần kiểm tra kiểu dữ liệu/điều kiện trước các thao tác ghi có thể lỗi.
-- Script không tự biến thao tác trên nhiều Redis server thành giao dịch phân tán.
-- Logic có tác động ngoài Redis (gửi email, gọi HTTP, cập nhật SQL) không trở thành nguyên tử cùng với script Redis; cần thiết kế phối hợp ở tầng ứng dụng.
+- Long-running scripts or scanning overly large datasets can slow down other commands on the server. Keep logic short, bound operation counts, and avoid scanning large collections.
+- Atomicity **does not mean rollback**. If a script performs a mutation and then hits a runtime error, earlier mutations are not automatically rolled back. Validate data types/conditions before write operations that might fail.
+- Scripts do not turn operations across multiple Redis servers into a distributed transaction.
+- Logic with side effects outside Redis (sending emails, HTTP calls, SQL updates) does not become atomic with a Redis script; coordination must be designed at the application level.
 
-Redis Functions (nếu dùng) cũng có thể đóng gói logic thực thi phía server; các nguyên tắc về thời gian chạy, phạm vi server và các ràng buộc phân vùng vẫn cần được tính đến.
+Redis Functions (if used) also encapsulate server-side execution logic; the same principles regarding runtime duration, single-server scope, and partitioning constraints still apply.
 
-## 10. TTL: một ví dụ nhiều lệnh tưởng nhỏ nhưng nguy hiểm
+## 10. TTL: A Deceptively Small Multi-Command Example That Can Break
 
-Giả sử một bộ giới hạn yêu cầu tăng bộ đếm và chỉ đặt TTL khi khóa vừa được tạo. Cách đơn giản sau có cửa sổ lỗi:
+Suppose a rate limiter increments a counter and sets a TTL only when the key is newly created. The naive approach has a failure window:
 
 ~~~redis
 INCR rate:user:42
 EXPIRE rate:user:42 60
 ~~~
 
-Nếu ứng dụng chết sau `INCR` và trước `EXPIRE`, bộ đếm có thể tồn tại mà không hết hạn. Nếu gọi `EXPIRE` sau **mọi** lần tăng, thời gian hết hạn lại bị kéo dài mỗi khi có yêu cầu, thay đổi ý nghĩa của “cửa sổ cố định”.
+If the application crashes after `INCR` and before `EXPIRE`, the counter can remain forever without expiring. Calling `EXPIRE` after **every** increment extends the expiration on each request instead, changing the semantics of a "fixed window."
 
-Một script có thể gộp toàn bộ thao tác:
+A script can combine the entire operation:
 
 ~~~redis
 EVAL "
@@ -309,23 +309,23 @@ return count
 " 1 rate:user:42 60
 ~~~
 
-Script kiểm tra khóa chưa có, tăng bộ đếm và gán TTL trong cùng lần thực thi. Cách kiểm tra `EXISTS` trước `INCR` cũng tránh nhầm lẫn giữa “giá trị sau tăng bằng 1” và “khóa vừa được tạo” (ví dụ khóa đã tồn tại với giá trị `0`).
+The script checks whether the key is absent, increments the counter, and assigns the TTL within the same execution. Checking `EXISTS` before `INCR` also avoids confusing "post-increment value equals 1" with "key was just created" (for example, if the key already existed with value `0`).
 
-Ví dụ này minh họa **nguyên tử của cập nhật cùng TTL**; một bộ rate limiter hoàn chỉnh vẫn cần định nghĩa cửa sổ thời gian, giới hạn cho phép, hành vi khi khóa bị xóa/eviction và phản hồi khi vượt hạn mức.
+This example demonstrates **atomicity of updating together with TTL**; a complete rate limiter still needs to define window boundaries, allowed limits, behavior on key deletion/eviction, and responses when limits are exceeded.
 
-## 11. Cập nhật khóa có điều kiện và bài toán distributed lock
+## 11. Conditional Key Updates and the Distributed Lock Problem
 
-Một lệnh `SET` có thể kiểm tra điều kiện tồn tại và đặt TTL nguyên tử:
+A single `SET` command can check existence and set a TTL atomically:
 
 ~~~redis
 SET lock:job:daily "request-7f3" NX PX 30000
 ~~~
 
-- `NX`: chỉ ghi nếu khóa chưa tồn tại.
-- `PX 30000`: đặt TTL 30.000 mili giây cùng lúc với thao tác ghi.
-- Trả `OK` nếu chiếm được khóa, hoặc nil nếu khóa đã tồn tại.
+- `NX`: write only if the key does not already exist.
+- `PX 30000`: set a 30,000-millisecond TTL simultaneously with the write.
+- Returns `OK` if the lock was acquired, or nil if the key already existed.
 
-Không nên giải phóng khóa bằng `DEL lock:job:daily` một cách mù quáng. Client A có thể giữ khóa quá hạn; sau đó B nhận khóa mới; cuối cùng A xóa nhầm khóa của B. Cần so sánh token sở hữu trước khi xóa, trong **một thao tác nguyên tử**:
+Do not blindly release the lock with `DEL lock:job:daily`. Client A could hold the lock past expiration; B then acquires a new lock; finally A accidentally deletes B's lock. You must compare the ownership token before deleting, in **a single atomic operation**:
 
 ~~~redis
 EVAL "
@@ -336,83 +336,83 @@ return 0
 " 1 lock:job:daily "request-7f3"
 ~~~
 
-Token nên đủ khó trùng và được tạo riêng cho từng lần chiếm khóa. Cơ chế trên phù hợp để giới thiệu thao tác khóa trên **một Redis instance**; tính đúng đắn của hệ thống phân tán còn phụ thuộc TTL, độ dài công việc, pause của tiến trình, failover và cơ chế bảo vệ tài nguyên đích. Không được xem một khóa Redis đơn lẻ là bảo đảm tuyệt đối rằng công việc chỉ được thực thi đúng một lần.
+Tokens should be sufficiently collision-resistant and uniquely generated per lock acquisition. This mechanism is suitable for introducing locking on **a single Redis instance**; correctness in a distributed system also depends on TTL sizing, job duration, process pauses, failover, and fencing/protection on the target resource. A single Redis key must never be treated as an absolute guarantee that a job executes exactly once.
 
-## 12. Những giới hạn khác phải tách riêng với atomicity
+## 12. Other Boundaries That Must Be Separated from Atomicity
 
-### 12.1. Một lệnh không đồng nghĩa dữ liệu đã bền vững
+### 12.1. One Command Does Not Mean Data Is Durable
 
-Redis thường xác nhận lệnh sau khi đã thực thi trên server hiện tại. Việc ghi xuống RDB/AOF và truyền sang replica là các cơ chế khác, phụ thuộc cấu hình và trạng thái hệ thống.
+Redis typically acknowledges a command after executing it on the current server. Writing to RDB/AOF and replicating to replicas are separate mechanisms, depending on configuration and system state.
 
-| Thuộc tính | Câu hỏi cần đặt | Ví dụ |
+| Property | Question to Ask | Example |
 |---|---|---|
-| **Atomicity** | Client khác có thể thấy trạng thái dở dang không? | `INCR` tăng bộ đếm trọn một lần |
-| **Isolation của nhóm lệnh** | Có lệnh khác xen vào giữa các lệnh trong nhóm không? | `MULTI/EXEC` ngăn xen ngang khi `EXEC` chạy |
-| **Durability** | Ghi đã tồn tại an toàn sau crash/khởi động lại chưa? | Phụ thuộc AOF/RDB, chính sách fsync |
-| **Replication/failover** | Replica đã nhận ghi và lần chuyển primary có giữ ghi đó không? | Sao chép Redis thường bất đồng bộ |
-| **Ràng buộc nghiệp vụ** | Dữ liệu có luôn tuân theo quy tắc ứng dụng không? | `DECR` vẫn cho phép tồn kho âm nếu thiếu kiểm tra |
+| **Atomicity** | Can other clients see an intermediate state? | `INCR` increments a counter cleanly in one step |
+| **Command-group isolation** | Can other commands interleave between commands in the group? | `MULTI/EXEC` prevents interleaving while `EXEC` runs |
+| **Durability** | Does the write survive a crash/restart safely? | Depends on AOF/RDB and fsync policies |
+| **Replication/failover** | Have replicas received the write and will a primary promotion retain it? | Redis replication is typically asynchronous |
+| **Business invariants** | Does data always obey application rules? | `DECR` still allows negative inventory if checks are missing |
 
-`WAIT` có thể giúp chờ replica xác nhận đã nhận các bản ghi trước đó, nhưng bản thân nó không biến Redis thành hệ thống đồng thuận nhất quán mạnh, cũng không tự bảo đảm dữ liệu đã được ghi bền hoặc không thể mất khi failover.
+`WAIT` can wait for replicas to acknowledge receiving prior writes, yet it neither turns Redis into a strongly consistent consensus system nor guarantees every replica has durably fsynced to disk or cannot lose data during failover.
 
-### 12.2. Redis Cluster không có giao dịch xuyên mọi shard
+### 12.2. Redis Cluster Has No Transactions Across Arbitrary Shards
 
-Trên Redis Cluster, các khóa được phân phối theo **hash slot**. Các lệnh nhiều khóa, `MULTI/EXEC` và Lua script phải tuân theo ràng buộc slot/định tuyến; thường các khóa có liên quan cần cùng một slot nếu muốn thao tác nguyên tử trên chúng.
+In Redis Cluster, keys are distributed across **hash slots**. Multi-key commands, `MULTI/EXEC`, and Lua scripts must obey slot/routing rules; typically related keys must share the same slot to operate on them atomically.
 
-Ví dụ, hai khóa có cùng hash tag:
+For example, two keys sharing a hash tag:
 
 ~~~text
 stock:{sku-42}
 reserved:{sku-42}
 ~~~
 
-Phần `{sku-42}` giúp chúng được tính vào cùng một slot. Điều này cho phép thiết kế nhóm thao tác có liên quan trên cùng shard khi đáp ứng các quy tắc của Redis Cluster. Nó **không** tạo ra giao dịch nguyên tử giữa các shard khác nhau, cũng không bảo đảm commit đồng thời với một database bên ngoài.
+The `{sku-42}` part ensures both keys map to the same slot. This enables designing related operation groups on the same shard when Redis Cluster rules are met. It **does not** create atomic transactions across different shards, nor does it guarantee simultaneous commits with an external database.
 
-### 12.3. Đọc nhiều lần không nhất thiết là một snapshot
+### 12.3. Multiple Reads Are Not Necessarily a Snapshot
 
-Giả sử báo cáo đọc `GET total:orders` lúc 10:00:00 rồi `GET total:revenue` lúc 10:00:01. Mỗi `GET` là nguyên tử, nhưng hai giá trị có thể phản ánh các thời điểm khác nhau. Tương tự, một chuỗi lần gọi `SCAN` không tạo snapshot bất biến khi khóa đang được thêm/xóa trong quá trình duyệt.
+Suppose a report reads `GET total:orders` at 10:00:00 and then `GET total:revenue` at 10:00:01. Each `GET` is atomic, yet the two values may reflect different points in time. Similarly, a sequence of `SCAN` calls does not produce an immutable snapshot when keys are added or deleted during traversal.
 
-Nếu cần đọc nhất quán nhiều khóa trên cùng Redis server, có thể xem xét một lệnh nhiều khóa phù hợp, `MULTI/EXEC` hoặc Lua tùy ngữ nghĩa; cần xác định chính xác “nhất quán” theo yêu cầu nghiệp vụ.
+If you need a consistent multi-key read on the same Redis server, consider an appropriate multi-key command, `MULTI/EXEC`, or Lua depending on semantics; define precisely what "consistent" means for the business requirement.
 
-### 12.4. TTL và eviction có thể thay đổi dữ liệu giữa các lệnh
+### 12.4. TTL and Eviction Can Change Data Between Commands
 
-Giữa lần `GET` và lần `SET`, khóa có thể hết hạn hoặc bị loại bỏ vì chính sách giới hạn bộ nhớ (*eviction*). Không nên xây dựng quyết định quan trọng dựa trên dữ liệu đọc trước đó mà không xác thực lại tại thời điểm ghi. Đây là thêm một lý do để ưu tiên thao tác điều kiện nguyên tử hoặc `WATCH`.
+Between a `GET` and a `SET`, a key may expire or be evicted due to memory-limit policies (*eviction*). Important decisions should not rely on previously read data without revalidating at write time. This is another reason to prefer atomic conditional operations or `WATCH`.
 
-## 13. Chọn công cụ theo bài toán
+## 13. Choosing the Right Tool for the Problem
 
-| Bài toán | Giải pháp ưu tiên | Điều kiện và giới hạn |
+| Problem | Preferred Solution | Conditions and Limitations |
 |---|---|---|
-| Tăng bộ đếm, sửa một field, thêm phần tử | Lệnh tích hợp sẵn (`INCR`, `HINCRBY`, `SADD`, …) | Ngắn, rõ ngữ nghĩa, không có vòng đọc–ghi phía client |
-| Ghi cache và TTL cùng lúc | `SET ... EX/PX` | Một khóa, một lệnh |
-| Chạy nhiều ghi liên tiếp, không cần quyết định theo kết quả trung gian | `MULTI/EXEC` | Không bị xen ngang lúc `EXEC`, không rollback khi lỗi runtime |
-| Đọc, kiểm tra rồi ghi với mức cạnh tranh vừa | `WATCH` + `MULTI/EXEC` + retry | Cùng connection; phải xử lý hủy giao dịch và giới hạn retry |
-| Điều kiện và cập nhật ngắn, cần một lượt thực thi | Lua `EVAL` hoặc Redis Function | Logic chạy trên server; tránh script dài; không rollback |
-| Gửi nhiều lệnh nhanh, không yêu cầu nhóm nguyên tử | Pipelining | Giảm RTT, không thay thế transaction |
-| Phối hợp nhiều Redis shard hoặc Redis với SQL/API | Thiết kế giao dịch/phối hợp ở tầng hệ thống | Cần xử lý xung đột, retry, idempotency, bù trừ tùy nghiệp vụ |
+| Increment counter, edit a field, add an element | Built-in commands (`INCR`, `HINCRBY`, `SADD`, …) | Concise, clear semantics, no client-side read-write cycle |
+| Write cache entry and TTL together | `SET ... EX/PX` | Single key, single command |
+| Run consecutive writes without branching on intermediate results | `MULTI/EXEC` | No interleaving during `EXEC`; no rollback on runtime errors |
+| Read, check, then write under moderate contention | `WATCH` + `MULTI/EXEC` + retry | Same connection; must handle aborted transactions and limit retries |
+| Short check-and-update needing a single execution turn | Lua `EVAL` or Redis Function | Logic runs on server; avoid long scripts; no rollback |
+| Send many commands quickly without needing an atomic group | Pipelining | Reduces RTT, does not replace transactions |
+| Coordinate multiple Redis shards or Redis with SQL/APIs | Application-level coordination/transaction design | Must handle conflicts, retries, idempotency, and compensation as needed |
 
-Quy tắc ra quyết định đơn giản: **nếu Redis đã có một lệnh biểu diễn trọn thay đổi, dùng lệnh đó trước**. Chỉ khi nghiệp vụ yêu cầu điều kiện hoặc nhiều thao tác mới cần cơ chế bổ sung.
+A simple rule of thumb: **if Redis already has a single command expressing the entire mutation, use that command first**. Only when business logic requires conditions or multiple operations should you reach for additional mechanisms.
 
-## 14. Thực hành kiểm chứng
+## 14. Verification Exercises
 
-Các ví dụ dưới đây có thể chạy trên Redis cục bộ với `redis-cli`. Dùng khóa thử riêng để tránh ảnh hưởng dữ liệu khác.
+The examples below can be run on a local Redis instance using `redis-cli`. Use dedicated test keys to avoid affecting other data.
 
-### Bài tập A: Kiểm tra bộ đếm nguyên tử
+### Exercise A: Testing an Atomic Counter
 
-Khởi tạo:
+Initialize:
 
 ~~~redis
 SET lab:counter 0
 ~~~
 
-Mở hai terminal, mỗi terminal chạy nhiều lần `INCR lab:counter` (có thể dùng một script client gửi 100 lệnh). Nếu A gửi 100 lệnh và B gửi 100 lệnh, sau khi tất cả hoàn tất:
+Open two terminals and run `INCR lab:counter` many times concurrently in each (you can use a client script sending 100 commands). If A sends 100 commands and B sends 100 commands, after all complete:
 
 ~~~redis
 GET lab:counter
 # "200"
 ~~~
 
-Giải thích vì sao cùng một giá trị khởi đầu nhưng các lệnh `INCR` không làm mất cập nhật.
+Explain why starting from the same initial value does not cause `INCR` commands to lose updates.
 
-### Bài tập B: Tạo tình huống tranh chấp với `WATCH`
+### Exercise B: Creating a Race Scenario with `WATCH`
 
 Terminal A:
 
@@ -430,32 +430,32 @@ DECR lab:stock
 # (integer) 0
 ~~~
 
-Quay về terminal A:
+Return to Terminal A:
 
 ~~~redis
 MULTI
 DECR lab:stock
 EXEC
-# (nil): giao dịch bị hủy do khóa đã thay đổi
+# (nil): transaction aborted because the key changed
 GET lab:stock
 # "0"
 ~~~
 
-Điểm cần quan sát: `EXEC` bị hủy vì thay đổi xảy ra sau `WATCH`; vì vậy `lab:stock` không xuống `-1`. Trong sản phẩm thực tế, ứng dụng cần xử lý trường hợp nil và thử lại hoặc kết thúc theo kết quả kiểm tra mới.
+What to observe: `EXEC` was aborted because a mutation occurred after `WATCH`; therefore `lab:stock` did not drop to `-1`. In production systems, the application must handle the nil result and retry or terminate based on the new check.
 
-### Bài tập C: So sánh TTL hai cách ghi
+### Exercise C: Comparing Two Ways of Setting TTL
 
 ~~~redis
 SET lab:cache "value" EX 30
 TTL lab:cache
-# Số giây còn lại, trong khoảng 0..30 nếu chưa hết hạn
+# Remaining seconds, within 0..30 if not yet expired
 ~~~
 
-Thảo luận: nếu tách thành `SET` rồi `EXPIRE` và ứng dụng mất kết nối giữa hai lệnh, điều gì có thể xảy ra? Tại sao một lệnh `SET ... EX` loại bỏ được khoảng trống này?
+Discuss: if split into `SET` then `EXPIRE` and the application loses connectivity between the two commands, what can happen? Why does a single `SET ... EX` eliminate this gap?
 
-### Bài tập D: Kiểm tra lỗi runtime trong transaction
+### Exercise D: Checking Runtime Errors Inside a Transaction
 
-Chạy ví dụ `MULTI/EXEC` tại phần 7, rồi kiểm tra:
+Run the `MULTI/EXEC` example from Section 7, then inspect:
 
 ~~~redis
 GET demo:a
@@ -463,18 +463,18 @@ GET demo:b
 TYPE demo:kind
 ~~~
 
-Hai khóa `demo:a`, `demo:b` vẫn được tạo dù `LPUSH` bị lỗi. Từ đó giải thích vì sao không được giả định `EXEC` có rollback.
+Both `demo:a` and `demo:b` were created even though `LPUSH` errored. Use this to explain why you must never assume `EXEC` rolls back on error.
 
-## 15. Ghi nhớ khi thiết kế hệ thống
+## 15. Takeaways for System Design
 
-Lệnh nguyên tử chỉ giải quyết sự xen ngang **bên trong một thao tác Redis trên một server**. Các vấn đề thường xuất hiện tại ranh giới: giữa `GET` và `SET`, giữa ghi giá trị và gán TTL, giữa kiểm tra tồn kho và giảm tồn kho, giữa primary và replica, hoặc giữa Redis và hệ thống khác.
+Atomic commands only prevent interleaving **inside a single Redis operation on one server**. Bugs usually appear at boundaries: between `GET` and `SET`, between writing a value and assigning a TTL, between checking stock and decrementing stock, between primary and replica, or between Redis and another system.
 
-Khi đánh giá một thiết kế, hãy tự hỏi:
+When evaluating a design, ask yourself:
 
-1. **Ranh giới nguyên tử thực sự nằm ở đâu?** Một lệnh, một lần `EXEC`, một Lua script hay chỉ là nhiều lời gọi trong Java?
-2. **Có client khác thay đổi dữ liệu giữa lúc đọc và lúc ghi không?** Nếu có, cần lệnh điều kiện, `WATCH` hoặc Lua.
-3. **Nếu lệnh giữa nhóm thất bại thì trạng thái còn hợp lệ không?** `MULTI/EXEC` và Lua không cấp rollback tự động.
-4. **Nếu server crash hoặc failover thì bảo đảm cần giữ là gì?** Atomicity của lệnh khác với durability và replication.
-5. **Nếu dữ liệu nằm trên nhiều shard hoặc hệ thống thì cơ chế phối hợp ở đâu?** Redis không tự bảo đảm một transaction xuyên các hệ thống.
+1. **Where does the actual atomicity boundary lie?** One command, one `EXEC`, one Lua script, or just separate calls in Java?
+2. **Can another client alter the data between reading and writing?** If so, you need conditional commands, `WATCH`, or Lua.
+3. **If a command mid-group fails, is the resulting state still valid?** `MULTI/EXEC` and Lua do not provide automatic rollback.
+4. **If the server crashes or fails over, what guarantees must hold?** Command atomicity differs from durability and replication.
+5. **If data spans multiple shards or systems, where does coordination live?** Redis does not automatically guarantee a transaction across systems.
 
-Hiểu đúng những ranh giới này giúp tránh lỗi lost update, tồn kho âm, khóa không có TTL và các giả định nhất quán sai khi xây dựng ứng dụng Java với Redis.
+Understanding these boundaries accurately helps prevent lost updates, negative inventory, keys missing TTLs, and false consistency assumptions when building Java applications with Redis.

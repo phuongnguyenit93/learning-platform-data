@@ -1,10 +1,10 @@
-# ZRANK, ZREVRANK và cách xác định vị trí trong Redis Sorted Set
+# ZRANK, ZREVRANK, and Determining Position in Redis Sorted Set
 
-## 1. Tại sao cần xác định vị trí của một member?
+## 1. Why Do We Need to Determine a Member's Position?
 
-Trong Redis, **Sorted Set (ZSet)** lưu các phần tử (*member*) duy nhất, mỗi phần tử gắn với một **score** kiểu số. Redis duy trì thứ tự theo score, nên cấu trúc này rất phù hợp để xây dựng bảng xếp hạng, hàng đợi ưu tiên, danh sách theo thời gian, chỉ số phân vị theo thứ tự hoặc tập dữ liệu cần lấy top-N.
+In Redis, **Sorted Set (ZSet)** stores unique elements (*members*), each attached to a numeric **score**. Redis maintains ordering by score, making this structure ideal for leaderboards, priority queues, chronological lists, ordinal percentile indices, or top-N datasets.
 
-Ví dụ, một hệ thống trò chơi lưu điểm:
+For example, a game system stores scores:
 
 ```text
 Key: game:season:2026:leaderboard
@@ -16,73 +16,73 @@ carol        120
 dave          75
 ```
 
-Ứng dụng Java có thể biết điểm của `alice` qua `ZSCORE`. Nhưng khi giao diện hỏi “Alice đang đứng thứ mấy?”, ta cần **vị trí** của member trong thứ tự Sorted Set. Redis cung cấp trực tiếp hai lệnh:
+A Java application can read `alice`'s score via `ZSCORE`. But when the UI asks "What place is Alice in?", we need the member's **position** in the Sorted Set order. Redis provides two direct commands:
 
-- **`ZRANK key member`:** vị trí trong thứ tự **score tăng dần**.
-- **`ZREVRANK key member`:** vị trí trong thứ tự **score giảm dần**.
+- **`ZRANK key member`:** position in **ascending score** order.
+- **`ZREVRANK key member`:** position in **descending score** order.
 
-Bài học thuộc chương **Sorted Set** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, kết nối kiến thức thiết kế key, TTL, cache, giao dịch, Redis Cluster và Java client. Sau bài này, bạn sẽ biết cách đổi vị trí kỹ thuật 0-based thành thứ hạng nghiệp vụ, xử lý hòa điểm, hiển thị top-N và tránh sai lệch khi dữ liệu thay đổi đồng thời.
+This lesson belongs to the **Sorted Set** chapter of module `DATABASE_ENGINE_KEY_VALUE_REDIS`, connecting key design, TTL, caching, transactions, Redis Cluster, and Java clients. After this lesson, you will know how to convert 0-based technical positions into business ranks, handle tied scores, display top-N, and avoid inconsistencies under concurrent updates.
 
-### Mục tiêu
+### Objectives
 
-1. Phân biệt score, member, **rank** và **reverse rank**.
-2. Dự đoán thứ tự khi score bằng nhau, bao gồm quy tắc so sánh member.
-3. Hiểu lệnh trả gì khi key/member không tồn tại hoặc sai kiểu dữ liệu.
-4. Dùng `ZADD`, `ZSCORE`, `ZCARD`, `ZRANGE`, `ZRANK` và `ZREVRANK` để lập leaderboard.
-5. Phân biệt thứ hạng duy nhất theo vị trí với xếp hạng cùng hạng khi hòa điểm.
-6. Áp dụng trong Java với Lettuce, quan tâm đến atomicity, giới hạn tải và khả năng mở rộng.
+1. Distinguish score, member, **rank**, and **reverse rank**.
+2. Predict ordering when scores are equal, including member comparison rules.
+3. Understand what commands return when the key/member does not exist or has the wrong data type.
+4. Use `ZADD`, `ZSCORE`, `ZCARD`, `ZRANGE`, `ZRANK`, and `ZREVRANK` to build a leaderboard.
+5. Distinguish unique positional rank from tied ranks on score ties.
+6. Apply in Java with Lettuce, paying attention to atomicity, load limits, and scalability.
 
-## 2. Cấu trúc Sorted Set: score không phải rank
+## 2. Sorted Set Structure: Score Is Not Rank
 
-Một Sorted Set chứa các cặp `(member, score)`. **Member là duy nhất trong một key**, nhưng các member khác nhau **có thể có cùng score**. Khi gọi `ZADD` cho một member đã tồn tại, Redis cập nhật score của member ấy thay vì thêm một bản sao.
+A Sorted Set holds `(member, score)` pairs. **Members are unique within a key**, while different members **can share the same score**. Calling `ZADD` for an existing member updates that member's score instead of adding a duplicate.
 
-Ví dụ:
+Example:
 
 ```redis
 ZADD game:season:2026:leaderboard 120 alice 90 bob 120 carol 75 dave
 ```
 
-Redis sắp xếp tăng dần theo **score**, và khi nhiều member có score bằng nhau, sắp xếp theo **thứ tự từ điển của byte member** (*binary lexicographical order*). Vì `alice` đứng trước `carol` khi so sánh byte, thứ tự tăng dần là:
+Redis sorts ascending by **score**, and when multiple members have equal scores, sorts by **binary lexicographical order** of member bytes. Since `alice` comes before `carol` in byte comparison, the ascending order is:
 
-| Chỉ số 0-based | Member | Score |
+| 0-based Index | Member | Score |
 |---:|---|---:|
 | 0 | `dave` | 75 |
 | 1 | `bob` | 90 |
 | 2 | `alice` | 120 |
 | 3 | `carol` | 120 |
 
-Khi đảo thứ tự toàn bộ tập, Redis đảo cả phần hòa điểm. Thứ tự giảm dần là:
+When reversing the entire set's order, Redis also reverses ties. The descending order is:
 
-| Chỉ số 0-based | Member | Score |
+| 0-based Index | Member | Score |
 |---:|---|---:|
 | 0 | `carol` | 120 |
 | 1 | `alice` | 120 |
 | 2 | `bob` | 90 |
 | 3 | `dave` | 75 |
 
-**Vị trí** (*position*) ở đây là vị trí của member trong **một thứ tự toàn phần**, chứ không chỉ là điểm số. Mặc dù `alice` và `carol` có cùng score, mỗi người vẫn chiếm một vị trí khác nhau vì Redis dùng member để phá hòa.
+**Position** here is the member's position in a **total ordering**, not merely its score. Even though `alice` and `carol` share the same score, each occupies a distinct position because Redis uses members to break ties.
 
-### 2.1. Score, vị trí và thứ hạng trên giao diện
+### 2.1. Score, Position, and UI Rank
 
-| Khái niệm | Ví dụ `alice` | Giải thích |
+| Concept | Example `alice` | Explanation |
 |---|---|---|
-| Score | 120 | Dữ liệu số được lưu cùng member |
-| `ZRANK` | 2 | Vị trí theo score tăng dần, bắt đầu từ 0 |
-| `ZREVRANK` | 1 | Vị trí theo score giảm dần, bắt đầu từ 0 |
-| Vị trí giao diện giảm dần | 2 | `ZREVRANK + 1` |
-| Thứ hạng hòa điểm (*competition rank*) | 1 | Cùng hạng với mọi member có score 120; cần tính riêng |
+| Score | 120 | Numeric value stored alongside the member |
+| `ZRANK` | 2 | Position in ascending score order, starting from 0 |
+| `ZREVRANK` | 1 | Position in descending score order, starting from 0 |
+| Descending UI position | 2 | `ZREVRANK + 1` |
+| Tied rank (*competition rank*) | 1 | Shared rank for every member with score 120; must be computed separately |
 
-Lỗi thường gặp là tưởng `ZREVRANK` tự trả “hạng nhất = 1”. Thực tế **hạng nhất có reverse rank bằng 0**. Nếu sản phẩm hiển thị hạng theo số tự nhiên, ứng dụng phải cộng 1 và chỉ thực hiện khi member có tồn tại.
+A common mistake is thinking `ZREVRANK` automatically returns "first place = 1". In reality, **first place has reverse rank 0**. If a product displays 1-based ranks, the application must add 1 and only do so when the member exists.
 
-## 3. Cú pháp và giá trị trả về
+## 3. Syntax and Return Values
 
-### 3.1. ZRANK: vị trí tăng dần
+### 3.1. ZRANK: Ascending Position
 
 ```text
 ZRANK key member [WITHSCORE]
 ```
 
-`ZRANK` trả **số nguyên** là chỉ số của member trong thứ tự từ score thấp nhất đến cao nhất. Member có score thấp nhất có rank `0`; member cuối cùng có rank `ZCARD(key) - 1` nếu key không rỗng.
+`ZRANK` returns an **integer** representing the member's index from lowest to highest score. The lowest-scoring member has rank `0`; the last member has rank `ZCARD(key) - 1` when the key is non-empty.
 
 ```redis
 ZRANK game:season:2026:leaderboard dave
@@ -91,15 +91,15 @@ ZRANK game:season:2026:leaderboard alice
 ZRANK game:season:2026:leaderboard carol
 ```
 
-Kết quả lần lượt: `0`, `1`, `2`, `3`. Nếu score thể hiện “thời gian hoàn thành” và **thấp hơn là tốt hơn**, `ZRANK` có thể được dùng trực tiếp để tìm người về sớm nhất theo thứ tự tăng.
+The results are `0`, `1`, `2`, `3`. If scores represent "completion time" where **lower is better**, `ZRANK` can be used directly to find who finished earliest in ascending order.
 
-### 3.2. ZREVRANK: vị trí giảm dần
+### 3.2. ZREVRANK: Descending Position
 
 ```text
 ZREVRANK key member [WITHSCORE]
 ```
 
-`ZREVRANK` trả chỉ số của member khi duyệt Sorted Set từ **score cao nhất đến thấp nhất**. Với cùng dữ liệu:
+`ZREVRANK` returns the member's index when scanning the Sorted Set from **highest to lowest score**. With the same data:
 
 ```redis
 ZREVRANK game:season:2026:leaderboard carol
@@ -108,41 +108,41 @@ ZREVRANK game:season:2026:leaderboard bob
 ZREVRANK game:season:2026:leaderboard dave
 ```
 
-Kết quả lần lượt: `0`, `1`, `2`, `3`. Đây là lựa chọn phổ biến khi **điểm cao hơn nghĩa là vị trí tốt hơn**.
+The results are `0`, `1`, `2`, `3`. This is the standard choice when **higher score means better standing**.
 
-**Không nhầm:** chữ `REV` hoặc `REVRANK` đảo chiều của **toàn bộ thứ tự**, bao gồm quy tắc so sánh member khi các score bằng nhau. Không phải chỉ đổi dấu score, cũng không phải giữ nguyên thứ tự tên trong nhóm hòa điểm.
+**Do not confuse:** `REV` or `REVRANK` reverses the **entire ordering**, including member comparison on tied scores. It does not negate scores, nor does it preserve ascending name order within a tied group.
 
-### 3.3. Tùy chọn WITHSCORE
+### 3.3. The WITHSCORE Option
 
-Từ **Redis 7.2**, `ZRANK` và `ZREVRANK` hỗ trợ tùy chọn `WITHSCORE` để trả **cả vị trí và score** trong một lệnh:
+Starting in **Redis 7.2**, `ZRANK` and `ZREVRANK` support `WITHSCORE` to return **both position and score** in one command:
 
 ```redis
 ZRANK game:season:2026:leaderboard alice WITHSCORE
 ZREVRANK game:season:2026:leaderboard alice WITHSCORE
 ```
 
-Về mặt logic, kết quả là cặp `[rank, score]`; trong ví dụ, lần lượt là `[2, 120]` và `[1, 120]`. Cách biểu diễn chi tiết (array, số, chuỗi score và kiểu Java) tùy RESP2/RESP3 và client, vì vậy nên dùng API hoặc parser có hiểu cấu trúc phản hồi thay vì cắt chuỗi terminal.
+Logically, the result is the pair `[rank, score]`; in the example, `[2, 120]` and `[1, 120]`, respectively. Exact wire representation (array, numeric type, score string, and Java type) depends on RESP2/RESP3 and the client, so use an API or parser that understands structured replies rather than splitting terminal text.
 
-Nếu Redis server **chưa hỗ trợ `WITHSCORE`**, ứng dụng có thể gọi riêng `ZRANK`/`ZREVRANK` và `ZSCORE`. Tuy nhiên, giữa hai lệnh, score/rank có thể đã thay đổi nếu có client khác cập nhật. Với dữ liệu yêu cầu hai kết quả thuộc **cùng một trạng thái**, hãy nâng phiên bản phù hợp hoặc dùng một Lua script/Redis Function ngắn trên cùng key.
+If your Redis server **does not support `WITHSCORE` yet**, the application can call `ZRANK`/`ZREVRANK` and `ZSCORE` separately. However, between the two commands, the score/rank may change if another client updates the set. When both results must come from the **same state**, upgrade to a supporting version or use a short Lua script/Redis Function on that key.
 
-### 3.4. Độ phức tạp
+### 3.4. Complexity
 
-Theo mô hình dữ liệu Redis, `ZRANK` và `ZREVRANK` có độ phức tạp thời gian **O(log N)**, với `N` là số member trong Sorted Set. Chúng tra cứu vị trí dựa trên cấu trúc có thứ tự; không cần `ZRANGE key 0 -1` rồi tìm phần tử ở Java.
+Under Redis's data model, `ZRANK` and `ZREVRANK` have **O(log N)** time complexity, where `N` is the number of members in the Sorted Set. They locate position using the ordered internal structure without requiring `ZRANGE key 0 -1` followed by a scan in Java.
 
-**O(log N)** không có nghĩa độ trễ cố định bất kể môi trường. Response time còn phụ thuộc network, tải CPU, số lượng lệnh đồng thời, Redis Cluster topology, GC ở Java và kích thước dữ liệu liên quan đến workload.
+**O(log N)** does not imply constant latency regardless of environment. Response time still depends on network, CPU load, concurrent command volume, Redis Cluster topology, Java GC, and workload data sizes.
 
-## 4. Member hoặc key không tồn tại: null khác số 0
+## 4. Non-Existent Member or Key: Null Differs from 0
 
-Xét bốn tình huống:
+Consider four cases:
 
-| Trạng thái Redis | `ZRANK key member` | `ZREVRANK key member` |
+| Redis State | `ZRANK key member` | `ZREVRANK key member` |
 |---|---|---|
-| Sorted Set có member được hỏi | Số nguyên không âm | Số nguyên không âm |
-| Sorted Set có nhưng **thiếu member** | Null reply | Null reply |
-| **Key Sorted Set không tồn tại** | Null reply | Null reply |
-| Key tồn tại nhưng là String, List, Hash… | Lỗi `WRONGTYPE` | Lỗi `WRONGTYPE` |
+| Sorted Set contains the queried member | Non-negative integer | Non-negative integer |
+| Sorted Set exists but **member is absent** | Null reply | Null reply |
+| **Sorted Set key does not exist** | Null reply | Null reply |
+| Key exists as String, List, Hash… | `WRONGTYPE` error | `WRONGTYPE` error |
 
-Ví dụ:
+Example:
 
 ```redis
 ZRANK game:season:2026:leaderboard unknown-user
@@ -151,9 +151,9 @@ ZRANK game:season:2026:missing alice
 ZREVRANK game:season:2026:missing alice
 ```
 
-Cả bốn phản hồi đều là **null**, không phải `0`. Số `0` nghĩa là member đang ở đầu thứ tự của lệnh được gọi. Redis không dùng `-1` làm mã đặc biệt cho trường hợp thiếu ở hai lệnh này; nếu Java wrapper dùng `-1` làm sentinel, đó là quy ước **riêng của ứng dụng**.
+All four replies are **null**, not `0`. A `0` means the member is at the front of the command's ordering. Redis does not use `-1` as a special missing code in these two commands; if a Java wrapper uses `-1` as a sentinel, that is an **application-specific convention**.
 
-Nếu phải biết “key thiếu” hay “key có nhưng member thiếu”, có thể dùng:
+If you need to know whether "the key is missing" vs. "the key exists but the member is missing", you can run:
 
 ```redis
 TYPE game:season:2026:leaderboard
@@ -162,19 +162,19 @@ ZCARD game:season:2026:leaderboard
 ZSCORE game:season:2026:leaderboard unknown-user
 ```
 
-Nhưng cần hiểu:
+Keep in mind:
 
-- `TYPE` cho biết `zset` hoặc `none`, cũng có thể là kiểu khác.
-- `EXISTS` chỉ kiểm tra **key**, không kiểm tra member.
-- `ZCARD` trả `0` nếu key Sorted Set không tồn tại, không chứng minh một ZSet rỗng đang được lưu.
-- `ZSCORE` trả null khi thiếu member hoặc key, giống các lệnh rank về điểm này.
-- Các lệnh riêng biệt có thể nhìn thấy **những thời điểm khác nhau**; Redis không tự coi toàn bộ chuỗi đọc này là snapshot nguyên tử.
+- `TYPE` reports `zset` or `none`, or another type.
+- `EXISTS` checks only the **key**, not the member.
+- `ZCARD` returns `0` if the Sorted Set key does not exist, so it does not prove an empty ZSet is stored.
+- `ZSCORE` returns null when either the member or key is missing, matching the rank commands in this regard.
+- Separate commands may observe **different moments in time**; Redis does not treat this sequence of reads as an atomic snapshot.
 
-Redis thường xóa luôn key Sorted Set khi phần tử cuối bị xóa, nên đừng thiết kế “key zset rỗng nhưng vẫn tồn tại” làm trạng thái nghiệp vụ cần lưu bằng thao tác thông thường. Nếu cần marker “bảng xếp hạng đã tạo nhưng chưa có ai”, dùng key metadata riêng hoặc nguồn dữ liệu chính.
+Redis normally deletes the Sorted Set key when the last element is removed, so do not design business state around an "empty but existing zset key" via regular commands. If you need a marker for "leaderboard created with no players yet", use a separate metadata key or the primary database.
 
-## 5. Đọc trực tiếp bằng redis-cli
+## 5. Reading Directly with redis-cli
 
-Để có kết quả tái hiện được, dùng namespace `lab:rank:` dành riêng cho bài tập:
+For reproducible results, use the exercise-only namespace `lab:rank:`:
 
 ```bash
 redis-cli DEL lab:rank:board
@@ -190,52 +190,52 @@ redis-cli ZCARD lab:rank:board
 redis-cli ZSCORE lab:rank:board alice
 ```
 
-Kết quả dự kiến:
+Expected results:
 
-| Lệnh | Kết quả | Giải thích |
+| Command | Result | Explanation |
 |---|---|---|
-| `ZRANK ... dave` | `0` | Score thấp nhất |
-| `ZRANK ... alice` | `2` | Sau dave và bob theo chiều tăng |
-| `ZREVRANK ... carol` | `0` | Cao nhất và đứng sau alice trong thứ tự tăng ở nhóm hòa |
-| `ZREVRANK ... alice` | `1` | Cao thứ hai trong thứ tự giảm theo member |
-| `ZRANK ... missing` | `(nil)` | Member không tồn tại |
-| `ZCARD ...` | `4` | Có bốn member |
-| `ZSCORE ... alice` | score `120` | Giá trị score, **không phải vị trí** |
+| `ZRANK ... dave` | `0` | Lowest score |
+| `ZRANK ... alice` | `2` | After dave and bob in ascending order |
+| `ZREVRANK ... carol` | `0` | Highest score and after alice in ascending tie order |
+| `ZREVRANK ... alice` | `1` | Second in descending member order |
+| `ZRANK ... missing` | `(nil)` | Member does not exist |
+| `ZCARD ...` | `4` | Four members |
+| `ZSCORE ... alice` | score `120` | Score value, **not position** |
 
-Lệnh `--no-raw` giúp quan sát kiểu phản hồi rõ hơn khi debug `redis-cli`:
+The `--no-raw` flag helps show reply types clearly when debugging in `redis-cli`:
 
 ```bash
 redis-cli --no-raw ZRANK lab:rank:board alice
 redis-cli --no-raw ZRANK lab:rank:board missing
 ```
 
-Không dựa vào khoảng trắng hay dấu ngoặc của đầu ra CLI để suy luận kiểu dữ liệu khi tích hợp qua client: giao thức RESP có Integer, Null và các dạng Aggregate khác nhau.
+Do not rely on whitespace or parentheses in CLI text output to infer data types when integrating via a client: RESP distinguishes Integer, Null, and Aggregate types.
 
-## 6. Chuyển rank 0-based sang thứ hạng hiển thị 1-based
+## 6. Converting 0-Based Rank to 1-Based Display Rank
 
-Giả sử bảng điểm **cao là tốt**. Yêu cầu UI: “Alice đứng thứ mấy?”
+Suppose **higher score is better**. UI requirement: "What rank is Alice?"
 
 \[
 \text{displayPosition} =
 \begin{cases}
-\text{ZREVRANK}(key, member) + 1,&\text{nếu member tồn tại}\\
-\text{không xếp hạng},&\text{nếu nhận null}
+\text{ZREVRANK}(key, member) + 1,&\text{if member exists}\\
+\text{unranked},&\text{if null is returned}
 \end{cases}
 \]
 
-Ví dụ `ZREVRANK lab:rank:board alice` trả `1`, giao diện hiển thị **vị trí 2**. `ZREVRANK lab:rank:board missing` trả null nên giao diện hiển thị “Chưa xếp hạng”, **không** hiển thị “hạng 1”.
+For example, `ZREVRANK lab:rank:board alice` returns `1`, so the UI shows **position 2**. `ZREVRANK lab:rank:board missing` returns null, so the UI shows "Unranked", **not** "rank 1".
 
-Nếu điểm **thấp là tốt**, ví dụ thời gian chạy đua tính bằng mili-giây, dùng:
+If **lower score is better**, such as race finish times in milliseconds, use:
 
 \[
 \text{displayPosition} = \text{ZRANK}(key, member) + 1
 \]
 
-cho các member tồn tại. Số thứ tự hiển thị luôn phụ thuộc vào **quy tắc tốt/xấu của score trong nghiệp vụ**, không mặc định mọi ZSet đều phải dùng `ZREVRANK`.
+for existing members. Display rank always depends on the **business rule for better/worse scores**; do not assume every ZSet uses `ZREVRANK`.
 
-### 6.1. Khi cần hiển thị thứ hạng bằng tiếng Việt
+### 6.1. Defining Rank Semantics Clearly in Responses
 
-Một API có thể định nghĩa:
+An API might define:
 
 ```json
 {
@@ -247,16 +247,16 @@ Một API có thể định nghĩa:
 }
 ```
 
-Quy ước `rankKind: "ordinal"` nói rằng mỗi member có **một vị trí riêng**, kể cả hòa score. Đặt quy ước rõ ràng giúp frontend, database và backend Java không diễn giải hai người cùng điểm thành hai hạng nhất khi dữ liệu Redis thực sự phân biệt vị trí của họ.
+Specifying `rankKind: "ordinal"` indicates each member has **a unique position**, even on tied scores. Clear conventions prevent the frontend, database, and Java backend from interpreting two equal-score users as two first-place winners when Redis actually assigns distinct positions.
 
-## 7. Score bằng nhau: quy tắc phá hòa là gì?
+## 7. Equal Scores: What Is the Tie-Breaker Rule?
 
-Trong Redis Sorted Set, thứ tự khi score bằng nhau là **thứ tự từ điển nhị phân của member**:
+In a Redis Sorted Set, order when scores are equal is the **binary lexicographical order of members**:
 
-- Theo chiều **tăng** (`ZRANK`): member có giá trị byte nhỏ hơn đứng trước.
-- Theo chiều **giảm** (`ZREVRANK`): thứ tự từ điển nhị phân được đảo ngược.
+- **Ascending** (`ZRANK`): the member with smaller byte values comes first.
+- **Descending** (`ZREVRANK`): binary lexicographical order is reversed.
 
-Ví dụ:
+Example:
 
 ```redis
 ZADD lab:rank:tie 100 user:a 100 user:b 100 user:c
@@ -264,119 +264,119 @@ ZRANGE lab:rank:tie 0 -1 WITHSCORES
 ZRANGE lab:rank:tie 0 -1 REV WITHSCORES
 ```
 
-Với cùng score 100:
+With the same score 100:
 
 ```text
-Tăng: user:a, user:b, user:c
-Giảm: user:c, user:b, user:a
+Ascending:  user:a, user:b, user:c
+Descending: user:c, user:b, user:a
 ```
 
-Quy tắc so sánh này không tự tính theo ngôn ngữ con người hay chuẩn locale. Chữ hoa, chữ thường, dấu tiếng Việt và byte Unicode/UTF-8 có thể dẫn đến thứ tự khác thứ tự người dùng mong đợi. Bởi vậy:
+This comparison rule does not follow human languages or locale rules. Uppercase, lowercase, Vietnamese diacritics, and Unicode/UTF-8 bytes can sort differently from user expectations. Therefore:
 
-1. Dùng **member ID ổn định** thay vì tên hiển thị để tránh đổi thứ hạng khi người dùng đổi tên.
-2. Chuẩn hóa cách tạo member giữa các service/serializer; không để ứng dụng A ghi một dạng Unicode, ứng dụng B đọc dạng khác.
-3. Nếu cần phá hòa theo thời gian đạt điểm hoặc quy tắc ưu tiên nghiệp vụ, **không dựa ngầm** vào thứ tự byte của user ID.
+1. Use **stable member IDs** rather than display names so ranks do not shift when a user renames themselves.
+2. Standardize member serialization across services; do not let service A write one Unicode normalization form while service B reads another.
+3. If ties must break by achievement time or a business priority rule, **do not rely implicitly** on user ID byte order.
 
-### 7.1. Redis rank không đồng nghĩa đồng hạng
+### 7.1. Redis Rank Does Not Mean Shared Tied Ranks
 
-Trong thể thao hoặc bảng điểm, khi hai người cùng 120 điểm, sản phẩm có thể muốn cả hai cùng **hạng 1**, người tiếp theo 90 điểm là **hạng 3**. Đây là *competition ranking* (kiểu 1, 1, 3), khác với thứ tự 1, 2, 3, 4 mà `ZREVRANK + 1` tạo ra.
+In sports or scoreboards, when two players share 120 points, the product may want both at **rank 1**, and the next player at 90 points at **rank 3**. This is *competition ranking* (1, 1, 3), different from the 1, 2, 3, 4 sequence produced by `ZREVRANK + 1`.
 
-Với ví dụ `alice=120`, `carol=120`, `bob=90`, `dave=75`:
+With `alice=120`, `carol=120`, `bob=90`, `dave=75`:
 
-| Member | Score | Vị trí ordinal theo ZREVRANK + 1 | Competition rank |
+| Member | Score | Ordinal Position via ZREVRANK + 1 | Competition Rank |
 |---|---:|---:|---:|
 | carol | 120 | 1 | 1 |
 | alice | 120 | 2 | 1 |
 | bob | 90 | 3 | 3 |
 | dave | 75 | 4 | 4 |
 
-Đừng gọi `ZREVRANK` rồi chỉ “gộp hiển thị” các hạng bằng cách đoán từ rank; nếu sản phẩm cần **hạng chia sẻ**, phải dùng một phép tính khác.
+Do not call `ZREVRANK` and merely "merge display ranks" by guessing from ordinal rank; if the product needs **shared ranks**, use a different calculation.
 
-### 7.2. Tính competition rank từ số người có điểm cao hơn
+### 7.2. Computing Competition Rank from the Count of Higher Scores
 
-Với **score càng cao càng tốt**, công thức là:
+When **higher score is better**, the formula is:
 
 \[
 \operatorname{competitionRank}(m)
 = 1 + \#\{x: score(x) > score(m)\}
 \]
 
-Ở Redis, với score của `alice` là 120:
+In Redis, given `alice`'s score of 120:
 
 ```redis
 ZCOUNT lab:rank:board (120 +inf
 ```
 
-Ký hiệu `(120` nghĩa là **cận dưới loại trừ 120**; `+inf` là vô cực dương. Kết quả là số member có score **lớn hơn 120**, tức `0`, nên competition rank của alice và carol đều bằng `1`.
+`(120` means **exclusive lower bound 120**; `+inf` is positive infinity. The result is the number of members with score **strictly greater than 120**, which is `0`, so both alice and carol get competition rank `1`.
 
-Với bob có score 90:
+For bob with score 90:
 
 ```redis
 ZCOUNT lab:rank:board (90 +inf
 ```
 
-Kết quả `2` vì alice và carol cao điểm hơn bob; bob có competition rank `3`.
+The result is `2` because alice and carol scored higher than bob; bob gets competition rank `3`.
 
-Nếu muốn áp dụng cho một member bất kỳ:
+To apply this to any member:
 
-1. Gọi `ZSCORE key member` để lấy score, hoặc kiểm tra member có tồn tại.
-2. Đếm số member có score cao hơn bằng `ZCOUNT key (score +inf`.
-3. Cộng 1, chuyển thành số hạng nghiệp vụ.
+1. Call `ZSCORE key member` to get the score, or check whether the member exists.
+2. Count higher-scoring members with `ZCOUNT key (score +inf`.
+3. Add 1 to obtain the business rank.
 
-**Lưu ý race condition:** hai lệnh `ZSCORE` và `ZCOUNT` có thể nhìn thấy hai trạng thái khác nhau khi có client cập nhật bảng. Với yêu cầu kết quả nhất quán tại cùng thời điểm, dùng script ngắn trên cùng Redis key hoặc thiết kế đọc snapshot.
+**Race condition note:** two separate calls `ZSCORE` and `ZCOUNT` can observe different states if clients are updating the board. When both reads must reflect the same point in time, use a short script on that Redis key or design a snapshot read.
 
-### 7.3. Competition rank, dense rank và ordinal rank
+### 7.3. Competition Rank, Dense Rank, and Ordinal Rank
 
-Ba kiểu xếp hạng phổ biến:
+Three common ranking styles:
 
-| Kiểu | Score 120, 120, 90, 75 | Cách hiểu |
+| Style | Scores 120, 120, 90, 75 | Interpretation |
 |---|---|---|
-| **Ordinal / vị trí duy nhất** | 1, 2, 3, 4 | Có phá hòa bằng member; tương ứng `ZREVRANK + 1` |
-| **Competition** | 1, 1, 3, 4 | Hòa điểm cùng hạng, hạng tiếp theo có khoảng trống |
-| **Dense** | 1, 1, 2, 3 | Hòa điểm cùng hạng, hạng tiếp theo không có khoảng trống |
+| **Ordinal / unique position** | 1, 2, 3, 4 | Breaks ties by member; matches `ZREVRANK + 1` |
+| **Competition** | 1, 1, 3, 4 | Tied scores share a rank, next rank has a gap |
+| **Dense** | 1, 1, 2, 3 | Tied scores share a rank, next rank has no gap |
 
-Redis `ZRANK`/`ZREVRANK` trả **ordinal vị trí**, không trực tiếp trả dense rank. Muốn tính dense rank cần biết số **giá trị score khác nhau** cao hơn score hiện tại; Redis ZSet không cung cấp một lệnh `ZDENSERANK` tương đương. Có thể dùng cấu trúc dữ liệu phụ hoặc tổng hợp theo workload, nhưng cần đồng bộ đúng khi score cập nhật và member bị xóa.
+Redis `ZRANK`/`ZREVRANK` return **ordinal position**, not dense rank directly. Computing dense rank requires knowing the number of **distinct score values** higher than the current score; Redis ZSet has no built-in `ZDENSERANK` command. You can maintain an auxiliary data structure or aggregate per workload, carefully keeping it synchronized when scores update or members are removed.
 
-## 8. ZRANK, ZREVRANK, ZRANGE và ZCARD phối hợp ra sao?
+## 8. How ZRANK, ZREVRANK, ZRANGE, and ZCARD Work Together
 
-| Nhu cầu | Lệnh | Điểm cần lưu ý |
+| Need | Command | Important Note |
 |---|---|---|
-| Xem vị trí tăng dần của một member | `ZRANK key member` | 0-based, thấp trước |
-| Xem vị trí giảm dần của một member | `ZREVRANK key member` | 0-based, cao trước |
-| Lấy score của một member | `ZSCORE key member` | Không phải rank |
-| Đếm tổng số member | `ZCARD key` | Trả 0 nếu key không có |
-| Lấy nhóm thấp nhất | `ZRANGE key 0 9 WITHSCORES` | Từ rank 0 đến 9 theo chiều tăng |
-| Lấy top 10 điểm cao nhất | `ZRANGE key 0 9 REV WITHSCORES` | Cú pháp thống nhất từ Redis 6.2 |
-| Lấy member từ vị trí 11 đến 20 theo điểm cao | `ZRANGE key 10 19 REV WITHSCORES` | Chỉ số vẫn 0-based |
-| Số member có score cao hơn score s | `ZCOUNT key (s +inf` | Cận dưới loại trừ; phục vụ competition rank |
-| Số member có score thấp hơn score s | `ZCOUNT key -inf (s` | Dùng khi score nhỏ tốt hơn |
+| Get a member's ascending position | `ZRANK key member` | 0-based, lowest first |
+| Get a member's descending position | `ZREVRANK key member` | 0-based, highest first |
+| Get a member's score | `ZSCORE key member` | Not rank |
+| Count total members | `ZCARD key` | Returns 0 if key is absent |
+| Get lowest group | `ZRANGE key 0 9 WITHSCORES` | Ranks 0 to 9 ascending |
+| Get top 10 highest scores | `ZRANGE key 0 9 REV WITHSCORES` | Unified syntax since Redis 6.2 |
+| Get members ranked 11 to 20 by high score | `ZRANGE key 10 19 REV WITHSCORES` | Indices remain 0-based |
+| Count members with score higher than s | `ZCOUNT key (s +inf` | Exclusive lower bound; useful for competition rank |
+| Count members with score lower than s | `ZCOUNT key -inf (s` | Used when smaller score is better |
 
-### 8.1. Tính hai vị trí khi dữ liệu không thay đổi
+### 8.1. Relating Both Positions When Data Does Not Change
 
-Với `N = ZCARD(key)`, nếu member có mặt và tập **không đổi**:
+Given `N = ZCARD(key)`, if the member exists and the set **does not change**:
 
 \[
 \operatorname{ZRANK}(m)
 + \operatorname{ZREVRANK}(m) = N - 1
 \]
 
-Hay:
+Or:
 
 \[
 \operatorname{ZREVRANK}(m) = N - 1 - \operatorname{ZRANK}(m)
 \]
 
-Ví dụ `N = 4`, alice có `ZRANK = 2` nên `ZREVRANK = 4 - 1 - 2 = 1`.
+For instance, with `N = 4`, alice has `ZRANK = 2`, so `ZREVRANK = 4 - 1 - 2 = 1`.
 
-Đây chỉ là **đẳng thức cho một trạng thái Sorted Set xác định**. Nếu Java gọi `ZCARD`, sau đó client khác `ZADD` hoặc `ZREM`, rồi Java gọi `ZRANK`, kết quả có thể không còn thỏa công thức vì hai lệnh quan sát các thời điểm khác nhau. Khi đã có `ZREVRANK`, thường nên gọi **trực tiếp** thay vì tự tính từ nhiều request.
+This identity holds only for a **single fixed Sorted Set state**. If Java calls `ZCARD`, another client executes `ZADD` or `ZREM`, and then Java calls `ZRANK`, the formula may no longer hold because the two commands observed different states. Since `ZREVRANK` exists, prefer calling it **directly** rather than deriving it across multiple requests.
 
-### 8.2. Lấy top-N
+### 8.2. Getting Top-N
 
 ```bash
 redis-cli ZRANGE lab:rank:board 0 2 REV WITHSCORES
 ```
 
-Với dữ liệu bốn người, kết quả logic:
+With the four-player dataset, the logical output is:
 
 ```text
 carol 120
@@ -384,26 +384,26 @@ alice 120
 bob    90
 ```
 
-Lệnh `ZRANGE` trả **danh sách member** (và score nếu yêu cầu), không kèm một trường rank tự động cho mỗi member. Khi hiển thị trang đầu 0–2, ứng dụng có thể gán vị trí 1, 2, 3 theo thứ tự. Với trang thứ hai bắt đầu từ offset `10`, vị trí hiển thị bắt đầu từ `11`. Nhưng đây vẫn là ordinal rank; nếu muốn đồng hạng, phải tính ranking riêng.
+`ZRANGE` returns a **list of members** (and scores if requested), without an explicit rank field per member. When displaying page 0–2, the application can assign display positions 1, 2, 3 sequentially. For a second page starting at offset `10`, display positions start at `11`. Still, that is ordinal rank; if tied ranks are required, compute them separately.
 
-Các lệnh `ZREVRANGE` và `ZRANGEBYSCORE` vẫn xuất hiện trong code cũ, nhưng từ Redis 6.2, cú pháp `ZRANGE` có các tùy chọn như `REV` và `BYSCORE` giúp thống nhất nhiều trường hợp. Khi dùng server cũ, kiểm tra tính năng được hỗ trợ theo release.
+Legacy commands `ZREVRANGE` and `ZRANGEBYSCORE` still appear in older codebases, while from Redis 6.2 onward `ZRANGE` with `REV` and `BYSCORE` unifies many cases. On older servers, verify supported features for that release.
 
-### 8.3. Lấy các member lân cận một người
+### 8.3. Getting Neighbors Around a User
 
-Ví dụ người dùng muốn xem “hai người ngay trên và ngay dưới tôi”:
+For example, a user wants to see "two players immediately above and below me":
 
-1. Gọi `ZREVRANK key alice` → vị trí 1.
-2. Xác định đoạn `start = max(0, rank - 2)`, `stop = rank + 2`.
-3. Gọi `ZRANGE key start stop REV WITHSCORES`.
-4. Chuyển chỉ số sang 1-based khi hiển thị.
+1. Call `ZREVRANK key alice` → position 1.
+2. Compute bounds `start = max(0, rank - 2)`, `stop = rank + 2`.
+3. Call `ZRANGE key start stop REV WITHSCORES`.
+4. Convert indices to 1-based for display.
 
-Với dữ liệu nhỏ, thao tác đơn giản. Tuy nhiên, **hai lệnh riêng** có thể gặp race nếu điểm của các member cập nhật ở giữa. Nếu tính chính xác của cửa sổ lân cận quan trọng, dùng Lua script/Redis Function ngắn để lấy rank và cửa sổ trong cùng lần thực thi, hoặc định nghĩa rõ dữ liệu hiển thị chỉ mang tính gần thời gian thực.
+For small datasets, this is simple. However, **two separate commands** can race if scores update in between. If strict consistency of the neighbor window matters, use a short Lua script/Redis Function to fetch the rank and window in one execution, or explicitly treat the view as near-real-time.
 
-## 9. Score thay đổi thì rank thay đổi thế nào?
+## 9. How Do Ranks Change When Scores Change?
 
-`ZADD` có thể sửa score của member đã có. `ZINCRBY` cộng thêm vào score hiện tại. Mỗi khi score thay đổi, thứ tự được cập nhật trong Sorted Set và rank có thể thay đổi dù member không bị xóa hay thêm.
+`ZADD` can update an existing member's score. `ZINCRBY` adds to the current score. Whenever a score changes, ordering updates inside the Sorted Set and ranks can shift even without adding or deleting members.
 
-Giả sử bob đang có 90 điểm, thấp hơn alice/carol:
+Suppose bob currently has 90 points, below alice/carol:
 
 ```redis
 ZREVRANK lab:rank:board bob
@@ -412,20 +412,20 @@ ZREVRANK lab:rank:board bob
 ZSCORE lab:rank:board bob
 ```
 
-Trước cập nhật, bob có reverse rank `2` (vị trí hiển thị 3). Sau khi đạt 150, bob đứng đầu và reverse rank là `0`; score mới là 150. Hạng của **những member khác** cũng có thể bị thay đổi dù score của họ không đổi.
+Before the update, bob's reverse rank is `2` (display position 3). After reaching 150, bob moves to first place with reverse rank `0`; the new score is 150. **Other members' ranks** can also change even though their own scores stayed fixed.
 
-Với `ZINCRBY`:
+With `ZINCRBY`:
 
 ```redis
 ZINCRBY lab:rank:board 10 alice
 ZREVRANK lab:rank:board alice
 ```
 
-Vì alice từ 120 lên 130, trong dữ liệu đã có bob 150, alice 130, carol 120, dave 75: alice có reverse rank 1.
+Since alice rises from 120 to 130, given bob 150, alice 130, carol 120, dave 75: alice's reverse rank becomes 1.
 
-**Kết luận:** rank là một **thuộc tính suy ra từ toàn bộ tập** tại thời điểm truy vấn, không phải một field cố định lưu riêng cho mỗi người. Nếu cache rank theo user, phải có chiến lược invalidation vì một cập nhật score của người khác cũng có thể thay đổi rank của user ấy.
+**Conclusion:** rank is a **derived property of the entire set** at query time, not a static field stored per player. If you cache ranks per user, plan invalidation carefully because another player's score update can invalidate this user's cached rank.
 
-### 9.1. Khi member bị thêm hoặc xóa
+### 9.1. When Members Are Added or Removed
 
 ```redis
 ZADD lab:rank:board 200 erin
@@ -433,40 +433,40 @@ ZREM lab:rank:board dave
 ZCARD lab:rank:board
 ```
 
-Thêm một người điểm cao có thể đẩy các thứ hạng giảm dần phía sau xuống một bậc; xóa một member có thể kéo các vị trí khác lên. `ZREM` trên member không tồn tại trả 0; `ZREVRANK` của member đó sau khi bị xóa trả null. Khi ZSet không còn member, Redis xóa key; cần xử lý trường hợp null tương ứng.
+Adding a high-scoring player shifts descending ranks behind them down by one; deleting a member shifts others up. `ZREM` on a missing member returns 0; `ZREVRANK` for a deleted member returns null. When a ZSet has no members left, Redis removes the key; handle null accordingly.
 
-## 10. Race condition và tính nguyên tử của việc đọc rank
+## 10. Race Conditions and Atomicity of Rank Reads
 
-Mỗi lệnh `ZRANK`/`ZREVRANK` được thực thi nguyên tử với trạng thái key tại lúc server xử lý lệnh. Nhưng chuỗi nhiều lệnh không mặc nhiên tạo ra snapshot:
+Each `ZRANK`/`ZREVRANK` command executes atomically against the key's state when processed on the server. However, a sequence of multiple commands does not automatically form a snapshot:
 
 ```text
-Thời gian        Client A                         Client B
+Time            Client A                         Client B
 t1              ZREVRANK board alice -> 1
 t2                                               ZADD board 300 zed
 t3              ZCARD board -> 5
-t4              Hiển thị rank=1, N=5
+t4              Displays rank=1, N=5
 ```
 
-Ở thời điểm t3, alice có thể đã dịch từ reverse rank 1 sang 2, nhưng A vẫn giữ rank cũ. Không có Redis bug; hai quan sát được thực hiện ở hai thời điểm khác nhau.
+By time t3, alice may have shifted from reverse rank 1 to 2, while A still holds the stale rank. This is not a Redis bug; the two observations occurred at two different times.
 
-### 10.1. Cách xử lý theo mức yêu cầu
+### 10.1. Choosing Handling by Requirement Level
 
-| Yêu cầu | Cách xử lý hợp lý |
+| Requirement | Reasonable Approach |
 |---|---|
-| Hiển thị leaderboard gần thời gian thực, chấp nhận vài mili-giây lệch | Gọi lệnh riêng, chấp nhận kết quả thay đổi |
-| Cần **rank + score cùng lúc** | `ZREVRANK key member WITHSCORE` khi server hỗ trợ |
-| Cần **rank + tập lân cận** trên cùng snapshot | Script ngắn dùng `ZREVRANK` và `ZRANGE REV` trong cùng lần thực thi |
-| Cần kết quả lịch sử tại mốc thời gian cụ thể | Tạo snapshot hoặc bảng xếp hạng theo phiên bản/thời gian |
-| Cần thay đổi score theo điều kiện nghiệp vụ | Dùng lệnh nguyên tử phù hợp, script hoặc optimistic transaction, kèm idempotency |
+| Near-real-time leaderboard where a few milliseconds of drift is fine | Separate commands, accepting changing results |
+| Need **rank + score together** | `ZREVRANK key member WITHSCORE` if server supports it |
+| Need **rank + neighbor window** on the same snapshot | Short script calling `ZREVRANK` and `ZRANGE REV` in one execution |
+| Need historical results at a specific point in time | Create snapshots or versioned/period leaderboards |
+| Need conditional score changes | Atomic commands, scripts, or optimistic transactions with idempotency |
 
-### 10.2. Ví dụ Lua đọc rank và cửa sổ lân cận
+### 10.2. Lua Example Reading Rank and Neighbor Window
 
-Script này trả mã trạng thái, rank 0-based và danh sách member/score quanh member. Nó chỉ hoạt động trên **một key**, phù hợp Redis Cluster khi key thuộc một primary:
+This script returns a status code, 0-based rank, and the surrounding member/score list. It operates on **a single key**, which works in Redis Cluster since the key belongs to one primary:
 
 ```lua
 -- KEYS[1] = Sorted Set key
--- ARGV[1] = member cần tìm
--- ARGV[2] = số người lân cận mỗi phía, giới hạn từ 0 đến 10
+-- ARGV[1] = target member
+-- ARGV[2] = radius on each side, bounded from 0 to 10
 local radius = tonumber(ARGV[2])
 if not radius or radius < 0 or radius > 10 or radius % 1 ~= 0 then
     return redis.error_reply('invalid radius')
@@ -474,7 +474,7 @@ end
 
 local rank = redis.call('ZREVRANK', KEYS[1], ARGV[1])
 if rank == false then
-    return {0}  -- Member không có; mã kết quả của ứng dụng
+    return {0}  -- Member absent; application result code
 end
 
 local startIndex = math.max(0, rank - radius)
@@ -486,13 +486,13 @@ local members = redis.call(
 return {1, rank, members}
 ```
 
-Giá trị `rank = 0` trong Lua là **truthy**, vì thế chỉ kiểm tra null reply được Redis Lua biểu diễn bằng `false`, không dùng `if not rank` rồi nhầm 0 thành không tồn tại theo thói quen từ một số ngôn ngữ khác. Kết quả `{0}` là một **quy ước của script**, không phải phản hồi gốc của `ZREVRANK`.
+In Lua, `rank = 0` is **truthy**, so check specifically for the null reply represented in Redis Lua as `false`; never write `if not rank` out of habit from other languages and mistake 0 for absent. Returning `{0}` is an **application script convention**, not a native `ZREVRANK` reply.
 
-Script không có ghi, nhưng vẫn chiếm thời gian trên luồng xử lý Redis trong lúc thực thi. Giới hạn `radius <= 10` để tránh yêu cầu trả quá nhiều phần tử và không dùng các script quét toàn bộ ZSet trên hệ thống đang chịu tải.
+Although the script does not write, it still occupies the Redis execution thread while running. Cap `radius <= 10` to avoid huge responses and never run full-ZSet scanning scripts on a loaded production server.
 
-### 10.3. Trường hợp cần competition rank nhất quán
+### 10.3. Consistent Competition Rank
 
-Nếu cần đồng hạng theo score, có thể đưa `ZSCORE` và `ZCOUNT` vào một script đọc:
+When shared tie ranks are needed, combine `ZSCORE` and `ZCOUNT` in a single read script:
 
 ```lua
 local score = redis.call('ZSCORE', KEYS[1], ARGV[1])
@@ -503,46 +503,46 @@ local higher = redis.call('ZCOUNT', KEYS[1], '(' .. score, '+inf')
 return higher + 1
 ```
 
-Script đọc score và đếm số member cao điểm hơn trong **một trạng thái nhất quán trên Redis server**, tránh khoảng trống giữa hai request. Mẫu giả định score hữu hạn thông thường và giá trị do `ZSCORE` trả có thể dùng làm biên điểm; nếu hệ thống cho phép score vô cực hoặc những định dạng đặc biệt, cần thử và xử lý riêng. Nếu yêu cầu dense rank, cách này **không** cho kết quả dense rank.
+The script reads the score and counts higher-scoring members against **one consistent server state**, avoiding the gap between two requests. This pattern assumes ordinary finite scores whose `ZSCORE` string can serve as a bound; if infinite scores or special formats are allowed, test and handle them separately. If dense rank is required, this approach does **not** compute dense rank.
 
-## 11. Dùng Sorted Set cho các nghiệp vụ khác nhau
+## 11. Using Sorted Set for Different Use Cases
 
-### 11.1. Leaderboard theo điểm
+### 11.1. Score-Based Leaderboard
 
 ```text
 Key: leaderboard:{season-2026}:global
-Member: userId ổn định
-Score: điểm tích lũy
-Thứ tự: giảm dần -> ZREVRANK
+Member: stable userId
+Score: cumulative points
+Order: descending -> ZREVRANK
 ```
 
-Những quyết định cần có: điểm hòa xử lý thế nào, điểm có thể âm không, thứ hạng cập nhật tức thời hay theo chu kỳ, key có hết hạn sau mùa giải hay không, và quyền sửa score của người dùng được kiểm soát ra sao.
+Design decisions to settle: how ties are displayed, whether scores can go negative, real-time vs. periodic updates, post-season key expiration, and authorization on score updates.
 
-### 11.2. Bảng chạy đua theo thời gian
+### 11.2. Time-Based Race Standings
 
 ```text
 Key: race:2026-11-29:finish-time
 Member: runnerId
-Score: thời gian hoàn thành tính bằng milli-giây
-Thứ tự: tăng dần -> ZRANK
+Score: finish time in milliseconds
+Order: ascending -> ZRANK
 ```
 
-Thời gian thấp hơn là tốt hơn. Nếu hai vận động viên hoàn thành cùng số milli-giây, Redis phá hòa bằng member, **không tự xác định** theo thời điểm người đó vượt vạch. Nếu bài toán bắt buộc xác định thứ tự thực bằng timestamp hoặc photo-finish, cần lưu thêm dữ liệu và thiết kế tie-break theo nghiệp vụ.
+Lower time is better. If two runners finish in the exact same millisecond, Redis breaks ties by member, **not automatically** by who crossed the line first. If true finish order requires sub-millisecond timestamps or photo-finish data, store extra fields and implement explicit tie-breaking.
 
-### 11.3. Lịch xử lý ưu tiên hoặc job theo deadline
+### 11.3. Priority or Deadline-Based Job Schedule
 
 ```text
 Key: queue:due:jobs
 Member: jobId
-Score: deadline epoch milli-giây
-Thứ tự: tăng dần -> ZRANK / ZRANGE theo score
+Score: deadline in epoch milliseconds
+Order: ascending -> ZRANK / ZRANGE by score
 ```
 
-`ZRANK` cho biết job hiện đang ở vị trí nào theo deadline, nhưng **không phải lệnh claim/ACK job** và không thay thế cơ chế queue bền vững. Khi nhiều worker xử lý cùng job, cần thiết kế nhận tác vụ nguyên tử, retry, timeout và idempotency. Để lấy job đến hạn, thường cần truy vấn theo **score** hơn là chỉ quan tâm rank.
+`ZRANK` tells you where a job currently sits by deadline, but **is not a claim/ACK command** and does not replace durable queue semantics. When multiple workers process jobs, design atomic claiming, retries, timeouts, and idempotency. To fetch due jobs, querying by **score** is usually more relevant than rank alone.
 
-## 12. Java Lettuce: đọc rank đúng kiểu và xử lý null
+## 12. Java Lettuce: Reading Rank with Proper Types and Null Handling
 
-Với Lettuce và `RedisCommands<String, String>`, các phương thức cơ bản gồm:
+With Lettuce and `RedisCommands<String, String>`, the core methods are:
 
 ```java
 Long lowToHigh = redis.zrank("lab:rank:board", "alice");
@@ -551,11 +551,11 @@ Double score = redis.zscore("lab:rank:board", "alice");
 Long total = redis.zcard("lab:rank:board");
 ```
 
-Thông thường, `zrank` và `zrevrank` trả `Long` hoặc `null`, nên **không unbox sang `long` trước khi kiểm tra null**. `zscore` trả `Double` hoặc null; chú ý giá trị score dạng floating-point, không thay cho thứ hạng.
+Typically `zrank` and `zrevrank` return `Long` or `null`, so **never unbox to `long` before checking null**. `zscore` returns `Double` or null; keep in mind scores are floating-point values, not ranks.
 
-### 12.1. Ví dụ Java chạy trọn vẹn
+### 12.1. Complete Runnable Java Example
 
-Ví dụ giả định ứng dụng đã cài Lettuce tương thích và Redis có tại `127.0.0.1:6379`:
+This example assumes a compatible Lettuce dependency and Redis running at `127.0.0.1:6379`:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -571,7 +571,7 @@ public class SortedSetRankDemo {
             RedisCommands<String, String> redis = connection.sync();
             String key = "lab:java:rank:board";
 
-            redis.del(key);  // Chỉ xóa dữ liệu lab!
+            redis.del(key);  // Delete lab data only!
             redis.zadd(key, 120.0, "alice");
             redis.zadd(key, 90.0, "bob");
             redis.zadd(key, 120.0, "carol");
@@ -579,9 +579,9 @@ public class SortedSetRankDemo {
 
             Long rank = redis.zrevrank(key, "alice");
             if (rank == null) {
-                System.out.println("Alice chưa có trong bảng xếp hạng");
+                System.out.println("Alice is not on the leaderboard yet");
             } else {
-                System.out.println("Vị trí Alice: " + (rank + 1L));
+                System.out.println("Alice position: " + (rank + 1L));
             }
 
             Long unknownRank = redis.zrank(key, "missing");
@@ -606,61 +606,61 @@ public class SortedSetRankDemo {
 }
 ```
 
-Với dữ liệu được tạo, top ba theo score giảm dần lần lượt là carol, alice, bob. Client API `zrevrangeWithScores` có thể giúp đọc top-N mà không cần tự giải mã raw RESP; tên phương thức và kiểu trả về nên được kiểm tra với phiên bản Lettuce thực tế của dự án.
+With the inserted data, the top three in descending score order are carol, alice, bob. Client APIs like `zrevrangeWithScores` read top-N without manually parsing raw RESP; verify exact method names and return types against your project's Lettuce version.
 
-### 12.2. Cẩn thận khi biến null thành số
+### 12.2. Be Careful Turning Null into a Number
 
-**Sai:**
+**Wrong:**
 
 ```java
-long rank = redis.zrevrank(key, member); // NPE nếu Redis trả nil
+long rank = redis.zrevrank(key, member); // NPE if Redis returns nil
 return rank + 1;
 ```
 
-**Đúng hơn:**
+**Better:**
 
 ```java
 Long rank = redis.zrevrank(key, member);
 return rank == null ? null : rank + 1L;
 ```
 
-Ví dụ thứ hai dùng `null` để biểu thị “không có vị trí”; API bên ngoài có thể chọn một kiểu dữ liệu rõ ràng hơn, chẳng hạn `OptionalLong`, `RankResult(found, position, score)` hoặc HTTP 404 tùy nghiệp vụ. Không gộp **Redis timeout/WRONGTYPE/ACL error** thành “chưa xếp hạng”: đây là lỗi hạ tầng/schema khác với member thiếu.
+The second snippet uses `null` to signify "no position"; an external API may use a clearer representation such as `OptionalLong`, `RankResult(found, position, score)`, or HTTP 404 depending on requirements. Never collapse **Redis timeout/WRONGTYPE/ACL errors** into "unranked": those are infrastructure/schema failures, not missing members.
 
-### 12.3. Score, codec và độ chính xác
+### 12.3. Score, Codec, and Precision
 
-Redis Sorted Set lưu score dưới dạng số thực dấu phẩy động 64-bit. Số nguyên trong phạm vi **±2^53** có thể biểu diễn chính xác như score; khi vượt phạm vi này, các số nguyên liên tiếp không phải luôn phân biệt được.
+Redis Sorted Set stores scores as 64-bit floating-point numbers. Integers within **±2^53** can be represented exactly as scores; beyond that range, consecutive integers are not always distinguishable.
 
-Nếu dùng timestamp tính bằng mili-giây, phải kiểm tra phạm vi và quy tắc đồng bộ thời gian giữa các service; nếu dùng tiền hoặc dữ liệu đòi hỏi thập phân chính xác, không mặc định score dạng `double` đáp ứng yêu cầu. Với score sinh từ API Java, hãy từ chối giá trị NaN, kiểm tra miền hợp lệ và thống nhất cách chuẩn hóa dữ liệu.
+If using millisecond timestamps, verify range and clock synchronization across services; if using currency or data requiring exact decimals, do not assume `double` scores satisfy the requirement. For scores originating from Java APIs, reject NaN, validate bounds, and standardize normalization.
 
-Đừng lưu một đại lượng dạng double rồi so sánh kết quả bằng equality tùy tiện trong ứng dụng. Redis quyết định thứ tự theo score đã được lưu; một lỗi làm tròn trước khi gửi có thể khiến hai member đáng lẽ khác điểm lại hòa nhau hoặc thứ tự đảo.
+Do not store double quantities and compare them with arbitrary equality in the application. Redis orders by the stored score; rounding errors before sending can cause two members that ought to differ to tie or swap positions.
 
-## 13. Thiết kế leaderboard lớn: chi phí, hot key và Redis Cluster
+## 13. Designing Large Leaderboards: Cost, Hot Keys, and Redis Cluster
 
-Với nhiều triệu member, `ZRANK`/`ZREVRANK` là lựa chọn đúng để tra vị trí một người: độ phức tạp **O(log N)**, thay vì lấy toàn bộ ZSet rồi tìm tuyến tính ở Java. Nhưng một leaderboard lớn và bị truy cập liên tục vẫn có thể trở thành **big key** hoặc **hot key**.
+With millions of members, `ZRANK`/`ZREVRANK` is the right choice to look up one player's position: **O(log N)** complexity, instead of fetching the whole ZSet and scanning linearly in Java. Still, a large and heavily accessed leaderboard can become a **big key** or **hot key**.
 
-### 13.1. Không tải cả bảng chỉ để lấy vị trí
+### 13.1. Do Not Download the Whole Board Just to Find a Position
 
-**Không nên:**
+**Avoid:**
 
 ```redis
 ZRANGE leaderboard:global 0 -1 REV WITHSCORES
 ```
 
-Nếu có hàng triệu member, một response rất lớn có thể làm tăng Redis CPU/network, buffer client, Java heap và latency của các lệnh khác.
+With millions of members, a huge response drives up Redis CPU/network, client buffers, Java heap usage, and latency for other commands.
 
-**Nên:**
+**Prefer:**
 
-- Lấy vị trí một user bằng `ZREVRANK key userId`.
-- Lấy top-N bằng `ZRANGE key 0 N-1 REV WITHSCORES`, với N có giới hạn.
-- Lấy cửa sổ lân cận một user theo rank rồi `ZRANGE` một đoạn nhỏ.
-- Dùng `ZCARD` khi thật sự cần tổng số member; không tải toàn bộ để đếm.
-- Theo dõi payload trả về và tần suất request theo key; cân nhắc cache top-N ngắn hạn nếu độ trễ dữ liệu cho phép.
+- Get one user's position with `ZREVRANK key userId`.
+- Get top-N with `ZRANGE key 0 N-1 REV WITHSCORES`, keeping N bounded.
+- Get a user's neighbor window by querying rank then `ZRANGE` over a small slice.
+- Use `ZCARD` when you actually need total member count; do not load everything to count.
+- Track response payload sizes and request rates per key; consider short-lived caching of top-N if staleness tolerance allows.
 
-### 13.2. Một Sorted Set nằm trên một hash slot
+### 13.2. One Sorted Set Resides on One Hash Slot
 
-Redis Cluster phân phối **key**, không tự chia phần tử của **một Sorted Set** qua nhiều primary. Mọi thao tác vào cùng key leaderboard thuộc về primary sở hữu hash slot của key đó. Tăng số node không tự chia một leaderboard toàn cục khổng lồ.
+Redis Cluster distributes **keys**, not individual elements of **one Sorted Set** across multiple primaries. All operations on a leaderboard key hit the single primary owning that key's hash slot. Adding cluster nodes does not automatically split one giant global leaderboard.
 
-Nếu cần phân tán, có thể tạo leaderboard theo region, tenant, season hoặc game mode:
+If distribution is needed, create leaderboards per region, tenant, season, or game mode:
 
 ```text
 leaderboard:{season2026}:region:vn
@@ -668,7 +668,7 @@ leaderboard:{season2026}:region:sg
 leaderboard:{season2026}:region:us
 ```
 
-**Cảnh báo thiết kế:** ví dụ trên dùng cùng hash tag `{season2026}` nên các key vẫn rơi vào **cùng slot**. Nếu mục tiêu là trải tải qua các primary, cần chọn hash tag phù hợp với đơn vị phân vùng, chẳng hạn:
+**Design warning:** the keys above share the same hash tag `{season2026}`, so they still land in the **same slot**. If the goal is to spread load across primaries, choose the hash tag to match your partitioning unit, such as:
 
 ```text
 leaderboard:{season2026-vn}:global
@@ -676,24 +676,24 @@ leaderboard:{season2026-sg}:global
 leaderboard:{season2026-us}:global
 ```
 
-Khi chia leaderboard theo vùng, hạng từng vùng tính dễ hơn nhưng **hạng toàn cầu không thể lấy bằng ZREVRANK trên một shard**. Muốn hạng toàn cầu phải tổng hợp hoặc duy trì một chỉ số khác, đồng thời chấp nhận chi phí đồng bộ và nhất quán. Đừng chia key nếu bài toán bắt buộc một bảng xếp hạng toàn cục nhất quán tức thời mà chưa có thiết kế thay thế.
+Partitioning by region makes per-region rank easy, whereas **global rank cannot be fetched via `ZREVRANK` on one shard**. Getting a global rank then requires aggregation or maintaining another index, along with synchronization and consistency costs. Do not split keys if the problem strictly requires a single instant global leaderboard without an alternative design.
 
-### 13.3. Top-N và phân trang dưới cập nhật đồng thời
+### 13.3. Top-N and Pagination Under Concurrent Updates
 
-Giả sử UI tải trang đầu bằng `ZRANGE key 0 9 REV`, rồi trang sau bằng `ZRANGE key 10 19 REV`. Nếu điểm của một người tăng mạnh giữa hai lượt, thứ tự có thể dịch chuyển, dẫn đến member **bị lặp hoặc bị bỏ qua** giữa các trang.
+Suppose the UI loads page 1 via `ZRANGE key 0 9 REV`, then page 2 via `ZRANGE key 10 19 REV`. If a player's score jumps sharply between requests, positions shift and members can be **duplicated or skipped** across pages.
 
-Đó là giới hạn tự nhiên của **offset pagination trên tập có thứ tự động**, không riêng Redis. Nếu cần trải nghiệm ổn định, có thể:
+This is an inherent limitation of **offset pagination on a dynamically ordered set**, not unique to Redis. If a stable experience is required, you can:
 
-- Chốt snapshot leaderboard theo vòng thi/phiên bản.
-- Đưa mốc thời gian cập nhật vào response và chấp nhận eventual consistency có mô tả.
-- Dùng cursor theo score và member với logic tie-break phù hợp, không chỉ dựa vào score nếu có nhiều người hòa điểm.
-- Giới hạn số trang truy cập sâu; theo dõi độ trễ với các truy vấn cửa sổ lớn.
+- Freeze leaderboard snapshots per round or version.
+- Include an updated-at timestamp in the response and document eventual consistency.
+- Use a score-and-member cursor with proper tie-break logic, not score alone when ties occur.
+- Restrict deep pagination; monitor latency on large window queries.
 
-Không giả định `ZSCAN` trả dữ liệu theo thứ tự score: `ZSCAN` dùng để quét theo cursor, không phải lệnh phân trang theo hạng.
+Never assume `ZSCAN` returns entries in score order: `ZSCAN` is for cursor-based iteration, not rank pagination.
 
-## 14. TTL và vòng đời bảng xếp hạng
+## 14. TTL and Leaderboard Lifecycle
 
-Redis TTL thường đặt ở **cấp key Sorted Set**, không tự áp dụng riêng cho từng member. Ví dụ:
+Redis TTL normally applies at the **Sorted Set key level**, not individually per member. Example:
 
 ```redis
 EXPIRE lab:rank:board 3600
@@ -701,36 +701,36 @@ TTL lab:rank:board
 ZREVRANK lab:rank:board alice
 ```
 
-Khi TTL hết, key bị xóa và `ZREVRANK` trả null cho mọi member. Một lệnh `ZADD` thông thường cập nhật member **không tự xóa TTL hiện có** của key; nhưng nếu key đã hết hạn trước khi `ZADD` chạy, Redis tạo một key mới và nó không tự kế thừa TTL đã mất.
+When the TTL expires, the key is deleted and `ZREVRANK` returns null for every member. A normal `ZADD` updating a member **does not clear an existing TTL** on the key; however, if the key already expired before `ZADD` runs, Redis creates a new key that does not inherit the lost TTL.
 
-Đối với leaderboard theo mùa giải:
+For seasonal leaderboards:
 
-1. Đặt tên key có version/season rõ ràng, ví dụ `leaderboard:season:2026`.
-2. Xác định khi nào **ngừng ghi** và bảng được chốt.
-3. Nếu cần audit hay đối soát sau mùa giải, không dùng TTL quá ngắn làm mất dữ liệu nguồn.
-4. Chọn persistence, backup/restore và chiến lược Redis replica theo RPO/RTO.
-5. Có quy trình tái tạo từ nguồn sự kiện/điểm đáng tin cậy nếu Redis chỉ là bộ chỉ số phát sinh.
+1. Name keys with explicit versions/seasons, e.g. `leaderboard:season:2026`.
+2. Define when **writes stop** and the board is finalized.
+3. If post-season auditing or reconciliation is needed, avoid short TTLs that discard source data.
+4. Choose persistence, backup/restore, and Redis replica strategy according to RPO/RTO.
+5. Maintain a rebuild pipeline from a reliable event/score store if Redis is only a derived index.
 
-**Rank không phải bảo đảm bền vững của dữ liệu.** Redis trả thứ hạng đúng theo state hiện có, nhưng dữ liệu có thể thay đổi hoặc bị mất sau sự cố nếu persistence/replication không đáp ứng yêu cầu.
+**Rank does not guarantee data durability.** Redis returns ranks reflecting current in-memory state, which can change or be lost after failures if persistence/replication does not meet requirements.
 
-## 15. Những lỗi phổ biến khi sử dụng ZRANK và ZREVRANK
+## 15. Common Pitfalls When Using ZRANK and ZREVRANK
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Người điểm cao nhất hiển thị “hạng 0” | Dùng trực tiếp rank 0-based | Cộng 1 sau khi kiểm tra khác null |
-| User chưa tham gia lại hiển thị “hạng 1” | Gộp null thành 0 rồi cộng 1 | Phân biệt missing và rank 0 |
-| Hai user cùng điểm nhưng có vị trí khác nhau | Redis phá hòa bằng member | Xác định ordinal/competition/dense rank theo nghiệp vụ |
-| Hòa điểm bị sắp theo chữ hoa/lowercase bất ngờ | So sánh lexicographic theo byte, không theo locale | Dùng member ID ổn định; tie-break tường minh |
-| Score đổi nhưng rank cache không đổi | Rank của user khác cũng bị tác động khi ZADD | Invalidate hoặc TTL cache rank, kiểm tra SLO về độ mới |
-| ZRANK trả null dù user có trong database | Redis key chưa được ghi, đã hết TTL hoặc user bị ZREM | Kiểm tra nguồn dữ liệu, key và TTL |
-| `WRONGTYPE` | Dùng key cho String/Hash/List, không phải Sorted Set | Kiểm tra `TYPE`, namespace và serializer |
-| `ZCARD - 1 - ZRANK` ra kết quả sai | Tập thay đổi giữa các lệnh | Dùng trực tiếp `ZREVRANK` hoặc snapshot |
-| Lệnh WITHSCORE bị từ chối | Redis version không hỗ trợ cú pháp | Kiểm tra Redis version; dùng ZSCORE riêng hoặc script |
-| Trang kết quả có user lặp/thiếu | Offset pagination khi bảng thay đổi | Dùng snapshot hoặc cursor ổn định |
-| Một key leaderboard gây nóng primary | Big/hot key trong Redis Cluster | Giới hạn top-N, cache, đo tải; thiết kế phân vùng khi cần |
-| Thứ hạng kỳ lạ vì điểm quá lớn | Score double mất độ chính xác nguyên lớn | Giới hạn miền score, chuẩn hóa input |
+| Top scorer displays as "rank 0" | Using 0-based rank directly | Add 1 after checking non-null |
+| Unranked user displays as "rank 1" | Coercing null to 0 then adding 1 | Distinguish missing from rank 0 |
+| Two equal-score users show different positions | Redis breaks ties by member bytes | Define ordinal/competition/dense rank per business rules |
+| Ties sort unexpectedly by upper/lowercase | Byte lexicographical order, not locale | Use stable member IDs; explicit tie-breakers |
+| Score changed yet cached rank stayed stale | Other users' `ZADD` updates also affect this user's rank | Invalidate or TTL-bound rank cache; verify freshness SLO |
+| `ZRANK` returns null though user exists in DB | Redis key not written, TTL expired, or user removed with `ZREM` | Inspect source data, key, and TTL |
+| `WRONGTYPE` | Key holds String/Hash/List instead of Sorted Set | Inspect `TYPE`, namespace, and serializer |
+| `ZCARD - 1 - ZRANK` gives wrong result | Set changed between commands | Call `ZREVRANK` directly or use a snapshot |
+| `WITHSCORE` rejected | Redis version does not support option | Check Redis version; call `ZSCORE` separately or use a script |
+| Paginated results duplicate/skip users | Offset pagination while board changes | Use snapshots or stable cursors |
+| One leaderboard key overloads a primary | Big/hot key in Redis Cluster | Limit top-N, cache, measure load; partition when needed |
+| Strange ranking on huge scores | Double score loses precision on large integers | Bound score range and normalize inputs |
 
-### 15.1. Lệnh chẩn đoán trong lab
+### 15.1. Diagnostic Commands in the Lab
 
 ```bash
 redis-cli TYPE lab:rank:board
@@ -745,13 +745,13 @@ redis-cli INFO commandstats
 redis-cli SLOWLOG GET 10
 ```
 
-`INFO commandstats` và `SLOWLOG` hỗ trợ nhìn chi phí theo loại lệnh và lệnh thực thi lâu, nhưng một hot key nhận rất nhiều lệnh `ZREVRANK` nhanh có thể không xuất hiện trong SLOWLOG. Cần phối hợp với metrics ở Java/API, Redis CPU, network, memory, latency p95/p99 và phân bố tải giữa các primary.
+`INFO commandstats` and `SLOWLOG` reveal per-command costs and slow commands, yet a hot key receiving huge volumes of fast `ZREVRANK` calls may never appear in `SLOWLOG`. Combine them with Java/API metrics, Redis CPU, network, memory, p95/p99 latency, and load distribution across primaries.
 
-## 16. Bài thực hành có lời giải
+## 16. Worked Practice Exercises
 
-### Bài 1 — Tính thứ hạng theo cả hai chiều
+### Exercise 1 — Compute Ranks in Both Directions
 
-Chạy:
+Run:
 
 ```redis
 DEL lab:rank:exercise
@@ -762,11 +762,11 @@ ZRANK lab:rank:exercise binh
 ZREVRANK lab:rank:exercise binh
 ```
 
-**Yêu cầu:** lập bảng score, vị trí tăng, vị trí giảm và vị trí hiển thị 1-based cho bốn người.
+**Task:** make a table of score, ascending rank, descending rank, and 1-based display position for all four players.
 
-**Đáp án:** thứ tự tăng là dung(50), anna(70), binh(100), chi(100); thứ tự giảm là chi(100), binh(100), anna(70), dung(50). Vì vậy binh có `ZRANK = 2`, `ZREVRANK = 1` và vị trí giao diện giảm dần là `2`.
+**Answer:** ascending order is dung(50), anna(70), binh(100), chi(100); descending order is chi(100), binh(100), anna(70), dung(50). Thus binh has `ZRANK = 2`, `ZREVRANK = 1`, and descending UI position `2`.
 
-### Bài 2 — Phân biệt vị trí 0 và null
+### Exercise 2 — Distinguish Position 0 from Null
 
 ```redis
 ZRANK lab:rank:exercise dung
@@ -775,11 +775,11 @@ ZREVRANK lab:rank:exercise chi
 ZREVRANK lab:rank:exercise nobody
 ```
 
-**Đáp án:** dung có rank tăng bằng 0; chi có rank giảm bằng 0; nobody trả null theo cả hai chiều. Trong Java, dùng `Long` thay vì unbox sang `long` trước khi kiểm tra null.
+**Answer:** dung has ascending rank 0; chi has descending rank 0; nobody returns null in both directions. In Java, use `Long` rather than unboxing to `long` before checking null.
 
-### Bài 3 — Hòa điểm và competition rank
+### Exercise 3 — Tied Scores and Competition Rank
 
-Với bảng bài 1, hãy tính competition rank khi **score cao là tốt**:
+With Exercise 1's table, compute competition rank when **higher score is better**:
 
 ```redis
 ZCOUNT lab:rank:exercise (100 +inf
@@ -787,9 +787,9 @@ ZCOUNT lab:rank:exercise (70 +inf
 ZCOUNT lab:rank:exercise (50 +inf
 ```
 
-**Đáp án:** binh và chi cùng hạng 1; anna hạng 3; dung hạng 4. Dense rank tương ứng là 1, 1, 2, 3. Giải thích tại sao `ZREVRANK` của binh khác chi dù cùng score.
+**Answer:** binh and chi tie for rank 1; anna is rank 3; dung is rank 4. Dense ranks are 1, 1, 2, 3. Explain why `ZREVRANK` for binh differs from chi despite having the same score.
 
-### Bài 4 — Cập nhật score và vị trí
+### Exercise 4 — Updating Score and Position
 
 ```redis
 ZADD lab:rank:exercise 130 anna
@@ -798,73 +798,73 @@ ZREVRANK lab:rank:exercise chi
 ZCARD lab:rank:exercise
 ```
 
-**Đáp án:** anna trở thành người đứng đầu (reverse rank 0), chi có reverse rank 1, tổng số member vẫn là 4 vì `ZADD` cập nhật member cũ. Tại sao rank chi đổi dù score chi giữ nguyên 100?
+**Answer:** anna becomes first place (reverse rank 0), chi has reverse rank 1, and total members stay 4 because `ZADD` updated an existing member. Why did chi's rank change even though chi's score stayed 100?
 
-### Bài 5 — Hiển thị top 3 và cửa sổ quanh người dùng
+### Exercise 5 — Displaying Top 3 and User Neighbor Window
 
-Lấy top 3 sau khi anna đạt 130 bằng:
+Get the top 3 after anna reaches 130 with:
 
 ```redis
 ZRANGE lab:rank:exercise 0 2 REV WITHSCORES
 ```
 
-Sau đó xác định vị trí của binh bằng `ZREVRANK` rồi lấy một đoạn quanh vị trí của binh. Hãy nêu rủi ro nếu người khác được thêm hoặc đổi score giữa hai lệnh. Khi yêu cầu nhất quán, thử điều chỉnh script ở mục 10.2.
+Then find binh's position using `ZREVRANK` and fetch a slice around binh's position. State the risk if someone else is added or changes score between the two commands. When consistency is required, adapt the script in Section 10.2.
 
-### Bài 6 — Thiết kế REST API leaderboard trong Java
+### Exercise 6 — Designing a Leaderboard REST API in Java
 
-Thiết kế response chứa `userId`, `score`, `position`, `rankKind` và thời điểm cập nhật. Yêu cầu:
+Design a response containing `userId`, `score`, `position`, `rankKind`, and updated timestamp. Requirements:
 
-1. Member chưa tham gia có trạng thái “không xếp hạng”, **không** là position 1.
-2. Có cờ chọn score cao tốt hoặc thấp tốt.
-3. Trả tối đa 20 người trong một trang; không tải toàn bộ ZSet.
-4. Nêu cách xử lý khi Redis timeout và khi user ID không hợp lệ.
-5. Nếu sản phẩm cần cùng hạng khi hòa score, thay đổi cách tính ra sao?
+1. Unranked members have status "unranked", **not** position 1.
+2. Include a flag selecting higher-is-better or lower-is-better scoring.
+3. Return at most 20 entries per page; do not fetch the entire ZSet.
+4. Specify how to handle Redis timeouts and invalid user IDs.
+5. If the product requires shared ranks on ties, how does the calculation change?
 
-**Đáp án định hướng:** dùng `ZRANK`/`ZREVRANK` theo quy tắc điểm, cộng 1 khi khác null; `ZRANGE` có phạm vi; competition rank dùng `ZSCORE` + `ZCOUNT` hoặc script đọc nguyên tử; lỗi Redis tách khỏi member thiếu.
+**Guided answer:** use `ZRANK`/`ZREVRANK` per scoring rule, adding 1 when non-null; bounded `ZRANGE`; competition rank via `ZSCORE` + `ZCOUNT` or an atomic read script; separate Redis errors from missing members.
 
-## 17. Tự kiểm tra kiến thức
+## 17. Knowledge Check
 
-1. `ZRANK` và `ZREVRANK` sắp thứ tự theo chiều nào?
-2. Vì sao member đứng đầu theo `ZREVRANK` có kết quả 0 thay vì 1?
-3. Nếu hai member cùng score, Redis quyết định ai đứng trước bằng cách nào?
-4. `ZREVRANK` cho hai member cùng score có trả cùng một số không? Nếu không, tại sao?
-5. Khi member hoặc key Sorted Set không tồn tại, hai lệnh rank trả gì?
-6. Điều gì xảy ra nếu gọi `ZRANK` trên một key có kiểu Hash?
-7. Tùy chọn `WITHSCORE` của rank có từ dòng phiên bản nào?
-8. Vì sao gọi `ZRANK` rồi `ZSCORE` riêng có thể nhận trạng thái không nhất quán?
-9. Công thức quan hệ giữa `ZRANK`, `ZREVRANK` và `ZCARD` là gì khi tập không đổi?
-10. Khi score cao hơn là tốt hơn, bạn dùng lệnh nào để tính vị trí ordinal?
-11. Khi thời gian hoàn thành thấp hơn là tốt hơn, nên chọn `ZRANK` hay `ZREVRANK`?
-12. Competition rank khác ordinal rank và dense rank như thế nào?
-13. Vì sao `ZCOUNT key (score +inf` hữu ích cho competition rank?
-14. Tại sao một key Sorted Set cực lớn không được tự động trải qua nhiều primary của Redis Cluster?
-15. Vì sao phân trang bằng offset có thể lặp hoặc bỏ sót member khi score đang cập nhật?
-16. Nêu cách Java xử lý rank null mà không xảy ra NullPointerException.
-17. Score được lưu dưới dạng số gì và tại sao cần chú ý giới hạn độ chính xác?
-18. Khi nào nên dùng snapshot hoặc một Lua script thay vì nhiều lệnh đọc tách rời?
+1. What direction do `ZRANK` and `ZREVRANK` sort in?
+2. Why does the top-ranked member under `ZREVRANK` return 0 instead of 1?
+3. If two members share the same score, how does Redis decide who comes first?
+4. Does `ZREVRANK` return the same number for two tied members? If not, why?
+5. When a member or Sorted Set key does not exist, what do both rank commands return?
+6. What happens if you call `ZRANK` on a key of type Hash?
+7. Which Redis version introduced the `WITHSCORE` option for rank commands?
+8. Why can calling `ZRANK` and `ZSCORE` separately observe an inconsistent state?
+9. What is the mathematical relationship between `ZRANK`, `ZREVRANK`, and `ZCARD` on an unchanging set?
+10. When higher score is better, which command computes ordinal position?
+11. When lower completion time is better, should you pick `ZRANK` or `ZREVRANK`?
+12. How does competition rank differ from ordinal rank and dense rank?
+13. Why is `ZCOUNT key (score +inf` useful for competition rank?
+14. Why does a massive Sorted Set key not automatically spread across multiple Redis Cluster primaries?
+15. Why can offset pagination duplicate or skip members while scores are being updated?
+16. Describe how Java handles a null rank without throwing a `NullPointerException`.
+17. What numeric type stores scores, and why must precision limits be considered?
+18. When should you use a snapshot or a Lua script instead of multiple separate read commands?
 
-## 18. Tổng kết
+## 18. Summary
 
-| Nhu cầu | Lệnh/cách tính | Ghi nhớ |
+| Need | Command / Formula | Key Note |
 |---|---|---|
-| Xem vị trí score **thấp nhất trước** | `ZRANK key member` | Số nguyên 0-based |
-| Xem vị trí score **cao nhất trước** | `ZREVRANK key member` | Số nguyên 0-based |
-| Hiển thị hạng 1-based | `rank + 1` | Chỉ cộng khi rank khác null |
-| Lấy cả rank và score (Redis 7.2+) | `ZRANK/ZREVRANK ... WITHSCORE` | Kiểm tra client/RESP và phiên bản |
-| Member hoặc key thiếu | Null reply | Không đồng nhất null với rank 0 |
-| Biết tổng số member | `ZCARD key` | Không tải hết ZSet |
-| Top-N cao nhất | `ZRANGE key 0 N-1 REV WITHSCORES` | Nên có giới hạn N |
-| Hạng **đồng điểm** kiểu competition | `1 + ZCOUNT key (score +inf` | Score cao tốt; cần snapshot nếu đọc qua nhiều lệnh |
-| Vị trí lân cận | `ZREVRANK` + `ZRANGE REV` | Có thể sai lệch giữa hai lần đọc |
-| Cập nhật score | `ZADD`/`ZINCRBY` | Rank các member khác cũng có thể đổi |
+| Position with **lowest score first** | `ZRANK key member` | 0-based integer |
+| Position with **highest score first** | `ZREVRANK key member` | 0-based integer |
+| 1-based display rank | `rank + 1` | Add only when rank is non-null |
+| Fetch both rank and score (Redis 7.2+) | `ZRANK/ZREVRANK ... WITHSCORE` | Check client/RESP and server version |
+| Absent member or key | Null reply | Never equate null with rank 0 |
+| Total member count | `ZCARD key` | Do not download whole ZSet |
+| Top-N highest | `ZRANGE key 0 N-1 REV WITHSCORES` | Bound N |
+| **Competition** tied rank | `1 + ZCOUNT key (score +inf` | Higher score better; snapshot if multi-command |
+| Neighboring positions | `ZREVRANK` + `ZRANGE REV` | Can drift between two reads |
+| Update score | `ZADD`/`ZINCRBY` | Other members' ranks can shift too |
 
-**Nguyên tắc cuối cùng:** `ZRANK` và `ZREVRANK` trả **vị trí của một member theo thứ tự được Redis duy trì**, không phải score hay thứ hạng đồng điểm do nghiệp vụ quy định. Hãy chọn chiều sắp xếp đúng, phân biệt null với 0, hiểu quy tắc phá hòa theo byte, và kiểm soát việc dữ liệu thay đổi giữa các lệnh. Với leaderboard lớn, ưu tiên truy vấn vị trí trực tiếp và chỉ lấy các đoạn cần thiết để giữ độ trễ và bộ nhớ trong giới hạn phù hợp.
+**Final rule:** `ZRANK` and `ZREVRANK` return **a member's position in the ordering maintained by Redis**, not the score or a business-defined tied rank. Pick the right sort direction, distinguish null from 0, understand byte-level tie-breaking, and control concurrent mutations between reads. For large leaderboards, prefer direct position lookups and fetch only needed slices to keep latency and memory within limits.
 
-### Tài liệu tham khảo Redis
+### Redis References
 
-- [ZRANK](https://redis.io/docs/latest/commands/zrank/) — thứ tự tăng dần và tùy chọn `WITHSCORE`.
-- [ZREVRANK](https://redis.io/docs/latest/commands/zrevrank/) — thứ tự giảm dần và trường hợp thiếu member.
-- [ZRANGE](https://redis.io/docs/latest/commands/zrange/) — lấy phạm vi theo thứ tự, `REV` và `WITHSCORES`.
-- [ZADD](https://redis.io/docs/latest/commands/zadd/) và [ZINCRBY](https://redis.io/docs/latest/commands/zincrby/) — cập nhật score.
-- [ZSCORE](https://redis.io/docs/latest/commands/zscore/), [ZCARD](https://redis.io/docs/latest/commands/zcard/) và [ZCOUNT](https://redis.io/docs/latest/commands/zcount/) — score, tổng số member và đếm theo khoảng score.
-- [Redis Sorted Sets](https://redis.io/docs/latest/develop/data-types/sorted-sets/) — mô hình dữ liệu và các cách sử dụng Sorted Set.
+- [ZRANK](https://redis.io/docs/latest/commands/zrank/) — ascending order and the `WITHSCORE` option.
+- [ZREVRANK](https://redis.io/docs/latest/commands/zrevrank/) — descending order and missing member behavior.
+- [ZRANGE](https://redis.io/docs/latest/commands/zrange/) — ordered range reads, `REV`, and `WITHSCORES`.
+- [ZADD](https://redis.io/docs/latest/commands/zadd/) and [ZINCRBY](https://redis.io/docs/latest/commands/zincrby/) — updating scores.
+- [ZSCORE](https://redis.io/docs/latest/commands/zscore/), [ZCARD](https://redis.io/docs/latest/commands/zcard/), and [ZCOUNT](https://redis.io/docs/latest/commands/zcount/) — scores, total cardinality, and score-range counts.
+- [Redis Sorted Sets](https://redis.io/docs/latest/develop/data-types/sorted-sets/) — Sorted Set data model and use cases.

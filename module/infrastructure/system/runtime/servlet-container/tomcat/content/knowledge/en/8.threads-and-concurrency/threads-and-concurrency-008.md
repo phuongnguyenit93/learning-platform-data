@@ -1,23 +1,23 @@
-# Non-blocking Servlet I/O và callback đọc ghi
+# Non-Blocking Servlet I/O and Read/Write Callbacks
 
-Một ứng dụng web có thể xử lý request bất đồng bộ nhưng vẫn bị chặn khi đọc hoặc ghi dữ liệu. Ví dụ, Servlet gọi một dịch vụ xử lý lâu bằng AsyncContext nhưng sau đó dùng ServletInputStream.read() hoặc ServletOutputStream.write() theo cách blocking; thread thực thi vẫn có thể phải chờ client gửi dữ liệu hoặc nhận dữ liệu.
+A web application can process requests asynchronously yet still block when reading or writing data. For instance, a Servlet may call a slow service using `AsyncContext` and then use `ServletInputStream.read()` or `ServletOutputStream.write()` in a blocking manner; the executing thread may still have to wait for the client to send or receive data.
 
-Servlet 3.1 bổ sung **non-blocking I/O** cho request và response thông qua **ReadListener** và **WriteListener**. Container gọi callback khi thao tác đọc hoặc ghi có thể tiến hành mà không chặn thread. Ứng dụng cần kiểm tra trạng thái isReady(), đọc/ghi phần dữ liệu có thể xử lý, rồi trả quyền điều khiển cho container khi phải chờ I/O tiếp theo.
+Servlet 3.1 introduced **non-blocking I/O** for requests and responses via **ReadListener** and **WriteListener**. The container invokes callbacks when a read or write operation can proceed without blocking the thread. The application checks `isReady()`, reads/writes the amount of data it can handle, and returns control to the container when waiting for further I/O.
 
-Non-blocking I/O hữu ích cho upload/download lớn, streaming, proxy và client có tốc độ truyền không ổn định. Tuy nhiên, nó đòi hỏi quản lý trạng thái, buffer và backpressure cẩn thận. Chuyển sang callback không tự động làm logic nghiệp vụ nhanh hơn; nếu callback chạy truy vấn database lâu hoặc giữ dữ liệu không giới hạn trong bộ nhớ, hệ thống vẫn có thể nghẽn.
+Non-blocking I/O is useful for large uploads/downloads, streaming, proxies, and clients with unstable transfer speeds. However, it requires careful management of state, buffers, and backpressure. Switching to callbacks does not automatically make business logic faster; if a callback runs a slow database query or buffers data unboundedly in memory, the system can still bottleneck.
 
-## 1. Phân biệt asynchronous processing và non-blocking I/O
+## 1. Distinguishing Asynchronous Processing from Non-Blocking I/O
 
-Hai khả năng này giải quyết hai phần khác nhau của request lifecycle:
+These two capabilities address different parts of the request lifecycle:
 
-| Cơ chế | Có từ | Mục tiêu | API tiêu biểu |
+| Mechanism | Available Since | Goal | Representative APIs |
 |---|---|---|---|
-| Asynchronous request processing | Servlet 3.0 | Cho phép Servlet nhường thread xử lý request trong khi chờ công việc khác hoàn tất | AsyncContext, startAsync(), dispatch(), complete() |
-| Non-blocking Servlet I/O | Servlet 3.1 | Đọc request body và ghi response body khi I/O sẵn sàng, không chặn thread chờ socket | ReadListener, WriteListener, isReady(), isFinished() |
+| Asynchronous request processing | Servlet 3.0 | Allows a Servlet to yield the request-processing thread while waiting for other work to finish | `AsyncContext`, `startAsync()`, `dispatch()`, `complete()` |
+| Non-blocking Servlet I/O | Servlet 3.1 | Read request body and write response body when I/O is ready, without blocking a thread on the socket | `ReadListener`, `WriteListener`, `isReady()`, `isFinished()` |
 
-AsyncContext không đồng nghĩa với non-blocking I/O. AsyncContext cho phép request tiếp tục tồn tại sau khi phương thức service ban đầu trả về. Nhưng nếu một thread trong tác vụ bất đồng bộ gọi API đọc/ghi blocking, thread đó vẫn bị giữ trong lúc chờ.
+`AsyncContext` is not synonymous with non-blocking I/O. `AsyncContext` allows a request to continue existing after the initial service method returns. But if a thread inside an async task calls blocking read/write APIs, that thread is still held while waiting.
 
-Ngược lại, non-blocking I/O sử dụng callback để xử lý dữ liệu khi stream sẵn sàng. Trong thực tế, ứng dụng thường kết hợp hai cơ chế: bắt đầu async request, đăng ký ReadListener hoặc WriteListener, sau đó hoàn tất request khi đã đọc/xử lý/ghi xong.
+Conversely, non-blocking I/O uses callbacks to process data when the stream is ready. In practice, applications often combine both mechanisms: start an async request, register a `ReadListener` or `WriteListener`, and complete the request once reading/processing/writing has finished.
 
 ~~~mermaid
 flowchart TD
@@ -34,20 +34,20 @@ flowchart TD
     J -->|No| K[complete or dispatch]
 ~~~
 
-Tomcat có thể dùng NIO ở tầng Connector để theo dõi nhiều socket, nhưng điều đó không tự chuyển mọi thao tác ServletInputStream/ServletOutputStream của ứng dụng thành non-blocking. Ứng dụng phải sử dụng đúng API Servlet 3.1.
+Tomcat may use NIO at the Connector layer to monitor many sockets, yet that does not automatically convert all application `ServletInputStream`/`ServletOutputStream` calls to non-blocking. The application must use the proper Servlet 3.1 APIs.
 
-## 2. Điều kiện để dùng non-blocking I/O
+## 2. Requirements to Use Non-Blocking I/O
 
-Non-blocking Servlet I/O chỉ hoạt động trong ngữ cảnh được Servlet specification cho phép, thông thường là sau khi request chuyển sang asynchronous mode hoặc trong một HTTP upgrade connection. Với ứng dụng web thông thường, cần bảo đảm:
+Non-blocking Servlet I/O only works in contexts permitted by the Servlet specification, typically after the request has switched into asynchronous mode or inside an HTTP upgrade connection. For normal web applications, ensure:
 
-1. Servlet hỗ trợ async.
-2. Tất cả Filter trong chuỗi xử lý request cũng cho phép async.
-3. Request đã gọi startAsync() trước khi đăng ký listener.
-4. Listener được đăng ký trên đúng stream và không đăng ký lặp.
-5. Ứng dụng chỉ đọc/ghi khi stream báo sẵn sàng.
-6. Request chưa bị complete hoặc dispatch theo một luồng khác làm mất hiệu lực thao tác hiện tại.
+1. The Servlet supports async.
+2. All Filters in the request processing chain also allow async.
+3. The request has called `startAsync()` before registering the listener.
+4. The listener is registered on the appropriate stream and not registered repeatedly.
+5. The application reads/writes only when the stream reports ready.
+6. The request has not been completed or dispatched by another flow that invalidates the current operation.
 
-Ví dụ khai báo async support trong web.xml:
+Example declaring async support in `web.xml`:
 
 ~~~xml
 <filter>
@@ -72,7 +72,7 @@ Ví dụ khai báo async support trong web.xml:
 </servlet-mapping>
 ~~~
 
-Nếu dùng annotation:
+If using annotations:
 
 ~~~java
 @WebServlet(urlPatterns = "/stream/*", asyncSupported = true)
@@ -86,33 +86,33 @@ public class TraceFilter implements Filter {
 }
 ~~~
 
-Nếu một Filter trong chain không hỗ trợ async, request.isAsyncSupported() có thể trả về false và lời gọi startAsync() sẽ thất bại bằng IllegalStateException. Kiểm tra toàn bộ Filter mapping, kể cả Filter được framework hoặc thư viện đăng ký động.
+If any Filter in the chain does not support async, `request.isAsyncSupported()` may return `false` and calling `startAsync()` will fail with `IllegalStateException`. Inspect every Filter mapping, including Filters dynamically registered by frameworks or libraries.
 
-## 3. ServletInputStream và ReadListener
+## 3. ServletInputStream and ReadListener
 
-### 3.1. Ba phương thức cần nắm
+### 3.1. Three Methods to Master
 
-ServletInputStream cung cấp các phương thức:
+`ServletInputStream` provides:
 
-- isReady(): cho biết hiện tại có thể đọc mà không chặn thread hay không.
-- isFinished(): cho biết toàn bộ request body đã được đọc xong hay chưa.
-- setReadListener(ReadListener): đăng ký callback để container thông báo khi dữ liệu có thể đọc.
+- `isReady()`: indicates whether reading can proceed right now without blocking the thread.
+- `isFinished()`: indicates whether the entire request body has finished being read.
+- `setReadListener(ReadListener)`: registers a callback for the container to notify when data can be read.
 
-ReadListener có ba callback:
+`ReadListener` has three callbacks:
 
-| Callback | Thời điểm và mục đích |
+| Callback | Timing and Purpose |
 |---|---|
-| onDataAvailable() | Có dữ liệu sẵn sàng để đọc mà không blocking |
-| onAllDataRead() | Đã đọc hết request body |
-| onError(Throwable) | Xảy ra lỗi trong quá trình đọc hoặc xử lý non-blocking input |
+| `onDataAvailable()` | Data is ready to be read without blocking |
+| `onAllDataRead()` | The entire request body has been read |
+| `onError(Throwable)` | An error occurred while reading or processing non-blocking input |
 
-Trong onDataAvailable(), ứng dụng đọc trong khi isReady() là true và stream chưa isFinished(). Khi isReady() chuyển thành false, callback phải trả quyền điều khiển; container sẽ gọi lại khi có dữ liệu tiếp theo.
+Inside `onDataAvailable()`, the application reads while `isReady()` is true and the stream is not yet `isFinished()`. Once `isReady()` turns false, the callback must yield control; the container will invoke it again when further data arrives.
 
-Không gọi read() trong vòng lặp blocking để chờ dữ liệu mới. Không dùng Thread.sleep() để polling. Cả hai cách đều làm mất lợi ích của non-blocking I/O.
+Do not call `read()` in a blocking loop waiting for new data. Do not use `Thread.sleep()` to poll. Both approaches defeat the purpose of non-blocking I/O.
 
-### 3.2. Ví dụ đọc body bằng callback
+### 3.2. Example Reading Body via Callbacks
 
-Ví dụ sau minh họa một Servlet nhận request body theo từng khối nhỏ. Hàm consumeChunk đại diện cho parser streaming hoặc bộ xử lý có giới hạn; nó không được thực hiện truy vấn blocking hoặc giữ toàn bộ body trong heap.
+The following example illustrates a Servlet receiving a request body in small chunks. `consumeChunk` represents a streaming parser or bounded processor; it must not run blocking queries or retain the entire body on the heap.
 
 ~~~java
 import jakarta.servlet.AsyncContext;
@@ -188,49 +188,49 @@ public class NonBlockingUploadServlet extends HttpServlet {
     }
 
     private void consumeChunk(byte[] buffer, int length) {
-        // Chuyển dữ liệu sang parser/consumer dạng streaming có giới hạn.
-        // Không giữ tham chiếu buffer sau khi callback tiếp tục đọc.
+        // Pass data to a bounded streaming parser/consumer.
+        // Do not retain references to buffer after the callback resumes reading.
     }
 }
 ~~~
 
-Đây là khung minh họa, cần bổ sung xử lý lỗi và quản lý trạng thái phù hợp với ứng dụng thực tế. Nếu consumeChunk cần giữ dữ liệu, phải sao chép đúng phần byte cần thiết vào buffer do ứng dụng sở hữu; buffer dùng lại trong callback sẽ bị ghi đè ở lần đọc tiếp theo. Nếu xử lý chunk có thể blocking, hãy thiết kế hàng đợi có giới hạn và cơ chế phối hợp đọc/tiêu thụ, không đưa dữ liệu vào một queue không giới hạn.
+This is an illustrative skeleton; add error handling and state management appropriate for real applications. If `consumeChunk` needs to keep data, copy the required bytes into an application-owned buffer; the reused buffer in the callback will be overwritten on the next read. If chunk processing can block, design a bounded queue and producer-consumer coordination rather than pushing data into an unbounded queue.
 
-Khi vượt giới hạn body, ví dụ trả 413 rồi complete có thể khiến phần body chưa đọc còn lại phải được xử lý theo chính sách connection của container, bao gồm maxSwallowSize. Ứng dụng nên phối hợp giới hạn ở reverse proxy để từ chối request quá lớn sớm hơn.
+When exceeding the body limit, e.g. returning 413 and completing, remaining unread body bytes may still be subject to the container's connection policy, including `maxSwallowSize`. Applications should coordinate limits at the reverse proxy to reject oversized requests earlier.
 
-### 3.3. Quy tắc đọc an toàn
+### 3.3. Safe Reading Rules
 
-- Chỉ gọi read() khi isReady() trả true.
-- Đọc theo buffer có kích thước hữu hạn.
-- Thoát callback ngay khi stream không còn ready.
-- Xử lý dữ liệu theo kiểu streaming và giới hạn tổng byte.
-- Không giữ buffer tái sử dụng sau khi callback tiếp tục đọc.
-- Hoàn tất request khi onAllDataRead() hoặc khi xử lý lỗi đã được quyết định.
-- Đóng tài nguyên parser, file tạm hoặc stream đích khi hoàn tất, lỗi hoặc timeout.
+- Only call `read()` when `isReady()` returns true.
+- Read using a finite-sized buffer.
+- Exit the callback immediately when the stream is no longer ready.
+- Process data in streaming fashion and bound total bytes.
+- Do not retain a reused buffer after the callback continues reading.
+- Complete the request on `onAllDataRead()` or once error handling is decided.
+- Close parser resources, temporary files, or target streams on completion, error, or timeout.
 
-onAllDataRead() là tín hiệu container thông báo đã đọc hết body. Không dựa vào một callback onDataAvailable() duy nhất để kết luận body đã hoàn tất.
+`onAllDataRead()` is the signal from the container that the entire body has been read. Do not rely on a single `onDataAvailable()` callback to conclude the body is complete.
 
-## 4. ServletOutputStream và WriteListener
+## 4. ServletOutputStream and WriteListener
 
-### 4.1. isReady() và onWritePossible()
+### 4.1. isReady() and onWritePossible()
 
-ServletOutputStream cung cấp:
+`ServletOutputStream` provides:
 
-- isReady(): cho biết hiện tại có thể ghi mà không chặn thread hay không.
-- setWriteListener(WriteListener): đăng ký callback để container thông báo khi có thể ghi tiếp.
+- `isReady()`: indicates whether writing can currently proceed without blocking the thread.
+- `setWriteListener(WriteListener)`: registers a callback for the container to notify when further writing is possible.
 
-WriteListener có hai callback:
+`WriteListener` has two callbacks:
 
-| Callback | Mục đích |
+| Callback | Purpose |
 |---|---|
-| onWritePossible() | Output stream sẵn sàng nhận thêm dữ liệu |
-| onError(Throwable) | Có lỗi trong quá trình ghi non-blocking output |
+| `onWritePossible()` | The output stream is ready to accept more data |
+| `onError(Throwable)` | An error occurred during non-blocking output writing |
 
-Trong onWritePossible(), ghi dữ liệu khi output.isReady() vẫn true. Nếu stream chuyển sang not-ready, dừng ghi và trả quyền điều khiển. Container sẽ gọi lại callback khi có thể ghi tiếp.
+In `onWritePossible()`, write data while `output.isReady()` remains true. If the stream turns not-ready, stop writing and return control. The container will invoke the callback again when writing can resume.
 
-Nếu ghi khi isReady() là false, thao tác có thể ném IllegalStateException. Không dùng một vòng lặp vô hạn hoặc sleep để đợi socket có thể ghi.
+Writing when `isReady()` is false may throw `IllegalStateException`. Do not use an infinite loop or sleep to wait for the socket to become writable.
 
-### 4.2. Ví dụ ghi response theo callback
+### 4.2. Example Writing Response via Callbacks
 
 ~~~java
 import jakarta.servlet.AsyncContext;
@@ -295,23 +295,23 @@ public class NonBlockingDownloadServlet extends HttpServlet {
 }
 ~~~
 
-Ví dụ sử dụng payload nhỏ đã có sẵn trong bộ nhớ để minh họa offset và callback. Với tệp lớn hoặc dữ liệu được tạo dần, không tạo một byte array chứa toàn bộ nội dung. Hãy đọc theo chunk từ nguồn dữ liệu và dùng một buffer/queue có giới hạn; callback ghi sẽ lấy chunk kế tiếp khi output sẵn sàng.
+The example uses a small in-memory payload to illustrate offsets and callbacks. For large files or incrementally generated data, do not create a byte array holding the entire content. Read chunk-by-chunk from the data source using a bounded buffer/queue; the write callback pulls the next chunk when output is ready.
 
-Trong ứng dụng production, cần quản lý lỗi, timeout, response đã commit và việc giải phóng nguồn dữ liệu. Cờ completed trong ví dụ minh họa tránh gọi complete hai lần trong đường đi thông thường; nếu có nhiều thread cùng tác động tới trạng thái, cần đồng bộ hoặc dùng atomic state.
+In production applications, manage errors, timeouts, committed responses, and releasing data sources. The `completed` flag in the example illustrates avoiding double `complete()` calls on the normal path; if multiple threads interact with the state, synchronize or use atomic state.
 
-### 4.3. Quy tắc ghi an toàn
+### 4.3. Safe Writing Rules
 
-- Chỉ ghi khi isReady() là true.
-- Ghi một lượng dữ liệu hữu hạn trong mỗi callback.
-- Dừng ngay khi output không còn ready.
-- Duy trì offset để không gửi lặp hoặc bỏ mất byte.
-- Chỉ gọi async.complete() sau khi dữ liệu cuối cùng đã được ghi hoặc khi request kết thúc do lỗi.
-- Không ghi thêm vào response sau khi complete.
-- Đặt header và status trước khi response bị commit; không cố thay đổi header sau khi đã gửi body.
+- Write only when `isReady()` is true.
+- Write a finite amount of data per callback.
+- Stop immediately when output is no longer ready.
+- Track offset so bytes are neither resent nor skipped.
+- Call `async.complete()` only after the last data has been written or when the request ends on error.
+- Do not write to the response after completion.
+- Set headers and status before the response commits; do not attempt to modify headers after body bytes have been sent.
 
-## 5. Backpressure và quản lý buffer
+## 5. Backpressure and Buffer Management
 
-Non-blocking I/O tách tốc độ producer và tốc độ socket. Một producer có thể tạo dữ liệu nhanh hơn tốc độ client nhận. Nếu ứng dụng tiếp tục tạo chunk và đưa vào queue không giới hạn, heap sẽ tăng cho tới khi GC thrash hoặc OutOfMemoryError.
+Non-blocking I/O decouples producer speed from socket speed. A producer can generate data faster than the client reads it. If the application keeps generating chunks and pushing them into an unbounded queue, heap usage grows until GC thrashing or `OutOfMemoryError`.
 
 ~~~mermaid
 flowchart LR
@@ -323,36 +323,36 @@ flowchart LR
     B -. capacity available .-> P
 ~~~
 
-Backpressure là cách điều tiết producer theo khả năng tiêu thụ của downstream:
+Backpressure is how the producer is throttled according to downstream consumption capacity:
 
-1. Đặt giới hạn dung lượng queue theo số chunk hoặc số byte.
-2. Khi queue đầy, tạm dừng producer hoặc giảm tốc độ tạo dữ liệu.
-3. Khi WriteListener lấy bớt dữ liệu và queue có chỗ, đánh thức producer.
-4. Hủy producer nếu client ngắt kết nối, request timeout hoặc có lỗi.
-5. Giải phóng buffer và nguồn dữ liệu sau khi complete.
+1. Bound queue capacity by chunk count or byte count.
+2. When the queue is full, pause the producer or slow data generation.
+3. When `WriteListener` drains data and the queue has space, wake the producer.
+4. Cancel the producer if the client disconnects, the request times out, or an error occurs.
+5. Release buffers and data sources after completion.
 
-Một queue giới hạn số phần tử chưa chắc giới hạn bộ nhớ nếu kích thước từng phần tử thay đổi. Với upload/download, nên giới hạn cả tổng byte được giữ.
+A queue bounded only by element count may not bound memory if element sizes vary. For uploads/downloads, bound total retained bytes as well.
 
-### 5.1. Buffer pooling
+### 5.1. Buffer Pooling
 
-Buffer pooling có thể giảm cấp phát lặp lại khi stream nhiều chunk, nhưng cần quản lý ownership rõ ràng. Không tái sử dụng buffer khi consumer vẫn đang đọc dữ liệu từ buffer đó. Không đưa một buffer mutable vào nhiều callback hoặc thread mà không có quy tắc đồng bộ.
+Buffer pooling can reduce repeated allocations when streaming many chunks, but ownership must be managed clearly. Never reuse a buffer while the consumer is still reading data from it. Never pass a mutable buffer across multiple callbacks or threads without synchronization rules.
 
-Nếu dùng ByteBuffer, nhớ phân biệt position, limit và capacity. Sau khi producer ghi dữ liệu, cần flip hoặc chuẩn bị view phù hợp trước khi consumer đọc. Khi buffer được dùng lại, phải clear/compact đúng thời điểm.
+If using `ByteBuffer`, distinguish `position`, `limit`, and `capacity`. After the producer writes data, flip or prepare the proper view before the consumer reads. When reusing a buffer, `clear()`/`compact()` at the right time.
 
-### 5.2. Slow client
+### 5.2. Slow Clients
 
-Một client có thể mở connection nhưng đọc response rất chậm. Khi đó, output stream thường chuyển sang not-ready; WriteListener sẽ chỉ được gọi lại khi có thể ghi tiếp. Ứng dụng không nên tiếp tục tạo dữ liệu vô hạn trong lúc chờ client.
+A client may open a connection yet read the response very slowly. When that happens, the output stream often becomes not-ready; `WriteListener` will only be called again when further writing is possible. The application should not keep generating unlimited data while waiting on the client.
 
-Đặt timeout, giới hạn thời gian streaming, giới hạn số stream đồng thời và quota theo người dùng. Với dịch vụ tải tệp, cân nhắc object storage hoặc CDN để giảm áp lực lên worker và heap của Tomcat.
+Set timeouts, bound streaming duration, cap concurrent streams, and apply per-user quotas. For file download services, consider object storage or a CDN to relieve pressure on Tomcat workers and heap.
 
-## 6. Kết hợp ReadListener và WriteListener trong một request
+## 6. Combining ReadListener and WriteListener in One Request
 
-Một gateway hoặc ứng dụng streaming có thể đọc từ request rồi ghi sang response. Cần quản lý hai trạng thái độc lập:
+A gateway or streaming application may read from the request and write to the response. Two independent states must be managed:
 
-- Input có thể đọc hay chưa.
-- Output có thể ghi hay chưa.
+- Whether input is ready to read.
+- Whether output is ready to write.
 
-Không nên đọc body thật nhanh vào một queue lớn rồi mới bắt đầu ghi response. Nếu downstream chậm, queue tăng không giới hạn. Một thiết kế an toàn dùng buffer nhỏ và chỉ tiếp tục đọc khi có dung lượng để giữ dữ liệu; khi output sẵn sàng, callback ghi tiêu thụ dữ liệu rồi báo cho phía đọc tiếp tục.
+Do not read the body rapidly into a huge queue before starting to write the response. If downstream is slow, the queue grows unboundedly. A safe design uses a small buffer and continues reading only when capacity exists to hold data; when output is ready, the write callback consumes data and signals the reader to proceed.
 
 ~~~mermaid
 flowchart TD
@@ -367,29 +367,29 @@ flowchart TD
     E -->|Yes| F[Complete AsyncContext]
 ~~~
 
-Đây là sơ đồ điều phối khái quát. Servlet API không cung cấp một thao tác chung để pause socket theo mọi implementation; ứng dụng phải tuân thủ quy tắc readiness của stream và thiết kế bộ đệm có giới hạn. Với proxy hoặc streaming phức tạp, framework reactive hoặc gateway chuyên dụng có thể cung cấp abstraction backpressure an toàn hơn.
+This is a conceptual coordination diagram. The Servlet API does not provide a universal operation to pause sockets across all implementations; applications must obey stream readiness rules and design bounded buffers. For complex proxies or streaming, reactive frameworks or dedicated gateways can provide safer backpressure abstractions.
 
-## 7. AsyncContext và vòng đời request
+## 7. AsyncContext and Request Lifecycle
 
 ### 7.1. startAsync()
 
-request.startAsync() chuyển request sang asynchronous mode và trả về AsyncContext. Khi Servlet service method trả về, container không kết thúc request ngay; request và response còn tồn tại cho tới khi ứng dụng gọi complete() hoặc dispatch() theo quy trình async.
+`request.startAsync()` switches the request to asynchronous mode and returns `AsyncContext`. When the Servlet service method returns, the container does not immediately terminate the request; request and response stay alive until the application calls `complete()` or `dispatch()` per the async flow.
 
-startAsync() chỉ hợp lệ nếu async được hỗ trợ trong toàn bộ filter chain. Có thể kiểm tra bằng request.isAsyncSupported() trước khi bắt đầu.
+`startAsync()` is only valid if async is supported across the entire filter chain. You can check `request.isAsyncSupported()` before starting.
 
-### 7.2. complete() và dispatch()
+### 7.2. complete() and dispatch()
 
-- complete() báo cho container rằng xử lý bất đồng bộ đã xong; response được hoàn tất và tài nguyên request được giải phóng theo vòng đời container.
-- dispatch() chuyển tiếp xử lý request tới một servlet path hoặc context để tiếp tục trong container. Nó không tương đương với gửi dữ liệu trực tiếp ra socket.
-- start(Runnable) yêu cầu container chạy tác vụ bất đồng bộ. Runnable vẫn có thể block nếu gọi API blocking.
+- `complete()` tells the container asynchronous processing is finished; the response is finalized and request resources are released per container lifecycle.
+- `dispatch()` forwards request processing to a servlet path or context to continue inside the container. It is not equivalent to writing data directly to the socket.
+- `start(Runnable)` asks the container to run an async task. The `Runnable` can still block if it calls blocking APIs.
 
-Không gọi complete ngay sau khi đăng ký listener đọc/ghi; làm vậy sẽ kết thúc request trước khi callback xử lý dữ liệu. Cũng không gọi complete nhiều lần từ các nhánh callback độc lập mà không có cơ chế quản lý trạng thái.
+Do not call `complete()` right after registering read/write listeners; doing so terminates the request before callbacks process data. Nor should you call `complete()` multiple times from independent callback branches without state management.
 
-### 7.3. Timeout và AsyncListener
+### 7.3. Timeouts and AsyncListener
 
-AsyncContext có timeout. Nếu ứng dụng không hoàn tất trước timeout, container phát sinh sự kiện timeout cho AsyncListener. Ứng dụng có thể đăng ký listener để dọn dẹp và quyết định complete hoặc dispatch theo trạng thái response.
+`AsyncContext` has a timeout. If the application does not finish before the timeout, the container fires a timeout event to `AsyncListener`. The application can register a listener to clean up and decide whether to `complete()` or `dispatch()` based on response state.
 
-Ví dụ:
+Example:
 
 ~~~java
 async.addListener(new AsyncListener() {
@@ -401,8 +401,8 @@ async.addListener(new AsyncListener() {
     @Override
     public void onTimeout(AsyncEvent event) {
         cancelProducer();
-        // Nếu response chưa commit, ứng dụng có thể thiết lập lỗi phù hợp.
-        // Sau đó hoàn tất hoặc dispatch theo chính sách của ứng dụng.
+        // If response has not committed, application may set an appropriate error.
+        // Then complete or dispatch per application policy.
     }
 
     @Override
@@ -413,121 +413,121 @@ async.addListener(new AsyncListener() {
 
     @Override
     public void onStartAsync(AsyncEvent event) {
-        // Đăng ký lại listener nếu request bắt đầu một async cycle mới.
+        // Re-register listener if the request begins a new async cycle.
     }
 });
 ~~~
 
-Đây là skeleton minh họa; cần triển khai releaseResources() theo cơ chế idempotent vì lỗi, timeout và complete có thể cùng tham gia đường dọn dẹp. Nếu dùng dispatch() để bắt đầu async cycle mới, listener cần được đăng ký lại theo quy tắc AsyncListener.
+This is an illustrative skeleton; implement `releaseResources()` idempotently because error, timeout, and complete may all enter cleanup paths. If using `dispatch()` to start a new async cycle, listeners must be re-registered per `AsyncListener` rules.
 
-Không đặt timeout bằng 0 hoặc vô hạn chỉ để tránh lỗi timeout. Request streaming cần giới hạn thời gian và tốc độ tối thiểu phù hợp, nếu không client có thể giữ connection và tài nguyên rất lâu.
+Do not set timeout to 0 or infinite merely to avoid timeout errors. Streaming requests need appropriate time limits and minimum throughput expectations; otherwise clients can hold connections and resources open very long.
 
-## 8. Threading và callback
+## 8. Threading and Callbacks
 
-Container gọi các callback non-blocking khi điều kiện I/O phù hợp. Không nên giả định callback luôn chạy trên cùng thread, hoặc có thể giữ lock trong thời gian dài. Hãy thiết kế state machine rõ ràng và giới hạn công việc thực hiện trong callback.
+The container invokes non-blocking callbacks when I/O conditions allow. Do not assume callbacks always run on the same thread, or that locks can be held for long durations. Design an explicit state machine and keep work inside callbacks minimal.
 
-Các nguyên tắc:
+Principles:
 
-- Không chạy truy vấn database blocking trong onDataAvailable() hoặc onWritePossible().
-- Không gọi HTTP client blocking trong callback.
-- Không chờ Future bằng get() hoặc join() trong callback I/O.
-- Không sleep hoặc polling isReady().
-- Không giữ synchronized lock lâu khi callback cần tiến triển.
-- Nếu offload công việc sang Executor, quản lý vòng đời Executor và truyền dữ liệu qua cấu trúc thread-safe có giới hạn.
-- Chỉ có một luồng điều phối việc ghi response tại một thời điểm.
+- Do not run blocking database queries in `onDataAvailable()` or `onWritePossible()`.
+- Do not call blocking HTTP clients in callbacks.
+- Do not wait on `Future` with `get()` or `join()` inside I/O callbacks.
+- Do not sleep or poll `isReady()`.
+- Do not hold synchronized locks long when callbacks need to make progress.
+- If offloading work to an Executor, manage the Executor's lifecycle and pass data through bounded, thread-safe structures.
+- Have only one flow coordinating response writes at a time.
 
-AsyncContext.start(Runnable) có thể dùng để chạy công việc async trên thread do container quản lý, nhưng không biến API blocking thành non-blocking. Nếu tác vụ dùng JDBC blocking, thread thực thi vẫn bị giữ trong lúc chờ database.
+`AsyncContext.start(Runnable)` can be used to run async work on a container-managed thread, but it does not make blocking APIs non-blocking. If the task uses blocking JDBC, the executing thread is still held while waiting for the database.
 
-## 9. Xử lý lỗi và client disconnect
+## 9. Error Handling and Client Disconnects
 
-Trong streaming, client có thể đóng tab, hủy upload hoặc mất mạng. Khi đó, thao tác đọc/ghi có thể phát sinh IOException hoặc callback onError().
+During streaming, clients can close tabs, cancel uploads, or lose connectivity. When that happens, read/write operations can throw `IOException` or invoke `onError()`.
 
-Ứng dụng cần:
+The application should:
 
-1. Ngừng producer hoặc consumer liên quan.
-2. Hủy truy vấn, stream hoặc tác vụ downstream nếu có thể.
-3. Đóng file, cursor, connection và buffer do ứng dụng sở hữu.
-4. Không cố ghi thêm response nếu socket đã lỗi hoặc response đã complete.
-5. Ghi log với request ID và nguyên nhân, tránh log toàn bộ body hoặc token.
-6. Đảm bảo cleanup có thể gọi nhiều lần mà không giải phóng cùng tài nguyên hai lần.
+1. Stop the associated producer or consumer.
+2. Cancel downstream queries, streams, or tasks where possible.
+3. Close files, cursors, connections, and application-owned buffers.
+4. Avoid trying to write more response bytes if the socket has failed or the response has completed.
+5. Log with request ID and cause, avoiding logging full bodies or tokens.
+6. Ensure cleanup is safe to invoke multiple times without double-freeing the same resource.
 
-Nếu lỗi xảy ra sau khi response đã commit, ứng dụng không thể đổi status code hoặc header để gửi một response lỗi mới. Có thể chỉ đóng connection và ghi log/metric.
+If an error occurs after the response has committed, the application cannot change the status code or headers to send a new error response. It can only close the connection and record logs/metrics.
 
-## 10. Ví dụ chọn mô hình theo use case
+## 10. Example Model Selection by Use Case
 
-| Use case | Mô hình thường phù hợp | Lý do |
+| Use Case | Usually Suitable Model | Reason |
 |---|---|---|
-| JSON nhỏ, xử lý nhanh | Servlet blocking thông thường | Đơn giản, chi phí callback không cần thiết |
-| Gọi dịch vụ ngoài mất thời gian | AsyncContext hoặc async framework | Có thể nhường request thread trong lúc chờ |
-| Upload lớn từ client chậm | ReadListener và streaming parser | Đọc khi dữ liệu sẵn sàng, tránh giữ thread chờ socket |
-| Download lớn cho client chậm | WriteListener và bounded buffer | Ghi theo readiness và điều tiết producer |
-| Proxy streaming hai chiều | ReadListener + WriteListener + backpressure | Cần phối hợp tốc độ hai phía |
-| Tác vụ CPU-bound | Executor có giới hạn hoặc worker pool | Tách xử lý CPU khỏi callback I/O |
-| Truy vấn JDBC blocking | JDBC pool và worker có giới hạn | Non-blocking Servlet I/O không biến JDBC thành async |
+| Small JSON, fast processing | Standard blocking Servlet | Simple, avoids unnecessary callback overhead |
+| Calling slow external services | `AsyncContext` or async framework | Can yield the request thread while waiting |
+| Large uploads from slow clients | `ReadListener` and streaming parser | Read when data is ready, avoid holding threads on sockets |
+| Large downloads for slow clients | `WriteListener` and bounded buffer | Write by readiness and throttle producer |
+| Bidirectional streaming proxy | `ReadListener` + `WriteListener` + backpressure | Needs rate coordination on both sides |
+| CPU-bound tasks | Bounded executor or worker pool | Isolate CPU processing from I/O callbacks |
+| Blocking JDBC queries | Bounded JDBC pool and workers | Non-blocking Servlet I/O does not make JDBC async |
 
-Không nên dùng non-blocking API cho mọi endpoint chỉ vì nó hiện đại hơn. Với request ngắn và body nhỏ, code Servlet thông thường dễ đọc và dễ bảo trì hơn. Non-blocking I/O phát huy tác dụng khi thời gian chờ mạng hoặc lượng dữ liệu stream là yếu tố chi phối.
+Do not use non-blocking APIs for every endpoint just because they are newer. For short requests and small bodies, regular Servlet code is easier to read and maintain. Non-blocking I/O shines when network wait times or streaming data volume dominate.
 
-## 11. Quan sát và kiểm thử
+## 11. Observability and Testing
 
-Khi đưa non-blocking I/O vào production, theo dõi:
+When deploying non-blocking I/O to production, monitor:
 
-- Số request async đang mở và thời gian sống của chúng.
-- Số callback đọc/ghi, lỗi I/O và timeout.
-- Số byte upload/download và tốc độ truyền.
-- Kích thước queue và tổng byte đang buffer.
-- Số client chậm, connection bị reset và thời gian chờ output readiness.
-- Heap, GC, direct buffer và file tạm.
-- Số thread bận, queue của Executor và công việc blocking.
+- Open async request count and their lifetimes.
+- Read/write callback counts, I/O errors, and timeouts.
+- Uploaded/downloaded byte counts and transfer rates.
+- Queue sizes and total buffered bytes.
+- Slow client count, reset connections, and output readiness wait times.
+- Heap, GC, direct buffers, and temporary files.
+- Busy threads, Executor queues, and blocking work.
 
-Kiểm thử các trường hợp:
+Test these scenarios:
 
-1. Body rỗng, body nhỏ và body sát giới hạn.
-2. Client gửi chậm theo từng chunk.
-3. Client ngắt kết nối giữa lúc upload.
-4. Client đọc response rất chậm.
-5. Body vượt giới hạn và queue đầy.
-6. Timeout xảy ra trong lúc đang chờ dữ liệu.
-7. Lỗi parser hoặc lỗi downstream.
-8. Nhiều request streaming đồng thời.
+1. Empty bodies, small bodies, and bodies right at the limit.
+2. Clients sending slowly chunk by chunk.
+3. Clients disconnecting mid-upload.
+4. Clients reading responses very slowly.
+5. Body exceeding limits and full queues.
+6. Timeouts occurring while waiting for data.
+7. Parser errors or downstream errors.
+8. Many concurrent streaming requests.
 
-Một bài kiểm thử chỉ với client nhanh trên localhost không thể đại diện cho hành vi khi client qua mạng di động hoặc proxy có buffer nhỏ. Cần mô phỏng độ trễ và tốc độ thấp trong môi trường test.
+Testing only with fast clients on localhost cannot represent behavior over mobile networks or proxies with small buffers. Simulate latency and low bandwidth in test environments.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| IllegalStateException khi gọi setReadListener/setWriteListener | Request chưa async, async không được hỗ trợ hoặc listener đăng ký sai thời điểm | Kiểm tra asyncSupported toàn chain và thứ tự startAsync |
-| IllegalStateException khi đọc/ghi | Thao tác khi stream chưa ready hoặc đã complete | Kiểm tra isReady và trạng thái async |
-| Callback không được gọi như mong đợi | Listener không được đăng ký đúng, request đã kết thúc hoặc stream chưa có dữ liệu | Kiểm tra log callback, timeout và lifecycle |
-| Upload bị treo | Callback đọc blocking hoặc không thoát khi isReady=false | Kiểm tra vòng lặp onDataAvailable |
-| Download ngốn heap | Producer tạo dữ liệu nhanh hơn client nhận và queue không giới hạn | Đo queue bytes, thêm backpressure |
-| Response bị thiếu hoặc lặp byte | Offset/buffer state cập nhật sai | Kiểm tra offset và ownership của buffer |
-| Complete bị gọi hai lần | Timeout, error và callback success cạnh tranh | Dùng trạng thái kết thúc atomic/idempotent |
-| Thread pool vẫn cạn dù dùng AsyncContext | Tác vụ async vẫn chạy JDBC/HTTP blocking hoặc callback quá lâu | Thread dump và profiling |
-| Tài nguyên còn sau undeploy | Producer, executor hoặc listener không cleanup | Kiểm tra AsyncListener và contextDestroyed |
+| `IllegalStateException` calling `setReadListener`/`setWriteListener` | Request not async, async unsupported, or listener registered at wrong time | Check `asyncSupported` across entire chain and `startAsync` order |
+| `IllegalStateException` on read/write | Operating when stream not ready or already complete | Check `isReady` and async state |
+| Callbacks not invoked as expected | Listener not registered properly, request ended, or stream has no data yet | Check callback logs, timeouts, and lifecycle |
+| Upload hangs | Callback performs blocking read or fails to exit when `isReady=false` | Inspect `onDataAvailable` loop |
+| Download consumes heap | Producer generates faster than client reads and queue is unbounded | Measure queued bytes, add backpressure |
+| Response missing or duplicated bytes | Offset/buffer state updated improperly | Check offsets and buffer ownership |
+| `complete()` called twice | Timeout, error, and success callbacks racing | Use atomic/idempotent completion state |
+| Thread pool still exhausts despite `AsyncContext` | Async task still runs blocking JDBC/HTTP or callback runs too long | Thread dumps and profiling |
+| Resources remain after undeploy | Producer, executor, or listener not cleaned up | Check `AsyncListener` and `contextDestroyed` |
 
-## 13. Tương thích namespace và phiên bản
+## 13. Namespace and Version Compatibility
 
-Non-blocking I/O có từ Servlet 3.1. Các nhánh Tomcat hỗ trợ các phiên bản Servlet/Jakarta Servlet khác nhau; cần kiểm tra bảng tương thích của đúng nhánh Tomcat và Java runtime.
+Non-blocking I/O has been part of Servlet since 3.1. Different Tomcat branches support different Servlet/Jakarta Servlet versions; check the compatibility matrix for your exact Tomcat branch and Java runtime.
 
-Namespace Java thay đổi theo thế hệ nền tảng:
+Java namespaces changed across platform generations:
 
-| Nền tảng | Package API |
+| Platform | API Package |
 |---|---|
-| Servlet 3.1 và 4.0 | javax.servlet.* |
-| Jakarta Servlet 5.0 trở lên | jakarta.servlet.* |
+| Servlet 3.1 and 4.0 | `javax.servlet.*` |
+| Jakarta Servlet 5.0 and later | `jakarta.servlet.*` |
 
-Ví dụ trong bài dùng jakarta.servlet.*, phù hợp với runtime hỗ trợ Jakarta Servlet. Nếu ứng dụng chạy trên Tomcat 9 hoặc nền tảng Servlet cũ, đổi import và dependency về javax.servlet.* tương ứng; không trộn hai namespace trong cùng một ứng dụng.
+Examples in this article use `jakarta.servlet.*`, fitting runtimes supporting Jakarta Servlet. If your application runs on Tomcat 9 or an older Servlet platform, switch imports and dependencies to `javax.servlet.*` accordingly; do not mix both namespaces in the same application.
 
-Kiểm tra phiên bản Tomcat, Java và Servlet API của ứng dụng trước khi sao chép code mẫu. API non-blocking có cùng ý tưởng nhưng dependency, annotation và package phải khớp runtime.
+Verify Tomcat, Java, and Servlet API versions for your application before copying sample code. Non-blocking APIs share the same concepts, but dependencies, annotations, and packages must match the runtime.
 
-## 14. Ghi nhớ
+## 14. Key Points to Remember
 
-Non-blocking Servlet I/O cho phép ứng dụng xử lý request body và response body theo readiness callback:
+Non-blocking Servlet I/O enables applications to process request and response bodies via readiness callbacks:
 
-- **ReadListener:** đọc trong onDataAvailable() khi ServletInputStream.isReady() là true; hoàn tất input tại onAllDataRead() và xử lý lỗi trong onError().
-- **WriteListener:** ghi trong onWritePossible() khi ServletOutputStream.isReady() là true; dừng ngay khi output không còn sẵn sàng.
-- **AsyncContext:** giữ request tồn tại sau khi service method trả về; gọi complete() khi công việc kết thúc hoặc dispatch() để quay lại xử lý trong container.
-- **Backpressure:** giới hạn buffer và điều tiết producer theo tốc độ tiêu thụ của socket.
+- **ReadListener:** read inside `onDataAvailable()` while `ServletInputStream.isReady()` is true; finish input in `onAllDataRead()` and handle errors in `onError()`.
+- **WriteListener:** write inside `onWritePossible()` while `ServletOutputStream.isReady()` is true; stop immediately when output is no longer ready.
+- **AsyncContext:** keep the request alive after the service method returns; call `complete()` when work finishes or `dispatch()` to return to container processing.
+- **Backpressure:** bound buffers and throttle the producer to the socket's consumption rate.
 
-Không blocking trong callback, không polling readiness, không tạo queue không giới hạn và không để tài nguyên sống quá vòng đời request. Hãy chọn non-blocking I/O cho workload streaming hoặc client chậm, còn request ngắn thông thường vẫn có thể dùng Servlet blocking đơn giản. Cấu hình đúng, quản lý trạng thái rõ và kiểm thử client chậm mới giúp non-blocking I/O đem lại lợi ích vận hành thực tế.
+Do not block inside callbacks, do not poll readiness, do not build unbounded queues, and do not let resources outlive the request lifecycle. Choose non-blocking I/O for streaming workloads or slow clients, while regular short requests can continue using simple blocking Servlets. Proper configuration, clear state management, and slow-client testing are what turn non-blocking I/O into real operational benefits.

@@ -1,12 +1,12 @@
-# Mẫu Builder
+# The Builder Pattern
 
-Trong thiết kế **Internal Domain-Specific Language (Internal DSL)**, mẫu **Builder** là một cách tổ chức API để người dùng mô tả đối tượng hoặc quy tắc miền bằng chuỗi lời gọi có thứ tự, dễ đọc. Thay vì truyền nhiều tham số vào constructor hoặc tạo đối tượng rồi gọi hàng loạt setter, người dùng gọi các phương thức có tên gần với ngôn ngữ nghiệp vụ, sau đó kết thúc bằng `build()` để nhận kết quả hoàn chỉnh.
+In **Internal Domain-Specific Language (Internal DSL)** design, the **Builder** pattern is a way to organize an API so users can describe a domain object or rule through an ordered, readable chain of calls. Instead of passing many arguments to a constructor or creating an object and calling a series of setters, users call methods with names close to business language, then end with `build()` to obtain the finished result.
 
-Builder thường được biết đến như một mẫu thiết kế khởi tạo đối tượng. Khi được thiết kế với các phương thức fluent, nó còn có thể tạo thành cú pháp của một Internal DSL. Ví dụ, lời gọi `Order.builder().customer(...).item(...).shippingTo(...).build()` vừa tạo một đối tượng `Order`, vừa diễn đạt các bước cấu thành đơn hàng theo cách gần với nghiệp vụ.
+Builder is commonly known as a creational design pattern. When designed with fluent methods, it can also form the syntax of an Internal DSL. For example, calling `Order.builder().customer(...).item(...).shippingTo(...).build()` both creates an `Order` object and expresses the steps of constructing an order in a business-friendly manner.
 
-## 1. Builder giải quyết vấn đề gì?
+## 1. What Problem Does Builder Solve?
 
-Một đối tượng miền có thể có nhiều thuộc tính, một số bắt buộc, một số tùy chọn và một số có quan hệ phụ thuộc. Nếu dùng constructor có quá nhiều tham số, lời gọi dễ khó đọc và người gọi có thể truyền nhầm giá trị cùng kiểu dữ liệu.
+A domain object can have many attributes—some required, some optional, and some interdependent. Using a constructor with too many parameters makes calls hard to read, and callers can accidentally swap values of the same data type.
 
 ```java
 Order order = new Order(
@@ -19,9 +19,9 @@ Order order = new Order(
 );
 ```
 
-Nhìn vào lời gọi này, người đọc phải nhớ thứ tự và ý nghĩa của từng tham số. Khi có thêm thuộc tính, constructor tiếp tục dài ra hoặc phải tạo nhiều overload.
+Looking at this call, the reader must remember the position and meaning of each argument. As more attributes are added, the constructor grows longer or requires multiple overloads.
 
-Một lựa chọn khác là tạo đối tượng rỗng rồi gọi setter:
+Another option is creating an empty object and calling setters:
 
 ```java
 Order order = new Order();
@@ -31,39 +31,39 @@ order.setPriority(true);
 order.setItem("BOOK-01", 2, new BigDecimal("120000"));
 ```
 
-Cách này dễ đọc hơn về tên thuộc tính nhưng đối tượng có thể tồn tại trong trạng thái chưa hợp lệ giữa các lần gọi. Nếu quên một setter bắt buộc, lỗi có thể chỉ xuất hiện muộn hơn khi đối tượng được sử dụng.
+This approach is easier to read with respect to attribute names, but the object can exist in an invalid state between calls. If a required setter is forgotten, the error may only surface later when the object is used.
 
-Builder giải quyết các vấn đề đó bằng cách:
+Builder solves these problems by:
 
-- Đặt tên cho từng giá trị hoặc thao tác cấu thành đối tượng.
-- Cho phép chỉ định thuộc tính tùy chọn mà không cần nhiều constructor overload.
-- Gom việc kiểm tra tính hợp lệ vào một điểm hoàn tất, thường là `build()`.
-- Tạo đối tượng kết quả bất biến hoặc hạn chế thay đổi sau khi tạo.
-- Cho phép API được đọc như một chuỗi mô tả trong ngôn ngữ của miền.
+- Naming each value or operation that constructs the object.
+- Allowing optional attributes to be specified without numerous constructor overloads.
+- Consolidating validation at a completion point, typically `build()`.
+- Producing an immutable result object or restricting changes after creation.
+- Allowing the API to read like a descriptive sequence in the domain language.
 
-## 2. Cấu trúc cơ bản của mẫu Builder
+## 2. Basic Structure of the Builder Pattern
 
-Mẫu Builder thường có các thành phần sau:
+The Builder pattern typically has the following components:
 
-1. **Product**: đối tượng cuối cùng cần tạo, ví dụ `Order`, `Query`, `DeploymentPlan` hoặc `Report`.
-2. **Builder**: đối tượng trung gian lưu các giá trị và cung cấp các phương thức để cấu hình Product.
-3. **Fluent methods**: các phương thức trả về builder hiện tại để có thể nối tiếp lời gọi.
-4. **Build operation**: phương thức hoàn tất việc kiểm tra và tạo Product.
+1. **Product**: the final object to be created, such as `Order`, `Query`, `DeploymentPlan`, or `Report`.
+2. **Builder**: the intermediate object that stores values and provides methods to configure the Product.
+3. **Fluent methods**: methods that return the current builder so calls can be chained.
+4. **Build operation**: the method that finalizes validation and creates the Product.
 
-Luồng khởi tạo tổng quát:
+General creation flow:
 
 ```mermaid
 flowchart LR
-    A[Product.builder] --> B[Builder được tạo]
-    B --> C[Thiết lập thuộc tính bắt buộc]
-    C --> D[Thêm thuộc tính hoặc thành phần tùy chọn]
+    A[Product.builder] --> B[Builder created]
+    B --> C[Set required attributes]
+    C --> D[Add optional attributes or components]
     D --> E[build]
-    E --> F{Dữ liệu hợp lệ?}
-    F -->|Có| G[Product hoàn chỉnh]
-    F -->|Không| H[Báo lỗi]
+    E --> F{Data valid?}
+    F -->|Yes| G[Completed Product]
+    F -->|No| H[Report error]
 ```
 
-Một Builder đơn giản có thể có dạng:
+A simple Builder can take this form:
 
 ```java
 Report report = Report.builder()
@@ -73,11 +73,11 @@ Report report = Report.builder()
     .build();
 ```
 
-Mỗi lời gọi mô tả một phần của cấu hình. `build()` là ranh giới giữa giai đoạn khai báo và đối tượng đã được tạo. API có thể chọn không cho phép sử dụng builder sau khi build, hoặc cho phép gọi `build()` nhiều lần để tạo nhiều Product từ cùng một cấu hình; hành vi này cần được định nghĩa rõ.
+Each call describes part of the configuration. `build()` is the boundary between the declaration phase and the created object. An API can choose to disallow using the builder after building, or allow calling `build()` multiple times to create multiple Products from the same configuration; this behavior must be clearly defined.
 
-## 3. Fluent API biến Builder thành Internal DSL
+## 3. Fluent APIs Turn a Builder into an Internal DSL
 
-Một API được gọi là *fluent* khi các phương thức được đặt tên và tổ chức để lời gọi liên tiếp dễ đọc như một câu mô tả. Builder thường hỗ trợ phong cách này bằng cách trả về `this` sau khi cập nhật trạng thái builder.
+An API is called *fluent* when its methods are named and organized so consecutive calls read like a descriptive sentence. Builders commonly support this style by returning `this` after updating builder state.
 
 ```java
 Order order = Order.builder()
@@ -88,15 +88,15 @@ Order order = Order.builder()
     .build();
 ```
 
-Đoạn mã trên có thể đọc như một khai báo nghiệp vụ: tạo đơn hàng cho khách hàng, thêm mặt hàng, chọn địa chỉ giao và đánh dấu ưu tiên. Người đọc không cần quan tâm đối tượng builder lưu dữ liệu bằng danh sách hay biến nội bộ nào.
+The snippet above can be read like a business declaration: create an order for a customer, add an item, choose a shipping address, and mark it as priority. The reader does not need to care whether the builder stores data in internal lists or fields.
 
-Để fluent API thực sự trở thành một Internal DSL tốt, tên phương thức cần phản ánh từ vựng của miền. Ví dụ, `.shippingTo(...)` thường dễ hiểu hơn `.setAddress(...)` trong một DSL đặt hàng; `.after("build")` có thể tự nhiên hơn `.addDependency("build")` trong DSL mô tả quy trình. Việc chọn tên phụ thuộc người dùng và khái niệm miền, không chỉ sở thích của người viết API.
+For a fluent API to become a good Internal DSL, method names must reflect domain vocabulary. For example, `.shippingTo(...)` is often clearer than `.setAddress(...)` in an ordering DSL; `.after("build")` may be more natural than `.addDependency("build")` in a workflow DSL. Choosing names depends on users and domain concepts, not just the API author's preference.
 
-Fluent API cũng cần có quy tắc ghép lời gọi nhất quán. Nếu phương thức lúc trả về builder, lúc trả về Product mà không có lý do rõ ràng, người dùng sẽ khó biết bước tiếp theo có thể gọi là gì. Phương thức kết thúc như `build()`, `execute()` hoặc `compile()` nên thể hiện rõ thời điểm chuyển sang hành động tiếp theo.
+A fluent API also needs consistent call-chaining rules. If methods sometimes return the builder and sometimes return the Product without a clear reason, users will struggle to know what can be called next. Terminal methods such as `build()`, `execute()`, or `compile()` should clearly indicate when execution moves to the next phase.
 
-## 4. Ví dụ Java: xây dựng một đơn hàng
+## 4. Java Example: Building an Order
 
-Ví dụ sau dùng Java 17 để mô tả một `Order` bất biến. Đơn hàng có khách hàng, danh sách mặt hàng, địa chỉ giao hàng và cờ ưu tiên. Builder thu thập dữ liệu, kiểm tra các điều kiện cần thiết rồi tạo đối tượng hoàn chỉnh.
+The following example uses Java 17 to describe an immutable `Order`. An order has a customer, a list of items, a shipping address, and a priority flag. The builder collects data, checks necessary conditions, and then creates the finished object.
 
 ```java
 import java.math.BigDecimal;
@@ -121,7 +121,7 @@ public record Order(
             throw new IllegalArgumentException("shippingAddress is required");
         }
 
-        // Không để bên gọi thay đổi danh sách sau khi Order được tạo.
+        // Prevent callers from mutating the list after the Order is created.
         lines = List.copyOf(lines);
     }
 
@@ -194,7 +194,7 @@ public record Order(
 }
 ```
 
-Sử dụng Builder:
+Using the Builder:
 
 ```java
 Order order = Order.builder()
@@ -206,17 +206,17 @@ Order order = Order.builder()
     .build();
 ```
 
-Ở đây, `Order` là Product; `Order.Builder` là Builder. Các phương thức `customer`, `item`, `shippingTo` và `priority` là các từ vựng của Internal DSL. `build()` kiểm tra điều kiện thông qua constructor của record và tạo một `Order` mới. `List.copyOf` bảo vệ danh sách bên trong khỏi việc bị thay đổi thông qua tham chiếu bên ngoài.
+Here, `Order` is the Product; `Order.Builder` is the Builder. The methods `customer`, `item`, `shippingTo`, and `priority` form the Internal DSL vocabulary. `build()` checks invariants through the record constructor and creates a new `Order`. `List.copyOf` protects the internal list from being mutated via external references.
 
-Ví dụ cũng thể hiện một nguyên tắc quan trọng: builder có thể thay đổi trong lúc cấu hình, nhưng Product sau khi tạo nên có trạng thái ổn định. Nếu đối tượng miền cần bất biến, không nên trả ra một danh sách có thể sửa trực tiếp hoặc để builder tiếp tục thay đổi Product đã được tạo.
+The example also demonstrates an important principle: the builder can be mutable during configuration, but the Product once created should have stable state. If the domain object must be immutable, do not expose a directly mutable list or allow the builder to continue mutating an already-created Product.
 
-## 5. Thiết kế các bước và điều kiện hợp lệ
+## 5. Designing Steps and Validation Conditions
 
-Builder có thể cho phép gọi các phương thức theo nhiều thứ tự. Điều này linh hoạt, nhưng có thể tạo ra lời gọi không hợp lệ hoặc khó hiểu. Ví dụ, `build()` được gọi khi chưa có khách hàng hoặc địa chỉ giao hàng. Có hai cách phổ biến để xử lý.
+A builder may allow calling methods in many orders. While flexible, this can lead to invalid or confusing calls. For instance, `build()` might be called before a customer or shipping address is provided. There are two common ways to handle this.
 
-### 5.1. Kiểm tra khi gọi build
+### 5.1. Validating When Calling `build`
 
-Cách đơn giản là cho phép cấu hình theo bất kỳ thứ tự nào, sau đó kiểm tra tất cả điều kiện trong `build()` hoặc constructor của Product.
+The simple approach allows configuration in any order, then validates all conditions inside `build()` or the Product constructor.
 
 ```java
 Order order = Order.builder()
@@ -226,13 +226,13 @@ Order order = Order.builder()
     .build();
 ```
 
-Ưu điểm là API dễ triển khai và người dùng có thể sắp xếp lời gọi theo cách họ thấy tự nhiên. Nhược điểm là một số lỗi chỉ được phát hiện khi gọi `build()`, tức là lúc cuối chuỗi cấu hình.
+The advantage is that the API is easy to implement and users can arrange calls in whatever order feels natural. The drawback is that certain errors are only detected when `build()` is called—at the very end of the configuration chain.
 
 ### 5.2. Step Builder
 
-**Step Builder** chia quá trình xây dựng thành các interface hoặc kiểu khác nhau, mỗi kiểu chỉ cung cấp những phương thức hợp lệ ở bước hiện tại. Cách này có thể buộc các thuộc tính bắt buộc phải được cung cấp theo một thứ tự xác định ngay từ lúc biên dịch.
+A **Step Builder** splits construction into distinct interfaces or types, each exposing only the methods valid at the current step. This approach can enforce at compile time that required attributes are supplied in a defined order.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```java
 interface CustomerStep {
@@ -254,13 +254,13 @@ interface BuildStep {
 }
 ```
 
-Một API khởi đầu có thể trả về `CustomerStep`; sau khi cung cấp khách hàng, người dùng nhận `ItemStep`, rồi phải hoàn tất danh sách mặt hàng và cung cấp địa chỉ trước khi có thể gọi `build()`.
+An entry API can return `CustomerStep`; after supplying the customer, the user receives `ItemStep`, and then must finish the item list and supply an address before `build()` can be called.
 
-Step Builder giúp hướng dẫn người dùng bằng hệ thống kiểu, nhưng số lượng interface và kiểu triển khai tăng lên. Nó phù hợp khi thứ tự hoặc các trường bắt buộc là một phần quan trọng của hợp đồng API. Với DSL nhỏ hoặc cấu hình có nhiều thứ tự hợp lệ, Builder thông thường kết hợp validation thường dễ bảo trì hơn.
+A Step Builder guides users through the type system, though the number of interfaces and implementation types grows. It fits well when ordering or required fields are a crucial part of the API contract. For small DSLs or configurations with multiple valid orders, a regular Builder paired with validation is often easier to maintain.
 
-## 6. Builder lồng nhau cho cấu trúc phức tạp
+## 6. Nested Builders for Complex Structures
 
-Một số DSL tạo ra cấu trúc gồm nhiều đối tượng con. Ví dụ, `DeploymentPlan` có nhiều `Service`, mỗi service có image, port và biến môi trường. Có thể dùng builder lồng nhau để thể hiện cấu trúc đó.
+Some DSLs construct structures composed of multiple child objects. For example, a `DeploymentPlan` has multiple `Service` entries, each with an image, port, and environment variables. Nested builders can represent this hierarchy.
 
 ```java
 DeploymentPlan plan = DeploymentPlan.builder()
@@ -275,9 +275,9 @@ DeploymentPlan plan = DeploymentPlan.builder()
     .build();
 ```
 
-Trong cách viết này, lambda nhận builder của đối tượng con. Người dùng có thể mô tả cấu trúc lồng nhau mà không cần tạo biến trung gian cho từng builder. Kiểu API này thường được gọi là nested builder hoặc lambda-based builder.
+In this style, a lambda receives the child object's builder. Users can describe nested structures without creating intermediate variables for each builder. This API style is commonly called a nested builder or lambda-based builder.
 
-Một biến thể khác trả về builder con rồi yêu cầu gọi `end()` để quay lại builder cha:
+Another variant returns the child builder and requires calling `end()` to return to the parent builder:
 
 ```java
 planBuilder.service("api")
@@ -290,15 +290,15 @@ planBuilder.service("api")
     .build();
 ```
 
-Phương thức `end()` phải có ngữ nghĩa rõ: nó hoàn tất đối tượng con và trả về builder cha. Cần tránh giữ tham chiếu đến builder con sau khi `end()` nếu việc sửa đổi tiếp tục có thể làm thay đổi đối tượng đã được thêm vào builder cha.
+The `end()` method must have clear semantics: it finalizes the child object and returns the parent builder. Avoid holding onto a reference to the child builder after `end()` if further modifications could mutate the object already added to the parent builder.
 
-Builder lồng nhau đặc biệt hữu ích khi cấu trúc DSL có quan hệ cha-con rõ ràng như truy vấn với điều kiện, pipeline với bước, form với field hoặc cấu hình dịch vụ với tài nguyên.
+Nested builders are especially useful when the DSL structure has clear parent-child relationships, such as queries with conditions, pipelines with steps, forms with fields, or service configurations with resources.
 
-## 7. Builder có thể tạo AST hoặc mô hình miền
+## 7. Builders Can Create an AST or Domain Model
 
-Builder không nhất thiết phải tạo ngay đối tượng nghiệp vụ cuối cùng. Trong kiến trúc DSL, nó cũng có thể tạo một **Abstract Syntax Tree (AST)** hoặc một mô hình khai báo để xử lý ở giai đoạn sau.
+A builder does not necessarily have to construct the final business object immediately. In DSL architecture, it can also build an **Abstract Syntax Tree (AST)** or a declarative model for later processing.
 
-Ví dụ một Internal DSL mô tả quy tắc:
+Example of an Internal DSL describing a rule:
 
 ```java
 Rule rule = rule("eligible-customer")
@@ -308,107 +308,107 @@ Rule rule = rule("eligible-customer")
     .build();
 ```
 
-Lời gọi có thể xây dựng một cấu trúc biểu diễn gồm:
+These calls can construct a representation comprising:
 
-- Tên quy tắc `eligible-customer`.
-- Các điều kiện `age >= 18` và `isActive`.
-- Hành động `markEligible` khi điều kiện thỏa mãn.
+- The rule name `eligible-customer`.
+- The conditions `age >= 18` and `isActive`.
+- The action `markEligible` when conditions are satisfied.
 
-Sau khi tạo mô hình, engine có thể kiểm tra, tối ưu, lưu trữ, diễn giải hoặc chuyển đổi quy tắc. Cách làm này tách **khai báo quy tắc** khỏi **thực thi quy tắc**. Người dùng mô tả điều cần làm, còn engine quyết định thời điểm và cách thực hiện.
+Once the model is constructed, an engine can validate, optimize, store, interpret, or transform the rule. This separates **rule declaration** from **rule execution**. Users describe what should happen, while the engine decides when and how to perform it.
 
-Đây là điểm quan trọng khi dùng Builder làm nền tảng cho Internal DSL: fluent API là cú pháp bề mặt, builder tạo ra mô hình có cấu trúc, còn runtime hoặc compiler xử lý mô hình đó.
+This is a key insight when using Builder as the foundation for an Internal DSL: the fluent API is the surface syntax, the builder produces a structured model, and a runtime or compiler processes that model.
 
 ```mermaid
 flowchart LR
-    A[Fluent Builder API] --> B[AST hoặc Domain Model]
+    A[Fluent Builder API] --> B[AST or Domain Model]
     B --> C[Validation]
-    C --> D[Interpreter hoặc Compiler]
-    D --> E[Hành vi hoặc mã đích]
+    C --> D[Interpreter or Compiler]
+    D --> E[Behavior or Target Code]
 ```
 
-Nếu builder gọi trực tiếp các dịch vụ và tạo tác dụng phụ trong từng phương thức, chuỗi lời gọi có thể khó kiểm tra trước khi thực thi. Với DSL cần preview, validate, lưu cấu hình hoặc chạy lại nhiều lần, tạo mô hình trước rồi xử lý sau thường linh hoạt hơn.
+If a builder directly invokes services and produces side effects inside each method, the call chain becomes hard to inspect before execution. For DSLs that require previewing, validating, saving configurations, or re-running multiple times, building a model first and processing it later is usually more flexible.
 
-## 8. Builder và các mẫu khởi tạo đối tượng khác
+## 8. Builder and Other Creational Patterns
 
-Builder thường được so sánh với constructor, static factory và setter. Mỗi cách phù hợp với mức độ phức tạp khác nhau.
+Builder is often compared with constructors, static factories, and setters. Each fits different levels of complexity.
 
-| Cách khởi tạo | Điểm mạnh | Hạn chế | Phù hợp khi |
+| Creation Style | Strengths | Limitations | Best Suited When |
 |---|---|---|---|
-| Constructor | Trực tiếp, đơn giản | Nhiều tham số khó đọc; nhiều overload | Ít tham số và cấu trúc ổn định |
-| Static factory | Tên hàm diễn đạt mục đích; có thể trả về subtype | Vẫn có thể nhiều tham số | Có vài cách tạo rõ ràng |
-| Setter | Dễ cấu hình từng thuộc tính | Có thể tạo trạng thái chưa hợp lệ | Đối tượng mutable và vòng đời cho phép cấu hình dần |
-| Builder | Dễ đọc với nhiều thuộc tính, hỗ trợ tùy chọn và validation tập trung | Thêm kiểu và mã triển khai | Đối tượng phức tạp hoặc DSL cần fluent API |
+| Constructor | Direct, simple | Many parameters are hard to read; numerous overloads | Few parameters and stable structure |
+| Static factory | Function name expresses intent; can return subtypes | Can still take many parameters | A few distinct creation paths exist |
+| Setter | Easy to configure individual attributes | Can leave object in an invalid state | Mutable object and lifecycle allows gradual configuration |
+| Builder | Readable with many attributes; supports optionals and centralized validation | Adds extra types and boilerplate | Complex objects or DSLs needing a fluent API |
 
-Builder không nên được áp dụng máy móc cho mọi đối tượng. Với một value object chỉ có hai thuộc tính bắt buộc, constructor hoặc static factory thường ngắn gọn hơn. Builder tạo giá trị khi số lượng lựa chọn lớn, cấu trúc lồng nhau hoặc ngôn ngữ cần một chuỗi khai báo rõ ràng.
+Builder should not be applied mechanically to every object. For a value object with only two required attributes, a constructor or static factory is usually more concise. Builder adds value when there are many options, nested structures, or when a language requires a clear declarative chain.
 
-## 9. Các nguyên tắc thiết kế Builder tốt
+## 9. Principles for Designing a Good Builder
 
-### 9.1. Phân biệt thuộc tính bắt buộc và tùy chọn
+### 9.1. Distinguish Required and Optional Attributes
 
-Các thuộc tính bắt buộc cần được kiểm tra rõ ràng. Có thể yêu cầu chúng trong constructor của Builder, thông qua Step Builder hoặc kiểm tra khi `build()`. Thuộc tính tùy chọn nên có mặc định được tài liệu hóa.
+Required attributes must be validated explicitly. They can be required in the Builder constructor, enforced through a Step Builder, or checked in `build()`. Optional attributes should have documented defaults.
 
-Không nên để giá trị mặc định mơ hồ. Ví dụ, `timeout = 0` có thể mang nghĩa không chờ, dùng giá trị mặc định của hệ thống hoặc không giới hạn. DSL cần quy định một cách hiểu nhất quán.
+Do not leave default values ambiguous. For example, `timeout = 0` could mean no waiting, using a system default, or unlimited. The DSL must specify a single consistent interpretation.
 
-### 9.2. Giữ Product ở trạng thái hợp lệ
+### 9.2. Keep the Product in a Valid State
 
-Validation trong builder hữu ích nhưng Product vẫn nên bảo vệ các bất biến của chính nó. Nếu Product có thể được tạo từ nơi khác, constructor hoặc factory của Product cần đảm bảo những điều kiện không được phép vi phạm.
+Validation inside the builder is helpful, yet the Product should still protect its own invariants. If the Product can be constructed from elsewhere, its constructor or factory must ensure mandatory constraints cannot be violated.
 
-### 9.3. Trả về kiểu phù hợp
+### 9.3. Return Appropriate Types
 
-Các phương thức cấu hình thường trả về builder để nối lời gọi. Phương thức kết thúc nên trả về Product hoặc mô hình được xây dựng. Tránh trả về `Object` hoặc một kiểu tổng quát làm mất thông tin kiểu cần thiết.
+Configuration methods typically return the builder to chain calls. Terminal methods should return the Product or constructed model. Avoid returning `Object` or an overly general type that loses necessary type information.
 
-### 9.4. Bảo vệ dữ liệu mutable
+### 9.4. Protect Mutable Data
 
-Nếu builder lưu danh sách hoặc map, Product nên sao chép hoặc tạo collection bất biến khi build. Nếu builder được tái sử dụng, cần quyết định `build()` có tạo snapshot độc lập hay chia sẻ cấu trúc dữ liệu với builder.
+If a builder holds lists or maps, the Product should copy them or create immutable collections upon building. If the builder is reusable, decide whether `build()` creates an independent snapshot or shares data structures with the builder.
 
-### 9.5. Không để builder có quá nhiều trách nhiệm
+### 9.5. Do Not Overload the Builder with Responsibilities
 
-Builder nên tập trung thu thập cấu hình và tạo Product. Logic truy cập database, gọi mạng hoặc thực thi nghiệp vụ phức tạp thường thuộc service hoặc runtime. Giữ ranh giới này giúp API dễ kiểm thử và có thể dùng lại mô hình đã tạo.
+A builder should focus on collecting configuration and creating the Product. Database access, network calls, or complex business execution typically belong in services or the runtime. Maintaining this boundary keeps the API testable and makes the constructed model reusable.
 
-### 9.6. Thiết kế method chain dễ đọc
+### 9.6. Design Readable Method Chains
 
-Tên phương thức cần nhất quán về ngữ pháp và mức độ trừu tượng. Tránh trộn lẫn tên setter kỹ thuật như `setX` với từ vựng nghiệp vụ như `deliverTo` nếu không có quy ước rõ. Không nên tạo quá nhiều alias chỉ khác tên nhưng cùng hành vi.
+Method names should be consistent in grammar and level of abstraction. Avoid mixing technical setter names like `setX` with business vocabulary like `deliverTo` unless there is a clear convention. Avoid creating numerous aliases that differ only in name while sharing identical behavior.
 
-### 9.7. Xác định khả năng tái sử dụng builder
+### 9.7. Define Builder Reusability
 
-Một Builder có thể được dùng một lần hoặc nhiều lần. Nếu được tái sử dụng, `build()` nên tạo Product độc lập từ trạng thái hiện tại và không để việc sửa builder làm thay đổi Product đã tạo. Nếu builder là đối tượng dùng một lần, có thể đánh dấu trạng thái đã build và từ chối các lời gọi tiếp theo để tránh nhầm lẫn.
+A Builder can be single-use or reusable. If reusable, `build()` should create an independent Product from the current state and prevent subsequent builder edits from modifying already-created Products. If the builder is single-use, track a built state flag and reject further calls to prevent confusion.
 
-## 10. Những vấn đề thường gặp
+## 10. Common Pitfalls
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Mitigation |
 |---|---|---|
-| Builder cho phép thiếu trường bắt buộc | Product chỉ lỗi khi được sử dụng | Kiểm tra tại `build()` hoặc dùng Step Builder |
-| Có quá nhiều phương thức cấu hình trùng nghĩa | DSL khó học và khó duy trì | Chuẩn hóa từ vựng miền và tên method |
-| `build()` trả về đối tượng còn mutable ngoài ý muốn | Trạng thái có thể thay đổi sau khi xác nhận | Sao chép collection và bảo vệ invariant |
-| Builder gọi dịch vụ bên ngoài ngay khi cấu hình | Khó validate, preview và chạy lại | Tạo mô hình trước, thực thi ở bước riêng |
-| Nested builder không có ranh giới hoàn tất rõ | Người dùng không biết khi nào quay về cấu trúc cha | Dùng lambda hoặc `end()` với hợp đồng rõ ràng |
-| Dùng Builder cho đối tượng rất đơn giản | Mã triển khai nhiều hơn lợi ích | Dùng constructor hoặc static factory |
-| Cho phép thứ tự lời gọi tùy ý dù nghiệp vụ yêu cầu thứ tự | Có thể tạo cấu hình sai | Dùng Step Builder hoặc validation theo trạng thái |
+| Builder allows missing required fields | Product fails only when later used | Validate in `build()` or use a Step Builder |
+| Too many synonymous configuration methods | DSL is hard to learn and maintain | Standardize domain vocabulary and method names |
+| `build()` returns an unintentionally mutable object | State can change after confirmation | Copy collections and protect invariants |
+| Builder calls external services during configuration | Hard to validate, preview, and re-run | Construct a model first, execute in a separate step |
+| Nested builder lacks a clear completion boundary | Users do not know when they return to the parent structure | Use lambdas or `end()` with a clear contract |
+| Using Builder for a very simple object | Implementation code outweighs benefits | Use a constructor or static factory |
+| Allowing arbitrary call order despite domain ordering requirements | Can produce invalid configurations | Use a Step Builder or state-based validation |
 
-## 11. Kiểm thử và tài liệu hóa Internal DSL dùng Builder
+## 11. Testing and Documenting an Internal DSL Using Builder
 
-Vì fluent API là cú pháp của DSL, việc kiểm thử cần xem xét cả kết quả lẫn cách người dùng tương tác với API.
+Because the fluent API is the DSL's syntax, testing should examine both the output and how users interact with the API.
 
-- **Kiểm thử Product**: xác nhận các giá trị sau `build()` đúng như cấu hình.
-- **Kiểm thử validation**: xác nhận thiếu trường bắt buộc, dữ liệu sai kiểu hoặc vi phạm quy tắc miền tạo lỗi phù hợp.
-- **Kiểm thử mặc định**: bảo đảm thuộc tính không được chỉ định có giá trị và ý nghĩa như tài liệu.
-- **Kiểm thử tính bất biến**: thay đổi collection đầu vào sau khi build không làm thay đổi Product đã tạo.
-- **Kiểm thử chuỗi lời gọi**: xác nhận các tổ hợp phương thức hợp lệ tạo ra mô hình đúng và những tổ hợp bị cấm được phát hiện.
-- **Kiểm thử tương thích API**: nếu người dùng viết DSL trong nhiều module hoặc dự án, thay đổi tên method hoặc kiểu trả về có thể là thay đổi phá vỡ tương thích.
+- **Product tests**: verify values after `build()` match the configuration.
+- **Validation tests**: verify missing required fields, wrong data types, or domain rule violations produce appropriate errors.
+- **Default tests**: ensure unspecified attributes have the documented values and meanings.
+- **Immutability tests**: mutating input collections after building does not mutate the created Product.
+- **Call-chain tests**: confirm valid method combinations produce the correct model and forbidden combinations are caught.
+- **API compatibility tests**: if users write DSL code across multiple modules or projects, changing method names or return types can be a breaking change.
 
-Tài liệu nên có một ví dụ ngắn hoàn chỉnh, giải thích thứ tự lời gọi, trường bắt buộc, giá trị mặc định, hành vi khi `build()` thất bại và các phương thức lồng nhau. Người dùng nên có thể hiểu cách viết một cấu hình phổ biến bằng cách đọc ví dụ mà không phải xem mã nguồn của Builder.
+Documentation should include a short complete example explaining call order, required fields, default values, behavior when `build()` fails, and nested methods. Users should be able to understand how to write common configurations from examples without inspecting the Builder's source code.
 
-## 12. Khi nào nên dùng Builder trong Internal DSL?
+## 12. When Should You Use Builder in an Internal DSL?
 
-Builder đặc biệt phù hợp khi:
+Builder is especially suitable when:
 
-- Đối tượng hoặc mô hình miền có nhiều thuộc tính tùy chọn.
-- Quá trình tạo có nhiều bước hoặc thành phần lồng nhau.
-- Tên phương thức có thể phản ánh trực tiếp từ vựng nghiệp vụ.
-- Cần kiểm tra nhiều điều kiện trước khi tạo đối tượng cuối cùng.
-- Muốn tạo AST hoặc mô hình khai báo để validate, lưu trữ, diễn giải hay sinh mã sau đó.
-- Người dùng cần đọc và review cấu hình như một chuỗi mô tả có cấu trúc.
+- The domain object or model has many optional attributes.
+- Creation involves multiple steps or nested components.
+- Method names can directly reflect business vocabulary.
+- Multiple conditions must be validated before producing the final object.
+- You want to construct an AST or declarative model for later validation, storage, interpretation, or code generation.
+- Users need to read and review configurations as structured descriptive sequences.
 
-Builder ít cần thiết khi đối tượng có ít tham số, constructor đã rõ nghĩa hoặc việc xây dựng chỉ là một phép chuyển đổi đơn giản. Cũng cần cân nhắc giải pháp khác nếu người dùng cần cú pháp hoàn toàn độc lập với Java, vì Builder vẫn chịu giới hạn cú pháp của ngôn ngữ chủ.
+Builder is less necessary when an object has few parameters, constructors are already clear, or construction is a simple transformation. You should also consider alternatives if users need syntax completely independent of Java, since Builder remains bound by the host language's syntax.
 
-Mẫu Builder vì vậy vừa là kỹ thuật khởi tạo đối tượng vừa là nền tảng hữu ích để tạo Internal DSL. Khi các method được đặt tên theo ngôn ngữ miền, các bước cấu hình được tổ chức nhất quán và `build()` tạo ra mô hình hợp lệ, mã Java có thể diễn đạt quy tắc hoặc cấu trúc nghiệp vụ theo cách dễ đọc, kiểm tra và bảo trì.
+The Builder pattern is therefore both an object-creation technique and a practical foundation for building Internal DSLs. When methods are named in the domain language, configuration steps are organized consistently, and `build()` produces a valid model, Java code can express business rules or structures in a way that is readable, verifiable, and maintainable.

@@ -1,44 +1,44 @@
-# Kiểm chứng build tái lập, artifact độc lập và quản lý thông tin bí mật trong Gradle
+# Verifying Reproducible Builds, Standalone Artifacts, and Secrets Management in Gradle
 
-Một dự án Java có thể báo **BUILD SUCCESSFUL** trên laptop và CI nhưng vẫn không đủ điều kiện để phát hành: hai lần build cùng source commit sinh JAR khác byte; bản ZIP chỉ chạy khi còn thư mục `build/` và Gradle cache trên máy tác giả; hoặc token dùng để publish vô tình bị chèn vào manifest, log, generated resources và artifacts được lưu công khai.
+A Java project may report **BUILD SUCCESSFUL** on a laptop and CI yet still be unfit for release: two builds of the same source commit produce byte-different JARs; the ZIP only runs while the `build/` directory and Gradle cache remain on the author's machine; or a publishing token accidentally gets embedded into the manifest, logs, generated resources, and publicly stored artifacts.
 
-Bài **Thực hành tổng hợp** của chủ đề **Build Tool Gradle** tập trung ba mục tiêu:
+This **Comprehensive Practice** lesson in the **Build Tool Gradle** topic focuses on three goals:
 
-1. **Build tái lập (reproducible build):** từ cùng source, cùng dependencies/toolchain và declared inputs, hai bản build sạch phải sinh artifact **byte-for-byte identical**.
-2. **Artifact độc lập:** bản phân phối ứng dụng phải có launcher và runtime dependencies cần thiết để chạy **ngoài source tree, không gọi Gradle**. Với ví dụ này, máy đích vẫn phải có **Java 17 runtime**.
-3. **Quản lý bí mật đúng ranh giới:** build, test và packaging không cần secrets; chỉ trusted publishing/deployment mới được nhận credentials qua secret store/Gradle typed APIs. Không đưa token vào JAR, ZIP, test reports hoặc caches.
+1. **Reproducible build:** from identical source, dependencies/toolchain, and declared inputs, two clean builds must produce **byte-for-byte identical** artifacts.
+2. **Standalone artifact:** the application distribution must contain its launcher and required runtime dependencies so it runs **outside the source tree, without invoking Gradle**. In this example, the target machine still needs a **Java 17 runtime**.
+3. **Proper secrets boundary management:** building, testing, and packaging need zero secrets; only trusted publishing/deployment receives credentials via a secret store/Gradle typed APIs. Never put tokens into JARs, ZIPs, test reports, or caches.
 
-Ta sẽ tạo repository **Gradle 9.9.0 + Kotlin DSL + Java 17 + JUnit Jupiter**, có module `:core` xuất thư viện và `:cli` tạo runnable distribution. Sau đó viết hai Bash scripts kiểm tra byte equality và ZIP isolation, thêm quy trình dependency locking/verification, CI GitHub Actions và publish security. Các file được ghi là **toàn bộ file** có thể dùng để tạo dự án. Các đoạn ghi **mảnh mở rộng** hoặc **chống mẫu** không được paste thêm nguyên xi vào file đã có.
+We will build a **Gradle 9.9.0 + Kotlin DSL + Java 17 + JUnit Jupiter** repository, with a `:core` module exposing a library and `:cli` producing a runnable distribution. Then we write two Bash scripts verifying byte equality and ZIP isolation, add dependency locking/verification workflows, GitHub Actions CI, and publishing security. Listed files are **complete files** usable to construct the project. Snippets labeled **extension fragment** or **counterexample** must not be pasted verbatim into existing files.
 
-**Phạm vi kiểm chứng:** một kết quả PASS với hai builds cùng máy là bằng chứng mạnh cho trường hợp đã thử, **không tự chứng minh** mọi JDK vendor/OS, mọi plugin, mọi artifact remote hoặc mọi tình huống bảo mật đều đúng. Những hạn chế này được ghi cụ thể ở từng bước.
+**Verification scope:** a PASS across two builds on the same machine is strong evidence for the tested scenario, yet **does not automatically prove** every JDK vendor/OS, plugin, remote artifact, or security scenario holds. Those limits are stated explicitly at each step.
 
-## 1. Tiêu chí nghiệm thu và những thứ dễ nhầm
+## 1. Acceptance Criteria and Common Misconceptions
 
-| Tiêu chí | Phép thử | Ý nghĩa khi PASS |
+| Criterion | Test | Meaning when PASSING |
 | --- | --- | --- |
-| Java functionality | `:cli:test` với JUnit assertions | Business logic và generated resource hoạt động trên Gradle Test runtime |
-| Artifact độc lập | Extract `cli-1.0.0.zip`, chạy `bin/cli` ở temp directory | Distribution không phụ thuộc source tree/Gradle |
-| Reproducible bytes | Hai Git worktrees sạch + `--no-build-cache` + `cmp` | Các JAR/ZIP được chọn có bytes trùng |
-| Output ownership | TaskProvider/`@OutputFile`/distinct directories | Gradle biết task nào sở hữu output, không ghi chồng |
-| Locked versions | `gradle.lockfile` | Selected dependency versions được xác định |
-| Verified dependency bytes | `verification-metadata.xml` | Artifact tải từ repositories khớp trusted hash/signature |
-| Secret boundary | Read-only PR CI; protected publish job | Secrets không cấp cho code PR chưa tin cậy |
-| Published artifact integrity | Hash file tải lại từ registry so với file đã duyệt | Registry không thay bytes của đối tượng đang xác minh |
+| Java functionality | `:cli:test` with JUnit assertions | Business logic and generated resource work on Gradle Test runtime |
+| Standalone artifact | Extract `cli-1.0.0.zip`, run `bin/cli` in temp directory | Distribution does not depend on source tree or Gradle |
+| Reproducible bytes | Two clean Git worktrees + `--no-build-cache` + `cmp` | Selected JARs/ZIPs have identical bytes |
+| Output ownership | `TaskProvider`/`@OutputFile`/distinct directories | Gradle knows which task owns each output; no overlapping writes |
+| Locked versions | `gradle.lockfile` | Selected dependency versions are pinned |
+| Verified dependency bytes | `verification-metadata.xml` | Artifacts downloaded from repositories match trusted hashes/signatures |
+| Secret boundary | Read-only PR CI; protected publish job | Secrets are never granted to untrusted PR code |
+| Published artifact integrity | Hash of file re-downloaded from registry vs approved file | Registry did not alter bytes of the verified object |
 
-Một số thuật ngữ **không đồng nghĩa**:
+Several terms are **not synonymous**:
 
-- `UP-TO-DATE`: Gradle bỏ qua action vì task inputs/outputs cục bộ chưa thay đổi.
-- `FROM-CACHE`: Gradle khôi phục task outputs từ Build Cache.
-- Configuration Cache: reuse configured task graph/configuration state, không phải artifact bytes.
-- Reproducible: có thể **tự xây lại** từ source và cho artifact bytes bằng nhau.
-- Artifact self-contained theo contract: có các runtime JARs/scripts cần thiết, nhưng có thể vẫn cần JRE/OS phù hợp.
-- Supply-chain assurance: hash, provenance, signatures, trusted toolchain và source review; cần nhiều lớp chứ không chỉ một `sha256sum`.
+- `UP-TO-DATE`: Gradle skips an action because local task inputs/outputs have not changed.
+- `FROM-CACHE`: Gradle restores task outputs from the Build Cache.
+- Configuration Cache: reuses the configured task graph/configuration state, not artifact bytes.
+- Reproducible: can be **rebuilt from source** and yield identical artifact bytes.
+- Self-contained artifact per contract: bundles required runtime JARs/scripts, though it may still require a compatible JRE/OS.
+- Supply-chain assurance: hashes, provenance, signatures, trusted toolchains, and source review; requires multiple layers, not just one `sha256sum`.
 
-Hai bản JAR **cùng hash nhưng cùng lỗi** vẫn không phải artifact chất lượng — cần cả tests và chạy thực tế. Hai lần `UP-TO-DATE` cũng chưa chứng minh task có thể tạo lại cùng bytes vì Gradle có thể không thực thi action lần hai.
+Two JARs with **the same hash and the same bug** are still not a quality artifact — both tests and real execution are needed. Two `UP-TO-DATE` runs also do not prove a task can regenerate the same bytes because Gradle may not have executed the action a second time.
 
-## 2. Điều gì làm một build không tái lập?
+## 2. What Makes a Build Non-Reproducible?
 
-Mô hình mong muốn:
+Desired model:
 
 ```text
 OutputBytes = F(
@@ -52,30 +52,30 @@ OutputBytes = F(
 )
 ```
 
-Những hidden inputs phổ biến:
+Common hidden inputs:
 
-- `System.currentTimeMillis()`, `Instant.now()`, `UUID.randomUUID()`, random seed không cố định.
+- `System.currentTimeMillis()`, `Instant.now()`, `UUID.randomUUID()`, unfixed random seeds.
 - Source file modified times, filesystem iteration order, ZIP/JAR entry timestamps.
-- Absolute checkout path hoặc username/hostname/temp directory được ghi vào output.
-- Build dùng JDK vendor/patch khác, nhưng chỉ đặt `sourceCompatibility = 17`.
-- Dynamic versions như `1.+`, version ranges, mutable `-SNAPSHOT`.
-- Compiler plugin/annotation processor không ổn định.
-- Manifest chứa CI run ID, wall clock, token; generated code đọc environment variable không khai báo.
-- Hai tasks ghi chung file/directory hoặc dùng raw path thiếu producer dependency.
-- Task output từ cache che đi việc action tạo bytes khác nếu chạy từ đầu.
+- Absolute checkout paths, usernames, hostnames, or temp directories written into output.
+- Builds using different JDK vendors/patches while only setting `sourceCompatibility = 17`.
+- Dynamic versions like `1.+`, version ranges, mutable `-SNAPSHOT`s.
+- Nondeterministic compiler plugins/annotation processors.
+- Manifests containing CI run IDs, wall clock times, or tokens; generated code reading undeclared environment variables.
+- Two tasks writing to the same file/directory or using raw paths without producer dependencies.
+- Cached task outputs masking an action that would emit different bytes if run from scratch.
 
-Điều cần đạt là **cùng declared inputs và toolchain trong phạm vi xác minh ⇒ cùng bytes**. Hai Git commits khác nhau có thể hợp lệ khi cho SHA-256 khác; đặc biệt nếu version/provenance thay đổi có chủ đích.
+The target is **identical declared inputs and toolchain within the verified scope ⇒ identical bytes**. Two different Git commits may legitimately yield different SHA-256 hashes, especially if version/provenance intentionally changes.
 
-## 3. Gradle 9.x có reproducible archives mặc định
+## 3. Gradle 9.x Has Reproducible Archives Enabled by Default
 
-Theo tài liệu Gradle, từ **Gradle 9.0**, các `AbstractArchiveTask` như `Jar`, `Zip`, `Tar`, `War`, `Ear` mặc định:
+Per Gradle documentation, starting in **Gradle 9.0**, `AbstractArchiveTask` subtypes such as `Jar`, `Zip`, `Tar`, `War`, and `Ear` default to:
 
-- `isReproducibleFileOrder = true`: sắp thứ tự files trong archive ổn định.
-- `isPreserveFileTimestamps = false`: không giữ filesystem mtime khác nhau theo lần build.
-- Permissions trong archive mặc định cố định (directories `0755`, files `0644`).
-- Có thể cấu hình `reproducibleFileTimestamp` cho một mốc được xác định sẵn nếu business cần, nhưng phải tôn trọng phạm vi timestamp của ZIP/TAR.
+- `isReproducibleFileOrder = true`: deterministic file ordering inside archives.
+- `isPreserveFileTimestamps = false`: does not embed varying filesystem mtimes across builds.
+- Fixed default permissions inside archives (directories `0755`, files `0644`).
+- `reproducibleFileTimestamp` can be set to a predetermined timestamp if business rules require it, respecting ZIP/TAR timestamp limits.
 
-Ví dụ Gradle Kotlin DSL:
+Gradle Kotlin DSL example:
 
 ```kotlin
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -86,9 +86,9 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ```
 
-Đây vẫn là cấu hình hữu ích khi audit Gradle cũ hoặc muốn thể hiện cam kết trong code. **Không đủ để bảo đảm mọi artifact reproducible:** nếu nội dung `.class`, manifest, resource hoặc dependency JAR khác nhau thì output archive vẫn khác bytes.
+This remains useful when auditing older Gradle versions or documenting intent in code. **It is not enough by itself to guarantee all artifacts are reproducible:** if `.class` contents, manifests, resources, or dependency JARs differ, output archives will still differ byte-for-byte.
 
-Chống mẫu, **không ghép vào demo**:
+Counterexample — **do not include in the demo**:
 
 ```kotlin
 tasks.jar {
@@ -99,25 +99,25 @@ tasks.jar {
 }
 ```
 
-Nếu cần build provenance, dùng commit SHA hoặc release version **được xác định, khai báo và review**, không embed volatile CI job time hay credential vào binary. Một commit SHA khác tạo artifact khác là đúng; cùng commit thì metadata phải ổn định.
+If build provenance is needed, use a **deterministic, declared, and reviewed** commit SHA or release version, never embedding volatile CI job times or credentials into binaries. A different commit SHA producing a different artifact is proper; for the same commit, metadata must stay stable.
 
-Nguồn: [Gradle Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html) và [Gradle Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html).
+Sources: [Gradle Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html) and [Gradle Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html).
 
-## 4. Artifact độc lập là contract rõ ràng, không phải một danh từ chung
+## 4. A Standalone Artifact Is an Explicit Contract, Not a Buzzword
 
-Có nhiều cấp:
+There are several levels:
 
-| Artifact | Tính độc lập | Điều kiện |
+| Artifact | Independence | Condition |
 | --- | --- | --- |
-| Library JAR | Consumer có thể dùng trên JVM classpath | Cần runtime dependencies của library |
-| Application JAR thường | Có app `.class`/resources | Chưa chắc `java -jar` được nếu thiếu Main-Class/dependencies |
-| Application `distZip` | ZIP có launcher `bin/` và tất cả runtime JARs trong `lib/` | Cần Java runtime phù hợp trên máy đích |
-| Fat/uber JAR | Gộp app và dependencies trong một JAR | Phải xử lý duplicate entries/services/signatures/metadata |
-| Runtime image/installer | Có JVM modules/runtime hoặc native packaging | Cần build riêng theo OS/CPU, ví dụ `jlink`/`jpackage` |
+| Library JAR | Consumers can place it on a JVM classpath | Requires the library's runtime dependencies |
+| Plain Application JAR | Contains app `.class`/resources | Not necessarily `java -jar` runnable if missing `Main-Class`/dependencies |
+| Application `distZip` | ZIP containing `bin/` launcher and all runtime JARs in `lib/` | Requires a compatible Java runtime on the target machine |
+| Fat/uber JAR | Bundles app and dependencies into a single JAR | Must handle duplicate entries/services/signatures/metadata |
+| Runtime image/installer | Bundles JVM modules/runtime or native packaging | Must be built per OS/CPU, e.g., `jlink`/`jpackage` |
 
-Demo chọn **Gradle Application plugin `distZip`**. Người dùng unzip và chạy launcher, **không cần Gradle, source code hay dependency cache**. Nhưng ZIP **không tự đóng gói JDK**. Khi giao sản phẩm cần ghi rõ yêu cầu Java17 và các OS được hỗ trợ.
+The demo selects **Gradle Application plugin `distZip`**. Users unzip and run the launcher, **without needing Gradle, source code, or a dependency cache**. However, the ZIP **does not bundle a JDK**. When delivering the product, clearly state the Java 17 requirement and supported OSes.
 
-## 5. Cây thư mục mẫu
+## 5. Sample Directory Tree
 
 ```text
 repro-gradle-lab/
@@ -140,18 +140,18 @@ repro-gradle-lab/
 └── .github/workflows/reproducibility.yml
 ```
 
-Yêu cầu: **Gradle Wrapper 9.9.0** từ nguồn tin cậy, JDK17 được Gradle phát hiện qua toolchain, Maven Central truy cập được cho JUnit dependencies. Bash/Git/`unzip`/`cmp`/`sha256sum`/`mktemp` cần cho scripts trên Linux/macOS/GitHub Ubuntu. Windows có thể build bằng PowerShell/`gradlew.bat`, chạy Bash scripts trong WSL/Git Bash hoặc CI Ubuntu.
+Requirements: **Gradle Wrapper 9.9.0** from a trusted source, JDK 17 discovered via toolchain, Maven Central reachable for JUnit dependencies. Bash/Git/`unzip`/`cmp`/`sha256sum`/`mktemp` are needed for scripts on Linux/macOS/GitHub Ubuntu. Windows can build using PowerShell/`gradlew.bat` and run Bash scripts under WSL/Git Bash or Ubuntu CI.
 
-### 5.1. `settings.gradle.kts` — toàn bộ file
+### 5.1. `settings.gradle.kts` — complete file
 
 ```kotlin
 rootProject.name = "repro-gradle-lab"
 include(":core", ":cli")
 ```
 
-Root project không áp dụng `base`/`java` plugin; không mặc định có task root `clean`. Lệnh thực hành sẽ gọi `:core:clean` và `:cli:clean` tường minh.
+The root project does not apply `base`/`java` plugins; it does not have a default root `clean` task. Practice commands invoke `:core:clean` and `:cli:clean` explicitly.
 
-### 5.2. `core/build.gradle.kts` — toàn bộ file
+### 5.2. `core/build.gradle.kts` — complete file
 
 ```kotlin
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -175,9 +175,9 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ```
 
-`java-library` là Gradle core plugin tạo JVM library variants và JAR. `group/version` cố định. `java.toolchain` pin Java **major 17** cho compilation, nhưng **chưa pin exact vendor và patch**. Nếu cần byte-identical cross-host nghiêm ngặt, phải cố định compiler image/toolchain distribution sâu hơn và đo trên các runners tương ứng.
+`java-library` is a Gradle core plugin creating JVM library variants and a JAR. `group`/`version` are fixed. `java.toolchain` pins Java **major 17** for compilation, though it **does not yet pin the exact vendor and patch**. When strict cross-host byte-identical builds are required, pin compiler images/toolchain distributions more tightly and measure across the target runners.
 
-### 5.3. `core/src/main/java/demo/core/Greeting.java` — toàn bộ file
+### 5.3. `core/src/main/java/demo/core/Greeting.java` — complete file
 
 ```java
 package demo.core;
@@ -197,9 +197,9 @@ public final class Greeting {
 }
 ```
 
-Business logic thuần Java17, không đọc clock, random, external file hoặc secret. Nó được compile thành `core-1.0.0.jar` để Java consumer dùng qua Gradle project dependency.
+Pure Java 17 business logic, reading no clock, randomness, external files, or secrets. Compiled into `core-1.0.0.jar` for consumption by `:cli` via a Gradle project dependency.
 
-### 5.4. `cli/build.gradle.kts` — toàn bộ file
+### 5.4. `cli/build.gradle.kts` — complete file
 
 ```kotlin
 import org.gradle.api.DefaultTask
@@ -245,7 +245,7 @@ tasks.test {
     useJUnitPlatform()
 }
 
-// Task tạo file độc lập với build clock/hostname/secrets.
+// Task producing a file independent of build clock/hostname/secrets.
 @CacheableTask
 abstract class GenerateBuildMetadata : DefaultTask() {
 
@@ -266,7 +266,7 @@ abstract class GenerateBuildMetadata : DefaultTask() {
     }
 }
 
-// Version được đọc ở configuration phase, là input ổn định.
+// Version is read during configuration phase as a stable input.
 val fixedReleaseVersion = version.toString()
 
 val generateBuildMetadata =
@@ -279,7 +279,7 @@ val generateBuildMetadata =
         )
     }
 
-// TaskProvider giữ file output và producer dependency.
+// TaskProvider carries output file and producer dependency.
 tasks.named<ProcessResources>("processResources") {
     from(generateBuildMetadata)
 }
@@ -290,17 +290,17 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ```
 
-Các điểm then chốt:
+Key takeaways:
 
-- `implementation(project(":core"))` cho Gradle tự chọn JVM library variant và producer task dependency. Không hardcode `core/build/libs/*.jar`.
-- JUnit chỉ là `testImplementation`/`testRuntimeOnly`; không đóng gói test framework trong runtime ZIP.
-- Custom `GenerateBuildMetadata` có `@Input` và `@OutputFile` rõ ràng. File được tạo từ `releaseVersion` ổn định, encoding UTF-8 và LF cố định; không có hidden time/env/file input.
-- `@CacheableTask` chỉ là **cam kết về correctness**, không tự biến nondeterministic code thành deterministic.
-- Generator **sở hữu** file `cli/build/generated/build-metadata/build-info.properties`.
-- `processResources` **sở hữu** `cli/build/resources/main`; `from(generateBuildMetadata)` sao chép output của producer theo task dependency graph.
-- Không cho generator ghi thẳng `build/resources/main`, vì trùng output ownership với `processResources` và có thể vô hiệu hóa caching.
+- `implementation(project(":core"))` lets Gradle choose the JVM library variant and producer task dependency automatically. Never hardcode `core/build/libs/*.jar`.
+- JUnit is `testImplementation`/`testRuntimeOnly` only; the test framework is not packaged into the runtime ZIP.
+- Custom `GenerateBuildMetadata` declares explicit `@Input` and `@OutputFile`. The generated file uses deterministic `releaseVersion`, UTF-8, and fixed LF; no hidden time/env/file inputs.
+- `@CacheableTask` is a **correctness commitment**, not something that turns nondeterministic code into deterministic output.
+- The generator **owns** `cli/build/generated/build-metadata/build-info.properties`.
+- `processResources` **owns** `cli/build/resources/main`; `from(generateBuildMetadata)` copies the producer's output along the task dependency graph.
+- Never have the generator write directly into `build/resources/main`, as that overlaps ownership with `processResources` and can break caching.
 
-### 5.5. `cli/src/main/java/demo/cli/Main.java` — toàn bộ file
+### 5.5. `cli/src/main/java/demo/cli/Main.java` — complete file
 
 ```java
 package demo.cli;
@@ -345,9 +345,9 @@ public final class Main {
 }
 ```
 
-Ứng dụng chỉ đọc generated metadata từ **runtime classpath**, không đọc project source files hay Gradle caches. Nếu ZIP thiếu `core.jar` hoặc `build-info.properties`, standalone smoke test ở phần sau sẽ thất bại.
+The application reads generated metadata solely from the **runtime classpath**, never from project source files or Gradle caches. If the ZIP lacks `core.jar` or `build-info.properties`, the standalone smoke test below will fail.
 
-### 5.6. `cli/src/test/java/demo/cli/CliTest.java` — toàn bộ file
+### 5.6. `cli/src/test/java/demo/cli/CliTest.java` — complete file
 
 ```java
 package demo.cli;
@@ -400,11 +400,11 @@ public final class CliTest {
 }
 ```
 
-Ba JUnit tests xác nhận function output, validation và resource trên Gradle test classpath. **Tests pass không đồng nghĩa ZIP runnable ngoài source tree**; ta phải kiểm thử thêm đường phát hành.
+Three JUnit tests verify function output, validation, and resource presence on the Gradle test classpath. **Passing tests does not mean the ZIP runs outside the source tree**; we must also verify the distribution path.
 
-## 6. Tạo Gradle Wrapper và kiểm tra version
+## 6. Generating the Gradle Wrapper and Checking Version
 
-Nếu project chưa có Wrapper, dùng một trusted Gradle installation phù hợp để bootstrap:
+If the project lacks a Wrapper, use a trusted compatible Gradle installation to bootstrap:
 
 ```bash
 gradle wrapper --gradle-version 9.9.0 --distribution-type bin
@@ -417,11 +417,11 @@ PowerShell:
 .\gradlew.bat --version
 ```
 
-Gradle version phải là `9.9.0`; Java runtime/Gradle Daemon JVM cần đáp ứng compatibility matrix. Commit `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, `gradle/wrapper/gradle-wrapper.properties`.
+Gradle version must be `9.9.0`; Java runtime/Gradle Daemon JVM must satisfy the compatibility matrix. Commit `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, and `gradle/wrapper/gradle-wrapper.properties`.
 
-Không tạo fake wrapper JAR hoặc đoán checksum. Nếu cấu hình `distributionSha256Sum`, lấy **SHA-256 chính thức** cho đúng Gradle distribution URL, xác minh và review. Wrapper/JAR/buildscripts là executable code; không chạy untrusted repository trên runner có production secrets.
+Never fabricate a wrapper JAR or guess checksums. If configuring `distributionSha256Sum`, obtain the **official SHA-256** for the exact Gradle distribution URL, verify, and review. The Wrapper/JAR/buildscripts are executable code; never run an untrusted repository on a runner holding production secrets.
 
-## 7. Build sạch, test và quan sát outputs
+## 7. Clean Build, Tests, and Inspecting Outputs
 
 Bash:
 
@@ -441,15 +441,15 @@ PowerShell:
 .\gradlew.bat :cli:run --quiet
 ```
 
-**Stdout chính xác của `Main.main`:**
+**Exact stdout of `Main.main`:**
 
 ```text
 Hello, Gradle! [version=1.0.0]
 ```
 
-Gradle còn in task status, download progress, test/build summary tùy environment. Không coi toàn bộ terminal chỉ có một dòng trên.
+Gradle also prints task statuses, download progress, and test/build summaries depending on the environment. Do not assume the whole terminal prints only that single line.
 
-Files dự kiến:
+Expected files:
 
 ```text
 core/build/libs/core-1.0.0.jar
@@ -461,7 +461,7 @@ cli/build/reports/tests/test/index.html
 cli/build/test-results/test/TEST-demo.cli.CliTest.xml
 ```
 
-### Kiểm tra những entry quan trọng
+### Checking key entries
 
 ```bash
 jar tf core/build/libs/core-1.0.0.jar
@@ -469,7 +469,7 @@ jar tf cli/build/libs/cli-1.0.0.jar
 unzip -l cli/build/distributions/cli-1.0.0.zip
 ```
 
-Những entries cần có, **không phải toàn bộ output `jar tf`**:
+Required entries, **not the full `jar tf` output**:
 
 ```text
 core jar:
@@ -486,22 +486,22 @@ distribution ZIP:
     cli-1.0.0/lib/core-1.0.0.jar
 ```
 
-Để xem file metadata:
+To inspect the metadata file:
 
 ```bash
 unzip -p cli/build/libs/cli-1.0.0.jar \
     build-info.properties
 ```
 
-Nội dung xác định, có một LF cuối dòng:
+Deterministic content, with a single trailing LF:
 
 ```properties
 releaseVersion=1.0.0
 ```
 
-## 8. Kiểm chứng ZIP chạy mà không cần source/Gradle
+## 8. Verifying the ZIP Runs Without Source or Gradle
 
-Tạo `scripts/verify-distribution.sh` — **toàn bộ file**:
+Create `scripts/verify-distribution.sh` — **complete file**:
 
 ```bash
 #!/usr/bin/env bash
@@ -521,7 +521,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 unzip -q "$archive" -d "$tmp"
 cd "$tmp/cli-1.0.0"
 
-# Không gọi Gradle; không đọc source tree.
+# Do not invoke Gradle; do not read the source tree.
 actual="$(./bin/cli)"
 expected='Hello, Gradle! [version=1.0.0]'
 
@@ -533,7 +533,7 @@ fi
 printf '%s\n' 'PASS: distribution runs outside source tree'
 ```
 
-Chạy:
+Run:
 
 ```bash
 chmod +x scripts/verify-distribution.sh
@@ -541,15 +541,15 @@ chmod +x scripts/verify-distribution.sh
 ./scripts/verify-distribution.sh
 ```
 
-**Stdout xác định của script khi PASS:**
+**Deterministic script stdout when PASSING:**
 
 ```text
 PASS: distribution runs outside source tree
 ```
 
-Phép thử trích ZIP vào directory mới và thực thi generated launcher. Không dùng Gradle, `build.gradle.kts`, `src` hoặc Maven caches khi chạy. **JDK/JRE17 vẫn là prerequisite**, nếu cần không cài Java thì phải tạo runtime image/installer riêng.
+The test extracts the ZIP into a fresh directory and executes the generated launcher. Neither Gradle, `build.gradle.kts`, `src`, nor Maven caches are used at runtime. **JDK/JRE 17 remains a prerequisite**; if Java cannot be preinstalled on target hosts, build a separate runtime image/installer.
 
-Windows PowerShell thực hành (lệnh một dòng, không cần Bash syntax):
+Windows PowerShell exercise (single-line commands, no Bash syntax required):
 
 ```powershell
 .\gradlew.bat :cli:distZip
@@ -559,33 +559,33 @@ Expand-Archive -Path "cli\build\distributions\cli-1.0.0.zip" -DestinationPath $f
 & (Join-Path $folder "cli-1.0.0\bin\cli.bat")
 ```
 
-Dòng Java stdout vẫn là `Hello, Gradle! [version=1.0.0]`. Automation thật nên dùng temp directory độc lập mỗi run, tránh file cũ trong một folder cố định gây false PASS.
+Java stdout remains `Hello, Gradle! [version=1.0.0]`. Real automation should allocate an isolated temp directory per run to prevent leftover files in a fixed folder from causing a false PASS.
 
-## 9. Vì sao `UP-TO-DATE` hoặc `FROM-CACHE` chưa chứng minh reproducibility?
+## 9. Why `UP-TO-DATE` or `FROM-CACHE` Does Not Prove Reproducibility
 
-Chống mẫu:
+Counterexample:
 
 ```bash
 ./gradlew :cli:distZip
 ./gradlew :cli:distZip
 ```
 
-Ở lần hai, Gradle có thể ghi `:cli:distZip UP-TO-DATE` và **không thực thi** task action. ZIP giữ nguyên là một điều kiện quá yếu. Khi Build Cache bật, `FROM-CACHE` cũng có thể chỉ copy old result.
+On the second run, Gradle may report `:cli:distZip UP-TO-DATE` and **not execute** the task action. Keeping the same ZIP is too weak a condition. With Build Cache enabled, `FROM-CACHE` can likewise simply copy an old result.
 
-Kiểm chứng nghiêm hơn:
-- Cùng committed Git SHA.
-- Hai **fresh Git worktrees** ở hai paths khác nhau.
-- Hai Gradle User Home độc lập.
-- `--no-build-cache` để buộc không khôi phục output từ task output cache.
-- `--no-configuration-cache` để tránh reuse configuration state trong phép đo.
-- So **exact bytes** của các JAR/ZIP chọn để release.
-- Chạy thêm functional ZIP smoke test ở ngoài source tree.
+A stricter verification:
+- Same committed Git SHA.
+- Two **fresh Git worktrees** at two different paths.
+- Two independent Gradle User Homes.
+- `--no-build-cache` to prevent restoring outputs from the task output cache.
+- `--no-configuration-cache` to avoid reusing configuration state in the measurement.
+- Compare **exact bytes** of the selected JARs/ZIPs to be released.
+- Also run the functional ZIP smoke test outside the source tree.
 
-Configuration Cache không trực tiếp chứa JAR output; tắt nó ở đây chỉ để loại bớt biến số trong quá trình kiểm chứng.
+Configuration Cache does not store JAR outputs directly; disabling it here simply eliminates an extra variable during verification.
 
-## 10. Script so hai fresh worktrees và SHA-256
+## 10. Script Comparing Two Fresh Worktrees and SHA-256
 
-Tạo `scripts/verify-reproducible.sh` — **toàn bộ file**, dùng Bash/Ubuntu:
+Create `scripts/verify-reproducible.sh` — **complete file**, for Bash/Ubuntu:
 
 ```bash
 #!/usr/bin/env bash
@@ -595,7 +595,7 @@ repo="$(git rev-parse --show-toplevel)"
 tmp="$(mktemp -d)"
 
 cleanup() {
-  # Chỉ dọn worktrees mà chính script đã tạo.
+  # Only clean up worktrees created by this script itself.
   git -C "$repo" worktree remove --force "$tmp/a" \
     >/dev/null 2>&1 || true
   git -C "$repo" worktree remove --force "$tmp/b" \
@@ -604,7 +604,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Worktrees từ committed HEAD, không từ dirty working tree.
+# Worktrees from committed HEAD, not a dirty working tree.
 git -C "$repo" worktree add --detach "$tmp/a" HEAD >/dev/null
 git -C "$repo" worktree add --detach "$tmp/b" HEAD >/dev/null
 
@@ -650,16 +650,16 @@ done
 printf '%s\n' 'PASS: all selected artifacts are byte-identical'
 ```
 
-Lệnh sử dụng:
+Usage:
 
 ```bash
 chmod +x scripts/verify-reproducible.sh
 git status --short
-# Chỉ chạy sau khi source, Wrapper và scripts đã commit/review.
+# Only run after source, Wrapper, and scripts are committed/reviewed.
 ./scripts/verify-reproducible.sh
 ```
 
-**Stdout của script khi PASS:**
+**Script stdout when PASSING:**
 
 ```text
 MATCH: core/build/libs/core-1.0.0.jar
@@ -668,9 +668,9 @@ MATCH: cli/build/distributions/cli-1.0.0.zip
 PASS: all selected artifacts are byte-identical
 ```
 
-Script dùng `cmp` để xác minh bytes; nếu mismatch, nó in SHA-256 **thực** của hai files. Không có giá trị SHA-256 hex nào được suy ra trước khi chạy build với source/toolchain cụ thể.
+The script uses `cmp` to verify bytes; on mismatch, it prints the **actual** SHA-256 digests of both files. No hex SHA-256 value is guessed prior to running the build with the exact source/toolchain.
 
-Nếu cần hash dùng trong release metadata:
+If hashes are needed for release metadata:
 
 ```bash
 sha256sum core/build/libs/core-1.0.0.jar
@@ -678,13 +678,13 @@ sha256sum cli/build/libs/cli-1.0.0.jar
 sha256sum cli/build/distributions/cli-1.0.0.zip
 ```
 
-**Giới hạn quan trọng:** script dùng cùng OS/JDK environment, dù checkout paths và Gradle user homes riêng. PASS ở đây không chứng minh Java compiler từ vendor khác, Windows/macOS hay một build server độc lập tạo đúng bytes. Muốn assurance cao, chạy cùng source trên hai trusted independent runners với toolchains đã pin, so hash của artifact download thực.
+**Important limitation:** the script runs under the same OS/JDK environment, albeit with distinct checkout paths and Gradle user homes. Passing here does not prove a different JDK vendor, Windows/macOS, or an independent build server produces the exact same bytes. For higher assurance, build the same source on two trusted independent runners with pinned toolchains and compare hashes of the downloaded artifacts.
 
-`git worktree ... HEAD` kiểm tra **committed snapshot**, không bao gồm local edits chưa commit. Script chỉ xóa temporary directories/worktrees do `mktemp` và các lệnh trong chính nó tạo; không chạy `git clean -fdx` hoặc xóa global `~/.gradle` trên working tree của developer.
+`git worktree ... HEAD` tests the **committed snapshot**, excluding uncommitted local edits. The script deletes only the temporary directories/worktrees created by `mktemp` and itself; it never runs `git clean -fdx` or wipes the developer's global `~/.gradle`.
 
-## 11. Task ownership và build graph đúng
+## 11. Proper Task Ownership and Build Graph
 
-| Producer | Output chính | Consumer |
+| Producer | Primary output | Consumer |
 | --- | --- | --- |
 | `:core:jar` | `core/build/libs/core-1.0.0.jar` | `:cli` runtime project dependency |
 | `:cli:generateBuildMetadata` | `cli/build/generated/build-metadata/build-info.properties` | `:cli:processResources` |
@@ -692,10 +692,10 @@ sha256sum cli/build/distributions/cli-1.0.0.zip
 | `:cli:jar` | `cli/build/libs/cli-1.0.0.jar` | `:cli:distZip` |
 | `:cli:distZip` | `cli/build/distributions/cli-1.0.0.zip` | CI consumer/release |
 
-Chống mẫu:
+Counterexample:
 
 ```kotlin
-// KHÔNG thêm vào project demo.
+// DO NOT add to the demo project.
 tasks.register("writeA") {
     doLast { file("build/shared/result.txt").writeText("A") }
 }
@@ -704,15 +704,15 @@ tasks.register("writeB") {
 }
 ```
 
-Hai tasks ghi cùng file nhưng không khai báo inputs/outputs; với parallel execution có thể có race, và Gradle không biết file thuộc producer nào. **Không “chữa” bằng cách tắt parallel builds** nếu design vẫn sai. Tách mỗi producer output và tạo một consumer/Copy/Sync task rõ ràng, nối bằng `TaskProvider.flatMap { it.outputFile }` hoặc `from(producerTaskProvider)`.
+Two tasks write to the same file without declaring inputs/outputs; under parallel execution races can occur, and Gradle does not know which producer owns the file. **Do not “fix” this by disabling parallel builds** while keeping the flawed design. Give each producer its own output and wire consumers/Copy/Sync tasks explicitly via `TaskProvider.flatMap { it.outputFile }` or `from(producerTaskProvider)`.
 
-Provider chỉ cho Gradle suy ra task dependency khi chính nó mang **producer provenance**. Một generic provider chứa string path không tự tạo dependency edge.
+A Provider only lets Gradle infer task dependencies when it carries **producer provenance**. A plain provider wrapping a raw string path creates no dependency edge.
 
-## 12. Task Build Cache và non-deterministic action
+## 12. Task Build Cache and Non-Deterministic Actions
 
-Gradle Build Cache key của task dựa trên implementation, task action classpath, declared input property values/names và output property definitions. Một task cacheable phải có deterministic output cho cùng declared inputs.
+A task's Gradle Build Cache key derives from its implementation, task action classpath, declared input property values/names, and output property definitions. A cacheable task must yield deterministic output for identical declared inputs.
 
-Chống mẫu, không đưa vào production:
+Counterexample, never put in production:
 
 ```kotlin
 @TaskAction
@@ -723,31 +723,31 @@ fun generate() {
 }
 ```
 
-Nếu vẫn đánh dấu `@CacheableTask` mà không khai báo time là input, task output có thể khác trên rebuild mới nhưng cache key không đổi; `FROM-CACHE` trả old bytes và che bug. **Cache không thể chữa missing input declaration hoặc nondeterministic behavior.**
+If annotated `@CacheableTask` without declaring time as an input, task output would differ on a fresh rebuild while the cache key stayed identical; `FROM-CACHE` would return stale bytes and mask the bug. **Caching cannot fix missing input declarations or nondeterministic behavior.**
 
-Sau khi kiểm chứng reproducibility, mới đo hiệu năng:
+Only after verifying reproducibility should you measure caching speed:
 
 ```bash
 ./gradlew :cli:build --build-cache
 ./gradlew :cli:build --build-cache
 ```
 
-Task có thể `UP-TO-DATE`, `FROM-CACHE` hoặc thực thi; không có outcome bất biến. Nếu custom task đọc file, dùng `@InputFile`/`@PathSensitive(PathSensitivity.RELATIVE)` khi thực sự đúng semantics để cache relocatable. **Không khai báo RELATIVE nếu output vẫn ghi absolute file path vào nội dung.**
+Tasks may report `UP-TO-DATE`, `FROM-CACHE`, or execute; no single outcome is guaranteed across all states. When a custom task reads files, use `@InputFile`/`@PathSensitive(PathSensitivity.RELATIVE)` when semantics allow relocatable caching. **Never declare `RELATIVE` if the output still embeds the absolute file path into its contents.**
 
-## 13. Dependency version locking và checksum verification
+## 13. Dependency Version Locking and Checksum Verification
 
-Gradle pinning có nhiều lớp:
+Gradle pinning has multiple layers:
 
-| Cơ chế | Cố định/xác minh cái gì? |
+| Mechanism | What does it pin/verify? |
 | --- | --- |
 | Gradle Wrapper | Gradle distribution/version |
-| Java toolchain | JDK major/compiler selection (cần pin vendor/patch thêm nếu strict) |
-| Fixed dependency versions/BOM | Direct dependency selection và version constraints |
-| `gradle.lockfile` | Resolved module versions của locked configurations |
-| `verification-metadata.xml` | Trusted checksum/signature của external artifacts/metadata |
-| `sha256sum` produced JAR/ZIP | Bytes **do project tạo ra** |
+| Java toolchain | JDK major/compiler selection (pin vendor/patch further if strict) |
+| Fixed dependency versions/BOM | Direct dependency selection and version constraints |
+| `gradle.lockfile` | Resolved module versions of locked configurations |
+| `verification-metadata.xml` | Trusted checksums/signatures of external artifacts/metadata |
+| `sha256sum` of produced JAR/ZIP | Bytes **produced by the project itself** |
 
-**Bước 1 — Dependency locking**, mảnh mở rộng thêm vào `cli/build.gradle.kts`:
+**Step 1 — Dependency locking**, extension snippet to add to `cli/build.gradle.kts`:
 
 ```kotlin
 dependencyLocking {
@@ -755,40 +755,40 @@ dependencyLocking {
 }
 ```
 
-Tạo/update lock state:
+Generate/update lock state:
 
 ```bash
 ./gradlew :cli:test --write-locks
 ```
 
-Gradle ghi `cli/gradle.lockfile` cho các configurations thực sự resolved. `:cli:test` **không đảm bảo resolve mọi configuration**. Commit reviewed lockfile và không để CI tự dùng `--write-locks` trong mỗi verification run. Locking giữ module **versions**, không đóng băng bytes của mutable `SNAPSHOT` hoặc một artifact bị republish cùng GAV.
+Gradle writes `cli/gradle.lockfile` for configurations that were actually resolved. `:cli:test` **does not guarantee resolving every configuration**. Commit the reviewed lockfile and never let CI pass `--write-locks` on normal verification runs. Locking pins module **versions**, not bytes of mutable `SNAPSHOT`s or an artifact republished at the same GAV.
 
-**Bước 2 — Dependency Verification**, tạo baseline cần review:
+**Step 2 — Dependency Verification**, generate a baseline for review:
 
 ```bash
 ./gradlew --write-verification-metadata sha256 :cli:test
 ```
 
-Gradle tạo/cập nhật `gradle/verification-metadata.xml`. Phải review repositories, versions, hashes/signatures và trusted origin. Nếu bootstrap khi mirror đã bị xâm nhập, công cụ có thể ghi hash của artifact độc hại; đừng tự động chấp nhận mọi hash. Sau khi review, commit metadata.
+Gradle creates/updates `gradle/verification-metadata.xml`. Review repositories, versions, hashes/signatures, and trusted origins carefully. If bootstrapped against a compromised mirror, the tool would record the malicious artifact's hash; never blindly accept generated hashes. Commit metadata only after review.
 
-**Bước 3 — Verify own artifact bytes:** Gradle dependency verification không tự xác minh `core.jar`/`cli.zip` do build tạo. Hai scripts reproducibility/distribution và release hash verification làm việc này.
+**Step 3 — Verify your own artifact bytes:** Gradle dependency verification does not automatically verify `core.jar`/`cli.zip` built by the project. The reproducibility/distribution scripts and release hash verification handle that.
 
-Tài liệu: [Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html), [Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html).
+Docs: [Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html), [Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html).
 
-## 14. Secrets không thuộc source/JAR/ZIP
+## 14. Secrets Do Not Belong in Source/JAR/ZIP
 
-Các secrets như registry password, GitHub PAT, signing private key, cloud credentials, API token và production database password có thể bị lộ qua nhiều đường:
+Secrets such as registry passwords, GitHub PATs, signing private keys, cloud credentials, API tokens, and production database passwords can leak through many paths:
 
-- Hardcoded literal trong `build.gradle.kts`/`gradle.properties` được commit.
-- Gradle task `println`/`logger.lifecycle`/debug/stacktrace.
-- JAR manifest, `.properties` resource hoặc class file nhúng token.
-- Test XML/HTML report/log thu thập environment details.
-- Build Cache output nếu task tạo file chứa secret.
-- Configuration Cache/task state nếu plugin giữ credential trong managed fields.
-- Build Scan/Develocity publishing khi chưa kiểm soát redaction/privacy policy.
-- CI `upload-artifact` glob quá rộng, bao gồm `.gradle`/`~/.gradle`/temp directories.
+- Hardcoded literals in committed `build.gradle.kts`/`gradle.properties`.
+- Gradle task `println`/`logger.lifecycle`/debug/stacktraces.
+- JAR manifests, `.properties` resources, or class files embedding tokens.
+- Test XML/HTML reports/logs capturing environment details.
+- Build Cache outputs if a task writes a file containing a secret.
+- Configuration Cache/task state if a plugin captures credentials in managed fields.
+- Build Scan/Develocity publishing without redaction/privacy controls.
+- Overly broad CI `upload-artifact` globs covering `.gradle`/`~/.gradle`/temp directories.
 
-**Chống mẫu không được dùng:**
+**Counterexample never to use:**
 
 ```kotlin
 val password = "production-password"
@@ -802,13 +802,13 @@ tasks.jar {
 }
 ```
 
-Chuyển một hardcoded token thành env var mà **vẫn embed nó trong manifest hoặc in log** không giải quyết rủi ro.
+Turning a hardcoded token into an env var while **still embedding it in the manifest or printing it to logs** does not fix the exposure.
 
-Bảo vệ theo thiết kế: **unprivileged build/test** tạo deterministic artifact trước; **privileged publish/deploy** nhận credential trong trusted job riêng để gọi external API/registry, không rewrite artifact bằng password.
+Protect by design: **unprivileged build/test** produces deterministic artifacts first; **privileged publish/deploy** receives credentials inside a separate trusted job to call external APIs/registries, without rewriting artifacts with passwords.
 
-## 15. Typed Gradle credentials API
+## 15. Typed Gradle Credentials API
 
-Đây là **mảnh mở rộng**, không thuộc runnable demo. Nếu muốn publish `:core` lên private Maven repository, thay plugin block của `core/build.gradle.kts` thành:
+This is an **extension fragment**, not part of the runnable demo. To publish `:core` to a private Maven repository, update `core/build.gradle.kts`'s plugins block to:
 
 ```kotlin
 plugins {
@@ -817,14 +817,14 @@ plugins {
 }
 ```
 
-Thêm imports ở đầu file:
+Add imports at the top of the file:
 
 ```kotlin
 import org.gradle.api.credentials.PasswordCredentials
 import org.gradle.api.publish.maven.MavenPublication
 ```
 
-Và thêm publishing config:
+And add publishing configuration:
 
 ```kotlin
 publishing {
@@ -844,43 +844,43 @@ publishing {
 }
 ```
 
-`example.invalid` là **URL minh họa không hoạt động**, phải thay bằng trusted registry của tổ chức trước khi publish. Typed credentials được Gradle lookup từ properties có identity theo repository name:
+`example.invalid` is a **non-functional illustrative URL**; replace it with your organization's trusted registry before publishing. Typed credentials are looked up by Gradle from properties keyed by the repository name:
 - `internalReleasesUsername`
 - `internalReleasesPassword`
 
-Trên CI có thể cấp hai values qua environment variables:
+On CI, pass both values via environment variables:
 - `ORG_GRADLE_PROJECT_internalReleasesUsername`
 - `ORG_GRADLE_PROJECT_internalReleasesPassword`
 
-Không commit credential values vào repository `gradle.properties`. Gradle hỗ trợ conditional credential requirement: repository credentials chỉ cần khi task thực sự truy cập repository đó. Typed API xử lý credential tốt hơn code tự đọc/in token, nhưng **không cho phép logging tùy tiện hoặc coi mọi cache là nơi lưu bí mật**.
+Never commit credential values into repository `gradle.properties`. Gradle supports conditional credential lookup: repository credentials are required only when a task actually accesses that repository. The typed API handles credentials far better than custom code reading/printing tokens, though it **never authorizes arbitrary logging or treating every cache as secret storage**.
 
-Lệnh `./gradlew :core:publish` **chỉ hợp lệ sau khi** bổ sung Maven Publishing plugin, publication, URL và valid credentials thật. Nó không chạy thành công trên demo gốc hoặc fake URL.
+`./gradlew :core:publish` **is valid only after** adding the Maven Publishing plugin, publication, URL, and real valid credentials. It will not succeed on the base demo or a fake URL.
 
-## 16. Provider không có nghĩa secret đã được mã hóa
+## 16. A Provider Does Not Mean a Secret Is Encrypted
 
-Ví dụ Gradle Provider:
+Gradle Provider example:
 
 ```kotlin
 val tokenProvider =
     providers.environmentVariable("PUBLISH_TOKEN")
 ```
 
-Provider cho giá trị lazy; nó **không** tự:
-- Cấm `println(tokenProvider.get())`.
-- Ngăn bạn ghi token vào JAR/manifest/resource.
-- Thay thế CI secrets store, identity/access control.
-- Bảo đảm Configuration Cache/task state không capture token.
-- Bảo đảm mọi plugin tự redacted values.
+A Provider provides lazy evaluation; it **does not** automatically:
+- Forbid `println(tokenProvider.get())`.
+- Prevent writing the token into a JAR/manifest/resource.
+- Replace a CI secrets store or identity/access control.
+- Guarantee Configuration Cache/task state never captures the token.
+- Guarantee every plugin automatically redacts values.
 
-Với repository auth, ưu tiên `credentials(PasswordCredentials::class)`. Với cloud registry có OIDC, ưu tiên short-lived credentials. Với task publish/deploy, tránh đánh dấu side effects là cacheable output tasks chỉ để tiết kiệm thời gian.
+For repository auth, prefer `credentials(PasswordCredentials::class)`. For cloud registries supporting OIDC, prefer short-lived credentials. For publish/deploy tasks, avoid marking side-effecting tasks as cacheable outputs just to save time.
 
 ### Configuration Cache
 
-Gradle Configuration Cache có cơ chế encryption key và hướng dẫn bảo vệ `.gradle/configuration-cache` và `GRADLE_USER_HOME`. Một task configuration chứa secret có thể tạo sensitive state trong serialized data. Không upload cache directory hay key vào downloadable workflow artifacts; không chia sẻ privileged release cache cho PR untrusted. Khi cần explicit key cho CI, dùng `GRADLE_ENCRYPTION_KEY` từ secret store, **không commit key**.
+Gradle Configuration Cache provides an encryption key mechanism and guidelines for protecting `.gradle/configuration-cache` and `GRADLE_USER_HOME`. Task configuration touching secrets can serialize sensitive state into cache files. Never upload cache directories or keys into downloadable workflow artifacts; never share a privileged release cache with untrusted PRs. When an explicit key is needed for CI, pass `GRADLE_ENCRYPTION_KEY` from a secret store, **never commit the key**.
 
-## 17. Sentinel test với giá trị giả
+## 17. Sentinel Test with a Dummy Value
 
-Để xác minh artifact không phụ thuộc một environment variable **không được dùng**, thử:
+To verify artifacts do not depend on an **unused** environment variable, test:
 
 ```bash
 DEMO_FAKE_TOKEN='FAKE_ONLY_NOT_A_SECRET' \
@@ -890,13 +890,13 @@ DEMO_FAKE_TOKEN='FAKE_ONLY_NOT_A_SECRET' \
 sha256sum cli/build/distributions/cli-1.0.0.zip
 ```
 
-Vì demo không đọc `DEMO_FAKE_TOKEN`, artifact bytes **không nên** đổi chỉ do biến này. So với một clean build không cấp biến và cùng compiler/dependencies; tốt nhất dùng fresh worktrees.
+Because the demo does not read `DEMO_FAKE_TOKEN`, artifact bytes **must not** change due to this variable. Compare against a clean build without the variable using the same compiler/dependencies; preferably use fresh worktrees.
 
-**Không dùng real secret làm chuỗi sentinel.** Shell history/process arguments/logs của chính phép quét có thể làm lộ nó. `grep` trực tiếp một compressed ZIP **không chứng minh** secret không nằm trong nested JARs: phải extract ZIP và các nested JARs rồi kiểm tra resources/manifest, đồng thời audit logs/caches/data flow.
+**Never use a real secret as a sentinel string.** Shell history, process arguments, and scanner logs themselves could leak it. Running `grep` directly on a compressed ZIP **does not prove** secrets are absent from nested JARs: extract the ZIP and nested JARs to inspect resources/manifests, and also audit logs, caches, and data flows.
 
-## 18. GitHub Actions workflow CI không có publishing secret
+## 18. GitHub Actions CI Workflow Without Publishing Secrets
 
-File `.github/workflows/reproducibility.yml` — **toàn bộ YAML**, sau khi Wrapper và hai scripts đã commit:
+File `.github/workflows/reproducibility.yml` — **complete YAML**, after committing the Wrapper and both scripts:
 
 ```yaml
 name: Gradle reproducibility and artifact isolation
@@ -971,15 +971,15 @@ jobs:
           retention-days: 14
 ```
 
-Cơ chế bảo mật: PR build chỉ có `contents: read`, không có production secrets hay `packages: write`. `setup-gradle` quản lý Wrapper validation và Gradle User Home caching của CI, nhưng script two-worktree **tự tạo isolated user homes** và dùng `--no-build-cache`. GitHub cache hit không được coi là proof of reproducibility.
+Security controls: the PR build has only `contents: read`, with no production secrets or `packages: write`. `setup-gradle` handles Wrapper validation and CI Gradle User Home caching, whereas the two-worktree script **creates isolated user homes** and passes `--no-build-cache`. A GitHub cache hit must never be treated as proof of reproducibility.
 
-GitHub Actions artifact storage có thể tạo outer ZIP khi download; nếu xác minh phát hành, so hash của **file Gradle-generated `cli-1.0.0.zip` bên trong artifact**, không nhầm outer container với inner distribution.
+GitHub Actions artifact storage can wrap downloads in an outer ZIP; when verifying a release, hash the **Gradle-generated `cli-1.0.0.zip` file inside the artifact**, never confusing the outer container with the inner distribution.
 
-Các action major tags dựa trên tài liệu hiện hành tháng 11/2026; production nên pin verified full commit SHA hoặc Actions dependency lockfile theo policy.
+Action major tags match current docs as of November 2026; production workflows should pin verified full commit SHAs or an Actions dependency lockfile per policy.
 
-## 19. Trusted publish job tách khỏi PR build
+## 19. Trusted Publish Job Separated from PR Builds
 
-**Mảnh YAML minh họa**, chưa runnable trên demo base vì chưa thêm `maven-publish`/registry thật:
+**Illustrative YAML snippet**, not yet runnable on the base demo because `maven-publish`/real registry are not added:
 
 ```yaml
 jobs:
@@ -1013,13 +1013,13 @@ jobs:
         run: ./gradlew :core:publish --no-build-cache
 ```
 
-Một workflow thật cần `on.push.tags` hoặc release event, protected tag/approval rules, registry URL/permissions và MavenPublication hợp lệ. `packages: write` chỉ khi đích publish yêu cầu (ví dụ GitHub Packages); với external registry có thể không cần. Nếu cloud/registry hỗ trợ, ưu tiên OIDC/short-lived credentials hơn static secrets.
+A real workflow needs `on.push.tags` or release events, protected tag/approval rules, a valid registry URL/permissions, and a valid `MavenPublication`. `packages: write` is needed only when the publishing target requires it (e.g., GitHub Packages); external registries may not need it. Where clouds/registries support it, prefer OIDC/short-lived credentials over static secrets.
 
-**Không dùng `pull_request_target` để checkout fork PR code rồi chạy Gradle với elevated credentials.** Build scripts và Wrapper đều là executable code. Theo Gradle Security Best Practices, released artifacts nên được dựng trong **trusted pristine ephemeral CI environment**, không phụ thuộc stale incremental/cached outputs; Build Cache vẫn có ích trong developer/non-publishing CI.
+**Never use `pull_request_target` to check out fork PR code and run Gradle with elevated credentials.** Build scripts and the Wrapper are executable code. Per Gradle Security Best Practices, released artifacts should be built in a **trusted pristine ephemeral CI environment**, never relying on stale incremental/cached outputs; Build Cache remains useful in developer/non-publishing CI.
 
-## 20. Artifact provenance, signing và hash sau publish
+## 20. Artifact Provenance, Signing, and Post-Publish Hashing
 
-Một chuỗi phát hành đáng tin:
+A trustworthy release chain:
 
 ```text
 Reviewed source commit / protected tag
@@ -1027,41 +1027,41 @@ Reviewed source commit / protected tag
     -> isolated clean build
     -> JUnit + reproducibility + standalone ZIP smoke test
     -> SHA-256 of the actual JAR/ZIP
-    -> signing / attestation (nếu policy yêu cầu)
+    -> signing / attestation (if policy requires)
     -> authenticated registry publish
     -> download and compare published bytes
 ```
 
-Phân biệt ba hashes:
-1. **Dependency hash**: kiểm tra input artifacts do Maven/Gradle tải về.
-2. **Build artifact hash**: đo `core.jar`, `cli.jar`, `cli.zip` từ build.
-3. **Published artifact hash**: tải lại từ registry và so với file trusted CI đã tạo.
+Distinguish three hashes:
+1. **Dependency hash**: verifies input artifacts downloaded by Maven/Gradle.
+2. **Build artifact hash**: measures `core.jar`, `cli.jar`, and `cli.zip` produced by the build.
+3. **Published artifact hash**: re-downloaded from the registry and compared against the file created by trusted CI.
 
-Signatures/provenance đưa identity/trust vào quá trình phân phối nhưng không thay thế reproducibility. Signatures có thể có nonce/timestamp khiến signed envelope hash khác dù **unsigned artifact** reproducible. Không so nhầm Maven POM/GitHub upload container với JAR/ZIP thật đang phát hành.
+Signatures/provenance add identity/trust to distribution, yet do not replace reproducibility. Signatures can contain nonces/timestamps causing signed envelope hashes to differ even when the **unsigned artifact** is reproducible. Never confuse a Maven POM or GitHub upload container with the actual JAR/ZIP being released.
 
-## 21. Debug nếu hashes khác nhau
+## 21. Debugging If Hashes Differ
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 | --- | --- | --- |
-| `core.jar` khác | JDK compiler patch/vendor, mtime, manifest | `javaToolchains`, `jar tf`, compare `.class`/manifest bytes |
-| `core.jar` giống, `cli.jar` khác | Generated resource, JavaCompile, manifest | `unzip -p cli.jar build-info.properties` |
-| Hai JAR giống, ZIP khác | Launcher scripts, ZIP metadata, permissions | Extract ZIP and compare entries/modes |
-| Chỉ khác khi checkout path khác | Absolute path leakage | Search paths trong generated resources/classes |
-| Khác mỗi khi build | Clock/random/hostname in outputs | Audit custom tasks, stable inputs |
-| Build Cache hit nhưng rebuild khác | Cache che nondeterministic task | Fresh worktrees, `--no-build-cache` |
-| `java -jar cli.jar` fail | Chưa tạo executable/fat JAR | Dùng Application `distZip` |
-| Extracted ZIP fail | Thiếu lib/resource/JDK | `unzip -l`, `bin/cli`, JRE 17 |
-| JUnit fail | Compiler/test/runtime source | `:cli:test --stacktrace`, reports |
-| `gradle.lockfile` thiếu | Chưa `--write-locks` | Resolve configurations và commit lock |
-| Verification metadata mismatch | Downloaded artifact không khớp hash | Điều tra nguồn, không tắt verification |
-| Token hiện trong manifest | Secret embedded by buildscript | Remove, rotate secret, purge leaked artifact |
-| Token xuất hiện trong log | Logging/debug/plugin code | Stop logging, revoke/rotate, restrict access |
-| PR job cần token | Build/test bị lẫn publishing | Tách trust-level jobs |
-| Publish 403 | Credentials/permission/URL sai | Typed API, privileged release job |
-| Worktree script PASS code cũ | Source chưa commit | `git status --short`, review HEAD |
-| Gradle root `clean` task missing | Root không apply base plugin | Dùng `:core:clean :cli:clean` |
+| `core.jar` differs | JDK compiler patch/vendor, mtime, manifest | `javaToolchains`, `jar tf`, compare `.class`/manifest bytes |
+| `core.jar` matches, `cli.jar` differs | Generated resource, `JavaCompile`, manifest | `unzip -p cli.jar build-info.properties` |
+| Both JARs match, ZIP differs | Launcher scripts, ZIP metadata, permissions | Extract ZIP and compare entries/modes |
+| Differs only when checkout path differs | Absolute path leakage | Search for paths in generated resources/classes |
+| Differs on every build | Clock/random/hostname in outputs | Audit custom tasks, stabilize inputs |
+| Build Cache hits yet rebuild differs | Cache masked a nondeterministic task | Fresh worktrees, `--no-build-cache` |
+| `java -jar cli.jar` fails | Not built as an executable/fat JAR | Use Application `distZip` |
+| Extracted ZIP fails | Missing lib/resource/JDK | `unzip -l`, `bin/cli`, JRE 17 |
+| JUnit fails | Compiler/test/runtime source | `:cli:test --stacktrace`, reports |
+| `gradle.lockfile` missing | Never ran `--write-locks` | Resolve configurations and commit lock |
+| Verification metadata mismatch | Downloaded artifact mismatches hash | Investigate origin; do not disable verification |
+| Token appears in manifest | Secret embedded by buildscript | Remove, rotate secret, purge leaked artifact |
+| Token appears in logs | Logging/debug/plugin code | Stop logging, revoke/rotate, restrict access |
+| PR job asks for token | Build/test mixed with publishing | Separate trust-level jobs |
+| Publish 403 | Wrong credentials/permissions/URL | Typed API, privileged release job |
+| Worktree script PASSES old code | Uncommitted changes | `git status --short`, review `HEAD` |
+| Missing root `clean` task | Root lacks `base` plugin | Run `:core:clean :cli:clean` |
 
-Lệnh điều tra:
+Investigation commands:
 
 ```bash
 ./gradlew --version
@@ -1073,18 +1073,18 @@ unzip -p cli/build/libs/cli-1.0.0.jar build-info.properties
 unzip -l cli/build/distributions/cli-1.0.0.zip
 ```
 
-Khi hai archive hashes khác, extract từng file trong archive và so names/bytes. Nếu file entries giống nhưng archive bytes khác, xem ZIP metadata/order/timestamps/permissions/compression. **Sửa producer build logic**, không vá tay ZIP rồi coi đó là reproducible build.
+When two archive hashes differ, extract every file inside each archive and compare names/bytes. If file entries match yet archive bytes differ, inspect ZIP metadata/order/timestamps/permissions/compression. **Fix the producer build logic**, never hand-patch a ZIP and call it a reproducible build.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-**A — Run standalone ZIP.** Chạy `./scripts/verify-distribution.sh`, giải thích vì sao không cần source tree nhưng vẫn cần Java17.
+**A — Run standalone ZIP.** Run `./scripts/verify-distribution.sh`, explaining why no source tree is needed yet Java 17 is still required.
 
-**B — Rebuild độc lập.** Commit source/Wrapper/scripts, chạy `./scripts/verify-reproducible.sh`, giải thích ý nghĩa ba dòng `MATCH`.
+**B — Independent rebuild.** Commit source/Wrapper/scripts, run `./scripts/verify-reproducible.sh`, and explain what the three `MATCH` lines mean.
 
-**C — Cố tình gây non-reproducibility.** Tạm sửa `GenerateBuildMetadata.generate()` trong branch thực hành:
+**C — Intentionally cause non-reproducibility.** Temporarily edit `GenerateBuildMetadata.generate()` on a practice branch:
 
 ```kotlin
-// CHỐNG MẪU, không giữ ở production:
+// COUNTEREXAMPLE, never keep in production:
 file.writeText(
     "releaseVersion=" + releaseVersion.get()
         + "\nbuiltAt=" + System.currentTimeMillis() + "\n",
@@ -1092,83 +1092,83 @@ file.writeText(
 )
 ```
 
-Commit branch test, chạy lại two-worktree script. Thông thường JAR/ZIP mismatch; nếu hai timestamps tình cờ trùng, thêm random UUID để làm ví dụ rõ hơn. Khôi phục code deterministic.
+Commit to the test branch and re-run the two-worktree script. Normally JAR/ZIP mismatch; if two timestamps happen to collide, add a random UUID to make the example clearer. Restore deterministic code.
 
-**D — Overlapping outputs.** Thử cho generator ghi thẳng `build/resources/main`, quan sát vấn đề output ownership; sửa lại `build/generated/...` và `processResources.from(taskProvider)`.
+**D — Overlapping outputs.** Try having the generator write directly to `build/resources/main`, observe the output-ownership issue; revert to `build/generated/...` and `processResources.from(taskProvider)`.
 
-**E — Dependency locking và verification.** Thêm `dependencyLocking { lockAllConfigurations() }`, chạy `--write-locks`, sinh verification metadata SHA256 và review. Phân biệt pin module version với verify artifact bytes.
+**E — Dependency locking and verification.** Add `dependencyLocking { lockAllConfigurations() }`, run `--write-locks`, generate SHA-256 verification metadata, and review. Distinguish pinning module versions from verifying artifact bytes.
 
-**F — Fake sentinel.** Thử `DEMO_FAKE_TOKEN=FAKE_ONLY_NOT_A_SECRET`, so artifacts với build không có sentinel; không dùng token production thật.
+**F — Fake sentinel.** Test `DEMO_FAKE_TOKEN=FAKE_ONLY_NOT_A_SECRET`, comparing artifacts against a build without the sentinel; never use a real production token.
 
-**G — CI fail propagation.** Tạo assertion JUnit fail có chủ đích trên branch test, xác minh job đỏ, report vẫn được upload và ZIP không được quảng bá là passed; khôi phục assertion.
+**G — CI failure propagation.** Introduce an intentional failing JUnit assertion on a test branch, verify the job fails red, reports still upload, and the ZIP is not promoted as passed; restore the assertion.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1. Byte-for-byte reproducibility là gì?** Các artifact có exact bytes giống nhau với cùng reviewed inputs/toolchain trong phạm vi đã thử.
+**1. What is byte-for-byte reproducibility?** Artifacts having exact identical bytes for identical reviewed inputs/toolchains within the tested scope.
 
-**2. Vì sao `UP-TO-DATE` chưa đủ?** Task action có thể không chạy lại.
+**2. Why isn't `UP-TO-DATE` enough?** The task action may not have executed again.
 
-**3. Vì sao `--no-build-cache` quan trọng trong phép thử?** Ngăn restore output cũ thay vì sinh mới.
+**3. Why does `--no-build-cache` matter in this test?** Prevents restoring old outputs instead of generating fresh ones.
 
-**4. Gradle 9.x mặc định ổn định gì cho archives?** File ordering, timestamps và permissions.
+**4. What does Gradle 9.x stabilize by default for archives?** File ordering, timestamps, and permissions.
 
-**5. `java.toolchain=17` có pin JDK vendor/patch không?** Chưa, cần pin sâu hơn nếu nghiêm ngặt.
+**5. Does `java.toolchain=17` pin the JDK vendor/patch?** Not yet; tighter pinning is needed when strict.
 
-**6. Vì sao `cli.jar` không tự là fat JAR?** Application plugin dùng distribution `lib/` cho dependencies.
+**6. Why isn't `cli.jar` automatically a fat JAR?** The Application plugin places dependencies in the distribution's `lib/`.
 
-**7. `distZip` có bundle JRE không?** Không.
+**7. Does `distZip` bundle a JRE?** No.
 
-**8. Vì sao generator có output riêng?** Để không chồng ownership với `processResources`.
+**8. Why does the generator have its own output?** So it does not overlap ownership with `processResources`.
 
-**9. `@CacheableTask` có ép code deterministic không?** Không, trách nhiệm thuộc developer và kiểm chứng.
+**9. Does `@CacheableTask` force code to be deterministic?** No; that responsibility belongs to developers and verification.
 
-**10. Lockfile chứa gì?** Exact resolved versions của locked configurations.
+**10. What does a lockfile contain?** Exact resolved versions of locked configurations.
 
-**11. Dependency verification chứa gì?** Trusted checksum/signature của external artifacts và metadata.
+**11. What does dependency verification contain?** Trusted checksums/signatures of external artifacts and metadata.
 
-**12. Hai cơ chế đó có verify project own JAR không?** Không, cần rebuild/hash.
+**12. Do those two mechanisms verify the project's own JAR?** No; independent rebuilds/hashes are needed.
 
-**13. Provider có tự redact secret nếu gọi `println` không?** Không.
+**13. Does a Provider redact a secret if you call `println`?** No.
 
-**14. Typed credentials tìm values theo đâu?** Repo identity, ví dụ `internalReleasesUsername`/`internalReleasesPassword`.
+**14. How do typed credentials look up values?** By repository identity, e.g., `internalReleasesUsername`/`internalReleasesPassword`.
 
-**15. Vì sao không cấp publish secret cho PR?** Untrusted Gradle code có thể đọc/exfiltrate secrets.
+**15. Why never give publish secrets to PRs?** Untrusted Gradle code can read and exfiltrate secrets.
 
-**16. Configuration Cache có thể chứa secret state không?** Có, cần protect cache/key và tránh capture.
+**16. Can Configuration Cache contain secret state?** Yes; protect the cache/key and avoid capturing secrets.
 
-**17. Hash trùng bảo đảm ZIP chạy không?** Không, cần standalone functional test.
+**17. Does a matching hash guarantee the ZIP runs?** No; a standalone functional test is needed.
 
-**18. Signature có thay thế reproducibility không?** Không; hai lớp assurance khác nhau.
+**18. Does a signature replace reproducibility?** No; two different layers of assurance.
 
-**19. Vì sao cần so inner ZIP sau GitHub artifact download?** Storage service có thể tạo outer archive với bytes khác.
+**19. Why compare the inner ZIP after downloading a GitHub artifact?** The storage service may wrap it in an outer archive with different bytes.
 
-**20. Release nên build ở môi trường nào?** Trusted, pristine, isolated runner từ reviewed source.
+**20. In what environment should releases be built?** A trusted, pristine, isolated runner from reviewed source.
 
-## 24. Checklist trước khi bàn giao artifact
+## 24. Pre-Delivery Artifact Checklist
 
-- [ ] Wrapper scripts/JAR/properties trusted, checksum/version được review.
-- [ ] Compiler/toolchain JDK17 được kiểm soát; pin vendor/patch nếu strict.
-- [ ] Committed source và build scripts đúng revision định kiểm chứng.
-- [ ] Fixed dependency versions và lock/verification metadata được review.
-- [ ] Archive order/timestamps/permissions ổn định.
-- [ ] Generated resources không chứa clock/random/absolute machine path/secret.
-- [ ] Task inputs/outputs khai báo rõ, không overlapping outputs.
-- [ ] Project dependency và TaskProvider giữ producer provenance.
-- [ ] JUnit tests có assertions thật và được chạy.
-- [ ] Core JAR, CLI JAR, distribution ZIP đúng paths/contents.
-- [ ] ZIP chạy ngoài source tree qua launcher.
-- [ ] Two fresh worktrees không dùng output cache cho bytes identical.
-- [ ] Hashes đo từ file thực, không copy hash dự đoán.
-- [ ] Nếu cần cross-platform assurance, có independent runners/JDKs.
-- [ ] PR CI read-only, không có production secrets.
-- [ ] Typed credentials chỉ được dùng khi publish thật.
-- [ ] Không log/hardcode/embed secrets trong class/resource/manifest.
-- [ ] Không upload Gradle User Home/Configuration Cache như artifact công khai.
-- [ ] Sentinel scanning không dùng secret thật, xét cả nested archives.
-- [ ] Released files được download/verify theo hash/provenance.
-- [ ] Signing/approval/rollback policy rõ trước khi phát hành.
+- [ ] Wrapper scripts/JAR/properties are trusted, with checksums/versions reviewed.
+- [ ] JDK 17 compiler/toolchain is controlled; vendor/patch pinned if strict.
+- [ ] Committed source and build scripts match the exact revision under verification.
+- [ ] Fixed dependency versions and lock/verification metadata reviewed.
+- [ ] Archive order/timestamps/permissions stabilized.
+- [ ] Generated resources contain no clock/random/absolute machine paths/secrets.
+- [ ] Task inputs/outputs clearly declared with zero overlapping outputs.
+- [ ] Project dependencies and `TaskProvider` preserve producer provenance.
+- [ ] JUnit tests have real assertions and actually executed.
+- [ ] Core JAR, CLI JAR, and distribution ZIP match expected paths/contents.
+- [ ] ZIP runs outside the source tree via launcher.
+- [ ] Two fresh worktrees without output cache yield byte-identical artifacts.
+- [ ] Hashes measured from real files, never copied from predictions.
+- [ ] If cross-platform assurance is required, verified on independent runners/JDKs.
+- [ ] PR CI is read-only with zero production secrets.
+- [ ] Typed credentials used only during real publishing.
+- [ ] No secrets logged, hardcoded, or embedded in classes/resources/manifests.
+- [ ] Gradle User Home/Configuration Cache never uploaded as public artifacts.
+- [ ] Sentinel scanning avoids real secrets and inspects nested archives.
+- [ ] Released files downloaded and verified against hash/provenance.
+- [ ] Signing/approval/rollback policies clear prior to release.
 
-## 25. Tài liệu chính thức
+## 25. Official Documentation
 
 - [Gradle — Working with Files / Reproducible Archives](https://docs.gradle.org/current/userguide/working_with_files.html).
 - [Gradle — Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html).

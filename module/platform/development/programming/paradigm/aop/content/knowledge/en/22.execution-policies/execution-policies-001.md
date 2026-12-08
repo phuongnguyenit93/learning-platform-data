@@ -1,167 +1,167 @@
-# Đặt ranh giới giao dịch bằng advice theo khả năng nền tảng trong AOP
+# Placing Transaction Boundaries with Advice Based on Platform Capabilities in AOP
 
-## 1. Bài toán: giao dịch là chính sách xuyên suốt lời gọi
+## 1. The problem: transactions are a cross-cutting call policy
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP), nhiều phương thức nghiệp vụ có cùng một chính sách: trước khi thực hiện một đơn vị công việc phải mở hoặc tham gia giao dịch, khi thực hiện thành công thì xác nhận, khi xảy ra lỗi thuộc chính sách rollback thì hủy những thay đổi chưa được xác nhận. Nếu lặp đoạn mã này trong mọi phương thức, logic nghiệp vụ bị trộn với điều phối giao dịch, khó kiểm tra và dễ bỏ sót đường lỗi.
+In Aspect-Oriented Programming (AOP), many business methods share the same policy: before executing a unit of work, a transaction must be opened or joined; when execution succeeds, it is committed; when an error covered by the rollback policy occurs, uncommitted changes are rolled back. Repeating this code in every method mixes business logic with transaction coordination, making it hard to test and easy to miss error paths.
 
-**Transaction demarcation** là việc xác định chính xác **bắt đầu**, **phạm vi tham gia**, **kết thúc** và **người sở hữu kết thúc** một giao dịch. Một *around advice* có thể đặt chính sách ấy quanh lời gọi đến phương thức đích (*join point*):
+**Transaction demarcation** is the exact definition of a transaction's **start**, **participation scope**, **completion**, and **completion owner**. An *around advice* can place that policy around a call to a target method (*join point*):
 
 ~~~text
-Bên gọi
+Caller
    |
    v
 [ Transaction advice ]
-   | - chọn chính sách
-   | - bắt đầu/tham gia giao dịch
+   | - select policy
+   | - begin/join transaction
    v
-[ Phương thức nghiệp vụ ]
-   | - gọi các tài nguyên tham gia
+[ Business method ]
+   | - invoke participating resources
    v
 [ Transaction advice ]
-   | - commit, rollback hoặc rời giao dịch theo vai trò
+   | - commit, rollback, or leave transaction according to role
    v
-Bên gọi nhận giá trị / ngoại lệ
+Caller receives value / exception
 ~~~
 
-Tuy nhiên, **advice không tự cung cấp transaction manager, isolation, rollback hay khả năng khôi phục dữ liệu**. AOP chỉ là cơ chế đặt chính sách ở một ranh giới chương trình. Việc transaction thực sự có hiệu lực phụ thuộc khả năng intercept lời gọi của nền tảng AOP, transaction manager, sự hỗ trợ của tài nguyên (cơ sở dữ liệu, hệ thống thông điệp...) và hợp đồng đồng bộ/bất đồng bộ của API.
+However, **advice does not itself provide a transaction manager, isolation, rollback, or data recovery capability**. AOP is only a mechanism for applying a policy at a program boundary. Whether a transaction actually takes effect depends on the AOP platform's ability to intercept calls, the transaction manager, support from resources (databases, messaging systems, etc.), and the synchronous/asynchronous contract of the API.
 
-Nội dung bài học tập trung AOP tổng quát, từ mức khái niệm đến các giới hạn nâng cao khi áp dụng chính sách giao dịch bằng advice, không phụ thuộc một framework ứng dụng cụ thể.
+This lesson focuses on general AOP, from conceptual foundations to advanced limitations when applying transaction policies with advice, independent of any specific application framework.
 
-## 2. Trước hết phải xác định “giao dịch” có nghĩa gì
+## 2. First, define what “transaction” means
 
-Một giao dịch thường được kỳ vọng có các thuộc tính ACID trong phạm vi được tài nguyên hỗ trợ:
+A transaction is normally expected to provide ACID properties within the scope supported by the resource:
 
-- **Atomicity (tính nguyên tử):** các thay đổi trong cùng transaction thành công như một đơn vị hoặc được rollback theo hợp đồng.
-- **Consistency (tính nhất quán):** các ràng buộc dữ liệu vẫn được duy trì khi chuyển trạng thái hợp lệ; ứng dụng vẫn phải thực thi quy tắc nghiệp vụ.
-- **Isolation (tính cô lập):** mức độ các giao dịch đồng thời có thể nhìn thấy thay đổi của nhau phụ thuộc isolation level thực tế.
-- **Durability (tính bền vững):** sau commit thành công, tài nguyên bảo đảm độ bền theo cấu hình và hợp đồng của nó.
+- **Atomicity:** changes within the same transaction succeed as a single unit or are rolled back according to contract.
+- **Consistency:** data constraints remain preserved across valid state transitions; the application must still enforce business rules.
+- **Isolation:** the degree to which concurrent transactions can observe each other's changes depends on the actual isolation level.
+- **Durability:** after a successful commit, the resource guarantees durability according to its configuration and contract.
 
-Không phải bất kỳ thao tác nào cũng có thể rollback: lời gọi HTTP đã phát ra, email đã gửi hoặc file đã đẩy tới dịch vụ ngoài **không tự quay ngược** chỉ vì cơ sở dữ liệu rollback.
+Not every operation can be rolled back: an HTTP call already sent, an email already dispatched, or a file already pushed to an external service **does not automatically reverse** just because the database rolls back.
 
-Cần phân biệt ba tầng trách nhiệm:
+Three layers of responsibility must be distinguished:
 
-| Tầng | Trách nhiệm | Không nên tự nhận |
+| Layer | Responsibility | Should not claim |
 | --- | --- | --- |
-| **AOP/advice** | Chọn điểm áp chính sách, gọi begin/commit/rollback, phân loại outcome và bảo toàn ngữ nghĩa lời gọi | Không tự biến thao tác không có transaction thành thao tác nguyên tử |
-| **Transaction manager / coordinator** | Tạo, liên kết, tạm ngưng, resume, commit/rollback transaction; quản lý trạng thái | Không tự làm mọi tài nguyên bên ngoài tham gia |
-| **Resource/participant** | Thực hiện truy cập dữ liệu và cơ chế giao dịch thật theo connection/session/transaction | Không tự chia sẻ transaction với tài nguyên khác nếu không có protocol phù hợp |
+| **AOP/advice** | Choose where to apply the policy, call begin/commit/rollback, classify outcomes, and preserve call semantics | Does not turn non-transactional operations into atomic ones |
+| **Transaction manager / coordinator** | Create, bind, suspend, resume, commit/rollback transactions; manage state | Does not automatically enlist every external resource |
+| **Resource/participant** | Perform data access and real transaction mechanics per connection/session/transaction | Does not share transactions with other resources without an appropriate protocol |
 
-Nếu một nền tảng chỉ có cơ chế AOP để chặn lời gọi mà không có transaction manager hay resource có khả năng giao dịch, advice vẫn có thể ghi log hoặc chặn thao tác, nhưng **không thể bảo đảm transaction thực** chỉ bằng `begin()` và `commit()` giả lập.
+If a platform only has an AOP mechanism to intercept calls without a transaction manager or transaction-capable resource, advice can still log or block operations, but **cannot guarantee a real transaction** merely through simulated `begin()` and `commit()` calls.
 
-## 3. Tại sao *around advice* phù hợp nhất?
+## 3. Why is *around advice* the best fit?
 
-Các loại advice có khả năng khác nhau:
+Different types of advice have different capabilities:
 
-| Loại advice | Thông tin thời điểm | Vai trò thích hợp |
+| Advice type | Timing information | Suitable role |
 | --- | --- | --- |
-| Before | Trước phương thức đích | Kiểm tra chính sách, khởi tạo context khi nền tảng hỗ trợ |
-| After returning | Khi phương thức đích trả bình thường | Ghi nhận return, có thể đóng phạm vi nếu sở hữu giao dịch và đã xác định rõ lifecycle |
-| After throwing | Khi phương thức đích ném lỗi đồng bộ | Ghi nhận ngoại lệ, đánh dấu rollback theo policy |
-| After/finally | Sau khi lời gọi kết thúc bất kể outcome | Dọn context; không mặc định mọi outcome đều commit |
-| **Around** | Bao trọn logic gọi `proceed()` và nhận outcome | Đặt đầy đủ begin/participate → proceed → commit/rollback → cleanup |
+| Before | Before the target method | Policy checks, context initialization when supported by the platform |
+| After returning | When the target method returns normally | Record return, potentially close scope if owning the transaction and lifecycle is clearly defined |
+| After throwing | When the target method throws synchronously | Record exception, mark rollback according to policy |
+| After/finally | After the call finishes regardless of outcome | Clean up context; do not assume every outcome commits |
+| **Around** | Wraps calling `proceed()` and receives outcome | Full begin/participate → proceed → commit/rollback → cleanup |
 
-Around advice hữu ích vì nó giữ quyền quyết định **có gọi đích hay không**, **gọi lúc nào**, **giữ trạng thái gì qua lời gọi**, **xử lý cả đường return và throw ra sao**. Trong thiết kế transaction thông thường, advice cần bảo đảm:
+Around advice is useful because it retains control over **whether to invoke the target**, **when to invoke it**, **what state to hold across the call**, and **how to handle both return and throw paths**. In a typical transaction design, advice should ensure:
 
-1. Chọn transaction policy trước `proceed()`.
-2. Nếu cần giao dịch mới, yêu cầu manager tạo giao dịch; nếu đang có giao dịch, xác định tham gia/tách giao dịch theo propagation policy.
-3. Đặt transaction context ở đúng tài nguyên và phạm vi thực thi.
-4. Gọi `proceed()` **đúng một lần** trong đường đi thông thường, trừ khi hợp đồng chính sách chủ đích có retry.
-5. Nếu thành công và advice sở hữu giao dịch: commit, xử lý commit failure.
-6. Nếu ném lỗi: quyết định rollback hay commit theo chính sách và mức ownership.
-7. Tháo ràng buộc transaction context, giải phóng hoặc trả connection, khôi phục transaction bị tạm ngưng, không che lỗi gốc.
+1. Select the transaction policy before `proceed()`.
+2. If a new transaction is needed, ask the manager to create one; if a transaction is already active, determine whether to join or separate it according to propagation policy.
+3. Bind the transaction context to the right resource and execution scope.
+4. Call `proceed()` **exactly once** on the normal path, unless the policy contract explicitly includes retry.
+5. On success and if the advice owns the transaction: commit, and handle commit failure.
+6. On exception: decide whether to rollback or commit according to policy and ownership level.
+7. Unbind the transaction context, release or return the connection, restore any suspended transaction, and never mask the original error.
 
-**Không đồng nhất việc advice đã chạy với việc transaction đã được resource áp dụng.** Việc kết nối thật sự tham gia transaction mới quyết định rollback/commit có tác động dữ liệu hay không.
+**Do not equate “the advice ran” with “the transaction was applied by the resource.”** Whether the connection actually participates in the transaction determines whether rollback/commit affects data.
 
-## 4. Ranh giới lời gọi phải trùng với ranh giới nghiệp vụ mong muốn
+## 4. Call boundaries must match the intended business boundary
 
-Một chính sách giao dịch cần định nghĩa rõ **đơn vị công việc**. Ví dụ chuyển tiền giữa hai tài khoản cùng cơ sở dữ liệu:
+A transaction policy must clearly define the **unit of work**. For example, transferring money between two accounts in the same database:
 
 ~~~text
 transfer(A, B, amount)
-   ├── kiểm tra A còn đủ tiền
-   ├── giảm số dư A
-   ├── tăng số dư B
-   └── ghi lịch sử thay đổi
+   ├── check that A has sufficient balance
+   ├── debit A's balance
+   ├── credit B's balance
+   └── record change history
 ~~~
 
-Nếu toàn bộ thao tác này phải thành công hoặc thất bại cùng nhau, một transaction có thể bao quanh `transfer(...)` **nếu cả ba thay đổi được thực hiện qua cùng tài nguyên tham gia transaction**. Ngược lại, nếu tách transaction ở `debit()` và `credit()` độc lập, commit của bước giảm tiền có thể đã xảy ra khi bước tăng tiền thất bại; hai transaction độc lập không tự trở thành một đơn vị nguyên tử.
+If this entire operation must succeed or fail together, a single transaction can wrap `transfer(...)` **if all three changes are executed through the same transaction-participating resource**. Conversely, if separate transactions are placed on `debit()` and `credit()` independently, the debit commit may already have happened when the credit step fails; two independent transactions do not automatically form one atomic unit.
 
-Khi chọn method join point, hãy phân biệt:
+When choosing a method join point, distinguish:
 
-- **Method-level boundary:** trước/sau lời gọi phương thức. Dễ hiểu, nhưng có thể quá nhỏ, quá lớn, hoặc không đi qua cơ chế interception.
-- **Use-case boundary:** bao toàn bộ một thao tác nghiệp vụ có yêu cầu nhất quán. Thường là điểm thích hợp để lựa chọn method transactional.
-- **Resource boundary:** connection/session/transaction thật. Phải khớp vòng đời resource với phương thức được bao.
-- **Cross-system boundary:** qua nhiều dịch vụ/tài nguyên. Một method-level advice đơn lẻ không đủ bảo đảm tính nguyên tử phân tán.
+- **Method-level boundary:** before/after a method call. Easy to understand, but may be too small, too large, or bypass the interception mechanism.
+- **Use-case boundary:** wraps an entire business operation requiring consistency. Usually the right point to select as a transactional method.
+- **Resource boundary:** the actual connection/session/transaction. The resource lifecycle must match the wrapped method.
+- **Cross-system boundary:** spanning multiple services/resources. A single method-level advice is insufficient to guarantee distributed atomicity.
 
-Một giao dịch kéo dài qua nhiều lời gọi đích không nhất thiết là một transaction mới cho mỗi lời gọi. Nếu các lời gọi con cần cùng đơn vị nhất quán, transaction manager phải hỗ trợ cơ chế tham gia/gộp context phù hợp.
+A transaction spanning multiple target calls does not necessarily mean a new transaction for each call. If child calls need the same consistency unit, the transaction manager must support an appropriate context-joining/merging mechanism.
 
-## 5. Khả năng nền tảng AOP quyết định phạm vi tác dụng
+## 5. AOP platform capabilities determine effective scope
 
-“AOP có thể đặt advice” không đồng nghĩa “mọi đường gọi đều được chặn”. Việc một method được instrument thực tế phụ thuộc kỹ thuật:
+“AOP can attach advice” does not mean “every call path is intercepted.” Whether a method is actually instrumented depends on the technique:
 
-| Cơ chế AOP | Có thể can thiệp ở đâu? | Hệ quả với transaction boundary |
+| AOP mechanism | Where can it intercept? | Consequence for transaction boundary |
 | --- | --- | --- |
-| **Decorator thủ công** | Những lời gọi thực sự đi qua đối tượng bọc | Gọi trực tiếp đối tượng gốc sẽ bỏ qua advice |
-| **Dynamic proxy theo interface** | Lời gọi qua proxy tới các method của interface được hỗ trợ | Phương thức ngoài interface hoặc gọi nội bộ trực tiếp thường không được intercept |
-| **Proxy dựa trên subclass** | Các method có thể override theo giới hạn của ngôn ngữ/runtime | Method `final`, `private`, constructor, visibility và thiết kế lớp có thể hạn chế |
-| **Bytecode weaving** | Các join point được bộ weaving và cấu hình hỗ trợ | Phạm vi có thể rộng hơn proxy, nhưng phụ thuộc build/load-time instrumentation và pointcut |
-| **Instrumentation/runtime agent** | Điểm được runtime cho phép biến đổi và hook vào | Có ràng buộc class loader, module access, thứ tự instrumentation, chi phí và tương thích |
+| **Manual decorator** | Calls that actually go through the wrapper object | Calling the underlying object directly bypasses advice |
+| **Interface-based dynamic proxy** | Calls through the proxy to supported interface methods | Methods outside the interface or direct internal calls are usually not intercepted |
+| **Subclass-based proxy** | Overridable methods subject to language/runtime limits | `final`, `private` methods, constructors, visibility, and class design may restrict interception |
+| **Bytecode weaving** | Join points supported by the weaver and configuration | Scope can be broader than proxies, but depends on build/load-time instrumentation and pointcuts |
+| **Instrumentation/runtime agent** | Points the runtime allows transforming and hooking into | Subject to class loader, module access, instrumentation order, overhead, and compatibility constraints |
 
-Ví dụ, với proxy:
+For example, with a proxy:
 
 ~~~java
 class AccountOperations {
     public void outer() {
-        inner(); // Lời gọi trực tiếp trên this, không đi qua proxy ngoài
+        inner(); // Direct call on this, does not go through the outer proxy
     }
 
     public void inner() {
-        // Công việc cần transaction.
+        // Work requiring a transaction.
     }
 }
 ~~~
 
-Đây là đoạn minh họa, không phải chương trình độc lập. Nếu chỉ `inner()` được proxy instrument nhưng `outer()` gọi `this.inner()`, lời gọi này thường **không đi qua proxy**, nên advice ở đường proxy của `inner()` không chạy. Nếu weaving intercept được execution join point tương ứng thì kết quả có thể khác. Phải xác minh đúng cơ chế đang dùng, không suy bằng tên annotation hoặc pointcut.
+This is an illustrative snippet, not a standalone program. If only `inner()` is proxy-instrumented and `outer()` calls `this.inner()`, that call usually **does not pass through the proxy**, so advice on the proxy path of `inner()` does not run. If weaving intercepts the corresponding execution join point, the result may differ. You must verify the exact mechanism in use rather than inferring from annotation or pointcut names.
 
-Cũng cần xét việc gọi từ constructor, phương thức static, method không thể override, gọi qua reflection và callback do runtime khác kích hoạt; mọi trường hợp chỉ được coi là có transaction khi công cụ AOP thực sự intercept được và resource tham gia đúng context.
+You must also consider calls from constructors, static methods, non-overridable methods, reflection calls, and callbacks triggered by another runtime; a call should only be considered transactional when the AOP tool actually intercepts it and the resource participates in the right context.
 
-## 6. Cơ chế chọn chính sách và propagation
+## 6. Policy selection and propagation mechanisms
 
-Trước khi tạo giao dịch, advice phải biết policy cho join point. Policy có thể đến từ cấu hình bên ngoài, metadata/annotation tùy chọn, quy ước tên method, hoặc pointcut. Metadata chỉ có ý nghĩa nếu bộ chọn điểm cắt và bộ thực thi transaction **thực sự đọc và áp dụng** nó.
+Before creating a transaction, advice must know the policy for the join point. Policy can come from external configuration, optional metadata/annotations, method naming conventions, or pointcuts. Metadata only matters if the pointcut selector and transaction executor **actually read and apply** it.
 
-Một tập policy điển hình:
+A typical policy set includes:
 
-- **Propagation:** tham gia transaction đang có, bắt đầu transaction mới, yêu cầu phải có hoặc yêu cầu không có transaction.
-- **Isolation:** mức cô lập theo khả năng resource/driver; không tự phát sinh chỉ vì policy gọi tên nó.
-- **Timeout:** hạn giao dịch do coordinator/resource có thể thực thi; khác với timeout đợi của bên gọi.
-- **Read-only:** có thể là hint tối ưu hoặc ràng buộc thật tùy hệ thống; không mặc nhiên chặn mọi lệnh ghi.
-- **Rollback rules:** lỗi nào kích hoạt rollback, lỗi nào cho phép commit; phải ghi rõ cả trường hợp checked/unchecked.
-- **Naming/correlation:** nhận diện giao dịch để debug và gắn trace.
-- **Owner:** lời gọi hiện tại **sở hữu** transaction mới hay chỉ **tham gia** transaction của bên ngoài.
+- **Propagation:** join an existing transaction, start a new one, require an existing one, or require none.
+- **Isolation:** isolation level as supported by the resource/driver; it does not arise just because the policy names it.
+- **Timeout:** transaction deadline enforceable by the coordinator/resource; different from caller wait timeout.
+- **Read-only:** may be an optimization hint or an actual constraint depending on the system; does not automatically block every write statement.
+- **Rollback rules:** which errors trigger rollback and which allow commit; both checked and unchecked cases must be specified.
+- **Naming/correlation:** identify the transaction for debugging and tracing.
+- **Owner:** whether the current call **owns** a new transaction or merely **participates** in an outer one.
 
-Propagation cần đặc biệt thận trọng:
+Propagation requires special care:
 
-| Chính sách khái niệm | Nếu đã có transaction | Nếu chưa có transaction | Lưu ý |
+| Conceptual policy | If a transaction already exists | If no transaction exists | Notes |
 | --- | --- | --- | --- |
-| **Join-or-create** | Tham gia hiện có | Tạo transaction mới | Phương thức con thường không tự commit giao dịch thuộc bên ngoài |
-| **Create-new** | Tạm ngưng transaction hiện có và tạo cái mới nếu manager hỗ trợ | Tạo mới | Transaction con độc lập; commit của nó không tự rollback khi outer rollback |
-| **Require-existing** | Tham gia | Báo lỗi chính sách | Không âm thầm tạo transaction |
-| **Run-without** | Thực thi ngoài transaction nếu có thể, tạm ngưng nếu cần | Thực thi bình thường | Không đảm bảo mọi resource thật sự vô giao dịch |
-| **Nested-savepoint** | Tạo phạm vi savepoint trong transaction hiện tại nếu hỗ trợ | Có thể tạo mới theo thiết kế | Rollback về savepoint không tương đương transaction độc lập |
+| **Join-or-create** | Join the existing one | Create a new transaction | Child methods usually must not commit a transaction owned by the caller |
+| **Create-new** | Suspend existing transaction and create a new one if manager supports it | Create new | Child transaction is independent; its commit does not automatically roll back when outer rolls back |
+| **Require-existing** | Join | Policy error | Do not silently create a transaction |
+| **Run-without** | Execute outside transaction if possible, suspend if needed | Execute normally | Does not guarantee every resource is truly non-transactional |
+| **Nested-savepoint** | Create a savepoint scope inside current transaction if supported | May create new by design | Rolling back to a savepoint is not equivalent to an independent transaction |
 
-Đây là **khái niệm chính sách**, không phải các tên enum được tất cả nền tảng hỗ trợ. Nếu manager không thể suspend/resume, không có savepoint hay resource không hỗ trợ mức isolation được yêu cầu, advice cần xử lý theo hợp đồng (thường từ chối hoặc báo không hỗ trợ), không giả vờ giao dịch đã có đầy đủ tính năng.
+These are **policy concepts**, not enum names supported by every platform. If the manager cannot suspend/resume, lacks savepoints, or the resource does not support the requested isolation level, advice must handle it according to contract (typically rejecting or reporting unsupported), not pretend the transaction has full capabilities.
 
-### Ownership: ai có quyền commit?
+### Ownership: who has the right to commit?
 
-Ví dụ lời gọi `placeOrder()` mở transaction rồi gọi `reserveInventory()` tham gia cùng transaction. Advice của `reserveInventory()` có thể “rời phạm vi” nhưng **không nên tự commit** transaction đang thuộc về `placeOrder()`. Nếu method con có lỗi cần rollback, manager có thể đánh dấu toàn giao dịch là *rollback-only*; outer không được commit nhầm. Ngược lại, với transaction mới độc lập theo policy create-new, advice sở hữu giao dịch đó và cần kết thúc chính nó.
+For example, `placeOrder()` opens a transaction and calls `reserveInventory()`, which joins the same transaction. The advice of `reserveInventory()` can “leave the scope” but **must not commit** the transaction owned by `placeOrder()`. If the child method encounters an error requiring rollback, the manager may mark the whole transaction *rollback-only*; the outer method must not mistakenly commit. Conversely, for a new independent transaction under a create-new policy, the advice owns that transaction and must finish it itself.
 
-Đây là khác biệt giữa **thoát khỏi một advice** và **kết thúc transaction mà advice có quyền sở hữu**.
+This is the difference between **exiting an advice** and **ending a transaction that the advice owns**.
 
-## 7. Ví dụ Java 17: mô phỏng *around advice* bằng dynamic proxy
+## 7. Java 17 example: simulating *around advice* with a dynamic proxy
 
-Ví dụ sau chạy độc lập trên Java 17+, thể hiện cách advice bắt đầu context, gọi nghiệp vụ, commit nếu thành công và rollback nếu có exception. Nó dùng `java.lang.reflect.Proxy` (AOP ở mức proxy theo interface) và một sổ cái trong bộ nhớ. **Đây là mô hình transaction giáo dục**: không sử dụng database/transaction manager thực, không bảo đảm ACID dưới truy cập đồng thời hoặc sự cố tiến trình. Trong hệ thống thật, các lời gọi `begin/commit/rollback` phải được thay bằng coordinator/resource hỗ trợ transaction.
+The following example runs standalone on Java 17+, demonstrating how advice begins a context, calls business logic, commits on success, and rolls back on exception. It uses `java.lang.reflect.Proxy` (interface-level proxy AOP) and an in-memory ledger. **This is an educational transaction model**: it does not use a real database or transaction manager, and does not guarantee ACID under concurrent access or process crashes. In a real system, `begin/commit/rollback` calls must be replaced by a transaction-capable coordinator and resource.
 
-Lưu thành tệp **`TransactionAdviceDemo.java`**:
+Save as **`TransactionAdviceDemo.java`**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -186,7 +186,7 @@ public class TransactionAdviceDemo {
         private final LinkedHashMap<String, Integer> committed =
                 new LinkedHashMap<>();
 
-        // Chỉ để minh họa transaction context cho một luồng.
+        // Only to illustrate a single-thread transaction context.
         private final ThreadLocal<LinkedHashMap<String, Integer>> draft =
                 new ThreadLocal<>();
 
@@ -306,14 +306,14 @@ public class TransactionAdviceDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac TransactionAdviceDemo.java
 java TransactionAdviceDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 initial: Alice=100, Bob=50
@@ -328,21 +328,21 @@ caught: Simulated failure
 after failure: Alice=70, Bob=80
 ~~~
 
-**Tại sao kết quả này đúng?**
+**Why is this result correct?**
 
-- `withAdvice(...)` trả một dynamic proxy thực thi `TransferService`. Mỗi lời gọi `transfer(...)` từ bên ngoài đi qua `InvocationHandler`.
-- Advice phát hiện metadata `@TxBoundary` trên method **interface**, bắt đầu bản sao trạng thái bằng `ledger.begin()` rồi gọi target đúng một lần qua reflection.
-- Ở lần đầu, target giảm Alice từ 100 xuống 70 và tăng Bob từ 50 lên 80 trên bản nháp. Vì không có exception, advice commit bản nháp vào trạng thái chính thức.
-- Ở lần sau, target thay đổi bản nháp rồi cố ý ném `IllegalStateException`. Reflection bọc exception trong `InvocationTargetException`; advice **unwrap cause**, rollback bằng cách bỏ bản nháp rồi ném lại nguyên nhân gốc. Trạng thái chính thức vẫn `Alice=70, Bob=80`.
-- `ThreadLocal` chỉ minh họa việc liên kết context tới luồng gọi; **không phải cơ chế truyền transaction an toàn qua executor hoặc hệ thống phân tán**. Demo cũng không hỗ trợ nested transaction, retry, connection pooling, đồng thời, crash recovery hoặc isolation thực.
-- Với method không có `@TxBoundary`, proxy minh họa chỉ forward. Nếu một method của đối tượng đích tự gọi phương thức khác của chính nó, đường gọi trực tiếp ấy có thể đi qua `this` và bỏ qua proxy.
-- Exception trong ví dụ là unchecked, phù hợp kiểu method interface đã khai báo. Với checked exception, hợp đồng method/proxy phải khai báo hoặc bao lỗi đúng quy tắc ngôn ngữ; rollback policy phải định nghĩa riêng.
+- `withAdvice(...)` returns a dynamic proxy implementing `TransferService`. Every external call to `transfer(...)` goes through `InvocationHandler`.
+- The advice detects `@TxBoundary` metadata on the **interface** method, starts a state copy with `ledger.begin()`, and invokes the target once via reflection.
+- On the first call, the target reduces Alice from 100 to 70 and increases Bob from 50 to 80 in the draft. Because no exception occurs, the advice commits the draft into the official state.
+- On the next call, the target modifies the draft and intentionally throws `IllegalStateException`. Reflection wraps the exception in `InvocationTargetException`; the advice **unwraps the cause**, rolls back by discarding the draft, and rethrows the original cause. Official state remains `Alice=70, Bob=80`.
+- `ThreadLocal` only illustrates binding context to the calling thread; **it is not a safe mechanism for propagating transactions across executors or distributed systems**. The demo also does not support nested transactions, retries, connection pooling, concurrency, crash recovery, or real isolation.
+- For methods without `@TxBoundary`, the illustrative proxy simply forwards. If a method on the target object calls another method on itself, that direct path may go through `this` and bypass the proxy.
+- The exception in the example is unchecked, matching the declared interface method signature. For checked exceptions, the method/proxy contract must declare or wrap errors according to language rules; the rollback policy must be defined separately.
 
-**Lưu ý khi đem ý tưởng vào ứng dụng thật:** cần transaction manager điều phối resource, xử lý failure ở commit/rollback, ownership và cleanup ngay cả khi có exception; không dùng thao tác sao chép toàn bộ map làm cơ sở transaction production. Ví dụ dùng một luồng tuần tự chỉ để cho thấy vị trí *advice* và sự khác nhau giữa commit/rollback.
+**Notes when bringing this idea to a real application:** you need a transaction manager coordinating resources, handling commit/rollback failures, ownership, and cleanup even on exceptions; do not use full-map copying as the basis for production transactions. The single-threaded sequential example serves only to show the *advice* placement and the difference between commit and rollback.
 
-## 8. Một khung xử lý lỗi production cần cân nhắc
+## 8. A production error-handling skeleton to consider
 
-Pseudocode sau diễn tả các bước điều phối; không phải API Java sẵn có và không phải chương trình độc lập:
+The following pseudocode describes coordination steps; it is not a built-in Java API and not a standalone program:
 
 ~~~text
 policy = resolvePolicy(joinPoint)
@@ -359,31 +359,31 @@ finally:
     transactionManager.leaveScopeAndRestorePreviousContext(scope)
 ~~~
 
-`finishNormally` **không nhất thiết là commit**: nếu chỉ tham gia transaction do outer sở hữu thì đơn giản có thể trả quyền điều khiển, commit ở outer. Tương tự, `finishWithFailure` có thể rollback transaction do lời gọi sở hữu, hoặc đánh dấu rollback-only đối với transaction tham gia bên ngoài.
+`finishNormally` **is not necessarily a commit**: if merely participating in a transaction owned by an outer caller, it can simply return control and let the outer caller commit. Similarly, `finishWithFailure` may rollback a transaction owned by the call, or mark an outer participating transaction as rollback-only.
 
-Để tránh mất thông tin lỗi, hệ thống phải định nghĩa rõ ưu tiên và cách kết hợp các lỗi:
+To avoid losing error information, the system must clearly define priority and how errors are combined:
 
-- **Lỗi nghiệp vụ** do `proceed()` ném.
-- **Lỗi rollback** phát sinh khi đang xử lý lỗi nghiệp vụ.
-- **Lỗi commit** sau khi logic nghiệp vụ chạy xong.
-- **Lỗi cleanup/resume** khi khôi phục context hoặc đóng tài nguyên.
+- **Business error** thrown by `proceed()`.
+- **Rollback error** raised while handling a business error.
+- **Commit error** after business logic completes.
+- **Cleanup/resume error** when restoring context or closing resources.
 
-Không để lỗi rollback thứ cấp âm thầm che mất lỗi nghiệp vụ gốc. Có thể giữ lỗi đầu tiên làm nguyên nhân chính và ghi lỗi phụ qua `Throwable.addSuppressed(...)` khi thích hợp. Riêng commit failure có thể để lại outcome **không chắc chắn** tùy protocol/tài nguyên; không được tự tuyên bố transaction chắc chắn rollback thành công chỉ vì `commit()` đã ném.
+Do not let a secondary rollback error silently mask the original business error. Keep the first error as the primary cause and attach secondary errors via `Throwable.addSuppressed(...)` where appropriate. A commit failure in particular may leave an **uncertain** outcome depending on the protocol/resource; never declare that the transaction definitely rolled back just because `commit()` threw.
 
-Nếu manager đã phân loại transaction bị rollback-only, advice phía ngoài không được coi `proceed()` return bình thường là đủ điều kiện commit. Quyết định cuối phụ thuộc trạng thái coordinator.
+If the manager has already marked the transaction rollback-only, outer advice must not treat normal return from `proceed()` as sufficient to commit. The final decision depends on coordinator state.
 
-## 9. Rollback policy không đồng nghĩa “bất kỳ lỗi nào cũng rollback”
+## 9. Rollback policy does not mean “roll back on any error”
 
-AOP cho phép áp một chính sách thống nhất, nhưng chính sách phải được định nghĩa chặt:
+AOP lets you apply a uniform policy, but the policy must be strictly defined:
 
-1. **Exception ném ra khỏi method:** có thể là lỗi nghiệp vụ hoặc lỗi lập trình. Cấu hình rõ rollback cho toàn bộ lỗi hay tập loại cụ thể.
-2. **Exception đã bị bắt và xử lý bên trong method:** advice ở ngoài không nhìn thấy lỗi đó nếu method return bình thường. Nếu nghiệp vụ muốn rollback, phải đánh dấu rollback-only hoặc báo thất bại qua hợp đồng được advice hiểu.
-3. **Checked và unchecked exceptions:** có nền tảng phân biệt mặc định, có nền tảng không; AOP tổng quát không áp một quy tắc chung cho mọi bộ máy.
-4. **Commit failure:** xảy ra sau khi `proceed()` trả bình thường. Không thể đồng nhất “business logic return” với “transaction committed”.
-5. **Rollback-only khi tham gia transaction:** method con có thể không sở hữu quyền commit nhưng làm transaction lớn hơn không thể commit.
-6. **Failure không được gửi ra bằng exception:** một method trả kiểu kết quả `Result.failure(...)` vẫn có thể return bình thường. Advice cần được thiết kế để hiểu outcome dạng giá trị nếu đó là chính sách mong muốn.
+1. **Exceptions thrown from the method:** may be business errors or programming errors. Explicitly configure rollback for all errors or specific types.
+2. **Exceptions caught and handled inside the method:** outer advice does not see that error if the method returns normally. If business logic wants a rollback, it must mark rollback-only or signal failure through a contract understood by the advice.
+3. **Checked and unchecked exceptions:** some platforms distinguish them by default, others do not; general AOP imposes no universal rule across all engines.
+4. **Commit failure:** happens after `proceed()` returns normally. Do not equate “business logic returned” with “transaction committed.”
+5. **Rollback-only when participating in a transaction:** a child method may not own commit rights yet can prevent the larger transaction from committing.
+6. **Failures not signaled by exception:** a method returning `Result.failure(...)` still returns normally. Advice must be designed to understand value-based outcomes if that is the desired policy.
 
-Ví dụ với method trả mã lỗi thay vì ném:
+Example with a method returning an error code instead of throwing:
 
 ~~~java
 Result transfer(...) {
@@ -395,65 +395,65 @@ Result transfer(...) {
 }
 ~~~
 
-Đây là mã minh họa, không phải chương trình Java độc lập. Advice chỉ kiểm tra “method có ném exception không?” sẽ xem mọi `return` là bình thường, bất kể `Result.failure`. Nếu hợp đồng nghiệp vụ yêu cầu thất bại dạng giá trị làm rollback, policy phải có predicate đánh giá kết quả hoặc method phải dùng cơ chế đánh dấu rollback-only đúng khả năng manager.
+This is illustrative code, not a standalone Java program. Advice that only checks “did the method throw an exception?” will treat any `return` as normal, regardless of `Result.failure`. If the business contract requires value-based failures to trigger rollback, the policy must include a predicate inspecting the result or the method must use the manager's rollback-only marking mechanism.
 
-Không dùng rollback như cơ chế chung để đảo ngược side effect đã phát ra ngoài tài nguyên tham gia giao dịch.
+Do not use rollback as a general mechanism to reverse side effects already emitted outside transaction-participating resources.
 
-## 10. Giao dịch và lời gọi bất đồng bộ: ranh giới return rất dễ sai
+## 10. Transactions and asynchronous calls: return boundaries are easy to get wrong
 
-Một method trả `CompletionStage<T>` có thể chỉ đặt lịch tác vụ rồi return handle:
+A method returning `CompletionStage<T>` might only schedule a task and return a handle:
 
 ~~~text
 advice begin
     method returns CompletionStage<T>
 advice commit
-    ... worker đang chạy ...
-    worker ghi dữ liệu / thất bại
-    stage hoàn tất
+    ... worker still running ...
+    worker writes data / fails
+    stage completes
 ~~~
 
-Nếu advice commit **ngay khi method trả handle**, transaction có thể kết thúc trước khi worker thật sự truy cập tài nguyên. Transaction context gắn với luồng gọi bằng `ThreadLocal` không tự động có mặt trên worker thread; ngay cả khi truyền một reference context sang luồng khác, manager/resource có thể cấm dùng đồng thời hoặc dùng sau khi transaction kết thúc.
+If advice commits **as soon as the method returns the handle**, the transaction may end before the worker actually accesses the resource. A transaction context bound to the calling thread via `ThreadLocal` is not automatically present on the worker thread; even if a context reference is passed to another thread, the manager/resource may forbid concurrent use or use after the transaction ends.
 
-Không được giải quyết bằng cách chặn `stage.join()` trong advice mà không xét hợp đồng: điều đó phá tính không chặn, có thể giữ connection/lock lâu và gây deadlock hoặc cạn tài nguyên.
+Do not solve this by blocking on `stage.join()` inside the advice without examining the contract: doing so breaks non-blocking behavior, may hold connections/locks too long, and risks deadlock or resource exhaustion.
 
-**Các lựa chọn hợp lệ phải dựa trên khả năng nền tảng:**
+**Valid options must be based on platform capabilities:**
 
-- **Giao dịch bên trong worker:** mở/kết thúc transaction tại phần thực thi thật trên worker, đặt quanh thao tác tài nguyên. Đây thường là ranh giới dễ hiểu nếu framework giao dịch chủ yếu đồng bộ và gắn với luồng.
-- **Transaction scope bất đồng bộ được hỗ trợ thật:** chỉ nếu coordinator và resource cung cấp API quản lý transaction xuyên callback/continuation/luồng, mới có thể thiết kế advice gắn với tín hiệu hoàn tất. Phải kiểm tra context propagation, thread safety, ownership, timeout và cancellation.
-- **Chia thành các transaction ngắn:** nếu tác vụ có nhiều giai đoạn kéo dài, mỗi giai đoạn ghi dữ liệu sử dụng transaction độc lập và phối hợp kết quả bằng cơ chế nghiệp vụ phù hợp.
-- **Bên gọi nhận handle không đại diện cho commit:** ghi nhận `method.returned` riêng với `transaction.committed` và `operation.completed`. Không suy ba sự kiện trùng nhau.
+- **Transaction inside the worker:** open/close the transaction around the actual execution on the worker, wrapping resource operations. This is usually the clearest boundary when the transaction framework is primarily synchronous and thread-bound.
+- **Truly supported asynchronous transaction scope:** only if the coordinator and resources provide APIs to manage transactions across callbacks/continuations/threads can advice be tied to completion signals. You must verify context propagation, thread safety, ownership, timeout, and cancellation.
+- **Split into short transactions:** if a task has long-running stages, each data-writing stage uses an independent transaction and coordinates results using an appropriate business mechanism.
+- **Caller receiving a handle does not represent commit:** record `method.returned` separately from `transaction.committed` and `operation.completed`. Do not assume the three events coincide.
 
-Chỉ gắn `whenComplete(...)` để gọi commit về sau **không đủ an toàn** nếu transaction manager không hỗ trợ giữ transaction đang hoạt động xuyên thời gian và thread của callback. Transaction kéo dài vô hạn còn có thể giữ lock/connection và gây nghẽn hệ thống. Với publisher, return publisher có thể xảy ra trước subscribe; phải gắn transaction với vòng đời subscription và tài nguyên nếu nền tảng hỗ trợ, tránh tự subscribe trong aspect làm phát sinh thêm công việc.
+Simply attaching `whenComplete(...)` to commit later **is not safe** unless the transaction manager supports keeping an active transaction open across time and callback threads. Indefinitely long transactions can also hold locks/connections and cause system bottlenecks. For publishers, returning the publisher can happen before subscription; transactions must be tied to subscription and resource lifecycles if supported by the platform, avoiding subscribing inside the aspect and triggering extra work.
 
-## 11. Khi nào transaction kéo qua nhiều tài nguyên?
+## 11. When does a transaction span multiple resources?
 
-Một advice có thể yêu cầu một coordinator kết thúc transaction, nhưng nếu công việc chạm **nhiều tài nguyên độc lập**, coordinator phải có cơ chế điều phối thực tế. Một số tình huống:
+An advice can ask one coordinator to finish a transaction, but if the work touches **multiple independent resources**, the coordinator needs an actual coordination mechanism. Common scenarios:
 
-| Tình huống | Giới hạn | Hướng thiết kế |
+| Scenario | Limitation | Design direction |
 | --- | --- | --- |
-| Nhiều bảng trên cùng database/connection tham gia transaction | Thường có thể atomic nếu tài nguyên/hợp đồng hỗ trợ | Dùng một transaction manager và kết nối tham gia |
-| Hai database/resource độc lập | Commit bên A và B không tự nguyên tử | Protocol giao dịch phân tán phù hợp nếu thực sự cần và được hỗ trợ |
-| Ghi database + gửi email | Email không rollback bằng transaction database | Outbox, xử lý bất đồng bộ và idempotency |
-| Ghi database + gọi API dịch vụ khác | Lời gọi HTTP không tự tham gia transaction local | Saga/compensating action hoặc giao thức phối hợp rõ |
-| Publish message sau khi commit database | Có khe hở giữa commit và publish | Transactional outbox hoặc tích hợp nguyên tử thực sự nếu khả năng nền tảng có |
+| Multiple tables on the same database/connection participating in transaction | Usually atomic if resource/contract supports it | Use one transaction manager and participating connection |
+| Two independent databases/resources | Commits on A and B are not automatically atomic | Appropriate distributed transaction protocol if truly needed and supported |
+| Database write + send email | Email does not roll back with database transaction | Outbox, async processing, and idempotency |
+| Database write + call another service API | HTTP call does not automatically join local transaction | Saga/compensating action or explicit coordination protocol |
+| Publish message after database commit | Gap exists between commit and publish | Transactional outbox or truly atomic integration if platform supports it |
 
-**Two-phase commit** hoặc giao thức tương tự có thể phối hợp tài nguyên hỗ trợ và được cấu hình đúng, nhưng làm tăng độ phức tạp, phụ thuộc availability và xử lý heuristic failure. **Saga/compensation** chỉ tạo sự nhất quán nghiệp vụ theo nhiều bước; nó không giống ACID rollback trên toàn bộ hệ thống.
+**Two-phase commit** or similar protocols can coordinate supported and properly configured resources, but increase complexity, availability dependencies, and heuristic failure handling. **Saga/compensation** only creates multi-step business consistency; it is not the same as system-wide ACID rollback.
 
-Do đó, transaction advice là **điểm áp chính sách** tốt, nhưng không phải công cụ biến mọi side effect thành một đơn vị atomic phân tán.
+Therefore, transaction advice is a good **policy enforcement point**, but not a tool to turn arbitrary side effects into a distributed atomic unit.
 
-## 12. Ordering với các aspect khác
+## 12. Ordering with other aspects
 
-Nhiều aspect có thể cùng áp lên một join point: authorization, validation, retry, cache, tracing, metrics, transaction. Thứ tự nesting thay đổi kết quả:
+Multiple aspects may apply to the same join point: authorization, validation, retry, cache, tracing, metrics, transaction. Nesting order changes outcomes:
 
 ~~~text
-A. Retry ngoài transaction:
+A. Retry outside transaction:
 retry {
     transaction {
         call business
     }
 }
 
-B. Transaction ngoài retry:
+B. Transaction outside retry:
 transaction {
     retry {
         call business
@@ -461,86 +461,86 @@ transaction {
 }
 ~~~
 
-Ở cấu hình A, mỗi lần retry có thể có transaction độc lập: một attempt thất bại rollback trước khi attempt mới bắt đầu. Ở cấu hình B, nhiều attempt có thể nằm chung một transaction; nếu attempt đầu đã đánh dấu rollback-only hoặc resource rơi vào trạng thái không thể tiếp tục, retry trong transaction ấy có thể không đạt ý định. Chọn A hoặc B phải xuất phát từ chính sách nghiệp vụ, retryability của lỗi và khả năng rollback/restore của tài nguyên.
+In configuration A, each retry can have an independent transaction: a failed attempt rolls back before a new attempt starts. In configuration B, multiple attempts share one transaction; if the first attempt marks rollback-only or leaves a resource in an unusable state, retrying within that transaction may fail to achieve the intended behavior. Choosing A or B must derive from business policy, error retryability, and resource rollback/restore capabilities.
 
-Các điểm ordering khác:
+Other ordering points:
 
-- **Authorization** thường phải xảy ra trước thao tác nghiệp vụ; có thể tránh mở transaction khi chưa được phép.
-- **Validation** trước transaction có thể giảm thời gian giữ lock, nhưng validation dựa trên dữ liệu đồng thời đôi khi cần kiểm tra lại bên trong transaction.
-- **Cache** có thể bỏ qua lời gọi đích; nếu aspect transaction nằm phía trong cache thì cache hit không bắt đầu transaction.
-- **Logging/metrics** đặt ngoài transaction đo end-to-end bao cả commit; đặt trong transaction có thể không đo chi phí commit.
-- **Audit/outbox** phải quyết định dữ liệu audit cần commit/rollback cùng nghiệp vụ hay độc lập.
-- **Locking** nếu tham gia resource transaction thường được giải phóng theo trạng thái commit/rollback; dùng transaction quá rộng dễ gây tranh chấp.
+- **Authorization** should usually happen before the business operation; this can avoid opening a transaction when unauthorized.
+- **Validation** before a transaction can reduce lock hold time, though validation based on concurrent data sometimes needs re-checking inside the transaction.
+- **Cache** can skip the target call; if the transaction aspect sits inside cache, a cache hit does not start a transaction.
+- **Logging/metrics** outside the transaction measure end-to-end including commit; inside the transaction they may miss commit cost.
+- **Audit/outbox** must decide whether audit data should commit/rollback with the business action or independently.
+- **Locking** if participating in a resource transaction is usually released according to commit/rollback state; overly broad transactions easily cause contention.
 
-Đừng chỉ quan tâm “advice có chạy không?”; phải vẽ rõ **thứ tự nesting, owner và thời điểm tài nguyên được giải phóng**.
+Do not just ask “does the advice run?”; explicitly map out **nesting order, owner, and when resources are released**.
 
-## 13. Transaction context, luồng và tài nguyên
+## 13. Transaction context, threads, and resources
 
-Transaction manager đồng bộ thường liên kết context với luồng hoặc một cấu trúc scoped context. Điều đó có hệ quả:
+Synchronous transaction managers typically bind context to a thread or a scoped context structure. This has consequences:
 
-- **Self-invocation:** đường gọi bỏ qua proxy có thể không tạo/đổi policy.
-- **Thread switch:** chuyển sang executor khác có thể làm mất context nếu không có cơ chế truyền hợp lệ.
-- **Thread pool reuse:** phải cleanup trong mọi đường đi; `ThreadLocal` còn sót có thể ảnh hưởng công việc tiếp theo trên cùng worker thread.
-- **Connection ownership:** việc begin/commit phải nhất quán với connection/session thật; sử dụng nhầm connection không tham gia transaction có thể auto-commit ngoài ý định.
-- **Context suspension:** propagation create-new hoặc run-without có thể cần tạm ngưng và khôi phục transaction trước đó, không chỉ ghi đè biến trạng thái.
-- **Cancellation/interruption:** không mặc định hủy thread đồng nghĩa rollback được mọi tài nguyên; cần đường cleanup chắc chắn.
-- **Transaction timeout:** có thể được manager/resource thực thi, nhưng timeout chờ kết quả ở phía caller không nhất thiết chấm dứt tác vụ.
+- **Self-invocation:** call paths bypassing the proxy may fail to create or change policy.
+- **Thread switch:** switching to another executor can lose context without a valid propagation mechanism.
+- **Thread pool reuse:** cleanup must run on all paths; leftover `ThreadLocal` state can affect subsequent work on the same worker thread.
+- **Connection ownership:** begin/commit must match the real connection/session; mistakenly using a non-participating connection can auto-commit unintentionally.
+- **Context suspension:** create-new or run-without propagation may need to suspend and restore the previous transaction, not just overwrite a state variable.
+- **Cancellation/interruption:** interrupting a thread does not automatically roll back all resources; deterministic cleanup paths are required.
+- **Transaction timeout:** can be enforced by the manager/resource, whereas a caller's wait timeout does not necessarily stop the underlying work.
 
-Khi advice sở hữu transaction mới, cần giải phóng tài nguyên sau commit/rollback. Nếu chỉ tham gia transaction đang có, advice phải tránh đóng context/connection thuộc sở hữu của outer. Việc khôi phục sai context có thể nguy hiểm hơn bản thân exception ban đầu.
+When advice owns a new transaction, it must release resources after commit/rollback. When only participating in an existing transaction, advice must avoid closing context/connections owned by the outer caller. Incorrect context restoration can be more dangerous than the original exception itself.
 
-## 14. Kiểm thử đúng hơn việc chỉ nhìn log
+## 14. Testing more thoroughly than just checking logs
 
-Đối với transaction aspect, một vài bài kiểm thử có giá trị hơn việc kiểm tra “log begin đã in”:
+For a transaction aspect, certain tests are far more valuable than checking “the begin log was printed”:
 
-| Kiểm thử | Điều cần chứng minh |
+| Test | What must be proven |
 | --- | --- |
-| Thành công | Mọi thay đổi thuộc transaction commit đúng một lần |
-| Exception đồng bộ ở giữa công việc | Không có partial commit; nguyên nhân lỗi không bị mất |
-| Exception bị bắt và trả mã lỗi | Kết quả commit/rollback đúng với policy cho lỗi dạng giá trị |
-| Method con tham gia transaction | Method con không tự kết thúc transaction thuộc outer |
-| Self-invocation qua proxy | Hành vi phù hợp với giới hạn interception thực của nền tảng |
-| Commit hoặc rollback bị lỗi | Outcome và lỗi phụ được phản ánh chính xác; cleanup vẫn chạy nếu có thể |
-| Concurrent calls | Isolation/ownership và việc tách context hoạt động đúng theo khả năng resource |
-| Chạy từ executor/async callback | Transaction áp vào điểm thực thi thật, không bị kết thúc quá sớm |
-| Retry + transaction | Mỗi attempt nhận transaction đúng policy, không giữ transaction đã rollback-only |
-| Tài nguyên ngoài transaction | Side effect không được quảng bá sai là có rollback nguyên tử |
+| Success | All changes belonging to the transaction commit exactly once |
+| Synchronous exception mid-work | No partial commit; original error cause is preserved |
+| Caught exception returning error code | Commit/rollback outcome matches policy for value-based errors |
+| Child method joining transaction | Child method does not prematurely end outer-owned transaction |
+| Self-invocation through proxy | Behavior matches actual interception limits of the platform |
+| Commit or rollback failure | Outcome and secondary errors are accurately reflected; cleanup still runs if possible |
+| Concurrent calls | Isolation/ownership and context separation work according to resource capabilities |
+| Running from executor/async callback | Transaction applies to actual execution point, not terminated prematurely |
+| Retry + transaction | Each attempt gets a transaction per policy, not keeping a rollback-only transaction |
+| Non-transactional resources | Side effects are not falsely advertised as atomically rolled back |
 
-**Kiểm tra dữ liệu sau rollback** phải đi qua tài nguyên thật nếu mục tiêu là kiểm chứng transaction production. Mock advice hoặc log cho thấy callback `rollback()` được gọi chưa đủ để chứng minh database không có partial write. Kiểm tra thêm thời gian giữ lock/connection, timeout và mối quan hệ với pool khi chạy tải thực tế.
+**Verifying data after rollback** must go through the real resource if the goal is validating production transactions. Mocked advice or logs showing `rollback()` was called are insufficient to prove the database had no partial write. Also check lock/connection hold times, timeouts, and pool behavior under realistic load.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Sai lầm | Vì sao không đúng | Cách điều chỉnh |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Nghĩ annotation/pointcut tự tạo transaction | Metadata không có tác dụng nếu không có interceptor/manager/resource | Xác minh toàn chuỗi hỗ trợ thực tế |
-| Commit trong method con đang tham gia outer | Phá ownership và tính nguyên tử use-case | Commit ở phạm vi sở hữu transaction |
-| Mở transaction ở lời gọi không đi qua proxy | Advice không chạy tại điểm đó | Chọn boundary đi qua proxy hoặc cơ chế weaving được hỗ trợ |
-| Bọc transaction quá rộng quanh I/O dài | Giữ lock/connection lâu, tăng contention | Thu hẹp phần cần nhất quán, dùng phối hợp nhiều bước nếu cần |
-| Dùng rollback để “thu hồi” email/HTTP | Side effect ở ngoài resource không tham gia | Outbox/compensation/idempotency |
-| Commit ngay khi async method trả stage | Worker có thể chưa chạy hoặc chạy ở luồng khác | Đặt transaction quanh phần thực thi thật hoặc dùng manager async phù hợp |
-| Giả định mọi exception đều rollback | Chính sách rollback khác nhau tùy cấu hình | Xác định rõ checked/unchecked, rollback-only, failure dạng giá trị |
-| Nuốt exception trong advice | Caller nhận thành công giả; transaction có thể đã sai | Truyền nguyên nhân gốc, giữ lỗi phụ |
-| Tạo transaction mới cho mọi method lồng nhau | Chia vụn một đơn vị nghiệp vụ thành nhiều commit | Chọn propagation/ownership rõ ràng |
-| Retry trong transaction không thể dùng lại | Context rollback-only hoặc resource đã lỗi | Sắp xếp retry và transaction phù hợp |
-| Tin rằng `readOnly` luôn cấm ghi | Nhiều resource chỉ coi đây là hint | Kiểm tra enforcement ở resource |
-| Chỉ test advice được gọi | Không chứng minh dữ liệu đã rollback | Test trạng thái resource thật và failure modes |
+| Thinking annotations/pointcuts create transactions by themselves | Metadata has no effect without an interceptor/manager/resource | Verify the entire actual support chain |
+| Committing inside a child method participating in outer tx | Breaks ownership and use-case atomicity | Commit at the scope that owns the transaction |
+| Opening a transaction on a call not going through proxy | Advice does not execute at that point | Choose a boundary passing through the proxy or supported weaving |
+| Wrapping overly broad transactions around long I/O | Holds locks/connections long, increases contention | Narrow the part needing consistency, use multi-step coordination if needed |
+| Using rollback to “recall” emails/HTTP | Side effects outside non-participating resources remain | Outbox/compensation/idempotency |
+| Committing as soon as an async method returns a stage | Worker may not have run yet or runs on another thread | Place transaction around actual execution or use true async manager |
+| Assuming every exception rolls back | Rollback rules vary by configuration | Specify checked/unchecked, rollback-only, and value-based failures |
+| Swallowing exceptions in advice | Caller receives false success; transaction may already be wrong | Propagate original cause, preserve secondary errors |
+| Creating a new transaction for every nested method | Fragments one business unit into multiple commits | Choose clear propagation/ownership |
+| Retrying inside an unusable transaction | Rollback-only context or broken resource | Order retry and transaction appropriately |
+| Believing `readOnly` always forbids writes | Many resources treat it only as a hint | Check enforcement at the resource level |
+| Testing only that advice was called | Does not prove data rolled back | Test real resource state and failure modes |
 
-## 16. Checklist triển khai
+## 16. Implementation checklist
 
-Trước khi đặt transaction bằng advice, hãy trả lời:
+Before placing a transaction with advice, answer:
 
-1. **Đơn vị nghiệp vụ nào cần nguyên tử?** Có phù hợp dùng một transaction local không?
-2. **Join point có thật sự được intercept?** Qua interface proxy, subclass proxy hay weaving? Các lời gọi nội bộ có bị bỏ qua không?
-3. **Ai cung cấp transaction manager và resource?** Có begin/commit/rollback thật không?
-4. **Phương thức nào sở hữu transaction?** Khi lồng nhau, propagation, rollback-only và savepoint xử lý thế nào?
-5. **Khi nào transaction kết thúc?** Sau return đồng bộ, hay sau một tín hiệu completion với coordinator hỗ trợ async thực sự?
-6. **Rollback policy gồm những outcome nào?** Checked/unchecked exception, result báo lỗi, cancel, timeout?
-7. **Có side effect ngoài transaction không?** Nếu có, cần outbox, compensation hay cơ chế khác?
-8. **Có aspect khác chen vào không?** Thứ tự retry, cache, validation, audit và tracing ảnh hưởng commit ra sao?
-9. **Context có an toàn qua thread và request không?** Resource có được đóng và context được khôi phục ở mọi đường đi không?
-10. **Bằng chứng kiểm thử là gì?** Có kiểm tra rollback thực tế, concurrent isolation, commit failure và async path không?
+1. **Which business unit needs atomicity?** Is it suitable for a single local transaction?
+2. **Is the join point truly intercepted?** Via interface proxy, subclass proxy, or weaving? Are internal calls bypassed?
+3. **Who provides the transaction manager and resources?** Are there real begin/commit/rollback mechanics?
+4. **Which method owns the transaction?** When nested, how are propagation, rollback-only, and savepoints handled?
+5. **When does the transaction end?** Upon synchronous return, or upon a completion signal with a genuinely async-capable coordinator?
+6. **Which outcomes are in the rollback policy?** Checked/unchecked exceptions, error result values, cancellation, timeout?
+7. **Are there non-transactional side effects?** If so, do they need outbox, compensation, or another mechanism?
+8. **Do other aspects intervene?** How does ordering with retry, cache, validation, audit, and tracing affect commit?
+9. **Is context safe across threads and requests?** Are resources closed and context restored on every path?
+10. **What is the test evidence?** Are real rollback, concurrent isolation, commit failure, and async paths tested?
 
-## 17. Kết luận kỹ thuật
+## 17. Technical conclusion
 
-**Around advice** là công cụ tự nhiên để áp chính sách transaction quanh một lời gọi, nhưng tính đúng đắn nằm ở sự ăn khớp giữa **ranh giới nghiệp vụ**, **join point được nền tảng AOP hỗ trợ**, **transaction manager sở hữu scope**, **resource thật sự tham gia** và **thời điểm công việc hoàn tất**. Advice có thể điều phối begin/commit/rollback, không thể tự tạo atomicity vượt qua khả năng của nền tảng hoặc biến một lời gọi bất đồng bộ đã return thành công việc đã commit.
+**Around advice** is a natural tool for applying a transaction policy around a call, but correctness lies in the alignment between the **business boundary**, **join points supported by the AOP platform**, **the transaction manager owning the scope**, **actually participating resources**, and **when the work completes**. Advice can coordinate begin/commit/rollback; it cannot create atomicity beyond platform capabilities or turn an already-returned async call into committed work.
 
-Thiết kế tốt phải làm rõ ownership, propagation, rollback policy, error handling, ordering với các aspect khác và giới hạn liên luồng/liên hệ thống. Chỉ sau khi những điều kiện đó được thỏa mãn mới có thể coi ranh giới transaction đặt bằng advice là có hiệu lực đúng theo hợp đồng.
+A sound design must clarify ownership, propagation, rollback policy, error handling, ordering with other aspects, and cross-thread/cross-system boundaries. Only after those conditions are satisfied can a transaction boundary placed by advice be considered effective according to contract.

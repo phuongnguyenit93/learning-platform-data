@@ -1,173 +1,173 @@
-# Cổng, socket và bộ thông tin nhận diện một luồng truyền
+# Ports, Sockets, and the Flow Identification Tuple
 
-## 1. Vì sao mạng cần cổng và socket?
+## 1. Why Does a Network Need Ports and Sockets?
 
-Một máy tính có thể chạy đồng thời trình duyệt, máy chủ web, ứng dụng trò chuyện và nhiều dịch vụ mạng khác. Tất cả có thể dùng chung một giao diện mạng và một địa chỉ IP, nhưng dữ liệu đến phải được chuyển đến đúng ứng dụng. Địa chỉ IP giúp định vị giao diện hoặc máy chủ trên mạng IP; **cổng** (port) giúp tầng vận chuyển phân biệt các điểm nhận dữ liệu trên máy đó. **Socket** cung cấp giao diện để chương trình tạo, gắn địa chỉ, lắng nghe, kết nối và trao đổi dữ liệu qua mạng.
+A computer can run a browser, a web server, a chat application, and many other network services simultaneously. All of them may share a single network interface and a single IP address, yet incoming data must be delivered to the right application. An IP address helps locate an interface or host on an IP network; a **port** helps the transport layer distinguish data reception endpoints on that machine. A **socket** provides the interface for a program to create, bind an address to, listen on, connect, and exchange data over the network.
 
-Khi một gói tin đến, hệ điều hành cần biết gói tin thuộc giao thức nào, địa chỉ và cổng nguồn là gì, địa chỉ và cổng đích là gì. Từ những thông tin này, ngăn xếp mạng có thể phân phối dữ liệu đến socket phù hợp. Với TCP, bộ thông tin này còn giúp hệ điều hành phân biệt nhiều kết nối đang hoạt động đồng thời đến cùng một máy chủ và cùng một cổng dịch vụ.
+When a packet arrives, the operating system needs to know which protocol the packet belongs to, what the source address and port are, and what the destination address and port are. From this information, the network stack can deliver data to the appropriate socket. With TCP, this tuple also helps the operating system distinguish multiple simultaneous active connections to the same server and the same service port.
 
-Chủ đề này kết nối kiến thức TCP và UDP với cách hệ điều hành quản lý tiến trình, tài nguyên và giao tiếp giữa các máy. Nó cũng là nền tảng để đọc cấu hình máy chủ, phân tích kết nối, thiết kế dịch vụ mạng và xử lý các lỗi như cổng đã được sử dụng, kết nối nhầm địa chỉ hoặc firewall chặn lưu lượng.
+This topic connects TCP and UDP knowledge with how the operating system manages processes, resources, and communication between machines. It is also the foundation for reading server configurations, analyzing connections, designing network services, and troubleshooting errors such as port already in use, connecting to the wrong address, or traffic blocked by a firewall.
 
-## 2. Cổng mạng là gì?
+## 2. What Is a Network Port?
 
-**Cổng mạng** là một số nguyên 16 bit nằm trong phần đầu (header) của TCP hoặc UDP. Vì có 16 bit, giá trị cổng nằm trong khoảng từ `0` đến `65535`. Cổng thuộc không gian tên của giao thức vận chuyển: TCP port 443 và UDP port 443 là hai điểm nhận riêng biệt, dù chúng có cùng giá trị số.
+A **network port** is a 16-bit integer located in the TCP or UDP header. Because it is 16 bits, port values range from `0` to `65535`. Ports belong to the transport protocol's namespace: TCP port 443 and UDP port 443 are two separate reception endpoints, even though they share the same numeric value.
 
-Địa chỉ IP và cổng có vai trò khác nhau:
+IP addresses and ports play different roles:
 
-- Địa chỉ IP xác định giao diện hoặc địa chỉ đích ở tầng Internet.
-- Cổng xác định điểm nhận dữ liệu ở tầng vận chuyển trên máy đích.
-- Giao thức vận chuyển cho biết cách diễn giải phần đầu và hành vi truyền dữ liệu, chẳng hạn TCP hay UDP.
+- The IP address identifies the destination interface or address at the Internet layer.
+- The port identifies the data reception endpoint at the transport layer on the destination machine.
+- The transport protocol specifies how to interpret the header and data transmission behavior, such as TCP or UDP.
 
-Ví dụ, khi trình duyệt kết nối tới `203.0.113.10` trên TCP port `443`, địa chỉ IP xác định máy đích, TCP xác định giao thức vận chuyển, còn `443` xác định dịch vụ đang nhận kết nối trên máy đó. Địa chỉ `203.0.113.10` trong ví dụ thuộc dải tài liệu dành cho minh họa, không phải địa chỉ máy chủ công cộng để truy cập.
+For example, when a browser connects to `203.0.113.10` on TCP port `443`, the IP address identifies the destination machine, TCP specifies the transport protocol, and `443` identifies the service accepting connections on that machine. The address `203.0.113.10` in the example belongs to the documentation range reserved for illustration, not a public server address to access.
 
-### 2.1. Các dải cổng
+### 2.1. Port Ranges
 
-IANA chia không gian cổng thành ba dải quản lý:
+IANA divides the port space into three management ranges:
 
-| Dải cổng | Tên thường dùng | Mục đích |
+| Port Range | Common Name | Purpose |
 |---|---|---|
-| `0–1023` | System / Well-Known Ports | Các dịch vụ nền tảng và giao thức phổ biến |
-| `1024–49151` | User / Registered Ports | Các dịch vụ được đăng ký với IANA |
-| `49152–65535` | Dynamic / Private Ports | Cổng động, riêng tư; thường được dùng làm cổng tạm phía máy khách |
+| `0–1023` | System / Well-Known Ports | Foundational services and common protocols |
+| `1024–49151` | User / Registered Ports | Services registered with IANA |
+| `49152–65535` | Dynamic / Private Ports | Dynamic, private ports; commonly used as ephemeral ports on the client side |
 
-Một số cổng quen thuộc:
+Some familiar ports:
 
-| Cổng | Giao thức thường gặp | Dịch vụ |
+| Port | Common Protocol | Service |
 |---:|---|---|
 | 22 | TCP | SSH |
-| 53 | UDP và TCP | DNS |
-| 67, 68 | UDP | DHCP cho máy chủ và máy khách IPv4 |
+| 53 | UDP and TCP | DNS |
+| 67, 68 | UDP | DHCP for IPv4 servers and clients |
 | 80 | TCP | HTTP |
 | 123 | UDP | NTP |
-| 443 | TCP; UDP trong các giao thức như QUIC | HTTPS và HTTP/3 qua QUIC |
+| 443 | TCP; UDP in protocols such as QUIC | HTTPS and HTTP/3 over QUIC |
 | 25 | TCP | SMTP |
 
-Bảng trên là các quy ước phổ biến, không phải quy tắc bắt buộc rằng một số cổng chỉ có thể phục vụ một ứng dụng. Quản trị viên có thể cấu hình dịch vụ nghe trên cổng khác. Một chương trình cũng có thể dùng cùng số cổng với giao thức khác, vì TCP và UDP có không gian cổng độc lập.
+The table above lists common conventions, not a mandatory rule that a port number can only serve one application. Administrators can configure a service to listen on another port. A program can also use the same port number with a different protocol, because TCP and UDP have independent port spaces.
 
-Các hệ điều hành thường chọn một **cổng tạm thời** (ephemeral port) cho kết nối đi từ máy khách. Dải cổng tạm thực tế phụ thuộc hệ điều hành và cấu hình, nên không phải lúc nào cũng trùng hoàn toàn với dải Dynamic / Private do IANA quy định. Ứng dụng có thể yêu cầu hệ điều hành tự chọn cổng bằng cách bind vào cổng `0`.
+Operating systems typically select an **ephemeral port** for outgoing connections from a client. The actual ephemeral port range depends on the operating system and configuration, so it does not always align exactly with the Dynamic / Private range defined by IANA. An application can ask the operating system to choose a port automatically by binding to port `0`.
 
-### 2.2. Cổng không phải là tiến trình
+### 2.2. A Port Is Not a Process
 
-Cổng là thông tin địa chỉ ở tầng vận chuyển; nó không phải một tiến trình hay một hàng đợi vật lý riêng. Hệ điều hành quản lý socket và ánh xạ dữ liệu đến socket đang sở hữu địa chỉ cục bộ tương ứng. Một tiến trình có thể mở nhiều socket; nhiều tiến trình hoặc luồng có thể chia sẻ socket theo cơ chế của hệ điều hành; một dịch vụ có thể có nhiều socket cho nhiều kết nối.
+A port is addressing information at the transport layer; it is not a process or a separate physical queue. The operating system manages sockets and maps data to the socket that owns the corresponding local address. One process can open multiple sockets; multiple processes or threads can share a socket depending on operating system mechanisms; a service can have multiple sockets for multiple connections.
 
-Vì vậy, câu nói “cổng 8080 đang chạy” thường là cách nói tắt. Chính xác hơn là có một socket đang bind vào địa chỉ cục bộ và cổng 8080, hoặc có một dịch vụ đang lắng nghe trên socket đó.
+Therefore, saying "port 8080 is running" is usually shorthand. More accurately, there is a socket bound to a local address and port 8080, or there is a service listening on that socket.
 
-## 3. Socket và endpoint
+## 3. Sockets and Endpoints
 
-**Socket** là một điểm cuối giao tiếp được hệ điều hành cung cấp cho chương trình. Trong lập trình mạng, chương trình thường tạo socket bằng API, cấu hình loại socket và giao thức, rồi thực hiện các thao tác như bind, listen, accept, connect, send hoặc receive.
+A **socket** is a communication endpoint provided by the operating system to a program. In network programming, a program typically creates a socket via an API, configures the socket type and protocol, and then performs operations such as bind, listen, accept, connect, send, or receive.
 
-Một socket mạng thường gắn với:
+A network socket is typically associated with:
 
-- Họ địa chỉ, ví dụ IPv4 (`AF_INET`) hoặc IPv6 (`AF_INET6`).
-- Kiểu socket, thường là luồng byte (`SOCK_STREAM`) hoặc datagram (`SOCK_DGRAM`).
-- Giao thức vận chuyển, thường là TCP hoặc UDP.
-- Địa chỉ IP và cổng cục bộ; socket đã kết nối còn có địa chỉ IP và cổng ở đầu bên kia.
+- An address family, such as IPv4 (`AF_INET`) or IPv6 (`AF_INET6`).
+- A socket type, usually byte stream (`SOCK_STREAM`) or datagram (`SOCK_DGRAM`).
+- A transport protocol, usually TCP or UDP.
+- A local IP address and port; a connected socket also has the remote IP address and port at the other end.
 
-**Endpoint** (điểm cuối) là thông tin địa chỉ dùng để xác định một đầu giao tiếp. Với TCP hoặc UDP trên IP, endpoint thường được biểu diễn bằng địa chỉ IP và cổng, kèm giao thức khi cần phân biệt. Một cặp endpoint gồm đầu cục bộ và đầu từ xa mô tả hai phía của một luồng trao đổi.
+An **endpoint** is addressing information used to identify one side of communication. For TCP or UDP over IP, an endpoint is typically represented by an IP address and a port, along with the protocol when distinction is needed. A pair of endpoints—local and remote—describes the two sides of an exchange flow.
 
-Trong hệ điều hành kiểu Unix, socket thường được chương trình thao tác thông qua một file descriptor. Trên Windows, chương trình sử dụng socket handle do Winsock cung cấp. Cách biểu diễn trong API khác nhau, nhưng ý tưởng chung là chương trình làm việc với một đối tượng socket do hệ điều hành quản lý.
+In Unix-like operating systems, a program usually manipulates a socket through a file descriptor. On Windows, a program uses a socket handle provided by Winsock. The API representation differs, but the general idea is that the program works with a socket object managed by the operating system.
 
-### 3.1. Phân biệt socket, cổng và kết nối
+### 3.1. Distinguishing Socket, Port, and Connection
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Địa chỉ IP | Dữ liệu đi đến giao diện hoặc máy nào? | `192.0.2.20` |
-| Cổng | Dữ liệu được chuyển đến điểm nhận vận chuyển nào? | TCP port `8080` |
-| Socket | Chương trình dùng đối tượng nào để giao tiếp? | Socket TCP đang bind và listen |
-| Endpoint | Một đầu giao tiếp được định vị ra sao? | `192.0.2.20:8080` qua TCP |
-| Kết nối TCP | Hai endpoint nào đang trao đổi bằng TCP? | `client:ephemeral → server:8080` |
-| Luồng (flow) | Nhóm gói tin nào được xem là cùng một luồng? | Các gói có cùng bộ trường nhận diện |
+| IP Address | Which interface or machine does the data go to? | `192.0.2.20` |
+| Port | Which transport reception endpoint is data delivered to? | TCP port `8080` |
+| Socket | Which object does the program use to communicate? | TCP socket bound and listening |
+| Endpoint | How is one side of communication located? | `192.0.2.20:8080` over TCP |
+| TCP Connection | Which two endpoints are exchanging data via TCP? | `client:ephemeral → server:8080` |
+| Flow | Which group of packets is treated as the same flow? | Packets sharing the same tuple of identifying fields |
 
-Trong thực tế, từ “socket” đôi khi được dùng để chỉ đối tượng API, đôi khi chỉ endpoint, và đôi khi chỉ một kết nối. Khi phân tích mạng, cần xem ngữ cảnh để biết người nói đang đề cập đến đối tượng nào.
+In practice, the word "socket" is sometimes used to mean the API object, sometimes the endpoint, and sometimes a connection. When analyzing networks, examine the context to know which object the speaker is referring to.
 
-## 4. Socket TCP: lắng nghe và chấp nhận kết nối
+## 4. TCP Sockets: Listening and Accepting Connections
 
-TCP cung cấp luồng byte tin cậy, có thứ tự giữa hai endpoint. Trước khi truyền dữ liệu ứng dụng, hai phía thiết lập kết nối bằng quá trình bắt tay TCP. Phía máy chủ thường tạo một socket lắng nghe; mỗi kết nối được chấp nhận tạo ra một socket đã kết nối riêng.
+TCP provides a reliable, ordered byte stream between two endpoints. Before transmitting application data, the two sides establish a connection through the TCP handshake. The server side typically creates a listening socket; each accepted connection produces a separate connected socket.
 
-Trình tự phổ biến của máy chủ TCP:
+Typical sequence for a TCP server:
 
-1. `socket()` tạo socket kiểu luồng.
-2. `bind()` gắn socket với địa chỉ IP cục bộ và cổng dịch vụ.
-3. `listen()` chuyển socket sang trạng thái chờ kết nối đến.
-4. `accept()` chấp nhận một kết nối đến và trả về socket đã kết nối.
-5. `send()` và `recv()` hoặc các API tương đương trao đổi dữ liệu.
-6. `close()` đóng socket khi hoàn tất.
+1. `socket()` creates a stream socket.
+2. `bind()` attaches the socket to a local IP address and service port.
+3. `listen()` transitions the socket into a state waiting for incoming connections.
+4. `accept()` accepts an incoming connection and returns a connected socket.
+5. `send()` and `recv()`, or equivalent APIs, exchange data.
+6. `close()` closes the socket when finished.
 
-Phía máy khách thường gọi `socket()`, sau đó `connect()` tới địa chỉ IP và cổng máy chủ. Hệ điều hành chọn địa chỉ nguồn và thường chọn một cổng tạm thời nếu ứng dụng chưa bind cổng cụ thể.
+The client side typically calls `socket()`, then `connect()` to the server's IP address and port. The operating system selects the source address and usually chooses an ephemeral port if the application has not bound a specific port.
 
 ```mermaid
 sequenceDiagram
-    participant C as Máy khách
-    participant K as Ngăn xếp TCP
-    participant S as Máy chủ
-    C->>K: socket() và connect(server, port)
+    participant C as Client
+    participant K as TCP Stack
+    participant S as Server
+    C->>K: socket() and connect(server, port)
     K->>S: SYN
     S->>K: SYN-ACK
     K->>S: ACK
-    K->>C: Kết nối được thiết lập
-    C->>S: Dữ liệu ứng dụng
-    S-->>C: Dữ liệu phản hồi
-    Note over S: Máy chủ bind() và listen() trước đó
-    Note over S: accept() trả về socket cho kết nối này
+    K->>C: Connection established
+    C->>S: Application data
+    S-->>C: Response data
+    Note over S: Server called bind() and listen() beforehand
+    Note over S: accept() returns a socket for this connection
 ```
 
-Socket lắng nghe và socket đã chấp nhận kết nối có vai trò khác nhau. Socket lắng nghe tiếp tục nhận yêu cầu kết nối mới; socket được trả về từ `accept()` đại diện cho một kết nối cụ thể và được dùng để trao đổi byte với máy khách đó.
+A listening socket and an accepted connected socket have different roles. The listening socket continues receiving new connection requests; the socket returned by `accept()` represents one specific connection and is used to exchange bytes with that client.
 
-### 4.1. Nhiều kết nối cùng dùng một cổng máy chủ
+### 4.1. Multiple Connections Sharing One Server Port
 
-Một máy chủ web có thể phục vụ hàng nghìn máy khách qua TCP port `443`. Điều này không có nghĩa tất cả máy khách dùng chung một kết nối. Mỗi kết nối TCP được phân biệt bằng hai endpoint.
+A web server can serve thousands of clients over TCP port `443`. This does not mean all clients share a single connection. Each TCP connection is distinguished by its two endpoints.
 
-Ví dụ, giả sử máy chủ có địa chỉ `198.51.100.20` và lắng nghe TCP port `443`. Hai kết nối có thể là:
+For example, suppose a server has address `198.51.100.20` and listens on TCP port `443`. Two connections might be:
 
-| Kết nối | Đầu máy khách | Đầu máy chủ |
+| Connection | Client Side | Server Side |
 |---|---|---|
 | A | `192.0.2.11:53001` | `198.51.100.20:443` |
 | B | `192.0.2.12:53002` | `198.51.100.20:443` |
 
-Hai kết nối dùng cùng địa chỉ và cổng máy chủ nhưng khác endpoint phía máy khách, nên hệ điều hành có thể phân biệt chúng. Đây là lý do socket lắng nghe có thể gắn với port `443`, trong khi nhiều socket trạng thái `ESTABLISHED` cũng có cùng cổng cục bộ `443`.
+Both connections use the same server address and port but have different client endpoints, so the operating system can distinguish them. This is why a listening socket can be bound to port `443` while many sockets in the `ESTABLISHED` state also have the same local port `443`.
 
-## 5. Socket UDP: trao đổi datagram
+## 5. UDP Sockets: Exchanging Datagrams
 
-UDP cung cấp dịch vụ datagram không thiết lập kết nối theo nghĩa của TCP. Một ứng dụng có thể tạo socket datagram, bind vào cổng cục bộ rồi dùng `recvfrom()` để nhận từng datagram và biết địa chỉ nguồn của datagram đó. Để gửi, chương trình có thể dùng `sendto()` và chỉ định endpoint đích.
+UDP provides a connectionless datagram service in the TCP sense of connection setup. An application can create a datagram socket, bind to a local port, and then use `recvfrom()` to receive individual datagrams and learn the source address of each datagram. To send, the program can use `sendto()` and specify the destination endpoint.
 
-Máy chủ UDP thường thực hiện:
+A UDP server typically performs:
 
-1. `socket()` tạo socket datagram.
-2. `bind()` gắn socket với địa chỉ và cổng cục bộ.
-3. `recvfrom()` nhận một datagram cùng thông tin nguồn.
-4. `sendto()` gửi datagram phản hồi đến endpoint được chọn.
+1. `socket()` creates a datagram socket.
+2. `bind()` attaches the socket to a local address and port.
+3. `recvfrom()` receives one datagram along with source information.
+4. `sendto()` sends a response datagram to the chosen endpoint.
 
-UDP không có thao tác `listen()` và `accept()` như TCP. Không có bắt tay TCP và không có socket kết nối riêng được tạo ra cho từng máy khách theo mô hình máy chủ TCP. Một socket UDP có thể nhận datagram từ nhiều nguồn, tùy cách bind và cấu hình socket.
+UDP does not have `listen()` and `accept()` operations like TCP. There is no TCP handshake and no separate connected socket created per client as in the TCP server model. A single UDP socket can receive datagrams from many sources, depending on how it is bound and configured.
 
-Một số API cho phép gọi `connect()` trên socket UDP. Thao tác này thường thiết lập endpoint mặc định cho việc gửi và có thể giới hạn datagram nhận vào từ peer đó. Nó hữu ích cho ứng dụng, nhưng không tạo ra bắt tay hay bảo đảm tin cậy như kết nối TCP.
+Some APIs allow calling `connect()` on a UDP socket. This operation usually sets a default endpoint for sending and may restrict incoming datagrams to that peer. It is convenient for applications, but it does not perform a handshake or provide reliability guarantees like a TCP connection.
 
-### 5.1. So sánh cách dùng socket TCP và UDP
+### 5.1. Comparing TCP and UDP Socket Usage
 
-| Đặc điểm | TCP | UDP |
+| Characteristic | TCP | UDP |
 |---|---|---|
-| Kiểu socket phổ biến | `SOCK_STREAM` | `SOCK_DGRAM` |
-| Thiết lập kết nối | Có bắt tay TCP | Không có bắt tay ở tầng UDP |
-| Ranh giới dữ liệu | Luồng byte; ứng dụng tự xác định ranh giới thông điệp | Mỗi lần gửi tạo một datagram |
-| Phía máy chủ | `bind()`, `listen()`, `accept()` | `bind()`, `recvfrom()` |
-| Phía máy khách | Thường dùng `connect()` | Có thể dùng `sendto()` hoặc `connect()` |
-| Phân phối dữ liệu | Socket kết nối được phân biệt theo hai đầu | Thường dựa vào socket cục bộ và các tiêu chí lọc peer nếu có |
-| Độ tin cậy | Có truyền lại, sắp xếp thứ tự và kiểm soát luồng | Không tự bảo đảm giao nhận, thứ tự hay truyền lại |
+| Common socket type | `SOCK_STREAM` | `SOCK_DGRAM` |
+| Connection establishment | Has TCP handshake | No handshake at the UDP layer |
+| Data boundaries | Byte stream; application defines message boundaries | Each send creates one datagram |
+| Server side | `bind()`, `listen()`, `accept()` | `bind()`, `recvfrom()` |
+| Client side | Typically uses `connect()` | Can use `sendto()` or `connect()` |
+| Data delivery | Connected sockets distinguished by both endpoints | Usually based on local socket and peer filtering criteria if any |
+| Reliability | Retransmission, ordering, and flow control | No built-in delivery, ordering, or retransmission guarantees |
 
-Ứng dụng dùng UDP vẫn có thể tự xây dựng cơ chế xác nhận, truyền lại hoặc sắp xếp thông điệp. Ngược lại, việc gọi `connect()` trên UDP không biến UDP thành TCP.
+An application using UDP can still build its own acknowledgment, retransmission, or message ordering mechanisms. Conversely, calling `connect()` on UDP does not turn UDP into TCP.
 
-## 6. Bộ thông tin nhận diện một luồng truyền
+## 6. The Flow Identification Tuple
 
-Để xác định một luồng truyền qua TCP hoặc UDP, thiết bị mạng và hệ điều hành thường xét tổ hợp các trường:
+To identify a transmission flow over TCP or UDP, network devices and operating systems typically examine the combination of these fields:
 
-1. Địa chỉ IP nguồn.
-2. Cổng nguồn.
-3. Địa chỉ IP đích.
-4. Cổng đích.
-5. Giao thức tầng vận chuyển (TCP hoặc UDP).
+1. Source IP address.
+2. Source port.
+3. Destination IP address.
+4. Destination port.
+5. Transport-layer protocol (TCP or UDP).
 
-Tổ hợp năm trường này thường được gọi là **5-tuple**. Nếu đã biết giao thức là TCP, bốn trường địa chỉ và cổng còn lại thường được gọi là **4-tuple** của kết nối TCP.
+This five-field combination is commonly called a **5-tuple**. If the protocol is already known to be TCP, the remaining four address and port fields are commonly called the **4-tuple** of the TCP connection.
 
-Ví dụ:
+Example:
 
 ```text
 Protocol:       TCP
@@ -177,79 +177,79 @@ Destination IP: 198.51.100.20
 Destination port: 443
 ```
 
-5-tuple này mô tả một hướng của luồng từ máy khách tới máy chủ. Gói tin phản hồi từ máy chủ có địa chỉ và cổng nguồn/đích đảo ngược. Một số công cụ hoặc hệ thống theo dõi xem hai hướng là một phiên hai chiều; một số hệ thống biểu diễn từng hướng thành một luồng riêng. Vì vậy, khi đọc kết quả phân tích, cần biết quy ước của công cụ.
+This 5-tuple describes one direction of the flow from client to server. Reply packets from the server have the source and destination addresses and ports swapped. Some tools or tracking systems view both directions as one bidirectional session; others represent each direction as a separate flow. Therefore, when reading analysis output, you need to know the tool's convention.
 
-### 6.1. Vì sao chỉ nhìn cổng đích là chưa đủ?
+### 6.1. Why Looking Only at the Destination Port Is Not Enough
 
-Một máy chủ có thể cung cấp nhiều dịch vụ, và nhiều máy khách có thể kết nối cùng một dịch vụ. Nếu chỉ nhìn thấy TCP port `443`, ta mới biết gói tin hướng đến một điểm nhận thường dùng cho HTTPS; chưa đủ để xác định máy khách nào gửi, máy chủ nào nhận hoặc gói tin thuộc kết nối nào.
+A server can provide multiple services, and multiple clients can connect to the same service. Seeing only TCP port `443` only tells you that the packet is headed to a reception endpoint commonly used for HTTPS; it is not enough to identify which client sent it, which server received it, or which connection the packet belongs to.
 
-Ví dụ:
+Example:
 
-| Giao thức | IP nguồn | Cổng nguồn | IP đích | Cổng đích |
+| Protocol | Source IP | Source Port | Destination IP | Destination Port |
 |---|---|---:|---|---:|
 | TCP | `192.0.2.11` | 53001 | `198.51.100.20` | 443 |
 | TCP | `192.0.2.12` | 53002 | `198.51.100.20` | 443 |
 | UDP | `192.0.2.11` | 53001 | `198.51.100.20` | 443 |
 
-Hai dòng đầu là hai kết nối TCP khác nhau vì endpoint nguồn khác nhau. Dòng thứ ba dùng UDP, nên cũng khác luồng dù các giá trị địa chỉ và cổng trùng với dòng đầu. Giao thức là một phần của bộ nhận diện.
+The first two rows are two different TCP connections because their source endpoints differ. The third row uses UDP, so it is also a different flow even though the address and port values match the first row. The protocol is part of the identifying tuple.
 
-### 6.2. Bộ nhận diện luồng và việc phân phối socket
+### 6.2. Flow Identifiers and Socket Demultiplexing
 
-Khi nhận gói tin, hệ điều hành kiểm tra giao thức và các trường địa chỉ/cổng để tìm socket phù hợp. Quy tắc chi tiết phụ thuộc giao thức, họ địa chỉ, trạng thái socket và cách ứng dụng bind.
+When receiving a packet, the operating system inspects the protocol and address/port fields to find the matching socket. Exact rules depend on the protocol, address family, socket state, and how the application bound the socket.
 
-Với TCP, một socket lắng nghe thường được xác định bằng địa chỉ cục bộ và cổng cục bộ cùng giao thức. Sau khi bắt tay, socket kết nối còn gắn với endpoint từ xa. Nhờ vậy, máy chủ có thể duy trì nhiều kết nối cùng port dịch vụ.
+With TCP, a listening socket is typically identified by local address, local port, and protocol. After the handshake, a connected socket is also associated with the remote endpoint. Thanks to this, a server can maintain many connections on the same service port.
 
-Với UDP, socket thường được bind vào địa chỉ và cổng cục bộ. Nếu socket chưa kết nối, nó có thể nhận datagram từ nhiều endpoint nguồn. Nếu socket UDP đã `connect()`, hệ điều hành thường chỉ chuyển đến socket các datagram phù hợp với peer đã chọn. Hành vi cụ thể còn chịu ảnh hưởng của wildcard address, IPv4/IPv6 và cơ chế dùng chung cổng.
+With UDP, a socket is typically bound to a local address and port. If the socket is unconnected, it can receive datagrams from many source endpoints. If the UDP socket has called `connect()`, the operating system typically delivers only datagrams matching the selected peer to that socket. Exact behavior is also affected by wildcard addresses, IPv4/IPv6, and port-sharing mechanisms.
 
-## 7. Địa chỉ wildcard, cổng tạm và xung đột bind
+## 7. Wildcard Addresses, Ephemeral Ports, and Bind Conflicts
 
-Khi một máy chủ bind socket, nó có thể chọn một địa chỉ IP cụ thể hoặc địa chỉ wildcard:
+When a server binds a socket, it can choose a specific IP address or a wildcard address:
 
-- `127.0.0.1` là địa chỉ loopback IPv4; dịch vụ chỉ nhận kết nối qua giao diện loopback tương ứng.
-- `0.0.0.0` thường có nghĩa là bind trên mọi địa chỉ IPv4 cục bộ.
-- `::1` là địa chỉ loopback IPv6.
-- `::` thường biểu thị wildcard IPv6. Tùy cấu hình hệ điều hành, socket IPv6 wildcard có thể nhận cả lưu lượng IPv4-mapped hoặc chỉ IPv6.
+- `127.0.0.1` is the IPv4 loopback address; the service accepts connections only through the corresponding loopback interface.
+- `0.0.0.0` typically means binding on all local IPv4 addresses.
+- `::1` is the IPv6 loopback address.
+- `::` typically denotes the IPv6 wildcard. Depending on OS configuration, an IPv6 wildcard socket may accept both IPv4-mapped and IPv6 traffic, or IPv6 only.
 
-Bind vào `127.0.0.1` phù hợp với dịch vụ chỉ dành cho chương trình trên cùng máy. Bind vào `0.0.0.0` có thể làm dịch vụ tiếp cận được qua các giao diện mạng khác, nếu định tuyến và firewall cho phép. Vì vậy, địa chỉ bind là một lựa chọn ảnh hưởng trực tiếp đến phạm vi truy cập.
+Binding to `127.0.0.1` suits a service intended only for programs on the same machine. Binding to `0.0.0.0` can make the service reachable through other network interfaces, if routing and firewalls permit. Thus, the bind address directly affects reachability scope.
 
-Một lỗi phổ biến là `Address already in use` hoặc thông báo tương đương. Lỗi này có thể xuất hiện khi một socket khác đã bind vào tổ hợp địa chỉ/cổng tương thích, hoặc khi quy tắc tái sử dụng địa chỉ/cổng không cho phép bind mới. Không nên mặc định rằng chỉ cần bật `SO_REUSEADDR` hay `SO_REUSEPORT` là giải quyết được mọi trường hợp: ý nghĩa và điều kiện áp dụng khác nhau giữa hệ điều hành.
+A common error is `Address already in use` or an equivalent message. This error can occur when another socket is already bound to a compatible address/port combination, or when address/port reuse rules do not permit a new bind. You should not assume that simply enabling `SO_REUSEADDR` or `SO_REUSEPORT` solves every case: their meaning and applicability conditions differ across operating systems.
 
-Máy khách thường không cần chọn cổng nguồn cố định. Khi `connect()` được gọi mà chưa có cổng nguồn, hệ điều hành có thể tự cấp một cổng tạm còn khả dụng. Việc này cho phép cùng một máy mở nhiều kết nối đi mà không phải cấu hình cổng riêng cho từng ứng dụng.
+Clients usually do not need to choose a fixed source port. When `connect()` is called without a source port, the operating system can automatically assign an available ephemeral port. This allows the same machine to open many outgoing connections without configuring a separate port for each application.
 
-## 8. NAT và thay đổi bộ thông tin luồng
+## 8. NAT and Changes to the Flow Tuple
 
-Trong mạng gia đình hoặc doanh nghiệp, nhiều thiết bị có thể dùng địa chỉ IP riêng và chia sẻ một địa chỉ IP công cộng thông qua NAT (Network Address Translation). Đối với NAT có chuyển đổi cổng (NAPT/PAT), thiết bị biên thường thay đổi địa chỉ IP và/hoặc cổng nguồn để phân biệt các luồng đi ra.
+In home or enterprise networks, many devices may use private IP addresses and share a public IP address through NAT (Network Address Translation). With port-translating NAT (NAPT/PAT), the edge device typically modifies the source IP address and/or source port to distinguish outbound flows.
 
-Ví dụ, hai máy trong mạng riêng cùng kết nối tới máy chủ TCP port `443`:
+For example, two machines on a private network connect to the same server on TCP port `443`:
 
 ```text
-Trước NAT:
+Before NAT:
 192.168.1.10:51000 -> 198.51.100.20:443 (TCP)
 192.168.1.11:51000 -> 198.51.100.20:443 (TCP)
 
-Sau NAT, ví dụ:
+After NAT, for example:
 203.0.113.5:62001 -> 198.51.100.20:443 (TCP)
 203.0.113.5:62002 -> 198.51.100.20:443 (TCP)
 ```
 
-Thiết bị NAT lưu trạng thái ánh xạ để khi gói phản hồi quay về, nó biết phải chuyển đến máy nội bộ nào. Hai máy có thể dùng cùng cổng nguồn `51000` ở bên trong vì NAT cấp các cổng bên ngoài khác nhau trong ví dụ này.
+The NAT device stores mapping state so that when reply packets return, it knows which internal machine to forward them to. Both machines can use the same source port `51000` internally because NAT assigns different external ports in this example.
 
-NAT làm thay đổi bộ trường nhìn thấy ở mỗi phía của thiết bị biên. Khi điều tra kết nối, cần biết điểm quan sát nằm trước hay sau NAT; nếu không, ta có thể nhầm địa chỉ nguồn hoặc cổng nguồn của máy khách. Firewall trạng thái cũng thường theo dõi các bộ trường và trạng thái luồng để quyết định cho phép gói tin đi qua.
+NAT changes the tuple observed on each side of the edge device. When investigating connections, you need to know whether the observation point is before or after NAT; otherwise, you can mistake the client's source address or source port. Stateful firewalls also commonly track flow tuples and flow states to decide whether to allow packets through.
 
-## 9. Quan sát cổng và socket trên hệ điều hành
+## 9. Observing Ports and Sockets on the Operating System
 
-Khi một ứng dụng không kết nối được, cần xác định dịch vụ có đang lắng nghe không, socket bind vào địa chỉ nào, cổng nào đang được dùng và kết nối đang ở trạng thái gì.
+When an application fails to connect, you need to determine whether the service is listening, which address the socket is bound to, which port is in use, and what state the connection is in.
 
-Trên Linux, có thể dùng:
+On Linux, you can use:
 
 ```bash
 ss -lntup
 ss -nt state established
 ```
 
-`ss -lntup` liệt kê socket TCP/UDP đang lắng nghe cùng thông tin tiến trình nếu có đủ quyền; `ss -nt state established` hiển thị các kết nối TCP đã thiết lập. Tùy chọn và quyền người dùng ảnh hưởng đến mức chi tiết có thể xem.
+`ss -lntup` lists listening TCP/UDP sockets along with process information if sufficient privileges are available; `ss -nt state established` shows established TCP connections. Options and user permissions affect the level of detail visible.
 
-Trên Windows, có thể dùng:
+On Windows, you can use:
 
 ```powershell
 netstat -ano
@@ -257,59 +257,59 @@ Get-NetTCPConnection
 Get-NetUDPEndpoint
 ```
 
-`netstat -ano` hiển thị địa chỉ/cổng cục bộ, địa chỉ/cổng từ xa, trạng thái và PID. `Get-NetTCPConnection` và `Get-NetUDPEndpoint` cung cấp thông tin socket TCP và endpoint UDP qua PowerShell.
+`netstat -ano` displays local address/port, remote address/port, state, and PID. `Get-NetTCPConnection` and `Get-NetUDPEndpoint` provide TCP socket and UDP endpoint details via PowerShell.
 
-Khi đọc kết quả, cần phân biệt:
+When reading the output, distinguish:
 
-- `LISTEN` (TCP): socket đang chờ yêu cầu kết nối đến.
-- `ESTABLISHED` (TCP): kết nối TCP đã được thiết lập.
-- `TIME_WAIT` (TCP): trạng thái chờ sau khi một phía đóng kết nối chủ động, nhằm xử lý các segment còn trễ và bảo vệ việc tái sử dụng bộ nhận diện kết nối.
-- UDP endpoint: socket UDP đã bind; UDP không có các trạng thái kết nối TCP như `LISTEN` hoặc `ESTABLISHED`.
+- `LISTEN` (TCP): the socket is waiting for incoming connection requests.
+- `ESTABLISHED` (TCP): the TCP connection is established.
+- `TIME_WAIT` (TCP): waiting state after one side actively closes a connection, to handle delayed segments and protect reuse of the connection identifier tuple.
+- UDP endpoint: a bound UDP socket; UDP does not have TCP connection states such as `LISTEN` or `ESTABLISHED`.
 
-Một dịch vụ có thể chỉ bind loopback nên không truy cập được từ máy khác, dù lệnh kiểm tra vẫn cho thấy cổng đang lắng nghe. Ngược lại, thấy socket đang lắng nghe cũng chưa chứng minh firewall, định tuyến, DNS hay ứng dụng phía máy khách đều hoạt động đúng.
+A service may bind only to loopback and thus be unreachable from other machines, even though inspection commands show the port is listening. Conversely, seeing a listening socket does not prove that the firewall, routing, DNS, or client application are all working properly.
 
-## 10. Ví dụ tổng hợp: một trình duyệt mở trang web
+## 10. End-to-End Example: A Browser Opening a Web Page
 
-Giả sử trình duyệt trên máy có IP `192.0.2.11` mở một trang HTTPS tại máy chủ `198.51.100.20`. Trình duyệt cần kết nối tới dịch vụ trên TCP port `443`.
+Suppose a browser on a machine with IP `192.0.2.11` opens an HTTPS page at server `198.51.100.20`. The browser needs to connect to the service on TCP port `443`.
 
-Hệ điều hành có thể cấp cổng tạm `53001` cho socket phía máy khách. Kết nối được mô tả như sau:
+The operating system may allocate ephemeral port `53001` for the client socket. The connection is described as:
 
 ```text
 TCP 192.0.2.11:53001 -> 198.51.100.20:443
 ```
 
-Trình duyệt gọi `connect()`; TCP thực hiện bắt tay; máy chủ nhận kết nối qua socket lắng nghe port `443`; lời gọi `accept()` trả về socket kết nối để máy chủ trao đổi dữ liệu với trình duyệt. Nếu trình duyệt mở thêm một kết nối khác, hệ điều hành có thể cấp một cổng nguồn khác, còn máy chủ vẫn tiếp tục dùng port `443`.
+The browser calls `connect()`; TCP performs the handshake; the server receives the connection via the socket listening on port `443`; `accept()` returns a connected socket for the server to exchange data with the browser. If the browser opens another connection, the operating system can assign a different source port while the server continues using port `443`.
 
-Nếu trình duyệt truy cập một dịch vụ HTTP/3, dữ liệu ứng dụng có thể đi qua QUIC trên UDP, thường dùng UDP port `443`. Dù số cổng đích giống nhau, giao thức vận chuyển và ngữ nghĩa socket khác với kết nối TCP ở trên.
+If the browser accesses an HTTP/3 service, application data may travel over QUIC on UDP, commonly using UDP port `443`. Even though the destination port number is the same, the transport protocol and socket semantics differ from the TCP connection above.
 
-Nếu máy khách nằm sau NAT, máy chủ có thể nhìn thấy địa chỉ IP công cộng và cổng đã được NAT ánh xạ, thay vì địa chỉ riêng và cổng tạm ban đầu của máy khách. Bộ theo dõi trạng thái trên NAT giữ thông tin để chuyển gói phản hồi về đúng thiết bị nội bộ.
+If the client is behind NAT, the server may see the public IP address and port mapped by NAT rather than the client's original private address and ephemeral port. The state tracker on NAT retains information to forward reply packets back to the right internal device.
 
-Ví dụ này cho thấy muốn hiểu một phiên truyền, cần xét đồng thời địa chỉ IP, cổng, giao thức, socket mà ứng dụng sử dụng và vị trí quan sát trong mạng.
+This example shows that understanding a transmission session requires examining the IP addresses, ports, protocol, the sockets used by the applications, and the observation point in the network simultaneously.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate Understanding |
 |---|---|
-| Một cổng tương ứng với một tiến trình | Cổng là thông tin tầng vận chuyển; hệ điều hành ánh xạ gói tin đến socket và tiến trình sở hữu hoặc chia sẻ socket đó |
-| TCP port 443 và UDP port 443 là một | Chúng thuộc hai không gian cổng theo giao thức khác nhau |
-| Một máy chủ chỉ có thể phục vụ một máy khách trên một cổng | Nhiều kết nối TCP có thể cùng dùng cổng cục bộ của máy chủ vì endpoint từ xa khác nhau |
-| UDP `connect()` thực hiện bắt tay | UDP không có bắt tay; `connect()` chỉ cấu hình peer mặc định và hành vi lọc/gửi của socket |
-| Cổng đích đủ để nhận diện kết nối | Cần thêm giao thức, địa chỉ nguồn, cổng nguồn và địa chỉ đích |
-| Cổng đang LISTEN nghĩa là dịch vụ truy cập được từ Internet | Còn phụ thuộc địa chỉ bind, firewall, định tuyến, NAT và chính sách mạng |
-| Mọi máy đều dùng cùng dải cổng tạm | Dải thực tế phụ thuộc hệ điều hành và cấu hình |
+| A port corresponds to one process | A port is transport-layer information; the operating system maps packets to a socket and the process(es) owning or sharing that socket |
+| TCP port 443 and UDP port 443 are the same | They belong to two different protocol-specific port spaces |
+| A server can serve only one client on a port | Multiple TCP connections can share the server's local port because their remote endpoints differ |
+| UDP `connect()` performs a handshake | UDP has no handshake; `connect()` only configures a default peer and socket filtering/sending behavior |
+| The destination port is enough to identify a connection | You also need the protocol, source address, source port, and destination address |
+| A port in LISTEN means the service is reachable from the Internet | It also depends on the bind address, firewall, routing, NAT, and network policy |
+| Every machine uses the same ephemeral port range | The actual range depends on the operating system and configuration |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Địa chỉ IP và cổng giải quyết hai vấn đề khác nhau nào khi phân phối dữ liệu?
-2. Vì sao TCP port `443` và UDP port `443` không được xem là cùng một socket?
-3. Một máy chủ TCP có thể phục vụ nhiều kết nối trên cùng cổng `443` bằng cách nào?
-4. 5-tuple gồm những trường nào? Vì sao chỉ biết cổng đích chưa đủ để nhận diện một luồng?
-5. `connect()` trên socket UDP khác gì so với thiết lập kết nối TCP?
-6. Bind một dịch vụ vào `127.0.0.1` khác gì bind vào `0.0.0.0`?
-7. NAT có thể thay đổi những trường nào trong bộ thông tin nhận diện luồng?
+1. What two distinct problems do IP addresses and ports solve when delivering data?
+2. Why are TCP port `443` and UDP port `443` not considered the same socket?
+3. How can a TCP server serve multiple connections on the same port `443`?
+4. What fields make up a 5-tuple? Why is knowing only the destination port insufficient to identify a flow?
+5. How does `connect()` on a UDP socket differ from establishing a TCP connection?
+6. How does binding a service to `127.0.0.1` differ from binding to `0.0.0.0`?
+7. Which fields in the flow identification tuple can NAT modify?
 
-**Gợi ý trả lời:** IP định vị giao diện/máy ở tầng Internet, còn cổng chọn điểm nhận ở tầng vận chuyển; TCP và UDP có không gian cổng độc lập; máy chủ phân biệt kết nối TCP bằng endpoint cục bộ và từ xa; 5-tuple gồm giao thức, IP nguồn, cổng nguồn, IP đích và cổng đích; UDP `connect()` không tạo bắt tay; `127.0.0.1` giới hạn vào loopback còn `0.0.0.0` bind mọi địa chỉ IPv4 cục bộ; NAT có thể dịch địa chỉ và cổng ở một hoặc cả hai phía tùy loại NAT.
+**Answer Hints:** IP locates an interface/machine at the Internet layer, while a port selects a reception endpoint at the transport layer; TCP and UDP have independent port spaces; a server distinguishes TCP connections by local and remote endpoints; a 5-tuple consists of protocol, source IP, source port, destination IP, and destination port; UDP `connect()` does not perform a handshake; `127.0.0.1` restricts to loopback whereas `0.0.0.0` binds all local IPv4 addresses; NAT can translate addresses and ports on one or both sides depending on the NAT type.
 
-## 13. Kết luận
+## 13. Summary
 
-Cổng cho phép tầng vận chuyển phân biệt các điểm nhận dữ liệu trên một máy; socket là đối tượng giao tiếp mà ứng dụng sử dụng; endpoint mô tả một đầu giao tiếp; còn bộ 4-tuple hoặc 5-tuple giúp hệ điều hành và thiết bị mạng nhận diện kết nối, luồng truyền. TCP dùng socket lắng nghe và socket kết nối để phục vụ nhiều máy khách đồng thời, trong khi UDP trao đổi datagram qua socket mà không cần bắt tay. Khi kết hợp các khái niệm này với NAT, địa chỉ bind và công cụ quan sát của hệ điều hành, ta có thể giải thích dữ liệu được chuyển đến ứng dụng nào và chẩn đoán nhiều lỗi kết nối thường gặp.
+Ports allow the transport layer to distinguish data reception endpoints on a machine; sockets are the communication objects used by applications; endpoints describe one side of communication; and the 4-tuple or 5-tuple helps operating systems and network devices identify connections and transmission flows. TCP uses a listening socket and connected sockets to serve multiple clients simultaneously, while UDP exchanges datagrams through a socket without a handshake. Combining these concepts with NAT, bind addresses, and operating system inspection tools lets you explain which application receives data and diagnose many common connectivity issues.

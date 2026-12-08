@@ -1,91 +1,91 @@
-# Phân biệt `apiElements`, `runtimeElements` và các variant Java trong Gradle
+# Distinguishing `apiElements`, `runtimeElements`, and Java Variants in Gradle
 
-## 1. Mục tiêu: một thư viện Java không chỉ có “một JAR”
+## 1. Goal: A Java Library Is Not Just "One JAR"
 
-Khi project `:app` khai báo `implementation project(':library')`, Gradle không đơn thuần lấy một file JAR rồi kết thúc. Gradle cần trả lời: **Consumer đang biên dịch, chạy chương trình, lấy source, lấy Javadoc hay cần một tính năng đặc biệt của thư viện?** Từ đó Gradle chọn **variant** do producer công bố và nhận đúng dependencies/artifacts tương ứng.
+When project `:app` declares `implementation project(':library')`, Gradle does not simply grab one JAR file and stop. Gradle must answer: **Is the consumer compiling, running the program, fetching sources, fetching Javadoc, or needing a specialized feature of the library?** From there, Gradle selects a **variant** published by the producer and receives the corresponding dependencies and artifacts.
 
-Hai variant chủ chốt của **Java Library plugin** là:
+The two key variants of the **Java Library plugin** are:
 
-- **`apiElements`**: phần thư viện được công bố cho **consumer compile**; thuộc tính `org.gradle.usage=java-api`. Nó mô tả **API dependencies**, không tự làm lộ tất cả implementation dependencies của producer.
-- **`runtimeElements`**: phần thư viện được công bố cho **consumer runtime**; thuộc tính `org.gradle.usage=java-runtime`. Nó mang những dependencies cần thiết để code chạy, bao gồm implementation/runtime-only dependencies.
+- **`apiElements`**: the library view published for **consumer compilation**; attribute `org.gradle.usage=java-api`. It describes **API dependencies** without automatically exposing all of the producer's implementation dependencies.
+- **`runtimeElements`**: the library view published for **consumer runtime**; attribute `org.gradle.usage=java-runtime`. It carries the dependencies required for the code to execute, including implementation and runtime-only dependencies.
 
-Ngoài hai variant chính còn có **`sourcesElements`**, **`javadocElements`**, **`testFixturesApiElements`**, **`testFixturesRuntimeElements`**, custom **feature variants**, cùng **secondary artifact sets** như `classes` và `resources`. Không phải loại nào cũng cung cấp binary JAR hoặc mang cùng capability.
+Beyond those two primary variants, there are **`sourcesElements`**, **`javadocElements`**, **`testFixturesApiElements`**, **`testFixturesRuntimeElements`**, custom **feature variants**, and **secondary artifact sets** such as `classes` and `resources`. Not all of them provide binary JARs or carry the same capability.
 
-**Mục tiêu hoàn thành bài:** bạn nhận diện được configuration nào **khai báo** dependency, configuration nào **yêu cầu** dependency, configuration nào **công bố** variant; dùng `outgoingVariants` và `resolvableConfigurations` để đọc attributes; phân biệt API/runtime/test fixtures/documentation/secondary artifacts; chạy được bài thực hành Java 17 để tự kiểm chứng.
+**Lesson completion goal:** you can identify which configuration **declares** dependencies, which **requests** dependencies, and which **publishes** variants; use `outgoingVariants` and `resolvableConfigurations` to inspect attributes; distinguish API/runtime/test fixtures/documentation/secondary artifacts; and run a Java 17 hands-on lab to verify it yourself.
 
-Ví dụ dùng **Gradle Groovy DSL** (`build.gradle`, `settings.gradle`), Gradle Wrapper, JDK 17+ với Gradle tương thích. Linux/macOS dùng `./gradlew`; Windows PowerShell dùng `.\gradlew.bat`.
+Examples use **Gradle Groovy DSL** (`build.gradle`, `settings.gradle`), Gradle Wrapper, and JDK 17+ with a compatible Gradle version. On Linux/macOS use `./gradlew`; on Windows PowerShell use `.\gradlew.bat`.
 
-## 2. Bốn khái niệm cần tách riêng
+## 2. Four Concepts to Keep Separate
 
-| Khái niệm | Bản chất | Ví dụ |
+| Concept | Nature | Example |
 | --- | --- | --- |
-| **Component** | Một phiên bản module/project được chọn trong dependency graph | `org.example:engine:1.0` hoặc component `project(':engine')` |
-| **Variant** | Một mặt có thể tiêu thụ của component, có attributes, capabilities, dependencies/artifacts riêng | `apiElements`, `runtimeElements`, `testFixturesRuntimeElements` |
-| **Configuration** | Model Gradle để khai báo, resolve hoặc công bố dependencies/variants; vai trò tùy cách dùng | `implementation`, `compileClasspath`, `apiElements` |
-| **Artifact (hoặc artifact set)** | File/thư mục thực tế mà consumer sử dụng sau artifact selection | JAR, classes directory, resources directory, sources JAR |
+| **Component** | A version of a module/project selected in the dependency graph | `org.example:engine:1.0` or component `project(':engine')` |
+| **Variant** | One consumable facet of a component, with its own attributes, capabilities, and dependencies/artifacts | `apiElements`, `runtimeElements`, `testFixturesRuntimeElements` |
+| **Configuration** | Gradle model for declaring, resolving, or publishing dependencies/variants; role depends on usage | `implementation`, `compileClasspath`, `apiElements` |
+| **Artifact (or artifact set)** | Actual file/directory used by the consumer after artifact selection | JAR, classes directory, resources directory, sources JAR |
 
-Một **component** có thể có nhiều variants. Một **variant** có thể mang tập dependencies khác và công bố một hay nhiều artifacts. **Variant selection** có thể diễn ra trước khi Gradle tải artifact. Vì thế không nên dùng lẫn “chọn component”, “chọn variant” và “chọn JAR”.
+One **component** can have multiple variants. One **variant** can carry a different set of dependencies and expose one or more artifacts. **Variant selection** can occur before Gradle downloads artifacts. Therefore, do not conflate "selecting a component," "selecting a variant," and "selecting a JAR."
 
-Ví dụ logic:
+Logical illustration:
 
 ~~~text
 Consumer :app
    |
-   | cần compileClasspath:
+   | needs compileClasspath:
    |   usage=java-api
    v
 Component :engine
-   +-- apiElements         <-- selected cho API usage
-   |     dependencies: api + compileOnlyApi (tùy khai báo)
-   |     artifact set: jar / classes directory tùy nhu cầu
+   +-- apiElements         <-- selected for API usage
+   |     dependencies: api + compileOnlyApi (per declarations)
+   |     artifact set: jar / classes directory depending on need
    |
-   | cần runtimeClasspath:
+   | needs runtimeClasspath:
    |   usage=java-runtime
    v
-   +-- runtimeElements     <-- selected cho runtime usage
-         dependencies: api + implementation + runtimeOnly cần khi chạy
-         artifact set: jar hoặc artifacts phù hợp
+   +-- runtimeElements     <-- selected for runtime usage
+         dependencies: api + implementation + runtimeOnly needed at runtime
+         artifact set: jar or appropriate artifacts
 ~~~
 
-Hai mũi tên tương ứng **hai lần resolution theo consumer configuration khác nhau**. Đừng hình dung một single compile/run graph dùng chung cho toàn build.
+The two arrows correspond to **two separate resolutions per consumer configuration**. Do not imagine a single compile/run graph shared across the entire build.
 
-## 3. Declarable, resolvable và consumable configurations
+## 3. Declarable, Resolvable, and Consumable Configurations
 
-Một nguồn nhầm lẫn rất phổ biến: `api`, `implementation`, `compileClasspath` và `apiElements` không cùng vai trò.
+A very common source of confusion: `api`, `implementation`, `compileClasspath`, and `apiElements` do not share the same role.
 
-| Configuration / nhóm | Vai trò | Bạn làm gì với nó? |
+| Configuration / group | Role | What do you do with it? |
 | --- | --- | --- |
-| `api` | **Declarable** (Java Library) | Khai dependency là một phần API mà consumer cần khi compile |
-| `implementation` | **Declarable** | Khai dependency cần để build/triển khai thư viện, không phải API được công khai |
-| `compileOnly` | **Declarable** | Cần khi compile project nhưng không đưa vào runtime theo quan hệ mặc định |
-| `compileOnlyApi` | **Declarable** (Java Library) | Dependency xuất hiện trong API compile của consumers nhưng không mang vào runtime như dependency bình thường |
-| `runtimeOnly` | **Declarable** | Chỉ cần khi chạy |
-| `testImplementation`, `testRuntimeOnly` | **Declarable** | Phụ thuộc cho test, không tự công bố làm API chính |
-| `compileClasspath` | **Resolvable** | Consumer yêu cầu các thành phần/files để compile |
-| `runtimeClasspath` | **Resolvable** | Consumer yêu cầu các thành phần/files để chạy |
+| `api` | **Declarable** (Java Library) | Declare a dependency that is part of the API consumers need when compiling |
+| `implementation` | **Declarable** | Declare a dependency needed to build/implement the library, not exposed as public API |
+| `compileOnly` | **Declarable** | Needed when compiling this project, not carried into runtime by default |
+| `compileOnlyApi` | **Declarable** (Java Library) | Dependency exposed on consumers' compile API without being pulled into runtime like a normal dependency |
+| `runtimeOnly` | **Declarable** | Needed only at runtime |
+| `testImplementation`, `testRuntimeOnly` | **Declarable** | Dependencies for tests, not automatically published as main API |
+| `compileClasspath` | **Resolvable** | Consumer requests components/files for compiling |
+| `runtimeClasspath` | **Resolvable** | Consumer requests components/files for running |
 | `testCompileClasspath`, `testRuntimeClasspath` | **Resolvable** | Consumer test compile/test runtime |
-| `apiElements` | **Consumable** | Producer cung cấp Java API-facing variant |
-| `runtimeElements` | **Consumable** | Producer cung cấp Java runtime-facing variant |
+| `apiElements` | **Consumable** | Producer supplies the Java API-facing variant |
+| `runtimeElements` | **Consumable** | Producer supplies the Java runtime-facing variant |
 
-**Mấu chốt:** `implementation` là nơi **khai báo**, không phải một classpath cho phép gọi `resolve()` tùy ý. `apiElements` là **đầu ra hợp đồng** của producer, không phải nơi consumer cần khai `implementation 'g:n:v'`. Lệnh báo cáo phải dùng `compileClasspath`/`runtimeClasspath` ở consumer và `outgoingVariants` ở producer.
+**Key point:** `implementation` is a place to **declare**, not a classpath on which to call `resolve()` arbitrarily. `apiElements` is a producer's **contractual output**, not where a consumer writes `implementation 'g:n:v'`. Reporting commands should target `compileClasspath`/`runtimeClasspath` on the consumer and `outgoingVariants` on the producer.
 
-### 3.1. Vai trò và các flags kỹ thuật
+### 3.1. Roles and technical flags
 
-Configurations có các thuộc tính như `canBeResolved`, `canBeConsumed` và `canBeDeclared` trong Gradle hiện đại. Với model mới, nên thiết kế một configuration theo **một trách nhiệm rõ ràng** thay vì vừa nhận dependency, vừa resolve, vừa công bố một cách tùy tiện. Các plugins Java đã thiết lập đúng vai trò; đừng sửa flags của `apiElements`/`runtimeElements` chỉ vì một báo cáo không như mong đợi.
+Configurations have properties like `canBeResolved`, `canBeConsumed`, and `canBeDeclared` in modern Gradle. Under the new model, design each configuration with **one clear responsibility** rather than accepting dependencies, resolving, and publishing all at once. The Java plugins already set these roles properly; do not alter the flags of `apiElements`/`runtimeElements` just because a report did not look as expected.
 
-### 3.2. `extendsFrom` không tự tạo “loại classpath” mới
+### 3.2. `extendsFrom` does not automatically invent a new "classpath kind"
 
-Gradle nối các dependency scopes vào resolvable/consumable configurations theo model plugin. Ví dụ Java Library:
+Gradle wires dependency scopes into resolvable and consumable configurations according to the plugin model. For example, in Java Library:
 
-- `compileClasspath` dùng các dependencies cần để biên dịch project hiện tại.
-- `apiElements` công bố những gì **consumer cần để compile API** của producer (bao gồm `api` và các dependency API-only đặc thù).
-- `runtimeElements` công bố những gì **consumer cần khi chạy producer**, nên gồm dependencies từ `api`, `implementation` và `runtimeOnly` theo quan hệ plugin.
+- `compileClasspath` uses the dependencies needed to compile the current project.
+- `apiElements` publishes what **consumers need to compile against the producer's API** (including `api` and specialized API-only dependencies).
+- `runtimeElements` publishes what **consumers need when running the producer**, hence including dependencies from `api`, `implementation`, and `runtimeOnly` via plugin relationships.
 
-Mối quan hệ không nên suy luận đơn giản bằng cách thấy tên “runtimeElements extends runtimeOnly, implementation” rồi kết luận `api` bị mất: trong Java Library, các dependency scopes có quan hệ kế thừa phù hợp để API dependencies cũng cần ở runtime.
+Do not reason naively from seeing "runtimeElements extends runtimeOnly, implementation" and conclude `api` is missing: in Java Library, dependency scopes have inheritance relationships so API dependencies are also included at runtime.
 
-## 4. Chính xác `apiElements` cho consumer cái gì?
+## 4. What Exactly Does `apiElements` Give the Consumer?
 
-Với **`java-library` plugin**, `apiElements` là variant phục vụ tiêu thụ API.
+With the **`java-library` plugin**, `apiElements` is the variant serving API consumption.
 
 ~~~groovy
 plugins {
@@ -98,28 +98,28 @@ dependencies {
 }
 ~~~
 
-Đây là **snippet** thuộc project producer đã có hai subprojects `:contract`/`:helper`. Khi consumer dựa vào `project(':engine')`:
+This is a **snippet** belonging to a producer project that has two subprojects `:contract` and `:helper`. When a consumer depends on `project(':engine')`:
 
-- Gradle thường chọn `:engine` **`apiElements`** cho `compileClasspath` của consumer.
-- Component `:contract` thuộc API dependency nên **consumer compile** cũng cần nhìn thấy nó.
-- Component `:helper` là implementation dependency nội bộ của engine, nên **không được tự công bố** sang compile classpath của consumer thông qua `:engine`.
-- Engine vẫn compile được vì **compile classpath của chính engine** có cả API và implementation dependencies cần thiết.
+- Gradle usually selects `:engine`'s **`apiElements`** for the consumer's `compileClasspath`.
+- Component `:contract` is an API dependency, so **consumer compilation** also needs to see it.
+- Component `:helper` is an internal implementation dependency of engine, so it **is not automatically exposed** onto the consumer's compile classpath via `:engine`.
+- Engine can still compile because **engine's own compile classpath** includes both the API and implementation dependencies it needs.
 
-### 4.1. Tại sao API boundary quan trọng?
+### 4.1. Why does the API boundary matter?
 
-Giả sử public type `Greeter` implements interface `Greeting` từ `:contract`. Khi app khai kiểu `Greeting`, compiler của app cần biết `Greeting` là gì; nếu contract bị giấu sau implementation, compile có thể thất bại. Ngược lại, `Formatter` chỉ được dùng trong method body của Greeter thì app không cần nó lúc compile — implementation hợp lý hơn.
+Suppose public type `Greeter` implements interface `Greeting` from `:contract`. When the app references `Greeting`, the app's compiler needs to know what `Greeting` is; if `:contract` were hidden behind `implementation`, compilation would fail. Conversely, if `Formatter` is only used inside `Greeter`'s method body, the app does not need it at compile time—`implementation` makes more sense.
 
-Phân tách này:
-- Giảm dependency leakage vào consumer compile classpath.
-- Giúp compile avoidance: đổi implementation của thư viện có thể không buộc consumer phải compile lại nếu API không đổi (còn tùy nội dung ABI và task inputs).
-- Làm rõ public API và implementation details.
-- Tăng chất lượng metadata khi publish thư viện.
+This separation:
+- Reduces dependency leakage into the consumer compile classpath.
+- Aids compile avoidance: changing a library's implementation may not force consumers to recompile if the API is unchanged (subject to ABI contents and task inputs).
+- Clarifies public API versus implementation details.
+- Improves metadata quality when publishing libraries.
 
-**Không phải cứ class nằm trong JAR của thư viện là dependency vào mọi thư viện mà class đó sử dụng phải là `api`.** Xét chữ ký public API và điều gì consumer phải thấy khi compile.
+**Just because a class sits inside a library's JAR does not mean every library that class uses must be `api`.** Evaluate public API signatures and what consumers must see at compile time.
 
-### 4.2. `compileOnlyApi` khác `api`
+### 4.2. `compileOnlyApi` differs from `api`
 
-Một số API đề cập đến annotation/type mà consumer cần lúc compile, nhưng thư viện không muốn mang dependency đó vào runtime. Với Gradle Java Library phù hợp, có `compileOnlyApi`:
+Some APIs reference annotations/types that consumers need at compile time, yet the library does not want to carry that dependency into runtime. In appropriate Gradle Java Library versions, `compileOnlyApi` is available:
 
 ~~~groovy
 dependencies {
@@ -127,20 +127,20 @@ dependencies {
 }
 ~~~
 
-Đây là **snippet có tọa độ giả định**, cần repository chứa module thật mới resolve được. Ý nghĩa: annotation/types cần cho consumer compile có thể được công bố qua API elements, nhưng không tự kéo dependency ấy vào runtime graph như `api` thông thường. Không dùng `compileOnlyApi` để giấu runtime dependency thực sự: nếu code cần class khi chạy, phải khai runtime dependency phù hợp.
+This is a **snippet with placeholder coordinates**, requiring a repository with a real module to resolve. Meaning: annotations/types needed for consumer compilation are published through API elements without automatically pulling the dependency into the runtime graph like regular `api`. Do not use `compileOnlyApi` to hide a true runtime dependency: if code needs the class at runtime, declare an appropriate runtime dependency.
 
-### 4.3. `apiElements` không nhất thiết chuyển “api.jar”
+### 4.3. `apiElements` does not necessarily transfer "api.jar"
 
-Trong nhiều project Java:
-- `apiElements` chính có thể công bố **JAR của main component**.
-- Nó cũng có thể có **secondary variant/artifact set `classes`**, để consumer compile dùng classes directory.
-- Secondary artifact set thường **giữ dependencies của variant chính**, nhưng thay dạng artifact file/thư mục; nó **không tự là một dependency scope khác**.
+In many Java projects:
+- Primary `apiElements` can publish the **main component's JAR**.
+- It can also have a **secondary variant/artifact set `classes`**, allowing consumer compilation to use the classes directory.
+- A secondary artifact set normally **keeps the primary variant's dependencies**, changing only the artifact file/directory form; it is **not a separate dependency scope**.
 
-Vì vậy đừng khẳng định “chọn apiElements = chắc chắn build JAR trước mọi consumer compile”. Với project dependencies, Gradle có thể dùng compiled classes directory để tiết kiệm tạo JAR trong quá trình biên dịch.
+Therefore do not claim "selecting apiElements = definitely building a JAR before every consumer compile." For project dependencies, Gradle can use the compiled classes directory to skip creating a JAR during compilation.
 
-## 5. Chính xác `runtimeElements` cho consumer cái gì?
+## 5. What Exactly Does `runtimeElements` Give the Consumer?
 
-`runtimeElements` có `org.gradle.usage=java-runtime` và công bố những gì cần thiết để tiêu thụ thư viện khi **chạy**.
+`runtimeElements` has `org.gradle.usage=java-runtime` and publishes what is needed to consume the library at **runtime**.
 
 ~~~groovy
 dependencies {
@@ -150,61 +150,61 @@ dependencies {
 }
 ~~~
 
-Đây là **snippet minh họa**, không chạy độc lập vì tọa độ `runtime-adapter` giả định. Thông thường, consumer runtime graph của engine sẽ nhận:
-- `:contract` (API dependency vẫn cần lúc runtime nếu bytecode tham chiếu nó).
-- `:helper` (implementation dependency cần lúc runtime).
-- `runtime-adapter` nếu có thực và được khai `runtimeOnly`.
+This is an **illustrative snippet**, not runnable standalone because `runtime-adapter` is a placeholder coordinate. Typically, engine's consumer runtime graph receives:
+- `:contract` (API dependency is still needed at runtime if bytecode references it).
+- `:helper` (implementation dependency needed at runtime).
+- `runtime-adapter` if real and declared as `runtimeOnly`.
 
-Consumer **compile** không được tự thêm `:helper` và `runtime-adapter` từ runtimeElements. Nếu app code cố import `helper.Formatter` vì “chương trình có thể chạy”, compile vẫn phải có dependency compile phù hợp; đó không phải phép sử dụng API sạch nếu helper là nội bộ.
+Consumer **compilation** does not automatically get `:helper` and `runtime-adapter` from `runtimeElements`. If app code tries to import `helper.Formatter` thinking "the program can run anyway," compilation still requires a proper compile dependency; it is not clean API usage if helper is internal.
 
-### 5.1. JAR vật lý có thể giống nhau, metadata khác nhau
+### 5.1. Physical JAR can be identical while metadata differs
 
-Hai variants của cùng main component có thể đưa **cùng một JAR binary** ra bên ngoài; khác nhau chủ yếu ở:
+Two variants of the same main component can expose **the exact same binary JAR** externally; they differ mainly in:
 - **Usage attribute**.
-- **Dependencies/constraints** được công bố.
-- Có thể có artifacts/secondary variants được lựa chọn khác tùy plugin/consumer.
+- Published **dependencies/constraints**.
+- Potentially different artifacts/secondary variants selected depending on plugin/consumer.
 
-Không nên nghĩ luôn tồn tại file `engine-api.jar` và `engine-runtime.jar`. Java Library plugin thông thường không tạo hai JAR riêng chỉ vì có hai variants. Biến thể ở đây mô tả **hợp đồng tiêu thụ**, không mặc định có hai gói nhị phân độc lập.
+Do not assume files `engine-api.jar` and `engine-runtime.jar` always exist. The Java Library plugin does not normally create two separate JARs just because there are two variants. A variant here describes a **consumption contract**, not necessarily two independent binary packages.
 
-## 6. Consumer chọn variant bằng attributes, không chọn tùy hứng theo tên
+## 6. Consumers Select Variants by Attributes, Not Arbitrarily by Name
 
-Gradle là công cụ **variant-aware dependency resolution**. Consumer mang **requested attributes**, producer công bố **offered attributes**, và Gradle dùng **compatibility/disambiguation rules** để chọn ứng viên phù hợp.
+Gradle uses **variant-aware dependency resolution**. Consumers carry **requested attributes**, producers publish **offered attributes**, and Gradle applies **compatibility/disambiguation rules** to choose the matching candidate.
 
-### 6.1. Attributes tiêu biểu của JVM ecosystem
+### 6.1. Typical attributes of the JVM ecosystem
 
-| Attribute | Ví dụ | Ý nghĩa |
+| Attribute | Examples | Meaning |
 | --- | --- | --- |
-| `org.gradle.usage` | `java-api`, `java-runtime` | Consumer cần compile API hay chạy |
-| `org.gradle.category` | `library`, `platform`, `documentation`, `verification` | Loại tài nguyên được cung cấp |
-| `org.gradle.libraryelements` | `jar`, `classes`, `resources` | Dạng artifact binary/classes/resources |
-| `org.gradle.dependency.bundling` | `external`, `embedded`, `shadowed` | Phụ thuộc được giữ ngoài hay gộp vào artifact |
-| `org.gradle.jvm.version` | `8`, `11`, `17` | Mức JVM compatibility của producer/consumer |
-| `org.gradle.jvm.environment` | `standard-jvm`, môi trường JVM khác | Môi trường tương thích |
-| `org.gradle.docstype` | `sources`, `javadoc` | Kiểu tài liệu khi category là documentation |
-| Plugin-defined attributes | Build type, target OS/architecture, test fixture kinds | Hợp đồng khác do plugin quy định |
+| `org.gradle.usage` | `java-api`, `java-runtime` | Whether consumer needs compile API or runtime |
+| `org.gradle.category` | `library`, `platform`, `documentation`, `verification` | Kind of resource provided |
+| `org.gradle.libraryelements` | `jar`, `classes`, `resources` | Binary/classes/resources artifact form |
+| `org.gradle.dependency.bundling` | `external`, `embedded`, `shadowed` | Whether dependencies are kept external or bundled into the artifact |
+| `org.gradle.jvm.version` | `8`, `11`, `17` | JVM compatibility level of producer/consumer |
+| `org.gradle.jvm.environment` | `standard-jvm`, other JVM environments | Compatible environment |
+| `org.gradle.docstype` | `sources`, `javadoc` | Documentation type when category is documentation |
+| Plugin-defined attributes | Build type, target OS/architecture, test fixture kinds | Other contracts defined by plugins |
 
-Tên attribute thường là **chìa khóa model**, không đồng nghĩa với tên configuration. Ví dụ `apiElements` thường mang Usage `java-api`, nhưng variant do plugin khác cung cấp cũng có thể dùng `java-api` với các attributes/capabilities khác.
+Attribute names are **model keys**, not synonymous with configuration names. For instance, `apiElements` usually carries Usage `java-api`, yet variants provided by other plugins can also use `java-api` with different attributes or capabilities.
 
-### 6.2. Compatibility khác equality
+### 6.2. Compatibility differs from equality
 
-Giả sử consumer yêu cầu Java 17, producer có library target Java 11. Với các rules tương thích JVM thông thường, consumer Java 17 có thể dùng library target Java 11. Ngược lại, consumer chỉ chấp nhận Java 11 không thể mặc nhiên tiêu thụ binary chỉ chạy được trên Java 17.
+Suppose the consumer requires Java 17 and the producer has a library targeting Java 11. Under standard JVM compatibility rules, a Java 17 consumer can use a Java 11-targeted library. Conversely, a consumer restricted to Java 11 cannot by default consume a binary that only runs on Java 17.
 
 ~~~text
-Consumer Java 17 + producer JVM 11 -> có thể compatible
-Consumer Java 11 + producer JVM 17 -> thường incompatible
+Consumer Java 17 + producer JVM 11 -> can be compatible
+Consumer Java 11 + producer JVM 17 -> usually incompatible
 ~~~
 
-Gradle còn xét usage, category, bundling, library elements và các attributes khác. Nếu không có variant phù hợp, báo `No matching variant`; nếu còn nhiều variant tương thích mà Gradle không chọn được một, có thể báo ambiguity. **Không sửa lỗi bằng cách đổi tên dependency configuration**; cần đối chiếu attributes hai phía.
+Gradle also evaluates usage, category, bundling, library elements, and other attributes. If no variant fits, it reports `No matching variant`; if multiple compatible variants remain and Gradle cannot choose one, it reports ambiguity. **Do not fix errors by renaming dependency configurations**; compare attributes on both sides.
 
-### 6.3. Một điều cần phân biệt: Java API và compile classpath của producer
+### 6.3. One distinction to keep clear: Java API vs producer's compile classpath
 
-`apiElements` được chọn **khi một consumer biên dịch chống lại API** của producer. Nhưng **`:engine:compileClasspath`** của engine là resolvable configuration để engine tự compile, chứa những dependencies engine cần, kể cả implementation. Không suy ra rằng vì engine compile thành công thì mọi consumer compile cũng thấy cùng classpath.
+`apiElements` is selected **when a consumer compiles against the producer's API**. By contrast, **`:engine:compileClasspath`** is the resolvable configuration engine uses to compile itself, containing everything engine needs, including `implementation`. Do not assume that because engine compiles successfully, every consumer compiling against it sees the same classpath.
 
-## 7. Phòng thực hành hoàn chỉnh Java 17: API, implementation, runtime, docs và test fixtures
+## 7. Complete Java 17 Lab: API, Implementation, Runtime, Docs, and Test Fixtures
 
-Để không phụ thuộc Maven Central, bài thực hành dùng **bốn project Gradle nội bộ**. Nó đồng thời cho thấy `apiElements`, `runtimeElements`, documentation variants và test-fixtures variants.
+To avoid depending on Maven Central, this lab uses **four internal Gradle projects**. It simultaneously demonstrates `apiElements`, `runtimeElements`, documentation variants, and test-fixtures variants.
 
-### 7.1. Sơ đồ project
+### 7.1. Project layout
 
 ~~~text
 java-variants-lab/
@@ -231,9 +231,9 @@ java-variants-lab/
     └── gradle-wrapper.properties
 ~~~
 
-Nếu chưa có Gradle Wrapper, dùng Gradle đã cài tạm để chạy `gradle wrapper`, rồi lưu bộ Wrapper trong repository. Build yêu cầu JDK 17 (hoặc cấu hình Java toolchains provisioning để cung cấp JDK tương ứng). Ví dụ không tải **dependency thư viện ngoài**, nhưng Gradle vẫn cần JDK/toolchain phù hợp.
+If there is no Gradle Wrapper yet, use an installed Gradle temporarily to run `gradle wrapper`, then store the Wrapper files in the repository. The build requires JDK 17 (or configured Java toolchain provisioning for it). The example downloads no **external library dependencies**, though Gradle still needs a suitable JDK/toolchain.
 
-### 7.2. Root settings và root build script
+### 7.2. Root settings and root build script
 
 **`settings.gradle`:**
 
@@ -242,7 +242,7 @@ rootProject.name = 'java-variants-lab'
 include 'contract', 'helper', 'engine', 'app'
 ~~~
 
-**`build.gradle` tại root:**
+**Root `build.gradle`:**
 
 ~~~groovy
 subprojects {
@@ -251,7 +251,7 @@ subprojects {
 }
 ~~~
 
-Dòng ở root dùng để đặt group/version nhất quán cho các components để khi xem `outgoingVariants`, default capability có coordinates dễ hiểu như `org.example:engine:1.0`. **Không có `allprojects.repositories`** vì bài thực hành chỉ dùng local project dependencies.
+The root lines set consistent group/version values for components so that when viewing `outgoingVariants`, default capabilities have clear coordinates like `org.example:engine:1.0`. **There is no `allprojects.repositories`** because the lab only uses local project dependencies.
 
 ### 7.3. Module `:contract` — public interface
 
@@ -279,7 +279,7 @@ public interface Greeting {
 }
 ~~~
 
-Module này cung cấp API type `Greeting`. Public API của `DefaultGreeting` ở engine sẽ tham chiếu interface này, nên engine cần export `:contract` cho consumer compile.
+This module provides the API type `Greeting`. The public API of `DefaultGreeting` in engine references this interface, so engine needs to export `:contract` for consumer compilation.
 
 ### 7.4. Module `:helper` — implementation detail
 
@@ -312,11 +312,11 @@ public final class Formatter {
 }
 ~~~
 
-`Formatter` là implementation helper. Đối với consumer trực tiếp sử dụng `DefaultGreeting.say()`, việc có `Formatter` trên **runtime classpath** quan trọng, nhưng không cần trên consumer **compile classpath**.
+`Formatter` is an implementation helper. For consumers directly using `DefaultGreeting.say()`, having `Formatter` on the **runtime classpath** is essential, while it is unnecessary on the consumer's **compile classpath**.
 
-### 7.5. Module `:engine` — công bố cả main API/runtime và test fixtures
+### 7.5. Module `:engine` — publishes both main API/runtime and test fixtures
 
-**`engine/build.gradle` (toàn bộ):**
+**`engine/build.gradle` (complete):**
 
 ~~~groovy
 plugins {
@@ -338,13 +338,13 @@ dependencies {
 }
 ~~~
 
-Các ý nghĩa:
-- `java-library` cung cấp `api`/`implementation` và hai outgoing main variants `apiElements`/`runtimeElements`.
-- `api project(':contract')` công bố interface của contract tới consumer compile.
-- `implementation project(':helper')` cho phép engine compile/chạy với helper nhưng giấu dependency này khỏi **consumer compile** thông qua engine.
-- `java-test-fixtures` tạo source set `testFixtures` và các outgoing variants của fixtures.
-- `withSourcesJar()` tạo sources JAR và documentation variant liên quan.
-- `withJavadocJar()` tạo Javadoc JAR và documentation variant liên quan. Task Javadoc cần JDK phù hợp và có thể sinh warnings riêng tùy JDK/doclint.
+Meanings:
+- `java-library` provides `api`/`implementation` and the two outgoing main variants `apiElements`/`runtimeElements`.
+- `api project(':contract')` exposes the contract interface to consumer compilation.
+- `implementation project(':helper')` allows engine to compile/run with helper while hiding this dependency from **consumer compilation** through engine.
+- `java-test-fixtures` creates the `testFixtures` source set and fixture outgoing variants.
+- `withSourcesJar()` creates a sources JAR and related documentation variant.
+- `withJavadocJar()` creates a Javadoc JAR and related documentation variant. The Javadoc task requires a suitable JDK and may emit warnings depending on JDK/doclint.
 
 **`engine/src/main/java/demo/engine/DefaultGreeting.java`:**
 
@@ -377,11 +377,11 @@ public final class GreetingFixture {
 }
 ~~~
 
-Fixture class là tiện ích để **consumer tests** dùng chung. Nó **không** phải một phần main API variant. Source set và capability của fixtures được cung cấp qua plugin riêng; chỉ khi consumer yêu cầu test fixtures thì Gradle mới chọn variant tương ứng.
+The fixture class is a utility for **consumer tests** to share. It is **not** part of the main API variant. The fixtures source set and capability are provided by a separate plugin; Gradle selects the corresponding variant only when a consumer requests test fixtures.
 
 ### 7.6. Module `:app` — consumer
 
-**`app/build.gradle` (toàn bộ):**
+**`app/build.gradle` (complete):**
 
 ~~~groovy
 plugins {
@@ -442,30 +442,30 @@ public final class FixtureProbe {
 }
 ~~~
 
-`FixtureProbe` chỉ là class trong test source set; nó **không có `@Test`** và không được Gradle tự chạy như một JUnit test. Ta dùng nó để chứng minh **test compiler thấy fixture variant** qua `testImplementation testFixtures(project(':engine'))`. Muốn kiểm thử thực sự có assertion/running, phải bổ sung JUnit/TestNG framework và test runner configuration tương ứng.
+`FixtureProbe` is just a class in the test source set; it has **no `@Test`** and is not automatically run by Gradle as a JUnit test. We use it to prove the **test compiler sees the fixture variant** via `testImplementation testFixtures(project(':engine'))`. For real tests with assertions and execution, add a JUnit/TestNG framework and corresponding test runner configuration.
 
-### 7.7. Lệnh chạy và stdout chính xác
+### 7.7. Run commands and exact stdout
 
-Từ root của `java-variants-lab`:
+From the root of `java-variants-lab`:
 
 ~~~bash
 ./gradlew :app:run --quiet
 ./gradlew :app:compileTestJava
 ~~~
 
-**Stdout của chương trình `App.main` (không tính log Gradle):**
+**Stdout of `App.main` (excluding Gradle logs):**
 
 ~~~text
 Java variant OK: Gradle
 ~~~
 
-- `:app:run` dùng runtime classpath, nên có engine, contract và helper cần thiết.
-- `:app:compileTestJava` biên dịch `FixtureProbe` nhờ test fixture variant được yêu cầu; **không in output của `FixtureProbe.matches()`**, vì chưa gọi method.
-- Không cần công bố/sử dụng `:engine:runtimeElements` bằng tên thủ công; consumer attributes và capability selection tự xử lý.
+- `:app:run` uses the runtime classpath, so it gets engine, contract, and helper as needed.
+- `:app:compileTestJava` compiles `FixtureProbe` thanks to the requested test fixture variant; **it does not print output from `FixtureProbe.matches()`**, because that method is not invoked.
+- There is no need to manually declare or reference `:engine:runtimeElements` by name; consumer attributes and capability selection handle it automatically.
 
-### 7.8. Dự đoán hai dependency graph
+### 7.8. Predicting the dependency graphs
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration compileClasspath
@@ -474,7 +474,7 @@ Chạy:
 ./gradlew :app:dependencies --configuration testRuntimeClasspath
 ~~~
 
-**Kết quả logic kỳ vọng** (sơ đồ giản lược, không phải stdout nguyên văn của task `dependencies`):
+**Expected logical result** (simplified diagram, not verbatim stdout of the `dependencies` task):
 
 ~~~text
 :app:compileClasspath [usage=java-api]
@@ -483,11 +483,11 @@ Chạy:
 
 :app:runtimeClasspath [usage=java-runtime]
   \-- project :engine [main runtimeElements]
-       +-- project :contract [API dependency vẫn cần runtime]
-       \-- project :helper   [implementation dependency cần runtime]
+       +-- project :contract [API dependency still needed at runtime]
+       \-- project :helper   [implementation dependency needed at runtime]
 
 :app:testCompileClasspath
-  +-- dependencies từ main compile context
+  +-- dependencies from main compile context
   \-- testFixtures(project(':engine'))
        \-- selected testFixturesApiElements (fixture API)
 
@@ -497,15 +497,15 @@ Chạy:
        \-- selected testFixturesRuntimeElements (fixture runtime)
 ~~~
 
-Điểm quan trọng:
-1. `:app:compileClasspath` **có `:contract`**, **không phải tự có `:helper`** từ engine's implementation.
-2. `:app:runtimeClasspath` cần `:helper` để `DefaultGreeting.say()` có thể gọi `Formatter.decorate(...)`.
-3. `testFixtures` là một **capability khác** của cùng component `:engine`, không phải artifact thay thế hoàn toàn main feature.
-4. Test classpath còn kế thừa những cấu hình dành riêng cho test; sơ đồ là mô hình để hiểu khác biệt, không ghi mọi task/plugin-specific edge.
+Key points:
+1. `:app:compileClasspath` **has `:contract`**, and **does not automatically have `:helper`** from engine's implementation.
+2. `:app:runtimeClasspath` needs `:helper` so `DefaultGreeting.say()` can call `Formatter.decorate(...)`.
+3. `testFixtures` is a **different capability** of the same `:engine` component, not a complete replacement artifact for the main feature.
+4. Test classpaths also inherit test-specific configurations; the diagram is a conceptual model to understand the differences, not listing every task/plugin-specific edge.
 
-### 7.9. Quan sát producer và consumer attributes
+### 7.9. Observing producer and consumer attributes
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :engine:outgoingVariants
@@ -519,25 +519,25 @@ Chạy:
 ./gradlew :app:dependencyInsight --configuration runtimeClasspath --dependency engine --all-variants
 ~~~
 
-`outgoingVariants` ở **producer** cho biết những variants engine công bố, cùng attributes, capabilities, artifact sets. `resolvableConfigurations` ở **consumer** cho biết attributes mà app yêu cầu. `dependencyInsight --all-variants` giúp điều tra variant selection và version reasons theo Gradle version/report support.
+`outgoingVariants` on the **producer** shows which variants engine publishes, along with attributes, capabilities, and artifact sets. `resolvableConfigurations` on the **consumer** shows the attributes app requests. `dependencyInsight --all-variants` helps investigate variant selection and version reasons where supported by the Gradle version/report.
 
-Với test fixtures, có thể xem:
+For test fixtures, inspect:
 
 ~~~bash
 ./gradlew :engine:outgoingVariants --variant testFixturesApiElements
 ./gradlew :engine:outgoingVariants --variant testFixturesRuntimeElements
 ~~~
 
-Kết quả **không cần khớp từng dòng trên mọi Gradle version**. Hãy tìm các tín hiệu:
-- `apiElements` có `org.gradle.usage=java-api`.
-- `runtimeElements` có `org.gradle.usage=java-runtime`.
-- Cả hai main variants thường mang default capability `org.example:engine:1.0`.
-- Fixture variants có capability phân biệt, theo convention như `org.example:engine-test-fixtures:1.0`.
-- `sourcesElements`/`javadocElements` có `org.gradle.category=documentation` và `org.gradle.docstype` phù hợp.
+Output **does not have to match line-for-line across all Gradle versions**. Look for these signals:
+- `apiElements` has `org.gradle.usage=java-api`.
+- `runtimeElements` has `org.gradle.usage=java-runtime`.
+- Both main variants usually carry default capability `org.example:engine:1.0`.
+- Fixture variants have a distinct capability, conventionally like `org.example:engine-test-fixtures:1.0`.
+- `sourcesElements`/`javadocElements` have `org.gradle.category=documentation` and appropriate `org.gradle.docstype`.
 
-### 7.10. Thực nghiệm sai một dòng `api`
+### 7.10. Experiment: break one `api` line
 
-Thử thay tạm trong `engine/build.gradle`:
+Temporarily change `engine/build.gradle`:
 
 ~~~groovy
 dependencies {
@@ -546,19 +546,19 @@ dependencies {
 }
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 ./gradlew :app:compileJava
 ~~~
 
-**Dự kiến compile lỗi:** code trong app cần biết interface `demo.contract.Greeting`, nhưng engine không còn công bố `:contract` qua API. Vì vậy `:app:compileClasspath` thiếu type mà App sử dụng. Lỗi chi tiết của javac có thể thay đổi, không có một stdout lỗi duy nhất trên mọi JDK. Khôi phục `api project(':contract')` sau thí nghiệm, rồi chạy lại `:app:run`.
+**Expected compile error:** app code needs to see the `demo.contract.Greeting` interface, yet engine no longer exposes `:contract` through its API. Thus `:app:compileClasspath` lacks a type used by App. Exact javac error wording varies and has no single fixed stdout across all JDKs. Restore `api project(':contract')` after the experiment and re-run `:app:run`.
 
-**Lưu ý:** thay đổi này chỉ minh họa tại sao public API dependencies cần được export. Trong code thực tế, quyết định `api`/`implementation` dựa trên **public signature** và nhu cầu compile của consumer, không dựa trên mong muốn làm output build xanh.
+**Note:** this change only illustrates why public API dependencies must be exported. In real code, base `api`/`implementation` decisions on **public signatures** and consumer compile needs, not on trying to make a build turn green.
 
-## 8. `classes`, `resources`: secondary variants khác với main variants
+## 8. `classes`, `resources`: Secondary Variants Differ from Main Variants
 
-Một báo cáo `outgoingVariants` của Java library thường cho thấy:
+An `outgoingVariants` report for a Java library typically shows:
 
 ~~~text
 Variant apiElements:
@@ -572,29 +572,29 @@ Variant runtimeElements:
   secondary artifact sets: classes, resources
 ~~~
 
-Tên chi tiết và artifact sets có thể khác theo Gradle version/plugin, nhưng mô hình rất quan trọng:
+Exact names and artifact sets can vary by Gradle/plugin version, but the model is crucial:
 
-- **Primary variant** được chọn trong **graph resolution** để quyết định dependencies/capabilities.
-- **Secondary variants / artifact sets** là những lựa chọn **dạng artifact**, thường xét trong artifact selection sau graph resolution.
-- Một classes directory được cung cấp qua secondary set **không tương đương** một component mới hay một “api-elements module” khác.
-- Consumer compile có thể lấy **classes directory** thay vì phải ép tạo JAR; consumer runtime có thể ưu tiên JAR hoặc một artifact set phù hợp.
-- Attribute `org.gradle.libraryelements` mô tả dạng cần thiết (`classes`, `jar`, `resources`...), nhưng vẫn phải tương thích với usage/category và các attributes khác.
+- **Primary variant** is chosen during **graph resolution** to determine dependencies and capabilities.
+- **Secondary variants / artifact sets** are **artifact format** options, usually evaluated during artifact selection after graph resolution.
+- A classes directory supplied via a secondary set is **not equivalent** to a new component or a separate "api-elements module."
+- Consumer compilation can use the **classes directory** instead of forcing JAR creation; consumer runtime can prefer the JAR or an appropriate artifact set.
+- Attribute `org.gradle.libraryelements` describes the needed format (`classes`, `jar`, `resources`, etc.), while still needing compatibility with usage/category and other attributes.
 
-### 8.1. Tại sao Gradle dùng classes directory?
+### 8.1. Why does Gradle use the classes directory?
 
-Trong multi-project build, Gradle biết project producer đang compile classes. Nó có thể nối output của `compileJava` trực tiếp vào classpath của consumer để tránh tạo và giải nén JAR không cần thiết khi compile. Kết quả **vẫn phải tuân theo task dependencies/producer outputs**; không có chuyện consumer tự đoán ngẫu nhiên đường dẫn `build/classes` rồi đọc trước khi producer compile xong.
+In a multi-project build, Gradle knows the producer project is compiling classes. It can wire `compileJava` outputs directly onto the consumer's classpath to skip building and unpacking an unnecessary JAR during compilation. This **still respects task dependencies and producer outputs**; the consumer never randomly guesses `build/classes` paths and reads them before the producer finishes compiling.
 
-### 8.2. Primary variant nào có artifacts giống nhau?
+### 8.2. Which primary variants share the same artifacts?
 
-`apiElements` và `runtimeElements` trong Java Library plugin thường công bố **cùng một main JAR**. Sự khác nhau đáng kể nằm ở Usage và transitive dependencies. Khi xem `:engine:outgoingVariants`, có thể cả hai phần đều liệt kê `engine-1.0.jar`; đây là hành vi đúng. Muốn phân biệt hãy nhìn **attributes và dependencies**, không chỉ tên artifact.
+`apiElements` and `runtimeElements` in the Java Library plugin usually publish **the same main JAR**. The significant difference lies in Usage and transitive dependencies. When inspecting `:engine:outgoingVariants`, both sections may list `engine-1.0.jar`; that is expected behavior. To tell them apart, look at **attributes and dependencies**, not just the artifact name.
 
-### 8.3. Primary/secondary không phải tên bắt buộc của mọi plugin
+### 8.3. Primary/secondary names are not mandatory across all plugins
 
-Plugin Android/Kotlin Multiplatform/Native có nhiều variants và attributes khác nhau. Một Gradle module từ Maven POM không nhất thiết có cấu trúc outgoing variants giống một **local Java project component**. Đừng ép mọi ecosystem phải có `apiElements`/`runtimeElements` đúng tên đó.
+Android, Kotlin Multiplatform, and Native plugins have many different variants and attributes. A Gradle module resolved from a Maven POM does not necessarily have the same outgoing variant structure as a **local Java project component**. Do not expect every ecosystem to have `apiElements`/`runtimeElements` with those exact names.
 
-## 9. `sourcesElements` và `javadocElements` là documentation variants
+## 9. `sourcesElements` and `javadocElements` Are Documentation Variants
 
-Với Java plugin hỗ trợ:
+With Java plugin support:
 
 ~~~groovy
 plugins {
@@ -607,60 +607,60 @@ java {
 }
 ~~~
 
-Đây là **snippet chạy trong một Java Library project** có source code hợp lệ. Nó đăng ký việc tạo:
-- **Sources JAR**: chứa source code để IDE/documentation tooling khai thác.
-- **Javadoc JAR**: chứa tài liệu Javadoc được sinh.
+This is a **snippet running inside a Java Library project** with valid source code. It registers creation of:
+- **Sources JAR**: contains source code for IDEs and documentation tooling.
+- **Javadoc JAR**: contains generated Javadoc documentation.
 
-Gradle công bố documentation variants tương ứng, thường có:
+Gradle publishes corresponding documentation variants, typically having:
 
 | Variant | Category | Docs type | Artifact |
 | --- | --- | --- | --- |
 | `sourcesElements` | `documentation` | `sources` | `*-sources.jar` |
 | `javadocElements` | `documentation` | `javadoc` | `*-javadoc.jar` |
 
-**Không nhầm**:
-- `sourcesElements` không phải dependency scope để app compile Java source thay cho compiled classes.
-- `javadocElements` không phải runtime variant, không chứa runtime dependencies của app.
-- Không nên thêm `implementation files('engine-sources.jar')` để có docs variant. Tooling/IDE hoặc artifact view có thể yêu cầu documentation attributes phù hợp.
-- Chúng khác với **`mainSourceElements`** nếu Gradle report hiển thị variant/category `verification` cho source dirs; nguồn verification phục vụ mục đích khác và không đồng nghĩa sources JAR publication.
+**Do not confuse them**:
+- `sourcesElements` is not a dependency scope for the app to compile Java sources instead of compiled classes.
+- `javadocElements` is not a runtime variant and does not contain the app's runtime dependencies.
+- Do not add `implementation files('engine-sources.jar')` to obtain docs variants. Tooling/IDEs or artifact views can request the appropriate documentation attributes.
+- They differ from **`mainSourceElements`** if a Gradle report shows a `verification`-category variant for source directories; verification sources serve a different purpose and are not equivalent to a sources JAR publication.
 
-### 9.1. Khi nào tạo docs variants?
+### 9.1. When should docs variants be created?
 
-Nếu bạn publish library hoặc cần IDE/consumer tải source/Javadoc, bật `withSourcesJar()` và `withJavadocJar()` có ích. Với một app nội bộ không publish, không phải lúc nào cũng cần tạo các JAR bổ sung. **Sources/Javadoc metadata** được Gradle Module Metadata hỗ trợ chi tiết; Maven POM/classifiers có thể biểu đạt artifact tài liệu theo cơ chế khác.
+If you publish a library or need IDEs/consumers to download sources/Javadoc, enabling `withSourcesJar()` and `withJavadocJar()` is useful. For an internal app that is never published, building those extra JARs is not always necessary. **Sources/Javadoc metadata** is richly supported by Gradle Module Metadata; Maven POM/classifiers express documentation artifacts through a different mechanism.
 
-### 9.2. Kiểm chứng artifacts
+### 9.2. Verifying artifacts
 
-Trong project thực hành, chạy:
+In the lab project, run:
 
 ~~~bash
 ./gradlew :engine:sourcesJar :engine:javadocJar
 ~~~
 
-Bạn sẽ có artifacts có tên theo Gradle archive naming như `engine-1.0-sources.jar` và `engine-1.0-javadoc.jar` dưới `engine/build/libs/` (nếu group/version và archive settings giữ nguyên như bài lab). Javadoc generation cần compiler/doc toolchain thích hợp; warnings không đồng nghĩa artifact có API/runtime dependency khác.
+You will get artifacts named per Gradle archive naming such as `engine-1.0-sources.jar` and `engine-1.0-javadoc.jar` under `engine/build/libs/` (assuming group/version and archive settings match the lab). Javadoc generation requires an appropriate compiler/doc toolchain; warnings do not mean the artifact has different API/runtime dependencies.
 
-## 10. `testFixturesApiElements` và `testFixturesRuntimeElements`: tính năng cho tests
+## 10. `testFixturesApiElements` and `testFixturesRuntimeElements`: Features for Tests
 
-### 10.1. Plugin và source set
+### 10.1. Plugin and source set
 
-Plugin `java-test-fixtures` bổ sung source set:
+The `java-test-fixtures` plugin adds the source set:
 
 ~~~text
 src/testFixtures/java/
 src/testFixtures/resources/
 ~~~
 
-Nó cùng các dependency scopes như:
-- `testFixturesApi`: dependency public API của fixtures.
-- `testFixturesImplementation`: dependency implementation của fixtures.
-- `testFixturesRuntimeOnly`: dependency chỉ dùng khi chạy fixtures.
+Along with dependency scopes such as:
+- `testFixturesApi`: public API dependencies of fixtures.
+- `testFixturesImplementation`: implementation dependencies of fixtures.
+- `testFixturesRuntimeOnly`: dependencies used only when running fixtures.
 
-Và outgoing variants:
-- `testFixturesApiElements` — phục vụ consumer compile fixture API.
-- `testFixturesRuntimeElements` — phục vụ consumer chạy code fixtures.
+And outgoing variants:
+- `testFixturesApiElements` — for consumers compiling against the fixture API.
+- `testFixturesRuntimeElements` — for consumers running fixture code.
 
-**Hai fixtures variants không “thay thế” main api/runtime variants**. Đây là một *feature* khác được phân biệt bằng capability, ví dụ `org.example:engine-test-fixtures:1.0`. Default capability main là `org.example:engine:1.0`.
+**The two fixtures variants do not "replace" main api/runtime variants.** They represent another *feature* distinguished by capability, e.g., `org.example:engine-test-fixtures:1.0`. The main default capability is `org.example:engine:1.0`.
 
-### 10.2. Consumer phải yêu cầu feature fixture
+### 10.2. Consumers must request the fixture feature
 
 ~~~groovy
 dependencies {
@@ -669,20 +669,20 @@ dependencies {
 }
 ~~~
 
-Đây là snippet thuộc app có Java plugin và engine có `java-test-fixtures`. Dòng một yêu cầu **main feature**. Dòng hai yêu cầu **test fixtures feature** cho test classpath. Không dùng `implementation testFixtures(project(':engine'))` nếu fixtures chỉ dành cho tests, vì như thế sẽ đưa test-only utilities vào main code.
+This snippet belongs to an app with the Java plugin where engine applies `java-test-fixtures`. Line one requests the **main feature**. Line two requests the **test fixtures feature** for the test classpath. Do not use `implementation testFixtures(project(':engine'))` if fixtures are only for tests, because that puts test-only utilities into main code.
 
-### 10.3. Compile-vs-runtime của fixtures
+### 10.3. Compile vs. runtime of fixtures
 
-Giống main Java library:
-- Fixture **API** cần được công bố cho consumer compile tests.
-- Fixture implementation dependencies không nên làm rò rỉ vào consumer test compile classpath nếu chúng chỉ cần lúc thực thi.
-- Khi test chạy, fixture runtime variant sẽ cung cấp những dependencies cần thiết.
+Just like the main Java library:
+- Fixture **API** needs to be exposed for consumers compiling tests.
+- Fixture implementation dependencies should not leak onto the consumer's test compile classpath if they are only needed at execution time.
+- When tests run, the fixture runtime variant supplies the needed dependencies.
 
-Với external published library, consumer cần metadata mô tả fixture capability. Việc một Maven artifact tình cờ có classifier `test-fixtures` **không** bảo đảm Gradle tự tìm được fixture variant nếu publisher không cung cấp metadata/capability phù hợp.
+For an externally published library, consumers need metadata describing the fixture capability. Merely having a Maven artifact with classifier `test-fixtures` **does not** guarantee Gradle automatically finds the fixture variant if the publisher did not provide appropriate metadata/capabilities.
 
-### 10.4. Khi publish fixtures
+### 10.4. When publishing fixtures
 
-`java-test-fixtures` có thể công bố fixture variants vào Java component publication. Nếu tổ chức không muốn public fixtures, cần cấu hình bỏ qua variants khỏi publication. Ví dụ **chỉ thêm vào build script có java-test-fixtures, java-library và maven-publish**:
+`java-test-fixtures` can publish fixture variants into the Java component publication. If an organization does not want to publish fixtures publicly, configure the publication to skip those variants. Example **to add only to a build script having java-test-fixtures, java-library, and maven-publish**:
 
 ~~~groovy
 components.java.withVariantsFromConfiguration(
@@ -694,13 +694,13 @@ components.java.withVariantsFromConfiguration(
 ) { skip() }
 ~~~
 
-Không cần đoạn này trong bài lab vì bài lab không publish. Việc bỏ publish fixtures **không nhất thiết loại bỏ khả năng tiêu thụ fixtures qua project dependency trong cùng build**; scope của cấu hình publish và project consumption cần phân biệt.
+This snippet is unnecessary in the lab because the lab does not publish. Skipping fixture publication **does not necessarily disable consuming fixtures via project dependencies within the same build**; keep publication configuration and intra-build project consumption distinct.
 
-## 11. Feature variants khác: capability định danh một tính năng tùy chọn
+## 11. Other Feature Variants: Capabilities Identifying Optional Features
 
-Java Library plugin hỗ trợ đăng ký **feature variant** cho tính năng bổ sung. Ví dụ thư viện có module lõi và optional JSON support.
+The Java Library plugin supports registering a **feature variant** for optional functionality. For example, a library has a core module plus optional JSON support.
 
-**Snippet minh họa** trong `build.gradle` của một Java Library project có plugin tương ứng (không phải project lab đầy đủ):
+**Illustrative snippet** in the `build.gradle` of a Java Library project with the appropriate plugin (not the full lab project):
 
 ~~~groovy
 plugins {
@@ -714,11 +714,11 @@ java {
 }
 ~~~
 
-Khi đăng ký feature tên `jsonSupport`, Gradle có thể tạo các scopes `jsonSupportApi`, `jsonSupportImplementation`, `jsonSupportRuntimeOnly` và outgoing `jsonSupportApiElements`, `jsonSupportRuntimeElements`.
+When registering a feature named `jsonSupport`, Gradle creates scopes `jsonSupportApi`, `jsonSupportImplementation`, `jsonSupportRuntimeOnly` and outgoing variants `jsonSupportApiElements`, `jsonSupportRuntimeElements`.
 
-Producer có thể công bố capability riêng theo naming convention, ví dụ `org.example:engine-json-support:1.0` cho component `org.example:engine:1.0`. Consumer phải yêu cầu tính năng ấy qua **capability** (hoặc cơ chế cấp dependency tương ứng), không nên nghĩ rằng tên `jsonSupportRuntimeElements` tự hiện trong mọi app runtime graph.
+The producer publishes a dedicated capability by naming convention, such as `org.example:engine-json-support:1.0` for component `org.example:engine:1.0`. Consumers must request that feature by **capability** (or corresponding dependency helper), rather than expecting `jsonSupportRuntimeElements` to appear automatically in every app runtime graph.
 
-**Snippet consumer**, với giả định producer đã đăng ký feature và group/version như trên:
+**Consumer snippet**, assuming the producer registered the feature and group/version above:
 
 ~~~groovy
 dependencies {
@@ -732,31 +732,31 @@ dependencies {
 }
 ~~~
 
-Đây là **ví dụ tham khảo**; muốn chạy được cần source set `jsonSupport` chứa code/artifact thích hợp và dependencies thực của feature. Không đặt giả định là một dependency chỉ cần `project(':engine')` sẽ tự được thêm mọi optional features.
+This is a **reference example**; to run, it requires a `jsonSupport` source set with appropriate code/artifacts and actual feature dependencies. Do not assume a bare `project(':engine')` dependency automatically includes every optional feature.
 
-### 11.1. Default capability và custom capability
+### 11.1. Default capability vs. custom capability
 
-Thông thường main variants của `org.example:engine:1.0` công bố default capability có identity `org.example:engine:1.0`. Một feature khác có capability `org.example:engine-json-support:1.0`. Nhờ đó consumer có thể chọn main feature và optional feature theo chính sách.
+Normally the main variants of `org.example:engine:1.0` publish a default capability with identity `org.example:engine:1.0`. Another feature has capability `org.example:engine-json-support:1.0`. That allows consumers to select the main feature and optional features according to policy.
 
-**Một số pitfalls:**
-- Hai implementations khác nhau công bố cùng capability có thể gây **capability conflict**; Gradle cần quy tắc lựa chọn phù hợp.
-- Hai variants có cùng attributes và capabilities mà cùng hợp lệ có thể gây ambiguity.
-- Không được coi capability là package Java hay module name viết bằng dấu chấm; nó là **một khả năng được producer công bố**.
-- Khi publish, Gradle Module Metadata giữ thông tin feature/variant phong phú hơn Maven POM truyền thống. Tùy định dạng publication, consumer có thể không giữ được đầy đủ variant selection semantics.
+**Common pitfalls:**
+- Two different implementations publishing the same capability can trigger a **capability conflict**; Gradle needs a proper selection rule.
+- Two variants sharing identical attributes and capabilities that are both valid can cause ambiguity.
+- Do not treat a capability as a Java package or dotted module name; it is **an ability/feature published by the producer**.
+- When publishing, Gradle Module Metadata preserves richer feature/variant info than traditional Maven POMs. Depending on publication format, consumers may not retain full variant selection semantics.
 
-## 12. Maven POM, Gradle Module Metadata và publication
+## 12. Maven POM, Gradle Module Metadata, and Publishing
 
-### 12.1. Project dependency khác published Maven dependency
+### 12.1. Project dependencies differ from published Maven dependencies
 
-Với `project(':engine')`, Gradle đã biết trực tiếp model producer và variants được plugin tạo.
+With `project(':engine')`, Gradle directly knows the producer's model and plugin-created variants.
 
-Với external coordinate `org.example:engine:1.0`, Gradle phải đọc metadata repository. Nếu publisher có **Gradle Module Metadata** (`.module`), consumer có thể biết các variants, attributes, capabilities, dependency constraints và artifacts như producer công bố.
+With an external coordinate `org.example:engine:1.0`, Gradle must read repository metadata. If the publisher provides **Gradle Module Metadata** (`.module`), consumers can see variants, attributes, capabilities, dependency constraints, and artifacts as published by the producer.
 
-Nếu publisher chỉ có **Maven POM**, Gradle có thể **suy ra compile/runtime variants** từ Maven scopes; tên/semantics không nhất thiết trùng chính xác những gì `outgoingVariants` của local producer hiển thị. POM không biểu đạt đầy đủ custom capabilities/feature variants như GMM.
+If the publisher provides only a **Maven POM**, Gradle can **derive compile/runtime variants** from Maven scopes; names and semantics will not necessarily match what a local producer's `outgoingVariants` displays. POMs do not express custom capabilities and feature variants as completely as GMM.
 
 ### 12.2. Maven publishing snippet
 
-Trong `engine/build.gradle`, nếu muốn xuất bản library (không yêu cầu thực hiện trong bài lab), có thể thêm `maven-publish`:
+In `engine/build.gradle`, if you want to publish the library (not required to run in this lab), you can add `maven-publish`:
 
 ~~~groovy
 plugins {
@@ -773,198 +773,198 @@ publishing {
 }
 ~~~
 
-Đây là **snippet minh họa**; khi dùng thực tế còn cần group/version, target repository, credentials, chính sách release và cách publish variants phù hợp. Không chạy upload tới kho production chỉ để thử variant report. Plugin Maven Publish xuất bản metadata/artifacts theo cấu hình; không phải mọi dạng phụ của Java library đều thành một Maven artifact chính khác nhau.
+This is an **illustrative snippet**; real usage also needs group/version, target repository, credentials, release policy, and proper variant publishing setup. Do not run uploads to a production repository just to test variant reports. The Maven Publish plugin publishes metadata/artifacts as configured; not every secondary aspect of a Java library becomes a separate main Maven artifact.
 
-### 12.3. Classifier không đồng nghĩa capability
+### 12.3. Classifier is not capability
 
-Một JAR có classifier `sources`, `javadoc` hoặc `test-fixtures` chỉ là cách đặt tên artifact trong repository. **Variant-aware selection** còn phụ thuộc metadata, category, usage, capabilities và dependency sets. Trong repo chỉ có POM, tên classifier tự nó không truyền đầy đủ mọi quy tắc selection của Gradle.
+A JAR with classifier `sources`, `javadoc`, or `test-fixtures` is merely an artifact naming convention in a repository. **Variant-aware selection** also relies on metadata, category, usage, capabilities, and dependency sets. In a POM-only repository, a classifier name alone does not convey all of Gradle's selection rules.
 
-## 13. Các Java variants ít được nói tới
+## 13. Lesser-Known Java Variants
 
 ### 13.1. `mainSourceElements`
 
-Một số Gradle versions hiển thị **`mainSourceElements`**, với category `verification` và verification type dành cho main sources. Nó có thể chứa các source directories, không phải sources JAR. Đây thường là variant phục vụ công cụ verification và có quy tắc tiêu thụ/publication riêng.
+Some Gradle versions display **`mainSourceElements`**, with category `verification` and a verification type for main sources. It can hold source directories rather than a sources JAR. This variant usually serves verification tooling and has its own consumption and publication rules.
 
-**Phân biệt:**
-- `mainSourceElements`: source directories để verification/tooling theo model plugin.
-- `sourcesElements`: documentation variant, thường đi cùng `*-sources.jar` khi bật `withSourcesJar()`.
+**Distinguish:**
+- `mainSourceElements`: source directories for verification/tooling per the plugin model.
+- `sourcesElements`: documentation variant, usually carrying `*-sources.jar` when `withSourcesJar()` is enabled.
 - `apiElements`: compiled Java API-facing consumption.
 
-Đừng cho rằng mọi variant được in bởi `outgoingVariants` đều sẽ được publish hoặc mọi IDE đều cần chúng. Một số entries có nhãn nội bộ/không publish.
+Do not assume every variant printed by `outgoingVariants` will be published or is needed by every IDE. Some entries are internal or non-publishable.
 
 ### 13.2. `java-platform`
 
-Gradle có Java Platform plugin để công bố dependency constraints/BOM-like platforms. Nó không nhất thiết cung cấp binary JAR như Java Library. **Category=platform** của variant khác **Category=library**; vì vậy consumer thường dùng `platform(...)` khi cần platform constraint, không dùng `implementation '...'` rồi hy vọng nhận class files.
+Gradle provides the Java Platform plugin to publish dependency constraints / BOM-like platforms. It does not necessarily provide a binary JAR like Java Library. A variant's **Category=platform** differs from **Category=library**; therefore consumers typically use `platform(...)` when wanting platform constraints, rather than writing `implementation '...'` and expecting class files.
 
-### 13.3. `testCompileClasspath` và `testRuntimeClasspath`
+### 13.3. `testCompileClasspath` and `testRuntimeClasspath`
 
-Hai resolvable configurations dành cho **test source set** không phải outgoing variants. Chúng kết hợp dependency scopes dành cho test và main theo rules của plugin. Nếu test cần fixtures từ project khác, `testImplementation testFixtures(...)` biểu diễn nhu cầu đó. Không khai dependency của test vào `apiElements` chỉ vì tên có chữ API.
+These two resolvable configurations for the **test source set** are not outgoing variants. They combine test and main dependency scopes according to plugin rules. If tests need fixtures from another project, `testImplementation testFixtures(...)` expresses that request. Do not declare test dependencies in `apiElements` merely because the name contains "API."
 
-### 13.4. Các Gradle plugins khác
+### 13.4. Other Gradle plugins
 
-Android có build type/product flavor variants; native ecosystem có OS/architecture; Kotlin Multiplatform có target-specific attributes. Những plugin đó có thể tạo **nhiều** variants và custom capabilities, không bị ràng buộc đúng hai main Java variants. Nguyên tắc chung vẫn là consumer attributes + producer attributes + capabilities + artifact selection.
+Android has build-type and product-flavor variants; the native ecosystem has OS and architecture; Kotlin Multiplatform has target-specific attributes. Those plugins can create **many** variants and custom capabilities rather than being limited to exactly two main Java variants. The general principle remains consumer attributes + producer attributes + capabilities + artifact selection.
 
-## 14. Khi nào chọn API và runtime variant không như mong đợi?
+## 14. When API and Runtime Variant Selection Behaves Unexpectedly
 
 ### 14.1. `No matching variant`
 
-Ví dụ consumer yêu cầu:
+For example, the consumer requests:
 ~~~text
 org.gradle.usage = java-api
 org.gradle.jvm.version = 11
 org.gradle.category = library
 ~~~
 
-Producer chỉ cung cấp variant runtime Java 17 hoặc category không phải library. Không có variant tương thích: Gradle có thể báo `No matching variant` kèm bảng offered/requested attributes.
+The producer only offers a Java 17 runtime variant or a non-library category. No variant is compatible: Gradle reports `No matching variant` along with a table of offered vs. requested attributes.
 
-**Chẩn đoán:** xem `:producer:outgoingVariants`, `:consumer:resolvableConfigurations`, toolchain/target JVM. Sửa attributes/plugin/configuration thật, không sửa ngẫu nhiên dependency name.
+**Diagnosis:** inspect `:producer:outgoingVariants`, `:consumer:resolvableConfigurations`, and JVM toolchains/targets. Fix real attributes, plugins, or configurations rather than tweaking dependency names randomly.
 
-### 14.2. `runtimeElements` có helper nhưng `apiElements` không có
+### 14.2. `runtimeElements` has helper, while `apiElements` does not
 
-Đây **có thể là đúng thiết kế**. Nếu helper không xuất hiện trong public API, engine nên dùng `implementation`. Khi app code cố import helper, compile fail là tín hiệu compile boundary đang được bảo vệ. Nếu helper thực sự là public API, cân nhắc `api` có căn cứ.
+This **can be intentional by design**. If helper does not appear in the public API, engine should use `implementation`. When app code tries to import helper, a compile failure signals that the compile boundary is being protected. If helper really belongs in the public API, consider `api` with proper justification.
 
-### 14.3. Report có JAR nhưng task compile không chạy `jar`
+### 14.3. Report lists a JAR, yet compile does not run the `jar` task
 
-Đó có thể là vì consumer chọn secondary **classes** artifact set thay vì JAR. Sơ đồ graph selection không phải kế hoạch task execution đầy đủ. Dùng `--info` và task graph để xem Gradle đang tiêu thụ output nào; không vội thêm `dependsOn jar` thủ công.
+This can happen because the consumer selected the secondary **classes** artifact set instead of the JAR. The graph selection diagram is not the full task execution plan. Use `--info` and the task graph to see which output Gradle consumes; do not rush to add manual `dependsOn jar`.
 
-### 14.4. Fixtures không được tìm thấy từ external module
+### 14.4. Fixtures cannot be found from an external module
 
-Có thể publisher không công bố capability/Gradle Module Metadata hỗ trợ fixtures, hoặc thiếu artifact. Kiểm tra:
-- Producer có áp `java-test-fixtures` không?
-- Publication có xuất fixtures variants không?
-- Consumer dùng `testFixtures('group:module:version')` hoặc `testFixtures(project(':module'))` đúng chưa?
-- Repo có `.module`/metadata phù hợp không?
-- Version/capability có khớp không?
+The publisher may not have published the capability or Gradle Module Metadata supporting fixtures, or the artifact is missing. Check:
+- Does the producer apply `java-test-fixtures`?
+- Does the publication include the fixtures variants?
+- Did the consumer write `testFixtures('group:module:version')` or `testFixtures(project(':module'))` properly?
+- Does the repo have matching `.module`/metadata?
+- Do version and capability match?
 
-**Không sửa bằng cách thêm main JAR vào testImplementation rồi mong nó tự chứa classes của fixtures.**
+**Do not fix this by adding the main JAR to testImplementation and hoping it contains fixture classes.**
 
-### 14.5. `sourcesElements` không xuất hiện
+### 14.5. `sourcesElements` does not appear
 
-Có thể build chưa bật `withSourcesJar()`, Java plugin/version không hỗ trợ hoặc bạn đang xem sai project. Kiểm tra script/plugin và `outgoingVariants --all` nếu phiên bản hỗ trợ; không phải mọi project bắt buộc có sources/Javadoc variants.
+The build may not have enabled `withSourcesJar()`, the Java plugin/version may not support it, or you may be inspecting the wrong project. Check scripts/plugins and `outgoingVariants --all` if supported by your version; not every project is required to have sources/Javadoc variants.
 
-### 14.6. Gradle download nhiều JAR dù main class chỉ dùng ít lớp
+### 14.6. Gradle downloads many JARs even though Main uses few classes
 
-Runtime graph có thể bao gồm transitive dependencies do `runtimeElements` công bố. Gradle resolve theo dependencies/variants của component, không phân tích tất cả bytecode rồi tự loại mọi thư viện không được main class import. Muốn giảm graph, sửa dependency declarations/publishing metadata, không dùng `exclude` vô tội vạ.
+The runtime graph can include transitive dependencies published by `runtimeElements`. Gradle resolves according to component dependencies and variants—it does not analyze all bytecode and strip unused libraries from the graph. To trim the graph, fix dependency declarations or publishing metadata rather than scattering `exclude` everywhere.
 
-## 15. Công cụ quan sát variant và capability
+## 15. Tools for Inspecting Variants and Capabilities
 
-| Lệnh | Góc nhìn | Mục đích |
+| Command | Perspective | Purpose |
 | --- | --- | --- |
-| `./gradlew :engine:outgoingVariants` | Producer | Liệt kê variants, attributes, capabilities và artifacts |
-| `./gradlew :engine:outgoingVariants --variant apiElements` | Producer | Nhìn kỹ contract của main API |
-| `./gradlew :engine:outgoingVariants --variant runtimeElements` | Producer | Nhìn main runtime variant |
-| `./gradlew :engine:outgoingVariants --variant testFixturesRuntimeElements` | Producer | Nhìn runtime capability/variant của fixtures |
-| `./gradlew :app:resolvableConfigurations` | Consumer | Xem những resolvable configurations và requested attributes |
-| `./gradlew :app:dependencies --configuration compileClasspath` | Consumer | Xem compile dependency graph |
-| `./gradlew :app:dependencies --configuration runtimeClasspath` | Consumer | Xem runtime graph |
-| `./gradlew :app:dependencyInsight --configuration compileClasspath --dependency engine --all-variants` | Consumer | Xem selection reasons/variant information khi được hỗ trợ |
-| `./gradlew :app:compileJava --info` | Execution | Xem task/compile behavior |
-| `./gradlew :app:run --quiet` | Runtime | Kiểm tra chương trình thực chạy |
+| `./gradlew :engine:outgoingVariants` | Producer | List variants, attributes, capabilities, and artifacts |
+| `./gradlew :engine:outgoingVariants --variant apiElements` | Producer | Inspect the main API contract closely |
+| `./gradlew :engine:outgoingVariants --variant runtimeElements` | Producer | Inspect the main runtime variant |
+| `./gradlew :engine:outgoingVariants --variant testFixturesRuntimeElements` | Producer | Inspect the fixtures runtime capability/variant |
+| `./gradlew :app:resolvableConfigurations` | Consumer | View resolvable configurations and requested attributes |
+| `./gradlew :app:dependencies --configuration compileClasspath` | Consumer | View compile dependency graph |
+| `./gradlew :app:dependencies --configuration runtimeClasspath` | Consumer | View runtime graph |
+| `./gradlew :app:dependencyInsight --configuration compileClasspath --dependency engine --all-variants` | Consumer | View selection reasons and variant details where supported |
+| `./gradlew :app:compileJava --info` | Execution | Inspect task/compile behavior |
+| `./gradlew :app:run --quiet` | Runtime | Verify actual program execution |
 
-**Quy trình điều tra ngắn:** (1) xác định consumer configuration, (2) đọc requested attributes, (3) đọc producer variants và capabilities, (4) đọc dependency graph/selection reason, (5) xác định artifact format/task outputs, (6) kiểm chứng compile/runtime/test.
+**Short investigation workflow:** (1) identify consumer configuration, (2) read requested attributes, (3) read producer variants and capabilities, (4) read dependency graph/selection reasons, (5) determine artifact format/task outputs, (6) verify compile/runtime/tests.
 
-Không dùng `configurations.apiElements.resolve()` như thể `apiElements` là resolvable configuration. Nếu viết Gradle plugin cần đọc programmatically, ưu tiên Gradle `ResolutionResult`/`ArtifactView` trên **resolvable configuration** và các task inputs được nối bằng Provider/FileCollection phù hợp.
+Do not call `configurations.apiElements.resolve()` as if `apiElements` were a resolvable configuration. If writing a Gradle plugin that needs to inspect programmatically, prefer Gradle's `ResolutionResult`/`ArtifactView` on a **resolvable configuration** and task inputs wired via Provider/FileCollection.
 
-## 16. Bảng so sánh cuối cùng
+## 16. Final Comparison Table
 
-| Variant / cấu hình | Vai trò | Usage/Category điển hình | Consumer dùng khi |
+| Variant / configuration | Role | Typical Usage/Category | When consumer uses it |
 | --- | --- | --- | --- |
-| `apiElements` | Outgoing/consumable, **main feature** | `java-api` / `library` | Biên dịch chống lại public API |
-| `runtimeElements` | Outgoing/consumable, **main feature** | `java-runtime` / `library` | Chạy thư viện |
-| `sourcesElements` | Outgoing documentation variant | `documentation`, `docstype=sources` | Tải source JAR để xem mã |
-| `javadocElements` | Outgoing documentation variant | `documentation`, `docstype=javadoc` | Tải Javadoc |
-| `testFixturesApiElements` | Outgoing fixture feature | `java-api` / `library`, capability fixtures | Compile tests sử dụng fixture API |
-| `testFixturesRuntimeElements` | Outgoing fixture feature | `java-runtime` / `library`, capability fixtures | Runtime tests sử dụng fixtures |
-| `jsonSupportApiElements` (ví dụ) | Outgoing optional feature | `java-api` / `library`, custom capability | Compile với optional feature |
-| `jsonSupportRuntimeElements` (ví dụ) | Outgoing optional feature | `java-runtime` / `library`, custom capability | Chạy optional feature |
-| Secondary `classes` / `resources` | **Artifact set** của main variant | Library elements `classes` / `resources` | Lấy class/resource directories thay vì JAR |
-| `mainSourceElements` (nếu có) | Verification/internal-oriented variant | `verification` | Công cụ kiểm chứng cần source directories |
-| `compileClasspath` | Incoming/resolvable | Thường `java-api` / `library` | Consumer cần files để compile |
-| `runtimeClasspath` | Incoming/resolvable | Thường `java-runtime` / `library` | Consumer cần files để chạy |
-| `api` / `implementation` | Declarable dependency scopes | Không phải outgoing variants | Producer khai rõ API vs nội bộ |
+| `apiElements` | Outgoing/consumable, **main feature** | `java-api` / `library` | Compiling against the public API |
+| `runtimeElements` | Outgoing/consumable, **main feature** | `java-runtime` / `library` | Running the library |
+| `sourcesElements` | Outgoing documentation variant | `documentation`, `docstype=sources` | Downloading source JAR to view code |
+| `javadocElements` | Outgoing documentation variant | `documentation`, `docstype=javadoc` | Downloading Javadoc |
+| `testFixturesApiElements` | Outgoing fixture feature | `java-api` / `library`, fixtures capability | Compiling tests using fixture API |
+| `testFixturesRuntimeElements` | Outgoing fixture feature | `java-runtime` / `library`, fixtures capability | Running tests using fixtures |
+| `jsonSupportApiElements` (example) | Outgoing optional feature | `java-api` / `library`, custom capability | Compiling with optional feature |
+| `jsonSupportRuntimeElements` (example) | Outgoing optional feature | `java-runtime` / `library`, custom capability | Running optional feature |
+| Secondary `classes` / `resources` | **Artifact set** of main variant | Library elements `classes` / `resources` | Receiving class/resource directories instead of JAR |
+| `mainSourceElements` (if present) | Verification/internal-oriented variant | `verification` | Verification tools needing source directories |
+| `compileClasspath` | Incoming/resolvable | Typically `java-api` / `library` | Consumer needing files to compile |
+| `runtimeClasspath` | Incoming/resolvable | Typically `java-runtime` / `library` | Consumer needing files to run |
+| `api` / `implementation` | Declarable dependency scopes | Not outgoing variants | Producer distinguishing API vs. internal |
 
-**Ba quy tắc không được nhầm:**
-1. `apiElements`/`runtimeElements` **không phải** hai file JAR bắt buộc khác nhau.
-2. `api`/`implementation` **không phải** các variants consumer chọn; chúng là dependency scopes của producer.
-3. `classes`/`resources` **không phải** một feature khác có capability riêng, mà thường là artifact sets phụ của một variant.
+**Three rules never to confuse:**
+1. `apiElements` and `runtimeElements` **are not** necessarily two different JAR files.
+2. `api` and `implementation` **are not** variants selected by consumers; they are producer dependency scopes.
+3. `classes` and `resources` **are not** separate features with their own capabilities, but usually secondary artifact sets of a variant.
 
-## 17. Bài tập có đáp án
+## 17. Exercises with Answers
 
-### Bài 1 — Ai cần thấy helper?
+### Exercise 1 — Who needs to see helper?
 
-`:engine` có `api project(':contract')` và `implementation project(':helper')`. `:app` khai `implementation project(':engine')`. Có `:helper` trên `:app:compileClasspath` không?
+`:engine` has `api project(':contract')` and `implementation project(':helper')`. `:app` declares `implementation project(':engine')`. Is `:helper` on `:app:compileClasspath`?
 
-**Đáp án:** Thông thường **không**. Consumer compile chọn engine `apiElements`, không tự nhận implementation-only helper. Runtime graph của app sẽ có helper vì engine cần nó để chạy.
+**Answer:** Usually **no**. Consumer compilation selects engine's `apiElements` and does not automatically receive implementation-only `helper`. The app's runtime graph includes `helper` because engine needs it to run.
 
-### Bài 2 — Tại sao API compile khác runtime?
+### Exercise 2 — Why does compile API differ from runtime?
 
-Hai outgoing variants cùng công bố `engine-1.0.jar`, vậy chúng có giống hệt nhau không?
+Both outgoing variants publish `engine-1.0.jar`, so are they identical?
 
-**Đáp án:** Không. `org.gradle.usage` và transitive dependency sets có thể khác. File JAR giống không có nghĩa variant contract giống.
+**Answer:** No. `org.gradle.usage` and transitive dependency sets can differ. Sharing the same JAR file does not mean the variant contracts are identical.
 
-### Bài 3 — Không cần tạo JAR lúc compile?
+### Exercise 3 — No JAR built during compilation?
 
-`:app:compileJava` hoàn thành khi engine đã compile classes, nhưng chưa thấy `:engine:jar` thực thi. Điều đó có trái với `apiElements` không?
+`:app:compileJava` finishes once engine has compiled classes, without seeing `:engine:jar` run. Does that contradict `apiElements`?
 
-**Đáp án:** Không. Artifact selection có thể dùng **secondary classes directory** của Java API variant. Graph vẫn có cùng dependency semantics.
+**Answer:** No. Artifact selection can use the **secondary classes directory** of the Java API variant. The graph still keeps the same dependency semantics.
 
-### Bài 4 — Nguồn docs
+### Exercise 4 — Docs sources
 
-Bật `java.withSourcesJar()` làm `sourcesElements` thay thế `apiElements` không?
+Does enabling `java.withSourcesJar()` make `sourcesElements` replace `apiElements`?
 
-**Đáp án:** Không. Nó thêm documentation variant để tooling tải sources JAR; consumer biên dịch bình thường vẫn chọn Java API-facing variant.
+**Answer:** No. It adds a documentation variant so tooling can fetch the sources JAR; normal consumer compilation still selects the Java API-facing variant.
 
-### Bài 5 — Test fixtures
+### Exercise 5 — Test fixtures
 
-Vì sao `testImplementation testFixtures(project(':engine'))` khác `testImplementation project(':engine')`?
+Why is `testImplementation testFixtures(project(':engine'))` different from `testImplementation project(':engine')`?
 
-**Đáp án:** Dòng đầu yêu cầu fixtures **capability**, chọn test-fixtures variants. Dòng sau yêu cầu main capability của engine; main library JAR không bắt buộc chứa fixture classes.
+**Answer:** The first requests the fixtures **capability**, selecting test-fixtures variants. The second requests engine's main capability; the main library JAR does not necessarily contain fixture classes.
 
-### Bài 6 — Tính tương thích JVM
+### Exercise 6 — JVM compatibility
 
-Consumer Java 11 yêu cầu library producer Java 17. Lỗi có thể xảy ra ở tầng nào?
+A Java 11 consumer requests a Java 17 producer library. At which layer can the error occur?
 
-**Đáp án:** **Variant compatibility/attribute matching** theo JVM target. Không nhất thiết phải đến bước Java compiler mới báo lỗi.
+**Answer:** **Variant compatibility / attribute matching** on the JVM target. It does not necessarily wait until the Java compiler runs to fail.
 
-### Bài 7 — Thực hành
+### Exercise 7 — Hands-on
 
-Trong project phần 7:
-1. Chạy `:app:run` và ghi dòng stdout.
-2. Chạy `:app:dependencies --configuration compileClasspath`; chỉ ra vì sao có contract nhưng không có helper.
-3. Chạy cùng lệnh cho runtimeClasspath; chỉ ra helper được kéo vào từ variant nào.
-4. Chạy `:engine:outgoingVariants`; tìm `apiElements`, `runtimeElements`, `sourcesElements`, `javadocElements` và fixtures.
-5. Chạy `:app:compileTestJava`, xác nhận `FixtureProbe` compile khi có `testImplementation testFixtures(...)`.
-6. Bỏ tạm testFixtures dependency, chạy lại compileTestJava; quan sát lỗi thiếu `GreetingFixture` rồi khôi phục dependency.
-7. Đổi engine `api project(':contract')` thành `implementation`; quan sát app compile và giải thích API boundary.
+In the section 7 project:
+1. Run `:app:run` and record the stdout line.
+2. Run `:app:dependencies --configuration compileClasspath`; explain why `contract` appears without `helper`.
+3. Run the same command for `runtimeClasspath`; identify which variant pulls in `helper`.
+4. Run `:engine:outgoingVariants`; locate `apiElements`, `runtimeElements`, `sourcesElements`, `javadocElements`, and fixtures.
+5. Run `:app:compileTestJava` and verify `FixtureProbe` compiles when `testImplementation testFixtures(...)` is present.
+6. Temporarily remove the `testFixtures` dependency, re-run `compileTestJava`, observe the missing `GreetingFixture` error, then restore the dependency.
+7. Change engine's `api project(':contract')` to `implementation`, observe app compilation, and explain the API boundary.
 
-### Bài 8 — Custom feature
+### Exercise 8 — Custom feature
 
-Một library có JSON support optional. Chỉ khai `implementation project(':engine')` đã có feature JSON chưa?
+A library has optional JSON support. Does declaring only `implementation project(':engine')` give you the JSON feature?
 
-**Đáp án:** Không mặc nhiên. Nếu JSON support được mô hình bằng **feature capability** riêng, consumer phải yêu cầu capability ấy và Gradle phải có variant tương thích.
+**Answer:** Not by default. If JSON support is modeled with a dedicated **feature capability**, the consumer must request that capability and Gradle must find a compatible variant.
 
-### Bài 9 — Publication
+### Exercise 9 — Publishing
 
-Repository chỉ có Maven POM và classifier `test-fixtures`. Có thể luôn viết `testFixtures('g:n:v')` thành công không?
+A repository contains only a Maven POM and a `test-fixtures` classifier JAR. Will writing `testFixtures('g:n:v')` always succeed?
 
-**Đáp án:** Không. Cần metadata/capability tương ứng để Gradle nhận diện variant; artifact classifier đơn lẻ không biểu đạt đầy đủ model.
+**Answer:** No. Corresponding metadata/capabilities are needed for Gradle to recognize the variant; a bare artifact classifier does not express the full model.
 
-### Bài 10 — Chuẩn đoán nhanh
+### Exercise 10 — Quick diagnosis
 
-Gradle báo `No matching variant` dù JAR của module tồn tại. Tại sao vẫn có thể lỗi?
+Gradle reports `No matching variant` even though the module's JAR exists. Why can it still fail?
 
-**Đáp án:** Artifact tồn tại không chứng minh có variant với **Usage, Category, JVM version, LibraryElements, Capability** phù hợp. Cần xem requested/offered attributes trước khi thay repository hay version.
+**Answer:** The existence of an artifact does not prove a variant exists with matching **Usage, Category, JVM version, LibraryElements, and Capability**. Inspect requested vs. offered attributes before changing repositories or versions.
 
-**Tiêu chí đạt:** Bạn tự giải thích được bốn câu liên tiếp: **consumer yêu cầu attributes gì, producer công bố variants/capabilities gì, Gradle chọn graph variant nào, và artifact set/file nào thực sự đi vào compiler/runtime?**
+**Success criteria:** Can you answer four questions in a row on your own: **which attributes does the consumer request, which variants/capabilities does the producer publish, which graph variant does Gradle select, and which artifact set/file actually enters the compiler/runtime?**
 
-## 18. Tài liệu Gradle chính thức
+## 18. Official Gradle Documentation
 
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`/`implementation`, `apiElements`/`runtimeElements` và cấu hình.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`/`implementation`, `apiElements`/`runtimeElements`, and configuration.
 - [Gradle — Variant Selection and Attribute Matching](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): attributes, compatibility, secondary variants, reports.
 - [Gradle — Variants and Attributes](https://docs.gradle.org/current/userguide/variant_attributes.html): standard attributes, Maven/Gradle variant mapping.
 - [Gradle — How to Create Feature Variants for a Library](https://docs.gradle.org/current/userguide/how_to_create_feature_variants_of_a_library.html): `registerFeature`, capabilities, publishing.
 - [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): `java-test-fixtures`, fixture dependencies/capabilities.
 - [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): configurations, tasks, `withSourcesJar`/`withJavadocJar`.
 - [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`, `dependencyInsight`, variant diagnostics.
-- [Gradle — Variant-aware Artifact Resolution](https://docs.gradle.org/current/userguide/artifact_resolution.html): artifact sets và artifact selection.
-- [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): publication của variants, dependencies, capabilities.
+- [Gradle — Variant-aware Artifact Resolution](https://docs.gradle.org/current/userguide/artifact_resolution.html): artifact sets and artifact selection.
+- [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): publishing variants, dependencies, capabilities.

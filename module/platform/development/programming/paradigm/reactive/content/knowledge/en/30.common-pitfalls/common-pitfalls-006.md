@@ -1,16 +1,16 @@
-# Tác dụng phụ lặp lại do nhiều đăng ký, retry hoặc repeat
+# Repeated Side Effects Caused by Multiple Subscriptions, Retry, or Repeat
 
-Một pipeline reactive mô tả công việc sẽ được thực hiện khi có subscription. Vì vậy, việc viết một biểu thức `Mono` hoặc `Flux` một lần không có nghĩa phần công việc bên trong chỉ chạy một lần. Một nguồn lạnh có thể thực thi lại cho mỗi Subscriber; `retry` tạo subscription mới sau lỗi; `repeat` tạo subscription mới sau khi nguồn hoàn tất. Nếu pipeline chứa thao tác ghi database, trừ tiền, gửi email hoặc gọi API có side effect, các lần đăng ký lại có thể khiến thao tác đó được thực hiện nhiều lần.
+A reactive pipeline describes work that will be performed when subscribed to. Therefore, writing a `Mono` or `Flux` expression once does not mean the work inside runs only once. A cold source can re-execute for each Subscriber; `retry` creates a new subscription after an error; `repeat` creates a new subscription after the source completes. If a pipeline contains database writes, payment charges, email sending, or API calls with side effects, re-subscribing can cause those operations to execute multiple times.
 
-Đây là một lỗi dễ gặp khi chuyển từ tư duy imperative sang reactive. Trong imperative code, một lời gọi phương thức thường thực hiện ngay và người viết có thể nhìn thấy một lần gọi trong luồng điều khiển. Với Reactor, nhiều phương thức chỉ lắp ráp Publisher; công việc bắt đầu khi Publisher được subscribe. Cùng một Publisher có thể được subscribe bởi nhiều nơi hoặc nhiều lần. Muốn thiết kế đúng, cần hiểu rõ assembly, subscription, retry, repeat, vòng đời nguồn hot/cold và tính idempotent của side effect.
+This is an easy mistake to make when shifting from imperative to reactive thinking. In imperative code, a method call typically runs immediately and the author can see a single call in the control flow. With Reactor, many methods merely assemble Publishers; work starts when the Publisher is subscribed. The same Publisher may be subscribed from multiple places or multiple times. Designing safely requires understanding assembly, subscription, retry, repeat, hot/cold source lifecycles, and side-effect idempotency.
 
-Bài học thuộc chương **Lỗi thường gặp** của REACTIVE_PROGRAMMING. Module học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; đồng thời thực hành Mono, Flux, kết hợp operator, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Nội dung tập trung vào cách nhận diện side effect bị lặp, kiểm soát số lần thực thi và bảo vệ nghiệp vụ khi pipeline được đăng ký hoặc chạy lại.
+This lesson belongs to the **Common Pitfalls** chapter of `REACTIVE_PROGRAMMING`. The module teaches reactive thinking via asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. The focus here is identifying duplicated side effects, controlling execution count, and protecting business operations when pipelines are subscribed or re-run.
 
-## Một Publisher có thể được subscribe nhiều lần
+## A Publisher Can Be Subscribed Multiple Times
 
-Reactive Streams tách việc mô tả nguồn dữ liệu khỏi việc tiêu thụ nguồn. Gọi `map`, `filter`, `flatMap` hoặc `retryWhen` thường chỉ tạo một Publisher mới. Khi có Subscriber, quá trình thực thi mới bắt đầu theo semantics của nguồn.
+Reactive Streams separates describing a data source from consuming it. Calling `map`, `filter`, `flatMap`, or `retryWhen` typically only creates a new Publisher. When a Subscriber arrives, execution begins according to the source's semantics.
 
-Với một nguồn lạnh như `Mono.fromCallable`, mỗi subscription thường gọi lại supplier:
+With a cold source such as `Mono.fromCallable`, each subscription typically invokes the supplier again:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,15 +26,15 @@ source.subscribe(value -> System.out.println("second=" + value));
 System.out.println("calls=" + calls.get()); // 2
 ```
 
-Hai lời gọi `subscribe()` tạo hai subscription độc lập. `Mono.fromCallable` thực hiện supplier một lần cho mỗi subscription, nên bộ đếm tăng hai lần. Việc biến `source` thành một biến và tái sử dụng nó không tự biến nguồn lạnh thành nguồn dùng chung.
+Two `subscribe()` calls create two independent subscriptions. `Mono.fromCallable` executes the supplier once per subscription, so the counter increments twice. Storing `source` in a variable and reusing it does not automatically turn a cold source into a shared source.
 
-Đây là hành vi đúng của Publisher lạnh. Nó hữu ích khi mỗi request cần truy vấn dữ liệu mới hoặc mỗi Subscriber cần một phép tính độc lập. Nó trở thành lỗi khi người viết nhầm rằng một thao tác nghiệp vụ chỉ chạy một lần vì biến Publisher chỉ được khai báo một lần.
+This is the intended behavior of a cold Publisher. It is useful when each request needs a fresh data query or each Subscriber needs an independent computation. It becomes a bug when the author mistakenly assumes a business operation runs only once because the Publisher variable was declared only once.
 
-## Phân biệt assembly time và subscription time
+## Distinguishing Assembly Time from Subscription Time
 
-Thời điểm tạo giá trị có ảnh hưởng trực tiếp đến số lần side effect được thực hiện.
+When a value is produced directly affects how many times a side effect executes.
 
-### `Mono.just` đánh giá đối số ngay khi lắp ráp
+### `Mono.just` Evaluates Its Argument Immediately at Assembly Time
 
 ```java
 import reactor.core.publisher.Mono;
@@ -42,11 +42,11 @@ import reactor.core.publisher.Mono;
 Mono<Receipt> receipt = Mono.just(paymentGateway.charge(command));
 ```
 
-Java đánh giá `paymentGateway.charge(command)` trước khi gọi `Mono.just`. Side effect xảy ra ngay tại assembly time, kể cả khi không có Subscriber. Nếu sau đó `receipt` được subscribe nhiều lần, Reactor phát lại cùng giá trị `Receipt` đã tạo; nó không tự gọi `charge` thêm lần nữa.
+Java evaluates `paymentGateway.charge(command)` before calling `Mono.just`. The side effect happens immediately at assembly time, even if there is no Subscriber. If `receipt` is later subscribed to multiple times, Reactor replays the same already-created `Receipt` value; it does not call `charge` again itself.
 
-Điều này có thể tạo ra lỗi nghiêm trọng khác: thao tác thanh toán chạy trước khi pipeline được tiêu thụ, lỗi đồng bộ có thể ném ngay tại chỗ tạo Publisher và lifecycle của thao tác nằm ngoài pipeline. `Mono.just` phù hợp với một giá trị đã có sẵn, bất biến và không cần trì hoãn việc tạo.
+This can cause another serious bug: the payment operation runs before the pipeline is consumed, synchronous exceptions may be thrown right where the Publisher is built, and the operation's lifecycle sits outside the pipeline. `Mono.just` is meant for a value that is already available, immutable, and does not need deferred creation.
 
-### `Mono.fromCallable` thực hiện supplier cho mỗi subscription
+### `Mono.fromCallable` Executes the Supplier for Each Subscription
 
 ```java
 import reactor.core.publisher.Mono;
@@ -57,11 +57,11 @@ Mono<Receipt> receipt = Mono.fromCallable(
 ).subscribeOn(Schedulers.boundedElastic());
 ```
 
-Supplier được gọi khi subscribe. Mỗi subscription có thể thực hiện một lần charge mới. Cách viết này đưa kết quả và exception của lời gọi đồng bộ vào pipeline, nhưng không bảo đảm side effect chỉ xảy ra một lần.
+The supplier is invoked on subscription. Each subscription can execute a new charge. This brings the synchronous call's result and exceptions into the pipeline, but does not guarantee the side effect happens only once.
 
-Nếu callable thực hiện I/O blocking, `fromCallable` chỉ đưa lời gọi vào lifecycle của subscription; nó không tự biến I/O thành non-blocking. Cần cô lập nó trên scheduler phù hợp, chẳng hạn `subscribeOn(Schedulers.boundedElastic())`, đồng thời đặt timeout và giới hạn concurrency theo capacity của dependency. Việc chuyển scheduler cũng không thay đổi semantics retry: mỗi lần resubscribe vẫn có thể gọi callable lại.
+If the callable performs blocking I/O, `fromCallable` only places the call inside the subscription lifecycle; it does not magically make I/O non-blocking. You must isolate it on an appropriate scheduler—such as `subscribeOn(Schedulers.boundedElastic())`—while setting timeouts and concurrency bounds aligned with dependency capacity. Switching schedulers does not alter retry semantics either: each resubscription can still invoke the callable again.
 
-### `Mono.defer` tạo Publisher mới cho mỗi subscription
+### `Mono.defer` Creates a New Publisher for Each Subscription
 
 ```java
 import reactor.core.publisher.Mono;
@@ -71,34 +71,34 @@ Mono<Receipt> receipt = Mono.defer(() ->
 );
 ```
 
-`defer` gọi factory mỗi khi có subscription. Nó hữu ích khi cần tạo Publisher mới dựa trên trạng thái hiện tại, nhưng factory và Publisher con vẫn có thể thực hiện side effect mỗi lần subscribe. `defer` kiểm soát thời điểm tạo Publisher, không phải cơ chế deduplication hoặc idempotency.
+`defer` calls the factory every time a subscription occurs. It is useful when a fresh Publisher must be built from current state, but the factory and inner Publisher can still execute side effects on each subscription. `defer` controls when the Publisher is created; it is not a deduplication or idempotency mechanism.
 
-| Cách tạo | Thời điểm đánh giá | Khi subscribe nhiều lần |
+| Creation Method | Evaluation Timing | On Multiple Subscriptions |
 |---|---|---|
-| `Mono.just(value)` | Ngay khi gọi `just` | Phát lại cùng giá trị đã tạo |
-| `Mono.fromCallable(callable)` | Khi mỗi subscription bắt đầu | Gọi callable lại cho từng subscription |
-| `Mono.defer(factory)` | Gọi factory cho mỗi subscription | Tạo và subscribe Publisher con mới |
-| `Flux.just(values...)` | Đánh giá các đối số trước khi gọi `just` | Phát lại các giá trị đã có |
-| `Flux.defer(factory)` | Gọi factory cho mỗi subscription | Tạo nguồn Flux mới cho mỗi subscription |
+| `Mono.just(value)` | Immediately when `just` is called | Replays the same already-created value |
+| `Mono.fromCallable(callable)` | When each subscription starts | Calls the callable again per subscription |
+| `Mono.defer(factory)` | Calls factory per subscription | Creates and subscribes to a new inner Publisher |
+| `Flux.just(values...)` | Evaluates arguments before calling `just` | Replays existing values |
+| `Flux.defer(factory)` | Calls factory per subscription | Creates a new `Flux` source per subscription |
 
-Không chọn API chỉ dựa trên tên “lazy”. Hãy xác định side effect cần chạy ở thời điểm nào và có được phép chạy lại khi có subscription mới hay không.
+Do not pick an API based solely on the word "lazy." Determine when the side effect should run and whether it is allowed to re-run on new subscriptions.
 
-## Nhiều lời gọi `subscribe()` có thể nhân đôi side effect
+## Multiple `subscribe()` Calls Can Duplicate Side Effects
 
-Một anti-pattern phổ biến là tự subscribe bên trong service rồi trả lại chính Publisher đó:
+A common anti-pattern is subscribing manually inside a service and then returning that same Publisher:
 
 ```java
 Mono<Order> createOrder(CreateOrder command) {
     Mono<Order> result = repository.save(toOrder(command));
 
-    result.subscribe(); // subscription thứ nhất: lưu đơn hàng
-    return result;      // framework có thể subscribe lần thứ hai
+    result.subscribe(); // first subscription: saves the order
+    return result;      // framework may subscribe a second time
 }
 ```
 
-Trong Spring WebFlux, framework subscribe Publisher được controller trả về để ghi response. Subscription thủ công trong service tạo một luồng thực thi tách rời; subscription của framework có thể thực hiện thao tác lưu lần nữa. Lỗi của subscription thủ công cũng không được truyền về caller theo cách thông thường, và caller không còn kiểm soát được cancellation hoặc lifecycle của công việc.
+In Spring WebFlux, the framework subscribes to the Publisher returned by the controller to write the response. The manual subscription inside the service creates a detached execution; the framework's subscription can execute the save operation a second time. Errors from the manual subscription also do not propagate to the caller normally, and the caller loses control over cancellation and job lifecycle.
 
-Hãy trả Publisher để caller kết hợp vào pipeline:
+Return the Publisher so the caller composes it into the pipeline:
 
 ```java
 Mono<Order> createOrder(CreateOrder command) {
@@ -106,7 +106,7 @@ Mono<Order> createOrder(CreateOrder command) {
 }
 ```
 
-Controller có thể tiếp tục kết hợp kết quả:
+The controller can compose the result further:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -121,11 +121,11 @@ Mono<ResponseEntity<OrderView>> create(@RequestBody CreateOrder command) {
 }
 ```
 
-Không gọi `subscribe()` trong controller, service hoặc repository chỉ để “kích hoạt” công việc. Chỉ subscribe trực tiếp ở ranh giới ứng dụng được thiết kế rõ ràng, chẳng hạn một worker quản lý vòng đời subscription hoặc một tác vụ nền độc lập có giám sát, và phải giữ `Disposable`, xử lý lỗi và cancellation.
+Do not call `subscribe()` inside controllers, services, or repositories just to "trigger" work. Subscribe directly only at an explicitly designed application boundary—such as a worker managing subscription lifecycles or a supervised independent background task—and ensure you hold the `Disposable`, handle errors, and manage cancellation.
 
-### `block()` cũng tạo subscription
+### `block()` Also Creates a Subscription
 
-`block()`, `blockOptional()`, `blockFirst()` và `blockLast()` là các thao tác tiêu thụ Publisher theo kiểu đồng bộ. Gọi `block()` hai lần thường tạo hai subscription:
+`block()`, `blockOptional()`, `blockFirst()`, and `blockLast()` are synchronous Publisher consumption operations. Calling `block()` twice typically creates two subscriptions:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -133,14 +133,14 @@ import reactor.core.publisher.Mono;
 Mono<String> result = Mono.fromCallable(this::readAndUpdate);
 
 String first = result.block();
-String second = result.block(); // supplier được gọi lần nữa
+String second = result.block(); // supplier is invoked again
 ```
 
-Ngoài việc chặn thread, cách này có thể lặp side effect. Trong một pipeline reactive, hãy dùng `map`, `flatMap`, `then` hoặc operator phù hợp để kết hợp Publisher. Nếu cần đọc kết quả ở một ranh giới imperative được kiểm soát, xác định rõ việc block có được phép và liệu Publisher có thể được tiêu thụ nhiều lần hay không.
+Besides blocking the thread, this can repeat side effects. Inside a reactive pipeline, use `map`, `flatMap`, `then`, or an appropriate operator to compose Publishers. If reading a result at a controlled imperative boundary is necessary, verify explicitly that blocking is allowed and whether the Publisher can safely be consumed multiple times.
 
-## `retry` là resubscribe, không phải chạy tiếp từ điểm lỗi
+## `retry` Is a Resubscription, Not Resuming from the Point of Failure
 
-Khi một Publisher phát `onError`, `retry` hoặc `retryWhen` có thể subscribe lại vào nguồn upstream. Các operator và side effect nằm phía upstream của retry sẽ được thực thi lại theo subscription mới.
+When a Publisher emits `onError`, `retry` or `retryWhen` can resubscribe to the upstream source. Operators and side effects positioned upstream of `retry` will execute again under the new subscription.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -157,11 +157,11 @@ Mono<String> call = Mono.fromCallable(() -> {
 }).retry(2);
 ```
 
-`retry(2)` cho phép hai lần retry sau lần subscribe đầu tiên, vì vậy supplier có thể chạy tổng cộng ba lần. Nếu supplier gửi email, tạo hóa đơn hoặc trừ tiền trước khi ném lỗi, thao tác có thể đã xảy ra dù client nhận lỗi và Reactor thử lại.
+`retry(2)` allows two retry attempts after the initial subscription, so the supplier can run a total of three times. If the supplier sends an email, creates an invoice, or charges money before throwing an error, the operation may already have occurred even though the client saw an error and Reactor retried.
 
-Retry không biết side effect đã được hệ thống bên ngoài commit hay chưa. Ví dụ, server thanh toán có thể đã trừ tiền nhưng response bị mất trên mạng. Client thấy timeout và retry; nếu endpoint không hỗ trợ idempotency, lần gọi thứ hai có thể trừ tiền thêm lần nữa.
+Retry does not know whether the external system already committed the side effect. For example, a payment server may have charged the card, but the response was lost over the network. The client sees a timeout and retries; if the endpoint does not support idempotency, the second call can charge again.
 
-### Vị trí của side effect so với `retryWhen` rất quan trọng
+### Side-Effect Placement Relative to `retryWhen` Matters
 
 ```java
 import reactor.core.publisher.Flux;
@@ -172,7 +172,7 @@ source
     .retryWhen(retryPolicy);
 ```
 
-`doOnNext` nằm upstream của retry, nên callback có thể chạy ở mỗi attempt. Khi một attempt lỗi sau khi đã phát một số phần tử, những phần tử đó đã được phát ra downstream trước lỗi; retry không thể thu hồi chúng.
+`doOnNext` is upstream of `retry`, so the callback can run on every attempt. When an attempt fails after emitting some elements, those elements have already been emitted downstream before the error; retry cannot retract them.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -182,13 +182,13 @@ source
     .doOnNext(this::observeFinalStream);
 ```
 
-Callback nằm downstream quan sát các phần tử do toàn bộ Publisher sau retry phát ra. Nhưng với `Flux`, nếu attempt đầu đã phát `A`, `B` rồi lỗi, attempt tiếp theo phát lại `A`, `B`, `C`, downstream vẫn có thể nhìn thấy `A`, `B`, `A`, `B`, `C`. Đặt side effect sau retry không tự loại bỏ các phần tử đã phát từ attempt thất bại.
+The callback downstream observes elements emitted by the whole Publisher after retry. Still, with `Flux`, if the first attempt emitted `A`, `B` and then errored, and the next attempt emits `A`, `B`, `C`, downstream can still see `A`, `B`, `A`, `B`, `C`. Placing the side effect after `retry` does not automatically remove elements emitted from failed attempts.
 
-Nếu cần chỉ công bố kết quả khi một lần xử lý hoàn tất, hãy thiết kế nguồn theo đơn vị có thể commit nguyên tử hoặc gom kết quả trước khi phát. Với `Flux` lớn, việc gom toàn bộ có thể không phù hợp bộ nhớ; khi đó cần sequence/version, deduplication hoặc xử lý idempotent theo từng phần tử.
+If results must be published only once processing completes, design the source around atomically committable units or buffer results before emitting. For a large `Flux`, buffering everything may not fit in memory; in that case, use sequence/version numbers, deduplication, or per-element idempotent handling.
 
-## `Flux.retry` có thể phát lại phần tử đã phát trước lỗi
+## `Flux.retry` Can Re-Emit Elements Emitted Before the Error
 
-Khác với một `Mono` thường chỉ phát tối đa một giá trị rồi hoàn tất, `Flux` có thể phát nhiều phần tử rồi mới gặp lỗi. Khi retry, subscription mới bắt đầu lại nguồn. Những phần tử đã phát từ lần thử trước không bị xóa khỏi downstream.
+Unlike a `Mono`, which emits at most one value before completing, a `Flux` can emit multiple elements before encountering an error. On retry, a new subscription restarts the source. Elements already emitted from the prior attempt are not erased from downstream.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -212,19 +212,19 @@ StepVerifier.create(unstable.retry(1))
     .verifyComplete();
 ```
 
-Kết quả có `1, 2` hai lần. Đây không phải lỗi của Reactor: retry thực hiện lại Publisher, còn hai phần tử đầu đã được phát hợp lệ trước khi lỗi xuất hiện. Nếu consumer ghi từng phần tử vào database, các bản ghi có thể bị lặp.
+The result contains `1, 2` twice. This is not a Reactor bug: `retry` re-executes the Publisher, while the first two elements were validly emitted before the error appeared. If a consumer writes each element to a database, records can be duplicated.
 
-Các chiến lược xử lý:
+Mitigation strategies:
 
-- Gắn sequence hoặc event ID ổn định để consumer nhận biết phần tử đã xử lý.
-- Dùng thao tác upsert hoặc unique constraint nếu phù hợp với nghiệp vụ.
-- Lưu checkpoint sau khi xử lý thành công và tiếp tục từ checkpoint thay vì luôn đọc lại từ đầu.
-- Chia nguồn thành batch có ranh giới commit rõ ràng.
-- Chỉ retry phần thao tác có thể lặp an toàn; không retry toàn bộ pipeline nếu một phần đã commit không thể rollback.
+- Attach a stable sequence or event ID so the consumer can recognize already-processed elements.
+- Use upserts or unique constraints where appropriate for the business domain.
+- Save a checkpoint after successful processing and resume from the checkpoint instead of always reading from the start.
+- Split the source into batches with explicit commit boundaries.
+- Retry only operations that can be repeated safely; do not retry the whole pipeline if an already-committed portion cannot be rolled back.
 
-## `repeat` chạy lại nguồn sau khi hoàn tất
+## `repeat` Re-Runs the Source After Completion
 
-`repeat` khác `retry`: retry phản ứng với `onError`, còn repeat phản ứng với `onComplete`. Mỗi lần repeat tạo một subscription mới tới upstream.
+`repeat` differs from `retry`: `retry` reacts to `onError`, whereas `repeat` reacts to `onComplete`. Each repeat creates a new subscription upstream.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -237,9 +237,9 @@ Flux<Integer> polls = Mono.fromCallable(reads::incrementAndGet)
     .repeat(2);
 ```
 
-`repeat(2)` thực hiện hai lần lặp sau lần đầu, nên supplier có thể được gọi ba lần. Đây là cách có thể dùng để poll nguồn đồng bộ, nhưng nếu thao tác đọc có side effect như cập nhật last-access, ghi audit hoặc tiêu thụ message, side effect đó cũng lặp theo.
+`repeat(2)` performs two repeats after the initial run, so the supplier can be called three times. This can be used to poll a synchronous source, but if the read operation has side effects such as updating last-access timestamps, writing audit logs, or consuming messages, those side effects repeat as well.
 
-`repeatWhen` cho phép điều khiển thời điểm lặp bằng một Publisher tín hiệu. Ví dụ poll cách nhau một giây:
+`repeatWhen` lets you control repeat timing using a companion signal Publisher. For example, polling one second apart:
 
 ```java
 import java.time.Duration;
@@ -250,41 +250,41 @@ Flux<Snapshot> snapshots = Mono.defer(snapshotService::readCurrent)
     .repeatWhen(completions -> completions.delayElements(Duration.ofSeconds(1)));
 ```
 
-Publisher trong `repeatWhen` nhận tín hiệu hoàn tất và quyết định khi nào cho phép subscription tiếp theo. Cần có điều kiện dừng, cancellation và giới hạn tài nguyên. Một polling stream vô hạn có thể tiếp tục gọi dependency ngay cả khi không còn client quan tâm nếu vòng đời subscription không được quản lý.
+The companion Publisher in `repeatWhen` receives completion signals and decides when to allow the next subscription. You need a stop condition, cancellation, and resource bounds. An unbounded polling stream can keep calling a dependency even when no client is interested anymore if the subscription lifecycle is unmanaged.
 
-### Phân biệt `retry`, `repeat` và `repeatWhen`
+### Distinguishing `retry`, `repeat`, and `repeatWhen`
 
-| Operator | Kích hoạt khi | Tạo lại subscription? | Trường hợp thường gặp |
+| Operator | Triggered When | Re-Subscribes? | Common Use Case |
 |---|---|---|---|
-| `retry(n)` | Upstream phát `onError` | Có, tối đa n lần retry | Thử lại lỗi tạm thời |
-| `retryWhen(companion)` | Companion cho phép sau lỗi | Có | Backoff, phân loại lỗi, deadline |
-| `repeat(n)` | Upstream phát `onComplete` | Có, tối đa n lần lặp sau lần đầu | Lặp nguồn hữu hạn |
-| `repeatWhen(companion)` | Companion cho phép sau hoàn tất | Có | Polling, vòng đọc tiếp theo |
+| `retry(n)` | Upstream emits `onError` | Yes, up to `n` retries | Retrying transient errors |
+| `retryWhen(companion)` | Companion permits after error | Yes | Backoff, error filtering, deadlines |
+| `repeat(n)` | Upstream emits `onComplete` | Yes, up to `n` repeats after first run | Repeating finite sources |
+| `repeatWhen(companion)` | Companion permits after completion | Yes | Polling, next read cycle |
 
-Không dùng `repeat` để phục hồi lỗi hoặc `retry` để tạo vòng poll sau khi hoàn tất. Chọn operator theo terminal signal cần xử lý.
+Do not use `repeat` for error recovery or `retry` to build a polling loop after completion. Choose the operator based on the terminal signal you want to handle.
 
-## Nguồn hot, cold và chia sẻ side effect
+## Hot vs. Cold Sources and Sharing Side Effects
 
-Nguồn lạnh thường tạo một luồng thực thi cho mỗi subscription. Nguồn nóng có thể phát độc lập với subscription; Subscriber đến muộn chỉ nhận những tín hiệu phát sau khi nó tham gia, tùy loại Publisher. Việc chia sẻ nguồn có thể giảm số lần gọi upstream nhưng thay đổi semantics về thời điểm và subscriber nhận dữ liệu.
+Cold sources typically create an execution flow per subscription. Hot sources can emit independently of subscriptions; late Subscribers only receive signals emitted after they join, depending on Publisher type. Sharing a source can reduce upstream calls, but it alters semantics around timing and which subscribers receive data.
 
-### `cache()` chia sẻ kết quả đã phát
+### `cache()` Shares Emitted Results
 
-Với `Mono`, `cache()` lưu terminal signal và phát lại cho các Subscriber sau:
+For `Mono`, `cache()` stores the terminal signal and replays it for subsequent Subscribers:
 
 ```java
 Mono<Config> config = Mono.fromCallable(configClient::load)
     .cache();
 ```
 
-Trong vòng đời của Publisher đã cache, lần subscription đầu kích hoạt nguồn; các subscription sau nhận lại giá trị hoặc terminal signal đã lưu. Điều này có thể tránh gọi lại dependency, nhưng cũng có thể cache lỗi hoặc trạng thái rỗng. Nếu config thay đổi, giá trị cache có thể cũ; nếu lỗi tạm thời xảy ra ở lần đầu, những Subscriber sau có thể nhận lại lỗi đã cache.
+During the cached Publisher's lifetime, the first subscription triggers the source; subsequent subscriptions receive the cached value or terminal signal instead of invoking the supplier again. This can avoid repeated dependency calls, but it can also cache errors or empty states. If config changes, the cached value may be stale; if a transient error happens on the first attempt, subsequent Subscribers may receive the cached error.
 
-Có thể đặt TTL hoặc chính sách cache theo signal nếu phù hợp với phiên bản Reactor đang dùng. Dù vậy, cache trong bộ nhớ của một instance không thay thế cache phân tán hoặc kho dữ liệu bền vững. Mỗi instance có thể có cache riêng và khởi động lại sẽ mất cache.
+You can set a TTL or per-signal cache policy if supported by your Reactor version. Even so, an in-memory cache on a single instance does not replace a distributed cache or durable store. Each instance has its own cache, and restarts clear it.
 
-Với `Flux.cache()`, Reactor có thể lưu các phần tử đã phát để replay cho subscriber mới. Nếu nguồn vô hạn hoặc phát lượng dữ liệu lớn, cache không giới hạn có thể giữ dữ liệu trong heap mãi. Chỉ dùng khi giới hạn replay, TTL và vòng đời được xác định.
+For `Flux.cache()`, Reactor can retain emitted elements to replay to new subscribers. If the source is infinite or emits large volumes of data, unbounded caching can retain data on the heap forever. Use it only when replay limits, TTL, and lifecycle are explicitly defined.
 
-### `share()` multicast luồng đang phát
+### `share()` Multicasts an Active Stream
 
-`share()` cho phép nhiều Subscriber cùng quan sát một upstream đang được chia sẻ:
+`share()` lets multiple Subscribers observe a single shared upstream:
 
 ```java
 Flux<Event> sharedEvents = eventSource()
@@ -292,25 +292,25 @@ Flux<Event> sharedEvents = eventSource()
     .share();
 ```
 
-Khi có subscriber, upstream được kết nối theo semantics của `share`/refCount. Các subscriber đang cùng tham gia có thể nhận cùng sự kiện; subscriber đến muộn không tự nhận lịch sử đã phát. Khi tất cả subscriber hủy, upstream có thể bị ngắt; subscription mới sau đó có thể tạo một lần kết nối upstream mới. Do đó, side effect ở nguồn vẫn có thể lặp theo vòng đời kết nối.
+When subscribers are present, upstream is connected according to `share`/refCount semantics. Co-active subscribers can receive the same events; late subscribers do not automatically receive past history. When all subscribers cancel, upstream may be disconnected; a subsequent subscription can trigger a new upstream connection. Hence, side effects at the source can still repeat across connection lifecycles.
 
-`share()` không phải cơ chế đảm bảo exactly-once và không phải event store. Nếu cần replay, lưu event bền vững hoặc chọn cơ chế replay có giới hạn. Nếu side effect phải chạy một lần trên toàn hệ thống, cần một cơ chế phối hợp bền vững và idempotency; không dựa vào một instance `Flux` được chia sẻ trong bộ nhớ.
+`share()` is neither an exactly-once guarantee nor an event store. If replay is needed, persist events durably or pick a bounded replay mechanism. If a side effect must execute once system-wide, you need durable coordination and idempotency; do not rely on a shared in-memory `Flux` instance.
 
-### Chọn giữa cold, cache và share
+### Choosing Between Cold, `cache`, and `share`
 
-| Nhu cầu | Cách thường cân nhắc | Rủi ro cần quản lý |
+| Need | Common Option | Risks to Manage |
 |---|---|---|
-| Mỗi request cần truy vấn mới | Nguồn cold | Nhiều subscriber đồng nghĩa nhiều lần gọi upstream |
-| Nhiều subscriber cần cùng một kết quả bất biến trong TTL | `Mono.cache()` | Cache lỗi/rỗng, stale data, cache riêng từng instance |
-| Nhiều client cùng nhận event đang phát | `share()` hoặc sink multicast | Subscriber muộn bỏ lỡ event; upstream có thể kết nối lại |
-| Cần replay event và phục hồi sau restart | Event store hoặc broker bền vững | Cần cursor, retention, deduplication và ordering |
-| Side effect chỉ được commit một lần theo nghiệp vụ | Idempotency/deduplication bền vững | Cần key ổn định và lưu kết quả commit |
+| Each request needs a fresh query | Cold source | Multiple subscribers mean multiple upstream calls |
+| Multiple subscribers need the same immutable result within TTL | `Mono.cache()` | Caching errors/empty, stale data, per-instance cache |
+| Multiple clients receive live events together | `share()` or multicast sink | Late subscribers miss events; upstream may reconnect |
+| Need event replay and recovery across restarts | Event store or durable broker | Requires cursor, retention, deduplication, and ordering |
+| Side effect must commit once per business operation | Durable idempotency/deduplication | Requires stable key and persisted commit outcome |
 
-## Idempotency: bảo vệ nghiệp vụ trước lần gọi lặp
+## Idempotency: Protecting Business Operations Against Repeated Calls
 
-Một thao tác idempotent có thể được thực hiện nhiều lần với cùng định danh yêu cầu mà trạng thái nghiệp vụ cuối cùng vẫn như khi thực hiện một lần. Tính idempotent đặc biệt quan trọng với API thanh toán, tạo đơn, gửi command và consumer nhận message theo at-least-once.
+An idempotent operation can be executed multiple times with the same request identifier while leaving the final business state identical to executing it once. Idempotency is especially important for payment APIs, order creation, command dispatch, and at-least-once message consumers.
 
-Ví dụ, client gửi `POST /payments` kèm `Idempotency-Key`. Server lưu key cùng kết quả xử lý trong một transaction. Nếu request cùng key đến lần nữa, server trả lại kết quả đã lưu thay vì trừ tiền lần nữa.
+For example, a client sends `POST /payments` with an `Idempotency-Key`. The server persists the key alongside the processing outcome in a transaction. If a request with the same key arrives again, the server returns the stored result instead of charging again.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -324,19 +324,19 @@ Mono<PaymentResult> charge(ChargeCommand command, String idempotencyKey) {
 }
 ```
 
-`executeOnce` là abstraction nghiệp vụ có trách nhiệm atomically claim key, kiểm tra payload, thực hiện thao tác và lưu kết quả để lần gọi sau nhận lại cùng kết quả. Đây là API minh họa; implementation thực tế cần unique constraint hoặc cơ chế claim có trạng thái `IN_PROGRESS` để bảo vệ hai request đồng thời cùng key. Transaction và cơ chế phối hợp cần phù hợp với gateway bên ngoài. Nếu gateway hỗ trợ idempotency key, truyền cùng key đó cho gateway để bảo vệ cả ranh giới mạng.
+`executeOnce` is a business abstraction responsible for atomically claiming the key, validating the payload, executing the operation, and storing the result so subsequent calls return the same outcome. This is an illustrative API; a real implementation requires a unique constraint or a claim mechanism with an `IN_PROGRESS` state to guard against two concurrent requests with the same key. The transaction and coordination mechanism must align with the external gateway. If the gateway supports an idempotency key, pass the same key to the gateway to protect across the network boundary as well.
 
-Idempotency key phải đại diện cho một ý định nghiệp vụ cụ thể và được giữ ổn định qua các lần retry. Không tạo UUID mới trong supplier của `Mono.defer` ở mỗi lần subscription, vì mỗi retry sẽ trở thành một yêu cầu mới theo góc nhìn hệ thống đích.
+An idempotency key must represent a specific business intent and remain stable across retries. Never generate a new UUID inside a `Mono.defer` supplier on each subscription, because every retry would appear as a brand-new request to the target system.
 
-### Idempotency key và payload phải nhất quán
+### Idempotency Key and Payload Must Be Consistent
 
-Nếu cùng một key được gửi với payload khác nhau, server cần phát hiện và từ chối xung đột thay vì trả kết quả cũ một cách âm thầm. Có thể lưu hash của payload chuẩn hóa cùng key. Quy định thời gian lưu key phải dài hơn cửa sổ retry/replay có thể xảy ra; xóa key quá sớm có thể khiến message cũ tạo side effect lại.
+If the same key is sent with a different payload, the server must detect and reject the conflict instead of silently returning the old result. You can store a hash of the canonicalized payload alongside the key. Key retention must outlast the possible retry/replay window; deleting keys too early can allow an old message to trigger the side effect again.
 
-Không phải mọi side effect đều có thể trở nên idempotent chỉ bằng một key. Gửi email, gọi hệ thống đối tác hoặc ghi file cần thiết kế deduplication hoặc outbox phù hợp. Nếu dependency không hỗ trợ idempotency, cần xác định cách đối soát trạng thái trước khi retry.
+Not every side effect becomes idempotent simply with a key. Sending emails, calling partner systems, or writing files require suitable deduplication or outbox designs. If a dependency does not support idempotency, determine how to reconcile state before retrying.
 
-## Side effect trong `doOnNext` và `flatMap`
+## Side Effects Inside `doOnNext` and `flatMap`
 
-`doOnNext` phù hợp cho hành động quan sát đồng bộ như metric, log hoặc ghi nhận một tín hiệu. Nó không biến callback thành một tác vụ bất đồng bộ có quản lý lifecycle. Nếu callback gọi API blocking hoặc ghi database đồng bộ, nó có thể chặn thread phát tín hiệu.
+`doOnNext` is suitable for synchronous observation actions like metrics, logging, or recording a signal. It does not turn a callback into a lifecycle-managed asynchronous task. If the callback calls a blocking API or writes to a database synchronously, it can block the signal-emitting thread.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -346,9 +346,9 @@ events()
     .subscribe();
 ```
 
-Đoạn mã có hai vấn đề: `writeBlocking` có thể chặn thread; và subscription thủ công có thể lặp khi phương thức được gọi nhiều lần hoặc Publisher được tiêu thụ ở nơi khác.
+This snippet has two problems: `writeBlocking` can block the thread, and the manual subscription can duplicate if the method is called repeatedly or the Publisher is consumed elsewhere.
 
-Nếu thao tác audit có API reactive, biểu diễn nó thành Publisher:
+If the audit operation has a reactive API, represent it as a Publisher:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -358,29 +358,29 @@ Flux<AuditReceipt> audited = events()
         .map(receipt -> new AuditReceipt(event.id(), receipt.id())));
 ```
 
-`concatMap` tuần tự hóa thao tác lưu theo thứ tự event và đưa lỗi lưu vào pipeline. Nếu cho phép ghi đồng thời, có thể dùng `flatMap` với giới hạn concurrency, nhưng phải bảo đảm thứ tự và capacity phù hợp. Retry ở upstream vẫn có thể gọi lại `save`; database nên có unique key hoặc upsert theo event ID nếu xử lý trùng là không được phép.
+`concatMap` serializes saves in event order and brings save errors into the pipeline. If concurrent writes are allowed, you can use `flatMap` with a concurrency bound, ensuring ordering and capacity are suitable. Upstream retries can still invoke `save` again; the database should have a unique key or upsert by event ID if duplicate processing is disallowed.
 
-Đặt side effect vào `flatMap` giúp nó trở thành một phần của pipeline, nhưng không tự làm nó exactly-once. Khi subscription bị retry hoặc repeat, inner Publisher cũng có thể được gọi lại.
+Placing a side effect inside `flatMap` makes it part of the pipeline, but does not automatically make it exactly-once. When the subscription is retried or repeated, the inner Publisher can still be invoked again.
 
-## Phân biệt retry ở tầng client, service và broker
+## Distinguishing Retries Across Client, Service, and Broker Layers
 
-Một yêu cầu có thể bị lặp ở nhiều tầng cùng lúc:
+A single request can be retried at multiple layers simultaneously:
 
-- Client retry vì timeout không nhận được response.
-- Gateway retry request tới service khác.
-- Service dùng `retryWhen` cho một lời gọi dependency.
-- Broker redeliver message vì consumer không acknowledge.
-- Scheduler chạy lại job sau khi process restart.
+- The client retries because a timeout prevented receiving a response.
+- The gateway retries the request to another service.
+- The service uses `retryWhen` for a dependency call.
+- The broker redelivers a message because the consumer did not acknowledge it.
+- A scheduler re-runs a job after a process restart.
 
-Nếu mỗi tầng đều retry ba lần, tổng số lần gọi dependency có thể lớn hơn nhiều so với dự tính. Cần quy định một ngân sách retry end-to-end, deadline tổng và tầng nào chịu trách nhiệm retry. Không retry cùng một lỗi ở mọi tầng mà không phối hợp.
+If each layer retries three times, the total number of calls to a dependency can be far larger than anticipated. Define an end-to-end retry budget, an overall deadline, and which layer owns retries. Do not retry the same failure independently at every layer without coordination.
 
-Với message broker, at-least-once delivery có nghĩa consumer có thể nhận cùng message nhiều lần. Consumer cần idempotent theo message ID hoặc business key. Một mẫu thường dùng là bảng inbox/deduplication: ghi message ID và thay đổi nghiệp vụ trong cùng transaction; unique constraint ngăn xử lý lặp. Nếu consumer đã commit nhưng acknowledgement bị mất, message được giao lại và lần sau phát hiện ID đã xử lý.
+With message brokers, at-least-once delivery means a consumer can receive the same message multiple times. Consumers must be idempotent by message ID or business key. A common pattern is an inbox/deduplication table: record the message ID and business state change in the same transaction; a unique constraint prevents duplicate processing. If the consumer commits but acknowledgement is lost, the message is redelivered and the next attempt detects that the ID was already processed.
 
-Với workflow nhiều service, Transactional Outbox giúp lưu thay đổi nghiệp vụ và sự kiện cần phát trong cùng transaction local. Publisher có thể phát lại outbox khi lỗi; consumer vẫn cần deduplication. Outbox giải quyết khoảng trống giữa commit database và publish message, không tự bảo đảm mọi side effect downstream chỉ chạy một lần.
+For multi-service workflows, the Transactional Outbox pattern stores business changes and outgoing events in the same local transaction. A publisher can re-emit outbox entries on failure; consumers still need deduplication. Outbox closes the gap between database commit and message publish; it does not by itself guarantee that every downstream side effect runs only once.
 
-## Thiết kế retry có kiểm soát
+## Designing Controlled Retries
 
-Chỉ retry lỗi có khả năng tạm thời, như một số lỗi kết nối hoặc giới hạn tải có thể phục hồi. Retry cần giới hạn số lần, backoff, jitter, deadline và phân loại lỗi:
+Only retry failures likely to be transient, such as certain connection errors or recoverable load limits. Retries need a count limit, backoff, jitter, a deadline, and error filtering:
 
 ```java
 import java.time.Duration;
@@ -391,37 +391,37 @@ Retry policy = Retry.backoff(3, Duration.ofMillis(200))
     .filter(this::isTransientFailure);
 ```
 
-Policy trên cho tối đa ba lần retry sau lần đầu, tăng thời gian chờ và giới hạn backoff tối đa. Trong production, cân nhắc jitter để tránh nhiều client cùng retry tại một thời điểm. Deadline tổng phải tính cả thời gian mỗi attempt và thời gian chờ giữa các attempt.
+This policy permits up to three retries after the initial attempt, increasing wait times up to a maximum backoff. In production, consider jitter to prevent many clients from retrying in lockstep. The total deadline must account for both attempt durations and wait intervals between attempts.
 
-Không retry:
+Do not retry:
 
-- Lỗi validation hoặc dữ liệu đầu vào không hợp lệ.
-- Lỗi xác thực/phân quyền.
-- Xung đột nghiệp vụ cần client đọc trạng thái mới.
-- Thao tác không idempotent khi chưa có cơ chế bảo vệ.
-- Lỗi vĩnh viễn mà retry chỉ làm tăng tải.
+- Validation errors or invalid input data.
+- Authentication or authorization errors.
+- Business conflicts requiring the client to read fresh state.
+- Non-idempotent operations lacking protection mechanisms.
+- Permanent errors where retrying only adds load.
 
-Retry không phải giải pháp cho mọi `onError`. Nếu dependency quá tải, retry nhanh và đồng loạt có thể tạo retry storm. Kết hợp timeout, circuit breaker, bulkhead, rate limit và load shedding để giữ hệ thống trong giới hạn chịu tải.
+Retry is not a cure-all for every `onError`. If a dependency is overloaded, rapid synchronized retries can cause a retry storm. Combine timeouts, circuit breakers, bulkheads, rate limits, and load shedding to keep the system within capacity limits.
 
-## Cancellation không hoàn tác side effect đã xảy ra
+## Cancellation Does Not Undo Already-Committed Side Effects
 
-Khi client hủy subscription, Reactor truyền cancellation upstream theo hợp đồng của Publisher và operator. Điều này giúp dừng công việc chưa cần tiếp tục, nhưng không thể hoàn tác side effect đã commit ở hệ thống bên ngoài.
+When a client cancels a subscription, Reactor propagates cancellation upstream according to the contracts of the Publisher and operators. This stops work that does not need to continue, but it cannot undo side effects already committed in an external system.
 
-Ví dụ, server đã gửi request thanh toán và gateway đã trừ tiền; sau đó client đóng kết nối. Việc hủy subscription có thể khiến ứng dụng không nhận response, nhưng không có nghĩa giao dịch đã được rollback. Nếu client gửi lại request, idempotency key là cần thiết để tránh charge lần hai.
+For example, the server sends a payment request and the gateway charges the card; then the client closes the connection. Cancelling the subscription may stop the application from reading the response, but it does not mean the transaction was rolled back. If the client resends the request, an idempotency key is required to prevent a second charge.
 
-Khi thiết kế side effect:
+When designing side effects:
 
-- Xác định điểm commit và khả năng cancellation của dependency.
-- Không xem cancellation như bằng chứng thao tác chưa xảy ra.
-- Lưu trạng thái trung gian để có thể truy vấn hoặc đối soát kết quả chưa rõ.
-- Dùng idempotency key xuyên suốt các lần thử lại.
-- Đảm bảo cleanup tài nguyên trong `doFinally` hoặc API quản lý resource phù hợp, nhưng không đặt logic rollback giả định vào cleanup nếu side effect đã commit.
+- Identify the commit point and cancellation capabilities of the dependency.
+- Never treat cancellation as proof that the operation did not happen.
+- Persist intermediate state so uncertain outcomes can be queried or reconciled.
+- Carry the idempotency key consistently across retries.
+- Ensure resource cleanup in `doFinally` or an appropriate resource-management API, but do not put assumed rollback logic inside cleanup if the side effect may already have committed.
 
-## Kiểm thử số lần subscription và side effect
+## Testing Subscription Count and Side Effects
 
-Một test tốt nên xác nhận số lần nguồn được subscribe, số lần side effect chạy và dữ liệu downstream quan sát được. Dùng `AtomicInteger` hoặc fake dependency để đếm, tránh gọi dịch vụ thật.
+A good test should assert how many times the source is subscribed, how many times the side effect runs, and what data downstream observes. Use `AtomicInteger` or a fake dependency to count calls rather than hitting real services.
 
-### Kiểm thử nhiều subscriber trên nguồn lạnh
+### Testing Multiple Subscribers on a Cold Source
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -449,9 +449,9 @@ class SubscriptionCountTest {
 }
 ```
 
-Test xác nhận cùng một biến Publisher cold được subscribe hai lần thì supplier chạy hai lần. Nếu yêu cầu nghiệp vụ là một lần thực thi dùng chung, hãy thay semantics bằng cache/share phù hợp hoặc một cơ chế lưu kết quả bền vững; không thay assertion chỉ để test qua.
+The test verifies that subscribing twice to the same cold Publisher variable runs the supplier twice. If the business requirement is a single shared execution, change the semantics with appropriate caching/sharing or durable result persistence; do not change the assertion merely to make the test pass.
 
-### Kiểm thử retry tạo subscription mới
+### Testing That Retry Creates New Subscriptions
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -481,9 +481,9 @@ class RetrySideEffectTest {
 }
 ```
 
-Test này xác nhận lần subscribe đầu cộng hai lần retry, tổng cộng ba lần thực thi supplier. Với retry có backoff, dùng virtual time để xác nhận khoảng chờ mà không phải `Thread.sleep`.
+This test verifies the initial subscription plus two retries, totaling three supplier executions. For retries with backoff, use virtual time to verify wait intervals without `Thread.sleep`.
 
-### Kiểm thử `repeat` sau hoàn tất
+### Testing `repeat` After Completion
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -509,11 +509,11 @@ class RepeatSideEffectTest {
 }
 ```
 
-`repeat(2)` tạo hai lần lặp sau lần đầu, do đó nguồn chạy ba lần. Test này giúp tránh nhầm tham số `2` là tổng số subscription.
+`repeat(2)` performs two repeats after the initial run, so the source executes three times. This test helps avoid mistaking the argument `2` for the total subscription count.
 
-### Kiểm thử side effect chỉ một lần bằng idempotency store giả lập
+### Testing Single Execution with a Simulated Idempotency Store
 
-Với thao tác nghiệp vụ, test nên xác nhận cùng key không tạo thêm charge. Có thể dùng fake store/gateway để mô phỏng việc lưu kết quả:
+For business operations, tests should confirm that the same key does not create an extra charge. You can use a fake store/gateway to simulate persisting outcomes:
 
 ```java
 import java.util.Map;
@@ -537,60 +537,60 @@ final class FakeIdempotentGateway {
 }
 ```
 
-Khi kiểm thử, gọi cùng key nhiều lần và xác nhận receipt giống nhau, `chargeCount()` vẫn bằng một. Với test đồng thời, chạy nhiều request cùng key và xác nhận chỉ một kết quả được tạo. Fake này minh họa semantics; implementation production cần lưu key và kết quả trong storage bền vững với unique constraint hoặc thao tác nguyên tử phù hợp.
+In tests, call with the same key multiple times and verify the receipt is identical while `chargeCount()` remains one. For concurrency tests, execute multiple requests with the same key concurrently and verify only one result is created. This fake illustrates semantics; a production implementation must store keys and results in durable storage with a unique constraint or appropriate atomic claim operation.
 
-### Những tình huống cần có test
+### Scenarios That Should Be Tested
 
-- Cùng một Publisher được subscribe hai lần.
-- Controller và service không tạo subscription thủ công trùng với subscription của framework.
-- Retry sau lỗi trước commit và retry sau khi side effect có thể đã commit.
-- Flux phát một phần tử rồi lỗi, sau đó retry và phát lại prefix.
-- Repeat sau hoàn tất với đúng số lần lặp.
-- Hai subscription đồng thời cùng dùng một idempotency key.
-- Hai key khác nhau không bị gộp thành một giao dịch.
-- Message broker redelivery sau khi consumer commit nhưng chưa acknowledgement.
-- Cancellation xảy ra trước và sau điểm commit.
-- Cache hết TTL hoặc cache một lỗi theo chính sách đã định.
+- The same Publisher subscribed to twice.
+- Controllers and services not creating manual subscriptions duplicating the framework's subscription.
+- Retries after pre-commit errors and retries after a side effect may already have committed.
+- A `Flux` emitting an element before failing, then retrying and re-emitting the prefix.
+- `repeat` after completion with the exact repeat count.
+- Two concurrent subscriptions sharing the same idempotency key.
+- Two distinct keys not being merged into one transaction.
+- Message broker redelivery after consumer commit but before acknowledgement.
+- Cancellation occurring before and after the commit point.
+- Cache TTL expiration or caching an error according to the defined policy.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-**Nghĩ rằng khai báo Publisher một lần thì side effect chỉ chạy một lần.** Nguồn cold thường thực thi cho mỗi subscription. Đếm subscription trong test và xác định vòng đời Publisher.
+**Assuming declaring a Publisher once means the side effect runs only once.** Cold sources normally execute per subscription. Count subscriptions in tests and identify the Publisher's lifecycle.
 
-**Dùng `Mono.just(callWithSideEffect())` để trì hoãn công việc.** Đối số được đánh giá ngay khi lắp ráp. Dùng `fromCallable` hoặc `defer` nếu cần thực hiện khi subscribe, rồi vẫn phải quản lý retry và idempotency.
+**Using `Mono.just(callWithSideEffect())` to defer work.** Its argument is evaluated immediately at assembly time. Use `fromCallable` or `defer` if execution must happen at subscription time, and still manage retries and idempotency.
 
-**Dùng `defer` như cơ chế chống lặp.** `defer` gọi factory mỗi subscription; nó có thể làm side effect lặp dễ hơn nếu factory thực hiện thao tác ghi.
+**Using `defer` as a deduplication mechanism.** `defer` invokes its factory on every subscription; it can actually make side effects repeat more easily if the factory performs writes.
 
-**Tự gọi `subscribe()` trong service.** Tạo subscription tách rời, có thể chạy song song với subscription của caller, làm mất khả năng quản lý lỗi và cancellation.
+**Calling `subscribe()` manually inside a service.** Creates a detached subscription that may run concurrently with the caller's subscription, losing error and cancellation control.
 
-**Gọi `block()` nhiều lần trên cùng Publisher.** Mỗi lần block có thể subscribe lại và thực hiện nguồn cold lần nữa, đồng thời chặn thread.
+**Calling `block()` multiple times on the same Publisher.** Each `block()` can re-subscribe and execute a cold source again, while also blocking the thread.
 
-**Retry một thao tác ghi không idempotent.** Timeout có thể xảy ra sau khi hệ thống đích đã commit. Dùng idempotency key hoặc kiểm tra trạng thái trước khi thử lại.
+**Retrying a non-idempotent write operation.** A timeout can occur after the target system already committed. Use an idempotency key or check state before retrying.
 
-**Cho rằng retry tiếp tục từ phần tử bị lỗi.** Retry resubscribe upstream. Với Flux, phần tử đã phát trước lỗi có thể xuất hiện lại.
+**Assuming retry resumes from the failed element.** Retry resubscribes upstream. With `Flux`, elements emitted before the error can reappear.
 
-**Đặt side effect sau `retryWhen` rồi nghĩ không thể lặp.** Các phần tử đã phát từ attempt lỗi vẫn có thể đi xuống downstream trước khi retry.
+**Placing a side effect after `retryWhen` and assuming it cannot repeat.** Elements emitted from a failed attempt can still travel downstream before retry triggers.
 
-**Dùng repeat mà không có điều kiện dừng.** Polling vô hạn có thể tiếp tục giữ tài nguyên hoặc gọi dependency khi không còn consumer. Quản lý cancellation và vòng đời subscription.
+**Using `repeat` without a stop condition.** Infinite polling can keep holding resources or calling dependencies when no consumer remains. Manage cancellation and subscription lifecycles.
 
-**Dùng `cache()` hoặc `share()` như bảo đảm exactly-once.** Đây là cơ chế chia sẻ trong bộ nhớ với semantics và vòng đời cụ thể; chúng không thay thế idempotency bền vững.
+**Treating `cache()` or `share()` as an exactly-once guarantee.** These are in-memory sharing mechanisms with specific semantics and lifecycles; they do not replace durable idempotency.
 
-**Bỏ qua lỗi của subscription nền.** Subscription thủ công không truyền lỗi về caller như pipeline được trả về. Nếu cần worker nền, quản lý lỗi, metric, cancellation và restart rõ ràng.
+**Ignoring errors on background subscriptions.** Manual subscriptions do not propagate errors to a caller like returned pipelines do. If a background worker is needed, manage errors, metrics, cancellation, and restarts explicitly.
 
-**Retry ở mọi tầng mà không có ngân sách chung.** Client, gateway, Reactor và broker có thể nhân số lần gọi. Phối hợp deadline và chính sách retry end-to-end.
+**Retrying at every layer without a shared budget.** Clients, gateways, Reactor, and brokers can multiply call counts. Coordinate deadlines and retry policies end-to-end.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Vì sao cùng một `Mono.fromCallable` có thể thực thi supplier nhiều lần dù Publisher chỉ được khai báo một lần?
-2. `Mono.just(call())`, `Mono.fromCallable(call)` và `Mono.defer(...)` khác nhau ở thời điểm đánh giá nào?
-3. Vì sao tự gọi `subscribe()` trong service có thể làm thao tác lưu chạy hai lần trong Spring WebFlux?
-4. `block()` có tạo subscription không? Điều gì xảy ra nếu gọi nó hai lần trên một nguồn cold?
-5. `retry(2)` có thể tạo tổng cộng bao nhiêu subscription nếu nguồn luôn lỗi trước khi thành công?
-6. Vì sao `Flux.retry` có thể phát lại các phần tử đã phát trước lỗi?
-7. `repeat(2)` khác `retry(2)` ở terminal signal nào và số lần thực thi ra sao?
-8. `cache()` và `share()` khác nhau thế nào về replay và vòng đời upstream?
-9. Vì sao idempotency key phải ổn định qua các lần retry?
-10. Khi nào cần inbox/deduplication hoặc Transactional Outbox ở ranh giới broker?
-11. Cancellation có hoàn tác được side effect đã commit ở hệ thống bên ngoài không?
-12. Những test nào giúp xác nhận số lần subscription, retry, repeat và side effect thực tế?
+1. Why can the same `Mono.fromCallable` execute its supplier multiple times even though the Publisher was declared only once?
+2. How do `Mono.just(call())`, `Mono.fromCallable(call)`, and `Mono.defer(...)` differ in evaluation timing?
+3. Why can calling `subscribe()` inside a service cause a save operation to run twice in Spring WebFlux?
+4. Does `block()` create a subscription? What happens if you call it twice on a cold source?
+5. How many total subscriptions can `retry(2)` create if the source keeps failing before succeeding?
+6. Why can `Flux.retry` re-emit elements that were already emitted before an error?
+7. How does `repeat(2)` differ from `retry(2)` in terminal signal trigger and execution count?
+8. How do `cache()` and `share()` differ regarding replay and upstream lifecycle?
+9. Why must an idempotency key remain stable across retries?
+10. When are inbox/deduplication or Transactional Outbox needed at the broker boundary?
+11. Does cancellation undo side effects already committed in an external system?
+12. Which tests confirm actual subscription count, retries, repeats, and side effects?
 
-Khi xem mỗi subscription là một lần thực thi tiềm năng, nhận diện retry/repeat như cơ chế tạo subscription mới và bảo vệ thao tác nghiệp vụ bằng idempotency, bạn có thể xây dựng pipeline reactive an toàn hơn. Side effect cần có chủ sở hữu, vòng đời và chính sách lặp rõ ràng; khi đó retry phục hồi lỗi tạm thời mà không biến một yêu cầu thành nhiều giao dịch ngoài ý muốn.
+By treating every subscription as a potential execution, recognizing retry/repeat as mechanisms that create new subscriptions, and protecting business operations with idempotency, you can build safer reactive pipelines. Side effects require clear ownership, lifecycle, and repetition policies; when configured properly, retries recover from transient failures without turning one request into multiple unintended transactions.

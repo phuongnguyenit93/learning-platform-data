@@ -1,51 +1,51 @@
-# Xây dựng lời giải vét cạn làm mốc đối chiếu
+# Building a Brute-Force Solution as a Reference Baseline
 
-Khi gặp một bài toán thuật toán, ta thường muốn tìm ngay cách giải nhanh. Tuy nhiên, trước khi tối ưu, nên có một lời giải **đơn giản, dễ kiểm tra tính đúng đắn** để làm mốc đối chiếu. Lời giải vét cạn (brute force/exhaustive search) là cách phổ biến để tạo ra mốc này: liệt kê có hệ thống các khả năng thuộc miền tìm kiếm, kiểm tra từng khả năng theo đặc tả và trả về kết quả.
+When approaching an algorithmic problem, we naturally want to find a fast solution right away. However, before optimizing, it is wise to have a **simple, easy-to-verify** solution as a reference baseline. A brute-force (exhaustive search) solution is a common way to build this baseline: systematically enumerate candidates in the search domain, check each candidate against the specification, and return the result.
 
-Điểm cốt lõi: **lời giải vét cạn làm chuẩn tham chiếu về kết quả, không nhất thiết làm chuẩn về hiệu năng**. Nó giúp ta phát hiện lời giải tối ưu hóa có trả sai đáp án hay không trên những đầu vào đủ nhỏ để chạy cả hai.
+The core point: **a brute-force solution serves as a reference baseline for correctness, not necessarily for performance**. It helps detect whether an optimized solution returns wrong answers on inputs small enough to run both.
 
-Trong nhóm kiến thức **Mô hình và đặc tả**, thứ tự làm việc nên là:
+In the **Models and Specifications** track, the workflow should be:
 
-**Đặc tả đầu vào/đầu ra → Xác định toàn bộ ứng viên → Kiểm tra tính hợp lệ → Viết lời giải vét cạn → Chứng minh không bỏ sót → Dùng làm mốc kiểm thử → Tối ưu và so sánh.**
+**Input/output specification → Define full candidate set → Validity check → Write brute-force solution → Prove completeness → Use as test oracle → Optimize and compare.**
 
-## 1. “Vét cạn” nghĩa là gì và khi nào dùng làm mốc?
+## 1. What Does "Brute Force" Mean and When Is It Used as a Baseline?
 
-Một bài toán có thể yêu cầu **tồn tại** ứng viên hợp lệ, **đếm** số ứng viên, hoặc **tìm ứng viên tốt nhất** theo tiêu chí tối ưu. Lời giải vét cạn phải bám sát đúng loại yêu cầu:
+A problem may ask for **existence** of a valid candidate, **counting** valid candidates, or **finding the best candidate** under an optimization criterion. The brute-force solution must adhere to the exact requirement type:
 
-- **Bài toán tồn tại:** duyệt lần lượt các ứng viên; gặp một ứng viên hợp lệ có thể trả về true; duyệt hết mà không có thì trả về false.
-- **Bài toán đếm:** duyệt từng ứng viên đúng một lần và tăng bộ đếm cho mỗi ứng viên thỏa điều kiện.
-- **Bài toán tối ưu:** duyệt tất cả ứng viên khả thi, theo dõi giá trị tốt nhất; không được dừng ngay ở ứng viên hợp lệ đầu tiên nếu còn ứng viên tốt hơn.
+- **Existence problem:** iterate candidates one by one; upon finding a valid candidate, return true; after checking all with none found, return false.
+- **Counting problem:** inspect each candidate once and increment a counter for each candidate meeting the condition.
+- **Optimization problem:** inspect all feasible candidates and track the best value; never stop at the first valid candidate when a better one might exist.
 
-Ví dụ điển hình: xét mọi cặp chỉ số, mọi đoạn con, mọi tập con, hoặc mọi thứ tự sắp xếp. Không phải lúc nào vét cạn cũng có dạng hai vòng lặp; số ứng viên có thể là n², 2ⁿ hoặc n! tùy bài toán.
+Typical examples: inspecting all index pairs, all subarrays, all subsets, or all permutations. Brute force does not always look like two nested loops; the candidate count can be n², 2ⁿ, or n! depending on the problem.
 
-**Mốc đối chiếu (reference implementation/oracle):** một chương trình trả về kết quả được tin cậy trên miền đầu vào thử nghiệm. Lời giải vét cạn là ứng viên tốt vì thường ngắn, dễ giải thích và gần đặc tả. Nhưng một chương trình vét cạn **vẫn có thể bị lỗi**, nên cần chứng minh phạm vi bao phủ và kiểm tra nó bằng các trường hợp có đáp án đã biết.
+**Reference baseline (reference implementation / oracle):** a program whose output can be trusted over the test input domain. Brute force is a strong candidate because it is usually short, easy to explain, and close to the specification. Still, a brute-force program **can contain bugs**, so you must prove its coverage and test it against cases with known answers.
 
-## 2. Ví dụ xuyên suốt: có hai phần tử khác vị trí cộng lại bằng target không?
+## 2. Running Example: Do Two Distinct Positions Sum to Target?
 
-Cho mảng số nguyên values và số nguyên target. Hãy xác định có tồn tại **hai chỉ số khác nhau** i, j sao cho values[i] + values[j] = target hay không.
+Given an integer array values and an integer target, determine whether there exist **two distinct indices** i, j such that values[i] + values[j] = target.
 
-| Thành phần đặc tả | Quy ước |
+| Specification Element | Convention |
 | --- | --- |
-| Đầu vào | values là mảng int khác null; target là int |
-| Đầu ra | boolean: true nếu tồn tại hai **vị trí khác nhau** có tổng đúng target, ngược lại false |
-| Miền chỉ số | 0 ≤ i < j < values.length |
-| Mảng rỗng hoặc một phần tử | false, vì chưa đủ hai vị trí |
-| Hai giá trị bằng nhau | Được phép, miễn chúng ở **hai chỉ số khác nhau** |
-| Mảng null | Ném IllegalArgumentException |
-| Tác động phụ | Không thay đổi mảng đầu vào |
-| So sánh tổng | Dùng kiểu long cho phép cộng để tránh tràn số int |
+| Input | values is a non-null int array; target is an int |
+| Output | boolean: true if two **distinct positions** sum to target, otherwise false |
+| Index domain | 0 ≤ i < j < values.length |
+| Empty or single-element array | false, because fewer than two positions exist |
+| Two equal values | Permitted, as long as they sit at **two distinct indices** |
+| Null array | Throw IllegalArgumentException |
+| Side effects | Do not mutate the input array |
+| Sum comparison | Use long for addition to prevent int overflow |
 
-Lấy values = **[4, 1, 7, 3]**, target = **10**. Ta muốn trả về **true** vì cặp ở chỉ số 2 và 3 có tổng 7 + 3 = 10. Cặp chỉ số 0 và 0 không được xét, dù giá trị ở chỉ số đó có thể được dùng trong những bài toán khác.
+Take values = **[4, 1, 7, 3]**, target = **10**. We want **true** because the pair at indices 2 and 3 sums to 7 + 3 = 10. The pair (0, 0) is excluded, even though reusing the same position might be allowed in other problems.
 
-Trước khi viết thuật toán, cần phân biệt rõ **giá trị** và **vị trí**: [5, 5] có hai vị trí chứa 5 nên thỏa target = 10; [5] chỉ có một vị trí nên không thỏa.
+Before coding, clearly separate **value** from **position**: [5, 5] has two positions containing 5 and thus satisfies target = 10; [5] has only one position and does not.
 
-## 3. Chuyển đặc tả thành phép liệt kê ứng viên
+## 3. Turning the Specification into Candidate Enumeration
 
-Với mảng độ dài n, tập ứng viên chính xác là **mọi cặp (i, j) thỏa 0 ≤ i < j < n**. Ta chọn i < j để tránh cặp dùng cùng một vị trí và tránh xét cặp đối xứng (i, j) với (j, i) hai lần.
+For an array of length n, the exact candidate set is **every pair (i, j) satisfying 0 ≤ i < j < n**. We pick i < j to avoid pairing a position with itself and avoid checking symmetric pairs (i, j) and (j, i) twice.
 
-Với [4, 1, 7, 3], toàn bộ ứng viên gồm:
+For [4, 1, 7, 3], all candidates are:
 
-| Cặp chỉ số | Giá trị được cộng | Tổng |
+| Index Pair | Values Added | Sum |
 | --- | --- | ---: |
 | (0, 1) | 4 + 1 | 5 |
 | (0, 2) | 4 + 7 | 11 |
@@ -54,59 +54,59 @@ Với [4, 1, 7, 3], toàn bộ ứng viên gồm:
 | (1, 3) | 1 + 3 | 4 |
 | (2, 3) | 7 + 3 | 10 |
 
-Có 6 cặp, bằng n(n − 1)/2 với n = 4. Vì cặp cuối có tổng bằng target, lời giải trả về true. Với một đầu vào không có cặp phù hợp, ta phải duyệt **hết** các cặp trước khi trả về false.
+There are 6 pairs, equal to n(n − 1)/2 for n = 4. Since the last pair sums to target, the solution returns true. For an input with no matching pair, we must inspect **all** pairs before returning false.
 
-Mô hình tổng quát của phép vét cạn:
+General pattern of brute force:
 
-1. **Sinh ứng viên:** liệt kê những cặp chỉ số hợp lệ.
-2. **Kiểm tra điều kiện:** tính tổng của hai giá trị và so với target.
-3. **Tổng hợp kết quả:** trả true ngay khi tìm thấy; chỉ trả false sau khi duyệt hết mà không tìm thấy.
+1. **Generate candidates:** enumerate valid index pairs.
+2. **Check condition:** compute the sum of the two values and compare to target.
+3. **Aggregate result:** return true immediately when found; return false only after exhausting all pairs without finding one.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 HAS_PAIR_BRUTE_FORCE(values, target):
-    nếu values là null: báo lỗi đầu vào
-    cho i từ 0 đến length(values) - 1:
-        cho j từ i + 1 đến length(values) - 1:
-            sum ← cộng values[i] và values[j] bằng số nguyên đủ rộng
-            nếu sum = target:
-                trả về true
-    trả về false
+    if values is null: report input error
+    for i from 0 to length(values) - 1:
+        for j from i + 1 to length(values) - 1:
+            sum ← add values[i] and values[j] using a wide enough integer type
+            if sum = target:
+                return true
+    return false
 ~~~
 
-Ở đây, “sinh hết ứng viên” không có nghĩa phải tạo và lưu cả danh sách trong bộ nhớ. Hai vòng lặp sinh từng cặp theo nhu cầu.
+Here, "generate all candidates" does not mean allocating and storing an entire list in memory. Two loops generate each pair on demand.
 
-## 4. Chứng minh lời giải vét cạn là mốc đúng
+## 4. Proving the Brute-Force Solution Is a Sound Baseline
 
-Một thuật toán vét cạn dùng để kiểm tra thuật toán khác phải có lập luận đúng đắn của riêng nó.
+A brute-force algorithm used to validate another algorithm needs its own correctness argument.
 
-**Tính hợp lệ (soundness):** nếu trả về true, thuật toán đã thực sự tìm thấy một cặp chỉ số i < j và tổng của hai giá trị bằng target. Vì i < j, cặp dùng hai vị trí khác nhau. Do đó kết quả true luôn có nhân chứng hợp lệ.
+**Soundness:** if it returns true, the algorithm genuinely found an index pair i < j whose values sum to target. Because i < j, the pair uses two distinct positions. Thus a true result always has a valid witness.
 
-**Tính đầy đủ (completeness):** giả sử tồn tại một cặp hợp lệ (p, q) với p < q. Vòng lặp ngoài lần lượt nhận mọi i từ 0 tới n − 1. Khi i = p, vòng lặp trong duyệt mọi j từ p + 1 tới n − 1, nên chắc chắn có lúc j = q. Khi đó phép kiểm tra nhận ra cặp hợp lệ và trả về true. Vì vậy không thể bỏ sót cặp cần tìm.
+**Completeness:** suppose a valid pair (p, q) exists with p < q. The outer loop assigns i every value from 0 to n − 1 in turn. When i = p, the inner loop checks every j from p + 1 to n − 1, so eventually j = q. At that moment the check detects the valid pair and returns true. Thus no matching pair can be missed.
 
-**Khi trả về false:** cả hai vòng lặp đã kết thúc mà không có cặp nào thỏa điều kiện. Do mọi cặp hợp lệ đã được xét, theo tính đầy đủ, không tồn tại cặp có tổng target.
+**When returning false:** both loops have finished without any pair satisfying the condition. Since every valid pair was checked, by completeness no pair sums to target.
 
-**Tính dừng:** n là độ dài hữu hạn của mảng; i và j tăng trong giới hạn của vòng lặp. Mỗi phép thử có thời gian hữu hạn, nên thuật toán dừng. Đối với n = 0 hoặc n = 1, vòng lặp trong không có lần thực hiện nào và kết quả là false, đúng đặc tả.
+**Termination:** n is the finite array length; i and j increase within loop bounds. Each check takes finite time, so the algorithm halts. For n = 0 or n = 1, the inner loop performs zero iterations and the result is false, matching the specification.
 
-Số cặp cần kiểm tra trong trường hợp không tìm thấy là:
+The number of pairs checked when not found is:
 
 \[
 \frac{n(n-1)}{2}
 \]
 
-Vì vậy, độ phức tạp thời gian tệ nhất là **O(n²)**, bộ nhớ phụ là **O(1)**. Trường hợp may mắn tìm thấy sớm có thể nhanh hơn, nhưng mốc đánh giá thông thường vẫn cần xét trường hợp tệ nhất.
+Hence worst-case time complexity is **O(n²)** and auxiliary space is **O(1)**. Lucky inputs that find a match early can finish sooner, but standard evaluation must account for the worst case.
 
-## 5. Java 17+: một chương trình gồm lời giải mốc và lời giải nhanh
+## 5. Java 17+: One Program with Both Baseline and Fast Solution
 
-Chương trình sau chứa hai cách giải cùng đặc tả:
+The following program includes both implementations under the same specification:
 
-- **hasPairBruteForce:** dùng hai vòng lặp độc lập với cấu trúc dữ liệu tối ưu.
-- **hasPairOptimized:** dùng HashSet để hỏi xem giá trị bù trừ đã xuất hiện **ở một vị trí trước đó** hay chưa. Trung bình, cách này có thời gian O(n) và bộ nhớ phụ O(n).
+- **hasPairBruteForce:** uses two loops independent of optimization data structures.
+- **hasPairOptimized:** uses a HashSet to ask whether the complement has appeared **at an earlier position**. On average, this takes O(n) time and O(n) auxiliary space.
 
-Đặc biệt, phép cộng và phép trừ liên quan tới target đều chuyển sang **long** trước khi tính, vì biểu thức cộng hai int có thể tràn số và dẫn tới kết quả sai.
+Notably, addition and subtraction involving target cast to **long** beforehand, because adding two ints can overflow and produce wrong results.
 
-Lưu mã dưới đây thành tệp **PairSumOracle.java**:
+Save the code below as **PairSumOracle.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -197,14 +197,14 @@ public final class PairSumOracle {
 }
 ~~~
 
-Tại thư mục chứa tệp, chạy:
+In the directory containing the file, run:
 
 ~~~bash
 javac PairSumOracle.java
 java PairSumOracle
 ~~~
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ~~~text
 true
@@ -214,15 +214,15 @@ false
 Checked 35154 cases: PASS
 ~~~
 
-Bốn dòng boolean minh họa: có cặp thường; có hai phần tử 5 ở hai vị trí; mảng chỉ có một phần tử; và phản ví dụ tràn số. Cụ thể, Integer.MAX_VALUE + Integer.MAX_VALUE nếu tính bằng int sẽ bị tràn thành -2, nhưng tổng toán học của hai số này **không phải -2**. Hai cách giải dùng long để kết luận false cho target = -2.
+The four boolean lines illustrate: a normal matching pair; two 5s at distinct positions; a single-element array; and an overflow counterexample. Specifically, Integer.MAX_VALUE + Integer.MAX_VALUE computed in int overflows to -2, yet the mathematical sum of those two numbers **is not -2**. Both solutions use long to conclude false for target = -2.
 
-Dòng cuối cho biết chương trình đã so sánh hai cách giải trên **35.154 trường hợp nhỏ** và không phát hiện sai khác. Đây là kết quả kiểm thử có hệ thống, không thay thế cho chứng minh đúng đắn.
+The last line reports that the program compared both implementations across **35,154 small cases** and found no discrepancies. This is systematic testing evidence, not a substitute for a correctness proof.
 
-## 6. Vì sao cách so sánh hàng chục nghìn trường hợp hoạt động?
+## 6. Why Does Comparing Tens of Thousands of Cases Work?
 
-Trong phương thức checkAllSmallCases, bộ giá trị thử là {-2, -1, 0, 1, 2}. Mọi mảng độ dài từ 0 tới 5 được tạo từ bộ này, bao gồm mảng rỗng, phần tử trùng nhau, số âm và số 0. Mỗi mảng được thử với từng target nguyên từ -4 tới 4.
+In checkAllSmallCases, the test alphabet is {-2, -1, 0, 1, 2}. Every array of length 0 to 5 over this alphabet is generated, covering empty arrays, duplicates, negative numbers, and 0. Each array is tested against every integer target from -4 to 4.
 
-Số mảng khác nhau theo độ dài (có tính thứ tự) là:
+The number of distinct arrays by length (ordered) is:
 
 \[
 5^0 + 5^1 + 5^2 + 5^3 + 5^4 + 5^5
@@ -230,93 +230,93 @@ Số mảng khác nhau theo độ dài (có tính thứ tự) là:
 = 3906.
 \]
 
-Có 9 giá trị target nên tổng số phép so sánh đầu ra là **3906 × 9 = 35.154**. Mỗi lần thử đều tính:
+With 9 target values, the total number of output comparisons is **3906 × 9 = 35,154**. Each test computes:
 
 - expected = hasPairBruteForce(values, target);
 - actual = hasPairOptimized(values, target);
-- nếu expected khác actual thì ném AssertionError kèm mảng, target và hai kết quả, giúp tái hiện trường hợp sai.
+- if expected differs from actual, throw AssertionError with the array, target, and both outputs to reproduce the failing case.
 
-Đây là **kiểm thử đối chiếu (differential testing)**: cùng một đầu vào, hai cách hiện thực khác nhau phải cho kết quả giống nhau theo cùng một đặc tả. Với bài toán trả về boolean, có thể so sánh trực tiếp. Nếu bài toán trả về **một cặp chỉ số bất kỳ**, hai lời giải có thể trả về hai cặp khác nhau nhưng đều đúng; khi đó phải kiểm tra điều kiện hợp lệ hoặc chuẩn hóa đầu ra trước khi so sánh, không đòi các chỉ số giống hệt nhau.
+This is **differential testing**: on the same input, two different implementations must produce matching results under the same specification. For problems returning boolean, direct equality works. If a problem returns **any matching index pair**, two implementations may return different yet equally valid pairs; then you must verify validity conditions or canonicalize outputs before comparing, rather than demanding identical indices.
 
-Cách tạo dữ liệu trong chương trình là **vét cạn miền thử nhỏ**, chứ không vét cạn toàn bộ miền int hay mọi mảng có độ dài tùy ý. Bằng chứng kiểm thử chỉ bao phủ giới hạn cụ thể đó.
+The data generation in this program is **exhaustive over a small test domain**, not over the entire int range or arbitrary array lengths. Testing evidence covers only that bounded scope.
 
-## 7. Cách lập mốc đối chiếu đáng tin cậy
+## 7. How to Build a Trustworthy Baseline
 
-**Bước 1 — Chốt hợp đồng chung.** Định nghĩa đầu vào, đầu ra, kết quả của trường hợp không có lời giải, tính hợp lệ của ứng viên và cách xử lý null. Nếu mốc và bản tối ưu có các hợp đồng khác nhau, kết quả đối chiếu sẽ gây hiểu nhầm.
+**Step 1 — Lock down a shared contract.** Define inputs, outputs, no-solution results, candidate validity, and null handling. If baseline and optimized versions follow different contracts, differential comparisons mislead you.
 
-**Bước 2 — Ưu tiên cách viết rõ ràng.** Trong mốc vét cạn, hai vòng lặp theo chỉ số bám sát phát biểu “có hai vị trí khác nhau”. Tránh thêm cắt tỉa hoặc tối ưu khó chứng minh khiến cả mốc cũng trở nên phức tạp.
+**Step 2 — Prioritize clarity.** In the brute-force baseline, two index loops closely mirror "there exist two distinct positions." Avoid adding clever pruning or optimizations that are hard to prove, making the baseline itself complex.
 
-**Bước 3 — Chứng minh không bỏ sót.** Nêu được một ánh xạ từ **mọi ứng viên hợp lệ** tới **một lượt kiểm tra cụ thể** trong chương trình. Với ví dụ này, mọi cặp (p, q) với p < q đều được kiểm tra tại i = p, j = q.
+**Step 3 — Prove completeness.** Exhibit a mapping from **every valid candidate** to **a specific check iteration** in the program. Here, every pair (p, q) with p < q is checked at i = p, j = q.
 
-**Bước 4 — Thử các trường hợp có đáp án hiển nhiên.** Đối với mảng rỗng, một phần tử, cặp trùng giá trị và tổng âm, ta có thể suy luận trực tiếp mà không cần tin vào bất kỳ cách hiện thực nào.
+**Step 4 — Test obvious-answer cases.** For empty arrays, single elements, duplicate values, and negative sums, you can deduce answers directly without trusting any implementation.
 
-**Bước 5 — Chạy đối chiếu trên đầu vào nhỏ.** Trước tiên kiểm thử cố định và các trường hợp biên, sau đó sinh có hệ thống các trường hợp nhỏ hoặc tạo dữ liệu ngẫu nhiên với seed cố định để có thể tái hiện.
+**Step 5 — Run differential checks on small inputs.** First test fixed and boundary cases, then systematically generate small cases or random data with a fixed seed for reproducibility.
 
-**Bước 6 — Thu nhỏ phản ví dụ.** Nếu hai cách khác nhau, tìm một mảng ngắn hơn hoặc giá trị đơn giản hơn vẫn giữ được lỗi. Lưu trường hợp đó làm regression test, tìm lỗi trong cả mốc lẫn bản tối ưu và kiểm tra lại đặc tả.
+**Step 6 — Minimize counterexamples.** If the two versions disagree, find a shorter array or simpler values that still trigger the bug. Save it as a regression test, inspect both baseline and optimized code, and re-check the specification.
 
-**Bước 7 — Đo hiệu năng riêng.** Khi kiểm thử kết quả đã ổn, mới benchmark với dữ liệu đủ lớn, tách thời gian tạo đầu vào khỏi thời gian đo và không dùng vét cạn ở kích thước gây tăng chi phí quá mức.
+**Step 7 — Measure performance separately.** Once correctness tests pass, benchmark on large inputs, separating input generation from measurement and never running brute force at sizes with prohibitive cost.
 
-## 8. Những trường hợp biên cần có ngoài phép kiểm thử đối chiếu
+## 8. Edge Cases Needed Beyond Differential Testing
 
-| Trường hợp | Ví dụ | Kỳ vọng | Lỗi dễ gặp |
+| Case | Example | Expected | Common Bug |
 | --- | --- | --- | --- |
-| Mảng rỗng | [], target = 0 | false | Truy cập values[0] |
-| Một phần tử | [5], target = 10 | false | Dùng lại cùng vị trí |
-| Giá trị trùng | [5, 5], target = 10 | true | Loại bỏ bản sao theo giá trị |
-| Có số âm | [-4, 7, 1], target = 3 | true | Giả thiết dữ liệu chỉ dương |
-| Có số 0 | [0, 0], target = 0 | true | Bỏ qua số 0 hoặc vị trí thứ hai |
-| Không có cặp | [1, 2, 4], target = 8 | false | Trả true không có nhân chứng |
-| Biên int | [MAX_VALUE, MAX_VALUE], target = -2 | false | Tổng int tràn thành -2 |
-| Tổng âm hợp lệ | [MIN_VALUE, MAX_VALUE], target = -1 | true | Sai ở giá trị biên |
-| Thứ tự thay đổi | [3, 7, 4, 1], target = 10 | true | Phụ thuộc thứ tự ngẫu nhiên |
-| Null | null | IllegalArgumentException | Hợp đồng lỗi không nhất quán |
+| Empty array | [], target = 0 | false | Accessing values[0] |
+| Single element | [5], target = 10 | false | Reusing same position |
+| Duplicate values | [5, 5], target = 10 | true | Deduplicating by value |
+| Negative numbers | [-4, 7, 1], target = 3 | true | Assuming positive-only data |
+| Zeroes | [0, 0], target = 0 | true | Skipping 0 or second position |
+| No pair | [1, 2, 4], target = 8 | false | Returning true without a witness |
+| int boundary | [MAX_VALUE, MAX_VALUE], target = -2 | false | int sum overflowing to -2 |
+| Valid negative sum | [MIN_VALUE, MAX_VALUE], target = -1 | true | Failing at boundary values |
+| Permuted order | [3, 7, 4, 1], target = 10 | true | Accidental order dependence |
+| Null | null | IllegalArgumentException | Inconsistent error contract |
 
-Có thể kiểm tra một số **thuộc tính độc lập**: hoán vị mảng không làm thay đổi kết quả boolean; nếu tìm thấy cặp thì hai vị trí phải khác nhau; nếu mảng có hai phần tử thì phép thử chỉ phụ thuộc tổng của chính hai phần tử đó. Thuộc tính độc lập rất hữu ích để phát hiện trường hợp **cả mốc và bản tối ưu cùng mắc một lỗi**.
+You can also check **independent properties**: permuting the array does not change the boolean result; if a pair is found, the two positions must differ; if the array has two elements, the test depends solely on the sum of those two elements. Independent properties are especially valuable for catching bugs where **both baseline and optimized implementations share the same mistake**.
 
-## 9. Phản ví dụ cho các “tối ưu” sai
+## 9. Counterexamples for Faulty "Optimizations"
 
-Một phiên bản HashSet sai thường thực hiện theo thứ tự **thêm value vào seen trước, rồi mới hỏi seen có target − value hay không**. Với mảng [5] và target = 10, cách đó tìm ra chính 5 vừa thêm và trả true, trong khi không có hai chỉ số khác nhau. Bản đúng phải **kiểm tra trước, thêm sau** như trong chương trình.
+A common buggy HashSet version **adds value to seen first, and only then checks whether seen contains target − value**. On array [5] and target = 10, that finds the 5 just inserted and returns true, even though there are not two distinct indices. The right version must **check first, insert afterward** as shown in the program.
 
-Một phiên bản khác dùng HashSet<Integer> và tính complement = target - value bằng int. Với target và value ở biên của int, phép trừ có thể tràn số; phép tính sai vẫn có thể tình cờ khớp một phần tử nào đó. Dùng long tránh lỗi này.
+Another version uses HashSet<Integer> and computes complement = target - value in int. With target and value near int bounds, subtraction can overflow; the wrong value can still accidentally match an existing element. Using long prevents this bug.
 
-Một bản vét cạn cũng có thể sai nếu vòng lặp trong bắt đầu từ j = i, vì nó cho phép dùng cùng một phần tử hai lần. Nếu j bắt đầu từ i + 2, nó bỏ sót những cặp liền kề. Các lỗi này giải thích vì sao cần **đánh giá đúng đắn của oracle** bằng đặc tả và phản ví dụ trước khi tin kết quả đối chiếu.
+A brute-force version can also be wrong if the inner loop starts at j = i, allowing an element to pair with itself. Starting j at i + 1 + 1 (i.e., i + 2) skips adjacent pairs. These bugs explain why you must **verify the oracle's correctness** via specification and counterexamples before trusting differential results.
 
-## 10. Áp dụng ý tưởng mốc vét cạn cho những lớp bài toán khác
+## 10. Applying the Brute-Force Baseline Idea to Other Problem Classes
 
-| Bài toán | Miền ứng viên vét cạn | Ý tưởng mốc | Chi phí tham khảo |
+| Problem | Brute-Force Candidate Space | Baseline Idea | Reference Cost |
 | --- | --- | --- | --- |
-| Tìm hai phần tử có tổng target | Mọi cặp chỉ số i < j | Kiểm tra từng tổng | O(n²) |
-| Tìm đoạn con có tổng lớn nhất | Mọi cặp biên đoạn (l, r) | Cộng các phần tử trong từng đoạn, lấy max | O(n³) nếu tính tổng lại từ đầu cho mỗi đoạn |
-| Chọn tập con thỏa ràng buộc | Mọi tập con của n phần tử | Sinh tập con, kiểm tra điều kiện | Có 2ⁿ tập con; thời gian còn phụ thuộc chi phí kiểm tra từng tập |
-| Bài toán thứ tự | Mọi hoán vị của n phần tử | Kiểm tra/tính điểm từng hoán vị | Có n! hoán vị; thời gian còn phụ thuộc chi phí tính điểm |
-| Tìm một đường đi đơn trong đồ thị nhỏ | Mọi đường đi không lặp đỉnh thỏa giới hạn | Sinh và kiểm tra đường đi | Có thể tăng theo hàm mũ; phải ràng buộc tránh vòng lặp vô hạn |
+| Find two elements summing to target | All index pairs i < j | Check each sum | O(n²) |
+| Find maximum subarray sum | All endpoint pairs (l, r) | Sum elements in each subarray, take max | O(n³) if recomputing sum from scratch per subarray |
+| Choose subset satisfying constraint | All subsets of n elements | Generate subsets, check condition | 2ⁿ subsets; total time also depends on per-subset check |
+| Ordering problem | All permutations of n elements | Check/score each permutation | n! permutations; total time also depends on scoring cost |
+| Find a simple path in a small graph | All non-repeating-vertex paths within limits | Generate and validate paths | Can grow exponentially; must bound to avoid infinite loops |
 
-Ví dụ, nếu đang kiểm tra một thuật toán O(n) tìm tổng đoạn con lớn nhất, có thể dùng lời giải O(n³) làm oracle với mảng rất ngắn. Nếu đang kiểm tra một thuật toán quy hoạch động cho tập con, có thể liệt kê tất cả 2ⁿ tập con cho n nhỏ để so sánh. Mốc vét cạn thường dễ nghĩ ra, còn thuật toán tối ưu có thể dùng tham lam, chia để trị, quy hoạch động, cấu trúc dữ liệu hoặc biến đổi toán học.
+For instance, when testing an O(n) maximum subarray algorithm, an O(n³) solution serves as an oracle on very short arrays. When testing a dynamic programming subset algorithm, enumerating all 2ⁿ subsets for small n provides a comparison baseline. The brute-force baseline is usually straightforward to formulate, while the optimized algorithm may use greedy, divide-and-conquer, dynamic programming, data structures, or mathematical transformations.
 
-**Giới hạn thực dụng:** với bài tăng theo 2ⁿ hoặc n!, tuyệt đối không mở rộng kích thước thử một cách máy móc. Mục tiêu của oracle là chạy **đủ nhiều dữ liệu nhỏ để phát hiện sai**, không phải dùng oracle xử lý dữ liệu sản xuất.
+**Practical limit:** for problems scaling as 2ⁿ or n!, never mechanically scale up test sizes. The oracle's purpose is to run **enough small inputs to catch bugs**, not to process production-scale data.
 
-## 11. Phân biệt các kiểu “đúng” trước khi tin phép so sánh
+## 11. Distinguishing Types of "Correctness" Before Trusting Comparisons
 
-Có ba vấn đề khác nhau:
+There are three separate questions:
 
-1. **Đặc tả đúng:** chương trình có thực sự giải bài toán cần giải không? Ví dụ “hai phần tử” có cho phép cùng chỉ số hay không?
-2. **Oracle đúng:** nó có sinh đủ ứng viên và kiểm tra điều kiện không? Vòng lặp có bỏ cặp nào hay tính sai số học không?
-3. **Bản tối ưu đúng:** nó có giữ nguyên ý nghĩa của đầu ra không? Khi tiết kiệm thời gian, có vô tình loại mất phương án hợp lệ không?
+1. **Right specification:** does the program solve the problem actually intended? For example, do "two elements" allow the same index?
+2. **Right oracle:** does it generate all candidates and verify the condition? Does any loop skip pairs or miscompute arithmetic?
+3. **Right optimized version:** does it preserve output semantics? While saving time, did it accidentally prune valid candidates?
 
-Việc bản tối ưu khớp oracle trên 35.154 trường hợp **không tự chứng minh** đúng với mọi int[]; vẫn cần suy luận logic và các test biên không nằm trong bảng thử nhỏ, như Integer.MIN_VALUE và Integer.MAX_VALUE. Đồng thời, nếu oracle và bản tối ưu giống nhau trong một lỗi chung, chỉ so sánh chéo sẽ không phát hiện được. Vì vậy nên kết hợp **chứng minh + test có đáp án độc lập + differential testing**.
+Matching the oracle on 35,154 cases **does not automatically prove** correctness for all int[] inputs; logical reasoning and boundary tests outside the small test table, such as Integer.MIN_VALUE and Integer.MAX_VALUE, remain necessary. Moreover, if oracle and optimized versions share a common bug, cross-checking alone will not catch it. Therefore combine **proofs + independent known-answer tests + differential testing**.
 
-## 12. Bài tập tự áp dụng và checklist
+## 12. Practice Exercise and Checklist
 
-**Bài tập:** Cho mảng số nguyên a, tìm **độ dài đoạn con liên tiếp dài nhất có tổng bằng k**. Hãy tự viết đặc tả cho trường hợp không tồn tại đoạn thỏa, sau đó viết oracle: chọn mọi l từ 0 tới n − 1, mọi r từ l tới n − 1, cộng a[l..r] rồi cập nhật độ dài lớn nhất nếu tổng bằng k. Với mảng rỗng, có thể quy ước kết quả là 0 nếu đề xác nhận không tính đoạn rỗng là ứng viên. Đừng dùng kết quả của thuật toán tối ưu để định nghĩa đáp án của oracle.
+**Exercise:** Given an integer array a, find the **length of the longest contiguous subarray summing to k**. Write a specification for the case where no valid subarray exists, then write an oracle: iterate every l from 0 to n − 1, every r from l to n − 1, sum a[l..r], and update the maximum length if the sum equals k. For an empty array, you can specify 0 if empty subarrays are excluded as candidates. Never use the optimized algorithm's result to define the oracle's answer.
 
-Tự kiểm tra một oracle trước khi dùng làm mốc:
+Self-check an oracle before using it as a baseline:
 
-- Đầu vào và đầu ra có được đặc tả rõ, kể cả trường hợp vô nghiệm và biên không?
-- Có thể chỉ ra **mọi ứng viên hợp lệ** đều được một lượt lặp xét đến không?
-- Khi chương trình chấp nhận một ứng viên, có chắc ứng viên thỏa toàn bộ điều kiện không?
-- Số học, chỉ số và xử lý phần tử trùng đã tuân theo đặc tả chưa?
-- Mốc có đủ đơn giản để kiểm tra độc lập và chạy được trên kích thước thử nhỏ không?
-- Bản tối ưu có dùng **cùng hợp đồng đầu ra**; các kết quả được so sánh theo ngữ nghĩa đúng không?
-- Khi phát hiện sai khác, có lưu đầu vào tối giản thành regression test để tránh tái phát không?
+- Are inputs and outputs clearly specified, including unsolvable and boundary cases?
+- Can you show that **every valid candidate** is examined by some iteration?
+- Whenever the program accepts a candidate, does that candidate definitely satisfy all conditions?
+- Do arithmetic, indexing, and duplicate handling follow the specification?
+- Is the baseline simple enough to inspect independently and runnable on small test sizes?
+- Does the optimized version share the **exact same output contract**, and are outputs compared with the right semantics?
+- When a discrepancy is found, is the minimal failing input saved as a regression test to prevent recurrence?
 
-Năng lực quan trọng nhất ở đây là biến một đặc tả thành **một thủ tục tham chiếu có thể kiểm chứng**. Khi đã có thủ tục đó, mọi thay đổi để làm thuật toán nhanh hơn đều có một mốc kết quả cụ thể để thử lại.
+The most valuable skill here is turning a specification into **a verifiable reference procedure**. Once you have that procedure, every optimization made for speed has a concrete correctness baseline to retest against.

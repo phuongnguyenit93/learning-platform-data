@@ -1,492 +1,492 @@
-# Điều khiển tắc nghẽn, khởi đầu chậm và thay đổi cửa sổ tắc nghẽn
+# Congestion Control, Slow Start, and Congestion Window Dynamics
 
-TCP không chỉ chia dữ liệu thành segment và truyền tới máy nhận. Sender còn phải điều chỉnh lượng dữ liệu đang đưa vào mạng để tránh làm các router và đường truyền quá tải. Cơ chế này gọi là **điều khiển tắc nghẽn** (*congestion control*). TCP theo dõi tín hiệu từ mạng như ACK, mất segment và ECN để thay đổi **cửa sổ tắc nghẽn** (*congestion window*, `cwnd`).
+TCP does not merely split data into segments and transmit them to the receiver. The sender must also regulate how much data it injects into the network to avoid overloading routers and links. This mechanism is called **congestion control**. TCP monitors network signals such as ACKs, lost segments, and ECN to adjust its **congestion window** (`cwnd`).
 
-Khi bắt đầu một kết nối hoặc sau một giai đoạn không có đủ thông tin về năng lực đường truyền, TCP thường dùng **slow start** để tăng lượng dữ liệu đang truyền nhanh từ mức ban đầu. Khi đạt ngưỡng hoặc nhận thấy dấu hiệu tắc nghẽn, sender chuyển sang cách tăng thận trọng hơn trong **congestion avoidance**. Khi phát hiện mất dữ liệu, TCP giảm tốc độ gửi và thực hiện phục hồi theo thuật toán đang dùng.
+When starting a connection or after a period without enough information about path capacity, TCP normally uses **slow start** to ramp up in-flight data rapidly from an initial level. Once reaching a threshold or observing signs of congestion, the sender transitions to more cautious growth during **congestion avoidance**. Upon detecting data loss, TCP reduces its sending rate and performs recovery according to the algorithm in use.
 
-Bài học thuộc chương **TCP và UDP** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Nội dung kết nối TCP ACK, retransmission, flow control, router queue, RTT và băng thông để giải thích cách một kết nối TCP thích nghi với đường truyền. Hiểu `cwnd` và các giai đoạn điều khiển tắc nghẽn giúp phân tích throughput, latency, packet loss và hành vi của nhiều luồng cùng chia sẻ mạng.
+This lesson belongs to the **TCP and UDP** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. It connects TCP ACKs, retransmission, flow control, router queues, RTT, and bandwidth to explain how a TCP connection adapts to a network path. Understanding `cwnd` and congestion control phases helps analyze throughput, latency, packet loss, and the behavior of multiple flows sharing a network.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt congestion control với flow control.
-- Giải thích `cwnd`, `rwnd`, MSS, flight size và cửa sổ gửi hiệu dụng.
-- Mô tả ACK clocking và cách ACK làm sender tăng lượng dữ liệu có thể gửi.
-- Giải thích slow start, `ssthresh` và congestion avoidance.
-- Phân biệt duplicate ACK, fast retransmit, fast recovery và retransmission timeout.
-- Mô tả cách TCP giảm `cwnd` khi phát hiện tắc nghẽn.
-- So sánh hành vi khái quát của Tahoe, Reno, NewReno, CUBIC và BBR.
-- Giải thích ECN và các yếu tố ảnh hưởng tới throughput.
-- Đọc ví dụ thay đổi `cwnd` và chẩn đoán vấn đề hiệu năng TCP.
+- Distinguish congestion control from flow control.
+- Explain `cwnd`, `rwnd`, MSS, flight size, and the effective send window.
+- Describe ACK clocking and how ACKs allow the sender to increase sendable data.
+- Explain slow start, `ssthresh`, and congestion avoidance.
+- Distinguish duplicate ACK, fast retransmit, fast recovery, and retransmission timeout.
+- Describe how TCP reduces `cwnd` when congestion is detected.
+- Compare the high-level behavior of Tahoe, Reno, NewReno, CUBIC, and BBR.
+- Explain ECN and factors affecting throughput.
+- Read examples of `cwnd` changes and diagnose TCP performance issues.
 
-## 1. Vì sao TCP cần điều khiển tắc nghẽn?
+## 1. Why Does TCP Need Congestion Control?
 
-Một đường truyền có dung lượng hữu hạn. Nhiều máy có thể đồng thời gửi dữ liệu qua cùng router, switch, liên kết WAN hoặc điểm nghẽn. Nếu tổng tốc độ dữ liệu đến vượt quá tốc độ thiết bị có thể chuyển tiếp trong một khoảng thời gian, hàng đợi trong mạng sẽ tăng.
+A network path has finite capacity. Many machines can simultaneously send data through the same routers, switches, WAN links, or bottlenecks. If the total incoming data rate exceeds the rate a device can forward over a period of time, queues inside the network will grow.
 
-Khi queue đầy, thiết bị có thể loại bỏ packet. Ngay cả trước khi packet bị loại, queue dài cũng làm tăng độ trễ. Nếu sender tiếp tục tăng tốc độ bất chấp các dấu hiệu này, nhiều packet có thể bị mất, phải truyền lại và tiêu tốn thêm băng thông.
+When queues fill up, devices may drop packets. Even before packets are dropped, long queues increase latency. If senders keep increasing their rates despite these signs, many packets can be lost, require retransmission, and consume even more bandwidth.
 
-### 1.1. Tắc nghẽn và congestion collapse
+### 1.1. Congestion and Congestion Collapse
 
-**Tắc nghẽn** (*congestion*) xảy ra khi lượng tải đưa vào một phần mạng vượt quá khả năng xử lý hoặc truyền tải của phần đó. Hệ quả thường gặp:
+**Congestion** occurs when the load injected into a part of the network exceeds that part's processing or forwarding capacity. Common consequences include:
 
-- Queue tại router tăng và RTT tăng.
-- Packet bị drop khi queue đầy.
-- Sender retransmit các segment bị mất.
-- Packet retransmission lại chiếm thêm dung lượng mạng.
-- Thông lượng hữu ích có thể giảm dù tổng lượng packet truyền tăng.
+- Router queues grow and RTT increases.
+- Packets are dropped when queues are full.
+- Senders retransmit lost segments.
+- Retransmission packets consume even more network capacity.
+- Useful throughput (goodput) can drop even as total transmitted packet volume rises.
 
-Trong tình huống nghiêm trọng, mạng có thể tiến tới **congestion collapse**: phần lớn tài nguyên bị dùng cho packet bị drop hoặc retransmit, trong khi dữ liệu mới hữu ích tới đích giảm mạnh.
+In severe situations, a network can degrade into **congestion collapse**: most resources are spent on dropped or retransmitted packets while useful new data reaching destinations plunges.
 
-### 1.2. Congestion control là cơ chế thích nghi
+### 1.2. Congestion Control Is an Adaptive Mechanism
 
-TCP sender không biết trước chính xác băng thông khả dụng của toàn bộ đường đi. Nó phải ước lượng khả năng mạng từ phản hồi nhận được. ACK cho biết dữ liệu đã tới receiver; mất packet hoặc ECN có thể cho thấy mạng đang gặp tải cao.
+A TCP sender does not know the exact available bandwidth of the entire path in advance. It must estimate network capacity from the feedback it receives. ACKs show that data reached the receiver; packet loss or ECN can indicate the network is experiencing heavy load.
 
-Điều khiển tắc nghẽn vì vậy là một vòng phản hồi:
+Congestion control is therefore a feedback loop:
 
 ```mermaid
 flowchart LR
-    A["TCP sender<br/>cwnd quyết định lượng dữ liệu gửi"] --> B["Network path<br/>router queues và links"]
+    A["TCP sender<br/>cwnd governs data sent"] --> B["Network path<br/>router queues and links"]
     B --> C["TCP receiver<br/>ACK / ECN feedback"]
-    C --> D["Sender cập nhật cwnd"]
+    C --> D["Sender updates cwnd"]
     D --> A
     B -. "packet loss / delay" .-> D
 ```
 
-Mục tiêu là sử dụng tốt dung lượng mạng nhưng vẫn phản ứng khi đường truyền có dấu hiệu quá tải.
+The goal is to utilize network capacity well while still reacting when the path shows signs of overload.
 
-## 2. Congestion control khác flow control
+## 2. Congestion Control Differs from Flow Control
 
-TCP có hai cơ chế điều chỉnh lượng dữ liệu đang bay trên mạng:
+TCP has two mechanisms regulating the amount of data in flight on the network:
 
-- **Flow control:** tránh sender gửi nhanh hơn khả năng receiver tiếp nhận và lưu dữ liệu.
-- **Congestion control:** tránh sender đưa quá nhiều dữ liệu vào mạng so với khả năng của đường truyền.
+- **Flow control:** prevents the sender from transmitting faster than the receiver can accept and buffer data.
+- **Congestion control:** prevents the sender from pushing too much data into the network relative to path capacity.
 
-Hai cơ chế giải quyết hai nút thắt khác nhau. Receiver có thể còn nhiều buffer trống nhưng router trên đường truyền vẫn đang tắc nghẽn. Ngược lại, mạng có thể rất nhanh nhưng receiver có buffer nhỏ hoặc ứng dụng đọc socket chậm.
+The two mechanisms address two different bottlenecks. A receiver may have plenty of free buffer space while routers along the path are congested. Conversely, the network may be very fast while the receiver has a small buffer or an application reading the socket slowly.
 
-### 2.1. Receive window (`rwnd`)
+### 2.1. Receive Window (`rwnd`)
 
-Receiver quảng bá receive window trong TCP header để cho sender biết lượng dữ liệu nó có thể tiếp nhận thêm. `rwnd` phụ thuộc buffer nhận còn trống và cách receiver quản lý dữ liệu đã nhận nhưng ứng dụng chưa đọc.
+The receiver advertises a receive window in the TCP header to tell the sender how much additional data it can accept. `rwnd` depends on available receive buffer space and how the receiver manages received data not yet read by the application.
 
-Nếu receiver quảng bá `rwnd = 0`, sender phải ngừng gửi dữ liệu thông thường và dùng cơ chế persist/zero-window probe theo quy tắc TCP để kiểm tra khi nào receiver mở cửa sổ lại.
+If the receiver advertises `rwnd = 0`, the sender must stop sending normal data and use persist/zero-window probing per TCP rules to check when the receiver reopens the window.
 
-### 2.2. Congestion window (`cwnd`)
+### 2.2. Congestion Window (`cwnd`)
 
-`cwnd` là giới hạn do sender duy trì để kiểm soát lượng dữ liệu chưa được xác nhận có thể nằm trong mạng. Nó phản ánh ước lượng của sender về mức tải mà đường truyền có thể chịu.
+`cwnd` is a limit maintained by the sender to control how much unacknowledged data can reside in the network. It reflects the sender's estimate of the load the path can sustain.
 
-Khác với `rwnd`, `cwnd` không được receiver quảng bá. Sender tự cập nhật nó dựa trên ACK và tín hiệu tắc nghẽn.
+Unlike `rwnd`, `cwnd` is not advertised by the receiver. The sender updates it independently based on ACKs and congestion signals.
 
-### 2.3. Cửa sổ gửi hiệu dụng
+### 2.3. Effective Send Window
 
-Trong mô hình TCP thông thường, lượng dữ liệu chưa được ACK mà sender có thể giữ đang bay bị giới hạn bởi cả hai cửa sổ:
+In the standard TCP model, the amount of unACKed data a sender can keep in flight is limited by both windows:
 
 ```text
 effective send window = min(cwnd, rwnd)
 ```
 
-Sender còn phải tính lượng dữ liệu đã gửi nhưng chưa được ACK (*FlightSize*). Nếu FlightSize đã bằng cửa sổ hiệu dụng, sender phải chờ ACK hoặc sự kiện làm cửa sổ mở rộng trước khi gửi thêm dữ liệu.
+The sender must also account for data already sent but not yet ACKed (*FlightSize*). If FlightSize equals the effective window, the sender must wait for ACKs or an event that expands the window before transmitting more data.
 
-| Trường hợp | `cwnd` | `rwnd` | Giới hạn chi phối |
+| Case | `cwnd` | `rwnd` | Governing Limit |
 | --- | ---: | ---: | --- |
-| Mạng hạn chế | 32 MSS | 8 MSS | `rwnd` |
-| Receiver hạn chế | 8 MSS | 32 MSS | `cwnd` |
-| Cả hai đều lớn | 32 MSS | 48 MSS | `cwnd` |
-| Cả hai đều nhỏ | 4 MSS | 3 MSS | `rwnd` |
+| Network limited | 32 MSS | 8 MSS | `rwnd` |
+| Receiver limited | 8 MSS | 32 MSS | `cwnd` |
+| Both large | 32 MSS | 48 MSS | `cwnd` |
+| Both small | 4 MSS | 3 MSS | `rwnd` |
 
-Ví dụ: nếu `cwnd` là 32 MSS nhưng receiver chỉ quảng bá 8 MSS, sender không được phép có 32 MSS dữ liệu chưa ACK chỉ dựa vào `cwnd`; `rwnd` đang giới hạn lượng dữ liệu receiver có thể nhận.
+For example: if `cwnd` is 32 MSS but the receiver advertises only 8 MSS, the sender is not allowed to keep 32 MSS of unACKed data based solely on `cwnd`; `rwnd` limits what the receiver can accept.
 
-## 3. Các đại lượng cần biết
+## 3. Key Quantities to Know
 
 ### 3.1. MSS — Maximum Segment Size
 
-**MSS** là lượng dữ liệu TCP tối đa trong payload của một segment theo giá trị hai đầu thương lượng và giới hạn đường truyền. MSS không tính TCP header và IP header. MSS thường được quảng bá trong SYN; giá trị phù hợp phụ thuộc MTU và các header liên quan.
+**MSS** is the maximum TCP payload data in one segment based on the value negotiated by both endpoints and path constraints. MSS excludes TCP and IP headers. MSS is typically advertised in SYN; the appropriate value depends on MTU and associated headers.
 
-Trong các ví dụ, ta dùng đơn vị MSS để dễ theo dõi. Khi cần đổi sang byte, giả sử MSS bằng 1.460 byte chỉ để minh họa một kết nối TCP/IPv4 qua Ethernet MTU 1.500 byte không có IP/TCP options bổ sung.
+In examples, we use MSS units for readability. When converting to bytes, assuming MSS equals 1,460 bytes is merely to illustrate a TCP/IPv4 connection over 1,500-byte Ethernet MTU without extra IP/TCP options.
 
 ### 3.2. FlightSize
 
-**FlightSize** là lượng dữ liệu đã gửi nhưng chưa được xác nhận. Đây là lượng byte thực tế đang outstanding theo cách tính của TCP, không phải tổng dung lượng buffer ứng dụng.
+**FlightSize** is the amount of data sent but not yet acknowledged. This is the actual outstanding bytes as counted by TCP, not the total application buffer size.
 
-`cwnd` là giới hạn; FlightSize là lượng dữ liệu đang sử dụng giới hạn đó. Hai giá trị có thể khác nhau nếu sender chưa có đủ dữ liệu ứng dụng, bị giới hạn bởi `rwnd` hoặc không có segment sẵn sàng để gửi.
+`cwnd` is a limit; FlightSize is the amount of data currently using that limit. The two values can differ if the sender lacks sufficient application data, is constrained by `rwnd`, or has no segments ready to send.
 
-### 3.3. RTT và bandwidth-delay product
+### 3.3. RTT and Bandwidth-Delay Product
 
-**RTT (Round-Trip Time)** là thời gian một tín hiệu đi từ sender tới receiver và phản hồi quay về sender. Để giữ đường truyền bận, sender cần có đủ dữ liệu đang bay.
+**RTT (Round-Trip Time)** is the time for a signal to travel from sender to receiver and for the response to return to the sender. To keep a path busy, the sender needs enough data in flight.
 
-**Bandwidth-delay product (BDP)** xấp xỉ lượng dữ liệu có thể nằm trên đường truyền trong một RTT:
+**Bandwidth-delay product (BDP)** approximates the amount of data that can be in transit on the path during one RTT:
 
 $$
 BDP = Bandwidth \times RTT
 $$
 
-Ví dụ, đường truyền 100 Mbit/s có RTT 40 ms:
+For example, a 100 Mbit/s path with a 40 ms RTT:
 
 $$
-BDP = 100\times 10^6 \times 0,04 / 8
-     = 500.000\text{ byte}
+BDP = 100\times 10^6 \times 0.04 / 8
+     = 500,000\text{ bytes}
 $$
 
-Để lấp đầy đường truyền trong điều kiện lý tưởng, cửa sổ gửi có thể cần khoảng 500 KB dữ liệu đang bay. Nếu `cwnd` quá nhỏ so với BDP, sender có thể không cung cấp đủ dữ liệu để tận dụng băng thông.
+To fill the path under ideal conditions, the send window may need roughly 500 KB of in-flight data. If `cwnd` is too small relative to BDP, the sender cannot supply enough data to utilize the bandwidth.
 
-### 3.4. ACK clocking
+### 3.4. ACK Clocking
 
-Khi receiver nhận segment và gửi ACK, ACK quay về sender tạo tín hiệu rằng một phần dữ liệu đã rời khỏi mạng và cửa sổ có thể được sử dụng lại. Sender dùng nhịp ACK (*ACK clocking*) để điều tiết việc phát dữ liệu mới.
+When the receiver receives segments and sends ACKs, returning ACKs signal to the sender that some data has left the network and the window can be reused. The sender uses the pace of ACKs (*ACK clocking*) to regulate emitting new data.
 
-ACK clocking không có nghĩa mỗi ACK luôn tương ứng đúng một segment: delayed ACK, ACK aggregation, SACK, retransmission và các cơ chế khác có thể làm nhịp ACK thay đổi. Vì vậy, mô hình “mỗi ACK mở chỗ cho một segment” chỉ là cách giải thích cơ bản.
+ACK clocking does not mean each ACK always corresponds to exactly one segment: delayed ACKs, ACK aggregation, SACK, retransmissions, and other mechanisms can alter ACK pacing. Thus, the "one ACK opens space for one segment" model is only a basic explanation.
 
-## 4. `cwnd` thay đổi theo phản hồi mạng
+## 4. `cwnd` Adapts to Network Feedback
 
-Sender điều chỉnh `cwnd` theo trạng thái của kết nối. Ở mức khái niệm:
+The sender adjusts `cwnd` according to connection state. Conceptually:
 
-- Khi nhận ACK trong điều kiện chưa có dấu hiệu tắc nghẽn, sender có thể tăng `cwnd`.
-- Khi phát hiện mất dữ liệu hoặc nhận tín hiệu ECN, sender giảm mức gửi theo thuật toán.
-- Khi hết retransmission timeout (RTO), sender xem đây là tín hiệu mạnh cho thấy có thể đã xảy ra tắc nghẽn và thường giảm tốc đáng kể.
+- When receiving ACKs without signs of congestion, the sender can increase `cwnd`.
+- When detecting data loss or receiving an ECN signal, the sender reduces its sending level according to the algorithm.
+- When a retransmission timeout (RTO) expires, the sender treats this as a strong signal of possible congestion and typically slows down substantially.
 
-`cwnd` thường được tính bằng byte, nhưng tài liệu và biểu đồ thường biểu diễn theo MSS để dễ đọc. Giá trị khởi tạo và thuật toán chính xác phụ thuộc RFC, hệ điều hành, cấu hình và congestion-control algorithm đang dùng.
+`cwnd` is usually tracked in bytes, though documentation and diagrams often express it in MSS for readability. Initial values and exact algorithms depend on the RFC, operating system, configuration, and active congestion-control algorithm.
 
-### 4.1. Slow start threshold (`ssthresh`)
+### 4.1. Slow Start Threshold (`ssthresh`)
 
-`ssthresh` là ngưỡng dùng trong các thuật toán TCP kiểu Reno cổ điển để phân biệt giai đoạn slow start với congestion avoidance:
+`ssthresh` is the threshold used in classic Reno-style TCP algorithms to separate the slow start phase from congestion avoidance:
 
-- Khi `cwnd` thấp hơn `ssthresh`, sender tăng theo slow start.
-- Khi `cwnd` đạt hoặc vượt ngưỡng, sender chuyển sang congestion avoidance.
+- When `cwnd` is below `ssthresh`, the sender grows via slow start.
+- When `cwnd` reaches or exceeds the threshold, the sender transitions to congestion avoidance.
 
-`ssthresh` không phải dung lượng vật lý của router hay một giá trị cố định cho toàn mạng. Nó là trạng thái của sender và được cập nhật khi có sự kiện tắc nghẽn theo quy tắc của thuật toán.
+`ssthresh` is not a router's physical capacity or a global network constant. It is sender state updated on congestion events per algorithm rules.
 
-### 4.2. Các tín hiệu tắc nghẽn
+### 4.2. Congestion Signals
 
-TCP có thể nhận biết tắc nghẽn qua:
+TCP can recognize congestion via:
 
-- **Duplicate ACK:** receiver tiếp tục ACK cùng số byte kế tiếp mong đợi, thường do segment đến sau bị thiếu.
-- **Retransmission timeout:** sender không nhận ACK cần thiết trong khoảng timeout.
-- **ECN:** mạng đánh dấu packet để báo tắc nghẽn thay vì chỉ dựa vào drop, nếu hai đầu và đường truyền hỗ trợ ECN.
-- **RTT tăng:** có thể phản ánh queueing delay, nhưng RTT tăng đơn lẻ không nhất thiết là tín hiệu loss event trong mọi thuật toán.
+- **Duplicate ACK:** the receiver keeps ACKing the same next expected byte, often because a segment before later arrivals is missing.
+- **Retransmission timeout:** the sender receives no needed ACK within the timeout interval.
+- **ECN:** the network marks packets to signal congestion instead of relying solely on drops, if both endpoints and the path support ECN.
+- **Increasing RTT:** may reflect queuing delay, though an RTT increase alone is not necessarily a loss event signal in every algorithm.
 
-Mất packet không phải lúc nào cũng do tắc nghẽn; lỗi liên kết hoặc sự cố khác cũng có thể gây drop. Tuy vậy, nhiều thuật toán TCP truyền thống dùng loss như một tín hiệu tắc nghẽn vì nó là dấu hiệu phổ biến và có thể quan sát ở đầu cuối.
+Packet loss is not always caused by congestion; link errors or other faults can also cause drops. Still, many traditional TCP algorithms use loss as a congestion signal because it is a common and end-to-end observable indicator.
 
-## 5. Slow start — khởi đầu chậm
+## 5. Slow Start
 
-Khi một kết nối TCP mới bắt đầu, sender chưa biết năng lực khả dụng của đường truyền. Nếu gửi ngay một lượng dữ liệu lớn, nó có thể làm queue tăng hoặc gây drop. Nếu tăng quá chậm, kết nối sẽ mất nhiều RTT để sử dụng hết băng thông.
+When a new TCP connection starts, the sender does not yet know the path's available capacity. Sending a large burst immediately can grow queues or cause drops. Increasing too slowly wastes many RTTs before utilizing available bandwidth.
 
-**Slow start** giải quyết bài toán bằng cách bắt đầu từ `cwnd` ban đầu rồi tăng nhanh theo ACK. Tên gọi “slow start” có thể gây hiểu nhầm: cửa sổ thường tăng theo cấp số nhân gần đúng theo từng RTT, nhanh hơn giai đoạn congestion avoidance.
+**Slow start** solves this by starting from an initial `cwnd` and ramping up rapidly via ACKs. The name "slow start" can be misleading: the window grows roughly exponentially per RTT, faster than the congestion avoidance phase.
 
-### 5.1. Quy tắc tăng cơ bản
+### 5.1. Basic Growth Rule
 
-Trong mô hình đơn giản, mỗi ACK xác nhận một segment mới có thể làm `cwnd` tăng khoảng một MSS khi đang ở slow start. Tổng mức tăng thực tế phụ thuộc số byte mới được ACK và quy tắc cập nhật của TCP stack; delayed ACK có thể xác nhận nhiều segment trong một ACK. Nếu sender nhận ACK cho tất cả segment đã gửi trong một RTT, `cwnd` có thể gần như tăng gấp đôi sau mỗi RTT.
+In a simple model, each ACK confirming a new segment can increase `cwnd` by about one MSS during slow start. Actual total growth depends on newly ACKed bytes and the TCP stack's update rules; delayed ACKs can confirm multiple segments in one ACK. If the sender receives ACKs for all segments sent in one RTT, `cwnd` can roughly double after each RTT.
 
 ```text
-Đầu RTT       Cuối RTT (xấp xỉ)
-  1 MSS   ->    2 MSS
-  2 MSS   ->    4 MSS
-  4 MSS   ->    8 MSS
-  8 MSS   ->   16 MSS
- 16 MSS   ->   32 MSS
+Start of RTT    End of RTT (approx.)
+  1 MSS    ->    2 MSS
+  2 MSS    ->    4 MSS
+  4 MSS    ->    8 MSS
+  8 MSS    ->   16 MSS
+ 16 MSS    ->   32 MSS
 ```
 
-Đây là mô hình lý tưởng với ACK đều và không có mất gói. Delayed ACK, ACK compression, giới hạn receiver, pacing, application-limited sending và chi tiết triển khai có thể khiến mức tăng thực tế khác.
+This is an idealized model with steady ACKs and no packet loss. Delayed ACKs, ACK compression, receiver limits, pacing, application-limited sending, and implementation details can make actual growth differ.
 
-### 5.2. Ví dụ tăng theo ACK
+### 5.2. Example of Growth per ACK
 
-Giả sử `cwnd = 4 MSS` và sender truyền bốn segment. Nếu receiver ACK lần lượt các segment mới, trong mô hình cơ bản:
+Suppose `cwnd = 4 MSS` and the sender transmits four segments. If the receiver ACKs the new segments one by one, in the basic model:
 
-| Sự kiện | `cwnd` xấp xỉ |
+| Event | Approximate `cwnd` |
 | --- | ---: |
-| Trước khi gửi | 4 MSS |
-| Nhận ACK mới thứ nhất | 5 MSS |
-| Nhận ACK mới thứ hai | 6 MSS |
-| Nhận ACK mới thứ ba | 7 MSS |
-| Nhận ACK mới thứ tư | 8 MSS |
+| Before sending | 4 MSS |
+| Receive 1st new ACK | 5 MSS |
+| Receive 2nd new ACK | 6 MSS |
+| Receive 3rd new ACK | 7 MSS |
+| Receive 4th new ACK | 8 MSS |
 
-Vì vậy, sau một RTT với bốn ACK riêng lẻ, cửa sổ tăng từ 4 lên khoảng 8 MSS.
+Thus, after one RTT with four individual ACKs, the window grows from 4 to roughly 8 MSS.
 
-### 5.3. Khi nào slow start kết thúc?
+### 5.3. When Does Slow Start End?
 
-Slow start thường kết thúc khi:
+Slow start typically ends when:
 
-- `cwnd` đạt `ssthresh`, sau đó sender chuyển sang congestion avoidance.
-- Sender phát hiện mất packet hoặc một sự kiện congestion khác và phải thực hiện giảm cửa sổ/phục hồi.
-- Receiver window hoặc lượng dữ liệu ứng dụng giới hạn việc gửi, khiến cửa sổ không thể tiếp tục tăng theo nhịp ACK.
+- `cwnd` reaches `ssthresh`, after which the sender switches to congestion avoidance.
+- The sender detects packet loss or another congestion event and must reduce the window / recover.
+- The receive window or application data supply limits sending, preventing the window from continuing to grow with ACK pacing.
 
-Slow start không nhất thiết chạy tới khi mạng bị mất packet. Nếu sender đạt `ssthresh` trước, nó chuyển sang giai đoạn tăng thận trọng hơn.
+Slow start does not necessarily run until the network drops a packet. If the sender hits `ssthresh` first, it transitions to the more cautious growth phase.
 
-### 5.4. Initial window
+### 5.4. Initial Window
 
-Initial window (IW) là giá trị `cwnd` khi khởi tạo kết nối hoặc bắt đầu gửi theo quy tắc tương ứng. Giá trị cụ thể đã thay đổi qua các RFC và triển khai; nhiều hệ thống hiện đại có thể dùng initial window lớn hơn các TCP stack cũ.
+The initial window (IW) is the `cwnd` value when initializing a connection or starting transmission per corresponding rules. Specific values have evolved across RFCs and implementations; many modern systems use larger initial windows than older TCP stacks.
 
-Không nên học thuộc một giá trị duy nhất như quy luật của mọi TCP. Khi phân tích thực tế, cần biết hệ điều hành, phiên bản, cấu hình và thuật toán congestion control.
+Do not memorize a single value as a universal rule for all TCP stacks. In real analysis, know the operating system, version, configuration, and congestion control algorithm.
 
-## 6. Congestion avoidance — tăng thận trọng
+## 6. Congestion Avoidance — Cautious Growth
 
-Khi `cwnd` đã đủ lớn hoặc đạt `ssthresh`, tăng gấp đôi mỗi RTT có thể làm tải tăng quá nhanh. **Congestion avoidance** thường tăng `cwnd` theo kiểu tuyến tính gần đúng: khoảng một MSS mỗi RTT trong mô hình AIMD cổ điển.
+Once `cwnd` is sufficiently large or reaches `ssthresh`, doubling every RTT can ramp load up too aggressively. **Congestion avoidance** normally grows `cwnd` roughly linearly: about one MSS per RTT in the classic AIMD model.
 
-### 6.1. Additive increase
+### 6.1. Additive Increase
 
-Với TCP Reno cổ điển, một cách mô tả cập nhật gần đúng trên mỗi ACK mới là:
+In classic TCP Reno, one way to describe the approximate update per new ACK is:
 
 ```text
 cwnd = cwnd + MSS * MSS / cwnd
 ```
 
-Nếu nhận khoảng `cwnd / MSS` ACK trong một RTT, tổng mức tăng xấp xỉ một MSS mỗi RTT.
+If roughly `cwnd / MSS` ACKs arrive in one RTT, the total increase is approximately one MSS per RTT.
 
-Ví dụ:
+Example:
 
-| Đầu RTT | Cuối RTT xấp xỉ |
+| Start of RTT | Approx. End of RTT |
 | ---: | ---: |
 | 10 MSS | 11 MSS |
 | 11 MSS | 12 MSS |
 | 12 MSS | 13 MSS |
 | 13 MSS | 14 MSS |
 
-Đây là cách tăng tuyến tính thay vì nhân đôi. Thuật toán hiện đại có thể dùng quy tắc khác; công thức này mô tả AIMD kiểu Reno.
+This is linear growth rather than doubling. Modern algorithms may use different rules; this formula describes Reno-style AIMD.
 
-### 6.2. Multiplicative decrease
+### 6.2. Multiplicative Decrease
 
-Khi phát hiện tắc nghẽn, Reno cổ điển giảm cửa sổ theo hệ số nhân. Một quy tắc kinh điển là:
+Upon detecting congestion, classic Reno shrinks the window multiplicatively. A classic rule is:
 
 ```text
 ssthresh = max(FlightSize / 2, 2 * MSS)
 ```
 
-FlightSize là lượng dữ liệu đang outstanding tại thời điểm phát hiện congestion. Ngưỡng tối thiểu 2 MSS trong mô hình Reno giúp tránh đặt threshold quá nhỏ; chi tiết và biến thể phụ thuộc đặc tả TCP được áp dụng.
+FlightSize is the outstanding data at the moment congestion is detected. The minimum threshold of 2 MSS in Reno avoids setting the threshold too small; exact details and variants depend on the TCP specification applied.
 
 ```text
-Trước loss:   cwnd ≈ 20 MSS
-Sau giảm:     ssthresh ≈ 10 MSS
+Before loss:  cwnd ≈ 20 MSS
+After drop:   ssthresh ≈ 10 MSS
 ```
 
-Sau khi phục hồi loss, sender thường tiếp tục ở congestion avoidance quanh mức cửa sổ đã giảm, thay vì tiếp tục tăng theo cấp số nhân.
+After recovering from loss, the sender normally continues in congestion avoidance around the reduced window level rather than resuming exponential growth.
 
 ### 6.3. AIMD
 
-**AIMD (Additive Increase, Multiplicative Decrease)** kết hợp:
+**AIMD (Additive Increase, Multiplicative Decrease)** combines:
 
-- Tăng dần khi mạng có vẻ còn khả năng nhận thêm tải.
-- Giảm theo tỷ lệ khi phát hiện dấu hiệu tắc nghẽn.
+- Gradual increase when the network appears able to handle more load.
+- Proportional decrease when signs of congestion are detected.
 
-Cách điều chỉnh này tạo một cơ chế phản hồi tương đối ổn định và hỗ trợ chia sẻ công bằng trong một số điều kiện. Tính công bằng thực tế còn phụ thuộc RTT, thuật toán, bottleneck, số luồng và chính sách mạng.
+This adjustment yields a relatively stable feedback mechanism and promotes fair sharing under certain conditions. Actual fairness also depends on RTT, algorithms, bottlenecks, number of flows, and network policies.
 
-## 7. Mất packet: duplicate ACK và retransmission timeout
+## 7. Packet Loss: Duplicate ACKs and Retransmission Timeout
 
-TCP cần phân biệt mất packet sớm với tình huống ACK bị trì hoãn hoặc đường truyền có RTT biến động. Hai tín hiệu thường gặp là duplicate ACK và RTO.
+TCP must distinguish early packet loss from delayed ACKs or paths with fluctuating RTT. Two common signals are duplicate ACKs and RTO.
 
 ### 7.1. Duplicate ACK
 
-Receiver thường ACK số byte kế tiếp đang mong đợi. Nếu nhận segment có số thứ tự lớn hơn trong khi một đoạn trước đó bị thiếu, receiver có thể gửi lại ACK cho cùng số byte mong đợi.
+The receiver normally ACKs the next expected byte. If it receives a segment with a higher sequence number while an earlier segment is missing, it can resend an ACK for the same expected byte.
 
-Ví dụ:
+Example:
 
 ```text
-Sender gửi:  [1] [2] [3] [4] [5]
-Receiver nhận: [1] [2] [4] [5]
+Sender transmits: [1] [2] [3] [4] [5]
+Receiver gets:    [1] [2] [4] [5]
 
-Receiver ACK:
+Receiver ACKs:
   ACK 2
   ACK 2  (duplicate)
   ACK 2  (duplicate)
 ```
 
-ACK lặp báo cho sender biết receiver đã nhận dữ liệu phía sau nhưng vẫn thiếu đoạn bắt đầu từ byte 2. Duplicate ACK không phải lúc nào cũng chứng minh chắc chắn một segment đã mất; reordering trên mạng cũng có thể tạo ACK lặp.
+Repeated ACKs inform the sender that the receiver received later data yet is still missing the segment starting at byte 2. Duplicate ACKs do not always prove a segment was lost; network reordering can also produce duplicate ACKs.
 
-### 7.2. Fast retransmit
+### 7.2. Fast Retransmit
 
-Trong TCP Reno cổ điển, khi sender nhận ba duplicate ACK liên tiếp phù hợp với điều kiện thuật toán, nó suy đoán một segment đã mất và retransmit segment đó mà không cần đợi RTO. Cơ chế này gọi là **fast retransmit**.
+In classic TCP Reno, when the sender receives three consecutive duplicate ACKs meeting the algorithm's conditions, it infers a segment was lost and retransmits that segment without waiting for RTO. This mechanism is called **fast retransmit**.
 
-Ngưỡng ba duplicate ACK là quy tắc kinh điển của Reno, không phải cách duy nhất mọi thuật toán hiện đại phát hiện loss. SACK, RACK và các thuật toán khác có thể dùng thêm thông tin hoặc thời gian để nhận diện segment mất.
+The three-duplicate-ACK threshold is Reno's classic rule, not the only way all modern algorithms detect loss. SACK, RACK, and other algorithms can use extra block info or timestamps to identify lost segments.
 
-### 7.3. Retransmission timeout (RTO)
+### 7.3. Retransmission Timeout (RTO)
 
-Nếu sender không nhận ACK cần thiết trước khi retransmission timer hết hạn, nó thực hiện retransmission timeout. RTO thường là tín hiệu nghiêm trọng hơn duplicate ACK vì sender không nhận được phản hồi tiến triển trong khoảng thời gian dự kiến.
+If the sender does not receive the needed ACK before the retransmission timer expires, it executes a retransmission timeout. RTO is usually a more severe signal than duplicate ACKs because the sender saw no forward progress within the expected waiting period.
 
-TCP ước lượng RTT và độ biến thiên RTT để tính RTO; RTO không phải một hằng số giống nhau cho mọi kết nối. Khi timeout xảy ra, sender retransmit dữ liệu cần thiết và giảm tốc độ gửi theo thuật toán.
+TCP estimates RTT and RTT variation to compute RTO; RTO is not a constant shared by all connections. When a timeout occurs, the sender retransmits the required data and reduces its sending rate according to the algorithm.
 
-### 7.4. Fast recovery
+### 7.4. Fast Recovery
 
-Fast recovery cho phép sender sau fast retransmit tiếp tục gửi dữ liệu ở tốc độ giảm thay vì quay về khởi đầu từ mức rất thấp trong mọi trường hợp. Cách xử lý phụ thuộc biến thể TCP:
+Fast recovery lets the sender continue transmitting at a reduced rate after fast retransmit rather than dropping all the way back to initial startup in every case. Handling depends on the TCP variant:
 
-- Tahoe thường đặt `cwnd` về mức initial window sau loss.
-- Reno dùng fast recovery để duy trì một lượng dữ liệu đang bay và sau đó đặt `cwnd` về `ssthresh` khi nhận ACK phục hồi.
-- NewReno cải thiện xử lý nhiều segment bị mất trong cùng một cửa sổ bằng partial ACK.
+- Tahoe generally resets `cwnd` to the initial window after loss.
+- Reno uses fast recovery to keep some data in flight and then sets `cwnd` to `ssthresh` when the recovery ACK arrives.
+- NewReno improves handling multiple lost segments within one window via partial ACKs.
 
-Các chi tiết chính xác sẽ được so sánh ở mục tiếp theo. Cần nhớ fast retransmit phát hiện và gửi lại dữ liệu mất; fast recovery điều chỉnh trạng thái cửa sổ trong giai đoạn phục hồi.
+Exact details are compared in the next section. Remember that fast retransmit detects and resends lost data; fast recovery adjusts window state during the recovery phase.
 
-## 8. Tahoe, Reno và NewReno
+## 8. Tahoe, Reno, and NewReno
 
-Tahoe, Reno và NewReno là các biến thể TCP congestion control kinh điển, hữu ích để hiểu cách `cwnd` thay đổi khi có loss. Các hệ điều hành hiện đại có thể dùng thuật toán khác; không nên mặc định mọi kết nối TCP ngày nay chạy Reno.
+Tahoe, Reno, and NewReno are classic TCP congestion control variants that are useful for understanding how `cwnd` evolves during loss. Modern operating systems may use other algorithms; do not assume every TCP connection today runs Reno.
 
 ### 8.1. TCP Tahoe
 
-Tahoe kết hợp slow start, congestion avoidance và fast retransmit. Khi phát hiện loss qua duplicate ACK hoặc RTO, Tahoe:
+Tahoe combines slow start, congestion avoidance, and fast retransmit. When loss is detected via duplicate ACKs or RTO, Tahoe:
 
-1. Đặt `ssthresh` theo quy tắc giảm, thường là max(FlightSize / 2, 2 MSS) trong mô hình Reno cổ điển.
-2. Đặt `cwnd` về mức khởi động lại thấp. Trong mô hình Tahoe kinh điển thường là 1 MSS; quy tắc initial window cụ thể phụ thuộc đặc tả và implementation.
-3. Retransmit dữ liệu mất.
-4. Chạy slow start trở lại cho tới khi đạt `ssthresh`, rồi chuyển sang congestion avoidance.
+1. Sets `ssthresh` using the reduction rule, typically max(FlightSize / 2, 2 MSS) in classic Reno-like models.
+2. Resets `cwnd` to a low restart level. In the classic Tahoe model this is usually 1 MSS; specific initial window rules depend on specification and implementation.
+3. Retransmits the lost data.
+4. Runs slow start again until reaching `ssthresh`, then switches to congestion avoidance.
 
-Tahoe phản ứng thận trọng, nhưng sau fast retransmit cũng quay lại slow start nên có thể làm throughput giảm đáng kể.
+Tahoe reacts conservatively, but returning to slow start even after fast retransmit can reduce throughput substantially.
 
 ### 8.2. TCP Reno
 
-Reno bổ sung fast recovery cho trường hợp fast retransmit:
+Reno adds fast recovery for the fast retransmit case:
 
-1. Khi nhận đủ duplicate ACK theo quy tắc Reno, retransmit segment mất.
-2. Đặt `ssthresh` theo quy tắc giảm, thường là max(FlightSize / 2, 2 MSS).
-3. Đặt `cwnd` tạm thời bằng `ssthresh + 3 MSS` để phản ánh ba duplicate ACK; mỗi duplicate ACK bổ sung có thể làm `cwnd` tăng thêm một MSS trong fast recovery cổ điển.
-4. Khi nhận ACK mới xác nhận dữ liệu được retransmit, kết thúc fast recovery và đặt `cwnd` về `ssthresh`.
+1. Upon receiving enough duplicate ACKs per Reno rules, retransmit the lost segment.
+2. Set `ssthresh` per the reduction rule, typically max(FlightSize / 2, 2 MSS).
+3. Temporarily set `cwnd` to `ssthresh + 3 MSS` to reflect the three duplicate ACKs; each additional duplicate ACK can inflate `cwnd` by one more MSS in classic fast recovery.
+4. When a new ACK arrives confirming the retransmitted data, exit fast recovery and set `cwnd` to `ssthresh`.
 
-Nếu RTO xảy ra, Reno vẫn giảm mạnh và thường quay về slow start. Reno cổ điển xử lý tốt một loss trong cửa sổ nhưng có thể phục hồi kém hiệu quả khi nhiều segment trong cùng cửa sổ bị mất.
+If an RTO occurs, Reno still cuts back sharply and typically returns to slow start. Classic Reno handles one loss per window well, but can recover inefficiently when multiple segments in the same window are lost.
 
 ### 8.3. NewReno
 
-NewReno cải thiện fast recovery khi có nhiều segment bị mất trong cùng một cửa sổ. Nó dùng **partial ACK** để biết vẫn còn dữ liệu bị mất cần retransmit, tiếp tục phục hồi mà không thoát fast recovery quá sớm sau ACK đầu tiên chỉ xác nhận một phần dữ liệu.
+NewReno improves fast recovery when multiple segments are lost within the same window. It uses **partial ACKs** to recognize that more lost data remains to be retransmitted, continuing recovery without exiting fast recovery prematurely after the first ACK that confirms only part of the data.
 
-### 8.4. So sánh khái quát
+### 8.4. High-Level Comparison
 
-| Đặc điểm | Tahoe | Reno | NewReno |
+| Characteristic | Tahoe | Reno | NewReno |
 | --- | --- | --- | --- |
-| Slow start | Có | Có | Có |
-| Congestion avoidance | Có | Có | Có |
-| Fast retransmit | Có | Có | Có |
-| Fast recovery | Không theo kiểu Reno | Có | Có, xử lý partial ACK tốt hơn |
-| Nhiều loss trong một cửa sổ | Thường phải khởi động lại slow start | Có thể phục hồi chưa tối ưu | Cải thiện bằng partial ACK |
+| Slow start | Yes | Yes | Yes |
+| Congestion avoidance | Yes | Yes | Yes |
+| Fast retransmit | Yes | Yes | Yes |
+| Fast recovery | No (not Reno-style) | Yes | Yes, handles partial ACKs better |
+| Multiple losses in one window | Often restarts slow start | May recover suboptimally | Improved via partial ACKs |
 
-Các mô tả trên là mô hình giáo khoa. Hành vi thực tế còn phụ thuộc SACK, RTO, ECN, implementation và thuật toán congestion control được chọn.
+The descriptions above are textbook models. Real-world behavior also depends on SACK, RTO, ECN, implementation, and the selected congestion control algorithm.
 
-## 9. SACK và các cơ chế phát hiện mất dữ liệu
+## 9. SACK and Loss Detection Mechanisms
 
-TCP ACK thông thường xác nhận byte liên tục đã nhận theo thứ tự. Khi có segment đến sau nhưng thiếu đoạn ở giữa, ACK tích lũy chưa thể xác nhận phần dữ liệu ngoài khoảng liên tục đó.
+Normal TCP ACKs confirm contiguous bytes received in order. When later segments arrive while an intermediate piece is missing, cumulative ACKs cannot yet confirm the data beyond the gap.
 
-**SACK (Selective Acknowledgment)** cho phép receiver thông báo các block dữ liệu đã nhận ngoài vùng liên tục, giúp sender biết chính xác hơn phần nào đã tới và phần nào còn thiếu.
+**SACK (Selective Acknowledgment)** allows the receiver to report blocks of data received beyond the contiguous region, letting the sender know more precisely which parts arrived and which remain missing.
 
-### 9.1. Vì sao SACK hữu ích?
+### 9.1. Why Is SACK Useful?
 
-Ví dụ receiver đã nhận các byte:
+For example, the receiver has received bytes:
 
 ```text
-Đã nhận liên tục:  0 - 999
-Bị thiếu:          1000 - 1999
-Đã nhận thêm:      2000 - 2999
-Đã nhận thêm:      4000 - 4999
+Contiguously received:  0 - 999
+Missing:                1000 - 1999
+Also received:          2000 - 2999
+Also received:          4000 - 4999
 ```
 
-ACK tích lũy vẫn có thể chỉ xác nhận tới byte 1000, nhưng SACK có thể báo hai block 2000–2999 và 4000–4999 đã nhận. Sender tránh retransmit dữ liệu đã tới và tập trung vào vùng bị thiếu.
+Cumulative ACK may still only confirm up to byte 1000, yet SACK can report that blocks 2000–2999 and 4000–4999 arrived. The sender avoids retransmitting data that already arrived and focuses on missing regions.
 
-### 9.2. SACK không thay thế congestion control
+### 9.2. SACK Does Not Replace Congestion Control
 
-SACK giúp phát hiện và phục hồi loss hiệu quả hơn, nhưng sender vẫn cần giảm tốc độ khi loss là dấu hiệu tắc nghẽn. SACK cung cấp thông tin về trạng thái nhận dữ liệu; congestion-control algorithm quyết định cách thay đổi `cwnd`.
+SACK makes loss detection and recovery more efficient, yet the sender must still slow down when loss indicates congestion. SACK supplies information about data reception state; the congestion-control algorithm decides how to adjust `cwnd`.
 
-### 9.3. RACK và phát hiện loss theo thời gian
+### 9.3. RACK and Time-Based Loss Detection
 
-**RACK (Recent ACKnowledgment)** là một cơ chế phát hiện loss hiện đại dựa trên thời điểm các segment được xác nhận. Nó có thể phát hiện segment bị mất khi các segment gửi sau đã được ACK và đủ khoảng thời gian reordering đã trôi qua, thay vì chỉ dựa vào một số lượng duplicate ACK cố định.
+**RACK (Recent ACKnowledgment)** is a modern loss detection mechanism based on when segments are acknowledged. It can detect a lost segment when later-sent segments are ACKed and a sufficient reordering time interval has elapsed, rather than relying solely on a fixed number of duplicate ACKs.
 
-RACK là cơ chế phát hiện mất dữ liệu; nó phối hợp với recovery và congestion control của TCP stack. Không nên đồng nhất RACK với một thuật toán điều khiển `cwnd`.
+RACK is a loss detection mechanism; it works alongside recovery and congestion control in the TCP stack. Do not equate RACK with a `cwnd` control algorithm.
 
-## 10. ECN — báo tắc nghẽn mà không cần drop packet
+## 10. ECN — Signaling Congestion Without Dropping Packets
 
-**Explicit Congestion Notification (ECN)** cho phép thiết bị mạng đánh dấu packet khi có dấu hiệu queue congestion thay vì phải loại bỏ packet để báo cho sender. Để dùng được ECN, hai đầu TCP và các thiết bị trên đường đi phải hỗ trợ và không loại bỏ hoặc làm sai các trường ECN.
+**Explicit Congestion Notification (ECN)** allows network devices to mark packets when queue congestion develops instead of having to drop packets to notify the sender. For ECN to work, both TCP endpoints and intermediate devices along the path must support it and must not strip or corrupt ECN fields.
 
-### 10.1. Quy trình khái quát
+### 10.1. High-Level Flow
 
-1. Hai đầu TCP thương lượng hỗ trợ ECN trong quá trình bắt tay.
-2. Router hỗ trợ ECN đánh dấu packet bằng trạng thái Congestion Experienced (CE) khi queue đạt điều kiện tắc nghẽn.
-3. Receiver phản hồi dấu CE bằng cờ ECE trong TCP ACK.
-4. Sender giảm tốc độ/`cwnd` theo thuật toán và gửi tín hiệu CWR để báo đã phản ứng với congestion notification.
+1. Both TCP endpoints negotiate ECN support during the handshake.
+2. An ECN-capable router marks packets with the Congestion Experienced (CE) state when its queue reaches congestion conditions.
+3. The receiver echoes the CE mark via the ECE flag in TCP ACKs.
+4. The sender reduces its rate/`cwnd` per the algorithm and sends a CWR signal to indicate it has reacted to the congestion notification.
 
-ECN có thể giúp báo congestion trước khi packet bị drop, từ đó giảm retransmission. Cờ ECE/CWR và trạng thái ECN được quản lý theo quy tắc TCP; receiver có thể tiếp tục phản ánh ECE cho tới khi sender báo CWR. ECN không loại bỏ nhu cầu điều khiển tắc nghẽn và không bảo đảm mọi mạng đều bật ECN.
+ECN can signal congestion before packets are dropped, thereby reducing retransmissions. ECE/CWR flags and ECN state are managed per TCP rules; the receiver may continue echoing ECE until the sender signals CWR. ECN does not eliminate the need for congestion control and does not guarantee every network has ECN enabled.
 
-### 10.2. ECN và loss-based congestion control
+### 10.2. ECN and Loss-Based Congestion Control
 
-Loss-based algorithm thường dùng packet loss làm tín hiệu chính để giảm `cwnd`. ECN cung cấp thêm tín hiệu tắc nghẽn mà không cần drop. Thuật toán cụ thể quyết định mức giảm và cách tránh phản ứng lặp nhiều lần cho cùng một đợt congestion.
+Loss-based algorithms typically use packet loss as the primary signal to reduce `cwnd`. ECN provides an additional congestion signal without drops. The specific algorithm determines the reduction amount and how to avoid reacting multiple times to the same congestion episode.
 
-## 11. Thuật toán hiện đại: CUBIC và BBR
+## 11. Modern Algorithms: CUBIC and BBR
 
-TCP congestion control đã phát triển vượt khỏi mô hình Reno cổ điển. Các thuật toán khác nhau dùng mô hình khác nhau để tăng tốc độ và phản ứng với congestion.
+TCP congestion control has evolved beyond the classic Reno model. Different algorithms use different models to ramp up speed and respond to congestion.
 
 ### 11.1. CUBIC
 
-**CUBIC** là thuật toán loss-based được thiết kế để hoạt động tốt trên đường truyền tốc độ cao và RTT lớn. Thay vì tăng tuyến tính đơn giản như Reno, CUBIC điều chỉnh cửa sổ theo hàm cubic theo thời gian kể từ congestion event gần nhất.
+**CUBIC** is a loss-based algorithm designed to perform well on high-speed, high-RTT paths. Instead of simple linear growth like Reno, CUBIC adjusts the window according to a cubic function of the time elapsed since the last congestion event.
 
-Ý tưởng:
+Idea:
 
-- Sau loss, giảm cửa sổ theo hệ số của thuật toán.
-- Tăng nhanh khi còn xa mức cửa sổ trước loss.
-- Tăng chậm hơn khi tiến gần mức trước loss để thăm dò ổn định.
-- Tiếp tục tăng vượt mức cũ theo cách có kiểm soát nếu mạng còn khả năng.
+- After loss, reduce the window by the algorithm's multiplicative factor.
+- Grow quickly while still far below the pre-loss window size.
+- Grow more slowly as it nears the pre-loss level to probe stably.
+- Continue growing past the old level in a controlled manner if the network still has capacity.
 
-CUBIC được dùng rộng rãi trong nhiều hệ thống Linux, nhưng thuật toán mặc định có thể thay đổi theo hệ điều hành, cấu hình và môi trường.
+CUBIC is widely used in many Linux systems, though the default algorithm can vary by OS, configuration, and environment.
 
 ### 11.2. BBR
 
-**BBR (Bottleneck Bandwidth and Round-trip propagation time)** xây dựng mô hình ước lượng băng thông nút thắt và RTT lan truyền tối thiểu để điều chỉnh tốc độ gửi và lượng dữ liệu đang bay.
+**BBR (Bottleneck Bandwidth and Round-trip propagation time)** builds an estimation model of bottleneck bandwidth and minimum propagation RTT to regulate sending rate and in-flight data.
 
-BBR không chỉ tăng/giảm `cwnd` theo loss như Reno/CUBIC. Nó ước lượng:
+BBR does not merely grow/shrink `cwnd` based on loss like Reno/CUBIC. It estimates:
 
-- Bottleneck bandwidth (BtlBw): tốc độ truyền hữu ích tại nút thắt.
-- Round-trip propagation time (RTprop): RTT nền khi queueing delay thấp.
+- Bottleneck bandwidth (BtlBw): useful delivery rate at the bottleneck.
+- Round-trip propagation time (RTprop): baseline RTT when queuing delay is low.
 
-Từ mô hình này, BBR điều chỉnh pacing rate và lượng dữ liệu in-flight để tận dụng đường truyền mà không cố giữ queue lớn liên tục. Phiên bản BBR khác nhau có cơ chế và đặc tính khác nhau; không nên coi mọi BBR implementation là giống nhau.
+From this model, BBR adjusts pacing rate and in-flight data to utilize the path without persistently keeping large queues filled. Different BBR versions have different mechanisms and traits; do not treat all BBR implementations as identical.
 
-### 11.3. So sánh mô hình
+### 11.3. Comparing the Models
 
-| Thuật toán | Tín hiệu/mô hình chính | Cách điều chỉnh khái quát |
+| Algorithm | Primary Signal / Model | High-Level Adjustment |
 | --- | --- | --- |
-| Reno | Loss, ACK clocking | AIMD, tăng tuyến tính và giảm theo hệ số |
-| CUBIC | Loss và thời gian từ congestion event | Tăng cửa sổ theo hàm cubic |
-| BBR | Ước lượng bottleneck bandwidth và propagation RTT | Điều chỉnh pacing rate và in-flight data theo mô hình |
+| Reno | Loss, ACK clocking | AIMD, linear increase and multiplicative decrease |
+| CUBIC | Loss and time since congestion event | Window grows via a cubic function |
+| BBR | Estimated bottleneck bandwidth and propagation RTT | Adjusts pacing rate and in-flight data via model |
 
-Không có thuật toán tốt nhất cho mọi mạng. Hiệu quả phụ thuộc RTT, loss, queue management, số luồng cạnh tranh, pacing, ECN và mục tiêu latency/throughput.
+There is no single best algorithm for every network. Effectiveness depends on RTT, loss, queue management, competing flows, pacing, ECN, and latency/throughput goals.
 
-## 12. Throughput, RTT và fairness
+## 12. Throughput, RTT, and Fairness
 
-### 12.1. Cửa sổ và throughput
+### 12.1. Window and Throughput
 
-Trong điều kiện sender luôn có dữ liệu, receiver window đủ lớn và không bị giới hạn khác, throughput có thể được ước lượng gần đúng bằng:
+When the sender always has data, the receive window is sufficiently large, and no other bottlenecks apply, throughput can be approximated by:
 
 $$
 Throughput \approx \frac{cwnd}{RTT}
 $$
 
-Nếu `cwnd` là byte và RTT là giây, kết quả có đơn vị byte/giây. Ví dụ `cwnd = 500 KB`, RTT = 50 ms:
+If `cwnd` is in bytes and RTT is in seconds, the result is in bytes per second. For example, `cwnd = 500 KB`, RTT = 50 ms:
 
 $$
-Throughput \approx 500.000 / 0,05
-               = 10.000.000\text{ byte/s}
+Throughput \approx 500,000 / 0.05
+               = 10,000,000\text{ bytes/s}
 $$
 
-Tức khoảng 10 MB/s theo đơn vị thập phân, nếu không có giới hạn khác. Đây là ước lượng, không phải cam kết thông lượng ứng dụng; overhead header, ACK, loss, pacing, receiver window và giới hạn CPU đều ảnh hưởng kết quả.
+That is roughly 10 MB/s in decimal units, assuming no other limits. This is an estimate, not a guaranteed application throughput; header overhead, ACKs, loss, pacing, receive windows, and CPU limits all affect the result.
 
-### 12.2. Fairness giữa các luồng
+### 12.2. Fairness Among Flows
 
-Khi nhiều TCP flow chia sẻ cùng một bottleneck, mỗi flow có thể điều chỉnh `cwnd` dựa trên tín hiệu mà nó quan sát. AIMD kiểu Reno có một số đặc tính fairness trong điều kiện giả định, nhưng thực tế:
+When multiple TCP flows share the same bottleneck, each flow adjusts its `cwnd` based on the signals it observes. Reno-style AIMD exhibits certain fairness properties under idealized assumptions, yet in practice:
 
-- Flow có RTT thấp có thể tăng cửa sổ nhanh hơn theo thời gian.
-- Thuật toán khác nhau có thể cạnh tranh không cân bằng.
-- Một ứng dụng mở nhiều kết nối có thể chiếm phần lớn tài nguyên hơn ứng dụng mở một kết nối.
-- Queue management và pacing ảnh hưởng độ trễ và mức chia sẻ.
+- Flows with lower RTT can grow their windows faster over time.
+- Different algorithms may compete unevenly.
+- An application opening multiple connections can claim more resources than an application opening one connection.
+- Queue management and pacing affect latency and sharing proportions.
 
-Fairness không chỉ là chia đều byte/giây. Có thể cần cân nhắc fairness theo người dùng, ứng dụng, tenant hoặc độ ưu tiên dịch vụ.
+Fairness is not solely dividing bytes/second equally. You may need to consider fairness per user, application, tenant, or service priority.
 
 ### 12.3. Bufferbloat
 
-**Bufferbloat** là hiện tượng buffer mạng quá lớn và giữ packet quá lâu, làm RTT tăng cao dù packet loss chưa xuất hiện. Loss-based sender có thể tiếp tục tăng `cwnd` khi chưa thấy loss, khiến queueing delay kéo dài.
+**Bufferbloat** is the phenomenon where network buffers are overly large and hold packets too long, inflating RTT even before packet loss occurs. Loss-based senders may keep increasing `cwnd` when they see no loss, prolonging queuing delay.
 
-Active Queue Management (AQM) như CoDel hoặc PIE và ECN có thể giúp kiểm soát queue delay bằng cách đánh dấu hoặc drop có chủ đích khi queue bắt đầu quá dài. Congestion control ở sender và queue management trong mạng bổ trợ nhau.
+Active Queue Management (AQM) such as CoDel or PIE and ECN can help control queue delay by intentionally marking or dropping packets as queues start growing too long. Sender congestion control and network queue management complement each other.
 
-## 13. Ví dụ theo dõi `cwnd` qua nhiều RTT
+## 13. Example Tracing `cwnd` Over Multiple RTTs
 
-Giả sử một kết nối dùng mô hình slow start và congestion avoidance kiểu Reno, với các giá trị minh họa:
+Suppose a connection uses Reno-style slow start and congestion avoidance, with illustrative values:
 
 - Initial `cwnd = 4 MSS`.
 - `ssthresh = 16 MSS`.
-- Không có receiver-window limit.
-- ACK đến đều và mỗi segment mới được ACK riêng.
+- No receiver-window limit.
+- ACKs arrive steadily and each new segment is ACKed individually.
 
-| RTT | `cwnd` đầu RTT | Giai đoạn | `cwnd` cuối RTT (xấp xỉ) |
+| RTT | Start-of-RTT `cwnd` | Phase | Approx. End-of-RTT `cwnd` |
 | ---: | ---: | --- | ---: |
 | 1 | 4 MSS | Slow start | 8 MSS |
 | 2 | 8 MSS | Slow start | 16 MSS |
 | 3 | 16 MSS | Congestion avoidance | 17 MSS |
 | 4 | 17 MSS | Congestion avoidance | 18 MSS |
 
-Giả sử sau RTT 4 sender phát hiện loss và FlightSize lúc đó khoảng 18 MSS. Theo mô hình Reno đơn giản, `ssthresh` mới xấp xỉ 9 MSS. Sender retransmit dữ liệu mất và đi qua fast recovery; sau khi recovery hoàn tất, `cwnd` quay về vùng `ssthresh` theo quy tắc Reno.
+Suppose after RTT 4 the sender detects loss while FlightSize is around 18 MSS. Under the simple Reno model, the new `ssthresh` is approximately 9 MSS. The sender retransmits the lost data and passes through fast recovery; once recovery finishes, `cwnd` returns to the `ssthresh` region per Reno rules.
 
 ```text
 cwnd (MSS)
@@ -494,142 +494,142 @@ cwnd (MSS)
  16 |              *
  14 |
  12 |
- 10 |                           loss -> giảm
+ 10 |                           loss -> drop
   8 |       *
   4 | *
     +-------------------------------- RTT
       1      2      3      4
 ```
 
-Biểu đồ chỉ minh họa xu hướng. Trong kết nối thật, ACK có thể đến theo burst, delayed ACK, loss nhiều segment, RTO hoặc ECN có thể làm đường cong khác đáng kể.
+The chart only illustrates the trend. In real connections, ACKs may arrive in bursts, and delayed ACKs, multi-segment losses, RTOs, or ECN can alter the curve substantially.
 
-### 13.1. Tính cửa sổ theo byte
+### 13.1. Computing the Window in Bytes
 
-Nếu MSS minh họa là 1.460 byte:
+If the illustrative MSS is 1,460 bytes:
 
-- 4 MSS = 5.840 byte.
-- 8 MSS = 11.680 byte.
-- 16 MSS = 23.360 byte.
-- 18 MSS = 26.280 byte.
+- 4 MSS = 5,840 bytes.
+- 8 MSS = 11,680 bytes.
+- 16 MSS = 23,360 bytes.
+- 18 MSS = 26,280 bytes.
 
-Nếu RTT là 40 ms và `cwnd` là 16 MSS:
-
-$$
-cwnd = 16 \times 1.460 = 23.360\text{ byte}
-$$
+If RTT is 40 ms and `cwnd` is 16 MSS:
 
 $$
-Throughput \approx 23.360 / 0,04
-               = 584.000\text{ byte/s}
+cwnd = 16 \times 1,460 = 23,360\text{ bytes}
 $$
 
-Ước lượng này chỉ đúng trong các giả định đã nêu và khi không bị giới hạn bởi `rwnd`, ứng dụng, pacing hay băng thông thực tế.
+$$
+Throughput \approx 23,360 / 0.04
+               = 584,000\text{ bytes/s}
+$$
 
-## 14. Đọc dấu hiệu congestion control trong thực tế
+This estimate holds only under the stated assumptions and when not constrained by `rwnd`, the application, pacing, or actual path bandwidth.
 
-Khi một kết nối chậm, không nên mặc định nguyên nhân là `cwnd` nhỏ. Cần xem sender đang bị giới hạn bởi congestion window, receive window, dữ liệu ứng dụng, RTT, loss hay CPU.
+## 14. Reading Congestion Control Clues in Practice
 
-### 14.1. Các dấu hiệu thường gặp
+When a connection is slow, do not assume the cause is a small `cwnd`. Check whether the sender is constrained by congestion window, receive window, application data, RTT, loss, or CPU.
 
-| Quan sát | Khả năng cần kiểm tra |
+### 14.1. Common Observations
+
+| Observation | Possibilities to Check |
 | --- | --- |
-| `cwnd` nhỏ, nhiều retransmission | Loss, RTO, congestion event hoặc đường truyền lỗi |
-| `rwnd` nhỏ/zero window | Receiver buffer đầy hoặc ứng dụng nhận đọc chậm |
-| RTT tăng nhưng chưa có loss | Queueing delay, bufferbloat hoặc đường đi thay đổi |
-| Throughput thấp, `cwnd` và `rwnd` đều lớn | Sender application-limited, CPU-limited hoặc bottleneck khác |
-| Nhiều duplicate ACK | Segment mất hoặc packet reordering |
-| RTO lặp lại | ACK không về đúng hạn, loss nặng hoặc RTT estimation/đường truyền bất ổn |
-| ECN marking tăng | Router đang báo congestion dù chưa nhất thiết drop packet |
+| Small `cwnd`, frequent retransmissions | Loss, RTO, congestion event, or faulty link |
+| Small `rwnd` / zero window | Receiver buffer full or receiving app reading slowly |
+| RTT rises without loss | Queuing delay, bufferbloat, or path change |
+| Low throughput, both `cwnd` and `rwnd` large | Sender application-limited, CPU-limited, or another bottleneck |
+| Many duplicate ACKs | Lost segment or packet reordering |
+| Repeated RTOs | ACKs not returning in time, heavy loss, or unstable RTT estimation/path |
+| Rising ECN markings | Routers signaling congestion before necessarily dropping packets |
 
-### 14.2. Công cụ quan sát
+### 14.2. Observation Tools
 
-Trên Linux, có thể dùng:
+On Linux, you can use:
 
 ```bash
-# Xem socket TCP và thông tin timer/window tổng quát
+# View TCP sockets and overall timer/window info
 ss -ti
 
-# Xem thống kê TCP toàn hệ thống
+# View system-wide TCP statistics
 nstat -az
 
-# Bắt packet để quan sát ACK, retransmission và ECN
+# Capture packets to inspect ACKs, retransmissions, and ECN
 tcpdump -i eth0 -nn 'tcp'
 ```
 
-Đầu ra và trường có sẵn phụ thuộc kernel, iproute2, quyền và cấu hình. Packet capture có thể bị ảnh hưởng bởi offload; cần xác định điểm capture trước khi kết luận về kích thước segment hoặc checksum.
+Available output and fields depend on the kernel, iproute2, permissions, and configuration. Packet captures can be affected by offloads; verify the capture point before drawing conclusions about segment sizes or checksums.
 
-### 14.3. Quy trình phân tích
+### 14.3. Analysis Procedure
 
-1. Xác định sender, receiver, RTT và đường đi.
-2. Kiểm tra `cwnd`, `rwnd` và lượng dữ liệu in-flight nếu công cụ cung cấp.
-3. Kiểm tra retransmission, duplicate ACK, RTO và SACK.
-4. Xem RTT có tăng do queueing delay hay không.
-5. Kiểm tra ECN, loss ở interface và thống kê thiết bị mạng.
-6. Xác định ứng dụng có liên tục cung cấp dữ liệu hay đang application-limited.
-7. So sánh kết quả ở các thời điểm và tải khác nhau.
+1. Identify sender, receiver, RTT, and network path.
+2. Check `cwnd`, `rwnd`, and in-flight data if tools report them.
+3. Check retransmissions, duplicate ACKs, RTOs, and SACKs.
+4. Check whether RTT is rising due to queuing delay.
+5. Inspect ECN, interface packet loss, and network device statistics.
+6. Verify whether the application supplies data continuously or is application-limited.
+7. Compare results across different times and loads.
 
-Một phép đo đơn lẻ không đủ để xác định nguyên nhân. Cần kết hợp TCP statistics, packet capture, metric ứng dụng và metric thiết bị mạng.
+A single measurement is insufficient to pinpoint root cause. Combine TCP statistics, packet captures, application metrics, and network device metrics.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Congestion control và flow control là một.” | Congestion control bảo vệ mạng; flow control bảo vệ khả năng tiếp nhận của receiver. |
-| “`cwnd` do receiver gửi về.” | Receiver quảng bá `rwnd`; sender tự duy trì `cwnd`. |
-| “Slow start tăng chậm từng byte.” | Trong mô hình cơ bản, `cwnd` tăng gần gấp đôi mỗi RTT khi ACK đều. |
-| “Slow start luôn chạy tới khi packet loss.” | Nó có thể dừng khi đạt `ssthresh` hoặc do điều kiện/giới hạn khác. |
-| “Congestion avoidance tiếp tục tăng gấp đôi mỗi RTT.” | Reno cổ điển tăng gần một MSS mỗi RTT theo AIMD. |
-| “Ba duplicate ACK chắc chắn nghĩa packet bị mất.” | Có thể là reordering; ba duplicate ACK là quy tắc phát hiện loss kinh điển của Reno. |
-| “Fast retransmit và fast recovery là một.” | Fast retransmit gửi lại segment được suy đoán mất; fast recovery điều chỉnh cửa sổ trong giai đoạn phục hồi. |
-| “Mọi TCP hiện đại đều dùng Reno.” | CUBIC, BBR và các thuật toán khác có thể được cấu hình hoặc dùng mặc định tùy hệ thống. |
-| “ECN loại bỏ hoàn toàn packet loss.” | ECN có thể báo congestion bằng marking nhưng không ngăn mọi nguyên nhân mất packet. |
-| “`cwnd / RTT` luôn bằng throughput ứng dụng.” | Đây là ước lượng trong điều kiện giới hạn khác không chi phối; overhead, `rwnd`, pacing và ứng dụng ảnh hưởng kết quả. |
-| “SACK tự giảm `cwnd`.” | SACK cung cấp thông tin block đã nhận; congestion-control algorithm quyết định điều chỉnh `cwnd`. |
+| "Congestion control and flow control are the same." | Congestion control protects the network; flow control protects the receiver's reception capacity. |
+| "`cwnd` is sent back by the receiver." | The receiver advertises `rwnd`; the sender maintains `cwnd` itself. |
+| "Slow start grows slowly byte by byte." | In the basic model, `cwnd` roughly doubles each RTT when ACKs arrive steadily. |
+| "Slow start always runs until packet loss." | It can stop upon reaching `ssthresh` or due to other conditions/limits. |
+| "Congestion avoidance continues doubling each RTT." | Classic Reno increases by roughly one MSS per RTT under AIMD. |
+| "Three duplicate ACKs always mean a packet was lost." | It could be reordering; three duplicate ACKs is Reno's classic loss-detection rule. |
+| "Fast retransmit and fast recovery are the same." | Fast retransmit resends the suspected lost segment; fast recovery adjusts the window during the recovery phase. |
+| "All modern TCP uses Reno." | CUBIC, BBR, and other algorithms may be configured or used by default depending on the system. |
+| "ECN eliminates packet loss completely." | ECN can signal congestion via markings, but cannot prevent every cause of packet loss. |
+| "`cwnd / RTT` always equals application throughput." | It is an estimate assuming no other bottlenecks dominate; overhead, `rwnd`, pacing, and application behavior affect results. |
+| "SACK automatically reduces `cwnd`." | SACK reports received blocks; the congestion-control algorithm decides how to adjust `cwnd`. |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Congestion control giải quyết vấn đề gì?
+**Question 1.** What problem does congestion control solve?
 
-**Trả lời:** Điều chỉnh lượng dữ liệu sender đưa vào mạng để tránh quá tải đường truyền và router queue.
+**Answer:** Regulating how much data a sender injects into the network to avoid overloading links and router queues.
 
-**Câu 2.** Phân biệt `cwnd` và `rwnd`.
+**Question 2.** Distinguish `cwnd` and `rwnd`.
 
-**Trả lời:** `cwnd` là giới hạn do sender đặt theo ước lượng congestion; `rwnd` là cửa sổ receiver quảng bá để bảo vệ khả năng tiếp nhận dữ liệu.
+**Answer:** `cwnd` is a sender-side limit based on congestion estimates; `rwnd` is the window advertised by the receiver to protect its data reception capacity.
 
-**Câu 3.** Nếu `cwnd = 20 MSS` và `rwnd = 8 MSS`, cửa sổ gửi hiệu dụng bị giới hạn bởi giá trị nào?
+**Question 3.** If `cwnd = 20 MSS` and `rwnd = 8 MSS`, which value limits the effective send window?
 
-**Trả lời:** `min(cwnd, rwnd) = 8 MSS`, nên receiver window là giới hạn.
+**Answer:** `min(cwnd, rwnd) = 8 MSS`, so the receive window is the limiting factor.
 
-**Câu 4.** Vì sao slow start có thể làm `cwnd` gần gấp đôi sau mỗi RTT?
+**Question 4.** Why can slow start roughly double `cwnd` after each RTT?
 
-**Trả lời:** Trong mô hình cơ bản, mỗi ACK cho segment mới làm `cwnd` tăng khoảng một MSS; một RTT có xấp xỉ một ACK cho mỗi segment đang bay.
+**Answer:** In the basic model, each ACK for a new segment increases `cwnd` by roughly one MSS; one RTT yields roughly one ACK per segment in flight.
 
-**Câu 5.** Vai trò của `ssthresh` là gì?
+**Question 5.** What is the role of `ssthresh`?
 
-**Trả lời:** Là ngưỡng chuyển từ slow start sang congestion avoidance trong các thuật toán kiểu Reno cổ điển.
+**Answer:** It is the threshold for transitioning from slow start to congestion avoidance in classic Reno-style algorithms.
 
-**Câu 6.** AIMD có nghĩa gì?
+**Question 6.** What does AIMD stand for?
 
-**Trả lời:** Additive Increase, Multiplicative Decrease: tăng dần khi chưa thấy congestion và giảm theo hệ số khi phát hiện congestion.
+**Answer:** Additive Increase, Multiplicative Decrease: growing gradually when no congestion is observed and decreasing multiplicatively when congestion is detected.
 
-**Câu 7.** Fast retransmit khác RTO như thế nào?
+**Question 7.** How does fast retransmit differ from RTO?
 
-**Trả lời:** Fast retransmit thường dựa trên duplicate ACK để gửi lại sớm; RTO xảy ra khi timer hết hạn mà ACK cần thiết chưa tới.
+**Answer:** Fast retransmit typically relies on duplicate ACKs to resend early; RTO occurs when a timer expires before the needed ACK arrives.
 
-**Câu 8.** SACK giúp sender điều gì?
+**Question 8.** How does SACK help the sender?
 
-**Trả lời:** Biết các block dữ liệu ngoài vùng ACK liên tục đã được receiver nhận, từ đó chỉ retransmit phần còn thiếu.
+**Answer:** It reveals which data blocks beyond the contiguous ACK prefix were received, letting the sender retransmit only the missing portions.
 
-**Câu 9.** ECN báo congestion bằng cách nào?
+**Question 9.** How does ECN signal congestion?
 
-**Trả lời:** Thiết bị mạng đánh dấu packet; receiver phản hồi dấu hiệu đó để sender giảm tốc mà không nhất thiết phải drop packet.
+**Answer:** Network devices mark packets; the receiver echoes that mark so the sender can slow down without necessarily dropping packets.
 
-**Câu 10.** Vì sao `cwnd / RTT` chỉ là ước lượng throughput?
+**Question 10.** Why is `cwnd / RTT` only an estimate of throughput?
 
-**Trả lời:** Vì sender còn bị giới hạn bởi `rwnd`, dữ liệu ứng dụng, pacing, loss, overhead giao thức, CPU và băng thông thực tế.
+**Answer:** Because the sender is also constrained by `rwnd`, application data supply, pacing, loss, protocol overhead, CPU, and actual bandwidth.
 
-## Ghi nhớ
+## Key Takeaways
 
-TCP congestion control điều chỉnh lượng dữ liệu chưa ACK được phép nằm trên mạng thông qua `cwnd`. Sender đồng thời phải tuân theo `rwnd` do receiver quảng bá; cửa sổ gửi hiệu dụng bị giới hạn bởi giá trị nhỏ hơn giữa hai cửa sổ. ACK tạo nhịp gửi, còn duplicate ACK, RTO và ECN cung cấp tín hiệu về trạng thái mạng.
+TCP congestion control regulates how much unACKed data may reside in the network through `cwnd`. Simultaneously, the sender must obey `rwnd` advertised by the receiver; the effective send window is bounded by the smaller of the two windows. ACKs provide pacing feedback, while duplicate ACKs, RTOs, and ECN provide signals about network state.
 
-Slow start tăng `cwnd` nhanh theo ACK, gần gấp đôi mỗi RTT trong mô hình lý tưởng. Khi đạt `ssthresh`, congestion avoidance kiểu Reno tăng tuyến tính gần một MSS mỗi RTT. Khi phát hiện loss, sender retransmit và giảm cửa sổ; Tahoe, Reno và NewReno khác nhau ở fast recovery. SACK giúp xác định vùng dữ liệu đã nhận, ECN báo congestion bằng marking, còn CUBIC và BBR dùng mô hình điều khiển hiện đại khác nhau. Khi phân tích throughput, hãy xét đồng thời `cwnd`, `rwnd`, RTT, BDP, loss, queueing delay và mức dữ liệu ứng dụng cung cấp.
+Slow start ramps `cwnd` rapidly via ACKs, roughly doubling each RTT in an idealized model. Upon reaching `ssthresh`, Reno-style congestion avoidance grows linearly at roughly one MSS per RTT. When loss is detected, the sender retransmits and reduces its window; Tahoe, Reno, and NewReno differ in fast recovery. SACK helps identify received data ranges, ECN signals congestion via markings, and CUBIC and BBR use different modern control models. When analyzing throughput, examine `cwnd`, `rwnd`, RTT, BDP, loss, queuing delay, and application data supply together.

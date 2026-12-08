@@ -1,382 +1,382 @@
-# Vận dụng bốn giá trị vào quyết định công việc hằng ngày
+# Applying the Four Agile Values to Everyday Work Decisions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích đúng ý nghĩa của bốn giá trị trong **Tuyên ngôn Agile** và tránh hiểu nhầm rằng một vế hoàn toàn không còn giá trị.
-2. Dùng bốn giá trị làm căn cứ cho các quyết định thường gặp khi viết user story, sắp xếp backlog, phát triển, kiểm thử, review và cải tiến.
-3. Xử lý tình huống các giá trị có vẻ xung đột với thời hạn, hợp đồng, an toàn, tài liệu hoặc sự tập trung của đội.
-4. Đề xuất một quyết định có lý do, người chịu trách nhiệm, cách kiểm chứng và giới hạn rủi ro rõ ràng.
+1. Explain accurately the meaning of the four values in the **Agile Manifesto** and avoid the misconception that one side holds no value.
+2. Use the four values as decision criteria for common situations when writing user stories, ordering the backlog, developing, testing, reviewing, and improving.
+3. Handle cases where values appear to conflict with deadlines, contracts, safety, documentation, or team focus.
+4. Propose a decision with clear rationale, accountability, verification method, and risk boundaries.
 
-## 1. Từ khẩu hiệu đến tiêu chí ra quyết định
+## 1. From Slogans to Decision Criteria
 
-Tuyên ngôn Agile (2001) đưa ra **bốn giá trị** cho việc phát triển phần mềm:
+The Agile Manifesto (2001) sets out **four values** for software development:
 
-| Giá trị được ưu tiên hơn | Vế vẫn có giá trị |
+| Value Prioritized More | Side That Still Has Value |
 | --- | --- |
-| **Cá nhân và tương tác** (*Individuals and interactions*) | Quy trình và công cụ (*Processes and tools*) |
-| **Phần mềm hoạt động được** (*Working software*) | Tài liệu đầy đủ (*Comprehensive documentation*) |
-| **Cộng tác với khách hàng** (*Customer collaboration*) | Thương lượng hợp đồng (*Contract negotiation*) |
-| **Đáp ứng với thay đổi** (*Responding to change*) | Tuân thủ kế hoạch (*Following a plan*) |
+| **Individuals and interactions** | Processes and tools |
+| **Working software** | Comprehensive documentation |
+| **Customer collaboration** | Contract negotiation |
+| **Responding to change** | Following a plan |
 
-Từ **“hơn”** là trọng tâm. Tuyên ngôn nói rõ các yếu tố bên phải vẫn có giá trị, nhưng các yếu tố bên trái được coi trọng hơn khi cần cân nhắc. Vì vậy:
+The word **"over"** is central. The Manifesto states clearly that the items on the right still have value, while the items on the left are valued more when trade-offs arise. Therefore:
 
-- Ưu tiên **tương tác** không có nghĩa bỏ quy trình, không dùng hệ thống quản lý công việc hoặc chỉ trao đổi bằng lời nói.
-- Ưu tiên **phần mềm hoạt động được** không có nghĩa bỏ kiểm thử, tài liệu vận hành, hồ sơ pháp lý hay thiết kế.
-- Ưu tiên **cộng tác** không có nghĩa khách hàng có thể đơn phương xóa mọi ràng buộc hợp đồng.
-- Ưu tiên **thích ứng** không có nghĩa thay mục tiêu theo mọi yêu cầu vừa xuất hiện.
+- Prioritizing **interactions** does not mean dropping processes, skipping work-tracking systems, or relying solely on spoken words.
+- Prioritizing **working software** does not mean skipping tests, operational docs, legal records, or design.
+- Prioritizing **collaboration** does not mean the customer can unilaterally erase contractual constraints.
+- Prioritizing **adaptability** does not mean changing goals for every newly voiced request.
 
-Bốn giá trị không phải bốn bước thực hiện theo thứ tự. Chúng là **bốn góc nhìn bổ sung** để hỏi: “Quyết định hôm nay có giúp đội giao giá trị thực, học nhanh và duy trì chất lượng không?”
+The four values are not four sequential steps. They are **four complementary lenses** for asking: "Does today's decision help the team deliver real value, learn fast, and maintain quality?"
 
-### Một ví dụ xuyên suốt
+### A Running Example
 
-Một nhóm xây dựng nền tảng học trực tuyến nhận phản hồi: học viên thường mất dấu bài đang học và bỏ dở khóa học. Nhóm có ba lựa chọn:
+A team building an online learning platform receives feedback: learners often lose track of their current lesson and drop out of courses. The team has three options:
 
-1. Thiết kế lại toàn bộ trang học tập trong hai tháng, vì đó là kế hoạch ban đầu.
-2. Tạo một tính năng nhỏ **“Tiếp tục học”**, dùng được từ trang chủ, kiểm chứng với người học và cải thiện dần.
-3. Họp nhiều lần để hoàn thiện tài liệu phân tích nhưng chưa làm gì có thể thử.
+1. Redesign the entire learning portal over two months, because that was the original plan.
+2. Build a small **"Continue Learning"** feature accessible from the home page, verify it with learners, and refine gradually.
+3. Hold multiple meetings to finish the analysis document without building anything testable yet.
 
-Nhóm không thể khẳng định phương án 2 tốt nhất chỉ bằng niềm tin vào Agile. Họ cần nói chuyện với người học, xác định vấn đề, kiểm tra khả năng kỹ thuật và đo kết quả. Tuy nhiên, nếu có thể giao an toàn một lát cắt nhỏ, phương án 2 thường tạo cơ hội **kiểm chứng giả thuyết sớm hơn**. Từ đây, bốn giá trị trở thành hướng dẫn cho những quyết định cụ thể.
+The team cannot declare option 2 best out of blind faith in Agile. They must talk to learners, pinpoint the problem, check technical feasibility, and measure outcomes. Yet if a small slice can be delivered safely, option 2 typically creates an opportunity to **validate hypotheses sooner**. From here, the four values guide concrete decisions.
 
-## 2. Giá trị 1 — Cá nhân và tương tác hơn quy trình và công cụ
+## 2. Value 1 — Individuals and Interactions over Processes and Tools
 
-### Ý nghĩa trong công việc
+### Meaning in Practice
 
-Phần mềm được tạo bởi những người có kiến thức, góc nhìn và trách nhiệm khác nhau. Công cụ quản lý backlog, quy trình review hay biểu mẫu có ích khi giúp họ phối hợp; chúng mất tác dụng nếu tạo ra nhiều thao tác hơn giá trị trao đổi.
+Software is built by people holding different knowledge, viewpoints, and responsibilities. Backlog tools, review workflows, or forms are helpful when they aid coordination; they fail when they generate more mechanics than meaningful communication.
 
-Hãy ưu tiên cuộc trao đổi trực tiếp hoặc đồng bộ khi cần giải quyết **hiểu nhầm, quyết định phức tạp, phụ thuộc khó gỡ hoặc rủi ro khẩn**. Sau đó ghi lại kết luận cần truy vết. Không phải mọi việc đều cần họp: thông tin rõ ràng, ít tranh cãi có thể trao đổi bất đồng bộ bằng issue, pull request hay tài liệu ngắn.
+Prioritize direct or synchronous conversation when resolving **misunderstandings, complex decisions, hard-to-untangle dependencies, or urgent risks**. Afterward, record conclusions that need traceability. Not everything requires a meeting: clear, low-controversy information can flow asynchronously via issues, pull requests, or brief docs.
 
-### Quyết định thường gặp
+### Common Decisions
 
-| Tình huống | Cách vận dụng | Vẫn cần giữ |
+| Situation | How to Apply | What Must Still Be Kept |
 | --- | --- | --- |
-| Một user story có tiêu chí chấp nhận mơ hồ | Hẹn cuộc trao đổi ngắn giữa người phụ trách sản phẩm, lập trình viên và kiểm thử viên; dùng ví dụ đầu vào/đầu ra cụ thể | Cập nhật tiêu chí chấp nhận trong backlog để mọi người cùng hiểu |
-| Pull request bị tranh luận kéo dài bằng bình luận | Chuyển sang trao đổi trực tiếp, chạy thử phương án và thống nhất tiêu chí kỹ thuật | Lưu quyết định và lý do trong PR hoặc tài liệu thiết kế khi cần |
-| Một việc bị chặn vì phụ thuộc đội khác | Liên hệ người chịu trách nhiệm, cùng xác định cách tháo gỡ và mốc phản hồi | Cập nhật trạng thái phụ thuộc, người phụ trách, thời hạn |
-| Daily Scrum chỉ trở thành vòng đọc trạng thái | Dùng thời gian để điều chỉnh kế hoạch của Developers, phát hiện trở ngại hướng tới Sprint Goal | Minh bạch tiến độ bằng bảng công việc; không bỏ kiểm soát cần thiết |
-| Sự cố sản xuất đang diễn ra | Lập kênh phối hợp nhanh, phân vai người chỉ huy, người khắc phục và người truyền thông | Giữ log sự cố, mốc thời gian, bằng chứng và quy trình an toàn |
+| A user story has vague acceptance criteria | Schedule a short conversation across product, developer, and tester; use concrete input/output examples | Update acceptance criteria in the backlog so everyone shares the same view |
+| A pull request gets stuck in lengthy comment debates | Switch to a direct conversation, test options together, and align on technical criteria | Record the decision and rationale in the PR or design doc when needed |
+| Work is blocked by a cross-team dependency | Contact the accountable owner directly, align on unblocking steps and response milestones | Update dependency status, owner, and target date |
+| Daily Scrum turns into a status-reading round | Use the time for Developers to adapt their plan and surface blockers toward the Sprint Goal | Keep progress transparent on the board; do not drop needed visibility |
+| A production incident is occurring | Spin up a fast coordination channel; assign commander, responder, and communicator roles | Maintain incident logs, timelines, evidence, and safety procedures |
 
-**Ví dụ đối thoại ngắn:** Tester hỏi: “Khi học viên đang học ở phút thứ 12 mà mất mạng, nút ‘Tiếp tục học’ sẽ mở ở đâu?” Developer nghĩ rằng mở ở đầu bài; người phụ trách sản phẩm tưởng mở đúng phút đã dừng. Chỉ một cuộc trao đổi có ví dụ cụ thể có thể ngăn việc làm sai cả tuần.
+**Short dialogue example:** The tester asks: "When a learner is at minute 12 and loses connection, where will the 'Continue Learning' button open?" The developer thought it opened at the start of the lesson; the product owner thought it resumed at the exact minute stopped. One brief chat with concrete examples can prevent a week of building the wrong behavior.
 
-### Quy tắc áp dụng
+### Rules of Thumb
 
-1. Nhận diện **người đang thiếu thông tin hoặc quyền quyết định**, không chỉ “ticket đang ở trạng thái nào”.
-2. Chọn hình thức giao tiếp phù hợp với mức phức tạp: bình luận ngắn, trao đổi trực tiếp hoặc workshop.
-3. Kết thúc cuộc trao đổi bằng quyết định rõ: làm gì, ai làm, điều kiện chấp nhận, khi nào kiểm tra lại.
-4. Lưu thông tin cần thiết cho người không có mặt và cho các lần bảo trì sau.
+1. Identify **who lacks information or decision authority**, not just "which status column the ticket is in."
+2. Choose a communication mode matching complexity: short comment, direct chat, or workshop.
+3. End discussions with clear decisions: what to do, who owns it, acceptance conditions, and when to re-check.
+4. Capture needed info for absent members and future maintenance.
 
-**Bẫy thường gặp:** “Ưu tiên con người” bị hiểu thành chỉ dựa vào trí nhớ hoặc quan hệ cá nhân. Điều này loại trừ thành viên làm việc lệch múi giờ, người mới vào nhóm và người cần tra cứu về sau. Tương tác tốt đi kèm **ghi chép tối thiểu nhưng đủ dùng**.
+**Common trap:** "Putting people first" gets misread as relying solely on memory or personal relationships. That excludes members in different time zones, new hires, and anyone looking up context later. Good interaction pairs with **minimal yet sufficient written records**.
 
-## 3. Giá trị 2 — Phần mềm hoạt động được hơn tài liệu đầy đủ
+## 3. Value 2 — Working Software over Comprehensive Documentation
 
-### Ý nghĩa trong công việc
+### Meaning in Practice
 
-Một bản mô tả có thể trình bày rất đẹp nhưng chưa chứng minh sản phẩm đáp ứng nhu cầu. Ngược lại, một phần mềm chạy được, đáp ứng các tiêu chí chấp nhận và có thể dùng để kiểm tra giả thuyết sẽ tạo bằng chứng mạnh hơn về tiến độ thực chất.
+A specification can look polished yet fail to prove the product meets needs. Conversely, running software that meets acceptance criteria and tests a hypothesis provides stronger evidence of genuine progress.
 
-“Hoạt động được” không chỉ là giao diện mở lên hoặc bản demo thao tác được trên máy lập trình viên. Tùy tính chất sản phẩm, nó còn bao gồm hành vi đúng, dữ liệu nhất quán, kiểm thử, bảo mật, khả năng vận hành và tích hợp. Trong **Scrum**, increment phải đáp ứng **Definition of Done** để được xem là hoàn thành; một increment có thể sẵn sàng sử dụng nhưng thời điểm phát hành ra người dùng vẫn là quyết định riêng.
+"Working" is more than a UI opening or a demo running on a developer's machine. Depending on the product, it encompasses accurate behavior, consistent data, testing, security, operability, and integration. In **Scrum**, an Increment must satisfy the **Definition of Done** to count as complete; an Increment may be ready for use while deciding when to release to users remains a separate decision.
 
-### Biến ý tưởng thành một lát cắt có thể kiểm chứng
+### Turning an Idea into a Verifiable Slice
 
-Thay vì tách công việc thành ba ticket lớn “làm UI”, “làm API”, “làm database” và nhiều tuần sau mới tích hợp, hãy cân nhắc một **lát cắt từ đầu đến cuối** đủ nhỏ để tạo ra hành vi có ích.
+Instead of splitting work into three big tickets—"build UI," "build API," "build database"—and integrating weeks later, consider an **end-to-end slice** small enough to produce useful behavior.
 
-Ví dụ user story:
+Example user story:
 
-> **Là** học viên đã đăng nhập, **tôi muốn** mở lại bài học gần nhất từ trang chủ **để** tiếp tục học mà không cần tìm lại vị trí trước đó.
+> **As** a logged-in learner, **I want** to reopen my most recent lesson from the home page **so that** I can continue learning without hunting for where I left off.
 
-Tiêu chí chấp nhận khả thi cho lát cắt đầu:
+Viable acceptance criteria for the first slice:
 
-- Khi có bài đang học, học viên nhìn thấy khóa học, tên bài và nút “Tiếp tục học”.
-- Khi nhấn nút, hệ thống mở đúng bài học gần nhất đã lưu và vị trí phát phù hợp với thiết kế được thống nhất.
-- Khi chưa có tiến độ học, hệ thống không hiển thị nút gây hiểu nhầm.
-- Học viên không thể truy cập tiến độ của tài khoản khác.
-- Các trường hợp quan trọng được kiểm thử; dữ liệu không bị hỏng nếu gửi lại yêu cầu.
+- When an in-progress lesson exists, the learner sees the course, lesson name, and a "Continue Learning" button.
+- Clicking the button opens the most recently saved lesson at the position matching the agreed design.
+- When no learning progress exists, the system does not show a misleading button.
+- A learner cannot access another account's progress data.
+- Critical scenarios are tested; data is not corrupted if requests are retried.
 
-Tiêu chí trên tạo điều kiện cho lập trình viên và người kiểm thử xác định khi nào sản phẩm **thực sự đáp ứng** mục tiêu. Bản tiếp theo có thể xử lý nhiều thiết bị, mạng kém hoặc gợi ý bài học, nếu bằng chứng cho thấy những phần đó cần thiết.
+These criteria let developers and testers confirm when the product **truly meets** the goal. Later iterations can address multi-device sync, poor connectivity, or lesson recommendations if evidence shows those are needed.
 
-### Khi nào cần tài liệu?
+### When Is Documentation Needed?
 
-Tài liệu có giá trị nếu hỗ trợ quyết định, sử dụng, tuân thủ hoặc bảo trì. Chọn **đúng loại tài liệu**:
+Documentation has value when it supports decisions, usage, compliance, or maintenance. Choose **the right type of documentation**:
 
-| Mục đích | Tài liệu hoặc bằng chứng phù hợp |
+| Purpose | Suitable Documentation or Evidence |
 | --- | --- |
-| Thống nhất yêu cầu | User story, tiêu chí chấp nhận, ví dụ hành vi, phác thảo giao diện khi cần |
-| Giải thích quyết định kỹ thuật khó đảo ngược | Quyết định kiến trúc ngắn (ADR), sơ đồ luồng dữ liệu, các đánh đổi |
-| Bàn giao và vận hành | Hướng dẫn triển khai, giám sát, rollback, runbook xử lý sự cố |
-| An toàn, pháp lý và bảo mật | Hồ sơ kiểm thử, truy vết yêu cầu, phê duyệt, chính sách và bằng chứng bắt buộc |
-| Dùng API giữa các nhóm | API contract, ví dụ request/response, phiên bản, trường hợp lỗi |
+| Aligning on requirements | User stories, acceptance criteria, behavioral examples, UI sketches when helpful |
+| Explaining hard-to-reverse technical choices | Short Architecture Decision Records (ADRs), data-flow diagrams, trade-offs |
+| Handoff and operations | Deployment guides, monitoring, rollback steps, incident runbooks |
+| Safety, legal, and security | Test records, requirement traceability, approvals, policies, and mandatory evidence |
+| Cross-team API usage | API contracts, request/response examples, versioning, error cases |
 
-**Câu hỏi ra quyết định:** “Tài liệu này giúp ai đưa ra quyết định, vận hành hoặc kiểm chứng điều gì?” Nếu không có câu trả lời cụ thể, nên xem lại mức chi tiết. Nếu tài liệu là yêu cầu pháp lý hoặc giảm rủi ro cao, phải thực hiện đầy đủ dù không trực tiếp tạo giao diện mới.
+**Decision question:** "Whom does this document help make a decision, operate, or verify something?" If there is no concrete answer, reconsider the detail level. If documentation is legally required or mitigates high risk, complete it thoroughly even if it builds no new UI.
 
-### Dấu hiệu làm sai giá trị
+### Signs of Misapplying the Value
 
-- Báo “hoàn thành 90%” vì viết xong tài liệu và gần xong code, nhưng chưa có đường đi người dùng nào chạy được.
-- Demo chỉ có dữ liệu giả, bỏ qua trường hợp lỗi, trong khi báo như sản phẩm đã hoàn tất.
-- Từ chối bổ sung kiểm thử hoặc cập nhật runbook với lý do “Agile không cần giấy tờ”.
+- Reporting "90% complete" because docs are finished and code is almost done, yet no user path runs end to end.
+- Demoing with mock data while ignoring error paths and presenting it as a finished product.
+- Refusing to add tests or update runbooks with the excuse "Agile doesn't need paperwork."
 
-Đo tiến độ thực chất bằng **phần chức năng đáp ứng Definition of Done và giá trị có thể kiểm chứng**, kết hợp số lỗi và phản hồi người dùng; không chỉ bằng số trang tài liệu hay số dòng mã.
+Measure true progress by **functional increments meeting the Definition of Done and verifiable value**, alongside defect counts and user feedback—not by doc page counts or lines of code.
 
-## 4. Giá trị 3 — Cộng tác với khách hàng hơn thương lượng hợp đồng
+## 4. Value 3 — Customer Collaboration over Contract Negotiation
 
-### Ý nghĩa trong công việc
+### Meaning in Practice
 
-Khi xây dựng phần mềm, cả đội và người sử dụng đều có thể chưa biết chính xác giải pháp tốt nhất ngay từ đầu. Nếu mọi tương tác chỉ nhằm đối chiếu điều khoản, sản phẩm có thể “đúng đặc tả ban đầu” nhưng giải quyết sai vấn đề hiện tại. Cộng tác thường xuyên giúp làm rõ nhu cầu và cùng lựa chọn đánh đổi.
+When building software, neither the team nor users may know the exact best solution upfront. If every interaction aims solely at checking contract clauses, the product might "match the initial spec" while solving the wrong current problem. Regular collaboration helps clarify needs and choose trade-offs together.
 
-**Khách hàng** trong thực tế có thể là người đặt hàng, đại diện nghiệp vụ, người dùng cuối, bộ phận vận hành hoặc các nhóm chịu tác động khác nhau. Ý kiến của họ không phải lúc nào cũng giống nhau. Đội cần xác định **ai có quyền ưu tiên backlog, ai đại diện trải nghiệm người dùng, ai phê duyệt rủi ro**. Trong Scrum, **Product Owner** chịu trách nhiệm quản lý Product Backlog và tối đa hóa giá trị sản phẩm; điều này không thay thế việc lắng nghe người dùng thực tế.
+In practice, the **customer** may be the buyer, business representatives, end users, operations, or various impacted groups. Their opinions do not always align. The team must establish **who holds backlog priority authority, who represents user experience, and who approves risks**. In Scrum, the **Product Owner** is accountable for managing the Product Backlog and maximizing product value; this does not replace listening to real users.
 
-### Vận dụng từ yêu cầu đến phản hồi
+### Applying from Request to Feedback
 
-1. **Hỏi về kết quả cần đạt:** “Học viên bỏ dở vì khó tìm bài đang học hay vì nội dung quá dài?” thay vì lập tức nhận yêu cầu “thêm một widget mới”.
-2. **Cùng làm rõ giả thuyết:** “Nếu có nút tiếp tục học, học viên quay lại bài cũ nhanh hơn.”
-3. **Chọn lát cắt thử nghiệm:** Đưa ra phạm vi nhỏ, nêu chi phí và rủi ro dự kiến.
-4. **Cùng xem sản phẩm chạy được:** Review luồng thực tế, không chỉ đọc báo cáo %.
-5. **Quyết định dựa trên bằng chứng:** Giữ, sửa, bỏ hoặc ưu tiên thay đổi tiếp theo.
+1. **Ask about the desired outcome:** "Are learners dropping out because they can't find their current lesson or because lessons are too long?" rather than immediately accepting "add a new widget."
+2. **Clarify the hypothesis together:** "Adding a Continue Learning button helps learners resume previous lessons faster."
+3. **Pick a trial slice:** Propose a small scope, stating expected cost and risks.
+4. **Review running software together:** Inspect the real flow, not just percentage status reports.
+5. **Decide based on evidence:** Keep, refine, drop, or prioritize the next change.
 
-Một câu hỏi tốt tại buổi review là: **“Bằng chứng này đã thay đổi quyết định ưu tiên nào?”** Nếu người dùng phản hồi nhưng backlog không được điều chỉnh và cũng không có lời giải thích, đội chưa thực sự dùng vòng phản hồi để học.
+A strong question for review sessions is: **"Which priority decision did this evidence change?"** If users give feedback yet the backlog never adjusts and no explanation is given, the team is not genuinely using feedback loops to learn.
 
-### Khi khách hàng yêu cầu quá nhiều
+### When the Customer Asks for Too Much
 
-Ví dụ: Khách hàng muốn thêm chứng chỉ, diễn đàn, gamification và tính năng AI vào cùng một đợt phát hành. Một nhóm Agile không cần nhận tất cả để thể hiện sự cộng tác. Họ có thể:
+Example: the customer asks to add certificates, forums, gamification, and AI features in a single release. An Agile team does not have to say yes to everything to show collaboration. They can:
 
-- Cùng xác định mục tiêu quan trọng nhất, chẳng hạn tăng tỷ lệ hoàn thành khóa học.
-- Thống nhất tiêu chí xếp ưu tiên: mức tác động dự kiến, độ tin cậy của bằng chứng, chi phí, rủi ro, phụ thuộc.
-- Đề xuất cách kiểm chứng ít tốn kém hơn trước khi đầu tư đầy đủ.
-- Ghi lại lựa chọn, nội dung chưa làm, thời điểm đánh giá lại và tác động lên thời hạn.
+- Align on the most important goal, such as lifting course completion rates.
+- Agree on prioritization criteria: expected impact, evidence strength, cost, risk, dependencies.
+- Propose cheaper validation steps before full investment.
+- Record choices, deferred items, re-evaluation timing, and deadline impacts.
 
-**Hợp đồng vẫn quan trọng:** Với dự án thuê ngoài, chi phí, phạm vi, bảo mật, quyền sở hữu, nghiệm thu và quy trình thay đổi là cam kết thực. Nhóm có thể thỏa thuận cách xử lý yêu cầu mới, mốc review và nguyên tắc đổi phạm vi trong khuôn khổ hợp đồng. Không tự ý làm khác cam kết hoặc bỏ yêu cầu phê duyệt.
+**Contracts still matter:** in outsourced work, cost, scope, security, IP, acceptance, and change procedures are real commitments. Teams can agree on how new requests, review checkpoints, and scope swaps work within the contract. Never unilaterally deviate from commitments or skip required approvals.
 
-### Phản hồi chất lượng cao và phản hồi yếu
+### Strong Feedback vs. Weak Feedback
 
-| Phản hồi | Độ hữu ích | Bước tiếp theo |
+| Feedback | Usefulness | Next Step |
 | --- | --- | --- |
-| “Tôi không thích giao diện này.” | Chưa đủ rõ | Hỏi thao tác cụ thể nào khó, quan sát người dùng thực hiện |
-| “Trong 5 lần thử, 3 học viên không tìm thấy nút tiếp tục học.” | Có tín hiệu hành vi, nhưng mẫu nhỏ | Tìm nguyên nhân, cải thiện khả năng nhận biết, thử lại trên nhóm phù hợp |
-| “Phải thêm AI vì đối thủ có AI.” | Nêu giải pháp, chưa nêu kết quả | Hỏi người học cần giải quyết việc gì và cách kiểm chứng giá trị |
-| “Tỷ lệ quay lại tăng sau khi phát hành.” | Tín hiệu đáng theo dõi nhưng chưa chắc do thay đổi gây ra | So sánh bối cảnh, chất lượng dữ liệu và yếu tố khác trước khi kết luận |
+| "I don't like this UI." | Too vague | Ask which specific action feels hard; observe the user performing it |
+| "In 5 trials, 3 learners couldn't find the Continue Learning button." | Behavioral signal, though small sample | Find root cause, improve discoverability, retest on a suitable group |
+| "We must add AI because competitors have AI." | States a solution, not an outcome | Ask what problem learners need solved and how value will be verified |
+| "Return rate rose after release." | Worth tracking, not yet proven causal | Compare context, data quality, and other factors before concluding |
 
-Không dùng phản hồi của một người để đại diện cho tất cả người dùng. Khi cần, kết hợp phỏng vấn, quan sát, dữ liệu hành vi, hỗ trợ khách hàng và thử nghiệm có thiết kế phù hợp.
+Do not treat one individual's feedback as representative of all users. When needed, combine interviews, observation, behavioral analytics, customer support logs, and well-designed experiments.
 
-## 5. Giá trị 4 — Đáp ứng với thay đổi hơn tuân thủ kế hoạch
+## 5. Value 4 — Responding to Change over Following a Plan
 
-### Ý nghĩa trong công việc
+### Meaning in Practice
 
-Kế hoạch là giả thuyết tốt nhất dựa trên thông tin hiện có. Khi xuất hiện dữ liệu mới đáng tin cậy, việc điều chỉnh là hành động có trách nhiệm. Tuy nhiên, thay đổi cũng có **chi phí chuyển ngữ cảnh, sửa code, kiểm thử lại, thay đổi tài liệu, phụ thuộc và cam kết**. Giá trị Agile hướng đến khả năng thay đổi có chủ đích, không phải trạng thái luôn đổi ý.
+A plan is the best hypothesis given current information. When credible new data emerges, adjusting is the responsible move. Yet change also carries **costs in context switching, code edits, retesting, doc updates, dependencies, and commitments**. Agile values aim for purposeful adaptability, not perpetual indecisiveness.
 
-### Phân biệt thay đổi có căn cứ và nhiễu ưu tiên
+### Separating Evidenced Changes from Priority Noise
 
-Trước khi nhận một yêu cầu mới, hãy trả lời:
+Before accepting a new request, answer:
 
-1. **Điều gì vừa thay đổi?** Luật mới, lỗi nghiêm trọng, dữ liệu người dùng, mục tiêu kinh doanh hay chỉ sở thích?
-2. **Mức khẩn và chi phí chậm trễ ra sao?** Có nguy cơ an toàn, mất dữ liệu, vi phạm cam kết hoặc bỏ lỡ thời điểm quan trọng không?
-3. **Tác động tới mục tiêu hiện tại là gì?** Có thể điều chỉnh cách làm mà vẫn đạt mục tiêu hay cần thương lượng lại mục tiêu?
-4. **Cần đổi thứ tự backlog, phạm vi, ngày giao hoặc nguồn lực nào?** Ai có quyền quyết định?
-5. **Cần kiểm chứng lại điều gì?** Test, bảo mật, migration, tài liệu, thông báo cho người dùng?
+1. **What just changed?** New law, severe bug, user data, business goal, or merely personal preference?
+2. **How urgent is it and what is the cost of delay?** Is there a safety risk, data loss, broken commitment, or missed critical window?
+3. **What is the impact on the current goal?** Can execution adjust while still hitting the goal, or must the goal be renegotiated?
+4. **What must change in backlog order, scope, delivery date, or staffing?** Who holds decision authority?
+5. **What needs re-verification?** Tests, security, migrations, docs, user notices?
 
-Với **Scrum**, Sprint Goal giúp đội tập trung: các chi tiết công việc có thể được làm rõ, thương lượng khi học được điều mới miễn là không làm nguy hiểm mục tiêu Sprint; những thay đổi làm Sprint Goal không còn giá trị cần được xử lý theo cơ chế Scrum và quyền quyết định thích hợp. Với **Kanban**, nhóm có thể điều chỉnh thứ tự công việc theo chính sách ưu tiên, giới hạn **WIP** (work in progress, lượng công việc đang làm) và quy tắc xử lý công việc khẩn cấp.
+In **Scrum**, the Sprint Goal keeps the team focused: work details can be clarified and renegotiated as new knowledge arrives, provided the Sprint Goal is not endangered; changes rendering the Sprint Goal obsolete must be handled via Scrum rules and proper authority. In **Kanban**, teams adjust work order via priority policies, **WIP** (work in progress) limits, and expedite rules.
 
-### Ví dụ: một yêu cầu thay đổi giữa Sprint
+### Example: A Mid-Sprint Change Request
 
-Đội đang thực hiện mục tiêu “Học viên tiếp tục được bài đang học”. Giữa Sprint, bộ phận kinh doanh đề nghị thêm bộ huy hiệu thành tích.
+The team is working toward the goal "Learners can resume their current lesson." Mid-Sprint, sales asks to add achievement badges.
 
-- Nếu yêu cầu không có hạn bắt buộc và không liên quan trực tiếp tới Sprint Goal, Product Owner có thể xếp nó vào Product Backlog để đánh giá, thay vì ngắt toàn bộ nhóm.
-- Nếu phản hồi cho thấy vị trí lưu bài học đang sai và làm người dùng mất tiến độ, đội cần ưu tiên sửa lỗi vì nó đe dọa giá trị của mục tiêu hiện tại.
-- Nếu phát sinh một yêu cầu bảo mật nghiêm trọng, việc xử lý cần theo mức rủi ro và quyền phê duyệt tương ứng, kể cả phải thay đổi kế hoạch đã thống nhất.
+- If the request has no hard deadline and does not directly support the Sprint Goal, the Product Owner can log it in the Product Backlog for evaluation instead of interrupting the team.
+- If feedback shows saved lesson positions are wrong and users lose progress, the team must prioritize fixing the bug because it threatens the value of the current goal.
+- If a critical security issue arises, handle it according to risk level and approval authority, even if the agreed plan must change.
 
-Để thích ứng với chi phí thấp, đội có thể giao các increment nhỏ, làm rõ tiêu chí chấp nhận, tự động hóa kiểm thử, tích hợp thường xuyên, sử dụng feature flag khi phù hợp và giữ kiến trúc dễ thay đổi. Các thực hành của **Extreme Programming (XP)** như kiểm thử tự động, tích hợp liên tục, refactor và lập trình cặp có thể hỗ trợ điều này.
+To adapt at low cost, teams can ship small increments, clarify acceptance criteria, automate tests, integrate frequently, use feature flags when appropriate, and keep architecture modifiable. **Extreme Programming (XP)** practices such as automated testing, CI, refactoring, and pair programming support this capability.
 
-### Khi nên giữ kế hoạch
+### When to Stick to the Plan
 
-Giữ kế hoạch là hợp lý khi thông tin mới không đủ thuyết phục, thay đổi tạo rủi ro quá lớn hoặc có cam kết bắt buộc. Ví dụ: đợt phát hành cần chứng nhận pháp lý vào ngày xác định không nên thêm tính năng mới sát thời điểm kiểm định chỉ vì có ý tưởng thú vị. Đội có thể đưa ý tưởng vào backlog đợt sau, đồng thời giữ khả năng học hỏi qua bản thử nghiệm không ảnh hưởng bản phát hành chính.
+Staying on plan is sensible when new info is unconvincing, a change creates excessive risk, or mandatory commitments apply. For example, a release needing regulatory certification on a fixed date should not squeeze in new features right before audit just because an idea sounds neat. Put the idea in a later backlog while learning via experiments that do not disturb the main release.
 
-**Bài học:** Khả năng thích ứng là khả năng **chọn đúng thay đổi và thực hiện an toàn**.
+**Lesson:** Adaptability is the ability to **pick the right changes and execute them safely**.
 
-## 6. Áp dụng đồng thời bốn giá trị
+## 6. Applying All Four Values Together
 
-Trong công việc thực, một quyết định thường liên quan đến nhiều giá trị. Dùng bảng sau để chuyển giá trị thành hành động:
+In real work, a single decision often engages multiple values. Use this table to translate values into action:
 
-| Quyết định hằng ngày | Cá nhân và tương tác | Phần mềm hoạt động được | Cộng tác với khách hàng | Đáp ứng thay đổi |
+| Everyday Decision | Individuals & Interactions | Working Software | Customer Collaboration | Responding to Change |
 | --- | --- | --- | --- | --- |
-| **Làm rõ user story** | Developer, tester và đại diện sản phẩm cùng nêu ví dụ | Viết tiêu chí có thể kiểm chứng bằng hành vi chạy được | Xác nhận kết quả người dùng cần | Cho phép làm rõ phạm vi khi học được điều mới |
-| **Sắp xếp backlog** | Người có dữ liệu, kỹ thuật và trách nhiệm sản phẩm cùng trao đổi | Ưu tiên lát cắt mang lại increment dùng được | Tập trung vào kết quả người dùng | Điều chỉnh thứ tự khi xuất hiện bằng chứng đáng tin |
-| **Review pull request** | Thảo luận các khác biệt quan trọng bằng ví dụ, tránh tranh luận vô tận | Chú trọng hành vi, test, khả năng vận hành | Kiểm tra mã có đáp ứng tiêu chí chấp nhận | Thiết kế đủ dễ sửa khi yêu cầu hợp lý thay đổi |
-| **Demo/review** | Trao đổi hai chiều, không chỉ trình bày một chiều | Chạy tính năng thật trong môi trường thích hợp | Thu phản hồi từ đúng người | Chuyển thông tin mới thành quyết định backlog |
-| **Xử lý sự cố** | Kết nối đúng người, phân vai và thông tin minh bạch | Ưu tiên khôi phục chức năng an toàn | Cập nhật tác động và nhu cầu người bị ảnh hưởng | Đổi ưu tiên theo mức độ nghiêm trọng và bằng chứng |
-| **Retrospective** | Tìm nguyên nhân trong hệ thống phối hợp, tránh đổ lỗi | Kiểm tra việc cải tiến có giúp giao chất lượng hơn | Xem các cải tiến có tăng khả năng phục vụ người dùng | Chọn một thay đổi nhỏ, đo và điều chỉnh |
+| **Clarifying a user story** | Developer, tester, and product rep walk through examples together | Write criteria verifiable via running behavior | Confirm the outcome users need | Allow clarifying scope as new facts emerge |
+| **Ordering the backlog** | People with data, tech, and product ownership discuss together | Prioritize slices delivering usable increments | Focus on user outcomes | Reorder when credible evidence arrives |
+| **Reviewing a pull request** | Discuss key differences with examples; avoid endless debates | Emphasize behavior, tests, operability | Verify code satisfies acceptance criteria | Keep design easy to update when valid needs shift |
+| **Demo/review** | Two-way dialogue, not one-way presentation | Run real features in an appropriate environment | Gather feedback from the right people | Turn new info into backlog decisions |
+| **Handling an incident** | Connect right people; clarify roles and info transparently | Prioritize restoring safe functionality | Update impacted parties on scope and needs | Reprioritize by severity and evidence |
+| **Retrospective** | Look for systemic coordination causes; avoid blame | Check whether improvements help ship higher quality | Review whether changes serve users better | Pick one small change, measure, and adapt |
 
-### Một vòng quyết định ngắn
+### A Short Decision Loop
 
-Khi hai lựa chọn đều có lý, đội có thể sử dụng quy trình:
+When two options both seem reasonable, teams can follow this flow:
 
 ~~~mermaid
 flowchart TD
-    A["Vấn đề hoặc thông tin mới"] --> B["Xác định giá trị người dùng và ràng buộc"]
-    B --> C["Trao đổi với người có chuyên môn và quyền quyết định"]
-    C --> D{"Có thể kiểm chứng bằng phần mềm hoặc thử nghiệm nhỏ?"}
-    D -- Có --> E["Tạo lát cắt/giả thuyết và tiêu chí chấp nhận"]
-    D -- Chưa --> F["Làm rõ rủi ro, phương án mô phỏng hoặc bằng chứng cần có"]
+    A["Problem or new information"] --> B["Identify user value and constraints"]
+    B --> C["Discuss with domain experts and decision-makers"]
+    C --> D{"Can it be verified with software or a small trial?"}
+    D -- Yes --> E["Define slice/hypothesis and acceptance criteria"]
+    D -- No --> F["Clarify risks, simulation approach, or needed evidence"]
     F --> E
-    E --> G["Giao/kiểm tra an toàn, lấy phản hồi"]
-    G --> H{"Bằng chứng có làm thay đổi ưu tiên?"}
-    H -- Có --> I["Cập nhật backlog, phạm vi và cam kết liên quan"]
-    H -- Không --> J["Tiếp tục mục tiêu đã thống nhất"]
-    I --> K["Ghi quyết định và điểm kiểm tra tiếp"]
+    E --> G["Deliver/test safely, gather feedback"]
+    G --> H{"Does evidence change priorities?"}
+    H -- Yes --> I["Update backlog, scope, and relevant commitments"]
+    H -- No --> J["Continue toward agreed goal"]
+    I --> K["Record decision and next checkpoint"]
     J --> K
 ~~~
 
-Đây là sơ đồ hỗ trợ tư duy, không phải quy trình phê duyệt bắt buộc cho mọi ticket. Sự cố nghiêm trọng có thể cần hành động ngay theo quy trình ứng cứu, còn thay đổi pháp lý có thể cần xác nhận của bộ phận chuyên trách trước khi triển khai.
+This diagram supports thinking; it is not a mandatory approval workflow for every ticket. Severe incidents may need immediate action under incident playbooks, while regulatory changes may require sign-off from compliance specialists before rollout.
 
-## 7. Tình huống thực hành: chọn giữa bốn phương án
+## 7. Practical Scenario: Choosing Between Four Inputs
 
-### Bối cảnh
+### Context
 
-Nhóm phát triển chức năng “Tiếp tục học” cho nền tảng đào tạo. Còn ba ngày trước buổi review, nhóm gặp bốn thông tin:
+A team is building the "Continue Learning" feature for a training platform. Three days before the review, four pieces of news arrive:
 
-- **A:** Lập trình viên đã hoàn thành giao diện nhưng phát hiện API lưu tiến độ đôi khi trả về vị trí sai.
-- **B:** Người phụ trách sản phẩm muốn bổ sung hoạt ảnh mới để buổi demo trông đẹp hơn.
-- **C:** Tester chưa rõ khi một học viên học trên hai thiết bị, vị trí nào được chọn.
-- **D:** Một người dùng thử cho biết họ thường dùng điện thoại và không nhận ra nút tiếp tục học.
+- **A:** The developer finished the UI but noticed the progress-saving API occasionally returns the wrong position.
+- **B:** The product owner wants to add new animations so the demo looks more impressive.
+- **C:** The tester is unsure which position wins when a learner studies across two devices.
+- **D:** A test user reports they mostly use mobile and did not notice the Continue Learning button.
 
-### Phân tích theo giá trị
+### Value-Based Analysis
 
-| Thông tin | Quyết định đề xuất | Căn cứ |
+| Input | Recommended Decision | Rationale |
 | --- | --- | --- |
-| A — Lỗi dữ liệu tiến độ | Ưu tiên điều tra và sửa lỗi, bổ sung kiểm thử hồi quy trước khi tuyên bố hoàn tất | Phần mềm hoạt động đúng quan trọng hơn buổi demo trông hoàn chỉnh |
-| B — Hoạt ảnh | Hỏi hoạt ảnh giúp giải quyết vấn đề nào; nếu chưa có bằng chứng, cân nhắc đưa vào backlog sau | Cộng tác để hiểu giá trị, đồng thời giữ Sprint Goal và chất lượng |
-| C — Quy tắc hai thiết bị | Tổ chức trao đổi ngắn giữa sản phẩm, dev và tester; ghi quy tắc cụ thể vào tiêu chí chấp nhận | Tương tác giúp giảm hiểu nhầm; tài liệu ngắn lưu kết luận |
-| D — Vị trí nút trên điện thoại | Tái hiện tình huống, hỏi thêm người dùng hoặc chạy kiểm tra khả dụng nhỏ; cân nhắc sửa nếu tác động mục tiêu chính | Phản hồi mới có thể đáng để điều chỉnh kế hoạch |
+| A — Progress data bug | Prioritize investigating and fixing the bug; add regression tests before claiming completion | Software working accurately matters more than a polished-looking demo |
+| B — Animations | Ask which user problem animations solve; without evidence, consider deferring to backlog | Collaborate on value while protecting the Sprint Goal and quality |
+| C — Two-device rule | Hold a brief discussion among product, dev, and tester; write concrete rule into acceptance criteria | Interaction cuts misunderstanding; brief docs record the decision |
+| D — Button visibility on mobile | Reproduce the case, ask more users or run a quick usability check; adjust if it hits the primary goal | New feedback may justify updating the plan |
 
-### Quyết định tổng thể hợp lý
+### Coherent Overall Decision
 
-Nhóm có thể giữ Sprint Goal là giúp học viên tiếp tục việc học **một cách tin cậy**, ưu tiên A và C trước. D cần xác minh nhanh vì ảnh hưởng khả năng tìm chức năng; nếu bằng chứng đủ mạnh và chi phí thay đổi chấp nhận được, nhóm có thể điều chỉnh vị trí nút ngay trong phạm vi mục tiêu. B được ghi nhận, giải thích vì sao chưa ưu tiên và hẹn xem xét lại.
+The team can keep the Sprint Goal of helping learners resume studying **reliably**, prioritizing A and C first. D needs rapid verification because it impacts feature discoverability; if evidence is strong and change cost is acceptable, adjust button placement within the goal. B is logged, with an explanation of why it is deferred and when it will be revisited.
 
-Trước buổi review, nhóm phải nói rõ phần nào đáp ứng Definition of Done, phần nào chưa. Nếu API vẫn sai, không nên gắn nhãn “Done” hay trình bày giao diện như một chức năng đã sẵn sàng, kể cả khi có thể chạy demo trên một bộ dữ liệu thuận lợi.
+Before the review, the team must state clearly what satisfies the Definition of Done and what does not. If the API still returns bad data, never label it "Done" or present the UI as ready—even if a demo works on a lucky dataset.
 
-**Điều cần rút ra:** Bốn giá trị không tự trả lời “chọn A hay D” bằng công thức. Chúng giúp đội ưu tiên đối thoại, sản phẩm đúng, phản hồi khách hàng và thích ứng có kiểm soát khi đưa ra lựa chọn dựa trên mức độ tác động và rủi ro.
+**Takeaway:** The four values do not spit out "pick A or D" by formula. They help the team prioritize dialogue, accurate software, customer feedback, and controlled adaptation when making choices based on impact and risk.
 
-## 8. Những xung đột thường gặp và cách xử lý
+## 8. Common Conflicts and How to Handle Them
 
-### 8.1. Khách hàng muốn thay đổi, còn nhóm đã cam kết tiến độ
+### 8.1. Customer Wants Changes While Team Has Committed to a Date
 
-Không tự động đồng ý hoặc từ chối. Làm rõ giá trị và mức khẩn, sau đó trình bày lựa chọn: đổi phạm vi, đổi ngày giao, giảm tính năng ít quan trọng hơn, hoặc chuyển yêu cầu sang đợt sau. Quyết định cuối cần người có thẩm quyền, cập nhật backlog và thông báo cho các bên chịu tác động.
+Do not automatically say yes or no. Clarify value and urgency, then present options: swap scope, move the date, slim down lower-priority features, or defer to the next release. Final decisions require proper authority, backlog updates, and notice to affected parties.
 
-**Ví dụ cách trao đổi:**
+**Sample phrasing:**
 
-> “Phản hồi này cho thấy học viên dùng điện thoại khó tìm nút. Chúng tôi đề xuất thử cách hiển thị mới trước buổi review. Để giữ chất lượng và ngày giao, phần hoạt ảnh sẽ chuyển sang backlog sau. Anh/chị có đồng ý ưu tiên theo cách đó không?”
+> "This feedback shows mobile learners struggle to spot the button. We propose testing a new placement before the review. To keep quality and the delivery date, animations would move to a later backlog. Do you agree with prioritizing that way?"
 
-### 8.2. Quy trình yêu cầu một bước phê duyệt làm chậm phát hành
+### 8.2. A Process Requires an Approval Step That Slows Releases
 
-Trước hết xác định lý do phê duyệt: pháp lý, bảo mật, an toàn, tài chính hay thói quen tồn tại lâu. Với bước thực sự bắt buộc, hãy tự động hóa bằng chứng, chuẩn bị hồ sơ sớm hoặc tách việc giao increment nội bộ khỏi phát hành bên ngoài. Với bước không còn giá trị, trao đổi với người phụ trách để điều chỉnh quy trình theo thẩm quyền.
+First identify why the approval exists: legal, security, safety, finance, or legacy habit. For genuinely mandatory steps, automate evidence collection, prepare records early, or separate internal increment delivery from external release. For steps no longer adding value, discuss adjusting the process with its owner under proper authority.
 
-Giá trị “cá nhân và tương tác” không cho phép bỏ qua kiểm soát để nhanh hơn.
+The value "individuals and interactions" does not permit bypassing controls just to go faster.
 
-### 8.3. Developer muốn refactor, Product Owner muốn thêm tính năng
+### 8.3. Developers Want to Refactor; Product Owner Wants More Features
 
-Đừng đối lập “giá trị kỹ thuật” với “giá trị kinh doanh” theo trực giác. Làm rõ rủi ro: thay đổi hiện tại có gây lỗi, chậm tích hợp, dễ mất dữ liệu hay khiến yêu cầu tương lai rất tốn kém không? Nếu có, cần thể hiện ảnh hưởng lên khả năng giao giá trị và thống nhất thứ tự xử lý. Refactor nhỏ, có kiểm thử, trong phạm vi xây dựng chức năng có thể là lựa chọn tốt; tái cấu trúc lớn cần mục tiêu và căn cứ rõ.
+Do not pit "technical value" against "business value" by instinct. Clarify risks: does the current code cause defects, slow integration, risk data loss, or make upcoming requests very expensive? If so, translate the impact onto value-delivery capability and align on order. Small, test-backed refactoring within feature work is often sound; major refactors need clear goals and justification.
 
-Các thực hành XP như TDD, CI và refactor thường xuyên giúp giảm chi phí thay đổi, hỗ trợ giá trị “đáp ứng thay đổi” về dài hạn.
+XP practices like TDD, CI, and regular refactoring reduce the cost of change, supporting "responding to change" over the long run.
 
-### 8.4. Nhiều cuộc họp hơn nhưng ít việc hoàn tất hơn
+### 8.4. More Meetings Yet Less Completed Work
 
-Đếm số cuộc họp không phản ánh chất lượng tương tác. Xem mục đích từng cuộc họp, quyết định tạo ra và thời gian chờ giữa các bước. Có thể chuyển các cập nhật trạng thái đơn giản sang bảng Kanban, giới hạn WIP, xử lý trở ngại trực tiếp và dành buổi review để quan sát sản phẩm thật.
+Counting meetings does not measure interaction quality. Examine each meeting's goal, decisions produced, and wait times between steps. Simple status updates can move to a Kanban board, limit WIP, unblock issues directly, and reserve reviews for inspecting real software.
 
-### 8.5. Phản hồi liên tục làm đội mất tập trung
+### 8.5. Constant Feedback Distracts the Team
 
-Đặt một chính sách minh bạch: nguồn tiếp nhận yêu cầu, người quyết định ưu tiên, tiêu chí khẩn cấp, thời điểm xem lại backlog và cách xử lý thay đổi ảnh hưởng Sprint Goal. Lắng nghe liên tục **không đòi hỏi chuyển ngay mọi ý kiến thành công việc đang làm**.
+Establish a transparent policy: intake channels, prioritization authority, urgency criteria, backlog review cadence, and how changes affecting the Sprint Goal are handled. Listening continuously **does not require turning every comment immediately into active work**.
 
-## 9. Từ giá trị đến hành vi trong Scrum, Kanban và XP
+## 9. From Values to Behaviors in Scrum, Kanban, and XP
 
-Các khung và thực hành là công cụ biến giá trị thành cách làm cụ thể, nhưng chúng không thay thế việc xét đoán.
+Frameworks and practices are tools for turning values into concrete habits, yet they never replace judgment.
 
-| Cách làm | Hành vi áp dụng bốn giá trị | Điều cần cảnh giác |
+| Practice | Value-Driven Behavior | What to Watch Out For |
 | --- | --- | --- |
-| **Scrum — Product Backlog và Sprint Planning** | Cùng làm rõ mục tiêu, chọn công việc phục vụ giá trị, dự báo dựa trên năng lực và thông tin thực | Coi Sprint Backlog là hợp đồng bất biến hoặc ép cả đội nhận quá tải |
-| **Scrum — Daily Scrum** | Developers kiểm tra tiến độ hướng tới Sprint Goal và điều chỉnh kế hoạch phối hợp | Đọc trạng thái cho quản lý mà không giải quyết trở ngại |
-| **Scrum — Sprint Review** | Xem increment, cùng các bên liên quan xem điều gì đã học và hướng đi tiếp | Chỉ trình chiếu slide và không có phản hồi dẫn đến quyết định |
-| **Scrum — Retrospective** | Nhìn lại tương tác, chất lượng và quy trình; chọn cải tiến có thể kiểm chứng | Tạo danh sách cải tiến dài nhưng không theo dõi kết quả |
-| **Kanban — trực quan hóa và giới hạn WIP** | Làm rõ dòng công việc, điểm nghẽn và chính sách ưu tiên | Tối ưu số ticket mà bỏ qua giá trị hoặc chất lượng |
-| **XP — TDD, CI, pair programming, refactor** | Giữ code dễ thay đổi, phát hiện lỗi sớm, chia sẻ kiến thức | Áp dụng nghi thức kỹ thuật cứng nhắc mà không quan sát hiệu quả |
+| **Scrum — Product Backlog & Sprint Planning** | Clarify goals together, select value-serving work, forecast based on capacity and real info | Treating Sprint Backlog as an unchangeable contract or overloading the team |
+| **Scrum — Daily Scrum** | Developers inspect progress toward the Sprint Goal and adapt coordination plans | Reading status to management without resolving blockers |
+| **Scrum — Sprint Review** | Inspect the Increment; explore with stakeholders what was learned and next steps | Presenting slides with no feedback leading to decisions |
+| **Scrum — Retrospective** | Examine interaction, quality, and process; pick verifiable improvements | Making long improvement lists without tracking results |
+| **Kanban — visualization & WIP limits** | Expose workflow, bottlenecks, and priority policies | Optimizing ticket counts while ignoring value or quality |
+| **XP — TDD, CI, pair programming, refactoring** | Keep code easy to change, catch bugs early, share knowledge | Applying technical rituals rigidly without observing outcomes |
 
-Một đội có thể sử dụng Scrum để quản lý mục tiêu phát triển tính năng, dùng bảng Kanban để thấy dòng việc và thực hành XP để bảo đảm chất lượng. Chỉ nên phối hợp những phần phục vụ vấn đề cụ thể; không cần tích lũy mọi nghi thức.
+A team can use Scrum to manage feature goals, a Kanban board to track flow, and XP practices to safeguard quality. Combine only what solves real problems; there is no need to accumulate every ceremony.
 
-### Đo dấu hiệu vận dụng giá trị
+### Observing Signals of Applying Values
 
-Vì giá trị Agile là định hướng, không có một “điểm Agile” duy nhất. Có thể quan sát một số tín hiệu:
+Because Agile values are directional, there is no single "Agile score." Teams can watch signals such as:
 
-- **Tương tác:** Thời gian gỡ trở ngại, số lần yêu cầu phải làm lại vì hiểu sai, chất lượng quyết định được ghi lại.
-- **Sản phẩm hoạt động:** Tỷ lệ hạng mục hoàn tất theo Definition of Done, lỗi lọt sản xuất, mức sẵn sàng triển khai và khả năng khôi phục.
-- **Cộng tác:** Tần suất phản hồi có ý nghĩa, giả thuyết đã được kiểm chứng và quyết định backlog dựa trên phản hồi.
-- **Thích ứng:** Thời gian từ thông tin mới đến quyết định, chi phí và rủi ro khi thay đổi, lead time/cycle time theo định nghĩa nhất quán.
+- **Interaction:** time to unblock issues, rework caused by misunderstandings, quality of recorded decisions.
+- **Working software:** share of items completed to Definition of Done, escaped production defects, deployment readiness and recovery capability.
+- **Collaboration:** frequency of meaningful feedback, validated hypotheses, feedback-driven backlog decisions.
+- **Adaptability:** time from new info to decision, cost and risk of change, lead time/cycle time under consistent definitions.
 
-Không nên dùng velocity/story point để so sánh năng suất giữa các đội hay xem số lần “đổi yêu cầu” càng nhiều càng tốt. Chỉ số cần phục vụ câu hỏi cải tiến, không trở thành mục tiêu bị tối ưu theo hình thức.
+Do not use velocity/story points to compare productivity across teams or assume "more requirement changes" is always better. Metrics must inform improvement questions, not become targets gamed superficially.
 
-## 10. Công cụ nhanh để ra quyết định mỗi ngày
+## 10. Quick Tool for Everyday Decisions
 
-Khi cần quyết định trong vài phút, dùng sáu câu hỏi sau:
+When deciding in a few minutes, ask six questions:
 
-| Câu hỏi | Mục đích |
+| Question | Purpose |
 | --- | --- |
-| **Ai bị ảnh hưởng? Ai cần tham gia quyết định?** | Đưa đúng người vào tương tác và xác định quyền chịu trách nhiệm |
-| **Kết quả sử dụng cụ thể nào phải tốt hơn?** | Gắn quyết định với giá trị khách hàng |
-| **Phần mềm hoặc phép thử nhỏ nào xác nhận được điều đó?** | Tập trung vào bằng chứng thực chất |
-| **Điều gì mới xuất hiện khiến ta nên đổi quyết định cũ?** | Tách phản hồi hữu ích khỏi nhiễu ưu tiên |
-| **Ràng buộc nào không được vi phạm?** | Giữ chất lượng, bảo mật, an toàn, tài liệu, hợp đồng và cam kết |
-| **Ai làm gì, khi nào kiểm tra lại và dựa trên chỉ số nào?** | Biến thảo luận thành hành động có thể theo dõi |
+| **Who is affected? Who needs to be involved in the decision?** | Bring the right people into interaction and clarify accountability |
+| **Which specific usage outcome must improve?** | Anchor the decision in customer value |
+| **Which software slice or small trial can validate it?** | Focus on tangible evidence |
+| **What new fact suggests changing our prior decision?** | Separate useful feedback from priority noise |
+| **Which constraints must not be violated?** | Protect quality, security, safety, docs, contracts, and commitments |
+| **Who does what, when do we re-check, and by which metric?** | Turn discussion into trackable action |
 
-Ví dụ ghi nhận một quyết định ngắn:
+Example of recording a concise decision:
 
 ~~~text
-Bối cảnh: Học viên trên điện thoại khó nhìn thấy nút "Tiếp tục học".
-Mục tiêu: Tăng số học viên tìm được và mở lại bài đang học.
-Bằng chứng: 3/5 người thử không tìm được nút trong lần thử đầu.
-Các lựa chọn: (A) Dời nút lên vùng dễ thấy; (B) Giữ nguyên; (C) Thiết kế lại toàn bộ trang.
-Quyết định: Thử A trên bản nhỏ trước, không mở rộng sang C.
-Giới hạn: Không làm hỏng quyền truy cập và tiến độ học; kiểm thử trên thiết bị phù hợp.
-Người phụ trách: Product Owner quyết định ưu tiên; đội phát triển hoàn thiện và kiểm thử.
-Kiểm tra lại: Quan sát thêm lượt thử, xem tỷ lệ tìm thấy và mở lại bài.
+Context        : Mobile learners struggle to spot the "Continue Learning" button.
+Goal           : Increase learners finding and reopening their in-progress lesson.
+Evidence       : 3/5 testers could not locate the button on first try.
+Options        : (A) Move button to a prominent spot; (B) Keep as is; (C) Redesign full page.
+Decision       : Test A on a small slice first; do not expand to C.
+Boundaries     : Do not break access controls or learning progress; test on target devices.
+Owners         : Product Owner sets priority; developers implement and test.
+Re-check       : Observe additional trials; track find rate and lesson reopen rate.
 ~~~
 
-Mẫu này không phải biểu mẫu bắt buộc; với việc đơn giản có thể chỉ cần một bình luận rõ ràng trong ticket, còn với thay đổi ảnh hưởng bảo mật hay kiến trúc phải có bằng chứng và phê duyệt đầy đủ.
+This is not a mandatory form; simple matters may only need a clear ticket comment, whereas changes touching security or architecture require full evidence and sign-off.
 
-## 11. Bài tập tình huống và gợi ý đáp án
+## 11. Scenario Exercises and Suggested Answers
 
-**Tình huống 1 — “Đã đủ ba buổi họp rồi”.** Tester phát hiện yêu cầu không rõ và đề nghị trao đổi với người phụ trách sản phẩm. Quản lý từ chối vì quy trình chỉ cho phép làm rõ yêu cầu vào thứ Hai.
+**Scenario 1 — "We already had three meetings."** A tester spots an unclear requirement and asks to chat with the product owner. The manager refuses because the process only allows clarifying requirements on Mondays.
 
-- Bạn sẽ ưu tiên giá trị nào? Có nên bỏ lịch họp cố định?
-- **Gợi ý:** Ưu tiên tương tác để giải quyết mơ hồ ngay khi có thể, nhưng vẫn ghi lại tiêu chí chấp nhận. Đánh giá xem lịch họp có lý do quản trị bắt buộc không; có thể bổ sung kênh làm rõ ngắn thay vì xóa toàn bộ quy trình.
+- Which value would you prioritize? Should the fixed meeting schedule be abolished?
+- **Hint:** Prioritize interaction to resolve ambiguity promptly, while still recording acceptance criteria. Evaluate whether the Monday schedule serves a mandatory governance reason; add a lightweight clarification channel rather than deleting the entire process.
 
-**Tình huống 2 — “Demo phải thật ấn tượng”.** Đội có thể thêm hiệu ứng giao diện hoặc hoàn thiện kiểm thử chức năng lưu tiến độ trước review.
+**Scenario 2 — "The demo must look impressive."** The team can either add UI animations or finish testing progress-saving before the review.
 
-- Khi nào có thể ưu tiên hiệu ứng? Khi nào cần ưu tiên kiểm thử?
-- **Gợi ý:** Nếu lưu tiến độ chưa đáng tin, phải xử lý hành vi và chất lượng cốt lõi trước. Hiệu ứng đáng ưu tiên khi nó giải quyết vấn đề người dùng đã được chứng minh và không đánh đổi an toàn/Definition of Done.
+- When can animations come first? When must testing come first?
+- **Hint:** If progress-saving is unreliable, core behavior and quality come first. Animations deserve priority only when solving a proven user need without compromising safety or the Definition of Done.
 
-**Tình huống 3 — “Khách hàng đổi yêu cầu vào phút cuối”.** Một khách hàng yêu cầu hỗ trợ xuất dữ liệu mới trước thời điểm bàn giao đã ký hợp đồng.
+**Scenario 3 — "Customer changes a requirement at the last minute."** A customer requests a new data export format right before the contracted delivery date.
 
-- Nên nói “có” hay “không” ngay?
-- **Gợi ý:** Làm rõ nhu cầu, ràng buộc pháp lý, khả năng kỹ thuật và tác động lịch giao. Đề xuất lựa chọn: thay đổi phạm vi, lịch, chi phí hoặc chuyển phiên bản sau; xin quyết định theo quyền thỏa thuận trong hợp đồng.
+- Should the team immediately say "yes" or "no"?
+- **Hint:** Clarify the need, legal constraints, technical feasibility, and schedule impact. Present options: swap scope, move dates, adjust cost, or target the next version; obtain decision per contractual authority.
 
-**Tình huống 4 — “Có phản hồi mới nhưng đội đang chạy Sprint”.** Người dùng báo một lỗi dữ liệu có thể làm lộ tiến độ học của người khác, trong khi Sprint Goal tập trung vào cải tiến giao diện.
+**Scenario 4 — "New feedback arrives mid-Sprint."** Users report a data bug that could expose other learners' progress, while the Sprint Goal focuses on UI improvements.
 
-- Có nên tiếp tục kế hoạch?
-- **Gợi ý:** Đánh giá mức nghiêm trọng và kích hoạt quy trình ứng cứu phù hợp. Bảo vệ dữ liệu và người dùng quan trọng hơn việc hoàn thành kế hoạch giao diện. Thay đổi kế hoạch phải minh bạch, có người quyết định và kiểm chứng bản sửa.
+- Should the team stick strictly to the plan?
+- **Hint:** Assess severity and trigger the appropriate incident response. Protecting data and users outweighs completing planned UI tweaks. Plan changes must be transparent, authorized, and verified.
 
-### Bài tập áp dụng cho nhóm
+### Group Application Exercise
 
-Chọn một công việc thật (user story mới, pull request bị chặn, sự cố, hoặc yêu cầu thay đổi). Viết tối đa một trang gồm:
+Pick a real work item (a new user story, blocked pull request, incident, or change request). Write at most one page covering:
 
-1. Vấn đề và kết quả mà người dùng hoặc tổ chức cần.
-2. Hai phương án khả thi cùng chi phí, rủi ro chính.
-3. Mỗi giá trị Agile giúp đặt câu hỏi hoặc đánh đổi nào.
-4. Quyết định của nhóm, người có quyền quyết định và cam kết bị ảnh hưởng.
-5. Một phần mềm/kiểm thử/phản hồi dùng để xác nhận kết quả.
-6. Thời điểm xem lại quyết định và tín hiệu cho thấy nên đổi hướng.
+1. The problem and outcome users or the organization need.
+2. Two feasible options with their primary costs and risks.
+3. What question or trade-off each Agile value raises.
+4. The team's decision, decision-maker, and impacted commitments.
+5. One piece of software, test, or feedback used to verify the outcome.
+6. When to review the decision and what signal would trigger a change of course.
 
-Nhóm khác có thể phản biện: “Nếu có dữ liệu mới trái với giả định, nhóm sẽ đổi điều gì?” và “Có nghĩa vụ quan trọng nào bị bỏ sót khi ưu tiên tốc độ không?”.
+Another team can challenge it with: "If new data contradicts your assumption, what would you change?" and "Was any important obligation overlooked in favor of speed?"
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- **Cá nhân và tương tác:** Chọn cách phối hợp giúp đúng người hiểu nhau, giải quyết vấn đề và có quyết định rõ; quy trình và công cụ nên hỗ trợ điều đó.
-- **Phần mềm hoạt động được:** Dùng increment đáp ứng chất lượng để chứng minh tiến độ và học từ sản phẩm; giữ tài liệu nào thực sự giúp sử dụng, vận hành, kiểm chứng hoặc tuân thủ.
-- **Cộng tác với khách hàng:** Cùng làm rõ vấn đề, giả thuyết và đánh đổi dựa trên phản hồi; tôn trọng quyền quyết định và ràng buộc hợp đồng.
-- **Đáp ứng thay đổi:** Sẵn sàng điều chỉnh khi có bằng chứng mới đáng tin và thực hiện an toàn; vẫn dùng kế hoạch để tập trung và phối hợp.
+- **Individuals and interactions:** Choose collaboration modes that help the right people understand each other, solve problems, and reach clear decisions; processes and tools should support that.
+- **Working software:** Use quality-verified Increments to prove progress and learn from the product; keep documentation that genuinely aids usage, operations, verification, or compliance.
+- **Customer collaboration:** Clarify problems, hypotheses, and trade-offs together using feedback; respect decision authority and contractual constraints.
+- **Responding to change:** Be ready to adapt safely when credible new evidence arrives; still use plans to focus and coordinate.
 
-Trong thực hành Agile, bốn giá trị không dùng để biện hộ cho việc bỏ kiểm soát. Chúng giúp đội liên tục đặt đúng câu hỏi: **“Lựa chọn này có giúp chúng ta giao phần mềm có ích, nhận phản hồi sớm, phối hợp tốt và cải tiến một cách bền vững hay không?”**
+In Agile practice, the four values are never an excuse to abandon control. They help teams keep asking the right question: **"Does this choice help us deliver useful software, gather early feedback, collaborate well, and improve sustainably?"**

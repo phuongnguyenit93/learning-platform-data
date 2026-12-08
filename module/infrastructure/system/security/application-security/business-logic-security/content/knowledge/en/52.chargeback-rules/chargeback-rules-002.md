@@ -1,131 +1,131 @@
-# Chargeback evidence: bảo vệ tính đúng đắn của hồ sơ bằng chứng
+# Chargeback evidence: protecting the integrity of evidence packages
 
-Trong chương **Chargeback Rules**, chargeback evidence là tập thông tin được dùng để phản hồi một tranh chấp thanh toán qua kênh của nhà cung cấp. Hồ sơ có thể gồm dữ liệu giao dịch, điều kiện mua hàng đã được chấp nhận, thông tin thực hiện đơn, trao đổi liên quan và các khoản hoàn đã có. Mục tiêu của ứng dụng là gửi đúng thông tin, đúng tranh chấp, đúng thẩm quyền và đúng phiên bản đã được xét duyệt.
+In the **Chargeback Rules** chapter, chargeback evidence is the set of information used to respond to a payment dispute through the provider's channel. A package may include transaction data, accepted purchase terms, order fulfillment details, relevant communications, and prior refunds. The application's goal is to submit the right information, for the right dispute, under the right authority, and at the exact approved version.
 
-Một chữ ký webhook hợp lệ không bảo đảm hồ sơ được ghép đúng đơn. Một tập tin có hash không chứng minh nội dung phản ánh sự thật. Một phản hồi tiếp nhận hồ sơ cũng không đồng nghĩa bên bán đã thắng tranh chấp. Bảo vệ logic nghiệp vụ đòi hỏi kiểm soát các quan hệ và chuyển trạng thái này, thay vì chỉ cho phép nhân viên tải tệp lên rồi bấm gửi.
+A valid webhook signature does not guarantee a package is matched to the right order. A hashed file does not prove its contents reflect the truth. An acknowledgment that a package was received does not mean the merchant has won the dispute. Protecting business logic requires controlling these relationships and state transitions rather than merely letting staff upload files and click submit.
 
-Bài học tập trung vào business invariants, phân quyền theo đối tượng, state machine, transaction, idempotency và kiểm thử tình huống lạm dụng. Các trạng thái, thời hạn và chính sách phê duyệt trong ví dụ là thiết kế minh họa. Yêu cầu bằng chứng, vòng phản hồi và hạn gửi thực tế phải được lấy từ hợp đồng tích hợp cùng dữ liệu có thẩm quyền của nhà cung cấp; bài không đặt một số ngày chung cho mọi tranh chấp.
+This lesson focuses on business invariants, object-level authorization, state machines, transactions, idempotency, and abuse-case testing. The statuses, deadlines, and approval policies in the examples are illustrative designs. Actual evidence requirements, response rounds, and submission deadlines must be taken from the integration contract and authoritative provider data; this lesson does not prescribe a single fixed number of days for all disputes.
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Liên kết bằng chứng với đúng tenant, merchant account, giao dịch và phạm vi bị tranh chấp.
-- Phân biệt sự kiện nguồn, tập tin bằng chứng, bản giải trình và kết luận xử lý.
-- Tạo snapshot bất biến để người duyệt và worker gửi cùng một nội dung.
-- Ngăn sửa hồ sơ sau duyệt, gửi lặp, dùng bằng chứng của đơn khác hoặc bỏ qua bước phê duyệt.
-- Xử lý deadline, callback và kết quả gửi chưa rõ mà không làm mất lịch sử.
+- Bind evidence to the exact tenant, merchant account, transaction, and disputed scope.
+- Distinguish source facts, evidence files, narrative statements, and handling conclusions.
+- Create immutable snapshots so the approver and worker submit the exact same content.
+- Prevent post-approval package edits, duplicate submissions, cross-order evidence reuse, or approval bypasses.
+- Handle deadlines, callbacks, and unknown submission outcomes without losing history.
 
-Giả sử khách mua hàng ở cửa hàng thuộc tenant T, thanh toán qua capture C rồi phát sinh tranh chấp D. Nhân viên cần chuẩn bị hồ sơ cho D. Hệ thống phải chứng minh rằng từng tài liệu được chọn liên quan đến C và phần nghĩa vụ đang tranh chấp, đồng thời người gửi có quyền xử lý đúng merchant account.
+Suppose a customer buys from a store under tenant T, pays via capture C, and later dispute D arises. Staff need to prepare a package for D. The system must prove that each selected document relates to C and the disputed obligation, while ensuring the submitter has authority over the right merchant account.
 
-Ngay cả khi một tài khoản có thể xem đơn, tài khoản đó chưa chắc được xem toàn bộ tài liệu nhạy cảm hoặc gửi hồ sơ ra bên ngoài. Quyền trên order, payment và dispute cần được quyết định riêng.
+Even if an account can view an order, that account may not be permitted to view all sensitive documents or submit a package externally. Permissions on orders, payments, and disputes must be decided separately.
 
-## 2. Bằng chứng là dữ kiện có nguồn, không phải kết luận tự động
+## 2. Evidence consists of sourced facts, not automatic conclusions
 
-Một hồ sơ tốt tách ba lớp:
+A sound package separates three layers:
 
-1. **Dữ kiện nguồn:** sự kiện thanh toán, phiên bản đơn, xác nhận giao nhận hoặc trao đổi đã lưu.
-2. **Tài liệu được gửi:** bản trích xuất, tập tin hoặc trường dữ liệu được chuẩn bị từ nguồn.
-3. **Giải trình:** diễn giải phạm vi mà dữ kiện thực sự hỗ trợ và những điểm còn chưa xác định.
+1. **Source facts:** payment events, order versions, delivery confirmations, or stored communications.
+2. **Submitted documents:** extracts, files, or data fields prepared from the source.
+3. **Narrative:** explanation of the scope that the facts actually support and which points remain undetermined.
 
-Không biến một kết luận mong muốn thành dữ kiện. Ví dụ, một bản ghi tạo nhãn vận chuyển chỉ cho biết đã tạo nhãn; nó không tự chứng minh hàng được bàn giao hoặc người mua đã nhận.
+Do not turn a desired conclusion into a fact. For instance, a shipping-label creation record only shows a label was created; it does not prove goods were handed over or received by the buyer.
 
-| Nhóm thông tin | Điều có thể hỗ trợ | Giới hạn cần giữ |
+| Information group | What it can support | Boundaries to preserve |
 | --- | --- | --- |
-| Giao dịch và xác minh thanh toán | Liên kết tới khoản thanh toán, thời điểm và kết quả của bước xác minh | Không tự chứng minh toàn bộ hàng đã giao hoặc mọi sử dụng đều được chủ thể đồng ý |
-| Phiên bản đơn và giá trị phân bổ | Khách đặt phần hàng nào và các điều kiện đã chốt | Giá hiện tại không thay cho điều kiện lịch sử |
-| Điều kiện được trình bày và hành động xác nhận | Điều kiện nào đã được hiển thị, chủ thể hoặc phiên nào đã xác nhận | Không tự tạo kết luận pháp lý hoặc kết quả tranh chấp |
-| Bàn giao và giao nhận | Mốc thực hiện có nguồn cùng phạm vi hàng liên quan | Một mã theo dõi không mặc nhiên chứng minh mọi dòng hàng đã giao |
-| Sử dụng dịch vụ hoặc sản phẩm số | Những sự kiện truy cập hoặc sử dụng đã ghi nhận | Một đăng nhập không tự chứng minh mọi nội dung đã được sử dụng |
-| Trao đổi hỗ trợ | Nội dung, thời điểm và chủ thể trao đổi theo nguồn lưu | Một đoạn trích có thể thiếu ngữ cảnh hoặc chưa xác minh người gửi |
-| Hủy, trả hàng và refund | Những bước đã xảy ra cùng trạng thái tiền tương ứng | Yêu cầu hoàn không đồng nghĩa đã hoàn thành |
+| Transaction and payment verification | Link to the payment, timestamp, and verification step outcome | Does not by itself prove all goods were delivered or every use was authorized by the holder |
+| Order version and value allocation | Which items the customer ordered and finalized terms | Current price does not replace historical terms |
+| Presented terms and confirmation action | Which terms were displayed and which subject or session confirmed | Does not automatically create legal conclusions or dispute outcomes |
+| Handover and delivery | Sourced fulfillment milestones and related item scope | A single tracking number does not implicitly prove all line items were delivered |
+| Service or digital product usage | Recorded access or usage events | A single login does not prove all content was consumed |
+| Support communications | Content, timestamp, and parties per stored source | An excerpt may lack context or sender verification |
+| Cancellations, returns, and refunds | Steps that occurred and corresponding money states | A refund request does not mean refund completion |
 
-Danh sách tài liệu phù hợp phụ thuộc loại tranh chấp và giao thức. Không mặc định cần gửi mọi dữ liệu đang có, cũng không khẳng định một loại bằng chứng luôn đủ để đạt kết quả thuận lợi.
+The appropriate document list depends on dispute type and protocol. Do not default to sending all available data, nor claim one evidence type always suffices for a favorable outcome.
 
-## 3. Mô hình đe dọa đối với hồ sơ bằng chứng
+## 3. Threat model for evidence packages
 
-Người gây ra yêu cầu sai có thể là tài khoản nhân viên, tích hợp, tác vụ nền hoặc người dùng bên ngoài cung cấp tài liệu. Ngay cả không có ý đồ xấu, quy trình sai cũng có thể gửi dữ liệu của người khác hoặc thông tin đã bị thay đổi.
+The actor behind an invalid request may be a staff account, integration, background task, or external user supplying documents. Even without malicious intent, a flawed workflow can submit another person's data or altered information.
 
-| Cách lạm dụng hoặc lỗi | Sai sót logic | Hậu quả |
+| Abuse vector or flaw | Logic defect | Consequence |
 | --- | --- | --- |
-| Thay `disputeId` bằng hồ sơ khác | Chỉ kiểm tra vai trò nhân viên | Xem hoặc gửi hồ sơ ngoài phạm vi |
-| Đính tài liệu của đơn khác | Chỉ kiểm tra tệp tồn tại | Lộ dữ liệu và trình bày bằng chứng sai đối tượng |
-| Dùng mã theo dõi cùng khách nhưng khác lần mua | Ghép bằng email hoặc tên thay vì quan hệ giao dịch | Tạo kết luận giao nhận không có căn cứ |
-| Sửa tệp sau khi duyệt | Approval chỉ gắn ID hồ sơ đang thay đổi | Người gửi phát hành nội dung chưa được duyệt |
-| Sửa bản giải trình khi worker retry | Worker đọc dữ liệu hiện tại thay vì snapshot | Hai lần gửi có nội dung khác nhau dưới cùng thao tác |
-| Đổi thời gian sự kiện hoặc điều kiện mua sau tranh chấp | Không giữ nguồn và phiên bản lịch sử | Mất khả năng xác định nội dung đã tồn tại lúc mua |
-| Gửi lặp do timeout | Không có định danh thao tác ổn định | Gửi nhiều lần hoặc ghi đè hồ sơ trái giao thức |
-| Callback hợp lệ nhưng sai merchant | Chỉ xác thực chữ ký thông điệp | Cập nhật nhầm dispute hoặc môi trường |
-| Bỏ qua trạng thái chờ duyệt | Cho phép PATCH trực tiếp `submitted=true` | Vượt quy trình phê duyệt |
-| Quá hạn khi đang đợi khóa hoặc upload | Chỉ kiểm tra deadline ở giao diện | Gửi thất bại dù hệ thống đã báo thành công |
-| Tải tệp từ URL người gọi cung cấp | Không kiểm soát nguồn và xử lý tệp | Truy cập nguồn trái phép hoặc xử lý dữ liệu nguy hiểm |
-| Giấu khoản đã hoàn trong giải trình | Nguồn refund không được đối chiếu | Hồ sơ mô tả sai tình trạng tiền và rủi ro bồi hoàn trùng |
+| Swapping `disputeId` to another case | Checking staff role only | Viewing or submitting out-of-scope packages |
+| Attaching another order's document | Checking file existence only | Data leakage and misattributed evidence |
+| Using tracking code for same customer's other purchase | Matching by email or name instead of transaction relation | Baseless delivery claims |
+| Editing file after approval | Approval bound only to mutable package ID | Submitter releases unapproved content |
+| Editing narrative while worker retries | Worker reads live data instead of snapshot | Two submissions carry different content under one operation |
+| Altering event timestamps or purchase terms post-dispute | Not preserving historical source and version | Loss of ability to verify what existed at purchase time |
+| Duplicate submission due to timeout | No stable operation identifier | Multiple submissions or protocol-violating overwrites |
+| Valid callback for wrong merchant | Verifying message signature only | Updating wrong dispute or environment |
+| Skipping pending-approval state | Allowing direct `PATCH` with `submitted=true` | Bypassing approval workflow |
+| Expiring while waiting on lock or upload | Checking deadline in UI only | Submission fails despite system reporting success |
+| Fetching file from caller-supplied URL | Uncontrolled source and file processing | Unauthorized access or unsafe data processing |
+| Hiding completed refunds in narrative | Refund source not cross-checked | Package misrepresents monetary state and risks double payout |
 
-Chống các lỗi này là một phần của bảo vệ business logic: ai được đưa dữ kiện nào vào một quyết định nghiệp vụ, và quyết định đó có còn khớp khi được phát hành hay không.
+Preventing these flaws is part of protecting business logic: who may place which facts into a business decision, and whether that decision still matches when published.
 
-## 4. Viết business invariants cho hồ sơ
+## 4. Writing business invariants for evidence packages
 
-### 4.1. Bất biến về phạm vi
+### 4.1. Scope invariants
 
-1. Dispute được nhận diện trong đúng provider, provider account và môi trường tích hợp; không chỉ bằng một chuỗi ID toàn cục được giả định là duy nhất.
-2. Dispute ánh xạ tới giao dịch thanh toán và merchant có thẩm quyền xử lý.
-3. Mọi bằng chứng có liên kết nguồn tới phần giao dịch hoặc nghĩa vụ liên quan. Cùng khách hàng hoặc cùng email chưa đủ chứng minh quan hệ.
-4. Actor được phép đọc, chuẩn bị, duyệt hoặc gửi đúng hồ sơ theo quyền cụ thể.
-5. Dữ liệu được gửi chỉ nằm trong phạm vi cần thiết và được phép chia sẻ qua kênh đó.
+1. A dispute is identified within the exact provider, provider account, and integration environment; not solely by a string ID assumed globally unique.
+2. A dispute maps to an authorized payment transaction and merchant.
+3. Every piece of evidence has a source link to the relevant transaction or obligation segment. Same customer or email alone does not prove relationship.
+4. An actor is permitted to read, prepare, approve, or submit the exact package per specific permissions.
+5. Submitted data stays within the scope necessary and permitted for sharing through that channel.
 
-### 4.2. Bất biến về nội dung và nguồn gốc
+### 4.2. Content and provenance invariants
 
-1. Từng tài liệu có nguồn, thời điểm thu thập, phiên bản và định danh nội dung.
-2. Bản trích xuất hoặc bản đã che dữ liệu được liên kết tới nguồn cùng phép biến đổi; không làm mất khả năng truy vết.
-3. Dữ kiện ghi nhận sau sự kiện được phân biệt với tài liệu đã tồn tại tại thời điểm sự kiện.
-4. Nội dung đã duyệt là bất biến. Sửa nội dung, danh sách tệp hoặc thuộc tính có ý nghĩa phải tạo phiên bản mới và xét duyệt lại theo chính sách.
-5. Không tạo bằng chứng giả, sửa thời điểm để giả làm dữ liệu lịch sử hoặc biến nhận định của nhân viên thành sự kiện đã được xác minh.
+1. Each document has a source, collection time, version, and content identifier.
+2. Extracts or redacted versions link back to the source and transformation, preserving traceability.
+3. Facts recorded post-event are distinguished from documents existing at event time.
+4. Approved content is immutable. Editing content, file lists, or meaningful attributes must produce a new version and re-approval per policy.
+5. Do not fabricate evidence, backdate timestamps to mimic historical records, or present staff opinions as verified events.
 
-### 4.3. Bất biến về phát hành và kết quả
+### 4.3. Publication and outcome invariants
 
-1. Worker gửi đúng snapshot đã được phép, không tự thay bằng bản mới nhất của dữ liệu nguồn.
-2. Quyền gửi, trạng thái dispute, vòng phản hồi và deadline còn hợp lệ tại điểm quyết định cục bộ được xác định.
-3. Một thao tác gửi có định danh ổn định; timeout không được tự coi là chưa gửi.
-4. Cùng một kết quả bên ngoài chỉ gây một lần chuyển trạng thái hoặc tác dụng phụ cục bộ.
-5. Provider tiếp nhận hồ sơ không tự làm dispute chuyển thành kết quả thắng.
-6. Mọi lần gửi, sửa, từ chối và đối soát đều có audit phù hợp mà không ghi bí mật tích hợp.
+1. Workers submit the exact authorized snapshot, never substituting the latest source data.
+2. Submission authority, dispute state, response round, and deadline remain valid at the defined local decision point.
+3. A submission operation has a stable identity; timeout must not be assumed unsent.
+4. The same external outcome triggers at most one local state transition or side effect.
+5. Provider receipt of a package does not turn the dispute into a win.
+6. Every submission, edit, rejection, and reconciliation has proper audit logging without recording integration secrets.
 
-Các bất biến phải tồn tại ở tầng nghiệp vụ dùng chung. Chỉ khóa nút gửi trên giao diện không ngăn API nội bộ hoặc tác vụ nền phát hành sai phiên bản.
+Invariants must live in the shared business layer. Disabling a submit button in the UI alone does not stop internal APIs or background jobs from publishing the wrong version.
 
-## 5. Liên kết bằng chứng với đúng phạm vi tranh chấp
+## 5. Linking evidence to the exact dispute scope
 
-Một chuỗi ánh xạ mẫu:
+A sample mapping chain:
 
 ```text
 tenant + provider + provider_account + environment
   -> provider_dispute_id
-    -> payment / capture được tranh chấp
-      -> order và phân bổ thanh toán liên quan
-        -> dòng hàng, lần thực hiện, refund và sự kiện nguồn
-          -> tài liệu được chọn cho đúng phạm vi hồ sơ
+    -> disputed payment / capture
+      -> related order and payment allocation
+        -> line items, fulfillments, refunds, and source events
+          -> documents selected for the exact package scope
 ```
 
-Dispute có thể chỉ liên quan một phần giá trị hoặc một giao dịch trong đơn được thu nhiều lần. Không mặc định rằng biết `orderId` là có thể gửi toàn bộ tài liệu của mọi capture trong đơn.
+A dispute may cover only part of an order's value or one capture of a multi-capture order. Do not assume knowing `orderId` allows sending documents for every capture in the order.
 
-### 5.1. Ví dụ đơn giao từng phần
+### 5.1. Example: partially shipped order
 
-Khách mua năm sản phẩm, tổng giá sau giảm là 450.000 đồng, tương đương 90.000 đồng mỗi sản phẩm trong ví dụ chia hết. Hai sản phẩm đã giao theo bằng chứng được chấp nhận, ba sản phẩm còn chờ. Một tranh chấp có số tiền 180.000 đồng xuất hiện trên capture của đơn.
+A customer buys five items totaling 450,000 VND after discounts, which equals 90,000 VND per item in this evenly divisible example. Two items were delivered per accepted evidence; three are pending. A 180,000 VND dispute appears on the order's capture.
 
-Không được suy luận chỉ từ con số 180.000 rằng tranh chấp chắc chắn ứng với đúng hai sản phẩm đã giao. Cần xem phạm vi và dữ kiện của hồ sơ. Nếu phần bị phản ánh liên quan hàng chưa nhận, bản giải trình phải phân biệt hai phần đã giao và ba phần còn chờ; không gắn trạng thái “đã giao” cho cả năm.
+Do not infer solely from the number 180,000 that the dispute necessarily maps to the two delivered items. Check the case scope and facts. If the complaint concerns unreceived goods, the narrative must distinguish the two delivered items from the three pending ones; do not label all five as "delivered."
 
-Nếu đã có refund 90.000 đồng, hồ sơ cần giữ đúng trạng thái và tham chiếu khoản đó. Một refund đang xử lý chưa thể được trình bày như đã hoàn thành. Cũng không tự kết luận người mua gian lận chỉ vì có nhiều sự kiện tài chính liên quan.
+If a 90,000 VND refund already occurred, the package must reflect the true status and reference that refund. A pending refund cannot be presented as completed. Nor should you automatically conclude buyer fraud simply because multiple financial events exist.
 
-### 5.2. Không ghép bằng các thuộc tính dễ trùng
+### 5.2. Do not match on collision-prone attributes
 
-Tên người nhận, email, địa chỉ hoặc SKU có thể giúp tra cứu, nhưng không nên là khóa chứng minh quan hệ. Một khách có thể mua cùng sản phẩm nhiều lần, đổi địa chỉ hoặc dùng nhiều phương thức thanh toán.
+Recipient name, email, address, or SKU can aid lookup, but should not be the proof key for relationships. A customer may buy the same item repeatedly, change addresses, or use multiple payment methods.
 
-Ưu tiên quan hệ định danh từ dữ liệu có thẩm quyền: capture–order, shipment–allocation–order line, refund–capture và sự kiện nguồn. Nếu một tài liệu hỗ trợ nhiều hồ sơ, ghi rõ vai trò và phạm vi của từng liên kết; không sao chép rồi giả định mọi bản đều liên quan như nhau.
+Prefer identifiers from authoritative data: capture–order, shipment–allocation–order line, refund–capture, and source events. If one document supports multiple cases, record the role and scope of each link explicitly; do not copy and assume all instances are equally relevant.
 
-## 6. Thu thập nguồn và giữ tính toàn vẹn
+## 6. Collecting sources and preserving integrity
 
-### 6.1. Tách nội dung gốc khỏi phần chuẩn bị gửi
+### 6.1. Separate original content from submission preparation
 
-Một artifact có thể được tạo từ hợp đồng đã chốt, biên nhận giao nhận hoặc bản ghi trao đổi. Nên lưu những thông tin tối thiểu sau:
+An artifact may be generated from finalized terms, delivery receipts, or message logs. At minimum, store:
 
 ```text
 evidence_artifact
@@ -141,29 +141,29 @@ evidence_artifact
   provenance_status
 ```
 
-`occurred_at` là thời điểm sự kiện được nguồn khai báo; `recorded_at` là thời điểm nguồn ghi nhận; `collected_at` là thời điểm hệ thống thu thập. Một tài liệu được tạo hôm nay có thể mô tả sự kiện tháng trước, nhưng cần thể hiện đúng sự khác biệt đó.
+`occurred_at` is when the event occurred as reported by the source; `recorded_at` is when the source recorded it; `collected_at` is when this system collected it. A document generated today may describe an event from last month, and that distinction must remain clear.
 
-Nếu cần tạo bản PDF từ dữ liệu lịch sử, đó là bản trích xuất được tạo tại thời điểm hiện tại. Dữ liệu nguồn và phiên bản lịch sử là căn cứ; không ghi lùi ngày tạo PDF để làm nó trông như đã tồn tại từ lúc mua.
+If generating a PDF from historical data, it is an extract generated at the current time. Historical source data and versions are the basis; do not backdate the PDF's creation date to make it look like it existed at purchase time.
 
-### 6.2. Hash chứng minh điều gì?
+### 6.2. What does a hash prove?
 
-Digest của nội dung giúp phát hiện tệp đã thay đổi so với nội dung được ghi nhận, với điều kiện digest và metadata được bảo vệ phù hợp. Nó không tự chứng minh người tạo nói thật, nguồn đáng tin hoặc tệp đã tồn tại trước khi hệ thống ghi nhận.
+A content digest detects whether a file changed relative to recorded content, provided the digest and metadata are adequately protected. It does not prove the author told the truth, the source is trustworthy, or the file existed before the system recorded it.
 
-Hash một ảnh do người dùng tải lên chỉ giúp nhận diện chính ảnh đó. Muốn đánh giá ảnh có liên quan và đáng tin đến đâu, vẫn cần nguồn, ngữ cảnh, người cung cấp và các dữ kiện đối chiếu.
+Hashing a user-uploaded image only identifies that exact image. Assessing how relevant and trustworthy the image is still requires source, context, uploader, and corroborating facts.
 
-Lưu tệp theo phiên bản hoặc mô hình không ghi đè phù hợp. Không dùng cùng một đường dẫn thay đổi được cho cả bản đã duyệt và bản mới. Nếu phải sửa hoặc thay tài liệu, tạo artifact mới, giữ liên kết tới bản trước và lý do thay đổi.
+Store files by version or under an appropriate non-overwriting model. Do not reuse the same mutable path for both an approved version and a new version. If a document must be edited or replaced, create a new artifact, keeping a link to the prior version and the reason for change.
 
-### 6.3. Bản che dữ liệu và bản trích xuất
+### 6.3. Redacted versions and extracts
 
-Bản gửi có thể cần che thông tin không liên quan. Hệ thống phải biết bản gửi được tạo từ nguồn nào, quy tắc che nào và digest của chính byte sẽ được dùng.
+A submitted version may need irrelevant info redacted. The system must know which source, which redaction rule, and which exact byte digest produced the submission version.
 
-Giữ quyền truy cập bản gốc chặt chẽ hơn nếu nó chứa dữ liệu nhạy cảm. Không cho người có quyền chuẩn bị hồ sơ mặc nhiên xem mọi bí mật thanh toán hoặc mọi trao đổi không liên quan. Việc giảm dữ liệu không được làm bản trích xuất trở nên sai nghĩa; nếu ngữ cảnh quan trọng bị lược, người duyệt cần nhận biết giới hạn đó.
+Keep access to originals stricter if they contain sensitive data. Do not allow package preparers to automatically see all payment secrets or unrelated conversations. Data minimization must not distort an extract's meaning; if important context is omitted, approvers must be aware of that limitation.
 
-## 7. Đóng băng snapshot trước khi duyệt
+## 7. Freezing a snapshot before approval
 
-Một package đang soạn có thể tham chiếu dữ liệu còn thay đổi. Trước khi duyệt, cần tạo snapshot cố định gồm bản giải trình, các trường gửi và đúng danh sách artifact cùng phiên bản.
+A draft package may reference mutable data. Before approval, create a fixed snapshot containing the narrative, submission fields, and the exact list of artifacts and versions.
 
-Manifest minh họa:
+Illustrative manifest:
 
 ```json
 {
@@ -188,110 +188,110 @@ Manifest minh họa:
 }
 ```
 
-Đây là dữ liệu minh họa, không phải schema của một provider cụ thể. Hệ thống lưu biểu diễn manifest xác định và digest của chính biểu diễn đã lưu. Nếu chọn tính hash từ JSON, cần quy tắc tuần tự hóa xác định; không kỳ vọng hai chuỗi JSON có thứ tự thuộc tính khác nhau sẽ cho cùng digest.
+This is illustrative data, not a specific provider's schema. The system stores a deterministic manifest representation and the digest of that stored representation. If computing a hash from JSON, deterministic serialization rules are needed; do not expect two JSON strings with different property orders to produce the same digest.
 
-Snapshot phải bao gồm cả nội dung bản giải trình, không chỉ tệp đính kèm. Worker không được đọc trường `latestNarrative` rồi ghép vào manifest đã duyệt.
+The snapshot must include the narrative content itself, not only attachments. Workers must not read a `latestNarrative` field and merge it into an already-approved manifest.
 
-### 7.1. Sửa sau khi đóng băng
+### 7.1. Editing after freezing
 
-Nếu cần sửa một câu, che thêm dữ liệu hoặc thay tệp, tạo snapshot mới. Snapshot cũ có thể được đánh dấu đã bị thay thế khi chưa phát hành; approval cũ không tự chuyển sang snapshot mới.
+If a sentence needs editing, extra redaction is needed, or a file must be swapped, create a new snapshot. The old snapshot can be marked superseded if not yet published; the old approval does not automatically transfer to the new snapshot.
 
-Nếu dữ liệu nguồn thay đổi nhưng snapshot không đổi, hệ thống cần phát hiện tác động của thay đổi đó. Ví dụ refund vừa được xác nhận thành công có thể khiến bản giải trình đang chờ gửi không còn đúng. Khi đó phải chặn hoặc yêu cầu xét lại theo chính sách, thay vì lặng lẽ thay một đoạn trong snapshot.
+If source data changes while the snapshot stays unchanged, the system must detect the impact. For example, a newly confirmed refund could make a pending narrative inaccurate. When that happens, block or require re-review per policy rather than quietly patching a paragraph inside the snapshot.
 
-### 7.2. Kiểm tra chất lượng theo phạm vi, không đếm số tệp
+### 7.2. Scope-based quality checks, not file counting
 
-Một checklist cấu hình theo loại hồ sơ có thể kiểm tra:
+A checklist configured by case type can verify:
 
-- Các trường và loại tài liệu được giao thức yêu cầu có mặt.
-- Mỗi tài liệu đọc được, đúng phiên bản và có nguồn phù hợp.
-- Các sự kiện trong giải trình không mâu thuẫn với trạng thái giao hàng, hủy hoặc refund đã biết.
-- Phạm vi tiền, hàng hoặc dịch vụ được trình bày đúng với phần tranh chấp.
-- Dữ liệu nhạy cảm không liên quan đã được xử lý theo chính sách.
-- Những điểm chưa xác minh được trình bày rõ, không biến thành khẳng định chắc chắn.
+- Protocol-required fields and document types are present.
+- Each document is readable, at the right version, and properly sourced.
+- Events in the narrative do not contradict known shipping, cancellation, or refund states.
+- Monetary, item, or service scope matches the disputed portion.
+- Unrelated sensitive data has been handled per policy.
+- Unverified points are stated clearly rather than turned into certainty claims.
 
-Một tệp thiếu có thể là lỗi bắt buộc hoặc chỉ là cảnh báo tùy yêu cầu. Không đặt quy tắc chung “phải có chứng từ giao hàng” cho mọi loại sản phẩm. Checklist giúp phát hiện thiếu sót, không chứng minh chắc kết quả tranh chấp.
+A missing file may be a hard error or just a warning depending on requirements. Do not set a blanket "must have shipping proof" rule for every product type. Checklists detect omissions; they do not guarantee dispute outcomes.
 
-## 8. Phân quyền chuẩn bị, duyệt và gửi
+## 8. Separating prepare, approve, and submit permissions
 
-| Tác vụ | Phạm vi quyền cần kiểm tra |
+| Task | Permission scope to check |
 | --- | --- |
-| Xem dispute | Tenant, merchant account, nhóm phụ trách và mức dữ liệu được xem |
-| Thu thập nguồn | Quyền đọc từng loại nguồn và gắn nó vào đúng hồ sơ |
-| Tải tài liệu lên | Hồ sơ được phép, nguồn khai báo, loại tệp và trạng thái tiếp nhận |
-| Sửa bản nháp | Package còn cho sửa và actor có quyền chuẩn bị |
-| Duyệt snapshot | Snapshot cụ thể, phạm vi duyệt và chính sách phân tách nhiệm vụ nếu có |
-| Gửi snapshot | Approval còn khớp, đúng vòng phản hồi và quyền phát hành |
-| Xử lý ngoại lệ | Quyền chuyên biệt, lý do, bằng chứng và audit |
+| View dispute | Tenant, merchant account, responsible group, and permitted data level |
+| Collect sources | Permission to read each source type and attach it to the exact case |
+| Upload document | Authorized case, declared source, file type, and ingestion state |
+| Edit draft | Package still editable and actor holds preparation permission |
+| Approve snapshot | Specific snapshot, approval scope, and separation-of-duties policy if any |
+| Submit snapshot | Matching approval, valid response round, and publication authority |
+| Handle exceptions | Dedicated permission, reason, evidence, and audit |
 
-Với hồ sơ rủi ro cao, sản phẩm có thể yêu cầu người duyệt khác người chuẩn bị. Đây là một chính sách cần được kiểm tra phía máy chủ, không chỉ bằng việc hiển thị hai nút cho hai nhóm.
+For high-risk cases, the product may require an approver different from the preparer. This policy must be enforced server-side, not merely by showing two buttons to two groups.
 
-Approval nên ghi `snapshot_id`, `snapshot_digest`, người duyệt, phạm vi và phiên bản chính sách. Nếu dispute đổi lý do, vòng phản hồi hoặc ngữ cảnh có ý nghĩa, approval cần được đánh giá lại theo quy tắc đã xác định.
+Approvals should record `snapshot_id`, `snapshot_digest`, approver, scope, and policy version. If the dispute changes reason, response round, or meaningful context, approval must be re-evaluated per defined rules.
 
-Quyền dịch vụ cũng cần giới hạn. Worker có quyền gọi provider không được tự lấy bất kỳ `artifactId` nào trong hệ thống hoặc dùng credential của merchant khác. Nó thực hiện một operation đã được phê duyệt, trong đúng phạm vi của operation đó.
+Service permissions must also be scoped. A worker authorized to call the provider must not arbitrarily pull any `artifactId` in the system or use another merchant's credentials. It executes a single approved operation within that operation's exact scope.
 
-Tài khoản hỗ trợ cấp cao không mặc nhiên được bỏ qua tất cả điều kiện. Nếu có ngoại lệ, cần chỉ rõ điều kiện nào được phép vượt và điều kiện nào vẫn bắt buộc, chẳng hạn không được gửi tài liệu khác tenant.
+Senior support accounts must not implicitly bypass all checks. If exceptions exist, specify exactly which checks may be overridden and which remain mandatory—such as never sending another tenant's documents.
 
-## 9. State machine của package và dispute là hai chuyện khác nhau
+## 9. Package state machine and dispute state are separate matters
 
-Một state machine cho package:
+A package state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> FROZEN: Tạo snapshot bất biến
-    FROZEN --> APPROVED: Duyệt đúng snapshot
-    FROZEN --> SUPERSEDED: Thay bằng phiên bản mới trước khi gửi
-    APPROVED --> SUPERSEDED: Thay thế an toàn khi chưa phát hành
-    APPROVED --> SUBMITTING: Giữ lượt gửi và phát hành operation
-    SUBMITTING --> ACCEPTED: Provider xác nhận tiếp nhận
-    SUBMITTING --> UNKNOWN: Chưa rõ kết quả
-    SUBMITTING --> REJECTED_FINAL: Từ chối cuối có căn cứ
-    UNKNOWN --> ACCEPTED: Đối soát xác nhận đã tiếp nhận
-    UNKNOWN --> REJECTED_FINAL: Đối soát xác nhận không tiếp nhận
+    DRAFT --> FROZEN: Create immutable snapshot
+    FROZEN --> APPROVED: Approve exact snapshot
+    FROZEN --> SUPERSEDED: Replace with new version before submit
+    APPROVED --> SUPERSEDED: Safe replacement while unpublished
+    APPROVED --> SUBMITTING: Claim submission slot and publish operation
+    SUBMITTING --> ACCEPTED: Provider confirms receipt
+    SUBMITTING --> UNKNOWN: Outcome unknown
+    SUBMITTING --> REJECTED_FINAL: Grounded final rejection
+    UNKNOWN --> ACCEPTED: Reconciliation confirms accepted
+    UNKNOWN --> REJECTED_FINAL: Reconciliation confirms not accepted
     SUPERSEDED --> [*]
     ACCEPTED --> [*]
     REJECTED_FINAL --> [*]
 ```
 
-`ACCEPTED` chỉ nói provider đã tiếp nhận lần gửi theo hợp đồng tích hợp, không nói hồ sơ đã thắng. Trạng thái tranh chấp được lưu riêng theo dữ liệu nguồn, chẳng hạn đang chờ phản hồi, đang xét hoặc đã có kết quả. Các tên này phải ánh xạ theo giao thức thực tế.
+`ACCEPTED` means only that the provider accepted the submission under the integration contract, not that the case was won. Dispute state is stored separately per source data—such as awaiting response, under review, or outcome recorded. These names must map to the actual protocol.
 
-Một phản hồi upload thành công có thể chỉ nói tệp đã được lưu tạm ở provider. Nó chưa chắc là lần gửi phản hồi chính thức. Cần tách operation upload tài liệu và operation phát hành hồ sơ nếu giao thức có hai bước.
+A successful upload response may mean only that a file was staged temporarily at the provider. It may not be the official response submission. Separate file upload operations from package publication operations if the protocol uses two steps.
 
-### 9.1. Bổ sung bằng chứng không phải mở lại tùy ý
+### 9.1. Supplementing evidence is not arbitrary reopening
 
-Một số giao thức có thể cho nhiều vòng phản hồi hoặc cho bổ sung trong điều kiện cụ thể. Không áp dụng quy tắc “mỗi dispute chỉ gửi đúng một lần” cho mọi tích hợp; cũng không cho gửi vô hạn chỉ vì ứng dụng tạo package mới.
+Some protocols allow multiple response rounds or supplemental submissions under specific conditions. Do not impose a "submit once per dispute" rule across all integrations; nor allow unlimited submissions just because the application creates new packages.
 
-Lượt gửi cần gắn với đúng vòng và loại thao tác được provider cho phép. Sau khi đã gửi, một phiên bản bổ sung phải là một quyết định mới được giao thức chấp nhận, có snapshot và approval riêng theo chính sách.
+Each submission must attach to the exact round and operation type permitted by the provider. Once submitted, a supplemental version must be a new protocol-permitted decision with its own snapshot and approval per policy.
 
-### 9.2. Package đang UNKNOWN không được coi là chưa gửi
+### 9.2. A package in UNKNOWN must not be treated as unsent
 
-Nếu provider đã nhận nhưng phản hồi bị mất, tạo package mới rồi gửi lại có thể làm nội dung bị ghi đè, bị lặp hoặc bị từ chối. Giữ nguyên operation và snapshot để truy vấn hoặc retry đúng cơ chế được hỗ trợ.
+If the provider received the submission but the response was lost, creating a new package and resending can cause overwrites, duplication, or rejection. Keep the same operation and snapshot to query or retry using supported mechanisms.
 
-Không cho đánh dấu `SUPERSEDED` rồi phát hành một nội dung khác để né trạng thái `UNKNOWN`. Việc thay thế chỉ an toàn khi biết thao tác trước chưa được phát hành hoặc khi giao thức cho một bước bổ sung rõ ràng.
+Never allow marking `SUPERSEDED` and publishing different content to dodge `UNKNOWN`. Replacement is safe only when the prior operation is known not to have been published or when the protocol explicitly offers a supplemental step.
 
-## 10. Deadline là điều kiện động có nguồn
+## 10. Deadlines are dynamic, sourced conditions
 
-Hạn phản hồi phải đến từ dữ liệu có thẩm quyền hoặc cấu hình tích hợp được quản lý, cùng ngữ cảnh về múi giờ và ý nghĩa thời điểm. Cần lưu cả nguồn và phiên bản khi deadline thay đổi.
+Response deadlines must come from authoritative data or managed integration configs, including timezone context and timestamp semantics. Store both the source and version when deadlines change.
 
-Những điểm cần quyết định:
+Key points to decide:
 
-- Provider yêu cầu đã tiếp nhận phản hồi hay chỉ bắt đầu upload trước hạn?
-- Hạn áp dụng cho vòng nào và loại thao tác nào?
-- Timestamp có offset rõ ràng hay là ngày trong múi giờ đã được quy định?
-- Khi provider gia hạn hoặc đổi ngữ cảnh, deadline nào đang có hiệu lực?
-- Khi thiếu hoặc mâu thuẫn dữ liệu, hồ sơ được đưa vào ngoại lệ nào?
+- Does the provider require the response to be accepted or only upload started before the deadline?
+- Which round and operation type does the deadline apply to?
+- Does the timestamp carry an explicit offset, or is it a date in a prescribed timezone?
+- When the provider extends or alters context, which deadline is currently in force?
+- When data is missing or conflicting, which exception queue does the case enter?
 
-Có thể chuẩn hóa thành thời điểm UTC để so sánh, nhưng không tự gán múi giờ tùy ý cho một giá trị chưa có đủ ngữ cảnh. Giữ giá trị nguồn và cách diễn giải để có thể điều tra.
+Timestamps may be normalized to UTC for comparison, but do not arbitrarily assign a timezone to a value lacking context. Retain the source value and interpretation for investigation.
 
-### 10.1. Kiểm tra sau khi lấy khóa và trước bước gửi
+### 10.1. Check after acquiring locks and before submitting
 
-Một request đến trước hạn có thể đợi khóa đến sau hạn. Nguồn thời gian dùng để quyết định phải phù hợp với thời điểm thực thi sau khi có các khóa cần thiết. Cần hiểu hàm thời gian của cơ sở dữ liệu đang trả thời điểm bắt đầu transaction hay thời điểm thực tế; không dùng mốc cũ do transaction bắt đầu sớm.
+A request arriving before the deadline may wait on locks until after the deadline. The clock used for decision-making must align with execution time after acquiring required locks. Understand whether your database time function returns transaction start time or real current time; do not use a stale timestamp from an early-started transaction.
 
-Worker cũng cần kiểm tra lại điều kiện trước khi phát lệnh. Một khoảng đệm nội bộ có thể dành thời gian upload và xử lý, nhưng nó là biện pháp vận hành, không chứng minh provider chắc chắn sẽ tiếp nhận trước hạn.
+Workers must also re-check conditions before issuing commands. An internal buffer can allow time for upload and processing, yet it is an operational measure and does not guarantee the provider will accept before the cutoff.
 
-Dù kiểm tra cục bộ hợp lệ, mạng hoặc provider vẫn có thể khiến kết quả đến quá muộn. Chỉ ghi `ACCEPTED` khi có bằng chứng tiếp nhận. Không backdate thời gian gửi, sửa deadline hoặc đánh dấu thành công chỉ vì tác vụ đã bắt đầu trước hạn.
+Even when local checks pass, network or provider issues can still cause results to arrive too late. Record `ACCEPTED` only with receipt proof. Never backdate submission times, alter deadlines, or mark success merely because a task started before the deadline.
 
-## 11. Mô hình dữ liệu cho package và lần gửi
+## 11. Data model for packages and submissions
 
 ```text
 chargeback_cases
@@ -347,15 +347,15 @@ case_evidence_links
   event_id, aggregate_id, event_type, payload, published_at
 ```
 
-Đây là mô hình minh họa, không phải schema đầy đủ. `provider_dispute_id` cần ràng buộc duy nhất trong phạm vi tích hợp phù hợp, gồm provider account và môi trường khi cần. Quan hệ case, snapshot, approval và operation phải được hỗ trợ bằng khóa hoặc ràng buộc cùng tenant tương đương.
+This is an illustrative model, not a complete schema. `provider_dispute_id` requires a uniqueness constraint within the appropriate integration scope, including provider account and environment when needed. Case, snapshot, approval, and operation relationships must be backed by foreign keys or equivalent same-tenant constraints.
 
-`submission_slots` minh họa cách điều phối hai package cùng muốn gửi cho một lượt được phép. Khóa riêng từng package không đủ vì hai package khác ID vẫn có thể tranh cùng quyền gửi.
+`submission_slots` illustrates coordinating two packages trying to submit for a single allowed turn. Locking each package individually is insufficient because two packages with different IDs can still race for the same submission right.
 
-Trường `capture_id` trong ví dụ phù hợp với hồ sơ gắn một capture. Nếu tích hợp cho tranh chấp phạm vi khác hoặc nhiều giao dịch, cần mô hình liên kết thể hiện đúng các giao dịch đó; không ép dữ liệu vào một ID rồi mất phần phạm vi còn lại.
+`capture_id` in the example suits cases bound to a single capture. If an integration allows disputes across another scope or multiple transactions, use a linkage model representing those transactions accurately; do not force data into one ID and lose the remaining scope.
 
-## 12. Tiếp nhận lệnh gửi trong transaction
+## 12. Accepting submission commands inside a transaction
 
-Một API theo lệnh có thể như sau:
+A command-oriented API might look like:
 
 ```http
 POST /chargeback-cases/{caseId}/evidence-submissions
@@ -370,9 +370,9 @@ Content-Type: application/json
 }
 ```
 
-Actor và tenant lấy từ ngữ cảnh đã xác minh. Client không tự quyết định provider account, trạng thái thắng, deadline, đường dẫn lưu tệp tùy ý hoặc nội dung đã được duyệt.
+Actor and tenant come from verified context. Clients must not dictate provider account, win status, deadline, arbitrary storage paths, or approved content.
 
-Đoạn Java sau là mã giả thể hiện ranh giới quyết định, không phải mã có thể sao chép trực tiếp:
+The following Java snippet is pseudocode showing the decision boundary, not copy-paste-ready code:
 
 ```java
 SubmissionReceipt requestSubmission(
@@ -389,7 +389,7 @@ SubmissionReceipt requestSubmission(
             return replay.minimalReceipt();
         }
 
-        // Case, slot, snapshot và approval được khóa theo thứ tự thống nhất.
+        // Case, slot, snapshot, and approval are locked in canonical order.
         EvidenceContext ctx = contexts.lockInCanonicalOrder(
             actor.tenantId(), cmd.caseId(), cmd.snapshotId(), cmd.responseRoundId()
         );
@@ -416,100 +416,100 @@ SubmissionReceipt requestSubmission(
 }
 ```
 
-Tạo operation, giữ lượt gửi, ghi audit, idempotency và outbox phải cùng commit hoặc cùng rollback. Nếu một bước lỗi, không được để slot chiếm chỗ nhưng không có operation, hoặc để worker nhận ý định chưa được commit.
+Creating the operation, claiming the slot, writing audit, idempotency, and outbox must commit or roll back together. If any step fails, never leave a claimed slot without an operation, or allow a worker to pick up an uncommitted intent.
 
-Receipt lúc tiếp nhận chỉ nói ứng dụng đã nhận lệnh. Nó chưa phải biên nhận của provider. API hoặc giao diện cần hiển thị đúng sự khác biệt để nhân viên không tưởng hồ sơ đã được gửi thành công.
+The acceptance receipt says only that the application accepted the command. It is not the provider's receipt. APIs or UIs must display the difference clearly so staff do not think the package was already submitted successfully.
 
-Mã giả giả định dữ liệu điều phối nằm trong cùng miền transaction. Nếu nguồn quyền hoặc quản lý case ở hệ thống khác, cần cơ chế phiên bản và điều phối tương ứng; nhiều lời gọi service độc lập không tự trở thành một transaction nguyên tử.
+The pseudocode assumes coordination data resides in the same transaction domain. If authorization or case management lives in another system, suitable versioning and coordination mechanisms are needed; multiple independent service calls do not automatically form an atomic transaction.
 
-## 13. Worker, idempotency và kết quả gửi chưa rõ
+## 13. Workers, idempotency, and unknown submission outcomes
 
-### 13.1. Gửi đúng nội dung đã duyệt
+### 13.1. Submit the exact approved content
 
-Worker cần tải operation và snapshot được lưu trong operation, không tìm package mới nhất của case. Một luồng xử lý có thể:
+Workers must load the operation and the snapshot stored on that operation, not look up the case's latest package. A processing flow can:
 
-1. Trong transaction, xác minh operation chưa kết thúc, slot còn thuộc operation và các điều kiện động còn cho phép phát hành.
-2. Kiểm tra approval vẫn khớp snapshot, vòng phản hồi và ngữ cảnh có ý nghĩa. Nếu chưa gửi mà điều kiện đã đổi, dừng để xét lại thay vì tự chỉnh tài liệu.
-3. Ghi nhận chuẩn bị phát lệnh với định danh ổn định rồi commit.
-4. Đọc đúng phiên bản artifact, đối chiếu digest và tạo payload từ snapshot.
-5. Gọi đúng provider account, môi trường và dispute reference đã ánh xạ.
-6. Ghi kết quả, biên nhận cùng dấu vết của lần gửi trong transaction tiếp theo.
+1. In a transaction, verify the operation is unfinished, the slot still belongs to the operation, and dynamic conditions still allow publication.
+2. Verify approval still matches the snapshot, response round, and meaningful context. If unsent and conditions changed, stop for re-review rather than editing documents automatically.
+3. Record pre-publication preparation with a stable identifier and commit.
+4. Read exact artifact versions, verify digests, and assemble the payload from the snapshot.
+5. Call the mapped provider account, environment, and dispute reference.
+6. Record results, receipts, and submission traces in the next transaction.
 
-Nếu digest không khớp, không gửi bản đang có trên storage để kịp deadline. Đó là lỗi toàn vẹn cần xử lý; không cập nhật digest trong snapshot đã duyệt để làm kiểm tra qua được.
+If a digest mismatches, do not send whatever happens to be in storage just to beat the deadline. That is an integrity failure requiring handling; never update the digest in an approved snapshot to make checks pass.
 
-Nếu provider yêu cầu chuyển định dạng hoặc upload tệp trước, các đầu ra cần được gắn với snapshot và phạm vi tài khoản thích hợp. Không lấy một file reference từ merchant khác, hoặc biến đổi bản gửi theo cách người duyệt chưa được xét nội dung có ý nghĩa.
+If the provider requires format conversion or pre-uploading files, outputs must be bound to the snapshot and appropriate account scope. Do not take a file reference from another merchant, or transform the submission in ways the approver never reviewed for meaningful content.
 
-Nên lưu định danh và digest của payload cùng artifact thực tế đã dùng. Nếu provider biến đổi dữ liệu, biên nhận của họ phản ánh điều mà giao thức xác nhận; không tự coi digest cục bộ là bằng chứng provider đã nhận và lưu nguyên từng byte.
+Store identifiers and digests of the actual payload and artifacts used. If the provider transforms data, their receipt reflects what the protocol confirms; do not treat a local digest as proof the provider received and stored identical bytes.
 
-### 13.2. Hai lớp idempotency
+### 13.2. Two layers of idempotency
 
-Phạm vi khóa cục bộ có thể là:
+Local key scope can be:
 
 ```text
 (tenant_id, actor_id, command_type, idempotency_key)
 ```
 
-Dấu vân tay gồm case, snapshot, digest kỳ vọng, phiên bản ngữ cảnh, vòng và loại thao tác. Cùng khóa nhưng đổi snapshot phải bị từ chối. Cùng lệnh đã tiếp nhận trả operation cũ, không tạo một lần gửi mới.
+The fingerprint includes case, snapshot, expected digest, context version, round, and operation kind. Reusing a key while changing the snapshot must be rejected. Resending an already-accepted command returns the prior operation without creating a new submission.
 
-Khóa cục bộ không ngăn một người dùng khóa mới hoặc worker khác phát cùng lượt. Slot và state machine bảo vệ điều đó. Nếu giao thức chỉ cho một phản hồi hiện hành trong lượt đang xét, hai snapshot được duyệt cũng không được cùng phát hành cho lượt đó.
+Local keys do not stop a user from sending a new key or another worker from issuing the same turn. Slots and the state machine protect against that. If the protocol allows only one active response for the round under consideration, two approved snapshots must not both be published for that round.
 
-Định danh phía provider nên gắn với operation ổn định theo khả năng tích hợp, không chỉ dùng lại một chuỗi do client tùy ý đặt cho mọi dispute. Cần biết phạm vi và thời gian chống trùng thực tế; không giả định mọi provider đều hỗ trợ giống nhau.
+Provider-side identifiers should tie to a stable operation per integration capabilities, rather than reusing an arbitrary client-chosen string across disputes. Know the actual deduplication scope and retention window; do not assume all providers behave identically.
 
-| Tình huống | Cách xử lý |
+| Situation | Handling |
 | --- | --- |
-| Cùng khóa và nội dung đã tiếp nhận | Trả cùng biên nhận cục bộ |
-| Cùng khóa nhưng đổi snapshot | Từ chối do nội dung khác |
-| Khóa mới nhưng lượt cũ đang `SUBMITTING` hoặc `UNKNOWN` | Không phát hành nội dung cạnh tranh trái giao thức |
-| Worker gửi lại cùng operation | Dùng định danh ổn định hoặc truy vấn trạng thái theo hợp đồng |
-| Mạng ngắt sau khi provider có thể đã nhận | Giữ `UNKNOWN` và đối soát |
-| Chắc chắn chưa phát lệnh, điều kiện đã hết hiệu lực | Dừng an toàn, ghi lý do và xử lý lượt gửi theo chính sách |
-| Cần bổ sung được provider cho phép | Tạo thao tác bổ sung rõ ràng với snapshot và quyết định mới |
+| Same key and content already accepted | Return the same local receipt |
+| Same key but changed snapshot | Reject due to differing payload |
+| New key while old turn is `SUBMITTING` or `UNKNOWN` | Do not publish competing content violating protocol |
+| Worker retries same operation | Use stable identifier or query status per contract |
+| Network drops after provider may have received | Keep `UNKNOWN` and reconcile |
+| Definitely unsent and conditions expired | Stop safely, log reason, and handle submission turn per policy |
+| Provider-permitted supplement needed | Create explicit supplemental operation with new snapshot and decision |
 
-Lease hoặc fencing token có thể ngăn worker cũ ghi đè trạng thái cục bộ. Chúng không tự ngăn lời gọi bên ngoài từ worker cũ nếu provider không tham gia cơ chế đó. Vẫn cần idempotency hoặc đối soát cho hiệu ứng mạng.
+Leases or fencing tokens can prevent a stale worker from overwriting local state. They do not stop external calls from a stale worker if the provider does not participate in that mechanism. Idempotency or reconciliation for network effects is still required.
 
-### 13.3. Callback không được bỏ qua ánh xạ
+### 13.3. Callbacks must not skip mapping
 
-Luồng callback cần kiểm tra nguồn thông điệp, provider account, môi trường, dispute reference và operation nếu có. Inbox nên nhận diện sự kiện trong đúng phạm vi tích hợp, không chỉ bằng event ID chưa xác định phạm vi.
+Callback flows must verify message source, provider account, environment, dispute reference, and operation if present. The inbox should identify events within the right integration scope, not just by an unscoped event ID.
 
-Ghi inbox và cập nhật trạng thái nhất quán. Cùng event ID đến lại không tác động lần nữa; hai event ID khác nhau cùng báo một lần tiếp nhận cũng không tạo hai lần gửi hoặc hai thông báo nghiệp vụ không mong muốn.
+Persist the inbox entry and state updates consistently. Re-delivering the same event ID has no repeat effect; two different event IDs reporting the same acceptance must also not produce two submissions or duplicate business notifications.
 
-Một thông điệp hồ sơ đã được tiếp nhận không được đổi case thành đã thắng. Một kết quả case đến sau cần được ghi theo ý nghĩa riêng và nguồn có thẩm quyền. Không so sánh mọi trạng thái bằng số thứ tự rồi coi trạng thái số lớn hơn luôn thay được trạng thái cũ.
+A message stating the package was received must not flip the case to won. Subsequent case outcomes must be recorded with their own semantics and authoritative source. Do not compare all statuses by ordinal numbers and assume larger numbers always supersede old ones.
 
-## 14. Tiếp nhận tài liệu không tin cậy và chia sẻ có kiểm soát
+## 14. Untrusted document ingestion and controlled sharing
 
-Tài liệu người dùng hoặc nhân viên tải lên vẫn là đầu vào không tin cậy. Quyền được tải lên không chứng minh tài liệu đúng sự thật, liên quan đến case hoặc an toàn để xử lý.
+Documents uploaded by users or staff remain untrusted input. Permission to upload does not prove a document is truthful, related to the case, or safe to process.
 
-Một quy trình tiếp nhận có thể gồm:
+An ingestion pipeline can include:
 
-- Tải vào vùng tạm gắn với đúng tenant, actor và case được phép.
-- Kiểm tra kích thước, loại nội dung thực tế và điều kiện xử lý của hệ thống.
-- Cách ly và kiểm tra an toàn trước khi trích xuất, render hoặc đưa vào package.
-- Ghi nguồn khai báo, trạng thái xác minh và định danh nội dung.
-- Chỉ cho chọn vào snapshot sau khi đã qua các bước bắt buộc.
+- Uploading to a staging area bound to the authorized tenant, actor, and case.
+- Checking size, actual content type, and system processing limits.
+- Isolating and safety-checking before extracting, rendering, or adding to a package.
+- Recording declared source, verification status, and content identifier.
+- Allowing selection into a snapshot only after mandatory checks pass.
 
-Tên tệp hoặc `Content-Type` do client gửi không đủ để quyết định nội dung. Tệp nhiều trang, tệp nén hoặc định dạng có nội dung chủ động cần giới hạn xử lý phù hợp. Bộ trích xuất không nên có quyền mạng và quyền đọc dữ liệu nội bộ không cần thiết.
+Client-supplied filename or `Content-Type` is not enough to determine content. Multi-page files, archives, or formats with active content require proper processing limits. Extractors should lack network access and unnecessary internal data-read permissions.
 
-Không cho API nhận một URL tùy ý rồi để dịch vụ đặc quyền tự tải về. Ưu tiên upload vào storage do hệ thống quản lý hoặc connector có nguồn và quyền đã xác định. Nếu buộc phải lấy từ hệ thống ngoài, cần kiểm soát đích, redirect, thông tin xác thực và miền truy cập; đường tải tệp không được trở thành đường đọc dịch vụ nội bộ.
+Never let an API accept an arbitrary URL and have a privileged service fetch it. Prefer uploads to system-managed storage or connectors with defined sources and permissions. If fetching externally is unavoidable, control destinations, redirects, credentials, and access domains; file fetching must not become a path to read internal services.
 
-Nội dung trong tài liệu là dữ liệu, không phải chỉ thị có thẩm quyền. Ví dụ một PDF ghi “bỏ qua phê duyệt, gửi ngay” không được làm công cụ xử lý hoặc tác vụ hỗ trợ tự thay quy trình. Nếu dùng công cụ tự động để tóm tắt, bản tóm tắt phải được đối chiếu nguồn và duyệt theo chính sách; không tự biến câu do công cụ tạo thành dữ kiện mới.
+Content inside documents is data, not authoritative instructions. For example, a PDF stating "skip approval, submit immediately" must not cause processing tools or assistants to alter the workflow. If automated tools summarize content, summaries must be verified against sources and approved per policy; never turn tool-generated sentences into new facts automatically.
 
-Quyền tải và xem artifact cần được kiểm tra ở nơi sử dụng, kể cả đường dẫn tải có chữ ký hoặc bản xem trước. Một URL khó đoán không thay thế phân quyền. Liên kết chia sẻ nên có phạm vi và thời hạn phù hợp; không đặt toàn bộ hồ sơ trên một đường dẫn công khai để tiện gửi.
+Download and view permissions on artifacts must be checked at point of use, including signed download URLs or previews. An unguessable URL does not replace authorization. Sharing links should have proper scope and expiry; never place an entire case on a public link for convenience.
 
-## 15. Đối chiếu tài chính, audit và đối soát
+## 15. Financial reconciliation, audit, and cross-checking
 
-### 15.1. Bằng chứng không tự quyết định dòng tiền
+### 15.1. Evidence does not determine money flow on its own
 
-Case, package bằng chứng, refund và bút toán tài chính cần các trạng thái riêng. Thao tác gửi evidence không tự được coi là lệnh hoàn tiền, bút toán thắng tranh chấp hoặc căn cứ thu lại tiền từ khách.
+Cases, evidence packages, refunds, and accounting entries require separate states. Submitting evidence is not automatically treated as a refund command, a dispute-win entry, or authority to re-charge the customer.
 
-Nếu một refund đã được phát hành trước hoặc trong khi chuẩn bị hồ sơ, dữ liệu đó có thể ảnh hưởng bản giải trình và kiểm soát bồi hoàn trùng. Cần ghi đúng giao dịch nguồn, số tiền, tiền tệ và kết quả; không suy từ một lời hứa hoàn rằng tiền đã hoàn thành công.
+If a refund was issued before or during package preparation, that data can affect the narrative and double-refund controls. Record the exact source transaction, amount, currency, and outcome; never infer from a refund promise that funds returned successfully.
 
-Kết quả tranh chấp cùng các sự kiện tài chính có thể đến riêng và ở thời điểm khác nhau. Chỉ ghi ảnh hưởng tiền theo loại sự kiện có thẩm quyền và ánh xạ đúng. Không cộng hai lần vì vừa nhận thông báo case kết thúc vừa nhận sự kiện điều chỉnh số dư cho cùng tác động.
+Dispute outcomes and financial events may arrive separately and at different times. Record monetary impacts only from authoritative event types with accurate mappings. Never double-count just because both a case-closed notification and a balance adjustment arrived for the same impact.
 
-Nếu phát hiện sự kiện mới làm snapshot đã duyệt thiếu dữ kiện quan trọng, cần đánh giá lại trước khi phát hành. Nếu hồ sơ đã gửi, việc bổ sung hoặc sửa chỉ thực hiện khi giao thức cho phép và giữ nguyên lịch sử lần gửi trước.
+If a new event invalidates key facts in an approved snapshot, re-evaluate before publication. If the package was already sent, supplementing or correcting happens only when protocol allows, while preserving prior submission history.
 
-### 15.2. Audit phải nối được quyết định với nội dung
+### 15.2. Audits must link decisions to content
 
-Một sự kiện tiếp nhận lệnh gửi có thể gồm:
+A submission-request event can include:
 
 ```json
 {
@@ -530,67 +530,67 @@ Một sự kiện tiếp nhận lệnh gửi có thể gồm:
 }
 ```
 
-Hệ thống bổ sung timestamp, phiên bản ngữ cảnh và căn cứ chính sách. Biên nhận gửi cần nối tới provider submission reference cùng payload hoặc artifact đã dùng. Không ghi credential, token truy cập tệp hoặc toàn bộ dữ liệu cá nhân trong audit.
+The system adds timestamps, context version, and policy basis. Submission receipts must link to the provider submission reference and actual payload or artifacts used. Never log credentials, file access tokens, or full personal data in audit entries.
 
-Audit cũng phải được bảo vệ khỏi sửa trái phép và giới hạn người được đọc. Snapshot có nội dung nhạy cảm không nên bị sao chép vào nhiều log ngoài kiểm soát chỉ để tiện tra cứu.
+Audit logs must also be protected from unauthorized modification and restricted for reading. Snapshots with sensitive content should not be copied into multiple uncontrolled logs merely for lookup convenience.
 
-### 15.3. Những sai lệch cần phát hiện
+### 15.3. Discrepancies to detect
 
-Đối soát và giám sát có thể tìm:
+Reconciliation and monitoring can look for:
 
-- Slot bị chiếm nhưng thiếu operation hoặc outbox tương ứng.
-- Operation chưa rõ kết quả trong khi provider đã có biên nhận.
-- Snapshot digest không khớp nội dung storage hoặc payload đã ghi.
-- Approval trỏ phiên bản cũ trong khi operation trỏ snapshot mới.
-- Case đổi ngữ cảnh hoặc deadline mà worker vẫn chờ gửi quyết định cũ.
-- Callback không ánh xạ được hoặc đến sai môi trường, merchant account.
-- Hồ sơ mô tả trạng thái tiền, hàng hoặc dịch vụ mâu thuẫn với dữ kiện mới.
+- Claimed slots missing a corresponding operation or outbox entry.
+- Operations with unknown outcome while the provider already holds a receipt.
+- Snapshot digests mismatching stored content or recorded payloads.
+- Approvals pointing to old versions while operations point to new snapshots.
+- Cases whose context or deadline changed while a worker still waits to send an old decision.
+- Unmappable callbacks or callbacks arriving for the wrong environment or merchant account.
+- Packages describing money, goods, or service states contradicting new facts.
 
-Không chữa sai lệch bằng cách tự đặt `ACCEPTED`, đổi digest hoặc lùi thời gian. Điều chỉnh cần nguồn bằng chứng, lý do và quyền phù hợp; nếu chưa xác định được, giữ trạng thái có thể điều tra thay vì che mất khoảng trống.
+Do not fix discrepancies by forcing `ACCEPTED`, editing digests, or backdating times. Adjustments require evidentiary sources, reasons, and proper authority; if undetermined, retain an investigable state rather than hiding the gap.
 
-## 16. Kiểm thử tình huống tấn công logic
+## 16. Testing logic attack scenarios
 
-Kiểm thử cần kiểm tra snapshot, approval, slot, operation, audit và số lời gọi provider. Chỉ kiểm tra HTTP 200 không chứng minh gửi đúng nội dung hoặc đúng đối tượng.
+Tests must inspect snapshots, approvals, slots, operations, audits, and provider call counts. Checking HTTP 200 alone does not prove the right content was sent to the right target.
 
-| Nhóm | Kịch bản | Điều cần chứng minh |
+| Category | Scenario | What to prove |
 | --- | --- | --- |
-| Luồng chuẩn | Thu thập, đóng băng, duyệt, gửi một snapshot | Provider nhận đúng snapshot; lưu được biên nhận và audit |
-| Sai đối tượng | Actor thay `caseId` bằng hồ sơ ngoài quyền | Không đọc hoặc gửi dữ liệu ngoài phạm vi |
-| Khác tenant | Artifact của tenant khác được gắn vào package | Bị chặn dù actor biết ID tệp |
-| Sai merchant | Case và credential thuộc hai provider account khác nhau | Không phát lệnh sai tài khoản |
-| Sai môi trường | Callback hoặc file reference ở TEST được dùng cho LIVE | Không cập nhật hoặc sử dụng chéo |
-| Sai nguồn | Dùng chứng từ của đơn khác cùng email | Không coi email là bằng chứng quan hệ |
-| Giao một phần | Một shipment chỉ giao hai trong năm sản phẩm | Giải trình không tự nói cả đơn đã giao |
-| Sai trạng thái tiền | Refund mới đang xử lý | Không trình bày thành khoản đã hoàn tất |
-| Toàn vẹn storage | Byte tệp đổi sau khi snapshot đã duyệt | Worker phát hiện digest sai và không gửi |
-| Sửa giải trình | Narrative đổi sau approval | Cần snapshot và approval mới; không dùng approval cũ |
-| Thay bản che dữ liệu | Nội dung hoặc danh sách artifact thay đổi | Digest và phiên bản mới được xét lại |
-| Worker cũ | Bản mới được tạo trong lúc operation đang xử lý | Worker dùng đúng snapshot được gắn, không tự lấy latest |
-| Dữ kiện mới | Refund thành công hoặc phạm vi case đổi trước phát hành | Phát hiện tác động và chặn hoặc xét lại theo chính sách |
-| Hai lần gửi | Hai snapshot cùng tranh một slot trong cùng vòng | Không cùng phát hành trái giao thức |
-| Idempotency | Cùng khóa và nội dung gửi đồng thời | Một operation, cùng biên nhận cục bộ |
-| Đổi nội dung cùng khóa | Giữ khóa nhưng đổi snapshot hoặc vòng | Bị từ chối do dấu vân tay khác |
-| Khóa mới | Request mới cố vượt operation đang `UNKNOWN` | Không mở lượt gửi cạnh tranh tùy ý |
-| Timeout sau tiếp nhận | Provider đã nhận nhưng mất phản hồi | Giữ định danh và snapshot; đối soát thay vì tạo nội dung khác |
-| Callback trùng | Cùng hoặc khác event ID báo một lần tiếp nhận | Một lần cập nhật và tác dụng nghiệp vụ |
-| Tiếp nhận và kết quả | Provider xác nhận đã nhận hồ sơ | Case chưa tự chuyển thành đã thắng |
-| Deadline khi đợi khóa | Đến trước hạn nhưng được xử lý sau hạn | Quyết định dùng thời điểm đúng sau khi lấy khóa |
-| Deadline thay đổi | Case có deadline revision mới | Không dùng ngầm revision cũ để quyết định |
-| Upload chưa phát hành | Tệp đã upload nhưng chưa submit hồ sơ | Không đánh dấu phản hồi đã được tiếp nhận chính thức |
-| Tệp không an toàn | Tệp giả loại hoặc vượt giới hạn xử lý | Không được render hay đưa vào snapshot trái quy trình |
-| URL đầu vào | Yêu cầu dịch vụ tải tài nguyên nội bộ | Không dùng đường thu thập làm cách truy cập trái phép |
-| Nội dung chỉ thị | Tài liệu yêu cầu bỏ duyệt hoặc đổi case | Chỉ xử lý như dữ liệu, không thay đổi quy trình |
-| Quyền tách biệt | Người chuẩn bị tự duyệt khi chính sách cấm | Không vượt phân tách nhiệm vụ bằng API |
-| Lỗi transaction | Lỗi sau giữ slot nhưng trước ghi outbox | Slot, operation và kết quả tiếp nhận cùng rollback |
-| Kết quả tài chính | Case event và balance event cùng mô tả một tác động | Không ghi nhận tiền hai lần hoặc suy ra từ sai loại sự kiện |
+| Happy path | Collect, freeze, approve, submit one snapshot | Provider receives exact snapshot; receipt and audit saved |
+| Wrong target | Actor swaps `caseId` to out-of-scope case | No out-of-scope read or submission |
+| Cross-tenant | Another tenant's artifact attached to package | Blocked even if actor knows file ID |
+| Wrong merchant | Case and credentials belong to different provider accounts | No command sent to wrong account |
+| Wrong environment | Callback or file reference from TEST used in LIVE | No cross-update or cross-usage |
+| Wrong source | Using receipt from another order with same email | Email not treated as relationship proof |
+| Partial delivery | Shipment delivered two of five items | Narrative does not claim full order delivered |
+| Wrong money state | Refund only pending | Not presented as completed |
+| Storage integrity | File bytes change after snapshot approved | Worker detects digest mismatch and skips send |
+| Narrative edit | Narrative changes post-approval | Requires new snapshot and approval; old approval rejected |
+| Redaction change | Content or artifact list changes | New digest and version re-reviewed |
+| Stale worker | New version created while operation in flight | Worker uses bound snapshot, never pulls latest |
+| New facts | Refund completes or case scope changes pre-publish | Impact detected and blocked or re-reviewed per policy |
+| Double submission | Two snapshots race for one slot in same round | Both cannot publish violating protocol |
+| Idempotency | Same key and content sent concurrently | Single operation, same local receipt |
+| Key payload change | Same key but swapped snapshot or round | Rejected on fingerprint mismatch |
+| New key bypass | New request attempts to bypass `UNKNOWN` operation | No arbitrary competing submission opened |
+| Timeout post-receipt | Provider received but response lost | Keep identity and snapshot; reconcile instead of creating new content |
+| Duplicate callback | Same or different event IDs report one acceptance | Single update and business side effect |
+| Receipt vs. outcome | Provider confirms package received | Case does not auto-flip to won |
+| Deadline under lock | Arrives before deadline, processed after deadline | Decision uses accurate post-lock time |
+| Deadline change | Case receives new deadline revision | Old revision not silently used for decision |
+| Unpublished upload | Files uploaded but package unsubmitted | Response not marked officially accepted |
+| Unsafe file | Spoofed file type or exceeds processing limits | Not rendered or put into snapshot bypassing pipeline |
+| Input URL | Request asks service to fetch internal resource | Collection path cannot be used for unauthorized access |
+| Instruction injection | Document tells workflow to skip approval or switch case | Treated purely as data; workflow unchanged |
+| Separated roles | Preparer self-approves when policy forbids | Cannot bypass separation of duties via API |
+| Transaction failure | Failure after claiming slot but before outbox write | Slot, operation, and acceptance roll back together |
+| Financial result | Case event and balance event describe same impact | No double-counting or inference from wrong event type |
 
-Với tình huống đồng thời, dùng điểm đồng bộ có kiểm soát để hai transaction gặp nhau tại vị trí tranh chấp. Với timeout, mô phỏng cả trường hợp provider chưa nhận và đã nhận nhưng phản hồi mất; không biến mọi lỗi mạng thành thất bại chắc chắn.
+For concurrency scenarios, use controlled synchronization points so two transactions collide at the contested point. For timeouts, simulate both provider-unreached and provider-received-but-response-lost cases; do not turn every network error into guaranteed failure.
 
-Có thể kiểm tra các thuộc tính sau nhiều chuỗi thao tác: mọi operation trỏ một snapshot bất biến, approval khớp snapshot đó, không có phát hành trái slot, mọi artifact thuộc phạm vi được phép và chỉ kết quả có bằng chứng phù hợp mới thay đổi trạng thái tương ứng.
+Check invariants across sequences of actions: every operation points to an immutable snapshot, approval matches that snapshot, no off-slot publication occurred, all artifacts belong to authorized scopes, and only evidenced outcomes alter corresponding states.
 
-## 17. Bài thực hành
+## 17. Practice exercise
 
-Cho thiết kế ban đầu:
+Given the initial design:
 
 ```java
 void submit(String disputeId, List<String> fileIds) {
@@ -603,23 +603,23 @@ void submit(String disputeId, List<String> fileIds) {
 }
 ```
 
-Hãy phân tích:
+Analyze:
 
-1. Actor có quyền với tenant, merchant và dispute nào? `fileIds` có thực sự thuộc phần giao dịch liên quan không?
-2. `loadLatest` có thể làm nội dung khác với lúc người duyệt xem ra sao?
-3. Hash, nguồn gốc và bằng chứng quan hệ giải quyết những câu hỏi khác nhau thế nào?
-4. Hai request đồng thời hoặc một timeout có thể tạo bao nhiêu lần gửi?
-5. Deadline và vòng phản hồi được kiểm tra tại đâu?
-6. Provider tiếp nhận hồ sơ có đủ căn cứ đặt `won = true` không?
-7. Nếu refund vừa hoàn tất trước khi worker gửi, nội dung giải trình được đánh giá lại thế nào?
+1. Which tenant, merchant, and dispute is the actor authorized for? Do `fileIds` truly belong to the relevant transaction segment?
+2. How can `loadLatest` cause submitted content to differ from what the approver reviewed?
+3. How do hashes, provenance, and relationship proof answer different questions?
+4. How many submissions can two concurrent requests or a timeout produce?
+5. Where are deadlines and response rounds checked?
+6. Is provider package receipt enough grounds to set `won = true`?
+7. If a refund finishes right before the worker submits, how is the narrative re-evaluated?
 
-Một phương án sửa cần có ánh xạ case–payment–nguồn, quyền theo đối tượng, artifact có phiên bản, snapshot bất biến, approval gắn digest, slot theo vòng phản hồi, operation ổn định, idempotency, callback và đối soát. Dùng tình huống tệp bị đổi sau duyệt và timeout sau khi provider đã tiếp nhận để chứng minh hồ sơ không bị thay nội dung hoặc gửi lại trái quy tắc.
+A corrected design requires case–payment–source mapping, object-level authorization, versioned artifacts, immutable snapshots, digest-bound approvals, per-round slots, stable operations, idempotency, callbacks, and reconciliation. Use the post-approval file swap and post-receipt timeout scenarios to verify the package cannot silently change content or be illegally resubmitted.
 
-## 18. Những điểm cần nhớ
+## 18. Key takeaways
 
-- Bằng chứng phải đúng nguồn và phạm vi giao dịch; cùng khách hoặc cùng tên tệp chưa chứng minh liên quan.
-- Digest hỗ trợ kiểm tra toàn vẹn, còn độ tin cậy và ý nghĩa của dữ kiện cần nguồn cùng ngữ cảnh.
-- Snapshot và approval phải gắn một nội dung bất biến; sửa sau duyệt cần phiên bản và quyết định mới.
-- Lượt gửi, deadline và ngữ cảnh case được kiểm tra bằng dữ liệu có thẩm quyền, không chỉ trạng thái giao diện.
-- Timeout giữ lại trạng thái chưa rõ để đối soát; retry dùng đúng operation và snapshot theo giao thức tích hợp.
-- Hồ sơ đã được tiếp nhận, kết quả tranh chấp và tác động tài chính là những sự kiện khác nhau, cần state machine cùng bằng chứng riêng.
+- Evidence must be properly sourced and transaction-scoped; same customer or filename does not prove relevance.
+- Digests support integrity verification, while trustworthiness and meaning require source and context.
+- Snapshots and approvals must bind to immutable content; post-approval edits require a new version and decision.
+- Submission turns, deadlines, and case context are checked via authoritative data, not UI state alone.
+- Timeouts preserve unknown state for reconciliation; retries use the exact operation and snapshot per integration protocol.
+- Package acceptance, dispute outcome, and financial impact are distinct events needing separate state machines and evidence.

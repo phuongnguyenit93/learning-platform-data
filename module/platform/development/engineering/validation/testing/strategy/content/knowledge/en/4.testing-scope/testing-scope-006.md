@@ -1,257 +1,257 @@
-# Ghi rõ phần ngoài phạm vi cùng lý do và tác động
+# Explicitly Documenting Out-of-Scope Items with Rationale and Impact
 
-## 1. Vì sao phải ghi rõ phần ngoài phạm vi?
+## 1. Why Explicitly Document Out-of-Scope Items?
 
-Một kế hoạch kiểm thử có giá trị khi mọi người hiểu chính xác điều gì sẽ được xác nhận, điều gì không được xác nhận và rủi ro còn lại là gì. Danh sách các hạng mục nằm trong phạm vi thường chưa đủ. Nếu một luồng nghiệp vụ, nền tảng, tích hợp hoặc thuộc tính chất lượng bị loại khỏi đợt kiểm thử mà không có giải thích, người đọc có thể hiểu nhầm rằng hạng mục đó đã được kiểm tra hoặc không có rủi ro.
+A test plan is valuable when everyone understands precisely what will be validated, what will not be validated, and what residual risks remain. A list of in-scope items is usually not enough. If a business flow, platform, integration, or quality attribute is excluded from a test cycle without explanation, readers may mistakenly assume that item was tested or carries no risk.
 
-Trong **VALIDATION_TESTING_STRATEGY**, ghi rõ phần ngoài phạm vi giúp liên kết quyết định kiểm thử với mục tiêu chất lượng và mức chấp nhận rủi ro. Mỗi hạng mục bị loại cần có ranh giới, lý do, tác động, biện pháp kiểm soát thay thế và người có thẩm quyền chấp nhận rủi ro còn lại. Việc ghi nhận này hỗ trợ:
+In **VALIDATION_TESTING_STRATEGY**, explicitly documenting out-of-scope items connects testing decisions to quality goals and risk appetite. Each excluded item needs a boundary, rationale, impact, alternative controls, and an authorized person accepting the residual risk. This documentation supports:
 
-- Ngăn hiểu nhầm về mức độ bao phủ và bằng chứng kiểm thử.
-- Làm rõ rủi ro nào chưa được xác nhận trước khi phát hành.
-- Giúp nhóm sản phẩm, phát triển, kiểm thử, vận hành và nghiệp vụ thống nhất trách nhiệm.
-- Giải thích các quyết định về thời gian, chi phí, môi trường, dữ liệu và ưu tiên.
-- Xác định điều kiện khiến một hạng mục cần được đưa trở lại phạm vi.
+- Preventing misunderstandings about test coverage and evidence.
+- Clarifying which risks remain unvalidated before release.
+- Helping product, development, testing, operations, and business teams align on accountability.
+- Explaining decisions around time, cost, environment, data, and prioritization.
+- Defining conditions under which an item must be brought back into scope.
 
-Phần ngoài phạm vi không phải là danh sách để hợp thức hóa việc bỏ qua kiểm thử. Đó là một quyết định có chủ đích, cần có căn cứ và được xem xét theo tác động.
+The out-of-scope section is not a list to legitimize skipping tests. It is a deliberate decision that requires justification and review based on impact.
 
-## 2. Phân biệt các loại hạng mục không được kiểm thử
+## 2. Distinguishing Types of Untested Items
 
-Không phải mọi hạng mục chưa được kiểm thử đều có cùng trạng thái. Cần dùng cách diễn đạt chính xác để người đọc hiểu điều gì đã được quyết định và điều gì chỉ chưa thể thực hiện.
+Not every untested item has the same status. Use precise phrasing so readers understand what was decided versus what simply could not be executed yet.
 
-| Trạng thái | Ý nghĩa | Cách ghi nhận |
+| Status | Meaning | How to document |
 |---|---|---|
-| Ngoài phạm vi (out of scope) | Đã quyết định không xác nhận hạng mục trong đợt hoặc phiên bản hiện tại | Ghi ranh giới, lý do, tác động, kiểm soát thay thế và người chấp thuận |
-| Chưa kiểm thử (not tested) | Hạng mục thuộc phạm vi dự kiến nhưng chưa có hoạt động kiểm thử | Ghi nguyên nhân chưa thực hiện, mức độ ảnh hưởng, kế hoạch và người phụ trách |
-| Bị chặn (blocked) | Không thể kiểm thử do thiếu môi trường, dữ liệu, quyền truy cập, dịch vụ phụ thuộc hoặc điều kiện cần thiết | Ghi điều kiện chặn, thời gian ảnh hưởng, phương án tháo gỡ và rủi ro trong lúc chờ |
-| Hoãn (deferred) | Hạng mục được chuyển sang đợt hoặc thời điểm sau | Ghi thời điểm dự kiến, điều kiện thực hiện và rủi ro tạm thời được chấp nhận |
-| Không áp dụng (not applicable) | Hạng mục không liên quan đến sản phẩm hoặc phạm vi đang đánh giá | Nêu căn cứ chứng minh vì sao không liên quan |
-| Được xác nhận qua bằng chứng khác | Không chạy một loại kiểm thử cụ thể vì đã có bằng chứng phù hợp từ nguồn khác | Ghi nguồn, phạm vi, phiên bản, thời điểm và giới hạn của bằng chứng đó |
+| Out of scope | A decision was made not to validate the item in the current cycle or release | Document boundary, rationale, impact, alternative controls, and approver |
+| Not tested | The item belongs to planned scope, but no testing activity has occurred yet | Document why it has not run, impact level, plan, and owner |
+| Blocked | Cannot be tested due to missing environment, data, access, dependent service, or prerequisite | Document the blocker, duration of impact, unblock plan, and risk while waiting |
+| Deferred | The item is moved to a later cycle or milestone | Document target timing, execution conditions, and temporarily accepted risk |
+| Not applicable | The item does not apply to the product or scope under evaluation | Provide evidence proving why it is unrelated |
+| Validated via other evidence | A specific test type was not run because suitable evidence exists from another source | Document source, scope, version, timestamp, and limitations of that evidence |
 
-Ví dụ, kiểm thử trên một trình duyệt chưa có trong danh sách hỗ trợ có thể là “không áp dụng” nếu chính sách hỗ trợ được phê duyệt và sản phẩm thực sự không cam kết tương thích. Kiểm thử trên trình duyệt được hỗ trợ nhưng môi trường chưa sẵn sàng là “bị chặn” hoặc “chưa kiểm thử”, không nên đổi nhãn thành “ngoài phạm vi” để làm báo cáo trông đầy đủ.
+For example, testing on a browser not on the supported list may be "not applicable" if the support policy is approved and the product genuinely does not commit to compatibility. Testing on a supported browser whose environment is not ready is "blocked" or "not tested"—do not relabel it as "out of scope" just to make a report look complete.
 
-Tương tự, nếu kiểm thử hiệu năng do một nhóm chuyên trách thực hiện trong pipeline khác, hạng mục này không nhất thiết nằm ngoài phạm vi xác nhận chất lượng. Cần liên kết báo cáo của nhóm đó và kiểm tra nó bao phủ đúng phiên bản, cấu hình, tải và tiêu chí đang được đánh giá.
+Similarly, if performance testing is executed by a dedicated team in another pipeline, that item is not necessarily outside quality validation scope. Link that team's report and verify it covers the exact version, configuration, load, and criteria being evaluated.
 
-## 3. Xác định ranh giới phần ngoài phạm vi
+## 3. Defining Out-of-Scope Boundaries
 
-Một mục ngoài phạm vi cần được mô tả đủ cụ thể để không tạo ra khoảng trống diễn giải. Có thể xác định ranh giới theo các chiều sau:
+An out-of-scope item must be described specifically enough to leave no room for misinterpretation. Boundaries can be defined along the following dimensions:
 
-| Chiều phạm vi | Câu hỏi làm rõ | Ví dụ |
+| Scope dimension | Clarifying question | Example |
 |---|---|---|
-| Chức năng và hành trình | Luồng, chức năng hoặc trường hợp nghiệp vụ nào bị loại? | Không kiểm thử chức năng xuất báo cáo tùy chỉnh trong bản phát hành này |
-| Thành phần và tích hợp | Dịch vụ, API, nhà cung cấp hoặc giao diện nào không được kiểm tra? | Không kiểm thử nội bộ hệ thống đối soát của đối tác thanh toán |
-| Nền tảng và cấu hình | Thiết bị, hệ điều hành, trình duyệt, phiên bản hoặc cấu hình nào không thuộc phạm vi? | Không xác nhận trên phiên bản hệ điều hành đã hết hỗ trợ |
-| Dữ liệu | Loại dữ liệu, quy mô dữ liệu hoặc tình huống dữ liệu nào không được sử dụng? | Không sử dụng dữ liệu lịch sử đầy đủ trong môi trường kiểm thử |
-| Thuộc tính chất lượng | Khía cạnh nào không được đánh giá trong đợt này? | Không thực hiện kiểm thử tải cực đại vượt quá tải đỉnh đã dự báo |
-| Môi trường và vận hành | Môi trường, khu vực, quy trình triển khai hoặc tình huống vận hành nào bị loại? | Không diễn tập chuyển vùng thảm họa trong đợt kiểm thử chức năng |
-| Vai trò và nhóm người dùng | Nhóm người dùng, quyền hoặc hành vi nào không được xác nhận? | Không đánh giá quy trình quản trị nội bộ của khách hàng doanh nghiệp |
-| Thời gian và phiên bản | Khoảng thời gian, bản dựng hoặc đợt phát hành nào được áp dụng? | Không xác nhận dữ liệu được tạo bởi phiên bản trước thời điểm chuyển đổi đã thống nhất |
+| Features and journeys | Which flows, features, or business cases are excluded? | Not testing custom report export in this release |
+| Components and integrations | Which services, APIs, providers, or interfaces are not tested? | Not testing the internal reconciliation system of the payment partner |
+| Platforms and configurations | Which devices, OSes, browsers, versions, or configs are outside scope? | Not validating on end-of-support OS versions |
+| Data | Which data types, volumes, or data scenarios are not used? | Not using full historical data in the test environment |
+| Quality attributes | Which aspects are not evaluated in this cycle? | Not executing peak-stress load testing exceeding forecasted peak load |
+| Environments and operations | Which environments, regions, deployment procedures, or operational scenarios are excluded? | Not running disaster recovery region failover drills during functional testing |
+| Roles and user groups | Which user groups, permissions, or behaviors are not validated? | Not evaluating enterprise customers' internal administration workflows |
+| Timeframes and versions | Which time windows, builds, or releases apply? | Not validating data created by versions prior to the agreed cutover point |
 
-Tránh ghi những câu chung chung như “không kiểm thử các chức năng phụ”, “không kiểm thử tích hợp ngoài” hoặc “không kiểm thử trên thiết bị cũ”. Những cụm từ này không cho biết chức năng nào, tích hợp nào, thiết bị nào và căn cứ loại trừ là gì.
+Avoid vague statements like "not testing minor features," "not testing external integrations," or "not testing old devices." Such phrases do not specify which features, which integrations, which devices, or the exclusion rationale.
 
-Nên nêu cả phần được bao gồm để tạo ranh giới đối chiếu. Ví dụ: “Đợt này xác nhận luồng thanh toán bằng thẻ trên ứng dụng web ở hai trình duyệt được hỗ trợ. Thanh toán qua ví điện tử và ứng dụng di động nằm ngoài phạm vi của đợt này; các giao diện liên quan vẫn được theo dõi theo hồ sơ tích hợp riêng.” Cách ghi này giúp tránh suy diễn rằng toàn bộ thanh toán hoặc mọi nền tảng đã được xác nhận.
+State what is included alongside exclusions to establish a clear comparison boundary. Example: "This cycle validates card payment flows on the web application across two supported browsers. E-wallet payments and the mobile app are out of scope for this cycle; related interfaces continue to be tracked under a separate integration record." This phrasing prevents assuming all payment methods or all platforms were validated.
 
-## 4. Ghi lý do loại trừ có căn cứ
+## 4. Documenting Justified Exclusion Rationale
 
-Lý do cần giải thích tại sao việc không kiểm thử là hợp lý trong bối cảnh hiện tại. Các nhóm lý do thường gặp gồm:
+The rationale must explain why not testing is reasonable in the current context. Common rationale categories include:
 
-### 4.1. Không liên quan đến phạm vi hoặc phiên bản
+### 4.1. Unrelated to Scope or Version
 
-Chức năng chưa được triển khai, không có trong sản phẩm, không được hỗ trợ hoặc không thuộc hành trình đang đánh giá. Cần dẫn đến tài liệu phạm vi, chính sách hỗ trợ hoặc quyết định sản phẩm làm căn cứ. Không suy luận rằng một chức năng “không quan trọng” chỉ vì ít người dùng.
+The feature is not yet implemented, not present in the product, unsupported, or outside the evaluated journey. Reference the scope document, support policy, or product decision as evidence. Never infer a feature is "unimportant" merely because few users use it.
 
-### 4.2. Đã có bằng chứng xác nhận phù hợp
+### 4.2. Suitable Validation Evidence Already Exists
 
-Một hoạt động xác nhận khác đã bao phủ cùng rủi ro, cùng phiên bản và điều kiện tương đương. Ví dụ, kiểm thử hợp đồng API được chạy độc lập trong pipeline của nhóm sở hữu dịch vụ. Cần ghi liên kết tới kết quả, thời điểm chạy, phiên bản và phạm vi thực tế. Việc có một báo cáo cũ hoặc báo cáo của môi trường khác không tự động chứng minh yêu cầu hiện tại đã được đáp ứng.
+Another validation activity already covered the same risk, same version, and equivalent conditions. For instance, API contract tests run independently in the owning service's pipeline. Include links to results, run timestamps, versions, and actual scope. Having an old report or a report from another environment does not automatically prove current requirements are met.
 
-### 4.3. Rủi ro thấp trong bối cảnh đã xác định
+### 4.3. Low Risk in the Defined Context
 
-Hạng mục có tác động nhỏ, ít được sử dụng hoặc được cô lập tốt. Lý do này phải đi kèm đánh giá rủi ro và bằng chứng, chẳng hạn dữ liệu sử dụng, phân tích ảnh hưởng hoặc lịch sử lỗi. “Chưa từng có lỗi” không đủ để kết luận rủi ro thấp nếu thiếu dữ liệu hoặc hệ thống vừa thay đổi đáng kể.
+The item has minor impact, low usage, or is well isolated. This rationale must be backed by a risk assessment and evidence, such as usage data, impact analysis, or defect history. "Never had bugs before" is insufficient to conclude low risk if data is lacking or the system recently changed significantly.
 
-### 4.4. Giới hạn nguồn lực hoặc điều kiện thực hiện
+### 4.4. Resource or Execution Constraints
 
-Thiếu thời gian, môi trường, thiết bị, dữ liệu, giấy phép hoặc quyền truy cập. Đây thường là lý do để đánh dấu “chưa kiểm thử”, “bị chặn” hoặc “hoãn”. Nếu vẫn quyết định loại khỏi đợt phát hành, cần nêu rõ giới hạn, hậu quả, biện pháp giảm thiểu và người chấp nhận rủi ro. Giới hạn nguồn lực không làm rủi ro biến mất.
+Lack of time, environment, devices, data, licenses, or access permissions. These are typically reasons to mark an item "not tested," "blocked," or "deferred." If the decision is still made to exclude it from the release, clearly state the limitation, consequences, mitigations, and risk acceptor. Resource limits do not make risk disappear.
 
-### 4.5. Có thể xác nhận ở giai đoạn khác
+### 4.5. Can Be Validated in Another Phase
 
-Một số kiểm tra phù hợp hơn với giai đoạn triển khai, diễn tập vận hành hoặc kiểm tra định kỳ. Ví dụ, diễn tập khôi phục thảm họa có thể được lên lịch trong đợt vận hành riêng. Cần ghi ngày hoặc điều kiện thực hiện, chủ sở hữu và biện pháp bảo vệ trong thời gian chưa có kết quả.
+Some checks are better suited to deployment, operational drills, or periodic testing. For example, disaster recovery drills may be scheduled in a dedicated operations window. Record the scheduled date or execution conditions, owner, and safeguards while waiting for results.
 
-### 4.6. Bị giới hạn bởi bên thứ ba
+### 4.6. Restricted by Third Parties
 
-Nhóm không có quyền truy cập hoặc không thể kiểm thử nội bộ dịch vụ của nhà cung cấp. Cần mô tả ranh giới trách nhiệm, bằng chứng thay thế như chứng nhận, báo cáo kiểm toán, cam kết dịch vụ hoặc kiểm thử sandbox, cùng các giới hạn còn lại. Không dùng tài liệu của nhà cung cấp để khẳng định những hành vi tích hợp mà nhóm chưa xác nhận.
+The team lacks access or cannot test the provider's internal services. Describe responsibility boundaries, alternative evidence such as certifications, audit reports, SLAs, or sandbox testing, along with remaining limits. Never use vendor documentation to claim integration behaviors the team has not verified.
 
-Lý do loại trừ nên cụ thể, kiểm chứng được và gắn với thời điểm. Nếu lý do chỉ là “không đủ thời gian”, cần ghi rõ phần nào bị ảnh hưởng, tại sao không thể thu hẹp phạm vi kiểm thử theo rủi ro và ai phê duyệt quyết định phát hành trong điều kiện đó.
+Exclusion rationale should be specific, verifiable, and time-bound. If the rationale is simply "not enough time," specify which areas are affected, why scope could not be narrowed by risk, and who approved releasing under those conditions.
 
-## 5. Phân tích và mô tả tác động
+## 5. Analyzing and Describing Impact
 
-Tác động của một hạng mục ngoài phạm vi là phần thông tin quan trọng nhất đối với người ra quyết định. Cần trả lời: nếu hạng mục này có lỗi, ai hoặc điều gì bị ảnh hưởng, ảnh hưởng nghiêm trọng đến đâu, có thể phát hiện bằng cách nào và có thể khôi phục ra sao?
+The impact of an out-of-scope item is the most important information for decision-makers. Answer: if this item has a bug, who or what is affected, how severe is the impact, how can it be detected, and how can it be recovered?
 
-Nên xem xét ít nhất các khía cạnh sau:
+Consider at least these aspects:
 
-- **Người dùng và nghiệp vụ:** nhóm người dùng, hành trình, doanh thu, năng suất hoặc khả năng hoàn thành công việc có thể bị ảnh hưởng.
-- **Dữ liệu và bảo mật:** nguy cơ mất, sai lệch, lộ, truy cập trái phép hoặc không thể khôi phục dữ liệu.
-- **Vận hành:** ảnh hưởng đến tính sẵn sàng, hiệu năng, giám sát, hỗ trợ, xử lý sự cố và khôi phục.
-- **Tích hợp và tương thích:** hệ thống phụ thuộc, đối tác, phiên bản API hoặc nền tảng có thể gặp lỗi dây chuyền.
-- **Tuân thủ và hợp đồng:** nghĩa vụ pháp lý, cam kết dịch vụ, yêu cầu kiểm toán hoặc điều khoản với khách hàng có thể không được đáp ứng.
-- **Phạm vi chưa biết:** điều gì chưa thể kết luận vì chưa có bằng chứng và mức độ tin cậy của giả định hiện tại.
+- **Users and business:** user segments, journeys, revenue, productivity, or ability to complete tasks that could be affected.
+- **Data and security:** risks of data loss, corruption, leaks, unauthorized access, or inability to restore data.
+- **Operations:** impact on availability, performance, monitoring, support, incident handling, and recovery.
+- **Integrations and compatibility:** dependent systems, partners, API versions, or platforms that could suffer cascading failures.
+- **Compliance and contracts:** legal obligations, SLAs, audit requirements, or customer terms that might not be met.
+- **Unknown scope:** what cannot be concluded due to missing evidence and confidence in current assumptions.
 
-Có thể đánh giá rủi ro bằng tác động, khả năng xảy ra, khả năng phát hiện và khả năng khôi phục. Dùng thang định tính hoặc định lượng nhất quán trong nhóm, nhưng không để điểm tổng che khuất rủi ro nghiêm trọng. Một hạng mục có xác suất thấp nhưng có thể làm lộ dữ liệu cá nhân hoặc ghi nhận sai giao dịch vẫn cần được xử lý theo mức độ nghiêm trọng của hậu quả.
+Risk can be assessed using impact, likelihood, detectability, and recoverability. Use a consistent qualitative or quantitative scale within the team, but do not let aggregate scores hide severe risks. An item with low probability that could leak personal data or misrecord financial transactions still requires handling commensurate with the severity of its consequences.
 
-Tác động nên mô tả cả điều đã biết và điều chưa biết. Ví dụ: “Chưa kiểm thử trên phiên bản trình duyệt cũ không còn nằm trong chính sách hỗ trợ. Người dùng trên phiên bản này có thể gặp lỗi hiển thị; nhóm hỗ trợ không cam kết khắc phục riêng. Chưa có bằng chứng về khả năng truy cập trái phép hoặc sai lệch dữ liệu từ cấu hình này.” Cách viết này cụ thể hơn kết luận “tác động thấp”.
+Impact descriptions should cover both knowns and unknowns. Example: "Not tested on legacy browser versions outside the support policy. Users on those versions may encounter display defects; support does not commit to dedicated fixes. There is no evidence confirming protection against unauthorized access or data corruption on that configuration." This phrasing is far more concrete than concluding "low impact."
 
-## 6. Biện pháp kiểm soát thay thế và rủi ro còn lại
+## 6. Alternative Controls and Residual Risk
 
-Khi một hạng mục không được kiểm thử, cần xem xét biện pháp giảm thiểu phù hợp. Biện pháp có thể bao gồm:
+When an item is not tested, consider appropriate mitigations. Measures may include:
 
-- Dùng bằng chứng từ kiểm thử trước đó hoặc pipeline khác sau khi xác nhận đúng phiên bản và phạm vi.
-- Giới hạn phát hành bằng feature flag, cấu hình, quyền truy cập hoặc nhóm người dùng.
-- Triển khai theo từng đợt, canary hoặc nhóm khách hàng nhỏ và theo dõi chỉ số quan trọng.
-- Tăng cường giám sát, cảnh báo, nhật ký và quy trình phản ứng trong thời gian chấp nhận rủi ro.
-- Chuẩn bị rollback, tắt tính năng, khôi phục dữ liệu hoặc quy trình xử lý thủ công.
-- Hạn chế loại dữ liệu, giao dịch hoặc môi trường có thể bị ảnh hưởng.
-- Lập lịch kiểm thử bổ sung trước một mốc phát hành hoặc trước khi mở rộng phạm vi sử dụng.
+- Using evidence from prior tests or another pipeline after verifying matching version and scope.
+- Limiting rollout via feature flags, configuration, access controls, or user segments.
+- Rolling out in phases, canary releases, or small customer cohorts while monitoring key metrics.
+- Increasing monitoring, alerting, logging, and response procedures while accepting the risk.
+- Preparing rollbacks, kill switches, data recovery, or manual handling procedures.
+- Restricting affected data types, transactions, or environments.
+- Scheduling follow-up testing before a subsequent milestone or before expanding usage scope.
 
-Biện pháp thay thế không phải lúc nào cũng tương đương với kiểm thử bị thiếu. Giám sát sau phát hành có thể giúp phát hiện lỗi nhưng không ngăn người dùng đầu tiên chịu tác động. Rollback có thể phục hồi dịch vụ nhưng không đảo ngược được một giao dịch tài chính đã hoàn tất hoặc việc dữ liệu nhạy cảm bị tiết lộ. Hãy mô tả giới hạn của từng biện pháp và rủi ro còn lại sau khi áp dụng.
+Alternative measures are not always equivalent to missing tests. Post-release monitoring helps detect bugs but does not prevent the first users from experiencing impact. Rollback can restore service availability but cannot reverse a completed financial transaction or undo sensitive data exposure. Describe each control's limitations and the residual risk remaining after applying it.
 
-Nếu rủi ro vượt quá mức chấp nhận hoặc liên quan đến yêu cầu bắt buộc, cần dừng phát hành, giảm phạm vi, bổ sung kiểm thử hoặc chuyển quyết định lên cấp có thẩm quyền. Không được coi việc ghi một ngoại lệ trong tài liệu là đủ để hợp thức hóa rủi ro không thể chấp nhận.
+If risk exceeds acceptable thresholds or involves mandatory requirements, stop the release, narrow product scope, add testing, or escalate the decision to authorized leadership. Never treat recording an exception in a document as sufficient to justify unacceptable risk.
 
-## 7. Quy trình quyết định và quản lý phần ngoài phạm vi
+## 7. Process for Deciding and Managing Out-of-Scope Items
 
-### Bước 1: Liệt kê các hạng mục có khả năng bị loại
+### Step 1: List Potentially Excluded Items
 
-Rà soát yêu cầu, hành trình, kiến trúc, tích hợp, nền tảng, dữ liệu, thuộc tính chất lượng và môi trường. So sánh với mục tiêu chất lượng và rủi ro đã xác định. Mỗi hạng mục quan trọng cần có trạng thái rõ ràng: trong phạm vi, ngoài phạm vi, chưa kiểm thử, bị chặn, hoãn hoặc không áp dụng.
+Review requirements, journeys, architecture, integrations, platforms, data, quality attributes, and environments. Compare against defined quality goals and risks. Every important item needs a clear status: in scope, out of scope, not tested, blocked, deferred, or not applicable.
 
-### Bước 2: Xác định ranh giới chính xác
+### Step 2: Define Exact Boundaries
 
-Ghi tên chức năng, luồng, API, nền tảng, phiên bản, dữ liệu hoặc điều kiện bị loại. Chỉ rõ phần liên quan vẫn được kiểm tra để tránh hiểu nhầm. Nếu loại một phần của luồng, hãy xác định điểm bắt đầu và kết thúc của phần được xác nhận.
+Record the exact feature, flow, API, platform, version, data, or condition excluded. Specify related parts that are still verified to prevent misunderstandings. If excluding part of a flow, specify the start and end points of the validated portion.
 
-### Bước 3: Ghi lý do và bằng chứng
+### Step 3: Record Rationale and Evidence
 
-Nêu lý do cụ thể, nguồn dữ liệu hoặc quyết định hỗ trợ lý do đó. Nếu dựa trên báo cáo khác, kiểm tra phiên bản, cấu hình, ngày chạy, môi trường và giới hạn bao phủ. Nếu dựa trên mức sử dụng thấp, nêu nguồn và khoảng thời gian dữ liệu.
+State specific reasons and supporting data or decisions. If relying on another report, check version, configuration, execution date, environment, and coverage limits. If relying on low usage, state the data source and timeframe.
 
-### Bước 4: Phân tích tác động và rủi ro còn lại
+### Step 4: Analyze Impact and Residual Risk
 
-Xác định người dùng, nghiệp vụ, dữ liệu, bảo mật, vận hành, tích hợp và nghĩa vụ có thể bị ảnh hưởng. Nêu hậu quả nếu có lỗi, mức độ chưa chắc chắn và khả năng phát hiện hoặc khôi phục.
+Identify users, business workflows, data, security, operations, integrations, and obligations that may be affected. State failure consequences, uncertainty levels, and detectability or recoverability.
 
-### Bước 5: Chọn biện pháp giảm thiểu hoặc kế hoạch bổ sung
+### Step 5: Choose Mitigations or Follow-Up Plans
 
-Xác định kiểm soát thay thế, người phụ trách, thời hạn, điều kiện thực hiện và bằng chứng cần có. Nếu không có biện pháp giảm thiểu khả thi, nêu rõ điều đó để người ra quyết định đánh giá đúng mức rủi ro.
+Define alternative controls, owner, deadline, execution conditions, and required evidence. If no feasible mitigation exists, state so clearly so decision-makers accurately assess the risk.
 
-### Bước 6: Xin chấp thuận đúng thẩm quyền
+### Step 6: Obtain Authorized Approval
 
-Người chịu trách nhiệm sản phẩm hoặc phát hành cần chấp thuận rủi ro kinh doanh; chủ sở hữu kỹ thuật, bảo mật, dữ liệu hoặc tuân thủ cần tham gia khi quyết định ảnh hưởng đến lĩnh vực họ phụ trách. Người ghi nhận ngoại lệ không nên tự mặc định mình có quyền chấp nhận mọi rủi ro.
+Product or release owners should approve business risks; technical, security, data, or compliance owners must participate when decisions affect their domains. The person logging an exception should not assume authority to accept every risk.
 
-### Bước 7: Theo dõi và xem xét lại
+### Step 7: Track and Review
 
-Gắn hạng mục với phiên bản, đợt phát hành, thời hạn và điều kiện kích hoạt đánh giá lại. Khi có thay đổi yêu cầu, kiến trúc, nhà cung cấp, mức sử dụng, sự cố hoặc nghĩa vụ mới, phải xem xét hạng mục có cần đưa trở lại phạm vi hay không. Đóng ngoại lệ khi đã có bằng chứng phù hợp hoặc khi quyết định loại trừ không còn hiệu lực.
+Tie items to versions, releases, deadlines, and triggers for re-evaluation. When requirements, architecture, vendors, usage levels, incidents, or obligations change, review whether the item must return to scope. Close exceptions once suitable evidence exists or the exclusion decision no longer applies.
 
-## 8. Ví dụ thực tế
+## 8. Practical Examples
 
-### Ví dụ A: Không kiểm thử một trình duyệt đã hết hỗ trợ
+### Example A: Not Testing an End-of-Support Browser
 
-**Ranh giới:** bản phát hành web chỉ cam kết hỗ trợ các phiên bản trình duyệt còn trong chính sách tương thích đã công bố. Các phiên bản đã hết hỗ trợ không nằm trong ma trận kiểm thử.
+**Boundary:** the web release only commits to supporting browser versions covered by the published compatibility policy. End-of-support versions are excluded from the test matrix.
 
-**Lý do:** nhà cung cấp trình duyệt đã kết thúc hỗ trợ bảo mật; sản phẩm đã thông báo thời điểm ngừng hỗ trợ và có dữ liệu cho thấy nhóm người dùng còn lại rất nhỏ.
+**Rationale:** the browser vendor ended security support; the product already announced the end-of-support date and data shows the remaining user group is very small.
 
-**Tác động:** người dùng tiếp tục sử dụng phiên bản cũ có thể gặp lỗi hiển thị hoặc thao tác. Nhóm không có bằng chứng xác nhận trải nghiệm hoặc bảo mật trên cấu hình đó.
+**Impact:** users continuing on older versions may encounter display or interaction bugs. The team has no evidence confirming user experience or security on that configuration.
 
-**Kiểm soát:** hiển thị thông tin về trình duyệt được hỗ trợ, theo dõi lỗi theo user-agent và hướng dẫn người dùng nâng cấp. Nếu có khách hàng hợp đồng đặc biệt cần phiên bản cũ, phải đánh giá riêng trước khi cam kết.
+**Controls:** display supported browser notices, monitor errors by user-agent, and guide users to upgrade. If a customer has a special contractual need for an older version, evaluate separately before committing.
 
-### Ví dụ B: Hoãn kiểm thử tải cực đại
+### Example B: Deferring Peak-Stress Load Testing
 
-**Ranh giới:** đợt xác nhận trước phát hành kiểm thử tải bình thường và tải đỉnh dự báo; chưa kiểm thử tình huống vượt xa dự báo trong thời gian dài.
+**Boundary:** pre-release validation tests normal load and forecasted peak load; sustained load far exceeding forecasts has not been tested.
 
-**Lý do:** môi trường kiểm thử hiện tại chưa có năng lực tạo tải tương đương và thời gian chuẩn bị hạ tầng chưa đủ.
+**Rationale:** the current test environment lacks equivalent load-generation capacity and infrastructure preparation time was insufficient.
 
-**Tác động:** chưa biết chính xác ngưỡng suy giảm khi tải vượt dự báo. Tăng trưởng đột biến có thể gây tăng độ trễ, từ chối yêu cầu hoặc làm cạn tài nguyên.
+**Impact:** exact degradation thresholds when traffic exceeds forecasts are unknown. Sudden spikes could increase latency, drop requests, or exhaust resources.
 
-**Kiểm soát:** giới hạn tốc độ, đặt ngưỡng tự động mở rộng, theo dõi độ trễ và tỷ lệ lỗi, chuẩn bị phương án giảm tải. Lập lịch kiểm thử tải cực đại trước chiến dịch có dự báo lưu lượng lớn. Nếu không chứng minh được hệ thống đáp ứng tải bắt buộc, cần giới hạn quy mô phát hành hoặc hoãn phát hành.
+**Controls:** apply rate limiting, set autoscaling thresholds, monitor latency and error rates, and prepare load-shedding plans. Schedule peak-stress load testing before campaigns with expected high traffic. If mandatory load targets cannot be proven, restrict rollout scale or delay the release.
 
-### Ví dụ C: Không kiểm thử nội bộ hệ thống của nhà cung cấp thanh toán
+### Example C: Not Testing Internal Systems of a Payment Provider
 
-**Ranh giới:** nhóm kiểm thử xác nhận hợp đồng API, xác thực, timeout, retry, chữ ký webhook và đối soát ở phía tích hợp; không truy cập hoặc kiểm thử mã nguồn và hạ tầng nội bộ của nhà cung cấp.
+**Boundary:** the test team validates API contracts, authentication, timeouts, retries, webhook signatures, and reconciliation on the integration side; it does not access or test the provider's internal source code and infrastructure.
 
-**Lý do:** hạ tầng thuộc quyền quản lý của bên thứ ba và không nằm trong quyền truy cập của nhóm.
+**Rationale:** infrastructure is managed by a third party and outside the team's access rights.
 
-**Tác động:** nhóm không thể tự xác nhận mọi lỗi nội bộ hoặc khả năng phục hồi của nhà cung cấp. Sự cố từ phía nhà cung cấp có thể ảnh hưởng đến việc hoàn tất thanh toán.
+**Impact:** the team cannot independently verify all internal defects or provider resilience. Provider-side outages can affect payment completion.
 
-**Kiểm soát:** xem xét cam kết dịch vụ và báo cáo bảo đảm phù hợp, kiểm thử sandbox, mô phỏng lỗi tích hợp, giám sát tỷ lệ thành công, đối soát trạng thái và có phương án xử lý giao dịch chưa rõ kết quả. Ghi rõ các bằng chứng của nhà cung cấp không thay thế việc xác nhận luồng tích hợp đầu cuối.
+**Controls:** review SLAs and appropriate assurance reports, run sandbox tests, simulate integration errors, monitor success rates, reconcile statuses, and prepare handling for undetermined transactions. Clearly note that provider evidence does not replace validating the end-to-end integration flow.
 
-### Ví dụ D: Hoãn diễn tập khôi phục thảm họa
+### Example D: Deferring Disaster Recovery Drills
 
-**Ranh giới:** đợt kiểm thử chức năng không thực hiện diễn tập mất toàn bộ vùng triển khai; hoạt động này được lên lịch trong chương trình kiểm thử liên tục của vận hành.
+**Boundary:** the functional test cycle does not execute full-region outage drills; that activity is scheduled in operations' continuous testing program.
 
-**Lý do:** diễn tập cần cửa sổ bảo trì, phối hợp nhiều nhóm và phê duyệt vận hành riêng.
+**Rationale:** drills require maintenance windows, cross-team coordination, and separate operational approvals.
 
-**Tác động:** khả năng đáp ứng RTO/RPO trong tình huống mất vùng chưa được chứng minh bởi đợt kiểm thử hiện tại.
+**Impact:** ability to meet RTO/RPO under region-loss scenarios is not proven by the current test cycle.
 
-**Kiểm soát:** xác minh bản sao lưu, kiểm tra cấu hình phục hồi và lịch diễn tập đã được phê duyệt. Nếu RTO/RPO là điều kiện bắt buộc trước phát hành, việc chưa diễn tập là rủi ro chặn phát hành cho đến khi có bằng chứng phù hợp.
+**Controls:** verify backups, inspect recovery configurations, and confirm the approved drill schedule. If RTO/RPO is a mandatory pre-release condition, lacking the drill is a release-blocking risk until suitable evidence exists.
 
-## 9. Mẫu ghi nhận phần ngoài phạm vi
+## 9. Out-of-Scope Documentation Template
 
-Mỗi hạng mục nên có một bản ghi riêng để dễ truy vết và xem xét lại.
+Each item should have its own record for traceability and review.
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| ID | Mã định danh duy nhất của hạng mục hoặc ngoại lệ |
-| Phiên bản/đợt | Bản dựng, phiên bản, môi trường và đợt phát hành áp dụng |
-| Hạng mục bị loại | Chức năng, luồng, thành phần, tích hợp, nền tảng hoặc thuộc tính chất lượng cụ thể |
-| Ranh giới | Phần nào bị loại, phần liên quan nào vẫn được xác nhận |
-| Trạng thái | Ngoài phạm vi, chưa kiểm thử, bị chặn, hoãn, không áp dụng hoặc có bằng chứng thay thế |
-| Lý do | Nguyên nhân và căn cứ, kèm liên kết hoặc nguồn bằng chứng |
-| Tác động | Người dùng, nghiệp vụ, dữ liệu, bảo mật, vận hành, tích hợp và tuân thủ có thể bị ảnh hưởng |
-| Rủi ro còn lại | Khả năng xảy ra, mức độ nghiêm trọng, điều chưa biết và giới hạn bằng chứng |
-| Biện pháp kiểm soát | Giám sát, giới hạn phát hành, rollback, bằng chứng thay thế hoặc kiểm thử bổ sung |
-| Điều kiện đưa lại vào phạm vi | Sự kiện, thay đổi, ngưỡng hoặc ngày cần đánh giá lại |
-| Chủ sở hữu | Người chịu trách nhiệm thực hiện kiểm soát và theo dõi |
-| Người chấp thuận | Người có thẩm quyền chấp nhận rủi ro còn lại |
-| Thời hạn | Ngày hết hiệu lực hoặc mốc xem xét lại ngoại lệ |
-| Quyết định | Chấp thuận, yêu cầu bổ sung kiểm thử, giới hạn phát hành hoặc không chấp thuận |
+| ID | Unique identifier for the item or exception |
+| Version/cycle | Applicable build, version, environment, and release cycle |
+| Excluded item | Specific feature, flow, component, integration, platform, or quality attribute |
+| Boundary | What is excluded and which related parts are still validated |
+| Status | Out of scope, not tested, blocked, deferred, not applicable, or alternative evidence |
+| Rationale | Cause and justification, with links or evidence sources |
+| Impact | Users, business, data, security, operations, integrations, and compliance potentially affected |
+| Residual risk | Likelihood, severity, unknowns, and evidence limits |
+| Controls | Monitoring, rollout limits, rollback, alternative evidence, or follow-up tests |
+| Re-entry conditions | Events, changes, thresholds, or dates triggering re-evaluation |
+| Owner | Person accountable for executing controls and tracking |
+| Approver | Person authorized to accept residual risk |
+| Expiration | Expiration date or exception review milestone |
+| Decision | Approved, require additional testing, limit rollout, or rejected |
 
-Ví dụ bản ghi ngắn:
+Short record example:
 
 ```yaml
 id: TS-EX-014
 release: 2.4.0
-item: "Kiểm thử tải vượt mức đỉnh dự báo trong 2 giờ"
-boundary: "Đã kiểm thử tải bình thường và tải đỉnh dự báo; chưa kiểm thử tải vượt dự báo kéo dài"
+item: "Load testing above forecasted peak for 2 hours"
+boundary: "Tested normal load and forecasted peak load; sustained load above forecast not tested"
 status: deferred
-reason: "Môi trường tạo tải chưa đáp ứng; cần bổ sung năng lực trước chiến dịch lớn"
-impact: "Chưa xác định ngưỡng suy giảm khi lưu lượng vượt dự báo"
+reason: "Load-generation environment lacks capacity; capacity upgrades needed before major campaign"
+impact: "Degradation threshold when traffic exceeds forecast is undetermined"
 mitigation:
-  - "Giới hạn tốc độ và theo dõi p95, tỷ lệ lỗi, tài nguyên"
-  - "Giới hạn quy mô phát hành trước khi có kết quả tải cực đại"
-revisit_when: "Trước chiến dịch có lưu lượng lớn tiếp theo"
+  - "Rate limiting and monitoring of p95, error rate, and resources"
+  - "Limit rollout scale until peak-stress results are obtained"
+revisit_when: "Before the next high-traffic campaign"
 owner: "Service owner"
 approval: "Release owner"
 ```
 
-Đây là ví dụ cấu trúc để minh họa nội dung cần ghi; nhóm có thể dùng biểu mẫu hoặc hệ thống quản lý ngoại lệ hiện có. Điều quan trọng là các trường phải được điền đầy đủ, có thể truy vết và cập nhật theo trạng thái thực tế.
+This structural example illustrates the content to record; teams may use existing forms or exception-tracking systems. What matters is filling fields completely, keeping them traceable, and updating them to reflect real status.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-- **Chỉ liệt kê phần bị loại mà không ghi lý do:** người đọc không thể đánh giá quyết định có hợp lý hay không.
-- **Dùng lý do nguồn lực như thể rủi ro đã biến mất:** thiếu thời gian hoặc môi trường chỉ giải thích vì sao chưa kiểm thử; cần mô tả tác động và người chấp nhận rủi ro.
-- **Gộp “không áp dụng” với “chưa kiểm thử”:** làm sai lệch mức bao phủ và che giấu các hạng mục còn thiếu bằng chứng.
-- **Mô tả ranh giới quá rộng:** cụm từ như “các tích hợp bên ngoài” có thể vô tình bao gồm tích hợp quan trọng vẫn cần xác nhận.
-- **Dùng báo cáo cũ mà không kiểm tra tính phù hợp:** khác phiên bản, cấu hình hoặc điều kiện có thể khiến bằng chứng không còn giá trị.
-- **Không nêu tác động đến người dùng và dữ liệu:** báo cáo chỉ nói về công việc của nhóm mà bỏ qua hậu quả kinh doanh.
-- **Coi giám sát là thay thế hoàn toàn cho kiểm thử:** phát hiện sau phát hành không ngăn được mọi tổn thất và có thể đến quá muộn.
-- **Không chỉ định người phê duyệt:** ngoại lệ tồn tại nhưng không ai chịu trách nhiệm chấp nhận rủi ro.
-- **Không có thời hạn hoặc điều kiện xem xét lại:** hạng mục hoãn có thể bị quên và trở thành khoảng trống kéo dài.
-- **Không cập nhật khi phạm vi thay đổi:** quyết định loại trừ cũ có thể không còn phù hợp với phiên bản hoặc kiến trúc mới.
+- **Listing excluded items without rationale:** readers cannot judge whether the decision is reasonable.
+- **Using resource limits as if risk disappeared:** lack of time or environment only explains why testing was skipped; impact and risk acceptors must still be documented.
+- **Lumping "not applicable" with "not tested":** distorts coverage metrics and hides items lacking evidence.
+- **Describing boundaries too broadly:** phrases like "external integrations" may accidentally cover critical integrations that still require validation.
+- **Using old reports without checking relevance:** differing versions, configurations, or conditions can invalidate prior evidence.
+- **Omitting impact on users and data:** reports focus solely on team tasks while ignoring business consequences.
+- **Treating monitoring as a full substitute for testing:** post-release detection cannot prevent all damage and may arrive too late.
+- **Failing to assign an approver:** exceptions exist without anyone taking accountability for accepting the risk.
+- **Lacking deadlines or review triggers:** deferred items can be forgotten and turn into permanent blind spots.
+- **Failing to update when scope changes:** old exclusions may no longer fit a new version or architecture.
 
-## 11. Checklist trước khi chốt phạm vi kiểm thử
+## 11. Checklist Before Finalizing Testing Scope
 
-- [ ] Mỗi hạng mục bị loại được mô tả bằng tên và ranh giới cụ thể.
-- [ ] Trạng thái được phân biệt rõ giữa ngoài phạm vi, chưa kiểm thử, bị chặn, hoãn, không áp dụng và có bằng chứng thay thế.
-- [ ] Lý do có căn cứ và nguồn bằng chứng phù hợp với phiên bản, môi trường và thời điểm.
-- [ ] Tác động đến người dùng, nghiệp vụ, dữ liệu, bảo mật, vận hành, tích hợp và tuân thủ đã được xem xét.
-- [ ] Rủi ro còn lại và những điều chưa biết được nêu rõ.
-- [ ] Biện pháp kiểm soát thay thế có chủ sở hữu và giới hạn được mô tả.
-- [ ] Điều kiện đưa hạng mục trở lại phạm vi hoặc thời điểm kiểm thử bổ sung đã được xác định.
-- [ ] Người có thẩm quyền đã chấp thuận rủi ro; yêu cầu bắt buộc không bị miễn trừ trái thẩm quyền.
-- [ ] Báo cáo phạm vi không tạo ấn tượng rằng hạng mục ngoài phạm vi đã được kiểm thử.
-- [ ] Các ngoại lệ được theo dõi và rà soát khi sản phẩm hoặc bối cảnh thay đổi.
+- [ ] Each excluded item is described with a specific name and boundary.
+- [ ] Statuses clearly distinguish among out of scope, not tested, blocked, deferred, not applicable, and alternative evidence.
+- [ ] Rationale is justified and evidence sources match the version, environment, and timeframe.
+- [ ] Impacts on users, business, data, security, operations, integrations, and compliance are reviewed.
+- [ ] Residual risks and unknowns are stated explicitly.
+- [ ] Alternative controls have owners and documented limitations.
+- [ ] Conditions to bring items back into scope or timing for follow-up testing are defined.
+- [ ] Authorized owners accepted the risk; mandatory requirements are not waived without authority.
+- [ ] Scope reports do not create the impression that out-of-scope items were tested.
+- [ ] Exceptions are tracked and reviewed when the product or context changes.
 
-## Kết luận
+## Conclusion
 
-Ghi rõ phần ngoài phạm vi cùng lý do và tác động giúp báo cáo kiểm thử phản ánh trung thực mức độ xác nhận của sản phẩm. Mỗi quyết định loại trừ cần có ranh giới cụ thể, căn cứ, phân tích tác động, rủi ro còn lại, biện pháp kiểm soát, người chấp thuận và điều kiện xem xét lại. Nhờ đó, nhóm có thể đưa ra quyết định phát hành minh bạch, tập trung kiểm thử vào rủi ro quan trọng và tránh để khoảng trống chưa được xác nhận bị hiểu nhầm thành chất lượng đã được bảo đảm.
+Explicitly documenting out-of-scope items with rationale and impact ensures test reports honestly reflect product validation coverage. Every exclusion decision needs concrete boundaries, justification, impact analysis, residual risks, controls, an approver, and review triggers. As a result, teams can make transparent release decisions, focus testing on key risks, and prevent unvalidated gaps from being mistaken for assured quality.

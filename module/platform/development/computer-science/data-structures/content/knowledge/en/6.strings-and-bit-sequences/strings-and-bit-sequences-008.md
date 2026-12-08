@@ -1,66 +1,66 @@
-# Dãy bit và đóng gói nhiều giá trị Boolean trong một từ máy
+# Bit Sequences and Packing Multiple Booleans into a Machine Word
 
-## 1. Vì sao cần đóng gói các giá trị Boolean?
+## 1. Why Pack Boolean Values?
 
-Giả sử một hệ thống theo dõi **một triệu trạng thái bật/tắt**: vị trí đã được thăm trong đồ thị, quyền được cấp cho người dùng, bài học đã hoàn thành hoặc cảm biến có đang hoạt động. Mỗi trạng thái chỉ cần **một bit thông tin**: `0` (sai/tắt) hoặc `1` (đúng/bật).
+Suppose a system tracks **one million on/off states**: visited vertices in a graph, permissions granted to users, completed lessons, or whether sensors are active. Each state needs only **one bit of information**: `0` (false/off) or `1` (true/on).
 
-Nếu mỗi trạng thái được lưu trong một ô một byte, một triệu trạng thái cần khoảng **1.000.000 byte** cho dữ liệu. Nếu đóng gói tám trạng thái vào một byte, phần dữ liệu chỉ cần **125.000 byte**. Trên máy có từ 64 bit, ta có thể thao tác trên **64 giá trị Boolean cùng nằm trong một từ máy** bằng các phép toán bit.
+If each state occupies a one-byte slot, one million states take about **1,000,000 bytes** for data alone. Packing eight states into each byte cuts data to **125,000 bytes**. On a 64-bit machine, we can manipulate **64 booleans residing in a single machine word** with bitwise instructions.
 
-Trong chương **Chuỗi và dãy bit** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, mục đích của chủ đề này là hiểu một cách **biểu diễn dữ liệu** có thể thay đổi hiệu quả bộ nhớ và tốc độ thao tác. Kiến thức đó liên hệ với mảng, stack, queue, bảng băm, cây, heap và đặc biệt là các thuật toán đồ thị cần tập trạng thái `visited`. Lựa chọn cấu trúc phải đáp ứng bất biến và yêu cầu truy cập, đồng thời cân đối chi phí thời gian, bộ nhớ và độ phức tạp cài đặt.
+In the **Strings and Bit Sequences** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, the aim of this topic is to understand how a **data representation** changes memory efficiency and operation speed. This connects to arrays, stacks, queues, hash tables, trees, heaps, and especially graph algorithms needing `visited` state tracking. Selecting a structure must satisfy invariants and access patterns while balancing time, memory, and implementation complexity.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Diễn giải dãy bit (*bit sequence/bit vector*) và từ máy (*machine word*).
-2. Dùng mặt nạ bit (*bitmask*) để đọc, đặt, xóa và đảo từng Boolean.
-3. Ánh xạ chỉ số của một dãy bit dài sang **chỉ số từ máy** và **vị trí bit trong từ**.
-4. Tính bộ nhớ, độ phức tạp và những điều kiện biên khi dãy không chia hết cho độ rộng từ.
-5. Chọn bitset khi nào, và khi nào mảng Boolean, bảng băm hay biểu diễn thưa phù hợp hơn.
+1. Interpret a *bit sequence / bit vector* and a *machine word*.
+2. Use *bitmasks* to read, set, clear, and toggle individual booleans.
+3. Map an index of a long bit sequence to a **word index** and a **bit offset within the word**.
+4. Calculate memory, complexity, and edge conditions when length is not divisible by word width.
+5. Decide when a bitset is appropriate versus a boolean array, hash set, or sparse representation.
 
-## 2. Mô hình dữ liệu: từ một Boolean đến dãy bit
+## 2. Data Model: From One Boolean to a Bit Sequence
 
-### 2.1. Bit và từ máy
+### 2.1. Bits and Machine Words
 
-Một bit nhận giá trị `0` hoặc `1`. **Từ máy** là nhóm bit mà bộ xử lý có thể xử lý thuận tiện trong một số thao tác nguyên hoặc bitwise. Ta thường xét từ rộng `w = 32` hoặc `w = 64` bit; `w` phải được xác định theo loại dữ liệu và môi trường thực thi, không được tự cho rằng mọi máy đều có cùng độ rộng.
+A bit takes value `0` or `1`. A **machine word** is a group of bits a processor handles naturally in single integer or bitwise operations. We typically consider word width `w = 32` or `w = 64` bits; `w` must be determined from the data type and execution environment, never assumed uniform across all machines.
 
-Ví dụ một từ **8 bit** để dễ quan sát:
+Example **8-bit** word for easy inspection:
 
 ```text
-Vị trí bit:  7  6  5  4  3  2  1  0
-Giá trị:     0  0  1  0  1  0  0  0
-            └─────── 00101000 ────┘
+Bit position:  7  6  5  4  3  2  1  0
+Value:         0  0  1  0  1  0  0  0
+              └─────── 00101000 ────┘
 
-Các bit đang bật: vị trí 3 và 5.
-Giá trị nguyên không dấu: 2^3 + 2^5 = 8 + 32 = 40.
+Bits set: positions 3 and 5.
+Unsigned integer value: 2^3 + 2^5 = 8 + 32 = 40.
 ```
 
-Trong bài này, quy ước **bit 0 là bit thấp nhất** (*least significant bit*, LSB) và có trọng số `2^0`; bit `k` có trọng số `2^k`. Nếu `x` là một từ không dấu, giá trị Boolean tại vị trí `k` được trích bằng:
+In this lesson, we adopt the convention that **bit 0 is the least significant bit** (LSB) with weight `2^0`; bit `k` has weight `2^k`. Given an unsigned word `x`, the boolean at position `k` is extracted via:
 
 \[
 \operatorname{get}(x,k)=(x\gg k)\ \&\ 1
 \]
 
-Ký hiệu `>>` là dịch phải; `&` là phép AND theo bit. Trong mã Python, C, C++ và nhiều ngôn ngữ khác, các toán tử này cũng được viết là `>>` và `&`.
+Here `>>` is right shift and `&` is bitwise AND. In Python, C, C++, and many other languages, these operators are likewise written `>>` and `&`.
 
-**Lưu ý về thứ tự:** cách viết số nhị phân đặt bit cao ở **bên trái**, còn chỉ số bit 0 lại ở **bên phải**. Đây là quy ước mô tả giá trị số; thứ tự byte trong bộ nhớ (*endianness*) là vấn đề riêng khi tuần tự hóa.
+**Ordering note:** binary notation writes higher-order bits on the **left** and bit 0 on the **right**. This is numerical value notation; byte ordering in memory (*endianness*) is a separate serialization concern.
 
-### 2.2. Dãy bit dài hơn một từ
+### 2.2. Bit Sequences Longer Than One Word
 
-Giả sử cần lưu `n` Boolean trong các từ không dấu, mỗi từ rộng `w` bit. Số từ cần thiết là:
+Suppose we store `n` booleans in unsigned words, each `w` bits wide. The required word count is:
 
 \[
 m=\left\lceil\frac{n}{w}\right\rceil
 \]
 
-Đối với Boolean ở **chỉ số logic** `i`, bắt đầu đếm từ 0:
+For a boolean at **logical index** `i` (0-based):
 
 \[
 \operatorname{wordIndex}(i)=\left\lfloor\frac{i}{w}\right\rfloor,\qquad
 \operatorname{bitIndex}(i)=i\bmod w
 \]
 
-Ví dụ `n = 130` và `w = 64`, ta cần `m = 3` từ:
+For example, with `n = 130` and `w = 64`, we need `m = 3` words:
 
-| Chỉ số logic | Từ chứa bit | Vị trí trong từ |
+| Logical index | Word containing bit | Bit position in word |
 | --- | --- | --- |
 | `0` | `0` | `0` |
 | `63` | `0` | `63` |
@@ -69,64 +69,64 @@ Ví dụ `n = 130` và `w = 64`, ta cần `m = 3` từ:
 | `128` | `2` | `0` |
 | `129` | `2` | `1` |
 
-Hai từ đầu có đủ 64 bit hợp lệ. Từ cuối chỉ có **hai bit hợp lệ**; 62 bit còn lại là **bit đệm** (*padding bits*). Các bit đệm phải được loại khỏi phép đếm hoặc chuẩn hóa về `0` để tránh tạo ra “phần tử ma” ngoài độ dài logic.
+The first two words have all 64 bits valid. The final word has only **two valid bits**; the remaining 62 bits are **padding bits**. Padding bits must be excluded from counting or normalized to `0` to avoid creating "phantom elements" beyond logical length.
 
-Đặc tả dãy bit gồm ít nhất **độ dài logic `n`** và **quy ước ánh xạ chỉ số vào từ**. Chỉ biết có ba từ 64 bit là chưa đủ để phân biệt dãy dài 129, 130 hay 192 bit.
+A bit sequence specification includes at least **logical length `n`** and the **index-to-word mapping convention**. Knowing there are three 64-bit words alone cannot distinguish lengths 129, 130, and 192.
 
-## 3. Bốn thao tác cơ bản với mặt nạ bit
+## 3. Four Basic Operations with Bitmasks
 
-Với một từ `x` và vị trí hợp lệ `k`, đặt:
+For a word `x` and valid position `k`, define:
 
 \[
 \operatorname{mask}=1\ll k
 \]
 
-`mask` chỉ có một bit `1` tại vị trí `k`. Các phép toán:
+`mask` has only a single `1` bit at position `k`. Operations:
 
-| Mục tiêu | Biểu thức | Giải thích |
+| Goal | Expression | Explanation |
 | --- | --- | --- |
-| Đọc bit `k` | `(x >> k) & 1` | Dịch bit cần đọc về vị trí thấp nhất |
-| Kiểm tra bit `k` đang bật | `(x & mask) != 0` | Chỉ giữ giao với bit cần kiểm tra |
-| Đặt bit `k` thành `1` | `x \|= mask` | OR giữ nguyên các bit khác, bật bit được chọn |
-| Xóa bit `k` thành `0` | `x &= ~mask` | AND với mặt nạ đảo để bỏ bit được chọn |
-| Đảo bit `k` | `x ^= mask` | XOR đổi `0 → 1` hoặc `1 → 0` |
+| Read bit `k` | `(x >> k) & 1` | Shift target bit down to lowest position |
+| Test whether bit `k` is set | `(x & mask) != 0` | Isolate target bit to check non-zero |
+| Set bit `k` to `1` | `x \|= mask` | OR preserves other bits, turns target bit on |
+| Clear bit `k` to `0` | `x &= ~mask` | AND with inverted mask clears target bit |
+| Toggle bit `k` | `x ^= mask` | XOR flips `0 → 1` or `1 → 0` |
 
-Trong bảng, ký hiệu `|` là OR, `^` là XOR, `~` là NOT theo bit. Các phép đặt và xóa có tính **idempotent**: đặt một bit đã là `1` không đổi kết quả; xóa một bit đã là `0` cũng vậy. Phép đảo bit thì **không idempotent**: đảo hai lần trở về giá trị ban đầu.
+In the table, `|` is bitwise OR, `^` is XOR, and `~` is bitwise NOT. Setting and clearing are **idempotent**: setting an already-`1` bit leaves the value unchanged; clearing an already-`0` bit does likewise. Toggling is **not idempotent**: toggling twice restores the original value.
 
-### 3.1. Minh họa từng bước
+### 3.1. Step-by-Step Illustration
 
 ```text
-Ban đầu:             00101000   (40; bit 3 và 5 bật)
-Đặt bit 1:           00101010   (42)
-Xóa bit 5:           00001010   (10)
-Đảo bit 3:          00000010   (2)
+Initial:             00101000   (40; bits 3 and 5 set)
+Set bit 1:           00101010   (42)
+Clear bit 5:         00001010   (10)
+Toggle bit 3:        00000010   (2)
 ```
 
-Ví dụ Python:
+Python example:
 
 ```python
 x = 0b00101000
 print((x >> 3) & 1)      # 1
 print((x >> 2) & 1)      # 0
 
-x |= 1 << 1             # Đặt bit 1
+x |= 1 << 1             # Set bit 1
 print(f"{x:08b}")       # 00101010
 
-x &= ~(1 << 5)          # Xóa bit 5
+x &= ~(1 << 5)          # Clear bit 5
 print(f"{x:08b}")       # 00001010
 
-x ^= 1 << 3             # Đảo bit 3
+x ^= 1 << 3             # Toggle bit 3
 print(f"{x:08b}")       # 00000010
 ```
 
-### 3.2. Gán bit theo một giá trị Boolean
+### 3.2. Writing a Bit from a Boolean Value
 
-Khi có `enabled` (đúng/sai), ta thường viết:
+Given `enabled` (true/false), we commonly write:
 
 ```python
 def write_bit(word, index, enabled):
     if index < 0:
-        raise IndexError("Vị trí bit không hợp lệ")
+        raise IndexError("Invalid bit position")
     mask = 1 << index
     if enabled:
         return word | mask
@@ -136,16 +136,16 @@ flags = 0
 flags = write_bit(flags, 2, True)
 flags = write_bit(flags, 5, True)
 flags = write_bit(flags, 2, False)
-print(flags)               # 32: chỉ còn bit 5 bật
+print(flags)               # 32: only bit 5 remains set
 ```
 
-Mã trên hoạt động với **số nguyên không âm có độ rộng tùy ý của Python**, nên không áp đặt giới hạn 64 bit. Khi làm việc với từ cố định trong C/C++ hoặc các thư viện bitset, phải bảo đảm `0 <= index < w` trước khi dịch bit.
+This code operates on **Python's arbitrary-precision non-negative integers**, imposing no 64-bit limit. With fixed-width words in C/C++ or bitset libraries, ensure `0 <= index < w` before shifting.
 
-## 4. Ví dụ thực tế: đóng gói cờ quyền hạn
+## 4. Practical Example: Packing Permission Flags
 
-Một ứng dụng có các quyền `READ`, `WRITE`, `DELETE`, `EXPORT`. Thay vì tạo bốn trường Boolean riêng, có thể quy ước mỗi quyền ứng với một bit:
+An application has permissions `READ`, `WRITE`, `DELETE`, `EXPORT`. Instead of four separate boolean fields, each permission can map to a bit:
 
-| Quyền | Vị trí bit | Mặt nạ |
+| Permission | Bit position | Mask |
 | --- | --- | --- |
 | READ | `0` | `0b0001` |
 | WRITE | `1` | `0b0010` |
@@ -165,8 +165,8 @@ can_read = (permissions & READ) != 0
 can_write = (permissions & WRITE) != 0
 print(can_read, can_write)        # True False
 
-permissions |= WRITE             # Thêm quyền WRITE
-permissions &= ~EXPORT           # Thu hồi quyền EXPORT
+permissions |= WRITE             # Grant WRITE
+permissions &= ~EXPORT           # Revoke EXPORT
 print(f"{permissions:04b}")       # 0011
 
 required = READ | WRITE
@@ -174,20 +174,20 @@ has_all_required = (permissions & required) == required
 print(has_all_required)           # True
 ```
 
-**Kiểm tra có đủ tất cả các cờ** bằng `(permissions & required) == required`; còn **có ít nhất một cờ** bằng `(permissions & required) != 0`. Hai điều kiện khác nhau khi `required` có nhiều bit bật. Nếu `required = 0`, phép kiểm tra “đủ mọi cờ” đúng theo logic tập rỗng, còn “có ít nhất một cờ” là sai.
+**Check whether all flags are present** via `(permissions & required) == required`; **check whether at least one flag is present** via `(permissions & required) != 0`. These two differ whenever `required` has multiple bits set. When `required = 0`, "has all flags" is vacuously true, whereas "has at least one flag" is false.
 
-Đây là cách biểu diễn phù hợp khi **số quyền ít, chỉ số quyền cố định, các quyền độc lập**. Nếu quyền có điều kiện phức tạp, quan hệ kế thừa hoặc cần diễn giải theo ngữ cảnh, bitmask chỉ là một phần dữ liệu; việc đánh giá quyền vẫn cần logic nghiệp vụ tương ứng.
+This representation fits when **permissions are few, indices are fixed, and permissions are independent**. When permissions involve conditional rules, role hierarchies, or contextual evaluation, a bitmask is only part of the data; business logic is still required.
 
-## 5. Giới hạn trong C: dùng kiểu không dấu và kiểm tra vị trí dịch
+## 5. Limits in C: Use Unsigned Types and Validate Shift Positions
 
-Trong C, `uint64_t` (khi có trên nền tảng) là kiểu số nguyên không dấu **đúng 64 bit**. Để tạo mặt nạ, dùng một giá trị 64 bit như `UINT64_C(1)` hoặc ép kiểu `(uint64_t)1`; tránh dịch số `1` kiểu `int` tới bit cao.
+In C, `uint64_t` (when supported by the platform) is an **exact-width 64-bit** unsigned integer. To build masks, use a 64-bit literal like `UINT64_C(1)` or cast `(uint64_t)1`; avoid shifting an `int` `1` into high bits.
 
 ```c
 #include <stdbool.h>
 #include <stdint.h>
 
 bool read_bit64(uint64_t word, unsigned bit) {
-    if (bit >= 64) return false;  // Chương trình quy ước ngoài phạm vi là false
+    if (bit >= 64) return false;  // API convention: out-of-range returns false
     return ((word >> bit) & UINT64_C(1)) != 0;
 }
 
@@ -212,35 +212,35 @@ int main(void) {
 }
 ```
 
-**Các điểm bắt buộc chú ý:**
+**Mandatory precautions:**
 
-- Dịch trái hoặc phải với số lượng bit **lớn hơn hoặc bằng độ rộng kiểu** là hành vi không xác định trong C/C++; vì thế `1ULL << 64` **không hợp lệ** nếu `unsigned long long` rộng 64 bit.
-- Dùng **kiểu không dấu** tránh những rủi ro về cách dịch và biểu diễn số có dấu; không mặc định `int` có 64 bit.
-- Với dãy dài hơn 64 bit, phải xác định **từ chứa bit** rồi dịch trong khoảng `0..63`; không thể truy cập bit 95 bằng dịch trực tiếp một từ 64 bit.
-- Trong đoạn C, hàm đọc trả `false` nếu vị trí không hợp lệ là **quy ước API minh họa**; ở ứng dụng khác có thể cần báo lỗi riêng, để không nhầm “ngoài phạm vi” với “bit bằng 0”.
+- Shifting left or right by a count **greater than or equal to the type's bit width** is undefined behavior in C/C++; thus `1ULL << 64` is **invalid** if `unsigned long long` is 64 bits wide.
+- Use **unsigned types** to avoid signed shift pitfalls and sign-bit issues; never assume `int` is 64 bits.
+- For sequences longer than 64 bits, compute the **word containing the bit** and shift within `0..63`; you cannot reach bit 95 by shifting a single 64-bit word.
+- Returning `false` on out-of-bounds in the C read function above is an **illustrative API convention**; production code may require explicit error signaling so "out of bounds" is not confused with "bit is 0."
 
-## 6. Cài đặt bitset nhiều từ
+## 6. Implementing a Multi-Word Bitset
 
-**Bitset** là tập trạng thái Boolean được ánh xạ vào các vị trí bit. Khi cần nhiều hơn một từ, ta lưu các từ trong một mảng có thể truy cập chỉ số:
+A **bitset** is a collection of boolean states mapped to bit positions. When more than one word is needed, store words in an indexable array:
 
 ```text
 n = 130, w = 64
 
-words[0]: bit logic   0 .. 63
-words[1]: bit logic  64 .. 127
-words[2]: bit logic 128 .. 129, sau đó là bit đệm
+words[0]: logical bits   0 .. 63
+words[1]: logical bits  64 .. 127
+words[2]: logical bits 128 .. 129, followed by padding bits
 ```
 
-Đối với chỉ số `i`:
+For index `i`:
 
 ```python
 word_index, bit_index = divmod(i, 64)
 mask = 1 << bit_index
 ```
 
-### 6.1. Ví dụ lớp BitSet bằng Python
+### 6.1. Python BitSet Class Example
 
-Lớp dưới đây minh họa cách tổ chức **từng từ 64 bit logic**. Python sử dụng đối tượng `int` có độ rộng tùy ý, vì vậy đây là **mô hình thuật toán**, không phải phép đo tiết kiệm RAM thực tế tối đa như một mảng `uint64_t` liên tục.
+The class below illustrates **logical 64-bit word** organization. Python uses arbitrary-width `int` objects, so this is an **algorithmic model**, not a maximum-RAM-efficiency benchmark like a contiguous `uint64_t` array.
 
 ```python
 class BitSet:
@@ -248,14 +248,14 @@ class BitSet:
 
     def __init__(self, length):
         if length < 0:
-            raise ValueError("length không được âm")
+            raise ValueError("length cannot be negative")
         self.length = length
         word_count = (length + self.WORD_BITS - 1) // self.WORD_BITS
         self.words = [0] * word_count
 
     def _position(self, index):
         if not 0 <= index < self.length:
-            raise IndexError("Chỉ số bit không hợp lệ")
+            raise IndexError("Invalid bit index")
         return divmod(index, self.WORD_BITS)
 
     def get(self, index):
@@ -299,11 +299,11 @@ visited.toggle(64)
 print(list(visited.indices()))  # [0, 129]
 ```
 
-Ở đây mọi bit đệm đều bắt đầu bằng `0` và thao tác `set`/`toggle` chỉ chấp nhận `index < length`, nên chúng không bị bật. Với các thao tác trên **cả từ** như NOT, cần xử lý bit đệm riêng để giữ bất biến.
+Here every padding bit starts at `0` and `set`/`toggle` only accept `index < length`, so padding bits never turn on. For **word-wide** operations such as NOT, handle padding bits explicitly to preserve the invariant.
 
-### 6.2. Xử lý bit đệm sau phép NOT
+### 6.2. Handling Padding Bits After NOT
 
-Nếu phép NOT đảo toàn bộ 64 bit mỗi từ, từ cuối có thể xuất hiện các bit `1` nằm ngoài độ dài logic. Ví dụ `n = 130` thì từ cuối chỉ có hai bit hợp lệ.
+If NOT flips all 64 bits of each word, the final word may acquire `1` bits beyond logical length. For example, with `n = 130`, the final word has only two valid bits.
 
 ```python
 WORD_BITS = 64
@@ -312,11 +312,11 @@ WORD_MASK = (1 << WORD_BITS) - 1
 def invert_words(words, length):
     expected = (length + WORD_BITS - 1) // WORD_BITS
     if length < 0 or len(words) != expected:
-        raise ValueError("Độ dài bitset không khớp")
+        raise ValueError("Bitset length mismatch")
 
     result = [(~word) & WORD_MASK for word in words]
 
-    # Cắt bỏ các bit đệm của từ cuối nếu dãy không đủ 64 bit.
+    # Mask off padding bits in the final word if length is not a multiple of 64.
     tail_bits = length % WORD_BITS
     if result and tail_bits:
         result[-1] &= (1 << tail_bits) - 1
@@ -326,23 +326,23 @@ print(invert_words([0, 0, 0], 130))
 # [18446744073709551615, 18446744073709551615, 3]
 ```
 
-Để tạo mặt nạ `r` bit thấp hợp lệ trong một từ, dùng `(1 << r) - 1` với `0 <= r <= w` khi ngôn ngữ hỗ trợ số nguyên đủ rộng. **Trong C/C++ trên từ `w` bit, tránh biểu thức dịch `1 << w`**; khi `r = w`, hãy dùng hằng mặt nạ toàn bit `1` (như `UINT64_MAX`) thay vì dịch quá độ rộng.
+To create a mask of `r` valid low bits in a word, use `(1 << r) - 1` for `0 <= r <= w` when the language supports wide enough integers. **In C/C++ on a `w`-bit word, avoid shifting `1 << w`**; when `r = w`, use an all-ones constant (such as `UINT64_MAX`) instead of shifting by the full width.
 
-## 7. Phép toán tập hợp trên dãy bit
+## 7. Set Operations on Bit Sequences
 
-Nếu mỗi chỉ số `i` biểu diễn một phần tử của **miền cố định** `U = {0, 1, ..., n - 1}`, thì một bitset tương đương một tập con của `U`: bit `1` nghĩa là phần tử thuộc tập.
+If each index `i` represents an element of a **fixed universe** `U = {0, 1, ..., n - 1}`, a bitset represents a subset of `U`: bit `1` means the element is in the set.
 
-Giả sử hai bitset `A` và `B` **cùng độ dài và cùng quy ước ánh xạ chỉ số**, ta có:
+Assuming two bitsets `A` and `B` share the **same length and index-mapping convention**:
 
-| Phép tập hợp | Phép bitwise | Ý nghĩa |
+| Set operation | Bitwise operation | Meaning |
 | --- | --- | --- |
-| Giao `A ∩ B` | `A & B` | Chỉ các vị trí bật ở cả hai |
-| Hợp `A ∪ B` | `A \| B` | Vị trí bật ở ít nhất một bên |
-| Hiệu `A \ B` | `A & ~B` | Vị trí bật ở A và tắt ở B |
-| Hiệu đối xứng `A △ B` | `A ^ B` | Vị trí bật ở đúng một bên |
-| Phần bù trong miền `U` | `~A` cùng mặt nạ `n` bit | Tất cả vị trí hợp lệ không thuộc A |
+| Intersection `A ∩ B` | `A & B` | Positions set in both |
+| Union `A ∪ B` | `A \| B` | Positions set in at least one |
+| Difference `A \ B` | `A & ~B` | Positions set in A and clear in B |
+| Symmetric difference `A △ B` | `A ^ B` | Positions set in exactly one |
+| Complement in `U` | `~A` with `n`-bit mask | All valid positions not in A |
 
-Ví dụ một từ 8 bit:
+8-bit word example:
 
 ```python
 A = 0b00101100
@@ -356,33 +356,33 @@ print(f"{A ^ B:08b}")            # 00110110
 print(f"{(~A) & MASK:08b}")      # 11010011
 ```
 
-Trong Python, `~A` trên số nguyên không âm cho ra **số nguyên âm** theo biểu diễn số có dấu vô hạn về mặt ngữ nghĩa. Vì vậy, khi muốn phần bù của **dãy chỉ có `n` bit**, phải dùng mặt nạ giới hạn miền, chẳng hạn `(~A) & ((1 << n) - 1)`. Trong mảng nhiều từ, cần cắt bit đệm của từ cuối sau thao tác NOT.
+In Python, `~A` on a non-negative integer yields a **negative integer** under semantically infinite-width two's complement. Hence, for the complement of an **`n`-bit sequence**, apply a domain mask such as `(~A) & ((1 << n) - 1)`. In multi-word arrays, mask off padding bits in the final word after NOT.
 
-### 7.1. Tính bao hàm và kiểm tra rỗng
+### 7.1. Subset and Disjointness Checks
 
-- `A` là tập con của `B` khi `(A & B) == A`, giả sử các bit ngoài miền đã được xử lý đúng.
-- Hai tập rời nhau khi `(A & B) == 0`.
-- Tập rỗng khi không có bit nào bật.
+- `A` is a subset of `B` when `(A & B) == A`, assuming out-of-domain bits are handled properly.
+- Two sets are disjoint when `(A & B) == 0`.
+- A set is empty when no bits are set.
 
-Với nhiều từ, thực hiện các phép AND/OR/XOR tương ứng trên **cùng chỉ số từ**. Nếu có `m = ceil(n/w)` từ, chi phí quét tất cả các từ là `O(m)` thao tác từ máy, tương đương `O(ceil(n/w))`.
+With multiple words, apply AND/OR/XOR across **corresponding word indices**. With `m = ceil(n/w)` words, scanning all words takes `O(m)` word operations, or `O(ceil(n/w))`.
 
-### 7.2. Đếm số bit `1`: population count
+### 7.2. Counting Set Bits: Population Count
 
-Số phần tử có trạng thái `True` là số bit `1` (*popcount* hoặc *population count*).
+The number of `True` elements is the number of `1` bits (*popcount* or *population count*).
 
 ```python
 mask = 0b10110100
 print(mask.bit_count())      # 4
 ```
 
-Trên một từ có độ rộng cố định, nhiều CPU có chỉ thị đếm bit hỗ trợ thao tác này rất nhanh. Một dãy dài `n` bit phải đếm các từ liên quan, thường **`O(ceil(n/w))` thao tác trên từ**. Trong Python, `int.bit_count()` xử lý các chữ số nội bộ của số nguyên; với số nguyên rất lớn, không nên coi chi phí của nó luôn là `O(1)`.
+On a fixed-width word, many CPUs provide a dedicated instruction making this very fast. An `n`-bit sequence must count across its words, typically **`O(ceil(n/w))` word operations**. In Python, `int.bit_count()` iterates over internal digits of the integer; for very large integers, do not treat its cost as `O(1)`.
 
-### 7.3. Duyệt các vị trí bật
+### 7.3. Iterating Over Set Positions
 
-Một cách hữu ích khi ít bit bật là liên tục lấy bit thấp nhất đang bật:
+A useful technique when few bits are set is repeatedly isolating the lowest set bit:
 
 ```python
-mask = 0b10100100   # Các vị trí 2, 5, 7 bật
+mask = 0b10100100   # Positions 2, 5, 7 set
 positions = []
 
 while mask:
@@ -394,79 +394,79 @@ while mask:
 print(positions)      # [2, 5, 7]
 ```
 
-Đẳng thức `mask & (mask - 1)` xóa bit `1` thấp nhất; `mask & -mask` cô lập chính bit đó. Trong mô hình thao tác từ máy `w` bit, vòng lặp chạy theo **số bit bật** thay vì mọi vị trí trong từ. Với số nguyên rất lớn của Python, chi phí từng phép toán còn phụ thuộc số chữ số máy nội bộ.
+The identity `mask & (mask - 1)` clears the lowest `1` bit; `mask & -mask` isolates that bit. In a `w`-bit word model, the loop runs for the **number of set bits** rather than every position in the word. For very large Python integers, each operation's cost still depends on the number of internal machine digits.
 
-## 8. Ước lượng bộ nhớ và độ phức tạp
+## 8. Memory and Complexity Estimates
 
-Nếu một mảng Boolean lưu mỗi phần tử bằng **một byte**, phần dữ liệu cần `n` byte. Dãy bit đóng gói lý tưởng cần:
+If a boolean array stores each element in **one byte**, data alone takes `n` bytes. An ideal packed bit sequence takes:
 
 \[
-M_{\text{packed}}=\left\lceil\frac{n}{8}\right\rceil\ \text{byte}
+M_{\text{packed}}=\left\lceil\frac{n}{8}\right\rceil\ \text{bytes}
 \]
 
-Nếu lưu thành từ `w` bit với `w` chia hết cho 8, phần vùng chứa từ cần:
+If stored in `w`-bit machine words with `w` divisible by 8, word storage takes:
 
 \[
 M_{\text{words}}=
 \left\lceil\frac{n}{w}\right\rceil \times \frac{w}{8}
-\quad \text{byte}
+\quad \text{bytes}
 \]
 
-| Số trạng thái `n` | Mỗi trạng thái 1 byte | Đóng gói theo từ 64 bit | Phần tiết kiệm trong mô hình |
+| State count `n` | 1 byte per state | Packed in 64-bit words | Model savings |
 | --- | ---: | ---: | ---: |
-| `5` | 5 byte | 8 byte (1 từ) | Không tiết kiệm vì phải làm tròn 1 từ |
-| `64` | 64 byte | 8 byte (1 từ) | 56 byte |
-| `130` | 130 byte | 24 byte (3 từ) | 106 byte |
-| `1.000.000` | 1.000.000 byte | 125.000 byte (15.625 từ) | 875.000 byte |
+| `5` | 5 bytes | 8 bytes (1 word) | None due to rounding up to 1 word |
+| `64` | 64 bytes | 8 bytes (1 word) | 56 bytes |
+| `130` | 130 bytes | 24 bytes (3 words) | 106 bytes |
+| `1,000,000` | 1,000,000 bytes | 125,000 bytes (15,625 words) | 875,000 bytes |
 
-**Đây là số byte của vùng dữ liệu trong mô hình**, không phải tổng bộ nhớ tiến trình. Một mảng `bool` có thể dùng biểu diễn khác tùy ngôn ngữ, và bitset có thêm metadata như độ dài, con trỏ, sức chứa dư hoặc header cấp phát. Ví dụ trong Python, `list[bool]` giữ tham chiếu tới các đối tượng và `list[int]` chứa nhiều từ mô phỏng vẫn có overhead đáng kể; muốn đo RAM phải dùng công cụ và kiểu dữ liệu thực tế.
+**These are data-region byte counts in the model**, not total process memory. A `bool` array may use a different representation depending on the language, and a bitset adds metadata such as length, pointer, spare capacity, or allocator headers. For example, in Python `list[bool]` holds references to objects and `list[int]` simulating words still incurs substantial overhead; measure real RAM with actual data types and profiling tools.
 
-### Chi phí thao tác: nhìn theo số từ máy
+### Operation Costs: In Terms of Machine Words
 
-Đặt `m = ceil(n/w)` với `w` là độ rộng từ cố định:
+Let `m = ceil(n/w)` for fixed word width `w`:
 
-| Thao tác | Một từ `w` bit | Dãy `n` bit lưu trong `m` từ |
+| Operation | Single `w`-bit word | `n`-bit sequence in `m` words |
 | --- | --- | --- |
-| Đọc, đặt, xóa, đảo tại chỉ số hợp lệ | `O(1)` | `O(1)` để xác định và sửa một từ |
-| Đếm tất cả bit bật | `O(1)` trong mô hình có popcount từ máy | `O(m)` |
-| AND/OR/XOR hai dãy | `O(1)` | `O(m)` |
-| Xóa toàn bộ về 0 | `O(1)` | `O(m)` |
-| Duyệt toàn bộ `n` trạng thái | `O(w)` nếu kiểm tra từng bit | `O(n)` |
-| Tìm bit bật đầu tiên | Có thể dùng phép tìm bit trên từ | Trường hợp xấu quét `O(m)` từ |
-| Chèn hoặc xóa tại vị trí logic làm đổi thứ tự các bit phía sau | Có thể cần dịch trong từ | Thường `O(m)` do phải dịch và mang bit qua ranh giới từ |
+| Read, set, clear, toggle at valid index | `O(1)` | `O(1)` to locate and update one word |
+| Count all set bits | `O(1)` in model with hardware word popcount | `O(m)` |
+| AND/OR/XOR two sequences | `O(1)` | `O(m)` |
+| Clear all to 0 | `O(1)` | `O(m)` |
+| Iterate all `n` states | `O(w)` if checking every bit | `O(n)` |
+| Find first set bit | Can use word bit-scan instruction | Worst-case scan `O(m)` words |
+| Insert or delete at logical position shifting trailing bits | Can shift within word | Typically `O(m)` to shift and carry bits across word boundaries |
 
-Các ký hiệu `O(1)` trên **từ cố định** giả định các phép toán từ máy là hằng số. Với `int` có độ rộng tùy ý trong Python, đặt một bit rất cao hoặc thực hiện OR/NOT giữa các số nguyên dài có thể phải duyệt/cấp phát theo **số chữ số máy**; không được suy luận rằng mọi phép bitwise trên Python `int` đều hằng số.
+`O(1)` bounds on a **fixed word** assume machine-word operations are constant-time. With Python's arbitrary-width `int`, setting a very high bit or ORing/NOTing huge integers traverses/allocates proportional to **internal machine digits**; never assume every bitwise op on Python `int` is constant-time.
 
-## 9. So sánh bitset với các lựa chọn khác
+## 9. Comparing Bitsets with Alternatives
 
-| Tiêu chí | Mảng Boolean | Bitset đóng gói | Tập hợp chỉ số (`set`/bảng băm) |
+| Criterion | Boolean array | Packed bitset | Index set (`set`/hash table) |
 | --- | --- | --- | --- |
-| Phần dữ liệu | Thường một ô/Boolean; byte thực tùy biểu diễn | Khoảng 1 bit/Boolean cùng bit đệm | Lưu riêng các chỉ số đang thuộc tập |
-| Truy cập theo chỉ số | Thường `O(1)` | `O(1)` với từ cố định | Kiểm tra thành viên kỳ vọng `O(1)` theo khóa |
-| Đọc/sửa một phần tử | Dễ hiểu, thường trực tiếp | Cần mask và quy ước bit | Dùng thao tác thêm/xóa phần tử |
-| Hợp/giao giữa các tập lớn | Thường phải duyệt phần tử | Xử lý `w` trạng thái mỗi từ | Duyệt các phần tử được lưu, hiệu quả tùy kích thước tập |
-| Miền chỉ số cực lớn nhưng rất ít bit bật | Tốn bộ nhớ theo độ lớn miền | Vẫn tốn bộ nhớ theo độ lớn miền | Thường phù hợp hơn |
-| Chèn/xóa theo vị trí làm dời chỉ số phía sau | Phải dời phần tử | Phải dịch bit qua các từ | Không phải biểu diễn thứ tự tuyến tính theo chỉ số |
-| Tính minh bạch khi lập trình | Cao | Cần hiểu bitwise và biên từ | Cao khi thao tác như tập hợp |
+| Data payload | Typically 1 slot/boolean; actual bytes vary | ~1 bit/boolean plus padding | Stores only active indices |
+| Indexed access | Usually `O(1)` | `O(1)` for fixed words | Expected `O(1)` membership by key |
+| Read/modify one item | Clear, usually direct | Needs mask and bit convention | Uses insert/remove operations |
+| Union/intersection of large sets | Usually iterates elements | Processes `w` states per word | Iterates stored items; speed depends on set size |
+| Huge index universe with very few set bits | Memory scales with universe size | Still scales with universe size | Often more suitable |
+| Positional insert/delete shifting subsequent indices | Must shift elements | Must shift bits across words | Not an index-ordered linear representation |
+| Code clarity | High | Requires bitwise and word-boundary care | High when used as a set |
 
-Nếu **miền chỉ số dày đặc và ổn định**, ví dụ trạng thái của 100.000 đỉnh được đánh số từ `0`, bitset là một ứng viên tốt. Nếu chỉ có vài ID bật giữa hàng tỷ ID có thể có, bitset thường lãng phí khoảng trống và một `set` hoặc cấu trúc bitmap nén có thể hợp lý hơn.
+When the **index domain is dense and stable**, e.g., states for 100,000 vertices numbered from `0`, a bitset is a strong candidate. If only a few IDs are active out of billions of possible IDs, a bitset wastes vast empty space and a `set` or compressed bitmap is likely better.
 
-Các **bitmap nén** có thể giảm bộ nhớ khi các bit `0`/`1` tạo những mẫu thuận lợi; đổi lại cần thuật toán giải mã và thao tác phức tạp hơn. Không có một lựa chọn đúng cho mọi mật độ dữ liệu và mọi kiểu truy vấn.
+**Compressed bitmaps** reduce memory when `0`/`1` bits form favorable patterns, at the cost of more complex decoding and manipulation algorithms. No single option fits every data density and query mix.
 
-## 10. Ứng dụng: tập đỉnh đã thăm khi duyệt đồ thị
+## 10. Application: Visited Set in Graph Traversal
 
-Trong BFS/DFS, ta thường cần biết **mỗi đỉnh đã được thăm hay chưa**. Với `V` đỉnh đánh số liên tiếp, có thể lưu `visited` bằng:
+In BFS/DFS, we must track **whether each vertex has been visited**. With `V` sequentially numbered vertices, `visited` can be stored as:
 
-- Mảng Boolean độ dài `V`: đơn giản, thuận tiện.
-- Bitset độ dài `V`: tiết kiệm vùng dữ liệu khi `V` lớn.
-- Bảng băm/tập chỉ số: phù hợp nếu không gian ID lớn nhưng số đỉnh thực sự được thăm ít.
+- A boolean array of length `V`: simple and convenient.
+- A bitset of length `V`: saves data memory when `V` is large.
+- A hash table/index set: suitable when the ID space is huge yet few vertices are actually visited.
 
-Ví dụ dùng một số nguyên Python làm bitmask cho đồ thị nhỏ:
+Example using a single Python integer as a bitmask for a small graph:
 
 ```python
 from collections import deque
 
-# Đồ thị có 5 đỉnh, các nhãn là số 0..4.
+# Graph with 5 vertices, labeled 0..4.
 adj = [
     [1, 2],     # 0
     [3],        # 1
@@ -477,7 +477,7 @@ adj = [
 
 def bfs_bitmask(adj, start):
     if not 0 <= start < len(adj):
-        raise IndexError("Đỉnh bắt đầu không hợp lệ")
+        raise IndexError("Invalid start vertex")
 
     visited = 1 << start
     queue = deque([start])
@@ -495,34 +495,34 @@ def bfs_bitmask(adj, start):
 print(bfs_bitmask(adj, 0))   # [0, 1, 2, 3, 4]
 ```
 
-**Bất biến BFS:** đánh dấu đỉnh `v` ngay khi đưa vào queue, để một đỉnh có nhiều cạnh đi vào không bị đưa vào queue lặp lại. Ví dụ giả định mọi nhãn `v` trong danh sách kề đều là chỉ số đỉnh hợp lệ, không âm.
+**BFS invariant:** mark vertex `v` as soon as it is enqueued so a vertex with multiple incoming edges is not enqueued repeatedly. This example assumes every neighbor label `v` in adjacency lists is a valid non-negative vertex index.
 
-Thuật toán BFS với danh sách kề thăm tối đa `V` đỉnh và `E` cạnh, nên có thời gian `O(V+E)` khi kiểm tra/đặt bit được xem là `O(1)` trên từ máy cố định hoặc bitset hỗ trợ truy cập từ trực tiếp. **Phiên bản dùng một số nguyên Python lớn** có chi phí phép bit phụ thuộc kích thước số, do đó không nên mặc nhiên áp dụng đúng cùng giới hạn thời gian cho mọi `V`. Queue vẫn có thể tốn `O(V)` bộ nhớ phụ, nên nén `visited` không có nghĩa toàn bộ BFS chỉ dùng `O(V/8)` byte.
+Adjacency-list BFS visits at most `V` vertices and `E` edges, taking `O(V+E)` time when bit tests/sets are `O(1)` on fixed words or a direct-word bitset. **The version using one large Python integer** has bitwise cost scaling with integer magnitude, so do not blindly apply the exact same time bound for arbitrary `V`. The queue can still require `O(V)` auxiliary space, so compressing `visited` does not reduce total BFS memory to `O(V/8)` bytes.
 
-## 11. Phân biệt dãy bit với chuỗi ký tự '0' và '1'
+## 11. Distinguishing Bit Sequences from `'0'` and `'1'` Character Strings
 
-Ví dụ dữ liệu hiển thị `"10110001"` là **chuỗi văn bản gồm tám ký tự**, còn `0b10110001` là **giá trị số có tám bit có nghĩa ở phần biểu diễn nhị phân**. Không thể lấy độ dài chuỗi ký tự làm độ dài bit được đóng gói trong RAM.
+For example, display data `"10110001"` is an **eight-character text string**, whereas `0b10110001` is a **numeric value whose binary representation has eight significant bits**. You cannot take text string length as packed bit length in RAM.
 
 ```python
 text = "10110001"
 packed = int(text, 2)
-print(len(text))               # 8 ký tự
+print(len(text))               # 8 characters
 print(packed)                  # 177
 print(packed.to_bytes(1, "big"))  # b'\xb1'
 ```
 
-Một chuỗi gồm tám ký tự ASCII `0`/`1` cần tám byte mã hóa ASCII (chưa tính overhead của đối tượng chuỗi), còn một byte có thể mã hóa cả tám trạng thái. Mã hóa ký tự Unicode và biểu diễn chuỗi trong runtime có các quy tắc và chi phí riêng.
+A string of eight ASCII `'0'`/`'1'` characters occupies eight ASCII-encoded bytes (excluding string object overhead), whereas a single byte can encode all eight states. Unicode encoding and runtime string storage carry their own rules and costs.
 
-### 11.1. Gửi/nhận bitset dưới dạng byte
+### 11.1. Sending/Receiving Bitsets as Bytes
 
-Khi bitset cần ghi tệp hoặc truyền qua mạng, phải đặc tả rõ:
+When writing a bitset to disk or sending it over a network, specify clearly:
 
-1. **Độ dài logic `n`**: để biết bao nhiêu bit cuối thực sự có nghĩa.
-2. **Vị trí bit trong byte/từ**: chẳng hạn bit 0 tương ứng bit thấp nhất.
-3. **Thứ tự byte** trong dữ liệu truyền: little-endian hay big-endian.
-4. **Quy tắc bit đệm**: thường yêu cầu các bit ngoài độ dài logic bằng 0.
+1. **Logical length `n`**: to know how many trailing bits are meaningful.
+2. **Bit position within each byte/word**: e.g., bit 0 corresponds to the least significant bit.
+3. **Byte order** in serialized data: little-endian or big-endian.
+4. **Padding bit rule**: typically requiring bits beyond logical length to be 0.
 
-Ví dụ Python tuần tự hóa một từ 16 bit:
+Python example serializing a 16-bit word:
 
 ```python
 word = 0x1234
@@ -530,65 +530,65 @@ print(word.to_bytes(2, "little").hex())  # 3412
 print(word.to_bytes(2, "big").hex())     # 1234
 ```
 
-**Byte order** mô tả cách sắp xếp các byte của một giá trị nhiều byte; nó không tự thay đổi quy ước **bit `k` có trọng số `2^k`** bên trong giá trị số. Hai hệ thống phải thống nhất cả biểu diễn byte lẫn cách ánh xạ Boolean vào chỉ số logic mới có thể trao đổi bitset chính xác.
+**Byte order** describes how bytes of a multi-byte value are arranged; it does not alter the convention that **bit `k` has weight `2^k`** within the numeric value. Both sides must agree on both byte layout and boolean-to-logical-index mapping to exchange bitsets accurately.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-### Lỗi 1 — Dịch quá độ rộng hoặc dùng kiểu có dấu không phù hợp
+### Mistake 1 — Shifting Beyond Type Width or Using Signed Types Incorrectly
 
-`1 << 63` có thể không mang nghĩa mong đợi nếu `1` là `int` có dấu 32 bit. Dùng `UINT64_C(1) << bit` và chỉ khi `bit < 64`. Dịch đúng 64 bit trên kiểu 64 bit là không hợp lệ trong C/C++.
+`1 << 63` may behave unexpectedly if `1` is a 32-bit signed `int`. Use `UINT64_C(1) << bit` and only for `bit < 64`. Shifting a 64-bit type by 64 bits is undefined in C/C++.
 
-### Lỗi 2 — Nhầm chỉ số logic và vị trí trong từ
+### Mistake 2 — Confusing Logical Index with In-Word Offset
 
-Với `i = 70`, `w = 64`, từ chứa bit là `1` và vị trí bên trong từ là `6`. Dịch một từ `words[1]` trực tiếp `1 << 70` là sai; phải dùng `1 << 6` theo kiểu phù hợp.
+For `i = 70`, `w = 64`, the containing word is `1` and the in-word offset is `6`. Shifting `words[1]` directly by `1 << 70` is wrong; use `1 << 6` with the right type.
 
-### Lỗi 3 — Quên bit đệm ở từ cuối
+### Mistake 3 — Forgetting Padding Bits in the Final Word
 
-Khi `n` không chia hết cho `w`, NOT hoặc tải dữ liệu từ tệp có thể làm bit đệm bật thành `1`. Nếu đếm hoặc duyệt các bit đó, kết quả vượt quá `n` phần tử. Giữ chúng ở `0` hoặc luôn giới hạn phép toán vào miền hợp lệ.
+When `n` is not divisible by `w`, NOT or loading bytes from disk can turn padding bits to `1`. Counting or iterating those bits yields elements beyond `n`. Keep them at `0` or always mask operations to the valid domain.
 
-### Lỗi 4 — Nhầm Python `~mask` với mặt nạ hữu hạn
+### Mistake 4 — Confusing Python `~mask` with a Finite Bitmask
 
-`~0` trong Python là `-1`, không phải một byte `0b11111111`. Phải cắt bằng `& ((1 << n) - 1)` khi muốn phần bù hữu hạn `n` bit.
+`~0` in Python is `-1`, not a byte `0b11111111`. Mask with `& ((1 << n) - 1)` when computing a finite `n`-bit complement.
 
-### Lỗi 5 — Dùng OR khi cần XOR hoặc ngược lại
+### Mistake 5 — Using OR When XOR Is Needed, or Vice Versa
 
-`OR` dùng để **đặt bật**, còn `XOR` dùng để **đảo trạng thái**. Gọi `x ^= mask` hai lần sẽ đưa bit về giá trị cũ; dùng XOR thay cho OR có thể vô tình thu hồi cờ đã bật.
+`OR` **sets a bit on**, whereas `XOR` **toggles state**. Calling `x ^= mask` twice returns the bit to its old value; using XOR instead of OR can accidentally clear an already-set flag.
 
-### Lỗi 6 — Giả định nhiều thao tác cập nhật bit đồng thời luôn an toàn
+### Mistake 6 — Assuming Concurrent Bit Updates Are Always Safe
 
-Nếu nhiều luồng cùng sửa các bit khác nhau trong **một từ dùng chung**, thao tác đọc–sửa–ghi như `word |= mask` có thể mất cập nhật nếu không được đồng bộ hóa. Khi cần đồng thời, phải dùng primitive atomic phù hợp, khóa hoặc phân vùng quyền ghi theo thiết kế. Sự khác biệt giữa bit logic không có nghĩa là các bản cập nhật lên cùng từ máy độc lập ở cấp phần cứng.
+If multiple threads update different bits in **the same shared word**, read-modify-write operations like `word |= mask` can lose updates without synchronization. When concurrency is involved, use appropriate atomic primitives, locks, or partitioned write ownership by design. Distinct logical bits do not make updates to the same machine word independent in hardware.
 
-### Lỗi 7 — Nhầm độ phức tạp của một từ với số nguyên độ rộng tùy ý
+### Mistake 7 — Confusing Single-Word Complexity with Arbitrary-Width Integers
 
-Phép OR trên một từ 64 bit có thể xem là `O(1)`. Phép OR trên một số nguyên Python dài hàng triệu bit phải xử lý nhiều chữ số nội bộ và có thể cấp phát số mới; vì vậy chi phí tăng theo độ dài biểu diễn.
+OR on a 64-bit word can be treated as `O(1)`. OR on a multi-million-bit Python integer processes many internal digits and may allocate a new integer, scaling with representation length.
 
-## 13. Quy trình lựa chọn cách lưu trạng thái Boolean
+## 13. Decision Process for Storing Boolean States
 
-1. **Xác định miền chỉ số:** có `n` vị trí từ `0..n-1` hay ID thưa, không liên tục? Nếu ID thưa, cân nhắc ánh xạ sang chỉ số liên tiếp hoặc dùng tập hợp.
-2. **Đo mật độ bit bật:** phần lớn `0`, phần lớn `1` hay thay đổi liên tục? Dãy dày đặc thường phù hợp bitset; dữ liệu cực thưa có thể hợp biểu diễn khác.
-3. **Xác định thao tác chủ đạo:** đọc/đặt từng bit, popcount, hợp/giao hai tập, hay chèn vị trí mới làm các chỉ số sau đổi theo?
-4. **Chọn độ rộng từ và kiểu dữ liệu:** `uint32_t`, `uint64_t`, mảng bit chuyên dụng hoặc thư viện bitset; lưu ý cách ngôn ngữ quản lý bộ nhớ và độ rộng số.
-5. **Đặt bất biến rõ ràng:** `0 <= i < n`, `m = ceil(n/w)`, bit đệm không được tính như dữ liệu, các phép toán hai bitset phải cùng miền chỉ số.
-6. **Kiểm tra tính đúng:** thử chỉ số `0`, `w-1`, `w`, `n-1`, `n`, dãy rỗng, số bit không chia hết cho từ máy và phép NOT trên từ cuối.
-7. **Đánh giá hiệu năng thực tế:** tính cả metadata, chi phí cấp phát, việc quét nhiều từ, đồng bộ hóa và nhu cầu dùng chung với queue/stack trong thuật toán.
+1. **Identify the index domain:** are there `n` positions `0..n-1` or sparse, non-contiguous IDs? If sparse, consider remapping to dense indices or using a set.
+2. **Measure set-bit density:** mostly `0`, mostly `1`, or constantly changing? Dense sequences suit bitsets; ultra-sparse data suits other representations.
+3. **Identify dominant operations:** read/write single bits, popcount, union/intersection, or inserting positions that shift subsequent indices?
+4. **Choose word width and data type:** `uint32_t`, `uint64_t`, dedicated bit arrays, or bitset libraries; watch language memory management and integer widths.
+5. **State clear invariants:** `0 <= i < n`, `m = ceil(n/w)`, padding bits excluded from data, binary ops require identical domains.
+6. **Verify correctness:** test indices `0`, `w-1`, `w`, `n-1`, `n`, empty sequence, lengths not divisible by word size, and NOT on the final word.
+7. **Evaluate real performance:** include metadata, allocation cost, multi-word scans, synchronization, and interaction with queues/stacks in algorithms.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-1. Một từ 8 bit có giá trị `0b01010010`. Những vị trí bit nào đang bật theo quy ước LSB là bit 0? Sau khi đặt bit 0 rồi xóa bit 4, từ còn giá trị nhị phân nào?
-2. Cần lưu `n = 1.003` Boolean bằng các từ 64 bit. Cần bao nhiêu từ? Có bao nhiêu bit đệm ở từ cuối? Chỉ số logic `1.002` thuộc từ nào và vị trí nào trong từ?
-3. Viết hàm `is_set(words, n, i)` kiểm tra một bit của dãy được đóng gói theo từ 64 bit, có báo lỗi khi chỉ số âm hoặc không nhỏ hơn `n`.
-4. Có hai tập trong miền tám phần tử: `A = {0, 2, 5}` và `B = {2, 3}`. Hãy viết mask của từng tập và tính giao, hợp, hiệu `A \ B` bằng các toán tử bit.
-5. Vì sao không được viết `1ULL << 64` để tạo bit thứ 64 của một từ 64 bit trong C/C++? Cần truy cập trạng thái chỉ số logic 64 như thế nào nếu dùng mảng các từ 64 bit?
-6. Một bitset dài 130 bit có ba từ 64 bit. Nếu thực hiện NOT trên cả ba từ mà không cắt bit đệm, phép `count()` có thể sai ra sao?
-7. Trong BFS trên một triệu đỉnh, việc thay mảng Boolean bằng bitset có giảm **toàn bộ** RAM của BFS xuống tám lần không? Giải thích bằng các phần dữ liệu khác cần lưu.
-8. Một dịch vụ có miền ID lên tới một tỷ nhưng chỉ khoảng 10.000 ID đang bật. Nên bắt đầu thử bitset không nén, tập băm hay bitmap nén? Nêu tiêu chí thời gian, bộ nhớ và mức độ phức tạp cài đặt.
+1. An 8-bit word has value `0b01010010`. Which bit positions are set under the LSB = bit 0 convention? After setting bit 0 and clearing bit 4, what binary value remains?
+2. We need to store `n = 1,003` booleans in 64-bit words. How many words are needed? How many padding bits are in the final word? Which word and bit offset hold logical index `1,002`?
+3. Write a function `is_set(words, n, i)` checking a bit in a 64-bit-word packed sequence, raising an error when the index is negative or not less than `n`.
+4. Given two sets in an 8-element universe: `A = {0, 2, 5}` and `B = {2, 3}`. Write their masks and compute intersection, union, and difference `A \ B` using bitwise operators.
+5. Why can't you write `1ULL << 64` to construct bit 64 of a 64-bit word in C/C++? How do you access logical index 64 in a 64-bit word array?
+6. A 130-bit bitset spans three 64-bit words. If you apply NOT to all three words without masking padding bits, how does `count()` break?
+7. In BFS over one million vertices, does replacing a boolean array with a bitset reduce **total** BFS RAM by eightfold? Explain using the other data structures stored.
+8. A service has an ID space up to one billion yet only about 10,000 IDs are active. Should you start by testing an uncompressed bitset, a hash set, or a compressed bitmap? State criteria for time, memory, and implementation complexity.
 
-### Gợi ý đối chiếu một số kết quả
+### Hints to Check Selected Answers
 
-- **Câu 1:** các bit đang bật là `1, 4, 6`; đặt bit 0 được `01010011`, xóa bit 4 còn `01000011`.
-- **Câu 2:** `ceil(1003 / 64) = 16` từ; tổng `1.024` vị trí nên có `21` bit đệm; `i = 1002` thuộc từ `15`, vị trí `42` vì `1002 = 15 × 64 + 42`.
-- **Câu 4:** `A = 0b00100101`, `B = 0b00001100`; giao `0b00000100`, hợp `0b00101101`, hiệu `A \ B = 0b00100001`.
+- **Question 1:** set bits are `1, 4, 6`; setting bit 0 yields `01010011`, clearing bit 4 leaves `01000011`.
+- **Question 2:** `ceil(1003 / 64) = 16` words; `1,024` total positions leave `21` padding bits; `i = 1002` lies in word `15`, offset `42` because `1002 = 15 × 64 + 42`.
+- **Question 4:** `A = 0b00100101`, `B = 0b00001100`; intersection `0b00000100`, union `0b00101101`, difference `A \ B = 0b00100001`.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Dãy bit** biểu diễn nhiều giá trị Boolean bằng từng bit thay vì từng ô riêng. Với từ rộng `w` bit, vị trí logic `i` nằm tại `words[i // w]` và bit `i % w`; các phép `AND`, `OR`, `XOR` và `NOT` cho phép thao tác hiệu quả trên từng từ hoặc nhóm trạng thái. Cần bảo vệ giới hạn chỉ số, kiểm soát các **bit đệm**, phân biệt số nguyên độ rộng cố định với số nguyên độ rộng tùy ý và thống nhất cách tuần tự hóa. Bitset thường phù hợp cho **miền chỉ số dày đặc, ổn định và các phép toán tập hợp hàng loạt**; nếu miền cực thưa hoặc phải chèn/xóa vị trí liên tục, hãy cân nhắc cấu trúc khác theo bất biến và chi phí thực tế.
+**Bit sequences** represent many boolean values using single bits instead of separate slots. With `w`-bit words, logical position `i` lives at `words[i // w]` and bit `i % w`; `AND`, `OR`, `XOR`, and `NOT` enable efficient manipulation across whole words or flag groups. Enforce index bounds, control **padding bits**, distinguish fixed-width integers from arbitrary-width integers, and agree on serialization conventions. Bitsets work best for **dense, stable index domains and bulk set operations**; if the domain is ultra-sparse or indices must shift continuously, consider other structures aligned with your invariants and real costs.

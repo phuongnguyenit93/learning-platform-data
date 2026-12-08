@@ -1,578 +1,578 @@
-# Rà soát tiêu chí khi yêu cầu, đội ngũ hoặc môi trường thay đổi
+# Reviewing Criteria When Requirements, Teams, or Environments Change
 
-## 1. Tiêu chí chất lượng phải theo kịp bối cảnh của phần mềm
+## 1. Quality Criteria Must Keep Pace with Software Context
 
-Một tiêu chí chất lượng có thể rất phù hợp khi hệ thống chỉ phục vụ một nhóm khách hàng, được triển khai trong một trung tâm dữ liệu và do một đội ngũ nhỏ sở hữu. Sau vài năm, sản phẩm có thể mở rộng sang nhiều thị trường, xử lý dữ liệu nhạy cảm hơn, chạy trên nền tảng mới và được nhiều đội cùng phát triển. Khi đó, một số tiêu chí cũ vẫn cần giữ, một số cần chặt hơn, một số phải đo theo cách khác, và một số không còn phù hợp.
+A quality criterion may fit cleanly when a system serves one customer segment, runs in a single data center, and is owned by one small team. Years later, the product expands to new markets, processes more sensitive data, runs on a new platform, and is built by multiple teams. At that point, some old criteria remain essential, some must tighten, some need new measurement methods, and others become obsolete.
 
-Nếu không rà soát, nhóm có thể tiếp tục dùng ngưỡng và quy trình được đặt ra cho bối cảnh đã biến mất. Cổng chất lượng có thể chặn thay đổi an toàn vì tiêu chí lỗi thời, hoặc cho qua thay đổi có rủi ro vì tiêu chí chưa bao phủ yêu cầu mới.
+Without periodic review, teams keep enforcing thresholds and processes built for a vanished context. Quality gates end up blocking safe changes over outdated rules—or letting risky changes pass because criteria miss new requirements.
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, mục tiêu là **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Thuộc chương **Cải thiện liên tục**, bài này tập trung vào cách **rà soát tiêu chí khi yêu cầu, đội ngũ hoặc môi trường thay đổi**.
+In the `CODE_QUALITY_FUNDAMENTALS` module, the goal is **understanding the properties that determine whether source code is reliable, understandable, and easy to change**. Inside the **Continuous Improvement** chapter, this lesson covers **reviewing criteria when requirements, teams, or environments change**.
 
-Tiêu chí chất lượng là điều kiện hoặc kỳ vọng dùng để đánh giá sản phẩm và cách phát triển sản phẩm. Chúng có thể mô tả tính đúng đắn, bảo mật, độ tin cậy, hiệu năng, khả năng kiểm thử, khả năng bảo trì, khả năng tương thích, tài liệu, quy trình review hoặc điều kiện phát hành.
+Quality criteria are conditions or expectations used to judge a product and its engineering process. They span correctness, security, reliability, performance, testability, maintainability, compatibility, documentation, review workflows, and release readiness.
 
-Rà soát tiêu chí không đơn giản là tăng mọi ngưỡng, thêm nhiều check hoặc thay công cụ mới. Đó là quá trình xác định:
+Reviewing criteria is not simply raising every threshold, piling on checks, or swapping in a shiny tool. It is a structured process to determine:
 
-1. Bối cảnh nào đã thay đổi và bằng chứng nào cho thấy thay đổi ấy quan trọng?
-2. Tiêu chí hiện tại còn bảo vệ đúng rủi ro và mục tiêu không?
-3. Có tiêu chí nào cần bổ sung, sửa cách đo, điều chỉnh ngưỡng hoặc loại bỏ không?
-4. Ai chịu trách nhiệm và ai cần tham gia quyết định?
-5. Thay đổi tiêu chí được áp dụng từ khi nào, cho phạm vi nào và được kiểm chứng ra sao?
+1. What context shifted, and what evidence shows that shift matters?
+2. Do current criteria still protect the right risks and goals?
+3. Which criteria need adding, re-measuring, threshold tuning, or retiring?
+4. Who owns the decision and who must be consulted?
+5. When do updated criteria take effect, over which scope, and how will they be verified?
 
-Sau bài học, bạn có thể nhận diện các tín hiệu cần review, phân tích tác động của thay đổi về yêu cầu, đội ngũ và môi trường, phân biệt nguyên tắc lâu dài với ngưỡng phụ thuộc bối cảnh, cập nhật quality gates có kiểm soát và theo dõi xem tiêu chí mới có cải thiện kết quả thực tế hay không.
+After this lesson, you can spot triggers for review, analyze impacts of shifting requirements, teams, and environments, separate enduring principles from context-bound thresholds, update quality gates under control, and monitor whether updated criteria improve real outcomes.
 
-## 2. Vì sao tiêu chí có thể trở nên lỗi thời?
+## 2. Why Do Criteria Become Outdated?
 
-Tiêu chí được đặt ra dựa trên một tập giả định. Ví dụ:
+Criteria rest on underlying assumptions. For example:
 
-- Người dùng chủ yếu ở một khu vực và dùng một loại tiền tệ.
-- Dữ liệu được xử lý trong một môi trường mạng nội bộ.
-- Một đội ngũ duy nhất sở hữu toàn bộ service.
-- Mỗi ngày có vài nghìn request, không phải hàng triệu.
-- Một bản phát hành có thể triển khai trong cửa sổ bảo trì.
-- Một API chỉ có một ứng dụng client được cập nhật cùng lúc.
-- Quy định dữ liệu và nghĩa vụ pháp lý chưa thay đổi.
+- Users live mainly in one region and pay in one currency.
+- Data stays inside an internal corporate network.
+- One team owns the entire service.
+- Daily load is a few thousand requests, not millions.
+- Releases deploy inside scheduled maintenance windows.
+- An API serves only one client updated in lockstep.
+- Data regulations and legal obligations have not changed.
 
-Khi giả định thay đổi, tiêu chí dựa trên chúng có thể mất hiệu lực. Ví dụ, kiểm tra latency trung bình có thể từng đủ để phát hiện suy giảm trong tải thấp, nhưng khi lưu lượng tăng và người dùng phân bố nhiều khu vực, p95/p99 theo vùng và error rate mới phản ánh trải nghiệm tốt hơn.
+When assumptions break, criteria built on them lose validity. Checking average latency may catch regressions at low volume, yet once traffic grows across regions, regional p95/p99 and error rates reflect real user experience much better.
 
-### 2.1. Tiêu chí sai có thể gây hai loại hậu quả
+### 2.1. Wrong Criteria Cause Two Kinds of Harm
 
-| Vấn đề | Biểu hiện | Hậu quả |
+| Problem | Manifestation | Consequence |
 | --- | --- | --- |
-| **Thiếu tiêu chí** | Chưa kiểm tra rủi ro mới, chẳng hạn dữ liệu đa khu vực hoặc API consumer mới | Thay đổi có thể qua gate dù không đáp ứng nhu cầu hiện tại |
-| **Tiêu chí lỗi thời hoặc quá chặt** | Ngưỡng dựa trên tải cũ, check không còn đo đúng hoặc rule chặn nhiều false positive | Feedback chậm, bypass, lãng phí và giảm niềm tin vào gate |
-| **Tiêu chí mơ hồ** | Không rõ cách đo, phạm vi, mẫu số hoặc ai phê duyệt | Mỗi đội diễn giải khác nhau, kết quả khó so sánh |
-| **Tiêu chí không có owner** | Không ai cập nhật khi sản phẩm hoặc công nghệ đổi | Ngoại lệ tồn tại lâu, nợ chất lượng tăng |
-| **Tiêu chí không gắn kết quả** | Chỉ theo dõi điểm số mà không xem lỗi thực tế | Nhóm tối ưu metric nhưng chất lượng không cải thiện |
+| **Missing criteria** | Fails to check new risks like multi-region data or new API consumers | Changes pass gates despite violating current needs |
+| **Outdated or overly tight criteria** | Thresholds tied to old load, stale checks, or noisy false positives | Slow feedback, bypasses, wasted effort, eroding gate trust |
+| **Vague criteria** | Unclear measurement, scope, denominator, or approver | Teams interpret differently; results cannot compare |
+| **Unowned criteria** | Nobody updates rules when product or tech shifts | Stale waivers linger; quality debt grows |
+| **Outcome-detached criteria** | Teams chase scores while ignoring real bugs | Metrics improve without actual quality gains |
 
-### 2.2. Tiêu chí không phải chân lý bất biến
+### 2.2. Criteria Are Not Immutable Truths
 
-Một số nguyên tắc cần giữ ổn định, như bảo vệ dữ liệu, không làm sai giao dịch hoặc duy trì tính nhất quán của hợp đồng đã cam kết. Nhưng cách đo, ngưỡng, công cụ và quy trình thực hiện có thể cần thay đổi.
+Enduring principles—protecting data, avoiding corrupted transactions, honoring committed contracts—must stay stable. Yet how we measure them, thresholds, tooling, and workflows may need adjustment.
 
-Ví dụ, nguyên tắc “không để thay đổi làm lộ secret” vẫn cần thiết. Công cụ scan, vị trí scan, cách phân loại false positive và quy trình xử lý có thể thay đổi khi hệ thống thêm loại artifact mới.
+For instance, "never leak secrets" stays vital. Scanners, scan locations, false-positive triage, and remediation flows evolve as new artifact types appear.
 
-### 2.3. Không thay tiêu chí chỉ vì có công cụ mới
+### 2.3. Do Not Change Criteria Just Because a New Tool Arrived
 
-Một scanner mới có thể phát hiện nhiều finding hơn, nhưng không có nghĩa tiêu chí phải tự động chặn mọi finding mới. Cần hiểu khác biệt về phạm vi, severity, độ chính xác, false positives và tác động vận hành trước khi thay đổi policy.
+A newer scanner may flag far more findings, yet that does not mean gates should suddenly block every new warning. Compare scope, severity mapping, precision, false positives, and operational burden before revising policies.
 
-## 3. Ba nhóm thay đổi cần kích hoạt rà soát
+## 3. Three Change Drivers That Trigger Criteria Reviews
 
-Ba nhóm tác nhân chính là **yêu cầu, đội ngũ và môi trường**; chúng thường tác động lẫn nhau. Ngoài ra, thay đổi về quy định, hợp đồng và chính sách bên ngoài cũng có thể kích hoạt rà soát.
+The three primary drivers are **requirements, teams, and environments**—which often interact. External regulations, partner contracts, and security policies also trigger reviews.
 
-| Tác nhân | Ví dụ thay đổi | Tiêu chí có thể bị ảnh hưởng |
+| Driver | Example change | Criteria likely affected |
 | --- | --- | --- |
-| **Yêu cầu sản phẩm/nghiệp vụ** | Thêm thị trường, loại dữ liệu, vai trò người dùng, API consumer hoặc SLA | Correctness, privacy, security, compatibility, availability |
-| **Đội ngũ và cách tổ chức** | Chia service cho nhiều đội, thay ownership, tăng tốc onboarding, thay quy trình on-call | Code ownership, review, testability, documentation, CI feedback |
-| **Môi trường kỹ thuật/vận hành** | Chuyển cloud, thay database, tăng tải, chạy đa vùng, thay JDK hoặc nhà cung cấp | Performance, resilience, observability, migration, deployment, resource limits |
-| **Ràng buộc bên ngoài** | Quy định pháp lý, hợp đồng đối tác, chính sách bảo mật hoặc tiêu chuẩn ngành đổi | Audit, retention, access control, evidence, release approval |
+| **Product/business requirements** | New markets, data types, user roles, API consumers, or SLAs | Correctness, privacy, security, compatibility, availability |
+| **Teams and organization** | Splitting service across teams, ownership shifts, faster onboarding, new on-call model | Code ownership, reviews, testability, docs, CI feedback |
+| **Technical/operational environment** | Cloud migration, DB swap, traffic growth, multi-region, JDK/vendor shift | Performance, resilience, observability, migrations, deploy, resource limits |
+| **External constraints** | Regulatory changes, partner agreements, security standards | Audit, retention, access control, compliance evidence, release sign-off |
 
-Không phải mọi thay đổi nhỏ đều cần mở một cuộc rà soát toàn bộ. Hãy tập trung vào tiêu chí có quan hệ nhân quả với thay đổi và những giả định mà nó làm mất hiệu lực.
+Not every minor tweak justifies a full-scale audit. Focus on criteria causally linked to the change and assumptions it invalidates.
 
-## 4. Khi yêu cầu thay đổi, hãy rà soát tiêu chí gắn với giá trị và hợp đồng
+## 4. When Requirements Shift, Review Value and Contract Criteria
 
-Yêu cầu mới có thể làm thay đổi điều gì được xem là “đúng”. Một API từng chỉ cần trả tổng tiền bằng nội tệ có thể phải hỗ trợ đa tiền tệ. Một màn hình chỉ có một vai trò người dùng có thể cần phân quyền theo tenant. Một dịch vụ nội bộ có thể trở thành sản phẩm tích hợp với đối tác bên ngoài.
+New requirements redefine what counts as "correct." An API built for one local currency may need multi-currency support. A screen built for one role may need tenant-scoped permissions. An internal service may become a partner-facing integration.
 
-### 4.1. Các câu hỏi cần đặt ra
+### 4.1. Questions to Ask
 
-- Người dùng hoặc hệ thống mới nào sẽ sử dụng tính năng?
-- Có loại dữ liệu, đơn vị, định dạng hoặc trạng thái mới không?
-- Hợp đồng API, event, file hoặc database schema có thay đổi không?
-- Có yêu cầu mới về thời gian phản hồi, khả dụng hoặc lưu trữ không?
-- Có dữ liệu nhạy cảm, dữ liệu trẻ em, dữ liệu định vị hoặc dữ liệu thuộc khu vực pháp lý mới không?
-- Hành vi cũ nào phải tiếp tục hỗ trợ?
-- Có yêu cầu audit, truy vết hoặc giải thích quyết định không?
-- Điều gì xảy ra khi yêu cầu mới xung đột với giới hạn kỹ thuật hiện tại?
+- Which new users or systems will call this capability?
+- Are new data types, units, formats, or states introduced?
+- Do API, event, file, or database schemas change?
+- Are there new latency, availability, or retention targets?
+- Does it touch sensitive data, children's data, location data, or new jurisdictions?
+- Which legacy behaviors must remain supported?
+- Are audit trails, traceability, or decision explainability required?
+- What happens if new requirements collide with current technical limits?
 
-### 4.2. Ví dụ: từ một loại tiền tệ sang đa tiền tệ
+### 4.2. Example: Moving from Single Currency to Multi-Currency
 
-Ban đầu, hệ thống chỉ tính đơn hàng bằng VND. Tiêu chí có thể yêu cầu:
+Originally, orders priced solely in VND. Criteria might check:
 
-- Tổng tiền được lưu theo đơn vị nhỏ nhất đã thống nhất.
-- Phép tính không bị tràn số.
-- Phí và giảm giá tuân theo quy tắc làm tròn đã định.
-- Test có trường hợp dưới, bằng và trên ngưỡng.
+- Totals stored in agreed minor units.
+- Arithmetic cannot overflow.
+- Fees and discounts follow defined rounding rules.
+- Tests cover below, at, and above thresholds.
 
-Khi hỗ trợ USD, EUR và VND, tiêu chí cũ chưa đủ. Cần rà soát thêm:
+Adding USD, EUR, and VND renders old criteria insufficient. Expand review to verify:
 
-- Currency code được lưu cùng số tiền.
-- Không cộng hai số tiền khác currency nếu chưa quy đổi.
-- Tỷ giá có nguồn, thời điểm hiệu lực và độ chính xác được xác định.
-- Quy tắc rounding phụ thuộc currency và nghiệp vụ.
-- API không bỏ mất currency khi serialize.
-- Báo cáo và dữ liệu lịch sử giữ được ngữ nghĩa cũ.
+- Currency codes store alongside monetary amounts.
+- Different currencies are never added without conversion.
+- Exchange rates carry defined sources, effective timestamps, and precision.
+- Rounding rules adapt to currency and business rules.
+- Serialization preserves currency fields end-to-end.
+- Historical reports retain past semantics accurately.
 
-Nguyên tắc “tính toán chính xác” vẫn còn, nhưng tiêu chí kiểm tra phải mở rộng theo miền dữ liệu mới.
+The principle "accurate monetary math" persists, yet verification criteria expand across the richer domain.
 
-### 4.3. Phân biệt yêu cầu mới với việc hạ chuẩn
+### 4.3. Distinguish Scope Reduction from Lowering Standards
 
-Nếu sản phẩm cần ra mắt nhanh, nhóm có thể đề xuất rollout theo giai đoạn hoặc giảm phạm vi tính năng. Điều đó không tự cho phép bỏ các tiêu chí bảo vệ dữ liệu, quyền truy cập hoặc tính đúng đắn tài chính. Cần ghi rõ rủi ro nào được chấp nhận và ai có thẩm quyền chấp nhận.
+To launch faster, teams may phase rollouts or trim feature scope. Never use speed as an excuse to drop criteria protecting data integrity, access control, or financial correctness. Record any accepted risks explicitly alongside authorized sign-off.
 
-## 5. Khi đội ngũ thay đổi, tiêu chí phải phản ánh cách làm việc mới
+## 5. When Teams Change, Criteria Must Reflect New Workflows
 
-Đội ngũ là một phần của hệ thống phát triển phần mềm. Khi số lượng đội tăng, ownership phân tán hoặc nhân sự luân chuyển, cách một thay đổi được hiểu, review, kiểm thử và vận hành cũng thay đổi.
+Teams are part of the software delivery system. As headcount grows, ownership fragments, or turnover rises, how changes are understood, reviewed, tested, and operated shifts too.
 
-### 5.1. Từ một đội sang nhiều đội sở hữu các thành phần
+### 5.1. From One Team to Multiple Teams Sharing Components
 
-Một đội duy nhất có thể hiểu ngầm các quy ước và phối hợp trực tiếp. Khi nhiều đội cùng thay đổi API hoặc event, các giả định truyền miệng không còn đủ.
+One small team relies on implicit conventions and desk conversations. When multiple teams edit APIs or events, verbal assumptions fail.
 
-Tiêu chí có thể cần bổ sung:
+Additional criteria may include:
 
-- API và event có contract/versioning rõ.
-- Thay đổi breaking cần owner của consumer xem xét.
-- Schema migration có kế hoạch tương thích nhiều phiên bản.
-- Ownership của module và on-call được công bố.
-- Runbook và hướng dẫn debug đủ để đội khác xử lý.
-- CI cung cấp kết quả nhất quán, tái hiện được.
-- Những quyết định kiến trúc ảnh hưởng liên đội được ghi lại.
+- Explicit API and event contracts/versioning.
+- Consumer owner sign-off on breaking changes.
+- Multi-version backward-compatible schema migration plans.
+- Published module ownership and on-call rotations.
+- Runbooks and debugging docs usable by peer teams.
+- Reproducible, consistent CI results.
+- Recorded architectural decisions for cross-team impacts.
 
-### 5.2. Khi đội ngũ tăng trưởng hoặc có nhiều người mới
+### 5.2. Rapid Growth or Many Newcomers
 
-Không thể kỳ vọng người mới biết các quy ước chưa được viết. Rà soát tiêu chí onboarding có thể cho thấy cần:
+New hires cannot guess unwritten conventions. Onboarding criteria reviews often uncover needs for:
 
-- Hướng dẫn chạy build/test local.
-- Quy ước code và cách xử lý lỗi.
-- Ví dụ về test tốt và review checklist.
-- Mô tả kiến trúc ở mức đủ để tìm đúng owner.
-- Quy trình xử lý incident và rollback.
-- Tài liệu giải thích các quyết định có vẻ bất thường.
+- Local build/test setup guides.
+- Coding conventions and error-handling norms.
+- Good test examples and review checklists.
+- Architecture overviews clear enough to locate owners.
+- Incident response and rollback playbooks.
+- Docs explaining non-obvious design choices.
 
-Tiêu chí không nên biến thành yêu cầu tài liệu dài cho mọi class. Hãy yêu cầu tài liệu ở nơi người mới cần hiểu hợp đồng, ranh giới hoặc quy trình vận hành.
+Keep docs focused: require documentation where newcomers need contracts, boundaries, or operational procedures—not mandatory boilerplate on every class.
 
-### 5.3. Khi chuyên môn hoặc trách nhiệm thay đổi
+### 5.3. Shifting Expertise or Operational Responsibility
 
-Nếu đội chuyển từ sở hữu code sang sở hữu cả production, tiêu chí cần xét observability, alert, SLO và runbook. Nếu đội bắt đầu xử lý dữ liệu nhạy cảm, review security và privacy cần có người đủ chuyên môn.
+If a team moves from writing code to owning production too, criteria must cover observability, alerts, SLOs, and runbooks. If handling sensitive data, security and privacy reviews need domain-qualified reviewers.
 
-Một người duyệt PR không thể thay thế mọi chuyên môn. Hãy xác định thay đổi nào cần domain owner, security reviewer, database owner hoặc người chịu trách nhiệm vận hành.
+One PR approver cannot cover every specialty. Define which changes require domain owners, security reviewers, database owners, or operations sign-off.
 
-### 5.4. Không dùng tiêu chí để đổ lỗi cho cá nhân
+### 5.4. Do Not Use Criteria to Blame Individuals
 
-Nếu test flaky vì môi trường CI thiếu ổn định, không nên chỉ yêu cầu developer “cẩn thận hơn”. Nếu review quá chậm do ownership không rõ, thêm một bước approval nữa có thể làm vấn đề nặng hơn. Rà soát tiêu chí cần tìm nguyên nhân ở **hệ thống làm việc**, không chỉ ở hành vi cá nhân.
+If tests flake due to unstable CI runners, telling developers to "be more careful" solves nothing. If reviews drag due to vague ownership, adding another approval gate makes things worse. Criteria reviews fix **systemic workflow bottlenecks**, not scapegoat individuals.
 
-## 6. Khi môi trường kỹ thuật thay đổi, hãy xác minh giả định vận hành
+## 6. When Technical Environments Shift, Verify Operational Assumptions
 
-Môi trường gồm runtime, hạ tầng, mạng, database, công cụ build, nhà cung cấp, tải, dữ liệu và cách triển khai. Chuyển môi trường có thể làm thay đổi giới hạn và failure modes ngay cả khi business logic không đổi.
+Environments span runtimes, infrastructure, networks, databases, build tools, vendors, load profiles, data shapes, and deployment mechanisms. Moving environments alters failure modes and resource bounds even when business logic stays untouched.
 
-### 6.1. Các thay đổi môi trường thường gặp
+### 6.1. Common Environment Shifts
 
-| Thay đổi | Giả định có thể không còn đúng | Tiêu chí cần xem lại |
+| Change | Assumptions likely broken | Criteria to review |
 | --- | --- | --- |
-| Chuyển từ VM sang container | Filesystem, process lifetime, resource limit | Shutdown, health check, memory/CPU, graceful termination |
-| Chuyển database | Transaction, isolation, query plan, type semantics | Integration tests, consistency, migration, performance |
-| Chạy đa vùng | Network latency, replication delay, data residency | Availability, consistency, routing, privacy |
-| Tăng tải | Queue, connection pool, cache và storage chịu áp lực khác | Load test, p95/p99, throughput, backpressure |
-| Nâng JDK/runtime | Behavior, dependency compatibility và security defaults | Build matrix, regression tests, static/security analysis |
-| Đổi cloud/provider | Identity, network policy, failure modes và observability | Access control, resilience, backup/restore, audit |
-| Thêm mobile client cũ | Consumer không được cập nhật đồng thời | API compatibility, schema evolution, deprecation |
-| Thay CI runner | Cache, toolchain, concurrency và filesystem khác | Reproducible build, test isolation, artifact provenance |
+| VMs to containers | Filesystem persistence, process lifetime, resource caps | Shutdown hooks, health checks, CPU/memory limits, graceful exit |
+| Database migration | Transactions, isolation, query plans, type semantics | Integration tests, consistency, migrations, performance |
+| Multi-region rollout | Network latency, replication lag, data residency | Availability, consistency, routing, privacy |
+| Traffic surge | Queues, connection pools, caches, storage under pressure | Load tests, p95/p99, throughput, backpressure |
+| JDK/runtime upgrade | Behavior quirks, dependency compatibility, security defaults | Build matrix, regression suites, static/security scans |
+| Cloud/vendor switch | IAM, network policy, failure modes, observability | Access control, resilience, backup/restore, audit |
+| Legacy mobile clients | Clients cannot update in sync with backend | API compatibility, schema evolution, deprecation |
+| CI runner swap | Caching, toolchains, concurrency, filesystem layout | Reproducible builds, test isolation, artifact provenance |
 
-### 6.2. Ví dụ: từ một instance sang nhiều instance
+### 6.2. Example: Single Instance to Multi-Instance
 
-Một ứng dụng cũ lưu trạng thái đăng nhập trong bộ nhớ process. Khi chỉ có một instance, test thủ công có thể không thấy vấn đề. Khi chạy nhiều instance sau load balancer, request tiếp theo có thể tới process khác và không tìm thấy session.
+An older app stores login sessions in process memory. On one instance, manual tests pass fine. Behind a load balancer with multiple instances, subsequent requests hit another instance and lose session state.
 
-Tiêu chí cần xem lại:
+Criteria to revisit:
 
-- Trạng thái nào được phép ở local memory?
-- Session cần được chia sẻ hoặc dùng token stateless không?
-- Retry và sticky session có tạo giới hạn không?
-- Test có chạy qua nhiều instance không?
-- Rolling deployment có tương thích session giữa phiên bản không?
-- Hệ thống xử lý ra sao khi một instance bị restart?
+- Which state is permitted in local memory?
+- Must sessions move to shared stores or stateless tokens?
+- Do retries or sticky sessions create limits?
+- Do tests exercise multi-instance setups?
+- Are rolling deployments session-compatible across versions?
+- What happens when an instance restarts?
 
-Đây là ví dụ cho thấy một thay đổi hạ tầng có thể làm lộ giả định trong code và làm tiêu chí cũ không đủ.
+This shows how an infra shift exposes hidden code assumptions and outgrows old criteria.
 
-### 6.3. Đo lại baseline trong môi trường mới
+### 6.3. Re-measure Baselines in the New Environment
 
-Không nên lấy trực tiếp một ngưỡng latency từ môi trường cũ rồi áp vào môi trường mới nếu cách đo, tải hoặc topology khác nhau. Cần:
+Never transplant a latency threshold from an old environment onto a new one with different load, measurement points, or topology. Instead:
 
-1. Chốt workload và kịch bản đại diện.
-2. Xác định metric, điểm đo và cửa sổ quan sát.
-3. Chạy baseline ở môi trường mới.
-4. So sánh theo mục tiêu người dùng và SLO.
-5. Đặt ngưỡng có biên an toàn.
-6. Kiểm tra lại khi lưu lượng và kiến trúc thay đổi.
+1. Lock representative workloads and scenarios.
+2. Define metrics, measurement points, and watch windows.
+3. Capture baseline in the new environment.
+4. Calibrate against user expectations and SLOs.
+5. Add sensible safety margins.
+6. Re-verify as traffic and architecture evolve.
 
-Baseline mới không có nghĩa được tự động chấp nhận hiệu năng kém hơn. Cần so sánh với cam kết sản phẩm và tác động tới người dùng.
+Re-baselining does not excuse worse user performance—benchmark against product commitments and real user impact.
 
-## 7. Phân biệt nguyên tắc lâu dài với ngưỡng phụ thuộc bối cảnh
+## 7. Separate Enduring Principles from Context-Bound Thresholds
 
-Đây là bước quan trọng để tránh thay đổi tiêu chí theo cảm tính.
+This distinction prevents reactive, emotional policy swings.
 
-| Loại tiêu chí | Ví dụ | Cách xử lý khi bối cảnh đổi |
+| Criterion type | Example | Handling when context changes |
 | --- | --- | --- |
-| **Nguyên tắc / invariant** | Không tiết lộ secret; không ghi nhận thanh toán hai lần; bảo vệ dữ liệu được phép truy cập | Giữ mục tiêu, cập nhật cách thực thi và bằng chứng |
-| **Hợp đồng đã cam kết** | API field, định dạng event, hành vi của client được hỗ trợ | Chỉ đổi qua quy trình versioning/migration |
-| **Ngưỡng đo lường** | p95 latency, error budget, coverage trong vùng thay đổi | Đo lại và điều chỉnh có căn cứ |
-| **Cách kiểm tra** | Tool scan, test framework, static analysis rule | Đánh giá độ chính xác, phạm vi và khả năng thay thế |
-| **Quy trình tổ chức** | Số approvals, owner, lịch release | Cập nhật theo ownership và rủi ro |
-| **Mục tiêu cải tiến** | Giảm flaky tests, rút ngắn feedback time | Theo dõi xu hướng và điều chỉnh lộ trình |
+| **Principle / invariant** | Never leak secrets; never double-charge; enforce data access boundaries | Keep goal intact; update enforcement and evidence |
+| **Committed contract** | API fields, event schemas, supported client behavior | Change only via versioning/migration workflows |
+| **Measurement threshold** | p95 latency, error budgets, diff coverage | Re-measure and adjust with evidence |
+| **Verification method** | Scanners, test frameworks, static analysis rules | Evaluate precision, coverage, and replacements |
+| **Org workflow** | Approval counts, owners, release cadence | Update to match ownership and risk |
+| **Improvement goals** | Cut flaky tests, shorten feedback loops | Track trends and update roadmaps |
 
-Ví dụ, “không chấp nhận thanh toán trùng” là invariant. Ngưỡng thời gian xử lý thanh toán có thể thay đổi theo SLA, nhưng không được dùng để hợp thức hóa việc bỏ idempotency.
+For example, "no duplicate charges" is an invariant. Processing-time SLA thresholds may shift with business agreements, yet never justify dropping idempotency.
 
-### 7.1. Đừng nhầm tiêu chí với phương tiện
+### 7.1. Do Not Confuse Criteria with Tools
 
-“Dùng công cụ X” thường là phương tiện, còn “phát hiện dependency có lỗ hổng vượt ngưỡng rủi ro trước khi phát hành” mới là tiêu chí. Nếu công cụ X không còn phù hợp, có thể thay công cụ nhưng phải giữ mục tiêu và chứng minh công cụ mới bao phủ đúng phạm vi.
+"Run Tool X" is a method; "block releases carrying vulnerable dependencies above risk threshold" is the criterion. If Tool X goes stale, swap tools while keeping the risk goal intact and proving equivalent coverage.
 
-### 7.2. Ghi rõ điều kiện áp dụng
+### 7.2. State Scope Conditions Explicitly
 
-Một tiêu chí chỉ áp dụng cho public API, module xử lý dữ liệu nhạy cảm hoặc đường xử lý latency-critical cần nêu rõ phạm vi. Nếu không, nhóm có thể áp dụng quá rộng hoặc bỏ sót nơi cần bảo vệ.
+Criteria meant only for public APIs, sensitive-data modules, or latency-critical paths must state exact boundaries. Otherwise teams either over-apply heavy rules everywhere or miss critical modules.
 
-## 8. Quy trình rà soát tiêu chí có hệ thống
+## 8. A Systematic Criteria-Review Process
 
-Có thể dùng quy trình dưới đây cho một thay đổi đáng kể về sản phẩm, đội ngũ hoặc môi trường.
+Apply this workflow for substantial product, team, or environment changes.
 
-### Bước 1 — Ghi nhận trigger và thay đổi bối cảnh
+### Step 1 — Log the Trigger and Context Shift
 
-Mô tả điều gì đã đổi, từ khi nào và bằng chứng nào xác nhận. Ví dụ: sản phẩm thêm khách hàng ở khu vực mới; service chuyển sang multi-region; một API có ba đội consumer.
+State what changed, since when, and confirming evidence—e.g., expanding to a new region, going multi-region, or adding three consumer teams to an API.
 
-### Bước 2 — Xác định giả định cũ bị ảnh hưởng
+### Step 2 — Identify Affected Assumptions
 
-Liệt kê các giả định về người dùng, dữ liệu, tải, caller, ownership, môi trường và quy trình. Đánh dấu giả định nào còn đúng, đã sai hoặc chưa biết.
+List assumptions about users, data, load, callers, ownership, environment, and process. Mark which still hold, broke, or need checking.
 
-### Bước 3 — Lập bản đồ tiêu chí liên quan
+### Step 3 — Map Related Criteria
 
-Tìm tiêu chí hiện tại có liên hệ với thay đổi. Phân loại chúng thành:
+Locate existing criteria touched by the shift and classify them:
 
-- Vẫn phù hợp.
-- Cần làm rõ phạm vi/định nghĩa.
-- Cần điều chỉnh cách đo hoặc ngưỡng.
-- Cần bổ sung.
-- Có thể loại bỏ vì không còn mục tiêu bảo vệ.
-- Chưa đủ bằng chứng để quyết định.
+- Still valid.
+- Needs clearer scope/definitions.
+- Needs updated measurement or thresholds.
+- Needs new additions.
+- Ready to retire (goal obsolete).
+- Insufficient evidence to decide yet.
 
-### Bước 4 — Đánh giá rủi ro và hậu quả
+### Step 4 — Assess Risk and Consequences
 
-Xem xác suất, tác động, khả năng phát hiện và khả năng phục hồi. Không cần ép mọi thứ thành một con số chính xác nếu dữ liệu không đủ; ghi rõ giả định và mức bất định.
+Consider likelihood, impact, detectability, and recoverability. Avoid fabricating exact numbers when data is sparse; state assumptions and uncertainty explicitly.
 
-### Bước 5 — Đề xuất thay đổi có thể kiểm chứng
+### Step 5 — Propose Verifiable Updates
 
-Mỗi đề xuất cần có mục tiêu, phạm vi, phép đo, ngưỡng, nguồn bằng chứng, owner và thời điểm áp dụng. Nếu thay ngưỡng, hãy nêu dữ liệu nào hỗ trợ ngưỡng mới.
+Each proposal needs goal, scope, measurement method, threshold, evidence source, owner, and effective date. Threshold changes must cite supporting data.
 
-### Bước 6 — Tham vấn đúng người
+### Step 6 — Consult the Right Stakeholders
 
-Mời domain owner, developer, tester, security/privacy, platform/operations hoặc consumer team tùy rủi ro. Không cần mọi vai trò tham gia mọi review.
+Include domain owners, developers, testers, security/privacy, platform/ops, or consumer teams based on risk. Not every role belongs in every review.
 
-### Bước 7 — Thử nghiệm ở chế độ quan sát khi phù hợp
+### Step 7 — Trial in Advisory Mode Where Appropriate
 
-Trước khi biến một check mới thành blocking, có thể chạy advisory để đo false positives, thời gian và tác động. Với rủi ro nghiêm trọng có nghĩa vụ bắt buộc, không trì hoãn bảo vệ chỉ để quan sát; cần áp dụng biện pháp kiểm soát tạm thời ngay.
+Before making a new check blocking, run it advisory to measure false positives, duration, and impact. Never delay mandatory protections for severe risks just to watch—put interim controls in place immediately.
 
-### Bước 8 — Phê duyệt và ghi lại quyết định
+### Step 8 — Approve and Document Decisions
 
-Ghi điều gì được giữ, sửa, thêm hoặc loại bỏ; vì sao; ai chấp nhận rủi ro; ngày hiệu lực; phạm vi chuyển tiếp và điều kiện xem lại.
+Record what stays, changes, adds, or retires; rationale; risk sign-off; effective date; transition window; and review triggers.
 
-### Bước 9 — Cập nhật công cụ và hướng dẫn
+### Step 9 — Update Tooling and Guidance
 
-Sửa quality gate, CI, checklist, runbook và tài liệu cần thiết. Đảm bảo trạng thái pending/unknown không bị hiểu thành pass.
+Sync quality gates, CI, checklists, runbooks, and docs. Ensure `pending` or `unknown` states never count as `pass`.
 
-### Bước 10 — Đo lại sau khi áp dụng
+### Step 10 — Re-measure After Adoption
 
-Theo dõi false positives, thời gian feedback, lỗi lọt, incident, chi phí chạy và trải nghiệm developer. Nếu kết quả không như dự kiến, điều chỉnh policy.
+Watch false positives, feedback duration, escaped bugs, incidents, runtime cost, and developer experience. Tune policy if real results diverge from expectations.
 
 ```mermaid
 flowchart TD
-    A[Trigger: yêu cầu, đội ngũ hoặc môi trường đổi] --> B[Thu thập bằng chứng và giả định cũ]
-    B --> C[Lập bản đồ tiêu chí liên quan]
-    C --> D{Tiêu chí còn phù hợp?}
-    D -->|Có| E[Giữ và xác nhận phạm vi]
-    D -->|Chưa đủ rõ| F[Làm rõ định nghĩa và cách đo]
-    D -->|Không| G[Đề xuất bổ sung, điều chỉnh hoặc loại bỏ]
-    E --> H[Tham vấn owner phù hợp]
+    A[Trigger: requirement, team, or env shift] --> B[Gather evidence and old assumptions]
+    B --> C[Map related criteria]
+    C --> D{Still fit for purpose?}
+    D -->|Yes| E[Keep and confirm scope]
+    D -->|Unclear| F[Clarify definitions and metrics]
+    D -->|No| G[Propose additions, tuning, or retirement]
+    E --> H[Consult appropriate owners]
     F --> H
     G --> H
-    H --> I[Thử nghiệm và đánh giá tác động]
-    I --> J[Phê duyệt, ghi quyết định và thời hạn]
-    J --> K[Cập nhật gate, hướng dẫn và công cụ]
-    K --> L[Đo kết quả và đặt lịch review tiếp]
+    H --> I[Pilot and assess impact]
+    I --> J[Approve, log decision, and set timeline]
+    J --> K[Update gates, guides, and tools]
+    K --> L[Measure outcomes and schedule next review]
 ```
 
-## 9. Một tiêu chí tốt cần được mô tả đủ để người khác áp dụng giống nhau
+## 9. Write Criteria Clear Enough for Consistent Application
 
-Câu “hệ thống phải nhanh” không thể dùng làm quality gate. “p95 latency của endpoint tạo đơn dưới 400 ms trong workload X, đo tại gateway trong cửa sổ 15 phút, không tính thời gian client render” rõ hơn nhiều, nhưng vẫn cần xác định môi trường, số mẫu và điều kiện tải.
+"System must be fast" fails as a quality gate. "Order-creation endpoint p95 under 400 ms on workload X, measured at gateway over 15-minute windows excluding client render time" is far clearer, yet still needs environment, sample size, and load bounds.
 
-Một bản ghi tiêu chí nên có:
+A criterion record should capture:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question answered |
 | --- | --- |
-| **ID / tên** | Có thể tham chiếu tiêu chí một cách nhất quán không? |
-| **Mục tiêu** | Rủi ro hoặc giá trị nào cần bảo vệ? |
-| **Phạm vi** | Module, API, dữ liệu, môi trường hay loại thay đổi nào? |
-| **Định nghĩa** | Thuật ngữ và metric được hiểu chính xác thế nào? |
-| **Cách đo / bằng chứng** | Tool, test, query, log hoặc review nào cung cấp kết quả? |
-| **Ngưỡng / quyết định** | Điều kiện pass, fail, warning và unknown? |
-| **Owner** | Ai chịu trách nhiệm duy trì tiêu chí? |
-| **Ngoại lệ** | Ai có thể phê duyệt, trong phạm vi và thời hạn nào? |
-| **Ngày hiệu lực / phiên bản** | Áp dụng từ khi nào và cho phiên bản nào? |
-| **Ngày xem lại** | Sự kiện hoặc mốc nào kích hoạt lần review tiếp theo? |
+| **ID / name** | Can teams reference it unambiguously? |
+| **Goal** | Which risk or value does it protect? |
+| **Scope** | Which modules, APIs, data, environments, or change types? |
+| **Definition** | Exact meaning of terms and metrics? |
+| **Measurement / evidence** | Which tool, test, query, log, or review supplies proof? |
+| **Threshold / outcome** | Exact rules for pass, fail, warning, and unknown? |
+| **Owner** | Who maintains the criterion? |
+| **Exceptions** | Who approves, within what scope and expiry? |
+| **Effective date / version** | Active from when and for which versions? |
+| **Next review** | Which event or date triggers reassessment? |
 
-### 9.1. Ví dụ một tiêu chí được viết rõ
+### 9.1. Example of a Well-Written Criterion
 
 **ID:** API-COMPAT-01  
-**Mục tiêu:** Giữ client đang được hỗ trợ hoạt động trong quá trình nâng cấp service.  
-**Phạm vi:** Public REST API và event schema của checkout.  
-**Điều kiện:** Thay đổi không được xóa/đổi nghĩa field đang được consumer hỗ trợ mà chưa có kế hoạch versioning và migration được phê duyệt.  
-**Bằng chứng:** Contract tests, schema diff và inventory consumer.  
-**Quyết định:** Blocking khi có breaking change không được phê duyệt; advisory khi có field mới tương thích nhưng cần cập nhật tài liệu.  
-**Owner:** API owner cùng consumer owners.  
-**Ngoại lệ:** Có lý do, danh sách consumer, thời hạn chuyển đổi và người chấp nhận rủi ro.  
-**Review trigger:** Thêm consumer mới, kết thúc thời gian hỗ trợ phiên bản hoặc thay đổi giao thức.
+**Goal:** Keep supported clients working across service upgrades.  
+**Scope:** Checkout public REST APIs and event schemas.  
+**Condition:** Changes must not remove or alter semantics of fields used by supported consumers without an approved versioning and migration plan.  
+**Evidence:** Contract tests, schema diffs, and consumer inventory.  
+**Decision:** Blocking on unapproved breaking changes; advisory on backward-compatible field additions needing doc updates.  
+**Owner:** API owner jointly with consumer owners.  
+**Exceptions:** Requires rationale, consumer list, migration deadline, and risk-owner sign-off.  
+**Review trigger:** New consumer onboarded, version EOL reached, or protocol change.
 
-Đây là ví dụ cấu trúc, không phải policy mặc định cho mọi hệ thống. Phạm vi phiên bản được hỗ trợ phải được tổ chức xác định.
+This illustrates structure, not a universal default policy. Supported version windows must be set by the organization.
 
-## 10. Quản lý phiên bản và thời điểm hiệu lực của tiêu chí
+## 10. Versioning Criteria and Effective Dates
 
-Khi tiêu chí thay đổi, cần biết thay đổi nào áp dụng cho PR, release hoặc hệ thống đang chạy. Nếu không có mốc hiệu lực, hai nhóm có thể đánh giá cùng một thay đổi theo hai bộ rule khác nhau.
+When criteria evolve, teams must know which rules apply to a given PR, release, or running system. Without effective milestones, two teams may judge the same change under conflicting rulebooks.
 
-### 10.1. Phân biệt ngày quyết định, ngày hiệu lực và thời gian chuyển tiếp
+### 10.1. Separate Decision Date, Effective Date, and Transition Window
 
-- **Ngày quyết định:** thời điểm owner phê duyệt thay đổi tiêu chí.
-- **Ngày hiệu lực:** từ thời điểm nào tiêu chí trở thành điều kiện chính thức.
-- **Thời gian chuyển tiếp:** giai đoạn nhóm cần cập nhật công cụ, test, tài liệu hoặc dữ liệu.
-- **Ngày hết hiệu lực:** thời điểm tiêu chí cũ hoặc ngoại lệ không còn được áp dụng.
+- **Decision date:** when owners approve the criteria update.
+- **Effective date:** when the criterion becomes official policy.
+- **Transition window:** period for updating tooling, tests, docs, or data.
+- **Expiration date:** when legacy rules or waivers cease applying.
 
-Một tiêu chí bảo vệ dữ liệu nghiêm trọng có thể cần hiệu lực ngay. Một thay đổi ngưỡng coverage hoặc cách đo hiệu năng có thể cần thời gian chuyển tiếp để cập nhật pipeline và baseline.
+A critical data-protection rule may take effect immediately. Coverage threshold shifts or performance metric updates may need transition windows to update pipelines and baselines.
 
-### 10.2. Giữ lịch sử quyết định
+### 10.2. Keep Decision History
 
-Không ghi đè mất lý do của tiêu chí cũ. Lịch sử giúp trả lời:
+Never overwrite old rationale silently. History answers:
 
-- Vì sao ngưỡng được chọn?
-- Bối cảnh khi đó là gì?
-- Dữ liệu nào làm thay đổi quyết định?
-- Tiêu chí cũ có tạo ra lỗi hoặc false positives không?
-- Ai chấp nhận rủi ro trong thời gian chuyển tiếp?
+- Why was that threshold chosen?
+- What context existed then?
+- Which data triggered the change?
+- Did old criteria cause bugs or false positives?
+- Who accepted interim risks during transitions?
 
-Có thể dùng decision record hoặc lịch sử thay đổi trong repository. Điều quan trọng là reviewer có thể tìm thấy phiên bản policy đã áp dụng tại thời điểm một release được chấp nhận.
+Store via decision records or repo commit history so reviewers can reconstruct which policy governed any historical release.
 
-### 10.3. Tránh hai bộ tiêu chí xung đột
+### 10.3. Avoid Conflicting Rulebooks
 
-Trong giai đoạn chuyển tiếp, cần nói rõ nhóm nào dùng policy cũ, nhóm nào dùng policy mới và cách tổng hợp kết quả. Nếu một gate chặn theo rule mới nhưng checklist review vẫn hướng dẫn rule cũ, developer không biết phải tuân theo điều gì.
+During transitions, specify which teams follow old vs. new policies and how aggregate reporting handles both. If CI blocks on a new rule while review checklists teach the old one, developers face contradictions.
 
-## 11. Điều chỉnh ngưỡng bằng dữ liệu, không theo cảm giác
+## 11. Tune Thresholds with Data, Not Gut Feel
 
-Ngưỡng là phần dễ bị thay đổi tùy tiện nhất. Ví dụ: coverage 80%, p95 dưới 300 ms, không có finding high severity hoặc build dưới 10 phút. Những con số này chỉ có nghĩa khi biết chúng bảo vệ điều gì và được đo thế nào.
+Thresholds are easiest to tweak arbitrarily—e.g., 80% coverage, p95 under 300 ms, zero high findings, build under 10 minutes. Numbers mean something only when linked to what they protect and how they measure it.
 
-### 11.1. Dữ liệu cần xem trước khi thay ngưỡng
+### 11.1. Data to Check Before Shifting Thresholds
 
-- Baseline theo thời gian và theo module.
-- Workload, traffic, môi trường và số lượng mẫu.
-- Phân bố p50/p95/p99 thay vì chỉ trung bình.
-- Tỷ lệ false positive/false negative đã xác minh.
-- Số lần gate chặn thay đổi hợp lệ.
-- Số lỗi lọt sau merge/release.
-- Chi phí thời gian, runner và công sức xử lý.
-- Mức độ hậu quả nếu tiêu chí không đạt.
+- Historical baselines by module and time.
+- Workload, traffic, environment, and sample counts.
+- p50/p95/p99 distributions instead of averages alone.
+- Verified false-positive / false-negative rates.
+- Valid changes wrongly blocked by the gate.
+- Post-merge/release escaped defects.
+- Time, runner, and triage costs.
+- Consequences of missing the threshold.
 
-### 11.2. Không nới ngưỡng chỉ để giảm số lần bị chặn
+### 11.2. Do Not Relax Thresholds Merely to Cut Failures
 
-Nếu gate liên tục fail, nguyên nhân có thể là:
+Frequent gate failures can stem from:
 
-- Ngưỡng không còn phù hợp.
-- Môi trường đo không ổn định.
-- Test flaky.
-- Tool có false positives.
-- Code thật sự suy giảm.
-- Workload đã thay đổi.
+- Outdated thresholds.
+- Noisy measurement environments.
+- Flaky tests.
+- Tool false positives.
+- Genuine code degradation.
+- Shifted workloads.
 
-Mỗi nguyên nhân cần cách xử lý khác nhau. Nới ngưỡng mà không xác định nguyên nhân có thể làm mất tín hiệu cảnh báo.
+Each root cause demands a different fix. Loosening caps blindly discards real warning signals.
 
-### 11.3. Không siết ngưỡng chỉ để tạo cảm giác nghiêm ngặt
+### 11.3. Do Not Tighten Thresholds Just to Look Strict
 
-Ngưỡng quá chặt có thể khuyến khích test yếu, suppress finding hoặc chia nhỏ thay đổi không tự nhiên. Chỉ tăng độ nghiêm ngặt khi có mục tiêu và bằng chứng cho thấy mức mới khả thi, đo đúng và giảm rủi ro.
+Overly tight thresholds encourage weak tests, finding suppressions, or awkward PR splits. Tighten only when goals and evidence prove the tougher bar is feasible, accurately measured, and actually lowers risk.
 
-### 11.4. Đặt ngưỡng theo phân vùng khi rủi ro khác nhau
+### 11.4. Tier Thresholds When Risk Differs
 
-Một endpoint xử lý thanh toán và một trang hiển thị nội dung tĩnh không nhất thiết cần cùng một latency threshold hoặc review requirement. Có thể đặt tiêu chí theo criticality, data sensitivity và loại workload, miễn là phạm vi được định nghĩa rõ và không tạo kẽ hở cho thay đổi nhạy cảm.
+A payment endpoint and a static-content page do not need identical latency targets or review requirements. Tailor criteria by criticality, data sensitivity, and workload type—keeping boundaries crisp so sensitive paths never slip into weaker tiers.
 
-## 12. Thử nghiệm tiêu chí mới trước khi áp dụng rộng
+## 12. Pilot New Criteria Before Broad Enforcement
 
-Khi chưa chắc tiêu chí mới có tín hiệu tốt, có thể chạy ở chế độ advisory hoặc trên một phạm vi giới hạn. Mục tiêu là thu thập dữ liệu về độ chính xác và chi phí.
+When unsure if a new criterion yields clean signals, run it in advisory mode or limited scope to measure precision and cost.
 
-### 12.1. Chế độ quan sát
+### 12.1. Advisory Mode
 
-Trong một khoảng thời gian đã xác định:
+Over a defined window:
 
-- Chạy check nhưng chưa chặn thay đổi.
-- Ghi lại finding, false positives và thời gian chạy.
-- Đối chiếu finding với review hoặc incident thực tế.
-- Xác định nhóm module bị ảnh hưởng.
-- Hỏi developer xem diagnostic có thể hành động được không.
+- Run the check without blocking merges.
+- Log findings, false positives, and runtimes.
+- Cross-check findings against actual reviews or incidents.
+- Identify impacted module groups.
+- Ask developers whether diagnostics are actionable.
 
-Chế độ quan sát phù hợp với các tiêu chí có thể thử nghiệm an toàn. Không nên dùng nó để trì hoãn một yêu cầu bắt buộc về bảo mật, privacy hoặc nghĩa vụ pháp lý.
+Advisory mode works for safely testable criteria. Never use it to stall mandatory security, privacy, or legal obligations.
 
-### 12.2. Pilot theo module hoặc đội
+### 12.2. Module or Team Pilots
 
-Chọn một vùng có owner rõ và đủ đại diện. Đặt thời gian thử, tiêu chí thành công và điều kiện dừng. Nếu kết quả tốt, mở rộng từng bước; nếu không, điều chỉnh rule hoặc cách đo.
+Pick an area with clear ownership and representative traits. Set pilot window, success criteria, and stop triggers. Expand in steps if effective; adjust rules or measurement if not.
 
-### 12.3. Kiểm tra cả đường pass, fail và unknown
+### 12.3. Test Pass, Fail, and Unknown Paths
 
-Một check mới cần được thử trong ít nhất ba tình huống:
+Verify every new check across at least three states:
 
-- **Pass:** thay đổi đáp ứng tiêu chí.
-- **Fail:** thay đổi vi phạm tiêu chí và gate đưa ra diagnostic đúng.
-- **Unknown/unavailable:** tool hoặc dữ liệu không sẵn sàng; hệ thống không giả vờ rằng đã pass.
+- **Pass:** compliant change passes cleanly.
+- **Fail:** violating change blocks with accurate diagnostics.
+- **Unknown/unavailable:** tool or data unavailable—system must never report pass falsely.
 
-Nếu một scanner timeout mà pipeline vẫn xanh, vấn đề nằm ở cách tổng hợp trạng thái gate chứ không chỉ ở scanner.
+If a scanner times out yet the pipeline stays green, the gate aggregation logic itself is flawed.
 
-## 13. Các anti-pattern khi rà soát tiêu chí
+## 13. Anti-Patterns in Criteria Reviews
 
-| Anti-pattern | Biểu hiện | Cách điều chỉnh |
+| Anti-pattern | Manifestation | Correction |
 | --- | --- | --- |
-| **Rà soát theo lịch nhưng không có trigger thực tế** | Họp định kỳ chỉ để cập nhật tài liệu | Kết hợp lịch review với thay đổi sản phẩm, incident và môi trường |
-| **Tăng mọi ngưỡng cùng lúc** | Coverage, lint, performance và approval đều bị siết không có bằng chứng | Thay từng tiêu chí, đo tác động |
-| **Nới gate để pipeline xanh** | Xóa rule khi có nhiều failure | Triage nguyên nhân và giữ lại rủi ro nghiêm trọng |
-| **Thêm check nhưng không có owner** | Finding tồn đọng, không ai xử lý | Chỉ định owner, SLA xử lý và cách escalation |
-| **Chỉ hỏi developer** | Bỏ qua người dùng, vận hành, bảo mật hoặc consumer | Mời đúng stakeholder theo phạm vi |
-| **Dựa vào một metric tổng** | Điểm chất lượng cao che lấp lỗ hổng nghiêm trọng | Giữ các guardrail không thể đánh đổi độc lập |
-| **Không ghi phiên bản** | Không biết release dùng bộ tiêu chí nào | Version và effective date |
-| **Ngoại lệ vô thời hạn** | Waiver trở thành đường đi mặc định | Có expiry, owner và review |
-| **Dùng tool mới như tiêu chí** | “Phải chạy tool X” nhưng không rõ rủi ro được bảo vệ | Định nghĩa outcome, tool là phương tiện |
-| **Đổ lỗi cá nhân** | Ép developer tuân thủ rule nhưng không sửa CI flaky | Cải thiện hệ thống và feedback |
-| **Bỏ qua consumer cũ** | API/schema đổi mà không kiểm tra phiên bản đang dùng | Consumer inventory và compatibility tests |
-| **Không đo sau thay đổi** | Policy được áp dụng rồi quên | Theo dõi outcome và review lại |
+| **Calendar-only reviews without real triggers** | Periodic meetings updating docs mechanically | Tie reviews to product shifts, incidents, and env changes |
+| **Tightening everything at once** | Coverage, lint, perf, and approvals all raised ungrounded | Change one criterion at a time and measure impact |
+| **Relaxing gates to keep CI green** | Deleting rules whenever failures spike | Triage causes and preserve critical risk guards |
+| **Unowned checks** | Findings pile up with nobody acting | Assign owners, remediation SLAs, and escalation |
+| **Consulting developers only** | Ignoring users, ops, security, or consumers | Include relevant stakeholders per scope |
+| **Relying on one composite score** | High overall score masks severe security gaps | Keep non-negotiable guardrails independent |
+| **Unversioned policies** | Unclear which criteria governed a release | Track versions and effective dates |
+| **Permanent waivers** | Exceptions become standard workflow | Enforce expiry, owner, and periodic review |
+| **Treating tools as criteria** | "Must run Tool X" with unclear risk objective | Define outcomes; tools stay interchangeable |
+| **Blaming individuals** | Demanding developer caution while ignoring flaky CI | Fix workflow, environment, and feedback loops |
+| **Ignoring legacy consumers** | Breaking APIs/schemas without checking active clients | Maintain consumer inventory and compatibility tests |
+| **Never measuring post-change** | Policy updated and forgotten | Monitor outcomes and schedule follow-up review |
 
-## 14. Đánh giá hiệu quả sau khi cập nhật tiêu chí
+## 14. Evaluating Effectiveness After Updating Criteria
 
-Một lần review chỉ hoàn tất khi biết thay đổi đã tạo ra kết quả gì. Đừng chỉ kiểm tra rằng tài liệu và pipeline đã được cập nhật.
+A review ends only when you know what the change produced—not merely when docs and pipelines were edited.
 
-### 14.1. Các tín hiệu nên theo dõi
+### 14.1. Signals to Monitor
 
-| Tín hiệu | Câu hỏi |
+| Signal | Question |
 | --- | --- |
-| Lỗi lọt sau gate | Tiêu chí mới có giúp phát hiện rủi ro trước phát hành không? |
-| False positives | Có chặn thay đổi hợp lệ quá thường xuyên không? |
-| Thời gian feedback | Developer nhận kết quả nhanh hay chậm hơn? |
-| Số waiver/bypass | Có tiêu chí nào không thực tế hoặc khó hiểu? |
-| Tỷ lệ finding được xử lý | Có owner và đường khắc phục không? |
-| Incident và rollback | Rủi ro mới có giảm sau khi cập nhật không? |
-| Chi phí CI/vận hành | Check mới có tốn tài nguyên tương xứng lợi ích không? |
-| Phản hồi từ consumer/team | Hợp đồng và cách phối hợp có rõ hơn không? |
+| Escaped defects | Do new criteria catch risks earlier before release? |
+| False positives | Are valid changes blocked too often? |
+| Feedback time | Do developers get results faster or slower? |
+| Waivers/bypasses | Are any criteria unrealistic or unclear? |
+| Finding resolution rate | Are owners and fix paths working? |
+| Incidents and rollbacks | Did target risks decline after updates? |
+| CI/operational cost | Are check costs proportionate to gains? |
+| Consumer/team feedback | Are contracts and collaboration clearer? |
 
-### 14.2. Đừng quy mọi incident cho quality gate
+### 14.2. Do Not Blame Every Incident on Quality Gates
 
-Incident có thể xảy ra vì thiết kế, cấu hình, vận hành, dữ liệu hoặc yếu tố bên ngoài. Hãy phân tích liệu tiêu chí có thể phát hiện hoặc giảm tác động hay không, thay vì mặc định thêm một check cho mọi sự cố.
+Incidents stem from design, config, operations, data, or external events. Ask whether a criterion could realistically detect or mitigate the issue instead of reflexively adding a gate after every outage.
 
-### 14.3. Xem cả tác động ngoài dự kiến
+### 14.3. Watch for Unintended Consequences
 
-Một gate mới có thể làm release chậm, khiến nhóm gom nhiều thay đổi vào một PR lớn hoặc trì hoãn sửa lỗi bảo mật. Theo dõi cả kết quả tích cực và chi phí phụ để tránh tối ưu một chiều.
+A strict new gate might slow releases, push developers into huge batched PRs, or delay urgent security patches. Track both gains and side effects to avoid one-dimensional optimization.
 
-## 15. Ví dụ tổng hợp: rà soát tiêu chí cho service checkout
+## 15. Comprehensive Example: Criteria Review for Checkout Service
 
-### Bối cảnh ban đầu
+### Initial Context
 
-Một service checkout phục vụ một thị trường, một đội sở hữu, chạy trên một cụm đơn vùng. Các tiêu chí đang có:
+A checkout service serves one market, is owned by one team, and runs in one single-region cluster. Current criteria:
 
-- Unit tests cho tính tiền và phí giao.
-- Build và static analysis trong pull request.
-- Contract test cho một ứng dụng web.
-- p95 latency dưới 500 ms trong workload đã xác định.
-- Một owner review thay đổi nghiệp vụ.
-- Triển khai trong cửa sổ bảo trì.
+- Unit tests for pricing and shipping math.
+- Build and static analysis on pull requests.
+- Contract tests for one web app.
+- p95 latency under 500 ms on defined workload.
+- One owner review for business-logic edits.
+- Deployment inside maintenance windows.
 
-### Bối cảnh mới
+### New Context
 
-Sau một thời gian, sản phẩm hỗ trợ thêm thị trường, mobile client và đối tác; đội platform chuyển service sang multi-region; một đội thứ hai sở hữu API và event integration.
+Later, the product adds new markets, mobile clients, and external partners; platform moves the service multi-region; a second team takes ownership of APIs and event integrations.
 
-### Rà soát theo từng nhóm
+### Review by Change Area
 
-| Thay đổi | Tiêu chí cũ | Cập nhật cần xem xét |
+| Shift | Old criterion | Updates to consider |
 | --- | --- | --- |
-| Đa tiền tệ | Unit tests với VND | Currency-aware tests, rounding, exchange-rate provenance |
-| Mobile/partner clients | Một contract test | Consumer inventory, API versioning và contract tests |
-| Multi-region | p95 từ một vùng | Latency theo vùng, replication lag, failover và data residency |
-| Nhiều đội | Một owner review | Code ownership, consumer approval cho breaking changes |
-| Deploy liên tục | Cửa sổ bảo trì | Rolling compatibility, migration và rollback/forward-fix |
-| Dữ liệu đa thị trường | Một retention rule | Data classification, retention và access theo jurisdiction |
+| Multi-currency | VND unit tests | Currency-aware tests, rounding, exchange-rate provenance |
+| Mobile/partner clients | Single contract test | Consumer inventory, API versioning, multi-consumer contract tests |
+| Multi-region | Single-region p95 | Regional latency, replication lag, failover, data residency |
+| Multiple teams | Single owner review | Code ownership, consumer approval on breaking changes |
+| Continuous deploy | Maintenance windows | Rolling compatibility, migrations, rollback/forward-fix |
+| Multi-market data | Single retention rule | Data classification, retention, access by jurisdiction |
 
-### Quyết định không tự động thay mọi ngưỡng
+### Do Not Auto-Change Every Threshold
 
-p95 500 ms không nên tự động thành 300 ms chỉ vì service chạy đa vùng. Cần đo workload mới, xem cam kết người dùng và phân biệt latency nội vùng với latency xuyên vùng. Một số endpoint có thể cần ngưỡng khác nhau.
+Do not automatically slash p95 from 500 ms to 300 ms just because the service went multi-region. Measure the new workload, check user commitments, and distinguish intra-region vs. cross-region latency. Different endpoints may need distinct targets.
 
-### Bằng chứng trước khi áp dụng
+### Pre-Enforcement Evidence
 
-- Chạy baseline theo vùng với workload đại diện.
-- Xác minh consumer contract của web, mobile và partner.
-- Kiểm tra migration với phiên bản cũ và mới cùng chạy.
-- Thử failover và kiểm tra replication lag.
-- Review quyền truy cập và retention theo khu vực.
-- Chạy advisory cho các check mới có thể thử nghiệm, rồi chuyển thành blocking khi đã xác nhận tín hiệu.
-- Ghi owner, ngày hiệu lực và thời hạn hỗ trợ client cũ.
+- Run regional baselines with representative workloads.
+- Verify web, mobile, and partner consumer contracts.
+- Test migrations with old and new versions running side by side.
+- Test failover and measure replication lag.
+- Review regional access controls and retention rules.
+- Run advisory checks for safely testable additions before switching to blocking.
+- Record owners, effective dates, and legacy client support deadlines.
 
-Ví dụ này cho thấy việc rà soát bắt đầu từ **thay đổi bối cảnh**, sau đó cập nhật tiêu chí liên quan với bằng chứng cụ thể. Không phải mọi tiêu chí cũ đều bị loại bỏ; nhiều tiêu chí được giữ nguyên mục tiêu nhưng mở rộng phạm vi hoặc cách kiểm chứng.
+This example shows review starting from **context shifts**, then updating relevant criteria backed by concrete evidence. Many old criteria retain their goal while expanding scope or verification methods.
 
-## 16. Checklist rà soát tiêu chí
+## 16. Criteria Review Checklist
 
-1. **Trigger đã rõ chưa?** Yêu cầu, đội ngũ, môi trường hoặc ràng buộc nào vừa thay đổi?
-2. **Bằng chứng thay đổi là gì?** Roadmap, traffic, incident, consumer mới, migration hoặc quy định?
-3. **Giả định cũ nào bị ảnh hưởng?** Người dùng, dữ liệu, tải, ownership, runtime và quy trình?
-4. **Tiêu chí nào còn phù hợp?** Có nên giữ nguyên mục tiêu và cách đo?
-5. **Tiêu chí nào thiếu hoặc lỗi thời?** Có rủi ro mới chưa được kiểm tra?
-6. **Nguyên tắc và ngưỡng đã được phân biệt chưa?** Điều gì là invariant, điều gì phụ thuộc baseline?
-7. **Phạm vi áp dụng có rõ không?** Module, API, môi trường, loại dữ liệu và phiên bản?
-8. **Metric có định nghĩa không?** Mẫu số, cửa sổ đo, workload và nguồn dữ liệu?
-9. **Ngưỡng có bằng chứng không?** Baseline và hậu quả khi vượt ngưỡng?
-10. **Stakeholder phù hợp đã tham gia chưa?** Domain, security, platform, operations và consumer owners?
-11. **Ngoại lệ có giới hạn không?** Lý do, người duyệt, thời hạn và biện pháp giảm thiểu?
-12. **Thay đổi có version/effective date không?** Có giai đoạn chuyển tiếp?
-13. **Gate xử lý unknown đúng không?** Check không chạy không được coi là pass?
-14. **Có pilot hoặc chế độ quan sát phù hợp không?** Có tiêu chí thành công và điều kiện dừng?
-15. **Hướng dẫn và công cụ đã đồng bộ chưa?** CI, checklist, runbook và tài liệu cùng một policy?
-16. **Kết quả sau áp dụng sẽ được đo thế nào?** False positives, feedback time, incident, cost và waiver?
-17. **Ai sở hữu lần review tiếp theo?** Có trigger hoặc ngày xem lại rõ?
+1. **Is the trigger clear?** Which requirement, team, environment, or external constraint shifted?
+2. **What evidence confirms the shift?** Roadmaps, traffic, incidents, new consumers, migrations, or regulations?
+3. **Which old assumptions broke?** Users, data, load, ownership, runtime, or process?
+4. **Which criteria still fit?** Should goals and measurement stay unchanged?
+5. **Which criteria are missing or stale?** Are new risks unguarded?
+6. **Are principles separated from thresholds?** What stays invariant vs. baseline-dependent?
+7. **Is scope explicit?** Modules, APIs, environments, data classes, and versions?
+8. **Are metrics defined?** Denominators, windows, workloads, and sources?
+9. **Are thresholds evidence-backed?** Baselines and consequences of breach?
+10. **Were the right stakeholders consulted?** Domain, security, platform, ops, and consumer owners?
+11. **Are exceptions bounded?** Rationale, approver, expiry, and mitigations?
+12. **Do changes carry versions/effective dates?** Transition window defined?
+13. **Do gates handle `unknown` properly?** Unrun checks never pass silently?
+14. **Is an advisory/pilot plan appropriate?** Success criteria and stop triggers set?
+15. **Are tools and docs synced?** CI, checklists, runbooks, and docs reflect one policy?
+16. **How will post-update results be measured?** False positives, feedback time, incidents, cost, and waivers?
+17. **Who owns the next review?** Clear trigger or review date set?
 
-## 17. Bài tập tình huống
+## 17. Case-Study Exercises
 
-### Bài 1 — Thêm thị trường mới
+### Case 1 — Entering New Markets
 
-Một ứng dụng chỉ phục vụ một quốc gia bắt đầu bán hàng ở ba quốc gia khác. Hãy liệt kê giả định về currency, timezone, privacy, retention, API và vận hành có thể bị phá vỡ. Chọn tiêu chí cần giữ, bổ sung hoặc điều chỉnh; nêu bằng chứng cần có trước khi phát hành.
+An app serving one country expands to three more countries. List assumptions around currency, timezone, privacy, retention, APIs, and operations likely to break. Pick criteria to keep, add, or adjust, and define required pre-release evidence.
 
-### Bài 2 — Từ một đội sang ba đội
+### Case 2 — One Team Splitting into Three
 
-Một service trước đây do một đội sở hữu nay được chia cho ba đội: checkout, payment và fulfillment. Hãy rà soát tiêu chí về ownership, API/event contract, review, test, on-call và runbook. Phân biệt tiêu chí kỹ thuật với quy trình phối hợp.
+A service previously owned by one team splits across checkout, payment, and fulfillment teams. Review criteria for ownership, API/event contracts, reviews, tests, on-call, and runbooks. Separate technical criteria from coordination workflows.
 
-### Bài 3 — Chuyển từ một vùng sang đa vùng
+### Case 3 — Single-Region to Multi-Region
 
-Một service chuyển sang multi-region để tăng khả dụng. Hãy xác định những giả định về latency, consistency, failover, data residency và observability cần đo lại. Đề xuất pilot và tiêu chí rollout.
+A service moves multi-region for higher availability. Identify assumptions on latency, consistency, failover, data residency, and observability needing re-measurement. Propose a pilot and rollout criteria.
 
-### Bài 4 — Ngưỡng coverage không còn phù hợp
+### Case 4 — Unsuited Coverage Threshold
 
-Một repository có baseline coverage thấp vì nhiều module legacy. Nhóm muốn tăng gate từ 60% lên 85% ngay lập tức. Hãy phân tích rủi ro, thiết kế tiêu chí theo phần code thay đổi, xác định vùng cần bảo vệ tuyệt đối và lộ trình giảm baseline.
+A repository carries a low baseline coverage due to legacy modules. The team wants to jump the gate from 60% to 85% immediately. Analyze risks, design diff-based criteria on changed code, mark critical areas needing strict protection, and outline a baseline reduction path.
 
-### Bài 5 — Scanner mới tạo nhiều finding
+### Case 5 — New Scanner Spiking Findings
 
-Một scanner mới phát hiện gấp ba số finding so với công cụ cũ. Hãy xác định cách so sánh phạm vi, severity, false positives và khả năng khai thác. Đề xuất thời gian advisory, điều kiện blocking và cách giữ lịch sử.
+A new scanner reports triple the findings of the old tool. Define how to compare scope, severity, false positives, and exploitability. Propose an advisory period, blocking thresholds, and historical tracking.
 
-### Bài 6 — Thay đổi SLA
+### Case 6 — SLA Upgrade
 
-Khách hàng ký SLA mới về availability và latency. Hãy chuyển cam kết thành SLI/SLO, xác định cửa sổ đo, phân vị, error budget và guardrails release. Nêu những chỉ số nào không thể dùng thay cho nhau.
+Customers sign a tighter availability and latency SLA. Translate commitments into SLIs/SLOs, specifying windows, percentiles, error budgets, and release guardrails. Name metrics that cannot substitute for one another.
 
-### Bài 7 — Đội mới thiếu tri thức vận hành
+### Case 7 — New Team Lacking Operational Knowledge
 
-Một đội nhận ownership của service nhưng chưa biết rollback, migration và xử lý incident. Hãy rà soát tiêu chí onboarding, documentation, deployment readiness và on-call. Xác định bằng chứng thực hành nào chứng minh đội đã sẵn sàng.
+A team inherits service ownership without knowing rollback, migrations, or incident handling. Review criteria for onboarding, docs, deploy readiness, and on-call. Specify practical drills proving readiness.
 
-### Bài 8 — Tiêu chí mới làm chậm release
+### Case 8 — New Criteria Slowing Releases
 
-Sau khi thêm ba check blocking, thời gian PR tăng từ 15 lên 70 phút và developer bắt đầu gộp nhiều thay đổi. Hãy phân tích false positives, thứ tự chạy, check có thể chuyển sang tầng khác và rủi ro khi nới gate.
+After adding three blocking checks, PR times jump from 15 to 70 minutes and developers start batching huge PRs. Analyze false positives, execution ordering, checks movable to other tiers, and risks of loosening gates.
 
-### Bài 9 — API có consumer cũ
+### Case 9 — API with Legacy Consumers
 
-Một đối tác chưa thể nâng cấp client trong sáu tháng. Nhóm muốn đổi schema để đơn giản hóa code. Hãy xác định tiêu chí compatibility, migration window, telemetry theo phiên bản consumer và điều kiện kết thúc hỗ trợ.
+A partner cannot upgrade clients for six months. The team wants to change schemas to simplify code. Define compatibility criteria, migration windows, consumer-version telemetry, and end-of-support triggers.
 
-### Bài 10 — Rà soát sau incident
+### Case 10 — Post-Incident Review
 
-Một incident làm lộ dữ liệu vì quyền truy cập của một service account quá rộng. Hãy xây quy trình post-incident để cập nhật tiêu chí access review, least privilege, secret rotation, audit và kiểm thử. Phân biệt hành động sửa nguyên nhân với việc thêm check có thể phát hiện vi phạm.
+An incident leaked data due to overly broad service-account permissions. Build a post-incident process updating criteria for access reviews, least privilege, secret rotation, auditing, and testing. Separate fixing the root cause from adding checks detecting future violations.
 
-Với mỗi bài, hãy trình bày **thay đổi bối cảnh → giả định bị ảnh hưởng → tiêu chí giữ/sửa/thêm/bỏ → bằng chứng và ngưỡng → owner và thời điểm hiệu lực → cách đo kết quả**.
+For each case, present: **context shift → affected assumptions → keep/modify/add/retire criteria → evidence & thresholds → owner & effective date → outcome measurement**.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Tiêu chí chất lượng cần theo kịp bối cảnh.** Yêu cầu, đội ngũ, môi trường và ràng buộc bên ngoài có thể làm giả định cũ không còn đúng.
-- **Rà soát bắt đầu từ trigger và bằng chứng**, không phải từ mong muốn tăng số lượng check hoặc làm dashboard đẹp hơn.
-- **Phân biệt nguyên tắc với ngưỡng và phương tiện.** Invariant như bảo vệ dữ liệu cần được giữ; cách đo, công cụ và ngưỡng có thể thay đổi có kiểm soát.
-- **Yêu cầu mới làm thay đổi hợp đồng và rủi ro.** Đa tiền tệ, consumer mới và dữ liệu nhạy cảm cần tiêu chí kiểm chứng tương ứng.
-- **Đội ngũ thay đổi kéo theo ownership và nhu cầu chia sẻ tri thức.** Review, API contract, runbook và on-call cần phản ánh cách phối hợp mới.
-- **Môi trường mới cần baseline và failure-mode mới.** Multi-region, container, database hoặc runtime mới có thể làm lộ giả định trước đây.
-- **Mỗi tiêu chí phải rõ phạm vi, cách đo, ngưỡng, bằng chứng và owner.** Nếu không, các nhóm sẽ diễn giải khác nhau.
-- **Thay đổi tiêu chí cần version và ngày hiệu lực.** Giữ lịch sử, thời gian chuyển tiếp và ngoại lệ có thời hạn.
-- **Thử nghiệm trước khi áp dụng rộng khi phù hợp.** Advisory và pilot giúp phát hiện false positives, nhưng không trì hoãn guardrail bắt buộc trước rủi ro nghiêm trọng.
-- **Đánh giá kết quả sau khi cập nhật.** Theo dõi lỗi lọt, false positives, feedback time, waiver, incident và chi phí vận hành.
-- **Không dùng tiêu chí để đổ lỗi hoặc tối ưu sai metric.** Cải thiện cả hệ thống phát triển, công cụ và trách nhiệm sở hữu.
+- **Quality criteria must evolve with context.** Shifting requirements, teams, environments, and external constraints invalidate old assumptions.
+- **Reviews start from triggers and evidence**, not a desire for more checks or prettier dashboards.
+- **Separate principles from thresholds and tools.** Invariants like data protection stay fixed; metrics, tools, and thresholds adapt under control.
+- **New requirements alter contracts and risks.** Multi-currency, new consumers, and sensitive data require matching verification criteria.
+- **Team shifts reshape ownership and knowledge-sharing needs.** Reviews, API contracts, runbooks, and on-call must fit new collaboration boundaries.
+- **New environments bring new baselines and failure modes.** Multi-region, containers, databases, and runtimes expose hidden assumptions.
+- **Every criterion needs crisp scope, measurement, thresholds, evidence, and ownership.** Otherwise teams apply rules inconsistently.
+- **Version criteria with effective dates.** Keep history, transition windows, and time-boxed exceptions.
+- **Pilot before broad rollout when safe.** Advisory runs and pilots catch false positives, without delaying urgent mandatory guards against severe risks.
+- **Measure results post-update.** Watch escaped defects, false positives, feedback time, waivers, incidents, and ops cost.
+- **Never use criteria to blame or game metrics.** Improve the entire delivery system, tooling, and ownership.
 
-Rà soát tiêu chí là một phần của cải thiện liên tục: **khi bối cảnh đổi, nhóm kiểm tra lại giả định, cập nhật điều kiện chấp nhận bằng bằng chứng và đo xem quyết định mới có bảo vệ đúng mục tiêu hay không**. Nhờ vậy, mã nguồn và quy trình phát triển tiếp tục đáng tin cậy, dễ hiểu và dễ thay đổi trong điều kiện thực tế mới.
+Reviewing criteria is part of continuous improvement: **when context shifts, re-examine assumptions, update acceptance conditions with evidence, and measure whether updated rules protect the right goals**. That keeps source code and engineering workflows reliable, understandable, and easy to change in evolving reality.

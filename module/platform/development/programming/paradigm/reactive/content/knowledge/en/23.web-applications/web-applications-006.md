@@ -1,36 +1,36 @@
-# Tuần tự hóa phản hồi theo luồng và giới hạn đệm
+# Streaming Response Serialization and Buffer Limits
 
-Trong chương **Ứng dụng Web**, bài học này giải thích cách Spring WebFlux biến dữ liệu reactive thành HTTP response, cách chọn định dạng cho phản hồi nhiều phần tử và cách giới hạn bộ nhớ khi codec phải gom dữ liệu. Một controller trả về `Flux<T>` chưa tự động bảo đảm client nhận từng phần tử ngay khi có dữ liệu. Định dạng media type, encoder, cách ứng dụng kết hợp publisher và cấu hình bộ đệm đều ảnh hưởng đến hành vi truyền phản hồi.
+In the **Web Applications** chapter, this lesson explains how Spring WebFlux turns reactive data into HTTP responses, how to choose a format for multi-element responses, and how to limit memory when codecs must buffer data. A controller returning `Flux<T>` does not automatically guarantee that the client receives each element as soon as data is available. The media type format, encoder, how the application composes publishers, and buffer configuration all affect response delivery behavior.
 
-Bài học thuộc module **REACTIVE_PROGRAMMING**. Module hướng dẫn: “Học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.” Vì vậy, ta cần thiết kế phản hồi sao cho dữ liệu được tuần tự hóa đúng hợp đồng HTTP, bộ nhớ có giới hạn và việc hủy subscription được truyền đến nguồn khi client ngừng nhận.
+This lesson belongs to the **REACTIVE_PROGRAMMING** module. The module guide states: "Learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. Practice Mono, Flux, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem." Accordingly, we need to design responses so data is serialized in compliance with the HTTP contract, memory remains bounded, and subscription cancellation propagates to the source when the client stops receiving.
 
-## 1. Từ Publisher đến HTTP response
+## 1. From Publisher to HTTP Response
 
-Trong WebFlux, controller có thể trả về `Mono<T>`, `Flux<T>` hoặc một kiểu phản hồi khác được hỗ trợ. Framework đăng ký publisher, chuyển các phần tử thành byte thông qua codec và ghi byte vào response.
+In WebFlux, a controller can return `Mono<T>`, `Flux<T>`, or another supported response type. The framework subscribes to the publisher, converts elements into bytes via a codec, and writes those bytes to the response.
 
 ```mermaid
 flowchart LR
-    A["Controller trả Mono / Flux"] --> B["Content negotiation"]
+    A["Controller returns Mono / Flux"] --> B["Content negotiation"]
     B --> C["HttpMessageWriter / Codec"]
-    C --> D["Serialize thành DataBuffer"]
+    C --> D["Serialize into DataBuffer"]
     D --> E["HTTP response"]
     E --> F["Client"]
-    F -. "ngừng nhận / đóng kết nối" .-> A
+    F -. "stops reading / closes connection" .-> A
 ```
 
-Các phần việc cần phân biệt:
+Responsibilities to distinguish:
 
-- **Publisher** quyết định dữ liệu, tín hiệu và demand.
-- **Content negotiation** chọn media type theo mapping của endpoint và header `Accept`.
-- **Codec** chuyển đối tượng Java thành byte theo định dạng đã chọn.
-- **HTTP server** ghi byte vào kết nối và điều phối việc ghi.
-- **Client** tiêu thụ response; nếu client đóng kết nối, quá trình ghi có thể bị hủy và cancellation truyền ngược qua pipeline.
+- **Publisher** determines the data, signals, and demand.
+- **Content negotiation** selects the media type based on endpoint mapping and the `Accept` header.
+- **Codec** converts Java objects into bytes in the selected format.
+- **HTTP server** writes bytes to the connection and coordinates writing.
+- **Client** consumes the response; if the client closes the connection, writing can be cancelled and cancellation propagates backward through the pipeline.
 
-Do đó, muốn xác nhận phản hồi streaming, hãy kiểm tra cả kiểu publisher, media type, codec thực tế và cách client đọc response. Chỉ nhìn chữ ký `Flux<T>` là chưa đủ.
+Therefore, to confirm streaming response behavior, inspect the publisher type, media type, actual codec, and how the client reads the response. Looking at the `Flux<T>` signature alone is not enough.
 
-## 2. Phân biệt response đơn, collection và stream
+## 2. Distinguishing Single Responses, Collections, and Streams
 
-Ba kiểu khai báo sau có ý nghĩa khác nhau:
+The following three declarations carry different meanings:
 
 ```java
 Mono<OrderView> oneOrder();
@@ -40,11 +40,11 @@ Mono<List<OrderView>> allOrdersAsOneResult();
 Flux<OrderView> ordersAsAStream();
 ```
 
-- `Mono<OrderView>` biểu diễn tối đa một đối tượng.
-- `Mono<List<OrderView>>` biểu diễn một kết quả duy nhất là danh sách; ứng dụng thường phải gom các phần tử trước khi phát danh sách.
-- `Flux<OrderView>` biểu diễn nhiều phần tử được phát theo thời gian.
+- `Mono<OrderView>` represents at most one object.
+- `Mono<List<OrderView>>` represents a single result that is a list; the application typically must gather all elements before emitting the list.
+- `Flux<OrderView>` represents multiple elements emitted over time.
 
-Ví dụ, `collectList()` chuyển `Flux<T>` thành `Mono<List<T>>` và giữ tất cả phần tử cho đến khi nguồn hoàn tất:
+For example, `collectList()` turns `Flux<T>` into `Mono<List<T>>` and holds all elements until the source completes:
 
 ```java
 Mono<List<OrderView>> snapshot =
@@ -53,28 +53,28 @@ Mono<List<OrderView>> snapshot =
         .collectList();
 ```
 
-Cách này phù hợp khi API cần một JSON array hoàn chỉnh và kích thước tập dữ liệu có giới hạn. Với hàng triệu bản ghi hoặc một nguồn không bao giờ hoàn tất, việc gom toàn bộ sẽ giữ bộ nhớ tăng theo số phần tử và có thể không bao giờ phát kết quả.
+This approach is suitable when the API needs a complete JSON array and the dataset size is bounded. For millions of records or a non-terminating source, collecting everything causes memory to grow with element count and may never emit a result.
 
-Nếu client cần xử lý từng bản ghi khi nó đến, hãy giữ dữ liệu ở dạng `Flux` và chọn một định dạng phản hồi hỗ trợ streaming.
+If the client needs to process each record as it arrives, keep the data as a `Flux` and choose a response format that supports streaming.
 
-## 3. Chọn media type cho dữ liệu nhiều phần tử
+## 3. Choosing a Media Type for Multi-Element Data
 
-Media type không chỉ là nhãn mô tả nội dung. Nó ảnh hưởng cách encoder đóng khung và phát dữ liệu.
+Media type is not merely a descriptive content label. It affects how the encoder frames and emits data.
 
-| Media type | Hình dạng dữ liệu | Phù hợp khi |
+| Media type | Data shape | Suitable when |
 |---|---|---|
-| `application/json` | Một tài liệu JSON, thường là object hoặc array | Response hữu hạn cần được hiểu như một tài liệu hoàn chỉnh |
-| `application/x-ndjson` | Mỗi dòng là một JSON value độc lập | Client xử lý bản ghi tuần tự, theo từng dòng |
-| `application/stream+json` | Chuỗi JSON value được phát theo định dạng streaming của Spring codec | Cần truyền các JSON value liên tiếp theo hỗ trợ của client |
-| `text/event-stream` | Các sự kiện SSE với trường `data`, `id`, `event` và dấu phân cách | Server đẩy sự kiện đến trình duyệt hoặc client SSE |
+| `application/json` | A single JSON document, typically an object or array | Finite response meant to be interpreted as one complete document |
+| `application/x-ndjson` | Each line is an independent JSON value | Client processes records sequentially, line by line |
+| `application/stream+json` | Sequence of JSON values emitted in Spring codec's streaming format | Need to transmit consecutive JSON values per client support |
+| `text/event-stream` | SSE events with `data`, `id`, `event` fields and delimiters | Server pushes events to a browser or SSE client |
 
-Đối với `application/json`, client mong đợi một tài liệu JSON hoàn chỉnh. Tùy encoder và cấu hình, một `Flux<T>` có thể được gom thành collection rồi tuần tự hóa thành JSON array. Điều này có nghĩa response có thể phải đợi nguồn hoàn tất trước khi encoder tạo tài liệu cuối cùng.
+With `application/json`, clients expect one complete JSON document. Depending on the encoder and configuration, a `Flux<T>` may be collected into a collection and serialized as a JSON array. This means the response may have to wait for the source to complete before the encoder produces the final document.
 
-Với media type streaming được codec hỗ trợ, encoder có thể tuần tự hóa và flush từng phần tử. Các phần tử được gửi theo thời gian mà không cần gom toàn bộ thành một collection. Hãy xác minh media type và hành vi của phiên bản Spring đang dùng; không giả định mọi media type JSON đều có cùng cách đóng khung.
+With streaming media types supported by the codec, the encoder can serialize and flush each element individually. Elements are sent over time without buffering everything into a single collection. Verify the media type and behavior of your Spring version; do not assume all JSON media types use the same framing.
 
-### NDJSON: một JSON value trên mỗi dòng
+### NDJSON: One JSON Value Per Line
 
-NDJSON hữu ích cho export, log hoặc danh sách sự kiện mà client muốn xử lý từng dòng:
+NDJSON is useful for exports, logs, or event lists where clients want to process line by line:
 
 ```java
 @GetMapping(
@@ -87,7 +87,7 @@ public Flux<OrderExportRow> exportOrders() {
 }
 ```
 
-Một response minh họa:
+An illustrative response:
 
 ```text
 {"id":"O-101","status":"PAID"}
@@ -95,11 +95,11 @@ Một response minh họa:
 {"id":"O-103","status":"SHIPPED"}
 ```
 
-Mỗi dòng là một JSON document độc lập. Client có thể parse và xử lý dòng đầu tiên trước khi dòng cuối được gửi. Cần cấu hình và kiểm tra codec hỗ trợ media type NDJSON tương ứng; nếu dùng media type khác, hai phía phải thống nhất cùng định dạng.
+Each line is an independent JSON document. The client can parse and process the first line before the last line is sent. Ensure codecs supporting the corresponding NDJSON media type are configured and tested; if another media type is used, both sides must agree on the same format.
 
-### Server-Sent Events: phát sự kiện có khung giao thức
+### Server-Sent Events: Emitting Protocol-Framed Events
 
-SSE dùng `text/event-stream`. Spring WebFlux có thể tuần tự hóa `ServerSentEvent<T>` thành các trường sự kiện:
+SSE uses `text/event-stream`. Spring WebFlux can serialize `ServerSentEvent<T>` into event fields:
 
 ```java
 @GetMapping(
@@ -115,7 +115,7 @@ public Flux<ServerSentEvent<OrderEvent>> events() {
 }
 ```
 
-Một sự kiện SSE trên dây có dạng:
+An SSE event on the wire looks like:
 
 ```text
 id: 42
@@ -124,11 +124,11 @@ data: {"orderId":"O-101","status":"PAID"}
 
 ```
 
-Dấu dòng trống kết thúc một sự kiện. Trình duyệt có thể nhận sự kiện mới khi nó được phát, thay vì chờ toàn bộ luồng kết thúc. Với luồng dài hạn, hãy thiết kế heartbeat, chính sách reconnect và cách client xử lý sự kiện trùng hoặc bị bỏ lỡ.
+A blank line terminates an event. Browsers can receive new events as they are emitted, rather than waiting for the entire stream to finish. For long-lived streams, design heartbeats, reconnection policies, and how clients handle duplicate or missed events.
 
-## 4. Không gom stream nếu mục tiêu là truyền từng phần tử
+## 4. Do Not Collect a Stream If the Goal Is Element-by-Element Delivery
 
-Một lỗi thường gặp là chuyển `Flux` thành danh sách trước khi trả response:
+A common mistake is converting a `Flux` into a list before returning the response:
 
 ```java
 @GetMapping("/events")
@@ -138,9 +138,9 @@ public Mono<List<Event>> events() {
 }
 ```
 
-Đây là response dạng collection. Framework chỉ có danh sách sau khi publisher hoàn tất, nên không phù hợp với nguồn liên tục hoặc tập dữ liệu lớn.
+This is a collection-style response. The framework only obtains the list after the publisher completes, so it does not fit continuous sources or large datasets.
 
-Nếu muốn streaming, trả trực tiếp publisher và khai báo media type streaming:
+If streaming is desired, return the publisher directly and declare a streaming media type:
 
 ```java
 @GetMapping(
@@ -152,13 +152,13 @@ public Flux<Event> events() {
 }
 ```
 
-Tránh các thao tác làm mất tính streaming như `collectList()`, `reduce` thành một collection lớn, hoặc tự đọc toàn bộ body vào một mảng byte trước khi trả response. Những thao tác tổng hợp vẫn có ích khi nghiệp vụ thực sự cần một kết quả duy nhất, nhưng chúng thay đổi yêu cầu bộ nhớ và thời điểm response có thể bắt đầu.
+Avoid operations that destroy streaming behavior such as `collectList()`, `reduce` into a large collection, or manually reading the entire body into a byte array before returning the response. Aggregation operations are still useful when business logic truly requires a single result, but they change memory requirements and when the response can begin.
 
-## 5. Giới hạn bộ nhớ của codec với maxInMemorySize
+## 5. Limiting Codec Memory with maxInMemorySize
 
-Codec đôi khi phải gom dữ liệu vào bộ nhớ trước khi giải mã hoặc mã hóa. Ví dụ: đọc một JSON document lớn, giải mã một giá trị cần buffer, hoặc gom nhiều phần tử để tạo một JSON array không streaming. Nếu không có giới hạn, một request lớn hoặc nhiều request đồng thời có thể tiêu thụ lượng heap không kiểm soát.
+Codecs sometimes must buffer data in memory before decoding or encoding. Examples include reading a large JSON document, decoding a value requiring buffering, or gathering multiple elements to form a non-streaming JSON array. Without a limit, one large request or many concurrent requests can consume unbounded heap.
 
-Trong Spring WebFlux, có thể cấu hình giới hạn bộ nhớ cho các codec mặc định bằng `maxInMemorySize`:
+In Spring WebFlux, you can configure the memory limit for default codecs via `maxInMemorySize`:
 
 ```java
 @Configuration
@@ -174,92 +174,92 @@ public class WebFluxCodecConfiguration
 }
 ```
 
-Ví dụ đặt giới hạn 512 KiB cho các thao tác codec cần buffer. Giá trị thực tế cần dựa trên kích thước payload hợp lệ, số request đồng thời và ngân sách heap của ứng dụng.
+The example sets a 512 KiB limit for codec operations that require buffering. Choose the real value based on valid payload sizes, concurrent request counts, and the application's heap budget.
 
-Khi dữ liệu cần được buffer vượt giới hạn, codec có thể phát `DataBufferLimitException`. Đây là tín hiệu cho biết thao tác buffering vượt ngưỡng cấu hình; nó không có nghĩa mọi response lớn hơn giới hạn đều thất bại. Một stream được mã hóa và ghi từng phần tử có thể không cần giữ toàn bộ response trong bộ nhớ, trong khi một object hoặc phần tử đơn lẻ quá lớn vẫn có thể vượt giới hạn buffer.
+When buffered data exceeds the limit, the codec may emit `DataBufferLimitException`. This signals that a buffering operation exceeded the configured threshold; it does not mean every response larger than the limit fails. A stream encoded and written element by element may not need to hold the entire response in memory, whereas a single oversized object or element can still exceed the buffer limit.
 
-### Giới hạn này không phải giới hạn tổng kích thước response
+### This Limit Is Not a Total Response Size Limit
 
-Cần phân biệt:
+Distinguish carefully:
 
-- `maxInMemorySize` giới hạn việc codec buffer dữ liệu trong bộ nhớ ở những đường xử lý có buffering.
-- Nó không phải quota tổng số byte mà endpoint được phép gửi trong toàn bộ vòng đời.
-- Nó không phải kích thước tối đa của TCP packet hay HTTP chunk.
-- Nó không tự giới hạn số phần tử trong một `Flux`.
+- `maxInMemorySize` limits in-memory codec buffering along buffered processing paths.
+- It is not a quota on total bytes an endpoint is allowed to send over its lifetime.
+- It is not the maximum size of a TCP packet or HTTP chunk.
+- It does not automatically limit the number of elements in a `Flux`.
 
-Nếu cần giới hạn tổng số bản ghi, dùng toán tử như `take(n)` hoặc phân trang theo nghiệp vụ. Nếu cần giới hạn tổng byte, phải thiết kế quota/stream accounting ở tầng ứng dụng hoặc gateway phù hợp.
+If you need to limit total records, use operators like `take(n)` or business-level pagination. If you need to limit total bytes, design quotas/stream accounting at the application layer or an appropriate gateway.
 
-## 6. Tính bộ nhớ theo kích thước phần tử và số request
+## 6. Estimating Memory by Element Size and Request Count
 
-Giả sử mỗi response phải gom trung bình 400 KiB dữ liệu trước khi tuần tự hóa, và có 100 request như vậy đang hoạt động. Riêng phần dữ liệu được gom có thể cần khoảng:
+Suppose each response must buffer an average of 400 KiB before serialization, and 100 such requests are active concurrently. The buffered data alone may require roughly:
 
-[
-400 	ext{KiB} 	imes 100 = 40{,}000 	ext{KiB}
-]
+\[
+400\,\text{KiB} \times 100 = 40{,}000\,\text{KiB}
+\]
 
-Con số này chưa bao gồm object overhead, buffer trung gian, bản sao khi serialize, bộ nhớ của server và các request khác. Khi response lớn, số request đồng thời có thể quan trọng hơn kích thước của một request riêng lẻ.
+This figure excludes object overhead, intermediate buffers, serialization copies, server memory, and other requests. With large responses, the number of concurrent requests can matter more than the size of a single individual request.
 
-Một cách giảm áp lực heap là:
+Ways to reduce heap pressure include:
 
-- Dùng NDJSON hoặc SSE khi client có thể xử lý từng phần tử.
-- Phân trang dữ liệu khi API không cần truyền toàn bộ tập kết quả.
-- Tránh `collectList()` cho tập dữ liệu không có giới hạn rõ ràng.
-- Đặt `maxInMemorySize` theo ngân sách và payload hợp lệ.
-- Theo dõi heap, allocation rate, số request đang ghi và kích thước response.
-- Giới hạn concurrency ở nguồn hoặc service nếu việc tạo dữ liệu có chi phí cao.
+- Use NDJSON or SSE when clients can process element by element.
+- Paginate data when the API does not need to transmit the entire result set.
+- Avoid `collectList()` on datasets without an explicit upper bound.
+- Set `maxInMemorySize` according to heap budget and valid payloads.
+- Monitor heap usage, allocation rate, active writing requests, and response sizes.
+- Limit concurrency at the source or service if generating data is expensive.
 
-Không nên tăng `maxInMemorySize` chỉ để làm một request lỗi biến mất. Trước tiên hãy xác định codec đang buffer phần nào, kích thước hợp lệ là bao nhiêu và liệu API có thể chuyển sang streaming hoặc phân trang hay không.
+Do not raise `maxInMemorySize` simply to make a failing request disappear. First identify which part the codec is buffering, what valid sizes are, and whether the API can move to streaming or pagination.
 
-## 7. Backpressure và ghi response
+## 7. Backpressure and Writing Responses
 
-Reactive Streams cho phép downstream yêu cầu số phần tử theo demand. Trong WebFlux, quá trình ghi response có thể điều phối việc tiêu thụ publisher theo khả năng ghi của server và các buffer trung gian.
+Reactive Streams allows downstream to request elements according to demand. In WebFlux, response writing can coordinate consuming the publisher based on the server's write readiness and intermediate buffers.
 
-Tuy nhiên, backpressure không có nghĩa toàn bộ đường truyền không có buffer. Dữ liệu có thể được giữ ở codec, HTTP server, socket, kernel, proxy hoặc client. Một proxy có thể buffer response và khiến client không nhìn thấy từng phần tử ngay cả khi ứng dụng phát chúng theo thời gian.
+However, backpressure does not mean the entire transmission path is buffer-free. Data can be held in codecs, HTTP server buffers, sockets, the OS kernel, proxies, or clients. A proxy can buffer the response and prevent the client from seeing individual elements even when the application emits them over time.
 
-Khi thiết kế streaming:
+When designing streaming:
 
-- Giữ mỗi phần tử ở kích thước hợp lý.
-- Không tạo trước một danh sách vô hạn trong bộ nhớ.
-- Kiểm tra buffer ở reverse proxy và gateway.
-- Không đặt `Content-Length` cố định nếu tổng kích thước chưa biết trước.
-- Quan sát tốc độ phát từ nguồn và tốc độ ghi ra mạng.
-- Có timeout và chính sách xử lý client chậm.
+- Keep each element reasonably sized.
+- Do not materialize an unbounded list in memory beforehand.
+- Check buffering settings in reverse proxies and gateways.
+- Do not set a fixed `Content-Length` if the total size is not known upfront.
+- Observe emission rate at the source and write rate to the network.
+- Have timeouts and policies for handling slow clients.
 
-Với HTTP/1.1, server có thể dùng cơ chế truyền từng chunk khi không biết trước Content-Length; HTTP/2 dùng các DATA frame theo giao thức của nó. Ứng dụng thường không cần tự tạo chunk hoặc tự đặt header truyền tải. Hãy để server quản lý framing HTTP phù hợp.
+With HTTP/1.1, the server can use chunked transfer encoding when `Content-Length` is unknown upfront; HTTP/2 uses DATA frames per its protocol. Applications normally do not need to construct chunks or set transfer headers manually. Let the server manage HTTP framing appropriately.
 
-Backpressure giúp điều phối nhu cầu giữa các publisher, nhưng không thay thế giới hạn tài nguyên, timeout, quota hay chính sách xử lý client quá chậm.
+Backpressure coordinates demand between publishers, but does not replace resource limits, timeouts, quotas, or policies for handling overly slow clients.
 
-## 8. Flush và độ trễ khi gửi từng sự kiện
+## 8. Flushing and Latency When Sending Individual Events
 
-Streaming chỉ hữu ích nếu dữ liệu được flush đến client theo nhịp mong muốn. Một số encoder hoặc server flush từng phần tử với media type streaming. Với SSE, mỗi sự kiện được đóng khung và flush để client nhận sớm. Với NDJSON, client có thể đọc từng dòng khi byte tương ứng đã được gửi.
+Streaming is only beneficial if data is flushed to the client at the expected pace. Some encoders or servers flush each element for streaming media types. With SSE, each event is framed and flushed so the client receives it early. With NDJSON, the client can read each line as its bytes arrive.
 
-Tuy nhiên, proxy, CDN, compression middleware hoặc client library có thể gom dữ liệu trước khi chuyển tiếp. Vì vậy, khi kiểm tra latency của stream, hãy đo ở cả server và client. Một test chỉ xác nhận controller phát ba phần tử không chứng minh trình duyệt nhận chúng thành ba lần riêng biệt.
+However, proxies, CDNs, compression middleware, or client libraries may aggregate data before forwarding. Therefore, when measuring stream latency, measure on both server and client. A test verifying only that a controller emits three elements does not prove the browser receives them in three separate deliveries.
 
-Không nên flush quá thường xuyên với các phần tử rất nhỏ và tần suất cao nếu điều đó làm tăng overhead. Hãy chọn kích thước batch và nhịp phát phù hợp với độ trễ mục tiêu, thông lượng và chi phí mạng. Nếu cần nhóm sự kiện trước khi gửi, dùng batching có giới hạn thay vì buffer vô hạn.
+Do not flush too frequently for tiny, high-frequency elements if that increases overhead. Choose batch sizes and emission cadence matching target latency, throughput, and network cost. If events must be grouped before sending, use bounded batching instead of unbounded buffering.
 
-## 9. Xử lý lỗi sau khi response đã bắt đầu
+## 9. Handling Errors After the Response Has Started
 
-Một response streaming có thể đã gửi status và một số byte trước khi nguồn phát `onError`. Khi response đã commit, server thường không thể thay đổi status code hoặc thay toàn bộ body bằng một JSON error envelope mới.
+A streaming response may already have sent status and some bytes before the source emits `onError`. Once the response is committed, the server usually cannot change the status code or replace the entire body with a new JSON error envelope.
 
-Ví dụ: client đã nhận hai dòng NDJSON rồi nguồn gặp lỗi ở phần tử thứ ba. Server không thể quay lại và biến response đã gửi thành HTTP 500 với một tài liệu JSON hoàn chỉnh. Client có thể nhận stream bị kết thúc sớm và cần biết cách phát hiện dữ liệu chưa đầy đủ.
+For example, the client has already received two NDJSON lines and then the source errors on the third element. The server cannot go back and turn the already-sent response into HTTP 500 with a complete JSON document. The client may observe a prematurely terminated stream and needs to know how to detect incomplete data.
 
-Với SSE, ứng dụng có thể biểu diễn một lỗi nghiệp vụ như một event có tên `error` nếu hợp đồng API cho phép, rồi hoàn tất stream. Đây là dữ liệu ở cấp giao thức ứng dụng, không thay thế lỗi transport hoặc lỗi server đã xảy ra sau khi response commit.
+With SSE, the application can represent a business error as an event named `error` if the API contract permits, and then complete the stream. This is application-protocol-level data and does not replace transport errors or server failures occurring after response commit.
 
-Cần xác định trước:
+Decide in advance:
 
-- Lỗi nào có thể được chuyển thành một phần tử/event lỗi.
-- Lỗi nào phải kết thúc stream ngay.
-- Client nhận biết stream hoàn tất bình thường hay bị cắt giữa chừng ra sao.
-- Có thể reconnect và tiếp tục từ event ID hoặc cursor nào.
-- Dữ liệu đã nhận trước lỗi có cần idempotent khi phát lại không.
+- Which errors can be turned into an error item/event.
+- Which errors must terminate the stream immediately.
+- How the client distinguishes normal stream completion from mid-stream truncation.
+- Whether reconnection is possible and from which event ID or cursor to resume.
+- Whether data received before the error requires idempotency upon replay.
 
-Đừng dùng `onErrorResume` để âm thầm biến mọi lỗi thành một stream rỗng nếu client cần phân biệt dữ liệu đầy đủ với dữ liệu bị thiếu.
+Do not use `onErrorResume` to silently turn every error into an empty stream if the client needs to distinguish complete data from missing data.
 
-## 10. Cancellation khi client ngắt kết nối
+## 10. Cancellation When the Client Disconnects
 
-Khi client đóng kết nối hoặc hủy việc đọc response, server có thể hủy subscription vào publisher nguồn. Pipeline cần tôn trọng cancellation để dừng truy vấn, giải phóng cursor, đóng file và dừng các tác vụ không còn cần thiết.
+When the client closes the connection or stops reading the response, the server can cancel the subscription to the source publisher. The pipeline must respect cancellation to stop queries, release cursors, close files, and halt no-longer-needed work.
 
-Ví dụ, một nguồn đọc dữ liệu lớn nên gắn cleanup vào vòng đời:
+For example, a large data reader should tie cleanup to the lifecycle:
 
 ```java
 Flux<Row> exportRows() {
@@ -267,20 +267,20 @@ Flux<Row> exportRows() {
         .map(this::toRow)
         .all()
         .doFinally(signal ->
-            log.debug("Export kết thúc: {}", signal)
+            log.debug("Export ended: {}", signal)
         );
 }
 ```
 
-`doFinally` quan sát các tín hiệu kết thúc như complete, error hoặc cancel. Nếu dùng API tài nguyên thủ công, hãy bảo đảm tài nguyên được đóng khi subscription bị hủy; ưu tiên các abstraction reactive có quản lý vòng đời như publisher từ driver hoặc `usingWhen` khi phù hợp.
+`doFinally` observes terminal signals such as complete, error, or cancel. If using manual resource APIs, ensure resources are closed when the subscription is cancelled; prefer lifecycle-managed reactive abstractions such as driver publishers or `usingWhen` when appropriate.
 
-Không phải mọi I/O bên dưới đều có thể dừng tức thì. Một tác vụ blocking đang chạy có thể không phản hồi cancellation ngay. Vì vậy, ngoài việc truyền cancellation, hãy đặt timeout và dùng client/driver có hỗ trợ hủy tác vụ.
+Not all underlying I/O can stop instantaneously. An in-progress blocking operation may not respond to cancellation immediately. Therefore, in addition to propagating cancellation, set timeouts and use clients/drivers that support task cancellation.
 
-## 11. Kiểm thử response streaming bằng WebTestClient
+## 11. Testing Streaming Responses with WebTestClient
 
-Khi kiểm thử response dạng stream, tránh `expectBodyList` nếu mục tiêu là xác nhận dữ liệu đến từng phần tử. Phương thức đó gom body thành danh sách và kiểm tra một kết quả đã aggregate.
+When testing streaming responses, avoid `expectBodyList` if the goal is to verify that data arrives element by element. That method collects the body into a list and asserts on an aggregated result.
 
-Có thể lấy response body dưới dạng `Flux` bằng `returnResult`:
+You can obtain the response body as a `Flux` using `returnResult`:
 
 ```java
 FluxExchangeResult<OrderEvent> result =
@@ -300,50 +300,50 @@ StepVerifier.create(result.getResponseBody())
     .verify();
 ```
 
-Test này kiểm tra response có đúng status, media type và body publisher phát các phần tử mong đợi. `thenCancel()` mô phỏng subscriber ngừng nhận sau hai phần tử; với nguồn có thể quan sát cancellation, hãy xác nhận tài nguyên upstream được giải phóng.
+This test checks that the response has the expected status, media type, and body publisher emitting the expected elements. `thenCancel()` simulates a subscriber stopping consumption after two elements; with a cancellation-observable source, verify that upstream resources are released.
 
-Có thể kiểm tra lỗi do vượt giới hạn buffer bằng một test integration cấu hình codec với ngưỡng nhỏ rồi gửi payload lớn hơn ngưỡng. Hãy xác định rõ test đang kiểm tra request decoding hay response encoding, vì cấu hình và đường codec được kích hoạt có thể khác nhau.
+You can test buffer-limit errors with an integration test configuring the codec with a small threshold and sending a payload larger than that threshold. Be clear about whether the test exercises request decoding or response encoding, as the configuration and codec paths triggered may differ.
 
-Với SSE, kiểm tra `text/event-stream`, event ID, event name và dữ liệu. Nếu yêu cầu là độ trễ giữa các sự kiện, cần kiểm tra thời điểm nhận từng sự kiện bằng cơ chế thời gian phù hợp; chỉ kiểm tra danh sách cuối cùng không chứng minh response được flush theo thời gian.
+For SSE, check `text/event-stream`, event IDs, event names, and data. If inter-event latency is a requirement, test arrival timing of each event using appropriate timing mechanisms; checking only a final list does not prove responses are flushed over time.
 
-## 12. Quy trình thiết kế và chẩn đoán
+## 12. Design and Diagnostic Workflow
 
-Khi một endpoint trả dữ liệu lớn hoặc liên tục, hãy thực hiện theo thứ tự:
+When an endpoint returns large or continuous data, proceed in order:
 
-1. **Xác định hợp đồng response.** Client cần một JSON document, NDJSON record, SSE event hay một định dạng khác?
-2. **Kiểm tra kiểu publisher.** Endpoint trả một giá trị, collection đã gom hay một stream nhiều phần tử?
-3. **Kiểm tra codec và media type.** Encoder có hỗ trợ streaming cho media type đã chọn không? Có aggregation hay không?
-4. **Kiểm tra giới hạn bộ nhớ.** Xác định `maxInMemorySize`, kích thước phần tử và số request đồng thời.
-5. **Kiểm tra các bước aggregate.** Tìm `collectList()`, `reduce`, `join` hoặc thao tác chuyển toàn bộ body thành byte array.
-6. **Quan sát việc flush.** Kiểm tra server, proxy, compression và client có buffer dữ liệu hay không.
-7. **Kiểm tra cancellation và lỗi.** Ngắt client giữa stream, làm nguồn phát lỗi sau vài phần tử và xác nhận cleanup.
-8. **Đo dưới tải.** Theo dõi heap, số buffer, connection, latency phần tử đầu tiên và tốc độ tiêu thụ.
+1. **Define the response contract.** Does the client need one JSON document, NDJSON records, SSE events, or another format?
+2. **Check the publisher type.** Does the endpoint return a single value, a collected list, or a multi-element stream?
+3. **Inspect the codec and media type.** Does the encoder support streaming for the chosen media type? Is there aggregation?
+4. **Check memory limits.** Determine `maxInMemorySize`, element sizes, and concurrent request count.
+5. **Audit aggregation steps.** Look for `collectList()`, `reduce`, `join`, or operations converting the whole body into a byte array.
+6. **Observe flushing.** Check whether the server, proxy, compression, or client buffers data.
+7. **Test cancellation and errors.** Disconnect the client mid-stream, make the source error after a few elements, and verify cleanup.
+8. **Measure under load.** Monitor heap, buffer count, connections, time to first element, and consumption rate.
 
-Các phép đo nên phân biệt thời gian đến phần tử đầu tiên, khoảng cách giữa các phần tử, tổng thời gian hoàn tất và tổng byte. Một endpoint có tổng thời gian nhanh nhưng phần tử đầu tiên đến rất muộn có thể đang buffer toàn bộ response.
+Measurements should distinguish time to first element, inter-element spacing, total completion time, and total bytes. An endpoint with fast total time where the first element arrives very late may be buffering the entire response.
 
-## 13. Những lỗi thường gặp
+## 13. Common Pitfalls
 
-- **Cho rằng `Flux<T>` luôn được gửi streaming.** Hành vi còn phụ thuộc media type và codec.
-- **Dùng `collectList()` cho nguồn lớn hoặc vô hạn.** Toàn bộ phần tử phải được giữ trước khi phát danh sách.
-- **Dùng `application/json` khi client cần xử lý từng record ngay.** Hãy cân nhắc NDJSON hoặc SSE nếu phù hợp với hợp đồng.
-- **Tăng `maxInMemorySize` mà không hiểu nguyên nhân.** Giới hạn cao hơn làm tăng ngân sách bộ nhớ có thể tiêu thụ trên mỗi request.
-- **Coi `maxInMemorySize` là giới hạn tổng response.** Nó giới hạn buffering của codec, không giới hạn toàn bộ byte stream.
-- **Bỏ qua proxy buffering.** Ứng dụng có thể phát từng phần tử nhưng proxy gom lại trước khi gửi đến client.
-- **Cho rằng HTTP status có thể đổi sau khi gửi phần đầu body.** Response đã commit không thể được thay bằng một status/error document mới.
-- **Không xử lý cancellation.** Client rời đi mà nguồn vẫn tiếp tục đọc database hoặc giữ tài nguyên.
-- **Chỉ test bằng body đã aggregate.** Test cần đọc response body dạng Flux nếu muốn xác nhận hành vi streaming.
+- **Assuming `Flux<T>` is always sent streaming.** Behavior also depends on media type and codec.
+- **Using `collectList()` on large or unbounded sources.** All elements must be retained before emitting the list.
+- **Using `application/json` when clients need to process each record immediately.** Consider NDJSON or SSE if compatible with the contract.
+- **Increasing `maxInMemorySize` without understanding the cause.** A higher limit increases the memory budget each request can consume.
+- **Treating `maxInMemorySize` as a total response limit.** It bounds codec buffering, not the entire byte stream.
+- **Ignoring proxy buffering.** The application may emit element by element while a proxy buffers before forwarding to the client.
+- **Assuming HTTP status can be changed after sending part of the body.** A committed response cannot be replaced with a new status/error document.
+- **Failing to handle cancellation.** The client leaves while the source keeps reading the database or holding resources.
+- **Testing only with aggregated bodies.** Tests need to read the response body as a Flux to verify streaming behavior.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Một API xuất dữ liệu đơn hàng có thể trả hàng trăm nghìn bản ghi. Hiện tại controller gọi `collectList()`, trả `application/json`, và đôi lúc gặp `DataBufferLimitException` khi có nhiều request đồng thời.
+An order-export API can return hundreds of thousands of records. Currently the controller calls `collectList()`, returns `application/json`, and occasionally fails with `DataBufferLimitException` under high concurrency.
 
-Hãy thiết kế lại endpoint theo hai hợp đồng:
+Redesign the endpoint under two contracts:
 
-1. Một endpoint snapshot hữu hạn trả JSON array có giới hạn kích thước và có phân trang.
-2. Một endpoint export trả NDJSON để client xử lý từng bản ghi khi nhận được.
+1. A bounded snapshot endpoint returning a size-limited, paginated JSON array.
+2. An export endpoint returning NDJSON so clients process each record as it arrives.
 
-Với mỗi endpoint, hãy giải thích media type, kiểu publisher, thời điểm bắt đầu gửi, hành vi khi nguồn lỗi giữa chừng và cách client phát hiện dữ liệu không đầy đủ. Cấu hình `maxInMemorySize` theo ngân sách hợp lý; không dùng việc tăng giới hạn như cách duy nhất để xử lý một tập dữ liệu không giới hạn.
+For each endpoint, explain the media type, publisher type, when sending begins, behavior when the source errors mid-way, and how clients detect incomplete data. Configure `maxInMemorySize` according to a reasonable budget; do not rely solely on raising the limit to handle an unbounded dataset.
 
-Tiếp theo, viết test bằng `WebTestClient` để xác nhận content type, thứ tự bản ghi, cancellation sau một vài phần tử và trường hợp buffer vượt giới hạn. Thử chạy qua proxy hoặc môi trường gần production để xác định liệu dữ liệu có được flush đến client theo từng phần hay bị buffer ở tầng trung gian.
+Next, write tests with `WebTestClient` verifying content type, record ordering, cancellation after a few elements, and exceeding the buffer limit. Run through a proxy or production-like environment to check whether data is flushed incrementally to the client or buffered at an intermediate layer.
 
-Một response reactive tốt cần có hợp đồng định dạng rõ ràng, cách truyền dữ liệu phù hợp với kích thước và tốc độ nguồn, giới hạn bộ nhớ có chủ đích và hành vi xác định khi client chậm, hủy kết nối hoặc nguồn phát lỗi.
+A sound reactive response requires an explicit format contract, data delivery suited to source size and rate, intentional memory limits, and deterministic behavior when clients are slow, disconnect, or the source errors.

@@ -1,44 +1,44 @@
-# Tạo Maven Wrapper bằng `wrapper:wrapper` và quản lý các tệp được sinh
+# Generating Maven Wrapper with `wrapper:wrapper` and Managing Generated Files
 
-## 1. Vì sao dự án Maven cần Wrapper?
+## 1. Why Does a Maven Project Need a Wrapper?
 
-**Maven Wrapper** là bộ script và cấu hình đặt ngay trong repository để mọi người chạy dự án bằng phiên bản Apache Maven đã chọn, kể cả khi máy chưa cài Maven toàn cục. Thay vì yêu cầu tất cả lập trình viên cài cùng một bản Maven rồi chạy `mvn clean verify`, dự án cung cấp `./mvnw clean verify` (Linux/macOS) hoặc `.\mvnw.cmd clean verify` (Windows). Lần chạy đầu, Wrapper có thể tải bản phân phối Maven theo cấu hình; những lần sau thường tái sử dụng bản đã tải.
+**Maven Wrapper** is a set of scripts and configuration placed directly in the repository so everyone runs the project with the chosen Apache Maven version, even if Maven is not installed globally on a machine. Rather than requiring every developer to install the same Maven version and run `mvn clean verify`, the project provides `./mvnw clean verify` (Linux/macOS) or `.\mvnw.cmd clean verify` (Windows). On the first run, the Wrapper may download the configured Maven distribution; subsequent runs typically reuse the downloaded distribution.
 
-Cần phân biệt ba thành phần:
-- **Maven Wrapper Plugin** cung cấp goal `wrapper:wrapper` để **tạo hoặc cập nhật tệp Wrapper** trong cây nguồn dự án.
-- **Wrapper scripts** (`mvnw`, `mvnw.cmd`) là lệnh mà thành viên và CI chạy hằng ngày.
-- **Maven distribution** là bộ thực thi Maven thật được Wrapper tải/chạy theo `distributionUrl`; ở một số kiểu Wrapper còn có `maven-wrapper.jar` làm chương trình khởi động.
+Three components should be distinguished:
+- **Maven Wrapper Plugin** provides the `wrapper:wrapper` goal to **generate or update Wrapper files** in the project source tree.
+- **Wrapper scripts** (`mvnw`, `mvnw.cmd`) are the commands team members and CI run day to day.
+- **Maven distribution** is the actual Maven executable downloaded/run by the Wrapper via `distributionUrl`; in some Wrapper types there is also `maven-wrapper.jar` as a bootstrap launcher.
 
-Wrapper cố định **phiên bản Maven**, không tự cài JDK và không thay thế `pom.xml`, cấu hình dependency hay plugin build. Máy vẫn cần Java/JDK thích hợp với dự án; lần tải đầu cần mạng hoặc kho phân phối nội bộ có thể truy cập.
+The Wrapper pins **the Maven version**; it does not install a JDK and does not replace `pom.xml`, dependency configuration, or build plugins. Machines still need a suitable Java/JDK for the project; the initial download requires network connectivity or an accessible internal distribution repository.
 
-## 2. Tạo Wrapper lần đầu với `wrapper:wrapper`
+## 2. Generating the Wrapper for the First Time with `wrapper:wrapper`
 
-Mở terminal **tại thư mục gốc của dự án**, nơi đặt `pom.xml` (với dự án đa module, dùng thư mục chứa POM tổng). Ở bước khởi tạo này cần có sẵn một lệnh `mvn` chạy được để thực thi plugin:
+Open a terminal **at the project root directory**, where `pom.xml` is located (for a multi-module project, use the directory containing the root POM). At this initialization step, a working `mvn` command must already be available to execute the plugin:
 
 ```bash
 mvn -version
 mvn wrapper:wrapper
 ```
 
-Goal `wrapper:wrapper` là goal của `org.apache.maven.plugins:maven-wrapper-plugin`. Nó sinh script và tệp cấu hình ngay trong thư mục dự án. Nếu không chỉ rõ phiên bản Maven cần dùng, plugin mặc định chọn phiên bản Maven của tiến trình `mvn` đang chạy. Để dự án có phiên bản đã thống nhất, hãy chỉ định rõ:
+The `wrapper:wrapper` goal belongs to `org.apache.maven.plugins:maven-wrapper-plugin`. It generates scripts and configuration files right in the project directory. If no Maven version is specified, the plugin defaults to the Maven version of the `mvn` process running it. To give the project an agreed-upon version, specify it explicitly:
 
 ```bash
 mvn wrapper:wrapper -Dmaven=3.9.9 -Dtype=only-script
 ```
 
-`3.9.9` ở đây là **phiên bản minh họa**; chọn một bản Maven phát hành chính thức đã được dự án kiểm thử. `-Dmaven` đặt phiên bản Maven chạy lúc build; `-Dtype` quyết định cách Wrapper khởi động và những tệp được sinh.
+`3.9.9` here is an **illustrative version**; choose an official Maven release already tested by the project. `-Dmaven` sets the Maven version executed at build time; `-Dtype` determines how the Wrapper bootstraps and which files are generated.
 
-Khi cần khóa cả phiên bản **plugin tạo Wrapper** để thao tác tái tạo có thể kiểm soát, dùng tên plugin đầy đủ, ví dụ:
+When you also want to lock the version of the **Wrapper generator plugin** so regeneration is controlled, use the full plugin coordinates, for example:
 
 ```bash
 mvn org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper -Dmaven=3.9.9 -Dtype=only-script
 ```
 
-Tên plugin đầy đủ cũng hữu ích nếu Maven không phân giải được tiền tố goal `wrapper`. Lệnh trên chỉ để khởi tạo/cập nhật Wrapper: từ đó về sau, người sử dụng dự án thường chạy `mvnw`, không cần chạy lại `wrapper:wrapper` mỗi lần build.
+Full plugin coordinates are also helpful if Maven cannot resolve the `wrapper` goal prefix. The command above is solely for initializing/updating the Wrapper: from then on, project users normally run `mvnw`, without re-running `wrapper:wrapper` on every build.
 
-## 3. Những tệp sinh ra và vai trò của từng tệp
+## 3. Generated Files and the Role of Each
 
-Với kiểu **`only-script`** (mặc định khi tạo mới bằng Maven Wrapper Plugin từ 3.2.0 trở lên), cấu trúc cơ bản là:
+With the **`only-script`** type (default when newly generated with Maven Wrapper Plugin 3.2.0 or later), the basic structure is:
 
 ```text
 project-root/
@@ -50,18 +50,18 @@ project-root/
         └── maven-wrapper.properties
 ```
 
-| Tệp | Vai trò | Có đưa vào Git? |
+| File | Role | Commit to Git? |
 | --- | --- | --- |
-| `mvnw` | Shell script dành cho Linux/macOS và môi trường POSIX; tải/chạy phiên bản Maven được cấu hình. | Có |
-| `mvnw.cmd` | Batch script dành cho Windows; tương đương `mvnw`. | Có |
-| `.mvn/wrapper/maven-wrapper.properties` | Chỉ định phiên bản/URL bản phân phối Maven, loại Wrapper và các tùy chọn hỗ trợ. | Có |
-| `.mvn/wrapper/maven-wrapper.jar` | Chương trình khởi động bằng Java, **được kèm sẵn khi `-Dtype=bin`**; không có ở `only-script`. | Có, **nếu** chọn `bin` |
-| `.mvn/wrapper/MavenWrapperDownloader.java` | Mã nguồn hỗ trợ tải Wrapper JAR ở kiểu `source`. | Có, **nếu** được sinh |
-| `mvnwDebug`, `mvnwDebug.cmd` | Script chạy Maven ở chế độ debug; chỉ xuất hiện khi yêu cầu sinh debug script, ví dụ `-DincludeDebug=true`. | Có, nếu dùng |
+| `mvnw` | Shell script for Linux/macOS and POSIX environments; downloads/runs the configured Maven version. | Yes |
+| `mvnw.cmd` | Batch script for Windows; equivalent to `mvnw`. | Yes |
+| `.mvn/wrapper/maven-wrapper.properties` | Specifies the Maven distribution version/URL, Wrapper type, and supporting options. | Yes |
+| `.mvn/wrapper/maven-wrapper.jar` | Java-based bootstrap launcher, **included when `-Dtype=bin`**; absent in `only-script`. | Yes, **if** `bin` is chosen |
+| `.mvn/wrapper/MavenWrapperDownloader.java` | Source code helper to download the Wrapper JAR in `source` type. | Yes, **if** generated |
+| `mvnwDebug`, `mvnwDebug.cmd` | Scripts to run Maven in debug mode; appear only when debug scripts are requested, e.g. `-DincludeDebug=true`. | Yes, if used |
 
-Đừng nhầm `.mvn/wrapper/` với `.m2/`: thư mục `.mvn/wrapper/` nằm trong **repository** để chia sẻ cách chạy build; Maven được Wrapper tải về thường nằm dưới thư mục người dùng `~/.m2/wrapper/dists/`; dependency tải về thường nằm dưới `~/.m2/repository/`. Hai vùng cache người dùng không cần commit.
+Do not confuse `.mvn/wrapper/` with `.m2/`: `.mvn/wrapper/` lives inside the **repository** to share how builds launch; Maven downloaded by the Wrapper usually lives under the user directory `~/.m2/wrapper/dists/`; downloaded dependencies usually live under `~/.m2/repository/`. Those two user cache areas should not be committed.
 
-Ví dụ nội dung `.mvn/wrapper/maven-wrapper.properties` khi sinh bằng plugin 3.3.4, Maven 3.9.9 và kiểu `only-script`:
+Example content of `.mvn/wrapper/maven-wrapper.properties` when generated by plugin 3.3.4, Maven 3.9.9, and type `only-script`:
 
 ```properties
 wrapperVersion=3.3.4
@@ -69,36 +69,36 @@ distributionType=only-script
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
 ```
 
-Đây là ví dụ cấu hình, không phải mẫu cố định cho mọi phiên bản plugin. `distributionUrl` quyết định bản phân phối thực sự được tải; `wrapperVersion` mô tả phiên bản Wrapper; `distributionType` mô tả cách khởi động. Ở các kiểu cần Wrapper JAR, tệp properties còn có thể chứa `wrapperUrl`; thuộc tính kiểm tra toàn vẹn có thể được thêm như `distributionSha256Sum` và `wrapperSha256Sum` theo trường hợp sử dụng.
+This is a configuration example, not a fixed template for every plugin version. `distributionUrl` determines which distribution is actually downloaded; `wrapperVersion` describes the Wrapper version; `distributionType` describes the bootstrap method. In types that require a Wrapper JAR, the properties file may also contain `wrapperUrl`; integrity verification properties such as `distributionSha256Sum` and `wrapperSha256Sum` can be added as needed.
 
-**Lưu ý:** Không tự xóa `mvnw` hoặc `maven-wrapper.properties` chỉ vì máy mình đã cài Maven; thiếu một trong các tệp cốt lõi có thể khiến đồng đội và CI không khởi động được build.
+**Note:** Do not delete `mvnw` or `maven-wrapper.properties` just because Maven is already installed on your machine; missing any core file can prevent teammates and CI from starting builds.
 
-## 4. Bốn kiểu phân phối Wrapper và cách chọn
+## 4. Four Wrapper Distribution Types and How to Choose
 
-Apache Maven Wrapper Plugin hỗ trợ bốn giá trị `-Dtype`:
+Apache Maven Wrapper Plugin supports four `-Dtype` values:
 
-| Kiểu | Tệp/chiến lược chính | Khi nào nên cân nhắc |
+| Type | Main files / strategy | When to consider |
 | --- | --- | --- |
-| `only-script` | Chỉ cần hai script và properties; script tải **Maven distribution trực tiếp**, không dùng `maven-wrapper.jar` hoặc `MavenWrapperDownloader.java`. Trên Unix dùng `curl`/`wget`; Windows dùng PowerShell. | Mặc định phù hợp đa số dự án, không cần commit JAR bootstrap. |
-| `script` | Script có cơ chế **tải Wrapper JAR khi cần**, rồi JAR tải/chạy Maven. | Muốn dùng bootstrap bằng JAR nhưng không lưu nhị phân JAR trong Git. |
-| `bin` | Kèm sẵn `.mvn/wrapper/maven-wrapper.jar` trong repository. | Muốn tránh tải thêm Wrapper JAR khi bootstrap; phải quản lý nhị phân đã commit. |
-| `source` | Thêm `.mvn/wrapper/MavenWrapperDownloader.java` để hỗ trợ biên dịch mã tải Wrapper JAR khi cần. | Môi trường muốn lưu mã nguồn bootstrap hoặc cần cơ chế tải thay thế. |
+| `only-script` | Requires only the two scripts and properties; scripts download the **Maven distribution directly**, without `maven-wrapper.jar` or `MavenWrapperDownloader.java`. On Unix uses `curl`/`wget`; on Windows uses PowerShell. | Suitable default for most projects, avoiding committing a bootstrap JAR. |
+| `script` | Scripts include logic to **download the Wrapper JAR when needed**, and the JAR downloads/runs Maven. | Want JAR-based bootstrapping without storing the JAR binary in Git. |
+| `bin` | Bundles `.mvn/wrapper/maven-wrapper.jar` in the repository. | Want to avoid an extra Wrapper JAR download at bootstrap; must manage a committed binary. |
+| `source` | Adds `.mvn/wrapper/MavenWrapperDownloader.java` to support compiling downloader code for the Wrapper JAR when needed. | Environments wanting bootstrap source code stored or needing the fallback download mechanism. |
 
-Ví dụ thay đổi kiểu:
+Example changing type:
 
 ```bash
 mvn wrapper:wrapper -Dmaven=3.9.9 -Dtype=bin
 ```
 
-**Không nên mặc định cho rằng mọi dự án phải có `maven-wrapper.jar`.** Với `only-script`, không có JAR là hành vi bình thường; với `bin`, thiếu JAR sau khi checkout có thể là lỗi bỏ sót tệp khi commit hoặc do quy tắc `.gitignore`. Việc dùng `bin` cũng không có nghĩa Maven distribution đã được đóng gói: bản phân phối Maven vẫn có thể phải tải trong lần chạy đầu.
+**Do not assume every project must have `maven-wrapper.jar`.** With `only-script`, not having a JAR is normal behavior; with `bin`, a missing JAR after checkout may indicate an omitted file during commit or `.gitignore` rules. Using `bin` also does not mean the Maven distribution is bundled: the Maven distribution may still need to be downloaded on the first run.
 
-Khi chạy lại `wrapper:wrapper` trên dự án đã có `maven-wrapper.properties`, plugin đọc `distributionType` hiện hữu để **giữ kiểu cũ** nếu không truyền `-Dtype`. Truyền `-Dtype` rõ ràng khi chủ động chuyển kiểu.
+When re-running `wrapper:wrapper` on a project that already has `maven-wrapper.properties`, the plugin reads the existing `distributionType` to **preserve the previous type** if `-Dtype` is omitted. Pass `-Dtype` explicitly when intentionally switching types.
 
-## 5. Chạy và xác minh Wrapper đã sinh
+## 5. Running and Verifying the Generated Wrapper
 
-Sau khi sinh tệp, dùng lệnh phù hợp hệ điều hành, từ thư mục gốc dự án:
+After generating files, run the OS-appropriate command from the project root directory:
 
-**Linux/macOS hoặc shell tương thích POSIX:**
+**Linux/macOS or POSIX-compatible shell:**
 
 ```bash
 ./mvnw -version
@@ -112,13 +112,13 @@ Sau khi sinh tệp, dùng lệnh phù hợp hệ điều hành, từ thư mục 
 .\mvnw.cmd -B -ntp clean verify
 ```
 
-`-version` cho biết phiên bản Maven thực sự được chạy và thông tin Java, nhờ đó kiểm tra cấu hình trước khi build. `-B` bật chế độ batch thích hợp cho CI; `-ntp` tắt thông tin tiến độ tải xuống để log gọn hơn. `clean verify` là một ví dụ vòng đời Maven thông dụng, vẫn do `pom.xml` và plugin của dự án quyết định việc cần làm. Không khẳng định build `verify` luôn thành công: kết quả còn phụ thuộc mã nguồn, test, JDK và dependency.
+`-version` displays the Maven version actually executed and Java information, allowing you to verify setup before building. `-B` enables batch mode suited for CI; `-ntp` disables download transfer progress output for cleaner logs. `clean verify` is a common Maven lifecycle example, still governed by the project's `pom.xml` and plugins. Do not assume `verify` always succeeds: outcome also depends on source code, tests, JDK, and dependencies.
 
-Ở lần đầu, Wrapper kiểm tra bản Maven đã cấu hình, tải và giải nén nếu chưa có trong cache. Các lần tiếp theo thường dùng lại bản đã có. Khi ghi hướng dẫn chạy dự án vào `README.md`, ưu tiên cặp lệnh `./mvnw ...` và `.\mvnw.cmd ...`; CI cũng nên dùng Wrapper thay cho `mvn` cài sẵn nếu muốn cùng phiên bản Maven với máy lập trình.
+On the first run, the Wrapper checks the configured Maven distribution, downloading and extracting it if not yet cached. Subsequent runs normally reuse the cached distribution. When documenting run instructions in `README.md`, prefer the pair `./mvnw ...` and `.\mvnw.cmd ...`; CI should likewise use the Wrapper instead of pre-installed `mvn` to match developer machines.
 
-## 6. Quản lý tệp sinh ra trong Git
+## 6. Managing Generated Files in Git
 
-**Nguyên tắc:** Các tệp giúp tái lập cách khởi động build thuộc về mã nguồn và cần được kiểm soát phiên bản. Sau khi sinh:
+**Principle:** Files needed to reproduce build startup belong with source code and should be under version control. After generation:
 
 ```bash
 git status --short
@@ -126,71 +126,71 @@ git add mvnw mvnw.cmd .mvn/wrapper/maven-wrapper.properties
 git diff --cached --stat
 ```
 
-Kiểm tra diff trước khi commit, nhất là `distributionUrl`, `distributionType`, `wrapperVersion` và quyền thực thi của `mvnw`. Trên Linux/macOS, nếu script chưa có quyền chạy:
+Inspect the diff before committing, especially `distributionUrl`, `distributionType`, `wrapperVersion`, and `mvnw` execute permissions. On Linux/macOS, if the script does not yet have execute permission:
 
 ```bash
 chmod +x mvnw
 git add --chmod=+x mvnw
 ```
 
-Khi dùng `-Dtype=bin`, phải thêm `.mvn/wrapper/maven-wrapper.jar` vào Git sau khi kiểm tra nguồn gốc và chính sách của dự án. Khi dùng `source`, thêm `MavenWrapperDownloader.java` nếu tệp được sinh. Nếu `.gitignore` có quy tắc loại `*.jar` hoặc `.mvn/`, cần điều chỉnh ngoại lệ **đúng phạm vi** để không vô tình loại tệp Wrapper cần thiết; tránh gỡ bỏ toàn bộ quy tắc ignore của dự án. Không commit cache `.m2/wrapper/dists/`, `.m2/repository/`, thư mục `target/` hoặc tài khoản/secret cấu hình tải.
+When using `-Dtype=bin`, add `.mvn/wrapper/maven-wrapper.jar` to Git after verifying provenance and project policy. When using `source`, add `MavenWrapperDownloader.java` if generated. If `.gitignore` contains rules ignoring `*.jar` or `.mvn/`, adjust **scoped** exceptions so required Wrapper files are not accidentally excluded; avoid removing the project's ignore rules wholesale. Do not commit `.m2/wrapper/dists/`, `.m2/repository/`, `target/`, or download credentials/secrets.
 
-Trong dự án đa module, nên đặt một bộ Wrapper ở **gốc dự án** cạnh POM tổng và dùng bộ đó cho toàn reactor; không cần sinh bộ script lặp lại trong từng module con. Nếu repository chứa nhiều dự án Maven độc lập, mỗi gốc dự án có thể có Wrapper riêng theo quy ước đã thống nhất.
+In a multi-module project, place one Wrapper at the **project root** next to the parent/aggregator POM and use it for the entire reactor; there is no need to duplicate scripts inside each submodule. If a repository contains multiple independent Maven projects, each project root may have its own Wrapper according to agreed conventions.
 
-## 7. Nâng cấp Maven và bảo trì Wrapper
+## 7. Upgrading Maven and Maintaining the Wrapper
 
-Có hai thay đổi khác nhau cần quản lý:
+There are two distinct changes to manage:
 
-1. **Nâng phiên bản Maven chạy build:** chạy lại goal với `-Dmaven` là lựa chọn dễ kiểm soát, hoặc sửa `distributionUrl` sang bản Maven chính thức mong muốn. Ví dụ:
+1. **Upgrading the Maven version running builds:** re-running the goal with `-Dmaven` is a controllable option, or edit `distributionUrl` to the desired official Maven release. For example:
    
    ```bash
    mvn wrapper:wrapper -Dmaven=3.9.11
    ```
    
-   Lệnh này minh họa nâng Maven từ 3.9.9 lên 3.9.11; phiên bản thực tế phải phù hợp Java, plugin và CI của dự án. Kiểm tra lại properties rồi chạy `./mvnw -version` và `./mvnw -B -ntp clean verify`.
-2. **Nâng phiên bản Wrapper/plugin tạo Wrapper:** chạy goal với phiên bản plugin được phê duyệt, kiểm tra các script/tệp JAR/properties mới và thử trên hệ điều hành được hỗ trợ.
+   This illustrates upgrading Maven from 3.9.9 to 3.9.11; the actual version must match the project's Java, plugins, and CI. Re-check properties, then run `./mvnw -version` and `./mvnw -B -ntp clean verify`.
+2. **Upgrading the Wrapper / Wrapper generator plugin version:** run the goal with an approved plugin version, inspect updated scripts/JAR/properties, and test across supported operating systems.
 
-**Cẩn thận khi tái sinh:** `wrapper:wrapper` có thể thay thế nội dung `maven-wrapper.properties` bằng cấu hình được sinh từ các tham số hiện tại. Nếu trước đó đã dùng URL mirror nội bộ, checksum hoặc tùy chọn tùy chỉnh, phải đối chiếu diff và bảo toàn/cấp lại các giá trị cần thiết. Chỉ cập nhật một nhóm thay đổi có chủ đích, kiểm tra trên CI rồi commit cả script lẫn properties tương ứng; tránh sửa tay từng phần của script được sinh mà không kiểm thử.
+**Be careful when regenerating:** `wrapper:wrapper` can overwrite `maven-wrapper.properties` with configuration generated from the current parameters. If an internal mirror URL, checksums, or custom options were previously configured, inspect the diff and preserve/re-apply needed values. Make deliberate, scoped updates, verify in CI, and commit both scripts and matching properties together; avoid hand-patching parts of generated scripts without testing.
 
-Muốn thay đổi loại Wrapper từ `only-script` sang `bin` (hoặc ngược lại), dùng `-Dtype=...` và kiểm tra danh sách tệp thêm/xóa trong Git. Đừng chỉ sửa dòng `distributionType` mà giữ nguyên tập tệp không tương ứng.
+To switch Wrapper type from `only-script` to `bin` (or vice versa), pass `-Dtype=...` and inspect added/deleted files in Git. Do not edit only the `distributionType` line while leaving an inconsistent set of files.
 
-## 8. An toàn, mạng và tính tái lập
+## 8. Security, Networking, and Reproducibility
 
-- **Nguồn tải:** Chỉ dùng `distributionUrl` từ nguồn tin cậy hoặc repository manager do tổ chức quản lý, ưu tiên HTTPS. Với mạng nội bộ, cấu hình URL/mirror phù hợp ngay khi sinh Wrapper; kiểm thử trên máy sạch hoặc runner CI chưa có cache.
-- **Kiểm tra toàn vẹn:** Maven Wrapper hỗ trợ `distributionSha256Sum` cho tệp phân phối Maven và `wrapperSha256Sum` cho Wrapper JAR ở các kiểu có JAR. Lấy checksum SHA-256 thật từ nguồn được xác thực và so khớp chính xác; không tự điền chuỗi hash đoán. Sau khi tái sinh, xác minh các trường checksum vẫn còn.
-- **Bí mật đăng nhập:** Không commit mật khẩu hoặc token trong URL, POM hay script. Nếu kho phân phối cần xác thực, dùng cơ chế secret của môi trường (ví dụ biến môi trường `MVNW_USERNAME`, `MVNW_PASSWORD` khi phù hợp) và chính sách bảo mật của tổ chức.
-- **Reproducibility có giới hạn:** Wrapper thống nhất phiên bản **Maven**, không tự cố định mọi thứ. Phiên bản JDK, plugin/dependency, repository và môi trường chạy vẫn cần được quản lý riêng.
-- **Cache và offline:** Build đầu tiên thường cần tải Maven; chạy offline sẽ thất bại nếu chưa có bản phân phối hoặc dependency trong cache. Đừng nhầm lỗi mạng khi tải Maven với lỗi giải quyết dependency của chính Maven.
-- **Không trộn đường chạy:** Nếu máy phát triển chạy `./mvnw` nhưng CI chạy `mvn` cài sẵn, hai môi trường có thể dùng Maven khác phiên bản dù cùng checkout một commit.
+- **Download source:** Use `distributionUrl` only from trusted sources or organization-managed repository managers, preferring HTTPS. On internal networks, configure the appropriate URL/mirror when generating the Wrapper; test on a clean machine or CI runner with an empty cache.
+- **Integrity checks:** Maven Wrapper supports `distributionSha256Sum` for the Maven distribution archive and `wrapperSha256Sum` for the Wrapper JAR in JAR-based types. Obtain real SHA-256 checksums from a verified source and match them accurately; never invent guessed hashes. After regeneration, verify checksum fields are still present.
+- **Login secrets:** Do not commit passwords or tokens in URLs, POMs, or scripts. If the distribution repository requires authentication, use environment secret mechanisms (for example `MVNW_USERNAME`, `MVNW_PASSWORD` where applicable) and organizational security policies.
+- **Limits of reproducibility:** The Wrapper standardizes the **Maven** version, not everything automatically. JDK version, plugins/dependencies, repositories, and runtime environment must still be managed separately.
+- **Cache and offline:** The first build usually needs to download Maven; offline runs fail if the distribution or dependencies are not cached. Do not confuse network errors downloading Maven with Maven dependency resolution errors.
+- **Do not mix execution paths:** If developer machines run `./mvnw` while CI runs a pre-installed `mvn`, the two environments may use different Maven versions even on the same commit.
 
-## 9. Lỗi thường gặp và cách khoanh vùng
+## 9. Common Errors and Fault Isolation
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Causes worth checking | How to handle |
 | --- | --- | --- |
-| `mvn: command not found` khi khởi tạo | Chưa có Maven toàn cục để chạy plugin lần đầu. | Cài/chuẩn bị Maven cho người khởi tạo, chạy `mvn wrapper:wrapper`; sau khi commit Wrapper, người dùng khác chạy `mvnw`. |
-| `./mvnw: Permission denied` trên Unix | Bit thực thi của script chưa được lưu/khôi phục đúng. | Cấp quyền `chmod +x mvnw`, lưu bit thực thi vào Git và xác minh lại. |
-| `mvnw` không được tìm thấy | Đang ở sai thư mục, gọi thiếu `./` hoặc chọn script khác hệ điều hành. | Chạy từ gốc dự án: `./mvnw` trên Unix, `.\mvnw.cmd` trên Windows PowerShell. |
-| Không tải được Maven/SSL/proxy timeout | `distributionUrl`, DNS, proxy, firewall, chứng chỉ TLS hoặc xác thực repository. | Kiểm tra URL và mạng; dùng mirror tin cậy và thông tin đăng nhập qua secret nếu cần. |
-| Không có `maven-wrapper.jar` | Dự án dùng `only-script` hoặc kiểu khác không kèm sẵn JAR. | Đọc `distributionType`; chỉ yêu cầu JAR trong Git nếu chọn `bin`. |
-| CI chạy sai Maven | CI gọi `mvn` hệ thống hoặc chạy script ở sai gốc. | Dùng Wrapper đã commit và xác minh phiên bản bằng `./mvnw -version`. |
-| Sau khi sinh lại bị mất cấu hình mirror/checksum | Plugin tạo lại `maven-wrapper.properties` từ tham số đang dùng. | Xem diff, khôi phục đúng giá trị mong muốn, kiểm tra bản tải và build trước commit. |
-| `No plugin found for prefix 'wrapper'` | Không phân giải được plugin prefix/repository hoặc cấu hình plugin. | Kiểm tra repository/plugin, thử tọa độ plugin đầy đủ như ví dụ ở mục 2. |
+| `mvn: command not found` during initialization | No global Maven available to run the plugin initially. | Install/prepare Maven for the initializer, run `mvn wrapper:wrapper`; once committed, others run `mvnw`. |
+| `./mvnw: Permission denied` on Unix | The script's executable bit was not saved/restored properly. | Apply `chmod +x mvnw`, store the executable bit in Git, and re-verify. |
+| `mvnw` not found | In the wrong directory, missing `./`, or calling the script for the wrong OS. | Run from project root: `./mvnw` on Unix, `.\mvnw.cmd` in Windows PowerShell. |
+| Cannot download Maven / SSL / proxy timeout | `distributionUrl`, DNS, proxy, firewall, TLS certificates, or repository auth. | Check URL and networking; use a trusted mirror and supply credentials via secrets if required. |
+| No `maven-wrapper.jar` | Project uses `only-script` or another type that does not bundle a JAR. | Check `distributionType`; require the JAR in Git only if `bin` is chosen. |
+| CI runs the wrong Maven | CI invokes system `mvn` or runs the script from the wrong root. | Use the committed Wrapper and verify the version with `./mvnw -version`. |
+| Mirror/checksum settings lost after regeneration | The plugin regenerated `maven-wrapper.properties` from the current arguments. | Check diff, restore desired values, and test download and build before committing. |
+| `No plugin found for prefix 'wrapper'` | Unable to resolve plugin prefix/repository or plugin configuration. | Check repositories/plugins; try full plugin coordinates as shown in Section 2. |
 
-## 10. Bài thực hành kiểm tra hoàn chỉnh
+## 10. Complete Verification Lab
 
-Trên một dự án Maven mẫu có `pom.xml`:
-1. Chạy `mvn wrapper:wrapper -Dmaven=3.9.9 -Dtype=only-script` từ gốc.
-2. Xác nhận có `mvnw`, `mvnw.cmd` và `.mvn/wrapper/maven-wrapper.properties`, đồng thời không mặc nhiên tìm `maven-wrapper.jar`.
-3. Đọc `distributionType` và `distributionUrl` để giải thích vì sao Wrapper sẽ chạy đúng Maven được chỉ định.
-4. Chạy `./mvnw -version` trên Unix hoặc `.\mvnw.cmd -version` trên Windows; đối chiếu Maven hiển thị với phiên bản đã chọn.
-5. Chạy `clean verify` bằng Wrapper, xem kết quả thực tế; nếu thất bại thì phân biệt lỗi bootstrap, JDK, dependency và test.
-6. Dùng `git status`/`git diff` xác nhận chỉ các tệp Wrapper dự định được thêm; kiểm tra quyền chạy `mvnw` và commit cùng nhau.
-7. Thử khởi chạy từ một môi trường khác hoặc CI dùng cùng bộ script; xác nhận không phải cài Maven thủ công và kết quả dùng cùng phiên bản Maven.
+On a sample Maven project with `pom.xml`:
+1. Run `mvn wrapper:wrapper -Dmaven=3.9.9 -Dtype=only-script` from the root.
+2. Confirm `mvnw`, `mvnw.cmd`, and `.mvn/wrapper/maven-wrapper.properties` exist, without expecting `maven-wrapper.jar` by default.
+3. Read `distributionType` and `distributionUrl` to explain why the Wrapper will run the specified Maven version.
+4. Run `./mvnw -version` on Unix or `.\mvnw.cmd -version` on Windows; verify the displayed Maven matches the chosen version.
+5. Run `clean verify` via the Wrapper and observe the actual result; if it fails, distinguish bootstrap, JDK, dependency, and test failures.
+6. Use `git status`/`git diff` to confirm only the intended Wrapper files are added; check `mvnw` execute permission and commit them together.
+7. Try running from another environment or CI using the same scripts; confirm manual Maven installation is not required and the same Maven version is used.
 
-**Tiêu chí hoàn thành:** Thành viên mới có thể clone repository, có JDK phù hợp, chạy script Wrapper đúng nền tảng, tự tải/tái sử dụng Maven đã chọn và build theo cùng một cấu hình được quản lý trong Git.
+**Completion criteria:** A new team member can clone the repository, have a suitable JDK, run the OS-appropriate Wrapper script, automatically download/reuse the selected Maven, and build using the unified configuration managed in Git.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Apache Maven Wrapper — cách cài, chạy, đổi Maven, bảo mật](https://maven.apache.org/tools/wrapper/)
+- [Apache Maven Wrapper — installation, running, changing Maven, security](https://maven.apache.org/tools/wrapper/)
 - [Maven Wrapper Plugin — Usage](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/usage.html)
-- [Goal `wrapper:wrapper` và các tham số](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/wrapper-mojo.html)
+- [The `wrapper:wrapper` goal and parameters](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/wrapper-mojo.html)

@@ -1,258 +1,258 @@
-# Rotation, expiry và revoke
+# Rotation, Expiry, and Revocation
 
-Trong chương **Quản lý secret API** của module `SECURITY_API_SECURITY`, secret phải có vòng đời được quản lý từ lúc tạo, phân phối, sử dụng, xoay vòng đến khi hết hạn hoặc bị thu hồi. Một API key hay client secret không nên tồn tại vô thời hạn chỉ vì ứng dụng vẫn đang chạy. Nếu credential bị lộ, quyền truy cập của nó có thể cho phép gọi API, đọc dữ liệu, ký webhook hoặc giả mạo service trong thời gian dài.
+In the **API Secrets Management** chapter of the `SECURITY_API_SECURITY` module, secrets must have a managed lifecycle from creation, distribution, usage, and rotation through expiration or revocation. An API key or client secret should not exist indefinitely merely because an application is still running. If a credential is exposed, its permissions could allow calling APIs, reading data, signing webhooks, or impersonating services for a long time.
 
-Ba hoạt động có liên quan nhưng không giống nhau:
+Three related but distinct operations exist:
 
-- **Rotation** tạo credential/key mới và chuyển các bên sử dụng sang phiên bản mới, sau đó loại bỏ phiên bản cũ.
-- **Expiry** đặt giới hạn thời gian một credential được phép sử dụng. Khi đến hạn, hệ thống từ chối credential đó theo policy.
-- **Revoke** chủ động vô hiệu hóa credential trước hoặc tại thời điểm cần thiết, thường do nghi ngờ lộ lọt, nhân sự/service thay đổi, quyền không còn phù hợp hoặc cần phản ứng sự cố.
+- **Rotation** creates a new credential/key, transitions consumers to the new version, and then retires the old version.
+- **Expiry** sets a time limit on how long a credential is allowed to be used. Once reached, the system rejects that credential per policy.
+- **Revoke** actively invalidates a credential before or at a required moment, typically due to suspected exposure, personnel/service changes, obsolete permissions, or incident response.
 
-Rotation là hoạt động bảo trì có kế hoạch; expiry là giới hạn vòng đời; revoke là hành động thu hồi quyền sử dụng. Một credential có thể được rotate trước expiry, tự hết hạn mà không rotate, hoặc bị revoke khẩn cấp ngay trong thời hạn hiệu lực.
+Rotation is a planned maintenance activity; expiry is a lifecycle limit; revocation is an action to withdraw usage rights. A credential can be rotated before expiry, expire naturally without rotation, or be revoked urgently while still within its validity window.
 
-## Vì sao secret cần vòng đời rõ ràng?
+## Why Do Secrets Need a Clear Lifecycle?
 
-Secret thường xuất hiện ở nhiều điểm trong hệ thống API:
+Secrets appear at many points in an API system:
 
-- API key dùng để nhận diện client hoặc tích hợp đối tác.
-- OAuth client secret dùng để xác thực confidential client.
-- HMAC secret dùng để ký/xác minh webhook hoặc request nội bộ.
-- Private key dùng để ký JWT, request hoặc chứng thư.
-- Database password, broker credential và credential của service-to-service.
-- TLS client certificate và private key của workload.
-- Refresh token hoặc credential dài hạn được dùng để cấp token mới.
+- API keys used to identify clients or partner integrations.
+- OAuth client secrets used to authenticate confidential clients.
+- HMAC secrets used to sign/verify webhooks or internal requests.
+- Private keys used to sign JWTs, requests, or certificates.
+- Database passwords, broker credentials, and service-to-service credentials.
+- Workload TLS client certificates and private keys.
+- Refresh tokens or long-lived credentials used to issue new tokens.
 
-Nếu credential không được quản lý vòng đời, một secret cũ có thể còn quyền truy cập sau khi owner đã rời dự án, vendor đã ngừng hợp tác hoặc hệ thống đã chuyển sang cơ chế xác thực khác. Việc dùng chung một secret cho nhiều service cũng khiến phạm vi ảnh hưởng của một lần lộ lọt trở nên khó xác định.
+Without credential lifecycle management, an old secret might retain access after an owner leaves a project, a vendor partnership ends, or the system switches authentication mechanisms. Sharing a single secret across multiple services also makes the blast radius of a leak difficult to determine.
 
-Rotation và revoke giúp giảm thời gian credential bị lạm dụng. Expiry giới hạn khoảng thời gian một credential bị quên hoặc bị đánh cắp còn có thể được sử dụng. Tuy nhiên, đặt expiry ngắn mà không có quy trình cấp mới đáng tin cậy có thể gây outage; rotate tự động mà không xác minh consumer đã nhận key mới có thể làm gián đoạn toàn bộ tích hợp.
+Rotation and revocation reduce the window during which a credential can be abused. Expiry limits how long a forgotten or stolen credential remains usable. However, setting a short expiry without a reliable re-issuance process can cause outages; rotating automatically without verifying consumers have received the new key can break entire integrations.
 
-## Phân biệt rotation, expiry và revoke
+## Distinguishing Rotation, Expiry, and Revocation
 
-| Hoạt động | Khi nào dùng | Hành vi chính |
+| Operation | When Used | Primary Behavior |
 |---|---|---|
-| Rotation | Theo lịch, thay đổi định kỳ hoặc sau thay đổi kiến trúc | Tạo phiên bản mới, chuyển consumer, xác minh rồi vô hiệu hóa phiên bản cũ |
-| Expiry | Credential có thời hạn hoặc policy yêu cầu giới hạn tuổi | Từ chối credential khi vượt `expiresAt`, trừ ngoại lệ đã phê duyệt |
-| Revoke | Secret bị lộ, owner không còn tin cậy, cần cắt quyền ngay | Đánh dấu vô hiệu hóa và lan truyền trạng thái tới mọi nơi xác minh |
-| Disable/suspend | Tạm ngừng tích hợp hoặc điều tra | Chặn sử dụng tạm thời; có thể khôi phục sau khi được phê duyệt |
-| Destroy | Kết thúc vòng đời key material | Hủy key theo quy trình; chỉ thực hiện khi không còn phụ thuộc hoặc đã có bản thay thế |
+| Rotation | Scheduled, periodic changes, or after architectural changes | Create new version, transition consumers, verify, then disable old version |
+| Expiry | Credential has a lifetime or policy requires age limits | Reject credential past `expiresAt`, unless an approved exception applies |
+| Revoke | Secret exposed, owner no longer trusted, immediate cutoff needed | Mark invalidated and propagate state to all verification points |
+| Disable/suspend | Temporarily pausing an integration or investigating | Temporarily block usage; can be restored after approval |
+| Destroy | End of key material lifecycle | Destroy key per procedure; perform only when no dependencies remain or replacement is active |
 
-Không được coi việc xóa secret khỏi secret manager là đã revoke credential. Bản sao có thể còn trong cache, process memory, file cấu hình, container cũ, backup hoặc phía đối tác. Tương tự, hết hạn trong metadata không có tác dụng nếu verifier không kiểm tra `expiresAt` hoặc không nhận được trạng thái thu hồi.
+Deleting a secret from a secret manager must not be treated as revoking the credential. Copies may still exist in caches, process memory, configuration files, old containers, backups, or at partners. Similarly, metadata expiration has no effect if verifiers do not check `expiresAt` or receive revocation status.
 
-## Inventory và phân loại secret
+## Secret Inventory and Classification
 
-Không thể rotate hoặc revoke một secret mà không biết nó đang được dùng ở đâu. Hãy duy trì inventory có owner và quan hệ phụ thuộc.
+You cannot rotate or revoke a secret without knowing where it is used. Maintain an inventory with owners and dependencies.
 
-Mỗi mục inventory nên ghi:
+Each inventory entry should record:
 
-- Secret ID hoặc credential ID; không ghi giá trị secret.
-- Loại credential và thuật toán/format liên quan.
-- Service, môi trường, tenant, API hoặc đối tác sử dụng.
-- Owner kỹ thuật và owner nghiệp vụ.
-- Nơi lưu trữ, nguồn cấp và danh tính workload được phép đọc.
-- Phiên bản hiện tại, thời điểm tạo, `expiresAt` và trạng thái.
-- Consumer/verifier cần cập nhật khi rotation.
-- Cơ chế revoke và thời gian lan truyền dự kiến.
-- Ngày rotate gần nhất, lần sử dụng gần nhất và exception đang có hiệu lực.
+- Secret ID or credential ID; never record the secret value.
+- Credential type and associated algorithm/format.
+- Service, environment, tenant, API, or partner using it.
+- Technical owner and business owner.
+- Storage location, issuer source, and workload identities allowed to read it.
+- Current version, creation timestamp, `expiresAt`, and status.
+- Consumers/verifiers needing updates during rotation.
+- Revocation mechanism and expected propagation time.
+- Last rotation date, last used timestamp, and any active exceptions.
 
-Không lưu secret value trong inventory, ticket, spreadsheet, log hoặc tài liệu hướng dẫn. Dùng ID/metadata để tham chiếu tới secret manager có kiểm soát quyền.
+Do not store secret values in inventories, tickets, spreadsheets, logs, or documentation. Use IDs/metadata to reference an access-controlled secret manager.
 
-### Phân loại theo cách xác minh
+### Classification by Verification Method
 
-| Loại secret/key | Bên cần cập nhật khi rotate | Điểm cần chú ý |
+| Secret/Key Type | Parties Needing Updates on Rotation | Key Considerations |
 |---|---|---|
-| API key | Client gửi key và API gateway/backend xác minh | Có thể cần hai key cùng hợp lệ trong cửa sổ chuyển đổi |
-| OAuth client secret | Confidential client và authorization server | Client có thể cần đăng ký secret mới; revoke secret cũ không nhất thiết thu hồi access token đã phát |
-| HMAC webhook secret | Nhà cung cấp gửi và endpoint xác minh | Hai bên phải thống nhất key ID, thời điểm chuyển và thuật toán ký |
-| JWT signing key | Issuer ký bằng private key; API xác minh bằng public key | Công bố public key mới trước khi ký token mới; verifier có thể cache JWKS |
-| mTLS certificate | Client/server và trust store liên quan | Xoay certificate, private key, chain và trust anchor theo kế hoạch |
-| Database/broker credential | Service kết nối và hệ thống đích | Cập nhật connection pool, worker và instance đang chạy; tránh để process cũ tiếp tục dùng credential cũ |
-| Refresh token | Client và authorization server | Thường rotate theo từng lần dùng; phát hiện reuse có thể là tín hiệu token bị đánh cắp |
+| API key | Client sending key and API gateway/backend verifying | Two keys may need to be valid simultaneously during the transition window |
+| OAuth client secret | Confidential client and authorization server | Client may need to register the new secret; revoking the old secret does not necessarily revoke already-issued access tokens |
+| HMAC webhook secret | Sending provider and verifying endpoint | Both sides must agree on key ID, cutover timing, and signing algorithm |
+| JWT signing key | Issuer signs with private key; API verifies with public key | Publish the new public key before signing new tokens; verifiers may cache JWKS |
+| mTLS certificate | Client/server and related trust stores | Rotate certificate, private key, chain, and trust anchors per plan |
+| Database/broker credential | Connecting service and target system | Update connection pools, workers, and running instances; avoid leaving old processes using old credentials |
+| Refresh token | Client and authorization server | Usually rotated on each use; reuse detection can signal token theft |
 
-Một quy trình chung không thể thay thế semantics riêng của từng loại credential. Đặc biệt, thay private key ký JWT khác với thay API key tĩnh: public key cần được phân phối tới verifier trước khi issuer bắt đầu phát token mới.
+One generic process cannot replace the distinct semantics of each credential type. In particular, changing a JWT signing private key differs from changing a static API key: the public key must be distributed to verifiers before the issuer begins issuing new tokens.
 
-## Vòng đời và trạng thái credential
+## Credential Lifecycle and States
 
-Nên quản lý trạng thái rõ ràng thay vì chỉ có một trường `active`:
+States should be managed explicitly rather than using only an `active` boolean field:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Created
-    Created --> Staged: Lưu phiên bản mới
-    Staged --> Active: Đã phân phối và xác minh
-    Active --> Retiring: Bắt đầu rotation
-    Retiring --> Revoked: Hết overlap window
-    Active --> Expired: Đến hạn
-    Staged --> Revoked: Cấp nhầm hoặc không còn cần
-    Active --> Revoked: Sự cố / nghi ngờ lộ lọt
-    Retiring --> Revoked: Hoàn tất chuyển đổi
-    Expired --> Destroyed: Hết thời hạn lưu key material
-    Revoked --> Destroyed: Hoàn tất xử lý sự cố
+    Created --> Staged: Store new version
+    Staged --> Active: Distributed and verified
+    Active --> Retiring: Start rotation
+    Retiring --> Revoked: Overlap window ends
+    Active --> Expired: Reaches expiry
+    Staged --> Revoked: Misissued or no longer needed
+    Active --> Revoked: Incident / suspected exposure
+    Retiring --> Revoked: Cutover completed
+    Expired --> Destroyed: Key material retention ends
+    Revoked --> Destroyed: Incident handling completed
 ```
 
-Ý nghĩa gợi ý:
+Suggested meanings:
 
-- `CREATED`: phiên bản đã được tạo nhưng chưa được cấp cho consumer.
-- `STAGED`: secret đã được lưu và consumer có thể lấy theo quyền, nhưng chưa phải credential chính.
-- `ACTIVE`: được phép dùng cho request mới.
-- `RETIRING`: chỉ chấp nhận trong overlap window đã định; không cấp mới cho consumer.
-- `EXPIRED`: đã qua thời điểm hiệu lực.
-- `REVOKED`: bị vô hiệu hóa chủ động.
-- `DESTROYED`: key material đã bị hủy theo quy trình; metadata audit tối thiểu vẫn có thể được giữ.
+- `CREATED`: version created but not yet issued to consumers.
+- `STAGED`: secret stored and retrievable by authorized consumers, but not yet the primary credential.
+- `ACTIVE`: permitted for use on new requests.
+- `RETIRING`: accepted only within the defined overlap window; not newly issued to consumers.
+- `EXPIRED`: past validity timestamp.
+- `REVOKED`: actively invalidated.
+- `DESTROYED`: key material destroyed per procedure; minimal audit metadata may still be retained.
 
-Trạng thái phải được verifier thực thi. Chỉ đổi trạng thái trong dashboard mà gateway, API hoặc database chưa nhận được thông tin thì chưa thu hồi quyền truy cập thực tế.
+States must be enforced by verifiers. Changing status in a dashboard without the gateway, API, or database receiving the update does not actually revoke access.
 
-## Thiết kế rotation an toàn
+## Designing Safe Rotation
 
-Rotation thường cần một khoảng chuyển tiếp để client và server không phải đổi credential cùng một thời điểm. Quy trình phổ biến là tạo key mới, cho verifier chấp nhận cả hai phiên bản trong thời gian giới hạn, chuyển producer sang key mới, xác minh không còn request bằng key cũ rồi revoke key cũ.
+Rotation typically needs a transition period so clients and servers do not have to switch credentials at the exact same instant. A common pattern is creating a new key, having verifiers accept both versions for a limited window, transitioning producers to the new key, verifying no requests still use the old key, and then revoking the old key.
 
-### 1. Quy trình rotation theo từng bước
+### 1. Step-by-Step Rotation Procedure
 
-1. **Inventory:** xác định secret ID, owner, consumer, verifier, môi trường, quyền và dependency. Xác nhận tất cả instance có cách nhận phiên bản mới.
-2. **Chuẩn bị:** kiểm tra policy, hạn dùng, cơ chế rollback và lịch chuyển đổi. Thông báo cho đối tác/client nếu họ phải thao tác.
-3. **Tạo phiên bản mới:** sinh secret/key bằng secret manager hoặc KMS phù hợp. Dùng entropy và thuật toán đúng với loại credential; không tự tạo bằng UUID thông thường hoặc password dễ đoán.
-4. **Phân phối có kiểm soát:** cấp quyền đọc phiên bản mới cho đúng workload/consumer. Không gửi key qua chat, email thường hoặc ticket.
-5. **Mở overlap window:** verifier chấp nhận key cũ và key mới theo key ID/phiên bản; giới hạn khoảng thời gian và không mở rộng quyền.
-6. **Chuyển producer/client:** cập nhật client, issuer hoặc workload để ký/gửi bằng key mới. Với client bên ngoài, cung cấp hướng dẫn và deadline rõ ràng.
-7. **Xác minh:** theo dõi request theo key ID, kiểm tra tỷ lệ thành công, lỗi xác thực, consumer còn dùng key cũ và độ trễ cập nhật cache.
-8. **Ngừng key cũ:** chuyển sang `RETIRING` rồi revoke khi đạt điều kiện kết thúc overlap. Không để hai key cùng active vô thời hạn.
-9. **Dọn dẹp:** thu hồi quyền đọc phiên bản cũ, xóa bản sao không cần thiết theo policy, cập nhật inventory và giữ audit metadata.
+1. **Inventory:** identify secret ID, owner, consumers, verifiers, environment, permissions, and dependencies. Confirm all instances have a way to receive the new version.
+2. **Prepare:** review policies, expiration, rollback mechanism, and cutover schedule. Notify partners/clients if they must take action.
+3. **Generate new version:** generate the secret/key via an appropriate secret manager or KMS. Use proper entropy and algorithms for the credential type; never self-generate using plain UUIDs or guessable passwords.
+4. **Controlled distribution:** grant read access to the new version for the exact workloads/consumers. Never send keys via chat, plain email, or tickets.
+5. **Open overlap window:** verifiers accept both old and new keys by key ID/version; bound the duration and do not widen permissions.
+6. **Switch producers/clients:** update clients, issuers, or workloads to sign/send with the new key. For external clients, provide clear instructions and deadlines.
+7. **Verify:** monitor requests by key ID, check success rates, authentication errors, consumers still using the old key, and cache update latency.
+8. **Retire old key:** transition to `RETIRING` then revoke once overlap end criteria are met. Do not leave two keys active indefinitely.
+9. **Clean up:** revoke read access to the old version, delete unnecessary copies per policy, update the inventory, and retain audit metadata.
 
-### 2. Overlap window phải có giới hạn
+### 2. Overlap Windows Must Be Bounded
 
-Overlap window là khoảng thời gian verifier chấp nhận cả credential cũ và mới. Cửa sổ này giúp rollout không đồng thời, nhưng cũng kéo dài thời gian key cũ còn có thể bị lạm dụng.
+An overlap window is the period during which verifiers accept both old and new credentials. This window avoids requiring simultaneous rollouts, but it also extends how long an old key could be abused.
 
-Đặt thời hạn dựa trên:
+Set the duration based on:
 
-- Thời gian deploy/restart của toàn bộ consumer.
-- Chu kỳ batch hoặc job chạy không thường xuyên.
-- Thời gian cache cấu hình, JWKS hoặc credential tại client.
-- Độ trễ phân phối secret và khả năng xác nhận từng consumer.
-- Cam kết chuyển đổi với đối tác.
+- Deploy/restart time across all consumers.
+- Cadence of infrequent batch jobs.
+- Cache duration of configuration, JWKS, or credentials at clients.
+- Secret distribution latency and ability to confirm each consumer.
+- Partner cutover commitments.
 
-Không đặt overlap window dài vô hạn chỉ vì chưa biết client nào còn dùng key cũ. Hãy có deadline, metric usage theo key ID và quy trình exception có owner. Nếu key cũ bị nghi ngờ compromise, bỏ qua overlap thông thường và ưu tiên revoke khẩn cấp.
+Do not set an infinite overlap window merely because you do not know which clients still use the old key. Enforce deadlines, per-key-ID usage metrics, and an owner-backed exception process. If the old key is suspected of compromise, skip normal overlap and prioritize emergency revocation.
 
-### 3. Chuyển đổi theo key ID
+### 3. Switching by Key ID
 
-Verifier nên biết key nào đã được dùng để tạo chữ ký. Ví dụ header có thể mang `kid` hoặc key ID đã đăng ký; verifier chỉ tra key trong registry tin cậy, không tải key từ URL do request cung cấp.
+Verifiers should know which key was used to create a signature. For example, headers can carry `kid` or a registered key ID; verifiers only look up keys in a trusted registry, never fetching keys from request-supplied URLs.
 
 ```http
 X-Client-Key-Id: partner-2026-02
 X-Webhook-Signature: v2=...
 ```
 
-Đây là header minh họa, không phải chuẩn chung. Không đưa secret value vào key ID. Key ID chỉ là định danh công khai để chọn đúng phiên bản key; chữ ký vẫn phải được xác minh bằng key material lấy từ nguồn tin cậy.
+These are illustrative headers, not a universal standard. Never include secret values inside a key ID. A key ID is only a public identifier to select the right key version; signatures must still be verified using key material from a trusted source.
 
-Với HMAC, bên gửi và bên nhận cần cùng biết secret mới trong cửa sổ chuyển đổi. Với chữ ký bất đối xứng, issuer có thể bắt đầu ký bằng private key mới sau khi verifier đã nhận public key mới. Cách phân phối khác nhau nên không dùng chung một quy trình máy móc.
+With HMAC, both sender and receiver must know the new shared secret during the transition window. With asymmetric signatures, the issuer can begin signing with the new private key after verifiers have received the new public key. Distribution differs, so do not apply one mechanical workflow blindly.
 
-## Expiry và chính sách thời hạn
+## Expiry and Lifetime Policies
 
-Mỗi credential nên có `createdAt`, `notBefore` (nếu cần), `expiresAt`, trạng thái và owner. Verifier phải kiểm tra thời hạn theo đồng hồ UTC và xử lý clock skew có giới hạn.
+Every credential should have `createdAt`, `notBefore` (if needed), `expiresAt`, status, and owner. Verifiers must check expiration against UTC clocks and handle bounded clock skew.
 
-Expiry policy cần xác định:
+An expiry policy should define:
 
-- Tuổi tối đa của credential theo loại và mức độ nhạy cảm.
-- Có tự động gia hạn/rotate hay phải có người phê duyệt.
-- Thời gian cảnh báo trước khi hết hạn.
-- Hành vi khi hết hạn: từ chối, yêu cầu cấp mới hoặc chuyển sang trạng thái degraded đã được thiết kế.
-- Cách xử lý credential đang được dùng bởi batch/job dài hạn.
-- Exception có thời hạn và người chịu trách nhiệm.
+- Maximum credential age by type and sensitivity level.
+- Whether renewal/rotation is automatic or requires human approval.
+- Warning lead times before expiration.
+- Expiration behavior: reject, require re-issuance, or transition to a designed degraded state.
+- Handling credentials used by long-running batch/jobs.
+- Time-bounded exceptions and accountable owners.
 
-Ví dụ lịch cảnh báo có thể là 30, 14, 7 và 1 ngày trước `expiresAt`. Đây chỉ là mốc tham khảo; với certificate hoặc credential có quy trình cấp mới dài, cần cảnh báo sớm hơn. Cảnh báo phải tới owner có khả năng hành động, không chỉ gửi vào một mailbox không được theo dõi.
+For example, alert schedules could be 30, 14, 7, and 1 day before `expiresAt`. These are only reference milestones; certificates or credentials with lengthy issuance workflows require earlier warnings. Alerts must reach an actionable owner, not just an unmonitored mailbox.
 
-Không dùng thời hạn của access token để thay thế expiry của client secret hoặc signing key. Đây là các lớp credential khác nhau. Ví dụ, access token có thể hết hạn sau vài phút trong khi OAuth client secret vẫn còn hiệu lực nhiều tháng; nếu client secret bị lộ, attacker có thể tiếp tục xin token mới cho đến khi secret bị revoke.
+Do not use access token lifetimes as a substitute for client secret or signing key expiry. These are different credential layers. For instance, an access token may expire in minutes while an OAuth client secret remains valid for months; if the client secret leaks, an attacker can keep requesting new tokens until the secret is revoked.
 
-### Xử lý khi credential hết hạn
+### Handling Expired Credentials
 
-Khi verifier thấy credential đã hết hạn, từ chối request theo hợp đồng xác thực và ghi failure code phù hợp. Không tự động chấp nhận lại vì dependency cấp mới đang lỗi. Nếu hệ thống cần tính sẵn sàng cao, phải thiết kế cơ chế cấp mới và chuyển đổi trước thời điểm hết hạn, cùng một phương án degraded an toàn được phê duyệt.
+When a verifier sees an expired credential, reject the request per the authentication contract and log an appropriate failure code. Do not automatically re-accept it just because a renewal dependency is failing. If high availability is needed, design renewal and cutover mechanisms ahead of expiry alongside an approved safe degraded mode.
 
-Đối với token:
+For tokens:
 
-- Access token ngắn hạn thường được từ chối sau `exp`.
-- Refresh token cần có expiry, rotation/reuse detection và khả năng revoke ở authorization server.
-- JWT đã phát hành có thể vẫn được chấp nhận đến `exp` nếu API chỉ kiểm tra chữ ký và thời hạn; revoke client secret không tự động làm mọi JWT đã phát hành mất hiệu lực.
-- Nếu cần thu hồi sớm, cân nhắc introspection, denylist theo `jti`, token version hoặc thời hạn token ngắn kết hợp kiểm soát refresh token. Mỗi cách có trade-off về latency, cache và khả năng sẵn sàng.
+- Short-lived access tokens are normally rejected after `exp`.
+- Refresh tokens require expiry, rotation/reuse detection, and revocation capability at the authorization server.
+- Already-issued JWTs may still be accepted until `exp` if APIs only verify signature and expiry; revoking a client secret does not automatically invalidate all previously issued JWTs.
+- If early revocation is needed, consider introspection, `jti` denylists, token versioning, or short token lifetimes combined with refresh token controls. Each approach carries trade-offs in latency, caching, and availability.
 
-## Revoke và phản ứng khi secret bị lộ
+## Revocation and Compromised Secret Response
 
-Revoke là thao tác chặn credential sử dụng tiếp. Có thể cần revoke khi:
+Revocation is the operation of blocking further use of a credential. Revocation may be necessary when:
 
-- Secret xuất hiện trong Git, log, image, ticket hoặc hệ thống không được phép.
-- Phát hiện request bất thường hoặc dấu hiệu credential bị sử dụng từ nơi không mong đợi.
-- Nhân sự, vendor, workload hoặc integration không còn quyền truy cập.
-- Key hết nhiệm vụ, certificate bị thay thế hoặc quyền của client bị thu hồi.
-- Có lỗ hổng ở hệ thống lưu trữ/phân phối secret.
+- A secret appears in Git, logs, images, tickets, or unauthorized systems.
+- Abnormal requests or signs of credential usage from unexpected locations are detected.
+- Personnel, vendors, workloads, or integrations lose access rights.
+- A key reaches end of duty, a certificate is replaced, or client permissions are withdrawn.
+- A vulnerability affects secret storage/distribution systems.
 
-### 1. Quy trình revoke khẩn cấp
+### 1. Emergency Revocation Procedure
 
-1. Xác định credential ID, loại key, owner, phạm vi quyền và các hệ thống phụ thuộc. Không đưa secret value vào incident ticket.
-2. Đánh giá phạm vi ảnh hưởng: API/tenant/service nào có thể bị truy cập, dữ liệu nào có thể đã bị đọc hoặc thay đổi.
-3. Vô hiệu hóa credential tại nguồn xác minh hoặc hệ thống đích; không chỉ xóa bản secret trong secret manager.
-4. Thu hồi phiên bản ở gateway, API, identity provider, webhook verifier, database hoặc broker liên quan.
-5. Xoay sang credential mới bằng kênh phân phối tin cậy nếu service cần tiếp tục hoạt động.
-6. Vô hiệu hóa cache, session hoặc token phụ thuộc nếu threat model yêu cầu; xác minh mọi replica/region đã nhận revoke.
-7. Theo dõi request tiếp tục dùng credential cũ, lỗi client và dấu hiệu truy cập bất thường.
-8. Ghi audit event về actor, thời điểm, credential ID, lý do, phạm vi và kết quả; không ghi giá trị secret.
-9. Điều tra nơi secret bị lộ, loại bỏ bản sao và khắc phục nguyên nhân gốc.
+1. Identify credential ID, key type, owner, permission scope, and dependent systems. Never put secret values in incident tickets.
+2. Assess impact scope: which APIs/tenants/services could have been accessed, and what data could have been read or altered.
+3. Invalidate the credential at the verification source or target system; do not only delete the secret entry in the secret manager.
+4. Revoke the version at relevant gateways, APIs, identity providers, webhook verifiers, databases, or brokers.
+5. Rotate to a new credential via trusted distribution channels if the service must remain operational.
+6. Invalidate dependent caches, sessions, or tokens if required by the threat model; verify every replica/region received the revocation.
+7. Monitor for continued requests using the old credential, client errors, and signs of abnormal access.
+8. Record an audit event capturing actor, timestamp, credential ID, reason, scope, and outcome; never log the secret value.
+9. Investigate where the secret leaked, eliminate copies, and remediate the root cause.
 
-Nếu có nguy cơ khai thác đang diễn ra, ưu tiên cắt quyền và giảm thiểu tác động. Có thể xảy ra gián đoạn dịch vụ; quyết định cần dựa trên mức độ rủi ro và runbook sự cố. Không trì hoãn revoke chỉ để duy trì overlap window bình thường.
+If active exploitation is likely, prioritize cutting off access and minimizing impact. Service disruption may occur; decisions should follow risk severity and incident runbooks. Never delay revocation just to preserve a normal overlap window.
 
-### 2. Revoke phải lan truyền tới verifier
+### 2. Revocation Must Propagate to Verifiers
 
-Một credential có thể được cache ở nhiều nơi. Hãy xác định thời gian tối đa để revoke có hiệu lực:
+A credential can be cached in many places. Define the maximum acceptable time for revocation to take effect across:
 
-- Gateway và từng API instance.
-- Cache credential, JWKS hoặc introspection response.
-- Worker chạy dài, batch job và connection pool.
-- Region/cluster dự phòng và disaster recovery environment.
-- Đối tác bên ngoài nếu họ đang giữ secret dùng chung.
+- Gateways and individual API instances.
+- Credential caches, JWKS caches, or introspection response caches.
+- Long-running workers, batch jobs, and connection pools.
+- Standby regions/clusters and disaster recovery environments.
+- External partners if they hold a shared secret.
 
-Nếu verifier chỉ đọc trạng thái credential lúc khởi động, restart hoặc reload có thể là điều kiện cần để revoke có hiệu lực. Tốt hơn là thiết kế cơ chế cập nhật/invalidating cache có xác nhận, hoặc giới hạn TTL cache sao cho phù hợp với thời gian revoke mục tiêu.
+If verifiers only read credential status at startup, restarts or reloads may be necessary for revocation to take effect. It is better to design acknowledged cache update/invalidation mechanisms or cap cache TTLs to match target revocation times.
 
-Đối với API key, verifier có thể tra trạng thái active/revoked trong store hoặc cache ngắn hạn. Với JWT, revoke signing key có phạm vi ảnh hưởng lớn: mọi token ký bằng key đó có thể bị từ chối, kể cả token hợp lệ chưa hết hạn. Cần phân biệt revoke một client credential với thu hồi một signing key dùng chung cho nhiều client.
+For API keys, verifiers can check active/revoked status in a store or short-lived cache. For JWTs, revoking a signing key has broad blast radius: every token signed by that key may be rejected, including valid unexpired tokens. Distinguish revoking a single client credential from revoking a signing key shared across many clients.
 
-### 3. Revoke không phải xóa lịch sử
+### 3. Revocation Is Not Erasing History
 
-Khi credential bị revoke, giữ metadata audit tối thiểu để biết credential nào bị thu hồi, lúc nào, bởi ai và vì sao. Xóa sạch mọi dấu vết có thể làm mất khả năng điều tra. Tuy nhiên, không giữ secret value đã bị thu hồi trong log hoặc ticket; key material được hủy theo quy trình và retention của hệ thống quản lý key.
+When a credential is revoked, keep minimal audit metadata to know which credential was revoked, when, by whom, and why. Wiping all traces destroys investigative capability. However, never retain revoked secret values in logs or tickets; key material is destroyed according to key management procedures and retention policies.
 
-## Tự động hóa rotation bằng secret manager và KMS
+## Automating Rotation with Secret Managers and KMS
 
-Tự động hóa giúp giảm thao tác thủ công và hạn chế secret tồn tại quá lâu, nhưng phải thiết kế cơ chế kiểm tra và rollback phù hợp.
+Automation reduces manual effort and limits how long secrets persist, but requires proper verification and rollback mechanisms.
 
-### 1. Dùng workload identity thay cho secret tĩnh khi có thể
+### 1. Use Workload Identity Instead of Static Secrets When Possible
 
-Nếu nền tảng hỗ trợ, ưu tiên workload identity, managed identity hoặc short-lived credential để service lấy quyền truy cập mà không phải lưu một API key dài hạn trong file cấu hình. Secret manager/KMS có thể cấp hoặc phân phối key theo policy dựa trên danh tính workload.
+If the platform supports it, prefer workload identity, managed identity, or short-lived credentials so services obtain access without storing long-lived API keys in config files. Secret managers/KMS can issue or distribute keys per policies grounded in workload identity.
 
-Service chỉ nên có quyền đọc đúng secret/version cần thiết. Tránh cấp quyền list/read toàn bộ secret store cho mọi service. Phân tách quyền tạo key, đọc key, rotate, revoke và quản trị policy.
+Services should only have read permissions for the exact secrets/versions they need. Avoid granting list/read access across the entire secret store to every service. Separate permissions for key creation, reading, rotation, revocation, and policy administration.
 
-### 2. Quy trình tự động cần có xác nhận
+### 2. Automated Workflows Need Verification
 
-Một rotation job có thể:
+A rotation job can:
 
-1. Kiểm tra owner, policy và trạng thái hiện tại.
-2. Sinh version mới trong KMS/secret manager.
-3. Cập nhật verifier để chấp nhận version mới.
-4. Phân phối version mới tới producer/consumer theo rollout.
-5. Kiểm tra health, usage và lỗi xác thực.
-6. Chuyển version cũ sang retiring sau khi đạt điều kiện.
-7. Revoke version cũ và xác nhận không còn verifier chấp nhận.
-8. Cập nhật inventory, expiry và audit record.
+1. Check owner, policy, and current status.
+2. Generate a new version in KMS/secret manager.
+3. Update verifiers to accept the new version.
+4. Distribute the new version to producers/consumers via rollout.
+5. Check health, usage, and authentication errors.
+6. Transition the old version to retiring once criteria are met.
+7. Revoke the old version and confirm no verifier still accepts it.
+8. Update inventory, expiry, and audit records.
 
-Không để rotation job tự revoke key cũ chỉ dựa vào việc deployment đã báo thành công. Cần bằng chứng các consumer thật sự dùng version mới và không còn traffic hợp lệ dùng key cũ trong cửa sổ quan sát đã chọn.
+Do not let a rotation job automatically revoke the old key solely because a deployment reported success. Require evidence that consumers are actually using the new version and no valid traffic still uses the old key within the chosen observation window.
 
-### 3. Tránh lưu secret vào nơi không cần thiết
+### 3. Avoid Storing Secrets Where Unnecessary
 
-- Không commit secret vào Git, Docker image, source map, build artifact hoặc script triển khai.
-- Hạn chế đưa secret vào environment variable nếu nền tảng có cách mount/fetch an toàn hơn; environment có thể xuất hiện trong process inspection, dump hoặc diagnostic.
-- Không in secret trong pipeline output, shell trace, exception, debug log hoặc command history.
-- Không truyền secret qua URL/query string.
-- Không ghi secret vào cache dùng chung hoặc local disk không mã hóa.
-- Khi ứng dụng giữ secret trong memory, giảm bản sao, hạn chế dump và chỉ giữ trong thời gian cần thiết.
+- Never commit secrets to Git, Docker images, source maps, build artifacts, or deployment scripts.
+- Limit placing secrets in environment variables if the platform provides safer mount/fetch mechanisms; environment variables can appear in process inspections, dumps, or diagnostics.
+- Never print secrets in pipeline output, shell traces, exceptions, debug logs, or command history.
+- Never pass secrets via URL/query strings.
+- Never write secrets to shared caches or unencrypted local disks.
+- When applications hold secrets in memory, minimize copies, restrict dumps, and retain them only as long as needed.
 
-Secret manager bảo vệ nơi lưu trữ và phân phối; nó không tự ngăn ứng dụng ghi secret ra log hoặc serialize nhầm vào response. Cần kiểm tra cả cách ứng dụng sử dụng secret.
+Secret managers protect storage and distribution; they do not stop applications from logging secrets or accidentally serializing them into responses. You must inspect how applications actually use secrets.
 
-## Ví dụ cấu hình metadata và verifier
+## Example Metadata Configuration and Verifier
 
-Ví dụ metadata không chứa giá trị secret:
+Example metadata containing no secret values:
 
 ```yaml
 credential:
@@ -269,9 +269,9 @@ credential:
     - payment-webhook-api
 ```
 
-Giá trị ngày tháng và ID chỉ minh họa. Metadata thật cần được lấy từ hệ thống quản lý credential, kiểm tra UTC và đồng bộ với policy đã phê duyệt.
+Dates and IDs are illustrative only. Real metadata must come from the credential management system, be checked in UTC, and stay synchronized with approved policies.
 
-Verifier nên chọn key theo ID đã đăng ký và trạng thái hiện hành:
+Verifiers should select keys by registered ID and current status:
 
 ```java
 public record VerificationKey(
@@ -299,76 +299,76 @@ boolean isUsable(VerificationKey key, Instant now) {
 }
 ```
 
-Đoạn code minh họa điều kiện sử dụng: mọi trạng thái đều phải nằm trong khoảng `notBefore` đến `expiresAt`; key `RETIRING` còn bị giới hạn bởi `acceptUntil`, là thời điểm kết thúc overlap window. Enum `CredentialStatus` cần được định nghĩa tương ứng trong ứng dụng. Không tải `SecretKey` từ request. Key material phải được resolve từ secret manager/KMS bằng workload identity đã được cấp quyền. Khi revoke, trạng thái chuyển sang `REVOKED` và verifier phải nhận cập nhật; không chỉ dựa vào expiry.
+The code snippet illustrates usage conditions: every state must fall within `notBefore` to `expiresAt`; a `RETIRING` key is further bounded by `acceptUntil`, which marks the end of the overlap window. The `CredentialStatus` enum must be defined correspondingly in the application. Never load `SecretKey` from the request. Key material must be resolved from a secret manager/KMS using an authorized workload identity. Upon revocation, the status transitions to `REVOKED` and verifiers must receive the update; do not rely solely on expiry.
 
-## Kiểm thử rotation, expiry và revoke
+## Testing Rotation, Expiry, and Revocation
 
-Kiểm thử cần bao gồm nhiều consumer, nhiều replica, cache và tình huống lỗi giữa quá trình chuyển đổi.
+Testing should include multiple consumers, multiple replicas, caches, and failure scenarios mid-transition.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Secret mới được tạo nhưng chưa phân phối | Consumer cũ tiếp tục hoạt động theo policy; key mới chưa được dùng tùy tiện |
-| Verifier nhận key mới trước producer | Chấp nhận key mới và key cũ trong overlap window đã giới hạn |
-| Producer chuyển sang key mới | Request mới được xác minh; metric thể hiện key ID mới đang được dùng |
-| Consumer còn dùng key cũ sau deadline | Cảnh báo owner; sau revoke, request bằng key cũ bị từ chối |
-| Credential đến `expiresAt` | Verifier từ chối credential hết hạn |
-| Credential bị revoke giữa hai lần kiểm tra | Các verifier nhận revoke trong thời gian mục tiêu và từ chối request tiếp theo |
-| Secret manager tạm thời không truy cập được | Ứng dụng xử lý theo cache/fail policy đã định; không tự cấp quyền bằng secret mặc định |
-| Rotation job lỗi giữa rollout | Có thể tiếp tục/retry idempotent; không revoke key cũ trước điều kiện an toàn |
-| Secret bị lộ | Revoke khẩn cấp, rotate và xác minh mọi consumer/cache/region |
-| JWT signing key được rotate | Public key mới được công bố trước khi phát token mới; verifier refresh JWKS đúng cách |
-| JWT signing key bị revoke | Phạm vi token bị ảnh hưởng được xác định; không nhầm với revoke một client secret |
-| OAuth client secret bị revoke | Client không xin token mới bằng secret đó; xử lý access/refresh token hiện hữu theo policy riêng |
-| Hai phiên bản key cùng tồn tại | Chỉ các version trong overlap window được chấp nhận; không có key cũ active vô thời hạn |
-| Secret value xuất hiện trong log/trace | Redaction/test phát hiện; không có giá trị thô trong output |
+| New secret created but not yet distributed | Old consumers continue operating per policy; new key is not used prematurely |
+| Verifiers receive new key before producers | Both new and old keys accepted within bounded overlap window |
+| Producers switch to new key | New requests verified; metrics show new key ID in use |
+| Consumer still using old key past deadline | Alert owner; after revocation, requests with old key are rejected |
+| Credential reaches `expiresAt` | Verifier rejects expired credential |
+| Credential revoked between checks | Verifiers receive revocation within target time and reject subsequent requests |
+| Secret manager temporarily unreachable | Application handles per defined cache/fail policy; never grants access using default secret |
+| Rotation job fails mid-rollout | Can resume/retry idempotently; does not revoke old key before safe criteria |
+| Secret compromised | Emergency revocation, rotation, and verification across all consumers/caches/regions |
+| JWT signing key rotated | New public key published before issuing new tokens; verifiers refresh JWKS properly |
+| JWT signing key revoked | Affected token scope identified; not confused with revoking a single client secret |
+| OAuth client secret revoked | Client cannot request new tokens with that secret; existing access/refresh tokens handled per separate policy |
+| Two key versions coexist | Only versions within overlap window accepted; no old key active indefinitely |
+| Secret value appears in logs/traces | Redaction/tests catch it; no raw values in output |
 
-Nên có integration test với verifier thật hoặc môi trường tương đương, kiểm tra cache invalidation và propagation giữa các instance. Test một unit function kiểm tra ngày hết hạn là chưa đủ để chứng minh revoke có hiệu lực trên toàn hệ thống.
+Include integration tests with real verifiers or equivalent environments, checking cache invalidation and propagation across instances. Unit-testing a date comparison function is not enough to prove revocation takes effect system-wide.
 
-## Giám sát và audit
+## Monitoring and Auditing
 
-Theo dõi các chỉ số:
+Track these metrics:
 
-- Credential sắp hết hạn theo owner, loại và môi trường.
-- Số secret quá hạn nhưng vẫn còn được tham chiếu.
-- Số lần rotation thành công/thất bại và thời gian hoàn tất.
-- Consumer còn sử dụng version cũ trong overlap window.
-- Revoke propagation latency theo gateway, service, region và cache.
-- Request thất bại do `EXPIRED`, `REVOKED`, `UNKNOWN_KEY_ID` hoặc `INVALID_SIGNATURE`.
-- Secret manager/KMS access denied, bất thường về workload identity và hoạt động export key.
-- Credential không có owner hoặc không có lần sử dụng trong thời gian dài.
+- Credentials nearing expiration by owner, type, and environment.
+- Number of expired secrets still referenced.
+- Rotation successes/failures and completion time.
+- Consumers still using old versions during overlap windows.
+- Revocation propagation latency per gateway, service, region, and cache.
+- Requests failing with `EXPIRED`, `REVOKED`, `UNKNOWN_KEY_ID`, or `INVALID_SIGNATURE`.
+- Secret manager/KMS access denials, workload identity anomalies, and key export activity.
+- Credentials without owners or unused for extended periods.
 
-Audit event cho rotation/revoke nên có credential ID, version, loại hành động, actor/workload, thời điểm, lý do, phạm vi và kết quả. Không ghi secret value, private key, token hoặc toàn bộ cấu hình bí mật. Quyền xem audit log và quyền đọc key material cần tách biệt.
+Audit events for rotation/revocation should include credential ID, version, action type, actor/workload, timestamp, reason, scope, and outcome. Never log secret values, private keys, tokens, or entire secret configurations. Access to view audit logs and access to read key material must be separated.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-- Chỉ tạo secret mới mà quên cập nhật verifier hoặc một số consumer.
-- Revoke key cũ ngay khi deploy bắt đầu, trước khi client mới sẵn sàng.
-- Giữ hai key active vô thời hạn vì không đo usage theo key ID.
-- Cho rằng xóa secret khỏi secret manager sẽ thu hồi bản sao đã cache.
-- Nghĩ rằng revoke OAuth client secret sẽ vô hiệu hóa ngay mọi access token đã cấp.
-- Xoay JWT signing key mà không công bố public key mới trước khi ký token mới.
-- Dùng một secret chung cho nhiều service, tenant hoặc môi trường.
-- Đặt expiry nhưng verifier không kiểm tra thời hạn.
-- Chỉ cảnh báo expiry cho một nhóm vận hành không có owner cụ thể.
-- Dùng rotation thường lệ cho secret đã bị compromise và để overlap window kéo dài.
-- Ghi secret vào log hoặc pipeline output trong lúc debug rotation.
-- Không kiểm thử cache, replica và region nên revoke chỉ có hiệu lực ở một phần hệ thống.
+- Creating a new secret while forgetting to update verifiers or some consumers.
+- Revoking the old key as soon as deployment starts, before new clients are ready.
+- Keeping two keys active indefinitely due to not measuring usage by key ID.
+- Assuming deleting a secret from the secret manager revokes cached copies.
+- Thinking revoking an OAuth client secret immediately invalidates all issued access tokens.
+- Rotating a JWT signing key without publishing the new public key before signing new tokens.
+- Sharing a single secret across multiple services, tenants, or environments.
+- Setting an expiry that verifiers fail to enforce.
+- Sending expiry alerts to an operations group with no specific owner.
+- Using routine rotation for a compromised secret with a prolonged overlap window.
+- Writing secrets into logs or pipeline output while debugging rotation.
+- Failing to test caches, replicas, and regions, causing revocation to apply only to part of the system.
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] Có inventory secret/credential với ID, loại, owner, consumer, verifier và `expiresAt`.
-- [ ] Secret value không xuất hiện trong inventory, source, image, log, ticket hoặc pipeline output.
-- [ ] Mỗi loại credential có policy rotation/expiry/revoke phù hợp với semantics của nó.
-- [ ] Có version/key ID để phân biệt credential trong giai đoạn chuyển đổi.
-- [ ] Rotation có staged rollout, overlap window giới hạn và điều kiện revoke key cũ.
-- [ ] Producer/consumer đã xác minh dùng key mới trước khi key cũ bị revoke theo lịch.
-- [ ] Expiry được verifier thực thi và có cảnh báo tới owner đủ sớm.
-- [ ] Revoke có cơ chế lan truyền tới gateway, API, cache, worker, region và đối tác liên quan.
-- [ ] Có runbook khẩn cấp khi secret bị lộ, gồm phạm vi ảnh hưởng và xác minh sau revoke.
-- [ ] JWT signing key, OAuth client secret, API key, HMAC secret và certificate có quy trình riêng.
-- [ ] Secret manager/KMS dùng workload identity và least privilege; quyền rotate/revoke được kiểm soát.
-- [ ] Rotation job có retry idempotent, quan sát được và không tự revoke sớm khi rollout chưa đạt.
-- [ ] Có test expiry, dual-key overlap, cache invalidation, revoke propagation và secret redaction.
-- [ ] Audit ghi metadata về vòng đời credential nhưng không ghi key material.
+- [ ] A secret/credential inventory exists with ID, type, owner, consumers, verifiers, and `expiresAt`.
+- [ ] Secret values never appear in inventories, source, images, logs, tickets, or pipeline output.
+- [ ] Each credential type has rotation/expiry/revocation policies matching its semantics.
+- [ ] Versions/key IDs distinguish credentials during transitions.
+- [ ] Rotation uses staged rollouts, bounded overlap windows, and criteria to revoke old keys.
+- [ ] Producers/consumers are verified using the new key before the old key is scheduled for revocation.
+- [ ] Expiry is enforced by verifiers with sufficiently early alerts sent to owners.
+- [ ] Revocation propagates to gateways, APIs, caches, workers, regions, and relevant partners.
+- [ ] Emergency runbooks exist for exposed secrets, covering impact scope and post-revocation verification.
+- [ ] JWT signing keys, OAuth client secrets, API keys, HMAC secrets, and certificates each have dedicated procedures.
+- [ ] Secret managers/KMS use workload identity and least privilege; rotate/revoke permissions are controlled.
+- [ ] Rotation jobs support idempotent retries, observability, and do not auto-revoke early before rollout criteria pass.
+- [ ] Tests cover expiry, dual-key overlap, cache invalidation, revocation propagation, and secret redaction.
+- [ ] Audits log credential lifecycle metadata without logging key material.
 
-Rotation, expiry và revoke cần hoạt động cùng nhau để giới hạn thời gian và phạm vi sử dụng của secret. Khi inventory đầy đủ, version được quản lý, rollout có overlap window giới hạn, verifier thực thi expiry/revoke và quá trình được giám sát tới từng consumer, hệ thống có thể thay credential an toàn theo kế hoạch và phản ứng nhanh khi secret bị lộ.
+Rotation, expiry, and revocation must work together to bound the lifetime and usage scope of secrets. With complete inventories, managed versioning, bounded-overlap rollouts, verifiers enforcing expiry/revocation, and per-consumer monitoring, systems can safely replace credentials on schedule and respond rapidly when secrets are exposed.

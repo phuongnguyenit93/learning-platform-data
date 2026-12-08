@@ -1,115 +1,115 @@
-# Biến ngẫu nhiên, kỳ vọng và phân biệt trung bình với từng kết quả
+# Random Variables, Expectation, and Distinguishing Averages from Individual Outcomes
 
-Một dịch vụ có 90% yêu cầu hoàn tất trong **2 ms** và 10% yêu cầu hoàn tất trong **202 ms**. Thời gian đáp ứng *trung bình theo xác suất* là:
+A service has 90% of requests finishing in **2 ms** and 10% finishing in **202 ms**. The *probabilistic average* response time is:
 
 \[
-0{,}9\times2+0{,}1\times202=22\text{ ms}.
+0.9\times2+0.1\times202=22\text{ ms}.
 \]
 
-Nhưng không yêu cầu nào trong mô hình này mất đúng **22 ms**: mỗi yêu cầu chỉ có thể mất **2 ms** hoặc **202 ms**. Số 22 ms mô tả **kỳ vọng của phân phối**, không phải kết quả chắc chắn, cũng không nhất thiết là một kết quả có thể xảy ra.
+Yet no request in this model takes **22 ms**: every single request takes either **2 ms** or **202 ms**. The number 22 ms describes the **expectation of the distribution**, not a guaranteed outcome, nor even a possible outcome.
 
-Phân biệt này là cốt lõi khi tính xác suất thành công, ước lượng số lần thử lại, dự báo thời gian xử lý, so sánh thuật toán ngẫu nhiên và đánh giá độ trễ của một hệ thống. Trung bình giúp tóm tắt một khía cạnh của dữ liệu; việc hiểu từng kết quả và sự biến động đòi hỏi thêm thông tin về phân phối.
+This distinction is central when computing success probabilities, estimating retry counts, forecasting processing times, comparing randomized algorithms, and evaluating system latency. An average summarizes one aspect of the data; understanding individual outcomes and variability requires more information about the distribution.
 
-Bài học thuộc chương **Toán học cốt lõi** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Các khái niệm nối tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp với hệ điều hành, mạng, cơ sở dữ liệu và những bài toán thực tế.
+This lesson belongs to the **Core Mathematics** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. The concepts connect computational thinking, information representation, logic, algorithms, data structures, and complexity with operating systems, networks, databases, and real-world problems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học bài này, bạn có thể:
+After studying this lesson, you can:
 
-1. Phân biệt **phép thử ngẫu nhiên**, **kết quả**, **biến ngẫu nhiên** và **phân phối xác suất**.
-2. Tính kỳ vọng của biến ngẫu nhiên rời rạc và hiểu cách mở rộng sang biến liên tục.
-3. Giải thích vì sao kỳ vọng không phải dự báo cho từng kết quả, cũng không nhất thiết là giá trị thường gặp nhất.
-4. Tính và diễn giải phương sai, độ lệch chuẩn, trung vị và phân vị trong những ví dụ đơn giản.
-5. Dùng tính tuyến tính của kỳ vọng và biến chỉ báo để tính tổng một cách gọn gàng.
-6. Phân biệt kỳ vọng lý thuyết với trung bình mẫu; hiểu điều kiện và giới hạn của luật số lớn.
-7. Phân tích các ví dụ trong mạng, cache, thuật toán ngẫu nhiên và lựa chọn chỉ số hiệu năng.
-8. Tránh những ngộ nhận như “trung bình chắc chắn xảy ra”, “xui nhiều thì sắp may” hoặc “hai hệ thống có cùng trung bình thì giống nhau”.
+1. Distinguish **random experiments**, **outcomes**, **random variables**, and **probability distributions**.
+2. Compute the expectation of discrete random variables and understand how it extends to continuous variables.
+3. Explain why expectation is neither a prediction for an individual trial nor necessarily the most frequent value.
+4. Compute and interpret variance, standard deviation, median, and quantiles in simple examples.
+5. Use linearity of expectation and indicator random variables to compute sums cleanly.
+6. Distinguish theoretical expectation from sample mean; understand the conditions and limits of the law of large numbers.
+7. Analyze examples in networking, caching, randomized algorithms, and performance metric selection.
+8. Avoid misconceptions such as "the average will definitely happen", "bad luck means good luck is due", or "two systems with the same average are alike".
 
-## 2. Từ phép thử đến biến ngẫu nhiên
+## 2. From Experiments to Random Variables
 
-### 2.1. Phép thử, không gian mẫu và biến cố
+### 2.1. Experiment, Sample Space, and Events
 
-**Phép thử ngẫu nhiên** (*random experiment*) là một quá trình mà ta biết cách mô tả các kết quả có thể có nhưng chưa biết chắc kết quả nào sẽ xuất hiện trước khi thực hiện.
+A **random experiment** is a process whose possible outcomes can be described even though the exact outcome is unknown before running it.
 
-Ví dụ tung một đồng xu hai lần. Nếu phân biệt thứ tự và dùng `N` cho ngửa, `S` cho sấp:
+Example: toss a coin twice. Distinguishing order and writing `N` for heads and `S` for tails:
 
 \[
 \Omega=\{NN,NS,SN,SS\}.
 \]
 
-\(\Omega\) gọi là **không gian mẫu**, gồm các kết quả sơ cấp. Nếu đồng xu công bằng và hai lần tung độc lập, mỗi kết quả trong bốn kết quả trên có xác suất \(1/4\).
+\(\Omega\) is the **sample space**, consisting of elementary outcomes. If the coin is fair and the two tosses are independent, each of the four outcomes has probability \(1/4\).
 
-Một **biến cố** là một tập các kết quả sơ cấp. Ví dụ “xuất hiện ít nhất một mặt ngửa” tương ứng:
+An **event** is a set of elementary outcomes. For instance, "at least one head" corresponds to:
 
 \[
 A=\{NN,NS,SN\},\qquad P(A)=\frac34.
 \]
 
-Ký hiệu \(P(A)\) là xác suất của biến cố \(A\), không phải xác suất của mọi kết quả riêng lẻ.
+The notation \(P(A)\) is the probability of event \(A\), not the probability of every individual outcome.
 
-### 2.2. Biến ngẫu nhiên là một hàm
+### 2.2. A Random Variable Is a Function
 
-**Biến ngẫu nhiên** (*random variable*) là một hàm gán một giá trị, thường là số thực, cho mỗi kết quả sơ cấp:
+A **random variable** is a function assigning a numerical value, usually a real number, to each elementary outcome:
 
 \[
 X:\Omega\longrightarrow\mathbb{R}.
 \]
 
-Đặt \(X\) là **số mặt ngửa** trong hai lần tung. Khi đó:
+Let \(X\) be the **number of heads** in two tosses. Then:
 
-| Kết quả \(\omega\) | \(NN\) | \(NS\) | \(SN\) | \(SS\) |
+| Outcome \(\omega\) | \(NN\) | \(NS\) | \(SN\) | \(SS\) |
 |---|---:|---:|---:|---:|
 | \(X(\omega)\) | 2 | 1 | 1 | 0 |
 | \(P(\{\omega\})\) | \(1/4\) | \(1/4\) | \(1/4\) | \(1/4\) |
 
-Dù không gian mẫu có bốn kết quả, **biến ngẫu nhiên chỉ nhận ba giá trị** \(0,1,2\). Hai kết quả sơ cấp khác nhau (\(NS\) và \(SN\)) đều tạo ra \(X=1\).
+Even though the sample space has four outcomes, **the random variable takes only three values** \(0,1,2\). Two distinct elementary outcomes (\(NS\) and \(SN\)) both yield \(X=1\).
 
-Đây là khác biệt quan trọng: **kết quả của phép thử** là thông tin gốc; **giá trị biến ngẫu nhiên** là đại lượng ta đo hoặc tính từ kết quả ấy. Ta có thể đặt biến khác, chẳng hạn \(Y=1\) nếu có ít nhất một mặt ngửa và \(Y=0\) nếu không.
+This is an important distinction: **the experiment outcome** is the raw result; **the random variable value** is the quantity we measure or compute from that outcome. We could define another variable, such as \(Y=1\) if at least one head occurs and \(Y=0\) otherwise.
 
-### 2.3. Biến ngẫu nhiên rời rạc và liên tục
+### 2.3. Discrete and Continuous Random Variables
 
-- **Rời rạc:** giá trị thuộc một tập hữu hạn hoặc đếm được, ví dụ số gói tin bị mất, số lần thử đến khi thành công, số lỗi trong một ngày.
-- **Liên tục:** mô hình bằng phân phối trên một khoảng giá trị thực, ví dụ thời gian đến của một gói tin hay sai số phép đo; trong mô hình có mật độ, xác suất của *một điểm đơn lẻ* bằng 0.
+- **Discrete:** values lie in a finite or countable set, such as dropped packet count, attempts until success, or daily error count.
+- **Continuous:** modeled by a distribution over a real interval, such as packet arrival time or measurement error; in a model with a density, the probability of *a single exact point* is 0.
 
-Một biến ngẫu nhiên có thể không thuộc riêng hai loại đơn giản này. Ví dụ thời gian xử lý có **xác suất bằng 0 tại một giá trị đặc biệt** và phần còn lại trải liên tục là phân phối pha trộn. Không nên ép mọi dữ liệu thực vào một loại trước khi xem cơ chế sinh ra dữ liệu.
+A random variable need not fall purely into these two simple types. For example, processing time having **positive probability at one special point** and spreading continuously elsewhere is a mixed distribution. Do not force real data into one category before examining how the data is generated.
 
-## 3. Phân phối xác suất: giá trị nào có thể xảy ra và với xác suất bao nhiêu?
+## 3. Probability Distributions: Which Values Can Occur and How Likely?
 
-Với biến rời rạc \(X\), hàm khối xác suất (*probability mass function*, PMF) là:
+For a discrete variable \(X\), the probability mass function (PMF) is:
 
 \[
 p_X(x)=P(X=x).
 \]
 
-Nó phải thỏa:
+It must satisfy:
 
 \[
 p_X(x)\ge0,\qquad \sum_{x}p_X(x)=1.
 \]
 
-Với \(X\) là số mặt ngửa của hai lần tung đồng xu công bằng:
+For \(X\) = number of heads in two fair coin tosses:
 
-| Giá trị \(x\) | 0 | 1 | 2 |
+| Value \(x\) | 0 | 1 | 2 |
 |---|---:|---:|---:|
 | \(P(X=x)\) | \(1/4\) | \(1/2\) | \(1/4\) |
 
-Khi đó:
+Hence:
 
 \[
 P(X\ge1)=P(X=1)+P(X=2)=\frac34.
 \]
 
-**Không được mặc định các giá trị khác nhau của \(X\) có xác suất bằng nhau.** Ba giá trị \(0,1,2\) có ba mức xác suất \(1/4,1/2,1/4\), dù bốn kết quả tung xu ban đầu đều có xác suất \(1/4\).
+**Do not assume different values of \(X\) are equally likely.** The three values \(0,1,2\) have probabilities \(1/4,1/2,1/4\), even though all four underlying toss outcomes have probability \(1/4\).
 
-### 3.1. Hàm phân phối tích lũy
+### 3.1. Cumulative Distribution Function
 
-Với cả biến rời rạc và liên tục, có thể định nghĩa **hàm phân phối tích lũy** (*cumulative distribution function*, CDF):
+For both discrete and continuous variables, we can define the **cumulative distribution function (CDF)**:
 
 \[
 F_X(t)=P(X\le t).
 \]
 
-Với ví dụ số mặt ngửa:
+For the heads-count example:
 
 \[
 F_X(t)=
@@ -121,174 +121,174 @@ F_X(t)=
 \end{cases}
 \]
 
-CDF cho biết xác suất **không vượt ngưỡng** \(t\). Trong hệ thống, người ta thường hỏi “Bao nhiêu phần trăm yêu cầu có thời gian phản hồi không quá 100 ms?”; đây là câu hỏi trực tiếp về \(F_X(100)\).
+The CDF gives the probability of **not exceeding threshold** \(t\). In systems, we often ask "What percentage of requests finish within 100 ms?"—a direct question about \(F_X(100)\).
 
-### 3.2. Mật độ của biến liên tục
+### 3.2. Density of a Continuous Variable
 
-Nếu \(X\) có **hàm mật độ xác suất** \(f_X(x)\), xác suất thuộc một khoảng được tính bằng tích phân:
+If \(X\) has a **probability density function (PDF)** \(f_X(x)\), the probability of lying in an interval is computed by integration:
 
 \[
 P(a\le X\le b)=\int_a^b f_X(x)\,dx,
 \qquad \int_{-\infty}^{+\infty}f_X(x)\,dx=1.
 \]
 
-Giá trị \(f_X(x)\) là **mật độ**, không phải trực tiếp \(P(X=x)\). Với một phân phối thật sự có mật độ, \(P(X=x)=0\) cho mỗi điểm riêng lẻ dù \(f_X(x)\) có thể dương hoặc lớn hơn 1.
+The value \(f_X(x)\) is a **density**, not \(P(X=x)\) directly. For a distribution genuinely defined by a density, \(P(X=x)=0\) for every single point even though \(f_X(x)\) can be positive or exceed 1.
 
-**Ví dụ:** \(X\) phân phối đều liên tục trên \([0,2]\):
+**Example:** \(X\) uniformly distributed on \([0,2]\):
 
 \[
 f_X(x)=
 \begin{cases}
 1/2,&0\le x\le2,\\
-0,&\text{ngược lại}.
+0,&\text{otherwise}.
 \end{cases}
 \]
 
-Do đó \(P(0.5\le X\le1.5)=\int_{0.5}^{1.5}\frac12\,dx=\frac12\). Tuy vậy \(P(X=1)=0\); không nên nhầm với trường hợp biến rời rạc có thể nhận đúng giá trị 1 với xác suất dương.
+Thus \(P(0.5\le X\le1.5)=\int_{0.5}^{1.5}\frac12\,dx=\frac12\). Yet \(P(X=1)=0\); do not confuse this with a discrete variable that can attain exactly 1 with positive probability.
 
-## 4. Kỳ vọng: trung bình có trọng số theo xác suất
+## 4. Expectation: Probability-Weighted Average
 
-### 4.1. Định nghĩa với biến rời rạc
+### 4.1. Definition for Discrete Variables
 
-Nếu biến ngẫu nhiên rời rạc \(X\) nhận các giá trị \(x_i\) với xác suất \(p_i\), và tổng hội tụ tuyệt đối, **kỳ vọng** là:
+If a discrete random variable \(X\) takes values \(x_i\) with probabilities \(p_i\), and the sum converges absolutely, its **expectation** (expected value) is:
 
 \[
 \boxed{E[X]=\sum_i x_i\,p_i.}
 \]
 
-Với phân phối hữu hạn, việc tính luôn rõ ràng. Kỳ vọng là **tổng có trọng số**, trong đó trọng số là xác suất của từng giá trị.
+For finite distributions, this calculation is always unambiguous. Expectation is a **weighted sum**, where each weight is the probability of that value.
 
-Với hai lần tung đồng xu:
+For two coin tosses:
 
 \[
 E[X]=0\times\frac14+1\times\frac12+2\times\frac14=1.
 \]
 
-Số mặt ngửa kỳ vọng bằng 1. Điều đó **không** nói chắc lần tung hai đồng xu tiếp theo sẽ có một ngửa: vẫn có xác suất \(1/4\) thu được 0 ngửa và \(1/4\) thu được 2 ngửa.
+The expected number of heads is 1. That does **not** guarantee the next two tosses will show one head: there is still a \(1/4\) probability of 0 heads and \(1/4\) probability of 2 heads.
 
-Với một xúc xắc công bằng sáu mặt, nếu \(X\) là số chấm:
+For a fair six-sided die, if \(X\) is the rolled face value:
 
 \[
 E[X]=\frac{1+2+3+4+5+6}{6}=3.5.
 \]
 
-Kết quả **3.5 không thể xuất hiện trong một lần tung**, bởi xúc xắc chỉ cho số nguyên từ 1 đến 6. Đây là ví dụ đơn giản nhất cho thấy kỳ vọng **không nhất thiết nằm trong tập giá trị có thể nhận**.
+The value **3.5 can never occur in a single roll**, since a die only lands on integers 1 through 6. This is the simplest example showing that expectation **need not lie in the set of possible values**.
 
-### 4.2. Kỳ vọng của biến liên tục
+### 4.2. Expectation of a Continuous Variable
 
-Với biến có mật độ \(f_X\), kỳ vọng được tính bằng:
+For a variable with density \(f_X\), expectation is given by:
 
 \[
 E[X]=\int_{-\infty}^{+\infty}x f_X(x)\,dx
 \]
 
-khi tích phân thích hợp tồn tại và hữu hạn. Với \(X\) đều trên \([0,2]\):
+when the improper integral exists and is finite. For \(X\) uniform on \([0,2]\):
 
 \[
 E[X]=\int_0^2 x\frac12\,dx=1.
 \]
 
-Khác với xúc xắc, giá trị 1 **nằm trong khoảng có thể quan sát**, nhưng xác suất nhận **đúng 1** vẫn bằng 0 trong mô hình liên tục. Kỳ vọng không bắt buộc là một kết quả xảy ra với xác suất dương.
+Unlike the die, the value 1 **lies inside the observable interval**, yet the probability of observing **exactly 1** is still 0 in the continuous model. Expectation need not be an outcome with positive probability.
 
-### 4.3. Kỳ vọng không phải lúc nào cũng tồn tại hoặc hữu hạn
+### 4.3. Expectation Does Not Always Exist or Remain Finite
 
-Không được mặc định mọi biến ngẫu nhiên đều có kỳ vọng hữu hạn. Với một số phân phối có đuôi rất dày, tổng hoặc tích phân kỳ vọng có thể phân kỳ; có trường hợp kỳ vọng dương vô hạn, hoặc kỳ vọng thông thường không được định nghĩa khi phần dương và phần âm cùng phân kỳ.
+Never assume every random variable has a finite expectation. For certain heavy-tailed distributions, the expectation sum or integral can diverge; in some cases expectation is \(+\infty\), or ordinary expectation is undefined when both positive and negative tails diverge.
 
-Bởi vậy, khi nói “kỳ vọng của biến \(X\)” nên ngầm kiểm tra điều kiện tồn tại/hữu hạn, đặc biệt với dữ liệu thời gian chờ, kích thước tệp hoặc các biến có phân phối đuôi dài.
+Therefore, when speaking of "the expectation of \(X\)", implicitly check existence and finiteness, especially with waiting times, file sizes, or long-tailed distributions.
 
-## 5. Kỳ vọng, giá trị thường gặp và kết quả của một lần thử là ba khái niệm khác nhau
+## 5. Expectation, Typical Values, and Single-Trial Outcomes Are Three Different Things
 
-Xét một trò chơi đơn giản: trả **4 đơn vị tiền** để tham gia. Với xác suất \(0.1\), người chơi nhận **30**; với xác suất \(0.9\), không nhận gì. Gọi \(X\) là **lãi ròng**:
+Consider a simple game: pay **4 currency units** to play. With probability \(0.1\), the player wins **30**; with probability \(0.9\), they win nothing. Let \(X\) be **net profit**:
 
-| Kết quả | Lãi ròng \(X\) | Xác suất |
+| Outcome | Net profit \(X\) | Probability |
 |---|---:|---:|
-| Trúng | \(30-4=26\) | 0.1 |
-| Trượt | \(0-4=-4\) | 0.9 |
+| Win | \(30-4=26\) | 0.1 |
+| Lose | \(0-4=-4\) | 0.9 |
 
-Kỳ vọng:
+Expectation:
 
 \[
 E[X]=26\times0.1+(-4)\times0.9=2.6-3.6=-1.
 \]
 
-Nghĩa là **lãi ròng kỳ vọng mỗi lượt là \(-1\) đơn vị**, không có nghĩa “mỗi lượt chắc chắn lỗ 1”. Mỗi lượt chỉ có thể **lãi 26** hoặc **lỗ 4**. Xác suất lãi là \(10\%\); xác suất lỗ là \(90\%\).
+This means **the expected net profit per round is \(-1\) unit**, not "each round definitely loses 1". Each single round can only **win 26** or **lose 4**. The chance of profiting is \(10\%\); the chance of losing is \(90\%\).
 
-Trong ví dụ này:
+In this example:
 
-- **Kỳ vọng (mean):** \(-1\).
-- **Trung vị (median):** \(-4\), vì ít nhất một nửa xác suất nằm ở hoặc dưới \(-4\) và ít nhất một nửa nằm ở hoặc trên \(-4\).
-- **Mốt (mode):** \(-4\), giá trị có xác suất lớn nhất.
-- **Một kết quả quan sát:** chỉ có thể là \(-4\) hoặc \(26\), không có kết quả \(-1\).
+- **Expectation (mean):** \(-1\).
+- **Median:** \(-4\), because at least half the probability lies at or below \(-4\) and at least half lies at or above \(-4\).
+- **Mode:** \(-4\), the most probable value.
+- **A single observed outcome:** can only be \(-4\) or \(26\), never \(-1\).
 
-| Khái niệm | Trả lời câu hỏi nào? | Có nhất thiết là kết quả thực tế? |
+| Concept | Question it answers | Necessarily an actual outcome? |
 |---|---|---|
-| Kỳ vọng \(E[X]\) | Trung bình theo **phân phối xác suất** là bao nhiêu? | Không |
-| Trung vị | Mốc mà ít nhất nửa xác suất nằm mỗi phía | Không nhất thiết là giá trị có xác suất dương |
-| Mốt | Giá trị có xác suất lớn nhất (khi tồn tại và xác định được) | Với biến rời rạc, có |
-| Phân vị | Mốc để một tỷ lệ xác suất nằm không lớn hơn mốc ấy | Không nhất thiết |
-| Quan sát cụ thể | Lần thử vừa rồi cho kết quả nào? | Có, đó là giá trị đã xảy ra |
+| Expectation \(E[X]\) | What is the average over the **probability distribution**? | No |
+| Median | Threshold with at least half the probability on each side | Not necessarily a positive-probability value |
+| Mode | Most probable value (when defined and existing) | For discrete variables, yes |
+| Quantile | Threshold below which a target probability mass sits | Not necessarily |
+| Specific observation | What did the latest trial produce? | Yes, it is an observed value |
 
-**Điểm cần ghi nhớ:** Kỳ vọng là một thuộc tính của **phân phối**, không phải giá trị mặc định mà mỗi lần thử sẽ tiến gần tới trong cùng một phép thử.
+**Key point to remember:** Expectation is a property of the **distribution**, not a default value every individual trial approaches within a single run.
 
-## 6. Ví dụ hệ thống: thời gian đáp ứng cache và lý do trung bình có thể gây hiểu nhầm
+## 6. System Example: Cache Response Time and Why Averages Can Mislead
 
-Xét thời gian đáp ứng \(T\) của một yêu cầu đọc dữ liệu:
+Consider response time \(T\) of a read request:
 
-| Trạng thái | Thời gian \(T\) | Xác suất |
+| State | Time \(T\) | Probability |
 |---|---:|---:|
 | Cache hit | 2 ms | 0.9 |
-| Cache miss, phải đọc nguồn chậm | 202 ms | 0.1 |
+| Cache miss, slow backend read | 202 ms | 0.1 |
 
-Giả sử trong mô hình minh họa này mỗi yêu cầu thuộc đúng một trong hai trường hợp, với các xác suất như bảng. Khi đó:
+Assume in this illustrative model every request falls into exactly one of the two cases with the probabilities above. Then:
 
 \[
 E[T]=0.9(2)+0.1(202)=22\text{ ms}.
 \]
 
-**Kỳ vọng 22 ms không đại diện cho một yêu cầu “điển hình”.** Nếu hỏi “yêu cầu kế tiếp sẽ mất bao lâu?”, câu trả lời phù hợp hơn là “90% khả năng mất 2 ms, 10% khả năng mất 202 ms” dựa trên mô hình này.
+**An expectation of 22 ms does not represent a "typical" request.** Asked "how long will the next request take?", a more informative answer is "90% chance of 2 ms, 10% chance of 202 ms" under this model.
 
-### 6.1. Trung vị, p95 và p99
+### 6.1. Median, p95, and p99
 
-Với biến ngẫu nhiên \(T\), đặt phân vị bậc \(p\) theo quy ước lý thuyết:
+For random variable \(T\), define the theoretical \(p\)-quantile by:
 
 \[
 q_p=\inf\{t:F_T(t)\ge p\},\qquad 0<p<1.
 \]
 
-Vì \(P(T\le 2)=0.9\), nên:
+Since \(P(T\le 2)=0.9\):
 
-- **Trung vị \(q_{0.5}\)**: 2 ms.
-- **Phân vị 90% \(q_{0.9}\)**: 2 ms theo định nghĩa CDF nêu trên.
+- **Median \(q_{0.5}\)**: 2 ms.
+- **90th percentile \(q_{0.9}\)**: 2 ms under the CDF definition above.
 - **p95 \(q_{0.95}\)**: 202 ms.
 - **p99 \(q_{0.99}\)**: 202 ms.
-- **Kỳ vọng**: 22 ms.
+- **Expectation**: 22 ms.
 
-Bảng so sánh cho thấy các chỉ số cung cấp thông tin khác nhau:
+The comparison table shows how each metric conveys different information:
 
-| Chỉ số | Giá trị | Diễn giải |
+| Metric | Value | Interpretation |
 |---|---:|---|
-| Mean | 22 ms | Trung bình có trọng số, nhạy với 10% yêu cầu chậm |
-| Median | 2 ms | Ít nhất một nửa yêu cầu không vượt 2 ms |
-| p95 | 202 ms | Ít nhất 95% yêu cầu không vượt 202 ms; ở đây một phần đuôi vẫn chậm |
-| p99 | 202 ms | Mốc 99% theo định nghĩa phân vị đã chọn |
-| \(P(T>100\text{ ms})\) | 10% | Xác suất chạm tình huống chậm |
+| Mean | 22 ms | Weighted average, sensitive to the 10% slow requests |
+| Median | 2 ms | At least half of requests take at most 2 ms |
+| p95 | 202 ms | At least 95% take at most 202 ms; here the tail is still slow |
+| p99 | 202 ms | 99% threshold under the chosen quantile definition |
+| \(P(T>100\text{ ms})\) | 10% | Probability of hitting the slow path |
 
-Với dữ liệu mẫu, các thư viện thống kê có thể dùng quy tắc nội suy phân vị khác nhau; vì thế phân vị **tính từ mẫu** cần nêu quy ước hoặc phương pháp. Phân vị trong bảng là phân vị lý thuyết của phân phối đã cho.
+On sample data, statistical libraries may use different interpolation rules for quantiles; therefore **sample quantiles** should state the convention or method used. The quantiles in the table are theoretical quantiles of the given distribution.
 
-### 6.2. Hai hệ thống cùng trung bình có thể rất khác nhau
+### 6.2. Two Systems with the Same Mean Can Behave Very Differently
 
-So sánh hai dịch vụ:
+Compare two services:
 
-- **Dịch vụ A:** mọi yêu cầu đều mất đúng 22 ms.
-- **Dịch vụ B:** 90% yêu cầu mất 2 ms, 10% mất 202 ms.
+- **Service A:** every request takes exactly 22 ms.
+- **Service B:** 90% of requests take 2 ms, 10% take 202 ms.
 
-Cả hai có \(E[T]=22\) ms. Nhưng A có độ trễ ổn định; B phản hồi nhanh hơn trong đa số trường hợp và rất chậm ở một tỷ lệ nhỏ. Nếu mục tiêu là “99% yêu cầu không quá 50 ms”, A đạt còn B không đạt.
+Both have \(E[T]=22\) ms. Yet Service A has rock-steady latency; Service B is much faster most of the time and much slower on a small fraction. If the target is "99% of requests under 50 ms", Service A passes and Service B fails.
 
-**Không thể dùng mỗi trung bình để đánh giá trải nghiệm người dùng, SLA hoặc rủi ro đuôi**. Cần thêm xác suất vượt ngưỡng, phân vị, tỷ lệ lỗi và có thể cả độ lệch chuẩn.
+**You cannot rely on the mean alone to assess user experience, SLAs, or tail risk.** You also need threshold-exceedance probabilities, quantiles, error rates, and often standard deviation.
 
-### 6.3. Trung bình của 10 yêu cầu không cố định ở 22 ms
+### 6.3. The Average of 10 Requests Is Not Fixed at 22 ms
 
-Giả sử ta quan sát \(n=10\) yêu cầu; có \(K\) yêu cầu cache miss, còn \(10-K\) yêu cầu cache hit. Trung bình mẫu là:
+Suppose we observe \(n=10\) requests, with \(K\) cache misses and \(10-K\) cache hits. The sample mean is:
 
 \[
 \overline{T}_{10}
@@ -296,24 +296,24 @@ Giả sử ta quan sát \(n=10\) yêu cầu; có \(K\) yêu cầu cache miss, c�
 =2+20K.
 \]
 
-| Số cache miss \(K\) | Trung bình 10 yêu cầu |
+| Cache misses \(K\) | Mean of 10 requests |
 |---:|---:|
 | 0 | 2 ms |
 | 1 | 22 ms |
 | 2 | 42 ms |
 | 3 | 62 ms |
 
-Nếu các yêu cầu độc lập với cùng xác suất miss 0.1 thì \(K\) có phân phối nhị thức \(\operatorname{Binomial}(10,0.1)\). Xác suất **không có lần miss nào** là:
+If requests are independent with miss probability 0.1, then \(K\sim\operatorname{Binomial}(10,0.1)\). The probability of **zero misses** is:
 
 \[
 P(K=0)=0.9^{10}\approx 0.3487.
 \]
 
-Vì vậy khoảng 34,9% các nhóm 10 yêu cầu có thể có trung bình chỉ **2 ms** trong mô hình. Kỳ vọng của trung bình mẫu vẫn bằng 22 ms, nhưng một nhóm nhỏ không nhất thiết gần 22 ms.
+Thus about 34.9% of 10-request batches have a mean of only **2 ms** in this model. The expectation of the sample mean is still 22 ms, yet a small batch need not sit near 22 ms.
 
-## 7. Phương sai và độ lệch chuẩn: đo biến động quanh kỳ vọng
+## 7. Variance and Standard Deviation: Measuring Spread Around the Mean
 
-Biết kỳ vọng chưa cho biết **các giá trị phân tán mạnh hay yếu**. Với biến \(X\) có kỳ vọng hữu hạn và phương sai hữu hạn:
+Knowing the expectation does not tell whether **values are tightly clustered or widely spread**. For a variable \(X\) with finite expectation and finite variance:
 
 \[
 \operatorname{Var}(X)
@@ -321,15 +321,15 @@ Biết kỳ vọng chưa cho biết **các giá trị phân tán mạnh hay yế
 =E[X^2]-(E[X])^2.
 \]
 
-**Độ lệch chuẩn** là:
+The **standard deviation** is:
 
 \[
 \sigma_X=\sqrt{\operatorname{Var}(X)}.
 \]
 
-Nếu \(X\) đo bằng mili giây thì \(\operatorname{Var}(X)\) đo bằng mili giây bình phương, còn \(\sigma_X\) đo bằng mili giây.
+If \(X\) is measured in milliseconds, \(\operatorname{Var}(X)\) has units of milliseconds squared, while \(\sigma_X\) is in milliseconds.
 
-Với mô hình cache:
+For the cache model:
 
 \[
 \begin{aligned}
@@ -341,125 +341,125 @@ Với mô hình cache:
 \end{aligned}
 \]
 
-Dịch vụ A có \(T=22\) ms cố định nên phương sai bằng **0**; dịch vụ B có cùng kỳ vọng nhưng phương sai **3600 ms²**. Độ lệch chuẩn 60 ms thể hiện biến động lớn, không có nghĩa “mỗi lần quan sát lệch đúng 60 ms”.
+Service A has constant \(T=22\) ms, so its variance is **0**; Service B has the same mean yet variance **3600 ms²**. A standard deviation of 60 ms reflects large spread, not that "every observation differs by exactly 60 ms".
 
-### 7.1. Phương sai không thể thay thế phân phối
+### 7.1. Variance Cannot Replace the Full Distribution
 
-Hai biến ngẫu nhiên có thể có **cùng kỳ vọng và cùng phương sai** mà xác suất xuất hiện giá trị cực đoan khác nhau. Vì thế ngay cả cặp mean/standard deviation cũng chưa đủ để xác định rủi ro đuôi. Phải nhìn phân phối, quantile hoặc xác suất vượt ngưỡng phù hợp.
+Two random variables can share **both the same mean and the same variance** while having very different probabilities of extreme values. Thus even the pair (mean, standard deviation) does not fully determine tail risk. Always inspect the distribution, quantiles, or relevant exceedance probabilities.
 
-### 7.2. Phương sai dưới phép biến đổi tuyến tính
+### 7.2. Variance Under Linear Transformations
 
-Với hằng số \(a,b\):
+For constants \(a,b\):
 
 \[
 E[aX+b]=aE[X]+b
 \]
 
-và
+and
 
 \[
 \operatorname{Var}(aX+b)=a^2\operatorname{Var}(X).
 \]
 
-Đổi thời gian từ mili giây sang giây tức nhân \(a=10^{-3}\): kỳ vọng chia 1000, phương sai chia \(10^6\) và độ lệch chuẩn chia 1000. Đơn vị của từng đại lượng rất quan trọng.
+Converting milliseconds to seconds means multiplying by \(a=10^{-3}\): expectation divides by 1000, variance divides by \(10^6\), and standard deviation divides by 1000. Tracking units matters.
 
-## 8. Tính tuyến tính của kỳ vọng: công cụ mạnh khi phân tích thuật toán
+## 8. Linearity of Expectation: A Powerful Tool in Algorithm Analysis
 
-Với các biến ngẫu nhiên có kỳ vọng hữu hạn:
+For random variables with finite expectations:
 
 \[
 \boxed{E[X+Y]=E[X]+E[Y].}
 \]
 
-Tổng quát:
+In general:
 
 \[
 E\left[\sum_{i=1}^{n}a_iX_i\right]
 =\sum_{i=1}^{n}a_iE[X_i].
 \]
 
-**Không cần độc lập** để áp dụng tính tuyến tính của kỳ vọng. Đây là một ưu điểm rất lớn khi phân tích tổng số lỗi, tổng thời gian và tổng số phép so sánh trong thuật toán.
+**Independence is NOT required** to apply linearity of expectation. This is an enormous advantage when analyzing total error counts, total runtime, and total comparison counts in algorithms.
 
-### 8.1. Ví dụ số gói tin bị mất
+### 8.1. Example: Number of Dropped Packets
 
-Giả sử gửi \(n=100\) gói. Gọi:
+Suppose \(n=100\) packets are sent. Define:
 
 \[
 I_i=
 \begin{cases}
-1,&\text{gói thứ }i\text{ bị mất},\\
-0,&\text{ngược lại}.
+1,&\text{packet }i\text{ is dropped},\\
+0,&\text{otherwise}.
 \end{cases}
 \]
 
-Đây là **biến chỉ báo** (*indicator random variable*). Nếu xác suất gói \(i\) bị mất là 0.02 thì:
+This is an **indicator random variable**. If packet \(i\) is dropped with probability 0.02, then:
 
 \[
 E[I_i]=1(0.02)+0(0.98)=0.02.
 \]
 
-Số gói mất \(L=\sum_{i=1}^{100}I_i\) có kỳ vọng:
+Total dropped packets \(L=\sum_{i=1}^{100}I_i\) has expectation:
 
 \[
 E[L]=\sum_{i=1}^{100}E[I_i]=100(0.02)=2.
 \]
 
-Nói “kỳ vọng mất 2 gói” **không** có nghĩa chắc chắn trong 100 gói sẽ mất đúng 2 gói. Từng lần truyền có thể mất 0, 1, 2, 3 hoặc nhiều gói trong phạm vi 0–100.
+Saying "expected loss is 2 packets" **does not** mean 100 packets will always lose exactly 2. Individual transmissions can lose 0, 1, 2, 3, or more packets across 0–100.
 
-**Đáng chú ý:** Công thức \(E[L]=2\) đúng ngay cả khi mất gói có tương quan theo đợt (*burst loss*), miễn là mỗi gói vẫn có xác suất mất 0.02. Tuy nhiên xác suất “không mất gói nào” và phương sai của tổng sẽ **phụ thuộc quan hệ giữa các gói**.
+**Notably:** \(E[L]=2\) holds even when packet losses occur in correlated bursts (*burst loss*), provided each packet still has marginal loss probability 0.02. However, the probability of "zero packet loss" and the variance of the total **will depend on the correlation between packets**.
 
-### 8.2. Khi nào cần giả định độc lập?
+### 8.2. When Is Independence Needed?
 
-Độc lập không cần cho **tổng kỳ vọng**, nhưng thường cần cho một số phép tính khác.
+Independence is not needed for **expectation of a sum**, yet it is often needed for other calculations.
 
-- Với \(X,Y\) **độc lập**, cùng có kỳ vọng hữu hạn và tích tích phân được: \(E[XY]=E[X]E[Y]\). Nếu phụ thuộc, đẳng thức này có thể sai.
-- Với \(X,Y\) có phương sai hữu hạn:
+- For **independent** \(X,Y\) with finite expectations and integrable product: \(E[XY]=E[X]E[Y]\). With dependence, this identity can fail.
+- For \(X,Y\) with finite variances:
 
 \[
 \operatorname{Var}(X+Y)
 =\operatorname{Var}(X)+\operatorname{Var}(Y)+2\operatorname{Cov}(X,Y).
 \]
 
-- Nếu \(X,Y\) độc lập, hiệp phương sai bằng 0, nên phương sai tổng bằng tổng phương sai.
-- Nếu mất gói theo đợt, các biến chỉ báo có thể tương quan dương và phương sai tổng lớn hơn trường hợp độc lập.
+- If \(X,Y\) are independent, covariance is 0, so the variance of the sum equals the sum of the variances.
+- Under burst loss, indicator variables can be positively correlated, making the variance of the sum larger than in the independent case.
 
-**Ví dụ phụ thuộc hoàn toàn:** Đặt \(Y=X\). Khi đó \(E[X+Y]=2E[X]\) vẫn đúng, nhưng \(\operatorname{Var}(X+Y)=4\operatorname{Var}(X)\), không phải \(2\operatorname{Var}(X)\) nếu phương sai khác 0.
+**Perfect-dependence example:** let \(Y=X\). Then \(E[X+Y]=2E[X]\) still holds, yet \(\operatorname{Var}(X+Y)=4\operatorname{Var}(X)\), not \(2\operatorname{Var}(X)\) when variance is non-zero.
 
-### 8.3. Kỳ vọng của hàm phi tuyến
+### 8.3. Expectation of a Nonlinear Function
 
-Với hàm \(g\), nói chung:
+For a function \(g\), in general:
 
 \[
 \boxed{E[g(X)]\ne g(E[X]).}
 \]
 
-Ví dụ \(g(x)=x^2\), với thời gian cache \(T\):
+Example \(g(x)=x^2\) with cache latency \(T\):
 
 \[
 E[T^2]=0.9(2^2)+0.1(202^2)=4084\text{ ms}^2,
 \]
 
-nhưng
+whereas
 
 \[
 (E[T])^2=22^2=484\text{ ms}^2.
 \]
 
-Chênh lệch \(4084-484=3600\) chính là phương sai của \(T\).
+The gap \(4084-484=3600\) is precisely the variance of \(T\).
 
-Khi có chi phí phi tuyến theo độ trễ hoặc kích thước tải, tính chi phí tại **thời gian trung bình** thường không bằng **chi phí trung bình thật sự**. Ví dụ một hệ thống tính phạt tăng theo bình phương độ trễ sẽ phạt các lượt quá chậm nhiều hơn; cần lấy \(E[g(T)]\), không thay \(T\) bằng \(E[T]\) trước khi tính.
+When cost depends nonlinearly on latency or load, evaluating the cost at the **average latency** usually differs from the **true average cost**. For instance, a penalty quadratic in latency penalizes slow requests far more heavily; compute \(E[g(T)]\), do not plug \(E[T]\) into \(g\) first.
 
-## 9. Kỳ vọng có điều kiện và công thức kỳ vọng toàn phần
+## 9. Conditional Expectation and the Law of Total Expectation
 
-Khi ta biết thêm một điều kiện, phân phối của biến có thể thay đổi. Kỳ vọng tương ứng là **kỳ vọng có điều kiện**:
+When extra information is known, a variable's distribution can shift. The corresponding expectation is **conditional expectation**:
 
 \[
 E[X\mid A],
 \]
 
-với biến cố \(A\) có xác suất dương.
+for an event \(A\) with positive probability.
 
-Với cache:
+For the cache example:
 
 \[
 E[T\mid\text{hit}]=2\text{ ms},
@@ -467,7 +467,7 @@ E[T\mid\text{hit}]=2\text{ ms},
 E[T\mid\text{miss}]=202\text{ ms}.
 \]
 
-Bằng **định luật kỳ vọng toàn phần**:
+By the **law of total expectation**:
 
 \[
 E[T]
@@ -479,67 +479,67 @@ E[T]
 E[T]=0.9(2)+0.1(202)=22\text{ ms}.
 \]
 
-Nếu tỷ lệ miss thay đổi, kỳ vọng chung cũng thay đổi, ngay cả khi thời gian hit/miss giữ nguyên. Với xác suất miss \(q\), trong mô hình đơn giản:
+If the miss rate changes, overall expectation changes even if hit and miss latencies stay unchanged. With miss probability \(q\) in this simple model:
 
 \[
 E[T]=2(1-q)+202q=2+200q.
 \]
 
-Nếu \(q=0.05\), kỳ vọng là 12 ms; nếu \(q=0.2\), kỳ vọng là 42 ms.
+When \(q=0.05\), expectation is 12 ms; when \(q=0.2\), expectation is 42 ms.
 
-**Phân biệt:** \(E[T\mid\text{miss}]\) là trung bình **trong nhóm miss**; \(E[T]\) là trung bình **trên toàn bộ các nhóm**. So sánh hai dịch vụ mà không biết tỷ lệ hit/miss hoặc cơ cấu yêu cầu có thể gây ngộ nhận về hiệu năng. Khi điều kiện phụ thuộc vào yêu cầu, nhóm người dùng hoặc kích thước dữ liệu, cần so sánh phân phối có điều kiện tương ứng.
+**Distinction:** \(E[T\mid\text{miss}]\) is the average **among misses**; \(E[T]\) is the average **across all groups**. Comparing two services without knowing their hit/miss rates or request mix can mislead performance conclusions. When conditions depend on request type, user cohort, or payload size, compare the corresponding conditional distributions.
 
-## 10. Kỳ vọng lý thuyết và trung bình mẫu: luật số lớn nói gì?
+## 10. Theoretical Expectation vs. Sample Mean: What Does the Law of Large Numbers Say?
 
-### 10.1. Hai loại “trung bình” thường bị gọi chung
+### 10.1. Two Kinds of "Average" Often Lumped Together
 
-**Kỳ vọng lý thuyết** là con số được xác định từ phân phối của \(X\):
+**Theoretical expectation** is a number determined by the distribution of \(X\):
 
 \[
 \mu=E[X].
 \]
 
-**Trung bình mẫu** là con số được tính từ những quan sát cụ thể \(x_1,x_2,\ldots,x_n\):
+**Sample mean** is a number computed from specific observed values \(x_1,x_2,\ldots,x_n\):
 
 \[
 \overline{x}_n=\frac{x_1+x_2+\cdots+x_n}{n}.
 \]
 
-Nếu ta lặp cùng một phép thử ngẫu nhiên \(n\) lần, gọi các biến quan sát là \(X_1,\ldots,X_n\), thì trung bình mẫu cũng là một **biến ngẫu nhiên**:
+When repeating the same random experiment \(n\) times with observation variables \(X_1,\ldots,X_n\), the sample mean is itself a **random variable**:
 
 \[
 \overline{X}_n=\frac1n\sum_{i=1}^nX_i.
 \]
 
-Nếu mọi \(X_i\) đều có cùng kỳ vọng hữu hạn \(\mu\), tính tuyến tính của kỳ vọng cho:
+If every \(X_i\) shares the same finite expectation \(\mu\), linearity of expectation gives:
 
 \[
 E[\overline{X}_n]
 =\frac1n\sum_{i=1}^nE[X_i]=\mu.
 \]
 
-Điều này **không** đồng nghĩa \(\overline{X}_n=\mu\) trong từng mẫu. Ta chỉ mới biết *kỳ vọng của trung bình mẫu* bằng \(\mu\).
+This does **not** mean \(\overline{X}_n=\mu\) in every sample. It only tells us the *expectation of the sample mean* equals \(\mu\).
 
-### 10.2. Luật số lớn
+### 10.2. Law of Large Numbers
 
-Một dạng của **luật số lớn** (*law of large numbers*) nói rằng nếu \(X_1,X_2,\ldots\) là các biến **độc lập, cùng phân phối** và có kỳ vọng hữu hạn \(\mu\), thì trung bình mẫu hội tụ về \(\mu\) theo những nghĩa xác suất thích hợp khi \(n\) tăng; trong những giả định chuẩn này, luật số lớn mạnh còn cho hội tụ **gần như chắc chắn**.
+One form of the **law of large numbers** states that if \(X_1,X_2,\ldots\) are **independent, identically distributed** with finite expectation \(\mu\), then the sample mean converges to \(\mu\) in appropriate probabilistic senses as \(n\) grows; under these standard assumptions, the strong law gives **almost sure** convergence.
 
-Cách hiểu thực dụng:
+Practical takeaway:
 
-> Khi lặp lại phép thử cùng phân phối một số lần đủ lớn, trung bình của các quan sát có xu hướng ổn định gần kỳ vọng.
+> When repeating an identically distributed experiment enough times, the average of the observations tends to stabilize near the expectation.
 
-Nhưng luật số lớn **không nói**:
+Yet the law of large numbers **does not state**:
 
-- Mỗi quan sát riêng lẻ sẽ tiến gần \(\mu\).
-- Trung bình của 10, 100 hoặc bất kỳ số lần cố định nào **chắc chắn** bằng \(\mu\).
-- Một chuỗi ngẫu nhiên sẽ “bù lại” ngay những kết quả bất thường vừa xảy ra.
-- Dữ liệu thực tế đang thay đổi phân phối theo thời gian vẫn tự động thỏa các điều kiện như một mô hình độc lập, cùng phân phối.
+- Individual observations will move closer to \(\mu\).
+- The average of 10, 100, or any fixed number of trials **must** equal \(\mu\).
+- A random sequence will immediately "compensate" for recent unusual results.
+- Real data whose distribution shifts over time automatically satisfies i.i.d. assumptions.
 
-Ở ví dụ cache, thời gian của một yêu cầu trong nhóm thứ một triệu vẫn có thể là 202 ms. Luật số lớn nói về **trung bình của nhiều yêu cầu**, không phải về việc đuôi chậm biến mất.
+In the cache example, even the one-millionth request can still take 202 ms. The law of large numbers governs **the average over many requests**, not the disappearance of slow tail events.
 
-### 10.3. Độ biến động của trung bình mẫu
+### 10.3. Variability of the Sample Mean
 
-Nếu \(X_1,\ldots,X_n\) độc lập, cùng phân phối và có phương sai hữu hạn \(\sigma^2\), thì:
+If \(X_1,\ldots,X_n\) are independent, identically distributed with finite variance \(\sigma^2\), then:
 
 \[
 \operatorname{Var}(\overline{X}_n)=\frac{\sigma^2}{n},
@@ -547,22 +547,22 @@ Nếu \(X_1,\ldots,X_n\) độc lập, cùng phân phối và có phương sai h
 \sigma_{\overline X_n}=\frac{\sigma}{\sqrt n}.
 \]
 
-Với \(T\) của cache, \(\sigma=60\) ms:
+For cache latency \(T\) with \(\sigma=60\) ms:
 
-| Số quan sát độc lập \(n\) | Độ lệch chuẩn của trung bình mẫu |
+| Independent observations \(n\) | Std. dev. of sample mean |
 |---:|---:|
 | 1 | 60 ms |
-| 10 | khoảng 18,97 ms |
+| 10 | approx. 18.97 ms |
 | 100 | 6 ms |
-| 10.000 | 0,6 ms |
+| 10,000 | 0.6 ms |
 
-Vì thế trung bình mẫu trở nên **ít biến động hơn**, nhưng cần tăng số quan sát lên **100 lần** để giảm độ lệch chuẩn trung bình mẫu xuống **10 lần** trong mô hình này.
+Thus the sample mean becomes **less variable**, yet sample size must grow **100-fold** to cut the sample mean's standard deviation **10-fold** in this model.
 
-Khi các quan sát có tương quan hoặc dữ liệu không cùng phân phối, công thức \(\sigma/\sqrt n\) có thể không đúng. Ví dụ, 1000 yêu cầu đồng thời chịu cùng một sự cố mạng không mang lượng thông tin độc lập như 1000 yêu cầu trải đều qua nhiều trạng thái hệ thống.
+When observations are correlated or not identically distributed, \(\sigma/\sqrt n\) may fail. For instance, 1,000 simultaneous requests hit by the same network outage do not carry the independent information of 1,000 requests spread across system states.
 
-### 10.4. Một giới hạn xác suất đơn giản
+### 10.4. A Simple Probability Bound
 
-Với các giả định của phần trên, **bất đẳng thức Chebyshev** cho:
+Under the same assumptions, **Chebyshev's inequality** gives:
 
 \[
 P(|\overline X_n-\mu|\ge\varepsilon)
@@ -570,243 +570,243 @@ P(|\overline X_n-\mu|\ge\varepsilon)
 \quad \varepsilon>0.
 \]
 
-Chẳng hạn với mô hình cache, \(n=100\), \(\varepsilon=12\) ms:
+For the cache model with \(n=100\), \(\varepsilon=12\) ms:
 
 \[
 P(|\overline T_{100}-22|\ge12)
 \le\frac{3600}{100\times144}=0.25.
 \]
 
-Đây là **cận trên** (không nhất thiết sát thực tế), không phải xác suất thật sự bằng 25%. Nó minh họa cách phương sai và kích thước mẫu cùng quyết định mức chắc chắn có thể đạt được về trung bình mẫu.
+This is an **upper bound** (not necessarily tight), not the exact probability equaling 25%. It illustrates how variance and sample size jointly govern certainty about the sample mean.
 
-### 10.5. Sai lầm “càng thua nhiều thì càng sắp thắng”
+### 10.5. Fallacy: "After Losing Many Times, a Win Is Due"
 
-Một đồng xu công bằng được tung nhiều lần độc lập. Nếu vừa xuất hiện 10 lần sấp liên tiếp, xác suất lần kế tiếp ra ngửa vẫn là:
+A fair coin is tossed repeatedly and independently. After 10 tails in a row, the probability of heads on the next toss is still:
 
 \[
-P(\text{ngửa ở lần 11}\mid \text{10 lần trước đều sấp})=\frac12.
+P(\text{heads on toss 11}\mid \text{first 10 all tails})=\frac12.
 \]
 
-Luật số lớn không buộc lần tiếp theo phải “bù” bằng kết quả ngửa. Đây là **ngụy biện con bạc** (*gambler's fallacy*): suy từ kết quả trước đến sự “đến hạn” của kết quả mới dù các lần thử độc lập.
+The law of large numbers does not force the next toss to "even out" with heads. This is the **gambler's fallacy**: inferring from past outcomes that a new outcome is "due" despite independent trials.
 
-Nếu các phép thử **không** độc lập hoặc xác suất thay đổi theo điều kiện, lịch sử có thể cung cấp thông tin; cần mô hình hóa xác suất có điều kiện thay vì mặc định có hay không có sự phụ thuộc.
+If trials are **not** independent or probabilities shift with conditions, history can carry information; model the conditional probability instead of assuming dependence or independence blindly.
 
-## 11. Biến Bernoulli, nhị thức và số lần thử đến khi thành công
+## 11. Bernoulli, Binomial, and Attempts Until Success
 
-### 11.1. Bernoulli: chỉ có thành công hoặc thất bại
+### 11.1. Bernoulli: Only Success or Failure
 
-Một biến Bernoulli với tham số \(p\) nhận:
+A Bernoulli random variable with parameter \(p\) takes:
 
 \[
 X=\begin{cases}
-1 & \text{với xác suất }p,\\
-0 & \text{với xác suất }1-p.
+1 & \text{with probability }p,\\
+0 & \text{with probability }1-p.
 \end{cases}
 \]
 
-Kỳ vọng:
+Expectation:
 
 \[
 E[X]=1\times p+0\times(1-p)=p.
 \]
 
-Phương sai:
+Variance:
 
 \[
 \operatorname{Var}(X)=p(1-p).
 \]
 
-Nếu \(X\) biểu thị một yêu cầu thành công với \(p=0.98\), thì \(E[X]=0.98\). Đây là **tỷ lệ thành công kỳ vọng**, không phải “một yêu cầu thành công 0,98 lần”.
+If \(X\) indicates request success with \(p=0.98\), then \(E[X]=0.98\). This is the **expected success rate**, not "one request succeeds 0.98 times".
 
-### 11.2. Tổng số lần thành công
+### 11.2. Total Number of Successes
 
-Nếu \(X_1,\ldots,X_n\) đều là Bernoulli cùng tham số \(p\), thì tổng \(S=\sum_iX_i\) có kỳ vọng:
+If \(X_1,\ldots,X_n\) are Bernoulli with parameter \(p\), the sum \(S=\sum_i X_i\) has expectation:
 
 \[
 E[S]=np.
 \]
 
-Nếu chúng còn **độc lập**, \(S\) có phân phối **nhị thức** \(\operatorname{Binomial}(n,p)\):
+If they are also **independent**, \(S\) follows a **binomial** distribution \(\operatorname{Binomial}(n,p)\):
 
 \[
 P(S=k)=\binom nk p^k(1-p)^{n-k},
 \quad k=0,1,\ldots,n.
 \]
 
-Không cần độc lập để suy ra **kỳ vọng \(np\)**, nhưng cần các giả định phù hợp để dùng công thức xác suất nhị thức.
+Independence is not needed to obtain **expected value \(np\)**, yet appropriate assumptions are needed to use the binomial probability formula.
 
-Ví dụ 100 lần gửi yêu cầu, mỗi lần thành công với xác suất 0.98. Số thành công kỳ vọng là \(98\), nhưng kết quả có thể là 96, 97, 98, 99, 100 hoặc thấp hơn. Việc “kỳ vọng 98” không ràng buộc một lần chạy phải có đúng 98 lần thành công.
+Example: 100 requests sent, each succeeding with probability 0.98. Expected successes equal \(98\), though an actual run can yield 96, 97, 98, 99, 100, or fewer. "Expected 98" does not force a single run to hit 98.
 
-### 11.3. Số lần thử lại mạng: phân phối hình học
+### 11.3. Network Retries: Geometric Distribution
 
-Giả sử mỗi lần thử gửi yêu cầu có xác suất thành công \(p=0.2\), **không đổi qua các lần thử** và các kết quả **độc lập**. Gọi \(N\) là số lần thử **tính cả lần thành công đầu tiên**.
+Suppose each attempt to send a request succeeds with **constant** probability \(p=0.2\), and outcomes are **independent**. Let \(N\) be the number of attempts **up to and including the first success**.
 
-Khi đó \(N\) có phân phối **hình học**:
+Then \(N\) has a **geometric** distribution:
 
 \[
 P(N=k)=(1-p)^{k-1}p,\qquad k=1,2,3,\ldots
 \]
 
-và:
+and:
 
 \[
 \boxed{E[N]=\frac1p}.
 \]
 
-Với \(p=0.2\), ta được:
+With \(p=0.2\):
 
 \[
 E[N]=5.
 \]
 
-Điều này không có nghĩa yêu cầu **chắc chắn thành công ở lần thứ năm**. Thực tế:
+This does not mean the request **is guaranteed to succeed on the fifth attempt**. Actually:
 
 \[
 P(N=1)=0.2,\qquad
 P(N=5)=0.8^4\times0.2=0.08192.
 \]
 
-Ngoài ra:
+Furthermore:
 
 \[
 P(N>5)=0.8^5=0.32768.
 \]
 
-Tức là trong mô hình, gần 32,8% trường hợp vẫn **chưa thành công sau năm lần thử**, dù số lần thử kỳ vọng bằng 5. Giá trị **thường gặp nhất** của \(N\) lại là **1**, vì \(P(N=k)\) giảm khi \(k\) tăng.
+In this model, nearly 32.8% of cases still **have not succeeded after five attempts**, even though expected attempts equal 5. The **most likely** single value of \(N\) is actually **1**, because \(P(N=k)\) decreases as \(k\) grows.
 
-### 11.4. Giới hạn số lần thử thay đổi bài toán
+### 11.4. Capping Retries Changes the Problem
 
-Nếu dịch vụ chỉ cho phép tối đa \(K=3\) lần thử, thì xác suất thành công ít nhất một lần là:
+If the service allows at most \(K=3\) attempts, the probability of succeeding at least once is:
 
 \[
-P(\text{thành công trong 3 lần})=1-(1-p)^3.
+P(\text{succeed within 3 attempts})=1-(1-p)^3.
 \]
 
-Với \(p=0.2\):
+With \(p=0.2\):
 
 \[
 1-0.8^3=0.488.
 \]
 
-Nghĩa là chỉ khoảng **48,8%** yêu cầu thành công trong ba lần thử. Số lần thực tế đã thực hiện là \(M=\min(N,3)\), có kỳ vọng:
+Only about **48.8%** of requests succeed within three attempts. The actual attempts executed are \(M=\min(N,3)\), with expectation:
 
 \[
 E[M]=1+(1-p)+(1-p)^2=1+0.8+0.64=2.44.
 \]
 
-Không được dùng \(E[N]=5\) như kỳ vọng số lần thử **khi có giới hạn ba lần**, vì đó là hai biến ngẫu nhiên khác nhau.
+Never use \(E[N]=5\) as the expected attempt count **when a 3-attempt cap is imposed**—they are two different random variables.
 
-Trong hệ thống mạng thật, lần retry có thể phụ thuộc tải, lỗi trước đó và chính sách backoff; xác suất thành công các lần không chắc độc lập hoặc cố định. Phân phối hình học là **mô hình minh họa có giả định**, không phải chân lý cho mọi cơ chế retry.
+In real networks, retries can depend on load, prior failures, and backoff policies; per-attempt success probabilities are unlikely to be independent or constant. The geometric distribution is an **illustrative model with explicit assumptions**, not a universal law for all retry mechanisms.
 
-## 12. Kỳ vọng trong phân tích thuật toán
+## 12. Expectation in Algorithm Analysis
 
-### 12.1. “Thời gian chạy kỳ vọng” là kỳ vọng theo nguồn ngẫu nhiên nào?
+### 12.1. "Expected Runtime" Is Expected Over Which Source of Randomness?
 
-Khi nói thuật toán chạy trong thời gian kỳ vọng \(O(n\log n)\), phải xác định **điều gì là ngẫu nhiên**:
+When saying an algorithm runs in expected \(O(n\log n)\) time, identify **what is random**:
 
-- **Thuật toán ngẫu nhiên:** Giữ đầu vào cố định, nhưng thuật toán đưa ra lựa chọn ngẫu nhiên nội bộ (ví dụ chọn pivot ngẫu nhiên), nên số phép so sánh thay đổi theo lựa chọn đó.
-- **Phân tích trung bình theo phân phối đầu vào:** Thuật toán có thể hoàn toàn xác định, nhưng đầu vào được lấy theo một phân phối xác suất giả định.
-- **Mô hình hệ thống:** Thời gian có thể thay đổi theo cache, tải mạng, lịch chạy hoặc tài nguyên, ngay cả với đầu vào giống nhau.
+- **Randomized algorithm:** Input is fixed, while the algorithm makes internal random choices (e.g., choosing a random pivot), so comparison count varies over those internal choices.
+- **Average-case analysis over an input distribution:** The algorithm may be completely deterministic, while inputs are drawn from an assumed probability distribution.
+- **System model:** Runtime may fluctuate with caches, network load, OS scheduling, or hardware contention, even for identical inputs.
 
-Ba loại kỳ vọng này không mặc nhiên là một. Luôn nêu **biến ngẫu nhiên, miền, phân phối hoặc giả định và đại lượng được đo**.
+These three types of expectation are not interchangeable. Always state **the random variable, domain, distribution or assumptions, and measured quantity**.
 
-### 12.2. Quicksort và trường hợp xấu nhất
+### 12.2. Quicksort and Worst-Case Behavior
 
-Một phiên bản **quicksort chọn pivot ngẫu nhiên** có số phép so sánh kỳ vọng \(O(n\log n)\) trong mô hình chuẩn với các khóa phân biệt và pivot được chọn ngẫu nhiên thích hợp.
+A **randomized-pivot quicksort** has expected \(O(n\log n)\) comparisons in the standard model with distinct keys and properly uniform random pivots.
 
-Tuy vậy, vẫn tồn tại các chuỗi lựa chọn pivot khiến thuật toán cần \(O(n^2)\) phép so sánh. Do đó:
+Even so, sequences of pivot choices still exist that trigger \(O(n^2)\) comparisons. Hence:
 
 \[
-\text{Kỳ vọng }O(n\log n)
+\text{Expected }O(n\log n)
 \quad\not\Rightarrow\quad
-\text{mọi lần chạy đều }O(n\log n).
+\text{every execution is }O(n\log n).
 \]
 
-Phân tích kỳ vọng mô tả trung bình theo **các lựa chọn ngẫu nhiên**, không phủ nhận những trường hợp xấu.
+Expected-time analysis averages over **random choices**; it does not eliminate worst-case executions.
 
-### 12.3. Bảng băm và phân biệt kỳ vọng với khấu hao
+### 12.3. Hash Tables: Distinguishing Expected from Amortized Cost
 
-Bảng băm thường được mô tả có thời gian tra cứu hoặc cập nhật **kỳ vọng** \(O(1)\) trong mô hình băm phù hợp và khi quản lý hệ số tải hợp lý. Nhưng nếu nhiều khóa rơi vào cùng vị trí và gây xung đột, thời gian một thao tác có thể lớn hơn nhiều; với một số cách giải quyết xung đột, trường hợp xấu có thể là \(O(n)\).
+Hash tables are commonly described as having **expected** \(O(1)\) lookup or update under an appropriate hashing model and controlled load factor. Yet if many keys collide into the same slot, an operation can take much longer; under some collision strategies, worst-case time can be \(O(n)\).
 
-Cần phân biệt:
+Distinguish:
 
-- **Chi phí kỳ vọng:** lấy trung bình theo phân phối xác suất hoặc các lựa chọn ngẫu nhiên đã nêu.
-- **Chi phí trường hợp xấu nhất:** lớn nhất trong các tình huống được xét.
-- **Chi phí khấu hao (*amortized*):** phân bổ chi phí trên **một chuỗi thao tác**, có thể không dựa vào xác suất. Ví dụ danh sách động thỉnh thoảng phải sao chép dữ liệu khi tăng dung lượng, nhưng nếu tăng dung lượng theo tỷ lệ cố định thì có thể đạt chi phí thêm phần tử khấu hao \(O(1)\).
+- **Expected cost:** averaged over a stated probability distribution or internal random choices.
+- **Worst-case cost:** maximum across all considered cases.
+- **Amortized cost:** cost averaged across **a sequence of operations**, not necessarily involving probability. For instance, a dynamic array occasionally copies data when growing, yet proportional capacity growth can yield \(O(1)\) amortized insertion.
 
-**Chi phí khấu hao \(O(1)\) không có nghĩa mỗi thao tác đều \(O(1)\), và không tự đồng nghĩa chi phí kỳ vọng \(O(1)\).** Đó là các loại bảo đảm khác nhau.
+**Amortized \(O(1)\) does not mean every operation is \(O(1)\), nor does it mean expected \(O(1)\).** They are distinct kinds of guarantees.
 
-### 12.4. Kỳ vọng không phải cam kết về thời hạn
+### 12.4. Expectation Is Not a Deadline Guarantee
 
-Nếu một công việc có \(E[T]=100\) ms, ta **không thể** suy ra mọi lần chạy đều xong trước 100 ms, hoặc 99% lần chạy xong trước 100 ms. Hệ thống thời gian thực còn quan tâm đến **giới hạn trên** hoặc xác suất trễ thời hạn.
+If a job has \(E[T]=100\) ms, you **cannot** infer that every run finishes within 100 ms, or even that 99% do. Real-time systems care about **upper bounds** or deadline-miss probabilities.
 
-Với thời gian \(T\ge0\) có kỳ vọng hữu hạn, **bất đẳng thức Markov** cho:
+For non-negative time \(T\ge0\) with finite expectation, **Markov's inequality** states:
 
 \[
 P(T\ge a)\le\frac{E[T]}a,\qquad a>0.
 \]
 
-Với thời gian cache có \(E[T]=22\) ms:
+For cache latency with \(E[T]=22\) ms:
 
 \[
 P(T\ge110\text{ ms})\le\frac{22}{110}=0.2.
 \]
 
-Đây chỉ là **cận trên 20%**, không phải xác suất thật bằng 20%. Trong mô hình cache, xác suất thật là 0.1 vì chỉ trường hợp 202 ms vượt 110 ms. Muốn cam kết mạnh hơn, cần biết thêm phân phối, phân vị hoặc các giả định chặt chẽ hơn.
+This is merely a **20% upper bound**, not an exact 20% probability. In the cache model, the actual probability is 0.1 since only the 202 ms case exceeds 110 ms. Tighter guarantees require knowing more about the distribution, quantiles, or stronger assumptions.
 
-## 13. Ước lượng kỳ vọng từ dữ liệu thực tế
+## 13. Estimating Expectation from Real Data
 
-Trong bài tập, ta thường biết sẵn phân phối xác suất. Trong hệ thống đang chạy, ta thường chỉ thu được **mẫu quan sát** và phải ước lượng phân phối, kỳ vọng.
+In textbook exercises, probability distributions are given upfront. In running systems, we typically only observe **samples** and must estimate distributions and expectations.
 
-### 13.1. Mẫu có đại diện cho thực tế không?
+### 13.1. Is the Sample Representative of Reality?
 
-Giả sử bộ giám sát chỉ ghi các yêu cầu thành công. Trung bình thời gian xử lý từ những bản ghi ấy là:
-
-\[
-E[T\mid\text{thành công}],
-\]
-
-không nhất thiết là:
+Suppose monitoring logs only successful requests. The average latency from those logs is:
 
 \[
-E[T\mid\text{mọi yêu cầu đã gửi}].
+E[T\mid\text{success}],
 \]
 
-Nếu những yêu cầu thất bại thường có timeout rất dài, chỉ tính yêu cầu thành công sẽ **đánh giá thấp** trải nghiệm thực tế hoặc bỏ sót một phần phân phối.
+which need not equal:
 
-Tương tự, nếu chỉ lấy mẫu vào giờ ít tải, trung bình ấy không thể tự động đại diện cho giờ cao điểm. Cần làm rõ:
+\[
+E[T\mid\text{all sent requests}].
+\]
 
-- **Quần thể** cần mô tả: tất cả yêu cầu, một loại yêu cầu, một nhóm người dùng hay một thời điểm?
-- **Cách chọn mẫu:** ngẫu nhiên, chọn theo thời gian hay chỉ chọn các lượt thỏa điều kiện?
-- **Đơn vị quan sát:** mỗi yêu cầu, mỗi người dùng, mỗi phiên hay mỗi máy chủ?
-- **Trọng số:** một máy ít lưu lượng và một máy nhiều lưu lượng có được xem như hai quan sát bằng nhau không?
-- **Độ ổn định:** xác suất hit/miss và độ trễ có thay đổi theo giờ hoặc phiên bản phần mềm không?
+If failed requests typically hit long timeouts, averaging only successful ones **underestimates** real latency and omits part of the distribution.
 
-### 13.2. Trung bình không thể hiện rủi ro đuôi
+Similarly, sampling only during off-peak hours cannot automatically represent peak hours. Clarify:
 
-Khi đo hiệu năng, hãy cân nhắc cả:
+- **Target population:** all requests, one request type, one user cohort, or one time window?
+- **Sampling method:** uniform random, time-based, or filtered by a condition?
+- **Unit of observation:** per request, per user, per session, or per server?
+- **Weighting:** should a low-traffic server and a high-traffic server carry equal weight?
+- **Stationarity:** do hit/miss rates and latencies shift across hours or software releases?
 
-| Chỉ số | Câu hỏi ứng dụng |
+### 13.2. Averages Hide Tail Risk
+
+When measuring performance, also consider:
+
+| Metric | Practical question |
 |---|---|
-| Mean | Tổng thời gian hoặc mức tiêu thụ kỳ vọng là bao nhiêu? |
-| Median | Trải nghiệm của ít nhất một nửa yêu cầu nằm ở mức nào? |
-| p95/p99 | Những yêu cầu chậm gần phía đuôi có ngưỡng ra sao? |
-| \(P(T>a)\) | Bao nhiêu yêu cầu vi phạm mục tiêu thời gian \(a\)? |
-| Variance/std | Mức dao động quanh kỳ vọng lớn cỡ nào? |
-| Error rate | Tỷ lệ yêu cầu thất bại bao nhiêu? |
-| Nhóm có điều kiện | Người dùng ở mạng chậm hay loại truy vấn lớn trải nghiệm ra sao? |
+| Mean | What is total expected time or resource consumption? |
+| Median | What latency does at least half of traffic experience? |
+| p95/p99 | How high are slow tail requests? |
+| \(P(T>a)\) | What fraction violates latency target \(a\)? |
+| Variance/std | How wide is spread around the mean? |
+| Error rate | What fraction of requests fail? |
+| Conditional groups | How do slow networks or heavy queries perform? |
 
-Đối với các hệ thống có SLA, có thể cần tính tỷ lệ yêu cầu đáp ứng deadline từ số quan sát thực tế, đồng thời trình bày khoảng tin cậy hoặc sai số ước lượng khi mẫu hạn chế. Không nên lấy p99 từ một lượng quan sát quá ít rồi coi đó là dự báo chắc chắn.
+For SLA-backed systems, compute deadline-compliance rates from observations while reporting confidence intervals or estimation uncertainty on limited samples. Never treat p99 from a handful of observations as a hard guarantee.
 
-### 13.3. Kỳ vọng của chi phí khác kỳ vọng thời gian
+### 13.3. Expected Cost Differs from Cost at Expected Time
 
-Khi một yêu cầu có chi phí phụ thuộc phi tuyến vào thời gian, cần phân biệt:
+When a request incurs a nonlinear cost as a function of time, distinguish:
 
 \[
-E[c(T)] \quad\text{và}\quad c(E[T]).
+E[c(T)] \quad\text{vs.}\quad c(E[T]).
 \]
 
-Ví dụ quy tắc phạt:
+Example penalty rule:
 
 \[
 c(T)=
@@ -816,52 +816,52 @@ c(T)=
 \end{cases}
 \]
 
-Với cache, \(E[c(T)]=0.9(0)+0.1(100)=10\) đơn vị phạt mỗi yêu cầu, nhưng \(c(E[T])=c(22)=0\). Thay **thời gian kỳ vọng** vào một **quy tắc có ngưỡng** sẽ bỏ qua những trường hợp chậm và có thể dẫn đến kết luận sai về chi phí.
+For the cache model, \(E[c(T)]=0.9(0)+0.1(100)=10\) penalty units per request, whereas \(c(E[T])=c(22)=0\). Plugging **expected latency** into a **threshold penalty rule** ignores slow tail cases and yields the wrong cost estimate.
 
-## 14. Ví dụ trong mạng, cơ sở dữ liệu và hệ điều hành
+## 14. Examples in Networking, Databases, and Operating Systems
 
-### 14.1. Mạng: mất gói và thử lại
+### 14.1. Networking: Packet Loss and Retries
 
-Trong mạng, ta có thể đặt biến:
+In networking, we may define variables:
 
-- \(L\): số gói bị mất trong 100 gói.
-- \(N\): số lần gửi đến khi nhận xác nhận.
-- \(T\): tổng thời gian chờ kể cả các lần retry.
+- \(L\): dropped packets out of 100 packets.
+- \(N\): transmission attempts until acknowledgment.
+- \(T\): total wait time including retries.
 
-Dù kỳ vọng số gói mất có thể chỉ là 2, điều đó không bảo đảm một phiên truyền ngắn sẽ chỉ mất 2 gói. Nếu các gói mất theo **cụm**, rủi ro mất liên tục và ảnh hưởng đến timeout có thể cao hơn mô hình độc lập. Khi phân tích retry, cần tính **phân phối số lần thử** và **thời gian backoff**, không chỉ nhân kỳ vọng một lượt với số lượt nếu chi phí mỗi lượt thay đổi theo lần thử.
+Even if expected packet loss is only 2, a short transmission is not guaranteed to lose only 2 packets. If packets drop in **bursts**, consecutive loss and timeout risks can be much higher than in an independent model. When analyzing retries, examine the **distribution of attempt counts** and **backoff schedules**, rather than multiplying single-attempt expectation if per-attempt cost changes across attempts.
 
-### 14.2. Cơ sở dữ liệu: số hàng trả về không phải con số cố định
+### 14.2. Databases: Returned Row Count Is Not a Fixed Constant
 
-Giả sử mỗi bản ghi trong bảng có xác suất \(p\) thỏa một bộ lọc theo mô hình thống kê, với \(n\) bản ghi. Gọi \(I_i=1\) nếu bản ghi \(i\) thỏa điều kiện, ngược lại là 0. Tổng số bản ghi phù hợp:
+Suppose each of \(n\) rows in a table matches a filter with probability \(p\) under a statistical model. Let \(I_i=1\) if row \(i\) matches, else 0. Total matching rows:
 
 \[
 R=\sum_{i=1}^n I_i,\quad E[R]=\sum_iP(I_i=1).
 \]
 
-Nếu mọi hàng có xác suất \(p\), thì \(E[R]=np\) **ngay cả khi các biến chỉ báo không độc lập**. Nhưng số dòng thật của một truy vấn cụ thể có thể khác \(np\); một bộ tối ưu truy vấn còn cần xem cách phân phối dữ liệu và mức tương quan giữa cột dữ liệu để chọn kế hoạch thực thi phù hợp.
+If every row has probability \(p\), then \(E[R]=np\) **even when indicators are not independent**. Yet the actual row count of a specific query can differ from \(np\); query optimizers must also inspect value distributions and column correlations to choose execution plans.
 
-Thống kê selectivity và cardinality là **ước lượng từ phân phối dữ liệu**, không phải lời khẳng định mọi lần truy vấn sẽ trả đúng số dòng kỳ vọng.
+Selectivity and cardinality estimates are **distributional estimates**, not promises that every query returns the exact expected row count.
 
-### 14.3. Hệ điều hành: thời gian chờ CPU
+### 14.3. Operating Systems: CPU Wait Time
 
-Một tiến trình có thể được cấp CPU gần như ngay lập tức hoặc chờ lâu khi hệ thống bận. Thời gian chờ là biến ngẫu nhiên nếu mô hình tải và chính sách lập lịch có tính bất định.
+A process may receive CPU time almost immediately or wait longer when the system is busy. Wait time is a random variable when workload and scheduling policies introduce uncertainty.
 
-Giá trị chờ trung bình có ích để đánh giá mức sử dụng tài nguyên, nhưng không chứng minh **độ trễ tối đa** hay **công bằng** cho mọi tiến trình. Khi thiết kế scheduler, phải cân nhắc cả phân phối thời gian chờ, mức ưu tiên, hiện tượng chờ đói (*starvation*) và những trường hợp yêu cầu thời hạn cụ thể.
+Average wait time helps evaluate resource utilization, yet proves neither **maximum latency** nor **fairness** for all processes. When designing a scheduler, consider wait-time distributions, priorities, **starvation**, and hard deadlines.
 
-### 14.4. Trung bình chi phí cho quyết định: rủi ro không biến mất
+### 14.4. Decision-Making with Average Costs: Risk Does Not Vanish
 
-Hai phương án có thể cho **lợi ích kỳ vọng như nhau** nhưng một phương án có biến động rất lớn. Lựa chọn hợp lý có thể còn phụ thuộc ngân sách, rủi ro mất mát, giới hạn thời hạn và sở thích của người ra quyết định.
+Two choices can have **identical expected payoff** while one carries huge variance. Rational decisions also depend on budget, downside risk, deadlines, and risk tolerance.
 
-Ví dụ một người chơi chỉ quan tâm tới **kỳ vọng tiền** có thể đánh giá theo \(E[X]\). Nhưng một dịch vụ có vốn hạn chế và nguy cơ phá sản sẽ quan tâm đến **xác suất bị thâm hụt quá mức**, không chỉ lợi nhuận kỳ vọng. Kỳ vọng là một chỉ số quyết định quan trọng, nhưng không tự tổng hợp mọi yêu cầu.
+A player caring solely about **expected value** may decide by \(E[X]\). A service with limited capital facing insolvency risk cares about **the probability of excessive shortfall**, not just expected profit. Expectation is an important summary metric, yet it does not capture every requirement by itself.
 
-## 15. Minh họa bằng Python: tính kỳ vọng và mô phỏng kết quả
+## 15. Python Illustrations: Computing Expectation and Simulating Outcomes
 
-Mô phỏng giúp quan sát sự khác biệt giữa **phân phối lý thuyết**, **một lần thử** và **trung bình nhiều lần thử**. Nó không thay thế chứng minh xác suất, nhưng có ích để hiểu trực giác và phát hiện sai sót trong mô hình.
+Simulation illustrates the difference between **theoretical distribution**, **a single trial**, and **averages over many trials**. It does not replace probabilistic proofs, yet builds intuition and helps catch modeling bugs.
 
-### 15.1. Tính kỳ vọng trực tiếp từ phân phối
+### 15.1. Computing Expectation Directly from a Distribution
 
 ~~~python
-# Thời gian cache với hai giá trị có thể xảy ra.
+# Cache latency with two possible values.
 values_ms = [2, 202]
 probabilities = [0.9, 0.1]
 
@@ -878,9 +878,9 @@ print(expected_ms)   # 22.0
 print(variance_ms2)  # 3600.0
 ~~~
 
-Điều kiện để diễn giải bảng như một **phân phối xác suất hợp lệ** là các trọng số không âm và tổng bằng 1. Khi tạo hàm tổng quát, còn phải xác minh số lượng giá trị và xác suất khớp nhau, dữ liệu hữu hạn, cùng đơn vị, và không tự làm tròn kết quả tính nếu chưa có quy tắc.
+To interpret a table as a **valid probability distribution**, weights must be non-negative and sum to 1. In a general-purpose function, also validate matching lengths, finite values, consistent units, and avoid arbitrary rounding without an explicit rule.
 
-### 15.2. Mô phỏng nhiều yêu cầu độc lập
+### 15.2. Simulating Many Independent Requests
 
 ~~~python
 import random
@@ -909,71 +909,71 @@ print("Theoretical expectation: 22 ms")
 print("Theoretical slow rate: 0.1")
 ~~~
 
-Chương trình không cố định các giá trị trung bình mẫu ở 22 ms. Với \(n=1\), trung bình mẫu chỉ là **2 hoặc 202**. Khi tăng \(n\), trung bình mẫu **thường ổn định hơn** quanh 22 ms nếu các giả định độc lập, cùng phân phối là phù hợp.
+The program does not pin sample means to 22 ms. At \(n=1\), the sample mean can only be **2 or 202**. As \(n\) grows, sample means **tend to stabilize** around 22 ms when i.i.d. assumptions hold.
 
-`random.Random(2026)` đặt **seed** để chuỗi giả ngẫu nhiên có thể tái tạo trong môi trường thích hợp; seed không làm kết quả trở thành một định lý hoặc chứng minh kết quả cụ thể sẽ xảy ra ngoài thực tế. Công cụ giả ngẫu nhiên này cũng **không dùng cho mục đích bảo mật**, như khóa, token hay bốc thăm có yêu cầu chống dự đoán.
+`random.Random(2026)` sets a **seed** so the pseudorandom sequence is reproducible in appropriate environments; a seed does not make a simulation result a theorem or guarantee real-world outcomes. This pseudorandom generator is also **unsuitable for security**, such as keys, tokens, or unpredictable draws.
 
-### 15.3. Trung bình mẫu có thể trông rất khác kỳ vọng
+### 15.3. Sample Means Can Look Very Different from Expectation
 
-Với 10 yêu cầu:
+With 10 requests:
 
-- Nếu không có miss, cả 10 giá trị là 2 ms, trung bình mẫu 2 ms.
-- Nếu có đúng một miss, trung bình mẫu 22 ms.
-- Nếu có hai miss, trung bình mẫu 42 ms.
+- With zero misses, all 10 values are 2 ms; sample mean is 2 ms.
+- With exactly one miss, sample mean is 22 ms.
+- With two misses, sample mean is 42 ms.
 
-Khi xác suất miss là 0.1 và các lần độc lập, xác suất **có đúng một miss**:
+With miss probability 0.1 and independent trials, the probability of **exactly one miss** is:
 
 \[
 P(K=1)=\binom{10}{1}(0.1)(0.9)^9\approx0.3874.
 \]
 
-Như vậy một nhóm 10 yêu cầu có trung bình bằng 22 ms chỉ trong khoảng **38,7%** trường hợp; ngay cả khi kỳ vọng lý thuyết bằng đúng 22 ms. Những nhóm có trung bình 2 ms hoặc 42 ms vẫn hoàn toàn phù hợp mô hình.
+Thus a 10-request batch has a sample mean of 22 ms only about **38.7%** of the time, even though theoretical expectation is exactly 22 ms. Batches averaging 2 ms or 42 ms are completely consistent with the model.
 
-### 15.4. Dùng giả định để dự đoán, dùng dữ liệu để kiểm chứng
+### 15.4. Use Assumptions to Predict, Use Data to Verify
 
-Một quy trình thực hành là:
+A practical workflow:
 
-1. Xác định biến cần đo, đơn vị và tập kết quả có thể xảy ra.
-2. Mô tả hoặc ước lượng xác suất từng kết quả.
-3. Tính kỳ vọng, độ lệch chuẩn và các xác suất vượt ngưỡng quan trọng.
-4. Mô phỏng khi muốn hiểu phân phối của **tổng**, **trung bình mẫu** hoặc **một quy trình nhiều bước**.
-5. So sánh với dữ liệu quan sát thực tế; nếu sai lệch lớn, kiểm tra **giả định** về độc lập, tính ổn định và chọn mẫu.
-6. Đưa ra quyết định dựa trên chỉ số phù hợp: mean, p99, tỷ lệ vi phạm deadline, chi phí kỳ vọng hoặc giới hạn rủi ro.
+1. Define the measured variable, units, and set of possible outcomes.
+2. Specify or estimate probabilities of outcomes.
+3. Compute expectation, standard deviation, and key threshold-exceedance probabilities.
+4. Simulate when studying distributions of **sums**, **sample means**, or **multi-step processes**.
+5. Compare against real observations; if discrepancies are large, audit **assumptions** about independence, stationarity, and sampling.
+6. Decide using appropriate metrics: mean, p99, deadline-miss rate, expected cost, or risk limits.
 
-## 16. Những lỗi diễn giải thường gặp
+## 16. Common Misinterpretations
 
-| Hiểu nhầm | Vì sao sai | Cách diễn giải đúng |
+| Misconception | Why it is wrong | Accurate interpretation |
 |---|---|---|
-| “Kỳ vọng của xúc xắc là 3,5 nên sẽ tung được 3,5.” | Xúc xắc chỉ có kết quả nguyên 1–6. | 3,5 là trung bình có trọng số của phân phối. |
-| “Kỳ vọng mất 2 gói nên chắc chắn mất đúng 2 gói.” | Số gói mất là biến ngẫu nhiên; kỳ vọng không cố định từng lần. | Có thể mất 0, 1, 2 hoặc nhiều gói. |
-| “Xử lý trung bình 22 ms nghĩa là đa số mất 22 ms.” | Phân phối có thể lệch mạnh. | Cần xem xác suất từng giá trị, trung vị và đuôi. |
-| “Luật số lớn làm kết quả lần tới gần trung bình hơn.” | Luật nói về trung bình của nhiều lần, không phải một kết quả tiếp theo. | Một lần thử độc lập vẫn có cùng phân phối. |
-| “Mười lần sấp thì lần tiếp theo phải ngửa.” | Nhầm độc lập với cơ chế bù trừ. | Nếu xu công bằng và độc lập, lần tới ngửa với xác suất 1/2. |
-| “Muốn cộng kỳ vọng phải có độc lập.” | Tính tuyến tính của kỳ vọng không cần độc lập. | \(E[X+Y]=E[X]+E[Y]\) khi kỳ vọng hữu hạn. |
-| “Có thể nhân hai kỳ vọng cho mọi biến.” | \(E[XY]\ne E[X]E[Y]\) nói chung. | Cần điều kiện phù hợp, ví dụ độc lập. |
-| “Kỳ vọng chi phí phạt là chi phí phạt tại thời gian kỳ vọng.” | Phạt có thể là hàm phi tuyến hoặc có ngưỡng. | Tính \(E[c(T)]\) từ phân phối \(T\). |
-| “Cùng kỳ vọng nghĩa là hai hệ thống tương đương.” | Phương sai và rủi ro đuôi có thể rất khác nhau. | So sánh thêm p95/p99, tỷ lệ lỗi, xác suất vượt ngưỡng. |
-| “Thuật toán kỳ vọng \(O(n\log n)\) thì mọi lượt đều chạy nhanh như vậy.” | Kỳ vọng không loại bỏ trường hợp xấu. | Phân biệt expected, worst-case và amortized. |
-| “Thống kê trên lượt thành công cho biết mọi lượt.” | Mẫu có thể bị chọn lệch. | Xác định đúng quần thể và cách lấy mẫu. |
-| “Giới hạn retry ba lần vẫn có kỳ vọng số lần thử là 1/p.” | Giới hạn làm đổi biến đếm số lần thử. | Tính kỳ vọng cho quy trình **có giới hạn**. |
+| "The die's expectation is 3.5, so we'll roll 3.5." | A die only outputs integers 1–6. | 3.5 is the weighted average of the distribution. |
+| "Expected loss is 2 packets, so exactly 2 will drop." | Packet loss is random; expectation does not fix individual runs. | 0, 1, 2, or more packets may drop. |
+| "Average 22 ms means most requests take 22 ms." | Distributions can be heavily skewed. | Inspect per-value probabilities, median, and tail. |
+| "Law of large numbers pulls the next outcome toward the mean." | The law governs long-run averages, not the next single outcome. | An independent next trial keeps the same distribution. |
+| "Ten tails in a row means heads must come next." | Confuses independence with compensation. | For a fair independent coin, next heads stays 1/2. |
+| "Adding expectations requires independence." | Linearity of expectation needs no independence. | \(E[X+Y]=E[X]+E[Y]\) whenever expectations are finite. |
+| "You can multiply expectations for any two variables." | \(E[XY]\ne E[X]E[Y]\) in general. | Requires suitable conditions such as independence. |
+| "Expected penalty equals penalty at expected time." | Penalties can be nonlinear or thresholded. | Compute \(E[c(T)]\) from the distribution of \(T\). |
+| "Equal means imply equivalent systems." | Variances and tail risks can differ dramatically. | Compare p95/p99, error rates, and threshold violations too. |
+| "Expected \(O(n\log n)\) algorithm runs that fast every time." | Expectation does not rule out worst cases. | Distinguish expected, worst-case, and amortized costs. |
+| "Averaging successful requests reflects all requests." | Sample may suffer selection bias. | Specify target population and sampling properly. |
+| "Capping retries at 3 still leaves expected attempts at 1/p." | The cap defines a different random variable. | Compute expectation for the **capped** process. |
 
-## 17. Bài luyện tập có lời giải định hướng
+## 17. Practice Exercises with Guided Solutions
 
-### Bài 1 — Hai lần tung xu
+### Exercise 1 — Two Coin Tosses
 
-Tung một đồng xu công bằng **hai lần độc lập**; \(X\) là số mặt ngửa.
+Toss a fair coin **twice independently**; let \(X\) be the number of heads.
 
-**Yêu cầu:** Lập phân phối của \(X\), tính \(E[X]\) và \(P(X=1)\).
+**Task:** Give the distribution of \(X\), compute \(E[X]\), and find \(P(X=1)\).
 
-**Lời giải:** Không gian mẫu có \(NN,NS,SN,SS\), mỗi kết quả xác suất \(1/4\). Do đó \(P(X=0)=1/4\), \(P(X=1)=1/2\), \(P(X=2)=1/4\), \(E[X]=1\) và \(P(X=1)=1/2\). Kỳ vọng 1 không bảo đảm hai lần tung sẽ có đúng một mặt ngửa.
+**Solution:** Sample space is \(NN,NS,SN,SS\), each with probability \(1/4\). Hence \(P(X=0)=1/4\), \(P(X=1)=1/2\), \(P(X=2)=1/4\), \(E[X]=1\), and \(P(X=1)=1/2\). Expectation 1 does not guarantee two tosses will show exactly one head.
 
-### Bài 2 — Xúc xắc và giá trị không thể xuất hiện
+### Exercise 2 — Die and Unattainable Value
 
-Tung xúc xắc công bằng sáu mặt, \(Y\) là số chấm.
+Roll a fair six-sided die; let \(Y\) be the face value.
 
-**Yêu cầu:** Tính \(E[Y]\) và \(P(Y>E[Y])\). Giá trị kỳ vọng có thể xuất hiện trong một lần tung không?
+**Task:** Compute \(E[Y]\) and \(P(Y>E[Y])\). Can the expected value occur in a single roll?
 
-**Lời giải:**
+**Solution:**
 
 \[
 E[Y]=\frac{1+2+3+4+5+6}{6}=3.5,
@@ -981,59 +981,59 @@ E[Y]=\frac{1+2+3+4+5+6}{6}=3.5,
 P(Y>3.5)=P(Y\in\{4,5,6\})=\frac12.
 \]
 
-Không có mặt xúc xắc 3,5 chấm.
+No die face equals 3.5.
 
-### Bài 3 — Trò chơi có kỳ vọng âm
+### Exercise 3 — Game with Negative Expectation
 
-Người chơi trả **5 đơn vị**; với xác suất \(1/4\) được nhận **12**, còn lại không nhận gì. \(G\) là lãi ròng.
+A player pays **5 units**; with probability \(1/4\) they receive **12**, otherwise nothing. Let \(G\) be net profit.
 
-**Yêu cầu:** Lập phân phối, tính kỳ vọng và xác suất lãi.
+**Task:** Find the distribution, expectation, and probability of making a profit.
 
-**Lời giải:** \(G=7\) với xác suất \(1/4\), \(G=-5\) với xác suất \(3/4\).
+**Solution:** \(G=7\) with probability \(1/4\), \(G=-5\) with probability \(3/4\).
 
 \[
 E[G]=7(0.25)+(-5)(0.75)=1.75-3.75=-2.
 \]
 
-Xác suất lãi là \(25\%\). Không có lượt chơi nào lỗ đúng 2 đơn vị: đó chỉ là kỳ vọng lãi ròng.
+Probability of profit is \(25\%\). No single play loses exactly 2 units: that is only the expected net profit.
 
-### Bài 4 — Cache với tỷ lệ miss giảm
+### Exercise 4 — Cache with Reduced Miss Rate
 
-Dịch vụ cache có thời gian hit 2 ms và miss 202 ms. Sau cải tiến, xác suất miss còn **2%**.
+A cache service has hit latency 2 ms and miss latency 202 ms. After an improvement, miss probability drops to **2%**.
 
-**Yêu cầu:** Tính kỳ vọng thời gian, xác suất vượt 100 ms, trung vị và p99 lý thuyết.
+**Task:** Compute expected latency, probability of exceeding 100 ms, median, and theoretical p99.
 
-**Lời giải:**
+**Solution:**
 
 \[
 E[T]=0.98(2)+0.02(202)=6\text{ ms}.
 \]
 
-\(P(T>100)=0.02\); trung vị 2 ms. Với \(F_T(2)=0.98<0.99\), p99 theo định nghĩa \(q_p=\inf\{t:F_T(t)\ge p\}\) là **202 ms**. Kỳ vọng giảm mạnh từ 22 xuống 6 ms, nhưng p99 vẫn ở mức cao do còn 2% lượt miss.
+\(P(T>100)=0.02\); median is 2 ms. Since \(F_T(2)=0.98<0.99\), p99 under \(q_p=\inf\{t:F_T(t)\ge p\}\) is **202 ms**. Mean dropped sharply from 22 to 6 ms, yet p99 stays high due to the remaining 2% misses.
 
-### Bài 5 — Gói tin mất độc lập và mất theo đợt
+### Exercise 5 — Independent vs. Burst Packet Loss
 
-Gửi 50 gói tin. Mỗi gói có xác suất bị mất bằng 0.02.
+Send 50 packets. Each packet has loss probability 0.02.
 
-**Yêu cầu:** Tính số gói mất kỳ vọng. Có thể tính \(P(\text{không mất gói nào})=0.98^{50}\) mà không biết thêm giả định không?
+**Task:** Compute expected dropped packets. Can you write \(P(\text{no packets dropped})=0.98^{50}\) without further assumptions?
 
-**Lời giải:** Dùng biến chỉ báo, \(E[L]=50(0.02)=1\), **không cần độc lập**. Công thức \(0.98^{50}\approx0.364\) chỉ đúng nếu 50 biến cố mất gói **độc lập** và mỗi gói có xác suất mất 0.02. Khi mất theo đợt, xác suất không mất gói nào có thể khác dù kỳ vọng số gói mất vẫn là 1.
+**Solution:** Using indicators, \(E[L]=50(0.02)=1\), **without needing independence**. The formula \(0.98^{50}\approx0.364\) holds only if the 50 packet-loss events are **independent** with loss probability 0.02 each. Under burst loss, the zero-loss probability can differ even though expected dropped packets remain 1.
 
-### Bài 6 — Thời gian trung bình và chi phí phạt
+### Exercise 6 — Average Time vs. Penalty Cost
 
-Một yêu cầu có thời gian 2 ms với xác suất 0.9 và 202 ms với xác suất 0.1. Hệ thống phạt 100 đơn vị nếu thời gian lớn hơn 100 ms, phạt 0 nếu không.
+A request takes 2 ms with probability 0.9 and 202 ms with probability 0.1. The system charges a 100-unit penalty if latency exceeds 100 ms, and 0 otherwise.
 
-**Yêu cầu:** Tính chi phí phạt kỳ vọng. Vì sao không thay thời gian bằng \(E[T]=22\) vào công thức phạt?
+**Task:** Compute expected penalty cost. Why must you not plug \(E[T]=22\) into the penalty formula?
 
-**Lời giải:** Chi phí phạt kỳ vọng \(E[c(T)]=0.9(0)+0.1(100)=10\) đơn vị. Nếu chỉ xét \(c(22)\), ta được 0, sai vì bỏ qua 10% yêu cầu chậm. Phép tính chi phí là hàm có ngưỡng nên không thể chuyển kỳ vọng qua phép biến đổi này.
+**Solution:** Expected penalty \(E[c(T)]=0.9(0)+0.1(100)=10\) units. Evaluating \(c(22)\) gives 0, which is wrong because it ignores the 10% slow requests. The cost rule is a threshold function, so expectation does not pass through it.
 
-### Bài 7 — Thử lại đến khi thành công
+### Exercise 7 — Retrying Until Success
 
-Mỗi lần gửi có xác suất thành công 0.25, độc lập và không đổi qua các lần. Gọi \(N\) là số lần thử đến khi thành công.
+Each send succeeds with probability 0.25, independently and constantly across attempts. Let \(N\) be attempts until success.
 
-**Yêu cầu:** Tính \(E[N]\), \(P(N>3)\) và xác suất thành công trong nhiều nhất ba lần.
+**Task:** Compute \(E[N]\), \(P(N>3)\), and the probability of succeeding in at most three attempts.
 
-**Lời giải:**
+**Solution:**
 
 \[
 E[N]=\frac1{0.25}=4,
@@ -1047,36 +1047,36 @@ P(N>3)=0.75^3=0.421875,
 P(N\le3)=1-0.75^3=0.578125.
 \]
 
-Kỳ vọng 4 không nghĩa lượt thứ tư chắc chắn thành công; hơn 42% trường hợp chưa thành công sau ba lần thử.
+Expectation 4 does not mean the fourth attempt is guaranteed to succeed; over 42% of cases have not succeeded after three attempts.
 
-### Bài 8 — Phụ thuộc và phương sai
+### Exercise 8 — Dependence and Variance
 
-Gọi \(X\) là biến Bernoulli với \(P(X=1)=P(X=0)=0.5\), đặt \(Y=X\).
+Let \(X\) be Bernoulli with \(P(X=1)=P(X=0)=0.5\), and set \(Y=X\).
 
-**Yêu cầu:** Tính \(E[X+Y]\), \(\operatorname{Var}(X+Y)\). So sánh với trường hợp \(X\) và \(Y\) độc lập nhưng cùng phân phối Bernoulli(0.5).
+**Task:** Compute \(E[X+Y]\) and \(\operatorname{Var}(X+Y)\). Compare with the case where \(X\) and \(Y\) are independent with the same Bernoulli(0.5) distribution.
 
-**Lời giải:** \(E[X]=E[Y]=0.5\), nên \(E[X+Y]=1\) ở cả hai trường hợp. Khi \(Y=X\):
+**Solution:** \(E[X]=E[Y]=0.5\), so \(E[X+Y]=1\) in both cases. When \(Y=X\):
 
 \[
 X+Y=2X,\qquad
 \operatorname{Var}(X+Y)=4(0.25)=1.
 \]
 
-Khi độc lập, \(\operatorname{Var}(X+Y)=0.25+0.25=0.5\). **Cùng kỳ vọng tổng nhưng phương sai khác**.
+When independent, \(\operatorname{Var}(X+Y)=0.25+0.25=0.5\). **Same expected sum, different variance.**
 
-### Bài 9 — Trung bình của một nhóm 10 yêu cầu
+### Exercise 9 — Mean of a 10-Request Batch
 
-Mô hình cache có xác suất miss 0.1 độc lập qua từng yêu cầu, thời gian hit 2 ms, miss 202 ms.
+The cache model has independent miss probability 0.1 per request, hit 2 ms, miss 202 ms.
 
-**Yêu cầu:** Tính xác suất trung bình mẫu của 10 yêu cầu bằng **2 ms** và bằng **22 ms**.
+**Task:** Find the probability that the sample mean of 10 requests equals **2 ms** and equals **22 ms**.
 
-**Lời giải:** Trung bình bằng 2 ms khi không miss lần nào:
+**Solution:** Sample mean equals 2 ms when there are zero misses:
 
 \[
 P(\overline T_{10}=2)=0.9^{10}\approx0.3487.
 \]
 
-Trung bình bằng 22 ms khi có **đúng một miss**:
+Sample mean equals 22 ms when there is **exactly one miss**:
 
 \[
 P(\overline T_{10}=22)
@@ -1084,37 +1084,37 @@ P(\overline T_{10}=22)
 \approx0.3874.
 \]
 
-Hai con số này minh họa rằng \(E[\overline T_{10}]=22\) không có nghĩa hầu hết các nhóm 10 yêu cầu đều có trung bình đúng 22 ms.
+These two numbers show that \(E[\overline T_{10}]=22\) does not mean most 10-request batches average exactly 22 ms.
 
-### Bài 10 — Luật số lớn và kết quả tiếp theo
+### Exercise 10 — Law of Large Numbers and the Next Outcome
 
-Một người tung đồng xu công bằng độc lập 100 lần; 70 lần sấp, 30 lần ngửa.
+Someone tosses a fair coin independently 100 times: 70 tails, 30 heads.
 
-**Yêu cầu:** Xác suất lần 101 ra ngửa là bao nhiêu? Có nên khẳng định 100 lần tiếp theo “bắt buộc” ngửa nhiều hơn để tỷ lệ tiến gần 50% không?
+**Task:** What is the probability of heads on toss 101? Should we claim the next 100 tosses "must" produce more heads to pull the ratio toward 50%?
 
-**Lời giải:** Xác suất ngửa ở lần 101 vẫn **0.5**, vì các lần tung độc lập. Không có cơ chế bắt buộc các lần tiếp theo phải bù. Luật số lớn nói tỷ lệ dài hạn tiến gần xác suất thật khi số lần thử tăng dưới các giả định phù hợp; nó không áp đặt kết quả của một đoạn hữu hạn tiếp theo.
+**Solution:** Probability of heads on toss 101 is still **0.5**, since tosses are independent. Nothing forces subsequent tosses to compensate. The law of large numbers states the long-run ratio approaches the true probability as trials grow under suitable assumptions; it imposes no constraint on a finite subsequent block.
 
-### Bài 11 — Phân tích hiệu năng thuật toán
+### Exercise 11 — Algorithm Performance Analysis
 
-Một thuật toán có thời gian chạy kỳ vọng \(O(n\log n)\) nhưng trường hợp xấu nhất \(O(n^2)\).
+An algorithm has expected runtime \(O(n\log n)\) and worst-case runtime \(O(n^2)\).
 
-**Yêu cầu:** Có thể bảo đảm mọi đầu vào và mọi lần chạy đều hoàn tất trong thời gian tỷ lệ với \(n\log n\) không? Cần báo cáo thêm gì nếu hệ thống có deadline?
+**Task:** Can we guarantee every input and every run finishes in time proportional to \(n\log n\)? What else must be reported if the system has deadlines?
 
-**Lời giải:** Không. Cần nói rõ kỳ vọng lấy theo phân phối nào và các trường hợp xấu có thể xảy ra ra sao. Với deadline phải xem thêm **worst-case, phân phối thời gian thực, p99 hoặc xác suất vượt thời hạn**, tùy yêu cầu hệ thống. Không suy bảo đảm tuyệt đối từ kỳ vọng.
+**Solution:** No. State what distribution the expectation is taken over and how worst cases arise. For deadlines, also report **worst-case behavior, actual latency distribution, p99, or deadline-exceedance probability**, depending on system requirements. Never infer an absolute guarantee from expectation.
 
-## 18. Checklist trước khi sử dụng giá trị kỳ vọng
+## 18. Checklist Before Using Expected Values
 
-Trước khi nói “trung bình sẽ là …”, hãy tự hỏi:
+Before saying "on average it will be ...", ask:
 
-- [ ] **Biến ngẫu nhiên là gì?** Thời gian, số lỗi, số lần thử, chi phí hay chỉ số khác?
-- [ ] **Đơn vị và miền giá trị là gì?** Có bao gồm 0, số âm, vô cực hoặc dữ liệu thiếu không?
-- [ ] **Phân phối lấy từ đâu?** Mô hình lý thuyết, đo đạc hay giả định?
-- [ ] **Kỳ vọng có tồn tại và hữu hạn không?** Có rủi ro đuôi dài hoặc các giá trị quá lớn không?
-- [ ] **Đang nói về một kết quả hay trung bình nhiều kết quả?** Hai đại lượng trả lời câu hỏi khác nhau.
-- [ ] **Các lần thử có độc lập, cùng phân phối không?** Điều kiện này ảnh hưởng những công thức nào?
-- [ ] **Trung bình có đủ để ra quyết định không?** Có cần phương sai, phân vị, xác suất vi phạm ngưỡng?
-- [ ] **Chỉ số có được đo trên đúng quần thể không?** Có thiếu lỗi, thiếu phiên tải cao hoặc chọn mẫu lệch không?
-- [ ] **Chi phí là hàm phi tuyến hay có ngưỡng không?** Có đang nhầm \(E[g(X)]\) với \(g(E[X])\)?
-- [ ] **Các tuyên bố bảo đảm được diễn đạt đúng không?** Đừng biến “kỳ vọng” thành “chắc chắn”, “mỗi lần” hoặc “trong mọi trường hợp”.
+- [ ] **What is the random variable?** Time, error count, retry count, cost, or another metric?
+- [ ] **What are the units and range?** Are 0, negative values, infinity, or missing data included?
+- [ ] **Where does the distribution come from?** Theoretical model, measurement, or assumption?
+- [ ] **Does the expectation exist and stay finite?** Are there long-tail or extreme-value risks?
+- [ ] **Are you talking about one outcome or the average of many?** Those two quantities answer different questions.
+- [ ] **Are trials independent and identically distributed?** Which formulas depend on those conditions?
+- [ ] **Is the average enough for a decision?** Do you also need variance, quantiles, or threshold-violation probabilities?
+- [ ] **Was the metric measured on the right population?** Were failures, peak traffic, or sampling bias omitted?
+- [ ] **Is the cost nonlinear or thresholded?** Are you confusing \(E[g(X)]\) with \(g(E[X])\)?
+- [ ] **Are guarantees phrased accurately?** Never turn "expected" into "guaranteed", "every time", or "in all cases".
 
-**Ý chính cần giữ:** kỳ vọng là một con số mô tả **trung tâm theo xác suất** của biến ngẫu nhiên. Nó rất hữu ích để cộng các đóng góp, lập kế hoạch và phân tích chi phí trung bình, nhưng **không nói trước từng kết quả**. Muốn đánh giá tính ổn định, rủi ro đuôi, xác suất thất bại hoặc deadline, phải dùng thêm thông tin về **phân phối và điều kiện của bài toán**. Đó là cách liên kết toán xác suất với tư duy tính toán và thiết kế hệ thống đáng tin cậy.
+**Key takeaway:** expectation summarizes the **probabilistic center** of a random variable. It is invaluable for summing contributions, capacity planning, and average-cost analysis, yet **does not predict individual outcomes**. To judge stability, tail risk, failure probability, or deadlines, combine expectation with **the distribution and problem constraints**. That is how probability connects to computational thinking and reliable system design.

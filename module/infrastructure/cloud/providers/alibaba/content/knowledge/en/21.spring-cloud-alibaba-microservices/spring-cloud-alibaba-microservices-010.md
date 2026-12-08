@@ -1,66 +1,66 @@
-# SchedulerX và xử lý tác vụ phân tán theo lịch
+# SchedulerX and Distributed Scheduled Task Processing
 
-## 1. Bài toán: cron chạy ba lần khi ứng dụng có ba replica
+## 1. Problem: Cron Runs Three Times When an Application Has Three Replicas
 
-Một nền tảng thương mại điện tử triển khai **Spring Boot/Spring Cloud Alibaba** trên **Alibaba Cloud Container Service for Kubernetes (ACK)**. Dữ liệu đơn hàng nằm trong **ApsaraDB RDS MySQL**, ảnh và báo cáo trong **Object Storage Service (OSS)**; một số sự kiện gửi tới **EventBridge/Function Compute**, các dịch vụ được đăng ký/tìm bằng **Nacos** và theo dõi qua hệ thống giám sát. Mỗi đêm phải:
+An e-commerce platform deploys **Spring Boot/Spring Cloud Alibaba** on **Alibaba Cloud Container Service for Kubernetes (ACK)**. Order data resides in **ApsaraDB RDS MySQL**, images and reports in **Object Storage Service (OSS)**; certain events go to **EventBridge/Function Compute**, while services register and discover via **Nacos** and are monitored through observability tools. Every night, it must:
 
-- Tính doanh thu của **ngày nghiệp vụ trước**, đối soát với dữ liệu gốc.
-- Quét đơn hàng quá hạn và chuyển trạng thái hoặc tạo sự kiện.
-- Gửi thông báo nhắc thanh toán với giới hạn tốc độ để không gây quá tải.
-- Chia 2 triệu khách hàng thành những phần việc chạy song song.
-- Ghi lịch sử chạy, retry khi một Pod chết, cảnh báo khi bỏ lỡ giờ báo cáo.
+- Compute revenue for the **prior business day** and reconcile against source records.
+- Scan expired orders and transition states or emit events.
+- Send payment reminder notifications with rate limiting to avoid overloading downstream systems.
+- Split 2 million customers into parallel work units.
+- Record execution history, retry when a Pod dies, and alert if report generation misses its window.
 
-Nếu đặt một phương thức `@Scheduled(cron = "0 0 2 * * ?")` trong mỗi Pod, khi ACK chạy **ba replicas**, Spring sẽ khởi tạo **ba scheduler cục bộ**; cùng một job nghiệp vụ có thể được thực thi ba lần. Nếu Pod đang chạy bị thu hồi, một đoạn xử lý dài có thể dừng giữa chừng, không có bảng điều khiển trung tâm để biết phần nào đã được hoàn tất. Nếu thêm cron vào từng máy ECS, vấn đề càng tăng khi auto scaling.
+If you place `@Scheduled(cron = "0 0 2 * * ?")` inside every Pod while ACK runs **three replicas**, Spring initializes **three local schedulers**, executing the same business job three times. If the running Pod is reclaimed, a long batch stops halfway with no central control plane tracking what finished. Adding host-level cron on ECS VMs worsens the problem under auto scaling.
 
-**SchedulerX 2.0** là dịch vụ điều phối tác vụ phân tán thuộc **Microservices Engine (MSE)** của Alibaba Cloud. SchedulerX sử dụng kiến trúc **server–agent**: server quản lý lịch, điều phối và trạng thái; **agent** chạy trong tiến trình ứng dụng hoặc worker thực thi logic. Dựa vào **execution mode**, một job có thể chọn **một worker**, **tất cả workers**, hoặc **nhiều phần việc được phân chia**. Tuy nhiên, SchedulerX **không bảo đảm mỗi tác động nghiệp vụ xảy ra đúng một lần** khi có retry/failover. Tính idempotent vẫn là trách nhiệm của ứng dụng.
+**SchedulerX 2.0** is a distributed task orchestration service inside Alibaba Cloud **Microservices Engine (MSE)**. SchedulerX uses a **server–agent** architecture: the server manages schedules, dispatch, and state; the **agent** runs inside application processes or workers to execute logic. Depending on **execution mode**, a job targets **one worker**, **all workers**, or **partitioned subtasks**. However, SchedulerX **does not guarantee exactly-once business effects** across retries and failovers—idempotency remains the application's responsibility.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA** và chương **Microservices với Spring Cloud Alibaba**, bài học nối kiến thức Spring Boot, Nacos, ECS/ACK, RDS, OSS, RAM, VPC, giám sát, bảo mật và FinOps để vận hành **tác vụ phân tán theo lịch** một cách an toàn.
+Within **CLOUD_PROVIDERS_ALIBABA** and the **Microservices with Spring Cloud Alibaba** chapter, this lesson connects Spring Boot, Nacos, ECS/ACK, RDS, OSS, RAM, VPC, monitoring, security, and FinOps to operate **distributed scheduled tasks** safely.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Giải thích vị trí **SchedulerX 2.0** trong MSE và phân biệt với Spring `@Scheduled`, Kubernetes CronJob, Quartz và DataWorks.
-2. Nhận diện các thành phần **Region, namespace, application/groupId, appKey, worker/agent, job definition, job instance, subtask, execution mode**.
-3. Tạo application group, kết nối Spring Boot 2.x/3.x bằng `schedulerx2-spring-boot-starter`, khai báo secret và kiểm worker đã đăng ký.
-4. Chạy `JavaProcessor` với `JobContext`, `ProcessResult`, lịch cron/timezone và mô hình thực thi phù hợp.
-5. Di chuyển từ Spring `@Scheduled`, tránh vô tình kích hoạt cả **local timer và SchedulerX** hay dùng Broadcast cho nghiệp vụ chỉ nên chạy một lần toàn cụm.
-6. Lựa chọn **Standalone, Broadcast, Sharded Execution, Map/MapReduce, Visual MapReduce** đúng loại workload và giới hạn phiên bản.
-7. Thiết kế **retry, timeout, failover, concurrency, idempotency, checkpoint và backfill** có thể kiểm chứng.
-8. Dùng **workflow DAG** để nối tác vụ qua nhiều microservice, phân biệt workflow với transaction đa hệ thống.
-9. Vận hành trên **ACK/ECS**, quản lý service identity, VPC/endpoint, logs/SLS, traces và alert.
-10. Xây lab, runbook, ma trận kiểm thử, dự toán phí **task hosting/scheduling CUs** và checklist production.
+1. Explain **SchedulerX 2.0**'s role within MSE and contrast it with Spring `@Scheduled`, Kubernetes CronJobs, Quartz, and DataWorks.
+2. Identify **Region, namespace, application/groupId, appKey, worker/agent, job definition, job instance, subtask, and execution mode**.
+3. Create an application group, wire Spring Boot 2.x/3.x using `schedulerx2-spring-boot-starter`, configure secrets, and verify connected workers.
+4. Implement `JavaProcessor` using `JobContext`, `ProcessResult`, cron/timezone schedules, and matching execution modes.
+5. Migrate from Spring `@Scheduled`, avoiding accidentally running both **local timers and SchedulerX** or leaving Broadcast active for cluster-singleton jobs.
+6. Choose **Standalone, Broadcast, Sharded Execution, Map/MapReduce, or Visual MapReduce** based on workload characteristics and edition limits.
+7. Design verifiable **retries, timeouts, failovers, concurrency, idempotency, checkpoints, and backfills**.
+8. Use **DAG workflows** to chain tasks across microservices while distinguishing workflows from multi-system ACID transactions.
+9. Operate on **ACK/ECS**, managing service identity, VPC/endpoints, SLS logs, traces, and alerts.
+10. Build labs, runbooks, test matrices, **task hosting/scheduling CU** cost estimates, and production checklists.
 
-**Giới hạn:** bài dùng tài liệu **SchedulerX 2.0/SchedulerX Serverless** và MSE cập nhật tới **tháng 11/2026**; các tính năng, edition, client version, Region và UI có thể thay đổi. Giá trị địa chỉ, credential, job IDs, lịch, SLA và dữ liệu trong ví dụ là giả định. Không chạy job phá hủy trên tài khoản production; không gửi thông báo/charge thanh toán thật trong lab. `SPECIAL_NOTE` của bài không có nội dung bổ sung.
+**Scope:** This lesson aligns with **SchedulerX 2.0 / SchedulerX Serverless** and MSE documentation updated through **November 2026**; features, editions, client versions, Regions, and UIs evolve. Endpoints, credentials, job IDs, schedules, SLAs, and data in examples are illustrative assumptions. Never run destructive jobs on production accounts, nor trigger real notifications or payment charges in labs. No additional content appears under `SPECIAL_NOTE`.
 
-## 2. SchedulerX giải quyết vấn đề gì và không giải quyết điều gì?
+## 2. What SchedulerX Solves—and What It Does Not
 
-| Cơ chế | Ai quyết định lúc chạy? | Phạm vi thực thi | Phù hợp | Cần lưu ý |
+| Mechanism | Who triggers execution? | Execution scope | Best suited for | Watch out for |
 | --- | --- | --- | --- | --- |
-| Spring `@Scheduled` mặc định | Mỗi Spring application context | **Mỗi replica/pod** riêng | Job nhẹ nội bộ, local maintenance | Triển khai N replicas có N lần chạy |
-| OS `cron` | Host machine | Một host | Công việc quản trị máy | Pod/ECS chết hoặc thay host; audit phân tán |
-| **SchedulerX 2.0** | Dịch vụ SchedulerX server | Worker group, execution mode | Tác vụ doanh nghiệp có retry, phân mảnh, history, DAG | Phải thiết kế idempotency và capacity |
-| Kubernetes `CronJob` | Kubernetes control plane | Tạo Job/Pods theo schedule | Chạy container batch độc lập | Kubernetes không thay business-level exactly-once |
-| Quartz clustered | Database-backed scheduler trong hạ tầng ứng dụng | Các scheduler nodes cùng cluster | Muốn tự vận hành hệ scheduling | Tự quản database, vận hành HA |
-| DataWorks | DataWorks scheduler | ETL/warehouse nodes và data engines | DAG phân tích dữ liệu, Data Integration | Không mặc định là nơi chạy Java business logic trong ACK |
-| EventBridge/MNS/Kafka | Sự kiện hoặc message arrival | Consumer/subscriber | Bất đồng bộ theo sự kiện | Không phải cron với business-calendar semantics |
+| Default Spring `@Scheduled` | Each Spring application context | **Every individual replica/pod** | Lightweight local/in-memory tasks | N replicas produce N executions |
+| OS `cron` | Host machine | Single host | Machine maintenance scripts | ECS/Pod crashes or host replacement; lacks distributed audit |
+| **SchedulerX 2.0** | SchedulerX server service | Worker group, execution mode | Business tasks needing retries, sharding, history, DAGs | Must design idempotency and capacity limits |
+| Kubernetes `CronJob` | Kubernetes control plane | Spawns Jobs/Pods on schedule | Standalone batch containers | Kubernetes does not provide business exactly-once |
+| Clustered Quartz | DB-backed scheduler inside app infra | Cluster scheduler nodes | Self-managed scheduling stack | Must manage DB locks and HA yourself |
+| DataWorks | DataWorks scheduler | ETL/warehouse nodes and data engines | Data analytics DAGs, Data Integration | Not the default runtime for Java business logic in ACK |
+| EventBridge/MNS/Kafka | Event or message arrival | Consumer/subscriber | Event-driven async workflows | Not a cron scheduler with business-calendar semantics |
 
-### 2.1. SchedulerX quản lý *lịch* và *phân phối*, không phải transaction
+### 2.1. SchedulerX Manages *Schedules* and *Dispatch*, Not Transactions
 
-Ví dụ job `expire-unpaid-orders` được kích hoạt lúc 02:00, worker chuyển 1.000 đơn từ `PENDING` sang `EXPIRED`. Worker chết sau khi commit 600 đơn nhưng **trước khi trả kết quả** cho SchedulerX; hệ thống có thể retry toàn bộ job hoặc một subtask. Nếu nghiệp vụ chỉ viết “cứ gọi API chuyển trạng thái và phát thông báo”, 600 người đầu có thể nhận **hai thông báo**. Phải dùng **conditional update, idempotency key, transactional outbox** và checkpoint đã được kiểm chứng.
+Suppose job `expire-unpaid-orders` triggers at 02:00 to flip 1,000 orders from `PENDING` to `EXPIRED`. If the worker dies after committing 600 rows **before returning its ACK** to SchedulerX, the engine may retry the job or subtask. Without guards, simply writing "call API to flip status and send notification" sends **two reminders** to those first 600 customers. Enforce **conditional updates, idempotency keys, transactional outboxes**, and verified checkpoints.
 
-### 2.2. Tách mốc “đã dispatch” khỏi “business outcome thành công”
+### 2.2. Separating "Dispatched" from "Business Outcome Succeeded"
 
-| Trạng thái | Ý nghĩa | Không có nghĩa |
+| Status | Meaning | Does NOT imply |
 | --- | --- | --- |
-| `Scheduled` | Job đến lịch hoặc có trigger | Worker thực sự bắt đầu ngay |
-| `Running` | Một job instance/subtask đang chạy | Mọi bản ghi đã được cập nhật |
-| `Success` | Processor báo thành công | Dữ liệu đúng nếu code không validate |
-| `Failed` | Code/worker trả lỗi hoặc không hoàn tất | Không có side effects trước khi lỗi |
-| `Retrying` | Engine đang thử lại | Nghiệp vụ chưa từng được thực hiện |
-| `Timed out` | Quá thời gian theo rule | Backend database đã rollback tự động |
+| `Scheduled` | Job hit schedule or trigger time | Worker started executing immediately |
+| `Running` | Job instance/subtask is executing | All records have been updated |
+| `Success` | Processor returned success | Output data is valid without validation gates |
+| `Failed` | Code/worker threw error or failed to finish | Zero side effects happened prior to failure |
+| `Retrying` | Engine is re-attempting execution | Business logic never ran previously |
+| `Timed out` | Exceeded configured timeout rule | Backend DB rolled back automatically |
 
-Để chứng minh báo cáo doanh thu đã sẵn sàng, cần **row count, tổng tiền, partition/date đúng, chất lượng dữ liệu và thời điểm publish**, không chỉ `ProcessResult(true)`.
+Proving a revenue report is ready requires checking **row counts, totals, partition/date alignment, data quality, and publish time**—not merely `ProcessResult(true)`.
 
-## 3. Kiến trúc server–agent trên Alibaba Cloud
+## 3. Server–Agent Architecture on Alibaba Cloud
 
 ~~~mermaid
 flowchart TB
@@ -77,29 +77,29 @@ flowchart TB
   AG1 -. "observability" .-> APM["ARMS / traces"]
 ~~~
 
-Các mũi tên mô tả kết nối logic, **không thể hiện rằng SchedulerX tự cấp VPC/SG/RDS permissions**. SchedulerX server giữ quyết định điều phối; agent là Java client/worker trong tiến trình hoặc workload được hỗ trợ, không phải một ứng dụng cần mở Internet inbound cho bất cứ nguồn nào.
+Arrows show logical connectivity and **do not mean SchedulerX automatically provisions VPC/SG/RDS permissions**. SchedulerX server retains orchestration decisions; the agent runs as a Java client/worker inside supported workloads without requiring open inbound Internet access.
 
-### 3.1. Các thành phần
+### 3.1. Components
 
-| Thành phần | Chức năng |
+| Component | Function |
 | --- | --- |
-| **Region** | Nơi truy cập SchedulerX endpoints/ứng dụng; client và service phải chọn Region đúng |
-| **Namespace** | Ranh giới cô lập resource và môi trường trong Region |
-| **Application** | Tập workers nhận job, có **Application ID (`groupId`)** |
-| **AppKey** | Thông tin kết nối application; là secret, không commit |
-| **Worker/Agent** | SDK/agent đăng ký và nhận việc khi Spring Boot/Java process chạy |
-| **Job definition** | Kiểu job, processor path, execution mode, schedule, retry/timeout, owner |
-| **Job instance** | Một lần kích hoạt job, có instance ID, start/end/result |
-| **Subtask** | Phần việc con trong MapReduce/sharded job |
-| **Workflow** | DAG các jobs có quan hệ phụ thuộc, có thể nối nhiều applications |
-| **SLS/ARMS** | Logs, traces, monitoring khi edition/tích hợp hỗ trợ |
+| **Region** | Location hosting SchedulerX endpoints and apps; clients and servers must match Regions |
+| **Namespace** | Resource and environment isolation boundary within a Region |
+| **Application** | Logical group of workers accepting jobs, identified by **Application ID (`groupId`)** |
+| **AppKey** | Application connection credential; treat as a secret and never commit |
+| **Worker/Agent** | SDK/agent registering and receiving jobs while the Java/Spring Boot process runs |
+| **Job definition** | Job type, processor path, execution mode, schedule, retry/timeout, and owner |
+| **Job instance** | One triggered run of a job, with instance ID, start/end timestamps, and result |
+| **Subtask** | Child unit of work in MapReduce/sharded runs |
+| **Workflow** | Dependency DAG linking jobs across one or multiple applications |
+| **SLS/ARMS** | Logs, traces, and observability where edition/integrations support them |
 
-Một **application group có ba workers** không có nghĩa luôn chạy ba job instances. Nếu job ở mode **Standalone**, SchedulerX chọn một worker cho mỗi lượt. Nếu ở **Broadcast**, mỗi lượt chạy trên cả ba. Với **sharding**, engine phân phối shards/subtasks giữa workers; mỗi worker có thể nhận nhiều shards.
+Having **three workers in an application group** does not mean three runs always happen. In **Standalone** mode, SchedulerX picks one worker per trigger. In **Broadcast** mode, each trigger runs on all three. Under **sharding**, the engine distributes shards/subtasks across available workers, so one worker may process multiple shards.
 
-### 3.2. Topology khuyến nghị
+### 3.2. Recommended Topology
 
 ~~~text
-Region: cn-hangzhou / ap-southeast-1 (ví dụ: chọn Region có hỗ trợ)
+Region: cn-hangzhou / ap-southeast-1 (example supported Regions)
   Namespace: retail-dev
     Application ID / groupId: retail-orders-worker-dev
       ACK Pod retail-orders-0
@@ -111,21 +111,21 @@ Region: cn-hangzhou / ap-southeast-1 (ví dụ: chọn Region có hỗ trợ)
       ACK Pod retail-orders-c
 ~~~
 
-Tách `dev` và `prod` bằng **namespace/application group/identity** theo yêu cầu; không cho một worker sandbox kết nối tới production `groupId` chỉ vì dùng chung appKey. **Một job definition chưa có worker connected không chạy**, dù lịch cron đúng.
+Isolate `dev` and `prod` via **namespace, application group, and identity** controls; never allow a sandbox worker to connect to production `groupId` by sharing an appKey. **A job definition with zero connected workers never runs**, even on a valid cron.
 
-## 4. Mô hình thực thi: Standalone, Broadcast, Sharding, MapReduce
+## 4. Execution Modes: Standalone, Broadcast, Sharding, MapReduce
 
-| Mode | Cách thực hiện | Ví dụ đúng | Rủi ro nếu chọn sai |
+| Mode | Execution behavior | Right example | Risk if mischosen |
 | --- | --- | --- | --- |
-| **Standalone** | Một worker được chọn cho mỗi job instance | Tổng kết doanh thu cho một ngày | Vẫn có retry/failover → không exactly-once |
-| **Broadcast** | Cùng job được gửi cho **mọi worker** | Làm mới local cache/config của mỗi Pod | Gửi email/charge nhiều lần nếu nhầm |
-| **Sharded execution** | Chia thành shards có ID và tham số | Quét orders theo `hash(orderId) % shardCount` | Mất/trùng shard nếu logic sai |
-| **Map / MapReduce** | Root chia subtasks cho workers, có thể reduce | Xuất báo cáo 10.000 cửa hàng | Đưa quá nhiều kết quả vào master/OOM |
-| **Visual MapReduce** | MapReduce có khả năng xem chi tiết subtasks | Batch cần truy vết từng partition/customer bucket | Giới hạn subtasks và edition |
+| **Standalone** | One worker chosen per job instance | Daily revenue aggregation | Retries/failovers still occur → not exactly-once |
+| **Broadcast** | Same job sent to **every worker** | Refreshing each Pod's local cache/config | Sending duplicate emails/charges if misused |
+| **Sharded execution** | Splits into shards with IDs and params | Scanning orders by `hash(orderId) % shardCount` | Dropped or overlapping shards on buggy logic |
+| **Map / MapReduce** | Root distributes subtasks to workers; optional reduce | Exporting 10,000 store reports | Flooding master memory / OOM |
+| **Visual MapReduce** | MapReduce with per-subtask inspection UI | Batches needing trace lookup per partition/bucket | Subtask caps and edition limits |
 
-Theo tài liệu **Java jobs** cập nhật 27/08/2026, **Standalone/Broadcast** dùng `JavaProcessor`; **Map/MapReduce/Sharded** sử dụng `MapJobProcessor` theo mô hình phát triển phân tán, với khác biệt SDK/tùy thực thi. Visual MapReduce có giới hạn theo edition (tài liệu billing mô tả Basic tối đa 300, Professional tối đa 1.000 subtasks; các điều kiện lịch sử và tìm kiếm khác nhau). **Đừng đưa một class `JavaProcessor` đơn giản sang mode MapReduce rồi tự suy SchedulerX sẽ chia bảng.**
+Per **Java jobs** docs updated August 27, 2026, **Standalone/Broadcast** use `JavaProcessor`, while **Map/MapReduce/Sharded** follow distributed processing with `MapJobProcessor`, differing in SDK semantics and execution models. Visual MapReduce enforces edition limits (billing docs cite up to 300 subtasks on Basic and 1,000 on Professional, alongside distinct history/search options). **Never switch a plain `JavaProcessor` class to MapReduce mode expecting SchedulerX to split DB tables automatically.**
 
-### 4.1. Standalone không phải distributed lock vĩnh viễn
+### 4.1. Standalone Is Not a Permanent Distributed Lock
 
 ~~~mermaid
 sequenceDiagram
@@ -142,17 +142,17 @@ sequenceDiagram
   B-->>S: ProcessResult(success)
 ~~~
 
-**At-least-once effects are possible**: khi server nhận được kết quả muộn hoặc mất heartbeat, một phần công việc đã commit vẫn có thể được thực hiện lại ở worker khác. Cần có **business key bất biến** để chống ghi trùng.
+**At-least-once effects are possible**: when the server sees a delayed result or loses heartbeats, already-committed work can re-run on another worker. Rely on **immutable business keys** to prevent duplicate writes.
 
-### 4.2. Broadcast có chủ đích
+### 4.2. Intentional Broadcast Usage
 
-Với 3 Pods, job `refresh-local-product-cache` phải chạy **mỗi Pod**; Broadcast phù hợp. Nhưng job `generate-invoice-for-all-orders` chỉ nên phát sinh mỗi hóa đơn một lần; chạy Broadcast sẽ nhân chi phí và hành vi. Đặc biệt, docs **Spring jobs integration** nêu **auto-synced Spring `@Scheduled` jobs mặc định là Broadcast** để giữ ngữ nghĩa local cron trên nhiều máy; người vận hành phải chuyển sang **Standalone** nếu nghiệp vụ cần một executor trên toàn group.
+With 3 Pods, `refresh-local-product-cache` must run on **every Pod**—Broadcast fits. By contrast, `generate-invoice-for-all-orders` must create each invoice once; Broadcast multiplies side effects and cost. Notably, **Spring jobs integration** docs specify **auto-synced Spring `@Scheduled` jobs default to Broadcast** to mirror multi-host local cron semantics; operators must switch them to **Standalone** for cluster-wide singleton jobs.
 
-### 4.3. MapReduce không thay data warehouse
+### 4.3. MapReduce Does Not Replace a Data Warehouse
 
-SchedulerX MapReduce chia Java tasks cho workers, không phải Apache Hadoop MapReduce/Spark với toàn bộ semantics như shuffle/sort/data locality. Với tính toán hàng tỷ rows/joins lớn trên OSS, cân nhắc **MaxCompute/EMR/DataWorks**. Dùng SchedulerX MapReduce khi muốn phân phối **business processing** trong ứng dụng Java/ACK/ECS với subtasks tương đối độc lập.
+SchedulerX MapReduce fans out Java tasks across workers rather than providing full Apache Hadoop/Spark shuffle, sort, and data locality. For multi-billion-row aggregations or large OSS joins, evaluate **MaxCompute/EMR/DataWorks**. Use SchedulerX MapReduce to distribute **Java/ACK/ECS business processing** across reasonably independent subtasks.
 
-## 5. Ngữ nghĩa “lần chạy”: job definition, instance và subtask
+## 5. Run Semantics: Job Definition, Instance, and Subtask
 
 ~~~text
 JobDefinition:
@@ -161,18 +161,18 @@ JobDefinition:
   schedule=0 0 2 * * ?
   executionMode=Standalone
 
-Ngày 2026-11-29 02:00:
+2026-11-29 02:00:
   jobInstanceId=100001
-  taskId=0  (root task trong models có root)
-  attempt=0, sau lỗi attempt=1...
+  taskId=0  (root task in rooted models)
+  attempt=0, after error attempt=1...
 
-Ngày 2026-11-30 02:00:
-  jobInstanceId=100002  (lần chạy khác)
+2026-11-30 02:00:
+  jobInstanceId=100002  (distinct run)
 ~~~
 
-Số IDs trên là **giả định**, không lấy từ console. Job ID đại diện **định nghĩa**, Job Instance ID đại diện **một lần kích hoạt**, Task ID đại diện **phần việc** (khi dùng distributed model). Nếu retry cùng logical task, bạn cần business idempotency theo **ngày/đối tượng/chức năng**, không dựa duy nhất vào instance ID: backfill có thể tạo instance ID khác cho cùng business date.
+IDs above are **fictional examples**, not console captures. Job ID identifies the **definition**, Job Instance ID identifies **one triggered execution**, and Task ID identifies a **subtask** in distributed modes. Across retries or backfills (which spawn new instance IDs for the same business date), enforce idempotency using **business date, entity ID, and operation**, never instance ID alone.
 
-### 5.1. Ví dụ khóa nghiệp vụ
+### 5.1. Sample Business Keys
 
 ~~~text
 logical operation = "expire-order:" + orderId + ":v1"
@@ -180,41 +180,41 @@ report generation = "daily-sales:" + businessDate + ":v2"
 notification = "reminder:" + invoiceId + ":" + reminderStage
 ~~~
 
-Đặt unique constraints phù hợp ở RDS. `jobInstanceId` dùng để tracing/audit, không phải đại diện duy nhất cho kết quả nghiệp vụ.
+Enforce matching unique constraints in RDS. `jobInstanceId` serves tracing and audit, not sole deduplication of business outcomes.
 
-## 6. Điều kiện trước khi kết nối Spring Boot với SchedulerX
+## 6. Prerequisites Before Connecting Spring Boot to SchedulerX
 
-1. Có tài khoản Alibaba Cloud/RAM role được phép sử dụng SchedulerX/MSE tại **Region** phù hợp.
-2. Có **Spring Boot 2.x hoặc 3.x** và Java version phù hợp SDK; với Spring Cloud Alibaba/Nacos/Sentinel, kiểm **version compatibility matrix** của BOM/Spring Boot (không tự kết hợp mọi versions).
-3. Có **namespace** riêng cho dev/prod khi cần phân tách.
-4. Có **SchedulerX application** và `Application ID`/`groupId`, `appKey` theo **Access Configuration**.
-5. Worker ACK/ECS có đường đi tới **SchedulerX endpoint đúng Region**, và tới RDS/OSS/FC cần cho job.
-6. Có resource quotas, worker CPU/memory/disk và billing budget.
-7. Có owner, lịch làm việc, retry/failover policy, dữ liệu giả và quyền sandbox.
+1. An Alibaba Cloud account/RAM role authorized for SchedulerX/MSE in the target **Region**.
+2. **Spring Boot 2.x or 3.x** with an SDK-compatible Java version; if mixing with Spring Cloud Alibaba/Nacos/Sentinel, verify the **BOM/Spring Boot compatibility matrix** rather than mixing arbitrary versions.
+3. Dedicated **namespaces** separating dev and prod where needed.
+4. A **SchedulerX application** providing `Application ID`/`groupId` and `appKey` under **Access Configuration**.
+5. Network paths from ACK/ECS workers to the **same-Region SchedulerX endpoint** plus downstream RDS/OSS/FC services.
+6. Resource quotas, worker CPU/memory/disk capacity, and billing budgets.
+7. An assigned owner, schedule, retry/failover policy, synthetic test data, and sandbox access.
 
-**Không dùng root AccessKey** trong Spring properties hoặc repository. `appKey` cũng là secret cần bảo vệ, luân chuyển và phân biệt giữa các môi trường.
+**Never place a root AccessKey** in Spring properties or repositories. `appKey` is likewise a secret to protect, rotate, and isolate per environment.
 
-### 6.1. Tạo application trên MSE SchedulerX Console
+### 6.1. Creating an Application in MSE SchedulerX Console
 
-Theo **Connect a Spring Boot application to SchedulerX** cập nhật 24/09/2026:
+Per **Connect a Spring Boot application to SchedulerX** (updated September 24, 2026):
 
-1. Mở MSE/SchedulerX Console; chọn **Region** và **namespace**.
-2. Vào **Application Management → Create Application**.
-3. Đặt **Application Name**, **Application ID (= groupId)** duy nhất trong namespace.
-4. Chọn **Regular App** cho Java/Spring tasks; **k8s App** khi cần loại Kubernetes jobs và tính năng tương ứng.
-5. Chọn edition theo tính năng cần sử dụng; Professional và Basic có **giới hạn/phí khác nhau**.
-6. Cấu hình **worker busy thresholds**, max jobs, notification contacts và SLS nếu edition hỗ trợ.
-7. Từ **Access Configuration**, lấy endpoint/namespace/groupId/appKey cho đúng môi trường.
+1. Open MSE/SchedulerX Console; select the **Region** and **namespace**.
+2. Navigate to **Application Management → Create Application**.
+3. Enter a unique **Application Name** and **Application ID (= groupId)** within that namespace.
+4. Select **Regular App** for Java/Spring tasks, or **k8s App** for Kubernetes job workloads and matching capabilities.
+5. Pick an edition matching needed features; Professional and Basic carry **different limits and pricing**.
+6. Configure **worker busy thresholds**, max jobs, notification contacts, and SLS if supported by the edition.
+7. Copy endpoint, namespace, `groupId`, and `appKey` from **Access Configuration** for the matching environment.
 
-Không nhầm `Application Name` (hiển thị) với `Application ID/groupId` dùng để kết nối agent.
+Do not confuse the display **Application Name** with the **Application ID / `groupId`** required by agents.
 
-## 7. Phụ thuộc Maven và khởi tạo Spring Boot
+## 7. Maven Dependencies and Spring Boot Initialization
 
-Docs 09/2026 dùng dependency `com.aliyun.schedulerx:schedulerx2-spring-boot-starter` (Spring Boot 2.x/3.x). Ví dụ:
+September 2026 docs reference `com.aliyun.schedulerx:schedulerx2-spring-boot-starter` (Spring Boot 2.x/3.x). Example:
 
 ~~~xml
 <properties>
-    <!-- Chọn phiên bản agent đã kiểm thử, không hard-code 'latest'. -->
+    <!-- Pin a verified agent version; never hardcode 'latest'. -->
     <schedulerx2.version>REPLACE_WITH_VERIFIED_SDK_VERSION</schedulerx2.version>
 </properties>
 
@@ -222,7 +222,7 @@ Docs 09/2026 dùng dependency `com.aliyun.schedulerx:schedulerx2-spring-boot-sta
     <groupId>com.aliyun.schedulerx</groupId>
     <artifactId>schedulerx2-spring-boot-starter</artifactId>
     <version>${schedulerx2.version}</version>
-    <!-- Với ứng dụng dùng Logback, loại Log4j để tránh xung đột logging. -->
+    <!-- Exclude Log4j in Logback-based apps to avoid logging conflicts. -->
     <exclusions>
         <exclusion>
             <groupId>org.apache.logging.log4j</groupId>
@@ -240,9 +240,9 @@ Docs 09/2026 dùng dependency `com.aliyun.schedulerx:schedulerx2-spring-boot-sta
 </dependency>
 ~~~
 
-**Đây là dependency snippet, không phải `pom.xml` hoàn chỉnh.** Docs 24/09/2026 minh họa `1.11.5` nhưng yêu cầu **chọn phiên bản agent mới nhất tương thích** theo release notes; không dùng version placeholder để build thật. Check Spring Boot dependency management, Logback/Log4j conflicts, CVEs và agent support. Đừng thêm cùng lúc `schedulerx2-worker` và starter nếu không có lý do rõ.
+**This is a dependency snippet, not a full `pom.xml`.** September 24, 2026 docs illustrate `1.11.5` while advising teams to pick the **latest compatible agent version** per release notes; replace the placeholder before building. Verify Spring Boot dependency management, Logback/Log4j conflicts, CVEs, and agent support. Avoid importing both `schedulerx2-worker` and the starter together unless explicitly required.
 
-### 7.1. application.yml dùng biến môi trường
+### 7.1. Environment-Injected `application.yml`
 
 ~~~yaml
 spring:
@@ -254,30 +254,30 @@ spring:
     appKey: ${SCHEDULERX_APP_KEY}
 ~~~
 
-Các biến được injection bằng secret/config mechanism của ACK/ECS/CI được phê duyệt. **Không commit actual `appKey`**, Alibaba AccessKey hay tokens. `namespace` là **namespace ID của SchedulerX**, không nhất thiết bằng Kubernetes namespace string.
+Inject variables via approved ACK/ECS/CI secret mechanisms. **Never commit live `appKey`**, Alibaba AccessKeys, or tokens. Note that `namespace` is the **SchedulerX namespace ID**, which need not match your Kubernetes namespace string.
 
-### 7.2. Tách cấu hình job khỏi thông tin kết nối
+### 7.2. Decoupling Job Definitions from Connection Settings
 
-`endpoint/groupId/appKey` là **agent connection properties**. Cron, execution mode, retry/timeout, alerts và processor class path thường là **job definition trên SchedulerX Console/API**. Thay YAML trong ứng dụng không tự tạo hoặc phát hành job definition nếu chưa bật cơ chế sync/automation được hỗ trợ.
+`endpoint`/`groupId`/`appKey` are **agent connection properties**. Cron schedules, execution modes, retry/timeout policies, alerts, and processor class paths reside in **job definitions on SchedulerX Console/API**. Editing application YAML alone does not publish or update job definitions unless a supported sync/automation feature is enabled.
 
-### 7.3. Một số tham số cần cân nhắc
+### 7.3. Key Starter Properties to Review
 
-| Parameter | Ý nghĩa | Mặc định/theo docs |
+| Parameter | Purpose | Default / per docs |
 | --- | --- | --- |
-| `spring.schedulerx2.enabled` | Bật/tắt starter | `true` |
-| `spring.schedulerx2.blockAppStart` | Có chặn Spring Boot startup khi agent init lỗi | `true` |
-| `spring.schedulerx2.label` | Tag worker phục vụ routing/canary | Không đặt |
-| `spring.schedulerx2.host` | Địa chỉ khi có nhiều NIC/VPN | Tự phát hiện |
-| `spring.schedulerx2.port` | Port agent lắng nghe | Random available port |
-| `spring.schedulerx2.enableCgroupMetrics` | Cgroup metrics cho Kubernetes | `false`, cần cân nhắc bật |
-| `spring.schedulerx2.shareContainerPool` | Shared thread pool cho jobs | `false` |
-| `spring.schedulerx2.sharePoolSize` | Size khi chia pool | `64` theo docs |
+| `spring.schedulerx2.enabled` | Enables/disables starter | `true` |
+| `spring.schedulerx2.blockAppStart` | Blocks Spring Boot startup if agent init fails | `true` |
+| `spring.schedulerx2.label` | Worker label for routing/canary | Unset |
+| `spring.schedulerx2.host` | Explicit IP on multi-NIC/VPN hosts | Auto-detected |
+| `spring.schedulerx2.port` | Agent listening port | Random available port |
+| `spring.schedulerx2.enableCgroupMetrics` | Cgroup metrics for Kubernetes | `false` (consider enabling) |
+| `spring.schedulerx2.shareContainerPool` | Shared thread pool for jobs | `false` |
+| `spring.schedulerx2.sharePoolSize` | Size when sharing pool | `64` per docs |
 
-Thay `blockAppStart=false` có thể giúp API Spring Boot khởi động dù SchedulerX unreachable nhưng **scheduled business jobs sẽ không chạy**. Đây là lựa chọn availability-vs-scheduled-workload reliability cần owner duyệt, không mặc định fix lỗi bằng cách tắt validation.
+Setting `blockAppStart=false` lets HTTP APIs boot even if SchedulerX is unreachable, yet **scheduled business jobs will fail to run**. Treat this as an explicit availability-vs.-scheduled-workload trade-off requiring owner sign-off, rather than hiding setup bugs.
 
-## 8. JavaProcessor: tác vụ đơn giản được điều phối tập trung
+## 8. JavaProcessor: Centrally Orchestrated Tasks
 
-Với Java job ở mode **Standalone/Broadcast**, tạo một `@Component` mở rộng `JavaProcessor` và trả `ProcessResult`.
+For **Standalone/Broadcast** Java jobs, define a `@Component` extending `JavaProcessor` returning `ProcessResult`.
 
 ~~~java
 package com.example.retail.jobs;
@@ -300,7 +300,7 @@ public final class DailySalesCheckJob extends JavaProcessor {
         long instanceId = context.getJobInstanceId();
         String parameter = context.getJobParameters();
 
-        // KHÔNG tính doanh thu thật ở đây; chỉ kiểm wiring và logging.
+        // Do NOT calculate live revenue here; smoke-tests wiring and logging only.
         log.info("SchedulerX jobId={} instanceId={} paramPresent={}",
                 jobId, instanceId, parameter != null);
 
@@ -309,9 +309,9 @@ public final class DailySalesCheckJob extends JavaProcessor {
 }
 ~~~
 
-**Lưu ý:** class này chỉ là **smoke test an toàn**; thành công không có nghĩa đã xử lý đơn hàng. Trên Console tạo **Java job**, processor path `com.example.retail.jobs.DailySalesCheckJob` (fully qualified name), chọn execution mode Standalone và lịch. Khi sửa class code, phải redeploy ứng dụng nếu không dùng cơ chế upload JAR/hot reload được hỗ trợ.
+**Note:** this class serves solely as a **safe smoke test**; returning `true` does not mean orders were processed. Create a **Java job** in the Console with processor path `com.example.retail.jobs.DailySalesCheckJob` (FQCN), Standalone mode, and cron schedule. Unless using a supported hot-reload JAR mechanism, code edits require redeploying the application image.
 
-### 8.1. Báo lỗi đúng cách
+### 8.1. Reporting Failures Properly
 
 ~~~java
 @Override
@@ -321,66 +321,66 @@ public ProcessResult process(JobContext context) throws Exception {
         performBusinessWork();
         return new ProcessResult(true);
     } catch (TransientDownstreamException e) {
-        // Mẫu khái niệm: ở code thật kiểm side effects và retry policy.
+        // Conceptual pattern: check side effects and retry policies in real code.
         return new ProcessResult(false, "TRANSIENT_DOWNSTREAM");
     }
 }
 ~~~
 
-`validateInput`, `performBusinessWork` và `TransientDownstreamException` là **hàm/lớp giả định chưa khai báo** trong snippet. Theo tài liệu Java jobs, `new ProcessResult(true)` thành công, `new ProcessResult(false, message)` hoặc **ném exception** báo lỗi; `result` string trả về có giới hạn **1.000 bytes**. Không trả success trong `finally` để che lỗi, không đặt payload PII lớn trong result.
+`validateInput`, `performBusinessWork`, and `TransientDownstreamException` are **undeclared placeholder symbols** in this snippet. Per Java jobs docs, `new ProcessResult(true)` signals success, while `new ProcessResult(false, message)` or **throwing an exception** signals failure; returned `result` strings are capped at **1,000 bytes**. Never return success inside a `finally` block or embed large PII payloads in `result`.
 
-### 8.2. Kill/cancellation
+### 8.2. Kill and Cancellation
 
-`JavaProcessor` có thể override `kill(JobContext)` và các hooks `preProcess`, `postProcess` tùy SDK. Một worker đang thực hiện nhiều DB writes phải **kiểm cancellation giữa các batches**, lưu checkpoint và dừng sạch. Stop/kill trong Console **không tự rollback database transaction đã commit**.
+`JavaProcessor` supports overriding `kill(JobContext)` along with `preProcess`/`postProcess` hooks depending on SDK version. Workers performing heavy DB batches should **poll cancellation between batches**, persist checkpoints, and stop cleanly. Console stop/kill **never automatically rolls back already-committed DB transactions**.
 
-## 9. JobContext: dựa vào metadata của instance, không dựa vào đồng hồ hệ thống
+## 9. JobContext: Rely on Instance Metadata, Not the System Clock
 
-Theo docs **JobContext parameters** cập nhật 07/08/2026:
+Per **JobContext parameters** docs (updated August 7, 2026):
 
-| Field/API | Ý nghĩa | Cách dùng |
+| Field/API | Meaning | Usage |
 | --- | --- | --- |
-| `getJobId()` | Job definition ID | Log/debug |
+| `getJobId()` | Job definition ID | Logging/debugging |
 | `getJobInstanceId()` | Instance ID | Audit/tracing |
-| `getTaskId()` | Task ID (distributed mode) | Phân biệt subtask |
-| `getTaskName()` | Tên subtask | Metrics và chunk name |
-| `getJobParameters()` | Static params từ Console (giới hạn 10.000 bytes) | Config job không chứa secrets |
-| `getInstanceParameters()` | Dynamic params từ API trigger | Backfill/case cụ thể đã validate |
-| `getScheduleTime()` | Thời gian job được lập lịch | Derive business window với timezone |
-| `getDataTime()` | Data/execution timestamp theo semantics agent | Phải kiểm offset và actual instance |
-| `getAttempt()/getMaxAttempt()` | Job retry state | Logs, retry decisions |
-| `getTaskAttempt()/getTaskMaxAttempt()` | Subtask retry state | Retry subtask |
-| `getShardingId()/getShardingNum()` | Sharding information khi mode hỗ trợ | Chọn partition |
-| `getShardingParameter()` | Shard param ở Shard run | Xác định shard được phân |
-| Workflow fields | `workflowId`, `wfInstanceId`, `upstreamData` | Truy vết DAG |
+| `getTaskId()` | Task ID (distributed modes) | Distinguishing subtasks |
+| `getTaskName()` | Subtask name | Metrics and chunk names |
+| `getJobParameters()` | Static params from Console (10,000-byte limit) | Secret-free job config |
+| `getInstanceParameters()` | Dynamic params from API triggers | Validated backfills/ad-hoc runs |
+| `getScheduleTime()` | Scheduled trigger timestamp | Deriving business window + timezone |
+| `getDataTime()` | Data/execution timestamp per agent semantics | Verify configured offset and instance |
+| `getAttempt()/getMaxAttempt()` | Job retry progress | Logging and retry gates |
+| `getTaskAttempt()/getTaskMaxAttempt()` | Subtask retry progress | Subtask retries |
+| `getShardingId()/getShardingNum()` | Sharding metadata when mode supports it | Partition selection |
+| `getShardingParameter()` | Assigned shard parameter | Determining target slice |
+| Workflow fields | `workflowId`, `wfInstanceId`, `upstreamData` | DAG lineage |
 
-Một job chạy lịch lúc **02:00 ngày 29/11/2026** nhưng worker bắt đầu 02:37 do chờ capacity: nếu tính báo cáo **ngày 28/11**, không lấy `LocalDate.now()` lúc processor khởi chạy. Chọn timezone/business-date policy và derive từ `scheduleTime` hoặc **business parameters** được SchedulerX truyền, có test trước/sau nửa đêm và khi backfill.
+Suppose a job scheduled for **02:00 on 2026-11-29** starts at 02:37 waiting for worker capacity: when aggregating **2026-11-28**, never call `LocalDate.now()` at execution time. Establish an explicit timezone/business-date policy derived from `scheduleTime` or SchedulerX-passed **business parameters**, tested across midnight boundaries and backfills.
 
-### 9.1. JobContext không phải chỗ chứa credentials
+### 9.1. `JobContext` Is Not a Secrets Vault
 
-`jobParameters` có thể xuất hiện trong log/console và theo docs giới hạn kích thước; không đặt RDS passwords, `appKey`, OSS signed URL, JWT hay raw PII. Dùng managed secrets và tham chiếu ID để lấy dữ liệu từ service thích hợp.
+`jobParameters` may appear in logs and Console UIs under size limits; never store RDS passwords, `appKey`, signed OSS URLs, JWTs, or raw PII inside parameters. Reference managed secrets and look up data through authorized services.
 
-## 10. Tạo Java job trong Console và xác minh
+## 10. Creating and Verifying a Java Job in the Console
 
-Các bước tối thiểu:
+Minimum steps:
 
-1. Deploy Spring Boot có `schedulerx2-spring-boot-starter`, `groupId/appKey/endpoint/namespace` đúng Region.
-2. Vào **SchedulerX Console → Application Management**, chọn application; **Instances/Workers > 0** và trạng thái connected/healthy.
-3. Vào **Task Management → Create Task**.
-4. `Job Type = Java`, `Class Full Path = com.example.retail.jobs.DailySalesCheckJob`.
-5. `Execution Mode = Standalone` để chọn một worker; `Priority` và job parameters tùy lab.
-6. `Time Type = cron`, `Cron = 0 0 2 * * ?`, **timezone rõ**; chọn lịch phù hợp với sandbox.
-7. Chọn retries/timeout/concurrency/alert policy **an toàn cho smoke test**.
-8. Lưu definition, chạy **Run Once** một lần ở sandbox, xem **Job Instances/History**, verify log chứa jobId/instanceId.
-9. Kiểm Spring process không có local timer trùng; nếu có thì sửa lịch và takeover policy.
-10. Chỉ bật auto scheduling production sau owner approval, budget và kiểm side effects.
+1. Deploy Spring Boot with `schedulerx2-spring-boot-starter` and matching Region `groupId`/`appKey`/`endpoint`/`namespace`.
+2. In **SchedulerX Console → Application Management**, select the application and confirm **Instances/Workers > 0** and connected/healthy status.
+3. Open **Task Management → Create Task**.
+4. Set `Job Type = Java`, `Class Full Path = com.example.retail.jobs.DailySalesCheckJob`.
+5. Pick `Execution Mode = Standalone` (single worker), setting `Priority` and lab parameters as needed.
+6. Set `Time Type = cron`, `Cron = 0 0 2 * * ?`, with explicit **timezone** matching sandbox safety.
+7. Configure **sandbox-safe** retries, timeouts, concurrency, and alerts.
+8. Save, invoke **Run Once** in sandbox, inspect **Job Instances/History**, and confirm logs print `jobId` and `instanceId`.
+9. Verify Spring isn't also running a local timer; fix scheduling and takeover properties if found.
+10. Enable automated production schedules only after owner approval, budget review, and side-effect checks.
 
-**Không có worker connected** là blocker để job được dispatch; không thử sửa Cron hoặc tăng retry để che lỗi namespace/endpoint/appKey.
+Having **zero connected workers** blocks dispatch; never tweak Cron or increase retries to mask namespace, endpoint, or `appKey` errors.
 
-## 11. Chuyển Spring @Scheduled sang SchedulerX
+## 11. Migrating Spring `@Scheduled` to SchedulerX
 
-### 11.1. Thêm dependency chưa phải takeover
+### 11.1. Adding the Starter Alone Does Not Take Over Scheduling
 
-Theo tài liệu SchedulerX *Integrate Spring jobs* cập nhật 21/09/2026, việc thêm starter **không tự chuyển các Spring jobs sang SchedulerX**. Theo mặc định chúng vẫn được Spring container lên lịch cục bộ. Muốn SchedulerX quản lý, giữ `@EnableScheduling` và annotation `@Scheduled`, sau đó thêm:
+Per SchedulerX *Integrate Spring jobs* (updated September 21, 2026), adding the starter **does not automatically move Spring jobs to SchedulerX**—by default, Spring containers continue running them locally. To hand control to SchedulerX, keep `@EnableScheduling` and `@Scheduled` annotations and add:
 
 ~~~properties
 spring.schedulerx2.endpoint=${SCHEDULERX_ENDPOINT}
@@ -396,7 +396,7 @@ spring.schedulerx2.task.scheduling.scheduler=schedulerx
 # spring.schedulerx2.regionId=REPLACE_WITH_REGION
 ~~~
 
-Không hard-code Alibaba Cloud AccessKey/SecretKey; nếu chọn auto-sync, kiểm khả năng dùng RAM role/STS và quyền quản trị job theo client version. Các biến `${SCHEDULERX_...}` ở đây là placeholders của environment injection.
+Never hardcode Alibaba Cloud AccessKey/SecretKey; if enabling auto-sync, verify RAM role/STS support and job-management permissions for your client version. `${SCHEDULERX_...}` variables are environment injection placeholders.
 
 ~~~java
 @SpringBootApplication
@@ -411,109 +411,109 @@ public class RetailWorkerApplication {
 class DailyInvoiceSchedule {
     @Scheduled(cron = "0 0 2 * * ?")
     public void execute() {
-        // Lab: chỉ log, không ghi production.
+        // Lab: log only, never mutate production records.
     }
 }
 ~~~
 
-*Snippet ghép hai classes để minh họa; bản build thật cần imports và tách files/public classes thích hợp.*
+*This snippet merges two classes for clarity; real builds need imports, separate files, and public classes.*
 
-### 11.2. Khai báo job SpringSchedule trên Console
+### 11.2. Registering a `SpringSchedule` Job in the Console
 
-| Thuộc tính | Ví dụ |
+| Property | Example |
 | --- | --- |
 | Job Type | `SpringSchedule` |
 | Spring Schedule Configuration | `com.example.retail.jobs.DailyInvoiceSchedule.execute` |
-| Execution Mode | **Standalone** cho nghiệp vụ một executor toàn group |
+| Execution Mode | **Standalone** for cluster-singleton tasks |
 | Time Type | `cron` |
 | Cron | `0 0 2 * * ?` |
-| Time Zone | Timezone business được duyệt |
-| Job Parameters | Config không chứa secrets |
+| Time Zone | Approved business timezone |
+| Job Parameters | Secret-free configuration |
 
-Khi takeover thành công, **lịch trong SchedulerX Console ghi đè lịch đặt trong annotation**; phải giữ annotation trong code. **Auto-synced Spring jobs mặc định là Broadcast** để giữ behavior cục bộ trên mỗi máy. Nếu công việc như gửi hóa đơn cần chạy một lần cho toàn cụm, phải **đổi Standalone** và kiểm thực tế.
+Once takeover is active, **Console schedules override annotation cron expressions**, though annotations must remain in code. **Auto-synced Spring jobs default to Broadcast** to preserve local per-machine behavior. For cluster-singleton tasks such as generating invoices, **explicitly switch to Standalone** and verify in testing.
 
-### 11.3. Tránh hai scheduler cùng chạy
+### 11.3. Preventing Two Schedulers from Running Simultaneously
 
-Tài liệu FAQ cảnh báo một `SchedulingConfigurer` custom gọi `ScheduledTaskRegistrar.setScheduler(...)` có thể ghi đè scheduler mà SchedulerX cài đặt, dẫn đến Spring local timer vẫn chạy. Kiểm cả Quartz/Kubernetes CronJob/legacy system cron và đừng để hai cơ chế kích hoạt cùng một nghiệp vụ vô ý.
+The FAQ warns that a custom `SchedulingConfigurer` calling `ScheduledTaskRegistrar.setScheduler(...)` can overwrite SchedulerX's scheduler hook, silently leaving Spring's local timer running. Also audit Quartz, Kubernetes CronJobs, and legacy host crons to prevent duplicate triggers.
 
-### 11.4. Migration runbook
+### 11.4. Migration Runbook
 
-1. Inventory mọi `@Scheduled` methods, cron, owner, dữ liệu bị thay đổi.
-2. Phân loại **local/Broadcast** hoặc **cluster-singleton/Standalone**.
-3. Xác minh agent + SpringSchedule class/method trên staging.
-4. Bật takeover có kiểm soát, kiểm không còn local execution ngoài SchedulerX.
-5. Scale 1 → 3 replicas: Standalone một logical run, Broadcast mỗi replica một run.
-6. Kiểm pod failure/retry và business idempotency.
-7. Đối chiếu actual schedule trong Console; document rollback policy.
+1. Inventory every `@Scheduled` method, its cron, owner, and mutated tables/APIs.
+2. Classify each as **local/Broadcast** or **cluster-singleton/Standalone**.
+3. Validate agent wiring and `SpringSchedule` class/method resolution in staging.
+4. Enable takeover carefully and prove zero non-SchedulerX local ticks remain.
+5. Scale 1 → 3 replicas: confirm 1 logical run for Standalone and 3 for Broadcast.
+6. Test Pod crashes, retries, and business idempotency.
+7. Reconcile Console schedules against code and document a rollback procedure.
 
-## 12. Cron, fixed_rate, second_delay, one_time, API và none
+## 12. Cron, `fixed_rate`, `second_delay`, `one_time`, `api`, and `none`
 
-| Time Type | Ngữ nghĩa | Ví dụ | Điều cần nhớ |
+| Time Type | Semantics | Example | Things to remember |
 | --- | --- | --- | --- |
-| **cron** | Biểu thức lịch | `0 0 2 * * ?` mỗi 02:00 | Timezone, calendars, day boundary |
-| **fixed_rate** | Chu kỳ cố định | Mỗi 200 giây | Tài liệu job creation ghi tối thiểu **60 giây** |
-| **second_delay** | Khoảng trễ tính giây giữa các lần chạy theo cơ chế | 5 giây | Giá trị **1–60 giây** |
-| **one_time** | Một lần vào thời điểm chọn | Cleanup từng case | History/cleanup khác recurring jobs |
-| **api** | Trigger từ API | Backfill có phê duyệt | IAM và rate limiting |
-| **none** | Không auto schedule riêng | Job chỉ được workflow gọi | Không có nghĩa job không thể chạy |
+| **cron** | Calendar expression | `0 0 2 * * ?` daily at 02:00 | Timezone, calendars, day boundaries |
+| **fixed_rate** | Fixed interval | Every 200 seconds | Job creation docs enforce minimum **60 seconds** |
+| **second_delay** | Sub-minute delay mode | 5 seconds | Valid range **1–60 seconds** |
+| **one_time** | Single execution at chosen time | Ad-hoc cleanup | History/retention differs from recurring jobs |
+| **api** | Triggered via API | Approved backfill | IAM and rate limiting |
+| **none** | No standalone auto-schedule | Workflow-invoked job only | Does not mean the job cannot run |
 
-Các trang tài liệu có cách viết `onetime` hoặc `one_time`; kiểm UI/API version đang sử dụng. SchedulerX cron thường dùng cú pháp có **trường giây kiểu Quartz**, không phải Linux cron năm trường.
+Docs vary between `onetime` and `one_time`; check your UI/API version. SchedulerX cron typically uses **Quartz-style seconds-first syntax**, not 5-field Linux cron.
 
-### 12.1. Cron examples
+### 12.1. Cron Examples
 
 ~~~text
 second minute hour day-of-month month day-of-week [year]
 
-0 0 2 * * ?          → 02:00 mỗi ngày
-0 15 10 ? * MON-FRI   → 10:15 từ thứ Hai tới thứ Sáu
-0 0 23 L * ?         → 23:00 ngày cuối tháng
-0 0/30 9-17 * * ?    → mỗi 30 phút trong giờ 09..17
-0 0/5 * * * ?        → mỗi 5 phút
+0 0 2 * * ?          → 02:00 daily
+0 15 10 ? * MON-FRI   → 10:15 Monday through Friday
+0 0 23 L * ?         → 23:00 on last day of month
+0 0/30 9-17 * * ?    → every 30 minutes between 09:00 and 17:59
+0 0/5 * * * ?        → every 5 minutes
 ~~~
 
-Dùng chức năng **Validate Cron** để xem những lượt chạy tiếp theo, đặc biệt với ngày cuối tháng/tháng nhuận. Một số docs Server Release Notes có bổ sung hỗ trợ cron ở cấp giây nhưng SchedulerX FAQ vẫn khuyến nghị **second_delay** cho job sub-minute. Xác minh Region, server và agent version trước khi khẳng định cron chạy được mỗi giây; với event-driven workloads dùng EventBridge/MNS/Kafka thay vì tạo hàng triệu schedules.
+Use **Validate Cron** to preview upcoming triggers, especially around month-ends and leap years. Although certain Server Release Notes mention second-level cron support, SchedulerX FAQs still recommend **`second_delay`** for sub-minute intervals. Check Region, server, and agent versions before assuming 1-second cron; prefer EventBridge/MNS/Kafka for high-frequency event streams instead of polling schedules.
 
-### 12.2. One-time không tự tạo nhật ký kiểm toán lâu dài
+### 12.2. One-Time Jobs Do Not Retain Long-Term Audit Logs Automatically
 
-Theo Job FAQ cập nhật 21/09/2026, job **one_time** có thể tự hủy definition sau khi chạy và **không lưu execution history như recurring job**. Đối với công việc có nghĩa vụ audit, lưu business ledger/SLS log riêng theo retention policy và edition phù hợp.
+Per the Job FAQ (updated September 21, 2026), **`one_time` jobs may auto-delete their definitions after running** and **do not retain execution history like recurring jobs**. For auditable jobs, persist a separate business ledger and ship SLS logs per edition/retention rules.
 
-## 13. Timezone, business date và lịch chồng lấn
+## 13. Timezones, Business Dates, and Overlapping Runs
 
-Lịch “02:00 hằng ngày” thiếu thông tin nếu chưa chọn **timezone, business window, calendar và missed-run policy**.
+A schedule saying "02:00 daily" is incomplete without specifying **timezone, business window, calendar, and missed-run handling**.
 
 ~~~text
 Schedule: 2026-11-29 02:00:00 Asia/Ho_Chi_Minh
 Business window: 2026-11-28 00:00:00 .. 2026-11-29 00:00:00 local
 Output: ds=20261128
-Actual start: 2026-11-29 02:37:42 (bị chờ worker)
-Correct result: vẫn ds=20261128, không phải ds=20261129
+Actual start: 2026-11-29 02:37:42 (waited for worker)
+Correct result: still ds=20261128, NOT ds=20261129
 ~~~
 
-Không lấy `LocalDate.now()` lúc processor thật chạy để xác định partition; dùng scheduling context hoặc **businessDate** explicit có validation, timezone rõ ràng và test backfill.
+Never read `LocalDate.now()` inside the processor to select partitions; derive dates from scheduling metadata or validated **explicit `businessDate`** parameters, tested across backfills.
 
-### 13.1. Offset và business calendar
+### 13.1. Offsets and Business Calendars
 
-SchedulerX hỗ trợ **Time Offset** cho data timestamp, cũng có lựa chọn calendar (ví dụ **Workday/Financial Day**). Với báo cáo giao dịch, “ngày hôm qua” có thể phải hiểu là **ngày giao dịch làm việc gần nhất**, không phải trừ 24 giờ. So giá trị thực tế trong `JobContext` với lịch nghiệp vụ; dùng `Instant` để lưu mốc UTC và business zone để diễn giải.
+SchedulerX provides **Time Offset** for data timestamps plus calendar options (such as **Workday/Financial Day**). For trading reports, "yesterday" may mean the **most recent business day**, not simply subtracting 24 hours. Verify `JobContext` timestamps against business calendars, store UTC instants, and apply business zones when formatting dates.
 
-### 13.2. Concurrency=1 có thể bỏ kỳ chạy mới
+### 13.2. `Concurrency=1` Can Drop Overlapping Triggers
 
-Theo Job FAQ, nếu một job đang chạy chưa hoàn tất lúc lượt mới đến, **instance concurrency=1** có thể khiến SchedulerX **discard lượt mới**, không tự đẩy mọi lượt vào queue. Concurrency=2 có thể chạy song song tới hai instances.
+Per the Job FAQ, if a previous run has not finished when the next schedule fires, **instance concurrency=1** can cause SchedulerX to **discard the new trigger** rather than queuing every missed run. Concurrency=2 permits up to two concurrent instances.
 
-| Runtime | Interval | Concurrency=1 | Điều cần thiết kế |
+| Runtime | Interval | Concurrency=1 | Design requirement |
 | --- | --- | --- | --- |
-| 5 phút | 60 phút | Thường không overlap | Monitor delayed start |
-| 75 phút | 60 phút | Có thể bỏ lượt mới | Missed-window alert/backfill |
-| 75 phút | 60 phút | Nếu concurrency=2 có overlap | Per-business-date isolation |
+| 5 min | 60 min | Normally non-overlapping | Monitor delayed starts |
+| 75 min | 60 min | May discard new triggers | Missed-window alerts and backfills |
+| 75 min | 60 min | Overlaps if concurrency=2 | Per-business-date isolation |
 
-**Concurrency không phải hàng đợi business replay.** Ghi expected windows trong ledger và có reconciliation để tìm các ngày/giờ chưa có kết quả.
+**Concurrency is not a business replay queue.** Record expected windows in a ledger and reconcile missing periods automatically.
 
-### 13.3. DST và ngày cuối tháng
+### 13.3. DST and Month-End Boundaries
 
-`Asia/Ho_Chi_Minh` không dùng DST hiện đại, nhưng jobs vận hành cho thị trường có DST có thể gặp 02:30 bị bỏ qua hoặc xuất hiện hai lần. Kiểm timezone behavior của SchedulerX, business IDs theo UTC + zone và tránh coi local timestamp ambiguous là khóa duy nhất.
+While `Asia/Ho_Chi_Minh` does not observe modern DST, global workloads in DST zones can see 02:30 skipped or fired twice. Check SchedulerX timezone rules, key business IDs by UTC + explicit zone, and avoid using ambiguous local timestamps as unique keys.
 
-## 14. Sharded execution: chia dữ liệu bằng khóa ổn định
+## 14. Sharded Execution: Partitioning Data with Stable Keys
 
-Giả sử quét **1.200.000 đơn hàng** mỗi đêm. Broadcast 3 workers sẽ quét **cùng bảng ba lần**; sharding cho phép chia công việc thành những nhóm độc lập.
+Suppose you scan **1,200,000 orders** nightly. Broadcast across 3 workers scans **the same table three times**; sharding splits work into disjoint slices.
 
 ~~~mermaid
 flowchart LR
@@ -530,7 +530,7 @@ flowchart LR
   WC --> DB
 ~~~
 
-### 14.1. Chia theo stable hash
+### 14.1. Partitioning by Stable Hash
 
 ~~~text
 for each candidate order:
@@ -538,13 +538,13 @@ for each candidate order:
   process only if shardNo == assignedShardingId
 ~~~
 
-Trong SQL, cần **một cột shard_no đã index**, range table hoặc mapping được tính đồng nhất. Java `String.hashCode()` và MySQL `CRC32()` không cho cùng kết quả; chỉ chạy `WHERE HASH(id) % N` không có index thường dẫn tới quét toàn bảng. **Keyset pagination** theo `order_id > lastProcessedId ORDER BY order_id` an toàn hơn `LIMIT/OFFSET` trên bảng đang thay đổi.
+In SQL, maintain an **indexed `shard_no` column**, range table, or consistent precomputed mapping. Java `String.hashCode()` and MySQL `CRC32()` yield different numbers, and running unindexed `WHERE HASH(id) % N` forces full table scans. Prefer **keyset pagination** (`order_id > lastProcessedId ORDER BY order_id`) over `LIMIT/OFFSET` on mutating tables.
 
-### 14.2. Khi shard count thay đổi
+### 14.2. Changing Shard Counts
 
-Từ 4 sang 8 shards sẽ remap dữ liệu. Nếu run cũ chưa hoàn tất, run mới có thể xử lý trùng hoặc bỏ sót khi dùng checkpoint không tương thích. Giữ `partitionVersion/shardCount` cố định cho từng **logical run**, dùng conditional writes, và nếu cần elastic splitting hãy đánh giá MapReduce/queue-based processing.
+Growing from 4 to 8 shards remaps assignments. If an earlier run isn't finished, a new run with incompatible checkpoints risks duplicates or gaps. Lock `partitionVersion`/`shardCount` per **logical run**, use conditional writes, and consider MapReduce or queue-based partitioning when dynamic elasticity is needed.
 
-### 14.3. Dữ liệu shard trong JobContext
+### 14.3. Shard Metadata in `JobContext`
 
 ~~~java
 Long shardId = context.getShardingId();
@@ -553,14 +553,14 @@ String shardParam = context.getShardingParameter();
 if (shardId == null || total <= 0) {
     throw new IllegalStateException("No sharding context");
 }
-// Đoạn code đặt trong processor, không phải class độc lập.
+// Fragment inside processor, not a standalone class.
 ~~~
 
-Các getters này có trong **JobContext parameters**; chỉ dùng khi mode hỗ trợ. Docs **Java jobs** khuyên `JavaProcessor` cho Standalone/Broadcast, `MapJobProcessor` cho distributed modes; processor model có thể thay đổi theo SDK/version.
+These getters are documented in **JobContext parameters** and apply only in supporting modes. **Java jobs** docs guide using `JavaProcessor` for Standalone/Broadcast and `MapJobProcessor` for distributed modes; check SDK docs for exact model signatures.
 
-## 15. Map/MapReduce: chia task chunks cho workers
+## 15. Map / MapReduce: Dispatching Task Chunks Across Workers
 
-SchedulerX **Map model** cho root task tạo những subtasks ngắn và phân phối cho workers. **MapReduce** bổ sung bước reduce để tổng kết khi mọi subtasks đạt trạng thái cần thiết.
+SchedulerX's **Map model** lets a root task emit small subtasks distributed to workers. **MapReduce** adds a reduce step once subtasks finish.
 
 ~~~mermaid
 flowchart TD
@@ -574,17 +574,17 @@ flowchart TD
   STORE --> RED["Optional Reduce: verify completeness"]
 ~~~
 
-### 15.1. Limits quan trọng
+### 15.1. Critical Limits
 
-Theo docs **SchedulerX MapReduce** cập nhật 26/08/2026:
+Per **SchedulerX MapReduce** docs (updated August 26, 2026):
 
-- Mỗi **task payload** tối đa **64 KB**.
-- `ProcessResult.result` tối đa **1.000 bytes**.
-- Khi reduce, results có thể được giữ trong **master memory**; số subtasks/size lớn gây OOM.
-- Failover có thể khiến subtask **chạy nhiều lần**.
-- Có các chính sách phân phối push/pull, concurrency/worker, retry/failover, tùy client version.
+- Each **task payload** is capped at **64 KB**.
+- `ProcessResult.result` is capped at **1,000 bytes**.
+- During reduce, task results may be cached in **master memory**; huge subtask counts or payloads risk OOM.
+- Failover can execute subtasks **more than once**.
+- Push/pull dispatch, per-worker concurrency, and retry/failover strategies vary by client version.
 
-Task nên chứa **opaque batch ID, partition/date, ID range hoặc object key**, không chứa 10.000 database rows hay PII. Durable outputs nên ghi RDS/OSS, sau đó reduce đọc **aggregates/checkpoints**, không gom toàn bộ payload qua SchedulerX.
+Carry only **opaque batch IDs, partitions/dates, ID ranges, or OSS object keys** inside tasks—never 10,000 DB rows or PII. Persist outputs to RDS/OSS and let reduce read **aggregates/checkpoints** rather than funneling full data payloads through SchedulerX.
 
 ### 15.2. Pseudocode
 
@@ -606,37 +606,37 @@ optional reduce:
   readDurableCheckpointsAndVerifyCompleteness()
 ~~~
 
-**Pseudocode**, không phải SDK signature. Khi code thật, dùng `MapJobProcessor.map(...)`, `process(JobContext)` và optional reduce tương ứng SDK; không đưa mọi logic vào root khiến workers còn lại idle.
+**Pseudocode**, not exact SDK signatures. Implement with `MapJobProcessor.map(...)`, `process(JobContext)`, and optional reduce per SDK docs; never do heavy business loops inside the root task while sibling workers sit idle.
 
-### 15.3. Khi nào không nên MapReduce
+### 15.3. When Not to Use MapReduce
 
-Không tạo 1 triệu subtasks bé và chạy vô hạn concurrency trên một RDS MySQL. Tính toán **chunk size, per-worker parallelism, DB connection pool, downstream API quotas**. Với xử lý analytics lớn/SQL joins, cân nhắc **DataWorks/MaxCompute/EMR**.
+Never spawn 1 million tiny subtasks running unbounded concurrency against one RDS MySQL instance. Size **chunk counts, per-worker parallelism, DB pools, and downstream API quotas** together. For analytical SQL joins or massive datasets, evaluate **DataWorks/MaxCompute/EMR**.
 
-## 16. Visual MapReduce và giới hạn theo edition
+## 16. Visual MapReduce and Edition Limits
 
-**Visual MapReduce** giúp xem subtasks/stack/log theo business key khi edition hỗ trợ. Tài liệu **Billing overview** cập nhật 26/08/2026 nêu **Basic** tối đa 300 subtasks, **Professional** tối đa 1.000 subtasks với search và traces nâng cao.
+**Visual MapReduce** lets operators inspect subtasks, stack traces, and logs by business key on supporting editions. **Billing overview** (updated August 26, 2026) documents limits of **300 subtasks on Basic** and **1,000 subtasks on Professional**, along with enhanced search and tracing.
 
-| Workload | Hướng chọn |
+| Workload | Recommended option |
 | --- | --- |
-| 50 OSS files, cần biết file nào lỗi | Visual MapReduce nếu edition cho phép |
-| 100 chunks, kiểm từng `storeId` | Visual MapReduce |
-| 500.000 subtasks | MapReduce regular (kiểm giới hạn) hoặc gom chunks |
-| Kết quả của mỗi subtask là 1 MB JSON | Không gửi qua `ProcessResult.result` |
-| Cần tìm lỗi theo business keyword | Professional Visual MapReduce nếu được hỗ trợ |
+| 50 OSS files, needing per-file error visibility | Visual MapReduce if edition permits |
+| 100 chunks, inspecting per `storeId` | Visual MapReduce |
+| 500,000 subtasks | Standard MapReduce (verify limits) or coarser chunks |
+| Each subtask produces a 1 MB JSON output | Do not return via `ProcessResult.result` |
+| Searching failures by business keyword | Professional Visual MapReduce where supported |
 
-**Đừng tạo một subtask cho từng record** khi batch processing có thể gom theo range. Chi phí điều phối, memory và logs tăng nhanh hơn lợi ích phân mảnh.
+**Never emit one subtask per individual record** when batching by ranges works—orchestration, memory, and logging overhead outpace parallelism gains.
 
-## 17. Retries, failover, timeout và trạng thái chưa xác định
+## 17. Retries, Failover, Timeouts, and Unknown States
 
-SchedulerX có **job-level retry** và **subtask-level retry** cho distributed modes cùng failover strategies theo edition/agent version. Trang **Advanced parameters for job management** mô tả:
+SchedulerX supports **job-level retries**, **subtask-level retries** in distributed modes, and failover strategies per edition/agent version. **Advanced parameters for job management** covers:
 
-- Số lần retry instance thất bại và khoảng cách retry.
-- Giới hạn instance concurrency để kiểm soát các lượt chạy chồng nhau.
-- Số retry cho **subtasks** và failover sang worker khác.
-- Per-worker concurrent subtasks và scheduling/distribution policies.
-- Record retention/history cleanup tùy edition.
+- Instance retry counts and retry intervals.
+- Instance concurrency limits controlling overlapping triggers.
+- **Subtask** retries and cross-worker failover.
+- Per-worker concurrent subtasks and scheduling distribution policies.
+- Execution history retention/cleanup per edition.
 
-### 17.1. Vì sao không bảo đảm exactly-once?
+### 17.1. Why Exactly-Once Is Not Guaranteed
 
 ~~~mermaid
 sequenceDiagram
@@ -653,35 +653,35 @@ sequenceDiagram
   B-->>S: Report subtask completed
 ~~~
 
-Scheduler không thể luôn phân biệt chắc chắn lần đầu **chưa ghi** với **đã ghi nhưng mất ACK**. Vì vậy **effects có thể được lặp lại**. Nên coi retries/failover là **at-least-once** ở mức kết quả nghiệp vụ cho tới khi có **idempotency/concurrency controls** rõ ràng; không quảng bá exactly-once transactions.
+A scheduler cannot always distinguish **never wrote** from **committed before losing the ACK**. Hence **effects can repeat**. Treat retries and failovers as **at-least-once** at the business boundary unless backed by explicit **idempotency and concurrency controls**; never advertise transactions as inherently exactly-once.
 
-### 17.2. Retry decision matrix
+### 17.2. Retry Decision Matrix
 
-| Lỗi | Retry? | Điều kiện |
+| Failure | Retry? | Conditions |
 | --- | --- | --- |
-| RDS network timeout | Có thể | Bounded, transaction idempotent, backoff |
-| HTTP 503 downstream | Có thể | Jitter, retry budget, capacity |
-| Unique-key conflict trên idempotency ledger | Đọc kết quả cũ, không lặp effect | Key đúng request |
-| Data schema invalid | Không tự retry vô hạn | Fix source/code, cảnh báo |
-| Auth `AccessDenied`/wrong appKey | Không | Sửa permissions/secrets |
-| Order đã thanh toán | Không như transient failure | Business no-op hoặc record conflict |
-| Worker crash giữa chunk | Có | Checkpoint + safe reprocessing |
-| Legal hold/retention block | Không | Review/approval, không bypass |
+| RDS network timeout | Possible | Bounded retries, idempotent transaction, backoff |
+| Downstream HTTP 503 | Possible | Jitter, retry budget, capacity check |
+| Unique-key conflict on idempotency ledger | Read prior outcome, do not repeat effect | Key matches same logical request |
+| Invalid data schema | No infinite retries | Fix upstream/code and alert |
+| Auth `AccessDenied` / bad `appKey` | No | Fix permissions/secrets |
+| Order already paid | Not as transient fault | Business no-op or conflict log |
+| Worker crash mid-chunk | Yes | Durable checkpoint + safe reprocessing |
+| Legal hold / retention lock | No | Review/approval, never bypass |
 
-### 17.3. Retry budget
+### 17.3. Retry Budgets
 
-Nếu SchedulerX retry job 3 lần, ứng dụng HTTP client lại tự retry 5 lần, message consumer retry thêm 10 lần thì tổng tác động tới downstream có thể tăng **theo tích các tầng retry**. Dùng **deadline toàn tác vụ**, max attempts, exponential backoff/jitter khi app tự retry, circuit breaker và downstream concurrency cap. Thực hiện load test error path chứ không chỉ happy path.
+If SchedulerX retries a job 3 times, the app HTTP client retries 5 times, and a message consumer retries 10 times, downstream load grows as the **product of retry layers**. Enforce an **overall task deadline**, max attempts, exponential backoff with jitter on app calls, circuit breakers, and downstream concurrency caps. Load-test failure paths alongside happy paths.
 
-### 17.4. Timeout khác rollback và cancellation
+### 17.4. Timeouts Differ from Rollbacks and Cancellation
 
-Job bị server đánh dấu timeout không có nghĩa một truy vấn RDS hoặc HTTP call đã rollback. Pod đang chờ network I/O có thể vẫn có side effects sau lúc monitor báo failure. Thiết kế DB/read/connect timeouts, check cancellation giữa batches, graceful shutdown và **conditional writes/fencing token** nếu worker cũ và worker retry có thể chạy đồng thời.
+Marking a job `Timed out` on the server does not roll back an in-flight RDS query or HTTP call. Pods blocked on network I/O can still commit side effects after monitoring alerts fire. Enforce DB/read/connect timeouts, check cancellation between batches, implement graceful shutdown, and use **conditional writes or fencing tokens** in case old and retry workers overlap.
 
-## 18. Idempotency với RDS và transactional outbox
+## 18. Idempotency with RDS and Transactional Outbox
 
-Job **expire-unpaid-orders** nên dùng conditional update và ghi event vào **transactional outbox** trong cùng một transaction:
+The **`expire-unpaid-orders`** job should use conditional updates paired with a **transactional outbox** in one transaction:
 
 ~~~sql
--- MySQL sandbox schema; không chạy trên dữ liệu production.
+-- MySQL sandbox schema; do not execute against production data.
 CREATE TABLE orders_demo (
     order_id VARCHAR(64) PRIMARY KEY,
     status VARCHAR(20) NOT NULL,
@@ -698,7 +698,7 @@ CREATE TABLE outbox_demo (
 );
 ~~~
 
-Trong service/DAO của ứng dụng, dùng **bind parameters** và transaction:
+Inside application services/DAOs, use **bound parameters** and transactions:
 
 ~~~sql
 START TRANSACTION;
@@ -709,7 +709,7 @@ WHERE order_id = :orderId
   AND status = 'PENDING'
   AND expires_at <= :businessCutoff;
 
--- PSEUDOCODE: chỉ chạy INSERT khi UPDATE affected rows = 1.
+-- PSEUDOCODE: run INSERT only when UPDATE returns affected rows = 1.
 INSERT INTO outbox_demo (
     event_id, aggregate_id, event_type, payload_json
 ) VALUES (
@@ -719,20 +719,20 @@ INSERT INTO outbox_demo (
 COMMIT;
 ~~~
 
-Đây là **pseudocode SQL có named parameters** và conditional branch ở application, không phải script MySQL CLI copy/paste. `:eventId` có thể là `"order-expired:" + orderId + ":" + transitionVersion`. Nếu hai workers cùng thử, chỉ một chuyển `PENDING → EXPIRED`; worker còn lại thấy **affected rows=0** và không thêm event. Publisher của outbox sẽ gửi message sang EventBridge/MNS; consumers vẫn dedup bằng `eventId` vì publisher có thể gửi lại khi mất ACK.
+This is **SQL pseudocode with named parameters** and application-side branching, not a raw MySQL CLI script. `:eventId` might be `"order-expired:" + orderId + ":" + transitionVersion`. If two workers race, only one flips `PENDING → EXPIRED`; the second observes **affected rows = 0** and inserts no duplicate event. The outbox publisher pushes to EventBridge/MNS, while consumers still dedupe on `eventId` in case ACKs drop.
 
-### 18.1. Vì sao không phát event trước COMMIT?
+### 18.1. Why Never Emit Events Before COMMIT
 
 ~~~text
-Job update DB
-  → Send EventBridge OrderExpired (success)
+Job updates DB
+  → Sends EventBridge OrderExpired (succeeds)
   → DB COMMIT fails
-  → Consumer sees expired event but DB order is still PENDING
+  → Consumer sees expired event while DB order remains PENDING
 ~~~
 
-Transactional outbox giúp tránh dual-write race giữa DB và message bus, nhưng không tạo distributed exactly-once; **publisher/consumer đều phải idempotent**.
+A transactional outbox eliminates DB-to-bus dual-write races without magically creating distributed exactly-once; **both publishers and consumers must stay idempotent**.
 
-### 18.2. Ledger cho báo cáo ngày
+### 18.2. Daily Report Ledger
 
 ~~~sql
 CREATE TABLE job_report_ledger (
@@ -745,26 +745,26 @@ CREATE TABLE job_report_ledger (
 );
 ~~~
 
-Một logical report cho business date có thể cần **reprocess** khi nguồn late-arriving thay đổi; vì vậy phiên input/version cần được ghi. Dùng state machine **NEW → RUNNING → VERIFIED → PUBLISHED** với conditional transition. Không dùng `jobInstanceId` làm unique key của báo cáo vì rerun/backfill có thể tạo instance ID mới cho **cùng business date**.
+A logical daily report may require **reprocessing** if late-arriving data updates source snapshots, so version the input. Drive a state machine (`NEW → RUNNING → VERIFIED → PUBLISHED`) with conditional transitions. Never use `jobInstanceId` as the report's unique key, since reruns/backfills generate fresh instance IDs for the **same `business_date`**.
 
-### 18.3. Checkpoint theo chunk
+### 18.3. Per-Chunk Checkpoints
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `jobName` | Nghiệp vụ xác định |
-| `businessDate` | Cửa sổ dữ liệu |
-| `partitionVersion` | Quy tắc sharding/batch |
+| `jobName` | Business task identifier |
+| `businessDate` | Target data window |
+| `partitionVersion` | Sharding/batching scheme version |
 | `chunkId` | Stable range/batch ID |
-| `lastProcessedKey` | Cursor có index và thứ tự ổn định |
+| `lastProcessedKey` | Indexed, deterministically ordered cursor |
 | `status` | NEW/RUNNING/COMPLETED/FAILED |
-| `attemptCount` | Lượt thử, không tự coi = business writes |
-| `completedAt` | Timestamp UTC |
+| `attemptCount` | Execution tries (distinct from business writes) |
+| `completedAt` | UTC timestamp |
 
-Checkpoint phải được ghi **cùng transaction hoặc theo cơ chế nhất quán** với tác động nghiệp vụ. Nếu đánh dấu chunk complete trước khi dữ liệu commit, retry sẽ bỏ sót; nếu ghi dữ liệu xong nhưng checkpoint chưa kịp lưu, retry phải idempotent.
+Write checkpoints **atomically or consistently** with business effects. Marking a chunk complete before committing business rows causes skipped data on retries; committing business rows before saving the checkpoint requires idempotent retries.
 
-## 19. Workflow DAG liên ứng dụng
+## 19. Cross-Application Workflow DAGs
 
-SchedulerX Workflows theo docs 21/09/2026 có thể nối jobs thuộc **cùng hoặc khác application groups**, theo thứ tự logic; workflow có dependencies và **Publish** để tự động chạy.
+Per September 21, 2026 SchedulerX Workflows docs, DAGs link jobs across the **same or multiple application groups** with execution dependencies, requiring **Publish** before scheduled runs fire.
 
 ~~~mermaid
 flowchart TD
@@ -776,54 +776,54 @@ flowchart TD
   D --> E["02:15 notify_dashboard"]
 ~~~
 
-Node `C` cần `A` **và** `B` success. Đây là **DAG**; không tạo vòng `C → A`. SchedulerX **không rollback** A/B khi D fail; mỗi node phải idempotent và có compensating/recovery steps khi cần.
+Node `C` requires both `A` **and** `B` to succeed. As a **DAG**, cycles such as `C → A` are invalid. SchedulerX **does not roll back** A or B if D fails; every node must be idempotent with explicit recovery steps.
 
-### 19.1. Tạo workflow trên Console
+### 19.1. Creating a Workflow in the Console
 
-1. Chọn **Region và namespace** đúng.
-2. **Workflow Management → Create Workflow**, nhập name, description, application.
-3. Theo docs hiện hành, **workflow được schedule bằng cron**, không dùng mọi time type của standalone jobs.
-4. **Create Job** hoặc **Import Jobs** từ application khác, kéo edges theo producer/consumer.
-5. Với jobs chỉ chạy trong DAG, chọn **Time Type = none** nếu không muốn độc lập phát schedule riêng.
-6. Dùng **Run Once** thử trong sandbox, kiểm dependencies và output thật.
-7. **Publish** workflow để bắt đầu auto schedule.
-8. Theo dõi **Instance History/Instance Diagram**, owner và notification.
+1. Choose the matching **Region and namespace**.
+2. Open **Workflow Management → Create Workflow**, setting name, description, and owning application.
+3. Per current docs, **workflows schedule via cron**, rather than supporting every standalone job time type.
+4. **Create Job** or **Import Jobs** from sibling apps, drawing dependency edges.
+5. For DAG-only jobs, set **Time Type = `none`** so they do not fire independently.
+6. Use **Run Once** in sandbox to validate dependencies and actual outputs.
+7. **Publish** the workflow to activate automatic cron execution.
+8. Monitor **Instance History/Instance Diagram**, owners, and notifications.
 
-### 19.2. Các trạng thái và thao tác
+### 19.2. States and Operator Actions
 
-Tài liệu workflow dùng **Waiting** (xám), **In Pool** (vàng), **Running** (xanh), **Successful** (xanh lá), **Failed** (đỏ), **Skipped** (xám đậm). Có các thao tác:
+Workflow docs track **Waiting** (gray), **In Pool** (yellow), **Running** (blue), **Successful** (green), **Failed** (red), and **Skipped** (dark gray), supporting:
 
-- **Rerun failed workflow instance:** chạy lại failed nodes và downstream theo semantics docs; không mặc định rerun mọi upstream đã success.
-- **Rerun node only:** chỉ node chọn.
-- **Rerun node and downstream:** chọn cả downstream; cần thận trọng data effects.
-- **Pause:** dừng việc bắt đầu nodes tiếp theo sau khi running nodes kết thúc.
-- **Resume/Stop:** khôi phục/kết thúc instance theo quyền.
+- **Rerun failed workflow instance:** re-runs failed nodes and downstream nodes per documented semantics without re-running already-succeeded upstream nodes by default.
+- **Rerun node only:** runs only the selected node.
+- **Rerun node and downstream:** runs the node and downstream chain—verify data effects carefully first.
+- **Pause:** halts starting subsequent nodes once currently running nodes finish.
+- **Resume/Stop:** resumes or terminates the workflow instance per permissions.
 
-`Successful` chỉ là kết quả processor, **không chứng minh bản báo cáo đã đúng dữ liệu và sẵn sàng phục vụ** nếu không có quality gate.
+`Successful` reflects processor exit status, **not verified data readiness or publication safety** without quality gates.
 
-### 19.3. Không đặt cùng một job ở hai lịch độc lập
+### 19.3. Never Put One Job on Two Independent Schedules
 
-Nếu `aggregate_sales` vừa có own cron 02:00, vừa là workflow node được kích hoạt từ upstream, có thể có **hai logical runs**. Để tránh trùng, chọn một nguồn trigger, dùng `none` cho workflow-only jobs hoặc bảo vệ bằng idempotency+businessDate. Khi phân quyền cross-application, kiểm đúng namespace/groupId và ownership.
+If `aggregate_sales` has both its own 02:00 cron and a workflow trigger from upstream, it incurs **two logical runs**. Assign one trigger owner, set `none` for workflow-only jobs, or protect with idempotency + `businessDate`. When spanning multiple applications, audit namespace, `groupId`, and ownership.
 
-## 20. SchedulerX workflow và DataWorks workflow
+## 20. SchedulerX Workflows vs. DataWorks Workflows
 
-| Tiêu chí | SchedulerX workflow | DataWorks workflow |
+| Criterion | SchedulerX workflow | DataWorks workflow |
 | --- | --- | --- |
-| Trọng tâm | Java/Spring/HTTP/script business jobs | Data Integration, MaxCompute/Hologres/EMR ETL |
-| Workers | Ứng dụng/agent ACK/ECS và integrations | DataWorks resource group/engines |
-| DAG | Cross-application jobs | Data pipeline lineage và upstream |
-| Scheduling | Cron của workflow theo docs hiện hành | Cycles theo DataWorks scheduling |
-| Backfill | Job params, replay/trigger do ứng dụng thiết kế | DataWorks có mechanisms cho historical partitions |
-| Transaction | Không multi-service ACID | Không multi-engine ACID |
-| Dùng cho | Đơn hàng quá hạn, thông báo, business reconciliation | Dữ liệu phân tích lớn/T+1 SQL |
+| Focus | Java/Spring/HTTP/script business jobs | Data Integration, MaxCompute/Hologres/EMR ETL |
+| Workers | ACK/ECS app agents and integrations | DataWorks resource groups and data engines |
+| DAG | Cross-application business jobs | Data pipeline lineage and upstreams |
+| Scheduling | Cron-based workflow schedules per docs | DataWorks cyclical scheduling |
+| Backfill | App-designed job params and replays | Built-in historical partition mechanisms |
+| Transactions | Not multi-service ACID | Not multi-engine ACID |
+| Best used for | Order expiration, alerts, business reconciliation | Large-scale analytics / T+1 SQL ETL |
 
-Có thể dùng cả hai: SchedulerX điều phối business workflows trên Spring Cloud Alibaba/ACK, DataWorks làm warehouse ETL. **Không** cài cùng một công việc trên cả hai lịch nếu không thiết kế duplicate prevention/ownership rõ.
+Both can coexist: SchedulerX orchestrates Spring Cloud Alibaba/ACK business workflows while DataWorks drives warehouse ETL. **Never** schedule identical work on both without clear ownership and deduplication.
 
-## 21. Chạy SchedulerX agent trên ACK và ECS
+## 21. Running SchedulerX Agents on ACK and ECS
 
-**ACK** giúp scale Spring Boot Pods; SchedulerX worker agent nằm trong ứng dụng và đăng ký `groupId/namespace`, nên số workers kết nối thay đổi theo rollout/HPA. Điều phối phải chịu được Pod churn mà không yêu cầu giữ vĩnh viễn một Pod nhất định.
+**ACK** scales Spring Boot Pods dynamically; since SchedulerX worker agents embed inside apps registering `groupId/namespace`, active workers fluctuate during rollouts and HPA scaling. Orchestration must tolerate Pod churn without pinning state permanently to one Pod.
 
-### 21.1. Deployment của worker service
+### 21.1. Worker Service Deployment
 
 ~~~mermaid
 flowchart TD
@@ -839,20 +839,20 @@ flowchart TD
   HPA["HPA: scale 3 to 6 workers"] -. "capacity changes" .-> ACK
 ~~~
 
-### 21.2. Checklist ACK deployment
+### 21.2. ACK Deployment Checklist
 
-1. Có container image đã kiểm thử với **Spring Boot + SchedulerX starter**, phù hợp Java/agent compatibility.
-2. Worker Pods được gắn **Kubernetes namespace, service account, network policy** phù hợp; SchedulerX namespace là một thông số **khác**.
-3. Injection `SCHEDULERX_APP_KEY` qua ACK Secrets / KMS Secrets Manager integration phù hợp, không để secret vào ConfigMap hoặc image.
-4. Network egress từ Pod/VPC tới **SchedulerX endpoint đúng Region** và backend RDS/OSS/API.
-5. Spring readiness/liveness probes và `terminationGracePeriodSeconds` đủ để thực hiện shutdown/cancel an toàn theo workload; không giả định mọi batch sẽ xong trong grace period.
-6. Đặt CPU/memory requests/limits dựa trên executor threads và MapReduce master memory; thử load trước.
-7. Rollout với `maxUnavailable` phù hợp, tránh toàn bộ workers offline và chậm lịch.
-8. Check SchedulerX **Application Management → Workers/Instances** sau deploy; số worker connected gần tương ứng số Pods dự kiến.
-9. Khi HPA thay replicas, đo **task distribution** và RDS load; thêm worker không tự tăng DB capacity.
-10. Có application owner và mechanism disable/stop jobs trước maintenance.
+1. Build a tested image pairing **Spring Boot + SchedulerX starter** matching Java/agent compatibility.
+2. Assign appropriate **Kubernetes namespace, service account, and network policies**; remember SchedulerX's namespace is a **separate concept**.
+3. Inject `SCHEDULERX_APP_KEY` via ACK Secrets or KMS Secrets Manager integration—never inside ConfigMaps or images.
+4. Permit Pod/VPC egress to the **same-Region SchedulerX endpoint** plus RDS/OSS/API backends.
+5. Configure readiness/liveness probes and `terminationGracePeriodSeconds` for graceful cancellation; never assume hours-long batches fit inside a Pod grace window.
+6. Size CPU/memory requests and limits for executor threads and MapReduce master heap, verified via load tests.
+7. Tune `maxUnavailable` during rollouts so all workers do not go offline at once and delay schedules.
+8. Check **SchedulerX → Application Management → Workers/Instances** post-deploy to confirm expected connected count.
+9. Monitor **task fan-out and RDS load** as HPA scales replicas—more workers do not expand DB capacity.
+10. Document an owner and clean way to pause/disable jobs ahead of maintenance.
 
-### 21.3. Graceful shutdown và fencing
+### 21.3. Graceful Shutdown and Fencing
 
 ~~~text
 ACK sends SIGTERM
@@ -863,104 +863,104 @@ ACK sends SIGTERM
   → scheduler may retry incomplete work on another worker
 ~~~
 
-Không dựa vào SIGTERM để **đảm bảo** một job không bao giờ bị chạy hai lần. Node chết đột ngột, OOMKilled, network partition hoặc K8s force kill vẫn có thể xảy ra. Với job xử lý hàng giờ, tách thành chunks ngắn hơn và có checkpoint/fencing.
+Never rely solely on SIGTERM to **guarantee** a job runs only once: abrupt node loss, OOMKilled events, network partitions, or `SIGKILL` still happen. Split multi-hour jobs into shorter chunks protected by checkpoints and fencing.
 
-### 21.4. ECS worker vs ACK worker
+### 21.4. ECS Workers vs. ACK Workers
 
-| Đặc điểm | ECS | ACK |
+| Trait | ECS | ACK |
 | --- | --- | --- |
-| Lifecycle | Host/VM rolling maintenance | Pod rescheduling, rollout, HPA |
-| Identity | Instance role/secure secret injection | Pod service account/role mechanism + Secrets |
-| Resource metric | VM CPU/memory/load | Container cgroup + node load |
-| Restart | Service process/systemd | Pod restart/eviction |
-| Tăng worker | ECS ASG/manual | Kubernetes replicas/HPA |
-| Rủi ro | Agent cấu hình lệch trên host | Pod churn/fencing/concurrency |
+| Lifecycle | Host/VM maintenance rolling restarts | Pod rescheduling, rollouts, HPA |
+| Identity | Instance RAM role / secure secret injection | Pod service account / RAM mechanism + Secrets |
+| Resource metrics | VM CPU/memory/load | Container cgroups + node load |
+| Restarts | Service process / systemd | Pod restarts / evictions |
+| Scaling | ECS Auto Scaling / manual | Kubernetes replicas / HPA |
+| Risks | Configuration drift across hosts | Pod churn, fencing, concurrency spikes |
 
-Với ACK, tài liệu client có option `spring.schedulerx2.enableCgroupMetrics` (default false) để dùng metrics cgroup; cấu hình và test theo runtime/agent release. Không mặc định host CPU phản ánh đúng container quota.
+On ACK, enable and test `spring.schedulerx2.enableCgroupMetrics` (default `false`) per agent release rather than assuming host VM CPU reflects container limits.
 
-## 22. Mạng, endpoint và kết nối an toàn
+## 22. Networking, Endpoints, and Secure Connectivity
 
-SchedulerX server và agent trao đổi qua **endpoint theo Region**; worker cũng cần truy cập downstream. Các lỗi thường khác nhau:
+SchedulerX servers and agents communicate over **Region-specific endpoints**, while workers also connect downstream. Failure symptoms point to different layers:
 
-| Kết nối | Kiểm tra | Triệu chứng |
+| Path | Verify | Symptom |
 | --- | --- | --- |
-| Worker → SchedulerX | Region endpoint, DNS, VPC/Internet capability, firewall/proxy | `no worker available` |
+| Worker → SchedulerX | Regional endpoint, DNS, VPC/Internet route, firewall/proxy | `no worker available` |
 | Worker → RDS | VPC/VSwitch, SG/whitelist, credentials, DB port | SQL connection timeout |
-| Worker → OSS | OSS endpoint/Region, RAM permissions, path/prefix | `AccessDenied`/timeout |
+| Worker → OSS | OSS endpoint/Region, RAM permissions, bucket/prefix | `AccessDenied`/timeout |
 | Worker → FC/EventBridge | API endpoint/identity policy, quotas | Invocation failures |
-| Worker → SLS/ARMS | Permissions/endpoint, agent sampling | Không có logs/traces |
+| Worker → SLS/ARMS | Permissions/endpoints, agent sampling | Missing logs/traces |
 
-Docs **Connect a Spring Boot application** nói agent phải kết nối **cùng Region** với SchedulerX; với môi trường ngoài Alibaba Cloud có cơ chế **Internet region/endpoint** được hỗ trợ và cần quyền truy cập Internet. Không tự mở public RDS hoặc inbound server agent port ra `0.0.0.0/0` chỉ để “test network”.
+**Connect a Spring Boot application** docs note agents must match the **same Region** as SchedulerX; off-cloud environments use supported **Internet region/endpoints** requiring outbound access. Never open public RDS access or bind `0.0.0.0/0` inbound to agent ports just to "test networking."
 
-### 22.1. Security group và NetworkPolicy
+### 22.1. Security Groups and NetworkPolicies
 
-- Chỉ cho worker egress tới endpoints/ports cần thiết.
-- RDS whitelist không mở toàn Internet; dùng private endpoint khi hỗ trợ.
-- NetworkPolicy cho ACK không vô tình chặn service discovery/heartbeats.
-- Nếu môi trường multi-VPC, đánh giá **CEN/PrivateLink/peering/VPN** và DNS routing, không giả định cùng tài khoản tự thông.
-- Nếu lỗi **DNS `DomainNotFoundException`**, kiểm resolver/endpoint/Region trước khi tăng retry.
+- Restrict worker egress strictly to required endpoints and ports.
+- Keep RDS whitelists private rather than open to the Internet; use private endpoints where supported.
+- Ensure ACK NetworkPolicies do not block service discovery or agent heartbeats.
+- Across multiple VPCs, configure **CEN, PrivateLink, peering, or VPN** and DNS routing explicitly rather than assuming same-account reachability.
+- On DNS **`DomainNotFoundException`**, check resolver, endpoint, and Region before raising retries.
 
-### 22.2. Worker address khi nhiều network interfaces
+### 22.2. Worker Address on Multi-NIC Hosts
 
-SDK option `spring.schedulerx2.host` cho phép chỉ định địa chỉ khi máy có nhiều NIC hoặc VPN; `port` có default random available port theo docs. Nếu service thấy worker registered nhưng dispatch timeout, kiểm agent advertise address/port, node/pod reachability và runtime firewall; không chọn IP public tùy tiện.
+SDK option `spring.schedulerx2.host` binds a chosen interface when hosts have multiple NICs or VPNs, while `port` defaults to a random open port per docs. If workers appear registered yet dispatch times out, inspect the advertised IP/port, Pod/node reachability, and host firewalls rather than guessing public IPs.
 
-## 23. IAM, appKey, secrets và phân quyền vận hành
+## 23. IAM, `appKey`, Secrets, and Operational Permissions
 
-**RAM** kiểm quyền quản lý tài nguyên SchedulerX/MSE; **appKey** cho agent kết nối application group; **database/OSS credentials** là quyền truy cập dữ liệu. Ba lớp này **khác nhau**:
+**RAM** governs SchedulerX/MSE cloud resource access; **`appKey`** authenticates agents into an application group; **database/OSS credentials** control data access. Keep all three **separate**:
 
-| Lớp | Thông tin nhạy cảm | Quyền tối thiểu |
+| Layer | Sensitive artifact | Least privilege |
 | --- | --- | --- |
-| RAM cloud control plane | STS token/role access | Tạo/sửa job hoặc xem instance theo owner |
-| SchedulerX application identity | `groupId` + `appKey` | Đăng ký worker đúng application/namespace |
-| RDS MySQL | DB account/STS mechanism nếu có | Đọc/ghi đúng bảng/rows nghiệp vụ |
-| OSS | RAM role, bucket/prefix policy | Chỉ ghi báo cáo prefix được duyệt |
-| EventBridge/FC | Invoke/publish permissions | Chỉ event bus/function được duyệt |
-| SLS/ARMS | Log access | Chỉ reader/owner được phân quyền |
+| RAM cloud control plane | STS token / role access | Create/edit jobs or view instances per owner |
+| SchedulerX app identity | `groupId` + `appKey` | Register workers strictly within assigned app/namespace |
+| RDS MySQL | DB account / STS if supported | Read/write only assigned business tables/rows |
+| OSS | RAM role, bucket/prefix policy | Write only approved report prefixes |
+| EventBridge/FC | Invoke/publish permissions | Target only approved event buses/functions |
+| SLS/ARMS | Log/trace access | View-only restricted to authorized owners/readers |
 
-### 23.1. Không đặt bí mật trong Job Parameters
+### 23.1. Never Put Secrets in Job Parameters
 
-`JobContext.getJobParameters()`/instance params có thể hiển thị trong Console/logs và bị nhiều nhân sự vận hành đọc. Không đưa `appKey`, `DB_PASSWORD`, Alibaba Cloud AccessKey, email danh sách khách hàng, webhook có token hoặc PII vào đó. Dùng **secret references** với runtime IAM/KMS integration phù hợp.
+`JobContext.getJobParameters()` and instance parameters surface in Consoles and logs readable by operators. Never pass `appKey`, `DB_PASSWORD`, Alibaba AccessKeys, customer email lists, webhook tokens, or PII inside parameters. Use **secret references** resolved at runtime via KMS/Secrets Manager.
 
-### 23.2. Separation of duties
+### 23.2. Separation of Duties
 
-Một mô hình mẫu:
+Reference model:
 
-- **Developer:** sửa `JavaProcessor` và chạy dev jobs.
-- **Release manager:** deploy image đã test sang ACK/ECS.
-- **Scheduler operator:** xem instances, lịch, alerts và được **Run Once/Rerun** trong phạm vi approved.
-- **Security/data owner:** duyệt jobs có data-sensitive effects, credential rotation và retention.
-- **FinOps:** xem mức task hosting/scheduling CUs mà không cần quyền xóa jobs.
+- **Developers:** edit `JavaProcessor` code and run dev jobs.
+- **Release managers:** deploy vetted images to ACK/ECS.
+- **Scheduler operators:** monitor instances, schedules, and alerts, running **Run Once / Rerun** within approved scope.
+- **Security/data owners:** approve data-sensitive jobs, secret rotations, and retention.
+- **FinOps:** inspect task hosting/scheduling CUs without job-deletion privileges.
 
-Hành động **Run Once** trên một job gửi thông báo hoặc ghi RDS cũng là **production mutation**. Không coi đây là nút vô hại; yêu cầu quyền và approval như một API write operation.
+Clicking **Run Once** on a job that sends alerts or updates RDS is a **production write action**—enforce approvals and permissions accordingly.
 
-### 23.3. Workflow params và injection
+### 23.3. Workflow Parameters and Injection Risks
 
-Một job `executeSql` nhận arbitrary SQL string từ `instanceParameters` rồi chạy trên RDS có thể trở thành endpoint phá hoại dữ liệu. Chỉ nhận **typed parameters** (businessDate, opaque range ID) qua validation/allowlist, không xây raw SQL từ untrusted strings. Dùng prepared statements, per-tenant authorization và audit.
+An `executeSql` job executing raw SQL strings passed in `instanceParameters` against RDS turns into a destructive injection vector. Accept only **strongly typed parameters** (like `businessDate` or opaque range IDs) checked against allowlists, using prepared statements, tenant authorization, and audit logs.
 
-## 24. Observability: logs, traces, stack và alerts
+## 24. Observability: Logs, Traces, Stacks, and Alerts
 
-SchedulerX có **Application Management, Task Management, Execution Records/History**, monitoring và alerts. Professional edition cung cấp khả năng history/log tracing sâu hơn; theo docs billing 2026, Basic có giới hạn **30 recent records** mỗi task, Professional cho thấy **300 recent records và archived records khoảng 60 ngày** khi tính năng được bật.
+SchedulerX provides **Application Management, Task Management, Execution Records/History**, monitoring, and alerts. Professional Edition extends history and tracing; 2026 billing docs note Basic caps **30 recent records** per task while Professional retains **300 recent records plus ~60 days archived records** when enabled.
 
-| Điều cần đo | Ví dụ | Mục tiêu |
+| Metric | Example | Goal |
 | --- | --- | --- |
-| Scheduled vs actual start | Dispatch lag | Phát hiện worker busy/clock |
-| Execution latency p95/p99 | 90% batch dưới 5 phút | Capacity baseline |
-| Success/failure/retry rate | Attempts per logical run | Alert/harden retry |
-| Missed/skipped runs | Concurrency=1 discard | Backfill missing business windows |
-| Active/connected workers | Expected replicas vs online | Không có worker |
-| Worker saturation | CPU/memory/disk/load, thread pools | Tránh OOM/throttling |
-| Subtask progress | Completed/failed chunks | Detect stragglers |
-| SLA completion | Báo cáo trước 08:00 | Business impact |
-| DB/OSS effects | Modified rows, unique conflicts, bytes | Data correctness |
-| Billing CUs | Hosting vs scheduling | Forecast cost |
+| Scheduled vs. actual start | Dispatch lag | Spot worker saturation or clock drift |
+| Execution latency p95/p99 | 90% batches < 5 min | Capacity baseline |
+| Success/failure/retry rates | Attempts per logical run | Alert and harden retry gates |
+| Missed/skipped runs | `Concurrency=1` discards | Trigger missing-window backfills |
+| Connected workers | Expected replicas vs. online | Catch offline worker groups |
+| Worker saturation | CPU/memory/disk/load, thread pools | Prevent OOMs and throttling |
+| Subtask progress | Completed/failed chunks | Identify stragglers |
+| SLA completion | Report ready before 08:00 | Protect business timelines |
+| DB/OSS side effects | Rows modified, unique conflicts, bytes | Verify data integrity |
+| Billing CUs | Hosting vs. scheduling | Forecast spend |
 
-### 24.1. Alerts và contact groups
+### 24.1. Alerts and Contact Groups
 
-Tài liệu MSE/SchedulerX cho phép cấu hình thông báo **task failure, timeout, no worker available**, success nếu muốn, qua **DingTalk, email**, Professional có thêm **SMS, phone, WeCom, Lark** tùy Region/edition. Dùng contact group có primary/secondary owner, không gửi lỗi production tới mailbox không ai đọc. **Success notification cho mọi job 5 giây** gây alert fatigue và cost.
+MSE/SchedulerX supports alerts for **task failure, timeout, no worker available**, and optionally success over **DingTalk and email**, adding **SMS, phone, WeCom, and Lark** on Professional depending on Region/edition. Route alerts to on-call contact groups with primary/secondary owners rather than unmonitored mailboxes. Avoid **success alerts on every 5-second job**, which cause alert fatigue and extra cost.
 
-### 24.2. SLS và distributed tracing
+### 24.2. SLS and Distributed Tracing
 
-Với edition/tích hợp hỗ trợ, bật **Simple Log Service** cho task logs, dùng **Managed Service for OpenTelemetry/ARMS** để liên kết job → Spring service → RDS/OSS/FC. Ghi structured fields:
+Where supported by edition and integrations, enable **Simple Log Service** for task logs and **Managed Service for OpenTelemetry / ARMS** to trace job → Spring service → RDS/OSS/FC. Log structured context:
 
 ~~~json
 {
@@ -976,54 +976,54 @@ Với edition/tích hợp hỗ trợ, bật **Simple Log Service** cho task logs
 }
 ~~~
 
-JSON là **mẫu log giả**, không phải response của SDK. Dùng trace correlation nhưng không đặt số điện thoại, token, AppKey, SQL chứa PII hay signed OSS URLs vào logs. Log retention và phí SLS/ARMS theo policy/edition.
+This JSON is a **synthetic log template**, not an SDK response object. Propagate trace context without printing phone numbers, tokens, `appKey`, PII-laden SQL, or signed OSS URLs. Tune log retention and SLS/ARMS spend per policy and edition.
 
-### 24.3. Job Success nhưng dữ liệu sai
+### 24.3. Job `Success` Despite Corrupt Output Data
 
-Nếu job `generate_daily_sales` trả `new ProcessResult(true)` sau khi xuất file OSS, chưa chắc file có **đúng ngày, đủ rows, không trùng và tổng tiền khớp RDS**. Kết hợp quality checks trong job hoặc workflow node riêng. Khi quality fail phải trả failure/alert và **không publish** báo cáo sai.
+Returning `new ProcessResult(true)` after `generate_daily_sales` uploads a file to OSS never guarantees the file has the **right date, complete rows, zero duplicates, and totals matching RDS**. Build data quality gates inside the job or as a downstream DAG node—fail loudly and **block publishing** if quality checks fail.
 
-## 25. Troubleshooting: từ “No worker available” đến failed subtasks
+## 25. Troubleshooting: From "No Worker Available" to Failed Subtasks
 
-| Triệu chứng | Nguyên nhân hay gặp | Kiểm tra |
+| Symptom | Common cause | First check |
 | --- | --- | --- |
-| `no worker available` | Không có worker connected, sai groupId/namespace/Region | Application Management/instance list |
-| `DomainNotFoundException` | DNS/endpoint sai hoặc bị firewall | Region endpoint, DNS, proxy |
-| `can not find namespaceId` | Namespace ID sai | Access Configuration |
-| `ClassNotFoundException` | Processor FQCN sai hoặc JAR chưa deploy | Classpath/Image version |
-| Spring bean not found | Thiếu `@Component`, AOP proxy, devtools, classloader | Spring context/agent version |
-| Local Spring timer vẫn chạy | `SchedulingConfigurer` custom override scheduler hoặc takeover chưa bật | Scheduler registration |
-| Job không chạy đúng cron | Timezone, calendar, disabled, no worker, busy | Validate Cron, instance history |
-| Worker "busy" | CPU/memory/disk/load threshold | Worker metrics, pod limits |
-| `used space beyond 90%` | Worker filesystem full | ECS/Pod disk resources |
-| `submit jobInstanceId to worker timeout` | Worker disconnect, deployment churn | Connectivity/agent logs, version |
-| `don't update progress more than 60s` | Worker chết hoặc heartbeat không còn | Pod restarts/CPU starvation/network |
-| Dữ liệu trùng | Retry/failover hoặc Broadcast sai mode | Business ledger, conditional writes |
-| Missing records sau schedule | Concurrency=1 discard hoặc shard mapping | Expected windows/chunk manifest |
-| MapReduce OOM | Master cache quá nhiều results/subtasks | Reduce payload/concurrency |
-| Job timeout nhưng DB còn ghi | Cancellation không kiểm và timeout I/O dài | Trace/transaction/locks |
-| Logs không có | SLS integration/edition/index/log config | Logstore/permissions |
-| Chi phí tăng | Nhiều workers + non-standalone jobs, second_delay | Hosting/scheduling CU breakdown |
+| `no worker available` | Zero connected workers, wrong `groupId`/namespace/Region | Application Management / instance list |
+| `DomainNotFoundException` | Wrong DNS/endpoint or blocked firewall | Regional endpoint, DNS, proxy |
+| `can not find namespaceId` | Wrong Namespace ID | Access Configuration |
+| `ClassNotFoundException` | Wrong processor FQCN or undeployed JAR | Classpath / container image version |
+| Spring bean not found | Missing `@Component`, AOP proxy, devtools, classloader | Spring context and agent version |
+| Local Spring timer still fires | Custom `SchedulingConfigurer` override or missing takeover flag | Scheduler registration |
+| Job misses cron schedule | Timezone, calendar, disabled job, zero workers, busy host | Validate Cron, instance history |
+| Worker flagged "busy" | CPU/memory/disk/load threshold exceeded | Worker metrics, Pod resource limits |
+| `used space beyond 90%` | Worker filesystem full | ECS/Pod disk headroom |
+| `submit jobInstanceId to worker timeout` | Worker disconnected or rollout churn | Connectivity, agent logs, version |
+| `don't update progress more than 60s` | Worker crashed or lost heartbeats | Pod restarts, CPU starvation, network |
+| Duplicate records written | Retries/failover or mistaken Broadcast mode | Business ledger, conditional writes |
+| Missing records after schedule | `Concurrency=1` discard or sharding bug | Expected windows / chunk manifest |
+| MapReduce OOM | Master caching oversized results/subtasks | Trim payloads and parallelism |
+| Job times out yet DB keeps mutating | Missing cancellation checks + long I/O timeouts | Trace, DB transactions, locks |
+| Missing logs | Unconfigured SLS integration/edition/index | Logstore and RAM permissions |
+| Unexpected cost increase | Many workers + non-standalone jobs, `second_delay` | Hosting vs. scheduling CU breakdown |
 
-### 25.1. Chẩn đoán theo thứ tự
+### 25.1. Ordered Diagnostic Procedure
 
-1. Chốt **Region/namespace/groupId/job ID/instance ID**, business date, UTC timestamp và owner.
-2. Kiểm app có **connected workers > 0**, đúng image/agent version.
-3. Kiểm **cron/timezone/calendar**, time type, enabled status, workflow Publish và instance concurrency.
-4. Mở **execution history**, quan sát state/attempt/retry/subtasks, phân biệt schedule skipped với failed.
-5. Mở **processor logs/stack traces/SLS** nếu edition hỗ trợ; xác định error code và exact range/partition.
-6. Kiểm **network/permissions** riêng cho SchedulerX endpoint vs RDS/OSS/FC.
-7. Xem **business ledger/outbox/checkpoint**: phần nào đã commit, phần nào còn thiếu?
-8. Quyết định retry **phạm vi nhỏ nhất**, không chạy lại cả triệu records nếu một shard lỗi.
-9. Test rerun/backfill idempotent, verify output counts, quality, event dedup.
-10. Báo cáo root cause, data impact, recovery, prevention và chi phí.
+1. Lock down **Region, namespace, `groupId`, job ID, instance ID**, business date, UTC time, and owner.
+2. Confirm **connected workers > 0** with expected image and agent versions.
+3. Verify **cron/timezone/calendar**, time type, enabled flag, workflow Publish state, and concurrency setting.
+4. Open **execution history** to see attempts/retries/subtasks, separating skipped schedules from failed runs.
+5. Inspect **processor logs, stack traces, and SLS** (where supported) to isolate exact error codes and failing partitions.
+6. Check **network and permissions** separately for SchedulerX endpoints vs. RDS/OSS/FC.
+7. Audit **business ledgers, outboxes, and checkpoints** to see what committed vs. remained pending.
+8. Retry at the **narrowest safe scope**, avoiding re-scanning millions of rows for one bad shard.
+9. Validate idempotent reruns/backfills, row counts, quality gates, and event deduplication.
+10. Document root cause, data impact, recovery steps, preventive fixes, and cost delta.
 
-### 25.2. Đừng chữa lỗi bằng mở quyền hoặc tăng retries vô hạn
+### 25.2. Never "Fix" Errors by Opening Wide Permissions or Infinite Retries
 
-`AccessDenied` không phải lỗi transient; cấp quyền **đúng RDS table/OSS prefix**, không mở `AdministratorAccess`. Khi worker busy, **giảm batch size/concurrency** có thể an toàn hơn thêm workers vì RDS/OSS limits. Tắt alerts sẽ che downtime chứ không cải thiện hệ thống.
+`AccessDenied` is never transient—grant least-privilege permissions on the **specific RDS table or OSS prefix**, never `AdministratorAccess`. When workers report busy, **lowering batch size and concurrency** is often safer than adding workers because RDS/OSS bottlenecks remain. Disabling alerts hides outages without fixing them.
 
-## 26. Hiệu năng và capacity: worker count không bằng database capacity
+## 26. Performance and Capacity: Worker Count Does Not Equal Database Capacity
 
-**SchedulerX điều phối song song** nhưng backend vẫn có CPU, memory, network, IOPS và connection constraints. Nếu 8 Pods mỗi Pod có 10 concurrent subtasks, về lý thuyết cùng lúc có **80 subtasks** gọi RDS, chưa tính web traffic và service dependencies.
+**SchedulerX dispatches work in parallel**, yet backends enforce CPU, memory, network, IOPS, and connection limits. With 8 Pods running 10 concurrent subtasks each, **80 subtasks** hit RDS simultaneously alongside web traffic and microservice calls.
 
 \[
 \text{Peak RDS calls}\ \approx
@@ -1031,42 +1031,42 @@ Nếu job `generate_daily_sales` trả `new ProcessResult(true)` sau khi xuất 
 \text{DB calls in-flight per subtask}.
 \]
 
-| Workload | Bottleneck | Chiến lược |
+| Workload | Bottleneck | Mitigation strategy |
 | --- | --- | --- |
-| RDS UPDATE nhiều row nhỏ | Lock contention, connection pool | Batch hợp lý, conditional updates, concurrency cap |
-| Scan 2 triệu orders | Full table scan/offset pagination | Index, keyset range, partition pruning |
-| Generate OSS reports | Memory heap, object size, request rate | Stream, multipart uploads, bounded memory |
-| Call FC/API đối tác | Rate limits, cold start, external 503 | Token bucket, bounded retry, request IDs |
-| MapReduce 100.000 subtasks | Master heap/dispatch overhead | Gộp chunks, pull mode nếu hỗ trợ |
-| Broadcast cache refresh | Mọi worker tải cùng data về | Jitter, cache version, total egress budget |
-| 1-second scheduling | High-frequency dispatch/worker load | Second-delay mode, data-flow architecture |
+| Many small RDS UPDATEs | Lock contention, connection pool saturation | Right-sized batches, conditional updates, concurrency cap |
+| Scanning 2M orders | Full table scans / offset pagination | Indexes, keyset ranges, partition pruning |
+| Generating OSS reports | Heap pressure, object size, request rate | Streaming, multipart uploads, bounded memory |
+| Calling FC / partner APIs | Rate limits, cold starts, upstream 503s | Token buckets, bounded retries, request IDs |
+| MapReduce with 100,000 subtasks | Master heap / dispatch overhead | Consolidate chunks, pull mode if supported |
+| Broadcast cache refreshes | All workers pulling identical payloads at once | Stagger with jitter, versioned cache, egress budgets |
+| 1-second scheduling | High dispatch frequency / worker load | Use `second_delay` or move to event-driven flows |
 
-### 26.1. Phân phối đồng đều không đủ
+### 26.1. Uniform Worker Spread Is Not Enough
 
-Một shard chứa 90% đơn hàng, ba shards còn lại chỉ 10% thì mọi worker đều có việc nhưng **critical path** vẫn nằm ở shard lớn. Dùng **data skew metrics**, chia theo range sizes/dynamic MapReduce và chọn least-load strategy theo SDK hỗ trợ; không chỉ tăng replicas.
+If one shard holds 90% of orders while three hold 10%, every worker looks active yet the **critical path** stalls on that giant shard. Track **data skew metrics**, split by key ranges or dynamic MapReduce, and use least-load strategies where supported instead of blindly adding replicas.
 
 ### 26.2. Backpressure
 
-Nếu RDS báo `Too many connections` hoặc p95 tăng, **giảm per-worker concurrency**, giới hạn batch size, trì hoãn noncritical jobs, đánh giá read replicas/indexes. SchedulerX làm nhanh **dispatch** không đồng nghĩa giúp RDS làm nhanh transaction. Monitor `lock wait` và số open connections.
+If RDS throws `Too many connections` or p95 climbs, **lower per-worker concurrency**, shrink batch sizes, defer non-critical jobs, and add indexes or read replicas. Faster **dispatch** from SchedulerX never accelerates slow RDS transactions. Monitor `lock wait` and open connections.
 
-### 26.3. Worker busy thresholds
+### 26.3. Worker Busy Thresholds
 
-MSE SchedulerX application config có thresholds cho **CPU load, memory usage, disk usage** và `Trigger Busy Machine`/global count/auto scale options. Nếu worker bị coi là busy, SchedulerX có thể giảm dispatch/ghi lỗi availability; **không tắt busy protections** chỉ để chạy job đúng giờ mà không hiểu memory/headroom.
+MSE SchedulerX application settings expose **CPU load, memory usage, disk usage**, `Trigger Busy Machine`, and global/auto-scale thresholds. When a worker enters busy state, SchedulerX throttles dispatch or flags availability errors; **never disable busy protections** merely to force on-time starts without sizing memory and headroom.
 
-## 27. FinOps: Task Hosting CUs và Task Scheduling CUs
+## 27. FinOps: Task Hosting CUs and Task Scheduling CUs
 
-Theo **SchedulerX Billing overview** cập nhật 26/08/2026, dịch vụ có hai editions:
+Per **SchedulerX Billing overview** (updated August 26, 2026), two editions exist:
 
-| Edition | Billable | Các điểm khác |
+| Edition | Billable metric | Key differences |
 | --- | --- | --- |
-| **Basic** | **Task hosting CU** | Cơ bản, giới hạn history/visualization/alert |
-| **Professional** | **Task hosting CU + task scheduling CU** | Nhiều khả năng logs/traces/workflow instance graph và alerts nâng cao |
+| **Basic** | **Task hosting CU** | Core features; narrower history, visualization, and alert options |
+| **Professional** | **Task hosting CU + task scheduling CU** | Expanded logs/traces, workflow graphs, and rich alerting |
 
-Tài liệu có ghi daily free quotas (ví dụ **5 hosting CUs và 30 scheduling CUs/ngày** tại thời điểm tài liệu), nhưng **giá/tier/Region và điều kiện** phải kiểm Billing Console thực tế; không hardcode giá tiền trên từng CU.
+Documentation notes daily free tiers (such as **5 hosting CUs and 30 scheduling CUs/day** at publication), though exact **pricing, tiers, Regions, and terms** must be verified in your Billing Console—never hardcode per-CU prices.
 
-### 27.1. Hosting CU
+### 27.1. Hosting CUs
 
-Theo công thức tài liệu, cho **một application**:
+Per documented formula for **one application**:
 
 \[
 \text{Hosting CUs}=
@@ -1074,41 +1074,41 @@ Theo công thức tài liệu, cho **một application**:
 \text{Enabled Non-standalone Jobs}\times\text{Connected Workers}.
 \]
 
-Ví dụ có **3 workers**, **5 Standalone jobs**, **3 Sharded jobs** và **2 second-delay non-standalone jobs**:
+Example with **3 workers**, **5 Standalone jobs**, **3 Sharded jobs**, and **2 non-standalone `second_delay` jobs**:
 
 \[
-5+(3+2)\times3=20\ \text{Hosting CUs/ngày (ước lượng)}.
+5+(3+2)\times3=20\ \text{Hosting CUs/day (estimated)}.
 \]
 
-Tài liệu nêu cách tính dựa trên **số tasks enabled đồng thời cao nhất trong ngày**, không chỉ tổng số job definitions từng được tạo. Tắt job không còn dùng và cân nhắc riêng ứng dụng worker/test groups có thể giảm hosting CUs.
+Billing bases this on the **daily peak count of concurrently enabled tasks**, not total historical definitions. Disabling unused jobs and trimming idle test groups directly lowers hosting CUs.
 
-### 27.2. Scheduling CU
+### 27.2. Scheduling CUs
 
-Theo bảng ví dụ docs:
+Following the docs' example calculation:
 
-- 5 Standalone jobs chạy **mỗi ngày một lần** → \(5\times1=5\) CUs/day.
-- 3 Sharded jobs chạy **mỗi giờ**, mỗi lần schedule 3 workers → \(3\times24\times3=216\) CUs/day.
-- 2 `second_delay` jobs chạy **mỗi 10 giây** → mỗi job được tính **1 scheduling CU/phút**, nên \(2\times1{,}440=2{,}880\) CUs/day.
-- Tổng **ước lượng** \(5+216+2{,}880=3{,}101\) Scheduling CUs/day.
+- 5 Standalone jobs running **once daily** → \(5\times1=5\) CUs/day.
+- 3 Sharded jobs running **hourly** across 3 workers per dispatch → \(3\times24\times3=216\) CUs/day.
+- 2 `second_delay` jobs running **every 10 seconds** → billed **1 scheduling CU/minute per job**, yielding \(2\times1{,}440=2{,}880\) CUs/day.
+- Estimated total: \(5+216+2{,}880=3{,}101\) Scheduling CUs/day.
 
-**Giả định ở phép tính:** chính sách tính của edition/Region đúng như docs 2026, các jobs enabled đủ 24 giờ và số workers được scheduler phân bố như ví dụ. `second_delay` có billing khác khi so `cron/fixed_rate`; không nội suy rằng 10 giây nghĩa 6 CUs/phút theo mô hình second-delay.
+**Calculation assumptions:** Regional/edition billing rules match 2026 docs, jobs remain enabled 24 hours, and workers receive dispatches as illustrated. `second_delay` bills differently from `cron`/`fixed_rate`; do not assume every 10-second tick costs 6 CUs/minute under the documented `second_delay` rule.
 
-### 27.3. Tối ưu ngân sách
+### 27.3. Optimizing Budget
 
-- Nếu chỉ có 3 jobs daily, có thể Basic đủ; xem requirements logs/traces/alert và OpenAPI trước khi chọn.
-- Một ứng dụng có 20 workers và 100 non-standalone jobs có thể có **hosting CU lớn**, dù ít job thực chạy.
-- Chọn Standalone cho tác vụ singleton không chỉ đúng nghĩa nghiệp vụ mà còn ảnh hưởng phí.
-- Chuyển job second-delay liên tục sang event-driven message consumer nếu bản chất là chờ sự kiện.
-- Chỉ giữ active workers cần thiết; bớt long-idle/stale connected workers và orphan application groups.
-- Giảm retries vô ích, tránh quá nhiều subtasks/map payload, tính cả ECS/ACK/RDS/OSS/SLS.
+- With only 3 daily jobs, Basic may suffice—verify log/trace/alert/OpenAPI needs first.
+- An app with 20 workers and 100 enabled non-standalone jobs incurs **high hosting CUs** even with infrequent triggers.
+- Choosing Standalone for singleton tasks preserves correctness while curbing hosting CUs.
+- Migrate tight `second_delay` polling loops to event-driven message consumers whenever work reacts to events.
+- Keep only necessary active workers; shut down stale sandbox workers and orphan application groups.
+- Eliminate wasteful retries, bloated subtask counts, and oversized map payloads; include ECS/ACK, RDS, OSS, and SLS costs in TCO.
 
-**FinOps không được đánh đổi độ chính xác và khả năng phục hồi:** giảm concurrency quá thấp làm trễ SLA; tắt alert/log làm khó điều tra sự cố; xóa history trái nghĩa vụ audit.
+**Never trade correctness or resilience for FinOps:** throttling concurrency below SLAs misses deadlines, muting alerts blinds incident response, and purging audit logs breaks compliance.
 
-## 28. Release management, compatibility và ownership
+## 28. Release Management, Compatibility, and Ownership
 
-Khi code job được đóng trong Spring Boot image, sửa một `JavaProcessor` thường đòi **build/deploy ứng dụng**, khác việc đổi lịch trên Console. SchedulerX cũng có mô hình **upload JAR + hot reload processor** theo tài liệu, nhưng cần đánh giá rủi ro classloader, dependency isolation và supply-chain security trước khi dùng production.
+When jobs live inside Spring Boot images, changing a `JavaProcessor` typically requires **rebuilding and redeploying the app**, unlike editing schedules in the Console. While SchedulerX documents **JAR upload + processor hot reload**, weigh classloader isolation, dependency conflicts, and supply-chain security carefully before using hot reload in production.
 
-### 28.1. Release pipeline
+### 28.1. Release Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -1122,50 +1122,50 @@ flowchart LR
   PROD --> OBS["Monitor SLO, data correctness, rollback"]
 ~~~
 
-### 28.2. Config change risk
+### 28.2. Configuration Change Risks
 
-| Change | Có thể gây gì? | Check |
+| Change | Potential failure | Verification |
 | --- | --- | --- |
-| Đổi class processor path | ClassNotFound | Image version + job definition |
-| Đổi Cron/timezone | Mất/nhân đôi một kỳ | Preview next triggers |
-| Standalone → Broadcast | Chạy N lần thay một lần | Side effects + workload plan |
-| Tăng shard count | Partition mapping đổi | Checkpoint/version migration |
-| Tăng task concurrency | RDS/OSS quá tải | Load test |
-| Bật retry/failover | Duplicate side effects | Idempotency test |
-| Tắt job | Không có báo cáo/nhắc thanh toán | Owner/deadline review |
-| Đổi appKey/groupId | Worker offline | Rotation + dual-connect plan nếu hỗ trợ |
-| Đổi Logback/agent SDK | Logging conflict/bean resolution | Staging startup test |
+| Editing processor class path | `ClassNotFound` | Match image version and job definition |
+| Changing Cron/timezone | Skipped or doubled business window | Preview upcoming triggers |
+| Switching Standalone → Broadcast | Executes N times instead of once | Audit side effects and workload plan |
+| Increasing shard count | Remaps partitions mid-run | Checkpoint/version migration |
+| Raising task concurrency | Overloads RDS/OSS | Load test first |
+| Enabling retries/failover | Duplicate side effects | Idempotency test |
+| Disabling a job | Missing reports or payment reminders | Owner/deadline sign-off |
+| Rotating `appKey`/`groupId` | Workers go offline | Coordinated rotation / dual-connect plan if supported |
+| Updating Logback/agent SDK | Logging conflict or broken bean resolution | Staging startup test |
 
-### 28.3. API Trigger từ chương trình ngoài
+### 28.3. External API Triggers
 
-Nếu job được kích hoạt bằng API (thay vì Cron), phải kiểm SDK/OpenAPI auth/quotas và lưu `triggerRequestId`, dynamic parameters, owner, ticket. Mọi API trigger cho `expire-orders` là **hành động có side effects**, không cho public endpoint không auth gọi trực tiếp chỉ vì “job đã có retry”.
+If jobs fire via API rather than Cron, enforce SDK/OpenAPI auth and quotas while logging `triggerRequestId`, dynamic params, owner, and change ticket. API triggers for `expire-orders` carry **real mutations**—never expose unauthenticated endpoints simply because "the job is retry-safe."
 
-### 28.4. Tách job code version và schedule version
+### 28.4. Tracking Code Versions Separately from Schedule Versions
 
-Job definition có `cron=02:00`, processor code version `1.3.4`; deploy code mới nhưng Console schedule vẫn giữ. Ngược lại đổi cron có hiệu lực mà không đổi image. Trong audit phải lưu **hai nguồn thay đổi**, liên kết code hash, job ID, groupId, config revision, owner và rollout time.
+A job definition may hold `cron=02:00` while processor code ships as `1.3.4`; code deploys don't edit Console schedules, and Console schedule edits don't rebuild images. Audit trails must link **both change sources**: code commit/image digest, job ID, `groupId`, config revision, owner, and rollout timestamp.
 
-## 29. Case study: báo cáo doanh thu và đơn hàng quá hạn
+## 29. Case Study: Revenue Reporting and Expired Orders
 
-**Bối cảnh giả định:** một cửa hàng có 2 triệu đơn hàng trong RDS, Spring Boot service trên ACK 6 Pods, OSS lưu báo cáo, Nacos quản lý service discovery, EventBridge phát sự kiện nghiệp vụ. Doanh nghiệp cần:
+**Hypothetical scenario:** an online store holds 2 million orders in RDS, runs Spring Boot across 6 ACK Pods, stores reports in OSS, uses Nacos for discovery, and emits business events via EventBridge. Requirements:
 
-- Đơn `PENDING` quá hạn được đổi thành `EXPIRED` mỗi 10 phút.
-- Báo cáo doanh thu T+1 sẵn trước **08:00**.
-- Không gửi cùng thông báo hai lần khi worker chết.
-- Khi 3 Pods được scale lên 6 Pods, không được quét lại toàn bảng.
+- Expire overdue `PENDING` orders to `EXPIRED` every 10 minutes.
+- Have T+1 revenue reports ready before **08:00**.
+- Never send duplicate notifications if a worker crashes.
+- Scaling 3 Pods → 6 Pods must not re-scan the entire table per Pod.
 
-### 29.1. Phân chia các jobs
+### 29.1. Job Breakdown
 
-| Job | Mode | Lịch | Output |
+| Job | Mode | Schedule | Output |
 | --- | --- | --- | --- |
-| `expire-pending-orders` | Sharded (4/8 chunks theo test) | Mỗi 10 phút | RDS conditional updates + outbox |
-| `publish-expired-events` | Standalone hoặc sharded theo stable outbox ranges | Liên tục theo nhịp phù hợp | EventBridge/MNS |
-| `aggregate-sales-daily` | MapReduce/Standalone theo size | 02:00 T+1 | Daily aggregates |
-| `validate-sales` | Standalone | Workflow-only | Data quality signal |
-| `export-sales-to-oss` | Standalone | Workflow-only | OSS report object/manifest |
-| `notify-dashboard` | Standalone | Workflow-only | Internal notification |
-| `refresh-local-config` | Broadcast | Khi cần cấu hình mới | Local caches trên mọi Pod |
+| `expire-pending-orders` | Sharded (4/8 chunks per load test) | Every 10 minutes | Conditional RDS updates + outbox |
+| `publish-expired-events` | Standalone or sharded by stable outbox range | Suitable steady cadence | EventBridge/MNS |
+| `aggregate-sales-daily` | MapReduce/Standalone per volume | 02:00 T+1 | Daily aggregates |
+| `validate-sales` | Standalone | Workflow-only | Data quality gate signal |
+| `export-sales-to-oss` | Standalone | Workflow-only | OSS report object + manifest |
+| `notify-dashboard` | Standalone | Workflow-only | Internal dashboard alert |
+| `refresh-local-config` | Broadcast | As needed for config rollout | Local Pod caches updated |
 
-### 29.2. DAG báo cáo
+### 29.2. Reporting DAG
 
 ~~~mermaid
 flowchart TD
@@ -1178,95 +1178,95 @@ flowchart TD
   PUB --> NOTIFY["Notify dashboard before 08:00"]
 ~~~
 
-### 29.3. Định nghĩa đúng đắn của “xong”
+### 29.3. Defining "Done" Rigorously
 
-Một ngày `2026-11-28` chỉ được báo cáo hoàn tất khi:
+Business day `2026-11-28` completes only when:
 
-1. Sources đã đạt watermark/cutoff được duyệt.
-2. Data window **T-1** không lệch timezone.
-3. Không có duplicate order IDs/negative amounts sai nghiệp vụ.
-4. Tổng doanh thu khớp báo cáo đối soát theo tolerance.
-5. OSS report được ghi vào **versioned object key/staging prefix**, checksum/manifest xác nhận.
-6. Publish pointer chỉ đổi sau **quality pass**; khi fail có thể tiếp tục phục vụ bản trước nhưng gắn nhãn stale.
-7. Logs ghi `jobInstanceId`, `businessDate`, report version, owner và elapsed time.
-8. Recovery không gửi nhiều email/events hoặc chạy lại invoice logic ngoài scope.
+1. Upstream sources cleared approved watermarks and cutoffs.
+2. **T-1** window reflects zero timezone skew.
+3. Zero duplicate order IDs or invalid negative amounts appear.
+4. Revenue totals reconcile within tolerance.
+5. OSS output lands under a **versioned key/staging prefix** with verified checksum/manifest.
+6. The publish pointer advances only after **quality checks pass**; failures keep serving the prior version marked stale.
+7. Logs record `jobInstanceId`, `businessDate`, report version, owner, and elapsed time.
+8. Recovery skips duplicate emails/events and out-of-scope invoicing.
 
-### 29.4. Khi worker chết lúc 60% dữ liệu
+### 29.4. Worker Crash at 60% Progress
 
-Workflow đánh dấu lỗi hoặc retry; `expire-pending-orders` có checkpoint theo chunk, conditional writes ngăn expired order xử lý lại; outbox event IDs unique ngăn phát sinh event mới từ transition đã commit. Các chunks còn thiếu được tiếp tục sau failover, rồi **reconcile counts**. Không xóa RDS transaction log hay clear job history để ép chuyển trạng thái xanh.
+The workflow flags failure or retries; `expire-pending-orders` resumes from per-chunk checkpoints, conditional updates skip already-expired rows, and unique outbox `event_id`s block duplicate emits from committed transitions. Remaining chunks finish post-failover, followed by **count reconciliation**. Never truncate RDS logs or purge job history just to turn Console indicators green.
 
-### 29.5. Khi tổng báo cáo đúng nhưng publish thất bại
+### 29.5. Valid Report Calculated, Yet Publishing Fails
 
-Không chạy lại toàn bộ `aggregate-sales-daily` vô điều kiện. Nếu stages đã xuất `report/20261128/version-17.csv` và quality pass, chỉ retry **publish pointer/notify** theo idempotency key. SchedulerX workflow **Rerun node only** hoặc node + downstream theo scope phù hợp; đọc trạng thái bên ngoài để tránh gửi notification hai lần.
+Do not re-run the entire `aggregate-sales-daily` pipeline blindly. If earlier stages already persisted `report/20261128/version-17.csv` and passed validation, retry only the **publish pointer and notification** steps under idempotency keys. Use SchedulerX **Rerun node only** or node + downstream as scoped, reading external state so duplicate notifications never fire.
 
-## 30. Lab 1: chọn execution mode mà không cần tài khoản cloud
+## 30. Lab 1: Choosing Execution Modes Without a Cloud Account
 
-**Mục tiêu:** nhận diện chính xác công việc phải chạy một lần toàn cụm và công việc phải chạy trên từng worker.
+**Goal:** Distinguish cluster-singleton tasks from per-worker or partitioned tasks.
 
-### 30.1. Đề bài
+### 30.1. Exercise
 
-Giả sử ứng dụng có ba replicas:
+Assume an application runs three replicas:
 
-| Job | Business intent | Mode khuyến nghị | Số worker chạy trong một trigger |
+| Job | Business intent | Recommended mode | Workers executing per trigger |
 | --- | --- | --- | --- |
-| Dọn local in-memory cache | Mỗi replica phải làm mới | **Broadcast** | 3 |
-| Tổng kết doanh thu của ngày D | Một báo cáo logic | **Standalone** hoặc phân phối có kiểm soát | 1 logical instance |
-| Đánh dấu 2 triệu orders quá hạn | Chia theo partition | **Sharded** | Tùy shards/workers |
-| Xử lý 60 files OSS độc lập | Dispatch nhiều chunks | **Map/MapReduce** | Nhiều subtasks |
-| Một script thao tác DB migration | Có risk cao, phải approval | **Standalone** với ledger và change window | Một logical instance (vẫn retryable) |
+| Clear local in-memory cache | Refresh every Pod's memory | **Broadcast** | 3 |
+| Aggregate revenue for day D | Single logical report | **Standalone** or controlled distributed run | 1 logical instance |
+| Expire 2 million overdue orders | Partitioned workload | **Sharded** | Depends on shards/workers |
+| Process 60 independent OSS files | Dispatch independent chunks | **Map/MapReduce** | Multiple subtasks |
+| High-risk DB migration script | Requires approval & audit | **Standalone** with ledger + change window | 1 logical instance (still retryable) |
 
-### 30.2. Các câu hỏi
+### 30.2. Questions
 
-1. Nếu dùng Broadcast cho `generate-invoice`, có mấy invoice attempts trên ba workers?
-2. Nếu dùng Standalone nhưng worker chết sau commit, kết quả có thể lặp không?
-3. Nếu tăng số workers từ 3 lên 6, **mode nào** tự tăng số lần thực thi mỗi trigger?
-4. Nếu quét 10 triệu rows nhưng RAM worker giới hạn, nên chia theo chunks hay một long-running task?
-5. Với `@Scheduled` auto-sync mặc định Broadcast, thao tác cấu hình nào là bắt buộc trước khi xử lý thanh toán?
+1. Using Broadcast for `generate-invoice` across 3 workers yields how many invoice attempts?
+2. Under Standalone, if a worker dies after committing, can business effects repeat?
+3. Scaling 3 → 6 workers automatically increases executions per trigger in **which mode**?
+4. When scanning 10M rows with tight worker RAM, should you split chunks or run one huge task?
+5. Since auto-synced `@Scheduled` defaults to Broadcast, which configuration change is mandatory before running payments?
 
-**Đáp án trọng tâm:** Standalone là **một executor được chọn**, không phải chứng nhận exactly-once; Broadcast chủ đích chạy trên **tất cả workers**, còn distributed processing phải có **data partitioning** chứ không đơn giản lặp nguyên job N lần.
+**Core answers:** Standalone picks **one executor**, not an exactly-once guarantee; Broadcast intentionally hits **all workers**; distributed jobs need **data partitioning** rather than repeating whole jobs N times.
 
-## 31. Lab 2: kết nối Spring Boot Worker vào SchedulerX
+## 31. Lab 2: Connecting a Spring Boot Worker to SchedulerX
 
-**Điều kiện:** tài khoản **sandbox** đã được chủ tài khoản cấp quyền, Region được hỗ trợ, có budget, ứng dụng Spring Boot 2.x/3.x dùng Java và mạng tới endpoint. Có thể học theo bảng cấu hình mà **không thực hiện cloud provisioning** nếu chưa có quyền.
+**Prerequisites:** owner-approved **sandbox** account, supported Region, budget, Spring Boot 2.x/3.x Java app, and endpoint connectivity. Without provisioning access, study the configuration checklist **as a tabletop exercise**.
 
-### 31.1. Chuẩn bị
+### 31.1. Preparation
 
-1. Tạo/được cấp một SchedulerX **namespace** dành riêng lab.
-2. Trong **Application Management**, tạo application `retail-lab-worker`, ghi lại **groupId/application ID**.
-3. Lấy `endpoint`, `namespace ID`, `groupId` và `appKey` ở **Access Configuration**.
-4. Thêm `schedulerx2-spring-boot-starter` đã chọn version tương thích theo **Agent Release Notes**; nếu dùng Logback, áp exclusions như mục 7.
-5. Tiêm credentials qua environment vars, **không ghi secret vào ticket/git/screenshot**.
-6. Tạo `DailySalesCheckJob extends JavaProcessor` như mục 8, trả `new ProcessResult(true)`.
-7. Deploy ứng dụng vào ACK/ECS sandbox; kiểm startup logs không có `namespaceId`/endpoint/auth error.
+1. Create or obtain a dedicated lab SchedulerX **namespace**.
+2. In **Application Management**, create `retail-lab-worker` and note its **`groupId`/application ID**.
+3. Copy `endpoint`, `namespace ID`, `groupId`, and `appKey` from **Access Configuration**.
+4. Add a release-note-verified `schedulerx2-spring-boot-starter` version; exclude Log4j if using Logback (Section 7).
+5. Inject credentials via environment variables; **never paste secrets into tickets, Git, or screenshots**.
+6. Implement `DailySalesCheckJob extends JavaProcessor` (Section 8) returning `new ProcessResult(true)`.
+7. Deploy to ACK/ECS sandbox and confirm startup logs show zero `namespaceId`, endpoint, or auth errors.
 
-### 31.2. Đăng ký và chạy job
+### 31.2. Register and Execute
 
-1. Kiểm SchedulerX **Application Management → Workers/Instances** có ít nhất một worker healthy.
-2. Tạo **Java Task** `daily-sales-check-lab`; processor FQCN đúng package.
-3. Chọn **Standalone**, `Time Type=cron`, cron một thời điểm phù hợp sandbox, timezone rõ.
-4. Chỉ cấu hình **Run Once** và alert ở môi trường được duyệt, không chạy job production.
-5. Kiểm history có **Job ID, Job Instance ID, attempt và Result**.
-6. Scale từ 1 lên 2 Pods nếu budget cho phép, xác minh một logical Standalone run.
+1. Confirm **Application Management → Workers/Instances** shows at least one healthy connected worker.
+2. Create **Java Task** `daily-sales-check-lab` using the exact processor FQCN.
+3. Select **Standalone**, `Time Type=cron` on a safe sandbox cadence with explicit timezone.
+4. Trigger **Run Once** and configure alerts strictly in the approved sandbox.
+5. Verify execution history displays **Job ID, Job Instance ID, attempt, and Result**.
+6. Scale 1 → 2 Pods if budget allows and confirm one logical Standalone execution per trigger.
 
-### 31.3. Bằng chứng cần lưu
+### 31.3. Evidence Checklist
 
-| Bằng chứng | Điều chứng minh |
+| Evidence | What it proves |
 | --- | --- |
-| App/namespace/groupId (đã mask) | Kết nối đúng resource |
-| Connected worker count | Agent hoạt động |
-| Processor FQCN | Job type Java tìm đúng class |
-| Run Once instance ID | Có một lần thực thi |
-| Job log có `instanceId` | Context và logging đúng |
-| Không có actual secrets trong logs | Secret hygiene |
-| Billing/cleanup plan | Không giữ sandbox tài nguyên vô hạn |
+| Masked App/namespace/`groupId` | Wired to intended resource |
+| Connected worker count | Agent active |
+| Processor FQCN | Java job locates exact class |
+| Run Once instance ID | Execution completed |
+| Job log containing `instanceId` | Proper context & logging |
+| Zero secrets in logs | Credential hygiene |
+| Billing/cleanup plan | Prevents lingering sandbox spend |
 
-**Không cần tạo RDS/OSS resources thật** cho smoke test này.
+**Do not provision real RDS or OSS instances** for this smoke test.
 
-## 32. Lab 3: chuyển `@Scheduled` và chứng minh không chạy trùng
+## 32. Lab 3: Migrating `@Scheduled` and Proving No Double Execution
 
-**Mục tiêu:** kiểm sự khác nhau giữa Spring local scheduling, SchedulerX takeover và auto-sync Broadcast.
+**Goal:** Compare Spring local timers, SchedulerX takeover, and Broadcast auto-sync behavior.
 
-### 32.1. Tạo processor quan sát
+### 32.1. Observation Processor
 
 ~~~java
 @Service
@@ -1281,35 +1281,35 @@ public class LocalHeartbeatTask {
 }
 ~~~
 
-*Snippet là class độc lập đặt trong source file phù hợp và có imports thực tế. Nó chỉ log, không sửa dữ liệu.*
+*Place this standalone class in its own source file with real imports; it logs safely without mutating data.*
 
-### 32.2. Mô phỏng ba trường hợp
+### 32.2. Compare Three Configurations
 
-| Cấu hình | Số Pods | Dự kiến |
+| Configuration | Pods | Expected behavior |
 | --- | ---: | --- |
-| Starter có mặt, **chưa bật takeover** | 3 | Spring local timer thực thi trên **cả ba** |
-| Bật takeover, SchedulerX job **Broadcast** | 3 | SchedulerX dispatch tới **cả ba** |
-| Bật takeover, SchedulerX job **Standalone** | 3 | Một worker chạy mỗi logical trigger |
+| Starter present, **takeover disabled** | 3 | Spring local timer fires on **all three** |
+| Takeover enabled, SchedulerX job **Broadcast** | 3 | SchedulerX dispatches to **all three** |
+| Takeover enabled, SchedulerX job **Standalone** | 3 | One worker runs per logical trigger |
 
-### 32.3. Các bước
+### 32.3. Procedure
 
-1. Test local `@Scheduled` trên ba replicas trong staging, xác nhận số logs.
-2. Bật `spring.schedulerx2.task.scheduling.scheduler=schedulerx`; tạo `SpringSchedule` job theo đúng class/method.
-3. Kiểm không có custom `SchedulingConfigurer` override; nếu có, review trước khi thay.
-4. Chọn **Broadcast** và chạy kiểm; cần thấy cả ba workers thực thi.
-5. Chuyển sang **Standalone**, chạy kiểm lại và xác minh chỉ một worker xử lý mỗi trigger.
-6. Mô phỏng worker được chọn bị ngừng (chỉ trên sandbox) để quan sát retry/failover policy.
-7. Thay test job bằng business processor có idempotency sau khi team đã approval.
+1. Run local `@Scheduled` across three staging replicas and count log entries.
+2. Set `spring.schedulerx2.task.scheduling.scheduler=schedulerx` and create a `SpringSchedule` job for the class/method.
+3. Verify no custom `SchedulingConfigurer` overrides the scheduler; review if present.
+4. Test **Broadcast** and observe all three workers executing.
+5. Switch to **Standalone**, re-run, and confirm only one worker executes per trigger.
+6. Kill the selected sandbox worker mid-run to observe retry/failover policy.
+7. Only swap in real business processors with idempotency after team review.
 
-### 32.4. Tiêu chí đạt
+### 32.4. Acceptance Criteria
 
-Người học giải thích được vì sao **Broadcast auto-sync là mặc định theo docs**, tại sao Standalone không bảo đảm exactly-once effects và tại sao **không được giữ cả local cron và SchedulerX-managed job** nếu logic không được thiết kế duplicate-safe.
+Learners can explain why **auto-sync defaults to Broadcast per docs**, why Standalone still permits duplicate side effects across retries, and why **local timers must never coexist with SchedulerX-managed runs** unless duplicate-safe.
 
-## 33. Lab 4: thiết kế job hết hạn đơn hàng idempotent
+## 33. Lab 4: Designing an Idempotent Order-Expiration Job
 
-**Mục tiêu:** khi SchedulerX retry sau crash, đơn hàng không chuyển trạng thái hai lần và không phát hai events.
+**Goal:** Ensure crashes/retries never transition an order twice or emit duplicate events.
 
-### 33.1. Dữ liệu sandbox
+### 33.1. Sandbox Data
 
 ~~~sql
 INSERT INTO orders_demo (order_id, status, expires_at) VALUES
@@ -1318,73 +1318,73 @@ INSERT INTO orders_demo (order_id, status, expires_at) VALUES
   ('order-c', 'PENDING', '2026-11-30 01:00:00');
 ~~~
 
-Chạy ví dụ trên **chỉ sau khi tạo schema sandbox ở mục 18**. Chọn `businessCutoff=2026-11-29 02:00:00` và mỗi order một unique transition key.
+Run only **after initializing Section 18 sandbox tables**. Set `businessCutoff=2026-11-29 02:00:00` with a unique transition key per order.
 
-### 33.2. Dự kiến sau lần đầu
+### 33.2. Expected First-Pass Outcome
 
-| Order | Trước | Sau | Event mới |
+| Order | Before | After | New event |
 | --- | --- | --- | --- |
-| `order-a` | PENDING, đã quá hạn | EXPIRED | `OrderExpired(order-a)` |
-| `order-b` | PAID | PAID | Không |
-| `order-c` | PENDING, chưa quá hạn | PENDING | Không |
+| `order-a` | PENDING, expired | EXPIRED | `OrderExpired(order-a)` |
+| `order-b` | PAID | PAID | None |
+| `order-c` | PENDING, not expired | PENDING | None |
 
-### 33.3. Mô phỏng retry
+### 33.3. Simulating Retry
 
-1. Worker A xử lý `order-a`, **commit** RDS + outbox.
-2. Giả lập worker A mất ACK/trước khi trả `ProcessResult`.
-3. Worker B retry chunk chứa `order-a` và `order-b`.
-4. Conditional UPDATE của `order-a` trả **affected rows = 0**, không thêm outbox record mới.
-5. Outbox publisher có thể thử gửi event lại; consumer dùng **eventId** để dedup.
-6. Kiểm DB history/outbox count, không chỉ SchedulerX instance status.
+1. Worker A processes `order-a` and **commits** RDS + outbox.
+2. Simulate Worker A crashing or losing ACK before returning `ProcessResult`.
+3. Worker B retries the chunk containing `order-a` and `order-b`.
+4. Conditional UPDATE on `order-a` returns **affected rows = 0**, inserting no duplicate outbox row.
+5. If the outbox publisher re-sends the event, the consumer deduplicates on `eventId`.
+6. Verify DB state and outbox row counts directly rather than relying solely on SchedulerX instance status.
 
-### 33.4. Bài tập lỗi
+### 33.4. Fault Analysis Exercise
 
-Nếu chuyển `UPDATE orders_demo ... WHERE status='PENDING'` thành unconditional `UPDATE`, bạn có thể phát duplicate outbox events thế nào? Nếu dùng `DELETE + INSERT` thay update, cần transaction isolation gì? Nếu yêu cầu thông báo email exactly once ở cấp recipient, nên dùng **idempotency ledger cho notification** theo `invoiceId/reminderStage`, không dựa vào mỗi SchedulerX job instance ID.
+If `UPDATE orders_demo ... WHERE status='PENDING'` became an unconditional `UPDATE`, how could duplicate outbox events occur? If replacing update with `DELETE + INSERT`, what transaction isolation would be required? For strictly once-per-recipient emails, maintain a **notification idempotency ledger** keyed by `invoiceId/reminderStage` rather than SchedulerX `jobInstanceId`.
 
-## 34. Lab 5: sharding, checkpoint và MapReduce
+## 34. Lab 5: Sharding, Checkpoints, and MapReduce
 
-**Mục tiêu:** lập lược đồ chia 10.000 customer IDs thành chunks không trùng và kiểm khả năng retry.
+**Goal:** Partition 10,000 customer IDs into non-overlapping chunks and test retry resilience.
 
-### 34.1. Shard assignment
+### 34.1. Shard Assignment
 
-Giả định có 4 shards, cột `customer_shard` được tính từ stable partition function và index:
+Assuming 4 shards with `customer_shard` populated via a stable, indexed partition function:
 
-| Shard ID | Khoảng logic | Worker dự kiến | Chunk IDs |
+| Shard ID | Logical rule | Nominal worker | Chunk IDs |
 | --- | --- | --- | --- |
-| 0 | stableHash(customerId) mod 4 = 0 | A | s0-c00... |
-| 1 | stableHash(customerId) mod 4 = 1 | B | s1-c00... |
-| 2 | stableHash(customerId) mod 4 = 2 | A | s2-c00... |
-| 3 | stableHash(customerId) mod 4 = 3 | C | s3-c00... |
+| 0 | `stableHash(customerId) mod 4 = 0` | A | s0-c00... |
+| 1 | `stableHash(customerId) mod 4 = 1` | B | s1-c00... |
+| 2 | `stableHash(customerId) mod 4 = 2` | A | s2-c00... |
+| 3 | `stableHash(customerId) mod 4 = 3` | C | s3-c00... |
 
-**Đây là phân chia logic**, không đảm bảo SchedulerX luôn chọn worker như bảng; worker reassignment/failover có thể diễn ra. Không lưu “worker A sở hữu vĩnh viễn shard 0” trong database.
+**This mapping is logical only**—SchedulerX may reassign shards dynamically on worker churn or failover. Never persist "Worker A permanently owns shard 0" in the database.
 
-### 34.2. Bài thực hành
+### 34.2. Lab Tasks
 
-1. Sinh 100 customer IDs giả và áp stable hashing function một cách nhất quán.
-2. Tạo `Set` các IDs theo shard, kiểm **union = 100** và **intersection = 0**.
-3. Thay shardCount 4 thành 8, so số IDs chuyển shard; giải thích lý do checkpoint/partitionVersion cần cập nhật.
-4. Với Map model, chia 10.000 IDs thành **20 PageTasks x 500**, payload chỉ có begin/end IDs.
-5. Tạo checkpoint `chunkId/businessDate/status`, cho worker xử lý lại một chunk đã complete; phải **không nhân đôi effects**.
-6. Mô phỏng một worker chết, test failure subtask được retry trên worker khác.
-7. Đo peak RDS connections khi per-worker concurrency=1/2/5, giải thích kết quả.
-8. Nếu dùng reduce, chỉ trả **count/checksum nhỏ**, không trả danh sách 10.000 customer IDs.
+1. Generate 100 synthetic customer IDs and apply one consistent stable hash function.
+2. Partition into shard `Set`s and verify **union = 100** and **pairwise intersection = 0**.
+3. Increase `shardCount` 4 → 8 and measure how many IDs migrate; explain why checkpoints need `partitionVersion`.
+4. Under the Map model, divide 10,000 IDs into **20 PageTasks × 500**, passing only begin/end IDs in payloads.
+5. Persist `chunkId/businessDate/status` checkpoints and re-run a finished chunk—verify **zero duplicate effects**.
+6. Simulate a worker crash and watch failed subtasks move to surviving workers.
+7. Measure peak RDS connections across per-worker concurrency=1/2/5 and explain pool impact.
+8. If adding reduce, return only small **counts/checksums**, never a 10,000-element ID list.
 
-### 34.3. Acceptance criteria
+### 34.3. Acceptance Criteria
 
 | Assertion | Expected |
 | --- | --- |
-| Shards không overlap | 100 IDs thuộc duy nhất một shard |
-| Không mất dữ liệu | Union của shards = full IDs |
-| Retry một chunk | Business ledger không tăng duplicate rows |
-| Checkpoint đúng | Không mark completed khi transaction chưa commit |
-| Worker count đổi | Đúng dữ liệu, có thể khác tốc độ |
-| Rate/cost | Không vượt limits RDS/OSS/SchedulerX |
+| Disjoint shards | Every one of 100 IDs lands in exactly one shard |
+| Complete coverage | Union equals all IDs |
+| Chunk retry | Business ledger adds zero duplicate rows |
+| Accurate checkpoints | Never marked completed before TX commits |
+| Worker scaling | Identical data correctness across worker counts |
+| Rate/cost safety | Stays within RDS/OSS/SchedulerX limits |
 
-## 35. Lab 6: workflow DAG và diễn tập sự cố
+## 35. Lab 6: Workflow DAG and Incident Drill
 
-**Mục tiêu:** mô phỏng pipeline báo cáo doanh thu theo DAG trên giấy trước, sau đó thử trên sandbox nếu được phép.
+**Goal:** Design the revenue pipeline DAG on paper first, then verify in an authorized sandbox.
 
-### 35.1. Thiết kế
+### 35.1. Design
 
 ~~~text
 prepare_orders (A)
@@ -1395,366 +1395,366 @@ prepare_orders (A)
                                  └─ notify_dashboard (F)
 ~~~
 
-**A, B, C, D, E, F** là jobs thuộc một hoặc nhiều application groups; edges xác định dependencies, không thay quyền truy cập dữ liệu.
+**A–F** can span one or multiple application groups; edges express execution order without granting data permissions.
 
-### 35.2. Run once và publish
+### 35.2. Run Once and Publish
 
-1. Tạo workflow trong **Workflow Management**, chọn cron và timezone sandbox.
-2. **Import/Create jobs** A–F, bảo đảm không có directed cycle.
-3. Nếu B–F chỉ nên chạy theo workflow, cấu hình **Time Type=none** trên job definitions phù hợp.
-4. Dùng **Run Once**, kiểm B/C chạy sau A và D đợi cả B/C success.
-5. Xem Instance Diagram; test D failed trong môi trường giả, xác minh E/F chưa chạy.
-6. Dùng **Rerun node only** cho D hoặc **Rerun node and downstream** theo đúng ảnh hưởng; xác minh idempotency của export/notification.
-7. Chỉ **Publish** cron auto chạy sau khi data owner/SRE duyệt.
+1. Create the workflow in **Workflow Management**, configuring sandbox cron and timezone.
+2. **Import/Create jobs** A–F without introducing directed cycles.
+3. For DAG-only jobs B–F, set **Time Type = `none`**.
+4. Trigger **Run Once**; confirm B and C run after A, and D waits for both B and C.
+5. Inspect Instance Diagram; simulate D failing and confirm E and F remain unstarted.
+6. Practice **Rerun node only** on D or **Rerun node and downstream**, proving export/notification idempotency.
+7. **Publish** recurring schedules only with data owner/SRE approval.
 
-### 35.3. SLA và critical path
+### 35.3. SLAs and Critical Path
 
-Giả định durations:
+Assume durations:
 
 | Node | Duration |
 | --- | ---: |
-| A | 20 phút |
-| B | 35 phút |
-| C | 50 phút |
-| D | 20 phút |
-| E | 15 phút |
-| F | 5 phút |
+| A | 20 min |
+| B | 35 min |
+| C | 50 min |
+| D | 20 min |
+| E | 15 min |
+| F | 5 min |
 
-Sau A, B và C có thể chạy **song song**. Tổng critical path:
+After A, B and C run **in parallel**. Critical path:
 
 \[
-20+\max(35,50)+20+15+5=110\ \text{phút}.
+20+\max(35,50)+20+15+5=110\ \text{minutes}.
 \]
 
-Nếu workflow bắt đầu lúc **02:00** và không có queue/network delay, completion sớm nhất **03:50**. Để báo cáo đạt SLA **08:00**, có 4 giờ 10 phút headroom lý thuyết; phải tính thêm waiting, retry, source freshness và quality check.
+Starting at **02:00** with zero queue or network overhead finishes earliest at **03:50**, leaving 4h 10m theoretical margin before an **08:00** SLA—still account for queueing, retries, source arrival lag, and data validation.
 
-### 35.4. Diễn tập các sự cố
+### 35.4. Incident Drills
 
-| Sự cố | Kỳ vọng |
+| Incident | Expected handling |
 | --- | --- |
-| A failed | B/C/D/E/F chờ/không publish dữ liệu sai |
-| B success, C failed | D không chạy, có alert |
-| D failed sau DB commit một phần | Rerun có idempotent key |
-| E upload OSS xong nhưng mất ACK | Retry kiểm manifest/checksum, không sinh report trùng vô hạn |
-| F gửi notification rồi timeout | Notification ledger ngăn duplicate |
-| Worker của E bị OOMKilled | Có checkpoint/retry trên worker khác |
-| E chạy hơn kỳ cron tiếp theo | Concurrency policy/missed-run detection |
-| Workflow mới chưa Publish | Run Once có thể test nhưng auto schedule chưa chạy |
+| A fails | B–F wait cleanly; no bad data published |
+| B succeeds, C fails | D does not launch; alerts fire |
+| D fails mid-DB work | Idempotent rerun via business key |
+| E uploads OSS object then loses ACK | Retry checks manifest/checksum; avoids unbounded duplicates |
+| F sends notification then times out | Notification ledger blocks duplicates |
+| Worker for E hits OOMKilled | Checkpoint/retry runs on healthy worker |
+| E overruns next cron tick | Concurrency/missed-run policy handles overlap |
+| New workflow unpublished | Run Once works manually; cron stays inactive |
 
-### 35.5. Báo cáo vận hành lab
+### 35.5. Lab Report
 
-Ghi `workflowId`, `wfInstanceId`, các `jobInstanceId`, businessDate, result per node, output manifest và ảnh/chứng cứ của instance DAG. Không chép `appKey`, token hoặc dữ liệu thật vào báo cáo lab.
+Record `workflowId`, `wfInstanceId`, child `jobInstanceId`s, `businessDate`, per-node statuses, output manifests, and DAG diagrams/evidence—excluding `appKey`, tokens, and real user data.
 
-## 36. Ma trận kiểm thử SchedulerX và microservices
+## 36. SchedulerX and Microservices Test Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected result |
 | --- | --- | --- |
-| SX01 | Mới thêm starter nhưng chưa cấu hình takeover | Local Spring `@Scheduled` vẫn chạy |
-| SX02 | Bật `task.scheduling.scheduler=schedulerx` | Managed scheduling hoạt động, không double-run |
-| SX03 | Thiếu `@EnableScheduling` ở SpringSchedule integration | Được phát hiện theo prerequisites |
-| SX04 | Auto-sync 3 Spring Pods | Mặc định Broadcast theo tài liệu |
-| SX05 | Chuyển job từ Broadcast sang Standalone | Một logical execution trên worker được chọn |
-| SX06 | `SchedulingConfigurer` custom override scheduler | Phát hiện local schedule không mong muốn |
-| SX07 | `groupId` sai | Không kết nối đúng application |
-| SX08 | Namespace ID sai | Registration error, không cố chạy |
-| SX09 | Endpoint sai Region | Worker không connected |
-| SX10 | AppKey sai hoặc bị rotate | Auth failure và alert |
-| SX11 | JavaProcessor FQCN không có trên classpath | ClassNotFoundException |
-| SX12 | Processor có `@Component` nhưng bean/proxy lỗi | Kiểm Spring bean registration/AOP |
-| SX13 | JavaProcessor trả `ProcessResult(true)` | Job instance Success |
-| SX14 | Trả `ProcessResult(false, reason)` | Job Failed và retry theo policy |
-| SX15 | Exception trong processor | Không bị swallow thành Success |
-| SX16 | Job `cron=0 0 2 * * ?` | Chạy theo timezone, đúng kỳ |
-| SX17 | BusinessDate T-1, job bị delay sang 03:00 | Không đổi partition sang actual date |
-| SX18 | Job yêu cầu 5 giây | Chọn second_delay/version phù hợp |
-| SX19 | One-time job xong | Không dựa vào auto history vô hạn |
-| SX20 | Concurrency=1, job 75 phút chạy mỗi giờ | Missed/skipped run có cảnh báo và reconcile |
-| SX21 | Standalone worker chết sau DB commit | Retry an toàn, không ghi trùng |
-| SX22 | Broadcast 3 workers cho cache refresh | Mỗi worker thực thi một lượt |
-| SX23 | Broadcast dùng cho tạo invoice | Test phát hiện duplicate business effect |
-| SX24 | Sharding 4 shards, 100 records | Union đầy đủ, intersection rỗng |
-| SX25 | Đổi shardCount từ 4 lên 8 giữa run | Có partitionVersion/checkpoint migration |
-| SX26 | Java/MySQL dùng hai hash khác nhau | Test phát hiện shard mismatch |
-| SX27 | SQL OFFSET scan bảng mutable | Bị test dữ liệu động bắt lỗi duplicate/missing |
-| SX28 | MapReduce task payload hơn 64 KB | Tách thành chunks/batch reference |
-| SX29 | ProcessResult result hơn 1.000 bytes | Chỉ trả metadata/checksum, lưu data ngoài |
-| SX30 | Visual MapReduce vượt edition subtask limit | Chia scope hoặc chọn mode/edition khác |
-| SX31 | Failover MapReduce subtask đã commit | Business ledger không tăng duplicate |
-| SX32 | RDS unique transition key conflict | Reuse prior result, không phát event mới |
-| SX33 | Worker report success nhưng source empty | Data quality gate phát hiện |
-| SX34 | MapReduce master memory pressure | Giảm result payload/parallelism |
-| SX35 | Workflow có cycle | Ngăn deploy/publish trước khi sửa |
-| SX36 | Job workflow-only vẫn có cron riêng | Phát hiện duplicate triggers, đổi time type |
-| SX37 | A success, B failed, C phụ thuộc cả A/B | C không chạy trước khi prerequisites success |
-| SX38 | Workflow chưa Publish | Run Once test được, auto schedule chưa bật |
-| SX39 | Rerun node and downstream sau lỗi | Không nhân đôi invoice/report/notification |
-| SX40 | Worker Pod OOMKilled | Có incident evidence, retry đúng chunk |
-| SX41 | RAM user thiếu quyền xem logs | Least privilege fix, không mở admin toàn account |
-| SX42 | SLS log chứa appKey/JWT | Không đạt security review |
-| SX43 | Worker busy do CPU/memory/disk | Có alert, giảm load/throttle, không mở vô hạn |
-| SX44 | 3 workers, 5 standalone, 5 non-standalone enabled | Hosting CU tính 20 theo ví dụ |
-| SX45 | Professional có second_delay 2 jobs trong ngày | Scheduling CUs có tính chất mỗi phút |
-| SX46 | App 3 → 6 workers khi sharded job enabled | Kiểm hosting CU, RDS load và data correctness |
-| SX47 | ApplicationGroup trỏ nhầm prod credentials từ dev | Bị chặn bởi namespace/IAM/secret policy |
-| SX48 | Run Once trên job production gây write | Phải có approval, không coi read-only |
-| SX49 | Task failure mà DB đã ghi một phần | Phải so checkpoint/ledger trước retry |
-| SX50 | User yêu cầu backfill lịch sử | Explicit businessDate, replay policy, diff report |
+| SX01 | Starter added without takeover config | Local Spring `@Scheduled` still runs |
+| SX02 | `task.scheduling.scheduler=schedulerx` enabled | Managed scheduling runs without double-execution |
+| SX03 | Missing `@EnableScheduling` in SpringSchedule integration | Caught per prerequisites |
+| SX04 | Auto-sync 3 Spring Pods | Defaults to Broadcast per docs |
+| SX05 | Switch job Broadcast → Standalone | Single logical execution on chosen worker |
+| SX06 | Custom `SchedulingConfigurer` overrides scheduler | Caught unwanted local timer running |
+| SX07 | Wrong `groupId` | Fails to join intended application |
+| SX08 | Wrong Namespace ID | Registration error; refuses execution |
+| SX09 | Wrong Region endpoint | Zero connected workers |
+| SX10 | Bad or rotated `appKey` | Auth failure and alert |
+| SX11 | Missing `JavaProcessor` FQCN on classpath | `ClassNotFoundException` |
+| SX12 | `@Component` processor hit by bean/proxy bug | Caught via Spring bean/AOP checks |
+| SX13 | `JavaProcessor` returns `ProcessResult(true)` | Job instance marks Success |
+| SX14 | Returns `ProcessResult(false, reason)` | Job fails and applies retry policy |
+| SX15 | Uncaught exception in processor | Not swallowed into Success |
+| SX16 | `cron=0 0 2 * * ?` | Fires accurately in configured timezone |
+| SX17 | T-1 `businessDate` when job delays to 03:00 | Does not shift partition to actual run date |
+| SX18 | 5-second interval job | Uses `second_delay`/compatible version |
+| SX19 | `one_time` job finishes | Does not rely on infinite auto-retained history |
+| SX20 | `Concurrency=1`, 75-min job scheduled hourly | Missed/skipped run triggers alert and backfill |
+| SX21 | Standalone worker crashes post-DB commit | Safe idempotent retry, zero duplicate writes |
+| SX22 | Broadcast 3 workers refreshing cache | All three workers execute once |
+| SX23 | Broadcast set on invoice generator | Caught producing duplicate business effects |
+| SX24 | Sharding 4 shards over 100 records | Complete union, empty intersection |
+| SX25 | Changing `shardCount` 4 → 8 between runs | Uses `partitionVersion`/checkpoint migration |
+| SX26 | Java vs. MySQL using different hash algorithms | Caught via shard mismatch test |
+| SX27 | SQL OFFSET scan over mutable table | Caught dropping/duplicating shifting rows |
+| SX28 | MapReduce task payload > 64 KB | Split into chunk/batch references |
+| SX29 | `ProcessResult.result` > 1,000 bytes | Return only metadata/checksum; persist payload externally |
+| SX30 | Visual MapReduce exceeds edition subtask cap | Narrow scope or switch mode/edition |
+| SX31 | Failover on already-committed MapReduce subtask | Business ledger stays duplicate-free |
+| SX32 | RDS unique transition key conflict | Reuses prior result, skips duplicate event |
+| SX33 | Worker reports Success yet source was empty | Caught by data quality gate |
+| SX34 | MapReduce master heap pressure | Trim result payloads and parallelism |
+| SX35 | Cyclic workflow DAG | Rejected before deployment/publish |
+| SX36 | Workflow-only job retaining its own cron | Caught causing duplicate triggers; switch to `none` |
+| SX37 | A succeeds, B fails, C depends on A and B | C blocked until all prerequisites succeed |
+| SX38 | Unpublished workflow | Manual Run Once works; auto cron off |
+| SX39 | Rerun node and downstream after error | Zero duplicate invoices/reports/alerts |
+| SX40 | Worker Pod OOMKilled | Incident logged, exact chunk retried |
+| SX41 | RAM user lacks log read access | Granted least-privilege read access, not admin |
+| SX42 | SLS logs leak `appKey`/JWT | Fails security review |
+| SX43 | Worker flagged busy (CPU/mem/disk) | Alerts fire, throttles batch rather than disabling guard |
+| SX44 | 3 workers, 5 Standalone, 5 non-standalone enabled | Computes 20 Hosting CUs per example |
+| SX45 | Professional tier running two `second_delay` jobs daily | Scheduling CUs billed per minute as documented |
+| SX46 | App scales 3 → 6 workers with sharded job active | Audits Hosting CUs, RDS load, and correctness |
+| SX47 | Dev `ApplicationGroup` pointed at prod creds | Blocked by namespace/IAM/secret boundaries |
+| SX48 | Run Once on production mutating job | Requires explicit approval, never treated read-only |
+| SX49 | Task fails after partial DB commit | Reconciles checkpoints/ledger before retrying |
+| SX50 | Historical backfill requested | Uses explicit `businessDate`, replay controls, diff report |
 
-**Bằng chứng nghiệm thu:** `jobId`, `jobInstanceId`, `taskId/chunkId`, businessDate, namespace/groupId/Region, worker count, execution mode, scheduleTime, actual start/end, attempts, state, affected business rows, outbox events, data quality output, logs/traces và estimated hosting/scheduling CUs.
+**Acceptance evidence:** `jobId`, `jobInstanceId`, `taskId`/`chunkId`, `businessDate`, namespace/`groupId`/Region, worker count, execution mode, `scheduleTime`, actual start/end, attempts, final state, affected business rows, outbox events, quality gate output, logs/traces, and estimated hosting/scheduling CUs.
 
-## 37. Runbook vận hành và phục hồi sự cố
+## 37. Operations and Incident Recovery Runbooks
 
-### 37.1. Job không chạy khi tới lịch
+### 37.1. Job Failed to Run on Schedule
 
-1. Kiểm **timezone, calendar, time type, Cron Validate và effective date**.
-2. Kiểm Task Management có job enabled, application group/namespace đúng.
-3. Kiểm **connected workers > 0**, trạng thái busy, agent SDK version.
-4. Kiểm **instance concurrency=1** có bỏ lượt vì job trước chưa xong.
-5. Mở history: không có instance, queued, running hay failed? Đây là những nguyên nhân khác nhau.
-6. Kiểm nếu job nằm trong workflow thì workflow đã **Publish** và upstream đã Success chưa.
-7. Nếu là `@Scheduled`, xem takeover flag, `@EnableScheduling`, custom schedulers và auto-sync mode.
-8. Xác định business window nào thiếu, **backfill đúng scope** thay vì sửa Cron để chạy lại mọi kỳ.
+1. Verify **timezone, calendar, time type, Validate Cron, and effective date**.
+2. Confirm the job is enabled under the expected application group and namespace in Task Management.
+3. Confirm **connected workers > 0**, not flagged busy, running compatible SDK versions.
+4. Check if **`instance concurrency=1`** dropped the run due to an active prior instance.
+5. Inspect history: distinguish "no instance created", "queued", "running", and "failed".
+6. For workflow jobs, confirm the workflow is **Published** and upstream nodes succeeded.
+7. For `@Scheduled`, audit takeover properties, `@EnableScheduling`, custom `SchedulingConfigurer`, and auto-sync mode.
+8. Identify missing business windows and **backfill scoped dates** instead of altering Cron schedules globally.
 
-### 37.2. Job thất bại và đã thay đổi RDS
+### 37.2. Job Failed After Mutating RDS
 
-1. Thu `jobId`, `jobInstanceId`, businessDate, chunkId và attempt.
-2. Xem RDS transaction log/ledger/outbox: các rows nào đã commit?
-3. Dựa vào **business key**, phân biệt completed vs incomplete chunks; không suy từ scheduler result.
-4. Nếu lỗi transient, sửa network/health, cho **bounded retry** đúng chunk.
-5. Nếu code/schema sai, phải deploy bản sửa, test replay idempotency.
-6. Nếu event/message đã phát, kiểm dedup ledger của downstream.
-7. Run independent reconciliation, rồi mới đánh dấu logical run `VERIFIED`.
+1. Capture `jobId`, `jobInstanceId`, `businessDate`, `chunkId`, and attempt number.
+2. Inspect RDS transaction ledgers/outbox tables to determine which rows committed.
+3. Separate completed vs. incomplete chunks using **business keys**, not scheduler flags alone.
+4. For transient infrastructure faults, restore network/health and run **bounded retries** on failed chunks.
+5. For code/schema bugs, deploy the fix first and validate replay idempotency in staging.
+6. Verify downstream event deduplication if any outbox messages shipped.
+7. Run independent reconciliation before marking the logical run `VERIFIED`.
 
-### 37.3. Worker biến mất trong ACK rollout
+### 37.3. Workers Vanish During an ACK Rollout
 
-1. Kiểm Pod `Pending/CrashLoopBackOff/OOMKilled/Terminating`, events và image version.
-2. Kiểm SchedulerX worker registered state, namespace/groupId, DNS/endpoint.
-3. Xem CPU/memory/cgroup metrics, node disruption, termination grace và log agent.
-4. Nếu worker fail giữa subtask, xác định đã failover chưa và có worker cũ tiếp tục side effects không.
-5. Giảm concurrency nếu RDS/OSS đang quá tải; chỉ scale workers khi downstream còn headroom.
-6. Kích hoạt retry/catch-up theo approval và bảo đảm business idempotency.
+1. Inspect Pod status (`Pending/CrashLoopBackOff/OOMKilled/Terminating`), K8s events, and image versions.
+2. Check SchedulerX worker registration state, namespace/`groupId`, and DNS/endpoints.
+3. Review CPU/memory/cgroup metrics, node evictions, termination grace, and agent logs.
+4. If a worker died mid-subtask, check whether failover started and confirm old Pods are not continuing side effects.
+5. Lower concurrency if RDS/OSS is overloaded; add workers only when downstream has capacity headroom.
+6. Trigger approved catch-up retries preserving business idempotency.
 
-### 37.4. MapReduce stuck hoặc memory tăng
+### 37.4. MapReduce Stalled or Climbing Memory
 
-- Kiểm root có tạo quá nhiều subtasks cùng lúc không.
-- Kiểm task payload <=64 KB, results <=1.000 bytes.
-- Kiểm push/pull distribution, per-worker concurrency, master heap và reduce cache.
-- Xác định data skew, ID ranges chênh lệch, worker hot spot.
-- Dùng durable checkpoints và batch smaller; không chỉ thêm RAM để che lỗi thiết kế.
+- Check if the root emitted excessive subtasks simultaneously.
+- Verify task payloads <= 64 KB and results <= 1,000 bytes.
+- Inspect push/pull dispatch, per-worker concurrency, master JVM heap, and reduce caching.
+- Look for data skew, uneven ID ranges, or overloaded worker nodes.
+- Persist durable checkpoints and shrink batch chunks rather than merely adding RAM over broken design.
 
-### 37.5. Workflow deadline trễ
+### 37.5. Workflow Missing SLA Deadline
 
-1. Dựng Instance DAG của đúng workflow instance.
-2. Phân tích **critical path**, waiting time vs actual processing.
-3. Xác định source/DB bottleneck, không tự tăng SchedulerX retries.
-4. Ưu tiên job trên critical path, tạm hoãn noncritical jobs theo runbook.
-5. Nếu cần rerun, chọn **Rerun node only** hoặc **node and downstream** theo semantics và data effects.
-6. Đối soát quality/publish, thông báo người dùng dashboard nếu data stale.
-7. Ghi SLA miss, nguyên nhân, bill impact và automation cải thiện.
+1. Open the Instance DAG for the delayed workflow instance.
+2. Identify the **critical path**, separating queue/wait time from execution duration.
+3. Isolate source/DB bottlenecks instead of blindly adding SchedulerX retries.
+4. Prioritize critical-path jobs and pause non-critical workloads per runbook.
+5. When rerunning, pick **Rerun node only** or **node and downstream** according to data impact.
+6. Run quality/publish verification and notify dashboard consumers if data is stale.
+7. Log SLA breach metrics, root cause, billing delta, and automated prevention steps.
 
-## 38. Checklist production
+## 38. Production Readiness Checklist
 
-### 38.1. Chức năng và lịch
+### 38.1. Functionality and Scheduling
 
-- [ ] Đã xác định SchedulerX phù hợp hơn local Spring cron, Quartz, K8s CronJob hay DataWorks.
-- [ ] Job có owner, business objective, expected side effects và data classification.
-- [ ] Time Type, cron, timezone, calendar, businessDate offset và effective date được duyệt.
-- [ ] Lịch thực tế đã Validate Cron và test ngày cuối tháng/DST phù hợp.
-- [ ] Các `@Scheduled` jobs đã có takeover/auto-sync plan; không chạy cả local và managed job.
-- [ ] Auto-sync Broadcast đã được rà từng job, singleton business job dùng Standalone.
-- [ ] Job chỉ chạy bằng workflow không có lịch độc lập gây double triggers.
-- [ ] Missed-run/concurrency=1 discard được monitoring và có catch-up policy.
+- [ ] Confirmed SchedulerX fits better than local Spring cron, Quartz, K8s CronJob, or DataWorks.
+- [ ] Every job has an owner, business purpose, documented side effects, and data classification.
+- [ ] Time type, cron, timezone, calendar, `businessDate` offset, and effective date are reviewed.
+- [ ] Schedule passed Validate Cron across month-end and DST edge cases.
+- [ ] `@Scheduled` methods have a verified takeover/auto-sync plan; no duplicate local + managed runs.
+- [ ] Auto-synced Broadcast jobs audited individually; cluster-singleton jobs switched to Standalone.
+- [ ] Workflow-only jobs use `none` so no standalone schedule causes double runs.
+- [ ] Missed runs / `concurrency=1` skips are monitored with catch-up procedures.
 
-### 38.2. Worker/điều phối
+### 38.2. Workers and Orchestration
 
-- [ ] Region, namespace, groupId, appKey và SDK version của agents đúng.
-- [ ] `JavaProcessor`/`MapJobProcessor` models tương ứng execution modes.
-- [ ] Connected worker count và ACK/ECS health được theo dõi.
-- [ ] VPC/SG/endpoint DNS/ports đáp ứng scheduler và downstream traffic.
-- [ ] CPU/memory/disk thresholds, Pod resource limits và graceful shutdown phù hợp.
-- [ ] Retry/timeout/failover/per-worker concurrency có budget, không vượt DB limits.
-- [ ] Shard key/hash, shard count, chunk size và partitionVersion được cố định trong logical run.
-- [ ] MapReduce task payload/results giới hạn và không chứa PII.
+- [ ] Region, namespace, `groupId`, `appKey`, and agent SDK versions match compatibility matrices.
+- [ ] `JavaProcessor` / `MapJobProcessor` models align with execution modes.
+- [ ] Connected worker counts and ACK/ECS health are monitored continuously.
+- [ ] VPC/SG/DNS/ports support both SchedulerX endpoints and downstream traffic.
+- [ ] Busy thresholds, Pod resource limits, and graceful shutdown windows are tuned.
+- [ ] Retries, timeouts, failovers, and per-worker concurrency respect DB connection budgets.
+- [ ] Shard keys/hashes, shard counts, chunk sizes, and `partitionVersion` stay stable per logical run.
+- [ ] MapReduce payloads and results stay within limits and exclude PII.
 
-### 38.3. Dữ liệu và bảo mật
+### 38.3. Data Integrity and Security
 
-- [ ] RDS conditional writes/unique constraints và checkpoint được kiểm bằng fault injection.
-- [ ] Side effects qua EventBridge/MNS/FC có event IDs và consumer dedup.
-- [ ] Backfill/retry cùng businessDate không tạo duplicate invoice/notification.
-- [ ] Secrets inject từ secret manager/KMS, không lưu trong app properties, Job Parameters hoặc logs.
-- [ ] RAM least privilege tách developer, scheduler operator, release manager, data owner.
-- [ ] RDS/OSS accesses dùng private endpoints và scoped policies.
-- [ ] Không có API trigger không auth cho destructive jobs.
+- [ ] RDS conditional writes, unique constraints, and checkpoints are fault-injection tested.
+- [ ] EventBridge/MNS/FC side effects carry unique `event_id`s with consumer deduplication.
+- [ ] Rerunning/backfilling the same `businessDate` emits zero duplicate invoices or notifications.
+- [ ] Secrets inject via KMS/Secrets Manager—never in properties, Job Parameters, or logs.
+- [ ] Least-privilege RAM separates developers, operators, release managers, and data owners.
+- [ ] RDS/OSS access uses private endpoints and scoped policies.
+- [ ] No unauthenticated API triggers exist for mutating jobs.
 
-### 38.4. Quan sát, SLA và FinOps
+### 38.4. Observability, SLAs, and FinOps
 
-- [ ] Task/Workflow history, SLS/traces và job-level metrics theo edition đã được bật nếu cần.
-- [ ] Alerts khi failure, timeout, no worker, missed run, critical SLA, unusual retry counts.
-- [ ] Business correctness gates và output manifest trước khi publish.
-- [ ] Có runbook cho ACK worker OOM, RDS timeout, class not found, bean issue, MapReduce stuck.
-- [ ] Dự toán task hosting/scheduling CUs, ACK/ECS compute, RDS/OSS/FC/SLS traffic và alerts.
-- [ ] Có release rollback plan và biết khi nào phải replay data riêng.
-- [ ] Chỉ chạy destructive job/test trên sandbox/production khi có authorization rõ.
+- [ ] Task/Workflow history, SLS logs, traces, and job metrics are enabled per edition needs.
+- [ ] Alerts cover failures, timeouts, missing workers, skipped runs, SLA risks, and abnormal retries.
+- [ ] Business quality gates and output manifests gate every publication.
+- [ ] Runbooks cover worker OOMs, RDS timeouts, missing classes/beans, and stuck MapReduce jobs.
+- [ ] Budgets include hosting/scheduling CUs, ACK/ECS compute, RDS/OSS/FC/SLS usage, and alerts.
+- [ ] Release rollback plan accounts for separate business data replay when needed.
+- [ ] Destructive test jobs run strictly under explicit authorization.
 
-## 39. Những ngộ nhận thường gặp
+## 39. Common Misconceptions
 
-| Nhận định sai | Hậu quả | Nguyên tắc đúng |
+| Misconception | Consequence | Sound principle |
 | --- | --- | --- |
-| “Mỗi Pod có @Scheduled, nhưng cùng cron chỉ chạy một lần” | Duplicates khi scale | Spring timer cục bộ mỗi instance |
-| “Thêm SchedulerX starter là tự tiếp quản tất cả Spring jobs” | Local scheduler vẫn chạy | Bật `task.scheduling.scheduler=schedulerx` |
-| “Auto-sync Spring job mặc định chỉ chạy một worker” | Broadcast trên mọi replica | Review mode, chuyển Standalone khi thích hợp |
-| “Standalone bảo đảm exactly-once DB transaction” | Duplicate side effects khi retry | Idempotency/conditional writes |
-| “Broadcast làm batch nhanh hơn vì tự chia dữ liệu” | N workers quét cùng rows | Sharding/MapReduce mới chia partition |
-| “Sharding 4 shards phải có đúng 4 workers” | Thiết kế cố định sai | Một worker có thể nhận nhiều shards |
-| “Shard id=0 luôn chạy ở Pod A” | Retry/failover sai ownership | Shard task có thể chuyển worker |
-| “Java hashCode giống MySQL CRC32” | Bỏ sót/trùng records | Một stable partition algorithm |
-| “Thêm workers sẽ tự giảm RDS query latency” | DB bị bão hòa | Giới hạn connections/concurrency |
-| “Offset pagination trên bảng đang thay đổi không gây trùng” | Missed/duplicated rows | Keyset/range/consistent snapshot |
-| “Mỗi row phải là một MapReduce subtask” | Dispatch overhead/master OOM | Chia theo chunks |
-| “MapReduce result có thể chứa toàn bộ JSON report” | Vượt payload limit | RDS/OSS giữ data, result là metadata |
-| “Failover bảo đảm subtask chỉ thực hiện một lần” | Duplicate billing/notification | Retry at-least-once, outbox/dedup |
-| “ProcessResult(true) chứng minh report đúng” | Dữ liệu sai nhưng job xanh | Quality/reconciliation |
-| “Cron kiểu Linux 5 trường là đúng với mọi SchedulerX job” | Lịch sai/không hợp lệ | Validate cron theo service |
-| “Job chạy trễ thì businessDate phải lấy LocalDate.now” | Ghi sai kỳ | Dựa vào instance schedule/business input |
-| “Concurrency=1 tự xếp hàng mọi missed schedules” | Mất một số lượt chạy | Detect discard/backfill |
-| “Một time type second_delay 10 giây là 6 scheduling CUs mỗi phút” | Dự toán sai | Theo model docs, 1 CU/phút/job |
-| “Mỗi job chỉ tính phí khi chạy” | Hosting CU bị bỏ sót | Enabled jobs + connected worker count |
-| “Chọn Basic luôn đủ cho SLS/tracing” | Thiếu observability | Kiểm edition capabilities |
-| “Workflow tạo xong là tự chạy” | Không có periodic instances | Publish sau Run Once |
-| “Workflow tự rollback mọi RDS updates khi một node fail” | Inconsistent data | Business saga/outbox/recovery |
-| “Dùng cùng cron cho workflow và job riêng không sao” | Duplicate triggers | Chọn một trigger owner |
-| “Stop/kill tự đảo mọi side effects” | DB đã commit | Checkpoint và compensating actions |
-| “AppKey không phải secret vì không là RAM AccessKey” | Worker identity bị lạm dụng | Secret manager + rotation |
-| “Worker no available do Cron, cứ sửa giờ là chạy” | Không giải quyết registration | Kiểm Region, namespace, endpoint, appKey |
-| “Spring bean not found thì cần cấp AdministratorAccess” | Mở quyền vô ích | `@Component`, classpath, AOP, SDK |
-| “SLS log giữ mãi và không tốn chi phí” | PII exposure/cost | Retention, redaction, edition/billing |
-| “Run Once production là read-only” | Gửi email, cập nhật RDS thật | Approval và sandbox first |
-| “CI/CD deploy Java mới tự đổi schedule Console” | Runtime config drift | Version cả code và job definition |
+| "Each Pod has `@Scheduled`, so one cron fires once" | Duplicates upon scaling | Spring timers fire locally per instance |
+| "Adding SchedulerX starter takes over all Spring jobs" | Local timers keep running | Set `task.scheduling.scheduler=schedulerx` |
+| "Auto-synced Spring jobs run on one worker by default" | Broadcast runs across every replica | Audit modes and switch to Standalone |
+| "Standalone guarantees an exactly-once DB transaction" | Duplicate effects on retries | Enforce idempotency and conditional writes |
+| "Broadcast speeds up batches by auto-splitting rows" | N workers scan identical rows | Only Sharding/MapReduce partition data |
+| "4 shards require exactly 4 workers" | Rigid sizing misconceptions | One worker can execute multiple shards |
+| "Shard id=0 always lands on Pod A" | Broken worker-affinity assumptions | Shards reassign across worker churn/failover |
+| "Java `hashCode` matches MySQL `CRC32`" | Skipped or duplicated records | Use one consistent partitioning algorithm |
+| "Adding workers cuts RDS query latency" | Saturates database pools | Cap DB concurrency and connections |
+| "`OFFSET` pagination on live tables is lossless" | Missed or double-read rows | Use keyset/range scans or consistent snapshots |
+| "Every single row should be a MapReduce subtask" | Dispatch overhead and master OOM | Group into reasonable chunks |
+| "MapReduce results can return full JSON reports" | Breaches payload caps | Persist payloads to RDS/OSS; return metadata |
+| "Failover guarantees a subtask runs only once" | Duplicate charges or emails | Assume at-least-once; enforce outbox/dedupe |
+| "`ProcessResult(true)` proves the output report is accurate" | Silent data corruption under green jobs | Add quality and reconciliation gates |
+| "5-field Linux cron fits every SchedulerX job" | Invalid or misfired schedules | Validate against SchedulerX cron syntax |
+| "Delayed runs should use `LocalDate.now()` as `businessDate`" | Corrupts target partitions | Derive from instance schedule or explicit inputs |
+| "`Concurrency=1` queues every delayed schedule automatically" | Silently drops overlapped runs | Alert on missed runs and backfill explicitly |
+| "A 10-second `second_delay` job bills 6 scheduling CUs/min" | Skewed cost estimates | Documented model bills 1 CU/min per job |
+| "Jobs only cost money while running" | Overlooked Hosting CUs | Bills enabled jobs × connected workers |
+| "Basic Edition includes full SLS tracing automatically" | Missing incident telemetry | Check edition feature matrices |
+| "Creating a workflow activates recurring runs immediately" | Zero scheduled triggers | Publish after Run Once tests |
+| "Workflows roll back earlier RDS commits on downstream failure" | Leftover inconsistent commits | Use Saga, outbox, and explicit compensation |
+| "Scheduling both a standalone cron and a workflow node is harmless" | Duplicate runs | Assign a single trigger owner |
+| "Console stop/kill rolls back database side effects" | Committed writes persist | Use checkpoints and compensating actions |
+| "`appKey` is not sensitive since it isn't a RAM AccessKey" | Unauthorized worker impersonation | Store in Secrets Manager and rotate |
+| "`no worker available` is fixed by adjusting cron time" | Ignores missing registration | Check Region, namespace, endpoint, and `appKey` |
+| "Fix `Spring bean not found` by granting `AdministratorAccess`" | Over-privileged account for a code bug | Fix `@Component`, classpath, AOP, and SDK |
+| "SLS logs keep forever at zero cost" | PII exposure and runaway spend | Configure retention, redaction, and billing caps |
+| "Production `Run Once` is read-only" | Live emails and RDS writes fired | Require approvals and sandbox verification |
+| "CI/CD image deploys update Console crons automatically" | Runtime config drift | Version both application code and Console schedules |
 
-## 40. Câu hỏi tự kiểm tra
+## 40. Self-Check Questions
 
-**1. SchedulerX nằm trong dịch vụ Alibaba Cloud nào?** Đây là dịch vụ distributed job scheduling của **MSE (Microservices Engine)** với server–agent model.
+**1. Which Alibaba Cloud service hosts SchedulerX?** **MSE (Microservices Engine)** provides SchedulerX as its distributed job scheduling service using a server–agent model.
 
-**2. Khác biệt quan trọng nhất giữa `@Scheduled` thuần và SchedulerX?** `@Scheduled` local chạy theo từng Spring context; SchedulerX quyết định lịch/distribution và có monitoring/retry modes.
+**2. What is the key difference between plain `@Scheduled` and SchedulerX?** Plain `@Scheduled` runs locally inside each Spring context; SchedulerX centralizes scheduling, distribution, monitoring, and retry policies.
 
-**3. Có ba Spring Pods đều gắn `@Scheduled`, mỗi kỳ cron chạy mấy lần mặc định?** Ba lần, nếu không dùng distributed coordination hoặc logic riêng.
+**3. With three Spring Pods carrying `@Scheduled`, how many times does each cron tick run by default?** Three times, unless coordinated externally or taken over.
 
-**4. Thêm `schedulerx2-spring-boot-starter` đã chuyển Spring jobs cho SchedulerX chưa?** Chưa; cần `spring.schedulerx2.task.scheduling.scheduler=schedulerx`.
+**4. Does adding `schedulerx2-spring-boot-starter` immediately hand Spring jobs to SchedulerX?** No; set `spring.schedulerx2.task.scheduling.scheduler=schedulerx`.
 
-**5. Có được bỏ `@EnableScheduling` khi takeover không?** Không theo docs Spring jobs; vẫn giữ.
+**5. Should `@EnableScheduling` be removed during takeover?** No, per Spring jobs integration docs, keep it.
 
-**6. Auto-sync Spring jobs mặc định mode nào?** **Broadcast**; có thể đổi sang Standalone khi nghiệp vụ cần một worker.
+**6. Which mode do auto-synced Spring jobs default to?** **Broadcast**; switch to Standalone for cluster-singleton tasks.
 
-**7. Standalone có đúng một physical execution suốt đời job không?** Không; retry/failover có thể lặp side effects.
+**7. Does Standalone guarantee one physical execution over a job's run?** No; retries or failovers can re-execute work.
 
-**8. Broadcast phù hợp tác vụ nào?** Làm mới local in-memory cache/config trên tất cả workers.
+**8. What tasks fit Broadcast mode best?** Refreshing local in-memory caches or per-host configuration across every worker.
 
-**9. Sharding khác Broadcast ra sao?** Sharding phân phần dữ liệu cho workers; Broadcast gửi toàn bộ logic cho mọi workers.
+**9. How does Sharding differ from Broadcast?** Sharding partitions datasets across workers, whereas Broadcast dispatches the entire job to all workers.
 
-**10. Có thể có 10 shards mà chỉ 3 workers không?** Có; workers nhận nhiều shards.
+**10. Can 10 shards run across only 3 workers?** Yes; workers receive multiple shards.
 
-**11. Vì sao hash partition cần ổn định?** Để mỗi record chỉ thuộc một shard và checkpoint/backfill nhất quán.
+**11. Why must hash partitioning be deterministic and stable?** So every record maps uniquely to one shard across checkpoints and backfills.
 
-**12. Vì sao không dùng LIMIT/OFFSET trên bảng thay đổi liên tục?** Insert/delete thay thứ tự vị trí làm records bị lặp hoặc bỏ sót.
+**12. Why avoid `LIMIT/OFFSET` on actively mutating tables?** Inserts and deletes shift row offsets, causing skips or duplicates.
 
-**13. `JavaProcessor` trả success thế nào?** `new ProcessResult(true)` theo SDK docs.
+**13. How does `JavaProcessor` report success?** Return `new ProcessResult(true)` per SDK docs.
 
-**14. ProcessResult false hoặc exception có ý nghĩa gì?** Job failure và policy retry/alert có thể áp dụng.
+**14. What do `ProcessResult(false, ...)` or thrown exceptions signal?** Job failure, triggering configured retry and alert rules.
 
-**15. `jobId` và `jobInstanceId` khác nhau?** Một cái định nghĩa job, một cái là lần kích hoạt cụ thể.
+**15. How do `jobId` and `jobInstanceId` differ?** One identifies the job definition; the other identifies a specific execution instance.
 
-**16. `getJobParameters()` có nên chứa DB passwords?** Không, vì có thể xuất hiện trong logs/Console.
+**16. Should `getJobParameters()` carry DB passwords?** No, as parameters can appear in logs and Console UIs.
 
-**17. Max task payload của MapReduce là bao nhiêu theo docs 08/2026?** **64 KB**.
+**17. What is the max MapReduce task payload per August 2026 docs?** **64 KB**.
 
-**18. Max `ProcessResult.result` là bao nhiêu?** **1.000 bytes**.
+**18. What is the max size of `ProcessResult.result`?** **1,000 bytes**.
 
-**19. Vì sao reduce master có thể OOM?** Kết quả subtasks được cache ở master khi reduce.
+**19. Why can the reduce master hit OOM?** Subtask results accumulate in master memory ahead of reduce.
 
-**20. Visual MapReduce có giới hạn khác nhau theo edition không?** Có, ví dụ Basic 300 và Professional 1.000 subtasks theo docs thời điểm 2026.
+**20. Does Visual MapReduce enforce edition-based subtask limits?** Yes—300 on Basic and 1,000 on Professional per 2026 docs.
 
-**21. Cron của SchedulerX dùng mấy trường cơ bản?** Seconds, minutes, hours, day-of-month, month, day-of-week, optional year.
+**21. Which basic fields form SchedulerX cron expressions?** Seconds, minutes, hours, day-of-month, month, day-of-week, and optional year.
 
-**22. Lịch 02:00 T+1 có thể lấy `LocalDate.now()` lúc worker chạy để tính ngày báo cáo không?** Không, vì có thể chậm hoặc backfill.
+**22. Can a 02:00 T+1 job rely on `LocalDate.now()` at execution time?** No, because worker queuing or backfills shift wall-clock dates.
 
-**23. Khi instance concurrency=1 và job chưa xong, lượt mới có luôn được queue không?** Không; docs nêu có thể discard lượt mới.
+**23. When `instance concurrency=1` and a job overruns, are new triggers always queued?** No; docs warn overlapping runs may be discarded.
 
-**24. Time type nào phù hợp 5 giây?** `second_delay` theo docs; cân nhắc hệ event-driven nếu workload liên tục.
+**24. Which time type handles 5-second intervals?** `second_delay` per docs (or consider event-driven messaging for continuous streams).
 
-**25. Một one-time job có giữ history lâu dài như recurring job không?** Không được mặc định; theo FAQ job có thể tự hủy.
+**25. Do `one_time` jobs retain history like recurring jobs by default?** No; per FAQs, definitions may auto-delete afterward.
 
-**26. Retry sau DB commit nhưng mất ACK gây gì?** Có thể lặp side effects, cần idempotency.
+**26. What risk occurs when a worker commits DB writes then loses its ACK before retrying?** Duplicate business side effects without idempotency.
 
-**27. Conditional update bảo vệ chuyển trạng thái đơn thế nào?** Chỉ UPDATE khi status còn PENDING, affected rows=1 cho transition duy nhất.
+**27. How does a conditional update guard order state transitions?** `UPDATE ... WHERE status='PENDING'` yields `affected rows = 1` for only the winning transition.
 
-**28. Transactional outbox giải quyết điều gì?** Tránh mất nhất quán giữa DB transaction và tạo intent gửi event; publisher/consumer vẫn cần dedup.
+**28. What does a transactional outbox solve?** Atomicity between DB writes and recording outbound event intents; publishers and consumers must still deduplicate.
 
-**29. Dùng `jobInstanceId` làm khóa idempotency báo cáo T+1 đã đủ chưa?** Chưa; nhiều instances có thể chạy cùng business date, cần business key/partition version.
+**29. Is `jobInstanceId` sufficient as a daily T+1 report idempotency key?** No, because reruns and backfills mint new instance IDs for the same `businessDate`.
 
-**30. SchedulerX workflow có thể gọi jobs thuộc nhiều application groups không?** Có theo docs, phải kiểm quyền/namespace và dependency.
+**30. Can a SchedulerX workflow span jobs in different application groups?** Yes per docs, subject to namespace/permission checks and dependencies.
 
-**31. Để workflow chạy tự động sau khi tạo DAG phải làm gì?** Publish, sau khi Run Once và test.
+**31. What step activates recurring schedules after building a workflow DAG?** Clicking **Publish** after Run Once validation.
 
-**32. Job chỉ chạy trong workflow nên dùng time type nào?** `none` để tránh lịch riêng gây double trigger.
+**32. Which time type should workflow-only child jobs use?** `none`, preventing duplicate standalone triggers.
 
-**33. Workflow node A thành công, node B lỗi thì data A được rollback?** Không; cần business recovery/saga/outbox.
+**33. If workflow node A succeeds and node B fails, does SchedulerX roll back A's DB data?** No; handle recovery via Saga, outbox, or compensating tasks.
 
-**34. Rerun node only khác rerun node+downstream thế nào?** Một cái chỉ chạy node chọn, cái kia chạy thêm descendants.
+**34. How does Rerun node only differ from Rerun node + downstream?** One re-executes solely the chosen node; the other re-runs the node plus downstream descendants.
 
-**35. Vì sao worker no available cần kiểm groupId/namespace/endpoint trước?** Agent không connected thì Cron/retry không giải quyết dispatch.
+**35. Why check `groupId`/namespace/endpoint first on `no worker available`?** Without connected agents, cron tweaks and retries cannot dispatch work.
 
-**36. `blockAppStart` mặc định theo docs là gì?** `true`, có thể chặn startup khi SchedulerX init lỗi.
+**36. What is the default for `blockAppStart` per docs?** `true`, halting startup if SchedulerX initialization fails.
 
-**37. SchedulerX worker dùng trong ACK có tự được phép truy cập RDS/OSS không?** Không; cần network/IAM/DB permissions riêng.
+**37. Does running a SchedulerX worker on ACK automatically grant RDS/OSS permissions?** No; configure VPC networking, IAM/RAM, and DB credentials explicitly.
 
-**38. Hosting CU tính thế nào?** Enabled Standalone + Enabled non-standalone × connected workers cho một application theo docs.
+**38. How are Hosting CUs calculated?** Enabled Standalone jobs + (Enabled non-standalone jobs × connected workers) per application per docs.
 
-**39. Basic Edition có bill scheduling CU không?** Theo docs 08/2026 Basic chỉ task hosting CU; Professional có cả hosting và scheduling CU.
+**39. Does Basic Edition bill Scheduling CUs?** Per August 2026 docs, Basic bills only Task Hosting CUs, whereas Professional bills both Hosting and Scheduling CUs.
 
-**40. Trong ví dụ 3 workers, 5 Standalone + 5 non-Standalone, hosting CUs bao nhiêu?** \(5 + 5\times3 = 20\).
+**40. With 3 workers, 5 Standalone jobs, and 5 non-standalone jobs, how many Hosting CUs?** \(5 + 5\times3 = 20\).
 
-**41. Vì sao second_delay mỗi 10 giây có billing khác cron?** Docs Professional quy ước mỗi second-delay job tính một scheduling CU/phút.
+**41. Why does a 10-second `second_delay` job bill differently from cron?** Professional tier docs specify each `second_delay` job incurs 1 Scheduling CU per minute.
 
-**42. Logs SchedulerX có nên in raw appKey hoặc AccessKey không?** Không; áp redaction và secret management.
+**42. Should SchedulerX logs print raw `appKey` or AccessKeys?** No; enforce redaction and secret managers.
 
-**43. ProcessResult Success đã bảo đảm dữ liệu trên OSS đúng chưa?** Chưa; phải kiểm manifest, checksum và data quality.
+**43. Does `ProcessResult(true)` guarantee an OSS file's data integrity?** No; validate manifests, checksums, and data quality gates.
 
-**44. Khi Pod bị OOMKilled giữa job, thao tác an toàn nhất là gì?** Xác định commits/checkpoints, có bounded retry trên chunk và đối soát dữ liệu.
+**44. When a Pod hits `OOMKilled` mid-job, what is the safest response?** Inspect DB commits/checkpoints, run bounded retries on incomplete chunks, and reconcile totals.
 
-**45. Tại sao CI/CD phải version cả job code và Console schedule?** Vì thay code không tự đổi lịch và thay lịch không tự deploy image; cần audit drift.
+**45. Why version both processor code and Console schedules in CI/CD?** Code deploys don't update schedules and Console edits don't redeploy images, requiring drift audits.
 
-## 41. Tài liệu Alibaba Cloud chính thức
+## 41. Official Alibaba Cloud References
 
-Những tài liệu bên dưới được đối chiếu với nguồn **SchedulerX 2.0/MSE Alibaba Cloud** công bố hoặc cập nhật trong **năm 2026**. Các điều kiện **Region, Basic/Professional Edition, worker/agent version, endpoints, SDK APIs và billing** có thể khác tại thời điểm triển khai; luôn kiểm Console và release notes đang áp dụng. Link này phục vụ tra cứu, **không thay quyền phê duyệt production changes**.
+The links below reflect **Alibaba Cloud SchedulerX 2.0 / MSE** documentation published or updated through **2026**. **Regions, Basic/Professional Editions, worker/agent versions, endpoints, SDK APIs, and billing** may change by deployment time—always confirm current Console docs and release notes. Links support study and architecture review, **not permission for unapproved production changes**.
 
-1. [SchedulerX – Connect a Spring Boot application](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/getting-started/connect-a-spring-boot-application-to-schedulerx) – MSE/SchedulerX server–agent, Application ID/groupId, namespace, appKey, starter, worker settings; cập nhật 24/09/2026.
-2. [SchedulerX – Integrate Spring jobs](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/spring-jobs) – `@Scheduled` takeover, starter, `@EnableScheduling`, auto-sync mặc định Broadcast, SpringSchedule; cập nhật 21/09/2026.
-3. [SchedulerX – FAQ about Spring jobs](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/support/faq-about-spring-jobs) – custom `SchedulingConfigurer`, JobContext, Spring task results và local timer conflicts.
-4. [MSE – Spring scheduled jobs](https://www.alibabacloud.com/help/en/mse/user-guide/spring-tasks) – hướng dẫn tích hợp Spring Cloud application vào SchedulerX; cập nhật 20/06/2026.
-5. [MSE – Connect a Spring application to SchedulerX](https://www.alibabacloud.com/help/en/mse/developer-reference/connect-a-spring-application-to-schedulerx11-1) – agent setup cho Java/Spring.
-6. [MSE – Connect a Spring Boot application to SchedulerX](https://www.alibabacloud.com/help/en/mse/getting-started/spring-boot-application-access-to-schedulerx) – starter, properties, appKey, endpoint.
-7. [SchedulerX – Java jobs](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/java-jobs) – Standalone, Broadcast, MapReduce/Shard modes, JavaProcessor, ProcessResult, kill; cập nhật 27/08/2026.
-8. [SchedulerX – Connect a Java application](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/getting-started/connect-a-java-application-to-schedulerx) – Java worker SDK, group and credentials.
-9. [SchedulerX – JobContext parameters](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/jobcontext-parameters) – IDs, time, attempt, shard context, workflow context; cập nhật 07/08/2026.
-10. [SchedulerX – Job management](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/job-management) – tạo task, execution modes, scripts, retries, scheduling và job parameters.
-11. [SchedulerX – Cron](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/cron) – Quartz-like syntax, generator, Validate Cron, timezone; cập nhật 26/08/2026.
-12. [SchedulerX – Second-delay scheduling](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/second-delay) – delay 1–60 seconds, execution statistics.
-13. [SchedulerX – Advanced parameters for job management](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/advanced-parameters-for-job-management) – job/subtask retries, concurrency, failover, scheduling strategies; cập nhật 11/03/2026.
-14. [SchedulerX – Job FAQ](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/support/faq-about-job-management) – `no worker`, job concurrency drop, one-time history, bean/class errors; cập nhật 21/09/2026.
-15. [SchedulerX – MapReduce model](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/mapreduce-model) – MapJobProcessor, task/result size, failover idempotency, master memory; cập nhật 26/08/2026.
-16. [SchedulerX – Java distributed computing](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/product-overview/functions-and-features) – Standalone, Broadcast, Map, MapReduce, Sharding và retry.
-17. [SchedulerX – Workflows](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/workflow-management) – cross-application DAG, Publish, Run Once, rerun node/downstream, instance graph; cập nhật 21/09/2026.
-18. [SchedulerX – Execution records](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/execution-records) – lịch sử Professional và SLS integration.
+1. [SchedulerX – Connect a Spring Boot application](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/getting-started/connect-a-spring-boot-application-to-schedulerx) – MSE/SchedulerX server–agent, Application ID/`groupId`, namespace, `appKey`, starter, worker settings; updated 2026-09-24.
+2. [SchedulerX – Integrate Spring jobs](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/spring-jobs) – `@Scheduled` takeover, starter, `@EnableScheduling`, Broadcast auto-sync default, `SpringSchedule`; updated 2026-09-21.
+3. [SchedulerX – FAQ about Spring jobs](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/support/faq-about-spring-jobs) – custom `SchedulingConfigurer`, `JobContext`, Spring task results, and local timer conflicts.
+4. [MSE – Spring scheduled jobs](https://www.alibabacloud.com/help/en/mse/user-guide/spring-tasks) – guide to integrating Spring Cloud apps with SchedulerX; updated 2026-06-20.
+5. [MSE – Connect a Spring application to SchedulerX](https://www.alibabacloud.com/help/en/mse/developer-reference/connect-a-spring-application-to-schedulerx11-1) – Java/Spring agent setup.
+6. [MSE – Connect a Spring Boot application to SchedulerX](https://www.alibabacloud.com/help/en/mse/getting-started/spring-boot-application-access-to-schedulerx) – starter, properties, `appKey`, endpoint.
+7. [SchedulerX – Java jobs](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/java-jobs) – Standalone, Broadcast, MapReduce/Shard modes, `JavaProcessor`, `ProcessResult`, kill; updated 2026-08-27.
+8. [SchedulerX – Connect a Java application](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/getting-started/connect-a-java-application-to-schedulerx) – Java worker SDK, groups, credentials.
+9. [SchedulerX – JobContext parameters](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/jobcontext-parameters) – IDs, timestamps, attempts, shard and workflow contexts; updated 2026-08-07.
+10. [SchedulerX – Job management](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/job-management) – task creation, execution modes, scripts, retries, schedules, job parameters.
+11. [SchedulerX – Cron](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/cron) – Quartz-like syntax, generator, Validate Cron, timezones; updated 2026-08-26.
+12. [SchedulerX – Second-delay scheduling](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/second-delay) – 1–60 second delays and execution stats.
+13. [SchedulerX – Advanced parameters for job management](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/advanced-parameters-for-job-management) – job/subtask retries, concurrency, failover, scheduling policies; updated 2026-03-11.
+14. [SchedulerX – Job FAQ](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/support/faq-about-job-management) – `no worker`, concurrency drops, one-time history, bean/class errors; updated 2026-09-21.
+15. [SchedulerX – MapReduce model](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/mapreduce-model) – `MapJobProcessor`, task/result limits, failover idempotency, master memory; updated 2026-08-26.
+16. [SchedulerX – Java distributed computing](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/product-overview/functions-and-features) – Standalone, Broadcast, Map, MapReduce, Sharding, and retries.
+17. [SchedulerX – Workflows](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/workflow-management) – cross-app DAGs, Publish, Run Once, rerun node/downstream, instance graphs; updated 2026-09-21.
+18. [SchedulerX – Execution records](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/execution-records) – Professional history and SLS integration.
 19. [SchedulerX – Features](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/product-overview/function) – K8s/XXL-JOB/HTTP/Spring/MapReduce/DataWorks integration.
 20. [SchedulerX – Benefits and observability](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/product-overview/benefits) – alerts, SLS, managed tracing, auditability.
-21. [SchedulerX – Billing overview](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/product-overview/billing-overview-of-schedulerx) – Basic/Professional, hosting/scheduling CUs, second-delay billing, free quotas; cập nhật 26/08/2026.
-22. [SchedulerX – Server release notes](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/product-overview/schedulerx-server-release-notes) – tính năng cron/second-level và thay đổi theo release.
-23. [SchedulerX – HTTP jobs](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/http-jobs) – HTTP trigger modes khi không nhúng Java processor.
-24. [MSE – Connect to SchedulerX over the Internet](https://www.alibabacloud.com/help/en/mse/getting-started/connect-to-schedulerx-over-the-internet-from-an-on-premises-environment) – worker ngoài cloud và Internet Region.
-25. [MSE – FAQ about Spring jobs](https://www.alibabacloud.com/help/en/mse/support/spring-task-issues) – troubleshooting local timers, SchedulerX context và Spring scheduling.
+21. [SchedulerX – Billing overview](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/product-overview/billing-overview-of-schedulerx) – Basic/Professional, hosting/scheduling CUs, `second_delay` billing, free quotas; updated 2026-08-26.
+22. [SchedulerX – Server release notes](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/product-overview/schedulerx-server-release-notes) – second-level cron enhancements and release notes.
+23. [SchedulerX – HTTP jobs](https://www.alibabacloud.com/help/en/schedulerx/schedulerx-serverless/user-guide/http-jobs) – HTTP triggers without embedding Java processors.
+24. [MSE – Connect to SchedulerX over the Internet](https://www.alibabacloud.com/help/en/mse/getting-started/connect-to-schedulerx-over-the-internet-from-an-on-premises-environment) – off-cloud workers and Internet Region settings.
+25. [MSE – FAQ about Spring jobs](https://www.alibabacloud.com/help/en/mse/support/spring-task-issues) – troubleshooting local timers, SchedulerX context, and Spring scheduling.
 
-### Tổng kết
+### Summary
 
-SchedulerX bổ sung **quản lý lịch tập trung, lựa chọn worker, xử lý phân tán theo shards/MapReduce, workflow DAG, retries, history, alerts và khả năng quan sát** cho hệ Spring Cloud Alibaba trên ACK/ECS. Chọn **Standalone** cho một logical job, **Broadcast** khi mọi Pod cần chạy, và **Sharding/MapReduce** khi các phần dữ liệu thực sự tách được.
+SchedulerX brings **centralized schedule governance, worker selection, sharded/MapReduce distribution, DAG workflows, retries, history, alerts, and observability** to Spring Cloud Alibaba systems on ACK and ECS. Pick **Standalone** for singleton logical jobs, **Broadcast** when every Pod must execute, and **Sharding/MapReduce** when datasets cleanly partition.
 
-Với mọi tác vụ có side effects, quy tắc quan trọng nhất là **retry/failover có thể lặp lại công việc**: bắt buộc dùng **business idempotency key, conditional database writes, transactional outbox, checkpoint và reconciliation**. Vận hành production chỉ được coi hoàn tất khi **đúng business date, đúng dữ liệu, đủ logs/alerts, có runbook phục hồi và chi phí trong ngân sách** – không chỉ khi Console hiển thị một job màu xanh.
+For every job producing side effects, the golden rule is that **retries and failovers can repeat work**: enforce **business idempotency keys, conditional DB updates, transactional outboxes, checkpoints, and reconciliation**. Production operations count as complete only when **business dates align, data quality passes, logs/alerts cover failures, recovery runbooks exist, and spend stays within budget**—not simply when the Console shows a green status indicator.

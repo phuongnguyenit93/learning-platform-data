@@ -1,31 +1,31 @@
-# Batching, flush và số lần gọi hệ thống trong Netty
+# Batching, Flush, and System Call Count in Netty
 
-## 1. Bài toán hiệu năng
+## 1. The Performance Problem
 
-Một server Netty nhận nhiều frame TCP nhỏ và trả response cho từng frame. Nếu handler gọi `writeAndFlush()` sau mỗi response, ứng dụng có thể tạo hàng nghìn yêu cầu flush mỗi giây. Với những message vài chục byte, chi phí xử lý pipeline, quản lý bộ đệm và thử ghi xuống socket đôi khi chiếm tỷ trọng lớn hơn chi phí payload. Giải pháp **batching** cho phép gom nhiều lần `write()` trước khi `flush()` để giảm overhead, song phải kiểm soát độ trễ, bộ nhớ và backpressure.
+A Netty server receives many small TCP frames and returns a response for each frame. If a handler calls `writeAndFlush()` after every response, the application can generate thousands of flush requests per second. With messages of only a few dozen bytes, the overhead of traversing the pipeline, managing buffers, and attempting socket writes can outweigh the payload cost itself. **Batching** allows grouping multiple `write()` calls before calling `flush()` to reduce overhead, though latency, memory, and backpressure must remain under control.
 
-Đây là chủ đề **Hiệu năng** trong module `RUNTIME_NETWORK_ENGINE_NETTY`: lập trình client/server mạng bất đồng bộ với Netty, sử dụng `EventLoop`, `Channel`, pipeline handler, codec, `ByteBuf`, transport TCP/UDP, backpressure và kiểm thử `EmbeddedChannel`. Kiến thức này hữu ích khi xây dựng gateway, hệ thống push message, broker, telemetry collector và dịch vụ RPC.
+This belongs to the **Performance** chapter in the `RUNTIME_NETWORK_ENGINE_NETTY` module: asynchronous network client/server programming with Netty using `EventLoop`, `Channel`, pipeline handlers, codecs, `ByteBuf`, TCP/UDP transports, backpressure, and `EmbeddedChannel` testing. This knowledge is valuable when building gateways, push messaging systems, brokers, telemetry collectors, and RPC services.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-- Phân biệt `write`, `flush`, `writeAndFlush` và thời điểm `ChannelFuture` hoàn thành.
-- Hiểu tại sao batching *có thể* giảm syscall, nhưng không đồng nghĩa một flush là một syscall hay một TCP packet.
-- Chọn giới hạn batch theo số message, số byte và thời gian tối đa, đồng thời giữ latency trong SLA.
-- Tạo handler flush tự động theo ngưỡng và timeout, bảo đảm không giữ mãi message chưa gửi.
-- Kiểm thử hành vi bằng `EmbeddedChannel` và đo hiệu năng thực tế trên transport mục tiêu.
+- Distinguish `write`, `flush`, `writeAndFlush`, and when `ChannelFuture` completes.
+- Understand why batching *can* reduce syscalls, while one flush does not equal one syscall or one TCP packet.
+- Choose batch limits by message count, byte size, and maximum delay while keeping latency within SLA.
+- Build a handler that automatically flushes by threshold and timeout, ensuring unsent messages are never stranded indefinitely.
+- Test behavior with `EmbeddedChannel` and measure actual performance on the target transport.
 
-## 2. Write, flush và outbound buffer
+## 2. Write, Flush, and the Outbound Buffer
 
-| Thao tác | Điều Netty thực hiện | Điều cần nhớ |
+| Operation | What Netty Does | Key Point to Remember |
 | --- | --- | --- |
-| `ctx.write(msg)` | Chuyển `msg` qua outbound pipeline và xếp dữ liệu chờ được flush | Chưa yêu cầu Netty đẩy ngay ra transport |
-| `ctx.flush()` | Đánh dấu dữ liệu chờ là flushable và yêu cầu transport thử ghi | Có thể không sinh syscall hoặc sinh nhiều syscall tùy điều kiện |
-| `ctx.writeAndFlush(msg)` | Kết hợp hai bước trên | Đơn giản với phản hồi cần gửi ngay; gọi quá nhiều có thể tăng overhead |
+| `ctx.write(msg)` | Sends `msg` through the outbound pipeline and queues it waiting to be flushed | Does not yet instruct Netty to push immediately to the transport |
+| `ctx.flush()` | Marks pending data as flushable and asks the transport to attempt writing | May trigger zero syscalls or multiple syscalls depending on conditions |
+| `ctx.writeAndFlush(msg)` | Combines the two steps above | Simple for responses needing immediate dispatch; excessive calls can add overhead |
 
-Trong Netty, các outbound handler được gọi theo chiều về phía đầu pipeline. `ctx.write(msg)` bắt đầu tại context hiện tại, còn `channel.write(msg)` bắt đầu từ cuối pipeline. Nếu có encoder hoặc `SslHandler`, vị trí handler có thể thay đổi điều gì được batch và khi nào nó được chuyển đổi sang byte.
+In Netty, outbound handlers are invoked backward toward the head of the pipeline. `ctx.write(msg)` starts from the current context, whereas `channel.write(msg)` starts from the tail of the pipeline. If an encoder or `SslHandler` is present, handler placement can alter what gets batched and when it is converted to bytes.
 
 ~~~text
-Ứng dụng / business handler
+Application / business handler
        | write(A), write(B), write(C)
        v
 Outbound handlers / encoder
@@ -36,41 +36,41 @@ ChannelOutboundBuffer
        |   flush()
        v
    flushed entries
-       |   Netty thử write / writev / send...
+       |   Netty attempts write / writev / send...
        v
-Kernel socket send buffer -> đường truyền -> peer
+Kernel socket send buffer -> network -> peer
 ~~~
 
-Một lần `flush()` không đồng nghĩa bytes đã đến ứng dụng đầu nhận. Khi `ChannelFuture` của một lệnh ghi thành công, đó là kết quả thao tác outbound mà Netty thực hiện; ứng dụng phía đối diện có thể vẫn chưa nhận hoặc chưa xử lý dữ liệu. Nếu cần bảo đảm xử lý nghiệp vụ, giao thức phải có phản hồi ACK riêng hoặc cơ chế xác nhận tương đương.
+A single `flush()` does not mean bytes have reached the receiving application. When a write's `ChannelFuture` succeeds, that is the outcome of Netty's outbound operation; the peer application may not have received or processed the data yet. If business-level processing guarantees are required, the protocol must provide a separate ACK response or equivalent confirmation mechanism.
 
-**TCP là luồng byte, không có biên giới message.** Gọi `write(A)` và `write(B)` rồi một `flush` không khiến phía nhận luôn đọc được hai frame riêng. Có thể đọc một lần ra AB, hoặc A/B bị chia thành nhiều lần đọc. Dùng codec như `LengthFieldPrepender` và `LengthFieldBasedFrameDecoder` để xác định ranh giới frame. Với UDP, mỗi `DatagramPacket` vẫn là một datagram riêng; flush nhiều datagram không có nghĩa các datagram tự nhập thành một.
+**TCP is a byte stream without message boundaries.** Calling `write(A)` and `write(B)` followed by one `flush` does not ensure the receiver always reads two separate frames. It might read `AB` in one read, or split A/B across multiple reads. Use codecs like `LengthFieldPrepender` and `LengthFieldBasedFrameDecoder` to define frame boundaries. With UDP, each `DatagramPacket` remains a separate datagram; flushing multiple datagrams does not merge them into one.
 
-## 3. Quan hệ giữa batching và số syscall
+## 3. Relationship Between Batching and Syscall Count
 
-Một lượt ghi dữ liệu có thể tốn chi phí đi qua outbound pipeline, tạo hoặc xử lý task trên `EventLoop`, kiểm tra socket, copy dữ liệu, cập nhật kernel buffer và thực hiện syscall. Netty có thể tận dụng **gathering write** để gửi nhiều buffer qua một syscall như `writev` trên một số transport; số buffer và byte thực ghi vẫn chịu giới hạn hệ điều hành, kích thước send buffer và khả năng peer nhận dữ liệu.
+A write operation can incur costs traversing the outbound pipeline, creating or processing `EventLoop` tasks, checking the socket, copying data, updating kernel buffers, and issuing syscalls. Netty can leverage **gathering writes** to send multiple buffers in one syscall such as `writev` on supported transports; actual buffer and byte counts written remain constrained by OS limits, send buffer sizes, and the peer's receive capacity.
 
-Do đó, **số lần `flush` không bằng số syscall**:
+Therefore, **flush count does not equal syscall count**:
 
-- Một flush có thể gửi nhiều buffer trong một syscall.
-- Một flush có thể cần nhiều syscall khi dữ liệu lớn hoặc socket chỉ ghi một phần.
-- Một flush có thể chưa ghi được byte nào nếu socket đang nghẽn.
-- Netty có thể gộp một số thao tác khi chạy chung vòng EventLoop; TLS và codec còn thay đổi kích thước/nhóm buffer.
+- One flush can send multiple buffers in a single syscall.
+- One flush can require multiple syscalls if data is large or the socket accepts only a partial write.
+- One flush may write zero bytes if the socket is congested.
+- Netty may coalesce some operations running on the same EventLoop turn; TLS and codecs also change buffer sizes and grouping.
 
-Ví dụ tính toán với một kết nối phát đều 10.000 message/giây, mỗi message 100 byte:
+Example calculation for a connection emitting steadily at 10,000 messages/second, 100 bytes per message:
 
-| Chiến lược | Yêu cầu flush ước tính/giây | Đổi lại |
+| Strategy | Estimated Flush Requests/sec | Trade-off |
 | --- | ---: | --- |
-| `writeAndFlush` mỗi message | 10.000 | Không chủ động chờ gom batch |
-| Flush khi đủ 20 message | 500 | Message đầu phải chờ khoảng 2 ms nếu tốc độ phát đều |
-| Flush khi đủ 20 message **hoặc** sau 5 ms | Khoảng 500 trong giả định trên | Có deadline cho các giai đoạn lưu lượng thưa |
+| `writeAndFlush` per message | 10,000 | No deliberate waiting to form batches |
+| Flush when 20 messages accumulate | 500 | First message waits roughly 2 ms under steady emission |
+| Flush at 20 messages **or** after 5 ms | ~500 under the above assumption | Provides a deadline during sparse traffic periods |
 
-Các số 10.000/500 ở trên là **ước lượng lời gọi flush**, không phải kết quả syscall hay packet thực tế. Nếu tốc độ giảm còn 100 message/giây, batch 20 message có thể khiến message đầu chờ gần 200 ms. Vì vậy một giới hạn thời gian thường quan trọng không kém giới hạn số lượng.
+The 10,000/500 figures above are **estimated flush calls**, not actual syscalls or packet counts. If the rate drops to 100 messages/second, a 20-message batch could force the first message to wait nearly 200 ms. Thus a time limit is often just as important as a count limit.
 
-Batching có thể tăng throughput và giảm CPU nhưng cũng kéo dài thời gian giữ `ByteBuf` trong outbound buffer, làm tăng latency p95/p99 và nguy cơ hàng đợi lớn nếu producer ghi nhanh hơn network.
+Batching can boost throughput and lower CPU usage, but also keeps `ByteBuf`s in the outbound buffer longer, raising p95/p99 latency and risking large queues if the producer writes faster than the network drains.
 
-## 4. Cách đơn giản: flush sau một vòng đọc
+## 4. Simple Approach: Flush After a Read Cycle
 
-Trong một dịch vụ TCP echo, ta có thể ghi response cho mỗi frame được nhận nhưng chỉ flush khi Netty kết thúc vòng đọc inbound (`channelReadComplete`):
+In a TCP echo service, you can write responses for each received frame and flush only when Netty finishes an inbound read batch (`channelReadComplete`):
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -81,7 +81,7 @@ public final class FlushOnReadCompleteEcho
 
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) {
-        // Chuyển quyền sở hữu message sang outbound write.
+        // Transfer message ownership to the outbound write.
         ctx.write(msg);
     }
 
@@ -98,20 +98,20 @@ public final class FlushOnReadCompleteEcho
 }
 ~~~
 
-Netty có thể gọi `channelRead` nhiều lần trước một lần `channelReadComplete`. Nếu nhận được N message trong cùng vòng đọc, đoạn mã trên tạo N lần `write` và một lần `flush`. Khi chuyển một `ByteBuf` inbound sang outbound bằng `ctx.write(msg)`, không `release` lại buffer ngay trong handler; trách nhiệm quản lý reference count chuyển cho outbound pipeline.
+Netty may invoke `channelRead` multiple times before a single `channelReadComplete`. Receiving N messages in the same read cycle produces N `write` calls and one `flush`. When forwarding an inbound `ByteBuf` to outbound via `ctx.write(msg)`, do not `release` the buffer again in the handler; reference count responsibility passes to the outbound pipeline.
 
-`channelReadComplete` là ranh giới của một vòng đọc, **không** nhất thiết là ranh giới yêu cầu nghiệp vụ. Cách này thích hợp để minh họa và tối ưu echo, nhưng không xử lý được trường hợp server chủ động push dữ liệu khi không có inbound read. Với HTTP, phải bảo đảm xử lý đúng request/response và codec; không áp dụng echo thô cho message HTTP.
+`channelReadComplete` marks the boundary of a read cycle, **not** necessarily a business request boundary. This works well for illustrating and optimizing echo, but does not cover servers proactively pushing data without inbound reads. For HTTP, ensure proper request/response and codec handling; never apply raw echoing to HTTP messages.
 
-## 5. Handler batching theo số lượng, deadline và yêu cầu flush
+## 5. Handler Batching by Count, Deadline, and Explicit Flush
 
-Khi ứng dụng gửi dữ liệu liên tục mà không có `channelReadComplete`, một outbound handler có thể quyết định lúc flush. Bản triển khai minh họa dưới đây dùng **một instance cho mỗi Channel**, lưu trạng thái trên `EventLoop` của channel đó và flush khi:
+When an application sends data continuously without relying on `channelReadComplete`, an outbound handler can decide when to flush. The illustrative implementation below uses **one instance per Channel**, keeps state on that channel's `EventLoop`, and flushes when:
 
-1. Đã có `maxMessages` lần ghi chưa flush.
-2. Đã qua `maxDelayMillis` kể từ message đầu tiên của batch.
-3. `Channel.isWritable()` trả về false, để đẩy dữ liệu chờ xuống transport và đồng thời yêu cầu producer xử lý backpressure.
-4. Một handler hoặc caller khác gọi `flush()` tường minh.
+1. `maxMessages` unflushed writes have accumulated.
+2. `maxDelayMillis` has elapsed since the batch's first message.
+3. `Channel.isWritable()` returns false, pushing pending data to the transport while signaling the producer to apply backpressure.
+4. Another handler or caller invokes `flush()` explicitly.
 
-Ví dụ Netty 4.1.x với Java 17:
+Example for Netty 4.1.x with Java 17:
 
 ~~~java
 import io.netty.channel.ChannelDuplexHandler;
@@ -139,14 +139,14 @@ public final class BatchingFlushHandler extends ChannelDuplexHandler {
     @Override
     public void write(ChannelHandlerContext ctx, Object msg,
                       ChannelPromise promise) throws Exception {
-        // Giữ promise của caller; pipeline nhận quyền sở hữu msg.
+        // Preserve caller's promise; pipeline takes ownership of msg.
         ctx.write(msg, promise);
         pendingMessages++;
 
         if (pendingMessages >= maxMessages || !ctx.channel().isWritable()) {
             flushNow(ctx);
         } else if (flushTask == null) {
-            // Deadline bắt đầu khi batch nhận message đầu tiên.
+            // Deadline starts when the batch receives its first message.
             flushTask = ctx.executor().schedule(() -> {
                 flushTask = null;
                 if (pendingMessages > 0 && ctx.channel().isActive()) {
@@ -158,7 +158,7 @@ public final class BatchingFlushHandler extends ChannelDuplexHandler {
 
     @Override
     public void flush(ChannelHandlerContext ctx) throws Exception {
-        // Yêu cầu flush tường minh luôn được đáp ứng.
+        // Explicit flush requests are always honored.
         flushNow(ctx);
     }
 
@@ -185,7 +185,7 @@ public final class BatchingFlushHandler extends ChannelDuplexHandler {
 
     @Override
     public void handlerRemoved(ChannelHandlerContext ctx) throws Exception {
-        // Nếu gỡ handler lúc channel còn active, flush nốt phần chờ.
+        // If removed while channel is still active, flush remaining items.
         if (pendingMessages > 0 && ctx.channel().isActive()) {
             flushNow(ctx);
         } else {
@@ -197,10 +197,10 @@ public final class BatchingFlushHandler extends ChannelDuplexHandler {
 }
 ~~~
 
-Trong pipeline TCP có length prefix, có thể đặt handler ngay trước business handler theo chiều inbound:
+In a length-prefixed TCP pipeline, this handler can be placed just before the business handler along the inbound order:
 
 ~~~java
-// Trích đoạn trong ChannelInitializer<SocketChannel>.initChannel:
+// Snippet inside ChannelInitializer<SocketChannel>.initChannel:
 ch.pipeline()
     .addLast("frameDecoder",
         new io.netty.handler.codec.LengthFieldBasedFrameDecoder(
@@ -211,17 +211,17 @@ ch.pipeline()
     .addLast("business", new BusinessHandler());
 ~~~
 
-`BusinessHandler` là handler nghiệp vụ do ứng dụng định nghĩa. Khi nó gọi `ctx.write(response)`, sự kiện outbound đi ngược qua `batchFlush` rồi tới `frameEncoder`. Handler ở trên đếm message **trước khi encoder chuyển thành byte**; nếu muốn giới hạn chính xác tổng byte outbound, cần tính trên đối tượng đã mã hóa hoặc có cơ chế dự toán frame riêng. Khi business handler gọi `ctx.writeAndFlush(response)` thì `flush()` tường minh sẽ đi qua batching handler ngay, vì vậy dữ liệu **không tiếp tục bị trì hoãn**.
+`BusinessHandler` is an application-defined handler. When it calls `ctx.write(response)`, the outbound event flows backward through `batchFlush` and then `frameEncoder`. The handler above counts messages **before the encoder serializes them to bytes**; if you need an exact cap on total outbound bytes, account on encoded objects or estimate frame sizes separately. When the business handler calls `ctx.writeAndFlush(response)`, the explicit `flush()` triggers the batching handler immediately, so data is **not delayed further**.
 
-`ctx.executor().schedule(...)` chỉ là lập lịch trên EventLoop. Task có thể chạy trễ nếu EventLoop quá tải hoặc bị blocking; `maxDelayMillis` là thời gian chờ mục tiêu, không phải đảm bảo thời gian thực. Không dùng `Thread.sleep()` để gom message trên EventLoop. Mỗi channel phải có handler riêng vì `pendingMessages` và `flushTask` là trạng thái riêng của kết nối; không đánh dấu handler này `@Sharable`.
+`ctx.executor().schedule(...)` only schedules on the EventLoop. Tasks can run late if the EventLoop is overloaded or blocked; `maxDelayMillis` is a target wait, not a real-time guarantee. Never use `Thread.sleep()` to batch messages on an EventLoop. Each channel must have its own handler instance because `pendingMessages` and `flushTask` are per-connection state; do not mark this handler `@Sharable`.
 
-Handler không lưu danh sách `ByteBuf` riêng mà chuyển `msg` xuống pipeline qua `ctx.write`; không được tự `release()` lần nữa. Nếu socket đóng trước khi ghi xong, pending promises có thể bị fail. Trong ứng dụng production, cần thêm giới hạn **số byte đang chờ**, kích thước frame tối đa, thời hạn nghiệp vụ và cơ chế dừng producer. Chỉ đếm số message không đủ an toàn nếu mỗi message có thể rất lớn.
+The handler does not keep its own list of `ByteBuf`s, instead forwarding `msg` down the pipeline via `ctx.write`; it must not `release()` again. If the socket closes before writing finishes, pending promises can fail. In production applications, also cap **pending byte count**, maximum frame size, business deadlines, and producer throttling. Counting message count alone is unsafe when individual messages can be huge.
 
-## 6. Batching phải phối hợp với backpressure
+## 6. Batching Must Cooperate with Backpressure
 
-Gom batch không giải quyết được vấn đề producer ghi nhanh hơn socket có thể gửi. `Channel.isWritable()` thể hiện trạng thái writability dựa vào dung lượng dữ liệu outbound đang chờ và watermarks. Khi writable chuyển thành false, producer nên giảm hoặc tạm dừng gửi; tiếp tục tạo thêm hàng triệu message sẽ khiến bộ nhớ phình to dù handler có flush bao nhiêu lần.
+Batching does not solve a producer writing faster than the socket can send. `Channel.isWritable()` reflects writability based on pending outbound data and watermarks. When writable turns false, producers should throttle or pause sending; continuing to generate millions of messages will bloat memory regardless of how often the handler flushes.
 
-Ví dụ đặt watermark ở `ServerBootstrap`:
+Example watermark configuration on `ServerBootstrap`:
 
 ~~~java
 import io.netty.channel.ChannelOption;
@@ -233,37 +233,37 @@ bootstrap.childOption(
 );
 ~~~
 
-Giá trị thứ nhất là **low watermark**, thứ hai là **high watermark**. Có thể theo dõi `channelWritabilityChanged` để thông báo cho producer dừng khi `!channel.isWritable()` và tiếp tục khi writable trở lại; tùy mô hình, điều chỉnh `AUTO_READ` để giảm lượng inbound đang tạo response. Cần hiểu rằng buffer outbound ở mức cao không phải một giới hạn cứng về bộ nhớ; ứng dụng vẫn phải tự giới hạn lượng công việc đang chờ, các queue bên ngoài Netty và lượng dữ liệu chưa được xử lý.
+The first value is the **low watermark**, and the second is the **high watermark**. You can monitor `channelWritabilityChanged` to notify producers to pause when `!channel.isWritable()` and resume once writable again; depending on the model, toggle `AUTO_READ` to throttle inbound traffic generating responses. Understand that the outbound high watermark is not a hard memory cap; applications must still bound pending work, queues outside Netty, and unprocessed data.
 
-Những dữ liệu có yêu cầu latency chặt như heartbeat, thông báo lỗi, response RPC khẩn hoặc bản tin cuối cùng của một transaction nên được flush ngay hoặc chạy qua cơ chế ưu tiên. Khi gửi rồi đóng kết nối, hãy đóng sau khi thao tác `writeAndFlush()` hoàn tất:
+Latency-sensitive payloads such as heartbeats, error notices, urgent RPC responses, or the final message of a transaction should flush immediately or use a priority path. When sending a final message before closing a connection, close after `writeAndFlush()` completes:
 
 ~~~java
 import io.netty.channel.ChannelFutureListener;
 
-// response đã được ứng dụng tạo và chuyển quyền sở hữu cho outbound:
+// response was created by the application and ownership transferred to outbound:
 ctx.writeAndFlush(response)
    .addListener(ChannelFutureListener.CLOSE);
 ~~~
 
-Không đóng channel trước khi flush phần cuối của dữ liệu. Tuy nhiên, một `ChannelFuture` thành công không có nghĩa peer đã giải mã hay xử lý message; muốn xác nhận nghiệp vụ cần ACK ở cấp giao thức, retry/idempotency hoặc tín hiệu ứng dụng.
+Do not close the channel before flushing the final data. Still, a successful `ChannelFuture` does not prove the peer decoded or processed the message; business confirmation requires protocol-level ACKs, retry/idempotency, or application signals.
 
-## 7. Batching, Nagle, TCP_NODELAY, TLS và UDP
+## 7. Batching, Nagle, TCP_NODELAY, TLS, and UDP
 
-| Cơ chế | Tầng | Tác dụng | Giới hạn |
+| Mechanism | Layer | Effect | Limitation |
 | --- | --- | --- | --- |
-| Netty `write/flush` batching | Ứng dụng/pipeline | Gom thao tác outbound và kiểm soát thời điểm thử ghi | Không quyết định chính xác syscall hay TCP packet |
-| TCP Nagle | TCP stack | Có thể trì hoãn một số gói nhỏ khi còn dữ liệu chưa ACK | Không thay thế deadline ứng dụng |
-| `TCP_NODELAY=true` | Socket TCP | Tắt Nagle để giảm một nguồn trì hoãn gói nhỏ | Không khiến mỗi `write` thành một packet |
-| Gathering write (`writev` khi có hỗ trợ) | Transport/syscall | Có thể gửi nhiều buffer trong một syscall | Có giới hạn iovec, byte, socket và partial write |
-| `SslHandler` / TLS record | TLS | Mã hóa, đóng khung trước khi ghi ra socket | Không giữ quan hệ 1–1 giữa write, flush và TLS record |
+| Netty `write/flush` batching | Application / pipeline | Groups outbound ops and controls when writes are attempted | Does not dictate exact syscalls or TCP packets |
+| TCP Nagle | TCP stack | May delay small segments while unACKed data is in flight | Does not replace application deadlines |
+| `TCP_NODELAY=true` | TCP socket | Disables Nagle to remove one source of small-packet delay | Does not turn every `write` into one packet |
+| Gathering write (`writev` when supported) | Transport / syscall | Can transmit multiple buffers in one syscall | Bounded by iovec, byte, socket, and partial-write limits |
+| `SslHandler` / TLS record | TLS | Encrypts and frames before writing to socket | Does not maintain a 1–1 ratio between writes, flushes, and TLS records |
 
-Một ứng dụng latency thấp có thể bật `TCP_NODELAY`, nhưng batching vẫn có ý nghĩa để giảm overhead ngay cả khi Nagle bị vô hiệu hóa. Ngược lại, bật Nagle không thay thế được việc giới hạn độ trễ theo deadline của ứng dụng.
+A low-latency app may enable `TCP_NODELAY`, yet batching still helps cut overhead even with Nagle disabled. Conversely, enabling Nagle does not replace enforcing application latency deadlines.
 
-Với TCP, kích thước send buffer, độ nghẽn mạng và cách Netty vận hành trên NIO/epoll/kqueue ảnh hưởng kết quả. Với TLS, một batch Java không nhất thiết tương đương một TLS record; cần đo cấu hình thật. Với UDP, mỗi `DatagramPacket` vẫn giữ ranh giới datagram, đồng thời phải chú ý MTU và nguy cơ fragmentation; không giả định flush nhiều datagram sẽ gộp chúng thành một datagram duy nhất.
+With TCP, send buffer sizes, network congestion, and how Netty runs on NIO/epoll/kqueue affect results. With TLS, one Java batch does not necessarily map to one TLS record; measure the real configuration. With UDP, each `DatagramPacket` preserves datagram boundaries, and you must watch MTU and fragmentation risk; never assume flushing multiple datagrams merges them into a single datagram.
 
-## 8. Kiểm thử hành vi với EmbeddedChannel
+## 8. Testing Behavior with EmbeddedChannel
 
-`EmbeddedChannel` mô phỏng đường đi của Netty pipeline và cho phép lấy các message outbound mà không cần mở socket thật. Bài kiểm thử sau xác minh hai trường hợp: các message chờ cho đến `flush` tường minh và handler tự flush khi đủ ba message.
+`EmbeddedChannel` simulates the Netty pipeline path and lets you retrieve outbound messages without opening real sockets. The tests below verify two cases: messages waiting until an explicit `flush`, and automatic flushing when three messages arrive.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -323,7 +323,7 @@ class BatchingFlushHandlerTest {
             channel.write(bytes("2"));
             assertNull(channel.readOutbound());
 
-            channel.write(bytes("3"));  // Đủ 3 -> tự flush.
+            channel.write(bytes("3"));  // Reached 3 -> auto-flush.
 
             for (String expected : new String[]{"1", "2", "3"}) {
                 ByteBuf outbound = channel.readOutbound();
@@ -343,57 +343,57 @@ class BatchingFlushHandlerTest {
 }
 ~~~
 
-Để kiểm tra timeout, dùng API điều khiển thời gian/scheduled tasks được phiên bản `EmbeddedChannel` hỗ trợ hoặc một bài kiểm thử tích hợp với thời gian được kiểm soát. Tránh dùng `Thread.sleep()` rồi khẳng định scheduler luôn chạy chính xác đến từng mili giây. Nên bổ sung tình huống đóng channel khi còn message chờ, gỡ handler lúc còn pending, write failure và callback hoàn tất khác thứ tự.
+To test timeouts, use time-control/scheduled-task APIs supported by your `EmbeddedChannel` version or an integration test with controlled timing. Avoid calling `Thread.sleep()` and asserting millisecond-exact scheduler firing. Also test closing the channel with pending messages, removing the handler while messages are pending, write failures, and out-of-order completion callbacks.
 
-`EmbeddedChannel` giúp xác nhận hành vi batching và thứ tự message trong pipeline, **không** mô phỏng đầy đủ kernel socket buffer, TCP packetization, TLS record, syscall thật hay độ nghẽn mạng. Muốn xác minh lợi ích hiệu năng cần đo trên transport thực.
+`EmbeddedChannel` verifies batching behavior and pipeline message ordering, **not** kernel socket buffers, TCP packetization, TLS records, real syscalls, or network congestion. Verify performance gains on the real transport.
 
-## 9. Đo lường hiệu năng và chọn tham số
+## 9. Measuring Performance and Choosing Parameters
 
-Tạo một baseline với cùng phần cứng, JVM, phiên bản Netty, transport, số kết nối, kích thước message, cấu hình TLS, `TCP_NODELAY`, workload và tổng thời gian đo. Chạy warm-up trước khi lấy số liệu, thay một biến mỗi lần và lặp lại phép đo để tránh ngộ nhận do nhiễu. Không bật debug log cho mọi message trong vòng đo vì logging có thể chiếm phần lớn CPU.
+Establish a baseline with identical hardware, JVM, Netty version, transport, connection count, message size, TLS settings, `TCP_NODELAY`, workload, and measurement duration. Warm up before recording data, change one variable at a time, and repeat runs to guard against noise. Do not enable debug logging per message during measurements, as logging can dominate CPU.
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Throughput (message/s, byte/s), CPU/EventLoop | Xác định batching có giúp tăng tải hoặc giảm CPU không |
-| p50, p95, p99 end-to-end latency | Kiểm tra chi phí chờ batch có vượt SLA không |
-| Thời gian từ `write` đến write completion, thời gian chờ flush | Tách latency do batching khỏi latency network/peer |
-| Số flush/s, số syscall `write`/`writev`/`sendmsg`/s, byte/syscall | Kiểm chứng giả thuyết giảm overhead I/O |
-| Pending outbound bytes, `isWritable`, direct memory | Phát hiện hàng đợi, mất cân bằng producer/consumer và nguy cơ OOM |
-| Write errors, disconnect, event-loop lag | Xem cải thiện throughput có làm hệ thống kém ổn định không |
+| Throughput (messages/s, bytes/s), CPU/EventLoop | Determine whether batching increases capacity or lowers CPU |
+| p50, p95, p99 end-to-end latency | Check whether batching wait exceeds SLA |
+| Time from `write` to write completion, flush wait time | Separate batching delay from network/peer latency |
+| Flushes/s, `write`/`writev`/`sendmsg` syscalls/s, bytes/syscall | Verify the reduced I/O overhead hypothesis |
+| Pending outbound bytes, `isWritable`, direct memory | Detect queuing, producer/consumer imbalance, and OOM risk |
+| Write errors, disconnects, event-loop lag | Check whether throughput gains hurt stability |
 
-Có thể dùng JFR hoặc async-profiler để phân tích CPU, allocation và thời gian EventLoop; dùng load generator độc lập cho latency; dùng eBPF hoặc công cụ truy syscall trên Linux trong phòng thử nghiệm. Tracing syscall cũng tạo overhead, nên không suy diễn từ một lần đo. Số syscall phụ thuộc hệ điều hành và loại Netty transport (NIO, epoll, kqueue và các biến thể khác).
+You can use JFR or async-profiler to inspect CPU, allocations, and EventLoop time; an independent load generator for latency; and eBPF or syscall tracing tools on Linux in a lab. Syscall tracing adds overhead too, so do not extrapolate from a single trace. Syscall counts depend on the OS and Netty transport (NIO, epoll, kqueue, and variants).
 
-Ma trận thử nghiệm ban đầu:
+Initial test matrix:
 
-| Loại workload | Cấu hình để bắt đầu thử | Theo dõi sát |
+| Workload Type | Starting Configuration to Test | Watch Closely |
 | --- | --- | --- |
-| RPC latency thấp | `writeAndFlush` hoặc batch với deadline rất ngắn | p99, timeout, SLA |
-| Stream nhiều message nhỏ | `maxMessages=16–64`, deadline 1–5 ms | Throughput, CPU, pending bytes, p95/p99 |
-| Message lớn hoặc biến thiên mạnh | Thêm byte cap và frame cap bên cạnh message cap | Direct memory, partial write, writability |
-| Traffic thất thường, dễ idle | Flush theo deadline tính từ message đầu tiên | Message bị kẹt trong outbound buffer |
-| Socket nghẽn | Tạm dừng hoặc giảm producer | Hàng đợi, memory, thời gian unwritable |
+| Low-latency RPC | `writeAndFlush` or batch with very short deadline | p99, timeouts, SLA |
+| High-rate small message stream | `maxMessages=16–64`, deadline 1–5 ms | Throughput, CPU, pending bytes, p95/p99 |
+| Large or highly variable messages | Add byte cap and frame cap alongside message cap | Direct memory, partial writes, writability |
+| Bursty/sparse traffic that goes idle | Flush by deadline from the first message | Messages stranded in outbound buffer |
+| Congested socket | Pause or throttle producer | Queues, memory, unwritable duration |
 
-Đây là **giá trị tham khảo để thử**, không phải thông số tối ưu cố định. Ví dụ một batch 32 message có thể nhỏ khi mỗi message 40 byte nhưng rất lớn khi mỗi message 1 MiB. Khi yêu cầu latency chặt, deadline và chính sách flush ưu tiên quan trọng hơn giảm số lần flush tối đa.
+These are **reference starting points for experiments**, not fixed optimal values. A batch of 32 messages may be tiny at 40 bytes/message, yet huge at 1 MiB/message. When latency requirements are strict, deadlines and priority flush policies matter more than minimizing flush count.
 
-## 10. Các lỗi vận hành hay gặp
+## 10. Common Operational Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Server gọi `write` nhưng client không nhận được response | Thiếu flush hoặc chưa đạt ngưỡng message | Đảm bảo luôn có deadline, flush cuối transaction và test bằng `EmbeddedChannel` |
-| Throughput tăng, p99 tăng mạnh | Batch quá lớn hoặc flush timer quá dài | Giảm batch/deadline, ưu tiên flush response quan trọng |
-| Direct memory tăng liên tục | Producer gửi nhanh hơn transport; thiếu giới hạn byte/queue | Giới hạn input, giảm producer khi unwritable, theo dõi pending bytes |
-| Số syscall không giảm đúng tỉ lệ flush | Netty hoặc kernel đã coalesce, TLS, partial write | Đo syscall thực và xét loại transport |
-| `IllegalReferenceCountException` | `ByteBuf` được release quá sớm hoặc nhiều lần | Làm rõ ownership khi `write`, ghi chú đường lỗi và callback |
-| Đã flush nhưng peer vẫn chưa xử lý | Kernel/network còn dữ liệu, hoặc chưa đủ frame | Kiểm tra decoder, future, timeout và ACK nghiệp vụ |
-| Timer thường chạy trễ | EventLoop bị blocking hoặc quá tải | Profile handlers, tránh blocking I/O, tăng năng lực xử lý hoặc giảm tải |
-| Đóng channel làm mất bản tin cuối | Gọi `close` khi message còn unflushed | Dùng `writeAndFlush(...).addListener(CLOSE)` và xử lý failure |
+| Server calls `write` but client receives no response | Missing flush or message threshold not reached | Always enforce a deadline, flush at transaction end, test with `EmbeddedChannel` |
+| Throughput rises, p99 spikes sharply | Batch too large or flush timer too long | Reduce batch/deadline, flush critical responses immediately |
+| Direct memory grows continuously | Producer faster than transport; missing byte/queue cap | Cap input, throttle producer when unwritable, monitor pending bytes |
+| Syscalls do not drop proportionally to flushes | Netty or kernel already coalesces, TLS, partial writes | Measure actual syscalls and account for transport |
+| `IllegalReferenceCountException` | `ByteBuf` released too early or multiple times | Clarify ownership on `write`, audit error paths and callbacks |
+| Flushed yet peer has not processed | Data still in kernel/network, or incomplete frame | Check decoder, futures, timeouts, and business ACKs |
+| Timers frequently fire late | EventLoop blocked or overloaded | Profile handlers, avoid blocking I/O, scale capacity or shed load |
+| Closing channel loses the last message | Calling `close` while messages remain unflushed | Use `writeAndFlush(...).addListener(CLOSE)` and handle failures |
 
-Cần nhớ rằng đôi khi **không batching** mới là lựa chọn phù hợp, chẳng hạn mỗi connection chỉ gửi một message nhỏ và phản hồi phải được chuyển ngay. Tối ưu nên xuất phát từ profiler, kết quả tải và yêu cầu nghiệp vụ.
+Remember that sometimes **no batching** is the right choice—for example, when each connection sends only one small message and responses must go out immediately. Optimizations should follow profilers, load test data, and business requirements.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. Tạo server TCP có `LengthFieldBasedFrameDecoder` và echo handler mục 4. Gửi liên tục 1.000 frame nhỏ trong một connection; đếm số lần gọi flush khi sử dụng `writeAndFlush` từng frame và khi flush tại `channelReadComplete`.
-2. Mở rộng `BatchingFlushHandler` thành handler giới hạn đồng thời số message, tổng byte 64 KiB và deadline 2 ms. Với message không phải `ByteBuf`, mô tả cách xác định kích thước đã mã hóa trước khi cộng vào byte cap.
-3. So sánh ba cấu hình trên workload giống nhau: flush mỗi message, batch 16/2 ms, batch 64/5 ms. Báo cáo throughput, p95/p99, CPU, direct memory, số syscall và giải thích lựa chọn cuối cùng.
-4. Bổ sung cơ chế backpressure: khi `channel.isWritable()` chuyển sang false thì dừng producer ở đâu, khi nào cho phép phát lại và làm sao ngăn queue ngoài Netty phình to.
+1. Build a TCP server with `LengthFieldBasedFrameDecoder` and the echo handler from Section 4. Send 1,000 small frames back-to-back on one connection; count flush calls when using `writeAndFlush` per frame versus flushing on `channelReadComplete`.
+2. Extend `BatchingFlushHandler` to bound message count, 64 KiB total bytes, and a 2 ms deadline simultaneously. For non-`ByteBuf` messages, describe how to determine encoded size before adding to the byte cap.
+3. Compare three configurations on the same workload: flush per message, batch 16/2 ms, batch 64/5 ms. Report throughput, p95/p99, CPU, direct memory, syscall counts, and justify the final choice.
+4. Add backpressure: when `channel.isWritable()` turns false, show where the producer pauses, when sending resumes, and how external queues outside Netty are prevented from growing unbounded.
 
-**Ghi nhớ:** `write` đưa message vào luồng outbound; `flush` yêu cầu Netty thử chuyển dữ liệu chờ ra transport. Batching có thể giảm chi phí quản lý nhiều bản tin nhỏ nhưng đánh đổi thời gian chờ và bộ nhớ. Thiết kế tốt cần kết hợp **ngưỡng message/byte, deadline, backpressure, kiểm thử và đo lường**; tuyệt đối không mặc định một lần flush tương đương một syscall.
+**Takeaway:** `write` places a message onto the outbound path; `flush` asks Netty to try sending pending data to the transport. Batching can lower overhead across many small messages at the cost of wait time and memory. Good design combines **message/byte thresholds, deadlines, backpressure, tests, and measurements**; never assume one flush equals one syscall.

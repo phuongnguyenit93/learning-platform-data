@@ -1,105 +1,105 @@
-# Ghi nhận quyết định kiến trúc và quản lý ngoại lệ trong microservices
+# Architecture Decision Records and Exception Management in Microservices
 
-## 1. Vì sao cần lưu quyết định, không chỉ lưu mã nguồn?
+## 1. Why Record Decisions Instead of Only Source Code?
 
-Trong một hệ thống microservices, nhiều lựa chọn quan trọng không thể hiểu đầy đủ chỉ bằng việc đọc code: tại sao Order Service sở hữu bảng đơn hàng, vì sao giao tiếp với Payment dùng sự kiện thay vì HTTP đồng bộ, vì sao phải dùng transactional outbox, tại sao API công khai yêu cầu mTLS hoặc vì sao một hệ cũ tạm được phép dùng phiên bản TLS chưa đạt chuẩn nội bộ.
+In a microservices system, many crucial choices cannot be understood just by reading source code: why Order Service owns the orders table, why communication with Payment uses events instead of synchronous HTTP, why transactional outbox is required, why public APIs enforce mTLS, or why a legacy system is temporarily permitted to use an older TLS version below internal standards.
 
-Nếu những lý do đó chỉ nằm trong cuộc họp, tin nhắn riêng hoặc trí nhớ của một kiến trúc sư, tổ chức sẽ gặp rủi ro khi:
-- Thành viên chuyển nhóm, nghỉ việc hoặc không có mặt trong incident.
-- Một service được refactor và nhóm mới vô tình lặp lại lựa chọn đã bị bác bỏ.
-- Có nhiều nhóm triển khai cùng một nhu cầu nhưng đưa ra những cách xử lý thiếu nhất quán.
-- Các chuẩn bảo mật/khả năng phục hồi được nêu trên wiki nhưng không thể biết service nào tuân thủ.
-- Một ngoại lệ được chấp nhận tạm thời biến thành thiết kế mặc định không có thời hạn.
-- Hệ thống gặp outage nhưng không ai tìm được giả định ban đầu của quyết định routing, retry, cache hoặc data ownership.
-- Audit/compliance yêu cầu chứng minh ai đã chấp nhận rủi ro, dựa trên bằng chứng gì và khi nào cần xem xét lại.
+When those reasons live only in meetings, private chats, or an architect's memory, the organization faces risk when:
+- Team members rotate, leave, or are unavailable during an incident.
+- A service is refactored and a new team accidentally repeats a previously rejected choice.
+- Multiple teams solve the same need with inconsistent approaches.
+- Security/resilience standards sit on a wiki with no way to tell which services comply.
+- A temporary exception quietly becomes an indefinite default design.
+- The system suffers an outage and nobody can find the original assumptions behind routing, retry, cache, or data-ownership decisions.
+- Auditors or compliance ask who accepted a risk, based on what evidence, and when it must be reviewed again.
 
-**Architecture Decision Record (ADR)** ghi lại một quyết định kiến trúc có ý nghĩa, bối cảnh, lựa chọn, lý do và hệ quả. **Exception/waiver** ghi lại một trường hợp không tuân thủ quy tắc hoặc chuẩn đang có hiệu lực, cùng đánh giá rủi ro, biện pháp bù trừ, người chịu trách nhiệm và thời hạn kết thúc.
+An **Architecture Decision Record (ADR)** documents a significant architectural decision, its context, considered options, rationale, and consequences. An **exception/waiver** documents a scoped noncompliance against an active rule or standard, alongside risk analysis, compensating controls, an accountable owner, and an expiration date.
 
-Hai loại hồ sơ có liên quan nhưng **không thay thế nhau**. Một ADR có thể chọn một phương án hợp lý trong nhiều phương án đều được phép; một ngoại lệ là sự lệch khỏi một yêu cầu chuẩn cần được quản trị riêng.
+The two records relate closely yet **do not replace each other**. An ADR may choose one valid approach among several permitted designs; an exception marks a deviation from a mandatory requirement that needs dedicated risk governance.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Phân biệt ADR, RFC, thiết kế chi tiết, tiêu chuẩn, chính sách và exception record.
-2. Viết một ADR ngắn gọn nhưng có đủ bối cảnh, tradeoff và hệ quả.
-3. Tổ chức vòng đời của quyết định: Proposed → Accepted → Superseded/Deprecated.
-4. Thiết kế cơ chế xin ngoại lệ theo rủi ro, thời hạn, bằng chứng và trách nhiệm.
-5. Tránh biến Architecture Review Board thành nút thắt cho mọi thay đổi.
-6. Liên kết ADR/ngoại lệ với service catalog, code, pull request, pipeline và incident.
-7. Dùng policy-as-code và kiểm tra tự động để thực thi chuẩn mà không cần phê duyệt thủ công mọi lần.
-8. Phân biệt quyết định độc lập của service team với quyết định ảnh hưởng nhiều bounded contexts.
-9. Đo chất lượng governance bằng rủi ro, độ rõ của ownership và khả năng thay đổi an toàn.
-10. Áp dụng cách quản trị này trong tổ chức nhiều nhóm phát triển microservices.
+After this lesson, you will be able to:
+1. Distinguish ADRs, RFCs, detailed designs, standards, policies, and exception records.
+2. Write a concise ADR capturing context, tradeoffs, and consequences.
+3. Manage decision lifecycles: Proposed → Accepted → Superseded/Deprecated.
+4. Design an exception workflow grounded in risk, expiration, evidence, and accountability.
+5. Avoid turning the Architecture Review Board into a bottleneck for every change.
+6. Link ADRs and exceptions with service catalogs, code, pull requests, pipelines, and incidents.
+7. Use policy-as-code and automated checks to enforce standards without manual approval every time.
+8. Separate local service-team decisions from choices affecting multiple bounded contexts.
+9. Measure governance quality by risk, ownership clarity, and safe adaptability.
+10. Apply this governance model in multi-team microservices organizations.
 
-## 2. Năm loại tài liệu thường bị nhầm lẫn
+## 2. Five Frequently Confused Document Types
 
-| Loại | Câu hỏi chính | Khi cần | Điều không nên làm |
+| Type | Core question | When needed | What not to do |
 | --- | --- | --- | --- |
-| **ADR** | Vì sao chọn thiết kế này và chấp nhận tradeoff gì? | Quyết định có ảnh hưởng lâu dài, khó đảo ngược hoặc tác động nhiều bên | Viết như danh sách task đang triển khai |
-| **RFC / design proposal** | Đề xuất, so sánh và lấy ý kiến trước khi quyết định thế nào? | Chưa thống nhất phương án, cần phản biện/thiết kế chi tiết | Coi bản nháp là chính sách đã phê duyệt |
-| **Architecture standard** | Điều gì nên hoặc bắt buộc phải thực hiện nhất quán? | Quy tắc chung cho nhiều team/service | Làm mơ hồ giữa “MUST” và “RECOMMENDED” |
-| **Exception / waiver** | Tại sao một đối tượng được phép tạm lệch chuẩn, với rủi ro và giới hạn nào? | Có yêu cầu hiện hành nhưng service chưa thể đáp ứng | Phê duyệt vĩnh viễn hoặc không có owner |
-| **Runbook / operational procedure** | Khi vận hành hoặc gặp lỗi phải làm gì, theo thứ tự nào? | Deploy, rollback, incident, DR, migration | Thay thế lý do thiết kế bằng một chuỗi lệnh |
+| **ADR** | Why choose this design and accept these tradeoffs? | Decisions with long-term impact, high reversal cost, or multi-party effect | Write it like an active implementation task list |
+| **RFC / design proposal** | How do we propose, compare, and gather feedback before deciding? | Unsettled direction needing critique or detailed design | Treat a draft proposal as approved policy |
+| **Architecture standard** | What should or must be implemented consistently? | Shared rules across multiple teams/services | Blur the line between "MUST" and "RECOMMENDED" |
+| **Exception / waiver** | Why may one target temporarily deviate from a standard, under what risks and bounds? | Active mandate exists that a service cannot meet yet | Approve permanently or without an owner |
+| **Runbook / operational procedure** | What steps run in order during operations or failures? | Deploys, rollbacks, incidents, DR, migrations | Substitute a command list for design rationale |
 
-Những artifact khác có thể bổ sung:
-- **Architecture diagram:** hình dung cấu trúc, luồng dữ liệu và boundaries.
-- **API contract:** mô tả hành vi cụ thể giữa provider và consumer.
-- **Threat model:** chỉ ra assets, trust boundaries, threat scenarios và controls.
-- **Service catalog:** ánh xạ owner, repository, dependencies, SLO và tài liệu.
-- **Risk register:** theo dõi rủi ro tổ chức và phương án xử lý ở cấp danh mục.
-- **Change request:** triển khai một thay đổi cụ thể, có thời điểm và rollback.
-- **Postmortem:** ghi nhận incident và bài học, có thể kích hoạt ADR mới.
+Complementary artifacts:
+- **Architecture diagram:** visualizes structure, data flows, and boundaries.
+- **API contract:** specifies exact behavior between provider and consumer.
+- **Threat model:** identifies assets, trust boundaries, threat scenarios, and controls.
+- **Service catalog:** maps owners, repositories, dependencies, SLOs, and docs.
+- **Risk register:** tracks organizational risks and portfolio-level treatments.
+- **Change request:** executes a concrete change with timing and rollback.
+- **Postmortem:** captures incidents and lessons, potentially triggering a new ADR.
 
-Một ADR tốt có thể liên kết tới RFC, threat model và PR nhưng không chép lại toàn bộ những tài liệu đó. Exception record phải dẫn chiếu **chuẩn bị vi phạm** và bản ADR liên quan nếu có.
+A good ADR links to RFCs, threat models, and PRs without copying their full contents. Every exception record must cite the **exact violated standard** and any related ADR.
 
-## 3. ADR là bản ghi một quyết định có ý nghĩa
+## 3. An ADR Records a Significant Decision
 
-Một ADR thông thường trả lời:
+A typical ADR answers:
 
-1. **Bối cảnh (Context):** vấn đề và các ràng buộc thực tế là gì?
-2. **Động lực (Drivers):** mục tiêu, non-functional requirements và giả định nào quan trọng?
-3. **Các lựa chọn (Options):** có những phương án khả thi nào?
-4. **Quyết định (Decision):** chọn phương án nào, áp dụng trong phạm vi nào?
-5. **Lý do (Rationale):** vì sao lựa chọn đó phù hợp hơn trong bối cảnh hiện tại?
-6. **Hệ quả (Consequences):** lợi ích, chi phí, rủi ro, nợ kỹ thuật và yêu cầu vận hành?
-7. **Trạng thái (Status):** đang đề xuất, đã chấp nhận hay đã bị thay thế?
-8. **Ownership và evidence:** ai quyết, ai phải được tham vấn, những tài liệu/test nào hỗ trợ?
-9. **Điều kiện xem lại (Review triggers):** giả định hoặc ngưỡng nào khiến quyết định không còn hợp lý?
+1. **Context:** what problem and real constraints exist?
+2. **Drivers:** which goals, non-functional requirements, and assumptions matter most?
+3. **Options:** what viable alternatives exist?
+4. **Decision:** which option is chosen, and within what scope?
+5. **Rationale:** why does that option fit the current context best?
+6. **Consequences:** benefits, costs, risks, technical debt, and operational obligations?
+7. **Status:** proposed, accepted, or superseded?
+8. **Ownership and evidence:** who decides, who must be consulted, which docs/tests support it?
+9. **Review triggers:** which changed assumptions or thresholds invalidate the decision?
 
-ADR không cần dài. Một ADR dài 1–3 trang có lập luận rõ thường hữu ích hơn tài liệu 40 trang chỉ mô tả công nghệ. Với quyết định phức tạp, đặt thiết kế/thử nghiệm ở tài liệu liên kết để ADR vẫn dễ đọc.
+ADRs do not need to be long. A crisp 1–3 page ADR with clear reasoning beats a 40-page technology overview. For complex designs, put deep specs or benchmarks in linked docs so the ADR stays readable.
 
-### Điều gì đáng tạo ADR?
+### What Deserves an ADR?
 
-Ví dụ có khả năng đáng ghi:
-- Chọn mô hình quyền sở hữu dữ liệu giữa Orders và Payments.
-- Chọn asynchronous event thay cho synchronous call cho một workflow.
-- Quy tắc partition key/order và tính tương thích của event schema.
-- Quyết định dùng Saga thay vì distributed transaction.
-- Cách xác thực workload identity và truyền user context.
-- Chọn consistency model và SLO cho dữ liệu dẫn xuất.
-- Chọn regional failover topology và RPO/RTO tradeoff.
-- Quyết định tách một bounded context thành service riêng.
-- Chuẩn versioning/deprecation của public API.
+Likely candidates:
+- Data ownership boundaries between Orders and Payments.
+- Choosing asynchronous events over synchronous calls for a workflow.
+- Partition key/ordering rules and event schema compatibility.
+- Adopting Saga over distributed transactions.
+- Workload identity verification and user context propagation.
+- Consistency models and SLOs for derived read models.
+- Regional failover topology and RPO/RTO tradeoffs.
+- Extracting a bounded context into a standalone service.
+- Versioning/deprecation standards for public APIs.
 
-Không cần ADR cho mọi biến, refactor không thay đổi boundary, lựa chọn tên class hoặc mọi bản cập nhật package nhỏ nếu chúng không tạo quyết định kiến trúc đáng kể.
+You do not need an ADR for variable names, boundary-preserving refactors, class naming, or routine minor package bumps that carry no meaningful architectural impact.
 
-**Tiêu chí thực dụng:** nếu một người mới sau sáu tháng có khả năng hỏi “tại sao hệ thống làm cách này và bỏ qua phương án kia?”, đó có thể là một ADR phù hợp.
+**Pragmatic test:** if a newcomer six months from now might ask "why did the system do it this way instead of the alternative?", it likely merits an ADR.
 
-## 4. Quyết định đã chấp nhận không có nghĩa bất biến
+## 4. Accepted Does Not Mean Immutable
 
-Một quyết định thường là tốt nhất **trong bối cảnh nhất định**, không phải chân lý vĩnh viễn.
+A decision is usually optimal **for a specific context**, not an eternal truth.
 
-Ví dụ năm đầu, hệ thống dùng PostgreSQL làm read model cho tìm kiếm vì lưu lượng nhỏ, yêu cầu query đơn giản và team có kỹ năng SQL. Hai năm sau, lượng sản phẩm tăng, full-text ranking và fuzzy search trở thành yêu cầu chính, tổ chức có thể chuyển sang OpenSearch.
+For example, in year one, the system uses PostgreSQL as a search read model due to modest traffic, simple queries, and team SQL expertise. Two years later, catalog growth, full-text ranking, and fuzzy search demand switching to OpenSearch.
 
-ADR cũ vẫn có giá trị:
-- Cho thấy tại sao ban đầu không dùng search engine riêng.
-- Ghi những giả định và chi phí vận hành được cân nhắc.
-- Giúp hiểu thay đổi nào khiến quyết định cũ không còn phù hợp.
-- Phục vụ incident/review lịch sử trong giai đoạn triển khai cũ.
+The old ADR remains valuable:
+- Explains why a dedicated search engine wasn't adopted initially.
+- Documents the assumptions and operational costs weighed at the time.
+- Clarifies what changed to render the prior decision obsolete.
+- Aids historical incident/audit reviews covering the earlier era.
 
-Hướng xử lý đúng là tạo **ADR mới thay thế (supersede)**, liên kết hai chiều. Không sửa âm thầm nội dung ADR cũ để khiến lịch sử trông như chưa từng có quyết định khác.
+The proper workflow is creating a **new superseding ADR** with bidirectional links. Never quietly rewrite an accepted ADR to make history look as if the earlier choice never happened.
 
-### Vòng đời điển hình
+### Typical Lifecycle
 
 ```text
 Draft / Proposed
@@ -114,17 +114,17 @@ Draft / Proposed
       |
       +------> Deprecated / Retired
       |
-      +------> Rejected (chỉ với proposal chưa được chấp nhận)
+      +------> Rejected (only for unaccepted proposals)
 ```
 
-Không có một bộ status bắt buộc cho mọi tổ chức; điều quan trọng là nghĩa của từng status và cách tìm **quyết định có hiệu lực hiện tại** phải rõ ràng.
+No single status set fits every org; what matters is unambiguous status meanings and a clear way to locate **currently active decisions**.
 
-## 5. Mẫu ADR bằng Markdown
+## 5. Markdown ADR Template
 
-Một mẫu ngắn gọn có thể được lưu cùng repository hoặc trong kho kiến trúc trung tâm:
+A concise template stored alongside the repo or in a central architecture registry:
 
 ```markdown
-# ADR-0042 — Transactional outbox cho Order events
+# ADR-0042 — Transactional outbox for Order events
 
 Status: Accepted
 Date: 2026-11-12
@@ -133,166 +133,166 @@ Decision makers: Order Tech Lead, Platform Reliability
 Scope: Orders DB -> orders.events
 Related: RFC-018, EVENT-CONTRACT-007, runbook/order-outbox
 Supersedes: None
-Review trigger: thay nguồn DB hoặc RPO/SLO event delivery
+Review trigger: DB engine change or event delivery RPO/SLO shift
 
 ## Context
 
-Order Service hiện ghi database và publish Kafka theo hai
-bước riêng. Khi database commit thành công nhưng publish
-thất bại, các consumer có thể không bao giờ nhận được event.
+Order Service currently writes to its database and publishes to Kafka
+in two separate steps. When the DB commit succeeds and publishing fails,
+consumers may never receive the event.
 
 ## Decision drivers
 
-- Không để mất intent phát event sau business commit.
-- Không yêu cầu distributed transaction giữa DB và broker.
-- Consumer chấp nhận at-least-once và xử lý idempotent.
-- Có thể quan sát backlog, replay và phục hồi sau DR.
+- Never lose event emission intent after a business commit.
+- Avoid distributed transactions spanning DB and broker.
+- Consumers tolerate at-least-once delivery and handle idempotency.
+- Backlog, replay, and DR recovery must be observable.
 
 ## Options considered
 
-1. Dual write DB rồi Kafka — đơn giản nhưng có cửa sổ mất event.
-2. Transactional outbox + CDC/relay — thêm hạ tầng và backlog.
-3. Distributed transaction — complexity/operability không phù hợp.
+1. Dual write DB then Kafka — simple, but creates an event-loss window.
+2. Transactional outbox + CDC/relay — adds tables and backlog ops.
+3. Distributed transaction — complexity/operability unsuitable.
 
 ## Decision
 
-Ghi business rows và outbox rows trong cùng DB transaction.
-Relay phát outbox events tới Kafka; mỗi event có eventId và
-aggregateVersion. Consumer phải idempotent.
+Write business rows and outbox rows in the same DB transaction.
+A relay publishes outbox events to Kafka; every event carries eventId
+and aggregateVersion. Consumers must be idempotent.
 
 ## Consequences
 
 Positive:
-- Business commit và event intent không bị tách rời.
-- Có thể retry/replay event một cách có kiểm soát.
+- Business commits and event intent never diverge.
+- Controlled event retries and replays become possible.
 
 Negative:
-- Thêm outbox tables, relay, metrics và cleanup.
-- Có thể publish trùng nếu relay crash giữa publish/checkpoint.
+- Adds outbox tables, relay, metrics, and cleanup jobs.
+- Duplicate publishes can occur if relay crashes between publish and checkpoint.
 
 ## Validation
 
-- Test crash sau DB commit, trước publish.
-- Test relay publish trùng và consumer idempotency.
-- Metric: outbox oldest age, publish failures, DLQ.
+- Crash test after DB commit, prior to publish.
+- Relay duplicate-publish and consumer idempotency tests.
+- Metrics: outbox oldest age, publish failures, DLQ.
 
 ## Review
 
-Xem lại khi thay broker, đổi transaction boundary
-hoặc outbox backlog vượt mục tiêu SLO.
+Revisit if changing brokers, altering transaction boundaries,
+or if outbox backlog exceeds SLO targets.
 ```
 
-Các ngày, ID, tên team và mã liên kết là **ví dụ minh họa**, không có nghĩa đã tồn tại trong một tổ chức cụ thể. Với ứng dụng thực, yêu cầu thêm owner thật, approval evidence và vị trí tài liệu có thể truy cập.
+Dates, IDs, team names, and reference codes are **illustrative examples**, not claims about any real organization. Real deployments require real owners, approval evidence, and accessible links.
 
-## 6. Ghi “vì sao không chọn” quan trọng không kém “đã chọn”
+## 6. Recording "Why Not" Matters as Much as "What Was Chosen"
 
-Một quyết định kỹ thuật hữu ích phải nêu **options considered** và tradeoff. Nếu chỉ ghi “dùng Kafka vì Kafka tốt”, người sau không biết các giới hạn hoặc phương án thay thế.
+A useful technical record states **options considered** and tradeoffs. Writing "we picked Kafka because Kafka is great" tells future readers nothing about constraints or rejected alternatives.
 
-Ví dụ chọn cách đồng bộ giữa Orders và Payments:
+Example: choosing integration style between Orders and Payments:
 
-| Phương án | Ưu điểm | Chi phí/rủi ro |
+| Option | Benefits | Costs/risks |
 | --- | --- | --- |
-| HTTP đồng bộ trong request checkout | Dễ nhận kết quả tức thời, flow đơn giản hơn | Tăng phụ thuộc availability/latency, timeout unknown |
-| Event-driven với saga | Có thể giảm coupling thời gian và lưu pending state | Eventual consistency, dedup, reconciliation phức tạp |
-| Shared database trực tiếp | Bớt API ở ngắn hạn | Phá data ownership, schema coupling, khó deploy độc lập |
-| Distributed transaction | Có thể hứa atomicity trong phạm vi supported | Coordination, latency, failure handling và support có thể không phù hợp |
+| Synchronous HTTP in checkout request | Immediate result, simpler flow | Increases availability/latency coupling, timeout unknowns |
+| Event-driven with saga | Reduces temporal coupling, persists pending states | Eventual consistency, complex dedup and reconciliation |
+| Direct shared database | Fewer APIs short-term | Breaks data ownership, schema coupling, blocks independent deploys |
+| Distributed transaction | Promises atomicity within supported scope | Coordination, latency, failure modes, and support overhead |
 
-Bối cảnh mới quyết định phương án:
-- Nếu người dùng phải biết authorization thành công ngay, synchronous call có thể hợp lý.
-- Nếu tác vụ có thể chờ vài phút và bắt buộc chịu được provider outage, saga/event-driven có thể phù hợp.
-- Nếu dữ liệu thuộc cùng transaction invariant, có thể cần xem lại microservice boundary thay vì dựng transaction xuyên nhiều service.
+Context dictates the winner:
+- If users need immediate authorization feedback, synchronous HTTP may fit.
+- If workflows can take minutes and must survive provider outages, sagas/events fit better.
+- If data shares a strict transactional invariant, reconsider service boundaries instead of forcing cross-service distributed transactions.
 
-ADR nên nêu rõ điều kiện lựa chọn, không biến khẩu hiệu kiến trúc thành luật tuyệt đối.
+ADRs must state selection criteria rather than turning architectural slogans into absolute laws.
 
-## 7. Tách facts, assumptions và preferences
+## 7. Separating Facts, Assumptions, and Preferences
 
-Nhiều ADR kém chất lượng vì trộn ba loại thông tin:
+Many ADRs fall short because they blend three distinct inputs:
 
-**Fact đã được đo:** “p99 latency qua payment gateway ở peak là 900 ms trong tuần thử nghiệm”.
+**Measured fact:** "Peak p99 latency across the payment gateway measured 900 ms during load testing."
 
-**Assumption chưa được chứng minh:** “traffic có thể tăng ba lần trong hai năm”.
+**Unproven assumption:** "Traffic may triple within two years."
 
-**Preference:** “team thích Spring Boot vì đã có kinh nghiệm”.
+**Preference:** "The team prefers Spring Boot due to existing familiarity."
 
-Ba loại đều có thể tham gia quyết định, nhưng phải được gắn nhãn rõ.
+All three can inform a decision, provided each is labeled honestly.
 
-Một bảng drivers:
+A drivers table:
 
-| Driver | Loại bằng chứng | Phương pháp xác minh |
+| Driver | Evidence type | Verification method |
 | --- | --- | --- |
-| RPO event intent không quá 1 phút | SLO/requirement | DR drill, outbox age |
-| Peak traffic ~2.000 messages/giây | Historical observation | Broker metrics, load test |
-| Tăng trưởng gấp ba sau 18 tháng | Assumption | Theo dõi product forecast hàng quý |
-| Cần deploy Orders độc lập | Architectural requirement | Mixed-version contract tests |
-| Không muốn vận hành thêm DB | Cost/preference | Platform capacity review |
+| Event intent RPO under 1 minute | SLO/requirement | DR drill, outbox age |
+| Peak traffic ~2,000 messages/sec | Historical observation | Broker metrics, load tests |
+| 3x growth in 18 months | Assumption | Quarterly product forecast review |
+| Independent Orders deployments | Architectural requirement | Mixed-version contract tests |
+| Avoid operating another DB | Cost/preference | Platform capacity review |
 
-**Review trigger** nên bám vào những assumption quan trọng. Nếu giả định tăng trưởng hoặc chi phí vận hành thay đổi, ADR cần được xem lại thay vì tiếp tục theo một lựa chọn không còn hợp bối cảnh.
+**Review triggers** should attach to critical assumptions. When growth forecasts or operational costs shift, revisit the ADR instead of clinging to an outdated fit.
 
-## 8. Phạm vi ra quyết định và quyền tự chủ của team
+## 8. Decision Scope and Team Autonomy
 
-Không phải ADR nào cũng cần một hội đồng kiến trúc công ty duyệt.
+Not every ADR needs approval from an enterprise architecture board.
 
-Có thể chia theo cấp:
+Tier by scope:
 
-| Cấp | Ví dụ | Owner quyết định | Người cần tham vấn |
+| Tier | Examples | Decision owner | Consulted parties |
 | --- | --- | --- | --- |
-| **Local/team** | Cấu trúc module nội bộ, cache trong service, retry nội bộ trong policy | Team sở hữu service | Reviewer nội bộ |
-| **Domain/context** | API/event contract, database model, transaction invariant | Bounded-context owner | Consumer/producer liên quan |
-| **Cross-team/platform** | Chuẩn telemetry, workload identity, API gateway, schema registry | Platform/domain architecture owners | Stream teams chịu tác động |
-| **Organization-wide/high risk** | Data residency, encryption baseline, public trust boundary, regional DR strategy | Authorized architecture/security/risk decision makers | Security, compliance, SRE, business owners |
+| **Local/team** | Internal module layout, service-local caching, internal retries within policy | Service owner team | Internal reviewers |
+| **Domain/context** | API/event contracts, database models, transaction invariants | Bounded-context owner | Affected consumers/producers |
+| **Cross-team/platform** | Telemetry standards, workload identity, API gateway, schema registry | Platform/domain architecture owners | Impacted stream teams |
+| **Organization-wide/high risk** | Data residency, encryption baselines, public trust boundaries, regional DR | Authorized architecture/security/risk decision makers | Security, compliance, SRE, business owners |
 
-Đây là mô hình delegation tham khảo. Quyền cụ thể cần được tổ chức quy định rõ. Phân quyền nên dựa vào **blast radius, yêu cầu pháp lý và số team chịu ảnh hưởng**, không dựa vào cấp bậc danh xưng của tác giả.
+This is a reference delegation model; organizations must define concrete authorities. Route decisions by **blast radius, regulatory scope, and number of affected teams**, not the author's job title.
 
-Một thay đổi nội bộ không ảnh hưởng contract có thể được chấp nhận trong PR bình thường. Một thay đổi làm giảm mức bảo vệ dữ liệu khách hàng cần review của người có thẩm quyền cho rủi ro đó, dù code thay đổi chỉ một dòng.
+An internal refactor preserving contracts passes via normal PR review. A one-line change weakening customer data protection requires review by the accountable risk authority.
 
-## 9. Architecture governance không đồng nghĩa kiểm soát tập trung mọi quyết định
+## 9. Architecture Governance Does Not Mean Centralized Approval of Everything
 
-Có hai cực đoan cần tránh:
+Avoid two extremes:
 
-**Không quản trị:**
-- Mỗi team tự chọn cơ chế authentication, event versioning và secret storage.
-- Tương thích API không được kiểm soát.
-- Không có người chịu trách nhiệm với shared failure domains.
-- Khi audit chỉ có cuộc trò chuyện không thể truy xuất.
+**Zero governance:**
+- Every team invents authentication, event versioning, and secret storage.
+- API compatibility goes unchecked.
+- Nobody owns shared failure domains.
+- Audits find only untraceable chat threads.
 
-**Quản trị quá nặng:**
-- Mọi PR đều phải qua một architecture board.
-- Mất nhiều tuần phê duyệt một thay đổi nhỏ.
-- Quy tắc không rõ nên người làm phải hỏi lại liên tục.
-- Hội đồng trở thành owner mặc định của mọi incident dù không vận hành service.
+**Heavyweight governance:**
+- Every PR waits on an architecture board.
+- Small changes stall for weeks waiting for slots.
+- Vague rules force repeated clarification cycles.
+- The board becomes the de facto owner of every incident without operating services.
 
-Mô hình cân bằng:
-1. Quy định một tập **principles/standards** có nghĩa rõ.
-2. Delegation quyết định nội bộ cho team owner.
-3. Đưa guardrail có thể tự động hóa vào CI/CD và service templates.
-4. Chỉ yêu cầu review sâu với thay đổi cross-boundary/risk cao.
-5. Ghi ADR với các quyết định có khả năng ảnh hưởng lâu dài.
-6. Có exception workflow minh bạch và hết hạn.
-7. Đo thời gian quyết định, số ngoại lệ quá hạn và chất lượng kiểm soát.
-8. Xem lại chuẩn khi rủi ro hoặc nhu cầu tổ chức thay đổi.
+Balanced model:
+1. Establish a clear set of **principles and standards**.
+2. Delegate local decisions to team owners.
+3. Encode automatable guardrails into CI/CD and service templates.
+4. Reserve deep review for cross-boundary or high-risk changes.
+5. Record ADRs for long-lived, consequential decisions.
+6. Provide a transparent, expiring exception workflow.
+7. Measure decision lead time, overdue exceptions, and control effectiveness.
+8. Update standards as risks and org needs evolve.
 
-Tổ chức nên hỏi **“làm sao kiểm soát rủi ro mà vẫn giúp team đưa giá trị ra production?”**, không chỉ hỏi “ai có quyền ký duyệt?”.
+Ask **"how do we control risk while helping teams deliver value to production?"**—not merely "who holds sign-off power?".
 
-## 10. Phân biệt nguyên tắc, chuẩn, hướng dẫn và kiểm soát
+## 10. Distinguishing Principles, Standards, Guidelines, and Controls
 
-Một taxonomy giúp giảm tranh cãi:
+A shared taxonomy reduces friction:
 
-| Loại | Ví dụ | Tính bắt buộc |
+| Category | Example | Mandatory nature |
 | --- | --- | --- |
-| **Principle** | Service sở hữu dữ liệu của mình | Định hướng thiết kế; vi phạm cần giải thích |
-| **Standard** | API public phải có versioning và auth theo baseline | Có thể bắt buộc theo phạm vi/hiệu lực |
-| **Guideline** | Ưu tiên async cho tác vụ không cần kết quả tức thời | Khuyến nghị; dùng phương án khác có lý do có thể hợp lệ |
-| **Control** | CI chặn image có secret hardcoded hoặc quyền vượt baseline | Cơ chế thực thi/đo compliance |
-| **Reference architecture** | Mẫu Spring Boot service có tracing, health, pipeline | Mẫu hỗ trợ, không mặc nhiên phù hợp mọi use case |
-| **Exception** | Một service được tạm miễn control X tới ngày Y với biện pháp bù trừ | Giới hạn, được duyệt và phải theo dõi |
+| **Principle** | Services own their own data | Guides design; deviations need explanation |
+| **Standard** | Public APIs must follow baseline versioning and auth | Mandatory within defined scope/effective dates |
+| **Guideline** | Prefer async for tasks not needing immediate responses | Recommended; justified alternatives are valid |
+| **Control** | CI blocks images with hardcoded secrets or excess privileges | Mechanism enforcing or measuring compliance |
+| **Reference architecture** | Spring Boot template with tracing, health, and pipelines | Helpful pattern, not blindly suited to every case |
+| **Exception** | Service temporarily exempt from control X until date Y with mitigations | Bounded, approved, and tracked |
 
-Trước khi xin ngoại lệ, phải biết đang lệch khỏi **điều gì**. Nếu tài liệu chỉ viết “ưu tiên event-driven” mà không có điều kiện bắt buộc, team chọn HTTP có thể cần ADR nhưng không nhất thiết cần exception.
+Before requesting an exception, know **what rule** is actually being violated. If a doc only says "prefer event-driven" without a mandatory mandate, choosing HTTP may merit an ADR rather than an exception.
 
-**Không biến guideline thành policy bằng cách bất ngờ chặn CI.** Mỗi yêu cầu phải có version, phạm vi áp dụng, ngày hiệu lực, owner và cách giải thích.
+**Never turn a guideline into a surprise CI blocker.** Every mandatory requirement needs a version, scope, effective date, owner, and clear rationale.
 
-## 11. Registry quyết định và tiêu chuẩn
+## 11. Decision and Standards Registry
 
-Một kho có thể tổ chức:
+A repository can be structured as:
 
 ```text
 architecture/
@@ -318,78 +318,78 @@ architecture/
     service-ownership.md
 ```
 
-Có thể đặt ADR ngay trong repository service để gần code, hoặc registry trung tâm để dễ tìm toàn công ty. Nếu chọn mô hình phân tán, nên có **index tìm kiếm** với ID, status, owner, link tới chuẩn và service. Nếu chọn mô hình trung tâm, đừng tạo rào cản cho team đóng góp.
+ADRs can live inside service repositories close to code, or in a central registry for org-wide search. If decentralized, maintain a **searchable index** tracking ID, status, owner, linked standards, and services. If centralized, keep contribution friction low.
 
-Yêu cầu tối thiểu cho một registry:
-- ID ổn định, không tái sử dụng.
-- Title, status, owner, scope và ngày.
-- Link tới documents/PR/service catalog liên quan.
-- Tìm theo service, domain, team, standard ID và decision type.
-- Có lịch sử thay đổi/version control.
-- Phân quyền đọc phù hợp với thông tin nhạy cảm.
-- Dễ nhận biết “đang áp dụng” và “đã được thay thế”.
-- Có review triggers và exception expiry tracking.
+Minimum registry requirements:
+- Stable, never-reused IDs.
+- Title, status, owner, scope, and dates.
+- Links to related docs, PRs, and service catalog entries.
+- Search by service, domain, team, standard ID, and decision type.
+- Version-controlled edit history.
+- Read access controls protecting sensitive details.
+- Clear distinction between "in force" and "superseded".
+- Tracking for review triggers and exception expirations.
 
-Không nên xóa ADR bị supersede để “dọn sạch”; lịch sử ra quyết định thường cần thiết cho audit, rollback và học từ sự cố.
+Never delete superseded ADRs to "clean up"; historical decisions remain vital for audits, rollbacks, and post-incident learning.
 
-## 12. ADR nên nằm ở đâu trong Git workflow?
+## 12. Where Do ADRs Fit in the Git Workflow?
 
-Một cách áp dụng là **Docs-as-Code**:
-- Tạo file Markdown trong repository của team hoặc shared architecture registry.
-- Dùng pull request để lấy phản hồi từ stakeholder cần thiết.
-- Review tập trung vào logic và tradeoff, không chỉ chính tả.
-- Merge khi có decision authority phù hợp và mọi điều kiện chấp nhận được ghi rõ.
-- Gắn link ADR trong PR triển khai và service catalog.
-- Dùng version control làm lịch sử quyết định, không sửa âm thầm ADR accepted.
+A **Docs-as-Code** workflow:
+- Author Markdown files in the team repo or shared architecture registry.
+- Open pull requests to collect stakeholder feedback.
+- Focus reviews on logic and tradeoffs, not typos alone.
+- Merge once proper decision authority approves and acceptance criteria are recorded.
+- Link the ADR in implementation PRs and the service catalog.
+- Use version control for decision history instead of silently editing accepted ADRs.
 
-Một PR có thể chứa:
+An implementation PR can carry:
 - `docs/adr/0042-transactional-outbox.md`.
-- Đo benchmark hoặc threat model liên quan.
-- Link RFC và danh sách consumer bị ảnh hưởng.
-- CI check metadata ADR (ID, status, owner, link).
-- Link issue follow-up và deployment plan.
+- Related benchmarks or threat models.
+- RFC links and impacted consumer lists.
+- CI checks on ADR metadata (ID, status, owner, links).
+- Follow-up issues and deployment plans.
 
-**ADR merge không tự chứng minh quyết định đã triển khai.** Nên có trạng thái “accepted” tách với adoption/implementation status và liên kết các PR hiện thực, tests và dashboard.
+**Merging an ADR does not prove the decision is live in production.** Track "accepted" separately from implementation/adoption status, linking concrete PRs, tests, and dashboards.
 
-Trong các lĩnh vực cần phê duyệt chính thức, review Git có thể là một phần bằng chứng nhưng không mặc nhiên thay thế quy trình phê duyệt có chữ ký/ủy quyền riêng.
+In regulated domains requiring formal sign-off, Git reviews can provide supporting evidence without automatically replacing dedicated cryptographic/delegated approval workflows.
 
-## 13. Ví dụ ADR đầy đủ: chuẩn giao tiếp giữa Checkout và Payment
+## 13. Full ADR Example: Checkout-to-Payment Communication
 
-Một bài toán thực tế:
-- Checkout cần xác nhận thanh toán nhưng Payment provider có lúc timeout.
-- Synchronous call có latency tốt cho happy path.
-- Dữ liệu payment phải tránh double capture.
-- Trạng thái không xác định có thể cần reconciliation.
-- Team muốn deploy mỗi service độc lập.
+Real-world problem:
+- Checkout needs payment authorization, yet the payment provider occasionally times out.
+- Synchronous calls give low latency on the happy path.
+- Payment records must avoid double captures.
+- Unknown outcomes require reconciliation.
+- Teams want independent service deployments.
 
-Ba lựa chọn:
-1. Synchronous HTTP với idempotency và trạng thái pending khi timeout.
-2. Asynchronous orchestration với queue và workflow state.
-3. Shared DB transaction giữa Checkout và Payments.
+Three options:
+1. Synchronous HTTP with idempotency and pending states on timeout.
+2. Asynchronous orchestration via queues and workflow state.
+3. Shared DB transaction spanning Checkout and Payments.
 
-Giả sử nhóm chọn phương án 1 cho authorization theo request path, đồng thời đưa kết quả không chắc chắn vào state machine và reconciliation bất đồng bộ.
+Suppose the teams select Option 1 on the request path, routing uncertain outcomes into a state machine and asynchronous reconciliation.
 
-Ví dụ ADR:
+Example ADR:
 
 ```markdown
-# ADR-0073 — Payment authorization từ Checkout
+# ADR-0073 — Payment authorization from Checkout
 
 Status: Accepted
 Date: 2026-11-12
 Scope: Checkout -> Payment Authorization API
 Owners: Checkout Team, Payments Team
-Approvers: Domain owners cho mỗi bên
-Review trigger: p99 authorization > 2s hoặc provider outage tăng
+Approvers: Domain owners on each side
+Review trigger: p99 authorization > 2s or rising provider outages
 
 ## Context
-Checkout cần trả kết quả nhanh khi authorization thành công,
-nhưng network timeout không cho biết provider đã xử lý hay chưa.
+Checkout must return fast feedback on successful authorizations,
+yet network timeouts leave ambiguity over whether the provider committed.
 
 ## Drivers
-- Không charge trùng khi retry.
-- Có kết quả hợp đồng rõ: AUTHORIZED/DECLINED/PENDING.
-- Thời gian người dùng chờ có deadline.
-- Các service được deploy độc lập.
+- Never double-charge on retries.
+- Clear contract states: AUTHORIZED/DECLINED/PENDING.
+- Bounded user wait time.
+- Independent service deployments.
 
 ## Options
 1. Sync HTTP + stable operationId + reconciliation.
@@ -397,77 +397,77 @@ nhưng network timeout không cho biết provider đã xử lý hay chưa.
 3. Shared DB transaction.
 
 ## Decision
-Dùng HTTP trong thời hạn request budget; gửi operationId
-bất biến. Nếu timeout/unknown, Checkout ghi PENDING và
-reconcile theo provider operation identity; không tự charge lại.
+Use HTTP within the request budget, passing an immutable operationId.
+On timeout/unknown, Checkout records PENDING and reconciles via
+provider operation identity; never blindly re-charge.
 
 ## Consequences
-- Happy path phản hồi nhanh.
-- Cần idempotency, pending UX và reconciliation worker.
-- Availability của authorization chịu ảnh hưởng provider.
-- Không được retry vô hạn hoặc sinh operationId mới.
+- Fast happy-path response.
+- Requires idempotency, pending UX, and reconciliation workers.
+- Authorization availability tracks provider health.
+- Prohibits infinite retries or minting new operationIds.
 
 ## Evidence
-Contract tests cho AUTHORIZED/DECLINED/PENDING;
-fault-injection test timeout-after-provider-success;
-runbook đối soát và traceId.
+Contract tests for AUTHORIZED/DECLINED/PENDING;
+fault-injection test for timeout-after-provider-success;
+reconciliation runbook and traceId correlation.
 
 ## Rollout
-Provider contract first; consumer handles new state;
-canary; observe unknown-operation count; remove legacy path.
+Provider contract first; consumer handles new states;
+canary; watch unknown-operation counts; retire legacy path.
 
 ## Review
-Đánh giá lại nếu p99, traffic hay requirement thay đổi.
+Re-evaluate if p99, traffic, or product requirements change.
 ```
 
-ADR này ghi **sự lựa chọn và điều kiện**, không cố biến thành full API specification hoặc runbook chi tiết. Các bước triển khai và schema/event examples nên được liên kết tới tài liệu có owner riêng.
+This ADR captures **choices and constraints** without turning into a full API spec or detailed runbook. Execution details and schema examples link out to separately owned docs.
 
-## 14. Khi nào phải tạo exception thay vì ADR?
+## 14. When Must You File an Exception Instead of an ADR?
 
-Giả sử chuẩn công ty quy định:
-> Mọi public API phải dùng mTLS hoặc workload identity tương đương theo SEC-001 từ ngày hiệu lực.
+Suppose company standard `SEC-001` mandates:
+> All internal/public service APIs must enforce mTLS or equivalent workload identity by the effective date.
 
-Một hệ thống legacy do đối tác quản lý chỉ hỗ trợ TLS server authentication, chưa thể bật client cert trong 60 ngày. Team có thể có lý do kỹ thuật hợp lệ nhưng vẫn **không đáp ứng chuẩn**.
+A partner-managed legacy system supports only server-side TLS and cannot enable client certs for 60 days. The team has a valid technical constraint, yet still **fails the standard**.
 
-Trong trường hợp này:
-- ADR có thể ghi kiến trúc tích hợp với đối tác và phương án lâu dài.
-- Exception record ghi phạm vi chưa đạt SEC-001, đánh giá rủi ro, controls bù trừ, thời hạn và người chấp nhận.
-- Release pipeline/service catalog biết ngoại lệ được duyệt cho endpoint nào, tới bao giờ.
-- Có kế hoạch chuyển đổi, evidence và cảnh báo trước ngày hết hạn.
+In this case:
+- An ADR can document the partner integration architecture and long-term target.
+- An exception record logs the `SEC-001` gap, risk assessment, compensating controls, expiration date, and risk approver.
+- Release pipelines and the service catalog know which endpoint holds the exemption and until when.
+- A migration plan, verification evidence, and pre-expiry alerts are active.
 
-**Không tạo ADR “chúng ta quyết định không dùng mTLS” để né exception workflow**. Khi có quy tắc bắt buộc, lựa chọn lệch chuẩn phải được chấp thuận bởi đúng risk owner.
+**Never write an ADR saying "we decided not to use mTLS" to dodge the exception workflow.** Deviations from mandatory standards require explicit approval from the accountable risk owner.
 
-Ngược lại, việc chọn HTTP hay gRPC khi chuẩn không cấm một trong hai có thể chỉ cần ADR; tạo exception cho mọi khác biệt sẽ biến governance thành bureaucracy.
+Conversely, picking HTTP vs. gRPC when standards allow both needs only an ADR; demanding exceptions for every permitted choice turns governance into red tape.
 
-## 15. Định nghĩa exception chính xác
+## 15. Defining Exceptions Precisely
 
-Một exception nên được hiểu là:
+An exception should be understood as:
 
-> Sự chấp thuận **có giới hạn** cho một đối tượng và hành vi cụ thể không đáp ứng một yêu cầu hiện hành, dựa trên đánh giá rủi ro được ghi nhận, biện pháp kiểm soát bù trừ và kế hoạch kết thúc/xem xét lại.
+> A **time- and scope-bounded approval** allowing a specific target and behavior to deviate from an active requirement, backed by documented risk analysis, compensating controls, and a remediation/review plan.
 
-Các thành phần bắt buộc theo mô hình khuyến nghị:
-- **Exception ID:** ví dụ EXC-0031.
-- **Standard/control ID và version:** lệch khỏi yêu cầu nào.
-- **Object scope:** service, repository, environment, endpoint, region, tenant, dữ liệu.
-- **Current noncompliance:** hành vi hiện tại và lý do.
-- **Business justification:** tại sao chưa thể tuân thủ ngay.
-- **Risk analysis:** xác suất/tác động, assets bị ảnh hưởng, threat scenarios.
-- **Compensating controls:** biện pháp giảm rủi ro có thể xác minh.
-- **Owner/accountable person:** người chịu trách nhiệm xử lý.
-- **Risk approver:** người có thẩm quyền chấp nhận residual risk.
-- **Start date, expiry date, review date:** có hiệu lực trong bao lâu.
-- **Remediation plan:** milestones, owner, tickets, bằng chứng đạt chuẩn.
-- **Monitoring/kill switch:** cách phát hiện thay đổi rủi ro, điều kiện rút phép.
-- **Evidence links:** test, scan, diagram, threat model, approval record.
-- **Status:** Requested/Approved/Expired/Closed/Revoked hoặc bộ trạng thái tương đương.
+Recommended mandatory fields:
+- **Exception ID:** e.g., `EXC-0031`.
+- **Standard/control ID and version:** which requirement is waived.
+- **Object scope:** exact service, repository, environment, endpoint, region, tenant, data.
+- **Current noncompliance:** present behavior and root cause.
+- **Business justification:** why immediate compliance is blocked.
+- **Risk analysis:** likelihood/impact, exposed assets, threat scenarios.
+- **Compensating controls:** verifiable risk-reducing safeguards.
+- **Owner/accountable person:** who drives remediation.
+- **Risk approver:** authorized party accepting residual risk.
+- **Start date, expiry date, review date:** explicit validity window.
+- **Remediation plan:** milestones, owners, tracking tickets, completion proof.
+- **Monitoring/kill switch:** how to detect rising risk and revoke early.
+- **Evidence links:** tests, scans, diagrams, threat models, approval records.
+- **Status:** Requested/Approved/Expired/Closed/Revoked or equivalent state machine.
 
-Một ngoại lệ “Service A được miễn security checks” là **quá rộng**. Ngoại lệ phải định danh control cụ thể và phạm vi nhỏ nhất có thể.
+An exception stating "Service A is exempt from security checks" is **far too broad**. Exceptions must name exact controls and the narrowest viable scope.
 
-## 16. Mẫu exception record
+## 16. Exception Record Template
 
 ```yaml
 exception_id: EXC-0031
-title: "Legacy partner endpoint chưa hỗ trợ mTLS"
+title: "Legacy partner endpoint lacks mTLS support"
 status: approved
 standard:
   id: SEC-001
@@ -486,20 +486,20 @@ start_date: "2026-11-12"
 review_date: "2026-12-01"
 expires_at: "2027-01-12"
 justification: >
-  Partner cần lộ trình nâng endpoint và cấp client certificates;
-  đổi ngay sẽ làm gián đoạn luồng xác nhận giao hàng.
+  Partner needs migration runway to upgrade endpoint and issue client certs;
+  forcing an immediate cutover breaks delivery confirmation flows.
 risk:
   scenarios:
     - "Endpoint impersonation under compromised network path"
   inherent_level: high
   residual_level: medium
 compensating_controls:
-  - "IP allowlist + private egress route theo điều kiện hạ tầng"
+  - "IP allowlist + private egress route per infrastructure constraints"
   - "OAuth audience-bound credentials with short lifetime"
   - "Strict request signing and replay protection"
   - "Dedicated audit and anomaly alerting"
 remediation:
-  target: "Chuyển sang mTLS per SEC-001"
+  target: "Migrate to mTLS per SEC-001"
   milestones:
     - "Sandbox certificate onboarding"
     - "Staging integration test"
@@ -512,31 +512,31 @@ evidence:
   approval: "link-to-approval-record"
 ```
 
-Đây là **dữ liệu minh họa**, không phải yêu cầu schema phổ quát. Các hostname, dates, IDs và approvals trong ví dụ không đại diện cho đối tượng thật. Những compensating controls phải được Security đánh giá dựa trên threat model; IP allowlist hoặc request signing **không tự bảo đảm** mức an toàn tương đương mTLS trong mọi threat scenario.
+This is **illustrative data**, not a universal schema mandate. Hostnames, dates, IDs, and approvals are fictional. Compensating controls must be evaluated by Security against a threat model; IP allowlists or request signing **do not automatically match** mTLS across every threat scenario.
 
-Một exception chỉ được xem là **đang có hiệu lực** khi status, ngày hiệu lực, scope và approval đáp ứng đúng chính sách. Không coi file YAML tồn tại là đủ để CI cho qua tất cả controls.
+An exception counts as **active** only when status, validity window, scope, and independent approval satisfy policy. Never let the mere presence of a YAML file bypass all CI controls.
 
-## 17. Exception khác risk acceptance vĩnh viễn
+## 17. Exceptions vs. Permanent Risk Acceptance
 
-Một số rủi ro có thể được doanh nghiệp chấp nhận lâu dài; nhưng điều đó không có nghĩa nên gọi mọi quyết định chấp nhận rủi ro là “ngoại lệ tạm thời”.
+Businesses may consciously accept certain long-term risks, yet calling every risk acceptance a "temporary exception" muddies governance.
 
-Phân biệt:
-- **Temporary exception:** chưa đạt chuẩn có hiệu lực, có remediation và expiry.
-- **Risk acceptance:** cơ quan có thẩm quyền chấp nhận residual risk theo quy trình doanh nghiệp; có thể có chu kỳ review.
-- **Policy change:** tổ chức thay chuẩn vì yêu cầu cũ không còn hợp lý, với assessment và version mới.
-- **Waiver for legacy end-of-life:** phạm vi bị giới hạn cho hệ sắp bỏ, có lộ trình đóng thực tế.
-- **Emergency exception:** phê duyệt thời hạn ngắn trong incident hoặc security patch, với hậu kiểm.
-- **False positive suppression:** một công cụ báo sai; cần evidence chứng minh không vi phạm, không nhất thiết là exception thực.
+Distinguish:
+- **Temporary exception:** active standard not yet met, carrying remediation milestones and expiry.
+- **Risk acceptance:** authorized leadership accepts residual risk per enterprise risk process, typically with periodic reviews.
+- **Policy change:** org updates the standard because the old rule no longer makes sense, via formal assessment and versioning.
+- **Waiver for legacy end-of-life:** tightly scoped to a retiring system with a real shutdown timeline.
+- **Emergency exception:** short-lived approval during an incident or security patch, followed by post-review.
+- **False positive suppression:** scanner misreported a non-issue; requires proof of non-violation rather than a true exception.
 
-Nếu một số lượng lớn service liên tục xin cùng ngoại lệ, có hai khả năng:
-1. Nhiều team đang gặp cùng một rào cản kỹ thuật và cần platform hỗ trợ.
-2. Chuẩn hiện tại không còn phù hợp hoặc không có phương án thực thi khả thi.
+When many services repeatedly request the same exception, two causes stand out:
+1. Teams face a shared technical barrier needing platform enablement.
+2. The standard is miscalibrated or lacks a viable execution path.
 
-Trong cả hai trường hợp, nên **xem lại cách thiết kế policy**, không chỉ gia hạn hàng loạt exception vô thời hạn.
+In both cases, **redesign the policy or platform**, rather than endlessly renewing waivers.
 
-## 18. Luồng xin và phê duyệt ngoại lệ
+## 18. Exception Request and Approval Workflow
 
-Một vòng đời minh họa:
+Illustrative lifecycle:
 
 ```text
 Identify deviation
@@ -572,71 +572,71 @@ Continuous monitoring and milestone reviews
         +----> Expired -> No automatic continuation
 ```
 
-Đầu vào phải đủ để người duyệt hiểu **rủi ro cụ thể**. Không nên duyệt chỉ dựa vào “deadline business gấp” nếu thiếu blast radius, data classification và controls. Tuy nhiên, workflow cũng không nên kéo dài hàng tuần cho một ngoại lệ nhỏ có rủi ro thấp và mô hình xử lý đã rõ.
+Submissions must give reviewers enough context to judge **concrete risk**. Never approve solely on "urgent business deadline" without blast radius, data classification, and controls. Conversely, workflows should not take weeks for low-risk deviations with well-understood mitigations.
 
-### Risk-based routing
+### Risk-Based Routing
 
-| Mức độ | Ví dụ | Dạng review hợp lý |
+| Risk level | Example | Appropriate review |
 | --- | --- | --- |
-| Thấp | Lệch khuyến nghị không liên quan dữ liệu nhạy cảm | Team owner hoặc automation |
-| Trung bình | Tạm không đạt standard observability trên service nội bộ | Platform/architecture owner, có deadline |
-| Cao | Thay mô hình auth, encryption, tenant isolation hoặc DR cho dữ liệu nhạy cảm | Security/risk authority và affected business owner |
-| Rất cao/không chấp nhận | Thiếu control pháp lý bắt buộc, khả năng lộ dữ liệu nghiêm trọng | Có thể không được phép cấp exception |
+| Low | Deviating from a recommendation unrelated to sensitive data | Team owner or automation |
+| Medium | Temporary observability gap on an internal service | Platform/architecture owner, with deadline |
+| High | Altering auth, encryption, tenant isolation, or DR for sensitive data | Security/risk authority and affected business owner |
+| Critical/unacceptable | Missing mandatory legal control, severe data exposure risk | Exceptions prohibited outright |
 
-Bảng minh họa logic điều phối; tiêu chí phê duyệt thực tế phụ thuộc pháp luật, chính sách và delegation của tổ chức. Một số yêu cầu **không được miễn trừ** ngay cả khi có người chịu trách nhiệm.
+This table illustrates routing logic; real approval criteria depend on law, policy, and organizational delegation. Some mandates **cannot be waived** even if someone offers to accept responsibility.
 
-## 19. Quyền phê duyệt và separation of duties
+## 19. Approval Authority and Separation of Duties
 
-Người đề xuất ngoại lệ thường muốn release nhanh. Người đánh giá rủi ro phải đủ độc lập để xem xét tác động, đặc biệt với bảo mật và compliance.
+Exception requesters naturally want to ship fast. Risk reviewers must remain sufficiently independent to evaluate impact, especially for security and compliance.
 
-Một ma trận RACI tham khảo:
+Reference RACI matrix:
 
-| Hoạt động | Service team | Platform/Architect | Security/Risk | Product owner | Audit/Compliance |
+| Activity | Service team | Platform/Architect | Security/Risk | Product owner | Audit/Compliance |
 | --- | --- | --- | --- | --- | --- |
-| Viết ADR local | R/A | C | C nếu liên quan | I/C | I khi cần |
-| Quyết định cross-service standard | C | R/A | C/A theo control | C | C |
-| Xin exception | R | C | C | C | I |
-| Phân tích residual risk | R cung cấp bằng chứng | C | R/A theo policy | C | C |
-| Chấp nhận exception high-risk | C | C | A theo delegation | C/A nếu yêu cầu | C |
-| Thực hiện remediation | R/A | C | V kiểm soát | I | I |
-| Theo dõi expiry/evidence | R | R hỗ trợ automation | A cho risk review | I | I/C |
+| Author local ADR | R/A | C | C if relevant | I/C | I when needed |
+| Decide cross-service standard | C | R/A | C/A per control | C | C |
+| Request exception | R | C | C | C | I |
+| Analyze residual risk | R provides evidence | C | R/A per policy | C | C |
+| Approve high-risk exception | C | C | A per delegation | C/A if required | C |
+| Execute remediation | R/A | C | V verifies controls | I | I |
+| Track expiry/evidence | R | R supports automation | A for risk review | I | I/C |
 
-R = Responsible, A = Accountable, C = Consulted, I = Informed. Đây không phải RACI bắt buộc. Trong bảng, một số hoạt động có nhiều bên phê duyệt theo loại rủi ro; tổ chức nên xác định **người accountable cuối cùng** rõ trong từng luồng để tránh mơ hồ.
+R = Responsible, A = Accountable, C = Consulted, I = Informed (V = Verifies). This is not a mandatory RACI. Where multiple parties review by risk type, clarify **one ultimate accountable owner** per flow to avoid ambiguity.
 
-Một service owner **không nên tự tạo, tự đánh giá và tự chấp nhận ngoại lệ an ninh nghiêm trọng** không có review độc lập khi policy yêu cầu separation of duties.
+A service owner **must never self-create, self-assess, and self-approve severe security exceptions** without independent review when policy requires separation of duties.
 
-## 20. Thời hạn và lifecycle của exception
+## 20. Exception Expiration and Lifecycle
 
-Exception không được để “vô hạn” vì hệ thống có thể dần quên lý do tồn tại.
+Exceptions must never be "indefinite," or systems slowly forget why they exist.
 
-Cơ chế tối thiểu:
+Minimum mechanisms:
 - `requested_at`, `approved_at`, `starts_at`, `expires_at`.
-- `review_at` trước expiry đủ lâu để xử lý.
-- `last_verified_at` và chứng cứ controls còn hiệu lực.
-- `remediation_owner` và milestones.
-- Cảnh báo khi gần hết hạn, bị quá hạn hoặc conditions thay đổi.
-- Có logic revoke khi rủi ro tăng, không chờ expiry.
-- Đóng exception chỉ sau khi kiểm tra compliance, không chỉ sau khi PR merge.
-- Gia hạn bằng **assessment mới có dấu vết**, không sửa trực tiếp ngày hết hạn cũ rồi làm mất lịch sử.
+- `review_at` sufficiently ahead of expiry to act.
+- `last_verified_at` and proof compensating controls remain active.
+- `remediation_owner` and milestones.
+- Alerts when approaching expiry, overdue, or when conditions shift.
+- Revocation capability if risk escalates, without waiting for expiry.
+- Closure only after compliance verification, never solely on PR merge.
+- Renewals recorded as **fresh audited assessments**, never overwriting old expiration dates in-place.
 
-Một rule minh họa:
-- Cảnh báo trước 30 ngày.
-- Escalate trước 7 ngày nếu chưa có remediation evidence.
-- Tới ngày hết hạn, gate ngăn release rủi ro trong phạm vi áp dụng theo policy; có cơ chế emergency override đúng thẩm quyền.
-- Nếu production đang chạy, expiry không nhất thiết đồng nghĩa tự động tắt service vì có thể tạo outage lớn; cần incident/escalation plan được định nghĩa trước.
+Illustrative rule:
+- Warn 30 days ahead.
+- Escalate 7 days ahead if remediation evidence is missing.
+- Upon expiry, release gates block new deployments in that scope per policy, with an authorized emergency override path.
+- For live production services, expiry does not necessarily mean auto-killing running Pods (which could trigger a major outage); follow a pre-defined incident/escalation plan.
 
-Một ngoại lệ đã hết hạn có thể là **noncompliance đang tồn tại** cần quản lý; không nên đánh đồng việc “chưa deploy phiên bản mới” với việc “đã khắc phục rủi ro”.
+An expired exception represents **active noncompliance** needing management—never confuse "we haven't deployed a new build" with "the risk is gone".
 
-## 21. Scope ngoại lệ phải đủ hẹp
+## 21. Scopes Must Be Narrow
 
-Một ngoại lệ cần hạn chế bốn chiều:
+Constrain exceptions along four dimensions:
 
-1. **Đối tượng:** service cụ thể, endpoint, repository hoặc workload identity.
-2. **Môi trường:** production/staging/region/cluster.
-3. **Hành vi/kiểm soát:** rule nào, trường hợp nào được cho phép.
-4. **Thời gian:** từ khi nào, tới khi nào, điều kiện revoke.
+1. **Target:** exact service, endpoint, repository, or workload identity.
+2. **Environment:** production/staging/region/cluster.
+3. **Rule/behavior:** exact control ID and permitted deviation.
+4. **Time:** start, expiration, and early-revocation conditions.
 
-Ví dụ tốt:
+Good example:
 
 ```text
 EXC-0031:
@@ -647,29 +647,29 @@ EXC-0031:
   expires = 2027-01-12
 ```
 
-Ví dụ xấu:
+Bad example:
 
 ```text
 All shipping projects may bypass transport security
 until migration is complete.
 ```
 
-Mẫu xấu không có ngày cụ thể, phạm vi và cơ chế xác minh. Khi policy-as-code triển khai, scope quá rộng có thể cho phép các endpoint không liên quan vô tình né kiểm soát.
+The bad example lacks dates, boundaries, and verification. When enforced via policy-as-code, overly broad scopes let unrelated endpoints slip past controls unnoticed.
 
-## 22. Policy-as-code và automated guardrails
+## 22. Policy-as-Code and Automated Guardrails
 
-Những quy tắc rõ ràng có thể được chuyển thành kiểm tra tự động:
+Explicit standards can become automated checks:
 
-- Không deploy image chứa high-risk secret scanning findings.
-- Pod cần resource requests/limits theo policy.
-- Workload identity phải dùng service account riêng.
-- Artifact phải có provenance/signature theo chuẩn áp dụng.
-- Public API phải khai báo schema/owner/SLO.
-- Database migrations phải qua compatibility tests.
-- Không tạo wildcard network access nếu không có phê duyệt phù hợp.
-- Deployment cần health probes, log/tracing conventions hoặc policy tương đương.
+- Block images with high-risk secret-scanning findings.
+- Require Pod resource requests/limits per policy.
+- Require dedicated ServiceAccounts for workload identity.
+- Require artifact provenance/signatures per active standard.
+- Require schemas/owners/SLOs on public APIs.
+- Require compatibility tests on database migrations.
+- Block wildcard network access without proper approval.
+- Require health probes and standard logging/tracing configs.
 
-Pipeline minh họa:
+Illustrative pipeline:
 
 ```text
 Pull Request
@@ -697,13 +697,13 @@ Pull Request
                    Continue with evidence
 ```
 
-Không nên chỉ kiểm tra “exception ID có tồn tại”. Gate cần xác minh ID gắn đúng service/control/version/scope, status được duyệt, chưa hết hạn và compensating controls có evidence phù hợp.
+Never check merely whether "an exception ID exists". Gates must verify the ID matches the exact service/control/version/scope, holds approved status, is unexpired, and has verified compensating controls.
 
-Trong Kubernetes có thể dùng admission policies, OPA/Gatekeeper hoặc Kyverno theo năng lực đang triển khai; trong Git có linters/custom checks; trong artifact pipeline có security scanners. Chọn công cụ phù hợp với hệ thực tế, không biến một tên tool thành bảo đảm compliance.
+In Kubernetes, use admission policies, OPA/Gatekeeper, or Kyverno as appropriate; in Git, linters/custom checks; in artifact pipelines, security scanners. Match tools to reality rather than treating a tool brand as proof of compliance.
 
-## 23. Một ví dụ policy evaluation minh họa
+## 23. Illustrative Policy Evaluation Logic
 
-Pseudocode, không phụ thuộc một engine policy cụ thể:
+Pseudocode independent of any specific policy engine:
 
 ```text
 function allowDeployment(service, target, control):
@@ -736,71 +736,71 @@ function allowDeployment(service, target, control):
     return ALLOW
 ```
 
-Đây là logic khái niệm. Một hệ thực cần xử lý timezones, clock skew, signed approval evidence, cache invalidation, service identity, exception registry availability và fail-safe behavior. “Cho qua khi registry không truy cập được” có thể tạo lỗ hổng; “chặn tất cả khi registry hỏng” có thể tạo outage pipeline. Phải chọn hành vi dựa trên risk model và khả năng vận hành.
+This is conceptual logic. Production engines must handle timezones, clock skew, signed approval evidence, cache invalidation, service identity, registry availability, and fail-safe modes. "Allow everything when the registry is unreachable" creates a bypass; "block everything when the registry blips" causes pipeline outages. Choose behavior from your risk model and operational resilience targets.
 
-**Không để nội dung PR tự khai báo `approved=true` rồi được phép bypass control.** Bằng chứng phê duyệt phải đến từ nguồn có quyền độc lập.
+**Never let PR contents self-declare `approved=true` to bypass controls.** Approval evidence must originate from an independent, authoritative source.
 
-## 24. Quản lý ngoại lệ liên quan bảo mật: không biến waiver thành lỗ hổng
+## 24. Security Exceptions: Don't Turn Waivers Into Vulnerabilities
 
-Một số tình huống có thể xuất hiện:
-- Legacy service chưa hỗ trợ mTLS.
-- Third-party library có vulnerability nhưng chưa có bản vá hoặc việc nâng cấp phá compatibility.
-- Service cần egress rộng hơn chuẩn trong giai đoạn migration.
-- Cơ chế mã hóa/backup chưa đạt baseline mới.
-- Workload không thể xoay secret tự động do provider legacy.
+Common scenarios:
+- Legacy service cannot support mTLS yet.
+- Third-party library has a vulnerability with no patch yet, or upgrading breaks compatibility.
+- Service needs wider egress during a migration.
+- Encryption/backup mechanism hasn't met the latest baseline.
+- Workload cannot auto-rotate secrets due to a legacy provider.
 
-Cần đánh giá:
-1. Threat scenario nào đang mở?
-2. Dữ liệu hoặc quyền nào có thể bị lộ/lạm dụng?
-3. Hệ thống bị ảnh hưởng nằm trong trust boundary nào?
-4. Có compensating controls đã được kiểm thử không?
-5. Monitoring có phát hiện exploit/violation không?
-6. Thời hạn exposure và phương án emergency revoke?
-7. Compliance/legal requirement có cho phép exception không?
-8. Nếu không thể đáp ứng, có cách đổi kiến trúc hoặc ngừng chức năng không?
+Evaluate:
+1. Which threat scenarios remain open?
+2. What data or privileges could be exposed or abused?
+3. Which trust boundary encloses the affected system?
+4. Are compensating controls tested?
+5. Will monitoring detect exploitation or violations?
+6. What is the exposure window and emergency revocation plan?
+7. Do compliance/legal obligations permit an exception?
+8. If unmitigable, can the architecture change or the feature be disabled?
 
-Không coi exception như giấy phép bỏ logging, bỏ authentication hoặc dùng credential chung lâu dài. Với controls quan trọng, một số rủi ro **không thể được chấp nhận ở cấp team**.
+Never treat exceptions as a license to turn off logging, drop authentication, or share static credentials indefinitely. For critical controls, certain risks **cannot be accepted at the team level**.
 
-## 25. Ngoại lệ về reliability và SLO
+## 25. Reliability and SLO Exceptions
 
-Không phải exception nào cũng thuộc bảo mật.
+Not every exception is security-related.
 
-Ví dụ chuẩn vận hành yêu cầu:
-- Critical service có readiness/liveness health probes.
-- SLO và burn-rate alerts.
-- Graceful shutdown, retry budget và circuit breaker cho downstream bắt buộc.
-- RPO/RTO và DR drill cho dữ liệu quan trọng.
-- Immutable artifact và rollback path.
+Operational standards might require:
+- Critical services expose readiness/liveness health probes.
+- SLOs and burn-rate alerts configured.
+- Graceful shutdown, retry budgets, and circuit breakers for mandatory downstreams.
+- RPO/RTO targets and DR drills for critical data.
+- Immutable artifacts and rollback paths.
 
-Một service legacy chưa thể có DR test tự động trong vòng một quý có thể xin ngoại lệ nếu:
-- Định rõ những business operations và dữ liệu chịu rủi ro.
-- Có manual restore runbook đã được thử nghiệm trong sandbox.
-- Có thêm backup verification và alert về replication lag.
-- Có owner chịu trách nhiệm, milestone tự động hóa và expiry.
-- Risk approver chấp nhận residual RPO/RTO impact.
+A legacy service unable to automate DR tests within one quarter might seek an exception if:
+- Exposed business operations and data at risk are explicitly listed.
+- A manual restore runbook has been tested in a sandbox.
+- Extra backup verification and replication-lag alerts are enabled.
+- An accountable owner, automation milestones, and expiry are set.
+- The risk approver accepts the residual RPO/RTO impact.
 
-Nếu hệ thống đã tiêu hết error budget, exception về việc bỏ deploy gate cần được đánh giá theo user impact và release policy; không tự cho phép với lý do “đang gấp”.
+When an error budget is exhausted, waiving a deploy gate must be judged on user impact and release policy—never granted casually for "being in a hurry".
 
-Một **reliability exception** cũng cần scope, evidence và thời hạn giống security exception. Chỉ có mức review/owner khác tùy chính sách.
+A **reliability exception** still requires scope, evidence, and expiration just like a security exception, differing only in reviewers and owners per policy.
 
-## 26. Ngoại lệ về dữ liệu và API contract
+## 26. Data and API Contract Exceptions
 
-Các trường hợp thường gặp:
-- Consumer cũ chưa thể nâng schema, provider phải giữ deprecated endpoint lâu hơn chuẩn.
-- Legacy integration dùng shared database read-only trong thời gian phân tách.
-- Một event topic chưa có schema registry compatibility check.
-- Data warehouse cần tiếp tục đọc schema cũ dù đã có model mới.
-- Công việc batch dùng manual export vì connector chưa hỗ trợ.
+Common cases:
+- Old consumers haven't upgraded schemas yet, forcing the provider to keep a deprecated endpoint past standard timelines.
+- Legacy integration uses read-only shared database access during decomposition.
+- An event topic lacks schema registry compatibility checks temporarily.
+- A data warehouse must read legacy schemas despite a newer model existing.
+- Batch exports run manually because connectors aren't ready.
 
-Risk:
-- API breaking change, lỗi triển khai lockstep.
-- Vi phạm data ownership.
-- Quyền dữ liệu rộng hơn cần thiết.
-- Event replay không đọc được schema cũ.
-- Dữ liệu nhạy cảm bị nhân bản vượt chính sách.
-- Drift giữa nguồn và read projection.
+Risks:
+- Breaking API changes and lockstep deployment failures.
+- Violated data ownership.
+- Overly broad database permissions.
+- Event replays failing on older schemas.
+- Sensitive data duplicated outside policy bounds.
+- Drift between sources of truth and read projections.
 
-Một ngoại lệ nên có migration path như:
+Exceptions need a migration path such as:
 ```text
 Temporary shared DB read
    → add read API/CDC contract
@@ -810,43 +810,43 @@ Temporary shared DB read
    → close exception
 ```
 
-Không đóng ngoại lệ khi chỉ có code mới, trong khi DB grant cũ vẫn tồn tại. **Evidence thực tế của removal** là điều kiện đóng.
+Never close the exception just because new code deployed while old DB grants remain active. **Verified removal evidence** is the closure condition.
 
-## 27. Quyết định kiến trúc trong incident và emergency change
+## 27. Architectural Decisions During Incidents and Emergency Changes
 
-Trong sự cố nghiêm trọng, đội vận hành có thể phải quyết định nhanh:
-- Disable một feature gây lỗi.
-- Tạm chuyển traffic sang vùng khác.
-- Thay retry limit, circuit breaker hoặc load shedding.
-- Tạm cho phép fallback không đầy đủ để giảm user impact.
-- Chặn một integration độc hại hoặc không ổn định.
+During severe outages, operators must act rapidly:
+- Disable a failing feature.
+- Fail traffic over to another region.
+- Adjust retry limits, circuit breakers, or load shedding.
+- Temporarily enable a degraded fallback to protect users.
+- Block an abusive or unstable integration.
 
-Không hợp lý nếu yêu cầu hội đồng họp 3 ngày trước khi giảm thiểu một incident đang diễn ra. Nhưng cũng không nên để quyết định rủi ro cao biến mất khỏi lịch sử.
+Convening a 3-day board during an active outage makes no sense. Equally, high-risk emergency moves must not vanish from institutional memory.
 
-Mô hình:
-1. Incident commander và người có thẩm quyền ra quyết định khẩn cấp.
-2. Ghi action/time/owner/impact trong incident log.
-3. Thực hiện mitigation có rollback/expiry khi có thể.
-4. Sau incident, tạo ADR hoặc exception record hậu kiểm nếu thay đổi tạo trạng thái kiến trúc/rủi ro kéo dài.
-5. Đánh giá residual risk, controls và remediation.
-6. Đóng tạm thời hoặc chính thức hóa thiết kế đúng quy trình.
+Workflow:
+1. Incident commander and authorized responders make the emergency call.
+2. Record action, timestamp, owner, and impact in the incident log.
+3. Apply mitigations with rollback or expiration hooks where possible.
+4. Post-incident, file a retrospective ADR or exception record if the change leaves lasting architectural or risk impact.
+5. Assess residual risk, controls, and remediation.
+6. Close out temporarily or formalize the design through normal channels.
 
-**Emergency exception cần thời hạn ngắn và review sau sự kiện.** Không coi incident kết thúc là lý do giữ một bypass vô thời hạn.
+**Emergency exceptions need short expiration windows and post-incident reviews.** Incident resolution does not justify keeping an indefinite bypass.
 
-## 28. Liên kết ADR và exception với Service Catalog
+## 28. Linking ADRs and Exceptions to the Service Catalog
 
-Service catalog có thể là nơi tìm nhanh:
-- Service owner và on-call.
+The service catalog provides quick lookup for:
+- Service owner and on-call.
 - Repository, runtime, cluster/region.
-- Public API/events và data classification.
-- Dependencies và downstream consumers.
-- SLO, dashboards và runbooks.
-- Active ADRs ảnh hưởng đến service.
-- Active exceptions và ngày hết hạn.
-- Standards/control coverage và evidence.
-- Các PR/migrations đang thay đổi boundary.
+- Public APIs/events and data classification.
+- Dependencies and downstream consumers.
+- SLOs, dashboards, and runbooks.
+- Active ADRs impacting the service.
+- Active exceptions and expiration dates.
+- Standards/control coverage and evidence.
+- Active PRs/migrations modifying boundaries.
 
-Ví dụ record:
+Example record:
 
 ```yaml
 service: orders
@@ -859,7 +859,7 @@ adrs:
   - ADR-0073
 exceptions:
   - id: EXC-0031
-    note: "chỉ ví dụ; xác minh scope trước khi gắn"
+    note: "example only; verify scope before attaching"
 standards:
   - API-004@2.1
   - OBS-003@1.4
@@ -869,11 +869,11 @@ links:
   runbook: "service-incident-runbook-link"
 ```
 
-Các trường và đường dẫn minh họa, không phải dữ liệu doanh nghiệp thật. Quan trọng là developer không cần biết tên một kiến trúc sư để tìm quyết định. Metadata nên được cập nhật bằng CI/catalog automation khi có thể; không dựa vào sửa tay ở nhiều wiki không đồng bộ.
+Fields and paths are illustrative, not real corporate data. What matters is that developers can locate decisions without knowing an architect's name. Sync metadata via CI/catalog automation where possible rather than editing out-of-sync wikis by hand.
 
-## 29. Traceability: nối requirement, ADR, code, control và evidence
+## 29. Traceability: Connecting Requirements, ADRs, Code, Controls, and Evidence
 
-Một chuỗi truy vết:
+A traceability chain:
 
 ```text
 Business requirement / Risk
@@ -904,7 +904,7 @@ Business requirement / Risk
              +--> Review trigger / new ADR
 ```
 
-Với ngoại lệ, thêm:
+For exceptions, add:
 ```text
 Failed control
      |
@@ -918,509 +918,509 @@ CI/deployment policy records exception ID
 Remediation PRs → Verification → Exception closure
 ```
 
-Không phải mọi thay đổi cần toàn bộ tài liệu. Mức traceability nên theo **rủi ro và tác động**. Một service dùng thử nội bộ không xử lý dữ liệu nhạy cảm có thể cần hồ sơ nhẹ hơn một payment service chịu compliance và kiểm soát pháp lý.
+Not every change needs exhaustive documentation. Match traceability depth to **risk and impact**. An internal sandbox without sensitive data needs lighter records than a regulated payment service.
 
-## 30. Quản lý ID, version và supersession
+## 30. Managing IDs, Versions, and Supersession
 
-Một số quy tắc thực dụng:
-- Mỗi ADR có ID duy nhất và ổn định, ví dụ `ADR-0042`.
-- Mỗi exception có ID riêng, ví dụ `EXC-0031`.
-- Không tái sử dụng ID ngay cả khi document bị rejected/retired.
-- Tiêu đề có thể đổi nhưng ID giữ nguyên.
-- Khi thay quyết định, tạo ADR mới và chỉ ra `Supersedes: ADR-0042`.
-- ADR cũ cập nhật metadata `Superseded by: ADR-0079` nếu workflow cho phép, không sửa lý do lịch sử.
-- Chuẩn phải có version và ngày hiệu lực; exceptions tham chiếu version kiểm soát.
-- Khi chuẩn nâng major version, phải đánh giá các exception cũ còn phù hợp hay cần reapproval.
-- Quyết định trong repo cũ khi service được tách/merge cần được giữ index hoặc redirect.
-- Với ADR chứa thông tin nhạy cảm, đặt quyền đọc và summary công khai theo policy thay vì phát tán secrets.
+Pragmatic rules:
+- Every ADR carries a unique, stable ID, e.g., `ADR-0042`.
+- Every exception carries its own ID, e.g., `EXC-0031`.
+- Never reuse IDs, even for rejected or retired records.
+- Titles may evolve, while IDs stay fixed.
+- When reversing or updating a decision, author a new ADR specifying `Supersedes: ADR-0042`.
+- Update the old ADR's metadata (`Superseded by: ADR-0079`) if workflows allow, without rewriting historical reasoning.
+- Standards carry versions and effective dates; exceptions reference exact control versions.
+- When a standard bumps a major version, review existing exceptions for continued validity or re-approval.
+- Preserve indices or redirects when services split or merge away from old repos.
+- Protect ADRs containing sensitive context with proper read permissions and sanitized public summaries instead of leaking secrets.
 
-Một nguyên tắc hữu ích: **ghi nguyên nhân và trạng thái hiện tại tách biệt**. Current standard có thể thay, nhưng lý do decision ở thời điểm cũ phải còn đọc được.
+Useful rule: **separate historical rationale from current status**. Current standards evolve, yet the reasoning behind yesterday's decision must remain legible.
 
-## 31. Tối ưu kích thước ADR: ngắn mà đủ bằng chứng
+## 31. Sizing ADRs: Concise Yet Evidenced
 
-Một cấu trúc ADR hiệu quả:
-- 1 đoạn mô tả context, có con số/ràng buộc.
+An effective ADR layout:
+- 1 paragraph of context with concrete numbers/constraints.
 - 3–5 decision drivers.
-- 2–4 lựa chọn thực tế có tradeoff.
-- 1 quyết định rõ, có scope.
-- Positive/negative consequences.
-- Chủ thể review và validation.
-- Link chi tiết.
+- 2–4 realistic options with tradeoffs.
+- 1 clear decision with explicit scope.
+- Honest positive and negative consequences.
+- Reviewers and validation plan.
+- Links to supporting detail.
 
-Những câu nên tránh:
-- “Chúng tôi chọn X vì best practice.”
-- “Chọn Kafka vì scalable.”
-- “Sẽ làm nhanh hơn.”
-- “Security đã duyệt.”
-- “Tương thích với mọi hệ thống.”
+Phrases to avoid:
+- "We chose X because it is best practice."
+- "Chose Kafka because it is scalable."
+- "Will make things faster."
+- "Security approved it."
+- "Compatible with all systems."
 
-Thay bằng:
-- “Chọn event-driven vì hành vi không cần response ngay, có thể chấp nhận kết quả chậm tối đa 2 phút và đã có idempotent consumer.”
-- “Thử nghiệm dưới peak 4.000 events/giây cho thấy consumer xử lý ổn định trong quota hiện có; nếu vượt ngưỡng cần đo lại.”
-- “Security approver được xác định trong approval record; residual risk và expiry nằm ở EXC-...”
-- “Chỉ áp dụng cho Orders read projection; Payment Capture tiếp tục dùng synchronous API.”
+Replace with:
+- "Chose event-driven because callers don't need immediate responses, up to 2 minutes of latency is acceptable, and consumers are idempotent."
+- "Load tests at 4,000 events/sec peak showed stable consumer processing within current quotas; re-measure if volume exceeds threshold."
+- "Security approver recorded in approval log; residual risk and expiry tracked in EXC-..."
+- "Applies solely to Orders read projections; Payment Capture continues using synchronous APIs."
 
-Tài liệu nên đủ cụ thể để có thể kiểm chứng, không quá dài tới mức mọi người ngại đọc.
+Documents should be concrete enough to verify, yet concise enough that people actually read them.
 
-## 32. Review triggers: khi nào cần xem lại quyết định?
+## 32. Review Triggers: When Should a Decision Be Revisited?
 
-Không phải cứ đến mỗi quý là phải họp review mọi ADR, nhưng những giả định quan trọng cần cơ chế kiểm tra.
+You do not need quarterly meetings to review every ADR, yet critical assumptions need triggers.
 
-Ví dụ triggers:
-- Traffic tăng hơn năng lực đã dùng trong benchmark.
-- p99 latency vượt SLO trong nhiều cửa sổ.
-- Team ownership hoặc ranh giới domain thay đổi.
-- Chính sách bảo mật/compliance đổi.
-- Vendor ngừng hỗ trợ một API hoặc phiên bản.
-- Một incident cho thấy failure mode chưa được xem xét.
-- Shared database coupling ngăn independent deployment.
-- RPO/RTO mới khắt khe hơn khi business criticality tăng.
-- Data residency thay đổi do mở thị trường.
-- Chi phí vận hành vượt ngưỡng chấp nhận.
-- Consumer count và schema compatibility có thay đổi lớn.
+Example triggers:
+- Traffic outgrows benchmarked capacity.
+- p99 latency breaches SLO across multiple windows.
+- Team ownership or domain boundaries shift.
+- Security/compliance regulations change.
+- A vendor deprecates an API or runtime version.
+- An incident exposes an unconsidered failure mode.
+- Shared database coupling blocks independent deployments.
+- Stricter RPO/RTO as business criticality rises.
+- Data residency shifts due to market expansion.
+- Operating costs exceed acceptable budgets.
+- Major growth in consumer counts or schema compatibility conflicts.
 
-Mỗi trigger nên có:
-1. Điều kiện đo hoặc sự kiện kích hoạt.
-2. Owner nhận thông báo.
-3. Thời hạn ra quyết định.
-4. Cách đánh giá lại options.
-5. Ghi ADR mới hoặc xác nhận ADR còn phù hợp.
-6. Liên kết tới PR/incident/risk review.
+Each trigger needs:
+1. Measurable condition or triggering event.
+2. Owner notified on trigger.
+3. Deadline to reach a decision.
+4. Process to re-evaluate options.
+5. Outputting a new ADR or re-confirming the current one.
+6. Links to relevant PRs, incidents, or risk reviews.
 
-**Review trigger không tự làm quyết định sai**, chỉ yêu cầu kiểm tra lại assumptions dựa trên bằng chứng mới.
+**A triggered review does not mean the original decision was a mistake**—it simply prompts re-testing assumptions against fresh evidence.
 
-## 33. Decision log và meeting minutes khác ADR
+## 33. Decision Logs and Meeting Minutes vs. ADRs
 
-Meeting minutes có thể rất dài: ai nói gì, ai phản đối, còn ai follow-up. ADR nên tóm tắt **quyết định cuối cùng và lập luận kiểm chứng được**.
+Meeting minutes can be sprawling: who spoke, who objected, pending follow-ups. An ADR distills **the final decision and verifiable reasoning**.
 
-Ví dụ:
-- Meeting minutes: 12 ý kiến, thời gian thảo luận, người tham gia.
-- RFC: thiết kế và alternatives trước khi quyết định.
-- ADR: chọn outbox thay dual write, vì rủi ro mất event không thể chấp nhận, với consequences.
-- Implementation plan: thay code như thế nào, deploy theo thứ tự nào.
-- Runbook: kiểm tra backlog/retry/rollback khi production gặp sự cố.
-- Postmortem: hệ thống đã sai ra sao và cần thay đổi điều gì.
+Comparison:
+- Meeting minutes: 12 comments, timestamps, attendee list.
+- RFC: design exploration and alternatives prior to deciding.
+- ADR: chose outbox over dual-write because event-loss risk is unacceptable, with stated consequences.
+- Implementation plan: exact code changes and deploy order.
+- Runbook: how to inspect backlogs, retries, and rollbacks in production.
+- Postmortem: what failed and systemic remediations.
 
-Có thể link meeting notes từ ADR nhưng không biến ADR thành bản ghi chat. Khi các bên bất đồng, ghi **dissent và rủi ro chưa giải quyết** trong bối cảnh thích hợp, không xóa quan điểm quan trọng chỉ để tạo cảm giác mọi người nhất trí.
+Link meeting notes from the ADR if helpful, without turning the ADR into a chat transcript. When teams disagree, document **notable dissent and unresolved risks** honestly rather than pretending false consensus.
 
-## 34. Anti-pattern: Architecture Review Board thành “cửa duyệt” mọi thay đổi
+## 34. Anti-Pattern: Architecture Review Board as a Gate for Every Change
 
-Một số dấu hiệu:
-- Mọi team đều cần slot họp hàng tuần cho cả refactor nhỏ.
-- Người duyệt không biết code/domain nhưng có quyền veto rộng.
-- Hội đồng chỉ đánh giá slide chứ không có evidence từ test/production.
-- Những tiêu chuẩn bất thành văn khiến PR bị yêu cầu sửa nhiều vòng.
-- Quyết định được chấp nhận nhưng không rõ ai vận hành.
-- Các ngoại lệ phải được xem xét theo cách thủ công lặp lại mà không có automation.
+Warning signs:
+- Every team waits on a weekly meeting slot even for minor refactors.
+- Reviewers unfamiliar with the code or domain hold broad veto power.
+- The board reviews slide decks without test or production evidence.
+- Unwritten rules bounce PRs back through endless revision loops.
+- Decisions get approved with nobody accountable for operating them.
+- Exceptions get re-reviewed manually in meetings with zero automation.
 
-Cách cải thiện:
-1. Công bố decision rights theo risk tiers.
-2. Local ADR được review trong team; cross-context mới cần consultation rộng.
-3. Standards rõ thành checklist/test trong CI.
-4. “Office hours” hoặc architecture coaching cho vấn đề chưa rõ.
-5. Thu thập feedback để sửa guardrails quá cứng.
-6. Đặt SLA nội bộ cho review cần thiết, có backup approver.
-7. Không bắt team tái thuyết trình một ADR đã accepted nếu scope và assumptions chưa thay.
-8. Xem xét ngoại lệ theo risk chứ không theo mức độ nổi tiếng của team.
+Remedies:
+1. Publish decision rights by risk tier.
+2. Review local ADRs within the team; escalate only cross-context impacts.
+3. Turn clear standards into CI checklists and automated tests.
+4. Hold "office hours" or architecture coaching for ambiguous designs.
+5. Gather feedback to fix overly rigid guardrails.
+6. Set internal review SLAs with backup approvers.
+7. Never force teams to re-pitch an accepted ADR unless scope or assumptions changed.
+8. Evaluate exceptions on risk, never team popularity or politics.
 
-Một governance tốt làm **thời gian ra quyết định ngắn hơn** nhờ giảm mơ hồ, không phải chỉ tạo nhiều biên bản hơn.
+Good governance **shortens decision time** by removing ambiguity—not by producing thicker binders of meeting minutes.
 
-## 35. Quyết định về microservice boundary: một ví dụ governance
+## 35. Microservice Boundary Decision: A Governance Example
 
-Giả sử Checkout Team muốn tách Pricing ra khỏi Orders:
-- Pricing có domain rules riêng và tần suất thay đổi nhanh.
-- Orders hiện dùng bảng giá chung, transaction cùng DB.
-- Một số consumer lấy giá trực tiếp từ Orders API.
-- Việc tách có thể ảnh hưởng latency checkout và data consistency.
+Suppose Checkout Team wants to split Pricing out of Orders:
+- Pricing has distinct business rules and changes rapidly.
+- Orders currently shares pricing tables in the same DB transaction.
+- Several consumers fetch prices directly from the Orders API.
+- Splitting could impact checkout latency and data consistency.
 
-Quy trình:
-1. Team tạo RFC với data ownership, bounded contexts và decision drivers.
-2. Domain experts, Orders và Checkout review ngữ nghĩa giá và invariants.
-3. Benchmark latency, threat/PII impact và migration plan.
-4. ADR ghi quyết định boundary, quyền sở hữu, contract và hệ quả.
-5. Chỉ tạo exception nếu giai đoạn migration buộc lệch một chuẩn bắt buộc, ví dụ tạm shared DB read.
-6. Phân bổ owner và expiry cho exception nếu có.
-7. Triển khai expand–migrate–contract, deploy mixed versions và đo journey SLO.
-8. Khi migration xong, revoke direct table access, đóng exception với evidence.
-9. Nếu assumptions thay đổi, tạo ADR supersede thay vì ghi đè lịch sử.
+Workflow:
+1. Team drafts an RFC detailing data ownership, bounded contexts, and decision drivers.
+2. Domain experts, Orders, and Checkout review pricing semantics and invariants.
+3. Benchmark latency, assess threat/PII impact, and plan migration.
+4. ADR records the boundary choice, ownership, contracts, and consequences.
+5. File an exception only if migration temporarily violates a mandatory standard, e.g., temporary shared DB read.
+6. Assign owner and expiry to any exception.
+7. Execute expand–migrate–contract, run mixed-version deployments, and measure journey SLOs.
+8. Once migrated, revoke direct table grants and close the exception with evidence.
+9. If assumptions change later, write a superseding ADR rather than overwriting history.
 
-Ở đây, governance giúp giữ **tính chính xác của ranh giới domain và khả năng triển khai độc lập**, không đơn thuần phê duyệt chọn công nghệ.
+Here governance safeguards **domain boundary integrity and independent deployability**, rather than merely rubber-stamping tech choices.
 
-## 36. Tương thích API và event: tiêu chuẩn + ADR + ngoại lệ
+## 36. API and Event Compatibility: Standards + ADRs + Exceptions
 
-Một tổ chức có thể có chuẩn:
-- API được version và deprecate có cửa sổ thông báo.
-- Event schemas phải kiểm tra backward compatibility theo chính sách.
-- Consumer xử lý unknown fields và duplicate events.
-- Producer không phát enum mới trước khi consumer versions liên quan sẵn sàng.
-- Public contracts có owner, changelog và test evidence.
+An org might standardize:
+- APIs are versioned and deprecated with notice windows.
+- Event schemas pass policy-defined backward compatibility checks.
+- Consumers tolerate unknown fields and duplicate events.
+- Producers do not emit new enum values before affected consumer versions are ready.
+- Public contracts carry owners, changelogs, and test evidence.
 
-Một team muốn thay `OrderStatus` từ string sang object ngay trong cùng version cần:
-- Đánh giá phương án non-breaking trong RFC.
-- ADR nếu sự thay đổi mang tính kiến trúc/cross-team.
-- Exception nếu buộc vi phạm tiêu chuẩn compatibility, **và chuẩn đó cho phép được miễn**.
-- Consumer inventory và rollout plan.
-- Thử nghiệm old/new mixed versions.
-- SLO/canary gates và rollback tương thích data.
-- Approval đúng risk authority.
+A team wanting to change `OrderStatus` from string to object inside the same API version must:
+- Evaluate non-breaking options in an RFC.
+- Author an ADR if the change is architectural or cross-team.
+- Request an exception if breaking compatibility standards—**only if the standard permits exemptions**.
+- Inventory consumers and build a rollout plan.
+- Test mixed old/new versions.
+- Enforce SLO/canary gates and data-compatible rollbacks.
+- Obtain approval from the proper risk authority.
 
-Không nên dùng exception để hợp thức hóa việc phá consumer mà không có mitigation. Nếu risk không thể chấp nhận, phương án phải đổi.
+Never use an exception to justify breaking consumers unmitigated. If the risk is unacceptable, change the technical approach.
 
-## 37. Quản trị data ownership và bảo mật đa tenant
+## 37. Governing Data Ownership and Multi-Tenant Security
 
-Một standard có thể quy định:
-- Mỗi bounded context sở hữu dữ liệu của mình.
-- Truy cập trực tiếp database của service khác bị cấm trừ integration migration đã được kiểm soát.
-- Tenant isolation được thực thi trong API và data store.
-- Dữ liệu nhạy cảm phải được mã hóa và audit theo policy.
-- Cross-border data transfer phải được xem xét.
-- Secret/credential có vòng đời rotation.
+A standard might mandate:
+- Each bounded context owns its data.
+- Direct reads/writes to another service's database are banned outside controlled migrations.
+- Tenant isolation is enforced in APIs and data stores.
+- Sensitive data is encrypted and audited per policy.
+- Cross-border data transfers require review.
+- Secrets/credentials follow rotation lifecycles.
 
-ADR cho một service mới có thể ghi:
-- Vì sao dùng database riêng hay shared physical cluster với schema isolation.
-- Quy tắc transaction/cross-service consistency.
-- Data classification, retention và backup.
-- Tenant scoping và authorization model.
-- Lộ trình migrate dữ liệu từ hệ legacy.
-- Chi phí và trách nhiệm vận hành.
+An ADR for a new service can document:
+- Why it uses a dedicated database vs. a shared physical cluster with schema isolation.
+- Cross-service transaction/consistency rules.
+- Data classification, retention, and backups.
+- Tenant scoping and authorization model.
+- Legacy data migration plan.
+- Operating costs and responsibilities.
 
-Ngoại lệ có thể xuất hiện trong migration, nhưng các yêu cầu pháp lý không cho miễn phải được xử lý bằng **phương án tuân thủ** chứ không bằng chấp nhận rủi ro thiếu thẩm quyền.
+Temporary migration exceptions may occur, yet non-waivable legal mandates must be met with **compliant designs** rather than unauthorized risk acceptance.
 
-Đừng ghi chi tiết credential, token, customer records hoặc secret material vào ADR/exception. Tài liệu phục vụ audit vẫn phải đáp ứng data minimization và access control.
+Never paste credentials, tokens, customer records, or secret material into ADRs or exceptions. Audit records must still respect data minimization and access controls.
 
-## 38. Chuẩn về observability và SLO
+## 38. Observability and SLO Standards
 
-Giả sử Platform có standard yêu cầu critical services:
-- Trace propagation xuyên HTTP/message.
-- Structured logs có correlation ID, không chứa secrets.
-- Golden signals theo operation: traffic, errors, latency, saturation.
-- Owner và service catalog entry.
-- SLO/alerts dựa trên user-facing SLI.
-- Runbook và escalation path.
+Suppose Platform requires critical services to implement:
+- Trace propagation across HTTP and messaging.
+- Structured logs with correlation IDs and no secrets.
+- Operation-level golden signals: traffic, errors, latency, saturation.
+- Service catalog owner and entry.
+- SLOs/alerts grounded in user-facing SLIs.
+- Runbooks and escalation paths.
 
-ADR có thể nêu lý do chọn OpenTelemetry + vendor backend cụ thể và tradeoff về storage/cost. Team không cần ADR riêng cho mỗi lần thêm span nhỏ.
+An ADR can document choosing OpenTelemetry + a specific vendor backend and storage/cost tradeoffs. Teams do not need a fresh ADR every time they add a minor span.
 
-Một service chưa thể propagate trace qua một partner SDK có thể có exception nếu chuẩn cho phép và đã có:
+A service unable to propagate traces through a legacy partner SDK can receive an exception—if allowed by standard—backed by:
 - Manual correlation mapping.
-- Error metrics, request IDs được bảo vệ.
-- Alternative log evidence.
-- Owner/milestone nâng SDK.
-- Expiry và verification.
+- Protected error metrics and request IDs.
+- Alternative log correlation evidence.
+- Owner and milestone to upgrade the SDK.
+- Expiration date and verification.
 
-Khi platform cung cấp instrumentation mặc định trong template hoặc SDK, số lượng exception có thể giảm tự nhiên. Đây là một cách governance tạo **năng lực thực thi**, thay vì chỉ chặn.
+When the platform bakes instrumentation into templates and SDKs, exception counts drop naturally. Governance succeeds by building **enabling capabilities**, not just blocking builds.
 
-## 39. Quản trị ngoại lệ trên quy mô hàng trăm service
+## 39. Scaling Exception Governance Across Hundreds of Services
 
-Nếu mỗi team lưu waiver ở một file tùy ý không có index:
-- Một exception có thể đã hết hạn mà không ai biết.
-- Risk owner không thấy tổng exposure.
-- CI không thể xác minh đúng control/scope.
-- Khi standard version thay đổi, không biết cần review record nào.
-- Service chuyển owner nhưng waiver vẫn trỏ người cũ.
+If every team scatters waivers in unindexed local files:
+- Exceptions expire unnoticed.
+- Risk owners cannot see aggregate exposure.
+- CI cannot verify exact controls or scopes.
+- When a standard bumps version, nobody knows which waivers need re-review.
+- Service ownership transfers leave waivers pointing at former owners.
 
-Cần exception registry có:
+Build an exception registry tracking:
 - ID, owner, service ID, standard/control version.
-- State và dates có timezone.
-- Risk level và residual risk, data classification.
-- Compensating controls được xác thực.
-- Approval evidence được bảo vệ.
-- Remediation issue, milestone, lần review gần nhất.
+- Status and timezone-aware timestamps.
+- Risk level, residual risk, and data classification.
+- Verified compensating controls.
+- Protected approval evidence.
+- Remediation issue, milestones, and last review date.
 - Service/region/environment scope.
-- Link tới current ADR và PRs liên quan.
-- API/query để dashboard/CI dùng như nguồn dữ liệu có thẩm quyền.
+- Links to active ADRs and related PRs.
+- APIs/queries serving dashboards and CI as an authoritative source.
 
-Dashboard quan trọng:
-- Active exceptions theo risk level, standard, owner.
-- Expired và expiring trong 7/30 ngày.
-- Exceptions lặp lại nhiều lần theo cùng root cause.
-- Thời gian từ requested tới approved/rejected.
-- % remediation milestones quá hạn.
-- Số policy bypass thực sự xảy ra trong deployments.
-- Changes trong residual risk hoặc data classification.
+Key dashboards:
+- Active exceptions by risk level, standard, and owner.
+- Expired waivers and waivers expiring within 7/30 days.
+- Repeated exceptions sharing the same root cause.
+- Lead time from request to approval/rejection.
+- % of overdue remediation milestones.
+- Actual policy bypasses occurring in deployments.
+- Shifts in residual risk or data classification.
 
-**Không cố làm đẹp chỉ số bằng việc từ chối ghi nhận những ngoại lệ đang có.** Governance cần thấy risk để giảm risk, không phải xóa dấu vết.
+**Never suppress exception logging to make compliance metrics look prettier.** Governance needs visibility into risk in order to reduce it—not erase traces of it.
 
-## 40. Debt, risk và thời hạn: phân biệt cái cần làm ngay
+## 40. Debt, Risk, and Deadlines: Distinguishing What Needs Immediate Action
 
-Một ADR có thể chấp nhận technical debt có chủ đích: tạm dùng một library hiện hành, chưa tách service, hoặc chọn một data store dễ vận hành dù có giới hạn về scale. Điều này **không nhất thiết là exception**, nếu vẫn tuân thủ policy.
+An ADR may consciously accept technical debt: keeping a current library temporarily, deferring service extraction, or choosing a simpler datastore despite future scaling limits. This is **not necessarily an exception** if all active policies remain satisfied.
 
-Nên phân loại:
-- **Technical debt có chủ đích:** tradeoff giữa thời gian và chi phí bảo trì; ghi trigger hoặc kế hoạch.
-- **Architecture risk:** khả năng ảnh hưởng đến tính đúng đắn/reliability/security.
-- **Compliance gap:** không đáp ứng một yêu cầu chuẩn/pháp lý.
-- **Operational toil:** thao tác thủ công gây lãng phí hoặc tăng sai sót.
-- **Capability gap:** thiếu tooling/skills để đạt chuẩn.
+Categorize cleanly:
+- **Intentional technical debt:** conscious tradeoff of speed vs. maintenance; attach review triggers or backlog plans.
+- **Architecture risk:** potential harm to correctness, reliability, or security.
+- **Compliance gap:** violation of an active standard or legal mandate.
+- **Operational toil:** manual work wasting effort or inviting human error.
+- **Capability gap:** missing tooling or skills needed to meet standards.
 
-Tùy loại mà dùng:
-- ADR + backlog item cho debt chấp nhận được.
-- Risk register cho rủi ro cần được theo dõi ở mức tổ chức.
-- Exception cho vi phạm chuẩn bắt buộc có thể xin miễn.
-- Incident action item cho failure mode đã xuất hiện.
-- Platform roadmap cho tooling nhiều team cùng thiếu.
+Route each appropriately:
+- ADR + backlog item for accepted debt.
+- Risk register for portfolio-tracked risks.
+- Exception for waivable standard violations.
+- Incident action item for observed failure modes.
+- Platform roadmap for shared tooling gaps.
 
-Nếu một service không có owner hoặc exception không có remediation capacity, điều đó là vấn đề tổ chức cần giải quyết; không nên kéo dài ngày hết hạn rồi coi là hoàn tất.
+If a service lacks an owner or an exception lacks remediation capacity, that is an organizational problem to fix—never push back expiration dates and pretend the issue is resolved.
 
-## 41. Metrics để biết governance có hiệu quả không
+## 41. Metrics to Measure Governance Effectiveness
 
-Đo theo **khả năng ra quyết định an toàn và nhanh**, không chỉ số lượng hồ sơ.
+Measure **ability to make safe decisions quickly**, not raw document counts.
 
-| Metric | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| Decision lead time | Từ khi đề xuất đến khi có quyết định rõ mất bao lâu? |
-| ADR discoverability | Người mới có tìm được quyết định đang áp dụng không? |
-| Decision reversal due to missing context | Có thường phải làm lại vì quên tradeoff không? |
-| Contract-related incidents | Quyết định interface/boundary có giảm lỗi không? |
-| Exception age và time-to-remediation | Việc lệch chuẩn được xử lý thật hay chỉ gia hạn? |
-| Expired exceptions count | Có risk không còn được phê duyệt nhưng vẫn chạy? |
-| Repeated exception pattern | Chuẩn/platform có bottleneck hệ thống không? |
-| Policy false-positive rate | Gate có chặn nhầm và mất niềm tin không? |
-| Emergency override count | Thay đổi khẩn cấp có kiểm soát hay đang thành đường tắt? |
-| Service ownership coverage | Mỗi service/control có owner rõ không? |
-| Deployment lead time | Guardrails có giảm hay tăng chờ bất hợp lý? |
-| Change failure/incident recurrence | Governance có góp phần giảm rủi ro thực tế không? |
+| Decision lead time | How long from proposal to a clear decision? |
+| ADR discoverability | Can newcomers locate active decisions? |
+| Decision reversals from lost context | How often is work redone because prior tradeoffs were forgotten? |
+| Contract-related incidents | Are interface/boundary decisions cutting integration failures? |
+| Exception age and time-to-remediation | Are deviations actually fixed or endlessly renewed? |
+| Expired exceptions count | Are unapproved risks still running? |
+| Repeated exception patterns | Is a standard or platform creating a systemic bottleneck? |
+| Policy false-positive rate | Are gates mis-blocking valid changes and eroding trust? |
+| Emergency override count | Are break-glass actions controlled or becoming routine shortcuts? |
+| Service ownership coverage | Does every service and control have a clear owner? |
+| Deployment lead time | Do guardrails speed safe delivery or add pointless waits? |
+| Change failure/incident recurrence | Is governance reducing real operational risk? |
 
-Một số ADR nhiều không đồng nghĩa kiến trúc tốt. Một số exception ít cũng không chứng minh compliance cao nếu chưa có kiểm soát phát hiện. Nên đánh giá cùng những chỉ số vận hành và bằng chứng thực tế.
+Many ADRs do not guarantee sound architecture. Few exceptions do not prove compliance if detection is missing. Read governance metrics alongside operational performance and concrete evidence.
 
-Không nên dùng số lần “phải xin ngoại lệ” để trừng phạt team; team có thể đang chủ động khai báo rủi ro mà trước đó bị che giấu.
+Never punish teams for requesting exceptions; high counts may reflect honest teams surfacing risks that were previously hidden.
 
-## 42. Governance review hàng quý hoặc theo chu kỳ phù hợp
+## 42. Quarterly or Periodic Governance Reviews
 
-Một phiên review nên tập trung vào các quyết định/rủi ro thực sự cần xử lý:
+Keep reviews focused on decisions and risks needing action:
 
-1. Những ADR có review trigger đã bị kích hoạt.
-2. Các standards sẽ thay version hoặc có effective date mới.
-3. Exception hết hạn trong kỳ tới, residual risk cao.
-4. Nhóm exception xuất hiện lặp lại vì một platform limitation.
-5. Những incident cho thấy assumption sai.
-6. Ownership đã thay, service bị xóa/merge/tách.
-7. Các control automation bị false positives hoặc bypass quá rộng.
-8. Việc remediation trễ cần escalations hoặc thay approach.
+1. ADRs whose review triggers fired.
+2. Standards with upcoming versions or effective dates.
+3. Exceptions expiring next period or carrying high residual risk.
+4. Clusters of repeat exceptions caused by a platform gap.
+5. Incidents exposing flawed architectural assumptions.
+6. Ownership changes, deleted/merged/split services.
+7. Automated controls generating false positives or overly broad bypasses.
+8. Delayed remediations requiring escalation or redesign.
 
-Đầu ra rõ:
-- ADR mới hoặc supersede decision cũ.
-- Standard change proposal/version mới.
-- Exception closed, reapproved với evidence hoặc escalated.
-- Platform engineering tasks giúp nhiều team tuân thủ dễ hơn.
-- Owner/milestones cho rủi ro không thể giải quyết ngay.
-- Thay đổi trong dashboard/registry/CI.
+Clear outputs:
+- New or superseding ADRs.
+- Standard change proposals or version updates.
+- Exceptions closed, re-approved with evidence, or escalated.
+- Platform engineering tasks making compliance easier across teams.
+- Owners and milestones for unresolvable short-term risks.
+- Updates to dashboards, registries, and CI checks.
 
-Không cần họp lớn cho mọi ADR. Có thể review bất đồng bộ với owner rõ; chỉ escalations mang rủi ro cao hoặc có tradeoff liên phòng ban mới cần thảo luận trực tiếp.
+Do not hold giant meetings for every ADR. Handle routine reviews asynchronously with clear owners; reserve live meetings for high-risk escalations or cross-org tradeoffs.
 
-## 43. Quy trình triển khai governance từ con số 0
+## 43. Rolling Out Governance from Scratch
 
-### Pha A — Minimum viable governance
+### Phase A — Minimum Viable Governance
 
-- Định nghĩa một ADR template tối giản và ID convention.
-- Chọn kho lưu trữ có version control và tìm kiếm.
-- Tạo taxonomy principle/standard/guideline/control.
-- Xác định người có thẩm quyền cho local/cross-team/high-risk decisions.
-- Ghi 5–10 quyết định ảnh hưởng lớn đang tồn tại, không cố tài liệu hóa mọi dòng code.
-- Xây exception template có expiry/owner/approval.
-- Công bố link trong service catalog.
+- Define a minimal ADR template and ID convention.
+- Pick a version-controlled, searchable store.
+- Establish the principle/standard/guideline/control taxonomy.
+- Define decision authorities for local, cross-team, and high-risk choices.
+- Document 5–10 major existing architectural decisions instead of trying to document every line of code.
+- Create an exception template with expiry, owner, and approval.
+- Publish links inside the service catalog.
 
-### Pha B — Tích hợp vào developer workflow
+### Phase B — Integrate Into Developer Workflows
 
-- Tạo PR template hỏi “thay đổi boundary hoặc policy không?”.
-- Nếu có, yêu cầu link ADR/RFC/exception phù hợp.
-- Tạo CODEOWNERS cho docs/standards.
-- Thêm lint metadata và link checks.
-- Tự động hóa một số controls dễ đo (secrets, image provenance, health/SLO metadata).
-- Cung cấp guideline về khi nào không cần ADR để tránh burocracy.
+- Add a PR template question: "Does this change service boundaries or policies?"
+- If yes, require links to the relevant ADR, RFC, or exception.
+- Set `CODEOWNERS` for docs and standards.
+- Add metadata linting and link validation.
+- Automate objective controls (secrets, image provenance, health/SLO metadata).
+- Document clearly when an ADR is *not* needed to curb bureaucracy.
 
-### Pha C — Risk-based exception management
+### Phase C — Risk-Based Exception Management
 
-- Tạo registry và approval workflow theo risk levels.
-- Triển khai expiry reminders/alerts.
-- Link exception ID từ CI control failures.
-- Kiểm tra scope/approval/compensating controls ở gate phù hợp.
-- Theo dõi remediation và evidence.
-- Tạo emergency exception path có hậu kiểm.
+- Launch the exception registry and risk-tiered approval workflow.
+- Enable expiration reminders and alerts.
+- Link CI policy failures directly to exception IDs.
+- Verify scope, approval, and compensating controls at appropriate gates.
+- Track remediation milestones and closure evidence.
+- Establish an audited emergency exception workflow.
 
-### Pha D — Học từ dữ liệu
+### Phase D — Learn from Data
 
-- Đo review lead time, false positives và expired exceptions.
-- Xem những standards tạo quá nhiều exception vì khó áp dụng.
-- Platform hóa các controls lặp lại thành self-service.
-- Xem lại những ADR assumptions đã sai sau incident.
-- Cải thiện docs discoverability và training cho team mới.
+- Measure review lead time, false positives, and expired exceptions.
+- Inspect standards causing excessive waivers due to friction.
+- Turn recurring manual controls into self-service platform capabilities.
+- Re-examine ADR assumptions invalidated by incidents.
+- Improve documentation discoverability and onboarding training.
 
-Mục tiêu không phải tạo một bộ thủ tục đồ sộ ngay đầu; **bắt đầu từ quyết định quan trọng và rủi ro thật**, rồi tăng kiểm soát khi cần.
+Avoid building heavy bureaucracy upfront; **start with critical decisions and real risks**, expanding controls only where justified.
 
-## 44. Một quy trình ví dụ cho thay đổi kiến trúc nhiều service
+## 44. Example Workflow for a Multi-Service Architectural Change
 
-Tình huống: team muốn đổi cách truyền user identity qua Gateway → Orders → Payments. Hiện service trung gian forward toàn bộ bearer token, khiến nguy cơ confused deputy và quyền vượt scope.
+Scenario: a team wants to change how user identity propagates across Gateway → Orders → Payments. Currently intermediaries forward raw user bearer tokens, creating confused-deputy and over-scoped privilege risks.
 
-Quy trình:
-1. Threat model đánh giá identity propagation và boundaries.
-2. RFC đề xuất token exchange, audience-bound tokens hoặc workload/user context phù hợp.
-3. Security, Gateway, Orders và Payments tham vấn.
-4. ADR ghi lựa chọn, trust model, token claims, backward compatibility.
-5. Các services triển khai verify audience/scope và authorization ở resource owner.
-6. Contract tests và security integration tests kiểm chứng.
-7. Nếu legacy Payments adapter chưa hỗ trợ, tạo scoped exception với compensating controls và expiry (nếu policy cho phép).
-8. Rollout theo lớp, không cho token cũ trở thành đường bypass vô hạn.
-9. Theo dõi access-denied anomalies và user journey SLO.
-10. Gỡ đường cũ, revoke legacy credentials, đóng exception với evidence.
+Workflow:
+1. Threat model evaluates identity propagation and trust boundaries.
+2. RFC proposes token exchange, audience-bound tokens, or an appropriate workload/user context pattern.
+3. Security, Gateway, Orders, and Payments review and weigh in.
+4. ADR records the chosen mechanism, trust model, token claims, and backward compatibility.
+5. Services implement audience/scope checks and resource-owner authorization.
+6. Contract tests and security integration tests verify enforcement.
+7. If a legacy Payments adapter lags, issue a scoped exception with compensating controls and expiry (if policy permits).
+8. Roll out in layers, ensuring legacy tokens cannot become an indefinite bypass.
+9. Monitor access-denied anomalies and user journey SLOs.
+10. Retire old paths, revoke legacy credentials, and close the exception with proof.
 
-ADR ghi **lý do chọn cách truyền identity**; exception ghi **phần chưa thể đạt standard trong thời gian giới hạn**; runbook ghi **cách xử lý lỗi/rollback**. Ba tài liệu bổ trợ nhau.
+The ADR captures **why that identity pattern was chosen**; the exception captures **the bounded temporary gap**; the runbook captures **failure handling and rollback**. All three reinforce one another.
 
-## 45. Bài toán lớn: chọn ADR cho một Platform Golden Path
+## 45. Capstone Scenario: Choosing ADRs for a Platform Golden Path
 
-Một platform team xây golden path tạo service Java/Spring Boot gồm:
-- Docker image build và signing.
-- OpenTelemetry tracing và logs.
+A platform team builds a Java/Spring Boot service golden path including:
+- Docker image build and signing.
+- OpenTelemetry tracing and logging.
 - SLO/health endpoints.
-- Workload identity và secret injection.
-- Pipeline canary/rollback.
-- API contracts, dependency scanning và schema migration checks.
+- Workload identity and secret injection.
+- Canary/rollback pipelines.
+- API contracts, dependency scans, and schema migration checks.
 
-Nên có:
-- ADR cho lựa chọn công nghệ nền có tác động lâu dài (ví dụ cách sinh identity/telemetry).
-- Standards cho security, contracts và release controls.
-- Reference template được version và có migration notes.
-- Exception workflow nếu service legacy chưa adopt được.
-- Service catalog để theo dõi adoption và ownership.
-- Runbook cho lỗi nền tảng và incident.
-- Cơ chế cập nhật templates mà không buộc tất cả service deploy lockstep.
+They need:
+- ADRs for long-lived platform tech choices (e.g., identity/telemetry mechanisms).
+- Standards for security, contracts, and release controls.
+- Versioned reference templates with migration notes.
+- An exception workflow for legacy services unable to adopt immediately.
+- A service catalog tracking adoption and ownership.
+- Runbooks for platform failures and incidents.
+- Upgrade mechanisms that avoid forcing lockstep fleet deployments.
 
-Nếu Platform ép tất cả team dùng template mà không hỗ trợ migration, registry sẽ đầy exception. Cần nhìn exception trend như **feedback sản phẩm nội bộ**, không chỉ lỗi tuân thủ của team sử dụng.
+If Platform forces every team onto the template without migration support, the exception registry will overflow. Treat exception trends as **internal product feedback**, not merely compliance failures by app teams.
 
-## 46. Checklist trước khi chấp nhận một ADR
+## 46. Checklist Before Accepting an ADR
 
-- [ ] Quyết định có tầm ảnh hưởng đủ để cần ghi lại?
-- [ ] Context và scope rõ service/domain/environment?
-- [ ] Có constraints, facts, assumptions và decision drivers?
-- [ ] Ít nhất các phương án khả thi đã được xem xét?
-- [ ] Lý do chọn và lý do bỏ phương án khác có thể hiểu?
-- [ ] Positive/negative consequences được ghi trung thực?
-- [ ] Data ownership, security, reliability, cost và operation được xét khi liên quan?
-- [ ] Có owner và đúng thẩm quyền ra quyết định?
-- [ ] Affected teams/consumers đã được tham vấn nếu thay contract?
-- [ ] Có evidence và cách kiểm chứng trong CI/production?
-- [ ] Có migration/deprecation/rollback implications khi cần?
-- [ ] Có review triggers và link tới tài liệu liên quan?
-- [ ] Status, ngày, ID, supersedes/superseded-by hợp lệ?
-- [ ] Có người sở hữu sau khi implement, không chỉ tác giả tài liệu?
+- [ ] Is the decision consequential enough to record?
+- [ ] Are context and service/domain/environment scope clear?
+- [ ] Are constraints, facts, assumptions, and decision drivers explicit?
+- [ ] Were viable alternatives genuinely considered?
+- [ ] Is the rationale for picking this option and rejecting others clear?
+- [ ] Are positive and negative consequences stated honestly?
+- [ ] Were data ownership, security, reliability, cost, and operations considered where relevant?
+- [ ] Does it name an owner and appropriate decision authority?
+- [ ] Were affected teams/consumers consulted on contract changes?
+- [ ] Are evidence and CI/production validation paths defined?
+- [ ] Are migration, deprecation, and rollback implications covered if needed?
+- [ ] Are review triggers and related document links included?
+- [ ] Are status, date, ID, and supersedes/superseded-by valid?
+- [ ] Is there an implementation/operational owner beyond just the document author?
 
-## 47. Checklist trước khi phê duyệt ngoại lệ
+## 47. Checklist Before Approving an Exception
 
-- [ ] Control/standard ID và version được chỉ rõ, là yêu cầu có hiệu lực.
-- [ ] Phạm vi service/endpoint/env/region/time được giới hạn tối thiểu.
-- [ ] Có business justification và giải thích không thể comply ngay.
-- [ ] Risk scenarios và data classification được đánh giá.
-- [ ] Đã xác định điều kiện policy không được miễn trừ.
-- [ ] Residual risk và compensating controls có evidence.
-- [ ] Risk approver có thẩm quyền độc lập theo policy.
-- [ ] Có start/review/expiry dates và trạng thái rõ.
-- [ ] Remediation plan có owner, milestone, tracking issue.
-- [ ] Có monitoring, escalation và điều kiện revoke sớm.
-- [ ] Pipeline có thể áp exception đúng scope mà không bypass rộng.
-- [ ] Có cơ chế cảnh báo gần expiry.
-- [ ] Có điều kiện đóng được kiểm chứng, không chỉ “đã merge PR”.
-- [ ] Có audit trail của approvals, gia hạn và thay đổi risk.
-- [ ] Không tiết lộ secrets/dữ liệu nhạy cảm trong record.
+- [ ] Control/standard ID and version are exact and currently active.
+- [ ] Service/endpoint/env/region/time scope is minimized.
+- [ ] Business justification explains why immediate compliance isn't possible.
+- [ ] Risk scenarios and data classification are assessed.
+- [ ] Confirmed the rule is not non-waivable per policy.
+- [ ] Residual risk and compensating controls have verification evidence.
+- [ ] Risk approver holds independent authority per policy.
+- [ ] Start, review, and expiration dates plus status are clear.
+- [ ] Remediation plan lists owner, milestones, and tracking issue.
+- [ ] Monitoring, escalation, and early-revocation triggers exist.
+- [ ] Pipelines enforce exact exception scope without opening broad bypasses.
+- [ ] Pre-expiry alerts are configured.
+- [ ] Closure requires verified remediation, not just "merged PR".
+- [ ] Audit trail tracks approvals, renewals, and risk shifts.
+- [ ] Record reveals no secrets or sensitive customer data.
 
-## 48. Những sai lầm phổ biến
+## 48. Common Mistakes
 
-**“Viết ADR sau khi triển khai để hợp thức hóa lựa chọn.”** Có thể ghi lại quyết định lịch sử khi cần, nhưng phải nói rõ đây là retrospective record và không giả vờ đã được review trước.
+**"Writing an ADR after deployment purely to justify a choice."** Retrospective records are fine when needed, provided they are clearly labeled as retrospective rather than pretending prior review occurred.
 
-**“Accepted nghĩa là không được đổi.”** Quyết định nên có review triggers và supersession để thích nghi khi giả định thay đổi.
+**"Accepted means permanent."** Decisions need review triggers and supersession so systems adapt as assumptions change.
 
-**“Một ADR dài là bằng chứng kiến trúc tốt.”** Thông tin quan trọng là context, tradeoff, consequences và ownership, không phải số trang.
+**"Long ADRs prove architectural rigor."** Value lies in context, tradeoffs, consequences, and ownership—not page counts.
 
-**“Mọi PR đều phải có ADR.”** Gây quá tải, giảm giá trị tài liệu. Dùng tiêu chí tầm ảnh hưởng và rủi ro.
+**"Every PR needs an ADR."** Creates overload and devalues records. Filter by impact and risk.
 
-**“ADR có thể thay thế risk approval.”** Không đúng khi quyết định vi phạm standard bắt buộc cần risk owner chấp thuận.
+**"An ADR can replace risk approval."** False when violating a mandatory standard requiring risk-owner sign-off.
 
-**“Exception không cần thời hạn vì chưa biết khi nào sửa.”** Không có hạn sẽ trở thành bypass vĩnh viễn; nếu chưa có phương án, phải escalate rủi ro và cân nhắc phạm vi hoạt động.
+**"Exceptions don't need expiry because we don't know when we'll fix it."** Unbounded waivers become permanent bypasses; escalate unresolved risks and limit operational scope instead.
 
-**“Đã có exception thì không cần compensating controls.”** Exception thường tồn tại chính vì rủi ro còn; biện pháp giảm rủi ro phải được duy trì.
+**"Having an exception eliminates the need for compensating controls."** Exceptions exist precisely because risk persists; safeguards must stay active.
 
-**“Team tự cấp exception cho mình.”** Có thể vi phạm separation-of-duties, nhất là security/compliance.
+**"Teams self-approve their own exceptions."** Violates separation of duties, especially for security and compliance.
 
-**“CI chỉ tìm exception ID trong YAML là đủ.”** Phải kiểm tra authority, scope, expiry, control, environment và evidence.
+**"CI just checks if an exception ID exists in YAML."** Must verify authority, scope, expiry, control, environment, and evidence.
 
-**“Gia hạn bằng cách sửa ngày cũ.”** Mất lịch sử đánh giá; gia hạn cần record và review minh bạch.
+**"Renewing by editing the old expiration date."** Erases assessment history; renewals require transparent records and fresh reviews.
 
-**“Ngoại lệ nhiều nghĩa là team yếu.”** Có thể chuẩn quá khó, tooling thiếu hoặc migration chưa được platform hỗ trợ; cần xem root cause.
+**"Lots of exceptions mean weak teams."** Standards may be impractical, tooling missing, or migrations unsupported; diagnose root causes.
 
-**“Board approval bảo đảm production an toàn.”** Approval không thay tests, canary, monitoring, rollback và incident response.
+**"Board approval guarantees production safety."** Approvals never replace tests, canaries, monitoring, rollbacks, or incident readiness.
 
-**“Không có incidents nghĩa là controls đang hiệu quả.”** Có thể telemetry hoặc detection gaps; cần kiểm chứng định kỳ.
+**"Zero incidents mean controls work."** Could indicate telemetry or detection blind spots; test controls proactively.
 
-**“Đóng exception khi có PR.”** Phải xác minh behavior/rights/config ở environment thực, không chỉ code trên branch.
+**"Closing an exception when the PR merges."** Verify behavior, permissions, and configs in the live target environment, not just a branch.
 
-**“Xóa ADR cũ vì đã obsolete.”** Có thể mất logic lịch sử quan trọng cho incident/audit; nên đánh dấu superseded.
+**"Deleting obsolete ADRs."** Destroys historical logic vital for incidents and audits; mark them superseded instead.
 
-**“Tổ chức governance càng tập trung càng nhất quán.”** Centralized review không thay standards rõ và guardrails tự động.
+**"More centralized governance brings more consistency."** Central bottlenecks never substitute for clear standards and automated guardrails.
 
-## 49. Bài tập thực hành
+## 49. Practice Exercises
 
-### Bài 1 — Phân biệt ADR và exception
+### Exercise 1 — Distinguishing ADRs and Exceptions
 
-Một team quyết định dùng gRPC thay HTTP giữa hai service; hiện không có chuẩn bắt buộc về protocol. Một team khác phải bỏ mTLS cho partner trong 45 ngày do giới hạn kỹ thuật. Xác định trường hợp nào cần ADR, trường hợp nào cần exception và lý do.
+One team decides to use gRPC instead of HTTP between two services; no mandatory protocol standard exists. Another team must drop mTLS to a partner for 45 days due to technical limits. Identify which needs an ADR, which needs an exception, and why.
 
-### Bài 2 — Viết ADR cho messaging pattern
+### Exercise 2 — Writing a Messaging Pattern ADR
 
-Orders cần phát `OrderCreated` sau khi DB commit. So sánh dual write, outbox và distributed transaction; viết một ADR đầy đủ context, drivers, decision, consequences, owner và validation.
+Orders must emit `OrderCreated` after DB commits. Compare dual-write, outbox, and distributed transactions; write a full ADR covering context, drivers, decision, consequences, owner, and validation.
 
-### Bài 3 — Risk-based approval
+### Exercise 3 — Risk-Based Approval
 
-Service xử lý dữ liệu nhạy cảm muốn dùng shared credential tạm trong production. Xác định threat scenario, scope, residual risk, biện pháp bù trừ và loại authority cần phê duyệt. Thảo luận trường hợp không nên cấp exception.
+A service handling sensitive data asks to use a temporary shared credential in production. Identify threat scenarios, scope, residual risk, compensating controls, and the required approval authority. Discuss when an exception should be refused outright.
 
-### Bài 4 — Expiry và gia hạn
+### Exercise 4 — Expiry and Renewal
 
-Một exception cho legacy TLS sẽ hết hạn sau 12 ngày nhưng vendor chưa nâng cấp. Thiết kế quy trình: thu thập evidence mới, risk reassessment, review authority, monitoring, extension và lựa chọn ngừng tính năng nếu rủi ro không thể chấp nhận.
+An exception for legacy TLS expires in 12 days, yet the vendor hasn't upgraded. Design the workflow: gathering fresh evidence, risk reassessment, review authority, monitoring, extension, and sunsetting the feature if risk becomes unacceptable.
 
-### Bài 5 — Policy-as-code
+### Exercise 5 — Policy-as-Code
 
-Thiết kế pseudocode kiểm tra một deployment thiếu workload identity nhưng khai có `EXC-0031`. Hãy xác minh status, standard version, scope, dates, approval và compensating controls; giải thích vì sao tự điền `approved=true` trong repo là không an toàn.
+Write pseudocode checking a deployment missing workload identity that declares `EXC-0031`. Verify status, standard version, scope, dates, approval, and compensating controls; explain why declaring `approved=true` inside the repo is unsafe.
 
-### Bài 6 — ADR supersession
+### Exercise 6 — ADR Supersession
 
-Có ADR cũ chọn PostgreSQL search projection, nay traffic và full-text ranking khiến OpenSearch phù hợp hơn. Viết ADR mới, link supersession, nêu giả định đã thay đổi và lộ trình rebuild/cutover.
+An older ADR picked PostgreSQL for search projections; traffic and full-text ranking now favor OpenSearch. Write the new ADR, link supersession, highlight shifted assumptions, and outline the rebuild/cutover path.
 
-### Bài 7 — Governance bottleneck
+### Exercise 7 — Governance Bottleneck
 
-Một architecture board duyệt tất cả PR, mất trung bình năm ngày mỗi quyết định. Đề xuất decision rights và standards automation để giảm lead time mà vẫn bảo vệ cross-service security/data boundaries.
+An architecture board reviews every PR, adding five days of wait time per decision. Propose tiered decision rights and automated standards to cut lead time while protecting cross-service security and data boundaries.
 
-### Bài 8 — Incident liên quan exception
+### Exercise 8 — Exception-Related Incident
 
-Legacy adapter không có tracing vì ngoại lệ đã được chấp thuận, nhưng incident không tìm được downstream cause. Lập plan: thêm compensating logs/correlation, owner, expiry và platform enablement; phân biệt giải quyết incident với đóng exception.
+A legacy adapter lacked tracing under an approved exception, blinding responders during an outage. Design a plan: compensating logs/correlation, owner, expiry, and platform enablement; distinguish resolving the incident from closing the exception.
 
-### Bài 9 — Migration database
+### Exercise 9 — Database Migration
 
-Hai service đang đọc chung một bảng trái data ownership standard. Hãy tạo exception phạm vi hẹp, ADR migration, API/CDC contract, milestones, cutover, verify revocation và điều kiện close.
+Two services read the same shared table, violating data ownership standards. Create a scoped exception, migration ADR, API/CDC contract, milestones, cutover plan, revocation verification, and closure criteria.
 
-### Bài 10 — Đo governance
+### Exercise 10 — Measuring Governance
 
-Registry có 120 exceptions, 30 quá hạn, 50 liên quan cùng một CI template không hỗ trợ legacy app. Đề xuất dashboard, root-cause grouping, platform changes và risk-based remediation; tránh chỉ yêu cầu “đóng thật nhiều exceptions”.
+A registry holds 120 exceptions: 30 expired, 50 tied to a CI template that doesn't support legacy apps. Design dashboards, root-cause grouping, platform fixes, and risk-based remediation without simply demanding "close more exceptions".
 
-### Bài 11 — Audit trail
+### Exercise 11 — Audit Trail
 
-Mô tả dữ liệu cần lưu để một auditor có thể truy vết từ policy control → exception approval → pipeline decision → deployment → remediation evidence. Những thông tin nào không nên công bố rộng hoặc đặt trong Git public?
+Describe the data needed so an auditor can trace from policy control → exception approval → pipeline decision → deployment → remediation evidence. Which details should remain restricted rather than placed in public Git repos?
 
-### Bài 12 — Team API và quyền ra quyết định
+### Exercise 12 — Team APIs and Decision Authority
 
-Một stream-aligned team muốn thêm cache cho API, một platform team phản đối vì chi phí. Xác định decision level, evidence cần đo và cách giải quyết tradeoff mà không buộc board quyết định mọi tuning nội bộ.
+A stream-aligned team wants to add API caching while a platform team objects due to cost. Determine the decision tier, evidence to measure, and how to resolve the tradeoff without escalating every internal tuning change to a board.
 
-## 50. Ghi nhớ
+## 50. Takeaways
 
-- **ADR lưu bối cảnh và lý do của một quyết định kiến trúc quan trọng**, không chỉ mô tả code hoặc quyết định đang triển khai.
-- **Một quyết định có thể bị thay thế khi giả định thay đổi**; nên dùng supersession chứ không xóa lịch sử.
-- **RFC đề xuất, ADR ghi quyết định, standard quy định yêu cầu, exception ghi sự lệch chuẩn có kiểm soát và runbook chỉ dẫn vận hành.**
-- **Không phải lựa chọn khác chuẩn khuyến nghị đều là ngoại lệ**; phải biết quy tắc nào thật sự bắt buộc.
-- **Exception phải có scope hẹp, owner, risk analysis, compensating controls, approver và expiry**; không tự động cho phép bypass vĩnh viễn.
-- **Risk-based delegation** giúp team tự chủ trong local decisions trong khi các quyết định high-impact vẫn được review đủ.
-- **Policy-as-code có thể tăng tốc và tính nhất quán**, nhưng việc áp exception phải xác thực nguồn phê duyệt, control, phạm vi và thời hạn.
-- **Governance có giá trị khi tạo khả năng tìm kiếm, truy vết, bảo vệ rủi ro và giảm chờ**, không phải khi tạo nhiều biểu mẫu.
-- **ADR, exception và service catalog cần liên kết với PR, deployment, SLO và incident**, giúp kết quả kiểm chứng được.
-- **Những ngoại lệ lặp lại là tín hiệu cải tiến platform hoặc chuẩn**, không nhất thiết chỉ là lỗi của các team.
-- **Sau incident cần học và sửa giả định**, dùng ADR mới, standard update hoặc remediation thay vì che giấu tradeoff cũ.
+- **ADRs capture context and rationale for consequential architectural choices**, not code descriptions or task lists.
+- **Decisions can be replaced when assumptions shift**; use supersession rather than erasing history.
+- **RFCs propose, ADRs decide, standards mandate, exceptions govern bounded deviations, and runbooks guide operations.**
+- **Deviating from a recommendation is not automatically an exception**; distinguish mandatory rules from guidelines.
+- **Exceptions need narrow scope, owners, risk analysis, compensating controls, approvers, and expiration dates**—never indefinite silent bypasses.
+- **Risk-based delegation** preserves team autonomy on local choices while keeping high-impact changes rigorously reviewed.
+- **Policy-as-code boosts speed and consistency**, provided exception checks verify authoritative approvals, controls, scope, and expiry.
+- **Governance earns its keep by enabling discovery, traceability, risk protection, and shorter waits**—not thicker forms.
+- **ADRs, exceptions, and the service catalog connect to PRs, deployments, SLOs, and incidents** for verifiable outcomes.
+- **Recurring exceptions signal gaps in the platform or standards**, not necessarily team negligence.
+- **Learn from incidents and test assumptions**, updating ADRs, standards, or remediations instead of hiding past tradeoffs.
 
-Một kiến trúc microservices có khả năng phát triển lâu dài cần cả **quyền tự chủ trong ranh giới đã rõ** và **khả năng giải thích, kiểm chứng và chịu trách nhiệm cho các lựa chọn ảnh hưởng hệ thống**. ADR giữ ký ức của tổ chức; cơ chế exception giữ những lệch chuẩn trong tầm kiểm soát để tính linh hoạt không biến thành rủi ro không có chủ.
+A microservices architecture built to last requires both **autonomy within clear boundaries** and **accountability, explainability, and verification for system-wide choices**. ADRs preserve institutional memory; exception governance keeps deviations controlled so flexibility never decays into unowned risk.
 
-### Tài liệu tham khảo và hướng học thêm
+### References and Further Reading
 
 - Michael Nygard — Documenting Architecture Decisions: https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions
 - ADR GitHub Organization: https://adr.github.io/
@@ -1434,4 +1434,4 @@ Một kiến trúc microservices có khả năng phát triển lâu dài cần c
 - OWASP — Threat Modeling: https://owasp.org/www-community/Threat_Modeling
 - CNCF — Cloud Native Security Whitepaper: https://github.com/cncf/tag-security
 
-Các ID, ngày, policy names, hostnames, risk levels và approval records trong bài đều là ví dụ minh họa. Khi áp dụng cần dựa trên quyền quyết định, chuẩn đang có hiệu lực, dữ liệu nhạy cảm, pháp lý và môi trường vận hành của tổ chức. Bài học này không thay thế việc phê duyệt của security/compliance/risk authorities trong những trường hợp bắt buộc.
+All IDs, dates, policy names, hostnames, risk levels, and approval records in this lesson are illustrative examples. Real adoption must align with organizational authority, active standards, sensitive data obligations, regulations, and operating environments. This lesson does not replace formal sign-off from security, compliance, or risk authorities where mandatory.

@@ -1,28 +1,28 @@
-# AST và mục đích sử dụng
+# AST and Its Purpose
 
-Khi xây dựng một ngôn ngữ chuyên biệt theo miền (Domain-Specific Language — DSL), trình phân tích cần chuyển văn bản mà người dùng viết thành một cấu trúc mà chương trình có thể hiểu và xử lý. Một trong những cấu trúc quan trọng nhất cho công việc này là **Abstract Syntax Tree (AST)**, thường dịch là **cây cú pháp trừu tượng**.
+When building a Domain-Specific Language (DSL), the analyzer needs to convert the text written by a user into a structure that a program can understand and process. One of the most important structures for this job is the **Abstract Syntax Tree (AST)**.
 
-AST biểu diễn cấu trúc và ý nghĩa cú pháp cốt lõi của chương trình bằng các nút (node) có quan hệ cha-con. Nó giữ lại những thành phần quan trọng như khai báo, biểu thức, phép toán, lời gọi hàm và điều kiện, đồng thời thường lược bỏ các chi tiết chỉ phục vụ việc viết văn bản như dấu ngoặc hoặc dấu phân cách không cần thiết cho các bước xử lý tiếp theo.
+An AST represents the core syntactic structure and meaning of a program using nodes with parent-child relationships. It preserves essential elements such as declarations, expressions, operations, function calls, and conditions, while typically omitting purely textual details like parentheses or delimiters that are unnecessary for subsequent processing steps.
 
-Trong DSL, AST là cầu nối giữa cú pháp mà người dùng nhìn thấy và các hoạt động như kiểm tra tên, kiểm tra kiểu, xác thực quy tắc miền, diễn giải, sinh mã, tối ưu hóa hoặc tạo công cụ hỗ trợ. AST được thiết kế tốt giúp các bước này làm việc trên một mô hình có cấu trúc thay vì phải phân tích văn bản thô lặp đi lặp lại.
+In a DSL, the AST serves as the bridge between the syntax visible to the user and operations such as name checking, type checking, domain rule validation, interpretation, code generation, optimization, or building supporting tools. A well-designed AST allows these steps to operate on a structured model rather than repeatedly parsing raw text.
 
-## 1. AST là gì?
+## 1. What Is an AST?
 
-AST là một cấu trúc dữ liệu dạng cây mô tả các thành phần có ý nghĩa của một chương trình. Mỗi nút đại diện cho một cấu trúc cú pháp, chẳng hạn:
+An AST is a tree-shaped data structure describing the meaningful components of a program. Each node represents a syntactic construct, such as:
 
-- Một chương trình hoặc module.
-- Một khai báo entity, rule, workflow hoặc hàm.
-- Một câu lệnh gán hoặc lời gọi hành động.
-- Một biểu thức số học hoặc logic.
-- Một phép so sánh, truy cập thuộc tính hoặc literal.
+- A program or module.
+- A declaration of an entity, rule, workflow, or function.
+- An assignment statement or an action call.
+- An arithmetic or logical expression.
+- A comparison, property access, or literal.
 
-Ví dụ, biểu thức:
+For example, the expression:
 
 ```text
 order.total >= 1_000_000
 ```
 
-có thể được biểu diễn bằng cây gồm một nút so sánh lớn hơn hoặc bằng, với hai nhánh con là truy cập thuộc tính `order.total` và literal số `1_000_000`.
+can be represented by a tree consisting of a greater-than-or-equal comparison node, with two child branches for the property access `order.total` and the numeric literal `1_000_000`.
 
 ```text
        GreaterThanOrEqual
@@ -33,57 +33,57 @@ có thể được biểu diễn bằng cây gồm một nút so sánh lớn hơ
    order      total
 ```
 
-Cây cho thấy phép so sánh có hai toán hạng. Toán hạng trái là thuộc tính `total` của đối tượng `order`; toán hạng phải là một giá trị số. Chương trình có thể đi qua cây để kiểm tra kiểu, đánh giá biểu thức hoặc chuyển nó thành một dạng khác.
+The tree shows that the comparison has two operands. The left operand is the `total` property of the `order` object; the right operand is a numeric value. A program can traverse the tree to check types, evaluate the expression, or transform it into another form.
 
-AST là “trừu tượng” vì nó không cần giữ mọi ký tự trong văn bản gốc. Dấu cách, xuống dòng, dấu ngoặc dùng để nhóm biểu thức và dấu chấm phẩy có thể không xuất hiện như node riêng nếu chúng không ảnh hưởng đến cấu trúc cần xử lý. Tuy nhiên, trình biên dịch thường giữ thông tin vị trí nguồn bên cạnh node để phục vụ lỗi và công cụ biên tập.
+An AST is "abstract" because it does not need to keep every character from the original text. Spaces, newlines, parentheses used for grouping expressions, and semicolons may not appear as separate nodes if they do not affect the structure to be processed. However, compilers usually store source location information alongside nodes for error reporting and editing tools.
 
-## 2. AST nằm ở đâu trong quá trình xử lý DSL?
+## 2. Where Does the AST Sit in DSL Processing?
 
-Một pipeline điển hình từ văn bản DSL đến kết quả thực thi có thể gồm các bước:
+A typical pipeline from DSL text to execution results may consist of the following steps:
 
 ```text
-Tệp nguồn DSL
+DSL source file
      |
      v
-Giải mã ký tự và chuẩn hóa đầu vào theo chính sách
+Character decoding and input normalization per policy
      |
      v
-Lexer: tạo token
+Lexer: produces tokens
      |
      v
-Parser: phân tích cú pháp
+Parser: syntactic analysis
      |
      v
 Parse tree / AST
      |
      v
-Phân giải tên và kiểm tra ngữ nghĩa, kiểu
+Name resolution and semantic, type checking
      |
      v
-AST đã được xác thực hoặc IR
+Validated AST or IR
      |
      v
 Interpreter / Code generator / Optimizer
      |
      v
-Kết quả thực thi hoặc chương trình đích
+Execution result or target program
 ```
 
-Không phải hệ thống nào cũng có đủ mọi bước hoặc dùng đúng tên như sơ đồ. Một parser có thể tạo AST trực tiếp; một hệ thống khác tạo parse tree rồi chuyển đổi thành AST. Một DSL nhỏ có thể bỏ qua IR riêng và đánh giá AST trực tiếp.
+Not every system has all these steps or uses the exact names shown in the diagram. A parser might create an AST directly; another system might create a parse tree and then convert it into an AST. A small DSL might skip a separate IR and evaluate the AST directly.
 
-### 2.1. Lexer tạo token
+### 2.1. Lexer Produces Tokens
 
-Lexer (bộ phân tích từ vựng) đọc chuỗi ký tự và nhóm chúng thành token như từ khóa, identifier, literal, toán tử và dấu phân cách.
+The lexer (lexical analyzer) reads a sequence of characters and groups them into tokens such as keywords, identifiers, literals, operators, and delimiters.
 
-Với biểu thức:
+With the expression:
 
 ```text
 order.total >= 1_000_000
 ```
 
-Lexer có thể tạo dãy token khái quát:
+the lexer might produce a conceptual token sequence:
 
-| Token | Nội dung |
+| Token | Content |
 |---|---|
 | `IDENTIFIER` | `order` |
 | `DOT` | `.` |
@@ -91,25 +91,25 @@ Lexer có thể tạo dãy token khái quát:
 | `GREATER_EQUAL` | `>=` |
 | `NUMBER` | `1_000_000` |
 
-Lexer không cần quyết định `order` có phải một entity đã khai báo hay `total` có tồn tại hay không. Những việc đó thuộc phân tích ngữ nghĩa sau này.
+The lexer does not need to decide whether `order` is a declared entity or whether `total` exists. Those tasks belong to semantic analysis later.
 
-### 2.2. Parser xác định cấu trúc
+### 2.2. Parser Determines Structure
 
-Parser (bộ phân tích cú pháp) nhận token và kiểm tra chúng có tuân theo ngữ pháp DSL hay không. Nó xác định `order.total` là một biểu thức truy cập thuộc tính và toàn bộ biểu thức là một phép so sánh.
+The parser (syntactic analyzer) receives tokens and checks whether they follow the DSL grammar. It identifies `order.total` as a property access expression and the entire expression as a comparison.
 
-Parser cũng xử lý thứ tự ưu tiên toán tử và cách nhóm biểu thức. Ví dụ, `A or B and C` cần được phân tích theo bảng precedence mà DSL quy định. AST sẽ phản ánh cách nhóm đã được xác định.
+The parser also handles operator precedence and expression grouping. For instance, `A or B and C` needs to be parsed according to the precedence table defined by the DSL. The AST will reflect the determined grouping.
 
-### 2.3. AST được phân tích ngữ nghĩa
+### 2.3. The AST Undergoes Semantic Analysis
 
-Sau khi có cấu trúc cú pháp, hệ thống có thể kiểm tra tên có tồn tại, thuộc tính có thuộc đúng kiểu, toán tử có áp dụng được và quy tắc có thỏa các ràng buộc miền hay không.
+Once the syntactic structure is available, the system can check whether names exist, whether properties have the right types, whether operators are applicable, and whether rules satisfy domain constraints.
 
-Ví dụ, biểu thức `order.total >= 1_000_000` có cú pháp hợp lệ, nhưng vẫn có thể sai ngữ nghĩa nếu `total` là kiểu `Date` hoặc `order` không có thuộc tính `total`.
+For example, the expression `order.total >= 1_000_000` is syntactically valid, yet it can still be semantically invalid if `total` is of type `Date` or `order` does not have a `total` property.
 
-## 3. AST khác gì parse tree?
+## 3. How Does an AST Differ from a Parse Tree?
 
-Parse tree (cây phân tích cú pháp), thường còn gọi là concrete syntax tree (CST), phản ánh sát cấu trúc ngữ pháp mà parser sử dụng. AST giữ lại cấu trúc trừu tượng quan trọng cho xử lý chương trình và thường lược bỏ các nút chỉ phục vụ ngữ pháp.
+A parse tree, often also called a concrete syntax tree (CST), closely reflects the grammar structure used by the parser. An AST preserves the abstract structure important for program processing and usually omits nodes that only serve grammar rules.
 
-Ví dụ, ngữ pháp biểu thức có thể định nghĩa:
+For instance, an expression grammar might define:
 
 ```text
 Expression  -> Expression ">=" Term
@@ -118,27 +118,27 @@ Term        -> IDENTIFIER "." IDENTIFIER
 Term        -> NUMBER
 ```
 
-Parse tree có thể chứa node trung gian `Expression`, `Term`, token dấu chấm và token toán tử. AST có thể rút gọn thành `GreaterThanOrEqual(MemberAccess(...), NumberLiteral(...))`.
+The parse tree may contain intermediate nodes `Expression`, `Term`, the dot token, and the operator token. The AST can simplify this to `GreaterThanOrEqual(MemberAccess(...), NumberLiteral(...))`.
 
-| Tiêu chí | Parse tree / CST | AST |
+| Criterion | Parse tree / CST | AST |
 |---|---|---|
-| Mục đích | Thể hiện cấu trúc theo ngữ pháp | Thể hiện cấu trúc trừu tượng của chương trình |
-| Mức độ chi tiết | Thường giữ nhiều thành phần cú pháp | Chỉ giữ các thành phần cần cho xử lý |
-| Node trung gian | Có thể có nhiều node tương ứng quy tắc grammar | Thường được rút gọn theo khái niệm ngôn ngữ |
-| Dấu câu và dấu ngoặc | Có thể được biểu diễn rõ | Thường không cần node riêng nếu chỉ phục vụ nhóm cú pháp |
-| Sử dụng | Phân tích cú pháp, formatter, công cụ cần giữ cấu trúc văn bản | Kiểm tra ngữ nghĩa, thực thi, sinh mã, tối ưu |
+| Purpose | Show structure according to the grammar | Show abstract structure of the program |
+| Level of detail | Usually retains many syntactic elements | Keeps only elements needed for processing |
+| Intermediate nodes | May have many nodes matching grammar rules | Usually simplified by language concepts |
+| Punctuation and parentheses | May be explicitly represented | Usually needs no separate nodes if only for syntactic grouping |
+| Usage | Syntax parsing, formatters, tools needing to preserve text structure | Semantic checking, execution, code generation, optimization |
 
-Ranh giới giữa CST và AST không tuyệt đối. Một số parser tạo cấu trúc vừa giữ được chi tiết nguồn vừa có node trừu tượng. Một số công cụ gọi cấu trúc của mình là AST dù vẫn lưu token và dấu câu. Điều quan trọng là hiểu thông tin nào được giữ lại và mục đích sử dụng của cấu trúc đó.
+The boundary between CST and AST is not absolute. Some parsers create a structure that both preserves source details and has abstract nodes. Some tools call their structure an AST even though it still stores tokens and punctuation. What matters is understanding what information is retained and the intended purpose of that structure.
 
-## 4. Ví dụ xây dựng AST từ một biểu thức
+## 4. Example of Building an AST from an Expression
 
-Giả sử DSL có biểu thức:
+Suppose a DSL has the expression:
 
 ```text
 (order.total >= 1_000_000) and (order.status == PAID)
 ```
 
-Theo quy tắc precedence và dấu ngoặc, biểu thức có một nút logic AND ở gốc. Nhánh trái là phép so sánh tổng tiền; nhánh phải là phép so sánh trạng thái.
+According to precedence rules and parentheses, the expression has a logical AND node at the root. The left branch is the total amount comparison; the right branch is the status comparison.
 
 ```text
                  And
@@ -150,7 +150,7 @@ Theo quy tắc precedence và dấu ngoặc, biểu thức có một nút logic 
      order total    order status
 ```
 
-Có thể biểu diễn các node bằng kiểu dữ liệu như sau (mã giả theo phong cách Kotlin):
+The nodes can be represented with data types as follows (Kotlin-style pseudocode):
 
 ```kotlin
 sealed interface Expr
@@ -164,7 +164,7 @@ data class GreaterEqual(val left: Expr, val right: Expr) : Expr
 data class And(val left: Expr, val right: Expr) : Expr
 ```
 
-AST tương ứng có thể được tạo bằng cách lồng các đối tượng:
+The corresponding AST can be constructed by nesting the objects:
 
 ```kotlin
 val condition = And(
@@ -179,15 +179,15 @@ val condition = And(
 )
 ```
 
-Ví dụ trên minh họa cấu trúc node; parser thực tế sẽ tự tạo chúng từ token thay vì lập trình viên viết cây thủ công. Sau đó, các bước khác có thể duyệt `condition` để kiểm tra kiểu hoặc đánh giá kết quả.
+The example above illustrates the node structure; a real parser builds them automatically from tokens rather than having the programmer write the tree by hand. Afterward, other steps can traverse `condition` to type-check or evaluate the result.
 
-## 5. Thiết kế node của AST
+## 5. Designing AST Nodes
 
-AST cần phản ánh những khái niệm mà DSL hỗ trợ. Nếu DSL dùng để mô tả quy tắc nghiệp vụ, node có thể gồm `RuleDeclaration`, `Condition`, `Action`, `EntityReference` và các loại biểu thức. Nếu DSL dùng để truy vấn, node có thể gồm `Select`, `From`, `Join`, `Filter`, `GroupBy` và `Sort`.
+An AST needs to reflect the concepts supported by the DSL. If the DSL is used to describe business rules, nodes might include `RuleDeclaration`, `Condition`, `Action`, `EntityReference`, and various expression kinds. If the DSL is used for querying, nodes might include `Select`, `From`, `Join`, `Filter`, `GroupBy`, and `Sort`.
 
-### 5.1. Node chương trình và node câu lệnh
+### 5.1. Program Nodes and Statement Nodes
 
-Một mô hình thường có node gốc đại diện cho chương trình hoặc module, bên dưới là danh sách khai báo:
+A model typically has a root node representing the program or module, with a list of declarations underneath:
 
 ```kotlin
 data class Program(val declarations: List<Declaration>)
@@ -205,43 +205,43 @@ data class RuleDeclaration(
 ) : Declaration
 ```
 
-Đây là mô hình rút gọn. Một DSL thực tế có thể có thêm import, namespace, comment, annotation, modifier và source location.
+This is a simplified model. A real DSL might also include imports, namespaces, comments, annotations, modifiers, and source locations.
 
-### 5.2. Tách biểu thức và câu lệnh
+### 5.2. Separating Expressions and Statements
 
-Biểu thức (expression) tạo ra một giá trị hoặc kết quả có thể được dùng trong biểu thức lớn hơn. Câu lệnh (statement) biểu thị một hành động hoặc cấu trúc điều khiển. Không phải DSL nào cũng cần phân biệt hai loại này giống ngôn ngữ lập trình tổng quát, nhưng tách chúng rõ ràng thường giúp thiết kế AST dễ hiểu.
+An expression produces a value or result that can be used inside a larger expression. A statement represents an action or a control structure. Not every DSL needs to distinguish these two like a general-purpose programming language, but separating them clearly often makes AST design easier to understand.
 
-Ví dụ:
+For example:
 
-- `order.total >= 1_000_000` là biểu thức Boolean.
-- `shipping.fee = 0` có thể là một câu lệnh gán hoặc một action node tùy ngữ nghĩa DSL.
-- `if condition then action` có thể là một câu lệnh điều khiển.
-- `Money(100, VND)` có thể là biểu thức tạo giá trị tiền.
+- `order.total >= 1_000_000` is a Boolean expression.
+- `shipping.fee = 0` can be an assignment statement or an action node depending on DSL semantics.
+- `if condition then action` can be a control statement.
+- `Money(100, VND)` can be an expression creating a monetary value.
 
-### 5.3. Node có kiểu rõ ràng
+### 5.3. Strongly Typed Nodes
 
-Nên dùng loại node riêng cho các khái niệm có ngữ nghĩa khác nhau. `NumberLiteral`, `StringLiteral`, `BooleanLiteral` và `NullLiteral` có thể cùng là literal nhưng cần lưu giá trị theo kiểu phù hợp. `MemberAccess` khác `FunctionCall`; `Assignment` khác `EqualityComparison`.
+Separate node types should be used for concepts with different semantics. `NumberLiteral`, `StringLiteral`, `BooleanLiteral`, and `NullLiteral` may all be literals, but they need to store values with appropriate types. `MemberAccess` differs from `FunctionCall`; `Assignment` differs from `EqualityComparison`.
 
-Việc dùng một node chung chứa tên chuỗi tùy ý như `Operation("and", ...)` có thể đơn giản lúc đầu, nhưng dễ dẫn đến kiểm tra rải rác và lỗi khi thêm toán tử. Một hệ thống node có kiểu giúp compiler và IDE xử lý từng trường hợp có cấu trúc rõ ràng.
+Using a single generic node containing an arbitrary string name like `Operation("and", ...)` may seem simple initially, but it easily leads to scattered checks and bugs when adding operators. A typed node system helps the compiler and IDE handle each case with clear structure.
 
-### 5.4. Danh sách và quan hệ cha-con
+### 5.4. Lists and Parent-Child Relationships
 
-Node chương trình thường có danh sách khai báo; node block có danh sách câu lệnh; node hàm có danh sách tham số và thân hàm; node gọi hàm có biểu thức callee và danh sách đối số.
+A program node usually has a list of declarations; a block node has a list of statements; a function node has a parameter list and a body; a function call node has a callee expression and an argument list.
 
-Không nên biến mọi quan hệ trong mô hình miền thành node con của AST nếu chúng là liên kết tham chiếu đến khai báo khác. Ví dụ, một `Identifier` trong biểu thức có thể được phân giải thành symbol hoặc declaration qua bảng ký hiệu. Liên kết này thường được lưu trong annotation hoặc cấu trúc semantic riêng.
+Not every relationship in the domain model should become a child node in the AST if it is a reference link to another declaration. For example, an `Identifier` in an expression can be resolved to a symbol or declaration via a symbol table. This link is usually stored in an annotation or a separate semantic structure.
 
-## 6. Thông tin vị trí nguồn trong AST
+## 6. Source Location Information in the AST
 
-Mặc dù AST lược bỏ nhiều chi tiết cú pháp, node thường cần giữ vị trí nguồn (source location hoặc source span). Thông tin này cho biết node đến từ đoạn nào trong tệp DSL.
+Although an AST omits many syntactic details, nodes usually need to keep source location (or source span) information. This information indicates which segment of the DSL file a node came from.
 
-Một span có thể chứa:
+A span can contain:
 
-- Tệp hoặc module nguồn.
-- Offset bắt đầu và kết thúc.
-- Dòng và cột bắt đầu/kết thúc, nếu hệ thống cần.
-- Tham chiếu đến token hoặc vùng văn bản gốc.
+- Source file or module.
+- Start and end offsets.
+- Start/end lines and columns, if the system needs them.
+- Reference to the original token or text region.
 
-Ví dụ kiểu dữ liệu:
+Example data type:
 
 ```kotlin
 data class SourceSpan(
@@ -256,32 +256,32 @@ data class NumberLiteral(
 ) : Expr
 ```
 
-Khi `order.total` không tồn tại, bộ kiểm tra có thể báo lỗi ngay tại span của `MemberAccess`. Khi người dùng chọn một node trong IDE, công cụ có thể tìm đúng vùng văn bản tương ứng.
+When `order.total` does not exist, the checker can report an error right at the span of `MemberAccess`. When a user selects a node in an IDE, the tool can locate the exact corresponding text region.
 
-Với Unicode, offset có thể được tính theo byte, code unit hoặc code point. Parser và editor phải thống nhất cách chuyển đổi. Nếu không, thông báo lỗi có thể trỏ lệch vị trí khi tệp có ký tự nhiều byte hoặc ký tự ngoài BMP.
+With Unicode, offsets can be measured in bytes, code units, or code points. The parser and editor must agree on the conversion method. Otherwise, error messages may point to shifted positions when a file contains multi-byte characters or characters outside the BMP.
 
-## 7. AST được dùng để làm gì?
+## 7. What Is an AST Used For?
 
-AST không chỉ là kết quả trung gian của parser. Nó là cấu trúc dùng chung cho nhiều hoạt động của compiler, interpreter và công cụ phát triển DSL.
+An AST is not merely an intermediate output of the parser. It is a shared structure for many operations of the compiler, interpreter, and DSL development tools.
 
-### 7.1. Kiểm tra ngữ nghĩa
+### 7.1. Semantic Checking
 
-Parser có thể xác định biểu thức có đúng cú pháp nhưng không thể luôn xác định nó có ý nghĩa trong miền hay không. AST cho phép semantic analyzer duyệt từng node và kiểm tra:
+The parser can determine whether an expression is syntactically well-formed, but cannot always determine whether it makes sense in the domain. An AST allows the semantic analyzer to visit each node and check:
 
-- Identifier có được khai báo không?
-- Thuộc tính có tồn tại trên kiểu đối tượng không?
-- Hàm được gọi có nhận đúng số lượng và kiểu tham số không?
-- Toán tử có áp dụng được cho các kiểu toán hạng không?
-- Giá trị có nằm trong miền hợp lệ không?
-- Một quy tắc có tham chiếu đến trạng thái hoặc hành động được phép không?
+- Is the identifier declared?
+- Does the property exist on the object type?
+- Does the called function receive the right number and types of arguments?
+- Can the operator be applied to the operand types?
+- Is the value within a valid domain range?
+- Does a rule reference an allowed state or action?
 
-Ví dụ, `order.total >= 1_000_000` có thể hợp lệ nếu `order` là `Order` và `total` là `Money` hoặc một kiểu số có đơn vị phù hợp. Nếu `total` là `Date`, semantic analyzer phải từ chối phép so sánh với literal số.
+For example, `order.total >= 1_000_000` can be valid if `order` is an `Order` and `total` is `Money` or a numeric type with a compatible unit. If `total` is a `Date`, the semantic analyzer must reject comparing it with a numeric literal.
 
-### 7.2. Phân giải tên và bảng ký hiệu
+### 7.2. Name Resolution and Symbol Tables
 
-AST chứa các node tham chiếu tên, nhưng để biết tên đó trỏ đến khai báo nào, hệ thống cần name resolution (phân giải tên). Một bảng ký hiệu (symbol table) lưu các khai báo trong scope và cho phép tra cứu identifier.
+The AST contains name-reference nodes, but to know which declaration a name points to, the system needs name resolution. A symbol table stores declarations in scope and enables identifier lookup.
 
-Ví dụ, trong:
+For example, in:
 
 ```text
 entity Order {
@@ -294,24 +294,24 @@ rule highValue {
 }
 ```
 
-Parser tạo node cho identifier `order` và member `total`. Name resolver tìm `order` trong ngữ cảnh của rule, xác định kiểu của nó là `Order`, rồi tra thuộc tính `total` trong định nghĩa entity `Order`. Kết quả phân giải có thể được gắn vào AST hoặc lưu trong semantic model.
+The parser creates nodes for the identifier `order` and the member `total`. The name resolver looks up `order` in the rule's context, determines its type is `Order`, and then looks up the `total` property in the `Order` entity definition. The resolution result can be attached to the AST or stored in a semantic model.
 
-### 7.3. Kiểm tra kiểu
+### 7.3. Type Checking
 
-Type checker xác định kiểu của từng biểu thức và xác thực các phép toán. Ví dụ:
+The type checker determines the type of each expression and validates operations. For example:
 
-- `Money + Money` có thể hợp lệ khi cùng currency hoặc có quy tắc quy đổi được định nghĩa.
-- `Date + Integer` có thể có nghĩa cộng số ngày nếu DSL hỗ trợ rõ.
-- `String and Boolean` thường không hợp lệ.
-- Điều kiện của `when` có thể bắt buộc phải là Boolean.
+- `Money + Money` may be valid when currencies match or conversion rules are defined.
+- `Date + Integer` may mean adding a number of days if explicitly supported by the DSL.
+- `String and Boolean` is typically invalid.
+- The condition of `when` may be required to be Boolean.
 
-AST giúp type checker xử lý cấu trúc biểu thức theo từng loại node. Kết quả kiểm tra có thể được ghi vào semantic model để interpreter hoặc code generator không phải suy luận lại.
+The AST helps the type checker process expression structure by node kind. Check results can be recorded in the semantic model so the interpreter or code generator does not have to infer them again.
 
-### 7.4. Thực thi bằng interpreter
+### 7.4. Execution with an Interpreter
 
-Interpreter (trình thông dịch) có thể duyệt AST và tính kết quả trực tiếp. Ví dụ, với node `And`, interpreter đánh giá nhánh trái và nhánh phải theo quy tắc short-circuit nếu DSL quy định như vậy. Với node `MemberAccess`, nó đọc thuộc tính từ môi trường thực thi.
+An interpreter can traverse the AST and compute results directly. For example, for an `And` node, the interpreter evaluates the left branch and the right branch according to short-circuit rules if specified by the DSL. For a `MemberAccess` node, it reads the property from the execution environment.
 
-Mã giả:
+Pseudocode:
 
 ```text
 evaluate(NumberLiteral(value)) = value
@@ -323,17 +323,17 @@ evaluate(MemberAccess(target, name)) =
     readProperty(evaluate(target), name)
 ```
 
-Interpreter cần xác định rõ cách xử lý lỗi runtime, giá trị thiếu, phép chia cho 0, truy cập thuộc tính không tồn tại và giới hạn tài nguyên.
+The interpreter needs to clearly define how to handle runtime errors, missing values, division by zero, accessing nonexistent properties, and resource limits.
 
-### 7.5. Sinh mã hoặc chuyển sang ngôn ngữ khác
+### 7.5. Code Generation or Translation to Another Language
 
-Code generator có thể chuyển AST sang mã nguồn của ngôn ngữ mục tiêu, SQL, JSON, cấu hình hạ tầng hoặc một dạng biểu diễn khác. Ví dụ, một AST truy vấn DSL có thể được chuyển thành SQL có tham số thay vì nối chuỗi tùy ý.
+A code generator can translate the AST into target-language source code, SQL, JSON, infrastructure configuration, or another representation. For example, a query DSL AST can be converted into parameterized SQL rather than arbitrary string concatenation.
 
 ```text
-AST truy vấn DSL
+Query DSL AST
       |
       v
-Kiểm tra tên và kiểu
+Name and type checking
       |
       v
 SQL generator
@@ -342,45 +342,45 @@ SQL generator
 SELECT ... WHERE ...
 ```
 
-Việc sinh mã từ AST có cấu trúc giúp tránh phải phân tích và ghép văn bản thủ công ở nhiều nơi. Generator cần bảo đảm escaping, tham số hóa và ánh xạ kiểu phù hợp với backend.
+Generating code from a structured AST avoids manual text parsing and concatenation across multiple places. The generator must ensure escaping, parameterization, and type mapping suited to the backend.
 
-### 7.6. Tối ưu hóa
+### 7.6. Optimization
 
-AST có thể được biến đổi để biểu thức đơn giản hơn hoặc loại bỏ công việc không cần thiết, miễn là giữ nguyên ngữ nghĩa.
+An AST can be transformed to simplify expressions or eliminate unnecessary work, provided semantics are preserved.
 
-Ví dụ:
+For example:
 
 ```text
 not (A == B)
 ```
 
-có thể được chuyển thành:
+can be transformed into:
 
 ```text
 A != B
 ```
 
-Chỉ được áp dụng phép biến đổi này nếu DSL định nghĩa `not`, equality và inequality tương thích theo quy tắc logic tương ứng. Với giá trị null/unknown hoặc kiểu có phép so sánh đặc biệt, phép biến đổi có thể không còn tương đương.
+This transformation may only be applied if the DSL defines `not`, equality, and inequality compatibly under the corresponding logic rules. With null/unknown values or types having special comparison behavior, the transformation might no longer be equivalent.
 
-Các tối ưu hóa khác gồm constant folding, loại bỏ nhánh không thể chạy, chuẩn hóa điều kiện và gộp các phép lọc. Mọi phép biến đổi cần có quy tắc ngữ nghĩa rõ và kiểm thử tương đương.
+Other optimizations include constant folding, dead branch elimination, condition normalization, and merging filter operations. Every transformation needs clear semantic rules and equivalence tests.
 
-### 7.7. Tạo tài liệu và công cụ IDE
+### 7.7. Documentation Generation and IDE Tooling
 
-AST là nền tảng cho nhiều công cụ:
+The AST is the foundation for many tools:
 
-- Tô màu cú pháp và điều hướng đến khai báo.
-- Tự động hoàn thành thuộc tính, hàm và từ khóa.
-- Tìm nơi một entity hoặc rule được tham chiếu.
-- Đổi tên symbol trên toàn bộ chương trình.
-- Hiển thị cây cấu trúc hoặc sơ đồ quy tắc.
-- Tạo tài liệu tham khảo từ các khai báo.
-- Cung cấp quick fix cho lỗi phổ biến.
+- Syntax highlighting and navigation to declarations.
+- Autocompletion of properties, functions, and keywords.
+- Finding where an entity or rule is referenced.
+- Renaming symbols across the entire program.
+- Displaying structure trees or rule diagrams.
+- Generating reference documentation from declarations.
+- Providing quick fixes for common errors.
 
-Để hỗ trợ các chức năng này, AST cần liên kết với source span, symbol và kiểu dữ liệu đã phân giải. Một AST chỉ giữ tên chuỗi mà không có thông tin nguồn hoặc semantic model có thể chưa đủ cho trải nghiệm IDE tốt.
+To support these features, the AST needs to link with source spans, symbols, and resolved data types. An AST that only holds string names without source info or a semantic model may not be enough for a good IDE experience.
 
-## 8. AST trong ví dụ DSL quy tắc nghiệp vụ
+## 8. AST in a Business Rules DSL Example
 
-Giả sử DSL có quy tắc:
+Suppose a DSL has the rule:
 
 ```text
 rule freeShipping {
@@ -389,7 +389,7 @@ rule freeShipping {
 }
 ```
 
-Parser có thể tạo cấu trúc AST khái quát:
+The parser can generate a conceptual AST structure:
 
 ```text
 RuleDeclaration
@@ -406,23 +406,23 @@ RuleDeclaration
     └── value: NumberLiteral(0)
 ```
 
-Các bước xử lý tiếp theo có thể diễn ra như sau:
+Subsequent processing steps can proceed as follows:
 
-1. **Phân giải tên:** xác định `order`, `shipping`, `total`, `status` và `fee` thuộc những entity hoặc context nào.
-2. **Kiểm tra kiểu:** xác nhận `total` có thể so sánh với số tiền; `status` có thể so sánh với enum `OrderStatus`; điều kiện tổng hợp trả về Boolean; `shipping.fee` nhận được giá trị tiền hợp lệ.
-3. **Kiểm tra miền:** xác nhận rule có quyền thay đổi phí giao hàng, điều kiện không vi phạm ràng buộc và hành động hợp lệ trong giai đoạn hiện tại.
-4. **Tạo semantic model:** gắn kiểu và liên kết symbol đã phân giải vào cấu trúc.
-5. **Thực thi hoặc sinh mã:** interpreter áp dụng rule cho đơn hàng; hoặc compiler chuyển rule sang mã của hệ thống quy tắc khác.
+1. **Name resolution:** determine which entities or contexts `order`, `shipping`, `total`, `status`, and `fee` belong to.
+2. **Type checking:** verify `total` can be compared with a monetary amount; `status` can be compared with the `OrderStatus` enum; the combined condition returns Boolean; `shipping.fee` accepts a valid monetary value.
+3. **Domain checking:** confirm the rule has permission to modify the shipping fee, the condition violates no constraints, and the action is valid in the current stage.
+4. **Build semantic model:** attach types and resolved symbol links to the structure.
+5. **Execute or generate code:** the interpreter applies the rule to an order; or the compiler translates the rule into code for another rules engine.
 
-AST làm cho các bước này độc lập với cách người dùng viết dấu cách hoặc xuống dòng. Hai biểu thức có cùng cấu trúc và ngữ nghĩa có thể tạo ra AST tương đương dù cách trình bày khác nhau.
+The AST makes these steps independent of how the user wrote spaces or newlines. Two expressions with the same structure and semantics can produce equivalent ASTs regardless of differences in formatting.
 
-## 9. Duyệt và biến đổi AST
+## 9. Traversing and Transforming an AST
 
-Khi AST có nhiều loại node, chương trình cần cách duyệt có tổ chức. Hai kỹ thuật thường gặp là visitor và recursive traversal.
+When an AST has many node kinds, a program needs an organized way to traverse it. Two common techniques are the visitor pattern and recursive traversal.
 
-### 9.1. Recursive traversal
+### 9.1. Recursive Traversal
 
-Với cây đơn giản, mỗi hàm xử lý node có thể gọi đệ quy đến các node con:
+For simple trees, each node-handling function can recursively call child nodes:
 
 ```kotlin
 fun countNodes(expr: Expr): Int = when (expr) {
@@ -435,11 +435,11 @@ fun countNodes(expr: Expr): Int = when (expr) {
 }
 ```
 
-Đây là ví dụ rút gọn; một AST thực tế cần xử lý mọi loại node. Recursive traversal dễ hiểu khi cấu trúc nhỏ, nhưng nhiều thao tác khác nhau có thể làm lặp lại logic duyệt.
+This is a condensed example; a real AST needs to handle every node kind. Recursive traversal is easy to understand when the structure is small, but having many different operations can duplicate traversal logic.
 
-### 9.2. Visitor pattern
+### 9.2. Visitor Pattern
 
-Visitor tách cấu trúc node khỏi các thao tác cần thực hiện trên node. Có thể có visitor để in AST, kiểm tra kiểu, đánh giá biểu thức, sinh mã hoặc thu thập symbol.
+A visitor separates node structure from the operations to be performed on nodes. There can be visitors for printing the AST, type checking, evaluating expressions, generating code, or collecting symbols.
 
 ```kotlin
 interface ExprVisitor<R> {
@@ -452,54 +452,54 @@ interface ExprVisitor<R> {
 }
 ```
 
-Visitor phù hợp khi AST có cấu trúc tương đối ổn định nhưng cần nhiều thao tác khác nhau. Nếu thường xuyên thêm loại node mới, mọi visitor có thể cần được cập nhật. Một số ngôn ngữ dùng sealed class, pattern matching hoặc algebraic data types để làm rõ các trường hợp cần xử lý.
+Visitors are suitable when the AST has a relatively stable structure but requires many different operations. If new node kinds are added frequently, every visitor may need updating. Some languages use sealed classes, pattern matching, or algebraic data types to make the cases to handle explicit.
 
-### 9.3. Biến đổi AST
+### 9.3. AST Transformations
 
-Một pass (lượt xử lý) có thể nhận AST và tạo AST mới sau khi thay đổi một số node. Ví dụ, constant folding biến biểu thức số có thể tính trước thành một literal:
+A pass can take an AST and produce a new AST after modifying some nodes. For example, constant folding turns a pre-computable numeric expression into a single literal:
 
 ```text
 Add(NumberLiteral(2), Multiply(NumberLiteral(3), NumberLiteral(4)))
 
--- sau constant folding -->
+-- after constant folding -->
 
 NumberLiteral(14)
 ```
 
-Trong hệ thống cần giữ vị trí nguồn hoặc comment, phép biến đổi phải xác định cách bảo toàn hoặc kết hợp source span. Nếu AST được dùng để hiển thị lại mã, có thể cần CST hoặc token gốc song song để không mất chi tiết định dạng.
+In systems that need to preserve source locations or comments, transformations must specify how source spans are preserved or merged. If the AST is used to print code back out, a parallel CST or original tokens may be needed so formatting details are not lost.
 
-## 10. AST, semantic model và IR khác nhau thế nào?
+## 10. How Do AST, Semantic Model, and IR Differ?
 
-Các thuật ngữ này thường xuất hiện cùng nhau nhưng có vai trò khác nhau:
+These terms often appear together, yet serve different roles:
 
-| Cấu trúc | Vai trò | Ví dụ thông tin chứa |
+| Structure | Role | Examples of contained info |
 |---|---|---|
-| Parse tree / CST | Giữ cấu trúc gần với ngữ pháp và văn bản nguồn | Node grammar, token, dấu ngoặc, dấu phân cách |
-| AST | Biểu diễn cấu trúc cú pháp trừu tượng | Rule, biểu thức AND, phép so sánh, literal |
-| Semantic model | Bổ sung ý nghĩa đã phân giải | Symbol được tham chiếu, kiểu biểu thức, quan hệ entity |
-| IR (Intermediate Representation) | Biểu diễn phù hợp cho phân tích, tối ưu hoặc sinh mã | Control flow, phép toán đã chuẩn hóa, tham chiếu đã phân giải |
+| Parse tree / CST | Keeps structure close to the grammar and source text | Grammar nodes, tokens, parentheses, delimiters |
+| AST | Represents abstract syntactic structure | Rules, AND expressions, comparisons, literals |
+| Semantic model | Adds resolved meaning | Referenced symbols, expression types, entity relationships |
+| IR (Intermediate Representation) | Representation suited for analysis, optimization, or code generation | Control flow, normalized operations, resolved references |
 
-Không phải mọi dự án cần tách bốn cấu trúc thành bốn kiểu dữ liệu riêng. Một AST có thể được bổ sung annotation ngữ nghĩa; một IR có thể gần giống AST. Việc tách riêng có ích khi mỗi giai đoạn có yêu cầu khác nhau hoặc cần nhiều backend.
+Not every project needs to split all four structures into four separate data types. An AST can be augmented with semantic annotations; an IR can look similar to an AST. Separating them is helpful when each stage has different requirements or multiple backends are needed.
 
-Ví dụ, AST giữ `MemberAccess(Identifier("order"), "total")`. Sau name resolution, semantic model biết `order` là biến có kiểu `Order` và `total` là thuộc tính kiểu `Money`. IR có thể chuyển phép truy cập đó thành một thao tác đọc trường đã gắn symbol ID cụ thể.
+For instance, the AST holds `MemberAccess(Identifier("order"), "total")`. After name resolution, the semantic model knows `order` is a variable of type `Order` and `total` is a property of type `Money`. The IR can lower that access into a field-read operation bound to a specific symbol ID.
 
-## 11. AST trong DSL nội bộ và DSL bên ngoài
+## 11. AST in Internal and External DSLs
 
-AST thường gắn với DSL bên ngoài vì parser đọc văn bản và tạo cây. Tuy nhiên, DSL nội bộ cũng có thể tạo AST hoặc một mô hình tương tự.
+ASTs are commonly associated with external DSLs because a parser reads text and creates a tree. However, internal DSLs can also build an AST or a similar model.
 
-Với DSL bên ngoài:
+With an external DSL:
 
-1. Người dùng viết văn bản theo grammar riêng.
-2. Parser chuyển token thành AST.
-3. Các bước phân tích và thực thi làm việc trên AST.
+1. The user writes text following a custom grammar.
+2. The parser converts tokens into an AST.
+3. Analysis and execution steps operate on the AST.
 
-Với DSL nội bộ:
+With an internal DSL:
 
-1. Người dùng viết lời gọi hàm, builder hoặc lambda trong ngôn ngữ chủ.
-2. Các hàm của DSL có thể thực thi ngay hoặc tạo đối tượng biểu diễn cấu trúc.
-3. Các đối tượng builder có thể tạo thành AST, query model hoặc workflow graph.
+1. The user writes function calls, builders, or lambdas in the host language.
+2. DSL functions can execute immediately or create objects representing structure.
+3. Builder objects can form an AST, query model, or workflow graph.
 
-Ví dụ, một API truy vấn dạng fluent:
+For example, a fluent query API:
 
 ```kotlin
 query {
@@ -509,57 +509,57 @@ query {
 }
 ```
 
-có thể tạo một cây query gồm `From`, `Select` và `Where`. Dù parser của Kotlin xử lý cú pháp bên ngoài, thư viện DSL vẫn có thể xây dựng một AST miền để kiểm tra, tối ưu và chuyển thành SQL.
+can create a query tree containing `From`, `Select`, and `Where`. Even though the Kotlin parser handles the outer syntax, the DSL library can still build a domain AST to validate, optimize, and translate into SQL.
 
-Điều này cho thấy AST là mô hình cấu trúc hữu ích cho xử lý DSL, không phụ thuộc việc cú pháp là bên ngoài hay được nhúng trong ngôn ngữ chủ.
+This demonstrates that an AST is a useful structural model for DSL processing, regardless of whether the syntax is external or embedded in a host language.
 
-## 12. Thiết kế AST tốt cho DSL
+## 12. Designing a Good AST for a DSL
 
-### 12.1. Phản ánh khái niệm của miền
+### 12.1. Reflect Domain Concepts
 
-Node nên mang tên và cấu trúc thể hiện đúng các khái niệm mà DSL hỗ trợ. Nếu DSL có `Rule`, `Condition` và `Action`, AST nên thể hiện chúng rõ ràng thay vì chỉ lưu một danh sách chuỗi token.
+Nodes should carry names and structures that accurately express the concepts supported by the DSL. If the DSL has `Rule`, `Condition`, and `Action`, the AST should represent them clearly rather than merely storing a list of token strings.
 
-### 12.2. Không gắn chặt AST với văn bản quá mức
+### 12.2. Do Not Tie the AST Too Tightly to Text
 
-AST không nên chỉ là một bản sao của tệp nguồn dưới dạng cây. Hãy giữ những thông tin cần cho xử lý ngữ nghĩa và các công cụ. Nếu cần bảo toàn comment, khoảng trắng hoặc cách viết gốc, có thể lưu token/CST hoặc source span riêng.
+An AST should not simply be a tree-shaped copy of the source file. Keep the information needed for semantic processing and tooling. If comments, whitespace, or original spelling need to be preserved, tokens/CST or source spans can be stored separately.
 
-### 12.3. Dùng kiểu node rõ ràng
+### 12.3. Use Clear Node Types
 
-Các loại node nên phân biệt rõ biểu thức, khai báo, câu lệnh và literal. Kiểu node rõ ràng giúp visitor và compiler xử lý từng trường hợp có kiểm soát, đồng thời hạn chế trạng thái không hợp lệ.
+Node kinds should clearly distinguish expressions, declarations, statements, and literals. Clear node types help visitors and compilers handle each case in a controlled manner while minimizing invalid states.
 
-### 12.4. Giữ source span và thông tin chẩn đoán
+### 12.4. Keep Source Spans and Diagnostic Information
 
-Node nên có khả năng liên kết với vị trí nguồn để báo lỗi, hiển thị cảnh báo và hỗ trợ IDE. Nếu một phép biến đổi tạo node mới từ nhiều node cũ, hãy quy định source span của node kết quả.
+Nodes should be able to link back to source locations for reporting errors, displaying warnings, and supporting IDEs. If a transformation builds a new node from multiple old nodes, define the source span of the resulting node.
 
-### 12.5. Ưu tiên cấu trúc bất biến khi phù hợp
+### 12.5. Prefer Immutable Structures When Appropriate
 
-AST bất biến giúp các bước phân tích không vô tình thay đổi dữ liệu mà bước khác đang sử dụng. Một pass có thể tạo cây mới thay vì sửa trực tiếp cây cũ. Điều này hỗ trợ cache, chạy song song và so sánh kết quả, dù có thể cần cân nhắc chi phí cấp phát.
+An immutable AST prevents analysis steps from accidentally mutating data that another step is using. A pass can produce a new tree instead of modifying the old tree in place. This supports caching, parallel execution, and result comparison, though allocation overhead may need consideration.
 
-### 12.6. Tách liên kết ngữ nghĩa khỏi cấu trúc cú pháp
+### 12.6. Separate Semantic Links from Syntactic Structure
 
-Không nên nhồi mọi thông tin phân giải tên, kiểu, quyền và trạng thái runtime vào các node cú pháp nếu chúng có vòng đời khác nhau. Có thể dùng semantic model hoặc annotation riêng để AST gọn và dễ tái sử dụng.
+Avoid cramming all name resolution, type, permission, and runtime state information into syntax nodes if they have different lifecycles. A separate semantic model or annotations can keep the AST compact and reusable.
 
-### 12.7. Xác định chính sách lỗi và node lỗi
+### 12.7. Define Error Policies and Error Nodes
 
-Parser có thể gặp lỗi giữa tệp. Với công cụ tương tác như IDE, việc dừng hoàn toàn có thể làm mất khả năng hỗ trợ phần văn bản còn lại. Một số parser tạo `ErrorNode` hoặc node chưa hoàn chỉnh để tiếp tục phân tích và cung cấp nhiều diagnostic. Với compiler chạy batch, chính sách có thể đơn giản hơn nhưng vẫn cần thông báo lỗi chính xác.
+The parser may encounter errors mid-file. For interactive tools like an IDE, stopping completely can disable support for the rest of the text. Some parsers generate an `ErrorNode` or incomplete node to continue parsing and provide multiple diagnostics. For batch compilers, the policy can be simpler, yet still needs accurate error reporting.
 
-## 13. Giới hạn và chi phí khi dùng AST
+## 13. Limitations and Costs of Using an AST
 
-AST hữu ích nhưng cũng tạo thêm cấu trúc và các bước xử lý cần bảo trì.
+An AST is useful, but it also introduces extra structures and processing steps to maintain.
 
-- **Chi phí thiết kế:** phải định nghĩa node, trường dữ liệu, kiểu và quan hệ cho từng thành phần DSL.
-- **Chi phí chuyển đổi:** parser, semantic analyzer, interpreter và generator cần thống nhất về AST.
-- **Thay đổi ngôn ngữ:** thêm cú pháp mới có thể yêu cầu thêm node và cập nhật mọi visitor hoặc pass.
-- **Bảo toàn nguồn:** AST rút gọn có thể làm mất comment và định dạng nếu không lưu token/CST riêng.
-- **Hiệu năng và bộ nhớ:** chương trình lớn có thể tạo nhiều node; cần cân nhắc cấu trúc, cấp phát và cache.
-- **Độ phức tạp không cần thiết:** một DSL rất nhỏ chỉ có vài phép toán có thể dùng trực tiếp biểu diễn đơn giản mà chưa cần một framework AST lớn.
+- **Design cost:** nodes, data fields, types, and relationships must be defined for every DSL component.
+- **Transformation cost:** the parser, semantic analyzer, interpreter, and generator must agree on the AST.
+- **Language evolution:** adding new syntax may require adding nodes and updating every visitor or pass.
+- **Source preservation:** a simplified AST can lose comments and formatting unless tokens/CST are stored separately.
+- **Performance and memory:** large programs can create many nodes; structure, allocations, and caching need consideration.
+- **Unnecessary complexity:** a very small DSL with only a few operations may use a simple representation directly without needing a large AST framework.
 
-Vì vậy, AST nên được xây dựng theo nhu cầu xử lý thực tế. Không cần thiết kế một hệ thống compiler tổng quát nếu DSL chỉ cần một bộ lọc nhỏ và có thể dùng cấu trúc dữ liệu đơn giản.
+Therefore, an AST should be built according to actual processing needs. There is no need to design a general-purpose compiler system if the DSL only needs a small filter and can use a simple data structure.
 
-## 14. Kết luận
+## 14. Conclusion
 
-AST là cây cú pháp trừu tượng biểu diễn cấu trúc có ý nghĩa của chương trình DSL. Nó thường được tạo sau bước phân tích cú pháp và trở thành đầu vào chung cho phân giải tên, kiểm tra kiểu, kiểm tra quy tắc miền, thực thi, sinh mã, tối ưu hóa và công cụ IDE.
+An AST is an abstract syntax tree representing the meaningful structure of a DSL program. It is typically created after parsing and becomes the shared input for name resolution, type checking, domain rule validation, execution, code generation, optimization, and IDE tooling.
 
-AST khác parse tree ở mức độ trừu tượng và mục đích sử dụng: parse tree bám sát grammar, còn AST tập trung vào các cấu trúc cần cho xử lý chương trình. Một AST hữu ích nên có node có kiểu rõ ràng, giữ thông tin vị trí nguồn khi cần, tách dữ liệu ngữ nghĩa phù hợp và có cách duyệt hoặc biến đổi nhất quán.
+An AST differs from a parse tree in its level of abstraction and intended purpose: a parse tree closely follows the grammar, whereas an AST focuses on the structures required for program processing. A useful AST should have clearly typed nodes, preserve source location info when needed, separate semantic data appropriately, and have a consistent traversal or transformation mechanism.
 
-Khi thiết kế DSL, hãy bắt đầu từ các khái niệm mà ngôn ngữ cần biểu đạt, xác định những thao tác sẽ thực hiện trên cấu trúc đó, rồi chọn mô hình AST vừa đủ. Cây được thiết kế tốt sẽ giúp các bước xử lý DSL dễ mở rộng, dễ kiểm tra và ít phụ thuộc vào cách người dùng trình bày văn bản.
+When designing a DSL, start from the concepts the language needs to express, determine the operations to perform on that structure, and then choose a sufficient AST model. A well-designed tree makes DSL processing steps easier to extend, easier to test, and less dependent on how users format the text.

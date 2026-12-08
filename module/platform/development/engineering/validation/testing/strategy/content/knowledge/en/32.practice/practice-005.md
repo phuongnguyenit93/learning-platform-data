@@ -1,108 +1,108 @@
-# Thiết kế chiến lược cho chức năng mới có nhiều điểm tích hợp
+# Designing a Strategy for a New Feature with Many Integration Points
 
-Một chức năng mới có thể trông đơn giản ở giao diện nhưng tạo ra nhiều tương tác phía sau: gọi API của các dịch vụ nội bộ, ghi dữ liệu qua nhiều kho, phát message, chờ worker xử lý và gọi nhà cung cấp bên ngoài. Nếu chỉ kiểm thử từng màn hình hoặc từng API riêng lẻ, nhóm có thể bỏ sót lỗi về thứ tự sự kiện, tính nhất quán dữ liệu, retry, timeout, phân quyền hoặc tác dụng phụ trùng lặp. Nếu chỉ dựa vào một kịch bản E2E lớn, lỗi lại khó định vị, thời gian chạy cao và phụ thuộc nhiều môi trường.
+A new feature may look simple on the interface yet trigger many behind-the-scenes interactions: calling internal service APIs, writing data across multiple stores, publishing messages, waiting for workers to process, and calling external providers. If a team only tests individual screens or individual APIs in isolation, it can miss bugs in event ordering, data consistency, retries, timeouts, authorization, or duplicate side effects. If it relies solely on a large end-to-end scenario, defects become hard to localize, run times climb, and tests depend heavily on environments.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, thiết kế chiến lược cho chức năng mới có nhiều điểm tích hợp là việc chuyển yêu cầu thành một mô hình xác thực có thể thực thi: xác định hành trình và ranh giới, lập bản đồ phụ thuộc, nhận diện rủi ro, chọn cấp độ và kỹ thuật kiểm thử, chuẩn bị dữ liệu và môi trường, tổ chức thứ tự chạy, quy định cổng chất lượng và thu thập bằng chứng. Chiến lược cần kiểm tra được cả hành vi thành công lẫn cách hệ thống phản ứng khi một hoặc nhiều phụ thuộc chậm, lỗi, trả kết quả trùng hoặc không sẵn sàng.
+Within **VALIDATION_TESTING_STRATEGY**, designing a strategy for a new feature with many integration points means turning requirements into an executable validation model: defining journeys and boundaries, mapping dependencies, identifying risks, selecting test levels and techniques, preparing data and environments, organizing execution order, defining quality gates, and gathering evidence. The strategy must verify both successful behavior and how the system responds when one or more dependencies are slow, failing, returning duplicate results, or unavailable.
 
-Bài này dùng ví dụ chức năng đặt hàng mới trong một hệ thống thương mại điện tử. Hành trình đặt hàng tích hợp với định danh, giỏ hàng, giá và khuyến mại, tồn kho, thanh toán, vận chuyển, thông báo và hệ thống phân tích. Các tên dịch vụ chỉ là ví dụ; khi áp dụng, thay bằng thành phần, hợp đồng và rủi ro thực tế của sản phẩm.
+This lesson uses the example of a new ordering feature in an e-commerce system. The ordering journey integrates with identity, cart, pricing and promotions, inventory, payment, shipping, notifications, and analytics. Service names are examples; when applying this, replace them with your product's actual components, contracts, and risks.
 
-## 1. Xác định mục tiêu và phạm vi chức năng
+## 1. Defining Feature Goals and Scope
 
-### Bắt đầu từ hành vi người dùng và kết quả nghiệp vụ
+### Start from user behavior and business outcomes
 
-Trước khi chọn test, mô tả chức năng theo góc nhìn người dùng và nghiệp vụ. Với chức năng đặt hàng, một luồng thành công có thể là:
+Before selecting tests, describe the feature from the user and business perspective. For the ordering feature, a successful flow might be:
 
-1. Người dùng đã đăng nhập và có quyền đặt hàng.
-2. Hệ thống xác nhận giỏ hàng và giá hiện tại.
-3. Hệ thống áp dụng khuyến mại và tính thuế, phí.
-4. Hệ thống kiểm tra hoặc giữ tồn kho.
-5. Hệ thống tạo đơn hàng ở trạng thái phù hợp.
-6. Hệ thống yêu cầu thanh toán qua nhà cung cấp.
-7. Hệ thống xác nhận kết quả thanh toán và cập nhật trạng thái đơn.
-8. Hệ thống tạo yêu cầu vận chuyển.
-9. Hệ thống gửi thông báo cho người dùng.
-10. Hệ thống ghi nhận sự kiện phục vụ đối soát và phân tích.
+1. The user is logged in and authorized to place an order.
+2. The system confirms the cart and current prices.
+3. The system applies promotions and calculates taxes and fees.
+4. The system checks or reserves inventory.
+5. The system creates an order in the appropriate state.
+6. The system requests payment via a provider.
+7. The system confirms the payment result and updates order status.
+8. The system creates a shipping request.
+9. The system sends a notification to the user.
+10. The system records events for reconciliation and analytics.
 
-Không mặc định tất cả bước phải xảy ra đồng bộ trong một request. Có thể có bước đồng bộ, bước bất đồng bộ và bước được xử lý sau khi giao dịch chính hoàn tất. Đây là quyết định kiến trúc ảnh hưởng trực tiếp đến cách kiểm thử.
+Do not assume all steps must occur synchronously within a single request. There may be synchronous steps, asynchronous steps, and steps processed after the main transaction completes. This architectural choice directly affects how testing is designed.
 
-### Xác định đầu vào, đầu ra và bất biến nghiệp vụ
+### Define inputs, outputs, and business invariants
 
-Với mỗi hành vi, ghi rõ:
+For each behavior, specify:
 
-- Đầu vào bắt buộc và tùy chọn.
-- Vai trò và quyền cần có.
-- Điều kiện trước khi thao tác.
-- Quy tắc nghiệp vụ và thứ tự áp dụng.
-- Trạng thái đầu và trạng thái cuối.
-- Dữ liệu được tạo, cập nhật hoặc phát đi.
-- Tác dụng phụ với dịch vụ ngoài.
-- Hành vi khi một bước thất bại.
-- Điều kiện thành công mà người dùng quan sát được.
+- Required and optional inputs.
+- Required roles and permissions.
+- Preconditions before the operation.
+- Business rules and order of application.
+- Initial and final states.
+- Data created, updated, or emitted.
+- Side effects on external services.
+- Behavior when a step fails.
+- Success conditions observable by the user.
 
-Ví dụ về các bất biến:
+Examples of invariants:
 
-- Đơn hàng chỉ thuộc về đúng tenant và người dùng có quyền.
-- Tổng tiền trên đơn, yêu cầu thanh toán và hóa đơn phải theo cùng quy tắc làm tròn.
-- Không thể xác nhận thanh toán cho đơn không hợp lệ.
-- Một yêu cầu đặt hàng được gửi lại không tạo nhiều đơn ngoài quy tắc đã định.
-- Tồn kho không bị giữ hoặc trừ nhiều lần cho cùng một đơn.
-- Đơn đã hủy không được chuyển sang trạng thái đã giao chỉ vì một event đến muộn.
-- Thông báo không chứa dữ liệu của người dùng khác.
+- An order belongs only to the correct tenant and authorized user.
+- Totals on the order, payment request, and invoice must follow the same rounding rules.
+- Payment cannot be confirmed for an invalid order.
+- A resent order request does not create multiple orders beyond defined rules.
+- Inventory is not reserved or deducted multiple times for the same order.
+- A canceled order must not transition to shipped merely because a late event arrives.
+- Notifications must not contain another user's data.
 
-Bất biến giúp tạo oracle rõ ràng hơn so với việc chỉ kiểm tra HTTP 200 hoặc thông báo thành công trên giao diện.
+Invariants establish clearer oracles than merely checking HTTP 200 or a success banner on the UI.
 
-### Xác định phạm vi trong và ngoài hệ thống
+### Define system-internal and external scope
 
-Phân định thành phần do nhóm kiểm soát và thành phần bên ngoài:
+Separate components controlled by the team from external components:
 
-- Thành phần nội bộ: service, database, queue, worker, cache và API gateway.
-- Phụ thuộc bên ngoài: cổng thanh toán, đơn vị vận chuyển, email/SMS provider hoặc dịch vụ định danh.
-- Thành phần vận hành: CI runner, secret store, monitoring, feature flag và hệ thống triển khai.
-- Người hoặc hệ thống tiêu thụ: ứng dụng web/mobile, đối tác, back-office và data platform.
+- Internal components: services, databases, queues, workers, caches, and API gateway.
+- External dependencies: payment gateway, shipping carriers, email/SMS providers, or identity services.
+- Operational components: CI runners, secret stores, monitoring, feature flags, and deployment systems.
+- Consumers or callers: web/mobile apps, partners, back-office tools, and data platforms.
 
-Ranh giới này quyết định nơi dùng contract test, sandbox, stub, test double hoặc kiểm thử đầu-cuối với nhà cung cấp thật. Không coi mọi phụ thuộc đều có thể điều khiển như một service nội bộ.
+This boundary determines where to use contract tests, sandboxes, stubs, test doubles, or end-to-end checks with real providers. Never treat every dependency as controllable like an internal service.
 
-### Chốt điều không nằm trong phạm vi
+### Finalize what is out of scope
 
-Ghi rõ chức năng nào chưa được triển khai, vùng nào chưa hỗ trợ và giới hạn của sandbox. Phạm vi ngoài bài kiểm thử cần có lý do và người chấp nhận rủi ro nếu nó ảnh hưởng đến quyết định phát hành.
+Explicitly record unimplemented features, unsupported areas, and sandbox limitations. Anything outside test scope needs a rationale and a risk acceptor if it affects release decisions.
 
-## 2. Lập bản đồ các điểm tích hợp
+## 2. Mapping Integration Points
 
-### Liệt kê provider, consumer và luồng dữ liệu
+### List providers, consumers, and data flows
 
-Với mỗi ranh giới, xác định bên gửi, bên nhận và dữ liệu trao đổi:
+For each boundary, identify the sender, receiver, and exchanged data:
 
-| Điểm tích hợp | Provider | Consumer | Dữ liệu hoặc hợp đồng chính |
+| Integration point | Provider | Consumer | Key data or contract |
 |---|---|---|---|
-| Định danh | Identity service | Order API | User, tenant, role, token claims |
-| Giỏ hàng | Cart service | Order API | Item, quantity, price reference |
-| Giá và khuyến mại | Pricing service | Order API | Discount, tax, currency, quote expiry |
-| Tồn kho | Inventory service | Order workflow | Availability, reservation, release |
-| Thanh toán | Payment provider | Payment adapter | Amount, currency, payment reference, callback |
-| Vận chuyển | Shipping provider | Fulfillment service | Address, parcel, shipment status |
-| Thông báo | Notification service | Email/SMS provider | Template, recipient, event |
-| Phân tích | Event platform | Data consumer | Order event, schema, event time |
+| Identity | Identity service | Order API | User, tenant, role, token claims |
+| Cart | Cart service | Order API | Item, quantity, price reference |
+| Pricing and promotions | Pricing service | Order API | Discount, tax, currency, quote expiry |
+| Inventory | Inventory service | Order workflow | Availability, reservation, release |
+| Payment | Payment provider | Payment adapter | Amount, currency, payment reference, callback |
+| Shipping | Shipping provider | Fulfillment service | Address, parcel, shipment status |
+| Notification | Notification service | Email/SMS provider | Template, recipient, event |
+| Analytics | Event platform | Data consumer | Order event, schema, event time |
 
-Bảng này là điểm khởi đầu. Cần thêm phiên bản API, giao thức, cơ chế xác thực, timeout, retry, giới hạn quota và owner của từng bên.
+This table is a starting point. Add API versions, protocols, authentication mechanisms, timeouts, retries, quota limits, and owners on both sides.
 
-### Phân biệt tương tác đồng bộ và bất đồng bộ
+### Distinguish synchronous and asynchronous interactions
 
-Tương tác đồng bộ thường có request và response trong cùng luồng xử lý. Cần kiểm tra deadline, mã lỗi, schema, retry và hành vi khi caller timeout.
+Synchronous interactions typically involve a request and response within the same processing flow. Check deadlines, error codes, schemas, retries, and caller timeout behavior.
 
-Tương tác bất đồng bộ thường qua queue, event bus hoặc callback. Cần kiểm tra:
+Asynchronous interactions typically flow through queues, event buses, or callbacks. Check:
 
-- Event có được publish đúng khi transaction nghiệp vụ commit không?
-- Consumer có xử lý event trùng một cách an toàn không?
-- Thứ tự event có được bảo đảm hay cần xử lý event đến sai thứ tự?
-- Message lỗi có retry, delay hoặc chuyển dead-letter queue không?
-- Có thể đối soát khi provider đã xử lý nhưng caller chưa nhận được phản hồi không?
-- Trạng thái cuối được xác định từ nguồn dữ liệu có thẩm quyền nào?
+- Is the event published reliably when the business transaction commits?
+- Does the consumer handle duplicate events safely?
+- Is event ordering guaranteed, or must out-of-order events be handled?
+- Do failed messages retry, delay, or move to a dead-letter queue?
+- Can reconciliation occur when the provider succeeded but the caller missed the response?
+- Which authoritative data source determines the final state?
 
-Không giả định queue bảo đảm xử lý đúng một lần. Nhiều hệ thống cung cấp ít nhất một lần giao nhận, vì vậy consumer cần idempotency hoặc cơ chế chống tác dụng phụ trùng.
+Do not assume queues guarantee exactly-once processing. Many systems provide at-least-once delivery, so consumers need idempotency or duplicate-side-effect protection.
 
-### Vẽ đồ thị phụ thuộc
+### Draw a dependency graph
 
-Sơ đồ giúp nhìn thấy đường đi và điểm có thể lan truyền lỗi:
+A diagram highlights paths and fault propagation points:
 
 ~~~mermaid
 flowchart TD
@@ -124,641 +124,640 @@ flowchart TD
     Q --> A["Analytics Consumer"]
 ~~~
 
-Sơ đồ cần được điều chỉnh theo kiến trúc thật. Bổ sung chiều dữ liệu trả về, callback, webhook, retry queue và các phụ thuộc dùng chung nếu chúng ảnh hưởng đến kết quả.
+Adjust the diagram to your real architecture. Add return data paths, callbacks, webhooks, retry queues, and shared dependencies when they affect outcomes.
 
-### Xác định điểm lỗi và ranh giới tin cậy
+### Identify failure points and trust boundaries
 
-Với mỗi điểm tích hợp, hỏi:
+For each integration point, ask:
 
-- Network có thể mất kết nối ở thời điểm nào?
-- Request có thể timeout sau khi provider đã thực hiện tác dụng phụ không?
-- Response có thể đến trễ hoặc bị gửi lại không?
-- Dữ liệu có thể thiếu, sai phiên bản hoặc không hợp lệ không?
-- Credential có thể hết hạn hoặc thiếu quyền không?
-- Provider có giới hạn tốc độ hoặc thời gian bảo trì không?
-- Consumer có thể restart giữa lúc xử lý không?
-- Có dữ liệu nhạy cảm đi qua ranh giới không?
+- At which point can the network disconnect?
+- Can a request time out after the provider has already executed the side effect?
+- Can a response arrive late or be resent?
+- Can data be missing, wrong version, or invalid?
+- Can credentials expire or lack permissions?
+- Does the provider have rate limits or maintenance windows?
+- Can the consumer restart mid-processing?
+- Does sensitive data cross the boundary?
 
-Đánh dấu trust boundary, vùng dữ liệu nhạy cảm và các điểm mà một lỗi có thể ảnh hưởng nhiều tenant hoặc nhiều đơn hàng.
+Mark trust boundaries, sensitive data zones, and points where one defect can affect multiple tenants or multiple orders.
 
-## 3. Chuyển bản đồ tích hợp thành mô hình rủi ro
+## 3. Turning the Integration Map into a Risk Model
 
-### Nhận diện rủi ro theo từng ranh giới
+### Identify risks at each boundary
 
-Không chỉ liệt kê “API lỗi”. Mô tả điều kiện, hậu quả và khả năng phát hiện. Ví dụ:
+Do not just list "API error." Describe conditions, consequences, and detectability. Examples:
 
-| Rủi ro | Điều kiện có thể gây ra | Hậu quả |
+| Risk | Condition that could cause it | Consequence |
 |---|---|---|
-| Giá không nhất quán | Quote hết hạn giữa lúc tạo đơn và thanh toán | Thu sai tiền hoặc sai hóa đơn |
-| Giữ tồn kho trùng | Request retry sau timeout | Giảm tồn kho nhiều lần |
-| Thanh toán trùng | Callback hoặc message được giao lại | Thu tiền nhiều lần |
-| Đơn kẹt PROCESSING | Consumer lỗi hoặc event bị mất | Người dùng không biết kết quả |
-| Event sai thứ tự | Callback đến sau khi đơn đã hủy | Trạng thái đơn không hợp lệ |
-| Rò rỉ tenant | Token hoặc kiểm tra ownership sai | Người dùng xem dữ liệu người khác |
-| Tạo shipment lặp | Worker retry sau khi provider đã tạo vận đơn | Nhiều vận đơn cho một đơn |
-| Mất thông báo | Provider lỗi hoặc quota hết | Người dùng không nhận trạng thái |
-| Dữ liệu phân tích sai | Event schema không tương thích | Báo cáo và quyết định kinh doanh sai |
+| Inconsistent price | Quote expires between order creation and payment | Over/under-charging or wrong invoice |
+| Duplicate inventory reservation | Request retries after timeout | Stock deducted multiple times |
+| Duplicate payment | Callback or message redelivered | Charged multiple times |
+| Order stuck in PROCESSING | Consumer error or lost event | User does not know the outcome |
+| Out-of-order events | Callback arrives after order cancellation | Invalid order state |
+| Tenant leakage | Wrong token or ownership check | User views another user's data |
+| Duplicate shipment creation | Worker retries after provider already created shipment | Multiple shipments for one order |
+| Lost notification | Provider failure or exhausted quota | User does not receive status |
+| Wrong analytics data | Incompatible event schema | Incorrect reports and business decisions |
 
-### Chấm điểm và ưu tiên
+### Score and prioritize
 
-Có thể đánh giá từng rủi ro theo:
+Evaluate each risk by:
 
-- Mức nghiêm trọng của hậu quả.
-- Khả năng xảy ra.
-- Mức phơi nhiễm hoặc tần suất luồng được sử dụng.
-- Khả năng phát hiện trước khi ảnh hưởng người dùng.
-- Khả năng phục hồi và có workaround.
-- Phạm vi lan truyền qua các dịch vụ.
+- Severity of consequence.
+- Likelihood of occurrence.
+- Exposure or frequency of the flow.
+- Ability to detect before impacting users.
+- Recoverability and existence of workarounds.
+- Blast radius across services.
 
-Không nhất thiết phải dùng một công thức số học phức tạp. Nếu dùng thang điểm, định nghĩa rõ ý nghĩa từng mức và cách xử lý khi điểm bằng nhau. Rủi ro dữ liệu, bảo mật và giao dịch tài chính cần được xem xét riêng ngay cả khi tần suất thấp.
+You do not necessarily need a complex arithmetic formula. If using a scoring scale, clearly define each level and how ties are handled. Data, security, and financial transaction risks require separate attention even when frequency is low.
 
-### Phân biệt rủi ro chức năng và rủi ro tích hợp
+### Distinguish functional risks from integration risks
 
-Rủi ro chức năng liên quan đến quy tắc nghiệp vụ, chẳng hạn giảm giá không đúng. Rủi ro tích hợp liên quan đến cách nhiều thành phần phối hợp, chẳng hạn event được gửi hai lần hoặc trạng thái không hội tụ. Một lỗi có thể thuộc cả hai nhóm.
+Functional risks relate to business rules, such as an incorrect discount. Integration risks relate to how multiple components coordinate, such as an event delivered twice or states failing to converge. One defect can belong to both groups.
 
-Với mỗi rủi ro, xác định nơi lỗi có thể phát sinh, nơi có thể quan sát và nơi có thể ngăn tác dụng phụ. Điều này giúp đặt test tại đúng ranh giới thay vì chỉ kiểm tra kết quả cuối.
+For each risk, identify where the error originates, where it can be observed, and where side effects can be prevented. This helps place tests at the right boundary rather than checking only the final outcome.
 
-### Xác định oracle và nguồn dữ liệu có thẩm quyền
+### Define oracles and authoritative data sources
 
-Oracle là cơ sở quyết định kết quả đúng hay sai. Với chức năng nhiều tích hợp, không nên dùng một nguồn dữ liệu duy nhất cho mọi kiểm tra.
+An oracle is the basis for deciding whether a result is right or wrong. For a multi-integration feature, do not rely on a single data source for every check.
 
-Ví dụ:
+Examples:
 
-- Order database là nguồn xác nhận trạng thái đơn.
-- Payment provider reference hoặc ledger là nguồn đối soát thanh toán.
-- Inventory reservation là nguồn xác nhận giữ tồn.
-- Event log hoặc outbox là nguồn xác minh phát sự kiện.
-- Shipping provider reference là nguồn xác nhận vận đơn.
-- Audit log là nguồn xác minh hành động nhạy cảm.
+- Order database is the authoritative source for order state.
+- Payment provider reference or ledger is the source for payment reconciliation.
+- Inventory reservation is the source for confirming held stock.
+- Event log or outbox is the source for verifying event emission.
+- Shipping provider reference is the source for confirming shipments.
+- Audit log is the source for verifying sensitive actions.
 
-Ghi rõ thời gian hội tụ được chấp nhận nếu hệ thống eventual consistency. Một test không nên kết luận fail ngay sau một khoảng chờ quá ngắn khi kiến trúc cho phép xử lý bất đồng bộ, nhưng cũng không được chờ vô hạn.
+Explicitly state acceptable convergence time if the system is eventually consistent. A test should not fail immediately after an overly short wait when the architecture permits asynchronous processing, yet it must not wait indefinitely.
 
-## 4. Chọn cấp độ kiểm thử cho từng ranh giới
+## 4. Choosing Test Levels for Each Boundary
 
-### Unit và component test cho logic cục bộ
+### Unit and component tests for local logic
 
-Đặt các quy tắc có thể kiểm tra độc lập ở cấp unit hoặc component:
+Place independently verifiable rules at unit or component levels:
 
-- Tính tổng tiền, thuế và chiết khấu.
-- Kiểm tra trạng thái đơn hợp lệ.
-- Xác định quyền đặt hàng.
-- Xây dựng payload gửi provider.
-- Quy tắc retry và backoff.
-- Quy tắc chuyển trạng thái khi nhận event.
-- Ánh xạ lỗi provider sang lỗi nghiệp vụ.
+- Calculating totals, taxes, and discounts.
+- Validating legal order state transitions.
+- Determining authorization to place an order.
+- Building payloads sent to providers.
+- Retry and backoff rules.
+- State transition rules upon receiving events.
+- Mapping provider errors to business errors.
 
-Dùng dependency injection để kiểm soát clock, random, provider adapter và dữ liệu. Test cần xác minh hành vi và invariant, không phụ thuộc vào chi tiết triển khai không ổn định.
+Use dependency injection to control clocks, randomness, provider adapters, and data. Tests should verify behavior and invariants rather than fragile implementation details.
 
-### Contract test ở từng API và event boundary
+### Contract tests at each API and event boundary
 
-Contract test phù hợp cho:
+Contract tests suit:
 
-- Request/response giữa Order API và Pricing.
-- Payload reservation gửi Inventory.
-- Event OrderCreated hoặc PaymentConfirmed.
-- Callback từ Payment Provider.
-- Request tạo shipment.
-- Payload gửi Notification hoặc Analytics.
+- Request/response between Order API and Pricing.
+- Reservation payloads sent to Inventory.
+- OrderCreated or PaymentConfirmed events.
+- Callbacks from the Payment Provider.
+- Shipment creation requests.
+- Payloads sent to Notification or Analytics.
 
-Kiểm tra schema, trường bắt buộc, kiểu dữ liệu, enum, semantics, versioning, mã lỗi và tương thích. Nếu có provider và consumer độc lập triển khai, kiểm tra cả kỳ vọng consumer và khả năng đáp ứng của provider theo quy trình của nhóm.
+Check schemas, required fields, data types, enums, semantics, versioning, error codes, and compatibility. When providers and consumers deploy independently, verify both consumer expectations and provider fulfillment per team process.
 
-### Integration test cho tương tác thật có chọn lọc
+### Integration tests for selective real interactions
 
-Dùng integration test để xác minh điều mà mock không thể chứng minh:
+Use integration tests to verify what mocks cannot prove:
 
-- Transaction và outbox cùng commit.
-- Database constraint và locking.
-- Publish/consume message.
-- Idempotency khi xử lý message trùng.
-- Retry và dead-letter behavior.
-- Cache hoặc read model cập nhật.
-- Adapter với sandbox nhà cung cấp.
-- Callback được xác thực và liên kết đúng giao dịch.
+- Transaction and outbox committing together.
+- Database constraints and locking.
+- Publishing and consuming messages.
+- Idempotency when handling duplicate messages.
+- Retry and dead-letter behavior.
+- Cache or read-model updates.
+- Adapters talking to provider sandboxes.
+- Authenticated callbacks linked to the right transaction.
 
-Chọn các phụ thuộc thật theo rủi ro. Không cần khởi chạy toàn bộ hệ thống cho mọi test; có thể dùng container hoặc sandbox riêng cho ranh giới cần xác minh.
+Select real dependencies based on risk. You do not need to spin up the entire system for every test; use containers or isolated sandboxes for the boundary under verification.
 
-### System và E2E cho hành trình quan trọng
+### System and E2E for critical journeys
 
-Giữ một tập hành trình đại diện:
+Keep a representative set of journeys:
 
-- Đặt hàng thành công và thanh toán.
-- Thanh toán bị từ chối.
-- Người dùng hủy trước khi thanh toán hoàn tất.
-- Thanh toán thành công nhưng callback đến chậm.
-- Hết tồn kho trong lúc checkout.
-- Đơn được hoàn tiền hoặc hoàn tất vận chuyển.
-- Người dùng không có quyền truy cập đơn của tenant khác.
+- Successful order placement and payment.
+- Declined payment.
+- User cancels before payment completes.
+- Payment succeeds but callback arrives late.
+- Stock runs out during checkout.
+- Order is refunded or shipment completes.
+- Unauthorized user cannot access another tenant's order.
 
-E2E xác minh các thành phần đã triển khai phối hợp đúng. Không lặp lại mọi tổ hợp đầu vào ở E2E; các trường hợp biên nên được kiểm tra ở cấp rẻ và ổn định hơn.
+E2E verifies that deployed components coordinate properly. Do not repeat every input combination in E2E; boundary cases belong at cheaper, more stable levels.
 
-### Acceptance test cho tiêu chí nghiệp vụ
+### Acceptance tests for business criteria
 
-Product owner hoặc đại diện nghiệp vụ cần xác nhận các điều kiện có ý nghĩa đối với người dùng: tổng tiền, trạng thái đơn, cách hiển thị khi chờ thanh toán, chính sách hủy và thông báo. Acceptance test có thể dùng ví dụ cụ thể hoặc kịch bản nghiệp vụ, với dữ liệu và oracle được thống nhất trước.
+The product owner or business representative must confirm conditions meaningful to users: totals, order statuses, display while awaiting payment, cancellation policies, and notifications. Acceptance tests can use concrete examples or business scenarios with pre-agreed data and oracles.
 
-## 5. Chọn loại và kỹ thuật kiểm thử theo rủi ro
+## 5. Selecting Test Types and Techniques by Risk
 
-### Functional và data integrity
+### Functional and data integrity
 
-Dùng phân vùng tương đương, giá trị biên, bảng quyết định và kiểm tra invariant cho:
+Use equivalence partitioning, boundary values, decision tables, and invariant checks for:
 
-- Số lượng bằng không, âm, tối đa hoặc vượt tồn.
-- Mã giảm giá hết hạn, không hợp lệ hoặc chỉ áp dụng cho một số mặt hàng.
-- Tiền tệ và quy tắc làm tròn.
-- Địa chỉ thiếu hoặc không hỗ trợ.
-- Chuyển trạng thái đơn và thanh toán.
-- Tổng tiền và dữ liệu đối soát giữa các hệ thống.
+- Zero, negative, maximum, or over-stock quantities.
+- Expired, invalid, or item-restricted discount codes.
+- Currencies and rounding rules.
+- Missing or unsupported addresses.
+- Order and payment state transitions.
+- Totals and reconciliation data across systems.
 
-Ví dụ, bảng quyết định có thể kết hợp trạng thái tài khoản, tenant, loại sản phẩm và phương thức thanh toán để xác định một đơn có được tạo hay không.
+For instance, a decision table can combine account status, tenant, product type, and payment method to determine whether an order can be created.
 
-### Reliability và resilience
+### Reliability and resilience
 
-Kiểm tra timeout, retry, backoff, circuit breaker, failover và phục hồi:
+Test timeouts, retries, backoffs, circuit breakers, failovers, and recovery:
 
-- Pricing timeout trước khi trả quote.
-- Inventory trả lỗi sau khi request giữ hàng đã được xử lý.
-- Payment provider nhận request nhưng response bị mất.
-- Callback bị giao lại.
-- Queue bị chậm hoặc consumer restart.
-- Shipping provider không khả dụng.
-- Notification provider giới hạn tốc độ.
+- Pricing times out before returning a quote.
+- Inventory returns an error after the reservation request was already processed.
+- Payment provider receives the request but the response is lost.
+- Callbacks are redelivered.
+- Queue slows down or consumer restarts.
+- Shipping provider is unavailable.
+- Notification provider throttles rate limits.
 
-Với từng trường hợp, xác định trạng thái mong đợi, số lần retry, idempotency key, thời hạn xử lý và cách đối soát. Không retry mù những thao tác có tác dụng phụ tài chính hoặc tạo tài nguyên ngoài.
+For each case, specify expected state, retry count, idempotency key, processing deadline, and reconciliation approach. Never blindly retry operations with financial side effects or external resource creation.
 
-### Security và privacy
+### Security and privacy
 
-Kiểm tra:
+Check:
 
-- Token hết hạn hoặc sai chữ ký.
-- Người dùng đổi order ID để truy cập dữ liệu khác.
-- Service account có quyền vượt mức cần thiết.
-- Callback không có chữ ký hợp lệ.
+- Expired or invalid-signature tokens.
+- User tampering with order ID to access other data.
+- Service accounts having excessive permissions.
+- Callbacks without valid signatures.
 - Webhook replay.
-- Dữ liệu nhạy cảm xuất hiện trong log hoặc message.
-- Tenant ID bị giả mạo hoặc không được kiểm tra ở service nhận.
-- Secret sandbox bị lộ trong artifact.
+- Sensitive data appearing in logs or messages.
+- Spoofed or unchecked tenant IDs at receiving services.
+- Sandbox secrets leaking into artifacts.
 
-Dùng ma trận vai trò/tenant, negative testing, kiểm tra audit và rà soát dữ liệu qua từng ranh giới. Dữ liệu thử phải được khử định danh và giới hạn quyền truy cập.
+Use role/tenant matrices, negative testing, audit checks, and data inspections across boundaries. Test data must be de-identified and access-controlled.
 
-### Performance và capacity
+### Performance and capacity
 
-Xác định workload đại diện: số checkout đồng thời, số item trong giỏ, tỷ lệ provider chậm, số event mỗi đơn và tải tăng đột biến. Đo latency theo từng service, end-to-end latency, throughput, queue lag, retry rate và tài nguyên.
+Define representative workloads: concurrent checkouts, items per cart, slow-provider rates, events per order, and traffic spikes. Measure per-service latency, end-to-end latency, throughput, queue lag, retry rate, and resource usage.
 
-Một E2E nhanh trong tải thấp không chứng minh chuỗi tích hợp chịu được tải cao. Có thể dùng integration/load test ở ranh giới và system load test cho luồng tổng thể.
+A fast E2E under low load does not prove the integration chain handles high load. Use boundary integration/load tests and system load tests for the overall flow.
 
-### Compatibility và contract evolution
+### Compatibility and contract evolution
 
-Kiểm tra phiên bản API, schema event, consumer cũ và mới, migration dữ liệu và rollout không đồng thời. Nếu producer triển khai trước consumer hoặc ngược lại, cần chứng minh tương thích trong giai đoạn chuyển tiếp.
+Test API versions, event schemas, old and new consumers, data migrations, and staggered rollouts. If a producer deploys before a consumer or vice versa, prove compatibility during the transition period.
 
-## 6. Thiết kế chiến lược cho lỗi một phần và tác dụng phụ
+## 6. Designing Strategies for Partial Failures and Side Effects
 
-### Xây dựng ma trận lỗi theo từng điểm tích hợp
+### Build a failure matrix per integration point
 
-Với mỗi provider, xem xét tối thiểu:
+For each provider, consider at minimum:
 
-- Thành công bình thường.
-- Từ chối nghiệp vụ.
-- Lỗi xác thực hoặc phân quyền.
-- Timeout trước khi provider xử lý.
-- Timeout sau khi provider đã xử lý.
-- HTTP 5xx hoặc lỗi tạm thời.
-- Rate limit.
-- Response sai schema hoặc thiếu trường.
-- Response đến trễ.
-- Response hoặc event bị lặp.
-- Kết nối bị ngắt giữa lúc gửi và nhận.
-- Provider phục hồi sau một khoảng gián đoạn.
+- Normal success.
+- Business rejection.
+- Authentication or authorization error.
+- Timeout before provider processes.
+- Timeout after provider processes.
+- HTTP 5xx or transient errors.
+- Rate limits.
+- Malformed schema or missing-field responses.
+- Delayed responses.
+- Duplicate responses or events.
+- Connection drop mid-send/receive.
+- Provider recovery after an outage.
 
-Không phải mọi test cần chạy ở mọi cấp. Chọn một số trường hợp trọng yếu ở component/integration và xác minh một số hành trình đại diện ở system/E2E.
+Not every test must run at every level. Pick key cases at component/integration and verify representative journeys at system/E2E.
 
-### Phân biệt thất bại trước và sau tác dụng phụ
+### Distinguish failure before vs. after side effects
 
-Đây là điểm quan trọng của hệ thống nhiều tích hợp. Khi caller timeout, không thể suy ra provider chưa thực hiện thao tác. Ví dụ, yêu cầu tạo payment có thể đã được chấp nhận nhưng response bị mất.
+This is critical in multi-integration systems. When a caller times out, you cannot infer the provider did not execute the operation. For example, a create-payment request may have been accepted while the response was lost.
 
-Thiết kế kiểm thử cần xác minh:
+Test design should verify:
 
-1. Request có operation ID hoặc idempotency key ổn định.
-2. Retry sử dụng cùng khóa cho cùng một ý định nghiệp vụ.
-3. Hệ thống có thể truy vấn trạng thái theo reference.
-4. Không tạo tác dụng phụ trùng khi retry.
-5. Nếu kết quả chưa rõ, đơn chuyển sang trạng thái chờ đối soát.
-6. Kết quả đối soát cuối cùng được ghi nhận và có audit.
+1. Requests carry a stable operation ID or idempotency key.
+2. Retries reuse the same key for the same business intent.
+3. The system can query status by reference.
+4. No duplicate side effects occur on retry.
+5. If the outcome is uncertain, the order transitions to a pending-reconciliation state.
+6. Final reconciliation outcomes are recorded and audited.
 
-Test nên mô phỏng cả timeout trước khi provider xử lý và timeout sau khi provider đã hoàn tất nhưng caller chưa nhận response.
+Tests should simulate both timeouts before provider processing and timeouts after the provider completes while the caller misses the response.
 
-### Kiểm tra thứ tự và sự hội tụ trạng thái
+### Verify event ordering and state convergence
 
-Các event có thể đến sai thứ tự hoặc trễ. Xác định:
+Events may arrive out of order or late. Determine:
 
-- Event nào có version, sequence hoặc occurredAt?
-- Trạng thái nào là trạng thái cuối và trạng thái nào có thể đảo ngược?
-- Event cũ có bị bỏ qua không?
-- Một event hợp lệ đến muộn có cần đối soát không?
-- Có thể xử lý song song nhiều event của cùng một đơn không?
-- Read model và cache hội tụ trong thời gian bao lâu?
+- Which events carry a version, sequence, or occurredAt?
+- Which states are terminal and which are reversible?
+- Are stale events ignored?
+- Does a valid late event require reconciliation?
+- Can multiple events for the same order be processed concurrently?
+- How quickly do read models and caches converge?
 
-Kiểm tra các chuỗi như PaymentFailed đến trước PaymentPending, hoặc OrderCancelled đến trước PaymentConfirmed. Hệ thống cần có quy tắc chuyển trạng thái rõ và không để event đến muộn ghi đè trạng thái không hợp lệ.
+Test sequences such as PaymentFailed arriving before PaymentPending, or OrderCancelled arriving before PaymentConfirmed. The system must enforce clear state-transition rules and prevent late events from overwriting states illegally.
 
-### Kiểm tra bù trừ và saga
+### Test compensations and sagas
 
-Nếu quy trình gồm nhiều bước không thể đặt trong một transaction phân tán, kiến trúc có thể dùng saga hoặc hành động bù:
+If a workflow spans multiple steps that cannot sit inside one distributed transaction, the architecture may use sagas or compensating actions:
 
-- Giữ tồn kho.
-- Tạo đơn.
-- Yêu cầu thanh toán.
-- Xác nhận thanh toán.
-- Tạo shipment.
+- Reserve stock.
+- Create order.
+- Request payment.
+- Confirm payment.
+- Create shipment.
 
-Nếu thanh toán thất bại sau khi đã giữ tồn kho, cần giải phóng reservation. Nếu tạo shipment thất bại sau khi đã thu tiền, có thể cần retry, giữ trạng thái chờ hoặc hoàn tiền theo quy tắc.
+If payment fails after reserving stock, the reservation must be released. If shipment creation fails after capturing funds, retries, pending states, or refunds may be required per rules.
 
-Test cần xác minh cả hành động thuận và hành động bù, kể cả khi một bước bù cũng lỗi. Ghi rõ trạng thái cuối và cách vận hành can thiệp khi saga không tự phục hồi.
+Tests must verify both forward and compensating actions, including when a compensating step itself fails. Document final states and manual operational intervention when a saga cannot self-recover.
 
-## 7. Thiết kế dữ liệu kiểm thử và môi trường tích hợp
+## 7. Designing Test Data and Integration Environments
 
-### Tạo dữ liệu có định danh và cô lập
+### Create identifiable, isolated data
 
-Mỗi lần chạy nên có run ID và dữ liệu riêng:
+Each run should have its own run ID and dedicated data:
 
-- Tenant, user và role riêng.
-- Cart và order riêng.
-- Payment reference giả lập hoặc sandbox riêng.
-- Inventory reservation riêng.
-- Shipment và notification ID riêng.
-- Queue namespace hoặc correlation ID riêng.
+- Isolated tenant, user, and role.
+- Dedicated cart and order.
+- Isolated simulated or sandbox payment reference.
+- Dedicated inventory reservation.
+- Dedicated shipment and notification IDs.
+- Isolated queue namespace or correlation ID.
 
-Dùng dữ liệu nền bất biến khi có thể. Dữ liệu có tác dụng phụ phải được tạo trong namespace của run và cleanup theo owner. Không dùng một tài khoản hoặc đơn hàng chung có thể bị nhiều test sửa đồng thời.
+Use immutable baseline data where possible. Data with side effects must be created within the run's namespace and cleaned up by its owner. Never share one account or order that parallel tests could mutate concurrently.
 
-### Chuẩn bị bộ dữ liệu theo kịch bản
+### Prepare scenario-based datasets
 
-Một tập dữ liệu tối thiểu có thể gồm:
+A minimal dataset might include:
 
-- Giỏ hàng một mặt hàng và nhiều mặt hàng.
-- Sản phẩm còn hàng, hết hàng và gần chạm ngưỡng.
-- Mã giảm giá hợp lệ, hết hạn và không áp dụng.
-- Địa chỉ hợp lệ và không được hỗ trợ.
-- Người dùng có quyền và không có quyền.
-- Thanh toán được chấp nhận, từ chối và pending.
-- Provider trả timeout, rate limit và response lỗi.
-- Event trùng hoặc đến sai thứ tự.
+- Single-item and multi-item carts.
+- In-stock, out-of-stock, and near-threshold products.
+- Valid, expired, and inapplicable discount codes.
+- Valid and unsupported addresses.
+- Authorized and unauthorized users.
+- Approved, declined, and pending payments.
+- Providers returning timeouts, rate limits, and error responses.
+- Duplicate or out-of-order events.
 
-Mỗi fixture cần ghi mục đích, version, trạng thái ban đầu và cách tạo lại.
+Each fixture should record its purpose, version, initial state, and recreation method.
 
-### Dùng sandbox và test double có chủ đích
+### Use sandboxes and test doubles deliberately
 
-Sandbox thật hữu ích để kiểm tra contract và hành vi gần provider, nhưng có thể chậm, không ổn định hoặc giới hạn quota. Test double cho phép mô phỏng lỗi hiếm và kết quả xác định.
+Real sandboxes are useful for checking contracts and provider-like behavior, but they can be slow, unstable, or quota-limited. Test doubles enable simulating rare failures and deterministic responses.
 
-Phân bổ như sau:
+Allocate as follows:
 
-- Unit/component: fake hoặc stub để kiểm tra nhánh logic.
-- Contract: xác minh schema và semantics với provider/consumer.
-- Integration: sandbox hoặc container thật cho ranh giới quan trọng.
-- E2E: một số hành trình đại diện với sandbox được kiểm soát.
-- Resilience: test double có khả năng tiêm lỗi để tạo timeout, duplicate và out-of-order event.
+- Unit/component: fakes or stubs to test logic branches.
+- Contract: verify schemas and semantics with providers/consumers.
+- Integration: real sandboxes or containers for critical boundaries.
+- E2E: a few representative journeys against a controlled sandbox.
+- Resilience: fault-injecting test doubles to trigger timeouts, duplicates, and out-of-order events.
 
-Ghi rõ phần nào được kiểm tra bằng sandbox và phần nào chỉ được mô phỏng. Không tuyên bố đã xác minh provider thật nếu test chỉ dùng stub.
+Explicitly state which parts are verified against a sandbox and which are simulated. Never claim live provider verification if tests used only stubs.
 
-### Quản lý cleanup và đối soát
+### Manage cleanup and reconciliation
 
-Cleanup cần theo thứ tự phụ thuộc và ownership:
+Cleanup must follow dependency order and ownership:
 
-- Dừng worker hoặc test producer.
-- Xác minh tác vụ bất đồng bộ đã kết thúc hoặc được ghi nhận.
-- Đối soát payment và shipment sandbox nếu cần.
-- Xóa dữ liệu theo run ID.
-- Xóa queue message, cache và object tạm.
-- Thu hồi credential hoặc token tạm.
-- Giữ artifact cần điều tra theo retention.
+- Stop workers or test producers.
+- Verify asynchronous tasks have finished or been recorded.
+- Reconcile sandbox payments and shipments if required.
+- Delete data by run ID.
+- Purge temporary queue messages, caches, and objects.
+- Revoke temporary credentials or tokens.
+- Retain investigative artifacts per retention policy.
 
-Nếu provider đã tạo giao dịch hoặc tài nguyên không thể xóa ngay, ghi reference và trạng thái cleanup. Không báo môi trường sạch khi còn tác dụng phụ chưa được đối soát.
+If a provider created non-deletable transactions or resources, record references and cleanup status. Never report a clean environment while unreconciled side effects remain.
 
-## 8. Xây dựng ma trận kiểm thử và kế hoạch bằng chứng
+## 8. Building the Test Matrix and Evidence Plan
 
-### Ma trận tích hợp và rủi ro
+### Integration and risk matrix
 
-Một ma trận thực hành có thể dùng:
+A practical matrix to use:
 
-| Ranh giới/rủi ro | Cấp độ chính | Loại | Kỹ thuật | Bằng chứng |
+| Boundary/risk | Primary level | Type | Technique | Evidence |
 |---|---|---|---|---|
-| Order–Pricing: sai tổng tiền | Unit, contract, integration | Functional/data integrity | Boundary, decision table, schema | Quote, order total, tax breakdown |
-| Order–Inventory: giữ hàng trùng | Component, integration | Reliability/data integrity | Retry, concurrency, invariant | Reservation ID và số lượng tồn |
-| Order–Payment: callback trùng | Contract, integration, E2E | Reliability/security | Signature, replay, idempotency | Payment reference, event ID, order state |
-| Order–Shipping: tạo vận đơn lặp | Integration | Reliability | Timeout-after-side-effect, deduplication | Shipment reference |
-| Order–Notification: gửi sai người | Component, integration | Security/functional | Recipient matrix, event assertion | Message metadata đã khử dữ liệu |
-| Order–Analytics: schema lệch | Contract, integration | Compatibility/data quality | Schema validation, replay | Event schema version và consumer result |
-| Toàn hành trình đặt hàng | System/E2E, acceptance | Functional/regression | Scenario và state transition | Trace, order state, payment và shipment state |
+| Order–Pricing: wrong total | Unit, contract, integration | Functional/data integrity | Boundary, decision table, schema | Quote, order total, tax breakdown |
+| Order–Inventory: duplicate reservation | Component, integration | Reliability/data integrity | Retry, concurrency, invariant | Reservation ID and stock count |
+| Order–Payment: duplicate callback | Contract, integration, E2E | Reliability/security | Signature, replay, idempotency | Payment reference, event ID, order state |
+| Order–Shipping: duplicate shipment | Integration | Reliability | Timeout-after-side-effect, deduplication | Shipment reference |
+| Order–Notification: wrong recipient | Component, integration | Security/functional | Recipient matrix, event assertion | Redacted message metadata |
+| Order–Analytics: schema drift | Contract, integration | Compatibility/data quality | Schema validation, replay | Event schema version and consumer result |
+| Full ordering journey | System/E2E, acceptance | Functional/regression | Scenario and state transition | Trace, order state, payment and shipment state |
 
-Ma trận phải chỉ rõ test đã tồn tại, cần tạo mới hay đang có khoảng trống. Nếu một rủi ro được kiểm tra ở nhiều cấp, ghi mục đích riêng của từng lớp.
+The matrix must indicate whether tests exist, need creation, or represent a gap. If a risk is tested at multiple levels, state the specific purpose of each layer.
 
-### Gắn test với yêu cầu và pipeline stage
+### Link tests to requirements and pipeline stages
 
-Mỗi test hoặc suite nên liên kết với:
+Each test or suite should link to:
 
 - Requirement/behavior ID.
 - Risk ID.
-- Service hoặc boundary.
-- Test level và test type.
-- Kỹ thuật và oracle.
+- Service or boundary.
+- Test level and test type.
+- Technique and oracle.
 - Dataset/fixture.
-- Môi trường.
+- Environment.
 - Pipeline stage.
 - Owner.
-- Kết quả và artifact.
+- Results and artifacts.
 
-Điều này cho phép thay đổi một API hoặc schema và tìm được test, dữ liệu, gate cần rà soát.
+This lets you change an API or schema and immediately locate affected tests, data, and gates to review.
 
-### Định nghĩa pass/fail và thời gian hội tụ
+### Define pass/fail and convergence times
 
-Với tương tác bất đồng bộ, quy định:
+For asynchronous interactions, specify:
 
-- Điều kiện cuối mong đợi.
-- Deadline tổng.
-- Polling interval hoặc cơ chế chờ sự kiện.
-- Trạng thái trung gian được phép.
-- Nguồn dữ liệu dùng để xác minh.
-- Hành vi nếu deadline hết.
-- Bằng chứng cần giữ khi fail.
+- Expected final condition.
+- Overall deadline.
+- Polling interval or event-wait mechanism.
+- Permissible intermediate states.
+- Data sources used for verification.
+- Behavior if the deadline expires.
+- Artifacts to preserve on failure.
 
-Không dùng sleep cố định dài nếu có thể chờ điều kiện có deadline. Không chờ vô hạn vì test sẽ treo khi consumer không xử lý.
+Avoid long fixed sleeps when condition-based polling with a deadline works. Never wait indefinitely, as tests will hang if a consumer stops processing.
 
-## 9. Tổ chức thứ tự thực thi và cổng chất lượng
+## 9. Organizing Execution Order and Quality Gates
 
-### Chạy từ phản hồi nhanh đến bằng chứng xuyên hệ thống
+### Run from fast feedback to cross-system evidence
 
-Một thứ tự có thể là:
+A sample sequence:
 
-1. Static analysis, lint và kiểm tra cấu hình.
-2. Unit và component test cho logic mới.
-3. Contract test cho API và event.
-4. Integration test cho database, queue và adapter.
-5. Test resilience cho các rủi ro tích hợp trọng yếu.
-6. E2E cho hành trình đại diện.
-7. Acceptance, security và performance theo điều kiện phát hành.
-8. Smoke/synthetic sau deploy.
+1. Static analysis, lint, and config checks.
+2. Unit and component tests for new logic.
+3. Contract tests for APIs and events.
+4. Integration tests for databases, queues, and adapters.
+5. Resilience tests for critical integration risks.
+6. E2E for representative journeys.
+7. Acceptance, security, and performance per release conditions.
+8. Post-deploy smoke/synthetic checks.
 
-Thứ tự có thể thay đổi theo dependency và thời gian. Test nhanh, ổn định nên chạy sớm để phản hồi; test cần sandbox hoặc môi trường đắt tiền có thể chạy sau khi các lớp rẻ hơn đạt.
+Order may vary by dependencies and time. Fast, stable checks should run early for quick feedback; checks needing sandboxes or expensive environments can run after cheaper layers pass.
 
-### Xác định gate theo rủi ro
+### Define risk-based gates
 
-Ví dụ các điều kiện chặn:
+Examples of blocking conditions:
 
-- Không có lỗi nghiêm trọng về quyền hoặc tenant isolation.
-- Contract bắt buộc tương thích với provider/consumer được hỗ trợ.
-- Invariant về số tiền, tồn kho và idempotency đạt.
-- Không còn trạng thái giao dịch không xác định vượt ngưỡng.
-- Hành trình cốt lõi đạt trong môi trường đại diện.
-- Migration và tương thích dữ liệu đạt.
-- Test bắt buộc không bị skip hoặc cách ly ngoài ngoại lệ được phê duyệt.
+- No severe authorization or tenant-isolation defects.
+- Mandatory contracts compatible with supported providers/consumers.
+- Amount, inventory, and idempotency invariants pass.
+- Indeterminate transaction states stay within threshold.
+- Core journeys pass in a representative environment.
+- Migrations and data compatibility pass.
+- Mandatory tests are not skipped or quarantined outside approved exceptions.
 
-Gate phải nêu ai có quyền chấp nhận ngoại lệ và bằng chứng nào cần có. Không để trạng thái xanh của một số suite che khuất test bắt buộc chưa chạy.
+Gates must state who can grant exceptions and what evidence is required. Never let green status on other suites obscure mandatory tests that did not run.
 
-### Fallback khi phụ thuộc kiểm thử không khả dụng
+### Fallback when test dependencies are unavailable
 
-Nếu sandbox provider hoặc môi trường tích hợp không sẵn sàng:
+If a provider sandbox or integration environment is unavailable:
 
-- Xác định test nào vẫn có thể chạy bằng contract hoặc test double.
-- Ghi rõ phần bằng chứng chưa có.
-- Chạy kiểm tra thay thế đã được phê duyệt.
-- Đánh giá mức rủi ro còn lại.
-- Chặn release nếu thiếu bằng chứng bắt buộc và không có kiểm soát bù phù hợp.
-- Lên lịch chạy lại khi phụ thuộc phục hồi.
+- Identify which tests can still run using contracts or test doubles.
+- Explicitly note missing evidence.
+- Run approved substitute checks.
+- Assess residual risk level.
+- Block release if mandatory evidence is missing without suitable compensating controls.
+- Schedule reruns once the dependency recovers.
 
-Không chuyển một test bị blocked thành passed. Không coi sandbox lỗi là bằng chứng sản phẩm đúng hoặc sai.
+Never mark a blocked test as passed. Never treat a broken sandbox as proof that the product passes or fails.
 
-### Quản lý timeout, retry và hủy
+### Manage timeouts, retries, and cancellation
 
-Đặt timeout cho request, test, job và toàn workflow. Retry chỉ dùng khi thao tác an toàn và có giới hạn. Khi hủy:
+Set timeouts on requests, tests, jobs, and whole workflows. Use retries only for safe operations with strict bounds. On cancellation:
 
-- Truyền tín hiệu đến process con và worker.
-- Ngừng tạo tác dụng phụ mới.
-- Lưu trạng thái và artifact.
-- Đối soát request có kết quả chưa rõ.
-- Cleanup theo run ID.
-- Ghi tài nguyên còn sót nếu cleanup thất bại.
+- Propagate signals to child processes and workers.
+- Stop generating new side effects.
+- Save state and artifacts.
+- Reconcile requests with unclear outcomes.
+- Clean up by run ID.
+- Record leftover resources if cleanup fails.
 
-Đặc biệt với payment hoặc shipment, timeout không có nghĩa provider chưa xử lý. Truy vấn theo operation reference trước khi retry hoặc xóa dữ liệu.
+Especially for payments or shipments, a timeout does not mean the provider did not process the call. Query by operation reference before retrying or deleting data.
 
-## 10. Quan sát và chẩn đoán xuyên nhiều dịch vụ
+## 10. Cross-Service Observability and Diagnosis
 
-### Dùng correlation ID và trace
+### Use correlation IDs and traces
 
-Một hành trình có thể đi qua gateway, order, pricing, inventory, payment và notification. Dùng correlation ID hoặc trace context để liên kết:
+A journey may cross gateway, order, pricing, inventory, payment, and notification. Use correlation IDs or trace context to connect:
 
-- Request ban đầu.
-- Các lời gọi service.
-- Event được publish.
-- Consumer xử lý.
-- Callback từ provider.
-- Hành động bù.
-- Kết quả cuối.
+- Initial request.
+- Service calls.
+- Published events.
+- Consumer handling.
+- Provider callbacks.
+- Compensating actions.
+- Final outcomes.
 
-Không đưa dữ liệu nhạy cảm vào trace attribute. Bảo đảm ID được truyền qua async boundary theo chuẩn của hệ thống.
+Do not put sensitive data in trace attributes. Ensure IDs propagate across async boundaries per system standards.
 
-### Thu thập metric theo ranh giới
+### Collect metrics per boundary
 
-Các metric hữu ích:
+Useful metrics:
 
-- Request rate, error rate và latency theo provider.
-- Timeout và retry rate.
-- Queue lag và số message ở dead-letter queue.
-- Tỷ lệ callback hợp lệ, trùng và bị từ chối.
-- Thời gian từ order creation đến trạng thái cuối.
-- Tỷ lệ reservation được giải phóng.
-- Tỷ lệ payment cần đối soát.
-- Tỷ lệ shipment hoặc notification bị tạo trùng.
-- Số saga đang ở trạng thái chờ quá hạn.
+- Request rate, error rate, and latency per provider.
+- Timeout and retry rates.
+- Queue lag and dead-letter queue message count.
+- Rates of valid, duplicate, and rejected callbacks.
+- Time from order creation to terminal state.
+- Rate of released reservations.
+- Rate of payments needing reconciliation.
+- Rate of duplicate shipments or notifications.
+- Number of sagas stuck waiting past deadline.
 
-Metric cần có ngưỡng và owner. Test có thể xác minh metric hoặc alert xuất hiện trong một số kịch bản lỗi được kiểm soát.
+Metrics need thresholds and owners. Tests can verify metrics or alerts fire in controlled failure scenarios.
 
-### Thiết kế báo cáo dễ điều tra
+### Design diagnosable reports
 
-Khi test fail, báo cáo nên nêu:
+When a test fails, reports should include:
 
-- Run ID, test ID và build.
-- Order ID và reference đã khử dữ liệu.
-- Service và boundary đang kiểm tra.
-- Request/response hoặc event liên quan.
-- Thời điểm và trạng thái trước/sau.
-- Correlation ID và trace link.
-- Expected/actual.
-- Lần retry và trạng thái cuối.
-- Tài nguyên còn tồn tại sau cleanup.
+- Run ID, test ID, and build.
+- Order ID and redacted references.
+- Service and boundary under test.
+- Relevant requests/responses or events.
+- Timestamps and before/after states.
+- Correlation ID and trace link.
+- Expected/actual values.
+- Retry attempts and final state.
+- Resources remaining after cleanup.
 
-Một báo cáo chỉ có “E2E failed” không đủ cho một luồng nhiều tích hợp.
+A report saying only "E2E failed" is insufficient for a multi-integration flow.
 
-## 11. Kiểm thử chuyển đổi, rollout và tương thích
+## 11. Testing Transitions, Rollouts, and Compatibility
 
-### Kiểm tra triển khai không đồng thời
+### Test staggered deployments
 
-Các service có thể được triển khai ở thời điểm khác nhau. Kiểm tra:
+Services may deploy at different times. Check:
 
-- Consumer mới có đọc được event từ producer cũ không?
-- Producer mới có gửi payload mà consumer cũ hiểu được không?
-- Schema có hỗ trợ trường tùy chọn hoặc versioning không?
-- Migration có tương thích với hai phiên bản ứng dụng không?
-- Rollback có giữ dữ liệu ở trạng thái đọc được không?
+- Can new consumers read events from old producers?
+- Do new producers emit payloads old consumers understand?
+- Do schemas support optional fields or versioning?
+- Are migrations compatible with both app versions?
+- Does rollback keep data in a readable state?
 
-Dùng expand-and-contract khi phù hợp: mở rộng schema, triển khai consumer tương thích, chuyển producer, rồi mới loại bỏ trường cũ sau khi không còn consumer sử dụng.
+Use expand-and-contract when appropriate: expand schemas, deploy compatible consumers, switch producers, and only remove old fields once no consumers use them.
 
-### Kiểm tra feature flag và rollout từng phần
+### Test feature flags and phased rollouts
 
-Nếu chức năng được bật theo tenant, vùng hoặc tỷ lệ người dùng:
+If a feature is enabled by tenant, region, or traffic percentage:
 
-- Xác minh cả nhánh bật và tắt.
-- Kiểm tra chuyển đổi trạng thái flag.
-- Kiểm tra dữ liệu được tạo bởi phiên bản mới khi flag tắt lại.
-- Xác minh không trộn lẫn hành vi giữa tenant.
-- Định nghĩa metric và ngưỡng rollback.
-- Kiểm tra hành vi khi flag service không khả dụng.
+- Verify both enabled and disabled branches.
+- Test toggling flag states.
+- Check data created by the new version when the flag is turned back off.
+- Verify behavior does not bleed across tenants.
+- Define rollback metrics and thresholds.
+- Test behavior when the flag service is unavailable.
 
-Feature flag không thay thế migration hoặc tương thích. Cần xác minh mọi tổ hợp phiên bản có thể cùng tồn tại trong rollout.
+Feature flags do not replace migrations or compatibility. Verify every version combination that can coexist during rollout.
 
-### Kiểm tra rollback và phục hồi
+### Test rollbacks and recovery
 
-Tạo tình huống rollout thất bại sau khi một số service đã cập nhật. Xác minh:
+Simulate a failed rollout after some services have updated. Verify:
 
-- Phiên bản nào đang phục vụ.
-- Dữ liệu đã ghi có đọc được bởi phiên bản trước không.
-- Message đang chờ có được consumer cũ xử lý không.
-- Reservation/payment/shipment có cần đối soát không.
-- Feature flag có thể tắt an toàn không.
-- Có thể tiếp tục triển khai mà không tạo tác dụng phụ trùng không.
+- Which versions are serving.
+- Whether written data is readable by the prior version.
+- Whether queued messages are handled by old consumers.
+- Whether reservations/payments/shipments need reconciliation.
+- Whether feature flags can be turned off safely.
+- Whether deployment can resume without duplicate side effects.
 
-Không coi rollback code là rollback toàn bộ tác dụng phụ bên ngoài. Cần quy trình bù hoặc đối soát riêng.
+Do not equate code rollback with rolling back all external side effects. Dedicated compensation or reconciliation processes are needed.
 
-## 12. Ví dụ thực hành: lập chiến lược cho chức năng đặt hàng
+## 12. Practical Example: Creating a Strategy for an Ordering Feature
 
-### Bước 1: Mô tả hành trình và tiêu chí chấp nhận
+### Step 1: Describe the journey and acceptance criteria
 
-Nhóm xác định hành vi:
+The team defines behaviors:
 
-- Người dùng có quyền tạo đơn từ giỏ hàng hợp lệ.
-- Giá, thuế và giảm giá được tính nhất quán.
-- Tồn kho được giữ trước khi xác nhận đơn theo quy tắc nghiệp vụ.
-- Thanh toán có một kết quả có thể đối soát.
-- Đơn chuyển trạng thái đúng khi payment thành công, thất bại hoặc chờ.
-- Vận chuyển chỉ được tạo khi điều kiện hoàn tất phù hợp.
-- Thông báo gửi đúng người nhận và không làm lộ dữ liệu.
+- Authorized users can create orders from valid carts.
+- Prices, taxes, and discounts are calculated consistently.
+- Stock is reserved before confirming orders per business rules.
+- Payment reaches a single reconcilable outcome.
+- Orders transition accurately on payment success, failure, or pending.
+- Shipping is created only when fulfillment conditions are met.
+- Notifications go to the right recipient without leaking data.
 
-### Bước 2: Liệt kê ranh giới và owner
+### Step 2: List boundaries and owners
 
-| Thành phần | Owner giả định | Ranh giới cần xác minh |
+| Component | Assumed owner | Boundary to verify |
 |---|---|---|
-| Order API | Nhóm Commerce | Request, trạng thái và transaction |
-| Pricing | Nhóm Pricing | Quote, thuế và giảm giá |
-| Inventory | Nhóm Supply | Reservation và release |
-| Payment adapter | Nhóm Payments | Provider contract và idempotency |
-| Shipping adapter | Nhóm Fulfillment | Tạo và hủy shipment |
-| Notification | Nhóm Messaging | Recipient, template và retry |
-| Event platform | Nhóm Platform | Delivery, ordering và retention |
+| Order API | Commerce team | Requests, state, and transactions |
+| Pricing | Pricing team | Quotes, taxes, and discounts |
+| Inventory | Supply team | Reservations and releases |
+| Payment adapter | Payments team | Provider contract and idempotency |
+| Shipping adapter | Fulfillment team | Creating and canceling shipments |
+| Notification | Messaging team | Recipients, templates, and retries |
+| Event platform | Platform team | Delivery, ordering, and retention |
 
-Tên owner phải được thay bằng nhóm thực tế. Mỗi boundary cần có người phối hợp ở cả phía provider và consumer.
+Owner names must be replaced with actual teams. Each boundary needs coordination on both provider and consumer sides.
 
-### Bước 3: Lập risk register ban đầu
+### Step 3: Build an initial risk register
 
-| ID | Rủi ro | Mức ưu tiên gợi ý | Bằng chứng chính |
+| ID | Risk | Suggested priority | Primary evidence |
 |---|---|---|---|
-| R-01 | Tính sai tổng tiền | Cao | Unit, component, integration |
-| R-02 | Giữ tồn kho trùng | Cao | Integration, concurrency |
-| R-03 | Thu tiền trùng sau retry | Rất cao | Payment idempotency, replay |
-| R-04 | Callback giả hoặc replay | Rất cao | Signature, security test |
-| R-05 | Đơn kẹt trạng thái | Cao | Async integration, E2E |
-| R-06 | Shipment tạo trùng | Cao | Provider reference, retry test |
-| R-07 | Rò rỉ tenant | Rất cao | API/system security |
-| R-08 | Event schema không tương thích | Trung bình đến cao | Contract và compatibility |
+| R-01 | Wrong total calculated | High | Unit, component, integration |
+| R-02 | Duplicate stock reservation | High | Integration, concurrency |
+| R-03 | Duplicate charge after retry | Very high | Payment idempotency, replay |
+| R-04 | Forged or replayed callback | Very high | Signature, security tests |
+| R-05 | Order stuck in intermediate state | High | Async integration, E2E |
+| R-06 | Duplicate shipment created | High | Provider reference, retry tests |
+| R-07 | Tenant data leakage | Very high | API/system security |
+| R-08 | Incompatible event schema | Medium to high | Contract and compatibility |
 
-Mức ưu tiên cần được xác nhận bằng tiêu chí rủi ro của sản phẩm, phạm vi người dùng và hậu quả thực tế.
+Priorities must be confirmed using product risk criteria, user scope, and real consequences.
 
-### Bước 4: Chọn test và oracle
+### Step 4: Choose tests and oracles
 
-- R-01: kiểm tra giá trị biên, nhiều loại giảm giá và invariant tổng tiền.
-- R-02: chạy đồng thời hai request giữ lượng tồn cuối cùng, xác minh chỉ số lượng hợp lệ được giữ.
-- R-03: mô phỏng provider xử lý thành công nhưng response timeout, sau đó retry cùng idempotency key.
-- R-04: gửi callback chữ ký sai, callback cũ và callback lặp; xác minh bị từ chối hoặc xử lý idempotent.
-- R-05: dừng consumer, gửi event rồi khởi động lại; xác minh đơn hội tụ trạng thái trong deadline.
-- R-06: mô phỏng timeout sau khi shipment đã tạo và xác minh không tạo vận đơn thứ hai.
-- R-07: dùng token tenant khác truy cập order ID; xác minh bị từ chối và không lộ dữ liệu.
-- R-08: chạy consumer contract với schema cũ và mới trong giai đoạn chuyển tiếp.
+- R-01: check boundary values, multiple discount types, and total invariants.
+- R-02: run two concurrent requests to reserve the last unit of stock, verifying only valid quantity is held.
+- R-03: simulate provider succeeding while response times out, then retry with the same idempotency key.
+- R-04: send invalid-signature callbacks, stale callbacks, and duplicate callbacks; verify rejection or idempotent handling.
+- R-05: stop consumer, send events, then restart; verify order state converges within deadline.
+- R-06: simulate timeout after shipment creation and verify no second shipment is created.
+- R-07: use another tenant's token to access an order ID; verify rejection and no data leak.
+- R-08: run consumer contracts against old and new schemas during transition.
 
-Oracle phải lấy từ nguồn dữ liệu có thẩm quyền và kiểm tra cả trạng thái nghiệp vụ lẫn tác dụng phụ.
+Oracles must come from authoritative data sources and verify both business state and side effects.
 
-### Bước 5: Chuẩn bị dữ liệu và môi trường
+### Step 5: Prepare data and environments
 
-Tạo tenant, user, cart, product, inventory, discount và provider reference theo run ID. Dùng sandbox cho một số hành trình thật, test double để tạo timeout và event sai thứ tự. Mỗi run có namespace queue và registry tài nguyên. Chuẩn bị cleanup và đối soát trước khi chạy test có tác dụng phụ.
+Create tenants, users, carts, products, inventory, discounts, and provider references scoped by run ID. Use a sandbox for selected real journeys, and test doubles to inject timeouts and out-of-order events. Each run has its own queue namespace and resource registry. Prepare cleanup and reconciliation before running tests with side effects.
 
-### Bước 6: Sắp xếp pipeline
+### Step 6: Arrange the pipeline
 
-- Pull request: unit, component, contract và static security.
-- Sau tích hợp: database/queue/provider adapter, idempotency và concurrency.
-- Nightly: E2E hành trình, lỗi một phần và regression rộng.
-- Pre-release: performance, security, migration và acceptance.
-- Post-deploy: smoke/synthetic, metric và canary theo phạm vi.
+- Pull request: unit, component, contract, and static security.
+- Post-integration: database/queue/provider adapters, idempotency, and concurrency.
+- Nightly: journey E2E, partial failures, and broad regression.
+- Pre-release: performance, security, migration, and acceptance.
+- Post-deploy: smoke/synthetic, metrics, and scoped canary.
 
-Gate bắt buộc cho invariant tài chính, tenant isolation, contract và trạng thái giao dịch không xác định. Nếu sandbox không khả dụng, báo rõ phần chưa có bằng chứng và áp dụng quyết định release theo chính sách.
+Mandatory gates cover financial invariants, tenant isolation, contracts, and indeterminate transaction states. If the sandbox is unavailable, clearly report missing evidence and apply release decisions per policy.
 
-### Bước 7: Xác minh tính đầy đủ của chiến lược
+### Step 7: Verify strategy completeness
 
-Nhóm review:
+The team reviews:
 
-- Mọi rủi ro mức cao có test hoặc kiểm soát thay thế không?
-- Các boundary có owner ở hai phía không?
-- Timeout sau tác dụng phụ có được kiểm tra không?
-- Event trùng và sai thứ tự có được xử lý không?
-- Dữ liệu có cô lập và cleanup được không?
-- Pipeline có fallback khi provider hoặc môi trường lỗi không?
-- Artifact có đủ để điều tra xuyên service không?
-- Rollback có tính đến dữ liệu và tác dụng phụ bên ngoài không?
+- Does every high risk have a test or compensating control?
+- Do boundaries have owners on both sides?
+- Are timeouts after side effects tested?
+- Are duplicate and out-of-order events handled?
+- Is data isolated and cleanly removed?
+- Does the pipeline have fallbacks when providers or environments fail?
+- Are artifacts sufficient for cross-service investigation?
+- Does rollback account for data and external side effects?
 
-Kết quả review phải tạo danh sách việc còn thiếu, owner và thời hạn trước khi chức năng được đưa qua gate phát hành.
+Review findings must generate an action list with owners and deadlines before the feature enters release gates.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Chỉ kiểm tra API từng service:** không xác minh hành trình và trạng thái xuyên hệ thống.
-- **Chỉ có một E2E lớn:** khó định vị lỗi và dễ flaky.
-- **Mock tất cả phụ thuộc:** bỏ sót contract, transaction và hành vi tích hợp thật.
-- **Tin rằng timeout nghĩa là provider chưa xử lý:** có thể tạo tác dụng phụ trùng khi retry.
-- **Giả định message chỉ được giao một lần:** bỏ sót duplicate và idempotency.
-- **Không kiểm tra event sai thứ tự:** trạng thái có thể bị ghi đè không hợp lệ.
-- **Chỉ kiểm tra response 200:** không xác minh dữ liệu và tác dụng phụ.
-- **Không có nguồn oracle rõ:** kết luận pass dựa trên dữ liệu không có thẩm quyền.
-- **Dùng dữ liệu chung giữa run:** gây va chạm và test phụ thuộc thứ tự.
-- **Không kiểm tra cleanup và đối soát:** để lại giao dịch hoặc tài nguyên sandbox.
-- **Không có fallback khi provider lỗi:** pipeline bị chặn mà không có quyết định rủi ro rõ.
-- **Chỉ test happy path:** bỏ qua lỗi một phần, retry, callback và phục hồi.
-- **Không kiểm tra rollout nhiều phiên bản:** provider và consumer có thể không tương thích.
-- **Không có trace xuyên dịch vụ:** mất nhiều thời gian điều tra khi test fail.
-- **Không liên kết test với risk ID:** khó biết khoảng trống nào cần ưu tiên.
+- **Testing only individual service APIs:** misses cross-system journeys and states.
+- **Having only one huge E2E:** hard to pinpoint defects and prone to flakiness.
+- **Mocking all dependencies:** misses contracts, transactions, and real integration behavior.
+- **Believing timeout means the provider never processed:** causes duplicate side effects on retry.
+- **Assuming at-most-once message delivery:** misses duplicates and idempotency.
+- **Not testing out-of-order events:** states can be overwritten illegally.
+- **Checking only HTTP 200:** fails to verify persisted data and side effects.
+- **Lacking a clear oracle source:** marks passing based on non-authoritative data.
+- **Sharing data across runs:** causes collisions and order-dependent tests.
+- **Skipping cleanup and reconciliation:** leaves stale transactions or sandbox resources.
+- **No fallback when providers fail:** blocks pipelines without explicit risk decisions.
+- **Testing only happy paths:** ignores partial failures, retries, callbacks, and recovery.
+- **Not testing multi-version rollouts:** producers and consumers may become incompatible.
+- **Lacking cross-service tracing:** wastes investigation time when tests fail.
+- **Not linking tests to risk IDs:** obscures which gaps to prioritize.
 
-## 14. Đầu ra cần có trước khi chốt chiến lược cho chức năng nhiều tích hợp
+## 14. Deliverables Needed Before Finalizing a Multi-Integration Feature Strategy
 
-Một chiến lược đủ dùng nên có:
+A sufficient strategy should contain:
 
-1. **Mô tả hành vi và tiêu chí chấp nhận:** đầu vào, đầu ra, trạng thái và bất biến nghiệp vụ.
-2. **Bản đồ kiến trúc và tích hợp:** provider, consumer, giao thức, dữ liệu và owner.
-3. **Danh mục rủi ro:** điều kiện kích hoạt, hậu quả, khả năng và ưu tiên.
-4. **Ma trận cấp độ/loại/kỹ thuật:** test nào kiểm tra rủi ro nào và vì sao.
-5. **Contract và compatibility plan:** API, event, schema, versioning và rollout.
-6. **Kế hoạch lỗi một phần:** timeout, retry, duplicate, out-of-order, rate limit và phục hồi.
-7. **Kế hoạch dữ liệu:** fixture, namespace, seed, sandbox và đối soát.
-8. **Kế hoạch môi trường:** service cần khởi chạy, cấu hình, readiness, quota và cleanup.
-9. **Oracle và bằng chứng:** nguồn dữ liệu có thẩm quyền, trace, metric và artifact.
-10. **Kế hoạch pipeline:** thứ tự stage, gate, fallback và điều kiện release.
-11. **Kế hoạch rollout/rollback:** feature flag, tương thích nhiều phiên bản và hành động bù.
-12. **Ownership và lịch rà soát:** người chịu trách nhiệm, phụ thuộc và cập nhật sau incident.
+1. **Behavior and acceptance description:** inputs, outputs, states, and business invariants.
+2. **Architecture and integration map:** providers, consumers, protocols, data, and owners.
+3. **Risk register:** trigger conditions, consequences, likelihood, and priorities.
+4. **Level/type/technique matrix:** which test checks which risk and why.
+5. **Contract and compatibility plan:** APIs, events, schemas, versioning, and rollouts.
+6. **Partial failure plan:** timeouts, retries, duplicates, out-of-order, rate limits, and recovery.
+7. **Data plan:** fixtures, namespaces, seeds, sandboxes, and reconciliation.
+8. **Environment plan:** required services, configs, readiness, quotas, and cleanup.
+9. **Oracles and evidence:** authoritative data sources, traces, metrics, and artifacts.
+10. **Pipeline plan:** stage order, gates, fallbacks, and release conditions.
+11. **Rollout/rollback plan:** feature flags, multi-version compatibility, and compensating actions.
+12. **Ownership and review schedule:** accountable people, dependencies, and post-incident updates.
 
-Trước khi chốt, hãy rà soát:
+Before finalizing, review:
 
-- Hành trình và bất biến nghiệp vụ đã được mô tả rõ chưa?
-- Mọi điểm tích hợp có provider, consumer, contract và owner chưa?
-- Luồng đồng bộ và bất đồng bộ có được phân biệt không?
-- Rủi ro timeout sau tác dụng phụ, retry, duplicate và event sai thứ tự đã được kiểm tra chưa?
-- Có test cho quyền, tenant isolation và dữ liệu nhạy cảm không?
-- Oracle có dựa trên nguồn dữ liệu có thẩm quyền không?
-- Mỗi rủi ro quan trọng có test ở cấp phù hợp và có bằng chứng không?
-- Sandbox, test double và phụ thuộc thật được dùng có chủ đích không?
-- Dữ liệu có cô lập theo run và cleanup/đối soát được không?
-- Pipeline có gate và fallback rõ khi môi trường hoặc provider không khả dụng không?
-- Có trace và artifact đủ để điều tra xuyên dịch vụ không?
-- Rollout và rollback có xử lý dữ liệu, message và tác dụng phụ bên ngoài không?
-- Owner và hành động còn thiếu đã được ghi nhận chưa?
+- Are journeys and business invariants clearly described?
+- Does every integration point have a provider, consumer, contract, and owner?
+- Are synchronous and asynchronous flows distinguished?
+- Are timeout-after-side-effect, retry, duplicate, and out-of-order event risks tested?
+- Are authorization, tenant isolation, and sensitive data tested?
+- Are oracles anchored in authoritative data sources?
+- Does each major risk have tests at the right level with evidence?
+- Are sandboxes, test doubles, and real dependencies used deliberately?
+- Is data isolated per run and cleanly reconciled/cleaned up?
+- Does the pipeline have clear gates and fallbacks when environments or providers are unavailable?
+- Are traces and artifacts sufficient for cross-service debugging?
+- Do rollouts and rollbacks handle data, messages, and external side effects?
+- Are owners and open action items recorded?
 
-Thiết kế chiến lược cho chức năng mới có nhiều điểm tích hợp đòi hỏi nhìn toàn bộ hành trình cùng các ranh giới nơi dữ liệu và tác dụng phụ đi qua. Khi nhóm kết hợp bản đồ phụ thuộc, phân tích rủi ro, test ở nhiều cấp, mô phỏng lỗi một phần, dữ liệu cô lập và bằng chứng có thể truy vết, chiến lược sẽ kiểm tra được cả kết quả nghiệp vụ lẫn độ bền của các tương tác. Hãy bắt đầu từ những rủi ro có hậu quả lớn, xác minh từng boundary và mở rộng đến hành trình tổng thể trước khi chốt điều kiện phát hành.
-
+Designing a strategy for a new feature with many integration points requires looking across the entire journey as well as the boundaries where data and side effects cross. When teams combine dependency mapping, risk analysis, multi-level testing, partial-failure simulation, isolated data, and traceable evidence, the strategy verifies both business outcomes and interaction resilience. Start from high-consequence risks, verify each boundary, and expand to the end-to-end journey before locking release conditions.

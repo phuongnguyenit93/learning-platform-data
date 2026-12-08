@@ -1,28 +1,28 @@
-# Runbook vận hành theo cảnh báo và loại sự cố
+# Operational Runbooks by Alert and Incident Type
 
-Khi hệ thống chạy trên Alibaba Cloud, một lỗi người dùng nhìn thấy có thể bắt nguồn từ nhiều lớp: Application Load Balancer (ALB) không còn backend lành mạnh, pod Spring Boot trên Container Service for Kubernetes (ACK) bị `CrashLoopBackOff`, ECS hết dung lượng đĩa, ApsaraDB RDS quá tải, chính sách RAM/OSS bị thay đổi hoặc pipeline giám sát không còn gửi dữ liệu. Các cảnh báo có thể xuất hiện đồng thời, lặp lại và mang mức độ nghiêm trọng khác nhau. Đội trực vận hành cần một **runbook** để biết *bước nào phải làm ngay, phải kiểm tra ở đâu, khi nào được thay đổi production và điều kiện nào xác nhận đã khôi phục*.
+When running systems on Alibaba Cloud, a user-visible failure can originate across multiple layers: Application Load Balancer (ALB) losing healthy backends, Spring Boot pods on Container Service for Kubernetes (ACK) entering `CrashLoopBackOff`, ECS running out of disk space, ApsaraDB RDS becoming overloaded, RAM/OSS policies being altered, or the monitoring pipeline stopping data delivery. Alerts can fire simultaneously, repeat, and carry varying levels of severity. On-call responders need a **runbook** to know *which steps to take immediately, where to inspect, when production changes are permitted, and which conditions confirm recovery*.
 
-Trong module `CLOUD_PROVIDERS_ALIBABA`, chương **Vận hành và quản lý thay đổi**, bài này xây dựng một bộ runbook cho các ứng dụng Java/Spring Boot triển khai trên ECS/ACK, sử dụng VPC, ALB, OSS, RDS, hàng đợi và các dịch vụ quan sát của Alibaba Cloud. Runbook phải đảm bảo an toàn, độ sẵn sàng, khả năng mở rộng, truy vết sự cố và kiểm soát chi phí.
+Within the `CLOUD_PROVIDERS_ALIBABA` module, chapter **Operations and Change Management**, this lesson builds a set of runbooks for Java/Spring Boot applications deployed on ECS/ACK using VPC, ALB, OSS, RDS, queues, and Alibaba Cloud observability services. Runbooks must safeguard security, availability, scalability, incident traceability, and cost control.
 
-**Runbook** là hướng dẫn thao tác có thể thực thi và kiểm tra bằng bằng chứng. **Alert** là tín hiệu từ hệ thống giám sát; **incident** là sự kiện thực sự hoặc có khả năng ảnh hưởng đáng kể đến người dùng, dữ liệu, an toàn hoặc mục tiêu dịch vụ. Một alert có thể chưa phải incident; nhiều alert có thể quy về một incident duy nhất.
+A **runbook** is an actionable operational guide verified by evidence. An **alert** is a signal from a monitoring system; an **incident** is an event that actually or potentially causes material impact to users, data, safety, or service objectives. An alert may not yet be an incident; conversely, multiple alerts may map to a single incident.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Thiết kế runbook theo **mức độ ảnh hưởng và loại sự cố**, liên kết với CloudMonitor, ARMS, SLS và các dịch vụ nghiệp vụ.
-2. Phân loại SEV và xử lý alert dựa trên **tín hiệu người dùng, mức ảnh hưởng, thời gian kéo dài và độ tin cậy của dữ liệu**.
-3. Tổ chức ca trực, xác minh cảnh báo, giảm thiểu an toàn, ghi timeline, điều phối leo thang và giao tiếp khi có incident.
-4. Thực thi runbook cho ALB/HTTP, ACK, ECS, RDS, OSS/RAM, hạ tầng mạng, Security Center, backlog message, pipeline telemetry và chi phí.
-5. Định nghĩa **rollback, điều kiện dừng, hậu kiểm, change freeze** và báo cáo sau sự cố, tránh hành động tự động gây thiệt hại.
+1. Design runbooks organized by **impact level and incident type**, integrated with CloudMonitor, ARMS, SLS, and business services.
+2. Classify SEV levels and handle alerts based on **user signals, blast radius, duration, and data trustworthiness**.
+3. Organize on-call shifts, verify alerts, mitigate safely, maintain timelines, coordinate escalation, and communicate during an incident.
+4. Execute runbooks for ALB/HTTP, ACK, ECS, RDS, OSS/RAM, network infrastructure, Security Center, message backlogs, telemetry pipelines, and costs.
+5. Define **rollback, stop conditions, post-verification, change freeze**, and post-incident reporting, avoiding destructive automated actions.
 
-## 1. Hệ thống mẫu và các đường quan sát
+## 1. Sample architecture and observability paths
 
-Giả sử hệ thống bán hàng `shop-platform` có các dịch vụ `gateway`, `order-service` và `payment-service` trên ACK. Job nhập liệu chạy trên ECS; dữ liệu đơn hàng lưu ở ApsaraDB RDS for MySQL; OSS lưu artifact và hóa đơn; một số tác vụ xử lý qua ApsaraMQ for RocketMQ. Người dùng đi từ DNS đến ALB và các backend. Observability trải qua CloudMonitor, Application Real-Time Monitoring Service (ARMS), Simple Log Service (SLS) và Security Center.
+Assume the e-commerce platform `shop-platform` runs `gateway`, `order-service`, and `payment-service` on ACK. Batch ingestion jobs run on ECS; order data resides in ApsaraDB RDS for MySQL; OSS stores artifacts and invoices; asynchronous tasks run over ApsaraMQ for RocketMQ. User traffic flows from DNS through ALB to backends. Observability spans CloudMonitor, Application Real-Time Monitoring Service (ARMS), Simple Log Service (SLS), and Security Center.
 
 ~~~mermaid
 flowchart LR
-  U[Người dùng] --> A[ALB]
+  U[User] --> A[ALB]
   A --> B[ACK: gateway / Spring Boot]
   B --> C[order-service]
   C --> R[(RDS MySQL)]
@@ -42,142 +42,142 @@ flowchart LR
   SEC --> N
 ~~~
 
-Không nên định nghĩa mức nghiêm trọng chỉ dựa trên CPU hoặc số lượng log lỗi. Ví dụ, CPU ECS 95% có thể bình thường khi một job batch dự kiến hoàn thành đúng thời gian; còn error rate nhỏ nhưng ảnh hưởng toàn bộ thanh toán có thể là SEV1. Khi cảnh báo đến, luôn đối chiếu với **SLI/SLO và luồng người dùng quan trọng**.
+Never define severity solely by CPU utilization or error log counts. For example, 95% ECS CPU can be normal during a scheduled batch job finishing on time, whereas a small error rate affecting all payments can be SEV1. Whenever an alert fires, always correlate it against **SLIs/SLOs and critical user journeys**.
 
-### 1.1. Nguồn tín hiệu phù hợp
+### 1.1. Choosing the right signal sources
 
-| Nguồn | Loại tín hiệu | Câu hỏi đầu tiên |
+| Source | Signal type | First question |
 |---|---|---|
-| **CloudMonitor** | CPU, bộ nhớ/đĩa nếu đã cài agent cần thiết, network, resource metrics, system events, API quota hoặc cảnh báo tài nguyên. | Resource nào và region nào? Có ảnh hưởng request hoặc node khác không? |
-| **ARMS Application Monitoring / Prometheus** | Throughput, error rate, p95/p99 latency, traces, dependency/SQL, JVM, application alerts. | Luồng người dùng nào đang thất bại? Có thay đổi deploy hay dependency chậm? |
-| **SLS** | Access/application logs, error patterns, alert rules và incident/notification policy. | Bằng chứng lỗi thực tế? Có request ID/trace ID không? |
-| **ACK** | Pod state, failed scheduling, restart/OOM, node readiness, deployment, events. | Lỗi tại pod, node, image, cấu hình hay phụ thuộc ngoài cụm? |
-| **ALB** | Backend health, HTTP 5xx, request count, connection, latency. | Lỗi từ ALB hay response của backend? |
-| **RDS** | CPU, connections, storage, slow SQL, lock/deadlock, replication/availability. | Tăng tải thật, truy vấn xấu, kết nối rò rỉ hay sự kiện dịch vụ? |
-| **OSS/RAM** | 403, permission policy, bucket ACL, key/STS failure, API access. | Cần quyền nào, ai bị ảnh hưởng, thay đổi quyền vừa xảy ra? |
-| **Security Center / ActionTrail** | Threat alerts, AccessKey leak, API/RAM changes, suspicious login. | Có nguy cơ bảo mật/dữ liệu? Có cần cô lập ngay không? |
-| **Billing/Quota Center** | Chi phí, tài nguyên mới, quota exhaustion. | Có tăng chi phí do sự cố hay automation bị lặp không? |
+| **CloudMonitor** | CPU, memory/disk (when required agent is installed), network, resource metrics, system events, API quotas, or resource alerts. | Which resource and region? Are other requests or nodes affected? |
+| **ARMS Application Monitoring / Prometheus** | Throughput, error rate, p95/p99 latency, traces, dependencies/SQL, JVM, application alerts. | Which user flow is failing? Was there a deployment or slow dependency? |
+| **SLS** | Access/application logs, error patterns, alert rules, and incident/notification policies. | What is the actual error evidence? Is there a request ID/trace ID? |
+| **ACK** | Pod state, failed scheduling, restarts/OOM, node readiness, deployments, events. | Is the fault in the pod, node, image, config, or external dependencies? |
+| **ALB** | Backend health, HTTP 5xx, request count, connections, latency. | Did the error originate at ALB or in backend responses? |
+| **RDS** | CPU, connections, storage, slow SQL, locks/deadlocks, replication/availability. | Real traffic surge, bad queries, connection leaks, or service event? |
+| **OSS/RAM** | 403s, permission policies, bucket ACLs, key/STS failures, API access. | Which permission is missing, who is impacted, and did permissions change recently? |
+| **Security Center / ActionTrail** | Threat alerts, AccessKey leaks, API/RAM changes, suspicious logins. | Is there a security/data risk? Is immediate isolation required? |
+| **Billing/Quota Center** | Spend, newly created resources, quota exhaustion. | Is a cost spike driven by an incident or runaway automation? |
 
-Các màn hình và tên tính năng có thể khác giữa **CloudMonitor 1.0 và 2.0**, hoặc theo quyền/region. Cấu hình alarm thực tế phải bám theo loại metric và dịch vụ được bật. Ví dụ CloudMonitor 2.0 có **Alert Center**, rule annotations và tùy chọn gắn liên kết `runbook_url`; CloudMonitor 1.0 có đường đi và tính năng liên hệ riêng.
+Console layouts and feature names may differ between **CloudMonitor 1.0 and 2.0**, or by permissions and region. Actual alarm configurations must match enabled metrics and services. For instance, CloudMonitor 2.0 provides **Alert Center**, rule annotations, and an option to attach `runbook_url`, whereas CloudMonitor 1.0 uses different navigation paths and contact settings.
 
-## 2. Chuẩn hóa alert trước khi viết runbook
+## 2. Standardizing alerts before writing runbooks
 
-### 2.1. Một alert có đủ thông tin để hành động
+### 2.1. Making an alert actionable
 
-Một thông báo như “CPU > 80%” quá chung. Thay vào đó, mỗi alert nên chứa:
+A notification like "CPU > 80%" is too vague. Instead, every alert should contain:
 
-| Trường | Ví dụ | Lợi ích |
+| Field | Example | Benefit |
 |---|---|---|
-| `alert_name` | `shop-order-api-error-rate` | Nêu đúng vấn đề. |
-| `severity` | `critical` | Chọn luồng phản ứng. |
-| `service` / `team` | `order-service` / `platform` | Đúng người chịu trách nhiệm. |
-| `environment` | `production` | Phân biệt với lab/staging. |
-| `account` / `region` | `<account-ref>` / `ap-southeast-1` | Tránh xử lý nhầm account/region. |
-| `resource_id` | `<resource-id>` | Chỉ đúng tài nguyên bị ảnh hưởng. |
-| `condition` / `window` | `error_rate > 5% trong 5 phút` | Biết logic kích hoạt. |
-| `observed_value` | `7.2%; 1,250 requests` | Có dữ liệu để đánh giá false positive. |
-| `runbook_url` | `https://runbooks.example.test/order-5xx` | Người trực biết bước kế tiếp. |
-| `dashboard_url` | `<internal-link>` | Xem dữ liệu liên quan nhanh. |
-| `incident_key` | `prod/shop/order/5xx` | Dedupe và gom cảnh báo cùng nguyên nhân. |
-| `first_seen` / `last_seen` | Timestamps UTC | Lập timeline. |
+| `alert_name` | `shop-order-api-error-rate` | Identifies the exact issue. |
+| `severity` | `critical` | Selects the response flow. |
+| `service` / `team` | `order-service` / `platform` | Routes to the accountable owner. |
+| `environment` | `production` | Distinguishes from lab/staging. |
+| `account` / `region` | `<account-ref>` / `ap-southeast-1` | Prevents acting on the wrong account/region. |
+| `resource_id` | `<resource-id>` | Pinpoints the affected resource. |
+| `condition` / `window` | `error_rate > 5% over 5 minutes` | Shows trigger logic. |
+| `observed_value` | `7.2%; 1,250 requests` | Provides data to evaluate false positives. |
+| `runbook_url` | `https://runbooks.example.test/order-5xx` | Shows the responder the next steps. |
+| `dashboard_url` | `<internal-link>` | Enables rapid drill-down into related data. |
+| `incident_key` | `prod/shop/order/5xx` | Deduplicates and groups alerts sharing a root cause. |
+| `first_seen` / `last_seen` | UTC timestamps | Builds the incident timeline. |
 
-Những giá trị trên **chỉ là mẫu**, không phải field cố định mà mọi Alibaba Cloud API tự sinh. Đội vận hành map từ CloudMonitor, ARMS, SLS và bộ quản lý incident thực tế. Khi xây dựng webhook, kiểm tra cả xác thực nguồn và cơ chế lọc dữ liệu nhạy cảm trong payload.
+These values are **examples only**, not fixed fields automatically generated by every Alibaba Cloud API. Operations teams map them from CloudMonitor, ARMS, SLS, and their incident management system. When building webhooks, verify source authentication and redact sensitive data in payloads.
 
-### 2.2. Mẫu rule an toàn: thời gian + tác động + khối lượng mẫu
+### 2.2. Safe rule pattern: duration + impact + sample volume
 
-Cảnh báo chỉ dựa trên một tỷ lệ thường gây nhiễu: trong khoảng 1 phút chỉ có một request mà request đó lỗi thì tỷ lệ lỗi bằng 100%. Cần đồng thời dùng error rate, **số request đủ lớn**, cửa sổ quan sát và điều kiện vượt ngưỡng nhiều điểm dữ liệu.
+Alerts based solely on ratios are noisy: if only one request arrives in 1 minute and it fails, the error rate hits 100%. Combine error rate with **sufficient request volume**, an observation window, and multi-datapoint breach conditions.
 
-Ví dụ rule nghiệp vụ đề xuất (không phải default chính thức):
+Suggested business rule examples (not official defaults):
 
-- `order-service`: HTTP 5xx ≥ 5% **và** ≥ 100 request / 5 phút, lặp lại 2 cửa sổ; SEV đánh giá thêm theo phạm vi thực tế.
-- Thanh toán `payment-service`: ít nhất 20 giao dịch quan trọng lỗi / 5 phút hoặc synthetic checkout fail liên tiếp; báo gấp kể cả khi tổng QPS thấp.
-- ALB: `healthy_backends = 0` với listener production có traffic; kiểm tra thật trước khi kết luận outage.
-- RDS: connection utilization ≥ 85% kéo dài ≥ 10 phút **và** SQL latency tăng.
-- Đĩa: dung lượng còn < 15% hoặc tốc độ tăng cho thấy sẽ hết trong khoảng dự đoán; phân biệt phân vùng hệ thống và data volume.
-- Không có dữ liệu telemetry: không nhận heartbeat/metric kỳ vọng trong một khoảng thời gian, nhưng phải xác định service có theo lịch hay đang idle.
+- `order-service`: HTTP 5xx ≥ 5% **and** ≥ 100 requests / 5 minutes across 2 consecutive windows; adjust SEV by actual blast radius.
+- Payments `payment-service`: at least 20 critical transaction failures / 5 minutes or consecutive synthetic checkout failures; page urgently even at low total QPS.
+- ALB: `healthy_backends = 0` on a production listener serving traffic; verify live traffic before declaring a full outage.
+- RDS: connection utilization ≥ 85% sustained for ≥ 10 minutes **and** rising SQL latency.
+- Disk: free capacity < 15% or growth rate projecting exhaustion within a target lead time; separate OS root volumes from data volumes.
+- Telemetry gap: missing expected heartbeat/metrics over a defined interval, checking whether the service follows a schedule or is legitimately idle.
 
-Các ngưỡng **cần hiệu chỉnh theo SLO, baseline, traffic mùa vụ và mức độ rủi ro**, không sao chép trực tiếp sang production.
+Thresholds **must be calibrated to SLOs, baselines, seasonal traffic, and risk**, never copied blindly into production.
 
-### 2.3. Chống alert storm
+### 2.3. Preventing alert storms
 
-**SLS alert management** hỗ trợ deduplication, merging, silencing và routing trước khi gửi notification. CloudMonitor cũng có alert rule/notification policy, contact group, lịch và escalation; việc dùng tính năng cụ thể tùy phiên bản console. <https://www.alibabacloud.com/help/en/sls/alert-management/>
+**SLS alert management** supports deduplication, merging, silencing, and routing before dispatching notifications. CloudMonitor also provides alert rules/notification policies, contact groups, schedules, and escalation; exact capabilities depend on console version. <https://www.alibabacloud.com/help/en/sls/alert-management/>
 
-Nguyên tắc thiết kế:
+Design principles:
 
-1. **Dedupe cùng tài nguyên:** lặp một cảnh báo cho cùng resource, metric, region trong một cửa sổ nên cập nhật incident đang mở thay vì tạo nhiều ticket.
-2. **Correlate lỗi chung:** 50 pod báo kết nối RDS timeout có thể là một sự cố database; liên kết các symptom nhưng giữ bằng chứng theo từng service.
-3. **Silence theo bảo trì:** chỉ tắt có thời hạn và scope cụ thể; phải tự hết hạn và có owner. Không silence mọi cảnh báo bảo mật hoặc lỗi giao dịch trong suốt cửa sổ deploy.
-4. **Escalation:** nếu chưa được acknowledge trong thời gian mục tiêu, chuyển tới ca dự phòng hoặc incident commander. Luôn có fallback recipient.
-5. **No-data:** mất dữ liệu giám sát cần một alert riêng; không được tự hiểu “không còn alert” là hệ thống phục hồi.
-6. **Rate/channel budget:** xác nhận SMS, email, webhook, IM hoặc kênh thực tế còn hoạt động, quota thông báo không cạn, người trực nhận và ack được.
+1. **Deduplicate by resource:** Repeated alerts for the same resource, metric, and region within a window should update an open incident instead of spawning duplicate tickets.
+2. **Correlate shared failures:** 50 pods reporting RDS connection timeouts likely stem from one database incident; link symptoms while keeping per-service evidence.
+3. **Maintenance silencing:** Silence only with bounded duration and explicit scope; require auto-expiry and an owner. Never silence all security or payment-failure alerts during a deploy window.
+4. **Escalation:** If unacknowledged within the target SLA, escalate to backup on-call or the incident commander. Always configure a fallback recipient.
+5. **No-data:** Loss of monitoring telemetry requires its own alert; never interpret "zero alerts" as system recovery.
+6. **Channel/rate budgets:** Verify SMS, email, webhook, IM, or configured channels remain operational, notification quotas are not exhausted, and responders can receive and acknowledge pages.
 
-## 3. Severity, phân vai và thời gian phản ứng
+## 3. Severity, role assignment, and response times
 
-### 3.1. Ma trận SEV tham khảo
+### 3.1. Reference SEV matrix
 
-Bảng sau là **chính sách ví dụ của đội vận hành**, không phải cấp độ do Alibaba Cloud áp dụng mặc định.
+The table below is an **example operational team policy**, not default severity tiers enforced by Alibaba Cloud.
 
-| SEV | Điều kiện ưu tiên | Ví dụ | Đích phản hồi minh họa |
+| SEV | Prioritization criteria | Examples | Illustrative response targets |
 |---|---|---|---|
-| **SEV1 – Critical** | Dịch vụ kinh doanh cốt lõi ngừng diện rộng, mất dữ liệu/vi phạm bảo mật nghiêm trọng đang diễn ra, không có đường giảm thiểu. | Checkout không thanh toán được ở nhiều AZ; lộ AccessKey đặc quyền có lệnh API bất thường. | Ack ≤ 5 phút, kích hoạt incident commander ngay, cập nhật stakeholder mỗi 15 phút. |
-| **SEV2 – High** | Gián đoạn đáng kể cho một nhóm người dùng/region; có nguy cơ nhanh chóng trở thành SEV1. | Một AZ mất backend, RDS connection exhaustion làm đơn hàng lỗi liên tục. | Ack ≤ 10 phút, cập nhật mỗi 30 phút. |
-| **SEV3 – Medium** | Suy giảm cục bộ hoặc nguy cơ tương lai có workaround; vẫn trong error budget. | Một worker không sẵn sàng nhưng có dự phòng; đĩa còn 15% và giảm chậm. | Trong giờ trực theo cam kết, lên kế hoạch thay đổi an toàn. |
-| **SEV4 – Low / Info** | Thông báo và cải thiện vận hành, chưa ảnh hưởng người dùng. | Một lần CPU spike đã tự hồi phục, rule thử nghiệm. | Triage theo hàng đợi và vòng review thường kỳ. |
+| **SEV1 – Critical** | Core business service down broadly, ongoing data loss/severe security breach, no workaround. | Checkout failing across multiple AZs; privileged AccessKey leaked with abnormal API calls. | Ack ≤ 5 minutes, engage incident commander immediately, update stakeholders every 15 minutes. |
+| **SEV2 – High** | Significant disruption to a user group/region; high risk of escalating to SEV1. | One AZ loses backends; RDS connection exhaustion causes continuous order errors. | Ack ≤ 10 minutes, update every 30 minutes. |
+| **SEV3 – Medium** | Localized degradation or upcoming risk with workaround; still within error budget. | One worker unavailable with redundancy intact; disk at 15% free and filling slowly. | Handle within committed on-call hours; schedule a safe change. |
+| **SEV4 – Low / Info** | Operational notice or improvement, no current user impact. | Single self-recovered CPU spike, experimental alert rule. | Triage in backlog queue during regular reviews. |
 
-**Quy tắc:** chọn severity dựa trên **ảnh hưởng hiện tại và dự báo gần**, không theo nhãn kỹ thuật của alarm. Cùng một sự cố có thể nâng/giảm severity khi có bằng chứng. Khi không chắc về nguy cơ mất dữ liệu hoặc chiếm quyền, ưu tiên tuyến security/incident commander kiểm tra sớm.
+**Rule:** Assign severity based on **current and near-term impact**, not an alarm's technical label. The same incident can be upgraded or downgraded as evidence evolves. When uncertain about data loss or unauthorized access, escalate to security/incident commander early.
 
-### 3.2. Vai trò trong một incident
+### 3.2. Incident roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Primary on-call / Incident commander (IC)** | Nhận và ack, xác định SEV, đặt mục tiêu khôi phục, phân công, ghi quyết định và điều phối. Với SEV1, IC thường là một người riêng. |
-| **Technical lead / Responder** | Kiểm tra metrics/logs/traces, hình thành giả thuyết, đề xuất và thực thi mitigations được duyệt. |
-| **Communications lead** | Cập nhật nội bộ/khách hàng theo lịch, không công bố nguyên nhân chưa được chứng minh. |
-| **Service owner / DBA / Security** | Phê duyệt thay đổi rủi ro, điều tra chuyên sâu theo phạm vi sở hữu. |
-| **Scribe** | Ghi timeline UTC, command/query, artifact, ai thao tác, trước/sau và kết quả. |
+| **Primary on-call / Incident commander (IC)** | Receive and ack, set SEV, establish recovery goals, delegate tasks, log decisions, and coordinate. For SEV1, IC is typically a dedicated person. |
+| **Technical lead / Responder** | Inspect metrics/logs/traces, form hypotheses, propose and execute approved mitigations. |
+| **Communications lead** | Deliver scheduled internal/customer updates; never publish unproven root causes. |
+| **Service owner / DBA / Security** | Approve high-risk changes and lead deep investigations within their domain. |
+| **Scribe** | Record UTC timeline, commands/queries, artifacts, operator actions, and before/after outcomes. |
 
-Một người có thể kiêm vai trò ở incident nhỏ. Với SEV1, nên phân công để kỹ sư xử lý không phải liên tục viết status và giải thích trên nhiều kênh.
+One person may wear multiple hats in minor incidents. In SEV1, split roles so engineers troubleshooting do not simultaneously write status updates across multiple channels.
 
-### 3.3. Luồng điều phối 0–15 phút đầu
+### 3.3. First 0–15 minute coordination flow
 
 ~~~mermaid
 flowchart TD
-  A[Alert đến] --> B[Acknowledge và tạo/ghép incident]
-  B --> C[Chọn service, account, region, SEV]
-  C --> D{Ảnh hưởng người dùng / an toàn?}
-  D -->|Có| E[Gọi thêm responder và IC]
-  D -->|Chưa rõ| F[Đối chiếu SLI + synthetic + logs]
-  E --> G[Chọn runbook theo symptom]
+  A[Alert arrives] --> B[Acknowledge and create/merge incident]
+  B --> C[Identify service, account, region, SEV]
+  C --> D{User or safety impact?}
+  D -->|Yes| E[Page additional responders and IC]
+  D -->|Unclear| F[Cross-check SLI + synthetic + logs]
+  E --> G[Select runbook by symptom]
   F --> G
-  G --> H[Xác định phạm vi và thay đổi gần đây]
-  H --> I{Mitigation an toàn, có hậu điều kiện?}
-  I -->|Có| J[Thực hiện có kiểm soát, ghi lại]
-  I -->|Không| K[Escalate, giữ nguyên chứng cứ]
-  J --> L[Đo lại SLI và đánh giá rollback]
+  G --> H[Determine blast radius and recent changes]
+  H --> I{Safe mitigation with post-conditions?}
+  I -->|Yes| J[Execute under control and record]
+  I -->|No| K[Escalate and preserve evidence]
+  J --> L[Re-measure SLI and evaluate rollback]
   K --> L
-  L --> M{Hết lỗi và ổn định?}
-  M -->|Chưa| H
-  M -->|Có| N[Monitoring tăng cường + đóng sau xác minh]
+  L --> M{Errors cleared and stable?}
+  M -->|No| H
+  M -->|Yes| N[Heightened monitoring + close after verification]
 ~~~
 
-**Checklist nhanh khi nhận cảnh báo:**
+**Quick checklist upon receiving an alert:**
 
-1. **Ack** trên kênh chính thức; kiểm tra người trực đã thực sự được notification. Không để hai người cùng thay resource mà không biết nhau.
-2. **Đối chiếu tín hiệu** bằng ít nhất hai nguồn độc lập khi có thể: synthetic monitor, ALB/ARMS metrics, SLS logs, trải nghiệm người dùng hoặc đối tác.
-3. Ghi **thời điểm, account, region, service, lỗi, nhóm người dùng bị ảnh hưởng, deployment gần nhất**, tình trạng quota/network và metrics trước khi thay đổi.
-4. **Chọn SEV/IC**, mở kênh incident, phân công 1 người ra quyết định triển khai mitigation; cảnh báo bảo mật hoặc dữ liệu được chuyển chuyên trách.
-5. Chọn phương án **ít xâm lấn nhất có thể khôi phục**: tạm dừng rollout, rollback deployment vừa đổi, giảm traffic đến phiên bản lỗi, scale đúng workload sau khi đã xác nhận nút thắt.
-6. Kiểm tra tác động sau thao tác: **error rate, p95 latency, request rate, ALB backend health và thao tác synthetic**; không chỉ thấy command trả về thành công rồi đóng ticket.
-7. Nếu không cải thiện trong thời gian đặt trước hoặc cần hành động phá hủy, **escalate** với dữ liệu và quyết định rõ ràng.
+1. **Ack** in the official channel; confirm the responder actually received the notification. Never let two engineers modify the same resource unaware of each other.
+2. **Corroborate signals** using at least two independent sources where possible: synthetic monitors, ALB/ARMS metrics, SLS logs, user reports, or partner checks.
+3. Record **timestamp, account, region, service, errors, affected user cohort, latest deployment**, quota/network status, and pre-change baseline metrics.
+4. **Assign SEV/IC**, open the incident channel, and designate one decision-maker for mitigation rollouts; route security or data alerts to specialists.
+5. Choose the **least invasive recovery action**: pause rollout, rollback a newly changed deployment, shift traffic away from a bad version, or scale the workload after confirming the bottleneck.
+6. Verify impact after each action: **error rate, p95 latency, request rate, ALB backend health, and synthetic checks**; never close a ticket just because a CLI command returned success.
+7. If there is no improvement within the preset window or destructive action is needed, **escalate** with clear data and decisions.
 
-## 4. Mẫu runbook chuẩn có thể tái sử dụng
+## 4. Standard reusable runbook template
 
-Mỗi runbook nên đủ cụ thể để người trực không trực tiếp phát triển service vẫn thao tác đúng.
+Every runbook should be specific enough for an on-call engineer who did not write the service to execute accurately.
 
 ~~~yaml
 runbook:
   id: "RB-APP-5XX"
-  title: "Tỷ lệ HTTP 5xx của order-service tăng"
+  title: "Elevated HTTP 5xx rate on order-service"
   version: "1.2"
   owner_team: "platform"
   last_tested_at: "2026-11-01"
@@ -188,89 +188,89 @@ runbook:
   trigger:
     alert_name: "shop-order-api-error-rate"
     condition: "5xx >= 5% and requests >= 100 per 5m"
-  severity_guidance: "SEV1..SEV3 tùy ảnh hưởng thực"
+  severity_guidance: "SEV1..SEV3 depending on actual impact"
   initial_checks:
     - "ARMS error rate, latency, throughput"
-    - "ALB 5xx and unhealthy backend"
-    - "SLS logs theo request_id/trace_id"
-    - "Các lần deploy/config/database change gần đây"
+    - "ALB 5xx and unhealthy backends"
+    - "SLS logs filtered by request_id/trace_id"
+    - "Recent deploy/config/database changes"
   safe_actions:
-    - "Dừng rollout lỗi sau khi xác nhận"
-    - "Rollback deployment đã duyệt và có revision tốt"
+    - "Pause faulty rollout after confirmation"
+    - "Rollback approved deployment to known-good revision"
   stop_conditions:
-    - "Không rõ owner hoặc tài nguyên"
-    - "Có nguy cơ mất dữ liệu khi rollback"
-    - "Health không cải thiện theo cửa sổ đã xác định"
+    - "Unclear owner or target resource"
+    - "Risk of data loss on rollback"
+    - "Health does not improve within the defined window"
   verification:
-    - "Synthetic order request thành công"
-    - "Error rate và latency về ngưỡng SLO"
+    - "Synthetic order request succeeds"
+    - "Error rate and latency return within SLO"
   escalation:
     primary: "platform-oncall"
     secondary: "application-owner"
   evidence:
-    - "incident_id, resource_ids, timeline UTC"
+    - "incident_id, resource_ids, UTC timeline"
     - "ARMS/SLS links, deploy revision, before/after metrics"
 ~~~
 
-Đây là **schema minh họa để xây dựng runbook**, không phải tệp mà CloudMonitor, ARMS hay SLS tự động thực thi. Trong môi trường thật, liên kết `runbook_url` của cảnh báo nên trỏ tới phiên bản đang duyệt và có owner, revision, thời gian kiểm thử, tối thiểu quyền cần thiết và điều kiện dừng. Không chèn AccessKey Secret hoặc PII trong runbook hay incident record.
+This is an **illustrative runbook schema**, not a file executed natively by CloudMonitor, ARMS, or SLS. In production, the alert's `runbook_url` should point to the approved version listing owner, revision, last test date, minimum required permissions, and stop conditions. Never embed AccessKey Secrets or PII inside runbooks or incident records.
 
-### 4.1. Mọi runbook phải phân biệt bốn loại thao tác
+### 4.1. Every runbook must separate four action tiers
 
-- **Read-only diagnosis:** xem dashboard, `kubectl get/describe/logs`, query resource và log, kiểm tra thay đổi gần đây.
-- **Mitigation có thể đảo ngược:** dừng rollout, giảm phân luồng, rollback image/config đã biết tốt, scale có kiểm soát, tạm điều chỉnh feature flag.
-- **Thao tác rủi ro cao:** restart toàn bộ fleet, thay RDS failover, đổi DNS, mở rộng RAM, thay firewall/Security Group, xóa pod/node/storage. Cần chủ thể phê duyệt và phương án quay lại.
-- **Thao tác phá hủy hoặc pháp lý:** xóa resource chứa dữ liệu, xóa log/snapshot, reset khóa mã hóa, xóa tài khoản. Không tự chạy chỉ vì một alert vượt ngưỡng.
+- **Read-only diagnosis:** viewing dashboards, `kubectl get/describe/logs`, querying resources and logs, checking recent changes.
+- **Reversible mitigation:** pausing rollouts, reducing traffic weights, rolling back to a known-good image/config, controlled scaling, toggling feature flags.
+- **High-risk actions:** restarting an entire fleet, triggering RDS failover, changing DNS, expanding RAM permissions, modifying firewalls/Security Groups, deleting pods/nodes/storage. Requires owner approval and a reversal plan.
+- **Destructive or legal/compliance actions:** deleting stateful resources, purging logs/snapshots, resetting encryption keys, deleting accounts. Never execute automatically simply because a metric threshold fired.
 
-### 4.2. Quy tắc thay đổi production khi đang incident
+### 4.2. Rules for production changes during an incident
 
-- Tuyên bố **incident change freeze** cho những thay đổi không liên quan nếu có SEV1/SEV2.
-- Chỉ một deployment/mitigation owner được quyết định cùng lúc; log command, version, thời gian.
-- Mọi thay đổi có **hypothesis → expected effect → stop condition → rollback path**.
-- Chọn một thao tác nhỏ có thể đo được, rồi chờ đủ cửa sổ quan sát; không đồng thời thay CPU limit, RDS pool size, ALB timeout và DNS rồi suy đoán nguyên nhân.
-- Đối với dữ liệu, xác minh backup và tác động đến transaction trước rollback hoặc failover. Với vùng nhiều AZ, tránh biến một sự cố cục bộ thành lỗi toàn vùng bằng thao tác hàng loạt.
-- Khi không có evidence để phân biệt các giả thuyết, ưu tiên read-only diagnosis và escalation; không tự ý “thử restart” production.
+- Declare an **incident change freeze** on unrelated changes during SEV1/SEV2.
+- Only one deployment/mitigation owner decides at a time; log commands, versions, and timestamps.
+- Every change needs **hypothesis → expected effect → stop condition → rollback path**.
+- Make one measurable change at a time and wait through the observation window; never change CPU limits, RDS pool sizes, ALB timeouts, and DNS simultaneously and guess the cause.
+- For stateful changes, verify backups and transaction impact before rollback or failover. In multi-AZ setups, avoid turning a localized fault into a region-wide outage through bulk actions.
+- When evidence cannot distinguish between hypotheses, favor read-only diagnosis and escalation; never blindly "try restarting" production.
 
-## 5. Runbook RB-APP-5XX: HTTP 5xx hoặc p95 latency tăng
+## 5. Runbook RB-APP-5XX: Elevated HTTP 5xx or p95 latency
 
-**Trigger:** ALB/ARMS cảnh báo HTTP 5xx tăng, synthetic checkout thất bại hoặc p95 latency vượt SLO trong khoảng đánh giá. **Owner:** application on-call và platform. **Độ ưu tiên:** theo giao dịch bị ảnh hưởng, không chỉ tỷ lệ phần trăm.
+**Trigger:** ALB/ARMS alerts on elevated HTTP 5xx, failing synthetic checkouts, or p95 latency breaching SLO over the evaluation window. **Owner:** application on-call and platform. **Priority:** based on impacted transactions, not raw percentage alone.
 
-**Kiểm chứng đầu tiên:**
+**Initial verification:**
 
-1. Ghi thời điểm, domain, listener, backend group, service, region; đối chiếu với synthetic/API và traffic volume để loại bỏ alert do mẫu quá nhỏ.
-2. Trong **ARMS**, xem error rate, RPS, latency và trace của request lỗi; tìm điểm chậm (controller, HTTP dependency, SQL, queue). Trong **SLS**, lọc theo trace ID hoặc request ID, chỉ lấy log đã loại secret.
-3. Trong **ALB**, xem backend group healthy/unhealthy, số lượng backend, metric 4xx/5xx, access log và trường `upstream_status` nếu cấu hình log tương ứng.
-4. Kiểm tra mốc deploy, cấu hình ALB/listener, image ACK, secret/cert, thay đổi RDS, WAF và network gần nhất.
-5. Tách lỗi **ALB do không gọi được backend** và lỗi **backend tự trả 500**. Nếu upstream trả 500, điều tra ứng dụng; nếu upstream không nhận request, kiểm tra health, network và giới hạn ALB.
+1. Record time, domain, listener, backend group, service, and region; cross-check against synthetic/API probes and traffic volume to rule out low-sample alerts.
+2. In **ARMS**, inspect error rate, RPS, latency, and failing request traces; locate slow spans (controller, HTTP dependency, SQL, queue). In **SLS**, filter by trace ID or request ID, extracting only secret-redacted logs.
+3. In **ALB**, inspect healthy/unhealthy backend groups, backend count, 4xx/5xx metrics, access logs, and `upstream_status` if configured.
+4. Check recent deployments, ALB/listener updates, ACK images, secrets/certs, RDS changes, WAF rules, and network edits.
+5. Separate **ALB failing to reach backends** from **backends returning HTTP 500**. If upstream returns 500, investigate the application; if upstream never receives requests, check health checks, networking, and ALB limits.
 
-**Các giả thuyết và dấu hiệu:**
+**Hypotheses and signals:**
 
-| Dấu hiệu | Khả năng | Bước tiếp |
+| Signal | Likely cause | Next step |
 |---|---|---|
-| Chỉ version mới có 5xx | Lỗi deploy/config, schema mismatch, secret sai. | So sánh revision, trace, dependency; xem khả năng rollback tương thích dữ liệu. |
-| Backend unhealthy sau thay health check | Path/port/Host header, protocol, probe bị security group từ chối. | So khớp check protocol, path, port, status kỳ vọng và backend thực tế. |
-| ALB 502 trong khi check vẫn healthy | Backend quá tải hoặc đóng kết nối sớm. | Kiểm tra backend CPU/memory/connection pool, access logs và upstream latency. |
-| ALB 503, upstream chưa nhận request | Không có backend khả dụng, giới hạn RPS hoặc network. | Kiểm tra ALB rate, metrics, listener và backend group. |
-| p95 tăng đồng thời RDS slow query | DB/connection contention. | Chuyển RB-RDS-LATENCY; tránh tăng timeout che lỗi. |
-| Chỉ một AZ bị ảnh hưởng | Node, subnet, health check hoặc zone impairment. | Xác minh capacity AZ còn lại trước khi thay phân luồng. |
+| 5xx isolated to new version | Deploy/config bug, schema mismatch, invalid secret. | Compare revisions, traces, dependencies; verify data-compatible rollback. |
+| Backends unhealthy after health check edit | Path/port/Host header mismatch, protocol error, probe blocked by security group. | Match check protocol, path, port, and expected status against actual backend behavior. |
+| ALB 502 while health checks stay green | Backend overloaded or closing connections prematurely. | Check backend CPU/memory/connection pools, access logs, and upstream latency. |
+| ALB 503, upstream receives no traffic | Zero available backends, RPS limit hit, or network drop. | Inspect ALB rate limits, metrics, listeners, and backend groups. |
+| p95 rises alongside RDS slow queries | DB/connection contention. | Switch to RB-RDS-LATENCY; avoid masking errors by raising timeouts. |
+| Only one AZ impacted | Node, subnet, health check, or zone impairment. | Verify remaining AZ capacity before shifting traffic. |
 
-**Mitigation có kiểm soát:**
+**Controlled mitigation:**
 
-- Nếu lỗi rõ ràng gắn với release, **dừng rollout** và rollback tới **revision đã kiểm thử**; kiểm tra migration database có tương thích ngược trước thao tác.
-- Nếu một nhóm backend bị lỗi, cô lập/drain **chỉ nhóm đã xác minh lỗi**, giữ đủ capacity khỏe mạnh và kiểm tra session/graceful shutdown.
-- Nếu nút thắt là capacity đã chứng minh, mở rộng số replica hoặc instance theo giới hạn quota/budget; không scale mù khi mỗi replica đều bị lỗi do schema/credential.
-- Nếu dependency ngoài chậm, bật circuit breaker hoặc degraded mode **được thiết kế trước**; tránh retry bão làm tăng tải hệ thống xuống dòng.
-- Với ALB health check, **không chỉnh 5xx thành mã “healthy” chỉ để làm alarm xanh**. Chỉ điều chỉnh sau khi hiểu hành vi endpoint và có evidence.
-- Theo tài liệu ALB hiện hành, khi **toàn bộ backend cùng unhealthy**, có thể xảy ra cơ chế chuyển tiếp fail-open; vì vậy “tất cả unhealthy” là mức rất nghiêm trọng và **không mặc định traffic đã ngừng**. Kiểm tra metric và access log thực tế.
+- If errors clearly correlate with a release, **pause the rollout** and rollback to a **tested revision**; verify backward compatibility of database migrations first.
+- If one backend group is faulty, isolate/drain **only the verified faulty group**, preserving sufficient healthy capacity and verifying session/graceful shutdown behavior.
+- If capacity is the proven bottleneck, scale replicas or instances within quota/budget limits; do not blindly scale when every replica fails on schema or credentials.
+- If an external dependency is slow, enable a **pre-designed** circuit breaker or degraded mode; avoid retry storms amplifying downstream load.
+- For ALB health checks, **never mark 5xx as a "healthy" status code just to turn alarms green**. Adjust checks only after understanding endpoint behavior with evidence.
+- According to current ALB documentation, when **all backends become unhealthy simultaneously**, fail-open forwarding may occur; therefore "all unhealthy" is critical and **never assume traffic has stopped**. Verify live metrics and access logs.
 
-**Điều kiện dừng và escalation:** nếu không rõ release an toàn để rollback, traffic/metric không phản ánh sau 1–2 cửa sổ, chỉ còn một AZ, hoặc thao tác có khả năng gây mất dữ liệu, chuyển IC/owner phê duyệt thay vì thực hiện nhiều thay đổi thử nghiệm.
+**Stop conditions and escalation:** If unsure whether a release is safe to rollback, metrics fail to reflect changes after 1–2 windows, only one AZ remains, or an action risks data loss, escalate to IC/owner for approval instead of running experimental changes.
 
-**Xác minh phục hồi:** synthetic checkout + request thật thành công ở tất cả AZ mục tiêu; 5xx, p95 và số backend healthy đạt ngưỡng SLO trong ít nhất hai cửa sổ quan sát; rate và volume không biến mất vì người dùng bỏ cuộc hoặc bị chặn. Đóng incident sau khi giám sát ổn định và có timeline.
+**Recovery verification:** Synthetic checkout + real requests succeed across all target AZs; 5xx, p95, and healthy backend counts meet SLO for at least two observation windows; request volume has not dropped merely because users gave up or were blocked. Close the incident after stable monitoring and timeline completion.
 
-## 6. Runbook RB-ACK-POD: Pod Pending, CrashLoopBackOff, OOMKilled hoặc NotReady
+## 6. Runbook RB-ACK-POD: Pod Pending, CrashLoopBackOff, OOMKilled, or NotReady
 
-**Trigger:** ACK báo pod không healthy, số replica ready giảm, deployment thất bại hoặc API error tăng cùng lúc. **Owner:** platform/cluster SRE và ứng dụng. **Mục tiêu:** xác minh lỗi là deployment, scheduling, image pull, memory hay node.
+**Trigger:** ACK reports unhealthy pods, ready replica counts drop, deployments fail, or API errors rise concurrently. **Owner:** platform/cluster SRE and application team. **Goal:** determine whether the fault lies in deployment, scheduling, image pull, memory, or node health.
 
-**Lệnh đọc trạng thái trong môi trường có `kubectl` và kubeconfig đã được phê duyệt:**
+**Read-only inspection commands in an environment with approved `kubectl` and kubeconfig:**
 
 ~~~bash
 kubectl config current-context
@@ -283,37 +283,37 @@ kubectl get nodes -o wide
 kubectl -n <namespace> describe deployment <deployment-name>
 ~~~
 
-Thay placeholder bằng resource thật; trước khi chạy xác nhận **context/cluster/namespace**. `--previous` hữu ích khi container vừa crash. Các lệnh trên là chẩn đoán, nhưng log có thể chứa dữ liệu nhạy cảm; cất và chia sẻ theo chính sách.
+Replace placeholders with real resource names; confirm **context/cluster/namespace** before executing. `--previous` helps when a container just crashed. These commands are diagnostic, yet logs may still contain sensitive data; store and share them per policy.
 
-| Trạng thái | Kiểm tra ưu tiên | Mitigation theo kết quả |
+| State | Priority checks | Mitigation by finding |
 |---|---|---|
-| **Pending / FailedScheduling** | Node capacity, taints/tolerations, nodeSelector, affinity, Pod requests, PVC, zone. | Bổ sung capacity/điều chỉnh scheduling **theo kế hoạch**; không xóa pod liên tục. |
-| **ImagePullBackOff** | Registry endpoint, image tag/digest, `imagePullSecrets`, RAM role, egress và network. | Sửa cấu hình/credential hoặc rollback image đã được duyệt. |
-| **CrashLoopBackOff** | Exit code, `--previous` logs, env/config/secret, startup probe, dependency, image mới. | Rollback release lỗi hoặc khắc phục cấu hình; tăng delay probe chỉ nếu app thực sự cần thời gian khởi tạo. |
-| **OOMKilled** | `lastState.terminated.reason`, memory RSS/heap, GC, request/limit và memory node. | Xác định memory leak/heap/limit; điều chỉnh limit hoặc scale theo capacity, không tăng vô hạn. |
-| **Running nhưng NotReady** | Readiness probe path/port/Host, dependency health, load balancer target. | Khôi phục endpoint readiness; xem xét lỗi downstream thay vì tắt probe vĩnh viễn. |
-| **Node NotReady** | Node events, ECS host/system events, network/CNI, disk pressure. | Tạo capacity thay thế và drain có kiểm soát khi đủ replica/PodDisruptionBudget. |
+| **Pending / FailedScheduling** | Node capacity, taints/tolerations, nodeSelector, affinity, Pod requests, PVC, zone. | Add capacity or adjust scheduling **per plan**; avoid repeatedly deleting pods. |
+| **ImagePullBackOff** | Registry endpoint, image tag/digest, `imagePullSecrets`, RAM role, egress, and networking. | Fix config/credentials or rollback to an approved image. |
+| **CrashLoopBackOff** | Exit code, `--previous` logs, env/config/secrets, startup probes, dependencies, new image. | Rollback faulty release or fix config; raise probe delays only if startup genuinely requires longer time. |
+| **OOMKilled** | `lastState.terminated.reason`, RSS/heap memory, GC, requests/limits, and node memory. | Identify memory leak/heap/limit mismatch; tune limits or scale within capacity, never raise unboundedly. |
+| **Running but NotReady** | Readiness probe path/port/Host, dependency health, load balancer targets. | Restore endpoint readiness; address downstream faults rather than permanently disabling probes. |
+| **Node NotReady** | Node events, ECS host/system events, network/CNI, disk pressure. | Provision replacement capacity and perform controlled drain when replicas/PodDisruptionBudget allow. |
 
-**Ví dụ xác nhận memory:** kiểm tra `kubectl describe pod` và `kubectl top pod` (nếu metrics pipeline có sẵn). Nếu container chết vì OOM, tăng `resources.limits.memory` có thể là biện pháp tạm thời khi node còn đủ tài nguyên, nhưng vẫn cần xác định heap và memory leak. Nếu node đang thiếu memory, tăng limit mà không tăng capacity sẽ làm node/ứng dụng khác nguy hiểm hơn.
+**Memory verification example:** check `kubectl describe pod` and `kubectl top pod` (if the metrics pipeline is available). If a container dies with OOM, increasing `resources.limits.memory` can serve as temporary relief when the node has spare capacity, yet heap sizing and memory leaks still require root-cause investigation. If the node itself lacks memory, raising limits without adding capacity endangers co-located workloads.
 
 **Change control:**
 
-- Đảm bảo có đủ replica và định nghĩa rollback target trước khi dùng `kubectl rollout undo` hoặc thay chart values; kiểm tra migration database tương thích.
-- Không xóa toàn bộ pod, thay taint hoặc drain nhiều node đồng thời để “reset cluster”; với dịch vụ critical, kiểm tra PodDisruptionBudget và replica placement.
-- Nếu mục tiêu là chạy lại app đã sửa config, ưu tiên một rollout do controller quản lý; giám sát `availableReplicas` và synthetic API khi rollout.
+- Ensure adequate replicas and a defined rollback target before running `kubectl rollout undo` or altering chart values; verify database migration compatibility.
+- Never delete all pods, alter taints, or drain multiple nodes simultaneously to "reset the cluster"; for critical services, check PodDisruptionBudgets and replica spread.
+- When restarting the app to pick up fixed configuration, prefer a controller-managed rollout; monitor `availableReplicas` and synthetic API checks throughout.
 
-**Xác minh:** số replica `Ready` đạt desired, pod restart rate không tăng, service endpoints/ALB healthy, HTTP errors bình thường và RDS/queue không quá tải sau khi ứng dụng phục hồi.
+**Verification:** `Ready` replicas match desired count, pod restart rate stops climbing, service endpoints/ALB report healthy, HTTP errors normalize, and RDS/queues handle post-recovery load smoothly.
 
-## 7. Runbook RB-ECS-HOST: ECS không truy cập được, CPU/đĩa/mạng bất thường
+## 7. Runbook RB-ECS-HOST: Unreachable ECS, Abnormal CPU/Disk/Network
 
-**Trigger:** CloudMonitor phát system event, ECS CPU cao kéo dài, đĩa gần đầy, instance unreachable hoặc worker mất heartbeat. **Owner:** compute/platform on-call.
+**Trigger:** CloudMonitor emits a system event, sustained high ECS CPU, disk nearing capacity, unreachable instance, or missing worker heartbeat. **Owner:** compute/platform on-call.
 
-### 7.1. Xác định ảnh hưởng trước khi đụng host
+### 7.1. Assess impact before touching the host
 
-1. Từ **ECS console**, kiểm tra `InstanceId`, zone, billing state, running/stopped, system events, CloudMonitor metrics và thao tác O&M theo lịch.
-2. Xem ALB server group/ACK node nếu máy là backend hoặc node Kubernetes. Có bao nhiêu instance khỏe còn lại? Khách hàng có bị lỗi thật không?
-3. So với mốc deployment/batch job, dung lượng, IOPS, network và log. Nếu host không SSH được, xem VPC route/security group và diagnostics của console trước khi kết luận OS treo.
-4. Nếu còn khả năng kết nối qua kênh quản trị an toàn, lấy bằng chứng đọc-only. Không dump password, metadata token, process environment hoặc secret vào incident chat.
+1. From the **ECS console**, verify `InstanceId`, zone, billing state, running/stopped state, system events, CloudMonitor metrics, and scheduled O&M actions.
+2. Check ALB server groups or ACK nodes if the host acts as a backend or Kubernetes node. How many healthy instances remain? Are customers experiencing real errors?
+3. Correlate with deployment/batch job timestamps, disk capacity, IOPS, network metrics, and logs. If SSH fails, inspect VPC routes/Security Groups and console diagnostics before assuming OS hang.
+4. If accessible through an approved management channel, gather read-only evidence. Never dump passwords, metadata tokens, process environments, or secrets into incident chat.
 
 ~~~bash
 uptime
@@ -325,331 +325,331 @@ ss -s
 journalctl --since "15 minutes ago" --no-pager -n 100
 ~~~
 
-Các lệnh này minh họa Linux ECS; phải chạy dưới quyền đủ dùng và tôn trọng thông tin nhạy cảm trong system logs. `df -i` phát hiện hết inode, vốn có thể làm ghi file thất bại dù `df -h` còn dung lượng.
+These commands apply to Linux ECS; run under least-needed privileges and respect sensitive data inside system logs. `df -i` detects inode exhaustion, which blocks file writes even when `df -h` still shows free space.
 
-### 7.2. Chọn mitigation theo loại
+### 7.2. Select mitigation by symptom
 
-| Triệu chứng | Kiểm tra | Hành động được xem xét |
+| Symptom | Checks | Actions to consider |
 |---|---|---|
-| CPU cao | Process, load average, run queue, CPU steal, deployment và batch schedule. | Giảm batch concurrency, scale nhóm worker theo policy, tối ưu bottleneck; reboot chỉ khi có evidence. |
-| Disk đầy | Partition, inode, container images, logs, temporary files; xác định volume hệ thống/dữ liệu. | Chặn nguồn tăng vô hạn, rotate log theo chính sách, tăng disk theo quy trình; **không xóa data/backup tự ý**. |
-| Mạng lỗi | EIP/ENI, SG, route table, NACL, VPC, ALB probe và DNS. | Khôi phục thay đổi SG/route vừa gây lỗi sau khi xác minh; không mở `0.0.0.0/0` tùy tiện. |
-| Host unreachable | ECS instance state/system event, serial/VNC console (nếu hỗ trợ), OS boot log, cloud status. | Failover sang instance lành, scale-out nếu thiết kế hỗ trợ; reboot chỉ theo approval và đánh giá session/data. |
-| Hết quota/capacity | Quota Center, instance type availability, billing/account status. | Chọn phương án đã duyệt hoặc yêu cầu điều chỉnh quota; không retry tạo máy vô hạn. |
+| High CPU | Processes, load average, run queue, CPU steal, deployments, and batch schedules. | Throttle batch concurrency, scale worker group per policy, optimize bottleneck; reboot only with evidence. |
+| Disk full | Partitions, inodes, container images, logs, temp files; distinguish OS vs. data volumes. | Stop runaway growth, rotate logs per policy, expand disk via change process; **never arbitrarily delete data/backups**. |
+| Network failure | EIP/ENI, SG, route tables, NACL, VPC, ALB probes, and DNS. | Revert verified faulty SG/route edits; never blindly open `0.0.0.0/0`. |
+| Host unreachable | ECS instance state/system events, serial/VNC console (if supported), OS boot logs, cloud status. | Failover to a healthy instance, scale out if supported; reboot only with approval and session/data assessment. |
+| Quota/capacity exhausted | Quota Center, instance type availability, billing/account status. | Choose an approved fallback plan or request quota increase; stop infinite creation retries. |
 
-**Điều kiện dừng:** có dấu hiệu máy bị xâm nhập, dữ liệu chưa sao lưu, thao tác liên quan filesystem production có thể phá hủy bằng chứng, hoặc toàn bộ service hiện phụ thuộc vào một host duy nhất. Khi đó chuyển chuyên trách Security/DBA/IC.
+**Stop conditions:** signs of host compromise, unbacked-up data, production filesystem actions risking forensic evidence, or the entire service resting on a single host. Escalate immediately to Security/DBA/IC.
 
-**Xác minh:** instance đạt trạng thái mục tiêu, heartbeat và node health phục hồi; ứng dụng phục vụ traffic thật với độ trễ, lỗi và capacity bình thường; không phát sinh instance rác hay chi phí ngoài kế hoạch.
+**Verification:** instance reaches target state, heartbeats and node health recover, the application serves live traffic at normal latency, error rate, and capacity, and no orphaned instances or unplanned costs remain.
 
-## 8. Runbook RB-RDS-LATENCY: RDS chậm, quá nhiều kết nối hoặc lỗi giao dịch
+## 8. Runbook RB-RDS-LATENCY: Slow RDS, Too Many Connections, or Transaction Failures
 
-**Trigger:** ứng dụng timeout SQL/`Too many connections`, error rate tăng đồng thời CloudMonitor báo RDS CPU/connection/storage bất thường; có thể kèm slow SQL. **Owner:** DBA và service owner; **tính chất:** rủi ro dữ liệu cao.
+**Trigger:** application SQL timeouts/`Too many connections`, error rate rising alongside CloudMonitor alerts on RDS CPU/connections/storage, optionally accompanied by slow SQL. **Owner:** DBA and service owner; **nature:** high data risk.
 
-**Kiểm tra trước khi thay đổi:**
+**Checks before modifying anything:**
 
-1. Xác nhận RDS instance ID, account/region, engine, primary/replica, multi-zone/failover status và xem có sự kiện bảo trì.
-2. Đối chiếu ARMS dependency/SQL spans: thời gian chậm bắt đầu lúc nào, dịch vụ hoặc endpoint nào làm tăng QPS, error rate SQL, pool waiting?
-3. Trong RDS console/CloudDBA (nếu được bật), xem CPU, active sessions, connection usage, slow SQL, lock waits, storage, replication và số lượng truy vấn theo thời gian.
-4. Xem thay đổi mới nhất: index/schema migration, ứng dụng release, connection pool config, batch/import, retry policy hoặc traffic tăng.
-5. Lấy bằng chứng query/sample đã **ẩn literal chứa PII/secrets**, tránh gửi đầy đủ SQL parameter ở kênh incident.
+1. Confirm RDS instance ID, account/region, engine, primary/replica status, multi-zone/failover state, and active maintenance events.
+2. Cross-check ARMS dependency/SQL spans: when did latency start, and which service or endpoint increased QPS, SQL error rates, or pool wait times?
+3. In the RDS console/CloudDBA (if enabled), check CPU, active sessions, connection usage, slow SQL, lock waits, storage, replication, and query rates over time.
+4. Inspect recent changes: index/schema migrations, application releases, connection pool settings, batch/import jobs, retry policies, or traffic spikes.
+5. Collect query/sample evidence with **literals containing PII/secrets masked**, avoiding full SQL parameters in incident channels.
 
-**Phân nhánh:**
+**Branching:**
 
-| Dấu hiệu | Giả thuyết | Mitigation cần đánh giá |
+| Signal | Hypothesis | Mitigation to evaluate |
 |---|---|---|
-| Connection count sát max, DB CPU bình thường | Pool leak, quá nhiều connection của nhiều pod, connection storm sau restart. | Chặn nguồn kết nối, giảm concurrency/batch, giới hạn pool theo capacity; không tăng max connections vô hạn. |
-| CPU/IO cao, slow SQL tăng | Query plan thay đổi, thiếu index, bảng phình, traffic bất thường. | Khôi phục release/query vừa đổi, giới hạn job nặng, tối ưu index qua change review. |
-| Nhiều lock waits/deadlocks | Transaction dài, khóa cạnh tranh, migration hoặc batch cập nhật. | Xác định session/transaction gây lock, liên hệ owner; `KILL` session chỉ khi hiểu rollback tác động. |
-| Storage gần đầy | Log/binlog, dữ liệu tăng, backup temp. | Dự báo mức tăng, đánh giá mở rộng storage qua quy trình; không xóa binlog/snapshot một cách mù quáng. |
-| Failover/replica lag | Sự kiện primary/secondary, network hoặc replica quá tải. | Xem trạng thái dịch vụ, RPO/RTO, read/write routing; không ép failover nhiều lần để thử. |
+| Connection count near max, DB CPU normal | Pool leak, excess connections across pods, post-restart connection storm. | Throttle connection sources, reduce concurrency/batching, bound pool size to capacity; do not raise `max_connections` endlessly. |
+| High CPU/IO, rising slow SQL | Query plan regression, missing index, table bloat, abnormal traffic. | Rollback recent release/query change, pause heavy jobs, add indexes via change review. |
+| Heavy lock waits/deadlocks | Long-running transactions, lock contention, migrations, or batch updates. | Identify blocking session/transaction, contact owner; `KILL` sessions only when rollback impact is understood. |
+| Storage nearly full | Logs/binlogs, data growth, temporary backups. | Forecast growth, expand storage through standard process; never blindly purge binlogs/snapshots. |
+| Failover/replica lag | Primary/secondary event, network issue, or overloaded replica. | Check service status, RPO/RTO, read/write routing; do not trigger repeated failovers to test. |
 
-**Nguyên tắc ưu tiên:** giảm áp lực vào DB tại nguồn (tạm dừng job hàng loạt, giảm concurrency, hạn chế retry storm) trước khi thử các thay đổi DB khó đảo ngược. Không khởi động lại toàn bộ application replicas ngay nếu việc đó sẽ tạo thêm connection storm.
+**Priority principle:** relieve DB pressure at the source (pause batch jobs, lower concurrency, curb retry storms) before attempting hard-to-reverse DB changes. Do not restart all application replicas at once if doing so triggers another connection storm.
 
-**Khi nào escalation bắt buộc:** có nguy cơ mất dữ liệu, replication không nhất quán, nghi ngờ corrupt, cần đổi primary/failover, resize có downtime hoặc cần truy cập SQL cấp cao. Với incident kéo dài, phải giữ biên bản mọi hành động của DBA.
+**Mandatory escalation:** risk of data loss, inconsistent replication, suspected corruption, need for primary/failover switch, downtime-incurring resize, or privileged SQL access. For extended incidents, maintain a log of every DBA action.
 
-**Xác minh:** giao dịch thật thành công, connection utilization dưới ngưỡng an toàn, slow SQL/lock wait trở về baseline, application error/latency phục hồi và không phát sinh lỗi write/consistency sau thay đổi.
+**Verification:** real transactions succeed, connection utilization returns below safe thresholds, slow SQL/lock waits return to baseline, application errors/latency recover, and no write/consistency errors appear afterward.
 
-## 9. Runbook RB-OSS-ACCESS: OSS trả 403 hoặc object không truy cập được
+## 9. Runbook RB-OSS-ACCESS: OSS Returns 403 or Unreachable Objects
 
-**Trigger:** người dùng tải hóa đơn/ảnh thất bại, SDK báo `AccessDenied` hoặc tỷ lệ lỗi OSS tăng. **Owner:** application + IAM/security, cần xác định dữ liệu có bí mật hay không.
+**Trigger:** users fail to download invoices/images, SDK reports `AccessDenied`, or OSS error rates rise. **Owner:** application + IAM/security; determine whether affected data is confidential.
 
-1. Xác minh **bucket, region, endpoint, object key, method, identity** thực sự gọi API, request ID của lỗi và thời điểm. Cẩn thận: object key có thể chứa dữ liệu người dùng; ghi bằng mã đã che khi chia sẻ.
-2. Phân biệt 403 do **RAM permission, bucket policy, ACL, STS session policy, VPC endpoint policy, chữ ký/expiry** với 404 do key sai hoặc object chưa xuất hiện. Không coi mọi 403 là sự cố OSS toàn khu vực.
-3. Kiểm tra thay đổi RAM/bucket policy/ACL, key rotation, STS expiration, policy deny, application release và cấu hình CDN/OSS access.
-4. Đối chiếu bản ghi **ActionTrail** cho thay đổi control plane và **OSS access logs** nếu đã bật để đánh giá data-plane.
-5. Nếu có 5xx từ OSS, theo dõi service status/region, retry SDK có backoff và idempotency phù hợp; không retry vô hạn các thao tác ghi object.
+1. Verify the exact **bucket, region, endpoint, object key, HTTP method, identity** calling the API, error request ID, and timestamp. Caution: object keys can contain user data; mask them when sharing.
+2. Distinguish 403 caused by **RAM permissions, bucket policy, ACL, STS session policy, VPC endpoint policy, or signature/expiry** from 404 caused by a wrong key or missing object. Never assume every 403 is a region-wide OSS outage.
+3. Inspect recent edits to RAM/bucket policies/ACLs, key rotations, STS expirations, explicit deny policies, application releases, and CDN/OSS access configs.
+4. Correlate **ActionTrail** records for control-plane changes with **OSS access logs** (if enabled) for data-plane evaluation.
+5. If OSS returns 5xx, track service status/region and use SDK retries with backoff and idempotency; never retry write operations infinitely.
 
-**Mitigation an toàn:** nếu policy bị sửa ngoài ý muốn, khôi phục đúng policy đã duyệt và test bằng **identity production chính xác**; với STS, xem cả RAM role policy và session policy. Khi lỗi do quyền thiếu, không gắn `AdministratorAccess` hay chuyển bucket thành `public-read` chỉ để giải quyết. Nếu là URL ký tạm hết hạn, sửa quá trình cấp URL hợp lệ sau khi xác định nguyên nhân, không công khai bucket.
+**Safe mitigation:** if a policy was misconfigured, restore the approved policy and test using the **exact production identity**; for STS, inspect both the RAM role policy and session policy. When permissions are missing, never attach `AdministratorAccess` or flip a bucket to `public-read` as a shortcut. For expired signed URLs, fix token/URL issuance logic after finding the root cause rather than making the bucket public.
 
-**Điều kiện dừng:** có nghi vấn bucket vừa bị mở công khai hoặc dữ liệu khách hàng bị truy cập trái phép; chuyển tuyến Security và hạn chế tiếp tục xuất dữ liệu. Nếu thay policy tác động hàng loạt tenant, cần phê duyệt và kiểm tra rollback.
+**Stop conditions:** suspicion that a bucket was just exposed publicly or customer data was accessed unlawfully; escalate to Security and halt further data exports. If a policy change affects multiple tenants, require explicit approval and rollback verification.
 
-**Xác minh:** luồng upload/download thử đúng nhóm identity/permission, không mở quyền cho người không được phép, error rate và access logs bình thường; ghi rõ policy hash/version trước–sau.
+**Verification:** upload/download tests pass under the intended identity/permission scope without granting unauthorized access, error rates and access logs normalize, and before/after policy hashes/versions are recorded.
 
-## 10. Runbook RB-MQ-BACKLOG: Hàng đợi tăng backlog, consumer chậm hoặc xử lý trùng
+## 10. Runbook RB-MQ-BACKLOG: Queue Backlog Growth, Slow Consumers, or Duplicate Processing
 
-**Trigger:** ApsaraMQ for RocketMQ hoặc metric consumer lag/backlog tăng liên tục; order được chấp nhận nhưng bước fulfillment chậm, retry/dead-letter tăng. **Owner:** messaging/platform + service owner.
+**Trigger:** ApsaraMQ for RocketMQ or consumer lag/backlog metrics rise steadily; orders are accepted but fulfillment lags, and retries/dead-letter queues grow. **Owner:** messaging/platform + service owner.
 
-**Kiểm tra:**
+**Inspection:**
 
-1. Xác định topic, consumer group, region, message type, backlog và tuổi message cũ nhất. Kiểm tra producer ingress rate, consumer throughput và error rate ở cùng cửa sổ.
-2. Đối chiếu log/trace consumer, dependency RDS/OSS/HTTP, thread pool, CPU/memory, kết nối và version vừa deploy.
-3. Xem số lần retry, dead-letter queue (DLQ), poison messages, message ordering, quota và mức phân phối load giữa consumers.
-4. Phân biệt **producer quá nhanh**, **consumer quá ít**, **consumer lỗi liên tục** và **hàng đợi lỗi**. Không tăng consumer vô điều kiện nếu bottleneck nằm ở RDS.
-5. Với một message lỗi, tìm bằng message ID/trace ID đã được che phù hợp; không log đầy đủ payload chứa PII/secret.
+1. Identify topic, consumer group, region, message type, backlog depth, and age of the oldest message. Compare producer ingress rate, consumer throughput, and error rate over the same window.
+2. Cross-check consumer logs/traces, RDS/OSS/HTTP dependencies, thread pools, CPU/memory, connections, and recent deployments.
+3. Inspect retry counts, dead-letter queue (DLQ), poison messages, message ordering, quotas, and load distribution across consumers.
+4. Distinguish **producer spike**, **under-provisioned consumers**, **continuous consumer exceptions**, and **broker/queue faults**. Do not scale consumers blindly if RDS is the downstream bottleneck.
+5. For a failing message, look it up via masked message ID/trace ID; never log full payloads containing PII or secrets.
 
 **Mitigation:**
 
-- Nếu version consumer vừa deploy gây exception, rollback version tương thích message schema và kiểm tra DLQ.
-- Nếu consumer khỏe nhưng thiếu throughput, scale consumer trong giới hạn concurrency/partition/sharding và quota; theo dõi downstream để tránh chuyển backlog sang RDS.
-- Nếu lỗi là poison message, cách ly đúng message hoặc chọn cơ chế DLQ/retry theo quy trình, giữ bằng chứng trước khi reprocess. Không xóa toàn bộ topic để giảm backlog.
-- Nếu producer tạo dữ liệu quá nhanh, áp dụng rate limit/backpressure của nghiệp vụ có kiểm soát. Không tắt producer quan trọng nếu không có chính sách.
-- Với xử lý lặp, dùng idempotency key hoặc inbox/dedup storage ở handler; **at-least-once delivery** có thể phát lại message sau timeout/ack thất bại.
+- If a newly deployed consumer version throws exceptions, rollback to a message-schema-compatible version and inspect the DLQ.
+- If consumers are healthy but throughput-constrained, scale consumers within concurrency/partition/sharding and quota limits while watching downstream load to avoid shifting bottlenecks to RDS.
+- For poison messages, isolate the specific message or apply standard DLQ/retry procedures, preserving evidence before reprocessing. Never purge an entire topic just to clear a backlog.
+- If producers emit excessive volume, apply controlled business rate limiting or backpressure. Never shut down critical producers without policy authorization.
+- For duplicate processing, enforce idempotency keys or inbox/dedup storage in handlers; **at-least-once delivery** can redeliver messages after timeouts or failed acks.
 
-**Điều kiện dừng:** không hiểu semantics của message, có khả năng ghi giao dịch tài chính trùng hoặc muốn replay DLQ hàng loạt chưa thử ở môi trường an toàn. Chuyển owner dữ liệu/IC.
+**Stop conditions:** unclear message semantics, risk of duplicate financial transactions, or plans to bulk-replay a DLQ untested in a safe environment. Escalate to the data owner/IC.
 
-**Xác minh:** độ tuổi backlog giảm bền vững, consumer success rate và thời gian xử lý về SLO, không phát sinh duplicate transactions, DLQ không tăng và nghiệp vụ cuối (ví dụ email/hóa đơn) hoàn thành.
+**Verification:** backlog age decreases steadily, consumer success rate and processing duration return within SLO, zero duplicate transactions occur, DLQ stops growing, and downstream workflows (e.g., emails/invoices) complete.
 
-## 11. Runbook RB-SEC-ACCESS: AccessKey bị lộ, quyền truy cập bất thường
+## 11. Runbook RB-SEC-ACCESS: Exposed AccessKey or Suspicious Access
 
-**Trigger:** Security Center cảnh báo AccessKey leak, ActionTrail ghi hoạt động RAM bất thường, OSS policy công khai trái phép, ECS lạ xuất hiện hoặc ngân sách tăng không giải thích được. **Owner:** security incident response + IAM + platform. **Severity:** thường cao, tùy đặc quyền và bằng chứng khai thác.
+**Trigger:** Security Center flags an AccessKey leak, ActionTrail records abnormal RAM activity, an unauthorized public OSS policy appears, unknown ECS instances launch, or spend spikes unexpectedly. **Owner:** security incident response + IAM + platform. **Severity:** typically high, depending on privileges and signs of exploitation.
 
-**Trong phút đầu:**
+**Within the first minutes:**
 
-1. Mở **security incident** riêng, hạn chế người có quyền xem bằng chứng; xác minh nguồn alert và identity từ **thiết bị quản trị tin cậy**.
-2. Xác định loại credential: AccessKey ID + Secret, console password/MFA hay STS token tạm thời. Chỉ lộ AccessKey ID riêng lẻ chưa đủ ký API, nhưng vẫn cần tìm Secret hoặc token liên quan.
-3. Từ RAM/Security Center/ActionTrail, ghi thời điểm, RAM principal, vùng, API bất thường, source IP, resource IDs và hành động đã thành công. Không đưa AccessKey Secret hoặc token thật vào ticket.
-4. Nếu AK/SK bị lộ và có nguy cơ dùng trái phép, **vô hiệu hóa credential theo cơ chế được hỗ trợ** sớm nhất; phối hợp chủ sở hữu khi key đang dùng production. Nếu không thể khôi phục account console, làm theo quy trình Alibaba Cloud Support.
-5. Rà soát persistence: RAM user/key/role/trust mới, security group, ECS, API call từ STS, policy OSS, job/runner và chi phí. **Thu hồi khóa ban đầu không hoàn tác các hành động đã thực hiện**.
-6. Bảo toàn chứng cứ, xoay credential, rebuild workload bị xâm nhập từ image tin cậy và kiểm tra scope dữ liệu bị tác động.
+1. Open a dedicated **security incident**, restrict evidence access, and verify the alert source and identity from a **trusted administrative device**.
+2. Identify credential type: AccessKey ID + Secret, console password/MFA, or temporary STS token. Leaking an AccessKey ID alone cannot sign API requests, yet you must still locate associated Secrets or tokens.
+3. From RAM/Security Center/ActionTrail, record timestamps, RAM principal, region, anomalous APIs, source IPs, resource IDs, and succeeded actions. Never paste real AccessKey Secrets or tokens into tickets.
+4. If an AK/SK is exposed and at risk of misuse, **disable the credential via supported mechanisms** immediately, coordinating with the owner if used in production. If account console recovery fails, follow Alibaba Cloud Support procedures.
+5. Hunt for persistence: newly created RAM users/keys/roles/trust policies, security groups, ECS instances, STS API calls, OSS policies, jobs/runners, and cost anomalies. **Revoking the initial key does not undo actions already taken**.
+6. Preserve forensic evidence, rotate credentials, rebuild compromised workloads from trusted images, and scope impacted data.
 
-**Tuyệt đối tránh:** dùng chính credential đã bị lộ để điều tra, xóa máy nghi xâm nhập trước khi lưu bằng chứng cần thiết, công khai dữ liệu khách hàng trong kênh hỗ trợ, hoặc kết luận an toàn chỉ vì không còn alert.
+**Strictly avoid:** using the compromised credential to investigate, deleting suspected compromised hosts before capturing required evidence, sharing customer data in support channels, or declaring safety merely because alerts stop.
 
-**Điều kiện đóng:** credential bị lộ đã không còn dùng được, các đường truy cập phụ được điều tra, tài nguyên bất thường được xử lý, hệ thống chính phục hồi, phạm vi dữ liệu/chi phí đã được đánh giá; security owner phê duyệt. Nếu dữ liệu có thể bị lộ, tiến hành đánh giá thông báo phù hợp quy định và chính sách tổ chức.
+**Closure criteria:** compromised credentials are disabled, secondary access paths investigated, rogue resources remediated, core systems restored, data/cost impact assessed, and security owner sign-off recorded. If data exposure is possible, evaluate notification duties under applicable regulations and organizational policy.
 
-## 12. Runbook RB-OBS-NODATA: Mất telemetry, alert quá nhiều hoặc alert sai
+## 12. Runbook RB-OBS-NODATA: Missing Telemetry, Alert Storms, or False Positives
 
-Không có metric/log/trace chưa chắc là dịch vụ đã ổn định. Có thể do CloudMonitor agent, ARMS Java agent, LoongCollector, network, quyền RAM hoặc pipeline SLS bị lỗi.
+Missing metrics/logs/traces does not prove a service is healthy. The cause may be a failed CloudMonitor agent, ARMS Java agent, LoongCollector, network drop, RAM permission loss, or SLS pipeline issue.
 
-### 12.1. Khi không còn nhận telemetry
+### 12.1. When telemetry stops arriving
 
-1. Đối chiếu synthetic/ALB health và người dùng thực để xác minh ứng dụng còn phục vụ request.
-2. Kiểm tra cấu hình nguồn: process agent, application log output, container stdout, Collector status, Logtail/LoongCollector service, SLS Project/Logstore/endpoint và quota.
-3. Xem error/queue/dropped metric của Collector; với SLS kiểm tra source path, parser, ingest processor, RAM permission và retention.
-4. Xem gần đây có rollout/config change, token/STS hết hạn, VPC route/SG thay đổi hay không.
-5. Mở incident **monitoring coverage gap** nếu không còn quan sát được hệ thống trọng yếu; gắn severity theo rủi ro giám sát và ảnh hưởng người dùng.
+1. Check synthetic probes, ALB health, and real user traffic to verify whether the application is still serving requests.
+2. Inspect source configuration: agent process, application log output, container stdout, Collector status, Logtail/LoongCollector service, SLS Project/Logstore/endpoint, and quotas.
+3. Inspect Collector error/queue/dropped metrics; for SLS, check source paths, parsers, ingest processors, RAM permissions, and retention.
+4. Check recent rollouts/config edits, expired tokens/STS credentials, and VPC route/SG updates.
+5. Open a **monitoring coverage gap** incident if critical systems lose observability; assign severity according to monitoring risk and user impact.
 
-**Mitigation:** sửa agent/config/permission hoặc rollback thay đổi vừa gây mất dữ liệu theo quyền được duyệt. Không tắt cảnh báo “no data” vĩnh viễn. Nếu phải chuyển sang giám sát dự phòng, nêu rõ nguồn metric và giới hạn độ tin cậy.
+**Mitigation:** repair agent/config/permissions or rollback the telemetry-breaking change under approved access. Never permanently disable "no data" alerts. If switching to backup monitoring, document the metric source and confidence limitations.
 
-**Xác minh:** các service/trạng thái mong đợi đều gửi dữ liệu mới; timestamp hiện tại chính xác, query SLS thấy log thử sạch, trace ARMS liên kết được, dashboard refresh và notification end-to-end hoạt động.
+**Verification:** expected services/targets emit fresh data, current timestamps match, SLS test queries return clean logs, ARMS traces link properly, dashboards refresh, and end-to-end notifications work.
 
-### 12.2. Khi cảnh báo lặp hoặc có false positive
+### 12.2. When alerts repeat or produce false positives
 
-1. Đọc **rule expression, cửa sổ và số mẫu thực tế**, không chỉ tỷ lệ lỗi. ARMS hướng dẫn kiểm tra alert event analysis và call count vì một request lỗi trên một request tổng có thể tạo error rate 100%.
-2. Xác minh metric còn cập nhật, đúng label account/region/service và timezone.
-3. Nếu sự cố gốc tạo nhiều symptom, dùng dedupe/merge theo incident key, nhưng giữ alert có khả năng báo lỗi mới ngoài phạm vi cũ.
-4. Nếu cần silence trong bảo trì, ghi owner, phạm vi, thời hạn và lý do; mở lại sau thời gian chỉ định. Không ẩn cảnh báo bảo mật hoặc giao dịch quan trọng ngoài quyết định IC.
-5. Điều chỉnh rule sau khi đã đánh giá SLO, baseline và tradeoff **false positive vs. false negative**, kiểm thử trên dữ liệu lịch sử hoặc lab.
+1. Inspect the **rule expression, window, and actual sample size**, not error ratio alone. ARMS documentation advises reviewing alert event analysis and call counts because 1 failed request out of 1 total request yields a 100% error rate.
+2. Confirm metrics continue updating with accurate account/region/service labels and timezones.
+3. If one root incident generates many symptoms, use deduplication/merging by incident key while retaining alerts capable of flagging new, unrelated faults.
+4. When silencing during maintenance, record owner, scope, duration, and reason; ensure re-enablement on schedule. Never suppress security or critical transaction alerts outside IC decisions.
+5. Tune rules only after evaluating SLOs, baselines, and the **false positive vs. false negative** tradeoff, testing against historical or lab data.
 
-**Xác minh:** gửi alert canary trong môi trường test, kiểm tra primary/secondary on-call nhận đúng kênh, escalation hoạt động khi không ack và alert resolved xuất hiện đúng; đảm bảo rule không bị loại bỏ chỉ vì gây phiền.
+**Verification:** fire a canary alert in a test environment, confirm primary/secondary on-call receive pages on target channels, verify escalation on non-ack and resolved notifications, and ensure rules are not deleted merely because they were noisy.
 
-## 13. Runbook RB-COST-QUOTA: Chi phí hoặc quota vượt ngưỡng
+## 13. Runbook RB-COST-QUOTA: Cost or Quota Threshold Exceeded
 
-**Trigger:** Expenses and Costs có chi phí ngày vượt baseline, bất thường về EIP/băng thông/SMS/ECS/RDS, Quota Center báo gần hết hạn mức hoặc automation IaC thất bại vì quota.
+**Trigger:** Expenses and Costs shows daily spend exceeding baseline, anomalies in EIP/bandwidth/SMS/ECS/RDS, Quota Center warns of approaching limits, or IaC automation fails due to quota errors.
 
-1. Xác định **account, region, service, resource ID, cost center**, thời gian bắt đầu tăng và sự kiện thay đổi gần đó. Phân biệt giá thực tế, ước tính và dữ liệu billing có độ trễ.
-2. Đối chiếu tags/owner, deployment, autoscaling activity, ECS instance count, OSS storage/requests, network egress, logs retention và data transfer.
-3. Kiểm tra ActionTrail và pipeline IaC: có vòng retry tạo trùng tài nguyên hoặc lệnh thất bại khiến job tiếp tục tạo resource mới không?
-4. Đánh giá liệu tăng chi phí là nhu cầu hợp lệ, burst mùa vụ hay khai thác trái phép (đặc biệt khi kèm Security Center alert).
-5. Nếu xác nhận resource dư và có owner, áp dụng **quy trình dừng/xóa an toàn** sau khi kiểm tra dữ liệu/snapshot và quyền chủ sở hữu; không tự xóa RDS hoặc storage chỉ vì cost spike.
-6. Với quota, ưu tiên giảm request/thao tác thừa, giới hạn concurrency, sử dụng tài nguyên đã có và yêu cầu thay đổi hạn mức theo quy trình. Không retry vô hạn khi API báo quota exhaustion.
+1. Identify **account, region, service, resource ID, cost center**, spike onset time, and nearby changes. Distinguish actual billed charges, estimates, and delayed billing data.
+2. Cross-check tags/owners, deployments, autoscaling activity, ECS instance counts, OSS storage/requests, network egress, log retention, and data transfer.
+3. Check ActionTrail and IaC pipelines: is a retry loop duplicating resources or creating new instances after partial failures?
+4. Assess whether the spend increase reflects legitimate demand, seasonal bursts, or unauthorized abuse (especially alongside Security Center alerts).
+5. If excess resources are confirmed with an owner, run a **safe stop/delete workflow** after verifying data/snapshots and owner authorization; never delete RDS or storage purely due to a cost spike.
+6. For quotas, first trim redundant requests/concurrency, reuse existing capacity, and submit a quota increase request per process. Never retry infinitely when APIs report quota exhaustion.
 
-**Xác minh:** số lượng resource, usage trend và chi phí dự kiến trở về ngưỡng đã duyệt; backup/snapshot và service data còn an toàn; cảnh báo/limit hoạt động; ghi biên bản nếu nghi gian lận.
+**Verification:** resource counts, usage trends, and projected spend return within approved budgets; backups/snapshots and service data remain intact; alerts/limits operate properly; and an investigation record is filed if abuse is suspected.
 
-## 14. Runbook RB-REGION-DISRUPTION: Nhiều dịch vụ trong cùng region/AZ suy giảm
+## 14. Runbook RB-REGION-DISRUPTION: Multi-Service Degradation in the Same Region/AZ
 
-**Trigger:** đồng thời nhiều dịch vụ không liên quan lỗi ở một region/AZ, CloudMonitor system events, network reachability/synthetic và status service cho thấy ảnh hưởng diện rộng. **Owner:** IC/Platform architecture + service owners. **Severity:** thường SEV1/SEV2 nếu tác động khách hàng.
+**Trigger:** unrelated services simultaneously fail in one region/AZ, while CloudMonitor system events, network reachability/synthetics, and service status indicate broad disruption. **Owner:** IC/Platform architecture + service owners. **Severity:** typically SEV1/SEV2 if customers are impacted.
 
-**Đừng suy diễn outage toàn vùng chỉ từ vài alert.** Trước khi failover:
+**Never jump to a region-wide outage conclusion from a handful of alerts.** Before initiating failover:
 
-- Kiểm tra tác động ở nhiều availability zones, nhiều ISP/network path, nhiều service; xác minh nguồn dữ liệu ở ít nhất hai điểm quan sát.
-- Kiểm tra trạng thái Alibaba Cloud/service events công bố, mốc thay đổi nội bộ, lỗi DNS/ALB/VPC và quyền RAM/STS.
-- Kiểm kê **khả năng phục hồi thực tế**: dịch vụ replica ở AZ khác có đủ capacity? RDS primary/standby và cơ chế failover có khả dụng? OSS data/cross-region replication có nhất quán? Traffic shifting có thể gây rủi ro ghi hai nơi không?
-- Quyết định failover theo **RTO/RPO** đã thống nhất, không tự ép chuyển primary DB hay DNS khi chưa chứng minh dữ liệu đã sẵn sàng.
-- Nếu thực hiện chuyển hướng, áp dụng playbook DR đã diễn tập, theo dõi error rate, latency, write consistency, duplicate events và chi phí vùng dự phòng.
+- Check impact across multiple availability zones, ISPs/network paths, and services; verify across at least two independent observation points.
+- Check published Alibaba Cloud service events, internal change timestamps, DNS/ALB/VPC errors, and RAM/STS permissions.
+- Inventory **actual failover readiness**: do replicas in another AZ have capacity? Are RDS primary/standby and failover mechanisms healthy? Is OSS cross-region replication consistent? Could traffic shifting cause split-brain writes?
+- Decide on failover based on agreed **RTO/RPO**, never forcing primary DB or DNS cutovers until data readiness is proven.
+- If failing over, execute the rehearsed DR playbook and monitor error rates, latency, write consistency, duplicate events, and standby region costs.
 
-**Điều kiện dừng:** risk split-brain, không rõ cơ chế replication, failover liên quan mất dữ liệu hoặc không đủ capacity AZ/region dự phòng. IC và owner dữ liệu phải quyết định theo chính sách.
+**Stop conditions:** split-brain risk, unclear replication state, potential data loss during failover, or insufficient standby AZ/region capacity. IC and data owners must decide per policy.
 
-**Xác minh:** synthetic từ nhiều khu vực thành công; traffic được định tuyến đúng, dependency khỏe, dữ liệu không bị ghi trùng/mất, SLO cải thiện bền vững; có kế hoạch failback riêng, không tự chuyển về ngay khi tín hiệu đầu tiên bình thường.
+**Verification:** synthetics succeed from multiple locations, traffic routes cleanly, dependencies are healthy, zero duplicate or lost writes occur, SLOs recover sustainably, and a dedicated failback plan exists rather than snapping back on the first green signal.
 
-## 15. Escalation, giao tiếp và quản lý thay đổi trong lúc ứng cứu
+## 15. Escalation, communication, and change management during response
 
-### 15.1. Mẫu cập nhật trạng thái cho incident
+### 15.1. Incident status update template
 
-Trong SEV1/SEV2, cập nhật đúng nhịp đã cam kết, kể cả khi chưa có nguyên nhân rõ ràng. Ví dụ thông báo nội bộ:
+During SEV1/SEV2, send updates on the committed cadence even when the root cause remains unclear. Internal update example:
 
 ~~~text
 Incident: INC-2026-1129-01
 Severity: SEV2
 Service / Region: order-service / <region>
 Start (UTC): 2026-11-29 05:00
-Current impact: Khoảng 12% requests tạo đơn lỗi 5xx trong 10 phút.
-Observed evidence: ARMS 5xx + ALB logs; rollout bắt đầu 04:55 UTC.
-Mitigation: Đã tạm dừng rollout, đang kiểm chứng revision trước.
-Next decision: Nếu 5xx không giảm sau 2 cửa sổ 5 phút, escalate DBA.
+Current impact: ~12% of order-creation requests returning 5xx over 10 minutes.
+Observed evidence: ARMS 5xx + ALB logs; rollout started 04:55 UTC.
+Mitigation: Rollout paused, verifying previous revision.
+Next decision: If 5xx does not drop after two 5-minute windows, escalate to DBA.
 Next update: 05:30 UTC
 Incident commander: platform-oncall
 ~~~
 
-Số liệu ở đây **hoàn toàn giả lập**. Thông báo cho khách hàng/đối tác nên dùng ngôn ngữ mô tả tác động và hướng xử lý, tránh công bố giả thuyết nguyên nhân chưa chứng minh. Không gửi thông tin nội bộ nhạy cảm như token, AccessKey, địa chỉ khách hàng hoặc query dữ liệu gốc.
+All numbers here are **purely simulated**. External updates to customers/partners should describe impact and mitigation direction, avoiding unproven root-cause theories. Never disclose sensitive internal details such as tokens, AccessKeys, customer addresses, or raw database queries.
 
-### 15.2. Mốc quyết định và trách nhiệm
+### 15.2. Decision milestones and accountabilities
 
-| Mốc | Việc cần có | Ai chịu trách nhiệm |
+| Milestone | Required action | Accountable |
 |---|---|---|
-| **T0 – Alert** | Ack, gắn incident key, biết phạm vi ban đầu. | Primary on-call |
-| **T0 + vài phút** | SEV, tác động khách hàng, nguồn evidence, triệu tập responder nếu cần. | Incident commander |
-| **Sau triage** | Một giả thuyết ưu tiên, mitigation kèm rủi ro/rollback/điều kiện dừng. | Technical lead + owner |
-| **Sau mỗi change** | Before/after metrics, trạng thái readiness, quyết định tiếp tục hoặc rollback. | Người triển khai + scribe |
-| **Khi vượt thời gian mục tiêu** | Nâng cấp severity/escalation, điều chỉnh kế hoạch giao tiếp. | IC |
-| **Khi service ổn định** | Verification theo SLO, theo dõi thời gian đủ dài, xác nhận phạm vi dữ liệu. | Service owner |
-| **Sau incident** | Báo cáo, corrective actions, review runbook và alert rule. | IC + owner |
+| **T0 – Alert** | Ack, attach incident key, establish initial scope. | Primary on-call |
+| **T0 + few minutes** | Assign SEV, customer impact, evidence sources, page responders if needed. | Incident commander |
+| **After triage** | Prioritize one hypothesis; define mitigation with risks, rollback, and stop conditions. | Technical lead + owner |
+| **After each change** | Before/after metrics, readiness state, decision to proceed or rollback. | Executor + scribe |
+| **Upon breaching target time** | Upgrade severity/escalation, update communication plan. | IC |
+| **When service stabilizes** | Verify against SLO, observe long enough, verify data scope. | Service owner |
+| **Post-incident** | Report, corrective actions, review runbooks and alert rules. | IC + owner |
 
-Các mốc không cố định theo sản phẩm Alibaba Cloud. Người học phải thay bằng SLA/OLAs của tổ chức, mức độ nghiêm trọng và lịch trực được phê duyệt.
+Milestones are not hardcoded by Alibaba Cloud products. Learners must substitute their organization's SLAs/OLAs, severity levels, and approved on-call schedules.
 
-### 15.3. Quy trình change và rollback trong incident
+### 15.3. Change and rollback workflow during incidents
 
-**Trước thay đổi:**
+**Before changing:**
 
-- Kiểm tra account/region, resource ID, môi trường, phiên bản hiện tại và owner có quyền.
-- Ghi hypothesis (“phiên bản mới làm tăng 5xx”), expected result (“5xx giảm về baseline”), metric cần theo dõi, điểm dừng và phiên bản/quy trình rollback.
-- Với bước ảnh hưởng dữ liệu hoặc security/network, có approval riêng và phương án backup/failback.
+- Confirm account/region, resource ID, environment, current version, and authorized owner.
+- Record hypothesis ("new version raises 5xx"), expected result ("5xx drops to baseline"), metrics to watch, stop point, and rollback version/procedure.
+- For actions affecting data, security, or networking, obtain explicit approval and verify backup/failback readiness.
 
-**Khi thay đổi:** dùng một pipeline/runbook định danh rõ để thao tác; tránh nhiều người cùng thao tác trên tài nguyên. Lưu request ID/log/anonymized command output. Có thể tạm dừng deploy khác để tránh nhiễu; không ngắt kết nối giám sát.
+**During change:** execute via a single identified pipeline/runbook; prevent multiple operators from modifying the same resource concurrently. Save request IDs, logs, and anonymized command outputs. Pause unrelated deployments to reduce noise; never turn off monitoring.
 
-**Sau thay đổi:** đánh giá SLO với traffic đủ đại diện, kiểm tra dependency và AZ khác, xác nhận không phát sinh retry storm, chi phí bất thường hoặc permission rộng hơn. Nếu mục tiêu không đạt sau thời gian đã đặt, rollback nếu an toàn hoặc escalate ngay.
+**After change:** evaluate SLOs under representative traffic, inspect dependencies and other AZs, and confirm no retry storms, abnormal spend, or widened permissions occurred. If targets are missed after the set window, rollback if safe or escalate immediately.
 
-### 15.4. Handoff giữa hai ca trực
+### 15.4. Shift handoff between responders
 
-Một ca trực kết thúc giữa incident phải bàn giao **trạng thái hiện tại** thay vì chỉ chuyển một danh sách link. Biên bản handoff cần có: incident ID, SEV, root hypothesis và evidence, change đã làm, điều kiện đang chờ, hệ thống có nguy cơ, người đang quyết định, alert tạm silence và thời điểm tự hết hạn, hành động kế tiếp và rollback path.
+An outgoing shift ending mid-incident must hand over **live operational state** rather than tossing over a list of links. A handoff brief should include: incident ID, SEV, primary hypothesis and evidence, changes already applied, pending conditions, at-risk systems, active decision-maker, silenced alerts with expiry timestamps, next planned actions, and rollback path.
 
-Người nhận trực phải xác nhận đã đọc và sở hữu việc tiếp tục; không chuyển incident sang “đã giải quyết” chỉ vì thay ca.
+The incoming responder must explicitly confirm reading and taking ownership; never mark an incident "resolved" simply because a shift ended.
 
-## 16. Điều kiện đóng incident và cải tiến runbook
+## 16. Incident closure criteria and runbook improvement
 
-### 16.1. Kiểm chứng đã phục hồi, tránh đóng vì alert tự biến mất
+### 16.1. Verify recovery; do not close merely because alerts cleared
 
-Một incident chỉ nên chuyển sang `Resolved` khi đạt đủ tiêu chí:
+An incident should transition to `Resolved` only when all criteria hold:
 
-1. **User journey:** request/synthetic của giao dịch quan trọng thành công với đủ dữ liệu mẫu, nhiều nhóm người dùng và AZ/region trong phạm vi cần thiết.
-2. **Error budget và latency:** error rate, p95/p99, throughput và độ trễ dependency đạt ngưỡng SLO trong **cửa sổ quan sát đã định**. Traffic thấp bất thường có thể che lỗi.
-3. **Hạ tầng:** số backend healthy, replica ready, RDS connections, disk/network, queue lag và metric liên quan ổn định; không còn các điều kiện gây tái phát.
-4. **Dữ liệu và bảo mật:** không có dấu hiệu mất/sai lệch dữ liệu, key/policy bị lộ đã xử lý nếu liên quan; đánh giá còn rủi ro tồn lưu không.
-5. **Giám sát:** metric/log/trace và các tuyến notification hoạt động trở lại; những rule đã silence được mở đúng thời điểm.
-6. **Tài liệu:** ghi timeline, người thực hiện, thay đổi và kết quả trước/sau; nếu còn vấn đề chưa xử lý thì tạo follow-up có owner/deadline.
+1. **User journeys:** real/synthetic requests for critical transactions succeed with adequate sample sizes across relevant user cohorts and AZs/regions.
+2. **Error budget and latency:** error rate, p95/p99, throughput, and dependency latency stay within SLO over the **defined observation window**. Abnormally low traffic can mask errors.
+3. **Infrastructure:** healthy backends, ready replicas, RDS connections, disk/network, queue lag, and related metrics stabilize with no recurring trigger conditions.
+4. **Data and security:** no data loss or corruption detected, exposed keys/policies remediated if applicable, and residual risks assessed.
+5. **Monitoring:** metrics/logs/traces and notification routes are fully functional; any silenced rules are re-enabled on schedule.
+6. **Documentation:** timeline, operators, changes, and before/after outcomes recorded; open follow-ups filed with owners and due dates.
 
-**Recovery** là hệ thống đã phục vụ người dùng bình thường. **Resolution** là incident được khép lại có xác minh. **Root cause identified** là một kết luận kỹ thuật riêng; không nên trì hoãn phục hồi chỉ để tìm nguyên nhân cuối cùng.
+**Recovery** means the system serves users normally again. **Resolution** means the incident is formally closed with verification. **Root cause identified** is a separate engineering conclusion; never delay user recovery solely to finish deep root-cause analysis.
 
-### 16.2. Postmortem không đổ lỗi
+### 16.2. Blameless postmortem
 
-Sau SEV1/SEV2 hoặc near-miss đáng kể, lập báo cáo với cấu trúc:
+After SEV1/SEV2 or significant near-misses, produce a report structured as follows:
 
-| Mục | Thông tin cần có |
+| Section | Required details |
 |---|---|
-| Mô tả | Điều gì xảy ra, dịch vụ/region/AZ nào bị ảnh hưởng, phạm vi người dùng. |
-| Timeline UTC | Tín hiệu đầu tiên, alert, ack, mitigation, recovery, resolution; nguồn timestamp. |
-| Customer impact | Số giao dịch lỗi, thời gian gián đoạn, SLO/error budget; nêu giới hạn dữ liệu. |
-| Trigger | Release, config, biến động tải, sự kiện cloud hoặc yếu tố khác có bằng chứng. |
-| Contributing factors | Rủi ro kiến trúc, cảnh báo chậm/nhiễu, thiếu capacity, thiếu quyền/log, runbook lỗi. |
-| What went well | Phát hiện đúng, thao tác phục hồi an toàn, điều phối/giao tiếp hiệu quả. |
-| What to improve | Alert, quyền, kiểm thử, rollback, truyền đạt, tài liệu và đào tạo. |
-| Action items | Việc làm cụ thể, người chịu trách nhiệm, hạn chót, cách xác minh. |
-| Open questions | Vấn đề chưa có bằng chứng, dữ liệu bị thiếu và kế hoạch điều tra. |
+| Summary | What happened, affected services/regions/AZs, and user scope. |
+| Timeline UTC | First signal, alert, ack, mitigation, recovery, resolution; timestamp sources. |
+| Customer impact | Failed transactions, outage duration, SLO/error budget burn; data limits noted. |
+| Trigger | Release, config, load shift, cloud event, or other evidenced factor. |
+| Contributing factors | Architectural risks, slow/noisy alerts, missing capacity, missing permissions/logs, stale runbooks. |
+| What went well | Accurate detection, safe mitigation, effective coordination/communication. |
+| What to improve | Alerts, permissions, testing, rollback, communication, docs, and training. |
+| Action items | Specific tasks, owners, due dates, verification criteria. |
+| Open questions | Unverified items, missing data, and follow-up investigation plans. |
 
-Phân biệt **nguyên nhân trực tiếp** và **điều kiện hệ thống** khiến một lỗi nhỏ trở thành sự cố lớn. Ví dụ, “pod bị OOM” là hiện tượng; nguyên nhân có thể là memory leak sau release kết hợp thiếu capacity dự phòng và monitoring không có ngưỡng dự báo.
+Distinguish **direct triggers** from **systemic conditions** that turned a small fault into a major outage. For instance, "pod OOMKilled" is a symptom; systemic causes may include a post-release memory leak combined with zero spare capacity and missing predictive memory alerts.
 
-### 16.3. Chỉ số chất lượng của quy trình ứng cứu
+### 16.3. Measuring response process quality
 
-Một runbook đáng tin phải được **diễn tập**, đo và cải tiến. Các metric cần theo dõi:
+Reliable runbooks must be **drilled**, measured, and refined. Track these metrics:
 
-- **MTTA (mean time to acknowledge):** thời gian từ cảnh báo đến khi người có trách nhiệm xác nhận nhận xử lý.
-- **MTTD (mean time to detect):** thời gian từ dấu hiệu sự cố đầu tiên được quy ước đến khi hệ thống phát hiện; không nhầm với thời gian từ alert đến ack.
-- **MTTR / time to restore:** thời gian từ bắt đầu ảnh hưởng đến khi dịch vụ khôi phục theo định nghĩa nhất quán; nên báo cả phân vị thay vì chỉ trung bình.
-- **Alert precision:** tỷ lệ alert cần hành động thật, loại alert nhiễu và alert lặp.
-- **Coverage:** tỷ lệ service/SLI/critical path có alert và runbook; số alert không có owner/runbook.
-- **Runbook usability:** số lần không thực hiện được vì thiếu quyền, link hỏng, command sai hoặc stop condition không rõ.
-- **Escalation effectiveness:** tỷ lệ cảnh báo được ack đúng hạn, số lần vượt lịch trực và số ca thiếu fallback.
-- **Change failure:** số mitigation làm tăng ảnh hưởng, số rollback có kết quả không như dự kiến.
-- **Cost impact:** tài nguyên/băng thông tăng vì incident hoặc response; kiểm tra khả năng xóa resource lab và trả capacity về bình thường.
+- **MTTA (mean time to acknowledge):** time from alert firing to authorized responder acknowledgment.
+- **MTTD (mean time to detect):** time from agreed incident start signal to system detection; do not confuse with time from alert to ack.
+- **MTTR / time to restore:** time from impact onset to verified service recovery under a consistent definition; report percentiles alongside averages.
+- **Alert precision:** share of alerts requiring genuine action, tracking noisy and duplicate alerts.
+- **Coverage:** share of services/SLIs/critical paths with alerts and runbooks; count of alerts lacking owners/runbooks.
+- **Runbook usability:** failures caused by missing permissions, broken links, invalid commands, or unclear stop conditions.
+- **Escalation effectiveness:** rate of timely acks, missed schedule hops, and missing fallback contacts.
+- **Change failure:** mitigations that worsened impact or rollbacks yielding unexpected outcomes.
+- **Cost impact:** spend/bandwidth increases from incidents or responses; verify cleanup of lab resources and capacity scale-down.
 
-## 17. Thực hành: xây dựng và diễn tập một runbook theo cảnh báo
+## 17. Hands-on exercise: building and rehearsing an alert-driven runbook
 
-**Bối cảnh:** công ty có `shop-platform` chạy ALB → ACK `order-service` → RDS MySQL, xuất log vào SLS, theo dõi ARMS và CloudMonitor. Sau một rollout vào 10:00, 5xx tăng, pod restart và DB connections dao động. Bài tập dùng dữ liệu giả lập và tài nguyên lab; không cố ý làm gián đoạn production.
+**Scenario:** `shop-platform` runs ALB → ACK `order-service` → RDS MySQL, shipping logs to SLS and monitoring via ARMS and CloudMonitor. After a rollout at 10:00, 5xx rises, pods restart, and DB connections fluctuate. This exercise uses simulated data and lab resources; never intentionally disrupt production.
 
-### 17.1. Dữ liệu diễn tập giả lập
+### 17.1. Simulated drill dataset
 
-| Giờ UTC | Tín hiệu | Ý nghĩa cần xác minh |
+| UTC time | Signal | Significance to verify |
 |---|---|---|
-| 10:00 | CI đánh dấu deployment revision `v1.8.4` hoàn tất. | Có thể là thay đổi liên quan, nhưng chưa kết luận nguyên nhân. |
-| 10:03 | ARMS báo 5xx = 7% / 5 phút, 800 request. | Đủ mẫu để đánh giá tác động; kiểm tra payment/checkout. |
-| 10:04 | ALB backend healthy từ 8 xuống 5. | Có thể một nhóm pod không ready hoặc probe lỗi. |
-| 10:05 | ACK báo 3 pod `CrashLoopBackOff`. | Cần xem `--previous` logs và cấu hình release. |
-| 10:06 | RDS connections tăng từ 400 lên 720, DB CPU 58%. | Chưa rõ nguyên nhân hay hệ quả retry/connections. |
-| 10:08 | On-call ack, mở `INC-LAB-42`, đặt SEV2 tạm thời. | Phân vai và chọn giả thuyết ưu tiên. |
-| 10:12 | Log ứng dụng cho thấy exception sau startup do biến môi trường thiếu. | Giả thuyết revision/config lỗi mạnh hơn. |
-| 10:15 | Rollout được dừng; đề xuất rollback revision. | Cần xác minh migration/schema và hậu kiểm. |
-| 10:23 | Synthetic checkout thành công, 5xx còn 0.3%, backend 8/8. | Có tín hiệu phục hồi; phải tiếp tục quan sát. |
+| 10:00 | CI marks deployment revision `v1.8.4` complete. | Potential related change, but not yet proven root cause. |
+| 10:03 | ARMS reports 5xx = 7% / 5m across 800 requests. | Sufficient sample to assess impact; check payment/checkout. |
+| 10:04 | ALB healthy backends drop from 8 to 5. | Subset of pods may be unready or failing probes. |
+| 10:05 | ACK reports 3 pods in `CrashLoopBackOff`. | Inspect `--previous` logs and release config. |
+| 10:06 | RDS connections climb from 400 to 720, DB CPU 58%. | Unclear whether root cause or effect of retries/connections. |
+| 10:08 | On-call acks, opens `INC-LAB-42`, assigns provisional SEV2. | Assign roles and select top hypothesis. |
+| 10:12 | Application logs show startup exception from a missing environment variable. | Config/revision error hypothesis strengthens. |
+| 10:15 | Rollout paused; revision rollback proposed. | Verify schema/migrations and post-checks first. |
+| 10:23 | Synthetic checkout succeeds, 5xx down to 0.3%, backends 8/8. | Recovery signal present; continue observation. |
 
-### 17.2. Yêu cầu học viên
+### 17.2. Learner tasks
 
-1. Viết rule **ARMS/CloudMonitor 2.0 hoặc SLS** cho 5xx, kèm tối thiểu traffic volume, window, severity hint, labels `team/service/env/region`, `runbook_url` và notification on-call.
-2. Tạo incident với timeline, tác động dự kiến và giải thích **vì sao SEV2 phù hợp** với dữ kiện hiện có; nêu điều kiện nâng lên SEV1 hoặc hạ xuống SEV3.
-3. Chạy quy trình chẩn đoán **chỉ đọc** dựa trên dashboard/log lab: ALB health, ACK pod/events/previous logs, ARMS error rate và RDS metrics. Nêu ít nhất hai giả thuyết khác nhau và bằng chứng phân biệt.
-4. Chọn mitigation an toàn: dừng rollout và rollback release gần nhất đã biết tốt (trong lab); ghi điều kiện trước khi thực hiện, risk về schema migration và kế hoạch hoàn tác.
-5. Theo dõi hai cửa sổ metric sau thay đổi; xác minh flow tạo đơn thật, pod ready, ALB healthy, RDS connections và traffic volume.
-6. Viết một **status update 5 dòng** gửi stakeholder: ảnh hưởng, đã biết gì, đang làm gì, mốc cập nhật kế tiếp và người phụ trách.
-7. Cố ý mô phỏng việc **SLS mất log nhưng ứng dụng vẫn chạy**, đề xuất alert no-data và quy trình giám sát dự phòng.
-8. Tổng kết postmortem: hành động giảm MTTA, thêm preflight check biến môi trường và test rollback trước release.
+1. Write an **ARMS/CloudMonitor 2.0 or SLS** alert rule for 5xx including minimum traffic volume, window, severity hint, `team/service/env/region` labels, `runbook_url`, and on-call notification.
+2. Draft the incident record with timeline, estimated impact, and rationale for **why SEV2 fits** the evidence; state conditions to escalate to SEV1 or downgrade to SEV3.
+3. Run a **read-only** diagnostic flow using lab dashboards/logs: ALB health, ACK pods/events/previous logs, ARMS error rates, and RDS metrics. Formulate at least two competing hypotheses and the evidence separating them.
+4. Select a safe mitigation: pause rollout and rollback to the latest known-good release (in lab); document preconditions, schema migration risks, and reversal steps.
+5. Observe two post-change metric windows; verify real order creation flows, pod readiness, ALB health, RDS connections, and traffic volume.
+6. Draft a **5-line status update** for stakeholders: impact, known facts, current actions, next update time, and accountable owner.
+7. Simulate **SLS dropping logs while the app still serves traffic**; propose a no-data alert and fallback monitoring procedure.
+8. Summarize the postmortem: actions to reduce MTTA, add environment-variable preflight checks, and test rollbacks pre-release.
 
-### 17.3. Tiêu chí đánh giá
+### 17.3. Evaluation criteria
 
-- **Triage có cơ sở:** không vội kết luận DB lỗi chỉ vì connections tăng; dùng timeline và multiple signals để xác định causal chain.
-- **Alert dùng được:** có owner, mức ảnh hưởng, điều kiện có sample volume, runbook link và escalation rõ.
-- **Mitigation có thể kiểm soát:** mô tả hậu điều kiện, stop condition và rollback; không dùng lệnh phá hủy để thử.
-- **Đo được phục hồi:** so sánh trước/sau bằng SLO, traffic và synthetic; không chỉ dựa vào việc alert tự tắt.
-- **Bảo mật:** không để credential, dữ liệu thanh toán hoặc thông tin khách hàng trong log, ticket hay minh họa.
-- **Cải tiến được:** postmortem có action owner, hạn chót và tiêu chí hoàn thành.
+- **Evidence-based triage:** does not blame the DB solely from rising connections; uses timelines and multiple signals to establish causality.
+- **Actionable alerting:** specifies owner, impact level, sample volume guard, runbook link, and clear escalation.
+- **Controlled mitigation:** defines post-conditions, stop conditions, and rollback without destructive probing.
+- **Measured recovery:** compares before/after SLOs, traffic volume, and synthetics instead of relying on alerts auto-clearing.
+- **Security hygiene:** keeps credentials, payment data, and PII out of logs, tickets, and examples.
+- **Continuous improvement:** postmortem lists action owners, deadlines, and acceptance criteria.
 
-## 18. Checklist triển khai runbook vào production
+## 18. Production runbook readiness checklist
 
-- [ ] Danh sách dịch vụ, account, region, SLI/SLO, critical journey và owner được cập nhật.
-- [ ] Alert rule có tên rõ, mức cảnh báo, thời gian đánh giá, yêu cầu đủ mẫu, labels, `runbook_url` và dashboard link.
-- [ ] Có policy dedupe/merge/silence, notification, on-call fallback và escalation được kiểm thử.
-- [ ] Runbook có version, người bảo trì, ngày diễn tập gần nhất và đủ quyền tối thiểu để tra cứu.
-- [ ] Có bước xác minh alert và impact trước mọi thay đổi sản xuất.
-- [ ] Có nhánh riêng cho ALB/HTTP, ACK, ECS, RDS, OSS/RAM, messaging, security, no-data và cost/quota.
-- [ ] Từng thao tác thay đổi nêu hypothesis, expected result, stop condition, approval và rollback path.
-- [ ] Các thay đổi dữ liệu, quyền truy cập, network, failover hoặc delete có phân quyền phê duyệt thích hợp.
-- [ ] Có timeline, incident key, thông báo stakeholder và biên bản bàn giao ca trực.
-- [ ] Recovery được kiểm chứng bằng synthetic, SLO, traffic đủ đại diện và log/trace/metrics.
-- [ ] Alert đã silence được khôi phục; giám sát chính và dự phòng hoạt động.
-- [ ] Sau SEV lớn có postmortem và action items đo được, kèm diễn tập lại runbook đã sửa.
+- [ ] Service inventory, accounts, regions, SLIs/SLOs, critical journeys, and owners are up to date.
+- [ ] Alert rules specify clear names, severities, evaluation windows, minimum sample floors, labels, `runbook_url`, and dashboard links.
+- [ ] Dedupe/merge/silence policies, notifications, on-call fallbacks, and escalations are tested.
+- [ ] Runbooks carry versions, maintainers, recent drill dates, and least-privilege lookup permissions.
+- [ ] Alert and impact verification precedes every production change.
+- [ ] Dedicated branches cover ALB/HTTP, ACK, ECS, RDS, OSS/RAM, messaging, security, no-data, and cost/quota.
+- [ ] Every change step states hypothesis, expected result, stop condition, approval, and rollback path.
+- [ ] Changes affecting data, access policies, networks, failovers, or deletions enforce proper approval gates.
+- [ ] Timelines, incident keys, stakeholder updates, and shift handoff logs are maintained.
+- [ ] Recovery is verified via synthetics, SLOs, representative traffic, and logs/traces/metrics.
+- [ ] Silenced alerts are restored; primary and fallback monitoring remain operational.
+- [ ] Major SEVs conclude with blameless postmortems, measurable action items, and re-drilled updated runbooks.
 
-## Tài liệu tham khảo chính thức
+## Official documentation references
 
-Các tài liệu dưới đây giúp tra cứu giao diện, tín hiệu và hành vi của các dịch vụ Alibaba Cloud khi áp dụng. Nên kiểm tra phiên bản, region và quyền truy cập phù hợp trước khi thao tác trên tài nguyên thật.
+The references below help verify console layouts, signals, and behaviors across Alibaba Cloud services. Check product editions, regions, and access permissions before operating on live resources.
 
-1. [Alibaba Cloud CloudMonitor 2.0 – Alert rules](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/alert-rules-cms-2-0): rule conditions, levels, labels, annotations và liên kết runbook (cập nhật 20/09/2026).
-2. [Alibaba Cloud CloudMonitor 1.0 – Create an alert rule](https://www.alibabacloud.com/help/en/cms/cloudmonitor-1-0/user-guide/create-an-alert-rule): resource rule, effective period, mute period và contact group (cập nhật 18/08/2026).
-3. [Alibaba Cloud CloudMonitor 2.0 – Notification policy](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/cms-2-0-notification-policy): routing, lịch trực và thông báo theo thời gian.
-4. [Alibaba Cloud SLS – Alert management](https://www.alibabacloud.com/help/en/sls/alert-management/): deduplication, merging, silencing và incident handling (cập nhật 02/06/2026).
-5. [Alibaba Cloud SLS – Notification policy](https://www.alibabacloud.com/help/en/sls/notification-management/): alert policy, action policy, on-call và notification channels (cập nhật 10/06/2026).
-6. [Alibaba Cloud ARMS – Alert event analysis](https://www.alibabacloud.com/help/en/arms/alarm-operation-center/alarm-event-analysis): phân tích false positive, cửa sổ metric và request volume.
-7. [Alibaba Cloud ACK – Pod troubleshooting](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/pod-troubleshooting): `Pending`, `CrashLoopBackOff`, image pull, probes và `OOMKilled` (cập nhật 15/10/2026).
-8. [Alibaba Cloud ACK – Alert management](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/alert-management): sự kiện và metric ứng dụng Kubernetes.
-9. [Alibaba Cloud ALB – Troubleshoot health check errors](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/how-do-i-troubleshoot-health-check-errors): backend health check, port/path/network, CPU và trạng thái dịch vụ (cập nhật 23/09/2026).
-10. [Alibaba Cloud ALB – Configure and manage health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): các ngưỡng healthy/unhealthy và hành vi fail-open được công bố.
-11. [Alibaba Cloud ALB – Common error status codes](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/alb-exception-status-code-description): phân biệt 502/503 và `upstream_status`.
-12. [Alibaba Cloud ECS – Monitor and troubleshoot ECS instances](https://www.alibabacloud.com/help/en/ecs/user-guide/identify-and-troubleshoot-instance-issues): diagnostics, resource metrics và system events (cập nhật 16/07/2026).
-13. [Alibaba Cloud OSS – HTTP 403 error codes](https://www.alibabacloud.com/help/en/oss/user-guide/http-403-error-code): `AccessDenied`, bucket policy, RAM/STS và endpoint (cập nhật 07/05/2026).
-14. [Alibaba Cloud RAM – Troubleshoot access denied](https://www.alibabacloud.com/help/en/ram/support/how-to-troubleshoot-an-access-denied-error): policy types, explicit/implicit deny và permission diagnosis (cập nhật 13/10/2026).
-15. [Alibaba Cloud OSS – Authorization through RAM policy](https://www.alibabacloud.com/help/en/oss/user-guide/ram-policy/): permission scopes và tác động của deny policies.
+1. [Alibaba Cloud CloudMonitor 2.0 – Alert rules](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/alert-rules-cms-2-0): rule conditions, levels, labels, annotations, and runbook links (updated 2026-09-20).
+2. [Alibaba Cloud CloudMonitor 1.0 – Create an alert rule](https://www.alibabacloud.com/help/en/cms/cloudmonitor-1-0/user-guide/create-an-alert-rule): resource rules, effective periods, mute periods, and contact groups (updated 2026-08-18).
+3. [Alibaba Cloud CloudMonitor 2.0 – Notification policy](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/cms-2-0-notification-policy): routing, on-call schedules, and time-based notifications.
+4. [Alibaba Cloud SLS – Alert management](https://www.alibabacloud.com/help/en/sls/alert-management/): deduplication, merging, silencing, and incident handling (updated 2026-06-02).
+5. [Alibaba Cloud SLS – Notification policy](https://www.alibabacloud.com/help/en/sls/notification-management/): alert policies, action policies, on-call, and notification channels (updated 2026-06-10).
+6. [Alibaba Cloud ARMS – Alert event analysis](https://www.alibabacloud.com/help/en/arms/alarm-operation-center/alarm-event-analysis): analyzing false positives, metric windows, and request volume.
+7. [Alibaba Cloud ACK – Pod troubleshooting](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/pod-troubleshooting): `Pending`, `CrashLoopBackOff`, image pulls, probes, and `OOMKilled` (updated 2026-10-15).
+8. [Alibaba Cloud ACK – Alert management](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/alert-management): Kubernetes application events and metrics.
+9. [Alibaba Cloud ALB – Troubleshoot health check errors](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/how-do-i-troubleshoot-health-check-errors): backend health checks, port/path/network, CPU, and service state (updated 2026-09-23).
+10. [Alibaba Cloud ALB – Configure and manage health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): healthy/unhealthy thresholds and documented fail-open behavior.
+11. [Alibaba Cloud ALB – Common error status codes](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/alb-exception-status-code-description): distinguishing 502/503 and `upstream_status`.
+12. [Alibaba Cloud ECS – Monitor and troubleshoot ECS instances](https://www.alibabacloud.com/help/en/ecs/user-guide/identify-and-troubleshoot-instance-issues): diagnostics, resource metrics, and system events (updated 2026-07-16).
+13. [Alibaba Cloud OSS – HTTP 403 error codes](https://www.alibabacloud.com/help/en/oss/user-guide/http-403-error-code): `AccessDenied`, bucket policies, RAM/STS, and endpoints (updated 2026-05-07).
+14. [Alibaba Cloud RAM – Troubleshoot access denied](https://www.alibabacloud.com/help/en/ram/support/how-to-troubleshoot-an-access-denied-error): policy types, explicit/implicit deny, and permission diagnosis (updated 2026-10-13).
+15. [Alibaba Cloud OSS – Authorization through RAM policy](https://www.alibabacloud.com/help/en/oss/user-guide/ram-policy/): permission scopes and impact of deny policies.

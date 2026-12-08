@@ -1,60 +1,60 @@
-# Dữ liệu, đặc trưng, nhãn, mô hình và tham số
+# Data, Features, Labels, Models, and Parameters
 
-Một chương trình truyền thống thường nhận đầu vào rồi thực hiện các quy tắc do lập trình viên viết. Trong nhiều bài toán trí tuệ nhân tạo (AI), đặc biệt là **học máy (machine learning)**, ta cung cấp dữ liệu và một cách học để hệ thống điều chỉnh quy tắc dự đoán. Muốn hiểu một hệ thống như vậy, trước hết cần phân biệt chính xác **dữ liệu**, **đặc trưng**, **nhãn**, **mô hình** và **tham số**.
+A traditional program typically takes input and executes rules written by a programmer. In many artificial intelligence (AI) problems, especially **machine learning**, we provide data and a learning procedure so the system adjusts its prediction rules. To understand such a system, we first need to distinguish **data**, **features**, **labels**, **models**, and **parameters** accurately.
 
-Các khái niệm này nối tiếp kiến thức nền tảng khoa học máy tính: dữ liệu phải được **biểu diễn** bằng kiểu dữ liệu và cấu trúc phù hợp; thuật toán **xử lý** dữ liệu để tìm quy luật; chương trình **lưu trữ** mô hình và sử dụng mô hình để giải quyết bài toán thực tế. Sự phân biệt còn giúp ta nhận ra vì sao một mô hình có thể sai dù mã nguồn vẫn chạy đúng.
+These concepts build directly on computer science fundamentals: data must be **represented** with appropriate data types and structures; algorithms **process** data to uncover patterns; and programs **store** models and apply them to solve practical problems. These distinctions also explain why a model can be wrong even when the source code runs cleanly.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chỉ ra một bản ghi dữ liệu, một đặc trưng đầu vào và nhãn cần dự đoán trong một bài toán cụ thể.
-2. Phân biệt **mô hình** với **thuật toán huấn luyện**, **tham số học được** với **siêu tham số do người thiết kế chọn**.
-3. Diễn giải đường đi từ dữ liệu thô đến dự đoán và giải thích vai trò của hàm mất mát.
-4. Nhận diện một số nguy cơ thường gặp: nhãn sai, đặc trưng không sẵn có, rò rỉ dữ liệu, dữ liệu lệch và đánh giá thiếu tin cậy.
-5. Đọc được một ví dụ mã Python nhỏ trong đó tham số mô hình được cập nhật từ dữ liệu.
+1. Identify a data record, an input feature, and a target label in a concrete problem.
+2. Distinguish a **model** from a **training algorithm**, and **learned parameters** from **designer-chosen hyperparameters**.
+3. Trace the path from raw data to prediction and explain the role of a loss function.
+4. Recognize common risks: noisy labels, unavailable features, data leakage, skewed data, and unreliable evaluation.
+5. Read a small Python example in which model parameters are updated from data.
 
-## 1. Bức tranh tổng thể: từ ví dụ đến dự đoán
+## 1. Big Picture: From Examples to Predictions
 
-Giả sử cần xây dựng ứng dụng phân loại tin nhắn thành **bình thường** hoặc **rác**. Ta có những tin nhắn đã được gắn nhãn để làm ví dụ. Một phương pháp học máy có thể học mối liên hệ giữa đặc điểm của tin nhắn và nhãn, rồi dự đoán nhãn cho tin nhắn mới.
+Suppose we need to build an application that classifies messages as **normal** or **spam**. We have labeled messages to serve as examples. A machine learning method can learn the relationship between message characteristics and labels, then predict labels for new messages.
 
 ~~~mermaid
 flowchart TD
-    A["Tin nhắn đã thu thập"] --> B["Trích xuất đặc trưng"]
-    B --> C["Đặc trưng X"]
-    D["Nhãn đúng y"] --> E["Huấn luyện"]
+    A["Collected messages"] --> B["Feature extraction"]
+    B --> C["Features X"]
+    D["True labels y"] --> E["Training"]
     C --> E
-    E --> F["Mô hình với tham số đã học"]
-    G["Tin nhắn mới"] --> H["Trích xuất đặc trưng theo cùng quy tắc"]
-    H --> I["Đặc trưng x mới"]
-    I --> J["Mô hình dự đoán"]
+    E --> F["Model with learned parameters"]
+    G["New message"] --> H["Extract features by same rule"]
+    H --> I["New features x"]
+    I --> J["Model prediction"]
     F --> J
-    J --> K["Nhãn dự đoán"]
+    J --> K["Predicted label"]
 ~~~
 
-Ở đây có **hai thời điểm khác nhau**:
+There are **two distinct phases** here:
 
-- **Huấn luyện (training):** hệ thống nhìn thấy các đầu vào và câu trả lời mẫu (nhãn), từ đó điều chỉnh tham số.
-- **Suy luận hoặc dự đoán (inference):** hệ thống nhận một đầu vào mới, áp dụng cách biểu diễn đặc trưng đã thống nhất và dùng tham số đã học để đưa ra kết quả. Nhãn thực của đầu vào mới thường chưa biết ở thời điểm dự đoán.
+- **Training:** the system sees inputs and example answers (labels), and adjusts its parameters accordingly.
+- **Inference or prediction:** the system receives a new input, applies the agreed-upon feature representation, and uses the learned parameters to produce an output. The true label of the new input is typically unknown at prediction time.
 
-Không phải mọi AI đều học theo cách này. Chẳng hạn, hệ chuyên gia có thể sử dụng các quy tắc viết sẵn; học không giám sát có thể tìm nhóm trong dữ liệu không có nhãn. Tuy nhiên, bộ từ vựng trên là nền tảng để hiểu phần lớn hệ thống học máy hiện đại.
+Not all AI learns this way. For example, expert systems may rely on pre-written rules; unsupervised learning can discover groups in unlabeled data. However, this vocabulary forms the foundation for understanding most modern machine learning systems.
 
-## 2. Dữ liệu: các quan sát mà chương trình có thể xử lý
+## 2. Data: Observations a Program Can Process
 
-**Dữ liệu (data)** là thông tin được ghi lại và biểu diễn để máy tính lưu trữ, truyền tải hoặc tính toán. Một **mẫu** hoặc **quan sát** (sample/observation) có thể là một tin nhắn, giao dịch, hình ảnh, đoạn âm thanh hay bản ghi đo lường. **Tập dữ liệu (dataset)** là một tập hợp nhiều mẫu.
+**Data** is information recorded and represented so a computer can store, transmit, or compute with it. A **sample** or **observation** can be a message, transaction, image, audio clip, or sensor reading. A **dataset** is a collection of multiple samples.
 
-Xét tập dữ liệu minh họa do ta tự tạo sau. Hai cột đầu vào được mã hóa theo quy ước **1 = có**, **0 = không**. Nhãn **1** biểu thị tin nhắn rác, **0** biểu thị bình thường.
+Consider the self-constructed illustrative dataset below. The two input columns are encoded as **1 = present**, **0 = absent**. Label **1** denotes a spam message and **0** denotes a normal message.
 
-| Mẫu | Nội dung rút gọn | Có liên kết? \(x_1\) | Có cụm “miễn phí”? \(x_2\) | Nhãn \(y\) |
+| Sample | Shortened Content | Contains link? \(x_1\) | Contains phrase "free"? \(x_2\) | Label \(y\) |
 |---|---|---:|---:|---:|
-| T1 | “Họp nhóm lúc 9 giờ nhé” | 0 | 0 | 0 |
-| T2 | “Nhận quà miễn phí tại đường dẫn này” | 1 | 1 | 1 |
-| T3 | “Mình gửi tài liệu qua đường dẫn này” | 1 | 0 | 0 |
-| T4 | “Ưu đãi miễn phí hôm nay” | 0 | 1 | 1 |
+| T1 | "Team meeting at 9 o'clock" | 0 | 0 | 0 |
+| T2 | "Claim free gift at this link" | 1 | 1 | 1 |
+| T3 | "Sending the document via this link" | 1 | 0 | 0 |
+| T4 | "Free offer today" | 0 | 1 | 1 |
 
-Mỗi hàng là **một mẫu**. Văn bản gốc là **dữ liệu thô**; các cột \(x_1, x_2\) là một cách **biểu diễn dữ liệu thành đặc trưng**; cột \(y\) là **nhãn mục tiêu**. Trong thực tế, nhãn của một tin nhắn phải dựa vào quy tắc phân loại và bằng chứng đáng tin cậy, chứ không chỉ dựa vào việc nó có từ “miễn phí”.
+Each row is **one sample**. The original text is **raw data**; columns \(x_1, x_2\) are one way of **representing data as features**; column \(y\) is the **target label**. In practice, a message's label must be based on classification rules and reliable evidence, not merely whether it contains the word "free."
 
-Với tập dữ liệu nhỏ này, ta có thể viết:
+For this small dataset, we can write:
 
 \[
 X=\begin{bmatrix}
@@ -67,162 +67,162 @@ X=\begin{bmatrix}
 y=\begin{bmatrix}0\\1\\0\\1\end{bmatrix}.
 \]
 
-Trong đó:
+Where:
 
-- \(X\) là **ma trận đặc trưng**: mỗi hàng tương ứng một mẫu, mỗi cột tương ứng một đặc trưng.
-- \(y\) là **vectơ nhãn**: phần tử thứ \(i\) là câu trả lời cần dự đoán cho mẫu thứ \(i\).
-- Nếu có \(n\) mẫu và \(d\) đặc trưng số, \(X\) thường có kích thước \(n\times d\), còn \(y\) chứa \(n\) nhãn. Ký hiệu này mô tả trường hợp dữ liệu dạng bảng; dữ liệu ảnh, chuỗi hay đồ thị có thể có cấu trúc phức tạp hơn.
+- \(X\) is the **feature matrix**: each row corresponds to a sample, and each column corresponds to a feature.
+- \(y\) is the **label vector**: the \(i\)-th element is the answer to predict for the \(i\)-th sample.
+- With \(n\) samples and \(d\) numeric features, \(X\) typically has shape \(n\times d\), while \(y\) holds \(n\) labels. This notation describes tabular data; images, sequences, or graphs may have more complex structures.
 
-**Điểm cần nhớ:** dữ liệu không đồng nghĩa với đặc trưng. Một bức ảnh gốc là dữ liệu; các giá trị điểm ảnh, cạnh, hình dạng hoặc vectơ biểu diễn ảnh là những dạng đặc trưng mà mô hình có thể sử dụng.
+**Key point:** data is not synonymous with features. A raw photograph is data; pixel values, edges, shapes, or image embedding vectors are forms of features a model can use.
 
-### Dữ liệu có thể xuất hiện ở nhiều dạng
+### Data Can Appear in Many Forms
 
-| Dạng dữ liệu | Ví dụ một mẫu | Cách biểu diễn cho mô hình |
+| Data Form | Example of One Sample | Representation for a Model |
 |---|---|---|
-| Dạng bảng | Một giao dịch ngân hàng | Số tiền, giờ giao dịch, loại giao dịch |
-| Văn bản | Một tin nhắn | Từ khóa, tần suất từ, vectơ embedding |
-| Hình ảnh | Một ảnh sản phẩm | Giá trị pixel hoặc embedding hình ảnh |
-| Âm thanh | Một đoạn lời nói | Dãy mẫu sóng, phổ tần hoặc embedding |
-| Chuỗi thời gian | Lượng điện theo giờ | Những giá trị gần đây, mùa vụ, xu hướng |
-| Đồ thị | Quan hệ giữa các tài khoản | Đỉnh, cạnh và đặc trưng của đỉnh/cạnh |
+| Tabular | A bank transaction | Amount, transaction hour, transaction type |
+| Text | A message | Keywords, word frequencies, embedding vectors |
+| Image | A product photo | Pixel values or image embeddings |
+| Audio | A speech clip | Waveform sample sequence, spectrogram, or embeddings |
+| Time series | Hourly electricity usage | Recent values, seasonality, trends |
+| Graph | Relationships between accounts | Nodes, edges, and node/edge attributes |
 
-Máy tính cần biểu diễn cụ thể để tính toán, nhưng **dạng biểu diễn nào phù hợp** còn phụ thuộc vào bài toán, mô hình và tài nguyên xử lý. Không có một tập đặc trưng tối ưu cho mọi trường hợp.
+Computers need concrete representations to compute, yet **which representation is suitable** depends on the problem, model, and compute resources. There is no single optimal feature set for all situations.
 
-## 3. Đặc trưng: thông tin được đưa vào mô hình
+## 3. Features: Information Fed into the Model
 
-**Đặc trưng (feature)** là một đại lượng hoặc biểu diễn của đầu vào mà mô hình dùng để đưa ra dự đoán. Với tin nhắn T2 ở trên, vectơ đặc trưng là:
+A **feature** is a quantity or representation of an input that a model uses to make predictions. For message T2 above, the feature vector is:
 
 \[
 x=(x_1,x_2)=(1,1).
 \]
 
-**Thiết kế đặc trưng (feature engineering)** là quá trình chọn, tạo và biến đổi các tín hiệu từ dữ liệu thô thành dạng hữu ích. Ví dụ:
+**Feature engineering** is the process of selecting, creating, and transforming signals from raw data into useful forms. Examples:
 
-- **Số:** tuổi của một thiết bị, số lần đăng nhập lỗi, diện tích căn nhà.
-- **Nhị phân:** tin nhắn có chứa liên kết hay không.
-- **Phân loại:** loại thiết bị là điện thoại, máy tính bảng hay máy tính.
-- **Văn bản:** chuyển chuỗi ký tự thành các chỉ số từ, tần suất từ hoặc vectơ embedding.
-- **Ngày giờ:** chuyển dấu thời gian thành giờ trong ngày, ngày trong tuần hoặc khoảng thời gian đã trôi qua.
+- **Numeric:** device age, failed login count, house area.
+- **Binary:** whether a message contains a link.
+- **Categorical:** device type such as phone, tablet, or desktop.
+- **Text:** converting character strings into word indices, word frequencies, or embedding vectors.
+- **Date/time:** converting timestamps into hour of day, day of week, or elapsed duration.
 
-Với đặc trưng phân loại, không nên gán mã số tùy tiện như “Android = 1, iOS = 2, khác = 3” rồi mặc nhiên coi khoảng cách giữa các mã có ý nghĩa. Có thể dùng **one-hot encoding** hoặc một dạng biểu diễn phù hợp hơn. Với dữ liệu số có thang đo chênh lệch lớn, có thể cần **chuẩn hóa** hoặc **đưa về cùng thang đo**.
+For categorical features, one should not assign arbitrary numeric codes like "Android = 1, iOS = 2, other = 3" and assume distances between codes are meaningful. **One-hot encoding** or another suitable representation can be used. For numeric data spanning vastly different scales, **standardization** or **rescaling** may be needed.
 
-Ở mạng nơ-ron, một số đặc trưng được **mô hình tự học** từ dữ liệu thô; người phát triển không nhất thiết phải tự định nghĩa mọi đặc trưng. Tuy vậy, vẫn phải xác định chính xác **đầu vào nào có sẵn** lúc hệ thống vận hành.
+In neural networks, some features are **learned by the model itself** from raw data; developers do not have to hand-craft every feature. Even so, one must determine precisely **which inputs are available** when the system operates.
 
-### Ba câu hỏi trước khi chọn đặc trưng
+### Three Questions Before Choosing Features
 
-1. **Có liên quan đến mục tiêu không?** Số lần đăng nhập thất bại có thể hữu ích để phát hiện đăng nhập bất thường; màu nền trang đăng nhập có thể không hữu ích.
-2. **Có biết tại thời điểm dự đoán không?** Nếu dự đoán giao hàng trễ trước khi xe khởi hành, “thời điểm giao hàng thực tế” không thể là đặc trưng đầu vào.
-3. **Có đáng tin cậy và nhất quán không?** Cùng một cột “giá” phải thống nhất đơn vị; dữ liệu thiếu phải được xử lý nhất quán.
+1. **Is it relevant to the objective?** Failed login counts may help detect anomalous logins; login page background color likely does not.
+2. **Is it known at prediction time?** If predicting late delivery before a truck departs, "actual delivery timestamp" cannot be an input feature.
+3. **Is it reliable and consistent?** A "price" column must use consistent units; missing values must be handled consistently.
 
-Đặc trưng có tương quan với nhãn **không có nghĩa** nó là nguyên nhân tạo ra nhãn. Một mô hình lọc rác có thể học nhầm dấu hiệu ngẫu nhiên trong dữ liệu huấn luyện và dự đoán sai khi bối cảnh thay đổi.
+A feature correlating with a label **does not mean** it causes the label. A spam filter might mistakenly learn spurious signals in training data and predict poorly when context shifts.
 
-## 4. Nhãn: câu trả lời hoặc mục tiêu cần học
+## 4. Labels: The Answers or Targets to Learn
 
-**Nhãn (label/target)** là giá trị mục tiêu mà mô hình được yêu cầu dự đoán trong bài toán **học có giám sát (supervised learning)**.
+A **label (or target)** is the target value a model is asked to predict in a **supervised learning** problem.
 
-| Bài toán | Đặc trưng đầu vào \(x\) | Nhãn hoặc mục tiêu \(y\) | Loại bài toán |
+| Problem | Input Features \(x\) | Label or Target \(y\) | Problem Type |
 |---|---|---|---|
-| Lọc thư rác | Nội dung, liên kết, người gửi | Rác / bình thường | Phân loại nhị phân |
-| Nhận diện loại tài liệu | Nội dung văn bản | Hợp đồng / hóa đơn / hồ sơ... | Phân loại nhiều lớp |
-| Ước tính giá nhà | Diện tích, vị trí, tình trạng | Giá bán thực tế | Hồi quy |
-| Dự đoán thời gian giao hàng | Khoảng cách, giờ xuất phát, thời tiết dự báo | Số phút giao hàng thực tế | Hồi quy |
+| Spam filtering | Content, links, sender | Spam / normal | Binary classification |
+| Document type recognition | Text content | Contract / invoice / dossier... | Multi-class classification |
+| House price estimation | Area, location, condition | Actual sale price | Regression |
+| Delivery time prediction | Distance, departure time, weather forecast | Actual delivery minutes | Regression |
 
-**Phân loại (classification)** dự đoán một lớp trong tập lớp định trước; **hồi quy (regression)** dự đoán một giá trị số. Nhãn của bài toán phân loại có thể được lưu dưới dạng số, nhưng số đó thường chỉ là **mã của lớp**, không phải đại lượng liên tục.
+**Classification** predicts one class from a predefined set; **regression** predicts a numeric value. Classification labels may be stored as numbers, but those numbers are typically **class codes**, not continuous quantities.
 
-Nhãn không tự nhiên luôn chính xác. Một thư có thể bị gắn nhầm là rác, hai người đánh giá có thể bất đồng, hoặc giá bán ghi trong dữ liệu có thể không phản ánh điều kiện của thời điểm dự đoán. Vì vậy cần xác định:
+Labels are not automatically accurate. A message can be mislabeled as spam, two reviewers can disagree, or recorded sale prices may not reflect conditions at prediction time. Therefore we must specify:
 
-- **Nguồn nhãn:** người đánh giá, kết quả đo lường, phản hồi người dùng, hệ thống nghiệp vụ...
-- **Tiêu chí gắn nhãn:** thế nào là “rác”, “gian lận”, “giao hàng trễ”?
-- **Thời điểm nhãn xuất hiện:** ví dụ thời gian giao hàng chỉ có sau khi giao hàng xong.
-- **Chất lượng nhãn:** tỷ lệ nhãn thiếu, sai, mâu thuẫn hoặc chưa được xác minh.
+- **Label source:** human annotators, measured outcomes, user feedback, business systems, etc.
+- **Labeling criteria:** what constitutes "spam," "fraud," or "late delivery"?
+- **When the label appears:** e.g., delivery duration only exists after delivery finishes.
+- **Label quality:** rate of missing, erroneous, contradictory, or unverified labels.
 
-### Có phải bài toán AI nào cũng cần nhãn?
+### Does Every AI Problem Need Labels?
 
-Không. Với **học không giám sát (unsupervised learning)**, dữ liệu đầu vào không đi kèm nhãn mục tiêu như trên; thuật toán có thể tìm các nhóm hoặc cấu trúc tiềm ẩn. Với **tự giám sát (self-supervised learning)**, mục tiêu học có thể được tạo ngay từ dữ liệu, chẳng hạn dự đoán phần tiếp theo của một chuỗi văn bản. Vì thế, khi phân tích bài toán, phải hỏi: **mô hình được dạy bằng tín hiệu mục tiêu nào?**
+No. In **unsupervised learning**, input data has no target labels as above; algorithms can discover groups or latent structure. In **self-supervised learning**, learning targets can be generated directly from the data, such as predicting the next portion of a text sequence. When analyzing a problem, ask: **what target signal is the model taught with?**
 
-## 5. Mô hình: hàm biến đầu vào thành dự đoán
+## 5. Models: Functions Mapping Inputs to Predictions
 
-**Mô hình (model)** là biểu diễn toán học hoặc tính toán của mối liên hệ giữa đầu vào và đầu ra. Viết khái quát:
+A **model** is a mathematical or computational representation of the relationship between inputs and outputs. Written generally:
 
 \[
 \hat y=f_{\theta}(x).
 \]
 
-Trong đó:
+Where:
 
-- \(x\): đặc trưng của mẫu mới.
-- \(f\): cấu trúc phép tính mà mô hình thực hiện.
-- \(\theta\) (theta): các **tham số** của mô hình.
-- \(\hat y\) (đọc là “y mũ”): giá trị **dự đoán**, có thể khác nhãn thực \(y\).
+- \(x\): features of a new sample.
+- \(f\): structure of operations the model performs.
+- \(\theta\) (theta): the **parameters** of the model.
+- \(\hat y\) (read "y-hat"): the **predicted** value, which may differ from the true label \(y\).
 
-Ví dụ rất đơn giản là mô hình hồi quy tuyến tính:
+A very simple example is linear regression:
 
 \[
 \hat y = wx+b.
 \]
 
-Với bài toán ước tính giá nhà từ diện tích, \(x\) là diện tích, \(w\) là hệ số gắn với diện tích và \(b\) là độ lệch. Đây là mô hình chỉ có hai tham số. Những mô hình phức tạp, như mạng nơ-ron, có thể chứa rất nhiều trọng số và độ lệch, nhưng ý tưởng chung vẫn là **dùng tham số đã học để tính đầu ra**.
+For estimating house price from area, \(x\) is area, \(w\) is the coefficient on area, and \(b\) is the bias/offset. This model has only two parameters. Complex models, like neural networks, may contain vast numbers of weights and biases, yet the general idea remains **using learned parameters to compute outputs**.
 
-### Ví dụ mô hình phân loại tin nhắn
+### Example: A Message Classification Model
 
-Giả sử mô hình tính một **điểm số** từ hai đặc trưng trong bảng:
+Suppose a model computes a **score** from the two features in our table:
 
 \[
 z=b+w_1x_1+w_2x_2.
 \]
 
-Để biến điểm số thành một giá trị trong khoảng từ 0 đến 1, mô hình hồi quy logistic dùng hàm:
+To turn the score into a value between 0 and 1, logistic regression applies:
 
 \[
 p=\sigma(z)=\frac{1}{1+e^{-z}}.
 \]
 
-Với một bộ tham số **giả định đã học** là \(b=-1{,}5\), \(w_1=0{,}8\), \(w_2=1{,}8\), tin nhắn có liên kết và cụm “miễn phí” cho:
+With an **assumed learned parameter set** \(b=-1.5\), \(w_1=0.8\), \(w_2=1.8\), a message with both a link and the phrase "free" yields:
 
 \[
-z=-1{,}5+0{,}8(1)+1{,}8(1)=1{,}1,
+z=-1.5+0.8(1)+1.8(1)=1.1,
 \qquad
-p\approx0{,}75.
+p\approx0.75.
 \]
 
-Nếu quy tắc quyết định dùng ngưỡng \(0{,}5\), mô hình dự đoán lớp **rác**. Giá trị \(p\) được dùng như xác suất ước lượng trong mô hình logistic, nhưng không nên mặc định mọi xác suất dự đoán đều đã được **hiệu chuẩn** tốt trên dữ liệu thực tế. Đây chỉ là ví dụ tính toán; bốn tin nhắn minh họa không đủ để khẳng định mô hình dùng được trong thực tế.
+If the decision rule uses threshold \(0.5\), the model predicts class **spam**. The value \(p\) serves as an estimated probability in a logistic model, though one should not assume every predicted probability is well **calibrated** on real data. This is purely a calculation example; four illustrative messages are nowhere near enough to claim a production-ready model.
 
-Trong ứng dụng khác, cùng một giá trị đầu ra có thể được dùng để **xếp hạng** hoặc chuyển thành hành động theo ngưỡng khác. Cấu trúc mô hình, tham số và quy tắc ra quyết định là những thành phần cần phân biệt.
+In another application, the same output value could be used for **ranking** or trigger actions at a different threshold. Model structure, parameters, and decision rules are distinct components to separate.
 
-## 6. Tham số được học như thế nào?
+## 6. How Are Parameters Learned?
 
-**Tham số mô hình (parameters)** là các giá trị mà quá trình huấn luyện điều chỉnh dựa trên dữ liệu. Ở hai ví dụ trên, chúng là \(w,b\) hoặc \(w_1,w_2,b\). Với mạng nơ-ron, chúng thường là các **trọng số (weights)** và **độ lệch (biases)**.
+**Model parameters** are values adjusted by the training procedure based on data. In the two examples above, they are \(w,b\) or \(w_1,w_2,b\). In neural networks, they are typically **weights** and **biases**.
 
-Để học tham số, ta cần một thước đo sai lệch giữa kết quả dự đoán \(\hat y\) và nhãn thực \(y\), gọi là **hàm mất mát (loss function)**. Với hồi quy, một lựa chọn phổ biến là **sai số bình phương trung bình**:
+To learn parameters, we need a measure of discrepancy between predicted \(\hat y\) and true label \(y\), called a **loss function**. For regression, a common choice is **mean squared error**:
 
 \[
 L(w,b)=\frac{1}{n}\sum_{i=1}^{n}\big(wx_i+b-y_i\big)^2.
 \]
 
-Thuật toán tối ưu tìm các tham số khiến mất mát nhỏ hơn trên tập huấn luyện. Ví dụ, **gradient descent** cập nhật tham số theo chiều ngược với đạo hàm của mất mát:
+An optimization algorithm searches for parameters that make the loss smaller on the training set. For instance, **gradient descent** updates parameters opposite the gradient of the loss:
 
 \[
-\theta_{\text{mới}}=\theta_{\text{cũ}}-\eta\nabla_{\theta}L.
+\theta_{\text{new}}=\theta_{\text{old}}-\eta\nabla_{\theta}L.
 \]
 
-Ở đây \(\eta\) là **tốc độ học (learning rate)**. Nó do người thiết kế quy trình huấn luyện đặt hoặc điều chỉnh; nó **không** phải tham số dự đoán của mô hình hồi quy tuyến tính.
+Here \(\eta\) is the **learning rate**. It is set or tuned by the designer of the training procedure; it is **not** a predictive parameter of the linear regression model.
 
-### Ví dụ chạy được bằng Python thuần: học giá nhà từ diện tích
+### Runnable Pure-Python Example: Learning House Price from Area
 
-Giả sử có dữ liệu tổng hợp sau, trong đó giá được đo bằng **tỷ đồng**, diện tích bằng **m²**. Những giá trị được tạo để minh họa một quan hệ tuyến tính lý tưởng; giá nhà thực tế còn phụ thuộc nhiều yếu tố khác.
+Suppose we have the following synthetic data, with price measured in **billion VND** and area in **m²**. These values were created to illustrate an ideal linear relationship; real house prices depend on many other factors.
 
-| Diện tích (m²) | Giá thực \(y\) (tỷ đồng) |
+| Area (m²) | Actual Price \(y\) (billion VND) |
 |---:|---:|
-| 40 | 1,7 |
-| 50 | 2,0 |
-| 60 | 2,3 |
-| 70 | 2,6 |
-| 80 | 2,9 |
+| 40 | 1.7 |
+| 50 | 2.0 |
+| 60 | 2.3 |
+| 70 | 2.6 |
+| 80 | 2.9 |
 
-Ta chuẩn hóa đơn giản diện tích bằng cách chia cho 100, tức là \(x=\text{diện tích}/100\). Khi đó mô hình là \(\hat y=wx+b\). Đoạn mã sau dùng gradient descent để học **chính hai tham số \(w,b\)**, không cần thư viện học máy:
+We simply scale area by dividing by 100, i.e. \(x=\text{area}/100\). Then the model is \(\hat y=wx+b\). The code below uses gradient descent to learn **exactly those two parameters \(w,b\)**, with no machine learning library:
 
 ~~~python
-# Dữ liệu tổng hợp: (diện tích m2, giá tỷ đồng)
+# Synthetic data: (area m2, price billion VND)
 du_lieu = [
     (40, 1.7),
     (50, 2.0),
@@ -234,10 +234,10 @@ du_lieu = [
 x_train = [dien_tich / 100 for dien_tich, _ in du_lieu]
 y_train = [gia for _, gia in du_lieu]
 
-# Tham số ban đầu của mô hình
+# Initial model parameters
 w, b = 0.0, 0.0
 
-# Siêu tham số của quá trình học
+# Hyperparameters of the learning process
 toc_do_hoc = 0.1
 so_vong_lap = 12000
 n = len(x_train)
@@ -256,146 +256,146 @@ for _ in range(so_vong_lap):
     b -= toc_do_hoc * dao_ham_b
 
 dien_tich_moi = 75
-x_moi = dien_tich_moi / 100  # Cùng phép biến đổi lúc huấn luyện
+x_moi = dien_tich_moi / 100  # Same transformation as during training
 gia_du_doan = w * x_moi + b
 
-print(f"Tham số học được: w={w:.3f}, b={b:.3f}")
-print(f"Giá ước tính: {gia_du_doan:.3f} tỷ đồng")
+print(f"Learned parameters: w={w:.3f}, b={b:.3f}")
+print(f"Estimated price: {gia_du_doan:.3f} billion VND")
 ~~~
 
-Với dữ liệu tổng hợp này, tham số tiến gần \(w=3\) và \(b=0{,}5\), nên căn nhà 75 m² được ước tính khoảng \(3\times0{,}75+0{,}5=2{,}75\) tỷ đồng. Hãy chú ý:
+With this synthetic dataset, the parameters approach \(w=3\) and \(b=0.5\), so a 75 m² house is estimated at roughly \(3\times0.75+0.5=2.75\) billion VND. Notice:
 
-1. **Diện tích và giá** trong dữ liệu huấn luyện lần lượt đóng vai trò **đặc trưng \(x\)** và **nhãn \(y\)**.
-2. **Dạng hàm** \(\hat y=wx+b\) được chọn trước; **\(w,b\)** ban đầu chưa biết và được điều chỉnh qua các vòng lặp.
-3. **Tốc độ học** và **số vòng lặp** là lựa chọn của người triển khai, không phải hai tham số được mô hình dùng như đặc trưng của căn nhà.
-4. Khi có căn nhà mới, ta **không biết trước giá thực**. Chỉ diện tích sau biến đổi và tham số đã học được sử dụng để dự đoán.
+1. **Area and price** in the training data play the roles of **feature \(x\)** and **label \(y\)**, respectively.
+2. **Function form** \(\hat y=wx+b\) is chosen upfront; **\(w,b\)** are initially unknown and adjusted across iterations.
+3. **Learning rate** (`toc_do_hoc`) and **iteration count** (`so_vong_lap`) are choices of the implementer, not two parameters used by the model as house features.
+4. For a new house, we **do not know the true price beforehand**. Only the transformed area and learned parameters are used to predict.
 
-Ví dụ cố ý học trên toàn bộ dữ liệu tổng hợp để nhìn rõ cơ chế cập nhật. Trong hệ thống thực, **không được coi sai số trên chính tập đã huấn luyện là bằng chứng đủ về chất lượng dự đoán**.
+The example intentionally trains on the entire synthetic dataset to make the update mechanism clear. In real systems, **error on the training set itself must never be treated as sufficient evidence of prediction quality**.
 
-## 7. Phân biệt tham số, siêu tham số và dữ liệu
+## 7. Distinguishing Parameters, Hyperparameters, and Data
 
-Các tên gọi gần nhau nhưng trả lời những câu hỏi khác nhau:
+Related terms answer different questions:
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ | Được xác định bằng cách nào? |
+| Component | Question It Answers | Example | How Is It Determined? |
 |---|---|---|---|
-| Dữ liệu đầu vào | Ta quan sát điều gì? | Diện tích 75 m² | Thu thập từ trường hợp cụ thể |
-| Đặc trưng | Mô hình nhận biểu diễn nào? | Diện tích / 100 = 0,75 | Thiết kế hoặc được học thông qua kiến trúc |
-| Nhãn | Đáp án mục tiêu là gì? | Giá bán thực tế 2,8 tỷ | Đo lường hoặc gắn nhãn |
-| Mô hình | Quan hệ tính toán có dạng gì? | \(\hat y=wx+b\) | Lựa chọn cấu trúc/kiến trúc |
-| Tham số | Quan hệ đó dùng hệ số nào? | \(w\approx3,\ b\approx0{,}5\) | Thuật toán huấn luyện học từ dữ liệu |
-| Siêu tham số | Huấn luyện/ra quyết định được cấu hình ra sao? | Tốc độ học, số vòng lặp, độ sâu cây, ngưỡng phân loại | Người thiết kế chọn hoặc điều chỉnh qua tập validation |
-| Dự đoán | Mô hình trả lời gì cho mẫu mới? | Giá ước tính 2,75 tỷ | Tính từ đầu vào và tham số đã học |
+| Input data | What do we observe? | Area 75 m² | Collected from a concrete case |
+| Feature | What representation does the model receive? | Area / 100 = 0.75 | Engineered or learned through architecture |
+| Label | What is the target answer? | Actual sale price 2.8 billion | Measured or annotated |
+| Model | What form does the computational relation have? | \(\hat y=wx+b\) | Choice of structure / architecture |
+| Parameter | What coefficients does that relation use? | \(w\approx3,\ b\approx0.5\) | Learned from data by training algorithm |
+| Hyperparameter | How are training/decisions configured? | Learning rate, iteration count, tree depth, classification threshold | Chosen by designer or tuned via validation set |
+| Prediction | What does the model answer for a new sample? | Estimated price 2.75 billion | Computed from input and learned parameters |
 
-Một cách tự kiểm tra: **nếu thay đổi bộ dữ liệu huấn luyện, giá trị nào có thể được học lại?** Đó thường là tham số. **Nếu phải chọn trước cách học hoặc mức độ phức tạp của mô hình**, ta thường đang chọn siêu tham số. Trong một số phương pháp tự động, siêu tham số cũng được tìm bằng thuật toán, nhưng vai trò của chúng vẫn khác với tham số dùng trực tiếp trong phép dự đoán.
+A quick self-check: **if you change the training dataset, which values can be re-learned?** Those are typically parameters. **If you must choose beforehand how learning proceeds or how complex the model can be**, you are typically choosing hyperparameters. In some automated methods, hyperparameters are also searched algorithmically, yet their role remains distinct from parameters used directly in prediction.
 
-## 8. Quy trình làm việc với dữ liệu trong một hệ thống học máy
+## 8. Data Workflow in a Machine Learning System
 
-Một mô hình học tốt trên dữ liệu đã thấy chưa chắc dự đoán tốt với dữ liệu mới. Vì vậy, quy trình thường có các bước:
+A model that fits seen data well may still predict poorly on new data. Therefore, the workflow usually includes:
 
-1. **Xác định bài toán và thời điểm dự đoán.** Ví dụ: dự đoán thư rác ngay khi thư đến, trước khi người nhận mở thư.
-2. **Thu thập và xác định nhãn.** Đảm bảo dữ liệu đại diện cho tình huống vận hành và nhãn có quy tắc rõ ràng.
-3. **Chia dữ liệu để đánh giá.** Tập **train** dùng học tham số; **validation** dùng chọn mô hình và siêu tham số; **test** dành để đánh giá cuối cùng trên dữ liệu chưa sử dụng cho các quyết định huấn luyện/chọn lựa.
-4. **Học các phép tiền xử lý từ train**, chẳng hạn thống kê để điền dữ liệu thiếu, giá trị trung bình/độ lệch chuẩn để chuẩn hóa, hay từ điển mã hóa. Sau đó dùng **chính các phép biến đổi đã học từ train** để xử lý validation, test và đầu vào mới.
-5. **Huấn luyện và chọn cấu hình** theo mục tiêu, kiểm tra lỗi trên validation.
-6. **Đánh giá trên test**, phân tích những nhóm trường hợp dự đoán sai và điều kiện áp dụng.
-7. **Triển khai suy luận**, theo dõi chất lượng khi dữ liệu thực tế thay đổi và cập nhật khi cần.
+1. **Define the problem and prediction time.** E.g., predict spam right when an email arrives, before the recipient opens it.
+2. **Collect and define labels.** Ensure data represents operational conditions and labels follow clear rules.
+3. **Split data for evaluation.** **Train** learns parameters; **validation** selects models and hyperparameters; **test** provides final evaluation on data never used for training or selection decisions.
+4. **Learn preprocessing transforms from train**, such as statistics to impute missing values, means/standard deviations for scaling, or encoding vocabularies. Then apply **the exact transforms learned from train** to validation, test, and new inputs.
+5. **Train and choose configurations** according to the goal, monitoring validation error.
+6. **Evaluate on test**, analyzing error groups and conditions of applicability.
+7. **Deploy inference**, monitoring quality as real-world data shifts and updating when necessary.
 
-Tỉ lệ chia không cố định cho mọi bài toán. Cách chia phải tôn trọng cấu trúc dữ liệu: các bản ghi gần như trùng lặp của cùng một người hoặc cùng một tài liệu cần được xử lý để tránh lộ thông tin giữa các tập; bài toán dự báo theo thời gian thường cần **đánh giá theo thứ tự thời gian**, thay vì trộn ngẫu nhiên dữ liệu quá khứ và tương lai.
+Split ratios are not fixed for all problems. Splits must respect data structure: near-duplicate records from the same person or document must be handled to prevent information leaking across sets; time-series forecasting tasks usually require **chronological evaluation** instead of randomly shuffling past and future data.
 
-### Đánh giá khác nhau theo mục tiêu
+### Evaluation Varies by Objective
 
-Với hồi quy, có thể đo **MAE** (sai số tuyệt đối trung bình) hoặc **RMSE** (căn sai số bình phương trung bình), có cùng đơn vị với đại lượng dự đoán. Với phân loại, một số khái niệm là:
+For regression, we can measure **MAE** (mean absolute error) or **RMSE** (root mean squared error), in the same units as the predicted quantity. For classification, key concepts are:
 
-- **TP (true positive):** tin nhắn rác được dự đoán là rác.
-- **FP (false positive):** tin nhắn bình thường bị dự đoán nhầm là rác.
-- **FN (false negative):** tin nhắn rác bị bỏ sót.
-- **TN (true negative):** tin nhắn bình thường được dự đoán đúng.
+- **TP (true positive):** spam message predicted as spam.
+- **FP (false positive):** normal message mistakenly predicted as spam.
+- **FN (false negative):** spam message missed.
+- **TN (true negative):** normal message correctly predicted.
 
-Các thước đo thường gặp:
+Common metrics:
 
 \[
 \text{Precision}=\frac{TP}{TP+FP},\qquad
 \text{Recall}=\frac{TP}{TP+FN}.
 \]
 
-**Precision** trả lời: trong các tin bị đánh dấu là rác, có bao nhiêu tin thật sự rác? **Recall** trả lời: trong các tin rác thực tế, mô hình phát hiện được bao nhiêu? Chúng có thể tạo ra sự đánh đổi khi thay đổi ngưỡng phân loại.
+**Precision** answers: among messages flagged as spam, how many are actually spam? **Recall** answers: among actual spam messages, how many did the model detect? They can create a trade-off as the classification threshold changes.
 
-Ví dụ, nếu có \(TP=18\), \(FP=2\), \(FN=7\), \(TN=73\), thì precision là \(18/(18+2)=90\%\), recall là \(18/(18+7)=72\%\), accuracy là \((18+73)/100=91\%\). Không có một chỉ số nào đủ cho mọi yêu cầu sản phẩm. Nếu 99% tin nhắn là bình thường, mô hình luôn đoán “bình thường” vẫn đạt 99% accuracy nhưng **không phát hiện được tin rác nào**.
+For instance, with \(TP=18\), \(FP=2\), \(FN=7\), \(TN=73\), precision is \(18/(18+2)=90\%\), recall is \(18/(18+7)=72\%\), and accuracy is \((18+73)/100=91\%\). No single metric suffices for all product needs. If 99% of messages are normal, a model that always predicts "normal" still achieves 99% accuracy while **detecting zero spam messages**.
 
-## 9. Các lỗi dễ gặp khi biến dữ liệu thành mô hình
+## 9. Common Mistakes When Turning Data into Models
 
-### 9.1. Rò rỉ dữ liệu (data leakage)
+### 9.1. Data Leakage
 
-Rò rỉ xảy ra khi thông tin không được phép có ở thời điểm dự đoán, hoặc thông tin từ validation/test, lọt vào quá trình tạo đặc trưng, học hoặc lựa chọn mô hình. Ví dụ:
+Leakage occurs when information disallowed at prediction time, or information from validation/test, enters feature creation, training, or model selection. Examples:
 
-- Dùng **kết quả khiếu nại sau giao hàng** để dự đoán một đơn sẽ giao trễ **trước lúc giao**.
-- Tính trung bình, độ lệch chuẩn để chuẩn hóa bằng **toàn bộ dữ liệu gồm cả test**, thay vì chỉ từ train.
-- Đưa cùng một văn bản hoặc các bản sao gần giống của nó vào cả train và test, khiến kết quả đánh giá quá lạc quan.
+- Using **post-delivery complaint outcomes** to predict whether an order will arrive late **before shipping**.
+- Computing mean and standard deviation for normalization using **the entire dataset including test**, rather than train only.
+- Putting the same text or near-duplicate copies in both train and test, yielding overly optimistic scores.
 
-Khi đó mô hình có thể đạt điểm kiểm tra cao nhưng thất bại trong hệ thống thật. Quy tắc thực hành là: **mọi dữ liệu và phép biến đổi dùng ở lúc dự đoán phải khả dụng đúng vào lúc dự đoán**, và việc chọn mô hình không được nhìn trộm tập test.
+When that happens, a model may achieve high test scores yet fail in production. Practical rule: **all data and transforms used at prediction time must actually be available at prediction time**, and model selection must never peek at the test set.
 
-### 9.2. Nhãn nhiễu, dữ liệu thiếu hoặc không đại diện
+### 9.2. Noisy Labels, Missing Data, or Unrepresentative Samples
 
-Nếu thư rác bị gắn nhãn sai hoặc tập huấn luyện chỉ chứa một loại ngôn ngữ, mô hình khó học được hành vi mong muốn trên các loại thư khác. Với dữ liệu thiếu, cần quyết định khi nào được điền giá trị, khi nào phải báo thiếu thông tin và có nên thêm đặc trưng đánh dấu việc thiếu dữ liệu hay không.
+If spam emails are mislabeled or the training set only contains one language, the model struggles to learn desired behavior on other types of messages. For missing data, one must decide when to impute values, when to report missingness, and whether to add a missingness-indicator feature.
 
-Nếu dữ liệu có nhóm khách hàng, thiết bị, vùng miền hoặc thời kỳ khác nhau, cần đánh giá hiệu năng **theo những nhóm phù hợp** để phát hiện sai lệch. Việc thu thập dữ liệu cũng phải tôn trọng quyền riêng tư và phạm vi sử dụng dữ liệu được phép.
+If data spans different customer groups, devices, regions, or time periods, performance should be evaluated **across relevant subgroups** to uncover bias. Data collection must also respect privacy and authorized scope of use.
 
-### 9.3. Học thuộc thay vì khái quát hóa
+### 9.3. Memorizing Instead of Generalizing
 
-**Overfitting (quá khớp)** xảy ra khi mô hình phù hợp quá mức với tập huấn luyện, kể cả nhiễu hay các mẫu ngẫu nhiên, nên dự đoán kém trên mẫu mới. Ngược lại, **underfitting (chưa khớp)** xảy ra khi mô hình quá đơn giản hoặc chưa học đủ để nắm được quy luật cần thiết. Chỉ nhìn loss trên tập train không đủ để phân biệt chất lượng thực tế; phải so sánh trên dữ liệu chưa dùng huấn luyện.
+**Overfitting** occurs when a model fits the training set too closely, including noise or random patterns, resulting in poor predictions on new samples. Conversely, **underfitting** occurs when a model is too simple or insufficiently trained to capture necessary regularities. Looking at training loss alone cannot distinguish real-world quality; comparison on held-out data is essential.
 
-### 9.4. Phân phối dữ liệu thay đổi (data drift)
+### 9.4. Data Distribution Changes (Data Drift)
 
-Từ ngữ trong thư rác, hành vi giao dịch hoặc điều kiện thị trường có thể thay đổi theo thời gian. Một mô hình từng tốt có thể dần kém hiệu quả. Cần giám sát đầu vào, chất lượng dự đoán, tỷ lệ lỗi và cơ chế cập nhật theo dữ liệu mới khi phù hợp.
+Vocabulary in spam, transaction habits, or market conditions can evolve over time. A once-good model can gradually degrade. Inputs, prediction quality, error rates, and update mechanisms on new data should be monitored as appropriate.
 
-## 10. Liên hệ với AI tạo sinh và mô hình ngôn ngữ
+## 10. Connection to Generative AI and Language Models
 
-Không nên hiểu “nhãn” chỉ là nhãn do con người gắn thủ công. Khi huấn luyện một mô hình ngôn ngữ theo mục tiêu **dự đoán token tiếp theo**, một chuỗi văn bản có thể tạo ra rất nhiều cặp **đầu vào – mục tiêu**. Chẳng hạn, từ chuỗi “Hôm nay trời đẹp”, phần đầu “Hôm nay trời” là ngữ cảnh và “đẹp” có thể là mục tiêu ở một bước dự đoán (trong hệ thống thực, token không nhất thiết trùng với từng từ).
+"Labels" should not be understood solely as manual human annotations. When training a language model on the **next-token prediction** objective, a single text sequence can generate many **input–target** pairs. For example, from "Today the weather is nice," the prefix "Today the weather is" serves as context and "nice" can serve as the target at one prediction step (in real systems, tokens do not necessarily align one-to-one with whole words).
 
-Mô hình ngôn ngữ dùng cách biểu diễn token và các **tham số được học** để tính phân phối cho token tiếp theo. Quá trình sinh văn bản lặp lại việc chọn token dựa trên phân phối đó. Những hệ thống AI tạo sinh còn có thể trải qua các giai đoạn huấn luyện khác với các tín hiệu mục tiêu khác nhau.
+A language model uses token representations and **learned parameters** to compute a distribution over the next token. Text generation repeats token selection based on that distribution. Generative AI systems may also undergo additional training stages with different target signals.
 
-Như vậy, cùng bộ khái niệm **dữ liệu → biểu diễn đầu vào → mục tiêu học → mô hình → tham số → dự đoán** vẫn có ích, dù cấu trúc dữ liệu và mô hình phức tạp hơn nhiều so với hồi quy tuyến tính.
+Thus, the same conceptual chain—**data → input representation → learning target → model → parameters → prediction**—remains useful, even when data and model architectures are vastly more complex than linear regression.
 
-## 11. Tình huống luyện tập
+## 11. Practice Scenarios
 
-**Tình huống 1 — Dự đoán giao hàng trễ.** Bạn có thời gian dự kiến xuất phát, khoảng cách, thời tiết dự báo và thời điểm giao hàng thực tế. Hãy xác định đặc trưng và nhãn nếu dự đoán ngay trước khi xe khởi hành.
+**Scenario 1 — Predicting late delivery.** You have planned departure time, distance, weather forecast, and actual delivery timestamp. Identify features and label if predicting right before the vehicle departs.
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Suggested solution</summary>
 
-Đặc trưng có thể gồm giờ xuất phát, khoảng cách, thời tiết dự báo được biết ở thời điểm xuất phát. Nhãn có thể là “trễ/đúng hẹn” được xác định từ thời điểm giao hàng thực tế so với cam kết. Thời điểm giao hàng thực tế chỉ dùng để tạo nhãn sau sự kiện, không được đưa vào đặc trưng dự đoán trước chuyến đi.
+Features can include departure time, distance, and weather forecast known at departure time. The label can be "late/on-time" determined by comparing actual delivery timestamp against the commitment. Actual delivery timestamp is used only to create the label after the event and must not be included as a pre-trip prediction feature.
 
 </details>
 
-**Tình huống 2 — Nhóm khách hàng.** Có dữ liệu về tần suất mua hàng và tổng chi tiêu, nhưng chưa có nhóm nào được gắn nhãn. Bài toán “tìm các nhóm khách hàng có hành vi tương tự” có cần nhãn giám sát không?
+**Scenario 2 — Customer segments.** You have purchase frequency and total spend data, with no pre-labeled groups. Does the task "find customer groups with similar behavior" require supervised labels?
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Suggested solution</summary>
 
-Không nhất thiết. Đây là ví dụ của bài toán phân cụm trong học không giám sát: các giá trị hành vi là đầu vào, còn nhóm có thể do thuật toán phát hiện. Người phân tích cần đánh giá liệu các nhóm tìm được có ý nghĩa và hữu ích hay không.
+Not necessarily. This is an example of clustering in unsupervised learning: behavioral values serve as inputs, while groups can be discovered by the algorithm. Analysts must evaluate whether the resulting clusters are meaningful and useful.
 
 </details>
 
-**Tình huống 3 — Hai loại giá trị.** Khi huấn luyện mô hình \(\hat y=wx+b\), bạn chọn tốc độ học \(0{,}1\) và mô hình tìm được \(w=3\), \(b=0{,}5\). Giá trị nào là tham số, giá trị nào là siêu tham số?
+**Scenario 3 — Two kinds of values.** When training \(\hat y=wx+b\), you pick learning rate \(0.1\) and the model finds \(w=3\), \(b=0.5\). Which values are parameters, and which is a hyperparameter?
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Suggested solution</summary>
 
-\(w,b\) là tham số được học. Tốc độ học \(0{,}1\) là siêu tham số điều khiển bước cập nhật trong huấn luyện. Khi dự đoán, mô hình tuyến tính dùng \(w,b\), không dùng tốc độ học như một đặc trưng đầu vào.
+\(w,b\) are learned parameters. The learning rate \(0.1\) is a hyperparameter controlling the update step during training. At prediction time, the linear model uses \(w,b\) and does not take the learning rate as an input feature.
 
 </details>
 
-**Tình huống 4 — Đánh giá bất thường.** Một hệ thống báo accuracy 99% trên tập dữ liệu có 99% mẫu “bình thường”. Có thể kết luận mô hình phát hiện bất thường tốt không?
+**Scenario 4 — Evaluating anomalies.** A system reports 99% accuracy on a dataset where 99% of samples are "normal." Can we conclude the model detects anomalies well?
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Suggested solution</summary>
 
-Chưa thể. Mô hình đoán mọi mẫu là “bình thường” cũng đạt 99% accuracy mà recall của lớp bất thường bằng 0. Cần xem confusion matrix, precision, recall và tác động của từng loại lỗi.
+Not yet. A model predicting every sample as "normal" also gets 99% accuracy while achieving 0 recall on the anomaly class. We must inspect the confusion matrix, precision, recall, and the impact of each error type.
 
 </details>
 
-## 12. Tự kiểm tra trước khi xây dựng bài toán AI
+## 12. Self-Check Before Building an AI Problem
 
-Hãy thử điền đủ một câu mô tả: **“Tại thời điểm [khi nào], tôi dùng [những đặc trưng nào từ dữ liệu nào] để dự đoán [nhãn hoặc mục tiêu nào]; mô hình [dạng gì] học [tham số gì] từ [tập huấn luyện nào], và chất lượng được kiểm tra bằng [chỉ số nào trên dữ liệu nào].”**
+Try filling out this complete statement: **"At [what time], I use [which features from which data] to predict [which label or target]; a [what kind of] model learns [which parameters] from [which training set], and quality is verified using [which metric on which data]."**
 
-Nếu còn thiếu một phần, bài toán chưa được mô tả đủ rõ để đánh giá. Một ứng dụng AI đáng tin cậy không chỉ cần thuật toán chạy đúng; nó còn cần dữ liệu phù hợp, đặc trưng sẵn có, nhãn đáng tin, tham số được học đúng cách và kiểm chứng trên những mẫu chưa dùng để học.
+If any part is missing, the problem is not yet specified clearly enough to evaluate. A reliable AI application does not just need code that runs without crashing; it needs suitable data, available features, trustworthy labels, properly learned parameters, and verification on samples not used during learning.

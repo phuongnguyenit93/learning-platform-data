@@ -1,492 +1,492 @@
-# Product Owner và trách nhiệm tối đa hóa giá trị sản phẩm
+# Product Owner and the Responsibility for Maximizing Product Value
 
-## 1. Product Owner giải quyết vấn đề gì trong Scrum?
+## 1. What problem does the Product Owner solve in Scrum?
 
-Một Scrum Team có thể phát triển phần mềm nhanh, có nhiều phiên bản hoạt động ổn định và hoàn thành hàng chục user story nhưng sản phẩm vẫn không giải quyết được vấn đề quan trọng của người dùng. Nguyên nhân thường không nằm ở việc lập trình thiếu chăm chỉ mà ở câu hỏi **“Có nên làm những thứ đó ngay từ đầu không?”**.
+A Scrum Team can build software quickly, maintain many stable releases, and complete dozens of user stories, yet the product still fails to solve the user's critical problem. The cause usually does not lie in a lack of coding effort, but in the question **"Should those things have been built in the first place?"**.
 
-Ví dụ, một nền tảng học trực tuyến nhận được ba đề xuất cùng lúc:
+For example, an online learning platform receives three proposals at the same time:
 
-- Bộ phận kinh doanh muốn một hệ thống huy hiệu để thúc đẩy người học quay lại.
-- Nhóm hỗ trợ muốn hiển thị rõ trạng thái đăng ký vì học viên liên tục hỏi đã được ghi danh hay chưa.
-- Nhóm kỹ thuật đề nghị xử lý lỗi lưu tiến độ, vì học viên có thể mất vị trí học khi chuyển thiết bị.
+- The business department wants a badge system to motivate learners to return.
+- The support team wants enrollment status displayed clearly because learners repeatedly ask whether they are enrolled.
+- The engineering team proposes fixing a progress-saving bug, because learners can lose their place when switching devices.
 
-Nếu mọi đề xuất đều được chuyển thành “ưu tiên cao”, nhóm có thể phải bắt đầu cùng lúc nhiều việc, phát hành chậm và vẫn không biết lựa chọn nào tạo giá trị lớn nhất. Trong Scrum, **Product Owner (PO)** là người chịu trách nhiệm giải trình về **việc tối đa hóa giá trị của sản phẩm do công việc của Scrum Team tạo ra**. Cách thức đạt điều này có thể khác nhau theo tổ chức, sản phẩm và hoàn cảnh.
+If every proposal is turned into "high priority," the team may end up starting many things in parallel, releasing slowly, and still not knowing which choice creates the greatest value. In Scrum, the **Product Owner (PO)** is accountable for **maximizing the value of the product resulting from the work of the Scrum Team**. How this is achieved can vary across organizations, products, and contexts.
 
-Trách nhiệm đó không đồng nghĩa Product Owner tự tay viết mọi yêu cầu, quyết định mọi chi tiết kỹ thuật hoặc cam kết chắc chắn một chỉ số kinh doanh. PO cần giúp nhóm có **mục tiêu sản phẩm rõ, Product Backlog minh bạch và thứ tự công việc hợp lý**, đồng thời điều chỉnh lựa chọn khi học được điều mới từ người dùng và sản phẩm thật.
+That accountability does not mean the Product Owner personally writes every requirement, decides every technical detail, or guarantees a specific business metric. The PO needs to help the team maintain a **clear product goal, a transparent Product Backlog, and a sound order of work**, while adjusting choices as new things are learned from real users and the real product.
 
-> **Tư tưởng cốt lõi:** Product Owner không tối đa hóa số ticket được đóng; PO tìm cách tối đa hóa **giá trị mà Scrum Team có thể mang lại** thông qua những quyết định sản phẩm có căn cứ và việc học hỏi liên tục.
+> **Core idea:** The Product Owner does not maximize the number of closed tickets; the PO seeks to maximize **the value the Scrum Team can deliver** through evidence-informed product decisions and continuous learning.
 
-Trong lộ trình Agile, trách nhiệm này liên kết trực tiếp với user story, backlog, giao increment tăng dần, phản hồi sớm và cải tiến liên tục. Scrum đưa ra một cơ chế cụ thể để thực hành; Kanban, XP và số liệu dòng công việc có thể bổ trợ cho việc ra quyết định, nhưng không thay thế accountability của PO trong Scrum.
+In the Agile learning path, this accountability connects directly to user stories, backlogs, incremental Increment delivery, early feedback, and continuous improvement. Scrum provides a concrete mechanism for practicing this; Kanban, XP, and workflow metrics can complement decision-making, but they do not replace the PO's accountability in Scrum.
 
-## 2. Hiểu đúng: PO là một accountability, không chỉ là chức danh
+## 2. Getting it right: PO is an accountability, not just a job title
 
-Theo Scrum Guide 2020, Scrum Team có ba **accountabilities**: Product Owner, Scrum Master và Developers. Một Scrum Team có **một Product Owner**, không phải một ủy ban cùng bỏ phiếu để quyết định thứ tự Product Backlog. PO có thể đại diện và cân bằng nhu cầu của rất nhiều stakeholder, nhưng trách nhiệm quyết định cuối cùng về Product Backlog cần rõ ràng.
+According to the Scrum Guide 2020, a Scrum Team has three **accountabilities**: Product Owner, Scrum Master, and Developers. A Scrum Team has **one Product Owner**, not a committee voting together to decide the order of the Product Backlog. The PO may represent and balance the needs of many stakeholders, but final decision-making accountability for the Product Backlog must be clear.
 
-| Khái niệm | Điều cần hiểu |
+| Concept | What to understand |
 | --- | --- |
-| **Accountability** | Người chịu trách nhiệm giải trình về kết quả và cách thực hiện trách nhiệm trong Scrum |
-| **Chức danh công ty** | Tên vị trí như Product Manager, Business Analyst, Project Manager; có thể trùng hoặc không trùng vai trò Scrum |
-| **Product Owner** | Một người chịu accountability tối đa hóa giá trị và quản lý Product Backlog hiệu quả |
-| **Stakeholder** | Những người có lợi ích, hiểu biết, ràng buộc hoặc chịu tác động từ sản phẩm |
-| **Scrum Team** | Nhóm tự quản, đa năng, cùng chịu trách nhiệm tạo ra Increment có giá trị và hữu ích trong mỗi Sprint |
+| **Accountability** | The person accountable for outcomes and how the responsibility is carried out in Scrum |
+| **Company job title** | Role titles such as Product Manager, Business Analyst, Project Manager; may or may not align with a Scrum accountability |
+| **Product Owner** | One person accountable for maximizing value and effective Product Backlog management |
+| **Stakeholder** | People who have an interest, knowledge, constraints, or are affected by the product |
+| **Scrum Team** | A self-managing, cross-functional team collectively accountable for creating a valuable, useful Increment every Sprint |
 
-Một Product Manager có thể đồng thời đảm nhiệm accountability PO nếu tổ chức giao quyền phù hợp. Ngược lại, chỉ đổi tên “trưởng dự án” thành “Product Owner” mà không trao quyền ra quyết định sản phẩm **không làm Scrum hoạt động đúng ý nghĩa**.
+A Product Manager can concurrently hold the PO accountability if the organization grants appropriate authority. Conversely, merely renaming a "project lead" to "Product Owner" without granting product decision-making authority **does not make Scrum work as intended**.
 
-### PO không phải “sếp giao việc cho lập trình viên”
+### The PO is not a "boss assigning tasks to programmers"
 
-Product Owner chịu trách nhiệm giải trình về **giá trị và Product Backlog**; Developers chịu trách nhiệm tạo ra Increment đạt Definition of Done và tự quyết định cách tổ chức công việc trong phạm vi Scrum. PO cung cấp mục tiêu, bối cảnh nghiệp vụ, ưu tiên và phản hồi; PO không phải người chỉ đạo từng lập trình viên viết lớp nào trước hoặc ép nhóm giảm kiểm thử để đạt lịch.
+The Product Owner is accountable for **value and the Product Backlog**; Developers are accountable for creating an Increment that meets the Definition of Done and deciding for themselves how to organize work within Scrum. The PO provides goals, business context, priorities, and feedback; the PO does not instruct individual programmers on which class to write first or pressure the team to cut testing to meet a schedule.
 
-Scrum Team không có phân đội hoặc hệ thống thứ bậc bên trong theo định nghĩa Scrum; các thành viên phối hợp để tạo Increment. Điều đó vẫn tương thích với các quy tắc tổ chức về ngân sách, bảo mật, pháp lý và trách nhiệm chuyên môn.
+A Scrum Team has no sub-teams or internal hierarchies as defined by Scrum; members collaborate to create the Increment. That remains compatible with organizational rules regarding budget, security, legal compliance, and professional responsibilities.
 
-### PO cũng không phải đại diện của một bộ phận duy nhất
+### Nor is the PO the representative of a single department
 
-PO cần hiểu quan điểm khách hàng, người dùng, doanh nghiệp, vận hành, hỗ trợ và các bên liên quan khác. Một đề xuất từ lãnh đạo có thể chứa thông tin rất quan trọng, nhưng không tự động trở thành hạng mục ưu tiên cao nhất nếu chưa đánh giá tác động, rủi ro và mục tiêu sản phẩm. Những người muốn thay đổi Product Backlog có thể **thuyết phục Product Owner** bằng thông tin và bằng chứng.
+The PO needs to understand the perspectives of customers, users, the business, operations, support, and other stakeholders. A proposal from leadership may contain very important information, yet it does not automatically become the highest-priority item without evaluating impact, risk, and the product goal. Those who want to change the Product Backlog can **convince the Product Owner** with information and evidence.
 
-**Để Product Owner thực hiện tốt vai trò, tổ chức phải tôn trọng quyết định của họ.** Quyết định này thể hiện qua nội dung, thứ tự Product Backlog và Increment có thể kiểm tra tại Sprint Review. Nếu nhiều cấp quản lý liên tục giao ticket trực tiếp cho Developers mà bỏ qua PO, accountability sẽ bị phân tán và nhóm khó biết điều gì quan trọng.
+**For the Product Owner to succeed, the entire organization must respect their decisions.** These decisions are visible in the content and ordering of the Product Backlog and through the inspectable Increment at the Sprint Review. If multiple levels of management repeatedly assign tickets directly to Developers while bypassing the PO, accountability fragments and the team struggles to know what matters.
 
-## 3. “Tối đa hóa giá trị sản phẩm” nghĩa là gì?
+## 3. What does "maximizing product value" mean?
 
-Giá trị không có một công thức chung áp dụng cho mọi sản phẩm. Với một nền tảng học trực tuyến, giá trị có thể bao gồm:
+Value has no single formula that applies to every product. For an online learning platform, value may include:
 
-- **Đối với học viên:** tìm đúng khóa, đăng ký thành công, học tiếp dễ dàng, đạt kết quả học tập.
-- **Đối với giảng viên:** biết ai cần hỗ trợ, tổ chức lớp hiệu quả, giảm thao tác thủ công.
-- **Đối với tổ chức:** duy trì người học, sử dụng ngân sách hiệu quả, giảm chi phí hỗ trợ và phát triển bền vững.
-- **Đối với vận hành:** hệ thống đáng tin, xử lý lỗi nhanh, dữ liệu nhất quán và bảo vệ quyền truy cập.
-- **Đối với các bên chịu trách nhiệm tuân thủ:** đáp ứng chính sách, quyền riêng tư và yêu cầu pháp lý áp dụng.
+- **For learners:** finding the right course, enrolling successfully, resuming learning easily, and achieving learning outcomes.
+- **For instructors:** knowing who needs help, organizing classes effectively, and reducing manual operations.
+- **For the organization:** retaining learners, using budget effectively, lowering support costs, and growing sustainably.
+- **For operations:** a reliable system, fast error handling, consistent data, and access protection.
+- **For compliance owners:** meeting applicable policies, privacy, and legal requirements.
 
-Giá trị **không nhất thiết đồng nghĩa doanh thu trước mắt**. Một thay đổi sửa lỗ hổng quyền truy cập có thể không làm số đăng ký tăng ngay nhưng ngăn thiệt hại nghiêm trọng. Một cải tiến kiểm thử hoặc tích hợp liên tục có thể giảm chi phí thay đổi về lâu dài, giúp nhóm giao các Increment có ích sớm hơn.
+Value **does not necessarily mean immediate revenue**. A change that fixes an access-control vulnerability may not increase enrollments immediately, yet it prevents severe damage. A testing or continuous integration improvement can reduce the cost of change over the long term, helping the team deliver useful Increments sooner.
 
-### Output khác outcome và impact
+### Output differs from outcome and impact
 
-| Mức độ | Câu hỏi | Ví dụ |
+| Level | Question | Example |
 | --- | --- | --- |
-| **Output – đầu ra** | Nhóm đã xây hoặc phát hành gì? | Có nút “Tiếp tục học” trên trang khóa |
-| **Outcome – kết quả sử dụng** | Hành vi/người dùng đã thay đổi ra sao? | Tăng tỷ lệ học viên mở được bài tiếp theo trong bảy ngày |
-| **Impact – tác động rộng hơn** | Điều này đóng góp gì cho mục tiêu sản phẩm/tổ chức? | Học viên duy trì tiến độ tốt hơn, giảm yêu cầu hỗ trợ tìm bài |
+| **Output** | What did the team build or release? | There is a "Continue learning" button on the course page |
+| **Outcome** | How did user behavior change? | Higher rate of learners opening the next lesson within seven days |
+| **Impact** | How does this contribute to product/organizational goals? | Learners maintain better progress, reducing support requests to find lessons |
 
-Product Owner cần hiểu mối liên hệ giữa ba mức độ nhưng tránh khẳng định quan hệ nhân quả khi chưa có bằng chứng. Phát hành một tính năng chứng minh nhóm đã tạo output; nó **chưa chứng minh** tính năng đó mang lại outcome. PO dùng quan sát và dữ liệu sau phát hành để quyết định nên mở rộng, chỉnh sửa hay dừng đầu tư.
+The Product Owner needs to understand how the three levels relate, while avoiding claiming causal relationships without evidence. Releasing a feature proves the team produced output; it **does not prove** that the feature produced an outcome. The PO uses post-release observation and data to decide whether to expand, refine, or stop investing.
 
-### Giá trị kỳ vọng và giá trị đã kiểm chứng
+### Expected value vs. validated value
 
-Trước khi phát triển, nhóm thường mới có **giả thuyết giá trị**: “Giảm thao tác tìm bài sẽ giúp nhiều người tiếp tục học”. Sau khi phát hành một lát nhỏ, nhóm mới có dữ liệu ban đầu về hành vi thật. Không nên gọi một giả thuyết chưa thử là sự thật, cũng không cần đợi đến khi biết chắc tuyệt đối mới hành động.
+Before building, the team typically only has a **value hypothesis**: "Reducing the effort to find lessons will help more people continue learning." Only after releasing a small slice does the team gather initial data on real behavior. An untested hypothesis should not be treated as fact, nor is it necessary to wait for absolute certainty before acting.
 
-PO cân nhắc **giá trị có thể nhận được**, **chi phí và rủi ro thực hiện**, **chi phí trì hoãn**, **khả năng kiểm chứng sớm** và **các ràng buộc bắt buộc**. Scrum không quy định một công thức chấm điểm ưu tiên duy nhất; PO có thể chọn cách hỗ trợ quyết định phù hợp, miễn làm rõ lý do và đánh đổi.
+The PO weighs **potential value**, **implementation cost and risk**, **cost of delay**, **ability to validate early**, and **mandatory constraints**. Scrum does not prescribe a single priority-scoring formula; the PO may choose an appropriate decision-support approach, provided the reasoning and trade-offs are made explicit.
 
-## 4. Bốn hoạt động quản lý Product Backlog mà PO chịu trách nhiệm
+## 4. Four Product Backlog management activities the PO is accountable for
 
-Scrum Guide xác định Product Owner chịu trách nhiệm giải trình về **quản lý Product Backlog hiệu quả**, bao gồm bốn hoạt động:
+The Scrum Guide specifies that the Product Owner is accountable for **effective Product Backlog management**, which includes four activities:
 
-1. **Phát triển và truyền đạt rõ Product Goal.**
-2. **Tạo và truyền đạt rõ các Product Backlog Items (PBIs).**
-3. **Sắp xếp thứ tự Product Backlog Items.**
-4. **Bảo đảm Product Backlog minh bạch, dễ thấy và dễ hiểu.**
+1. **Developing and explicitly communicating the Product Goal.**
+2. **Creating and clearly communicating Product Backlog Items (PBIs).**
+3. **Ordering Product Backlog Items.**
+4. **Ensuring that the Product Backlog is transparent, visible, and understood.**
 
-PO **có thể tự thực hiện hoặc ủy quyền thực hiện** các hoạt động liên quan, nhưng vẫn giữ accountability đối với chúng. Điều này đặc biệt quan trọng khi nhóm có người nghiên cứu sản phẩm, Business Analyst, thiết kế và chuyên gia nghiệp vụ.
+The PO **may do the above work or may delegate the responsibility to others**, while remaining accountable for it. This is especially important when a team includes product researchers, Business Analysts, designers, and domain experts.
 
-| Hoạt động | Kết quả mong muốn | Dấu hiệu đang làm chưa tốt |
+| Activity | Desired outcome | Signs it is not working well |
 | --- | --- | --- |
-| Truyền đạt Product Goal | Cả Scrum Team hiểu đích giá trị cần hướng tới | Mỗi bộ phận theo một danh sách tính năng riêng |
-| Làm rõ PBIs | Nhóm hiểu vì sao nên làm và cách kiểm chứng hạng mục | Ticket chỉ có tên màn hình hoặc endpoint |
-| Sắp xếp thứ tự | Những lựa chọn quan trọng xuất hiện trước, có lý do | Mọi stakeholder đều đánh dấu “khẩn cấp” |
-| Giữ backlog minh bạch | Người liên quan biết thứ tự, điều kiện, giả thuyết và thay đổi | Có backlog công khai nhưng quyết định thật nằm trong tin nhắn riêng |
+| Communicating the Product Goal | The entire Scrum Team understands the target value to aim for | Each department follows its own feature list |
+| Clarifying PBIs | The team understands why an item should be done and how to verify it | Tickets contain only a screen name or endpoint |
+| Ordering | Important choices appear first, with clear rationale | Every stakeholder marks their items "urgent" |
+| Keeping the backlog transparent | Relevant people know the order, conditions, hypotheses, and changes | A public backlog exists, but real decisions live in private messages |
 
-**Product Backlog là một danh sách phát sinh** của những gì cần thiết để cải thiện sản phẩm và là nguồn công việc duy nhất được Scrum Team thực hiện. Một PBI không bắt buộc phải viết theo mẫu user story; nó có thể là cải tiến chức năng, lỗi, công việc giảm rủi ro hoặc việc cần cho chất lượng sản phẩm.
+**The Product Backlog is an emergent, ordered list** of what is needed to improve the product and is the single source of work undertaken by the Scrum Team. A PBI does not have to follow a user story template; it can be a functional improvement, defect fix, risk-reduction work, or work needed for product quality.
 
-### 4.1. Product Goal định hướng các quyết định
+### 4.1. The Product Goal guides decisions
 
-Product Goal mô tả **một trạng thái tương lai của sản phẩm** và là mục tiêu dài hạn cho Scrum Team. Product Goal là **cam kết gắn với Product Backlog**. Scrum Team làm việc để đạt hoặc từ bỏ một Product Goal trước khi nhận một Product Goal tiếp theo.
+The Product Goal describes **a future state of the product** and serves as a long-term objective for the Scrum Team. The Product Goal is **the commitment attached to the Product Backlog**. The Scrum Team must fulfill (or abandon) one Product Goal before taking on the next.
 
-Ví dụ:
+Example:
 
-> “Giúp học viên mới có thể duy trì quá trình học ở giai đoạn đầu khóa, được thể hiện qua khả năng quay lại và hoàn thành những bài học cơ bản trong thời gian phù hợp.”
+> "Enable new learners to sustain their learning in the early stage of a course, demonstrated by returning and completing foundational lessons within an appropriate timeframe."
 
-Để theo dõi mục tiêu, nhóm có thể đặt một chỉ báo cụ thể, như tỷ lệ học viên hoàn thành bài hai trong vòng một tuần sau bài đầu. Nếu chưa biết đường cơ sở, trước hết cần xác minh cách đo. **Mục tiêu không nên mặc định là tên giải pháp**, chẳng hạn “Xây hệ thống gamification”.
+To track the goal, the team may choose a specific indicator, such as the percentage of learners completing lesson two within one week of the first lesson. If no baseline exists yet, measurement quality should be verified first. **The goal should not default to naming a solution**, such as "Build a gamification system."
 
-Product Goal đủ rõ để hướng dẫn ưu tiên nhưng không khóa chặt mọi giải pháp. Nếu thử nút điều hướng không cải thiện hành vi như kỳ vọng, nhóm có thể chuyển sang xem nội dung bài quá dài mà vẫn theo đuổi mục tiêu học tập.
+A Product Goal is clear enough to guide prioritization without locking in a single solution. If testing a navigation button does not improve behavior as expected, the team can shift to examining whether lesson content is too long while still pursuing the learning goal.
 
-### 4.2. Product Backlog Item phải trao đổi được
+### 4.2. Product Backlog Items must be discussable
 
-PBI nên giúp nhóm hiểu **ai hưởng lợi, vấn đề gì cần giải quyết, điều kiện chấp nhận và giới hạn phạm vi**. Với user story:
+A PBI should help the team understand **who benefits, what problem needs solving, acceptance criteria, and scope boundaries**. With a user story:
 
-> “Là học viên đang học dở khóa nhập môn, khi quay lại sau vài ngày, tôi muốn mở được bài tiếp theo để tiếp tục mà không phải dò lại danh sách bài.”
+> "As a learner midway through an introductory course, when returning after a few days, I want to open the next lesson so I can continue without searching through the lesson list again."
 
-Để story sẵn sàng thảo luận, PO có thể cung cấp phản hồi người dùng, mô tả hành trình và các ví dụ: học viên chưa bắt đầu, đã hoàn tất bài cuối, không có quyền truy cập hoặc có tiến độ chưa đồng bộ. Developers và các chuyên gia tham gia để xác định lát nhỏ, rủi ro và tiêu chí kiểm thử.
+To make the story ready for discussion, the PO can provide user feedback, journey descriptions, and examples: a learner who has not started, has completed the final lesson, lacks access permission, or has unsynchronized progress. Developers and specialists participate to identify thin slices, risks, and test criteria.
 
-Trong refinement, PBIs được chia nhỏ và làm rõ; Developers chịu trách nhiệm đối với việc ước lượng/kích thước hóa PBIs khi nhóm sử dụng cách này. Product Owner không cần tự áp story point; ước lượng và hiểu biết kỹ thuật của nhóm giúp PO đưa ra quyết định ưu tiên tốt hơn.
+During refinement, PBIs are broken down and further defined; Developers are responsible for sizing/estimating PBIs when the team uses sizing. The Product Owner does not need to assign story points unilaterally; the team's sizing and technical insight help the PO make better prioritization decisions.
 
-### 4.3. Thứ tự backlog là một quyết định giá trị có đánh đổi
+### 4.3. Backlog ordering is a value decision with trade-offs
 
-PO không chỉ gắn nhãn “High/Medium/Low”. Một hạng mục có thể có nhiều người yêu cầu nhưng tác động nhỏ; một lỗi ít được nhắc đến có thể mang rủi ro bảo mật nghiêm trọng.
+The PO does not merely tag items "High/Medium/Low." An item requested by many people might have small impact; a rarely mentioned defect could carry severe security risk.
 
-Các góc nhìn giúp sắp xếp thứ tự:
+Perspectives that help with ordering:
 
-| Góc nhìn | Câu hỏi đặt ra |
+| Perspective | Question asked |
 | --- | --- |
-| **Giá trị người dùng** | Vấn đề có thật không? Tần suất, mức khó khăn và kết quả kỳ vọng? |
-| **Đóng góp vào Product Goal** | Hạng mục này giúp nhóm tiến đến mục tiêu nào? |
-| **Rủi ro và chất lượng** | Nếu chưa xử lý, có mất dữ liệu, lộ thông tin, gián đoạn dịch vụ không? |
-| **Khả năng học hỏi sớm** | Có thể thử một lát nhỏ để kiểm tra giả thuyết trước khi xây lớn không? |
-| **Chi phí và phụ thuộc** | Cần bao nhiêu công sức, kỹ năng, hệ thống ngoài; có phương án ít rủi ro hơn không? |
-| **Chi phí trì hoãn** | Trì hoãn làm mất cơ hội hoặc tăng thiệt hại thế nào? |
-| **Bằng chứng mới** | Kết quả phát hành trước có khiến giả thuyết hay thứ tự thay đổi không? |
+| **User value** | Is the problem real? Frequency, severity of friction, and expected outcome? |
+| **Contribution to the Product Goal** | Which aspect of the target goal does this item advance? |
+| **Risk and quality** | If left unresolved, could it cause data loss, data exposure, or service disruption? |
+| **Early learning potential** | Can a small slice be tested to validate a hypothesis before building big? |
+| **Cost and dependencies** | What effort, skills, and external systems are needed; is there a lower-risk option? |
+| **Cost of delay** | How does delaying miss opportunities or increase damage? |
+| **New evidence** | Do results from prior releases change our hypotheses or ordering? |
 
-Các yếu tố này đôi khi xung đột. PO cần làm rõ đánh đổi với Scrum Team và stakeholder, thay vì che quyết định bằng một điểm số không có giải thích.
+These factors sometimes conflict. The PO needs to make trade-offs explicit with the Scrum Team and stakeholders rather than hiding decisions behind an unexplained score.
 
-### 4.4. Backlog minh bạch khác việc quản lý thật nhiều ticket
+### 4.4. A transparent backlog differs from managing huge piles of tickets
 
-Minh bạch không đồng nghĩa mọi chi tiết nhiều tháng tới đều được đặc tả. Những hạng mục gần có thể được làm rõ hơn; lựa chọn xa có thể ở mức epic, giả thuyết hoặc vấn đề cần khám phá. Người liên quan cần biết **điều đã quyết định, điều chưa rõ và vì sao thứ tự thay đổi**.
+Transparency does not mean specifying every detail months in advance. Near-term items can be refined further; distant options can remain at the level of epics, hypotheses, or problems to explore. Stakeholders need to know **what has been decided, what remains uncertain, and why the order changed**.
 
-Một backlog có hàng trăm ticket thiếu mục tiêu, nhiều bản sao và hạng mục đã lỗi thời không thực sự dễ hiểu. PO cùng nhóm thường xuyên rà soát để loại bỏ giả định không còn phù hợp, chia công việc lớn và giữ công việc quan trọng dễ thấy.
+A backlog with hundreds of goal-less tickets, duplicates, and outdated items is not truly understood. The PO and team regularly review it to remove obsolete assumptions, split large work, and keep important work visible.
 
-## 5. PO cân bằng nhu cầu stakeholder mà không trở thành “ủy ban”
+## 5. How the PO balances stakeholder needs without becoming a "committee"
 
-Một sản phẩm có thể phục vụ nhiều nhóm người:
+A product may serve multiple groups of people:
 
-- Học viên muốn đăng ký và bắt đầu học nhanh.
-- Giảng viên muốn biết những học viên cần hỗ trợ.
-- Bộ phận kinh doanh muốn kết quả doanh thu và duy trì người học.
-- Bộ phận hỗ trợ muốn giảm yêu cầu lặp lại.
-- Nhóm vận hành muốn giữ hệ thống ổn định.
-- Người chịu trách nhiệm an toàn dữ liệu muốn giảm rủi ro truy cập sai.
+- Learners want to enroll and start learning quickly.
+- Instructors want to know which learners need support.
+- The business team wants revenue results and learner retention.
+- The support team wants fewer repetitive tickets.
+- The operations team wants a stable system.
+- Data security owners want lower risk of unauthorized access.
 
-Các nhu cầu không luôn có cùng thứ tự ưu tiên. PO cần duy trì **một điểm ra quyết định rõ ràng**, đồng thời có cơ chế thu thập thông tin đa chiều. Một PO giỏi không phải người “không bao giờ đổi ý”; họ là người **có thể giải thích vì sao một lựa chọn thay đổi khi xuất hiện bằng chứng mới**.
+These needs do not always share the same priority. The PO must maintain **a single clear decision point** while having mechanisms to gather multi-faceted input. A good PO is not someone who "never changes their mind"; they are someone who **can explain why a choice changed when new evidence emerged**.
 
-### Ví dụ xử lý ba yêu cầu cạnh tranh
+### Example of handling three competing requests
 
-| Đề xuất | Lợi ích kỳ vọng | Bất định/rủi ro | Cách PO cân nhắc |
+| Proposal | Expected benefit | Uncertainty/risk | How the PO weighs it |
 | --- | --- | --- | --- |
-| Thêm huy hiệu học tập | Có thể khuyến khích học viên quay lại | Chưa biết người học thiếu động lực hay gặp vấn đề khác | Giữ là giả thuyết, kiểm chứng nhu cầu trước khi đầu tư lớn |
-| Làm rõ trạng thái ghi danh | Giảm nhầm lẫn, giảm yêu cầu hỗ trợ | Cần kiểm tra nơi nào hiển thị sai hoặc khó hiểu | Xem dữ liệu và thử cải thiện lát nhỏ |
-| Sửa lỗi mất tiến độ khi đổi thiết bị | Bảo vệ kết quả học tập và độ tin cậy | Có rủi ro dữ liệu, gây mất niềm tin | Ưu tiên đánh giá tác động và xử lý theo mức nghiêm trọng |
+| Add learning badges | Might encourage learners to return | Unknown whether learners lack motivation or hit another issue | Keep as a hypothesis; validate the need before heavy investment |
+| Clarify enrollment status | Reduces confusion and support tickets | Need to verify where display is wrong or unclear | Check data and test a small improvement slice |
+| Fix progress-loss bug across devices | Protects learning results and reliability | Data-integrity risk, causing loss of trust | Prioritize impact assessment and fix according to severity |
 
-PO có thể quyết định ưu tiên lỗi tiến độ trước vì rủi ro chất lượng, rồi thử điều chỉnh trạng thái ghi danh; huy hiệu chưa được chọn. Nhưng đó **chỉ là quyết định minh họa**. Trong sản phẩm thật, cần xem bằng chứng, sự cố đang diễn ra, mức nghiêm trọng, khả năng khắc phục và những ràng buộc khác.
+The PO might decide to prioritize the progress bug first due to quality risk, then test adjusting enrollment status, while leaving badges unpicked. However, that is **only an illustrative decision**. In a real product, evidence, ongoing incidents, severity, remediation capacity, and other constraints must be examined.
 
-### Cách làm việc với stakeholder
+### How to work with stakeholders
 
-1. **Lắng nghe vấn đề trước khi ghi giải pháp.** “Người dùng đang gặp tình huống nào? Tại sao vấn đề quan trọng?”
-2. **Tách sự kiện, giả thuyết và đề xuất.** Ví dụ tỷ lệ quay lại học thấp là quan sát; “do thiếu huy hiệu” là giả thuyết.
-3. **Đối chiếu với Product Goal và ràng buộc.** Nhu cầu có giúp tiến gần mục tiêu hay giảm rủi ro bắt buộc?
-4. **Đề xuất lựa chọn và đánh đổi.** Có lát nào nhỏ hơn, cách kiểm chứng nào rẻ hơn, việc nào cần hoãn?
-5. **Truyền đạt quyết định và cách xem lại.** Cho stakeholder biết vì sao đề xuất chưa được ưu tiên và tín hiệu nào có thể làm thay đổi thứ tự.
+1. **Listen for the problem before recording a solution.** "What situation are users running into? Why does it matter?"
+2. **Separate facts, hypotheses, and proposals.** For example, low return rate is an observation; "because badges are missing" is a hypothesis.
+3. **Check against the Product Goal and constraints.** Does the request advance the goal or reduce a mandatory risk?
+4. **Propose options and trade-offs.** Is there a smaller slice, a cheaper validation method, or work that should be deferred?
+5. **Communicate decisions and review criteria.** Tell stakeholders why a proposal was not prioritized yet and what signal could change the order.
 
-Không nên hứa “mọi yêu cầu được gửi sẽ có ngày giao” nếu chưa có đủ thông tin, năng lực và quyết định ưu tiên. **Từ chối hoặc trì hoãn một ý tưởng có lý do** cũng là một phần của tối đa hóa giá trị.
+Do not promise "every submitted request will get a delivery date" without sufficient information, capacity, and a prioritization decision. **Saying no or deferring an idea with clear reasoning** is also part of maximizing value.
 
-## 6. PO và Scrum Team cùng tạo giá trị như thế nào?
+## 6. How do the PO and Scrum Team create value together?
 
-Product Owner có accountability riêng nhưng **không thể tự một mình tạo giá trị sản phẩm**. Developers và Scrum Master đóng góp những năng lực không thể thay thế. Trong Scrum, mọi thành viên cùng tập trung vào Product Goal và tạo Increment hữu ích.
+The Product Owner has distinct accountability, yet **cannot create product value alone**. Developers and the Scrum Master contribute irreplaceable capabilities. In Scrum, everyone focuses on the Product Goal and creating a useful Increment.
 
-| Vấn đề cần giải quyết | Product Owner | Developers | Scrum Master |
+| Problem to solve | Product Owner | Developers | Scrum Master |
 | --- | --- | --- | --- |
-| **Vì sao và cho ai?** | Chịu trách nhiệm làm rõ giá trị và Product Goal | Đề xuất phương án, chỉ ra rủi ro và khả năng thực thi | Giúp tăng hiệu quả hợp tác, thực hành Scrum |
-| **Thứ tự Product Backlog** | Chịu trách nhiệm về thứ tự và tính minh bạch | Cung cấp thông tin kỹ thuật, ước lượng, phụ thuộc | Hỗ trợ hiểu cách quản lý Product Backlog hiệu quả |
-| **Sprint Goal** | Đề xuất cách sản phẩm tăng giá trị trong Sprint | Cùng Scrum Team xác định mục tiêu khả thi | Giúp Scrum event hiệu quả |
-| **Chọn PBI vào Sprint** | Trao đổi giá trị và làm rõ phạm vi | Developers chọn PBI và xây kế hoạch để đạt Sprint Goal qua thảo luận với PO | Hỗ trợ phối hợp khi cần |
-| **Increment đạt chất lượng** | Làm rõ kỳ vọng nghiệp vụ và phản hồi | Chịu trách nhiệm về chất lượng theo Definition of Done và tạo Increment | Giúp nhóm cải tiến hiệu quả |
-| **Đón nhận phản hồi** | Dùng bằng chứng cập nhật Product Backlog | Kiểm tra kỹ thuật, đề xuất cải tiến, thích ứng giải pháp | Hỗ trợ Scrum Team học hỏi và xử lý trở ngại |
+| **Why and for whom?** | Accountable for clarifying value and Product Goal | Propose options, surface risks and feasibility | Help improve collaboration and Scrum practices |
+| **Product Backlog ordering** | Accountable for ordering and transparency | Provide technical insight, sizing, dependencies | Support understanding effective Product Backlog management |
+| **Sprint Goal** | Propose how the product increases value in the Sprint | Collaborate with the Scrum Team to craft a feasible goal | Help make Scrum events effective |
+| **Selecting PBIs for a Sprint** | Discuss value and clarify scope | Select PBIs and build the plan to achieve the Sprint Goal in discussion with the PO | Support coordination when needed |
+| **Quality Increment** | Clarify business expectations and feedback | Accountable for quality per Definition of Done and creating the Increment | Help the team improve effectiveness |
+| **Incorporating feedback** | Use evidence to update the Product Backlog | Inspect technically, propose improvements, adapt solutions | Support Scrum Team learning and impediment removal |
 
-Đây là **bản đồ trách nhiệm tham khảo**, không phải sơ đồ giao việc từng giờ. Mỗi người có thể hỗ trợ phần việc của người khác; accountability vẫn cần rõ ràng.
+This is a **reference map of responsibilities**, not an hour-by-hour task-assignment chart. People can support one another's work; accountabilities must still remain clear.
 
-### PO có quyết định công nghệ, kiến trúc và task không?
+### Does the PO decide technology, architecture, and tasks?
 
-PO có thể đưa ra **ràng buộc hợp lệ** như mức bảo mật, thời gian phản hồi cần thiết, nền tảng tích hợp bắt buộc hoặc giới hạn ngân sách. Những người trực tiếp xây sản phẩm đề xuất và quyết định cách triển khai chuyên môn trong phạm vi trách nhiệm của họ. Một PO nói “phải có cơ chế ngăn đăng ký trùng” đang nêu kết quả nghiệp vụ quan trọng; nói “lập trình viên A viết class X, B sửa bảng Y và không cần kiểm thử” là can thiệp vào cách Developers tổ chức công việc.
+The PO may set **valid constraints** such as required security levels, response-time needs, mandatory integration platforms, or budget limits. The people building the product propose and decide technical implementation approaches within their accountability. A PO saying "there must be a mechanism to prevent duplicate enrollments" is stating an important business outcome; saying "programmer A writes class X, B modifies table Y, and skip tests" is interfering with how Developers organize their work.
 
-### PO có thể ủy quyền viết story không?
+### Can the PO delegate writing stories?
 
-Có. Một Business Analyst có thể viết acceptance criteria, người thiết kế có thể làm prototype, Developers có thể đề xuất PBI kỹ thuật; PO vẫn chịu trách nhiệm về quản lý Product Backlog hiệu quả. Ủy quyền **hoạt động** không có nghĩa chuyển giao **accountability**.
+Yes. A Business Analyst can draft acceptance criteria, a designer can build a prototype, and Developers can propose technical PBIs; the PO remains accountable for effective Product Backlog management. Delegating **activities** does not mean transferring **accountability**.
 
-## 7. Trách nhiệm PO trong các Scrum event
+## 7. PO responsibilities across Scrum events
 
-Các sự kiện Scrum cung cấp thời điểm để minh bạch, kiểm tra và thích ứng. Product Owner cần sử dụng chúng để **tối đa hóa giá trị**, không biến chúng thành các cuộc họp báo cáo trạng thái cho cấp quản lý.
+Scrum events provide opportunities for transparency, inspection, and adaptation. The Product Owner should use them to **maximize value**, not turn them into status-reporting meetings for management.
 
-### 7.1. Sprint Planning: nêu giá trị, không giao danh sách task
+### 7.1. Sprint Planning: state value, do not hand out task lists
 
-PO chuẩn bị và chia sẻ cách sản phẩm có thể tăng giá trị trong Sprint tới, cùng những PBI quan trọng. Scrum Team cùng xác định **Sprint Goal**; Developers chọn PBI đưa vào Sprint thông qua thảo luận với PO và lập kế hoạch thực hiện.
+The PO prepares and shares how the product could increase its value and utility in the upcoming Sprint, along with key PBIs. The Scrum Team collaborates to define a **Sprint Goal**; Developers select PBIs for the Sprint through discussion with the PO and create an execution plan.
 
-**Ví dụ:** thay vì “Sprint này phải làm xong 12 ticket”, một Sprint Goal có thể là:
+**Example:** instead of "This Sprint must finish 12 tickets," a Sprint Goal could be:
 
-> “Cho học viên đã ghi danh khả năng xác định và mở bài tiếp theo từ trang khóa một cách chính xác và an toàn.”
+> "Give enrolled learners the ability to identify and open the next lesson from the course page accurately and safely."
 
-Từ mục tiêu đó, nhóm chọn phạm vi và lập kế hoạch đáp ứng Definition of Done. PO giúp làm rõ giá trị/tiêu chí chấp nhận, còn Developers xem khả năng hoàn thành và cách triển khai.
+From that goal, the team selects scope and plans to meet the Definition of Done. The PO helps clarify value and acceptance criteria, while Developers assess feasibility and implementation.
 
-### 7.2. Daily Scrum: PO hỗ trợ minh bạch, không biến thành buổi báo cáo
+### 7.2. Daily Scrum: the PO supports transparency, not a reporting session
 
-Daily Scrum là sự kiện **dành cho Developers** để kiểm tra tiến độ hướng tới Sprint Goal và điều chỉnh Sprint Backlog. PO có thể làm việc với Developers trong ngày, sẵn sàng trả lời câu hỏi nghiệp vụ và giúp tháo gỡ quyết định về phạm vi. PO không biến Daily Scrum thành buổi từng người báo cáo kết quả cho mình.
+The Daily Scrum is an event **for the Developers** to inspect progress toward the Sprint Goal and adapt the Sprint Backlog. The PO can work alongside Developers throughout the day, available to answer business questions and help unblock scope decisions. The PO does not turn the Daily Scrum into a session where each person reports progress to them.
 
-Khi có thông tin mới, phạm vi có thể được làm rõ và trao đổi lại với PO trong Sprint; chất lượng không giảm và không thay đổi theo cách gây nguy hiểm cho Sprint Goal.
+When new information emerges, scope may be clarified and renegotiated with the PO during the Sprint; quality does not decrease and changes do not endanger the Sprint Goal.
 
-### 7.3. Sprint Review: kiểm chứng giá trị với stakeholder
+### 7.3. Sprint Review: validate value with stakeholders
 
-Sprint Review không chỉ là trình diễn giao diện hay một “cổng phê duyệt” sau khi code xong. Scrum Team trình bày kết quả công việc với các stakeholder quan trọng, cùng trao đổi về tiến triển Product Goal và thay đổi của môi trường. **Product Backlog có thể được điều chỉnh** theo thông tin mới.
+The Sprint Review is not just a UI demo or a post-coding "approval gate." The Scrum Team presents the results of their work to key stakeholders and discusses progress toward the Product Goal and changes in the environment. **The Product Backlog may be adjusted** based on new information.
 
-PO có thể hỏi: “Người học có thực sự tìm được bài tiếp theo không?”, “Điều gì đã thay đổi so với giả thuyết?”, “Cần sửa điều gì trước khi phát hành rộng hơn?”. Mục tiêu là ra quyết định tốt hơn cho những bước tiếp theo, không phải bảo vệ mọi giả định từ Sprint Planning.
+The PO might ask: "Did learners actually find the next lesson?", "What changed compared to our hypothesis?", "What needs fixing before a broader rollout?". The goal is better decisions for the next steps, not defending every assumption made at Sprint Planning.
 
-### 7.4. Sprint Retrospective: cải tiến cách tối đa hóa giá trị
+### 7.4. Sprint Retrospective: improve how value is maximized
 
-Scrum Team kiểm tra chất lượng và hiệu quả phối hợp, chọn những cải tiến có thể thực hiện. PO tham gia với tư cách thành viên Scrum Team, phản ánh xem việc làm rõ PBI, tiếp cận người dùng, đưa ra quyết định và giao tiếp stakeholder có tạo tắc nghẽn hay không.
+The Scrum Team inspects quality and collaboration effectiveness and selects actionable improvements. The PO participates as a Scrum Team member, reflecting on whether PBI clarification, user access, decision-making, or stakeholder communication created bottlenecks.
 
-Ví dụ, nếu Developers luôn phải chờ xác nhận quy tắc học viên đủ điều kiện, PO có thể cùng nhóm thiết lập kênh hỏi đáp nhanh và chuẩn bị ví dụ nghiệp vụ sớm hơn.
+For instance, if Developers repeatedly wait for confirmation of learner eligibility rules, the PO can work with the team to set up a fast Q&A channel and prepare business examples earlier.
 
-### 7.5. Trường hợp đặc biệt: hủy Sprint
+### 7.5. Special case: Sprint cancellation
 
-Nếu **Sprint Goal trở nên lỗi thời**, Sprint có thể bị hủy; theo Scrum Guide, **chỉ Product Owner có thẩm quyền hủy Sprint**. Đây không phải biện pháp thông thường để thay đổi một vài ticket hoặc đẩy yêu cầu mới vào Sprint. PO cần cân nhắc thông tin mới, tác động và khả năng thích ứng trong Sprint trước khi dùng cơ chế đặc biệt này.
+If the **Sprint Goal becomes obsolete**, the Sprint may be cancelled; per the Scrum Guide, **only the Product Owner has the authority to cancel the Sprint**. This is not a routine measure for swapping a few tickets or pushing new requests into a Sprint. The PO needs to weigh new information, impact, and the ability to adapt within the Sprint before using this exceptional mechanism.
 
-## 8. Ví dụ xuyên suốt: PO tối đa hóa giá trị trên nền tảng học trực tuyến
+## 8. End-to-end example: PO maximizing value on an online learning platform
 
-### 8.1. Bối cảnh và mục tiêu
+### 8.1. Context and goal
 
-Giả sử trong một giai đoạn minh họa, nền tảng có **1.000 học viên đủ điều kiện đã hoàn thành bài đầu**, nhưng chỉ **320 người mở bài thứ hai trong vòng bảy ngày**. Tỷ lệ theo cách định nghĩa này là 32%. Đây là **số liệu giả định để giải thích cách ra quyết định**, không phải số liệu của một sản phẩm có thật.
+Suppose during an illustrative period, the platform has **1,000 eligible learners who completed the first lesson**, yet only **320 opened the second lesson within seven days**. Under this definition, the rate is 32%. These are **hypothetical figures to illustrate decision-making**, not real product metrics.
 
-PO cùng Scrum Team và stakeholder đặt hướng mục tiêu: cải thiện khả năng học viên quay lại và tiếp tục bài tiếp theo, chẳng hạn hướng đến **40%** trong giai đoạn được thống nhất, trong khi không làm tăng lỗi quyền truy cập hay tình trạng mất tiến độ. Trước khi chốt ngưỡng, sản phẩm thực tế cần kiểm tra chất lượng đo lường, tính khả thi và bối cảnh người học.
+The PO works with the Scrum Team and stakeholders to set a directional goal: improving learners' ability to return and continue to the next lesson, such as aiming toward **40%** over an agreed period without increasing access errors or progress loss. Before locking in a threshold, a real product would first verify measurement quality, feasibility, and learner context.
 
-### 8.2. Discovery: đừng khởi đầu bằng giải pháp duy nhất
+### 8.2. Discovery: do not start with a single solution
 
-Nhóm thu thập một số nguồn bằng chứng:
+The team gathers several sources of evidence:
 
-- Dữ liệu hành trình từ mở bài đầu đến quay lại khóa.
-- Quan sát một số người học trở lại sau vài ngày.
-- Phản hồi từ học viên liên hệ hỗ trợ.
-- Nhật ký lỗi về đồng bộ tiến độ.
-- Phân tích nội dung bài thứ hai có quá dài hoặc quá khó hay không.
+- Journey data from opening the first lesson to returning to the course.
+- Observations of several learners returning after a few days.
+- Feedback from learners contacting support.
+- Error logs related to progress synchronization.
+- Analysis of whether the second lesson's content is too long or too difficult.
 
-Các nguồn trên giúp tạo giả thuyết, nhưng không mặc nhiên chứng minh nguyên nhân. Một mẫu phỏng vấn nhỏ không đại diện thống kê cho toàn bộ người học; dữ liệu hành vi có thể sai nếu sự kiện bị đếm trùng hoặc thiếu.
+These sources help form hypotheses, yet do not automatically prove causation. A small interview sample is not statistically representative of all learners; behavioral data can be skewed if events are double-counted or missing.
 
-### 8.3. PO đặt thứ tự Product Backlog
+### 8.3. The PO orders the Product Backlog
 
-| PBI ứng viên | Lợi ích kỳ vọng | Điều cần kiểm tra/đánh đổi | Quyết định minh họa |
+| Candidate PBI | Expected benefit | What to check / trade-offs | Illustrative decision |
 | --- | --- | --- | --- |
-| Sửa lỗi mất tiến độ giữa thiết bị | Tránh mất kết quả học, tăng độ tin cậy | Rủi ro dữ liệu và quyền truy cập cao | Điều tra tác động và ưu tiên xử lý phù hợp |
-| Học viên mở đúng bài tiếp theo từ trang khóa | Giảm khó khăn tìm bài khi quay lại | Nguồn tiến độ, quy tắc bài tiếp theo, trường hợp biên | Thử một lát nhỏ đã đủ rõ |
-| Nhắc học qua email | Có thể giúp người học nhớ lịch | Người học có muốn nhận, có đồng ý không? | Khám phá nhu cầu trước khi xây rộng |
-| Huy hiệu và điểm thưởng | Có thể thúc đẩy động lực | Chưa có bằng chứng đây là nguyên nhân chính bỏ dở | Chưa ưu tiên phát triển |
-| Giảm độ dài bài thứ hai | Có thể giúp người học bắt đầu dễ hơn | Cần ý kiến chuyên môn sư phạm và quan sát | Giữ là giả thuyết cho bước kiểm tra kế tiếp |
+| Fix progress-loss bug across devices | Prevents loss of learning progress, increases trust | High data and access-control risk | Investigate impact and prioritize appropriately |
+| Learner opens the right next lesson from the course page | Reduces friction finding the lesson upon return | Progress source, next-lesson rules, edge cases | Test a well-defined small slice |
+| Learning reminder emails | Might help learners remember their schedule | Do learners want them and opt in? | Explore demand before building broadly |
+| Badges and reward points | Might boost motivation | No evidence yet that this is the main drop-off cause | Do not prioritize development yet |
+| Shorten the second lesson | Might make it easier to start | Needs pedagogical expertise and observation | Keep as a hypothesis for the next validation step |
 
-PO phải giải thích **vì sao** một số ý tưởng chưa được chọn. Chẳng hạn, nếu lỗi mất tiến độ gây mất dữ liệu thật, xử lý nó có thể là điều kiện cần trước khi thử những thay đổi trải nghiệm khác. Thứ tự này có thể thay đổi khi nhóm tìm được bằng chứng mới.
+The PO must explain **why** certain ideas are not picked yet. For instance, if the progress-loss bug causes real data loss, fixing it may be a prerequisite before testing other experience changes. This order can shift as the team uncovers new evidence.
 
-### 8.4. Chọn một user story đủ nhỏ và tiêu chí chấp nhận
+### 8.4. Selecting a sufficiently small user story and acceptance criteria
 
-User story cho một lát có thể là:
+A user story for one slice might be:
 
-> “Là học viên đã có quyền học và hoàn thành bài đầu, khi quay lại trang khóa tôi muốn mở được bài tiếp theo để tiếp tục học mà không phải tìm lại vị trí.”
+> "As an authorized learner who has completed the first lesson, when returning to the course page I want to open the next lesson so I can continue learning without searching for my place again."
 
-Ví dụ tiêu chí chấp nhận:
+Example acceptance criteria:
 
 ~~~gherkin
-Feature: Tiếp tục học từ trang khóa
+Feature: Continue learning from the course page
 
-  Scenario: Học viên có quyền và có bài tiếp theo
-    Given học viên đã đăng nhập và có quyền truy cập khóa
-    And bài đầu đã được ghi nhận hoàn thành
-    When học viên mở trang chi tiết khóa
-    Then hệ thống hiển thị hành động "Tiếp tục học"
-    And hành động dẫn đến bài tiếp theo hợp lệ
+  Scenario: Learner has access and a next lesson exists
+    Given the learner is logged in and has access to the course
+    And the first lesson has been recorded as completed
+    When the learner opens the course detail page
+    Then the system displays the "Continue learning" action
+    And the action leads to the valid next lesson
 
-  Scenario: Học viên đã hoàn tất bài cuối
-    Given học viên có quyền học và đã hoàn thành bài cuối
-    When học viên mở trang chi tiết khóa
-    Then hệ thống hiển thị trạng thái hoàn thành phù hợp
-    And không dẫn đến một bài không tồn tại
+  Scenario: Learner has completed the final lesson
+    Given the learner has course access and has completed the final lesson
+    When the learner opens the course detail page
+    Then the system displays the appropriate completion status
+    And does not navigate to a non-existent lesson
 
-  Scenario: Người dùng không có quyền truy cập
-    Given người dùng không có quyền học khóa này
-    When người dùng yêu cầu liên kết trực tiếp đến bài học
-    Then hệ thống từ chối truy cập nội dung bị hạn chế
+  Scenario: User lacks access permission
+    Given a user does not have access to this course
+    When the user requests a direct link to the lesson
+    Then the system denies access to the restricted content
 ~~~
 
-PO giúp xác nhận **quy tắc nghiệp vụ và kết quả mong muốn**; Developers chọn cách triển khai, kiểm thử tích hợp và bảo đảm Definition of Done. Nếu “bài tiếp theo” còn chưa rõ khi học viên học không theo thứ tự, nhóm phải hỏi và điều chỉnh story trước khi tuyên bố hoàn thành.
+The PO helps confirm **business rules and desired outcomes**; Developers choose the implementation, integration tests, and ensure the Definition of Done. If "next lesson" is ambiguous when learners study out of order, the team must ask and refine the story before declaring it complete.
 
-### 8.5. Dùng Increment và phản hồi để quyết định tiếp
+### 8.5. Using the Increment and feedback to decide next steps
 
-Sau khi Increment đạt DoD và được phát hành cho nhóm người dùng phù hợp, nhóm quan sát tỷ lệ mở bài hai, tỷ lệ gặp lỗi, phản hồi về cách điều hướng và liệu người dùng có học thực sự hay chỉ nhấn nút. Có thể dùng thử nghiệm có đối chứng nếu mẫu và cách phân nhóm phù hợp, hoặc kết hợp quan sát định tính và dữ liệu vận hành.
+Once the Increment meets DoD and is released to an appropriate user group, the team observes the lesson-two open rate, error rates, navigation feedback, and whether users actually study or merely click the button. A controlled experiment can be used if sample size and group assignment are appropriate, or qualitative observation can be combined with operational data.
 
-Giả sử trong một thử nghiệm **chỉ để minh họa**:
+Suppose in an **illustrative-only** test:
 
-| Nhóm | Học viên đủ điều kiện | Mở bài tiếp theo trong 7 ngày | Tỷ lệ |
+| Group | Eligible learners | Opened next lesson within 7 days | Rate |
 | --- | ---: | ---: | ---: |
-| A – giao diện hiện tại | 250 | 80 | 32% |
-| B – có hành động mới | 250 | 100 | 40% |
+| A – current UI | 250 | 80 | 32% |
+| B – with new action | 250 | 100 | 40% |
 
-Chênh lệch quan sát được là **8 điểm phần trăm**; mức tăng tương đối so với A là **25%**. Tuy nhiên, những con số này **không tự chứng minh B gây ra cải thiện**: cần xem cách phân nhóm, cỡ mẫu, độ bất định, thời gian đo, thay đổi nội dung/nguồn học viên và các chỉ số an toàn.
+The observed difference is **8 percentage points**; the relative increase over A is **25%**. However, these numbers **do not by themselves prove B caused the improvement**: randomization, sample size, uncertainty, measurement window, content or learner-source shifts, and safety metrics must all be checked.
 
-Nếu nút được nhấn nhiều hơn nhưng người học vẫn không hoàn thành bài, PO có thể ưu tiên thử thay đổi nội dung học thay vì mở rộng hệ thống thưởng điểm. **Tối đa hóa giá trị là một chuỗi quyết định điều chỉnh theo bằng chứng**, không phải bảo vệ mãi một ý tưởng ban đầu.
+If the button gets clicked more often yet learners still do not finish lessons, the PO may prioritize testing lesson-content changes rather than expanding a points-reward system. **Maximizing value is a sequence of decisions adjusted by evidence**, not endlessly defending an initial idea.
 
-## 9. Chọn thước đo giúp PO đánh giá giá trị
+## 9. Choosing metrics that help the PO evaluate value
 
-Scrum không bắt buộc bộ KPI cụ thể. PO và Scrum Team chọn những tín hiệu phù hợp với Product Goal và điều kiện thực tế.
+Scrum does not mandate a specific set of KPIs. The PO and Scrum Team choose signals suited to the Product Goal and real-world conditions.
 
-| Góc nhìn | Ví dụ chỉ số | Cách tránh diễn giải sai |
+| Perspective | Metric examples | How to avoid misinterpretation |
 | --- | --- | --- |
-| **Kết quả người dùng** | Tỷ lệ học viên mở bài tiếp theo trong 7 ngày | Định nghĩa mẫu số, nhóm đủ điều kiện và sự kiện mở bài |
-| **Giá trị dài hạn** | Tỷ lệ hoàn thành khóa, phản hồi chất lượng học tập | Không đánh đồng một lượt truy cập với tiến bộ thực sự |
-| **Trải nghiệm** | Tỷ lệ hoàn thành tác vụ, phản hồi về điều hướng | Kết hợp quan sát định tính và hành vi |
-| **Chất lượng hệ thống** | Lỗi phân quyền, mất tiến độ, sự cố sau phát hành | Đặt ngưỡng bảo vệ; không tối ưu tương tác bằng mọi giá |
-| **Khả năng bàn giao** | Cycle time, WIP, throughput, tuổi hạng mục | Dùng để cải tiến luồng, không xếp hạng cá nhân |
-| **Hiệu quả đầu tư** | Công sức/chi phí so với lợi ích nhận được theo giai đoạn | Nêu giả định và những lợi ích chưa định lượng được |
+| **User outcome** | Rate of learners opening the next lesson within 7 days | Define denominator, eligible group, and lesson-open event |
+| **Long-term value** | Course completion rate, learning-quality feedback | Do not equate a single visit with genuine progress |
+| **Experience** | Task completion rate, navigation feedback | Combine qualitative observation with behavioral data |
+| **System quality** | Permission defects, progress loss, post-release incidents | Set guardrails; do not optimize engagement at all costs |
+| **Delivery capability** | Cycle time, WIP, throughput, work item age | Use to improve flow, not to rank individuals |
+| **Investment efficiency** | Effort/cost relative to benefits gained over a period | State assumptions and unquantified benefits |
 
-Ví dụ định nghĩa:
+Example definition:
 
 ~~~text
-Tỷ lệ mở bài tiếp theo trong 7 ngày
-= Số học viên duy nhất đủ điều kiện đã hoàn thành bài 1
-  và mở bài 2 trong vòng 7 ngày
-  / Số học viên duy nhất đủ điều kiện đã hoàn thành bài 1
+7-day next-lesson open rate
+= Unique eligible learners who completed lesson 1
+  and opened lesson 2 within 7 days
+  / Unique eligible learners who completed lesson 1
 ~~~
 
-Nếu khóa không có bài hai hoặc người học không đủ quyền truy cập, cần quy định cách loại khỏi mẫu đo. Nếu cùng một người dùng đăng nhập trên hai thiết bị, phải tránh tính trùng. PO không cần tự viết toàn bộ truy vấn dữ liệu, nhưng cần bảo đảm nhóm **hiểu chỉ số thực sự đại diện cho điều gì** trước khi lấy nó làm căn cứ ưu tiên.
+If a course has no second lesson or a learner lacks access, rules for excluding them from the sample must be specified. If the same user logs in on two devices, double-counting must be prevented. The PO does not have to write every data query themselves, but must ensure the team **understands what a metric actually represents** before basing priorities on it.
 
-### Không biến chỉ số thành mục tiêu sai
+### Do not turn metrics into the wrong goal
 
-- **Velocity/story point** hữu ích nếu nhóm dùng để hỗ trợ lập kế hoạch nội bộ; không tự đo giá trị sản phẩm.
-- **Số tính năng phát hành** có thể tăng trong khi trải nghiệm người dùng không thay đổi.
-- **Số giờ làm việc** không phản ánh chất lượng quyết định sản phẩm.
-- **Số lượt nhấn nút** có thể tăng vì giao diện gây rối, chưa chắc vì người dùng đạt kết quả.
-- **Lợi ích ngắn hạn** không hợp lý nếu làm suy giảm quyền riêng tư, bảo mật, khả năng tiếp cận hoặc tính bền vững.
+- **Velocity / story points** are useful if the team uses them to support internal planning; they do not directly measure product value.
+- **Number of released features** can rise while user experience stays flat.
+- **Hours worked** do not reflect the quality of product decisions.
+- **Button click count** can rise because the UI is confusing, not because users achieve outcomes.
+- **Short-term gains** are unjustified if they degrade privacy, security, accessibility, or sustainability.
 
-Một PO có trách nhiệm phải nêu được **điều gì sẽ khiến mình đổi ưu tiên**, không chỉ chọn chỉ số làm đẹp báo cáo.
+An accountable PO must be able to state **what would make them change priorities**, rather than picking metrics just to make reports look good.
 
-## 10. Product Owner cần phối hợp với Kanban và XP như thế nào?
+## 10. How should the Product Owner work with Kanban and XP?
 
-Scrum cung cấp trách nhiệm và nhịp kiểm tra, nhưng PO vẫn hưởng lợi từ các phương pháp bổ trợ khi phù hợp.
+Scrum provides accountabilities and an inspection cadence, yet the PO still benefits from complementary practices where appropriate.
 
-### Kanban: dùng dòng công việc để hiểu khả năng bàn giao
+### Kanban: using workflow to understand delivery capability
 
-PO quan tâm một hạng mục quan trọng phải chờ review quá lâu, story quá lớn hoặc quá nhiều việc đang thực hiện dở vì các trở ngại này làm chậm việc nhận phản hồi sản phẩm.
+The PO cares if an important item waits too long in review, if stories are too large, or if too much work is in progress simultaneously, because these bottlenecks delay product feedback.
 
-- **WIP (Work in Progress):** số hạng mục đang làm; quá nhiều việc đồng thời có thể tăng thời gian chờ.
-- **Cycle time:** thời gian từ lúc bắt đầu thực hiện đến khi hoàn thành theo quy tắc đã thống nhất.
-- **Throughput:** số hạng mục hoàn thành trong một khoảng thời gian, cần hiểu kích thước và loại việc.
-- **Work item age:** tuổi của một hạng mục đang được thực hiện chưa Done.
+- **WIP (Work in Progress):** number of items currently being worked on; too much concurrent work can increase wait times.
+- **Cycle time:** time from starting work to completion according to agreed rules.
+- **Throughput:** number of items completed in a period, understood alongside item size and work type.
+- **Work item age:** how long an in-progress item has been open without reaching Done.
 
-PO dùng tín hiệu này cùng nhóm để quyết định **chia nhỏ PBI, giảm mở việc mới, xử lý phụ thuộc hoặc điều chỉnh phạm vi**, chứ không dùng bảng Kanban để theo dõi từng phút làm việc của cá nhân.
+The PO uses these signals with the team to decide to **split PBIs, limit starting new work, address dependencies, or adjust scope**, rather than using a Kanban board to track every minute of an individual's work.
 
-### XP: đầu tư vào khả năng đổi hướng an toàn
+### XP: investing in the ability to change direction safely
 
-Kiểm thử tự động, tích hợp liên tục, refactoring và các hình thức cộng tác kỹ thuật của XP giúp giảm rủi ro khi liên tục giao các lát nhỏ. Nếu sản phẩm mất nhiều tuần để triển khai một thay đổi vì kiểm thử thiếu tin cậy, PO sẽ khó thử giả thuyết và nhận phản hồi sớm.
+Automated testing, continuous integration, refactoring, and XP engineering collaboration practices reduce risk when continually delivering small slices. If the product takes weeks to deploy a change because tests are unreliable, the PO will struggle to test hypotheses and get early feedback.
 
-Một PO hiểu điều này có thể ưu tiên **công việc giảm nợ kỹ thuật hoặc tăng độ ổn định** khi nó giúp bảo vệ chất lượng và năng lực tạo giá trị sau đó. PO nên trao đổi với Developers về bằng chứng: lỗi lặp, thời gian xử lý sự cố, điểm nghẽn tích hợp, thay đổi gây hỏng chức năng cũ. Không nên nhìn mọi PBI kỹ thuật như “công việc không mang giá trị”.
+A PO who understands this can prioritize **work that reduces technical debt or improves stability** when it protects quality and future value-delivery capacity. The PO should discuss evidence with Developers: recurring bugs, incident-resolution time, integration bottlenecks, and changes breaking existing behavior. Not every technical PBI should be viewed as "non-value work."
 
-## 11. Quyền quyết định và trách nhiệm trong các tình huống khó
+## 11. Decision authority and responsibilities in difficult situations
 
-| Tình huống | Cách xử lý phù hợp |
+| Situation | Appropriate response |
 | --- | --- |
-| Một quản lý yêu cầu chèn ticket trực tiếp vào Sprint | PO làm rõ giá trị/mức khẩn; Scrum Team đánh giá tác động đến Sprint Goal và kế hoạch; không tự động phá vỡ mục tiêu |
-| PO muốn giao quá nhiều việc để “tăng năng suất” | Developers thảo luận năng lực thực tế, chia lát nhỏ, giữ chất lượng; Sprint Goal quan trọng hơn tổng số ticket |
-| Developers phát hiện lỗi bảo mật nghiêm trọng | Nhóm báo rủi ro và phối hợp cơ chế sự cố theo quy định, PO xem tác động lên backlog; không chờ một buổi ưu tiên định kỳ nếu rủi ro khẩn cấp |
-| User story đã thỏa UI nhưng chưa bảo đảm phân quyền | Increment chưa đạt DoD, không được coi là hoàn thành chỉ vì PO chấp nhận giao diện |
-| Stakeholder muốn tính năng có giá trị nhưng chưa chứng minh nhu cầu | PO tổ chức khám phá, thảo luận bằng chứng hoặc thử lát nhỏ trước khi cam kết đầu tư lớn |
-| Một Product Backlog Item có nhiều bất định kỹ thuật | Developers đề xuất spike hoặc phương án kỹ thuật; PO cân nhắc giá trị giảm bất định và sắp thứ tự công việc cần thiết |
-| Product Goal không còn hợp lý do thay đổi chiến lược | PO trao đổi minh bạch với Scrum Team và stakeholder về việc tiếp tục hoặc từ bỏ goal, không lặng lẽ đổi chỉ số để báo cáo thuận lợi |
+| A manager asks to insert a ticket directly into the Sprint | The PO clarifies value/urgency; the Scrum Team assesses impact on the Sprint Goal and plan; do not automatically break the goal |
+| The PO wants to assign too much work to "boost productivity" | Developers discuss realistic capacity, split thin slices, and protect quality; the Sprint Goal matters more than ticket count |
+| Developers uncover a critical security vulnerability | The team reports the risk and follows the incident process per policy; the PO assesses backlog impact; do not wait for a routine prioritization session if the risk is urgent |
+| A user story satisfies the UI but lacks authorization checks | The Increment does not meet DoD; it cannot be considered complete just because the PO likes the UI |
+| A stakeholder wants a feature that sounds valuable without proof of demand | The PO arranges discovery, evidence review, or a small test slice before committing heavy investment |
+| A Product Backlog Item carries high technical uncertainty | Developers propose a spike or technical option; the PO weighs the value of reducing uncertainty and orders the needed work |
+| The Product Goal stops making sense due to a strategy shift | The PO transparently discusses continuing or abandoning the goal with the Scrum Team and stakeholders, rather than quietly changing metrics to report success |
 
-**PO chịu trách nhiệm giải trình không có nghĩa PO được phép bỏ qua tiêu chuẩn chuyên môn và nghĩa vụ của tổ chức.** Ngược lại, Developers không tự quyết định thứ tự giá trị sản phẩm mà không phối hợp với PO. Phân định trách nhiệm giúp cả nhóm có quyền chủ động trong phạm vi thích hợp.
+**The PO being accountable does not mean the PO may bypass professional standards and organizational obligations.** Conversely, Developers do not unilaterally decide product value order without working with the PO. Clear boundaries give the whole team autonomy within their proper scope.
 
-## 12. Nhịp làm việc gợi ý cho một Product Owner
+## 12. Suggested operating rhythm for a Product Owner
 
-Không có thời khóa biểu bắt buộc cho Product Owner. Dưới đây là cách tổ chức nhịp thực nghiệm nhằm giữ Product Goal rõ và ra quyết định dựa trên bằng chứng:
+There is no mandatory schedule for a Product Owner. Below is an empirical rhythm to keep the Product Goal clear and base decisions on evidence:
 
-1. **Thường xuyên tiếp xúc với người dùng và dữ liệu:** quan sát hành trình, phỏng vấn, xem phản hồi hỗ trợ và kết quả phát hành.
-2. **Duy trì Product Goal và các giả thuyết quan trọng:** nêu điều được xác nhận và điều vẫn chưa biết.
-3. **Làm rõ những PBI gần được thực hiện:** trao đổi user story, ví dụ nghiệp vụ, tiêu chí chấp nhận và ràng buộc với Developers.
-4. **Sắp xếp lại backlog khi có thông tin mới:** đánh giá giá trị, rủi ro, phụ thuộc, chi phí trì hoãn và khả năng học hỏi.
-5. **Tham gia Scrum events đúng mục đích:** góp phần xác định Sprint Goal, kiểm tra Increment, cập nhật hướng đi và cải tiến phối hợp.
-6. **Trao đổi quyết định với stakeholder:** giải thích vì sao một đề xuất được chọn, hoãn, chia nhỏ hoặc dừng.
-7. **Đo outcome và guardrail:** kiểm chứng tác động thật, không chỉ tổng hợp ticket Done.
+1. **Engage users and data regularly:** observe journeys, conduct interviews, review support feedback, and inspect release outcomes.
+2. **Maintain the Product Goal and key hypotheses:** state what has been validated and what remains unknown.
+3. **Refine upcoming PBIs:** discuss user stories, business examples, acceptance criteria, and constraints with Developers.
+4. **Reorder the backlog when new information arrives:** evaluate value, risk, dependencies, cost of delay, and learning potential.
+5. **Participate in Scrum events with purpose:** contribute to shaping the Sprint Goal, inspect the Increment, update direction, and improve collaboration.
+6. **Communicate decisions to stakeholders:** explain why a proposal was selected, deferred, split, or stopped.
+7. **Track outcomes and guardrails:** verify real impact, not just total Done tickets.
 
-### Một mẫu ghi quyết định ưu tiên ngắn
+### A short prioritization decision note template
 
 ~~~text
-Product Goal: <trạng thái tương lai và giá trị mong muốn>
-Vấn đề/người dùng: <ai gặp khó khăn gì>
-Bằng chứng hiện có: <nguồn, thời gian, điều đã quan sát>
-Điều chưa rõ: <giả thuyết hoặc rủi ro cần kiểm tra>
-Các phương án: <A / B / nghiên cứu thêm / chưa làm>
-Quyết định: <ưu tiên lựa chọn nào và vì sao>
-Đánh đổi: <điều bị hoãn, rủi ro được chấp nhận>
-Guardrail: <ràng buộc chất lượng/bảo mật/chi phí>
-Tín hiệu kiểm chứng: <outcome, cách đo, khoảng quan sát>
-Người phối hợp: <ai cần tham gia làm rõ và bàn giao>
-Mốc xem lại: <khi nào hoặc sau bằng chứng nào>
+Product Goal: <desired future state and value>
+Problem/user: <who is experiencing what difficulty>
+Current evidence: <source, timeframe, what was observed>
+Unknowns: <hypotheses or risks to test>
+Options: <A / B / further research / do not build>
+Decision: <which option is prioritized and why>
+Trade-offs: <what is deferred, risks accepted>
+Guardrails: <quality/security/cost constraints>
+Validation signal: <outcome, how measured, observation window>
+Collaborators: <who needs to be involved in clarifying and delivering>
+Review trigger: <when or after what evidence>
 ~~~
 
-Đây là **công cụ gợi ý**, không phải tài liệu phê duyệt bắt buộc cho mọi ticket. Việc ghi quyết định cần đủ ngắn để giúp nhóm nhớ lý do và nhận biết lúc nào nên đổi hướng.
+This is a **suggested tool**, not a mandatory approval document for every ticket. Decision notes should stay brief enough to help the team remember the rationale and recognize when to change course.
 
-## 13. Các phản mẫu làm suy yếu accountability của Product Owner
+## 13. Anti-patterns that undermine Product Owner accountability
 
-| Phản mẫu | Hệ quả | Cách điều chỉnh |
+| Anti-pattern | Consequence | Corrective action |
 | --- | --- | --- |
-| **PO chỉ là người ghi ticket** | Không có định hướng giá trị, quyết định thật nằm nơi khác | Trao quyền quản lý Product Backlog và yêu cầu giải thích ưu tiên theo Product Goal |
-| **Có nhiều “PO” cùng quyết định thứ tự** | Xung đột, Developers không rõ ưu tiên | Một Product Owner có accountability rõ; các bên khác tư vấn và cung cấp bằng chứng |
-| **PO tự giao task và kiểm soát từng bước** | Nhóm mất tự quản, khó phát huy chuyên môn | PO rõ mục tiêu và ràng buộc; Developers tự lên kế hoạch thực hiện |
-| **PO nói “có” với mọi yêu cầu** | WIP tăng, nhóm thiếu tập trung, phản hồi đến muộn | Dùng Product Goal và bằng chứng để chọn, hoãn hoặc dừng |
-| **Backlog không thay đổi dù có phản hồi** | Tiếp tục đầu tư theo giả thuyết cũ | Kiểm tra kết quả Increment và sắp xếp lại |
-| **PO chỉ tối ưu doanh thu/số lượt nhấn** | Có thể đánh đổi quyền riêng tư, chất lượng và trải nghiệm | Đặt guardrail và cân bằng giá trị ngắn/dài hạn |
-| **PO dùng velocity để thúc ép** | Tăng áp lực “lạm phát điểm”, suy giảm chất lượng | Dùng dữ liệu để dự báo và cải tiến, không đánh giá cá nhân |
-| **PO không có mặt khi cần quyết định nghiệp vụ** | Story bị chặn, nhóm phải tự suy quy tắc | Thiết lập đường trao đổi rõ, có người hỗ trợ khi PO ủy quyền |
-| **PO tự coi Sprint Review là ký duyệt** | Mất cơ hội phản hồi với stakeholder | Review như buổi kiểm tra và thích ứng sản phẩm |
-| **PO chấp nhận story chưa đạt DoD** | Dồn lỗi và nợ kỹ thuật vào tương lai | Giữ tiêu chuẩn chất lượng chung, bàn giao Increment thực sự hoàn tất |
-| **PO hứa ngày cho mọi ý tưởng xa** | Tạo cam kết sai trong môi trường bất định | Phân biệt mục tiêu, lựa chọn roadmap, dự báo và cam kết |
+| **PO is just a ticket scribe** | No value direction; real decisions happen elsewhere | Grant Product Backlog management authority and require prioritizing by Product Goal |
+| **Multiple "POs" ordering work together** | Conflicts; Developers lack clear priorities | One Product Owner with clear accountability; others advise and provide evidence |
+| **PO assigns tasks and micromanages steps** | Team loses self-management and cannot apply expertise | PO clarifies goals and constraints; Developers plan execution |
+| **PO says "yes" to every request** | WIP rises, team loses focus, feedback arrives late | Use the Product Goal and evidence to select, defer, or stop items |
+| **Backlog never changes despite feedback** | Continued investment in outdated hypotheses | Inspect Increment outcomes and reorder |
+| **PO optimizes only revenue/click counts** | May trade off privacy, quality, and experience | Set guardrails and balance short- and long-term value |
+| **PO uses velocity to pressure the team** | Drives "point inflation" and degrades quality | Use data for forecasting and improvement, not evaluating individuals |
+| **PO is absent when business decisions are needed** | Stories stall and teams guess rules | Establish clear communication paths and delegate support when needed |
+| **PO treats Sprint Review as sign-off** | Misses stakeholder feedback opportunities | Treat Review as a session to inspect and adapt the product |
+| **PO accepts stories that do not meet DoD** | Accumulates defects and technical debt for the future | Uphold shared quality standards and deliver truly finished Increments |
+| **PO promises dates for every distant idea** | Creates false commitments amid uncertainty | Distinguish goals, roadmap options, forecasts, and commitments |
 
-## 14. Bài thực hành: bạn là Product Owner của một Scrum Team
+## 14. Practice exercise: you are the Product Owner of a Scrum Team
 
-### Đề bài
+### Scenario
 
-Một Scrum Team phát triển nền tảng học lập trình. Product Goal hiện tại là **giúp học viên mới bắt đầu học và duy trì tiến độ trong giai đoạn đầu khóa**, với chất lượng dữ liệu học tập đáng tin.
+A Scrum Team develops a programming learning platform. The current Product Goal is **helping new learners get started and maintain momentum in the early stage of a course**, with reliable learning-progress data.
 
-Trong tuần, bạn nhận được năm thông tin:
+During the week, you receive five inputs:
 
-1. Bộ phận kinh doanh đề xuất làm bảng xếp hạng huy hiệu trước chiến dịch sắp tới.
-2. Bộ phận hỗ trợ báo có nhiều học viên hỏi “Tôi đã ghi danh thành công chưa?”.
-3. Developers phát hiện lỗi đôi khi làm mất tiến độ khi học viên học bằng hai thiết bị.
-4. Một nhóm người dùng thử cho biết khó tìm bài tiếp theo sau khi quay lại.
-5. Stakeholder muốn cam kết tất cả việc trên sẽ xong trong Sprint tới, dù nhóm chưa ước lượng và chưa làm rõ phụ thuộc.
+1. The business department proposes building a badge leaderboard before an upcoming campaign.
+2. Support reports many learners asking "Was my enrollment successful?".
+3. Developers discovered a bug that occasionally loses progress when learners study across two devices.
+4. A group of test users says it is hard to find the next lesson when returning.
+5. A stakeholder wants a commitment that all of the above will finish next Sprint, even though the team has not sized or clarified dependencies.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-- Viết một **Product Goal hoặc cách diễn đạt lại** đủ rõ để chỉ dẫn ưu tiên, không chỉ là tên tính năng.
-- Phân biệt **sự kiện, giả thuyết và đề xuất** trong các thông tin trên; nêu dữ liệu còn cần kiểm tra.
-- Chọn **hai hạng mục ưu tiên để làm rõ trước**, giải thích bằng giá trị, rủi ro và khả năng học hỏi.
-- Viết **một user story** từ góc nhìn học viên và ít nhất ba tiêu chí chấp nhận.
-- Giải thích **ai chọn PBI cho Sprint**, ai quyết định cách triển khai và PO cần tham gia như thế nào.
-- Nêu **một chỉ số outcome và hai guardrail** để đánh giá thay đổi sau khi phát hành.
-- Soạn một đoạn trao đổi ngắn với stakeholder khi không thể cam kết tất cả tính năng.
+- Write a **Product Goal or restatement** clear enough to guide prioritization, not just naming features.
+- Separate **facts, hypotheses, and proposals** across the inputs; state what data still needs checking.
+- Pick **two priority items to refine first**, justifying them with value, risk, and learning potential.
+- Write **one user story** from the learner's perspective and at least three acceptance criteria.
+- Explain **who selects PBIs for the Sprint**, who decides how to implement them, and how the PO participates.
+- Identify **one outcome metric and two guardrails** to evaluate the change after release.
+- Draft a short message to the stakeholder explaining why you cannot commit to all features.
 
-### Một phương án tham khảo
+### A reference solution
 
-**Mục tiêu:** “Giúp học viên đã ghi danh khóa nhập môn có thể bắt đầu và tiếp tục học đúng vị trí trong giai đoạn đầu, giảm những trở ngại do điều hướng và dữ liệu tiến độ không nhất quán.”
+**Goal:** "Enable enrolled learners in the introductory course to start and resume at the right position in the early stage, reducing friction from navigation and inconsistent progress data."
 
-**Điều đã biết và chưa biết:** phản hồi hỗ trợ và người dùng thử là tín hiệu cần tìm hiểu; chưa biết tần suất/đại diện của vấn đề. Lỗi mất tiến độ cần xác minh ảnh hưởng và mức nghiêm trọng. Giả thuyết “huy hiệu giúp quay lại học” chưa được kiểm chứng.
+**Knowns and unknowns:** support and test-user feedback are signals to investigate; frequency and representativeness are still unknown. The progress-loss bug needs impact and severity verification. The hypothesis that "badges drive return learning" is unvalidated.
 
-**Ưu tiên làm rõ:** (1) đánh giá và xử lý lỗi tiến độ theo mức rủi ro thực tế vì có thể gây mất dữ liệu; (2) kiểm tra khó khăn ở luồng quay lại học hoặc trạng thái ghi danh để chọn một lát giá trị. Nếu trạng thái ghi danh ảnh hưởng nhiều người hơn hoặc có rủi ro lớn hơn, PO có thể điều chỉnh lựa chọn. Không có thứ tự đúng cho mọi hệ thống khi chưa có dữ liệu.
+**Refinement priorities:** (1) evaluate and address the progress bug based on actual risk because it can cause data loss; (2) examine friction in the return-to-learning flow or enrollment status to choose a value slice. If enrollment status affects more people or poses higher risk, the PO can adjust the choice. There is no universal order without data.
 
-**User story ứng viên:**
+**Candidate user story:**
 
-> “Là học viên đã có quyền học, khi mở lại trang khóa tôi muốn biết và mở đúng bài tiếp theo để tiếp tục học mà không phải tìm lại.”
+> "As an authorized learner, when reopening the course page I want to see and open the exact next lesson so I can resume learning without searching again."
 
-**Tiêu chí chấp nhận:** học viên có quyền mở được bài hợp lệ; người đã hoàn tất bài cuối thấy trạng thái hoàn thành; người không có quyền bị từ chối truy cập, kể cả khi dùng liên kết trực tiếp. Developers và PO cần thống nhất thêm quy tắc khi dữ liệu tiến độ chưa đồng bộ.
+**Acceptance criteria:** authorized learners open a valid lesson; learners who finished the final lesson see a completion status; unauthorized users are denied access, even via direct links. Developers and the PO also need to agree on rules when progress data is out of sync.
 
-**Phân quyền:** PO chịu accountability về giá trị và thứ tự Product Backlog; Scrum Team cùng xác định Sprint Goal; Developers chọn PBI cho Sprint thông qua thảo luận với PO và quyết định cách thực hiện. Cả nhóm giữ Definition of Done.
+**Decision boundaries:** the PO is accountable for value and Product Backlog ordering; the Scrum Team collaborates on the Sprint Goal; Developers select PBIs for the Sprint in discussion with the PO and decide how to build them. The whole team upholds the Definition of Done.
 
-**Đo lường:** outcome là tỷ lệ học viên đủ điều kiện mở được bài tiếp theo trong bảy ngày sau bài đầu. Guardrail gồm không tăng lỗi phân quyền và không tăng sự cố mất tiến độ; cũng có thể theo dõi thời gian phản hồi và phản hồi tiêu cực.
+**Measurement:** the outcome is the percentage of eligible learners opening the next lesson within seven days of the first lesson. Guardrails include no increase in authorization defects and no increase in progress-loss incidents; response times and negative feedback can also be monitored.
 
-**Trao đổi stakeholder minh họa:**
+**Illustrative stakeholder message:**
 
-> “Mục tiêu của chúng ta là giúp học viên thực sự tiếp tục học, không phải phát hành tất cả ý tưởng cùng lúc. Nhóm đang đánh giá lỗi tiến độ có thể làm mất dữ liệu và kiểm tra luồng người học quay lại. Chúng tôi sẽ thống nhất một Sprint Goal khả thi dựa trên thông tin và năng lực thực tế; huy hiệu vẫn là ứng viên cần kiểm chứng. Khi có Increment và phản hồi, chúng tôi sẽ cập nhật Product Backlog và dự báo.”
+> "Our goal is to help learners actually keep learning, not to ship every idea at once. The team is assessing a progress bug that could lose data and reviewing the learner return flow. We will agree on a feasible Sprint Goal based on current evidence and real capacity; badges remain a candidate hypothesis to validate. Once we have an Increment and feedback, we will update the Product Backlog and forecast."
 
-Điểm quan trọng của bài tập không phải chọn đúng một danh sách cố định, mà là **giải thích quyết định có căn cứ, thừa nhận bất định và tôn trọng trách nhiệm của Scrum Team**.
+The point of the exercise is not picking one fixed list, but **explaining evidence-based decisions, acknowledging uncertainty, and respecting Scrum Team accountabilities**.
 
-## 15. Checklist dành cho Product Owner
+## 15. Product Owner checklist
 
-- [ ] Có **một Product Owner chịu accountability rõ ràng** và được tổ chức tôn trọng quyết định?
-- [ ] Product Goal diễn đạt **trạng thái sản phẩm có giá trị**, không chỉ một loạt tính năng?
-- [ ] Product Backlog đủ **minh bạch, dễ thấy và dễ hiểu** với những người liên quan?
-- [ ] Các PBI gần thực hiện có **bối cảnh nghiệp vụ, giá trị và tiêu chí chấp nhận** cần thiết?
-- [ ] Thứ tự backlog dựa trên **Product Goal, giá trị, rủi ro, bằng chứng và phụ thuộc**, không chỉ ý kiến người có chức vụ cao?
-- [ ] PO lắng nghe người dùng, kinh doanh, vận hành, bảo mật và kỹ thuật nhưng vẫn có **một điểm quyết định rõ**?
-- [ ] PO trao đổi thường xuyên với Developers về phạm vi và rủi ro, **không chỉ đạo vi mô cách thực hiện**?
-- [ ] Sprint Goal và Definition of Done được tôn trọng khi có yêu cầu phát sinh?
-- [ ] Sprint Review giúp xem **Increment và phản hồi thực tế**, dẫn tới điều chỉnh Product Backlog khi cần?
-- [ ] Có thước đo **outcome** và các **guardrail** chất lượng phù hợp?
-- [ ] Các hạng mục kỹ thuật, bug và việc giảm rủi ro được xem xét theo **giá trị và tác động thật**?
-- [ ] PO có thể giải thích **vì sao làm, vì sao chưa làm và bằng chứng nào khiến quyết định đổi**?
-- [ ] Kế hoạch và dự báo được trao đổi **có điều kiện**, không biến ý tưởng xa thành lời hứa chắc chắn?
-- [ ] Cả nhóm dùng dữ liệu người dùng và luồng công việc để **bàn giao tăng dần, học hỏi và cải tiến**?
+- [ ] Is there **one Product Owner with clear accountability** whose decisions the organization respects?
+- [ ] Does the Product Goal express a **valuable product state**, not merely a list of features?
+- [ ] Is the Product Backlog **transparent, visible, and understood** by relevant stakeholders?
+- [ ] Do near-term PBIs have the necessary **business context, value, and acceptance criteria**?
+- [ ] Is backlog ordering based on **Product Goal, value, risk, evidence, and dependencies**, rather than the loudest or highest-ranking voice?
+- [ ] Does the PO listen to users, business, operations, security, and engineering while keeping a **single clear decision point**?
+- [ ] Does the PO collaborate regularly with Developers on scope and risk **without micromanaging execution**?
+- [ ] Are the Sprint Goal and Definition of Done respected when new requests arise?
+- [ ] Does the Sprint Review examine **real Increments and feedback**, leading to Product Backlog updates when needed?
+- [ ] Are appropriate **outcome metrics** and quality **guardrails** defined?
+- [ ] Are technical items, defects, and risk-reduction work evaluated based on **real value and impact**?
+- [ ] Can the PO explain **why items are built, why others wait, and what evidence would change a decision**?
+- [ ] Are plans and forecasts communicated **conditionally**, rather than turning distant ideas into hard promises?
+- [ ] Does the whole team use user and workflow data to **deliver incrementally, learn, and continuously improve**?
 
-**Ghi nhớ:** Product Owner chịu trách nhiệm giải trình về **tối đa hóa giá trị sản phẩm** và **quản lý Product Backlog hiệu quả**, không phải giám sát mọi task. Một PO làm tốt giúp Scrum Team hiểu mục tiêu, lựa chọn công việc có ý nghĩa, nhận phản hồi sớm và điều chỉnh thứ tự đầu tư khi có bằng chứng mới. Chính sự phối hợp giữa **quyết định sản phẩm có căn cứ**, **Increment đạt chất lượng** và **cải tiến liên tục** mới tạo ra giá trị bền vững trong Agile.
+**Remember:** The Product Owner is accountable for **maximizing product value** and **effective Product Backlog management**, not policing every task. A strong PO helps the Scrum Team understand the goal, select meaningful work, gather early feedback, and adjust investment priorities as new evidence emerges. It is the combination of **informed product decisions**, **quality Increments**, and **continuous improvement** that creates sustainable Agile value.

@@ -1,24 +1,24 @@
-# Dependency trực tiếp, bắc cầu, constraint và artifact trong Gradle
+# Direct Dependencies, Transitive Dependencies, Constraints, and Artifacts in Gradle
 
-## 1. Mục tiêu và mô hình tổng quan
+## 1. Objective and High-Level Model
 
-Khi khai báo `implementation("org.apache.httpcomponents:httpclient:4.5.13")`, Gradle không chỉ tải một tệp JAR. Nó cần đọc thông tin của module, theo các quan hệ dependency, chọn version phù hợp, áp dụng constraints, chọn variant theo classpath và cuối cùng cung cấp **artifacts** cho công việc biên dịch/chạy ứng dụng.
+When declaring `implementation("org.apache.httpcomponents:httpclient:4.5.13")`, Gradle does not merely download a single JAR file. It must read the module's metadata, follow dependency relationships, select appropriate versions, apply constraints, choose variants per classpath, and ultimately supply **artifacts** for compiling or running the application.
 
-Bốn khái niệm quan trọng:
+Four key concepts:
 
-- **Dependency trực tiếp (direct)**: quan hệ được project của bạn khai báo trong `dependencies { }`, ví dụ `implementation("g:n:v")` hoặc `implementation(project(":lib"))`.
-- **Dependency bắc cầu (transitive)**: dependency mà **một dependency khác** khai báo trong metadata, được đi theo khi Gradle resolve graph phù hợp.
-- **Dependency constraint**: một **yêu cầu về version** của module; chỉ ảnh hưởng khi module đó đã có mặt trong graph. Constraint **không tự thêm** module hoặc JAR.
-- **Artifact**: file/thư mục thực tế được cung cấp bởi một component/variant sau resolution, chẳng hạn `.jar`, `.zip` hoặc classes directory.
+- **Direct dependency**: a relationship declared by your project inside `dependencies { }`, such as `implementation("g:n:v")` or `implementation(project(":lib"))`.
+- **Transitive dependency**: a dependency declared by **another dependency** in its metadata, followed when Gradle resolves the corresponding graph.
+- **Dependency constraint**: a **version requirement** on a module; it only takes effect when that module is already present in the graph. A constraint **never adds** a module or JAR by itself.
+- **Artifact**: the actual file or directory supplied by a component/variant after resolution, such as a `.jar`, `.zip`, or classes directory.
 
-Bài tập trung vào sự khác biệt của bốn khái niệm này, cách chúng kết nối qua configuration/variant/metadata và cách tìm lý do Gradle chọn một version. Ví dụ sử dụng **Gradle Kotlin DSL**, Java 17+ và Gradle Wrapper.
+This lesson focuses on the distinctions among these four concepts, how they connect via configurations, variants, and metadata, and how to find why Gradle selected a particular version. Examples use **Gradle Kotlin DSL**, Java 17+, and the Gradle Wrapper.
 
-## 2. Từ khai báo đến file classpath
+## 2. From Declaration to Classpath Files
 
-Sơ đồ giả định: ứng dụng trực tiếp dùng A; A cần B, B cần C; ứng dụng bổ sung constraint cho C.
+Hypothetical diagram: the app directly uses A; A requires B, B requires C; the app adds a constraint for C.
 
 ~~~text
-Ứng dụng app
+Application app
   |
   +-- A:1.0                  direct dependency
        |
@@ -26,34 +26,34 @@ Sơ đồ giả định: ứng dụng trực tiếp dùng A; A cần B, B cần 
             |
             +-- C:1.0        transitive dependency
 
-Constraint: C >= 1.5         không tự tạo cạnh gọi C
-                              nhưng điều chỉnh C vì C đã có mặt
+Constraint: C >= 1.5         does not create an edge requiring C by itself
+                              but adjusts C because C is already present
 
-Sau conflict resolution:
-  selected version của C có thể là 1.5 hoặc cao hơn
-  (phụ thuộc các yêu cầu khác)
+After conflict resolution:
+  selected version of C may be 1.5 or higher
+  (depending on other requirements)
 
-Sau variant/artifact resolution:
-  A.jar, B.jar, C.jar ... là các file được chọn
+After variant/artifact resolution:
+  A.jar, B.jar, C.jar ... are the selected files
 ~~~
 
-Sơ đồ chỉ minh họa; không phải output từ một lần chạy thật. Mỗi **configuration** có một graph riêng. `compileClasspath` có thể khác `runtimeClasspath`; Gradle có thể chọn variant của project dependency cung cấp **classes directory** thay vì JAR. Do đó, danh sách file trong cache không phải mô hình dependency đầy đủ.
+This diagram is illustrative only; it is not output from an actual run. Each **configuration** has its own graph. `compileClasspath` can differ from `runtimeClasspath`; Gradle may select a variant of a project dependency that provides a **classes directory** instead of a JAR. Therefore, the list of files in the cache is not the complete dependency model.
 
-| Đối tượng | Ví dụ | Vai trò |
+| Entity | Example | Role |
 | --- | --- | --- |
-| Dependency declaration | `implementation("g:n:1.0")` | Yêu cầu một component từ configuration. |
-| Module coordinate | `commons-codec:commons-codec:1.15` | Danh tính group/name/version. |
-| Metadata | `.module`, `pom.xml`, `ivy.xml` | Mô tả dependencies, versions, variants/artifacts. |
-| Constraint | `constraints { implementation("g:n:1.5") }` | Điều kiện version, không tự thêm dependency. |
-| Variant | `apiElements`, `runtimeElements` | Cách một component được tiêu thụ theo attributes. |
-| Artifact | `library-1.0.jar` | File thực tế được giải quyết. |
-| Resolvable configuration | `runtimeClasspath` | Graph và artifacts dành cho một nhu cầu tiêu thụ. |
+| Dependency declaration | `implementation("g:n:1.0")` | Requests a component for a configuration. |
+| Module coordinate | `commons-codec:commons-codec:1.15` | Group/name/version identity. |
+| Metadata | `.module`, `pom.xml`, `ivy.xml` | Describes dependencies, versions, and variants/artifacts. |
+| Constraint | `constraints { implementation("g:n:1.5") }` | Version condition; does not add a dependency by itself. |
+| Variant | `apiElements`, `runtimeElements` | How a component is consumed according to attributes. |
+| Artifact | `library-1.0.jar` | Actual resolved file. |
+| Resolvable configuration | `runtimeClasspath` | Graph and artifacts for a specific consumption need. |
 
-Một module có thể xuất ra nhiều artifact/variant; một artifact không nhất thiết chứa thông tin về module bắc cầu. **Direct/transitive là quan hệ trong graph; artifact là kết quả vật lý.**
+One module can produce multiple artifacts/variants; an artifact does not necessarily contain information about transitive modules. **Direct/transitive are relationships in the graph; an artifact is the physical result.**
 
-## 3. Dependency trực tiếp và các loại tọa độ
+## 3. Direct Dependencies and Coordinate Types
 
-Với external module, ký hiệu thường dùng:
+For external modules, the standard notation is:
 
 ~~~text
 group:name:version
@@ -63,7 +63,7 @@ commons-codec:commons-codec:1.15
 org.apache.commons:commons-lang3:3.14.0
 ~~~
 
-Tạo dependency trong `build.gradle.kts`:
+Declaring dependencies in `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -82,38 +82,38 @@ dependencies {
 }
 ~~~
 
-Đây là mẫu minh họa **scope**; không chứa test/source nên không phải ứng dụng hoàn chỉnh. Version là mốc ví dụ, không mặc định là version mới nhất.
+This is a **scope** demonstration snippet; it contains no tests or sources, so it is not a complete application. Versions are example baselines, not assumed to be the latest versions.
 
-- `implementation`: dependency cần để triển khai ứng dụng, thường có trên compile và runtime classpath của project.
-- `compileOnly`: có lúc biên dịch nhưng không tự có trong runtime graph.
-- `runtimeOnly`: dùng khi chạy, không để source chính import API khi compile.
-- `testImplementation`: dùng cho source set test, không mặc định vào artifact runtime sản phẩm.
-- `api`: có khi áp dụng `java-library` plugin; dependency là một phần API công khai của thư viện và ảnh hưởng compile classpath của consumer.
+- `implementation`: dependency needed to implement the application, normally present on both compile and runtime classpaths of the project.
+- `compileOnly`: available during compilation, not automatically included in the runtime graph.
+- `runtimeOnly`: used at runtime, not exposed to main source imports at compile time.
+- `testImplementation`: used for the test source set, not included in the production runtime artifact by default.
+- `api`: available when the `java-library` plugin is applied; the dependency is part of the library's public API and affects the consumer's compile classpath.
 
-**Một dòng khai báo không phải một version pin cứng.** Nếu `implementation("commons-codec:commons-codec:1.11")` nhưng graph có yêu cầu khác cần 1.15, Gradle có thể chọn 1.15. `1.11` là **requested version**, còn `1.15` có thể là **selected version**. Cách chọn cụ thể còn phụ thuộc constraints, version ranges, selection rules và metadata.
+**A declaration line is not a hard version pin.** If `implementation("commons-codec:commons-codec:1.11")` is declared while another requirement in the graph needs `1.15`, Gradle can select `1.15`. `1.11` is the **requested version**, while `1.15` may be the **selected version**. Exact selection also depends on constraints, version ranges, selection rules, and metadata.
 
-### Module, project và file dependency
+### Module, Project, and File Dependencies
 
-Ba loại thường gặp:
+Three common kinds:
 
 ~~~kotlin
 dependencies {
-    // External module dependency: có metadata từ repository.
+    // External module dependency: has metadata from a repository.
     implementation("org.apache.commons:commons-lang3:3.14.0")
 
-    // Project dependency: chỉ dùng khi :lib được include trong settings.
+    // Project dependency: only use when :lib is included in settings.
     // implementation(project(":lib"))
 
-    // File dependency: chỉ hợp lệ nếu file thực sự tồn tại.
+    // File dependency: only valid if the file actually exists.
     // implementation(files("libs/local-helper.jar"))
 }
 ~~~
 
-Hai dòng comment cần điều kiện ngoài file này, nên **không bỏ dấu comment** nếu project chưa có `:lib` hoặc JAR. File dependency **không có transitive module metadata**; Gradle không tự suy ra những JAR khác mà local-helper cần. Project dependency lại có thể mang variant/task dependency và các transitive dependencies do project kia công bố.
+The two commented lines depend on conditions outside this file, so **do not uncomment them** unless the project already has `:lib` or the JAR. A file dependency **has no transitive module metadata**; Gradle does not automatically deduce other JARs that `local-helper` needs. By contrast, a project dependency can carry variant/task dependencies and transitive dependencies published by that project.
 
-## 4. Dependency bắc cầu đến từ metadata
+## 4. Transitive Dependencies Come from Metadata
 
-Ví dụ ứng dụng chỉ khai báo:
+For example, suppose an application declares only:
 
 ~~~kotlin
 dependencies {
@@ -121,7 +121,7 @@ dependencies {
 }
 ~~~
 
-Module này được publish cùng metadata mô tả các thư viện cần thiết như `httpcore`, `commons-logging`, `commons-codec`. Khi resolve `runtimeClasspath`, Gradle có thể tạo cây rút gọn:
+This module is published with metadata describing required libraries such as `httpcore`, `commons-logging`, and `commons-codec`. When resolving `runtimeClasspath`, Gradle may produce a condensed tree:
 
 ~~~text
 runtimeClasspath
@@ -131,29 +131,29 @@ runtimeClasspath
      \--- commons-codec:commons-codec:1.11
 ~~~
 
-Đây là sơ đồ **rút gọn**; version chính xác của các dependency phải xem bằng lệnh Gradle thật. Dòng `commons-codec` là transitive: app không viết nó nhưng metadata của `httpclient` yêu cầu nó. Một module có thể xuất hiện qua nhiều đường (A → C và B → C), không đồng nghĩa Gradle mặc nhiên đặt hai phiên bản C khác nhau trên classpath.
+This is an **abbreviated** diagram; exact dependency versions must be inspected with an actual Gradle command. `commons-codec` is transitive: the app did not write it, but `httpclient`'s metadata requires it. A module can appear via multiple paths (A → C and B → C), which does not mean Gradle puts two different versions of C onto the classpath by default.
 
-**Không dựa vào dependency bắc cầu làm API của mã nguồn ứng dụng.** Nếu Java của bạn trực tiếp import `org.apache.commons.codec.*`, hãy khai báo chính `commons-codec` là direct dependency. Nếu chỉ muốn quản lý version codec mà ứng dụng không dùng API của nó trực tiếp, constraint phù hợp hơn:
+**Do not rely on a transitive dependency as part of your application source API.** If your Java code directly imports `org.apache.commons.codec.*`, declare `commons-codec` itself as a direct dependency. If you only want to manage the `codec` version without the app using its API directly, a constraint is more appropriate:
 
 ~~~kotlin
 dependencies {
-    // App trực tiếp gọi API HttpClient.
+    // App calls the HttpClient API directly.
     implementation("org.apache.httpcomponents:httpclient:4.5.13")
 
     constraints {
-        // Chỉ ảnh hưởng nếu commons-codec có mặt trong graph.
+        // Takes effect only if commons-codec is present in the graph.
         implementation("commons-codec:commons-codec:1.15") {
-            because("Tránh version codec bắc cầu cũ")
+            because("Avoid an older transitive codec version")
         }
     }
 }
 ~~~
 
-**Transitivity không có nghĩa bất kỳ dependency nào của thư viện đều đi vào mọi classpath**. Metadata, variant/attributes, scope, exclusions và yêu cầu consumer quyết định những quan hệ nào được tính khi resolve.
+**Transitivity does not mean every dependency of a library enters every classpath.** Metadata, variants/attributes, scopes, exclusions, and consumer requirements determine which relationships count during resolution.
 
-## 5. Ví dụ Java 17 chạy được: direct, transitive và constraint
+## 5. Runnable Java 17 Example: Direct, Transitive, and Constraint
 
-Tạo một project đã có Gradle Wrapper, cấu trúc:
+Create a project that already has a Gradle Wrapper, with the structure:
 
 ~~~text
 dependency-lab/
@@ -171,7 +171,7 @@ dependency-lab/
 rootProject.name = "dependency-lab"
 ~~~
 
-`build.gradle.kts` (một file độc lập hoàn chỉnh):
+`build.gradle.kts` (a complete standalone file):
 
 ~~~kotlin
 plugins {
@@ -193,13 +193,13 @@ application {
 }
 
 dependencies {
-    // Direct dependency: code Java sử dụng HttpClient.
+    // Direct dependency: Java code uses HttpClient.
     implementation("org.apache.httpcomponents:httpclient:4.5.13")
 
-    // Constraint cho module xuất hiện transitively.
+    // Constraint for a module that appears transitively.
     constraints {
         implementation("commons-codec:commons-codec:1.15") {
-            because("Yêu cầu version bắc cầu đã được đánh giá")
+            because("Require an evaluated transitive version")
         }
     }
 }
@@ -222,7 +222,7 @@ public final class App {
 }
 ~~~
 
-Chạy từ root:
+Run from the root:
 
 ~~~bash
 ./gradlew --version
@@ -231,17 +231,17 @@ Chạy từ root:
 ./gradlew dependencyInsight --dependency commons-codec --configuration runtimeClasspath
 ~~~
 
-Khi project build và chạy thành công, stdout **của `main`** là:
+When the project builds and runs successfully, the stdout **of `main`** is:
 
 ~~~text
 HttpClient
 ~~~
 
-Đây là chương trình Java 17 biên dịch được thông qua Gradle Application plugin; không cần tạo kết nối HTTP để chạy ví dụ. Máy cần Gradle Wrapper, JDK/toolchain phù hợp và quyền truy cập `mavenCentral()`/cache dependency. `-q` giảm logging của Gradle; log environment hoặc tải toolchain có thể khác, nhưng câu lệnh `System.out.println` trên in một dòng như trên.
+This is a compilable Java 17 program using the Gradle Application plugin; no HTTP connection is needed to run the example. The machine needs the Gradle Wrapper, an appropriate JDK/toolchain, and access to `mavenCentral()` / the dependency cache. `-q` reduces Gradle logging; environment logs or toolchain downloads may differ, but the `System.out.println` statement prints that single line.
 
-### Hiểu dependency report dự kiến
+### Understanding the Expected Dependency Report
 
-Vì metadata của `httpclient:4.5.13` yêu cầu codec cũ hơn, trong một graph không có ràng buộc khác, Gradle sẽ có xu hướng chọn version thỏa constraint `commons-codec:1.15`:
+Because `httpclient:4.5.13` metadata requests an older codec, in a graph with no other restrictions, Gradle will tend to select a version satisfying the constraint `commons-codec:1.15`:
 
 ~~~text
 runtimeClasspath
@@ -251,18 +251,18 @@ runtimeClasspath
 \--- commons-codec:commons-codec:1.15 (c)
 ~~~
 
-Đây là **minh họa đã lược bỏ nhánh**, không phải output đầy đủ được thu thực tế. Ý nghĩa ký hiệu:
+This is a **branch-abbreviated illustration**, not a complete captured output from an actual run. Symbol meanings:
 
-- `1.11 -> 1.15`: một cạnh yêu cầu 1.11 nhưng selected version là 1.15.
-- `(c)`: version constraint, **không phải một file JAR thứ hai**.
-- `(*)` nếu xuất hiện: nhánh đã được trình bày ở nơi khác trong tree.
-- Các đường dẫn chính xác và selection reasons phải kiểm tra `dependencyInsight`.
+- `1.11 -> 1.15`: an edge requested `1.11`, but the selected version is `1.15`.
+- `(c)`: version constraint, **not a second JAR file**.
+- `(*)` if shown: the subtree has already been expanded elsewhere in the tree.
+- Exact paths and selection reasons must be verified with `dependencyInsight`.
 
-**Thí nghiệm quan trọng:** nếu loại bỏ direct dependency `httpclient` và không có thư viện nào khác đem codec vào graph, **giữ constraint codec cũng không thêm codec vào graph**. Đó là sự khác biệt cơ bản với một direct dependency.
+**Key experiment:** if you remove the direct dependency `httpclient` and no other library brings `codec` into the graph, **keeping the `codec` constraint still does not add `codec` to the graph**. That is the fundamental difference from a direct dependency.
 
-## 6. Dependency constraint: giới hạn việc chọn version, không thêm module
+## 6. Dependency Constraint: Constraining Version Selection Without Adding Modules
 
-Constraint dùng để yêu cầu một version/range của module đã hiện diện:
+A constraint specifies a version or range requirement for a module that is already present:
 
 ~~~kotlin
 dependencies {
@@ -270,21 +270,21 @@ dependencies {
 
     constraints {
         implementation("commons-codec:commons-codec:1.15") {
-            because("Đã kiểm thử với codec 1.15 trở lên")
+            because("Tested with codec 1.15 and above")
         }
     }
 }
 ~~~
 
-Cơ chế:
+Mechanism:
 
-1. App yêu cầu `httpclient` trực tiếp.
-2. Metadata của httpclient đưa `commons-codec` vào graph.
-3. Constraint được đánh giá cùng những yêu cầu version khác về codec.
-4. Gradle chọn version tương thích theo conflict resolution. **Version 1.15 ở đây thường diễn đạt yêu cầu tối thiểu tương thích, không mặc định pin đúng 1.15**.
-5. `because` lưu giải thích con người để audit/debug, không làm constraint nghiêm ngặt hơn.
+1. The app requests `httpclient` directly.
+2. `httpclient`'s metadata brings `commons-codec` into the graph.
+3. The constraint is evaluated alongside other version requirements for `codec`.
+4. Gradle selects a compatible version via conflict resolution. **Here, version `1.15` usually expresses a minimum compatible requirement, not an exact pin to `1.15` by default**.
+5. `because` records a human explanation for auditing/debugging and does not make the constraint stricter.
 
-Nếu chỉ có:
+If you only have:
 
 ~~~kotlin
 dependencies {
@@ -294,18 +294,18 @@ dependencies {
 }
 ~~~
 
-thì **không có artifact commons-codec chỉ do block này**. Để code tự sử dụng thư viện, hãy thêm `implementation("commons-codec:commons-codec:1.15")`.
+then **no `commons-codec` artifact is included solely from this block**. For your code to use the library directly, add `implementation("commons-codec:commons-codec:1.15")`.
 
-### Version string, `require`, `strictly`, `prefer` và `reject`
+### Version Strings, `require`, `strictly`, `prefer`, and `reject`
 
-| Cú pháp | Vai trò | Điều cần nhớ |
+| Syntax | Role | Key Point to Remember |
 | --- | --- | --- |
-| `require("1.15")` | Yêu cầu version tương thích, thường vẫn cho nâng cao hơn. | Không pin tuyệt đối. |
-| `strictly("1.15")` | Ràng buộc chính xác 1.15 hoặc một range nghiêm ngặt nếu dùng range. | Xung đột không tương thích có thể làm resolution fail. |
-| `prefer("1.15")` | Thể hiện version ưu tiên. | Yếu hơn một yêu cầu bắt buộc; không bảo đảm selected 1.15. |
-| `reject("1.12")` | Loại version không được phép. | Phải còn version hợp lệ khác để chọn. |
+| `require("1.15")` | Requires a compatible version, usually still allowing upgrades. | Not an absolute pin. |
+| `strictly("1.15")` | Enforces `1.15` exactly or a strict range if a range is given. | Incompatible conflicts can cause resolution to fail. |
+| `prefer("1.15")` | Expresses a preferred version. | Weaker than a required constraint; does not guarantee `1.15` is selected. |
+| `reject("1.12")` | Disallows a prohibited version. | Another valid version must remain available to select. |
 
-Ví dụ thay thế constraint ở trên (không dùng đồng thời hai constraint mâu thuẫn):
+Alternative example replacing the constraint above (do not apply two conflicting constraints at the same time):
 
 ~~~kotlin
 dependencies {
@@ -316,15 +316,15 @@ dependencies {
             version {
                 strictly("1.15")
             }
-            because("Ví dụ pin chính xác để kiểm thử tương thích")
+            because("Example of exact pinning for compatibility testing")
         }
     }
 }
 ~~~
 
-Ràng buộc `strictly` vẫn **không tự thêm** codec vào graph. Nếu dependency khác có strict requirement không tương thích, Gradle có thể từ chối resolve, thay vì lặng lẽ chọn version mà không thỏa cả hai.
+A `strictly` constraint still **does not automatically add** `codec` to the graph. If another dependency has an incompatible strict requirement, Gradle can fail resolution rather than silently picking a version that violates one of them.
 
-Ví dụ thêm về rich version, là **mảnh code đặt bên trong `dependencies { }`**:
+Another example of a rich version—this is a **code snippet placed inside `dependencies { }`**:
 
 ~~~kotlin
 constraints {
@@ -337,11 +337,11 @@ constraints {
 }
 ~~~
 
-Đừng dùng `strictly` hoặc `reject` tùy tiện để “sửa bảo mật” mà không kiểm thử tương thích API; một version cao hơn có thể không binary-compatible trong một số trường hợp.
+Do not use `strictly` or `reject` haphazardly as a "security fix" without testing API compatibility; a higher version may not be binary-compatible in some cases.
 
-## 7. Dependency conflict: requested khác selected
+## 7. Dependency Conflicts: Requested vs. Selected
 
-Giả sử app có nhiều đường dẫn đến một module:
+Suppose the app has multiple paths to a module:
 
 ~~~text
 app
@@ -352,116 +352,116 @@ app
 └── constraint: shared >= 2.5
 ~~~
 
-Trên cùng resolved configuration, Gradle cần chọn một version hợp lệ của `shared` (trong tình huống đơn giản này có thể là `3.0`). Những yếu tố tác động gồm yêu cầu trực tiếp/bắc cầu, version ranges, constraints, platform, strictness, metadata, dependency substitution và selection rules.
+Within the same resolved configuration, Gradle must select a valid version of `shared` (in this simple scenario, potentially `3.0`). Influencing factors include direct/transitive requirements, version ranges, constraints, platforms, strictness, metadata, dependency substitution, and selection rules.
 
-**Sai lầm phổ biến:**
-- “Dependency trực tiếp luôn thắng transitive”: **sai**, vì version được chọn thông qua resolution.
-- “Khai báo ở dòng cuối sẽ thắng”: **sai**, không phải thuật toán ghi đè theo thứ tự dòng.
-- “Constraint có version là đã tải JAR”: **sai**.
-- “Có hai đường đến module nên có hai bản JAR”: **không mặc định**, Gradle thường giải quyết thành một selected module version trên graph đó.
+**Common misconceptions:**
+- "Direct dependencies always beat transitive ones": **false**, because the version is chosen through resolution.
+- "The last declared line wins": **false**; it is not a line-order override algorithm.
+- "A constraint with a version downloads the JAR": **false**.
+- "Two paths to a module mean two JAR copies": **not by default**; Gradle generally resolves to a single selected module version in that graph.
 
-Với xung đột version, hãy dùng `dependencyInsight` để biết **đường nào đã yêu cầu version nào**, và **vì sao Gradle chọn phiên bản cuối**.
+For version conflicts, use `dependencyInsight` to find **which path requested which version**, and **why Gradle selected the final version**.
 
-## 8. Configuration và variant: vì sao compile khác runtime?
+## 8. Configurations and Variants: Why Compile Differs from Runtime
 
-Một project Java có các **bucket configuration** để khai báo dependency và các **resolvable configurations** để tiêu thụ graph.
+A Java project has **bucket configurations** for declaring dependencies and **resolvable configurations** for consuming graphs.
 
-| Configuration | Vai trò | Đặc điểm |
+| Configuration | Role | Characteristics |
 | --- | --- | --- |
-| `implementation` | Khai báo dependency dùng trong triển khai. | Bucket, không phải resolved classpath riêng. |
-| `compileOnly` | Dependency có khi compile, không mặc định runtime. | Dùng đúng khi runtime được cung cấp từ nơi khác. |
-| `runtimeOnly` | Dependency runtime, không cần cho source compile. | Không nên import API module này vào Java source chính. |
-| `testImplementation` | Dependency cho test source set. | Không phải runtime dependency của app sản phẩm. |
-| `api` | Dependency là phần API công khai của Java library. | Có trong `java-library` plugin. |
-| `compileClasspath` | Graph/classpath được chọn cho Java compiler. | Có thể khác runtime. |
-| `runtimeClasspath` | Graph/classpath được chọn khi chạy app. | Thường gồm implementation và runtimeOnly. |
-| `testRuntimeClasspath` | Graph khi chạy test. | Có test dependencies và runtime dependencies liên quan. |
+| `implementation` | Declares dependencies used in implementation. | A bucket, not a standalone resolved classpath. |
+| `compileOnly` | Dependencies present at compile time, not runtime by default. | Proper when runtime provides them elsewhere. |
+| `runtimeOnly` | Runtime dependencies, not needed for main source compilation. | Should not import this module's API in main Java source. |
+| `testImplementation` | Dependencies for the test source set. | Not runtime dependencies of the production app. |
+| `api` | Dependencies forming part of a Java library's public API. | Provided by the `java-library` plugin. |
+| `compileClasspath` | Graph/classpath selected for the Java compiler. | Can differ from runtime. |
+| `runtimeClasspath` | Graph/classpath selected when running the app. | Typically includes `implementation` and `runtimeOnly`. |
+| `testRuntimeClasspath` | Graph when running tests. | Includes test dependencies and relevant runtime dependencies. |
 
-Đừng coi `implementation` là danh sách artifact hoàn chỉnh. Khi chạy:
+Do not treat `implementation` as the complete list of artifacts. When running:
 
 ~~~bash
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Gradle resolve **hai graph có mục đích khác nhau**, có thể chọn các **variants** khác nhau của cùng producer, với artifacts và các cạnh bắc cầu khác nhau. Một constraint khai báo ở `testImplementation` không tự trở thành quy tắc áp cho mọi configuration của cả build.
+Gradle resolves **two graphs with different purposes**, potentially picking different **variants** of the same producer, with different artifacts and transitive edges. A constraint declared in `testImplementation` does not automatically become a rule applied across every configuration in the entire build.
 
-### Variant-aware dependency management
+### Variant-Aware Dependency Management
 
-Producer có thể công bố các variants theo attributes như `org.gradle.usage=java-api`, `org.gradle.usage=java-runtime`, `org.gradle.libraryelements` và phiên bản JVM. Consumer yêu cầu variant phù hợp với compile/runtime và Gradle chọn phần thỏa attributes.
+Producers can publish variants keyed by attributes such as `org.gradle.usage=java-api`, `org.gradle.usage=java-runtime`, `org.gradle.libraryelements`, and JVM version. Consumers request a variant matching compile/runtime needs, and Gradle picks the one satisfying the attributes.
 
-Ví dụ thư viện Java áp dụng `java-library`, dependency `api("g:public:x")` thường hiện trên compile classpath của consumer, còn `implementation("g:private:y")` là chi tiết triển khai, thường không lộ ra compile classpath consumer nhưng cần tại runtime. Đó là lý do không thể suy ra classpath từ danh sách dependency trực tiếp mà bỏ qua variant/metadata.
+For example, in a Java library applying `java-library`, an `api("g:public:x")` dependency generally appears on the consumer's compile classpath, whereas `implementation("g:private:y")` is an implementation detail and normally stays off the consumer's compile classpath while still being required at runtime. That is why you cannot deduce the classpath from the direct dependency list while ignoring variants and metadata.
 
-## 9. Artifact: file được resolve khác component metadata
+## 9. Artifacts: Resolved Files Differ from Component Metadata
 
-Một **component/module** có danh tính và metadata; **artifact** là sản phẩm file/thư mục được công bố/chọn:
+A **component/module** has an identity and metadata; an **artifact** is the published/selected file or directory output:
 
 ~~~text
 Module:
   org.apache.httpcomponents:httpclient:4.5.13
 
-Metadata điển hình:
+Typical metadata:
   httpclient-4.5.13.pom
-  (và có thể Gradle Module Metadata nếu publisher công bố)
+  (and possibly Gradle Module Metadata if published)
 
-Artifact điển hình:
+Typical artifact:
   httpclient-4.5.13.jar
 
-Module bắc cầu:
+Transitive module:
   commons-codec:commons-codec:1.15
 
-Artifact tương ứng:
+Corresponding artifact:
   commons-codec-1.15.jar
 ~~~
 
-Các tên file minh họa quy ước Maven; không phải mọi module đều có một JAR mặc định. Một project dependency có thể cung cấp **classes directories**; một component có thể publish nhiều artifacts và variants cho những mục đích khác nhau.
+Filenames illustrate Maven conventions; not every module has a single default JAR. A project dependency can supply **classes directories**; a component can publish multiple artifacts and variants for different purposes.
 
-### Metadata là nguồn gốc transitivity
+### Metadata Is the Source of Transitivity
 
-- **Gradle Module Metadata** (`.module`): có thể mô tả variants, attributes, capabilities, dependency constraints và rich version semantics.
-- **Maven POM** (`pom.xml`): công bố dependencies/scopes theo Maven; Gradle suy diễn model tương ứng.
-- **Ivy metadata** (`ivy.xml`): có configurations/relations riêng.
-- **Artifact-only**: khi không sử dụng metadata, khả năng biết dependency bắc cầu và variant bị hạn chế mạnh.
+- **Gradle Module Metadata** (`.module`): can describe variants, attributes, capabilities, dependency constraints, and rich version semantics.
+- **Maven POM** (`pom.xml`): publishes Maven dependencies/scopes; Gradle infers the corresponding model.
+- **Ivy metadata** (`ivy.xml`): has its own configurations/relations.
+- **Artifact-only**: when metadata is not used, visibility into transitive dependencies and variants is severely limited.
 
-Constraint do Gradle khai báo được publish đầy đủ qua **Gradle Module Metadata**; các format POM/Ivy không bảo toàn toàn bộ semantics constraint tương đương. Khi làm thư viện dùng chung, cần kiểm thử cả Gradle consumer và, nếu hỗ trợ, Maven consumer.
+Constraints declared by Gradle are fully published via **Gradle Module Metadata**; POM/Ivy formats do not preserve full equivalent constraint semantics. When authoring a shared library, test both Gradle consumers and, if supported, Maven consumers.
 
-## 10. `@jar` và classifier: chỉ lấy artifact có thể bỏ qua metadata
+## 10. `@jar` and Classifiers: Fetching Only an Artifact Can Bypass Metadata
 
-Gradle hỗ trợ **artifact-only notation**, ví dụ:
+Gradle supports **artifact-only notation**, for example:
 
 ~~~kotlin
 dependencies {
-    // Ví dụ cú pháp: không chạy nếu artifact không tồn tại ở repository.
+    // Syntax example: will not run unless the artifact exists in a repository.
     implementation("com.example:legacy-lib:1.0@jar")
 }
 ~~~
 
-Phần `@jar` làm Gradle yêu cầu file JAR theo extension, **bỏ qua metadata-based resolution** cho dependency đó. Hệ quả: **transitive dependencies, variant-aware resolution và capabilities lấy từ metadata không được xử lý theo cách của một module dependency thông thường**.
+The `@jar` suffix makes Gradle request the JAR file by extension, **bypassing metadata-based resolution** for that dependency. Consequence: **transitive dependencies, variant-aware resolution, and capabilities from metadata are not processed the way they are for a normal module dependency**.
 
-Không dùng `@jar` như một “mẹo tăng tốc” trên tất cả dependency. Nếu JAR cần các module khác mà metadata thông thường khai báo, build có thể thiếu dependency và gặp `NoClassDefFoundError` khi chạy.
+Do not use `@jar` as a "speedup trick" on every dependency. If the JAR needs other modules declared in normal metadata, the build can miss dependencies and hit `NoClassDefFoundError` at runtime.
 
-Một artifact cũng có thể mang **classifier** như `sources`, `javadoc` hoặc một flavor đặc biệt. Notation có thể có dạng:
+An artifact may also carry a **classifier** such as `sources`, `javadoc`, or a special flavor. The notation can take the form:
 
 ~~~text
 group:name:version:classifier@extension
 ~~~
 
-Nhưng **classifier khác variant Gradle**: variant có attributes và dependency edges, classifier chỉ nói về tên/loại artifact. Khi publisher có Gradle Module Metadata, nên ưu tiên variant-aware resolution thay vì hard-code classifier nếu mục đích là chọn tính năng hoặc phần Java API/runtime.
+However, a **classifier differs from a Gradle variant**: a variant has attributes and dependency edges, whereas a classifier only denotes an artifact name/type. When a publisher provides Gradle Module Metadata, prefer variant-aware resolution rather than hardcoding a classifier if the goal is selecting a feature or Java API/runtime slice.
 
-### Local file dependency
+### Local File Dependency
 
 ~~~kotlin
 dependencies {
-    // Chỉ hoạt động nếu libs/local-helper.jar có thật trong project.
+    // Only works if libs/local-helper.jar actually exists in the project.
     implementation(files("libs/local-helper.jar"))
 }
 ~~~
 
-Gradle đưa một file vào classpath, nhưng file đó **không tự mang theo metadata module dependency**. Nếu nó cần thư viện khác để chạy, hãy khai báo các dependencies bổ sung hoặc publish module có metadata. Không nên thay dependency có metadata tốt bằng file JAR thủ công chỉ để làm dependency tree ngắn đi.
+Gradle puts the file onto the classpath, but that file **carries no module dependency metadata**. If it needs other libraries at runtime, declare those additional dependencies or publish a module with metadata. Do not replace a dependency with good metadata with a manual JAR file merely to shorten the dependency tree.
 
-## 11. Multi-project: project dependency mang variant và artifacts
+## 11. Multi-Project: Project Dependencies Carry Variants and Artifacts
 
-Giả sử settings khai báo:
+Suppose settings declares:
 
 ~~~kotlin
 rootProject.name = "platform"
@@ -485,7 +485,7 @@ dependencies {
 }
 ~~~
 
-Trong block `plugins` trên, `` đại diện **Kotlin backticks** quanh built-in plugin identifier `java-library` (không phải dấu nháy kép). Khi chép sang file Kotlin DSL, hãy giữ đúng cặp backticks.
+In the `plugins` block above, `` represents **Kotlin backticks** around the built-in plugin identifier `java-library` (not double quotes). When copying to a Kotlin DSL file, preserve the backticks.
 
 `app/build.gradle.kts`:
 
@@ -507,22 +507,22 @@ application {
 }
 ~~~
 
-Hai file Gradle trên chỉ minh họa cấu hình, chưa thể chạy `app:run` nếu chưa cung cấp `src/main/java/example/App.java` thực tế. Quan hệ `implementation(project(":lib"))`:
+These two Gradle files illustrate configuration only and cannot run `app:run` without providing an actual `src/main/java/example/App.java`. The `implementation(project(":lib"))` relationship:
 
-- Là **direct project dependency**, không phải đường dẫn tới JAR.
-- Cho Gradle biết component của lib và cách lấy variants/artifacts phù hợp cho compile/runtime.
-- Thường mang dependency transitively cần thiết của lib tới consumer, theo variant.
-- Có thể làm Gradle sắp xếp task tạo output của lib trước task tiêu thụ của app.
+- Is a **direct project dependency**, not a path to a JAR.
+- Tells Gradle about `lib`'s component and how to obtain appropriate variants/artifacts for compile/runtime.
+- Typically carries `lib`'s needed transitive dependencies to the consumer according to the variant.
+- Enables Gradle to order `lib`'s output-producing tasks before `app`'s consuming tasks.
 
-Dòng `api` của `lib` công bố dependency dùng trong API công khai tới compile classpath của consumer; `implementation` là chi tiết triển khai và thường không cần lộ ở consumer compile classpath, nhưng vẫn có thể cần lúc runtime.
+`lib`'s `api` line exposes dependencies used in the public API to the consumer's compile classpath; `implementation` is an implementation detail and normally stays off the consumer's compile classpath, though it may still be needed at runtime.
 
-Đừng thay `project(":lib")` bằng `files("../lib/build/libs/lib.jar")` nếu không có lý do đặc biệt: cách file path bỏ mất metadata, variant information và dependency scheduling tự nhiên. Nếu chỉ muốn một artifact được sinh từ task cụ thể, cân nhắc outgoing variant/artifact riêng.
+Do not replace `project(":lib")` with `files("../lib/build/libs/lib.jar")` without a specific reason: a file path loses metadata, variant information, and natural task dependency scheduling. If you only want an artifact generated by a specific task, consider a dedicated outgoing variant/artifact.
 
-## 12. Exclude, `isTransitive = false` và constraint là ba việc khác nhau
+## 12. Exclude, `isTransitive = false`, and Constraints Are Three Different Things
 
-**Constraint** làm thay đổi yêu cầu version nhưng **không xóa module khỏi graph**.
+**Constraints** alter version requirements **without removing a module from the graph**.
 
-**Exclude** cố ý loại một dependency khỏi một đường đi, ví dụ:
+**Exclude** intentionally removes a dependency along a path, for example:
 
 ~~~kotlin
 dependencies {
@@ -532,9 +532,9 @@ dependencies {
 }
 ~~~
 
-Đây là cú pháp minh họa, **không phải** khuyến nghị bỏ commons-logging khỏi ứng dụng. Nếu library vẫn cần class từ module bị exclude, runtime có thể fail. Một đường dependency khác vẫn có thể đem module bị exclude vào graph.
+This is illustrative syntax, **not** a recommendation to drop `commons-logging` from your application. If the library still needs classes from the excluded module, runtime can fail. Another dependency path can also still bring the excluded module into the graph.
 
-**Tắt transitive cho declaration cụ thể**:
+**Disabling transitivity for a specific declaration**:
 
 ~~~kotlin
 dependencies {
@@ -544,24 +544,24 @@ dependencies {
 }
 ~~~
 
-Nó ngăn Gradle theo những transitive dependencies qua declaration này, không bảo đảm artifact tự chạy đúng. Những module khác vẫn có thể được yêu cầu bởi các đường khác. Không áp dụng `isTransitive = false` đại trà để giảm kích thước build hoặc che vấn đề security.
+This prevents Gradle from following transitive dependencies through this declaration; it does not guarantee the artifact works by itself. Other modules may still be requested via other paths. Do not apply `isTransitive = false` wholesale to shrink builds or hide security issues.
 
-**Artifact-only `@jar`** bỏ qua metadata của yêu cầu artifact cụ thể, nên cũng có thể mất cả variants và transitive edges. Vì vậy hãy chọn công cụ theo mục tiêu: **nâng version transitive → constraint**; **loại dependency không cần thật → exclude có kiểm thử**; **chỉ lấy một artifact không có metadata → artifact-only notation** khi đã hiểu hậu quả.
+**Artifact-only `@jar`** bypasses metadata on that specific artifact request, which can also lose variants and transitive edges. Therefore, choose the tool to match the goal: **upgrade a transitive version → constraint**; **remove a truly unneeded dependency → tested exclude**; **fetch a single metadata-free artifact → artifact-only notation** when you understand the consequences.
 
-## 13. BOM/platform, version catalog và dependency locking
+## 13. BOM/Platform, Version Catalogs, and Dependency Locking
 
-Các công cụ liên quan:
+Related mechanisms:
 
-| Cơ chế | Mục đích | Có tự thêm mọi thư viện vào classpath? |
+| Mechanism | Purpose | Automatically adds all listed libraries to the classpath? |
 | --- | --- | --- |
-| Dependency constraint | Quản lý version của module hiện diện. | Không. |
-| `platform("g:bom:v")` | Nhập version constraints từ platform/BOM. | Không. |
-| `enforcedPlatform(...)` | Áp version constraints theo cách forced mạnh hơn. | Không; dùng thận trọng vì có thể ảnh hưởng consumer. |
-| Version catalog | Đặt alias + version cho cách khai báo dependency. | Không; phải thật sự dùng alias. |
-| Dependency locking | Ghi/kiểm tra resolved versions để tái lập graph. | Không phải dependency declaration. |
-| Dependency verification | Kiểm tra checksum/chữ ký artifact tải về. | Không ảnh hưởng khái niệm direct/transitive. |
+| Dependency constraint | Manages versions of modules already present. | No. |
+| `platform("g:bom:v")` | Imports version constraints from a platform/BOM. | No. |
+| `enforcedPlatform(...)` | Applies version constraints with stronger forced semantics. | No; use cautiously as it can affect consumers. |
+| Version catalog | Defines aliases + versions for declaring dependencies. | No; the alias must actually be used. |
+| Dependency locking | Records/verifies resolved versions to reproduce the graph. | Not a dependency declaration. |
+| Dependency verification | Verifies checksums/signatures of downloaded artifacts. | Does not change direct/transitive concepts. |
 
-Ví dụ platform (mảnh cấu hình trong project có plugin tạo `implementation`):
+Platform example (a configuration snippet in a project with a plugin that creates `implementation`):
 
 ~~~kotlin
 dependencies {
@@ -572,77 +572,77 @@ dependencies {
 }
 ~~~
 
-BOM cung cấp version constraints cho các module tương ứng nhưng **không tự kéo toàn bộ những thư viện được liệt kê trong BOM**. Đây là mốc version minh họa, cần chọn phiên bản platform/JDK/framework phù hợp với dự án.
+A BOM supplies version constraints for its corresponding modules, **without pulling all libraries listed in the BOM into your project**. This is an illustrative version baseline; choose platform/JDK/framework versions suited to your project.
 
-Một alias trong `gradle/libs.versions.toml` cũng **không tự thêm dependency hoặc constraint**. Nó tạo cách tham chiếu thuận tiện; việc sử dụng alias trong `dependencies` mới tạo yêu cầu. Khi muốn một bộ rules có thể publish qua multi-project, `java-platform` cùng `dependencies { constraints { api(...) } }` là một phương án chính thống.
+An alias in `gradle/libs.versions.toml` also **does not automatically add a dependency or constraint**. It creates a convenient reference; actually using the alias inside `dependencies` creates the requirement. When you want a publishable set of rules across a multi-project build, `java-platform` with `dependencies { constraints { api(...) } }` is an idiomatic approach.
 
-## 14. Cách xem graph và giải thích version thực sự được chọn
+## 14. Viewing the Graph and Explaining the Actual Selected Version
 
-Trong dự án có Wrapper:
+In a project with a Wrapper:
 
 ~~~bash
-# Xem các configuration cùng dependencies của root project.
+# View configurations and dependencies of the root project.
 ./gradlew dependencies
 
-# Xem resolved compile graph.
+# View the resolved compile graph.
 ./gradlew dependencies --configuration compileClasspath
 
-# Xem resolved runtime graph.
+# View the resolved runtime graph.
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Tìm mọi đường đến commons-codec và lý do chọn version.
+# Find all paths to commons-codec and why the version was selected.
 ./gradlew dependencyInsight --dependency commons-codec --configuration runtimeClasspath
 
-# Với module :app của multi-project build.
+# For the :app module in a multi-project build.
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ./gradlew :app:dependencyInsight --dependency commons-codec --configuration runtimeClasspath
 ~~~
 
-Cách đọc `dependencies`:
+How to read `dependencies`:
 
-1. Các nhánh con thể hiện quan hệ trực tiếp/bắc cầu trong configuration đang được resolve.
-2. `requested -> selected` biểu thị version được yêu cầu khác version thực tế.
-3. `(c)` biểu thị constraint; **không phải artifact**.
-4. `(*)` thường biểu thị subtree đã được mở rộng ở một chỗ khác, không phải “trùng JAR”.
-5. `FAILED` hoặc lỗi resolve cần điều tra repository/metadata/version/variant thay vì tự sửa bằng một JAR thủ công.
+1. Sub-branches represent direct and transitive relationships in the configuration being resolved.
+2. `requested -> selected` indicates the requested version differed from the actual selected version.
+3. `(c)` denotes a constraint; **not an artifact**.
+4. `(*)` typically indicates the subtree was already expanded elsewhere, not "duplicate JARs."
+5. `FAILED` or resolution errors require investigating repositories/metadata/versions/variants rather than patching around them with a manual JAR.
 
-`dependencyInsight` bổ sung thông tin về **selection reason** như “By constraint”, “By conflict resolution”, “Was requested”, “Forced” và đường nào đã đưa module vào graph. Nếu tên module quá phổ biến, dùng `--dependency group:name` để tránh nhiều kết quả trùng; `--single-path` có thể rút ngắn khi graph lớn, `--all-variants` giúp xem variant khi cần (theo Gradle version).
+`dependencyInsight` adds **selection reason** information such as "By constraint", "By conflict resolution", "Was requested", or "Forced", along with the paths that brought the module into the graph. If a module name is very common, use `--dependency group:name` to avoid multiple matching results; `--single-path` can shorten output in large graphs, and `--all-variants` helps inspect variants when needed (depending on Gradle version).
 
-**Lưu ý:** `dependencies --configuration implementation` không phải cách lý tưởng để xem artifact graph; `implementation` là bucket khai báo, thường không resolvable. Hãy xem `compileClasspath`/`runtimeClasspath` thực sự được tiêu thụ.
+**Note:** `dependencies --configuration implementation` is not ideal for inspecting the artifact graph; `implementation` is a declaration bucket and is normally not resolvable. Inspect `compileClasspath`/`runtimeClasspath` that are actually consumed.
 
-## 15. Các tình huống lỗi và quyết định sửa
+## 15. Error Scenarios and Remediation Decisions
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh/sửa |
+| Symptom | Possible Cause | Verification / Fix |
 | --- | --- | --- |
-| `ClassNotFoundException`/`NoClassDefFoundError` khi chạy | Thiếu artifact ở runtime, scope `compileOnly` sai, exclude/tắt transitive. | Xem `runtimeClasspath`, metadata và đường đưa class vào. |
-| `NoSuchMethodError` | Version trên runtime khác version API được dùng khi compile, hoặc thư viện không còn binary-compatible. | So sánh `compileClasspath` và `runtimeClasspath`, `dependencyInsight`. |
-| Có `commons-codec` dù app không khai báo | Module transitive từ `httpclient` hoặc thư viện khác. | `dependencyInsight --dependency commons-codec`. |
-| Có constraint nhưng không tải codec | Không module nào đưa codec vào graph. | Kiểm tra direct/transitive; thêm direct dependency nếu app dùng API codec. |
-| Khai báo 1.11 nhưng chọn 1.15 | Constraint hoặc conflict resolution chọn version khác. | `dependencyInsight` và `(c)`. |
-| Compile fail nhưng runtimeClasspath có module | Dependency `runtimeOnly` hoặc khác variant. | Xem compile graph và `api`/`implementation`. |
-| Local JAR thiếu thư viện | File dependency không có transitive metadata. | Publish module với metadata, hoặc khai báo đầy đủ dependencies. |
-| Dùng `@jar` xong mất dependency bắc cầu | Artifact-only bỏ qua metadata. | Trở lại module notation chuẩn nếu cần transitive. |
-| Strict constraint gây resolution failure | Không có version nào thỏa tất cả yêu cầu. | Xem rich versions, BOM, platform, selection reasons. |
-| Đã có `dependsOn` nhưng task vẫn thiếu file JAR | Task dependency khác dependency graph/artifact selection. | Kiểm tra project dependency/variant, input/output và cấu hình consumer. |
-| Xung đột capabilities/variants | Hai components cùng cung cấp feature hoặc attributes không tương thích. | Xem thông báo Gradle và variant/capability metadata. |
-| Module không có trong repository | Sai tọa độ/version, thiếu repo hoặc metadata. | Kiểm tra `repositories`, proxy/cache và lỗi gốc. |
+| `ClassNotFoundException` / `NoClassDefFoundError` at runtime | Missing runtime artifact, wrong `compileOnly` scope, exclude/disabled transitivity. | Inspect `runtimeClasspath`, metadata, and the path introducing the class. |
+| `NoSuchMethodError` | Runtime version differs from compile-time API version, or library is not binary-compatible. | Compare `compileClasspath` and `runtimeClasspath`, run `dependencyInsight`. |
+| `commons-codec` appears even though app didn't declare it | Transitive module from `httpclient` or another library. | Run `dependencyInsight --dependency commons-codec`. |
+| Constraint exists, but `codec` is not downloaded | No module brings `codec` into the graph. | Check direct/transitive paths; add a direct dependency if the app uses `codec`'s API. |
+| Declared `1.11`, but `1.15` is selected | A constraint or conflict resolution picked another version. | Check `dependencyInsight` and `(c)`. |
+| Compilation fails, but `runtimeClasspath` has the module | `runtimeOnly` dependency or different variant. | Inspect the compile graph and `api`/`implementation`. |
+| Local JAR is missing libraries | File dependency lacks transitive metadata. | Publish the module with metadata, or declare all required dependencies. |
+| Transitive dependencies vanished after using `@jar` | Artifact-only bypasses metadata. | Revert to standard module notation if transitives are needed. |
+| Strict constraint causes resolution failure | No single version satisfies all requirements. | Check rich versions, BOMs, platforms, and selection reasons. |
+| `dependsOn` exists, yet task still lacks JAR file | Task dependencies differ from the dependency graph/artifact selection. | Check project dependencies/variants, inputs/outputs, and consumer config. |
+| Capabilities/variants conflict | Two components provide the same feature or incompatible attributes. | Read Gradle's error message and variant/capability metadata. |
+| Module not found in repository | Wrong coordinates/version, missing repo, or missing metadata. | Check `repositories`, proxy/cache, and root error. |
 
-### Quy trình điều tra
+### Investigation Workflow
 
-1. Xác định lỗi lúc **compile, test hay runtime** rồi chọn configuration tương ứng.
-2. Chạy `dependencies --configuration ...` để nắm graph.
-3. Chạy `dependencyInsight` cho module liên quan, đọc requested/selected, lý do và các đường bắc cầu.
-4. Kiểm tra version requirements từ constraint, BOM, strict rules và những exclusions.
-5. Nếu source code dùng API của module trực tiếp, khai báo dependency trực tiếp.
-6. Nếu chỉ cần thay version transitive, thêm constraint thích hợp với `because(...)` và test lại.
-7. Nếu muốn loại một module, xác minh nó không cần ở runtime trước khi exclude.
-8. Không dùng file dependency hoặc `@jar` chỉ để “giải quyết cho nhanh” mà bỏ metadata cần thiết.
-9. Kiểm thử compile, tests và chạy thật, so sánh artifact của resolved graph.
-10. Với build quan trọng, dùng Gradle Wrapper, dependency locking/verification phù hợp và theo dõi version updates có kiểm soát.
+1. Identify whether the failure happens at **compile, test, or runtime** and choose the corresponding configuration.
+2. Run `dependencies --configuration ...` to understand the graph.
+3. Run `dependencyInsight` for the relevant module; read requested/selected versions, reasons, and transitive paths.
+4. Inspect version requirements from constraints, BOMs, strict rules, and exclusions.
+5. If source code uses a module's API directly, declare it as a direct dependency.
+6. If you only need to adjust a transitive version, add an appropriate constraint with `because(...)` and re-test.
+7. If you want to exclude a module, verify it is not needed at runtime before excluding it.
+8. Do not use file dependencies or `@jar` just for a "quick fix" that drops needed metadata.
+9. Test compilation, tests, and real execution, comparing resolved graph artifacts.
+10. For important builds, use the Gradle Wrapper, appropriate dependency locking/verification, and controlled version updates.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-Cho mô hình:
+Given the model:
 
 ~~~text
 app
@@ -653,43 +653,43 @@ app
 \-- constraint Z >= 1.5
 ~~~
 
-Giả sử không có strict rule hay metadata đặc biệt:
+Assuming no strict rules or special metadata:
 
-1. **Z có được thêm chỉ vì constraint?** Không. Z có mặt nhờ X và Y.
-2. **Z có chắc được chọn 1.5?** Không. Có yêu cầu Z:2.0, version cuối có thể là 2.0.
-3. **Hai cạnh đến Z có mặc nhiên tải hai version?** Không. Gradle resolution hợp nhất yêu cầu trên cùng graph.
-4. **Bỏ X và Y, chỉ giữ constraint, có JAR Z không?** Không.
-5. **Code app tự import API của Z thì sao?** Khai báo direct dependency tới Z.
-6. **Muốn buộc đúng version mà không cho nâng cao hơn?** Dùng `strictly` có chủ đích và kiểm tra conflict.
-7. **Cần biết vì sao Z:2.0 được chọn?** Dùng `dependencyInsight` trên configuration phù hợp.
-8. **Constraint khác artifact ở điểm nào?** Một cái là version requirement; một cái là file thực.
-9. **`files("libs/z.jar")` có tự đọc transitive metadata không?** Không.
-10. **`@jar` có giữ nguyên transitive như module dependency thường không?** Không, nó bypass metadata.
-11. **`api` và `implementation` của Java library có như nhau không?** Không, chúng khác về API visibility tới consumer.
-12. **Tại sao phải chỉ rõ `runtimeClasspath`?** Mỗi resolvable configuration có graph/variant riêng, không thể kết luận từ sai scope.
+1. **Is Z added solely because of the constraint?** No. Z is present because of X and Y.
+2. **Is Z guaranteed to resolve to `1.5`?** No. There is a `Z:2.0` requirement, so the final version can be `2.0`.
+3. **Do the two edges to Z download two versions by default?** No. Gradle resolution unifies requirements within the same graph.
+4. **If X and Y are removed and only the constraint remains, will `Z.jar` be present?** No.
+5. **What if app code directly imports Z's API?** Declare a direct dependency on Z.
+6. **Want to force an exact version without allowing upgrades?** Use `strictly` intentionally and verify there are no conflicts.
+7. **Need to know why `Z:2.0` was selected?** Run `dependencyInsight` on the appropriate configuration.
+8. **How does a constraint differ from an artifact?** One is a version requirement; the other is an actual file.
+9. **Does `files("libs/z.jar")` read transitive metadata automatically?** No.
+10. **Does `@jar` preserve transitives like a normal module dependency?** No, it bypasses metadata.
+11. **Are `api` and `implementation` identical in a Java library?** No, they differ in API visibility to consumers.
+12. **Why must you specify `runtimeClasspath`?** Each resolvable configuration has its own graph/variants; you cannot conclude anything from the wrong scope.
 
-## 17. Checklist cuối
+## 17. Final Checklist
 
-- [ ] Phân biệt direct, transitive, constraint và artifact trong một graph cụ thể.
-- [ ] Biết requested version có thể khác selected version.
-- [ ] Khai báo direct dependency cho library mà code thực sự dùng API.
-- [ ] Dùng constraint để điều chỉnh version transitive khi không cần thêm direct dependency giả.
-- [ ] Không coi constraint là dependency tạo artifact.
-- [ ] Đặt dependency/constraint đúng configuration và hiểu variant compile/runtime.
-- [ ] Dùng `dependencies` và `dependencyInsight` để kiểm chứng, không đoán dựa vào build script.
-- [ ] Không tùy tiện dùng `isTransitive = false`, exclude hoặc `@jar`.
-- [ ] Biết metadata Maven/Gradle Module Metadata ảnh hưởng graph/variant/artifact.
-- [ ] Với multi-project, ưu tiên `project(":lib")`/outgoing variants thay vì đường dẫn JAR thủ công.
-- [ ] Kiểm tra runtime behavior và tests sau khi nâng version, pin strict hoặc thay đổi graph.
-- [ ] Cân nhắc version locking và artifact verification để build có thể tái lập, an toàn.
+- [ ] Distinguish direct dependencies, transitive dependencies, constraints, and artifacts in a concrete graph.
+- [ ] Know that the requested version may differ from the selected version.
+- [ ] Declare direct dependencies for libraries whose API your code actually uses.
+- [ ] Use constraints to adjust transitive versions without adding fake direct dependencies.
+- [ ] Do not treat constraints as dependencies that create artifacts.
+- [ ] Place dependencies/constraints in the right configuration and understand compile/runtime variants.
+- [ ] Use `dependencies` and `dependencyInsight` to verify instead of guessing from the build script.
+- [ ] Avoid arbitrarily using `isTransitive = false`, `exclude`, or `@jar`.
+- [ ] Understand how Maven/Gradle Module Metadata impacts graphs, variants, and artifacts.
+- [ ] In multi-project builds, prefer `project(":lib")`/outgoing variants over manual JAR file paths.
+- [ ] Check runtime behavior and tests after upgrading versions, strictly pinning, or changing the graph.
+- [ ] Consider version locking and artifact verification for reproducible, secure builds.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — Declaring Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html): module/project/file dependencies và cách khai báo.
-- [Gradle — Dependency Constraints](https://docs.gradle.org/current/userguide/dependency_constraints.html): constraint không thêm module, rich versions, transitivity và publication.
-- [Gradle — Graph Resolution](https://docs.gradle.org/current/userguide/graph_resolution.html): graph, requested/selected components, resolution và variants.
-- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`, `dependencyInsight` và selection reasons.
+- [Gradle — Declaring Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html): module/project/file dependencies and declaration syntax.
+- [Gradle — Dependency Constraints](https://docs.gradle.org/current/userguide/dependency_constraints.html): constraints not adding modules, rich versions, transitivity, and publication.
+- [Gradle — Graph Resolution](https://docs.gradle.org/current/userguide/graph_resolution.html): graphs, requested/selected components, resolution, and variants.
+- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`, `dependencyInsight`, and selection reasons.
 - [Gradle — Metadata Formats](https://docs.gradle.org/current/userguide/supported_metadata_formats.html): Gradle Module Metadata, POM, Ivy, variants/artifacts.
-- [Gradle — Resolving Specific Artifacts](https://docs.gradle.org/current/userguide/resolving_specific_artifacts.html): artifact-only `@extension` và classifier.
-- [Gradle — Publishing Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): khả năng publish dependency constraints.
-- [Gradle — Multi-project Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies_between_subprojects.html): project dependencies, outgoing artifacts và variants.
+- [Gradle — Resolving Specific Artifacts](https://docs.gradle.org/current/userguide/resolving_specific_artifacts.html): artifact-only `@extension` and classifiers.
+- [Gradle — Publishing Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): publishing dependency constraints.
+- [Gradle — Multi-project Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies_between_subprojects.html): project dependencies, outgoing artifacts, and variants.

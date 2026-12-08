@@ -1,28 +1,28 @@
-# Bắt mọi lỗi hoặc tiếp tục sau lỗi khiến mất dữ liệu âm thầm
+# Catching All Errors or Continuing After Errors Causes Silent Data Loss
 
-Trong pipeline reactive, lỗi là một tín hiệu kết thúc. Khi một `Flux` phát `onError`, subscription đó kết thúc và không thể tiếp tục phát các phần tử tiếp theo. Vì muốn hệ thống “chịu lỗi tốt hơn”, lập trình viên đôi khi dùng `onErrorResume` trả về `Mono.empty()`, `onErrorComplete()` hoặc `onErrorContinue()` ở phạm vi quá rộng. Những cách này có thể làm request trông như thành công trong khi một phần dữ liệu đã bị bỏ qua mà không ai biết.
+In a reactive pipeline, an error is a terminal signal. When a `Flux` emits `onError`, that subscription terminates and cannot keep emitting subsequent elements. Hoping to make systems "more fault-tolerant," developers sometimes use `onErrorResume` returning `Mono.empty()`, `onErrorComplete()`, or `onErrorContinue()` across an overly broad scope. These approaches can make a request appear successful while a portion of the data was silently dropped without anyone knowing.
 
-Bài học thuộc chương **Lỗi thường gặp** của module `REACTIVE_PROGRAMMING`. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, điều khiển scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trọng tâm ở đây là phân biệt lỗi kết thúc luồng với lỗi của một bản ghi, tránh bắt mọi exception, và thiết kế chính sách tiếp tục có thể kiểm toán thay vì âm thầm loại bỏ dữ liệu.
+This lesson belongs to the **Common Pitfalls** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. The focus here is distinguishing stream-terminating errors from per-record errors, avoiding catching all exceptions, and designing auditable continuation policies instead of silently discarding data.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `onError` kết thúc subscription và không thể tự tiếp tục nguồn cũ.
-- Phân biệt `doOnError`, `onErrorMap`, `onErrorResume`, `onErrorReturn` và `onErrorComplete`.
-- Nhận diện cách dùng `onErrorContinue` có thể làm mất phần tử hoặc che giấu lỗi.
-- Đặt phục hồi bên trong từng Publisher con khi muốn cô lập lỗi theo bản ghi.
-- Giữ lại kết quả thành công, lỗi từng phần tử và thông tin dead-letter trong mô hình dữ liệu rõ ràng.
-- Chỉ retry lỗi tạm thời và hiểu nguy cơ phát lại side effect.
-- Kiểm thử lỗi terminal, fallback, dữ liệu bị bỏ qua và số lượng bản ghi bằng `StepVerifier`.
+- Explain why `onError` terminates a subscription and cannot resume the original source on its own.
+- Distinguish `doOnError`, `onErrorMap`, `onErrorResume`, `onErrorReturn`, and `onErrorComplete`.
+- Identify how misusing `onErrorContinue` can drop elements or mask bugs.
+- Place recovery inside each inner Publisher when isolating errors per record.
+- Preserve success outcomes, per-element errors, and dead-letter info in an explicit data model.
+- Retry only transient errors and understand the risk of replaying side effects.
+- Test terminal errors, fallbacks, skipped items, and record counts with `StepVerifier`.
 
-## 1. `onError` là tín hiệu kết thúc, không phải một phần tử dữ liệu
+## 1. `onError` Is a Terminal Signal, Not a Data Element
 
-Reactive Streams định nghĩa ba loại tín hiệu chính từ Publisher xuống Subscriber:
+Reactive Streams defines three primary signal types from Publisher to Subscriber:
 
-- `onNext(value)`: phát một phần tử.
-- `onComplete()`: kết thúc bình thường.
-- `onError(error)`: kết thúc do lỗi.
+- `onNext(value)`: emits an element.
+- `onComplete()`: normal termination.
+- `onError(error)`: termination due to error.
 
-Sau `onError` hoặc `onComplete`, Publisher không được phát thêm `onNext` hay một terminal signal thứ hai cho cùng subscription. Đây là hợp đồng của stream. Vì vậy, “bắt lỗi rồi tiếp tục” không thể có nghĩa là yêu cầu một Publisher đã phát `onError` quay lại phát phần tử tiếp theo.
+After `onError` or `onComplete`, a Publisher must not emit another `onNext` or a second terminal signal on the same subscription. This is the stream contract. Therefore, "catch the error and continue" can never mean telling a Publisher that already emitted `onError` to go back to emitting the next element.
 
 ```text
 Publisher
@@ -33,13 +33,13 @@ Publisher
    |
    +---- onError(E) ---> downstream
                            |
-                           +-- subscription kết thúc
-                           +-- không còn onNext(C)
+                           +-- subscription terminates
+                           +-- no more onNext(C)
 ```
 
-Các toán tử phục hồi tạo ra một nhánh Publisher mới hoặc thay đổi cách biểu diễn terminal signal. Chúng không làm cho nguồn ban đầu tiếp tục sau vị trí lỗi.
+Recovery operators switch to a new Publisher branch or alter how the terminal signal is represented. They do not make the original source continue past the failure point.
 
-### Ví dụ: fallback thay phần còn lại của nguồn
+### Example: Fallback Replaces the Remainder of the Source
 
 ```java
 Flux<Integer> values = Flux.concat(
@@ -50,42 +50,42 @@ Flux<Integer> values = Flux.concat(
     .onErrorResume(error -> Flux.just(99));
 ```
 
-Downstream nhận `1`, `2`, `99` rồi hoàn tất. Khi nguồn lỗi, phần còn lại của Publisher ban đầu bị hủy; `3` và `4` không được phát. `onErrorResume` thay nhánh lỗi bằng Publisher `Flux.just(99)`.
+Downstream receives `1`, `2`, `99`, and then completes. When the source errors, the remainder of the original Publisher is cancelled; `3` and `4` are never emitted. `onErrorResume` replaces the error branch with `Flux.just(99)`.
 
-Điều này khác với việc bỏ qua một bản ghi lỗi trong một tập dữ liệu. Nếu yêu cầu nghiệp vụ là xử lý độc lập từng bản ghi và vẫn xử lý các bản ghi còn lại, cần đặt ranh giới xử lý lỗi quanh từng bản ghi, không đặt một fallback chung sau toàn bộ `Flux`.
+This differs from skipping a single bad record in a dataset. If the business requirement is to process each record independently and still process remaining records, place the error-handling boundary around each record rather than placing a single fallback after the entire `Flux`.
 
-## 2. Các toán tử xử lý lỗi không có cùng ý nghĩa
+## 2. Error-Handling Operators Do Not Share the Same Semantics
 
-| Toán tử | Hành vi | Nguy cơ nếu dùng sai |
+| Operator | Behavior | Risk When Misused |
 |---|---|---|
-| `doOnError` | Quan sát lỗi để log, metric hoặc audit; lỗi vẫn truyền xuống. | Tưởng rằng log lỗi nghĩa là đã xử lý lỗi. |
-| `onErrorMap` | Đổi exception thành exception khác rồi tiếp tục phát `onError`. | Làm mất loại lỗi hoặc nguyên nhân gốc nếu mapping sai. |
-| `onErrorResume` | Thay nhánh lỗi bằng một Publisher khác. | Fallback empty hoặc mặc định có thể che giấu dữ liệu thất bại. |
-| `onErrorReturn` | Phát một giá trị thay thế rồi hoàn tất. | Giá trị giả có thể bị hiểu là dữ liệu thật. |
-| `onErrorComplete` | Biến lỗi thành completion bình thường. | Downstream không còn biết luồng đã thất bại. |
-| `onErrorContinue` | Với operator upstream có hỗ trợ, bỏ phần tử gây lỗi và tiếp tục xử lý phần tử khác. | Phần tử bị bỏ có thể biến mất mà không có kết quả lỗi rõ ràng. |
+| `doOnError` | Observes the error for logging, metrics, or audit; error still travels downstream. | Thinking logging an error means the error was handled. |
+| `onErrorMap` | Replaces the exception with another exception and still emits `onError`. | Losing the error type or root cause if mapped poorly. |
+| `onErrorResume` | Replaces the error branch with another Publisher. | An empty or default fallback can mask failed data. |
+| `onErrorReturn` | Emits a replacement value and completes. | Dummy value may be mistaken for real data. |
+| `onErrorComplete` | Turns the error into normal completion. | Downstream can no longer tell the stream failed. |
+| `onErrorContinue` | For supporting upstream operators, drops the failing element and keeps processing others. | Dropped elements can vanish without an explicit failure outcome. |
 
-Chọn toán tử dựa trên hợp đồng nghiệp vụ:
+Choose operators according to the business contract:
 
-- Nếu thao tác thất bại thì request phải thất bại, giữ `onError` và ánh xạ ở ranh giới phù hợp.
-- Nếu cần đổi loại exception nhưng vẫn báo lỗi, dùng `onErrorMap`.
-- Nếu có nguồn thay thế đáng tin cậy, dùng `onErrorResume` và ghi nhận việc fallback.
-- Nếu có giá trị mặc định hợp lệ, dùng `onErrorReturn` nhưng biểu diễn rõ nguồn gốc mặc định.
-- Chỉ biến lỗi thành completion khi hợp đồng cho phép bỏ qua lỗi đó và việc bỏ qua được quan sát.
-- Chỉ dùng `onErrorContinue` khi đã xác minh operator upstream hỗ trợ semantics này và có chính sách ghi nhận phần tử bị loại.
+- If a failed operation means the request must fail, keep `onError` and map it at the appropriate boundary.
+- If you need to change the exception type while still failing, use `onErrorMap`.
+- If a reliable alternative source exists, use `onErrorResume` and record the fallback.
+- If a valid default value exists, use `onErrorReturn` while clearly representing its default origin.
+- Convert errors to completion only when the contract permits ignoring that error and the omission is observable.
+- Use `onErrorContinue` only after verifying that upstream operators support its semantics and a policy exists to record dropped elements.
 
-## 3. `doOnError` chỉ quan sát, không phục hồi
+## 3. `doOnError` Only Observes; It Does Not Recover
 
-Một đoạn code thường gây hiểu nhầm:
+A commonly misunderstood snippet:
 
 ```java
 Flux<Order> orders = orderSource
-    .doOnError(error -> log.error("Không đọc được đơn hàng", error));
+    .doOnError(error -> log.error("Could not read order", error));
 ```
 
-`doOnError` không biến lỗi thành dữ liệu hoặc completion. Subscriber vẫn nhận `onError`; controller WebFlux hoặc caller vẫn phải xử lý lỗi. Đây là hành vi thường mong muốn khi lỗi cần được báo lên tầng gọi.
+`doOnError` does not turn an error into data or completion. The Subscriber still receives `onError`; the WebFlux controller or caller still has to handle the error. This is usually the desired behavior when errors must propagate to the calling layer.
 
-Có thể kết hợp quan sát với phục hồi:
+You can combine observation with recovery:
 
 ```java
 Mono<Profile> profile = profileClient.find(userId)
@@ -94,13 +94,13 @@ Mono<Profile> profile = profileClient.find(userId)
         error -> profileCache.find(userId));
 ```
 
-Đặt `doOnError` trước `onErrorResume` giúp ghi nhận lỗi nguồn chính trước khi nó được thay thế. Nếu chỉ đặt `doOnError` sau `onErrorResume`, hook đó sẽ quan sát lỗi còn thoát ra từ fallback hoặc các lỗi không được phục hồi; nó không nhìn thấy lỗi chính đã được thay thế thành công.
+Placing `doOnError` before `onErrorResume` records the primary source's failure before it is replaced. If `doOnError` is placed only after `onErrorResume`, that hook observes errors escaping the fallback or unrecovered errors; it never sees the primary error that was successfully replaced.
 
-Không log cùng một exception ở mọi tầng. Hãy chọn một ranh giới chịu trách nhiệm ghi log, đồng thời phát metric riêng cho số lần fallback và tỷ lệ fallback thành công. Không ghi payload nhạy cảm hoặc thông tin xác thực vào log.
+Do not log the same exception at every layer. Pick one boundary responsible for logging, and emit separate metrics for fallback counts and fallback success rates. Never log sensitive payloads or credentials.
 
-## 4. `onErrorResume(error -> Mono.empty())` có thể làm mất dữ liệu
+## 4. `onErrorResume(error -> Mono.empty())` Can Drop Data
 
-Đoạn code sau nhìn có vẻ giúp pipeline không bị dừng:
+The following code looks like it keeps the pipeline from stopping:
 
 ```java
 Flux<Receipt> receipts = inputRecords
@@ -108,60 +108,60 @@ Flux<Receipt> receipts = inputRecords
     .onErrorResume(error -> Mono.empty());
 ```
 
-Nhưng `onErrorResume` nằm sau `flatMap`, nên nó xử lý lỗi của toàn bộ pipeline. Khi một inner Publisher lỗi, lỗi đi ra ngoài `flatMap`; fallback empty thay phần còn lại của chuỗi bằng một Publisher hoàn tất rỗng. Các record chưa được xử lý có thể không được tiếp tục, trong khi downstream chỉ thấy completion bình thường.
+However, `onErrorResume` sits after `flatMap`, so it handles errors for the whole pipeline. When one inner Publisher fails, the error exits `flatMap`; the empty fallback replaces the rest of the chain with a Publisher that completes empty. Unprocessed records may never run, while downstream sees only normal completion.
 
-Nếu mục tiêu là cô lập lỗi theo từng record, hãy đặt phục hồi bên trong mapper của `flatMap`:
+If the goal is per-record error isolation, put recovery inside the `flatMap` mapper:
 
 ```java
 Flux<Receipt> receipts = inputRecords
     .flatMap(record -> createReceipt(record)
         .onErrorResume(RecoverableRecordException.class, error -> {
-            log.warn("Bỏ qua record id={}", record.id(), error);
+            log.warn("Skipping record id={}", record.id(), error);
             return Mono.empty();
         }), 8);
 ```
 
-Ở đây, lỗi thuộc loại `RecoverableRecordException` chỉ kết thúc inner Publisher của record hiện tại. `flatMap` bên ngoài vẫn có thể tiếp tục nhận và xử lý record khác. Tuy nhiên, record lỗi không tạo `Receipt`; nếu chỉ log rồi bỏ qua, dữ liệu vẫn không được xử lý thành công. Với import, thanh toán, audit hoặc xử lý dữ liệu cần kiểm toán, nên phát ra một kết quả lỗi có cấu trúc hoặc lưu record vào dead-letter store.
+Here, a `RecoverableRecordException` terminates only the inner Publisher of the current record. The outer `flatMap` can keep receiving and processing other records. Still, the failing record produces no `Receipt`; if you only log and skip, that record was never processed successfully. For imports, payments, auditing, or auditable processing, emit a structured failure outcome or persist the record to a dead-letter store.
 
-### Vị trí phục hồi quyết định phạm vi lỗi
+### Recovery Position Determines Error Scope
 
 ```text
-Phục hồi ngoài flatMap:
+Recovery outside flatMap:
 
 records -> flatMap(process) -> onErrorResume(empty)
                                   |
-                                  +-- một lỗi có thể thay toàn bộ phần còn lại
+                                  +-- one error can replace the entire remainder
 
-Phục hồi trong từng inner:
+Recovery inside each inner Publisher:
 
 records -> flatMap(record -> process(record)
                               -> onErrorResume(per-record policy))
                                   |
-                                  +-- lỗi được xử lý trong phạm vi record
+                                  +-- error is handled within record scope
 ```
 
-Đặt operator sau vùng cần bảo vệ. Nếu cần tiếp tục từng phần tử, phạm vi phục hồi phải tương ứng với một phần tử hoặc một đơn vị công việc độc lập.
+Place the operator directly after the region to be protected. If per-element continuation is needed, the recovery scope must correspond to one element or one independent unit of work.
 
-## 5. Không bắt mọi exception rồi giả vờ thành công
+## 5. Never Catch All Exceptions and Pretend Success
 
-Một anti-pattern khác là bắt tất cả lỗi rồi trả giá trị mặc định:
+Another anti-pattern is catching all errors and returning a default value:
 
 ```java
 Mono<Account> account = accountClient.load(accountId)
     .onErrorResume(error -> Mono.just(Account.empty()));
 ```
 
-Code này có thể biến các tình huống rất khác nhau thành cùng một kết quả:
+This code collapses very different situations into the exact same result:
 
-- Timeout do upstream chậm.
-- Lỗi xác thực hoặc phân quyền.
-- Dữ liệu không hợp lệ.
-- Lỗi lập trình như `NullPointerException`.
-- Lỗi cấu hình hoặc lỗi hệ thống không thể phục hồi.
+- Timeouts caused by slow upstream.
+- Authentication or authorization errors.
+- Invalid data.
+- Programming errors like `NullPointerException`.
+- Configuration errors or unrecoverable system failures.
 
-Caller không còn phân biệt được tài khoản thật với giá trị giả. Nếu giá trị mặc định được dùng cho quyết định tiếp theo, ứng dụng có thể ghi dữ liệu sai hoặc cấp quyền sai.
+The caller can no longer distinguish a real account from a synthetic default. If that default value drives subsequent decisions, the application can write corrupt data or grant wrong permissions.
 
-Hãy lọc loại lỗi được phép phục hồi:
+Filter to the specific error types allowed to recover:
 
 ```java
 Mono<Account> account = accountClient.load(accountId)
@@ -170,22 +170,22 @@ Mono<Account> account = accountClient.load(accountId)
     );
 ```
 
-Các lỗi không khớp loại exception tiếp tục truyền xuống. Nếu fallback cũng lỗi, lỗi của fallback tiếp tục được phát; không được giả định nguồn dự phòng chắc chắn thành công.
+Errors not matching that exception type continue propagating downstream. If the fallback also fails, the fallback's error continues propagating; never assume the fallback source is guaranteed to succeed.
 
-### Không bắt `Throwable` để tiếp tục
+### Do Not Catch `Throwable` to Continue
 
-Không nên dùng `onErrorResume(Throwable.class, ...)` hoặc catch mọi `Throwable` để biến mọi tình huống thành dữ liệu hợp lệ. `Throwable` bao gồm cả các lỗi nghiêm trọng của JVM mà ứng dụng thường không thể phục hồi an toàn. Hãy bắt các exception thuộc phạm vi nghiệp vụ/hạ tầng đã xác định, và để lỗi không mong đợi truyền đến error boundary của ứng dụng.
+Avoid `onErrorResume(Throwable.class, ...)` or catching any `Throwable` to convert every failure into valid data. `Throwable` includes critical JVM errors from which applications normally cannot recover safely. Catch only well-defined business/infrastructure exceptions, and let unexpected errors reach the application's error boundary.
 
-## 6. `onErrorComplete` có thể che giấu thất bại
+## 6. `onErrorComplete` Can Hide Failures
 
-`onErrorComplete()` thay `onError` bằng `onComplete`. Downstream thấy stream hoàn tất bình thường dù nguồn đã thất bại:
+`onErrorComplete()` replaces `onError` with `onComplete`. Downstream sees the stream finish normally even though the source failed:
 
 ```java
 Flux<AuditEvent> events = auditSource
     .onErrorComplete();
 ```
 
-Nếu audit là bắt buộc, cách này rất nguy hiểm: ứng dụng có thể tiếp tục request mà không có bản ghi audit. Nếu nghiệp vụ thực sự cho phép bỏ qua một nguồn phụ không quan trọng, cần ghi nhận rõ việc nguồn phụ thất bại:
+If auditing is mandatory, this is dangerous: the application can proceed with a request without an audit record. If business rules truly allow omitting a secondary non-critical source, record the secondary source's failure explicitly:
 
 ```java
 Flux<Recommendation> recommendations = recommendationClient.load(userId)
@@ -193,39 +193,39 @@ Flux<Recommendation> recommendations = recommendationClient.load(userId)
     .onErrorComplete(TemporaryRecommendationException.class);
 ```
 
-Trong ví dụ, chỉ lỗi tạm thời được chọn mới bị chuyển thành completion; lỗi khác vẫn truyền xuống. Metric cho biết dữ liệu recommendation đã bị bỏ qua. Hãy cân nhắc trả trạng thái rõ ràng trong response nếu người dùng hoặc hệ thống phụ thuộc cần biết kết quả không đầy đủ.
+In this example, only the selected transient error is converted into completion; other errors still propagate downstream. The metric indicates recommendation data was omitted. Consider returning an explicit status in the response if users or dependent systems need to know the result is partial.
 
-`onErrorComplete` không tiếp tục đọc nguồn sau phần tử gây lỗi. Nó chỉ kết thúc luồng bằng completion thay cho error.
+`onErrorComplete` does not resume reading the source after the failing element. It simply ends the stream with completion instead of an error.
 
-## 7. `onErrorContinue` không phải chế độ “bỏ qua mọi lỗi” an toàn
+## 7. `onErrorContinue` Is Not a Safe "Ignore All Errors" Mode
 
-`onErrorContinue` có semantics đặc biệt. Nó yêu cầu các operator upstream có hỗ trợ tiếp tục khi một phần tử gây lỗi thì loại bỏ phần tử đó và tiếp tục xử lý các phần tử khác. Nó không phải handler tổng quát cho mọi exception từ mọi nguồn.
+`onErrorContinue` has special semantics. It asks supporting upstream operators to drop the failing element and continue processing other elements when a single element fails. It is not a general handler for any exception from any source.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 Flux<Integer> parsed = Flux.just("10", "bad", "20")
     .map(Integer::parseInt)
     .onErrorContinue((error, value) ->
-        log.warn("Không parse được value={}", value, error)
+        log.warn("Could not parse value={}", value, error)
     );
 ```
 
-Với operator `map` hỗ trợ semantics này, giá trị `bad` gây `NumberFormatException` bị bỏ qua và luồng tiếp tục với `20`. Kết quả phát là `10`, `20`.
+Because `map` supports these semantics, the value `"bad"` throwing `NumberFormatException` is skipped and the stream continues with `20`. Emitted results are `10`, `20`.
 
-Nhưng có một số giới hạn quan trọng:
+However, there are important limitations:
 
-- Không phải mọi operator hoặc nguồn đều hỗ trợ `onErrorContinue`.
-- Nó tác động đến operator upstream hỗ trợ cơ chế này; vị trí đặt trong chuỗi có thể làm phạm vi ảnh hưởng khó nhìn thấy.
-- Nó bỏ phần tử gây lỗi khỏi luồng, không tự tạo một kết quả lỗi có cấu trúc.
-- Lỗi phát trực tiếp từ nguồn hoặc lỗi không nằm trong callback xử lý một phần tử không nhất thiết được tiếp tục.
-- Callback ghi nhận lỗi cũng có thể phát sinh lỗi mới.
+- Not all operators or sources support `onErrorContinue`.
+- It acts on supporting upstream operators; its placement in the chain can obscure its blast radius.
+- It drops the failing element from the stream without automatically producing a structured error outcome.
+- Errors emitted directly by a source or outside a per-element callback are not necessarily continued.
+- The error-recording callback itself can throw a new error.
 
-Vì phạm vi và khả năng hỗ trợ phụ thuộc operator, không nên thêm `onErrorContinue` ở cuối một pipeline lớn với kỳ vọng mọi lỗi sẽ được bỏ qua an toàn. Ưu tiên cô lập lỗi ngay tại đơn vị xử lý bằng `flatMap` và một chính sách lỗi tường minh.
+Because scope and support vary by operator, do not slap `onErrorContinue` onto the end of a large pipeline expecting all errors to be safely skipped. Prefer isolating errors at the unit of work using `flatMap` and an explicit error policy.
 
-## 8. Biểu diễn kết quả thành công và thất bại theo từng record
+## 8. Representing Per-Record Success and Failure Explicitly
 
-Khi cần tiếp tục xử lý các record độc lập nhưng không được mất thông tin thất bại, hãy biến mỗi record thành một outcome rõ ràng.
+When you must continue processing independent records without losing failure details, turn each record into an explicit outcome.
 
 ```java
 enum ImportStatus {
@@ -257,44 +257,44 @@ Flux<ImportOutcome> importRecords(Flux<InputRecord> records) {
 }
 ```
 
-Mỗi record tạo một `ImportOutcome`:
+Each record yields one `ImportOutcome`:
 
-- Thành công: `IMPORTED`.
-- Lỗi record được phép từ chối: ghi vào dead-letter store rồi phát `REJECTED` với error code.
-- Lỗi không thuộc nhóm có thể phục hồi: tiếp tục phát lỗi và có thể kết thúc pipeline.
-- Nếu ghi dead-letter thất bại: lỗi dead-letter tiếp tục truyền xuống, vì hệ thống chưa bảo đảm lưu được record thất bại.
+- Success: `IMPORTED`.
+- Rejectable record error: stored in the dead-letter store, then emits `REJECTED` with an error code.
+- Unrecoverable error type: continues emitting the error and can terminate the pipeline.
+- If storing to dead-letter fails: the dead-letter error propagates downstream, because the system could not guarantee persisting the failed record.
 
-Đây là cách tiếp tục có thể kiểm toán: số lượng đầu vào có thể đối chiếu với số outcome thành công và thất bại. Không đưa nguyên văn exception hoặc dữ liệu nhạy cảm vào `errorCode`; dùng mã phân loại ổn định.
+This provides an auditable continuation pattern: input count can be reconciled against success and failure outcomes. Do not put raw exception messages or sensitive data into `errorCode`; use stable classification codes.
 
-### Bảo toàn thứ tự nếu nghiệp vụ yêu cầu
+### Preserving Order When Business Logic Requires It
 
-`flatMap(..., 8)` cho phép tối đa tám inner Publisher hoạt động đồng thời. Outcome có thể phát theo thứ tự hoàn tất thay vì thứ tự đầu vào. Nếu thứ tự phải được giữ, dùng `concatMap` hoặc `flatMapSequential` với concurrency phù hợp:
+`flatMap(..., 8)` allows up to eight inner Publishers active concurrently. Outcomes may emit in completion order rather than input order. If order must be preserved, use `concatMap` or `flatMapSequential` with suitable concurrency:
 
 ```java
 Flux<ImportOutcome> ordered = records
     .concatMap(this::importOne);
 ```
 
-Không đổi sang `concatMap` chỉ để tránh lỗi; đây là lựa chọn về thứ tự và concurrency. Hãy xác định rõ hợp đồng của luồng kết quả.
+Do not switch to `concatMap` merely to avoid errors; this is a choice about ordering and concurrency. Define the output stream's contract clearly.
 
-## 9. Phân biệt lỗi record với lỗi toàn hệ thống
+## 9. Distinguishing Record Errors from System-Wide Errors
 
-Không phải lỗi nào cũng nên biến thành outcome `REJECTED`. Hãy phân loại theo phạm vi:
+Not every failure should become a `REJECTED` outcome. Classify by scope:
 
-| Nhóm lỗi | Ví dụ | Chính sách thường phù hợp |
+| Error Category | Example | Typical Suitable Policy |
 |---|---|---|
-| Lỗi dữ liệu của một record | Sai định dạng, trường bắt buộc thiếu | Đánh dấu record rejected, ghi lý do và tiếp tục record khác nếu nghiệp vụ cho phép. |
-| Lỗi nghiệp vụ không thể xử lý | Trạng thái đơn hàng không cho phép chuyển bước | Trả kết quả từ chối nghiệp vụ hoặc lỗi miền rõ ràng. |
-| Lỗi dependency tạm thời | Timeout mạng, kết nối reset | Retry có giới hạn hoặc fallback đã xác minh. |
-| Lỗi hạ tầng kéo dài | Database unavailable, pool cạn | Dừng/giảm tải, phát lỗi lên caller; không biến thành hàng loạt record rejected. |
-| Lỗi lập trình hoặc invariant | `NullPointerException`, vi phạm giả định nội bộ | Để lỗi nổi lên, sửa bug và cảnh báo. |
-| Lỗi ghi dead-letter | Không lưu được record lỗi | Không báo record đã được cách ly thành công; phát lỗi để xử lý. |
+| Single-record data error | Bad format, missing required field | Mark record rejected, record reason, and continue other records if business permits. |
+| Unprocessable business error | Order state does not allow transition | Return business rejection outcome or clear domain error. |
+| Transient dependency error | Network timeout, connection reset | Bounded retry or verified fallback. |
+| Sustained infrastructure failure | Database unavailable, pool exhausted | Stop/shed load, propagate error to caller; do not mark thousands of records rejected. |
+| Programming or invariant error | `NullPointerException`, broken internal assumption | Let error surface, fix the bug, and alert. |
+| Dead-letter write failure | Unable to store failing record | Do not claim record was safely quarantined; propagate error for handling. |
 
-Nếu database ngừng hoạt động, việc đánh dấu hàng nghìn record là rejected sẽ làm sai dữ liệu nghiệp vụ. Đây là lỗi của hạ tầng xử lý, không phải lỗi của từng record đầu vào.
+If the database goes down, marking thousands of records as rejected corrupts business data. That is a processing infrastructure failure, not a failure of each individual input record.
 
-## 10. Retry không phải cách tiếp tục sau lỗi
+## 10. Retry Is Not "Continue After Error"
 
-Retry subscribe lại Publisher upstream theo chính sách. Với nguồn cold, công việc upstream thường được chạy lại từ đầu. Nếu `Flux` đã phát một số phần tử trước khi lỗi, những phần tử đó không bị thu hồi; lần retry có thể phát lại chúng.
+Retry resubscribes to the upstream Publisher per policy. With cold sources, upstream work usually re-runs from the beginning. If `Flux` already emitted some elements before failing, those elements are not retracted; the retry can re-emit them.
 
 ```java
 Flux<String> events = Flux.concat(
@@ -304,13 +304,13 @@ Flux<String> events = Flux.concat(
     .retry(1);
 ```
 
-Downstream có thể nhận `A`, `B`, `A`, `B` rồi mới nhận lỗi cuối cùng. Nếu mỗi phần tử đã kích hoạt ghi database hoặc gửi message, retry có thể tạo side effect trùng.
+Downstream may receive `A`, `B`, `A`, `B` before receiving the final error. If each element triggered a database write or message publish, retry can duplicate side effects.
 
-Chỉ retry lỗi tạm thời, giới hạn số lần thử và dùng backoff/jitter khi phù hợp. Với thao tác ghi, cần idempotency key, deduplication hoặc transaction ở ranh giới nghiệp vụ. Không retry lỗi validate, authorization hoặc lỗi do bulkhead/circuit breaker từ chối.
+Retry only transient failures, cap retry attempts, and apply backoff/jitter where suitable. For writes, require idempotency keys, deduplication, or transactions at business boundaries. Never retry validation errors, authorization errors, or rejections from bulkheads/circuit breakers.
 
-### Đặt retry đúng phạm vi
+### Scoping Retries Properly
 
-Nếu một record có thể retry độc lập, đặt retry bên trong Publisher xử lý record:
+If a single record can be retried independently, place retry inside that record's inner Publisher:
 
 ```java
 Flux<ImportOutcome> outcomes = records.flatMap(record ->
@@ -326,13 +326,13 @@ Flux<ImportOutcome> outcomes = records.flatMap(record ->
 );
 ```
 
-Retry được giới hạn trong record hiện tại. Nếu retry cạn và lỗi thuộc nhóm có thể từ chối, record được đưa vào dead-letter store. Lỗi hạ tầng không được phân loại là lỗi record tiếp tục truyền xuống.
+Retry is scoped to the current record. If retries are exhausted and the error falls under rejectable failures, the record is sent to the dead-letter store. Infrastructure errors not classified as record errors continue propagating downstream.
 
-## 11. Ghi nhận dữ liệu bị bỏ qua và kết quả không đầy đủ
+## 11. Recording Omitted Data and Partial Results
 
-Nếu nghiệp vụ cho phép tiếp tục mà không có dữ liệu của một nhánh, hãy thể hiện điều đó ở metric hoặc trong kết quả trả về. Chỉ ghi log là chưa đủ nếu downstream cần biết kết quả thiếu.
+If business rules permit continuing without data from one branch, expose that in metrics or the returned result. Logging alone is insufficient when downstream needs to know the result is incomplete.
 
-Ví dụ kết quả API có trạng thái nguồn:
+Example API response carrying data origin:
 
 ```java
 enum DataOrigin {
@@ -356,13 +356,13 @@ Mono<ProfileResult> loadProfile(String id) {
 }
 ```
 
-Caller có thể phân biệt dữ liệu từ nguồn chính, cache hoặc trạng thái unavailable. Cần bảo đảm `Profile.unavailable` không bị hiểu là hồ sơ thật; kiểu kết quả có thể được thiết kế rõ hơn bằng sealed result hoặc `Either` tùy chuẩn codebase.
+The caller can distinguish data from the primary source, cache, or an unavailable state. Ensure `Profile.unavailable` cannot be mistaken for a real profile; the result type can be modeled even more cleanly with a sealed result or `Either` per codebase conventions.
 
-Với luồng import, outcome per-record thường tốt hơn việc chỉ trả số lượng thành công. Hãy lưu record ID, mã lỗi, thời điểm, correlation ID và trạng thái dead-letter để có thể điều tra và phát lại có kiểm soát.
+For import streams, per-record outcomes are usually better than returning just a success count. Record the record ID, error code, timestamp, correlation ID, and dead-letter status so failures can be investigated and replayed safely.
 
-## 12. Kiểm thử để phát hiện mất dữ liệu âm thầm
+## 12. Testing to Catch Silent Data Loss
 
-### Xác nhận fallback thay phần còn lại của nguồn
+### Verifying That Fallback Replaces the Remainder of the Source
 
 ```java
 Flux<Integer> source = Flux.concat(
@@ -376,9 +376,9 @@ StepVerifier.create(source)
     .verifyComplete();
 ```
 
-Test xác nhận `3` và `4` không được phát sau lỗi; fallback thay phần còn lại của nguồn.
+The test proves `3` and `4` are not emitted after the error; the fallback replaces the remainder of the source.
 
-### Xác nhận cô lập lỗi theo từng record
+### Verifying Per-Record Error Isolation
 
 ```java
 Flux<String> raw = Flux.just("10", "bad", "20");
@@ -400,9 +400,9 @@ StepVerifier.create(outcomes)
     .verifyComplete();
 ```
 
-Ở đây mỗi phần tử được xử lý trong inner Publisher riêng. Record `bad` tạo một outcome lỗi có cấu trúc; hai record hợp lệ vẫn được xử lý. Ví dụ dùng `flatMap` với nguồn đồng bộ nên thứ tự thường được quan sát như đầu vào, nhưng nếu inner Publisher bất đồng bộ có thời gian hoàn tất khác nhau, hãy dùng `concatMap` hoặc `flatMapSequential` khi cần bảo đảm thứ tự.
+Here each element is handled inside its own inner Publisher. The `"bad"` record produces a structured error outcome; the two valid records still succeed. This example uses `flatMap` with synchronous sources so order is typically observed matching input, though if asynchronous inner Publishers finish at varying speeds, use `concatMap` or `flatMapSequential` when order must be guaranteed.
 
-### Xác nhận `onErrorContinue` thực sự loại phần tử
+### Verifying That `onErrorContinue` Actually Drops Elements
 
 ```java
 List<Object> skipped = new ArrayList<>();
@@ -418,9 +418,9 @@ StepVerifier.create(values)
 assertThat(skipped).containsExactly("bad");
 ```
 
-Test làm rõ rằng luồng hoàn tất nhưng phần tử lỗi đã bị bỏ. Nếu nghiệp vụ cần audit, hãy kiểm tra cả danh sách lỗi/đầu ra dead-letter; không chỉ assert các giá trị thành công.
+The test demonstrates that the stream completes while the failing element was dropped. If auditing is required, assert on the error list/dead-letter output as well rather than only asserting successful values.
 
-### Xác nhận lỗi không được phục hồi vẫn truyền xuống
+### Verifying That Unrecovered Errors Still Propagate
 
 ```java
 StepVerifier.create(
@@ -432,50 +432,50 @@ StepVerifier.create(
     .verify();
 ```
 
-Lỗi bảo mật không khớp loại exception được phục hồi nên tiếp tục đi xuống. Đây là kiểm thử quan trọng để bảo đảm fallback không che giấu lỗi ngoài phạm vi.
+The security error does not match the recovered exception type, so it continues downstream. This is an essential test to ensure fallbacks do not swallow out-of-scope errors.
 
-### Kiểm tra số lượng đầu vào và outcome
+### Reconciling Input and Outcome Counts
 
-Với một batch import, hãy đối chiếu:
+For an import batch, reconcile:
 
 ```text
-số record nhận vào
-  = số outcome thành công
-  + số outcome bị từ chối có lưu dead-letter
-  + số record còn pending được theo dõi riêng
+received records
+  = successful outcomes
+  + rejected outcomes persisted to dead-letter
+  + pending records tracked separately
 ```
 
-Nếu số lượng không khớp, cần có trạng thái giải thích như pipeline thất bại, batch chưa hoàn tất hoặc record đang chờ retry. Không coi completion bình thường là bằng chứng mọi record đã được xử lý.
+If counts do not match, there must be an explanatory state such as failed pipeline, incomplete batch, or records awaiting retry. Never treat normal completion as proof that every record was processed.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Cách làm sai | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đặt `onErrorResume` sau toàn bộ `flatMap` để bỏ lỗi | Một lỗi inner có thể thay phần còn lại của cả luồng. | Đặt phục hồi trong mapper nếu cần cô lập từng record. |
-| Trả `Mono.empty()` cho mọi lỗi | Record thất bại biến mất, downstream không biết đã mất dữ liệu. | Phát outcome lỗi hoặc ghi dead-letter trước khi tiếp tục. |
-| Dùng `onErrorComplete()` cho nguồn bắt buộc | Pipeline báo hoàn tất bình thường dù dữ liệu thiếu. | Giữ lỗi hoặc trả trạng thái kết quả không đầy đủ có thể quan sát. |
-| Nghĩ `doOnError` đã xử lý lỗi | `onError` vẫn truyền xuống downstream. | Dùng `onErrorMap` hoặc `onErrorResume` nếu cần thay đổi hành vi. |
-| Bắt mọi `Throwable` | Lỗi nghiêm trọng và lỗi lập trình bị che giấu. | Chỉ phục hồi exception đã phân loại và có chính sách rõ. |
-| Dùng `onErrorContinue` ở cuối pipeline lớn | Operator upstream không hỗ trợ có thể vẫn lỗi; phần tử bị bỏ khó truy vết. | Ưu tiên phục hồi theo từng inner Publisher và outcome tường minh. |
-| Retry cả pipeline có side effect | Dữ liệu hoặc giao dịch có thể bị thực hiện nhiều lần. | Retry đúng ranh giới, dùng idempotency và deduplication. |
-| Không ghi nhận fallback hoặc dữ liệu bị bỏ | Hệ thống có vẻ khỏe trong khi chất lượng dữ liệu giảm. | Metric, log có cấu trúc và trạng thái nguồn/outcome. |
-| Coi lỗi database là lỗi của từng record | Hàng loạt record bị đánh dấu rejected dù nguyên nhân là hạ tầng. | Phân biệt lỗi dữ liệu với lỗi dependency/toàn hệ thống. |
+| Placing `onErrorResume` after the entire `flatMap` to skip errors | One inner error can replace the rest of the whole stream. | Put recovery inside the mapper if isolating per record. |
+| Returning `Mono.empty()` for all errors | Failing records vanish; downstream does not know data was lost. | Emit an error outcome or write dead-letter before continuing. |
+| Using `onErrorComplete()` on mandatory sources | Pipeline reports normal completion despite missing data. | Propagate errors or return an observable partial-result status. |
+| Thinking `doOnError` handled the error | `onError` still travels downstream. | Use `onErrorMap` or `onErrorResume` if behavior must change. |
+| Catching any `Throwable` | Serious errors and programming bugs get masked. | Recover only classified exceptions with explicit policies. |
+| Putting `onErrorContinue` at the end of a big pipeline | Non-supporting upstream operators may still fail; dropped elements are hard to trace. | Prefer per-inner-Publisher recovery and explicit outcomes. |
+| Retrying an entire pipeline with side effects | Data or transactions may execute multiple times. | Scope retries properly and use idempotency and deduplication. |
+| Failing to record fallbacks or dropped data | System looks healthy while data quality degrades. | Emit metrics, structured logs, and source/outcome statuses. |
+| Treating database outages as per-record errors | Thousands of records get marked rejected due to infrastructure failure. | Separate data errors from dependency/system-wide errors. |
 
-## 14. Checklist thiết kế chính sách lỗi không mất dữ liệu
+## 14. Checklist for Designing Lossless Error Policies
 
-Trước khi đưa pipeline vào production, hãy xác nhận:
+Before shipping a pipeline to production, verify:
 
-- Lỗi nào làm kết thúc toàn request và lỗi nào chỉ ảnh hưởng một record?
-- Operator phục hồi có nằm sau đúng vị trí tạo lỗi không?
-- Fallback có thể empty hoặc lỗi; các trường hợp đó được xử lý thế nào?
-- Có đang dùng `onErrorResume`, `onErrorComplete` hoặc `onErrorReturn` để che giấu thất bại không?
-- Nếu bỏ một phần tử, hệ thống có lưu ID và lý do để audit hoặc phát lại không?
-- `onErrorContinue` có thực sự cần thiết và mọi operator upstream liên quan có hỗ trợ không?
-- Lỗi hạ tầng có bị nhầm thành lỗi dữ liệu của từng record không?
-- Retry có lọc lỗi, giới hạn số lần và backoff không?
-- Side effect có idempotent hoặc có cơ chế chống trùng không?
-- Kết quả cuối có đối chiếu được số đầu vào với success, rejected và pending không?
-- Metric có thể hiện số lỗi, fallback, record bị bỏ, dead-letter và retry exhaustion không?
-- Kiểm thử đã bao gồm lỗi terminal, lỗi từng record, lỗi fallback và cancellation chưa?
+- Which errors terminate the entire request and which affect only a single record?
+- Is the recovery operator placed immediately after the exact scope that produces the error?
+- Can the fallback itself be empty or error; how are those cases handled?
+- Are `onErrorResume`, `onErrorComplete`, or `onErrorReturn` masking failures?
+- When an element is dropped, does the system persist its ID and reason for audit or replay?
+- Is `onErrorContinue` truly needed, and do all relevant upstream operators support it?
+- Are infrastructure failures being mistaken for per-record data errors?
+- Do retries filter exceptions, cap attempts, and apply backoff?
+- Are side effects idempotent or protected against duplicates?
+- Does the final output reconcile input counts against success, rejected, and pending counts?
+- Do metrics expose errors, fallbacks, dropped records, dead-letter writes, and retry exhaustion?
+- Do tests cover terminal errors, per-record errors, fallback errors, and cancellation?
 
-Một pipeline chịu lỗi tốt không phải pipeline biến mọi exception thành completion. Nó phải giữ đúng ranh giới giữa lỗi toàn luồng và lỗi từng phần tử, chỉ phục hồi trường hợp có chính sách rõ ràng, và lưu lại dấu vết của mọi dữ liệu bị từ chối hoặc thay thế. Khi đặt phục hồi trong đúng phạm vi, biểu diễn outcome tường minh và kiểm thử số lượng dữ liệu, ứng dụng `Mono`/`Flux` có thể tiếp tục xử lý phần việc hợp lệ mà không đánh đổi tính toàn vẹn dữ liệu bằng sự thành công giả tạo.
+A fault-tolerant pipeline is not one that turns every exception into completion. It must preserve the boundary between stream-wide errors and per-element errors, recover only cases governed by explicit policy, and leave a trace for every rejected or substituted piece of data. By scoping recovery properly, modeling outcomes explicitly, and testing element counts, `Mono`/`Flux` applications can continue processing valid work without trading data integrity for false success.

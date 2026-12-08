@@ -1,103 +1,103 @@
-# Định danh dịch vụ logic và xác định địa chỉ thể hiện chạy trong Microservices
+# Logical Service Identity and Runtime Instance Address Resolution in Microservices
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Microservices, một ứng dụng không nên phụ thuộc cứng vào địa chỉ IP hay hostname của từng tiến trình đang chạy. Service Inventory có thể được chạy thành 3 replica hôm nay, 8 replica vào giờ cao điểm, bị tái khởi động khi gặp lỗi và được triển khai qua nhiều phiên bản. Order vẫn cần gọi đúng **năng lực Inventory** mà không phải sửa code hoặc cấu hình mỗi khi một instance xuất hiện, biến mất hoặc đổi địa chỉ.
+In Microservices, an application should not hard-code the IP address or hostname of each running process. The Inventory service might run 3 replicas today, 8 replicas during peak hours, be restarted upon failure, and be deployed across multiple versions. Order still needs to call the right **Inventory capability** without modifying code or configuration every time an instance appears, disappears, or changes its address.
 
-Bài học trả lời hai câu hỏi khác nhau:
+This lesson answers two distinct questions:
 
-1. **Định danh dịch vụ logic:** Khi nói “Inventory”, “Payment” hoặc “Catalog”, client đang tham chiếu tới **dịch vụ/năng lực nào** bằng một tên ổn định?
-2. **Xác định địa chỉ thể hiện chạy (instance endpoint resolution):** Ở thời điểm gửi request, làm sao ánh xạ tên ổn định đó thành một **địa chỉ/đường kết nối cụ thể** của tiến trình, Pod, VM hoặc proxy hiện đang phục vụ?
+1. **Logical service identity:** When saying “Inventory”, “Payment”, or “Catalog”, which **service/capability** is the client referencing using a stable name?
+2. **Instance endpoint resolution:** At the time of sending a request, how is that stable name mapped to a **specific address/connection path** of a process, Pod, VM, or proxy that is currently serving?
 
-Hai khái niệm liên quan nhưng không thay thế nhau. **Tên logic** biểu đạt *ai được gọi*; **địa chỉ thể hiện chạy** biểu đạt *kết nối tới đâu ở thời điểm này*. Một dịch vụ logic có thể có nhiều instance; một instance có thể biến mất bất cứ lúc nào. Hệ thống khám phá dịch vụ (service discovery) và định tuyến (routing) đóng vai trò liên kết hai lớp này.
+The two concepts are related but not interchangeable. A **logical name** expresses *who is being called*; a **runtime instance address** expresses *where to connect right now*. One logical service can have many instances; an instance can disappear at any time. Service discovery and routing systems serve to bridge these two layers.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **service name/service ID**, **instance ID**, **endpoint**, **IP:port**, **DNS name**, **API route** và **workload identity**.
-- Giải thích lý do không hard-code địa chỉ instance trong mã nguồn hoặc giữa các microservice.
-- Mô tả **client-side discovery**, **server-side discovery**, **DNS-based discovery**, **registry-based discovery**, **orchestrator discovery** và **service mesh**.
-- Giải thích quá trình **register → health/readiness → publish endpoints → resolve → load balance → deregister**.
-- Thiết kế gọi service trong Kubernetes bằng Service DNS, ClusterIP, EndpointSlice và readiness mà không nhầm Service với Pod.
-- Nhận diện các tình huống khó: stale DNS, registry lỗi, instance không còn ready, connection pool giữ kết nối cũ, rollout, autoscaling, multi-zone, multi-cluster và route sai phiên bản.
-- Phân biệt **khám phá địa chỉ** với **xác thực danh tính service**: có địa chỉ không đồng nghĩa endpoint đáng tin.
-- Áp dụng timeout, retry, circuit breaker, outlier detection, observability và kiểm thử khả năng phục hồi khi danh sách endpoint thay đổi.
+- Distinguish **service name/service ID**, **instance ID**, **endpoint**, **IP:port**, **DNS name**, **API route**, and **workload identity**.
+- Explain why instance addresses should not be hard-coded in source code or between microservices.
+- Describe **client-side discovery**, **server-side discovery**, **DNS-based discovery**, **registry-based discovery**, **orchestrator discovery**, and **service mesh**.
+- Explain the process **register → health/readiness → publish endpoints → resolve → load balance → deregister**.
+- Design service calls in Kubernetes using Service DNS, ClusterIP, EndpointSlice, and readiness without confusing a Service with a Pod.
+- Recognize tricky scenarios: stale DNS, registry outages, instances no longer ready, connection pools holding old connections, rollouts, autoscaling, multi-zone, multi-cluster, and routing to the wrong version.
+- Distinguish **address discovery** from **service identity authentication**: having an address does not mean the endpoint is trustworthy.
+- Apply timeouts, retries, circuit breakers, outlier detection, observability, and resilience testing when the endpoint list changes.
 
-**Bối cảnh:** Nội dung thuộc nhóm **Khám phá và định tuyến** trong kiến trúc Software Design / System Architecture / Microservices. Ví dụ tập trung vào Order gọi Inventory và Payment. Mọi địa chỉ và domain minh họa đều phục vụ giải thích, không phải hệ thống thực tế.
+**Context:** This content belongs to the **Discovery and Routing** group in Software Design / System Architecture / Microservices. Examples focus on Order calling Inventory and Payment. All illustrative addresses and domains are for explanation purposes, not real systems.
 
-## 1. Vấn đề gốc: một dịch vụ logic, nhiều instance đang chạy
+## 1. The Root Problem: One Logical Service, Many Running Instances
 
-Giả sử Order cần kiểm tra tình trạng tồn kho:
+Suppose Order needs to check inventory status:
 
 ~~~text
-Order Service  ── gọi ──>  Inventory Service
+Order Service  ── calls ──>  Inventory Service
 ~~~
 
-Trong giai đoạn phát triển ban đầu, lập trình viên có thể cấu hình:
+In early development, a developer might configure:
 
 ~~~text
 inventory.url = http://10.20.1.14:8080
 ~~~
 
-Nhưng địa chỉ 10.20.1.14:8080 có thể là IP của **một tiến trình cụ thể**, chứ không phải định danh ổn định của Inventory. Các sự kiện thường gặp:
+However, the address `10.20.1.14:8080` may be the IP of **a specific process**, rather than the stable identity of Inventory. Common events include:
 
-- Pod Inventory-1 bị thay bằng Pod Inventory-4 với IP mới.
-- Một Auto Scaling Group tạo thêm VM.
-- Deployment rolling update chạy đồng thời phiên bản cũ và mới.
-- Scheduler chuyển Pod sang node khác.
-- Instance không còn healthy; load balancer phải bỏ khỏi danh sách.
-- Network topology thay đổi khi chuyển môi trường staging → production.
-- Inventory được chạy tại hai vùng khả dụng hoặc hai cluster.
-- Ứng dụng mở một kết nối TCP dài tới một instance, trong khi DNS đã cập nhật địa chỉ khác.
+- Pod Inventory-1 is replaced by Pod Inventory-4 with a new IP.
+- An Auto Scaling Group creates additional VMs.
+- A rolling update Deployment runs old and new versions simultaneously.
+- The scheduler moves a Pod to another node.
+- An instance is no longer healthy; the load balancer must remove it from the list.
+- Network topology changes when moving from staging → production.
+- Inventory runs in two availability zones or two clusters.
+- The application opens a long-lived TCP connection to one instance, while DNS has already updated to another address.
 
-Nếu Order biết trực tiếp IP của từng instance, mỗi biến động hạ tầng có thể buộc cập nhật cấu hình, restart client hoặc gây lỗi kết nối. Đó là **coupling với vị trí triển khai**.
+If Order directly knows the IP of each instance, every infrastructure change can force configuration updates, client restarts, or connection failures. That is **coupling to deployment location**.
 
-Thiết kế phù hợp hơn:
+A more suitable design:
 
 ~~~mermaid
 flowchart LR
-    O["Order Service"] -->|"Tên logic: inventory"| D["Discovery / Service DNS"]
+    O["Order Service"] -->|"Logical name: inventory"| D["Discovery / Service DNS"]
     D --> S["Endpoint set: Inventory"]
     S --> I1["Instance 1\n10.20.1.14:8080"]
     S --> I2["Instance 2\n10.20.1.27:8080"]
     S --> I3["Instance 3\n10.20.1.39:8080"]
 ~~~
 
-Order dựa vào hợp đồng của Inventory. Cơ chế discovery/routing quyết định instance cụ thể nào phục vụ tại thời điểm request.
+Order relies on Inventory's contract. The discovery/routing mechanism decides which specific instance serves at the time of the request.
 
-**Không có nghĩa Order luôn phải tự truy vấn cả danh sách endpoint.** Với server-side discovery, Order chỉ kết nối một virtual service address hoặc proxy; proxy thực hiện việc chọn backend.
+**This does not mean Order must always query the entire endpoint list itself.** With server-side discovery, Order only connects to a virtual service address or proxy; the proxy performs backend selection.
 
-## 2. Từ vựng quan trọng: tên logic, instance, endpoint, route và identity
+## 2. Key Vocabulary: Logical Name, Instance, Endpoint, Route, and Identity
 
-| Thuật ngữ | Ý nghĩa | Ví dụ minh họa |
+| Term | Meaning | Illustrative Example |
 |---|---|---|
-| **Service logic** | Năng lực/đơn vị có hợp đồng ổn định | inventory |
-| **Service name** | Tên client dùng để tìm dịch vụ | inventory.commerce.svc.cluster.local |
-| **Instance ID** | Định danh một thể hiện chạy cụ thể trong một vòng đời | inventory-pod-7d9c |
-| **Endpoint** | Địa chỉ có thể kết nối, gồm scheme/host/port hoặc thông tin giao thức khác | http://10.20.1.27:8080 |
-| **Pod/VM/process** | Môi trường thực thi hiện tại | Pod trên một Kubernetes node |
-| **Virtual IP (VIP)** | Địa chỉ ổn định đại diện cho một tập backend | ClusterIP của Kubernetes Service |
-| **DNS record** | Bản ghi ánh xạ tên sang địa chỉ hoặc mục tiêu khác | A/AAAA/SRV |
-| **API route** | Quy tắc chọn upstream theo host/path/header | /api/inventory → inventory |
-| **Registry** | Nguồn dữ liệu hiện thời về instance/endpoint | Eureka/Consul hoặc control plane |
-| **Load balancer** | Bộ chọn backend từ một tập hợp endpoint | L4/L7 proxy, client LB |
-| **Workload identity** | Danh tính để xác thực/ủy quyền một workload | Chứng thư mTLS gắn tên service |
-| **Service account** | Danh tính quyền hạn trong một nền tảng | K8s ServiceAccount |
-| **Namespace/environment** | Ngữ cảnh phân biệt tên và policy | commerce/prod |
-| **Health/readiness** | Tín hiệu instance có nên nhận traffic không | ready=true, unhealthy=false |
+| **Logical service** | A capability/unit with a stable contract | inventory |
+| **Service name** | The name a client uses to find the service | inventory.commerce.svc.cluster.local |
+| **Instance ID** | Identifier of a specific running instance within a lifecycle | inventory-pod-7d9c |
+| **Endpoint** | Connectable address, including scheme/host/port or other protocol details | http://10.20.1.27:8080 |
+| **Pod/VM/process** | Current execution environment | A Pod on a Kubernetes node |
+| **Virtual IP (VIP)** | A stable address representing a set of backends | ClusterIP of a Kubernetes Service |
+| **DNS record** | A record mapping a name to an address or another target | A/AAAA/SRV |
+| **API route** | Rule for selecting an upstream by host/path/header | /api/inventory → inventory |
+| **Registry** | Current data source about instances/endpoints | Eureka/Consul or control plane |
+| **Load balancer** | Component that selects a backend from an endpoint set | L4/L7 proxy, client LB |
+| **Workload identity** | Identity for authenticating/authorizing a workload | mTLS certificate bound to a service name |
+| **Service account** | Permission identity within a platform | K8s ServiceAccount |
+| **Namespace/environment** | Context distinguishing names and policies | commerce/prod |
+| **Health/readiness** | Signal indicating whether an instance should receive traffic | ready=true, unhealthy=false |
 
-Một service name **không nhất thiết** là tên của một tiến trình, và một URL **không nhất thiết** là danh tính bảo mật. DNS đưa request tới một địa chỉ, nhưng không chứng minh bên ở địa chỉ đó có đúng quyền nhận dữ liệu.
+A service name is **not necessarily** the name of a process, and a URL is **not necessarily** a security identity. DNS routes a request to an address, but it does not prove that the party at that address has the right to receive the data.
 
-### 2.1. Logical identity khác instance identity
+### 2.1. Logical identity differs from instance identity
 
-**Logical service identity:** Đơn vị ổn định mà consumer muốn làm việc. Ví dụ “Payment Service” chịu trách nhiệm xử lý giao dịch. Nó có thể tồn tại qua nhiều thế hệ deployment.
+**Logical service identity:** The stable unit that a consumer wants to interact with. For example, “Payment Service” is responsible for processing transactions. It can exist across many deployment generations.
 
-**Instance identity:** Một bản sao thực thi cụ thể. Instance có thể có ID, IP và cổng riêng. Khi pod bị hủy rồi tạo lại, instance mới có thể thay ID và IP trong khi service logic vẫn là Payment.
+**Instance identity:** A specific execution replica. An instance may have its own ID, IP, and port. When a pod is terminated and recreated, the new instance may change its ID and IP while the logical service remains Payment.
 
-**Version/variant identity:** Một service có thể chạy đồng thời v1 và v2, canary, blue/green hoặc tenant-specific variant. Đó là thuộc tính định tuyến/triển khai, không nhất thiết tạo một bounded context hoàn toàn khác.
+**Version/variant identity:** A service may run v1 and v2, canary, blue/green, or tenant-specific variants simultaneously. Those are routing/deployment attributes and do not necessarily create a completely separate bounded context.
 
-### 2.2. Tên logic không nên phụ thuộc location
+### 2.2. Logical names should not depend on location
 
-Tên logic thường hữu ích khi có thể trả lời “đây là dịch vụ gì?” mà không cần biết “đang chạy ở máy nào?”. Ví dụ:
+A logical name is usually useful when it can answer “what service is this?” without needing to know “which machine is it running on?”. For example:
 
 ~~~text
 inventory
@@ -105,7 +105,7 @@ inventory.commerce.svc.cluster.local
 payment.internal.example
 ~~~
 
-Một địa chỉ thể hiện chạy:
+A runtime instance address:
 
 ~~~text
 10.20.1.27:8080
@@ -113,41 +113,41 @@ inventory-abc123.specific-node.internal:8080
 [2001:db8::27]:8443
 ~~~
 
-Các tên DNS trên có mức độ ổn định khác nhau tùy hệ thống; chỉ vì một chuỗi là hostname không có nghĩa nó luôn đại diện cho service logic. Có hostname chỉ định đúng một instance.
+The DNS names above have varying degrees of stability depending on the system; just because a string is a hostname does not mean it always represents a logical service. Some hostnames designate a single specific instance.
 
-### 2.3. API name, business capability và network name không phải một
+### 2.3. API name, business capability, and network name are not the same thing
 
-Business capability là “quản lý tồn kho”. Service contract có thể gồm ReserveInventory, ReleaseReservation, GetAvailability. Network name như inventory.commerce.svc.cluster.local chỉ là một cách gọi tới runtime.
+The business capability is “inventory management”. The service contract might include ReserveInventory, ReleaseReservation, GetAvailability. A network name like `inventory.commerce.svc.cluster.local` is just a way to reach the runtime.
 
-Thiết kế boundary nghiệp vụ đúng phải có ownership và contract rõ, kể cả khi network identity ổn định. Ngược lại, DNS service discovery tốt không sửa được việc Order đọc trực tiếp bảng Inventory hoặc cả hai chia sẻ rule nghiệp vụ không rõ chủ.
+A proper business boundary design must have clear ownership and contracts, even when the network identity is stable. Conversely, good DNS service discovery cannot fix Order directly reading Inventory's database table or both sharing business rules with unclear ownership.
 
-## 3. Vì sao phải tách service identity khỏi runtime address?
+## 3. Why Separate Service Identity from Runtime Address?
 
-### 3.1. Độ đàn hồi (elasticity)
+### 3.1. Elasticity
 
-Khi Inventory scale từ 2 lên 10 replica, Order không nên biết chính xác 8 địa chỉ mới. Discovery phải đưa những endpoint mới **đủ điều kiện nhận traffic** vào tập hợp lựa chọn.
+When Inventory scales from 2 to 10 replicas, Order should not need to know the exact 8 new addresses. Discovery must add the new endpoints that are **eligible to receive traffic** into the selection pool.
 
 ### 3.2. Self-healing
 
-Một instance crash; orchestrator tạo bản sao mới. Discovery/routing cần ngừng chọn instance không khả dụng và cập nhật danh sách. Nếu client giữ địa chỉ cũ trong cache quá lâu, lỗi vẫn xảy ra dù hệ thống đã tạo instance mới.
+An instance crashes; the orchestrator creates a new replica. Discovery/routing needs to stop selecting the unavailable instance and update the list. If the client keeps old addresses in its cache for too long, failures will still occur even after the system has created a new instance.
 
 ### 3.3. Rolling deployment
 
-Khi Inventory chuyển từ v1 sang v2, sẽ có giai đoạn nhiều phiên bản cùng tồn tại. Route có thể giữ traffic cho phiên bản đang ready, gửi một phần cho canary hoặc ngừng gửi tới instance đang draining.
+When Inventory transitions from v1 to v2, there will be a period where multiple versions coexist. Routing can keep traffic on ready versions, send a portion to canary, or stop sending to draining instances.
 
-### 3.4. Đa môi trường và đa vùng
+### 3.4. Multi-environment and multi-region
 
-Tên logic “inventory” có thể cùng ý nghĩa trong dev, staging và production, nhưng endpoint thực khác nhau. Cần scope name bằng environment/namespace/cluster khi cần để tránh kết nối nhầm.
+The logical name “inventory” can have the same meaning in dev, staging, and production, but the actual endpoints differ. Names must be scoped by environment/namespace/cluster when needed to avoid connecting to the wrong environment.
 
-### 3.5. Chính sách định tuyến có thể thay đổi độc lập
+### 3.5. Routing policies can change independently
 
-Hệ thống có thể chuyển từ round-robin sang least-request, locality-aware, weighted canary hoặc failover. Client không cần thay đổi code nghiệp vụ nếu hợp đồng discovery/routing giữ nguyên.
+The system can switch from round-robin to least-request, locality-aware, weighted canary, or failover. The client does not need to change business code if the discovery/routing contract stays the same.
 
-**Kết luận:** Service identity ổn định giúp giảm coupling với topology. Tuy nhiên nó không loại bỏ network failure, contract coupling hoặc yêu cầu timeout, retry và idempotency.
+**Conclusion:** A stable service identity reduces coupling to topology. However, it does not eliminate network failures, contract coupling, or the need for timeouts, retries, and idempotency.
 
-## 4. Service discovery là quá trình gì?
+## 4. What Process Is Service Discovery?
 
-Một vòng đời đơn giản:
+A simple lifecycle:
 
 ~~~mermaid
 sequenceDiagram
@@ -160,78 +160,78 @@ sequenceDiagram
     O->>R: Resolve inventory
     R-->>O: Endpoint set / service address
     O->>LB: Request Inventory operation
-    LB->>I: Chọn ready instance
+    LB->>I: Select ready instance
     I-->>LB: Result
     LB-->>O: Result
-    Note over R,I: Khi instance dừng: deregister/expire
+    Note over R,I: When instance stops: deregister/expire
 ~~~
 
-Sơ đồ chỉ minh họa trách nhiệm tổng quát. Trong client-side load balancing, Order có thể chọn instance trực tiếp và không có LB trung gian. Trong Kubernetes Service phổ biến, client resolve một tên DNS sang **Service VIP**, còn tầng dataplane chọn Pod backend. Trong service mesh, sidecar/gateway có thể nhận endpoint set từ control plane.
+This diagram only illustrates general responsibilities. In client-side load balancing, Order may select an instance directly without an intermediate LB. In a common Kubernetes Service, the client resolves a DNS name to a **Service VIP**, while the dataplane layer selects a backend Pod. In a service mesh, a sidecar/gateway may receive the endpoint set from the control plane.
 
-### 4.1. Những thông tin một registry có thể lưu
+### 4.1. What information a registry can store
 
 - Service name, namespace, environment, version;
 - Instance ID, IP/hostname, port, protocol;
 - Health/readiness/registration state;
 - Zone/region/node/cluster;
-- Metadata định tuyến như canary tag hoặc capacity class;
-- TTL/lease và thời điểm cập nhật;
-- Thuộc tính bảo mật/trust domain theo nền tảng.
+- Routing metadata such as canary tag or capacity class;
+- TTL/lease and last-updated timestamp;
+- Platform-specific security/trust domain attributes.
 
-Không nên dùng registry như một shared business database. Nó mô tả **nơi và cách kết nối**, không có quyền tự quyết quy tắc Order hay Payment.
+Do not use a registry as a shared business database. It describes **where and how to connect**, and has no authority to decide Order or Payment business rules.
 
-### 4.2. Register, deregister, lease và heartbeat
+### 4.2. Register, deregister, lease, and heartbeat
 
-Instance có thể đăng ký lúc start, cập nhật heartbeat, sau đó deregister khi shutdown. Khi process crash không kịp deregister, lease/TTL hoặc health check giúp hệ thống phát hiện endpoint không còn hợp lệ.
+An instance can register at startup, update heartbeats, and then deregister on shutdown. When a process crashes without deregistering in time, a lease/TTL or health check helps the system detect that the endpoint is no longer valid.
 
-**Heartbeat còn không đồng nghĩa instance xử lý được request.** Process có thể còn sống nhưng DB connection pool đã đầy. Readiness/serving health cần phản ánh liệu instance nên được đưa traffic mới vào hay không. Sự cân bằng giữa kiểm tra quá nghiêm và quá dễ có ảnh hưởng thực tế tới availability.
+**An active heartbeat does not mean the instance can process requests.** A process may still be alive while its DB connection pool is exhausted. Readiness/serving health needs to reflect whether the instance should receive new traffic. The balance between checks that are too strict and too lenient has a real impact on availability.
 
-### 4.3. Chuyển từ “đã đăng ký” sang “được nhận traffic”
+### 4.3. Transitioning from “registered” to “receiving traffic”
 
-Đúng hơn là:
+More accurately, it looks like:
 
 ~~~text
 STARTING
-  -> RUNNING nhưng chưa READY
-  -> READY + được publish như endpoint phục vụ
+  -> RUNNING but not READY
+  -> READY + published as a serving endpoint
   -> DRAINING / UNREADY
   -> DEREGISTERED
   -> STOPPED
 ~~~
 
-Dịch vụ không nên nhận traffic trước khi cần thiết lập các dependency tối thiểu và hoàn tất initialization. Khi shutdown, cần ngừng nhận request mới và có một khoảng grace phù hợp cho in-flight requests. Cơ chế draining không bảo đảm mọi request đã hoàn thành; caller vẫn cần xử lý lỗi.
+A service should not receive traffic before establishing minimum dependencies and completing initialization. On shutdown, it needs to stop accepting new requests and allow a suitable grace period for in-flight requests. Draining does not guarantee every request completes; callers still need to handle errors.
 
-## 5. Hai kiến trúc phổ biến: client-side và server-side discovery
+## 5. Two Common Architectures: Client-Side and Server-Side Discovery
 
 ### 5.1. Client-side discovery
 
-Client chủ động hỏi registry/DNS/endpoint provider, nhận danh sách instance, rồi chọn một endpoint:
+The client actively queries the registry/DNS/endpoint provider, receives a list of instances, and selects an endpoint:
 
 ~~~mermaid
 flowchart LR
     O["Order Client + LB"] -->|"Resolve inventory"| R[("Service Registry")]
     R -->|"I-1, I-2, I-3"| O
-    O -->|"Chọn I-2"| I2["Inventory Instance 2"]
+    O -->|"Select I-2"| I2["Inventory Instance 2"]
 ~~~
 
-**Ưu điểm:**
+**Advantages:**
 
-- Client có thể chọn backend dựa trên locality, load, circuit state.
-- Giảm một tầng proxy trên data path nếu kết nối trực tiếp.
-- Có thể tận dụng thông tin động về health và phiên bản endpoint.
+- The client can select a backend based on locality, load, or circuit state.
+- Eliminates a proxy layer on the data path when connecting directly.
+- Can leverage dynamic information about endpoint health and version.
 
-**Hạn chế:**
+**Limitations:**
 
-- Mỗi client language/runtime cần discovery và load-balancing logic.
-- Client có thể giữ endpoint cache stale.
-- Cấu hình, retry, timeout, auth và policy dễ khác nhau giữa SDK.
-- Nếu registry lỗi hoặc update đến chậm, client phải có chiến lược last-known-good, expiry và fallback.
+- Every client language/runtime needs discovery and load-balancing logic.
+- Clients may hold a stale endpoint cache.
+- Configuration, retries, timeouts, auth, and policies can easily diverge across SDKs.
+- If the registry fails or updates arrive late, clients must have last-known-good, expiry, and fallback strategies.
 
-Ví dụ về ý tưởng: client SDK lấy endpoint từ registry rồi chọn instance bằng round-robin. Không có nghĩa mọi ứng dụng cần tự viết load balancer.
+Conceptual example: a client SDK fetches endpoints from the registry and picks an instance using round-robin. That does not mean every application needs to write its own load balancer.
 
 ### 5.2. Server-side discovery
 
-Client gọi một **địa chỉ ổn định của proxy/load balancer/virtual service**. Thành phần trung gian lấy và duy trì danh sách backend, sau đó chọn instance:
+The client calls a **stable address of a proxy/load balancer/virtual service**. The intermediate component retrieves and maintains the backend list, then selects an instance:
 
 ~~~mermaid
 flowchart LR
@@ -242,90 +242,90 @@ flowchart LR
     LB --> I3["Inventory Pod 3"]
 ~~~
 
-**Ưu điểm:**
+**Advantages:**
 
-- Client chỉ cần biết một endpoint logic, code đơn giản.
-- Policy chọn backend tập trung hơn.
-- Dễ áp dụng TLS termination, observability, rate limiting hoặc routing nhất quán theo nền tảng.
+- The client only needs to know a single logical endpoint, keeping code simple.
+- Backend selection policies are more centralized.
+- Easier to apply TLS termination, observability, rate limiting, or consistent platform-wide routing.
 
-**Hạn chế:**
+**Limitations:**
 
-- Thêm tầng data path hoặc dependency mạng.
-- Proxy/LB cần được vận hành, scale và làm HA.
-- Chính sách có thể không tận dụng được ngữ cảnh mà chỉ client biết.
-- Khi config control plane cập nhật chậm, proxy có thể tiếp tục route tới endpoint không còn phù hợp.
+- Adds a data-plane hop or network dependency.
+- The proxy/LB must be operated, scaled, and made HA.
+- Policies may not leverage context that only the client knows.
+- When control-plane config updates slowly, the proxy may continue routing to endpoints that are no longer suitable.
 
-### 5.3. Không có lựa chọn tuyệt đối tốt hơn
+### 5.3. Neither option is universally better
 
-| Tiêu chí | Client-side | Server-side |
+| Criterion | Client-side | Server-side |
 |---|---|---|
-| Ai chọn instance | SDK/client | Proxy, LB hoặc platform dataplane |
-| Trách nhiệm của app | Cao hơn | Thường thấp hơn |
-| Centralized traffic policy | Cần phối hợp thư viện/cấu hình | Dễ áp dụng ở proxy/platform |
-| Extra network hop | Có thể không | Có thể có, tùy tầng |
-| Endpoint cache | Client quản lý | Dataplane quản lý |
-| Đa ngôn ngữ | Nhiều SDK | Client tương đối đơn giản |
-| Kiểm soát health/locality | Client cần tự hiểu | LB hoặc mesh có thể quản lý |
-| Ví dụ | SDK gRPC với resolver thích hợp | Kubernetes Service, ingress/gateway |
+| Who selects the instance | SDK/client | Proxy, LB, or platform dataplane |
+| App responsibility | Higher | Usually lower |
+| Centralized traffic policy | Requires coordinating libraries/configs | Easier to apply at proxy/platform |
+| Extra network hop | Possibly none | Possibly present, depending on layer |
+| Endpoint cache | Managed by client | Managed by dataplane |
+| Multi-language | Multiple SDKs | Client is relatively simple |
+| Health/locality control | Client must understand it | LB or mesh can manage it |
+| Example | gRPC SDK with appropriate resolver | Kubernetes Service, ingress/gateway |
 
-**Chọn theo hệ sinh thái có sẵn**, yêu cầu SLO, security, mức vận hành và khả năng nhất quán policy. Có thể kết hợp cả hai: client resolve một DNS service rồi một proxy downstream chọn Pod.
+**Choose based on the existing ecosystem**, SLO requirements, security, operational maturity, and ability to keep policies consistent. Both can be combined: a client resolves a DNS service and a downstream proxy selects the Pod.
 
-## 6. Khám phá bằng DNS
+## 6. DNS-Based Discovery
 
-DNS là một trong những cơ chế phổ biến nhất để tách tên khỏi địa chỉ.
+DNS is one of the most common mechanisms for decoupling names from addresses.
 
-### 6.1. Phân biệt DNS record và service contract
+### 6.1. Distinguishing DNS records from service contracts
 
-Một DNS name có thể trỏ tới IP của một virtual service hoặc nhiều IP cụ thể. DNS không biết contract ReserveInventory, không bảo đảm backend healthy và không thực thi business authorization. Nó chỉ cung cấp bản ghi cần thiết cho bước kết nối.
+A DNS name can point to the IP of a virtual service or to multiple specific IPs. DNS does not know the ReserveInventory contract, does not guarantee backends are healthy, and does not enforce business authorization. It only provides the records needed for the connection step.
 
-Các dạng bản ghi:
+Record types:
 
-- **A:** Tên → địa chỉ IPv4.
-- **AAAA:** Tên → địa chỉ IPv6.
-- **CNAME:** Alias tới tên DNS khác (sau đó tiếp tục resolve).
-- **SRV:** Có thể biểu diễn service/port/priority/weight theo quy tắc DNS.
-- **TXT:** Metadata văn bản; không mặc nhiên là nguồn endpoint hợp lệ cho client.
+- **A:** Name → IPv4 address.
+- **AAAA:** Name → IPv6 address.
+- **CNAME:** Alias to another DNS name (which is then resolved further).
+- **SRV:** Can represent service/port/priority/weight according to DNS rules.
+- **TXT:** Text metadata; not inherently a source of valid endpoints for clients.
 
-### 6.2. Vòng đời DNS resolution
+### 6.2. DNS resolution lifecycle
 
 ~~~text
-Order muốn gọi http://inventory.commerce.svc.cluster.local
+Order wants to call http://inventory.commerce.svc.cluster.local
    ↓
-Resolver tra bản ghi DNS
+Resolver looks up DNS record
    ↓
-Nhận một địa chỉ VIP hoặc một tập IP
+Receives a VIP address or a set of IPs
    ↓
-Client mở kết nối tới địa chỉ đã chọn
+Client opens connection to selected address
    ↓
-Dataplane hoặc client quyết định backend
+Dataplane or client decides the backend
    ↓
-Inventory instance xử lý request
+Inventory instance processes request
 ~~~
 
-Tùy môi trường, DNS name có thể được cache trong OS, process, DNS proxy hoặc thư viện HTTP. **Cập nhật DNS không tự động đổi một TCP connection đang mở**. Connection pool có thể giữ kết nối tới endpoint cũ cho đến khi connection bị đóng/timeout/recycled.
+Depending on the environment, DNS names may be cached in the OS, process, DNS proxy, or HTTP library. **A DNS update does not automatically switch an already-open TCP connection**. A connection pool can hold a connection to the old endpoint until the connection is closed/timed out/recycled.
 
-### 6.3. TTL và địa chỉ stale
+### 6.3. TTL and stale addresses
 
-DNS TTL định hướng thời gian cache của bản ghi, nhưng hành vi thực có thể khác theo resolver, runtime và chính sách cache. TTL quá dài làm chậm cập nhật khi instance thay đổi; TTL quá ngắn tăng số truy vấn và tải vào DNS, không bảo đảm client lập tức dùng endpoint mới.
+DNS TTL guides how long a record is cached, but actual behavior can differ by resolver, runtime, and caching policy. A TTL that is too long slows updates when instances change; a TTL that is too short increases query volume and load on DNS without guaranteeing clients immediately use new endpoints.
 
-Khi thiết kế:
+When designing:
 
-1. Xác định tầng nào cache DNS và thời gian cache thực tế.
-2. Theo dõi **stale address** khi rollout, scale-down và failover.
-3. Cấu hình connection pooling và lifetime phù hợp.
-4. Retry qua một endpoint khác khi hợp đồng cho phép.
-5. Không tin rằng “đổi DNS là mọi connection chuyển ngay”.
-6. Đảm bảo việc resolve thất bại có timeout và error handling rõ.
+1. Identify which layers cache DNS and the actual cache duration.
+2. Monitor for **stale addresses** during rollouts, scale-downs, and failovers.
+3. Configure connection pooling and lifetimes appropriately.
+4. Retry via another endpoint when the contract permits.
+5. Do not assume “changing DNS switches all connections immediately”.
+6. Ensure resolution failures have clear timeouts and error handling.
 
-### 6.4. DNS round-robin không phải load balancing hoàn chỉnh
+### 6.4. DNS round-robin is not complete load balancing
 
-Một tên DNS trả nhiều A records có thể giúp phân tán kết nối. Tuy nhiên DNS resolution và thứ tự record không bảo đảm fairness, kiểm soát load, readiness tức thời hay failover nhanh. Một số client có thể chọn IP đầu tiên, cache lâu hoặc tái sử dụng một connection.
+A DNS name returning multiple A records can help distribute connections. However, DNS resolution and record ordering do not guarantee fairness, load awareness, instantaneous readiness, or fast failover. Some clients may pick the first IP, cache it for a long time, or reuse a single connection.
 
-Nếu cần traffic policy nâng cao, có thể dùng client LB, reverse proxy hoặc service mesh. Khi dùng DNS nhiều IP, cần hiểu hành vi client SDK thực tế.
+If advanced traffic policies are needed, use a client LB, reverse proxy, or service mesh. When using multi-IP DNS, understand the actual behavior of the client SDK.
 
-## 7. Kubernetes: Service là lớp logic, Pod là các thể hiện chạy
+## 7. Kubernetes: Service as the Logical Layer, Pods as Running Instances
 
-Một ví dụ rất điển hình: Inventory chạy trong namespace commerce, Deployment tạo một nhóm Pods.
+A very typical example: Inventory runs in the `commerce` namespace, and a Deployment creates a group of Pods.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -370,39 +370,39 @@ spec:
   type: ClusterIP
 ~~~
 
-Đây là cấu hình minh họa. Thực tế có thể cần resource requests/limits, security context, termination behavior và nhiều cấu hình khác.
+This is an illustrative configuration. In practice, resource requests/limits, security context, termination behavior, and other settings may be required.
 
-### 7.1. Tên logic và đường DNS
+### 7.1. Logical name and DNS path
 
-Service name: **inventory**. Trong namespace commerce, tên đầy đủ theo cấu trúc DNS thường là:
+Service name: **inventory**. In the `commerce` namespace, the full DNS name is typically structured as:
 
 ~~~text
 inventory.commerce.svc.cluster.local
 ~~~
 
-Hậu tố cluster domain có thể được tùy biến; cluster.local chỉ là ví dụ phổ biến.
+The cluster domain suffix can be customized; `cluster.local` is just a common example.
 
-Từ Pod Order trong cùng namespace, client có thể dùng:
+From an Order Pod in the same namespace, the client can use:
 
 ~~~text
 http://inventory:80
 ~~~
 
-Từ namespace khác, có thể dùng tên rõ namespace như:
+From another namespace, an explicit namespace-qualified name can be used, such as:
 
 ~~~text
 http://inventory.commerce.svc.cluster.local:80
 ~~~
 
-Không nên hard-code Pod IP hoặc giả định mọi môi trường dùng cùng cluster domain. Giá trị runtime có thể được đưa vào configuration, còn service contract giữ ổn định.
+Do not hard-code Pod IPs or assume every environment uses the same cluster domain. Runtime values can be injected via configuration, while the service contract stays stable.
 
-### 7.2. Service, ClusterIP và endpoint pods
+### 7.2. Service, ClusterIP, and endpoint pods
 
-**Kubernetes Service** là một tài nguyên API mô tả cách truy cập nhóm backend phù hợp selector và cấu hình. Với Service type ClusterIP thông thường, hệ thống cung cấp một virtual IP để client gọi; dataplane (ví dụ kube-proxy hoặc cơ chế thay thế) chuyển traffic tới những endpoints đủ điều kiện.
+A **Kubernetes Service** is an API resource describing how to access a group of backends matching a selector and configuration. With a standard ClusterIP Service, the system provides a virtual IP for clients to call; the dataplane (e.g., kube-proxy or an alternative mechanism) forwards traffic to eligible endpoints.
 
-**Pod IP** là địa chỉ cụ thể của Pod hiện tại. Pod có thể được thay khi deployment, restart, scale hoặc node failure. Không nên cho Order nhớ lâu Pod IP cụ thể.
+A **Pod IP** is the specific address of the current Pod. A Pod can be replaced during deployment, restart, scaling, or node failure. Order should not persistently remember specific Pod IPs.
 
-**EndpointSlice** là tài nguyên mô tả endpoints liên quan đến Service, bao gồm địa chỉ và điều kiện phục vụ. Endpoint availability gắn với readiness và trạng thái terminating theo quy tắc của Kubernetes/platform. Cơ chế cụ thể của dataplane có thể khác nhau theo cluster, nên không suy ra một thuật toán LB duy nhất từ loại Service.
+An **EndpointSlice** is a resource describing endpoints associated with a Service, including addresses and serving conditions. Endpoint availability is tied to readiness and terminating status according to Kubernetes/platform rules. Specific dataplane mechanisms may vary by cluster, so do not infer a single LB algorithm solely from the Service type.
 
 ~~~mermaid
 flowchart TD
@@ -415,49 +415,49 @@ flowchart TD
     DP --> P3["Inventory Pod C"]
 ~~~
 
-### 7.3. Readiness và liveness không giống nhau
+### 7.3. Readiness and liveness are not the same
 
-**Readiness:** Pod đã sẵn sàng nhận traffic mới hay chưa. Khi readiness fail, Pod thường bị loại khỏi tập endpoint phục vụ mới của Service theo cơ chế tương ứng.
+**Readiness:** Whether the Pod is ready to receive new traffic. When readiness fails, the Pod is normally removed from the Service's active serving endpoint set according to the corresponding mechanism.
 
-**Liveness:** Container cần được restart khi không còn tiến triển? Probe quá nhạy có thể gây vòng restart và làm availability tệ hơn.
+**Liveness:** Does the container need to be restarted because it is no longer making progress? An overly sensitive probe can cause restart loops and worsen availability.
 
-**Startup probe:** Có thể bảo vệ giai đoạn khởi động dài để liveness/readiness không phản ứng sai khi app chưa startup xong.
+**Startup probe:** Can protect a long startup phase so liveness/readiness probes do not react prematurely before the app finishes starting up.
 
-Tránh readiness phụ thuộc quá chặt vào mọi downstream service: khi database hoặc dependency chung lỗi, tất cả Pod cùng unready có thể khiến Service không còn endpoint để phục vụ cả các chức năng vốn vẫn xử lý được. Readiness nên phản ánh **khả năng phục vụ traffic theo contract**, không phải chỉ sự tồn tại của process hay một bài kiểm tra tổng hợp quá rộng.
+Avoid tying readiness too tightly to every downstream service: when a shared database or dependency fails, all Pods becoming unready together can leave the Service with no endpoints to serve even functions that could still operate. Readiness should reflect **the ability to serve traffic according to contract**, not just process existence or an overly broad aggregate check.
 
-### 7.4. Headless Service khác ClusterIP
+### 7.4. Headless Service differs from ClusterIP
 
-Một Service cấu hình:
+A Service configured with:
 
 ~~~yaml
 spec:
   clusterIP: None
 ~~~
 
-là **headless Service**. Với các cấu hình thích hợp, DNS có thể trả trực tiếp địa chỉ Pod/endpoints thay vì một ClusterIP VIP. Cách dùng thường gặp là các hệ thống cần tự quản lý peer discovery hoặc client-side LB. Hành vi DNS và record cụ thể phụ thuộc Service/Pod/EndpointSlice và cấu hình.
+is a **headless Service**. With appropriate configuration, DNS can directly return Pod/endpoint addresses instead of a ClusterIP VIP. A common use case is systems that need to manage peer discovery themselves or perform client-side LB. Specific DNS and record behavior depends on Service/Pod/EndpointSlice and configuration.
 
-**Headless không có nghĩa không có discovery**; nó chuyển một phần trách nhiệm chọn endpoint sang client hoặc giao thức ứng dụng.
+**Headless does not mean no discovery**; it shifts part of the endpoint selection responsibility to the client or application protocol.
 
-### 7.5. Kubernetes Service không tự quản lý contract API
+### 7.5. Kubernetes Service does not automatically manage API contracts
 
-Service name và selector không thay thế versioning, idempotency, auth hoặc business boundary. Nếu v1 và v2 cùng nằm sau một Service, contract của hai phiên bản cần tương thích với client được route tới, hoặc phải có routing policy rõ.
+A Service name and selector do not replace versioning, idempotency, auth, or business boundaries. If v1 and v2 sit behind the same Service, the contracts of both versions must be compatible with the clients routed to them, or there must be explicit routing policies.
 
-Tách Service name inventory-v1 và inventory-v2 có thể hữu ích khi cần kiểm soát phiên bản cụ thể, nhưng không nên biến tên version thành lý do buộc mọi consumer cập nhật cùng lúc trong từng deployment.
+Separating Service names into `inventory-v1` and `inventory-v2` can be useful when specific version control is needed, but version names should not become a reason to force all consumers to update simultaneously on every deployment.
 
-## 8. Service registry chuyên dụng
+## 8. Dedicated Service Registry
 
-Ngoài Kubernetes DNS, hệ thống chạy trên VM, nhiều datacenter hoặc môi trường hỗn hợp có thể sử dụng registry như Consul, Eureka hay một control plane khác. Chức năng thường gặp:
+Beyond Kubernetes DNS, systems running on VMs, across multiple datacenters, or in hybrid environments may use registries such as Consul, Eureka, or another control plane. Common functions include:
 
-- Dịch vụ đăng ký một hoặc nhiều endpoint;
-- Client hoặc LB truy vấn danh sách;
-- Health check/heartbeat duy trì thông tin về instance;
-- Lease expiry/deregister loại instance không còn hợp lệ;
-- Metadata như zone, version, protocol hỗ trợ routing;
-- Watch/long poll/notification giúp cập nhật endpoint set theo thời gian.
+- Services register one or more endpoints;
+- Clients or LBs query the list;
+- Health checks/heartbeats maintain instance information;
+- Lease expiry/deregistration removes invalid instances;
+- Metadata such as zone, version, and protocol support routing;
+- Watch/long poll/notifications help update the endpoint set over time.
 
 ### 8.1. Self-registration
 
-Mỗi instance tự đăng ký địa chỉ và metadata lúc start:
+Each instance registers its own address and metadata at startup:
 
 ~~~mermaid
 sequenceDiagram
@@ -467,92 +467,92 @@ sequenceDiagram
     loop Heartbeat / lease
         I->>R: Renew lease / health
     end
-    I->>R: Deregister khi graceful shutdown
+    I->>R: Deregister on graceful shutdown
 ~~~
 
-**Ưu:** Instance chủ động cung cấp thông tin chính xác về cổng và metadata.  
-**Rủi ro:** Nếu process crash không deregister, phải có lease hoặc health detection. Nếu address được đăng ký nhầm (localhost, IP không route được, NAT sai), client có thể nhận endpoint không kết nối được.
+**Pros:** The instance actively provides accurate information about its port and metadata.  
+**Risks:** If the process crashes without deregistering, leases or health detection must exist. If the wrong address is registered (localhost, non-routable IP, wrong NAT), clients may receive unreachable endpoints.
 
 ### 8.2. Third-party registration
 
-Orchestrator/platform agent quan sát những instance đang chạy rồi cập nhật registry thay chúng. Application không cần biết registry protocol.
+An orchestrator/platform agent observes running instances and updates the registry on their behalf. The application does not need to know the registry protocol.
 
-**Ưu:** Giảm thư viện discovery trong app, hợp lý với nền tảng có orchestration.  
-**Rủi ro:** Agent/controller có thể cập nhật chậm hoặc có sai lệch giữa trạng thái mong muốn và thực tế. Cần monitoring và reconciliation.
+**Pros:** Reduces discovery library code in apps, fitting well with orchestrated platforms.  
+**Risks:** The agent/controller may update slowly or drift between desired and actual state. Monitoring and reconciliation are required.
 
 ### 8.3. Registry outage
 
-Registry là một **control-plane dependency**, nhưng không phải mọi request đang chạy phải gọi registry trực tiếp. Client/proxy có thể tiếp tục dùng **last-known-good endpoints** trong một thời gian có giới hạn.
+A registry is a **control-plane dependency**, yet not every in-flight request must call the registry directly. Clients/proxies can continue using **last-known-good endpoints** for a bounded duration.
 
-Cần định nghĩa:
+You must define:
 
-- Khi registry unreachable, client có dùng cache không và cache được giữ trong bao lâu?
-- Khi mọi cached endpoints đều lỗi, có fail fast không?
-- Khi registry trả danh sách rỗng, có phân biệt “không có instance” với “truy vấn thất bại” không?
-- Khi registry hồi phục, cập nhật endpoint set bằng cách nào?
-- Khi registry cung cấp endpoint cũ đã chết, client phát hiện và loại thế nào?
-- Làm sao tránh “split brain” thông tin endpoint qua vùng/cluster?
+- When the registry is unreachable, does the client use cache and for how long is it retained?
+- When all cached endpoints fail, does it fail fast?
+- When the registry returns an empty list, is “no instances available” distinguished from “query failed”?
+- When the registry recovers, how is the endpoint set updated?
+- When the registry supplies an old dead endpoint, how does the client detect and exclude it?
+- How is “split brain” of endpoint information across zones/clusters avoided?
 
-Không nên coi registry là nguồn chân lý tuyệt đối về health thực tế tại thời điểm từng packet đi qua. State của registry, trạng thái dataplane và thực tế process có thể lệch nhau trong một khoảng thời gian.
+Do not treat the registry as an absolute source of truth about real-time health at the exact moment each packet passes. Registry state, dataplane state, and actual process state can diverge for a period of time.
 
-## 9. Discovery kết hợp load balancing
+## 9. Combining Discovery with Load Balancing
 
-Discovery trả lời **những endpoint có thể được dùng**. Load balancing trả lời **chọn endpoint nào cho request/connection hiện tại**. Hai bước có thể nằm trong cùng thư viện hoặc khác thành phần.
+Discovery answers **which endpoints can be used**. Load balancing answers **which endpoint to choose for the current request/connection**. The two steps may reside in the same library or in different components.
 
-### Một số chính sách chọn backend
+### Common backend selection policies
 
-| Chính sách | Ý tưởng | Khi cân nhắc |
+| Policy | Idea | When to consider |
 |---|---|---|
-| Round-robin | Luân phiên backend | Backend tương đương về capacity, request cost |
-| Random | Chọn ngẫu nhiên | Đơn giản, có thể phân phối tương đối tốt khi đủ nhiều request |
-| Least-connections/least-requests | Ưu tiên backend đang ít request | Request duration biến động; cần metric/ước lượng có ích |
-| Weighted | Backend nhận lưu lượng theo trọng số | Canary, máy có capacity khác |
-| Locality-aware | Ưu tiên endpoint gần cùng zone/region | Giảm latency và cross-zone traffic, cần failover |
-| Consistent hashing | Cố giữ cùng key vào tập endpoint tương đối ổn định | Cache affinity, lưu ý khi membership đổi |
-| Priority/failover | Dùng nhóm chính, chuyển sang nhóm dự phòng | Multi-zone/region, kiểm soát rủi ro chuyển vùng |
-| Outlier-aware | Tạm loại backend liên tục lỗi | Giảm tác động của instance hỏng, tránh eject quá nhiều |
+| Round-robin | Cycle through backends | Backends have comparable capacity and request cost |
+| Random | Pick randomly | Simple, can distribute fairly well at sufficient volume |
+| Least-connections/least-requests | Prefer backends with fewer active requests | Request duration varies; requires useful metrics/estimates |
+| Weighted | Backends receive traffic by weight | Canary, machines with different capacities |
+| Locality-aware | Prefer endpoints in the same zone/region | Reduce latency and cross-zone traffic, needs failover |
+| Consistent hashing | Try to map the same key to a relatively stable endpoint set | Cache affinity, watch out for membership changes |
+| Priority/failover | Use primary group, fail over to backup group | Multi-zone/region, control cross-region risks |
+| Outlier-aware | Temporarily eject continuously failing backends | Limit impact of broken instances, avoid ejecting too many |
 
-**Sticky session** đôi khi cần với hệ thống có state cục bộ, nhưng với microservices nên cân nhắc giữ state ở nơi thích hợp thay vì phụ thuộc một process sống mãi. Consistent hashing cũng không thay thế dữ liệu bền vững khi instance thay đổi.
+**Sticky sessions** are sometimes needed for systems with local state, but in microservices consider keeping state in an appropriate store rather than relying on a single process living forever. Consistent hashing also does not replace durable storage when instances change.
 
-### Cẩn thận với load balancing theo connection
+### Beware of connection-level load balancing
 
-Load balancing tại tầng TCP có thể phân phối **kết nối** chứ không phải từng HTTP request. Một HTTP/2 connection dài có thể mang rất nhiều request và gây phân phối lệch dù có nhiều backend. Khi phân tích throughput, cần biết LB thực sự quyết định ở L4, L7 hay phía client.
+Load balancing at the TCP layer can distribute **connections** rather than individual HTTP requests. A single long-lived HTTP/2 connection can carry many requests and cause skewed distribution even with multiple backends. When analyzing throughput, know whether the LB actually decides at L4, L7, or client-side.
 
-## 10. Vòng đời instance: từ startup đến shutdown
+## 10. Instance Lifecycle: From Startup to Shutdown
 
 ### 10.1. Startup
 
-Một tiến trình Inventory startup thường cần:
+An Inventory process starting up typically needs to:
 
-1. Nạp cấu hình và secret hợp lệ;
-2. Mở các listener/network port;
-3. Khởi tạo những dependency cần thiết cho traffic cốt lõi;
-4. Kiểm tra trạng thái readiness;
-5. Được registry/orchestrator đưa vào endpoint set;
-6. Bắt đầu nhận traffic.
+1. Load valid configuration and secrets;
+2. Open listeners/network ports;
+3. Initialize dependencies needed for core traffic;
+4. Check readiness status;
+5. Be added to the endpoint set by the registry/orchestrator;
+6. Begin receiving traffic.
 
-Không nên chỉ dựa vào “process chạy” hoặc “port 8080 đã mở” nếu application chưa thể xử lý request đúng.
+Do not rely solely on “process running” or “port 8080 open” if the application cannot yet process requests properly.
 
 ### 10.2. Scale-out
 
-Orchestrator tạo instance mới. Trước khi ready, instance có thể cần warm caches, hoàn thành migration phù hợp hoặc tải model. Sau khi ready, endpoint xuất hiện. LB bắt đầu đưa traffic đến mà không cần Order redeploy.
+The orchestrator creates new instances. Before becoming ready, an instance may need to warm caches, complete appropriate migrations, or load models. Once ready, the endpoint appears. The LB starts sending traffic to it without requiring an Order redeploy.
 
-### 10.3. Scale-in và graceful shutdown
+### 10.3. Scale-in and graceful shutdown
 
-Một kế hoạch giảm replica thường cần:
+A plan for reducing replicas typically needs:
 
-1. Đánh dấu instance **unready/draining**;
-2. Cho control plane/dataplane thời gian cập nhật endpoint set;
-3. Ngừng nhận công việc mới khi có thể;
-4. Hoàn tất hoặc chuyển giao in-flight requests/jobs theo chính sách;
-5. Đóng kết nối và deregister;
-6. Cho process kết thúc.
+1. Mark the instance **unready/draining**;
+2. Give the control plane/dataplane time to update the endpoint set;
+3. Stop accepting new work where possible;
+4. Complete or hand off in-flight requests/jobs according to policy;
+5. Close connections and deregister;
+6. Let the process exit.
 
-Có thể có một khoảng race: proxy/client đã chọn endpoint trước khi readiness thay đổi, hoặc vẫn giữ connection cũ. Vì vậy cần retry an toàn ở caller và idempotency đối với side effect quan trọng.
+There may be a race window: a proxy/client selected the endpoint before readiness changed, or still holds an old connection. Hence callers need safe retries and idempotency for important side effects.
 
 ### 10.4. Rolling deployment
 
-Trong rollout, v1 và v2 có thể cùng xuất hiện sau một tên logic:
+During a rollout, v1 and v2 may coexist behind a single logical name:
 
 ~~~mermaid
 sequenceDiagram
@@ -560,22 +560,22 @@ sequenceDiagram
     participant D as Discovery/Dataplane
     participant V1 as Inventory v1
     participant V2 as Inventory v2
-    Note over D,V1: Đầu rollout: v1 ready
+    Note over D,V1: Start of rollout: v1 ready
     O->>D: ReserveInventory
-    D->>V1: Route theo endpoint set
+    D->>V1: Route via endpoint set
     V1-->>O: Result
-    Note over D,V2: v2 startup rồi ready
+    Note over D,V2: v2 starts up then becomes ready
     O->>D: ReserveInventory
-    D->>V2: Chọn v2 khi đủ điều kiện
+    D->>V2: Select v2 when eligible
     V2-->>O: Result
     Note over D,V1: v1 draining/removed
 ~~~
 
-**Điều kiện quan trọng:** v1/v2 phải đáp ứng những phiên bản contract mà client có thể gọi, hoặc có quy tắc route tách biệt. Discovery chỉ quyết định nơi gửi; nó không khiến hai phiên bản API không tương thích trở nên tương thích.
+**Key condition:** v1/v2 must satisfy the contract versions that clients may call, or there must be separate routing rules. Discovery only decides where to send traffic; it does not make two incompatible API versions compatible.
 
-## 11. Kết hợp tên logic với version và traffic routing
+## 11. Combining Logical Names with Versions and Traffic Routing
 
-Một service logic có thể có các deployment:
+A logical service may have deployments:
 
 ~~~text
 inventory-v1
@@ -583,29 +583,29 @@ inventory-v2-canary
 inventory-v2-stable
 ~~~
 
-Tùy hệ thống, đây là tên deployment/label hoặc tên upstream route, không nhất thiết là ba service nghiệp vụ độc lập.
+Depending on the system, these are deployment/label names or upstream route names, not necessarily three independent business services.
 
-Những cách route phổ biến:
+Common routing approaches:
 
-- **Weighted canary:** 5% traffic tới v2, còn lại v1;
-- **Header-based:** Gửi request gắn một header thử nghiệm tới canary;
-- **User/tenant cohort:** Một nhóm người dùng được chỉ định trải nghiệm phiên bản mới;
-- **Blue/green:** Chuyển lưu lượng giữa hai nhóm backend theo kế hoạch;
-- **Shadow/mirror:** Gửi bản sao request để quan sát, phải tuyệt đối kiểm soát side effect.
+- **Weighted canary:** 5% of traffic to v2, the rest to v1;
+- **Header-based:** Send requests carrying a test header to canary;
+- **User/tenant cohort:** A designated group of users experiences the new version;
+- **Blue/green:** Shift traffic between two backend groups as planned;
+- **Shadow/mirror:** Send a copy of requests for observation, strictly controlling side effects.
 
-### Những giới hạn cần nêu rõ
+### Limits to state clearly
 
-- Weighted route thường áp dụng theo request hoặc connection tùy proxy/LB; không bảo đảm 5% chính xác trong mẫu rất nhỏ.
-- Sticky session có thể làm tỷ trọng quan sát khác tỷ trọng đặt.
-- Shadow một lệnh thanh toán có thể nguy hiểm nếu phía nhận thực hiện side effect; chỉ mirror traffic có cơ chế an toàn.
-- Endpoint v2 ready chưa có nghĩa đáp ứng business contract mới; cần compatibility tests.
-- Rollback code không tự rollback database schema hoặc side effect đã xảy ra.
+- Weighted routing typically applies per request or per connection depending on proxy/LB; it does not guarantee exactly 5% in very small samples.
+- Sticky sessions can make observed proportions differ from configured weights.
+- Shadowing a payment command can be dangerous if the receiver executes side effects; only mirror traffic with safety mechanisms in place.
+- A ready v2 endpoint does not mean it satisfies a new business contract; compatibility tests are needed.
+- Rolling back code does not automatically roll back database schemas or already-executed side effects.
 
-Không đưa logic “nếu IP 10.20.1.27 thì đó là v2” vào Order. Routing theo version/cohort phải dựa trên metadata và policy được quản lý.
+Do not put logic like “if IP is 10.20.1.27 then it is v2” inside Order. Version/cohort routing must rely on managed metadata and policies.
 
-## 12. Service mesh: tách routing policy khỏi ứng dụng
+## 12. Service Mesh: Decoupling Routing Policy from the Application
 
-Trong môi trường dùng service mesh, ứng dụng có thể gửi request tới một tên logic, còn **sidecar hoặc node-level proxy/dataplane** đảm nhiệm discovery, mTLS, retry policy, traffic splitting, metrics và một phần fault isolation.
+In a service mesh environment, an application can send requests to a logical name, while a **sidecar or node-level proxy/dataplane** handles discovery, mTLS, retry policies, traffic splitting, metrics, and partial fault isolation.
 
 ~~~mermaid
 flowchart LR
@@ -616,31 +616,31 @@ flowchart LR
     IP --> I["Inventory App"]
 ~~~
 
-### Lợi ích có thể có
+### Potential benefits
 
-- Chính sách traffic/security nhất quán giữa nhiều ngôn ngữ.
-- Ứng dụng bớt phải tự viết code discovery và load balancing.
-- Có điểm đo latency/errors, certificate identity và routing.
-- Canary/failover có thể điều chỉnh qua cấu hình nền tảng.
+- Consistent traffic/security policies across multiple languages.
+- Applications avoid writing discovery and load-balancing code themselves.
+- Central points for measuring latency/errors, certificate identity, and routing.
+- Canary/failover can be adjusted via platform configuration.
 
-### Chi phí và giới hạn
+### Costs and limitations
 
-- Thêm dataplane proxy/resource và độ phức tạp vận hành.
-- Policy sai có thể ảnh hưởng diện rộng.
-- Retry ở mesh không mặc nhiên an toàn với command có side effect.
-- Không phải mesh nào cũng dùng sidecar; có thể dùng ambient/node-level dataplane hoặc gateway.
-- Mesh không thay thế trách nhiệm của application về idempotency, consistency và business state.
+- Adds dataplane proxy/resource overhead and operational complexity.
+- A misconfigured policy can have a wide blast radius.
+- Mesh-level retries are not automatically safe for commands with side effects.
+- Not all meshes use sidecars; some use ambient/node-level dataplanes or gateways.
+- A mesh does not replace the application's responsibility for idempotency, consistency, and business state.
 
-### Control plane và data plane
+### Control plane and data plane
 
-**Control plane:** Phân phối service endpoints, policy và configuration.  
-**Data plane:** Thực sự chuyển tiếp traffic và chọn backend.
+**Control plane:** Distributes service endpoints, policies, and configuration.  
+**Data plane:** Actually forwards traffic and selects backends.
 
-Khi control plane tạm lỗi, dataplane có thể tiếp tục phục vụ với configuration đã nhận, tùy implementation và lifecycle. Nhưng khi cấu hình quá cũ hoặc backend biến động mạnh, stale endpoints vẫn gây lỗi. Không nên khẳng định “mesh không có single point of failure” chỉ vì proxy phân tán; cần đánh giá cả control plane, CA, DNS và gateway.
+When the control plane temporarily fails, the dataplane may continue serving with received configuration, depending on implementation and lifecycle. However, if configuration becomes too stale or backends churn heavily, stale endpoints will still cause errors. Do not claim “the mesh has no single point of failure” just because proxies are distributed; evaluate the control plane, CA, DNS, and gateways as well.
 
-## 13. Định danh logic cho người dùng và ingress khác service-to-service
+## 13. User-Facing Logical Identifiers and Ingress Differ from Service-to-Service
 
-Một client ngoài internet thường không gọi Pod IP hoặc inventory.commerce.svc.cluster.local. Thay vào đó:
+An external internet client usually does not call a Pod IP or `inventory.commerce.svc.cluster.local`. Instead:
 
 ~~~text
 https://api.example.test/orders
@@ -652,61 +652,61 @@ Order Service
 Inventory Service (internal discovery)
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- **Public route:** Tên miền và đường dẫn công khai cho client, ví dụ api.example.test/orders.
-- **API gateway/ingress:** Điểm vào quản lý auth, routing, rate limits và public contract.
-- **Internal service name:** Địa chỉ logic Order dùng để gọi Inventory.
-- **Runtime endpoint:** Pod/VM cụ thể đang xử lý.
+- **Public route:** Public domain and path for clients, e.g., `api.example.test/orders`.
+- **API gateway/ingress:** Entry point managing auth, routing, rate limits, and public contracts.
+- **Internal service name:** Logical address Order uses to call Inventory.
+- **Runtime endpoint:** Specific Pod/VM handling the request.
 
-Một URL public không nhất thiết ánh xạ 1:1 với một microservice. Gateway có thể phục vụ một API tổng hợp từ nhiều backend; nhiều URL có thể route tới cùng một service.
+A public URL does not necessarily map 1:1 to a microservice. A gateway can serve a composite API aggregated from multiple backends; multiple URLs can route to the same service.
 
-### Không nhầm host/path routing với discovery
+### Do not confuse host/path routing with discovery
 
-Ingress rule “/inventory → Inventory Service” là **quy tắc định tuyến**. Discovery cần cung cấp endpoint phía sau Inventory để route thực sự hoạt động. Hai lớp có thể nằm trong cùng controller nhưng giải quyết bài toán khác nhau.
+An ingress rule “/inventory → Inventory Service” is a **routing rule**. Discovery needs to supply the endpoints behind Inventory for the route to actually work. Both layers may reside in the same controller, but they solve different problems.
 
-## 14. Tên dịch vụ và danh tính bảo mật không đồng nghĩa
+## 14. Service Name and Security Identity Are Not Synonymous
 
-Một client resolve tên “payment” sang địa chỉ 10.20.1.9. Điều đó **không chứng minh** process ở 10.20.1.9 đúng là Payment được phép nhận thông tin nhạy cảm.
+A client resolves the name “payment” to the address `10.20.1.9`. That **does not prove** the process at `10.20.1.9` is legitimately Payment authorized to receive sensitive information.
 
-Cần tách:
+Separate:
 
-1. **Naming:** Client muốn gọi service logic nào?
-2. **Resolution:** Tên đó được ánh xạ thành endpoint nào?
-3. **Authentication:** Endpoint có thể chứng minh danh tính tin cậy không?
-4. **Authorization:** Bên gọi có quyền thực hiện operation không?
-5. **Policy:** Traffic phải đi qua đâu, được mã hóa và audit thế nào?
+1. **Naming:** Which logical service does the client want to call?
+2. **Resolution:** Which endpoints does that name map to?
+3. **Authentication:** Can the endpoint prove a trusted identity?
+4. **Authorization:** Does the caller have permission to perform the operation?
+5. **Policy:** Where must traffic flow, how is it encrypted and audited?
 
-### 14.1. DNS không phải là xác thực danh tính
+### 14.1. DNS is not identity authentication
 
-DNS cung cấp ánh xạ tên–địa chỉ; rủi ro gồm cấu hình sai, cache sai, routing giả mạo hoặc DNS/network bị kiểm soát. Cần TLS/mTLS với certificate validation và trust policy phù hợp, nhất là với dữ liệu nhạy cảm.
+DNS provides name-to-address mapping; risks include misconfiguration, bad caches, spoofed routing, or compromised DNS/network. TLS/mTLS with proper certificate validation and trust policies is needed, especially for sensitive data.
 
-### 14.2. Workload identity và mTLS
+### 14.2. Workload identity and mTLS
 
-Một mô hình phổ biến là gán identity cho workload, ví dụ một service account hoặc identity được chứng thực. Với mTLS, hai bên có thể xác thực lẫn nhau dựa trên certificate/SAN và trust domain, sau đó chính sách authorization xác định Order có được gọi ReserveInventory hay không.
+A common model is assigning an identity to a workload, such as a service account or an attested identity. With mTLS, both parties mutually authenticate based on certificates/SANs and trust domains, and authorization policies then determine whether Order is allowed to call ReserveInventory.
 
-Ví dụ identity minh họa:
+Illustrative identity example:
 
 ~~~text
 spiffe://example.test/ns/commerce/sa/inventory
 spiffe://example.test/ns/commerce/sa/order
 ~~~
 
-Đây là **định danh workload** trong trust domain, khác với network name inventory.commerce.svc.cluster.local. Một workload có thể di chuyển giữa node/IP mà vẫn giữ identity policy; việc cấp/rotation certificate và enforcement phải đúng.
+This is a **workload identifier** within a trust domain, distinct from the network name `inventory.commerce.svc.cluster.local`. A workload can move across nodes/IPs while keeping its identity policy; certificate issuance/rotation and enforcement must be implemented properly.
 
-**Cần tránh:** Chỉ kiểm tra “hostname/IP nằm trong private subnet” rồi coi đó là đủ quyền truy cập. Mạng riêng không thay thế xác thực và ủy quyền.
+**Avoid:** Checking only “is the hostname/IP in a private subnet” and treating that as sufficient access authorization. A private network does not replace authentication and authorization.
 
-### 14.3. DNS rebinding, SSRF và untrusted destinations
+### 14.3. DNS rebinding, SSRF, and untrusted destinations
 
-Nếu ứng dụng cho người dùng nhập URL tùy ý rồi server tự resolve và gọi, đó là bề mặt rủi ro **Server-Side Request Forgery (SSRF)**. Nên có allowlist hostname/service identity, kiểm tra scheme/port, kiểm soát redirect, policy egress và đảm bảo địa chỉ sau resolve không vượt phạm vi cho phép.
+If an application allows users to input arbitrary URLs and the server resolves and calls them, that creates a **Server-Side Request Forgery (SSRF)** risk surface. Maintain an allowlist of hostnames/service identities, validate schemes/ports, control redirects, apply egress policies, and verify resolved addresses do not exceed allowed ranges.
 
-Không xây dynamic discovery bằng cách tin một chuỗi service name do người dùng gửi trực tiếp khi nó cho phép truy cập service nội bộ không thuộc quyền của họ.
+Do not build dynamic discovery by trusting a user-supplied service name string directly when it could grant access to internal services outside their authorization.
 
-## 15. Multi-zone và multi-region: service logic có thể có nhiều tập endpoints
+## 15. Multi-Zone and Multi-Region: One Logical Service Can Have Multiple Endpoint Sets
 
-Trong một vùng, một service có thể chạy nhiều availability zones. Cần cân bằng giữa latency, chi phí cross-zone, vùng lỗi và capacity.
+Within a region, a service can run across multiple availability zones. You need to balance latency, cross-zone costs, fault domains, and capacity.
 
-Ví dụ:
+Example:
 
 ~~~text
 Inventory logical service
@@ -720,113 +720,113 @@ Inventory logical service
 
 ### 15.1. Locality-aware routing
 
-Ưu tiên endpoint trong zone gần caller có thể giảm latency và chi phí egress. Tuy nhiên nếu zone đó lỗi, routing phải có chính sách chuyển sang zone/region khác khi được cho phép.
+Preferring endpoints in the zone closest to the caller can reduce latency and egress costs. However, if that zone fails, routing must have a policy to fail over to another zone/region when permitted.
 
-### 15.2. Failover không chỉ là chọn IP khác
+### 15.2. Failover is not just picking another IP
 
-Khi chuyển Payment sang region khác:
+When switching Payment to another region:
 
-- Dữ liệu giao dịch có sẵn ở nơi dự phòng chưa?
-- Có replication lag, conflict hoặc idempotency key dùng chung không?
-- Một operation đã commit ở Region A nhưng response bị mất; Region B có biết không?
-- Certificate/trust và authorization có tương thích không?
-- Có giới hạn pháp lý/vị trí dữ liệu hoặc residency không?
+- Is transaction data available at the standby location yet?
+- Are there replication lags, conflicts, or shared idempotency keys?
+- An operation committed in Region A, but the response was lost; does Region B know?
+- Are certificates/trust and authorization compatible?
+- Are there legal/data-location or residency restrictions?
 
-**Discovery cho phép tìm endpoint, không giải quyết nhất quán dữ liệu đa vùng.** Tự động failover một operation có side effect khi chưa đối soát có thể tạo giao dịch trùng.
+**Discovery enables finding endpoints; it does not solve multi-region data consistency.** Automatically failing over an operation with side effects without reconciliation can cause duplicate transactions.
 
 ### 15.3. Multi-cluster
 
-Tên inventory trong Cluster X không mặc nhiên resolve được inventory trong Cluster Y. Cần mô hình federation, cross-cluster DNS, gateways, service mesh đa cluster hoặc một cơ chế định tuyến được thiết kế rõ. Phải quyết định scope service identity theo cluster/region/environment để tránh nhầm môi trường.
+The name `inventory` in Cluster X does not automatically resolve `inventory` in Cluster Y. You need federation, cross-cluster DNS, gateways, multi-cluster service mesh, or an explicitly designed routing mechanism. You must decide how to scope service identities by cluster/region/environment to avoid hitting the wrong environment.
 
-## 16. Xử lý lỗi khi endpoint thay đổi
+## 16. Handling Errors When Endpoints Change
 
-### 16.1. Endpoint cũ đã biến mất
+### 16.1. Old endpoint has disappeared
 
-Client có thể gọi IP cũ vì DNS cache hoặc endpoint cache chưa cập nhật. Kết quả có thể là connection refused, timeout hoặc reset. Cần:
+A client may call an old IP because DNS cache or endpoint cache has not updated yet. The result may be connection refused, timeout, or reset. Needed:
 
-- Timeout kết nối và request tổng;
-- Refresh/re-resolve endpoints khi có tín hiệu hợp lệ;
-- Retry sang endpoint khác với **budget** giới hạn;
-- Chỉ retry operation có semantics/idempotency an toàn;
-- Không lặp vô hạn trên cùng IP lỗi.
+- Connection and overall request timeouts;
+- Refresh/re-resolve endpoints upon valid signals;
+- Retry to another endpoint with a bounded **budget**;
+- Only retry operations with safe semantics/idempotency;
+- Do not loop endlessly on the same failing IP.
 
-### 16.2. Instance còn sống nhưng không ready
+### 16.2. Instance is alive but not ready
 
-Health registry có thể mới cập nhật, trong khi client vẫn có connection tới instance cũ. App cần xử lý lỗi hợp đồng hoặc tình trạng draining, không cho rằng discovery loại được 100% request lỗi.
+The health registry may have just updated, while the client still holds a connection to the old instance. The app needs to handle contract errors or draining status rather than assuming discovery eliminates 100% of request failures.
 
-### 16.3. Tập endpoints rỗng
+### 16.3. Empty endpoint set
 
-Một service logic có thể tạm không có backend healthy. Client nên phản hồi lỗi dependency unavailable hoặc degrade theo contract, thay vì gửi sang một endpoint tùy ý. Nếu có fallback, phải định nghĩa dữ liệu nào được dùng và độ cũ có thể chấp nhận.
+A logical service may temporarily have no healthy backends. The client should return a dependency unavailable error or degrade according to contract, rather than sending traffic to an arbitrary endpoint. If a fallback exists, define what data is used and what staleness is acceptable.
 
-### 16.4. Registry/DNS lỗi
+### 16.4. Registry/DNS failures
 
-Phân biệt:
+Distinguish:
 
-- Lỗi **resolve**: không thể lấy địa chỉ;
-- Lỗi **connect**: có địa chỉ nhưng không kết nối;
-- Lỗi **application**: backend nhận và xử lý nhưng trả lỗi;
-- Lỗi **ambiguous outcome**: có thể đã commit, response không tới.
+- **Resolve** failure: cannot obtain an address;
+- **Connect** failure: has an address but cannot connect;
+- **Application** failure: backend received and processed the request but returned an error;
+- **Ambiguous outcome**: may have committed, response did not arrive.
 
-Mỗi loại có biện pháp khác nhau. Retry một POST thanh toán không thể được quyết định chỉ từ việc “timeout”. Cần idempotency key và API kiểm tra trạng thái hoặc reconciliation.
+Each type requires different measures. Retrying a payment POST cannot be decided solely from a “timeout”. Idempotency keys and status-check APIs or reconciliation are required.
 
-### 16.5. Connection pool và long-lived streams
+### 16.5. Connection pools and long-lived streams
 
-Một HTTP/2 hoặc gRPC connection lâu dài có thể tiếp tục gửi nhiều request tới một backend khi endpoint set đã thay đổi. Các kỹ thuật như max connection lifetime, graceful GOAWAY/draining, pool rotation và load balancing phù hợp có thể giúp chuyển traffic. Đừng chỉ điều chỉnh DNS TTL rồi kỳ vọng tất cả streams tự động đổi backend.
+A long-lived HTTP/2 or gRPC connection can keep sending many requests to one backend after the endpoint set has changed. Techniques such as max connection lifetime, graceful GOAWAY/draining, pool rotation, and appropriate load balancing can help shift traffic. Do not simply tweak DNS TTL and expect all streams to switch backends automatically.
 
-## 17. Timeout, retry và load balancing phải phối hợp
+## 17. Timeouts, Retries, and Load Balancing Must Coordinate
 
-Sự cố một endpoint thường dẫn đến retry. Nhưng retry nhiều tầng có thể biến một lỗi nhỏ thành bão lưu lượng:
+An endpoint failure often triggers retries. However, retries across multiple layers can turn a minor error into a traffic storm:
 
 ~~~text
 Client 3 attempts
   × Gateway 3 attempts
   × Service SDK 3 attempts
-  = tối đa 27 attempts cho một logical request
+  = up to 27 attempts for one logical request
 ~~~
 
-Không nên cho mọi tầng retry độc lập với budget riêng không liên kết. Một phương án tốt cần:
+Do not let every layer retry independently with unrelated budgets. A sound approach requires:
 
-- Overall deadline được truyền và trừ theo thời gian đã qua;
-- Retry chỉ khi lỗi thuộc loại transient và operation lặp an toàn;
-- Exponential backoff + jitter, số lần và tổng thời gian có giới hạn;
-- Chọn endpoint khác sau network failure khi có cơ sở;
-- Circuit breaker/outlier detection tránh backend liên tục lỗi;
-- Không eject toàn bộ endpoints chỉ vì một shared dependency đang lỗi;
-- Quan sát tỷ lệ retries, refused/timeout/reset theo backend và version.
+- An overall deadline propagated and decremented by elapsed time;
+- Retrying only when errors are transient and the operation is safe to repeat;
+- Exponential backoff + jitter, with bounded count and total duration;
+- Choosing a different endpoint after a network failure when warranted;
+- Circuit breakers/outlier detection to avoid repeatedly failing backends;
+- Not ejecting all endpoints just because a shared dependency is failing;
+- Observing retry rates and refused/timeout/reset counts by backend and version.
 
-### Retry khác load balancing
+### Retry vs. load balancing
 
-Load balancer chọn backend cho **mỗi attempt/request**. Retry tạo **attempt mới** sau thất bại. Hai hành vi có thể kết hợp nhưng không đồng nhất.
+A load balancer selects a backend for **each attempt/request**. A retry creates a **new attempt** after a failure. The two behaviors can combine, but they are not the same thing.
 
 ### Hedged requests
 
-Một số hệ thống phát thêm request song song nếu attempt đầu chậm, rồi dùng kết quả đến trước. Điều này có thể cải thiện tail latency đối với **query idempotent**, nhưng tăng tải và nguy cơ tạo side effect trùng. Không tự áp dụng hedging cho AuthorizePayment hay ReserveInventory nếu chưa có semantic đặc biệt bảo đảm an toàn.
+Some systems send an extra parallel request if the first attempt is slow, then use whichever result arrives first. This can improve tail latency for **idempotent queries**, but increases load and risks duplicate side effects. Do not apply hedging automatically to AuthorizePayment or ReserveInventory without special semantics guaranteeing safety.
 
-## 18. Readiness, health và outlier detection
+## 18. Readiness, Health, and Outlier Detection
 
-Ba khái niệm khác nhau:
+Three distinct concepts:
 
-**Liveness:** Process đang sống/tiến triển đủ để không phải restart?
+**Liveness:** Is the process alive/making enough progress not to require a restart?
 
-**Readiness:** Instance hiện có đủ điều kiện nhận traffic mới theo contract?
+**Readiness:** Is the instance currently eligible to receive new traffic per contract?
 
-**Outlier detection:** Proxy/client nhận thấy một backend có lỗi hoặc latency bất thường và tạm giảm/chặn traffic tới backend đó.
+**Outlier detection:** A proxy/client observes a backend experiencing abnormal errors or latency and temporarily reduces/blocks traffic to that backend.
 
-Có thể có nhiều nguồn tín hiệu. Registry/control plane cung cấp danh sách endpoint; dataplane vẫn có thể dùng local observations để tránh instance đang lỗi mà registry chưa cập nhật.
+There can be multiple signal sources. The registry/control plane supplies the endpoint list; the dataplane can still use local observations to avoid a failing instance that the registry has not updated yet.
 
-### Tránh thảm họa eject toàn bộ
+### Avoiding total pool ejection disasters
 
-Nếu mọi instance Inventory đều trả 503 vì cùng DB đang outage, policy quá nhạy có thể tạm loại hết backends. Điều này không giải quyết gốc vấn đề và có thể làm hồi phục khó hơn. Cần giới hạn tỷ lệ eject, cảnh báo, fallback hợp lý và phân biệt lỗi application 4xx với hỏng backend.
+If all Inventory instances return 503 because a shared DB is in an outage, an overly sensitive policy could temporarily eject all backends. This does not fix the root cause and can make recovery harder. Set ejection percentage limits, alerts, sensible fallbacks, and distinguish application 4xx errors from backend failures.
 
-### Health check có cần gọi database?
+### Should health checks call the database?
 
-Một health probe có thể kiểm tra dependency thiết yếu, nhưng nếu mọi Pod đều fail readiness khi DB tạm chậm, service có thể mất toàn bộ endpoints. Có trường hợp đó là hành vi đúng vì không Pod nào phục vụ được; có trường hợp cần **degradation** cho read-only/cached operations. Quyết định phải dựa trên contract và phạm vi request, không dùng một probe chung cho mọi nhu cầu không tương thích.
+A health probe can check an essential dependency, but if all Pods fail readiness when the DB slows down temporarily, the service may lose all endpoints. Sometimes that is the right behavior because no Pod can serve; other times **degradation** is needed for read-only/cached operations. The decision must be based on contract and request scope, rather than a single probe serving conflicting needs.
 
-## 19. Ví dụ Java: gọi service logic thay vì instance IP
+## 19. Java Example: Calling a Logical Service Instead of an Instance IP
 
-### 19.1. HTTP client với base URI ổn định
+### 19.1. HTTP client with a stable base URI
 
-Ví dụ ứng dụng Java dùng một service DNS name do môi trường cung cấp:
+Example of a Java application using an environment-provided service DNS name:
 
 ~~~java
 import java.net.URI;
@@ -868,32 +868,32 @@ public final class InventoryClient {
 }
 ~~~
 
-Cấu hình khi chạy trong namespace commerce:
+Configuration when running in the `commerce` namespace:
 
 ~~~text
 INVENTORY_BASE_URL=http://inventory.commerce.svc.cluster.local:80
 ~~~
 
-**Ý chính:** Client không cần biết Pod nào phục vụ. Dịch vụ logic và contract được cấu hình ổn định; tầng DNS/Service/dataplane thực hiện phần ánh xạ đến runtime endpoints.
+**Key point:** The client does not need to know which Pod serves the request. The logical service and contract are stably configured; the DNS/Service/dataplane layers handle mapping to runtime endpoints.
 
-**Giới hạn của ví dụ:** Đây là minh họa tối thiểu, chưa có structured error handling, auth, tracing, JSON mapping, overall deadline propagation hoặc retry policy. Nếu dùng HTTPS/mTLS cần quản lý certificate/trust và hostname identity đúng. Đừng sao chép vào production mà thiếu các yếu tố này.
+**Limitations of the example:** This is a minimal illustration, lacking structured error handling, auth, tracing, JSON mapping, overall deadline propagation, or retry policy. When using HTTPS/mTLS, certificate/trust and hostname identity must be properly managed. Do not copy into production without these elements.
 
-### 19.2. Không tạo client mới cho mọi request nếu không cần
+### 19.2. Do not create a new client per request unnecessarily
 
-Connection pooling và reuse thường giúp giảm latency, TLS handshake và resource cost. Tuy nhiên pool cần có giới hạn, xử lý stale connections và lifecycle phù hợp để rollout không giữ traffic vô thời hạn vào instance đã draining.
+Connection pooling and reuse generally reduce latency, TLS handshakes, and resource costs. However, pools need size limits, stale connection handling, and proper lifecycles so rollouts do not keep sending traffic indefinitely to draining instances.
 
-### 19.3. Service base URL là cấu hình, không phải hard-coded IP
+### 19.3. Service base URL is configuration, not a hard-coded IP
 
-Một ứng dụng có thể dùng environment config hoặc service catalog:
+An application can use environment config or a service catalog:
 
 ~~~text
 inventory.baseUrl = http://inventory.commerce.svc.cluster.local
 payment.baseUrl   = http://payment.commerce.svc.cluster.local
 ~~~
 
-Khi chuyển từ Kubernetes sang VM hoặc multi-cluster, endpoint logic trong cấu hình có thể thay, trong khi code nghiệp vụ gọi interface InventoryPort/PaymentPort vẫn giữ nguyên.
+When moving from Kubernetes to VMs or multi-cluster, the logical endpoint in configuration can change, while business code calling `InventoryPort`/`PaymentPort` interfaces remains unchanged.
 
-### 19.4. Port/adapter giúp giấu transport
+### 19.4. Port/adapter helps hide transport
 
 ~~~java
 public interface InventoryPort {
@@ -905,11 +905,11 @@ public interface InventoryPort {
 }
 ~~~
 
-Application service phụ thuộc interface này thay vì một URL instance cụ thể. HTTP/gRPC adapter implement interface và dùng discovery ở tầng vận chuyển. Cách thiết kế hỗ trợ test và giảm coupling transport, nhưng vẫn phải giữ business contract nhất quán.
+The application service depends on this interface rather than a specific instance URL. An HTTP/gRPC adapter implements the interface and uses discovery at the transport layer. This design supports testing and reduces transport coupling, while still keeping the business contract consistent.
 
-## 20. Ví dụ ứng dụng có client-side discovery
+## 20. Example Application with Client-Side Discovery
 
-Giả sử registry trả:
+Suppose the registry returns:
 
 ~~~json
 {
@@ -922,7 +922,7 @@ Giả sử registry trả:
 }
 ~~~
 
-Một resolver client có thể dùng endpoint set này để chọn backend. Pseudocode:
+A client resolver can use this endpoint set to select a backend. Pseudocode:
 
 ~~~text
 resolve(serviceName):
@@ -942,16 +942,16 @@ invoke(serviceName, request, deadline):
     return result or documented failure
 ~~~
 
-Cần tránh những sai lầm:
+Mistakes to avoid:
 
-- Dùng trạng thái ready từ registry như bảo đảm tuyệt đối endpoint đang khỏe.
-- Refresh registry trên **mọi request** nếu không có lý do, gây phụ thuộc control plane theo data path.
-- Retry với idempotency key mới cho cùng command.
-- Cache endpoints vĩnh viễn.
-- Tự động gửi lệnh nhạy cảm sang zone/region khác mà chưa xét dữ liệu và policy.
-- Tin mọi endpoint được một registry không đáng tin cậy trả về mà không kiểm tra identity.
+- Treating `ready` status from the registry as an absolute guarantee the endpoint is healthy.
+- Refreshing the registry on **every request** without reason, creating a control-plane dependency on the data path.
+- Retrying with a new idempotency key for the same command.
+- Caching endpoints forever.
+- Automatically sending sensitive commands to another zone/region without checking data and policies.
+- Trusting every endpoint returned by an untrusted registry without verifying identity.
 
-## 21. Sơ đồ tổng hợp Order gọi Inventory khi scale và rollout
+## 21. Summary Diagram: Order Calling Inventory During Scale and Rollout
 
 ~~~mermaid
 sequenceDiagram
@@ -961,10 +961,10 @@ sequenceDiagram
     participant I1 as Inventory v1
     participant I2 as Inventory v2
     participant CP as Orchestrator / Discovery
-    CP->>CP: Tạo Inventory v2
+    CP->>CP: Create Inventory v2
     CP->>I2: Readiness probe
     I2-->>CP: READY
-    CP->>LB: Endpoint set thêm v2
+    CP->>LB: Endpoint set adds v2
     O->>D: Resolve inventory
     D-->>O: Service address
     O->>LB: ReserveInventory(orderId)
@@ -972,37 +972,37 @@ sequenceDiagram
     I2-->>LB: Reservation result
     LB-->>O: Result
     CP->>I1: Draining
-    CP->>LB: Loại I1 khỏi ready endpoints
-    Note over O,LB: Client vẫn gọi cùng tên logic
+    CP->>LB: Remove I1 from ready endpoints
+    Note over O,LB: Client still calls the same logical name
 ~~~
 
-Bài học:
+Lessons:
 
-1. Tên logic inventory không đổi.
-2. Instance IDs, IPs và version có thể đổi.
-3. Orchestrator/registry cập nhật membership.
-4. DNS và dataplane có thể có cơ chế cache/propagation khác nhau.
-5. Client cần đối phó lỗi tại thời điểm endpoint biến động.
-6. Khi v1/v2 cùng tồn tại, contract compatibility là yêu cầu riêng của discovery.
+1. The logical name `inventory` does not change.
+2. Instance IDs, IPs, and versions can change.
+3. The orchestrator/registry updates membership.
+4. DNS and the dataplane may have different caching/propagation mechanisms.
+5. Clients need to handle errors during endpoint churn.
+6. When v1/v2 coexist, contract compatibility is a requirement separate from discovery.
 
-## 22. Quan sát và chẩn đoán discovery/routing
+## 22. Observing and Diagnosing Discovery/Routing
 
-Nếu Order gọi Inventory thất bại, cần biết vấn đề thuộc lớp nào:
+If Order fails when calling Inventory, you need to know which layer the problem belongs to:
 
-| Lớp | Metric/log gợi ý | Câu hỏi chẩn đoán |
+| Layer | Suggested Metrics/Logs | Diagnostic Question |
 |---|---|---|
-| DNS | Resolve success/failure, query latency, TTL/cache behavior | Tên có resolve được không? |
-| Registry/control plane | Registered instances, watch lag, lease expiries | Endpoint set có cập nhật kịp không? |
-| Service/EndpointSlice | Ready endpoints, endpoint churn | Service có backend ready không? |
-| Dataplane/LB | Upstream resets, no healthy upstream, selection distribution | Request có được route tới đúng backend? |
-| Network | TCP connect, TLS handshake, packet loss | Đường kết nối có hoạt động không? |
-| Application | HTTP/gRPC codes, latency, exceptions | Backend nhận request nhưng xử lý lỗi gì? |
-| Version routing | Traffic split, canary errors, contract mismatch | Có route sai phiên bản hoặc cohort? |
-| Connection pooling | Active connections, long-lived sessions, stale hosts | Client đang giữ connection cũ? |
-| Authorization | mTLS identity, 401/403, policy deny | Có đúng identity và quyền không? |
-| Reliability | Retry attempts, circuit state, timeout budget | Chính sách phục hồi có làm tình hình xấu đi? |
+| DNS | Resolve success/failure, query latency, TTL/cache behavior | Can the name be resolved? |
+| Registry/control plane | Registered instances, watch lag, lease expiries | Is the endpoint set updating in time? |
+| Service/EndpointSlice | Ready endpoints, endpoint churn | Does the Service have ready backends? |
+| Dataplane/LB | Upstream resets, no healthy upstream, selection distribution | Is the request routed to the right backend? |
+| Network | TCP connect, TLS handshake, packet loss | Is the connection path working? |
+| Application | HTTP/gRPC codes, latency, exceptions | Backend received request, what error occurred? |
+| Version routing | Traffic split, canary errors, contract mismatch | Is it routing to the wrong version or cohort? |
+| Connection pooling | Active connections, long-lived sessions, stale hosts | Is the client holding old connections? |
+| Authorization | mTLS identity, 401/403, policy deny | Are identity and permissions valid? |
+| Reliability | Retry attempts, circuit state, timeout budget | Are recovery policies making things worse? |
 
-### Structured logs minh họa
+### Illustrative structured logs
 
 ~~~text
 traceId=abc123
@@ -1018,80 +1018,80 @@ httpStatus=503
 errorClass=UPSTREAM_UNAVAILABLE
 ~~~
 
-Trong production, phải giới hạn thông tin nhạy cảm/PII trong logs; endpoint IP và danh tính workload có thể cần chính sách truy cập. Trace service-to-service nên liên kết các span và cho biết tuyến được chọn, nhưng không làm metrics có cardinality quá cao vì gắn instanceId/userId cho mọi time series.
+In production, limit sensitive data/PII in logs; endpoint IPs and workload identities may require access policies. Service-to-service traces should link spans and indicate the chosen route, without creating high-cardinality metrics by attaching `instanceId`/`userId` to every time series.
 
-### Hai góc nhìn cần tách
+### Two perspectives to separate
 
-- **Service-level SLO:** Người dùng Order gọi Inventory thành công bao nhiêu phần trăm?
-- **Instance-level diagnostics:** Pod nào lỗi và có phải một zone/version cụ thể?
+- **Service-level SLO:** What percentage of Order calls to Inventory succeed?
+- **Instance-level diagnostics:** Which Pod is failing, and is it isolated to a specific zone/version?
 
-Một service có SLO tốt vẫn có một instance lỗi nhưng đã được failover; một service có mọi Pod chạy vẫn có thể lỗi do DNS/proxy/auth.
+A service with a good SLO can still have a failing instance that has been failed over; a service with all Pods running can still fail due to DNS/proxy/auth.
 
-## 23. Những anti-pattern thường gặp
+## 23. Common Anti-Patterns
 
-**1. Hard-code IP:port của một instance.** Khi scale/restart, client stale. Dùng service name + discovery.
+**1. Hard-coding an instance's IP:port.** When scaling/restarting, the client goes stale. Use a service name + discovery.
 
-**2. Đồng nhất DNS name với workload identity đáng tin.** DNS trả địa chỉ, không cấp quyền. Dùng TLS/mTLS và authz phù hợp.
+**2. Equating a DNS name with a trusted workload identity.** DNS returns an address, not authorization. Use TLS/mTLS and proper authz.
 
-**3. Dùng Pod IP hoặc container name ngoài phạm vi lifecycle của nó.** Pod có thể bị thay. Service/VIP/registry là lớp ổn định hơn cho caller.
+**3. Using a Pod IP or container name outside its lifecycle scope.** Pods can be replaced. A Service/VIP/registry is a more stable layer for callers.
 
-**4. Giả định DNS TTL thay đổi thì mọi TCP connection chuyển ngay.** Pool/HTTP2/gRPC có thể giữ connection dài; cần quản lý lifecycle và draining.
+**4. Assuming a DNS TTL change switches all TCP connections immediately.** Pools/HTTP2/gRPC can hold long-lived connections; manage lifecycle and draining.
 
-**5. Trả mọi instance đang running mà không xét readiness.** Có thể route vào instance startup chưa xong hoặc đang drain.
+**5. Returning all running instances without checking readiness.** May route to instances still starting up or draining.
 
-**6. Readiness quá gắn mọi dependency phụ.** Có thể loại hết backend chỉ vì lỗi của tính năng phụ không cần thiết cho tất cả requests.
+**6. Tying readiness too tightly to every secondary dependency.** Can drop all backends just because an optional feature fails that isn't needed for all requests.
 
-**7. Chọn endpoint bằng một cache không có expiry.** Registry thay đổi nhưng client vẫn gọi IP chết. Cần refresh, failure detection và giới hạn stale.
+**7. Selecting endpoints from a cache with no expiry.** The registry changes, yet the client keeps calling dead IPs. Refresh, detect failures, and bound staleness.
 
-**8. Cho client truy vấn registry trực tiếp trên mọi request.** Tăng dependency control-plane và latency; cần cache/watch strategy thích hợp.
+**8. Having clients query the registry directly on every request.** Increases control-plane dependency and latency; use an appropriate cache/watch strategy.
 
-**9. Coi registry là bằng chứng instance xử lý request được 100%.** Health signal có race và propagation delay.
+**9. Treating the registry as 100% proof an instance can handle requests.** Health signals have race conditions and propagation delays.
 
-**10. Retry mọi request khi một instance lỗi.** Gây side effect trùng cho POST/Payment nếu không có idempotency; đặt budget.
+**10. Retrying every request when an instance fails.** Causes duplicate side effects for POST/Payment without idempotency; set budgets.
 
-**11. Tăng replicas mà không tăng backend capacity.** Discovery có thêm endpoints nhưng tất cả cùng tranh DB hoặc external quota.
+**11. Increasing replicas without increasing backend capacity.** Discovery adds endpoints, yet they all contend on the same DB or external quota.
 
-**12. Dùng một service name xuyên staging/prod không có scope.** Có nguy cơ gọi nhầm môi trường, phá isolation và dữ liệu.
+**12. Using one unscoped service name across staging/prod.** Risks calling the wrong environment, breaking isolation and data.
 
-**13. Đưa routing theo version vào code nghiệp vụ bằng IP hoặc hostname instance.** Sử dụng metadata/traffic policy và contract version.
+**13. Encoding version routing in business code via instance IP or hostname.** Use metadata/traffic policies and contract versioning.
 
-**14. Quên graceful shutdown.** Endpoint bị hủy trong khi còn nhiều in-flight operations; cần draining, timeout và retry an toàn.
+**14. Forgetting graceful shutdown.** Endpoints are terminated while in-flight operations remain; draining, timeouts, and safe retries are needed.
 
-**15. Route tự động qua region mà không xem xét state.** Failover network không đồng nghĩa dữ liệu/payment đã nhất quán.
+**15. Auto-routing across regions without considering state.** Network failover does not mean data/payment state is consistent.
 
-**16. Chỉ quan sát 5xx mà không có endpoint-level context.** Không biết lỗi DNS, no healthy upstream, TLS hay application.
+**16. Monitoring only 5xx without endpoint-level context.** Cannot tell DNS failures, no healthy upstream, TLS, or application errors apart.
 
-**17. Đặt proxy LB nhưng bỏ hết error handling trong app.** Proxy không loại bỏ timeout, ambiguous commit, idempotency và business compensation.
+**17. Adding an LB proxy and removing all error handling from the app.** Proxies do not eliminate timeouts, ambiguous commits, idempotency, or business compensation.
 
-**18. Coi Service là bounded context.** Một Kubernetes Service là đối tượng networking, không tự chứng minh domain ownership.
+**18. Treating a Kubernetes Service as a bounded context.** A Service is a networking object, not proof of domain ownership.
 
-## 24. Cây quyết định chọn discovery/routing
+## 24. Decision Tree for Choosing Discovery/Routing
 
 ~~~mermaid
 flowchart TD
-    A["Client cần gọi một service logic"] --> B{"Hệ thống chạy trên orchestrator có Service DNS/LB?"}
-    B -- "Có" --> C["Ưu tiên service name ổn định và native service routing"]
-    B -- "Không" --> D{"Có registry / platform discovery?"}
-    D -- "Có" --> E["Client-side hoặc proxy-side resolver"]
-    D -- "Không" --> F["Định nghĩa discovery phù hợp hoặc dùng LB/DNS được quản lý"]
-    C --> G{"Cần canary, locality, mTLS, policy nâng cao?"}
+    A["Client needs to call a logical service"] --> B{"Running on an orchestrator with Service DNS/LB?"}
+    B -- "Yes" --> C["Prefer stable service name and native service routing"]
+    B -- "No" --> D{"Registry / platform discovery available?"}
+    D -- "Yes" --> E["Client-side or proxy-side resolver"]
+    D -- "No" --> F["Define suitable discovery or use managed LB/DNS"]
+    C --> G{"Need canary, locality, mTLS, advanced policies?"}
     E --> G
     F --> G
-    G -- "Có" --> H["Gateway / mesh / LB policy phù hợp"]
-    G -- "Chưa cần" --> I["Giữ giải pháp đơn giản, đo SLO"]
+    G -- "Yes" --> H["Appropriate gateway / mesh / LB policy"]
+    G -- "Not yet" --> I["Keep solution simple, measure SLO"]
     H --> J["Readiness, endpoint lifecycle, retry, auth, metrics"]
     I --> J
 ~~~
 
-Không nhất thiết cần service mesh khi Kubernetes Service đáp ứng mọi nhu cầu. Không nhất thiết cần registry riêng khi nền tảng đã quản lý endpoints. Ưu tiên **một đường discovery rõ, ít lớp chồng lấn và có khả năng debug**.
+A service mesh is not necessary when Kubernetes Service meets all requirements. A separate registry is not necessary when the platform already manages endpoints. Prefer **one clear discovery path with minimal overlapping layers and strong debuggability**.
 
-### Mẫu ADR ngắn
+### Short ADR template
 
 ~~~text
 Context:
-- Số service/replica và môi trường chạy:
-- Hệ thống orchestrator hiện có:
-- Cần scale, rollout, multi-zone không:
+- Number of services/replicas and runtime environment:
+- Existing orchestrator system:
+- Need for scaling, rollouts, multi-zone:
 - Network/auth/trust requirements:
 
 Options:
@@ -1109,45 +1109,45 @@ Decision:
 - Timeout/retry/idempotency:
 - Observability:
 - Failure fallback:
-- Điều kiện đánh giá lại:
+- Re-evaluation conditions:
 ~~~
 
-## 25. Bài tập thực hành 1: phát hiện hard-coded instance
+## 25. Practice Exercise 1: Detecting Hard-Coded Instances
 
-**Bối cảnh:** Một Order service gọi Inventory ở http://10.20.1.14:8080. Inventory có 3 replicas, thường rolling deploy và scale vào cuối tuần.
+**Context:** An Order service calls Inventory at `http://10.20.1.14:8080`. Inventory has 3 replicas, undergoes frequent rolling deploys, and scales on weekends.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Giải thích tại sao IP cứng gây lỗi khi Pod bị thay.
-2. Xác định service name hợp lý và phạm vi namespace/environment.
-3. Vẽ service discovery path từ Order tới Inventory.
-4. Thiết kế readiness cho Inventory.
-5. Nêu thay đổi cần có trong app configuration, HTTP client và test.
-6. Giải thích điều gì sẽ xảy ra với connection đang mở khi Pod bị terminate.
-7. Thiết kế một phép thử rollout không thay đổi code Order.
+1. Explain why a hard-coded IP causes errors when a Pod is replaced.
+2. Define an appropriate service name and namespace/environment scope.
+3. Draw the service discovery path from Order to Inventory.
+4. Design readiness for Inventory.
+5. List needed changes in app configuration, HTTP client, and tests.
+6. Explain what happens to open connections when a Pod is terminated.
+7. Design a rollout test without changing Order code.
 
-**Kết quả mong đợi:** Order gọi tên logic ổn định; deployment có thể thay instance; các request mới được route tới endpoints phù hợp; caller vẫn xử lý lỗi mạng có kiểm soát.
+**Expected outcome:** Order calls a stable logical name; deployments can swap instances; new requests route to eligible endpoints; callers still handle network errors safely.
 
-## 26. Bài tập thực hành 2: cấu hình Kubernetes Service
+## 26. Practice Exercise 2: Configuring a Kubernetes Service
 
-Cho Deployment Inventory 3 replicas ở namespace commerce trên port 8080.
+Given an Inventory Deployment with 3 replicas in the `commerce` namespace on port 8080.
 
-**Thực hiện:**
+**Tasks:**
 
-1. Viết manifest Service type ClusterIP, port 80 và targetPort 8080.
-2. Chọn selector app=inventory khớp Pod labels.
-3. Thêm readinessProbe phù hợp với endpoint /health/ready.
-4. Từ một Pod Order trong namespace commerce, mô tả cách gọi http://inventory.
-5. Từ namespace billing, mô tả tên đầy đủ hơn.
-6. Khi một Inventory Pod chưa ready, giải thích Service endpoint membership thay đổi ra sao.
-7. Khi Pod bị tạo lại với IP mới, giải thích tại sao Order không cần sửa URL.
-8. Khi DNS vẫn resolve được Service nhưng không có ready endpoint, mô tả lỗi khả dĩ và cách caller xử lý.
+1. Write a ClusterIP Service manifest with port 80 and targetPort 8080.
+2. Choose selector `app=inventory` matching the Pod labels.
+3. Add a suitable `readinessProbe` for endpoint `/health/ready`.
+4. From an Order Pod in the `commerce` namespace, describe calling `http://inventory`.
+5. From the `billing` namespace, describe the more fully qualified name.
+6. When an Inventory Pod is not ready, explain how Service endpoint membership changes.
+7. When a Pod is recreated with a new IP, explain why Order does not need to change its URL.
+8. When DNS still resolves the Service but there are no ready endpoints, describe possible errors and how callers should handle them.
 
-**Lưu ý:** Không cần triển khai thực tế nếu không có cluster. Có thể chứng minh bằng sơ đồ và kiểm thử giả lập lifecycle.
+**Note:** Actual deployment is not required if no cluster is available. You can demonstrate via diagrams and simulated lifecycle tests.
 
-## 27. Bài tập thực hành 3: registry và client-side LB
+## 27. Practice Exercise 3: Registry and Client-Side LB
 
-Giả sử registry trả:
+Suppose the registry returns:
 
 ~~~text
 inventory:
@@ -1156,111 +1156,111 @@ inventory:
   - 10.0.1.11:8080, zone-b, ready
 ~~~
 
-Hãy thiết kế một resolver/client LB:
+Design a resolver/client LB that:
 
-- Lấy endpoint set theo logical service name;
-- Cache với thời hạn và refresh thích hợp;
-- Chọn ưu tiên zone-a khi Order chạy ở zone-a;
-- Failover sang zone-b khi hai endpoints zone-a lỗi;
-- Không retry command không idempotent một cách mù quáng;
-- Đo selected backend, lỗi kết nối, retry và thời gian resolve;
-- Xử lý trường hợp registry timeout nhưng cached endpoints còn dùng được;
-- Xử lý khi tất cả endpoints trả lỗi;
-- Bảo đảm endpoint được xác thực đúng identity khi dùng TLS/mTLS.
+- Fetches the endpoint set by logical service name;
+- Caches with appropriate expiry and refresh;
+- Prefers zone-a when Order runs in zone-a;
+- Fails over to zone-b when both zone-a endpoints fail;
+- Does not blindly retry non-idempotent commands;
+- Measures selected backend, connection errors, retries, and resolve duration;
+- Handles registry timeouts while cached endpoints remain usable;
+- Handles all endpoints returning errors;
+- Ensures endpoints pass identity verification when using TLS/mTLS.
 
-Vẽ sequence diagram cho một request đầu thành công và một request phải failover.
+Draw a sequence diagram for a first successful request and a request requiring failover.
 
-## 28. Bài tập thực hành 4: rollout và client cache stale
+## 28. Practice Exercise 4: Rollout and Stale Client Cache
 
-**Kịch bản:** Inventory v1 có Pod IP 10.1.0.5; client gRPC giữ một connection lâu dài. Deployment thay v1 bằng v2 ở 10.1.0.9. DNS/Service đã cập nhật nhưng client vẫn gặp reset trên connection cũ.
+**Scenario:** Inventory v1 has Pod IP `10.1.0.5`; a gRPC client holds a long-lived connection. The Deployment replaces v1 with v2 at `10.1.0.9`. DNS/Service has updated, but the client still encounters resets on the old connection.
 
-**Phân tích:**
+**Analysis:**
 
-1. Tại sao DNS update không nhất thiết chuyển connection hiện có?
-2. Kể tên nơi có thể cache endpoint: OS, runtime, client SDK, proxy.
-3. Phân biệt lỗi kết nối và lỗi backend đã commit nhưng response mất.
-4. Đề xuất connection draining, max age, retry budget và idempotency.
-5. Dùng metric nào chứng minh traffic đã dịch chuyển sang v2?
-6. Kiểm tra contract compatibility v1/v2 như thế nào?
-7. Khi v2 bị rollback, những request đang xử lý có thể ra sao?
+1. Why does a DNS update not necessarily move an existing connection?
+2. Name the places where endpoints may be cached: OS, runtime, client SDK, proxy.
+3. Distinguish connection errors from errors where the backend already committed but the response was lost.
+4. Propose connection draining, max age, retry budget, and idempotency.
+5. Which metrics prove traffic has shifted to v2?
+6. How do you verify v1/v2 contract compatibility?
+7. When v2 is rolled back, what might happen to in-flight requests?
 
-**Đầu ra:** Runbook ngắn có điều kiện phát hiện, giảm tác động và xác nhận phục hồi.
+**Output:** A short runbook with detection criteria, impact mitigation, and recovery verification.
 
-## 29. Bài tập thực hành 5: tách discovery và authorization
+## 29. Practice Exercise 5: Separating Discovery and Authorization
 
-**Kịch bản:** Order resolve tên payment thành một endpoint trong private subnet. Một service khác cũng có thể truy cập subnet đó nhưng không có quyền tạo charge.
+**Scenario:** Order resolves the name `payment` to an endpoint in a private subnet. Another service can also reach that subnet but does not have permission to create charges.
 
-Hãy giải thích:
+Explain:
 
-1. Vì sao “ở trong mạng nội bộ” chưa đủ?
-2. Làm sao xác thực Payment đúng workload identity?
-3. Làm sao Payment xác thực caller là Order và có quyền AuthorizePayment?
-4. Cần làm gì với certificate rotation, trust domain và policy deny?
-5. Nếu service name resolve nhầm endpoint, TLS/mTLS có thể phát hiện sai identity thế nào?
-6. Làm sao tránh một endpoint nội bộ tùy ý do user cung cấp trở thành SSRF?
+1. Why “being inside an internal network” is not enough?
+2. How to authenticate Payment's true workload identity?
+3. How Payment verifies the caller is Order and has permission for AuthorizePayment?
+4. What must be done regarding certificate rotation, trust domains, and deny policies?
+5. If a service name resolves to the wrong endpoint, how can TLS/mTLS detect the wrong identity?
+6. How to prevent an arbitrary user-supplied internal endpoint from becoming SSRF?
 
-**Đầu ra:** Sơ đồ phân tách naming, resolution, authentication, authorization và policy enforcement.
+**Output:** A diagram separating naming, resolution, authentication, authorization, and policy enforcement.
 
-## 30. Bộ câu hỏi ôn tập
+## 30. Review Questions
 
-1. Service logic khác instance ID và endpoint ở điểm nào?
-2. Vì sao một service có thể có nhiều Pod IP nhưng chỉ có một tên logic?
-3. Service discovery giải quyết bài toán gì mà API contract không tự giải quyết?
-4. Client-side discovery và server-side discovery khác nhau ở chỗ ai chọn backend?
-5. DNS A/AAAA, CNAME và SRV có thể tham gia resolution như thế nào?
-6. Vì sao DNS TTL không đủ để đảm bảo request lập tức chuyển sang Pod mới?
-7. Trong Kubernetes, ClusterIP Service khác Pod IP ra sao?
-8. EndpointSlice và readiness liên quan thế nào tới tập backend được phục vụ?
-9. Headless Service chuyển thêm trách nhiệm gì cho client?
-10. Vì sao Pod đang Running nhưng không Ready có thể không nhận traffic?
-11. Liveness probe và readiness probe có mục tiêu khác nhau ra sao?
-12. Registry self-registration cần lease/heartbeat khi instance crash vì sao?
-13. Registry outage có luôn làm mọi request hiện tại thất bại không? Vì sao?
-14. Khi cache endpoints stale, client nên làm gì ngoài retry vô hạn?
-15. Một endpoint trả 503 vì shared DB outage khác một Pod bị crash ở chỗ nào?
-16. Load balancing theo request và theo connection có tác động gì tới HTTP/2 streams?
-17. Khi dùng canary 5%, điều gì khiến tỷ trọng quan sát không đúng chính xác 5%?
-18. Vì sao service discovery không tự giải quyết schema compatibility giữa v1 và v2?
-19. Khi scale từ 3 lên 10 replicas, Order cần thay đổi code/config endpoint không?
-20. Khi scale-in, vì sao cần unready/draining trước shutdown?
-21. Tên service logic có đồng nghĩa identity bảo mật đã xác thực không?
-22. mTLS giúp giải quyết chuyện gì mà DNS/registry không giải quyết?
-23. Multi-zone routing phải xử lý trường hợp local zone lỗi như thế nào?
-24. Multi-region failover có thể nguy hiểm với payment side effect vì sao?
-25. Khi Order gọi Payment timeout, tại sao không thể đổi endpoint và retry với payment ID mới ngay?
-26. Service mesh có thể mang lại những policy nào và vì sao nó không thay business error handling?
-27. Phân biệt control plane và data plane trong một service mesh hoặc routing system.
-28. Nếu Service DNS resolve đúng nhưng “no healthy upstream”, cần xem những thành phần nào?
-29. Nếu backend selection phân phối lệch, những metric và đặc điểm connection nào cần kiểm tra?
-30. Nếu tất cả Pods healthy nhưng caller nhận 403, đây có thể là discovery error hay authorization/policy error?
-31. Vì sao hard-code tên version trong client đôi khi làm tăng release coupling?
-32. Khi nào dùng native Kubernetes Service là đủ, khi nào mới cân nhắc registry/mesh riêng?
-33. Một gateway công khai khác gì internal service DNS?
-34. Làm sao kiểm tra một client không vô tình gọi staging khi đang ở production?
-35. Những kiểm thử nào chứng minh address resolution chịu được instance churn?
+1. How does a logical service differ from an instance ID and an endpoint?
+2. Why can one service have many Pod IPs while having only one logical name?
+3. What problem does service discovery solve that an API contract does not solve on its own?
+4. How do client-side discovery and server-side discovery differ regarding who selects the backend?
+5. How can DNS A/AAAA, CNAME, and SRV records participate in resolution?
+6. Why is DNS TTL not enough to guarantee requests switch immediately to a new Pod?
+7. In Kubernetes, how does a ClusterIP Service differ from a Pod IP?
+8. How do EndpointSlice and readiness relate to the set of served backends?
+9. What additional responsibilities does a headless Service shift onto the client?
+10. Why might a Pod that is Running but not Ready not receive traffic?
+11. How do liveness probes and readiness probes differ in objective?
+12. Why does registry self-registration need leases/heartbeats when an instance crashes?
+13. Does a registry outage always fail all current requests? Why?
+14. When the endpoint cache is stale, what should the client do besides infinite retries?
+15. How does an endpoint returning 503 due to a shared DB outage differ from a crashed Pod?
+16. What effect do request-level vs. connection-level load balancing have on HTTP/2 streams?
+17. When using a 5% canary, what causes observed proportions not to equal exactly 5%?
+18. Why does service discovery not automatically solve schema compatibility between v1 and v2?
+19. When scaling from 3 to 10 replicas, does Order need to change endpoint code/config?
+20. During scale-in, why is unready/draining needed before shutdown?
+21. Is a logical service name synonymous with an authenticated security identity?
+22. What does mTLS solve that DNS/registries do not solve?
+23. How must multi-zone routing handle a local zone failure?
+24. Why can multi-region failover be dangerous for payment side effects?
+25. When Order calls Payment and times out, why can't it immediately switch endpoints and retry with a new payment ID?
+26. What policies can a service mesh provide, and why does it not replace business error handling?
+27. Distinguish control plane and data plane in a service mesh or routing system.
+28. If Service DNS resolves properly yet returns “no healthy upstream”, which components must be checked?
+29. If backend selection distributes traffic unevenly, which metrics and connection traits should be inspected?
+30. If all Pods are healthy yet the caller gets 403, is this likely a discovery error or an authorization/policy error?
+31. Why does hard-coding version names in the client sometimes increase release coupling?
+32. When is native Kubernetes Service sufficient, and when should a dedicated registry/mesh be considered?
+33. How does a public gateway differ from internal service DNS?
+34. How do you verify a client does not accidentally call staging while running in production?
+35. Which tests prove address resolution tolerates instance churn?
 
-## 31. Checklist khi thiết kế discovery và routing
+## 31. Checklist for Designing Discovery and Routing
 
-- [ ] Tên service logic diễn đạt capability/contract, không phải IP hoặc tên của một instance.
-- [ ] Service name có scope theo environment/namespace/cluster/region cần thiết.
-- [ ] Mỗi instance có runtime endpoint riêng và lifecycle rõ.
-- [ ] Application không hard-code danh sách Pod/VM IP dễ biến động.
-- [ ] Có một nguồn discovery rõ (DNS, registry, orchestrator/control plane).
-- [ ] Client-side hay server-side resolution được chọn có lý do và ownership.
-- [ ] Readiness và deregistration phản ánh khả năng nhận traffic mới.
-- [ ] Có graceful shutdown/draining để giảm lỗi khi scale-in/rollout.
-- [ ] Client hiểu DNS/registry cache, TTL và connection pooling.
-- [ ] Không mặc định DNS thay đổi sẽ đóng mọi connection cũ.
-- [ ] Có giới hạn timeout, retry budget và xử lý kết quả mơ hồ.
-- [ ] Command có side effect dùng idempotency và reconciliation khi cần.
-- [ ] Load balancing policy phù hợp request cost, locality và capacity.
-- [ ] Routing version/canary được áp dụng mà không phá contract.
-- [ ] Có observability ở DNS, registry, LB/proxy, network và application.
-- [ ] Có cách phát hiện endpoint set rỗng và stale cache.
-- [ ] Multi-zone/region failover cân nhắc consistency và security.
-- [ ] Service name không được coi là xác thực; authn/authz được thực thi riêng.
-- [ ] Có policy ngăn request tới endpoint nội bộ không được phép.
-- [ ] Đã thử Pod crash, rollout, scale, registry/DNS outage, long-lived connections.
-- [ ] Có ADR cho lựa chọn discovery và điều kiện đánh giá lại.
+- [ ] Logical service names express capabilities/contracts, not an IP or single instance's name.
+- [ ] Service names are scoped by environment/namespace/cluster/region as needed.
+- [ ] Each instance has its own runtime endpoint and clear lifecycle.
+- [ ] Applications do not hard-code volatile Pod/VM IP lists.
+- [ ] There is one clear discovery source (DNS, registry, orchestrator/control plane).
+- [ ] Client-side or server-side resolution is chosen with rationale and ownership.
+- [ ] Readiness and deregistration reflect the ability to accept new traffic.
+- [ ] Graceful shutdown/draining is in place to reduce errors on scale-in/rollout.
+- [ ] Clients understand DNS/registry caching, TTLs, and connection pooling.
+- [ ] It is never assumed that DNS changes close all old connections.
+- [ ] Timeouts, retry budgets, and ambiguous-outcome handling are bounded and defined.
+- [ ] Commands with side effects use idempotency and reconciliation when needed.
+- [ ] Load balancing policies match request cost, locality, and capacity.
+- [ ] Version/canary routing is applied without breaking contracts.
+- [ ] Observability covers DNS, registry, LB/proxy, network, and application layers.
+- [ ] Empty endpoint sets and stale caches can be detected.
+- [ ] Multi-zone/region failover accounts for consistency and security.
+- [ ] Service names are not treated as authentication; authn/authz are enforced separately.
+- [ ] Policies prevent unauthorized requests to internal endpoints.
+- [ ] Tested against Pod crashes, rollouts, scaling, registry/DNS outages, and long-lived connections.
+- [ ] An ADR documents the discovery choice and re-evaluation conditions.
 
-**Kết luận:** Định danh dịch vụ logic là cách giữ ổn định **đối tượng mà client muốn gọi** bất chấp hạ tầng biến động. Xác định địa chỉ thể hiện chạy là cách ánh xạ tên đó sang **tập endpoints đủ điều kiện** rồi chọn một backend cho request. DNS, registry, Kubernetes Service, load balancer và service mesh cung cấp những biến thể của cơ chế này; chúng giảm coupling vị trí và hỗ trợ scale/rollout/failover, nhưng không thay thế contract tương thích, xác thực danh tính, timeout, idempotency hoặc việc xử lý lỗi phân tán.
+**Conclusion:** Logical service identity is how you keep **what the client wants to call** stable despite changing infrastructure. Runtime instance address resolution is how you map that name to an **eligible endpoint set** and select a backend for the request. DNS, registries, Kubernetes Services, load balancers, and service meshes provide variants of this mechanism; they reduce location coupling and support scaling/rollouts/failover, but they do not replace compatible contracts, identity authentication, timeouts, idempotency, or distributed error handling.

@@ -1,96 +1,96 @@
-# Proxy, chứng chỉ TLS và quyền truy cập tài nguyên mạng
+# Proxies, TLS Certificates, and Network Resource Access
 
-Một quy trình build Java thường cần truy cập mạng để tải Gradle hoặc Maven, plugin, thư viện, metadata phiên bản và các tài nguyên khác từ repository. Trong mạng doanh nghiệp, những kết nối này có thể phải đi qua proxy, sử dụng tài khoản xác thực, hoặc tin cậy chứng chỉ do tổ chức cấp. Nếu môi trường build chưa được cấu hình đúng, dự án có thể biên dịch bình thường trên một máy nhưng thất bại khi tải dependency trên máy khác hoặc trong CI.
+A Java build process frequently needs network access to download Gradle or Maven, plugins, libraries, version metadata, and other resources from repositories. In enterprise networks, these connections may need to go through a proxy, use authentication credentials, or trust organization-issued certificates. If the build environment is not configured properly, a project may compile normally on one machine yet fail when downloading dependencies on another machine or in CI.
 
-Bài này giải thích cách nhận diện các kết nối mạng của quá trình build, cấu hình proxy, xử lý chứng chỉ TLS, truy cập repository riêng và chẩn đoán lỗi thường gặp. Các ví dụ tập trung vào Java cùng Maven và Gradle; nguyên tắc tương tự cũng áp dụng cho các công cụ build khác.
+This lesson explains how to identify network connections made during a build, configure proxies, handle TLS certificates, access private repositories, and diagnose common errors. Examples focus on Java with Maven and Gradle; similar principles apply to other build tools.
 
-## 1. Build tool cần truy cập mạng ở những thời điểm nào?
+## 1. When Do Build Tools Need Network Access?
 
-Một lệnh build có thể tạo ra nhiều kết nối mạng khác nhau. Ví dụ:
+A single build command can initiate multiple distinct network connections. For example:
 
-- **Wrapper distribution:** Gradle Wrapper hoặc Maven Wrapper có thể cần tải bản phân phối của công cụ build trước khi chạy dự án.
-- **Plugin:** Maven và Gradle có thể tải plugin dùng để biên dịch, kiểm tra chất lượng, đóng gói hoặc triển khai.
-- **Dependency:** công cụ tải các thư viện mà mã nguồn hoặc plugin cần.
-- **Repository metadata:** công cụ đọc metadata để xác định phiên bản, biến thể, checksum và vị trí artifact.
-- **Tài nguyên bổ sung:** script build, schema, file cấu hình hoặc dịch vụ nội bộ có thể được truy cập qua HTTP hoặc HTTPS.
+- **Wrapper distribution:** Gradle Wrapper or Maven Wrapper may need to download the build tool distribution before running the project.
+- **Plugins:** Maven and Gradle may download plugins used for compilation, quality checks, packaging, or deployment.
+- **Dependencies:** the tool downloads libraries required by source code or plugins.
+- **Repository metadata:** the tool reads metadata to resolve versions, variants, checksums, and artifact locations.
+- **Additional resources:** build scripts, schemas, configuration files, or internal services may be accessed over HTTP or HTTPS.
 
-Vì vậy, lỗi mạng không nhất thiết xảy ra ở bước biên dịch mã nguồn. Build có thể thất bại trước khi dự án được cấu hình, trong lúc tải plugin, hoặc khi một dependency chỉ được yêu cầu ở một task cụ thể.
+Therefore, network errors do not necessarily happen during source compilation. A build can fail before project configuration completes, while downloading plugins, or when a dependency is requested only by a specific task.
 
-Có thể hình dung đường đi của một yêu cầu như sau:
+You can visualize the path of a request as follows:
 
 ~~~text
 Gradle / Maven / Wrapper
           |
           v
-    DNS và cấu hình mạng
+  DNS and network config
           |
           v
-   Proxy (nếu được yêu cầu)
+   Proxy (if required)
           |
           v
- Repository / máy chủ HTTPS
+ Repository / HTTPS server
           |
           v
- Xác thực TLS và chứng chỉ
+TLS and certificate validation
           |
           v
- Xác thực tài khoản repository
+ Repository authentication
           |
           v
- Tải metadata, plugin hoặc JAR
+Download metadata, plugins, or JARs
 ~~~
 
-Mỗi lớp có thể gây ra một nhóm lỗi riêng. Ví dụ, lỗi DNS xảy ra trước khi kết nối đến proxy hoặc máy chủ; lỗi 407 thường liên quan đến xác thực proxy; lỗi chứng chỉ xảy ra trong quá trình bắt tay TLS; lỗi 401 hoặc 403 thường liên quan đến quyền truy cập tài nguyên.
+Each layer can produce a distinct category of errors. For example, DNS errors happen before connecting to a proxy or server; 407 errors typically relate to proxy authentication; certificate errors occur during the TLS handshake; 401 or 403 errors usually relate to resource access permissions.
 
-## 2. Xác định đúng môi trường Java đang chạy build
+## 2. Identifying the Exact Java Environment Running the Build
 
-Trước khi chỉnh proxy hoặc chứng chỉ, hãy xác định tiến trình build đang sử dụng Java nào. Chứng chỉ được tin cậy bởi một JDK không nhất thiết cũng được tin cậy bởi JDK khác.
+Before modifying proxy or certificate settings, identify which Java the build process is using. A certificate trusted by one JDK is not necessarily trusted by another JDK.
 
-Kiểm tra Java trong terminal:
+Check Java in the terminal:
 
 ~~~text
 java -version
 javac -version
 ~~~
 
-Với Maven:
+For Maven:
 
 ~~~text
 mvn -version
 ~~~
 
-Với Gradle Wrapper:
+For Gradle Wrapper:
 
 ~~~text
 ./gradlew --version
 ~~~
 
-Trên Windows, dùng tệp wrapper tương ứng:
+On Windows, use the corresponding wrapper file:
 
 ~~~powershell
 .\gradlew.bat --version
 ~~~
 
-Thông tin phiên bản thường cho biết JVM hoặc Java home mà công cụ đang sử dụng. Nếu Maven hoặc Gradle chạy bằng một JDK khác với JDK mà bạn thường gọi từ terminal, hãy cấu hình proxy và truststore cho đúng JVM đó.
+The version output typically shows the JVM or Java home the tool is using. If Maven or Gradle runs on a different JDK than the one you normally invoke from the terminal, configure proxy and truststore settings for that exact JVM.
 
-Cũng cần phân biệt **JVM chạy build** và **Java toolchain dùng để biên dịch dự án**. Ví dụ, Gradle có thể chạy bằng JDK 21 nhưng sử dụng toolchain JDK 17 để biên dịch mã nguồn. Kết nối tải dependency và việc kiểm tra chứng chỉ thường do JVM chạy Gradle thực hiện; thay đổi toolchain biên dịch không tự động thay đổi truststore của JVM chạy build.
+Also distinguish the **JVM running the build** from the **Java toolchain used to compile the project**. For instance, Gradle may run on JDK 21 while using a JDK 17 toolchain to compile source code. Network connections for downloading dependencies and certificate verification are normally performed by the JVM running Gradle; changing the compiler toolchain does not automatically change the truststore of the JVM running the build.
 
-## 3. Proxy là gì và khi nào cần dùng?
+## 3. What Is a Proxy and When Is It Needed?
 
-Proxy là máy chủ trung gian nhận yêu cầu mạng từ máy của bạn rồi chuyển tiếp đến đích. Tổ chức có thể yêu cầu mọi kết nối Internet phải đi qua proxy để kiểm soát truy cập, ghi log hoặc áp dụng chính sách bảo mật.
+A proxy is an intermediary server that receives network requests from your machine and forwards them to the destination. Organizations may require all Internet connections to route through a proxy to control access, log traffic, or enforce security policies.
 
-Có thể gặp một số kiểu cấu hình:
+You may encounter several configuration styles:
 
-- **HTTP proxy:** proxy nhận yêu cầu HTTP và thường hỗ trợ đường hầm CONNECT để truy cập máy chủ HTTPS.
-- **HTTPS proxy:** kết nối từ máy khách đến chính proxy cũng sử dụng TLS; đây là cấu hình khác với việc truy cập một trang HTTPS qua HTTP proxy.
-- **Proxy yêu cầu xác thực:** người dùng phải cung cấp tài khoản hoặc thông tin xác thực do quản trị mạng cấp.
-- **Proxy nội bộ và ngoại lệ:** một số địa chỉ nội bộ được truy cập trực tiếp, không đi qua proxy.
+- **HTTP proxy:** a proxy receiving HTTP requests and usually supporting the CONNECT tunnel to reach HTTPS servers.
+- **HTTPS proxy:** the connection from the client to the proxy itself also uses TLS; this differs from accessing an HTTPS site through an HTTP proxy.
+- **Authenticated proxy:** users must supply an account or credentials provided by network administrators.
+- **Internal proxies and exceptions:** certain internal addresses are accessed directly, bypassing the proxy.
 
-Không nên tự đoán địa chỉ hoặc cổng proxy. Hãy lấy cấu hình từ quản trị viên mạng hoặc tài liệu môi trường phát triển. Các giá trị như **proxy.example.com** và **8080** trong ví dụ chỉ là giá trị minh họa.
+Do not guess proxy addresses or ports. Obtain the configuration from network administrators or development environment documentation. Values such as **proxy.example.com** and **8080** in examples are purely illustrative.
 
-### Biến môi trường proxy
+### Proxy Environment Variables
 
-Nhiều công cụ dòng lệnh và thư viện mạng nhận các biến môi trường:
+Many command-line tools and networking libraries read environment variables:
 
 ~~~text
 HTTP_PROXY
@@ -98,20 +98,20 @@ HTTPS_PROXY
 NO_PROXY
 ~~~
 
-Một số môi trường còn dùng tên chữ thường tương ứng. Tuy nhiên, không phải mọi thành phần Java hoặc mọi phiên bản build tool đều tự động đọc các biến này. Java thường sử dụng các thuộc tính hệ thống như **http.proxyHost** và **https.proxyHost**; Maven và Gradle có cơ chế cấu hình riêng.
+Some environments also use the lowercase equivalents. However, not every Java component or build tool version automatically reads these variables. Java typically uses system properties such as **http.proxyHost** and **https.proxyHost**; Maven and Gradle have their own configuration mechanisms.
 
-Vì vậy, nếu trình duyệt truy cập Internet được nhưng Gradle hoặc Maven không tải được dependency, không nên kết luận rằng proxy đã được cấu hình cho mọi ứng dụng. Cần kiểm tra cấu hình mà chính tiến trình build sử dụng.
+Therefore, if a web browser can reach the Internet while Gradle or Maven cannot download dependencies, do not assume a proxy is configured for every application. Check the configuration used by the build process itself.
 
-## 4. Cấu hình proxy cho Maven
+## 4. Configuring a Proxy for Maven
 
-Maven lưu cấu hình người dùng trong tệp **settings.xml**, thường nằm tại:
+Maven stores user configuration in the **settings.xml** file, usually located at:
 
 ~~~text
 Windows: %USERPROFILE%\.m2\settings.xml
 macOS/Linux: ~/.m2/settings.xml
 ~~~
 
-Có thể đặt proxy trong phần **proxies**:
+Proxies can be configured in the **proxies** section:
 
 ~~~xml
 <settings>
@@ -130,18 +130,18 @@ Có thể đặt proxy trong phần **proxies**:
 </settings>
 ~~~
 
-Ý nghĩa các trường:
+Meaning of the fields:
 
-- **id:** tên nhận diện cấu hình proxy.
-- **active:** bật hoặc tắt cấu hình proxy.
-- **protocol:** giao thức mà Maven dùng để kết nối đến proxy. Với proxy HTTP hỗ trợ CONNECT, giá trị thường là **http**, kể cả khi đích đến là URL HTTPS.
-- **host** và **port:** máy chủ và cổng proxy.
-- **username** và **password:** thông tin xác thực proxy nếu proxy yêu cầu.
-- **nonProxyHosts:** các máy chủ được truy cập trực tiếp. Các mẫu được phân cách bằng dấu gạch đứng (**|**).
+- **id:** identifier name for the proxy configuration.
+- **active:** enables or disables the proxy configuration.
+- **protocol:** protocol Maven uses to connect to the proxy. For an HTTP proxy supporting CONNECT, the value is usually **http**, even when the destination is an HTTPS URL.
+- **host** and **port:** proxy host and port.
+- **username** and **password:** proxy credentials if the proxy requires authentication.
+- **nonProxyHosts:** hosts accessed directly. Patterns are separated by the pipe character (**|**).
 
-Không phải lúc nào cũng cần username và password. Nếu proxy không yêu cầu xác thực, hãy bỏ hai phần tử này. Danh sách **nonProxyHosts** cần tuân theo chính sách mạng của tổ chức; không đưa miền nội bộ vào danh sách ngoại lệ nếu quản trị viên yêu cầu đi qua proxy.
+Username and password are not always needed. If the proxy does not require authentication, omit those two elements. The **nonProxyHosts** list must follow organizational network policy; do not add internal domains to the exception list if administrators require routing through the proxy.
 
-Maven có thể sử dụng mirror để chuyển các yêu cầu repository sang máy chủ nội bộ. Ví dụ, một tổ chức có thể cung cấp mirror cho Maven Central nhằm lưu cache hoặc kiểm soát dependency:
+Maven can also use mirrors to redirect repository requests to an internal server. For example, an organization may provide a mirror for Maven Central to cache or govern dependencies:
 
 ~~~xml
 <settings>
@@ -155,20 +155,20 @@ Maven có thể sử dụng mirror để chuyển các yêu cầu repository san
 </settings>
 ~~~
 
-Nếu tổ chức yêu cầu mọi repository được chuyển qua một mirror, quản trị viên có thể cấu hình phạm vi mirror rộng hơn. Hãy dùng đúng URL và giá trị **mirrorOf** do tổ chức cung cấp; cấu hình sai có thể làm Maven không tìm thấy artifact dù proxy đã hoạt động.
+If the organization requires all repositories to route through a mirror, administrators may configure a broader mirror scope. Use the exact URL and **mirrorOf** value provided by the organization; misconfiguration can prevent Maven from finding artifacts even when the proxy works.
 
-Proxy và mirror giải quyết hai việc khác nhau: proxy điều khiển đường truyền mạng, còn mirror thay đổi repository mà Maven truy cập.
+Proxies and mirrors solve two different problems: a proxy controls the network route, whereas a mirror changes which repository Maven contacts.
 
-## 5. Cấu hình proxy cho Gradle
+## 5. Configuring a Proxy for Gradle
 
-Gradle thường nhận proxy HTTP/HTTPS thông qua các thuộc tính hệ thống của JVM. Có thể khai báo trong tệp **gradle.properties** ở thư mục người dùng:
+Gradle typically receives HTTP/HTTPS proxy settings via JVM system properties. They can be declared in the user-directory **gradle.properties** file:
 
 ~~~text
 Windows: %USERPROFILE%\.gradle\gradle.properties
 macOS/Linux: ~/.gradle/gradle.properties
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~properties
 systemProp.http.proxyHost=proxy.example.com
@@ -178,41 +178,41 @@ systemProp.https.proxyPort=8080
 systemProp.http.nonProxyHosts=localhost|127.*|*.internal.example.com
 ~~~
 
-Các thuộc tính trên khai báo proxy cho kết nối HTTP và HTTPS. Nếu proxy yêu cầu xác thực, Gradle/JVM còn hỗ trợ các thuộc tính như:
+The properties above declare proxies for HTTP and HTTPS connections. If the proxy requires authentication, Gradle/JVM also supports properties such as:
 
 ~~~properties
 systemProp.http.proxyUser=PROXY_USERNAME
 systemProp.http.proxyPassword=PROXY_PASSWORD
 ~~~
 
-Thông tin tài khoản cần được quản lý như bí mật. Không commit mật khẩu vào repository. Có thể đặt cấu hình cá nhân trong Gradle user home hoặc để pipeline CI cung cấp giá trị từ kho bí mật. Nếu dùng proxy có cơ chế xác thực đặc biệt, hãy kiểm tra phương thức xác thực mà proxy hỗ trợ và hướng dẫn của quản trị viên; không phải mọi cơ chế xác thực doanh nghiệp đều tương thích với cấu hình username/password cơ bản.
+Account details must be managed as secrets. Do not commit passwords to the repository. Personal settings can go in Gradle user home, or CI pipelines can supply values from a secret store. If using a proxy with specialized authentication mechanisms, check the authentication method supported by the proxy and administrator instructions; not all enterprise authentication schemes work with basic username/password properties.
 
-Tệp **gradle.properties** trong thư mục dự án có thể được chia sẻ cùng mã nguồn, còn tệp trong Gradle user home phù hợp hơn với cấu hình riêng của máy phát triển. Các thuộc tính hệ thống trong cấu hình dự án cũng cần được đặt đúng vị trí theo quy tắc của Gradle; trong dự án nhiều module, nên ưu tiên cấu hình dùng chung ở root project hoặc user home.
+A **gradle.properties** file in the project directory can be shared with source code, while the file in Gradle user home is better suited for developer-machine-specific configuration. System properties in project configuration must also follow Gradle placement rules; in multi-module projects, prefer shared settings in the root project or user home.
 
-### Lưu ý về Gradle Wrapper
+### Note About Gradle Wrapper
 
-Gradle Wrapper có thể tải bản phân phối Gradle trước khi Gradle đọc và thực thi cấu hình của dự án. Vì vậy, cấu hình proxy chỉ nằm trong script build hoặc cấu hình được đọc sau khi Gradle khởi động có thể chưa đủ để tải chính bản phân phối Wrapper.
+Gradle Wrapper may download the Gradle distribution before Gradle reads and executes project configuration. Therefore, proxy settings placed only in build scripts or configuration read after Gradle starts may not be enough to download the Wrapper distribution itself.
 
-Trong trường hợp Wrapper không tải được distribution, hãy cấu hình thuộc tính proxy cho JVM khởi chạy Wrapper, chẳng hạn thông qua biến môi trường **JAVA_TOOL_OPTIONS** hoặc **GRADLE_OPTS** do môi trường cung cấp. Ví dụ chỉ đặt host và port:
+When the Wrapper cannot download the distribution, configure proxy properties for the JVM launching the Wrapper, such as via the **JAVA_TOOL_OPTIONS** or **GRADLE_OPTS** environment variables provided by the environment. Example setting only host and port:
 
 ~~~text
 -Dhttps.proxyHost=proxy.example.com -Dhttps.proxyPort=8080
 ~~~
 
-Sau khi Wrapper tải được Gradle, cấu hình trong Gradle user home có thể được dùng cho các yêu cầu tiếp theo của quá trình build. Với Maven Wrapper, cũng cần xem riêng bước tải Maven distribution và cấu hình JVM mà tiến trình Wrapper sử dụng; tệp settings.xml chỉ có tác dụng sau khi Maven được khởi chạy và đọc cấu hình.
+Once the Wrapper downloads Gradle, settings in Gradle user home can be used for subsequent requests in the build. With Maven Wrapper, similarly check the Maven distribution download step and the JVM configuration used by the Wrapper process; `settings.xml` takes effect only after Maven starts and reads its configuration.
 
-## 6. Phân biệt proxy, repository và thông tin xác thực
+## 6. Distinguishing Proxies, Repositories, and Credentials
 
-Có ít nhất hai loại thông tin xác thực khác nhau trong một quy trình build:
+There are at least two distinct types of credentials in a build process:
 
-1. **Tài khoản proxy:** cho phép máy của bạn đi qua máy chủ trung gian.
-2. **Tài khoản repository:** cho phép tải hoặc đẩy artifact lên kho lưu trữ Maven/Gradle.
+1. **Proxy account:** allows your machine to pass through the intermediary server.
+2. **Repository account:** allows downloading or publishing artifacts to a Maven/Gradle repository.
 
-Hai tài khoản này có thể hoàn toàn khác nhau. Đăng nhập proxy thành công không có nghĩa tài khoản repository cũng có quyền tải artifact riêng.
+These two accounts can be completely different. Authenticating to a proxy successfully does not mean the repository account has permission to download private artifacts.
 
-### Khai báo thông tin xác thực repository trong Maven
+### Declaring Repository Credentials in Maven
 
-Maven sử dụng phần **servers** trong settings.xml. Giá trị **id** phải khớp với id của repository hoặc mirror được khai báo trong cấu hình Maven:
+Maven uses the **servers** section in `settings.xml`. The **id** value must match the id of the repository or mirror declared in Maven configuration:
 
 ~~~xml
 <settings>
@@ -226,7 +226,7 @@ Maven sử dụng phần **servers** trong settings.xml. Giá trị **id** phả
 </settings>
 ~~~
 
-Ví dụ repository có id tương ứng:
+Example repository with matching id:
 
 ~~~xml
 <repositories>
@@ -237,13 +237,13 @@ Ví dụ repository có id tương ứng:
 </repositories>
 ~~~
 
-Nếu id không khớp, Maven có thể không gửi thông tin xác thực đến repository mong muốn. Không nên đặt thông tin đăng nhập trực tiếp trong pom.xml vì tệp này thường được commit và chia sẻ.
+If the ids do not match, Maven may not send credentials to the intended repository. Do not place credentials directly in `pom.xml` because that file is typically committed and shared.
 
-Maven hỗ trợ cơ chế mã hóa mật khẩu trong cấu hình người dùng thông qua **settings-security.xml** và lệnh mã hóa mật khẩu của Maven. Cơ chế này giúp tránh lưu mật khẩu rõ trong settings.xml, nhưng vẫn cần bảo vệ master password và quyền truy cập vào máy người dùng. Trong CI, nên dùng secret store của nền tảng và tạo hoặc cung cấp settings.xml trong môi trường chạy build.
+Maven supports password encryption in user configuration via **settings-security.xml** and Maven's password encryption commands. This avoids storing plaintext passwords in `settings.xml`, though the master password and access permissions on the user's machine still need protection. In CI, use the platform's secret store and generate or supply `settings.xml` in the build execution environment.
 
-### Khai báo thông tin xác thực repository trong Gradle
+### Declaring Repository Credentials in Gradle
 
-Gradle cho phép khai báo credentials cho repository trong script. Ví dụ Groovy DSL:
+Gradle allows declaring credentials for repositories in build scripts. Groovy DSL example:
 
 ~~~groovy
 repositories {
@@ -257,7 +257,7 @@ repositories {
 }
 ~~~
 
-Pipeline hoặc môi trường phát triển sẽ cung cấp hai biến **REPO_USER** và **REPO_PASSWORD**. Với Kotlin DSL, khối credentials cũng có thể đọc giá trị từ biến môi trường:
+The pipeline or development environment supplies the **REPO_USER** and **REPO_PASSWORD** variables. With Kotlin DSL, the credentials block can also read values from environment variables:
 
 ~~~kotlin
 repositories {
@@ -271,57 +271,57 @@ repositories {
 }
 ~~~
 
-Nếu repository yêu cầu xác thực, hãy kiểm tra id hoặc URL, tên người dùng, token và quyền truy cập. Một số repository dùng token thay cho mật khẩu; khi đó cần dùng đúng loại credentials theo hướng dẫn của máy chủ.
+If a repository requires authentication, check the id or URL, username, token, and access permissions. Some repositories use tokens instead of passwords; in that case, use the exact credential type specified by the server instructions.
 
-Không ghi token hoặc mật khẩu vào file build.gradle, build.gradle.kts, gradle.properties được commit, log build hoặc ví dụ tài liệu. Nếu bí mật từng bị commit, xóa khỏi file hiện tại chưa đủ: cần thu hồi hoặc xoay vòng bí mật đó.
+Do not write tokens or passwords into committed `build.gradle`, `build.gradle.kts`, `gradle.properties` files, build logs, or documentation examples. If a secret was ever committed, removing it from the current file is not enough: that secret must be revoked or rotated.
 
-## 7. TLS và chứng chỉ số trong quá trình build
+## 7. TLS and Digital Certificates During Builds
 
-TLS (Transport Layer Security) bảo vệ kết nối đến máy chủ HTTPS. Trong quá trình bắt tay TLS, máy chủ gửi chứng chỉ để chứng minh danh tính. Java kiểm tra chuỗi chứng chỉ có dẫn đến một CA (Certificate Authority) được tin cậy hay không, chứng chỉ còn hạn không, tên máy chủ có khớp hay không và các điều kiện bảo mật khác có được đáp ứng hay không.
+TLS (Transport Layer Security) protects connections to HTTPS servers. During the TLS handshake, the server sends a certificate to prove its identity. Java checks whether the certificate chain leads to a trusted CA (Certificate Authority), whether the certificate is still valid, whether the hostname matches, and whether other security conditions are satisfied.
 
-Các khái niệm quan trọng:
+Key concepts:
 
-- **Server certificate:** chứng chỉ máy chủ gửi cho client.
-- **CA certificate:** chứng chỉ của tổ chức phát hành hoặc ký chứng chỉ khác.
-- **Certificate chain:** chuỗi chứng chỉ từ chứng chỉ máy chủ qua các CA trung gian đến CA gốc đáng tin cậy.
-- **Truststore:** kho chứa các chứng chỉ hoặc CA mà ứng dụng Java tin cậy.
-- **Keystore:** kho có thể chứa khóa riêng và chứng chỉ định danh của ứng dụng, thường dùng khi client cần xác thực bằng chứng chỉ.
+- **Server certificate:** the certificate sent by the server to the client.
+- **CA certificate:** the certificate of an authority that issues or signs other certificates.
+- **Certificate chain:** the chain of certificates from the server certificate through intermediate CAs to a trusted root CA.
+- **Truststore:** a store holding certificates or CAs that the Java application trusts.
+- **Keystore:** a store that can contain private keys and identity certificates of the application, commonly used when a client must authenticate with a certificate.
 
-Trình duyệt và Java có thể sử dụng các kho tin cậy khác nhau. Vì vậy, trình duyệt mở được repository không đảm bảo JVM chạy Maven hoặc Gradle cũng tin cậy chứng chỉ đó.
+Browsers and Java can use different trust stores. Therefore, a browser opening a repository does not guarantee the JVM running Maven or Gradle also trusts that certificate.
 
-### Java lấy chứng chỉ tin cậy từ đâu?
+### Where Does Java Get Trusted Certificates?
 
-JDK thường có truststore mặc định tên **cacerts** trong thư mục bảo mật của Java runtime. Vị trí cụ thể tùy phiên bản và cách cài đặt JDK. Có thể xem các chứng chỉ trong kho mặc định bằng:
+A JDK typically includes a default truststore named **cacerts** in the Java runtime's security directory. Exact location varies by JDK version and installation method. You can list certificates in the default store with:
 
 ~~~text
 keytool -list -cacerts
 ~~~
 
-Có thể kiểm tra một tệp chứng chỉ được cung cấp bởi quản trị viên:
+You can inspect a certificate file provided by an administrator:
 
 ~~~text
 keytool -printcert -file corporate-root-ca.pem
 ~~~
 
-Hãy xác minh fingerprint của chứng chỉ qua một kênh đáng tin cậy với quản trị viên hoặc bộ phận bảo mật. Không nhập một chứng chỉ chỉ vì nó xuất hiện trong thông báo lỗi hoặc được tải xuống từ một kết nối chưa xác thực.
+Verify the certificate's fingerprint through a trusted channel with administrators or the security team. Do not import a certificate merely because it appeared in an error message or was downloaded over an unverified connection.
 
-### Tạo truststore riêng
+### Creating a Dedicated Truststore
 
-Thay vì sửa truststore mặc định của JDK dùng chung, có thể tạo truststore riêng cho môi trường build:
+Instead of modifying the shared default JDK truststore, you can create a dedicated truststore for the build environment:
 
 ~~~text
 keytool -importcert -alias corporate-root-ca -file corporate-root-ca.pem -keystore company-truststore.p12 -storetype PKCS12
 ~~~
 
-Lệnh sẽ yêu cầu xác nhận và mật khẩu cho truststore. Chỉ nhập CA gốc hoặc CA trung gian đã được xác minh theo hướng dẫn của tổ chức. Thông thường không nên nhập riêng chứng chỉ máy chủ ngắn hạn làm CA tin cậy, vì chứng chỉ máy chủ có thể được gia hạn hoặc thay thế.
+The command prompts for confirmation and a truststore password. Import only verified root or intermediate CAs following organizational guidance. Normally, do not import short-lived server certificates directly as trusted CAs, because server certificates may be renewed or replaced.
 
-Kiểm tra nội dung truststore:
+Inspect truststore contents:
 
 ~~~text
 keytool -list -keystore company-truststore.p12 -storetype PKCS12
 ~~~
 
-Để JVM sử dụng truststore riêng, cần cung cấp các thuộc tính hệ thống tương ứng:
+For the JVM to use a custom truststore, supply the corresponding system properties:
 
 ~~~text
 -Djavax.net.ssl.trustStore=/path/to/company-truststore.p12
@@ -329,28 +329,28 @@ keytool -list -keystore company-truststore.p12 -storetype PKCS12
 -Djavax.net.ssl.trustStorePassword=TRUSTSTORE_PASSWORD
 ~~~
 
-Hãy thay đường dẫn và mật khẩu bằng giá trị của môi trường. Nếu truststore có mật khẩu, hãy truyền mật khẩu thông qua cơ chế bí mật của máy phát triển hoặc CI; không commit mật khẩu vào repository hay ghi nó vào log. Khi cấu hình cho Maven, các tùy chọn JVM có thể được truyền qua **MAVEN_OPTS**. Với Gradle daemon, có thể cấu hình các tùy chọn JVM qua **org.gradle.jvmargs** hoặc cơ chế khởi chạy JVM phù hợp với môi trường.
+Replace the path and password with your environment's values. If the truststore has a password, pass it through the developer machine's or CI's secret mechanism; do not commit the password to the repository or write it to logs. When configuring Maven, JVM options can be passed via **MAVEN_OPTS**. For the Gradle daemon, JVM options can be configured via **org.gradle.jvmargs** or an appropriate JVM launch mechanism for the environment.
 
-Một truststore tùy chỉnh có thể thay thế tập CA mặc định mà JVM sử dụng. Nếu ứng dụng cần cả CA công khai lẫn CA nội bộ, hãy tạo truststore có đầy đủ các CA cần thiết hoặc dùng phương án cấu hình được tổ chức phê duyệt. Không giả định rằng chỉ thêm một CA nội bộ vào truststore riêng sẽ tự động giữ lại toàn bộ CA trong cacerts mặc định.
+A custom truststore can replace the default set of CAs used by the JVM. If the application needs both public CAs and internal CAs, build a truststore containing all required CAs or use an organization-approved configuration approach. Do not assume that adding a single internal CA to a custom truststore automatically keeps all CAs from the default `cacerts`.
 
-### TLS inspection của proxy doanh nghiệp
+### Corporate Proxy TLS Inspection
 
-Một số proxy doanh nghiệp giải mã và kiểm tra lưu lượng HTTPS bằng cách tạo chứng chỉ thay thế cho từng máy chủ đích, được ký bởi CA nội bộ của tổ chức. Khi đó, JVM cần tin cậy CA nội bộ được dùng để ký các chứng chỉ thay thế.
+Some enterprise proxies decrypt and inspect HTTPS traffic by generating substitute certificates for each target server, signed by the organization's internal CA. In that case, the JVM must trust the internal CA used to sign those substitute certificates.
 
-Nếu thiếu CA này, trình duyệt có thể hoạt động do đã được quản lý và cài CA nội bộ, trong khi Java vẫn báo lỗi chứng chỉ. Hãy yêu cầu bộ phận IT cung cấp CA và fingerprint chính thức, sau đó cấu hình truststore cho đúng JVM chạy build.
+If this CA is missing, browsers may still work because they are managed and have the internal CA installed, while Java throws certificate errors. Ask IT for the official CA and fingerprint, then configure the truststore for the exact JVM running the build.
 
-Không khắc phục lỗi bằng cách tắt kiểm tra chứng chỉ, bỏ qua hostname verification hoặc cài một trust-all trust manager. Các cách đó làm mất khả năng xác thực máy chủ và khiến thông tin xác thực hoặc dependency có thể bị đánh cắp hay thay thế.
+Do not work around errors by disabling certificate validation, bypassing hostname verification, or installing a trust-all trust manager. Those approaches disable server verification and leave credentials or dependencies exposed to interception or substitution.
 
-## 8. Mutual TLS: khi repository yêu cầu chứng chỉ phía client
+## 8. Mutual TLS: When Repositories Require Client Certificates
 
-Một số dịch vụ nội bộ yêu cầu xác thực hai chiều, gọi là mutual TLS (mTLS). Trong trường hợp này:
+Some internal services require two-way authentication, known as mutual TLS (mTLS). In this case:
 
-- Client xác minh chứng chỉ của server bằng **truststore**.
-- Server xác minh danh tính client bằng chứng chỉ và khóa riêng do client cung cấp, thường được lưu trong **keystore**.
+- The client verifies the server's certificate using the **truststore**.
+- The server verifies the client's identity using a certificate and private key provided by the client, usually stored in a **keystore**.
 
-Đây là hai mục đích khác nhau. Nếu repository yêu cầu chứng chỉ client, chỉ thêm CA máy chủ vào truststore sẽ không đủ. Bạn cần được cấp chứng chỉ client, khóa riêng và hướng dẫn cấu hình tương ứng.
+These are two separate purposes. If the repository requires a client certificate, adding only the server's CA to the truststore will not suffice. You need to be issued a client certificate, private key, and corresponding setup instructions.
 
-Các thuộc tính JVM thường gặp cho client keystore:
+Common JVM properties for a client keystore:
 
 ~~~text
 -Djavax.net.ssl.keyStore=/path/to/client-keystore.p12
@@ -358,146 +358,146 @@ Các thuộc tính JVM thường gặp cho client keystore:
 -Djavax.net.ssl.keyStorePassword=KEYSTORE_PASSWORD
 ~~~
 
-Không chia sẻ tệp chứa khóa riêng hoặc mật khẩu keystore qua repository mã nguồn, chat công khai hay log CI. Hãy lưu chúng trong kho bí mật hoặc cơ chế chứng chỉ do tổ chức quản lý, đồng thời tuân thủ chính sách cấp phát và thu hồi chứng chỉ.
+Do not share files containing private keys or keystore passwords in source repositories, public chats, or CI logs. Store them in a secret vault or organization-managed certificate mechanism, and follow certificate issuance and revocation policies.
 
-## 9. Quyền truy cập tài nguyên mạng và repository nội bộ
+## 9. Network Resource Access and Internal Repositories
 
-Ngay cả khi proxy và TLS đã hoạt động, build vẫn có thể không tải được artifact vì repository yêu cầu quyền truy cập riêng hoặc bị giới hạn mạng.
+Even when proxies and TLS work, a build can still fail to download artifacts because the repository requires specific permissions or has network restrictions.
 
-Cần kiểm tra các yếu tố sau:
+Check the following factors:
 
-- **Repository URL:** đúng máy chủ, cổng, đường dẫn và giao thức HTTPS.
-- **Repository ID:** khớp với cấu hình credentials của Maven hoặc cấu hình repository trong Gradle.
-- **Quyền đọc/ghi:** tài khoản có quyền tải dependency hay chỉ được xem một số repository.
-- **Mirror và repository policy:** build có đang được chuyển đến mirror nội bộ hay không; mirror có đồng bộ artifact cần thiết chưa.
-- **DNS và firewall:** máy có phân giải được tên miền và được phép kết nối đến máy chủ hoặc proxy không.
-- **Rate limit:** repository có giới hạn số yêu cầu hoặc tạm thời từ chối tải xuống không.
-- **Artifact coordinates:** group, artifact, version và classifier có chính xác không; artifact có thực sự tồn tại trong repository đó không.
+- **Repository URL:** correct host, port, path, and HTTPS scheme.
+- **Repository ID:** matches Maven credentials config or Gradle repository config.
+- **Read/write permissions:** whether the account has permission to download dependencies or can only see certain repositories.
+- **Mirrors and repository policies:** whether the build is routed to an internal mirror and whether that mirror has synced the needed artifact.
+- **DNS and firewalls:** whether the machine resolves the domain name and is allowed to connect to the server or proxy.
+- **Rate limits:** whether the repository enforces request limits or temporarily rejects downloads.
+- **Artifact coordinates:** whether group, artifact, version, and classifier are accurate and the artifact actually exists in that repository.
 
-Với Maven, cần xem cả repository dùng cho dependency và repository dùng cho plugin. Một cấu hình mirror có thể thay đổi nơi tải dependency; plugin repository cũng cần được truy cập trong giai đoạn cấu hình hoặc thực thi plugin.
+For Maven, check both dependency repositories and plugin repositories. A mirror configuration can change where dependencies are fetched from; plugin repositories must also be reachable during plugin configuration or execution.
 
-Với Gradle, cần kiểm tra các khối **repositories**, **pluginManagement.repositories** và **buildscript.repositories** nếu dự án sử dụng plugin hoặc buildscript dependency. Cấu hình repository cho dependency của ứng dụng không nhất thiết tự động áp dụng cho plugin được tải trong giai đoạn khởi tạo build.
+For Gradle, check **repositories**, **pluginManagement.repositories**, and **buildscript.repositories** blocks if the project uses plugins or buildscript dependencies. Repository configuration for application dependencies does not necessarily apply automatically to plugins resolved during build initialization.
 
-Không nên thêm repository tùy tiện chỉ để làm build chạy được. Repository bổ sung có thể làm thay đổi nguồn artifact, thứ tự phân giải hoặc rủi ro supply chain. Hãy ưu tiên repository chính thức hoặc mirror do tổ chức quản lý.
+Do not add arbitrary repositories just to make a build pass. Additional repositories can alter artifact sources, resolution order, or introduce supply-chain risks. Prefer official repositories or organization-managed mirrors.
 
-## 10. Cấu hình mạng trong CI
+## 10. Network Configuration in CI
 
-Build trên máy cá nhân có thể thành công nhưng thất bại trên CI vì runner dùng mạng, JDK, user home hoặc truststore khác.
+A build may pass on a personal machine yet fail on CI because the runner uses a different network, JDK, user home, or truststore.
 
-Một pipeline cần xác định rõ:
+A pipeline needs to specify clearly:
 
-1. Runner có truy cập được proxy hoặc repository không.
-2. Proxy host, port và credentials được cung cấp bằng cách nào.
-3. JVM nào chạy Maven/Gradle Wrapper.
-4. CA nội bộ đã được cài vào truststore của JVM đó chưa.
-5. Repository credentials được lấy từ secret store nào.
-6. Cache dependency có được chia sẻ đúng cách và có phù hợp với chính sách bảo mật không.
+1. Can the runner reach the proxy or repository?
+2. How are proxy host, port, and credentials supplied?
+3. Which JVM runs the Maven/Gradle Wrapper?
+4. Is the internal CA installed in that JVM's truststore?
+5. Which secret store provides repository credentials?
+6. Is the dependency cache shared properly and compliant with security policies?
 
-Không đặt thông tin bí mật trong file YAML pipeline được commit. Hãy khai báo chúng trong secret variables hoặc secret store của hệ thống CI. Khi build log được công khai hoặc chia sẻ, cần tránh in toàn bộ biến môi trường, nội dung settings.xml, gradle.properties hoặc tham số JVM có chứa mật khẩu.
+Do not place secrets inside committed pipeline YAML files. Declare them in CI secret variables or secret stores. When build logs are public or shared, avoid printing all environment variables, `settings.xml` contents, `gradle.properties`, or JVM arguments containing passwords.
 
-Nếu CI dùng container, cần cấu hình chứng chỉ và proxy bên trong container hoặc image chạy build. Việc cài CA vào máy host không đảm bảo container tự động nhận được chứng chỉ đó. Tương tự, cấu hình proxy trong terminal của người dùng không nhất thiết có mặt trong runner.
+If CI uses containers, configure certificates and proxies inside the container or build image. Installing a CA on the host machine does not ensure the container automatically receives that certificate. Similarly, proxy configuration in a user's terminal is not necessarily present inside a runner.
 
-Đối với build cần tính lặp lại, nên thống nhất phiên bản JDK, Wrapper, repository và cách cung cấp truststore giữa máy phát triển và CI. Nếu dùng dependency cache hoặc chế độ offline, hãy bảo đảm cache chứa đủ artifact và plugin cần thiết cho task đang chạy.
+For repeatable builds, align JDK versions, Wrapper, repositories, and truststore provisioning between developer machines and CI. If using a dependency cache or offline mode, ensure the cache contains all artifacts and plugins needed for the tasks being run.
 
-## 11. Chẩn đoán lỗi theo thông báo
+## 11. Diagnosing Errors by Message
 
-Các lỗi mạng thường có thể được phân loại dựa trên thông báo và giai đoạn xảy ra.
+Network errors can often be classified by error message and the stage where they occur.
 
-| Lỗi hoặc thông báo | Nguyên nhân có thể gặp | Hướng kiểm tra |
+| Error or Message | Possible Causes | Where to Check |
 |---|---|---|
-| **UnknownHostException** | DNS không phân giải được tên proxy hoặc repository | Kiểm tra tên máy chủ, DNS, VPN và cấu hình mạng |
-| **Connection timed out** | Firewall chặn, proxy không phản hồi, sai cổng hoặc đường mạng không thông | Xác nhận host/port, VPN, firewall và khả năng truy cập proxy |
-| **Connection refused** | Máy chủ đích không lắng nghe tại cổng đó hoặc kết nối bị từ chối | Kiểm tra URL, cổng và trạng thái dịch vụ |
-| **407 Proxy Authentication Required** | Proxy yêu cầu thông tin xác thực hoặc credentials không hợp lệ | Kiểm tra cấu hình proxy, username/password hoặc cơ chế đăng nhập |
-| **PKIX path building failed** | JVM không xây dựng được chuỗi chứng chỉ đến CA đáng tin cậy | Kiểm tra CA nội bộ, truststore, chuỗi intermediate và đúng JDK đang chạy build |
-| **SSLHandshakeException** | Bắt tay TLS thất bại do chứng chỉ, giao thức, cipher hoặc yêu cầu mTLS | Đọc nguyên nhân lồng bên trong; kiểm tra truststore, thời hạn chứng chỉ và client certificate |
-| **No subject alternative names matching** | Tên máy chủ trong URL không khớp với tên trong chứng chỉ | Dùng đúng hostname được chứng chỉ cấp cho; không tắt hostname verification |
-| **CertificateExpiredException** | Chứng chỉ máy chủ hoặc CA đã hết hạn | Kiểm tra thời hạn và yêu cầu quản trị viên gia hạn/cập nhật chuỗi chứng chỉ |
-| **401 Unauthorized** | Thiếu hoặc sai thông tin xác thực repository | Kiểm tra credentials và repository ID |
-| **403 Forbidden** | Tài khoản đã được nhận diện nhưng không có quyền thực hiện thao tác | Kiểm tra quyền đọc/ghi, token scope và chính sách repository |
-| **404 Not Found** | Artifact, phiên bản hoặc đường dẫn repository không tồn tại; mirror chưa đồng bộ | Kiểm tra tọa độ dependency, URL và trạng thái mirror |
-| **Could not resolve dependency** | Repository không truy cập được, artifact không tồn tại hoặc một dependency bắc cầu bị thiếu | Xem repository được truy vấn, thông báo lỗi gốc và dependency cụ thể |
+| **UnknownHostException** | DNS cannot resolve proxy or repository hostname | Check hostname, DNS, VPN, and network configuration |
+| **Connection timed out** | Firewall blocking, unresponsive proxy, wrong port, or unreachable network | Verify host/port, VPN, firewall, and proxy reachability |
+| **Connection refused** | Target server is not listening on that port or connection was rejected | Check URL, port, and service status |
+| **407 Proxy Authentication Required** | Proxy requires authentication or invalid credentials | Check proxy config, username/password, or auth scheme |
+| **PKIX path building failed** | JVM cannot build certificate chain to a trusted CA | Check internal CA, truststore, intermediate chain, and exact JDK running the build |
+| **SSLHandshakeException** | TLS handshake failed due to cert, protocol, cipher, or mTLS requirement | Read nested cause; check truststore, cert expiration, and client certificate |
+| **No subject alternative names matching** | Hostname in URL does not match names in certificate | Use exact hostname issued in cert; do not disable hostname verification |
+| **CertificateExpiredException** | Server or CA certificate has expired | Check validity dates and ask admins to renew/update the certificate chain |
+| **401 Unauthorized** | Missing or wrong repository credentials | Check credentials and repository ID |
+| **403 Forbidden** | Account authenticated but lacks permission for the operation | Check read/write permissions, token scopes, and repository policies |
+| **404 Not Found** | Artifact, version, or repository path does not exist; mirror out of sync | Check dependency coordinates, URL, and mirror sync status |
+| **Could not resolve dependency** | Repository unreachable, artifact missing, or a transitive dependency missing | Check queried repositories, root error message, and specific dependency |
 
-### Một số lệnh kiểm tra hữu ích
+### Useful Inspection Commands
 
-Xem cấu hình Java của Maven:
+Check Maven's Java configuration:
 
 ~~~text
 mvn -version
 ~~~
 
-Xem phiên bản và JVM của Gradle Wrapper:
+Check Gradle Wrapper version and JVM:
 
 ~~~text
 ./gradlew --version
 ~~~
 
-Kiểm tra chứng chỉ của máy chủ bằng công cụ OpenSSL nếu công cụ có sẵn:
+Inspect a server's certificate chain using OpenSSL if available:
 
 ~~~text
 openssl s_client -connect repo.example.com:443 -servername repo.example.com -showcerts
 ~~~
 
-Lệnh này giúp quan sát chuỗi chứng chỉ mà máy chủ gửi trong một kết nối TLS trực tiếp. Nếu môi trường dùng proxy, cần kiểm tra đường kết nối qua proxy theo đúng cách tổ chức cấu hình; kết quả kết nối trực tiếp không đại diện cho đường truyền mà build tool thực sự sử dụng.
+This command shows the certificate chain sent by the server on a direct TLS connection. If the environment uses a proxy, test the proxied path according to the organization's configuration; a direct connection test does not represent the path the build tool actually takes.
 
-Kiểm tra chứng chỉ được cung cấp dưới dạng tệp:
+Inspect a certificate supplied as a file:
 
 ~~~text
 keytool -printcert -file corporate-root-ca.pem
 ~~~
 
-Chạy Maven với mức log chi tiết hơn khi cần xác định repository hoặc plugin đang được truy cập:
+Run Maven with more verbose logging when determining which repository or plugin is being accessed:
 
 ~~~text
 mvn -X verify
 ~~~
 
-Với Gradle:
+For Gradle:
 
 ~~~text
 ./gradlew --info build
 ~~~
 
-Chỉ dùng log debug ở môi trường được kiểm soát. Log chi tiết có thể chứa URL nội bộ, thông tin cấu hình hoặc dữ liệu nhạy cảm. Hãy kiểm tra và che thông tin trước khi gửi log cho người khác.
+Only use debug logging in controlled environments. Verbose logs may contain internal URLs, configuration details, or sensitive data. Review and redact information before sharing logs with others.
 
-Khi cần phân tích TLS sâu hơn, Java hỗ trợ tùy chọn debug như **javax.net.debug=ssl,handshake**. Đây là log rất dài, chỉ nên bật tạm thời để chẩn đoán và không nên để mặc định trong pipeline.
+When deeper TLS analysis is required, Java supports debug flags such as **javax.net.debug=ssl,handshake**. This produces very long logs, so enable it only temporarily for diagnosis and never leave it enabled by default in pipelines.
 
-## 12. Quy trình xử lý sự cố có thứ tự
+## 12. Ordered Troubleshooting Process
 
-Khi build không truy cập được tài nguyên mạng, hãy xử lý từ lớp thấp đến lớp cao để khoanh vùng nguyên nhân:
+When a build cannot access network resources, troubleshoot from lower layers to higher layers to isolate the cause:
 
-1. **Xác định giai đoạn lỗi:** lỗi xảy ra khi tải Wrapper, tải plugin, resolve dependency hay thực hiện task?
-2. **Xác nhận JVM:** dùng Maven hoặc Gradle để xem đúng Java home và phiên bản đang chạy.
-3. **Kiểm tra DNS và đường mạng:** xác nhận hostname, VPN, firewall và cổng kết nối.
-4. **Kiểm tra proxy:** host, port, protocol, ngoại lệ non-proxy và credentials có đúng không?
-5. **Kiểm tra TLS:** hostname, thời hạn chứng chỉ, chuỗi CA và truststore của đúng JVM.
-6. **Kiểm tra xác thực repository:** credentials, repository ID, token scope và quyền đọc artifact.
-7. **Kiểm tra repository và dependency:** URL, mirror, tọa độ artifact, phiên bản và dependency bắc cầu.
-8. **So sánh với CI hoặc máy khác:** JDK, proxy, truststore, user home và biến môi trường có khác nhau không?
+1. **Identify the failing stage:** did the error happen while downloading the Wrapper, downloading plugins, resolving dependencies, or running a task?
+2. **Confirm the JVM:** use Maven or Gradle to see the exact Java home and version running.
+3. **Check DNS and network path:** verify hostname, VPN, firewall, and port connectivity.
+4. **Check proxy:** are host, port, protocol, non-proxy exceptions, and credentials correct?
+5. **Check TLS:** hostname, certificate expiration, CA chain, and truststore of the exact JVM.
+6. **Check repository authentication:** credentials, repository ID, token scope, and artifact read permissions.
+7. **Check repository and dependency:** URL, mirror, artifact coordinates, version, and transitive dependencies.
+8. **Compare with CI or another machine:** do JDK, proxy, truststore, user home, and environment variables differ?
 
-Chỉ thay đổi một nhóm cấu hình tại một thời điểm và chạy lại đúng lệnh đã thất bại. Cách này giúp xác định yếu tố nào thực sự giải quyết được lỗi.
+Change only one group of settings at a time and re-run the exact failing command. This helps pinpoint which factor actually resolves the error.
 
-## 13. Các nguyên tắc bảo mật cần giữ
+## 13. Security Principles to Maintain
 
-Cấu hình mạng là một phần của môi trường build và có thể ảnh hưởng trực tiếp đến tính an toàn của dependency. Hãy giữ các nguyên tắc sau:
+Network configuration is part of the build environment and directly impacts dependency safety. Maintain these principles:
 
-- Lấy proxy, CA certificate và repository URL từ nguồn chính thức của tổ chức.
-- Xác minh fingerprint của CA trước khi thêm vào truststore.
-- Không tắt xác thực TLS hoặc hostname verification để bỏ qua lỗi.
-- Không lưu mật khẩu proxy, token repository, private key hoặc truststore password trong mã nguồn.
-- Dùng secret store của máy phát triển hoặc CI để cấp credentials.
-- Cấp quyền tối thiểu cần thiết cho tài khoản repository.
-- Ưu tiên HTTPS và repository/mirror được tổ chức phê duyệt.
-- Xoay vòng token hoặc mật khẩu nếu chúng bị lộ trong log, commit hoặc artifact.
-- Chỉ bật log debug và TLS trace trong thời gian cần thiết; rà soát trước khi chia sẻ.
+- Obtain proxy settings, CA certificates, and repository URLs from official organizational sources.
+- Verify CA fingerprints before adding them to a truststore.
+- Do not disable TLS validation or hostname verification to bypass errors.
+- Do not store proxy passwords, repository tokens, private keys, or truststore passwords in source code.
+- Use the developer machine's or CI's secret store to supply credentials.
+- Grant least-privilege permissions needed to repository accounts.
+- Prefer HTTPS and organization-approved repositories/mirrors.
+- Rotate tokens or passwords if exposed in logs, commits, or artifacts.
+- Enable debug logs and TLS traces only as long as necessary; review before sharing.
 
-Một cấu hình build chạy được chưa chắc đã là cấu hình an toàn. Ví dụ, tắt xác minh chứng chỉ có thể làm build tải được dependency, nhưng cũng mở đường cho máy chủ giả mạo hoặc proxy độc hại cung cấp artifact bị thay thế.
+A build configuration that succeeds is not automatically a secure configuration. For example, disabling certificate verification may let a build download dependencies, yet also opens the door for spoofed servers or malicious proxies to supply tampered artifacts.
 
-## 14. Ví dụ tổng hợp: Maven qua proxy và repository nội bộ
+## 14. Comprehensive Example: Maven Through a Proxy and Internal Repository
 
-Giả sử một máy phát triển nằm trong mạng doanh nghiệp, phải đi qua proxy để truy cập Internet và cần tải dependency từ repository nội bộ.
+Suppose a developer machine sits inside an enterprise network, must route through a proxy to reach the Internet, and needs to download dependencies from an internal repository.
 
-Cấu hình trong **~/.m2/settings.xml** có thể gồm proxy và credentials repository:
+Configuration in **~/.m2/settings.xml** may include proxy and repository credentials:
 
 ~~~xml
 <settings>
@@ -522,7 +522,7 @@ Cấu hình trong **~/.m2/settings.xml** có thể gồm proxy và credentials r
 </settings>
 ~~~
 
-Trong cấu hình dự án, repository dùng cùng id:
+In project configuration, the repository uses the matching id:
 
 ~~~xml
 <repositories>
@@ -533,20 +533,20 @@ Trong cấu hình dự án, repository dùng cùng id:
 </repositories>
 ~~~
 
-Nếu repository sử dụng CA nội bộ, hãy yêu cầu CA đã xác minh và tạo truststore riêng. Sau đó cung cấp truststore cho JVM chạy Maven thông qua tùy chọn JVM được quản lý an toàn. Không đặt mật khẩu thật vào file dự án.
+If the repository uses an internal CA, obtain the verified CA and create a dedicated truststore. Then provide that truststore to the JVM running Maven via securely managed JVM options. Do not place real passwords in project files.
 
-Chạy kiểm tra:
+Run checks:
 
 ~~~text
 mvn -version
 mvn verify
 ~~~
 
-Nếu lệnh báo 407, kiểm tra proxy. Nếu báo lỗi PKIX hoặc SSLHandshakeException, kiểm tra TLS và truststore. Nếu báo 401 hoặc 403, kiểm tra credentials repository và quyền truy cập. Nếu artifact không tồn tại, kiểm tra tọa độ dependency và repository URL.
+If the command reports 407, check the proxy. If it reports PKIX or SSLHandshakeException, check TLS and the truststore. If it reports 401 or 403, check repository credentials and permissions. If the artifact does not exist, check dependency coordinates and repository URLs.
 
-## 15. Ví dụ tổng hợp: Gradle qua proxy
+## 15. Comprehensive Example: Gradle Through a Proxy
 
-Với Gradle, đặt proxy trong Gradle user home, ví dụ **~/.gradle/gradle.properties**:
+With Gradle, configure the proxy in Gradle user home, e.g., **~/.gradle/gradle.properties**:
 
 ~~~properties
 systemProp.http.proxyHost=proxy.example.com
@@ -556,33 +556,33 @@ systemProp.https.proxyPort=8080
 systemProp.http.nonProxyHosts=localhost|127.*|*.internal.example.com
 ~~~
 
-Nếu repository nội bộ cần tài khoản, cung cấp biến môi trường trong môi trường chạy build:
+If the internal repository requires an account, provide environment variables in the build execution environment:
 
 ~~~text
 REPO_USER
 REPO_PASSWORD
 ~~~
 
-Sau đó khai báo repository trong script bằng cách đọc các biến này, như ví dụ ở phần credentials. Nếu cần CA nội bộ, cấu hình truststore cho JVM chạy Gradle daemon. Nếu lỗi xảy ra trước khi Gradle được tải, hãy cấu hình proxy cho chính JVM chạy Gradle Wrapper.
+Then declare the repository in build scripts reading these variables, as shown in the credentials example. If an internal CA is needed, configure the truststore for the JVM running the Gradle daemon. If the error occurs before Gradle itself is downloaded, configure the proxy for the JVM running the Gradle Wrapper.
 
-Chạy kiểm tra:
+Run checks:
 
 ~~~text
 ./gradlew --version
 ./gradlew build --info
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\gradlew.bat --version
 .\gradlew.bat build --info
 ~~~
 
-Khi build chạy thành công, hãy bảo đảm cấu hình cần thiết được cung cấp nhất quán trên máy phát triển và CI, đồng thời giữ bí mật ngoài repository mã nguồn.
+Once the build succeeds, ensure necessary configurations are provisioned consistently across developer machines and CI while keeping secrets outside the source repository.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Proxy, TLS và quyền truy cập tài nguyên mạng là ba phần khác nhau nhưng liên quan chặt chẽ trong môi trường build. Proxy quyết định cách yêu cầu đi qua mạng; TLS xác minh và bảo vệ kết nối HTTPS; credentials và quyền repository quyết định người dùng có thể truy cập artifact hay không.
+Proxies, TLS, and network resource access permissions are three distinct yet closely connected parts of the build environment. The proxy governs how requests travel across the network; TLS authenticates and protects HTTPS connections; repository credentials and permissions determine whether a user can access artifacts.
 
-Khi xử lý sự cố, cần xác định đúng JVM và giai đoạn kết nối, sau đó kiểm tra DNS, proxy, TLS, xác thực và repository theo thứ tự. Cấu hình rõ ràng, dùng truststore được xác minh và quản lý bí mật đúng cách sẽ giúp quy trình build ổn định, có thể lặp lại và an toàn trên máy cá nhân lẫn CI.
+When troubleshooting, identify the right JVM and connection stage, then inspect DNS, proxy, TLS, authentication, and repositories in order. Clear configuration, verified truststores, and proper secret management keep the build process stable, repeatable, and secure on both personal machines and CI.

@@ -1,44 +1,44 @@
-# Chạy task song song, giới hạn worker và kiểm soát tài nguyên trong Gradle
+# Parallel Task Execution, Worker Limits, and Resource Control in Gradle
 
-## 1. Mục tiêu: nhanh hơn nhưng vẫn đúng
+## 1. Goal: Faster Execution Without Breaking Correctness
 
-Trong một build Java, Gradle có thể phải biên dịch nhiều module, chạy unit test, sinh mã, kiểm tra chất lượng, tạo JAR và đóng gói ứng dụng. Một số công việc độc lập có thể chạy đồng thời; một số khác cần output của task trước. Dù độc lập về code, chúng vẫn có thể cạnh tranh CPU, bộ nhớ, đĩa, network, cổng TCP, Docker daemon hoặc database.
+In a Java build, Gradle may need to compile multiple modules, run unit tests, generate code, run quality checks, build JARs, and package the application. Some independent tasks can run concurrently; others depend on the outputs of earlier tasks. Even when independent at the code level, tasks can still contend for CPU, memory, disk, network, TCP ports, the Docker daemon, or a database.
 
-**Chạy song song không phải mục tiêu tự thân.** Mục tiêu là giảm thời gian chờ **mà không làm sai kết quả, gây flaky tests, hết RAM hoặc làm CI kém ổn định**. Muốn quyết định có nên tăng parallelism, hãy trả lời:
+**Parallelism is not an end in itself.** The goal is reducing wait time **without corrupting results, causing flaky tests, exhausting RAM, or destabilizing CI**. Before increasing parallelism, answer:
 
-- Các task có phụ thuộc dữ liệu vào nhau không? Chúng có thể chạy đồng thời an toàn không?
-- Giới hạn `--max-workers` có phù hợp CPU quota và memory thực tế?
-- `Test.maxParallelForks` có làm xuất hiện nhiều JVM hơn khả năng runner đáp ứng?
-- Worker API có giải quyết được một task lớn không, hay chỉ tạo overhead?
-- Một resource dùng chung có cần `BuildService.maxParallelUsages`?
-- Configuration Cache có làm thay đổi khả năng task chạy đồng thời trong cùng subproject?
-- Có đo được hiệu quả trên workload và trạng thái cache tương đương không?
+- Do tasks share data dependencies? Can they safely run concurrently?
+- Does `--max-workers` match actual CPU quota and available memory?
+- Will `Test.maxParallelForks` spawn more JVMs than the runner can sustain?
+- Does the Worker API genuinely speed up a large task, or just add overhead?
+- Does a shared resource need `BuildService.maxParallelUsages`?
+- Does the Configuration Cache alter how tasks run concurrently within the same subproject?
+- Have you measured the impact on an equivalent workload and cache state?
 
-Bài này dùng một ví dụ **multi-project Java 17 chạy được**, so sánh `--parallel`, `--no-parallel` và `--max-workers`; sau đó đi sâu vào forked test processes, Worker API, shared build services, ngân sách tài nguyên và CI.
+This lesson uses a **runnable Java 17 multi-project example**, compares `--parallel`, `--no-parallel`, and `--max-workers`, and then dives into forked test processes, the Worker API, shared build services, resource budgeting, and CI.
 
-## 2. Các mức độ parallelism: không trộn với nhau
+## 2. Levels of Parallelism: Do Not Mix Them Up
 
-| Tầng | Công cụ | Nơi áp dụng | Điều cần nhớ |
+| Layer | Mechanism | Scope | Key consideration |
 | --- | --- | --- | --- |
-| Song song giữa các Gradle tasks | `--parallel`, `org.gradle.parallel` | Task scheduler | Chỉ các tasks đủ điều kiện; tôn trọng dependency graph |
-| Giới hạn worker toàn build | `--max-workers`, `org.gradle.workers.max` | Invocation/scheduler | Là giới hạn worker capacity, **không** phải RAM hoặc OS thread cap |
-| Chia một task thành work items | `WorkerExecutor` | Custom task/plugin | `noIsolation`, `classLoaderIsolation`, `processIsolation` |
-| Fork nhiều JVM chạy tests | `Test.maxParallelForks` | Từng Gradle Test task | Giới hạn số test processes, có quan hệ với max workers |
-| Song song bên trong test engine | JUnit Jupiter/framework config | Bên trong JVM test | Method/class execution có thể có threads riêng |
-| Nhiều builds trong CI | CI parallel jobs/runners | Nhiều Gradle invocations | Không được một `--max-workers` của job A khóa job B |
-| Song song của external tools | Docker/BuildKit, compiler, Node/native apps | Process riêng | Tool có thread/process pool và resource policy riêng |
+| Parallelism across Gradle tasks | `--parallel`, `org.gradle.parallel` | Task scheduler | Eligible tasks only; respects dependency graph |
+| Build-wide worker cap | `--max-workers`, `org.gradle.workers.max` | Invocation/scheduler | Caps worker capacity, **not** RAM or OS thread count |
+| Splitting a task into work items | `WorkerExecutor` | Custom task/plugin | `noIsolation`, `classLoaderIsolation`, `processIsolation` |
+| Forking multiple Test JVMs | `Test.maxParallelForks` | Individual Gradle `Test` task | Caps test processes, coordinated with max workers |
+| Parallelism inside test engine | JUnit Jupiter/framework config | Inside test JVM | Method/class execution may spawn its own threads |
+| Multiple builds in CI | CI parallel jobs/runners | Multiple Gradle invocations | One job's `--max-workers` does not throttle another job |
+| Parallelism in external tools | Docker/BuildKit, compilers, Node/native apps | External processes | Tools manage their own thread/process pools and limits |
 
-**Ví dụ phân biệt:** một build chạy `--parallel` và `--max-workers=2` có thể đồng thời chọn tasks từ hai subprojects. Một trong các tasks ấy là `Test` với `maxParallelForks=2`: test JVMs được Gradle điều phối bằng worker limits, không phải “2 Gradle workers × 2 test forks = chắc chắn 4 JVM”. Một external tool lại có thể tự tạo nhiều threads trong một worker slot. Phải nhìn **từng tầng thực tế**.
+**Distinguishing example:** a build using `--parallel` and `--max-workers=2` may pick tasks from two subprojects at once. If one of those tasks is `Test` with `maxParallelForks=2`, Gradle coordinates the test JVMs against the overall worker limit—not “2 Gradle workers × 2 test forks = guaranteed 4 JVMs”. Meanwhile, an external tool can spawn many threads inside a single worker slot. Inspect **each layer accurately**.
 
-### 2.1. Ba khái niệm dễ nhầm
+### 2.1. Three easily confused concepts
 
-**Concurrency** là nhiều công việc cùng tiến triển trong cùng khoảng thời gian. **Parallelism** là nhiều phần công việc thật sự chạy đồng thời trên CPU cores/processors. **Throughput/latency** là kết quả đo được. Tăng concurrency không bảo đảm latency thấp nếu CPU, RAM hoặc I/O bị bão hòa.
+**Concurrency** means multiple tasks making progress within the same time window. **Parallelism** means multiple pieces of work genuinely executing simultaneously on CPU cores/processors. **Throughput/latency** are the measurable outcomes. Increasing concurrency does not guarantee lower latency if CPU, RAM, or I/O saturates.
 
-### 2.2. Tối ưu khác song song
+### 2.2. Optimizations beyond parallelism
 
-`UP-TO-DATE` và `FROM-CACHE` có thể làm task không cần chạy. Incremental compilation có thể giảm khối lượng compile. Configuration Cache có thể tránh việc cấu hình lại build. Đây là các tối ưu khác, đôi khi tạo giá trị lớn hơn việc chạy nhiều tasks cùng lúc.
+`UP-TO-DATE` and `FROM-CACHE` can eliminate task execution altogether. Incremental compilation shrinks compile work. The Configuration Cache avoids reconfiguring the build. These are distinct optimizations that often deliver larger gains than running more tasks concurrently.
 
-## 3. --parallel: cho phép tasks độc lập được lập lịch đồng thời
+## 3. --parallel: Allowing Independent Tasks to Schedule Concurrently
 
 Gradle CLI:
 
@@ -46,84 +46,84 @@ Gradle CLI:
 ./gradlew build --parallel
 ~~~
 
-Hoặc cấu hình `gradle.properties`:
+Or in `gradle.properties`:
 
 ~~~properties
 org.gradle.parallel=true
 ~~~
 
-Tắt cho một invocation:
+Disable for a single invocation:
 
 ~~~bash
 ./gradlew build --no-parallel
 ~~~
 
-Theo tài liệu Gradle, mode `--parallel` đặc biệt hữu ích trong **multi-project builds** có các subprojects độc lập. Gradle có thể chạy tasks của các projects khác nhau cùng lúc, miễn dependency graph và worker resources cho phép.
+Per Gradle docs, `--parallel` is especially effective in **multi-project builds** with independent subprojects. Gradle can execute tasks from different projects concurrently, provided the dependency graph and worker resources allow it.
 
-**Không có bảo đảm** “mọi task ở mọi module chạy một lượt”:
+There is **no guarantee** that “every task in every module runs at once”:
 
-- Task consumer vẫn phải chờ producer.
-- Tasks không được chọn trong task graph sẽ không tự chạy.
-- Các tasks cần service slot/lock phải chờ.
-- Nếu worker capacity chỉ có một, phần lớn Gradle-managed work phải tuần tự.
-- Cache/up-to-date checking có thể skip tasks thay vì execute.
-- Scheduler không cam kết thứ tự logs cho những tasks độc lập.
+- Consumer tasks must still wait for producers.
+- Tasks outside the requested task graph will not run.
+- Tasks sharing a service slot/lock must wait.
+- If worker capacity is 1, most Gradle-managed work stays sequential.
+- Cache/up-to-date checks may skip tasks rather than execute them.
+- The scheduler makes no ordering guarantees for logs from independent tasks.
 
-### 3.1. Configuration Cache có một sắc thái mới
+### 3.1. A nuance with the Configuration Cache
 
-Các bản Gradle hiện hành hỗ trợ việc thực thi tasks song song **ngay trong cùng một subproject khi Configuration Cache được bật**. Bởi vậy câu cũ “hai tasks cùng project luôn tuần tự” không còn đúng tuyệt đối. Đừng dựa vào thứ tự task cùng project để ghi chung một thư mục hay thay đổi mutable global state.
+Current Gradle versions support executing tasks in parallel **even within the same subproject when Configuration Cache is enabled**. Thus the old rule “two tasks in the same project always run sequentially” is no longer unconditionally true. Never rely on intra-project task ordering to share an output directory or mutate global state.
 
-Muốn so `--parallel` ở chế độ multi-project thông thường mà không bị tác động bởi mode Configuration Cache, có thể dùng `--no-configuration-cache` trong thí nghiệm. Khi bật trở lại:
+To compare standard multi-project `--parallel` without Configuration Cache scheduling effects, pass `--no-configuration-cache` during experiments. When re-enabling it:
 
 ~~~bash
 ./gradlew :cli:build --configuration-cache --parallel
 ~~~
 
-cần kiểm tra plugin/task compatibility và resource isolation. Configuration Cache **không phải** một cơ chế khóa tài nguyên dùng chung.
+verify plugin/task compatibility and resource isolation. Configuration Cache is **not** a locking mechanism for shared resources.
 
-## 4. --max-workers: giới hạn concurrency chứ không cấp thêm CPU
+## 4. --max-workers: Capping Concurrency, Not Adding CPUs
 
-Ví dụ:
+Example:
 
 ~~~bash
 ./gradlew build --parallel --max-workers=2
 ~~~
 
-Cấu hình mặc định theo project/user:
+Project/user-level default:
 
 ~~~properties
 org.gradle.workers.max=2
 ~~~
 
-Theo tài liệu Gradle, mặc định liên quan đến số processors khả dụng; flag CLI cho phép đặt giới hạn trong invocation. Giới hạn này điều phối Gradle worker capacity cho work mà Gradle quản lý, bao gồm worker-enabled tasks/Test worker processes theo contract tương ứng.
+Per Gradle documentation, the default relates to available processors; the CLI flag sets the limit for an invocation. This limit coordinates Gradle worker capacity for Gradle-managed work, including worker-enabled tasks and Test worker processes per their contracts.
 
-| Giá trị | Ý nghĩa | Không có nghĩa |
+| Value | Meaning | What it does NOT mean |
 | --- | --- | --- |
-| `--max-workers=1` | Rất ít concurrency Gradle-managed | Mọi OS process đều chỉ có 1 thread |
-| `--max-workers=2` | Cho phép tối đa hai worker slots | Runner tự có hai CPU cores |
-| `--max-workers=8` | Nới mức worker capacity | Mọi task tự động đạt tốc độ gấp 8 |
-| `org.gradle.workers.max=2` | Thiết lập worker limit mặc định | Giới hạn Gradle Daemon heap là 2 GiB |
-| `--no-parallel` | Tắt mode parallel project tasks | Tắt mọi framework internal parallelism |
+| `--max-workers=1` | Minimal Gradle-managed concurrency | Every OS process is forced to 1 thread |
+| `--max-workers=2` | Allows up to two worker slots | The runner physically has two CPU cores |
+| `--max-workers=8` | Raises worker capacity ceiling | Every task automatically runs 8x faster |
+| `org.gradle.workers.max=2` | Sets default worker limit | Caps Gradle Daemon heap at 2 GiB |
+| `--no-parallel` | Disables parallel project task mode | Disables internal framework parallelism |
 
-**Worker là một giới hạn trên**, không phải số threads phải chạy. Trong graph chỉ có một task runnable, dù `max-workers=16` Gradle cũng không tự chia nó thành 16 tasks.
+**Workers are an upper bound**, not a mandatory number of threads. If the graph only has one runnable task at a time, even `max-workers=16` cannot split it into 16 tasks.
 
-### 4.1. Tại sao tăng worker quá cao có thể chậm hơn?
+### 4.1. Why setting workers too high can slow builds down
 
-Nhiều JavaCompile/Test workers cùng lúc có thể gây:
+Too many concurrent `JavaCompile`/`Test` workers can trigger:
 
-- CPU context switching và run queue dài;
-- garbage collection và áp lực heap;
-- swap/page faults hoặc OOM;
-- disk I/O wait, đặc biệt với output nhiều file nhỏ;
-- tranh chấp cache/metadata, database locks;
-- rate-limit 429 của repository/external API;
-- build race do tasks thiếu dependency.
+- CPU context switching and long run queues;
+- garbage collection and heap pressure;
+- swapping/page faults or OOMs;
+- disk I/O wait, especially when writing many small files;
+- cache/metadata contention and database locks;
+- HTTP 429 rate limits from repositories/external APIs;
+- build race conditions caused by missing task dependencies.
 
-Nhiều workers chỉ tốt nếu **workload độc lập và runner còn headroom**. Một máy 2 CPU quota/4 GiB RAM có thể hoạt động ổn định hơn với mức 1–2 workers thay vì 8; đó là ví dụ định hướng, không phải khuyến nghị cố định.
+More workers only help when **workloads are independent and the runner has headroom**. A 2-vCPU / 4 GiB RAM host may perform more reliably with 1–2 workers than with 8; that is an illustrative guideline, not a fixed rule.
 
-## 5. Task dependency graph luôn có quyền ưu tiên
+## 5. The Task Dependency Graph Always Takes Precedence
 
-Giả sử:
+Suppose:
 
 ~~~text
 :messages:compileJava
@@ -134,32 +134,32 @@ Giả sử:
           v
        :cli:run
 
-:reports:simulateWork    (nhánh độc lập)
+:reports:simulateWork    (independent branch)
 ~~~
 
-`:cli:compileJava` phải nhận classes/dependency của `:messages` phù hợp trước. `:reports:simulateWork` có thể được lên lịch song song với công việc ở nhánh Java. `--parallel` không cho phép bỏ qua những cạnh dữ liệu.
+`:cli:compileJava` must receive compiled classes/dependencies from `:messages` first. `:reports:simulateWork` can be scheduled concurrently with the Java branch. `--parallel` never bypasses data dependencies.
 
-**Bốn loại quan hệ cần phân biệt:**
+**Four relationship types to distinguish:**
 
-1. `dependsOn`: đưa prerequisite task vào graph.
-2. Producer output provider → consumer input provider: mô hình hóa **dữ liệu và implicit dependency**, thường tốt hơn chỉ đặt thứ tự.
-3. `mustRunAfter`: thứ tự bắt buộc **nếu cả hai tasks đã được chọn**, không tự đưa producer vào graph.
-4. `shouldRunAfter`: ưu tiên thứ tự mềm, không phải dependency dữ liệu.
+1. `dependsOn`: pulls a prerequisite task into the graph.
+2. Producer output provider → consumer input provider: models **data and implicit dependencies**, usually better than ordering-only rules.
+3. `mustRunAfter`: mandatory ordering **if both tasks are already selected**, does not add the producer.
+4. `shouldRunAfter`: soft ordering preference, not a data dependency.
 
-Nếu hai tasks cùng ghi một file, **thêm `mustRunAfter` không chữa overlapping outputs**. Cần một owner rõ, tách output path hoặc ghép công việc vào một producer đúng nghĩa.
+If two tasks write to the same file, **adding `mustRunAfter` does not fix overlapping outputs**. You need a single clear owner, separate output paths, or a unified producer task.
 
-## 6. Ví dụ đầy đủ Java 17: ba subprojects độc lập một phần
+## 6. Complete Java 17 Example: Three Partially Independent Subprojects
 
-Ta tạo project `parallel-lab`:
+We create project `parallel-lab`:
 
-- `:messages`: Java library và một task `simulateWork`.
-- `:cli`: Java application dùng `:messages`.
-- `:reports`: một Base-plugin project có `simulateWork` độc lập.
-- Root: task `demoParallel` gom hai simulations, task `demoAppAndReport` gom app và reports.
+- `:messages`: Java library plus a `simulateWork` task.
+- `:cli`: Java application depending on `:messages`.
+- `:reports`: a Base-plugin project with an independent `simulateWork` task.
+- Root: `demoParallel` aggregates both simulations; `demoAppAndReport` combines app and reports.
 
-Mỗi `simulateWork` chờ 900 ms để dễ nhìn task scheduling. **`Thread.sleep` không phải production optimization hay CPU benchmark.**
+Each `simulateWork` sleeps for 900 ms to make task scheduling observable. **`Thread.sleep` is neither a production optimization nor a CPU benchmark.**
 
-### 6.1. Cấu trúc file
+### 6.1. File layout
 
 ~~~text
 parallel-lab/
@@ -180,7 +180,7 @@ parallel-lab/
     └── build.gradle.kts
 ~~~
 
-Yêu cầu: JDK 17 hoặc toolchain Java 17 được provision, Gradle Wrapper tương thích và quyền ghi build directory. Không cần Docker, database hay third-party production Java dependency.
+Requirements: JDK 17 or a provisioned Java 17 toolchain, a compatible Gradle Wrapper, and write permission to the build directory. No Docker, database, or third-party production Java dependencies are needed.
 
 ### 6.2. settings.gradle.kts
 
@@ -189,7 +189,7 @@ rootProject.name = "parallel-lab"
 include(":messages", ":cli", ":reports")
 ~~~
 
-`include` tạo ba subprojects trong một build. Nó không tự định nghĩa ai phụ thuộc ai.
+`include` adds three subprojects to one build. It does not by itself declare which project depends on which.
 
 ### 6.3. Root build.gradle.kts
 
@@ -217,7 +217,7 @@ tasks.register("demoAppAndReport") {
 }
 ~~~
 
-**Quan trọng:** `dependsOn(A, B)` không cam kết task A đứng trước B. Chỉ có quan hệ “aggregate phải chờ cả hai”. Không thêm `mustRunAfter` giữa messages và reports vì chúng được thiết kế độc lập.
+**Important:** `dependsOn(A, B)` does not guarantee task A runs before B. It only states “the aggregate task must wait for both”. Do not add `mustRunAfter` between `messages` and `reports` since they are designed to be independent.
 
 ### 6.4. messages/build.gradle.kts
 
@@ -244,7 +244,7 @@ tasks.register("simulateWork") {
 }
 ~~~
 
-Task này không có output file và chỉ tạo console logs/chờ, nên không dùng `@CacheableTask` để giả tạo “caching”. Không cần `mavenCentral()` vì demo chính chỉ sử dụng built-in Gradle plugins và Java standard library.
+This task has no output file and only logs/sleeps, so do not mark it `@CacheableTask` to fake “caching”. No `mavenCentral()` is required since the main demo uses built-in Gradle plugins and the Java standard library.
 
 ### 6.5. messages/src/main/java/demo/messages/Greeter.java
 
@@ -261,7 +261,7 @@ public final class Greeter {
 }
 ~~~
 
-Class không có shared mutable state nên dễ tái sử dụng ở app. Nó có một public API đơn giản.
+The class has no shared mutable state, making it safe for reuse in the app. It exposes a simple public API.
 
 ### 6.6. reports/build.gradle.kts
 
@@ -282,7 +282,7 @@ tasks.register("simulateWork") {
 }
 ~~~
 
-`:reports` không có Java sources, vì vậy Base plugin là đủ. Task này độc lập với `:messages` cả về input, output và resource. Đừng biến nó thành task ghi chung vào `messages/build`; điều đó sẽ phá tính độc lập.
+`:reports` has no Java sources, so the `base` plugin suffices. This task is independent of `:messages` in inputs, outputs, and resources. Do not make it write into `messages/build`; that would break independence.
 
 ### 6.7. cli/build.gradle.kts
 
@@ -307,7 +307,7 @@ application {
 }
 ~~~
 
-Project dependency làm Gradle biết đúng compile/runtime classpath và producer task graph. Không dùng `tasks.named("compileJava").dependsOn(":messages:jar")` để thay thế dependency notation.
+The project dependency tells Gradle the exact compile/runtime classpath and producer task graph. Never use `tasks.named("compileJava").dependsOn(":messages:jar")` as a substitute for dependency notation.
 
 ### 6.8. cli/src/main/java/demo/cli/Main.java
 
@@ -327,7 +327,7 @@ public final class Main {
 }
 ~~~
 
-### 6.9. Lệnh Gradle chạy ứng dụng
+### 6.9. Running the application with Gradle
 
 Linux/macOS:
 
@@ -341,25 +341,25 @@ Windows PowerShell:
 .\gradlew.bat :cli:run --args="Ada" --quiet
 ~~~
 
-**Stdout Java Main chính xác:**
+**Exact Java Main stdout:**
 
 ~~~text
 Hello, Ada!
 ~~~
 
-Nếu không truyền `--args`, Java in:
+Without `--args`, Java prints:
 
 ~~~text
 Hello, Gradle!
 ~~~
 
-Các log Gradle/JVM khác có thể xuất hiện theo version/môi trường, nên không xem hai dòng trên là toàn bộ transcript Gradle.
+Other Gradle/JVM logs may appear depending on version/environment, so do not treat those two lines as the complete Gradle transcript.
 
-### 6.10. Chạy Java thuần bằng javac/java
+### 6.10. Running pure Java with javac/java
 
-Nếu muốn xác minh code Java 17 mà không chạy Gradle task graph:
+To verify the Java 17 code without running Gradle's task graph:
 
-Linux/macOS từ root:
+Linux/macOS from root:
 
 ~~~bash
 mkdir -p out/messages out/cli
@@ -388,9 +388,9 @@ javac --release 17 -encoding UTF-8 -cp out\messages -d out\cli cli\src\main\java
 java -cp "out\cli;out\messages" demo.cli.Main Ada
 ~~~
 
-Stdout chính xác: `Hello, Ada!`. Lệnh javac/java **không thử song song Gradle**; nó chỉ kiểm chứng Java classes/classpath của ví dụ.
+Exact stdout: `Hello, Ada!`. These `javac`/`java` commands **do not test Gradle parallelism**; they only verify the example's Java classes and classpath.
 
-## 7. Thí nghiệm 1 — Không bật song song giữa projects
+## 7. Experiment 1 — Cross-Project Parallelism Disabled
 
 Linux/macOS:
 
@@ -408,7 +408,7 @@ Windows PowerShell:
 .\gradlew.bat demoParallel --no-parallel --max-workers=2 --no-configuration-cache --console=plain
 ~~~
 
-Trong mode multi-project thông thường, hai tasks ở hai subprojects sẽ được Gradle xử lý tuần tự nếu không bật `--parallel`. Một dạng logs có thể là:
+In standard multi-project mode, the two tasks in the two subprojects run sequentially when `--parallel` is disabled. Possible log output:
 
 ~~~text
 START messages
@@ -417,9 +417,9 @@ START reports
 DONE reports
 ~~~
 
-Hoặc reports có thể xuất hiện trước messages. **Không cam kết thứ tự giữa tasks độc lập**; điều cần quan sát là các cặp START/DONE không overlap.
+Or `reports` may appear before `messages`. **There is no guaranteed order between independent tasks**; what to look for is that the `START`/`DONE` pairs do not overlap.
 
-## 8. Thí nghiệm 2 — Song song với hai worker slots
+## 8. Experiment 2 — Parallel Execution with Two Worker Slots
 
 ~~~bash
 ./gradlew demoParallel \
@@ -435,7 +435,7 @@ PowerShell:
 .\gradlew.bat demoParallel --parallel --max-workers=2 --no-configuration-cache --console=plain
 ~~~
 
-Một log **minh họa có thể xảy ra**:
+An **illustrative possible log**:
 
 ~~~text
 START messages
@@ -444,9 +444,9 @@ DONE messages
 DONE reports
 ~~~
 
-Có thể thấy hai START trước một DONE, phản ánh overlap. Scheduler không cam kết thứ tự, timing hoặc cách console interleave logs. `Thread.sleep(900L)` cho mỗi task **không chứng minh** parallel production build luôn mất 0,9 giây và sequential build luôn mất 1,8 giây: thời gian tổng còn gồm startup, configuration, JVM, I/O và scheduling.
+Seeing two `START` lines before a `DONE` reflects overlap. The scheduler does not guarantee exact ordering, timing, or console log interleaving. `Thread.sleep(900L)` per task **does not prove** parallel production builds always take 0.9s and sequential builds always take 1.8s: total time also includes startup, configuration, JVM, I/O, and scheduling.
 
-### 8.1. Thí nghiệm với max-workers=1
+### 8.1. Experiment with max-workers=1
 
 ~~~bash
 ./gradlew demoParallel \
@@ -456,21 +456,21 @@ Có thể thấy hai START trước một DONE, phản ánh overlap. Scheduler k
     --console=plain
 ~~~
 
-Bật `--parallel` nhưng giới hạn chỉ một worker slot khiến Gradle không có capacity để chạy hai simulated tasks cùng lúc. Đây là minh họa tốt nhất cho sự khác nhau giữa **“được phép song song”** và **“có đủ tài nguyên để song song”**.
+Enabling `--parallel` while capping at one worker slot prevents Gradle from having capacity to run the two simulated tasks concurrently. This clearly demonstrates the difference between **“permitted to run in parallel”** and **“having enough resources to run in parallel”**.
 
-### 8.2. Thí nghiệm thứ ba: app và reports
+### 8.2. Third experiment: app and reports
 
 ~~~bash
 ./gradlew demoAppAndReport --parallel --max-workers=2
 ~~~
 
-`:cli` phải chờ output của `:messages` để compile, nhưng `:reports:simulateWork` không phụ thuộc nhánh này. Nó có thể overlap với một phần công việc app khi Gradle có capacity. Không nên suy timeline cụ thể từ thứ tự `dependsOn` trong root build script.
+`:cli` must wait for `:messages` output to compile, while `:reports:simulateWork` does not depend on that branch. It can overlap with part of the app work when Gradle has capacity. Never infer a specific timeline from the argument order of `dependsOn` in the root build script.
 
-## 9. Task graph đúng quan trọng hơn parallel flags
+## 9. An Accurate Task Graph Matters More Than Parallel Flags
 
-### 9.1. dependsOn là điều kiện thực thi
+### 9.1. dependsOn as an execution condition
 
-Nếu một task cần generated file trước, có thể dùng `dependsOn(generator)` để yêu cầu producer chạy. Tốt hơn nữa, nếu có provider cho generated file:
+If a task needs a generated file first, you can use `dependsOn(generator)` to ensure the producer runs. Better yet, if you have a provider for the generated file:
 
 ~~~kotlin
 val generator = tasks.named("generateMetadata")
@@ -479,50 +479,50 @@ tasks.named("consumeMetadata") {
 }
 ~~~
 
-Đây là **snippet khái niệm** trong project có hai tasks ấy; chúng không thuộc demo trước. Khi có task type với `@OutputFile`, nên nối trực tiếp `producer.outputFile` tới `consumer.inputFile` để Gradle hiểu cả data provenance, không chỉ order.
+This is a **conceptual snippet** in a project that has those two tasks; they are not part of the earlier demo. When a task type defines `@OutputFile`, wire `producer.outputFile` directly to `consumer.inputFile` so Gradle understands data provenance, not just ordering.
 
-### 9.2. mustRunAfter không đủ
+### 9.2. mustRunAfter is not enough
 
-`mustRunAfter` chỉ đặt thứ tự khi cả hai tasks đã được thêm vào graph, không tự schedule task producer. `shouldRunAfter` còn yếu hơn. `finalizedBy` có nghĩa khác: chạy finalizer/cleanup theo Gradle semantics. **Không dùng ordering rule thay vì file input/output ownership.**
+`mustRunAfter` only enforces order when both tasks are already in the graph; it does not schedule the producer task. `shouldRunAfter` is even weaker. `finalizedBy` means something else: running a finalizer/cleanup per Gradle semantics. **Do not use ordering rules in place of file input/output ownership.**
 
-### 9.3. Không chia sẻ một output directory
+### 9.3. Do not share an output directory
 
-Nếu hai tasks đồng thời ghi `build/generated/config.json`, dù bật/tắt `--parallel` chúng vẫn đang vi phạm output ownership. Có thể một lượt tuần tự tình cờ PASS, rồi parallel mode làm lỗi lộ ra. Giải pháp là tách output path, gom thành một producer hoặc quản lý artifact bằng TaskProvider đúng.
+If two tasks concurrently write `build/generated/config.json`, they violate output ownership whether `--parallel` is on or off. A sequential run might happen to PASS by luck, only for parallel mode to expose the bug. The fix is separating output paths, consolidating into one producer, or managing artifacts via a proper `TaskProvider`.
 
-## 10. Gradle Daemon heap, Test JVM heap và OS memory là ba thứ khác nhau
+## 10. Gradle Daemon Heap, Test JVM Heap, and OS Memory Are Three Different Things
 
-Một Gradle invocation thường có:
+A typical Gradle invocation contains:
 
 ~~~text
 Gradle Daemon JVM
    |
    +--- Task actions / in-process work
    |
-   +--- Worker API isolated worker process JVMs (nếu dùng)
+   +--- Worker API isolated worker process JVMs (if used)
    |
    +--- Java Test Worker #1
    +--- Java Test Worker #2
    |
-   +--- Java compiler/forked tool JVMs (nếu cấu hình)
+   +--- Java compiler/forked tool JVMs (if configured)
    |
    +--- External programs, Docker, native compilers ...
 ~~~
 
-**`--max-workers` không đặt giới hạn RAM của cả hệ thống.** Nó điều chỉnh mức Gradle-managed work, còn mỗi JVM/process có chi phí heap + metaspace/native threads + GC và hệ điều hành.
+**`--max-workers` does not cap system-wide RAM.** It governs Gradle-managed work concurrency, whereas each JVM/process carries heap + metaspace/native threads + GC and OS overhead.
 
-### 10.1. Cấu hình heap Gradle Daemon
+### 10.1. Configuring Gradle Daemon heap
 
-Ví dụ trong `gradle.properties`:
+Example in `gradle.properties`:
 
 ~~~properties
 org.gradle.jvmargs=-Xmx1024m -Dfile.encoding=UTF-8
 ~~~
 
-Đây là **giá trị mẫu**, không phải mặc định tốt nhất. Nó cấu hình JVM chạy Gradle Daemon, **không tự thiết lập** heap của mọi test JVM. Đổi `org.gradle.jvmargs` có thể tạo Gradle Daemon mới vì JVM args không khớp Daemon cũ.
+This is an **example value**, not a universal best default. It configures the JVM running the Gradle Daemon and **does not automatically set** the heap of test JVMs. Changing `org.gradle.jvmargs` can spawn a new Gradle Daemon because the JVM args no longer match the existing daemon.
 
-### 10.2. Test JVM heap riêng
+### 10.2. Separate Test JVM heap
 
-Trong build có Test tasks:
+In a build with `Test` tasks:
 
 ~~~kotlin
 import org.gradle.api.tasks.testing.Test
@@ -533,15 +533,15 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Mỗi forked test JVM có max heap riêng. Nếu runner cấp 4 GiB RAM, đừng cộng hai lần `512m` và cho rằng toàn hệ thống chỉ cần 1 GiB: Daemon, native memory, cache, OS và external processes còn tiêu thụ RAM.
+Each forked test JVM gets its own max heap. On a runner with 4 GiB RAM, do not simply add two `512m` heaps and assume the entire system needs only 1 GiB: the Daemon, native memory, caches, OS, and external processes all consume RAM too.
 
-### 10.3. CPU quota trong container khác host CPU count
+### 10.3. Container CPU quotas differ from host CPU counts
 
-JVM `Runtime.availableProcessors()` phụ thuộc phiên bản JDK và container/cgroup detection. Trên CI runner, CPU quota thực có thể khác số cores hiển thị trên host. Đo **CPU quota thực, peak RSS, GC và I/O wait** trước khi tăng workers.
+`Runtime.availableProcessors()` depends on the JDK version and container/cgroup detection. On CI runners, actual CPU quota may be lower than the host's reported core count. Measure **actual CPU quota, peak RSS, GC, and I/O wait** before increasing workers.
 
-## 11. maxParallelForks: song song của Gradle Test tasks
+## 11. maxParallelForks: Parallelism for Gradle Test Tasks
 
-Gradle `Test` task có thuộc tính:
+Gradle `Test` tasks expose:
 
 ~~~kotlin
 tasks.withType<Test>().configureEach {
@@ -551,22 +551,22 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-- `maxParallelForks=2` cho phép tối đa hai **test JVM processes** thực thi các test classes trong một Test task.
-- Mặc định thường là `1`.
-- `forkEvery=0L` cho phép reuse test process cho các classes, là mặc định thông thường.
-- `forkEvery=1L` tạo một process mới sau mỗi test class, thường tốn startup và chỉ phù hợp khi cần process isolation.
-- Test API xác định `maxParallelForks` không thể vượt `max-workers` cho build.
-- Gradle điều phối test processes qua các Test tasks, nên không thể kết luận cứ có ba tasks mỗi task hai forks là luôn có sáu test processes chạy đồng thời.
+- `maxParallelForks=2` allows up to two **test JVM processes** executing test classes concurrently within one `Test` task.
+- Default is normally `1`.
+- `forkEvery=0L` reuses test processes across classes, which is the normal default.
+- `forkEvery=1L` spawns a new process for every test class, adding startup overhead and useful only when strict process isolation is required.
+- The Test API specifies `maxParallelForks` cannot exceed `--max-workers` for the build.
+- Gradle coordinates test processes across `Test` tasks, so having three tasks each with two forks does not mean six test processes will always run simultaneously.
 
-**Đừng nhầm** với JUnit Jupiter method-level parallelism. JUnit có cấu hình threads/parallel execution riêng bên trong JVM; `maxParallelForks` chủ yếu chia test classes giữa Gradle test processes. Nếu một test suite chỉ có một class, tăng forks chưa chắc giúp gì.
+**Do not confuse** this with JUnit Jupiter method-level parallelism. JUnit has its own thread/parallel execution config inside a JVM; `maxParallelForks` primarily distributes test classes across Gradle test processes. If a test suite has only one class, raising forks may not help at all.
 
-### 11.1. Khi nào chọn maxParallelForks=1?
+### 11.1. When should you keep maxParallelForks=1?
 
-Một integration test suite dùng một DB schema duy nhất, cùng port 8080 hay fixed temp files có thể không chạy an toàn ở nhiều forks. `maxParallelForks=1` ở riêng task đó là giải pháp giảm concurrency, nhưng vẫn phải xem liệu nhiều **Test tasks khác nhau** có đang truy cập cùng resource không. Khi đó cần resource isolation/BuildService/CI control.
+An integration test suite sharing a single DB schema, port 8080, or fixed temp files cannot safely run across multiple forks. Setting `maxParallelForks=1` on that task restricts intra-task concurrency, though you must still check whether **different `Test` tasks** access the same resource simultaneously. That calls for resource isolation/`BuildService`/CI controls.
 
-## 12. Demo JUnit Jupiter trên :messages
+## 12. JUnit Jupiter Demo on :messages
 
-Đây là phần **bổ sung cho `messages/build.gradle.kts`** từ demo mục 6; giữ nguyên `java-library`, toolchain và simulated task đã có:
+This is an **addition to `messages/build.gradle.kts`** from the section 6 demo; keep the existing `java-library`, toolchain, and simulated task:
 
 ~~~kotlin
 repositories {
@@ -585,7 +585,7 @@ tasks.test {
 }
 ~~~
 
-JUnit 5.11.4 là **version được pin cho ví dụ**, không phải lời khẳng định phiên bản mới nhất. Cần repository/network hoặc mirror đã được tổ chức phê duyệt.
+JUnit `5.11.4` is **pinned for the example**, not a claim about the latest release. It requires repository/network access or an organization-approved mirror.
 
 **messages/src/test/java/demo/messages/GreeterTest.java:**
 
@@ -619,15 +619,15 @@ class DefaultNameTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :messages:test --max-workers=2 --console=plain
 ~~~
 
-Hai test classes độc lập, không dùng shared mutable state. Kiểm tra số tests trong XML/HTML report, không đợi một stdout đặc biệt vì các tests chỉ assert.
+The two test classes are independent and share no mutable state. Verify test counts in the XML/HTML report rather than expecting special stdout, since the tests only assert.
 
-Muốn buộc thực thi để quan sát test workers:
+To force execution and observe test workers:
 
 ~~~bash
 ./gradlew :messages:test \
@@ -636,14 +636,14 @@ Muốn buộc thực thi để quan sát test workers:
     --info --console=plain
 ~~~
 
-`--rerun-tasks` có thể làm các tasks prerequisite rerun, nên không mặc định dùng nó làm benchmark của warm build.
+`--rerun-tasks` can re-run prerequisite tasks, so do not use it as a default warm-build benchmark.
 
-## 13. Worker API: chia một task lớn thành công việc song song
+## 13. Worker API: Splitting One Large Task into Parallel Work
 
-`--parallel` chủ yếu chọn **các task nodes khác nhau**. Nếu chỉ có một task xử lý nhiều files độc lập, plugin author có thể dùng `WorkerExecutor` để submit một hoặc nhiều `WorkAction` instances.
+`--parallel` primarily selects **distinct task nodes**. When a single task processes many independent files, a plugin author can use `WorkerExecutor` to submit multiple `WorkAction` instances.
 
 ~~~text
-:generateAssets (một task)
+:generateAssets (single task)
     |
     +--> WorkAction A: assets/a.png
     +--> WorkAction B: assets/b.png
@@ -655,19 +655,19 @@ Muốn buộc thực thi để quan sát test workers:
 build/generated/assets/
 ~~~
 
-Worker API có ba isolation modes:
+The Worker API has three isolation modes:
 
-| API | Điểm chính | Đánh đổi |
+| API | Key characteristic | Trade-off |
 | --- | --- | --- |
-| `noIsolation()` | Work trong Gradle worker runtime, ít overhead | Thread safety/static shared state rất quan trọng |
-| `classLoaderIsolation()` | Classloader riêng cho work actions theo cấu hình | Classloading và setup overhead |
-| `processIsolation()` | Worker daemon JVM riêng | Memory/startup/serialization cost lớn hơn |
+| `noIsolation()` | Runs in the Gradle worker runtime with minimal overhead | Thread safety and static shared state are critical |
+| `classLoaderIsolation()` | Separate classloader for work actions per config | Classloading and setup overhead |
+| `processIsolation()` | Separate worker daemon JVM | Higher memory, startup, and serialization cost |
 
-**Process isolation không phải security sandbox**; nó vẫn có quyền OS theo runner. Chọn mode dựa trên tool/classloader/memory requirements, không mặc định process isolation luôn nhanh.
+**Process isolation is not a security sandbox**; it still runs with the runner's OS permissions. Choose a mode based on tool/classloader/memory requirements, never assuming process isolation is always faster.
 
-### 13.1. Mẫu plugin task dùng Worker API
+### 13.1. Plugin task example using the Worker API
 
-Đoạn sau là **task implementation minh họa viết bằng Kotlin trong binary/convention plugin**, không phải một build script độc lập có thể paste thay toàn bộ demo Java trước.
+The following is an **illustrative Kotlin task implementation for a binary/convention plugin**, not a standalone build script to paste over the earlier Java demo.
 
 ~~~kotlin
 import java.nio.charset.StandardCharsets
@@ -738,19 +738,19 @@ abstract class UppercaseBatch : DefaultTask() {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `UppercaseBatch` là task cha có declared file inputs/output directory.
-- `queue.submit` gửi typed parameters cho work actions.
-- `queue.await` bảo đảm work complete trước khi task coi như hoàn tất.
-- `max-workers` tham gia điều phối số Gradle work items có thể chạy.
-- Worker API không tự sửa file/path ownership; mỗi action vẫn phải ghi vào output riêng.
+- `UppercaseBatch` is the parent task with declared file inputs and output directory.
+- `queue.submit` dispatches typed parameters to work actions.
+- `queue.await` ensures all work completes before the task finishes.
+- `max-workers` helps regulate how many Gradle work items run concurrently.
+- The Worker API does not fix file/path ownership automatically; each action must still write to a distinct output.
 
-**Lưu ý correctness:** `destination.file(source.name)` không xử lý trường hợp hai files ở thư mục khác nhau cùng basename, có thể gây output collision. Plugin production nên preserve relative paths hoặc validate uniqueness, rồi thêm tests cho deletion/rename/path normalization. Không dùng snippet này như file transformer production đã xử lý mọi edge case.
+**Correctness note:** `destination.file(source.name)` does not handle two files in different directories sharing the same basename, which causes output collisions. A production plugin should preserve relative paths or validate uniqueness, and include tests for deletion/rename/path normalization. Do not treat this snippet as a production file transformer covering every edge case.
 
-### 13.2. Process-isolated workers và heap
+### 13.2. Process-isolated workers and heap
 
-Một phương án khác khi tool cần JVM riêng:
+An alternative when a tool needs its own JVM:
 
 ~~~kotlin
 val queue = workerExecutor.processIsolation {
@@ -758,19 +758,19 @@ val queue = workerExecutor.processIsolation {
 }
 ~~~
 
-Đây là **snippet thay thế** cho `noIsolation()` trong custom task có WorkerExecutor; cần implementation/classpath phù hợp với process isolation. Mỗi worker daemon JVM có memory/GC/startup overhead. Không cho rằng thay `noIsolation` thành `processIsolation` tự bảo đảm tăng tốc.
+This is a **drop-in alternative snippet** for `noIsolation()` inside a custom task using `WorkerExecutor`; it requires a classpath/implementation compatible with process isolation. Each worker daemon JVM incurs memory/GC/startup overhead. Do not assume switching `noIsolation` to `processIsolation` guarantees a speedup.
 
-### 13.3. Đừng chia thành quá nhiều work items quá nhỏ
+### 13.3. Do not split into overly tiny work items
 
-Nếu mỗi action chỉ viết vài bytes hoặc cộng hai số, overhead submit/serialization/classloading có thể vượt giá trị. Batch files hoặc dùng built-in Gradle `Copy`/`Sync` nếu tác vụ là copy đơn giản. Worker API có lợi khi mỗi đơn vị work **đủ nặng, thread-safe và độc lập**.
+If each action only writes a few bytes or adds two numbers, submission/serialization/classloading overhead can outweigh the benefit. Batch files or use built-in Gradle `Copy`/`Sync` for simple file copying. The Worker API shines when each work unit is **sufficiently heavy, thread-safe, and independent**.
 
-## 14. Shared Build Services: giới hạn đúng tài nguyên dùng chung
+## 14. Shared Build Services: Throttling the Right Shared Resource
 
-`--max-workers=1` sẽ khiến nhiều phần build không liên quan mất cơ hội song song. Nếu chỉ một API/license server/hardware test rig cho phép **một client tại một thời điểm**, dùng Shared Build Service để giới hạn tasks truy cập **đúng resource đó**.
+Setting `--max-workers=1` deprives unrelated parts of the build of parallelism. If only an API, license server, or hardware test rig allows **one client at a time**, use a Shared Build Service to throttle tasks that access **that specific resource**.
 
-### 14.1. Service implementation mẫu
+### 14.1. Example service implementation
 
-Trong convention/binary plugin Kotlin:
+In a Kotlin convention/binary plugin:
 
 ~~~kotlin
 import org.gradle.api.services.BuildService
@@ -786,7 +786,7 @@ abstract class ExclusiveEndpoint :
 }
 ~~~
 
-Đăng ký:
+Registration:
 
 ~~~kotlin
 val slot = gradle.sharedServices.registerIfAbsent(
@@ -797,7 +797,7 @@ val slot = gradle.sharedServices.registerIfAbsent(
 }
 ~~~
 
-Kết nối task sử dụng resource:
+Wiring a task that uses the resource:
 
 ~~~kotlin
 tasks.register("callSharedEndpoint") {
@@ -809,74 +809,74 @@ tasks.register("callSharedEndpoint") {
 }
 ~~~
 
-Các snippets này minh họa **API contract**, không thực hiện external network call. Để áp dụng cho nhiều modules, đặt service implementation trong **một convention plugin có class identity chung**, và bảo đảm các tasks dùng **cùng registered service** thay vì mỗi project tự định nghĩa class khác nhau rồi tưởng là cùng một slot.
+These snippets illustrate the **API contract** without making external network calls. To share across modules, place the service implementation in **a convention plugin with a single shared class identity**, and ensure tasks reference **the same registered service** instead of defining separate classes per project and expecting them to share one slot.
 
-### 14.2. maxParallelUsages và usesService
+### 14.2. maxParallelUsages and usesService
 
-`maxParallelUsages.set(1)` nói Gradle không để hơn một task **được đăng ký sử dụng service ấy** chạy đồng thời. Khi task dùng service qua `@Internal` hoặc gián tiếp, `Task.usesService(slot)` giúp Gradle biết mối quan hệ; có thể dùng `@ServiceReference` task property đúng Gradle API.
+`maxParallelUsages.set(1)` tells Gradle not to run more than one task **registered as using that service** concurrently. When a task accesses a service via `@Internal` or indirectly, `Task.usesService(slot)` informs Gradle of the relationship; alternatively, use a `@ServiceReference` task property per the Gradle API.
 
-**Bẫy:** chỉ register service không tự động làm mọi task bị giới hạn. Mỗi consumer task phải declare service usage, nếu không constraint không phát huy tác dụng.
+**Trap:** registering a service alone does not automatically throttle tasks. Every consumer task must declare service usage, or the constraint will not take effect.
 
-### 14.3. Phạm vi Build Service không vượt mọi CI jobs
+### 14.3. Build Service scope does not span multiple CI jobs
 
-Shared Build Service chỉ điều phối tasks của invocation dùng chính service ấy. Nó **không** khóa:
+A Shared Build Service only coordinates tasks within the single invocation using that service. It **does not** lock:
 
-- một Gradle invocation khác,
-- một CI job khác,
-- một Docker process do người khác mở,
-- một remote database/service có clients từ nhiều machines.
+- another Gradle invocation,
+- another CI job,
+- a Docker process started by someone else,
+- a remote database/service accessed by multiple machines.
 
-Với tài nguyên global, cần CI concurrency group, external lease/distributed lock hoặc quota tại server. Không dùng `--max-workers=1` trong từng job rồi kết luận toàn cluster chỉ có một deployment.
+For global resources, use CI concurrency groups, external leases/distributed locks, or server-side quotas. Never set `--max-workers=1` inside individual jobs and assume the entire cluster runs only one deployment at a time.
 
-## 15. Phân loại tài nguyên và cách giới hạn
+## 15. Resource Classification and Throttling Strategies
 
-| Tài nguyên | Biểu hiện tranh chấp | Biện pháp phù hợp |
+| Resource | Signs of contention | Appropriate mitigation |
 | --- | --- | --- |
-| CPU | CPU 100%, run queue dài | Hạn chế workers, tối ưu compile/algorithm |
-| RAM | OOM, GC cao, swap | Giảm test forks/process workers, điều chỉnh heap |
-| Disk I/O | build chậm, I/O wait | Giảm simultaneous writers, cache, SSD/runner |
-| Temp directory | Hai tests ghi đè files | Per-test `@TempDir`, unique paths |
-| Port TCP | “Address already in use” | Dynamic ports, service slot |
-| DB schema | Data race, deadlocks, stale fixtures | Transaction/test data isolation |
+| CPU | CPU 100%, long run queue | Cap workers, optimize compilation/algorithms |
+| RAM | OOM, heavy GC, swapping | Reduce test forks/process workers, tune heap |
+| Disk I/O | Slow build, high I/O wait | Limit simultaneous writers, cache, faster SSD/runner |
+| Temp directory | Two tests overwrite files | Per-test `@TempDir`, unique paths |
+| TCP port | “Address already in use” | Dynamic ports, service slot |
+| DB schema | Data races, deadlocks, stale fixtures | Transaction/test data isolation |
 | Docker daemon | Image tag overwritten, CPU/disk contention | Isolated builder/tags, CI limits |
-| License server | Vượt license slots | BuildService/CI semaphore |
-| API quota | HTTP 429 | Throttle, caching, backoff theo policy |
-| Registry | Rate-limit, push overlap | Unique immutable tags/digests, release pipeline |
+| License server | Exceeded license slots | `BuildService`/CI semaphore |
+| API quota | HTTP 429 | Throttle, caching, policy-compliant backoff |
+| Registry | Rate limits, push overlap | Unique immutable tags/digests, release pipeline |
 
-### 15.1. Mỗi output chỉ nên có một owner
+### 15.1. Every output should have a single owner
 
-Nếu `:a:generate` và `:b:generate` cùng ghi `build/generated/config.json`, đó là overlapping outputs. Việc tuần tự hóa chỉ che bớt race, không giải quyết task caching/ownership. Tách output directories hoặc tạo một producer của artifact đó rồi chia sẻ qua Provider/project dependency.
+If `:a:generate` and `:b:generate` both write `build/generated/config.json`, they have overlapping outputs. Serializing them only hides the race; it does not solve task caching or ownership. Separate output directories or consolidate into a single producer shared via `Provider`/project dependency.
 
-### 15.2. Retry không thay resource design
+### 15.2. Retries do not replace resource design
 
-Thêm retries cho flaky tests do cùng port/DB không tạo isolation. Retry có thể làm CI xanh một cách ngẫu nhiên nhưng vẫn tốn tài nguyên, làm kết quả khó tin. Ưu tiên tách resource hoặc hạn chế concurrency đúng scope.
+Adding retries to flaky tests caused by shared ports or databases does not create isolation. Retries may let CI pass by chance while wasting resources and eroding trust. Isolate resources or restrict concurrency at the proper scope first.
 
-## 16. Kiểm thử có song song: cách tránh flaky tests
+## 16. Testing in Parallel: Preventing Flaky Tests
 
-Tests thường PASS khi chạy một mình nhưng FAIL khi chạy `--parallel`, bật nhiều test forks hoặc JUnit method-level parallelism. Những nguyên nhân điển hình:
+Tests often PASS when run alone and FAIL under `--parallel`, multiple test forks, or JUnit method-level parallelism. Typical causes:
 
-- Mutable static state bị tests ghi/đọc đồng thời.
-- Hai JVMs cùng sử dụng cổng 8080.
-- Các tests cùng ghi `/tmp/output.json`.
-- DB fixture ID cố định bị xóa bởi test khác.
-- Container/queue/topic có tên chung.
-- Clock/random/network không được cô lập.
-- Cleanup sau test fail bỏ lại state.
-- Test assertions ngầm phụ thuộc thứ tự chạy.
+- Mutable static state read/written concurrently by tests.
+- Two JVMs binding port 8080 simultaneously.
+- Tests writing to the same `/tmp/output.json`.
+- Fixed DB fixture IDs deleted by another test.
+- Shared container/queue/topic names.
+- Unisolated clock/random/network state.
+- Missing cleanup after a failed test leaving dirty state behind.
+- Test assertions implicitly depending on execution order.
 
-**Phương án:** dùng `@TempDir`, dynamic ports, transaction isolation, per-test identifiers, fake external clients, deterministic input và cleanup robust. Nếu resource thật sự không thể share, giới hạn test fork/task service usage và ghi rõ lý do.
+**Solutions:** use `@TempDir`, dynamic ports, transaction isolation, per-test identifiers, fake external clients, deterministic inputs, and robust cleanup. If a resource genuinely cannot be shared, restrict test fork/task service usage and document why.
 
-### 16.1. Một Test task có maxParallelForks=1 vẫn có thể tranh tài nguyên
+### 16.1. A Test task with maxParallelForks=1 can still contend for resources
 
-Nếu module `:a` và `:b` mỗi module có một `Test` task, mỗi task đặt `maxParallelForks=1`, nhưng Gradle chạy **hai Test tasks** đồng thời, vẫn có hai JVMs. Nếu cùng dùng một DB schema cần serialize toàn bộ, hãy kết nối các Test tasks qua **shared BuildService/CI policy**, không chỉ set một fork mỗi task.
+If modules `:a` and `:b` each have a `Test` task with `maxParallelForks=1`, yet Gradle runs **both `Test` tasks** concurrently, two JVMs are still running. If both share a single DB schema requiring global serialization, connect those `Test` tasks via a **shared `BuildService`/CI policy**, rather than relying solely on `maxParallelForks=1`.
 
-### 16.2. JUnit threads và Gradle forks khác phạm vi
+### 16.2. JUnit threads and Gradle forks operate at different scopes
 
-JUnit Jupiter có cơ chế parallel execution của methods/classes bên trong một JVM. Gradle Test forks là nhiều JVM processes. Khi kết hợp, có thể có **nhiều JVM × nhiều framework threads**, gây CPU oversubscription dù `--max-workers` không đổi. Chỉ bật phối hợp sau khi tests có state isolation.
+JUnit Jupiter can parallelize methods/classes inside a single JVM. Gradle Test forks are separate JVM processes. Combining both yields **multiple JVMs × multiple framework threads**, causing CPU oversubscription even when `--max-workers` stays constant. Combine them only after ensuring strict state isolation.
 
-## 17. Lập ngân sách bộ nhớ cho CI
+## 17. Memory Budgeting for CI
 
-Giả sử một runner có 2 CPU quota và 4 GiB RAM (chỉ là ví dụ). Cấu hình khởi đầu cần kiểm chứng bằng thực tế có thể là:
+Suppose a runner has a 2-vCPU quota and 4 GiB RAM (illustrative only). A starting configuration to verify empirically might be:
 
 ~~~properties
 org.gradle.parallel=true
@@ -884,7 +884,7 @@ org.gradle.workers.max=2
 org.gradle.jvmargs=-Xmx1024m -Dfile.encoding=UTF-8
 ~~~
 
-Với integration tests nặng:
+For heavy integration tests:
 
 ~~~kotlin
 tasks.withType<Test>().configureEach {
@@ -893,82 +893,82 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Đây **không phải một template an toàn chung** cho mọi dự án. Phải tính cả Gradle Daemon, test worker/native memory, compiler daemons, Docker, Node, OS caches, non-heap và các CI jobs khác.
+This is **not a universal safe template** for all projects. You must still account for the Gradle Daemon, test worker/native memory, compiler daemons, Docker, Node, OS caches, non-heap memory, and concurrent CI jobs.
 
-### 17.1. Chỉ số cần đo
+### 17.1. Metrics to measure
 
-- Peak process RSS và cgroup memory.
-- JVM heap/GC pauses của Gradle Daemon và test workers.
-- Số worker/test processes thực sự chạy đồng thời.
-- CPU run queue và CPU quota/throttling.
-- Disk queue depth và I/O wait.
+- Peak process RSS and cgroup memory.
+- JVM heap/GC pauses for Gradle Daemon and test workers.
+- Actual concurrent worker/test process count.
+- CPU run queue and CPU quota/throttling.
+- Disk queue depth and I/O wait.
 - API latency/rate-limit errors.
-- Elapsed build time median/p95.
-- Test fail rate khi tăng concurrency.
+- Median/p95 elapsed build time.
+- Test failure rate as concurrency rises.
 
-`--max-workers=4` có thể phù hợp desktop 16 cores/32 GiB RAM nhưng tệ trên container CI 2 cores/4 GiB. Không sao chép worker count giữa môi trường nếu chưa đo.
+`--max-workers=4` may work nicely on a 16-core/32 GiB desktop while degrading a 2-core/4 GiB CI container. Never copy worker counts across environments without measuring.
 
-### 17.2. Dấu hiệu over-subscription
+### 17.2. Signs of oversubscription
 
-- OOMKilled/exit 137 trên môi trường Linux/container.
-- Gradle Daemon disappeared unexpectedly.
-- GC thrashing, memory swap, random timeouts.
-- Nhiều forked test JVMs cùng peak RAM.
-- Docker/buildpack processes cùng saturate CPU/disk.
-- Build chậm **hơn** khi tăng workers.
-- Các tests hoặc external API trả lỗi chỉ khi parallel.
+- `OOMKilled`/exit 137 on Linux/container environments.
+- `Gradle Daemon disappeared unexpectedly`.
+- GC thrashing, memory swapping, random timeouts.
+- Multiple forked test JVMs hitting peak RAM simultaneously.
+- Docker/buildpack processes saturating CPU/disk together.
+- Build becomes **slower** as workers increase.
+- Tests or external APIs fail only under parallel execution.
 
-Khi gặp, kiểm tra logs/metrics và giảm concurrency trước khi tăng heap vô hạn.
+When this happens, inspect logs/metrics and reduce concurrency before endlessly increasing heap limits.
 
-## 18. Đo hiệu năng: không so hai workload khác nhau
+## 18. Measuring Performance: Never Compare Two Different Workflows
 
-Một so sánh sai:
+A flawed comparison:
 
 ~~~text
-Lần A: clean build, --no-parallel
-Lần B: warm build, --parallel
-Kết luận: parallel nhanh hơn 10 lần
+Run A: clean build, --no-parallel
+Run B: warm build, --parallel
+Conclusion: parallel is 10x faster
 ~~~
 
-Lần B có thể gần như toàn `UP-TO-DATE` hoặc `FROM-CACHE`. Điều đó không chứng minh tác động của parallelism.
+Run B may be almost entirely `UP-TO-DATE` or `FROM-CACHE`. That proves nothing about parallelism.
 
-### 18.1. Quy trình benchmark tương đối công bằng
+### 18.1. Fair benchmarking procedure
 
-1. Chọn chính xác task graph muốn đo, ví dụ `:cli:build` cùng các test modules hoặc root `build`.
-2. Pin Gradle Wrapper, JDK/toolchain, dependency versions.
-3. Ghi runner CPU quota, RAM, filesystem, network.
-4. Đo **clean/cold** và **warm/incremental** riêng.
-5. Đặt cùng `--max-workers` khi so bật/tắt `--parallel`.
-6. Ghi Configuration Cache/Build Cache bật hay tắt ở cả hai lượt.
-7. Lặp nhiều lần để giảm nhiễu, so median và p95.
-8. Theo dõi peak RAM/GC/CPU/I/O và test correctness, không chỉ thời gian.
+1. Choose the exact task graph to measure, e.g., `:cli:build` with test modules or root `build`.
+2. Pin Gradle Wrapper, JDK/toolchain, and dependency versions.
+3. Record runner CPU quota, RAM, filesystem, and network.
+4. Measure **clean/cold** and **warm/incremental** separately.
+5. Keep `--max-workers` identical when comparing `--parallel` on vs. off.
+6. Keep Configuration Cache / Build Cache states identical across runs.
+7. Repeat multiple times to reduce noise; compare median and p95.
+8. Monitor peak RAM/GC/CPU/I/O and test correctness, not just duration.
 
-Ví dụ cờ CLI:
+Example CLI flags:
 
 ~~~bash
 ./gradlew build --no-parallel --max-workers=2 --no-configuration-cache --profile
 ./gradlew build --parallel --max-workers=2 --no-configuration-cache --profile
 ~~~
 
-Các lệnh là **khung tham khảo**, không nên chạy ngay hai lượt trong cùng workspace rồi lấy chênh lệch làm kết luận vì cache state có thể đổi.
+These commands are a **reference frame**; do not run them back-to-back in the same workspace and subtract them directly because cache/output states change between runs.
 
-### 18.2. --profile và Build Scan
+### 18.2. --profile and Build Scan
 
-`--profile` tạo report hiệu năng (thường `build/reports/profile`) để xem configuration/task timing. Build Scan/Develocity có timeline sâu hơn về overlaps và critical path:
+`--profile` generates a performance report (typically under `build/reports/profile`) for configuration/task timing. Build Scan/Develocity provides a deeper timeline of overlaps and the critical path:
 
 ~~~bash
 ./gradlew build --parallel --max-workers=2 --scan
 ~~~
 
-**Bảo mật:** Build Scan có thể gửi build metadata đến dịch vụ bên ngoài hoặc server của tổ chức; chỉ bật nếu policy chia sẻ dữ liệu cho phép. Nếu không, dùng local `--profile`, CI metrics và các công cụ nội bộ.
+**Security:** Build Scan can transmit build metadata to an external service or internal server; only enable it if data-sharing policy permits. Otherwise use local `--profile`, CI metrics, and internal tooling.
 
-### 18.3. Đọc timeline đúng cách
+### 18.3. Reading timelines properly
 
-Nếu có nhiều tasks bị UP-TO-DATE, ít khoảng công việc phải chạy; tăng workers không thể giảm nhiều. Nếu một task chiếm phần lớn critical path, nó là ưu tiên tối ưu. Nếu hai tasks overlap nhưng disk I/O wait tăng vọt, parallelism có thể làm tổng thời gian tệ hơn.
+If many tasks are `UP-TO-DATE`, little work remains to run; adding workers will not cut time much. If one task dominates the critical path, prioritize optimizing it. If two tasks overlap while disk I/O wait spikes, parallelism can worsen total build time.
 
-## 19. Critical path giới hạn mức tăng tốc
+## 19. The Critical Path Caps Maximum Speedup
 
-Một task graph minh họa:
+Illustrative task graph:
 
 ~~~text
     +--> A (2s) --+
@@ -978,267 +978,267 @@ Một task graph minh họa:
     +--> C (2s) --+
 ~~~
 
-A/B/C độc lập có thể overlap, nhưng D phải chờ đủ đầu vào và tự chạy 8 giây. Tăng workers không làm D ngắn lại nếu task D không chia nhỏ được hoặc không thay thuật toán. Đây là ý tưởng gần với **Amdahl's law**: phần tuần tự trên critical path hạn chế tổng speedup.
+Independent tasks A/B/C can overlap, but D must wait for all inputs and takes 8 seconds on its own. Adding workers cannot shorten D unless D itself can be subdivided or uses a faster algorithm. This mirrors **Amdahl's law**: sequential work on the critical path limits total speedup.
 
-**Cải thiện có thể có:** giảm unnecessary dependencies, cải thiện compile avoidance, incremental tasks, cache, tìm bottleneck trong D hoặc dùng Worker API nếu D thực sự gồm nhiều work items độc lập. Không tạo module/task mới chỉ để “đẹp timeline” mà tăng coupling.
+**Possible improvements:** trim unnecessary dependencies, leverage compile avoidance, incremental tasks, caching, locate bottlenecks inside D, or use the Worker API if D truly comprises independent work items. Never invent new modules/tasks purely to “make the timeline look prettier” at the expense of coupling.
 
-## 20. Gradle parallelism và Configuration Cache không giống Build Cache
+## 20. Gradle Parallelism and Configuration Cache Are Not Build Cache
 
-| Cơ chế | Tối ưu phần nào? | Kết quả phổ biến |
+| Mechanism | What it optimizes | Common outcome |
 | --- | --- | --- |
-| `--parallel` | Song song task scheduling | Nhiều task actions cùng tiến triển |
-| `--max-workers` | Giới hạn capacity | Kiểm soát mức concurrency |
-| Worker API | Chia một task thành work items | Song song bên trong custom task |
-| Configuration Cache | Tái sử dụng task graph/configuration | Giảm configuration time, có thể thay scheduling behavior |
-| Build Cache | Khôi phục task outputs | Task `FROM-CACHE`, action không chạy |
-| Incremental build | Tránh hoặc giảm work từ input changes | `UP-TO-DATE` hoặc xử lý phần thay đổi |
-| Compile avoidance | Không recompile downstream khi API/ABI phù hợp | Ít JavaCompile work hơn |
-| Dependency cache | Lưu dependency artifacts/metadata | Giảm network/download/resolution |
+| `--parallel` | Parallel task scheduling | Multiple task actions progress concurrently |
+| `--max-workers` | Capacity cap | Controls concurrency level |
+| Worker API | Splitting one task into work items | Intra-task parallelism in custom tasks |
+| Configuration Cache | Reusing task graph/configuration | Cuts configuration time; may change scheduling behavior |
+| Build Cache | Restoring task outputs | Task `FROM-CACHE`, action skipped |
+| Incremental build | Avoiding/reducing work on input change | `UP-TO-DATE` or partial processing |
+| Compile avoidance | Skipping downstream recompile when API/ABI allows | Less `JavaCompile` work |
+| Dependency cache | Storing dependency artifacts/metadata | Reduces network/download/resolution |
 
-**Không dùng `--no-build-cache` để “tắt song song”**. Tương tự, `--no-configuration-cache` không tự làm tasks có cùng outputs an toàn. Mỗi cờ có đúng một phạm vi.
+**Do not pass `--no-build-cache` to “disable parallelism”.** Likewise, `--no-configuration-cache` does not make tasks sharing outputs safe. Each flag has its own exact scope.
 
-### 20.1. Isolated Projects và Tooling API
+### 20.1. Isolated Projects and Tooling API
 
-Gradle mới có Isolated Projects giúp giảm cross-project model coupling khi configuration; có yêu cầu compatibility riêng. Thay vì `subprojects { ... }` cấu hình chéo tùy tiện, ưu tiên convention plugins và project dependencies đúng.
+Modern Gradle offers Isolated Projects to reduce cross-project model coupling during configuration; it carries its own compatibility requirements. Instead of arbitrary `subprojects { ... }` cross-configuration, favor convention plugins and proper project dependencies.
 
-Từ các bản Gradle 9.4+, `org.gradle.tooling.parallel` cho phép điều chỉnh song song của **Tooling API/IDE model actions** riêng:
+Starting in Gradle 9.4+, `org.gradle.tooling.parallel` allows configuring **Tooling API/IDE model action** parallelism separately:
 
 ~~~properties
 org.gradle.parallel=true
 org.gradle.tooling.parallel=false
 ~~~
 
-Đây là phương án cho những build cần song song tasks nhưng muốn giới hạn IDE sync/tooling parallelism; **không bắt buộc** cho mọi dự án, và cần xác nhận Gradle Wrapper hỗ trợ property này.
+This helps builds that want parallel tasks while limiting IDE sync/tooling parallelism; it is **not mandatory** for every project, and you should verify your Gradle Wrapper supports this property.
 
-## 21. Quyết định khi nào cần Worker API thay vì thêm subproject
+## 21. Deciding Between Worker API and Adding Subprojects
 
-| Đặc điểm | Hướng phù hợp |
+| Characteristic | Appropriate approach |
 | --- | --- |
-| Nhiều subprojects độc lập đã có tasks rõ | `--parallel` và đúng task graph |
-| Một task tạo nhiều independent artifacts nặng | Worker API |
-| Một task chỉ copy files | Ưu tiên built-in `Copy`/`Sync` |
-| Một task compile Java | Dùng `JavaCompile` và incremental compile |
-| Nhiều tests trong một Test task | `maxParallelForks`, đúng test isolation |
-| Một work item rất nhẹ | Batch work hoặc chạy tuần tự để tránh overhead |
-| Một tool không thread-safe | Classloader/process isolation hoặc serialize usage |
-| Work action dùng file output chung | Phải sửa output ownership trước khi song song |
-| Một external API có rate limit | BuildService quota/CI-level throttle |
-| Một service chung giữa nhiều CI jobs | Distributed lock/concurrency group |
+| Many independent subprojects with clear tasks | `--parallel` and an accurate task graph |
+| One task producing many heavy independent artifacts | Worker API |
+| One task simply copying files | Prefer built-in `Copy`/`Sync` |
+| One task compiling Java | Use `JavaCompile` and incremental compile |
+| Many tests inside one `Test` task | `maxParallelForks` with proper test isolation |
+| Very lightweight work items | Batch work or run sequentially to avoid overhead |
+| A non-thread-safe tool | Classloader/process isolation or serialize usage |
+| Work actions sharing a single output file | Fix output ownership before parallelizing |
+| External API with a rate limit | `BuildService` quota / CI-level throttle |
+| Resource shared across multiple CI jobs | Distributed lock / concurrency group |
 
-**Nguyên tắc:** không viết custom parallel engine nếu Gradle built-in tasks hoặc tool đã có cơ chế incremental/cache chuẩn. Bảo trì custom WorkAction, isolation, parameters và lỗi concurrency có chi phí đáng kể.
+**Principle:** do not write a custom parallel engine when Gradle built-in tasks or tools already provide standard incremental/caching support. Maintaining custom `WorkAction`s, isolation, parameters, and concurrency bugs carries substantial cost.
 
-## 22. Lỗi điển hình và hướng xử lý
+## 22. Typical Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/sửa |
+| Symptom | Possible cause | Check / fix |
 | --- | --- | --- |
-| Bật `--parallel` mà logs tuần tự | Graph có dependencies hoặc chỉ 1 worker | Kiểm tra task graph và max-workers |
-| Build chậm khi workers tăng | CPU/memory/I/O contention | Đo metrics, giảm cap |
-| Gradle Daemon OOM | Heap/GC, nhiều processes | Kiểm tra daemon logs, RAM budget |
-| CI OOMKilled | Tổng RSS vượt cgroup | Giảm forks/workers, đo peak RSS |
-| Tests chỉ fail khi parallel | Ports, files, DB fixtures, global state | Unique resource/test isolation |
-| `maxParallelForks=4` chỉ thấy 1 process | Không đủ classes/worker cap/graph | Xem `--info` và Test task model |
-| Giới hạn Test.maxHeapSize nhưng vẫn OOM | Daemon/native/external process memory | Xem toàn bộ process tree |
-| BuildService không serialize | Thiếu `usesService`/`@ServiceReference` | Nối cùng registered service |
-| Hai CI jobs vẫn tranh DB | BuildService chỉ trong invocation | CI concurrency/distributed lock |
-| Worker API output bị ghi đè | Hai inputs map cùng output path | Unique output/relative paths |
-| Plugin crash với processIsolation | Classpath/serialization/heap | Kiểm tra Worker API contracts |
-| Task cùng project chạy cạnh nhau bất ngờ | Configuration Cache scheduling | Không dựa vào project-local sequencing |
-| `:cli:run` không thấy Greeter | Thiếu project dependency | `implementation(project(":messages"))` |
-| `--no-parallel` nhưng tests vẫn overlap | Test forks/framework parallelism | Kiểm tra cả ba tầng |
-| Test dùng chung port 8080 | Hardcode host resource | Dynamic port hoặc resource gate |
-| Output cũ khiến tests PASS sai | Up-to-date/inputs sai | Kiểm tra inputs/outputs và task ownership |
-| Network repo trả 429 | Quá nhiều requests/cache misses | Mirror, cache, quotas |
-| Build Scan không được phép | Metadata ra ngoài policy | Dùng profile nội bộ |
-| `--profile` báo task rất nhanh | UP-TO-DATE/FROM-CACHE | So work states |
-| CI chậm hơn local | CPU quota, I/O, memory, JDK khác | So runner characteristics |
+| `--parallel` enabled yet logs are sequential | Graph has dependencies or only 1 worker | Inspect task graph and `max-workers` |
+| Build slows down when workers increase | CPU/memory/I/O contention | Measure metrics, lower the cap |
+| Gradle Daemon OOM | Heap/GC, too many processes | Inspect daemon logs, RAM budget |
+| CI `OOMKilled` | Total RSS exceeded cgroup | Lower forks/workers, measure peak RSS |
+| Tests fail only under parallel | Shared ports, files, DB fixtures, global state | Unique resources / test isolation |
+| `maxParallelForks=4` shows only 1 process | Too few classes / worker cap / graph | Check `--info` and `Test` task model |
+| Capped `Test.maxHeapSize` yet still OOM | Daemon/native/external process memory | Inspect entire process tree |
+| `BuildService` does not serialize | Missing `usesService`/`@ServiceReference` | Wire the same registered service |
+| Two CI jobs still contend for DB | `BuildService` is single-invocation only | CI concurrency / distributed lock |
+| Worker API outputs overwritten | Two inputs map to the same output path | Unique outputs / relative paths |
+| Plugin crashes with `processIsolation` | Classpath/serialization/heap | Check Worker API contracts |
+| Same-project tasks run concurrently unexpectedly | Configuration Cache scheduling | Never rely on project-local sequencing |
+| `:cli:run` cannot find `Greeter` | Missing project dependency | `implementation(project(":messages"))` |
+| `--no-parallel` yet tests still overlap | Test forks / framework parallelism | Check all three layers |
+| Tests share port 8080 | Hardcoded host resource | Dynamic port or resource gate |
+| Stale output makes tests falsely PASS | Wrong up-to-date/inputs | Verify inputs/outputs and task ownership |
+| Network repo returns 429 | Too many requests / cache misses | Mirror, cache, quotas |
+| Build Scan prohibited | Metadata violates policy | Use local `--profile` |
+| `--profile` reports very fast tasks | `UP-TO-DATE`/`FROM-CACHE` | Inspect work states |
+| CI slower than local | CPU quota, I/O, memory, different JDK | Compare runner characteristics |
 
-### 22.1. Checklist debug theo thứ tự
+### 22.1. Ordered debugging checklist
 
-1. Xác nhận Gradle Wrapper/JDK/Configuration Cache modes.
-2. Xem task graph `--dry-run` và dependencies.
-3. Xác nhận `--parallel`/`--max-workers` thực tế.
-4. Với Test tasks, kiểm tra `maxParallelForks` và `maxHeapSize`.
-5. Nếu Worker API, kiểm tra number of work actions, isolation mode.
-6. Nếu có external shared service, kiểm tra `usesService` và concurrency ngoài Gradle.
-7. Xem CPU quota, cgroup memory, GC, I/O wait, network.
-8. So cùng workload/cache states trước và sau tuning.
-9. Kiểm chứng output content/tests/reports, không chỉ “BUILD SUCCESSFUL”.
+1. Confirm Gradle Wrapper/JDK/Configuration Cache modes.
+2. Inspect the task graph with `--dry-run` and dependencies.
+3. Verify effective `--parallel`/`--max-workers`.
+4. For `Test` tasks, check `maxParallelForks` and `maxHeapSize`.
+5. For Worker API tasks, check work-action count and isolation mode.
+6. For shared external services, check `usesService` and cross-invocation CI concurrency.
+7. Inspect CPU quota, cgroup memory, GC, I/O wait, and network.
+8. Compare identical workloads and cache states before and after tuning.
+9. Verify output contents, tests, and reports—not merely `BUILD SUCCESSFUL`.
 
-## 23. Anti-patterns cần tránh
+## 23. Anti-Patterns to Avoid
 
-**A — Đặt `--max-workers=64` trên mọi máy.** Không phù hợp với runner thiếu RAM/CPU quota.
+**A — Setting `--max-workers=64` everywhere.** Unsuited for runners lacking RAM or CPU quota.
 
-**B — Nhìn `--parallel` rồi cho rằng task dependencies không quan trọng.** Gradle vẫn tôn trọng data dependencies; thiếu dependency là lỗi build model.
+**B — Enabling `--parallel` and assuming task dependencies don't matter.** Gradle enforces data dependencies; missing dependencies are build-model bugs.
 
-**C — Tạo `Thread.sleep` trong production task để “đợi resource”.** Đây không phải synchronization tốt; dùng provider dependency hoặc resource coordination.
+**C — Putting `Thread.sleep` in a production task to “wait for a resource”.** Poor synchronization; use provider dependencies or resource coordination.
 
-**D — Cho hai tasks ghi chung build output.** Overlapping outputs làm cache/incremental/concurrency không đáng tin.
+**D — Having two tasks write to the same build output.** Overlapping outputs break caching, incremental builds, and concurrency.
 
-**E — Dùng `mustRunAfter` để thay output provenance.** Nó chỉ ordering, không schedule producer.
+**E — Using `mustRunAfter` in place of output provenance.** It only orders tasks; it does not schedule producers.
 
-**F — Tăng Test forks trong suite dùng shared database.** Cần transaction/fixture isolation hoặc shared service slot.
+**F — Raising Test forks on a suite sharing one database.** Isolate transactions/fixtures or serialize via a shared service slot first.
 
-**G — Tưởng `--max-workers` giới hạn toàn bộ native process threads.** External tools có concurrency policy riêng.
+**G — Assuming `--max-workers` caps all native process threads.** External tools maintain their own concurrency policies.
 
-**H — Đặt Gradle heap lớn rồi bỏ qua Test JVM memory.** Nhiều heap limits cộng lại có thể làm OOM.
+**H — Giving Gradle a huge heap while ignoring Test JVM memory.** Combined heap limits can cause OOMs.
 
-**I — Bật cả JUnit method parallelism lẫn Gradle forks mà không isolation.** Nested concurrency gây race.
+**I — Combining JUnit method parallelism with Gradle forks without isolation.** Nested concurrency triggers races.
 
-**J — Copy BuildService class/service registration vào mỗi module rồi gọi cùng tên.** Cần class identity và same registered service đúng contract.
+**J — Copying a BuildService class/registration into every module under the same name.** Contracts require shared class identity and the exact same registered service.
 
-**K — Bật processIsolation cho work items chỉ vài microseconds.** Isolation overhead có thể lớn hơn compute.
+**K — Turning on `processIsolation` for microsecond work items.** Isolation overhead outweighs compute.
 
-**L — So clean sequential với warm parallel build.** Kết luận benchmark sai vì lượng work khác.
+**L — Comparing a clean sequential build against a warm parallel build.** Benchmark conclusions are invalid because the amount of work differs.
 
-**M — Retry flaky tests thay vì sửa contention.** Che lỗi resource ownership.
+**M — Retrying flaky tests instead of fixing contention.** Masks broken resource ownership.
 
-**N — Gắn `--scan` vào CI public không kiểm tra metadata policy.** Có thể lộ thông tin build.
+**N — Adding `--scan` to public CI without reviewing metadata policy.** Can leak build details.
 
-**O — Coi Configuration Cache là chế độ “tasks luôn tuần tự trong project”.** Gradle mới có scheduling khác.
+**O — Assuming Configuration Cache means “tasks in a project always run sequentially”.** Newer Gradle versions schedule differently.
 
-**P — Không đọc test reports mà chỉ xem task name UP-TO-DATE.** Phải xác nhận tests thực sự có và được chạy đúng gate.
+**P — Skipping test report inspection because the task said `UP-TO-DATE`.** Always ensure tests actually exist and run at the proper gate.
 
-## 24. Bài tập thực hành có đáp án
+## 24. Practice Exercises with Answers
 
-**Câu 1.** `--parallel` cho phép gì?  
-**Đáp án:** chạy tasks đủ điều kiện đồng thời, đặc biệt giữa subprojects ở mode thông thường.
+**Q1.** What does `--parallel` enable?  
+**Answer:** running eligible tasks concurrently, particularly across subprojects in standard mode.
 
-**Câu 2.** `--max-workers=2` có bảo đảm đúng hai tasks chạy mọi lúc?  
-**Đáp án:** không, đó là giới hạn worker capacity.
+**Q2.** Does `--max-workers=2` guarantee two tasks are always running?  
+**Answer:** no, it is an upper bound on worker capacity.
 
-**Câu 3.** `--max-workers=1` nhưng `--parallel` bật, hai simulated tasks có overlap không?  
-**Đáp án:** không trong thí nghiệm, vì chỉ một worker slot.
+**Q3.** With `--max-workers=1` and `--parallel` enabled, do the two simulated tasks overlap?  
+**Answer:** not in the experiment, because there is only one worker slot.
 
-**Câu 4.** `:cli` cần classes từ `:messages`. Bật parallel có thể bỏ dependency không?  
-**Đáp án:** không; `implementation(project(":messages"))` vẫn cần.
+**Q4.** `:cli` needs classes from `:messages`. Can enabling `--parallel` drop the dependency?  
+**Answer:** no; `implementation(project(":messages"))` is still required.
 
-**Câu 5.** Demo Java `:cli:run --args="Ada"` in gì?  
-**Đáp án:** `Hello, Ada!`.
+**Q5.** What does the Java demo print for `:cli:run --args="Ada"`?  
+**Answer:** `Hello, Ada!`.
 
-**Câu 6.** Java Main không truyền args in gì?  
-**Đáp án:** `Hello, Gradle!`.
+**Q6.** What does Java `Main` print with no arguments?  
+**Answer:** `Hello, Gradle!`.
 
-**Câu 7.** Lệnh javac/java có kiểm thử task scheduling Gradle không?  
-**Đáp án:** không, chỉ Java code/classpath.
+**Q7.** Do `javac`/`java` commands test Gradle task scheduling?  
+**Answer:** no, only Java code and classpath.
 
-**Câu 8.** Hai tasks độc lập nhưng cùng ghi một file. Có nên bật parallel không?  
-**Đáp án:** phải sửa output ownership trước.
+**Q8.** Two independent tasks write to the same file. Should you enable parallel?  
+**Answer:** fix output ownership first.
 
-**Câu 9.** `mustRunAfter` có tự thêm task producer vào graph không?  
-**Đáp án:** không.
+**Q9.** Does `mustRunAfter` automatically add a producer task to the graph?  
+**Answer:** no.
 
-**Câu 10.** `maxParallelForks` đặt ở đâu?  
-**Đáp án:** Gradle `Test` task.
+**Q10.** Where is `maxParallelForks` configured?  
+**Answer:** on a Gradle `Test` task.
 
-**Câu 11.** `maxParallelForks=2` có nghĩa hai test methods trong một class luôn ở hai JVMs?  
-**Đáp án:** không; cần đủ test classes và framework có rules riêng.
+**Q11.** Does `maxParallelForks=2` mean two test methods in one class always run in two JVMs?  
+**Answer:** no; it requires multiple test classes and framework-specific rules.
 
-**Câu 12.** `maxParallelForks=4` có hợp lệ với `--max-workers=2`?  
-**Đáp án:** không; Gradle Test API quy định không vượt max-workers.
+**Q12.** Is `maxParallelForks=4` valid with `--max-workers=2`?  
+**Answer:** no; Gradle's Test API restricts it not to exceed `max-workers`.
 
-**Câu 13.** `Test.maxHeapSize="512m"` có giới hạn heap Gradle Daemon không?  
-**Đáp án:** không; mỗi test process có heap riêng.
+**Q13.** Does `Test.maxHeapSize="512m"` limit the Gradle Daemon's heap?  
+**Answer:** no; each test process has its own heap.
 
-**Câu 14.** `org.gradle.jvmargs=-Xmx1024m` tự giới hạn RAM Docker không?  
-**Đáp án:** không.
+**Q14.** Does `org.gradle.jvmargs=-Xmx1024m` automatically cap Docker container RAM?  
+**Answer:** no.
 
-**Câu 15.** Khi tests dùng chung port 8080, nên làm gì?  
-**Đáp án:** dynamic ports hoặc serialize đúng resource, không retry vô hạn.
+**Q15.** When tests share port 8080, what should you do?  
+**Answer:** use dynamic ports or serialize access to the resource rather than retrying endlessly.
 
-**Câu 16.** Worker API dùng để làm gì?  
-**Đáp án:** chia một custom task thành các work actions.
+**Q16.** What is the Worker API used for?  
+**Answer:** splitting a custom task into parallel work actions.
 
-**Câu 17.** `processIsolation` có free memory overhead không?  
-**Đáp án:** không; worker JVMs tốn startup/heap/native memory.
+**Q17.** Does `processIsolation` have zero memory overhead?  
+**Answer:** no; worker JVMs incur startup, heap, and native memory costs.
 
-**Câu 18.** Vì sao `noIsolation` cần thread safety?  
-**Đáp án:** work actions có thể dùng chung JVM/state, phải tránh race.
+**Q18.** Why does `noIsolation` require thread safety?  
+**Answer:** work actions share the same JVM/state and must avoid race conditions.
 
-**Câu 19.** Khi nào dùng `BuildService.maxParallelUsages=1`?  
-**Đáp án:** một resource hạn chế trong build chỉ cho một consumer task tại thời điểm.
+**Q19.** When is `BuildService.maxParallelUsages=1` used?  
+**Answer:** when a constrained resource inside a build allows only one consumer task at a time.
 
-**Câu 20.** Chỉ register BuildService mà không `usesService` có đủ không?  
-**Đáp án:** không nhất thiết; phải khai báo task usage phù hợp.
+**Q20.** Is registering a `BuildService` without `usesService` sufficient?  
+**Answer:** not necessarily; tasks must properly declare service usage.
 
-**Câu 21.** BuildService có bảo vệ resource khỏi hai CI jobs khác nhau không?  
-**Đáp án:** không; cần CI/global locking.
+**Q21.** Does a `BuildService` protect a resource across two separate CI jobs?  
+**Answer:** no; you need CI/global locking.
 
-**Câu 22.** Vì sao WorkerAction dùng `destination.file(source.name)` có thể sai?  
-**Đáp án:** trùng basename từ hai thư mục sẽ map cùng output.
+**Q22.** Why can `destination.file(source.name)` inside a `WorkAction` fail?  
+**Answer:** files with identical basenames from different directories map to the same output path.
 
-**Câu 23.** Một build chỉ có một task trên critical path, tăng workers 2→16 có chắc nhanh không?  
-**Đáp án:** không, thiếu công việc độc lập.
+**Q23.** If a build has only one long task on the critical path, does raising workers 2→16 speed it up?  
+**Answer:** no, there is not enough independent work.
 
-**Câu 24.** Khi worker cap tăng và build chậm hơn, nguyên nhân nào cần xem?  
-**Đáp án:** CPU/RAM/I-O contention, GC, tests, external quotas.
+**Q24.** When raising the worker cap makes the build slower, what causes should you investigate?  
+**Answer:** CPU/RAM/I/O contention, GC, tests, and external quotas.
 
-**Câu 25.** `--configuration-cache` có cùng nghĩa `--parallel` không?  
-**Đáp án:** không; Configuration Cache tối ưu configuration và trên Gradle mới có thể ảnh hưởng scheduling.
+**Q25.** Does `--configuration-cache` mean the same as `--parallel`?  
+**Answer:** no; Configuration Cache optimizes configuration and in modern Gradle can also affect scheduling.
 
-**Câu 26.** `--no-build-cache` có tắt song song tasks không?  
-**Đáp án:** không.
+**Q26.** Does `--no-build-cache` disable parallel task execution?  
+**Answer:** no.
 
-**Câu 27.** `--profile` dùng làm gì?  
-**Đáp án:** tạo báo cáo thời gian build/tasks/configuration, không tự tăng tốc.
+**Q27.** What is `--profile` for?  
+**Answer:** generating a build/task/configuration timing report; it does not speed up builds.
 
-**Câu 28.** Có nên so clean sequential với warm parallel build để quyết định không?  
-**Đáp án:** không, phải giữ workload/cache state so sánh được.
+**Q28.** Should you compare a clean sequential build with a warm parallel build to decide?  
+**Answer:** no; keep workloads and cache states comparable.
 
-**Câu 29.** `Thread.sleep(900L)` trong demo có chứng minh CPU speedup không?  
-**Đáp án:** không, chỉ minh họa overlapping schedule.
+**Q29.** Does `Thread.sleep(900L)` in the demo prove CPU speedup?  
+**Answer:** no, it merely illustrates overlapping schedules.
 
-**Câu 30.** `maxParallelForks=1` trong hai modules có chắc chỉ một test JVM toàn build không?  
-**Đáp án:** không; hai Test tasks độc lập vẫn có thể chạy đồng thời.
+**Q30.** With `maxParallelForks=1` in two modules, is there guaranteed to be only one test JVM in the build?  
+**Answer:** no; two independent `Test` tasks can still run simultaneously.
 
-**Câu 31.** Gradle mới có thể chạy tasks cùng project song song không?  
-**Đáp án:** có trong một số modes như Configuration Cache, nên không dựa vào sequential assumptions.
+**Q31.** Can modern Gradle run tasks in the same project in parallel?  
+**Answer:** yes, in modes like Configuration Cache, so never rely on sequential assumptions.
 
-**Câu 32.** `org.gradle.tooling.parallel=false` khác `org.gradle.parallel=false` ở đâu?  
-**Đáp án:** cái đầu kiểm soát Tooling API parallelism ở Gradle hỗ trợ, cái sau điều khiển task parallelism.
+**Q32.** How does `org.gradle.tooling.parallel=false` differ from `org.gradle.parallel=false`?  
+**Answer:** the former controls Tooling API parallelism in supporting Gradle versions; the latter controls task parallelism.
 
-## 25. Checklist điều chỉnh parallelism trước khi áp dụng trên CI
+## 25. Pre-CI Parallelism Tuning Checklist
 
-- [ ] Task graph có branches độc lập thật hay chỉ một critical path dài?
-- [ ] `--parallel` và `--max-workers` được chọn dựa trên CPU quota, RAM thực?
-- [ ] Không nhầm worker slots với số CPU cores hoặc JVM threads?
-- [ ] Project dependencies và task output providers được mô hình hóa đúng?
-- [ ] Không có overlapping outputs hoặc shared temp files?
-- [ ] `Test.maxParallelForks` không vượt worker limit?
-- [ ] Test JVM heap được tính riêng với Gradle Daemon heap?
-- [ ] `forkEvery` chỉ thay khi có lý do process isolation?
-- [ ] JUnit method-level parallelism được quản lý riêng?
-- [ ] Tests có isolated ports/data/filesystem?
-- [ ] Các tasks cùng dùng license/API/DB có shared BuildService policy?
-- [ ] Các tasks cần BuildService đều declare usage?
-- [ ] Có CI-level limit nếu nhiều invocations dùng một môi trường?
-- [ ] Worker API chỉ dùng khi work items độc lập, đủ nặng?
-- [ ] Isolation mode phù hợp cost/GC/classloading?
-- [ ] Worker actions không viết đè file cùng basename?
-- [ ] Gradle Daemon, tests, compiler workers và external tools có memory budget?
-- [ ] Runner CPU quota/cgroup memory được xác định?
-- [ ] Đã theo dõi GC, OOM, disk I/O, network/rate-limit?
-- [ ] Benchmark clean và incremental states riêng, so nhiều lần?
-- [ ] Có profile/timeline và critical path trước/sau?
-- [ ] Bảo mật dữ liệu Build Scan/CI logs đã được xem xét?
-- [ ] Không lạm dụng retries để che race conditions?
-- [ ] Configuration Cache/Tooling API settings khớp Gradle Wrapper version?
-- [ ] Build vẫn PASS từ clean checkout và tests/reports đúng kết quả?
+- [ ] Does the task graph actually have independent branches or just one long critical path?
+- [ ] Are `--parallel` and `--max-workers` chosen based on actual CPU quota and RAM?
+- [ ] Are worker slots kept distinct from physical CPU cores or JVM threads?
+- [ ] Are project dependencies and task output providers modeled accurately?
+- [ ] Are there zero overlapping outputs or shared temp files?
+- [ ] Does `Test.maxParallelForks` stay within the worker limit?
+- [ ] Is Test JVM heap budgeted separately from Gradle Daemon heap?
+- [ ] Is `forkEvery` changed only when process isolation requires it?
+- [ ] Is JUnit method-level parallelism managed separately?
+- [ ] Do tests have isolated ports, data, and filesystem paths?
+- [ ] Do tasks sharing a license/API/DB have a shared `BuildService` policy?
+- [ ] Do all tasks needing a `BuildService` declare usage?
+- [ ] Is there a CI-level limit when multiple invocations share one environment?
+- [ ] Is the Worker API used only when work items are independent and heavy enough?
+- [ ] Does the isolation mode match memory/GC/classloading costs?
+- [ ] Do work actions avoid overwriting files with matching basenames?
+- [ ] Are Gradle Daemon, tests, compiler workers, and external tools all within the memory budget?
+- [ ] Are runner CPU quota and cgroup memory known?
+- [ ] Have GC, OOMs, disk I/O, and network/rate limits been monitored?
+- [ ] Are clean and incremental benchmarks measured separately and repeated?
+- [ ] Do you have before/after profiles, timelines, and critical-path data?
+- [ ] Has Build Scan/CI log data privacy been reviewed?
+- [ ] Are retries avoided as a mask for race conditions?
+- [ ] Do Configuration Cache / Tooling API settings match the Gradle Wrapper version?
+- [ ] Does the build still PASS from a clean checkout with accurate tests/reports?
 
-## 26. Tài liệu chính thức
+## 26. Official Documentation
 
-- [Gradle — Improve Build Performance](https://docs.gradle.org/current/userguide/performance.html): parallel execution, critical path, tests, cache và profiling.
+- [Gradle — Improve Build Performance](https://docs.gradle.org/current/userguide/performance.html): parallel execution, critical path, tests, caching, and profiling.
 - [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): `org.gradle.parallel`, `org.gradle.workers.max`, `org.gradle.jvmargs`.
 - [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/gradle_command_line.html): `--parallel`, `--max-workers`, `--profile`, `--scan`, Configuration Cache flags.
-- [Gradle — Developing Parallel Tasks](https://docs.gradle.org/current/userguide/worker_api.html): `WorkerExecutor`, work actions và isolation modes.
-- [Gradle — Using Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html): `maxParallelUsages`, `usesService`, `@ServiceReference` và service lifecycle.
+- [Gradle — Developing Parallel Tasks](https://docs.gradle.org/current/userguide/worker_api.html): `WorkerExecutor`, work actions, and isolation modes.
+- [Gradle — Using Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html): `maxParallelUsages`, `usesService`, `@ServiceReference`, and service lifecycle.
 - [Gradle — Test task Javadoc](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/testing/Test.html): `maxParallelForks`, `maxHeapSize`, `forkEvery`.
-- [Gradle — Testing Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): test execution, forked workers và test filtering.
+- [Gradle — Testing Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): test execution, forked workers, and test filtering.
 - [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): project dependency graph.
-- [Gradle — Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html): `dependsOn`, `mustRunAfter` và ordering.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration state caching và parallel execution.
+- [Gradle — Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html): `dependsOn`, `mustRunAfter`, and ordering.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration state caching and parallel execution.
 - [Gradle — Configuration on Demand](https://docs.gradle.org/current/userguide/configuration_on_demand.html): decoupled projects, parallel execution.
-- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): inputs/outputs và UP-TO-DATE.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cacheable outputs và FROM-CACHE.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): dependency scope và compile avoidance.
+- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): inputs/outputs and `UP-TO-DATE`.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cacheable outputs and `FROM-CACHE`.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): dependency scope and compile avoidance.
 
-**Kết luận:** Song song chỉ hiệu quả khi **có các đơn vị công việc độc lập và không tranh tài nguyên quá mức**. `--parallel` cho phép Gradle chạy các tasks có thể overlap; `--max-workers` giữ concurrency phù hợp runner. `Test.maxParallelForks`, Worker API và framework-level parallelism là các lớp riêng cần điều chỉnh; `BuildService.maxParallelUsages` giúp giới hạn tài nguyên chung đúng phạm vi một invocation. Hãy bảo vệ task dependencies, output ownership và test isolation, đo bằng cùng workload/cache state và ưu tiên critical path. **Một build nhanh hơn nhưng dễ OOM hoặc chạy sai không phải một tối ưu thành công.**
+**Conclusion:** Parallelism only pays off when **units of work are independent and do not overly contend for resources**. `--parallel` lets Gradle run overlapping tasks; `--max-workers` keeps concurrency matched to the runner. `Test.maxParallelForks`, the Worker API, and framework-level parallelism are distinct layers requiring separate tuning; `BuildService.maxParallelUsages` throttles shared resources within a single invocation. Protect task dependencies, output ownership, and test isolation, measure using identical workloads and cache states, and prioritize the critical path. **A faster build that OOMs or produces wrong results is not a successful optimization.**

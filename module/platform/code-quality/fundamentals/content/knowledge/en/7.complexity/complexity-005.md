@@ -1,41 +1,41 @@
-# Mức lồng nhau, phụ thuộc ngầm và điều kiện chồng chéo
+# Nesting Depth, Implicit Dependencies, and Overlapping Conditions
 
-## 1. Vì sao ba yếu tố này khiến mã nguồn khó hiểu và khó thay đổi?
+## 1. Why Do These Three Factors Make Source Code Hard to Understand and Change?
 
-Một phương thức có thể chỉ dài vài chục dòng nhưng vẫn rất khó bảo trì. Người đọc phải ghi nhớ nhiều lớp `if`, suy luận xem những điều kiện nào có thể cùng đúng, đồng thời tìm hiểu một biến cấu hình hoặc trạng thái toàn cục được lấy từ đâu. Khi sửa một nhánh, họ không chắc nhánh khác có bị ảnh hưởng. Nếu có sự cố, người vận hành cũng khó trả lời vì sao hệ thống chọn một kết quả cụ thể.
+A method may be only a few dozen lines long and still be very hard to maintain. Readers must hold multiple layers of `if` statements in mind, deduce which conditions can be true together, and track down where a configuration variable or global state comes from. When editing one branch, they cannot be sure whether another branch is affected. When an incident occurs, operators also struggle to explain why the system chose a specific result.
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, mục tiêu là **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Bài thuộc chương **Độ phức tạp** này nghiên cứu ba nguồn làm tăng gánh nặng suy luận:
+In the `CODE_QUALITY_FUNDAMENTALS` module, the goal is to **understand the attributes that determine whether source code is reliable, understandable, and modifiable**. This lesson in the **Complexity** chapter examines three sources that increase reasoning burden:
 
-1. **Mức lồng nhau (nesting depth):** số tầng điều khiển phải theo dõi khi đọc một vị trí trong mã.
-2. **Phụ thuộc ngầm (implicit dependencies):** dữ liệu, cấu hình, tài nguyên hoặc điều kiện vận hành ảnh hưởng đến kết quả nhưng không hiện rõ trong hợp đồng hay đường gọi.
-3. **Điều kiện chồng chéo (overlapping conditions):** nhiều điều kiện cùng có thể đúng, giao nhau hoặc che khuất nhau; thứ tự kiểm tra làm thay đổi hành vi.
+1. **Nesting depth:** the number of control levels a reader must keep track of at a given point in the code.
+2. **Implicit dependencies:** data, configuration, resources, or runtime conditions that affect the outcome yet are not visible in the contract or call path.
+3. **Overlapping conditions:** multiple conditions that can hold simultaneously, intersect, or shadow one another, where evaluation order changes behavior.
 
-Ba yếu tố này thường đi cùng nhau. Một chuỗi điều kiện sâu dễ che giấu các giả định, còn một phụ thuộc ngầm làm cho từng điều kiện khó kiểm chứng hơn. Mục tiêu khi cải thiện mã là **giảm lượng thông tin phải giữ trong đầu để hiểu hành vi**, đồng thời bảo vệ đúng quy tắc nghiệp vụ.
+These three factors often appear together. A deep conditional chain easily hides assumptions, while an implicit dependency makes each condition harder to verify. The goal when improving code is to **reduce how much information must be held in mind to understand behavior**, while faithfully protecting business rules.
 
-Sau bài học, bạn có thể nhận diện các dấu hiệu đó, phân biệt độ phức tạp cần thiết với độ phức tạp do cách triển khai, và cải thiện code Java bằng guard clause, bảng quyết định, kiểu dữ liệu rõ nghĩa, ranh giới phụ thuộc và kiểm thử trường hợp biên.
+After this lesson, you will be able to recognize these symptoms, distinguish essential complexity from implementation complexity, and improve Java code using guard clauses, decision tables, clear data types, dependency boundaries, and edge-case tests.
 
-## 2. Độ phức tạp có nhiều chiều, không chỉ là số dòng
+## 2. Complexity Has Multiple Dimensions, Not Just Line Count
 
-**Độ phức tạp logic** liên quan đến số đường thực thi và sự kết hợp điều kiện. **Độ phức tạp nhận thức** liên quan đến công sức người đọc phải bỏ ra để hiểu luồng xử lý. **Độ phức tạp phụ thuộc** liên quan đến số quan hệ và ảnh hưởng giữa các thành phần. Chúng có liên quan nhưng không đồng nhất.
+**Logical complexity** relates to execution paths and condition combinations. **Cognitive complexity** relates to the effort a reader spends understanding the flow. **Dependency complexity** relates to relationships and ripple effects across components. They are related, not identical.
 
-| Góc nhìn | Dấu hiệu thường thấy | Tại sao đáng quan tâm? |
+| Perspective | Common signs | Why does it matter? |
 | --- | --- | --- |
-| Luồng điều khiển | Nhiều `if`, `else`, `switch`, vòng lặp, `catch` | Có nhiều đường đi cần xem xét và kiểm thử |
-| Mức lồng nhau | `if` nằm trong `if`, vòng lặp trong nhánh, xử lý lỗi trong vòng lặp | Người đọc phải nhớ điều kiện của các khối bao ngoài |
-| Biểu thức điều kiện | Kết hợp `&&`, `||`, `!` cùng nhiều nhánh ưu tiên | Khó biết tập dữ liệu nào đi vào nhánh nào |
-| Phụ thuộc | Hàm đọc biến toàn cục, đồng hồ, môi trường, database hoặc trạng thái ẩn | Khó tái hiện kết quả, test độc lập và dự báo ảnh hưởng |
-| Trạng thái | Nhiều cờ boolean có thể kết hợp thành những trạng thái khác nhau | Dễ xuất hiện tổ hợp vô nghĩa hoặc chưa được xử lý |
-| Tác dụng phụ | Một hàm vừa kiểm tra, vừa ghi, vừa gửi thông báo | Không rõ việc gì đã hoàn thành khi có lỗi giữa chừng |
+| Control flow | Many `if`, `else`, `switch`, loops, `catch` blocks | Many paths must be reasoned about and tested |
+| Nesting depth | `if` inside `if`, loops inside branches, error handling inside loops | Readers must remember conditions of enclosing blocks |
+| Conditional expressions | Combining `&&`, `||`, `!` across multiple precedence levels | Hard to tell which dataset enters which branch |
+| Dependencies | Functions reading global variables, clocks, environment, DB, or hidden state | Hard to reproduce outcomes, test in isolation, and predict impact |
+| State | Multiple boolean flags combining into different states | Easy for meaningless or unhandled combinations to emerge |
+| Side effects | A single function validates, writes, and sends notifications | Unclear what completed when an error occurs mid-way |
 
-**Cyclomatic complexity** thường liên quan đến số đường thực thi độc lập qua đồ thị điều khiển; **cognitive complexity** là một cách đánh giá khác, chú trọng mức khó theo dõi khi có ngắt luồng và lồng nhau. Các công cụ có quy tắc tính cụ thể, nên không nên coi hai chỉ số là cùng một đại lượng. Một hàm ít nhánh nhưng phụ thuộc vào một biến toàn cục thay đổi bất ngờ vẫn có thể khó hiểu, dù điểm cyclomatic thấp.
+**Cyclomatic complexity** typically relates to the number of linearly independent paths in a control-flow graph; **cognitive complexity** is a different assessment focusing on difficulty caused by control-flow breaks and nesting. Tools use specific calculation rules, so do not treat the two metrics as the same quantity. A low-branch function depending on an unexpectedly changing global variable can still be hard to understand despite a low cyclomatic score.
 
-Đừng nhầm **độ phức tạp thiết yếu** với **độ phức tạp do triển khai**. Một quy tắc tính thuế có nhiều ngoại lệ pháp lý có thể thực sự cần nhiều trường hợp; việc đổi tên hàm không làm số trường hợp biến mất. Nhưng việc viết quy tắc đó thành chuỗi lồng nhau sâu, thiếu bảng điều kiện và có nhiều cấu hình ẩn tạo thêm độ phức tạp không cần thiết.
+Do not confuse **essential complexity** with **implementation complexity**. A tax calculation rule with many legal exceptions may genuinely require many cases; renaming functions will not make those cases vanish. However, writing that rule as deeply nested blocks without a condition table and with hidden configurations adds unnecessary complexity.
 
-## 3. Mức lồng nhau: người đọc phải nhớ quá nhiều điều kiện
+## 3. Nesting Depth: Readers Must Remember Too Many Conditions
 
-### 3.1. Vì sao `if` lồng sâu khó theo dõi?
+### 3.1. Why Are Deeply Nested `if` Statements Hard to Follow?
 
-Xét một quy tắc xử lý đơn hàng giả định: chỉ cho phép chuẩn bị giao hàng nếu đơn **không bị hủy**, **không bị giữ để kiểm tra rủi ro**, **đã thanh toán** và **đã giữ được hàng trong kho**. Đồng thời, hệ thống cần trả về lý do cụ thể khi chưa thể xử lý.
+Consider a hypothetical order-processing rule: allow shipping preparation only if the order is **not cancelled**, **not held for fraud review**, **paid**, and **has inventory reserved**. At the same time, the system must return a specific reason when it cannot proceed yet.
 
 ```java
 Decision decide(Order order) {
@@ -58,22 +58,22 @@ Decision decide(Order order) {
             return Decision.CANCELED;
         }
     }
-    throw new IllegalArgumentException("order không được null");
+    throw new IllegalArgumentException("order must not be null");
 }
 ```
 
-Đoạn mã diễn đạt được quy tắc nhưng mỗi khi đọc phần ở sâu nhất, người đọc phải nhớ toàn bộ điều kiện bao ngoài. Nếu thêm một điều kiện mới như `addressVerified`, thay đổi có thể làm cấu trúc thụt lề và nhánh `else` phình thêm. Khi một nhánh bị di chuyển, thứ tự ưu tiên của các lý do từ chối cũng có nguy cơ thay đổi.
+This snippet expresses the rule, yet whenever reading the deepest part, the reader must remember every enclosing condition. Adding a new condition like `addressVerified` bloats indentation and `else` branches further. Moving one branch also risks changing the priority order of rejection reasons.
 
-**Lồng nhau không phải lỗi tự thân.** Một vòng lặp qua dòng hàng có kiểm tra giá trị biên bên trong thường hợp lý. Vấn đề xuất hiện khi độ sâu không mang thêm thông tin hữu ích tương xứng và khiến việc suy luận về từng đường đi trở nên tốn kém.
+**Nesting is not inherently wrong.** A loop over order lines with a boundary check inside is often reasonable. The problem arises when depth adds no proportional clarity and makes reasoning about each path costly.
 
-### 3.2. Dùng guard clause để giải quyết các trường hợp kết thúc sớm
+### 3.2. Using Guard Clauses for Early-Exit Cases
 
-**Guard clause** là kiểm tra một điều kiện ở đầu hàm hoặc gần nơi cần bảo vệ, sau đó thoát khỏi đường xử lý hiện tại nếu điều kiện không thỏa. Với quy tắc trên:
+A **guard clause** checks a condition at the start of a function or right before the guarded block, exiting the current execution path if the condition is not satisfied. Applying this to the rule above:
 
 ```java
 Decision decide(Order order) {
     if (order == null) {
-        throw new IllegalArgumentException("order không được null");
+        throw new IllegalArgumentException("order must not be null");
     }
     if (order.cancelled()) {
         return Decision.CANCELED;
@@ -91,22 +91,22 @@ Decision decide(Order order) {
 }
 ```
 
-Mỗi kiểm tra có một ý nghĩa riêng. Khi đến `return READY`, người đọc có thể kết luận các trường hợp chặn trước đó đều đã bị loại. Độ sâu của thân hàm không tăng theo số điều kiện.
+Each check carries a single clear meaning. Upon reaching `return READY`, the reader can conclude all prior blocking cases have been excluded. Body depth no longer grows with the number of conditions.
 
-Điều kiện quan trọng để refactor an toàn là **giữ nguyên thứ tự ưu tiên và hành vi**. Trong ví dụ, nếu đơn vừa bị hủy vừa bị giữ để kiểm tra rủi ro, kết quả vẫn là `CANCELED` vì đó là điều kiện được xem trước. Thứ tự này là một quyết định nghiệp vụ của ví dụ, không phải quy luật áp dụng cho mọi hệ thống.
+A crucial requirement for safe refactoring is **preserving priority order and behavior**. In this example, if an order is both cancelled and on fraud hold, the result remains `CANCELED` because that condition is evaluated first. This ordering is a business decision of the example, not a universal law for all systems.
 
-### 3.3. Khi guard clause chưa chắc phù hợp
+### 3.3. When Guard Clauses May Not Fit
 
-- Một chuỗi bước cần hoàn tác hoặc đóng tài nguyên có thể bị bỏ qua nếu `return` đặt sai chỗ. Hãy sử dụng `try-with-resources`, `finally` hoặc ranh giới giao dịch phù hợp thay vì tự phụ thuộc vào một đoạn cleanup nằm cuối hàm.
-- Nếu có nhiều điểm thoát nhưng mỗi điểm lại tạo các tác dụng phụ khác nhau, đường đi có thể trở nên khó kiểm soát hơn. Khi đó nên tách **xác định quyết định** khỏi **thi hành quyết định**.
-- Một thuật toán thực sự có cấu trúc cây, ví dụ duyệt cây cú pháp, có thể tự nhiên cần lồng nhau hoặc đệ quy; không phải lúc nào làm phẳng mọi nhánh cũng dễ đọc hơn.
-- Việc chia một hàm thành nhiều hàm có tên chung chung như `handlePart1()` và `handlePart2()` chỉ chuyển gánh nặng suy luận sang việc nhảy giữa các tệp.
+- Steps requiring rollback or resource closing could be skipped if a `return` is misplaced. Use `try-with-resources`, `finally`, or proper transaction boundaries rather than relying on cleanup code at the end of a method.
+- If multiple exit points produce different side effects, flow can become harder to control. In that case, separate **making the decision** from **executing the decision**.
+- An algorithm with a naturally tree-like structure, such as syntax-tree traversal, may naturally need nesting or recursion; flattening every branch is not always more readable.
+- Splitting a function into generically named helpers like `handlePart1()` and `handlePart2()` only turns reasoning load into file jumping.
 
-Mục tiêu của guard clause là làm **đường đi chính và điều kiện loại trừ rõ ràng**, không phải đạt một con số thụt lề bằng mọi giá.
+The goal of guard clauses is to make the **main path and exclusion conditions clear**, not to chase an indentation target at all costs.
 
-## 4. Điều kiện chồng chéo: khi nhiều nhánh cùng đúng
+## 4. Overlapping Conditions: When Multiple Branches Hold at Once
 
-### 4.1. `if`, `else if` và `if` độc lập thể hiện các hợp đồng khác nhau
+### 4.1. `if`, `else if`, and Independent `if`s Express Different Contracts
 
 ```java
 if (score >= 80) {
@@ -118,65 +118,65 @@ if (score >= 80) {
 }
 ```
 
-Ở đây, `score >= 80` **cũng thỏa** `score >= 60`. Nhờ `else if`, chỉ nhánh đầu tiên đúng được thực hiện. Thứ tự từ ngưỡng cao xuống thấp là một phần của hợp đồng. Đảo thứ tự sẽ khiến nhánh `HIGH` không bao giờ được chọn khi điểm từ 80 trở lên.
+Here, `score >= 80` **also satisfies** `score >= 60`. Because of `else if`, only the first matching branch runs. Ordering from highest threshold to lowest is part of the contract. Reversing the order would prevent `HIGH` from ever being chosen for scores of 80 or above.
 
-Nếu viết thành những `if` độc lập, nhiều nhánh có thể chạy và ghi đè kết quả:
+If written as independent `if` statements, multiple branches can execute and overwrite the result:
 
 ```java
 if (score >= 80) {
     category = "HIGH";
 }
 if (score >= 60) {
-    category = "MEDIUM"; // Ghi đè HIGH khi score >= 80.
+    category = "MEDIUM"; // Overwrites HIGH when score >= 80.
 }
 ```
 
-Không phải mọi điều kiện chồng chéo đều sai: các `if` độc lập là đúng khi thực sự muốn thực hiện **nhiều hành động đồng thời**. Cần xác định đây là *phân loại loại trừ nhau*, *các tác vụ độc lập*, hay *các quy tắc ưu tiên* trước khi chọn cấu trúc.
+Not all overlapping conditions are wrong: independent `if`s are right when you truly want **multiple concurrent actions**. Determine whether this is *mutually exclusive classification*, *independent tasks*, or *precedence rules* before choosing the construct.
 
-### 4.2. Điều kiện bị che khuất và nhánh không thể tới
+### 4.2. Shadowed Conditions and Unreachable Branches
 
 ```java
 if (amount > 100) {
     return FeeBand.HIGH;
 } else if (amount > 200) {
-    return FeeBand.VERY_HIGH; // Không thể tới.
+    return FeeBand.VERY_HIGH; // Unreachable.
 }
 ```
 
-Mọi giá trị lớn hơn 200 đều lớn hơn 100, nên nhánh thứ hai không thể chạy. Việc có nhiều nhánh `else if` không bảo đảm đã xử lý đúng các khoảng giá trị. Nếu muốn phân loại theo ngưỡng 100 và 200, cần kiểm tra ngưỡng cao hơn trước và định nghĩa rõ các trường hợp đúng bằng ngưỡng.
+Every value above 200 is already above 100, so the second branch can never run. Having multiple `else if` branches does not guarantee intervals are handled correctly. To classify by thresholds 100 and 200, check the higher threshold first and clearly define boundary equality.
 
-### 4.3. Nhiều cờ boolean tạo ra tổ hợp trạng thái
+### 4.3. Multiple Boolean Flags Create State Combinations
 
-Giả sử một đơn có bốn thuộc tính boolean: `cancelled`, `fraudHold`, `paid`, `stockReserved`. Về mặt tổ hợp, bốn cờ độc lập có tối đa \(2^4 = 16\) bộ giá trị, nhưng không phải bộ nào cũng có nghĩa hoặc cần xử lý theo một cách riêng.
+Suppose an order has four boolean attributes: `cancelled`, `fraudHold`, `paid`, and `stockReserved`. Combinatorially, four independent flags yield up to \(2^4 = 16\) combinations, though not every combination is meaningful or requires distinct handling.
 
-Ví dụ, đơn đã hủy và có dấu hiệu rủi ro có thể đồng thời tồn tại. Nếu một nhánh trả `CANCELED`, nhánh khác trả `MANUAL_REVIEW`, cần quy định rõ kết quả nào được ưu tiên. Nếu một số trạng thái là **bất hợp lệ**, chẳng hạn dữ liệu nghiệp vụ không cho phép đơn đã hủy chuyển sang trạng thái mới, thì cần bảo vệ bất biến chứ không chỉ tùy ý đặt thứ tự `if` để che khuất dữ liệu sai.
+For example, an order might simultaneously be cancelled and flagged for fraud risk. If one branch returns `CANCELED` and another returns `MANUAL_REVIEW`, precedence must be explicitly defined. If certain states are **invalid**—for example, business data forbids a cancelled order from transitioning further—protect that invariant rather than using arbitrary `if` ordering to mask bad data.
 
-### 4.4. Bảng quyết định làm rõ thứ tự ưu tiên
+### 4.4. Decision Tables Clarify Priority Order
 
-Với quy tắc chuẩn bị giao hàng ở phần 3, có thể lập bảng quyết định. Ký hiệu `—` nghĩa là giá trị đó không ảnh hưởng đến kết quả của dòng tương ứng, **do những điều kiện ưu tiên trước đã quyết định**.
+For the fulfillment rule in Section 3, we can construct a decision table. The symbol `—` means that value does not affect the row's outcome **because higher-priority conditions have already decided it**.
 
-| Ưu tiên | Đã hủy | Giữ kiểm tra rủi ro | Đã thanh toán | Đã giữ kho | Kết quả |
+| Priority | Cancelled | Fraud hold | Paid | Stock reserved | Result |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Có | — | — | — | `CANCELED` |
-| 2 | Không | Có | — | — | `MANUAL_REVIEW` |
-| 3 | Không | Không | Không | — | `WAITING_PAYMENT` |
-| 4 | Không | Không | Có | Không | `WAITING_STOCK` |
-| 5 | Không | Không | Có | Có | `READY` |
+| 1 | Yes | — | — | — | `CANCELED` |
+| 2 | No | Yes | — | — | `MANUAL_REVIEW` |
+| 3 | No | No | No | — | `WAITING_PAYMENT` |
+| 4 | No | No | Yes | No | `WAITING_STOCK` |
+| 5 | No | No | Yes | Yes | `READY` |
 
-Bảng làm lộ rõ tính **chồng chéo có chủ đích** của điều kiện: các dòng có thứ tự, mỗi dòng được kiểm tra sau khi loại trừ các dòng trước. Nó còn giúp viết test cho cặp điều kiện cùng đúng, ví dụ `cancelled=true` và `fraudHold=true`. Với nghiệp vụ nhiều chiều hơn, bảng quyết định hoặc bảng chân trị có thể phát hiện khoảng trống và trường hợp mâu thuẫn trước khi viết mã.
+The table exposes the **intentional overlap** of conditions: rows are ordered, and each row is evaluated only after excluding preceding rows. It also guides writing tests where pairs of conditions hold simultaneously, such as `cancelled=true` and `fraudHold=true`. For higher-dimensional rules, a decision table or truth table helps catch gaps and contradictions before writing code.
 
-### 4.5. Biểu thức boolean dài thường cần đặt tên hoặc tách quy tắc
+### 4.5. Long Boolean Expressions Usually Need Naming or Rule Separation
 
 ```java
-// Khó giải thích khi review:
+// Hard to explain during review:
 if ((paid && reserved || managerOverride) && !fraudHold && !cancelled) {
     // ...
 }
 ```
 
-Theo độ ưu tiên toán tử Java, `&&` được đánh giá trước `||`, nên điều kiện trên tương đương với `((paid && reserved) || managerOverride) && !fraudHold && !cancelled`. Ngữ nghĩa của `managerOverride` cho phép bỏ qua yêu cầu thanh toán và giữ kho hay chỉ bỏ qua một kiểm tra cụ thể? Nếu không có quy tắc nghiệp vụ, **không thể khẳng định** cách nhóm này đúng.
+Under Java operator precedence, `&&` binds tighter than `||`, so the condition above equals `((paid && reserved) || managerOverride) && !fraudHold && !cancelled`. Does `managerOverride` allow bypassing both payment and stock reservation, or only one specific check? Without confirming the business rule, **you cannot assert** this grouping is right.
 
-Có thể đặt tên các mệnh đề đã được xác nhận:
+You can name confirmed clauses:
 
 ```java
 boolean normalRequirementsMet = paid && reserved;
@@ -184,13 +184,13 @@ boolean isBlocked = fraudHold || cancelled;
 boolean canProceed = (normalRequirementsMet || managerOverride) && !isBlocked;
 ```
 
-Đặt tên giúp thảo luận nhưng chưa giải quyết tự động việc `managerOverride` có quyền nào. Khi chính sách nhiều trường hợp và thường xuyên thay đổi, enum trạng thái, kiểu kết quả miền nghiệp vụ hoặc một đối tượng policy có test rõ ràng có thể phù hợp hơn một biểu thức boolean quá dài.
+Naming aids discussion, though it does not by itself settle what `managerOverride` is allowed to bypass. When policies have many cases and change frequently, a status enum, domain result type, or well-tested policy object can fit better than an overly long boolean expression.
 
-Ngoài ra, Java sử dụng **short-circuit evaluation** cho `&&` và `||`: vế sau có thể không được thực hiện. Đừng dựa vào tác dụng phụ trong một điều kiện nếu việc bỏ qua vế sau sẽ làm thay đổi dữ liệu hoặc log quan trọng.
+Additionally, Java uses **short-circuit evaluation** for `&&` and `||`: the right-hand side may not execute. Do not rely on side effects inside a condition if skipping the right-hand side alters data or critical logging.
 
-## 5. Ví dụ Java đầy đủ: làm phẳng luồng mà giữ nguyên thứ tự quyết định
+## 5. Complete Java Example: Flattening Flow While Preserving Decision Order
 
-Một triển khai Java 17+ có thể diễn đạt quy tắc đã xác nhận bằng kiểu dữ liệu cụ thể. Đặt đoạn sau trong tệp `OrderFulfillmentPolicy.java` khi dùng trong dự án thật:
+A Java 17+ implementation can express the confirmed rules with concrete data types. Place the following in `OrderFulfillmentPolicy.java` in a real project:
 
 ```java
 import java.util.Objects;
@@ -213,8 +213,8 @@ public final class OrderFulfillmentPolicy {
     }
 
     /**
-     * Thứ tự ưu tiên: hủy > kiểm tra rủi ro > thanh toán > tồn kho.
-     * Hàm chỉ đưa ra quyết định, không ghi database hay phát sự kiện.
+     * Priority order: cancelled > fraud review > payment > stock.
+     * Function only makes a decision; it does not write to DB or emit events.
      */
     public static Decision decide(Order order) {
         Objects.requireNonNull(order, "order");
@@ -236,17 +236,17 @@ public final class OrderFulfillmentPolicy {
 }
 ```
 
-Lớp này mang ba lợi ích cụ thể:
+This class brings three concrete benefits:
 
-- **Mức lồng nhau thấp:** mọi điều kiện đều nằm ở cùng tầng, đường đi hoàn tất ở cuối dễ nhận ra.
-- **Hành vi chồng chéo có chủ đích:** thứ tự ưu tiên hiện ở cả code lẫn bảng quyết định; điều kiện `cancelled` kết thúc trước `fraudHold`.
-- **Ít phụ thuộc ngầm:** `decide` chỉ cần đối tượng `Order` được cung cấp, không đọc đồng hồ, database, biến toàn cục hoặc cấu hình khi tính kết quả.
+- **Low nesting depth:** all conditions sit at the same level, and the completion path at the bottom is easy to spot.
+- **Intentional overlap behavior:** priority order appears in both code and decision table; `cancelled` exits before `fraudHold`.
+- **Few implicit dependencies:** `decide` needs only the supplied `Order` object, reading no clock, database, global variable, or configuration to compute its result.
 
-Đây là policy giả định dùng cho mục đích học tập. Ứng dụng thật còn phải xác minh dữ liệu `Order` phản ánh trạng thái mới nhất, bảo vệ những bất biến nghiệp vụ và kiểm soát giao dịch khi thực hiện hành động theo quyết định. **Một hàm thuần trả `READY` không tự bảo đảm có thể giao hàng an toàn trong môi trường đồng thời.**
+This is a hypothetical policy for learning purposes. A real application must also verify `Order` reflects the latest state, protect business invariants, and manage transactions when acting on the decision. **A pure function returning `READY` does not by itself guarantee safe shipping under concurrency.**
 
-### 5.1. Kiểm thử điều kiện ưu tiên và ranh giới
+### 5.1. Testing Priority Order and Boundary Conditions
 
-Các kiểm thử JUnit 5 sau là ví dụ về cách bảo vệ hợp đồng thay vì chỉ kiểm tra đường đi thành công:
+The following JUnit 5 tests illustrate how to protect the contract rather than testing only the happy path:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -295,30 +295,30 @@ class OrderFulfillmentPolicyTest {
 }
 ```
 
-Đáng chú ý, hai test đầu có **hai điều kiện cùng đúng về mặt ưu tiên**. Nếu người sửa vô tình đảo vị trí guard clause, test sẽ phát hiện thay đổi. Những test còn lại bảo vệ thứ tự hai điều kiện thiếu thanh toán và thiếu tồn kho. Trong hệ thống thực, cần thêm test `null`, test bất biến dữ liệu và integration test về cập nhật trạng thái nếu policy tham gia vào một transaction.
+Notably, the first two tests have **two overlapping conditions simultaneously true** to verify priority. If someone accidentally swaps guard clause order, the tests detect the change. The remaining tests protect the ordering of missing payment versus missing stock. In a real system, add `null` tests, data-invariant tests, and integration tests for state updates if the policy participates in a transaction.
 
-## 6. Phụ thuộc ngầm: đầu vào của hàm không phản ánh mọi điều ảnh hưởng tới kết quả
+## 6. Implicit Dependencies: Function Inputs Do Not Reflect Everything Affecting the Outcome
 
-Một hàm nhìn như chỉ nhận `expiresAt` nhưng bên trong gọi `Instant.now()` sẽ có kết quả khác nhau theo thời gian thực. Một lớp dùng singleton mutable có thể trả kết quả phụ thuộc vào thứ tự chạy test. Một phương thức gọi database hoặc đọc environment variable mà chữ ký không gợi ý sẽ khó được dùng, kiểm thử và vận hành an toàn.
+A function that appears to take only `expiresAt` while calling `Instant.now()` inside will produce different results over real time. A class using a mutable singleton may return outcomes depending on test execution order. A method calling a database or reading an environment variable unannounced in its signature is hard to use, test, and operate safely.
 
-### 6.1. Những phụ thuộc thường bị che khuất
+### 6.1. Commonly Hidden Dependencies
 
-| Phụ thuộc | Dấu hiệu | Rủi ro | Cách làm rõ |
+| Dependency | Symptoms | Risks | How to make explicit |
 | --- | --- | --- | --- |
-| Đồng hồ hệ thống | `System.currentTimeMillis()`, `Instant.now()` trong logic | Test phụ thuộc thời điểm; khó mô phỏng đúng hạn | Truyền `Clock` hoặc `Instant` ở ranh giới |
-| Múi giờ, locale mặc định | `ZoneId.systemDefault()`, xử lý chuỗi/số không nêu locale | Kết quả khác môi trường chạy | Chọn múi giờ hoặc locale theo hợp đồng nghiệp vụ |
-| Biến môi trường / cấu hình ẩn | Gọi `System.getenv()` sâu trong hàm | Khó biết cấu hình nào ảnh hưởng hành vi | Nạp và validate cấu hình ở ranh giới, truyền đối tượng cấu hình |
-| Trạng thái toàn cục | `static` mutable, singleton chứa dữ liệu thay đổi | Test ảnh hưởng lẫn nhau, race condition | Giảm trạng thái chia sẻ, quản lý vòng đời rõ |
-| Database / network | Logic nghiệp vụ tự gọi repository hoặc client ở nhiều nơi | Test chậm, kết quả phụ thuộc hạ tầng | Tách ranh giới I/O, nêu dependency qua constructor |
-| Transaction ngầm | Hàm mặc định caller đã mở transaction | Thao tác cập nhật có thể không nguyên tử | Làm rõ hợp đồng giao dịch tại lớp chịu trách nhiệm |
-| Thứ tự gọi trước đó | Hàm chỉ chạy đúng sau `initialize()` hoặc `load()` | Dễ lỗi khi gọi sai thứ tự | Biểu diễn trạng thái hợp lệ bằng đối tượng/kiểu hoặc API có hợp đồng |
-| Ngữ cảnh luồng | `ThreadLocal`, security context, request scope | Hàm chạy khác trên thread khác | Nêu rõ ranh giới ngữ cảnh và truyền dữ liệu cần thiết |
+| System clock | `System.currentTimeMillis()`, `Instant.now()` inside logic | Time-dependent tests; hard to simulate exact deadline | Pass `Clock` or `Instant` at the boundary |
+| Default timezone, locale | `ZoneId.systemDefault()`, string/number formatting without locale | Results differ across runtime environments | Choose timezone or locale per business contract |
+| Env vars / hidden config | `System.getenv()` called deep in a function | Unclear which config affects behavior | Load and validate config at boundary, pass config object |
+| Global state | Mutable `static` fields, stateful singletons | Tests interfere with each other, race conditions | Reduce shared state, manage lifecycle explicitly |
+| Database / network | Business logic directly calls repositories or clients everywhere | Slow tests, results tied to infrastructure | Separate I/O boundaries, declare dependencies via constructor |
+| Implicit transaction | Function assumes caller already opened a transaction | Updates may cease to be atomic | Clarify transaction contract at the responsible layer |
+| Prior call order | Function only works after `initialize()` or `load()` | Easy to break when called out of order | Represent valid state via types or contracted APIs |
+| Thread context | `ThreadLocal`, security context, request scope | Function behaves differently across threads | Make context boundary explicit and pass needed data |
 
-Không phải tất cả dependency phải được chuyển thành tham số của từng hàm. Một ứng dụng vẫn cần logging, transaction, DI framework và cấu hình dùng chung. Điều quan trọng là **người đọc biết chúng đi vào từ đâu, ảnh hưởng gì và được quản lý ở ranh giới nào**.
+Not every dependency must become a parameter on every function. An application still needs logging, transactions, DI frameworks, and shared configuration. What matters is that **readers know where they enter, what they affect, and at which boundary they are managed**.
 
-### 6.2. Tránh gọi đồng hồ trực tiếp trong quy tắc có thể kiểm thử
+### 6.2. Avoid Calling the Clock Directly Inside Testable Rules
 
-Ví dụ ban đầu:
+Original example:
 
 ```java
 boolean isExpired(Instant expiresAt) {
@@ -326,9 +326,9 @@ boolean isExpired(Instant expiresAt) {
 }
 ```
 
-Kết quả có thể thay đổi giữa hai lần chạy với cùng `expiresAt`. Tại đúng thời điểm hết hạn, test dễ bất ổn vì không kiểm soát được `now`.
+Results can change between two runs with the same `expiresAt`. Right at the expiration boundary, tests become flaky because `now` is uncontrolled.
 
-Đưa dependency vào constructor và thể hiện quy tắc bằng một lớp Java 17+:
+Inject the dependency via constructor and express the rule in a Java 17+ class:
 
 ```java
 import java.time.Clock;
@@ -349,7 +349,7 @@ public final class ExpirationPolicy {
 }
 ```
 
-Khi chạy thật, caller có thể tạo `new ExpirationPolicy(Clock.systemUTC())`. Trong kiểm thử:
+In production, callers can construct `new ExpirationPolicy(Clock.systemUTC())`. In tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -380,17 +380,17 @@ class ExpirationPolicyTest {
 }
 ```
 
-Ở đây, độ phức tạp không biến mất hoàn toàn: lớp vẫn có dependency `Clock`. Nhưng dependency trở nên **hiển thị, điều khiển được và kiểm thử lặp lại được**. Lựa chọn truyền `Clock` vào constructor hay truyền `Instant now` làm tham số tùy vào mức độ dùng lại policy và kiến trúc hiện tại; cả hai đều có thể phù hợp.
+Here, complexity does not disappear completely: the class still has a `Clock` dependency. Yet the dependency becomes **visible, controllable, and deterministically testable**. Whether to pass `Clock` to the constructor or pass `Instant now` as a parameter depends on policy reuse and architecture; both can work well.
 
-### 6.3. Phụ thuộc ẩn còn ảnh hưởng đến vận hành
+### 6.3. Hidden Dependencies Also Affect Operations
 
-Nếu một hàm phụ thuộc múi giờ mặc định trên máy chủ, cùng request có thể cho kết quả khác sau khi triển khai sang vùng mới. Nếu logic đọc feature flag trong một singleton mutable nhưng không có dấu vết phiên bản cấu hình, người vận hành khó giải thích vì sao hai nút trả kết quả khác nhau. Với dependency ngoài, cần xác định timeout, phân loại lỗi, số lần retry, khả năng quan sát và tính lặp an toàn khi thao tác có tác dụng phụ.
+If a function depends on the server's default timezone, identical requests may return different results after deploying to a new region. If logic reads a feature flag from a mutable singleton with no config version trace, operators struggle to explain why two nodes return different results. For external dependencies, define timeouts, error classification, retry counts, observability, and idempotency when operations have side effects.
 
-Ẩn những điều này khỏi public API có thể là chủ đích thiết kế hợp lý. Nhưng ranh giới của module phải mô tả rõ **nơi nạp cấu hình, nơi thực hiện I/O, nơi quản lý transaction và cách ghi lại quyết định** để hệ thống có thể chẩn đoán được khi chạy thật.
+Hiding these details from a public API can be an intentional design choice. However, the module boundary must clearly document **where configuration loads, where I/O runs, where transactions are managed, and how decisions are logged** so the system stays diagnosable in production.
 
-## 7. Ba nguồn phức tạp có thể khuếch đại lẫn nhau
+## 7. Three Sources of Complexity Can Amplify Each Other
 
-Xét một hàm giả định kiểm tra có được hoàn tiền không:
+Consider a hypothetical function checking refund eligibility:
 
 ```java
 boolean canRefund(Order order) {
@@ -408,114 +408,114 @@ boolean canRefund(Order order) {
 }
 ```
 
-Đoạn mã cố ý minh họa nhiều vấn đề cùng lúc:
+This snippet intentionally illustrates several problems at once:
 
-- **Lồng nhau:** bốn tầng kiểm tra khiến khó thấy điều kiện nào bắt buộc để trả `true`.
-- **Phụ thuộc ngầm:** `ConfigManager.current()` và `Instant.now()` làm kết quả thay đổi theo trạng thái bên ngoài; test không kiểm soát được nếu không có cơ chế thay thế.
-- **Điều kiện chồng chéo:** do `&&` ưu tiên trước `||`, `managerOverride` có thể bỏ qua cả kiểm tra `paid` và `!refunded`. Nếu mục đích là chỉ bỏ qua điều kiện `paid`, biểu thức đã sai.
-- **Hành vi bị gộp:** `false` có thể do đơn không tồn tại, tính năng bị tắt, đơn đã hoàn tiền hoặc quá hạn; caller không thể biết lý do.
+- **Nesting:** four check levels obscure which conditions are mandatory to return `true`.
+- **Implicit dependencies:** `ConfigManager.current()` and `Instant.now()` cause outcomes to vary with external state; tests cannot control them without substitution hooks.
+- **Overlapping conditions:** because `&&` binds tighter than `||`, `managerOverride` bypasses both `paid` and `!refunded`. If the intent was only to bypass `paid`, the expression is already wrong.
+- **Collapsed behavior:** `false` could mean missing order, disabled feature, already refunded, or past deadline; callers cannot distinguish why.
 
-Không thể sửa an toàn chỉ bằng một lần chuyển thành guard clause. Trước tiên phải hỏi **`managerOverride` được phép bỏ qua điều kiện nào**, trạng thái `refunded` có được bỏ qua hay không, và giờ hết hạn là mốc UTC nào. Sau khi xác nhận hợp đồng, mới có cơ sở chọn biểu thức, tên mệnh đề, kiểu kết quả và cách truyền dependency phù hợp.
+You cannot fix this safely with a single mechanical pass to guard clauses. First ask **which conditions `managerOverride` is allowed to bypass**, whether `refunded` may ever be bypassed, and what UTC cutoff defines the deadline. Only after confirming the contract can you choose the right expression, clause names, result type, and dependency injection approach.
 
-Sơ đồ dưới đây cho thấy vì sao những yếu tố đó làm khó một thay đổi:
+The diagram below shows why these factors make changes harder:
 
 ```mermaid
 flowchart TD
-    A[Quy tắc nghiệp vụ có nhiều trường hợp] --> B[Điều kiện có thể giao nhau]
-    C[Đồng hồ và cấu hình khó kiểm soát] --> D[Đường thực thi phụ thuộc môi trường]
-    B --> E[Nhánh lồng nhau và khó quan sát]
+    A[Business rules have many cases] --> B[Conditions can overlap]
+    C[Clock and config are hard to control] --> D[Execution paths depend on environment]
+    B --> E[Deeply nested branches and poor observability]
     D --> E
-    E --> F[Khó xác định phạm vi ảnh hưởng khi sửa]
-    F --> G[Kiểm thử thiếu trường hợp và hồi quy khó phát hiện]
+    E --> F[Hard to determine impact scope when editing]
+    F --> G[Tests miss cases and regressions go unnoticed]
 ```
 
-Khi cải thiện, cần giải quyết từng nguồn phức tạp: **viết lại quy tắc theo ngôn ngữ miền nghiệp vụ**, **làm hiện dependency**, rồi **giảm lồng nhau** mà vẫn kiểm chứng hành vi. Thứ tự thực tế có thể khác tùy phần nào đang gây rủi ro lớn nhất.
+When improving, address each source of complexity: **rewrite rules in domain terms**, **make dependencies explicit**, and then **reduce nesting** while verifying behavior. Practical order may vary depending on which aspect carries the greatest risk.
 
-## 8. Quy trình refactor an toàn cho mã có nhiều nhánh và phụ thuộc
+## 8. Safe Refactoring Workflow for Code with Many Branches and Dependencies
 
-### Bước 1 — Ghi rõ hợp đồng hiện tại
+### Step 1 — State the Current Contract Clearly
 
-Liệt kê đầu vào, kết quả, các ngoại lệ, tác dụng phụ và mọi điều kiện phụ thuộc môi trường. Đặc biệt, hãy xác định trường hợp **nhiều điều kiện cùng đúng**. Nếu hành vi hiện tại chưa rõ hoặc có thể sai, cần phân biệt hai mục tiêu: *giữ hành vi khi tái cấu trúc* và *sửa quy tắc nghiệp vụ*. Trộn hai mục tiêu làm review khó phân biệt hồi quy với thay đổi có chủ đích.
+List inputs, outputs, exceptions, side effects, and all environment-dependent conditions. In particular, identify cases where **multiple conditions hold at once**. If current behavior is unclear or potentially buggy, separate two goals: *preserving behavior during restructuring* versus *fixing a business rule*. Mixing both makes reviews struggle to distinguish regressions from intentional changes.
 
-### Bước 2 — Vẽ bảng quyết định hoặc liệt kê các trạng thái
+### Step 2 — Draw a Decision Table or Enumerate States
 
-Với bốn cờ boolean, không nhất thiết phải viết đủ 16 test nếu nhiều tổ hợp có cùng hành vi do ưu tiên; nhưng phải giải thích được **vì sao** các trường hợp được gộp. Hãy ghi lại các tình huống cận biên và trường hợp điều kiện giao nhau. Nếu một bộ giá trị không được phép tồn tại, tạo validation hoặc bất biến thay vì âm thầm xử lý như dữ liệu bình thường.
+With four boolean flags, you do not necessarily need 16 separate tests if multiple combinations share behavior due to priority; however, you must explain **why** cases are grouped. Document edge cases and intersecting conditions. If a combination of values must not exist, add validation or invariants instead of silently processing bad data as normal.
 
-### Bước 3 — Khóa hành vi cần giữ bằng kiểm thử
+### Step 3 — Lock Down Preserved Behavior with Tests
 
-Đặt unit test cho các quy tắc thuần, regression test cho ca lỗi thực tế, integration test cho những tác động qua database hoặc mạng. Với dependency thời gian, dùng đồng hồ cố định; với cấu hình, dùng giá trị tường minh; với xử lý đồng thời, cần test cạnh tranh hoặc test ở ranh giới lưu trữ. **Một test chỉ xác nhận `return true` không thể chứng minh giao dịch ngoài đã hoàn tất.**
+Write unit tests for pure rules, regression tests for historical bugs, and integration tests for database or network effects. For time dependencies, use a fixed clock; for configuration, pass explicit values; for concurrency, add contention tests or storage-boundary tests. **A test merely asserting `return true` cannot prove an external transaction completed.**
 
-### Bước 4 — Làm rõ dependency và dữ liệu đầu vào
+### Step 4 — Make Dependencies and Inputs Explicit
 
-Chuyển việc đọc `System.getenv`, `Instant.now`, global state hoặc client mạng ra vị trí dễ kiểm soát. Dùng constructor injection, phương thức nhận dữ liệu tường minh hoặc đối tượng context có phạm vi cụ thể. Tránh tạo một `Context` khổng lồ chứa mọi dịch vụ nếu điều đó chỉ giấu dependency dưới một tên chung.
+Move `System.getenv`, `Instant.now`, global state reads, or network clients to controllable locations. Use constructor injection, methods accepting explicit data, or narrowly scoped context objects. Avoid creating a giant `Context` holding every service if that merely hides dependencies under a generic name.
 
-### Bước 5 — Giảm lồng nhau theo ý nghĩa
+### Step 5 — Reduce Nesting Meaningfully
 
-Áp dụng guard clause cho điều kiện loại trừ, đặt tên các mệnh đề dài, tách bước tính toán thuần khỏi bước thực hiện tác dụng phụ. Không nhất thiết tách mọi `if` thành một method; chỉ trích xuất khi tên mới truyền đạt một quy tắc hoặc trách nhiệm rõ ràng.
+Apply guard clauses for exclusion conditions, name long clauses, and separate pure calculation from side-effect execution. Do not extract every `if` into a method; extract only when the new name conveys a distinct rule or responsibility.
 
-### Bước 6 — Kiểm tra tương thích, triển khai và quan sát
+### Step 6 — Check Compatibility, Rollout, and Observability
 
-Đổi tên public API, thay đổi thứ tự lỗi hoặc kiểu kết quả có thể phá caller cũ dù mã mới dễ đọc hơn. Kiểm tra hợp đồng, chuẩn bị đường chuyển đổi, giám sát metrics phù hợp và thiết kế khả năng rollback nếu hệ thống đang chạy production. Sau thay đổi, theo dõi các kết quả nghiệp vụ quan trọng để phát hiện điều kiện đã bị xử lý sai.
+Renaming public APIs, changing error ordering, or altering return types can break existing callers even when new code reads better. Verify contracts, prepare migration paths, monitor relevant metrics, and plan rollback if running in production. After changes, track key business outcomes to spot misordered conditions.
 
 ```mermaid
 flowchart TD
-    A[Quan sát code và liệt kê dependency] --> B[Ghi bảng quyết định và bất biến]
-    B --> C[Viết test cho đường chính và điều kiện giao nhau]
-    C --> D[Làm rõ nguồn thời gian cấu hình và trạng thái]
-    D --> E[Giảm lồng nhau hoặc tách quy tắc có nghĩa]
-    E --> F[Chạy kiểm thử và kiểm tra hợp đồng]
-    F --> G{Đúng hành vi đã cam kết?}
-    G -->|Có| H[Review thay đổi và quan sát sau phát hành]
-    G -->|Không| I[Sửa sai lệch và xác minh lại]
+    A[Inspect code and list dependencies] --> B[Write decision table and invariants]
+    B --> C[Write tests for main paths and overlapping conditions]
+    C --> D[Make clock, config, and state sources explicit]
+    D --> E[Reduce nesting or extract meaningful rules]
+    E --> F[Run tests and verify contract]
+    F --> G{Matches committed behavior?}
+    G -->|Yes| H[Review changes and monitor after release]
+    G -->|No| I[Fix discrepancies and re-verify]
     I --> F
 ```
 
-## 9. Đo lường độ phức tạp: chỉ số hữu ích nhưng không tự đưa ra quyết định
+## 9. Measuring Complexity: Useful Signals That Do Not Decide Alone
 
-Những chỉ số như độ sâu lồng nhau, cyclomatic complexity, cognitive complexity, số tham số, độ dài hàm và mức độ phụ thuộc có thể giúp **định vị nơi cần đọc kỹ**. Tuy nhiên, chúng là tín hiệu hỗ trợ review chứ không phải chứng minh một hàm đúng hay sai.
+Metrics such as nesting depth, cyclomatic complexity, cognitive complexity, parameter count, function length, and dependency count help **locate where to read closely**. However, they are review aids, not proof that a function is right or wrong.
 
-| Chỉ số hoặc quan sát | Có thể giúp phát hiện | Điều nó không tự chứng minh |
+| Metric or observation | Helps detect | What it does not prove |
 | --- | --- | --- |
-| Số tầng lồng nhau | Đường đi buộc người đọc giữ nhiều điều kiện trong đầu | Mọi cấu trúc sâu đều sai hoặc phải làm phẳng |
-| Cyclomatic complexity | Số đường thực thi độc lập liên quan đến luồng điều khiển | Tất cả tổ hợp điều kiện đã được kiểm thử đủ |
-| Cognitive complexity | Đo gánh nặng nhận thức theo quy tắc của một công cụ cụ thể | Mọi người đều cảm nhận khó đọc như nhau |
-| Số dependency | Mức độ liên hệ giữa các lớp và dịch vụ | Dependency nào cũng không cần thiết hoặc phải tiêm qua constructor |
-| Số cờ boolean | Khả năng có nhiều tổ hợp trạng thái | Mọi tổ hợp đều hợp lệ hoặc đều cần một test riêng |
-| Số lần sửa cùng khu vực | Khu vực thay đổi thường xuyên, dễ gây hồi quy | Nguyên nhân chắc chắn là số dòng hoặc số nhánh |
+| Nesting depth | Paths forcing readers to hold many conditions in mind | That every deep structure is wrong or must be flattened |
+| Cyclomatic complexity | Linearly independent paths related to control flow | That all condition combinations are adequately tested |
+| Cognitive complexity | Measures cognitive load under a specific tool's rules | That all readers perceive reading difficulty identically |
+| Dependency count | Degree of coupling across classes and services | That every dependency is unnecessary or needs constructor injection |
+| Boolean flag count | Potential for many state combinations | That every combination is valid or needs its own test |
+| Edit frequency in same area | Hotspots prone to regressions | That the root cause is line count or branch count |
 
-Một hàm quyết định theo bảng gồm nhiều trường hợp nghiệp vụ rõ ràng có thể có điểm cyclomatic cao nhưng vẫn dễ review hơn một hàm ngắn đọc nhiều cấu hình ngầm. Ngược lại, điểm thấp không cứu được một điều kiện gộp sai khiến ứng dụng bỏ qua kiểm tra an toàn.
+A table-driven decision function with many clear business cases can have high cyclomatic complexity yet still be easy to review compared to a short function reading hidden configs. Conversely, a low score cannot save a wrongly grouped condition that causes the app to skip a safety check.
 
-Nếu công cụ báo chỉ số vượt ngưỡng, hãy đọc cả **điều kiện giao nhau, phụ thuộc và kiểm thử** trước khi chọn refactor. Tránh tối ưu điểm số bằng cách chia một hàm thành nhiều hàm chỉ có tên `partA`, `partB` mà không giảm gánh nặng hiểu nghiệp vụ.
+When a tool warns a metric exceeds a threshold, inspect **overlapping conditions, dependencies, and tests** before choosing a refactoring. Avoid optimizing scores by slicing one function into pieces named `partA` and `partB` without lowering domain comprehension effort.
 
-## 10. Những đánh đổi và sai lầm thường gặp
+## 10. Common Trade-offs and Mistakes
 
-| Cách cải thiện | Lợi ích | Rủi ro khi áp dụng máy móc |
+| Improvement technique | Benefit | Risk if applied mechanically |
 | --- | --- | --- |
-| Dùng guard clause | Giảm lồng nhau, đường đi chính rõ | Thay đổi thứ tự ưu tiên; bỏ qua bước cleanup |
-| Trích xuất method | Đặt tên cho quy tắc, tái sử dụng và test | Người đọc phải nhảy giữa quá nhiều hàm nhỏ |
-| Gộp điều kiện bằng `&&` và `||` | Code ngắn gọn | Che khuất ưu tiên, ngữ nghĩa và short-circuit |
-| Dùng bảng quyết định | Thấy được các trường hợp giao nhau và thiếu | Bảng có thể lỗi thời nếu không gắn với test và hợp đồng |
-| Dùng enum/trạng thái có kiểu | Giảm tổ hợp boolean mơ hồ | Có thể quá nặng cho một cờ thực sự chỉ có hai giá trị |
-| Constructor injection | Dependency dễ quan sát, test và thay thế | Constructor phình to có thể báo hiệu lớp nhận quá nhiều trách nhiệm |
-| Tách logic thuần khỏi I/O | Test nhanh và dự báo hành vi tốt hơn | Vẫn cần integration test cho giao dịch và tác dụng phụ thật |
-| Áp dụng rule engine | Có thể quản lý nhiều quy tắc biến động | Thêm ngôn ngữ và tầng vận hành; đôi khi khó debug hơn code thường |
+| Guard clauses | Lower nesting, clear main path | Altered priority order; skipped cleanup steps |
+| Extract method | Names rules, enables reuse and testing | Readers must jump across too many tiny functions |
+| Combine conditions with `&&` and `||` | Concise code | Obscures precedence, semantics, and short-circuiting |
+| Decision tables | Exposes overlapping and missing cases | Tables go stale if not tied to tests and contracts |
+| Typed enums/states | Reduces ambiguous boolean combinations | Can be overkill for a genuinely binary flag |
+| Constructor injection | Makes dependencies visible, testable, replaceable | Bloated constructors may signal too many responsibilities |
+| Separate pure logic from I/O | Fast tests and better predictability | Still need integration tests for transactions and real side effects |
+| Rule engines | Can manage volatile rules | Adds another language and operational layer; often harder to debug than code |
 
-Một số dấu hiệu cần đặc biệt tránh:
+Warning signs to avoid in particular:
 
-- **"Refactor" đồng thời đổi nghiệp vụ:** chuyển `&&` thành `||` vì nhìn ngắn hơn nhưng chưa xác nhận điều kiện ưu tiên.
-- **Ngụy trang phụ thuộc:** thay `ConfigManager.current()` bằng `context.getConfig()` trong khi `context` vẫn là singleton chứa mọi trạng thái, không làm nguồn dữ liệu rõ hơn.
-- **Ẩn tác dụng phụ trong tên kiểm tra:** một phương thức `isAllowed()` lại ghi log giao dịch, thay đổi database hoặc gọi API có tác dụng phụ.
-- **Cắt nhánh bằng giá trị mặc định:** bắt mọi `Exception` rồi trả `false`, khiến lỗi hạ tầng bị hiểu là kết quả từ chối nghiệp vụ.
-- **Thay một boolean rối bằng nhiều boolean khác:** số cờ tăng lên nhưng không có mô hình trạng thái hoặc bất biến để kiểm soát tổ hợp.
-- **Định nghĩa thiếu điều kiện biên:** dùng `>` thay `>=` mà không thảo luận tại đúng thời điểm hết hạn hay đúng ngưỡng thì hành vi nào được cam kết.
+- **“Refactoring” while changing business logic:** turning `&&` into `||` because it looks shorter without confirming precedence rules.
+- **Disguising dependencies:** replacing `ConfigManager.current()` with `context.getConfig()` when `context` is still a mutable singleton holding everything, failing to clarify data sources.
+- **Hiding side effects behind check names:** an `isAllowed()` method that logs transactions, mutates the database, or calls side-effecting APIs.
+- **Pruning branches with defaults:** catching every `Exception` and returning `false`, misreporting infrastructure failures as business rejections.
+- **Replacing one messy boolean with several:** flag count rises without a state model or invariant controlling combinations.
+- **Missing boundary definitions:** using `>` instead of `>=` without agreeing on exact deadline or threshold behavior.
 
-Thay đổi tốt cần làm giảm **độ khó giải thích** của mã. Người review nên có thể nói thành lời: "Nếu đơn đã hủy thì dừng; nếu không, ưu tiên kiểm tra rủi ro; tiếp đó yêu cầu thanh toán và tồn kho; khi mọi điều kiện thỏa thì sẵn sàng". Nếu sau refactor vẫn không diễn đạt được quy tắc, vấn đề có thể nằm ở yêu cầu nghiệp vụ chưa rõ hoặc mô hình trạng thái chưa phù hợp.
+Good changes should reduce **how hard the code is to explain**. A reviewer should be able to say aloud: “If the order is cancelled, stop; otherwise check fraud risk first; then require payment and stock; when all conditions hold, it is ready.” If the rule still cannot be stated after refactoring, the problem may lie in unclear business requirements or an unsuitable state model.
 
-## 11. Bài tập tình huống và câu hỏi tự đánh giá
+## 11. Scenario Exercises and Self-Assessment Questions
 
-### Bài tập 1 — Nhận diện thứ tự che khuất
+### Exercise 1 — Identify Precedence Shadowing
 
-Cho đoạn mã:
+Given the code:
 
 ```java
 if (age >= 18) {
@@ -526,37 +526,37 @@ if (age >= 18) {
 return "MINOR";
 ```
 
-Hãy chỉ ra nhánh nào không thể chạy, viết lại theo ngưỡng phù hợp và kiểm thử tại các tuổi `17`, `18`, `64`, `65`. Giải thích vì sao việc chỉ đổi `else if` thành `if` có thể tạo hai kết quả chồng nhau nếu phương thức ghi dữ liệu thay vì `return` ngay.
+Identify which branch is unreachable, rewrite with proper thresholds, and test at ages `17`, `18`, `64`, and `65`. Explain why merely changing `else if` to `if` can produce two overlapping outcomes if the method writes data instead of returning immediately.
 
-### Bài tập 2 — Mô hình điều kiện giao nhau
+### Exercise 2 — Modeling Overlapping Conditions
 
-Một đơn được miễn phí giao hàng nếu là thành viên ưu tiên **hoặc** đạt ngưỡng giá trị. Tuy nhiên, dịch vụ giao nhanh luôn tính phụ phí và một số khu vực không hỗ trợ giao nhanh. Hãy định nghĩa rõ xem “miễn phí giao hàng” có miễn phụ phí giao nhanh không, rồi lập bảng quyết định cho các trường hợp giao nhau. Sau đó mới chọn cấu trúc `if` hoặc policy thích hợp.
+An order qualifies for free standard shipping if the customer is a priority member **or** meets the value threshold. However, express delivery always adds a surcharge and some regions do not support express delivery. Clearly define whether “free shipping” waives the express surcharge, then build a decision table for overlapping cases before choosing `if` structures or a policy class.
 
-### Bài tập 3 — Tìm phụ thuộc ngầm
+### Exercise 3 — Finding Implicit Dependencies
 
-Một unit test kiểm tra thời hạn thỉnh thoảng thất bại ở máy CI nhưng luôn chạy được trên máy tác giả. Hàm dùng `LocalDateTime.now()` và `ZoneId.systemDefault()`. Hãy liệt kê các yếu tố môi trường ảnh hưởng, chọn kiểu thời gian/múi giờ theo hợp đồng và đề xuất cách kiểm thử bằng đồng hồ cố định.
+A unit test checking deadlines occasionally fails on CI yet always passes on the author's machine. The function uses `LocalDateTime.now()` and `ZoneId.systemDefault()`. List the environmental factors involved, pick time/timezone types matching the contract, and propose how to test with a fixed clock.
 
-### Bài tập 4 — Refactor mã đang vận hành
+### Exercise 4 — Refactoring Live Production Code
 
-Một hàm xử lý hoàn tiền có ba tầng `if`, đọc `System.getenv("REFUND_ENABLED")`, truy vấn database và gửi yêu cầu đến cổng thanh toán. Nó chỉ trả `boolean` cho caller. Hãy mô tả cách tách quy tắc nghiệp vụ khỏi I/O, các kết quả cần biểu diễn (kể cả trạng thái chưa xác định sau timeout), cơ chế quan sát và ca integration test để không tạo hoàn tiền trùng.
+A refund handler has three nested `if` levels, reads `System.getenv("REFUND_ENABLED")`, queries a database, and sends a request to a payment gateway, returning only a `boolean` to its caller. Describe how to separate business rules from I/O, what outcomes should be represented (including unknown state after timeout), observability hooks, and integration tests to prevent duplicate refunds.
 
-### Bài tập 5 — Chỉ số và ngữ nghĩa
+### Exercise 5 — Metrics vs. Semantics
 
-Hai hàm cùng có điểm cyclomatic complexity bằng nhau. Hàm A là bảng phân loại ngắn, dữ liệu hoàn toàn tường minh; hàm B đọc nhiều trạng thái toàn cục và một điều kiện có nhiều phủ định. Hãy giải thích vì sao không thể kết luận hai hàm dễ hiểu ngang nhau chỉ từ chỉ số và bạn sẽ đọc thêm bằng chứng nào.
+Two functions have equal cyclomatic complexity. Function A is a short classification table with completely explicit inputs; Function B reads multiple global states and includes a condition with multiple negations. Explain why you cannot conclude both functions are equally readable from the metric alone, and state what additional evidence you would inspect.
 
-### Câu hỏi review nhanh
+### Quick Review Questions
 
-1. Khi tới nhánh sâu nhất, người đọc phải nhớ bao nhiêu điều kiện bao ngoài?
-2. Có nhánh nào không thể tới hoặc chỉ đúng do thứ tự `else if` không?
-3. Khi hai điều kiện cùng đúng, kết quả ưu tiên đã được định nghĩa và kiểm thử chưa?
-4. Có cờ boolean nào thực chất cần trạng thái thứ ba hoặc mô hình chuyển trạng thái không?
-5. Hàm còn phụ thuộc đồng hồ, múi giờ, cấu hình, giao dịch, thread context hay đối tượng mutable nào chưa được thể hiện?
-6. Guard clause hoặc method được tách ra có làm rõ một khái niệm nghiệp vụ thực sự không?
-7. Refactor có giữ hành vi đã cam kết hay vô tình thay thứ tự ưu tiên, ngoại lệ hoặc tác dụng phụ?
-8. Unit test và integration test đã bao phủ điều kiện biên, phụ thuộc thật và những đường đi có hậu quả lớn chưa?
+1. At the deepest branch, how many enclosing conditions must the reader remember?
+2. Are any branches unreachable or valid only due to `else if` ordering?
+3. When two conditions hold together, is the priority outcome defined and tested?
+4. Do any boolean flags actually need a third state or a state-transition model?
+5. Does the function still depend on an unexpressed clock, timezone, config, transaction, thread context, or mutable object?
+6. Do guard clauses or extracted methods clarify a real business concept?
+7. Does the refactoring preserve committed behavior, or accidentally change priority order, exceptions, or side effects?
+8. Do unit and integration tests cover boundaries, real dependencies, and high-consequence paths?
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Độ phức tạp của mã nguồn không chỉ nằm ở số câu lệnh. **Lồng nhau sâu** tăng số điều kiện phải ghi nhớ; **phụ thuộc ngầm** khiến hành vi khó dự đoán và khó tái hiện; **điều kiện chồng chéo** khiến thứ tự nhánh quyết định kết quả và tạo khoảng trống kiểm thử.
+Source code complexity is not just statement count. **Deep nesting** increases conditions held in memory; **implicit dependencies** make behavior unpredictable and hard to reproduce; **overlapping conditions** let branch ordering dictate outcomes and leave testing gaps.
 
-Để cải thiện, hãy bắt đầu bằng **hợp đồng nghiệp vụ và bảng quyết định**, làm rõ nguồn dữ liệu và dependency, rồi giảm lồng nhau bằng guard clause hoặc các phương thức có ý nghĩa. Dùng test để bảo vệ cả đường đi chính lẫn trường hợp giao nhau. Mã nguồn dễ hiểu và dễ thay đổi là mã mà người tiếp theo có thể giải thích **vì sao nhánh đó chạy, phụ thuộc vào điều gì, và hậu quả sẽ ra sao khi điều kiện thay đổi**, thay vì phải đoán từ cấu trúc lồng nhau và trạng thái ẩn.
+To improve, start with **business contracts and decision tables**, make data sources and dependencies explicit, and then reduce nesting via guard clauses or meaningful methods. Use tests to protect both main paths and overlapping cases. Understandable and modifiable code lets the next developer explain **why a branch runs, what it depends on, and what happens when a condition changes**, rather than guessing through nested blocks and hidden state.

@@ -1,38 +1,38 @@
-# Xung đột phiên bản thư viện và lỗi liên kết nhị phân
+# Library Version Conflicts and Binary Linkage Errors
 
-Một ứng dụng Java có thể biên dịch thành công, tạo WAR hợp lệ và được Apache Tomcat phát hiện, nhưng vẫn thất bại khi khởi tạo listener, servlet hoặc khi xử lý request đầu tiên. Stack trace có thể chứa NoSuchMethodError, NoClassDefFoundError, AbstractMethodError, IncompatibleClassChangeError hoặc thông báo loader constraint violation. Những lỗi này thường xuất hiện khi các class được biên dịch với một tập API nhưng JVM thực tế nạp một tập bytecode khác, hoặc cùng một kiểu dữ liệu được định nghĩa bởi những classloader không tương thích.
+A Java application may compile cleanly, produce a valid WAR, and be detected by Apache Tomcat, yet still fail when initializing a listener, a servlet, or when handling the first request. The stack trace may contain NoSuchMethodError, NoClassDefFoundError, AbstractMethodError, IncompatibleClassChangeError, or a loader constraint violation message. These errors typically arise when classes were compiled against one set of APIs while the JVM actually loads a different set of bytecode at runtime, or when the same data type is defined by incompatible classloaders.
 
-Trong Tomcat, xác định lỗi phức tạp hơn một chương trình Java chạy độc lập vì mỗi web application có classloader riêng, trong khi container có các thư viện dùng chung. Hai ứng dụng có thể sử dụng hai phiên bản thư viện độc lập; ngược lại, một thư viện đặt nhầm vào phạm vi dùng chung có thể ảnh hưởng nhiều Context. Vì thế, chẩn đoán cần trả lời ba câu hỏi: **class nào đang được nạp**, **classloader nào định nghĩa class đó** và **file JAR hay thư mục nào chứa bytecode thực tế**.
+In Tomcat, diagnosing errors is more complex than in a standalone Java program because each web application has its own classloader while the container holds shared libraries. Two applications can use independent library versions; conversely, a library placed mistakenly in the shared scope can affect multiple Contexts. Therefore, diagnosis must answer three questions: **which class is being loaded**, **which classloader defined that class**, and **which JAR file or directory contains the actual bytecode**.
 
-Bài này thuộc chương Classloader của module RUNTIME_SERVLET_CONTAINER_TOMCAT. Trong hành trình học kiến trúc và vận hành servlet container Java, từ connector, vòng đời servlet, classloader, WAR đến JNDI, session, TLS, logging và xử lý sự cố production, việc kiểm soát dependency runtime là điều kiện để deploy ổn định và rollback an toàn.
+This lesson belongs to the Classloader chapter of the RUNTIME_SERVLET_CONTAINER_TOMCAT module. In the journey of learning Java servlet container architecture and operations—covering connectors, servlet lifecycle, classloaders, WARs, JNDI, sessions, TLS, logging, and production incident troubleshooting—controlling runtime dependencies is essential for stable deployments and safe rollbacks.
 
-## 1. Hiểu ba khái niệm dễ bị nhầm
+## 1. Understanding three easily confused concepts
 
-### 1.1. Xung đột phiên bản thư viện
+### 1.1. Library version conflicts
 
-Xung đột phiên bản xảy ra khi các thành phần cần những phiên bản hoặc hợp đồng API không tương thích của cùng thư viện. Ví dụ ứng dụng được biên dịch với library A phiên bản 2 nhưng tại runtime JVM nạp A phiên bản 1. API mới mà ứng dụng gọi không có trong bytecode phiên bản cũ.
+Version conflicts happen when components require incompatible versions or API contracts of the same library. For example, an application is compiled against library A version 2, yet at runtime the JVM loads A version 1. The new API the application calls does not exist in the old version's bytecode.
 
-Một dạng khác là hai dependency gián tiếp cùng kéo vào các phiên bản khác nhau của thư viện. Build tool sẽ áp dụng quy tắc giải quyết dependency của nó, nhưng phiên bản được chọn có thể không tương thích với một trong các thư viện tiêu thụ.
+Another form occurs when two transitive dependencies pull in different versions of a library. The build tool applies its dependency resolution rules, yet the chosen version may be incompatible with one of the consuming libraries.
 
 ### 1.2. Binary compatibility
 
-Java biên dịch lời gọi phương thức và truy cập field thành các tham chiếu có tên, kiểu, descriptor và các yêu cầu về class/interface. Khi JVM liên kết (link) bytecode đang chạy với class được nạp ở runtime, các tham chiếu này phải còn hợp lệ.
+Java compiles method calls and field accesses into references carrying names, types, descriptors, and class/interface requirements. When the JVM links running bytecode against classes loaded at runtime, those references must remain valid.
 
-Một thay đổi có thể cho phép biên dịch lại mã nguồn theo API mới nhưng **không tương thích nhị phân** với ứng dụng đã biên dịch trước đó. Ví dụ, xóa phương thức mà bytecode cũ vẫn gọi có thể gây NoSuchMethodError. Đổi một phương thức từ instance sang static hoặc ngược lại có thể dẫn tới IncompatibleClassChangeError.
+A change may allow recompiling source code against a new API yet be **binary-incompatible** with previously compiled applications. For instance, deleting a method that old bytecode still calls triggers NoSuchMethodError. Changing a method from instance to static or vice versa can lead to IncompatibleClassChangeError.
 
-Không đồng nhất source compatibility, binary compatibility và behavioral compatibility. Một API không gây LinkageError vẫn có thể thay đổi hành vi, tạo lỗi nghiệp vụ hoặc exception khác.
+Do not equate source compatibility, binary compatibility, and behavioral compatibility. An API that causes no LinkageError can still change behavior, introduce business bugs, or throw different exceptions.
 
 ### 1.3. Class identity
 
-Trong JVM, tên đầy đủ của class chưa đủ xác định kiểu. Định danh runtime của một class gắn với **binary name và defining classloader**. Hai class cùng tên, cùng bytecode, nhưng được định nghĩa bởi hai classloader khác nhau có thể là hai kiểu khác nhau.
+In the JVM, a class's fully qualified name alone does not define its type. The runtime identity of a class is tied to **(binary name and defining classloader)**. Two classes with the same name and bytecode defined by two different classloaders can be two distinct types.
 
-Ví dụ, hai WAR cùng có com.example.model.Order trong WEB-INF/classes. Mỗi WAR có WebappClassLoader riêng, nên object Order của WAR A không tự động ép kiểu được thành Order của WAR B. Ngay cả hai thư viện cùng version cũng có thể gặp lỗi nếu đối tượng bị truyền qua ranh giới classloader không tương thích.
+For example, two WARs both contain com.example.model.Order in WEB-INF/classes. Each WAR has its own WebappClassLoader, so an Order object from WAR A cannot automatically cast to Order from WAR B. Even two libraries of the exact same version can fail if objects cross incompatible classloader boundaries.
 
-Đây là nguyên nhân vì sao việc chỉ so sánh tên JAR hoặc version đôi khi chưa đủ để lý giải ClassCastException và loader constraint violation.
+This is why comparing JAR names or versions alone is sometimes insufficient to explain ClassCastException and loader constraint violations.
 
-## 2. Cấu trúc classloader của Tomcat
+## 2. Tomcat's classloader structure
 
-Mô hình mặc định thường được mô tả:
+The default model is typically illustrated as:
 
 ~~~text
                    JVM Bootstrap
@@ -45,21 +45,21 @@ Mô hình mặc định thường được mô tả:
               /WEB-INF     /WEB-INF
 ~~~
 
-| Classloader | Nguồn class chủ yếu | Phạm vi nhìn thấy |
+| Classloader | Primary class source | Visibility scope |
 |---|---|---|
-| Bootstrap / Java runtime | Các lớp do JDK và runtime cung cấp | JVM và mọi ứng dụng theo quy tắc module/class loading |
-| System | Classpath Tomcat startup scripts thiết lập | Tomcat và các classloader con |
-| Common | Cấu hình common.loader, thường gồm CATALINA_BASE/lib và CATALINA_HOME/lib | Tomcat và mọi web application |
-| Webapp A | WEB-INF/classes và WEB-INF/lib của WAR A | Web application A |
-| Webapp B | WEB-INF/classes và WEB-INF/lib của WAR B | Web application B |
+| Bootstrap / Java runtime | Classes provided by the JDK and runtime | JVM and all applications per module/class-loading rules |
+| System | Classpath configured by Tomcat startup scripts | Tomcat and child classloaders |
+| Common | `common.loader` configuration, typically CATALINA_BASE/lib and CATALINA_HOME/lib | Tomcat and all web applications |
+| Webapp A | WEB-INF/classes and WEB-INF/lib of WAR A | Web application A |
+| Webapp B | WEB-INF/classes and WEB-INF/lib of WAR B | Web application B |
 
-Mặc định, Tomcat tạo classloader riêng cho từng Context. Class đặt trong WEB-INF/lib của WAR A không tự nhiên xuất hiện trong WAR B. Việc cô lập này hỗ trợ triển khai các ứng dụng độc lập với phiên bản thư viện riêng.
+By default, Tomcat creates a separate classloader for each Context. Classes placed in WAR A's WEB-INF/lib do not automatically appear in WAR B. This isolation supports deploying independent applications with private library versions.
 
-Tomcat có thể được cấu hình thêm Server và Shared classloader thông qua server.loader và shared.loader trong conf/catalina.properties. Đây là cấu hình nâng cao, **không tồn tại mặc định**, và nên dùng khi có yêu cầu tổ chức rõ ràng.
+Tomcat can additionally be configured with Server and Shared classloaders via server.loader and shared.loader in conf/catalina.properties. This is an advanced configuration, **not enabled by default**, and should only be used with a clear organizational requirement.
 
-### 2.1. WEB-INF/classes, WEB-INF/lib và Common lib
+### 2.1. WEB-INF/classes, WEB-INF/lib, and Common lib
 
-Một WAR thường có:
+A WAR typically contains:
 
 ~~~text
 inventory.war
@@ -72,18 +72,18 @@ inventory.war
         └── postgres-driver.jar
 ~~~
 
-Class ứng dụng và các dependency gắn riêng với ứng dụng thường nằm trong WEB-INF/classes hoặc WEB-INF/lib. Các thư viện hỗ trợ toàn bộ container, nếu thực sự cần dùng chung, có thể thuộc phạm vi Common:
+Application classes and dependencies tied solely to the application usually live in WEB-INF/classes or WEB-INF/lib. Libraries supporting the entire container, when sharing is truly needed, belong in the Common scope:
 
 ~~~text
 $CATALINA_BASE/lib/
 $CATALINA_HOME/lib/
 ~~~
 
-Đường dẫn thực tế phụ thuộc common.loader và cấu hình instance. Không nên đặt toàn bộ JAR ứng dụng vào thư mục lib của Tomcat để “sửa” lỗi ClassNotFoundException. Điều đó mở rộng phạm vi ảnh hưởng, làm phụ thuộc giữa các WAR khó kiểm soát và có thể đòi hỏi restart toàn Tomcat khi thay library dùng chung.
+Actual paths depend on common.loader and instance configuration. Do not dump all application JARs into Tomcat's lib directory to "fix" ClassNotFoundException. That expands the blast radius, creates hard-to-manage coupling across WARs, and forces full Tomcat restarts when updating shared libraries.
 
-### 2.2. Webapp-first và các ngoại lệ
+### 2.2. Webapp-first and its exceptions
 
-Trong Tomcat, WebappClassLoader mặc định tìm ở kho class riêng của ứng dụng trước khi giao cho classloader cha, khác với quy tắc parent-first thông thường:
+In Tomcat, WebappClassLoader defaults to searching the application's own class repository before delegating to parent classloaders, unlike the standard parent-first rule:
 
 ~~~text
 JVM Bootstrap
@@ -95,17 +95,17 @@ WEB-INF/lib/*.jar
 System / Common
 ~~~
 
-Đây là thứ tự khái quát đối với phần lớn class ứng dụng. Có các ngoại lệ quan trọng:
+This is the high-level order for most application classes. Important exceptions apply:
 
-- Những class nền tảng của Java runtime không được ghi đè bằng JAR trong WAR.
-- Những API Jakarta EE do Tomcat triển khai, như Servlet, JSP, EL và WebSocket, được xử lý theo quy tắc ưu tiên container để tránh ứng dụng ghi đè API của Tomcat.
-- Một số thành phần như XML parser có quy tắc riêng theo cơ chế module của JDK.
+- Java runtime platform classes cannot be overridden by JARs in a WAR.
+- Jakarta EE APIs implemented by Tomcat, such as Servlet, JSP, EL, and WebSocket, follow container-first rules to prevent applications from overriding Tomcat's APIs.
+- Certain components like XML parsers follow specific rules tied to the JDK module mechanism.
 
-Vì vậy, không thể khẳng định “mọi JAR trong WEB-INF/lib luôn được ưu tiên hơn Tomcat”. Phải xác định class cụ thể thuộc loại nào.
+Therefore, you cannot claim "every JAR in WEB-INF/lib always takes priority over Tomcat." You must identify which category a specific class belongs to.
 
-### 2.3. Thuộc tính delegate
+### 2.3. The delegate attribute
 
-Tomcat cho phép khai báo Loader trong Context:
+Tomcat allows declaring Loader inside a Context:
 
 ~~~xml
 <Context>
@@ -113,112 +113,112 @@ Tomcat cho phép khai báo Loader trong Context:
 </Context>
 ~~~
 
-Mặc định delegate là false. Khi đặt true, webapp classloader dùng hành vi parent-first cho các class chịu điều khiển của thuộc tính này: thử nguồn cha trước rồi mới đến WEB-INF/classes và WEB-INF/lib.
+By default, delegate is false. When set to true, the webapp classloader uses parent-first behavior for classes governed by this attribute: checking parent sources first before WEB-INF/classes and WEB-INF/lib.
 
-Thay đổi delegate có thể làm một phiên bản thư viện ở Common được chọn thay cho phiên bản trong WAR, hoặc ngược lại. Chỉ đổi thuộc tính này khi đã xác định xung đột cụ thể và đã kiểm tra toàn bộ ứng dụng. Nó không phải mẹo sửa mọi lỗi LinkageError.
+Changing delegate can cause a library version in Common to be chosen over the version in the WAR, or vice versa. Change this attribute only after pinpointing a concrete conflict and testing the entire application. It is not a trick to fix every LinkageError.
 
-## 3. Vì sao build thành công nhưng deploy hoặc request lại lỗi?
+## 3. Why does the build succeed yet deploy or requests fail?
 
-Build tool giải quyết dependency theo cấu hình của project. JVM khi Tomcat chạy lại nạp class từ cấu trúc runtime mà nó thực sự nhìn thấy. Hai tập hợp này không nhất thiết giống nhau.
+Build tools resolve dependencies based on project configuration. When Tomcat runs, the JVM loads classes from the runtime structure it actually sees. These two sets are not guaranteed to match.
 
 ~~~mermaid
 flowchart TD
-    A[Mã nguồn ứng dụng] --> B[Compile với API phiên bản X]
-    B --> C[Tạo WAR và dependency runtime]
-    C --> D[Tomcat tạo WebappClassLoader]
-    D --> E{Class runtime đúng API X?}
-    E -->|Có| F[Liên kết phương thức và field thành công]
-    E -->|Không| G[NoSuchMethodError hoặc lỗi liên kết]
-    D --> H{Class đi qua ranh giới loader?}
-    H -->|Có và identity khác| I[ClassCastException hoặc loader constraint violation]
+    A[Application source code] --> B[Compile against API version X]
+    B --> C[Package WAR and runtime dependencies]
+    C --> D[Tomcat creates WebappClassLoader]
+    D --> E{Runtime class matches API X?}
+    E -->|Yes| F[Method and field linkage succeeds]
+    E -->|No| G[NoSuchMethodError or linkage error]
+    D --> H{Class crosses loader boundary?}
+    H -->|Yes and different identity| I[ClassCastException or loader constraint violation]
 ~~~
 
-Một số lý do khiến compile-time và runtime khác nhau:
+Reasons compile-time and runtime can diverge:
 
-- Maven hoặc Gradle giải quyết dependency gián tiếp sang version khác dự kiến.
-- WAR không chứa JAR mà ứng dụng cần, hoặc đóng gói thừa nhiều bản của cùng thư viện.
-- Thư viện cũ nằm trong CATALINA_BASE/lib hoặc CATALINA_HOME/lib.
-- Một framework nạp class qua reflection, SPI hoặc ServiceLoader tại runtime.
-- Build và deploy dùng artifact khác nhau; một WAR cũ hoặc thư mục exploded cũ vẫn đang chạy.
-- Một phần ứng dụng được nâng version còn một plugin, extension hoặc thư viện nội bộ vẫn biên dịch theo ABI cũ.
-- Một API Servlet/Jakarta không cùng thế hệ với phiên bản Tomcat đang vận hành.
+- Maven or Gradle resolved a transitive dependency to a different version than expected.
+- The WAR omits a JAR needed by the application, or packages multiple redundant copies of the same library.
+- An older library resides in CATALINA_BASE/lib or CATALINA_HOME/lib.
+- A framework loads classes dynamically via reflection, SPI, or ServiceLoader at runtime.
+- Build and deploy used different artifacts; an old WAR or stale exploded directory is still running.
+- One part of the application was upgraded while a plugin, extension, or internal library remained compiled against an older ABI.
+- A Servlet/Jakarta API belongs to a different generation than the running Tomcat version.
 
-Vì class có thể được nạp hoặc khởi tạo muộn, một lỗi liên kết có thể chỉ xuất hiện khi request đầu tiên đến endpoint có sử dụng class đó. Tomcat process vẫn sống và các Context khác vẫn phục vụ bình thường.
+Because classes can be loaded or initialized lazily, a linkage error may appear only when the first request reaches an endpoint using that class. The Tomcat process stays alive and other Contexts keep serving normally.
 
-## 4. Nhận diện các lỗi thường gặp
+## 4. Identifying common errors
 
-| Lỗi hoặc triệu chứng | Ý nghĩa thường gặp | Hướng kiểm tra đầu tiên |
+| Error or symptom | Typical meaning | First check |
 |---|---|---|
-| NoSuchMethodError | Bytecode gọi phương thức/constructor không còn với descriptor mong đợi | Version JAR và chữ ký phương thức runtime |
-| NoSuchFieldError | Bytecode tham chiếu field không có trong class runtime | JAR chứa class, tên và kiểu field |
-| AbstractMethodError | Một lời gọi tới method cần triển khai nhưng implementation runtime không cung cấp hợp lệ | Version interface và implementation |
-| IncompatibleClassChangeError | Thay đổi không tương thích như static/instance, class/interface hoặc method dispatch | ABI lúc compile và class runtime |
-| IllegalAccessError | Bytecode truy cập class/member không còn quyền truy cập hợp lệ | Visibility, module boundary và version |
-| VerifyError | JVM verifier phát hiện bytecode không đáp ứng ràng buộc kiểu/cấu trúc | JAR bị thay, bytecode instrumentation, thay đổi hierarchy |
-| UnsupportedClassVersionError | Bytecode có class-file version JVM hiện tại chưa hỗ trợ | JDK build và JDK chạy Tomcat |
-| NoClassDefFoundError | JVM không thể định nghĩa/sử dụng class cần thiết; có thể do thiếu dependency hoặc khởi tạo class từng lỗi | Log lỗi gốc, classpath và static initializer |
-| ClassNotFoundException | Lệnh nạp class theo tên không tìm thấy class; đây là checked exception, không phải LinkageError | ClassLoader được dùng, tên class và JAR |
-| ClassCastException | Object không ép được sang kiểu mong đợi; có thể do cùng tên class từ hai loader | Defining loader của hai phía, đường truyền object |
-| ServiceConfigurationError | Lỗi ServiceLoader/SPI, provider không tìm thấy hoặc không tương thích với API | META-INF/services, API/provider loader, TCCL |
+| NoSuchMethodError | Bytecode calls a method/constructor no longer matching the expected descriptor | JAR version and runtime method signature |
+| NoSuchFieldError | Bytecode references a field absent in the runtime class | JAR containing the class, field name, and type |
+| AbstractMethodError | Call to an interface/abstract method lacking a valid runtime implementation | Interface and implementation versions |
+| IncompatibleClassChangeError | Incompatible binary change such as static/instance, class/interface, or method dispatch | Compile-time ABI vs. runtime class |
+| IllegalAccessError | Bytecode accesses a class/member without valid access rights | Visibility, module boundaries, and versions |
+| VerifyError | JVM verifier detects bytecode violating type/structural constraints | Modified JARs, bytecode instrumentation, hierarchy changes |
+| UnsupportedClassVersionError | Bytecode has a class-file version unsupported by the current JVM | Build JDK vs. Tomcat runtime JDK |
+| NoClassDefFoundError | JVM cannot define/use a required class; could be missing dependency or failed class init | Original error log, classpath, and static initializer |
+| ClassNotFoundException | Name-based class load call failed to locate class; checked exception, not LinkageError | Used ClassLoader, class name, and JARs |
+| ClassCastException | Object cannot cast to expected type; possibly identical class name from two loaders | Defining loaders of both sides and object crossing path |
+| ServiceConfigurationError | ServiceLoader/SPI error; provider missing or incompatible with API | META-INF/services, API/provider loaders, TCCL |
 
-NoSuchMethodError, NoSuchFieldError, AbstractMethodError và một số lỗi trên thuộc họ LinkageError. ClassNotFoundException và ClassCastException không thuộc họ đó, nhưng trong Tomcat có thể có cùng nguyên nhân gốc là dependency/runtime classloader sai.
+NoSuchMethodError, NoSuchFieldError, AbstractMethodError, and several of the above belong to the LinkageError family. ClassNotFoundException and ClassCastException do not belong to that family, yet in Tomcat can stem from the same root cause of wrong dependencies or runtime classloaders.
 
 ### 4.1. NoSuchMethodError
 
-Một thư viện được biên dịch để gọi:
+A library was compiled to call:
 
 ~~~java
 String text = formatter.format("hello");
 ~~~
 
-Nếu bytecode runtime của Formatter chỉ còn phương thức format() không tham số, phương thức format(String) không được tìm thấy khi liên kết:
+If Formatter's runtime bytecode only has a zero-argument format() method, format(String) cannot be found during linking:
 
 ~~~text
 java.lang.NoSuchMethodError:
   'java.lang.String com.example.text.Formatter.format(java.lang.String)'
 ~~~
 
-Đây không phải lỗi “quên import”; nó chỉ ra bytecode thực tế không khớp tham chiếu đã biên dịch. Cần xác định class Formatter nào JVM đang nạp, không chỉ kiểm tra version khai báo trong pom.xml hay build.gradle.
+This is not a "missing import" error; it indicates actual runtime bytecode mismatches the compiled reference. Identify which Formatter class the JVM is actually loading, rather than inspecting only the version declared in pom.xml or build.gradle.
 
 ### 4.2. NoClassDefFoundError
 
-Ví dụ:
+Example:
 
 ~~~text
 java.lang.NoClassDefFoundError: com/example/sdk/Client
 ~~~
 
-Có thể JAR chứa Client không có trong runtime, hoặc class này phụ thuộc vào một class khác bị thiếu. Nhưng cũng có trường hợp:
+Either the JAR containing Client is absent at runtime, or this class depends on another missing class. However, there is also:
 
 ~~~text
 java.lang.NoClassDefFoundError: Could not initialize class
   com.example.sdk.ClientHolder
 ~~~
 
-Trường hợp thứ hai có thể xảy ra sau khi static initializer của ClientHolder đã lỗi trong một lần khởi tạo trước, thường với ExceptionInInitializerError ban đầu. Phải tìm **exception đầu tiên** trong cùng quá trình chạy; chỉ thêm JAR mới không chắc sửa được lỗi.
+The second case occurs after ClientHolder's static initializer failed during an earlier initialization attempt, typically with an initial ExceptionInInitializerError. Find the **first exception** within the same run; simply adding a JAR is unlikely to fix it.
 
-### 4.3. ClassCastException cùng tên class
+### 4.3. ClassCastException with the same class name
 
-Hai class cùng tên có thể khác identity vì được định nghĩa bởi hai loader:
+Two same-named classes can have different identities because they were defined by two loaders:
 
 ~~~text
 com.example.shared.Event loaded by WebappClassLoader A
 com.example.shared.Event loaded by WebappClassLoader B
 ~~~
 
-Một đối tượng Event từ A không phải kiểu Event từ B. Nếu API giao tiếp giữa các ứng dụng hoặc plugin đi qua ranh giới classloader, cần đảm bảo các kiểu chia sẻ được định nghĩa ở loader chung có chủ đích hoặc chuyển dữ liệu qua định dạng trung lập như JSON với hợp đồng rõ ràng.
+An Event object from A is not of type Event from B. If an API communicating between applications or plugins crosses a classloader boundary, ensure shared types are defined in an intentionally shared loader or exchange data via a neutral format like JSON with an explicit contract.
 
 ### 4.4. LinkageError: loader constraint violation
 
-Khi JVM xác minh các kiểu xuất hiện trong lời gọi method vượt qua ranh giới classloader, có thể hình thành các ràng buộc về identity. Nếu hai loader đã định nghĩa những class cùng binary name nhưng identity không thống nhất theo yêu cầu của lời gọi, JVM có thể báo loader constraint violation.
+When the JVM verifies types appearing in method calls across classloader boundaries, identity constraints are established. If two loaders have defined classes with the same binary name whose identities violate call constraints, the JVM throws a loader constraint violation.
 
-Không nên chữa lỗi này bằng cách ép kiểu, catch LinkageError rồi tiếp tục hoặc đổi ngẫu nhiên thuộc tính delegate. Hãy xem chính xác tên class bị ràng buộc, hai loader liên quan và điểm giao tiếp giữa API dùng chung với implementation của ứng dụng.
+Do not try to fix this by casting, catching LinkageError and continuing, or toggling the delegate attribute at random. Inspect the exact constrained class name, the two loaders involved, and the interface boundary between shared APIs and application implementations.
 
-## 5. Các kịch bản xung đột thư viện trong Tomcat
+## 5. Library conflict scenarios in Tomcat
 
-### 5.1. Hai dependency gián tiếp cần những version khác nhau
+### 5.1. Two transitive dependencies require different versions
 
-Giả sử Inventory API phụ thuộc:
+Suppose Inventory API depends on:
 
 ~~~text
 inventory-app
@@ -228,44 +228,44 @@ inventory-app
     └── format-core 2.x
 ~~~
 
-Build tool thường chỉ chọn một version format-core cho cấu hình runtime nhất định. Nếu reporting-client được biên dịch với method có ở 1.x nhưng method đó bị xóa trong 2.x, nó có thể gây NoSuchMethodError khi request gọi chức năng báo cáo. Chiều ngược lại cũng có thể xảy ra nếu version được chọn quá cũ.
+Build tools typically choose one version of format-core for a given runtime configuration. If reporting-client was compiled against a method present in 1.x that was removed in 2.x, it can trigger NoSuchMethodError when a request invokes reporting functionality. The reverse also happens if the chosen version is too old.
 
-Những việc cần xác minh:
+Things to verify:
 
-1. Dependency tree **đã giải quyết** chứ không chỉ danh sách dependency khai báo trực tiếp.
-2. Version thực sự có trong WAR sau đóng gói.
-3. API/ABI mà reporting-client và document-exporter được biên dịch để sử dụng.
-4. Class thực sự được JVM tải khi request chạy.
+1. The **resolved** dependency tree, not only directly declared dependencies.
+2. The version actually packaged inside the WAR.
+3. The API/ABI that reporting-client and document-exporter were compiled against.
+4. The class actually loaded by the JVM when requests run.
 
-Không mặc định chọn version cao nhất sẽ sửa được lỗi: library mới có thể xóa API cũ hoặc thay đổi hợp đồng binary.
+Do not assume picking the highest version always works: newer libraries can remove old APIs or break binary contracts.
 
-### 5.2. Thư viện chung ở Tomcat/lib khác phiên bản trong WAR
+### 5.2. Shared library in Tomcat/lib differs from WAR version
 
-Giả sử Tomcat có:
+Suppose Tomcat has:
 
 ~~~text
 $CATALINA_BASE/lib/example-codec-1.0.jar
 ~~~
 
-Trong khi WAR có:
+While the WAR has:
 
 ~~~text
 WEB-INF/lib/example-codec-2.0.jar
 ~~~
 
-Với các class ứng dụng thông thường, WebappClassLoader của Tomcat mặc định tìm trong WEB-INF/lib trước, nên WAR có thể nạp version 2.0. Nhưng code do Common loader nạp không thể tự nhìn thấy các class chỉ có ở Webapp loader con, và một API hoặc đối tượng trao đổi qua hai phạm vi này có thể gây lỗi identity hoặc linkage.
+For regular application classes, Tomcat's WebappClassLoader defaults to searching WEB-INF/lib first, so the WAR loads version 2.0. However, code loaded by the Common loader cannot automatically see classes present only in a child Webapp loader, and APIs or objects exchanged across these two scopes can cause identity or linkage errors.
 
-Nếu cấu hình Loader delegate=true, thứ tự ưu tiên thay đổi và version 1.0 từ Common có thể được chọn trước. Việc này có thể làm một ứng dụng đang chạy tốt với 2.0 bắt đầu gặp NoSuchMethodError.
+If Loader delegate=true is configured, priority changes and version 1.0 from Common can be selected first. This can cause an application that worked fine on 2.0 to start throwing NoSuchMethodError.
 
-**Nguyên tắc:** library riêng của ứng dụng nên đặt trong WAR. Chỉ đặt JAR ở phạm vi Common khi container hoặc nhiều ứng dụng thực sự cần chia sẻ class đó và có hợp đồng version được kiểm soát.
+**Principle:** application-private libraries belong inside the WAR. Place a JAR in Common scope only when the container or multiple applications genuinely need to share that class under a controlled version contract.
 
-### 5.3. Đóng gói Servlet API hoặc dùng sai namespace
+### 5.3. Packaging Servlet API or using the wrong namespace
 
-Tomcat cung cấp các API Servlet/JSP tương ứng với nhánh Tomcat đang chạy. Ví dụ, Tomcat 9 triển khai API dùng package javax.servlet, còn Tomcat 10.1 dùng jakarta.servlet.
+Tomcat provides Servlet/JSP APIs corresponding to its release branch. For example, Tomcat 9 implements APIs under javax.servlet, whereas Tomcat 10.1 uses jakarta.servlet.
 
-Nếu một WAR viết cho javax.servlet được đưa trực tiếp vào Tomcat 10.1 mà chưa migration, các lớp Servlet hoặc Listener có thể không tương thích. Những package này là các type khác nhau; chỉ thêm JAR API cũ vào WEB-INF/lib không biến javax.servlet.Servlet thành jakarta.servlet.Servlet.
+If a WAR written for javax.servlet is deployed directly to Tomcat 10.1 without migration, Servlet or Listener classes are incompatible. These packages are completely different types; merely adding an old API JAR to WEB-INF/lib does not turn javax.servlet.Servlet into jakarta.servlet.Servlet.
 
-Một ứng dụng dành cho Tomcat 10.1 thường khai báo Servlet API để **compile** nhưng không đóng gói implementation/API do Tomcat cung cấp vào WAR. Ví dụ Maven:
+An application targeting Tomcat 10.1 typically declares the Servlet API for **compilation** without packaging Tomcat-provided APIs/implementations into the WAR. Maven example:
 
 ~~~xml
 <dependency>
@@ -276,7 +276,7 @@ Một ứng dụng dành cho Tomcat 10.1 thường khai báo Servlet API để *
 </dependency>
 ~~~
 
-Với Gradle, có thể dùng cấu hình compileOnly để không đưa dependency này vào runtime WAR theo quy trình đóng gói phù hợp:
+With Gradle, use compileOnly so this dependency is omitted from the runtime WAR under standard packaging:
 
 ~~~groovy
 dependencies {
@@ -284,41 +284,41 @@ dependencies {
 }
 ~~~
 
-Version API phải khớp nhánh Tomcat và mức đặc tả thực sự được hỗ trợ. Ví dụ chỉ nhằm minh họa Tomcat 10.1; không áp dụng máy móc cho Tomcat 9 hoặc 11.
+API versions must match the Tomcat branch and supported specification level. The example illustrates Tomcat 10.1 only; do not apply it mechanically to Tomcat 9 or 11.
 
-### 5.4. JDBC driver và JNDI DataSource
+### 5.4. JDBC drivers and JNDI DataSource
 
-Phạm vi classloader đặc biệt quan trọng khi Tomcat tự tạo DataSource từ Context Resource. Pool và factory do Tomcat nạp ở phạm vi container có thể cần nhìn thấy JDBC driver ở Common loader. Một driver chỉ có trong WEB-INF/lib có thể không hiện diện với factory của container.
+Classloader scope matters greatly when Tomcat creates a DataSource from a Context Resource. Container-loaded pools and factories need to see the JDBC driver in the Common loader. A driver present only in WEB-INF/lib may be invisible to the container's factory.
 
-Ngược lại, nếu ứng dụng tự tạo DataSource/pool trong Webapp classloader, việc để driver trong WEB-INF/lib có thể phù hợp. Cần biết **ai tạo pool** và **classloader nào nạp factory**.
+Conversely, if the application creates the DataSource/pool inside its Webapp classloader, keeping the driver in WEB-INF/lib can be appropriate. Know **who creates the pool** and **which classloader loads the factory**.
 
-Tomcat cũng có cơ chế JDBC driver scan lúc startup và logic ngăn memory leak. Một JDBC driver do webapp tự đăng ký với DriverManager cần được quản lý và deregister phù hợp khi Context dừng. Không chỉ thêm hoặc di chuyển driver giữa các thư mục mà không kiểm tra vòng đời và tất cả ứng dụng dùng chung.
+Tomcat also has JDBC driver scanning at startup and memory-leak prevention logic. A JDBC driver registered by a webapp with DriverManager must be managed and deregistered properly when the Context stops. Never add or move drivers between directories without checking lifecycle and all sharing applications.
 
-### 5.5. SPI, ServiceLoader, logging và Thread Context ClassLoader
+### 5.5. SPI, ServiceLoader, logging, and Thread Context ClassLoader
 
-Nhiều thư viện tìm implementation qua META-INF/services, ServiceLoader, annotation scanning hoặc reflection. Chúng có thể dùng Thread Context ClassLoader (TCCL) để tìm provider.
+Many libraries discover implementations via META-INF/services, ServiceLoader, annotation scanning, or reflection. They may use the Thread Context ClassLoader (TCCL) to locate providers.
 
-Ví dụ API nằm ở Common nhưng provider được đóng gói trong WAR. Nếu một thư viện sử dụng sai classloader khi tra cứu provider, có thể gặp ServiceConfigurationError, ClassNotFoundException hoặc provider không assignable với service type.
+For example, the API resides in Common while the provider is packaged in the WAR. If a library uses the wrong classloader when looking up providers, you can hit ServiceConfigurationError, ClassNotFoundException, or providers not assignable to the service type.
 
-Các bước kiểm tra:
+Verification steps:
 
-- JAR chứa API/service interface nằm ở đâu?
-- Provider implementation nằm ở đâu?
-- META-INF/services có đúng tên interface và implementation không?
-- TCCL của thread đang thực thi là classloader nào?
-- Có hơn một bản API service interface ở Common và WEB-INF/lib không?
+- Where is the JAR containing the API/service interface located?
+- Where is the provider implementation located?
+- Does META-INF/services have the exact interface and implementation names?
+- Which classloader is the executing thread's TCCL?
+- Are there multiple copies of the service interface API in Common and WEB-INF/lib?
 
-Hệ thống logging cũng có thể gặp rắc rối tương tự nếu API, binding/provider và bridge được phân bố qua những loader khác nhau. Không nên copy hàng loạt logging JAR vào Tomcat/lib nếu chưa có thiết kế logging tập trung.
+Logging systems can encounter similar trouble if APIs, bindings/providers, and bridges are spread across different loaders. Do not copy batches of logging JARs into Tomcat/lib without a centralized logging design.
 
-### 5.6. Shaded/fat JAR và thư viện bị đóng gói hai lần
+### 5.6. Shaded/fat JARs and twice-packaged libraries
 
-Một dependency có thể được “shading” vào JAR khác. Vì vậy, dù WEB-INF/lib chỉ xuất hiện một tên JAR, class trùng vẫn có thể nằm bên trong hai artifact. Shading mà không relocation package có thể tạo xung đột khó nhận thấy.
+A dependency may be "shaded" inside another JAR. Thus, even if WEB-INF/lib shows only one JAR filename, duplicate classes can still hide inside two artifacts. Shading without package relocation creates subtle conflicts.
 
-Relocation cho phép đổi package của thư viện được đóng gói, nhưng cần cập nhật hoặc merge chính xác META-INF/services, resource, reflection configuration và các class name được tạo động. Một JAR shaded không có nghĩa mặc nhiên an toàn về classloader.
+Relocation renames the packaged library's packages, yet META-INF/services, resources, reflection configurations, and dynamically generated class names must also be updated or merged accurately. A shaded JAR is not automatically safe with respect to classloaders.
 
-### 5.7. Phiên bản bytecode vượt quá JDK runtime
+### 5.7. Bytecode version exceeds runtime JDK
 
-Ví dụ ứng dụng được biên dịch cho JDK mới nhưng Tomcat chạy trên JVM cũ:
+For example, the application was compiled for a newer JDK while Tomcat runs on an older JVM:
 
 ~~~text
 java.lang.UnsupportedClassVersionError:
@@ -326,15 +326,15 @@ java.lang.UnsupportedClassVersionError:
   by a more recent version of the Java Runtime
 ~~~
 
-Đây là vấn đề tương thích class-file version. Kiểm tra JDK chạy **process Tomcat** thay vì chỉ JDK của IDE/CI. Khi cần hỗ trợ một runtime cũ, dùng mức release phù hợp ở build và kiểm tra tất cả dependency có hỗ trợ mức Java đó hay không.
+This is a class-file version compatibility issue. Check the JDK running the **Tomcat process** rather than only the IDE/CI JDK. When supporting an older runtime, set the appropriate build release target and confirm all dependencies support that Java baseline.
 
-## 6. Bài thực hành tái hiện NoSuchMethodError
+## 6. Lab exercise reproducing NoSuchMethodError
 
-Ví dụ sau chứng minh khác biệt giữa phiên bản biên dịch và phiên bản runtime bằng Java thuần, sau đó áp dụng cùng nguyên lý cho WAR. Không cần Tomcat để tái hiện bản chất của lỗi.
+The following example demonstrates compile-time vs. runtime mismatch using plain Java, then applies the same principle to WARs. Tomcat is not required to reproduce the core mechanism.
 
-### 6.1. Phiên bản library lúc compile
+### 6.1. Compile-time library version
 
-Giả sử file src/v1/com/example/text/Formatter.java có nội dung:
+Suppose src/v1/com/example/text/Formatter.java contains:
 
 ~~~java
 package com.example.text;
@@ -346,7 +346,7 @@ public class Formatter {
 }
 ~~~
 
-Ứng dụng App.java:
+Application App.java:
 
 ~~~java
 import com.example.text.Formatter;
@@ -358,11 +358,11 @@ public class App {
 }
 ~~~
 
-Đầu ra khi ứng dụng được compile và chạy với Formatter v1 là Tomcat (đã loại khoảng trắng).
+Output when App is compiled and run against Formatter v1 is Tomcat (trimmed).
 
-### 6.2. Thay library ở runtime
+### 6.2. Swapping the library at runtime
 
-Trong src/v2/com/example/text/Formatter.java, giả sử phiên bản mới đã xóa method format(String):
+In src/v2/com/example/text/Formatter.java, suppose the new version removed format(String):
 
 ~~~java
 package com.example.text;
@@ -374,7 +374,7 @@ public class Formatter {
 }
 ~~~
 
-Biên dịch App với v1, rồi chạy với v2. Ví dụ lệnh trên Linux/macOS, trong thư mục có hai cây source như mô tả:
+Compile App against v1, then run against v2. Example commands on Linux/macOS inside a directory holding both source trees as described:
 
 ~~~bash
 mkdir -p out/v1 out/v2 out/client dist
@@ -387,41 +387,41 @@ javac -cp dist/formatter-v1.jar -d out/client src/client/App.java
 javac -d out/v2 src/v2/com/example/text/Formatter.java
 jar --create --file dist/formatter-v2.jar -C out/v2 .
 
-# Cố ý thay v1 bằng v2 trong runtime classpath.
+# Intentionally swap v1 for v2 on the runtime classpath.
 java -cp dist/formatter-v2.jar:out/client App
 ~~~
 
-Trên Windows, dấu phân cách giữa các phần tử classpath là dấu chấm phẩy, ví dụ:
+On Windows, the classpath separator is a semicolon, for example:
 
 ~~~powershell
 java -cp "dist/formatter-v2.jar;out/client" App
 ~~~
 
-Kết quả dự kiến là NoSuchMethodError cho Formatter.format(String), vì App.class vẫn chứa tham chiếu đến method v1. Để chứng minh sự khác biệt, so sánh chữ ký method bằng javap:
+The expected result is NoSuchMethodError for Formatter.format(String), because App.class still embeds a reference to the v1 method. To prove the difference, compare method signatures with javap:
 
 ~~~bash
 javap -classpath dist/formatter-v1.jar -p com.example.text.Formatter
 javap -classpath dist/formatter-v2.jar -p com.example.text.Formatter
 ~~~
 
-Hãy liên hệ với Tomcat: thay classpath bằng các nguồn mà WebappClassLoader nhìn thấy. Nếu WAR được build với formatter-v1.jar nhưng file thực tế được classloader chọn là formatter-v2.jar, nguyên lý lỗi cũng giống ví dụ.
+Relate this to Tomcat: replace the classpath with the sources visible to WebappClassLoader. If a WAR was built against formatter-v1.jar yet the file actually picked by the classloader is formatter-v2.jar, the failure principle is identical to this example.
 
-### 6.3. Cách khắc phục
+### 6.3. How to fix it
 
-Có hai lựa chọn đúng về nguyên tắc:
+There are two principled choices:
 
-- Dùng runtime library giữ nguyên ABI mà ứng dụng đã biên dịch để gọi.
-- Chuyển mã ứng dụng sang API mới, biên dịch và kiểm thử lại toàn bộ artifact đi kèm version runtime mới.
+- Use a runtime library preserving the ABI the application was compiled against.
+- Migrate application code to the new API, recompile, and retest the entire artifact alongside the new runtime version.
 
-Không sửa bằng cách bắt NoSuchMethodError, dùng reflection để gọi method còn tồn tại một cách tùy tiện hoặc thêm cả hai JAR vào classpath để JVM tự chọn. Cần xác định version chuẩn và bảo đảm chỉ có một nguồn class phù hợp tại phạm vi classloader liên quan.
+Do not fix by catching NoSuchMethodError, arbitrarily using reflection to call whatever method remains, or putting both JARs on the classpath for the JVM to choose. Establish a canonical version and ensure only one matching class source exists in the relevant classloader scope.
 
-## 7. Quan sát class được nạp từ đâu
+## 7. Observing where classes are loaded from
 
-Khi gặp LinkageError, dữ liệu có giá trị nhất là class **thực sự** được runtime nạp. Kiểm tra tên file trong repository chỉ là bước đầu.
+When hitting a LinkageError, the most valuable data is which class is **actually** loaded at runtime. Checking filenames in a repository is only the first step.
 
-### 7.1. In defining classloader và code source
+### 7.1. Printing defining classloader and code source
 
-Ví dụ phương thức chẩn đoán Java có thể đặt tạm trong mã ứng dụng:
+Example Java diagnostic method to place temporarily in application code:
 
 ~~~java
 import java.security.CodeSource;
@@ -446,7 +446,7 @@ public final class ClassOrigin {
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 ClassOrigin.log(com.example.text.Formatter.class);
@@ -454,13 +454,13 @@ System.out.println("TCCL=" +
         Thread.currentThread().getContextClassLoader());
 ~~~
 
-Với class do JDK cung cấp, getClassLoader() có thể trả null. CodeSource cũng có thể null; đừng suy ra “không có file” hoặc “bị lỗi” chỉ từ giá trị này. Trong một số trường hợp nguồn được biểu diễn bằng URL JAR hoặc vị trí do container tạo.
+For JDK-provided classes, getClassLoader() can return null. CodeSource can also be null; do not infer "missing file" or "broken" from that value alone. In some cases the origin is represented as a JAR URL or container-generated location.
 
-Thông tin source path hữu ích cho log nội bộ khi điều tra, nhưng không đưa đường dẫn server, thông tin file nhạy cảm hoặc cấu hình classloader vào response public.
+Source path details are useful in internal logs during investigation, but never return server paths, sensitive file paths, or classloader configs in public responses.
 
-### 7.2. Tìm nhiều resource cùng tên
+### 7.2. Finding duplicate resources with the same name
 
-Nếu nghi có nhiều bản cùng một class, liệt kê resource từ classloader phù hợp:
+If multiple copies of a class are suspected, list resources from the appropriate classloader:
 
 ~~~java
 import java.net.URL;
@@ -477,133 +477,133 @@ while (urls.hasMoreElements()) {
 }
 ~~~
 
-TCCL không luôn trùng defining classloader của class đang lỗi. Đoạn mã trên liệt kê nguồn nhìn thấy qua TCCL hiện tại; cần so sánh với nguồn của class bị lỗi và loader đang gọi nó. Một resource được tìm thấy không chứng minh nó đã được JVM chọn để định nghĩa class. Dùng CodeSource để xác định nguồn class đã load.
+The TCCL does not always match the defining classloader of the failing class. The snippet above lists sources visible through the current TCCL; compare against the failing class's origin and the loader calling it. Finding a resource does not prove the JVM selected it to define the class. Use CodeSource to confirm the origin of the loaded class.
 
-### 7.3. Quan sát JVM class loading
+### 7.3. Observing JVM class loading
 
-Trên JDK hiện đại, có thể sử dụng unified logging khi khởi động một instance thử nghiệm:
+On modern JDKs, unified logging can be used when starting a test instance:
 
 ~~~text
 -Xlog:class+load=info
 ~~~
 
-JVM có thể ghi class được nạp cùng nguồn. Tùy phiên bản JDK và mức log, output có thể rất lớn. Chỉ bật với thời gian kiểm thử có kiểm soát; nếu cấu hình log ra file phải dự trù dung lượng và vòng đời log. Có thể dùng Java Flight Recorder hoặc công cụ quan sát class loading tương đương nếu đội vận hành đã triển khai.
+The JVM logs loaded classes along with their sources. Depending on JDK version and log level, output can be massive. Enable it only for controlled test windows; if logging to a file, plan disk capacity and log rotation. You can also use Java Flight Recorder or equivalent class-loading observability tools if already deployed by operations.
 
-Khi nghi ngờ Tomcat dùng JDK hoặc startup options khác kỳ vọng, kiểm tra command line của đúng process:
+When suspecting Tomcat uses a different JDK or startup options than expected, inspect the exact process command line:
 
 ~~~bash
 jcmd <PID> VM.command_line
 ~~~
 
-Thay <PID> bằng PID thực tế. Lệnh cần JDK tools và quyền attach phù hợp. Việc gọi trên môi trường container hoặc service bị giới hạn quyền có thể không khả dụng.
+Replace `<PID>` with the actual PID. The command requires JDK tools and appropriate attach permissions. Calling it in restricted containers or services may not be permitted.
 
-## 8. Kiểm tra dependency ở ba giai đoạn
+## 8. Inspecting dependencies at three stages
 
-Không chỉ kiểm tra pom.xml hoặc build.gradle. Muốn kết luận chính xác, cần xem sự khác biệt giữa dependency được giải quyết khi build, artifact đã đóng gói và class runtime thực sự được nạp.
+Do not inspect only pom.xml or build.gradle. To reach accurate conclusions, compare build-resolved dependencies, the packaged artifact, and the actual classes loaded at runtime.
 
 ### 8.1. Maven dependency tree
 
-Trong project Maven, chạy ở thư mục project:
+In a Maven project, run in the project directory:
 
 ~~~bash
 mvn dependency:tree
 
-# Lọc nhóm dependency cần điều tra.
+# Filter to the dependency group under investigation.
 mvn dependency:tree -Dincludes=org.apache.commons:commons-lang3
 ~~~
 
-Với Maven, các phiên bản dependency gián tiếp có thể bị ảnh hưởng bởi dependency mediation và dependencyManagement/BOM. Hãy xem version được chọn cuối cùng và đường đi kéo dependency đó vào project. Khi nâng cấp một thư viện nền, xác minh các thành phần phụ thuộc vẫn hỗ trợ ABI mới.
+In Maven, transitive dependency versions can be affected by dependency mediation and dependencyManagement/BOMs. Inspect the final selected version and the path that pulled it into the project. When upgrading a foundational library, verify dependent components still support the new ABI.
 
 ### 8.2. Gradle dependency graph
 
-Trong project Gradle:
+In a Gradle project:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Xem tại sao một dependency/version được chọn.
+# Inspect why a dependency/version was selected.
 ./gradlew dependencyInsight \
   --dependency commons-lang3 \
   --configuration runtimeClasspath
 ~~~
 
-Trên Windows, dùng gradlew.bat thay cho ./gradlew nếu phù hợp. Build variant, source set hoặc plugin có thể dùng configuration khác; hãy chọn configuration tương ứng với WAR runtime đang nghiên cứu.
+On Windows, use gradlew.bat instead of ./gradlew if appropriate. Build variants, source sets, or plugins may use other configurations; choose the configuration matching the WAR runtime under investigation.
 
-Kết quả dependency tree không chứng minh thư viện đã được đóng gói đúng; cần kiểm tra artifact cuối cùng.
+Dependency tree output does not prove libraries were packaged properly; verify the final artifact.
 
-### 8.3. Kiểm tra WAR đã được phát hành
+### 8.3. Inspecting the released WAR
 
-Giả sử artifact đầu ra tên target/inventory.war:
+Assuming the output artifact is target/inventory.war:
 
 ~~~bash
-# Liệt kê nội dung WAR.
+# List WAR contents.
 jar tf target/inventory.war
 
-# Xác nhận các dependency bên trong WEB-INF/lib.
+# Confirm dependencies inside WEB-INF/lib.
 jar tf target/inventory.war | grep '^WEB-INF/lib/'
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 jar tf target\inventory.war | Select-String '^WEB-INF/lib/'
 ~~~
 
-Kiểm tra xem WAR có đúng version JAR không, có file cũ hay dependency thừa không, và servlet-api có bị đóng gói vào WAR không. Khi nghi trùng class, phải kiểm tra **bên trong từng JAR liên quan**, vì lệnh jar tf trên WAR chỉ liệt kê tên nested JAR, không tự liệt kê toàn bộ class nằm bên trong nested JAR đó.
+Check whether the WAR has the exact JAR versions, stale files, or unwanted dependencies, and whether servlet-api was packaged into the WAR. When suspecting duplicate classes, inspect **inside each relevant JAR**, because running jar tf on a WAR lists only nested JAR names, not all classes inside those nested JARs.
 
-Tốt nhất lưu checksum của WAR đã kiểm thử, rồi đối chiếu với artifact thực sự đã deploy. Điều này tránh điều tra một bản build trong khi production đang chạy bản khác.
+Best practice is saving checksums of tested WARs and comparing them against the artifact actually deployed. This avoids investigating one build while production runs another.
 
-### 8.4. So sánh chữ ký method bằng javap
+### 8.4. Comparing method signatures with javap
 
-Ví dụ:
+Example:
 
 ~~~bash
 javap -classpath example-lib-v1.jar -p com.example.api.Client
 javap -classpath example-lib-v2.jar -p com.example.api.Client
 ~~~
 
-Với lỗi khó đọc, tùy chọn -s có thể hiện JVM type descriptor, còn -c có thể hiện instruction gọi method:
+For hard-to-read errors, `-s` prints JVM type descriptors, and `-c` prints bytecode instructions calling methods:
 
 ~~~bash
 javap -classpath example-lib-v1.jar -p -s com.example.api.Client
 javap -classpath app-classes -c com.example.inventory.OrderService
 ~~~
 
-Đặc biệt chú ý đến tên method, tham số, kiểu trả về, static/instance và visibility. Khi so sánh bytecode nhiều release, nhớ rằng multi-release JAR có thể chứa class dành riêng cho một phiên bản Java; javap có tùy chọn --multi-release để chọn phiên bản khi cần.
+Pay close attention to method names, parameters, return types, static/instance modifiers, and visibility. When comparing bytecode across releases, remember that multi-release JARs may contain classes targeting specific Java versions; javap offers `--multi-release` to select a version when needed.
 
-### 8.5. jdeps hỗ trợ nhưng không giải quyết thay JVM
+### 8.5. jdeps assists but does not replace the JVM
 
-jdeps có thể phân tích dependency ở mức bytecode và giúp phát hiện reference đến package hoặc module. Nó hữu ích để xem những library nào có quan hệ tĩnh, nhưng không phát hiện đầy đủ class được nạp bằng reflection, ServiceLoader hoặc cấu hình runtime. Với lỗi LinkageError, vẫn phải kết hợp log và nguồn class thực tế.
+jdeps analyzes dependencies at the bytecode level and helps detect package or module references. It is useful for inspecting static library relationships, yet does not fully detect classes loaded via reflection, ServiceLoader, or runtime configuration. For LinkageError, always combine it with runtime logs and actual class origins.
 
-## 9. Quy trình chẩn đoán production theo từng bước
+## 9. Step-by-step production diagnostic workflow
 
-Khi Tomcat báo lỗi liên quan đến class, hãy khoanh vùng trước khi thay đổi thư viện.
+When Tomcat reports class-related errors, isolate the scope before changing libraries.
 
-### Bước 1: Xác định phạm vi lỗi
+### Step 1: Define the error scope
 
-Ghi lại:
+Record:
 
-- Tên Context và context path bị ảnh hưởng.
-- Thời điểm deploy, request đầu tiên xuất hiện lỗi và thay đổi gần nhất.
-- Phiên bản Tomcat, JDK runtime và CATALINA_BASE.
-- Một hay nhiều ứng dụng cùng bị ảnh hưởng.
-- Lỗi xuất hiện khi Context startup, servlet/filter init hay trong request.
+- Affected Context name and context path.
+- Deploy timestamp, first failing request, and most recent change.
+- Tomcat version, JDK runtime, and CATALINA_BASE.
+- Whether one or multiple applications are affected.
+- Whether the error occurs during Context startup, servlet/filter init, or during requests.
 
-Nếu chỉ một WAR lỗi sau release, bắt đầu từ WAR và WEB-INF/lib của ứng dụng đó. Nếu nhiều ứng dụng đồng thời lỗi sau khi cập nhật Common lib hoặc JDK, bắt đầu từ thư viện dùng chung và cấu hình Tomcat.
+If only one WAR fails after a release, start with that WAR and its WEB-INF/lib. If multiple applications fail simultaneously after updating Common lib or the JDK, start with shared libraries and Tomcat configuration.
 
-### Bước 2: Lưu stack trace hoàn chỉnh
+### Step 2: Capture the complete stack trace
 
-Thu thập log của Context và ứng dụng ở thời điểm lỗi. Trên Tomcat phổ biến, có thể có catalina.<date>.log, localhost.<date>.log và log ứng dụng theo cấu hình JULI/framework. Tên file phụ thuộc instance và cách cấu hình logging.
+Collect Context and application logs at the time of the error. On typical Tomcat setups, these include `catalina.<date>.log`, `localhost.<date>.log`, and application logs per JULI/framework config. Filenames depend on the instance and logging configuration.
 
-Xác định:
+Identify:
 
-1. Loại error/exception thực tế.
-2. Tên class, method hoặc field trong thông báo.
-3. Class gọi nó ở stack frame gần nhất.
-4. Những dòng Caused by, đặc biệt exception khởi tạo đầu tiên.
-5. Context classloader và file/JAR bị đề cập.
+1. Actual error/exception type.
+2. Class, method, or field name in the message.
+3. Nearest caller class in the stack frames.
+4. `Caused by` lines, especially the first initialization exception.
+5. Context classloader and any files/JARs mentioned.
 
-Ví dụ:
+Example:
 
 ~~~text
 java.lang.NoSuchMethodError:
@@ -612,17 +612,17 @@ java.lang.NoSuchMethodError:
     at com.example.inventory.InvoiceServlet.doGet(InvoiceServlet.java:52)
 ~~~
 
-Điểm cần kiểm tra là Formatter.format(String), không nhất thiết là InvoiceServlet. Servlet chỉ là caller làm lộ lỗi.
+What needs inspection is Formatter.format(String), not necessarily InvoiceServlet. The Servlet is simply the caller exposing the error.
 
-### Bước 3: Xác định defining classloader và CodeSource
+### Step 3: Identify defining classloader and CodeSource
 
-Sử dụng log có kiểm soát hoặc phương thức ClassOrigin ở phần trước để xác định version Formatter JVM đã tải. Đồng thời kiểm tra classloader và code source của thành phần gọi nó nếu có thể.
+Use controlled logging or the ClassOrigin helper shown earlier to identify which Formatter version the JVM loaded. Also inspect the classloader and code source of the calling component if possible.
 
-Đừng nhầm resource mà TCCL nhìn thấy với class đã được define. Nếu cần, bật class-loading log trong môi trường thử nghiệm để tìm bằng chứng trực tiếp.
+Do not confuse resources visible to the TCCL with the class that was actually defined. If needed, enable class-loading logs in a test environment for direct evidence.
 
-### Bước 4: Đối chiếu WAR và Common lib
+### Step 4: Compare WAR and Common lib
 
-So sánh artifact hiện tại với dependency graph và thư viện trong:
+Compare the current artifact with the dependency graph and libraries in:
 
 ~~~text
 WEB-INF/classes/
@@ -631,87 +631,87 @@ $CATALINA_BASE/lib/
 $CATALINA_HOME/lib/
 ~~~
 
-Chỉ các đường dẫn đó mới không đủ nếu instance dùng common.loader, server.loader hoặc shared.loader tùy chỉnh. Khi đó phải kiểm tra cấu hình loader hiệu lực và nơi thực sự chứa class.
+Those paths alone are insufficient if the instance uses custom `common.loader`, `server.loader`, or `shared.loader`. In that case, check the effective loader configuration and every directory containing the class.
 
-### Bước 5: So sánh ABI
+### Step 5: Compare ABI
 
-Dùng javap trên đúng JAR compile-time và runtime. Kiểm tra method descriptor, interface hierarchy và visibility. Nếu class chỉ được tạo bằng reflection hoặc qua provider, xác minh resource META-INF/services, tên provider và API được provider triển khai.
+Run javap on the exact compile-time and runtime JARs. Check method descriptors, interface hierarchies, and visibility. If the class is created only via reflection or providers, verify META-INF/services resources, provider names, and the API implemented by the provider.
 
-### Bước 6: Sửa đúng phạm vi và build lại artifact
+### Step 6: Fix the proper scope and rebuild the artifact
 
-Chọn một phương án có chủ đích: đồng bộ version dependency, sửa dependency scope, gỡ JAR trùng, di chuyển một library thực sự thuộc container về Common hoặc chuyển library ứng dụng về WAR. Khi đổi shared lib, đánh giá ảnh hưởng đến mọi Context.
+Choose a deliberate fix: align dependency versions, fix dependency scopes, remove duplicate JARs, move a genuinely container-level library to Common, or move an application library into the WAR. When modifying shared libs, assess impact across all Contexts.
 
-### Bước 7: Kiểm thử và phục hồi
+### Step 7: Test and recover
 
-Kiểm tra startup, request gây lỗi, readiness, endpoint nghiệp vụ và các ứng dụng khác trên instance. Nếu sửa lỗi bằng cập nhật Common lib, dự kiến cần restart Tomcat để classloader dùng chung được tạo lại. Nếu chỉ thay WAR, triển khai lại đúng Context theo quy trình và đánh giá session đang hoạt động.
+Verify startup, failing requests, readiness, business endpoints, and other applications on the instance. If fixed by updating Common lib, plan a Tomcat restart so the shared classloader is recreated. If only replacing a WAR, redeploy that Context procedurally and assess active sessions.
 
 ~~~mermaid
 flowchart TD
-    A[LinkageError hoặc class loading error] --> B[Xác định Context, JDK, timestamp]
-    B --> C[Đọc error và caller trong stack trace]
-    C --> D[In classloader và CodeSource]
-    D --> E{Class đến từ đâu?}
-    E -->|WEB-INF/lib| F[Kiểm tra WAR và dependency graph]
-    E -->|Common hoặc Shared| G[Kiểm tra Tomcat lib và loader config]
-    F --> H[So sánh ABI bằng javap]
+    A[LinkageError or class loading error] --> B[Identify Context, JDK, timestamp]
+    B --> C[Read error and caller in stack trace]
+    C --> D[Print classloader and CodeSource]
+    D --> E{Where did the class come from?}
+    E -->|WEB-INF/lib| F[Check WAR and dependency graph]
+    E -->|Common or Shared| G[Check Tomcat lib and loader config]
+    F --> H[Compare ABI with javap]
     G --> H
-    H --> I[Đồng bộ version và phạm vi thư viện]
-    I --> J[Build, deploy và kiểm tra lại]
+    H --> I[Align versions and library scope]
+    I --> J[Build, deploy, and re-verify]
 ~~~
 
-## 10. Các phương án sửa lỗi và đánh đổi
+## 10. Remediation options and trade-offs
 
-| Giải pháp | Khi nào dùng | Lưu ý |
+| Solution | When to use | Notes |
 |---|---|---|
-| Đồng bộ version qua BOM hoặc dependency management | Nhiều module dùng cùng thư viện với version lệch nhau | Kiểm thử binary và behavioral compatibility |
-| Loại dependency gián tiếp xung đột | Một transitive dependency kéo version không mong muốn | Kiểm tra module khác có cần dependency đó không |
-| Đặt thư viện ứng dụng vào WEB-INF/lib | Thư viện chỉ thuộc một WAR | Không tạo bản duplicate ở Common |
-| Giữ thư viện container ở Common | Tài nguyên do container/factory khởi tạo cần cùng thư viện | Cần quản lý version chung và restart khi thay |
-| Chuyển Servlet API sang provided/compileOnly | API do Tomcat cung cấp | Dùng namespace và version phù hợp |
-| Rebuild plugin/integration theo API mới | Library đã thay đổi ABI | Cùng kiểm thử implementation và caller |
-| Shade với package relocation có kiểm soát | Bắt buộc dùng hai implementation không tương thích trong cùng loader | Rà soát SPI, resource, reflection và license |
-| Tách ứng dụng hoặc thành phần thành process độc lập | Không thể thống nhất thư viện dùng chung | Chi phí vận hành và giao tiếp tăng |
+| Align versions via BOM or dependency management | Multiple modules use the same library with mismatched versions | Test binary and behavioral compatibility |
+| Exclude conflicting transitive dependency | A transitive dependency pulls an unwanted version | Check whether other modules require that dependency |
+| Place application library in WEB-INF/lib | Library belongs to a single WAR | Avoid leaving duplicate copy in Common |
+| Keep container library in Common | Container-initialized resources/factories need the same library | Requires shared version governance and restart on change |
+| Switch Servlet API to provided/compileOnly | API is provided by Tomcat | Use matching namespace and version |
+| Rebuild plugin/integration against new API | Library changed its ABI | Test implementation and caller together |
+| Shade with controlled package relocation | Forced to run two incompatible implementations in one loader | Audit SPI, resources, reflection, and licensing |
+| Split applications or components into separate processes | Cannot unify shared libraries | Increases operational and communication overhead |
 
-### 10.1. Dependency version là hợp đồng của cả hệ thống
+### 10.1. Dependency versions are a system-wide contract
 
-Khi quyết định nâng một thư viện nền, cần xác minh mọi module thực sự gọi API của nó. Một BOM hoặc constraint đảm bảo version được giải quyết nhất quán nhưng không tự sửa mã đã biên dịch với ABI cũ.
+When upgrading a foundational library, verify every module calling its APIs. A BOM or version constraint ensures consistent dependency resolution, yet does not automatically fix code compiled against an old ABI.
 
-Nếu muốn version hóa độc lập giữa các ứng dụng, giữ dependency trong WEB-INF/lib của mỗi WAR và hạn chế API xuyên Context. Nếu bắt buộc chia sẻ dữ liệu giữa các ứng dụng, ưu tiên thông điệp hoặc giao thức ổn định thay vì truyền object Java trực tiếp giữa các WebappClassLoader.
+If independent versioning across applications is desired, keep dependencies in each WAR's WEB-INF/lib and minimize cross-Context APIs. If data must be shared between applications, prefer messages or stable protocols instead of passing Java objects directly across WebappClassLoaders.
 
-### 10.2. Có nên đặt delegate=true để sửa lỗi?
+### 10.2. Should delegate=true be set to fix errors?
 
-Đôi khi lỗi biến mất khi bật parent-first vì ứng dụng được nạp một thư viện phiên bản Common. Nhưng đó chỉ là thay đổi thứ tự chọn class, không chứng minh cấu hình đã hợp lý. Một class khác có thể bắt đầu gặp lỗi vì version Common không tương thích với library ứng dụng.
+Sometimes an error disappears when parent-first is enabled because the application picks up a Common library version. However, that only changes class selection order—it does not prove the configuration is sound. Another class may begin failing because the Common version is incompatible with application libraries.
 
-Hãy dùng delegate=true như một quyết định kiến trúc có kiểm thử, không dùng như giải pháp mặc định khi xuất hiện NoSuchMethodError. Cần ghi nhận class nào bắt buộc do parent cung cấp và lý do.
+Use delegate=true as a tested architectural decision, not as a default reaction to NoSuchMethodError. Document which classes must come from the parent and why.
 
-### 10.3. Đừng thay JAR nóng một cách tùy tiện
+### 10.3. Do not hot-swap JARs arbitrarily
 
-Class một khi đã được định nghĩa bởi classloader không tự thay đổi chỉ vì file JAR trên disk được ghi đè. Copy một version mới vào WEB-INF/lib của ứng dụng đang chạy có thể gây trạng thái không nhất quán giữa class đã nạp và class nạp sau. Thay Common lib lại có phạm vi JVM rộng hơn.
+Once a class is defined by a classloader, it does not change merely because a JAR file on disk was overwritten. Copying a new version into a running application's WEB-INF/lib can create inconsistent state between already-loaded and newly loaded classes. Swapping Common lib carries an even wider JVM blast radius.
 
-Với production, nên xây artifact bất biến, triển khai theo quy trình redeploy/rolling/canary, kiểm tra log và rollback bằng artifact đã biết hoạt động. Không xóa cache/work/log hoặc restart nhiều lần trước khi lưu bằng chứng.
+In production, build immutable artifacts, deploy via controlled redeploy/rolling/canary procedures, check logs, and roll back using a known-good artifact. Do not wipe cache/work/logs or restart repeatedly before preserving evidence.
 
-## 11. Reload, classloader cũ và rò rỉ bộ nhớ
+## 11. Reload, old classloaders, and memory leaks
 
-Mỗi lần reload hoặc redeploy Context, Tomcat có thể tạo một WebappClassLoader mới để nạp lại class ứng dụng. Classloader cũ chỉ được thu hồi khi không còn reference mạnh giữ lại nó hoặc các object/class mà nó nạp.
+On each Context reload or redeploy, Tomcat creates a new WebappClassLoader to reload application classes. The old classloader is reclaimed only when no strong references retain it or the objects/classes it loaded.
 
-Những nguồn giữ reference thường gặp:
+Common reference retainers:
 
-- Thread hoặc scheduler do ứng dụng tạo nhưng chưa dừng.
-- ThreadLocal hoặc InheritableThreadLocal trên thread sống lâu.
-- JDBC driver do ứng dụng đăng ký nhưng chưa deregister.
-- Static cache hoặc singleton ở classloader cha giữ object của webapp.
-- Listener, timer, callback, MBean hoặc registry đăng ký ở phạm vi toàn JVM.
-- Provider hoặc thư viện dùng TCCL sai và giữ WebappClassLoader cũ.
+- Threads or schedulers created by the application that were not stopped.
+- ThreadLocals or InheritableThreadLocals on long-lived threads.
+- JDBC drivers registered by the application that were not deregistered.
+- Static caches or singletons in parent classloaders holding webapp objects.
+- Listeners, timers, callbacks, MBeans, or JVM-wide registries.
+- Providers or libraries misusing TCCL and retaining old WebappClassLoaders.
 
-Triệu chứng có thể là metaspace/heap tăng sau nhiều lần redeploy, log Tomcat cảnh báo webapp started a thread but failed to stop it, hoặc classloader của Context cũ vẫn còn trong heap dump.
+Symptoms include Metaspace/heap growth after multiple redeploys, Tomcat log warnings that a webapp started a thread but failed to stop it, or old Context classloaders remaining in heap dumps.
 
-Tomcat có cơ chế bảo vệ và cảnh báo một số kiểu memory leak, nhưng ứng dụng vẫn phải quản lý tài nguyên mà mình sở hữu. Dừng executor, unregister callback, đóng client và dọn ThreadLocal đúng vòng đời của Context.
+Tomcat has protections and warnings for certain memory leak patterns, yet applications must still manage resources they own. Shut down executors, unregister callbacks, close clients, and clean up ThreadLocals aligned with the Context lifecycle.
 
-Nếu Tomcat Manager được cài và bảo vệ, chức năng kiểm tra leaking web applications có thể giúp nhận biết Context đã dừng mà classloader cũ vẫn tồn tại. Các tính năng này cần quyền quản trị; không mở Manager công khai chỉ để debug.
+If Tomcat Manager is installed and secured, its leak check can detect stopped Contexts whose old classloaders still persist. These features require administrative privileges; never expose Manager publicly just for debugging.
 
-## 12. Thực hành phân tích lỗi sau một lần nâng thư viện
+## 12. Hands-on analysis of an error after a library upgrade
 
-Giả sử một ứng dụng chạy Tomcat 10.1 có cấu trúc:
+Suppose an application on Tomcat 10.1 has the layout:
 
 ~~~text
 inventory.war
@@ -720,76 +720,76 @@ inventory.war
     └── text-format-2.0.jar
 ~~~
 
-Sau release, endpoint xuất báo cáo trả 500 và log ghi NoSuchMethodError cho text-format.TextWriter.render(String). Request khác vẫn hoạt động.
+After a release, the report export endpoint returns 500 and logs record NoSuchMethodError for text-format.TextWriter.render(String). Other requests still work.
 
-Quy trình xử lý:
+Resolution steps:
 
-1. Xác nhận JVM và Connector vẫn hoạt động, lỗi chỉ xuất hiện trong chức năng report.
-2. Đọc stack trace, ghi lại tên method, descriptor và class caller.
-3. Dùng CodeSource hoặc log class load xác định text-format JAR đang thực sự được JVM nạp.
-4. Kiểm tra report-service-3.0.jar được biên dịch với text-format version nào.
-5. Dùng javap so sánh method render(String) giữa version build và runtime.
-6. Kiểm tra Maven/Gradle dependency resolution và nội dung WAR đã phát hành.
-7. Quyết định nâng report-service lên bản tương thích text-format 2.0, hoặc dùng bản text-format mà report-service được hỗ trợ.
-8. Build WAR mới, kiểm tra endpoint, các luồng lỗi và dependency quan trọng trên staging.
-9. Triển khai có kiểm soát, giữ WAR trước đó để rollback nếu số lỗi/latency tăng.
+1. Confirm the JVM and Connector remain healthy; the failure is isolated to the reporting feature.
+2. Read the stack trace, noting the method name, descriptor, and caller class.
+3. Use CodeSource or class-load logs to identify which text-format JAR the JVM actually loaded.
+4. Check which text-format version report-service-3.0.jar was compiled against.
+5. Use javap to compare render(String) between the build version and runtime version.
+6. Check Maven/Gradle dependency resolution and the contents of the released WAR.
+7. Decide whether to upgrade report-service to a version compatible with text-format 2.0, or switch to the text-format version supported by report-service.
+8. Build a new WAR, verify endpoints, error paths, and key dependencies on staging.
+9. Deploy in a controlled manner, retaining the previous WAR for rollback if errors/latency spike.
 
-Nếu cùng thời điểm Tomcat/lib cũng có text-format 1.0, phải kiểm tra classloader và Loader delegate trước khi kết luận version nào được nạp. Nếu method lỗi thuộc thư viện được container sử dụng, không được chỉ kiểm tra WEB-INF/lib.
+If Tomcat/lib also contains text-format 1.0 at the same time, check the classloader and Loader delegate before concluding which version loaded. If the failing method belongs to a container-used library, do not inspect only WEB-INF/lib.
 
-### 12.1. Khi lỗi xuất hiện ở startup thay vì request
+### 12.1. When errors appear at startup instead of on requests
 
-Nếu framework khởi tạo bean, listener hoặc servlet eagerly trong quá trình deploy, lỗi liên kết có thể xuất hiện trước khi ứng dụng phục vụ request. Log Tomcat có thể ghi Error starting child hoặc One or more listeners failed to start, nhưng dòng quan trọng nằm ở các Caused by phía sau.
+If a framework eagerly initializes beans, listeners, or servlets during deployment, linkage errors can appear before serving any request. Tomcat logs may say `Error starting child` or `One or more listeners failed to start`, while the crucial details lie in the subsequent `Caused by` lines.
 
-Tomcat có thể tiếp tục chạy vì lỗi chỉ thuộc một Context. Không dùng thông báo Server startup in ... milliseconds để kết luận mọi WAR đã deploy thành công.
+Tomcat may stay up because the failure belongs to only one Context. Do not rely on the `Server startup in ... milliseconds` message to conclude every WAR deployed cleanly.
 
-## 13. Các lỗi chẩn đoán cần tránh
+## 13. Diagnostic mistakes to avoid
 
-**Đổ lỗi cho JDK mà chưa xác định class đang nạp.** Nhiều NoSuchMethodError liên quan dependency JAR, không liên quan JDK. Ngược lại, UnsupportedClassVersionError cần xem runtime Java và target bytecode.
+**Blaming the JDK before identifying the loaded class.** Many NoSuchMethodErrors involve dependency JARs rather than the JDK. Conversely, UnsupportedClassVersionError requires checking runtime Java vs. target bytecode.
 
-**Chỉ đọc dependency khai báo trực tiếp.** Transitive dependency, plugin đóng gói WAR, shaded JAR và dependency scope có thể làm runtime khác với điều mong đợi.
+**Reading only directly declared dependencies.** Transitive dependencies, WAR packaging plugins, shaded JARs, and dependency scopes can make runtime differ from expectations.
 
-**Coi cùng tên class là cùng một kiểu.** Trong container, class identity còn phụ thuộc defining classloader.
+**Treating identical class names as the same type.** Inside a container, class identity also depends on the defining classloader.
 
-**Đưa toàn bộ JAR vào Tomcat/lib.** Cách này mở rộng phạm vi xung đột, gây phụ thuộc giữa các ứng dụng và khiến rollback khó hơn.
+**Dropping all JARs into Tomcat/lib.** This expands the conflict radius, couples applications together, and complicates rollbacks.
 
-**Bật delegate=true mà không kiểm tra toàn bộ ứng dụng.** Thay thứ tự nạp có thể chỉ chuyển lỗi từ thư viện này sang thư viện khác.
+**Enabling delegate=true without testing the whole app.** Changing load order may simply shift the failure from one library to another.
 
-**Bắt LinkageError rồi tiếp tục phục vụ.** Lỗi liên kết phản ánh bytecode runtime không tương thích; xử lý kiểu nuốt lỗi có thể để ứng dụng ở trạng thái không nhất quán.
+**Catching LinkageError and continuing to serve.** Linkage errors indicate incompatible runtime bytecode; swallowing them leaves the application in an inconsistent state.
 
-**Dùng reload khi cần thay thư viện Common.** Webapp reload không tạo lại mọi classloader cha. Thay Common lib thường cần restart instance Tomcat có kiểm soát.
+**Using reload when updating a Common library.** Webapp reload does not recreate all parent classloaders. Updating Common lib typically requires a controlled Tomcat instance restart.
 
-**Tự ý xóa WAR/exploded directory khi điều tra.** Xóa nóng có thể kích hoạt autoDeploy, gây redeploy hoặc làm mất bằng chứng về artifact được nạp. Trước tiên thu thập log, checksum và thông tin class origin.
+**Deleting WAR/exploded directories ad hoc during investigation.** Hot-deleting can trigger autoDeploy, cause redeploys, or erase evidence of the loaded artifact. Collect logs, checksums, and class origin info first.
 
-## 14. Checklist kiểm tra dependency trước production
+## 14. Pre-production dependency checklist
 
-- [ ] Biết phiên bản Tomcat/JDK thực tế của instance và namespace Servlet tương ứng.
-- [ ] Dependency runtime đã giải quyết được kiểm tra bằng Maven/Gradle.
-- [ ] WAR cuối cùng chứa đúng phiên bản library cần thiết trong WEB-INF/lib.
-- [ ] Servlet/JSP/WebSocket API do Tomcat cung cấp không bị đóng gói trái quy tắc.
-- [ ] Thư viện ở CATALINA_BASE/lib và CATALINA_HOME/lib có mục đích container hoặc dùng chung rõ ràng.
-- [ ] Không có nhiều định nghĩa ngoài ý muốn của cùng binary class name trong cùng phạm vi loader.
-- [ ] Các API xuyên ranh giới classloader được quản lý nhất quán.
-- [ ] SPI/ServiceLoader, META-INF/services và TCCL đã được kiểm thử nếu ứng dụng sử dụng.
-- [ ] CodeSource và defining classloader có thể được quan sát khi cần điều tra.
-- [ ] Method/field ABI đã được đối chiếu khi nâng major/minor library quan trọng.
-- [ ] Đã thử startup, endpoint lazy-load và tác vụ nền, không chỉ test compile.
-- [ ] Các listener, thread, JDBC driver và cache được dọn khi undeploy/redeploy.
-- [ ] Artifact phát hành có checksum/version và có phương án rollback.
-- [ ] Các thay đổi Common lib có kế hoạch restart và đánh giá mọi Context liên quan.
-- [ ] Log không chứa secret, cookie, token hoặc dữ liệu khách hàng trong quá trình debug.
+- [ ] Know the exact Tomcat/JDK versions of the instance and matching Servlet namespace.
+- [ ] Resolved runtime dependencies verified via Maven/Gradle.
+- [ ] Final WAR contains the right library versions in WEB-INF/lib.
+- [ ] Container-provided Servlet/JSP/WebSocket APIs are not packaged improperly.
+- [ ] Libraries in CATALINA_BASE/lib and CATALINA_HOME/lib have clear container or shared roles.
+- [ ] No unintended duplicate definitions of the same binary class name within the same loader scope.
+- [ ] APIs crossing classloader boundaries are governed consistently.
+- [ ] SPI/ServiceLoader, META-INF/services, and TCCL tested if used by the application.
+- [ ] CodeSource and defining classloader can be observed when needed for investigation.
+- [ ] Method/field ABIs verified when upgrading major/minor versions of key libraries.
+- [ ] Startup, lazy-loaded endpoints, and background jobs tested—not just compilation.
+- [ ] Listeners, threads, JDBC drivers, and caches cleaned up on undeploy/redeploy.
+- [ ] Released artifacts have checksums/versions and a rollback plan.
+- [ ] Common lib changes include restart plans and impact assessments for all Contexts.
+- [ ] Logs exclude secrets, cookies, tokens, or customer data during debugging.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official references
 
-- [Apache Tomcat 10.1 - Class Loader How-To](https://tomcat.apache.org/tomcat-10.1-doc/class-loader-howto.html): mô hình Bootstrap, System, Common và Webapp classloader; thứ tự nạp và ngoại lệ.
-- [Apache Tomcat 10.1 - The Loader Component](https://tomcat.apache.org/tomcat-10.1-doc/config/loader.html): Loader delegate và WebappLoader.
-- [Apache Tomcat 10.1 - JNDI Datasource How-To](https://tomcat.apache.org/tomcat-10.1-doc/jndi-datasource-examples-howto.html): JDBC driver, phạm vi classloader và nguy cơ memory leak.
-- [Apache Tomcat 10.1 - JNDI Resources How-To](https://tomcat.apache.org/tomcat-10.1-doc/jndi-resources-howto.html): yêu cầu driver và factory khi container cung cấp DataSource.
-- [Apache Tomcat 10.1 - Manager Application](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html): deploy, reload và kiểm tra webapp gây memory leak.
-- [Java Language Specification, Chapter 13 - Binary Compatibility](https://docs.oracle.com/javase/specs/jls/se21/html/jls-13.html): hợp đồng binary của class, method, field và interface.
-- [Java SE 21 - LinkageError](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/LinkageError.html): các loại lỗi liên kết trong JVM.
-- [JDK 21 - javap](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javap.html): xem chữ ký method, descriptor và bytecode.
-- [JDK 21 - jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): lệnh chẩn đoán process Java, classloader và runtime options.
+- [Apache Tomcat 10.1 - Class Loader How-To](https://tomcat.apache.org/tomcat-10.1-doc/class-loader-howto.html): Bootstrap, System, Common, and Webapp classloader model; load order and exceptions.
+- [Apache Tomcat 10.1 - The Loader Component](https://tomcat.apache.org/tomcat-10.1-doc/config/loader.html): Loader delegate and WebappLoader.
+- [Apache Tomcat 10.1 - JNDI Datasource How-To](https://tomcat.apache.org/tomcat-10.1-doc/jndi-datasource-examples-howto.html): JDBC drivers, classloader scope, and memory leak risks.
+- [Apache Tomcat 10.1 - JNDI Resources How-To](https://tomcat.apache.org/tomcat-10.1-doc/jndi-resources-howto.html): driver and factory requirements when the container provides a DataSource.
+- [Apache Tomcat 10.1 - Manager Application](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html): deploying, reloading, and checking webapps for memory leaks.
+- [Java Language Specification, Chapter 13 - Binary Compatibility](https://docs.oracle.com/javase/specs/jls/se21/html/jls-13.html): binary contracts for classes, methods, fields, and interfaces.
+- [Java SE 21 - LinkageError](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/LinkageError.html): linkage error types in the JVM.
+- [JDK 21 - javap](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javap.html): inspecting method signatures, descriptors, and bytecode.
+- [JDK 21 - jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): diagnostic commands for Java processes, classloaders, and runtime options.
 
-Ví dụ trong bài dùng mô hình classloader của Tomcat 10.1 và Java hiện đại làm mốc. Với Tomcat 9, các API Servlet dùng namespace javax.servlet; với Tomcat 10.1 và 11, dùng jakarta.servlet theo phiên bản đặc tả tương ứng. Khi cấu hình classloader, hãy kiểm tra tài liệu của đúng nhánh Tomcat và cấu hình loader thực tế.
+Examples in this lesson use the Tomcat 10.1 classloader model and modern Java as a baseline. For Tomcat 9, Servlet APIs use the javax.servlet namespace; for Tomcat 10.1 and 11, use jakarta.servlet per the respective specification version. When configuring classloaders, check the documentation for your exact Tomcat branch and active loader setup.
 
-Xung đột phiên bản thư viện chỉ được giải quyết đáng tin cậy khi compile-time API và runtime bytecode nhất quán, đồng thời các type đi qua ranh giới classloader có identity phù hợp. Trong Tomcat, bắt đầu bằng xác định class đã nạp, defining loader và CodeSource; tiếp đó đối chiếu dependency tree, nội dung WAR, thư viện Common và chữ ký method bằng javap. Cách làm này giúp phân biệt lỗi thiếu JAR, lệch ABI, trùng class hoặc sai namespace, từ đó sửa đúng phạm vi và triển khai an toàn trong production.
+Library version conflicts are reliably solved only when compile-time APIs and runtime bytecode align, and types crossing classloader boundaries share compatible identities. In Tomcat, start by identifying the loaded class, defining loader, and CodeSource; then inspect the dependency tree, WAR contents, Common libraries, and method signatures via javap. This approach separates missing JARs, ABI drift, duplicate classes, and wrong namespaces, allowing accurate scoped fixes and safe production deployments.

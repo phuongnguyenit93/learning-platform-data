@@ -1,23 +1,23 @@
-# Dependency-reduced POM và ảnh hưởng đến dự án tiêu thụ
+# Dependency-Reduced POM and Its Impact on Consuming Projects
 
-Khi xây dựng ứng dụng hoặc thư viện Java bằng Maven, dự án thường khai báo các dependency trong `pom.xml`. Maven sử dụng những khai báo đó để tải thư viện cho quá trình biên dịch, kiểm thử và thực thi, đồng thời công bố thông tin phụ thuộc cho các **dự án tiêu thụ (consumer projects)** khi artifact được phát hành.
+When building a Java application or library with Maven, a project normally declares dependencies in `pom.xml`. Maven uses those declarations to download libraries for compilation, testing, and execution, while also publishing dependency metadata for **consuming projects (consumer projects)** when the artifact is released.
 
-**Maven Shade Plugin** cho phép gộp một phần hoặc toàn bộ bytecode/resources của các dependency vào JAR chính (*uber JAR*, *shaded JAR*), tùy chọn đổi tên package (*relocation*). Khi thư viện đã nằm trong JAR kết quả, consumer có thể **không cần Maven tải JAR thư viện đó như một dependency riêng**. Để metadata phát hành phản ánh thực tế này, Shade Plugin có chức năng tạo **dependency-reduced POM**.
+**Maven Shade Plugin** lets you bundle part or all of your dependencies' bytecode and resources into the main JAR (*uber JAR*, *shaded JAR*), optionally renaming packages (*relocation*). Once a library is inside the resulting JAR, consumers may **not need Maven to download that library JAR as a separate dependency**. To make published metadata reflect this reality, Shade Plugin can generate a **dependency-reduced POM**.
 
-Trong **Maven Shade Plugin 3.6.2**, tham số `createDependencyReducedPom` mặc định là `true`. Khi bật, Shade tạo file `dependency-reduced-pom.xml`, trong đó các dependencies đã được đưa vào shaded JAR có thể được loại khỏi danh sách `<dependencies>`. Trong luồng build/install/deploy thông thường, POM rút gọn này có thể trở thành metadata mà consumer sử dụng để resolve artifact đã shading.
+In **Maven Shade Plugin 3.6.2**, the `createDependencyReducedPom` parameter defaults to `true`. When enabled, Shade generates `dependency-reduced-pom.xml`, from which dependencies already bundled into the shaded JAR can be removed from `<dependencies>`. In a normal build/install/deploy flow, this reduced POM can become the metadata consumers use to resolve the shaded artifact.
 
-**Bốn nguyên tắc nền tảng:**
+**Four foundational principles:**
 
-1. **Source POM khác published POM.** Producer vẫn phải khai báo các dependencies cần để compile. POM rút gọn là đầu ra build, không phải nguồn cần chỉnh tay.
-2. **Giảm POM khác giảm kích thước JAR.** File `dependency-reduced-pom.xml` mô tả dependency graph; `minimizeJar` là cơ chế khác, liên quan classes được giữ trong shaded JAR.
-3. **Một POM và nhiều biến thể JAR có thể gây xung đột hợp đồng.** Khi Shade thay main JAR, giảm metadata thường phù hợp; khi shaded JAR chỉ được attach bằng classifier, main JAR có thể vẫn cần dependency gốc.
-4. **Phải thử consumer độc lập.** Producer build thành công không có nghĩa artifact đã publish đủ bytecode, resources và metadata để một dự án khác chạy đúng.
+1. **Source POM differs from published POM.** The producer must still declare dependencies needed to compile. The reduced POM is a build output, not a source file to hand-edit.
+2. **Reducing the POM differs from reducing JAR size.** `dependency-reduced-pom.xml` describes the dependency graph; `minimizeJar` is a separate mechanism affecting which classes remain inside the shaded JAR.
+3. **One POM and multiple JAR variants can cause contract conflicts.** When Shade replaces the main JAR, reducing metadata usually fits; when the shaded JAR is only attached with a classifier, the main JAR may still need the original dependencies.
+4. **Always test an independent consumer.** Producer build success does not prove the published artifact has enough bytecode, resources, and metadata for another project to run properly.
 
-Mục tiêu bài học: hiểu cơ chế `shade:shade`, so sánh original/reduced/installed/embedded POM, thực hành một **producer/consumer Java 17 chạy được**, kiểm chứng bằng `jar --list`, `dependency:tree`, unit test và Java launcher, nắm sự khác nhau giữa Shade và Assembly, tránh lỗi metadata khi phát hành nhiều artifacts.
+Lesson goals: understand `shade:shade`, compare original/reduced/installed/embedded POMs, practice with a **runnable Java 17 producer/consumer**, verify via `jar --list`, `dependency:tree`, unit tests, and the Java launcher, grasp differences between Shade and Assembly, and avoid metadata bugs when publishing multiple artifacts.
 
-## 1. Maven dependency graph trước và sau Shade
+## 1. Maven Dependency Graph Before and After Shade
 
-Một thư viện `message-bundle` sử dụng Commons Lang có source POM:
+A `message-bundle` library using Commons Lang has source POM:
 
 ```xml
 <dependency>
@@ -27,7 +27,7 @@ Một thư viện `message-bundle` sử dụng Commons Lang có source POM:
 </dependency>
 ```
 
-Trước shading, consumer nhận một thư viện chưa đóng gói Commons Lang bên trong:
+Before shading, a consumer receives a library that does not embed Commons Lang:
 
 ```text
 consumer-app
@@ -37,43 +37,43 @@ consumer-app
          +-- commons-lang3:3.14.0
 ```
 
-Maven sẽ resolve `commons-lang3` nếu các dependency scope và mediation rules của consumer cho phép. Đó là hành vi đúng: bytecode thư viện `message-bundle` dùng các class `org.apache.commons.lang3.*` và cần JAR Commons Lang trên runtime classpath.
+Maven resolves `commons-lang3` if the consumer's dependency scopes and mediation rules allow it. That is the expected behavior: `message-bundle` bytecode references `org.apache.commons.lang3.*` classes and needs the Commons Lang JAR on the runtime classpath.
 
-Sau khi Shade gộp và relocate Commons Lang, shaded JAR có thể chứa:
+After Shade bundles and relocates Commons Lang, the shaded JAR may contain:
 
 ```text
 message-bundle-1.0.0.jar
   |
   +-- dev/training/shade/api/MessageFacade.class
   +-- dev/training/shade/internal/lang3/StringUtils.class
-  +-- ... các class/resources Commons Lang được chọn ...
+  +-- ... selected Commons Lang classes/resources ...
 ```
 
-Về nguyên tắc, consumer chỉ cần shaded `message-bundle-1.0.0.jar` để dùng API `MessageFacade`. Nếu published POM vẫn liệt kê Commons Lang ở scope compile/runtime, Maven có thể tải thêm JAR Commons Lang gốc, dù dependency đã nằm trong shaded JAR. POM rút gọn giúp ngăn sự phụ thuộc transitively không còn thiết yếu đó.
+In principle, the consumer only needs the shaded `message-bundle-1.0.0.jar` to use `MessageFacade`'s API. If the published POM still lists Commons Lang in compile/runtime scope, Maven may also download the original Commons Lang JAR even though the dependency is already inside the shaded JAR. The reduced POM prevents that no-longer-essential transitive dependency.
 
-**Không diễn giải quá mức:** dependency biến mất khỏi Maven graph **không đồng nghĩa bytecode bị xóa khỏi sản phẩm**. Code Commons Lang vẫn có thể nằm trong shaded JAR dưới namespace mới; vẫn cần theo dõi license, SBOM và vulnerabilities của bản thư viện được nhúng.
+**Do not over-interpret:** a dependency disappearing from the Maven graph **does not mean its bytecode was removed from the product**. Commons Lang code still lives inside the shaded JAR under the new namespace; you still must track licenses, SBOMs, and vulnerabilities for the embedded library version.
 
-## 2. Bốn POM cần phân biệt
+## 2. Four POMs to Distinguish
 
-| File hoặc đối tượng | Thông thường nằm ở đâu? | Được dùng cho mục đích gì? |
+| File or Artifact | Where Does It Normally Live? | What Is It Used For? |
 | --- | --- | --- |
-| **Source POM** | `producer/pom.xml` | Compile/test/package producer với dependencies gốc. |
-| **Dependency-reduced POM** | `producer/dependency-reduced-pom.xml` | Metadata được Shade sinh, phản ánh dependencies đã gộp. |
-| **Installed/published POM** | Maven repository: `.../message-bundle-1.0.0.pom` | Nguồn metadata để consumer resolve artifact và transitive dependencies. |
-| **Embedded POM** | Bên trong JAR: `META-INF/maven/<group>/<artifact>/pom.xml` | Metadata được archive mang theo; không mặc định là nơi Maven Resolver lấy dependency graph. |
+| **Source POM** | `producer/pom.xml` | Compiling/testing/packaging the producer with original dependencies. |
+| **Dependency-reduced POM** | `producer/dependency-reduced-pom.xml` | Metadata generated by Shade reflecting bundled dependencies. |
+| **Installed/published POM** | Maven repository: `.../message-bundle-1.0.0.pom` | Metadata source for consumers resolving the artifact and transitive dependencies. |
+| **Embedded POM** | Inside JAR: `META-INF/maven/<group>/<artifact>/pom.xml` | Metadata carried inside the archive; not by default where Maven Resolver reads the dependency graph. |
 
-Quy trình:
+Workflow:
 
 ```text
 Source POM
     |
     +-- Maven compiler/test/JAR
     |        |
-    |        +-- compiled classes và JAR gốc
+    |        +-- compiled classes and original JAR
     |
-    +-- shade:shade ở phase package
+    +-- shade:shade in package phase
              |
-             +-- shaded main JAR (hoặc attached classifier)
+             +-- shaded main JAR (or attached classifier)
              |
              +-- dependency-reduced-pom.xml
                          |
@@ -84,15 +84,15 @@ Source POM
                   Consumer resolves metadata
 ```
 
-Điểm thường gây nhầm:
-- Nếu chỉ mở JAR xem `META-INF/maven/.../pom.xml`, có thể vẫn thấy POM gốc.
-- Tham số `useDependencyReducedPomInJar` điều khiển POM nhúng, **khác** `createDependencyReducedPom`.
-- Với luồng chuẩn, file `.pom` nằm cạnh JAR trong Maven repository quan trọng hơn đối với dependency resolution của consumer.
-- Khi đánh giá kết quả, hãy kiểm tra **cả reduced POM được sinh lẫn published POM thực tế**, không giả định chỉ vì generated file tồn tại thì đã được deploy đúng.
+Common pitfalls:
+- Looking inside the JAR at `META-INF/maven/.../pom.xml` may still show the original POM.
+- `useDependencyReducedPomInJar` controls the embedded POM, **distinct** from `createDependencyReducedPom`.
+- In standard flows, the `.pom` file sitting next to the JAR in the Maven repository matters more for consumer dependency resolution.
+- When validating results, check **both the generated reduced POM and the actual published POM**, rather than assuming a generated file automatically deployed properly.
 
-## 3. Cấu hình cơ bản của Maven Shade Plugin
+## 3. Basic Maven Shade Plugin Configuration
 
-Đoạn trong `<build><plugins>` của POM:
+Snippet inside `<build><plugins>` of the POM:
 
 ```xml
 <plugin>
@@ -114,22 +114,22 @@ Source POM
 </plugin>
 ```
 
-Đây chỉ là **plugin snippet**, không phải toàn bộ `pom.xml`. Goal `shade:shade` có default phase `package`, nhưng vẫn cần một execution/binding hoặc gọi goal có chủ đích. Bật `createDependencyReducedPom=true` là tường minh; giá trị mặc định của tham số trong 3.6.2 vốn là `true`.
+This is only a **plugin snippet**, not a full `pom.xml`. Goal `shade:shade` defaults to the `package` phase, yet still needs an execution binding or intentional goal invocation. Enabling `createDependencyReducedPom=true` is explicit; the default in 3.6.2 is already `true`.
 
-Shade có thể:
-- Chọn dependencies để gộp qua `artifactSet`.
-- Lọc nội dung JAR qua `filters`.
-- Relocate classes/resources bằng `relocations`.
-- Hợp nhất service descriptors và manifest qua `transformers`.
-- Thu gọn class content qua `minimizeJar`.
-- Sinh reduced POM.
-- Thay main JAR hoặc attach JAR có classifier.
+Shade can:
+- Select dependencies to bundle via `artifactSet`.
+- Filter JAR contents via `filters`.
+- Relocate classes/resources via `relocations`.
+- Merge service descriptors and manifests via `transformers`.
+- Prune classes via `minimizeJar`.
+- Generate a reduced POM.
+- Replace the main JAR or attach a classified JAR.
 
-**Không tự động có nghĩa** Shade sẽ làm cho một thư viện bất kỳ thành một executable JAR có `Main-Class`. Nếu tạo ứng dụng chạy bằng `java -jar`, cần cấu hình manifest và kiểm tra runtime. Lab bên dưới xây **thư viện có shaded dependency**, nên dùng `java -cp` thay vì đòi executable manifest trong producer.
+**It does not automatically mean** Shade turns any arbitrary library into an executable JAR with `Main-Class`. To build an app run via `java -jar`, configure the manifest and test runtime. The lab below builds a **library with a shaded dependency**, so it uses `java -cp` instead of requiring an executable manifest in the producer.
 
 ### 3.1. createDependencyReducedPom=true
 
-Khi một dependency đã được chọn và đưa vào uber JAR, goal có thể loại nó khỏi `<dependencies>` trong generated reduced POM theo tài liệu plugin. Điều này giảm dependency graph mà consumer nhìn thấy. Nó **không sửa Java imports trong source code** và cũng không khiến Maven Compiler Plugin không cần dependency đó.
+When a dependency is selected and bundled into the uber JAR, the goal can remove it from `<dependencies>` in the generated reduced POM per plugin documentation. This shrinks the dependency graph seen by consumers. It **does not modify Java imports in source code** and does not remove Maven Compiler Plugin's need for that dependency.
 
 ### 3.2. createDependencyReducedPom=false
 
@@ -139,25 +139,25 @@ Khi một dependency đã được chọn và đưa vào uber JAR, goal có th�
 </configuration>
 ```
 
-Khi tắt, plugin không sinh reduced POM theo cơ chế đó. Việc này có thể hữu ích nếu artifact chính vẫn cần dependency gốc, chẳng hạn **JAR chính unshaded và shaded JAR chỉ là classifier phụ**. Tuy nhiên nếu main JAR đã chứa relocated dependency, consumer có thể bị kéo thêm dependency gốc không cần thiết.
+When disabled, the plugin does not generate a reduced POM via this mechanism. This is useful if the main artifact still needs original dependencies, such as when the **main JAR is unshaded and the shaded JAR is only a secondary classifier**. However, if the main JAR already holds relocated dependencies, consumers may be forced to fetch unneeded original dependencies.
 
-### 3.3. Không xóa hết dependencies một cách máy móc
+### 3.3. Do Not Blindly Strip Every Dependency
 
-Reduced POM không phải “POM không có dependencies”. Project có thể:
-- Chỉ shade một tập con dependency.
-- Giữ dependency cần ở runtime bên ngoài.
-- Có dependency `provided` do container/JDK/platform cung cấp.
-- Có dependency API public không thích hợp để relocate.
-- Dùng service provider/native library cần artifact riêng.
-- Có transitive dependencies cần promote theo hợp đồng được thiết kế.
+A reduced POM is not a "POM with zero dependencies". A project may:
+- Shade only a subset of dependencies.
+- Keep external runtime dependencies.
+- Have `provided` dependencies supplied by the container/JDK/platform.
+- Have public API dependencies unsuitable for relocation.
+- Use service providers/native libraries requiring separate artifacts.
+- Have transitive dependencies that must be promoted per an explicit contract.
 
-Nếu loại sai dependency, consumer có thể compile hoặc run lỗi, dù producer từng build thành công.
+If you drop the wrong dependency, consumers may fail to compile or run even though the producer built successfully.
 
-## 4. Lab Java 17 với hai dự án độc lập
+## 4. Java 17 Lab with Two Independent Projects
 
-Ta sử dụng **producer** tên `message-bundle`, phụ thuộc Commons Lang 3.14.0 để định dạng lời chào, và **consumer** tên `consumer-app`. Producer shade và relocate Commons Lang rồi install artifact. Consumer được build như một Maven project riêng để kiểm chứng dependency metadata ở local repository.
+We use a **producer** named `message-bundle`, depending on Commons Lang 3.14.0 to format a greeting, and a **consumer** named `consumer-app`. Producer shades and relocates Commons Lang and installs the artifact. Consumer is built as a separate Maven project to verify dependency metadata in the local repository.
 
-Sơ đồ thư mục:
+Directory layout:
 
 ```text
 shade-reduced-lab/
@@ -173,9 +173,9 @@ shade-reduced-lab/
         └── ConsumerAppTest.java
 ```
 
-**Yêu cầu:** JDK 17+, Maven 3.6.3+ phù hợp các plugin đã ghim, có quyền ghi local Maven repository và có thể tải dependencies/plugins từ Maven Central hoặc mirror hợp lệ nếu chưa có cache. Ví dụ cố ý không có root aggregator POM; các lệnh dùng `-f` để chọn producer hoặc consumer.
+**Requirements:** JDK 17+, Maven 3.6.3+ compatible with the pinned plugins, write access to the local Maven repository, and ability to fetch dependencies/plugins from Maven Central or a valid mirror if uncached. The example intentionally has no root aggregator POM; commands use `-f` to target producer or consumer.
 
-### 4.1. Chuẩn bị source directories
+### 4.1. Preparing Source Directories
 
 Linux/macOS:
 
@@ -195,11 +195,11 @@ New-Item -ItemType Directory -Force -Path "shade-reduced-lab/consumer/src/test/j
 Set-Location shade-reduced-lab
 ```
 
-Các lệnh sau giả định current directory là `shade-reduced-lab`.
+Subsequent commands assume the current directory is `shade-reduced-lab`.
 
-### 4.2. POM đầy đủ của producer
+### 4.2. Complete Producer POM
 
-Tệp `producer/pom.xml`:
+File `producer/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -287,18 +287,18 @@ Tệp `producer/pom.xml`:
 </project>
 ```
 
-Giải thích chính:
-- Producer cần `commons-lang3` trên compile classpath vì Java source sẽ import `StringUtils`.
-- `<artifactSet>` chọn một dependency để đưa vào shaded JAR.
-- `<relocations>` đổi package của Commons Lang trong output sang namespace nội bộ. Điều này giúp tránh trùng class giữa Commons Lang gốc và code đã được gộp.
-- `<shadedArtifactAttached>false</shadedArtifactAttached>` là mode **thay main artifact**, không tạo riêng artifact có classifier.
-- `<createDependencyReducedPom>true</createDependencyReducedPom>` tạo metadata đã giảm.
-- `<minimizeJar>false</minimizeJar>` tránh loại nhầm classes khi đang kiểm chứng POM. Đây là chọn lựa cho lab, không phải mệnh lệnh cho mọi build.
-- Filters bỏ một số chữ ký archive cũ có thể trở nên vô hiệu khi gộp JAR. **Không nên loại sạch toàn bộ `META-INF`**, vì license, notices và service descriptors có thể quan trọng.
+Main explanations:
+- Producer needs `commons-lang3` on the compile classpath because Java source imports `StringUtils`.
+- `<artifactSet>` selects the dependency to include in the shaded JAR.
+- `<relocations>` shifts Commons Lang's package in output to an internal namespace. This avoids class collisions between original Commons Lang and the bundled code.
+- `<shadedArtifactAttached>false</shadedArtifactAttached>` uses **replace-main-artifact** mode rather than creating a separate classified artifact.
+- `<createDependencyReducedPom>true</createDependencyReducedPom>` produces reduced metadata.
+- `<minimizeJar>false</minimizeJar>` avoids accidentally dropping classes while verifying the POM. This is a lab choice, not a mandate for all builds.
+- Filters strip legacy archive signature entries that become invalid on JAR merge. **Do not strip all of `META-INF`**, because licenses, notices, and service descriptors can be vital.
 
-### 4.3. Java source của producer
+### 4.3. Producer Java Source
 
-Tệp `producer/src/main/java/dev/training/shade/api/MessageFacade.java`:
+File `producer/src/main/java/dev/training/shade/api/MessageFacade.java`:
 
 ```java
 package dev.training.shade.api;
@@ -319,28 +319,28 @@ public final class MessageFacade {
 }
 ```
 
-Đây là class Java 17 hoàn chỉnh. Producer **biên dịch bằng tên package Commons Lang gốc**, còn Shade thay đổi references trong bytecode đã đóng gói. Public API trả về `String`, không để lộ kiểu của Commons Lang trong method signature, nhờ vậy consumer không phải import implementation detail.
+This is a complete Java 17 class. Producer **compiles using the original Commons Lang package name**, while Shade updates references in packaged bytecode. The public API returns `String` without exposing Commons Lang types in its method signature, sparing consumers from importing implementation details.
 
-Nếu public API của bạn trả về `org.apache.commons.lang3.tuple.Pair` hoặc một class của dependency bị relocate, shading có thể làm đổi public binary contract và gây lỗi cho consumer. Đó là vấn đề thiết kế API, **không phải thứ mà reduced POM có thể sửa bằng cách xóa dependency**.
+If your public API returned `org.apache.commons.lang3.tuple.Pair` or a class from a relocated dependency, shading would alter the public binary contract and break consumers. That is an API design issue, **not something a reduced POM can fix by removing a dependency**.
 
-### 4.4. Build và install producer
+### 4.4. Build and Install Producer
 
-Từ thư mục root lab:
+From the lab root directory:
 
 ```bash
 mvn -version
 mvn -B -ntp -f producer/pom.xml clean install
 ```
 
-Trong lần build thành công:
-1. Maven resolve `commons-lang3:3.14.0` để compile.
-2. Compiler Plugin biên dịch `MessageFacade`.
-3. JAR Plugin tạo main JAR.
-4. Shade Plugin chạy ở `package`, gộp/relocate Commons Lang và **thay main JAR**.
-5. Shade tạo `producer/dependency-reduced-pom.xml`.
-6. Install Plugin lưu JAR đã shading và POM thích hợp vào local repository.
+On a successful build:
+1. Maven resolves `commons-lang3:3.14.0` to compile.
+2. Compiler Plugin compiles `MessageFacade`.
+3. JAR Plugin creates the main JAR.
+4. Shade Plugin runs in `package`, bundles/relocates Commons Lang, and **replaces the main JAR**.
+5. Shade generates `producer/dependency-reduced-pom.xml`.
+6. Install Plugin saves the shaded JAR and appropriate POM into the local repository.
 
-Các file có ý nghĩa:
+Key files:
 
 ```text
 producer/pom.xml
@@ -348,11 +348,11 @@ producer/dependency-reduced-pom.xml
 producer/target/message-bundle-1.0.0.jar
 ```
 
-Shade có thể lưu thêm bản JAR cũ mang tên dạng `original-message-bundle-1.0.0.jar` tùy mode/configuration. **Không dùng bản gốc đó làm artifact chính đã publish**.
+Shade may also save the pre-shading JAR under a name like `original-message-bundle-1.0.0.jar` depending on mode/configuration. **Do not use that original copy as the main published artifact**.
 
-### 4.5. So sánh source với reduced POM
+### 4.5. Comparing Source vs. Reduced POM
 
-Trong **source POM**, phần dependencies có:
+In the **source POM**, the dependencies section contains:
 
 ```xml
 <dependencies>
@@ -364,34 +364,34 @@ Trong **source POM**, phần dependencies có:
 </dependencies>
 ```
 
-Sau shading theo lab, phần dependencies có ý nghĩa cho consumer trong **reduced POM** không còn dependency Commons Lang bình thường, vì bytecode đã được đưa vào shaded artifact. Một hình thức XML khái niệm:
+After shading per the lab, the consumer-facing dependencies section in the **reduced POM** no longer lists the ordinary Commons Lang dependency, because its bytecode is already inside the shaded artifact. Conceptually in XML:
 
 ```xml
 <dependencies/>
 ```
 
-**Đây chỉ là snippet minh họa phần dependencies, không phải toàn bộ POM generated.** Generated POM có thể vẫn chứa tên `commons-lang3` trong cấu hình `<artifactSet>` của Shade Plugin. Vì vậy **không chỉ tìm chuỗi `commons-lang3` trên toàn bộ file**; hãy kiểm tra đúng các `<dependency>` entries.
+**This is only a snippet illustrating the dependencies section, not the entire generated POM.** The generated POM may still mention `commons-lang3` inside Shade Plugin's `<artifactSet>` configuration. Therefore, **do not simply search for the string `commons-lang3` across the entire file**; inspect the actual `<dependency>` entries.
 
-### 4.6. Kiểm tra bytecode thực trong shaded JAR
+### 4.6. Inspecting Actual Bytecode in the Shaded JAR
 
 ```bash
 jar --list --file producer/target/message-bundle-1.0.0.jar
 ```
 
-Trong các entries của JAR, cần tìm:
+Among the JAR entries, look for:
 
 ```text
 dev/training/shade/api/MessageFacade.class
 dev/training/shade/internal/lang3/StringUtils.class
 ```
 
-Đây là các entry tiêu biểu, không phải danh sách đầy đủ. Nếu JAR không chứa `StringUtils.class` trong package relocated, xem plugin execution, filters, `artifactSet`, `relocations`, đúng file main JAR và Maven build log.
+These are representative entries, not the full list. If the JAR lacks `StringUtils.class` in the relocated package, check plugin execution, filters, `artifactSet`, `relocations`, the exact main JAR file, and the Maven build log.
 
-Nếu JAR có đủ class nhưng POM vẫn kéo Commons Lang ở consumer, bạn mới xác minh được **phần vật lý**, chưa xác minh metadata phát hành.
+If the JAR has all classes yet the POM still pulls Commons Lang into the consumer, you have only verified the **physical archive**, not the publication metadata.
 
-### 4.7. Kiểm tra published POM trong local repository
+### 4.7. Inspecting the Published POM in the Local Repository
 
-Với local repository mặc định, producer artifact có thể được cài tại:
+With the default local repository, the producer artifact is installed at:
 
 ```text
 ~/.m2/repository/dev/training/shade/message-bundle/1.0.0/
@@ -399,15 +399,15 @@ Với local repository mặc định, producer artifact có thể được cài 
     message-bundle-1.0.0.pom
 ```
 
-Trên Windows hoặc khi Maven settings thay đổi local repository, đường dẫn thực có thể khác. Hãy đọc **file `message-bundle-1.0.0.pom`** cạnh JAR, so sánh nó với `producer/dependency-reduced-pom.xml` và source POM. File repository POM này mới là nguồn metadata một consumer độc lập sẽ resolve theo Maven rules.
+On Windows or when Maven settings relocate the local repository, the actual path may differ. Inspect the **`message-bundle-1.0.0.pom` file** next to the JAR, comparing it with `producer/dependency-reduced-pom.xml` and the source POM. This repository POM is the metadata source an independent consumer resolves under Maven rules.
 
-Không suy ra published POM bằng cách giải nén `META-INF/maven/.../pom.xml` bên trong JAR: Shade có tùy chọn riêng `useDependencyReducedPomInJar` cho embedded metadata.
+Do not infer the published POM by extracting `META-INF/maven/.../pom.xml` inside the JAR: Shade has a separate `useDependencyReducedPomInJar` option for embedded metadata.
 
-## 5. Consumer độc lập: compile và chạy không cần Commons Lang JAR riêng
+## 5. Independent Consumer: Compiling and Running Without a Separate Commons Lang JAR
 
-### 5.1. Consumer POM đầy đủ
+### 5.1. Complete Consumer POM
 
-Tệp `consumer/pom.xml`:
+File `consumer/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -458,11 +458,11 @@ Tệp `consumer/pom.xml`:
 </project>
 ```
 
-Consumer **không khai báo `commons-lang3`**. Nó chỉ dùng API của producer. JUnit Jupiter có `scope=test` nên không cần khi chạy production main class. Vì hai POM được build riêng, kết quả giúp kiểm tra **metadata đã install**, thay vì phụ thuộc vào Maven reactor state đang giữ producer project model trong memory.
+Consumer **does not declare `commons-lang3`**. It only uses the producer's API. JUnit Jupiter is in `scope=test`, so it is unneeded when running the production main class. Because both POMs build separately, results verify **installed metadata**, rather than relying on Maven reactor state holding the producer project model in memory.
 
-### 5.2. Java main của consumer
+### 5.2. Consumer Java Main
 
-Tệp `consumer/src/main/java/dev/training/consumer/ConsumerApp.java`:
+File `consumer/src/main/java/dev/training/consumer/ConsumerApp.java`:
 
 ```java
 package dev.training.consumer;
@@ -480,11 +480,11 @@ public final class ConsumerApp {
 }
 ```
 
-Đây là Java class đầy đủ có `main()`. Nó không import class Commons Lang, chỉ gọi `MessageFacade`.
+This is a complete Java class with `main()`. It does not import Commons Lang classes, only calling `MessageFacade`.
 
-### 5.3. JUnit Jupiter consumer test
+### 5.3. JUnit Jupiter Consumer Test
 
-Tệp `consumer/src/test/java/dev/training/consumer/ConsumerAppTest.java`:
+File `consumer/src/test/java/dev/training/consumer/ConsumerAppTest.java`:
 
 ```java
 package dev.training.consumer;
@@ -510,27 +510,27 @@ class ConsumerAppTest {
 }
 ```
 
-Hai tests kiểm tra public API của producer từ **dự án khác**, điều mà chỉ build producer không chứng minh. Tên `ConsumerAppTest` khớp naming convention mặc định của Surefire.
+Two tests exercise the producer's public API from **another project**, which building the producer alone cannot prove. `ConsumerAppTest` follows Surefire's default naming convention.
 
-### 5.4. Build consumer
+### 5.4. Build Consumer
 
-Sau khi producer được install thành công:
+After the producer is installed successfully:
 
 ```bash
 mvn -B -ntp -f consumer/pom.xml clean verify
 ```
 
-Surefire của consumer sẽ chạy **2 unit tests**. Dòng thống kê kỳ vọng:
+Consumer's Surefire runs **2 unit tests**. Expected summary line:
 
 ```text
 Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Đây không phải toàn bộ stdout Maven; console còn có plugin headers, prefixes, timestamps/timings và các dòng khác tùy môi trường.
+This is not the entire Maven stdout; console output also includes plugin headers, prefixes, timestamps/timings, and other environment-dependent lines.
 
-### 5.5. Chạy Java main chỉ với main classes và shaded producer JAR
+### 5.5. Running Java Main with Only Main Classes and the Shaded Producer JAR
 
-Linux/macOS, tại root lab:
+Linux/macOS, at the lab root:
 
 ```bash
 java -cp "consumer/target/classes:producer/target/message-bundle-1.0.0.jar" dev.training.consumer.ConsumerApp
@@ -542,63 +542,63 @@ Windows PowerShell:
 java -cp "consumer\target\classes;producer\target\message-bundle-1.0.0.jar" dev.training.consumer.ConsumerApp
 ```
 
-**Stdout chính xác của ứng dụng:**
+**Exact stdout of the application:**
 
 ```text
 Hello, Maven!
 ```
 
-Không thêm `commons-lang3-3.14.0.jar` vào runtime classpath. Nếu shaded producer JAR đã chứa thư viện được relocate, chương trình vẫn chạy. Dùng `java -cp` thay vì `java -jar` vì consumer JAR mặc định chưa có `Main-Class` và không tự gộp dependency producer.
+Do not add `commons-lang3-3.14.0.jar` to the runtime classpath. Because the shaded producer JAR already holds the relocated library, the program still runs. Use `java -cp` instead of `java -jar` because the default consumer JAR has no `Main-Class` and does not embed the producer dependency.
 
-### 5.6. Xem Maven dependency tree ở consumer
+### 5.6. Inspecting Maven Dependency Tree in Consumer
 
 ```bash
 mvn -B -ntp -f consumer/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Cây của consumer có dependency trực tiếp `message-bundle:1.0.0` và JUnit test dependencies. Với published reduced POM đúng, **không nên có dependency Commons Lang được kéo qua `message-bundle`**.
+The consumer's tree lists direct dependency `message-bundle:1.0.0` and JUnit test dependencies. With a properly published reduced POM, **Commons Lang should not be pulled transitively through `message-bundle`**.
 
-Lọc vào artifact cần kiểm tra:
+Filter for the artifact under inspection:
 
 ```bash
 mvn -B -ntp -f consumer/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree "-Dincludes=org.apache.commons:commons-lang3"
 ```
 
-Output khi không có match tùy phiên bản plugin; không trông chờ một dòng stdout cố định. Nếu Commons Lang vẫn xuất hiện, cần phân biệt nó đến từ `message-bundle` hay một dependency **khác** của consumer.
+Output when nothing matches depends on plugin version; do not expect a fixed stdout line. If Commons Lang still appears, check whether it comes from `message-bundle` or **another** dependency of the consumer.
 
-### 5.7. Ba kiểm tra phải đi cùng nhau
+### 5.7. Three Checks That Must Go Together
 
-| Kiểm tra | Câu hỏi được trả lời |
+| Check | Question Answered |
 | --- | --- |
-| `jar --list` trên shaded producer JAR | Class/bytecode đã được gộp và relocate thật chưa? |
-| Repository POM và `dependency:tree` | Dependency đã được giảm trong published metadata chưa? |
-| Consumer tests + `java -cp` | Consumer chạy được với classpath dự kiến không? |
+| `jar --list` on shaded producer JAR | Were the classes/bytecode actually bundled and relocated? |
+| Repository POM and `dependency:tree` | Was the dependency reduced in published metadata? |
+| Consumer tests + `java -cp` | Does the consumer run with the expected classpath? |
 
-**Chỉ thấy dependency biến mất khỏi tree chưa phải thành công**. Nó cũng có thể biến mất do cấu hình sai khiến consumer thiếu class runtime.
+**Simply seeing the dependency vanish from the tree is not success.** It can also vanish due to misconfiguration leaving the consumer short of runtime classes.
 
-## 6. Nếu không tạo dependency-reduced POM thì sao?
+## 6. What Happens If You Don't Generate a Dependency-Reduced POM?
 
-Khi đặt:
+When setting:
 
 ```xml
 <createDependencyReducedPom>false</createDependencyReducedPom>
 ```
 
-cho producer **shaded main JAR**, published metadata có thể vẫn giữ `commons-lang3` ở scope compile. Consumer có thể nhận hai bộ code:
-1. Bytecode Commons Lang đã relocate trong shaded `message-bundle.jar`.
-2. JAR Commons Lang gốc tải transitively theo published POM.
+for a **shaded-main-JAR** producer, published metadata may keep `commons-lang3` in `compile` scope. The consumer may receive two copies of the code:
+1. Relocated Commons Lang bytecode inside shaded `message-bundle.jar`.
+2. The original Commons Lang JAR fetched transitively via the published POM.
 
-Do relocation, hai namespace khác nhau nên lab có thể vẫn chạy, nhưng graph lớn hơn dự kiến và có thể ảnh hưởng mediation, audit/SBOM hoặc class/resource collisions trong hệ thống phức tạp.
+Because of relocation, the two namespaces differ so the lab might still run, yet the graph is larger than intended and can affect mediation, auditing/SBOMs, or class/resource collisions in complex systems.
 
-**Không thay flag rồi deploy đè một release bất biến cùng GAV vào remote repository.** Khi thực nghiệm so sánh hai chính sách, dùng version hoặc coordinates riêng để kết quả có thể truy vết chính xác.
+**Do not flip the flag and overwrite an immutable release under the same GAV in a remote repository.** When experimenting to compare both policies, use distinct versions or coordinates so results remain cleanly traceable.
 
-Khi `createDependencyReducedPom=false` có chủ đích, hãy giải thích vì sao artifact consumer vẫn cần original dependency declarations; điều đó đặc biệt quan trọng với mô hình **shaded classifier phụ**.
+When `createDependencyReducedPom=false` is intentional, document why consumers still need the original dependency declarations; this is especially important in the **secondary shaded classifier** model.
 
-## 7. Shaded artifact chính và attached artifact có classifier
+## 7. Main Shaded Artifact vs. Attached Artifact with Classifier
 
-Theo tài liệu Shade Plugin, mặc định `shadedArtifactAttached=false`: plugin **thay JAR chính của project** bằng shaded JAR. Điều này phù hợp với lab, nơi main JAR đã chứa Commons Lang và consumer dùng dependency thông thường không classifier.
+Per Shade Plugin documentation, `shadedArtifactAttached=false` is the default: the plugin **replaces the project's main JAR** with the shaded JAR. This fits our lab, where the main JAR embeds Commons Lang and consumers use an ordinary dependency without a classifier.
 
-Khi muốn vừa giữ main JAR gốc vừa tạo shaded artifact:
+When you want to keep both the original main JAR and build a shaded artifact:
 
 ```xml
 <plugin>
@@ -620,14 +620,14 @@ Khi muốn vừa giữ main JAR gốc vừa tạo shaded artifact:
 </plugin>
 ```
 
-Đây là **cấu hình thay thế để minh họa**, không phải phần bổ sung nên chép nguyên xi vào lab. Kết quả theo convention:
+This is an **illustrative alternative configuration**, not an addition to paste verbatim into the lab. Output by convention:
 
 ```text
-message-bundle-1.0.0.jar       (main JAR chưa shade)
-message-bundle-1.0.0-all.jar   (shaded JAR có classifier all)
+message-bundle-1.0.0.jar       (unshaded main JAR)
+message-bundle-1.0.0-all.jar   (shaded JAR with classifier all)
 ```
 
-Consumer chọn shaded classifier:
+Consumer selecting the shaded classifier:
 
 ```xml
 <dependency>
@@ -639,21 +639,21 @@ Consumer chọn shaded classifier:
 </dependency>
 ```
 
-**Điểm dễ sai:** các artifact cùng `groupId:artifactId:version` nhưng khác classifier thông thường **chia sẻ một published POM của project**. Không giả định có POM độc lập cho classifier `all`. Nếu giảm POM chung, consumer lấy **main JAR unshaded** có thể **mất transitively dependency** mà JAR gốc vẫn yêu cầu.
+**Common trap:** artifacts sharing `groupId:artifactId:version` with different classifiers normally **share a single published project POM**. Do not assume an independent POM exists for classifier `all`. If the shared POM drops dependencies, consumers pulling the **unshaded main JAR** may **lose transitive dependencies** the original JAR still requires.
 
-Vì thế:
-- Main shaded JAR thay artifact chính: giảm POM thường hợp lý nếu đã gộp đủ dependencies.
-- Main unshaded + attached shaded classifier: **giữ metadata cần cho main JAR**, tránh giảm POM chung vô ý.
-- Nếu hai biến thể có dependency contract khác nhau đáng kể, cân nhắc **hai Maven modules / hai GAV khác nhau** để mỗi artifact có POM phù hợp.
-- Muốn cung cấp file shaded phụ mà không thay main/JAR metadata, có thể xem `outputFile`, nhưng theo docs khi đặt `outputFile` thì Shade không tự thay main artifact hay attach output, và các tham số như `shadedArtifactAttached` và `createDependencyReducedPom` bị bỏ qua trong mode này. Muốn publish file output đó cần cơ chế attach/deploy riêng.
+Therefore:
+- Shaded main JAR replacing primary artifact: reducing the POM usually makes sense if all required dependencies are bundled.
+- Unshaded main + attached shaded classifier: **keep metadata needed by the main JAR**, avoiding unintended reduction of the shared POM.
+- If two variants have substantially different dependency contracts, consider **two Maven modules / two different GAVs** so each artifact gets its own POM.
+- To produce a secondary shaded file without changing main/JAR metadata, check `outputFile`, though per docs when `outputFile` is set Shade does not replace the main artifact or attach output, and parameters like `shadedArtifactAttached` and `createDependencyReducedPom` are ignored in this mode. Publishing that file requires separate attach/deploy logic.
 
-**Hợp đồng của published POM quan trọng ngang với nội dung JAR.** Chọn classifier chỉ để phân biệt file không tự tạo một mô hình transitivity mới.
+**The published POM contract matters just as much as JAR contents.** Picking a classifier merely to distinguish filenames does not create a separate transitivity model.
 
-## 8. So sánh Maven Shade và Maven Assembly Plugin
+## 8. Comparing Maven Shade and Maven Assembly Plugin
 
-Maven Assembly Plugin có khả năng tạo archives phân phối hoặc JAR kết hợp dependency, ví dụ descriptor `jar-with-dependencies`.
+Maven Assembly Plugin can create distribution archives or dependency-combined JARs, e.g. descriptor `jar-with-dependencies`.
 
-Một plugin snippet:
+Plugin snippet:
 
 ```xml
 <plugin>
@@ -677,22 +677,22 @@ Một plugin snippet:
 </plugin>
 ```
 
-Đây là **snippet minh họa Assembly**, không phải lệnh cần thêm vào producer lab.
+This is an **illustrative Assembly snippet**, not something to add to the producer lab.
 
-Artifact có thể có tên như:
+The artifact may be named:
 
 ```text
 message-bundle-1.0.0-jar-with-dependencies.jar
 ```
 
-**Assembly không có nghĩa giống Shade:**
-- Shade hỗ trợ class relocation, resource transformers và `createDependencyReducedPom` theo cơ chế được mô tả.
-- Assembly tập trung tạo archives/bundles theo descriptors; **không tự tạo dependency-reduced POM theo cùng cơ chế của Shade**.
-- Assembly artifact có classifier có thể chia sẻ metadata với main artifact; consumer phải chọn đúng classifier nếu muốn lấy archive đó.
-- Cả hai cần kiểm tra duplicate classes/resources, service files, archive signatures và license notices.
-- Đừng kết luận rằng chỉ vì file có tên `jar-with-dependencies` thì Maven consumer tự dùng file đó hoặc các dependency sẽ tự biến mất khỏi POM.
+**Assembly does not have the same semantics as Shade:**
+- Shade supports class relocation, resource transformers, and `createDependencyReducedPom` as described.
+- Assembly focuses on building archives/bundles from descriptors; **it does not automatically generate a dependency-reduced POM via Shade's mechanism**.
+- Classified Assembly artifacts can share metadata with the main artifact; consumers must explicitly request the right classifier to get that archive.
+- Both require checking duplicate classes/resources, service files, archive signatures, and license notices.
+- Do not conclude that just because a file is named `jar-with-dependencies`, Maven consumers will pick it automatically or dependencies will vanish from the POM.
 
-## 9. Các tùy chọn nâng cao của reduced POM
+## 9. Advanced Reduced POM Options
 
 ### 9.1. keepDependenciesWithProvidedScope
 
@@ -703,7 +703,7 @@ message-bundle-1.0.0-jar-with-dependencies.jar
 </configuration>
 ```
 
-Theo tài liệu Shade Plugin, thay vì xóa hẳn dependencies được gộp, plugin có thể giữ chúng trong reduced POM với **scope `provided`**. Provided scope không tự đưa dependency lên consumer runtime classpath như compile dependency; vì vậy đừng bật với mục tiêu “chắc chắn sẽ tải thư viện”.
+Per Shade Plugin docs, instead of deleting bundled dependencies completely, the plugin can retain them in the reduced POM with **scope `provided`**. `provided` scope does not put dependencies onto a consumer's runtime classpath like `compile`; therefore do not enable it expecting it to "guarantee downloading the library".
 
 ### 9.2. promoteTransitiveDependencies
 
@@ -713,9 +713,9 @@ Theo tài liệu Shade Plugin, thay vì xóa hẳn dependencies được gộp, 
 </configuration>
 ```
 
-Tùy chọn này có thể đưa các transitive dependencies của một dependency đã bị remove lên thành direct dependencies trong reduced POM. Nó giúp giữ những artifacts downstream vẫn cần trong một số trường hợp, nhưng có thể làm graph thay đổi theo cách khó lường nếu bật vô điều kiện.
+This option promotes transitive dependencies of removed dependencies to direct dependencies in the reduced POM. It helps retain artifacts still needed downstream in certain setups, yet can alter the graph unpredictably if enabled indiscriminately.
 
-**Không xem đây là giải pháp tự động cho mọi vấn đề thiếu class.** Hãy kiểm tra generated POM, consumer dependency graph và runtime behavior. Nếu một dependency đã được shade nhưng một subtree của nó thực sự còn cần, phải đánh giá tại sao subtree đó chưa được đóng gói đúng.
+**Do not treat this as an automatic fix for every missing-class error.** Inspect the generated POM, consumer dependency graph, and runtime behavior. If a dependency was shaded yet a subtree of it is still needed externally, evaluate why that subtree was not packaged properly.
 
 ### 9.3. useBaseVersion
 
@@ -725,9 +725,9 @@ Tùy chọn này có thể đưa các transitive dependencies của một depend
 </configuration>
 ```
 
-Ảnh hưởng đến cách phiên bản của dependencies còn lại được ghi trong reduced POM, đặc biệt với SNAPSHOT có timestamp resolved version. Nó không làm thay đổi class relocation. Cần hiểu versioning/reproducibility policy trước khi dùng.
+Controls how versions of remaining dependencies are written into the reduced POM, particularly for `SNAPSHOT`s with timestamp-resolved versions. It does not change class relocation. Understand versioning/reproducibility policy before enabling it.
 
-### 9.4. minimizeJar và entryPoints
+### 9.4. minimizeJar and entryPoints
 
 ```xml
 <configuration>
@@ -735,30 +735,30 @@ Tùy chọn này có thể đưa các transitive dependencies của một depend
 </configuration>
 ```
 
-Minimize phân tích tham chiếu class và bỏ classes được cho là không sử dụng; không phải chức năng giảm dependency metadata. Với libraries dùng reflection/ServiceLoader/serialization, kết quả minimization có thể bỏ mất class mà consumer chỉ gọi gián tiếp. `entryPoints` giúp điều chỉnh tập điểm khởi đầu, nhưng không biến phân tích tĩnh thành bảo đảm đúng mọi runtime behavior.
+Minimize analyzes class references and drops classes deemed unused; it is not a dependency metadata reduction feature. For libraries using reflection/`ServiceLoader`/serialization, minimization can drop classes invoked indirectly by consumers. `entryPoints` tunes starting classes, yet does not turn static analysis into a guarantee of all runtime behaviors.
 
-Lab cố ý để `minimizeJar=false`. Với thư viện public API, cần consumer integration tests trước khi bật minimize để tiết kiệm vài MB.
+The lab deliberately sets `minimizeJar=false`. For public API libraries, run consumer integration tests before turning on minimize to save a few MB.
 
-## 10. File dependency-reduced-pom.xml, vị trí và build song song
+## 10. The dependency-reduced-pom.xml File, Location, and Parallel Builds
 
-Theo Shade 3.6.2, `dependencyReducedPomLocation` mặc định:
+Per Shade 3.6.2, `dependencyReducedPomLocation` defaults to:
 
 ```text
 ${basedir}/dependency-reduced-pom.xml
 ```
 
-Thực tế ở lab: `producer/dependency-reduced-pom.xml`. Vì file nằm ở basedir thay vì `target`, nó có thể còn sau `mvn clean`. Hãy ignore file generated nếu project không chủ định quản lý nó trong version control:
+In the lab: `producer/dependency-reduced-pom.xml`. Because the file sits in `basedir` instead of `target`, it can survive `mvn clean`. Ignore generated files if the project does not intend to track them in version control:
 
 ```gitignore
 /dependency-reduced-pom.xml
 /drp-*.pom
 ```
 
-Đây là snippet cho `producer/.gitignore`, không phải command.
+This is a snippet for `producer/.gitignore`, not a command.
 
-**Cảnh báo từ tài liệu Shade:** đặt `dependencyReducedPomLocation` ở một thư mục khác `${basedir}` có thể làm thay đổi giá trị `${basedir}` cho những executions chạy **sau Shade**, dẫn tới side effect không mong muốn. Không di chuyển file generated ra thư mục khác bằng option này nếu chưa kiểm tra kỹ.
+**Warning from Shade docs:** setting `dependencyReducedPomLocation` outside `${basedir}` can change `${basedir}` for executions running **after Shade**, causing unintended side effects. Do not move the generated file to another directory via this option without testing thoroughly.
 
-`generateUniqueDependencyReducedPom` có thể tạo file `drp-UNIQUE.pom` để giảm xung đột các lần build song song cùng basedir:
+`generateUniqueDependencyReducedPom` can create `drp-UNIQUE.pom` files to reduce collisions during parallel builds sharing `basedir`:
 
 ```xml
 <configuration>
@@ -766,11 +766,11 @@ Thực tế ở lab: `producer/dependency-reduced-pom.xml`. Vì file nằm ở b
 </configuration>
 ```
 
-Plugin đặt property `maven.shade.dependency-reduced-pom` đến filename tương ứng. Tuy nhiên nó không giải quyết mọi xung đột khi nhiều Maven invocations cùng ghi `target` hoặc local repository; hãy dùng isolated workspaces cho CI khi phù hợp.
+The plugin sets property `maven.shade.dependency-reduced-pom` to the corresponding filename. Still, it does not solve every race when multiple Maven invocations write to the same `target` or local repository; use isolated workspaces in CI where appropriate.
 
-## 11. useDependencyReducedPomInJar và published POM
+## 11. useDependencyReducedPomInJar and Published POM
 
-Theo Shade Plugin 3.6.2:
+Per Shade Plugin 3.6.2:
 
 ```xml
 <configuration>
@@ -779,48 +779,48 @@ Theo Shade Plugin 3.6.2:
 </configuration>
 ```
 
-`useDependencyReducedPomInJar` chọn việc nhúng **reduced POM thay vì source POM** vào JAR. Mặc định flag này là `false`. Nó bị bỏ qua khi `createDependencyReducedPom=false`.
+`useDependencyReducedPomInJar` chooses to embed the **reduced POM instead of the source POM** inside the JAR. This flag defaults to `false`. It is ignored when `createDependencyReducedPom=false`.
 
-Điều quan trọng:
-- **Embedded POM** là metadata trong JAR, thường dưới `META-INF/maven/.../pom.xml`.
-- **Published POM** là file `.pom` ngoài JAR ở Maven repository.
-- Maven Resolver của consumer thường dùng published POM để xác định transitive dependencies.
-- Bật flag nhúng không tự sửa một remote repository đã publish bản metadata sai trước đó.
+Key facts:
+- **Embedded POM** is metadata inside the JAR, usually under `META-INF/maven/.../pom.xml`.
+- **Published POM** is the external `.pom` file next to the JAR in the Maven repository.
+- Consumer Maven Resolvers normally use the published POM to determine transitive dependencies.
+- Enabling embedding does not retroactively fix a remote repository that already published bad metadata.
 
-Do đó muốn kiểm tra một release, đọc **file .pom thật cạnh JAR ở repository** thay vì dựa vào nội dung JAR hoặc generated file riêng rẽ.
+Therefore, to inspect a release, read the **actual `.pom` file beside the JAR in the repository** rather than relying solely on JAR contents or a standalone generated file.
 
-## 12. Public API và binary compatibility khi relocation
+## 12. Public API and Binary Compatibility Under Relocation
 
-Cùng một dependency có thể:
-- Chỉ được dùng **nội bộ** trong implementation, như lab `StringUtils.capitalize`; công khai API chỉ là `String`. Đây là trường hợp thuận lợi để relocate.
-- Xuất hiện **trong method signatures của public API**, như một kiểu từ thư viện bên ngoài. Relocate kiểu này có thể làm đổi API mà consumers đã compile theo, gây `NoClassDefFoundError` hoặc compilation/binary errors.
-- Được load qua **reflection bằng class name string**, ServiceLoader, annotation processing hoặc native bindings. Shade không luôn phát hiện và sửa mọi chuỗi/tài nguyên như compiler bình thường.
+A single dependency may be:
+- Used **only internally** in implementation, like `StringUtils.capitalize` in our lab; the public API exposes only `String`. This is ideal for relocation.
+- Exposed **in public API method signatures**, as a type from an external library. Relocating it alters the API consumers compiled against, causing `NoClassDefFoundError` or compile/binary errors.
+- Loaded via **reflection using a class name string**, `ServiceLoader`, annotation processing, or native bindings. Shade cannot always find and rewrite every string/resource the way a compiler handles symbols.
 
-Ví dụ **chữ ký minh họa, không thuộc file Java runnable của lab**:
+**Illustrative signature, not part of the lab's runnable Java files:**
 
 ```java
 public org.apache.commons.lang3.tuple.Pair<String, Integer> parse(String text);
 ```
 
-Nếu công bố chữ ký này rồi relocate `org.apache.commons.lang3`, consumers có thể cần kiểu gốc mà POM reduced không còn công bố. Cách thiết kế tốt hơn:
-- Không expose dependency implementation type trong public API khi muốn shade/relocate nó.
-- Dùng types của thư viện mình quản lý hoặc JDK chuẩn trong public signatures.
-- Giữ dependency thường nếu public contract yêu cầu.
-- Phát hành artifact/API variant riêng nếu thật sự cần hai hợp đồng.
+If you publish this signature and then relocate `org.apache.commons.lang3`, consumers may expect the original type which the reduced POM no longer advertises. Better design:
+- Do not expose implementation dependency types in public APIs when you intend to shade/relocate them.
+- Use types owned by your library or standard JDK types in public signatures.
+- Keep ordinary dependencies when the public contract requires them.
+- Publish a separate artifact/API variant if two contracts are genuinely needed.
 
-**Reduced POM không chứng minh binary compatibility**; cần compile và chạy consumer thật.
+**A reduced POM does not prove binary compatibility**; compile and run a real consumer.
 
-## 13. ServiceLoader, resources và vấn đề merge
+## 13. ServiceLoader, Resources, and Merging Issues
 
-Dependency JAR có thể mang:
+Dependency JARs can carry:
 - `META-INF/services/...`.
 - `META-INF/MANIFEST.MF`.
 - `META-INF/LICENSE`, `META-INF/NOTICE`.
-- Resources theo đường dẫn package.
+- Package-path resources.
 - Service/DI/framework/serialization metadata.
 - Native library files.
 
-Nếu nhiều JAR có cùng tên service file, phải hợp nhất nội dung thay vì một file ghi đè file kia. Shade có `ServicesResourceTransformer`:
+If multiple JARs share the same service filename, contents must be merged rather than one file overwriting another. Shade provides `ServicesResourceTransformer`:
 
 ```xml
 <transformers>
@@ -828,15 +828,15 @@ Nếu nhiều JAR có cùng tên service file, phải hợp nhất nội dung th
 </transformers>
 ```
 
-Đây là snippet tùy chọn cho `<configuration>`, không cần thêm vào lab Commons Lang chỉ để có nội dung lớn hơn. Khi cần executable shaded JAR, có thể dùng `ManifestResourceTransformer` và đặt `Main-Class` theo entrypoint thực tế, nhưng bài này hướng dẫn **library consumption**, không tạo executable distribution.
+This is an optional snippet for `<configuration>`, unnecessary to add to the Commons Lang lab just to bloat it. When an executable shaded JAR is needed, `ManifestResourceTransformer` can set `Main-Class` per the actual entry point, though this lesson covers **library consumption**, not building an executable distribution.
 
-**Cẩn trọng với ký số JAR:** nếu shade thay nội dung nhưng còn signature metadata `META-INF/*.SF`, `*.RSA`, `*.DSA` từ archive gốc, JVM có thể báo signature-related errors. Lab đã dùng filter loại các chữ ký cũ. Không xóa license/NOTICE hoặc che components khỏi auditing chỉ vì chúng nằm trong `META-INF`.
+**Caution with JAR signing:** if shading changes contents yet leaves `META-INF/*.SF`, `*.RSA`, `*.DSA` signature metadata from original archives, the JVM can throw signature-related errors. The lab uses a filter to strip old signatures. Never delete license/`NOTICE` files or hide components from auditing just because they live inside `META-INF`.
 
-## 14. Exclusion, provided, optional và Maven mediation
+## 14. Exclusions, Provided, Optional, and Maven Mediation
 
-Đừng nhầm giảm POM với exclusions trên consumer.
+Do not confuse POM reduction with exclusions on the consumer side.
 
-Ví dụ consumer cố exclude Commons Lang:
+Example of a consumer trying to exclude Commons Lang:
 
 ```xml
 <dependency>
@@ -852,148 +852,148 @@ Ví dụ consumer cố exclude Commons Lang:
 </dependency>
 ```
 
-Exclusion chỉ kiểm soát **artifact resolution** qua Maven graph; nó không xóa classes đã đóng sẵn vào shaded JAR. Trong lab đã reduction đúng thì exclusion đó dư thừa.
+Exclusions only control **artifact resolution** through the Maven graph; they do not delete classes already embedded in the shaded JAR. In the lab with proper reduction, that exclusion is redundant.
 
-Một số distinctions:
-- **`scope=provided`** nói thư viện có thể cần để compile nhưng thường do môi trường runtime cung cấp; nó không phải synonym của “đã shade”.
-- **`optional=true`** tác động propagation của Maven transitive dependencies, không tự bundle bytecode.
-- **Classifier** chọn variant artifact khác, không tự tạo metadata POM riêng.
-- **Version mediation** vẫn áp dụng cho những dependencies còn trong graph sau reduction.
-- **DependencyManagement/BOM** điều khiển version/defaults theo mô hình Maven; không tự làm shade hoặc sửa classes trong JAR.
+Important distinctions:
+- **`scope=provided`** indicates a library may be needed at compile time yet is normally supplied by the runtime environment; it is not a synonym for "shaded".
+- **`optional=true`** affects Maven transitive dependency propagation, not automatic bytecode bundling.
+- **Classifiers** pick a different artifact variant, not creating separate POM metadata.
+- **Version mediation** still applies to dependencies remaining in the graph after reduction.
+- **`dependencyManagement`/BOMs** govern versions/defaults in Maven's model; they do not shade or alter classes inside JARs.
 
-Nếu consumer có dependency riêng tới Commons Lang vì lý do khác, `dependency:tree` vẫn có thể hiển thị Commons Lang dù producer đã reduce. Phải xem **đường đi dependency** chứ không chỉ kiểm tra một artifact có xuất hiện đâu đó hay không.
+If the consumer has an independent dependency on Commons Lang for another reason, `dependency:tree` will still show Commons Lang even when the producer reduced its POM. Inspect **dependency paths**, not merely whether an artifact appears somewhere.
 
-## 15. Khi nào reduced POM gây lỗi cho consumer?
+## 15. When Does a Reduced POM Break Consumers?
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| `ClassNotFoundException` hoặc `NoClassDefFoundError` ở consumer | Reduced POM bỏ dependency nhưng JAR không chứa class runtime cần thiết. | `jar --list`, stack trace, filters/minimize/relocation. |
-| Consumer sử dụng main JAR unshaded bị thiếu dependency | Shade có classifier nhưng reduced POM chung đã loại dependency của main. | `shadedArtifactAttached`, published POM, main JAR contents. |
-| Commons Lang vẫn xuất hiện trong consumer tree | POM chưa reduce, consumer có dependency khác, hoặc repository chứa metadata cũ. | Đọc installed/remote POM, đường đi dependency graph. |
-| `dependency-reduced-pom.xml` tồn tại nhưng consumer không đổi | Producer mới `package`, chưa install/deploy; consumer dùng artifact khác. | GAV, repository file POM và source POM. |
-| Consumer compile được nhưng runtime reflection fail | Minimize/relocation làm mất class/resource hoặc tên class string. | Consumer integration test, JAR entries, service metadata. |
-| Duplicate classes hoặc ServiceLoader không hoạt động | Không relocate/hợp nhất resources đúng. | `jar --list`, transformers và classpath. |
-| Build trên IDE pass nhưng CI fail | IDE dùng source graph khác metadata publish, cache artifact cũ. | CI trên repository sạch, pinned versions, consumer độc lập. |
-| POM nhúng JAR khác POM repository | `useDependencyReducedPomInJar` và cơ chế publish tách biệt. | So file repository `.pom` với embedded metadata. |
-| Dependency riêng bị mất sau khi đổi classifier mode | POM chung không thể phản ánh hai JAR có contracts khác nhau. | Phát hành GAV riêng hoặc thiết kế lại metadata. |
+| `ClassNotFoundException` or `NoClassDefFoundError` in consumer | Reduced POM dropped dependency yet JAR lacks needed runtime classes. | `jar --list`, stack trace, filters/minimize/relocation. |
+| Consumer using unshaded main JAR misses dependencies | Shade uses classifier yet shared reduced POM dropped dependencies needed by main. | `shadedArtifactAttached`, published POM, main JAR contents. |
+| Commons Lang still appears in consumer tree | POM not reduced, consumer has another dependency, or repo caches stale metadata. | Read installed/remote POM, trace dependency graph paths. |
+| `dependency-reduced-pom.xml` exists yet consumer sees no change | Producer only ran `package` without `install`/`deploy`; consumer pulls a different artifact. | GAV, repository `.pom` file, and source POM. |
+| Consumer compiles yet runtime reflection fails | Minimize/relocation dropped classes/resources or string class names. | Consumer integration tests, JAR entries, service metadata. |
+| Duplicate classes or `ServiceLoader` failure | Failed to relocate or merge resources properly. | `jar --list`, transformers, and classpath. |
+| IDE build passes yet CI fails | IDE uses source graph instead of published metadata, or stale artifact cache. | Clean-repo CI build, pinned versions, standalone consumer. |
+| Embedded POM in JAR differs from repository POM | `useDependencyReducedPomInJar` and publishing are separate. | Compare repository `.pom` with embedded metadata. |
+| Separate dependency lost after changing classifier mode | Single shared POM cannot express two JARs with conflicting contracts. | Publish separate GAVs or redesign metadata. |
 
-### 15.1. Lỗi POM không có dependency nhưng shaded JAR cũng thiếu class
+### 15.1. POM Lacks Dependency AND Shaded JAR Lacks Class
 
-Đây là failure quan trọng nhất: Maven Resolver không còn tải thư viện, nhưng bytecode ứng dụng vẫn tham chiếu đến class vốn nằm ngoài JAR. Nguyên nhân có thể là `artifactSet` chọn nhầm, filters loại quá nhiều files hoặc `minimizeJar`. Không nên “fix” bằng cách bật `createDependencyReducedPom=false` mà không hiểu package contract; cần xác minh bundle contents trước.
+This is the most critical failure: Maven Resolver no longer downloads the library, while application bytecode still references a class left outside the JAR. Causes include wrong `artifactSet` selection, overly broad filters, or `minimizeJar`. Do not "fix" it by flipping `createDependencyReducedPom=false` without understanding the package contract; verify bundle contents first.
 
-### 15.2. Producer test pass không có nghĩa consumer pass
+### 15.2. Producer Tests Passing Does Not Mean Consumer Passes
 
-Trong producer, Compiler Plugin và unit tests vẫn có dependency gốc từ source POM. Consumer độc lập đọc published POM. Nếu lỗi chỉ xuất hiện sau install/deploy, đó có thể là metadata/shading contract lỗi chứ không phải “Maven không tải được thư viện” chung chung.
+Inside the producer, Compiler Plugin and unit tests still have the original dependencies from the source POM. An independent consumer reads the published POM. If an error surfaces only after `install`/`deploy`, it points to a broken metadata/shading contract rather than a generic "Maven couldn't download libraries" problem.
 
-### 15.3. Một nguồn lỗi khác: file POM mới nhưng JAR cũ
+### 15.3. Another Source of Errors: New POM File with Old JAR
 
-Artifact resolution có thể lấy metadata từ một repository/version nhưng JAR từ cache cũ hoặc pipeline chưa publish đồng bộ. Giữ version/release immutable, kiểm tra checksum khi có chính sách và không deploy đè cùng GAV release đã phát hành.
+Artifact resolution can pull metadata from one repository/version while loading a JAR from a stale cache or an out-of-sync publishing pipeline. Keep versions/releases immutable, verify checksums per policy, and never overwrite already-published releases at the same GAV.
 
-## 16. Checklist CI trước khi phát hành shaded artifact
+## 16. CI Checklist Before Publishing a Shaded Artifact
 
-- [ ] Ghim JDK/Maven/plugin versions.
-- [ ] Source POM vẫn khai báo dependencies cần để compile/test.
-- [ ] Cấu hình đúng `shade:shade` ở `package`.
-- [ ] Hiểu mode **main replacement** hay **attached classifier**.
-- [ ] `createDependencyReducedPom` được đặt theo publishing contract, không theo sở thích ngẫu nhiên.
-- [ ] Reduced POM không loại dependency vẫn cần ngoài shaded JAR.
-- [ ] Published `.pom` được đối chiếu với generated reduced POM.
-- [ ] `jar --list` xác nhận relocated classes/resources nằm trong artifact đúng.
-- [ ] Consumer dependency tree được kiểm tra từ **project độc lập**.
-- [ ] Consumer chạy được mà không cần vô tình thêm các dependencies đã nhúng.
-- [ ] Public API không phơi kiểu đã relocate trừ khi có thiết kế có chủ đích.
-- [ ] Reflection/ServiceLoader/native resources có integration tests nếu được sử dụng.
-- [ ] Không bật `minimizeJar` khi chưa kiểm tra class retention.
-- [ ] Không che vulnerabilities: SBOM/license tracking vẫn bao gồm bytecode nhúng.
-- [ ] Không xóa `LICENSE`/`NOTICE` khi lọc archive.
-- [ ] Với classifier mode, không làm POM chung gây lỗi consumer của JAR chính.
-- [ ] Không publish đè immutable release.
-- [ ] Các reports và log được kiểm tra mà không lộ secrets.
-- [ ] CI dừng phát hành nếu build, consumer tests hoặc metadata checks thất bại.
+- [ ] Pin JDK/Maven/plugin versions.
+- [ ] Source POM still declares dependencies required for compile/test.
+- [ ] Properly configured `shade:shade` in `package`.
+- [ ] Understand whether mode is **main replacement** or **attached classifier**.
+- [ ] `createDependencyReducedPom` set according to publishing contract, not random preference.
+- [ ] Reduced POM does not drop dependencies still needed outside the shaded JAR.
+- [ ] Published `.pom` verified against generated reduced POM.
+- [ ] `jar --list` confirms relocated classes/resources exist inside the right artifact.
+- [ ] Consumer dependency tree verified from an **independent project**.
+- [ ] Consumer runs cleanly without accidentally adding embedded dependencies.
+- [ ] Public API does not leak relocated types unless intentionally designed.
+- [ ] Reflection/`ServiceLoader`/native resources covered by integration tests if used.
+- [ ] Do not enable `minimizeJar` without verifying class retention.
+- [ ] Never obscure vulnerabilities: SBOM/license tracking still covers embedded bytecode.
+- [ ] Do not strip `LICENSE`/`NOTICE` when filtering the archive.
+- [ ] In classifier mode, ensure the shared POM does not break consumers of the main JAR.
+- [ ] Never overwrite an immutable published release.
+- [ ] Inspect reports and logs without exposing secrets.
+- [ ] CI halts release if builds, consumer tests, or metadata checks fail.
 
-## 17. Câu hỏi ôn tập
+## 17. Review Questions
 
-**Câu 1.** Dependency-reduced POM là gì?
+**Q1.** What is a dependency-reduced POM?
 
-**Đáp án:** Là POM được Shade sinh để mô tả dependencies còn cần sau khi một số dependencies đã được gộp vào shaded JAR.
+**A:** A POM generated by Shade describing remaining needed dependencies after certain dependencies were bundled into the shaded JAR.
 
-**Câu 2.** `createDependencyReducedPom` mặc định là gì trong Shade Plugin 3.6.2?
+**Q2.** What is the default value of `createDependencyReducedPom` in Shade Plugin 3.6.2?
 
-**Đáp án:** `true`.
+**A:** `true`.
 
-**Câu 3.** Project source có cần Commons Lang khi compile dù published reduced POM không khai báo nó?
+**Q3.** Does the producer source still need Commons Lang at compile time even if the published reduced POM omits it?
 
-**Đáp án:** Có. Producer Java source import `StringUtils`; Maven cần Commons Lang trên compile classpath trước khi Shade xử lý bytecode.
+**A:** Yes. Producer Java source imports `StringUtils`; Maven needs Commons Lang on the compile classpath before Shade processes bytecode.
 
-**Câu 4.** File nào consumer Maven Resolver thường dùng?
+**Q4.** Which file does a consumer's Maven Resolver normally use?
 
-**Đáp án:** Published `.pom` trong Maven repository, không mặc định embedded POM trong JAR.
+**A:** The published `.pom` in the Maven repository, not by default the embedded POM inside the JAR.
 
-**Câu 5.** Vì sao không nên chỉ dùng `dependency:tree` để xác nhận Shade thành công?
+**Q5.** Why shouldn't you rely solely on `dependency:tree` to verify Shade succeeded?
 
-**Đáp án:** Dependency có thể biến mất khỏi graph nhưng shaded JAR vẫn thiếu class cần thiết. Phải kiểm tra JAR contents và runtime.
+**A:** A dependency may vanish from the graph while the shaded JAR still lacks needed classes. You must inspect JAR contents and runtime behavior.
 
-**Câu 6.** Nếu shadedArtifactAttached=false, điều gì xảy ra?
+**Q6.** If `shadedArtifactAttached=false`, what happens?
 
-**Đáp án:** Shade thường thay main artifact của project bằng shaded artifact, theo cấu hình mặc định.
+**A:** Shade normally replaces the project's main artifact with the shaded artifact under default configuration.
 
-**Câu 7.** Nếu shadedArtifactAttached=true, giảm POM chung có thể gây lỗi gì?
+**Q7.** If `shadedArtifactAttached=true`, what bug can reducing the shared POM cause?
 
-**Đáp án:** Main JAR không shade có thể mất transitive dependency nó còn cần, vì main và classifier JAR thường chia sẻ một published POM.
+**A:** The unshaded main JAR may lose transitive dependencies it still needs, because main and classifier JARs normally share one published POM.
 
-**Câu 8.** `useDependencyReducedPomInJar` có phải `createDependencyReducedPom` không?
+**Q8.** Is `useDependencyReducedPomInJar` the same as `createDependencyReducedPom`?
 
-**Đáp án:** Không. Cái thứ nhất ảnh hưởng POM nhúng trong JAR; cái thứ hai điều khiển việc tạo POM rút gọn.
+**A:** No. The first controls the POM embedded inside the JAR; the second controls generating the reduced POM.
 
-**Câu 9.** `minimizeJar` và dependency reduction khác nhau thế nào?
+**Q9.** How do `minimizeJar` and dependency reduction differ?
 
-**Đáp án:** Minimize ảnh hưởng lớp Java được giữ trong archive; reduction ảnh hưởng artifact dependencies trong POM.
+**A:** Minimize affects Java classes retained inside the archive; reduction affects artifact dependencies in the POM.
 
-**Câu 10.** Producer lab relocate package Commons Lang sang đâu?
+**Q10.** Where does the producer lab relocate Commons Lang's package?
 
-**Đáp án:** `dev.training.shade.internal.lang3`.
+**A:** `dev.training.shade.internal.lang3`.
 
-**Câu 11.** Stdout chính xác của consumer app trong lab là gì?
+**Q11.** What is the exact stdout of the consumer app in the lab?
 
-**Đáp án:** `Hello, Maven!`.
+**A:** `Hello, Maven!`.
 
-**Câu 12.** Tại sao phải `mvn install` producer trước khi chạy Maven consumer độc lập?
+**Q12.** Why must you `mvn install` the producer before running the independent Maven consumer?
 
-**Đáp án:** Consumer không nằm trong reactor của producer nên cần resolve artifact/POM từ local/remote repository.
+**A:** The consumer is outside the producer's reactor and must resolve the artifact/POM from the local/remote repository.
 
-**Câu 13.** `keepDependenciesWithProvidedScope` dùng làm gì?
+**Q13.** What is `keepDependenciesWithProvidedScope` used for?
 
-**Đáp án:** Có thể giữ dependency đã gộp trong reduced POM nhưng đổi sang `provided`, thay vì loại hẳn.
+**A:** It keeps bundled dependencies in the reduced POM changed to `provided` scope instead of deleting them completely.
 
-**Câu 14.** `promoteTransitiveDependencies` dùng để làm gì?
+**Q14.** What is `promoteTransitiveDependencies` used for?
 
-**Đáp án:** Có thể nâng transitive dependencies của dependencies đã remove thành direct dependencies để giữ graph phù hợp.
+**A:** It promotes transitive dependencies of removed dependencies to direct dependencies to keep the graph accurate where needed.
 
-**Câu 15.** Vì sao Maven Assembly Plugin không tương đương Shade?
+**Q15.** Why isn't Maven Assembly Plugin equivalent to Shade?
 
-**Đáp án:** Assembly tạo archives/distribution theo descriptors; nó không tự cung cấp cùng cơ chế relocation và dependency-reduced POM như Shade.
+**A:** Assembly builds archives/distributions from descriptors; it does not provide Shade's relocation and dependency-reduced POM mechanisms.
 
-**Câu 16.** `dependencyReducedPomLocation` có rủi ro gì khi đặt ngoài basedir?
+**Q16.** What risk does `dependencyReducedPomLocation` carry when placed outside `basedir`?
 
-**Đáp án:** Tài liệu Shade cảnh báo có thể làm `${basedir}` thay đổi cho executions chạy sau.
+**A:** Shade documentation warns it can alter `${basedir}` for subsequent executions.
 
-**Câu 17.** Reduced POM không còn Commons Lang thì artifact có hết code Commons Lang không?
+**Q17.** If the reduced POM no longer lists Commons Lang, is Commons Lang code gone from the artifact?
 
-**Đáp án:** Không. Code có thể vẫn ở trong shaded JAR, nên cần SBOM, vulnerability và license tracking.
+**A:** No. The code still resides inside the shaded JAR, requiring SBOM, vulnerability, and license tracking.
 
-**Câu 18.** Khi một thư viện công khai type của dependency đã relocate trong API, phải làm gì?
+**Q18.** When a library exposes a relocated dependency type in its public API, what must be done?
 
-**Đáp án:** Đánh giá và thiết kế lại public API hoặc publishing contract; không chỉ giảm POM rồi giả định binary compatibility.
+**A:** Re-evaluate and redesign the public API or publishing contract; never just reduce the POM and assume binary compatibility.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Apache Maven Shade Plugin 3.6.2 – shade:shade](https://maven.apache.org/plugins/maven-shade-plugin/shade-mojo.html): `createDependencyReducedPom`, `dependencyReducedPomLocation`, `generateUniqueDependencyReducedPom`, `keepDependenciesWithProvidedScope`, `promoteTransitiveDependencies`, `shadedArtifactAttached` và `useDependencyReducedPomInJar`.
-- [Apache Maven Shade Plugin – Introduction](https://maven.apache.org/plugins/maven-shade-plugin/): chức năng shaded/uber JAR và relocation.
-- [Apache Maven Shade Plugin – Attaching the Shaded Artifact](https://maven.apache.org/plugins/maven-shade-plugin/examples/attached-artifact.html): classifier và main replacement.
-- [Apache Maven Shade Plugin – Selecting Contents for Uber JAR](https://maven.apache.org/plugins/maven-shade-plugin/examples/includes-excludes.html): artifactSet/filters/minimize.
+- [Apache Maven Shade Plugin 3.6.2 – shade:shade](https://maven.apache.org/plugins/maven-shade-plugin/shade-mojo.html): `createDependencyReducedPom`, `dependencyReducedPomLocation`, `generateUniqueDependencyReducedPom`, `keepDependenciesWithProvidedScope`, `promoteTransitiveDependencies`, `shadedArtifactAttached`, and `useDependencyReducedPomInJar`.
+- [Apache Maven Shade Plugin – Introduction](https://maven.apache.org/plugins/maven-shade-plugin/): shaded/uber JAR and relocation features.
+- [Apache Maven Shade Plugin – Attaching the Shaded Artifact](https://maven.apache.org/plugins/maven-shade-plugin/examples/attached-artifact.html): classifiers and main replacement.
+- [Apache Maven Shade Plugin – Selecting Contents for Uber JAR](https://maven.apache.org/plugins/maven-shade-plugin/examples/includes-excludes.html): `artifactSet`/filters/minimize.
 - [Apache Maven Shade Plugin – Class Relocation](https://maven.apache.org/plugins/maven-shade-plugin/examples/class-relocation.html): relocation.
 - [Apache Maven Shade Plugin – Resource Transformers](https://maven.apache.org/plugins/maven-shade-plugin/examples/resource-transformers.html): services/manifest merging.
-- [Apache Maven – Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): scope, mediation, exclusions và transitivity.
-- [Apache Maven – Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phase package/install/deploy.
+- [Apache Maven – Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): scopes, mediation, exclusions, and transitivity.
+- [Apache Maven – Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `package`/`install`/`deploy` phases.
 - [Apache Maven Assembly Plugin](https://maven.apache.org/plugins/maven-assembly-plugin/): assembly archives.
-- [Apache Maven Dependency Plugin – dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): quan sát dependency graph của consumer.
+- [Apache Maven Dependency Plugin – dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): inspecting the consumer dependency graph.

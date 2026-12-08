@@ -1,90 +1,90 @@
-# Vai trò master-eligible, data, ingest và coordinating của node
+# Master-eligible, data, ingest, and coordinating node roles
 
-Elasticsearch là một search engine phân tán: document được lập chỉ mục thành các **shard**, các shard được phân bố trên những **node**, và các node cùng phối hợp thành **cluster**. Muốn triển khai tìm kiếm toàn văn, Query DSL, relevance scoring, aggregation, vector search, quản trị shard hay kết nối Java/Spring Data Elasticsearch hiệu quả, trước hết cần hiểu **mỗi node chịu trách nhiệm gì**.
+Elasticsearch is a distributed search engine: documents are indexed into **shards**, shards are distributed across **nodes**, and nodes coordinate together to form a **cluster**. To effectively implement full-text search, Query DSL, relevance scoring, aggregations, vector search, shard management, or Java/Spring Data Elasticsearch integration, you first need to understand **what each node is responsible for**.
 
-Trong chương **Kiến trúc phân tán** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, bài này tập trung vào bốn nhóm vai trò quan trọng: **master-eligible**, **data**, **ingest** và **coordinating**. Một node có thể đảm nhiệm nhiều vai trò cùng lúc, hoặc được thiết kế chuyên trách trong cluster lớn.
+In the **Distributed Architecture** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, this lesson focuses on four key role groups: **master-eligible**, **data**, **ingest**, and **coordinating**. A single node can take on multiple roles simultaneously, or be designed for a dedicated role in a large cluster.
 
-## 1. Từ node đến cluster: những khái niệm nền tảng
+## 1. From node to cluster: foundational concepts
 
-- **Node:** một tiến trình Elasticsearch tham gia cluster, có tài nguyên CPU, heap, bộ nhớ, đĩa và mạng của máy/VM/container chạy nó.
-- **Cluster:** tập hợp node có chung trạng thái cluster và phối hợp thực thi hoạt động tìm kiếm, lập chỉ mục, phân bổ shard.
-- **Index:** tập document được quản lý dưới một tên logic, có mapping, settings và các shard.
-- **Primary shard:** bản chính của một phần dữ liệu index; các document được phân bố vào primary shard theo quy tắc routing.
-- **Replica shard:** bản sao của primary shard, giúp tăng khả năng sẵn sàng và có thể chia sẻ tải tìm kiếm.
-- **Cluster state:** thông tin chung về node, index, mapping, routing và các thành phần quản trị cần thiết để các node phối hợp.
+- **Node:** an Elasticsearch process participating in a cluster, backed by the CPU, heap, memory, disk, and network resources of the machine/VM/container running it.
+- **Cluster:** a collection of nodes sharing a common cluster state and coordinating indexing, search, and shard allocation operations.
+- **Index:** a collection of documents managed under a logical name, with its own mapping, settings, and shards.
+- **Primary shard:** the primary copy of a portion of an index's data; documents are distributed to primary shards according to routing rules.
+- **Replica shard:** a copy of a primary shard that increases availability and can share search load.
+- **Cluster state:** shared information about nodes, indices, mappings, routing, and administrative components required for nodes to coordinate.
 
-Vai trò node được khai báo qua setting `node.roles` trong cấu hình khởi động, ví dụ:
+Node roles are declared via the `node.roles` setting in the startup configuration, for example:
 
 ~~~yaml
 node.name: es-01
 node.roles: [ master, data, ingest ]
 ~~~
 
-Đây là ví dụ một node **đa vai trò**, hữu ích khi học tập hoặc triển khai nhỏ. Khi bỏ hẳn `node.roles`, Elasticsearch dùng tập vai trò mặc định phù hợp với phiên bản. Khi khai báo danh sách tường minh, chỉ các vai trò trong danh sách đó được gán, ngoài khả năng phối hợp request vốn có ở mọi node.
+This is an example of a **multi-role** node, useful for learning or small deployments. When `node.roles` is omitted entirely, Elasticsearch uses the default set of roles appropriate for the version. When an explicit list is declared, only the roles in that list are assigned, in addition to the request-coordinating capability inherent to every node.
 
-## 2. Bản đồ vai trò trong cluster
+## 2. Map of roles in a cluster
 
-| Vai trò | Setting thường gặp | Công việc chính | Dấu hiệu cần quan tâm |
+| Role | Common setting | Primary responsibilities | Signals to monitor |
 | --- | --- | --- | --- |
-| **Master-eligible** | `master` | Có thể tham gia bầu chọn master và công bố cluster state | Ổn định, đủ quorum, phản hồi cluster-state |
-| **Elected master** | Một trong các node master-eligible được bầu | Điều phối metadata, thay đổi cluster state và các quyết định phân bổ shard | Cluster state và khả năng cluster xử lý thay đổi |
-| **Data** | `data` hoặc các vai trò dữ liệu chuyên biệt như `data_hot`, `data_content` | Lưu primary/replica shard; index, search, aggregation trên shard | Dung lượng đĩa, I/O, CPU, heap, tải truy vấn |
-| **Ingest** | `ingest` | Thực thi ingest pipeline trên document trước khi index | Tốc độ xử lý, CPU, thời gian processor, lỗi pipeline |
-| **Coordinating** | Có ở **mọi node**, không có tên role riêng | Tiếp nhận request, định tuyến, tổng hợp kết quả | CPU, heap, mạng và tải request |
-| **Coordinating-only** | `node.roles: []` | Chỉ làm nhiệm vụ điều phối request, không có các role liệt kê ở trên | Tài nguyên tổng hợp/gather, số lượng node cần thiết |
+| **Master-eligible** | `master` | Can participate in master election and cluster state publication | Stability, sufficient quorum, cluster-state responsiveness |
+| **Elected master** | One of the elected master-eligible nodes | Coordinates metadata, cluster state changes, and shard allocation decisions | Cluster state and the cluster's ability to process changes |
+| **Data** | `data` or specialized data roles such as `data_hot`, `data_content` | Holds primary/replica shards; executes indexing, search, and aggregations on shards | Disk capacity, I/O, CPU, heap, query load |
+| **Ingest** | `ingest` | Executes ingest pipelines on documents before indexing | Processing speed, CPU, processor execution time, pipeline errors |
+| **Coordinating** | Present on **every node**, no dedicated role name | Receives requests, routes them, and merges results | CPU, heap, network, and request load |
+| **Coordinating-only** | `node.roles: []` | Acts solely as a request coordinator without any of the roles listed above | Gather/aggregation resources, required node count |
 
-Sơ đồ sau minh họa cách các vai trò thường phối hợp; đường đi thực tế có thể đổi theo endpoint, pipeline, phiên bản và cách chọn node:
+The following diagram illustrates how roles typically interact; the actual path can vary depending on the endpoint, pipeline, version, and node selection:
 
 ~~~mermaid
 flowchart LR
-    App["Ứng dụng / Java Client"] --> C["Coordinating node"]
-    C -->|Ghi có pipeline| I["Ingest node"]
-    I -->|Document đã xử lý| D1["Data node A: primary shard"]
-    D1 -->|Sao chép thay đổi| D2["Data node B: replica shard"]
-    C -->|Search trên shard| D1
-    C -->|Search trên shard| D2
-    D1 -->|Kết quả shard| C
-    D2 -->|Kết quả shard| C
+    App["Application / Java Client"] --> C["Coordinating node"]
+    C -->|Write with pipeline| I["Ingest node"]
+    I -->|Processed document| D1["Data node A: primary shard"]
+    D1 -->|Replicate changes| D2["Data node B: replica shard"]
+    C -->|Search on shard| D1
+    C -->|Search on shard| D2
+    D1 -->|Shard results| C
+    D2 -->|Shard results| C
     M["Elected master"] -. "Cluster state / shard allocation" .-> D1
     M -. "Cluster state / shard allocation" .-> D2
 ~~~
 
-Điểm dễ nhầm nhất: **master không phải máy chủ bắt buộc xử lý mọi truy vấn tìm kiếm**. Cluster master quản lý trạng thái và điều phối metadata; các data node thực thi phần lớn công việc trên shard; node nhận request phối hợp và tổng hợp kết quả.
+The most common misconception: **the master is not a server that must process every search query**. The cluster master manages state and coordinates metadata; data nodes execute most of the shard-level work; the node receiving the request coordinates and merges the results.
 
-## 3. Master-eligible node: tham gia quản trị cluster
+## 3. Master-eligible node: participating in cluster management
 
-Một **master-eligible node** có `master` trong `node.roles`. Nó có khả năng tham gia cơ chế bầu chọn; tại một thời điểm bình thường, chỉ **một node là elected master** của cluster.
+A **master-eligible node** has `master` in `node.roles`. It can participate in the election mechanism; at any normal point in time, only **one node is the elected master** of the cluster.
 
-Elected master điều phối những thay đổi quan trọng của cluster state, ví dụ:
+The elected master coordinates critical cluster state changes, for example:
 
-1. Cập nhật metadata index và mapping khi có thay đổi hợp lệ.
-2. Phối hợp quyết định phân bổ, di chuyển và phục hồi shard.
-3. Xử lý sự kiện node tham gia hoặc rời cluster.
-4. Công bố phiên bản cluster state mới cho những node liên quan.
+1. Updating index metadata and mappings when valid changes occur.
+2. Coordinating shard allocation, relocation, and recovery decisions.
+3. Handling node join or leave events.
+4. Publishing new cluster state versions to the relevant nodes.
 
-Master-eligible node **không đồng nghĩa** với node đang làm master. Những node master-eligible còn lại cần sẵn sàng tham gia bầu chọn khi có sự cố và có thể tiếp nhận cluster state từ elected master.
+A master-eligible node is **not synonymous** with the node currently acting as master. The remaining master-eligible nodes must remain ready to participate in an election when a failure occurs and be able to receive cluster state updates from the elected master.
 
-### 3.1. Bầu chọn và quorum
+### 3.1. Election and quorum
 
-Elasticsearch dùng cơ chế đồng thuận để duy trì một master được bầu hợp lệ. Việc bầu master phụ thuộc **đa số của voting configuration hiện hành**, không nên đơn giản hiểu là “bất kỳ hai node nào cũng lập cluster được”. Trong kiến trúc điển hình với **ba master-eligible node tham gia bỏ phiếu**, cluster có thể tiếp tục có quorum khi một trong ba node không khả dụng.
+Elasticsearch uses a consensus mechanism to maintain a validly elected master. Master election depends on a **majority of the current voting configuration**, and should not be oversimplified as "any two nodes can form a cluster." In a typical architecture with **three voting master-eligible nodes**, the cluster can maintain quorum when one of the three nodes becomes unavailable.
 
 ~~~mermaid
 flowchart TD
-    V["Voting configuration: 3 thành viên"] --> A["es-master-1"]
+    V["Voting configuration: 3 members"] --> A["es-master-1"]
     V --> B["es-master-2"]
     V --> C["es-master-3"]
-    A --> Q{"Có ít nhất 2 phiếu?"}
+    A --> Q{"At least 2 votes?"}
     B --> Q
     C --> Q
-    Q -->|Có| H["Có thể duy trì / bầu master hợp lệ"]
-    Q -->|Không| N["Không có quorum: không thể bầu master mới"]
+    Q -->|Yes| H["Can maintain / elect a valid master"]
+    Q -->|No| N["No quorum: cannot elect a new master"]
 ~~~
 
-Quorum giúp hạn chế hiện tượng hai phân vùng mạng đều tự nhận quyền master. Nếu cluster mất quorum, nhiều thao tác cần cập nhật cluster state sẽ không tiến hành được; không dùng thủ thuật khởi tạo cluster mới để che giấu sự cố quorum của cluster hiện hữu.
+Quorum helps prevent two network partitions from both claiming mastership. If a cluster loses quorum, many operations that require updating cluster state cannot proceed; never use tricks that initialize a new cluster to mask a quorum failure in an existing cluster.
 
 ### 3.2. Dedicated master-eligible node
 
-Trong cluster lớn, có thể dành một số node **chỉ** cho nhiệm vụ master-eligible:
+In large clusters, certain nodes can be dedicated **exclusively** to the master-eligible role:
 
 ~~~yaml
 cluster.name: search-prod
@@ -92,26 +92,26 @@ node.name: es-master-1
 node.roles: [ master ]
 ~~~
 
-Những node này không giữ data shard và không thực thi ingest pipeline. Tuy nhiên, **chúng vẫn có khả năng coordinating** do mọi node Elasticsearch có thể phối hợp request. Vì master quan trọng đối với sự ổn định toàn cluster, nên **không cố ý đưa tải tìm kiếm, bulk indexing hoặc aggregation lớn qua dedicated master**. Ứng dụng và load balancer nên ưu tiên data node phù hợp hoặc dedicated coordinating node.
+These nodes do not hold data shards and do not execute ingest pipelines. However, **they still have coordinating capability** because every Elasticsearch node can coordinate requests. Since the master is critical to overall cluster stability, **do not intentionally route search traffic, bulk indexing, or heavy aggregations through dedicated masters**. Applications and load balancers should prefer appropriate data nodes or dedicated coordinating nodes.
 
-Không phải mọi cluster đều cần dedicated master. Với lab hoặc cụm rất nhỏ, node kiêm `master`, `data`, `ingest` thường đơn giản và tiết kiệm tài nguyên hơn.
+Not every cluster needs dedicated masters. For labs or very small clusters, nodes combining `master`, `data`, and `ingest` are usually simpler and more resource-efficient.
 
-### 3.3. Voting-only node là gì?
+### 3.3. What is a voting-only node?
 
-Một node có `master` và `voting_only` tham gia cơ chế bầu/chấp thuận cluster-state, nhưng **không đủ điều kiện trở thành elected master**:
+A node with `master` and `voting_only` participates in cluster-state elections and acknowledgements, but is **not eligible to become the elected master**:
 
 ~~~yaml
 node.name: es-voter-3
 node.roles: [ master, voting_only ]
 ~~~
 
-Đây là lựa chọn có điều kiện khi thiết kế topology voting và khả năng chịu lỗi, không phải cách thay thế máy chủ “miễn phí”. Voting-only node vẫn phải đủ ổn định, có mạng và tài nguyên phù hợp để không làm chậm tiến trình xuất bản cluster state. Quyết định dùng nó cần dựa trên **voting configuration** thực tế, thay vì chỉ nhìn số node có vai trò master.
+This is a conditional option when designing voting topology and fault tolerance, not a "free" server replacement. A voting-only node still needs to be sufficiently stable, with adequate networking and resources so it does not slow down cluster state publication. Deciding to use it should be based on the actual **voting configuration**, rather than just counting nodes with the master role.
 
-## 4. Data node: thực thi công việc trên shard
+## 4. Data node: executing work on shards
 
-**Data node** giữ các shard của index và xử lý công việc dữ liệu: lập chỉ mục document, truy vấn, lọc, tính điểm liên quan, aggregation, đọc/ghi dữ liệu Lucene và phục hồi shard. Đây thường là nhóm node sử dụng phần lớn tài nguyên CPU, heap, I/O và đĩa trong hệ thống tìm kiếm.
+**Data nodes** hold index shards and handle data workloads: indexing documents, querying, filtering, relevance scoring, aggregations, reading/writing Lucene data, and shard recovery. This is typically the group of nodes consuming most of the CPU, heap, I/O, and disk resources in a search system.
 
-Ví dụ một data node không kiêm master hay ingest:
+Example of a data node without master or ingest roles:
 
 ~~~yaml
 cluster.name: search-prod
@@ -119,11 +119,11 @@ node.name: es-data-1
 node.roles: [ data ]
 ~~~
 
-Khi ghi document, request được chuyển tới **primary shard** chịu trách nhiệm về document đó; thao tác được sao chép tới các bản replica tương ứng theo cơ chế replication của Elasticsearch. Khi tìm kiếm, mỗi shard liên quan thường được phục vụ bởi một bản sao shard thích hợp, sau đó node phối hợp tổng hợp kết quả.
+When writing a document, the request is routed to the **primary shard** responsible for that document; the operation is replicated to the corresponding replica copies according to Elasticsearch's replication mechanism. When searching, each relevant shard is typically served by an appropriate shard copy, after which the coordinating node merges the results.
 
-### 4.1. Primary và replica phải được đặt hợp lý
+### 4.1. Primary and replica shards must be placed properly
 
-Giả sử một index có **2 primary shard** và **1 replica cho mỗi primary**:
+Suppose an index has **2 primary shards** and **1 replica per primary**:
 
 ~~~text
 Index: products
@@ -134,43 +134,43 @@ Data node A: P0, R1
 Data node B: R0, P1
 ~~~
 
-Primary và replica của **cùng một shard** không được đặt trên cùng node. Khi một node ngừng hoạt động, cluster có thể chuyển bản sao còn sống thành primary tùy trạng thái và điều kiện của cụm. Quá trình này khác với việc khôi phục dữ liệu từ snapshot: replica giúp nâng cao tính sẵn sàng, còn snapshot cần thiết để phục hồi trước nhiều dạng mất dữ liệu hoặc xóa nhầm.
+A primary and a replica of the **same shard** cannot be placed on the same node. When a node goes down, the cluster can promote a surviving copy to primary depending on cluster state and conditions. This process differs from restoring data from a snapshot: replicas improve availability, whereas snapshots are necessary to recover from many forms of data loss or accidental deletion.
 
-Độ bền và khả năng sẵn sàng phụ thuộc cả vào tình trạng replica tại thời điểm lỗi, cấu hình phân bổ, số node và khả năng có đủ quorum cho quyết định cluster.
+Durability and availability depend on the replica state at the time of failure, allocation configuration, node count, and the ability to maintain quorum for cluster decisions.
 
-### 4.2. Vai trò data chuyên biệt theo tier
+### 4.2. Specialized data tier roles
 
-Trong những hệ thống lưu log, metric hoặc sự kiện theo thời gian, Elasticsearch còn hỗ trợ các **data tier roles** cho các chiến lược quản lý dữ liệu khác nhau:
+In systems storing logs, metrics, or time-series events, Elasticsearch also supports **data tier roles** for different data management strategies:
 
-| Role | Định hướng điển hình | Ví dụ sử dụng |
+| Role | Typical focus | Usage examples |
 | --- | --- | --- |
-| `data_content` | Dữ liệu nội dung ít phụ thuộc thời gian, thường phục vụ truy vấn ứng dụng | Danh mục sản phẩm, bài viết, tài liệu |
-| `data_hot` | Dữ liệu mới, thường có hoạt động ghi và đọc nhiều | Log, sự kiện vừa đến |
-| `data_warm` | Dữ liệu ít ghi hơn nhưng vẫn thường xuyên được truy vấn | Log lịch sử gần |
-| `data_cold` | Dữ liệu ít truy cập, tối ưu chi phí lưu trữ | Log cũ cần tra cứu theo yêu cầu |
-| `data_frozen` | Dữ liệu rất ít truy vấn, thường dùng searchable snapshots | Lưu giữ dài hạn với truy vấn không thường xuyên |
+| `data_content` | Less time-dependent content data, typically serving application queries | Product catalogs, articles, documents |
+| `data_hot` | Recent data, typically experiencing heavy write and read activity | Newly arriving logs and events |
+| `data_warm` | Data with fewer writes but still queried frequently | Recent historical logs |
+| `data_cold` | Infrequently accessed data, optimized for storage cost | Older logs queried on demand |
+| `data_frozen` | Very rarely queried data, typically using searchable snapshots | Long-term retention with infrequent queries |
 
-Ví dụ node chỉ có vai trò lưu data cho nội dung và dữ liệu mới:
+Example of a node holding data roles only for content and hot data:
 
 ~~~yaml
 node.name: es-data-hot-1
 node.roles: [ data_hot, data_content ]
 ~~~
 
-Khi thiết kế tier, cần phân biệt `data` chung với các vai trò `data_*` chuyên biệt. Nếu muốn index tự phân bổ theo tier, phải đồng thời xây dựng quy tắc allocation và chính sách vòng đời phù hợp; **đặt tên role không tự chuyển shard theo thời gian**. Khả năng dùng cold/frozen, searchable snapshots và lựa chọn lưu trữ còn tùy phiên bản, bản quyền và hình thức triển khai.
+When designing tiers, distinguish the general `data` role from specialized `data_*` roles. If you want indices to allocate across tiers automatically, you must also configure appropriate allocation rules and lifecycle policies; **naming a role alone does not automatically move shards over time**. Support for cold/frozen tiers, searchable snapshots, and storage options also depends on the version, license, and deployment model.
 
-## 5. Ingest node: xử lý document trước khi index
+## 5. Ingest node: processing documents before indexing
 
-**Ingest node** có vai trò `ingest` và thực thi **ingest pipeline**: một chuỗi processor biến đổi document trước khi document được ghi vào shard.
+An **ingest node** has the `ingest` role and executes **ingest pipelines**: a sequence of processors that transform documents before they are written to a shard.
 
-Ứng dụng phổ biến:
+Common use cases:
 
-- Chuẩn hóa tên field, thêm thông tin nguồn hay thời gian tiếp nhận.
-- Tách hoặc chuyển đổi dữ liệu từ log và sự kiện.
-- Chuẩn bị nội dung để lập chỉ mục theo mapping đã định.
-- Làm giàu dữ liệu khi processor, kết nối hoặc khả năng triển khai hỗ trợ.
+- Normalizing field names, adding source metadata or ingestion timestamps.
+- Extracting or transforming data from logs and events.
+- Preparing content for indexing according to a defined mapping.
+- Enriching data when supported by processors, connectors, or deployment capabilities.
 
-Ví dụ node chuyên ingest:
+Example of a dedicated ingest node:
 
 ~~~yaml
 cluster.name: search-prod
@@ -178,18 +178,18 @@ node.name: es-ingest-1
 node.roles: [ ingest ]
 ~~~
 
-Ingest node ở cấu hình trên không lưu data shard, nhưng vẫn có khả năng coordinating. Nó phù hợp khi pipeline sử dụng CPU đáng kể, chẳng hạn grok trên nhiều log, xử lý chuỗi phức tạp hoặc các processor làm giàu có chi phí lớn. Với workload nhỏ, `ingest` thường có thể ở chung với data node để giảm chi phí mạng và vận hành.
+An ingest node with the configuration above does not store data shards, though it still has coordinating capability. It is suitable when pipelines consume significant CPU, such as running grok across many logs, complex string processing, or expensive enrichment processors. For small workloads, `ingest` can often be co-located with data nodes to reduce network and operational overhead.
 
-### 5.1. Minh họa một ingest pipeline
+### 5.1. Illustrating an ingest pipeline
 
-Pipeline minh họa bổ sung trường `ingest_source` để nhận biết document đã đi qua bước xử lý:
+This illustrative pipeline adds an `ingest_source` field to indicate that a document passed through processing:
 
 ~~~http
 PUT /_ingest/pipeline/mark-ingested
 Content-Type: application/json
 
 {
-  "description": "Đánh dấu document đi qua pipeline",
+  "description": "Mark documents processed by the pipeline",
   "processors": [
     {
       "set": {
@@ -201,41 +201,41 @@ Content-Type: application/json
 }
 ~~~
 
-Sử dụng pipeline trong thao tác ghi:
+Using the pipeline in a write operation:
 
 ~~~http
 PUT /products/_doc/p-1001?pipeline=mark-ingested
 Content-Type: application/json
 
 {
-  "name": "Tai nghe Bluetooth",
+  "name": "Bluetooth Headphones",
   "category": "audio"
 }
 ~~~
 
-Elasticsearch xử lý document bằng pipeline trước khi index. Nếu node đầu tiên nhận request không có vai trò `ingest` mà request cần pipeline, cluster phải chuyển công việc tới node có khả năng ingest. Cấu hình deployment phải bảo đảm có ingest node khả dụng cho những luồng bắt buộc xử lý pipeline.
+Elasticsearch processes the document through the pipeline before indexing it. If the first node receiving the request does not have the `ingest` role and the request requires a pipeline, the cluster must forward the work to a node with ingest capability. Deployment configuration must ensure ingest nodes are available for flows that require pipeline processing.
 
-**Ingest pipeline không giống Logstash**: Logstash là một thành phần xử lý dòng dữ liệu có thể chạy độc lập ở ngoài Elasticsearch; ingest pipeline được thực thi trong node Elasticsearch. Chọn nơi xử lý dựa trên nguồn dữ liệu, processor, chi phí CPU, độ phức tạp pipeline và khả năng mở rộng.
+**Ingest pipelines are not the same as Logstash**: Logstash is a standalone data processing pipeline component that runs outside Elasticsearch; ingest pipelines execute inside Elasticsearch nodes. Choose where to process based on data sources, processors, CPU cost, pipeline complexity, and scalability.
 
-### 5.2. Bẫy thường gặp với ingest
+### 5.2. Common ingest pitfalls
 
-1. Pipeline lỗi do trường thiếu, sai kiểu dữ liệu hoặc processor không hỗ trợ.
-2. Processor đắt đỏ chạy trên data/master node có thể làm tăng độ trễ những công việc khác khi node kiêm nhiều role.
-3. Ghi Bulk API với pipeline phức tạp có thể tiêu thụ CPU lớn ngay cả khi cluster còn nhiều dung lượng đĩa.
-4. Pipeline chỉ xử lý dữ liệu **lúc đi vào**, không tự thay đổi những document đã được lập chỉ mục trước đó.
+1. Pipeline failures caused by missing fields, wrong data types, or unsupported processors.
+2. Expensive processors running on data/master nodes can increase latency for other workloads when nodes share multiple roles.
+3. Bulk API writes with complex pipelines can consume heavy CPU even when the cluster still has plenty of disk space.
+4. Pipelines only process data **at ingestion time**; they do not automatically modify documents that have already been indexed.
 
-Có thể dùng `POST /_ingest/pipeline/mark-ingested/_simulate` để thử trước, và `GET /_nodes/stats/ingest` để quan sát thống kê pipeline theo node.
+You can use `POST /_ingest/pipeline/mark-ingested/_simulate` to test beforehand, and `GET /_nodes/stats/ingest` to inspect per-node pipeline statistics.
 
-## 6. Coordinating node: điểm điều phối request
+## 6. Coordinating node: request coordination point
 
-**Mọi node Elasticsearch đều có thể làm coordinating node** khi nhận yêu cầu từ client. Vai trò này **không được bật/tắt bằng một tên role**. Nó gồm các công việc như:
+**Every Elasticsearch node can act as a coordinating node** when receiving a request from a client. This role **is not enabled or disabled by a role name**. Its responsibilities include:
 
-- Phân tích và định tuyến request tới các shard hoặc node cần thiết.
-- Với search, thu thập và kết hợp kết quả từ các shard; áp dụng giai đoạn reduce.
-- Với truy vấn trả nhiều hit hoặc aggregation lớn, quản lý chi phí kết hợp kết quả và bộ nhớ trên node tiếp nhận.
-- Gửi phản hồi cuối cùng về ứng dụng, ví dụ Java API Client hoặc Spring Data Elasticsearch.
+- Parsing and routing requests to the required shards or nodes.
+- For search, gathering and combining results from shards; applying the reduce phase.
+- For queries returning many hits or large aggregations, managing result-merging overhead and memory on the receiving node.
+- Sending the final response back to the application, such as the Java API Client or Spring Data Elasticsearch.
 
-Node **coordinating-only** có danh sách role rỗng:
+A **coordinating-only** node has an empty role list:
 
 ~~~yaml
 cluster.name: search-prod
@@ -243,13 +243,13 @@ node.name: es-coord-1
 node.roles: []
 ~~~
 
-Node này không đảm nhiệm master, data hoặc ingest, nhưng vẫn nhận request, duy trì cluster state cần thiết và phối hợp các tác vụ phân tán. Việc dedicated coordinating node hữu ích khi có nhiều dịch vụ client, query fan-out cao hoặc cần tách tải tổng hợp khỏi data node.
+This node does not take on master, data, or ingest responsibilities, yet it still receives requests, maintains the necessary cluster state, and coordinates distributed tasks. Dedicated coordinating nodes are useful when there are many client services, high query fan-out, or a need to offload aggregation merging from data nodes.
 
-Tuy nhiên, **thêm coordinating-only node không tự cải thiện hiệu năng**. Chúng cũng cần CPU, heap và băng thông mạng; quá nhiều node tạo thêm chi phí duy trì cluster state. Phải đo tải trước khi nhân rộng.
+However, **adding coordinating-only nodes does not automatically improve performance**. They also require CPU, heap, and network bandwidth; too many nodes add cluster state maintenance overhead. Measure load before scaling them out.
 
-### 6.1. Luồng truy vấn tìm kiếm
+### 6.1. Search query flow
 
-Ví dụ ứng dụng gửi một Query DSL có `match` và `terms aggregation`:
+Suppose an application sends a Query DSL request with `match` and a `terms` aggregation:
 
 ~~~http
 GET /products/_search
@@ -257,7 +257,7 @@ Content-Type: application/json
 
 {
   "query": {
-    "match": { "name": "tai nghe bluetooth" }
+    "match": { "name": "bluetooth headphones" }
   },
   "aggs": {
     "categories": {
@@ -268,15 +268,15 @@ Content-Type: application/json
 }
 ~~~
 
-Truy vấn giả định `name` được mapping kiểu `text` và `category.keyword` thực sự tồn tại, là trường `keyword`. Nếu index dùng `category` trực tiếp là `keyword`, hãy aggregation trên `category` thay vì `category.keyword`.
+This query assumes `name` is mapped as `text` and `category.keyword` actually exists as a `keyword` field. If the index uses `category` directly as `keyword`, aggregate on `category` instead of `category.keyword`.
 
-Luồng khái quát:
+High-level flow:
 
-1. Client gửi request tới node A; A trở thành coordinating node của request.
-2. A dùng cluster state và routing để xác định những shard liên quan.
-3. A gửi công việc truy vấn tới một bản sao phù hợp của mỗi shard; data node thực hiện truy vấn Lucene, chấm điểm và tính phần aggregation của shard.
-4. A **reduce/merge** các kết quả, xác định top hits hoặc tổng hợp aggregation, rồi thực hiện bước lấy document cần thiết khi phù hợp với kiểu search.
-5. A trả response cho client.
+1. The client sends the request to node A; A becomes the coordinating node for the request.
+2. A uses cluster state and routing to determine the relevant shards.
+3. A dispatches the query work to an appropriate copy of each shard; data nodes execute the Lucene query, score documents, and compute each shard's partial aggregation.
+4. A **reduces/merges** the results, determines the top hits or combined aggregations, and performs the fetch step when appropriate for the search type.
+5. A returns the response to the client.
 
 ~~~mermaid
 sequenceDiagram
@@ -293,139 +293,139 @@ sequenceDiagram
     C-->>App: Search response
 ~~~
 
-Sơ đồ đơn giản hóa các giai đoạn query/fetch. Search thực tế còn phụ thuộc vào routing, bản sao shard được chọn, loại truy vấn và các tối ưu trong phiên bản Elasticsearch. Điểm quan trọng là **coordinating node tập hợp kết quả** trong khi **data nodes thực thi tìm kiếm trên shard**.
+The diagram simplifies the query/fetch phases. Actual search execution also depends on routing, selected shard copies, query types, and optimizations in the Elasticsearch version. The key takeaway is that **the coordinating node gathers and merges results** while **data nodes execute the search on shards**.
 
-### 6.2. Luồng ghi document
+### 6.2. Document write flow
 
-Đường đi khi ghi document có thể là:
+A document write path can look like:
 
 ~~~text
 Java Client
-  -> node nhận request (coordinating)
-  -> ingest node (nếu cần pipeline)
-  -> data node đang giữ primary shard
-  -> các data node giữ replica tương ứng
-  -> phản hồi ghi
+  -> receiving node (coordinating)
+  -> ingest node (if a pipeline is required)
+  -> data node holding the primary shard
+  -> data nodes holding the corresponding replicas
+  -> write response
 ~~~
 
-Node nhận request không cần là node đang giữ shard. Điều này giải thích vì sao client có thể kết nối qua nhiều node mà vẫn ghi đúng document bằng cùng index và ID. Việc ghi hoàn thành, yêu cầu số bản sao hoạt động, refresh và thời điểm document có thể được tìm thấy là những khái niệm khác nhau; Elasticsearch có tính **near real-time search**.
+The receiving node does not need to hold the target shard. This explains why clients can connect through multiple nodes and still write the right document using the same index and ID. Write completion, active shard copy requirements, refresh, and when a document becomes searchable are distinct concepts; Elasticsearch provides **near real-time search**.
 
-## 7. Chọn vai trò theo quy mô triển khai
+## 7. Choosing roles by deployment scale
 
-Không có một bố cục đúng cho tất cả cluster. Những mô hình dưới đây chỉ thể hiện nguyên tắc thiết kế:
+There is no single layout that fits every cluster. The patterns below illustrate design principles only:
 
-| Mô hình | Phân vai tham khảo | Khi phù hợp | Đánh đổi |
+| Pattern | Reference role assignment | When appropriate | Trade-offs |
 | --- | --- | --- | --- |
-| **Một node học tập** | `[master, data, ingest]` | Cài Elasticsearch, thử REST API, indexing, search | Không chịu lỗi mất node |
-| **Cluster nhỏ** | Một số node kiêm `master, data, ingest` | Vừa cần phân tán vừa ưu tiên đơn giản | Master dễ chịu ảnh hưởng từ tải ghi/tìm kiếm |
-| **Cluster lớn, chuyên trách** | Master-eligible riêng; data nodes riêng; ingest theo nhu cầu; coordinator theo tải | Nhiều shard, bulk indexing, pipeline và query lớn | Tốn tài nguyên và phức tạp vận hành |
-| **Observability / dữ liệu theo thời gian** | Master riêng, data tiers, ingest nếu pipeline nặng, coordinator khi cần | Log, metric, trace và lifecycle | Cần kế hoạch retention, allocation và chi phí tier |
+| **Single-node learning** | `[master, data, ingest]` | Installing Elasticsearch, testing REST APIs, indexing, search | No fault tolerance for node loss |
+| **Small cluster** | Several nodes combining `master, data, ingest` | Need distribution while prioritizing simplicity | Master can be impacted by write/search load |
+| **Large, dedicated cluster** | Dedicated master-eligible; dedicated data nodes; ingest as needed; coordinators by load | Many shards, bulk indexing, heavy pipelines and queries | Higher resource cost and operational complexity |
+| **Observability / time-series data** | Dedicated masters, data tiers, ingest if heavy pipelines, coordinators when needed | Logs, metrics, traces, and lifecycle management | Requires retention, allocation, and tier cost planning |
 
-Ví dụ cấu hình vai trò **để đọc và so sánh**, không phải cả một cluster đã sẵn sàng cho production:
+Example role configurations **for reading and comparison**, not a complete production-ready cluster:
 
 ~~~yaml
-# node 1, 2, 3: từng node có file và node.name riêng
+# nodes 1, 2, 3: each node has its own config file and node.name
 node.roles: [ master ]
 
-# data node phục vụ index nội dung và data mới
+# data node serving content and hot data indices
 node.roles: [ data_content, data_hot ]
 
-# ingest chuyên trách
+# dedicated ingest
 node.roles: [ ingest ]
 
-# coordinator chuyên trách
+# dedicated coordinator
 node.roles: []
 ~~~
 
-Mỗi block nêu một **loại node khác nhau**; không dán cả bốn dòng `node.roles` vào một file. Cần cấu hình `cluster.name`, discovery, mạng, TLS, quyền truy cập, volume và dung lượng phù hợp cho từng node.
+Each block represents a **different node type**; do not paste all four `node.roles` lines into a single file. Each node must also be properly configured for `cluster.name`, discovery, networking, TLS, access control, volumes, and capacity.
 
-### 7.1. Quy tắc thiết kế thực tế
+### 7.1. Practical design rules
 
-**Dành đủ master-eligible node cho quorum.** Master ổn định giúp cluster quản lý metadata và shard allocation. Trong các triển khai cần tính sẵn sàng cao, ba master-eligible node đủ ổn định và phân tán lỗi là lựa chọn phổ biến, nhưng vẫn phải kiểm tra voting configuration thật.
+**Provision enough master-eligible nodes for quorum.** A stable master helps the cluster manage metadata and shard allocation. In deployments requiring high availability, three stable, fault-isolated master-eligible nodes are a common choice, though you must still verify the actual voting configuration.
 
-**Tách ingest khi pipeline gây nghẽn.** Nếu CPU của các data node tăng mạnh khi parse log hoặc xử lý sự kiện, cân nhắc dedicated ingest node. Chỉ tách khi số liệu cho thấy cần thiết.
+**Separate ingest when pipelines create bottlenecks.** If data node CPU spikes during log parsing or event processing, consider dedicated ingest nodes. Only split them out when metrics show it is necessary.
 
-**Tăng data node theo dữ liệu và truy vấn.** Chú ý dung lượng đĩa, số shard, heap, I/O, tải search và replica. Không coi việc thêm node là biện pháp sửa mọi mapping/query không hiệu quả.
+**Scale data nodes according to data and query load.** Watch disk capacity, shard count, heap, I/O, search load, and replicas. Do not treat adding nodes as a cure-all for inefficient mappings or queries.
 
-**Tăng coordinating node theo tải fan-out và reduce.** Quan sát CPU/heap/mạng, số lượng request, aggregation và hiệu năng p95/p99. Không gửi ứng dụng tới dedicated master khi có lựa chọn phù hợp hơn.
+**Scale coordinating nodes according to fan-out and reduce load.** Monitor CPU/heap/network, request volume, aggregations, and p95/p99 latency. Avoid sending application traffic to dedicated masters when better options exist.
 
-**Tổ chức vùng lỗi.** Với nhiều máy, cân nhắc placement/awareness theo zone, phân tán master voters và shard replicas để tránh một lỗi máy hoặc zone làm mất quorum lẫn dữ liệu.
+**Organize failure domains.** Across multiple machines, consider zone placement/awareness, distributing master voters and shard replicas so a single machine or zone failure does not compromise both quorum and data.
 
-## 8. Xem vai trò đang chạy bằng Elasticsearch API
+## 8. Inspecting active roles with Elasticsearch APIs
 
-Sau khi xác thực đúng quyền và endpoint TLS/HTTP, có thể dùng các API read-only sau:
+With proper permissions and TLS/HTTP endpoints configured, you can use these read-only APIs:
 
 ~~~http
-# Danh sách node, role và node đang là elected master
+# List nodes, roles, and the current elected master
 GET /_cat/nodes?v&h=name,ip,node.role,master,heap.percent,cpu
 
-# Cấu hình roles và tên node ở dạng JSON
+# Node roles and names in JSON format
 GET /_nodes?filter_path=nodes.*.name,nodes.*.roles
 
-# Cluster health: tình trạng shard primary/replica
+# Cluster health: primary/replica shard status
 GET /_cluster/health
 
-# Vị trí các shard và phân biệt primary/replica
+# Shard locations and primary/replica distinction
 GET /_cat/shards?v
 
-# Thống kê ingest pipeline của các node
+# Per-node ingest pipeline statistics
 GET /_nodes/stats/ingest
 ~~~
 
-Khi xem kết quả:
+When reading the output:
 
-- Trong `_cat/nodes`, ký hiệu tại cột `master` cho biết node hiện là elected master; cột `node.role` cho biết các role nhưng ký hiệu có thể cần đối chiếu với phiên bản Elasticsearch.
-- Trong `_nodes`, danh sách `roles` rõ ràng hơn để kiểm tra node dedicated master, ingest, data hoặc coordinating-only.
-- `_cat/shards` giúp kiểm tra primary và replica được phân phối ra sao; replica không được bảo đảm có mặt nếu cluster thiếu node hoặc bị ràng buộc allocation.
-- `_cluster/health` giúp xác định tình trạng cluster, nhưng màu `green` không tự chứng minh hiệu năng tìm kiếm tốt hay dữ liệu đã được backup.
+- In `_cat/nodes`, the indicator in the `master` column shows which node is currently the elected master; the `node.role` column shows the roles, though the single-letter codes may need to be checked against your Elasticsearch version.
+- In `_nodes`, the `roles` array is clearer for verifying dedicated master, ingest, data, or coordinating-only nodes.
+- `_cat/shards` helps verify how primary and replica shards are distributed; replicas are not guaranteed to be present if the cluster lacks nodes or hits allocation constraints.
+- `_cluster/health` indicates cluster status, but `green` alone does not prove good search performance or that data is backed up.
 
-Cần phân quyền đọc cluster monitoring phù hợp cho người dùng/ứng dụng vận hành. CAT API phù hợp cho kiểm tra của con người; hệ thống tự động nên ưu tiên JSON API và các chỉ số có cấu trúc.
+Grant appropriate cluster monitoring read permissions to operators and monitoring apps. The CAT API is intended for human inspection; automated systems should prefer JSON APIs and structured metrics.
 
-## 9. Thực hành suy luận khi node lỗi
+## 9. Practice: reasoning through node failures
 
-Giả sử cluster có ba master-eligible node, hai data node đang giữ primary và replica, cùng một ingest node chuyên trách. Xét từng tình huống:
+Suppose a cluster has three master-eligible nodes, two data nodes holding primaries and replicas, and one dedicated ingest node. Consider each scenario:
 
-| Sự cố | Hệ quả có thể xảy ra | Cần kiểm tra |
+| Incident | Possible impact | What to check |
 | --- | --- | --- |
-| Elected master rời cluster | Các voter còn quorum có thể bầu master mới | Voting configuration, log election, ổn định mạng |
-| Mất quorum của voting configuration | Không thể bầu master mới và nhiều thay đổi cluster state bị chặn | Kết nối giữa voter, node còn sống, tránh bootstrap sai |
-| Một data node mất kết nối | Replica có thể được promote; một số shard có thể không sẵn sàng | Vị trí primary/replica, sức khỏe shard, storage |
-| Ingest node chuyên trách duy nhất lỗi | Request cần ingest pipeline có thể thất bại hoặc không được xử lý | Khả năng ingest còn lại, thống kê và log pipeline |
-| Coordinating-only node lỗi | Request đi qua node đó thất bại; client có thể chuyển sang node khác nếu được cấu hình | Endpoint, load balancer, retry/timeout của client |
-| Data node CPU cao khi chạy aggregation | Tăng độ trễ từng shard, có thể kéo theo thời gian chờ trên coordinator | Profile query, shard layout, heap, CPU và slow logs |
+| Elected master leaves the cluster | Remaining voters with quorum can elect a new master | Voting configuration, election logs, network stability |
+| Loss of voting configuration quorum | Cannot elect a new master and many cluster state changes are blocked | Connectivity between voters, surviving nodes, avoid improper bootstrapping |
+| One data node disconnects | Replicas may be promoted; some shards may become unavailable | Primary/replica placement, shard health, storage |
+| The only dedicated ingest node fails | Requests requiring ingest pipelines may fail or go unprocessed | Remaining ingest capacity, pipeline stats, and logs |
+| Coordinating-only node fails | Requests routed through that node fail; clients can fail over to other nodes if configured | Endpoints, load balancer, client retry/timeout settings |
+| High data node CPU during aggregations | Increases per-shard latency, potentially extending coordinator wait time | Query profile, shard layout, heap, CPU, and slow logs |
 
-Khả năng chịu lỗi của hệ thống không chỉ phụ thuộc vai trò: cùng lúc cần xem **quorum, shard replicas, hạ tầng mạng, routing client, dung lượng và chính sách phục hồi**.
+System fault tolerance does not depend on roles alone: you must consider **quorum, shard replicas, network infrastructure, client routing, capacity, and recovery policies** together.
 
-## 10. Những nhầm lẫn phổ biến
+## 10. Common misconceptions
 
-**Nhầm 1: Mọi request đi qua elected master.** Thực tế request thường được gửi vào node phù hợp của cluster; node nhận request làm coordinating, data nodes thực thi shard work. Master điều phối cluster metadata.
+**Misconception 1: Every request passes through the elected master.** In reality, requests are typically sent to an appropriate cluster node; the receiving node acts as coordinator while data nodes execute shard work. The master coordinates cluster metadata.
 
-**Nhầm 2: Node không có `data` thì không thể nhận request.** Mọi node đều phối hợp được request. Node `node.roles: []` là coordinating-only, vẫn tiêu thụ heap, mạng và duy trì thông tin cluster.
+**Misconception 2: A node without `data` cannot receive requests.** Every node can coordinate requests. A node with `node.roles: []` is coordinating-only and still consumes heap, network, and maintains cluster information.
 
-**Nhầm 3: `master-eligible` và `elected master` là một.** Nhiều node có thể đủ điều kiện được bầu, nhưng tại một thời điểm bình thường chỉ có một elected master.
+**Misconception 3: `master-eligible` and `elected master` are the same.** Multiple nodes can be eligible for election, but normally only one is the elected master at any time.
 
-**Nhầm 4: Có replica là đủ để thay snapshot.** Replica phục vụ sẵn sàng cao cho shard; xóa nhầm, lỗi logic hoặc sự cố diện rộng vẫn cần snapshot và quy trình khôi phục.
+**Misconception 4: Having replicas is enough to replace snapshots.** Replicas provide high availability for shards; accidental deletions, logic bugs, or widespread failures still require snapshots and restore procedures.
 
-**Nhầm 5: Tách mọi role luôn nhanh hơn.** Chia nhỏ role có chi phí node, kết nối, truyền dữ liệu, cluster-state và vận hành. Với workload nhỏ, node đa vai trò thường hợp lý; với workload lớn, chuyên trách phải dựa vào đo lường.
+**Misconception 5: Splitting every role is always faster.** Separating roles adds node, connection, data transfer, cluster-state, and operational overhead. For small workloads, multi-role nodes are often sensible; for large workloads, specialization should be driven by measurements.
 
-**Nhầm 6: Đổi `node.roles` rồi restart luôn an toàn.** Khi repurpose node đang chứa dữ liệu hoặc metadata, Elasticsearch có các kiểm tra đường dẫn dữ liệu để ngăn khởi động với trạng thái không hợp lệ. Việc đổi từ data node sang master-only hoặc coordinating-only cần quy trình di chuyển shard và repurpose theo hướng dẫn phiên bản đang dùng; không chỉnh trực tiếp một cách tùy tiện trên cluster production.
+**Misconception 6: Changing `node.roles` and restarting is always safe.** When repurposing a node that already holds data or metadata, Elasticsearch performs data path checks to prevent starting in an invalid state. Changing from a data node to master-only or coordinating-only requires shard migration and repurposing procedures according to your version's documentation; never edit it arbitrarily on a production cluster.
 
-## 11. Câu hỏi và bài tập tự luyện
+## 11. Self-practice questions and exercises
 
-1. **Một cluster chỉ có 1 master-eligible node và 5 data node.** Nếu node master-eligible dừng, vì sao 5 data node còn hoạt động không mặc nhiên bầu được master? Bạn sẽ bố trí vai trò thế nào để tăng sẵn sàng?
-2. **Một ứng dụng có tốc độ ghi cao và ingest pipeline nhiều processor.** CPU tăng mạnh, heap data node bị áp lực. Bạn sẽ đo chỉ số gì trước khi quyết định tách ingest node?
-3. **Một truy vấn aggregation cần đọc nhiều shard.** Hãy chỉ ra phần việc của data node và coordinating node, đồng thời giải thích vì sao coordinator cũng cần đủ tài nguyên.
-4. **Một index có 2 primary, 1 replica mỗi primary và 2 data node.** Vẽ vị trí shard hợp lệ; mô tả điều kiện để cluster vẫn phục vụ dữ liệu khi mất một node.
-5. **Một node có `node.roles: []`.** Nó có thể nhận `GET /_search` không? Vì sao node này vẫn cần heap và mạng?
-6. **Một node có `[master, voting_only]`.** Node này có được bầu thành elected master không? Nó đóng góp gì cho cơ chế đồng thuận?
+1. **A cluster has only 1 master-eligible node and 5 data nodes.** If the master-eligible node stops, why can't the 5 running data nodes automatically elect a master? How would you arrange roles to increase availability?
+2. **An application has a high write rate and an ingest pipeline with many processors.** CPU spikes and data node heap is under pressure. Which metrics would you measure before deciding to split out ingest nodes?
+3. **An aggregation query needs to read many shards.** Identify the work done by data nodes versus the coordinating node, and explain why the coordinator also needs sufficient resources.
+4. **An index has 2 primaries, 1 replica per primary, and 2 data nodes.** Draw a valid shard placement; describe the conditions for the cluster to continue serving data when one node is lost.
+5. **A node has `node.roles: []`.** Can it receive `GET /_search`? Why does this node still need heap and networking?
+6. **A node has `[master, voting_only]`.** Can this node be elected as the elected master? What does it contribute to the consensus mechanism?
 
-## 12. Tổng kết kiến thức
+## 12. Key takeaways
 
-Khi thiết kế Elasticsearch phân tán, hãy gắn mỗi vai trò với đúng trách nhiệm:
+When designing distributed Elasticsearch, match each role to its proper responsibility:
 
-- **Master-eligible:** tham gia quản trị và đồng thuận cluster; **elected master** điều phối cluster state.
-- **Data:** lưu và xử lý primary/replica shard; thực hiện phần lớn indexing, search và aggregation.
-- **Ingest:** xử lý document trong pipeline trước khi lập chỉ mục.
-- **Coordinating:** có ở mọi node, nhận/định tuyến request và tổng hợp kết quả; `node.roles: []` tạo node chỉ điều phối.
+- **Master-eligible:** participates in cluster management and consensus; the **elected master** coordinates cluster state.
+- **Data:** stores and processes primary/replica shards; performs most indexing, search, and aggregation work.
+- **Ingest:** processes documents in pipelines before indexing.
+- **Coordinating:** available on every node, receives/routes requests and merges results; `node.roles: []` creates a coordinating-only node.
 
-Ranh giới này giúp phân tích đúng sự cố và lựa chọn topology theo tải thực. Nó cũng là nền tảng cho những chủ đề tiếp theo: shard allocation, Query DSL, tối ưu truy vấn, quản lý data tiers, sao lưu, bảo mật và tích hợp Elasticsearch vào ứng dụng Java/Spring Data Elasticsearch.
+These boundaries help you diagnose incidents accurately and choose a topology matched to real load. They also form the foundation for subsequent topics: shard allocation, Query DSL, query optimization, data tier management, backups, security, and integrating Elasticsearch into Java/Spring Data Elasticsearch applications.

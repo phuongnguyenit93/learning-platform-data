@@ -1,53 +1,53 @@
-# Biến đổi và xác thực XML bằng xslt, xmlvalidate và XMLCatalog
+# Transforming and Validating XML with xslt, xmlvalidate, and XMLCatalog
 
-Apache Ant có thể đưa xử lý XML vào quy trình build thông qua ba thành phần bổ trợ nhau:
+Apache Ant can integrate XML processing into the build workflow through three complementary components:
 
-- Task `<xmlvalidate>` kiểm tra tài liệu XML có đúng cấu trúc và hợp lệ theo quy tắc được cấu hình hay không.
-- Task `<xslt>` áp dụng stylesheet XSLT để biến đổi XML thành HTML, XML khác, văn bản hoặc định dạng đầu ra phù hợp.
-- Data type `<xmlcatalog>` cung cấp ánh xạ định danh XML như PUBLIC ID, SYSTEM ID hoặc URI tới tài nguyên cục bộ, giúp parser tìm DTD và entity mà không phải phụ thuộc vào máy chủ bên ngoài.
+- The `<xmlvalidate>` task checks whether XML documents are well-formed and valid according to configured rules.
+- The `<xslt>` task applies an XSLT stylesheet to transform XML into HTML, another XML format, text, or another suitable output format.
+- The `<xmlcatalog>` data type maps XML identifiers such as PUBLIC ID, SYSTEM ID, or URIs to local resources, helping parsers locate DTDs and entities without depending on external servers.
 
-Một pipeline thường xác thực XML trước, rồi mới biến đổi:
+A typical pipeline validates XML first, then transforms it:
 
 ~~~text
-XML đầu vào + DTD/XSD + XML Catalog
+Input XML + DTD/XSD + XML Catalog
                 |
                 v
-          xmlvalidate
+           xmlvalidate
                 |
-       Hợp lệ?  |  Không hợp lệ
-          |     +------> Dừng build
-          v
-            xslt
-                |
-                v
-       HTML / XML / output khác
+        Valid?  |  Invalid
+           |    +------> Stop build
+           v
+             xslt
                 |
                 v
-       Đưa vào artifact phát hành
+        HTML / XML / other output
+                |
+                v
+        Include in release artifact
 ~~~
 
-Tách các bước này thành target riêng giúp build dừng sớm khi XML sai, tái sử dụng catalog và stylesheet, đồng thời làm rõ đầu vào, đầu ra của từng công đoạn.
+Separating these steps into distinct targets lets the build fail early on invalid XML, reuse catalogs and stylesheets, and clarify the inputs and outputs of each stage.
 
-## 1. Vai trò của từng thành phần
+## 1. Role of Each Component
 
-| Thành phần | Chức năng | Khi nào dùng |
+| Component | Function | When to Use |
 |---|---|---|
-| `<xmlvalidate>` | Phân tích và kiểm tra XML bằng parser được cấu hình | Kiểm tra XML well-formed, DTD hoặc schema validation trước khi xử lý |
-| `<xslt>` | Biến đổi XML theo stylesheet XSLT | Sinh HTML, tài liệu, XML trung gian hoặc nội dung phát hành |
-| `<xmlcatalog>` | Ánh xạ PUBLIC/SYSTEM ID hoặc định danh XML sang tài nguyên | Dùng DTD/entity/schema cục bộ và kiểm soát việc phân giải tài nguyên XML |
+| `<xmlvalidate>` | Parses and validates XML using a configured parser | Check XML well-formedness, DTD, or schema validation before processing |
+| `<xslt>` | Transforms XML according to an XSLT stylesheet | Generate HTML, documentation, intermediate XML, or release content |
+| `<xmlcatalog>` | Maps PUBLIC/SYSTEM IDs or XML identifiers to resources | Use local DTDs/entities/schemas and control XML resource resolution |
 
-XML Catalog không tự xác thực tài liệu và cũng không tự biến đổi XML. Nó cung cấp tài nguyên cho parser hoặc task sử dụng. `xmlvalidate` thực hiện validation; `xslt` thực hiện transformation.
+XML Catalog neither validates documents nor transforms XML on its own. It supplies resources to parsers or tasks that use them. `xmlvalidate` performs validation; `xslt` performs transformation.
 
-## 2. Xác thực XML bằng `<xmlvalidate>`
+## 2. Validating XML with `<xmlvalidate>`
 
-Một tài liệu XML trước khi được xử lý cần ít nhất phải well-formed: có một root element, thẻ mở/đóng khớp, thuộc tính được đặt trong dấu nháy và các quy tắc cú pháp XML được tuân thủ.
+Before being processed, an XML document must at least be well-formed: having a single root element, matching opening/closing tags, quoted attributes, and adherence to XML syntax rules.
 
-Nếu tài liệu khai báo DTD hoặc được cấu hình với schema, parser có thể kiểm tra thêm tính hợp lệ theo các quy tắc đó. Well-formed và valid là hai khái niệm khác nhau:
+If the document declares a DTD or is configured with a schema, the parser can also check validity against those rules. Well-formed and valid are two distinct concepts:
 
-- **Well-formed:** tài liệu tuân thủ cú pháp XML.
-- **Valid:** tài liệu còn tuân thủ DTD hoặc schema được áp dụng.
+- **Well-formed:** the document conforms to XML syntax.
+- **Valid:** the document also conforms to the applied DTD or schema.
 
-Ví dụ XML:
+Example XML:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -59,7 +59,7 @@ Ví dụ XML:
 </product>
 ~~~
 
-Một target kiểm tra file đơn giản:
+A simple target validating a single file:
 
 ~~~xml
 <target name="validate-product">
@@ -69,15 +69,15 @@ Một target kiểm tra file đơn giản:
 </target>
 ~~~
 
-Các thuộc tính thường dùng:
+Common attributes:
 
-- `file`: chỉ định một file XML cần kiểm tra.
-- `failonerror`: nếu đặt `true`, lỗi validation làm task thất bại và có thể dừng build.
-- `warn`: yêu cầu parser/task báo các cảnh báo nếu có.
-- `lenient`: điều chỉnh cách task xử lý một số lỗi theo chế độ lenient; không nên bật để che giấu lỗi XML trong pipeline phát hành.
-- `classname` và `classpath`/`classpathref`: cho phép chọn parser implementation và cung cấp thư viện parser khi cần.
+- `file`: specifies a single XML file to validate.
+- `failonerror`: if set to `true`, validation errors cause the task to fail and can stop the build.
+- `warn`: instructs the parser/task to report warnings if any occur.
+- `lenient`: adjusts how the task handles certain errors in lenient mode; should not be enabled to mask XML errors in a release pipeline.
+- `classname` and `classpath`/`classpathref`: allow selecting a parser implementation and supplying parser libraries when needed.
 
-Khi kiểm tra nhiều file, có thể dùng FileSet để chọn XML đầu vào:
+When checking multiple files, FileSet can be used to select input XML files:
 
 ~~~xml
 <target name="validate-all-xml">
@@ -90,11 +90,11 @@ Khi kiểm tra nhiều file, có thể dùng FileSet để chọn XML đầu và
 </target>
 ~~~
 
-Pattern `**/*.xml` chọn file XML ở mọi cấp thư mục bên dưới `src/xml`; thư mục `draft` bị loại. Cần bảo đảm FileSet chỉ chọn những file mà parser có thể xử lý theo cùng một bộ quy tắc. Nếu một số file dùng DTD/schema khác nhau, có thể chia thành nhiều target hoặc nhóm FileSet với cấu hình parser/catalog riêng.
+The pattern `**/*.xml` selects XML files at any directory depth under `src/xml`; the `draft` directory is excluded. Make sure the FileSet selects only files that the parser can validate under the same rule set. If some files use different DTDs or schemas, split them into multiple targets or FileSet groups with separate parser/catalog configurations.
 
-### 2.1. Kiểm tra XML theo DTD
+### 2.1. Validating XML Against a DTD
 
-Một tài liệu có thể khai báo DTD bằng SYSTEM ID hoặc PUBLIC ID. Ví dụ:
+A document can declare a DTD using a SYSTEM ID or PUBLIC ID. Example:
 
 ~~~xml
 <?xml version="1.0"?>
@@ -105,11 +105,11 @@ Một tài liệu có thể khai báo DTD bằng SYSTEM ID hoặc PUBLIC ID. Ví
 </product>
 ~~~
 
-Nếu `product.dtd` nằm trong repository, có thể cung cấp nó cho parser bằng đường dẫn tương đối hoặc ánh xạ qua XMLCatalog. Cách dùng catalog được trình bày ở phần sau; ưu điểm là nhiều file XML có thể cùng tham chiếu một DTD bằng định danh ổn định.
+If `product.dtd` resides in the repository, it can be supplied to the parser via a relative path or mapped through XMLCatalog. Catalog usage is covered in a later section; its advantage is that multiple XML files can reference the same DTD via a stable identifier.
 
-### 2.2. Kiểm tra XML Schema (XSD)
+### 2.2. Validating XML Schema (XSD)
 
-DTD phù hợp với nhiều tài liệu XML cũ và cấu trúc cơ bản. Với XSD, schema thường được tham chiếu bằng thuộc tính `xsi:schemaLocation` hoặc `xsi:noNamespaceSchemaLocation`:
+DTD suits many older XML documents and basic structures. With XSD, the schema is usually referenced via the `xsi:schemaLocation` or `xsi:noNamespaceSchemaLocation` attribute:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -121,7 +121,7 @@ DTD phù hợp với nhiều tài liệu XML cũ và cấu trúc cơ bản. Vớ
 </product>
 ~~~
 
-Việc kiểm tra XSD phụ thuộc parser và các feature/property mà parser hỗ trợ. Với parser Xerces, có thể cấu hình validation và XML Schema validation thông qua các thuộc tính SAX:
+XSD validation depends on the parser and the features/properties it supports. With the Xerces parser, validation and XML Schema validation can be configured via SAX attributes:
 
 ~~~xml
 <target name="validate-xsd">
@@ -136,13 +136,13 @@ Việc kiểm tra XSD phụ thuộc parser và các feature/property mà parser 
 </target>
 ~~~
 
-Các URI feature trên là cấu hình đặc thù của parser Xerces phổ biến; parser khác có thể không hỗ trợ hoặc dùng cơ chế khác. Nếu parser không nhận feature, task có thể báo lỗi cấu hình. Hãy chọn parser có hỗ trợ XSD, xác định rõ phiên bản parser trong môi trường build và kiểm tra kết quả validation trên CI. XMLCatalog có thể giúp parser phân giải tài nguyên ngoài theo các định danh mà nó hỗ trợ, nhưng bản thân catalog không bật schema validation.
+The feature URIs above are specific to the widely used Xerces parser; other parsers may not support them or may use different mechanisms. If the parser does not recognize a feature, the task may report a configuration error. Choose a parser that supports XSD, specify the parser version clearly in the build environment, and verify validation results on CI. XMLCatalog can help parsers resolve external resources by supported identifiers, but the catalog itself does not enable schema validation.
 
-## 3. Biến đổi XML bằng `<xslt>`
+## 3. Transforming XML with `<xslt>`
 
-Task `<xslt>` sử dụng stylesheet XSLT để chuyển tài liệu XML đầu vào thành một dạng đầu ra khác. XSLT thường được dùng để tạo HTML, tài liệu hướng dẫn, báo cáo, XML đã chuẩn hóa hoặc các file trung gian phục vụ bước đóng gói.
+The `<xslt>` task uses an XSLT stylesheet to transform an input XML document into another output format. XSLT is commonly used to produce HTML, documentation, reports, normalized XML, or intermediate files for packaging steps.
 
-Một stylesheet XSLT đơn giản:
+A simple XSLT stylesheet:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -165,7 +165,7 @@ Một stylesheet XSLT đơn giản:
 </xsl:stylesheet>
 ~~~
 
-Giả sử file được lưu tại `src/xsl/product-to-html.xsl`. Có thể dùng task Ant để biến đổi một XML:
+Suppose the file is saved at `src/xsl/product-to-html.xsl`. An Ant task can transform a single XML file:
 
 ~~~xml
 <target name="transform-product">
@@ -176,15 +176,15 @@ Giả sử file được lưu tại `src/xsl/product-to-html.xsl`. Có thể dù
 </target>
 ~~~
 
-- `in`: file XML đầu vào trong chế độ một file.
-- `out`: file kết quả.
-- `style`: stylesheet XSLT được sử dụng.
+- `in`: input XML file in single-file mode.
+- `out`: output file.
+- `style`: XSLT stylesheet to apply.
 
-Ant gọi bộ xử lý XSLT thông qua các API Java XML phù hợp. Bộ xử lý cụ thể phụ thuộc JAXP provider/processor và cấu hình classpath của build. Vì vậy, cùng một stylesheet có thể có khác biệt về tính năng nếu môi trường local và CI dùng processor hoặc phiên bản khác nhau.
+Ant invokes the XSLT processor through the appropriate Java XML APIs. The concrete processor depends on the JAXP provider/processor and the build's classpath configuration. Consequently, the same stylesheet may behave differently with respect to features if local and CI environments use different processors or versions.
 
-### 3.1. Biến đổi nhiều file theo cây thư mục
+### 3.1. Transforming Multiple Files Across a Directory Tree
 
-Khi có nhiều XML cùng dùng một stylesheet, có thể dùng chế độ thư mục:
+When multiple XML files share a single stylesheet, directory mode can be used:
 
 ~~~xml
 <target name="transform-all">
@@ -197,17 +197,17 @@ Khi có nhiều XML cùng dùng một stylesheet, có thể dùng chế độ th
 </target>
 ~~~
 
-Trong chế độ này:
+In this mode:
 
-- `basedir` là thư mục chứa XML nguồn.
-- `destdir` là thư mục nhận kết quả.
-- `includes` và `excludes` chọn tập XML cần biến đổi.
-- `style` chỉ định stylesheet dùng chung.
-- `extension` chỉ định phần mở rộng của file kết quả.
+- `basedir` is the directory containing source XML files.
+- `destdir` is the directory receiving outputs.
+- `includes` and `excludes` select the set of XML files to transform.
+- `style` specifies the shared stylesheet.
+- `extension` specifies the output file extension.
 
-Ant giữ cấu trúc đường dẫn tương đối khi tạo output. Ví dụ `src/xml/api/guide.xml` có thể tạo thành `build/html/api/guide.html`. Điều này hữu ích khi tài liệu có nhiều nhóm hoặc package thư mục.
+Ant preserves the relative directory structure when generating outputs. For example, `src/xml/api/guide.xml` can be transformed into `build/html/api/guide.html`. This is helpful when documentation spans multiple groups or folder packages.
 
-Khi dùng `basedir` và `destdir`, cần xác định rõ base directory và nơi stylesheet được phân giải. Để build dễ di chuyển, có thể khai báo property `location` cho thư mục source, output và stylesheet, rồi dùng các property đó trong target.
+When using `basedir` and `destdir`, be clear about the base directory and where the stylesheet is resolved from. To keep the build portable, declare `location` properties for source, output, and stylesheet paths, then reference those properties in targets.
 
 ~~~xml
 <property name="xml.src.dir" location="src/xml"/>
@@ -224,17 +224,17 @@ Khi dùng `basedir` và `destdir`, cần xác định rõ base directory và nơ
 </target>
 ~~~
 
-### 3.2. Truyền tham số vào stylesheet
+### 3.2. Passing Parameters to a Stylesheet
 
-Một stylesheet có thể khai báo tham số bằng `<xsl:param>`. Ant truyền giá trị qua nested element `<param>`:
+A stylesheet can declare parameters using `<xsl:param>`. Ant passes values via the nested `<param>` element:
 
-Trong stylesheet:
+In the stylesheet:
 
 ~~~xml
 <xsl:param name="siteTitle" select="'Documentation'"/>
 ~~~
 
-Trong build file:
+In the build file:
 
 ~~~xml
 <xslt in="src/xml/index.xml"
@@ -244,7 +244,7 @@ Trong build file:
 </xslt>
 ~~~
 
-`name` phải khớp với tên tham số trong stylesheet. `expression` là giá trị Ant truyền cho tham số XSLT; nó không phải biểu thức shell. Có thể dùng property của Ant để cung cấp giá trị:
+`name` must match the parameter name in the stylesheet. `expression` is the value Ant passes to the XSLT parameter; it is not a shell expression. Ant properties can be used to supply the value:
 
 ~~~xml
 <property name="site.title" value="Product Documentation"/>
@@ -256,11 +256,11 @@ Trong build file:
 </xslt>
 ~~~
 
-Nhờ vậy, cùng stylesheet có thể được tái sử dụng cho nhiều môi trường hoặc phiên bản tài liệu mà không phải sửa nội dung XSLT.
+As a result, the same stylesheet can be reused across multiple environments or documentation versions without editing the XSLT content.
 
-### 3.3. Cấu hình output property
+### 3.3. Configuring Output Properties
 
-Có thể truyền các thuộc tính đầu ra của transformer bằng nested `<outputproperty>`:
+Transformer output properties can be passed using nested `<outputproperty>`:
 
 ~~~xml
 <xslt in="src/xml/index.xml"
@@ -271,15 +271,15 @@ Có thể truyền các thuộc tính đầu ra của transformer bằng nested 
 </xslt>
 ~~~
 
-Các output property phải được processor hỗ trợ. Một số thiết lập cũng có thể được khai báo trực tiếp bằng `<xsl:output>` trong stylesheet. Khi cần kết quả nhất quán giữa các môi trường, nên chọn một nơi làm nguồn cấu hình chính và kiểm tra output thực tế.
+Output properties must be supported by the processor. Some settings can also be declared directly via `<xsl:output>` in the stylesheet. For consistent results across environments, designate one place as the primary configuration source and verify the actual output.
 
-## 4. XMLCatalog là gì?
+## 4. What Is XMLCatalog?
 
-XMLCatalog là một data type của Ant dùng để ánh xạ định danh tài nguyên XML sang vị trí khác, thường là file cục bộ. Nó đặc biệt hữu ích khi XML sử dụng DTD hoặc external entity được nhận diện bởi PUBLIC ID hoặc SYSTEM ID.
+XMLCatalog is an Ant data type used to map XML resource identifiers to another location, typically a local file. It is especially useful when XML uses a DTD or external entities identified by PUBLIC ID or SYSTEM ID.
 
-Nếu XML tham chiếu DTD bằng URL, parser có thể cố truy cập mạng mỗi lần validate hoặc transform. Điều đó làm build phụ thuộc vào kết nối Internet, máy chủ ngoài và trạng thái dịch vụ. XMLCatalog cho phép ánh xạ định danh đó tới file đã lưu trong repository hoặc một thư mục dependency đã được quản lý.
+If XML references a DTD by URL, the parser may attempt network access on every validation or transformation. That makes the build dependent on Internet connectivity, external servers, and service availability. XMLCatalog allows mapping that identifier to a file stored in the repository or a managed dependency directory.
 
-Ví dụ khai báo catalog:
+Example catalog declaration:
 
 ~~~xml
 <xmlcatalog id="project.catalog">
@@ -290,14 +290,14 @@ Ví dụ khai báo catalog:
 </xmlcatalog>
 ~~~
 
-Trong đó:
+Where:
 
-- `id` đặt tên reference cho catalog để task khác tái sử dụng.
-- `<dtd>` ánh xạ public identifier của DTD tới file cục bộ.
-- `<entity>` ánh xạ external entity tới file cục bộ.
-- `location` là đường dẫn hoặc vị trí tài nguyên được dùng khi resolve.
+- `id` assigns a reference name to the catalog for reuse by other tasks.
+- `<dtd>` maps a DTD's public identifier to a local file.
+- `<entity>` maps an external entity to a local file.
+- `location` is the path or resource location used during resolution.
 
-XML có thể khai báo PUBLIC ID tương ứng:
+The XML can declare the corresponding PUBLIC ID:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -309,11 +309,11 @@ XML có thể khai báo PUBLIC ID tương ứng:
 </product>
 ~~~
 
-Khi parser yêu cầu DTD, catalog có thể ánh xạ PUBLIC ID `-//ACME//DTD PRODUCT 1.0//EN` tới `schema/product.dtd`. Build không cần tải DTD từ URL trong tài liệu.
+When the parser requests the DTD, the catalog can map PUBLIC ID `-//ACME//DTD PRODUCT 1.0//EN` to `schema/product.dtd`. The build does not need to download the DTD from the URL inside the document.
 
-### 4.1. Dùng catalog trong `<xmlvalidate>`
+### 4.1. Using a Catalog in `<xmlvalidate>`
 
-Catalog có thể được lồng vào task validation:
+A catalog can be nested inside the validation task:
 
 ~~~xml
 <xmlcatalog id="project.catalog">
@@ -331,11 +331,11 @@ Catalog có thể được lồng vào task validation:
 </target>
 ~~~
 
-Task `<xmlvalidate>` dùng catalog khi parser cần resolve DTD hoặc entity. Nếu không có ánh xạ phù hợp, parser có thể thử xử lý SYSTEM ID theo cách thông thường, tùy parser và cấu hình bảo mật.
+The `<xmlvalidate>` task uses the catalog whenever the parser needs to resolve a DTD or entity. If no matching mapping exists, the parser may try handling the SYSTEM ID normally, depending on the parser and security configuration.
 
-### 4.2. Dùng catalog trong `<xslt>`
+### 4.2. Using a Catalog in `<xslt>`
 
-XSLT task cũng có thể nhận XMLCatalog để phân giải tài nguyên XML ngoài trong quá trình đọc đầu vào hoặc xử lý stylesheet:
+The XSLT task can also accept an XMLCatalog to resolve external XML resources while reading input or processing stylesheets:
 
 ~~~xml
 <target name="transform-xml">
@@ -347,11 +347,11 @@ XSLT task cũng có thể nhận XMLCatalog để phân giải tài nguyên XML 
 </target>
 ~~~
 
-Nếu stylesheet hoặc XML sử dụng DTD/entity, catalog giúp processor tìm tài nguyên theo ánh xạ được cung cấp. Phạm vi URI được resolver xử lý phụ thuộc parser/transformer và cách tài nguyên được tham chiếu; hãy kiểm tra log nếu một stylesheet import/include hoặc một external resource không được resolve như mong đợi.
+If the stylesheet or XML uses DTDs or entities, the catalog helps the processor locate resources using the provided mappings. Which URIs are handled by the resolver depends on the parser/transformer and how resources are referenced; inspect logs if a stylesheet import/include or an external resource fails to resolve as expected.
 
-### 4.3. Catalog có thể được chia sẻ qua nhiều task
+### 4.3. Catalogs Can Be Shared Across Multiple Tasks
 
-Khai báo catalog ở cấp project với `id` giúp validate và transform dùng cùng một nguồn ánh xạ:
+Declaring a catalog at the project level with `id` lets validate and transform share a single mapping source:
 
 ~~~xml
 <xmlcatalog id="project.catalog">
@@ -376,11 +376,11 @@ Khai báo catalog ở cấp project với `id` giúp validate và transform dùn
 </target>
 ~~~
 
-Cùng một reference `project.catalog` được dùng tại hai vị trí. Khi thêm DTD hoặc entity mới, chỉ cần cập nhật catalog chung thay vì lặp lại ánh xạ trong từng task.
+The same `project.catalog` reference is used in two places. When adding a new DTD or entity, only the shared catalog needs updating instead of repeating mappings in each task.
 
-## 5. Kết hợp validate và transform trong một pipeline
+## 5. Combining Validate and Transform in One Pipeline
 
-Một build file có thể gom các property, catalog và target theo từng trách nhiệm:
+A build file can organize properties, catalogs, and targets by responsibility:
 
 ~~~xml
 <project name="xml-pipeline" default="build-docs">
@@ -422,50 +422,50 @@ Một build file có thể gom các property, catalog và target theo từng tr�
 </project>
 ~~~
 
-Khi gọi `ant build-docs`, Ant xử lý `validate-xml` trước, sau đó mới tới `transform-xml`. Nếu validation thất bại với `failonerror="true"`, target validation thất bại và pipeline không tiếp tục transform.
+When invoking `ant build-docs`, Ant runs `validate-xml` first and then `transform-xml`. If validation fails with `failonerror="true"`, the validation target fails and the pipeline does not proceed to transformation.
 
-Hai target dùng cùng pattern include/exclude để tránh tình huống validate một tập file nhưng lại transform một tập khác. Nếu có yêu cầu transform các file không cần validation hoặc validation theo schema khác nhau, hãy định nghĩa tập file và target riêng thay vì dùng chung một pattern thiếu chủ đích.
+Both targets use the same include/exclude patterns to avoid validating one set of files while transforming another. If you need to transform files that do not require validation or validate under different schemas, define separate file sets and targets rather than unintentionally sharing a mismatched pattern.
 
-## 6. Kiểm soát bộ xử lý XSLT và parser XML
+## 6. Controlling the XSLT Processor and XML Parser
 
-Ant gọi parser và transformer thông qua các thư viện Java. Kết quả có thể phụ thuộc vào provider được tìm thấy trên classpath, phiên bản JDK và thư viện XML bổ sung.
+Ant invokes parsers and transformers through Java libraries. Results can depend on which provider is found on the classpath, the JDK version, and additional XML libraries.
 
-Một số lưu ý:
+Several points to note:
 
-- `<xmlvalidate>` có thể dùng parser mặc định của JVM hoặc parser được cấu hình qua `classname` và classpath.
-- `<xslt>` sử dụng cơ chế JAXP để tìm transformer; processor cụ thể phụ thuộc provider và cấu hình task.
-- Một số tính năng XSLT mới hơn không được hỗ trợ bởi processor cũ.
-- Các parser có thể hỗ trợ khác nhau về DTD, XSD, external entity và các tính năng bảo mật.
-- Máy local và CI nên dùng cùng phiên bản JDK, parser và XSLT provider nếu cần kết quả giống nhau.
+- `<xmlvalidate>` can use the JVM's default parser or a parser configured via `classname` and classpath.
+- `<xslt>` uses JAXP to locate a transformer; the concrete processor depends on providers and task configuration.
+- Some newer XSLT features are not supported by older processors.
+- Parsers can differ in support for DTD, XSD, external entities, and security features.
+- Local machines and CI should use the same JDK, parser, and XSLT provider versions when identical outputs are required.
 
-Khi dự án cần một processor cụ thể, hãy khai báo thư viện đó trong build environment và cấu hình task theo hướng dẫn của phiên bản Ant đang sử dụng. Tránh phụ thuộc ngầm vào thư viện tình cờ có trong JDK hoặc trên máy cá nhân.
+When a project requires a specific processor, declare that library in the build environment and configure the task according to the manual for your Ant version. Avoid relying implicitly on whatever libraries happen to ship in the JDK or on a personal machine.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra hoặc xử lý |
+| Symptom | Possible Cause | How to Check or Resolve |
 |---|---|---|
-| XML không well-formed | Thiếu root, sai thẻ, ký tự đặc biệt chưa escape | Đọc dòng/cột parser báo; sửa cú pháp XML |
-| XML không hợp lệ theo DTD | Thiếu element/attribute bắt buộc hoặc sai thứ tự | Kiểm tra DTD và nội dung XML |
-| Không tìm thấy DTD | SYSTEM/PUBLIC ID chưa được map hoặc đường dẫn sai | Kiểm tra XMLCatalog và `location` |
-| Build cố truy cập Internet để lấy DTD | Catalog không có mapping phù hợp hoặc resolver không được gắn vào task | Thêm catalog entry đúng định danh; kiểm tra parser log |
-| XSD không được kiểm tra | Parser chưa bật schema validation hoặc không hỗ trợ feature | Cấu hình parser XSD phù hợp và kiểm tra provider |
-| `xslt` không tìm thấy stylesheet | Sai đường dẫn `style` hoặc working/base directory | In property đường dẫn và kiểm tra file tồn tại |
-| Không tạo được output | Sai `destdir`, quyền ghi hoặc lỗi transformer | Tạo thư mục đích, kiểm tra quyền và log |
-| Tham số XSLT không có tác dụng | Tên `<param>` không trùng `<xsl:param>` | Kiểm tra chính tả và kiểu giá trị truyền vào |
-| Local chạy nhưng CI thất bại | Khác JDK, parser hoặc XSLT provider | Ghi log phiên bản môi trường và pin dependency |
-| Stylesheet import/include không được resolve | URI trong stylesheet không phù hợp với base URI hoặc resolver | Kiểm tra URI và khả năng resolve của processor/catalog |
+| XML is not well-formed | Missing root element, mismatched tags, unescaped special characters | Read the line/column reported by the parser; fix XML syntax |
+| XML invalid against DTD | Missing required element/attribute or wrong order | Check the DTD and XML content |
+| DTD not found | SYSTEM/PUBLIC ID not mapped or incorrect path | Check XMLCatalog and `location` |
+| Build tries to access Internet for DTD | Catalog lacks a matching mapping or resolver is not attached to the task | Add a catalog entry with the exact identifier; inspect parser logs |
+| XSD is not validated | Parser schema validation is not enabled or feature is unsupported | Configure an XSD-capable parser and check the provider |
+| `xslt` cannot find stylesheet | Wrong `style` path or working/base directory | Print path properties and verify the file exists |
+| Output is not generated | Wrong `destdir`, write permissions, or transformer error | Create the destination directory, check permissions, and inspect logs |
+| XSLT parameter has no effect | `<param>` name does not match `<xsl:param>` | Check spelling and passed value type |
+| Passes locally but fails on CI | Different JDK, parser, or XSLT provider | Log environment versions and pin dependencies |
+| Stylesheet import/include fails to resolve | URI in stylesheet mismatches base URI or resolver | Check URIs and resolution support of the processor/catalog |
 
-## 8. Lưu ý về bảo mật khi xử lý XML
+## 8. Security Considerations When Processing XML
 
-XML có thể tham chiếu external entity hoặc DTD. Parser được cấu hình cho phép tải tài nguyên ngoài có thể truy cập file hoặc dịch vụ mạng mà build không dự kiến. Trong pipeline xử lý XML từ nguồn không tin cậy, cần xem xét cấu hình parser để hạn chế external entity và external DTD theo chính sách bảo mật.
+XML can reference external entities or DTDs. A parser configured to allow fetching external resources may access local files or network services unexpectedly during a build. In pipelines processing XML from untrusted sources, configure the parser to restrict external entities and external DTDs according to security policy.
 
-XMLCatalog giúp chuyển các định danh đã biết tới tài nguyên cục bộ, nhưng không tự động biến mọi XML thành an toàn. Nó cũng không thay thế cấu hình parser chống XXE (XML External Entity), kiểm soát nguồn đầu vào hoặc kiểm tra nội dung stylesheet. Chỉ cho phép những DTD/entity cần thiết; không mở rộng quyền truy cập tài nguyên ngoài nếu không có lý do rõ ràng.
+XMLCatalog redirects known identifiers to local resources, but it does not automatically make all XML safe. Nor does it replace XXE (XML External Entity) parser hardening, input source validation, or stylesheet inspection. Permit only required DTDs/entities; do not widen external resource access without clear justification.
 
-Đối với tài liệu nội bộ, lưu DTD/XSD và stylesheet trong repository hoặc dependency được quản lý giúp build ổn định hơn. Nếu tài liệu đầu vào đến từ người dùng hoặc hệ thống bên ngoài, cần giới hạn loại tài nguyên mà parser được phép resolve và kiểm tra nội dung trước khi đưa vào pipeline.
+For internal documents, keeping DTDs/XSDs and stylesheets in the repository or managed dependencies makes builds more reliable. If input documents come from users or external systems, restrict the kinds of resources the parser is permitted to resolve and validate input content before entering the pipeline.
 
-## 9. Cách tổ chức thư mục cho dự án XML
+## 9. Directory Organization for an XML Project
 
-Một cấu trúc đơn giản có thể như sau:
+A simple structure can look like this:
 
 ~~~text
 project/
@@ -483,34 +483,34 @@ project/
     └── html/
 ~~~
 
-- `src/xml`: tài liệu XML đầu vào.
-- `schema`: DTD, XSD hoặc entity cục bộ.
-- `xsl`: stylesheet XSLT.
-- `build/html`: kết quả transform, thường là output có thể tái tạo và có thể xóa khi clean.
+- `src/xml`: input XML documents.
+- `schema`: local DTDs, XSDs, or entities.
+- `xsl`: XSLT stylesheets.
+- `build/html`: transformation outputs, typically reproducible artifacts that can be deleted on clean.
 
-Các đường dẫn nên được khai báo bằng property `location` để dễ thay đổi base directory và tránh lặp literal trong nhiều target. Không nên ghi output transform vào thư mục source vì có thể khiến lần chạy sau vô tình xử lý output như input.
+Paths should be declared with `location` properties to make base directory changes easier and avoid repeating literals across targets. Do not write transformation outputs into the source directory, as subsequent runs could accidentally process outputs as inputs.
 
-## 10. Quy trình debug
+## 10. Debugging Workflow
 
-Khi validation hoặc transform thất bại, nên tách chẩn đoán theo từng lớp:
+When validation or transformation fails, isolate diagnostics layer by layer:
 
-1. Xác nhận XML đầu vào tồn tại và FileSet có chọn đúng file.
-2. Chạy riêng target `validate-xml` để biết lỗi cú pháp, DTD hoặc schema.
-3. Kiểm tra PUBLIC ID/SYSTEM ID trong XML và mapping tương ứng trong catalog.
-4. Xác nhận parser có hỗ trợ DTD/XSD và các feature đang cấu hình.
-5. Chạy riêng target `transform-xml` với một XML và stylesheet đơn giản.
-6. Kiểm tra các tham số XSLT, output property, URI import/include và thư mục đích.
-7. So sánh phiên bản JDK, parser và XSLT provider giữa local và CI.
+1. Confirm input XML files exist and the FileSet selects the right files.
+2. Run the `validate-xml` target on its own to catch syntax, DTD, or schema errors.
+3. Verify PUBLIC ID/SYSTEM ID values in XML and their corresponding catalog mappings.
+4. Confirm the parser supports DTD/XSD and the configured features.
+5. Run the `transform-xml` target on its own with one simple XML file and stylesheet.
+6. Check XSLT parameters, output properties, import/include URIs, and destination directories.
+7. Compare JDK, parser, and XSLT provider versions between local and CI environments.
 
-Có thể bật log chi tiết khi chạy Ant:
+Verbose logging can be enabled when running Ant:
 
 ~~~bash
 ant -verbose validate-xml
 ant -debug transform-xml
 ~~~
 
-Log chi tiết giúp xác định task nào chạy, file nào được chọn và vị trí lỗi parser/transformer. Với tập XML lớn, nên thử một file đại diện trước khi chạy toàn bộ cây thư mục.
+Detailed logs reveal which tasks ran, which files were selected, and where parser/transformer errors occurred. For large XML sets, test on a single representative file before running across the full directory tree.
 
-## Kết luận
+## Conclusion
 
-`<xmlvalidate>` kiểm tra XML trước khi xử lý; `<xslt>` biến đổi XML theo stylesheet; `<xmlcatalog>` cung cấp ánh xạ định danh tới DTD/entity hoặc tài nguyên XML phù hợp. Kết hợp chúng trong pipeline `validate -> transform` giúp build dừng khi dữ liệu đầu vào sai, tái sử dụng schema/catalog và tạo đầu ra nhất quán. Hãy quản lý parser và XSLT provider rõ ràng, dùng catalog cục bộ để giảm phụ thuộc mạng, và cấu hình bảo mật XML phù hợp với mức độ tin cậy của dữ liệu đầu vào.
+`<xmlvalidate>` checks XML prior to processing; `<xslt>` transforms XML with stylesheets; `<xmlcatalog>` provides identifier mappings to DTDs, entities, or appropriate XML resources. Combining them in a `validate -> transform` pipeline stops the build when input data is invalid, reuses schemas and catalogs, and yields consistent outputs. Manage parsers and XSLT providers explicitly, use local catalogs to eliminate network dependencies, and configure XML security appropriately for the trust level of your input data.

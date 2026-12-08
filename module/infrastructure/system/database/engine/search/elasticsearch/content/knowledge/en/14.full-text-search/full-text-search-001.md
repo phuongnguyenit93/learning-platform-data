@@ -1,29 +1,29 @@
-# Match query, operator và minimum_should_match trong Elasticsearch
+# Match query, operator, and minimum_should_match in Elasticsearch
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Bài thuộc chương **Tìm kiếm toàn văn** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Elasticsearch lập chỉ mục document, phân tích văn bản bằng analyzer, tìm kiếm bằng Query DSL và xếp hạng kết quả theo relevance scoring. Trong ứng dụng Java/Spring Boot, ba thành phần thường quyết định hành vi của một truy vấn full-text là **`match` query**, **`operator`** và **`minimum_should_match`**.
+This lesson belongs to the **Full-Text Search** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Elasticsearch indexes documents, analyzes text using analyzers, searches via Query DSL, and ranks results by relevance scoring. In Java/Spring Boot applications, three components typically determine the behavior of a full-text query: the **`match` query**, **`operator`**, and **`minimum_should_match`**.
 
-Khi người dùng nhập “tai nghe bluetooth chống ồn”, hệ thống có thể trả tài liệu chỉ chứa một trong các từ, yêu cầu tất cả từ, hoặc yêu cầu một tỷ lệ từ nhất định phải xuất hiện. Những lựa chọn này ảnh hưởng trực tiếp đến recall, precision, số lượng hit và thứ tự kết quả.
+When a user enters "tai nghe bluetooth chống ồn", the system can return documents containing only one of the words, require all words, or require a certain proportion of words to appear. These choices directly affect recall, precision, hit count, and result ordering.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách `match` query phân tích chuỗi truy vấn bằng search analyzer của field.
-2. Phân biệt `operator: or` và `operator: and`.
-3. Thiết lập `minimum_should_match` bằng số nguyên, phần trăm, số âm và biểu thức điều kiện.
-4. Phân biệt `minimum_should_match` của `match` query với cùng tham số trong `bool` query.
-5. Hiểu tương tác giữa `must`, `filter`, `should`, scoring và điều kiện bắt buộc có kết quả.
-6. Xử lý stopword, query không tạo token, fuzzy matching và dữ liệu sai kiểu.
-7. Kiểm tra analyzer, giải thích query và đánh giá chất lượng tìm kiếm tiếng Việt.
-8. Tích hợp Query DSL vào Elasticsearch Java API Client hoặc Spring Data Elasticsearch.
+1. Explain how the `match` query analyzes the query string using the field's search analyzer.
+2. Distinguish between `operator: or` and `operator: and`.
+3. Configure `minimum_should_match` using integers, percentages, negative numbers, and conditional expressions.
+4. Distinguish `minimum_should_match` in a `match` query from the same parameter in a `bool` query.
+5. Understand the interaction between `must`, `filter`, `should`, scoring, and mandatory match conditions.
+6. Handle stopwords, queries that produce zero tokens, fuzzy matching, and mistyped data.
+7. Inspect analyzers, explain queries, and evaluate Vietnamese search quality.
+8. Integrate Query DSL into the Elasticsearch Java API Client or Spring Data Elasticsearch.
 
-> **Nguyên tắc:** `operator` quyết định cách kết hợp các term được phân tích; `minimum_should_match` đặt ngưỡng tối thiểu cho các clause dạng tùy chọn. Hai tham số có liên quan nhưng không đồng nghĩa, và phải được kiểm tra cùng analyzer thực tế.
+> **Principle:** `operator` determines how analyzed terms are combined; `minimum_should_match` sets the minimum threshold for optional clauses. The two parameters are related but not synonymous, and must be tested together with the actual analyzer.
 
-## 2. `match` query hoạt động như thế nào?
+## 2. How Does the `match` Query Work?
 
-`match` là full-text query. Elasticsearch phân tích giá trị `query` bằng analyzer áp dụng cho field, rồi xây dựng truy vấn từ các token thu được. Nó phù hợp với field `text` như tên, mô tả, nội dung bài viết hoặc tiêu đề.
+`match` is a full-text query. Elasticsearch analyzes the `query` value using the analyzer applied to the field, then constructs a query from the resulting tokens. It is suitable for `text` fields such as names, descriptions, article bodies, or titles.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```http
 GET /catalog-search/_search
@@ -36,43 +36,43 @@ GET /catalog-search/_search
 }
 ```
 
-Elasticsearch không mặc định so sánh nguyên chuỗi `"tai nghe bluetooth"` như một giá trị duy nhất. Nếu analyzer tạo các token `tai`, `nghe`, `bluetooth`, truy vấn sẽ được xây dựng dựa trên những term đó.
+By default, Elasticsearch does not compare the entire string `"tai nghe bluetooth"` as a single value. If the analyzer produces the tokens `tai`, `nghe`, and `bluetooth`, the query will be constructed based on those terms.
 
-### 2.1. Luồng xử lý
+### 2.1. Processing Flow
 
 ```mermaid
 flowchart TD
-    A["Người dùng nhập: tai nghe bluetooth"] --> B["Match query"]
-    B --> C["Search analyzer của field"]
-    C --> D["Token: tai / nghe / bluetooth"]
-    D --> E["Kết hợp theo operator"]
-    E --> F["Áp dụng minimum_should_match"]
-    F --> G["Tìm trong inverted index"]
-    G --> H["Tính điểm và xếp hạng"]
+    A["User enters: tai nghe bluetooth"] --> B["Match query"]
+    B --> C["Field's search analyzer"]
+    C --> D["Tokens: tai / nghe / bluetooth"]
+    D --> E["Combine according to operator"]
+    E --> F["Apply minimum_should_match"]
+    F --> G["Search in inverted index"]
+    G --> H["Calculate score and rank"]
     H --> I["Search hits"]
 ```
 
-Các bước cần hiểu:
+Steps to understand:
 
-1. **Chọn field:** ví dụ `description`.
-2. **Phân tích query:** dùng `search_analyzer` nếu field có khai báo; nếu không, mặc định thường dùng analyzer của field.
-3. **Tạo query từ token:** `operator` quyết định logic OR hay AND giữa các term.
-4. **Áp dụng ngưỡng:** `minimum_should_match` có thể yêu cầu một số clause tối thiểu phải khớp.
-5. **Tìm kiếm và tính điểm:** những document thỏa điều kiện được chấm điểm theo similarity và các yếu tố liên quan.
+1. **Select field:** for example, `description`.
+2. **Analyze query:** uses `search_analyzer` if declared on the field; otherwise, it typically defaults to the field's analyzer.
+3. **Create query from tokens:** `operator` determines OR or AND logic between terms.
+4. **Apply threshold:** `minimum_should_match` can require a minimum number of clauses to match.
+5. **Search and score:** documents meeting the conditions are scored according to similarity and related factors.
 
-Kết quả còn phụ thuộc mapping, tokenizer, token filter, synonym, stopword, dữ liệu đã index, shard statistics và các điều kiện khác của Query DSL.
+Results also depend on mappings, tokenizers, token filters, synonyms, stopwords, indexed data, shard statistics, and other Query DSL conditions.
 
-### 2.2. `match` khác `term`
+### 2.2. How `match` Differs from `term`
 
-| Query | Có phân tích chuỗi truy vấn? | Trường hợp phù hợp |
+| Query | Analyzes query string? | Suitable Use Cases |
 |---|---|---|
-| `match` | Có, theo analyzer của field hoặc analyzer override | Tìm kiếm toàn văn trên `text` |
-| `match_phrase` | Có, đồng thời xét vị trí token | Tìm cụm từ hoặc cụm gần nhau |
-| `term` | Không phân tích văn bản query theo full-text analyzer | So khớp chính xác term đã index, thường dùng với `keyword`, trạng thái, mã |
-| `terms` | Không phân tích các giá trị thành full-text token | So khớp một trong nhiều giá trị chính xác |
-| `range` | Không phải full-text analysis | Lọc số, ngày hoặc giá trị có thứ tự |
+| `match` | Yes, using the field's analyzer or an analyzer override | Full-text search on `text` fields |
+| `match_phrase` | Yes, while also considering token positions | Phrase search or proximity search |
+| `term` | Does not analyze query text with a full-text analyzer | Exact matching on indexed terms, typically used with `keyword`, statuses, codes |
+| `terms` | Does not analyze values into full-text tokens | Exact matching against one of multiple values |
+| `range` | Not full-text analysis | Filtering numbers, dates, or ordered values |
 
-Ví dụ sai mục đích thường gặp:
+Common misuse example:
 
 ```http
 GET /catalog-search/_search
@@ -85,13 +85,13 @@ GET /catalog-search/_search
 }
 ```
 
-Nếu `description` là `text`, chuỗi trên không được phân tích như một câu full-text. Thông thường nên dùng `match`. Nếu cần so khớp chính xác cả chuỗi, thiết kế thêm subfield `keyword` và dùng `term` trên field đó.
+If `description` is `text`, the string above is not analyzed as a full-text sentence. Normally, `match` should be used. If an exact match on the whole string is needed, design an additional `keyword` subfield and use `term` on that field.
 
-## 3. Chuẩn bị index thực hành
+## 3. Preparing the Lab Index
 
-Ta xây dựng index sản phẩm có tên, mô tả, thương hiệu, danh mục, giá và trạng thái tồn kho. Ví dụ dùng analyzer cơ bản để tập trung vào logic query; đây không phải một analyzer tiếng Việt chuyên dụng.
+We build a product index with name, description, brand, category, price, and stock availability status. The example uses a basic analyzer to focus on query logic; this is not a specialized Vietnamese analyzer.
 
-### 3.1. Tạo mapping
+### 3.1. Creating the Mapping
 
 ```http
 PUT /catalog-search-lab
@@ -134,9 +134,9 @@ PUT /catalog-search-lab
 }
 ```
 
-`number_of_replicas: 0` chỉ để lab chạy thuận tiện trên một data node. Production cần chọn replica theo yêu cầu availability và capacity. Giá dùng `price_minor` là số nguyên theo đơn vị tiền nhỏ nhất đã thống nhất trong hợp đồng dữ liệu.
+`number_of_replicas: 0` is only for convenience when running the lab on a single data node. Production needs replicas chosen based on availability and capacity requirements. Price uses `price_minor` as an integer in the smallest currency unit agreed upon in the data contract.
 
-### 3.2. Nạp dữ liệu mẫu
+### 3.2. Indexing Sample Data
 
 ```http
 PUT /catalog-search-lab/_doc/P001?refresh=wait_for
@@ -190,9 +190,9 @@ PUT /catalog-search-lab/_doc/P004?refresh=wait_for
 }
 ```
 
-Dữ liệu đủ để minh họa truy vấn OR, AND, ngưỡng số term, filter và scoring. Nó quá nhỏ để dùng đánh giá hiệu năng hoặc relevance cho production.
+The dataset is sufficient to illustrate OR queries, AND queries, term count thresholds, filters, and scoring. It is too small to evaluate production performance or relevance.
 
-### 3.3. Kiểm tra analyzer trước khi viết query
+### 3.3. Checking the Analyzer Before Writing Queries
 
 ```http
 POST /catalog-search-lab/_analyze
@@ -202,14 +202,14 @@ POST /catalog-search-lab/_analyze
 }
 ```
 
-Quan sát `tokens`, `position` và `start_offset`/`end_offset`. Các ví dụ sau giả định analyzer tạo những term tương ứng với từ trong câu. Nếu analyzer tiếng Việt, synonym hoặc stopword làm thay đổi token, hãy tính lại số clause và điều chỉnh `minimum_should_match`.
+Observe `tokens`, `position`, and `start_offset`/`end_offset`. The following examples assume the analyzer produces terms corresponding to the words in the sentence. If a Vietnamese analyzer, synonyms, or stopwords alter the tokens, recalculate the clause count and adjust `minimum_should_match`.
 
-## 4. `operator`: OR và AND
+## 4. `operator`: OR and AND
 
-`operator` quyết định cách kết hợp các token được tạo ra từ chuỗi query.
+`operator` determines how the tokens generated from the query string are combined.
 
-- `or` là mặc định: một document có thể khớp nếu chứa ít nhất một term (trừ khi có `minimum_should_match` hoặc logic khác).
-- `and`: document cần khớp tất cả term được phân tích thành các clause bắt buộc, theo cấu trúc query mà analyzer tạo ra.
+- `or` is the default: a document can match if it contains at least one term (unless `minimum_should_match` or other logic applies).
+- `and`: the document must match all analyzed terms as required clauses, according to the query structure produced by the analyzer.
 
 ### 4.1. `operator: or`
 
@@ -227,9 +227,9 @@ GET /catalog-search-lab/_search
 }
 ```
 
-Với ba term `tai`, `nghe`, `bluetooth`, một document có thể được trả về nếu khớp một hoặc nhiều term. P001 có cả ba; P002 có `tai` và `nghe`; P003 có `bluetooth`; các document phù hợp sẽ được xếp hạng theo điểm.
+With the three terms `tai`, `nghe`, and `bluetooth`, a document can be returned if it matches one or more terms. P001 has all three; P002 has `tai` and `nghe`; P003 has `bluetooth`; matching documents will be ranked by score.
 
-OR thường tăng **recall**: dễ tìm được nhiều tài liệu có liên quan một phần. Đổi lại, kết quả có thể rộng và xuất hiện tài liệu chỉ khớp một từ phổ biến.
+OR typically increases **recall**: it is easy to find many partially relevant documents. In return, results can be broad and include documents that only match a single common word.
 
 ### 4.2. `operator: and`
 
@@ -247,26 +247,26 @@ GET /catalog-search-lab/_search
 }
 ```
 
-Với các term độc lập như trong ví dụ, document cần khớp cả `tai`, `nghe` và `bluetooth`. P001 phù hợp; P002 thiếu Bluetooth và P003 thiếu tai/nghe nên không đạt điều kiện.
+With independent terms like in this example, a document must match `tai`, `nghe`, and `bluetooth`. P001 matches; P002 lacks Bluetooth and P003 lacks tai/nghe, so they do not satisfy the condition.
 
-AND thường tăng **precision** và giảm số hit, nhưng có thể giảm recall khi người dùng gõ thiếu từ, tài liệu dùng cách diễn đạt khác hoặc analyzer tạo nhiều token hơn mong đợi.
+AND typically increases **precision** and reduces hit count, but can hurt recall when users omit words, documents use different phrasing, or the analyzer generates more tokens than expected.
 
-### 4.3. So sánh nhanh
+### 4.3. Quick Comparison
 
-| Đặc điểm | `or` | `and` |
+| Characteristic | `or` | `and` |
 |---|---|---|
-| Điều kiện khớp | Ít nhất một clause (mặc định) | Tất cả clause bắt buộc |
-| Recall | Thường cao hơn | Thường thấp hơn |
-| Precision | Có thể thấp hơn | Thường cao hơn nếu term có ý nghĩa |
-| Truy vấn ngắn | Có thể trả nhiều kết quả | Dễ quá chặt khi thiếu một từ |
-| Dùng khi | Search tự do, khám phá nội dung | Bộ lọc từ khóa chặt, truy vấn có chủ đích |
-| Điều chỉnh | Kết hợp `minimum_should_match` | Thường không cần ngưỡng phần trăm bổ sung |
+| Match condition | At least one clause (default) | All clauses required |
+| Recall | Generally higher | Generally lower |
+| Precision | Can be lower | Generally higher if terms are meaningful |
+| Short queries | Can return many results | Easily too strict when missing a word |
+| When to use | Free-form search, content discovery | Strict keyword filtering, intentional queries |
+| Tuning | Combine with `minimum_should_match` | Usually does not need an extra percentage threshold |
 
-**Lưu ý:** AND không có nghĩa là các từ phải đứng cạnh nhau hoặc theo đúng thứ tự. Nếu cần cụm từ theo vị trí, dùng `match_phrase` hoặc query phù hợp với yêu cầu proximity.
+**Note:** AND does not mean words must be adjacent or in exact order. If you need positional phrases, use `match_phrase` or a query suited for proximity requirements.
 
-### 4.4. `operator` không hiểu cú pháp Boolean người dùng tự gõ
+### 4.4. `operator` Does Not Understand User-Typed Boolean Syntax
 
-Query:
+The query:
 
 ```json
 {
@@ -278,13 +278,13 @@ Query:
 }
 ```
 
-không có nghĩa `match` sẽ diễn giải chuỗi thành biểu thức Boolean như parser của `query_string`. Các từ `AND`, `OR` có thể được analyzer xử lý như token văn bản. Nếu cần cấu trúc logic rõ ràng, xây dựng `bool` query hoặc dùng `query_string` khi chấp nhận cú pháp và rủi ro của nó.
+does not mean `match` will interpret the string as a Boolean expression like the `query_string` parser. The words `AND` and `OR` may be processed by the analyzer as text tokens. If explicit logical structure is required, build a `bool` query or use `query_string` when its syntax and risks are acceptable.
 
-## 5. `minimum_should_match`: đặt ngưỡng số term phải khớp
+## 5. `minimum_should_match`: Setting the Minimum Matching Term Threshold
 
-`minimum_should_match` cho phép yêu cầu một số lượng hoặc tỷ lệ tối thiểu các clause tùy chọn phải khớp. Nó đặc biệt hữu ích khi dùng `operator: or`: không muốn chỉ một từ chung chung cũng làm tài liệu được trả về, nhưng cũng không muốn yêu cầu tất cả term như AND.
+`minimum_should_match` allows requiring a minimum count or percentage of optional clauses to match. It is particularly useful when using `operator: or`: you do not want a single generic word to return a document, yet you also do not want to require every single term like AND.
 
-Ví dụ:
+Example:
 
 ```http
 GET /catalog-search-lab/_search
@@ -301,13 +301,13 @@ GET /catalog-search-lab/_search
 }
 ```
 
-Giả sử analyzer tạo bốn term tương ứng. Truy vấn yêu cầu ít nhất ba clause khớp. Một document chỉ chứa `bluetooth` không đạt ngưỡng, dù operator là OR.
+Assuming the analyzer generates four corresponding terms, the query requires at least three clauses to match. A document containing only `bluetooth` fails the threshold, even though the operator is OR.
 
-`minimum_should_match` **không phải phần trăm relevance score**, cũng không có nghĩa “độ giống văn bản 75%”. Nó là ngưỡng số clause phải khớp.
+`minimum_should_match` is **not a relevance score percentage**, nor does it mean "75% text similarity". It is a threshold on the number of clauses that must match.
 
-### 5.1. Số nguyên dương
+### 5.1. Positive Integer
 
-Giá trị `"3"` yêu cầu ít nhất ba clause khớp.
+A value of `"3"` requires at least three clauses to match.
 
 ```json
 {
@@ -321,26 +321,26 @@ Giá trị `"3"` yêu cầu ít nhất ba clause khớp.
 }
 ```
 
-Dùng số nguyên khi số term mong muốn tương đối ổn định. Nếu query có ít term hơn ngưỡng, điều kiện có thể trở nên quá chặt và không trả kết quả.
+Use an integer when the desired number of terms is relatively stable. If a query has fewer terms than the threshold, the condition can become overly strict and return zero results.
 
-### 5.2. Số nguyên âm
+### 5.2. Negative Integer
 
-Giá trị `"-2"` nghĩa là cho phép thiếu tối đa hai clause so với tổng số clause, tức yêu cầu tất cả trừ hai.
+A value of `"-2"` means up to two clauses can be missing compared to the total number of clauses, i.e., requiring all minus two.
 
-Ví dụ có 5 clause:
+Example with 5 clauses:
 
 ```text
-Tổng clause:                  5
-minimum_should_match:        -2
-Số clause có thể thiếu:       2
-Số clause tối thiểu cần khớp: 3
+Total clauses:                   5
+minimum_should_match:           -2
+Allowed missing clauses:         2
+Minimum clauses required:        3
 ```
 
-Dạng âm hữu ích khi số term biến động và muốn cho phép một lượng thiếu cố định.
+The negative form is useful when the number of terms varies and you want to allow a fixed number of missing terms.
 
-### 5.3. Phần trăm dương
+### 5.3. Positive Percentage
 
-Giá trị `"75%"` yêu cầu 75% clause phải khớp. Với 4 clause, 75% tương ứng 3 clause. Với 5 clause, phép tính phần trăm dương làm tròn xuống theo số clause được yêu cầu, vì vậy 75% của 5 là 3.
+A value of `"75%"` requires 75% of clauses to match. With 4 clauses, 75% corresponds to 3 clauses. With 5 clauses, positive percentage calculation rounds down for the number of required clauses, so 75% of 5 is 3.
 
 ```http
 GET /catalog-search-lab/_search
@@ -357,13 +357,13 @@ GET /catalog-search-lab/_search
 }
 ```
 
-Phần trăm giúp ngưỡng tăng theo độ dài query, nhưng phải đánh giá trên số token sau analyzer chứ không phải số từ nhìn thấy trong chuỗi gốc.
+Percentages help scale the threshold with query length, but it must be evaluated against the post-analyzer token count rather than the visible word count in the raw string.
 
-### 5.4. Phần trăm âm
+### 5.4. Negative Percentage
 
-Giá trị `"-25%"` cho phép thiếu 25% clause. Với 5 clause, có thể thiếu một clause (25% của 5 được làm tròn xuống thành 1), do đó cần 4 clause.
+A value of `"-25%"` allows 25% of clauses to be missing. With 5 clauses, one clause can be missing (25% of 5 rounded down to 1), thus requiring 4 clauses.
 
-Ví dụ cấu hình trên một truy vấn:
+Example configuration on a query:
 
 ```http
 GET /catalog-search-lab/_search
@@ -380,18 +380,18 @@ GET /catalog-search-lab/_search
 }
 ```
 
-Sự khác biệt giữa `"75%"` và `"-25%"` dễ thấy với 5 clause:
+The difference between `"75%"` and `"-25%"` is easy to see with 5 clauses:
 
-| Cấu hình | Số clause cần khớp | Số clause có thể thiếu |
+| Configuration | Clauses Required to Match | Allowed Missing Clauses |
 |---|---:|---:|
 | `"75%"` | 3 | 2 |
 | `"-25%"` | 4 | 1 |
 
-Với 4 clause, hai biểu thức này cùng yêu cầu 3 clause. Vì vậy, đừng cho rằng `75%` luôn tương đương `-25%`.
+With 4 clauses, both expressions require 3 clauses. Therefore, do not assume `75%` is always equivalent to `-25%`.
 
-### 5.5. Biểu thức điều kiện
+### 5.5. Conditional Expressions
 
-Có thể thay đổi ngưỡng tùy số clause. Ví dụ:
+The threshold can vary depending on the number of clauses. Example:
 
 ```json
 {
@@ -399,13 +399,13 @@ Có thể thay đổi ngưỡng tùy số clause. Ví dụ:
 }
 ```
 
-Cách đọc:
+How to read it:
 
-- Nếu có **2 clause trở xuống**, yêu cầu tất cả clause.
-- Nếu có **3 đến 9 clause**, cho phép thiếu 25% clause.
-- Nếu có **trên 9 clause**, cho phép thiếu 3 clause.
+- If there are **2 or fewer clauses**, require all clauses.
+- If there are **3 to 9 clauses**, allow 25% of clauses to be missing.
+- If there are **more than 9 clauses**, allow 3 clauses to be missing.
 
-Một ví dụ khác:
+Another example:
 
 ```json
 {
@@ -413,51 +413,51 @@ Một ví dụ khác:
 }
 ```
 
-Nếu có tối đa 3 clause, tất cả phải khớp. Nếu có hơn 3 clause, yêu cầu 90% clause.
+If there are at most 3 clauses, all must match. If there are more than 3 clauses, require 90% of clauses.
 
-Conditional expression phù hợp khi query có độ dài đa dạng: query ngắn cần chặt, query dài có thể bỏ qua một vài từ phụ.
+Conditional expressions fit queries of varying lengths: short queries need to be strict, while long queries can ignore a few extra words.
 
-### 5.6. Bảng tổng hợp cú pháp
+### 5.6. Syntax Summary Table
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `3` | Ít nhất 3 clause |
-| `-2` | Tất cả trừ tối đa 2 clause |
-| `"75%"` | Ít nhất 75% clause, làm tròn xuống |
-| `"-25%"` | Cho phép thiếu 25% clause, làm tròn xuống số clause thiếu |
-| `"2<-25% 9<-3"` | Điều kiện theo số clause |
-| `"3<90%"` | Tất cả khi tối đa 3; từ 4 trở lên yêu cầu 90% |
+| `3` | At least 3 clauses |
+| `-2` | All except at most 2 clauses |
+| `"75%"` | At least 75% of clauses, rounded down |
+| `"-25%"` | Allow 25% of clauses missing, rounding down the missing count |
+| `"2<-25% 9<-3"` | Conditional based on clause count |
+| `"3<90%"` | All when at most 3; from 4 upwards require 90% |
 
-Ngưỡng tính trên số clause được tạo ra sau phân tích và dựng query. Stopword có thể làm giảm số clause; synonym có thể làm query phức tạp hơn một term cho một clause. Vì vậy, cần xác nhận bằng `_analyze` và truy vấn thực tế.
+The threshold is computed on the number of clauses created after analysis and query construction. Stopwords can reduce the clause count; synonyms can make the query more complex than one term per clause. Therefore, confirm with `_analyze` and real queries.
 
-## 6. Chọn giữa OR, AND và minimum_should_match
+## 6. Choosing Between OR, AND, and minimum_should_match
 
-Một cách chọn thực dụng:
+A practical selection guide:
 
-| Ý định người dùng | Cấu hình khởi đầu | Lý do |
+| User Intent | Starting Configuration | Reason |
 |---|---|---|
-| Khám phá rộng, chấp nhận kết quả liên quan một phần | `operator: or` | Tăng recall |
-| Truy vấn có đủ từ khóa bắt buộc | `operator: and` | Mọi term đều cần thiết |
-| Query dài, cho phép thiếu một vài từ | `operator: or` + `minimum_should_match` | Cân bằng recall/precision |
-| Query ngắn cần khớp chặt | `operator: and` hoặc ngưỡng số nhỏ | Tránh kết quả quá rộng |
-| Có điều kiện nghiệp vụ chính xác | `bool.filter` kết hợp full-text | Không dùng token để thay điều kiện cấu trúc |
+| Broad discovery, accepting partial matches | `operator: or` | Increases recall |
+| Query with all mandatory keywords | `operator: and` | Every term is necessary |
+| Long query, allowing a few missing words | `operator: or` + `minimum_should_match` | Balances recall/precision |
+| Short query needing strict matching | `operator: and` or small integer threshold | Prevents overly broad results |
+| Exact business filter conditions | `bool.filter` combined with full-text | Do not use tokens to replace structured conditions |
 
-### 6.1. Ví dụ chọn ngưỡng theo độ dài
+### 6.1. Example of Choosing Thresholds by Length
 
-Người dùng nhập một trong hai câu:
+A user enters either of two phrases:
 
 - `tai nghe bluetooth`
 - `tai nghe bluetooth chống ồn pin lâu cho chạy bộ`
 
-Nếu dùng `minimum_should_match: 3`, query ngắn cần cả ba clause, còn query dài cũng chỉ cần ba clause và có thể quá rộng. Nếu dùng `75%`, ngưỡng tự tăng theo số clause, nhưng với query dài vẫn có thể bỏ qua nhiều từ. Một biểu thức điều kiện có thể phù hợp hơn, nhưng phải kiểm thử trên dữ liệu và truy vấn thực.
+If using `minimum_should_match: 3`, the short query requires all three clauses, while the long query also only requires three clauses and may be too broad. If using `75%`, the threshold scales with the clause count, though for long queries it may still skip several words. A conditional expression may be more appropriate, but it must be tested against real data and queries.
 
-Không có một công thức tối ưu cho mọi sản phẩm. Chọn ngưỡng bằng dữ liệu truy vấn thật, đánh giá relevance và theo dõi zero-result rate.
+There is no single optimal formula for every product. Choose thresholds using real query data, relevance evaluation, and zero-result rate monitoring.
 
-### 6.2. Kết hợp các field
+### 6.2. Combining Fields
 
-`match` query áp dụng cho một field. Khi muốn tìm trên nhiều field, có thể dùng `multi_match` hoặc `bool` kết hợp nhiều `match` query.
+The `match` query applies to a single field. When searching across multiple fields, you can use `multi_match` or a `bool` query combining multiple `match` queries.
 
-Ví dụ ưu tiên title hơn description:
+Example prioritizing title over description:
 
 ```http
 GET /catalog-search-lab/_search
@@ -474,16 +474,16 @@ GET /catalog-search-lab/_search
 }
 ```
 
-`name^3` tăng trọng số field name. `minimum_should_match` trong `multi_match` có thể được áp dụng theo từng field tùy `type` và cách query được dựng; đừng mặc định nó tương đương một ngưỡng trên hợp của tất cả field. Nếu cần semantics cụ thể, dùng `bool` với các `match` query riêng và kiểm tra kết quả.
+`name^3` increases the weight of the name field. `minimum_should_match` in `multi_match` can be applied per field depending on `type` and how the query is constructed; do not assume it equates to a threshold over the union of all fields. If specific semantics are needed, use `bool` with separate `match` queries and inspect the results.
 
-## 7. Phân biệt `minimum_should_match` trong `match` và `bool`
+## 7. Distinguishing `minimum_should_match` in `match` vs. `bool`
 
-Cùng tên tham số nhưng nó đếm các clause ở những cấp khác nhau.
+The parameter shares the same name, but it counts clauses at different levels.
 
-- Trong `match`, ngưỡng được áp dụng cho các clause tùy chọn được tạo từ **token của query sau phân tích**.
-- Trong `bool`, ngưỡng được áp dụng cho các **query con nằm trong mảng `should`**.
+- In `match`, the threshold applies to the optional clauses generated from **the analyzed query tokens**.
+- In `bool`, the threshold applies to the **sub-queries inside the `should` array**.
 
-### 7.1. `bool` chỉ có `should`
+### 7.1. `bool` With Only `should`
 
 ```http
 GET /catalog-search-lab/_search
@@ -500,7 +500,7 @@ GET /catalog-search-lab/_search
 }
 ```
 
-Khi bool query chỉ có `should` và không có `must` hoặc `filter`, mặc định cần khớp ít nhất một `should`. Có thể đặt rõ:
+When a bool query has only `should` and no `must` or `filter`, at least one `should` clause is required by default. You can set it explicitly:
 
 ```json
 {
@@ -508,9 +508,9 @@ Khi bool query chỉ có `should` và không có `must` hoặc `filter`, mặc �
 }
 ```
 
-Điều đó yêu cầu ít nhất hai trong ba query con khớp.
+That requires at least two out of the three sub-queries to match.
 
-### 7.2. Có `must` hoặc `filter`, `should` mặc định là tùy chọn
+### 7.2. With `must` or `filter`, `should` Is Optional by Default
 
 ```http
 GET /catalog-search-lab/_search
@@ -532,7 +532,7 @@ GET /catalog-search-lab/_search
 }
 ```
 
-Ở đây, vì có `must`/`filter`, các `should` mặc định chỉ ảnh hưởng điểm số, không nhất thiết phải khớp để document được trả về. Nếu muốn ít nhất một `should` phải khớp, đặt:
+Here, because `must`/`filter` are present, the `should` clauses only affect scoring by default and do not have to match for a document to be returned. If at least one `should` must match, set:
 
 ```json
 {
@@ -540,9 +540,9 @@ GET /catalog-search-lab/_search
 }
 ```
 
-Đây là lỗi rất phổ biến: lập trình viên thêm `should` với kỳ vọng nó là điều kiện bắt buộc, nhưng bool query vẫn trả document chỉ thỏa `must` và `filter`.
+This is a very common pitfall: developers add `should` expecting it to act as a mandatory condition, yet the bool query still returns documents that only satisfy `must` and `filter`.
 
-### 7.3. Ví dụ hoàn chỉnh: bắt buộc text và category, thêm điều kiện phụ
+### 7.3. Complete Example: Required Text and Category, Plus Secondary Conditions
 
 ```http
 GET /catalog-search-lab/_search
@@ -575,18 +575,18 @@ GET /catalog-search-lab/_search
 }
 ```
 
-Trong ví dụ có hai cấp ngưỡng:
+In this example there are two threshold levels:
 
-- `minimum_should_match: "75%"` bên trong `match` yêu cầu đủ token từ câu `tai nghe bluetooth` theo analyzer.
-- `minimum_should_match: 1` của `bool` yêu cầu ít nhất một trong hai query con `should` khớp.
+- `minimum_should_match: "75%"` inside `match` requires enough tokens from `tai nghe bluetooth` according to the analyzer.
+- `minimum_should_match: 1` on `bool` requires at least one of the two `should` sub-queries to match.
 
-Điều kiện `filter` bắt buộc category, trạng thái và giá, nhưng không đóng góp điểm relevance. `must` và `should` có thể đóng góp điểm theo cấu hình query.
+The `filter` conditions enforce category, availability, and price without contributing to the relevance score. `must` and `should` can contribute to the score depending on the query configuration.
 
-## 8. Analyzer ảnh hưởng đến số clause và ngữ nghĩa query
+## 8. How Analyzers Affect Clause Count and Query Semantics
 
-### 8.1. Search analyzer quyết định term
+### 8.1. Search Analyzer Determines the Terms
 
-Field có thể khai báo `analyzer` và `search_analyzer` khác nhau. `match` mặc định dùng search analyzer nếu field có cấu hình, hoặc analyzer phù hợp theo mapping. Có thể override trong query:
+A field can declare different `analyzer` and `search_analyzer` settings. `match` defaults to the search analyzer if configured on the field, or the appropriate analyzer from the mapping. It can be overridden in the query:
 
 ```http
 GET /catalog-search-lab/_search
@@ -603,13 +603,13 @@ GET /catalog-search-lab/_search
 }
 ```
 
-Override chỉ thay cách phân tích query, không thay token đã được lưu trong index. Nếu term query mới không tương thích với term cũ, document vẫn có thể không khớp.
+An override only changes how the query is analyzed, not the tokens already stored in the index. If the new query terms are incompatible with the existing indexed terms, documents may still fail to match.
 
-### 8.2. Stopword làm thay đổi số term
+### 8.2. Stopwords Change the Term Count
 
-Giả sử analyzer loại bỏ các từ `và`, `của`, `là`. Query `tai nghe và bluetooth` có thể chỉ còn ba term. Khi đó `minimum_should_match: 3` nghĩa là cần cả ba term còn lại, không phải bốn từ người dùng đã gõ.
+Suppose an analyzer removes words like `và`, `của`, `là`. The query `tai nghe và bluetooth` may end up with only three terms. In that case, `minimum_should_match: 3` means all three remaining terms are required, not four words typed by the user.
 
-Có thể kiểm tra bằng `_analyze`:
+You can check using `_analyze`:
 
 ```http
 POST /catalog-search-lab/_analyze
@@ -620,13 +620,13 @@ POST /catalog-search-lab/_analyze
 }
 ```
 
-Ví dụ này chưa cấu hình stopword filter; muốn thử stopword, khai báo custom analyzer/filter trong settings của một index lab rồi gọi `_analyze` theo field/analyzer đó.
+This example has not configured a stopword filter; to test stopwords, declare a custom analyzer/filter in a lab index's settings and call `_analyze` with that field/analyzer.
 
 ### 8.3. `zero_terms_query`
 
-Nếu analyzer loại bỏ toàn bộ từ trong câu query, `match` có thể không còn term để tìm. Mặc định `zero_terms_query` là `"none"`: query không trả kết quả.
+If the analyzer removes all words from the query string, `match` may have no terms left to search. By default, `zero_terms_query` is `"none"`: the query returns no results.
 
-Có thể cấu hình:
+It can be configured:
 
 ```http
 GET /catalog-search-lab/_search
@@ -642,26 +642,26 @@ GET /catalog-search-lab/_search
 }
 ```
 
-`"all"` biến trường hợp không còn term thành hành vi tương tự match-all. Cần rất thận trọng: một truy vấn chỉ gồm stopword có thể trả về toàn bộ document thỏa các điều kiện bên ngoài. Với phần lớn search box, `"none"` an toàn và dễ dự đoán hơn.
+`"all"` turns the zero-terms case into match-all-like behavior. Be very cautious: a query consisting solely of stopwords could return every document satisfying the outer conditions. For most search boxes, `"none"` is safer and more predictable.
 
-### 8.4. Synonym và token graph
+### 8.4. Synonyms and Token Graphs
 
-Synonym có thể mở rộng một term thành nhiều lựa chọn hoặc nhiều token. Ví dụ người dùng nhập `laptop`, analyzer có thể mở rộng sang `máy tính xách tay`. Với synonym nhiều từ, analyzer hỗ trợ graph có thể tạo query phức tạp hơn một clause cho mỗi từ.
+Synonyms can expand a term into multiple alternatives or multiple tokens. For example, if a user enters `laptop`, the analyzer can expand it to `máy tính xách tay`. With multi-word synonyms, a graph-capable analyzer can produce a query more complex than one clause per word.
 
-Vì thế:
+Therefore:
 
-- Không lấy số từ trong chuỗi query làm số clause chính xác.
-- Kiểm tra `_analyze` với các ví dụ synonym một từ và nhiều từ.
-- Kiểm tra phrase query và kết quả thực tế.
-- Đánh giá xem `minimum_should_match` có làm truy vấn synonym trở nên quá chặt hay không.
+- Do not treat the word count in the query string as the exact clause count.
+- Inspect `_analyze` with both single-word and multi-word synonym examples.
+- Test phrase queries and actual search results.
+- Evaluate whether `minimum_should_match` makes synonym queries too strict.
 
-## 9. Fuzziness, prefix và xử lý query đầu vào
+## 9. Fuzziness, Prefix, and Handling Input Queries
 
-`match` query hỗ trợ một số tùy chọn giúp xử lý lỗi gõ và đầu vào không hoàn hảo.
+The `match` query supports several options to help handle typos and imperfect input.
 
 ### 9.1. Fuzziness
 
-Ví dụ:
+Example:
 
 ```http
 GET /catalog-search-lab/_search
@@ -678,9 +678,9 @@ GET /catalog-search-lab/_search
 }
 ```
 
-`fuzziness: "AUTO"` cho phép Elasticsearch xác định ngưỡng edit distance theo độ dài term. Có thể dùng giá trị cụ thể như `0`, `1`, `2` khi hiểu rõ trade-off.
+`fuzziness: "AUTO"` lets Elasticsearch determine the edit distance threshold based on term length. Specific values like `0`, `1`, or `2` can be used when the trade-offs are well understood.
 
-Fuzzy matching có thể tăng recall cho typo nhưng tăng số term expansion và tạo false positive. Cần cân nhắc `prefix_length`, `max_expansions` và `fuzzy_transpositions`:
+Fuzzy matching can increase recall for typos, but increases term expansions and creates false positives. Consider `prefix_length`, `max_expansions`, and `fuzzy_transpositions`:
 
 ```json
 {
@@ -691,34 +691,34 @@ Fuzzy matching có thể tăng recall cho typo nhưng tăng số term expansion 
 }
 ```
 
-Giới hạn expansion có thể giúp kiểm soát chi phí. Không bật fuzziness trên mọi field và mọi query một cách mặc định; tên riêng, mã sản phẩm và chuỗi ngắn thường cần chính sách riêng. Fuzziness cũng có các giới hạn khi analyzer tạo synonym hoặc nhiều token ở cùng vị trí; kiểm tra hành vi của phiên bản và analyzer cụ thể.
+Limiting expansions helps control cost. Do not enable fuzziness on every field and every query by default; proper names, product codes, and short strings generally require separate policies. Fuzziness also has limitations when analyzers emit synonyms or multiple tokens at the same position; verify behavior for your specific version and analyzer.
 
 ### 9.2. `lenient`
 
-`lenient: true` có thể bỏ qua một số lỗi chuyển đổi định dạng, ví dụ query văn bản trên field numeric trong các ngữ cảnh được hỗ trợ. Điều này đôi khi hữu ích khi query nhiều field có kiểu khác nhau, nhưng có thể che lỗi hợp đồng dữ liệu và khiến query âm thầm không khớp.
+`lenient: true` can ignore certain format conversion errors, such as querying text against a numeric field in supported contexts. This is sometimes helpful when querying multiple fields of different types, but it can hide data contract bugs and cause queries to silently fail to match.
 
-Không dùng `lenient` để thay validation đầu vào. Nếu API nhận giá, số lượng hoặc ngày tháng, hãy parse và kiểm tra kiểu ở tầng ứng dụng.
+Do not use `lenient` as a substitute for input validation. If an API accepts prices, quantities, or dates, parse and validate types at the application layer.
 
-### 9.3. Prefix/autocomplete không giống `minimum_should_match`
+### 9.3. Prefix/Autocomplete Is Not the Same as `minimum_should_match`
 
-Nếu cần gợi ý khi người dùng mới gõ một phần từ, hãy thiết kế autocomplete bằng `search_as_you_type`, edge n-gram hoặc prefix query phù hợp. `minimum_should_match` không phải cơ chế autocomplete; nó chỉ thay đổi số clause phải khớp trong query được tạo ra.
+If suggestions are needed while the user is typing a partial word, design autocomplete using `search_as_you_type`, edge n-grams, or an appropriate prefix query. `minimum_should_match` is not an autocomplete mechanism; it only changes the number of clauses that must match in the generated query.
 
-## 10. Relevance scoring và tác động của ngưỡng
+## 10. Relevance Scoring and the Impact of Thresholds
 
-### 10.1. `minimum_should_match` quyết định điều kiện khớp, không đặt điểm
+### 10.1. `minimum_should_match` Decides the Match Condition, Not the Score
 
-Hai document có thể cùng đạt ngưỡng nhưng điểm khác nhau do:
+Two documents can both meet the threshold yet receive different scores because:
 
-- Term hiếm có thể đóng góp nhiều điểm hơn term phổ biến.
-- Term xuất hiện nhiều lần hoặc ở field được boost có thể thay đổi score.
-- Độ dài field và thống kê term ảnh hưởng BM25.
-- Query có `must`, `should`, `boost`, `dis_max` hoặc các query khác tạo thành biểu thức scoring khác nhau.
+- Rare terms may contribute more score than common terms.
+- Terms appearing multiple times or in boosted fields can alter the score.
+- Field length and term statistics affect BM25.
+- Queries with `must`, `should`, `boost`, `dis_max`, or other queries form different scoring expressions.
 
-Ngưỡng chỉ quyết định document có đủ clause để được xem là khớp hay không. Sau đó, các query scoring vẫn ảnh hưởng thứ tự kết quả.
+The threshold only decides whether a document matches enough clauses to qualify. Afterward, scoring queries still govern result ordering.
 
-### 10.2. `filter` không tăng score
+### 10.2. `filter` Does Not Increase Score
 
-Ví dụ:
+Example:
 
 ```http
 GET /catalog-search-lab/_search
@@ -744,11 +744,11 @@ GET /catalog-search-lab/_search
 }
 ```
 
-`must` thực hiện full-text matching và đóng góp score. `filter` chỉ giới hạn document, không tính relevance score. Các điều kiện số/keyword nên được đặt trong filter nếu chỉ dùng để lọc.
+`must` performs full-text matching and contributes to the score. `filter` only restricts documents without computing a relevance score. Numeric/keyword conditions should be placed in filter if they are only used for filtering.
 
-### 10.3. Giải thích vì sao document khớp hoặc không khớp
+### 10.3. Explaining Why a Document Matches or Does Not Match
 
-Dùng `_explain` trên một ID cụ thể:
+Use `_explain` on a specific ID:
 
 ```http
 GET /catalog-search-lab/_explain/P001
@@ -765,9 +765,9 @@ GET /catalog-search-lab/_explain/P001
 }
 ```
 
-Response giải thích query có match document hay không và các thành phần score. Với document không đủ ngưỡng, phần explanation có thể cho thấy clause không thỏa. Hãy kết hợp với `_analyze` để xác định số term thực tế.
+The response explains whether the query matched the document and the score components. For documents failing the threshold, the explanation can show the unmet clauses. Combine this with `_analyze` to verify the actual term count.
 
-### 10.4. Profile query để điều tra hiệu năng
+### 10.4. Profiling Queries to Investigate Performance
 
 ```http
 GET /catalog-search-lab/_search
@@ -785,9 +785,9 @@ GET /catalog-search-lab/_search
 }
 ```
 
-Profile cho thấy các pha xử lý query trên shard, hữu ích để điều tra query tốn thời gian. Profiling có overhead và không thay thế benchmark end-to-end. Đừng bật cho mọi request production chỉ để lấy số đo.
+Profiling reveals the query execution phases per shard, useful for investigating expensive queries. Profiling incurs overhead and does not replace end-to-end benchmarks. Do not enable it on every production request just to gather metrics.
 
-## 11. Kiểm tra query trước khi đưa vào ứng dụng
+## 11. Validating Queries Before Deploying to Applications
 
 ### 11.1. Validate Query API
 
@@ -805,9 +805,9 @@ GET /catalog-search-lab/_validate/query?explain=true
 }
 ```
 
-API kiểm tra query có hợp lệ và có thể trả biểu diễn giải thích. Nó không chứng minh kết quả phù hợp với nghiệp vụ hoặc relevance tốt.
+This API checks whether the query is valid and can return an explanatory representation. It does not prove that results meet business requirements or have good relevance.
 
-### 11.2. Kiểm tra query thực tế
+### 11.2. Testing Actual Queries
 
 ```http
 GET /catalog-search-lab/_search
@@ -831,72 +831,72 @@ GET /catalog-search-lab/_search
 }
 ```
 
-Kiểm tra các trường response:
+Inspect the response fields:
 
-- `hits.total.value` và `hits.total.relation`: tổng số hit hoặc cận dưới nếu không đếm chính xác toàn bộ.
-- `hits.hits[]._id` và `_source`: document nào thực sự được trả về.
-- `_score`: thứ tự relevance, không phải phần trăm tương đồng.
-- `highlight`: đoạn văn bản được đánh dấu theo cấu hình highlighter.
-- `timed_out` và `_shards.failed`: kết quả có đầy đủ không.
-- `took`: thời gian xử lý phía Elasticsearch, chưa phải latency end-to-end từ trình duyệt/ứng dụng.
+- `hits.total.value` and `hits.total.relation`: total hit count or lower bound if exact counting is not enabled across all hits.
+- `hits.hits[]._id` and `_source`: which documents were actually returned.
+- `_score`: relevance ranking, not similarity percentage.
+- `highlight`: highlighted text snippets according to highlighter configuration.
+- `timed_out` and `_shards.failed`: whether the results are complete.
+- `took`: Elasticsearch-side processing time, not end-to-end browser/application latency.
 
-### 11.3. Kiểm tra với nhiều độ dài query
+### 11.3. Testing Across Various Query Lengths
 
-Không chỉ kiểm thử một chuỗi. Chuẩn bị nhóm query:
+Do not test only a single string. Prepare a suite of queries:
 
-| Nhóm | Ví dụ | Điều cần quan sát |
+| Group | Example | What to Observe |
 |---|---|---|
-| Một term | `bluetooth` | OR/AND gần như không khác nếu chỉ một clause |
-| Hai term | `tai nghe` | Ngưỡng số và phần trăm |
-| Ba term | `tai nghe bluetooth` | Khác biệt OR, AND và 75% |
-| Query dài | `tai nghe bluetooth chống ồn pin lâu cho chạy bộ` | Conditional minimum |
-| Có stopword | `tai nghe và loa` | Số clause sau analyzer |
-| Có dấu/không dấu | `điện thoại` / `dien thoai` | Analyzer và chất lượng tiếng Việt |
-| Typo | `bluetooh` | Fuzziness và false positive |
-| Từ đa nghĩa | `ca` / `cá` | Nguy cơ bỏ dấu làm giảm precision |
+| Single term | `bluetooth` | OR/AND barely differ with a single clause |
+| Two terms | `tai nghe` | Integer and percentage thresholds |
+| Three terms | `tai nghe bluetooth` | Differences between OR, AND, and 75% |
+| Long query | `tai nghe bluetooth chống ồn pin lâu cho chạy bộ` | Conditional minimum |
+| With stopwords | `tai nghe và loa` | Clause count after analyzer |
+| Diacritics / no diacritics | `điện thoại` / `dien thoai` | Analyzer and Vietnamese search quality |
+| Typo | `bluetooh` | Fuzziness and false positives |
+| Ambiguous short words | `ca` / `cá` | Risk of diacritic folding reducing precision |
 
-## 12. Đánh giá chất lượng tìm kiếm
+## 12. Evaluating Search Quality
 
-### 12.1. Precision và recall
+### 12.1. Precision and Recall
 
-- **Precision@k:** trong top-k kết quả, tỷ lệ document thực sự liên quan.
-- **Recall@k:** tỷ lệ tài liệu liên quan đã biết được lấy vào top-k.
-- **MRR:** vị trí của kết quả liên quan đầu tiên.
-- **nDCG:** đánh giá chất lượng thứ tự khi có nhãn relevance theo nhiều mức.
+- **Precision@k:** among the top-k results, the fraction of documents that are actually relevant.
+- **Recall@k:** the fraction of known relevant documents retrieved in the top-k.
+- **MRR:** position of the first relevant result.
+- **nDCG:** evaluates ranking quality when multi-level relevance labels exist.
 
-OR thường đưa nhiều document vào tập ứng viên hơn, có thể tăng recall nhưng giảm precision. AND thường thu hẹp tập kết quả, có thể tăng precision nhưng làm mất tài liệu dùng cách diễn đạt khác. `minimum_should_match` cho phép điều chỉnh điểm cân bằng.
+OR typically admits more documents into the candidate set, potentially increasing recall at the expense of precision. AND narrows the result set, potentially increasing precision while missing documents that use different wording. `minimum_should_match` allows tuning the balance point.
 
-### 12.2. Gold set
+### 12.2. Gold Set
 
-Tạo tập query có nhãn, ví dụ:
+Create a labeled query set, for example:
 
-| Query | Tài liệu liên quan | Tài liệu không liên quan |
+| Query | Relevant Documents | Irrelevant Documents |
 |---|---|---|
-| `tai nghe bluetooth` | P001, P004 | P003 nếu yêu cầu tai nghe |
+| `tai nghe bluetooth` | P001, P004 | P003 if headphones are required |
 | `tai nghe có dây` | P002 | P003 |
 | `loa bluetooth` | P003 | P001, P002 |
 | `chống ồn` | P001, P004 | P002 |
 | `tai nghe thể thao` | P004 | P003 |
 
-Nhãn chỉ là ví dụ theo dữ liệu lab. Hệ thống thật cần domain expert xác định mức độ liên quan và những trường hợp không được phép trả về.
+Labels are just examples based on the lab data. Real systems need domain experts to define relevance levels and unacceptable false results.
 
-### 12.3. So sánh cấu hình
+### 12.3. Comparing Configurations
 
-Chạy cùng gold set với:
+Run the same gold set with:
 
 1. `operator: or`.
 2. `operator: and`.
 3. `operator: or` + `minimum_should_match: "75%"`.
-4. `operator: or` + biểu thức điều kiện.
-5. Kết hợp `bool.filter` và `bool.should`.
+4. `operator: or` + conditional expression.
+5. Combining `bool.filter` and `bool.should`.
 
-Ghi lại precision/recall, MRR/nDCG, zero-result rate, P95/P99 và số lượng query tốn tài nguyên. Không chọn cấu hình chỉ vì một query mẫu trả kết quả đẹp.
+Record precision/recall, MRR/nDCG, zero-result rate, P95/P99, and the number of expensive queries. Do not pick a configuration solely because one sample query looks good.
 
-## 13. Tích hợp Java và Spring Boot
+## 13. Java and Spring Boot Integration
 
 ### 13.1. Elasticsearch Java API Client
 
-Ví dụ dưới đây minh họa `match` query có `operator` và `minimum_should_match`. Tên class/package và method cần tương thích với phiên bản Elasticsearch Java API Client của dự án.
+The example below illustrates a `match` query with `operator` and `minimum_should_match`. Class/package names and methods must match your project's Elasticsearch Java API Client version.
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -935,19 +935,19 @@ public class CatalogSearchService {
 }
 ```
 
-Ở đây:
+Here:
 
-- Index được truy cập qua alias `catalog-search-read`.
-- `Operator.Or` cho phép khớp một phần token.
-- `minimumShouldMatch("75%")` tăng ngưỡng theo số clause sau analyzer.
-- Validation đầu vào ở Java ngăn chuỗi rỗng/blank nếu sản phẩm không muốn truy vấn không có nội dung.
-- Ứng dụng cần kiểm tra `timedOut`, shard failures và kết quả rỗng theo chính sách của mình.
+- The index is accessed via the `catalog-search-read` alias.
+- `Operator.Or` allows partial token matching.
+- `minimumShouldMatch("75%")` scales the threshold according to post-analyzer clause count.
+- Input validation in Java prevents empty/blank strings if the product forbids contentless queries.
+- The application must check `timedOut`, shard failures, and empty results per its policy.
 
-Nếu muốn AND, dùng `Operator.And`. Nếu muốn ngưỡng có điều kiện, truyền chuỗi như `"2<-25% 9<-3"` sau khi đã kiểm thử với query thực.
+If AND is desired, use `Operator.And`. If a conditional threshold is desired, pass a string like `"2<-25% 9<-3"` after testing with real queries.
 
 ### 13.2. Spring Data Elasticsearch
 
-Với Spring Data Elasticsearch, có thể xây dựng query bằng `NativeQuery`/API query phù hợp phiên bản rồi gọi `ElasticsearchOperations`. Ví dụ cấu trúc ý tưởng:
+With Spring Data Elasticsearch, you can build queries using `NativeQuery` / the version-appropriate query API and invoke `ElasticsearchOperations`. Conceptual structure example:
 
 ```java
 NativeQuery query = NativeQuery.builder()
@@ -966,45 +966,45 @@ SearchHits<ProductDocument> hits =
     elasticsearchOperations.search(query, ProductDocument.class);
 ```
 
-API builder và cách import có thể thay đổi giữa các phiên bản Spring Data Elasticsearch. Kiểm tra dependency thực tế trước khi sao chép ví dụ vào dự án.
+Builder APIs and imports can vary across Spring Data Elasticsearch versions. Verify your actual dependencies before copying examples into a project.
 
-### 13.3. Không ghép query bằng chuỗi người dùng
+### 13.3. Never Concatenate User Strings into Queries
 
-Tránh nối chuỗi người dùng trực tiếp vào JSON hoặc Query DSL text. Dùng builder API hoặc serializer để encode đúng kiểu, đồng thời giới hạn độ dài query, số lượng field, fuzzy expansion và quyền truy cập. Nếu sử dụng `query_string`, cần xử lý cú pháp đặc biệt và thông báo lỗi rõ ràng.
+Avoid directly concatenating user strings into JSON or raw Query DSL text. Use the builder API or a serializer for proper escaping, while also bounding query length, field count, fuzzy expansions, and access permissions. If using `query_string`, handle special syntax characters and provide clear error messages.
 
-## 14. Lỗi thường gặp và cách khắc phục
+## 14. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ `match` so khớp nguyên câu | Query không có hành vi mong đợi | Kiểm tra analyzer bằng `_analyze` |
-| Dùng `term` cho câu trên field `text` | Không phân tích query theo full-text | Dùng `match` hoặc subfield keyword đúng mục đích |
-| Nghĩ `or` là phải khớp tất cả | Kết quả quá rộng | Dùng AND hoặc `minimum_should_match` |
-| Dùng AND cho query người dùng nhập thiếu từ | Zero-result tăng | Thử OR + ngưỡng và đánh giá gold set |
-| Đặt `minimum_should_match` theo số từ nhìn thấy | Ngưỡng không khớp số clause thật | Tính theo output analyzer và synonym |
-| Nghĩ `75%` luôn bằng `-25%` | Sai ngưỡng với số clause lẻ | Kiểm tra phép làm tròn bằng ví dụ 5 clause |
-| Nhầm `match.minimum_should_match` với `bool.minimum_should_match` | Query con bắt buộc/tùy chọn sai ý | Xác định tham số đang đếm token hay query con |
-| Có `must` rồi thêm `should` và nghĩ should bắt buộc | Document không khớp should vẫn được trả về | Đặt bool-level `minimum_should_match` |
-| Dùng `minimum_should_match` như phần trăm score | Diễn giải sai relevance | Hiểu đây là ngưỡng số clause |
-| Bỏ qua stopword/zero terms | Query toàn stopword trả kết quả bất ngờ | Kiểm tra analyzer, cân nhắc `zero_terms_query` |
-| Bật `zero_terms_query: all` tùy tiện | Có thể trả về quá nhiều document | Chỉ dùng khi nghiệp vụ chủ đích và có filter an toàn |
-| Bật fuzziness cho mọi field | Tăng chi phí và false positive | Giới hạn theo field, term length và expansion |
-| Dùng `lenient` để che lỗi input | Query sai kiểu bị bỏ qua âm thầm | Validate dữ liệu ở tầng API |
-| Chỉ nhìn `took` một lần | Đánh giá hiệu năng thiếu tin cậy | Benchmark phân phối P50/P95/P99 |
-| Không kiểm tra `_shards.failed` | Tin kết quả không đầy đủ | Xử lý timeout và shard failure |
+| Thinking `match` matches the literal whole sentence | Unexpected query behavior | Inspect the analyzer via `_analyze` |
+| Using `term` for sentences on a `text` field | Does not analyze query as full-text | Use `match` or an appropriate keyword subfield |
+| Thinking `or` requires matching everything | Results too broad | Use AND or `minimum_should_match` |
+| Using AND for queries where users omit words | Zero-result rate increases | Try OR + threshold and evaluate against a gold set |
+| Setting `minimum_should_match` by visible word count | Threshold mismatches actual clause count | Calculate from analyzer output and synonyms |
+| Thinking `75%` always equals `-25%` | Wrong threshold for odd clause counts | Verify rounding with a 5-clause example |
+| Confusing `match.minimum_should_match` with `bool.minimum_should_match` | Sub-queries unintentionally required/optional | Identify whether the parameter counts tokens or sub-queries |
+| Having `must` plus `should` and thinking `should` is required | Documents not matching `should` are still returned | Set bool-level `minimum_should_match` |
+| Treating `minimum_should_match` as a score percentage | Misinterpreting relevance | Understand it is a clause-count threshold |
+| Ignoring stopwords / zero terms | Stopword-only queries return surprising results | Check analyzer, consider `zero_terms_query` |
+| Enabling `zero_terms_query: all` indiscriminately | Can return too many documents | Only use intentionally with safe filters |
+| Enabling fuzziness on all fields | Increases cost and false positives | Limit by field, term length, and expansions |
+| Using `lenient` to hide input errors | Mistyped queries silently fail | Validate data at the API layer |
+| Looking at `took` once | Unreliable performance assessment | Benchmark P50/P95/P99 distributions |
+| Not checking `_shards.failed` | Trusting incomplete results | Handle timeouts and shard failures |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài 1 — Phân tích OR và AND
+### Exercise 1 — Analyzing OR and AND
 
-Với dữ liệu P001–P004 ở lab, chạy query `tai nghe bluetooth` bằng `operator: or` rồi `operator: and`.
+Using P001–P004 from the lab data, run the query `tai nghe bluetooth` with `operator: or` and then `operator: and`.
 
-- Document nào có thể khớp?
-- Vì sao P003 có thể xuất hiện ở OR nhưng không đạt AND?
-- Analyzer có thể thay đổi câu trả lời như thế nào?
+- Which documents can match?
+- Why can P003 appear under OR but fail AND?
+- How can an analyzer change the answer?
 
-### Bài 2 — Tính minimum_should_match
+### Exercise 2 — Calculating minimum_should_match
 
-Một query sau analyzer tạo ra 5 clause độc lập. Tính số clause tối thiểu cho:
+A post-analyzer query produces 5 independent clauses. Calculate the minimum number of clauses for:
 
 - `3`
 - `-2`
@@ -1012,58 +1012,58 @@ Một query sau analyzer tạo ra 5 clause độc lập. Tính số clause tối
 - `-25%`
 - `2<-25% 9<-3`
 
-Giải thích tại sao `75%` và `-25%` khác nhau ở 5 clause.
+Explain why `75%` and `-25%` differ at 5 clauses.
 
-### Bài 3 — Query có độ dài biến động
+### Exercise 3 — Variable-Length Queries
 
-Thiết kế `minimum_should_match` cho các query từ 1 đến 15 term. So sánh `"75%"`, `"-25%"` và `"2<-25% 9<-3"`. Nêu nhóm query nào có nguy cơ quá chặt hoặc quá rộng.
+Design `minimum_should_match` for queries ranging from 1 to 15 terms. Compare `"75%"`, `"-25%"`, and `"2<-25% 9<-3"`. Identify which query lengths risk being too strict or too broad.
 
-### Bài 4 — Phân biệt hai cấp minimum_should_match
+### Exercise 4 — Distinguishing Two Levels of minimum_should_match
 
-Viết một query có:
+Write a query that has:
 
-- Một `match` query với 4 term và `minimum_should_match: "75%"`.
-- Một `bool.should` gồm 3 query con và `minimum_should_match: 2`.
+- A `match` query with 4 terms and `minimum_should_match: "75%"`.
+- A `bool.should` containing 3 sub-queries and `minimum_should_match: 2`.
 
-Giải thích ngưỡng bên trong match đếm gì và ngưỡng bên ngoài bool đếm gì.
+Explain what the inner threshold inside `match` counts and what the outer threshold on `bool` counts.
 
-### Bài 5 — Sửa lỗi bool.should
+### Exercise 5 — Fixing a bool.should Bug
 
-Một truy vấn có `must` để tìm text, `filter` để giới hạn category và hai clause `should` để ưu tiên brand/tên sản phẩm. Người viết mong muốn ít nhất một `should` phải khớp nhưng không khai báo ngưỡng.
+A query has `must` for text search, `filter` to restrict category, and two `should` clauses to boost brand/product name. The author expects at least one `should` clause to match, but omitted the threshold.
 
-- Điều gì xảy ra theo mặc định?
-- Thêm tham số nào ở bool query?
-- Nếu chỉ muốn `should` tăng điểm, cần thay đổi gì?
+- What happens by default?
+- Which parameter should be added to the bool query?
+- If `should` is only meant to boost scores, what needs to change?
 
-### Bài 6 — Stopword và zero terms
+### Exercise 6 — Stopwords and Zero Terms
 
-Tạo analyzer loại bỏ các từ `và`, `của`, `là`. Chạy `_analyze` với query `và của là`, sau đó thử `zero_terms_query: none` và `all`.
+Create an analyzer that removes `và`, `của`, `là`. Run `_analyze` on the query `và của là`, then test `zero_terms_query: none` and `all`.
 
-Giải thích rủi ro khi chọn `all` cho search box công khai.
+Explain the risks of choosing `all` for a public search box.
 
-### Bài 7 — Đánh giá chất lượng
+### Exercise 7 — Quality Evaluation
 
-Tạo gold set 30 truy vấn cho catalog sản phẩm. So sánh OR, AND và OR + `minimum_should_match`. Tính Precision@10, Recall@10, zero-result rate và đo P95. Đề xuất cấu hình theo nhóm query, không nhất thiết dùng một ngưỡng duy nhất cho tất cả.
+Create a gold set of 30 queries for a product catalog. Compare OR, AND, and OR + `minimum_should_match`. Compute Precision@10, Recall@10, zero-result rate, and measure P95. Propose configurations per query group rather than necessarily forcing a single threshold for all queries.
 
-### Bài 8 — Tích hợp Java/Spring
+### Exercise 8 — Java/Spring Integration
 
-Viết một search service dùng Java API Client hoặc Spring Data Elasticsearch. Service phải:
+Write a search service using the Java API Client or Spring Data Elasticsearch. The service must:
 
-- Validate query rỗng và giới hạn độ dài.
-- Chọn `operator` và `minimum_should_match` từ cấu hình.
-- Dùng filter cho category/available/price.
-- Xử lý timeout và shard failures.
-- Có test tích hợp với các query có dấu, không dấu, query ngắn và query dài.
+- Validate empty queries and enforce length limits.
+- Load `operator` and `minimum_should_match` from configuration.
+- Use filters for category/available/price.
+- Handle timeouts and shard failures.
+- Include integration tests covering queries with diacritics, without diacritics, short queries, and long queries.
 
-## 16. Kiến thức cần ghi nhớ
+## 16. Key Takeaways
 
-- **`match`** phân tích chuỗi query bằng search analyzer của field rồi tìm các term đã được lập chỉ mục.
-- **`operator: or`** thường tăng recall; **`operator: and`** yêu cầu các clause được kết hợp theo AND và thường chặt hơn.
-- **`minimum_should_match`** đặt số/tỷ lệ clause tùy chọn tối thiểu cần khớp; có dạng số nguyên, số âm, phần trăm và conditional expression.
-- **`match.minimum_should_match`** đếm clause tạo từ token; **`bool.minimum_should_match`** đếm query con trong `should`.
-- Trong bool query có `must` hoặc `filter`, `should` mặc định thường là tùy chọn; nếu phải khớp, hãy đặt bool-level minimum.
-- Analyzer, stopword và synonym quyết định số clause thực tế. Kiểm tra `_analyze` trước khi suy luận từ số từ trong chuỗi.
-- Ngưỡng khớp không phải phần trăm relevance score. Scoring vẫn phụ thuộc BM25, boost, field và thống kê.
-- Chọn cấu hình bằng gold set, precision/recall, zero-result rate và latency thay vì một vài truy vấn minh họa.
+- **`match`** analyzes the query string using the field's search analyzer and searches indexed terms.
+- **`operator: or`** typically increases recall; **`operator: and`** requires clauses to combine with AND and is usually stricter.
+- **`minimum_should_match`** sets the minimum count or percentage of optional clauses that must match; it supports integers, negative numbers, percentages, and conditional expressions.
+- **`match.minimum_should_match`** counts token-derived clauses; **`bool.minimum_should_match`** counts sub-queries in `should`.
+- In a bool query with `must` or `filter`, `should` is optional by default; if matching is required, set a bool-level minimum.
+- Analyzers, stopwords, and synonyms determine the actual clause count. Inspect `_analyze` before inferring from the raw word count.
+- The match threshold is not a relevance score percentage. Scoring still depends on BM25, boosts, fields, and statistics.
+- Choose configurations using a gold set, precision/recall, zero-result rate, and latency rather than a few illustrative queries.
 
-Trong ứng dụng Elasticsearch Java/Spring Data, hãy xem `match`, `operator` và `minimum_should_match` là một phần của **hợp đồng tìm kiếm**. Khi analyzer hoặc cách người dùng nhập query thay đổi, hãy kiểm thử lại token, logic khớp, thứ tự kết quả và hiệu năng trước khi triển khai.
+In Elasticsearch Java/Spring Data applications, treat `match`, `operator`, and `minimum_should_match` as part of your **search contract**. Whenever analyzers or user query patterns change, re-test tokens, match logic, result ordering, and performance before deploying.

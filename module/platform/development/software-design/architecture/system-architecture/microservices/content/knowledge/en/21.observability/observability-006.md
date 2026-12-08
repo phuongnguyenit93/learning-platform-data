@@ -1,44 +1,44 @@
-# Chỉ số nghiệp vụ và đo kết quả của quy trình liên dịch vụ
+# Business Metrics and Cross-Service Workflow Measurement
 
-## 1. Vì sao phải đo theo quy trình nghiệp vụ?
+## 1. Why Measure by Business Workflow?
 
-Trong hệ thống microservices, mỗi dịch vụ có thể báo `HTTP 200`, CPU bình thường và độ trễ thấp nhưng **khách hàng vẫn không đạt kết quả mong muốn**. Order Service tạo đơn thành công, Payment Service đã thu tiền, Inventory Service không giữ được hàng, Shipping Service chưa nhận yêu cầu: nếu chỉ nhìn dashboard riêng từng service, ta có thể bỏ sót một quy trình bị kẹt.
+In a microservices system, every individual service can report `HTTP 200`, normal CPU, and low latency while **customers still fail to get the desired outcome**. Order Service created the order, Payment Service collected funds, Inventory Service failed to reserve stock, and Shipping Service never received the request: looking solely at per-service dashboards misses a stuck workflow.
 
-**Chỉ số nghiệp vụ (business metrics)** cho biết người dùng và tổ chức có đạt kết quả cần thiết hay không: đặt hàng được không, thanh toán thành công không, xử lý đúng hạn không, giao dịch có phải hoàn tiền không, có bao nhiêu đơn bị thất lạc giữa các service. **Chỉ số quy trình liên dịch vụ (end-to-end workflow metrics)** theo dõi hành trình từ điểm bắt đầu đến kết quả cuối, kể cả API đồng bộ, sự kiện bất đồng bộ, retry, bù trừ và bước do con người xử lý.
+**Business metrics** tell you whether users and the organization achieve required outcomes: can customers place orders, do payments succeed, are orders fulfilled on time, do transactions require refunds, and how many orders are lost between services. **End-to-end workflow metrics** track the journey from start to final outcome across synchronous APIs, asynchronous events, retries, compensations, and human steps.
 
-Mục tiêu của quan sát hệ thống không chỉ là xác định service nào bị lỗi, mà còn trả lời:
+Observability does not stop at identifying which service threw an error; it must also answer:
 
-1. Bao nhiêu người hoặc yêu cầu đã **bắt đầu** một hành trình?
-2. Bao nhiêu hành trình **hoàn thành đúng nghĩa nghiệp vụ**?
-3. Bao nhiêu hành trình thất bại, hủy, vẫn xử lý, bị kẹt hoặc phải bù trừ?
-4. Mất bao lâu từ lúc bắt đầu đến khi đạt kết quả, ở bước nào chờ lâu nhất?
-5. Độ tin cậy, chi phí và trải nghiệm thay đổi thế nào theo phiên bản, khu vực, kênh bán hàng và loại thanh toán?
-6. Khi số liệu xấu đi, có thể truy về workflow instance và dịch vụ gây ảnh hưởng để hành động được không?
+1. How many users or requests **started** a journey?
+2. How many journeys **completed in a genuine business sense**?
+3. How many journeys failed, cancelled, remain in progress, are stuck, or required compensation?
+4. How long does it take from start to outcome, and which step waits the longest?
+5. How do reliability, cost, and experience vary across releases, regions, sales channels, and payment methods?
+6. When metrics degrade, can we drill down to affected workflow instances and services to take action?
 
-Tài liệu dùng ví dụ nền tảng thương mại điện tử gồm Checkout/Order, Payment, Inventory, Fulfillment, Shipping và Notification. Phương pháp cũng áp dụng cho mở tài khoản ngân hàng, đăng ký dịch vụ, duyệt vay, xử lý bảo hiểm, đặt chỗ hoặc bất kỳ workflow phân tán nào.
+This document uses an e-commerce platform spanning Checkout/Order, Payment, Inventory, Fulfillment, Shipping, and Notification. The same method applies to bank account opening, service subscriptions, loan approvals, insurance claims, reservations, or any distributed workflow.
 
-## 2. Phân biệt ba lớp đo lường
+## 2. Distinguishing Three Measurement Layers
 
-| Lớp | Câu hỏi chính | Ví dụ | Vai trò |
+| Layer | Core Question | Examples | Role |
 |---|---|---|---|
-| **Business outcomes** | Kết quả có tạo giá trị không? | Tỷ lệ đặt hàng hoàn tất, số đơn giao đúng hẹn, doanh thu được ghi nhận | Đo trải nghiệm và mục tiêu tổ chức |
-| **Workflow/process health** | Quy trình đi tới trạng thái nào, mắc ở đâu? | Tỷ lệ kẹt sau thanh toán, thời gian OrderPlaced → Delivered, tỷ lệ bù trừ | Tìm khoảng trống giữa các service |
-| **Technical health** | Thành phần có hoạt động đúng không? | Error rate, P95 latency, queue lag, DB saturation, trace lỗi | Chẩn đoán nguyên nhân và năng lực hạ tầng |
+| **Business outcomes** | Did the outcome deliver value? | Order completion rate, on-time delivery rate, recognized revenue | Measures user experience and organizational goals |
+| **Workflow/process health** | What state is the workflow in, and where is it stuck? | Stuck-after-payment rate, `OrderPlaced → Delivered` time, compensation rate | Surfaces gaps between services |
+| **Technical health** | Are components operating properly? | Error rate, P95 latency, queue lag, DB saturation, error traces | Diagnoses root causes and infrastructure capacity |
 
-Một tỷ lệ `payment_authorization_success=99%` không đồng nghĩa `order_delivered_success=99%`. Một yêu cầu HTTP 200 từ Order API có thể chỉ nói “đã nhận lệnh” chứ chưa bảo đảm xuất kho hay giao hàng.
+A `payment_authorization_success = 99%` does not imply `order_delivered_success = 99%`. An `HTTP 200` from the Order API may only mean "command accepted," not that inventory was picked or delivered.
 
-Cần phân biệt thêm:
+Also distinguish:
 
-- **Leading indicators:** dấu hiệu sớm như queue lag tăng, Payment retry tăng, số workflow chờ quá ngưỡng.
-- **Lagging indicators:** kết quả xuất hiện muộn như đơn giao hoàn tất, tỷ lệ hoàn tiền, khách hàng quay lại.
-- **Guardrail metrics:** điều kiện không được đánh đổi khi tối ưu một chỉ số khác, chẳng hạn conversion tăng nhưng fraud loss, chargeback hoặc giao trễ cũng tăng.
-- **Operational metrics:** đủ nhanh để kích hoạt xử lý sự cố; có thể khác với báo cáo tài chính đã đối soát cuối ngày.
+- **Leading indicators:** early signals such as rising queue lag, rising Payment retries, or workflows waiting past thresholds.
+- **Lagging indicators:** delayed outcomes such as delivered orders, refund rates, and repeat customers.
+- **Guardrail metrics:** constraints that must not degrade when optimizing another metric—for example, conversion rising while fraud losses, chargebacks, or late deliveries also rise.
+- **Operational metrics:** fast enough to trigger incident response; they may differ from end-of-day reconciled financial reports.
 
-Cả ba lớp nên được liên kết qua một danh mục metric chính thức, tránh mỗi nhóm tự định nghĩa “successful order” theo cách riêng.
+All three layers should tie together in a formal metric catalog so teams do not invent conflicting definitions of a "successful order."
 
-## 3. Ví dụ một quy trình nhiều dịch vụ
+## 3. Example Multi-Service Workflow
 
-Một khách hàng bấm “Đặt hàng”. API Gateway chuyển lệnh tới Order Service. Order tạo đơn và yêu cầu Payment thu tiền hoặc authorize. Inventory giữ hàng, Fulfillment chuẩn bị, Shipping giao; Notification thông báo thay đổi. Một số bước đồng bộ, một số bước dựa trên broker.
+A customer clicks "Place Order." API Gateway forwards the command to Order Service. Order creates the order and asks Payment to charge or authorize. Inventory reserves stock, Fulfillment prepares the package, Shipping delivers it, and Notification sends updates. Some steps are synchronous; others run over an event broker.
 
 ~~~mermaid
 flowchart LR
@@ -57,7 +57,7 @@ flowchart LR
     S --> B
 ~~~
 
-Các mốc nghiệp vụ có thể là:
+Business milestones might look like:
 
 ~~~text
 CheckoutStarted
@@ -77,7 +77,7 @@ Delivered
 OrderCompleted
 ~~~
 
-Nhánh lỗi cần xuất hiện rõ trong mô hình:
+Failure branches must also be modeled explicitly:
 
 ~~~text
 OrderPlaced ── PaymentDeclined ──> OrderCancelled
@@ -87,138 +87,138 @@ ShipmentCreated ── DeliveryFailed ──> ManualIntervention
 Any pending state ── TimeoutExceeded ──> RecoveryOrEscalation
 ~~~
 
-Tên sự kiện là ví dụ; hệ thống thực tế cần định nghĩa chính xác **state machine và quy tắc kết thúc**. “PaymentAuthorized” có thể chưa phải tiền đã capture; “Delivered” có thể do đối tác xác nhận nhưng chưa được hệ thống đối soát; “OrderCompleted” phải do domain owner phát sau khi tất cả điều kiện đạt.
+Event names are illustrative; production systems must define an exact **state machine and termination rules**. `PaymentAuthorized` may not mean funds are captured; `Delivered` may be reported by a carrier before internal reconciliation; `OrderCompleted` must be emitted by the domain owner only after every condition is satisfied.
 
-### 3.1. Trả lời “quy trình nào đã hoàn tất?”
+### 3.1. Answering "Which Workflows Completed?"
 
-Mỗi workflow instance nên có:
+Each workflow instance should have:
 
-- `workflow_id` hoặc `order_id` bền vững qua các service và retry.
-- `workflow_type` và `workflow_version` để hiểu các biến thể luồng.
-- `started_at`, `terminal_at` và `terminal_status`.
-- Trạng thái terminal được định nghĩa rõ: `COMPLETED`, `FAILED`, `CANCELLED`, `COMPENSATED`; trạng thái chưa kết thúc là `IN_PROGRESS` hoặc `NEEDS_ATTENTION`.
-- Quy tắc cho các trạng thái đặc biệt: hoàn tiền sau giao hàng, khách trả hàng, order split, partial shipment, partial capture.
-- Owner của state machine: service orchestration hoặc process projection; tránh mỗi consumer tự “đoán” trạng thái cuối.
+- A durable `workflow_id` or `order_id` preserved across services and retries.
+- `workflow_type` and `workflow_version` to distinguish flow variants.
+- `started_at`, `terminal_at`, and `terminal_status`.
+- Clearly defined terminal states: `COMPLETED`, `FAILED`, `CANCELLED`, `COMPENSATED`; non-terminal states such as `IN_PROGRESS` or `NEEDS_ATTENTION`.
+- Rules for edge cases: post-delivery refunds, customer returns, split orders, partial shipments, partial captures.
+- A clear owner of the state machine: an orchestration service or process projection, avoiding having each consumer guess the final state.
 
-**Không lấy số response 2xx của một endpoint làm số đơn hoàn thành**. Nếu người dùng retry request hoặc gateway trả 202 Accepted, một lệnh có thể tạo nhiều request nhưng vẫn chỉ có một workflow hợp lệ.
+**Never equate 2xx responses on an endpoint with completed orders.** If users retry requests or the gateway returns `202 Accepted`, one order can generate multiple requests while still representing a single valid workflow.
 
-## 4. Bắt đầu từ bất biến và mục tiêu nghiệp vụ
+## 4. Starting from Invariants and Business Goals
 
-Trước khi instrument, hãy viết **điều gì đúng thì xem như thành công**:
+Before instrumenting, write down **what must be true for the outcome to count as success**:
 
-| Bất biến / mục tiêu | Cách biến thành phép đo |
+| Invariant / Goal | How to Turn It Into a Measurement |
 |---|---|
-| Mỗi đơn đã xác nhận chỉ có một chuỗi thanh toán hợp lệ | Số đơn có charge trùng hoặc payment attempt không đối soát |
-| Đơn đã thu tiền phải có kết cục rõ ràng | Tỷ lệ paid orders không có terminal outcome sau ngưỡng |
-| Một đơn không trừ kho hai lần vì event redelivery | Số inventory reservation trùng trên một order/line |
-| Đơn đủ điều kiện được giao trong thời hạn cam kết | Tỷ lệ giao đúng hạn trên tập đơn đủ điều kiện |
-| Thất bại phải được bù trừ hoặc chuyển hỗ trợ | Tỷ lệ compensation hoàn tất, số case tồn quá SLA |
-| Khách hàng nhận được kết quả có thể hiểu | Tỷ lệ checkout có trạng thái cuối hiển thị cho khách |
+| Every confirmed order has at most one valid payment chain | Count of orders with duplicate charges or unreconciled payment attempts |
+| Paid orders must reach a clear outcome | Ratio of paid orders lacking a terminal outcome past threshold |
+| One order never deducts stock twice on event redelivery | Count of duplicate inventory reservations per order/line |
+| Eligible orders are delivered within promised deadlines | On-time delivery ratio across eligible orders |
+| Failures must be compensated or escalated to support | Compensation completion rate; cases open past SLA |
+| Customers receive an understandable outcome | Ratio of checkouts showing a final status to the customer |
 
-Các mục tiêu cần được thống nhất bởi product/domain owner, kỹ thuật, vận hành và nhóm dữ liệu. Ví dụ: “thành công” đối với Checkout có thể là “đơn được tạo” trong luồng đặt hàng trước, nhưng là “đã thanh toán và giữ hàng” với luồng thanh toán ngay. Hai định nghĩa tạo ra hai tỷ lệ khác nhau; không thể ghép chung mà không ghi semantics.
+Goals must be agreed upon by product/domain owners, engineering, operations, and data teams. For example, "success" for Checkout may mean "order created" in pay-later flows, yet "paid and stock reserved" in instant-pay flows. Those two definitions produce different ratios and cannot be merged without documenting semantics.
 
-## 5. Metric catalog: tên, công thức và mẫu số
+## 5. Metric Catalog: Names, Formulas, and Denominators
 
-Một metric dùng để ra quyết định phải có **định nghĩa**, không chỉ có tên. Mỗi metric cần:
+A decision-grade metric requires a **definition**, not just a name. Each metric needs:
 
-- Tên, mô tả và mục tiêu quyết định.
-- Đơn vị: count, %, tiền, giây hoặc số đơn.
-- Tử số, mẫu số, tập đủ điều kiện.
-- Thời điểm cohort: theo start time, event time hay terminal time.
-- Cửa sổ thời gian và thời gian chờ hoàn thành (maturity window).
-- Xử lý retry, duplicate, cancel, partial completion, refund, late event.
-- Owner và nguồn sự thật (source of truth).
-- Chiều phân tích được phép: environment, region, channel, payment method, release.
-- Mức độ trễ dữ liệu, lịch đối soát và tiêu chí chất lượng.
+- Name, description, and the decision it supports.
+- Unit: count, %, currency, seconds, or orders.
+- Numerator, denominator, and eligible population.
+- Cohort anchor: start time, event time, or terminal time.
+- Time window and observation maturity window.
+- Handling of retries, duplicates, cancellations, partial completions, refunds, and late events.
+- Owner and source of truth.
+- Permitted breakdown dimensions: environment, region, channel, payment method, release.
+- Data latency, reconciliation schedule, and quality criteria.
 
-Ví dụ catalog:
+Example catalog:
 
-| Mã | Metric | Định nghĩa đề xuất | Diễn giải |
+| Code | Metric | Suggested Definition | Interpretation |
 |---|---|---|---|
-| B-01 | Checkout conversion | Số checkout attempts hợp lệ dẫn tới `OrderPlaced` / số checkout attempts hợp lệ | Hiệu quả chuyển đổi |
-| B-02 | End-to-end completion rate | Số workflow cohort hoàn thành đúng outcome / tổng workflow đủ thời gian quan sát | Tỷ lệ đạt kết quả |
-| B-03 | Payment authorization rate | Số payment intents được authorize / số payment intents đủ điều kiện authorize | Tính hiệu quả thanh toán |
-| B-04 | Inventory reservation success | Số order đủ điều kiện giữ hàng được reserve / số order đã yêu cầu reserve | Khả năng đáp ứng hàng |
-| B-05 | Workflow completion time | `terminal_at - started_at` trên workflow hoàn tất | Thời gian end-to-end |
-| B-06 | On-time fulfillment | Số đơn đủ điều kiện hoàn thành trước promised deadline / tổng đơn đủ điều kiện có kết quả | Đúng hẹn |
-| B-07 | Stuck workflow rate | Số workflow chưa terminal quá ngưỡng trạng thái / tổng active workflows | Phát hiện workflow kẹt |
-| B-08 | Compensation rate | Số workflow cần bù trừ / số workflow có bước tác động đã commit | Chi phí rủi ro và phục hồi |
-| B-09 | Duplicate side-effect rate | Số trường hợp charge/reservation lặp thực tế / số giao dịch đủ điều kiện | An toàn nghiệp vụ |
-| B-10 | Reconciliation mismatch | Số payment/fulfillment records lệch nguồn ngoài / tổng records đối soát | Tính đúng đắn dữ liệu |
-| B-11 | Net value completed | Giá trị các đơn hoàn tất sau điều chỉnh theo quy tắc tài chính | Giá trị đầu ra đã xác định |
-| B-12 | Manual intervention burden | Số workflow cần can thiệp / tổng workflow; thời gian xử lý mỗi case | Chi phí vận hành |
+| B-01 | Checkout conversion | Eligible checkout attempts reaching `OrderPlaced` / eligible checkout attempts | Conversion effectiveness |
+| B-02 | End-to-end completion rate | Cohort workflows reaching valid completed outcome / mature eligible workflows | Outcome attainment |
+| B-03 | Payment authorization rate | Authorized payment intents / eligible payment intents | Payment effectiveness |
+| B-04 | Inventory reservation success | Eligible orders reserved / orders requesting reservation | Stock fulfillment capacity |
+| B-05 | Workflow completion time | `terminal_at - started_at` across completed workflows | End-to-end duration |
+| B-06 | On-time fulfillment | Eligible orders completed before promised deadline / eligible orders with outcome | Timeliness |
+| B-07 | Stuck workflow rate | Open workflows exceeding state-specific threshold / total active workflows | Stuck-workflow detection |
+| B-08 | Compensation rate | Workflows needing compensation / workflows with committed impactful steps | Risk and recovery cost |
+| B-09 | Duplicate side-effect rate | Actual duplicate charges/reservations / eligible transactions | Business safety |
+| B-10 | Reconciliation mismatch | Payment/fulfillment records differing from external source / total reconciled records | Data correctness |
+| B-11 | Net value completed | Value of completed orders after adjustments per finance rules | Confirmed output value |
+| B-12 | Manual intervention burden | Workflows requiring manual action / total workflows; handling time per case | Operational cost |
 
-Đừng dùng một tên như `conversion_rate` mà không ghi cohort, thời hạn và kiểu sự kiện. “Tỷ lệ thanh toán thành công” cũng cần phân biệt theo **lượt thử (attempt)**, **payment intent**, **order** hoặc **người dùng**. Một order thử thẻ ba lần chỉ được tính một order, nhưng là ba attempts nếu định nghĩa dùng attempt.
+Never use a name like `conversion_rate` without stating cohort, deadline, and event grain. "Payment success rate" must likewise specify **attempts**, **payment intents**, **orders**, or **users**. An order retried across three card attempts is one order, yet three attempts under an attempt-based definition.
 
-### 5.1. Công thức minh họa
+### 5.1. Illustrative Formulas
 
-Với tập workflow bắt đầu trong một khoảng T và đã có đủ thời gian quan sát:
+For a workflow cohort starting in interval `T` that has had sufficient observation time:
 
 \[
 \text{CompletionRate}(T) =
-\frac{\#\{\text{workflow trong cohort T có kết quả COMPLETED}\}}
-{\#\{\text{workflow hợp lệ trong cohort T}\}}
+\frac{\#\{\text{workflows in cohort } T \text{ with outcome } \text{COMPLETED}\}}
+{\#\{\text{eligible workflows in cohort } T\}}
 \times 100\%
 \]
 
 \[
 \text{OnTimeRate}(T) =
-\frac{\#\{\text{đơn đủ điều kiện có DeliveredAt} \leq \text{PromisedAt}\}}
-{\#\{\text{đơn đủ điều kiện đã có kết cục giao hàng}\}}
+\frac{\#\{\text{eligible orders with } \text{DeliveredAt} \leq \text{PromisedAt}\}}
+{\#\{\text{eligible orders with a delivery outcome}\}}
 \times 100\%
 \]
 
 \[
 \text{StuckRate}(t) =
-\frac{\#\{\text{workflow đang mở vượt state-specific timeout tại }t\}}
-{\#\{\text{workflow đang mở tại }t\}}
+\frac{\#\{\text{open workflows exceeding state-specific timeout at } t\}}
+{\#\{\text{open workflows at } t\}}
 \times 100\%
 \]
 
-Điều kiện “đã đủ thời gian quan sát” phải được công bố. Nếu quy trình giao hàng kéo dài hai ngày, không nên lấy mọi order của 10 phút gần nhất làm mẫu số completion rate rồi kết luận conversion giảm.
+The "sufficient observation time" condition must be published. If delivery takes two days, never use all orders from the last 10 minutes as the completion-rate denominator and conclude conversion collapsed.
 
-## 6. Cohort, time window và các loại đồng hồ
+## 6. Cohorts, Time Windows, and Clocks
 
-Một trong những sai lầm lớn nhất là lấy numerator và denominator thuộc **hai tập khác nhau**. Ví dụ, đếm số đơn giao hôm nay rồi chia số đơn tạo hôm nay: phần lớn đơn giao hôm nay có thể được tạo hôm trước.
+One of the biggest mistakes is taking numerator and denominator from **different populations**. For example, dividing orders delivered today by orders created today: most orders delivered today were likely created yesterday.
 
-Có ba cách xem thời gian thường gặp:
+Three common time perspectives:
 
-1. **Start cohort:** gom workflow theo thời điểm bắt đầu, rồi quan sát kết quả của đúng các workflow đó. Phù hợp completion/conversion và phân tích funnel.
-2. **Terminal/event window:** gom theo ngày sự kiện cuối xảy ra. Phù hợp thông lượng hoàn tất mỗi ngày, doanh thu phát sinh theo mốc đã xác nhận.
-3. **Snapshot at time:** xem tất cả workflow đang mở và tuổi của từng trạng thái tại một thời điểm. Phù hợp queue/backlog, stuck workflow và điều hành.
+1. **Start cohort:** group workflows by start time, then track outcomes of those exact workflows. Suits conversion/completion and funnel analysis.
+2. **Terminal/event window:** group by the day the final event occurred. Suits daily completion throughput and confirmed revenue.
+3. **Snapshot at time:** inspect all currently open workflows and the age of each state at a point in time. Suits queues/backlogs, stuck workflows, and operations.
 
-Cần giữ các khái niệm riêng:
+Keep timestamp concepts distinct:
 
-| Trường thời gian | Nghĩa | Lưu ý |
+| Timestamp Field | Meaning | Notes |
 |---|---|---|
-| `occurred_at` | Sự kiện phát sinh tại hệ nguồn | Có thể bị lệch đồng hồ |
-| `ingested_at` | Pipeline nhận sự kiện | Dùng đo trễ dữ liệu |
-| `started_at` | Workflow hợp lệ bắt đầu | Mốc cohort |
-| `terminal_at` | Workflow đạt trạng thái cuối | Mốc kết thúc |
-| `promised_at` | Deadline đã cam kết với người dùng | Có timezone, quy tắc ngày nghỉ và thay đổi cam kết |
-| `processed_at` | Consumer xử lý xong | Không luôn bằng thời điểm nghiệp vụ xảy ra |
+| `occurred_at` | When the event happened at the source | Subject to clock skew |
+| `ingested_at` | When the pipeline received the event | Measures data delay |
+| `started_at` | When the eligible workflow started | Cohort anchor |
+| `terminal_at` | When the workflow reached a terminal state | Completion anchor |
+| `promised_at` | Deadline promised to the user | Involves timezones, holidays, promise updates |
+| `processed_at` | When a consumer finished processing | Not always equal to business occurrence time |
 
-Giữ timestamp chuẩn hóa (thường UTC) và timezone chỉ tại lớp hiển thị/báo cáo. Event time và processing time không giống nhau; cần late-arrival policy và watermark hoặc lịch tái tính toán khi có event gửi chậm.
+Store standardized timestamps (usually UTC) and apply timezones only in presentation/reporting layers. Event time and processing time differ; establish a late-arrival policy and watermarks or recomputation schedules for delayed events.
 
-### 6.1. Cohort đã trưởng thành (mature cohort)
+### 6.1. Mature Cohorts
 
-Giả sử deadline hoàn tất checkout là 10 phút. Để báo cáo completion rate ở thời điểm 10:30, chỉ tính các workflow bắt đầu trước 10:20 hoặc trước mốc được chọn đã trừ đủ thời gian dữ liệu trễ. Với shipping có thể phải đợi nhiều ngày.
+Suppose checkout must finish within a 10-minute deadline. When reporting completion rate at 10:30, include only workflows started before 10:20 (or before a cutoff minus data-latency buffer). For shipping, maturity may require several days.
 
-Nếu quy trình có hủy hoặc pending không giới hạn, định nghĩa rõ:
+When processes allow cancellations or unbounded pending states, define explicitly:
 
-- Có chờ đến khi terminal hay đặt tối đa observation window?
-- Workflow hết thời gian có tính là failure hay censored/pending?
-- Khi kết quả đến muộn có cập nhật lại báo cáo lịch sử không?
-- Nếu người dùng mở checkout rồi bỏ ngang, có xem là một attempt hợp lệ không?
-- Khi người dùng refresh/retry, khóa de-dup là checkout_id hay session_id?
+- Do we wait until terminal state or cap the observation window?
+- Do expired workflows count as failure or censored/pending?
+- When late outcomes arrive, are historical reports updated?
+- If a user opens checkout and abandons immediately, is that an eligible attempt?
+- When a user refreshes or retries, is the dedup key `checkout_id` or `session_id`?
 
-Không tự loại trừ trường hợp “khó” khỏi mẫu số để làm tỷ lệ đẹp hơn. Các trường hợp pending/censored phải được trình bày thành một nhóm riêng.
+Never silently exclude "difficult" cases from the denominator to inflate percentages. Report pending/censored cases in their own category.
 
-## 7. Event contract để nối hành trình nhiều dịch vụ
+## 7. Event Contracts to Connect Multi-Service Journeys
 
-Muốn đo workflow, cần một khóa xuyên qua các sự kiện. `trace_id` rất hữu ích để debug request, nhưng có thể đổi khi job async chạy lại hoặc workflow kéo dài nhiều ngày. Do đó cần **business workflow ID bền vững**.
+Measuring workflows requires a key carried across events. `trace_id` is great for debugging requests, yet it can change when async jobs retry or workflows span days. Therefore you need a **durable business workflow ID**.
 
-Ví dụ sự kiện nghiệp vụ:
+Example business event:
 
 ~~~json
 {
@@ -243,43 +243,43 @@ Ví dụ sự kiện nghiệp vụ:
 }
 ~~~
 
-Các ID là ví dụ; hệ thống thật cần áp quy tắc bảo mật dữ liệu, không đưa token hoặc thông tin thẻ vào event. Tên producer và event version phải được hiểu nhất quán. `causation_id` cho biết sự kiện nào dẫn đến sự kiện này; `correlation_id` gắn một chuỗi liên quan; `workflow_id` định danh tiến trình nghiệp vụ.
+IDs above are illustrative; production systems must enforce data security policies and omit tokens or card details from events. Producer names and event versions must be interpreted consistently. `causation_id` identifies the immediate triggering event; `correlation_id` ties a related chain together; `workflow_id` identifies the business process instance.
 
-### 7.1. Tập trường tối thiểu gợi ý
+### 7.1. Suggested Minimum Field Set
 
-| Nhóm | Trường | Mục đích |
+| Group | Fields | Purpose |
 |---|---|---|
-| Identity | `event_id`, `event_type`, `event_version` | De-dup và schema evolution |
-| Process | `workflow_id`, `workflow_type`, `workflow_version` | Nối hành trình |
-| Domain | `order_id` / `payment_intent_id` | Liên kết object nghiệp vụ |
-| Causality | `correlation_id`, `causation_id` | Nối nguyên nhân |
-| Time | `occurred_at`, `ingested_at` | Đo thời gian và phát hiện late event |
-| Origin | `producer`, `environment`, `region` | Phân tích nơi phát |
-| Outcome | `status`, `failure_reason_code` | Phân loại kết quả |
-| Trace | `trace_id` / `span_id` nếu có | Drill down kỹ thuật |
+| Identity | `event_id`, `event_type`, `event_version` | Deduplication and schema evolution |
+| Process | `workflow_id`, `workflow_type`, `workflow_version` | Journey stitching |
+| Domain | `order_id` / `payment_intent_id` | Linking business entities |
+| Causality | `correlation_id`, `causation_id` | Causal chaining |
+| Time | `occurred_at`, `ingested_at` | Timing and late-event detection |
+| Origin | `producer`, `environment`, `region` | Source breakdown |
+| Outcome | `status`, `failure_reason_code` | Outcome classification |
+| Trace | `trace_id` / `span_id` if present | Technical drill-down |
 
-Đừng đưa `user_id`, `order_id`, email hoặc `workflow_id` làm **metric label cho mọi time series**: cardinality nổ rất nhanh và có thể gây lộ dữ liệu. Giữ các ID chi tiết trong trace/log/event store đã phân quyền; metrics chỉ có dimension hữu hạn như outcome, service, region, payment method family.
+Never put `user_id`, `order_id`, email, or `workflow_id` into **metric labels for every time series**: cardinality explodes rapidly and risks data leaks. Keep granular IDs in access-controlled traces, logs, and event stores; metrics use bounded dimensions such as outcome, service, region, and payment method family.
 
-### 7.2. Đặt tên event theo sự thật đã xảy ra
+### 7.2. Name Events After Verified Facts
 
-- `PaymentRequested` là lệnh/yêu cầu được phát ra, chưa chắc có kết quả.
-- `PaymentAuthorized` là nhà cung cấp đã ủy quyền giao dịch.
-- `PaymentCaptured` là mốc khác nếu hệ thống tách authorize/capture.
-- `OrderCompleted` phải có điều kiện nghiệp vụ chặt.
-- `OrderNotificationSent` chỉ nói hệ thống gửi, không chứng minh khách đã đọc.
-- `RefundRequested` khác `RefundSucceeded`.
+- `PaymentRequested` means a request was issued, not that it succeeded.
+- `PaymentAuthorized` means the provider authorized the transaction.
+- `PaymentCaptured` is a separate milestone if authorize and capture are split.
+- `OrderCompleted` must satisfy strict business criteria.
+- `OrderNotificationSent` only says the system sent it—not that the customer read it.
+- `RefundRequested` differs from `RefundSucceeded`.
 
-Chỉ số tính bằng một event mang nghĩa không rõ sẽ gây sai lệch xuyên nhiều dashboard.
+Metrics computed from ambiguously named events distort dashboards across teams.
 
-## 8. Cách xây dựng trạng thái quy trình có thể đo
+## 8. Building Measurable Workflow State
 
-Có hai kiến trúc phổ biến:
+Two common architectures:
 
-**Orchestration:** một Workflow/Order orchestrator quản lý state machine, ra lệnh service và nhận kết quả. Dễ có bảng trạng thái tổng, nhưng orchestrator trở thành thành phần quan trọng cần bảo đảm khả dụng và replay.
+**Orchestration:** a Workflow/Order orchestrator manages the state machine, commands services, and receives outcomes. Easy to maintain a central state table, though the orchestrator becomes critical infrastructure requiring high availability and replay support.
 
-**Choreography:** mỗi service phát event và phản ứng với event khác. Ít điều phối tập trung, nhưng cần một **workflow projection** đọc stream để suy ra trạng thái tổng; phải xử lý event đến trễ/lặp và khả năng reconcile với nguồn domain.
+**Choreography:** each service emits and reacts to events. Less central coupling, yet requires a **workflow projection** consuming the event stream to derive overall state, handling late/duplicate events and reconciling against domain sources.
 
-Dù chọn cách nào, state model cần có trạng thái chuyển hợp lệ, mốc thời gian, điều kiện terminal và bằng chứng bù trừ.
+Either way, the state model needs valid transitions, timestamps, terminal conditions, and compensation evidence.
 
 ~~~text
 CHECKOUT_STARTED
@@ -295,11 +295,11 @@ INVENTORY_REJECTED -> COMPENSATING -> COMPENSATED
 DELIVERY_EXCEPTION -> NEEDS_ATTENTION -> COMPLETED | CANCELLED
 ~~~
 
-Không đếm `COMPENSATED` như `COMPLETED` nếu mục tiêu là đơn hàng giao thành công. Tuy nhiên, có thể có metric khác “tỷ lệ xử lý thất bại được khôi phục an toàn” tính bù trừ thành công là kết quả vận hành tốt. Mỗi KPI cần một nghĩa duy nhất.
+Never count `COMPENSATED` as `COMPLETED` when measuring successfully delivered orders. You can, however, define a separate metric such as "safely recovered failure rate" that treats completed compensation as a good operational recovery outcome. Each KPI needs one unambiguous meaning.
 
-## 9. Nguồn dữ liệu đáng tin và pipeline đo lường
+## 9. Reliable Data Sources and Measurement Pipelines
 
-Một kiến trúc mẫu:
+A reference architecture:
 
 ~~~mermaid
 flowchart LR
@@ -314,38 +314,38 @@ flowchart LR
     C --> T[Trace and log linkage]
 ~~~
 
-### 9.1. Tránh mất sự kiện giữa DB và broker
+### 9.1. Avoiding Lost Events Between DB and Broker
 
-Nếu Order Service ghi đơn vào DB rồi crash trước khi publish `OrderPlaced`, pipeline đo sẽ nghĩ chưa có đơn. **Transactional outbox** ghi thay đổi domain và một bản ghi outbox trong cùng transaction. Publisher sau đó gửi event; consumer phải idempotent vì event có thể được gửi lại.
+If Order Service writes an order to the DB and crashes before publishing `OrderPlaced`, the measurement pipeline thinks no order exists. A **transactional outbox** writes domain changes and an outbox record in the same transaction. A publisher relays the event; consumers must be idempotent because events may be redelivered.
 
-Không có outbox cũng có thể dùng CDC hoặc hệ thống workflow có durability phù hợp, nhưng phải hiểu bảo đảm delivery và lỗ hổng khi crash. Không nên dùng “gửi metric/log” làm nguồn sự thật duy nhất cho giao dịch tài chính.
+Without an outbox, CDC or durable workflow engines can serve a similar role, provided delivery guarantees and crash gaps are understood. Never rely solely on "emitting a metric or log" as the source of truth for financial transactions.
 
-### 9.2. De-dup và exactly-once ở cấp nghiệp vụ
+### 9.2. Deduplication and Business-Level Exactly-Once
 
-- Broker thường có thể redeliver, producer có thể retry; cùng `event_id` được gửi nhiều lần.
-- Consumer lưu processed-event ID hoặc unique constraint trong transaction cùng update projection.
-- Một workflow có thể có nhiều `PaymentAttempted` hợp lệ: không de-dup chỉ theo `order_id` nếu muốn đếm attempts.
-- Completion của một workflow chỉ được đếm một lần theo `workflow_id`, dù event terminal phát lại.
-- Khi replay lịch sử để sửa projection, chỉ số không được cộng lặp; nên recompute/idempotent upsert thay vì tăng bộ đếm mù.
-- Source of truth cho tiền/giao dịch phải đối soát với hệ thống thanh toán/kế toán khi cần.
+- Brokers typically redeliver and producers retry, sending the same `event_id` multiple times.
+- Consumers store processed event IDs or enforce unique constraints in the same transaction that updates the projection.
+- A workflow can legitimately have multiple `PaymentAttempted` events: do not deduplicate solely by `order_id` when counting attempts.
+- Completion of a workflow must be counted once per `workflow_id`, even if terminal events replay.
+- When replaying history to rebuild a projection, metrics must not double-count; recompute or idempotently upsert rather than blindly incrementing counters.
+- Sources of truth for money and transactions must reconcile against payment/accounting systems where required.
 
-**“Exactly once delivery” ở một chặng broker không bảo đảm side effect đúng một lần** khi DB, broker và PSP nằm ở các giao dịch độc lập.
+**"Exactly-once delivery" on a broker hop does not guarantee once-only side effects** across independent databases, brokers, and PSPs.
 
-### 9.3. Event đến trễ, thiếu hoặc sai thứ tự
+### 9.3. Late, Missing, or Out-of-Order Events
 
-Một sự kiện `ShipmentDelivered` có thể đến trước `ShipmentCreated` do network/consumer delay. Projection không nên mặc định “không có ShipmentCreated thì không thể Delivered”; cần version/sequence, buffer/reconcile hoặc rule kiểm nguồn tùy domain.
+A `ShipmentDelivered` event may arrive before `ShipmentCreated` due to network or consumer delays. Projections should not blindly assume "no `ShipmentCreated` means not delivered"; use versions/sequences, buffering/reconciliation, or domain-specific source checks.
 
-Cần lưu:
+Maintain:
 
-- `event_time` và `ingestion_time` để đo freshness và watermark.
-- Trạng thái “unknown/pending” khi thiếu bước, không tự suy luận thành success.
-- Job reconciliation định kỳ với DB domain hoặc nhà cung cấp ngoài.
-- DLQ/dead-letter monitoring, event schema validation và cảnh báo parsing failures.
-- Chính sách late-arrival: được điều chỉnh báo cáo quá khứ tới thời điểm nào.
+- `event_time` and `ingestion_time` to measure freshness and watermarks.
+- An "unknown/pending" state when steps are missing—never guess success.
+- Periodic reconciliation jobs against domain DBs or external providers.
+- DLQ/dead-letter monitoring, event schema validation, and alerts on parsing failures.
+- A late-arrival policy defining up to what cutoff historical reports are restated.
 
-## 10. Định nghĩa funnel xuyên nhiều service
+## 10. Defining Funnels Across Multiple Services
 
-Funnel minh họa:
+Illustrative funnel:
 
 ~~~text
 CheckoutStarted  ->  OrderPlaced
@@ -354,43 +354,43 @@ CheckoutStarted  ->  OrderPlaced
                               -> OrderCompleted
 ~~~
 
-Để funnel đúng:
+To make funnels accurate:
 
-1. Mỗi bước đếm **distinct workflow_id** hoặc khóa định nghĩa rõ, không đếm event messages.
-2. Các bước phải cùng cohort và đi đúng state machine; không cộng event của order khác.
-3. Khi có nhánh thay thế, ví dụ COD không có authorize thẻ, phải có funnel riêng hoặc định nghĩa bước “PaymentRequirementSatisfied”.
-4. Đặt observation window đủ dài; báo cáo trạng thái pending riêng.
-5. Phân tích drop-off ở bước nào, kết hợp reason code chuẩn hóa, không chỉ thấy tổng giảm.
-6. Phân biệt conversion theo người dùng, session, attempt và đơn; các tập này không tương đương.
+1. Each step counts **distinct `workflow_id`s** (or a well-defined entity key), not raw event messages.
+2. Steps must belong to the same cohort and follow valid state transitions—never mix events across different orders.
+3. For alternate branches—such as COD without card authorization—build a separate funnel or define a unified milestone like `PaymentRequirementSatisfied`.
+4. Use a sufficiently long observation window; report pending workflows separately.
+5. Analyze drop-offs by step paired with standardized reason codes rather than watching only overall drops.
+6. Distinguish conversion by user, session, attempt, and order; these populations are not interchangeable.
 
-**Tỷ lệ chuyển bước** và **tỷ lệ toàn hành trình** mang thông tin khác nhau:
+**Step conversion rate** and **end-to-end rate** convey different information:
 
 \[
 \text{PaymentStepRate}
-= \frac{\text{distinct workflows đạt PaymentAuthorized}}
-{\text{distinct workflows đạt OrderPlaced và đủ điều kiện}}
+= \frac{\text{distinct workflows reaching PaymentAuthorized}}
+{\text{distinct workflows reaching OrderPlaced and eligible}}
 \]
 
 \[
 \text{EndToEndRate}
-= \frac{\text{distinct workflows đạt OrderCompleted}}
-{\text{distinct CheckoutStarted hợp lệ đã đủ thời gian quan sát}}
+= \frac{\text{distinct workflows reaching OrderCompleted}}
+{\text{distinct eligible CheckoutStarted with sufficient observation time}}
 \]
 
-Nếu một đơn hỗ trợ trả bằng COD, nó không nên bị coi “lỗi thanh toán thẻ” vì không có `PaymentAuthorized`; định nghĩa phải phản ánh điều kiện nghiệp vụ.
+If an order supports Cash on Delivery (COD), it must not be classified as a "card payment failure" simply because `PaymentAuthorized` is absent; definitions must reflect business rules.
 
-## 11. Thời gian end-to-end và nút thắt
+## 11. End-to-End Duration and Bottlenecks
 
-Thời gian hoàn thành là `terminal_at - started_at`, nhưng cần tách:
+Completion duration is `terminal_at - started_at`, which should be decomposed into:
 
-- **Active processing:** thực thi thực tế bên trong service.
-- **Queue waiting:** chờ trong broker/job queue.
-- **External dependency:** chờ PSP, đơn vị giao hàng, đối tác.
-- **Human waiting:** chờ người duyệt hoặc khách bổ sung thông tin.
-- **Retry/backoff:** các khoảng giãn để phục hồi lỗi.
-- **Business hold:** chờ theo chính sách, ví dụ giữ hàng chờ khách thanh toán.
+- **Active processing:** actual execution inside services.
+- **Queue waiting:** time sitting in brokers or job queues.
+- **External dependencies:** waiting on PSPs, carriers, or partners.
+- **Human waiting:** waiting on manual review or customer action.
+- **Retry/backoff:** recovery delays between retries.
+- **Business hold:** policy-mandated waits, such as holding inventory while awaiting customer payment.
 
-Ví dụ workflow:
+Example workflow timeline:
 
 ~~~text
 T0  10:00:00  CheckoutStarted
@@ -402,63 +402,63 @@ T5  10:04:00  ShipmentCreated
 T6  day+1     Delivered
 ~~~
 
-Không tính thời gian giao hàng nhiều ngày vào SLO “checkout API hoàn tất dưới 2 giây”. Có thể cần hai SLO: **checkout accepted/confirmed** trong vài giây và **delivery fulfilled** trong số ngày cam kết. Đừng gộp thời gian do con người chờ với độ trễ CPU để chọn sai biện pháp.
+Do not fold multi-day shipping transit into a "checkout API completes in under 2 seconds" SLO. You may need two SLOs: **checkout accepted/confirmed** within seconds and **delivery fulfilled** within promised days. Never conflate human wait time with CPU latency and choose the wrong optimization.
 
-### 11.1. P50, P95, P99 và SLA
+### 11.1. P50, P95, P99, and SLAs
 
-- **P50** cho thấy trải nghiệm điển hình, không cho thấy đuôi chậm.
-- **P95/P99** cho thấy nhóm workflow chậm nhất; cần số mẫu đủ lớn.
-- **Mean** nhạy với outliers; phù hợp một số bài toán tổng chi phí nhưng không thay percentile.
-- **% within deadline** thường dễ hành động hơn percentile khi có cam kết rõ.
-- Báo cáo theo cohort/case mix; so sánh hai tuần có loại đơn khác nhau có thể làm biểu đồ lệch dù hiệu năng không đổi.
+- **P50** shows typical experience, hiding slow tails.
+- **P95/P99** expose the slowest workflows; require adequate sample size.
+- **Mean** is sensitive to outliers; useful for total-cost calculations, not as a substitute for percentiles.
+- **% within deadline** is often more actionable than percentiles when explicit commitments exist.
+- Report by cohort/case mix; comparing two weeks with different order mixes can shift charts even when performance is unchanged.
 
-Trong luồng phân tán song song, tổng thời gian end-to-end **không bằng tổng latency của mọi span**. Nếu Inventory và Payment thực hiện song song, critical path quyết định thời gian. Span duration chỉ mô tả từng hoạt động; cần trace/correlation và event timestamps để phân biệt chờ queue, đồng bộ và đường song song.
+In parallel distributed flows, total end-to-end time **does not equal the sum of all span latencies**. If Inventory and Payment run in parallel, the critical path governs total duration. Span durations measure individual operations; use traces/correlation and event timestamps to separate queue waits, synchronization, and parallel branches.
 
-## 12. Đo SLI/SLO nghiệp vụ
+## 12. Measuring Business SLIs and SLOs
 
-**SLI (Service Level Indicator)** là số đo định lượng; **SLO (Service Level Objective)** là mục tiêu theo cửa sổ thời gian; **SLA** là cam kết có hệ quả theo thỏa thuận. Với workflow, SLI nên gần hành trình người dùng.
+An **SLI (Service Level Indicator)** is a quantitative measurement; an **SLO (Service Level Objective)** is a target over a window; an **SLA** is an agreement carrying consequences. For workflows, SLIs should closely track the user journey.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| SLI | SLO giả định | Cửa sổ | Loại |
+| SLI | Assumed SLO | Window | Category |
 |---|---|---|---|
-| Tỷ lệ checkout đạt xác nhận hoặc lỗi rõ ràng trong 30 giây | ≥ 99.5% | Rolling 28 ngày | Trải nghiệm checkout |
-| Tỷ lệ paid orders không bị kẹt quá 10 phút ở bước giữ hàng | ≥ 99.9% | Rolling 28 ngày | Sức khỏe quy trình |
-| Tỷ lệ đơn giao trước deadline đã hứa | ≥ 97% | Theo cohort giao hàng đủ thời gian | Kết quả fulfillment |
-| Tỷ lệ refund hoàn tất trong thời gian cam kết | ≥ 99% | Theo cohort refund đủ thời gian | Khả năng phục hồi |
+| Ratio of checkouts receiving confirmation or clear error within 30s | ≥ 99.5% | Rolling 28 days | Checkout experience |
+| Ratio of paid orders not stuck > 10m at inventory reservation | ≥ 99.9% | Rolling 28 days | Process health |
+| Ratio of orders delivered before promised deadline | ≥ 97% | Mature delivery cohort | Fulfillment outcome |
+| Ratio of refunds completed within committed time | ≥ 99% | Mature refund cohort | Recovery capability |
 
-Các con số chỉ là ví dụ học tập; SLO thật cần dựa trên kỳ vọng người dùng, baseline, khối lượng, cost và quy trình hỗ trợ.
+Numbers above are learning examples only; real SLOs must reflect user expectations, baselines, volume, cost, and support processes.
 
-### 12.1. Chọn good events / valid events
+### 12.1. Defining Good and Valid Events
 
-Ví dụ “checkout xác nhận kịp thời”:
+Example: "timely checkout confirmation":
 
-- **Valid events:** checkout attempts hợp lệ, loại bot/test/traffic nội bộ theo chính sách rõ.
-- **Good events:** checkout nhận kết quả cuối có thể hiểu trong 30 giây, theo contract nghiệp vụ.
-- **Bad events:** không trả kết quả, timeout, trạng thái treo quá 30 giây.
-- **Not applicable:** attempt không hợp lệ bị chặn ở bước validation, nếu chính sách quy định không là workflow hợp lệ.
+- **Valid events:** legitimate checkout attempts, excluding bots, tests, and internal traffic per documented policy.
+- **Good events:** checkouts receiving an understandable terminal outcome within 30 seconds per business contract.
+- **Bad events:** no response, timeouts, or states stuck beyond 30 seconds.
+- **Not applicable:** invalid attempts blocked at validation if policy excludes them as valid workflows.
 
-Cần quyết định: user hủy ngay có tính bad không; PSP từ chối hợp lệ có tính service unreliability không. Thông thường cần tách **kết quả nghiệp vụ không thành công nhưng được xử lý đúng** với **hệ thống không đưa ra kết quả đúng hạn**.
+Decide explicitly: do immediate user cancellations count as bad? Do legitimate PSP declines count as service unreliability? Typically, separate **valid unsuccessful business outcomes handled properly** from **system failures to deliver a timely outcome**.
 
-### 12.2. Error budget
+### 12.2. Error Budget
 
-Với SLO 99.5% trên 100.000 workflow hợp lệ trong một cửa sổ, error budget là 500 bad workflows. Nếu 200 workflow bị treo vì Inventory, đã tiêu thụ 40% ngân sách. Đo theo **số người/đơn bị ảnh hưởng**, không chỉ phần trăm API error của một service, giúp ưu tiên sự cố có tác động thực tế.
+With a 99.5% SLO over 100,000 valid workflows in a window, the error budget is 500 bad workflows. If 200 workflows hang due to Inventory, 40% of the budget is spent. Measuring by **affected users/orders**—not just one service's API error percentage—helps prioritize incidents by real impact.
 
-Với traffic thấp hoặc workflow kéo dài nhiều ngày, alert theo budget burn có thể nhiễu; kết hợp absolute counts, baseline và tiêu chí kinh doanh thay vì áp một công thức duy nhất cho mọi metric.
+With low traffic or multi-day workflows, burn-rate alerts can be noisy; combine absolute counts, baselines, and business criteria rather than forcing one formula everywhere.
 
-## 13. Instrumentation từ ứng dụng đến observability
+## 13. Instrumentation from Application to Observability
 
-Có hai đường đo bổ sung nhau:
+Two complementary measurement paths:
 
-**Operational instrumentation:** timer/counter/histogram từ service cho latency, error, queue lag và các bước; phục vụ realtime alert.
+**Operational instrumentation:** timers/counters/histograms emitted by services for latency, errors, queue lag, and steps, powering real-time alerts.
 
-**Durable business events:** sự kiện trạng thái domain có ID và thời điểm; dùng tái dựng workflow, phân tích cohort, reconciliation và business reporting.
+**Durable business events:** domain state events with IDs and timestamps, powering workflow state reconstruction, cohort analysis, reconciliation, and business reporting.
 
-Không dùng một counter in-memory làm bằng chứng duy nhất về doanh thu hoặc số giao dịch đã thu tiền: process restart, scrape failure, replay và tranh chấp state có thể làm sai số.
+Never use an in-memory counter as the sole proof of revenue or collected payments: process restarts, scrape failures, replays, and state races distort counts.
 
-### 13.1. Naming và labels
+### 13.1. Naming and Labels
 
-Đặt metric theo ý nghĩa ổn định:
+Name metrics after stable semantics:
 
 ~~~text
 workflow_attempts_total{workflow="checkout",channel="web",region="apac"}
@@ -470,11 +470,11 @@ workflow_compensation_total{workflow="checkout",result="success|failure"}
 business_event_ingest_lag_seconds{producer="payment-service"}
 ~~~
 
-Các tên Prometheus ở đây là minh họa; tên histogram sau khi export phụ thuộc registry và cấu hình. Đặt **unit trong tên**, phân biệt counter với gauge, và chuẩn hóa outcome/reason code. `order_id`, `user_id`, email, raw URL, trace ID, payment intent ID không phù hợp để làm label vì cardinality và nhạy cảm; dùng exemplar hoặc trace/log liên kết thay thế.
+Prometheus names above are illustrative; exported histogram names depend on registry and configuration. Include **units in metric names**, distinguish counters from gauges, and standardize outcome/reason codes. `order_id`, `user_id`, email, raw URLs, trace IDs, and payment intent IDs must not be metric labels due to cardinality and sensitivity; use exemplars or trace/log linkage instead.
 
-### 13.2. Ví dụ Java/Spring Boot với Micrometer
+### 13.2. Java / Spring Boot Example with Micrometer
 
-Đo một bước xử lý từ góc nhìn service. Mã minh họa:
+Measuring a processing step from a service's perspective (illustrative code):
 
 ~~~java
 package example.payment;
@@ -524,13 +524,13 @@ public class PaymentMetrics {
 }
 ~~~
 
-Đếm **attempt** ở mã trên, không phải số order đã thanh toán thành công. Nếu service retry, counter có thể tăng nhiều lần trên một order; business completion phải dựa trên trạng thái domain de-duplicated. Chỉ dùng tags từ allowlist giá trị hữu hạn; không dùng exception message hoặc ID động làm tag.
+This code counts **attempts**, not uniquely paid orders. If a service retries, the counter increments multiple times per order; business completion must rely on deduplicated domain state. Only allow tags from bounded allowlists—never use exception messages or dynamic IDs as tags.
 
-Để đo cùng một workflow qua nhiều service, ghi `workflow_id` vào event/log/trace context; không truyền nó thành label metric. Với async messaging, dùng context propagation/span links phù hợp, và luôn có workflow ID bền vững cho phân tích dài hạn.
+To track the same workflow across services, record `workflow_id` in events/logs/trace context rather than passing it as a metric label. Across async messaging, use context propagation/span links and always keep a durable workflow ID for long-term analysis.
 
-## 14. PromQL minh họa cho metric vận hành
+## 14. Illustrative PromQL for Operational Metrics
 
-### 14.1. Thông lượng workflow hoàn tất
+### 14.1. Workflow Completion Throughput
 
 ~~~promql
 sum(
@@ -540,9 +540,9 @@ sum(
 )
 ~~~
 
-Đây là thông lượng hoàn tất/giây theo thời gian xảy ra terminal outcome. Nó không trực tiếp là completion rate của cohort bắt đầu trong cùng năm phút.
+This measures completions/second by terminal event time. It is not directly the completion rate of the cohort that started in those same five minutes.
 
-### 14.2. Tỷ lệ kết quả completed trong số terminal outcomes
+### 14.2. Completed Share Among Terminal Outcomes
 
 ~~~promql
 sum(rate(workflow_terminal_total{
@@ -557,9 +557,9 @@ clamp_min(
 )
 ~~~
 
-Đây là tỷ lệ **trong các workflow đã kết thúc** của cửa sổ quan sát, không phải end-to-end completion rate trên toàn bộ attempts đã bắt đầu. Pending workflow không nằm trong mẫu số. Khi không có traffic, dashboard nên hiển thị `no data` hoặc một trạng thái riêng, thay vì diễn giải số 0 hoặc phép chia ép mẫu số thành kết quả có nghĩa.
+This is the ratio **among workflows that terminated** during the window, not the end-to-end completion rate across all started attempts. Pending workflows are absent from the denominator. When traffic is zero, dashboards should display `no data` or a dedicated state instead of showing `0` or making forced-denominator division look meaningful.
 
-### 14.3. P95 latency theo histogram bucket
+### 14.3. P95 Latency from Histogram Buckets
 
 ~~~promql
 histogram_quantile(
@@ -572,9 +572,9 @@ histogram_quantile(
 )
 ~~~
 
-Ví dụ dùng histogram cổ điển với bucket `le`. Nếu dùng native histogram, truy vấn và khả năng export khác. Kết quả phản ánh thời gian bước Payment đã được quan sát, không bao gồm các workflow đang kẹt chưa hoàn tất nếu timer chỉ ghi khi hoàn thành.
+This example uses classic histograms with `le` buckets. Native histograms use different syntax and export behavior. The result reflects observed Payment step duration and excludes stuck workflows that never completed if the timer only records on completion.
 
-### 14.4. Stuck workflow
+### 14.4. Stuck Workflows
 
 ~~~promql
 sum by (state, region) (
@@ -582,13 +582,13 @@ sum by (state, region) (
 )
 ~~~
 
-Đây là gauge do workflow projection phát ra; muốn đúng phải cập nhật theo trạng thái hiện hành, không chỉ increment khi thấy một sự kiện rồi không decrement. Khi dịch vụ giám sát restart, phải tái dựng từ durable state để tránh mất số workflow đang mắc kẹt.
+This is a gauge emitted by the workflow projection; to stay accurate it must track current state rather than only incrementing on arrival without decrementing on exit. When the monitoring service restarts, rebuild from durable state so stuck counts are not lost.
 
-PromQL phù hợp observability realtime. Các phép tính distinct workflow/cohort phức tạp nên lấy từ state store hoặc warehouse, không ép Prometheus lưu một time series cho mỗi workflow.
+PromQL excels at real-time observability. Complex distinct-workflow and cohort calculations belong in a state store or warehouse rather than forcing Prometheus to store one time series per workflow.
 
-## 15. SQL tái dựng metric theo workflow ID
+## 15. Reconstructing Metrics by Workflow ID in SQL
 
-Giả sử warehouse có bảng sự kiện:
+Suppose the warehouse has an event table:
 
 ~~~sql
 CREATE TABLE workflow_events (
@@ -603,11 +603,11 @@ CREATE TABLE workflow_events (
 );
 ~~~
 
-Đây là cấu trúc minh họa, không phải schema đủ cho production. Cần phân loại dữ liệu, index/partition, quyền truy cập và cơ chế bảo đảm uniqueness ở pipeline thật.
+This is an illustrative schema, not production-ready DDL. Real pipelines need data classification, indexing/partitioning, access controls, and uniqueness enforcement.
 
-### 15.1. De-dup trước khi tính cohort
+### 15.1. Deduplicating Before Cohort Aggregation
 
-Ví dụ PostgreSQL tính cohort bắt đầu từ 2026-11-01 đến trước 2026-11-02, chỉ xét workflow đã có ít nhất 72 giờ để quan sát (cửa sổ ví dụ; production chọn theo SLA):
+PostgreSQL example computing a cohort starting from `2026-11-01` to before `2026-11-02`, considering only workflows with at least 72 hours of observation (illustrative window; production chooses per SLA):
 
 ~~~sql
 WITH dedup AS (
@@ -672,180 +672,180 @@ SELECT
 FROM cohort;
 ~~~
 
-Với hệ thống thật, thêm điều kiện state transition và terminal status theo source of truth; ví dụ trên sẽ đếm cả completed và cancelled nếu dữ liệu mâu thuẫn. Dữ liệu mâu thuẫn phải được gắn cờ và sửa projection, không tự xem hai terminal outcomes là bình thường. `MIN` chọn mốc đầu tiên; một số nghiệp vụ có legitimate retry/cycle cần logic khác.
+In production systems, enforce state-transition validity and terminal status against the source of truth; the snippet above would count both `completed` and `cancelled` if conflicting events existed. Conflicting data must be flagged and repaired in the projection rather than treating dual terminal outcomes as normal. `MIN` selects the first timestamp; domains with legitimate retries/cycles require different logic.
 
-### 15.2. Vì sao JOIN thẳng từng event dễ sai?
+### 15.2. Why Joining Raw Events Directly Breaks Counts
 
-Nếu một workflow có 2 `PaymentAttempted`, 3 `InventoryRetried` và 2 `NotificationSent`, JOIN trực tiếp các bảng event theo workflow ID có thể sinh 2 × 3 × 2 = 12 dòng. `COUNT(*)` sẽ phóng đại số đơn và doanh thu. Thay vào đó:
+If a workflow has 2 `PaymentAttempted`, 3 `InventoryRetried`, and 2 `NotificationSent` events, joining raw event tables by `workflow_id` creates 2 × 3 × 2 = 12 rows. `COUNT(*)` inflates order counts and revenue. Instead:
 
-1. De-dup event theo identity.
-2. Chuẩn hóa thành một hàng trên workflow hoặc một hàng trên step/attempt đúng granularity.
-3. Aggregate từng bảng con trước khi JOIN.
-4. Dùng distinct workflow ID khi công thức định nghĩa trên workflow.
-5. Kiểm tra tổng tiền và tổng order với domain source of truth.
+1. Deduplicate events by identity.
+2. Normalize to one row per workflow or one row per step/attempt at the proper grain.
+3. Aggregate child tables before joining.
+4. Count distinct `workflow_id`s whenever formulas are defined per workflow.
+5. Reconcile order totals and monetary totals against the domain source of truth.
 
-## 16. Đo hiệu quả bước và phân tích nút thắt
+## 16. Measuring Step Effectiveness and Bottleneck Analysis
 
-Một funnel cho biết ở đâu kết quả giảm; nhưng không đủ chỉ ra **nguyên nhân**. Cần phân loại step outcome:
+A funnel shows where conversion drops, but not **why**. Classify step outcomes:
 
-| Bước | Success | Failure/decline | Pending | Thời gian cần xem |
+| Step | Success | Failure / Decline | Pending | Timing to Watch |
 |---|---|---|---|---|
-| Create order | OrderPlaced | ValidationRejected | — | Request latency |
-| Payment | Authorized/Captured | ProviderDeclined, Timeout | AwaitingPSP | PSP latency, retry wait |
-| Inventory | Reserved | OutOfStock, Conflict | ReservationPending | Queue wait, DB conflict |
-| Fulfillment | Accepted | PickingFailed | Queueing | Dispatch delay |
-| Delivery | Delivered | Lost/Returned | InTransit | Lead time, promise adherence |
-| Compensation | RefundSucceeded | RefundFailed | RefundPending | Recovery time |
+| Create order | `OrderPlaced` | `ValidationRejected` | — | Request latency |
+| Payment | `Authorized`/`Captured` | `ProviderDeclined`, `Timeout` | `AwaitingPSP` | PSP latency, retry wait |
+| Inventory | `Reserved` | `OutOfStock`, `Conflict` | `ReservationPending` | Queue wait, DB conflict |
+| Fulfillment | `Accepted` | `PickingFailed` | `Queueing` | Dispatch delay |
+| Delivery | `Delivered` | `Lost`/`Returned` | `InTransit` | Lead time, promise adherence |
+| Compensation | `RefundSucceeded` | `RefundFailed` | `RefundPending` | Recovery time |
 
-**Nhánh lỗi hợp lệ** (khách không đủ tiền, hàng hết) khác **sự cố nền tảng** (timeout, event thất lạc, duplicate charge). Một dashboard tốt hiển thị cả loại kết quả và reason code để tránh quy lỗi kỹ thuật cho quyết định nghiệp vụ hợp lệ.
+**Legitimate business rejections** (insufficient funds, out of stock) differ from **platform failures** (timeouts, dropped events, duplicate charges). A good dashboard displays both outcome category and reason code so valid business decisions are not misattributed as technical bugs.
 
-### 16.1. Phân rã E2E latency
+### 16.1. Decomposing E2E Latency
 
-Đo các mốc thời gian theo trạng thái:
+Measure intervals between state milestones:
 
-- `time_to_order_placed`: bắt đầu → OrderPlaced.
-- `time_to_payment_authorized`: OrderPlaced → PaymentAuthorized.
-- `time_to_inventory_reserved`: PaymentAuthorized → InventoryReserved.
-- `time_to_fulfillment_started`: InventoryReserved → FulfillmentStarted.
-- `time_to_shipment_created`: FulfillmentStarted → ShipmentCreated.
-- `time_to_delivered`: ShipmentCreated → Delivered.
+- `time_to_order_placed`: start → `OrderPlaced`.
+- `time_to_payment_authorized`: `OrderPlaced` → `PaymentAuthorized`.
+- `time_to_inventory_reserved`: `PaymentAuthorized` → `InventoryReserved`.
+- `time_to_fulfillment_started`: `InventoryReserved` → `FulfillmentStarted`.
+- `time_to_shipment_created`: `FulfillmentStarted` → `ShipmentCreated`.
+- `time_to_delivered`: `ShipmentCreated` → `Delivered`.
 
-Đây là thời gian giữa mốc nghiệp vụ, thường gồm chờ và retry. Nếu muốn đo latency thực thi, dùng traces/timers kỹ thuật riêng. Trong các nhánh song song, không cộng thời gian của hai bước song song để suy ra tổng E2E.
+These are business-milestone intervals and commonly include waits and retries. To measure pure execution latency, use technical timers and traces. When branches execute in parallel, never add the durations of two parallel steps to compute total E2E time.
 
-### 16.2. Đo queue, retry và saga compensation
+### 16.2. Measuring Queues, Retries, and Saga Compensation
 
-Cần quan sát:
+Monitor:
 
 - Queue depth, oldest message age, consumer lag, retry attempts.
-- Số workflow chuyển sang `COMPENSATING` và số chờ quá SLA.
-- Chi phí bù trừ: refund, hủy giữ hàng, hỗ trợ thủ công.
-- Số workflow phải replay hoặc reconcile để khôi phục.
-- Số thông điệp bị gửi lặp và số **side effects** thực sự bị lặp; hai con số khác nhau.
-- Tỉ lệ manual intervention và thời gian để đóng case.
+- Workflows entering `COMPENSATING` and workflows waiting past SLA.
+- Compensation cost: refunds, reservation releases, manual support.
+- Workflows requiring replay or reconciliation to recover.
+- Duplicate messages delivered vs. actual duplicate **side effects**—these two numbers differ.
+- Manual intervention rate and time to close cases.
 
-Một consumer xử lý 10.000 messages/phút không chứng minh có 10.000 đơn hoàn tất/phút: có thể phần lớn là retries hoặc technical events.
+A consumer processing 10,000 messages/minute does not prove 10,000 orders completed/minute: most of them could be retries or technical events.
 
-## 17. Dashboard theo người sử dụng
+## 17. Role-Specific Dashboards
 
-Không nên nhồi tất cả metric vào một màn hình. Ba góc nhìn hỗ trợ nhau:
+Do not cram every metric onto one screen. Three views reinforce one another:
 
-### 17.1. Dashboard sản phẩm và kinh doanh
+### 17.1. Product and Business Dashboard
 
-- Tổng số checkout attempts hợp lệ, completion/conversion theo cohort.
-- Giá trị đơn đã hoàn tất theo định nghĩa tài chính.
-- Payment success theo payment method/channel.
-- On-time delivery và customer-visible errors.
-- Trend theo ngày/tuần, release hoặc cohort; chú thích chiến dịch và thay đổi định nghĩa.
-- Tách “pending/chưa đủ tuổi” khỏi “failed”.
+- Total eligible checkout attempts, cohort completion/conversion rates.
+- Completed order value per financial definitions.
+- Payment success by payment method and channel.
+- On-time delivery and customer-visible errors.
+- Daily/weekly trends, release or cohort views; annotate campaigns and definition changes.
+- Separate "pending/immature" from "failed."
 
-### 17.2. Dashboard vận hành workflow
+### 17.2. Workflow Operations Dashboard
 
-- Active workflows theo state/age bucket.
-- Stuck workflows và oldest age, phân nhóm theo region/service.
-- Compensation pending, refund pending, reconciliation mismatch.
-- Throughput bắt đầu/kết thúc, queue lag và event freshness.
-- Đơn vị/on-call owner và runbook cho từng loại kẹt.
-- Một liên kết drill down có kiểm soát tới workflow instance.
+- Active workflows by state and age bucket.
+- Stuck workflows and oldest age, grouped by region and service.
+- Pending compensations, pending refunds, reconciliation mismatches.
+- Start/finish throughput, queue lag, and event freshness.
+- On-call owner and runbook per stuck category.
+- Controlled drill-down link to individual workflow instances.
 
-### 17.3. Dashboard kỹ thuật
+### 17.3. Technical Dashboard
 
-- Request/error/latency/saturation của từng service.
-- Span waterfall và async event lineage.
-- Producer/consumer errors, DLQ, retry, backpressure.
-- Dependency latency và timeout, circuit breaker status.
-- Deployment/config revision đang chạy để nối thời điểm biến động.
-- Correlation giữa KPI nghiệp vụ xấu và lỗi kỹ thuật.
+- Request/error/latency/saturation per service.
+- Span waterfalls and async event lineage.
+- Producer/consumer errors, DLQs, retries, backpressure.
+- Dependency latency and timeouts, circuit-breaker states.
+- Running deployment/config revisions to correlate anomalies.
+- Correlation between degraded business KPIs and technical errors.
 
-Mọi dashboard cần nhãn: khoảng thời gian, timezone, cohort/window, data freshness, sampling, nguồn, owner và version định nghĩa. Nếu một đường biểu diễn chỉ được tính trên 20 đơn, nên hiển thị số mẫu.
+Every dashboard should display time range, timezone, cohort/window, data freshness, sampling notes, data source, owner, and definition version. If a chart line reflects only 20 orders, display the sample count.
 
-## 18. Cảnh báo dựa trên tác động người dùng
+## 18. User-Impact-Driven Alerting
 
-Một cảnh báo tốt trả lời “ai bị ảnh hưởng, đến mức nào, ai sẽ xử lý, làm gì trước?”. Không phát alert chỉ vì có một metric bất kỳ vượt giá trị tùy tiện.
+A good alert answers "who is affected, how badly, who responds, and what to check first?" Never fire alerts simply because an arbitrary metric crossed an arbitrary number.
 
-Ví dụ rule vận hành minh họa:
+Illustrative operational rules:
 
-| Tín hiệu | Điều kiện ví dụ | Hành động |
+| Signal | Example Condition | Action |
 |---|---|---|
-| Workflow kẹt sau thu tiền | Paid order quá 10 phút không có inventory outcome, ≥ 20 đơn | Page on-call; kiểm event backlog và trạng thái PSP |
-| Checkout reliability | Bad outcome tăng, vượt burn-rate budget nhiều cửa sổ | Incident; đánh giá release/region |
-| Payment mismatch | Bất kỳ charge trùng xác nhận hoặc mismatch tài chính mức nghiêm trọng | Escalate Payment/Finance theo policy |
-| Compensation backlog | RefundPending vượt cam kết | Tạo case và đối soát PSP |
-| Event freshness | P95 ingest lag vượt ngưỡng | Điều tra pipeline; đánh dấu dashboard stale |
-| Conversion drop | Giảm rõ so với baseline có số mẫu đủ | Điều tra cohort, kênh, release, campaign |
+| Workflows stuck after payment | Paid orders > 10m without inventory outcome, ≥ 20 orders | Page on-call; check event backlog and PSP state |
+| Checkout reliability | Bad outcomes rising, burning error budget across multiple windows | Declare incident; evaluate release/region |
+| Payment mismatch | Any confirmed duplicate charge or severe financial mismatch | Escalate to Payment/Finance per policy |
+| Compensation backlog | `RefundPending` exceeding commitment | Open case and reconcile with PSP |
+| Event freshness | P95 ingest lag past threshold | Investigate pipeline; mark dashboard stale |
+| Conversion drop | Significant drop vs. baseline with sufficient sample size | Investigate cohort, channel, release, campaign |
 
-Ngưỡng phải điều chỉnh theo volume và hành vi thực tế. Hệ thống 10 requests/ngày không thể dùng cùng rule phần trăm với hệ thống 100.000 requests/phút. Cần debounce, rolling windows, seasonality, minimum sample và quy tắc mất dữ liệu.
+Thresholds must reflect real traffic volume and behavior. A system handling 10 requests/day cannot use the same percentage rule as one handling 100,000 requests/minute. Use debouncing, rolling windows, seasonality awareness, minimum sample gates, and missing-data rules.
 
-### 18.1. Runbook khi completion rate đột ngột giảm
+### 18.1. Runbook When Completion Rate Drops Suddenly
 
-1. Xác nhận metric có dữ liệu mới, dashboard không stale và denominator đúng cohort.
-2. Phân loại ảnh hưởng theo region, channel, phương thức thanh toán, app/config version.
-3. Xem workflow states và step failure reason để tìm bước làm rơi đơn.
-4. Kiểm độ trễ broker, trace tiêu biểu, lỗi downstream, rollback/canary gần nhất.
-5. Nếu có thu tiền, đối soát payment intent trước khi retry để tránh double charge.
-6. Chọn hành động: dừng rollout, giảm tải, điều chỉnh retry có giới hạn, sửa consumer, replay an toàn, mở case thủ công.
-7. Theo dõi phục hồi bằng business outcome và stuck backlog, không chỉ CPU và HTTP success.
-8. Sau sự cố, bổ sung test, detection và định nghĩa nếu metric chưa phản ánh đúng tác động.
+1. Confirm metrics are fresh, dashboards are not stale, and the denominator uses the right cohort.
+2. Segment impact by region, channel, payment method, and app/config version.
+3. Inspect workflow states and step failure reasons to find where orders drop off.
+4. Check broker lag, representative traces, downstream errors, and recent rollbacks/canaries.
+5. If funds were collected, reconcile payment intents before retrying to prevent double charges.
+6. Choose mitigation: halt rollout, shed load, tune bounded retries, fix consumers, safely replay, or open manual cases.
+7. Verify recovery using business outcomes and stuck backlogs—not only CPU and HTTP 2xx.
+8. Post-incident, add tests, detectors, and refine metric definitions if they missed the real impact.
 
-Không để workflow mất kết quả chỉ vì một alert đã im lặng sau khi queue hồi phục. Cần kiểm chứng các workflow tồn đọng cũng đã được xử lý.
+Never consider workflows healthy merely because a queue alert cleared after queues drained. Verify the backlogged workflows actually reached valid outcomes.
 
-## 19. Dữ liệu chất lượng thấp có thể tạo quyết định sai
+## 19. Poor Data Quality Produces Bad Decisions
 
-Các tình huống làm metric lệch thường xuất hiện ở ranh giới dịch vụ và pipeline:
+Metric-skewing failure modes commonly arise at service and pipeline boundaries:
 
-| Vấn đề | Hệ quả | Kiểm soát |
+| Issue | Consequence | Control |
 |---|---|---|
-| Event redelivery | Đếm trùng completed/payment | De-dup bằng event ID và grain đúng |
-| Thiếu event do crash | Bỏ sót đơn/step | Transactional outbox, CDC hoặc reconciliation |
-| Late event | Báo cáo lịch sử thay đổi | Event time + watermark/recompute |
-| Clock skew | Duration âm hoặc sai | Đồng bộ thời gian, kiểm anomaly và sequence |
-| Producer đổi ý nghĩa event | Trend gãy sau release | Schema/version và metric-definition governance |
-| Join fan-out | Phóng đại số đơn/doanh thu | Aggregate theo workflow trước JOIN |
-| Không chuẩn hóa timezone | Sai ranh giới ngày/tuần | UTC nội bộ + timezone báo cáo rõ |
-| Missing correlation ID | Không nối được hành trình | Quy ước propagation và completeness check |
-| Sampling trace | Mất một số hành trình khi dùng trace để đếm | Dựa vào durable events cho totals |
-| Dashboard stale | Cảnh báo giả hoặc bỏ lỡ sự cố | Freshness SLI và trạng thái “dữ liệu trễ” |
+| Event redelivery | Double-counts completions/payments | Deduplicate by `event_id` at proper grain |
+| Missing events from crashes | Drops orders or steps | Transactional outbox, CDC, or reconciliation |
+| Late events | Historical reports shift | Event time + watermarks / recomputation |
+| Clock skew | Negative or wrong durations | Time sync, anomaly checks, sequence numbers |
+| Producer changed event meaning | Trends break after release | Schema/version and metric-definition governance |
+| Join fan-out | Inflates order/revenue counts | Aggregate per workflow before joining |
+| Unstandardized timezones | Misaligned day/week boundaries | UTC internally + explicit reporting timezone |
+| Missing correlation IDs | Broken journey stitching | Propagation conventions and completeness checks |
+| Trace sampling | Misses journeys if traces used for counts | Rely on durable events for totals |
+| Stale dashboards | False alarms or missed incidents | Freshness SLI and "delayed data" indicator |
 
-### 19.1. Data quality SLI
+### 19.1. Data Quality SLIs
 
-Cần quan sát pipeline đo lường như một hệ thống:
+Monitor the measurement pipeline like any production system:
 
-- **Completeness:** % workflow có event start, terminal hoặc state hợp lệ đúng hạn.
-- **Uniqueness:** % event IDs không trùng sau ingestion.
-- **Validity:** % event hợp schema, enum, required fields.
-- **Freshness:** độ trễ `ingested_at - occurred_at` theo P95/P99.
-- **Consistency:** sai lệch giữa workflow projection và Order/Payment source of truth.
-- **Timeliness:** % báo cáo cập nhật trước thời điểm cam kết.
-- **Lineage:** có biết version/schema/producer tạo số liệu không.
+- **Completeness:** % of workflows having valid start, terminal, or state events on time.
+- **Uniqueness:** % of non-duplicate event IDs post-ingestion.
+- **Validity:** % of events passing schema, enum, and required-field checks.
+- **Freshness:** `ingested_at - occurred_at` lag at P95/P99.
+- **Consistency:** divergence between workflow projections and Order/Payment sources of truth.
+- **Timeliness:** % of reports updated before committed deadlines.
+- **Lineage:** traceability of which version/schema/producer generated the numbers.
 
-Dữ liệu không đủ tin cậy phải hiển thị tình trạng chất lượng hoặc tạm ngừng dùng cho quyết định rủi ro cao, thay vì âm thầm suy đoán giá trị còn thiếu.
+Untrusted data must display quality warnings or pause high-risk automated decisions rather than silently guessing missing values.
 
-## 20. Quyền truy cập, riêng tư và chi phí observability
+## 20. Access Control, Privacy, and Observability Cost
 
-Business metrics có thể chứa thông tin khách hàng, thanh toán và tenant. Cần cân bằng khả năng điều tra với quyền riêng tư:
+Business metrics can touch customer, payment, and tenant information. Balance investigative power with privacy:
 
-- Không đưa email, số điện thoại, số thẻ, token, địa chỉ cá nhân hoặc ID định danh vào metric labels.
-- Workflow ID được đưa vào event/trace/log có phân quyền, retention và audit; không hiển thị đại trà trên dashboard công khai.
-- Dùng dimension tổng hợp như channel, region, currency, payment method family; cân nhắc nguy cơ tái nhận diện ở nhóm quá nhỏ.
-- Phân quyền truy cập event raw và warehouse theo vai trò; dữ liệu nhạy cảm cần masking/tokenization phù hợp.
-- Chỉ giữ dữ liệu đủ lâu theo yêu cầu nghiệp vụ/pháp lý, có chiến lược xóa và lưu trữ.
-- Metric cardinality cao làm tăng chi phí time series; log/tracing cũng cần sampling và retention chính sách.
-- Với sự kiện tài chính, bảo đảm đối soát và audit trail thay vì dựa trên dashboard sampled.
-- Khi phân tích tenant, dùng warehouse truy vấn có kiểm soát hoặc aggregate theo nhóm, tránh mỗi tenant một label metric nếu số lượng rất lớn.
+- Never put emails, phone numbers, card numbers, tokens, addresses, or personal IDs into metric labels.
+- Include workflow IDs in access-controlled events, traces, and logs with defined retention and auditing—not on open public dashboards.
+- Use aggregated dimensions like channel, region, currency, and payment method family; guard against re-identification in tiny groups.
+- Enforce role-based access control on raw events and warehouses; mask/tokenize sensitive columns appropriately.
+- Retain data only as long as business/legal rules require, with clear deletion and archival policies.
+- High metric cardinality inflates time-series costs; logs and traces also need sampling and retention policies.
+- For financial events, ensure reconciliation and audit trails rather than relying on sampled dashboards.
+- For tenant analysis, run access-controlled warehouse queries or aggregate by tier instead of creating a metric label per tenant when tenant counts are huge.
 
-## 21. Ví dụ tính toán end-to-end với dữ liệu nhất quán
+## 21. End-to-End Calculation Example with Consistent Data
 
-Giả sử một cohort **1.000 checkout attempts hợp lệ** đã qua đủ thời gian quan sát và mỗi attempt có một workflow ID riêng. Sau khi loại duplicate event và đối soát state machine:
+Suppose a cohort of **1,000 valid checkout attempts** has matured past its observation window, each with a unique workflow ID. After deduplicating events and reconciling the state machine:
 
-| Mốc | Số workflow | Ý nghĩa |
+| Milestone | Workflows | Meaning |
 |---|---:|---|
-| CheckoutStarted | 1.000 | Tập cohort |
-| OrderPlaced | 800 | 200 attempt không tạo đơn |
-| PaymentAuthorized | 760 | 40 order không được authorize |
-| InventoryReserved | 740 | 20 order đã authorize nhưng giữ hàng thất bại |
-| OrderCompleted | 710 | 710 order đạt terminal success |
-| Post-reservation failed/cancelled | 30 | 30 order đã reserve nhưng không hoàn tất |
+| `CheckoutStarted` | 1,000 | Cohort size |
+| `OrderPlaced` | 800 | 200 attempts did not place an order |
+| `PaymentAuthorized` | 760 | 40 placed orders not authorized |
+| `InventoryReserved` | 740 | 20 authorized orders failed stock reservation |
+| `OrderCompleted` | 710 | 710 orders reached terminal success |
+| Post-reservation failed/cancelled | 30 | 30 reserved orders did not complete |
 
-Giả sử mọi workflow đều đã đạt terminal state hoặc được phân loại kết cục tương ứng. Các số trên là phép đếm **distinct workflow ID**, không phải số event. Khi đó:
+Assume every workflow has reached a terminal state or been categorized accordingly. Counts above are **distinct `workflow_id`s**, not raw event counts. Then:
 
 \[
 \text{CheckoutConversion}=800/1000=80\%
@@ -871,26 +871,26 @@ Giả sử mọi workflow đều đã đạt terminal state hoặc được phâ
 =710/800=88.75\%
 \]
 
-Một người có thể thấy Payment authorize 95% và tưởng hệ thống gần hoàn hảo, nhưng chỉ **71%** checkout attempts dẫn đến đơn hoàn tất. Khoảng cách này buộc nhóm xem cả drop-off phía trước Payment, Inventory, Fulfillment và các tình huống hủy sau giữ hàng.
+Someone looking only at 95% Payment authorization might assume the system is nearly flawless, yet only **71%** of checkout attempts yield completed orders. That gap directs the team to examine pre-payment drop-offs, Inventory, Fulfillment, and post-reservation cancellations.
 
-Nếu 690 trong 710 đơn hoàn tất được giao trước deadline, **on-time among completed** là `690/710 ≈ 97.18%`. Nếu báo cáo trên tất cả đơn đã reserve có kết cục, đó là `690/740 ≈ 93.24%`; hai con số dùng mẫu số khác nhau, không thể chỉ ghi chung “on-time rate”.
+If 690 of the 710 completed orders were delivered before the deadline, **on-time among completed** is `690/710 ≈ 97.18%`. Reported across all reserved orders with an outcome, it is `690/740 ≈ 93.24%`; those two numbers use different denominators and must never be labeled simply "on-time rate."
 
-### 21.1. Những gì bảng funnel chưa nói
+### 21.1. What the Funnel Table Does Not Yet Tell You
 
-- Có bao nhiêu refund/compensation sau 20 inventory failures?
-- 30 đơn sau reserve không hoàn tất là hủy tự nguyện, lỗi giao hàng hay sự cố kỹ thuật?
-- Những checkout không tạo đơn là người dùng bỏ dở hay lỗi hệ thống?
-- Các nhóm channel/region có tỷ lệ giống nhau không?
-- P95 end-to-end duration và thời gian đợi queue ra sao?
-- Có bao nhiêu workflow cần manual intervention nhưng cuối cùng vẫn được hoàn tất?
+- How many refunds/compensations followed the 20 inventory failures?
+- Were the 30 post-reservation failures voluntary cancellations, delivery failures, or technical incidents?
+- Were checkouts that never placed orders user abandonments or system errors?
+- Do channels and regions share the same rates?
+- What are P95 end-to-end duration and queue wait times?
+- How many workflows needed manual intervention before eventually completing?
 
-Bổ sung outcome reason, compensation metrics, E2E duration và phân tích cohort để trả lời, tránh kết luận vội từ một tỷ lệ duy nhất.
+Add outcome reasons, compensation metrics, E2E duration, and cohort breakdowns to answer these rather than jumping to conclusions from a single percentage.
 
-## 22. Áp dụng vào quy trình Saga
+## 22. Applying This to Saga Workflows
 
-Saga gồm nhiều local transaction và hành động bù trừ khi một bước lỗi. Metric cần theo dõi cả **kết quả mục tiêu** và **khả năng phục hồi**.
+A Saga coordinates multiple local transactions and compensating actions when a step fails. Metrics must track both **primary goal attainment** and **recovery capability**.
 
-Ví dụ luồng:
+Example flow:
 
 ~~~text
 OrderPlaced
@@ -901,145 +901,145 @@ OrderPlaced
  -> OrderCompensated
 ~~~
 
-Điều cần đo:
+What to measure:
 
-1. **Primary success:** đơn có đạt trạng thái hoàn tất đã định nghĩa không?
-2. **Recovery success:** khi primary flow thất bại, compensation có hoàn tất đúng hạn không?
-3. **Recovery latency:** từ phát hiện lỗi đến hoàn tất bù trừ.
-4. **Residual risk:** có workflow nào đã thu tiền nhưng không giao hàng và chưa hoàn tiền không?
-5. **Manual intervention:** case nào cần con người và bao lâu để xử lý.
-6. **Cost:** số giao dịch bổ sung, phí hoàn tiền, tài nguyên và hỗ trợ.
+1. **Primary success:** did the order reach its defined completed state?
+2. **Recovery success:** when the primary flow failed, did compensation finish on time?
+3. **Recovery latency:** time from failure detection to completed compensation.
+4. **Residual risk:** are there workflows where funds were captured yet goods were neither shipped nor refunded?
+5. **Manual intervention:** which cases required humans, and how long did resolution take?
+6. **Cost:** extra transactions, refund fees, compute resources, and support load.
 
-Một flow được bù trừ thành công là tín hiệu resilience tích cực, **không biến giao dịch ban đầu thành order completed**. Hai metric nên được trình bày song song.
+A successfully compensated flow is a positive resilience signal, yet **it does not turn the failed transaction into a completed order**. Present both metrics side by side.
 
-## 23. Làm việc với hệ thống ngoài và bước con người
+## 23. Working with External Systems and Human Steps
 
-Không phải mọi kết quả đều diễn ra trong microservices của tổ chức. Payment Provider, đơn vị vận chuyển, người kiểm duyệt hay khách hàng xác nhận có thể chậm hoặc gửi callback sai thời điểm. Cần:
+Not every outcome occurs within your organization's microservices. Payment Providers, shipping carriers, human reviewers, and confirming customers can be slow or deliver callbacks out of order. Practices:
 
-- Lưu external correlation ID và đối chiếu với workflow ID nội bộ.
-- Phân biệt thời điểm service gửi lệnh, đối tác nhận và đối tác xác nhận.
-- Có retry/callback dedup và cơ chế poll/reconcile độc lập khi callback thất lạc.
-- Gắn trạng thái `WAITING_EXTERNAL` hoặc `WAITING_HUMAN` nếu nó có nghĩa nghiệp vụ.
-- Dùng SLA riêng cho từng đối tác và cam kết tổng với người dùng.
-- Đo external failure riêng, nhưng vẫn giữ trách nhiệm đưa workflow tới kết cục rõ cho khách.
+- Store external correlation IDs and reconcile against internal workflow IDs.
+- Distinguish when your service sent the command, when the partner received it, and when the partner confirmed it.
+- Implement retry/callback deduplication and independent polling/reconciliation when callbacks are lost.
+- Model explicit `WAITING_EXTERNAL` or `WAITING_HUMAN` states when meaningful to the business.
+- Track partner-specific SLAs alongside overall customer commitments.
+- Measure external failures separately while keeping ownership of guiding the workflow to a clear outcome for the customer.
 
-Ví dụ KPI giao hàng không chỉ tính từ lúc Shipping Service phát `ShipmentCreated` nếu trải nghiệm khách bắt đầu ngay khi đặt hàng. Hai thước đo có thể cùng tồn tại: logistics transit time và customer order-to-delivery time.
+For instance, delivery KPIs should not start only when Shipping Service emits `ShipmentCreated` if customer expectations begin at order placement. Both metrics can coexist: logistics transit time and customer order-to-delivery time.
 
-## 24. So sánh theo phiên bản và tìm nguyên nhân
+## 24. Version Comparisons and Root-Cause Isolation
 
-Gắn app version, config revision hoặc deployment generation vào metadata để đối chiếu khi thay đổi hành vi, nhưng phân tích phải tránh thiên lệch.
+Attach app version, config revision, or deployment generation to metadata so behavior shifts can be correlated, while guarding against bias in analysis.
 
-Ví dụ sau khi release Order Service v2:
+Example after releasing Order Service v2:
 
-- Completion rate giảm ở region APAC nhưng không giảm EU.
-- Payment step rate ổn định, Inventory reservation giảm.
-- Queue lag `order.placed` tăng và event schema validation failures tăng.
-- Version 2 phát field mới; consumer Inventory version cũ reject event.
-- Sửa contract/consumer hoặc rollback release, sau đó đo lại completion của cohort mới.
+- Completion rate drops in APAC but holds steady in EU.
+- Payment step rate is unchanged; Inventory reservation drops.
+- `order.placed` queue lag and event schema validation failures rise.
+- Version 2 emitted a new field; older Inventory consumers in APAC rejected the event.
+- Fix the contract/consumer or roll back the release, then re-measure completion on a fresh cohort.
 
-Đây là chuỗi suy luận dựa trên dữ liệu: **business KPI → step metric → technical symptom → deployment/version context**. Việc tương quan với một release chưa chứng minh quan hệ nhân quả; cần so sánh cohort, case mix, traffic và kiểm chứng can thiệp.
+This follows a data-driven chain: **business KPI → step metric → technical symptom → deployment/version context**. Correlation with a release does not prove causality on its own; compare cohorts, case mix, traffic, and verify via intervention.
 
-### 24.1. Tránh Simpson’s paradox
+### 24.1. Avoiding Simpson's Paradox
 
-Conversion toàn hệ thống có thể giảm vì tỷ trọng traffic từ kênh khó chuyển đổi tăng, dù conversion của từng kênh không đổi. Khi so sánh, phân tích ít nhất:
+System-wide conversion can drop merely because traffic shifted toward a lower-converting channel, even if each channel's conversion stayed flat. When comparing periods, stratify at least by:
 
-- Channel: web, mobile, đối tác.
-- Region và timezone.
+- Channel: web, mobile, partner.
+- Region and timezone.
 - Payment method family.
-- New/returning customer khi có cơ sở pháp lý và nguồn dữ liệu.
-- Order value band và loại sản phẩm.
-- App/config revision và thời gian rollout.
-- Điều kiện đủ để đưa vào mẫu số.
+- New vs. returning customer where legally permitted and available.
+- Order value band and product category.
+- App/config revision and rollout timing.
+- Eligibility criteria for the denominator.
 
-Đừng phân mảnh đến mức mỗi nhóm chỉ có vài event, làm tỷ lệ dao động vô nghĩa hoặc lộ dữ liệu.
+Do not slice so finely that buckets contain only a handful of events, creating noisy swings or privacy leaks.
 
-## 25. Quy trình triển khai metric catalog trong nhóm
+## 25. Implementing a Metric Catalog in a Team
 
-Một trình tự thực hành:
+A practical sequence:
 
-**Bước 1 — Chọn một hành trình.** Ví dụ CheckoutStarted → OrderCompleted. Vẽ service, broker, DB, external callbacks, nhánh lỗi và compensation.
+**Step 1 — Pick one journey.** E.g., `CheckoutStarted → OrderCompleted`. Diagram services, brokers, DBs, external callbacks, failure paths, and compensations.
 
-**Bước 2 — Chốt outcome.** Ghi điều kiện chính xác cho success, failure, cancel, pending, compensated, điều kiện loại trừ và mẫu số.
+**Step 2 — Lock down outcomes.** Specify exact criteria for success, failure, cancellation, pending, compensated, exclusions, and denominators.
 
-**Bước 3 — Tạo event contract.** Có workflow ID, event ID, version, thời điểm, producer, outcome và causation. Xác định hệ sở hữu từng sự kiện.
+**Step 3 — Define event contracts.** Include workflow ID, event ID, version, timestamps, producer, outcome, and causation. Assign ownership per event.
 
-**Bước 4 — Xây projection và reconciliation.** Dedup, state transition, terminal semantics, late event handling, đối soát nguồn thật.
+**Step 4 — Build projections and reconciliation.** Handle deduplication, state transitions, terminal semantics, late events, and reconciliation against sources of truth.
 
-**Bước 5 — Định nghĩa metric.** Công thức, cohort, cửa sổ, dimension, đơn vị, owner, SLO, nguồn và data freshness.
+**Step 5 — Specify metrics.** Document formulas, cohorts, windows, dimensions, units, owners, SLOs, data sources, and freshness.
 
-**Bước 6 — Instrument và kiểm thử.** Unit/integration test sự kiện, duplicate, replay, out-of-order, timeout, compensation, rolling version và correlation ID.
+**Step 6 — Instrument and test.** Unit/integration test events, duplicates, replays, out-of-order arrivals, timeouts, compensations, rolling versions, and correlation IDs.
 
-**Bước 7 — Dashboard và alert.** Có lớp business/workflow/technical, drill down theo workflow, alert action-oriented và runbook.
+**Step 7 — Build dashboards and alerts.** Cover business, workflow operations, and technical layers with workflow drill-downs, action-oriented alerts, and runbooks.
 
-**Bước 8 — Vận hành.** Theo dõi chất lượng dữ liệu, schema changes, review KPI khi nghiệp vụ thay đổi, đối soát và đào tạo on-call.
+**Step 8 — Operate.** Monitor data quality, schema changes, review KPIs when business rules evolve, reconcile regularly, and train on-call responders.
 
-Các metric thuộc tổ chức nên có **metric owner**, **technical owner**, **data steward** và người được hỏi khi cần thay đổi định nghĩa. Thay đổi denominator là thay đổi ý nghĩa KPI, cần công bố và versioning tương tự đổi contract.
+Organizational metrics should have a **metric owner**, **technical owner**, and **data steward** consulted before changing definitions. Changing a denominator changes the KPI's meaning—publish and version it like an API contract.
 
-## 26. Anti-patterns thường gặp
+## 26. Common Anti-Patterns
 
-1. **Chỉ đo HTTP 200 ở từng service.** Một request được nhận chưa chắc workflow hoàn tất; đo terminal outcome.
-2. **Đếm event messages thay vì business instances.** Retry/redelivery làm phóng đại kết quả; dedup theo event/attempt/workflow đúng grain.
-3. **Lấy completed hôm nay chia started hôm nay.** Hai cohort khác nhau; định nghĩa start-cohort hoặc event-window nhất quán.
-4. **Không có trạng thái pending.** Workflow đang chờ bị gán sai thành failed hoặc bỏ sót hoàn toàn.
-5. **Chỉ instrument happy path.** Thiếu declined, timeout, compensate và manual intervention nên không nhìn thấy thất bại thật.
-6. **Đếm doanh thu từ counter trong memory.** Restart và sampling làm sai; đối soát dữ liệu giao dịch từ nguồn tài chính.
-7. **Dùng trace ID làm khóa nghiệp vụ duy nhất.** Async và workflow kéo dài tạo nhiều trace; dùng workflow ID bền vững.
-8. **Đưa order ID/user ID vào Prometheus labels.** Tạo cardinality cao, rủi ro bảo mật và chi phí.
-9. **Không ghi data freshness.** Dashboard chậm bị diễn giải thành business crash.
-10. **Gộp decline hợp lệ với lỗi hạ tầng.** Phân biệt kết quả kinh doanh và reliability.
-11. **Không theo dõi compensation.** Hệ thống mất đơn nhưng tiền chưa trả vẫn không thấy trên bảng success rate.
-12. **Metric đổi nghĩa theo release mà không version.** Trend qua thời gian không thể so sánh; cần contract và annotation.
-13. **Alert phần trăm khi ít traffic.** Một lỗi trong hai đơn tạo 50%; dùng số mẫu, minimum count và rolling window.
-14. **Chỉ nhìn trung bình latency.** Workflow kẹt lâu bị chìm; đo tail latency, age bucket và stuck count.
-15. **Không kiểm tra trạng thái sau rollback.** API có thể hồi phục nhưng backlog còn hàng nghìn workflow; theo dõi đến terminal outcome.
-16. **Số liệu đẹp hơn bằng cách loại những case khó.** Mẫu số phải công khai, các ngoại lệ được báo riêng.
+1. **Measuring only HTTP 200 per service.** Accepting a request does not mean the workflow finished; measure terminal outcomes.
+2. **Counting raw event messages instead of business instances.** Retries and redeliveries inflate totals; deduplicate at the right grain (event/attempt/workflow).
+3. **Dividing today's completions by today's starts.** Those are mismatched cohorts; use consistent start cohorts or event windows.
+4. **Omitting pending states.** In-flight workflows get mislabeled as failed or vanish entirely.
+5. **Instrumenting only the happy path.** Ignoring declines, timeouts, compensations, and manual steps hides real failures.
+6. **Counting revenue from in-memory counters.** Restarts and sampling break accuracy; reconcile against financial records.
+7. **Using `trace_id` as the sole business key.** Async and long-lived workflows span multiple traces; use a durable `workflow_id`.
+8. **Putting `order_id` or `user_id` into Prometheus labels.** Drives high cardinality, security risk, and cost.
+9. **Omission of data freshness indicators.** Delayed pipelines get mistaken for business crashes.
+10. **Lumping legitimate declines with infrastructure errors.** Separate business outcomes from system reliability.
+11. **Ignoring compensation tracking.** Lost orders awaiting refunds never show up on primary success charts.
+12. **Changing metric semantics across releases without versioning.** Historical trends become incomparable; enforce contracts and annotations.
+13. **Alerting on percentages under low traffic.** One failure out of two orders is 50%; enforce sample minimums and rolling windows.
+14. **Looking only at average latency.** Long-stuck workflows disappear; track tail latency, age buckets, and stuck counts.
+15. **Skipping post-rollback workflow checks.** APIs may recover while thousands of backlogged workflows remain; monitor through terminal outcomes.
+16. **Prettifying numbers by dropping hard cases.** Keep denominators transparent and report exclusions separately.
 
-## 27. Bài tập thực hành
+## 27. Practice Exercises
 
-### Bài A — Thiết kế metric cho Checkout
+### Exercise A — Designing Metrics for Checkout
 
-Một khách vào trang thanh toán, tạo order, authorize tiền, giữ hàng và nhận confirmation. Hãy vẽ state machine gồm success, payment declined, inventory failed, cancelled và pending. Tạo catalog ít nhất sáu metric với công thức, denominator, owner và source of truth.
+A customer visits checkout, creates an order, authorizes payment, reserves inventory, and receives confirmation. Draw a state machine covering success, payment declined, inventory failed, cancelled, and pending. Create a catalog of at least six metrics with formulas, denominators, owners, and sources of truth.
 
-**Gợi ý:** có cả completion rate trên checkout-start cohort, payment authorization theo eligible intents, stuck paid orders và compensation completion. Giải thích rõ 202 Accepted và 200 OK khác business success thế nào.
+**Hint:** Include checkout-start cohort completion rate, payment authorization over eligible intents, stuck paid orders, and compensation completion. Explain how `202 Accepted` and `200 OK` differ from business success.
 
-### Bài B — Tính funnel từ dữ liệu
+### Exercise B — Computing a Funnel from Data
 
-Một cohort có 2.000 CheckoutStarted, 1.500 OrderPlaced, 1.425 PaymentAuthorized, 1.360 InventoryReserved, 1.300 OrderCompleted, 60 case sau reserve bị hủy/thất bại. Hãy tính conversion theo từng bước và end-to-end; xác định 75 order đặt mà chưa authorize nên kiểm reason code nào.
+A cohort has 2,000 `CheckoutStarted`, 1,500 `OrderPlaced`, 1,425 `PaymentAuthorized`, 1,360 `InventoryReserved`, 1,300 `OrderCompleted`, and 60 post-reservation cancellations/failures. Compute step-by-step and end-to-end conversion rates, and specify which reason codes to inspect for the 75 placed orders that were not authorized.
 
-**Gợi ý:** dùng distinct workflow ID; các tỷ lệ khác nhau phải ghi rõ mẫu số và cửa sổ.
+**Hint:** Count distinct `workflow_id`s; every ratio must state its denominator and window.
 
-### Bài C — Xử lý replay
+### Exercise C — Handling Replays
 
-Consumer nhận `OrderCompleted(event_id=E1, workflow_id=W1)` ba lần. Một lần khác nhận `OrderCompleted(event_id=E2, workflow_id=W1)` do producer phát lại bằng ID mới. Nêu quy tắc dedup event ID, cách bảo đảm chỉ có một terminal outcome trên workflow ID và phương án audit dữ liệu bất thường.
+A consumer receives `OrderCompleted(event_id=E1, workflow_id=W1)` three times. Later it receives `OrderCompleted(event_id=E2, workflow_id=W1)` because the producer re-emitted with a new ID. State the `event_id` deduplication rule, how to guarantee a single terminal outcome per `workflow_id`, and how to audit anomalous records.
 
-### Bài D — Độ trễ và kẹt
+### Exercise D — Latency and Stuck Work
 
-Order chờ Payment 200 ms, Inventory 150 ms, Fulfillment queue 20 phút, Shipping tạo mã 2 phút. P95 riêng từng API rất thấp. Hãy xác định vì sao tổng thời gian trải nghiệm vẫn kém, cần metric nào về queue age, step duration, workflow state và deadline.
+Order waits 200 ms on Payment, 150 ms on Inventory, 20 minutes in the Fulfillment queue, and 2 minutes for Shipping label creation. Per-API P95 latencies are tiny. Explain why overall user experience is still poor and which metrics are needed for queue age, step duration, workflow state, and deadlines.
 
-### Bài E — Sự cố sau release
+### Exercise E — Post-Release Regression
 
-Sau khi deploy schema event v3, completion rate giảm 8% trong khi Order API 2xx giữ nguyên. Lập quy trình kiểm freshness, cohort, consumer schema errors, DLQ, lag, effective version và replay; nêu điều kiện an toàn để rollback.
+After deploying event schema v3, completion rate drops 8% while Order API 2xx remains steady. Outline a procedure to check freshness, cohorts, consumer schema errors, DLQs, lag, effective versions, and replay; state safe conditions for rolling back.
 
-## 28. Checklist dùng trong hệ thống thật
+## 28. Production Checklist
 
-- [ ] Có một định nghĩa workflow start, terminal success, failure, cancelled, compensated và pending.
-- [ ] Có workflow ID bền vững, event ID, event version, occurred_at và producer trên sự kiện quan trọng.
-- [ ] Metric catalog ghi rõ tử số/mẫu số, cohort/window, units, exclusions và owner.
-- [ ] Tách business outcome, workflow health và technical health; có drill-down giữa các lớp.
-- [ ] Các nhánh retry, duplicate, timeout, external callback, manual step và compensation đều được đo.
-- [ ] Event pipeline idempotent, có late-arrival policy, watermark hoặc reconciliation phù hợp.
-- [ ] Có nguồn sự thật cho trạng thái cuối và tài chính; không dùng sampled trace/counter để quyết toán.
-- [ ] Đo E2E latency, state age, stuck workflow, completion và error reason, không chỉ HTTP latency.
-- [ ] SLI/SLO bám tác động người dùng, có observation window và dữ liệu đủ tin cậy.
-- [ ] Alerts có ngưỡng, minimum sample, owner, runbook và hành động tiếp theo rõ.
-- [ ] Không đưa PII hoặc ID động vào metric label; đã phân quyền event/trace và dashboard.
-- [ ] Version event contract/metric definition, ghi release/config revision và data freshness.
-- [ ] Có dashboard theo business, vận hành workflow và kỹ thuật; hiển thị pending/censored rõ.
-- [ ] Có kiểm thử duplicate/out-of-order/missing event, reconciliation và thay đổi version.
-- [ ] Sau incident hoặc rollout, xác nhận backlog được xử lý, không chỉ service trở lại màu xanh.
+- [ ] Clear definitions exist for workflow start, terminal success, failure, cancelled, compensated, and pending.
+- [ ] Key events carry durable `workflow_id`, `event_id`, `event_version`, `occurred_at`, and `producer`.
+- [ ] Metric catalog specifies numerators/denominators, cohorts/windows, units, exclusions, and owners.
+- [ ] Business outcomes, workflow health, and technical health are separated with drill-down paths across layers.
+- [ ] Retries, duplicates, timeouts, external callbacks, manual steps, and compensations are all measured.
+- [ ] Event pipelines are idempotent with explicit late-arrival policies, watermarks, or reconciliation.
+- [ ] Sources of truth exist for terminal states and financials; sampled traces/counters are never used for financial settlement.
+- [ ] E2E latency, state age, stuck workflows, completion, and error reasons are tracked—not just HTTP latency.
+- [ ] SLIs/SLOs track user impact with defined observation windows and trustworthy data.
+- [ ] Alerts define thresholds, minimum samples, owners, runbooks, and concrete next actions.
+- [ ] No PII or dynamic IDs appear in metric labels; access to events, traces, and dashboards is restricted.
+- [ ] Event contracts and metric definitions are versioned; release/config revisions and data freshness are visible.
+- [ ] Separate dashboards exist for business, workflow operations, and technical teams; pending/censored cases are clearly displayed.
+- [ ] Tests cover duplicates, out-of-order arrivals, missing events, reconciliation, and version changes.
+- [ ] After incidents or rollbacks, recovery verifies backlog drain and terminal outcomes—not just green service health checks.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-Một quy trình liên dịch vụ chỉ thật sự khỏe khi **người dùng nhận đúng kết quả, đúng hạn và hệ thống giải quyết được những trường hợp lỗi hoặc còn dang dở**. Muốn đo điều đó, hãy bắt đầu từ outcome và mẫu số, gắn workflow ID xuyên các bước, phát sự kiện có hợp đồng, tái dựng state bền vững, xử lý retry/late events, rồi liên kết metric nghiệp vụ với trace và chỉ số kỹ thuật.
+A cross-service workflow is truly healthy only when **users receive the right outcome on time, and the system cleanly resolves failures and unfinished work**. To measure that, start from outcomes and denominators, propagate a `workflow_id` across every step, emit contract-governed events, maintain durable state projections, handle retries and late arrivals, and link business metrics to traces and technical indicators.
 
-Khi một KPI đổi hướng, câu hỏi hữu ích không phải chỉ là “service nào đang đỏ?”, mà là: **workflow nào bị ảnh hưởng, ở trạng thái nào, bao nhiêu người/đơn bị tác động, đâu là nguyên nhân, và chúng ta xác minh phục hồi bằng kết quả nghiệp vụ ra sao?**
+When a KPI shifts, the useful question is not merely "Which service is red?", but: **which workflows are affected, in which state, how many users or orders are impacted, what caused it, and how do we verify recovery through real business outcomes?**

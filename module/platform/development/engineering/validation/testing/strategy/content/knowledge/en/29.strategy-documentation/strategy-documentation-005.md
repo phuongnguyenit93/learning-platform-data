@@ -1,763 +1,763 @@
-# Mô tả dữ liệu, môi trường, công cụ và trách nhiệm
+# Describing Data, Environments, Tools, and Responsibilities
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một chiến lược kiểm thử chỉ có thể được thực hiện nhất quán khi những người tham gia hiểu dữ liệu nào được sử dụng, môi trường nào cần có, công cụ nào hỗ trợ và ai chịu trách nhiệm cho từng hoạt động. Nếu các thông tin này chỉ nằm trong trí nhớ của một vài thành viên, nhóm mới khó tiếp nhận công việc, sự cố khó được khôi phục và kết quả kiểm thử khó tái lập.
+A test strategy can only be executed consistently when participants understand what data is used, what environments are required, which tools provide support, and who is responsible for each activity. If this information lives only in the memory of a few members, new team members struggle to onboard, incidents are hard to recover from, and test results are difficult to reproduce.
 
-Trong VALIDATION_TESTING_STRATEGY, tài liệu chiến lược cần mô tả đủ bối cảnh vận hành để nhóm có thể chuẩn bị, thực thi, đánh giá và duy trì hoạt động kiểm thử. Bốn phần dữ liệu, môi trường, công cụ và trách nhiệm phải liên kết với mục tiêu, phạm vi, rủi ro và quy trình kiểm thử. Tài liệu cần chỉ ra nguồn dữ liệu và cách quản lý, mục đích và giới hạn của từng môi trường, vai trò của từng công cụ, cùng người sở hữu và cách phối hợp khi có thay đổi hoặc sự cố.
+Within VALIDATION_TESTING_STRATEGY, the strategy document must describe enough operational context for the team to prepare, execute, evaluate, and maintain testing activities. The four areas—data, environments, tools, and responsibilities—must tie back to testing objectives, scope, risks, and processes. The document must indicate data sources and management practices, the purpose and limits of each environment, the role of each tool, as well as owners and coordination paths when changes or incidents occur.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định thông tin cần mô tả về dữ liệu kiểm thử, môi trường, công cụ và trách nhiệm.
-- Thiết kế cấu trúc tài liệu để người thực hiện dễ tìm và cập nhật.
-- Ghi nhận nguồn gốc, phân loại, tạo lập, làm mới, bảo vệ và dọn dẹp dữ liệu.
-- Mô tả môi trường, cấu hình, phụ thuộc, mức tương đồng và giới hạn sử dụng.
-- Lập danh mục công cụ, phiên bản, mục đích, tích hợp và chủ sở hữu.
-- Phân công trách nhiệm bằng vai trò, RACI, đầu mối và đường escalation.
-- Liên kết các thông tin vận hành với test, yêu cầu, rủi ro và bản build.
-- Quản lý phiên bản, rà soát và cập nhật tài liệu theo thay đổi sản phẩm.
+- Identify the information needed to describe test data, environments, tools, and responsibilities.
+- Design document structures that practitioners can easily search and update.
+- Record data provenance, classification, generation, refresh, protection, and cleanup.
+- Describe environments, configurations, dependencies, production parity, and usage limits.
+- Catalog tools, versions, purposes, integrations, and owners.
+- Assign responsibilities using roles, RACI, points of contact, and escalation paths.
+- Link operational information with tests, requirements, risks, and builds.
+- Manage document versions, reviews, and updates as the product changes.
 
-## 1. Vai trò của tài liệu vận hành trong chiến lược kiểm thử
+## 1. Role of Operational Documentation in a Test Strategy
 
-Tài liệu chiến lược không chỉ giải thích nhóm sẽ kiểm thử điều gì. Nó còn cần cho biết nhóm sẽ thực hiện công việc trong điều kiện nào và bằng nguồn lực nào. Bốn nhóm thông tin có mối liên hệ chặt chẽ:
+A strategy document does not only explain what the team will test. It must also explain under what conditions and with which resources the team will carry out the work. The four information areas are closely connected:
 
-- **Dữ liệu:** trạng thái, bản ghi, tài khoản và nội dung cần thiết để kiểm tra hành vi.
-- **Môi trường:** nơi phần mềm và các phụ thuộc được triển khai, cấu hình và chạy.
-- **Công cụ:** phương tiện tạo dữ liệu, thực thi test, thu thập bằng chứng và quản lý kết quả.
-- **Trách nhiệm:** người hoặc nhóm sở hữu dữ liệu, môi trường, công cụ, kiểm tra và quyết định.
+- **Data:** states, records, accounts, and content required to verify behavior.
+- **Environment:** where the software and dependencies are deployed, configured, and run.
+- **Tools:** means for generating data, executing tests, collecting evidence, and managing results.
+- **Responsibilities:** people or teams owning data, environments, tools, tests, and decisions.
 
-Ví dụ, một test kiểm tra quyền truy cập chéo tenant cần dữ liệu của ít nhất hai tenant, tài khoản có vai trò khác nhau, môi trường có cấu hình xác thực phù hợp, công cụ gửi API request và thu thập trace, cùng owner có thể điều tra khi kết quả sai. Nếu tài liệu chỉ ghi tên test mà thiếu những điều kiện này, người khác có thể không tái hiện được kết quả.
+For example, a test verifying cross-tenant access requires data from at least two tenants, accounts with different roles, an environment with appropriate authentication settings, a tool to send API requests and capture traces, and an owner able to investigate when results fail. If the document only lists the test name without these conditions, others may not be able to reproduce the results.
 
-### 1.1. Tài liệu cần hỗ trợ những quyết định nào?
+### 1.1. What decisions must the documentation support?
 
-Người đọc nên có thể tìm được câu trả lời cho các câu hỏi:
+Readers should be able to find answers to these questions:
 
-- Dữ liệu nào được phép dùng và lấy từ đâu?
-- Dữ liệu có nhạy cảm không, ai được truy cập và khi nào phải xóa?
-- Môi trường nào dùng cho unit, integration, E2E, performance hoặc security testing?
-- Phiên bản và cấu hình nào đang được sử dụng?
-- Phụ thuộc nào phải sẵn sàng trước khi chạy?
-- Công cụ nào là nguồn chuẩn cho test, kết quả, log và defect?
-- Ai duy trì từng tài sản và ai hỗ trợ khi có lỗi?
-- Thay đổi nào cần review hoặc phê duyệt?
-- Bằng chứng nào cho biết môi trường, dữ liệu và công cụ đã sẵn sàng?
+- What data is permitted for use and where does it come from?
+- Is the data sensitive, who has access, and when must it be deleted?
+- Which environment is used for unit, integration, E2E, performance, or security testing?
+- Which versions and configurations are currently in use?
+- Which dependencies must be ready before running?
+- Which tool is the authoritative source for tests, results, logs, and defects?
+- Who maintains each asset and who provides support on failure?
+- Which changes require review or approval?
+- What evidence indicates environments, data, and tools are ready?
 
-### 1.2. Mức chi tiết phù hợp
+### 1.2. Appropriate level of detail
 
-Tài liệu cần đủ chi tiết để người có quyền và năng lực phù hợp thực hiện công việc, nhưng không nên chứa bí mật hoặc hướng dẫn thao tác có thể gây tác động ngoài phạm vi. Ví dụ, tài liệu có thể nêu tên secret, vị trí trong secret manager và owner; không ghi giá trị token hoặc private key.
+Documentation must be detailed enough for authorized, capable staff to do the work, yet should not contain secrets or operational instructions that could cause out-of-scope impact. For example, the document can state secret names, vault locations, and owners; do not record token values or private keys.
 
-Nên phân biệt:
+Distinguish among:
 
-- **Thông tin chiến lược:** mục đích, nguyên tắc, phạm vi, tiêu chí và trách nhiệm.
-- **Thông tin vận hành:** cấu hình, endpoint, quy trình tạo dữ liệu, cách chạy test và khôi phục.
-- **Thông tin nhạy cảm:** credential, dữ liệu cá nhân hoặc chi tiết hạ tầng bị hạn chế truy cập.
+- **Strategic information:** purpose, principles, scope, criteria, and responsibilities.
+- **Operational information:** configurations, endpoints, data creation procedures, how to run tests, and recovery.
+- **Sensitive information:** credentials, personal data, or restricted infrastructure details.
 
-Tài liệu chiến lược có thể liên kết đến runbook hoặc kho lưu trữ được kiểm soát thay vì sao chép mọi chi tiết vào một nơi.
+The strategy document can link to runbooks or controlled repositories rather than copying every detail into one place.
 
-## 2. Cấu trúc đề xuất cho tài liệu chiến lược
+## 2. Suggested Structure for a Strategy Document
 
-Một cấu trúc nhất quán giúp người đọc tìm đúng thông tin và hỗ trợ rà soát khi có thay đổi.
+A consistent structure helps readers locate the right information and supports reviews upon change.
 
-| Phần | Nội dung chính | Kết quả mong đợi |
+| Section | Main Content | Expected Outcome |
 |---|---|---|
-| Tổng quan và phạm vi | Mục đích, sản phẩm, thành phần, nhóm người dùng và loại kiểm thử. | Người đọc hiểu tài liệu áp dụng ở đâu. |
-| Mục tiêu và rủi ro | Mục tiêu chất lượng, rủi ro ưu tiên và tiêu chí đánh giá. | Có căn cứ để chọn dữ liệu, môi trường và công cụ. |
-| Dữ liệu kiểm thử | Nguồn, phân loại, mô hình, fixture, quyền, vòng đời và cleanup. | Dữ liệu có thể chuẩn bị và quản lý an toàn. |
-| Môi trường | Danh mục, topology, cấu hình, phụ thuộc, truy cập và giới hạn. | Biết nơi chạy từng loại kiểm thử. |
-| Công cụ | Danh mục, mục đích, phiên bản, tích hợp, quyền và owner. | Biết công cụ nào hỗ trợ từng bước. |
-| Quy trình thực thi | Chuẩn bị, chạy, thu thập kết quả, xử lý lỗi và xác minh. | Các hoạt động có thể lặp lại. |
-| Trách nhiệm | Vai trò, owner, RACI, hỗ trợ và escalation. | Biết ai làm, ai quyết định và ai cần được thông báo. |
-| Quản lý thay đổi | Versioning, review, phê duyệt và lịch rà soát. | Tài liệu luôn phản ánh hiện trạng. |
-| Giới hạn và ngoại lệ | Khác biệt môi trường, khoảng trống và rủi ro được chấp nhận. | Không diễn giải quá mức bằng chứng. |
-| Phụ lục và liên kết | Runbook, dashboard, repository, risk register và biểu mẫu. | Có đường dẫn đến nguồn chi tiết. |
+| Overview and Scope | Purpose, product, components, user groups, and test types. | Readers understand where the document applies. |
+| Objectives and Risks | Quality objectives, priority risks, and evaluation criteria. | Grounds for selecting data, environments, and tools. |
+| Test Data | Sources, classification, models, fixtures, permissions, lifecycle, and cleanup. | Data can be prepared and managed safely. |
+| Environments | Inventory, topology, configuration, dependencies, access, and limits. | Clear where each test type runs. |
+| Tools | Inventory, purpose, version, integrations, permissions, and owners. | Clear which tools support each step. |
+| Execution Process | Preparation, running, result collection, defect handling, and verification. | Activities are repeatable. |
+| Responsibilities | Roles, owners, RACI, support, and escalation. | Clear who executes, decides, and needs notification. |
+| Change Management | Versioning, reviews, approvals, and review schedule. | Documentation always reflects current state. |
+| Limitations and Exceptions | Environment differences, gaps, and accepted risks. | Evidence is not over-interpreted. |
+| Appendices and Links | Runbooks, dashboards, repositories, risk registers, and templates. | Pathways to detailed sources. |
 
-Không phải mọi dự án đều cần một tài liệu dài duy nhất. Có thể chia thành các trang hoặc tệp nhỏ theo chủ đề, miễn là có trang chỉ mục, owner, phiên bản và liên kết hai chiều rõ ràng.
+Not every project needs a single long document. It can be split into topic-based pages or files, provided there is an index page, owners, versioning, and clear bidirectional links.
 
-### 2.1. Metadata của tài liệu
+### 2.1. Document metadata
 
-Phần đầu nên có:
+The header should include:
 
-- Tên tài liệu và mã định danh.
-- Sản phẩm hoặc module áp dụng.
-- Phạm vi và môi trường áp dụng.
-- Người sở hữu tài liệu.
-- Người review và người phê duyệt khi cần.
-- Phiên bản, ngày hiệu lực và lần cập nhật gần nhất.
-- Trạng thái: draft, review, approved, superseded hoặc archived.
-- Tài liệu liên quan.
-- Phân loại truy cập nếu có thông tin hạn chế.
+- Document name and identifier.
+- Applicable product or module.
+- Applicable scope and environments.
+- Document owner.
+- Reviewers and approvers when needed.
+- Version, effective date, and last updated date.
+- Status: draft, review, approved, superseded, or archived.
+- Related documents.
+- Access classification if restricted information is present.
 
-Metadata giúp người đọc biết họ đang dùng bản nào và có thể hỏi ai khi phát hiện nội dung lỗi thời.
+Metadata helps readers know which version they are using and whom to ask when spotting stale content.
 
-## 3. Mô tả dữ liệu kiểm thử
+## 3. Describing Test Data
 
-Dữ liệu kiểm thử là một phần của điều kiện kiểm thử, không chỉ là tập bản ghi để điền vào biểu mẫu. Tài liệu cần mô tả dữ liệu đại diện cho trạng thái nào, phục vụ mục tiêu gì, được tạo hoặc lấy từ đâu, ai quản lý và khi nào phải làm mới hoặc dọn dẹp.
+Test data is part of the test conditions, not merely a set of records to fill forms. The document must describe what states the data represents, what goals it serves, where it is generated or sourced, who manages it, and when it must be refreshed or cleaned up.
 
-### 3.1. Phân loại dữ liệu theo mục đích
+### 3.1. Classifying data by purpose
 
-Có thể phân loại theo:
+Data can be classified as:
 
-- **Dữ liệu tổng hợp (synthetic):** được tạo riêng cho kiểm thử, không đại diện trực tiếp cho cá nhân hoặc khách hàng thật.
-- **Dữ liệu đã ẩn danh:** dữ liệu nguồn đã được xử lý để giảm khả năng nhận diện cá nhân theo quy trình được phê duyệt.
-- **Dữ liệu giả lập (mock/fake):** dữ liệu hoặc phản hồi do test double tạo ra để kiểm tra logic.
-- **Dữ liệu seed:** dữ liệu nền ổn định được nạp khi khởi tạo môi trường.
-- **Fixture theo test:** dữ liệu được tạo cho một test hoặc nhóm test.
-- **Dữ liệu tải/hiệu năng:** dữ liệu có quy mô và phân bố phục vụ đo hiệu năng.
-- **Dữ liệu migration:** tập dữ liệu dùng để xác minh chuyển đổi giữa schema hoặc phiên bản.
-- **Dữ liệu sự cố đã kiểm soát:** dữ liệu mô phỏng tình huống lỗi, biên hoặc bất thường.
+- **Synthetic data:** generated specifically for testing, not directly representing real individuals or customers.
+- **Anonymized data:** source data processed to reduce individual identifiability via an approved process.
+- **Mock / fake data:** data or responses produced by test doubles to verify logic.
+- **Seed data:** stable baseline data loaded when initializing an environment.
+- **Per-test fixtures:** data created for a single test or test group.
+- **Load / performance data:** data with scale and distribution suited for performance measurement.
+- **Migration data:** datasets used to verify transformations across schemas or versions.
+- **Controlled incident data:** data simulating failure, boundary, or abnormal scenarios.
 
-Mỗi loại có yêu cầu khác nhau về tính ổn định, tính đại diện, quyền truy cập và vòng đời. Không nên dùng một bộ dữ liệu chung cho mọi mục tiêu nếu điều đó làm mất khả năng cô lập hoặc tái lập.
+Each type has different requirements for stability, representativeness, access rights, and lifecycle. Do not use a single shared dataset for all objectives if doing so breaks isolation or reproducibility.
 
-### 3.2. Mô tả nguồn gốc dữ liệu
+### 3.2. Describing data provenance
 
-Với mỗi tập dữ liệu hoặc fixture, ghi:
+For each dataset or fixture, record:
 
-- Mã hoặc tên định danh.
-- Mục đích kiểm thử và rủi ro được hỗ trợ.
-- Nguồn tạo: factory, script, seed, generator hoặc quy trình nhập.
-- Phiên bản schema và phiên bản fixture.
-- Các thực thể, quan hệ và trạng thái chính.
-- Kích thước, phân bố và phạm vi giá trị nếu có.
-- Cách tái tạo và điều kiện tiên quyết.
-- Owner và nơi lưu trữ.
-- Ngày tạo hoặc lần làm mới gần nhất.
+- Identifier code or name.
+- Testing objective and supported risks.
+- Generation source: factory, script, seed, generator, or import process.
+- Schema version and fixture version.
+- Core entities, relationships, and states.
+- Size, distribution, and value ranges if applicable.
+- Reproduction steps and prerequisites.
+- Owner and storage location.
+- Creation date or last refresh date.
 
-Nếu dữ liệu được sinh bằng seed, ghi seed hoặc cách cấu hình để có thể tái tạo. Nếu dùng snapshot đã xử lý, ghi ngày snapshot, phương pháp xử lý và người phê duyệt nguồn dữ liệu.
+If data is generated via a seed, record the seed or configuration so it can be reproduced. If using a processed snapshot, record the snapshot date, processing method, and source data approver.
 
-### 3.3. Mô tả dữ liệu theo yêu cầu và rủi ro
+### 3.3. Describing data by requirements and risks
 
-Không cần liệt kê mọi bản ghi. Nên mô tả các đặc tính quan trọng để kiểm tra:
+There is no need to list every record. Describe the key characteristics to verify:
 
-- Vai trò và trạng thái tài khoản.
-- Quan hệ giữa tenant, người dùng và tài nguyên.
-- Trạng thái nghiệp vụ như pending, approved, cancelled hoặc expired.
-- Giá trị biên, rỗng, trùng, thiếu và không hợp lệ.
-- Quy mô, phân bố và mức độ lệch.
-- Dữ liệu lịch sử và quan hệ cha-con.
-- Trường hợp concurrency, retry hoặc idempotency.
-- Dữ liệu phục vụ phân quyền, quyền riêng tư và retention.
+- Account roles and statuses.
+- Relationships among tenants, users, and resources.
+- Business states such as pending, approved, cancelled, or expired.
+- Boundary, empty, duplicate, missing, and invalid values.
+- Scale, distribution, and skew levels.
+- Historical data and parent-child relationships.
+- Concurrency, retry, or idempotency scenarios.
+- Data serving authorization, privacy, and retention checks.
 
-Ví dụ, để kiểm tra tenant isolation, tài liệu cần chỉ rõ có ít nhất hai tenant độc lập, người dùng thuộc các tenant, vai trò khác nhau và tài nguyên được gắn đúng tenant. Chỉ ghi “có dữ liệu khách hàng mẫu” là chưa đủ.
+For instance, to verify tenant isolation, the document must specify at least two independent tenants, users belonging to different tenants, distinct roles, and resources properly bound to each tenant. Writing "has sample customer data" is insufficient.
 
-### 3.4. Phân loại và bảo vệ dữ liệu
+### 3.4. Data classification and protection
 
-Tài liệu nên chỉ ra dữ liệu nào:
+The document should indicate which data is:
 
-- Công khai hoặc không nhạy cảm.
-- Nội bộ.
-- Nhạy cảm hoặc có thể chứa thông tin cá nhân.
-- Bị giới hạn theo hợp đồng hoặc yêu cầu tuân thủ.
-- Chỉ được sử dụng trong môi trường được phê duyệt.
+- Public or non-sensitive.
+- Internal.
+- Sensitive or potentially containing personal information.
+- Restricted by contract or compliance requirements.
+- Permitted only in approved environments.
 
-Nêu nguyên tắc xử lý:
+State handling principles:
 
-- Ưu tiên dữ liệu tổng hợp.
-- Không sao chép dữ liệu production tùy tiện.
-- Nếu cần dùng dữ liệu nguồn, phải có căn cứ và quy trình ẩn danh/giả danh phù hợp.
-- Không ghi credential, token hoặc bí mật vào fixture, log và tài liệu.
-- Giới hạn quyền truy cập theo vai trò và mục đích.
-- Quy định thời hạn lưu, xóa và xác minh cleanup.
-- Kiểm soát việc tải xuống hoặc chia sẻ dữ liệu.
+- Prefer synthetic data.
+- Do not copy production data arbitrarily.
+- If source data is necessary, require justification and an approved anonymization/pseudonymization process.
+- Never record credentials, tokens, or secrets in fixtures, logs, or documentation.
+- Restrict access by role and purpose.
+- Stipulate retention periods, deletion, and cleanup verification.
+- Control downloading or sharing of data.
 
-Thay tên hoặc email không tự động làm dữ liệu trở thành ẩn danh nếu các thuộc tính khác vẫn có thể nhận diện cá nhân.
+Replacing names or emails does not automatically render data anonymous if other attributes can still identify individuals.
 
-### 3.5. Tạo, làm mới và dọn dẹp
+### 3.5. Creation, refresh, and cleanup
 
-Tài liệu vận hành nên mô tả vòng đời:
+Operational documentation should describe the lifecycle:
 
-1. Xác định test và trạng thái cần có.
-2. Tạo dữ liệu bằng factory, seed hoặc generator đã quản lý.
-3. Gán namespace, tenant hoặc mã lần chạy để cô lập.
-4. Kiểm tra tính hợp lệ và quan hệ trước khi chạy.
-5. Thực thi test và thu thập bằng chứng.
-6. Giữ lại dữ liệu cần điều tra theo chính sách.
-7. Dọn dẹp đúng tài nguyên do lần chạy sở hữu.
-8. Kiểm tra dữ liệu tồn dư và làm mới theo lịch.
+1. Identify the test and required states.
+2. Create data using managed factories, seeds, or generators.
+3. Assign namespaces, tenants, or run IDs for isolation.
+4. Validate integrity and relationships before running.
+5. Execute tests and collect evidence.
+6. Retain data needed for investigation per policy.
+7. Clean up only resources owned by that run.
+8. Check for leftover data and refresh on schedule.
 
-Cần phân biệt reset môi trường với xóa dữ liệu dùng chung. Một cleanup rộng có thể xóa dữ liệu của test khác hoặc người dùng khác. Tài liệu phải nêu phạm vi và quyền cần thiết trước khi thực hiện thao tác phá hủy.
+Distinguish environment resets from deleting shared data. An overly broad cleanup can wipe out data belonging to other tests or users. Documentation must state scope and required permissions before running destructive operations.
 
-### 3.6. Mẫu mô tả tập dữ liệu
+### 3.6. Dataset description template
 
 ~~~text
 Data set ID:
-Tên:
-Mục tiêu kiểm thử / Risk ID:
-Loại dữ liệu:
-Nguồn tạo và phiên bản:
-Schema/version:
-Thực thể và trạng thái:
-Kích thước / phân bố:
-Seed hoặc cách tái tạo:
-Mức phân loại dữ liệu:
-Vị trí lưu trữ:
-Quyền truy cập:
+Name:
+Testing objective / Risk ID:
+Data type:
+Generation source and version:
+Schema / version:
+Entities and states:
+Size / distribution:
+Seed or reproduction method:
+Data classification level:
+Storage location:
+Access permissions:
 Owner:
-Ngày tạo / làm mới:
-Thời hạn lưu:
-Cách cleanup:
-Giới hạn đã biết:
+Created / refreshed date:
+Retention period:
+Cleanup method:
+Known limitations:
 ~~~
 
-## 4. Mô tả môi trường kiểm thử
+## 4. Describing Test Environments
 
-Môi trường kiểm thử là tập hợp hạ tầng, ứng dụng, cấu hình, dữ liệu và phụ thuộc nơi hoạt động kiểm thử diễn ra. Tài liệu cần giúp người đọc biết môi trường nào phục vụ mục tiêu gì, cách truy cập hợp lệ, trạng thái sẵn sàng và những sai khác so với production.
+A test environment is the collection of infrastructure, applications, configurations, data, and dependencies where testing takes place. Documentation must help readers know which environment serves which purpose, how to gain authorized access, readiness status, and differences from production.
 
-### 4.1. Danh mục môi trường
+### 4.1. Environment inventory
 
-Một hệ thống có thể có:
+A system may include:
 
-| Môi trường | Mục đích điển hình | Kiểm thử phù hợp |
+| Environment | Typical Purpose | Suitable Testing |
 |---|---|---|
-| Local/development | Phát triển nhanh và debug. | Unit, component, thử nghiệm ban đầu. |
-| Integration/test | Kiểm tra giao tiếp giữa thành phần. | API, contract, integration, migration. |
-| QA/system | Kiểm tra hệ thống theo luồng và yêu cầu. | System, E2E, exploratory, regression. |
-| Staging/pre-production | Xác minh gần điều kiện phát hành. | Release regression, smoke, UAT, kiểm tra cấu hình. |
-| Performance | Đo tải và tài nguyên trong điều kiện kiểm soát. | Load, stress, spike, endurance. |
-| Security | Kiểm tra bảo mật trong phạm vi được phép. | Security verification, penetration test theo kế hoạch. |
-| Resilience/DR | Xác minh khả năng phục hồi. | Failover, backup/restore, chaos/resilience. |
+| Local / development | Rapid development and debugging. | Unit, component, initial experimentation. |
+| Integration / test | Verifying communication among components. | API, contract, integration, migration. |
+| QA / system | Verifying system flows and requirements. | System, E2E, exploratory, regression. |
+| Staging / pre-production | Verifying near-release conditions. | Release regression, smoke, UAT, configuration checks. |
+| Performance | Measuring load and resources under controlled conditions. | Load, stress, spike, endurance. |
+| Security | Verifying security within authorized scope. | Security verification, planned penetration tests. |
+| Resilience / DR | Verifying recovery capabilities. | Failover, backup/restore, chaos/resilience. |
 
-Tên môi trường trong từng tổ chức có thể khác. Điều quan trọng là mục đích, phạm vi và giới hạn phải rõ ràng.
+Environment names vary by organization. What matters is that purpose, scope, and limits are explicit.
 
-### 4.2. Thông tin kỹ thuật của môi trường
+### 4.2. Environment technical details
 
-Với mỗi môi trường, mô tả:
+For each environment, describe:
 
-- Environment ID, tên và owner.
-- Vị trí hoặc vùng triển khai.
-- Kiến trúc và topology ở mức cần thiết.
-- Phiên bản ứng dụng, runtime và dependency.
-- Database, broker, cache, storage và API phụ thuộc.
-- Số instance, giới hạn CPU/memory và autoscaling nếu liên quan.
-- Network boundary, DNS, TLS và cơ chế xác thực.
-- Feature flag và cấu hình quan trọng.
-- Cách triển khai, reset, rollback và kiểm tra health.
-- Lịch bảo trì, thời gian sẵn sàng và hạn chế sử dụng.
-- Mức tương đồng và khác biệt so với production.
+- Environment ID, name, and owner.
+- Deployment location or region.
+- Architecture and topology at the needed level of detail.
+- Application, runtime, and dependency versions.
+- Databases, brokers, caches, storage, and dependent APIs.
+- Instance counts, CPU/memory limits, and autoscaling if relevant.
+- Network boundaries, DNS, TLS, and authentication mechanisms.
+- Feature flags and critical configurations.
+- Deployment, reset, rollback, and health check procedures.
+- Maintenance windows, availability hours, and usage restrictions.
+- Parity level and differences compared to production.
 
-Không cần công khai sơ đồ mạng nhạy cảm hoặc chi tiết có thể tạo rủi ro. Có thể liên kết tới kho tài liệu hạ tầng có kiểm soát.
+Do not publicly expose sensitive network diagrams or details that could create risk. Link to controlled infrastructure documentation vaults instead.
 
-### 4.3. Mô tả cấu hình và quản lý secrets
+### 4.3. Describing configuration and secrets management
 
-Tài liệu nên nêu tên và mục đích của cấu hình cần thiết, ví dụ timeout, retry, feature flag, locale, connection pool hoặc endpoint. Không lưu giá trị bí mật trực tiếp.
+Documentation should list names and purposes of needed configurations, such as timeouts, retries, feature flags, locales, connection pools, or endpoints. Never store secret values directly.
 
-Với secrets, ghi:
+For secrets, record:
 
-- Loại secret hoặc danh tính dịch vụ.
-- Hệ thống quản lý secret.
-- Owner và quy trình yêu cầu quyền.
-- Môi trường áp dụng.
-- Quy trình rotation và thu hồi.
-- Cách xử lý khi credential hết hạn hoặc bị lộ.
+- Secret type or service identity.
+- Secret management system.
+- Owner and access request process.
+- Applicable environments.
+- Rotation and revocation procedures.
+- Actions to take when credentials expire or are exposed.
 
-Mỗi môi trường nên dùng danh tính và bí mật riêng theo nguyên tắc tối thiểu quyền. Không dùng credential production để thuận tiện cho test.
+Each environment should use distinct identities and secrets following the principle of least privilege. Never use production credentials for testing convenience.
 
-### 4.4. Phụ thuộc và điều kiện sẵn sàng
+### 4.4. Dependencies and readiness conditions
 
-Môi trường có thể phụ thuộc vào dịch vụ nội bộ hoặc nhà cung cấp ngoài. Tài liệu cần ghi:
+Environments may depend on internal services or external providers. Documentation must record:
 
-- Tên phụ thuộc và mục đích.
-- Owner nội bộ hoặc nhóm liên hệ.
-- Endpoint hoặc định danh theo cơ chế truy cập được phép.
-- Phiên bản/hợp đồng.
-- Cách kiểm tra health.
-- Sandbox, stub hay dịch vụ thật được dùng.
-- Giới hạn quota, rate limit hoặc thời gian sẵn sàng.
-- Hành vi dự phòng khi phụ thuộc không khả dụng.
+- Dependency name and purpose.
+- Internal owner or contact team.
+- Endpoint or identifier per authorized access mechanisms.
+- Version / contract.
+- Health check method.
+- Whether a sandbox, stub, or live service is used.
+- Quota limits, rate limits, or availability windows.
+- Fallback behavior when the dependency is unavailable.
 
-Trước khi chạy test, nên có readiness check cho database, broker, identity provider, object storage và các dịch vụ quan trọng. Nếu một phụ thuộc không sẵn sàng, cần phân biệt test blocked với test failed do sản phẩm.
+Before running tests, perform readiness checks for databases, brokers, identity providers, object storage, and critical services. If a dependency is unavailable, distinguish blocked tests from product failures.
 
-### 4.5. Mức tương đồng và giới hạn môi trường
+### 4.5. Environment parity and limitations
 
-Không phải môi trường nào cũng cần giống production ở mọi chiều. Hãy ghi sai khác ảnh hưởng đến mục tiêu:
+Not every environment needs to mirror production in every dimension. Record differences affecting objectives:
 
-- Khác engine hoặc phiên bản database.
-- Ít instance hơn hoặc không có nhiều vùng.
-- Dữ liệu nhỏ hơn hoặc phân bố khác.
-- Dịch vụ ngoài dùng sandbox.
-- Cấu hình bảo mật hoặc quyền khác.
-- Không có autoscaling hoặc tải nền thực tế.
+- Different database engines or versions.
+- Fewer instances or single-region instead of multi-region.
+- Smaller datasets or different distributions.
+- External services using sandboxes.
+- Different security configurations or permissions.
+- Absence of autoscaling or realistic background traffic.
 
-Với mỗi sai khác, ghi tác động có thể có, biện pháp kiểm tra thay thế và giới hạn của kết luận. Không diễn giải kết quả performance staging như dự báo production nếu tài nguyên và workload không tương đương.
+For each difference, note potential impact, alternative checks, and limits on conclusions. Do not interpret staging performance results as production forecasts if resources and workloads are not equivalent.
 
-### 4.6. Mẫu mô tả môi trường
+### 4.6. Environment description template
 
 ~~~text
 Environment ID:
-Tên / mục đích:
-Loại môi trường:
-Owner / người hỗ trợ:
-Vùng / vị trí triển khai:
-Phiên bản ứng dụng / artifact:
-Runtime và dependency:
+Name / purpose:
+Environment type:
+Owner / support contact:
+Deployment region / location:
+Application / artifact version:
+Runtime and dependencies:
 Database / broker / cache / storage:
-Topology và tài nguyên:
-Cấu hình quan trọng:
+Topology and resources:
+Key configurations:
 Feature flags:
-Cơ chế xác thực / quyền:
-Phụ thuộc ngoài:
+Authentication / authorization mechanisms:
+External dependencies:
 Health check:
-Cách triển khai / reset / rollback:
-Lịch bảo trì / giới hạn:
-Khác biệt so với production:
-Rủi ro và biện pháp thay thế:
-Ngày xác minh gần nhất:
+Deployment / reset / rollback method:
+Maintenance schedule / limits:
+Differences from production:
+Risks and alternative measures:
+Last verified date:
 ~~~
 
-## 5. Mô tả công cụ kiểm thử
+## 5. Describing Testing Tools
 
-Danh mục công cụ giúp nhóm hiểu công cụ nào được dùng cho từng mục tiêu, ai duy trì và kết quả được lưu ở đâu. Chỉ liệt kê tên sản phẩm là chưa đủ; cần mô tả vai trò trong quy trình và giới hạn của công cụ.
+A tool inventory helps the team understand which tools serve each goal, who maintains them, and where results are stored. Merely listing product names is insufficient; describe each tool's role in the workflow and its limitations.
 
-### 5.1. Nhóm công cụ thường gặp
+### 5.1. Common tool categories
 
-| Nhóm | Mục đích | Ví dụ loại chức năng |
+| Category | Purpose | Example Functionalities |
 |---|---|---|
-| Test management | Quản lý test case, kế hoạch, kết quả và truy vết. | Test repository, execution record, coverage link. |
-| Automation framework | Tự động thực thi test. | Unit, API, UI, contract, integration. |
-| CI/CD platform | Điều phối build, test và deploy. | Pipeline, runner, artifact, gate. |
-| API/client tools | Gửi request và kiểm tra contract. | HTTP client, schema validation, mock server. |
-| Performance tools | Tạo tải và phân tích hiệu năng. | Load generator, profiler, metrics collector. |
-| Security tools | Phân tích mã, dependency, cấu hình và ứng dụng. | SAST, DAST, SCA, secret scanning. |
-| Data tools | Tạo, kiểm tra và đối soát dữ liệu. | Generator, migration validator, SQL client. |
-| Observability tools | Thu thập bằng chứng vận hành. | Logs, metrics, traces, dashboards. |
-| Defect/incident management | Theo dõi lỗi và sự cố. | Issue tracker, incident record, postmortem. |
-| Collaboration/documentation | Chia sẻ quyết định và hướng dẫn. | Wiki, repository, review và approval. |
+| Test management | Managing test cases, plans, results, and traceability. | Test repository, execution records, coverage links. |
+| Automation framework | Automated test execution. | Unit, API, UI, contract, integration. |
+| CI/CD platform | Orchestrating builds, tests, and deployments. | Pipelines, runners, artifacts, gates. |
+| API / client tools | Sending requests and validating contracts. | HTTP clients, schema validation, mock servers. |
+| Performance tools | Load generation and performance analysis. | Load generators, profilers, metrics collectors. |
+| Security tools | Analyzing code, dependencies, configs, and apps. | SAST, DAST, SCA, secret scanning. |
+| Data tools | Generating, verifying, and reconciling data. | Generators, migration validators, SQL clients. |
+| Observability tools | Collecting operational evidence. | Logs, metrics, traces, dashboards. |
+| Defect / incident management | Tracking defects and incidents. | Issue trackers, incident records, postmortems. |
+| Collaboration / documentation | Sharing decisions and guides. | Wikis, repositories, reviews, and approvals. |
 
-Tên công cụ cụ thể phụ thuộc tổ chức. Tài liệu cần ưu tiên chức năng, quy trình và owner thay vì giả định một sản phẩm duy nhất.
+Specific tool names depend on the organization. Documentation should prioritize functions, workflows, and owners rather than assuming a single product.
 
-### 5.2. Thông tin cần ghi cho mỗi công cụ
+### 5.2. Information to record for each tool
 
-- Tool ID và tên.
-- Mục đích, loại kiểm thử hoặc quy trình được hỗ trợ.
-- Owner và nhóm hỗ trợ.
-- Phiên bản hoặc cách quản lý nâng cấp.
-- Nơi cài đặt hoặc cách truy cập.
-- Repository, plugin hoặc integration liên quan.
-- Quyền truy cập và loại dữ liệu công cụ xử lý.
-- Cách cấu hình và sử dụng chuẩn.
-- Nơi lưu kết quả, log và artifact.
-- Giới hạn, chi phí hoặc quota.
-- Cách xử lý sự cố và phương án thay thế.
-- Ngày rà soát gần nhất.
+- Tool ID and name.
+- Purpose, supported test types, or workflows.
+- Owner and support team.
+- Version or upgrade management approach.
+- Installation location or access method.
+- Related repositories, plugins, or integrations.
+- Access permissions and types of data processed.
+- Standard configuration and usage guidelines.
+- Storage location for results, logs, and artifacts.
+- Limits, costs, or quotas.
+- Troubleshooting steps and fallback options.
+- Last review date.
 
-### 5.3. Phân biệt công cụ chuẩn và công cụ thử nghiệm
+### 5.3. Distinguishing standard and experimental tools
 
-Có thể phân loại:
+Tools can be categorized as:
 
-- **Approved/standard:** công cụ được tổ chức chấp nhận cho mục tiêu cụ thể.
-- **Pilot/evaluation:** đang thử nghiệm, chưa dùng làm nguồn quyết định chính thức.
-- **Legacy:** còn được duy trì cho hệ thống cũ hoặc giai đoạn chuyển đổi.
-- **Deprecated:** không nên dùng cho công việc mới và có kế hoạch thay thế.
-- **Prohibited/restricted:** không được dùng hoặc chỉ dùng trong phạm vi được phê duyệt.
+- **Approved / standard:** accepted by the organization for specific purposes.
+- **Pilot / evaluation:** under trial, not yet used as an official decision source.
+- **Legacy:** still maintained for older systems or transition periods.
+- **Deprecated:** should not be used for new work, with a replacement plan.
+- **Prohibited / restricted:** banned or allowed only within approved scope.
 
-Tình trạng phải có ngày hiệu lực, owner và kế hoạch chuyển đổi nếu cần. Tránh để một công cụ thử nghiệm âm thầm trở thành phụ thuộc bắt buộc của pipeline.
+Statuses must include an effective date, owner, and migration plan if needed. Prevent an experimental tool from quietly becoming a mandatory pipeline dependency.
 
-### 5.4. Tích hợp và luồng dữ liệu giữa công cụ
+### 5.4. Tool integrations and data flows
 
-Tài liệu cần mô tả luồng chính, chẳng hạn:
+Documentation must describe main flows, for example:
 
-1. Repository nhận thay đổi.
-2. CI tạo build và chạy test.
-3. Test framework gửi kết quả và artifact.
-4. Test management hoặc dashboard nhận kết quả.
-5. Defect tracker nhận lỗi được phân loại.
-6. Observability lưu log, trace và metric.
-7. Release process sử dụng trạng thái gate và bằng chứng.
+1. Repository receives changes.
+2. CI creates builds and runs tests.
+3. Test framework sends results and artifacts.
+4. Test management or dashboards receive results.
+5. Defect tracker receives triaged faults.
+6. Observability stores logs, traces, and metrics.
+7. Release process consumes gate statuses and evidence.
 
-Nêu nguồn dữ liệu chuẩn cho mỗi loại thông tin. Nếu kết quả được sao chép qua nhiều hệ thống, cần biết hệ thống nào là source of truth để tránh trạng thái không nhất quán.
+Specify the authoritative source of truth for each type of information. If results are replicated across multiple systems, know which system is the source of truth to prevent inconsistent states.
 
-### 5.5. Quản lý phiên bản và thay đổi công cụ
+### 5.5. Managing tool versions and changes
 
-Nâng cấp framework, runner hoặc scanner có thể làm thay đổi kết quả. Cần có:
+Upgrading frameworks, runners, or scanners can alter results. Record:
 
-- Phiên bản đang dùng và phiên bản mục tiêu.
-- Lý do nâng cấp.
-- Phạm vi pipeline bị ảnh hưởng.
-- Kiểm tra tương thích và thử nghiệm pilot.
-- Kế hoạch rollback hoặc pin phiên bản khi cần.
-- Người review và phê duyệt.
-- Thời điểm triển khai và xác minh.
+- Current version and target version.
+- Upgrade rationale.
+- Affected pipeline scope.
+- Compatibility checks and pilot testing.
+- Rollback or version-pinning plan if needed.
+- Reviewers and approvers.
+- Rollout timing and verification.
 
-Không nên nâng cấp công cụ quan trọng đồng thời với thay đổi lớn về test hoặc môi trường nếu việc đó làm khó xác định nguyên nhân khi kết quả thay đổi.
+Avoid upgrading critical tools simultaneously with major test or environment changes if doing so makes it hard to isolate root causes when results shift.
 
-### 5.6. Mẫu danh mục công cụ
+### 5.6. Tool catalog template
 
 ~~~text
 Tool ID:
-Tên / nhóm:
-Mục đích:
-Loại kiểm thử hoặc quy trình:
-Owner / nhóm hỗ trợ:
-Phiên bản:
-Trạng thái sử dụng:
-Cách truy cập:
-Tích hợp:
-Quyền và dữ liệu xử lý:
-Nơi lưu kết quả:
-Giới hạn / quota / chi phí:
+Name / category:
+Purpose:
+Test types or workflows:
+Owner / support team:
+Version:
+Usage status:
+Access method:
+Integrations:
+Permissions and processed data:
+Result storage location:
+Limits / quotas / costs:
 Runbook:
-Phương án thay thế:
-Ngày rà soát:
+Fallback option:
+Review date:
 ~~~
 
-## 6. Mô tả trách nhiệm và quyền quyết định
+## 6. Describing Responsibilities and Decision Authority
 
-Tài liệu phải làm rõ ai sở hữu từng phần công việc, ai trực tiếp thực hiện, ai có quyền phê duyệt và ai cần được thông báo. Không nên chỉ ghi tên nhóm chung chung nếu người đọc vẫn không biết phải liên hệ ai.
+Documentation must clarify who owns each work area, who executes directly, who holds approval authority, and who must be informed. Avoid listing generic team names if readers still cannot tell whom to contact.
 
-### 6.1. Các vai trò thường gặp
+### 6.1. Common roles
 
-- **Test/QA owner:** duy trì test strategy, test case, test data và bằng chứng kiểm thử.
-- **Developer/component owner:** chịu trách nhiệm về mã nguồn, hành vi và sửa lỗi thành phần.
-- **Test automation/SDET:** duy trì framework, helper, pipeline test và độ tin cậy tự động hóa.
-- **Environment/platform owner:** duy trì môi trường, runner, hạ tầng và phụ thuộc dùng chung.
-- **Data owner:** quản lý nguồn dữ liệu, phân loại, quyền truy cập, chất lượng và vòng đời dữ liệu.
-- **Tool owner:** quản lý công cụ, phiên bản, tích hợp và hỗ trợ.
-- **Security/privacy owner:** tư vấn hoặc phê duyệt các yêu cầu bảo mật, quyền riêng tư và xử lý dữ liệu.
-- **Product/business owner:** xác nhận quy tắc nghiệp vụ, mức ưu tiên và tiêu chí chấp nhận.
-- **Release owner:** điều phối release gate và quyết định phát hành trong phạm vi thẩm quyền.
-- **Incident coordinator:** điều phối sự cố cần nhiều nhóm tham gia.
+- **Test / QA owner:** maintains test strategy, test cases, test data, and test evidence.
+- **Developer / component owner:** responsible for source code, behavior, and fixing component defects.
+- **Test automation / SDET:** maintains frameworks, helpers, test pipelines, and automation reliability.
+- **Environment / platform owner:** maintains environments, runners, infrastructure, and shared dependencies.
+- **Data owner:** manages data sources, classification, access rights, data quality, and lifecycle.
+- **Tool owner:** manages tools, versions, integrations, and support.
+- **Security / privacy owner:** advises on or approves security, privacy, and data-handling requirements.
+- **Product / business owner:** confirms business rules, priorities, and acceptance criteria.
+- **Release owner:** coordinates release gates and release decisions within authority.
+- **Incident coordinator:** coordinates incidents requiring multi-team involvement.
 
-Một người có thể đảm nhiệm nhiều vai trò trong nhóm nhỏ. Điều quan trọng là phạm vi trách nhiệm và quyền quyết định phải rõ.
+One person may hold multiple roles in a small team. What matters is that responsibility boundaries and decision authority remain explicit.
 
 ### 6.2. RACI
 
-RACI giúp tránh tình trạng mọi người cùng được thông báo nhưng không ai chịu trách nhiệm cuối cùng:
+RACI prevents situations where everyone is informed yet nobody bears final accountability:
 
-- **R — Responsible:** thực hiện công việc.
-- **A — Accountable:** chịu trách nhiệm cuối cùng và bảo đảm kết quả.
-- **C — Consulted:** được tham vấn.
-- **I — Informed:** được thông báo.
+- **R — Responsible:** executes the work.
+- **A — Accountable:** holds final accountability and ensures outcome.
+- **C — Consulted:** provides input.
+- **I — Informed:** kept updated.
 
-Ví dụ:
+Example:
 
-| Hoạt động | QA/Test Owner | Developer | Data Owner | Platform Owner | Tool Owner | Release Owner |
+| Activity | QA / Test Owner | Developer | Data Owner | Platform Owner | Tool Owner | Release Owner |
 |---|---|---|---|---|---|---|
-| Xác định mục tiêu và phạm vi test | A/R | C | C | C | I | I |
-| Thiết kế test data | R | C | A | C | I | I |
-| Phân loại và cấp quyền dữ liệu | C | I | A/R | C | I | I |
-| Cấp phát môi trường | C | I | C | A/R | C | I |
-| Duy trì framework test | A/R hoặc R | C | I | C | C | I |
-| Nâng cấp công cụ dùng chung | C | C | I | C | A/R | I |
-| Phân tích lỗi sản phẩm | R/C | A/R | C | C | I | I |
-| Khôi phục môi trường | C | I | C | A/R | C | I |
-| Chấp nhận ngoại lệ release gate | C | C | C | C | I | A/R |
-| Rà soát tài liệu chiến lược | A/R | C | C | C | C | I |
+| Define test objectives and scope | A/R | C | C | C | I | I |
+| Design test data | R | C | A | C | I | I |
+| Classify and grant data access | C | I | A/R | C | I | I |
+| Provision environments | C | I | C | A/R | C | I |
+| Maintain test frameworks | A/R or R | C | I | C | C | I |
+| Upgrade shared tools | C | C | I | C | A/R | I |
+| Analyze product defects | R/C | A/R | C | C | I | I |
+| Recover environments | C | I | C | A/R | C | I |
+| Accept release gate exceptions | C | C | C | C | I | A/R |
+| Review strategy document | A/R | C | C | C | C | I |
 
-Ma trận chỉ là ví dụ. Cần điều chỉnh theo cơ cấu thật và xác định một A cho mỗi hoạt động hoặc quyết định. Có thể có nhiều người R ở các phần việc khác nhau, nhưng cần một đầu mối điều phối.
+This matrix is an example. Adapt it to real organizational structures and designate one A per activity or decision. Multiple R roles may exist across different tasks, provided there is a clear coordination point.
 
-### 6.3. Owner và người thay thế
+### 6.3. Owners and backups
 
-Với mỗi tài sản quan trọng, ghi:
+For each critical asset, record:
 
-- Owner chính.
-- Người thay thế hoặc nhóm dự phòng.
-- Kênh liên hệ và thời gian hỗ trợ.
-- Phạm vi quyền hạn.
-- Quy trình bàn giao.
-- Tài liệu/runbook liên quan.
+- Primary owner.
+- Backup person or standby team.
+- Contact channel and support hours.
+- Authority scope.
+- Handover process.
+- Related documents / runbooks.
 
-Nếu chỉ một người biết reset dữ liệu hoặc khôi phục môi trường, nhóm có rủi ro phụ thuộc cá nhân. Cần tạo người dự phòng thông qua pairing, tài liệu hóa và thực hành chuyển giao.
+If only one person knows how to reset data or recover an environment, the team faces single-person dependency risk. Build backups through pairing, documentation, and handover practice.
 
-### 6.4. Escalation và quyết định
+### 6.4. Escalation and decisions
 
-Nêu rõ khi nào cần escalation:
+Clearly state when escalation is needed:
 
-- Dữ liệu có nguy cơ bị lộ hoặc sử dụng sai mục đích.
-- Môi trường dùng chung không sẵn sàng và chặn nhiều nhóm.
-- Công cụ gây mất kết quả hoặc làm sai trạng thái gate.
-- Phụ thuộc ngoài không đáp ứng thời hạn.
-- Không có owner tiếp nhận trong thời gian quy định.
-- Rủi ro chưa được kiểm soát trước release.
+- Data is at risk of exposure or misuse.
+- Shared environment is unavailable and blocks multiple teams.
+- Tool causes lost results or corrupts gate statuses.
+- External dependencies miss deadlines.
+- No owner picks up an issue within the specified time.
+- Uncontrolled risks remain prior to release.
 
-Tài liệu cần chỉ ra người điều phối, cấp quyết định và thông tin phải bàn giao. Không mặc định người vận hành công cụ có quyền chấp nhận rủi ro sản phẩm.
+Documentation must identify the coordinator, decision authority, and information to hand over. Do not assume tool operators hold authority to accept product risks.
 
-## 7. Liên kết dữ liệu, môi trường, công cụ và trách nhiệm
+## 7. Linking Data, Environments, Tools, and Responsibilities
 
-Bốn nhóm thông tin chỉ hữu ích khi có thể truy vết qua lại.
+These four information areas only deliver full value when mutually traceable.
 
-Ví dụ một integration test cần:
+For example, an integration test requires:
 
-- Data set TENANT-ISOLATION-SET do Data Owner duy trì.
-- Environment QA-INTEGRATION do Platform Owner duy trì.
-- API test framework và CI pipeline do Test Automation/Tool Owner duy trì.
-- Test case API-ACL-021 do QA/Test Owner sở hữu.
-- Component API do Developer/Component Owner chịu trách nhiệm.
-- Quyết định release do Release Owner quản lý.
+- Dataset TENANT-ISOLATION-SET maintained by the Data Owner.
+- Environment QA-INTEGRATION maintained by the Platform Owner.
+- API test framework and CI pipeline maintained by the Test Automation / Tool Owner.
+- Test case API-ACL-021 owned by the QA / Test Owner.
+- API component owned by the Developer / Component Owner.
+- Release decision managed by the Release Owner.
 
-Khi test thất bại, người điều tra có thể lần theo từng liên kết để xác định dữ liệu sai, môi trường không sẵn sàng, công cụ lỗi hay hành vi sản phẩm không đúng.
+When a test fails, investigators can trace each link to determine whether bad data, an unavailable environment, a tool bug, or incorrect product behavior caused it.
 
-### 7.1. Mô hình liên kết
+### 7.1. Linking model
 
 ~~~mermaid
 flowchart TD
-    STRATEGY[Chiến lược và mục tiêu kiểm thử] --> DATA[Dữ liệu kiểm thử]
-    STRATEGY --> ENV[Môi trường]
-    STRATEGY --> TOOL[Công cụ]
-    STRATEGY --> ROLE[Trách nhiệm]
-    DATA --> TEST[Test case / test run]
+    STRATEGY[Test Strategy and Objectives] --> DATA[Test Data]
+    STRATEGY --> ENV[Environments]
+    STRATEGY --> TOOL[Tools]
+    STRATEGY --> ROLE[Responsibilities]
+    DATA --> TEST[Test Cases / Test Runs]
     ENV --> TEST
     TOOL --> TEST
     ROLE --> TEST
-    TEST --> EVIDENCE[Kết quả và bằng chứng]
-    EVIDENCE --> DEFECT[Defect / risk]
-    DEFECT --> CHANGE[Thay đổi và build]
-    CHANGE --> VERIFY[Xác minh lại]
-    VERIFY --> OWNER[Owner xác nhận]
+    TEST --> EVIDENCE[Results and Evidence]
+    EVIDENCE --> DEFECT[Defects / Risks]
+    DEFECT --> CHANGE[Changes and Builds]
+    CHANGE --> VERIFY[Re-verification]
+    VERIFY --> OWNER[Owner Confirmation]
 ~~~
 
-### 7.2. Mã định danh và liên kết
+### 7.2. Identifiers and links
 
-Dùng mã định danh ổn định cho các tài sản, ví dụ:
+Use stable identifiers for assets, such as:
 
-- DATA-... cho tập dữ liệu.
-- ENV-... cho môi trường.
-- TOOL-... cho công cụ.
-- TEST-... cho test case hoặc nhóm test.
-- RISK-... cho rủi ro.
-- DEF-... cho defect.
-- ROLE-... hoặc mã nhóm cho vai trò/owner.
+- DATA-... for datasets.
+- ENV-... for environments.
+- TOOL-... for tools.
+- TEST-... for test cases or test groups.
+- RISK-... for risks.
+- DEF-... for defects.
+- ROLE-... or team codes for roles/owners.
 
-Quy ước mã cần thống nhất và tránh tái sử dụng ID đã retire. Nếu tên hiển thị thay đổi, ID ổn định giúp giữ liên kết lịch sử.
+Naming conventions must be consistent and avoid reusing retired IDs. Even if display names change, stable IDs preserve historical links.
 
-### 7.3. Nguồn dữ liệu chuẩn
+### 7.3. Authoritative data sources
 
-Chỉ định hệ thống chuẩn cho từng loại thông tin:
+Designate the authoritative system for each type of information:
 
-| Thông tin | Nguồn chuẩn có thể dùng |
+| Information | Potential Authoritative Source |
 |---|---|
-| Yêu cầu và tiêu chí chấp nhận | Requirement/backlog management. |
-| Test case và test run | Test management hoặc repository kiểm thử. |
-| Defect và incident | Issue/incident tracker. |
-| Build và artifact | CI system và artifact registry. |
-| Môi trường và cấu hình | Infrastructure/configuration repository. |
-| Dữ liệu kiểm thử | Data catalog hoặc repository fixture được kiểm soát. |
-| Công cụ và quyền truy cập | Tool catalog hoặc service ownership registry. |
-| Trách nhiệm và escalation | Ownership directory/runbook. |
-| Tài liệu chiến lược | Kho tài liệu được quản lý phiên bản. |
+| Requirements and acceptance criteria | Requirements / backlog management. |
+| Test cases and test runs | Test management or test repository. |
+| Defects and incidents | Issue / incident tracker. |
+| Builds and artifacts | CI system and artifact registry. |
+| Environments and configurations | Infrastructure / configuration repository. |
+| Test data | Data catalog or controlled fixture repository. |
+| Tools and access permissions | Tool catalog or service ownership registry. |
+| Responsibilities and escalation | Ownership directory / runbooks. |
+| Strategy documentation | Version-controlled document repository. |
 
-Không nên duy trì cùng một danh sách owner hoặc endpoint bằng tay ở nhiều tài liệu. Hãy liên kết đến nguồn chuẩn và ghi ngày đồng bộ nếu cần.
+Avoid manually maintaining duplicate lists of owners or endpoints across multiple documents. Link to the authoritative source and note sync dates if needed.
 
-## 8. Quy trình chuẩn bị trước khi thực thi kiểm thử
+## 8. Pre-Execution Readiness Process
 
-Tài liệu nên mô tả điều kiện sẵn sàng trước khi chạy để giảm lỗi do thiếu dữ liệu, môi trường hoặc quyền.
+Documentation should describe readiness conditions before runs to reduce failures caused by missing data, environments, or permissions.
 
-### 8.1. Checklist readiness
+### 8.1. Readiness checklist
 
-1. Xác nhận phạm vi, build và loại kiểm thử.
-2. Kiểm tra môi trường đúng mục đích và đang sẵn sàng.
-3. Xác minh phiên bản ứng dụng, schema và dependency.
-4. Kiểm tra dữ liệu đã được tạo, hợp lệ và đúng namespace.
-5. Xác nhận quyền truy cập theo vai trò.
-6. Kiểm tra công cụ, runner, plugin và phiên bản.
-7. Kiểm tra phụ thuộc ngoài, quota và health.
-8. Xác nhận người thực hiện và người hỗ trợ.
-9. Kiểm tra vị trí lưu log, report và artifact.
-10. Ghi nhận giới hạn hoặc điều kiện chưa đáp ứng trước khi bắt đầu.
+1. Confirm scope, build, and test types.
+2. Verify the environment fits the purpose and is available.
+3. Verify application, schema, and dependency versions.
+4. Check data has been created, is valid, and matches the namespace.
+5. Confirm role-based access permissions.
+6. Check tools, runners, plugins, and versions.
+7. Check external dependencies, quotas, and health.
+8. Confirm executors and support contacts.
+9. Verify storage locations for logs, reports, and artifacts.
+10. Record limitations or unmet conditions before starting.
 
-### 8.2. Phân loại lỗi chuẩn bị
+### 8.2. Classifying setup failures
 
-Nếu không thể chạy test, cần ghi đúng trạng thái:
+If tests cannot run, record the exact status:
 
-- **Blocked:** điều kiện tiên quyết hoặc phụ thuộc không sẵn sàng.
-- **Environment failure:** môi trường không hoạt động theo yêu cầu.
-- **Data setup failure:** không tạo hoặc nạp được dữ liệu.
-- **Tool failure:** công cụ hoặc runner không thực thi đúng.
-- **Test failure:** test đã chạy và phát hiện hành vi không đạt.
-- **Inconclusive:** đã chạy nhưng bằng chứng không đủ kết luận.
+- **Blocked:** prerequisites or dependencies are unavailable.
+- **Environment failure:** environment fails to operate as required.
+- **Data setup failure:** unable to create or load data.
+- **Tool failure:** tool or runner fails to execute properly.
+- **Test failure:** test ran and detected non-compliant behavior.
+- **Inconclusive:** ran, but evidence is insufficient for a conclusion.
 
-Không ghi mọi trường hợp thành “test failed”. Phân loại đúng giúp chuyển đúng owner và tránh báo cáo sai chất lượng sản phẩm.
+Do not label all cases as "test failed". Proper classification routes issues to the right owner and prevents misreporting product quality.
 
-### 8.3. Bằng chứng readiness
+### 8.3. Readiness evidence
 
-Có thể lưu:
+You can store:
 
-- Environment health check.
-- Build ID và artifact digest.
-- Data set/version và namespace.
-- Tool/version.
-- Test suite/version.
-- Người xác nhận và thời điểm.
-- Các điều kiện bị giới hạn.
+- Environment health checks.
+- Build ID and artifact digest.
+- Dataset / version and namespace.
+- Tool / version.
+- Test suite / version.
+- Confirming person and timestamp.
+- Any restricted conditions.
 
-Mức bằng chứng nên tương xứng với rủi ro và quy mô hoạt động.
+The level of evidence should match the risk and scale of the activity.
 
-## 9. Quản lý thay đổi dữ liệu, môi trường và công cụ
+## 9. Managing Changes to Data, Environments, and Tools
 
-Bất kỳ thay đổi nào trong bốn nhóm thông tin đều có thể ảnh hưởng kết quả kiểm thử. Ví dụ, thay đổi schema làm fixture cũ không hợp lệ; nâng cấp runner làm thay đổi thời gian chạy; đổi quyền service account khiến test integration bị chặn.
+Any change across these four areas can affect test results. For instance, a schema change invalidates old fixtures; a runner upgrade changes execution times; altering service account permissions blocks integration tests.
 
-### 9.1. Các thay đổi cần được ghi nhận
+### 9.1. Changes requiring recording
 
-- Thêm, sửa hoặc retire tập dữ liệu.
-- Thay đổi schema, seed, generator hoặc quy trình ẩn danh.
-- Tạo, xóa hoặc nâng cấp môi trường.
-- Thay đổi topology, network, secrets hoặc feature flag.
-- Nâng cấp framework, scanner, plugin hoặc runner.
-- Thay đổi owner, nhóm hỗ trợ hoặc quyền quyết định.
-- Thay đổi lịch bảo trì, quota hoặc điều kiện truy cập.
+- Adding, modifying, or retiring datasets.
+- Changing schemas, seeds, generators, or anonymization processes.
+- Creating, deleting, or upgrading environments.
+- Changing topologies, networks, secrets, or feature flags.
+- Upgrading frameworks, scanners, plugins, or runners.
+- Changing owners, support teams, or decision authority.
+- Changing maintenance schedules, quotas, or access conditions.
 
-### 9.2. Quy trình thay đổi
+### 9.2. Change workflow
 
-1. Đề xuất thay đổi và nêu lý do.
-2. Xác định tài sản, test, requirement và risk bị ảnh hưởng.
-3. Đánh giá bảo mật, tương thích, vận hành và chi phí.
-4. Xác định owner, reviewer và người phê duyệt.
-5. Chuẩn bị kế hoạch kiểm tra và rollback.
-6. Thực hiện thay đổi trong phạm vi được phép.
-7. Xác minh dữ liệu, môi trường, công cụ hoặc ownership mới.
-8. Cập nhật tài liệu và liên kết.
-9. Thông báo nhóm bị ảnh hưởng.
-10. Theo dõi kết quả sau thay đổi.
+1. Propose the change and state the reason.
+2. Identify affected assets, tests, requirements, and risks.
+3. Assess security, compatibility, operations, and cost.
+4. Identify owners, reviewers, and approvers.
+5. Prepare verification and rollback plans.
+6. Execute the change within authorized scope.
+7. Verify the new data, environment, tool, or ownership.
+8. Update documentation and links.
+9. Notify affected teams.
+10. Monitor results after the change.
 
-### 9.3. Quản lý phiên bản tài liệu
+### 9.3. Document version management
 
-Mỗi thay đổi quan trọng nên ghi:
+Each significant change should record:
 
-- Phiên bản trước và sau.
-- Ngày thay đổi.
-- Người thực hiện.
-- Lý do.
-- Nội dung thay đổi.
-- Tài sản và test bị ảnh hưởng.
-- Kết quả review/approval.
-- Bằng chứng xác minh.
-- Kế hoạch rollback hoặc xử lý nếu có vấn đề.
+- Previous and new versions.
+- Change date.
+- Executor.
+- Reason.
+- Content of change.
+- Affected assets and tests.
+- Review/approval results.
+- Verification evidence.
+- Rollback or handling plan if issues occur.
 
-Không nên chỉ ghi “cập nhật môi trường” mà không cho biết thay đổi phiên bản hoặc cấu hình nào.
+Avoid vague entries like "updated environment" without indicating which version or configuration changed.
 
-## 10. Quy trình rà soát và duy trì tài liệu
+## 10. Documentation Review and Maintenance Process
 
-Tài liệu chỉ hữu ích nếu phản ánh trạng thái hiện tại. Cần có lịch rà soát và sự kiện kích hoạt cập nhật.
+Documentation is only useful if it reflects the current state. A review schedule and update triggers are needed.
 
-### 10.1. Sự kiện cần cập nhật
+### 10.1. Events requiring updates
 
-- Sản phẩm thêm hoặc loại bỏ thành phần.
-- Mô hình dữ liệu hoặc schema thay đổi.
-- Môi trường được tạo mới, hợp nhất hoặc retire.
-- Công cụ hoặc framework nâng cấp.
-- Thay đổi quyền truy cập hoặc chính sách bảo mật.
-- Thay đổi nhóm, owner hoặc nhà cung cấp.
-- Incident cho thấy runbook hoặc thông tin tài liệu sai.
-- Release mới làm thay đổi quy trình kiểm thử.
-- Audit hoặc review phát hiện nội dung thiếu.
+- Product adds or removes components.
+- Data models or schemas change.
+- Environments are created, merged, or retired.
+- Tools or frameworks are upgraded.
+- Access rights or security policies change.
+- Teams, owners, or vendors change.
+- Incidents reveal runbook or documentation inaccuracies.
+- New releases alter testing processes.
+- Audits or reviews uncover missing content.
 
-### 10.2. Chu kỳ rà soát
+### 10.2. Review cadence
 
-Có thể rà soát theo quý, theo release lớn hoặc theo mức độ biến động. Tài liệu về dữ liệu nhạy cảm, quyền truy cập và môi trường production-like có thể cần chu kỳ ngắn hơn tài liệu công cụ ít thay đổi.
+Reviews can occur quarterly, per major release, or based on volatility. Documents covering sensitive data, access permissions, and production-like environments may need shorter cycles than documents for stable tools.
 
-Mỗi lần review cần xác nhận:
+Each review must confirm:
 
-- Liên kết còn hoạt động.
-- Owner vẫn đúng.
-- Phiên bản và cấu hình còn hiện hành.
-- Hướng dẫn không chứa thao tác nguy hiểm hoặc thông tin bí mật.
-- Các giới hạn và ngoại lệ vẫn được chấp nhận.
-- Các tài sản đã retire được đánh dấu rõ.
-- Tài liệu liên quan không mâu thuẫn.
+- Links still work.
+- Owners are still accurate.
+- Versions and configurations are current.
+- Guides contain no dangerous operations or secrets.
+- Limitations and exceptions remain accepted.
+- Retired assets are clearly marked.
+- Related documents do not contradict each other.
 
-### 10.3. Trạng thái tài liệu
+### 10.3. Document statuses
 
-Có thể dùng các trạng thái:
+Possible statuses include:
 
-- **Draft:** đang soạn, chưa dùng làm hướng dẫn chuẩn.
-- **In review:** đang được kiểm tra.
-- **Approved/current:** đã được phê duyệt và còn hiệu lực.
-- **Superseded:** đã có bản mới thay thế.
-- **Archived:** lưu để tham chiếu lịch sử, không dùng cho công việc mới.
+- **Draft:** under authoring, not yet used as official guidance.
+- **In review:** currently being checked.
+- **Approved / current:** approved and currently effective.
+- **Superseded:** replaced by a newer version.
+- **Archived:** kept for historical reference, not for new work.
 
-Cần hiển thị rõ trạng thái để người đọc không dùng nhầm bản nháp hoặc tài liệu đã lỗi thời.
+Display statuses prominently so readers do not mistakenly follow drafts or obsolete documents.
 
-## 11. Ví dụ tổng hợp: tài liệu cho kiểm thử API nhiều tenant
+## 11. Comprehensive Example: Documentation for Multi-Tenant API Testing
 
-Một nền tảng SaaS có API quản lý khách hàng và đơn hàng. Nhóm cần kiểm tra quyền truy cập, tính toàn vẹn dữ liệu và hành vi API trước release.
+A SaaS platform has APIs managing customers and orders. The team needs to verify access permissions, data integrity, and API behavior before release.
 
-### 11.1. Dữ liệu
+### 11.1. Data
 
-Tài liệu ghi tập DATA-TENANT-ACL gồm:
+The document specifies dataset DATA-TENANT-ACL containing:
 
-- Tenant Alpha và Beta.
-- User Admin, Staff và Viewer.
-- Membership active và suspended.
-- Khách hàng và đơn hàng thuộc từng tenant.
-- Một số trường hợp ID hợp lệ nhưng thuộc tenant khác.
-- Seed và factory để tái tạo.
-- Dữ liệu tổng hợp, không chứa thông tin khách hàng thật.
-- Owner chịu trách nhiệm cập nhật schema và cleanup.
+- Tenants Alpha and Beta.
+- Admin, Staff, and Viewer users.
+- Active and suspended memberships.
+- Customers and orders belonging to each tenant.
+- Cases with valid IDs belonging to a different tenant.
+- Seeds and factories for reproduction.
+- Synthetic data containing no real customer info.
+- Owner responsible for schema updates and cleanup.
 
-### 11.2. Môi trường
+### 11.2. Environments
 
-Môi trường ENV-API-QA có:
+Environment ENV-API-QA has:
 
-- Phiên bản API và database được ghi nhận.
-- Hai tenant dữ liệu tổng hợp.
-- Identity provider thử nghiệm.
-- TLS và service identity theo cấu hình kiểm thử.
-- API gateway và database test.
-- Health check và hướng dẫn reset namespace.
-- Giới hạn: không có topology nhiều vùng như production.
+- Recorded API and database versions.
+- Two synthetic data tenants.
+- Test identity provider.
+- TLS and service identities per test configuration.
+- Test API gateway and database.
+- Health checks and namespace reset guide.
+- Limitation: lacks multi-region topology like production.
 
-### 11.3. Công cụ
+### 11.3. Tools
 
-Danh mục ghi:
+The catalog records:
 
-- TOOL-API-TEST: framework chạy API/contract test.
-- TOOL-CI: pipeline thực thi test theo commit.
-- TOOL-OBS: log và trace để điều tra request.
-- TOOL-DEFECT: nơi quản lý defect và liên kết test run.
+- TOOL-API-TEST: framework running API/contract tests.
+- TOOL-CI: pipeline executing tests per commit.
+- TOOL-OBS: logs and traces for investigating requests.
+- TOOL-DEFECT: system managing defects and linking test runs.
 
-Với mỗi công cụ có phiên bản, owner, cách truy cập, nơi lưu report và phương án khi dịch vụ không sẵn sàng.
+Each tool lists version, owner, access method, report storage, and fallback when services are unavailable.
 
-### 11.4. Trách nhiệm
+### 11.4. Responsibilities
 
-- QA/Test Owner duy trì test case, mục tiêu và kết quả.
-- Data Owner quản lý fixture, seed và cleanup.
-- Platform Owner duy trì môi trường và identity provider thử nghiệm.
-- Tool Owner duy trì framework, runner và tích hợp CI.
-- API Component Owner điều tra và sửa hành vi API.
-- Release Owner quyết định tiếp tục hoặc chặn release theo các gate.
+- QA / Test Owner maintains test cases, objectives, and results.
+- Data Owner manages fixtures, seeds, and cleanup.
+- Platform Owner maintains environments and the test identity provider.
+- Tool Owner maintains frameworks, runners, and CI integrations.
+- API Component Owner investigates and fixes API behavior.
+- Release Owner decides whether to proceed or block release based on gates.
 
-### 11.5. Khi test phát hiện truy cập chéo tenant
+### 11.5. When a test detects cross-tenant access
 
-Người thực hiện liên kết test run với build, environment và data set. Bằng chứng gồm request/response đã loại bỏ thông tin nhạy cảm, trace ID và trạng thái dữ liệu. Defect được liên kết với yêu cầu tenant isolation và rủi ro rò rỉ dữ liệu. Component Owner xử lý API; Test Owner xác nhận test và retest; Platform Owner hỗ trợ nếu cấu hình môi trường có liên quan. Sau bản sửa, test được chạy lại trên artifact xác định và các kiểm tra truy cập danh sách, chi tiết, tìm kiếm và export được đánh giá theo phạm vi ảnh hưởng.
+The executor links the test run with the build, environment, and dataset. Evidence includes sanitized requests/responses, trace IDs, and data states. The defect is linked to the tenant isolation requirement and data leakage risk. The Component Owner fixes the API; the Test Owner confirms the test and retests; the Platform Owner assists if environment configuration is involved. After the fix, tests re-run on the identified artifact and access checks for list, detail, search, and export endpoints are evaluated according to impact scope.
 
-Ví dụ cho thấy tài liệu dữ liệu, môi trường, công cụ và trách nhiệm phải liên kết với nhau để sự cố có thể được tái hiện, xử lý và xác minh.
+This example shows how data, environment, tool, and responsibility documentation must interconnect so faults can be reproduced, fixed, and verified.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-- **Chỉ liệt kê tên dữ liệu:** không có nguồn, mục tiêu, quyền hoặc cách tái tạo.
-- **Dùng dữ liệu production không kiểm soát:** tạo rủi ro quyền riêng tư và bảo mật.
-- **Không phân biệt seed và fixture theo test:** dễ gây phụ thuộc thứ tự và xung đột.
-- **Chỉ ghi tên môi trường:** thiếu phiên bản, cấu hình, phụ thuộc và giới hạn.
-- **Coi staging mặc nhiên giống production:** không đánh giá sai khác theo mục tiêu.
-- **Ghi secret trực tiếp vào tài liệu:** làm lộ credential và khó quản lý rotation.
-- **Chỉ liệt kê công cụ mà không có owner:** không biết ai nâng cấp hoặc xử lý sự cố.
-- **Không ghi phiên bản công cụ:** kết quả khó tái lập sau nâng cấp.
-- **Duy trì nhiều nguồn thông tin thủ công:** tạo mâu thuẫn giữa tài liệu.
-- **RACI có nhiều người chịu trách nhiệm cuối cùng:** không rõ quyền quyết định.
-- **Không có người thay thế:** công việc dừng khi owner vắng mặt.
-- **Không cập nhật sau incident:** hướng dẫn tiếp tục chứa giả định sai.
-- **Tài liệu không có ngày review:** người đọc không biết nội dung còn hiệu lực.
-- **Chỉ ghi quy trình lý tưởng:** bỏ qua blocked, phụ thuộc và phương án khôi phục.
+- **Listing only data names:** missing source, objective, permissions, or reproduction steps.
+- **Uncontrolled use of production data:** creates privacy and security risks.
+- **Failing to separate seeds from per-test fixtures:** causes order dependencies and collisions.
+- **Listing only environment names:** missing versions, configurations, dependencies, and limits.
+- **Assuming staging equals production by default:** fails to evaluate differences relative to goals.
+- **Putting secrets directly in documentation:** exposes credentials and hinders rotation.
+- **Listing tools without owners:** nobody knows who upgrades or troubleshoots them.
+- **Not recording tool versions:** results are hard to reproduce after upgrades.
+- **Maintaining multiple manual sources:** creates contradictions across documents.
+- **RACI with multiple Accountable parties:** blurs decision authority.
+- **No backups for owners:** work halts when the owner is absent.
+- **Failing to update after incidents:** guides keep holding wrong assumptions.
+- **Documents without review dates:** readers do not know if content remains valid.
+- **Documenting only ideal workflows:** ignores blocked states, dependencies, and recovery plans.
 
-## 13. Checklist hoàn thiện phần dữ liệu, môi trường, công cụ và trách nhiệm
+## 13. Checklist for Completing Data, Environments, Tools, and Responsibilities
 
-- [ ] Tài liệu có mục đích, phạm vi, owner, phiên bản và trạng thái rõ ràng.
-- [ ] Dữ liệu được phân loại theo mục tiêu và mức nhạy cảm.
-- [ ] Nguồn, schema, seed, fixture và cách tái tạo được ghi.
-- [ ] Quyền truy cập, retention và cleanup dữ liệu được mô tả.
-- [ ] Môi trường có ID, mục đích, owner và danh mục phụ thuộc.
-- [ ] Phiên bản, topology, cấu hình và giới hạn môi trường được ghi.
-- [ ] Secrets được quản lý qua cơ chế phù hợp, không lưu giá trị trong tài liệu.
-- [ ] Khác biệt so với production và tác động đến kết luận được nêu.
-- [ ] Công cụ có mục đích, phiên bản, trạng thái, owner và cách hỗ trợ.
-- [ ] Luồng tích hợp và nguồn dữ liệu chuẩn được xác định.
-- [ ] Trách nhiệm có owner chính, người thay thế và quyền quyết định.
-- [ ] RACI không mơ hồ về Accountable.
-- [ ] Quy trình readiness và phân loại blocked/failure được mô tả.
-- [ ] Có quy trình thay đổi, review, approval và rollback.
-- [ ] Tài liệu có chu kỳ rà soát và sự kiện kích hoạt cập nhật.
-- [ ] Liên kết tới test, risk, build, defect, runbook và dashboard còn hiệu lực.
-- [ ] Ngoại lệ, khoảng trống và giới hạn được ghi rõ.
-- [ ] Có ví dụ hoặc biểu mẫu giúp người khác áp dụng nhất quán.
+- [ ] Document has clear purpose, scope, owner, version, and status.
+- [ ] Data is classified by objective and sensitivity level.
+- [ ] Sources, schemas, seeds, fixtures, and reproduction methods are recorded.
+- [ ] Access permissions, retention, and data cleanup are described.
+- [ ] Environments have IDs, purposes, owners, and dependency lists.
+- [ ] Environment versions, topologies, configurations, and limits are recorded.
+- [ ] Secrets are managed via appropriate mechanisms without storing values in docs.
+- [ ] Differences from production and impact on conclusions are stated.
+- [ ] Tools have purposes, versions, statuses, owners, and support processes.
+- [ ] Integration flows and authoritative data sources are identified.
+- [ ] Responsibilities specify primary owners, backups, and decision authority.
+- [ ] RACI has no ambiguity regarding Accountable.
+- [ ] Readiness procedures and blocked/failure classifications are described.
+- [ ] Change, review, approval, and rollback processes exist.
+- [ ] Document has a review cadence and update trigger events.
+- [ ] Links to tests, risks, builds, defects, runbooks, and dashboards work.
+- [ ] Exceptions, gaps, and limits are explicitly documented.
+- [ ] Examples or templates exist to help others apply consistently.
 
-## Kết luận
+## Conclusion
 
-Tài liệu chiến lược kiểm thử cần mô tả dữ liệu, môi trường, công cụ và trách nhiệm như những phần liên kết của cùng một hệ thống vận hành. Dữ liệu phải có nguồn, mục tiêu, phân loại, quyền và vòng đời; môi trường cần có mục đích, cấu hình, phụ thuộc và giới hạn; công cụ cần có vai trò, phiên bản, tích hợp và owner; trách nhiệm cần xác định người thực hiện, người chịu trách nhiệm cuối cùng, người hỗ trợ và đường escalation. Hãy quản lý các thông tin này bằng định danh ổn định, nguồn dữ liệu chuẩn, versioning và review theo thay đổi. Khi tài liệu phản ánh đúng điều kiện thực tế và được duy trì bởi các owner rõ ràng, nhóm có thể chuẩn bị kiểm thử nhất quán, tái hiện sự cố, phối hợp khôi phục và đánh giá kết quả với bằng chứng đáng tin cậy.
+A test strategy document must describe data, environments, tools, and responsibilities as interconnected parts of a single operational system. Data must have provenance, goals, classification, permissions, and lifecycles; environments need purposes, configurations, dependencies, and limits; tools need roles, versions, integrations, and owners; responsibilities must specify executors, final accountability, support contacts, and escalation paths. Manage this information using stable identifiers, authoritative data sources, versioning, and change-driven reviews. When documentation accurately reflects real conditions and is maintained by clear owners, the team can prepare tests consistently, reproduce incidents, coordinate recovery, and evaluate results with reliable evidence.

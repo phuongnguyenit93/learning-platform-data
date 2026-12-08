@@ -1,56 +1,56 @@
-# Thiết kế tìm kiếm có dấu, không dấu và bảo toàn văn bản gốc trong Elasticsearch
+# Designing Diacritic-Sensitive, Diacritic-Insensitive, and Original-Text-Preserving Search in Elasticsearch
 
-Một khách hàng gõ **“ca phe sua da”**, nhưng tên sản phẩm trong dữ liệu là **“Cà phê sữa đá Đà Lạt”**. Nếu hệ thống chỉ đối sánh ký tự nguyên dạng, kết quả phù hợp có thể bị bỏ sót. Nhưng nếu xóa mọi dấu ngay khi nhận dữ liệu, hệ thống lại đánh mất cách viết chính xác mà người bán đã nhập; đồng thời các từ khác nghĩa như **“ma”**, **“má”** và **“mã”** có thể trở nên giống nhau.
+A customer types **“ca phe sua da”**, while the product name stored in the data is **“Cà phê sữa đá Đà Lạt”**. If the system only performs literal character matching, relevant results may be missed. Conversely, if all diacritics are stripped upon ingestion, the system loses the exact spelling entered by the seller, and words with different meanings such as **“ma”**, **“má”**, and **“mã”** become indistinguishable.
 
-Giải pháp không phải chọn một trong hai cực đoan. Với Elasticsearch, có thể **giữ nguyên văn bản gốc để hiển thị**, đồng thời xây dựng **nhiều biểu diễn phục vụ tìm kiếm**: một nhánh phân tích giữ dấu, một nhánh chuẩn hóa không dấu và, nếu cần, một trường `keyword` để khớp chính xác toàn bộ giá trị. Sau đó Query DSL kết hợp các nhánh với trọng số phù hợp.
+The solution is not choosing one extreme over the other. With Elasticsearch, you can **preserve the original text for display** while building **multiple representations for search**: one analysis branch that preserves diacritics, one branch normalized without diacritics, and, if needed, a `keyword` field for exact full-value matching. Query DSL then combines these branches with appropriate weights.
 
-Đây là bài thuộc chương **Ngôn ngữ tìm kiếm** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Phạm vi module bao gồm lập chỉ mục, tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Trọng tâm bài này là **thiết kế tìm kiếm tiếng Việt có dấu, không dấu mà vẫn bảo toàn thông tin gốc**, từ mapping, bộ phân tích, truy vấn đến kiểm thử và triển khai.
+This lesson belongs to the **Search Language** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module scope covers indexing, full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard management, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. The focus of this lesson is **designing Vietnamese search that supports both accented and unaccented queries while preserving original text**, from mappings, analyzers, and queries to testing and deployment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao bỏ dấu giúp tăng **recall** nhưng có thể giảm **precision**, nhất là với tên riêng và từ nhiều nghĩa.
-2. Phân biệt **dữ liệu hiển thị trong `_source`**, **token trong inverted index** và **giá trị dùng cho sort/aggregation**.
-3. Thiết kế multi-fields `title`, `title.folded`, `title.raw` để giữ dấu, tìm không dấu và khớp nguyên giá trị.
-4. Cấu hình `lowercase` và `asciifolding` theo đúng thứ tự ở index time/search time; kiểm tra hiệu quả bằng `_analyze`.
-5. Viết Query DSL kết hợp nhánh giữ dấu và nhánh không dấu, xác định trọng số, filter và logic phrase query.
-6. Hiểu giới hạn của chuẩn hóa dấu đối với tách từ tiếng Việt, Unicode, ký tự `đ/Đ`, tên riêng, SKU và từ đồng nghĩa.
-7. Hiển thị văn bản gốc, highlight kết quả một cách có kiểm chứng và tránh lưu nhầm dữ liệu chuẩn hóa đè lên dữ liệu người dùng.
-8. Lập kế hoạch cập nhật analyzer, reindex và chuyển alias an toàn; xây bộ test đánh giá chất lượng tìm kiếm.
+1. Explain why stripping diacritics improves **recall** but can reduce **precision**, especially with proper nouns and polysemous words.
+2. Distinguish **display data in `_source`**, **tokens in the inverted index**, and **values used for sorting/aggregations**.
+3. Design multi-fields `title`, `title.folded`, and `title.raw` to preserve diacritics, search without diacritics, and match exact values.
+4. Configure `lowercase` and `asciifolding` in the right order at index time and search time; verify behavior with `_analyze`.
+5. Write Query DSL combining diacritic-preserving and folded branches, configuring weights, filters, and phrase query logic.
+6. Understand the limitations of diacritic normalization with respect to Vietnamese word segmentation, Unicode, `đ/Đ`, proper nouns, SKUs, and synonyms.
+7. Display original text, verify result highlighting, and avoid accidentally overwriting user-supplied data with normalized text.
+8. Plan analyzer updates, reindexing, and safe alias cutovers; build a test suite to evaluate search quality.
 
-## 2. Phát biểu bài toán trước khi chọn analyzer
+## 2. Formulating the Problem Before Choosing an Analyzer
 
-Một chức năng tìm kiếm tiếng Việt thường có nhiều loại đầu vào:
+A Vietnamese search feature typically encounters diverse inputs:
 
-| Dữ liệu gốc | Người dùng nhập | Kỳ vọng | Rủi ro |
+| Original data | User input | Expectation | Risk |
 |---|---|---|---|
-| `Cà phê sữa đá` | `ca phe sua da` | Vẫn tìm thấy | Bỏ dấu làm tăng số document cùng khớp |
-| `Điện thoại Samsung` | `dien thoai samsung` | Vẫn tìm thấy | Tokenizer tổng quát có thể chỉ tách theo âm tiết |
-| `Đèn bàn học` | `den ban hoc` | Có thể tìm thấy sau folding phù hợp | Cần xác minh cách xử lý `đ/Đ` |
-| `Mã giảm giá` | `ma giam gia` | Có thể tìm thấy | `ma` còn có các nghĩa khác khi không có dấu |
-| `Cá kho tộ` | `ca kho` | Có thể tìm thấy | Có thể lẫn với những cụm `ca` khác |
-| `LT-001` | `LT-001` | Khớp **đúng mã** | Phân tích text có thể tách dấu gạch nối |
-| Tên người hoặc địa danh | Phiên bản bỏ dấu | Cân nhắc theo yêu cầu nghiệp vụ | Tên khác nhau có thể bị trùng sau chuẩn hóa |
+| `Cà phê sữa đá` | `ca phe sua da` | Still found | Stripping diacritics increases the number of matching documents |
+| `Điện thoại Samsung` | `dien thoai samsung` | Still found | A general tokenizer may split only by syllable |
+| `Đèn bàn học` | `den ban hoc` | Findable after proper folding | Must verify how `đ/Đ` is handled |
+| `Mã giảm giá` | `ma giam gia` | Findable | `ma` has other meanings without diacritics |
+| `Cá kho tộ` | `ca kho` | Findable | Can collide with other `ca` phrases |
+| `LT-001` | `LT-001` | Exact **code** match | Text analysis may split on hyphens |
+| Person or place names | Unaccented version | Depends on business requirements | Different names may collide after normalization |
 
-Hai chỉ tiêu quan trọng:
+Two key metrics:
 
-- **Recall (độ bao phủ):** trong các kết quả thực sự liên quan, hệ thống tìm được bao nhiêu?
-- **Precision (độ chính xác):** trong các kết quả hệ thống trả về, bao nhiêu thực sự liên quan?
+- **Recall:** out of all truly relevant results, how many does the system find?
+- **Precision:** out of all results returned by the system, how many are truly relevant?
 
-Thêm nhánh không dấu thường giúp người gõ không dấu tìm ra nội dung có dấu, nhưng không thể coi tất cả từ sau folding là **đồng nghĩa về mặt ngữ nghĩa**. Hệ thống nên ưu tiên kết quả khớp sát cách viết người dùng, đồng thời cung cấp đường dự phòng cho dữ liệu có dấu/không dấu.
+Adding a diacritic-folded branch helps unaccented queries find accented content, but folded words cannot be treated as **semantically synonymous**. The system should prioritize results closely matching the user's spelling while providing a fallback path across accented/unaccented data.
 
-### 2.1. Ba yêu cầu phải giải quyết độc lập
+### 2.1. Three Requirements to Solve Independently
 
-1. **Khả năng tìm thấy:** query `ca phe` cần khớp nội dung `Cà phê`.
-2. **Chất lượng xếp hạng:** query có dấu nên có cơ hội ưu tiên tài liệu khớp đúng dấu; query không dấu có thể tìm tài liệu có dấu nhưng không tùy tiện mất tín hiệu khác.
-3. **Bảo toàn bản gốc:** kết quả vẫn hiển thị `Cà phê sữa đá Đà Lạt`, không biến tên thành `ca phe sua da da lat`.
+1. **Findability:** the query `ca phe` must match `Cà phê`.
+2. **Ranking quality:** accented queries should have the opportunity to prioritize exact-diacritic documents; unaccented queries can match accented documents without arbitrarily discarding other signals.
+3. **Original preservation:** results still display `Cà phê sữa đá Đà Lạt`, without turning the name into `ca phe sua da da lat`.
 
-Chính sách hiển thị và chính sách tìm kiếm cần được thiết kế **riêng**, thay vì sửa dữ liệu đầu vào thành chuỗi không dấu rồi chỉ lưu một bản.
+Display policies and search policies must be designed **separately**, rather than stripping diacritics on input and storing only an unaccented copy.
 
-## 3. Mô hình dữ liệu: một văn bản gốc, nhiều cách lập chỉ mục
+## 3. Data Model: One Original Text, Multiple Indexing Paths
 
-Một Elasticsearch document có thể lưu:
+An Elasticsearch document can store:
 
 ```json
 {
@@ -63,7 +63,7 @@ Một Elasticsearch document có thể lưu:
 }
 ```
 
-Elasticsearch lưu bản JSON có nguồn gốc trong `_source` theo cấu hình thông thường, đồng thời lập chỉ mục các trường theo mapping. Với một **multi-field**, cùng giá trị `title` có thể được phân tích bằng nhiều analyzer mà **không cần người gửi dữ liệu lặp lại các bản đã bỏ dấu trong JSON**.
+Elasticsearch stores the original JSON in `_source` under standard configuration, while indexing fields according to the mapping. With a **multi-field**, the same `title` value can be analyzed by multiple analyzers **without requiring the data producer to duplicate folded versions in the JSON payload**.
 
 ```text
                  JSON _source
@@ -73,76 +73,76 @@ Elasticsearch lưu bản JSON có nguồn gốc trong `_source` theo cấu hình
            |           |            |
            v           v            v
       title (text)  title.folded   title.raw
-       giữ dấu      không dấu      keyword
+     accents kept    unaccented     keyword
            |           |            |
            v           v            v
-      "cà", "phê"   "ca", "phe"    nguyên chuỗi
-      "sữa", "đá"   "sua", "da"    (không tách)
+      "cà", "phê"   "ca", "phe"   full string
+      "sữa", "đá"   "sua", "da"   (unsplit)
            |           |            |
            +-----------+------------+
                        |
                     Query DSL
                        |
                        v
-           _source.title để hiển thị
+           _source.title for display
             "Cà phê sữa đá Đà Lạt"
 ```
 
-| Biểu diễn | Mục đích | Giữ dấu khi lập chỉ mục? | Dùng API |
+| Representation | Purpose | Preserves diacritics when indexed? | API usage |
 |---|---|---|---|
-| `title` | Tìm từ/cụm với tín hiệu chính tả gốc | Có | `match`, `match_phrase` |
-| `title.folded` | Tìm cả khi query hoặc document không dấu | Không ở token đã folding | `match`, `multi_match` |
-| `title.raw` | Khớp đúng toàn chuỗi hoặc sort khi phù hợp | Có | `term`, `sort` |
-| `_source.title` | Hiển thị nguyên dữ liệu người dùng cung cấp | Có | `_source`, xử lý response |
+| `title` | Word/phrase search with original spelling signal | Yes | `match`, `match_phrase` |
+| `title.folded` | Search when either query or document lacks diacritics | No (in folded tokens) | `match`, `multi_match` |
+| `title.raw` | Exact full-string match or sorting when appropriate | Yes | `term`, `sort` |
+| `_source.title` | Display the exact user-provided data | Yes | `_source`, response rendering |
 
-**Multi-fields không tạo nhiều bản sao `_source.title`** nhưng vẫn tốn thêm dung lượng cho inverted index/doc values và công việc phân tích lúc ghi. Lợi ích phải đủ lớn so với chi phí.
+**Multi-fields do not duplicate `_source.title`**, though they still consume storage for inverted indices/doc values and analysis CPU at write time. The benefits must justify the overhead.
 
-## 4. Hiểu đúng `lowercase` và `asciifolding`
+## 4. Understanding `lowercase` and `asciifolding` Correctly
 
-Với trường `text`, một analyzer thường gồm **character filters → tokenizer → token filters**. Trong bài, ta dùng `standard` tokenizer và hai token filter:
+For a `text` field, an analyzer typically consists of **character filters → tokenizer → token filters**. In this lesson, we use the `standard` tokenizer and two token filters:
 
-- `lowercase`: đưa chữ hoa về chữ thường, ví dụ `Cà` → `cà`.
-- `asciifolding`: chuyển nhiều ký tự Latin có dấu thành dạng gần ASCII, ví dụ `cà` → `ca`, `phê` → `phe`, `sữa` → `sua`.
+- `lowercase`: converts uppercase to lowercase, e.g., `Cà` → `cà`.
+- `asciifolding`: converts many accented Latin characters to near-ASCII forms, e.g., `cà` → `ca`, `phê` → `phe`, `sữa` → `sua`.
 
-Ví dụ khái niệm:
+Conceptual flow:
 
 ```text
-Chuỗi:      "Cà phê sữa đá"
+String:     "Cà phê sữa đá"
   |
   | tokenizer: standard
   v
-Token:       "Cà"  "phê"  "sữa"  "đá"
+Tokens:      "Cà"  "phê"  "sữa"  "đá"
   |
   | lowercase
   v
-Token:       "cà"  "phê"  "sữa"  "đá"
+Tokens:      "cà"  "phê"  "sữa"  "đá"
   |
   | asciifolding
   v
-Token:       "ca"  "phe"  "sua"  "da"
+Tokens:      "ca"  "phe"  "sua"  "da"
 ```
 
-### 4.1. Đây không phải phép dịch nghĩa
+### 4.1. This Is Not Semantic Translation
 
-`asciifolding` chỉ chuẩn hóa ký tự theo các quy tắc của bộ lọc; nó không hiểu “xe máy” và “motorbike” là đồng nghĩa. Nó cũng không tự sửa lỗi gõ như `laptpo` → `laptop`, không tách từ ghép tiếng Việt theo ngữ nghĩa và không đảm bảo mọi ký tự Unicode trên thế giới đều được chuyển thành một phiên bản ASCII hợp lý.
+`asciifolding` only normalizes characters according to the filter's rules; it does not understand that “xe máy” and “motorbike” are synonyms. Nor does it automatically fix typos such as `laptpo` → `laptop`, segment Vietnamese compound words semantically, or guarantee that every Unicode character worldwide maps to a sensible ASCII equivalent.
 
-Các ký tự đặc biệt như **`đ/Đ`**, dấu tổ hợp Unicode và các dạng viết có chuẩn hóa khác cần được kiểm tra bằng `_analyze` trên phiên bản Elasticsearch thực tế. Với yêu cầu chuyên biệt, có thể cần character filter, phân đoạn tiếng Việt hoặc chức năng ICU/plugin thích hợp thay vì mặc định một bộ lọc xử lý toàn bộ vấn đề.
+Special characters like **`đ/Đ`**, Unicode combining marks, and normalization variants must be verified with `_analyze` on your target Elasticsearch version. Specialized requirements may call for character filters, Vietnamese word segmentation, or appropriate ICU/plugin features instead of assuming a single filter solves everything.
 
-### 4.2. Vì sao không đặt folding lên trường duy nhất?
+### 4.2. Why Not Put Folding on the Only Field?
 
-Nếu chỉ có một trường `title` được index bằng analyzer bỏ dấu, hai từ gốc khác nhau có thể biến thành cùng chuỗi token. Search engine sẽ mất một tín hiệu để ưu tiên kết quả có chính tả khớp nguyên bản. Khi đó `_source` vẫn có thể giữ dấu, nhưng **chỉ mục tìm kiếm** không còn một nhánh giữ dấu để phân biệt.
+If only a single `title` field is indexed with a diacritic-folding analyzer, two distinct original words can collapse into the same token sequence. The search engine loses a signal to prioritize exact-spelling matches. `_source` may still retain diacritics, but the **search index** no longer has an accented branch to distinguish them.
 
-Dùng hai nhánh `title` và `title.folded` cho phép:
+Using both `title` and `title.folded` allows you to:
 
-- Giữ tín hiệu dấu trong lexical matching/scoring.
-- Mở rộng recall cho người gõ không dấu.
-- Điều chỉnh trọng số giữa hai mục tiêu mà không phải viết lại dữ liệu gốc của ứng dụng.
+- Keep the diacritic signal in lexical matching/scoring.
+- Expand recall for users typing without diacritics.
+- Tune weights between both goals without rewriting the application's source data.
 
-## 5. Tạo index thực hành với multi-fields
+## 5. Creating a Practice Index with Multi-fields
 
-Các lệnh ở phần này dùng cú pháp **Kibana Dev Tools / Elasticsearch Console** trên một cluster thử nghiệm có quyền tạo index. Đặt tên demo riêng `vi_search_demo`; nếu index này đã tồn tại, không ghi đè nội dung của người khác.
+Commands in this section use **Kibana Dev Tools / Elasticsearch Console** syntax on a test cluster with index-creation privileges. Use a dedicated demo name `vi_search_demo`; if it already exists, do not overwrite someone else's data.
 
-### 5.1. Mapping hoàn chỉnh
+### 5.1. Complete Mapping
 
 ```http
 PUT /vi_search_demo
@@ -220,22 +220,22 @@ PUT /vi_search_demo
 }
 ```
 
-Ý nghĩa:
+Explanation:
 
-| Cấu hình | Tác dụng |
+| Setting | Effect |
 |---|---|
-| `vi_preserve` | Tách token và lowercase nhưng **không bỏ dấu** |
-| `vi_fold` | Tách token, lowercase rồi ascii folding |
-| `title.search_analyzer` | Phân tích truy vấn cho nhánh giữ dấu |
-| `title.folded.search_analyzer` | Phân tích truy vấn cho nhánh không dấu |
-| `title.raw` | Lưu chỉ mục kiểu `keyword` không có normalizer |
-| `title.sort` | `keyword` được lowercase phục vụ sort/nhu cầu riêng; **vẫn giữ dấu** |
-| `sku` | Mã sản phẩm khớp chính xác, không dùng analyzer bỏ dấu |
-| `dynamic: "strict"` | Từ chối field ngoài mapping; tránh tạo mapping tùy tiện |
+| `vi_preserve` | Tokenizes and lowercases, **without stripping diacritics** |
+| `vi_fold` | Tokenizes, lowercases, then applies ASCII folding |
+| `title.search_analyzer` | Analyzes queries for the diacritic-preserving branch |
+| `title.folded.search_analyzer` | Analyzes queries for the folded branch |
+| `title.raw` | Indexes as `keyword` without a normalizer |
+| `title.sort` | Lowercased `keyword` for sorting/specific needs; **still preserves diacritics** |
+| `sku` | Product code for exact matching, without a folding analyzer |
+| `dynamic: "strict"` | Rejects unmapped fields; prevents accidental mapping creation |
 
-Giải pháp sử dụng các bộ lọc dựng sẵn nhằm minh họa rõ cơ chế. Elasticsearch không tự có một analyzer “hiểu mọi từ ghép tiếng Việt”; muốn phân đoạn từ đúng ngôn ngữ cần đánh giá công cụ phù hợp với deployment, kết quả mong muốn và chi phí.
+This design uses built-in filters to clearly illustrate the mechanics. Elasticsearch does not ship a single analyzer that “understands all Vietnamese compound words”; true linguistic segmentation requires evaluating tools suited to your deployment, desired quality, and cost.
 
-### 5.2. Nhập document mẫu
+### 5.2. Indexing Sample Documents
 
 ```http
 PUT /vi_search_demo/_doc/p-001
@@ -289,21 +289,21 @@ PUT /vi_search_demo/_doc/p-004
 POST /vi_search_demo/_refresh
 ```
 
-Bốn document giúp quan sát cả hai hướng: **document có dấu, query không dấu**, và **document không dấu, query có dấu**. Lệnh `_refresh` chỉ để kết quả tìm kiếm xuất hiện ngay trong lab; không nên ép refresh sau từng document trong production vì có chi phí hiệu năng.
+These four documents let us observe both directions: **accented document, unaccented query**, and **unaccented document, accented query**. `_refresh` is only to make documents immediately searchable in the lab; avoid forcing refreshes after every document in production due to performance cost.
 
-### 5.3. Xác nhận `_source` chưa bị đổi
+### 5.3. Confirming `_source` Remains Unchanged
 
 ```http
 GET /vi_search_demo/_doc/p-001
 ```
 
-Khi phản hồi hợp lệ, `_source.title` vẫn là **“Cà phê sữa đá Đà Lạt”**. Analyzer không tự sửa JSON gốc trong `_source`. Điều này đúng khi không có ingest pipeline hay logic ứng dụng cố ý thay nội dung trước khi Elasticsearch nhận dữ liệu.
+In a valid response, `_source.title` remains **“Cà phê sữa đá Đà Lạt”**. Analyzers do not modify the original JSON in `_source`. This holds true as long as no ingest pipeline or application logic intentionally mutates the content before Elasticsearch receives it.
 
-## 6. Kiểm chứng cả hai nhánh bằng Analyze API
+## 6. Verifying Both Branches with the Analyze API
 
-Không suy đoán cách analyzer hoạt động qua tên. Dùng `_analyze` để xem token, vị trí và offset.
+Do not guess how an analyzer behaves from its name. Use `_analyze` to inspect tokens, positions, and offsets.
 
-### 6.1. Nhánh giữ dấu
+### 6.1. Diacritic-Preserving Branch
 
 ```http
 POST /vi_search_demo/_analyze
@@ -313,7 +313,7 @@ POST /vi_search_demo/_analyze
 }
 ```
 
-Kết quả dự kiến gồm các token giữ dấu sau lowercase:
+Expected output consists of lowercased tokens preserving diacritics:
 
 ```text
 cà
@@ -324,7 +324,7 @@ sữa
 lạt
 ```
 
-### 6.2. Nhánh không dấu
+### 6.2. Diacritic-Folded Branch
 
 ```http
 POST /vi_search_demo/_analyze
@@ -334,7 +334,7 @@ POST /vi_search_demo/_analyze
 }
 ```
 
-Với cách folding của bộ lọc được dùng, kết quả kỳ vọng có các token như:
+With the folding behavior of the filter used, expected output includes tokens such as:
 
 ```text
 ca
@@ -345,9 +345,9 @@ da
 lat
 ```
 
-Kiểm tra thực tế đặc biệt với `Đ/đ` và những chuỗi Unicode đặc biệt. Elasticsearch sẽ trả về đối tượng `tokens`, trong đó có `token`, `position`, `start_offset`, `end_offset` và có thể thông tin khác.
+Verify actual behavior especially for `Đ/đ` and special Unicode sequences. Elasticsearch returns a `tokens` array containing `token`, `position`, `start_offset`, `end_offset`, and potentially other attributes.
 
-### 6.3. So sánh query không dấu trên hai analyzer
+### 6.3. Comparing an Unaccented Query Across Both Analyzers
 
 ```http
 POST /vi_search_demo/_analyze
@@ -363,9 +363,9 @@ POST /vi_search_demo/_analyze
 }
 ```
 
-Cả hai có thể tạo `ca`, `phe`, `sua`, `da` cho truy vấn này. **Sự khác biệt nằm ở term được lưu**: `title` của p-001 đã giữ các dấu, còn `title.folded` có term bỏ dấu để query truy cập.
+Both can produce `ca`, `phe`, `sua`, `da` for this query. **The difference lies in the stored terms**: `title` of p-001 kept diacritics, whereas `title.folded` holds folded terms for the query to match.
 
-### 6.4. Dùng `field` và `_termvectors` đúng mục đích
+### 6.4. Using `field` and `_termvectors` Appropriately
 
 ```http
 POST /vi_search_demo/_analyze
@@ -383,11 +383,11 @@ GET /vi_search_demo/_termvectors/p-001
 }
 ```
 
-`_analyze` với `field` cho phép kiểm tra analyzer gắn cho trường khi lập chỉ mục; muốn thử một **search analyzer khác** thì nên chỉ rõ tên của analyzer đó. `_termvectors` cho phép quan sát các term tương ứng với document; các vector có thể được tính động nếu mapping chưa cấu hình lưu sẵn term vectors.
+`_analyze` with `field` tests the analyzer attached to that field for indexing; to test a **different search analyzer**, specify that analyzer's name explicitly. `_termvectors` lets you inspect the terms corresponding to a document; vectors can be computed dynamically if the mapping does not pre-store term vectors.
 
-## 7. Thiết kế truy vấn kết hợp có dấu và không dấu
+## 7. Designing Queries Combining Accented and Unaccented Branches
 
-Không nhất thiết phải chọn một trong hai nhánh. `multi_match` có thể tìm trên nhiều field của cùng document:
+You do not have to pick only one branch. `multi_match` can search across multiple fields of the same document:
 
 ```http
 GET /vi_search_demo/_search
@@ -408,11 +408,11 @@ GET /vi_search_demo/_search
 }
 ```
 
-Đây là cách tiếp cận **best-fields**: các trường có thể được phân tích khác nhau và các match được kết hợp theo cơ chế của kiểu truy vấn (thường thông qua disjunction-max). `title^4` cho tín hiệu khớp trường tiêu đề giữ dấu trọng số lớn hơn `title.folded^1.5`.
+This is the **best-fields** approach: fields can be analyzed differently and matches are combined per the query type's mechanism (typically via disjunction-max). `title^4` gives matches on the diacritic-preserving title higher weight than `title.folded^1.5`.
 
-Ở query có dấu, p-001 có thể được lợi từ nhánh `title` giữ dấu. Với query `"ca phe sua da"`, cả p-001 lẫn p-002 có thể khớp nhánh `title.folded`, còn p-002 có thêm khả năng khớp ở nhánh `title` do nội dung tiêu đề không dấu. **Không khẳng định thứ hạng tuyệt đối chỉ bằng nhìn boost**: BM25, term statistics, số lượng document, kiểu query và cấu hình field đều có ảnh hưởng.
+For an accented query, p-001 benefits from the diacritic-preserving `title` branch. For `"ca phe sua da"`, both p-001 and p-002 can match `title.folded`, while p-002 may also match `title` due to its unaccented title content. **Do not claim absolute ranking just by looking at boosts**: BM25, term statistics, document count, query type, and field settings all influence scoring.
 
-### 7.1. Thử query không dấu
+### 7.1. Testing an Unaccented Query
 
 ```http
 GET /vi_search_demo/_search
@@ -432,11 +432,11 @@ GET /vi_search_demo/_search
 }
 ```
 
-Trên dữ liệu mẫu, kỳ vọng các tài liệu về cà phê xuất hiện. Tuy nhiên, mặc định query gồm nhiều token có thể áp dụng ngữ nghĩa OR, vì vậy một document chỉ chứa vài token cũng có thể vào tập ứng viên. Để giới hạn kết quả theo ý định “tìm cụm đầy đủ”, hãy cân nhắc `operator`, `minimum_should_match` hoặc phrase query và kiểm thử kỹ.
+On the sample data, coffee documents are expected to appear. However, multi-token queries use OR semantics by default, so a document containing only a few tokens can enter the candidate set. To restrict results to a “full phrase” intent, consider `operator`, `minimum_should_match`, or phrase queries and test thoroughly.
 
-### 7.2. Kết hợp `bool.should` để chủ động về mức ưu tiên
+### 7.2. Combining `bool.should` to Explicitly Control Priority
 
-Ví dụ tăng trọng số cho cụm có dấu/khớp chính xác theo vị trí, rồi dùng nhánh bỏ dấu để không bỏ sót:
+Example boosting exact-diacritic/positional phrase matches while keeping a folded fallback so results are not missed:
 
 ```http
 GET /vi_search_demo/_search
@@ -475,11 +475,11 @@ GET /vi_search_demo/_search
 }
 ```
 
-Ở đây `match_phrase` sử dụng vị trí token; `match` sử dụng các token từ analyzer tương ứng. Vì các nhánh `should` có thể cùng khớp, điểm số thường được kết hợp theo cấu trúc bool query, khác với `best_fields`. Các con số boost chỉ để minh họa chính sách, **không phải bộ tham số tối ưu sẵn cho production**.
+Here `match_phrase` uses token positions; `match` uses tokens from the corresponding analyzer. Because multiple `should` clauses can match together, scores are combined by the `bool` query structure, unlike `best_fields`. These boost numbers only illustrate policy and are **not pre-tuned production defaults**.
 
-**Cần chú ý:** áp dụng `minimum_should_match: 1` ở cấp `bool` nghĩa là ít nhất một nhánh truy vấn phải khớp; nó không đồng nghĩa mọi từ của câu người dùng phải xuất hiện. Muốn điều khiển ngưỡng token, xét tham số trên `match`/`multi_match` tương ứng.
+**Note:** applying `minimum_should_match: 1` at the `bool` level means at least one query clause must match; it does not mean every word of the user's query must appear. To control token thresholds, set the parameter on the respective `match`/`multi_match` clause.
 
-### 7.3. Thêm filter nghiệp vụ mà không làm méo relevance
+### 7.3. Adding Business Filters Without Distorting Relevance
 
 ```http
 GET /vi_search_demo/_search
@@ -503,18 +503,18 @@ GET /vi_search_demo/_search
 }
 ```
 
-Phân biệt **search intent** với **business constraints**:
+Separate **search intent** from **business constraints**:
 
-- `must` thực hiện lexical matching và có thể đóng góp `_score`.
-- `filter` thường xác định điều kiện đúng/sai, không đóng góp độ liên quan.
-- `term` trên `category` được thiết kế cho `keyword`, không cần folding tiếng Việt trong trường tên sản phẩm.
-- `range` trên `price_vnd` cần mapping số; đừng biến giá tiền thành chuỗi `text` để tìm kiếm.
+- `must` performs lexical matching and can contribute to `_score`.
+- `filter` evaluates true/false conditions without contributing to relevance scoring.
+- `term` on `category` is designed for `keyword`, without needing the product title's Vietnamese folding.
+- `range` on `price_vnd` requires a numeric mapping; do not store prices as `text` strings for searching.
 
-## 8. Khớp nguyên giá trị bằng `keyword`, không qua full-text analyzer
+## 8. Matching Exact Values with `keyword`, Bypassing Full-Text Analyzers
 
-Các tác vụ như tìm đúng SKU, kiểm tra mã bảo hành hoặc lọc một category cần ngữ nghĩa khác với tìm tên tự nhiên.
+Tasks like looking up an exact SKU, checking a warranty code, or filtering a category have different semantics from natural-language name search.
 
-### 8.1. Tìm đúng SKU
+### 8.1. Exact SKU Lookup
 
 ```http
 GET /vi_search_demo/_search
@@ -527,9 +527,9 @@ GET /vi_search_demo/_search
 }
 ```
 
-Vì `sku` được mapping kiểu `keyword` không có normalizer, nó lưu giá trị nguyên khối. Không nên đưa SKU vào cùng analyzer bỏ dấu với tiêu đề. `CF-001` và `CF-002` là hai định danh khác nhau, không phải hai cách viết của cùng một từ.
+Because `sku` is mapped as `keyword` without a normalizer, it stores the value intact. Do not pass SKUs through the same folding analyzer as product titles. `CF-001` and `CF-002` are two distinct identifiers, not spelling variants of the same word.
 
-### 8.2. Tìm nguyên văn tiêu đề
+### 8.2. Exact Title Lookup
 
 ```http
 GET /vi_search_demo/_search
@@ -542,13 +542,13 @@ GET /vi_search_demo/_search
 }
 ```
 
-Query này khớp giá trị `title.raw` theo quy tắc exact của `keyword`. Nếu thay chữ hoa/thường hoặc bỏ dấu, có thể không khớp. Nó khác `match_phrase` trên `text` vì phrase query sử dụng vị trí token sau analysis, không kiểm tra toàn chuỗi ký tự.
+This query matches `title.raw` under exact `keyword` rules. Changing casing or stripping diacritics may prevent matching. It differs from `match_phrase` on `text` because phrase queries evaluate post-analysis token positions rather than the entire character string.
 
-`ignore_above: 256` trong mapping demo có nghĩa các giá trị `keyword` quá dài so với ngưỡng có thể **không được lập chỉ mục trong subfield đó**, dù dữ liệu vẫn tồn tại ở `_source`. Do đó không dùng `title.raw` làm bảo đảm duy nhất để tra những chuỗi rất dài nếu chưa thiết kế ngưỡng phù hợp.
+`ignore_above: 256` in the demo mapping means `keyword` values exceeding the threshold may **not be indexed in that subfield**, even though the data still exists in `_source`. Therefore, do not rely solely on `title.raw` to look up very long strings without setting an appropriate threshold.
 
-### 8.3. Sort và aggregation
+### 8.3. Sorting and Aggregations
 
-Với tên hàng hóa, `title.sort` là một `keyword` có normalizer lowercase. Ví dụ:
+For product names, `title.sort` is a `keyword` with a lowercase normalizer. Example:
 
 ```http
 GET /vi_search_demo/_search
@@ -561,13 +561,13 @@ GET /vi_search_demo/_search
 }
 ```
 
-**Lowercase không có nghĩa sort tự nhiên theo thứ tự từ điển tiếng Việt.** Sorting locale-aware/collation có yêu cầu riêng; cần kiểm tra tính sẵn có của ICU analysis/collation hoặc thiết kế trường sort phù hợp phiên bản/triển khai nếu ứng dụng thật sự yêu cầu thứ tự chữ tiếng Việt. Đừng nhầm **tìm không dấu** với **sort theo tiếng Việt**.
+**Lowercasing does not mean sorting naturally in Vietnamese alphabetical order.** Locale-aware sorting/collation has its own requirements; verify availability of ICU analysis/collation or design an appropriate sort field for your version/deployment if true Vietnamese alphabetical order is required. Do not confuse **unaccented search** with **Vietnamese collation sorting**.
 
-## 9. Phrase search: xử lý đúng dấu và vị trí từ
+## 9. Phrase Search: Handling Diacritics and Word Positions Properly
 
-Với tiếng Việt, một từ ghép có thể gồm nhiều âm tiết cách nhau bởi khoảng trắng. Analyzer `standard` trong ví dụ không tự phân đoạn toàn bộ từ ghép theo ngữ nghĩa.
+In Vietnamese, a compound word can consist of multiple space-separated syllables. The `standard` analyzer in the example does not automatically segment all compound words semantically.
 
-Ví dụ:
+Example:
 
 ```http
 GET /vi_search_demo/_search
@@ -583,28 +583,28 @@ GET /vi_search_demo/_search
 }
 ```
 
-Query khớp **các token theo vị trí liên tiếp** sau folding. Vì thế, nội dung có dấu `“Cà phê sữa đá”` và không dấu `“Ca phe sua da”` đều có thể khớp. Nhưng nếu một tài liệu có bốn âm tiết liên tiếp đó trong **ngữ cảnh khác nghĩa**, analyzer này không tự nhận biết sắc thái ngôn ngữ.
+The query matches **tokens in consecutive positions** after folding. Hence both accented `“Cà phê sữa đá”` and unaccented `“Ca phe sua da”` can match. However, if a document contains those four consecutive syllables in a **different semantic context**, this analyzer cannot recognize the linguistic nuance on its own.
 
-`slop` cho phép khoảng cách/di chuyển nhất định trong phrase matching; tăng `slop` thường tăng recall nhưng có thể giảm precision. Với truy vấn có stopwords, synonyms hoặc tokenizer tiếng Việt chuyên biệt, positions/position length có thể thay đổi và cần kiểm tra lại.
+`slop` allows a certain distance/movement in phrase matching; increasing `slop` usually raises recall but can hurt precision. With queries involving stopwords, synonyms, or dedicated Vietnamese tokenizers, positions and `positionLength` can shift and must be re-verified.
 
-### 9.1. Khi nào nên dùng hai nhánh phrase?
+### 9.1. When to Use Two Phrase Branches?
 
-Một chính sách có thể là:
+A reasonable policy could be:
 
-- Ưu tiên `match_phrase` ở `title` giữ dấu khi query có dấu.
-- Dùng `match_phrase` ở `title.folded` như phương án phụ.
-- Dùng `match` hoặc `multi_match` nếu phrase không khớp nhưng vẫn có nhiều từ liên quan.
+- Prioritize `match_phrase` on diacritic-preserving `title` when the query contains diacritics.
+- Use `match_phrase` on `title.folded` as a secondary option.
+- Fall back to `match` or `multi_match` if the phrase does not match but relevant individual words are present.
 
-Cách này cần thử trên dữ liệu thật để tránh việc một query dài không có phrase vẫn bị bỏ mất kết quả. Cũng không nên mặc định phân tích tiếng Việt chỉ bằng `standard` tokenizer là đủ cho mọi ứng dụng pháp lý, y tế hoặc tìm kiếm chuyên ngành.
+Test this on real data so long queries without an exact phrase match do not return zero results. Also do not assume `standard` tokenization alone suffices for legal, medical, or specialized Vietnamese search applications.
 
-## 10. Trả về văn bản gốc và highlight
+## 10. Returning Original Text and Highlighting
 
-**Bảo toàn văn bản gốc** có ít nhất hai ý nghĩa:
+**Preserving original text** has at least two meanings:
 
-1. **Không sửa trường gốc** trước khi lập chỉ mục; chuỗi Unicode có dấu được lưu vào `_source` như ứng dụng cung cấp (trừ khi ingest pipeline cố ý biến đổi).
-2. **Không hiển thị term đã folding** như tên sản phẩm; giao diện đọc `_source.title` hoặc dữ liệu nguồn tương ứng.
+1. **Do not mutate the original field** before indexing; the accented Unicode string is stored in `_source` as provided by the application (unless an ingest pipeline intentionally transforms it).
+2. **Do not display folded terms** as the product name; the UI reads `_source.title` or the corresponding source field.
 
-Ví dụ chỉ lấy thông tin cần thiết:
+Example retrieving only needed fields:
 
 ```http
 GET /vi_search_demo/_search
@@ -618,11 +618,11 @@ GET /vi_search_demo/_search
 }
 ```
 
-Document p-001 được trả về với `_source.title` có dấu, cho dù match xảy ra ở `title.folded`.
+Document p-001 is returned with accented `_source.title`, even though the match occurred on `title.folded`.
 
-### 10.1. Highlight đa trường cần được kiểm thử
+### 10.1. Multi-Field Highlighting Must Be Tested
 
-Với một highlighter có hỗ trợ `matched_fields` như **unified highlighter**, có thể thử yêu cầu gộp tín hiệu match của trường gốc và multi-field:
+With a highlighter supporting `matched_fields` such as the **unified highlighter**, you can request combining match signals from the original field and multi-field:
 
 ```http
 GET /vi_search_demo/_search
@@ -645,40 +645,40 @@ GET /vi_search_demo/_search
 }
 ```
 
-Mục đích là nhận highlight **trên văn bản gốc** dù truy vấn có thể khớp ở nhánh đã folding. Tuy nhiên, highlighter có các quy tắc về trường nguồn, offsets, analyzer và khả năng kết hợp multi-fields phụ thuộc phiên bản/cấu hình. Hãy chạy thực tế với cả query có dấu/không dấu, kiểm tra có đoạn highlight nào xuất hiện và có bôi đúng vị trí hay không. **Không xem highlight là nguồn dữ liệu gốc**; luôn còn `_source.title` làm dữ liệu hiển thị.
+The goal is to receive highlights **on the original text** even when the query matched on the folded branch. However, highlighters have rules regarding source fields, offsets, analyzers, and multi-field combinations that vary by version and configuration. Test with both accented and unaccented queries, verifying whether highlights appear and cover the right spans. **Never treat highlight snippets as the source of truth**; always keep `_source.title` as the display source.
 
-Nếu dùng highlight HTML trong giao diện, cần có biện pháp xử lý dữ liệu không tin cậy, encode/escape phù hợp để tránh XSS. Không ghép thẳng các chuỗi HTML từ người dùng vào DOM mà bỏ qua kiểm soát đầu ra.
+If rendering HTML highlights in a UI, sanitize untrusted data and encode/escape appropriately to prevent XSS. Never concatenate raw user-supplied strings into HTML injected into the DOM without output escaping.
 
-### 10.2. Nếu muốn lưu bản gốc ngoài Elasticsearch
+### 10.2. Keeping the Canonical Copy Outside Elasticsearch
 
-Một hệ thống có thể lấy dữ liệu từ cơ sở dữ liệu giao dịch rồi đồng bộ vào Elasticsearch. Khi đó cơ sở dữ liệu nguồn vẫn là nơi giữ dữ liệu chính thức; Elasticsearch là bản chiếu phục vụ tìm kiếm. Dữ liệu text bị sửa ở nguồn sẽ cần đồng bộ lại. Đối với yêu cầu pháp lý hoặc audit, phải có chính sách lưu giữ riêng, không dựa vào `_source` như một hệ thống lưu trữ bất biến.
+A system may sync data from a transactional database into Elasticsearch. In that setup, the source database remains the system of record; Elasticsearch is a search projection. Text updated in the source must be re-synced. For legal or audit requirements, maintain a dedicated retention policy rather than relying on `_source` as immutable storage.
 
-## 11. Unicode tiếng Việt: các tình huống không nên bỏ qua
+## 11. Vietnamese Unicode: Edge Cases Not to Overlook
 
-Tiếng Việt có nhiều tổ hợp dấu và cách biểu diễn Unicode. Về mặt hình thức, hai chuỗi trông gần như giống nhau có thể được mã hóa bằng:
+Vietnamese has many diacritic combinations and Unicode representations. Visually, two nearly identical strings may be encoded as:
 
-- **Dạng ký tự dựng sẵn** (*composed*), ví dụ một ký tự có dấu.
-- **Dạng ký tự cơ sở + dấu kết hợp** (*decomposed*), ví dụ chuỗi gồm chữ cái rồi một hoặc nhiều combining marks.
+- **Precomposed characters** (*composed*), e.g., a single accented character.
+- **Base character + combining marks** (*decomposed*), e.g., a letter followed by one or more combining marks.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish five separate concerns:
 
-1. **Chuẩn hóa Unicode** (như NFC/NFD) để thống nhất biểu diễn.
-2. **Case folding/lowercasing** để giảm khác biệt hoa/thường.
-3. **Accent folding** để tìm được khi không gõ dấu.
-4. **Word segmentation** để nhận biết ranh giới từ tiếng Việt.
-5. **Synonym expansion** để nối các cách nói cùng nghĩa.
+1. **Unicode normalization** (such as NFC/NFD) to unify encoding representation.
+2. **Case folding/lowercasing** to eliminate uppercase/lowercase differences.
+3. **Accent folding** to allow matching when diacritics are omitted.
+4. **Word segmentation** to identify Vietnamese word boundaries.
+5. **Synonym expansion** to connect different ways of expressing the same concept.
 
-Đây là **năm vấn đề khác nhau**. `asciifolding` không phải giải pháp tổng hợp cho tất cả.
+These are **five distinct problems**. `asciifolding` is not a catch-all solution for all of them.
 
-### 11.1. Có nên chuẩn hóa Unicode trước khi ghi?
+### 11.1. Should Unicode Be Normalized Before Indexing?
 
-Nếu có nguồn dữ liệu với nhiều dạng Unicode, có thể áp dụng **chính sách chuẩn hóa có kiểm soát** ngay ở tầng ingest hoặc trong analyzer, tùy yêu cầu. Nhưng nếu nghiệp vụ cần giữ đúng từng ký tự ban đầu (ví dụ dữ liệu pháp lý, bản thảo người dùng), đừng ghi đè chuỗi gốc khi tạo bản chuẩn hóa. Hãy lưu bản gốc và lập chỉ mục một biểu diễn chuẩn hóa riêng.
+If data sources produce mixed Unicode forms, a **controlled normalization policy** can be applied at ingest or inside an analyzer, depending on requirements. However, if business rules require preserving every original character verbatim (e.g., legal documents, user drafts), do not overwrite the original string when creating the normalized form. Store the original and index a separate normalized representation.
 
-Nếu dùng ICU analysis plugin/normalization filter hoặc một bộ tách từ tiếng Việt ngoài mặc định, hãy kiểm tra version/khả năng triển khai, mapping, cách khôi phục chỉ mục và bộ test trước khi đưa vào production. Không giả định plugin luôn có sẵn trên mọi cluster Elasticsearch.
+If using the ICU analysis plugin/normalization filter or a non-default Vietnamese word segmenter, verify version compatibility, deployment availability, mappings, index recovery, and test suites before production rollout. Do not assume plugins are available on every Elasticsearch cluster.
 
-### 11.2. Kiểm chứng `đ/Đ` và dấu kết hợp
+### 11.2. Verifying `đ/Đ` and Combining Marks
 
-Một bài kiểm tra đơn giản:
+A simple check:
 
 ```http
 POST /vi_search_demo/_analyze
@@ -693,125 +693,125 @@ POST /vi_search_demo/_analyze
 }
 ```
 
-Analyze API có thể nhận danh sách văn bản. Hãy ghi lại output trên phiên bản chạy thực tế, nhất là cách xử lý chữ `đ` và các chuỗi có dấu kết hợp từ nguồn dữ liệu. Nếu kết quả không phù hợp, bổ sung bước xử lý có kiểm chứng, thay vì tạo quy tắc thay thế mọi ký tự theo cảm tính.
+The Analyze API accepts an array of strings. Record the output on your actual cluster version, especially how `đ` and strings containing combining marks from your data sources are handled. If the result is unsatisfactory, add a verified processing step rather than writing ad-hoc character replacement rules by guesswork.
 
-### 11.3. Tên riêng cần chính sách ưu tiên khác nhau
+### 11.3. Proper Nouns Need Different Priority Policies
 
-Với truy vấn `“Hà Nội”`, tìm được `“Ha Noi”` là hữu ích. Nhưng với người dùng tên `“Mai”` và `“Mãi”`, quy tắc bỏ dấu có thể gộp nhiều cách viết khác nhau. Nếu hệ thống xác định danh tính người dùng, tài liệu pháp lý hoặc tên người chính thức, **không nên dùng khớp không dấu làm bằng chứng định danh duy nhất**. Hãy kết hợp ID, thuộc tính xác minh và quy trình nghiệp vụ.
+For a query like `“Hà Nội”`, finding `“Ha Noi”` is helpful. But for personal names like `“Mai”` and `“Mãi”`, diacritic folding merges distinct spellings. When identifying user identities, legal records, or official names, **do not rely on unaccented matches as sole identity proof**. Combine IDs, verified attributes, and business workflows.
 
-## 12. `preserve_original`, multi-fields và normalizer khác nhau ra sao?
+## 12. How `preserve_original`, Multi-fields, and Normalizers Differ
 
-Có ba cơ chế dễ bị trộn lẫn:
+Three mechanisms are frequently confused:
 
 ### 12.1. `asciifolding.preserve_original: true`
 
-Khi `asciifolding` có `preserve_original: true`, bộ lọc có thể phát ra cả token gốc và token đã folding theo quy tắc của Lucene. Ví dụ `“cà”` có thể tạo hai dạng `cà` và `ca` trong một luồng token. Cách này hữu ích trong một số bài toán recall.
+When `asciifolding` sets `preserve_original: true`, the filter can emit both the original token and the folded token per Lucene rules. For instance, `“cà”` can emit both `cà` and `ca` in the same token stream. This helps in certain recall scenarios.
 
-Tuy nhiên:
+However:
 
-- Có thêm term tại cùng vị trí hoặc tổ hợp token, cần kiểm tra tác động tới phrase/scoring.
-- Hai dạng được đưa vào **cùng field**, nên khó điều chỉnh trọng số giữ dấu và không dấu một cách độc lập như multi-fields.
-- Thay đổi analyzer index time có thể đòi reindex.
+- Extra terms appear at the same position or token combination, requiring verification of phrase/scoring behavior.
+- Both forms reside in the **same field**, making it harder to weight accented vs. unaccented matches independently compared to multi-fields.
+- Changing the index-time analyzer may require reindexing.
 
-Vì mục tiêu của bài là **vừa tìm có/không dấu vừa chủ động ranking và giữ bản gốc**, multi-fields là chiến lược rõ ràng để bắt đầu.
+Since this lesson aims to **support both accented and unaccented search while controlling ranking and preserving original text**, multi-fields are a clear starting strategy.
 
 ### 12.2. Multi-fields
 
-`title` và `title.folded` là **hai biểu diễn lập chỉ mục của cùng giá trị**. Mỗi field có analyzer riêng, điểm số riêng và có thể được boost riêng trong Query DSL. Dữ liệu gốc gửi từ client vẫn chỉ cần một khóa `title`.
+`title` and `title.folded` are **two indexed representations of the same value**. Each field has its own analyzer, independent scoring, and can be boosted separately in Query DSL. The client still sends only a single `title` key in JSON.
 
-### 12.3. Normalizer cho `keyword`
+### 12.3. Normalizers for `keyword`
 
-Normalizer áp dụng cho `keyword` và không tách một giá trị thành nhiều token. Có thể dùng normalizer để lowercase hoặc folding cho **nhu cầu exact-match đã chuẩn hóa**, nhưng không biến nó thành bộ phân tích toàn văn có nhiều term.
+Normalizers apply to `keyword` fields and do not split a value into multiple tokens. You can use a normalizer to lowercase or fold for **normalized exact-match lookups**, without turning it into a multi-term full-text analyzer.
 
-Ví dụ nếu muốn lookup mã theo cách không phân biệt hoa/thường, có thể thiết kế `sku.normalized` là `keyword` có normalizer lowercase. Nếu mã có ý nghĩa phân biệt hoa/thường, **không nên áp dụng normalization** chỉ để tiện tìm kiếm.
+For example, for case-insensitive code lookups, `sku.normalized` can be a `keyword` with a lowercase normalizer. If casing is meaningful in the code, **do not apply normalization** merely for search convenience.
 
-Chú ý: `title.sort` trong mapping demo chỉ lowercase chứ **không bỏ dấu**, nên giá trị xử lý không giống nhánh `title.folded`. Sort theo quy tắc ngôn ngữ tiếng Việt thực sự là một bài toán collation riêng.
+Note: `title.sort` in the demo mapping only lowercases **without stripping diacritics**, so its processed value differs from `title.folded`. Sorting according to Vietnamese linguistic rules is a separate collation problem.
 
-## 13. Kết hợp synonyms, fuzzy và autocomplete mà không làm sai nghĩa
+## 13. Combining Synonyms, Fuzzy Matching, and Autocomplete Without Distorting Meaning
 
-Đừng đánh đồng bốn mục tiêu:
+Do not conflate four distinct goals:
 
-| Mục tiêu | Cơ chế thường dùng | Ví dụ |
+| Goal | Typical mechanism | Example |
 |---|---|---|
-| Không phân biệt dấu | Accent folding | `cà phê` ↔ `ca phe` |
-| Đồng nghĩa | Synonym rules / search-time synonym graph | `điện thoại` ↔ `smartphone` theo ngữ cảnh |
-| Lỗi gõ | Fuzzy/matching và spell suggestion thích hợp | `laptpo` ↔ `laptop` |
-| Tìm khi đang gõ | Search-as-you-type, prefix/edge n-gram | `dien th` → gợi ý `điện thoại` |
+| Accent-insensitive matching | Accent folding | `cà phê` ↔ `ca phe` |
+| Synonyms | Synonym rules / search-time synonym graph | `điện thoại` ↔ `smartphone` by context |
+| Typos | Fuzzy matching and appropriate spell suggestions | `laptpo` ↔ `laptop` |
+| Search-as-you-type | Search-as-you-type, prefix/edge n-gram | `dien th` → suggests `điện thoại` |
 
-### 13.1. Synonyms nên được kiểm soát ở cấp nhu cầu
+### 13.1. Synonyms Should Be Scoped by Need
 
-Ví dụ trên nhánh đã folding, quy tắc đồng nghĩa có thể liên hệ `dien thoai` với `smartphone` trong danh mục sản phẩm điện tử. Nhưng câu `“máy tính”` có thể có phạm vi khác nhau giữa công nghệ và các ngành khác. Search-time synonyms cho phép thay cách mở rộng truy vấn trong một số triển khai mà không phải ghi lại term ở toàn bộ document, song cần kiểm chứng cơ chế reload/update theo phiên bản.
+On a folded branch, synonym rules can link `dien thoai` with `smartphone` in an electronics catalog. However, `“máy tính”` can mean different things across tech and other categories. Search-time synonyms allow updating query expansion in some deployments without rewriting terms across all documents, though reload/update mechanics must be verified per version.
 
-Khi có đồng nghĩa nhiều token, `synonym_graph` thường phù hợp ở search time hơn một bộ lọc đồng nghĩa đơn giản cho truy vấn phrase. Cần kiểm tra **thứ tự lowercasing/folding/synonym**: quy tắc synonym phải tương thích với token đầu vào, và stopword có thể phá một cụm nhiều từ.
+For multi-token synonyms, `synonym_graph` is generally preferable at search time over a simple synonym filter for phrase queries. Verify the **order of lowercasing/folding/synonyms**: synonym rules must match the incoming tokens, and stopwords can break multi-word phrases.
 
-### 13.2. Fuzzy không đồng nghĩa với accent folding
+### 13.2. Fuzzy Matching Is Not Accent Folding
 
-Fuzzy query dựa trên độ sai khác của token sau phân tích theo ngữ nghĩa của query. Nó có thể giúp tìm lỗi gõ, nhưng:
+Fuzzy queries operate on post-analysis token edit distance according to query semantics. They can help catch typos, but:
 
-- Có thể làm tăng số ứng viên và chi phí truy vấn.
-- Không phải công cụ thay thế thiết kế analyzer có dấu/không dấu.
-- Dễ đưa vào kết quả khác nghĩa với các từ ngắn sau bỏ dấu.
-- Cần hạn chế độ mở rộng, ngưỡng và kiểm thử theo độ dài term.
+- They can increase candidate counts and query cost.
+- They are not a substitute for diacritic-preserving/folded analyzer design.
+- They easily introduce unrelated matches on short folded words.
+- They require limiting expansion, thresholds, and testing by term length.
 
-### 13.3. Autocomplete cần analyzer riêng
+### 13.3. Autocomplete Needs Its Own Analyzer
 
-Nếu lập chỉ mục các tiền tố bằng edge n-gram, thường nên phân biệt analyzer **index time** và **search time** để truy vấn không bị tách thành nhiều tiền tố như dữ liệu lưu. Cũng cần quyết định hỗ trợ có dấu/không dấu trên nhánh gợi ý hay không. Đây là bài toán khác với full-text search truyền thống; không nên thay thế analyzer chính chỉ vì muốn autocomplete.
+When indexing prefixes via edge n-grams, **index-time** and **search-time** analyzers should typically differ so the query is not split into multiple prefixes like the stored data. You must also decide whether suggestions support accented/unaccented queries. This is a different problem from traditional full-text search; do not replace the main analyzer just to support autocomplete.
 
-## 14. Đánh giá chất lượng: test cả recall lẫn precision
+## 14. Quality Evaluation: Testing Both Recall and Precision
 
-Chỉ thấy query `ca phe` trả về p-001 là chưa đủ. Cần một tập truy vấn đại diện cho dữ liệu và nhu cầu thực:
+Seeing `ca phe` return p-001 is not enough. You need a query set representative of real data and needs:
 
-| Nhóm kiểm thử | Query | Kỳ vọng cần kiểm tra |
+| Test group | Query | Expected check |
 |---|---|---|
-| Có dấu chuẩn | `cà phê sữa đá` | Tài liệu liên quan đúng chính tả được ưu tiên |
-| Không dấu | `ca phe sua da` | Tìm được dữ liệu có dấu mà không xóa dấu khi hiển thị |
-| Một phần câu | `ca phe` | Không quá nhiều kết quả sai vì OR trên token rời |
-| Từ nhạy nghĩa | `ma`, `má`, `mã` | Đánh giá false positive sau folding |
-| Chữ `đ/Đ` | `den ban`, `Đèn bàn` | Nhánh folding thực sự xử lý như mong muốn |
-| Chữ hoa/thường | `CA PHE` | Nhánh lowercase hoạt động |
-| Tên riêng | `Đà Lạt`, `Da Lat` | Đúng đối tượng, không gộp sai định danh |
-| SKU | `CF-001` | Chỉ đối sánh mã thích hợp |
-| Query quoted/phrase | `"ca phe sua da"` | Kiểm tra vị trí và tính liên tiếp của token |
-| Unicode tổ hợp | Chuỗi NFC/NFD cùng cách hiển thị | Kết quả ổn định theo chính sách chuẩn hóa |
-| Lỗi gõ | `cafe`, `cà fê` | Tách rõ nhu cầu synonym/fuzzy ngoài folding |
-| Đầu vào bất thường | Dấu câu, emoji, ký tự rất dài | Không gây truy vấn mở rộng không kiểm soát |
+| Standard diacritics | `cà phê sữa đá` | Exact-spelling relevant documents are prioritized |
+| Unaccented | `ca phe sua da` | Finds accented data without stripping diacritics on display |
+| Partial query | `ca phe` | Not too many irrelevant hits from OR across loose tokens |
+| Diacritic-sensitive words | `ma`, `má`, `mã` | Evaluate false positives after folding |
+| Letter `đ/Đ` | `den ban`, `Đèn bàn` | Folded branch actually handles as expected |
+| Uppercase/lowercase | `CA PHE` | Lowercasing branch works |
+| Proper nouns | `Đà Lạt`, `Da Lat` | Right entity, no improper identity merging |
+| SKU | `CF-001` | Matches only the appropriate code |
+| Quoted/phrase query | `"ca phe sua da"` | Check token position and adjacency |
+| Combining Unicode | NFC/NFD strings with identical display | Consistent results per normalization policy |
+| Typos | `cafe`, `cà fê` | Separate synonym/fuzzy needs from folding |
+| Unusual input | Punctuation, emoji, very long strings | No uncontrolled query expansion |
 
-Gợi ý quy trình:
+Suggested workflow:
 
-1. Chọn ít nhất 30–100 query từ logs đã được xử lý bảo mật/thông tin cá nhân, hoặc dựng tập giả lập theo các trường hợp trọng yếu.
-2. Định nghĩa top hits mong muốn và các hit **không được trả** cho từng query.
-3. Chạy cấu hình chỉ giữ dấu để có baseline.
-4. Chạy cấu hình multi-fields giữ dấu + folding.
-5. So sánh **Recall@K**, **Precision@K**, **MRR** hoặc **nDCG** nếu đã có relevance judgments.
-6. Kiểm tra độ trễ p50/p95, tải CPU, index size và tốc độ indexing.
-7. Điều chỉnh boost và quy tắc trước khi triển khai.
+1. Select at least 30–100 queries from logs scrubbed of PII/sensitive data, or construct a synthetic set covering critical cases.
+2. Define desired top hits and hits that **must not be returned** for each query.
+3. Run the diacritic-preserving-only configuration as a baseline.
+4. Run the diacritic-preserving + folded multi-field configuration.
+5. Compare **Recall@K**, **Precision@K**, **MRR**, or **nDCG** if relevance judgments exist.
+6. Check p50/p95 latency, CPU load, index size, and indexing speed.
+7. Tune boosts and rules before deploying.
 
-Không dùng một con số boost hoặc một bảng điểm BM25 cố định từ dữ liệu mẫu để dự đoán ranking của production. Statistics về term thay đổi khi corpus lớn lên.
+Do not use a single boost value or BM25 score table from sample data to predict production ranking. Term statistics change as the corpus grows.
 
-## 15. Hiệu năng và thiết kế vận hành
+## 15. Performance and Operational Design
 
-Multi-fields có lợi cho khả năng tìm kiếm nhưng vẫn phát sinh chi phí:
+Multi-fields improve searchability but incur costs:
 
-- **Indexing:** cùng chuỗi phải chạy qua nhiều analyzer và ghi nhiều trường tìm kiếm.
-- **Lưu trữ:** thêm inverted index/postings; `keyword` subfield có thể sinh doc values phục vụ sort/aggregation.
-- **Query:** `multi_match` trên nhiều field có thể tạo thêm clause và công việc chấm điểm.
-- **Highlight:** có thể cần xử lý offsets, phân tích lại hoặc đọc dữ liệu; phải đo chi phí ở trang kết quả lớn.
-- **Maintenance:** thay analyzer index time có thể yêu cầu tạo index mới/reindex.
+- **Indexing:** the same string passes through multiple analyzers and writes to multiple inverted fields.
+- **Storage:** additional inverted indices/postings; `keyword` subfields may generate doc values for sorting/aggregations.
+- **Query:** `multi_match` across multiple fields adds clauses and scoring work.
+- **Highlighting:** may require offsets, re-analysis, or reading source fields; measure cost on large result pages.
+- **Maintenance:** changing an index-time analyzer may require creating a new index and reindexing.
 
-Một số nguyên tắc:
+Guiding principles:
 
-| Vấn đề | Gợi ý |
+| Issue | Recommendation |
 |---|---|
-| Query trả quá nhiều hits không liên quan | Hạn chế OR quá rộng; thử phrase/`minimum_should_match`/filter |
-| Query dài + nhiều multi-fields | Giới hạn chiều dài input và số field, đo latency/profiler |
-| Quá nhiều field phân tích | Chỉ tạo các nhánh thực sự được dùng |
-| Document có trường tên cực dài | Cân nhắc giới hạn `keyword.ignore_above`, không ảnh hưởng `text` tương ứng |
-| Sort không đúng tiếng Việt | Đánh giá collation riêng, đừng dùng folding như giải pháp sort |
-| Query không dấu làm giảm precision | Giữ nhánh chính có dấu, tăng boost hợp lý và đánh giá theo nhóm query |
-| Dữ liệu tiếng Việt nhiều nguồn | Chuẩn hóa đầu vào có kiểm chứng, lưu bản gốc độc lập |
-| Nâng cấp Elasticsearch/analyzer | Chạy lại bộ `_analyze` và regression queries |
+| Query returns too many irrelevant hits | Limit overly broad OR; test phrase/`minimum_should_match`/filters |
+| Long queries + many multi-fields | Limit input length and field count, measure latency/profiler |
+| Too many analyzed fields | Create only branches that are actively used |
+| Documents with extremely long name fields | Consider `keyword.ignore_above`, which does not affect the corresponding `text` field |
+| Incorrect Vietnamese sorting | Evaluate collation separately; do not use folding as a sort solution |
+| Unaccented queries lower precision | Keep the main accented branch, use reasonable boosts, and evaluate by query group |
+| Vietnamese data from multiple sources | Apply verified input normalization, store original text independently |
+| Elasticsearch/analyzer upgrades | Re-run `_analyze` suite and regression queries |
 
-### 15.1. Dùng Profile và Explain API
+### 15.1. Using the Profile and Explain APIs
 
 ```http
 GET /vi_search_demo/_search
@@ -836,23 +836,23 @@ GET /vi_search_demo/_explain/p-001
 }
 ```
 
-`profile` giúp quan sát các thành phần query và thời gian thực thi; `_explain` cho biết một document khớp như thế nào và đóng góp scoring ra sao. Hai công cụ có overhead và không thay thế benchmark thực tế. Nếu p-001 chưa khớp, `_explain` cũng có thể giúp chỉ ra các term/nhánh liên quan trong bối cảnh query.
+`profile` reveals query components and execution timings; `_explain` shows how a document matched and how its score was computed. Both tools add overhead and do not replace real benchmarks. If p-001 does not match, `_explain` can also help indicate which terms/branches were involved in the query context.
 
-## 16. Thay đổi analyzer: vì sao có khi phải reindex?
+## 16. Changing Analyzers: Why Reindexing Is Sometimes Required
 
-Tài liệu cũ đã được lập chỉ mục theo analyzer cũ sẽ **không tự có các term mới** nếu bạn đổi analyzer index time. Ví dụ một index ban đầu chỉ có `title` giữ dấu; việc thêm `title.folded` vào mapping hiện có không làm mọi document cũ tự động được lập chỉ mục ngay vào subfield mới.
+Documents previously indexed under an old analyzer will **not automatically acquire new terms** if you change an index-time analyzer. For instance, if an index initially had only diacritic-preserving `title`, adding `title.folded` to the existing mapping does not automatically index old documents into the new subfield.
 
-### 16.1. Hướng an toàn: tạo index phiên bản mới
+### 16.1. Safe Path: Create a Versioned New Index
 
-1. Đọc mapping/settings hiện hành và xác định trường cần thay.
-2. Tạo `vi_products_v2` với mapping multi-fields mới.
-3. Chạy reindex hoặc xây dựng lại dữ liệu từ nguồn chính thức.
-4. Kiểm tra document count, sample `_source`, `_analyze`, search có dấu/không dấu, sorting và aggregation.
-5. Xử lý dữ liệu phát sinh trong khi reindex: kiểm soát writer, đồng bộ chênh lệch hoặc replay sự kiện theo version.
-6. Chuyển alias logic sang index mới trong một request, giám sát độ trễ và tỷ lệ lỗi.
-7. Giữ khả năng rollback rồi mới áp dụng retention/xóa index cũ theo runbook.
+1. Inspect current mappings/settings and identify fields to change.
+2. Create `vi_products_v2` with the new multi-field mapping.
+3. Run reindex or rebuild data from the authoritative source.
+4. Verify document count, sample `_source`, `_analyze`, accented/unaccented search, sorting, and aggregations.
+5. Handle writes occurring during reindexing: control writers, sync deltas, or replay versioned events.
+6. Switch the logical alias to the new index in a single request, monitoring latency and error rates.
+7. Retain rollback capability before applying retention/deletion of the old index per runbook.
 
-Một ví dụ gọi reindex **chỉ khi index nguồn và index đích đã được tạo đúng**, trong môi trường thử nghiệm:
+An example `_reindex` call **only when source and destination indices are properly prepared**, in a test environment:
 
 ```http
 POST /_reindex?wait_for_completion=true
@@ -866,11 +866,11 @@ POST /_reindex?wait_for_completion=true
 }
 ```
 
-`_reindex` sao chép document qua API, **không tự sao chép toàn bộ mapping/settings** và không đảm bảo không mất cập nhật khi writers vẫn chạy. Phải cấu hình index đích **trước** và kiểm soát tính nhất quán trong lúc chuyển đổi.
+`_reindex` copies documents via API; it **does not automatically copy all mappings/settings** and does not guarantee zero lost updates if writers are still active. Configure the destination index **first** and manage consistency during cutover.
 
-### 16.2. Chuyển alias đọc
+### 16.2. Switching the Read Alias
 
-Giả sử alias `vi_products_search` đang trỏ `vi_products_v1`, index `vi_products_v2` đã được kiểm chứng:
+Assuming alias `vi_products_search` points to `vi_products_v1`, and `vi_products_v2` has been verified:
 
 ```http
 POST /_aliases
@@ -892,19 +892,19 @@ POST /_aliases
 }
 ```
 
-Đây là thay đổi ánh xạ alias, **không xóa index cũ**. Nếu alias còn dùng để ghi, cần thiết kế riêng write target và `is_write_index` phù hợp; không giả định đổi alias đọc cũng tự giải quyết vấn đề ghi/song song.
+This updates the alias mapping and **does not delete the old index**. If the alias is also used for writes, design a separate write target and `is_write_index` properly; do not assume switching a read alias automatically solves concurrent writes.
 
-### 16.3. Khi nào có thể chỉ đổi search analyzer?
+### 16.3. When Can Only the Search Analyzer Be Changed?
 
-Thay đổi cách **phân tích query** có thể linh hoạt hơn thay đổi term đã index. Một số phiên bản/cấu hình cho phép cập nhật `search_analyzer` trong giới hạn mapping hoặc quản lý search-time synonyms bằng cơ chế reload. Tuy nhiên các analyzer/filter mới, bộ đồng nghĩa và tính năng reload có ràng buộc riêng; không nên áp một quy trình chung cho mọi cluster.
+Changing **query analysis** can be more flexible than changing indexed terms. Certain versions/configurations allow updating `search_analyzer` within mapping constraints or managing search-time synonyms via reload mechanisms. However, new analyzers/filters, synonym sets, and reload features have specific constraints; do not apply a single assumption across all clusters.
 
-**Quy tắc:** muốn thay đổi *term thực sự đã index* thì phải có chiến lược reindex. Muốn thay đổi *query-time interpretation*, hãy kiểm tra khả năng update/reload theo đúng phiên bản và luôn chạy regression test.
+**Rule:** to change *actually indexed terms*, you need a reindex strategy. To change *query-time interpretation*, verify update/reload capabilities for your exact version and always run regression tests.
 
-## 17. Tích hợp Java và Spring Data Elasticsearch
+## 17. Java and Spring Data Elasticsearch Integration
 
-Phía ứng dụng, cần giữ **văn bản gốc do người dùng nhập** và gửi cùng query đến Elasticsearch; analyzer được lựa chọn bởi mapping của từng field.
+On the application side, preserve the **original text entered by the user** and send the same query to Elasticsearch; the analyzer is selected by each field's mapping.
 
-Ví dụ Elasticsearch Java API Client theo kiểu builder (minh họa cho dòng 8.x tương thích):
+Elasticsearch Java API Client builder example (illustrative for compatible 8.x lines):
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -936,121 +936,121 @@ public class VietnameseSearchService {
 }
 ```
 
-`ProductDocument` là DTO do ứng dụng tự định nghĩa với các trường phù hợp của `_source`; cần tạo lớp này trong dự án khi triển khai. Cách đặt dependency, HTTP transport và tên phương thức có thể khác tùy phiên bản Java client/Spring Data Elasticsearch.
+`ProductDocument` is an application-defined DTO whose fields match `_source`; create this class in your project when implementing. Dependencies, HTTP transport, and method names may vary by Java client or Spring Data Elasticsearch version.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- **Đừng tự bỏ dấu trên trường `title` trước khi gửi document** nếu muốn bảo toàn văn bản gốc. Multi-fields thực hiện việc chuẩn hóa ở index.
-- Đừng cố viết Java utility xóa dấu cho user query rồi chỉ gửi duy nhất query đã biến đổi, vì như vậy mất tín hiệu “người dùng đã gõ đúng dấu”.
-- Giữ chính sách input validation, giới hạn chiều dài query và loại query được phép; không ghép đầu vào không tin cậy thành một biểu thức `query_string` tùy ý.
-- Nếu ghi nhật ký query để đánh giá, áp dụng chính sách dữ liệu cá nhân, giới hạn lưu giữ và che thông tin nhạy cảm.
-- Với Spring Data Elasticsearch, dùng cơ chế Query DSL/native query tương thích phiên bản để gọi các field `title`/`title.folded`; nghiệp vụ không cần tự biết chi tiết Lucene postings.
+- **Do not strip diacritics from `title` before indexing the document** if you want to preserve original text. Multi-fields perform normalization in the index.
+- Do not write a Java utility to strip diacritics from the user query and send only the folded query, as you lose the signal that “the user typed exact diacritics”.
+- Enforce input validation, query length limits, and allowed query types; never concatenate untrusted input into an arbitrary `query_string` expression.
+- If logging queries for evaluation, apply privacy policies, retention limits, and mask sensitive data.
+- With Spring Data Elasticsearch, use version-compatible Query DSL/native queries to target `title`/`title.folded`; business logic does not need to know Lucene posting details.
 
-Trong trường hợp kết quả tìm kiếm được dùng để ra quyết định giao dịch quan trọng, hãy xác minh lại thuộc tính nghiệp vụ ở nguồn dữ liệu chính thức; full-text search không tự cung cấp các bảo đảm giao dịch của database nguồn.
+When search results drive critical transactional decisions, re-verify business attributes against the authoritative data source; full-text search does not provide the transactional guarantees of the source database.
 
-## 18. Các lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-**Lỗi 1 — Ghi đè tên gốc bằng tên không dấu.** Sau này không thể hiển thị đúng `“Cà phê sữa đá”` nếu chỉ lưu `“ca phe sua da”` mà không có bản gốc khác.
+**Mistake 1 — Overwriting the original name with an unaccented name.** You cannot later display `“Cà phê sữa đá”` properly if only `“ca phe sua da”` was saved without another original copy.
 
-**Lỗi 2 — Chỉ dùng một field đã folding rồi yêu cầu ranking chính tả tốt.** Mất tín hiệu phân biệt dấu ở trường text. Nên dùng các nhánh riêng và benchmark boost.
+**Mistake 2 — Using only a single folded field while expecting accurate-spelling ranking.** You lose the diacritic distinction signal in the text field. Use separate branches and benchmark boosts.
 
-**Lỗi 3 — Nhầm `_source` với inverted index.** `_source` giữ JSON để trả về, còn analyzer tạo term cho tìm kiếm. Giữ `_source` không có nghĩa mọi cách viết sẽ tự khớp.
+**Mistake 3 — Confusing `_source` with the inverted index.** `_source` retains JSON for retrieval, whereas analyzers produce terms for search. Keeping `_source` does not mean every spelling variant will automatically match.
 
-**Lỗi 4 — Dùng `term` trên `text` để tìm câu tiếng Việt.** `term` không thực hiện text analysis như `match`; cần query phù hợp và mapping đúng.
+**Mistake 4 — Using `term` on `text` to search Vietnamese phrases.** `term` does not perform text analysis like `match`; use the right query and mapping.
 
-**Lỗi 5 — Dùng analyzer text bỏ dấu cho SKU và ID.** Mã định danh cần được xử lý như dữ liệu exact hoặc bằng normalizer có chủ đích.
+**Mistake 5 — Using a diacritic-folding text analyzer for SKUs and IDs.** Identifiers must be handled as exact data or with an intentional normalizer.
 
-**Lỗi 6 — Coi bỏ dấu là đồng nghĩa hoặc sửa lỗi gõ.** Accent folding không hiểu nghĩa câu, không thay thế synonym, fuzzy, tokenizer ngôn ngữ hay semantic search.
+**Mistake 6 — Treating diacritic folding as synonym matching or typo correction.** Accent folding does not understand sentence meaning, nor does it replace synonyms, fuzziness, linguistic tokenizers, or semantic search.
 
-**Lỗi 7 — Quên kiểm tra `đ/Đ` và Unicode tổ hợp.** Một phép biến đổi chưa được test với dữ liệu thực tế có thể làm hai cách viết không còn tương thích.
+**Mistake 7 — Forgetting to test `đ/Đ` and combining Unicode.** Untested transformations on real data can cause two spellings to become incompatible.
 
-**Lỗi 8 — Dùng `minimum_should_match` sai cấp.** `bool.minimum_should_match: 1` có nghĩa một nhánh should khớp, không phải một tỷ lệ token cần khớp trên mọi field.
+**Mistake 8 — Using `minimum_should_match` at the wrong level.** `bool.minimum_should_match: 1` means one `should` clause must match, not a percentage of tokens across every field.
 
-**Lỗi 9 — Đo boost bằng dataset chỉ vài document.** BM25 phụ thuộc thống kê corpus; ranking khi có hàng triệu document có thể khác.
+**Mistake 9 — Tuning boosts on a dataset of just a few documents.** BM25 depends on corpus statistics; ranking with millions of documents can differ.
 
-**Lỗi 10 — Kỳ vọng `_source` bị biến đổi theo analyzer.** Multi-fields không viết thêm `title.folded` vào JSON nguồn. Nếu ứng dụng cần xuất tên không dấu, hãy chuẩn hóa ở tầng hiển thị/cơ chế phù hợp nhưng vẫn giữ dữ liệu gốc.
+**Mistake 10 — Expecting `_source` to be transformed by analyzers.** Multi-fields do not write `title.folded` into the source JSON. If the app needs to output an unaccented name, normalize at the display layer or appropriate mechanism while keeping original data.
 
-**Lỗi 11 — Tưởng thêm multi-field lập tức áp dụng cho document cũ.** Index cũ cần được cập nhật/reindex để có term tương ứng trong subfield mới.
+**Mistake 11 — Assuming adding a multi-field immediately applies to existing documents.** Old indices must be updated/reindexed to populate terms in the new subfield.
 
-**Lỗi 12 — Bỏ qua kiểm thử highlight.** Match ở subfield đã folding không đảm bảo mọi highlighter luôn tô đúng văn bản gốc ở mọi cấu hình; cần xác minh và có fallback.
+**Mistake 12 — Skipping highlight verification.** Matching on a folded subfield does not guarantee every highlighter highlights the original text in every configuration; verify and provide a fallback.
 
-**Lỗi 13 — Dùng nhánh không dấu như bằng chứng định danh.** Tên người, địa danh, mã định danh và dữ liệu nhạy nghĩa phải có chính sách đối sánh/xác minh nghiêm ngặt hơn tìm kiếm hàng hóa thông thường.
+**Mistake 13 — Using the unaccented branch as proof of identity.** Personal names, place names, identifiers, and ambiguity-sensitive data require stricter matching/verification policies than general product search.
 
-## 19. Bài tập thực hành
+## 19. Hands-On Exercises
 
-### Bài 1 — Xác minh văn bản gốc
+### Exercise 1 — Verifying Original Text
 
-Tạo `vi_search_demo` như phần 5, ghi document p-001 rồi dùng `GET /_doc/id`. Kiểm tra `_source.title` và so sánh nó với kết quả `_analyze` của `vi_fold`.
+Create `vi_search_demo` as in Section 5, index document p-001, then call `GET /_doc/id`. Inspect `_source.title` and compare it with `_analyze` output for `vi_fold`.
 
-**Kết quả mong đợi:** văn bản gốc vẫn chứa dấu; token dùng để tìm không dấu được tạo ở chỉ mục khác, không thay đổi JSON đã lưu.
+**Expected outcome:** original text retains diacritics; unaccented search tokens are built in a separate index representation without altering stored JSON.
 
-### Bài 2 — Truy vấn theo hai chiều
+### Exercise 2 — Bidirectional Queries
 
-Chạy `multi_match` cho cả `“cà phê sữa đá”` và `“ca phe sua da”`. Ghi `_id`, thứ tự hits và score. Thay boost ở `title` và `title.folded`, quan sát sự khác biệt.
+Run `multi_match` for both `“cà phê sữa đá”` and `“ca phe sua da”`. Record `_id`, hit order, and scores. Adjust boosts on `title` and `title.folded` and observe differences.
 
-**Kết quả mong đợi:** có thể tìm document dù dấu ở query và dữ liệu khác nhau; score phụ thuộc nhiều tín hiệu chứ không chỉ boost.
+**Expected outcome:** documents are found even when diacritics differ between query and data; scores depend on multiple signals, not just boosts.
 
-### Bài 3 — Đo false positives
+### Exercise 3 — Measuring False Positives
 
-Thêm document thử nghiệm chứa các từ `ma`, `má`, `mã` trong ngữ cảnh khác nhau. Tìm bằng từng query có dấu và không dấu, so sánh nhánh giữ dấu với nhánh folded.
+Add test documents containing `ma`, `má`, `mã` in different contexts. Query with both accented and unaccented queries, comparing the diacritic-preserving branch and the folded branch.
 
-**Kết quả mong đợi:** mô tả rõ việc tăng recall có thể làm kết quả cùng token folding bị lẫn; đề xuất điều chỉnh boost/filter.
+**Expected outcome:** clearly describe how higher recall can mix results sharing folded tokens; propose boost/filter adjustments.
 
-### Bài 4 — Kiểm tra exact SKU
+### Exercise 4 — Checking Exact SKU
 
-So sánh `term sku=CF-001` và `match title=ca phe`. Cố gắng bỏ dấu/đổi chữ của SKU và xem kết quả. Nêu lý do không dùng cùng analyzer cho cả hai.
+Compare `term sku=CF-001` and `match title=ca phe`. Try stripping diacritics/changing characters on the SKU and observe the result. Explain why the same analyzer is not used for both.
 
-**Kết quả mong đợi:** phân biệt exact lookup với full-text search.
+**Expected outcome:** distinguish exact lookup from full-text search.
 
-### Bài 5 — Phrase và highlight
+### Exercise 5 — Phrase and Highlighting
 
-Tìm `“ca phe sua da”` trên `title.folded` bằng `match_phrase`; sau đó thêm `matched_fields` cho highlight. Kiểm tra đoạn hiển thị có giữ dấu và bôi đúng phần mong muốn không.
+Search for `“ca phe sua da”` on `title.folded` using `match_phrase`; then add `matched_fields` for highlighting. Check whether the highlighted snippet preserves diacritics and highlights the expected span.
 
-**Kết quả mong đợi:** hiểu vị trí token, sự khác biệt giữa match và kết quả hiển thị, và giới hạn cần kiểm thử của highlighter.
+**Expected outcome:** understand token positions, the difference between matching and display output, and highlighter limitations requiring testing.
 
-### Bài 6 — Unicode và chữ `đ`
+### Exercise 6 — Unicode and `đ`
 
-Thử `_analyze` trên `“Đà Nẵng”`, `“đèn bàn”`, `“Mã số”` ở hai analyzer, bổ sung biến thể chuỗi Unicode từ nguồn thử nghiệm. Ghi chính xác output theo phiên bản Elasticsearch.
+Test `_analyze` on `“Đà Nẵng”`, `“đèn bàn”`, and `“Mã số”` across both analyzers, adding Unicode variants from a test source. Record exact output on your Elasticsearch version.
 
-**Kết quả mong đợi:** không dựa vào giả định mà xác nhận khả năng folding, đề xuất chính sách normalization khi cần.
+**Expected outcome:** confirm folding behavior rather than assuming, and propose a normalization policy where needed.
 
-### Bài 7 — Benchmark truy vấn
+### Exercise 7 — Query Benchmarking
 
-Trên dataset thử nghiệm đủ lớn và có nguồn đánh giá, so sánh query chỉ có `title` với query kết hợp `title.folded`. Thu thập Recall@K, Precision@K, p95 latency và dung lượng index.
+On a sufficiently large test dataset with relevance judgments, compare querying only `title` against combining `title.folded`. Collect Recall@K, Precision@K, p95 latency, and index size.
 
-**Kết quả mong đợi:** biết quyết định đa trường bằng chất lượng tìm kiếm **và** chi phí vận hành, không dựa duy nhất vào một lần query thành công.
+**Expected outcome:** justify multi-field decisions using both search quality **and** operational cost, rather than a single successful query.
 
-### Bài 8 — Kế hoạch reindex có rollback
+### Exercise 8 — Reindex Plan with Rollback
 
-Giả định production hiện chỉ có analyzer giữ dấu. Lập kế hoạch thêm multi-fields, tạo index phiên bản mới, reindex, kiểm tra search có dấu/không dấu, đồng bộ writer trong lúc cutover và chuyển alias.
+Assume production currently only has a diacritic-preserving analyzer. Plan adding multi-fields, creating a new versioned index, reindexing, testing accented/unaccented search, syncing concurrent writers during cutover, and switching aliases.
 
-**Kết quả mong đợi:** xác định rõ vì sao không thể chỉ sửa mapping rồi coi mọi document cũ đã có term folded.
+**Expected outcome:** clearly explain why you cannot just update the mapping and expect existing documents to have folded terms.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao tìm không dấu và giữ nguyên văn bản gốc là hai yêu cầu khác nhau?
-2. `_source.title` khác gì `title` và `title.folded` trong Lucene index?
-3. Mục đích của `lowercase` và `asciifolding` khác nhau thế nào?
-4. Tại sao không nên dùng một field folding duy nhất nếu muốn ưu tiên chính tả gốc?
-5. Multi-fields có làm JSON `_source` chứa thêm `title.folded` không?
-6. Vì sao query không dấu `“ca phe”` có thể tìm ra document `“Cà phê”`?
-7. Tại sao query `“cà phê”` có thể xếp hạng khác query `“ca phe”`?
-8. `term title.raw` và `match title.folded` khác nhau ở mục đích nào?
-9. `match_phrase` phụ thuộc những thông tin gì ngoài chuỗi token?
-10. Vì sao `“ma”`, `“má”`, `“mã”` là ví dụ quan trọng khi đánh giá precision?
-11. `preserve_original: true` trong `asciifolding` có ưu/nhược điểm gì so với multi-fields?
-12. Tại sao `keyword.normalizer` không thay thế một analyzer full-text?
-13. Accent folding có sửa lỗi gõ và tìm từ đồng nghĩa không?
-14. Vì sao phân đoạn từ tiếng Việt là bài toán khác bỏ dấu?
-15. Khi dùng highlight trên trường đã folding, cần kiểm tra điều gì?
-16. Tại sao cần đánh giá ký tự `đ/Đ` và biểu diễn Unicode tổ hợp?
-17. Khi thêm multi-field sau khi đã có dữ liệu, vì sao thường cần reindex?
-18. Cách nào giúp chuyển index cũ sang mapping mới mà vẫn có đường rollback?
-19. Vì sao phải đo cả relevance và query latency khi thêm nhiều field?
-20. Trong nghiệp vụ nào không được dùng khớp không dấu làm bằng chứng định danh duy nhất?
+1. Why are accent-insensitive search and preserving original text two distinct requirements?
+2. How does `_source.title` differ from `title` and `title.folded` in the Lucene index?
+3. How do the goals of `lowercase` and `asciifolding` differ?
+4. Why should you avoid using only a single folded field if you want to prioritize original spelling?
+5. Do multi-fields cause `_source` JSON to contain an extra `title.folded` field?
+6. Why can the unaccented query `“ca phe”` find the document `“Cà phê”`?
+7. Why can the query `“cà phê”` rank differently from `“ca phe”`?
+8. How do `term title.raw` and `match title.folded` differ in purpose?
+9. What information beyond the token strings does `match_phrase` depend on?
+10. Why are `“ma”`, `“má”`, and `“mã”` important examples when evaluating precision?
+11. What are the pros and cons of `asciifolding` with `preserve_original: true` compared to multi-fields?
+12. Why does `keyword.normalizer` not replace a full-text analyzer?
+13. Does accent folding fix typos and match synonyms?
+14. Why is Vietnamese word segmentation a different problem from diacritic stripping?
+15. When highlighting on a folded field, what must be verified?
+16. Why should `đ/Đ` and combining Unicode representations be tested explicitly?
+17. When adding a multi-field after data is already indexed, why is reindexing usually necessary?
+18. How do you migrate an old index to a new mapping while keeping a rollback path?
+19. Why must both relevance and query latency be measured when adding multiple fields?
+20. In which business cases must unaccented matching never be used as sole proof of identity?
 
-## 21. Tổng kết và hướng học tiếp
+## 21. Summary and Next Steps
 
-Một thiết kế tìm kiếm tiếng Việt đáng tin cậy **không đánh đổi văn bản gốc lấy khả năng tìm không dấu**. Thay vào đó, hãy giữ `_source` chứa chuỗi gốc, lập chỉ mục bằng nhánh `text` giữ dấu cùng nhánh `text` folding, dùng `keyword` cho giá trị cần đối sánh chính xác, và kết hợp các trường trong Query DSL với trọng số được kiểm thử.
+A reliable Vietnamese search design **never trades away original text for accent-insensitive search**. Instead, store the original string in `_source`, index using both a diacritic-preserving `text` branch and a folded `text` branch, use `keyword` for values requiring exact matching, and combine fields in Query DSL with tested weights.
 
-Từ bài này có thể học sâu hơn về **analyzer tiếng Việt**, token graph, synonym theo ngữ cảnh, search-as-you-type, fuzzy matching, relevance scoring/BM25, highlighting, reindex và alias cutover, rồi kết hợp lexical search với vector search khi nghiệp vụ yêu cầu hiểu nghĩa. Dù triển khai bằng REST, Java API Client hay Spring Data Elasticsearch, tiêu chuẩn thành công vẫn là: **tìm đúng nội dung có dấu/không dấu, không làm mất bản gốc, và giữ hiệu năng cùng chất lượng kết quả đo lường được**.
+From this lesson, you can explore deeper topics including **Vietnamese analyzers**, token graphs, domain-specific synonyms, search-as-you-type, fuzzy matching, BM25/relevance scoring, highlighting, reindexing and alias cutover, and combining lexical search with vector search when semantic understanding is required. Whether implemented via REST, the Java API Client, or Spring Data Elasticsearch, the success criterion remains: **find the right content with or without diacritics, never lose the original text, and maintain measurable performance and result quality**.

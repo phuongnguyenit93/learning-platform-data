@@ -1,27 +1,27 @@
-# Giới hạn catalog: phiên bản đề xuất không phải kết quả phân giải bắt buộc trong Gradle
+# Catalog Limitations: Requested Versions Are Not Forced Resolution Results in Gradle
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-**Version catalog** là nơi đặt tên và tập trung khai báo tọa độ dependency, plugin và những version mong muốn. Nhưng một con số xuất hiện trong **gradle/libs.versions.toml** không nhất thiết là **con số Gradle sẽ đưa lên compileClasspath/runtimeClasspath**. Khi nhiều dependency bắc cầu, constraint hay platform tham gia cùng một graph, Gradle thực hiện **dependency resolution** để chọn version cuối cùng.
+A **version catalog** is where you name and centralize declarations of dependency coordinates, plugins, and desired versions. However, a number appearing in **gradle/libs.versions.toml** is not necessarily the **number Gradle will place on compileClasspath/runtimeClasspath**. When multiple transitive dependencies, constraints, or platforms participate in the same graph, Gradle runs **dependency resolution** to select the final version.
 
-Đây là một giới hạn quan trọng của catalog: **catalog làm nhất quán cách yêu cầu dependency, không tự tạo một khóa phiên bản toàn cục và không thay thế bộ giải dependency**.
+This is a critical limitation of catalogs: **a catalog standardizes how dependencies are requested, does not create a global version lock on its own, and does not replace the dependency resolver**.
 
-Sau bài này bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **catalog version**, **requested version**, **selected/resolved version** và **locked version**.
-2. Hiểu vì sao **version.ref** được nhiều alias dùng chung không bảo đảm các module được resolve theo cùng phiên bản.
-3. Dự đoán kết quả của Gradle khi thư viện direct yêu cầu **1.0**, còn dependency transitive yêu cầu **2.0**.
-4. Biết rằng TOML version đơn giản mang nghĩa **require**, **không phải strictly**; nhưng **rich version** trong catalog có thể đặt **strictly/prefer/reject** một cách tường minh.
-5. Dùng **dependencies**, **dependencyInsight** để xem version được chọn trong **đúng configuration**.
-6. Hiểu khác biệt giữa **version catalog**, **dependency constraints**, **platform/BOM**, **enforcedPlatform**, **dependency locking** và **dependency verification**.
-7. Tạo bài lab có Java 17, Gradle Groovy DSL và local Maven repository, **không dựa vào dependency từ Internet**, để quan sát phiên bản catalog 1.0 được resolve thành 2.0.
-8. Chọn giải pháp đúng để quản lý phiên bản mà không lạm dụng **force** hay nhầm kết quả của thư viện test với runtime của ứng dụng.
+1. Distinguish **catalog version**, **requested version**, **selected/resolved version**, and **locked version**.
+2. Understand why sharing **version.ref** across multiple aliases does not guarantee modules resolve to the same version.
+3. Predict Gradle's outcome when a direct library requests **1.0**, while a transitive dependency requests **2.0**.
+4. Know that a simple TOML version means **require**, **not strictly**; yet a **rich version** in a catalog can explicitly set **strictly/prefer/reject**.
+5. Use **dependencies** and **dependencyInsight** to inspect selected versions in the **exact configuration**.
+6. Understand the differences among **version catalog**, **dependency constraints**, **platform/BOM**, **enforcedPlatform**, **dependency locking**, and **dependency verification**.
+7. Build a lab with Java 17, Gradle Groovy DSL, and a local Maven repository, **relying on no external internet dependencies**, to observe catalog version 1.0 resolve to 2.0.
+8. Choose the right solution to manage versions without abusing **force** or confusing test library results with application runtime.
 
-Ví dụ chính dùng **build.gradle** (Groovy DSL); có đoạn tương ứng cho **build.gradle.kts**. Bài không giả định một thư viện “demo” đang tồn tại trên Maven Central: chính lab sẽ tạo module cục bộ.
+The main example uses **build.gradle** (Groovy DSL), with corresponding notes for **build.gradle.kts**. This lesson does not assume a “demo” library exists on Maven Central: the lab generates local modules itself.
 
-## 1. Bốn giá trị thường bị lẫn lộn
+## 1. Four Values Often Confused
 
-Ví dụ một catalog:
+Example catalog:
 
 ~~~toml
 # gradle/libs.versions.toml
@@ -32,7 +32,7 @@ engine = "1.0"
 engine = { module = "demo:engine", version.ref = "engine" }
 ~~~
 
-Trong **build.gradle**:
+In **build.gradle**:
 
 ~~~groovy
 plugins {
@@ -44,60 +44,60 @@ dependencies {
 }
 ~~~
 
-Các khái niệm:
+Concepts:
 
-| Khái niệm | Nó ở đâu? | Ý nghĩa thực tế |
+| Concept | Where Is It? | Practical Meaning |
 | --- | --- | --- |
-| **Catalog version** | **[versions] engine = "1.0"** | Giá trị được alias tham chiếu để **tạo yêu cầu dependency** |
-| **Requested version** | Dependency **demo:engine:1.0** qua **libs.engine** | Version mà một cạnh trong graph yêu cầu |
-| **Selected/resolved version** | Kết quả **runtimeClasspath/compileClasspath** | Version Gradle chọn cho module này sau conflict resolution, constraints, platforms, rules... |
-| **Locked version** | Lock state nếu bật dependency locking | Version được giữ từ lần giải trước theo lockfile; không phải mặc định của catalog |
+| **Catalog version** | **[versions] engine = "1.0"** | Value referenced by an alias to **create a dependency request** |
+| **Requested version** | Dependency **demo:engine:1.0** via **libs.engine** | Version requested by one edge in the graph |
+| **Selected/resolved version** | Result of **runtimeClasspath/compileClasspath** | Version Gradle picks for this module after conflict resolution, constraints, platforms, rules... |
+| **Locked version** | Lock state if dependency locking is enabled | Version retained from a previous resolution via lockfile; not a catalog default |
 
-**Catalog không trực tiếp là dependency graph.** Tệp TOML mô tả một tập alias và version, còn một dependency thực sự được đưa vào graph khi project dùng alias ấy (ví dụ **implementation libs.engine**), một plugin thêm nó hoặc một cạnh transitive yêu cầu nó.
+**A catalog is not directly a dependency graph.** The TOML file describes a set of aliases and versions, whereas a dependency only enters the graph when a project uses that alias (e.g., **implementation libs.engine**), a plugin adds it, or a transitive edge requests it.
 
-Một alias nằm trong catalog nhưng **không được sử dụng** không tự làm Gradle đưa module đó vào runtimeClasspath. Một version trong **[versions]** chưa được alias tham chiếu cũng không có ảnh hưởng đến resolution.
+An alias sitting in the catalog **without being used** does not cause Gradle to put that module on `runtimeClasspath`. A version in **[versions]** not referenced by any alias also has no effect on resolution.
 
-### 1.1. Câu “version trong catalog chỉ là đề xuất” phải hiểu chính xác
+### 1.1. Understanding “A Version in a Catalog Is Only a Suggestion” Precisely
 
-Với:
+With:
 
 ~~~toml
 [versions]
 engine = "1.0"
 ~~~
 
-Gradle xem giá trị đơn giản **"1.0"** là **required version** khi alias dùng nó. Điều này **mạnh hơn một soft prefer** nhưng **yếu hơn một strictly constraint**: khi graph xuất hiện một yêu cầu version cao hơn, **1.0 có thể được nâng lên**.
+Gradle treats the simple string **"1.0"** as a **required version** when an alias uses it. This is **stronger than a soft prefer** yet **weaker than a strictly constraint**: when a higher version request appears in the graph, **1.0 can be upgraded**.
 
-Vì vậy không nên nói **"catalog luôn dùng prefer"** — câu đó không chính xác về mặt API. Phát biểu đúng là:
+Therefore, you should not say **“catalogs always use prefer”** — that statement is inaccurate regarding the API. The accurate statement is:
 
-> Version thường trong catalog trở thành yêu cầu version thông thường, **không cưỡng chế kết quả cuối cùng**; muốn giới hạn cứng phải khai báo cơ chế constraint/locking phù hợp.
+> Regular versions in a catalog become standard version requirements and **do not force the final result**; to impose hard bounds, declare an appropriate constraint/locking mechanism.
 
-Bên dưới ta sẽ thấy TOML cũng hỗ trợ **strictly**, **prefer** và **reject**, nên giới hạn của catalog không có nghĩa catalog **không bao giờ** biểu đạt một version constraint mạnh. Giới hạn là **catalog không tự động kiểm soát toàn bộ graph chỉ nhờ con số/alias đã khai báo**.
+Below we will see that TOML also supports **strictly**, **prefer**, and **reject**, so catalog limitations do not mean a catalog can **never** express a strong version constraint. The limitation is that **a catalog does not automatically govern the entire graph merely because a number/alias was declared**.
 
-## 2. Gradle thực sự phân giải version như thế nào?
+## 2. How Does Gradle Actually Resolve Versions?
 
-Khi Gradle cần **runtimeClasspath** cho Java application, nó duyệt các dependency edges từ:
+When Gradle needs **runtimeClasspath** for a Java application, it traverses dependency edges from:
 
-- **Direct dependencies** khai báo bởi project: **implementation**, **runtimeOnly**, **api** (ở module java-library), ...
-- **Transitive dependencies** trong metadata của các module đã chọn.
-- **Constraints** do project hoặc các modules/platform khai báo.
-- **Version requirements** như require, strictly, prefer, reject và ranges.
-- **Resolution rules**, module metadata/variants, và dependency locking (nếu có).
+- **Direct dependencies** declared by the project: **implementation**, **runtimeOnly**, **api** (in a `java-library` module), ...
+- **Transitive dependencies** in the metadata of selected modules.
+- **Constraints** declared by the project or modules/platforms.
+- **Version requirements** such as `require`, `strictly`, `prefer`, `reject`, and ranges.
+- **Resolution rules**, module metadata/variants, and dependency locking (if enabled).
 
-Trong trường hợp thông thường, khi **cùng group:name** bị yêu cầu ở version **1.0** và **2.0** mà không có ràng buộc khác, Gradle chọn **version cao nhất được chấp nhận**, ở đây là **2.0**.
+In the normal case, when the **same group:name** is requested at versions **1.0** and **2.0** with no other constraints, Gradle selects the **highest acceptable version**, which here is **2.0**.
 
-### 2.1. Graph minh họa
+### 2.1. Illustrative Graph
 
-Giả sử:
+Suppose:
 
 ~~~text
 :app
-├── demo:engine:1.0               <- dùng libs.engine từ catalog
-└── demo:client:1.0               <- dùng libs.client từ catalog
-    └── demo:engine:2.0           <- nằm trong POM của client
+├── demo:engine:1.0               <- uses libs.engine from catalog
+└── demo:client:1.0               <- uses libs.client from catalog
+    └── demo:engine:2.0           <- inside client's POM
 ~~~
 
-Graph sau khi Gradle giải:
+Graph after Gradle resolution:
 
 ~~~text
 :app
@@ -106,74 +106,74 @@ Graph sau khi Gradle giải:
     └── demo:engine:2.0
 ~~~
 
-**Không phải Gradle dùng đồng thời hai phiên bản engine** trong cùng graph của configuration này. Nó chọn **engine:2.0** và thông báo rằng một yêu cầu **engine:1.0** đã bị điều chỉnh thành **2.0**.
+**Gradle does not use both versions of engine simultaneously** in the same configuration's graph. It selects **engine:2.0** and reports that the **engine:1.0** request was adjusted to **2.0**.
 
-**Thứ tự**:
+**Declaration order**:
 
 ~~~groovy
 implementation libs.engine
 implementation libs.client
 ~~~
 
-so với:
+versus:
 
 ~~~groovy
 implementation libs.client
 implementation libs.engine
 ~~~
 
-không quyết định phiên bản thắng. Dòng được khai báo trước không có quyền ưu tiên đặc biệt trong version conflict resolution.
+does not decide which version wins. The line declared first holds no special priority in version conflict resolution.
 
-### 2.2. Direct dependency không đương nhiên mạnh hơn transitive
+### 2.2. A Direct Dependency Is Not Inherently Stronger Than a Transitive One
 
-Dòng:
+The line:
 
 ~~~groovy
 implementation libs.engine
 ~~~
 
-có thể là yêu cầu trực tiếp của app cho engine 1.0. Nhưng một library khác trong graph vẫn có thể yêu cầu engine 2.0. Nếu chỉ có các yêu cầu thông thường, Gradle được phép nâng direct engine 1.0 lên 2.0.
+may be the app's direct request for engine 1.0. Yet another library in the graph can still request engine 2.0. With only regular requirements, Gradle is allowed to upgrade direct engine 1.0 to 2.0.
 
-**Phiên bản ghi rõ trong code không đồng nghĩa strict pin.** Điều này đúng cho cả string notation:
+**Writing a version explicitly in code does not equal a strict pin.** This holds true for both string notation:
 
 ~~~groovy
 implementation 'demo:engine:1.0'
 ~~~
 
-và alias:
+and aliases:
 
 ~~~groovy
 implementation libs.engine
 ~~~
 
-Nếu hai cách cùng tạo yêu cầu **demo:engine:1.0**, bộ giải phiên bản cơ bản đối xử tương đương. Alias không thêm quyền ưu tiên bí mật.
+If both ways create the request **demo:engine:1.0**, the basic version resolver treats them identically. An alias adds no secret priority.
 
-### 2.3. Một configuration là một lần xét graph
+### 2.3. One Configuration Equals One Graph Resolution
 
-Với Java plugin, **compileClasspath**, **runtimeClasspath**, **testCompileClasspath** và **testRuntimeClasspath** có graph khác nhau. Ví dụ test dependencies yêu cầu engine 3.0, nhưng runtime của app chỉ cần 2.0; kết quả có thể là:
+With the Java plugin, **compileClasspath**, **runtimeClasspath**, **testCompileClasspath**, and **testRuntimeClasspath** have distinct graphs. For example, test dependencies might request engine 3.0 while app runtime only needs 2.0; the result can be:
 
-| Configuration | Version engine có thể được chọn |
+| Configuration | Engine version that may be selected |
 | --- | --- |
 | **compileClasspath** | 2.0 |
 | **runtimeClasspath** | 2.0 |
 | **testRuntimeClasspath** | 3.0 |
 
-Đây là ví dụ **giả định có nhánh test yêu cầu 3.0**, không phải kết quả cố định cho mọi build. Nó cho thấy **cùng một libs.versions.toml** không ép mọi configuration chọn cùng version nếu các nhánh dependency khác nhau.
+This is an example **assuming a test branch requests 3.0**, not a fixed result for every build. It demonstrates that **the same libs.versions.toml** does not force every configuration to select the same version if dependency branches differ.
 
-**Luôn nêu đúng project và configuration khi nói “Gradle chọn version X”.**
+**Always name the exact project and configuration when saying “Gradle selected version X”.**
 
-## 3. Những gì catalog thực sự làm tốt
+## 3. What Catalogs Actually Do Well
 
-Version catalogs vẫn rất hữu ích:
+Version catalogs remain very useful:
 
-1. **Centralized coordinates:** thay vì lặp **group:name:version** khắp module, đặt alias ở TOML.
-2. **Type-safe accessors:** dùng **libs.engine**, **libs.client**, IDE hỗ trợ gợi ý và phát hiện alias sai.
-3. **Version references:** nhiều alias cùng dùng **version.ref = "..."**, giảm version strings bị lặp.
-4. **Bundles:** gom nhiều alias thành một nhóm dependencies dùng chung.
-5. **Plugin aliases:** quản lý plugin IDs/versions dùng trong **plugins DSL**.
-6. **Nhiều modules dùng cùng tên dependency:** giảm khác biệt do gõ nhầm hoặc quên cập nhật script.
+1. **Centralized coordinates:** instead of repeating **group:name:version** across modules, place aliases in TOML.
+2. **Type-safe accessors:** use **libs.engine**, **libs.client**; IDEs provide autocomplete and catch invalid aliases.
+3. **Version references:** multiple aliases share **version.ref = "..."**, reducing duplicated version strings.
+4. **Bundles:** group multiple aliases into a shared dependency bundle.
+5. **Plugin aliases:** manage plugin IDs/versions used in the **plugins DSL**.
+6. **Multiple modules using the same dependency name:** reduces differences caused by typos or forgotten script updates.
 
-Ví dụ TOML:
+TOML example:
 
 ~~~toml
 [versions]
@@ -188,7 +188,7 @@ client = { module = "demo:client", version.ref = "client" }
 runtime-stack = ["engine", "client"]
 ~~~
 
-Và trong Groovy DSL:
+And in Groovy DSL:
 
 ~~~groovy
 dependencies {
@@ -196,11 +196,11 @@ dependencies {
 }
 ~~~
 
-Bundle yêu cầu cả engine và client theo các alias trong catalog, **không phải một BOM** và **không làm graph “khóa 1.0”**. Client vẫn có thể yêu cầu engine 2.0 như ví dụ trên.
+The bundle requests both engine and client per the catalog aliases; it is **not a BOM** and **does not make the graph “lock 1.0”**. Client can still request engine 2.0 as in the example above.
 
-### 3.1. version.ref không phải alignment
+### 3.1. version.ref Is Not Alignment
 
-Giả sử ba thư viện liên quan đều được trỏ vào một version key:
+Suppose three related libraries point to one version key:
 
 ~~~toml
 [versions]
@@ -212,26 +212,26 @@ api = { module = "org.example:api", version.ref = "stack" }
 transport = { module = "org.example:transport", version.ref = "stack" }
 ~~~
 
-Những cạnh trực tiếp từ ba aliases đều có requested version **1.5**. Nhưng **transport** có thể bị một nhánh transitive yêu cầu **1.6** và được Gradle chọn **1.6**, trong khi core/api vẫn là **1.5**. Đó là **không đồng bộ resolved versions**, dù TOML dùng cùng **version.ref**.
+The direct edges from the three aliases all have requested version **1.5**. However, **transport** could be requested at **1.6** by a transitive branch and get resolved to **1.6**, while core/api stay at **1.5**. That is **unaligned resolved versions**, despite TOML using the same **version.ref**.
 
-Nếu thư viện thuộc một **release train** phải dùng version thống nhất, hãy dùng **platform/BOM hoặc alignment metadata** có đủ constraints, không chỉ một key TOML.
+If libraries belong to a **release train** that must share a uniform version, use a **platform/BOM or alignment metadata** with sufficient constraints, not merely one TOML key.
 
-### 3.2. Bundle cũng không thêm policy conflict resolution
+### 3.2. Bundles Also Add No Conflict Resolution Policy
 
-Một bundle:
+A bundle:
 
 ~~~toml
 [bundles]
 networking = ["http-api", "http-client", "http-logging"]
 ~~~
 
-chỉ là **danh sách alias**. Nó không tự thêm constraints hoặc đảm bảo ba modules cùng version. Nếu một alias không cần xuất hiện ở một configuration, dùng bundle bừa còn có thể thêm dependency không cần thiết.
+is merely **an alias list**. It does not add constraints or guarantee the three modules share a version. If one alias does not belong in a configuration, blindly using a bundle can add unnecessary dependencies.
 
-**Catalog cho phép biểu đạt cấu trúc rõ ràng; không thay thế việc hiểu dependency graph.**
+**Catalogs let you express structure clearly; they do not replace understanding the dependency graph.**
 
-## 4. Cấu trúc TOML và cách version được truyền vào declaration
+## 4. TOML Structure and How Versions Enter Declarations
 
-Với default catalog, Gradle tự nhận diện **gradle/libs.versions.toml** trong root build (nếu không bị cấu hình khác thay thế). Bốn bảng cơ bản:
+For the default catalog, Gradle auto-detects **gradle/libs.versions.toml** in the root build (unless overridden by other settings). Four basic tables:
 
 ~~~toml
 [versions]
@@ -245,73 +245,73 @@ beta = { group = "demo", name = "beta", version = "2.0" }
 set = ["alpha", "beta"]
 
 [plugins]
-# Không thêm plugin giả vào project thực hành nếu chưa có repository cung cấp.
+# Do not add fake plugins to a hands-on project without a repository providing them.
 ~~~
 
-- **[versions]** khai báo version strings hoặc rich version objects.
-- **[libraries]** khai báo GAV/library aliases.
-- **[bundles]** nhóm **library aliases**.
-- **[plugins]** khai báo plugin IDs và versions (plugin version có semantics riêng).
+- **[versions]** declares version strings or rich version objects.
+- **[libraries]** declares GAV/library aliases.
+- **[bundles]** groups **library aliases**.
+- **[plugins]** declares plugin IDs and versions (plugin versions have distinct semantics).
 
-TOML được Gradle đọc ở giai đoạn cấu hình để sinh accessors, nhưng **chưa có nghĩa module trong [libraries] đã được resolved**. Chỉ khi script dùng alias trong **dependencies** hoặc cơ chế tương đương, Gradle mới đưa yêu cầu đó vào dependency graph.
+TOML is read by Gradle during configuration to generate accessors, which **does not mean modules in [libraries] have been resolved**. Only when a script uses an alias in **dependencies** or an equivalent mechanism does Gradle add that request to the dependency graph.
 
-### 4.1. Catalog không làm phát sinh dependency nếu chỉ khai báo alias
+### 4.1. A Catalog Does Not Trigger Dependencies Merely by Declaring Aliases
 
-Nếu TOML có:
+If TOML contains:
 
 ~~~toml
 [libraries]
 unused = { module = "demo:unused", version = "1.0" }
 ~~~
 
-nhưng không có dòng **implementation libs.unused** hoặc một sử dụng khác kéo module vào graph, **demo:unused** không xuất hiện chỉ vì alias tồn tại. Đây cũng là lý do catalog không thể coi là một **danh sách tất cả dependencies thực tế của project**.
+but there is no **implementation libs.unused** line or other usage pulling the module into the graph, **demo:unused** will not appear just because the alias exists. This is also why a catalog cannot be treated as a **list of all actual dependencies of a project**.
 
-### 4.2. Có thể định nghĩa alias không version
+### 4.2. Versionless Aliases Can Be Defined
 
 ~~~toml
 [libraries]
 engine = { module = "demo:engine" }
 ~~~
 
-Dòng trên tạo alias cho **tọa độ module mà chưa cung cấp version**. Nó hợp lý khi **platform/BOM hoặc một constraint khác** đưa version vào graph. Nhưng nếu graph không có bất kỳ version requirement đủ để chọn version, resolution có thể lỗi **không có version**.
+This line creates an alias for the **module coordinate without supplying a version**. It makes sense when a **platform/BOM or another constraint** supplies the version in the graph. However, if the graph has no version requirement sufficient to choose a version, resolution will fail with **missing version**.
 
-Cách này nhấn mạnh catalog làm **khai báo tọa độ**, còn version policy có thể được cung cấp bởi một **component trong graph**.
+This pattern underscores that a catalog **declares coordinates**, while version policy can be supplied by a **component in the graph**.
 
-### 4.3. Tránh hiểu nhầm “đã sửa TOML là mọi module được update”
+### 4.3. Avoid the Misconception “Edited TOML Means Every Module Updated”
 
-Khi đổi:
+When changing:
 
 ~~~toml
 [versions]
 engine = "1.0"
 ~~~
 
-thành:
+to:
 
 ~~~toml
 [versions]
 engine = "1.1"
 ~~~
 
-bạn đang đổi requested version của **những aliases có version.ref tới engine** khi được sử dụng. Bạn **không tự cập nhật**:
+you are changing the requested version of **aliases whose version.ref points to engine** when they are used. You **do not automatically update**:
 
-- dependency edges của thư viện bên thứ ba;
-- mọi version được một plugin tự khai báo;
-- graph của included builds/các builds khác;
-- lockfile cũ;
-- constraints ở platform khác;
-- những dependency được viết bằng string notation không dùng alias;
-- các phần của app đã resolve/cache theo chính sách khác.
+- dependency edges of third-party libraries;
+- versions declared internally by a plugin;
+- graphs of included builds/other builds;
+- old lockfiles;
+- constraints in another platform;
+- dependencies written in string notation without using aliases;
+- parts of the app resolved/cached under different policies.
 
-Sau khi sửa TOML cần **chạy dependency report** và tests. Đừng dựa vào “search text thấy chỉ còn 1.1 trong TOML” để kết luận runtime cũng là 1.1.
+After editing TOML, you must **run dependency reports** and tests. Never rely on “text search shows only 1.1 in TOML” to conclude runtime is also 1.1.
 
-## 5. Bài thực hành Java 17: catalog yêu cầu 1.0 nhưng Gradle chọn 2.0
+## 5. Java 17 Lab: Catalog Requests 1.0 Yet Gradle Selects 2.0
 
-Lab **có thể chạy độc lập với Maven Central** vì tự sinh một Maven repository cục bộ. Cần **JDK 17+**, **Gradle Wrapper hợp lệ** và Gradle/JDK tương thích. Việc chuẩn bị Gradle distribution/toolchain khi máy còn trống có thể cần Internet; riêng **module dependencies của lab** đều nằm trên đĩa.
+This lab **can run independently of Maven Central** because it generates a local Maven repository. You need **JDK 17+**, a **valid Gradle Wrapper**, and a compatible Gradle/JDK. Fetching the Gradle distribution/toolchain on an empty machine may need internet access; **the lab's module dependencies** themselves sit on disk.
 
-**Mục tiêu:** một ứng dụng import **demo.Engine**. Catalog yêu cầu engine 1.0. Một module khác **demo:client:1.0** có POM khai báo transitive dependency engine 2.0. Khi cả hai ở runtimeClasspath, app in **Selected engine: 2.0** dù TOML ghi **1.0**.
+**Goal:** an application imports **demo.Engine**. The catalog requests engine 1.0. Another module **demo:client:1.0** has a POM declaring a transitive dependency on engine 2.0. When both are on `runtimeClasspath`, the app prints **Selected engine: 2.0** even though TOML specifies **1.0**.
 
-### 5.1. Cây thư mục
+### 5.1. Directory Tree
 
 ~~~text
 catalog-resolution-lab/
@@ -327,7 +327,7 @@ catalog-resolution-lab/
 ├── gradlew.bat
 ├── src/
 │   └── main/java/demo/App.java
-└── lab-repo/                         # Được FixtureGenerator tạo
+└── lab-repo/                         # Generated by FixtureGenerator
     └── demo/
         ├── engine/1.0/
         │   ├── engine-1.0.pom
@@ -336,11 +336,11 @@ catalog-resolution-lab/
         │   ├── engine-2.0.pom
         │   └── engine-2.0.jar
         └── client/1.0/
-            ├── client-1.0.pom       # Phụ thuộc engine 2.0
+            ├── client-1.0.pom       # Depends on engine 2.0
             └── client-1.0.jar
 ~~~
 
-**Gradle Wrapper** cần được tạo bởi lệnh Wrapper/Gradle hoặc lấy từ project tin cậy; ví dụ không tự chế **gradle-wrapper.jar**.
+The **Gradle Wrapper** must be generated by the Wrapper/Gradle command or taken from a trusted project; for example, do not fabricate a fake **gradle-wrapper.jar**.
 
 ### 5.2. settings.gradle
 
@@ -348,7 +348,7 @@ catalog-resolution-lab/
 rootProject.name = 'catalog-resolution-lab'
 ~~~
 
-Với default file **gradle/libs.versions.toml**, không cần tự khai báo **versionCatalogs { create('libs') ... }** trong settings.
+With the default **gradle/libs.versions.toml** file, there is no need to manually declare **versionCatalogs { create('libs') ... }** in settings.
 
 ### 5.3. gradle/libs.versions.toml
 
@@ -365,16 +365,16 @@ client = { module = "demo:client", version.ref = "client" }
 all = ["engine", "client"]
 ~~~
 
-Cụ thể:
+Specifically:
 
-- **libs.engine** yêu cầu **demo:engine:1.0**.
-- **libs.client** yêu cầu **demo:client:1.0**.
-- **libs.bundles.all** nếu được dùng sẽ thêm cả hai aliases; không ép engine giữ 1.0.
-- Version **engine = "1.0"** không có nghĩa Gradle đã pin nó bằng **strictly**.
+- **libs.engine** requests **demo:engine:1.0**.
+- **libs.client** requests **demo:client:1.0**.
+- **libs.bundles.all** if used adds both aliases; it does not force engine to stay at 1.0.
+- Version **engine = "1.0"** does not mean Gradle pinned it with **strictly**.
 
-### 5.4. FixtureGenerator.java tạo JAR và Maven POM
+### 5.4. FixtureGenerator.java Creates JARs and Maven POMs
 
-Tạo file **FixtureGenerator.java** ở root project:
+Create **FixtureGenerator.java** in the root project:
 
 ~~~java
 import java.io.IOException;
@@ -456,11 +456,11 @@ public final class FixtureGenerator {
                 """;
         writePom(module, "client", "1.0", dependency);
 
-        // JAR không chứa class, nhưng là một JAR hợp lệ.
+        // JAR contains no classes, yet is a valid JAR.
         try (JarOutputStream ignored = new JarOutputStream(
                 Files.newOutputStream(
                         module.resolve("client-1.0.jar")))) {
-            // POM của client là nguồn cạnh dependency transitive.
+            // Client's POM is the source of the transitive dependency edge.
         }
     }
 
@@ -499,31 +499,31 @@ public final class FixtureGenerator {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **JavaCompiler** từ JDK 17+ tạo **Engine.class** cho version 1.0 và 2.0.
-2. Mỗi JAR engine có cùng **demo.Engine** nhưng method **version()** trả chuỗi khác.
-3. POM engine là Maven metadata tối thiểu, không có transitive dependencies.
-4. Client 1.0 có một JAR rỗng hợp lệ và **POM khai báo engine 2.0**. Nó không cần class Java trong JAR để thể hiện một dependency transitive.
-5. Maven layout chuẩn **group/artifact/version** giúp Gradle đọc các POM trong thư mục **lab-repo**.
-6. **Text blocks** và **String.formatted(...)** là cú pháp Java 17 hợp lệ.
+1. **JavaCompiler** from JDK 17+ builds **Engine.class** for versions 1.0 and 2.0.
+2. Each engine JAR has the same **demo.Engine**, except method **version()** returns a different string.
+3. The engine POM is minimal Maven metadata with no transitive dependencies.
+4. Client 1.0 has a valid empty JAR and a **POM declaring engine 2.0**. It needs no Java classes inside its JAR to represent a transitive dependency.
+5. Standard Maven layout **group/artifact/version** allows Gradle to read the POMs inside **lab-repo**.
+6. **Text blocks** and **String.formatted(...)** are valid Java 17 syntax.
 
-Chạy ở root trên máy có JDK 17+:
+Run at root on a machine with JDK 17+:
 
 ~~~bash
 javac FixtureGenerator.java
 java FixtureGenerator
 ~~~
 
-Phần stdout của generator khi thành công:
+Stdout of the generator on success:
 
 ~~~text
 Generated three Maven modules.
 ~~~
 
-Kiểm tra ba folder **lab-repo/demo/engine/1.0**, **engine/2.0** và **client/1.0** trước khi chạy Gradle.
+Verify the three folders **lab-repo/demo/engine/1.0**, **engine/2.0**, and **client/1.0** before running Gradle.
 
-### 5.5. build.gradle: dùng alias nhưng không khóa version
+### 5.5. build.gradle: Uses Aliases Without Locking Versions
 
 ~~~groovy
 plugins {
@@ -553,12 +553,12 @@ java {
 }
 ~~~
 
-- **application** là core Gradle plugin.
-- **libs.engine** được đọc từ default catalog, yêu cầu engine **1.0**.
-- **libs.client** yêu cầu client **1.0**, nhưng POM của client yêu cầu engine **2.0**.
-- **repositories** dùng local Maven directory; không cần **mavenCentral()**.
-- **application.mainClass** khai báo main class.
-- Java toolchain yêu cầu JDK 17 cho Java compile/run.
+- **application** is a core Gradle plugin.
+- **libs.engine** is read from the default catalog, requesting engine **1.0**.
+- **libs.client** requests client **1.0**, whose POM requests engine **2.0**.
+- **repositories** points to the local Maven directory; no **mavenCentral()** is needed.
+- **application.mainClass** declares the main class.
+- Java toolchain requires JDK 17 for Java compilation/execution.
 
 ### 5.6. src/main/java/demo/App.java
 
@@ -572,9 +572,9 @@ public final class App {
 }
 ~~~
 
-App không import một tên class có version; **demo.Engine** giống nhau ở cả JAR 1.0 và 2.0. Gradle quyết định **JAR phiên bản nào thuộc runtimeClasspath**.
+App does not import a versioned class name; **demo.Engine** is identical in both 1.0 and 2.0 JARs. Gradle determines **which JAR version goes onto runtimeClasspath**.
 
-### 5.7. Chạy project
+### 5.7. Running the Project
 
 Linux/macOS:
 
@@ -592,7 +592,7 @@ Windows PowerShell:
 .\gradlew.bat run
 ~~~
 
-Một phần report phụ thuộc (hình dạng minh họa):
+Partial dependency report (illustrative shape):
 
 ~~~text
 +--- demo:engine:1.0 -> 2.0
@@ -600,17 +600,17 @@ Một phần report phụ thuộc (hình dạng minh họa):
      \--- demo:engine:2.0
 ~~~
 
-Phần stdout **do App in**, khi fixtures và các lệnh được thiết lập như trên:
+Stdout **printed by App**, when fixtures and commands are set up as above:
 
 ~~~text
 Selected engine: 2.0
 ~~~
 
-Lưu ý Gradle có nhiều dòng log khác; **Selected engine: 2.0** là dòng quan trọng cần so với kết quả bạn dự đoán.
+Note that Gradle prints many other log lines; **Selected engine: 2.0** is the important line to compare against your prediction.
 
-### 5.8. Thử bỏ client
+### 5.8. Experiment Removing client
 
-Tạm sửa dependencies thành:
+Temporarily edit dependencies to:
 
 ~~~groovy
 dependencies {
@@ -618,19 +618,19 @@ dependencies {
 }
 ~~~
 
-Bây giờ, với local Maven repository chỉ có một yêu cầu engine 1.0 và không có constraints/rules khác, output từ app sẽ là:
+Now, with only one request for engine 1.0 in the local Maven repository and no other constraints/rules, the app output will be:
 
 ~~~text
 Selected engine: 1.0
 ~~~
 
-**Điểm quan sát:** cùng một alias **libs.engine**, nhưng thêm hoặc bỏ nhánh transitive của **libs.client** khiến selected version đổi. **TOML không thay đổi**; chính graph thay đổi.
+**Key observation:** using the exact same alias **libs.engine**, adding or removing the transitive branch of **libs.client** changes the selected version. **TOML did not change**; the graph itself changed.
 
-Sau thí nghiệm, khôi phục cả **libs.engine** và **libs.client** để làm bài tiếp.
+After the experiment, restore both **libs.engine** and **libs.client** to continue the lesson.
 
-### 5.9. Dùng bundle cũng không khóa version
+### 5.9. Using a Bundle Does Not Lock the Version Either
 
-Thay dependencies bằng:
+Replace dependencies with:
 
 ~~~groovy
 dependencies {
@@ -638,60 +638,60 @@ dependencies {
 }
 ~~~
 
-Bundle **all** bao gồm engine và client nên graph lại có hai yêu cầu 1.0 và 2.0. Với default rules, app lại in:
+Bundle **all** includes both engine and client, so the graph again has both 1.0 and 2.0 requests. With default rules, the app prints:
 
 ~~~text
 Selected engine: 2.0
 ~~~
 
-Bundle chỉ là cách viết gọn nhiều dependencies, không tạo một constraint chặn phiên bản.
+A bundle is only shorthand for declaring multiple dependencies; it creates no constraint locking a version.
 
-## 6. Nhìn catalog và graph cạnh nhau
+## 6. Looking at the Catalog and the Graph Side by Side
 
-Đây là bài học cốt lõi của lab:
+This is the core takeaway of the lab:
 
-| Nguồn thông tin | Giá trị quan sát | Kết luận |
+| Information Source | Observed Value | Conclusion |
 | --- | --- | --- |
-| **[versions] engine** | **1.0** | Version được dùng để tạo yêu cầu thông thường của alias |
+| **[versions] engine** | **1.0** | Version used to form the alias's regular request |
 | **libs.engine** | **demo:engine:1.0** | Direct requested version |
 | **POM demo:client:1.0** | **demo:engine:2.0** | Transitive requested version |
 | **runtimeClasspath** | **demo:engine:2.0** | Selected/resolved version |
-| **App stdout** | **Selected engine: 2.0** | Artifact engine 2.0 được nạp tại runtime |
+| **App stdout** | **Selected engine: 2.0** | Engine 2.0 artifact loaded at runtime |
 
-Nếu ai đó hỏi “project đang dùng engine version nào?”, **tệp TOML không đủ để trả lời**. Cần xác định configuration và đọc kết quả **dependencyInsight**, vì TOML chỉ mô tả một phần inputs cho bộ giải.
+If someone asks “which engine version is the project using?”, **the TOML file is insufficient to answer**. You must identify the configuration and inspect **dependencyInsight**, because TOML only describes part of the inputs to the resolver.
 
-### 6.1. Ký hiệu trong dependencies report
+### 6.1. Notation in the dependencies Report
 
-Các dòng dạng:
+Lines formatted as:
 
 ~~~text
 demo:engine:1.0 -> 2.0
 ~~~
 
-nghĩa là một dependency edge **yêu cầu 1.0**, nhưng Gradle **chọn 2.0**. Nó không có nghĩa **hai bản engine cùng trên classpath** của graph đó.
+mean a dependency edge **requested 1.0**, while Gradle **selected 2.0**. It does not mean **two versions of engine are both on the classpath** of that graph.
 
-Ký hiệu khác:
+Other symbols:
 
-| Ký hiệu | Thường có nghĩa |
+| Symbol | Typically Means |
 | --- | --- |
-| **(*)** | Nhánh dependency lặp đã được Gradle hiển thị ở nơi khác |
-| **(c)** | Một dependency constraint, không tự thêm module vào graph |
-| **FAILED** | Dependency/variant không giải được ở vị trí được hiển thị |
-| **->** | Requested version khác selected version |
+| **(*)** | Repeated dependency branch already rendered by Gradle elsewhere |
+| **(c)** | A dependency constraint; does not add the module to the graph by itself |
+| **FAILED** | Dependency/variant failed to resolve at the displayed position |
+| **->** | Requested version differs from selected version |
 
-### 6.2. dependencyInsight cho biết tại sao chọn
+### 6.2. dependencyInsight Shows Why It Was Selected
 
 ~~~bash
 ./gradlew dependencyInsight --dependency demo:engine --configuration runtimeClasspath
 ~~~
 
-Trong lab, Gradle có thể liệt kê selection reason như **By conflict resolution: between versions 1.0 and 2.0**. Khi có constraints/platform/forced versions, selection reasons có thể thay đổi, ví dụ **By constraint**, **Forced**, **By ancestor**, **Selected by rule**.
+In the lab, Gradle may list a selection reason like **By conflict resolution: between versions 1.0 and 2.0**. When constraints/platforms/forced versions are present, selection reasons can change, e.g., **By constraint**, **Forced**, **By ancestor**, **Selected by rule**.
 
-**dependencyInsight** không phải lệnh tải lại mọi JAR, và không thay thế integration test. Nó cho ta góc nhìn cụ thể về **một module, một configuration, một graph**.
+**dependencyInsight** is not a command to re-download every JAR, nor does it replace integration tests. It gives you a concrete view of **one module, one configuration, one graph**.
 
-### 6.3. Multi-project: chỉ định đúng module
+### 6.3. Multi-Project: Target the Right Module
 
-Với multi-project có **:app**, **:server**, **:lib**, đừng chạy report ở root rồi nghĩ đó là graph của app:
+In a multi-project build with **:app**, **:server**, **:lib**, do not run a report at root and assume that is app's graph:
 
 ~~~bash
 ./gradlew :app:dependencyInsight \
@@ -705,24 +705,24 @@ PowerShell:
 .\gradlew.bat :app:dependencyInsight --dependency demo:engine --configuration runtimeClasspath
 ~~~
 
-Mỗi subproject có các dependencies/constraints riêng. Dù các subprojects cùng đọc catalog, kết quả vẫn có thể khác nếu graph khác.
+Each subproject has its own dependencies/constraints. Even when subprojects read the same catalog, results can differ if their graphs differ.
 
-## 7. Rich versions trong catalog: khi nào TOML thực sự giới hạn version?
+## 7. Rich Versions in Catalogs: When Does TOML Actually Limit Versions?
 
-**Version catalog hỗ trợ rich versions cho library aliases.** Điều đó khác với khẳng định “catalog không thể có constraints”.
+**Version catalogs support rich versions for library aliases.** That differs from claiming “catalogs can never have constraints”.
 
-Bốn thuật ngữ:
+Four terms:
 
-| Khóa trong rich version | Nghĩa | Có pin exact version không? |
+| Key in rich version | Meaning | Pins an exact version? |
 | --- | --- | --- |
-| **require** | Yêu cầu version thường; có thể được nâng khi giải conflict | **Không** |
-| **strictly** | Chỉ chấp nhận version/range đã khai báo, trừ các quy tắc precedence liên quan | **Có giới hạn cứng** |
-| **prefer** | Giá trị mong muốn mềm khi không có yêu cầu mạnh hơn | **Không** |
-| **reject** | Loại các version cụ thể | Không pin một version, nhưng cấm một số candidates |
+| **require** | Standard version requirement; can be upgraded during conflict resolution | **No** |
+| **strictly** | Accepts only the declared version/range, subject to relevant precedence rules | **Has hard bounds** |
+| **prefer** | Soft desired value when no stronger requirement exists | **No** |
+| **reject** | Excludes specific versions | Does not pin a single version, but bans certain candidates |
 
-### 7.1. Chuyển engine catalog sang strictly
+### 7.1. Switching Catalog Engine to strictly
 
-Trong lab, thay **gradle/libs.versions.toml** bằng:
+In the lab, replace **gradle/libs.versions.toml** with:
 
 ~~~toml
 [versions]
@@ -734,7 +734,7 @@ engine = { module = "demo:engine", version.ref = "engine" }
 client = { module = "demo:client", version.ref = "client" }
 ~~~
 
-Giữ **build.gradle**:
+Keep **build.gradle**:
 
 ~~~groovy
 dependencies {
@@ -743,17 +743,17 @@ dependencies {
 }
 ~~~
 
-Bây giờ **libs.engine** mang một **strict requirement đúng 1.0**. Trong fixture hiện tại, nhánh client chỉ **require engine 2.0** theo metadata Maven, không đưa ra strict requirement. Theo quy tắc rich version, strict direct dependency có thể **hạ version được chọn xuống 1.0**. App của lab chỉ dùng method chung có ở cả hai bản nên với graph hợp lệ, output sẽ là:
+Now **libs.engine** carries a **strict requirement of exactly 1.0**. In the current fixture, the client branch only **requires engine 2.0** per Maven metadata, without issuing a strict requirement. Under rich version rules, a strict direct dependency can **downgrade the selected version to 1.0**. The lab's app only calls a common method present in both versions, so with a valid graph, the output will be:
 
 ~~~text
 Selected engine: 1.0
 ~~~
 
-**Không diễn giải thành “strictly luôn an toàn”.** Nếu client thực sự dùng API chỉ có trong engine 2.0, downgrade có thể phá runtime; nếu có strict constraints bất tương thích khác, graph có thể thất bại. Dùng **strictly** khi có lý do tương thích rõ và kiểm thử đủ.
+**Do not interpret this as “strictly is always safe”.** If client truly relied on an API present only in engine 2.0, downgrading could break runtime; if other incompatible strict constraints exist, the graph can fail. Use **strictly** when there is a clear compatibility reason and thorough testing.
 
-### 7.2. strictly không tự áp dụng cho aliases không được sử dụng
+### 7.2. strictly Does Not Automatically Apply to Unused Aliases
 
-Giả sử TOML chứa:
+Suppose TOML contains:
 
 ~~~toml
 [versions]
@@ -763,7 +763,7 @@ engine = { strictly = "1.0" }
 engine = { module = "demo:engine", version.ref = "engine" }
 ~~~
 
-nhưng project chỉ khai báo:
+yet the project only declares:
 
 ~~~groovy
 dependencies {
@@ -771,13 +771,13 @@ dependencies {
 }
 ~~~
 
-Nếu không dùng **libs.engine** trong graph, strict version của alias **libs.engine** không tự được tiêm vào mọi configuration. Catalog không hoạt động như một global constraint registry. Client có thể vẫn kéo engine 2.0 qua POM, tùy repositories/constraints khác.
+If **libs.engine** is not used in the graph, the strict version on alias **libs.engine** is not automatically injected into every configuration. A catalog does not act as a global constraint registry. Client can still pull engine 2.0 via its POM, depending on repositories/other constraints.
 
-**Muốn quy định chung cho một module ở những project có dùng nó, hãy dùng platform, constraints hoặc một convention plugin được áp dụng phù hợp**, không chỉ khai báo strict alias rồi không sử dụng.
+**To enforce a shared rule on a module across projects that use it, use a platform, constraints, or a properly applied convention plugin**, not merely an unused strict alias.
 
-### 7.3. Strict range thay vì exact version
+### 7.3. Strict Range Instead of Exact Version
 
-Trong library project, exact strict version có thể bó buộc consumers. Một strict range cho biết dải đã được kiểm thử:
+In a library project, an exact strict version can overly constrain consumers. A strict range indicates a tested interval:
 
 ~~~toml
 [versions]
@@ -787,49 +787,49 @@ engine = { strictly = "[1.0, 2.0[", prefer = "1.5" }
 engine = { module = "demo:engine", version.ref = "engine" }
 ~~~
 
-Đây là một rich version:
+This is a rich version:
 
-- **strictly = "[1.0, 2.0["** cho phép version >=1.0 và <2.0, loại 2.0.
-- **prefer = "1.5"** là ưu tiên mềm bên trong dải nếu có candidate phù hợp.
-- Nếu không repository nào cung cấp version thích hợp, hoặc constraints khác không thể tương thích, resolution có thể thất bại.
+- **strictly = "[1.0, 2.0["** allows versions >=1.0 and <2.0, excluding 2.0.
+- **prefer = "1.5"** is a soft preference within the range when a matching candidate exists.
+- If no repository provides a suitable version, or other constraints are incompatible, resolution can fail.
 
-**Trong local lab chỉ có engine 1.0 và 2.0**, ưu tiên 1.5 không tự sinh version 1.5. Đừng khẳng định Gradle sẽ tải engine 1.5 khi nó không tồn tại.
+**In the local lab only engine 1.0 and 2.0 exist**; preferring 1.5 does not conjure version 1.5 out of thin air. Never claim Gradle will download engine 1.5 when it does not exist.
 
-### 7.4. Reject version lỗi
+### 7.4. Rejecting Faulty Versions
 
-Ví dụ:
+Example:
 
 ~~~toml
 [versions]
 engine = { require = "1.0", reject = ["1.4", "1.5"] }
 ~~~
 
-Đây là ví dụ mô tả policy, không liên quan trực tiếp phiên bản của lab. Nó chỉ loại các versions được chỉ rõ, không pin 1.0. Nếu có version khác được phép và được yêu cầu/chọn, Gradle vẫn có thể dùng nó.
+This is a policy-illustration example, unrelated to the lab's exact versions. It only excludes the listed versions and does not pin 1.0. If another permitted version is requested/selected, Gradle can still use it.
 
-**Tình huống phổ biến:** app dùng một thư viện có phiên bản lỗi nghiêm trọng, nhưng vẫn cần các bản vá sau đó. **reject** một vài version được xác minh lỗi thường hợp lý hơn ép mãi version cũ.
+**Common scenario:** an app uses a library with a critically broken release, yet still wants subsequent patches. Using **reject** on verified bad versions is often more sensible than permanently pinning an old version.
 
-### 7.5. Không nên ghi cả require và strictly thiếu cân nhắc
+### 7.5. Do Not Write Both require and strictly Without Care
 
-Rich versions có quy tắc khi kết hợp hoặc override các trường. **strictly** đặt giới hạn cứng, trong khi **require** diễn đạt yêu cầu thông thường. Nếu mục tiêu là khoảng version được phép, mô tả bằng **strictly(range)** và **prefer(value)** rõ hơn việc đặt nhiều version fields mà không hiểu precedence.
+Rich versions have specific rules when combining or overriding fields. **strictly** imposes a hard bound, whereas **require** expresses a standard requirement. If your goal is an allowed version interval, expressing it with **strictly(range)** and **prefer(value)** is clearer than specifying multiple version fields without understanding precedence.
 
-Các định nghĩa strong constraints có thể được truyền qua Gradle Module Metadata tới consumers của library được publish. Với một public library, **strictly exact version** có thể hạn chế downstream dependencies và làm build của người khác không giải được; ưu tiên strict range nếu đó đúng là ràng buộc tương thích của API.
+Strong constraint definitions can propagate through Gradle Module Metadata to consumers of a published library. For a public library, a **strictly exact version** can overly restrict downstream dependencies and make others' builds unresolvable; prefer a strict range if that reflects the actual API compatibility contract.
 
-## 8. Vì sao platform/BOM giải quyết bài toán khác catalog?
+## 8. Why Do Platforms/BOMs Solve a Different Problem Than Catalogs?
 
-**Catalog** là **bảng alias + requested versions**. **Platform/BOM** là một **component đưa dependency constraints vào graph**. Khác biệt này là chìa khóa khi một tổ chức muốn nhiều modules được quản lý theo cùng chính sách.
+A **Catalog** is **a table of aliases + requested versions**. A **Platform/BOM** is a **component that injects dependency constraints into the graph**. This distinction is key when an organization wants multiple modules governed by a shared policy.
 
-| Công cụ | Tác dụng chính | Có tham gia resolution graph? | Có tự pin mọi version? |
+| Tool | Primary Effect | Participates in Resolution Graph? | Pins Every Version Automatically? |
 | --- | --- | --- | --- |
-| Version catalog | Tập trung aliases, versions, bundles, plugin IDs | **Gián tiếp** qua aliases được dùng | **Không**, trừ constraints rich version của từng alias được dùng |
-| Dependency constraint | Điều kiện version khi module xuất hiện | **Có** | Bare require: không; strictly: có giới hạn |
-| Regular platform / BOM | Tập hợp dependency constraints cho nhóm modules | **Có** | Không nhất thiết exact; constraints thường có thể được nâng |
-| Enforced platform | Cưỡng chế version constraints từ BOM/platform | **Có** | Mạnh; cần đánh giá xung đột và tác động transitive |
-| Dependency locking | Khóa kết quả resolution đã ghi | **Có**, qua lock constraints | Giữ selected version theo lockfile |
-| Dependency verification | Xác minh bytes/signatures metadata/artifacts | Kiểm tra provenance, không phải version selector | **Không** |
+| Version catalog | Centralizes aliases, versions, bundles, plugin IDs | **Indirectly** via used aliases | **No**, except rich version constraints on used aliases |
+| Dependency constraint | Version condition when a module appears | **Yes** | Bare require: no; strictly: bounded |
+| Regular platform / BOM | Collection of dependency constraints for a module set | **Yes** | Not necessarily exact; regular constraints can be upgraded |
+| Enforced platform | Enforces version constraints from BOM/platform | **Yes** | Strong; requires evaluating conflicts and transitive effects |
+| Dependency locking | Locks recorded resolution results | **Yes**, via lock constraints | Retains selected version per lockfile |
+| Dependency verification | Verifies bytes/signatures of metadata/artifacts | Checks provenance, not a version selector | **No** |
 
-### 8.1. Import Maven BOM bằng platform
+### 8.1. Importing a Maven BOM via platform
 
-Ví dụ minh họa, dùng một BOM đã publish thật trong dự án thực tế:
+Illustrative example, using a real published BOM in an actual project:
 
 ~~~groovy
 dependencies {
@@ -839,11 +839,11 @@ dependencies {
 }
 ~~~
 
-Tọa độ **org.example** ở đây chỉ là placeholder tài liệu; không phải BOM có thật. Khi BOM thật cung cấp constraints, các dependencies có thể được khai báo **không có version** để platform đề xuất chúng.
+The **org.example** coordinates here are documentation placeholders, not a real BOM. When a real BOM supplies constraints, dependencies can be declared **without versions** so the platform proposes them.
 
-**BOM không có nghĩa Gradle bỏ qua mọi version requirements khác.** Với regular platform, một dependency khác có thể gây nâng version theo conflict resolution. Nếu platform chứa strict constraints và Gradle endorse những constraints đó theo cơ chế tương ứng, chúng có thể có hiệu lực mạnh hơn. Tóm lại, phải xem **nội dung constraint và cơ chế nhập platform**, không chỉ nhìn thấy chữ **platform(...)**.
+**A BOM does not mean Gradle ignores all other version requirements.** With a regular platform, another dependency can still trigger a version upgrade via conflict resolution. If a platform contains strict constraints and Gradle endorses those constraints via the corresponding mechanism, they can carry stronger force. In short, inspect the **constraint contents and platform import mechanism**, not just the word **platform(...)**.
 
-### 8.2. Enforced platform khác regular platform
+### 8.2. Enforced Platform Differs From Regular Platform
 
 ~~~groovy
 dependencies {
@@ -852,13 +852,13 @@ dependencies {
 }
 ~~~
 
-**enforcedPlatform** áp các constraints từ BOM theo dạng cưỡng chế, thường tương ứng strict version semantics. Nó có thể **ngăn nâng ngoài các version trong BOM** và lan truyền ảnh hưởng tới consumers nếu bạn xuất bản library có enforced platform.
+**enforcedPlatform** applies constraints from the BOM in an enforced manner, typically corresponding to strict version semantics. It can **prevent upgrades beyond BOM versions** and propagate effects to consumers if you publish a library using an enforced platform.
 
-**Khuyến nghị:** dùng enforcedPlatform chỉ khi thật sự cần toàn bộ bộ version đã chốt và hiểu ảnh hưởng transitively. Với library public, thường nên tránh vì consumer khó thay đổi version hợp lệ; với application nội bộ, có thể cân nhắc sau kiểm thử.
+**Recommendation:** use `enforcedPlatform` only when you genuinely need the entire pinned version set and understand the transitive impact. For public libraries, usually avoid it because consumers cannot easily override compatible versions; for internal applications, consider it after testing.
 
-### 8.3. Catalog và platform nên kết hợp như thế nào?
+### 8.3. How Should Catalogs and Platforms Be Combined?
 
-Tổ chức lớn có thể dùng catalog cho **tên aliases**, còn platform cho **version policy**. Ví dụ:
+Large organizations can use catalogs for **alias names** and platforms for **version policy**. Example:
 
 ~~~toml
 # gradle/libs.versions.toml
@@ -867,7 +867,7 @@ engine = { module = "demo:engine" }
 client = { module = "demo:client" }
 ~~~
 
-Trong ứng dụng có platform phù hợp:
+In an application with an appropriate platform:
 
 ~~~groovy
 dependencies {
@@ -877,11 +877,11 @@ dependencies {
 }
 ~~~
 
-Ở đây **catalog aliases không có version**; platform sẽ cung cấp constraints cho chúng. Đoạn **platform(project(':dependency-platform'))** chỉ chạy nếu settings đã include project **:dependency-platform** và project ấy áp **java-platform**/cung cấp constraints phù hợp. Đây là **mẫu kiến trúc**, không phải một thay thế trực tiếp được chạy trong lab một project của mục 5.
+Here **catalog aliases have no versions**; the platform provides constraints for them. The **platform(project(':dependency-platform'))** call only works if settings includes project **:dependency-platform** and that project applies **java-platform**/provides suitable constraints. This is an **architectural pattern**, not a drop-in change runnable inside the single-project lab of section 5.
 
-### 8.4. Ví dụ java-platform project
+### 8.4. Example java-platform Project
 
-Một file **dependency-platform/build.gradle** tối giản:
+A minimal **dependency-platform/build.gradle**:
 
 ~~~groovy
 plugins {
@@ -896,20 +896,20 @@ dependencies {
 }
 ~~~
 
-Nếu root **settings.gradle** khai báo:
+If root **settings.gradle** declares:
 
 ~~~groovy
 rootProject.name = 'multi-project-sample'
 include('app', 'dependency-platform')
 ~~~
 
-và **app** dùng **platform(project(':dependency-platform'))**, Gradle đưa constraints từ platform vào graph của app. Đây là cách thực tế để thể hiện **version policy cho một nhóm module**.
+and **app** uses **platform(project(':dependency-platform'))**, Gradle injects the constraints from the platform into app's graph. This is a practical way to express **a version policy for a group of modules**.
 
-**Lưu ý:** bare constraints **api 'demo:engine:2.0'** là requirements có thể được nâng trong một số xung đột, không phải exact pin. Nếu app cần một dải strict, hãy khai báo đúng rich version constraints trong platform, rồi kiểm chứng consumers.
+**Note:** bare constraints **api 'demo:engine:2.0'** are requirements that can still be upgraded in certain conflicts, not exact pins. If app needs a strict range, declare proper rich version constraints in the platform, then verify consumers.
 
-## 9. Dependency constraints: không cần biến mọi thứ thành strict alias
+## 9. Dependency Constraints: No Need to Make Everything a Strict Alias
 
-Nếu một transitive module phải đạt tối thiểu một version an toàn, constraint trong project có thể diễn đạt policy rõ hơn catalog entry.
+If a transitive module must reach at least a safe version, a constraint inside the project can express the policy more cleanly than a catalog entry.
 
 ~~~groovy
 dependencies {
@@ -923,9 +923,9 @@ dependencies {
 }
 ~~~
 
-Constraint này chỉ có hiệu lực **nếu engine xuất hiện trong graph**, không tự thêm engine. Nếu client POM không khai báo engine và không có dependency khác kéo engine, constraint không làm engine xuất hiện.
+This constraint only takes effect **if engine appears in the graph**; it does not add engine on its own. If client's POM does not declare engine and no other dependency pulls engine in, the constraint does not introduce engine.
 
-Ngược lại:
+By contrast:
 
 ~~~groovy
 dependencies {
@@ -933,9 +933,9 @@ dependencies {
 }
 ~~~
 
-thêm **một dependency edge**. Vì vậy, **constraint** là công cụ phù hợp khi muốn kiểm soát version của module được kéo vào qua dependency khác mà không cố ý thêm một JAR không còn cần thiết.
+adds **a dependency edge**. Therefore, a **constraint** is the right tool when you want to control the version of a module brought in by another dependency without intentionally adding an unneeded JAR.
 
-### 9.1. Bare constraint cũng không pin chính xác
+### 9.1. Bare Constraints Also Do Not Pin Exactly
 
 ~~~groovy
 constraints {
@@ -943,9 +943,9 @@ constraints {
 }
 ~~~
 
-Theo Gradle rich versions, version đơn trong constraint là **require 1.0**, **không phải strictly 1.0**. Nếu graph có yêu cầu engine 2.0, bare constraint không tự chặn việc nâng.
+Under Gradle rich versions, a single version in a constraint means **require 1.0**, **not strictly 1.0**. If the graph contains an engine 2.0 request, a bare constraint does not block the upgrade.
 
-Để thể hiện giới hạn thật:
+To express an actual bound:
 
 ~~~groovy
 dependencies {
@@ -960,11 +960,11 @@ dependencies {
 }
 ~~~
 
-Đây là ví dụ về scope của constraint trong một project, không phải bản vá mặc định cho lab nơi engine 2.0 đã có. Trong graph có các yêu cầu không tương thích, Gradle có thể báo resolution failure hoặc chọn version khác được constraints cho phép tùy semantics.
+This is an example of constraint scope within a project, not a default patch for the lab where engine 2.0 is already present. In a graph with incompatible requirements, Gradle may report a resolution failure or choose another allowed version depending on semantics.
 
-### 9.2. Vì sao không dùng resolutionStrategy.force bừa?
+### 9.2. Why Not Use resolutionStrategy.force Indiscriminately?
 
-Bạn có thể thấy code như:
+You might see code like:
 
 ~~~groovy
 configurations.configureEach {
@@ -972,26 +972,26 @@ configurations.configureEach {
 }
 ~~~
 
-**force** có thể cưỡng chế kết quả, nhưng khó giải thích hợp đồng tương thích và có nguy cơ downgrade một transitive dependency thật sự cần version mới. Nếu client được biên dịch với API chỉ có ở engine 2.0, việc ép engine 1.0 có thể gây **NoSuchMethodError** hoặc **NoClassDefFoundError** khi chạy.
+**force** can dictate the result, but it makes compatibility contracts hard to explain and risks downgrading a transitive dependency that truly needs a newer version. If client was compiled against an API existing only in engine 2.0, forcing engine 1.0 can cause **NoSuchMethodError** or **NoClassDefFoundError** at runtime.
 
-Với build mới, ưu tiên rich versions, constraints hoặc platform nếu chúng diễn đạt mục tiêu chính xác hơn. **Force không làm mã Java tự tương thích với version cũ.**
+In modern builds, prefer rich versions, constraints, or platforms when they express the intent more accurately. **Force does not magically make Java bytecode compatible with an older version.**
 
-### 9.3. Dependency substitution và exclusions không phải chính sách pin
+### 9.3. Dependency Substitution and Exclusions Are Not Pinning Policies
 
-- **Exclude** loại một dependency edge, không chỉ đổi version.
-- **Dependency substitution** đổi module/project selector theo rule.
-- **force** cưỡng chế một version.
-- **strictly** diễn đạt tập version được chấp nhận.
-- **platform** gom constraints cho một tập modules.
-- **catalog** giữ aliases và version declarations.
+- **Exclude** removes a dependency edge, rather than just changing a version.
+- **Dependency substitution** swaps a module/project selector per a rule.
+- **force** forces a version.
+- **strictly** expresses the accepted set of versions.
+- **platform** gathers constraints for a set of modules.
+- **catalog** holds aliases and version declarations.
 
-Nếu mục tiêu chỉ là “mọi app module dùng phiên bản đã kiểm thử”, thêm exclude hoặc substitution mà chưa hiểu graph thường làm build khó bảo trì hơn.
+If the goal is simply “all app modules use tested versions”, adding exclusions or substitutions without understanding the graph usually makes the build harder to maintain.
 
-## 10. Dependency locking: giữ phiên bản đã phân giải, không chỉ đề xuất
+## 10. Dependency Locking: Keeping Resolved Versions, Not Just Requests
 
-Nếu bạn cần **kết quả resolution tái lập**, dependency locking giúp ghi lại những version **đã được chọn**, khác với TOML mô tả version requests.
+If you need **reproducible resolution results**, dependency locking records the versions **that were selected**, unlike TOML which describes version requests.
 
-Trong project:
+In a project:
 
 ~~~groovy
 dependencyLocking {
@@ -999,41 +999,41 @@ dependencyLocking {
 }
 ~~~
 
-Ví dụ tạo lock state cho configuration:
+Example generating lock state for a configuration:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath --write-locks
 ~~~
 
-Tùy Gradle version và cấu trúc project, lock state được ghi vào file lock theo cơ chế Gradle; cần review và commit nếu CI dùng trạng thái khóa. Với lab, lock có thể ghi **demo:engine:2.0** mặc dù TOML khai báo requested engine **1.0**.
+Depending on Gradle version and project layout, lock state is written to lockfiles per Gradle's mechanism; review and commit them if CI uses locked states. In the lab, the lock may record **demo:engine:2.0** even though TOML declared requested engine **1.0**.
 
-**Điều này không mâu thuẫn**: catalog muốn engine 1.0, graph dẫn đến engine 2.0, lock giữ engine 2.0 như version đã được lựa chọn.
+**This is no contradiction**: the catalog asked for engine 1.0, the graph resolved to engine 2.0, and the lock preserves engine 2.0 as the selected version.
 
-### 10.1. Khi TOML đổi nhưng lock còn cũ
+### 10.1. When TOML Changes Yet the Lock Is Stale
 
-Giả sử:
+Suppose:
 
-1. Hôm trước catalog yêu cầu engine 1.0.
-2. Graph có client nên resolved engine 2.0, được ghi vào lockfile.
-3. Hôm nay bạn đổi TOML engine thành 2.1 nhưng lock vẫn là 2.0.
+1. Yesterday the catalog requested engine 1.0.
+2. The graph included client so engine resolved to 2.0, recorded in the lockfile.
+3. Today you change TOML engine to 2.1 while the lock still holds 2.0.
 
-Gradle có thể báo resolution/lock inconsistency do yêu cầu mới không tương thích locked version. **Không tự xóa lockfile chỉ để làm build xanh**; nên update lock state theo quy trình review và chạy tests trên graph mới.
+Gradle can report a resolution/lock inconsistency because the new requirement is incompatible with the locked version. **Do not delete the lockfile just to get a green build**; update the lock state via a reviewed workflow and run tests against the new graph.
 
-### 10.2. Dependency verification giải bài toán khác
+### 10.2. Dependency Verification Solves a Different Problem
 
-**Dependency verification** dựa trên checksums/chữ ký để xác minh artifact/metadata được nhận. Nó không tự quyết định engine 1.0 hay 2.0. Các cơ chế phối hợp:
+**Dependency verification** relies on checksums/signatures to verify received artifacts/metadata. It does not decide between engine 1.0 and 2.0. How the mechanisms fit together:
 
-- Catalog: **tên và requested versions**.
-- Platform/constraints: **version requirements** trong graph.
-- Lock: **selected versions** đã chốt.
-- Verification: **artifact bytes/metadata** có khớp nguồn đáng tin không.
-- Repository policy: **nơi Gradle được phép lấy artifact**.
+- Catalog: **names and requested versions**.
+- Platform/constraints: **version requirements** in the graph.
+- Lock: pinned **selected versions**.
+- Verification: whether **artifact bytes/metadata** match a trusted source.
+- Repository policy: **where Gradle is allowed to fetch artifacts**.
 
-Một artifact có đúng version nhưng sai bytes vẫn có thể nguy hiểm; khóa version và kiểm chứng artifact là hai việc riêng.
+An artifact with the right version yet tampered bytes is still dangerous; locking versions and verifying artifacts are two distinct tasks.
 
-## 11. Catalog aliases cho plugins có semantics khác library aliases
+## 11. Catalog Aliases for Plugins Have Different Semantics From Library Aliases
 
-Ngoài **[libraries]**, catalog có **[plugins]**:
+Besides **[libraries]**, catalogs have **[plugins]**:
 
 ~~~toml
 [versions]
@@ -1043,7 +1043,7 @@ example-plugin = "1.2.3"
 example = { id = "org.example.some-plugin", version.ref = "example-plugin" }
 ~~~
 
-Đây là **ví dụ cấu trúc TOML**; plugin ID và version ở trên không được giả định tồn tại. Nếu plugin thật tồn tại và repository hỗ trợ:
+This is a **TOML structure example**; the plugin ID and version above are not assumed to exist. When a real plugin exists and the repository supports it:
 
 ~~~groovy
 plugins {
@@ -1051,151 +1051,151 @@ plugins {
 }
 ~~~
 
-Với plugin aliases, Gradle hiện đại sử dụng **required version** và các trường **prefer/strictly/reject** không có cùng khả năng được hỗ trợ như library rich versions; khai báo những rich constraints khác cho plugins đang bị deprecate theo tài liệu Gradle.
+For plugin aliases, modern Gradle uses **required version**, and **prefer/strictly/reject** fields do not enjoy the same support as library rich versions; declaring those other rich constraints for plugins is deprecated per Gradle docs.
 
-Đặc biệt:
+Specifically:
 
-1. **Plugin resolution** sử dụng cơ chế **pluginManagement.repositories**/plugin marker, khác với **repositories** của **implementation**.
-2. Version catalog plugin alias không điều khiển mọi dependencies mà plugin đó thêm vào project.
-3. Bạn không thể dùng alias plugin từ catalog như một truy cập **libs.plugins** trực tiếp trong **settings.gradle** theo đúng cách dùng của project build scripts.
-4. Đổi version plugin alias có thể thay build logic, nhưng **không tự pin runtimeClasspath**.
-5. **[libraries]** và **[plugins]** giải quyết những lớp dependency khác nhau, dù cùng sống trong TOML.
+1. **Plugin resolution** uses **pluginManagement.repositories**/plugin markers, separate from **repositories** used for **implementation**.
+2. A version catalog plugin alias does not govern every dependency that plugin adds to the project.
+3. You cannot use a catalog plugin alias as a direct **libs.plugins** access inside **settings.gradle** the way you do in project build scripts.
+4. Changing a plugin alias version can alter build logic, yet **does not automatically pin runtimeClasspath**.
+5. **[libraries]** and **[plugins]** handle distinct dependency layers, even though both live in TOML.
 
-Không nên hiểu câu “catalog không enforce version của library” như tuyên bố mọi luật của plugin DSL đều giống library resolution.
+Do not misread “catalogs do not enforce library versions” as a claim that all plugin DSL rules mirror library resolution.
 
-## 12. Version catalog trong multi-project và khi publish libraries
+## 12. Version Catalogs in Multi-Project Builds and When Publishing Libraries
 
-### 12.1. Chia sẻ catalog không đồng nghĩa mọi subproject dùng cùng classpath
+### 12.1. Sharing a Catalog Does Not Mean Every Subproject Has the Same Classpath
 
-Nếu các module **:app**, **:service**, **:lib** cùng dùng **libs.engine**, chúng có cùng **requested version** từ catalog. Nhưng:
+If modules **:app**, **:service**, and **:lib** all use **libs.engine**, they share the same **requested version** from the catalog. However:
 
-- **:app** có thể còn phụ thuộc một client yêu cầu engine 2.0.
-- **:service** có thể chỉ dùng engine 1.0.
-- **:lib** có thể có runtime dependencies bổ sung khác.
+- **:app** may also depend on a client requesting engine 2.0.
+- **:service** may only use engine 1.0.
+- **:lib** may have additional runtime dependencies.
 
-Kết quả **runtimeClasspath** được phân giải riêng trong mỗi project. Để kiểm soát nhóm liên quan, cần platform/constraints hoặc convention policies phù hợp và kiểm tra report của từng module.
+Each project's **runtimeClasspath** is resolved independently. To govern related groups, apply suitable platforms/constraints or convention policies and inspect each module's reports.
 
-### 12.2. Included build không phải một subproject bình thường
+### 12.2. An Included Build Is Not a Regular Subproject
 
-**buildSrc** và các **included builds** là builds có settings/configurations riêng. Không được tự suy luận tất cả tự chia sẻ default libs catalog với root build trong mọi trường hợp. Nếu build logic cần các aliases cùng version, phải cấu hình/import catalog phù hợp cho build ấy.
+**buildSrc** and **included builds** are builds with their own settings/configurations. Do not assume they all automatically share root's default `libs` catalog in every situation. If build logic needs aliases with matching versions, configure/import an appropriate catalog for that build.
 
-### 12.3. Library published ra ngoài: consumer có thể chọn version khác
+### 12.3. Published Libraries: Consumers Can Select a Different Version
 
-Một project library dùng **libs.engine** để khai báo dependency engine 1.0. Khi publish Gradle Module Metadata hoặc Maven POM, consumer khác giải graph của **họ** dựa trên metadata đó cùng với dependencies/constraints riêng.
+A library project uses **libs.engine** to declare a dependency on engine 1.0. When publishing Gradle Module Metadata or a Maven POM, downstream consumers resolve **their** graphs using that metadata alongside their own dependencies/constraints.
 
-Vì vậy, library author không thể bảo đảm downstream consumer sẽ chọn engine 1.0 chỉ vì **libs.versions.toml của library ghi 1.0**. Catalog là một phần build logic của producer, không phải bộ cưỡng chế version toàn cục cho mọi consumer.
+Thus, a library author cannot guarantee downstream consumers will choose engine 1.0 simply because **the library's libs.versions.toml specifies 1.0**. The catalog is part of the producer's build logic, not a global version enforcer across all consumers.
 
-Nếu API chỉ tương thích một version range, library nên biểu đạt constraint phù hợp qua published metadata (với các giới hạn format), kiểm thử consumer và tránh exact strictly nếu không thật sự cần.
+If an API is compatible only with a specific version range, the library should express an appropriate constraint in its published metadata (within format limits), test consumers, and avoid exact `strictly` unless truly necessary.
 
-## 13. Khi nào chọn từng cơ chế?
+## 13. When to Choose Each Mechanism?
 
-| Nhu cầu thực tế | Công cụ phù hợp | Vì sao |
+| Practical Need | Right Tool | Why |
 | --- | --- | --- |
-| Tránh lặp tọa độ/module IDs trong scripts | **Version catalog** | Alias rõ, IDE completion |
-| Nhiều aliases dùng chung version để dễ cập nhật | **version.ref** | Đồng bộ **declaration inputs** |
-| Gom một nhóm dependencies thường đi cùng nhau | **Catalog bundle** | Ngắn gọn, không tự alignment |
-| Ràng buộc một dependency không được vượt API range | **strictly(range)** | Giới hạn version được chấp nhận |
-| Tránh một vài versions lỗi | **reject(...)** | Loại candidates có vấn đề |
-| Nâng một transitive module tối thiểu khi nó xuất hiện | **Dependency constraint** | Không tự thêm module không cần |
-| Quản lý nhiều modules phải tương thích nhau | **Platform/BOM, alignment** | Constraints thuộc graph |
-| Cưỡng chế trọn bộ version từ BOM trong app | **enforcedPlatform**, có kiểm thử | Cưỡng chế mạnh, có hệ quả |
-| Giữ kết quả dependency graph giữa CI và local | **Dependency locking** | Chốt selected versions |
-| Kiểm tra artifact không bị thay bytes | **Dependency verification** | Checksum/signature |
-| Muốn biết version thật đang chạy | **dependencyInsight + runtimeClasspath** | Đọc graph đã resolve |
+| Avoid repeating coordinates/module IDs in scripts | **Version catalog** | Clear aliases, IDE completion |
+| Multiple aliases share a version for easy updates | **version.ref** | Syncs **declaration inputs** |
+| Group a set of dependencies often used together | **Catalog bundle** | Concise, no automatic alignment |
+| Restrict a dependency within an API range | **strictly(range)** | Bounds accepted versions |
+| Avoid specific buggy versions | **reject(...)** | Excludes problematic candidates |
+| Raise a transitive module to a minimum when present | **Dependency constraint** | Does not add unneeded modules |
+| Manage multiple modules that must stay compatible | **Platform/BOM, alignment** | Graph-level constraints |
+| Enforce a full version set from a BOM in an app | **enforcedPlatform**, with testing | Strong enforcement, has consequences |
+| Keep dependency graph results consistent between CI and local | **Dependency locking** | Locks selected versions |
+| Verify artifacts have not had bytes altered | **Dependency verification** | Checksums/signatures |
+| Know the actual version running | **dependencyInsight + runtimeClasspath** | Reads resolved graph |
 
-**Không có một “catalog setting” nào tự làm hết các việc trên.**
+**No single “catalog setting” accomplishes all of the above.**
 
-### 13.1. Một chiến lược thực dụng
+### 13.1. A Pragmatic Strategy
 
-Với project Java nhiều module:
+For multi-module Java projects:
 
-1. Giữ **gradle/libs.versions.toml** làm nguồn alias/dependency names.
-2. Dùng **platform/BOM** nếu hệ sinh thái module cần alignment hoặc version constraints dùng chung.
-3. Khi một phiên bản cụ thể bị lỗi, dùng **strictly/reject** đúng phạm vi, không chỉ đổi TOML rồi tin rằng build đã tránh nó.
-4. Dùng **dependencyInsight** trên configurations ứng dụng và tests để xem kết quả.
-5. Ghi **dependency lockfile** và verification metadata theo chính sách nếu cần build tái lập.
-6. Giữ Gradle Wrapper/JDK/repository policy nhất quán giữa CI và máy dev.
-7. Chạy unit/integration tests sau mọi thay đổi version có thể ảnh hưởng binary compatibility.
+1. Keep **gradle/libs.versions.toml** as the source of aliases/dependency names.
+2. Use a **platform/BOM** if the module ecosystem needs alignment or shared version constraints.
+3. When a specific release is broken, use **strictly/reject** in the right scope, rather than just editing TOML and hoping the build avoids it.
+4. Use **dependencyInsight** on application and test configurations to verify results.
+5. Record a **dependency lockfile** and verification metadata per policy when reproducible builds are required.
+6. Keep Gradle Wrapper/JDK/repository policies consistent between CI and developer machines.
+7. Run unit/integration tests after any version change that could affect binary compatibility.
 
-## 14. Debug: catalog ghi 1.0, sao vẫn thấy 2.0?
+## 14. Debugging: Catalog Says 1.0, Why Do I Still See 2.0?
 
-### Trường hợp A — Thư viện transitive yêu cầu version cao hơn
+### Case A — A Transitive Library Requests a Higher Version
 
-**Dấu hiệu:** dependency tree có **1.0 -> 2.0**.
+**Symptom:** dependency tree shows **1.0 -> 2.0**.
 
-**Cách xử lý:** chạy dependencyInsight; xác định dependency nào kéo 2.0. Nếu 2.0 an toàn, cập nhật yêu cầu catalog hoặc giữ graph đã test. Nếu không tương thích, cần sửa dependency graph hoặc strict range phù hợp; không dùng exclude vô điều kiện.
+**Action:** run `dependencyInsight`; identify which dependency pulls 2.0. If 2.0 is safe, update the catalog request or keep the tested graph. If incompatible, fix the dependency graph or use an appropriate strict range; do not blindly apply `exclude`.
 
-### Trường hợp B — Platform hoặc BOM đang tham gia graph
+### Case B — A Platform or BOM Participates in the Graph
 
-**Dấu hiệu:** report có component platform và các dòng constraint **(c)**, selection reason **By constraint**.
+**Symptom:** report shows a platform component and **(c)** constraint lines, selection reason **By constraint**.
 
-**Cách xử lý:** đọc version constraints từ platform/BOM. Một regular platform có thể nâng yêu cầu catalog; enforced platform có sức ép cao hơn. Đừng xóa catalog alias để “sửa” một platform được tổ chức cố ý áp dụng.
+**Action:** check the version constraints from the platform/BOM. A regular platform can raise a catalog request; an enforced platform applies even stronger pressure. Do not delete a catalog alias to “work around” a platform intentionally applied by your organization.
 
-### Trường hợp C — Rich version của alias không như bạn tưởng
+### Case C — An Alias's Rich Version Behaves Differently Than Expected
 
-**Dấu hiệu:** TOML là **require/prefer/strictly/reject**; graph chọn version khác hoặc lỗi.
+**Symptom:** TOML uses **require/prefer/strictly/reject**; the graph picks another version or fails.
 
-**Cách xử lý:** kiểm tra chính xác object ở **[versions]** hoặc **[libraries].version**, đọc report selection reasons. **prefer** không pin; **require** có thể được nâng; **strictly** hạn chế tập chấp nhận.
+**Action:** inspect the exact object in **[versions]** or **[libraries].version**, and read selection reasons in the report. **prefer** does not pin; **require** can be upgraded; **strictly** restricts the accepted set.
 
-### Trường hợp D — Dependency locking giữ version cũ
+### Case D — Dependency Locking Retains an Old Version
 
-**Dấu hiệu:** TOML đổi, lockfile chưa update, Gradle báo lock state không nhất quán hoặc version khác kỳ vọng.
+**Symptom:** TOML changed, lockfile was not updated, Gradle reports lock state inconsistency or unexpected version.
 
-**Cách xử lý:** review lockfile, update locks có chủ đích và xác nhận tests; không tự động xóa lock mọi lần catalog thay đổi.
+**Action:** review the lockfile, intentionally update locks, and validate with tests; never blindly delete lockfiles on every catalog edit.
 
-### Trường hợp E — Sai configuration
+### Case E — Wrong Configuration
 
-**Dấu hiệu:** compile graph chọn 1.0 nhưng testRuntime graph chọn 2.0.
+**Symptom:** compile graph selects 1.0 while testRuntime graph selects 2.0.
 
-**Cách xử lý:** so sánh **compileClasspath**, **runtimeClasspath**, **testRuntimeClasspath** của đúng project; xác định nhánh dependency tạo khác biệt.
+**Action:** compare **compileClasspath**, **runtimeClasspath**, and **testRuntimeClasspath** of the exact project; locate the dependency branch causing the difference.
 
-### Trường hợp F — Version plugin bị nhầm với version library
+### Case F — Plugin Version Confused With Library Version
 
-**Dấu hiệu:** người dùng sửa **[plugins]** rồi kỳ vọng **implementation** được pin.
+**Symptom:** user edits **[plugins]** and expects **implementation** to be pinned.
 
-**Cách xử lý:** xem plugin resolution và dependency resolution riêng. Plugin có thể thêm dependencies nhưng alias của plugin không thay version constraints cho tất cả runtime modules.
+**Action:** inspect plugin resolution and dependency resolution separately. A plugin may inject dependencies, yet a plugin alias is no substitute for version constraints across all runtime modules.
 
-### Trường hợp G — Đã xem TOML nhưng chưa chạy dependency resolution
+### Case G — Looked at TOML Without Running Dependency Resolution
 
-**Dấu hiệu:** kết luận chỉ dựa vào một dòng **[versions]**.
+**Symptom:** conclusion drawn solely from a line in **[versions]**.
 
-**Cách xử lý:** chạy:
+**Action:** run:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency demo:engine --configuration runtimeClasspath
 ~~~
 
-Trong CI, ghi lại report/diff version selection theo quy trình nội bộ. **Phiên bản thực tế là kết quả resolution**, không phải một số text được tìm thấy bằng grep trong TOML.
+In CI, record version selection reports/diffs per internal process. **The actual version is the resolution result**, not text matched by grepping TOML.
 
-### Trường hợp H — Repository/cache khiến kết quả khác máy
+### Case H — Repositories/Caches Cause Results to Differ Across Machines
 
-**Dấu hiệu:** cùng catalog nhưng một máy thấy JAR/metadata khác, hoặc dynamic version thay đổi.
+**Symptom:** same catalog yet one machine sees different JARs/metadata, or dynamic versions shift.
 
-**Cách xử lý:** so sánh repository policy, cache, lock state, metadata và Gradle Wrapper; dùng môi trường kiểm chứng độc lập khi cần. **--refresh-dependencies** tái kiểm tra metadata/artifacts theo cơ chế Gradle, không đồng nghĩa download lại toàn bộ JAR, và không thay thế việc khóa version.
+**Action:** compare repository policies, caches, lock states, metadata, and Gradle Wrapper; use a clean verification environment when needed. **--refresh-dependencies** revalidates metadata/artifacts per Gradle rules, does not necessarily re-download every JAR, and does not replace version locking.
 
-## 15. Lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| “TOML ghi 1.0 nên runtime chắc chắn 1.0” | Catalog declaration không phải resolved graph | Xem runtimeClasspath/dependencyInsight |
-| “Cùng version.ref nghĩa là modules được align” | Các modules có transitive constraints khác nhau | Dùng platform/BOM/alignment |
-| “Bundle là BOM thu nhỏ” | Bundle chỉ khai báo nhiều aliases | Tách bundle khỏi version policy |
-| “Direct dependency luôn thắng transitive” | Default conflict resolution có thể nâng direct version | Xem full graph và selection reasons |
-| “require nghĩa là strictly” | Require cho phép upgrades | Dùng strictly khi thật cần |
-| “Catalog không hỗ trợ strict version” | Rich versions có strictly/prefer/reject | Khai báo TOML đúng và **sử dụng alias** |
-| “Strict alias cho module không được dùng vẫn pin mọi graph” | Alias chưa xuất hiện không đóng góp constraint | Dùng platform/constraint trong configuration thực tế |
-| “platform lúc nào cũng ép exact version” | Regular platform thường cung cấp constraints có thể được nâng | Phân biệt regular/enforced/strict constraints |
-| “enforcedPlatform luôn tốt cho public library” | Có thể buộc consumers dùng version không mong muốn | Chọn regular platform hoặc strict range có chủ đích |
-| “Lockfile và catalog là một” | Lock chốt resolved version, catalog tạo requested version | Quản lý riêng và review |
-| “force sửa được binary incompatibility” | Có thể khiến JAR runtime thiếu API | Test và thay đổi graph đúng |
-| “Thay TOML là đủ cho bảo mật” | Artifact bytes/repository source còn là biến số | Verification, repository policy, test |
-| “Tất cả configurations resolve như nhau” | Test/runtime/compile có graph khác | Debug đúng configuration |
-| “Không cần xem dependencies vì aliases đều type-safe” | Type safety kiểm tra tên alias, không giải thích selection | dependencies/dependencyInsight |
+| “TOML says 1.0 so runtime is definitely 1.0” | Catalog declarations are not the resolved graph | Inspect `runtimeClasspath`/`dependencyInsight` |
+| “Same version.ref means modules are aligned” | Modules can have differing transitive constraints | Use platforms/BOMs/alignment |
+| “A bundle is a mini BOM” | Bundles only declare multiple aliases | Separate bundles from version policy |
+| “Direct dependencies always beat transitive ones” | Default conflict resolution can upgrade direct versions | Check full graph and selection reasons |
+| “require means strictly” | `require` permits upgrades | Use `strictly` when genuinely needed |
+| “Catalogs don't support strict versions” | Rich versions support `strictly`/`prefer`/`reject` | Declare valid TOML and **use the alias** |
+| “A strict alias for an unused module pins every graph” | Unused aliases contribute no constraints | Put platform/constraints in active configurations |
+| “platform always forces exact versions” | Regular platforms normally provide upgradable constraints | Distinguish regular/enforced/strict constraints |
+| “enforcedPlatform is always good for public libraries” | Can force unwanted versions onto consumers | Pick regular platforms or intentional strict ranges |
+| “Lockfiles and catalogs are the same” | Locks pin resolved versions; catalogs create requested versions | Manage separately and review |
+| “force fixes binary incompatibility” | Can leave runtime JAR missing required APIs | Test and adjust the graph properly |
+| “Changing TOML is enough for security” | Artifact bytes/repository sources remain variables | Verification, repository policies, tests |
+| “All configurations resolve identically” | Test/runtime/compile have distinct graphs | Debug the exact configuration |
+| “No need to check dependencies since aliases are type-safe” | Type safety checks alias names, not selection outcomes | Run `dependencies`/`dependencyInsight` |
 
-## 16. Bài tập tự kiểm tra có đáp án
+## 16. Self-Check Exercises With Answers
 
-### Bài 1 — Kết quả mặc định
+### Exercise 1 — Default Outcome
 
 Catalog:
 
@@ -1209,11 +1209,11 @@ engine = { module = "demo:engine", version.ref = "engine" }
 client = { module = "demo:client", version.ref = "client" }
 ~~~
 
-Client POM yêu cầu engine 2.0. App dùng **libs.engine** và **libs.client**, không có strict constraints.
+Client POM requests engine 2.0. App uses **libs.engine** and **libs.client**, with no strict constraints.
 
-**Đáp án:** Gradle thường chọn **demo:engine:2.0**; catalog vẫn giữ requested 1.0. Xem **1.0 -> 2.0** trong dependency report.
+**Answer:** Gradle normally selects **demo:engine:2.0**; the catalog still holds requested 1.0. You see **1.0 -> 2.0** in the dependency report.
 
-### Bài 2 — Đảo hai dòng dependencies
+### Exercise 2 — Swapping the Two Dependency Lines
 
 ~~~groovy
 dependencies {
@@ -1222,102 +1222,102 @@ dependencies {
 }
 ~~~
 
-**Đáp án:** thứ tự declaration không buộc engine 1.0 thắng. Với graph giống lab, selected engine vẫn là 2.0.
+**Answer:** declaration order does not make engine 1.0 win. With the same graph as the lab, selected engine remains 2.0.
 
-### Bài 3 — Một version key cho ba modules
+### Exercise 3 — One Version Key for Three Modules
 
-Ba aliases cùng **version.ref = "stack"** có đủ bảo đảm resolved versions giống nhau không?
+Are three aliases sharing **version.ref = "stack"** sufficient to guarantee identical resolved versions?
 
-**Đáp án:** không. Đây là cách đồng bộ version được **yêu cầu**, không phải graph alignment. Khi transitive constraints khác nhau, từng module vẫn có thể chọn version khác.
+**Answer:** no. This synchronizes **requested** versions, not graph alignment. When transitive constraints differ, individual modules can still resolve to different versions.
 
-### Bài 4 — Dùng bundle
+### Exercise 4 — Using a Bundle
 
-**libs.bundles.all** có cả engine và client. Bundle có loại client transitive engine 2.0 không?
+**libs.bundles.all** contains both engine and client. Does the bundle eliminate client's transitive engine 2.0?
 
-**Đáp án:** không; bundle là nhóm aliases. Resolution vẫn thấy engine 1.0 từ alias và engine 2.0 từ POM client.
+**Answer:** no; a bundle is a group of aliases. Resolution still sees engine 1.0 from the alias and engine 2.0 from client's POM.
 
-### Bài 5 — Rich version
+### Exercise 5 — Rich Version
 
 ~~~toml
 [versions]
 engine = { strictly = "1.0" }
 ~~~
 
-**Hỏi:** điều gì thay đổi khi app thật sự dùng **libs.engine**?
+**Question:** what changes when app actually uses **libs.engine**?
 
-**Đáp án:** yêu cầu từ alias trở thành strict version 1.0, có thể ngăn nâng lên 2.0 hoặc làm graph fail nếu constraints không tương thích. Nó không khiến mọi app không dùng alias bị pin engine 1.0.
+**Answer:** the request from the alias becomes strict version 1.0, which can prevent upgrading to 2.0 or fail the graph if constraints are incompatible. It does not pin engine 1.0 for apps that do not use the alias.
 
-### Bài 6 — Prefer
+### Exercise 6 — Prefer
 
 ~~~toml
 [versions]
 engine = { prefer = "1.0" }
 ~~~
 
-**Đáp án:** prefer là soft preference; một yêu cầu version mạnh hơn trong graph có thể dẫn đến engine 2.0. Không coi prefer như enforced pin.
+**Answer:** `prefer` is a soft preference; a stronger version requirement in the graph can still lead to engine 2.0. Do not treat `prefer` like an enforced pin.
 
-### Bài 7 — TOML đổi, lockfile vẫn giữ version
+### Exercise 7 — TOML Changed, Lockfile Still Holds Old Version
 
-Catalog đổi yêu cầu engine 1.0 thành 2.1 nhưng lock ghi engine 2.0.
+The catalog changes engine request 1.0 to 2.1, yet the lock records engine 2.0.
 
-**Đáp án:** có thể gặp xung đột giữa required version mới và locked strict version. Cần update lock theo quy trình, không tuyên bố catalog đã tự nâng runtime.
+**Answer:** a conflict can occur between the new required version and the locked strict version. Update the lock through proper workflow rather than claiming the catalog automatically upgraded runtime.
 
-### Bài 8 — Catalog và platform
+### Exercise 8 — Catalog and Platform
 
-Một platform được import bằng **implementation platform(...)** mang constraints engine 2.0, còn catalog engine yêu cầu 1.0.
+A platform imported with **implementation platform(...)** carries an engine 2.0 constraint, while the catalog requests engine 1.0.
 
-**Đáp án:** nếu constraints cho phép, version resolved có thể là 2.0. Cần xem constraint semantics; một regular platform không nhất thiết pin exact trong mọi trường hợp.
+**Answer:** if constraints allow, the resolved version can be 2.0. Check constraint semantics; a regular platform does not necessarily pin exact versions in all cases.
 
-### Bài 9 — Alias không được dùng
+### Exercise 9 — Unused Alias
 
-TOML có **unused = { module = "demo:unused", version = "1.0" }** nhưng app không dùng alias hay module đó.
+TOML has **unused = { module = "demo:unused", version = "1.0" }**, yet the app uses neither the alias nor the module.
 
-**Đáp án:** alias không tự thêm dependency; **demo:unused** không xuất hiện chỉ vì có trong catalog.
+**Answer:** aliases do not automatically add dependencies; **demo:unused** does not appear just by existing in the catalog.
 
-### Bài 10 — Report nào đúng?
+### Exercise 10 — Which Report Is Right?
 
-Project nhiều modules, app gặp lỗi runtime với engine. Nên chạy **:lib:compileClasspath** hay **:app:runtimeClasspath**?
+In a multi-module project, app hits a runtime error with engine. Should you run **:lib:compileClasspath** or **:app:runtimeClasspath**?
 
-**Đáp án:** bắt đầu ở **:app:runtimeClasspath** vì đó là graph của môi trường app gặp lỗi, dùng **:app:dependencyInsight** cho engine. Có thể so sánh thêm :lib/compile và test graphs sau.
+**Answer:** start with **:app:runtimeClasspath** because that is the graph of the environment where app failed, using **:app:dependencyInsight** for engine. You can compare `:lib`/compile and test graphs afterward.
 
-### Bài 11 — Nên dùng gì cho an ninh?
+### Exercise 11 — What to Use for Security?
 
-App không gọi trực tiếp một thư viện, nhưng transitively nó cần version đã vá. Muốn áp yêu cầu minimum version nếu module xuất hiện.
+The app does not directly call a library, yet transitively requires a patched version. You want to enforce a minimum version if the module appears.
 
-**Đáp án:** dependency constraint có version tối thiểu thích hợp; catalog alias đơn lẻ không được sử dụng sẽ không có tác dụng. Cần thêm locking/verification và tests theo chính sách.
+**Answer:** a dependency constraint with the appropriate minimum version; an unused catalog alias by itself has no effect. Add locking/verification and tests per policy.
 
-### Bài 12 — Khi nào enforcedPlatform nguy hiểm?
+### Exercise 12 — When Is enforcedPlatform Dangerous?
 
-Bạn xuất bản một library dùng enforcedPlatform cho 30 modules.
+You publish a library using `enforcedPlatform` for 30 modules.
 
-**Đáp án:** constraints có thể truyền sang consumers và giới hạn/override những versions họ cần. Nên đánh giá contract, dùng regular platform/rich constraints khi phù hợp và chỉ enforce khi có lý do rõ ràng.
+**Answer:** constraints can propagate to consumers and restrict/override versions they need. Evaluate the contract, use a regular platform/rich constraints where appropriate, and only enforce with a clear rationale.
 
-## 17. Checklist trước khi tuyên bố phiên bản đã được kiểm soát
+## 17. Checklist Before Declaring Versions Under Control
 
-- Đã phân biệt **requested vs resolved** chưa?
-- **Version catalog** có đang biểu đạt đúng aliases và rich versions không?
-- **version.ref** chỉ chia sẻ declaration hay có platform/constraints cần thiết cho alignment?
-- Đã biết **configuration** chịu ảnh hưởng và **project** chủ sở hữu graph chưa?
-- Đã chạy **dependencyInsight** cho module có xung đột chưa?
-- Có nhánh transitive, platform/BOM, strict/force/rule nào thay kết quả không?
-- **Required version** có bị hiểu nhầm thành **strict pin** không?
-- Nếu dùng strict/range, các libraries tương thích đã được kiểm chứng chưa?
-- Nếu có enforcedPlatform, có đánh giá hệ quả cho consumers của public library chưa?
-- Lockfile đã phù hợp với selected versions mong muốn chưa?
-- Repository policy và dependency verification có được cấu hình cho build cần độ tin cậy cao chưa?
-- Đã chạy Java compile/runtime/integration tests trên **resolved graph** thật chưa?
-- CI và máy phát triển dùng cùng Gradle Wrapper, JDK, metadata/repository policy và lock state chưa?
+- Have you distinguished **requested vs resolved**?
+- Is the **version catalog** accurately expressing aliases and rich versions?
+- Does **version.ref** merely share declarations, or are platforms/constraints needed for alignment?
+- Do you know the affected **configuration** and the **project** owning the graph?
+- Have you run **dependencyInsight** for conflicting modules?
+- Are any transitive branches, platforms/BOMs, strict/force/rules altering the outcome?
+- Is a **required version** being mistaken for a **strict pin**?
+- If using strict/ranges, have compatible library combinations been verified?
+- If using `enforcedPlatform`, have consumer impacts on public libraries been evaluated?
+- Does the lockfile match the intended selected versions?
+- Are repository policies and dependency verification configured for builds requiring high assurance?
+- Have Java compile/runtime/integration tests run on the real **resolved graph**?
+- Do CI and developer machines share the same Gradle Wrapper, JDK, metadata/repository policy, and lock state?
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): TOML format, aliases, rich versions, bundles, plugin aliases và giới hạn version requests.
-- [Gradle — Using Catalogs with Platforms](https://docs.gradle.org/current/userguide/centralizing_catalog_platform.html): phân biệt catalog và platform trong dependency resolution.
-- [Gradle — Declaring Rich Versions](https://docs.gradle.org/current/userguide/rich_versions.html): require, strictly, prefer, reject và những tác động conflict resolution.
+- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): TOML format, aliases, rich versions, bundles, plugin aliases, and limits of version requests.
+- [Gradle — Using Catalogs with Platforms](https://docs.gradle.org/current/userguide/centralizing_catalog_platform.html): distinguishing catalogs and platforms in dependency resolution.
+- [Gradle — Declaring Rich Versions](https://docs.gradle.org/current/userguide/rich_versions.html): require, strictly, prefer, reject, and conflict resolution impacts.
 - [Gradle — Platforms](https://docs.gradle.org/current/userguide/platforms.html): regular platform, enforcedPlatform, strict version endorsement.
-- [Gradle — Declaring Dependency Constraints](https://docs.gradle.org/current/userguide/dependency_constraints.html): constraints cho direct/transitive modules, java-platform.
-- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): dependencies, dependencyInsight, ký hiệu graph và selection reasons.
-- [Gradle — Dependency Graph Resolution](https://docs.gradle.org/current/userguide/dependency_graph_resolution.html): version conflicts, lựa chọn module/variants.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): khóa selected versions, update lock state.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksum và chữ ký để kiểm tra artifacts.
+- [Gradle — Declaring Dependency Constraints](https://docs.gradle.org/current/userguide/dependency_constraints.html): constraints for direct/transitive modules, java-platform.
+- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): dependencies, dependencyInsight, graph notation, and selection reasons.
+- [Gradle — Dependency Graph Resolution](https://docs.gradle.org/current/userguide/dependency_graph_resolution.html): version conflicts, module/variant selection.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): locking selected versions, updating lock state.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksums and signatures to verify artifacts.
 
-**Kết luận:** **libs.versions.toml** giúp mô tả **những dependencies/versions mà project muốn yêu cầu** theo cách có tổ chức. **Gradle dependency resolution** mới quyết định **version thực sự được chọn** trong mỗi configuration. Một version catalog thường **không cưỡng chế** kết quả đó chỉ nhờ version string; nếu cần chính sách mạnh, hãy chọn **rich version, constraint, platform, locking** đúng mục đích, rồi xác nhận bằng **dependencyInsight và kiểm thử runtime**.
+**Conclusion:** **libs.versions.toml** helps describe **which dependencies/versions a project wants to request** in an organized way. **Gradle dependency resolution** is what decides **which version is actually selected** in each configuration. A version catalog generally **does not force** that outcome via a plain version string; when you need strong policies, choose **rich versions, constraints, platforms, or locking** for the right job, then verify with **dependencyInsight and runtime tests**.

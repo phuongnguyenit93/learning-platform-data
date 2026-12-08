@@ -1,44 +1,44 @@
-# Xây dựng TCP echo server và client tối thiểu
+# Building a Minimal TCP Echo Server and Client
 
-Bài thực hành này xây dựng một TCP echo server và một TCP client bằng Netty. Client gửi một dòng văn bản; server nhận dòng đó và gửi lại nguyên nội dung. Qua ví dụ, bạn sẽ thấy cách Netty mở socket, gắn handler vào pipeline, chuyển đổi dữ liệu bằng codec và quản lý vòng đời của các EventLoop.
+This practice builds a TCP echo server and a TCP client using Netty. The client sends a line of text; the server receives that line and sends back the exact same content. Through this example, you will see how Netty opens sockets, attaches handlers to a pipeline, converts data using codecs, and manages the lifecycle of EventLoops.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Khởi tạo **ServerBootstrap** và **Bootstrap** cho transport NIO qua TCP.
-- Phân biệt EventLoopGroup nhận kết nối, xử lý I/O và Channel đại diện cho một kết nối.
-- Xây dựng pipeline có decoder, encoder và business handler.
-- Giải thích vì sao TCP cần cơ chế đóng khung thông điệp.
-- Theo dõi luồng dữ liệu vào/ra và xử lý lỗi kết nối.
-- Nhận biết quy tắc sở hữu **ByteBuf** khi handler chuyển dữ liệu sang thao tác bất đồng bộ.
+- Initialize **ServerBootstrap** and **Bootstrap** for the NIO transport over TCP.
+- Distinguish between an EventLoopGroup that accepts connections, one that handles I/O, and a Channel that represents a connection.
+- Build a pipeline with a decoder, an encoder, and a business handler.
+- Explain why TCP needs a message framing mechanism.
+- Trace inbound/outbound data flow and handle connection errors.
+- Recognize **ByteBuf** ownership rules when a handler passes data to an asynchronous operation.
 
-## 1. Kiến trúc của chương trình
+## 1. Program Architecture
 
-Một echo server không cần hiểu nghiệp vụ của dữ liệu. Nó nhận dữ liệu từ client và gửi lại dữ liệu đó trên cùng kết nối TCP.
+An echo server does not need to understand the business logic of the data. It receives data from a client and sends that data back over the same TCP connection.
 
-Trong Netty, các thành phần chính có vai trò như sau:
+In Netty, the main components play the following roles:
 
-| Thành phần | Vai trò trong ví dụ |
+| Component | Role in the Example |
 |---|---|
-| **ServerBootstrap** | Cấu hình và bind TCP server |
-| **Bootstrap** | Cấu hình và kết nối TCP client |
-| **NioEventLoopGroup** | Quản lý các EventLoop chạy trên Java NIO |
-| **EventLoop** | Xử lý sự kiện I/O và task của những Channel được gán cho nó |
-| **Channel** | Đại diện cho server socket hoặc một kết nối client/server |
-| **ChannelPipeline** | Chuỗi handler xử lý sự kiện inbound và outbound |
-| **ChannelInitializer** | Cấu hình pipeline khi một Channel mới được tạo |
-| Codec | Chuyển dữ liệu giữa byte và kiểu dữ liệu ứng dụng |
-| Handler | Xử lý dữ liệu hoặc sự kiện kết nối |
+| **ServerBootstrap** | Configures and binds the TCP server |
+| **Bootstrap** | Configures and connects the TCP client |
+| **NioEventLoopGroup** | Manages EventLoops running on Java NIO |
+| **EventLoop** | Processes I/O events and tasks for the Channels assigned to it |
+| **Channel** | Represents a server socket or a client/server connection |
+| **ChannelPipeline** | Chain of handlers processing inbound and outbound events |
+| **ChannelInitializer** | Configures the pipeline when a new Channel is created |
+| Codec | Converts data between bytes and application data types |
+| Handler | Processes data or connection events |
 
-Server thường có hai nhóm EventLoop:
+A server typically has two EventLoop groups:
 
-- **Boss group** nhận kết nối mới và tạo kết nối con.
-- **Worker group** xử lý đọc/ghi dữ liệu trên các kết nối con.
+- **Boss group** accepts new connections and creates child connections.
+- **Worker group** handles reading and writing data on child connections.
 
-Client thông thường chỉ cần một EventLoopGroup để xử lý kết nối của nó. Netty gán mỗi Channel vào một EventLoop; các callback của Channel đó được thực thi tuần tự trên EventLoop tương ứng. Vì vậy, handler không nên thực hiện công việc chặn lâu.
+A client normally only needs one EventLoopGroup to handle its connection. Netty assigns each Channel to an EventLoop; callbacks for that Channel are executed sequentially on the corresponding EventLoop. Therefore, handlers should not perform long-blocking work.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 sequenceDiagram
@@ -48,45 +48,45 @@ sequenceDiagram
     participant WE as Worker EventLoop
 
     C->>S: TCP connect
-    S->>WE: Tạo và đăng ký Channel con
-    CE->>S: Gửi "hello\n"
-    S->>WE: Đọc byte từ socket
-    WE->>WE: Tách frame, decode thành String
-    WE->>C: Encode và ghi lại "hello\n"
-    CE->>C: Decode thành String
-    C->>C: In kết quả và đóng Channel
+    S->>WE: Create and register child Channel
+    CE->>S: Send "hello\n"
+    S->>WE: Read bytes from socket
+    WE->>WE: Split frame, decode to String
+    WE->>C: Encode and write back "hello\n"
+    CE->>C: Decode to String
+    C->>C: Print result and close Channel
 ```
 
-## 2. TCP là luồng byte, không phải luồng thông điệp
+## 2. TCP Is a Byte Stream, Not a Message Stream
 
-TCP bảo đảm dữ liệu được truyền tin cậy và đúng thứ tự, nhưng không giữ ranh giới giữa các lần **write()** của ứng dụng. Nếu client gửi hai lần:
+TCP guarantees reliable and ordered data delivery, but it does not preserve boundaries between application **write()** calls. If the client sends twice:
 
 ```java
 channel.writeAndFlush("hello");
 channel.writeAndFlush("netty");
 ```
 
-server có thể đọc được dữ liệu thành một lần đọc **"hellonetty"**, hai lần đọc **"hello"** và **"netty"**, hoặc nhiều phần nhỏ khác. Kích thước một lần đọc không xác định ranh giới thông điệp mà ứng dụng đã gửi.
+the server may read the data as a single read **"hellonetty"**, two reads **"hello"** and **"netty"**, or many smaller chunks. The size of a single read does not define the message boundaries sent by the application.
 
-Vì vậy, ứng dụng cần một quy tắc framing (đóng khung) để biết một thông điệp kết thúc ở đâu. Các cách phổ biến gồm:
+Therefore, the application needs a framing rule to know where a message ends. Common approaches include:
 
-- **Delimiter-based framing:** kết thúc bằng ký tự phân cách như newline (**\n**). Ví dụ này dùng **LineBasedFrameDecoder**.
-- **Length-field framing:** phần đầu thông điệp chứa độ dài payload. Netty cung cấp **LengthFieldBasedFrameDecoder** và **LengthFieldPrepender**.
-- **Fixed-length framing:** mọi frame có kích thước cố định.
+- **Delimiter-based framing:** terminates with a delimiter character such as newline (**\n**). This example uses **LineBasedFrameDecoder**.
+- **Length-field framing:** the beginning of the message contains the payload length. Netty provides **LengthFieldBasedFrameDecoder** and **LengthFieldPrepender**.
+- **Fixed-length framing:** every frame has a fixed size.
 
-Ví dụ dùng dòng văn bản kết thúc bằng newline. Pipeline sẽ tách frame trước, sau đó mới decode UTF-8. Thứ tự này giúp decoder nhận được một thông điệp hoàn chỉnh ngay cả khi các byte của thông điệp đến qua nhiều lần đọc socket.
+This example uses text lines terminated by newline. The pipeline splits frames first, then decodes UTF-8. This ordering ensures the decoder receives a complete message even if the message's bytes arrive across multiple socket reads.
 
-## 3. Chuẩn bị dependency
+## 3. Preparing Dependencies
 
-Thêm dependency Netty vào project Java, ví dụ artifact **io.netty:netty-all**. Dùng phiên bản Netty 4.1.x cụ thể đã được dự án quản lý thống nhất; không để phiên bản giữa các module Netty bị lệch nhau.
+Add the Netty dependency to your Java project, for example the artifact **io.netty:netty-all**. Use a specific Netty 4.1.x version consistently managed by the project; do not let versions diverge across Netty modules.
 
-Các ví dụ dưới đây dùng API Netty 4.x và Java có **StandardCharsets.UTF_8**. Đặt bốn lớp **EchoServer**, **EchoServerHandler**, **EchoClient** và **EchoClientHandler** trong cùng package để có thể biên dịch và chạy cùng nhau.
+The examples below use the Netty 4.x API and Java with **StandardCharsets.UTF_8**. Place the four classes **EchoServer**, **EchoServerHandler**, **EchoClient**, and **EchoClientHandler** in the same package so they can compile and run together.
 
-## 4. Xây dựng TCP echo server
+## 4. Building the TCP Echo Server
 
-Server bind vào cổng **8080**, chấp nhận kết nối TCP và cài pipeline cho từng kết nối con. Pipeline gồm decoder tách dòng, decoder chuyển byte thành chuỗi UTF-8, encoder chuyển chuỗi thành byte và handler echo.
+The server binds to port **8080**, accepts TCP connections, and installs a pipeline for each child connection. The pipeline consists of a line-splitting decoder, a decoder converting bytes to a UTF-8 string, an encoder converting strings to bytes, and an echo handler.
 
-### 4.1. Lớp khởi động server
+### 4.1. Server Bootstrap Class
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -128,7 +128,7 @@ public final class EchoServer {
             Channel serverChannel = bootstrap.bind(port).sync().channel();
             System.out.println("Echo server listening on port " + port);
 
-            // Chờ server Channel đóng; việc chờ diễn ra trên main thread.
+            // Wait for the server Channel to close; waiting happens on the main thread.
             serverChannel.closeFuture().sync();
         } finally {
             workerGroup.shutdownGracefully();
@@ -138,11 +138,11 @@ public final class EchoServer {
 }
 ```
 
-**ServerBootstrap** được cấu hình với boss và worker group. **NioServerSocketChannel** chọn triển khai server socket dựa trên Java NIO. **childHandler** cấu hình pipeline cho từng socket kết nối tới server; **handler** mới là handler dành cho server Channel.
+**ServerBootstrap** is configured with boss and worker groups. **NioServerSocketChannel** selects the server socket implementation based on Java NIO. **childHandler** configures the pipeline for each socket connecting to the server; **handler** is for the server Channel itself.
 
-**bind(port).sync()** chờ thao tác bind hoàn tất. **closeFuture().sync()** giữ main thread chờ server Channel đóng. Hai lệnh chờ này không chạy trong handler và không chặn EventLoop xử lý I/O.
+**bind(port).sync()** waits for the bind operation to complete. **closeFuture().sync()** keeps the main thread waiting for the server Channel to close. These two waits do not run inside a handler and do not block the EventLoop processing I/O.
 
-### 4.2. Handler nhận và echo dữ liệu
+### 4.2. Handler to Receive and Echo Data
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -163,15 +163,15 @@ public final class EchoServerHandler extends SimpleChannelInboundHandler<String>
 }
 ```
 
-Khi dữ liệu inbound đi qua **LineBasedFrameDecoder** và **StringDecoder**, handler nhận một **String** không còn ký tự newline ở cuối. Handler ghi lại nội dung kèm **\n**; **StringEncoder** chuyển chuỗi đó thành byte UTF-8 để ghi xuống socket.
+When inbound data passes through **LineBasedFrameDecoder** and **StringDecoder**, the handler receives a **String** without the trailing newline character. The handler writes back the content with **\n** appended; **StringEncoder** converts that string into UTF-8 bytes to write to the socket.
 
-**SimpleChannelInboundHandler<String>** phù hợp ở đây vì đối tượng đầu vào là **String**, không phải tài nguyên có reference count. Nếu handler nhận **ByteBuf**, cần hiểu rõ quy tắc release của Netty trước khi giữ hoặc chuyển buffer sang một thao tác bất đồng bộ.
+**SimpleChannelInboundHandler<String>** is suitable here because the input object is a **String**, not a reference-counted resource. If a handler receives a **ByteBuf**, you must understand Netty's release rules before retaining or passing the buffer to an asynchronous operation.
 
-## 5. Xây dựng TCP echo client
+## 5. Building the TCP Echo Client
 
-Client kết nối tới **127.0.0.1:8080**, gửi một dòng khi Channel active, nhận dòng echo và đóng kết nối.
+The client connects to **127.0.0.1:8080**, sends a line when the Channel becomes active, receives the echoed line, and closes the connection.
 
-### 5.1. Lớp khởi động client
+### 5.1. Client Bootstrap Class
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -219,9 +219,9 @@ public final class EchoClient {
 }
 ```
 
-**Bootstrap** cấu hình một client Channel. **NioSocketChannel** là TCP socket phía client. **connect(host, port).sync()** chờ kết nối hoàn tất; nếu server chưa chạy hoặc không thể truy cập, thao tác này sẽ thất bại và đi vào luồng xử lý lỗi.
+**Bootstrap** configures a client Channel. **NioSocketChannel** is the client-side TCP socket. **connect(host, port).sync()** waits for the connection to complete; if the server is not running or unreachable, this operation fails and enters the error handling flow.
 
-### 5.2. Handler gửi và nhận echo
+### 5.2. Handler to Send and Receive Echo
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -247,48 +247,48 @@ public final class EchoClientHandler extends SimpleChannelInboundHandler<String>
 }
 ```
 
-**channelActive** được gọi khi kết nối đã sẵn sàng. Client gửi chuỗi có newline để server có thể hoàn tất một frame. Khi nhận được phản hồi, client in nội dung rồi đóng Channel. **closeFuture().sync()** trong main thread kết thúc sau khi Channel đóng.
+**channelActive** is invoked when the connection is ready. The client sends a string with a newline so the server can complete a frame. Upon receiving the response, the client prints the content and closes the Channel. **closeFuture().sync()** in the main thread completes after the Channel closes.
 
-## 6. Chạy và quan sát kết quả
+## 6. Running and Observing Results
 
-Biên dịch bốn lớp cùng dependency Netty trong project. Mở hai terminal:
+Compile the four classes together with the Netty dependency in the project. Open two terminals:
 
-**Terminal 1 — khởi động server**
+**Terminal 1 — start the server**
 
 ```bash
 java EchoServer 8080
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Echo server listening on port 8080
 Received: hello from Netty client
 ```
 
-**Terminal 2 — chạy client**
+**Terminal 2 — run the client**
 
 ```bash
 java EchoClient 127.0.0.1 8080
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Received echo: hello from Netty client
 ```
 
-Có thể dùng một TCP client khác, chẳng hạn **nc**, để kiểm tra server độc lập với lớp client Netty:
+You can use another TCP client, such as **nc**, to test the server independently of the Netty client class:
 
 ```bash
 nc 127.0.0.1 8080
 ```
 
-Nhập **hello** rồi nhấn Enter. Server nhận một frame và gửi lại **hello** kèm newline. Lệnh **nc** có thể không có sẵn trên mọi hệ điều hành; khi đó hãy dùng **EchoClient** hoặc một TCP client tương đương.
+Type **hello** and press Enter. The server receives a frame and sends back **hello** with a newline. The **nc** command may not be available on every operating system; in that case, use **EchoClient** or an equivalent TCP client.
 
-## 7. Đọc luồng sự kiện trong pipeline
+## 7. Reading the Event Flow in the Pipeline
 
-Với pipeline được thêm theo thứ tự:
+With the pipeline added in order:
 
 ```java
 channel.pipeline()
@@ -298,29 +298,29 @@ channel.pipeline()
         .addLast(new EchoServerHandler());
 ```
 
-Sự kiện inbound đi từ đầu pipeline tới cuối pipeline:
+Inbound events travel from the head of the pipeline to the tail:
 
-1. Socket nhận byte và Netty đưa dữ liệu vào pipeline.
-2. **LineBasedFrameDecoder** tích lũy byte cho đến khi gặp newline, sau đó phát ra một frame.
-3. **StringDecoder** chuyển frame byte thành **String** bằng UTF-8.
-4. **EchoServerHandler.channelRead0** xử lý chuỗi và yêu cầu ghi phản hồi.
+1. The socket receives bytes and Netty feeds the data into the pipeline.
+2. **LineBasedFrameDecoder** accumulates bytes until encountering a newline, then emits a frame.
+3. **StringDecoder** converts the byte frame into a **String** using UTF-8.
+4. **EchoServerHandler.channelRead0** processes the string and requests writing the response.
 
-Sự kiện outbound đi theo chiều ngược lại, từ handler về phía đầu pipeline. Khi **EchoServerHandler** gọi **context.writeAndFlush(String)**, **StringEncoder** ở phía trước handler nhận chuỗi và mã hóa thành **ByteBuf**. Netty tiếp tục ghi buffer xuống socket.
+Outbound events travel in the opposite direction, from the handler back toward the head of the pipeline. When **EchoServerHandler** calls **context.writeAndFlush(String)**, **StringEncoder** positioned before the handler receives the string and encodes it into a **ByteBuf**. Netty then writes the buffer down to the socket.
 
-Hai chiều này giải thích vì sao decoder thường được đặt trước business handler, còn encoder phải nằm trên đường outbound từ business handler về socket. Nếu đặt encoder sau handler trong ví dụ này, lệnh ghi bắt đầu từ context của handler sẽ không đi ngược qua encoder đó.
+These two directions explain why decoders are typically placed before the business handler, while encoders must lie on the outbound path from the business handler back to the socket. If you placed the encoder after the handler in this example, a write starting from the handler's context would not traverse backward through that encoder.
 
-**ChannelInitializer** chỉ thiết lập pipeline khi Channel được tạo. Mỗi kết nối con có pipeline riêng và nhận một instance **EchoServerHandler** mới trong ví dụ này. Nếu muốn chia sẻ một handler giữa nhiều Channel, handler phải được thiết kế thread-safe và đánh dấu **@ChannelHandler.Sharable** theo đúng điều kiện của Netty.
+**ChannelInitializer** only sets up the pipeline when the Channel is created. Each child connection has its own pipeline and receives a new **EchoServerHandler** instance in this example. If you want to share a handler across multiple Channels, the handler must be designed to be thread-safe and annotated with **@ChannelHandler.Sharable** according to Netty's requirements.
 
-## 8. ByteBuf và quyền sở hữu bộ nhớ
+## 8. ByteBuf and Memory Ownership
 
-Ví dụ chính dùng **StringDecoder** và **StringEncoder**, vì vậy business handler làm việc với **String**. Codec chịu trách nhiệm chuyển đổi byte và đối tượng. Khi làm việc trực tiếp với **ByteBuf**, cần tuân thủ reference counting:
+The main example uses **StringDecoder** and **StringEncoder**, so the business handler works with **String**. The codecs are responsible for converting between bytes and objects. When working directly with **ByteBuf**, you must follow reference counting rules:
 
-- Một **ByteBuf** được cấp phát có reference count ban đầu thường là **1**.
-- **SimpleChannelInboundHandler<ByteBuf>** mặc định tự release message inbound sau khi **channelRead0** kết thúc.
-- Nếu cần chuyển buffer đó sang outbound write hoặc giữ lại sau callback, phải tăng reference count hoặc tạo bản sao trước khi handler tự release.
-- Sau khi chuyển quyền sở hữu cho outbound pipeline, không tự release thêm lần nữa nếu không còn reference riêng của mình.
+- An allocated **ByteBuf** normally has an initial reference count of **1**.
+- **SimpleChannelInboundHandler<ByteBuf>** automatically releases the inbound message by default after **channelRead0** finishes.
+- If you need to pass that buffer to an outbound write or retain it beyond the callback, you must increment the reference count or create a copy before the handler releases it automatically.
+- After transferring ownership to the outbound pipeline, do not release it again yourself if you no longer hold your own separate reference.
 
-Ví dụ raw echo handler có thể giữ lại một view của buffer trước khi ghi:
+For example, a raw echo handler can retain a view of the buffer before writing:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -335,42 +335,42 @@ public final class RawEchoHandler extends SimpleChannelInboundHandler<ByteBuf> {
 }
 ```
 
-**retainedDuplicate()** tạo một view có reader/writer index riêng và tăng reference count của vùng nhớ dùng chung. Sau khi callback kết thúc, **SimpleChannelInboundHandler** release message inbound; reference được giữ lại vẫn thuộc outbound write. Khi Netty hoàn tất hoặc loại bỏ outbound message, reference đó được release. Nếu dùng **duplicate()** không retain rồi để handler tự release message, outbound write có thể truy cập buffer đã được giải phóng.
+**retainedDuplicate()** creates a view with independent reader/writer indices and increments the reference count of the shared backing memory. After the callback finishes, **SimpleChannelInboundHandler** releases the inbound message; the retained reference still belongs to the outbound write. When Netty completes or discards the outbound message, that reference is released. If you use **duplicate()** without retaining and let the handler auto-release the message, the outbound write may access a buffer that has already been freed.
 
-Nếu muốn buffer độc lập, có thể copy dữ liệu thay vì chia sẻ vùng nhớ. Việc copy tốn thêm chi phí bộ nhớ và CPU nhưng đơn giản hóa quyền sở hữu. Chọn cách nào tùy vào thời gian sống của dữ liệu và yêu cầu hiệu năng.
+If you want an independent buffer, you can copy the data instead of sharing memory. Copying incurs additional memory and CPU overhead but simplifies ownership. Which approach to choose depends on data lifetime and performance requirements.
 
-## 9. EventLoop và những việc không nên làm trong handler
+## 9. EventLoop and What Not to Do in a Handler
 
-Netty dùng EventLoop để xử lý sự kiện socket và callback. Một EventLoop có thể phục vụ nhiều Channel; callback của một Channel được xử lý tuần tự trên EventLoop gắn với Channel đó. Mô hình này giảm nhu cầu khóa khi truy cập trạng thái riêng của Channel, nhưng khiến một handler chặn lâu có thể làm chậm nhiều kết nối.
+Netty uses an EventLoop to process socket events and callbacks. One EventLoop can serve multiple Channels; callbacks for a given Channel are processed sequentially on the EventLoop bound to that Channel. This model reduces locking needs when accessing per-Channel state, but means a long-blocking handler can slow down multiple connections.
 
-Tránh thực hiện trực tiếp trong handler các công việc như:
+Avoid performing work like the following directly inside a handler:
 
-- Gọi HTTP hoặc database theo kiểu đồng bộ và chờ kết quả.
-- Đọc/ghi file lớn theo cách blocking.
-- **Thread.sleep()** hoặc chờ một lock có thể bị giữ lâu.
-- Chạy vòng lặp CPU nặng hoặc xử lý dữ liệu không có giới hạn.
+- Making synchronous HTTP or database calls and waiting for results.
+- Performing large blocking file reads/writes.
+- **Thread.sleep()** or waiting on a lock that may be held for a long time.
+- Running heavy CPU loops or unbounded data processing.
 
-Nếu cần công việc blocking, chuyển nó sang executor có giới hạn số luồng và hàng đợi. Sau khi có kết quả, gửi phản hồi qua Channel. Không tạo một thread mới cho mỗi message; cách đó khó kiểm soát tài nguyên khi tải tăng.
+If blocking work is needed, offload it to an executor with bounded threads and a bounded queue. Once the result is ready, send the response via the Channel. Do not spawn a new thread per message; that approach makes resource control difficult under load.
 
-Các lệnh **bind(...).sync()**, **connect(...).sync()** và **closeFuture().sync()** trong ví dụ được gọi từ main thread. Chúng chờ kết quả ở luồng khởi động và không phải lời gọi chặn được đặt bên trong handler.
+The **bind(...).sync()**, **connect(...).sync()**, and **closeFuture().sync()** calls in the example are invoked from the main thread. They wait for results on the startup thread and are not blocking calls placed inside a handler.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| **Connection refused** | Server chưa chạy, sai host/port hoặc cổng không được lắng nghe | Kiểm tra log bind của server và địa chỉ client kết nối |
-| **Address already in use** | Cổng đã được tiến trình khác sử dụng | Chọn cổng khác hoặc xác định tiến trình đang giữ cổng |
-| Client gửi dữ liệu nhưng server chưa phản hồi | Dòng chưa có newline nên decoder chưa phát frame | Gửi **\n** hoặc đổi sang framing phù hợp giao thức |
-| **TooLongFrameException** | Frame vượt giới hạn **8192** byte | Kiểm tra dữ liệu gửi và thống nhất giới hạn frame |
-| Ký tự tiếng Việt bị lỗi | Hai phía dùng charset khác nhau hoặc decode trước khi frame hoàn chỉnh | Dùng UTF-8 nhất quán và tách frame trước **StringDecoder** |
-| EventLoop phản hồi chậm | Handler chạy blocking hoặc xử lý CPU quá lâu | Đo thời gian callback và chuyển tác vụ blocking sang executor |
-| **IllegalReferenceCountException** | Release buffer quá sớm, release hai lần hoặc dùng buffer sau khi đã chuyển quyền sở hữu | Kiểm tra nơi cấp phát, retain, chuyển giao và release **ByteBuf** |
+| **Connection refused** | Server not running, wrong host/port, or port not listening | Check server bind logs and the address the client connects to |
+| **Address already in use** | Port is already used by another process | Choose another port or identify the process holding the port |
+| Client sends data but server does not respond | Line lacks a newline so the decoder has not emitted a frame | Send **\n** or switch to framing suitable for the protocol |
+| **TooLongFrameException** | Frame exceeds the **8192**-byte limit | Inspect sent data and align frame size limits |
+| Corrupted Vietnamese characters | Both sides use different charsets or decode before a complete frame | Use UTF-8 consistently and split frames before **StringDecoder** |
+| Slow EventLoop response | Handler runs blocking work or takes too long on CPU | Measure callback duration and offload blocking tasks to an executor |
+| **IllegalReferenceCountException** | Buffer released too early, released twice, or used after transferring ownership | Inspect where **ByteBuf** is allocated, retained, transferred, and released |
 
-Khi debug, ghi log các sự kiện quan trọng như **channelActive**, **channelInactive**, **exceptionCaught**, địa chỉ remote và kích thước frame. Không ghi toàn bộ payload nhạy cảm vào log. Đảm bảo handler đóng Channel khi gặp lỗi không thể phục hồi, đồng thời ghi nhận nguyên nhân để điều tra.
+When debugging, log important events such as **channelActive**, **channelInactive**, **exceptionCaught**, remote address, and frame size. Do not log entire sensitive payloads. Ensure handlers close the Channel when encountering unrecoverable errors while recording the cause for investigation.
 
-## 11. Kiểm thử handler bằng EmbeddedChannel
+## 11. Testing Handlers with EmbeddedChannel
 
-**EmbeddedChannel** cho phép kiểm thử pipeline trong bộ nhớ mà không cần mở TCP socket thật. Đây là cách nhanh để xác minh decoder, encoder và handler phối hợp đúng. Ví dụ dưới đây dùng JUnit 5 để kiểm tra server handler:
+**EmbeddedChannel** allows testing a pipeline in memory without opening a real TCP socket. This is a fast way to verify that decoders, encoders, and handlers work together properly. The example below uses JUnit 5 to test the server handler:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -415,57 +415,57 @@ class EchoServerHandlerTest {
 }
 ```
 
-Test đưa một frame byte vào pipeline, đọc outbound **ByteBuf** và xác nhận nội dung echo. Test chủ động release buffer đã lấy ra; **finishAndReleaseAll()** dọn các message còn lại trong EmbeddedChannel. Bài test này xác minh xử lý pipeline, nhưng không thay thế integration test cho bind, connect, timeout, đóng socket hoặc lỗi mạng thật.
+The test feeds a byte frame into the pipeline, reads the outbound **ByteBuf**, and verifies the echoed content. The test explicitly releases the retrieved buffer; **finishAndReleaseAll()** cleans up any remaining messages in the EmbeddedChannel. This test verifies pipeline processing, but does not replace integration tests for bind, connect, timeouts, socket closure, or real network failures.
 
-Các trường hợp nên bổ sung khi mở rộng bài thực hành:
+Cases to add when extending this practice:
 
-- Gửi hai dòng trong một lần ghi và xác minh server trả về đủ hai frame.
-- Chia một dòng thành nhiều lần ghi để kiểm tra decoder tích lũy byte.
-- Gửi frame dài hơn giới hạn và xác minh kết nối được xử lý theo chính sách lỗi.
-- Kiểm tra client khi server đóng kết nối trước khi gửi phản hồi.
+- Send two lines in a single write and verify the server returns both frames.
+- Split one line across multiple writes to verify the decoder accumulates bytes.
+- Send a frame longer than the limit and verify the connection is handled according to the error policy.
+- Test the client when the server closes the connection before sending a response.
 
-## 12. Hướng mở rộng khi đưa vào ứng dụng
+## 12. Extension Directions for Production Applications
 
-Ví dụ hiện tại phù hợp để học luồng TCP cơ bản. Khi phát triển thành dịch vụ thực tế, cần bổ sung các chính sách theo giao thức và tải:
+The current example is suitable for learning basic TCP flow. When developing into a real service, policies tailored to the protocol and load must be added:
 
-- **Timeout và lifecycle:** cấu hình connect timeout, idle timeout và xử lý đóng kết nối có kiểm soát.
-- **Backpressure:** đặt giới hạn cho hàng đợi ghi; theo dõi **Channel.isWritable()** và sự kiện **channelWritabilityChanged** để điều tiết tốc độ phát dữ liệu. Tránh giữ một lượng message không giới hạn trong bộ nhớ.
-- **TLS:** thêm **SslHandler** ở đầu pipeline để mã hóa/giải mã dữ liệu trước các frame decoder và codec ứng dụng. Cấu hình chứng thư và xác minh danh tính peer phù hợp môi trường.
-- **Protocol validation:** giới hạn kích thước frame, kiểm tra dữ liệu đầu vào và xử lý thông điệp không hợp lệ.
-- **Observability:** đo số kết nối, số byte, độ trễ, lỗi decode, thời gian xử lý handler và số lần Channel trở nên không writable.
-- **Graceful shutdown:** ngừng nhận kết nối mới, xử lý hoặc từ chối công việc còn lại theo chính sách, đóng Channel và shutdown EventLoopGroup.
+- **Timeouts and lifecycle:** configure connect timeout, idle timeout, and controlled connection closing.
+- **Backpressure:** set limits on the write queue; monitor **Channel.isWritable()** and **channelWritabilityChanged** events to throttle emission rate. Avoid holding an unbounded number of messages in memory.
+- **TLS:** add **SslHandler** at the head of the pipeline to encrypt/decrypt data before frame decoders and application codecs. Configure certificates and peer identity verification appropriate for the environment.
+- **Protocol validation:** limit frame sizes, validate input data, and handle invalid messages.
+- **Observability:** measure connection counts, byte counts, latency, decode errors, handler processing time, and how often a Channel becomes unwritable.
+- **Graceful shutdown:** stop accepting new connections, finish or reject remaining work according to policy, close Channels, and shut down the EventLoopGroup.
 
-Không nên coi TCP echo là giao thức ứng dụng hoàn chỉnh. Một dịch vụ thực cần xác định định dạng frame, phiên bản giao thức, xác thực, quyền truy cập, timeout và hành vi khi client gửi dữ liệu sai.
+TCP echo should not be treated as a complete application protocol. A real service must define frame format, protocol version, authentication, authorization, timeouts, and behavior when clients send malformed data.
 
-## 13. Bài tập tự thực hành
+## 13. Self-Practice Exercises
 
-1. Thay thông điệp cố định trong **EchoClientHandler** bằng chuỗi nhận từ tham số dòng lệnh. Luôn thêm newline để kết thúc frame.
-2. Thay **LineBasedFrameDecoder** bằng **LengthFieldBasedFrameDecoder** và **LengthFieldPrepender**. Mô tả cấu trúc header chứa độ dài và thứ tự byte.
-3. Cho phép client gửi nhiều dòng trước khi đóng Channel. Server phải echo từng dòng đúng thứ tự.
-4. Thêm log cho **channelActive**, **channelInactive** và **exceptionCaught**; đối chiếu log hai phía khi client chủ động đóng kết nối.
-5. Thêm TLS vào pipeline và xác minh client chỉ kết nối thành công khi trust cấu hình đúng.
-6. Tạo tải nhiều client đồng thời; quan sát EventLoop, độ trễ và trạng thái writable khi tốc độ gửi vượt tốc độ xử lý.
+1. Replace the fixed message in **EchoClientHandler** with a string received from command-line arguments. Always append a newline to terminate the frame.
+2. Replace **LineBasedFrameDecoder** with **LengthFieldBasedFrameDecoder** and **LengthFieldPrepender**. Describe the structure of the length header and byte order.
+3. Allow the client to send multiple lines before closing the Channel. The server must echo each line in the correct order.
+4. Add logging for **channelActive**, **channelInactive**, and **exceptionCaught**; compare logs on both sides when the client proactively closes the connection.
+5. Add TLS to the pipeline and verify the client only connects successfully when trust is configured properly.
+6. Generate load from multiple concurrent clients; observe the EventLoop, latency, and writable state when send rate exceeds processing rate.
 
-## 14. Câu hỏi kiểm tra
+## 14. Review Questions
 
-**Vì sao server không thể giả định một lần channelRead tương ứng với một lần write từ client?**
+**Why can the server not assume one channelRead corresponds to one write from the client?**
 
-Vì TCP cung cấp luồng byte liên tục. Phân đoạn dữ liệu phụ thuộc vào socket, hệ điều hành và thời điểm đọc; ranh giới message của ứng dụng không được bảo toàn. Cần framing để tái tạo thông điệp.
+Because TCP provides a continuous byte stream. Data segmentation depends on the socket, operating system, and read timing; application message boundaries are not preserved. Framing is required to reconstruct messages.
 
-**Vì sao LineBasedFrameDecoder phải đứng trước StringDecoder?**
+**Why must LineBasedFrameDecoder come before StringDecoder?**
 
-Decoder cần xác định ranh giới frame trên byte stream trước khi chuyển frame hoàn chỉnh thành chuỗi. Nếu decode từng mảnh byte tùy ý trước, ranh giới ký tự UTF-8 nhiều byte cũng có thể bị chia cắt.
+The decoder needs to determine frame boundaries on the byte stream before converting a complete frame into a string. If arbitrary byte chunks were decoded first, multi-byte UTF-8 character boundaries could also be split.
 
-**writeAndFlush thực hiện hai việc gì?**
+**What two things does writeAndFlush perform?**
 
-**write** đưa message vào outbound pipeline/buffer; **flush** yêu cầu Netty đẩy dữ liệu đã ghi về phía transport. Có thể gom nhiều lần **write** rồi flush một lần để giảm số lần flush khi phù hợp.
+**write** places the message into the outbound pipeline/buffer; **flush** asks Netty to push written data toward the transport. Multiple **write** calls can be batched followed by a single flush to reduce flush frequency when appropriate.
 
-**Vì sao không nên gọi API blocking trong handler?**
+**Why should blocking APIs not be called inside a handler?**
 
-Handler chạy trên EventLoop. Khi callback chờ I/O hoặc lock, EventLoop không thể xử lý các sự kiện khác của những Channel được gán cho nó, làm tăng độ trễ và giảm khả năng phục vụ.
+Handlers run on the EventLoop. When a callback waits for I/O or a lock, the EventLoop cannot process other events for the Channels assigned to it, increasing latency and reducing throughput.
 
-**Khi nào cần retainedDuplicate() trong raw echo handler?**
+**When is retainedDuplicate() needed in a raw echo handler?**
 
-Khi handler dùng **SimpleChannelInboundHandler<ByteBuf>** và muốn chuyển dữ liệu inbound sang outbound sau callback. Handler tự release message khi callback kết thúc, nên cần giữ thêm một reference cho outbound write. **retainedDuplicate()** tăng reference count và tạo view với index riêng.
+When a handler uses **SimpleChannelInboundHandler<ByteBuf>** and wants to forward inbound data to outbound after the callback. The handler automatically releases the message when the callback ends, so an extra reference must be kept for the outbound write. **retainedDuplicate()** increments the reference count and creates a view with independent indices.
 
-Hoàn thành bài thực hành khi bạn có thể chạy server và client, giải thích được luồng inbound/outbound của pipeline, chứng minh framing hoạt động với dữ liệu bị chia nhỏ, và mô tả đúng quyền sở hữu buffer cùng vai trò của EventLoop.
+Complete this practice when you can run the server and client, explain the inbound/outbound pipeline flow, demonstrate framing working on fragmented data, and accurately describe buffer ownership and the role of the EventLoop.

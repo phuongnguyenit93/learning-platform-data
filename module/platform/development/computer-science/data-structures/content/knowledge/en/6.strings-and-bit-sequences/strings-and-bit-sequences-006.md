@@ -1,106 +1,106 @@
-# Chuỗi con được sao chép hay chia sẻ vùng lưu trữ
+# Substrings: Copying Versus Sharing Storage
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Chuỗi và dãy bit
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Building data-structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learning invariants, operations, and time/space complexity to choose the right structure for each problem.  
+> **Chapter:** Strings and Bit Sequences
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **chuỗi con sở hữu bản sao (copy)** với **lát nhìn chia sẻ vùng lưu trữ (view/slice)**, từ đó xác định chi phí thời gian và bộ nhớ của thao tác lấy chuỗi con.
-2. Giải thích **quyền sở hữu (ownership)**, **thời gian sống (lifetime)**, **aliasing** và hiện tượng giữ một bộ đệm lớn chỉ vì một chuỗi con nhỏ.
-3. Đọc được ví dụ thực tế của **Python str/bytes/memoryview**, **C++ std::string/std::string_view**, và hiểu vì sao ngữ nghĩa khác nhau giữa các ngôn ngữ.
-4. Phân biệt **vị trí byte, code point, UTF-16 code unit và ký tự người dùng nhìn thấy**, tránh cắt sai ranh giới Unicode.
-5. Áp dụng cùng cách suy nghĩ cho **dãy bit được đóng gói**, kể cả các lát cắt bắt đầu giữa một byte, và chọn chiến lược lưu trữ phù hợp với bài toán.
+1. Distinguish a **substring that owns a copy** from a **view/slice sharing underlying storage**, and determine the time and memory costs of extracting a substring.
+2. Explain **ownership**, **lifetime**, **aliasing**, and the retention of a large buffer due to a tiny substring.
+3. Read practical examples in **Python str/bytes/memoryview** and **C++ std::string/std::string_view**, and understand why semantics differ across languages.
+4. Distinguish **byte positions, code points, UTF-16 code units, and user-perceived characters**, avoiding bad cuts across Unicode boundaries.
+5. Apply the same reasoning to **packed bit sequences**, including slices starting mid-byte, and choose the right storage strategy for the problem.
 
-## 1. Một chuỗi con dài 20 byte có thể giữ lại bộ đệm 10 MiB
+## 1. A 20-Byte Substring Can Keep a 10 MiB Buffer Alive
 
-Giả sử hệ thống đọc một tệp nhật ký dài 10 MiB, chỉ cần giữ lại mã phiên dài 20 byte ở giữa tệp. Có ít nhất hai cách biểu diễn kết quả:
+Suppose a system reads a 10 MiB log file and only needs to keep a 20-byte session ID from the middle of the file. There are at least two ways to represent the result:
 
-- **Sao chép:** Tạo một vùng lưu trữ mới chứa 20 byte; mã phiên có thể tồn tại độc lập sau khi tệp gốc được giải phóng.
-- **Chia sẻ:** Lưu thông tin mô tả vùng con của bộ đệm gốc (ví dụ tham chiếu, offset và độ dài); không cần chép 20 byte, nhưng vùng dữ liệu gốc phải tiếp tục hợp lệ trong suốt thời gian dùng view.
+- **Copying:** Allocate new storage containing the 20 bytes; the session ID can outlive the original file buffer after the latter is freed.
+- **Sharing:** Store descriptors pointing into a subrange of the original buffer (such as a reference, offset, and length); no 20-byte copy is needed, yet the original buffer must remain valid for the entire lifetime of the view.
 
 ~~~text
-                     BỘ ĐỆM GỐC 10 MiB
+                     ORIGINAL 10 MiB BUFFER
               +------------------------------------+
-              |  ...  | mã phiên 20 B |  ...       |
+              |  ...  | 20 B session ID |  ...     |
               +------------------------------------+
                         /             \
                        /               \
-                 SAO CHÉP             CHIA SẺ
+                    COPY               SHARE
                        |                 |
                        v                 v
              +----------------+   +--------------------+
-             | 20 byte riêng  |   | source, offset,    |
+             | 20 owned bytes |   | source, offset,    |
              |                |   | length = 20        |
              +----------------+   +--------------------+
-               sở hữu dữ liệu      tham chiếu bộ đệm gốc
+                owns its data       references source buffer
 ~~~
 
-Nếu giữ rất nhiều chuỗi con để tra cứu nhanh, việc **copy** có thể tốn thời gian và bộ nhớ. Ngược lại, nếu chỉ giữ vài chuỗi con rất nhỏ trong thời gian dài, một **view** có thể khiến bộ đệm lớn không được thu hồi. Cùng một kết quả logic nhưng cách biểu diễn quyết định chi phí và rủi ro khác nhau.
+If you keep very many substrings for fast lookup, **copying** can cost substantial time and memory. Conversely, if you retain only a few tiny substrings long-term, a **view** can prevent a huge buffer from being reclaimed. Same logical result, yet the representation dictates costs and risks.
 
-**Câu hỏi trọng tâm:** Khi viết **substring**, **slice** hoặc **subview**, kết quả có thực sự **sở hữu các byte mới**, hay chỉ **trỏ vào dữ liệu đang tồn tại**?
+**Core question:** When writing **substring**, **slice**, or **subview**, does the result actually **own new bytes**, or does it merely **point into existing data**?
 
-## 2. Hai mô hình: bản sao và view
+## 2. Two Models: Copy and View
 
-### 2.1. Chuỗi con được sao chép
+### 2.1. Copied Substring
 
-Giả sử chuỗi nguồn gồm n đơn vị lưu trữ và chuỗi con dài k đơn vị.
+Suppose a source string has n storage units and the substring has k units.
 
 ~~~text
-Nguồn: [ A B C D E F G H ]
+Source: [ A B C D E F G H ]
             |-----|
-          đoạn [2, 5)
+          range [2, 5)
 
-Bản sao:    [ C D E ]
+Copy:      [ C D E ]
 ~~~
 
-Trong mô hình sao chép:
+In the copy model:
 
-- Kết quả có **vùng lưu trữ độc lập** cho các đơn vị được trích ra, trừ những tối ưu đặc biệt mà API cho phép.
-- Chi phí tạo bản sao thường **O(k) thời gian** để chép k đơn vị và **O(k) bộ nhớ** cho dữ liệu kết quả.
-- Giải phóng hoặc thay đổi cách quản lý nguồn sau đó không tự làm dữ liệu đã sao chép mất hiệu lực.
-- Đổi lại, tạo nhiều bản sao có thể tốn bộ nhớ và băng thông sao chép; với đối tượng nhỏ, chi phí cấp phát cũng đáng lưu ý.
+- The result has **independent storage** for the extracted units, barring special API-permitted optimizations.
+- Copy creation typically costs **O(k) time** to copy k units and **O(k) space** for result data.
+- Freeing or altering management of the source afterward does not invalidate the copied data.
+- In return, creating many copies consumes memory and copy bandwidth; for small objects, allocation overhead also matters.
 
-Nếu dữ liệu được sao chép là **tham chiếu đến đối tượng** thay vì byte thuần, sao chép container không đồng nghĩa sao chép sâu các đối tượng bên trong. Bài này tập trung vào chuỗi và bộ đệm byte.
+If the copied elements are **object references** rather than raw bytes, slicing a container does not deep-copy the inner objects. This lesson focuses on strings and byte buffers.
 
-### 2.2. Chuỗi con là một view
+### 2.2. Substring as a View
 
-Một view có thể được mô hình hóa bằng bộ ba **(source, start, length)** hoặc **(pointer, length)**, tùy môi trường:
+A view can be modeled as a tuple **(source, start, length)** or **(pointer, length)**, depending on the environment:
 
 ~~~text
 source: [ A B C D E F G H ]
                 ^     ^
 view:      start=2, length=3
 
-Đọc view[0] -> source[2] -> C
-Đọc view[1] -> source[3] -> D
-Đọc view[2] -> source[4] -> E
+Read view[0] -> source[2] -> C
+Read view[1] -> source[3] -> D
+Read view[2] -> source[4] -> E
 ~~~
 
-Nếu đã biết offset và length theo đúng đơn vị chỉ số của API, việc tạo view thường có thể thực hiện bằng **O(1) thời gian** và **O(1) metadata**, không phụ thuộc k. Dữ liệu k đơn vị vẫn tồn tại trong nguồn; view **không sở hữu một bản sao của chúng**.
+Once offset and length are known in the API's index unit, creating a view typically takes **O(1) time** and **O(1) metadata**, independent of k. The k units stay in the source; the view **does not own a copy of them**.
 
-Nhưng **O(1) cho thao tác tạo view không đồng nghĩa bộ nhớ thực sự chỉ còn O(1)**. Nếu view cần nguồn còn sống, toàn bộ vùng chứa gốc có thể bị giữ lại. Trong hệ thống không tự quản lý lifetime, một view tới bộ nhớ đã bị giải phóng còn có thể trở thành tham chiếu không hợp lệ.
+However, **O(1) to construct a view does not mean actual memory is O(1)**. Because the view requires the source to stay alive, the entire original container can be retained. In systems without automatic lifetime management, a view pointing into freed memory can also become an invalid reference.
 
-### 2.3. So sánh trực tiếp
+### 2.3. Direct Comparison
 
-| Khía cạnh | Sao chép chuỗi con | Chia sẻ vùng lưu trữ (view) |
+| Aspect | Copied substring | Shared storage (view) |
 | --- | --- | --- |
-| Dữ liệu mới của đoạn dài k | Thường tạo k đơn vị mới | Không sao chép payload khi tạo view |
-| Thời gian tạo | Thường **O(k)** | Thường **O(1)** nếu chỉ lập offset/length |
-| Bộ nhớ bổ sung trực tiếp | **O(k)** | **O(1)** metadata |
-| Phụ thuộc nguồn sau khi tạo | Thường độc lập | Nguồn phải còn hợp lệ |
-| Nguồn được phép thay đổi | Kết quả byte đã sao chép không đổi theo nguồn | View vào bộ nhớ khả biến có thể quan sát thay đổi |
-| Nguy cơ giữ nguồn lớn | Thường không | Có, nếu view giữ nguồn sống |
-| Nguy cơ treo tham chiếu | Ít với bản sao sở hữu hợp lệ | Có trong môi trường view không sở hữu/lifetime không được bảo đảm |
-| Phù hợp khi | Chỉ giữ phần nhỏ lâu dài, cần dữ liệu độc lập | Xử lý nhiều đoạn ngắn hạn, tránh copy, nguồn sống đủ lâu |
+| New data for k-unit segment | Typically allocates k new units | Does not copy payload when creating view |
+| Creation time | Typically **O(k)** | Typically **O(1)** when only setting offset/length |
+| Direct extra memory | **O(k)** | **O(1)** metadata |
+| Post-creation dependency on source | Typically independent | Source must remain valid |
+| Mutable source | Copied bytes do not change with source | View over mutable memory observes mutations |
+| Risk of retaining large source | Typically no | Yes, if the view keeps the source alive |
+| Risk of dangling reference | Low for a properly owned copy | Present in environments with non-owning views/unchecked lifetimes |
+| Best suited when | Keeping small pieces long-term, independent data needed | Processing many short-lived slices, avoiding copies, source outlives views |
 
-Các mức phức tạp là mô hình điển hình; một API cụ thể có thể có tối ưu như trả về cùng đối tượng cho toàn bộ chuỗi, hoặc biểu diễn đặc biệt cho chuỗi rỗng.
+Complexities reflect typical models; specific APIs may apply optimizations such as returning the same object for full-string slices or special representations for empty strings.
 
-## 3. Các bất biến cần giữ khi biểu diễn chuỗi con
+## 3. Invariants to Uphold When Representing Substrings
 
-Với một lát cắt được diễn tả bằng **start** và **length** trên nguồn có n đơn vị:
+For a slice specified by **start** and **length** over a source of n units:
 
 ~~~text
 0 <= start <= n
@@ -109,19 +109,19 @@ end_exclusive = start + length
 0 <= start <= end_exclusive <= n
 ~~~
 
-Đây là cách ghi an toàn hơn việc chỉ kiểm tra **start + length <= n**, đặc biệt trong ngôn ngữ có số nguyên kích thước cố định mà phép cộng có thể tràn trước khi so sánh.
+Writing `length <= n - start` is safer than checking **start + length <= n**, especially in fixed-width integer languages where addition could overflow before comparison.
 
-**Bất biến về nội dung:** Đối với j trong miền **0 ≤ j < length**, phần tử thứ j của view là phần tử **source[start + j]** theo đơn vị chỉ số đã công bố.
+**Content invariant:** For any j in **0 ≤ j < length**, the j-th element of the view is **source[start + j]** in the declared index unit.
 
-**Bất biến về lifetime:** Nếu view trỏ trực tiếp vào bộ nhớ nguồn, mọi phép đọc qua view cần được thực hiện khi vùng nhớ đó vẫn tồn tại, được phép truy cập và chưa bị một thao tác cấp phát lại làm vô hiệu địa chỉ.
+**Lifetime invariant:** If a view points directly into source memory, all reads via the view must occur while that memory remains allocated, accessible, and not invalidated by a reallocation.
 
-**Bất biến về khả biến:** Với view có quyền ghi, cập nhật dữ liệu cần phản ánh đúng quy tắc chia sẻ; nếu API cam kết dữ liệu không đổi, không được cho phép sửa qua một đường truy cập khác phá cam kết ấy.
+**Mutability invariant:** For writable views, updates must obey sharing rules; if an API promises immutability, no mutation through another access path may break that promise.
 
-**Đặc tả phải nói rõ đơn vị chỉ số:** start = 3 có thể nghĩa là **byte thứ tư**, **code point thứ tư**, **UTF-16 code unit thứ tư** hoặc **bit thứ tư**. Các giá trị này không luôn trùng nhau.
+**Specification must name the index unit:** `start = 3` could mean the **4th byte**, **4th code point**, **4th UTF-16 code unit**, or **4th bit**. These do not always coincide.
 
-## 4. Python str: slicing cho giá trị chuỗi mới theo ngữ nghĩa bất biến
+## 4. Python str: Slicing Yields a New String Value Under Immutable Semantics
 
-Trong Python, **str** là chuỗi Unicode bất biến. Phép cắt **text[left:right]** tạo kết quả chuỗi tương ứng với đoạn ký tự theo chỉ số Python:
+In Python, **str** is an immutable Unicode string. Slicing **text[left:right]** produces a string corresponding to that character range in Python indices:
 
 ~~~python
 text = "cau truc du lieu"
@@ -132,54 +132,54 @@ assert len(part) == 4
 assert text == "cau truc du lieu"
 ~~~
 
-Trong CPython thông thường, cắt một đoạn thực sự ngắn hơn nguồn phải tạo dữ liệu chuỗi con nên chi phí thường là **O(k)** cho đoạn k code point. Tuy nhiên, có tối ưu đặc biệt cho một số kết quả, chẳng hạn cắt toàn bộ hoặc chuỗi rỗng. **Không dùng phép so sánh id hay toán tử is để suy ra hợp đồng sở hữu bộ nhớ của str slice.**
+In standard CPython, slicing a proper shorter range allocates substring data, so cost is typically **O(k)** for k code points. Special optimizations exist for certain cases such as full slices or empty strings. **Never use `id` comparisons or `is` to infer memory ownership contracts of `str` slices.**
 
-Vì **str bất biến**, người dùng không thể sửa một ký tự tại vị trí đã biết để kiểm tra aliasing. Mô hình giá trị của str giúp sử dụng kết quả độc lập về mặt nội dung: phép nối, thay thế hay cắt tạo những giá trị chuỗi thích hợp, không sửa trực tiếp chuỗi cũ.
+Because **str is immutable**, users cannot mutate a character at a known index to observe aliasing. The value semantics of `str` keep results independent by content: concatenation, replacement, and slicing yield appropriate string values without mutating the source string.
 
-### Độ dài và đơn vị chỉ số của str
+### Length and Index Units of str
 
-Với Python **str**, **len** đếm **Unicode code point**, không trực tiếp đếm byte UTF-8 và cũng không nhất thiết đếm số ký tự người dùng cảm nhận:
+For Python **str**, **len** counts **Unicode code points**, not UTF-8 bytes directly and not necessarily user-perceived characters:
 
 ~~~python
-composed = "\u00e9"          # é: một code point
-decomposed = "e\u0301"       # e + dấu sắc kết hợp: hai code point
+composed = "\u00e9"          # é: one code point
+decomposed = "e\u0301"       # e + combining acute accent: two code points
 
 assert len(composed) == 1
 assert len(decomposed) == 2
-assert composed != decomposed  # Chưa chuẩn hóa Unicode
+assert composed != decomposed  # Not Unicode-normalized
 
 assert len(composed.encode("utf-8")) == 2
 assert len(decomposed.encode("utf-8")) == 3
 ~~~
 
-Do đó, khi nói độ dài k và chi phí sao chép O(k), phải nêu rõ đang đếm đơn vị gì; byte lưu trữ thực tế của Unicode phụ thuộc biểu diễn runtime.
+Thus, when stating length k and copy cost O(k), clarify which unit is being counted; actual Unicode storage bytes depend on runtime representation.
 
-## 5. Python bytes và memoryview: bản sao so với view trên byte
+## 5. Python bytes and memoryview: Copy Versus Byte View
 
-Với dữ liệu nhị phân, Python có hai giao diện hữu ích để thấy trực tiếp khác biệt:
+For binary data, Python provides two interfaces that highlight the difference directly:
 
-- **bytes** là dãy byte bất biến. Cắt một đoạn thông thường bằng **raw[left:right]** thường tạo đối tượng bytes chứa bản sao của đoạn (một số trường hợp đặc biệt có thể được tối ưu).
-- **memoryview** tạo một **lát nhìn** lên bộ đệm hỗ trợ buffer protocol; cắt một view một chiều với bước 1 thường chỉ tạo view con, không sao chép payload.
+- **bytes** is an immutable byte sequence. Slicing **raw[left:right]** normally yields a `bytes` object holding a copy of the segment (some special cases may be optimized).
+- **memoryview** creates a **view** over a buffer supporting the buffer protocol; slicing a 1D unit-stride view typically creates a subview without copying the payload.
 
 ~~~python
 raw = b"header=OK;tail"
 
-owned = raw[7:9]                    # bytes của b"OK"
-view = memoryview(raw)[7:9]         # View cùng hai byte từ raw
+owned = raw[7:9]                    # bytes of b"OK"
+view = memoryview(raw)[7:9]         # View over the same two bytes from raw
 
 assert owned == b"OK"
 assert view.tobytes() == b"OK"
 assert len(view) == 2
 
-# Tạo bản sao sở hữu dữ liệu từ view khi cần:
+# Explicitly create an owned copy from the view when needed:
 snapshot = view.tobytes()
 assert snapshot == b"OK"
 view.release()
 ~~~
 
-**Điểm khác nhau:** **owned** đã chứa chuỗi byte kết quả của phép cắt; **view** còn tham chiếu đến vùng lưu trữ ban đầu. **view.tobytes()** chủ động tạo bytes chứa bản sao dữ liệu view, với thời gian và bộ nhớ O(k).
+**Key difference:** **owned** already holds the sliced byte sequence; **view** still references the original storage. **view.tobytes()** explicitly creates a `bytes` copy of the view's data in O(k) time and memory.
 
-### View trên nguồn khả biến: thay đổi sẽ được quan sát
+### Views Over a Mutable Source: Mutations Are Visible
 
 ~~~python
 buffer = bytearray(b"header=OK;tail")
@@ -188,26 +188,26 @@ view = memoryview(buffer)[7:9]
 assert view.tobytes() == b"OK"
 
 buffer[8] = ord("X")
-assert view.tobytes() == b"OX"  # View nhìn vào cùng bộ đệm
+assert view.tobytes() == b"OX"  # View sees the same buffer
 
 view.release()
-buffer.extend(b"!")            # Đã giải phóng view, có thể đổi kích thước
+buffer.extend(b"!")            # View released, resizing now allowed
 ~~~
 
-Khi **memoryview** còn xuất một vùng nhớ từ **bytearray**, thao tác thay đổi kích thước bytearray (chẳng hạn append/extend) có thể bị từ chối bằng **BufferError**. Quy tắc này giúp ngăn thay địa chỉ bộ đệm trong khi vẫn có view đang sử dụng. Không phải mọi ngôn ngữ có cơ chế bảo vệ tương tự.
+While a **memoryview** exports memory from a **bytearray**, operations that resize the bytearray (such as `append`/`extend`) are rejected with **BufferError**. This guard prevents buffer reallocation while views still reference it. Not every language provides a similar runtime safeguard.
 
-**Lưu ý:** View chia sẻ một bộ đệm khả biến là một trường hợp **aliasing**: hai tên khác nhau có thể quan sát hoặc chỉnh sửa cùng dữ liệu. Một bản sao **bytes** lấy từ cùng đoạn trước khi sửa vẫn giữ các byte của bản sao.
+**Note:** A view sharing a mutable buffer is a case of **aliasing**: two different names can observe or mutate the same underlying data. A `bytes` copy taken before mutation preserves the copied bytes.
 
-### Lưu chuỗi con nhỏ có thể giữ cả nguồn lớn
+### Keeping a Tiny Substring Can Retain a Huge Source
 
 ~~~python
 def retain_view(payload):
-    # Trả về view của 16 byte đầu; giữ nguồn payload còn liên quan tới view.
+    # Returns a view of the first 16 bytes; keeps payload alive via the view.
     return memoryview(payload)[:16]
 
 
 def retain_copy(payload):
-    # Đối với bytes, cắt đoạn con thông thường tạo bytes kết quả.
+    # For bytes, slicing a subrange normally creates a result bytes object.
     return payload[:16]
 
 
@@ -216,16 +216,16 @@ small_view = retain_view(huge)
 small_copy = retain_copy(huge)
 ~~~
 
-Nếu xóa tên **huge** nhưng vẫn giữ **small_view**, dữ liệu nền mà view tham chiếu vẫn cần còn sống. Đổi sang bản sao khi chỉ lưu một ít dữ liệu trong thời gian dài có thể giúp vùng nguồn được giải phóng sau khi các tham chiếu khác biến mất.
+If you delete `huge` while keeping `small_view`, the underlying data referenced by the view must stay alive. Switching to a copy when retaining small slices long-term lets the large source be reclaimed once other references drop.
 
-Không dùng phép đo **sys.getsizeof(small_view)** để kết luận toàn bộ chi phí bộ nhớ: phép đo đó không cộng toàn bộ vùng nguồn được giữ sống thông qua tham chiếu.
+Do not measure **sys.getsizeof(small_view)** to judge total memory footprint: it does not include the full source buffer kept alive via reference.
 
-## 6. C++: std::string::substr sao chép, std::string_view::substr chia sẻ
+## 6. C++: std::string::substr Copies, std::string_view::substr Shares
 
-C++ cung cấp hai API có tên gần giống nhau nhưng hợp đồng bộ nhớ khác nhau:
+C++ offers two nearly identically named APIs with contrasting memory contracts:
 
-- **std::string::substr(pos, count)** trả một đối tượng **std::string** sở hữu nội dung chuỗi con; việc tạo nội dung có chi phí tuyến tính theo độ dài được sao chép.
-- **std::string_view::substr(pos, count)** trả một **std::string_view** không sở hữu dữ liệu, thường chỉ điều chỉnh con trỏ và độ dài, có thể tạo với O(1).
+- **std::string::substr(pos, count)** returns an owning **std::string** containing the substring content; constructing it scales linearly with copied length.
+- **std::string_view::substr(pos, count)** returns a non-owning **std::string_view**, typically adjusting only a pointer and length in O(1).
 
 ~~~cpp
 #include <cassert>
@@ -242,44 +242,44 @@ int main() {
     assert(owned == "bcd");
     assert(shared == "bcd");
 
-    source[2] = 'X';          // Chỉ sửa một ký tự, không đổi độ dài source.
-    assert(owned == "bcd"); // Bản sao không đổi.
-    assert(shared == "bXd"); // View quan sát dữ liệu gốc.
+    source[2] = 'X';          // Mutate one char without changing source length.
+    assert(owned == "bcd"); // Owned copy is unchanged.
+    assert(shared == "bXd"); // View observes original data.
 }
 ~~~
 
-**std::string_view** không tự kéo dài lifetime của **std::string** nguồn. Người viết mã phải bảo đảm dữ liệu nguồn còn sống và con trỏ chưa bị vô hiệu. Nếu nguồn bị hủy, hoặc một thao tác tăng dung lượng làm tái cấp phát bộ đệm, view cũ có thể trở thành **dangling view**.
+**std::string_view** does not extend the lifetime of the source **std::string**. The programmer must ensure the source stays alive and its buffer is not invalidated. If the source is destroyed, or a capacity-growing operation reallocates the buffer, an existing view becomes a **dangling view**.
 
-### Lỗi trả view của biến cục bộ
+### Bug: Returning a View to a Local Variable
 
 ~~~cpp
 #include <string>
 #include <string_view>
 
-// SAI: source bị hủy ngay khi hàm kết thúc.
+// WRONG: source is destroyed as soon as the function returns.
 std::string_view broken() {
     std::string source = "temporary text";
     return std::string_view(source).substr(0, 9);
 }
 
-// ĐÚNG: trả một bản sao sở hữu dữ liệu.
+// RIGHT: return an owning copy.
 std::string safe() {
     std::string source = "temporary text";
     return source.substr(0, 9);
 }
 ~~~
 
-Không được dùng kết quả của **broken()** để truy cập dữ liệu: nó trỏ đến bộ nhớ không còn thuộc một chuỗi sống hợp lệ. Các cơ chế kiểm tra lifetime trong ngôn ngữ khác, như bộ kiểm tra mượn của Rust, được thiết kế để hạn chế những lỗi tương tự.
+Never read through the result of **broken()**: it points to memory no longer belonging to a live string. Lifetime checks in other languages, such as Rust's borrow checker, are designed to catch similar errors at compile time.
 
-### Khi nào sử dụng string_view?
+### When to Use string_view?
 
-String view hữu ích cho **tham số chỉ đọc**, bộ phân tích cú pháp xử lý dữ liệu trong phạm vi nguồn còn sống, hoặc phép tách nhiều đoạn tạm thời. Nó không tự thêm ký tự kết thúc **NUL** vào cuối đoạn; vì vậy, không được giả định **view.data()** là một C-string kết thúc đúng tại **view.size()**. Nếu một API C cần chuỗi kết thúc NUL, hãy tạo vùng lưu trữ thích hợp và kiểm tra nội dung đầu vào.
+String views work well for **read-only parameters**, parsers scanning within a still-live source buffer, or splitting many temporary segments. A `string_view` does not append a trailing **NUL** terminator; therefore, never assume **view.data()** is a C-string ending at **view.size()**. When a C API requires a NUL-terminated string, allocate proper storage and validate contents.
 
-## 7. Go và Rust: ví dụ về cùng ý tưởng dưới mô hình lifetime khác nhau
+## 7. Go and Rust: The Same Concept Under Different Lifetime Models
 
-### Go: lát cắt chuỗi thường dùng chung dữ liệu nền
+### Go: String Slices Often Share Underlying Data
 
-Trong Go, **string** là một dãy byte bất biến, và chỉ số khi cắt **s[i:j]** là **chỉ số byte**, không tự động là ranh giới ký tự Unicode. Trong các triển khai Go thông dụng, chuỗi con có thể **chia sẻ bộ nhớ dữ liệu nền** với chuỗi lớn.
+In Go, **string** is an immutable byte sequence, and slice indices in **s[i:j]** are **byte indices**, not automatically Unicode character boundaries. In common Go implementations, a substring can **share backing byte storage** with a large string.
 
 ~~~go
 package main
@@ -290,81 +290,81 @@ import (
 )
 
 func main() {
-    large := strings.Repeat("a", 1<<20) // Khoảng 1 MiB byte.
+    large := strings.Repeat("a", 1<<20) // Roughly 1 MiB of bytes.
     sub := large[:10]
 
-    // Chủ động tạo bản sao khi chỉ cần giữ chuỗi con nhỏ lâu dài.
+    // Explicitly clone when retaining a tiny substring long-term.
     owned := strings.Clone(sub)
     fmt.Println(sub, owned)
 }
 ~~~
 
-**strings.Clone** cung cấp cách yêu cầu tạo bản sao chuỗi (với những trường hợp đặc biệt như chuỗi rỗng được xử lý theo hợp đồng của thư viện). Nếu chỉ giữ chuỗi con ngắn từ một nguồn rất lớn, bản sao có thể tránh việc dữ liệu nền lớn bị giữ lại chỉ vì đoạn nhỏ ấy.
+**strings.Clone** lets you request an independent string copy (with special cases like empty strings handled per library contract). When keeping a short substring from a huge source, cloning avoids keeping the massive backing array alive solely for that small slice.
 
-Không nên xem mọi phép cắt chuỗi ở mọi phiên bản/runtime là một cam kết có cùng layout nội bộ. Điều cần xác định là **hợp đồng và hành vi triển khai của môi trường đang dùng**.
+Do not assume every slice operation across every runtime version guarantees identical internal layout. What matters is the **contract and implementation behavior of your target environment**.
 
-### Rust: &str là lát nhìn mượn
+### Rust: &str Is a Borrowed View
 
-Rust phân biệt **String** sở hữu dữ liệu UTF-8 với **&str** mượn một đoạn UTF-8 hợp lệ. Bộ kiểm tra lifetime hạn chế trường hợp view sống lâu hơn dữ liệu mà nó mượn.
+Rust separates **String**, which owns UTF-8 data, from **&str**, which borrows a valid UTF-8 slice. The borrow checker prevents a view from outliving the data it borrows.
 
 ~~~rust
 fn main() {
     let text = String::from("Xin chào");
-    let first: &str = &text[0..3]; // "Xin", ranh giới byte hợp lệ.
+    let first: &str = &text[0..3]; // "Xin", valid byte boundary.
     assert_eq!(first, "Xin");
 
-    let owned: String = first.to_owned(); // Sao chép thành chuỗi sở hữu.
+    let owned: String = first.to_owned(); // Copies into an owned String.
     assert_eq!(owned, "Xin");
 }
 ~~~
 
-Chỉ số lát cắt **&str** trong Rust được đo bằng **byte** và phải trùng ranh giới ký tự UTF-8. Cắt giữa các byte của một code point sẽ gây lỗi khi chạy; viết thuật toán xử lý Unicode cần lưu ý điều kiện này.
+Slice indices on **&str** in Rust are measured in **bytes** and must lie on valid UTF-8 character boundaries. Slicing mid-code-point panics at runtime; Unicode algorithms must respect this constraint.
 
-## 8. So sánh API: tên giống nhau không bảo đảm cùng cách lưu
+## 8. API Comparison: Similar Names Do Not Guarantee Identical Storage
 
-| Ngôn ngữ/API | Đơn vị cắt cơ bản | Mô hình phổ biến |
+| Language/API | Basic slice unit | Common model |
 | --- | --- | --- |
-| **Python str[a:b]** | Unicode code point | Giá trị str bất biến; cắt đoạn thông thường tạo nội dung chuỗi con |
-| **Python bytes[a:b]** | Byte | Đoạn con thông thường được sao chép thành bytes |
-| **Python memoryview(buf)[a:b]** | Phần tử bộ đệm; thường là byte với B-format | View chia sẻ buffer; cần quản lý nguồn và khả biến |
-| **C++ std::string::substr** | Phần tử kiểu char; thường là byte của dữ liệu UTF-8 | Tạo **std::string** sở hữu kết quả |
-| **C++ std::string_view::substr** | Phần tử kiểu char | View không sở hữu; người gọi bảo đảm lifetime |
-| **Go string[a:b]** | Byte | Thường chia sẻ dữ liệu nền trong runtime phổ biến; chuỗi bất biến |
-| **Rust &str[a..b]** | Byte tại ranh giới UTF-8 | Lát mượn; kiểm tra lifetime và ranh giới UTF-8 |
-| **Java String.substring** | UTF-16 code unit | Java hiện đại thường tạo biểu diễn chuỗi con riêng; hành vi cấp phát là chi tiết triển khai |
-| **JavaScript String.slice** | UTF-16 code unit | Cách copy hay share phụ thuộc engine; không suy ra ownership từ tên slice |
+| **Python str[a:b]** | Unicode code point | Immutable `str` value; slicing a subrange normally creates substring content |
+| **Python bytes[a:b]** | Byte | Subrange normally copied into new `bytes` |
+| **Python memoryview(buf)[a:b]** | Buffer element; typically byte for `B` format | Shared buffer view; must manage source lifetime and mutability |
+| **C++ std::string::substr** | `char` element; typically byte of UTF-8 data | Returns owning **std::string** |
+| **C++ std::string_view::substr** | `char` element | Non-owning view; caller guarantees lifetime |
+| **Go string[a:b]** | Byte | Typically shares backing data in common runtimes; immutable string |
+| **Rust &str[a..b]** | Byte at UTF-8 boundary | Borrowed slice; lifetime and UTF-8 boundary checked |
+| **Java String.substring** | UTF-16 code unit | Modern Java typically creates an independent substring representation; exact allocation is an implementation detail |
+| **JavaScript String.slice** | UTF-16 code unit | Copy vs. share is engine-dependent; do not infer ownership from the name `slice` |
 
-Đây là bảng định hướng lựa chọn API, **không phải cam kết về từng byte cấp phát** của tất cả phiên bản thư viện. Với bài toán bị giới hạn bộ nhớ nghiêm ngặt, hãy kiểm tra tài liệu của runtime đang triển khai và đo đường đi xử lý thực tế.
+This table guides API selection, **not byte-for-byte allocation guarantees** across every library version. Under tight memory budgets, verify your target runtime's documentation and profile actual code paths.
 
-## 9. Ranh giới Unicode: một chuỗi con có thể cắt đúng byte mà sai ký tự
+## 9. Unicode Boundaries: A Substring Can Cut Valid Bytes Yet Break Characters
 
-Với văn bản Unicode, cần phân biệt ít nhất bốn cách đo vị trí:
+For Unicode text, distinguish at least four ways to measure positions:
 
-| Đơn vị | Định nghĩa ngắn | Hệ quả |
+| Unit | Short definition | Consequence |
 | --- | --- | --- |
-| **Byte** | Đơn vị lưu trữ 8 bit | UTF-8 có ký tự chiếm nhiều byte; cắt tùy ý có thể làm mất tính hợp lệ |
-| **UTF-16 code unit** | Đơn vị 16 bit | Một ký tự ngoài BMP thường dùng hai code unit; cắt giữa cặp surrogate làm chuỗi không hoàn chỉnh theo ý nghĩa ký tự |
-| **Unicode code point** | Một giá trị mã Unicode | Một ký tự người dùng nhìn thấy có thể gồm nhiều code point |
-| **Grapheme cluster** | Cụm ký tự người dùng cảm nhận | Cần quy tắc phân đoạn Unicode; không luôn trùng code point |
+| **Byte** | 8-bit storage unit | UTF-8 characters span multiple bytes; arbitrary cuts invalidate encoding |
+| **UTF-16 code unit** | 16-bit unit | Non-BMP characters typically take two code units; cutting inside a surrogate pair leaves an incomplete character |
+| **Unicode code point** | One Unicode code value | A user-perceived character can comprise multiple code points |
+| **Grapheme cluster** | User-perceived character cluster | Requires Unicode segmentation rules; does not always match code points |
 
-Ví dụ:
+Example:
 
 ~~~text
-Ký tự hiển thị:       é
-Cách 1: U+00E9        -> 1 code point, UTF-8 dài 2 byte
-Cách 2: U+0065 U+0301 -> 2 code point, UTF-8 dài 3 byte
+Displayed char:       é
+Form 1: U+00E9        -> 1 code point, 2 UTF-8 bytes
+Form 2: U+0065 U+0301 -> 2 code points, 3 UTF-8 bytes
 
-Cả hai có thể được người dùng nhìn thấy như cùng một ký tự.
+Both can appear identical to the user.
 ~~~
 
-Một view tính offset bằng **byte** cần bảo đảm ranh giới không cắt ngang mã UTF-8 nếu nó được dùng dưới dạng văn bản hợp lệ. Một API tính index theo code point không thể áp thẳng các offset đó vào bộ đệm byte mà không có bước chuyển đổi.
+A view measuring offsets in **bytes** must ensure cuts do not land inside a UTF-8 sequence when intended as valid text. An API indexing by code point cannot apply those indices directly to a byte buffer without conversion.
 
-### Ví dụ cắt sai ranh giới UTF-8 bằng Python bytes
+### Example: Slicing Across a UTF-8 Boundary Using Python bytes
 
 ~~~python
 utf8 = "Việt".encode("utf-8")
 
-# Lấy một byte ở giữa một ký tự nhiều byte có thể tạo UTF-8 không hợp lệ.
+# Taking a single byte inside a multi-byte character produces invalid UTF-8.
 half = utf8[2:3]
 try:
     half.decode("utf-8")
@@ -373,40 +373,40 @@ except UnicodeDecodeError:
 else:
     raise AssertionError("Expected invalid UTF-8 segment")
 
-# Khi cắt theo chỉ số của str, không chia đôi code point:
+# Slicing by str index does not split code points:
 assert "Việt"[2:3] == "ệ"
 ~~~
 
-Độ chính xác của **substring** không chỉ là không vượt biên: phải đúng **đơn vị chỉ số** và đúng **ngữ nghĩa văn bản** mà người dùng mong muốn.
+Substring correctness goes beyond bounds safety: it requires the right **index unit** and intended **text semantics**.
 
-## 10. Dãy bit: view có thể bắt đầu giữa byte
+## 10. Bit Sequences: A View Can Start Mid-Byte
 
-Dãy bit thường được **đóng gói**: một byte chứa 8 bit. Vì vậy, cắt đoạn bit **khác** cắt đoạn byte.
+Bit sequences are typically **packed**: one byte holds 8 bits. Thus slicing bits **differs** from slicing bytes.
 
-Giả sử quy ước đánh số bit **từ trái sang phải, bit cao (MSB) trước**:
+Assume **left-to-right, MSB-first** bit numbering:
 
 ~~~text
-Byte nguồn:         1 0 1 1 0 0 1 0     = 0b10110010
-Chỉ số bit:         0 1 2 3 4 5 6 7
+Source byte:        1 0 1 1 0 0 1 0     = 0b10110010
+Bit index:          0 1 2 3 4 5 6 7
 
-Lát bit [3, 7):           1 0 0 1        = bốn bit "1001"
+Bit slice [3, 7):         1 0 0 1        = four bits "1001"
 ~~~
 
-Kết quả **[3, 7)** có bốn bit. Điểm bắt đầu là bit số 3, **không nằm tại ranh giới byte**. Một view bit cần lưu tối thiểu:
+The result **[3, 7)** has four bits. The start position is bit 3, which **does not lie on a byte boundary**. A bit view needs at least:
 
 ~~~text
 (buffer, start_bit, bit_length, bit_order)
 
-Đọc bit j:
+Read bit j:
 absolute_bit = start_bit + j
 byte_index   = absolute_bit // 8
-shift        = 7 - (absolute_bit % 8)    # Nếu MSB-first
+shift        = 7 - (absolute_bit % 8)    # If MSB-first
 result       = (buffer[byte_index] >> shift) & 1
 ~~~
 
-Giữ cùng một view dưới dạng bit riêng biệt có thể tránh sao chép, nhưng yêu cầu nhớ **offset và thứ tự bit**. Nếu tạo bản sao đóng gói gọn thành các byte mới, có thể phải dịch/mask để chuẩn hóa bit đầu về offset 0; sao chép k bit tốn **O(k)** thao tác trong mô hình xử lý từng bit.
+Keeping the slice as a distinct bit view avoids copying, yet requires tracking **offset and bit order**. Creating a tightly packed byte-aligned copy requires shifting/masking to realign the first bit to offset 0; copying k bits takes **O(k)** bit operations in a bit-by-bit model.
 
-### Ví dụ Python: view logic cho dãy bit đóng gói
+### Python Example: Logical View Over a Packed Bit Sequence
 
 ~~~python
 class BitView:
@@ -441,79 +441,79 @@ assert [view.bit_at(i) for i in range(len(view))] == [1, 0, 0, 1]
 view.release()
 ~~~
 
-Đây là **view logic** có chi phí tạo **O(1)** ngoài metadata và vùng memoryview; nó không sao chép các bit. Mỗi phép **bit_at** mất **O(1)**. Nếu nguồn là bytearray và được chỉnh sửa trong lúc view còn hợp lệ, kết quả đọc qua view có thể thay đổi theo nguồn.
+This is a **logical view** with **O(1)** creation cost beyond metadata and `memoryview`; it copies no bits. Each **bit_at** call takes **O(1)**. If the source is a `bytearray` mutated while the view is active, reads through the view reflect the mutations.
 
-**Trong thực tế**, thư viện dãy bit có thể chọn LSB-first, lưu bit vào từ máy 32/64-bit, nén dữ liệu hoặc hỗ trợ phép toán trên nhiều bit cùng lúc. Khi thiết kế giao diện phải ghi rõ thứ tự bit, quy tắc đệm cuối byte, quyền sửa đổi và đời sống của bộ đệm.
+**In practice**, bit-sequence libraries may choose LSB-first order, store bits in 32/64-bit machine words, compress runs, or support word-wide operations. API designs must clearly document bit order, trailing-byte padding rules, mutability, and buffer lifetime.
 
-## 11. Rủi ro khi dùng chung vùng lưu trữ
+## 11. Risks of Sharing Storage
 
-### 11.1. Giữ nguồn lớn ngoài ý muốn
+### 11.1. Unintended Retention of Large Sources
 
-Nếu một đối tượng view giữ tham chiếu nguồn thì việc chỉ giữ chuỗi con nhỏ có thể **giữ toàn bộ vùng nguồn**. Đây là một dạng **memory retention**, không nhất thiết là rò rỉ theo nghĩa “mất khả năng giải phóng”: vùng nhớ vẫn có đường tham chiếu hợp lệ nhưng lâu hơn dự kiến.
+If a view object holds a reference to its source, keeping a tiny substring can **keep the entire source alive**. This is **memory retention**, not necessarily a leak in the sense of unreachable memory: a valid reference path still exists, keeping memory alive longer than intended.
 
-**Cách xử lý:** Khi kết quả nhỏ cần sống lâu hơn nguồn, hãy chủ động sao chép đúng đoạn cần thiết, sau đó bỏ các tham chiếu không còn dùng. Phải phân biệt việc tạo bản sao với việc xóa tên biến: nguồn chỉ được thu hồi khi không còn tham chiếu hoặc quyền sở hữu nào giữ nó.
+**Mitigation:** When a small result must outlive a large source, explicitly copy the needed segment and drop unused references. Distinguish creating a copy from merely deleting a variable name: the source is only reclaimed once all references or owners are gone.
 
-### 11.2. View treo (dangling) và bộ đệm bị cấp phát lại
+### 11.2. Dangling Views and Reallocated Buffers
 
-Một **non-owning view** như std::string_view không bảo đảm dữ liệu nguồn còn sống. Trả view của biến cục bộ hoặc giữ view qua lần tái cấp phát là lỗi lifetime. Trong C++, đọc view đã treo có thể là **undefined behavior**.
+A **non-owning view** such as `std::string_view` does not keep source data alive. Returning a view to a local variable or holding a view across reallocation causes lifetime bugs. In C++, reading a dangling view is **undefined behavior**.
 
-**Cách xử lý:** Làm rõ ai sở hữu nguồn, giới hạn phạm vi sử dụng view và không giữ view qua thao tác làm vô hiệu bộ đệm. Nếu lifetime phức tạp, cân nhắc trả bản sao sở hữu.
+**Mitigation:** Clarify ownership, bound view scopes, and never retain views across operations that invalidate buffers. When lifetimes are complex, prefer returning an owning copy.
 
-### 11.3. Aliasing khi nguồn khả biến
+### 11.3. Aliasing Over Mutable Sources
 
-Hai view trỏ đến cùng một bytearray có thể thấy thay đổi của nhau. Nếu một phần xử lý giả định dữ liệu đầu vào không đổi, một phần khác sửa nguồn sẽ khiến kết quả phụ thuộc vào thời điểm truy cập.
+Two views pointing into the same `bytearray` observe each other's changes. If one consumer assumes immutable input while another mutates the source, results become timing-dependent.
 
-**Cách xử lý:** Công bố rõ read-only hay writable, dùng bản sao khi cần snapshot ổn định, đồng bộ truy cập khi nhiều luồng cùng sửa dữ liệu.
+**Mitigation:** Document read-only vs. writable contracts, copy when a stable snapshot is required, and synchronize concurrent writes.
 
-### 11.4. Thông tin nhạy cảm lưu lâu hơn dự kiến
+### 11.4. Sensitive Data Retained Longer Than Expected
 
-Giữ một view nhỏ trỏ vào bộ đệm lớn có thể khiến các byte **không thuộc lát cắt** tiếp tục tồn tại trong bộ nhớ. Trong ứng dụng xử lý thông tin nhạy cảm, cần xem xét vòng đời cả **bộ đệm gốc**, không chỉ phần chuỗi con được đưa vào kết quả.
+Keeping a small view into a large buffer can keep bytes **outside the slice** resident in memory. In applications handling sensitive data, evaluate the lifetime of the entire **original buffer**, not just the sliced substring.
 
-### 11.5. Bản sao không phải lúc nào cũng là snapshot của đối tượng phức tạp
+### 11.5. Copying Is Not Always a Deep Snapshot of Complex Objects
 
-Với byte bất biến, bản sao byte thường độc lập về nội dung. Nhưng với container chứa **tham chiếu đến các đối tượng khả biến**, cắt danh sách có thể sao chép container mà các đối tượng phần tử vẫn được chia sẻ. Không được chuyển kết luận “byte slice độc lập” sang mọi kiểu dữ liệu có tên slice.
+For immutable bytes, a byte copy is independent in content. Yet for a container holding **references to mutable objects**, slicing the list copies the outer container while element objects remain shared. Do not transfer "byte slice independence" blindly to every data type named `slice`.
 
-## 12. Chọn copy hay view theo workload
+## 12. Choosing Copy or View by Workload
 
-| Tình huống | Lựa chọn nên cân nhắc | Lý do |
+| Scenario | Option to consider | Why |
 | --- | --- | --- |
-| Phân tích một gói tin trong một hàm, nguồn còn sống suốt hàm | **View** | Giảm cấp phát và sao chép nhiều đoạn tạm |
-| Lưu ID 20 byte được tách từ tệp 10 MiB trong nhiều giờ | **Copy** | Tránh giữ bộ đệm lớn chỉ vì ID nhỏ |
-| Trả kết quả ra khỏi phạm vi sở hữu bộ đệm C++ cục bộ | **Copy** hoặc giao diện chuyển ownership | View không sở hữu có thể treo |
-| Đọc một vùng byte và muốn quan sát thay đổi nguồn có kiểm soát | **Writable view** | Cần aliasing có chủ đích và quy tắc đồng bộ |
-| Xử lý bản ghi bất biến, có nhiều đoạn con nhưng tất cả cùng sống theo bản ghi | **View** | Chia sẻ nguồn an toàn nếu lifetime được bảo đảm |
-| Lưu nhiều đoạn từ dữ liệu Unicode | Tùy đơn vị chỉ số và lifetime | Phải tránh cắt giữa code point/grapheme ngoài yêu cầu |
-| Dãy bit đóng gói cần đọc vùng không trùng byte | **Bit view** hoặc copy có bit-shift/mask | Byte slice trực tiếp không mô tả đủ offset bit |
+| Parsing a packet within one function while source stays alive | **View** | Avoids allocations and copying temporary slices |
+| Storing a 20-byte ID extracted from a 10 MiB file for hours | **Copy** | Prevents retaining a huge buffer for a tiny ID |
+| Returning a result out of a scope owning a local C++ buffer | **Copy** or ownership-transfer API | Non-owning views can dangle |
+| Viewing a byte region to observe controlled source mutations | **Writable view** | Intentional aliasing with clear synchronization rules |
+| Splitting an immutable record into many slices that share the record's lifetime | **View** | Safe sharing when lifetime is bounded |
+| Extracting many slices from Unicode text | Depends on index unit and lifetime | Avoid unintended cuts inside code points/graphemes |
+| Packed bit sequence needing non-byte-aligned reads | **Bit view** or copy with bit-shift/mask | Plain byte slices cannot express bit offsets |
 
-**Quy tắc lựa chọn theo trình tự:**
+**Ordered decision checklist:**
 
-1. **Xác định hợp đồng của API:** Copy hay view? Đơn vị chỉ số là gì? Có bảo đảm tính bất biến không?
-2. **Xác định thời gian sống:** Nguồn có còn hợp lệ trong toàn bộ thời gian kết quả được giữ không?
-3. **Ước lượng tỷ lệ độ dài:** Kích thước nguồn n so với chuỗi con k và thời gian giữ kết quả. Nếu k rất nhỏ, n rất lớn, giữ view lâu có thể đắt.
-4. **Xem xét khả biến và aliasing:** Có cần snapshot? Có thể có ghi đồng thời? Có thao tác làm cấp phát lại nguồn không?
-5. **Đánh giá chi phí thực tế:** Nhiều bản sao O(k) có thể tạo áp lực cấp phát; nhiều view O(1) có thể giữ sống nguồn lớn và gây áp lực bộ nhớ.
+1. **Determine the API contract:** Copy or view? What is the index unit? Is immutability guaranteed?
+2. **Determine lifetimes:** Does the source remain valid throughout the result's lifetime?
+3. **Estimate length ratios:** Source size n versus substring k and retention duration. If k is tiny and n is huge, keeping a view long-term can be costly.
+4. **Check mutability and aliasing:** Need a snapshot? Concurrent writes? Operations that reallocate the source?
+5. **Evaluate real costs:** Many O(k) copies pressure allocators; many O(1) views can pin large sources and pressure memory.
 
-### Hai chi phí không nên đánh đồng
+### Two Costs Not to Conflate
 
-Đối với một chuỗi con dài k từ nguồn n:
+For a k-unit substring from an n-unit source:
 
 ~~~text
 Copy:
-  thời gian tạo: thường O(k)
-  dữ liệu bổ sung: thường O(k)
-  nguồn lớn: có thể được giải phóng khi hết tham chiếu khác
+  creation time:    typically O(k)
+  new payload data: typically O(k)
+  large source:     can be freed once other refs disappear
 
 View:
-  thời gian tạo: thường O(1)
-  metadata: thường O(1)
-  vùng nguồn cần tiếp tục sống: có thể là O(n)
+  creation time:    typically O(1)
+  metadata:         typically O(1)
+  source kept alive: potentially O(n)
 ~~~
 
-**Chữ O(1) của view mô tả công việc tạo mô tả lát cắt**, không bảo đảm tổng lượng bộ nhớ đang được giữ bởi cả đồ thị tham chiếu chỉ là hằng số.
+**The O(1) of a view describes creating the slice descriptor**, not a guarantee that total memory pinned by the reference graph is constant.
 
-## 13. Ví dụ thiết kế API: tách một trường trong bản ghi
+## 13. API Design Example: Extracting a Field from a Record
 
-Xét bản ghi nhị phân có phần ASCII **user=linh;status=ok**. Ta muốn lấy giá trị **linh** giữa **user=** và dấu **;**.
+Consider a binary record containing ASCII **user=linh;status=ok**. We want the value **linh** between **user=** and **;**.
 
 ~~~python
 def user_range(record):
@@ -548,67 +548,67 @@ assert owned == b"linh"
 shared.release()
 ~~~
 
-Cả hai hàm trả về cùng **nội dung byte** nhưng khác hợp đồng:
+Both functions return the same **byte contents** under different contracts:
 
-- **extract_user_view** trả một view; người gọi phải hiểu nguồn cần sống đủ lâu và việc sửa nguồn (nếu khả biến) có thể ảnh hưởng kết quả.
-- **extract_user_copy** tạo bytes sở hữu giá trị kết quả; hữu ích khi cần giữ lại chuỗi ngắn sau khi bỏ bản ghi gốc.
+- **extract_user_view** returns a view; callers must know the source must outlive the view and mutations (if mutable) affect reads.
+- **extract_user_copy** produces an owning `bytes` value; useful when keeping the short string after discarding the original record.
 
-Việc **tìm vị trí dấu phân cách** bằng find có thể phải quét dữ liệu, nên tổng thời gian trích trường **không tự nhiên là O(1)** chỉ vì kết quả là view. Nếu chiều dài bản ghi n, bước xác định vị trí có thể **O(n)**; phần **tạo view** sau khi có hai ranh giới mới thường là **O(1)**. Bản sao thêm chi phí **O(k)** cho k byte kết quả.
+**Locating delimiter boundaries** with `find` may scan the data, so total extraction time **is not automatically O(1)** just because the result is a view. For a record of length n, locating boundaries can take **O(n)**; **constructing the view** once both bounds are known is **O(1)**. Copying adds **O(k)** for k output bytes.
 
-Đây là điểm quan trọng khi phân tích cấu trúc dữ liệu: **tách chi phí tìm ranh giới khỏi chi phí tạo biểu diễn chuỗi con**.
+This is a key lesson in data-structure analysis: **separate the cost of locating boundaries from the cost of constructing the substring representation**.
 
-## 14. Những ngộ nhận thường gặp
+## 14. Common Misconceptions
 
-1. **“Hễ có tên substring thì phải sao chép.”** Không. API có thể trả copy, view hoặc có tối ưu riêng; phải đọc hợp đồng.
-2. **“Slice luôn là O(1).”** Không. Python list/bytes slice thông thường sao chép; C++ string_view slice là view.
-3. **“View O(1) nên chắc chắn tiết kiệm RAM.”** Không. View nhỏ có thể giữ lại bộ đệm nguồn rất lớn.
-4. **“Chuỗi bất biến nghĩa là chuỗi con chắc chắn được sao chép.”** Không. Một số runtime có thể chia sẻ vùng lưu trữ bất biến.
-5. **“Hai view có cùng nội dung thì độc lập.”** Không nhất thiết. Nếu cùng trỏ tới một bộ đệm khả biến, sửa nguồn có thể làm cả hai đổi kết quả.
-6. **“View luôn an toàn vì có độ dài.”** Không. Độ dài không tự bảo đảm lifetime hoặc tính hợp lệ của con trỏ.
-7. **“Vị trí ký tự và vị trí byte là một.”** Chỉ đúng với một số phạm vi dữ liệu; UTF-8 có code point nhiều byte, UTF-16 có surrogate pair.
-8. **“Cắt dãy bit giống cắt mảng byte.”** Không nếu đoạn bắt đầu hoặc kết thúc giữa một byte; cần thêm offset và quy tắc bit order.
-9. **“Dùng bộ đệm chung luôn tốt hơn copy.”** Không. Đổi ít thao tác chép dữ liệu lấy thêm ràng buộc lifetime, aliasing và memory retention.
+1. **"Anything named `substring` must copy."** No. APIs may return copies, views, or apply special optimizations; read the contract.
+2. **"Slicing is always O(1)."** No. Python list/bytes slicing normally copies; C++ `string_view` slicing returns a view.
+3. **"An O(1) view always saves RAM."** No. A tiny view can retain a massive source buffer.
+4. **"Immutable strings guarantee substrings are copied."** No. Some runtimes share immutable backing storage.
+5. **"Two views with identical contents are independent."** Not necessarily. If both point into a mutable buffer, mutating the source changes both.
+6. **"A view is always safe because it carries a length."** No. Length does not guarantee lifetime or pointer validity.
+7. **"Character position and byte position are the same."** Only for specific subsets; UTF-8 has multi-byte code points, UTF-16 has surrogate pairs.
+8. **"Slicing a bit sequence is like slicing a byte array."** Not when start or end falls mid-byte; you need bit offsets and bit order.
+9. **"Shared buffers are always better than copying."** No. Avoiding copies trades off lifetime, aliasing, and memory retention constraints.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-**Câu 1.** Tệp nguồn 10 MiB, chuỗi con cần giữ 20 byte trong thời gian dài. Tạo view có lợi và hại gì so với copy?
+**Question 1.** Given a 10 MiB source file and a 20-byte substring retained long-term, what are the pros and cons of creating a view versus a copy?
 
-**Câu 2.** Với source = b"abcdefgh" và view = memoryview(source)[2:5], nội dung view là gì? View giữ lại quan hệ gì với source?
+**Question 2.** Given `source = b"abcdefgh"` and `view = memoryview(source)[2:5]`, what is the view's content? What relationship does the view retain with `source`?
 
-**Câu 3.** Vì sao std::string_view trả từ std::string cục bộ trong một hàm là nguy hiểm?
+**Question 3.** Why is returning a `std::string_view` to a local `std::string` inside a function dangerous?
 
-**Câu 4.** Với bytearray đang có memoryview hợp lệ, vì sao một số thao tác thay đổi kích thước bytearray có thể bị từ chối?
+**Question 4.** While a `bytearray` has an active `memoryview`, why are certain operations resizing the `bytearray` rejected?
 
-**Câu 5.** Một thuật toán tìm ranh giới tốn O(n) rồi tạo view O(1). Có thể nói toàn bộ thuật toán tốn O(1) không?
+**Question 5.** An algorithm spends O(n) finding boundaries and then O(1) creating a view. Can the entire algorithm be called O(1)?
 
-**Câu 6.** Trong UTF-8, vì sao cắt theo offset byte tùy ý có thể tạo văn bản không hợp lệ? Chỉ số Python str và Rust &str có cùng đơn vị không?
+**Question 6.** In UTF-8, why can slicing at an arbitrary byte offset produce invalid text? Do Python `str` and Rust `&str` use the same slice unit?
 
-**Câu 7.** Với byte 0b10110010, đánh số bit MSB-first từ 0 đến 7, đoạn [3, 7) chứa những bit nào?
+**Question 7.** Given byte `0b10110010` numbered MSB-first from 0 to 7, which bits are in slice `[3, 7)`?
 
-**Câu 8.** Nêu một tình huống phải chủ động sao chép dữ liệu từ view dù thao tác này tốn O(k).
+**Question 8.** Give one scenario where you should explicitly copy data out of a view even though copying costs O(k).
 
-**Câu 9.** Trong C++, std::string::substr và std::string_view::substr khác nhau ở quyền sở hữu như thế nào?
+**Question 9.** In C++, how do `std::string::substr` and `std::string_view::substr` differ in ownership?
 
-**Câu 10.** Giả sử hai view cùng trỏ vào bytearray và một tác vụ thay đổi byte thứ ba. Điều gì xảy ra nếu byte đó thuộc cả hai view? Làm thế nào để một tác vụ cần snapshot ổn định tránh ảnh hưởng?
+**Question 10.** Suppose two views point into a `bytearray` and one task mutates the third byte. What happens if that byte lies in both views? How can a task needing a stable snapshot avoid interference?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. View tránh chép 20 byte, thường O(1) để tạo; nhưng có thể giữ cả 10 MiB nguồn sống. Copy cần O(20) thao tác dữ liệu và vùng byte riêng, cho phép nguồn được giải phóng khi không còn tham chiếu khác.
-2. Nội dung là **b"cde"**. View tham chiếu vùng byte của source, nên nguồn phải tiếp tục hợp lệ trong thời gian sử dụng view.
-3. Chuỗi cục bộ bị hủy khi hàm kết thúc; view không sở hữu nên có thể trỏ đến bộ nhớ đã vô hiệu.
-4. View còn sử dụng vùng nhớ hiện tại; thay đổi kích thước có thể làm địa chỉ vùng nhớ thay đổi, nên Python có cơ chế từ chối thao tác.
-5. Không. Chi phí tổng vẫn có thể O(n) vì bước tìm ranh giới; O(1) chỉ áp dụng riêng cho thao tác tạo view sau khi biết ranh giới.
-6. Một code point UTF-8 có thể chiếm nhiều byte; cắt giữa mã tạo dãy byte không hợp lệ. Python str đánh chỉ số theo **code point**, còn Rust &str dùng **offset byte tại ranh giới UTF-8**.
-7. Các bit tại chỉ số 3, 4, 5, 6 là **1, 0, 0, 1**.
-8. Khi lưu ID rất nhỏ từ bộ đệm cực lớn lâu dài, hoặc cần dữ liệu độc lập trước khi nguồn khả biến bị sửa/thu hồi.
-9. std::string::substr trả string sở hữu nội dung chuỗi con; std::string_view::substr trả view không sở hữu và phụ thuộc lifetime nguồn.
-10. Cả hai có thể quan sát byte đã đổi nếu cùng phủ vị trí đó. Tạo bản sao bytes hoặc dùng cơ chế bảo đảm bất biến/đồng bộ để có snapshot ổn định.
+1. A view avoids copying 20 bytes and is typically O(1) to create, yet can keep the entire 10 MiB source alive. A copy costs O(20) data operations and separate bytes, letting the source be freed once other references disappear.
+2. Content is **b"cde"**. The view references `source`'s byte region, so `source` must remain valid while the view is used.
+3. The local string is destroyed when the function returns; the non-owning view ends up pointing to invalidated memory.
+4. An active view still uses the current buffer address; resizing could move the buffer in memory, so Python rejects the resize.
+5. No. Total cost can still be O(n) due to boundary scanning; O(1) applies only to creating the view after boundaries are known.
+6. A UTF-8 code point can span multiple bytes; cutting mid-code-point creates an invalid byte sequence. Python `str` indexes by **code point**, whereas Rust `&str` uses **byte offsets at UTF-8 boundaries**.
+7. Bits at indices 3, 4, 5, and 6 are **1, 0, 0, 1**.
+8. When retaining a tiny ID long-term from a huge buffer, or needing independent data before a mutable source is modified or freed.
+9. `std::string::substr` returns an owning string containing the substring; `std::string_view::substr` returns a non-owning view tied to source lifetime.
+10. Both observe the mutated byte if both cover that position. Create a `bytes` copy or enforce immutability/synchronization to obtain a stable snapshot.
 
 </details>
 
-## Ghi nhớ
+## Takeaways
 
-**Chuỗi con có cùng nội dung nhưng có thể được biểu diễn bằng bản sao độc lập hoặc một view chia sẻ dữ liệu.** Copy thường tốn **O(k)** thời gian và bộ nhớ cho k đơn vị được trích; view thường tạo trong **O(1)** nhưng phải duy trì nguồn hợp lệ và có thể giữ sống cả vùng n đơn vị.
+**Substrings with identical content can be represented either as an independent copy or as a view sharing backing data.** Copying typically costs **O(k)** time and space for k extracted units; creating a view is typically **O(1)** yet requires keeping the source valid and can retain an entire n-unit region.
 
-Khi chọn cách biểu diễn chuỗi và dãy bit, hãy xác định rõ **đơn vị chỉ số**, **bất biến ranh giới**, **quyền sở hữu**, **lifetime**, **aliasing** và **memory retention**. Những yếu tố ấy quyết định chi phí thời gian, bộ nhớ và tính đúng của chương trình, tương tự các đánh đổi khi lựa chọn mảng, danh sách liên kết, bảng băm, cây, heap và đồ thị.
+When choosing string and bit-sequence representations, always clarify **index unit**, **boundary invariants**, **ownership**, **lifetime**, **aliasing**, and **memory retention**. Those factors govern time, space, and correctness just like the trade-offs behind arrays, linked lists, hash tables, trees, heaps, and graphs.

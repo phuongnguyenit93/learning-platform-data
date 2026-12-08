@@ -1,39 +1,39 @@
-# Lựa chọn transport bằng phép đo trên nền tảng triển khai
+# Choosing Transport via Measurements on the Target Deployment Platform
 
-## Mục tiêu
+## Objectives
 
-Trong Netty, transport quyết định cách `Channel` và `EventLoop` sử dụng cơ chế I/O của hệ điều hành. Nó có thể ảnh hưởng tới chi phí CPU, thông lượng, khả năng phục vụ nhiều kết nối và độ trễ ở tải cao, nhưng không có transport nào mặc nhiên nhanh nhất trên mọi môi trường.
+In Netty, the transport determines how `Channel` and `EventLoop` use the operating system's I/O mechanisms. It can affect CPU cost, throughput, high-connection capacity, and latency under load, yet no transport is inherently fastest in every environment.
 
-Sau bài học, bạn có thể phân biệt NIO, epoll và kqueue; thiết kế benchmark công bằng trên **chính nền tảng triển khai**; đo p99, thông lượng hữu ích, CPU, lỗi và backpressure; cuối cùng đưa ra lựa chọn có chứng cứ theo SLO và rủi ro vận hành.
+After this lesson, you can distinguish NIO, epoll, and kqueue; design fair benchmarks on **the target deployment platform itself**; measure p99, useful throughput, CPU, errors, and backpressure; and make an evidence-based choice aligned with SLOs and operational risk.
 
-Bối cảnh là một TCP gateway bất đồng bộ dùng Netty: `EventLoop` điều phối kết nối, `ChannelPipeline` chứa codec/handler, `ByteBuf` giữ dữ liệu và backpressure bảo vệ bộ nhớ. Cách đo tương tự có thể dùng cho UDP, nhưng không so sánh trực tiếp TCP với UDP vì ngữ nghĩa giao thức khác nhau.
+The context is an asynchronous TCP gateway built with Netty: `EventLoop` orchestrates connections, `ChannelPipeline` hosts codecs/handlers, `ByteBuf` holds data, and backpressure protects memory. The same measurement approach applies to UDP, though TCP and UDP should never be compared directly because their protocol semantics differ.
 
-## 1. Các lựa chọn transport và giới hạn nền tảng
+## 1. Transport Options and Platform Constraints
 
-| Transport | Nền tảng phù hợp | Các lớp Netty TCP tiêu biểu | Đặc điểm |
+| Transport | Target Platforms | Typical Netty TCP Classes | Characteristics |
 |---|---|---|---|
-| **NIO** | Hệ điều hành có JDK/Netty hỗ trợ | `NioEventLoopGroup`, `NioServerSocketChannel`, `NioSocketChannel` | Dùng Java NIO `Selector`, baseline dễ triển khai và đa nền tảng. |
-| **epoll native** | Linux và kiến trúc có native library tương thích | `EpollEventLoopGroup`, `EpollServerSocketChannel`, `EpollSocketChannel` | Dùng epoll của Linux; hiệu quả phụ thuộc workload, kernel và cách cấu hình. |
-| **kqueue native** | macOS/BSD trong cấu hình Netty hỗ trợ | `KQueueEventLoopGroup`, `KQueueServerSocketChannel`, `KQueueSocketChannel` | Dùng kqueue; đo đối chứng với NIO trên cùng máy/OS. |
+| **NIO** | Any OS supported by JDK/Netty | `NioEventLoopGroup`, `NioServerSocketChannel`, `NioSocketChannel` | Uses Java NIO `Selector`; portable, easy-to-deploy baseline. |
+| **epoll native** | Linux and architectures with compatible native libraries | `EpollEventLoopGroup`, `EpollServerSocketChannel`, `EpollSocketChannel` | Uses Linux epoll; effectiveness depends on workload, kernel, and configuration. |
+| **kqueue native** | macOS/BSD in supported Netty configurations | `KQueueEventLoopGroup`, `KQueueServerSocketChannel`, `KQueueSocketChannel` | Uses kqueue; benchmark against NIO on the same host/OS. |
 
-Một số dòng Netty còn có transport dựa trên **io_uring** qua module riêng. Trạng thái API và hỗ trợ của nó phụ thuộc phiên bản Netty, kernel và kiến trúc CPU. Chỉ thêm vào thí nghiệm nếu đã xác nhận tài liệu và native artifact của đúng phiên bản đang sử dụng.
+Some Netty releases also provide an **io_uring**-based transport via a separate module. Its API status and support depend on the Netty version, kernel, and CPU architecture. Include it in experiments only after verifying documentation and native artifacts for your exact version.
 
-**Transport không thay thế xử lý nghiệp vụ.** Ví dụ, handler gọi database đồng bộ trên `EventLoop` vẫn làm chậm cả NIO và epoll. Tương tự, TLS, codec, phân phối payload và reference counting của `ByteBuf` có thể chi phối toàn bộ phép đo. Cần xử lý nút thắt blocking và lỗi bộ nhớ trước khi quy hiệu năng cho transport.
+**Transport does not replace business processing.** For example, a handler making synchronous database calls on the `EventLoop` slows down both NIO and epoll. Likewise, TLS, codecs, payload distribution, and `ByteBuf` reference counting can dominate the entire measurement. Resolve blocking bottlenecks and memory bugs before attributing performance to the transport.
 
-Nền tảng đích gồm OS, kernel, CPU architecture, JDK, phiên bản Netty, native dependency, container image và CPU quota. Container Linux sử dụng kernel của host; không suy diễn kết quả của laptop macOS sang cluster Linux.
+The target platform encompasses OS, kernel, CPU architecture, JDK, Netty version, native dependencies, container image, and CPU quota. Linux containers share the host kernel; never extrapolate results from a macOS laptop to a Linux cluster.
 
-### Kiểm tra transport khả dụng
+### Checking Transport Availability
 
-1. Chốt chính xác JDK/Netty version, artifact native và classifier phù hợp OS/CPU; bảo đảm các module Netty có phiên bản tương thích.
-2. Kiểm tra `Epoll.isAvailable()` hoặc `KQueue.isAvailable()` tại startup; nếu lỗi, lấy nguyên nhân bằng `unavailabilityCause()`.
-3. Trong **benchmark**, chọn epoll/kqueue mà không khả dụng thì **fail fast**. Fallback ngầm về NIO sẽ khiến lượt đo bị gắn sai nhãn.
-4. Trong **production**, có thể fallback về NIO theo chính sách đã định, nhưng phải log và giám sát **transport thực chạy**.
+1. Pin exact JDK/Netty versions, native artifacts, and OS/CPU classifiers; ensure Netty module versions match.
+2. Check `Epoll.isAvailable()` or `KQueue.isAvailable()` at startup; if unavailable, log the root cause via `unavailabilityCause()`.
+3. In **benchmarks**, if epoll/kqueue is selected but unavailable, **fail fast**. Silently falling back to NIO mislabels the benchmark run.
+4. In **production**, falling back to NIO may follow defined policy, provided you log and monitor the **actual running transport**.
 
-Phải ghép đúng `EventLoopGroup` với `ServerSocketChannel` hoặc `SocketChannel` thuộc cùng transport. Không ghép `EpollEventLoopGroup` với `NioSocketChannel` rồi kỳ vọng kết quả hợp lệ.
+Match `EventLoopGroup` with the `ServerSocketChannel` or `SocketChannel` belonging to the same transport. Never pair `EpollEventLoopGroup` with `NioSocketChannel` expecting valid results.
 
-### Ví dụ Java: tách transport khỏi pipeline TCP
+### Java Example: Decoupling Transport Selection from the TCP Pipeline
 
-Ví dụ sau là bộ chọn transport. Ứng dụng cần bổ sung phần `ServerBootstrap`, pipeline và handler nghiệp vụ của chính mình; dependency epoll/kqueue phải được khai báo đúng nền tảng trước khi biên dịch/chạy.
+The example below is a transport selector. Applications must add their own `ServerBootstrap`, pipeline, and business handlers; platform-specific epoll/kqueue dependencies must be declared before compiling/running.
 
 ~~~java
 import io.netty.channel.EventLoopGroup;
@@ -111,7 +111,7 @@ public final class TransportSelection {
 }
 ~~~
 
-Một server có thể lấy lựa chọn từ cấu hình:
+A server can read the choice from configuration:
 
 ~~~java
 String name = System.getProperty("transport", "nio");
@@ -120,84 +120,84 @@ TransportSelection.Choice selected = TransportSelection.create(name, threads);
 try {
     // new ServerBootstrap().group(selected.boss, selected.workers)
     //     .channel(selected.serverChannel)
-    //     .childHandler(cungMotPipelineChoMoiTransport);
-    // Bind, chạy kịch bản tải và chờ server đóng.
+    //     .childHandler(samePipelineForEveryTransport);
+    // Bind, run the load scenario, and await server shutdown.
 } finally {
     selected.shutdown();
 }
 ~~~
 
-Ví dụ cách chạy một ứng dụng benchmark **đã tích hợp** lựa chọn trên (đây là tên JAR minh họa, không phải một công cụ Netty được cung cấp sẵn):
+Example command to run a benchmark app **that integrates** the selector above (this is an illustrative JAR name, not a built-in Netty tool):
 
 ~~~bash
 java -Dtransport=nio   -DioThreads=4 -jar netty-benchmark-server.jar
 java -Dtransport=epoll -DioThreads=4 -jar netty-benchmark-server.jar
 ~~~
 
-Hai lượt phải chạy **lần lượt**, cùng cấu hình và trên cùng host Linux. Ở macOS/BSD có hỗ trợ kqueue, so kqueue với NIO **trên chính máy đó**. Không dùng kết quả epoll trên Linux so trực tiếp với kqueue trên macOS để kết luận nguyên nhân chênh lệch là do transport.
+Run both trials **sequentially**, with identical configuration and on the same Linux host. On macOS/BSD where kqueue is supported, compare kqueue against NIO **on that same machine**. Never compare epoll results on Linux directly against kqueue on macOS and attribute the difference to the transport.
 
-## 2. Định nghĩa workload và SLO trước khi thử
+## 2. Define Workload and SLO Before Testing
 
-Giả sử gateway cần duy trì 20.000 kết nối TCP, nhận message 1 KiB và gửi response tương ứng; tại 30.000 request/s phải giữ p99 dưới 25 ms, timeout dưới 0,1%. Đây là **một** hồ sơ cụ thể, không đại diện cho mọi ứng dụng Netty.
+Suppose a gateway must hold 20,000 TCP connections, receive 1 KiB messages, and return corresponding responses; at 30,000 requests/s it must keep p99 under 25 ms and timeouts below 0.1%. This is **one** specific profile, not representative of every Netty application.
 
-Cần ghi trước: số kết nối hoạt động/nhàn rỗi, tần suất mở/đóng, phân phối kích thước bản tin, tỷ lệ đọc/ghi, nhịp request, có TLS hay không, mục tiêu p99/p99.9, mức lỗi chấp nhận được, CPU quota và giới hạn bộ nhớ/mạng.
+Document beforehand: active vs. idle connections, open/close frequency, message size distribution, read/write ratio, request cadence, TLS usage, p99/p99.9 targets, acceptable error rates, CPU quota, and memory/network limits.
 
-| Hồ sơ tải | Thao tác tạo tải | Tín hiệu quan trọng |
+| Load Profile | Load Action | Key Signals |
 |---|---|---|
-| Nhiều kết nối nhàn rỗi | Mở rất nhiều kết nối, ít truyền message | Bộ nhớ/kết nối, chi phí wakeup, CPU nền |
-| Message nhỏ, tốc độ cao | 128 B–2 KiB, nhiều kết nối gửi thường xuyên | CPU/response, syscall, p99/p99.9 |
-| Payload lớn, ít kết nối | Streaming block lớn | Băng thông thực, copy/buffer, nghẽn NIC |
-| Connection churn | Liên tục connect/close, TLS handshake nếu có | Accept, lỗi, timeout, thời gian kết nối |
-| Tải vượt khả năng xử lý | Tăng offered load qua điểm bão hòa | Pending outbound, `isWritable()`, p99, lỗi, memory |
+| Many idle connections | Open very many connections, send few messages | Memory/connection, wakeup cost, baseline CPU |
+| High-rate small messages | 128 B–2 KiB, many connections sending frequently | CPU/response, syscalls, p99/p99.9 |
+| Large payloads, few connections | Streaming large blocks | Effective bandwidth, copy/buffering, NIC saturation |
+| Connection churn | Continuous connect/close, TLS handshakes if used | Accept rate, errors, timeouts, connect time |
+| Load exceeding capacity | Ramp offered load past saturation | Pending outbound, `isWritable()`, p99, errors, memory |
 
-Nếu production bật TLS thì bài đo để chọn transport cũng phải bật TLS, với cùng cipher suite, phiên bản TLS, chính sách session resumption và pipeline. Một lượt chạy không TLS chỉ hữu ích để chẩn đoán chi phí I/O thuần, không thay thế kết quả sản xuất.
+If production enables TLS, benchmarks selecting the transport must also enable TLS with identical cipher suites, TLS version, session resumption policy, and pipeline. A non-TLS run is useful only for diagnosing pure I/O costs and does not replace production measurements.
 
-## 3. Đo throughput cùng tail latency và chi phí tài nguyên
+## 3. Measure Throughput Alongside Tail Latency and Resource Cost
 
-Nếu chỉ chọn transport theo request/s cao nhất, ta có thể chọn nhầm cấu hình làm độ trễ p99 tăng mạnh khi hàng đợi đầy. **Cùng một mức offered load** cần đo đủ các tín hiệu:
+Picking a transport solely by peak requests/s risks choosing a setup where p99 latency spikes sharply as queues fill. **At the same offered load**, collect all of these signals:
 
-| Chỉ số | Ý nghĩa và điều cần ghi |
+| Metric | Meaning and What to Record |
 |---|---|
-| **Offered load** | Tốc độ client dự định gửi yêu cầu, tách biệt với số yêu cầu thật sự xử lý. |
-| **Completed ops/s hoặc goodput** | Response thành công mỗi giây hoặc số byte payload hữu ích/giây; không đếm timeout như thành công. |
-| **p50, p95, p99, p99.9** | Độ trễ end-to-end từ phía client, gồm thời gian chờ; giữ raw histogram và số mẫu. |
-| **Timeout, error rate** | Reset, lỗi giao thức, response sai, timeout và connection failure. |
-| **CPU và quota** | CPU process/container; chuẩn hóa theo số core/quota được cấp, theo dõi throttling, user/system time. |
-| **GC/heap/direct memory** | Heap, direct buffer, GC pause, số connection; phát hiện rò rỉ `ByteBuf`. |
-| **Backpressure** | Tỉ lệ thời gian `Channel.isWritable() == false`, pending outbound bytes và hàng đợi ứng dụng. |
-| **Network/OS** | NIC utilization, retransmission, packet drop, socket errors, file descriptor, context switch. |
+| **Offered load** | Rate the client intends to emit, separate from work actually processed. |
+| **Completed ops/s or goodput** | Successful responses/sec or useful payload bytes/sec; never count timeouts as successes. |
+| **p50, p95, p99, p99.9** | Client-side end-to-end latency, including wait time; keep raw histograms and sample counts. |
+| **Timeouts, error rate** | Resets, protocol errors, bad responses, timeouts, and connection failures. |
+| **CPU and quota** | Process/container CPU; normalize to allocated cores/quota, watch throttling and user/system time. |
+| **GC / heap / direct memory** | Heap, direct buffers, GC pauses, connection count; detect `ByteBuf` leaks. |
+| **Backpressure** | Fraction of time `Channel.isWritable() == false`, pending outbound bytes, and application queues. |
+| **Network / OS** | NIC utilization, retransmissions, packet drops, socket errors, file descriptors, context switches. |
 
-Đo latency từ phía client, tính từ **thời điểm request được lên lịch** tới khi nhận response hợp lệ nếu hệ thống có nhịp request độc lập. Mô hình closed-loop (chờ response rồi mới gửi request kế tiếp) tự giảm tải khi server chậm và dễ che lấp thời gian xếp hàng, hiện tượng gọi là **coordinated omission**. Có thể dùng bộ phát tải open-loop hoặc bộ đo có tính bù thời gian bị bỏ sót; luôn công bố cách phát tải và cách tính latency.
+Measure latency from the client, starting from **when the request was scheduled** until a valid response arrives if the system has an independent request cadence. A closed-loop model (waiting for a response before sending the next request) self-throttles when the server slows down and easily masks queuing time—an effect known as **coordinated omission**. Use an open-loop generator or appropriate omission correction; always disclose the load model and latency calculation.
 
-Nên xem ba đường **offered load → completed ops/s**, **offered load → p99**, **offered load → CPU** theo từng transport. Điểm quan trọng là mức tải bắt đầu bão hòa, p99 tăng vọt hoặc timeout xuất hiện; số đo tại lúc chưa bão hòa có thể không thể hiện hết khác biệt.
+Plot three curves per transport: **offered load → completed ops/s**, **offered load → p99**, and **offered load → CPU**. The critical point is where saturation starts, p99 surges, or timeouts appear; measurements far below saturation may not reveal meaningful differences.
 
-Một vài lưu ý giúp tránh kết luận sai:
+A few precautions to avoid false conclusions:
 
-- Nếu CPU, mạng hoặc socket của **load generator** bão hòa trước server, ta đang đo giới hạn của client.
-- Nếu dùng một máy cho cả server và generator, chúng tranh CPU/cache/mạng; tốt hơn dùng máy phát tải riêng, xác minh đủ dư địa CPU và NIC.
-- P99.9 cần lượng mẫu đủ lớn, nhãn rõ cửa sổ thời gian; percentile của vài trăm request không có ý nghĩa để kết luận SLO chặt.
-- Khi tỉ lệ lỗi tăng, throughput thành công có thể giảm trong khi số attempt vẫn cao. Phải báo cả hai.
+- If the **load generator's** CPU, network, or sockets saturate before the server, you are measuring client limits.
+- Running server and generator on the same host creates CPU/cache/network contention; prefer a dedicated generator host with verified CPU and NIC headroom.
+- p99.9 requires enough samples and clearly labeled time windows; percentiles over a few hundred requests cannot validate tight SLOs.
+- As error rates climb, successful throughput can drop even while attempts remain high. Report both.
 
-## 4. Thiết kế benchmark công bằng
+## 4. Designing a Fair Benchmark
 
-### 4.1. Cố định mọi yếu tố khác transport
+### 4.1. Hold Everything Constant Except the Transport
 
-Trong một phép so sánh NIO–epoll hoặc NIO–kqueue, phải giữ nguyên OS/kernel, host/instance type, CPU architecture, container image, CPU quota/affinity, JVM heap/direct memory, JDK, Netty version, network topology, cấu hình socket và bộ phát tải.
+In an NIO–epoll or NIO–kqueue comparison, keep identical OS/kernel, host/instance type, CPU architecture, container image, CPU quota/affinity, JVM heap/direct memory, JDK, Netty version, network topology, socket options, and load generator.
 
-Trong ứng dụng, cố định số `boss`/`worker EventLoop`, pipeline, handler, codec, allocator, `TCP_NODELAY`, socket buffer/backlog, `WriteBufferWaterMark`, chính sách flush, cách offload tác vụ blocking và cấu hình TLS. Cùng một bộ dữ liệu, trạng thái cache và dependency backend.
+Inside the application, keep identical `boss`/`worker EventLoop` counts, pipeline, handlers, codecs, allocator, `TCP_NODELAY`, socket buffers/backlog, `WriteBufferWaterMark`, flush policy, blocking-offload mechanism, and TLS settings. Use identical datasets, cache states, and backend dependencies.
 
-**Tách hai giai đoạn thử nghiệm:** trước hết cố định mọi tham số để đo riêng hiệu ứng transport; sau đó, nếu cần tối ưu, tuning từng ứng viên và báo cáo rõ cấu hình đã thay đổi. So NIO với 4 worker và epoll với 16 worker sẽ không cho biết transport nào là nguyên nhân.
+**Split testing into two phases:** first fix every parameter to measure the pure transport effect; afterward, if tuning is needed, tune each candidate individually and explicitly report every changed setting. Comparing NIO with 4 workers against epoll with 16 workers cannot isolate the transport's contribution.
 
-### 4.2. Quy trình chạy có thể lặp lại
+### 4.2. Repeatable Run Procedure
 
-1. **Snapshot môi trường:** ghi OS/kernel, JDK, Netty, native artifact, số core/quota, memory, số worker, socket options, transport thực tế và commit/version ứng dụng. Kiểm tra không có workload nền bất thường.
-2. **Preflight đường tải:** kiểm tra generator tạo đủ tốc độ, kết nối không rơi bất thường và băng thông mạng còn dư. Xác nhận kết quả response có kiểm tra dữ liệu, không chỉ đếm write thành công.
-3. **Warm-up:** tạo kết nối, làm nóng class loading/JIT/codec và các cache liên quan; bỏ số liệu lúc khởi động khỏi phần thống kê chính.
-4. **Sweep nhiều mức tải:** thử dưới mục tiêu, tại mục tiêu và tăng dần tới gần bão hòa. Giữ từng mức đủ lâu để ổn định, ví dụ 3–5 phút nếu workload cho phép.
-5. **Lặp lại xen kẽ:** chạy vài lượt độc lập cho mỗi transport, thay đổi thứ tự giữa các lượt để hạn chế sai lệch do cache, nhiệt độ máy, workload nền hoặc biến động mạng.
-6. **Lưu raw data và biến động:** so median của nhiều lượt và độ phân tán; kiểm tra lỗi, p99, memory, CPU và backpressure trước khi xếp hạng.
+1. **Snapshot the environment:** record OS/kernel, JDK, Netty, native artifacts, cores/quota, memory, worker counts, socket options, actual running transport, and app commit/version. Verify no abnormal background workload is running.
+2. **Preflight the load path:** verify the generator sustains target rates without dropping connections or saturating network bandwidth. Ensure responses are validated for correctness rather than counting write completions.
+3. **Warm-up:** establish connections and warm class loading, JIT, codecs, and relevant caches; exclude startup metrics from main statistics.
+4. **Sweep multiple load levels:** test below target, at target, and ramping near saturation. Hold each level long enough to stabilize, e.g., 3–5 minutes if workload allows.
+5. **Interleave repeated trials:** run multiple independent trials per transport, alternating order between runs to mitigate cache, thermal, background load, or network drift.
+6. **Save raw data and variance:** compare multi-run medians and dispersion; verify errors, p99, memory, CPU, and backpressure before ranking.
 
-Mỗi hàng dữ liệu là **một lượt chạy**. Có thể dùng định dạng CSV như sau:
+Each data row represents **one run**. You can use a CSV schema like:
 
 ~~~text
 run_id,os_kernel,jdk,netty_version,transport,io_threads,
@@ -206,93 +206,93 @@ p99_ms,p999_ms,error_pct,cpu_cores,direct_mem_mb,
 gc_pause_ms,retransmits,pending_outbound_bytes
 ~~~
 
-Nếu một transport khác transport kia chỉ 1–2% nhưng dao động giữa các lượt là 5%, dữ liệu chưa chứng minh có ưu thế. Không xóa các lượt thất bại/timeout khỏi thống kê để làm đẹp đường p99.
+If one transport differs from the other by 1–2% while run-to-run variance is 5%, the data does not prove superiority. Never strip failed/timed-out runs from statistics to make the p99 curve look prettier.
 
-### 4.3. Ví dụ phân tích số liệu (giả định)
+### 4.3. Example Data Analysis (Hypothetical)
 
-Giả sử tiêu chí tại mức offered load **40.000 request/s** là p99 dưới 25 ms, lỗi dưới 0,1% và CPU dưới 75% quota. Bảng dưới là **số giả định minh họa cách quyết định**, không phải số benchmark thực của Netty:
+Suppose criteria at **40,000 requests/s** offered load are p99 under 25 ms, errors under 0.1%, and CPU under 75% of quota. The table below uses **hypothetical numbers to illustrate decision-making**, not real Netty benchmark numbers:
 
-| Transport trên cùng Linux host | Completed req/s | p99 | Lỗi | CPU/quota |
+| Transport on Same Linux Host | Completed req/s | p99 | Errors | CPU/Quota |
 |---|---:|---:|---:|---:|
-| NIO | 39.900 | 28 ms | 0,05% | 78% |
-| epoll | 39.960 | 21 ms | 0,03% | 70% |
+| NIO | 39,900 | 28 ms | 0.05% | 78% |
+| epoll | 39,960 | 21 ms | 0.03% | 70% |
 
-Nếu nhiều lần chạy xác nhận chênh lệch này, epoll đạt cả tiêu chí latency và CPU, còn NIO không đạt. Nhưng vẫn cần kiểm tra p99.9, độ dao động, memory và khi vượt tải. Nếu cả hai đều đáp ứng SLO và khác biệt nằm trong nhiễu đo, khả năng đa nền tảng và tính đơn giản của NIO có thể là lý do lựa chọn hợp lý.
+If repeated runs confirm this gap, epoll meets both latency and CPU criteria whereas NIO does not. Still check p99.9, variance, memory, and overload behavior. If both meet the SLO and differences lie within measurement noise, NIO's portability and simplicity may be a sensible reason to choose it.
 
-Tuyệt đối không quy kết rằng epoll sẽ hơn NIO 7 ms trên các hệ thống khác; các số ở bảng này chỉ để tập đọc dữ liệu.
+Never conclude from this table that epoll always beats NIO by 7 ms on other systems; these figures exist solely for practicing data interpretation.
 
-## 5. Khi kết quả bất thường: tìm nguyên nhân trước khi đổi transport
+## 5. When Results Look Strange: Find the Cause Before Switching Transport
 
-### p99 cao trong khi CPU server thấp
+### High p99 While Server CPU Is Low
 
-Xem hàng đợi ở load generator, network RTT, lock contention, GC pause, dependency backend, lịch flush và handler chặn `EventLoop`. CPU thấp không có nghĩa pipeline không nghẽn; một điểm tuần tự hóa hoặc thread đang chờ I/O đồng bộ vẫn làm request tích tụ.
+Inspect load generator queues, network RTT, lock contention, GC pauses, backend dependencies, flush timing, and handlers blocking the `EventLoop`. Low CPU does not mean the pipeline is unblocked; a single serialization point or thread waiting on synchronous I/O still piles up requests.
 
-### Thông lượng không tăng khi chuyển sang native
+### Throughput Does Not Increase After Switching to Native
 
-Kiểm tra CPU quota, TLS encryption, giới hạn NIC, serialized handler, database, pool kết nối và network retransmit. Khi phần lớn thời gian nằm ở logic nghiệp vụ hoặc phía network, tối ưu cơ chế dispatch I/O có thể không đủ lớn để nhìn thấy.
+Check CPU quota, TLS encryption, NIC limits, serialized handlers, databases, connection pools, and network retransmissions. When most time is spent in business logic or on the wire, optimizing I/O dispatch may be too small to notice.
 
-### epoll/kqueue không khả dụng trong container
+### epoll/kqueue Unavailable in Container
 
-Đọc `unavailabilityCause()` và kiểm tra phiên bản Netty/native, OS/architecture, artifact/classifier, runtime image và các giới hạn môi trường. Không vội quy lỗi cho kernel: một nguyên nhân thường gặp là thiếu hoặc không tương thích thư viện native. Lượt benchmark đó không hợp lệ; ghi rõ lỗi thay vì âm thầm đo bằng NIO.
+Inspect `unavailabilityCause()` and verify Netty/native versions, OS/architecture, artifact/classifier, runtime image, and container restrictions. Do not blame the kernel immediately: a frequent cause is missing or incompatible native libraries. That benchmark run is invalid; record the error rather than silently measuring NIO.
 
-### Direct memory hoặc pending outbound bytes tăng mãi
+### Direct Memory or Pending Outbound Bytes Grow Continuously
 
-Kiểm tra ai sở hữu `ByteBuf` và có `release()` đúng lúc hay chưa. Handler dùng reference counting sai, giữ buffer sau release hoặc không tôn trọng `Channel.isWritable()` có thể tạo ra số throughput tốt ban đầu rồi cạn direct memory. Theo dõi watermark và kích thước hàng đợi ứng dụng; hạn chế nhận thêm dữ liệu hoặc giảm nhịp gửi khi backpressure xuất hiện.
+Audit `ByteBuf` ownership and whether `release()` runs on time. Handlers with broken reference counting, use-after-release, or ignoring `Channel.isWritable()` can look fast initially before exhausting direct memory. Monitor watermarks and app queue sizes; throttle inbound reads or slow producers when backpressure triggers.
 
-### Kết quả NIO và native đảo chiều giữa các lượt
+### NIO and Native Results Flip Between Runs
 
-Xác thực transport thực chạy, log môi trường, CPU throttling, workload nền, retransmission, warm-up và tình trạng GC. Chạy theo thứ tự xen kẽ và so median/độ phân tán thay vì chỉ giữ lượt có điểm đẹp. Nếu chênh lệch nhỏ hơn biến động đo, ghi kết quả **chưa phân biệt được**.
+Verify the actual running transport, environment logs, CPU throttling, background workloads, retransmissions, warm-up, and GC activity. Interleave runs and compare medians/variance instead of cherry-picking favorable runs. If the difference is smaller than measurement noise, record the result as **indistinguishable**.
 
-## 6. Quyết định đưa vào production và cách kiểm chứng
+## 6. Production Rollout Decision and Verification
 
-Một quyết định chọn transport cần có bằng chứng ở các nhóm dưới đây:
+A transport selection decision requires evidence across these areas:
 
-| Câu hỏi | Bằng chứng cần lưu |
+| Question | Evidence to Archive |
 |---|---|
-| Có chạy đúng trên nền tảng đích? | OS/kernel, architecture, JDK/Netty, native dependency, kết quả `isAvailable()` |
-| Workload có đại diện? | Kết nối, payload, request rate, TLS, tỷ lệ đọc/ghi, connection churn |
-| Có đạt SLO? | p99/p99.9, completed ops/s, error/timeout ở mức mục tiêu và gần bão hòa |
-| Có tiết kiệm tài nguyên? | CPU/core được cấp, direct memory, GC, pending bytes, network utilization |
-| Chênh lệch có đáng tin? | Số lượt lặp lại, độ phân tán, raw data, cấu hình và kịch bản tái lập |
-| Có vận hành/rollback được? | Transport thực chạy được log/metric, canary, fallback NIO và cảnh báo lỗi native |
+| Does it run properly on the target platform? | OS/kernel, architecture, JDK/Netty, native dependencies, `isAvailable()` result |
+| Is the workload representative? | Connections, payloads, request rate, TLS, read/write ratio, connection churn |
+| Does it meet SLOs? | p99/p99.9, completed ops/s, errors/timeouts at target and near saturation |
+| Does it save resources? | Allocated CPU/cores, direct memory, GC, pending bytes, network utilization |
+| Is the difference reliable? | Repeat counts, dispersion, raw data, config, and reproducible scripts |
+| Is it operable and reversible? | Actual transport logged/metered, canary, NIO fallback, and native failure alerts |
 
-Sau khi chọn, thử trên môi trường tương đương production, xác minh native startup, canary một phần lưu lượng rồi so p99, error, CPU và memory với baseline. Chỉ tăng lưu lượng khi kết quả thực tế phù hợp kịch bản đo. Nếu thay đổi lớn về kernel, OS, CPU quota, Netty/JDK, TLS hoặc hồ sơ tải, hãy chạy lại các kịch bản quyết định.
+Once chosen, test in a production-equivalent environment, verify native startup, canary a fraction of traffic, and compare p99, errors, CPU, and memory against baseline. Ramp traffic only when live results align with benchmarks. After major changes to kernel, OS, CPU quota, Netty/JDK, TLS, or load profiles, re-run decision scenarios.
 
-Trong hệ thống đa nền tảng, một cấu hình thực tế là để NIO làm baseline, bật epoll trên Linux hoặc kqueue ở nền tảng tương thích sau khi đã chứng minh lợi ích. Fallback chỉ hữu ích khi được test và được quan sát rõ: metric phải ghi **transport đã nạp**, không chỉ giá trị yêu cầu trên command line.
+In cross-platform deployments, a practical setup is keeping NIO as the baseline and enabling epoll on Linux or kqueue on compatible platforms once benefits are proven. Fallbacks are only safe when tested and explicitly observed: metrics must report the **loaded transport**, not just the CLI argument requested.
 
-## 7. Các sai lầm dễ làm sai kết luận
+## 7. Mistakes That Skew Conclusions
 
-- So epoll trên Linux với kqueue hoặc NIO trên máy khác OS/phần cứng rồi gán mọi chênh lệch cho transport.
-- Thay đồng thời transport, số worker, codec, socket buffers hoặc TLS, khiến kết quả không thể quy nguyên nhân.
-- Dùng duy nhất throughput tối đa hoặc mean latency mà không đo p99/p99.9, timeout, retry và overload.
-- Để load generator, mạng hoặc hệ thống phụ thuộc bão hòa trước server nhưng không phát hiện.
-- Đo kiểu closed-loop và bỏ qua coordinated omission, làm độ trễ đuôi trông thấp hơn thực tế.
-- Dùng số liệu không TLS cho dịch vụ chạy TLS hoặc quên kiểm tra connection churn/handshake.
-- Cho rằng có class epoll/kqueue là chắc chắn native library đã load thành công trong image.
-- Đo CPU theo toàn bộ host trong khi container bị giới hạn quota; không nhìn thấy throttling.
-- Bỏ qua handler chặn event loop, rò rỉ `ByteBuf` và cơ chế backpressure.
-- Coi chênh lệch ở một lượt chạy là kết luận vĩnh viễn, bất kể phiên bản và workload thay đổi.
+- Comparing epoll on Linux against kqueue or NIO on a different OS/hardware and attributing differences to transport.
+- Changing transport, worker count, codecs, socket buffers, or TLS simultaneously so causes cannot be isolated.
+- Using peak throughput or mean latency alone without measuring p99/p99.9, timeouts, retries, and overload.
+- Letting the load generator, network, or downstream saturate before the server undetected.
+- Measuring closed-loop and ignoring coordinated omission, making tail latency look lower than reality.
+- Using non-TLS numbers for TLS services or forgetting connection churn/handshakes.
+- Assuming epoll/kqueue classes on the classpath guarantee the native library loaded in the container image.
+- Measuring host-wide CPU while the container is quota-limited and missing throttling.
+- Ignoring EventLoop-blocking handlers, `ByteBuf` leaks, and backpressure mechanisms.
+- Treating a single run's gap as a permanent law regardless of version or workload shifts.
 
-## 8. Bài thực hành: lựa chọn cho gateway Netty
+## 8. Practice Exercise: Selecting for a Netty Gateway
 
-**Yêu cầu:** Gateway TCP triển khai trên Linux, có TLS, giữ 10.000 kết nối đồng thời, message 512 B, cần đạt **25.000 response/s**, **p99 dưới 20 ms**, timeout dưới 0,1% và CPU không vượt 80% quota.
+**Requirements:** A TCP gateway deployed on Linux with TLS, holding 10,000 concurrent connections with 512 B messages, must achieve **25,000 responses/s**, **p99 under 20 ms**, timeouts under 0.1%, and CPU under 80% of quota.
 
-1. Chuẩn bị cùng image/JDK/Netty/pipeline/TLS, chọn hai cấu hình NIO và epoll với cùng số `EventLoop` và socket options.
-2. Tại startup, ghi transport thực chạy và kiểm tra `Epoll.isAvailable()`. Nếu epoll không khả dụng, ghi nguyên nhân; không thay thế lượt đó bằng fallback NIO.
-3. Dùng bộ phát tải ở máy riêng; thử lần lượt 10k, 20k, 25k, 30k offered request/s với cùng số kết nối và phân phối message.
-4. Warm-up, đo steady state và lặp lại nhiều lượt xen kẽ NIO/epoll; lưu mỗi lượt thành một hàng CSV theo mẫu mục 4.
-5. Vẽ đường completed ops/s, p99 và CPU theo offered load; đánh dấu lúc timeout/backpressure tăng và lúc SLO bị vi phạm.
-6. Viết một quyết định ngắn nêu transport đáp ứng SLO, độ chắc chắn của kết quả, các rủi ro native và cách rollback về NIO.
+1. Prepare identical image/JDK/Netty/pipeline/TLS, selecting NIO and epoll configs with identical `EventLoop` counts and socket options.
+2. At startup, log the actual active transport and verify `Epoll.isAvailable()`. If epoll is unavailable, record the cause; do not substitute an NIO fallback for that run.
+3. Run the load generator from a separate host; step through 10k, 20k, 25k, and 30k offered requests/s with identical connections and message distributions.
+4. Warm up, measure steady state, and interleave multiple NIO/epoll trials; record each run as a CSV row per Section 4.
+5. Plot completed ops/s, p99, and CPU against offered load; mark where timeouts/backpressure rise and where SLOs break.
+6. Write a brief decision stating which transport meets SLOs, result confidence, native operational risks, and rollback plan to NIO.
 
-**Tự đánh giá:** Bạn đã kiểm soát biến số? Phân biệt offered load với throughput thành công? Xác nhận generator không nghẽn? Theo dõi tail latency và lỗi khi vượt tải? Lặp lại đủ để phân biệt tín hiệu với nhiễu? Nếu chưa, kết luận phù hợp là **cần thêm số liệu**, không phải chọn theo cảm giác.
+**Self-assessment:** Did you control variables? Separate offered load from successful throughput? Verify the generator did not bottleneck? Monitor tail latency and errors past saturation? Repeat enough to separate signal from noise? If not, the right conclusion is **more data is needed**, not guessing by gut feel.
 
-## 9. Tài liệu tham khảo
+## 9. References
 
-- Netty API Javadoc: `io.netty.channel.nio.NioEventLoopGroup`, `io.netty.channel.epoll.Epoll`, `io.netty.channel.kqueue.KQueue`, `ServerBootstrap` và các loại `SocketChannel`.
-- Tài liệu Netty về **native transports**, artifact/classifier theo OS và quản lý **ByteBuf reference counting**.
-- Java NIO `java.nio.channels.Selector`; tài liệu hệ điều hành về **epoll** (Linux) và **kqueue** (BSD/macOS).
-- Tài liệu về benchmarking độ trễ tail, **coordinated omission** và kiểm thử tải với offered rate độc lập.
+- Netty API Javadoc: `io.netty.channel.nio.NioEventLoopGroup`, `io.netty.channel.epoll.Epoll`, `io.netty.channel.kqueue.KQueue`, `ServerBootstrap`, and `SocketChannel` implementations.
+- Netty documentation on **native transports**, OS-specific artifacts/classifiers, and **`ByteBuf` reference counting**.
+- Java NIO `java.nio.channels.Selector`; OS documentation on **epoll** (Linux) and **kqueue** (BSD/macOS).
+- Literature on tail-latency benchmarking, **coordinated omission**, and independent-arrival-rate load testing.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Chọn transport bằng số đo trên môi trường sẽ triển khai.** NIO là baseline dễ mang sang nhiều OS; epoll/kqueue là ứng viên native có thể có lợi ở những mẫu tải cụ thể. Chỉ chấp nhận độ phức tạp native khi dữ liệu lặp lại cho thấy lợi ích đủ lớn về SLO hoặc chi phí, trong khi lỗi, backpressure và khả năng vận hành vẫn được kiểm soát.
+**Choose transports via measurements on the deployment environment.** NIO is a portable multi-OS baseline; epoll/kqueue are native candidates that may pay off under specific load patterns. Accept native complexity only when repeated measurements prove meaningful SLO or cost gains while errors, backpressure, and operability stay under control.

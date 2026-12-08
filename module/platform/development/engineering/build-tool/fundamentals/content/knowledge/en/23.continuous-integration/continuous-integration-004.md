@@ -1,10 +1,10 @@
-# Build trên máy chạy CI sạch và xử lý đầu vào bị thiếu
+# Building on a Clean CI Runner and Handling Missing Inputs
 
-Một build chạy thành công trên máy lập trình viên chưa chứng minh rằng dự án có thể build trong CI. Máy cá nhân thường đã có JDK, dependency cache, file cấu hình local, biến môi trường và công cụ được cài từ trước. Một CI runner sạch thường bắt đầu từ workspace mới, checkout source revision được chỉ định rồi thực hiện các bước build theo pipeline. Những đầu vào mà dự án vô tình mượn từ máy cá nhân sẽ không còn sẵn có.
+A build that succeeds on a developer's machine does not prove the project can build in CI. Personal machines often already have JDKs, dependency caches, local configuration files, environment variables, and pre-installed tools. A clean CI runner typically starts from a fresh workspace, checks out the specified source revision, and executes build steps according to the pipeline. Inputs that the project accidentally borrowed from a personal machine will no longer be available.
 
-Vì vậy, build trong CI cần mô tả rõ tất cả đầu vào: source code, build wrapper, JDK/toolchain, dependency, cấu hình, credentials, công cụ bên ngoài, dịch vụ tích hợp và tài nguyên cần thiết. Khi thiếu một đầu vào, pipeline nên phát hiện sớm, báo chính xác thứ còn thiếu và hướng dẫn cách cung cấp an toàn.
+Therefore, builds in CI must explicitly describe all inputs: source code, build wrapper, JDK/toolchain, dependencies, configuration, credentials, external tools, integration services, and required resources. When an input is missing, the pipeline should detect it early, report accurately what is missing, and guide how to supply it safely.
 
-Bài học này giải thích cách tổ chức build trên máy CI sạch, cách phân loại đầu vào, cách xử lý thiếu cấu hình hoặc dependency, cách kiểm soát cache và dịch vụ ngoài, cùng phương pháp chẩn đoán lỗi chỉ xuất hiện trên CI.
+This lesson explains how to organize builds on a clean CI runner, how to classify inputs, how to handle missing configuration or dependencies, how to control caches and external services, and how to diagnose errors that appear only in CI.
 
 ~~~text
 Source revision
@@ -31,96 +31,96 @@ Verify outputs + reports
 Publish artifacts / next pipeline stage
 ~~~
 
-Một CI job đáng tin cậy phải có thể giải thích được nó lấy đầu vào từ đâu, dùng công cụ nào, tạo ra output nào và thất bại ở bước nào khi điều kiện chưa được đáp ứng.
+A reliable CI job must be able to explain where it gets its inputs, which tools it uses, which outputs it produces, and at which step it fails when conditions are not met.
 
-## 1. CI runner sạch có ý nghĩa gì?
+## 1. What Does a Clean CI Runner Mean?
 
-CI runner là môi trường thực thi pipeline. Tùy hệ thống, runner có thể là máy ảo tạm thời, container, máy vật lý hoặc self-hosted agent được tái sử dụng.
+A CI runner is the environment executing the pipeline. Depending on the system, a runner may be an ephemeral virtual machine, a container, a physical machine, or a reused self-hosted agent.
 
-**Runner sạch (clean runner)** thường có nghĩa job bắt đầu trong workspace mới, không dựa vào output còn sót từ lần chạy trước. Tuy nhiên, sạch workspace không nhất thiết đồng nghĩa toàn bộ máy hoặc cache đều mới. Một runner có thể dùng image được cài sẵn JDK, Docker, Maven, Gradle hoặc có cache dependency được phục hồi.
+A **clean runner** typically means the job starts in a fresh workspace without relying on leftover outputs from a previous run. However, a clean workspace does not necessarily mean the entire machine or cache is new. A runner may use an image with pre-installed JDK, Docker, Maven, Gradle, or restored dependency caches.
 
-Cần phân biệt:
+Distinguish between:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Fresh checkout | Source được checkout vào working directory mới hoặc được làm sạch theo chính sách CI. |
-| Clean build | Output của lần build trước trong project được xóa hoặc không được tái sử dụng. |
-| Cold dependency cache | Dependency cache không có artifact cần dùng và phải tải từ repository. |
-| Build cache disabled | Build không khôi phục output task từ build cache. |
-| Ephemeral runner | Môi trường được tạo cho job rồi bị hủy sau khi hoàn tất. |
-| Self-hosted runner | Máy do tổ chức quản lý, có thể giữ cache, cấu hình hoặc file giữa các job nếu không được dọn đúng cách. |
+| Fresh checkout | Source is checked out into a new working directory or cleaned per CI policy. |
+| Clean build | Previous build outputs in the project are deleted or not reused. |
+| Cold dependency cache | Dependency cache lacks required artifacts and must download them from repositories. |
+| Build cache disabled | Build does not restore task outputs from a build cache. |
+| Ephemeral runner | Environment created for a job and destroyed upon completion. |
+| Self-hosted runner | Organization-managed machine that may retain caches, configurations, or files across jobs if not properly cleaned. |
 
-Một job có fresh checkout nhưng dùng cache dependency vẫn có thể hợp lệ. Một job chạy trên self-hosted runner cũng có thể tạo workspace sạch. Điều quan trọng là xác định trạng thái nào được giữ lại và trạng thái nào phải được tạo lại.
+A job with a fresh checkout that uses a dependency cache can still be valid. A job running on a self-hosted runner can also create a clean workspace. What matters is defining which state is retained and which state must be recreated.
 
-### Vì sao build local và CI có thể khác nhau?
+### Why Can Local and CI Builds Differ?
 
-Máy phát triển có thể đã:
+A developer machine may already have:
 
-- Cài một JDK phù hợp dù project không khai báo rõ version.
-- Cài một artifact nội bộ vào local Maven repository bằng tay.
-- Có file .env hoặc cấu hình không được commit.
-- Đã chạy generator để tạo source file nhưng task tạo file chưa được khai báo.
-- Có Docker image hoặc database container còn chạy.
-- Dùng proxy, VPN hoặc credentials được cấu hình ngoài repository.
-- Có biến môi trường mà pipeline không thiết lập.
-- Chạy từ thư mục làm việc khác với thư mục CI.
-- Dùng hệ điều hành hoặc kiến trúc CPU khác.
+- Installed a suitable JDK even though the project does not explicitly declare the version.
+- Manually installed an internal artifact into the local Maven repository.
+- Had a `.env` file or uncommitted configuration.
+- Run a generator to produce source files even though the generation task was not declared.
+- Had a running Docker image or database container.
+- Used a proxy, VPN, or credentials configured outside the repository.
+- Had environment variables that the pipeline does not set.
+- Run from a different working directory than the CI directory.
+- Used a different operating system or CPU architecture.
 
-CI làm lộ những phụ thuộc ẩn này. Khi sửa đúng nguồn đầu vào, cả local build và CI build sẽ dễ tái hiện hơn.
+CI exposes these hidden dependencies. When you fix the actual source of inputs, both local and CI builds become easier to reproduce.
 
-## 2. Phân loại đầu vào của một Java build
+## 2. Classifying Inputs of a Java Build
 
-Trước khi xử lý lỗi, hãy phân loại đầu vào mà build cần.
+Before troubleshooting failures, classify the inputs a build needs.
 
-| Nhóm đầu vào | Ví dụ | Nguồn cung cấp |
+| Input Group | Examples | Source |
 |---|---|---|
-| Source | Java, resource, build script, wrapper | Git checkout |
+| Source | Java, resources, build scripts, wrapper | Git checkout |
 | Toolchain | JDK, Gradle, Maven, compiler | Runner image, wrapper, toolchain |
-| Dependency | JAR, plugin, BOM, parent POM | Maven/Gradle repository |
-| Build configuration | Profile, property, feature flag | Repository hoặc pipeline variables |
-| Secret/credential | Token, password, signing key | CI secret store hoặc identity |
-| External tool | Docker, Node.js, protoc, native compiler | Runner image hoặc setup step |
-| External service | Database, message broker, API | Service container hoặc môi trường test |
+| Dependency | JARs, plugins, BOMs, parent POMs | Maven/Gradle repositories |
+| Build configuration | Profiles, properties, feature flags | Repository or pipeline variables |
+| Secret/credential | Tokens, passwords, signing keys | CI secret store or identity |
+| External tool | Docker, Node.js, protoc, native compiler | Runner image or setup step |
+| External service | Database, message broker, API | Service container or test environment |
 | Runtime configuration | Port, endpoint, profile, resource limit | Deployment environment |
-| Generated input | Source sinh từ schema, OpenAPI, protobuf | Task/plugin generator |
-| Artifact output | JAR, WAR, test report, checksum | Workspace hoặc artifact storage |
+| Generated input | Sources generated from schemas, OpenAPI, protobuf | Generator task/plugin |
+| Artifact output | JAR, WAR, test reports, checksums | Workspace or artifact storage |
 
-Một build không nên phụ thuộc vào file hoặc công cụ chỉ tồn tại trên máy cá nhân mà không được tài liệu hóa. Nếu đầu vào là bắt buộc, pipeline cần kiểm tra và báo rõ khi thiếu. Nếu đầu vào có thể tạo tự động, build phải khai báo task hoặc bước tạo nó.
+A build must not rely on undocumented files or tools that exist only on personal machines. If an input is mandatory, the pipeline must check and clearly report when it is missing. If an input can be generated automatically, the build must declare the task or step to generate it.
 
-## 3. Checkout đúng source revision
+## 3. Checking Out the Exact Source Revision
 
-CI phải biết chính xác source revision nào đang được build. Pipeline thường checkout commit gắn với push, pull request, tag hoặc release.
+CI must know exactly which source revision is being built. Pipelines typically check out the commit associated with a push, pull request, tag, or release.
 
-Trong log, nên ghi lại commit SHA:
+In logs, record the commit SHA:
 
 ~~~shell
 git rev-parse HEAD
 git status --short
 ~~~
 
-Commit SHA giúp truy vết chính xác source. Tên branch không đủ để tái hiện lâu dài vì branch có thể di chuyển.
+The commit SHA enables exact source traceability. Branch names are insufficient for long-term reproduction because branches can move.
 
-### Shallow checkout và lịch sử Git
+### Shallow Checkouts and Git History
 
-Một số pipeline dùng shallow clone để giảm thời gian checkout. Điều này thường đủ cho compile/test, nhưng có thể gây lỗi nếu build script lấy version từ Git tag, đếm commit, đọc lịch sử hoặc dùng plugin versioning dựa trên SCM.
+Some pipelines use shallow clones to reduce checkout time. This is usually sufficient for compiling/testing, but can fail if build scripts derive versions from Git tags, count commits, read history, or use SCM-based versioning plugins.
 
-Nếu build cần tag hoặc lịch sử đầy đủ, cấu hình checkout depth phù hợp. Không nên giả định mọi CI checkout đều có toàn bộ Git history.
+If the build needs tags or full history, configure an appropriate checkout depth. Do not assume every CI checkout has the complete Git history.
 
-### Submodule và Git LFS
+### Submodules and Git LFS
 
-Nếu repository sử dụng Git submodule, pipeline cần khởi tạo và checkout đúng commit submodule. Nếu sử dụng Git LFS, runner cần tải nội dung file thực thay vì chỉ checkout pointer.
+If the repository uses Git submodules, the pipeline must initialize and check out the exact submodule commits. If using Git LFS, the runner must fetch actual file contents rather than only checking out pointers.
 
-Một build có thể thất bại vì schema, binary hoặc tài nguyên được quản lý ngoài Git tree chính chưa được tải. Hãy ghi rõ các thành phần đó trong quy trình checkout.
+A build can fail because schemas, binaries, or resources managed outside the main Git tree were not downloaded. Explicitly document those components in the checkout process.
 
-### Pull request từ fork
+### Pull Requests from Forks
 
-Pipeline của pull request đến từ fork có thể không được cấp secret của repository gốc. Đây là chính sách bảo vệ thông tin xác thực. Nếu build cần dependency private hoặc ký artifact, hãy thiết kế job kiểm tra pull request không cần secret hoặc dùng một quy trình phê duyệt riêng cho tác vụ nhạy cảm.
+Pipelines for pull requests coming from forks may not be granted secrets from the upstream repository. This is a credential protection policy. If the build needs private dependencies or artifact signing, design pull request verification jobs not to require secrets, or use a separate approval workflow for sensitive actions.
 
-Không nên cố vượt qua giới hạn secret của CI bằng cách ghi credential vào repository hoặc log.
+Never attempt to bypass CI secret restrictions by committing credentials into the repository or printing them to logs.
 
-## 4. Dùng Gradle Wrapper và Maven Wrapper
+## 4. Using Gradle Wrapper and Maven Wrapper
 
-Build nên gọi wrapper được commit cùng repository thay vì dựa vào phiên bản build tool cài toàn cục trên runner.
+Builds should invoke the wrapper committed in the repository rather than relying on a globally installed build tool version on the runner.
 
 Gradle:
 
@@ -150,49 +150,49 @@ Windows:
 .\mvnw.cmd --batch-mode clean verify
 ~~~
 
-Wrapper chọn phiên bản Gradle/Maven theo cấu hình của project. Nó không tự cố định JDK, plugin, dependency repository, biến môi trường hoặc các công cụ bên ngoài.
+The wrapper selects the Gradle/Maven version per project configuration. It does not automatically pin the JDK, plugins, dependency repositories, environment variables, or external tools.
 
-### Kiểm tra wrapper trong repository
+### Checking Wrappers in the Repository
 
-Với Gradle, kiểm tra script wrapper, wrapper JAR và gradle-wrapper.properties. Trên Linux, script gradlew cần có executable bit và line ending phù hợp.
+With Gradle, check the wrapper scripts, wrapper JAR, and `gradle-wrapper.properties`. On Linux, the `gradlew` script needs the executable bit and proper line endings.
 
-Với Maven, kiểm tra mvnw, mvnw.cmd và cấu hình trong .mvn/wrapper. Wrapper cần tải đúng distribution từ URL được khai báo.
+With Maven, check `mvnw`, `mvnw.cmd`, and configuration in `.mvn/wrapper`. The wrapper must download the exact distribution from the declared URL.
 
-Nếu runner không có mạng để tải wrapper distribution, bước bootstrap sẽ thất bại trước khi build bắt đầu. Trong môi trường hạn chế mạng, cần cấu hình mirror hoặc phân phối tool theo chính sách nội bộ.
+If the runner lacks network access to download the wrapper distribution, the bootstrap step will fail before the build begins. In network-restricted environments, configure mirrors or distribute tools according to internal policy.
 
-### Ghi nhận phiên bản thực tế
+### Recording Actual Versions
 
-Trong log CI, nên ghi:
+In CI logs, record:
 
 ~~~shell
 java -version
 ./gradlew --version
 ~~~
 
-Hoặc với Maven:
+Or with Maven:
 
 ~~~shell
 java -version
 ./mvnw --version
 ~~~
 
-Những thông tin này giúp phân biệt lỗi do JDK với lỗi do build tool. Không nên chỉ ghi phiên bản Java mục tiêu trong POM/build script mà bỏ qua JDK thực tế chạy build.
+This information helps distinguish JDK issues from build tool issues. Do not record only the target Java version in the POM/build script while ignoring the actual JDK running the build.
 
-## 5. Cung cấp JDK và toolchain đúng cách
+## 5. Providing JDKs and Toolchains Properly
 
-Một runner sạch cần JDK phù hợp với build. Có thể cung cấp JDK qua runner image, setup action/task của CI hoặc toolchain resolver đã được cấu hình.
+A clean runner needs a JDK appropriate for the build. The JDK can be provided via the runner image, a CI setup action/task, or a configured toolchain resolver.
 
-Cần phân biệt ba phiên bản:
+Distinguish three versions:
 
-1. JDK dùng để chạy Gradle/Maven.
-2. JDK/compiler toolchain dùng để biên dịch mã nguồn.
-3. Java runtime dùng để chạy artifact hoặc container image.
+1. JDK used to run Gradle/Maven.
+2. JDK/compiler toolchain used to compile source code.
+3. Java runtime used to run the artifact or container image.
 
-Các phiên bản này có thể khác nhau nếu dự án chủ động cấu hình. Chúng cần tương thích với plugin và bytecode/API mục tiêu.
+These versions may differ if the project intentionally configures them. They must be compatible with plugins and target bytecode/APIs.
 
-### Gradle toolchain
+### Gradle Toolchain
 
-Ví dụ:
+Example:
 
 ~~~groovy
 java {
@@ -202,11 +202,11 @@ java {
 }
 ~~~
 
-Khai báo này yêu cầu Gradle dùng Java 21 cho các task Java được hỗ trợ. Runner cần có toolchain phù hợp hoặc có resolver được cấu hình để tải toolchain. Không nên giả định Gradle tự tải JDK trên mọi CI.
+This declaration tells Gradle to use Java 21 for supported Java tasks. The runner must have a matching toolchain or a configured resolver to download it. Do not assume Gradle auto-downloads JDKs in every CI environment.
 
-### Maven compiler release
+### Maven Compiler Release
 
-Ví dụ:
+Example:
 
 ~~~xml
 <properties>
@@ -215,120 +215,120 @@ Ví dụ:
 </properties>
 ~~~
 
-Release 17 xác định mức API và bytecode mục tiêu. Nó không tự cài JDK 17 lên runner. Máy chạy Maven vẫn cần JDK phù hợp với Maven, compiler plugin và toolchain đã cấu hình.
+Release 17 specifies the target API and bytecode level. It does not automatically install JDK 17 on the runner. The machine running Maven still needs a JDK compatible with Maven, the compiler plugin, and configured toolchains.
 
-### Thiếu JDK phải được phát hiện sớm
+### Missing JDKs Must Be Detected Early
 
-Nếu build yêu cầu Java 21 nhưng runner chỉ có Java 17, pipeline nên dừng ở bước xác minh toolchain với thông báo rõ. Không nên để lỗi xuất hiện muộn dưới dạng lỗi compiler khó hiểu.
+If the build requires Java 21 while the runner only has Java 17, the pipeline should stop at the toolchain verification step with a clear message. Do not let the failure appear late as a confusing compiler error.
 
-Có thể thêm bước kiểm tra version trước khi chạy build. Tuy nhiên, kiểm tra phải phù hợp với chính sách toolchain: nếu build dùng Gradle toolchain khác JDK của shell, hãy xác minh cả hai.
+You can add a version check step before running the build. However, checks must respect toolchain policy: if the build uses a Gradle toolchain different from the shell's JDK, verify both.
 
-## 6. Dependency phải được phân giải từ repository đã khai báo
+## 6. Dependencies Must Resolve from Declared Repositories
 
-Máy local có thể đã tải dependency từ trước. Runner sạch cần lấy dependency từ repository mà project cấu hình.
+Local machines may have pre-downloaded dependencies. A clean runner must fetch dependencies from repositories configured by the project.
 
-Các nguồn phổ biến:
+Common sources:
 
-- Maven Central hoặc repository công khai khác.
-- Maven/Gradle repository nội bộ.
-- Repository proxy/cache do tổ chức quản lý.
-- Artifact được publish bởi một pipeline trước.
-- Dependency được tạo trong cùng multi-project build.
+- Maven Central or other public repositories.
+- Internal Maven/Gradle repositories.
+- Organization-managed proxy/cache repositories.
+- Artifacts published by an upstream pipeline.
+- Dependencies built within the same multi-project build.
 
-### Không cài dependency bằng tay trên runner
+### Never Manually Install Dependencies on a Runner
 
-Nếu project cần một JAR nội bộ nhưng artifact đó chưa được publish, cài thủ công vào local repository của runner sẽ tạo một phụ thuộc ẩn. Job khác hoặc runner khác không có artifact đó sẽ thất bại.
+If a project needs an internal JAR that has not yet been published, manually installing it into the runner's local repository creates a hidden dependency. Other jobs or runners lacking that artifact will fail.
 
-Cách xử lý đúng thường là:
+Proper solutions typically include:
 
-- Publish artifact vào repository nội bộ trước khi project tiêu thụ nó.
-- Dùng project dependency nếu các module thuộc cùng build.
-- Dùng composite build hoặc cơ chế build orchestration phù hợp.
-- Khai báo repository và dependency rõ ràng.
+- Publishing the artifact to an internal repository before the consuming project uses it.
+- Using project dependencies if modules belong to the same build.
+- Using composite builds or an appropriate build orchestration mechanism.
+- Declaring repositories and dependencies explicitly.
 
-### Maven local repository
+### Maven Local Repository
 
-Maven mặc định sử dụng local repository trong thư mục home, thường là ~/.m2/repository. Trên runner mới, repository có thể trống.
+By default, Maven uses a local repository in the home directory, typically `~/.m2/repository`. On a fresh runner, this repository may be empty.
 
-Có thể chạy Maven với repository riêng:
+You can run Maven with an isolated repository:
 
 ~~~shell
 ./mvnw -Dmaven.repo.local=/tmp/m2-ci clean verify
 ~~~
 
-Đường dẫn ví dụ dành cho runner Linux. Với Windows, chọn thư mục tạm phù hợp. Local repository riêng hữu ích để kiểm tra cold dependency resolution và tránh phụ thuộc vào cache dùng chung.
+The example path is for Linux runners. On Windows, choose an appropriate temporary directory. A separate local repository is useful for testing cold dependency resolution and avoiding reliance on shared caches.
 
-### Gradle dependency cache
+### Gradle Dependency Cache
 
-Gradle lưu dependency cache trong Gradle User Home. Có thể dùng một thư mục riêng trong CI để xác nhận dependency được tải lại:
+Gradle stores its dependency cache in Gradle User Home. You can use a separate directory in CI to confirm dependencies re-download cleanly:
 
 ~~~shell
 GRADLE_USER_HOME=/tmp/gradle-ci-clean ./gradlew clean build
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 $env:GRADLE_USER_HOME = Join-Path $env:TEMP 'gradle-ci-clean'
 .\gradlew.bat clean build
 ~~~
 
-Lần đầu chạy sẽ chậm hơn vì cần tải distribution, plugin và dependency. Điều này hữu ích khi kiểm tra khả năng build trên runner không có cache.
+The first run will be slower because it must download the distribution, plugins, and dependencies. This is useful for verifying buildability on a runner with no cache.
 
-## 7. Cache CI: tăng tốc mà không che giấu đầu vào
+## 7. CI Caching: Speeding Up Without Hiding Inputs
 
-Cache giúp giảm thời gian tải dependency và thực hiện build. Nhưng cache không nên trở thành điều kiện bí mật để build thành công.
+Caches reduce time spent downloading dependencies and executing builds. However, caches must never become a secret prerequisite for a build to succeed.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Dependency cache:** lưu artifact và metadata đã tải.
-- **Build cache:** lưu output task có thể tái sử dụng.
-- **Workspace cache:** giữ file trong thư mục làm việc giữa các job.
-- **Tool cache:** lưu JDK, Gradle, Maven hoặc công cụ đã cài.
+- **Dependency cache:** stores downloaded artifacts and metadata.
+- **Build cache:** stores reusable task outputs.
+- **Workspace cache:** preserves files in the working directory between jobs.
+- **Tool cache:** stores installed JDK, Gradle, Maven, or tools.
 
-### Cache key nên phản ánh đầu vào
+### Cache Keys Should Reflect Inputs
 
-Cache dependency nên được khóa theo các yếu tố có thể thay đổi nội dung cần tải, ví dụ:
+Dependency caches should be keyed by factors that can alter what needs to be downloaded, such as:
 
-- Hệ điều hành/kiến trúc khi cache chứa thành phần phụ thuộc nền tảng.
-- Phiên bản Gradle/Maven Wrapper.
+- OS/architecture when caches include platform-dependent components.
+- Gradle/Maven Wrapper version.
 - Dependency lock files.
-- Build scripts và repository configuration.
-- JDK/toolchain khi nội dung cache phụ thuộc môi trường.
+- Build scripts and repository configurations.
+- JDK/toolchain when cache contents depend on the environment.
 
-Không nên dùng một cache key quá chung khiến các branch hoặc cấu hình không tương thích dùng chung trạng thái.
+Do not use an overly generic cache key that causes incompatible branches or configurations to share state.
 
-### Cache miss phải vẫn build được
+### Cache Misses Must Still Build
 
-Một quy tắc hữu ích: nếu cache không có, pipeline vẫn phải có khả năng tải và tạo mọi đầu vào cần thiết từ các nguồn được khai báo.
+A useful rule: if the cache is absent, the pipeline must still be able to download and produce every needed input from declared sources.
 
-Nếu cache bị xem như nơi duy nhất chứa một JAR nội bộ chưa publish, pipeline không còn độc lập. Hãy publish artifact đó hoặc tạo nó như một bước upstream có thể truy vết.
+If a cache is treated as the sole place holding an unpublished internal JAR, the pipeline is no longer self-contained. Publish that artifact or build it as a traceable upstream step.
 
-### Khi nào nên kiểm tra cold cache?
+### When Should Cold Cache Be Tested?
 
-Không nhất thiết tắt cache trong mọi lần build. Có thể tạo một job định kỳ hoặc job release kiểm tra:
+You do not need to disable caching on every build. You can create a scheduled job or release job that tests:
 
-- Workspace mới.
-- Dependency cache trống.
-- Build cache không được dùng.
-- Dependency tải từ repository được cấu hình.
-- Artifact và test report được tạo đầy đủ.
+- Fresh workspace.
+- Empty dependency cache.
+- Build cache disabled.
+- Dependencies downloaded from configured repositories.
+- Artifacts and test reports generated completely.
 
-Job cold-cache giúp phát hiện lỗi mà các build thường ngày có cache che giấu.
+A cold-cache job catches errors masked by everyday cached builds.
 
-### Không xóa cache toàn cục tùy tiện
+### Never Arbitrarily Wipe Global Caches
 
-Trên self-hosted runner, xóa toàn bộ cache có thể ảnh hưởng job khác hoặc làm mất dữ liệu dùng chung. Dùng cache namespace riêng hoặc cache key mới để kiểm tra. Chỉ xóa cache theo chính sách quản trị runner.
+On self-hosted runners, wiping the entire cache can disrupt other jobs or destroy shared data. Use a separate cache namespace or a new cache key for testing. Only clear caches according to runner administration policies.
 
-## 8. Xử lý repository private và credentials
+## 8. Handling Private Repositories and Credentials
 
-Một build có thể cần credential để tải dependency, truy cập plugin repository hoặc publish artifact. Runner mới thường không có thông tin xác thực từ máy lập trình viên.
+A build may require credentials to download dependencies, access plugin repositories, or publish artifacts. Fresh runners generally lack credentials from developer machines.
 
-Credentials nên được cung cấp qua CI secret store, workload identity hoặc cơ chế credential được tổ chức phê duyệt.
+Credentials should be supplied via a CI secret store, workload identity, or an organization-approved credential mechanism.
 
 ### Gradle
 
-Có thể đọc credential từ environment hoặc Gradle properties được cấp ngoài repository. Ví dụ:
+Credentials can be read from environment variables or Gradle properties supplied outside the repository. Example:
 
 ~~~groovy
 repositories {
@@ -342,11 +342,11 @@ repositories {
 }
 ~~~
 
-Ví dụ này minh họa cách lấy giá trị từ environment. Build thực tế cần xử lý trường hợp thiếu credential rõ ràng, và không được in giá trị secret vào log.
+This example illustrates reading values from the environment. Production builds should handle missing credentials explicitly and never print secret values to logs.
 
 ### Maven
 
-Maven thường cấu hình server credentials trong settings.xml. Giá trị id phải khớp repository id mà POM hoặc profile sử dụng.
+Maven typically configures server credentials in `settings.xml`. The `id` value must match the repository `id` used by the POM or profile.
 
 ~~~xml
 <settings>
@@ -360,66 +360,66 @@ Maven thường cấu hình server credentials trong settings.xml. Giá trị id
 </settings>
 ~~~
 
-Dấu ba chấm là chỗ được điền bởi cơ chế secret của môi trường; không commit password thật vào repository. CI có thể tạo settings.xml tạm từ secret store hoặc dùng cơ chế cấu hình bảo mật của hệ thống quản lý artifact.
+The ellipses are placeholders filled by the environment's secret mechanism; never commit real passwords into the repository. CI can generate a temporary `settings.xml` from the secret store or use the artifact manager's secure configuration mechanism.
 
-### Không đưa secret vào Docker layer hoặc log
+### Never Put Secrets in Docker Layers or Logs
 
-Tránh:
+Avoid:
 
-- Ghi token trong build.gradle hoặc pom.xml.
-- Truyền password như một argument có thể bị ghi vào log.
-- Echo toàn bộ environment.
-- Copy settings.xml có credential vào image.
-- Để secret trong file artifact hoặc test report.
+- Hardcoding tokens in `build.gradle` or `pom.xml`.
+- Passing passwords as arguments that might appear in logs.
+- Echoing the entire environment.
+- Copying a `settings.xml` containing credentials into an image.
+- Leaving secrets inside artifact files or test reports.
 
-Nếu Docker build cần tải dependency private, dùng build secret mechanism của builder hoặc build artifact ở bước CI trước rồi copy artifact vào image. Secret chỉ nên tồn tại trong bước cần thiết và không trở thành một lớp image.
+If a Docker build needs to download private dependencies, use the builder's build secret mechanism or build the artifact in a prior CI step and copy the artifact into the image. Secrets should exist only during the needed step and never become an image layer.
 
-### Thiếu credential cần báo rõ
+### Missing Credentials Must Be Reported Clearly
 
-Thông báo lỗi nên nói credential nào cần được cấu hình và repository nào cần truy cập, nhưng không in giá trị credential. Ví dụ:
+Error messages should state which credential needs configuring and which repository needs access, without printing the credential value. Example:
 
 ~~~text
 Missing required CI secret REPO_TOKEN for repository company-releases.
 Configure the secret in the CI project settings and rerun the job.
 ~~~
 
-Thông báo này nêu tên secret và cách xử lý mà không tiết lộ nội dung.
+This message states the secret name and remediation without exposing sensitive content.
 
-## 9. Biến môi trường và cấu hình theo pipeline
+## 9. Environment Variables and Pipeline Configuration
 
-Build có thể cần property để chọn profile, version, feature hoặc endpoint.
+Builds may need properties to select profiles, versions, features, or endpoints.
 
-Ví dụ Gradle property:
+Example Gradle property:
 
 ~~~shell
 ./gradlew build -PreleaseVersion=2.4.0
 ~~~
 
-Ví dụ Maven property:
+Example Maven property:
 
 ~~~shell
 ./mvnw -Drevision=2.4.0 clean verify
 ~~~
 
-Không nên để giá trị bắt buộc chỉ tồn tại trong terminal profile của một lập trình viên. Pipeline phải khai báo chúng rõ ràng.
+Do not leave required values existing only in one developer's terminal profile. Pipelines must declare them explicitly.
 
-### Giá trị bắt buộc và giá trị mặc định
+### Required Values and Default Values
 
-Phân loại cấu hình:
+Classify configuration:
 
-| Loại | Ví dụ | Hành vi khi thiếu |
+| Type | Examples | Behavior When Missing |
 |---|---|---|
-| Required | Repository token, schema input | Dừng sớm với thông báo rõ |
-| Optional | Log verbosity, local report detail | Dùng default an toàn |
-| Environment-specific | API endpoint, database host | Lấy từ cấu hình môi trường |
-| Secret | Password, signing key | Lấy từ secret store, không ghi log |
-| Derived | Version từ Git tag hoặc commit | Tạo tự động từ source metadata |
+| Required | Repository token, schema input | Fail early with a clear message |
+| Optional | Log verbosity, local report detail | Use a safe default |
+| Environment-specific | API endpoint, database host | Read from environment configuration |
+| Secret | Password, signing key | Read from secret store, never log |
+| Derived | Version from Git tag or commit | Compute automatically from source metadata |
 
-Đừng đặt default giả cho một giá trị bắt buộc. Ví dụ, nếu thiếu database URL mà build tự dùng localhost, test có thể vô tình kết nối vào dịch vụ không đúng hoặc thất bại với lỗi khó hiểu.
+Do not set a fake default for a mandatory value. For example, if a database URL is missing and the build defaults to `localhost`, tests might accidentally connect to the wrong service or fail with confusing errors.
 
-### Kiểm tra cấu hình trước khi dùng
+### Validating Configuration Before Use
 
-Có thể thêm một bước validate trong build hoặc pipeline. Ví dụ Java:
+You can add a validation step in the build or pipeline. Java example:
 
 ~~~java
 String repositoryToken = System.getenv("REPO_TOKEN");
@@ -430,31 +430,31 @@ if (repositoryToken == null || repositoryToken.isBlank()) {
 }
 ~~~
 
-Đối với build script, dùng provider/API tương ứng và kiểm tra trước khi task cần giá trị đó thực thi. Không đọc secret quá sớm nếu cấu hình cache hoặc configuration cache có thể lưu giá trị nhạy cảm vào trạng thái build.
+In build scripts, use the corresponding providers/APIs and validate before the task requiring that value executes. Do not read secrets too early if configuration caching might persist sensitive values into build state.
 
-### Tránh log toàn bộ environment
+### Avoid Logging the Entire Environment
 
-Không chạy env, printenv hoặc Get-ChildItem Env: trong CI nếu output có thể chứa secret. Nếu cần chẩn đoán, chỉ in tên biến cần thiết và trạng thái đã được cấu hình hay chưa, không in giá trị.
+Do not run `env`, `printenv`, or `Get-ChildItem Env:` in CI if outputs may contain secrets. When diagnosing, print only pre-selected variable names and whether they are set, never their values.
 
-## 10. Đầu vào được sinh tự động
+## 10. Automatically Generated Inputs
 
-Một build có thể cần source file được tạo từ:
+A build may require source files generated from:
 
-- OpenAPI/Swagger schema.
+- OpenAPI/Swagger schemas.
 - Protocol Buffers.
-- Avro schema.
-- Annotation processor.
+- Avro schemas.
+- Annotation processors.
 - SQL migration metadata.
-- Code generator riêng.
-- Template hoặc file cấu hình được tạo từ pipeline.
+- Custom code generators.
+- Templates or configuration files generated by the pipeline.
 
-Nếu máy phát triển đã chạy generator trước đó, file output có thể còn trong thư mục build. CI sạch không có file đó nên compiler báo thiếu class hoặc package.
+If a developer machine previously ran the generator, output files might remain in the build directory. A clean CI runner lacks those files, so the compiler reports missing classes or packages.
 
-### Khai báo task generator đúng cách
+### Declaring Generator Tasks Properly
 
-Với Gradle, task generator nên khai báo input và output, và task compile phải nhận output thông qua source set hoặc provider/task dependency.
+With Gradle, generator tasks should declare inputs and outputs, and compile tasks must consume outputs via source sets or provider/task dependencies.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~groovy
 def generatedDir = layout.buildDirectory.dir('generated/sources/schema')
@@ -466,7 +466,7 @@ tasks.register('generateSchemaSources') {
     doLast {
         def output = generatedDir.get().asFile
         output.mkdirs()
-        // Gọi generator và ghi source vào output
+        // Invoke generator and write sources to output
     }
 }
 
@@ -481,85 +481,85 @@ tasks.named('compileJava') {
 }
 ~~~
 
-Ví dụ minh họa cấu trúc dependency; trong build thực tế, nên dùng task type và provider output chuyên biệt thay vì chỉ tạo thư mục trong doLast. Generator cần được khai báo như tool/dependency có version xác định.
+This example illustrates dependency structure; in real builds, use dedicated task types and output providers instead of merely creating directories in `doLast`. Generators should be declared as versioned tools/dependencies.
 
-### Không dựa vào generated file còn sót
+### Do Not Rely on Leftover Generated Files
 
-Nếu source generated là output của build, nó nên được tạo lại từ input đã quản lý. Nếu file generated được commit như source chính thức, phải có quy trình cập nhật và kiểm tra consistency. Đừng để cùng một file vừa được tạo thủ công vừa được generator ghi đè không có quy tắc.
+If generated source is a build output, it should be regenerated from managed inputs. If generated files are committed as official source, there must be a process to update and check consistency. Never allow the same file to be edited manually and overwritten by a generator without rules.
 
-### Maven generated sources
+### Maven Generated Sources
 
-Maven plugin sinh source cần được gắn vào phase phù hợp trước compiler goal. Cấu hình plugin và version cần được commit. CI phải chạy lifecycle đủ xa để goal generator thực thi trước compile.
+Maven plugins that generate sources must bind to an appropriate phase prior to the compiler goal. Plugin configuration and versions must be committed. CI must run the lifecycle far enough for the generator goal to execute before compilation.
 
-Nếu gọi trực tiếp một goal riêng thay vì lifecycle, các phase trước đó có thể không chạy. Hãy dùng lifecycle command chuẩn hoặc khai báo goal execution phù hợp.
+If invoking an isolated goal directly instead of a lifecycle, earlier phases may not run. Use standard lifecycle commands or declare appropriate goal executions.
 
-## 11. Công cụ bên ngoài và native dependencies
+## 11. External Tools and Native Dependencies
 
-Không phải mọi đầu vào đều là dependency Java. Build có thể gọi:
+Not every input is a Java dependency. Builds may invoke:
 
-- Docker CLI hoặc container builder.
-- Node.js/npm để build frontend.
-- protoc hoặc compiler cho schema.
-- C/C++ compiler cho JNI/native library.
-- Git hoặc công cụ versioning.
-- CLI để upload artifact hoặc ký release.
+- Docker CLI or container builders.
+- Node.js/npm to build frontends.
+- `protoc` or schema compilers.
+- C/C++ compilers for JNI/native libraries.
+- Git or versioning tools.
+- CLIs to upload artifacts or sign releases.
 
-Máy lập trình viên có thể đã cài chúng, nhưng CI runner mới thì chưa.
+Developer machines may already have them installed, whereas fresh CI runners do not.
 
-Tài liệu build cần nêu:
+Build documentation should list:
 
-- Tên công cụ.
-- Version tối thiểu hoặc version được hỗ trợ.
-- Cách cài đặt trên runner.
-- Cách xác minh version.
-- Task nào sử dụng công cụ.
-- Có thể dùng container/tool image cố định hay không.
+- Tool name.
+- Minimum or supported version.
+- How to install on runners.
+- How to verify the version.
+- Which tasks use the tool.
+- Whether a pinned container/tool image can be used.
 
-Ví dụ kiểm tra Docker:
+Example checking Docker:
 
 ~~~shell
 docker version
 docker build --version
 ~~~
 
-Ví dụ kiểm tra Node:
+Example checking Node:
 
 ~~~shell
 node --version
 npm --version
 ~~~
 
-Nếu công cụ không bắt buộc cho mọi build, hãy tách task hoặc pipeline stage để unit test Java không thất bại chỉ vì một công cụ chỉ cần cho frontend release chưa được cài.
+If a tool is not required for every build, separate tasks or pipeline stages so Java unit tests do not fail simply because a tool needed only for frontend releases is not installed.
 
-### Native dependency và kiến trúc
+### Native Dependencies and Architecture
 
-Một số JAR chứa native library hoặc tải binary theo OS/CPU. Runner Linux x86_64 có thể không dùng được binary được tạo cho Windows hoặc ARM64. Cần xác định platform classifier, ABI và architecture trong dependency graph.
+Some JARs bundle native libraries or download binaries by OS/CPU. A Linux x86_64 runner cannot use binaries built for Windows or ARM64. Identify platform classifiers, ABIs, and architectures in the dependency graph.
 
-Không nên dùng một artifact native duy nhất cho mọi môi trường nếu nhà cung cấp không hỗ trợ. Với native build, có thể cần ma trận CI theo OS và kiến trúc.
+Do not use a single native artifact across all environments unless supported by the provider. For native builds, a CI matrix by OS and architecture may be necessary.
 
-## 12. Dịch vụ ngoài cần cho integration test
+## 12. External Services Needed for Integration Tests
 
-Integration test có thể cần database, message broker, cache, HTTP mock server hoặc service khác. Máy local có thể đã chạy Docker Compose hoặc dịch vụ dùng chung; CI sạch không có chúng.
+Integration tests may require databases, message brokers, caches, HTTP mock servers, or other services. Local machines might already be running Docker Compose or shared services; clean CI does not have them.
 
-Có ba cách phổ biến:
+There are three common approaches:
 
-1. Dùng service container do CI cung cấp.
-2. Khởi chạy dependency bằng Docker Compose hoặc Testcontainers trong job.
-3. Kết nối đến môi trường test được quản lý riêng.
+1. Use service containers provided by CI.
+2. Start dependencies via Docker Compose or Testcontainers inside the job.
+3. Connect to a separately managed test environment.
 
-### Service container
+### Service Containers
 
-Một pipeline có thể khởi động PostgreSQL hoặc Redis làm service cho job. Cần xác định hostname, port, database name, username và password mà test sử dụng.
+A pipeline can start PostgreSQL or Redis as a service for the job. Specify the hostname, port, database name, username, and password used by tests.
 
-Không nên giả định service đã sẵn sàng ngay sau khi container process được tạo. Cần health check hoặc bước readiness polling trước khi chạy test.
+Do not assume a service is ready immediately after the container process is created. Add health checks or readiness polling before running tests.
 
 ### Testcontainers
 
-Testcontainers có thể tạo container dependency trong lúc test. Runner cần hỗ trợ Docker hoặc container runtime tương thích, quyền truy cập daemon và network phù hợp. Nếu CI chạy trong container, cấu hình Docker socket hoặc remote daemon cần được quản lý rõ ràng.
+Testcontainers can spin up dependency containers during tests. The runner needs Docker or a compatible container runtime, daemon access permissions, and proper networking. If CI runs inside a container, Docker socket or remote daemon settings must be explicitly managed.
 
-### Chờ service sẵn sàng
+### Waiting for Service Readiness
 
-Một cách đơn giản là retry kết nối trong khoảng thời gian giới hạn. Không dùng sleep cố định quá ngắn rồi giả định service đã sẵn sàng. Hãy kiểm tra health/readiness và đặt timeout rõ ràng.
+A simple approach is retrying connections within a bounded timeframe. Do not use a short fixed sleep and assume the service is ready. Check health/readiness with an explicit timeout.
 
 ~~~text
 deadline = current time + 60 seconds
@@ -572,68 +572,68 @@ until deadline
 fail with clear service/host diagnostic
 ~~~
 
-Nếu timeout, báo hostname/service và trạng thái kiểm tra, không in credential.
+On timeout, report the hostname/service and check status without printing credentials.
 
-### Dữ liệu test
+### Test Data
 
-CI job nên tạo dữ liệu test có thể tái lập và dọn dẹp sau khi hoàn tất. Tránh dùng chung database/schema giữa các job chạy song song nếu test có thể xóa hoặc sửa dữ liệu của nhau.
+CI jobs should create reproducible test data and clean up afterward. Avoid sharing databases/schemas between parallel jobs if tests can delete or mutate each other's data.
 
-## 13. Network, proxy và repository availability
+## 13. Network, Proxy, and Repository Availability
 
-Build sạch thường cần tải wrapper distribution, plugin và dependency. Vì vậy, network là một đầu vào của build.
+Clean builds usually need to download wrapper distributions, plugins, and dependencies. Therefore, networking is a build input.
 
-Lỗi có thể do:
+Failures can be caused by:
 
-- DNS không phân giải được repository host.
-- Proxy chưa được cấu hình.
-- TLS certificate hoặc CA trust thiếu.
-- Repository private không truy cập được từ runner.
-- Rate limit hoặc repository outage.
-- Firewall/network policy chặn kết nối.
-- Timeout quá ngắn hoặc artifact lớn.
-- Repository metadata không nhất quán.
+- DNS failing to resolve the repository host.
+- Unconfigured proxy.
+- Missing TLS certificates or CA trust.
+- Private repository unreachable from the runner.
+- Rate limits or repository outages.
+- Firewall/network policies blocking connections.
+- Overly short timeouts or large artifacts.
+- Inconsistent repository metadata.
 
-### Phân biệt lỗi mạng với lỗi dependency
+### Distinguishing Network Errors from Dependency Errors
 
-Nếu log nói artifact không tồn tại, có thể tọa độ dependency sai hoặc repository không chứa artifact. Nếu log cho biết timeout, DNS hoặc TLS handshake, vấn đề có thể nằm ở network/credential/certificate.
+If logs say an artifact does not exist, coordinates may be wrong or the repository lacks the artifact. If logs show timeouts, DNS, or TLS handshake errors, the issue may lie in networking/credentials/certificates.
 
-Đừng thay version dependency chỉ vì một lần tải bị timeout. Hãy xác định lỗi đầu tiên trong log và thử xác nhận repository availability theo chính sách của tổ chức.
+Do not change dependency versions just because a single download timed out. Identify the first error in the log and confirm repository availability per organizational policy.
 
-### Retry có giới hạn
+### Bounded Retries
 
-Retry có thể xử lý lỗi mạng tạm thời, nhưng không nên retry vô hạn hoặc che giấu lỗi xác thực/404. Chỉ retry những lỗi có thể phục hồi, đặt số lần và khoảng chờ giới hạn, rồi kết thúc với thông báo rõ.
+Retries can handle transient network glitches, but never retry infinitely or mask authentication/404 errors. Only retry recoverable errors, cap retry counts and wait intervals, and exit with a clear message.
 
-### Proxy và certificate
+### Proxies and Certificates
 
-Runner trong mạng doanh nghiệp có thể cần proxy và CA certificate riêng. Cấu hình proxy nên được cấp qua môi trường CI. Không tắt TLS verification để “sửa nhanh” lỗi chứng chỉ; hãy cài trust chain đúng cách hoặc cấu hình mirror được tổ chức quản lý.
+Runners in corporate networks may need proxies and custom CA certificates. Proxy configuration should be supplied via the CI environment. Never disable TLS verification as a "quick fix" for certificate errors; install the proper trust chain or configure an organization-managed mirror.
 
-## 14. Path, working directory và quyền file
+## 14. Paths, Working Directory, and File Permissions
 
-Một build chạy local có thể dựa vào current working directory, trong khi CI gọi command từ thư mục khác.
+A local build may rely on the current working directory, whereas CI invokes commands from a different directory.
 
-Trong Gradle, dùng Project Layout API hoặc project directory cho file thuộc project. Trong Maven, dùng basedir/build directory property tương ứng. Khi task gọi process bên ngoài, đặt working directory tường minh nếu command dùng relative path.
+In Gradle, use the Project Layout API or project directory for project-owned files. In Maven, use the corresponding `basedir`/`build` directory properties. When tasks spawn external processes, set the working directory explicitly if commands use relative paths.
 
-### Đường dẫn và khoảng trắng
+### Paths and Whitespace
 
-Workspace CI có thể nằm trong path có khoảng trắng hoặc ký tự đặc biệt. Shell script phải quote biến path đúng cách. Tránh tự ghép dấu phân cách Windows/Linux; dùng API file/path của Java hoặc build tool.
+CI workspaces may reside in paths with spaces or special characters. Shell scripts must quote path variables properly. Avoid concatenating Windows/Linux path separators manually; use Java or build tool file/path APIs.
 
-### Quyền thực thi
+### Execution Permissions
 
-Trên Linux, wrapper hoặc script cần executable bit. Một lỗi thường gặp là file script chạy được trên Windows nhưng CI Linux báo permission denied. Kiểm tra mode trong Git và line ending.
+On Linux, wrappers or scripts need the executable bit. A common failure is a script working on Windows while Linux CI reports `permission denied`. Check Git file modes and line endings.
 
-### Case sensitivity
+### Case Sensitivity
 
-Linux thường phân biệt chữ hoa/chữ thường trong tên file. Import Java hoặc resource path sai casing có thể chạy trên máy Windows nhưng thất bại trên runner Linux. Hãy dùng đúng tên file trong repository.
+Linux filesystems are typically case-sensitive. Java imports or resource paths with mismatched casing might run on Windows yet fail on Linux runners. Always match exact filenames in the repository.
 
-### File tạm và thư mục home
+### Temporary Files and Home Directories
 
-Không ghi đầu ra bắt buộc vào thư mục home của runner nếu file đó không được lưu hoặc truyền sang job khác. Dùng workspace hoặc thư mục tạm được xác định rõ. Nếu nhiều job cần cùng một file, publish nó thành artifact hoặc truyền qua cơ chế output của CI.
+Do not write mandatory outputs into the runner's home directory if those files are not persisted or transferred to other jobs. Use the workspace or a clearly defined temporary directory. If multiple jobs need the same file, publish it as an artifact or pass it via CI outputs.
 
-## 15. Thiết kế bước validate đầu vào
+## 15. Designing an Input Validation Step
 
-Một pipeline tốt kiểm tra đầu vào bắt buộc trước khi chạy công việc tốn thời gian.
+A good pipeline checks required inputs before running time-consuming tasks.
 
-Ví dụ shell kiểm tra biến môi trường và file cấu hình:
+Example shell check for environment variables and config files:
 
 ~~~shell
 set -eu
@@ -652,33 +652,33 @@ java -version
 ./gradlew --version
 ~~~
 
-Cú pháp trên là ví dụ cho shell POSIX. Với PowerShell hoặc CI YAML, dùng cú pháp kiểm tra tương ứng.
+The syntax above is for POSIX shells. For PowerShell or CI YAML, use corresponding check syntax.
 
-Không in giá trị của REPO_TOKEN. Kiểm tra biến có tồn tại là đủ cho bước prerequisite; repository authentication vẫn cần được kiểm tra ở bước resolve dependency.
+Never print the value of `REPO_TOKEN`. Checking variable presence suffices for the prerequisite step; repository authentication is still verified during dependency resolution.
 
-### Validate theo từng nhóm
+### Validating by Category
 
-Có thể chia validation thành các bước:
+Validation can be divided into steps:
 
-1. Source revision và working tree.
+1. Source revision and working tree.
 2. JDK/build wrapper.
-3. Dependency repository và credentials.
+3. Dependency repositories and credentials.
 4. Required files/configuration.
 5. External tools.
 6. External services.
-7. Output directories và permissions.
+7. Output directories and permissions.
 
-Khi một bước thất bại, thông báo nên nói rõ nhóm đầu vào, cách cung cấp và nơi xem log. Không nên trả một lỗi chung như “Build failed” khi có thể xác định thiếu JDK hoặc secret.
+When a step fails, the message should state the input category, how to supply it, and where to view logs. Avoid returning a generic error like "Build failed" when missing JDKs or secrets can be pinpointed.
 
-### Fail fast nhưng không kiểm tra thừa
+### Fail Fast Without Over-Checking
 
-Chỉ kiểm tra những điều kiện thật sự cần cho pipeline hoặc stage hiện tại. Ví dụ unit test không cần database production, vì vậy không nên bắt buộc production DB credentials trong job unit test. Integration test mới cần service test tương ứng.
+Only check conditions genuinely needed by the current pipeline or stage. For example, unit tests do not need the production database, so do not require production DB credentials in the unit test job. Only integration tests require corresponding test services.
 
-Chia pipeline thành stage giúp mỗi job có tập đầu vào nhỏ và quyền truy cập tối thiểu.
+Splitting pipelines into stages gives each job a smaller input set and least-privilege access.
 
-## 16. Pipeline nên tách build, test và publish
+## 16. Pipelines Should Separate Build, Test, and Publish
 
-Một pipeline có thể tổ chức thành các giai đoạn:
+A pipeline can be organized into stages:
 
 ~~~text
 Checkout
@@ -705,86 +705,86 @@ Archive reports and artifacts
 Publish artifact / build image
 ~~~
 
-Không phải dự án nào cũng cần các stage riêng. Nhưng tách stage có lợi khi chúng có đầu vào, quyền hoặc tài nguyên khác nhau.
+Not every project requires separate stages. However, splitting stages pays off when inputs, permissions, or resources differ.
 
-Ví dụ:
+For example:
 
-- Compile/unit test có thể không cần secret.
-- Integration test cần database test.
-- Publish cần credential ghi vào artifact repository.
-- Deploy cần quyền triển khai và secret môi trường.
-- Image scan cần image artifact và scanner.
+- Compile/unit tests may require no secrets.
+- Integration tests require a test database.
+- Publishing requires credentials to write to an artifact repository.
+- Deploying requires deployment permissions and environment secrets.
+- Image scanning requires the image artifact and scanner.
 
-Không cấp toàn bộ secret cho mọi job. Hãy chỉ cấp quyền ở stage cần thiết.
+Do not grant all secrets to every job. Grant permissions only in the stage that needs them.
 
-### Chuyển artifact giữa các job
+### Transferring Artifacts Between Jobs
 
-Nếu build JAR ở job A và tạo image ở job B, job B cần nhận đúng JAR từ job A qua artifact storage hoặc cơ chế truyền file của CI. Không nên giả định workspace giữa hai job giống nhau.
+If job A builds a JAR and job B builds an image, job B must receive the exact JAR from job A via artifact storage or CI file transfer. Do not assume workspaces are shared between two jobs.
 
-Khi tải artifact, xác nhận version, tên file và checksum. Đừng build lại cùng source trong job B nếu mục tiêu là đóng gói chính artifact đã được test ở job A.
+When downloading artifacts, verify version, filename, and checksum. Do not rebuild from source in job B if the goal is packaging the exact artifact tested in job A.
 
-## 17. Lưu test report và artifact ngay cả khi build thất bại
+## 17. Saving Test Reports and Artifacts Even When Builds Fail
 
-Một pipeline thất bại vẫn cần giữ bằng chứng để điều tra.
+A failed pipeline still needs to retain evidence for investigation.
 
-Các output thường cần lưu:
+Outputs that typically need saving:
 
-- Gradle test report và test result XML.
+- Gradle test reports and test result XML.
 - Maven Surefire/Failsafe reports.
-- JAR/WAR nếu package đã hoàn thành.
-- Build log.
-- Dependency tree hoặc lock state khi cần.
-- Checksum và metadata source revision.
-- Container image scan report.
+- JAR/WAR if packaging completed.
+- Build logs.
+- Dependency tree or lock state when needed.
+- Checksums and source revision metadata.
+- Container image scan reports.
 
-Cấu hình CI nên cho phép upload report trong bước luôn chạy hoặc trong nhánh xử lý failure. Nếu chỉ upload artifact khi job thành công, test report có thể bị mất đúng lúc cần nhất.
+CI configuration should allow report uploads in an always-run step or failure handler. Uploading artifacts only on success causes test reports to vanish precisely when needed most.
 
-Không phải mọi file output đều nên lưu lâu dài. Chọn retention phù hợp và tránh upload file chứa secret, dữ liệu test nhạy cảm hoặc thông tin cá nhân.
+Not all output files need long-term retention. Choose appropriate retention and avoid uploading files containing secrets, sensitive test data, or personal information.
 
-## 18. Build trên runner sạch nhưng vẫn dùng cache an toàn
+## 18. Building on a Clean Runner While Using Caches Safely
 
-Một mô hình thực tế là workspace sạch, wrapper/toolchain được kiểm soát và dependency cache có thể được phục hồi. Điều đó giữ tốc độ mà vẫn tránh phụ thuộc vào output cũ của project.
+A practical model uses a clean workspace, controlled wrapper/toolchain, and restorable dependency caches. This preserves speed while avoiding reliance on stale project outputs.
 
-Để xác nhận build không phụ thuộc cache:
+To confirm builds do not depend on caches:
 
-1. Chạy một job với cache lạnh theo lịch.
-2. Chạy build từ source checkout mới.
-3. Dùng wrapper đã commit.
-4. Tải dependency từ repository được khai báo.
-5. Chạy test và tạo artifact.
-6. So sánh dependency graph và kết quả với job có cache.
+1. Run a cold-cache job on a schedule.
+2. Build from a fresh source checkout.
+3. Use the committed wrapper.
+4. Download dependencies from declared repositories.
+5. Run tests and produce artifacts.
+6. Compare the dependency graph and results against cached jobs.
 
-Nếu job cold-cache thất bại vì thiếu artifact nội bộ, hãy publish artifact upstream hoặc sửa dependency declaration. Không nên xử lý bằng cách cố giữ một cache không rõ nguồn gốc.
+If a cold-cache job fails due to a missing internal artifact, publish the artifact upstream or fix the dependency declaration. Do not work around it by trying to preserve an untraceable cache.
 
-## 19. Chẩn đoán lỗi chỉ xuất hiện trên CI
+## 19. Diagnosing CI-Only Failures
 
-Bắt đầu từ bước đầu tiên thất bại, không chỉ đọc dòng “BUILD FAILED” cuối cùng.
+Start from the first failing step, not just the final "BUILD FAILED" line.
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Wrapper không tải được | Network, proxy, distribution URL hoặc certificate | Kiểm tra wrapper properties, DNS, TLS và quyền truy cập |
-| Java version không đúng | Runner image hoặc JAVA_HOME sai | In java -version và wrapper version |
-| Dependency không tìm thấy | Repository thiếu artifact hoặc tọa độ sai | Xem dependency declaration và repository |
-| Unauthorized khi tải dependency | Secret/server credentials thiếu hoặc sai | Kiểm tra secret presence và repository id, không in secret |
-| Generated class không tồn tại | Generator chưa chạy hoặc output chưa được nối vào compile | Kiểm tra task graph, source set và task dependency |
-| File cấu hình không tồn tại | File local chưa commit hoặc chưa được cấp từ pipeline | Kiểm tra source tree và required-input validation |
-| Permission denied | Script thiếu executable bit hoặc quyền thư mục | Kiểm tra file mode và runner user |
-| Test timeout | Service chưa sẵn sàng, tài nguyên thấp hoặc timeout quá ngắn | Kiểm tra health check, log và resource usage |
-| Chỉ lỗi trên Linux | Case sensitivity, line ending, shell hoặc native dependency | Kiểm tra tên file, script và architecture |
-| Artifact không được tạo | Task/phase chưa chạy hoặc output path khác | Kiểm tra command, task/goal và output directory |
-| Job sau không thấy artifact | Workspace không được chia sẻ giữa jobs | Upload/download artifact tường minh |
-| Build chỉ thành công khi có cache | Dependency hoặc generated output chưa được quản lý | Chạy cold-cache và xác định đầu vào thiếu |
-| Container không khởi động | Image thiếu runtime, command hoặc cấu hình | Kiểm tra image, entrypoint, environment và logs |
+| Wrapper fails to download | Network, proxy, distribution URL, or certificate | Check wrapper properties, DNS, TLS, and access permissions |
+| Wrong Java version | Wrong runner image or `JAVA_HOME` | Print `java -version` and wrapper version |
+| Dependency not found | Repository lacks artifact or wrong coordinates | Check dependency declarations and repositories |
+| Unauthorized downloading dependency | Missing or wrong secret/server credentials | Check secret presence and repository ID, without printing secrets |
+| Generated class missing | Generator did not run or output not wired into compile | Check task graph, source sets, and task dependencies |
+| Config file missing | Uncommitted local file or not supplied by pipeline | Check source tree and required-input validation |
+| Permission denied | Script lacks executable bit or directory permission | Check file mode and runner user |
+| Test timeout | Service not ready, low resources, or too tight timeout | Check health checks, logs, and resource usage |
+| Fails only on Linux | Case sensitivity, line endings, shell, or native dependencies | Check filenames, scripts, and architecture |
+| Artifact not created | Task/phase did not run or output path differs | Check command, task/goal, and output directory |
+| Downstream job misses artifact | Workspaces not shared across jobs | Explicitly upload/download artifacts |
+| Build succeeds only with cache | Unmanaged dependency or generated output | Run cold-cache and identify missing input |
+| Container fails to start | Image missing runtime, command, or config | Check image, entrypoint, environment, and logs |
 
-### Đọc log theo thứ tự
+### Reading Logs in Order
 
-Một lỗi cuối như compilation failed có thể là hệ quả của dependency resolution hoặc generated source thất bại trước đó. Hãy tìm lỗi đầu tiên có nguyên nhân rõ, xem task/goal nào đang chạy và đầu vào nào nó cần.
+A final error like "compilation failed" may be a consequence of earlier dependency resolution or generated source failures. Find the first error with a clear cause, check which task/goal was running, and check what inputs it needed.
 
-Nếu log bị cắt, lưu log đầy đủ thành artifact hoặc tăng giới hạn output của CI theo chính sách. Không đưa credential vào log khi bật debug.
+If logs are truncated, save the full log as an artifact or increase CI output limits per policy. Never inject credentials into logs when enabling debug mode.
 
-## 20. Ví dụ pipeline shell tổng quát
+## 20. Generic Shell Pipeline Example
 
-Ví dụ dưới đây minh họa các bước cốt lõi trên Linux runner. Cú pháp CI YAML cụ thể sẽ khác giữa các hệ thống, nhưng thứ tự công việc có thể giữ nguyên.
+The example below illustrates core steps on a Linux runner. Exact CI YAML syntax differs across systems, yet task order can stay the same.
 
 ~~~shell
 set -eu
@@ -815,9 +815,9 @@ cp build/libs/*.jar ci-output/
 sha256sum ci-output/*.jar > ci-output/SHA256SUMS
 ~~~
 
-Ví dụ này giả định project có file cấu hình được commit, repository private cần REPO_TOKEN và JAR được tạo trong build/libs. Nếu project không có các yêu cầu đó, bỏ bước tương ứng. Pipeline thật cần cấp secret cho bước resolve dependency và lưu test report/artifact bằng cơ chế của CI.
+This example assumes the project has a committed config file, a private repository requiring `REPO_TOKEN`, and JARs produced in `build/libs`. If your project lacks those requirements, omit the corresponding checks. Real pipelines should provide secrets to the dependency resolution step and save test reports/artifacts using the CI platform's mechanisms.
 
-### Maven tương đương
+### Maven Equivalent
 
 ~~~shell
 set -eu
@@ -838,51 +838,51 @@ cp target/*.jar ci-output/
 sha256sum ci-output/*.jar > ci-output/SHA256SUMS
 ~~~
 
-Ví dụ Maven cũng chỉ mang tính minh họa. Nếu project tạo WAR, nhiều artifact hoặc output ở module con, cần điều chỉnh đường dẫn. Nếu token được Maven settings.xml sử dụng, pipeline phải tạo/cấp settings theo cơ chế secret an toàn trước khi chạy wrapper.
+The Maven example is also illustrative. If the project produces WARs, multiple artifacts, or submodule outputs, adjust paths. If the token is used by Maven `settings.xml`, the pipeline must generate/supply settings through a secure secret mechanism before running the wrapper.
 
-## 21. Tránh những cách xử lý đầu vào thiếu gây lỗi về sau
+## 21. Avoid Workarounds for Missing Inputs That Cause Later Bugs
 
-Khi build thất bại vì thiếu đầu vào, có một số cách sửa tưởng nhanh nhưng làm pipeline kém tin cậy:
+When a build fails due to missing inputs, there are tempting quick fixes that erode pipeline reliability:
 
-- Commit password hoặc token để runner có thể truy cập repository.
-- Tạo file cấu hình giả với giá trị production hoặc giá trị không hợp lệ.
-- Tắt test để pipeline chuyển xanh.
-- Dùng dependency version động nhằm né lỗi artifact không tồn tại.
-- Dựa vào cache của self-hosted runner mà không quản lý.
-- Cài thủ công JAR vào local repository trên runner.
-- Tắt TLS verification khi repository certificate lỗi.
-- Bỏ qua generated source hoặc dùng file output cũ.
-- Cho mọi job quyền truy cập tất cả secrets.
-- Retry vô hạn khi dependency repository không tồn tại hoặc credential sai.
+- Committing passwords or tokens so runners can access repositories.
+- Creating fake config files with production or invalid values.
+- Disabling tests to turn the pipeline green.
+- Using dynamic dependency versions to dodge missing-artifact errors.
+- Relying on unmanaged self-hosted runner caches.
+- Manually installing JARs into the runner's local repository.
+- Disabling TLS verification when repository certificates fail.
+- Skipping generated sources or reusing stale output files.
+- Giving every job access to all secrets.
+- Retrying infinitely when a dependency repository does not exist or credentials are wrong.
 
-Cách xử lý đúng là xác định đầu vào thuộc loại nào, ai sở hữu nó, nguồn cung cấp được kiểm soát ra sao và job nào thực sự cần nó. Nếu đầu vào không thể được cung cấp trong môi trường hiện tại, pipeline nên dừng với thông báo rõ ràng.
+The right fix is identifying the input category, who owns it, how its source is controlled, and which job genuinely needs it. If an input cannot be provided in the current environment, the pipeline should fail with a clear message.
 
-## 22. Thiết kế build để tự mô tả yêu cầu
+## 22. Designing Self-Describing Builds
 
-Một project dễ build trên CI nên có tài liệu và build logic thể hiện:
+A CI-friendly project should have documentation and build logic showing:
 
 - JDK/toolchain version.
 - Gradle/Maven Wrapper version.
-- Dependency repository và cách xác thực.
-- Required environment variables và file cấu hình.
-- External tools/services cần thiết.
-- Lệnh build/test/package chuẩn.
-- Vị trí artifact và test reports.
-- Cách tạo generated sources.
-- Cách chạy cold-cache build.
-- Các khác biệt theo OS/architecture.
+- Dependency repositories and authentication methods.
+- Required environment variables and config files.
+- Required external tools/services.
+- Standard build/test/package commands.
+- Locations of artifacts and test reports.
+- How generated sources are built.
+- How to run a cold-cache build.
+- OS/architecture differences.
 
-Build script cũng cần khai báo input/output của task, tránh dựa vào current directory, file home cá nhân hoặc trạng thái không được quản lý.
+Build scripts should also declare task inputs/outputs and avoid depending on current working directories, personal home files, or unmanaged state.
 
-### Thông báo lỗi có thể hành động được
+### Actionable Error Messages
 
-Thông báo tốt trả lời ba câu hỏi:
+A good message answers three questions:
 
-1. Đầu vào nào đang thiếu?
-2. Đầu vào đó được cung cấp ở đâu?
-3. Sau khi cung cấp, cần chạy lại bước nào?
+1. Which input is missing?
+2. Where is that input provided?
+3. Once provided, which step needs to be re-run?
 
-Ví dụ:
+Example:
 
 ~~~text
 Missing required environment variable ARTIFACT_REPO_TOKEN.
@@ -890,85 +890,84 @@ Add this secret to the CI environment for the dependency-resolution job.
 The value is intentionally not printed.
 ~~~
 
-Thông báo không chứa secret và chỉ rõ nơi cấu hình. Đây là cách giúp người vận hành xử lý nhanh mà không cần đọc toàn bộ build script.
+The message contains no secret and points directly to where configuration belongs. This helps operators resolve issues quickly without reading the entire build script.
 
-## 23. Checklist cho một Java build trên CI sạch
+## 23. Checklist for a Java Build on a Clean CI Runner
 
-### Source và checkout
+### Source and Checkout
 
-- [ ] Pipeline checkout đúng commit SHA.
-- [ ] Submodule/LFS được tải nếu project sử dụng.
-- [ ] Không phụ thuộc file local chưa được quản lý.
-- [ ] Working directory và source revision được ghi nhận.
+- [ ] Pipeline checks out the exact commit SHA.
+- [ ] Submodules/LFS are fetched if used by the project.
+- [ ] Does not rely on unmanaged local files.
+- [ ] Working directory and source revision are recorded.
 
 ### Toolchain
 
-- [ ] JDK phù hợp được cài hoặc chọn.
-- [ ] Gradle/Maven Wrapper có trong repository và chạy được.
-- [ ] Toolchain compiler/runtime được xác định.
-- [ ] Công cụ ngoài có version được ghi nhận.
+- [ ] Appropriate JDK is installed or selected.
+- [ ] Gradle/Maven Wrapper is present in the repository and executable.
+- [ ] Compiler/runtime toolchains are defined.
+- [ ] External tool versions are recorded.
 
-### Dependency và cấu hình
+### Dependencies and Configuration
 
-- [ ] Dependency được khai báo và tải từ repository xác định.
-- [ ] Repository private có credentials được cấp an toàn.
-- [ ] Không phụ thuộc artifact cài thủ công vào local repository.
-- [ ] Required environment variables được validate.
-- [ ] File cấu hình bắt buộc có nguồn cung cấp rõ ràng.
-- [ ] Secret không bị in log hoặc đóng gói vào artifact/image.
+- [ ] Dependencies are declared and fetched from defined repositories.
+- [ ] Private repositories have securely supplied credentials.
+- [ ] Does not rely on manually installed artifacts in local repositories.
+- [ ] Required environment variables are validated.
+- [ ] Required configuration files have a clear source.
+- [ ] Secrets are not printed to logs or packaged into artifacts/images.
 
-### Test và dịch vụ
+### Tests and Services
 
-- [ ] Unit test chạy trong job phù hợp.
-- [ ] Integration service được khởi tạo và readiness được kiểm tra.
-- [ ] Test data được cô lập giữa các job chạy song song.
-- [ ] Timeout và retry có giới hạn.
-- [ ] Test reports được lưu khi build thất bại.
+- [ ] Unit tests run in an appropriate job.
+- [ ] Integration services are started and readiness is checked.
+- [ ] Test data is isolated across parallel jobs.
+- [ ] Timeouts and retries are bounded.
+- [ ] Test reports are saved when builds fail.
 
-### Output và truy vết
+### Outputs and Traceability
 
-- [ ] Artifact được tạo ở đúng vị trí.
-- [ ] Artifact được liên hệ với commit/version.
-- [ ] Checksum hoặc metadata được lưu khi cần.
-- [ ] Job downstream tải artifact tường minh.
-- [ ] Cold-cache build có thể hoàn tất.
-- [ ] Log không chứa thông tin nhạy cảm.
+- [ ] Artifacts are created in expected locations.
+- [ ] Artifacts are linked to commit/version.
+- [ ] Checksums or metadata are saved when needed.
+- [ ] Downstream jobs explicitly download artifacts.
+- [ ] Cold-cache builds can complete.
+- [ ] Logs contain no sensitive information.
 
-## 24. Bài thực hành
+## 24. Practice Exercise
 
-Thực hành trên một dự án Java dùng Gradle hoặc Maven:
+Practice on a Java project using Gradle or Maven:
 
-1. Xác định commit SHA và chạy build local bằng wrapper.
-2. Tạo một CI job với workspace mới và checkout cùng commit.
-3. Chọn JDK đúng yêu cầu, ghi lại java version và wrapper version.
-4. Chạy build với dependency cache riêng hoặc cache lạnh.
-5. Xác nhận mọi dependency được tải từ repository đã khai báo.
-6. Tạm bỏ một biến môi trường bắt buộc trong môi trường thử nghiệm và quan sát thông báo lỗi.
-7. Cấp biến đó qua secret store, chạy lại và xác nhận giá trị không xuất hiện trong log.
-8. Tạo một file cấu hình local chưa được commit, xác định vì sao CI không có file đó và quyết định nên commit file mẫu hay tạo file từ pipeline.
-9. Nếu project có generator, xác nhận task tạo source được nối vào compile graph.
-10. Nếu project có integration test, khởi chạy service dependency và kiểm tra readiness trước khi chạy test.
-11. Lưu test report, JAR/WAR và checksum thành artifact của job.
-12. Tạo một job downstream tải artifact và kiểm tra checksum thay vì tự build lại.
-13. Chạy một lần cold-cache định kỳ và ghi lại các bước còn phụ thuộc vào môi trường.
-14. Cập nhật README/onboarding để một thành viên mới có thể tái hiện quy trình.
+1. Identify the commit SHA and run a local build using the wrapper.
+2. Create a CI job with a fresh workspace and check out the same commit.
+3. Select the required JDK, logging the Java version and wrapper version.
+4. Run the build with an isolated dependency cache or cold cache.
+5. Confirm all dependencies download from declared repositories.
+6. Temporarily omit a required environment variable in a test run and observe the error message.
+7. Supply that variable via the secret store, re-run, and confirm its value does not appear in logs.
+8. Create an uncommitted local config file, determine why CI lacks it, and decide whether to commit a template file or generate it in the pipeline.
+9. If the project has generators, verify source generation tasks are wired into the compile graph.
+10. If the project has integration tests, start service dependencies and verify readiness before running tests.
+11. Save test reports, JAR/WAR, and checksums as job artifacts.
+12. Create a downstream job that downloads the artifact and verifies its checksum instead of rebuilding.
+13. Run a scheduled cold-cache build and document remaining environmental dependencies.
+14. Update README/onboarding so a new team member can reproduce the workflow.
 
-Sau bài thực hành, bạn cần phân biệt được workspace sạch với cache lạnh, biết wrapper kiểm soát phần nào của toolchain, xác định nguồn cung cấp dependency/secret/configuration, và chẩn đoán lỗi thiếu đầu vào theo đúng giai đoạn. Bạn cũng cần tổ chức được pipeline mà mỗi job chỉ nhận những đầu vào và quyền truy cập cần thiết.
+After this exercise, you should be able to distinguish a clean workspace from a cold cache, know which parts of the toolchain wrappers control, identify sources for dependencies/secrets/configurations, and diagnose missing-input failures by stage. You should also be able to structure pipelines where each job receives only the inputs and access permissions it needs.
 
-## 25. Tiêu chí hoàn tất một lần build trên CI sạch
+## 25. Completion Criteria for a Build on a Clean CI Runner
 
-Một lần build có thể được xem là hoàn tất khi:
+A build can be considered complete when:
 
-1. Source revision được xác định và checkout đúng.
-2. Runner đáp ứng yêu cầu JDK, build wrapper và công cụ ngoài.
-3. Required inputs được cung cấp từ nguồn đã quản lý.
-4. Dependency được phân giải từ repository được khai báo.
-5. Không có file local hoặc cache không rõ nguồn gốc là điều kiện bắt buộc để build thành công.
-6. Build và các test bắt buộc hoàn tất.
-7. Artifact và report được tạo, lưu và truy vết.
-8. Secret không bị lộ trong log hoặc output.
-9. Job downstream nhận đúng artifact đã được tạo.
-10. Những đầu vào thiếu hoặc bước thủ công còn lại được tài liệu hóa.
+1. Source revision is identified and properly checked out.
+2. Runner meets JDK, build wrapper, and external tool requirements.
+3. Required inputs are supplied from managed sources.
+4. Dependencies resolve from declared repositories.
+5. No local files or untraceable caches are prerequisites for build success.
+6. Build and mandatory tests complete.
+7. Artifacts and reports are created, stored, and traceable.
+8. Secrets are not leaked in logs or outputs.
+9. Downstream jobs receive the exact artifacts produced.
+10. Any remaining missing inputs or manual steps are documented.
 
-Nếu build thất bại, hãy ghi lại commit, runner image/OS, JDK, wrapper version, command, bước đầu tiên thất bại và đầu vào còn thiếu. Một lỗi CI được mô tả rõ là thông tin hữu ích để cải thiện build. Mục tiêu là để pipeline có thể tạo lại kết quả từ source và các đầu vào đã công bố, không cần dựa vào trạng thái riêng trên máy của một lập trình viên.
-
+If a build fails, record the commit, runner image/OS, JDK, wrapper version, command, first failing step, and missing inputs. A well-described CI failure provides valuable data for improving the build. The goal is for the pipeline to reproduce results from source and declared inputs without relying on private state on any developer's machine.

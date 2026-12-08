@@ -1,71 +1,71 @@
-# Kiểm thử quy tắc nghiệp vụ của Model
+# Testing Model Business Rules
 
-Trong MVC, Model biểu diễn trạng thái và hành vi của miền nghiệp vụ. Model có thể từ chối một thao tác, thay đổi trạng thái hoặc bảo vệ một bất biến dựa trên dữ liệu hiện tại. Những quyết định này cần được kiểm thử trực tiếp để bảo đảm ứng dụng luôn tuân theo quy tắc, bất kể hành động đến từ biểu mẫu HTML, REST API, tác vụ nền hay message consumer.
+In MVC, the Model represents the state and behavior of the business domain. The Model may reject an operation, transition state, or protect an invariant based on current data. These decisions must be tested directly to ensure the application always obeys its rules, regardless of whether an action originates from an HTML form, a REST API, a background job, or a message consumer.
 
-Ví dụ, một công việc chỉ được hoàn thành khi đang ở trạng thái thực hiện; một đơn hàng đã giao không thể bị hủy; số lượng đặt mua phải lớn hơn 0; người được giao việc phải là thành viên của dự án. Đây là quy tắc của Model hoặc chính sách nghiệp vụ, không phải chi tiết của Controller hay View. Kiểm thử Model nên tập trung vào hành vi có thể quan sát qua hợp đồng công khai: đầu vào nào được chấp nhận, trạng thái nào được tạo ra và điều kiện nào khiến thao tác bị từ chối.
+For instance, a task can only be completed when it is in progress; a shipped order cannot be cancelled; order quantities must be greater than zero; and an assignee must be a member of the project. These are rules of the Model or business policy, not details of the Controller or View. Model testing should focus on behavior observable through the public contract: what inputs are accepted, what state is produced, and what conditions cause an operation to be rejected.
 
-Kiểm thử quy tắc Model thường là unit test nhanh, độc lập với Spring MVC, HTTP và cơ sở dữ liệu. Những vấn đề phụ thuộc persistence, transaction hoặc nhiều request đồng thời cần kiểm thử tích hợp ở ranh giới tương ứng. Phân biệt đúng các mức kiểm thử giúp phát hiện lỗi ở nơi quy tắc thực sự được bảo vệ.
+Model rule tests are typically fast unit tests independent of Spring MVC, HTTP, and the database. Concerns that depend on persistence, transactions, or concurrent requests require integration testing at their respective boundaries. Distinguishing test levels properly helps detect defects right where the rules are enforced.
 
-## Xác định Model cần kiểm thử
+## Identifying the Model under test
 
-Trong ngữ cảnh MVC, từ “Model” có thể chỉ nhiều thứ khác nhau. Bài học này tập trung vào **Domain Model**: entity, aggregate, value object, domain service và policy chứa quy tắc nghiệp vụ.
+In an MVC context, the word "Model" can refer to different things. This lesson focuses on the **Domain Model**: entities, aggregates, value objects, domain services, and policies that hold business rules.
 
-Không nhầm Domain Model với `org.springframework.ui.Model` trong Spring MVC. Đối tượng `Model` của Spring là vùng chứa dữ liệu gửi đến View trong một lần xử lý request; nó không phải đối tượng bảo vệ trạng thái và bất biến của miền.
+Do not confuse the Domain Model with `org.springframework.ui.Model` in Spring MVC. Spring's `Model` object is a data container passed to the View during a single request; it is not an object that protects domain state and invariants.
 
-Các đối tượng miền thường cần kiểm thử gồm:
+Domain objects commonly requiring tests include:
 
-- **Entity:** có định danh và trạng thái thay đổi theo hành vi, ví dụ `Task`, `Order`, `Account`.
-- **Aggregate root:** kiểm soát các thay đổi bên trong một ranh giới nhất quán, ví dụ `Order` quản lý các dòng hàng.
-- **Value object:** biểu diễn giá trị theo quy tắc riêng, ví dụ `Money`, `EmailAddress`, `PositiveQuantity`.
-- **Domain service hoặc policy:** diễn đạt quyết định nghiệp vụ không thuộc tự nhiên một entity, ví dụ chính sách phân công hoặc tính đủ điều kiện.
-- **Domain event:** ghi nhận một sự kiện nghiệp vụ đã xảy ra, ví dụ `TaskCompleted` hoặc `OrderPaid`.
+- **Entity:** has an identity and state that changes via behavior, such as `Task`, `Order`, or `Account`.
+- **Aggregate root:** controls changes inside a consistency boundary, such as `Order` managing its line items.
+- **Value object:** represents a value governed by its own rules, such as `Money`, `EmailAddress`, or `PositiveQuantity`.
+- **Domain service or policy:** expresses a business decision that does not naturally belong to a single entity, such as an assignment policy or eligibility calculation.
+- **Domain event:** records a business event that occurred, such as `TaskCompleted` or `OrderPaid`.
 
-Kiểm thử nên bắt đầu từ hành vi và quy tắc, không bắt đầu từ danh sách getter, setter hoặc từng phương thức private. Một test có giá trị phải chứng minh một điều kiện nghiệp vụ có ý nghĩa.
+Testing should start from behaviors and rules, not from a checklist of getters, setters, or individual private methods. A valuable test must prove a meaningful business condition.
 
-## Phân biệt unit test Model với kiểm thử tầng MVC
+## Distinguishing Model unit tests from MVC-layer tests
 
-| Mức kiểm thử | Điều cần xác minh | Công cụ hoặc cách làm thường dùng |
+| Test level | What to verify | Common tools or approaches |
 |---|---|---|
-| Unit test Model | Bất biến, chuyển trạng thái, phép tính và quyết định nghiệp vụ | JUnit, AssertJ, dữ liệu thuần trong bộ nhớ |
-| Unit test Domain Service/Policy | Kết quả chính sách theo các dữ kiện miền | JUnit, parameterized test, test case theo bảng |
-| Unit test Application Service | Thứ tự điều phối, gọi repository/port và kết quả use case | Fake hoặc mock các port ở ranh giới |
-| Controller test | Binding, validation request, route, response và ánh xạ lỗi | Spring MockMvc, security test support |
-| Repository integration test | Mapping, truy vấn, transaction và constraint | Database thử nghiệm hoặc Testcontainers |
-| Integration/concurrency test | Tính nhất quán khi nhiều thành phần hoặc request cùng hoạt động | Transaction thật, nhiều thread/transaction và database phù hợp |
+| Model unit test | Invariants, state transitions, calculations, and business decisions | JUnit, AssertJ, plain in-memory data |
+| Domain Service/Policy unit test | Policy outcomes across domain facts | JUnit, parameterized tests, table-driven test cases |
+| Application Service unit test | Orchestration order, repository/port calls, and use case outcome | Fakes or mocks for boundary ports |
+| Controller test | Binding, request validation, routing, responses, and error mapping | Spring MockMvc, security test support |
+| Repository integration test | Mappings, queries, transactions, and constraints | Test database or Testcontainers |
+| Integration/concurrency test | Consistency when multiple components or requests run concurrently | Real transactions, multiple threads/transactions, and an appropriate database |
 
-Một unit test của `Task.complete()` không cần khởi tạo `ApplicationContext`, `DispatcherServlet`, `MockMvc` hay database. Nếu test chỉ muốn xác minh quy tắc “công việc đã hủy không thể hoàn thành”, hãy tạo `Task` trong bộ nhớ, gọi hành vi và kiểm tra kết quả.
+A unit test for `Task.complete()` does not need to initialize an `ApplicationContext`, `DispatcherServlet`, `MockMvc`, or a database. If a test only aims to verify the rule "a cancelled task cannot be completed", instantiate `Task` in memory, call the behavior, and assert the outcome.
 
-Ngược lại, unit test Model không thể chứng minh optimistic locking trong JPA hoạt động đúng hoặc database constraint thực sự ngăn hai transaction ghi trùng. Những bảo đảm đó thuộc kiểm thử tích hợp.
+Conversely, a Model unit test cannot prove that JPA optimistic locking works properly or that a database constraint actually prevents two concurrent transactions from inserting duplicates. Those guarantees belong to integration testing.
 
-## Thiết kế Model để quy tắc có thể kiểm thử
+## Designing the Model for testable rules
 
-Một Model dễ kiểm thử thường có các đặc điểm:
+A testable Model typically exhibits the following traits:
 
-- trạng thái được thay đổi qua phương thức mang ý nghĩa nghiệp vụ;
-- constructor hoặc factory bảo vệ điều kiện cần đúng ngay khi tạo;
-- không để Controller tùy ý gọi setter để bỏ qua quy tắc;
-- không phụ thuộc HTTP request, session, template hoặc `SecurityContextHolder`;
-- không đọc đồng hồ hệ thống, gọi mạng hoặc truy cập database ẩn bên trong một hành vi thuần;
-- phụ thuộc vào abstraction hoặc nhận dữ kiện qua tham số khi cần thông tin bên ngoài;
-- trả kết quả hoặc lỗi có ý nghĩa nghiệp vụ để bên gọi xử lý.
+- State changes only through methods carrying business meaning.
+- Constructors or factories enforce preconditions upon creation.
+- Controllers cannot call arbitrary setters to bypass rules.
+- No dependency on HTTP requests, sessions, templates, or `SecurityContextHolder`.
+- No hidden calls to the system clock, network, or database inside a pure behavior.
+- Relies on abstractions or receives facts via parameters when external information is needed.
+- Returns meaningful business outcomes or errors for callers to handle.
 
-Ví dụ, thay vì cung cấp `setStatus(TaskStatus status)`, Model cung cấp `start()`, `complete()` và `cancel()`. Mỗi hành vi kiểm tra trạng thái hiện tại trước khi thay đổi. Test có thể gọi đúng hành vi người dùng yêu cầu và xác minh trạng thái sau thao tác.
+For example, instead of exposing `setStatus(TaskStatus status)`, the Model exposes `start()`, `complete()`, and `cancel()`. Each method validates the current state before mutating it. Tests can invoke the exact action requested by users and assert the resulting state.
 
-## Ví dụ: kiểm thử vòng đời của một công việc
+## Example: testing a task lifecycle
 
-Giả sử ứng dụng quản lý công việc có các trạng thái `OPEN`, `IN_PROGRESS`, `COMPLETED` và `CANCELLED`. Quy tắc được xác định như sau:
+Suppose a task management application defines the states `OPEN`, `IN_PROGRESS`, `COMPLETED`, and `CANCELLED`. The rules are defined as follows:
 
-- Công việc mới được tạo ở trạng thái `OPEN`.
-- Chỉ công việc `OPEN` mới có thể bắt đầu.
-- Chỉ công việc `IN_PROGRESS` mới có thể hoàn thành.
-- Công việc `OPEN` hoặc `IN_PROGRESS` có thể bị hủy.
-- Công việc đã hoàn thành hoặc đã hủy không thể bị hủy lần nữa.
-- Công việc đã hủy không thể đổi tên.
-- Tiêu đề sau khi tạo hoặc đổi tên phải có nội dung và không vượt quá 120 ký tự.
+- A newly created task starts in the `OPEN` state.
+- Only an `OPEN` task can be started.
+- Only an `IN_PROGRESS` task can be completed.
+- An `OPEN` or `IN_PROGRESS` task can be cancelled.
+- A completed or cancelled task cannot be cancelled again.
+- A cancelled task cannot be renamed.
+- The title upon creation or renaming must be non-blank and must not exceed 120 characters.
 
-Đây là hợp đồng nghiệp vụ của ví dụ. Nếu miền của ứng dụng có quy tắc khác, hãy điều chỉnh test theo quy tắc đã thống nhất, không sao chép máy móc trạng thái trong ví dụ.
+This is the business contract for the example. If your application's domain has different rules, adapt the tests to the agreed rules rather than mechanically copying the example states.
 
-### Model với hành vi công khai
+### Model with public behavior
 
 ```java
 public enum TaskStatus {
@@ -80,7 +80,7 @@ public enum TaskStatus {
 public record TaskId(long value) {
     public TaskId {
         if (value <= 0) {
-            throw new IllegalArgumentException("TaskId phải lớn hơn 0");
+            throw new IllegalArgumentException("TaskId must be greater than 0");
         }
     }
 }
@@ -115,7 +115,7 @@ public final class Task {
     public void start() {
         if (status != TaskStatus.OPEN) {
             throw new TaskRuleViolation(
-                    "Chỉ công việc đang mở mới có thể bắt đầu");
+                    "Only an open task can be started");
         }
         status = TaskStatus.IN_PROGRESS;
     }
@@ -123,7 +123,7 @@ public final class Task {
     public void complete() {
         if (status != TaskStatus.IN_PROGRESS) {
             throw new TaskRuleViolation(
-                    "Chỉ công việc đang thực hiện mới có thể hoàn thành");
+                    "Only an in-progress task can be completed");
         }
         status = TaskStatus.COMPLETED;
     }
@@ -131,7 +131,7 @@ public final class Task {
     public void cancel() {
         if (status == TaskStatus.COMPLETED || status == TaskStatus.CANCELLED) {
             throw new TaskRuleViolation(
-                    "Không thể hủy công việc đã kết thúc");
+                    "Cannot cancel a finished task");
         }
         status = TaskStatus.CANCELLED;
     }
@@ -139,18 +139,18 @@ public final class Task {
     public void rename(String newTitle) {
         if (status == TaskStatus.CANCELLED) {
             throw new TaskRuleViolation(
-                    "Không thể đổi tên công việc đã hủy");
+                    "Cannot rename a cancelled task");
         }
         title = normalizeTitle(newTitle);
     }
 
     private static String normalizeTitle(String value) {
         if (value == null || value.isBlank()) {
-            throw new TaskRuleViolation("Tiêu đề không được để trống");
+            throw new TaskRuleViolation("Title cannot be blank");
         }
         String normalized = value.trim();
         if (normalized.length() > MAX_TITLE_LENGTH) {
-            throw new TaskRuleViolation("Tiêu đề vượt quá 120 ký tự");
+            throw new TaskRuleViolation("Title exceeds 120 characters");
         }
         return normalized;
     }
@@ -161,20 +161,20 @@ public final class Task {
 }
 ```
 
-Ví dụ giả định đã import `java.util.Objects`. Model giữ trạng thái trong field và chỉ thay đổi qua các hành vi có tên nghiệp vụ. Factory `create()` bảo vệ điều kiện lúc khởi tạo; `rename()` tái sử dụng cùng quy tắc chuẩn hóa tiêu đề. Không có setter công khai để mã gọi đặt tùy ý `COMPLETED` hoặc `CANCELLED`.
+The example assumes `java.util.Objects` is imported. The Model holds state in fields and mutates it only through domain-named behaviors. The `create()` factory enforces invariants at initialization; `rename()` reuses the same title normalization rule. There is no public setter allowing callers to arbitrarily set `COMPLETED` or `CANCELLED`.
 
-## Kiểm thử factory và bất biến khi tạo
+## Testing factories and creation invariants
 
-Test đầu tiên nên xác minh đối tượng được tạo trong trạng thái hợp lệ và giá trị đầu vào được chuẩn hóa theo hợp đồng.
+The first tests should verify that the object is created in a valid state and that inputs are normalized according to contract.
 
 ```java
 class TaskTest {
     @Test
     void createsOpenTaskAndTrimsTitle() {
-        Task task = Task.create(new TaskId(42), "  Viết tài liệu  ");
+        Task task = Task.create(new TaskId(42), "  Write documentation  ");
 
         assertThat(task.id()).isEqualTo(new TaskId(42));
-        assertThat(task.title()).isEqualTo("Viết tài liệu");
+        assertThat(task.title()).isEqualTo("Write documentation");
         assertThat(task.status()).isEqualTo(TaskStatus.OPEN);
     }
 
@@ -184,7 +184,7 @@ class TaskTest {
     void rejectsBlankTitle(String title) {
         assertThatThrownBy(() -> Task.create(new TaskId(42), title))
                 .isInstanceOf(TaskRuleViolation.class)
-                .hasMessage("Tiêu đề không được để trống");
+                .hasMessage("Title cannot be blank");
     }
 
     @Test
@@ -193,7 +193,7 @@ class TaskTest {
 
         assertThatThrownBy(() -> Task.create(new TaskId(42), title))
                 .isInstanceOf(TaskRuleViolation.class)
-                .hasMessage("Tiêu đề vượt quá 120 ký tự");
+                .hasMessage("Title exceeds 120 characters");
     }
 
     @Test
@@ -207,23 +207,23 @@ class TaskTest {
 }
 ```
 
-Ví dụ sử dụng JUnit 5 và AssertJ. Các import thường dùng gồm `org.junit.jupiter.api.Test`, `org.junit.jupiter.params.ParameterizedTest`, `org.junit.jupiter.params.provider.NullAndEmptySource`, `ValueSource` và các assertion của AssertJ.
+The examples use JUnit 5 and AssertJ. Common imports include `org.junit.jupiter.api.Test`, `org.junit.jupiter.params.ParameterizedTest`, `org.junit.jupiter.params.provider.NullAndEmptySource`, `ValueSource`, and AssertJ assertions.
 
-Kiểm thử dữ liệu biên nên bao gồm:
+Boundary testing should cover:
 
-- giá trị null nếu hợp đồng cho phép đầu vào null đến Model;
-- chuỗi rỗng và chuỗi chỉ có khoảng trắng;
-- độ dài đúng giới hạn;
-- độ dài vượt giới hạn một đơn vị;
-- ký tự Unicode nếu giới hạn độ dài có ý nghĩa với người dùng.
+- `null` values if the contract allows null inputs to reach the Model;
+- empty strings and whitespace-only strings;
+- length right at the limit;
+- length one unit past the limit;
+- Unicode characters if length limits are meaningful to users.
 
-Lưu ý `String.length()` trong Java đếm UTF-16 code unit, không phải số grapheme mà người dùng nhìn thấy. Nếu yêu cầu nghiệp vụ giới hạn số ký tự hiển thị, cần chọn cách đếm Unicode phù hợp và viết test cho ký tự có dấu hoặc emoji. Không nên dùng một định nghĩa “ký tự” mơ hồ trong hợp đồng.
+Note that `String.length()` in Java counts UTF-16 code units, not visible grapheme clusters. If business requirements limit visible characters, choose an appropriate Unicode counting strategy and write tests for accented characters or emojis. Avoid leaving "character" ambiguously defined in the contract.
 
-## Kiểm thử chuyển trạng thái
+## Testing state transitions
 
-Với Model có state machine, cần kiểm tra cả chuyển đổi hợp lệ và chuyển đổi bị từ chối. Chỉ test đường thành công là chưa đủ; phần lớn lỗi trạng thái xuất hiện khi đối tượng ở một trạng thái không dự kiến.
+For Models with a state machine, both valid and rejected transitions must be tested. Testing only the happy path is insufficient; most state bugs arise when an object is in an unexpected state.
 
-### Kiểm thử chuyển đổi hợp lệ
+### Testing valid transitions
 
 ```java
 @Test
@@ -264,11 +264,11 @@ void cancelsTaskInProgress() {
 }
 ```
 
-Các helper trong test có thể tạo trạng thái ban đầu thông qua hành vi công khai:
+Test helpers can build initial states through public behaviors:
 
 ```java
 private Task newOpenTask() {
-    return Task.create(new TaskId(42), "Viết tài liệu");
+    return Task.create(new TaskId(42), "Write documentation");
 }
 
 private Task newInProgressTask() {
@@ -304,9 +304,9 @@ private Task taskIn(TaskStatus status) {
 }
 ```
 
-Không nên dùng reflection để sửa field `status` nhằm dựng trạng thái test. Cách đó bỏ qua chính API của Model và có thể tạo ra trạng thái mà hệ thống thật không thể tạo. Dùng factory, fixture builder hoặc hành vi hợp lệ để chuẩn bị trạng thái.
+Do not use reflection to overwrite the `status` field to stage test states. Doing so bypasses the Model's own API and can construct states the real system could never produce. Use factories, fixture builders, or valid behaviors to prepare state.
 
-### Kiểm thử chuyển đổi không hợp lệ
+### Testing invalid transitions
 
 ```java
 @Test
@@ -315,7 +315,7 @@ void cannotCompleteOpenTask() {
 
     assertThatThrownBy(task::complete)
             .isInstanceOf(TaskRuleViolation.class)
-            .hasMessage("Chỉ công việc đang thực hiện mới có thể hoàn thành");
+            .hasMessage("Only an in-progress task can be completed");
 
     assertThat(task.status()).isEqualTo(TaskStatus.OPEN);
 }
@@ -344,30 +344,30 @@ void cannotCancelCompletedTask() {
 void cannotRenameCancelledTask() {
     Task task = newCancelledTask();
 
-    assertThatThrownBy(() -> task.rename("Tiêu đề mới"))
+    assertThatThrownBy(() -> task.rename("New title"))
             .isInstanceOf(TaskRuleViolation.class);
 
-    assertThat(task.title()).isEqualTo("Viết tài liệu");
+    assertThat(task.title()).isEqualTo("Write documentation");
     assertThat(task.status()).isEqualTo(TaskStatus.CANCELLED);
 }
 ```
 
-Khi một hành vi bị từ chối, hãy xác minh trạng thái quan trọng vẫn giữ nguyên. Test chỉ kiểm tra exception có thể bỏ sót lỗi phương thức đã thay đổi một field trước khi ném lỗi. Đặt các kiểm tra trước khi thay đổi trạng thái và kiểm tra cả kết quả sau khi từ chối.
+When an action is rejected, verify that critical state remains unchanged. A test that only checks for an exception may miss a bug where the method mutated a field before throwing. Perform guard checks before mutating state, and verify post-rejection state in tests.
 
-## Dùng bảng chuyển trạng thái để không bỏ sót nhánh
+## Using a state transition table to avoid missing branches
 
-Với state machine, lập ma trận giữa trạng thái hiện tại và hành động. Ma trận làm rõ những tổ hợp cần kiểm thử.
+For a state machine, construct a matrix of current states versus actions. The matrix makes clear which combinations need testing.
 
-| Trạng thái hiện tại | `start()` | `complete()` | `cancel()` | `rename()` |
+| Current state | `start()` | `complete()` | `cancel()` | `rename()` |
 |---|---|---|---|---|
-| `OPEN` | Thành công → `IN_PROGRESS` | Từ chối | Thành công → `CANCELLED` | Thành công |
-| `IN_PROGRESS` | Từ chối | Thành công → `COMPLETED` | Thành công → `CANCELLED` | Thành công |
-| `COMPLETED` | Từ chối | Từ chối | Từ chối | Thành công theo quy tắc ví dụ |
-| `CANCELLED` | Từ chối | Từ chối | Từ chối | Từ chối |
+| `OPEN` | Succeeds → `IN_PROGRESS` | Rejected | Succeeds → `CANCELLED` | Succeeds |
+| `IN_PROGRESS` | Rejected | Succeeds → `COMPLETED` | Succeeds → `CANCELLED` | Succeeds |
+| `COMPLETED` | Rejected | Rejected | Rejected | Succeeds per example rule |
+| `CANCELLED` | Rejected | Rejected | Rejected | Rejected |
 
-Ma trận này là một phần của đặc tả nghiệp vụ. Khi thêm trạng thái mới như `BLOCKED` hoặc `ARCHIVED`, hãy cập nhật ma trận và test tương ứng. Nếu một hành động không được định nghĩa cho trạng thái nào đó, cần quyết định rõ là từ chối, không làm gì (idempotent) hay trả kết quả đã hoàn tất trước đó.
+This matrix is part of the business specification. When adding a new state such as `BLOCKED` or `ARCHIVED`, update the matrix and corresponding tests. If an action is undefined for a given state, explicitly decide whether it should be rejected, treated as a no-op (idempotent), or return the prior completed result.
 
-Có thể dùng parameterized test để kiểm tra nhiều trạng thái bị từ chối:
+Parameterized tests can verify multiple rejected states concisely:
 
 ```java
 @ParameterizedTest
@@ -382,26 +382,26 @@ void completeIsRejectedOutsideInProgress(TaskStatus initialStatus) {
 }
 ```
 
-`taskIn(initialStatus)` nên dựng từng trạng thái qua hành vi công khai. Ví dụ, `OPEN` không cần thao tác, `IN_PROGRESS` gọi `start()`, `COMPLETED` gọi `start()` rồi `complete()`, còn `CANCELLED` gọi `cancel()`. Không thêm setter chỉ để phục vụ test.
+`taskIn(initialStatus)` should construct each state through public behaviors. For example, `OPEN` needs no extra calls, `IN_PROGRESS` calls `start()`, `COMPLETED` calls `start()` then `complete()`, and `CANCELLED` calls `cancel()`. Do not add setters solely for tests.
 
-## Kiểm thử Value Object
+## Testing Value Objects
 
-Value object thường có thể kiểm thử bằng một số lượng nhỏ unit test vì nó không cần repository hoặc vòng đời entity. Hãy kiểm tra:
+Value objects can usually be verified with a small set of unit tests because they require neither a repository nor entity lifecycle management. Verify:
 
-- điều kiện hợp lệ khi tạo;
-- chuẩn hóa giá trị nếu hợp đồng quy định;
-- equality và hash code dựa trên giá trị;
-- phép toán không làm mất bất biến;
-- các trường hợp biên và giá trị null.
+- validity constraints upon creation;
+- value normalization if specified by the contract;
+- value-based equality and hash code;
+- operations preserving invariants;
+- boundary cases and null values.
 
-Ví dụ `PositiveQuantity`:
+Example `PositiveQuantity`:
 
 ```java
 public record PositiveQuantity(int value) {
     public PositiveQuantity {
         if (value <= 0) {
             throw new IllegalArgumentException(
-                    "Số lượng phải lớn hơn 0");
+                    "Quantity must be greater than 0");
         }
     }
 }
@@ -423,15 +423,15 @@ class PositiveQuantityTest {
 }
 ```
 
-Với `Money`, test nên kiểm tra không cộng hai loại tiền tệ khác nhau nếu miền không cho phép, quy tắc làm tròn, độ chính xác thập phân và hành vi với số âm. Dùng `BigDecimal` thay cho `double` khi biểu diễn số tiền cần độ chính xác thập phân. Test nên bao gồm giá trị sát ranh giới, ví dụ số tiền bằng 0, nhỏ hơn 0 và số chữ số thập phân vượt quy định.
+For `Money`, tests should verify that different currencies cannot be added directly if the domain forbids it, along with rounding rules, decimal precision, and behavior with negative amounts. Use `BigDecimal` instead of `double` when representing monetary values requiring decimal accuracy. Tests should cover values right at boundaries, such as zero, negative values, and excess decimal places.
 
-Với `EmailAddress`, không nên cố kiểm tra mọi trường hợp của chuẩn email bằng một regex tự viết rồi xem đó là đặc tả hoàn chỉnh. Hãy xác định chính sách sản phẩm chấp nhận, kiểm tra các trường hợp thực tế và dùng cơ chế xác minh địa chỉ qua email khi cần chứng minh quyền sở hữu.
+For `EmailAddress`, do not attempt to validate every RFC edge case with a custom regex and treat it as a complete specification. Define the product's accepted policy, test realistic cases, and use email verification when proving ownership is required.
 
-## Kiểm thử Domain Service và Policy
+## Testing Domain Services and Policies
 
-Một quy tắc có thể phụ thuộc nhiều đối tượng mà không thuộc tự nhiên một entity. Khi đó, domain service hoặc policy có thể nhận dữ kiện miền đã được tải và trả quyết định.
+A rule may depend on multiple objects without naturally belonging to a single entity. In such cases, a domain service or policy can accept pre-loaded domain facts and return a decision.
 
-Ví dụ chính sách giao việc:
+Example task assignment policy:
 
 ```java
 public record AssignmentFacts(
@@ -447,22 +447,22 @@ public record AssignmentFacts(
 public final class TaskAssignmentPolicy {
     public void ensureAllowed(AssignmentFacts facts) {
         if (!facts.projectActive()) {
-            throw new TaskRuleViolation("Dự án đã đóng");
+            throw new TaskRuleViolation("Project is closed");
         }
         if (!facts.assigneeIsMember()) {
-            throw new TaskRuleViolation("Người được giao không thuộc dự án");
+            throw new TaskRuleViolation("Assignee is not a project member");
         }
         if (!facts.hasRequiredSkill()) {
-            throw new TaskRuleViolation("Thiếu kỹ năng cần thiết");
+            throw new TaskRuleViolation("Missing required skill");
         }
         if (facts.currentOpenTasks() >= facts.openTaskLimit()) {
-            throw new TaskRuleViolation("Đã đạt giới hạn công việc");
+            throw new TaskRuleViolation("Open task limit reached");
         }
     }
 }
 ```
 
-Policy này thuần theo các dữ kiện đầu vào, nên test không cần mock database hoặc gọi dịch vụ bên ngoài:
+This policy is pure with respect to its input facts, so tests do not need mocked databases or external service calls:
 
 ```java
 class TaskAssignmentPolicyTest {
@@ -484,7 +484,7 @@ class TaskAssignmentPolicyTest {
 
         assertThatThrownBy(() -> policy.ensureAllowed(facts))
                 .isInstanceOf(TaskRuleViolation.class)
-                .hasMessage("Dự án đã đóng");
+                .hasMessage("Project is closed");
     }
 
     @Test
@@ -507,15 +507,15 @@ class TaskAssignmentPolicyTest {
 }
 ```
 
-Ngoài các trường hợp riêng, hãy kiểm tra ranh giới của hạn mức: `currentOpenTasks = limit - 1` được chấp nhận; bằng `limit` bị từ chối; lớn hơn `limit` cũng bị từ chối. Nếu dữ kiện âm hoặc giới hạn không hợp lệ có thể xuất hiện, cần quy định nơi bảo vệ và thêm test.
+Beyond individual cases, test the limit boundaries: `currentOpenTasks = limit - 1` is accepted; equal to `limit` is rejected; greater than `limit` is also rejected. If negative counts or invalid limits can occur, specify where they are guarded and add tests.
 
-Application service chịu trách nhiệm tải `Project`, `User` và `Task` từ repository, xây dựng `AssignmentFacts`, gọi policy rồi cập nhật Model. Test policy không chứng minh truy vấn đã tải đúng dữ liệu; test application service hoặc integration test cần xác minh phần phối hợp đó.
+The application service is responsible for loading `Project`, `User`, and `Task` from repositories, building `AssignmentFacts`, invoking the policy, and updating the Model. Policy tests do not prove that queries load the right data; application service tests or integration tests must verify that coordination.
 
-## Kiểm thử quy tắc phụ thuộc thời gian
+## Testing time-dependent rules
 
-Nếu quy tắc liên quan thời hạn, ngày hết hạn hoặc thời gian khóa, không nên gọi `LocalDate.now()` hoặc `Instant.now()` trực tiếp ở nhiều nơi trong Model. Đồng hồ hệ thống khiến test phụ thuộc thời điểm chạy và có thể thất bại ở ranh giới ngày/giờ.
+If a rule involves deadlines, expiration dates, or lock windows, avoid calling `LocalDate.now()` or `Instant.now()` directly across the Model. Reading the system clock makes tests sensitive to when they run and prone to failing near date/time boundaries.
 
-Hãy truyền thời gian vào hành vi hoặc inject `Clock` ở ranh giới phù hợp. Ví dụ:
+Pass time into the behavior or inject a `Clock` at the appropriate boundary. For example:
 
 ```java
 public boolean isOverdue(Clock clock) {
@@ -537,97 +537,97 @@ void taskBecomesOverdueAfterDueDate() {
 }
 ```
 
-Test nên bao gồm đúng thời điểm đến hạn, trước hạn và sau hạn; xác định rõ múi giờ nghiệp vụ. Nếu hạn chót tính theo ngày địa phương, hãy dùng `ZoneId` được quy định thay vì mặc định UTC hoặc múi giờ máy chủ.
+Tests should cover right on the due date, before the due date, and after the due date, specifying the business time zone clearly. If deadlines are evaluated against a local calendar date, use the designated `ZoneId` rather than defaulting to UTC or the server's local time zone.
 
-## Kiểm thử phép tính và quy tắc kết hợp
+## Testing calculations and combined rules
 
-Một số Model thực hiện phép tính có nhiều điều kiện: giá sau giảm, thuế, phí, hạn mức hoặc phân bổ số lượng. Với những quy tắc này, test cần thể hiện rõ đầu vào, đơn vị, cách làm tròn và thứ tự áp dụng.
+Some Models perform calculations with multiple conditions: discounted prices, taxes, fees, caps, or quantity allocations. For these rules, tests must make inputs, units, rounding modes, and order of application explicit.
 
-Ví dụ với giá tiền:
+For example, with pricing:
 
-- xác định loại tiền tệ;
-- xác định giảm giá tính theo phần trăm hay số tiền cố định;
-- xác định thứ tự áp dụng giảm giá, thuế và phí;
-- quy định số chữ số thập phân và chế độ làm tròn;
-- xử lý tổng bằng 0, âm hoặc vượt giới hạn.
+- specify the currency;
+- specify whether a discount is percentage-based or a fixed amount;
+- specify the order in which discounts, taxes, and fees apply;
+- define decimal scale and rounding mode;
+- handle totals that are zero, negative, or exceed limits.
 
-Nên viết test theo ví dụ nghiệp vụ có thể kiểm tra độc lập bằng phép tính tay hoặc bảng quyết định. Với các tổ hợp nhiều điều kiện, bảng test giúp phát hiện trường hợp tương tác mà từng test đơn lẻ có thể bỏ sót.
+Write tests using business examples that can be verified independently by hand calculation or decision tables. For multi-condition combinations, tabular tests help uncover interaction bugs that isolated tests might miss.
 
-| Điều kiện | Giá trị ví dụ | Điều cần xác minh |
+| Condition | Example value | What to verify |
 |---|---|---|
-| Không giảm giá | 100.00 | Tổng bằng giá gốc cộng thuế/phí theo quy tắc |
-| Giảm giá tối đa | Mức giảm bằng giới hạn | Không vượt mức giảm được phép |
-| Giảm giá vượt giới hạn | Mức giảm lớn hơn giới hạn | Bị giới hạn hoặc từ chối theo chính sách |
-| Tổng bằng 0 | Đơn hàng miễn phí | Không tạo khoản thanh toán âm |
-| Loại tiền khác nhau | VND và USD | Không cộng trực tiếp nếu chưa có quy tắc chuyển đổi |
+| No discount | 100.00 | Total equals base price plus tax/fees per rules |
+| Maximum discount | Discount equals cap | Does not exceed allowed discount |
+| Discount over cap | Discount exceeds limit | Capped or rejected according to policy |
+| Zero total | Free order | Does not produce a negative payment amount |
+| Different currencies | VND and USD | Not added directly without a conversion rule |
 
-Không chỉ assert một kết quả số cuối cùng. Khi cần, kiểm tra breakdown như subtotal, discount, tax và total để biết quy tắc nào sai.
+Do not assert only a single final numeric result. When appropriate, assert the breakdown—such as subtotal, discount, tax, and total—to pinpoint which rule failed.
 
-## Kiểm thử bất biến của Aggregate
+## Testing Aggregate invariants
 
-Aggregate root bảo vệ tính nhất quán bên trong một ranh giới nghiệp vụ. Ví dụ, `Order` có thể quản lý danh sách `OrderLine`, tổng tiền và trạng thái. Không nên để mã bên ngoài thêm dòng hàng trực tiếp vào collection rồi quên cập nhật tổng hoặc kiểm tra số lượng.
+An aggregate root protects consistency within a business boundary. For example, `Order` may manage its list of `OrderLine` items, total amount, and status. External code should not be able to add line items directly to a collection and forget to update the total or validate quantities.
 
-Test aggregate nên kiểm tra:
+Aggregate tests should verify:
 
-- chỉ aggregate root cung cấp hành vi thay đổi trạng thái;
-- mỗi hành vi giữ các bất biến giữa root và các đối tượng con;
-- thao tác thất bại không để lại trạng thái một phần;
-- quy tắc tổng hợp được tính lại hoặc duy trì đúng;
-- các trạng thái kết thúc ngăn những thay đổi không được phép.
+- only the aggregate root exposes state-mutating behavior;
+- every behavior preserves invariants across the root and child objects;
+- failed operations leave no partial state behind;
+- aggregate calculations are recomputed or maintained accurately;
+- terminal states prevent unauthorized modifications.
 
-Ví dụ, nếu `Order.addLine(product, quantity)` phải kiểm tra đơn hàng còn ở trạng thái nháp và số lượng dương, test cần xác minh cả dòng hàng và tổng đơn hàng sau khi thêm. Khi thêm thất bại, test xác minh danh sách và tổng vẫn giữ nguyên.
+For example, if `Order.addLine(product, quantity)` must check that the order is still in draft state and the quantity is positive, tests must verify both the line items and the order total after adding. When adding fails, tests verify that both the list and the total remain unchanged.
 
-Không nên tạo một test cho từng getter của `OrderLine`. Hãy tập trung vào hợp đồng aggregate mà các client bên ngoài có thể sử dụng.
+Avoid writing one test for every getter on `OrderLine`. Focus on the aggregate contract exposed to external clients.
 
-## Kiểm thử lỗi nghiệp vụ và kết quả từ chối
+## Testing business errors and rejections
 
-Model có thể biểu diễn việc từ chối bằng exception miền, kiểu kết quả hoặc một dạng lỗi có cấu trúc. Cách chọn phụ thuộc ngôn ngữ và kiến trúc, nhưng test cần xác minh loại lỗi và trạng thái sau khi từ chối.
+A Model can represent rejection using domain exceptions, result types, or structured error objects. The choice depends on language and architecture, but tests must verify both the error type and the post-rejection state.
 
-Nếu dùng exception:
+If using exceptions:
 
-- kiểm tra đúng loại exception nghiệp vụ;
-- kiểm tra mã lỗi hoặc thông điệp ổn định nếu chúng thuộc hợp đồng;
-- xác minh không có thay đổi trạng thái ngoài ý muốn;
-- tránh kiểm tra stack trace hoặc chi tiết triển khai không thuộc hợp đồng.
+- assert the exact domain exception type;
+- assert error codes or stable messages if they are part of the contract;
+- verify no unintended state mutations occurred;
+- avoid asserting stack traces or implementation details outside the contract.
 
-Nếu dùng kiểu kết quả như `Result<Success, DomainError>`, hãy kiểm tra cả nhánh thành công và từng loại lỗi. Không nên chỉ kiểm tra kết quả là `false` nếu caller cần biết lý do để phản hồi hoặc xử lý tiếp.
+If using a result type such as `Result<Success, DomainError>`, test both the success branch and each error variant. Do not merely check that the result is `false` if callers need the reason to respond or branch further.
 
-Không dùng exception để thay thế validation cú pháp đơn giản ở ranh giới web. Ví dụ, chuỗi ngày không parse được thường được phát hiện trong binding/DTO validation; còn ngày hợp lệ về định dạng nhưng vi phạm quy tắc miền có thể bị Model hoặc policy từ chối.
+Do not use domain exceptions to replace simple syntax validation at the web boundary. For instance, an unparseable date string is typically caught during binding/DTO validation, whereas a syntactically valid date that violates domain rules can be rejected by the Model or policy.
 
-## Kiểm thử sự kiện miền
+## Testing domain events
 
-Nếu hành vi Model phát ra domain event, test có thể xác minh sự kiện được tạo đúng khi hành động thành công và không được phát ra khi hành động bị từ chối.
+If a Model behavior emits a domain event, tests can verify that the event is recorded when the action succeeds and not emitted when the action is rejected.
 
-Ví dụ, khi `Task.complete()` thành công, aggregate có thể ghi nhận `TaskCompleted(taskId, completedAt)`. Test nên kiểm tra:
+For example, when `Task.complete()` succeeds, the aggregate can record `TaskCompleted(taskId, completedAt)`. Tests should verify:
 
-- loại sự kiện;
-- định danh aggregate;
-- dữ liệu nghiệp vụ quan trọng;
-- thời điểm hoặc actor nếu hợp đồng sự kiện yêu cầu;
-- không phát sự kiện hai lần nếu hành vi không cho phép lặp.
+- event type;
+- aggregate identifier;
+- essential business payload;
+- timestamp or actor if required by the event contract;
+- the event is not emitted twice if the behavior is non-repeatable.
 
-Không nên test cách event được publish qua Kafka hoặc message broker trong unit test Model. Unit test chỉ kiểm tra sự kiện miền được tạo; adapter hoặc application service chịu trách nhiệm publish và cần kiểm thử ở mức khác.
+Do not test how events are published over Kafka or a message broker inside Model unit tests. Unit tests only verify that the domain event is produced; adapters or application services are responsible for publishing and should be tested at a different level.
 
-## Tránh phụ thuộc ngoài trong unit test Model
+## Avoiding external dependencies in Model unit tests
 
-Một unit test Model nên chạy nhanh và xác định. Hạn chế các phụ thuộc sau:
+A Model unit test should be fast and deterministic. Avoid the following dependencies:
 
-- database hoặc ORM;
-- HTTP client, email provider hoặc message broker;
-- thời gian hệ thống thực;
-- số ngẫu nhiên không được kiểm soát;
-- filesystem hoặc thư mục tạm không cần thiết;
-- Spring `ApplicationContext` nếu quy tắc không cần framework.
+- databases or ORMs;
+- HTTP clients, email providers, or message brokers;
+- real system time;
+- uncontrolled random numbers;
+- unnecessary filesystem or temporary directory access;
+- Spring `ApplicationContext` if the rules do not require the framework.
 
-Nếu Model cần một giá trị bên ngoài như thời gian, tỷ giá hoặc chính sách tải từ cấu hình, hãy truyền dữ kiện qua tham số hoặc abstraction. Test có thể dùng giá trị cố định để kết quả lặp lại được.
+If a Model needs an external value such as time, an exchange rate, or a configuration-loaded policy, pass those facts in as parameters or via an abstraction. Tests can supply fixed values so results are repeatable.
 
-Không mock chính đối tượng đang kiểm thử hoặc mock mọi method của entity. Mock quá sâu thường kiểm tra cách cài đặt thay vì hành vi. Với Model thuần, tạo object thật và gọi hành vi thật; chỉ fake dependency ở ranh giới khi có lý do.
+Do not mock the object under test or mock every method on an entity. Over-mocking tests implementation details instead of behavior. For pure Models, instantiate real objects and invoke real behaviors; fake boundary dependencies only when there is a valid reason.
 
-## Thiết kế test data và fixture
+## Designing test data and fixtures
 
-Test data nên nhỏ, rõ và thể hiện điều kiện cần thiết cho quy tắc. Tránh tạo một fixture khổng lồ có hàng chục thuộc tính không liên quan.
+Test data should be small, clear, and express only the conditions required for the rule. Avoid creating a giant fixture with dozens of unrelated attributes.
 
-Có thể dùng factory riêng trong test:
+You can use private factories inside test classes:
 
 ```java
 private Task taskNamed(String title) {
@@ -635,13 +635,13 @@ private Task taskNamed(String title) {
 }
 ```
 
-Với aggregate phức tạp, một test data builder có thể giúp tạo trạng thái hợp lệ. Builder nên gọi API công khai hoặc factory miền, không sửa field private bằng reflection. Nếu builder cho phép tạo trạng thái bất khả thi, nó có thể che giấu lỗi thiết kế.
+For complex aggregates, a test data builder can help construct valid states. Builders should invoke public APIs or domain factories rather than mutating private fields via reflection. If a builder allows constructing impossible states, it can mask design flaws.
 
-Mỗi test nên độc lập: không phụ thuộc thứ tự chạy, dữ liệu static mutable hoặc trạng thái do test trước để lại. Dùng ID cố định trong unit test thường tốt hơn ID ngẫu nhiên vì kết quả dễ đọc và tái hiện.
+Each test must be independent: free from execution order, mutable static data, or leftover state from preceding tests. Using fixed IDs in unit tests is generally better than random IDs because results are easier to read and reproduce.
 
-## Quy ước đặt tên và cấu trúc test
+## Naming conventions and test structure
 
-Tên test nên mô tả điều kiện và kết quả mong đợi. Một số dạng phổ biến:
+Test names should describe the condition and expected outcome. Common patterns include:
 
 - `createsOpenTaskWhenTitleIsValid()`
 - `rejectsBlankTitle()`
@@ -649,123 +649,123 @@ Tên test nên mô tả điều kiện và kết quả mong đợi. Một số d
 - `rejectsCompletionWhenTaskIsOpen()`
 - `keepsStateUnchangedWhenCancellationIsRejected()`
 
-Có thể dùng cấu trúc Arrange–Act–Assert:
+Use the Arrange–Act–Assert structure:
 
-1. **Arrange:** tạo Model và chuẩn bị trạng thái ban đầu.
-2. **Act:** gọi đúng hành vi đang kiểm thử.
-3. **Assert:** xác minh trạng thái, kết quả hoặc lỗi theo hợp đồng.
+1. **Arrange:** create the Model and set up its initial state.
+2. **Act:** invoke the exact behavior under test.
+3. **Assert:** verify state, outcome, or error per contract.
 
-Mỗi test nên có một lý do thất bại rõ. Nếu một test kiểm tra nhiều hành vi không liên quan, hãy tách để khi lỗi xảy ra có thể định vị quy tắc bị vi phạm.
+Each test should have one clear reason to fail. If a single test verifies multiple unrelated behaviors, split it so failures pinpoint the exact violated rule.
 
-## Bao phủ quy tắc bằng ma trận kiểm thử
+## Covering rules with a test matrix
 
-Trước khi viết test, liệt kê các quy tắc và tình huống tương ứng. Ví dụ cho `Task`:
+Before writing tests, list the rules and corresponding scenarios. For example, for `Task`:
 
-| Quy tắc | Trường hợp hợp lệ | Trường hợp bị từ chối | Trạng thái sau lỗi |
+| Rule | Valid cases | Rejected cases | State after error |
 |---|---|---|---|
-| Tiêu đề khi tạo | Có nội dung, tối đa 120 ký tự | Null, rỗng, vượt giới hạn | Không có đối tượng được tạo |
-| Bắt đầu | `OPEN` | `IN_PROGRESS`, `COMPLETED`, `CANCELLED` | Giữ nguyên trạng thái |
-| Hoàn thành | `IN_PROGRESS` | `OPEN`, `COMPLETED`, `CANCELLED` | Giữ nguyên trạng thái |
-| Hủy | `OPEN`, `IN_PROGRESS` | `COMPLETED`, `CANCELLED` | Giữ nguyên trạng thái |
-| Đổi tên | Trạng thái không bị hủy và tiêu đề hợp lệ | `CANCELLED`, tiêu đề rỗng hoặc quá dài | Giữ nguyên tiêu đề và trạng thái |
+| Title on creation | Non-blank, max 120 characters | Null, blank, over limit | No object created |
+| Start | `OPEN` | `IN_PROGRESS`, `COMPLETED`, `CANCELLED` | State unchanged |
+| Complete | `IN_PROGRESS` | `OPEN`, `COMPLETED`, `CANCELLED` | State unchanged |
+| Cancel | `OPEN`, `IN_PROGRESS` | `COMPLETED`, `CANCELLED` | State unchanged |
+| Rename | Non-cancelled state and valid title | `CANCELLED`, blank or overly long title | Title and state unchanged |
 
-Ma trận giúp nhìn ra trường hợp thiếu, nhưng không phải mọi tổ hợp đều cần một test riêng nếu chúng có cùng quy tắc và có thể dùng parameterized test. Ưu tiên trường hợp biên, nhánh điều kiện và những thao tác có hậu quả lớn.
+A matrix helps spot missing cases, though not every combination needs a separate test method if they share the same rule and can use parameterized tests. Prioritize boundary cases, conditional branches, and high-consequence operations.
 
-## Khi nào cần Property-based Testing?
+## When is Property-based Testing useful?
 
-Với quy tắc có miền đầu vào lớn hoặc nhiều phép toán, property-based testing có thể sinh nhiều giá trị để kiểm tra một tính chất tổng quát thay vì chỉ vài ví dụ cố định.
+For rules with large input domains or many arithmetic operations, property-based testing can generate numerous values to verify a general invariant rather than just a few hardcoded examples.
 
-Ví dụ tính chất:
+Example properties:
 
-- chuẩn hóa tiêu đề không tạo ra chuỗi rỗng nếu đầu vào hợp lệ;
-- số lượng dương sau khi nhân hoặc cộng vẫn tuân theo giới hạn đã định;
-- tổng các dòng hàng bằng tổng được aggregate công bố;
-- phép cộng `Money` giữ nguyên currency và không làm mất độ chính xác theo quy tắc.
+- title normalization never produces an empty string from valid input;
+- positive quantities after multiplication or addition remain within defined limits;
+- the sum of line items equals the total exposed by the aggregate;
+- `Money` addition preserves currency and adheres to precision rules.
 
-Thư viện như jqwik có thể tích hợp với JUnit 5 để sinh dữ liệu. Property test không thay thế các test ví dụ dễ đọc; nó bổ sung khả năng khám phá giá trị biên và tổ hợp bất ngờ. Khi tìm được lỗi, hãy lưu seed hoặc rút gọn thành một regression test cụ thể để lỗi không tái xuất hiện.
+Libraries such as jqwik integrate with JUnit 5 to generate inputs. Property tests do not replace readable example-based tests; they complement them by discovering unexpected edge cases and combinations. When a failure is found, save the seed or distill it into a specific regression test so the bug does not recur.
 
-## Khi nào cần Mutation Testing?
+## When is Mutation Testing useful?
 
-Code coverage cho biết test đã chạy qua dòng hoặc nhánh nào, nhưng không chứng minh assertion đủ mạnh. Mutation testing thay đổi nhỏ trong mã, ví dụ đổi `>=` thành `>`, đảo điều kiện hoặc bỏ một phép kiểm tra, rồi xem test có phát hiện thay đổi đó không.
+Code coverage shows which lines or branches ran, but does not prove assertions are strong enough. Mutation testing introduces small changes into the code—such as changing `>=` to `>`, inverting a condition, or removing a check—and verifies whether tests detect the mutation.
 
-Ví dụ, nếu quy tắc giới hạn công việc là `currentOpenTasks >= openTaskLimit`, test chỉ dùng giá trị thấp hơn hạn mức có thể vẫn xanh khi ai đó đổi toán tử thành `>`. Thêm test đúng bằng hạn mức giúp phát hiện lỗi biên.
+For example, if an open-task limit rule is `currentOpenTasks >= openTaskLimit`, tests that only use values below the limit may still pass if someone changes the operator to `>`. Adding a test right at the limit catches that boundary bug.
 
-Mutation testing có thể hữu ích với Model chứa quy tắc quan trọng. Tuy nhiên, không cần chạy cho mọi module hoặc xem mutation score là mục tiêu duy nhất. Hãy dùng nó để tìm assertion yếu trong phần nghiệp vụ có rủi ro cao.
+Mutation testing can be valuable for Models containing critical business rules. However, there is no need to run it across every module or treat mutation score as an exclusive target. Use it to spot weak assertions in high-risk business logic.
 
-## Phân biệt unit test Model với kiểm thử transaction và concurrency
+## Distinguishing Model unit tests from transaction and concurrency tests
 
-Một quy tắc có thể đúng trong một instance Model nhưng vẫn bị vi phạm khi nhiều request cùng thực hiện. Ví dụ, chính sách không cho một người vượt quá năm công việc đang mở:
+A rule can hold within a single Model instance and still be violated when multiple requests execute concurrently. For example, a policy limiting a user to five open tasks:
 
-1. Request A đọc số lượng hiện tại là bốn.
-2. Request B cũng đọc số lượng là bốn.
-3. Cả hai cùng vượt qua policy vì `4 < 5`.
-4. Cả hai cùng lưu thêm một công việc.
-5. Kết quả có sáu công việc, vượt hạn mức.
+1. Request A reads the current count as four.
+2. Request B also reads the current count as four.
+3. Both pass the policy check because `4 < 5`.
+4. Both persist a new task.
+5. The result is six tasks, exceeding the limit.
 
-Unit test của `TaskAssignmentPolicy` vẫn đúng vì mỗi lần kiểm tra độc lập. Lỗi nằm ở ranh giới đọc/ghi đồng thời. Cần kiểm thử tích hợp với transaction và cơ chế bảo vệ phù hợp như khóa, optimistic version, constraint hoặc cập nhật nguyên tử.
+Unit tests of `TaskAssignmentPolicy` still pass because each check runs in isolation. The bug lies at the concurrent read/write boundary. Integration tests with real transactions and appropriate safeguards—such as locks, optimistic versioning, constraints, or atomic updates—are required.
 
-| Câu hỏi | Unit test Model có đủ không? | Kiểm thử bổ sung |
+| Question | Is a Model unit test enough? | Additional testing |
 |---|---|---|
-| `complete()` từ `OPEN` có bị từ chối? | Có | Không cần database |
-| `Money` làm tròn theo quy tắc? | Có | Không cần database |
-| Repository ánh xạ status đúng? | Không | Repository integration test |
-| Transaction rollback khi bước lưu thất bại? | Không | Integration test với transaction thật |
-| Hai request không thể vượt hạn mức cùng lúc? | Không | Concurrency test với database và cơ chế đồng bộ thật |
-| Controller trả 409 khi Model từ chối? | Không | Controller/HTTP integration test |
+| Is `complete()` from `OPEN` rejected? | Yes | No database needed |
+| Does `Money` round according to rules? | Yes | No database needed |
+| Does the repository map status accurately? | No | Repository integration test |
+| Does the transaction roll back when saving fails? | No | Integration test with real transaction |
+| Can two concurrent requests exceed the limit? | No | Concurrency test with database and real synchronization |
+| Does the Controller return 409 when the Model rejects? | No | Controller/HTTP integration test |
 
-## Kiểm thử lỗi và ánh xạ response ở MVC
+## Testing errors and response mapping in MVC
 
-Model nên trả lỗi miền có ý nghĩa; Controller hoặc exception handler chuyển lỗi đó thành phản hồi theo giao thức.
+The Model should raise meaningful domain errors; the Controller or exception handler translates them into protocol-level responses.
 
-Ví dụ:
+For example:
 
-- `TaskRuleViolation` do trạng thái không cho phép có thể ánh xạ thành thông báo nghiệp vụ hoặc HTTP 409;
-- dữ liệu form sai định dạng có thể được xử lý bởi binding/validation và trả lại trang cùng lỗi trường;
-- không tìm thấy công việc có thể ánh xạ thành 404;
-- lỗi hạ tầng không nên bị trình bày như lỗi nghiệp vụ.
+- `TaskRuleViolation` caused by a disallowed state can map to a business message or HTTP 409;
+- malformed form inputs can be handled by binding/validation and return the page with field errors;
+- a missing task can map to 404;
+- infrastructure failures must not be presented as business errors.
 
-Không kiểm tra HTTP status trong unit test Model. Hãy kiểm tra lỗi miền ở unit test, rồi kiểm tra ánh xạ lỗi ở Controller test hoặc test `@ControllerAdvice`. Việc tách này giúp Model không phụ thuộc Spring MVC.
+Do not assert HTTP status codes in Model unit tests. Verify domain errors in unit tests, and verify error mapping in Controller tests or `@ControllerAdvice` tests. This separation keeps the Model decoupled from Spring MVC.
 
-## Những cách kiểm thử dễ gây hiểu nhầm
+## Misleading testing practices
 
-- **Chỉ kiểm tra getter và setter:** test có thể đạt coverage cao nhưng không chứng minh quy tắc nghiệp vụ. Kiểm tra hành vi và trạng thái sau hành động.
-- **Dựng trạng thái bằng reflection:** test tạo được trạng thái mà hệ thống thật không thể tạo. Dùng factory hoặc hành vi công khai.
-- **Mock entity đang kiểm thử:** test kiểm tra tương tác giả thay vì hành vi Model thật. Tạo object thực trong bộ nhớ.
-- **Chỉ kiểm tra exception:** bỏ sót việc trạng thái đã bị thay đổi một phần trước khi lỗi xảy ra. Xác minh trạng thái sau khi từ chối.
-- **Chỉ test đường thành công:** không phát hiện các chuyển trạng thái trái phép. Dùng ma trận trạng thái và test ranh giới.
-- **Dùng thời gian hoặc random thật:** test chập chờn và khó tái hiện. Cố định Clock, seed hoặc dữ liệu đầu vào.
-- **Khởi tạo toàn bộ Spring context cho Model thuần:** test chậm và gắn quy tắc với framework không cần thiết. Dùng unit test trực tiếp.
-- **Đặt assertion vào chi tiết private:** refactor nội bộ làm test hỏng dù hành vi không đổi. Assert qua API công khai.
-- **Dùng coverage làm bằng chứng duy nhất:** dòng đã chạy không có nghĩa kết quả đã được kiểm tra. Xem xét mutation testing và chất lượng assertion.
-- **Cho rằng unit test chứng minh concurrency:** test tuần tự không thể xác nhận transaction/locking. Bổ sung kiểm thử tích hợp đồng thời.
+- **Testing only getters and setters:** yields high coverage without proving any business rule. Test behaviors and post-action state.
+- **Staging state with reflection:** constructs states that the real system cannot produce. Use factories or public behaviors.
+- **Mocking the entity under test:** tests fake interactions rather than real Model behavior. Instantiate real objects in memory.
+- **Checking only that an exception was thrown:** misses bugs where state was partially mutated before failing. Assert state after rejection.
+- **Testing only the happy path:** misses illegal state transitions. Use a state matrix and boundary tests.
+- **Using real time or unseeded randomness:** produces flaky, hard-to-reproduce tests. Fix the `Clock`, seed, or inputs.
+- **Booting the entire Spring context for pure Models:** slows tests down and couples rules unnecessarily to the framework. Write direct unit tests.
+- **Asserting on private details:** internal refactors break tests even when behavior is unchanged. Assert via public APIs.
+- **Using coverage as the sole proof:** executed lines do not mean outcomes were verified. Review mutation testing and assertion quality.
+- **Assuming unit tests prove concurrency:** sequential tests cannot confirm transaction/locking behavior. Add concurrent integration tests.
 
-## Quy trình xây dựng bộ test cho một Model
+## Workflow for building a Model test suite
 
-Khi thêm hoặc thay đổi quy tắc nghiệp vụ, có thể thực hiện theo trình tự:
+When adding or changing business rules, follow this sequence:
 
-1. **Đọc hợp đồng Model:** xác định entity, value object, aggregate và policy có liên quan.
-2. **Liệt kê bất biến:** điều kiện phải đúng khi tạo và sau mỗi hành vi.
-3. **Vẽ ma trận trạng thái:** ghi hành động nào được phép hoặc bị từ chối ở từng trạng thái.
-4. **Xác định dữ liệu biên:** null, rỗng, giới hạn, giá trị ngay dưới/trên ngưỡng và tổ hợp điều kiện.
-5. **Viết test hành vi thành công:** xác minh trạng thái và kết quả công khai.
-6. **Viết test từ chối:** xác minh loại lỗi và trạng thái không bị thay đổi ngoài ý muốn.
-7. **Kiểm thử policy/domain service:** bao phủ các nhánh quyết định và giới hạn.
-8. **Kiểm tra tính xác định:** cố định thời gian, dữ liệu và nguồn ngẫu nhiên; không gọi hệ thống ngoài.
-9. **Bổ sung kiểm thử đúng tầng:** repository, transaction, HTTP và concurrency được kiểm thử ở ranh giới riêng.
-10. **Đánh giá chất lượng assertion:** xem test có thất bại nếu điều kiện nghiệp vụ bị đảo hoặc bỏ đi không.
+1. **Read the Model contract:** identify the relevant entities, value objects, aggregates, and policies.
+2. **List invariants:** conditions that must hold on creation and after each behavior.
+3. **Draw a state matrix:** note which actions are allowed or rejected in each state.
+4. **Identify boundary inputs:** null, blank, limits, values just below/above thresholds, and condition combinations.
+5. **Write success-path behavior tests:** assert public state and outcomes.
+6. **Write rejection tests:** assert error types and verify state was not mutated unintentionally.
+7. **Test policies/domain services:** cover decision branches and boundary thresholds.
+8. **Ensure determinism:** fix time, inputs, and random sources; make no external calls.
+9. **Add layer-appropriate tests:** verify repositories, transactions, HTTP, and concurrency at their own boundaries.
+10. **Evaluate assertion quality:** verify whether tests would fail if a business condition were inverted or removed.
 
-## Checklist khi review test quy tắc nghiệp vụ
+## Checklist when reviewing business rule tests
 
-- Test mô tả một quy tắc nghiệp vụ cụ thể và có tên dễ hiểu.
-- Model được tạo qua factory hoặc API hợp lệ, không sửa field private bằng reflection.
-- Có test đường thành công và các trạng thái/giá trị bị từ chối.
-- Có test đúng tại ranh giới, không chỉ giá trị điển hình.
-- Khi hành động thất bại, trạng thái quan trọng vẫn được giữ nguyên.
-- Value object kiểm tra bất biến, equality và phép toán cần thiết.
-- Domain service/policy được kiểm thử theo các dữ kiện và nhánh quyết định.
-- Test không phụ thuộc database, HTTP, Spring context hoặc thời gian hệ thống nếu không cần.
-- Lỗi miền được kiểm tra riêng với HTTP response.
-- Các bảo đảm transaction, persistence và concurrency có kiểm thử tích hợp tương ứng.
-- Assertion kiểm tra kết quả nghiệp vụ thay vì chi tiết cài đặt.
+- Tests describe a specific business rule with clear names.
+- Models are instantiated via valid factories or APIs, without reflection on private fields.
+- Both success paths and rejected states/values are tested.
+- Boundary values are tested, not only typical values.
+- When an action fails, critical state remains unchanged.
+- Value objects verify invariants, equality, and necessary operations.
+- Domain services/policies are tested across domain facts and decision branches.
+- Tests avoid database, HTTP, Spring context, or system clock dependencies when unnecessary.
+- Domain errors are tested separately from HTTP responses.
+- Transaction, persistence, and concurrency guarantees have corresponding integration tests.
+- Assertions verify business outcomes rather than implementation details.
 
-Kiểm thử quy tắc nghiệp vụ của Model giúp xác nhận các hành vi quan trọng được bảo vệ ngay tại nơi sở hữu trạng thái và bất biến. Unit test thuần nên kiểm tra factory, value object, chuyển trạng thái, aggregate và domain policy bằng dữ liệu xác định. Controller, repository và transaction được kiểm thử ở ranh giới riêng. Khi kết hợp ma trận trạng thái, dữ liệu biên và kiểm thử tích hợp đúng chỗ, bộ test sẽ phát hiện cả lỗi quy tắc lẫn lỗi phối hợp mà không làm Model phụ thuộc vào giao diện web.
+Testing Model business rules ensures that critical behaviors are protected right where state and invariants live. Pure unit tests should verify factories, value objects, state transitions, aggregates, and domain policies with deterministic data. Controllers, repositories, and transactions are tested at their own boundaries. Combining state matrices, boundary inputs, and targeted integration tests catches both rule bugs and coordination bugs without coupling the Model to the web UI.

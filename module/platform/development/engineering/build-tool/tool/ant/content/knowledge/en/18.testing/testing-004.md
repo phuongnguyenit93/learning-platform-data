@@ -1,24 +1,24 @@
-# Cấu hình thư viện launcher, test engine và classpath kiểm thử
+# Configuring Launcher, Test Engine, and Test Classpath Libraries
 
-Khi dùng Apache Ant để kiểm thử ứng dụng Java với JUnit 5, chỉ có các lớp kiểm thử đã biên dịch là chưa đủ. JUnit Platform cần một **Launcher** để khởi động quá trình kiểm thử, một **Test Engine** để nhận diện và thực thi loại kiểm thử cụ thể, cùng các thư viện API mà mã kiểm thử sử dụng.
+When using Apache Ant to test Java applications with JUnit 5, having compiled test classes alone is not enough. JUnit Platform needs a **Launcher** to start the test run, a **Test Engine** to recognize and execute a specific type of test, and the API libraries used by test code.
 
-Các thư viện này phải xuất hiện đúng classpath ở đúng giai đoạn. Nếu thiếu JUnit API, mã kiểm thử không biên dịch được. Nếu thiếu engine, launcher có thể khởi động nhưng không tìm thấy engine phù hợp để chạy test. Nếu thiếu launcher hoặc cấu hình task Ant không đúng, task `junitlauncher` không thể điều phối phiên chạy. Nếu thiếu lớp ứng dụng hoặc dependency runtime, test có thể biên dịch thành công nhưng thất bại khi thực thi.
+These libraries must appear on the right classpath at the right stage. If the JUnit API is missing, test code cannot compile. If an engine is missing, the launcher can start but cannot find a suitable engine to run tests. If the launcher is missing or the Ant task is misconfigured, the `junitlauncher` task cannot orchestrate the run. If application classes or runtime dependencies are missing, tests may compile successfully yet fail at execution time.
 
-Bài học này tập trung vào việc phân biệt ba thành phần launcher, engine và API, sau đó cấu hình classpath biên dịch và classpath chạy kiểm thử trong buildfile Ant.
+This lesson focuses on distinguishing the three components—launcher, engine, and API—and then configuring the compile classpath and test execution classpath in an Ant buildfile.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt JUnit Platform Launcher, Test Engine và JUnit API.
-- Nhận biết vai trò của Jupiter Engine và Vintage Engine.
-- Phân biệt thư viện tích hợp task của Ant với thư viện JUnit Platform.
-- Cấu hình dependency test riêng cho compile và runtime.
-- Tạo classpath kiểm thử chứa lớp ứng dụng, lớp test và các thư viện cần thiết.
-- Dùng task `<junitlauncher>` để chạy kiểm thử JUnit Platform.
-- Nhận biết các lỗi thường gặp khi thiếu launcher, engine hoặc dependency trong classpath.
+- Distinguish JUnit Platform Launcher, Test Engine, and JUnit API.
+- Identify the roles of Jupiter Engine and Vintage Engine.
+- Distinguish Ant's task integration library from JUnit Platform libraries.
+- Configure separate test dependencies for compile and runtime.
+- Create a test classpath containing application classes, test classes, and required libraries.
+- Use the `<junitlauncher>` task to run JUnit Platform tests.
+- Recognize common errors when launcher, engine, or dependencies are missing from the classpath.
 
-## 1. Các thành phần trong kiến trúc JUnit Platform
+## 1. Components in the JUnit Platform architecture
 
-JUnit 5 được tổ chức thành nhiều module có vai trò khác nhau. Khi tích hợp với Ant, cần hiểu thành phần nào cung cấp API cho mã test, thành phần nào thực thi test và thành phần nào điều phối phiên chạy.
+JUnit 5 is organized into multiple modules with distinct roles. When integrating with Ant, it is necessary to understand which component provides the API for test code, which executes tests, and which orchestrates the run.
 
 ```text
                     Ant build.xml
@@ -41,33 +41,33 @@ JUnit 5 được tổ chức thành nhiều module có vai trò khác nhau. Khi 
           test classes          test classes
 ```
 
-Ba vai trò chính:
+Three main roles:
 
-- **JUnit API:** cung cấp annotation và assertion để viết test, chẳng hạn `@Test`, `@BeforeEach`, `@AfterEach`, `Assertions.assertEquals(...)`.
-- **Test Engine:** hiểu một mô hình kiểm thử và thực thi các test theo mô hình đó. Jupiter Engine chạy test viết bằng JUnit Jupiter; Vintage Engine chạy test JUnit 3 và JUnit 4 trên JUnit Platform.
-- **JUnit Platform Launcher:** nhận yêu cầu chạy test, tìm engine, khám phá test, chọn test cần chạy và điều phối kết quả.
+- **JUnit API:** provides annotations and assertions for writing tests, such as `@Test`, `@BeforeEach`, `@AfterEach`, `Assertions.assertEquals(...)`.
+- **Test Engine:** understands a testing model and executes tests according to that model. Jupiter Engine runs tests written in JUnit Jupiter; Vintage Engine runs JUnit 3 and JUnit 4 tests on the JUnit Platform.
+- **JUnit Platform Launcher:** receives test run requests, locates engines, discovers tests, selects tests to run, and coordinates results.
 
-Ant task `<junitlauncher>` tích hợp với JUnit Platform Launcher. Task này giúp buildfile gọi quá trình chạy test từ các target Ant.
+The Ant task `<junitlauncher>` integrates with the JUnit Platform Launcher. This task allows the buildfile to invoke the test execution process from Ant targets.
 
-## 2. Phân biệt Launcher, Engine và API
+## 2. Distinguishing Launcher, Engine, and API
 
 ### 2.1. JUnit Platform Launcher
 
-Launcher là thành phần điều phối phiên kiểm thử. Nó cung cấp API để khởi tạo một lần chạy, khám phá các test, áp dụng bộ lọc và gửi kết quả tới listener.
+The Launcher is the component that orchestrates a test session. It provides the API to initiate a run, discover tests, apply filters, and send results to listeners.
 
-Trong JUnit Platform, module thường được dùng là:
+In JUnit Platform, the module commonly used is:
 
 ```text
 org.junit.platform:junit-platform-launcher
 ```
 
-Launcher không tự định nghĩa cú pháp `@Test` của Jupiter và cũng không tự thực thi mọi loại test. Nó cần các Test Engine tương ứng có mặt trên classpath để xử lý test được khám phá.
+The Launcher does not itself define Jupiter's `@Test` syntax and does not directly execute every type of test. It requires the corresponding Test Engines to be present on the classpath to handle discovered tests.
 
-Trong Ant, task `<junitlauncher>` là cầu nối để sử dụng Launcher API. Khi cấu hình task, phải bảo đảm thư viện launcher phù hợp có thể được nạp trong môi trường thực thi kiểm thử.
+In Ant, the `<junitlauncher>` task is the bridge for using the Launcher API. When configuring the task, ensure that a compatible launcher library can be loaded in the test execution environment.
 
 ### 2.2. JUnit Jupiter API
 
-JUnit Jupiter API là thư viện mà mã nguồn test import để khai báo test và các lifecycle callback.
+JUnit Jupiter API is the library imported by test source code to declare tests and lifecycle callbacks.
 
 Module:
 
@@ -75,7 +75,7 @@ Module:
 org.junit.jupiter:junit-jupiter-api
 ```
 
-Ví dụ:
+Example:
 
 ```java
 package com.example;
@@ -91,11 +91,11 @@ class CalculatorTest {
 }
 ```
 
-Để biên dịch lớp `CalculatorTest`, classpath biên dịch phải có `junit-jupiter-api` cùng các dependency compile cần thiết. Chỉ có Jupiter Engine ở runtime không thay thế được API mà compiler cần khi gặp các import `org.junit.jupiter.api.*`.
+To compile the `CalculatorTest` class, the compile classpath must include `junit-jupiter-api` along with required compile dependencies. Having only Jupiter Engine at runtime does not substitute for the API needed by the compiler when encountering `org.junit.jupiter.api.*` imports.
 
 ### 2.3. JUnit Jupiter Engine
 
-Jupiter Engine là engine thực thi test được viết theo mô hình JUnit Jupiter.
+Jupiter Engine is the engine that executes tests written according to the JUnit Jupiter model.
 
 Module:
 
@@ -103,9 +103,9 @@ Module:
 org.junit.jupiter:junit-jupiter-engine
 ```
 
-Engine này được JUnit Platform Launcher phát hiện khi chạy test. Nó đọc annotation và cấu trúc test Jupiter, sau đó thực thi các phương thức test và báo kết quả về Platform.
+This engine is discovered by the JUnit Platform Launcher when running tests. It reads Jupiter annotations and test structures, then executes test methods and reports results back to the Platform.
 
-Thông thường, Jupiter Engine thuộc dependency runtime. Mã test cần Jupiter API để biên dịch; lúc chạy, Launcher cần Jupiter Engine để thực thi các test đó.
+Typically, Jupiter Engine belongs to runtime dependencies. Test code needs Jupiter API to compile; at runtime, Launcher needs Jupiter Engine to execute those tests.
 
 ### 2.4. JUnit Platform Engine API
 
@@ -115,115 +115,115 @@ Module:
 org.junit.platform:junit-platform-engine
 ```
 
-Module này định nghĩa các abstraction và SPI mà những Test Engine triển khai để tích hợp với JUnit Platform. Engine Jupiter và Vintage phụ thuộc vào các thành phần Platform tương ứng.
+This module defines the abstractions and SPI implemented by Test Engines to integrate with the JUnit Platform. Jupiter and Vintage engines depend on the corresponding Platform components.
 
-Khi dùng dependency manager, các dependency bắc cầu của Engine thường được kéo về tự động. Không nên tự tải một JAR engine đơn lẻ rồi giả định mọi dependency của nó đã có.
+When using a dependency manager, transitive dependencies of an Engine are usually pulled in automatically. Do not manually download a single engine JAR and assume all of its dependencies are already present.
 
 ### 2.5. JUnit Vintage Engine
 
-Nếu dự án còn các test JUnit 3 hoặc JUnit 4, có thể cần Vintage Engine:
+If a project still has JUnit 3 or JUnit 4 tests, Vintage Engine may be needed:
 
 ```text
 org.junit.vintage:junit-vintage-engine
 ```
 
-Vintage Engine cho phép các test JUnit 3/4 được chạy thông qua JUnit Platform Launcher. Với test JUnit 4, mã nguồn còn cần thư viện `junit:junit` trên classpath biên dịch; Vintage Engine được đặt trên classpath runtime để thực thi chúng.
+Vintage Engine allows JUnit 3/4 tests to be run through the JUnit Platform Launcher. For JUnit 4 tests, source code still needs the `junit:junit` library on the compile classpath; Vintage Engine is placed on the runtime classpath to execute them.
 
-Nếu dự án chỉ có test Jupiter, không cần thêm Vintage Engine. Chỉ thêm engine cho loại test mà dự án thực sự sử dụng.
+If the project only has Jupiter tests, there is no need to add Vintage Engine. Only add engines for the types of tests the project actually uses.
 
-## 3. Các JAR thường gặp và vai trò của chúng
+## 3. Common JARs and their roles
 
-| Module | Vai trò | Giai đoạn thường cần |
+| Module | Role | Stage typically needed |
 |---|---|---|
-| `junit-jupiter-api` | Annotation, assertion và API viết test Jupiter. | Compile test; cũng có mặt gián tiếp khi chạy. |
-| `junit-jupiter-engine` | Thực thi test Jupiter. | Runtime test. |
-| `junit-platform-launcher` | Khởi tạo và điều phối phiên chạy trên JUnit Platform. | Runtime test launcher. |
-| `junit-platform-engine` | API/SPI chung cho Test Engine. | Dependency của engine và nền tảng. |
-| `junit-platform-commons` | Các tiện ích dùng chung của Platform. | Dependency bắc cầu. |
-| `junit-vintage-engine` | Chạy test JUnit 3/4 qua Platform. | Runtime nếu cần test legacy. |
-| `junit` | API JUnit 4, gồm `org.junit.Test` và assertion JUnit 4. | Compile test JUnit 4; runtime nếu test sử dụng. |
-| `opentest4j` | Mô hình lỗi và kết quả kiểm thử dùng trong hệ sinh thái JUnit. | Dependency bắc cầu. |
-| `apiguardian-api` | Annotation về trạng thái API được dùng trong hệ sinh thái JUnit. | Dependency bắc cầu. |
+| `junit-jupiter-api` | Jupiter annotations, assertions, and test-writing API. | Test compile; also indirectly present at runtime. |
+| `junit-jupiter-engine` | Executes Jupiter tests. | Test runtime. |
+| `junit-platform-launcher` | Initializes and orchestrates runs on the JUnit Platform. | Test launcher runtime. |
+| `junit-platform-engine` | Common API/SPI for Test Engines. | Engine and platform dependency. |
+| `junit-platform-commons` | Shared utilities of the Platform. | Transitive dependency. |
+| `junit-vintage-engine` | Runs JUnit 3/4 tests via the Platform. | Runtime if legacy tests are needed. |
+| `junit` | JUnit 4 API, including `org.junit.Test` and JUnit 4 assertions. | JUnit 4 test compile; runtime if used by tests. |
+| `opentest4j` | Error and test result model used in the JUnit ecosystem. | Transitive dependency. |
+| `apiguardian-api` | Annotations regarding API status used in the JUnit ecosystem. | Transitive dependency. |
 
-Không cần tự thêm tất cả các module trong bảng nếu dependency khai báo đã kéo chúng về. Bảng giúp bạn hiểu vì sao một JAR xuất hiện trong cache hoặc classpath khi xem log và dependency report.
+You do not need to manually add every module in the table if declared dependencies pull them in. The table helps you understand why a JAR appears in the cache or classpath when reading logs and dependency reports.
 
-## 4. Phân biệt thư viện Ant task và thư viện JUnit
+## 4. Distinguishing Ant task libraries and JUnit libraries
 
-Có hai lớp tích hợp khác nhau thường bị nhầm:
+There are two distinct integration layers that are often confused:
 
-1. **Thư viện task của Ant:** cung cấp phần triển khai task như `<junitlauncher>` cho Ant.
-2. **Thư viện JUnit Platform:** cung cấp Launcher, Engine, API và các dependency để chạy test.
+1. **Ant task library:** provides the task implementation such as `<junitlauncher>` to Ant.
+2. **JUnit Platform libraries:** provide the Launcher, Engine, API, and dependencies to run tests.
 
-Với các bản Ant hỗ trợ task JUnit Platform, task `<junitlauncher>` có từ Ant 1.10.3. Bản cài Ant cần có phần thư viện task tương ứng, thường là `ant-junitlauncher.jar` trong bộ thư viện Ant. JAR này là phần tích hợp task, không phải Jupiter Engine và cũng không thay thế `junit-platform-launcher`.
+In Ant versions supporting the JUnit Platform task, `<junitlauncher>` has been available since Ant 1.10.3. The Ant installation must have the corresponding task library, typically `ant-junitlauncher.jar` in Ant's library set. This JAR is the task integration, not Jupiter Engine, and does not replace `junit-platform-launcher`.
 
-Hãy phân biệt:
+Make sure to distinguish:
 
-| Thành phần | Được cung cấp bởi | Mục đích |
+| Component | Provided by | Purpose |
 |---|---|---|
-| `ant-junitlauncher.jar` | Bản cài Apache Ant | Đăng ký và triển khai task Ant `<junitlauncher>`. |
-| `junit-platform-launcher.jar` | JUnit Platform | API launcher điều phối test. |
-| `junit-jupiter-engine.jar` | JUnit Jupiter | Engine thực thi test Jupiter. |
-| `junit-jupiter-api.jar` | JUnit Jupiter | API để mã test biên dịch. |
+| `ant-junitlauncher.jar` | Apache Ant installation | Registers and implements the Ant `<junitlauncher>` task. |
+| `junit-platform-launcher.jar` | JUnit Platform | Launcher API orchestrating tests. |
+| `junit-jupiter-engine.jar` | JUnit Jupiter | Engine executing Jupiter tests. |
+| `junit-jupiter-api.jar` | JUnit Jupiter | API for compiling test code. |
 
-Nếu Ant báo không nhận ra task `junitlauncher`, hãy kiểm tra phiên bản Ant và thư viện task của Ant. Nếu task đã được nhận diện nhưng không tìm thấy engine hoặc launcher, hãy kiểm tra dependency JUnit trên classpath của phiên chạy test.
+If Ant reports that it does not recognize the `junitlauncher` task, check the Ant version and Ant's task library. If the task is recognized but cannot find the engine or launcher, check the JUnit dependencies on the test run's classpath.
 
-Task `<junit>` truyền thống của Ant là một tích hợp khác, thường được dùng với JUnit 3/4. Không nhầm task đó với `<junitlauncher>` dành cho JUnit Platform.
+Ant's traditional `<junit>` task is a different integration, commonly used with JUnit 3/4. Do not confuse that task with `<junitlauncher>` intended for the JUnit Platform.
 
-## 5. Classpath kiểm thử gồm những gì?
+## 5. What does the test classpath contain?
 
-Một dự án Ant có thể có nhiều classpath khác nhau. Đối với kiểm thử, nên phân biệt classpath biên dịch test và classpath chạy test.
+An Ant project can have multiple different classpaths. For testing, you should distinguish the test compile classpath and the test runtime classpath.
 
-### 5.1. Classpath biên dịch test
+### 5.1. Test compile classpath
 
-Khi biên dịch mã nguồn test, compiler cần tìm:
+When compiling test source code, the compiler needs to find:
 
-- Các lớp đã biên dịch của ứng dụng, thường nằm trong `build/classes`.
-- JUnit API mà mã test import.
-- Các dependency mà mã test hoặc lớp ứng dụng tham chiếu trong quá trình biên dịch.
-- Các thư viện test hỗ trợ mà mã nguồn test sử dụng.
+- Compiled application classes, usually located in `build/classes`.
+- JUnit API imported by test code.
+- Dependencies referenced by test code or application classes during compilation.
+- Supporting test libraries used by test source code.
 
-Ví dụ, nếu `CalculatorTest` gọi `Calculator` trong ứng dụng, thư mục chứa `Calculator.class` phải có trên classpath.
+For example, if `CalculatorTest` calls `Calculator` in the application, the directory containing `Calculator.class` must be on the classpath.
 
-### 5.2. Classpath chạy test
+### 5.2. Test runtime classpath
 
-Khi chạy test, runtime cần:
+When running tests, the runtime needs:
 
-- Lớp ứng dụng đã biên dịch.
-- Lớp kiểm thử đã biên dịch.
+- Compiled application classes.
+- Compiled test classes.
 - JUnit Platform Launcher.
-- Test Engine tương ứng, chẳng hạn Jupiter Engine.
-- Các dependency runtime của ứng dụng và test.
-- Tài nguyên test cần đọc lúc chạy.
+- Appropriate Test Engine, such as Jupiter Engine.
+- Runtime dependencies of the application and tests.
+- Test resources that need to be read at runtime.
 
-Chỉ đưa `junit-jupiter-api` vào classpath không đủ để chạy test Jupiter. Launcher cần một engine có thể nhận diện và thực thi các test.
+Putting only `junit-jupiter-api` on the classpath is not enough to run Jupiter tests. The Launcher needs an engine capable of recognizing and executing the tests.
 
-### 5.3. Classpath của Ant và classpath của test
+### 5.3. Ant's classpath and the test classpath
 
-Ngoài hai classpath trên, Ant còn có classpath riêng để nạp task và thư viện tích hợp. Đây là ba phạm vi khác nhau:
+In addition to the two classpaths above, Ant has its own classpath for loading tasks and integration libraries. These are three separate scopes:
 
 ```text
 Ant process classpath
-  +-- ant.jar và thư viện Ant
+  +-- ant.jar and Ant libraries
   +-- ant-junitlauncher.jar
 
 Test compile classpath
   +-- build/classes
   +-- junit-jupiter-api
-  +-- dependency compile của ứng dụng/test
+  +-- application/test compile dependencies
 
 Test runtime classpath
   +-- build/classes
   +-- build/test-classes
   +-- junit-platform-launcher
   +-- junit-jupiter-engine
-  +-- dependency runtime của ứng dụng/test
+  +-- application/test runtime dependencies
 ```
 
-Đưa một JAR vào classpath của Ant không tự động có nghĩa JAR đó được đưa vào classpath của mã test. Tương tự, thêm Jupiter Engine vào classpath test không tự làm Ant nhận diện task `<junitlauncher>` nếu thư viện task của Ant chưa có.
+Putting a JAR on Ant's classpath does not automatically mean that JAR is placed on the test code's classpath. Similarly, adding Jupiter Engine to the test classpath does not automatically make Ant recognize `<junitlauncher>` if Ant's task library is missing.
 
-## 6. Cấu hình thư viện bằng JAR có sẵn
+## 6. Configuring libraries with local JARs
 
-Với dự án nhỏ hoặc môi trường học tập, có thể đặt các JAR cần thiết trong thư mục `lib` của dự án. Ví dụ:
+For small projects or learning environments, required JARs can be placed in the project's `lib` directory. Example:
 
 ```text
 ant-junit-project/
@@ -232,16 +232,16 @@ ant-junit-project/
 │   ├── junit-jupiter-api-5.x.y.jar
 │   ├── junit-jupiter-engine-5.x.y.jar
 │   ├── junit-platform-launcher-1.x.y.jar
-│   └── ... dependency bắc cầu phù hợp ...
+│   └── ... matching transitive dependencies ...
 ├── src/
 │   └── main/java/
 └── src/
     └── test/java/
 ```
 
-Tên phiên bản `5.x.y` và `1.x.y` trong sơ đồ chỉ là ký hiệu minh họa. Khi chọn phiên bản thật, hãy dùng các bản tương thích thuộc cùng release train của JUnit Platform/Jupiter và lấy đầy đủ dependency bắc cầu.
+The version numbers `5.x.y` and `1.x.y` in the diagram are merely illustrative placeholders. When picking real versions, use compatible builds from the same JUnit Platform/Jupiter release train and include all transitive dependencies.
 
-Có thể tạo các path Ant:
+Ant paths can be created as follows:
 
 ```xml
 <path id="main.classpath">
@@ -262,15 +262,15 @@ Có thể tạo các path Ant:
 </path>
 ```
 
-Đây là ví dụ đơn giản cho dự án tự quản lý JAR. Trong dự án lớn, nên dùng dependency manager để tự giải quyết dependency bắc cầu và phiên bản thay vì tự chép từng JAR.
+This is a simple example for projects managing JARs manually. In larger projects, use a dependency manager to resolve transitive dependencies and versions automatically rather than copying JARs one by one.
 
-## 7. Cấu hình dependency test bằng Apache Ivy
+## 7. Configuring test dependencies with Apache Ivy
 
-Vì Ivy có thể quản lý dependency cho Ant, ta có thể khai báo API, Launcher và Engine trong `ivy.xml`, sau đó tạo các path riêng cho compile và runtime.
+Because Ivy can manage dependencies for Ant, we can declare the API, Launcher, and Engine in `ivy.xml`, then create separate paths for compile and runtime.
 
-### 7.1. Khai báo configuration
+### 7.1. Declaring configurations
 
-Ví dụ `ivy.xml`:
+Example `ivy.xml`:
 
 ```xml
 <ivy-module version="2.0">
@@ -306,20 +306,20 @@ Ví dụ `ivy.xml`:
 </ivy-module>
 ```
 
-Các revision `5.10.2` và `1.10.2` là ví dụ về một bộ phiên bản cùng release train, không phải khuyến nghị dùng phiên bản mới nhất. Khi bắt đầu dự án hoặc nâng cấp, hãy chọn một release train được hỗ trợ và đồng bộ các module Jupiter/Platform tương ứng.
+Revisions `5.10.2` and `1.10.2` are examples of a version set from the same release train, not a recommendation to use the latest version. When starting a project or upgrading, pick a supported release train and align the corresponding Jupiter/Platform modules.
 
-Ý nghĩa các configuration:
+Meaning of the configurations:
 
-- `compile`: dependency cần để biên dịch mã ứng dụng.
-- `runtime`: dependency cần khi chạy ứng dụng; kế thừa `compile` trong ví dụ này.
-- `test-compile`: dependency cần để biên dịch test; kế thừa dependency compile của ứng dụng.
-- `test-runtime`: dependency cần chạy test; kế thừa test compile và runtime của ứng dụng.
+- `compile`: dependencies needed to compile application code.
+- `runtime`: dependencies needed when running the application; extends `compile` in this example.
+- `test-compile`: dependencies needed to compile tests; extends the application's compile dependencies.
+- `test-runtime`: dependencies needed to run tests; extends test compile and the application's runtime.
 
-`junit-jupiter-api` được đưa vào `test-compile`, vì mã test sử dụng annotation và assertion của Jupiter. `junit-jupiter-engine` và `junit-platform-launcher` được đưa vào `test-runtime`, vì chúng cần thiết khi launcher thực thi test.
+`junit-jupiter-api` is placed in `test-compile` because test code uses Jupiter annotations and assertions. `junit-jupiter-engine` and `junit-platform-launcher` are placed in `test-runtime` because they are needed when the launcher executes tests.
 
-### 7.2. Tạo path từ cache Ivy
+### 7.2. Creating paths from the Ivy cache
 
-Sau khi resolve, tạo hai path riêng:
+After resolving, create two separate paths:
 
 ```xml
 <ivy:cachepath pathid="test.compile.dependencies"
@@ -329,13 +329,13 @@ Sau khi resolve, tạo hai path riêng:
                conf="test-runtime" />
 ```
 
-Path `test.compile.dependencies` cung cấp dependency để biên dịch test. Path `test.runtime.dependencies` cung cấp dependency cho phiên chạy test.
+The `test.compile.dependencies` path provides dependencies to compile tests. The `test.runtime.dependencies` path provides dependencies for the test run.
 
-Khi dùng Ivy, không cần chép các JAR ra thư mục `lib` nếu task có thể tham chiếu trực tiếp path do `cachepath` tạo.
+When using Ivy, there is no need to copy JARs out to a `lib` directory if tasks can directly reference the paths created by `cachepath`.
 
-### 7.3. Nếu còn test JUnit 4
+### 7.3. If JUnit 4 tests still exist
 
-Nếu dự án có test JUnit 4, thêm API JUnit 4 và Vintage Engine:
+If the project has JUnit 4 tests, add the JUnit 4 API and Vintage Engine:
 
 ```xml
 <dependency org="junit"
@@ -349,11 +349,11 @@ Nếu dự án có test JUnit 4, thêm API JUnit 4 và Vintage Engine:
             conf="test-runtime->default" />
 ```
 
-JUnit 4 API cần cho bước biên dịch những lớp sử dụng `org.junit.Test`. Vintage Engine cần khi chạy các test đó qua JUnit Platform. Nếu không có test legacy, không cần khai báo hai dependency này.
+The JUnit 4 API is needed for compiling classes that use `org.junit.Test`. Vintage Engine is needed when running those tests via JUnit Platform. If there are no legacy tests, do not declare these two dependencies.
 
-## 8. Biên dịch test bằng Ant
+## 8. Compiling tests with Ant
 
-Sau khi resolve dependency, có thể dùng `javac` để biên dịch riêng mã nguồn test. Ví dụ:
+After resolving dependencies, `javac` can be used to compile test source code separately. Example:
 
 ```xml
 <target name="compile-tests" depends="resolve-dependencies,compile">
@@ -374,18 +374,18 @@ Sau khi resolve dependency, có thể dùng `javac` để biên dịch riêng m�
 </target>
 ```
 
-Classpath của task `javac` gồm:
+The classpath of the `javac` task includes:
 
-1. `${classes.dir}` để compiler tìm các lớp ứng dụng mà test cần gọi.
-2. `test.compile.dependencies` để compiler tìm JUnit API và các dependency compile khác.
+1. `${classes.dir}` so the compiler finds application classes that tests need to call.
+2. `test.compile.dependencies` so the compiler finds JUnit API and other compile dependencies.
 
-Nếu test sử dụng thêm thư viện hỗ trợ như thư viện tạo dữ liệu test, thư viện đó cũng phải được khai báo trong configuration `test-compile` hoặc configuration được kế thừa.
+If tests use additional helper libraries such as a test data generation library, that library must also be declared in the `test-compile` configuration or an inherited configuration.
 
-## 9. Chạy test bằng task `<junitlauncher>`
+## 9. Running tests with the `<junitlauncher>` task
 
-Task `<junitlauncher>` tích hợp JUnit Platform với Ant. Task này có trong các phiên bản Ant hỗ trợ JUnit Platform, bắt đầu từ Ant 1.10.3.
+The `<junitlauncher>` task integrates JUnit Platform with Ant. This task is present in Ant versions supporting JUnit Platform, starting from Ant 1.10.3.
 
-Ví dụ target chạy một lớp test:
+Example target running a single test class:
 
 ```xml
 <target name="test" depends="compile-tests">
@@ -408,19 +408,19 @@ Ví dụ target chạy một lớp test:
 </target>
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `printSummary="true"` yêu cầu hiển thị tóm tắt kết quả.
-- `haltOnFailure="true"` làm build dừng với trạng thái thất bại khi test thất bại.
-- `<classpath>` cung cấp các lớp ứng dụng, lớp test và dependency cần khi thực thi.
-- `<test name="...">` chỉ định lớp test cần chạy.
-- Listener `legacy-xml` yêu cầu Ant tạo báo cáo theo định dạng XML tương thích với kiểu báo cáo legacy mà task hỗ trợ.
+- `printSummary="true"` requests displaying a summary of results.
+- `haltOnFailure="true"` causes the build to stop with a failed status when a test fails.
+- `<classpath>` provides application classes, test classes, and dependencies required at execution time.
+- `<test name="...">` specifies the test class to run.
+- The `legacy-xml` listener tells Ant to generate reports in an XML format compatible with the legacy report style supported by the task.
 
-Class path ở đây phải có `junit-platform-launcher` và ít nhất một engine phù hợp với test cần chạy. Nếu chỉ có API, launcher không có engine để thực thi test.
+The classpath here must contain `junit-platform-launcher` and at least one engine suitable for the tests to run. With only the API, the launcher has no engine to execute tests.
 
-### 9.1. Chạy nhiều lớp test
+### 9.1. Running multiple test classes
 
-Có thể khai báo nhiều phần tử `<test>` trong cùng task:
+Multiple `<test>` elements can be declared in the same task:
 
 ```xml
 <junitlauncher printSummary="true" haltOnFailure="true">
@@ -436,11 +436,11 @@ Có thể khai báo nhiều phần tử `<test>` trong cùng task:
 </junitlauncher>
 ```
 
-Mỗi phần tử chỉ định một lớp test. Có thể chia target theo nhóm nếu dự án muốn chạy nhanh một nhóm test trong lúc phát triển và chạy toàn bộ test trong CI.
+Each element specifies one test class. Targets can be split by group if the project wants to quickly run one group of tests during development and run all tests in CI.
 
-### 9.2. Ghi báo cáo XML
+### 9.2. Writing XML reports
 
-Listener `legacy-xml` có thể được dùng để tạo kết quả XML mà các hệ thống CI hoặc công cụ báo cáo có thể đọc:
+The `legacy-xml` listener can be used to generate XML results readable by CI systems or reporting tools:
 
 ```xml
 <junitlauncher printSummary="true" haltOnFailure="true">
@@ -458,11 +458,11 @@ Listener `legacy-xml` có thể được dùng để tạo kết quả XML mà c
 </junitlauncher>
 ```
 
-Để lưu báo cáo trong thư mục riêng, cấu hình output directory theo thuộc tính mà listener của phiên bản Ant đang dùng hỗ trợ, hoặc dùng cấu hình listener tương ứng trong tài liệu task. Hãy giữ báo cáo test tách khỏi thư mục class output để CI có thể thu thập chúng độc lập.
+To save reports in a separate directory, configure the output directory using the attribute supported by the listener of the Ant version in use, or use the corresponding listener configuration in the task documentation. Keep test reports separate from class output directories so CI can collect them independently.
 
-## 10. Ví dụ hoàn chỉnh: Ant, Ivy và JUnit Jupiter
+## 10. Complete example: Ant, Ivy, and JUnit Jupiter
 
-Một dự án mẫu:
+A sample project:
 
 ```text
 ant-junit-demo/
@@ -473,7 +473,7 @@ ant-junit-demo/
 └── src/test/java/com/example/CalculatorTest.java
 ```
 
-### 10.1. Lớp ứng dụng
+### 10.1. Application class
 
 `src/main/java/com/example/Calculator.java`:
 
@@ -487,7 +487,7 @@ public class Calculator {
 }
 ```
 
-### 10.2. Lớp kiểm thử
+### 10.2. Test class
 
 `src/test/java/com/example/CalculatorTest.java`:
 
@@ -506,11 +506,11 @@ class CalculatorTest {
 }
 ```
 
-Lớp test import `org.junit.jupiter.api.Test` và assertion từ Jupiter API. Nó gọi lớp `Calculator`, vì vậy thư mục class của ứng dụng cũng phải nằm trong classpath biên dịch test.
+The test class imports `org.junit.jupiter.api.Test` and assertions from the Jupiter API. It calls the `Calculator` class, so the application's class directory must also be on the test compile classpath.
 
 ### 10.3. `ivysettings.xml`
 
-Ví dụ dùng repository tương thích Maven:
+Example using a Maven-compatible repository:
 
 ```xml
 <ivysettings>
@@ -621,15 +621,15 @@ Ví dụ dùng repository tương thích Maven:
 </project>
 ```
 
-Trong ví dụ này, Ant điều phối các target theo thứ tự phụ thuộc. Ivy resolve dependency trước, `javac` biên dịch ứng dụng, `javac` tiếp theo biên dịch test với API Jupiter, rồi `junitlauncher` sử dụng Launcher và Jupiter Engine để chạy test.
+In this example, Ant orchestrates targets in dependency order. Ivy resolves dependencies first, `javac` compiles the application, the next `javac` compiles tests with the Jupiter API, and then `junitlauncher` uses the Launcher and Jupiter Engine to run tests.
 
-Lưu ý: bản Ant phải có task JUnit Platform `<junitlauncher>` và môi trường phải có Ivy nếu buildfile dùng các task `ivy:*`. Các revision JUnit trong ví dụ cần được thay bằng một bộ phiên bản phù hợp với JDK và chính sách dependency của dự án.
+Note: the Ant distribution must include the JUnit Platform `<junitlauncher>` task and the environment must have Ivy if the buildfile uses `ivy:*` tasks. The JUnit revisions in the example should be replaced with a version set suitable for the project's JDK and dependency policy.
 
-## 11. Tích hợp test JUnit 4 qua Vintage Engine
+## 11. Integrating JUnit 4 tests via Vintage Engine
 
-Một dự án có thể đang chuyển dần từ JUnit 4 sang JUnit Jupiter. Trong giai đoạn chuyển tiếp, có thể chạy cả hai loại test trên cùng JUnit Platform nếu thêm Vintage Engine.
+A project may be gradually migrating from JUnit 4 to JUnit Jupiter. During the transition period, both types of tests can be run on the same JUnit Platform if Vintage Engine is added.
 
-Ví dụ test JUnit 4:
+Example JUnit 4 test:
 
 ```java
 package com.example;
@@ -645,7 +645,7 @@ public class LegacyCalculatorTest {
 }
 ```
 
-Dependency bổ sung trong `ivy.xml`:
+Additional dependencies in `ivy.xml`:
 
 ```xml
 <dependency org="junit"
@@ -659,66 +659,66 @@ Dependency bổ sung trong `ivy.xml`:
             conf="test-runtime->default" />
 ```
 
-Khi chạy JUnit Platform Launcher, cả Jupiter Engine và Vintage Engine có thể được phát hiện trên classpath. Launcher giao test tương ứng cho engine phù hợp.
+When running the JUnit Platform Launcher, both Jupiter Engine and Vintage Engine can be detected on the classpath. The Launcher delegates each test to the corresponding appropriate engine.
 
-Nếu dự án chỉ chạy JUnit 4 và chưa cần JUnit Platform, task Ant truyền thống `<junit>` có thể là lựa chọn riêng. Nếu đã dùng `<junitlauncher>`, hãy bảo đảm Vintage Engine có mặt để JUnit Platform thực thi test legacy.
+If a project only runs JUnit 4 and does not yet need the JUnit Platform, the traditional Ant `<junit>` task may be a separate option. If `<junitlauncher>` is already used, ensure Vintage Engine is present so JUnit Platform executes legacy tests.
 
-## 12. Phân biệt dependency compile và runtime
+## 12. Distinguishing compile and runtime dependencies
 
-Đưa toàn bộ JAR vào mọi classpath có thể khiến cấu hình khó hiểu và che giấu dependency không được khai báo đúng. Tách configuration giúp xác định rõ thư viện nào cần ở từng giai đoạn.
+Putting all JARs on every classpath can make configuration hard to understand and hide improperly declared dependencies. Separating configurations helps identify clearly which libraries are needed at each stage.
 
-| Giai đoạn | Những thành phần thường cần |
+| Stage | Components typically needed |
 |---|---|
-| Biên dịch ứng dụng | Lớp ứng dụng phụ thuộc và thư viện compile của ứng dụng. |
-| Biên dịch test | Lớp ứng dụng, dependency compile của ứng dụng, JUnit API và thư viện test mà mã test import. |
-| Chạy test | Lớp ứng dụng, lớp test, Launcher, Engine, dependency runtime của ứng dụng và test. |
-| Chạy ứng dụng đóng gói | Lớp ứng dụng và dependency runtime được phân phối theo chiến lược của sản phẩm. |
+| Application compile | Dependent application classes and application compile libraries. |
+| Test compile | Application classes, application compile dependencies, JUnit API, and test libraries imported by test code. |
+| Test run | Application classes, test classes, Launcher, Engine, application and test runtime dependencies. |
+| Running packaged application | Application classes and runtime dependencies distributed according to the product's strategy. |
 
-Một số dependency được dùng ở cả compile và runtime. Ví dụ, JUnit Jupiter API có thể xuất hiện trong cây dependency runtime thông qua Engine, dù mã test cần nó trực tiếp ở compile. Điều quan trọng là path của từng task có đủ các lớp cần thiết và không dựa vào classpath toàn cục ngoài ý muốn.
+Some dependencies are used at both compile and runtime. For example, JUnit Jupiter API may appear in the runtime dependency tree via Engine, even though test code needs it directly at compile time. What matters is that each task's path has all required classes and does not rely on an unintended global classpath.
 
-## 13. Các lỗi thường gặp khi cấu hình launcher, engine và classpath
+## 13. Common errors when configuring launcher, engine, and classpath
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Ant báo không tìm thấy task `junitlauncher` | Ant quá cũ hoặc thiếu thư viện task `ant-junitlauncher`. | Dùng Ant từ 1.10.3 trở lên có hỗ trợ task và kiểm tra thư viện task của Ant. |
-| Không tìm thấy `org.junit.jupiter.api.Test` khi biên dịch | Thiếu `junit-jupiter-api` trong test compile classpath. | Thêm API vào configuration test compile và path của `javac` test. |
-| Launcher chạy nhưng không tìm thấy TestEngine | Thiếu engine hoặc engine không tương thích với Platform. | Thêm `junit-jupiter-engine` hoặc engine phù hợp vào runtime classpath. |
-| Không tìm thấy `org.junit.platform.launcher` | Thiếu `junit-platform-launcher` hoặc phiên bản không phù hợp. | Thêm launcher dependency vào test runtime và đồng bộ phiên bản. |
-| Test compile thành công nhưng chạy báo `NoClassDefFoundError` | Runtime classpath thiếu thư viện mà ứng dụng hoặc test cần. | Bổ sung dependency runtime và kiểm tra path truyền cho `junitlauncher`. |
-| JUnit 4 test không được phát hiện | Chưa có Vintage Engine hoặc JUnit 4 API không có trong cấu hình phù hợp. | Thêm `junit-vintage-engine` runtime và `junit:junit` compile khi cần. |
-| Test Jupiter không được phát hiện | Jupiter Engine thiếu, lớp test không được chọn hoặc test không có annotation phù hợp. | Kiểm tra engine, tên lớp trong `<test>` và annotation `org.junit.jupiter.api.Test`. |
-| Lỗi `NoSuchMethodError` trong JUnit | Các module JUnit/Platform không cùng release train hoặc có phiên bản trùng/xung đột. | Đồng bộ phiên bản và xem dependency report. |
-| Build không tìm được lớp ứng dụng trong test | Thiếu `${classes.dir}` trong classpath biên dịch hoặc runtime. | Thêm class output của ứng dụng vào cả hai classpath cần thiết. |
-| Test không tìm thấy tệp dữ liệu | Tài nguyên test không được copy hoặc thư mục làm việc khác dự kiến. | Đưa test resources vào output phù hợp và dùng đường dẫn tài nguyên ổn định. |
-| Máy cá nhân chạy được nhưng CI thất bại | CI thiếu JAR, JDK/Ant khác hoặc repository không truy cập được. | Dùng dependency manager, khóa phiên bản và đồng bộ môi trường build. |
+| Ant reports `junitlauncher` task not found | Ant is too old or missing `ant-junitlauncher` task library. | Use Ant 1.10.3 or later with task support and check Ant's task library. |
+| `org.junit.jupiter.api.Test` not found during compile | Missing `junit-jupiter-api` on test compile classpath. | Add the API to the test compile configuration and the test `javac` path. |
+| Launcher runs but finds no TestEngine | Missing engine or engine incompatible with Platform. | Add `junit-jupiter-engine` or matching engine to runtime classpath. |
+| `org.junit.platform.launcher` not found | Missing `junit-platform-launcher` or mismatched version. | Add launcher dependency to test runtime and align versions. |
+| Test compiles successfully but runtime reports `NoClassDefFoundError` | Runtime classpath is missing a library needed by application or test. | Add runtime dependency and inspect the path passed to `junitlauncher`. |
+| JUnit 4 tests not discovered | Missing Vintage Engine or JUnit 4 API missing from proper configuration. | Add `junit-vintage-engine` runtime and `junit:junit` compile as needed. |
+| Jupiter tests not discovered | Jupiter Engine missing, test class not selected, or test lacks proper annotation. | Check engine, class name in `<test>`, and `org.junit.jupiter.api.Test` annotation. |
+| `NoSuchMethodError` in JUnit | JUnit/Platform modules not on the same release train or duplicate/conflicting versions. | Align versions and inspect the dependency report. |
+| Build cannot find application classes in tests | Missing `${classes.dir}` in compile or runtime classpath. | Add application class output to both required classpaths. |
+| Tests cannot find data files | Test resources not copied or working directory differs from expected. | Put test resources into the appropriate output and use stable resource paths. |
+| Works locally but fails in CI | CI missing JARs, different JDK/Ant, or unreachable repository. | Use a dependency manager, lock versions, and standardize the build environment. |
 
-### 13.1. Khi báo thiếu engine
+### 13.1. When missing engine is reported
 
-Nếu log cho biết không có TestEngine phù hợp, hãy kiểm tra theo thứ tự:
+If logs state that no matching TestEngine is available, check in order:
 
-1. Test viết bằng Jupiter, JUnit 4 hay một framework khác?
-2. Engine tương ứng đã được khai báo chưa?
-3. Engine có nằm trên classpath mà `junitlauncher` sử dụng không?
-4. Phiên bản Engine có tương thích với JUnit Platform Launcher không?
-5. Có dependency conflict khiến một phiên bản khác được chọn không?
+1. Are tests written in Jupiter, JUnit 4, or another framework?
+2. Has the corresponding engine been declared?
+3. Is the engine on the classpath used by `junitlauncher`?
+4. Is the Engine version compatible with JUnit Platform Launcher?
+5. Is there a dependency conflict causing a different version to be selected?
 
-Chỉ có API không đủ để chạy test. Ví dụ, `junit-jupiter-api` giúp compiler hiểu `@Test`, nhưng `junit-jupiter-engine` mới là thành phần thực thi test Jupiter.
+Having only the API is not enough to run tests. For instance, `junit-jupiter-api` helps the compiler understand `@Test`, but `junit-jupiter-engine` is the component that actually executes Jupiter tests.
 
-### 13.2. Khi test compile được nhưng runtime thất bại
+### 13.2. When tests compile but runtime fails
 
-Điều này thường cho thấy classpath biên dịch và classpath chạy không giống nhau. Hãy kiểm tra:
+This usually indicates the compile classpath and runtime classpath are not identical. Check:
 
-- Lớp ứng dụng có trong runtime path không?
-- Dependency runtime của ứng dụng có được resolve không?
-- Engine và Launcher có trong path của task `<junitlauncher>` không?
-- Tài nguyên test có được đưa vào thư mục output không?
-- Có JAR cũ hoặc trùng phiên bản được nạp trước JAR mong muốn không?
+- Are application classes on the runtime path?
+- Are application runtime dependencies resolved?
+- Are Engine and Launcher in the `<junitlauncher>` task's path?
+- Are test resources placed in the output directory?
+- Is an older or duplicate version of a JAR loaded before the intended JAR?
 
-Đừng mặc định classpath của task `javac` được tự động dùng lại cho `junitlauncher`. Mỗi task cần được cấu hình rõ ràng.
+Do not assume the `javac` task's classpath is automatically reused for `junitlauncher`. Each task must be configured explicitly.
 
-## 14. Sơ đồ luồng build kiểm thử
+## 14. Test build flow diagram
 
-Một target test điển hình có thể được mô tả như sau:
+A typical test target can be described as follows:
 
 ```text
 ant test
@@ -726,37 +726,37 @@ ant test
    v
 resolve-dependencies
    |
-   +-- resolve API, launcher, engine và thư viện ứng dụng
+   +-- resolve API, launcher, engine, and application libraries
    |
    v
 compile
    |
-   +-- javac mã nguồn ứng dụng
+   +-- javac application source code
    |
    v
 compile-tests
    |
-   +-- tạo test compile classpath
-   +-- javac mã nguồn test
+   +-- build test compile classpath
+   +-- javac test source code
    |
    v
 test
    |
-   +-- tạo test runtime classpath
-   +-- junitlauncher gọi JUnit Platform Launcher
-   +-- Launcher phát hiện Jupiter/Vintage Engine
-   +-- Engine thực thi test
-   +-- listener ghi kết quả
+   +-- build test runtime classpath
+   +-- junitlauncher invokes JUnit Platform Launcher
+   +-- Launcher discovers Jupiter/Vintage Engine
+   +-- Engine executes tests
+   +-- listener records results
    |
    v
-Build thành công hoặc thất bại theo kết quả test
+Build succeeds or fails based on test results
 ```
 
-Sơ đồ nhấn mạnh rằng dependency phải sẵn sàng trước giai đoạn cần chúng. API phục vụ compile, Launcher và Engine phục vụ runtime, còn các lớp ứng dụng và test phải có mặt ở đúng classpath.
+The diagram emphasizes that dependencies must be ready before the stage that needs them. API serves compilation, Launcher and Engine serve runtime, and application and test classes must be present on the right classpaths.
 
-## 15. Bài thực hành
+## 15. Practice exercise
 
-Tạo một dự án Ant nhỏ với JUnit Jupiter:
+Create a small Ant project with JUnit Jupiter:
 
 ```text
 junit-ant-lab/
@@ -767,45 +767,45 @@ junit-ant-lab/
 └── src/test/java/com/example/CalculatorTest.java
 ```
 
-Thực hiện các bước:
+Perform the steps:
 
-1. Kiểm tra phiên bản Ant và bảo đảm task `<junitlauncher>` có sẵn.
-2. Cấu hình Ivy hoặc chuẩn bị JAR tương thích của JUnit Platform.
-3. Khai báo `junit-jupiter-api` cho test compile.
-4. Khai báo `junit-jupiter-engine` và `junit-platform-launcher` cho test runtime.
-5. Tạo path riêng cho compile test và runtime test.
-6. Biên dịch lớp ứng dụng vào `build/classes`.
-7. Biên dịch lớp test vào `build/test-classes`, với classpath gồm lớp ứng dụng và Jupiter API.
-8. Chạy `CalculatorTest` bằng `<junitlauncher>` với classpath gồm lớp ứng dụng, lớp test, Launcher và Engine.
-9. Bật summary và listener báo cáo để xem kết quả.
-10. Cố ý bỏ `junit-jupiter-engine` khỏi runtime path rồi quan sát thông báo lỗi; khôi phục dependency và chạy lại.
+1. Check the Ant version and ensure the `<junitlauncher>` task is available.
+2. Configure Ivy or prepare compatible JUnit Platform JARs.
+3. Declare `junit-jupiter-api` for test compile.
+4. Declare `junit-jupiter-engine` and `junit-platform-launcher` for test runtime.
+5. Create separate paths for test compile and test runtime.
+6. Compile the application class into `build/classes`.
+7. Compile the test class into `build/test-classes`, with a classpath containing application classes and Jupiter API.
+8. Run `CalculatorTest` with `<junitlauncher>` using a classpath containing application classes, test classes, Launcher, and Engine.
+9. Enable summary and a report listener to view results.
+10. Intentionally remove `junit-jupiter-engine` from the runtime path and observe the error message; restore the dependency and rerun.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. JUnit Platform Launcher thực hiện nhiệm vụ gì?
-2. Vì sao `junit-jupiter-api` không thể thay thế `junit-jupiter-engine`?
-3. Khi nào cần thêm Vintage Engine?
-4. `ant-junitlauncher.jar` khác `junit-platform-launcher.jar` như thế nào?
-5. Vì sao lớp ứng dụng cần nằm trên classpath biên dịch test?
-6. Những thư viện nào cần có trong classpath chạy test Jupiter?
-7. Vì sao không nên cho rằng classpath của `javac` tự động được dùng bởi `junitlauncher`?
-8. Dependency compile và runtime khác nhau ở mục đích nào?
-9. Nếu test compile thành công nhưng báo thiếu engine khi chạy, bạn sẽ kiểm tra những gì?
-10. Vì sao nên đồng bộ phiên bản của các module JUnit Jupiter và JUnit Platform?
+1. What task does JUnit Platform Launcher perform?
+2. Why can `junit-jupiter-api` not replace `junit-jupiter-engine`?
+3. When is Vintage Engine needed?
+4. How does `ant-junitlauncher.jar` differ from `junit-platform-launcher.jar`?
+5. Why must application classes be on the test compile classpath?
+6. Which libraries are needed on the classpath to run Jupiter tests?
+7. Why should you not assume `javac`'s classpath is automatically used by `junitlauncher`?
+8. In what purpose do compile and runtime dependencies differ?
+9. If test compilation succeeds but missing engine is reported at runtime, what will you check?
+10. Why should the versions of JUnit Jupiter and JUnit Platform modules be aligned?
 
-### Đáp án gợi ý
+### Suggested answers
 
-- Launcher khám phá, chọn và điều phối test thông qua các Test Engine.
-- API cung cấp annotation/assertion cho mã test; Engine mới thực thi test Jupiter.
-- Khi cần chạy test JUnit 3 hoặc JUnit 4 qua JUnit Platform.
-- `ant-junitlauncher.jar` cung cấp task tích hợp cho Ant; `junit-platform-launcher.jar` cung cấp Launcher API của JUnit Platform.
-- Vì test có thể tham chiếu các lớp ứng dụng đã biên dịch.
-- Tối thiểu cần lớp ứng dụng, lớp test, JUnit Platform Launcher, engine Jupiter và các dependency runtime liên quan.
-- Mỗi task Ant có classpath riêng; cần cấu hình path rõ ràng cho task chạy test.
-- Compile classpath phục vụ biên dịch mã nguồn; runtime classpath phục vụ nạp và thực thi lớp khi chạy.
-- Kiểm tra engine tương ứng, runtime path, phiên bản engine/launcher và dependency conflict.
-- Các module thuộc cùng release train được phát triển để tương thích; trộn phiên bản tùy ý có thể gây lỗi liên kết như `NoSuchMethodError`.
+- The Launcher discovers, selects, and orchestrates tests through Test Engines.
+- The API provides annotations/assertions for test code; the Engine actually executes Jupiter tests.
+- When JUnit 3 or JUnit 4 tests need to be run through the JUnit Platform.
+- `ant-junitlauncher.jar` provides the integration task for Ant; `junit-platform-launcher.jar` provides JUnit Platform's Launcher API.
+- Because tests may reference compiled application classes.
+- At minimum, application classes, test classes, JUnit Platform Launcher, Jupiter engine, and related runtime dependencies.
+- Each Ant task has its own classpath; a path must be explicitly configured for the test-running task.
+- Compile classpath serves source compilation; runtime classpath serves loading and executing classes at runtime.
+- Check the corresponding engine, runtime path, engine/launcher versions, and dependency conflicts.
+- Modules from the same release train are developed to be compatible; arbitrarily mixing versions can cause linkage errors such as `NoSuchMethodError`.
 
-## Kết luận
+## Conclusion
 
-Khi chạy kiểm thử JUnit Platform từ Ant, hãy phân biệt API, Launcher và Test Engine. JUnit API giúp biên dịch mã test; Launcher điều phối phiên chạy; Engine như Jupiter hoặc Vintage thực thi loại test tương ứng. Task Ant `<junitlauncher>` là phần tích hợp với Ant và cần thư viện task của Ant, trong khi classpath test vẫn phải có JUnit Platform Launcher, Engine, lớp ứng dụng, lớp test và các dependency runtime. Tách rõ test compile classpath và test runtime classpath giúp build dễ hiểu, phát hiện sớm dependency bị thiếu và chạy nhất quán trên máy phát triển lẫn CI.
+When running JUnit Platform tests from Ant, distinguish API, Launcher, and Test Engine. JUnit API enables compiling test code; Launcher orchestrates the run; an Engine such as Jupiter or Vintage executes the corresponding test type. The Ant `<junitlauncher>` task is the integration with Ant and requires Ant's task library, while the test classpath must still include JUnit Platform Launcher, Engine, application classes, test classes, and runtime dependencies. Clearly separating the test compile classpath and test runtime classpath makes the build easy to understand, catches missing dependencies early, and runs consistently on developer machines and CI.

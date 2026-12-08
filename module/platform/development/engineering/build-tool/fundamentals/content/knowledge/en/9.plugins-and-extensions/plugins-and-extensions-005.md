@@ -1,50 +1,50 @@
-# Chọn cấu hình plugin sẵn có hay viết tác vụ tùy chỉnh
+# Choosing Between Configuring Existing Plugins and Writing Custom Tasks
 
-Build tool thường cung cấp plugin để xử lý những công việc phổ biến như biên dịch Java, chạy kiểm thử, đóng gói JAR, tạo tài liệu hoặc kiểm tra chất lượng mã nguồn. Khi một dự án cần thay đổi cách các công việc đó hoạt động, lựa chọn đầu tiên thường là cấu hình plugin đã có. Chỉ khi build cần thực hiện một công việc riêng mà plugin hiện tại không cung cấp, ta mới nên cân nhắc viết task tùy chỉnh.
+Build tools typically provide plugins to handle common tasks such as compiling Java, running tests, packaging JARs, generating documentation, or checking source code quality. When a project needs to change how those tasks work, the first option is usually to configure an existing plugin. Only when the build needs to perform a custom job that existing plugins do not support should you consider writing a custom task.
 
-Quyết định này ảnh hưởng trực tiếp đến độ phức tạp của build, khả năng tái sử dụng, tính ổn định và chi phí bảo trì. Một task tự viết có thể giải quyết yêu cầu rất chính xác, nhưng cũng khiến nhóm phải chịu trách nhiệm về đầu vào, đầu ra, dependency, cache, tương thích Gradle và cách kiểm thử task đó. Ngược lại, plugin sẵn có thường đã xử lý nhiều chi tiết mà dự án không cần tự xây dựng lại.
+This decision directly affects build complexity, reusability, stability, and maintenance cost. A custom task can solve a requirement very precisely, but it also makes the team responsible for its inputs, outputs, dependencies, caching, Gradle compatibility, and testing. Conversely, existing plugins usually handle many details that the project does not need to rebuild from scratch.
 
-## 1. Plugin và task trong Gradle có vai trò gì?
+## 1. What Roles Do Plugins and Tasks Play in Gradle?
 
-**Plugin** là phần mở rộng bổ sung khả năng và quy ước cho build. Một plugin có thể:
+A **plugin** is an extension that adds capabilities and conventions to a build. A plugin can:
 
-- Tạo extension để người dùng khai báo cấu hình ở một nơi có cấu trúc.
-- Đăng ký task và nối các task thành quy trình build.
-- Tạo source set, dependency configuration hoặc thành phần build.
-- Áp dụng quy ước về thư mục, tên artifact và đầu ra.
-- Tích hợp với plugin khác để cung cấp một quy trình hoàn chỉnh.
+- Create extensions so users can declare configuration in a structured place.
+- Register tasks and connect them into a build workflow.
+- Create source sets, dependency configurations, or build components.
+- Apply conventions for directories, artifact names, and outputs.
+- Integrate with other plugins to deliver a complete workflow.
 
-**Task** là một đơn vị công việc trong task graph. Ví dụ, plugin Java tạo các task như `compileJava`, `processResources`, `test` và `jar`. Khi chạy task, Gradle thực thi hành động của nó sau khi các dependency cần thiết đã hoàn thành.
+A **task** is a unit of work in the task graph. For example, the Java plugin creates tasks such as `compileJava`, `processResources`, `test`, and `jar`. When running a task, Gradle executes its action after its required dependencies have completed.
 
-Có thể hình dung mối quan hệ như sau:
+You can visualize the relationship as follows:
 
 ```text
 Build script
     |
     v
-Áp dụng plugin
+Apply plugin
     |
-    +--> Tạo extension / cấu hình mặc định
+    +--> Create extension / default configuration
     |
-    +--> Đăng ký task và dependency
-    |
-    v
-Người dùng cấu hình plugin và task
+    +--> Register tasks and dependencies
     |
     v
-Gradle xây dựng task graph
+User configures plugin and tasks
     |
     v
-Thực thi các task cần thiết
+Gradle constructs task graph
+    |
+    v
+Execute required tasks
 ```
 
-Thông thường, dự án sử dụng plugin để có một tập hợp khả năng và cấu hình các task do plugin quản lý. Viết một task riêng là cách bổ sung một đơn vị công việc; viết plugin riêng là cách đóng gói cấu hình và task thành một khả năng có thể áp dụng lại.
+Normally, a project uses a plugin to gain a set of capabilities and configures the tasks managed by that plugin. Writing a custom task adds a unit of work; writing a custom plugin packages configuration and tasks into a reusable capability.
 
-## 2. Ưu tiên cấu hình plugin sẵn có khi nào?
+## 2. When Should You Prefer Configuring Existing Plugins?
 
-Hãy tìm hiểu plugin hiện có trước khi tự viết task. Nếu yêu cầu chỉ là thay đổi một tham số, đường dẫn, phiên bản, định dạng hoặc hành vi đã được plugin hỗ trợ, cấu hình plugin thường là lựa chọn phù hợp.
+Explore existing plugins before writing your own task. If the requirement is merely changing a parameter, path, version, format, or behavior already supported by a plugin, configuring the plugin is usually the right choice.
 
-Ví dụ, một dự án Java cần chọn JDK 21. Không cần viết task để tìm `javac` hoặc tự gọi compiler. Plugin Java đã hỗ trợ Java toolchain:
+For example, a Java project needs to select JDK 21. You do not need to write a task to find `javac` or invoke the compiler manually. The Java plugin already supports Java toolchains:
 
 ```groovy
 plugins {
@@ -58,9 +58,9 @@ java {
 }
 ```
 
-Ở đây, plugin `java` cung cấp mô hình Java và các task liên quan. Khối `java {}` cấu hình toolchain. Build không cần một task mới chỉ để thực hiện lựa chọn phiên bản Java.
+Here, the `java` plugin provides the Java model and related tasks. The `java {}` block configures the toolchain. The build does not need a new task just to select the Java version.
 
-Một ví dụ khác là thay đổi tên artifact JAR. Plugin Java đã tạo task `jar`, vì vậy chỉ cần cấu hình task đó:
+Another example is changing the JAR artifact name. The Java plugin already creates the `jar` task, so you only need to configure it:
 
 ```groovy
 tasks.named('jar', Jar) {
@@ -69,29 +69,29 @@ tasks.named('jar', Jar) {
 }
 ```
 
-Đoạn cấu hình trên sử dụng task `jar` do plugin Java cung cấp. Nó không tạo một task đóng gói thứ hai và không tự sao chép logic đóng gói JAR.
+This configuration uses the `jar` task provided by the Java plugin. It does not create a second packaging task and does not duplicate JAR packaging logic.
 
-Các trường hợp thường nên dùng cấu hình plugin:
+Cases where configuring a plugin is usually best:
 
-- Chọn phiên bản Java hoặc toolchain.
-- Thay đổi source directory hoặc resource directory theo API của plugin.
-- Cấu hình dependency, repository hoặc variant.
-- Đổi tên, loại hoặc metadata của artifact.
-- Bật/tắt tính năng plugin đã hỗ trợ.
-- Điều chỉnh test framework, báo cáo kiểm thử hoặc tùy chọn compiler.
-- Thay đổi thư mục đầu ra hoặc định dạng mà plugin đã cung cấp thuộc tính cấu hình.
+- Choosing a Java version or toolchain.
+- Changing source or resource directories via the plugin's API.
+- Configuring dependencies, repositories, or variants.
+- Renaming, classifying, or modifying metadata of artifacts.
+- Enabling/disabling features already supported by the plugin.
+- Adjusting the test framework, test reports, or compiler options.
+- Changing output directories or formats where the plugin already provides configuration properties.
 
-Khi một plugin đã có API cấu hình chính thức cho yêu cầu, dùng API đó giúp build diễn đạt ý định rõ hơn và giữ được các dependency, task graph, cache behavior mà plugin đã thiết kế.
+When a plugin already has an official configuration API for a requirement, using that API makes the build's intent clearer and preserves the dependencies, task graph, and caching behavior designed by the plugin.
 
-## 3. Cách tìm khả năng cấu hình trước khi viết task
+## 3. How to Discover Configuration Capabilities Before Writing a Task
 
-Không nên kết luận plugin không hỗ trợ một yêu cầu chỉ vì chưa thấy thuộc tính ngay trong `build.gradle`. Có thể kiểm tra theo trình tự sau:
+Do not conclude a plugin lacks support for a requirement just because you do not immediately see a property in `build.gradle`. Check in this order:
 
-### Xác định plugin nào sở hữu công việc
+### Identify Which Plugin Owns the Work
 
-Đọc khối `plugins {}` và các plugin được áp dụng gián tiếp bởi convention plugin. Xác định task hiện tại được tạo bởi plugin nào và loại task tương ứng là gì.
+Read the `plugins {}` block and plugins applied indirectly by convention plugins. Identify which plugin created the current task and what its task type is.
 
-Ví dụ:
+Example:
 
 ```groovy
 plugins {
@@ -100,11 +100,11 @@ plugins {
 }
 ```
 
-Plugin `java` cung cấp khả năng biên dịch, kiểm thử và đóng gói Java. Plugin `application` bổ sung mô hình ứng dụng có điểm vào và các task liên quan đến chạy hoặc phân phối ứng dụng.
+The `java` plugin provides Java compilation, testing, and packaging. The `application` plugin adds the runnable application model with an entry point and tasks for running or distributing the application.
 
-### Tìm extension và task type
+### Locate Extensions and Task Types
 
-Tài liệu plugin thường mô tả extension, thuộc tính, task và cách cấu hình. Với Gradle, có thể xem task graph hoặc danh sách task bằng các lệnh như:
+Plugin documentation typically describes extensions, properties, tasks, and configuration options. In Gradle, you can inspect the task graph or task list with commands such as:
 
 ```bash
 ./gradlew tasks
@@ -112,7 +112,7 @@ Tài liệu plugin thường mô tả extension, thuộc tính, task và cách c
 ./gradlew help --task jar
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat tasks
@@ -120,34 +120,34 @@ Trên Windows:
 .\gradlew.bat help --task jar
 ```
 
-Các lệnh này giúp khám phá task và mô tả task. Tài liệu plugin và API của task type vẫn là nơi xác nhận thuộc tính nào được hỗ trợ và ý nghĩa của chúng.
+These commands help discover tasks and their descriptions. Plugin documentation and task type APIs remain the authoritative place to confirm supported properties and their semantics.
 
-### Kiểm tra API công khai trước khi can thiệp sâu
+### Check Public APIs Before Reaching Deeper
 
-Ưu tiên extension và property công khai. Tránh sửa trực tiếp trường nội bộ, gọi API chưa được hỗ trợ hoặc phụ thuộc vào tên task nội bộ không có cam kết ổn định. Một cấu hình dựa trên implementation detail có thể hỏng khi nâng cấp plugin dù yêu cầu nghiệp vụ không đổi.
+Prefer public extensions and properties. Avoid mutating internal fields directly, calling unsupported APIs, or relying on internal task names without stability guarantees. Configuration built on implementation details can break on plugin upgrades even when business requirements stay the same.
 
-### Tìm plugin chuyên dụng đã có
+### Search for Existing Dedicated Plugins
 
-Nếu yêu cầu thuộc một lĩnh vực phổ biến nhưng plugin hiện tại không xử lý, hãy xem có plugin chuyên dụng phù hợp không. Ví dụ: sinh mã từ OpenAPI, kiểm tra dependency, tạo container image hoặc phân tích chất lượng mã. Một plugin chuyên dụng thường đã đóng gói các task, input/output và tích hợp cần thiết.
+If the requirement falls into a common domain not handled by current plugins, check if an existing dedicated plugin fits—for example, generating code from OpenAPI, checking dependencies, building container images, or analyzing code quality. A specialized plugin usually already packages the needed tasks, inputs/outputs, and integrations.
 
-Khi chọn plugin bên ngoài, cần cân nhắc mức độ duy trì, tài liệu, tương thích Gradle, giấy phép, quyền truy cập và nguồn phát hành. Không nên thêm plugin chỉ vì nó có tên gần giống yêu cầu; cần xác nhận nó thực sự hỗ trợ hành vi dự án cần.
+When choosing an external plugin, weigh maintenance activity, documentation, Gradle compatibility, license, required permissions, and publishing source. Do not add a plugin just because its name sounds close to the requirement; verify that it actually supports the behavior the project needs.
 
-## 4. Khi nào cần viết task tùy chỉnh?
+## 4. When Do You Need to Write a Custom Task?
 
-Task tùy chỉnh phù hợp khi build cần thực hiện một thao tác có ý nghĩa riêng đối với dự án và không được plugin hiện có cung cấp qua cấu hình.
+A custom task is appropriate when the build must perform an operation specific to the project that existing plugins do not provide via configuration.
 
-Ví dụ:
+Examples:
 
-- Sinh một tệp metadata nội bộ từ dữ liệu module.
-- Kiểm tra một quy ước riêng của repository trước khi đóng gói.
-- Chuyển đổi một định dạng dữ liệu đặc thù sang định dạng mà ứng dụng sử dụng.
-- Tổng hợp nhiều đầu ra thành một catalog theo quy tắc nghiệp vụ của dự án.
-- Tạo báo cáo nội bộ từ các tệp đầu vào đã được khai báo.
-- Kiểm tra tính nhất quán giữa các file cấu hình riêng của tổ chức.
+- Generating an internal metadata file from module data.
+- Validating a repository-specific convention prior to packaging.
+- Transforming a custom data format into a format used by the application.
+- Aggregating multiple outputs into a catalog according to project business rules.
+- Producing an internal report from declared input files.
+- Checking consistency across organization-specific configuration files.
 
-Điểm chung là task thực hiện một công việc có đầu vào, đầu ra và kết quả xác định được. Task mới cần có lý do tồn tại rõ ràng, không chỉ là cách viết lại một task đã có.
+The common thread is that the task performs a unit of work with identifiable inputs, outputs, and results. A new task must have a clear reason to exist, rather than simply rewriting an existing task.
 
-Ví dụ, dự án muốn tạo `build/generated/source-index.txt`, liệt kê tên các tệp Java trong source directory để phục vụ một bước đóng gói nội bộ. Plugin Java không có thuộc tính cấu hình sẵn để tạo đúng báo cáo riêng này. Ta có thể viết task:
+For example, suppose a project wants to generate `build/generated/source-index.txt`, listing the names of Java files in the source directory for an internal packaging step. The Java plugin has no built-in property to create this exact custom report. You can write a task:
 
 ```groovy
 import org.gradle.api.DefaultTask
@@ -188,15 +188,15 @@ tasks.register('generateSourceIndex', GenerateSourceIndex) {
 }
 ```
 
-Task này khai báo rõ input file collection và output file. Nó sắp xếp tên tệp trước khi ghi để kết quả ổn định khi thứ tự duyệt file system thay đổi. Đầu ra nằm trong `build/`, không ghi vào source tree.
+This task explicitly declares an input file collection and an output file. It sorts filenames before writing so the result stays deterministic even if filesystem traversal order varies. The output lives under `build/`, never written into the source tree.
 
-Đây là ví dụ minh họa một công việc riêng. Trong một dự án lớn, task class nên được đặt trong build logic phù hợp, có kiểm thử và API cấu hình rõ ràng, thay vì lặp lại class trong nhiều build script.
+This is an illustrative example of a custom job. In a large project, the task class should live in appropriate build logic with tests and a clear configuration API, rather than duplicating classes across multiple build scripts.
 
-## 5. Phân biệt cấu hình task có sẵn với tạo task mới
+## 5. Distinguishing Configuring an Existing Task from Creating a New Task
 
-Hai đoạn sau có vẻ gần nhau nhưng ý nghĩa khác nhau.
+The two snippets below look similar, yet have different meanings.
 
-**Cấu hình task đã tồn tại:**
+**Configuring an existing task:**
 
 ```groovy
 tasks.named('jar', Jar) {
@@ -204,9 +204,9 @@ tasks.named('jar', Jar) {
 }
 ```
 
-Đoạn này lấy task `jar` do plugin Java đăng ký và thay đổi thuộc tính của nó. Task graph vẫn có một task đóng gói JAR theo vai trò đó.
+This retrieves the `jar` task registered by the Java plugin and modifies its property. The task graph still contains one JAR packaging task fulfilling that role.
 
-**Đăng ký task mới:**
+**Registering a new task:**
 
 ```groovy
 tasks.register('copyApplicationJar', Copy) {
@@ -215,15 +215,15 @@ tasks.register('copyApplicationJar', Copy) {
 }
 ```
 
-Đoạn này tạo thêm một task `copyApplicationJar` để sao chép artifact đã được task `jar` tạo. Đây là công việc riêng nên nó có một tên, đầu vào và mục đích riêng.
+This creates an additional task `copyApplicationJar` to copy the artifact produced by the `jar` task. Because it is separate work, it has its own name, inputs, and purpose.
 
-Nếu mục tiêu chỉ là đổi tên artifact, task sao chép mới là không cần thiết. Nếu mục tiêu là đưa JAR vào một thư mục phân phối khác, task sao chép có thể có ý nghĩa. Hãy đặt tên task theo công việc thực tế và dùng API task provider để nối đầu ra với đầu vào.
+If the goal is merely renaming the artifact, a new copy task is unnecessary. If the goal is placing the JAR into a separate distribution directory, a copy task can make sense. Name tasks after the actual work performed and use task provider APIs to connect outputs to inputs.
 
-## 6. Không dùng task tùy chỉnh để thay thế cấu hình đơn giản
+## 6. Do Not Use Custom Tasks to Replace Simple Configuration
 
-Một lỗi thiết kế thường gặp là viết task gọi trực tiếp công cụ dòng lệnh để làm việc mà plugin đã hỗ trợ.
+A common design mistake is writing a task that directly invokes command-line tools to do work already supported by a plugin.
 
-Ví dụ, tự gọi `javac` bằng `Exec` để biên dịch Java:
+For example, manually calling `javac` with `Exec` to compile Java:
 
 ```groovy
 tasks.register('compileManually', Exec) {
@@ -231,22 +231,22 @@ tasks.register('compileManually', Exec) {
 }
 ```
 
-Đây là cách làm thiếu nhiều thông tin mà plugin Java đã quản lý: source set, classpath, toolchain, incremental compilation, dependency giữa task, compiler options, annotation processor và các tích hợp khác. Khi dự án lớn lên, nhóm sẽ phải tự bổ sung từng phần và dễ tạo ra một quy trình biên dịch khác với quy ước chuẩn.
+This approach omits substantial information already managed by the Java plugin: source sets, classpaths, toolchains, incremental compilation, inter-task dependencies, compiler options, annotation processors, and other integrations. As the project grows, the team would have to manually re-implement each part and easily end up with a compilation workflow incompatible with standard conventions.
 
-Nếu yêu cầu là biên dịch Java, hãy dùng plugin Java và cấu hình task/compiler phù hợp. `Exec` chỉ nên được dùng khi thật sự cần gọi một chương trình bên ngoài mà build model không có API tích hợp thích hợp, và khi đầu vào/đầu ra của lệnh đó được khai báo chính xác.
+If the requirement is compiling Java, use the Java plugin and configure its tasks/compiler accordingly. `Exec` should only be used when you genuinely need to invoke an external program for which the build model has no suitable built-in API, and when that command's inputs and outputs are declared accurately.
 
-Tương tự, không nên tự tạo task đóng gói JAR bằng cách zip thư mục class nếu plugin Java đã cung cấp task `jar` và các thuộc tính cấu hình tương ứng. Task tùy chỉnh chỉ hợp lý khi sản phẩm cần tạo có quy tắc khác thực sự.
+Similarly, avoid writing a custom task to package a JAR by zipping the classes directory when the Java plugin already provides the `jar` task and its configuration properties. A custom task only makes sense when the artifact to produce follows genuinely different rules.
 
-## 7. Khi nào cần convention plugin hoặc custom plugin?
+## 7. When Do You Need a Convention Plugin or Custom Plugin?
 
-Một task tùy chỉnh giải quyết một đơn vị công việc. Nếu cùng một cấu hình hoặc nhóm task được lặp lại ở nhiều module, việc sao chép các khối `tasks.register(...)` sẽ làm build script dài và dễ lệch nhau.
+A custom task solves one unit of work. If the same configuration or group of tasks is repeated across multiple modules, copying `tasks.register(...)` blocks makes build scripts verbose and prone to drift.
 
-Khi logic build cần được tái sử dụng, hãy cân nhắc đóng gói nó thành plugin:
+When build logic needs reuse, consider packaging it as a plugin:
 
-- **Convention plugin:** áp dụng các quy ước và cấu hình thống nhất cho một nhóm project, ví dụ tất cả module Java dùng cùng toolchain, test configuration và quy tắc đóng gói.
-- **Custom plugin:** cung cấp một khả năng build mới, có thể gồm extension, task, dependency configuration và tích hợp với plugin khác.
+- **Convention plugin:** applies standardized conventions and configuration to a group of projects, such as all Java modules sharing the same toolchain, test configuration, and packaging rules.
+- **Custom plugin:** delivers a new build capability, potentially including extensions, tasks, dependency configurations, and integrations with other plugins.
 
-Ví dụ, nếu mười module đều cần tạo source index theo cùng một quy tắc, có thể đặt task type `GenerateSourceIndex` và plugin đăng ký task cho từng module. Người dùng chỉ cần áp dụng plugin:
+For example, if ten modules all need to generate a source index under the same rule, you can put the `GenerateSourceIndex` task type and task registration into a plugin. Users simply apply the plugin:
 
 ```groovy
 plugins {
@@ -254,23 +254,23 @@ plugins {
 }
 ```
 
-Plugin chịu trách nhiệm chọn source set, cấu hình output path và nối task vào lifecycle phù hợp. Các module không phải sao chép implementation.
+The plugin is responsible for selecting source sets, configuring output paths, and wiring the task into the appropriate lifecycle. Modules do not duplicate the implementation.
 
-Một dấu hiệu nên tách plugin là khi logic:
+Signs you should extract a plugin include when the logic:
 
-- Được dùng ở nhiều project hoặc nhiều repository.
-- Có nhiều tùy chọn cấu hình cần một API ổn định.
-- Đăng ký một nhóm task có quan hệ với nhau.
-- Cần kiểm thử độc lập và versioning.
-- Có trách nhiệm build rõ ràng, đủ lớn để tồn tại lâu dài.
+- Is used across multiple projects or repositories.
+- Has multiple configuration options needing a stable API.
+- Registers a group of interrelated tasks.
+- Needs independent testing and versioning.
+- Has a clear build responsibility substantial enough to persist long-term.
 
-Không cần tạo plugin riêng cho một thao tác rất nhỏ chỉ xuất hiện một lần. Có thể bắt đầu bằng task cục bộ, sau đó trích xuất thành convention plugin khi nhu cầu tái sử dụng thực sự xuất hiện.
+Do not create a dedicated plugin for a tiny one-off operation. You can start with a local task, then extract it into a convention plugin once actual reuse needs emerge.
 
-## 8. Cấu hình plugin và task theo cách an toàn với Gradle
+## 8. Configuring Plugins and Tasks Safely in Gradle
 
-Khi cấu hình task đã tồn tại, ưu tiên API lazy như `tasks.named(...)` thay vì truy cập task eager không cần thiết. Khi đăng ký task mới, ưu tiên `tasks.register(...)` và giữ lại `TaskProvider`.
+When configuring existing tasks, prefer lazy APIs such as `tasks.named(...)` rather than unnecessary eager task access. When registering new tasks, prefer `tasks.register(...)` and keep the `TaskProvider`.
 
-Ví dụ:
+Example:
 
 ```groovy
 def indexTask = tasks.register('generateSourceIndex', GenerateSourceIndex) {
@@ -285,80 +285,80 @@ tasks.named('check') {
 }
 ```
 
-`tasks.register` đăng ký task theo cơ chế lazy. Task không cần được tạo và cấu hình hoàn chỉnh ngay trong giai đoạn configuration nếu build chưa cần nó. `tasks.named` cũng cho phép cấu hình task hiện có mà không yêu cầu tạo tất cả task ngay lập tức.
+`tasks.register` registers the task lazily. The task does not need to be instantiated and fully configured during the configuration phase if the build does not need it. `tasks.named` also allows configuring an existing task without forcing immediate realization of all tasks.
 
-Với plugin do bên thứ ba cung cấp, hãy sử dụng task type hoặc extension công khai. Tránh tìm task bằng cách quét tên rồi sửa thuộc tính nội bộ không có cam kết API. Nếu plugin cung cấp provider của output, hãy nối provider đó trực tiếp sang input của task tiêu thụ.
+For third-party plugins, use public task types or extensions. Avoid finding tasks by scanning names and mutating internal properties without API guarantees. If a plugin provides an output provider, wire that provider directly into the consuming task's input.
 
-## 9. Khai báo input và output khi viết task tùy chỉnh
+## 9. Declaring Inputs and Outputs When Writing Custom Tasks
 
-Task tùy chỉnh cần mô tả những dữ liệu quyết định kết quả. Đây là điều kiện để Gradle thực hiện up-to-date checking, caching và lập task graph chính xác.
+Custom tasks must describe the data that determines their result. This is required for Gradle to perform up-to-date checking, caching, and accurate task graph construction.
 
-Các annotation thường gặp:
+Common annotations:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| `@Input` | Một giá trị đơn giản ảnh hưởng đến kết quả |
-| `@InputFile` | Một tệp đầu vào |
-| `@InputFiles` | Một tập hợp tệp đầu vào |
-| `@InputDirectory` | Một thư mục đầu vào |
-| `@Classpath` | Các tệp được sử dụng như classpath |
-| `@OutputFile` | Một tệp do task tạo hoặc cập nhật |
-| `@OutputDirectory` | Một thư mục đầu ra do task quản lý |
-| `@Internal` | Thuộc tính nội bộ, không tham gia fingerprint input/output |
-| `@Nested` | Một nhóm thuộc tính có cấu trúc cần được Gradle kiểm tra tiếp |
+| `@Input` | A simple value affecting the output |
+| `@InputFile` | A single input file |
+| `@InputFiles` | A collection of input files |
+| `@InputDirectory` | An input directory |
+| `@Classpath` | Files used as a classpath |
+| `@OutputFile` | A file created or updated by the task |
+| `@OutputDirectory` | An output directory managed by the task |
+| `@Internal` | Internal property not participating in input/output fingerprinting |
+| `@Nested` | A structured group of properties for Gradle to inspect recursively |
 
-Ví dụ, nếu task đọc template và một giá trị tên module để sinh tệp, cả template và tên module đều là input. Nếu chỉ khai báo output mà bỏ qua template, Gradle có thể không biết rằng thay đổi template cần làm task chạy lại.
+For example, if a task reads a template and a module name value to generate a file, both the template and the module name are inputs. If you only declare the output while omitting the template, Gradle may not know that modifying the template requires re-running the task.
 
-Với input file, cần chọn path sensitivity phù hợp. `PathSensitivity.RELATIVE` thường hữu ích khi vị trí tương đối trong cây input có ý nghĩa nhưng đường dẫn tuyệt đối của workspace không nên làm thay đổi kết quả cache. Nếu đường dẫn tuyệt đối là một phần của ngữ nghĩa, lựa chọn sensitivity phải phản ánh điều đó.
+For input files, choose the appropriate path sensitivity. `PathSensitivity.RELATIVE` is often useful when relative positions within the input tree matter, while the workspace's absolute path should not invalidate the cache. If the absolute path is part of the semantics, the sensitivity setting must reflect that.
 
-Đầu ra cũng phải đúng với hành vi thực tế. Nếu task ghi nhiều file trong một cây, khai báo output directory mà task thực sự sở hữu. Không khai báo một thư mục cha rộng chứa đầu ra của nhiều task độc lập.
+Outputs must also match actual behavior. If a task writes multiple files within a tree, declare the output directory the task actually owns. Never declare a broad parent directory containing outputs of multiple independent tasks.
 
-## 10. Tính xác định, idempotency và side effect
+## 10. Determinism, Idempotency, and Side Effects
 
-Một task tốt nên tạo cùng kết quả khi đầu vào và cấu hình giống nhau. Nếu task phụ thuộc vào thời gian hiện tại, thứ tự duyệt file không ổn định, biến môi trường không khai báo hoặc dữ liệu mạng không được mô hình hóa, build cache và incremental build có thể cho kết quả sai.
+A well-designed task should produce identical output given identical inputs and configuration. If a task depends on current wall-clock time, unstable file traversal order, undeclared environment variables, or unmodeled network data, the build cache and incremental builds can yield incorrect results.
 
-Ví dụ, task tạo danh sách file nên sắp xếp danh sách trước khi ghi. Task tạo JSON nên có thứ tự key/record ổn định nếu định dạng cho phép. Task không nên đọc một biến môi trường tùy ý trong `doLast` mà không khai báo nó là input.
+For example, a task listing files should sort the list before writing. A task producing JSON should maintain stable key/record ordering if the format allows. A task should not read an arbitrary environment variable inside `doLast` without declaring it as an input.
 
-**Idempotency** có nghĩa là chạy lại với cùng đầu vào không làm kết quả tích lũy sai lệch. Ví dụ, ghi nối thêm một dòng vào output mỗi lần task chạy có thể tạo dữ liệu lặp. Thông thường, task generator nên tạo lại nội dung từ input và ghi thành kết quả hoàn chỉnh.
+**Idempotency** means re-running with the same inputs does not accumulate corrupted output. For instance, appending a line to an output file on every run can produce duplicate entries. Normally, a generator task should regenerate content from inputs and write a complete result.
 
-Các side effect như gửi request, publish artifact, xóa dữ liệu bên ngoài hoặc cập nhật hệ thống từ xa cần được mô hình hóa rõ. Không nên đưa chúng vào một task được kỳ vọng chạy thường xuyên, có thể được cache hoặc tự động chạy lại mà không có chính sách kiểm soát phù hợp.
+Side effects such as sending requests, publishing artifacts, deleting external data, or updating remote systems must be modeled explicitly. Avoid placing them in tasks expected to run frequently, be cached, or re-run automatically without appropriate control policies.
 
-## 11. Kiểm thử task và plugin tùy chỉnh
+## 11. Testing Custom Tasks and Plugins
 
-Khi task trở thành một phần của build logic được tái sử dụng, cần kiểm thử hành vi của nó. Có thể dùng Gradle TestKit để chạy build mẫu trong một project tạm và quan sát kết quả.
+Once a task becomes part of reusable build logic, its behavior must be tested. You can use Gradle TestKit to run sample builds in a temporary project and observe outcomes.
 
-Những tình huống đáng kiểm tra:
+Scenarios worth testing:
 
-- Task tạo đúng đầu ra khi chạy lần đầu.
-- Thay đổi input làm task chạy lại và nội dung output được cập nhật.
-- Không thay đổi input thì task có thể được đánh dấu `UP-TO-DATE` khi phù hợp.
-- Đầu ra cũ không còn cần thiết được xử lý đúng.
-- Task consumer nhận đúng output và có dependency phù hợp.
-- Hai task độc lập không ghi chồng đầu ra.
-- Cấu hình sai hoặc thiếu input bắt buộc tạo thông báo lỗi rõ ràng.
-- Plugin áp dụng được trong project mẫu và không phụ thuộc vào thứ tự cấu hình ngẫu nhiên.
+- The task produces the expected output on the first run.
+- Changing an input causes the task to re-run and update output content.
+- Keeping inputs unchanged allows the task to be marked `UP-TO-DATE` when appropriate.
+- Stale outputs no longer needed are handled cleanly.
+- Consumer tasks receive the expected output with proper dependencies.
+- Two independent tasks do not overwrite each other's outputs.
+- Misconfiguration or missing required inputs yield clear error messages.
+- The plugin applies cleanly in a sample project without relying on accidental configuration ordering.
 
-Không nên kiểm thử chỉ bằng cách gọi method nội bộ của task. Cần có ít nhất một kiểm thử qua Gradle build thực tế để xác nhận cách task được đăng ký, cấu hình và thực thi trong task graph.
+Do not test solely by invoking internal methods on the task class. Include at least one test through an actual Gradle build to verify how the task is registered, configured, and executed within the task graph.
 
-## 12. Cân nhắc chi phí bảo trì và tương thích
+## 12. Weighing Maintenance Cost and Compatibility
 
-Trước khi tự viết task, hãy cân nhắc ai sẽ duy trì nó và trong bao lâu. Task đơn giản có thể nhanh chóng trở thành một phần quan trọng của pipeline phát hành. Khi đó, cần theo dõi:
+Before writing a custom task, consider who will maintain it and for how long. A simple task can quickly become a critical part of the release pipeline. When that happens, you must track:
 
-- API Gradle mà task sử dụng.
-- Phiên bản Gradle tối thiểu được hỗ trợ.
-- Tương thích với configuration cache nếu dự án yêu cầu.
-- Tương thích với build cache và parallel execution.
-- Tính đúng đắn của input/output declaration.
-- Khả năng chạy trên Windows, Linux và macOS nếu repository hỗ trợ nhiều hệ điều hành.
-- Cách phát hành và nâng cấp plugin nếu logic được chia sẻ.
+- Gradle APIs used by the task.
+- Minimum supported Gradle version.
+- Compatibility with the configuration cache if required by the project.
+- Compatibility with the build cache and parallel execution.
+- Accuracy of input/output declarations.
+- Cross-platform execution on Windows, Linux, and macOS if the repository supports multiple operating systems.
+- Plugin release and upgrade processes if logic is shared.
 
-Task viết bằng `doLast` có thể phù hợp với thao tác nhỏ, cục bộ và ít cần tái sử dụng. Khi logic lớn hơn, nên dùng task type có property được khai báo rõ, tách implementation khỏi build script và kiểm thử bằng TestKit.
+A task written with `doLast` can fit small, local operations with little need for reuse. As logic grows, use a task class with explicitly declared properties, extract implementation out of the build script, and test it with TestKit.
 
-Nếu plugin hiện có hỗ trợ yêu cầu nhưng API cấu hình chưa rõ, hãy đọc tài liệu hoặc kiểm tra implementation công khai trước khi viết task thay thế. Việc tự tạo task có thể làm mất tích hợp với task graph mà plugin đã cung cấp.
+If an existing plugin supports the requirement but its configuration API is unclear, read the documentation or inspect its public APIs before writing a replacement task. Writing your own task can break task graph integrations already provided by the plugin.
 
-## 13. Maven: cấu hình plugin hay viết Mojo riêng?
+## 13. Maven: Configuring a Plugin or Writing a Custom Mojo?
 
-Maven cũng có cùng lựa chọn ở cấp khái niệm. Trước tiên, cấu hình plugin và goal có sẵn trong `pom.xml`. Ví dụ, Maven Compiler Plugin có thể được cấu hình để chọn release Java:
+Maven faces the same choice conceptually. First, configure existing plugins and goals in `pom.xml`. For example, the Maven Compiler Plugin can be configured to set the Java release:
 
 ```xml
 <plugin>
@@ -371,109 +371,109 @@ Maven cũng có cùng lựa chọn ở cấp khái niệm. Trước tiên, cấu
 </plugin>
 ```
 
-Nếu yêu cầu là biên dịch theo Java 21, cấu hình goal/plugin đã có là đủ. Không cần viết Maven plugin riêng để gọi `javac`.
+If the requirement is compiling for Java 21, configuring the existing goal/plugin is enough. There is no need to write a custom Maven plugin to invoke `javac`.
 
-Nếu dự án cần một thao tác build đặc thù, có thể viết Maven plugin với một Mojo riêng. Mojo là đơn vị thực thi của Maven plugin, tương tự vai trò một goal. Mojo cần khai báo parameter, input/output và phase phù hợp. Nếu logic được dùng ở nhiều module hoặc nhiều dự án, đóng gói nó thành plugin giúp tái sử dụng và versioning.
+If the project needs a specialized build operation, you can write a Maven plugin with a custom Mojo. A Mojo is the execution unit of a Maven plugin, analogous to a goal. A Mojo must declare parameters, inputs/outputs, and an appropriate phase. If the logic is used across multiple modules or projects, packaging it as a plugin enables reuse and versioning.
 
-Dù dùng Gradle hay Maven, quyết định vẫn dựa trên câu hỏi: yêu cầu đã được plugin hỗ trợ qua cấu hình chưa, hay dự án thực sự cần một công việc mới?
+Whether using Gradle or Maven, the decision still rests on one question: is the requirement already supported by an existing plugin via configuration, or does the project genuinely need a new unit of work?
 
-## 14. Quy trình ra quyết định
+## 14. Decision Workflow
 
-Có thể dùng quy trình sau trước khi thêm task hoặc plugin:
+Use the following workflow before adding a task or plugin:
 
 ```text
-Xác định yêu cầu build
+Identify build requirement
         |
         v
-Plugin hiện tại có hỗ trợ qua extension/property?
+Does an existing plugin support it via extension/property?
         |
    +----+----+
    |         |
-  Có        Không
+  Yes        No
    |         |
    v         v
-Cấu hình    Có plugin chuyên dụng phù hợp?
+Configure  Is there a suitable dedicated plugin?
 plugin          |
            +----+----+
            |         |
-          Có        Không
+          Yes        No
            |         |
            v         v
-       Áp dụng     Có cần một thao tác build riêng?
-       plugin            |
+        Apply     Is a custom build operation needed?
+        plugin           |
                   +------+------+
                   |             |
-                 Không         Có
+                 No            Yes
                   |             |
                   v             v
-          Xem lại yêu cầu    Viết task tùy chỉnh
+          Review requirement  Write custom task
                                 |
                                 v
-                      Logic có cần tái sử dụng?
+                      Does logic need reuse?
                                 |
                          +------+------+
                          |             |
-                        Không         Có
+                        No            Yes
                          |             |
                          v             v
-                    Task cục bộ   Convention/custom plugin
+                    Local task    Convention/custom plugin
 ```
 
-Đây là hướng dẫn lựa chọn, không phải quy tắc máy móc. Có thể có plugin chuyên dụng nhưng không phù hợp về bảo trì, bảo mật hoặc tương thích. Cũng có thể yêu cầu cần nhiều task riêng rồi được đóng gói thành plugin. Điều quan trọng là xác định rõ phạm vi và trách nhiệm trước khi triển khai.
+This is a decision guide, not a rigid mechanical rule. A dedicated plugin might exist yet be unsuitable due to maintenance, security, or compatibility concerns. Conversely, a requirement might need several custom tasks packaged into a plugin. What matters is clarifying scope and responsibility before implementing.
 
-## 15. Bảng so sánh các lựa chọn
+## 15. Comparison Table of Options
 
-| Lựa chọn | Khi phù hợp | Ưu điểm | Chi phí cần cân nhắc |
+| Option | When Appropriate | Advantages | Costs to Consider |
 |---|---|---|---|
-| Cấu hình plugin sẵn có | Plugin đã hỗ trợ hành vi cần thiết | Ít code, tận dụng task graph và tích hợp hiện có | Cần hiểu đúng API và giới hạn plugin |
-| Dùng plugin chuyên dụng | Công việc phổ biến có plugin được duy trì tốt | Không phải tự xây dựng toàn bộ workflow | Thêm dependency plugin và phụ thuộc vào vòng đời của nó |
-| Task tùy chỉnh cục bộ | Một thao tác riêng, phạm vi một project | Đúng nhu cầu, có thể triển khai nhanh | Nhóm phải duy trì logic và input/output |
-| Convention plugin | Quy tắc build dùng lại trong nhiều module | Cấu hình nhất quán, giảm sao chép | Cần thiết kế API, versioning và kiểm thử |
-| Custom plugin đầy đủ | Một khả năng build mới có nhiều task/extension | Đóng gói trách nhiệm rõ, tái sử dụng rộng | Chi phí phát triển và tương thích cao hơn |
+| Configure existing plugin | Plugin already supports the needed behavior | Minimal code, leverages existing task graph and integrations | Requires understanding plugin APIs and limits |
+| Use dedicated plugin | Common task with a well-maintained plugin | Avoids building the entire workflow yourself | Adds plugin dependency and ties you to its lifecycle |
+| Local custom task | One custom operation scoped to a single project | Exact fit, quick to implement | Team must maintain logic and inputs/outputs |
+| Convention plugin | Build rules reused across multiple modules | Consistent config, eliminates duplication | Requires API design, versioning, and testing |
+| Full custom plugin | A new build capability with multiple tasks/extensions | Clear encapsulation of responsibilities, broad reuse | Higher development and compatibility overhead |
 
-## 16. Ví dụ quyết định trong một dự án Java
+## 16. Decision Example in a Java Project
 
-Giả sử dự án có ba yêu cầu:
+Suppose a project has three requirements:
 
-**Yêu cầu A: đổi phiên bản Java sang 21.** Plugin Java hỗ trợ toolchain. Chọn cấu hình plugin, không viết task mới.
+**Requirement A: switch the Java version to 21.** The Java plugin supports toolchains. Choose plugin configuration; do not write a new task.
 
-**Yêu cầu B: đổi tên file JAR và thêm classifier `all`.** Nếu task/plugin đóng gói hiện có hỗ trợ các thuộc tính cần thiết, hãy cấu hình task đó hoặc dùng plugin đóng gói phù hợp. Không tạo task JAR mới chỉ để thay đổi tên.
+**Requirement B: rename the JAR file and add classifier `all`.** If the existing packaging task/plugin supports the needed properties, configure that task or use an appropriate packaging plugin. Do not create a new JAR task solely to rename the file.
 
-**Yêu cầu C: tạo tệp `module-catalog.json` từ metadata của nhiều module theo schema nội bộ.** Đây là công việc riêng của repository. Mỗi producer nên tạo metadata đầu ra riêng; một task tổng hợp đọc các đầu ra đó, kiểm tra schema, sắp xếp dữ liệu và tạo `module-catalog.json`. Nếu nhiều module dùng cùng logic, đóng gói task và quy tắc cấu hình vào convention plugin.
+**Requirement C: generate `module-catalog.json` from metadata across multiple modules using an internal schema.** This is custom repository-specific work. Each producer should generate its own output metadata; an aggregator task reads those outputs, validates the schema, sorts data, and writes `module-catalog.json`. If multiple modules share the same logic, package the task and configuration rules into a convention plugin.
 
-Ba yêu cầu có vẻ đều liên quan đến build nhưng thuộc ba mức khác nhau: cấu hình tính năng có sẵn, cấu hình task có sẵn và tạo công việc mới. Phân biệt đúng mức giúp tránh thêm code không cần thiết và giữ task graph dễ hiểu.
+All three requirements appear build-related yet sit at three distinct levels: configuring a built-in feature, configuring an existing task, and creating new work. Distinguishing these levels avoids unnecessary code and keeps the task graph easy to understand.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Có thể dùng task tùy chỉnh cho mọi thay đổi build | Thay đổi thuộc tính mà plugin đã hỗ trợ nên được cấu hình qua API của plugin. |
-| Plugin và task là hai cách gọi cho cùng một thứ | Plugin bổ sung khả năng/quy ước; task là đơn vị công việc trong task graph. |
-| Mỗi yêu cầu mới đều cần một plugin riêng | Một thao tác nhỏ có thể chỉ cần task; plugin phù hợp khi cần đóng gói và tái sử dụng logic. |
-| `tasks.named` tạo task mới | Nó tham chiếu task đã được đăng ký để cấu hình hoặc nối dependency. |
-| `tasks.register` chạy task ngay lập tức | Nó đăng ký task theo cơ chế lazy; task chỉ thực thi khi được đưa vào task graph. |
-| Gọi `Exec` là cách đơn giản thay thế plugin | Lệnh ngoài cần khai báo input/output và không tự có đầy đủ tích hợp của plugin chuyên dụng. |
-| Thêm `dependsOn` là đủ để task đúng | Dependency chỉ mô tả quan hệ thực thi; task vẫn phải có input/output và hành vi chính xác. |
-| Task chạy thành công một lần nghĩa là đã an toàn | Cần xét incremental build, cache, parallel execution, môi trường khác và lỗi giữa chừng. |
+| Custom tasks can be used for any build change | Changing properties already supported by a plugin should be done through the plugin's API. |
+| Plugin and task are two names for the same thing | A plugin adds capabilities/conventions; a task is a unit of work in the task graph. |
+| Every new requirement needs its own plugin | A small operation may only need a task; plugins fit when encapsulating and reusing logic. |
+| `tasks.named` creates a new task | It references an already-registered task to configure it or wire dependencies. |
+| `tasks.register` runs the task immediately | It registers the task lazily; the task only runs when included in the task graph. |
+| Calling `Exec` is a simple replacement for plugins | External commands require explicit input/output declarations and lack full integrations provided by dedicated plugins. |
+| Adding `dependsOn` is enough to make a task correct | Dependencies only express execution ordering; tasks still need accurate inputs/outputs and behavior. |
+| A task succeeding once means it is safe | Consider incremental builds, caching, parallel execution, different environments, and partial failures. |
 
-## 18. Những câu hỏi cần trả lời trước khi viết task
+## 18. Questions to Answer Before Writing a Task
 
-Trước khi tạo một task mới, hãy mô tả rõ:
+Before creating a new task, clearly document:
 
-1. **Công việc:** task tạo ra giá trị gì cho quy trình build?
-2. **Khả năng hiện có:** plugin nào đang sở hữu công việc liên quan và API nào đã có?
-3. **Input:** dữ liệu và cấu hình nào ảnh hưởng đến kết quả?
-4. **Output:** task sở hữu chính xác tệp hoặc thư mục nào?
-5. **Dependency:** task cần dữ liệu từ task nào và ai tiêu thụ đầu ra của nó?
-6. **Tính xác định:** cùng đầu vào có tạo cùng đầu ra không?
-7. **Phạm vi tái sử dụng:** chỉ một project, nhiều module hay nhiều repository?
-8. **Bảo trì:** ai chịu trách nhiệm tương thích Gradle/Maven và nâng cấp plugin?
-9. **Kiểm thử:** làm sao xác nhận task chạy đúng, incremental và trong task graph thật?
+1. **Purpose:** what value does the task produce for the build process?
+2. **Existing capabilities:** which plugin owns related work and what APIs already exist?
+3. **Inputs:** which data and settings affect the output?
+4. **Outputs:** which exact files or directories does the task own?
+5. **Dependencies:** which tasks supply data to it, and who consumes its output?
+6. **Determinism:** do identical inputs produce identical outputs?
+7. **Reuse scope:** only one project, multiple modules, or multiple repositories?
+8. **Maintenance:** who is responsible for Gradle/Maven compatibility and plugin upgrades?
+9. **Testing:** how will you verify the task runs correctly, incrementally, and inside a real task graph?
 
-Nếu chưa xác định được input/output hoặc không giải thích được vì sao plugin hiện có không đáp ứng yêu cầu, chưa nên bắt đầu viết task. Làm rõ hợp đồng trước sẽ giúp implementation nhỏ hơn và tránh tạo ra một đường build song song khó bảo trì.
+If you cannot yet define the inputs/outputs or explain why existing plugins cannot satisfy the requirement, do not start writing the task yet. Clarifying the contract first results in a smaller implementation and avoids creating a hard-to-maintain parallel build path.
 
-## 19. Kết luận lựa chọn trong thực tế
+## 19. Practical Summary
 
-Khi build cần thay đổi một khả năng đã được plugin cung cấp, hãy cấu hình extension hoặc task mà plugin sở hữu. Khi build cần một thao tác riêng có input/output xác định, hãy viết một task tùy chỉnh. Khi thao tác đó hoặc một nhóm quy ước cần được dùng lại ở nhiều module, hãy đóng gói chúng thành convention plugin hoặc custom plugin.
+When a build needs to adjust a capability already provided by a plugin, configure the extension or task owned by that plugin. When a build needs a custom operation with defined inputs and outputs, write a custom task. When that operation or a group of conventions needs reuse across multiple modules, package them into a convention plugin or custom plugin.
 
-Lựa chọn tốt là lựa chọn giữ được ý nghĩa công việc rõ ràng, khai báo đúng dữ liệu mà task sử dụng và tạo ra, tận dụng được tích hợp của build tool, đồng thời có chi phí bảo trì phù hợp với phạm vi sử dụng. Plugin sẵn có giảm lượng logic phải tự quản lý; task tùy chỉnh mở rộng build khi có yêu cầu thật sự riêng; plugin riêng giúp những mở rộng đó trở thành quy ước dùng chung khi cần thiết.
+The best choice keeps the meaning of the work clear, accurately declares the data each task consumes and produces, leverages build tool integrations, and balances maintenance cost with the scope of reuse. Existing plugins reduce the logic you have to manage yourself; custom tasks extend the build when genuinely custom requirements arise; dedicated plugins turn those extensions into shared standards when needed.

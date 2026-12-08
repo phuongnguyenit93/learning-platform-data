@@ -1,14 +1,14 @@
-# Kết nối ngữ cảnh với ghi log, bảo mật và truy vết
+# Connecting context with logging, security, and tracing
 
-Một request reactive có thể đi qua nhiều publisher, đổi thread bằng scheduler, gọi dịch vụ khác và kết hợp kết quả từ nhiều nguồn. Khi điều tra một lỗi hoặc kiểm tra quyền truy cập, ứng dụng cần biết các bước đó thuộc request nào, người dùng nào và trace nào. Trong ứng dụng đồng bộ, thông tin này thường được đặt trong ThreadLocal, chẳng hạn MDC của logging hoặc SecurityContextHolder. Nhưng pipeline reactive không bảo đảm một request luôn chạy trên cùng một thread. Vì vậy, dựa vào ThreadLocal đơn thuần có thể làm mất correlation ID, ghi log sai request hoặc đọc nhầm ngữ cảnh bảo mật.
+A reactive request may pass through multiple publishers, switch threads via schedulers, call external services, and combine results from several sources. When investigating an error or checking access permissions, the application needs to know which request, user, and trace those steps belong to. In synchronous applications, this information is often placed in `ThreadLocal`, such as logging's MDC or `SecurityContextHolder`. However, reactive pipelines do not guarantee that a request always runs on the same thread. Relying on `ThreadLocal` alone can drop correlation IDs, log against the wrong request, or read an incorrect security context.
 
-Reactor cung cấp Reactor Context để mang dữ liệu theo subscription. Context cho phép các toán tử đọc metadata như request ID, tenant ID hoặc thông tin cần thiết cho tích hợp thư viện. Spring Security reactive sử dụng cơ chế này để cung cấp SecurityContext; Micrometer Context Propagation và các tích hợp tracing giúp kết nối ngữ cảnh reactive với thư viện dựa trên ThreadLocal. Hiểu cách các lớp này phối hợp giúp giữ log, bảo mật và truy vết nhất quán trong pipeline Mono/Flux.
+Reactor provides Reactor Context to carry data along with a subscription. Context allows operators to read metadata such as request ID, tenant ID, or information needed by library integrations. Reactive Spring Security uses this mechanism to supply `SecurityContext`; Micrometer Context Propagation and tracing integrations help connect reactive context with ThreadLocal-based libraries. Understanding how these layers collaborate keeps logging, security, and tracing consistent across `Mono`/`Flux` pipelines.
 
-## 1. Vì sao ThreadLocal không đủ cho pipeline reactive?
+## 1. Why is ThreadLocal insufficient for reactive pipelines?
 
-ThreadLocal gắn dữ liệu với thread hiện tại. Cách này hoạt động tốt trong mô hình request-per-thread: một request được xử lý trên một thread, và các hàm gọi tiếp theo có thể đọc dữ liệu từ ThreadLocal đó.
+ThreadLocal binds data to the current thread. This works well in a request-per-thread model: one request runs on one thread, and subsequent method calls can read data from that ThreadLocal.
 
-Trong Reactor, một pipeline có thể chuyển thread:
+In Reactor, a pipeline can switch threads:
 
 ~~~java
 Mono<Result> result = service.load()
@@ -16,44 +16,44 @@ Mono<Result> result = service.load()
     .map(this::transform);
 ~~~
 
-Nguồn có thể phát trên một thread, còn bước map chạy trên scheduler khác. Với flatMap, nhiều publisher con có thể chạy đồng thời. Một request không nhất thiết có một thread duy nhất trong suốt vòng đời. Nếu đặt request ID vào ThreadLocal trước khi subscribe rồi đọc nó trong map, giá trị có thể không tồn tại trên thread đang chạy map. Nếu một thread được tái sử dụng, giá trị cũ còn sót lại cũng có thể bị nhìn thấy bởi tác vụ khác nếu không được khôi phục và xóa đúng cách.
+The source may emit on one thread, while the `map` step executes on another scheduler. With `flatMap`, multiple inner publishers can run concurrently. A request does not necessarily have a single thread throughout its lifetime. If a request ID is placed in ThreadLocal before subscribing and read inside `map`, the value may not exist on the thread running `map`. If a thread is reused, a leftover value from a previous task may also be seen by another task unless properly restored and cleared.
 
-Các rủi ro chính:
+Main risks:
 
-- **Mất correlation:** log ở bước bất đồng bộ không có request ID hoặc trace ID.
-- **Gắn nhầm ngữ cảnh:** thread pool tái sử dụng thread và giữ giá trị từ tác vụ trước.
-- **Rò rỉ danh tính:** mã nghiệp vụ đọc ThreadLocal không đúng request và áp dụng sai quyền.
-- **Khó kiểm thử:** kết quả phụ thuộc scheduler và cách thread được lên lịch.
+- **Lost correlation:** logs in asynchronous steps lack request ID or trace ID.
+- **Misattributed context:** thread pools reuse threads and retain values from previous tasks.
+- **Identity leakage:** business code reads a ThreadLocal from the wrong request and applies incorrect permissions.
+- **Hard to test:** outcomes depend on schedulers and how threads are scheduled.
 
-ThreadLocal vẫn có vai trò trong các thư viện logging hoặc tracing cũ, nhưng nó cần được kết nối với mô hình context của reactive một cách có kiểm soát.
+ThreadLocal still has a role in legacy logging or tracing libraries, but it must be connected to the reactive context model in a controlled manner.
 
-## 2. Reactor Context là metadata gắn với subscription
+## 2. Reactor Context is metadata bound to a subscription
 
-Reactor Context là một cấu trúc key-value bất biến được truyền theo subscription. Nó không phải payload của luồng và không làm thay đổi kiểu dữ liệu mà publisher phát. Context phù hợp để mang metadata xuyên suốt pipeline, ví dụ:
+Reactor Context is an immutable key-value structure propagated with a subscription. It is not the stream's payload and does not change the data type emitted by the publisher. Context is well-suited for carrying metadata across the pipeline, for example:
 
-- Request ID hoặc correlation ID.
-- Tenant ID sau khi đã xác thực.
-- Thông tin principal hoặc SecurityContext do Spring Security quản lý.
-- Trace/span context và baggage do thư viện tracing cung cấp.
-- Một cờ kỹ thuật hoặc thông tin chẩn đoán cần thiết cho các toán tử.
+- Request ID or correlation ID.
+- Verified tenant ID.
+- Principal information or `SecurityContext` managed by Spring Security.
+- Trace/span context and baggage provided by a tracing library.
+- Technical flags or diagnostic information needed by operators.
 
-Context được tạo hoặc cập nhật bằng `contextWrite`, và được đọc bằng `deferContextual` hoặc từ `Signal` trong một số hook. Ví dụ:
+Context is created or updated with `contextWrite`, and read via `deferContextual` or from a `Signal` in certain hooks. For example:
 
 ~~~java
 Mono<String> requestDescription = Mono.deferContextual(context -> {
     String requestId = context.get("requestId");
-    return Mono.just("Đang xử lý request " + requestId);
+    return Mono.just("Processing request " + requestId);
 });
 
 Mono<String> result = requestDescription
     .contextWrite(context -> context.put("requestId", "req-42"));
 ~~~
 
-`deferContextual` trì hoãn việc đọc context đến lúc có subscription. `contextWrite` thêm request ID vào Context của subscription đó. Khi subscribe, giá trị được đọc từ Context và dùng để tạo kết quả.
+`deferContextual` defers reading context until subscription time. `contextWrite` adds the request ID to that subscription's Context. On subscribe, the value is read from Context and used to produce the result.
 
-### Context không phải một map mutable dùng chung
+### Context is not a shared mutable map
 
-Các thao tác `put`, `delete` và `putAll` tạo Context mới. Một subscription có thể có Context riêng mà không sửa Context của subscription khác. Đây là đặc điểm quan trọng khi nhiều request chạy đồng thời.
+Operations `put`, `delete`, and `putAll` create a new Context. One subscription can have its own Context without modifying another subscription's Context. This is critical when many requests run concurrently.
 
 ~~~java
 Flux<String> descriptions = Flux.just("A", "B")
@@ -67,11 +67,11 @@ Flux<String> descriptions = Flux.just("A", "B")
     );
 ~~~
 
-Mỗi publisher con ghi một request ID riêng trong phạm vi Context của nó. Không cần dùng một biến mutable toàn cục để lưu ID hiện tại. Với pipeline thực tế, Context nên được đặt tại ranh giới request và chỉ ghi đè trong phạm vi có chủ đích.
+Each inner publisher writes a distinct request ID within its own Context scope. There is no need for a global mutable variable to track the current ID. In real pipelines, Context should be set at the request boundary and overridden only within intentional scopes.
 
-## 3. Chiều truyền của Context và vị trí contextWrite
+## 3. Context propagation direction and contextWrite placement
 
-Một điểm dễ nhầm là dữ liệu đi từ publisher xuống subscriber, còn Context được cung cấp từ subscriber ngược lên publisher khi subscription được thiết lập. Do đó, `contextWrite` thường đặt ở phía downstream của toán tử cần đọc Context.
+A frequent point of confusion is that data flows from publisher to subscriber, whereas Context is supplied from subscriber upstream to publisher when the subscription is established. Hence, `contextWrite` is usually placed downstream of the operator that needs to read Context.
 
 ~~~java
 Mono<String> pipeline = Mono.deferContextual(context ->
@@ -82,38 +82,38 @@ Mono<String> pipeline = Mono.deferContextual(context ->
     );
 ~~~
 
-Khi subscription bắt đầu, `contextWrite` cập nhật Context mà phần upstream nhìn thấy. `deferContextual` nằm phía upstream nên đọc được giá trị `corr-1001`.
+When subscription begins, `contextWrite` updates the Context visible to upstream operators. `deferContextual` lies upstream, so it reads `corr-1001`.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~mermaid
 flowchart LR
-    A[Subscriber] -->|Subscription và Context| B[contextWrite]
-    B -->|Context đã cập nhật| C[deferContextual]
+    A[Subscriber] -->|Subscription and Context| B[contextWrite]
+    B -->|Updated Context| C[deferContextual]
     C -->|onNext / onError / onComplete| B
-    B --> D[Subscriber nhận tín hiệu]
+    B --> D[Subscriber receives signals]
 ~~~
 
-Context đi ngược chiều subscription; các tín hiệu dữ liệu đi theo chiều ngược lại. Đây là lý do `contextWrite` không giống một phép map dữ liệu. Nó thay đổi metadata mà các toán tử upstream có thể đọc.
+Context travels upstream opposite to subscription; data signals travel in the reverse direction. That is why `contextWrite` is not like a data `map` operation. It alters the metadata readable by upstream operators.
 
-### Thứ tự nhiều contextWrite
+### Ordering of multiple contextWrite calls
 
-Khi có nhiều `contextWrite`, thứ tự trong chuỗi toán tử ảnh hưởng giá trị cuối cùng mà upstream quan sát. Một Context gần subscriber hơn được áp dụng trước khi subscription tiếp tục đi upstream; một contextWrite ở phía upstream có thể tiếp tục cập nhật hoặc ghi đè key trước khi toán tử nguồn đọc nó. Nếu cùng một key được đặt ở nhiều nơi, hãy làm rõ nơi nào sở hữu key đó và tránh ghi đè ngầm.
+When there are multiple `contextWrite` operators, their order in the operator chain affects the final value observed upstream. A Context closer to the subscriber is applied before the subscription continues upstream; an upstream `contextWrite` can further update or overwrite keys before the source operator reads them. If the same key is written in multiple places, make ownership of that key explicit and avoid implicit overwrites.
 
-Nên dùng hằng số cho key thay vì rải chuỗi literal:
+Use constants for keys rather than scattering string literals:
 
 ~~~java
 static final String REQUEST_ID = "requestId";
 static final String TENANT_ID = "tenantId";
 ~~~
 
-Nếu cần giá trị có kiểu và tránh xung đột tên, có thể dùng một object key riêng hoặc kiểu wrapper. Không nên dùng key chung chung như `user` hoặc `id` trong thư viện dùng chung nếu có nguy cơ va chạm với context của thành phần khác.
+If typed values and collision avoidance are needed, use a dedicated key object or wrapper type. Avoid generic keys like `user` or `id` in shared libraries if there is any risk of colliding with another component's context.
 
-## 4. Đưa correlation ID vào Context ở ranh giới request
+## 4. Putting correlation ID into Context at the request boundary
 
-Correlation ID thường được lấy từ header đã được kiểm tra hoặc được tạo tại gateway/server. Hãy đưa nó vào Context tại ranh giới xử lý request, để các service và operator phía trong có thể đọc cùng một giá trị.
+Correlation IDs are typically extracted from a validated header or generated at the gateway/server. Put them into Context at the request-handling boundary so inner services and operators can read the same value.
 
-Ví dụ minh họa một handler WebFlux:
+Illustrative WebFlux handler example:
 
 ~~~java
 Mono<ServerResponse> handle(ServerRequest request) {
@@ -127,18 +127,18 @@ Mono<ServerResponse> handle(ServerRequest request) {
 }
 ~~~
 
-`validatedRequestId` đại diện cho logic xác thực hoặc tạo ID ở ranh giới HTTP. Không nên tin mọi giá trị header do client gửi mà không có giới hạn độ dài, ký tự hợp lệ và chính sách chống giả mạo. Correlation ID phục vụ quan sát; nó không phải bằng chứng xác thực người dùng.
+`validatedRequestId` represents validation or ID generation logic at the HTTP boundary. Do not trust arbitrary client-supplied header values without length limits, valid character checks, and anti-spoofing policies. Correlation IDs are for observability; they are not proof of user authentication.
 
-Trong Spring WebFlux, có thể đặt Context trong một WebFilter để mọi publisher phía sau nhận metadata chung. Cách triển khai cụ thể phụ thuộc cách ứng dụng tạo response và quản lý filter chain; điều quan trọng là Context phải được gắn vào publisher được trả về từ filter, thay vì ghi vào ThreadLocal rồi hy vọng thread không đổi.
+In Spring WebFlux, Context can be set in a `WebFilter` so all subsequent publishers receive shared metadata. Exact implementation depends on how the application constructs responses and manages the filter chain; what matters is attaching Context to the publisher returned from the filter rather than writing to ThreadLocal and hoping the thread stays unchanged.
 
-## 5. Đưa Context vào log bằng MDC
+## 5. Bridging Context into logs with MDC
 
-MDC của SLF4J thường dựa trên ThreadLocal. Reactor Context không tự động đồng nghĩa MDC luôn có giá trị trên mọi thread. Có hai hướng thường dùng:
+SLF4J's MDC usually relies on ThreadLocal. Reactor Context does not automatically mean MDC is populated on every thread. Two approaches are commonly used:
 
-1. Đọc Context tại vị trí ghi log và mở MDC scope trong thời gian thực hiện log.
-2. Dùng Micrometer Context Propagation để kết nối Reactor Context với ThreadLocal của thư viện logging, theo cấu hình và phiên bản phù hợp.
+1. Read Context at the logging site and open an MDC scope for the duration of the log call.
+2. Use Micrometer Context Propagation to connect Reactor Context with the logging library's ThreadLocal, according to suitable configuration and version.
 
-Với cách thứ nhất, có thể dùng `doOnEach` để đọc Context của signal và đặt MDC tạm thời:
+With the first approach, you can use `doOnEach` to read the signal's Context and temporarily set MDC:
 
 ~~~java
 Flux<Order> loggedOrders = orderService.findOrders()
@@ -152,27 +152,27 @@ Flux<Order> loggedOrders = orderService.findOrders()
 
         try (MDC.MDCCloseable ignored =
                  MDC.putCloseable("requestId", requestId)) {
-            log.info("Đã nhận order {}", signal.get());
+            log.info("Received order {}", signal.get());
         }
     });
 ~~~
 
-`MDC.putCloseable` giúp khôi phục/xóa giá trị MDC sau khối ghi log, tránh để giá trị rò rỉ sang tác vụ tiếp theo dùng cùng thread. Đặt hook ở vị trí mà signal có Context mong muốn; `contextWrite` phía downstream có thể cung cấp Context cho hook upstream.
+`MDC.putCloseable` restores/removes the MDC value after the log block, preventing the value from leaking into the next task using the same thread. Place the hook where the signal has the desired Context; a downstream `contextWrite` can supply Context to an upstream hook.
 
-Không nên đặt MDC một lần ở đầu request rồi giả định nó tồn tại đến cuối pipeline. Nếu callback chạy trên thread khác, MDC có thể không được mang theo. Cũng không nên ghi log trong một callback dài trong khi MDC vẫn được giữ mở; hãy giới hạn scope đúng vào thao tác log.
+Do not set MDC once at the beginning of a request and assume it survives until the end of the pipeline. If a callback runs on another thread, MDC may not travel with it. Also avoid performing lengthy work inside a callback while keeping MDC open; scope it strictly to the logging operation.
 
-## 6. Tự động khôi phục ThreadLocal bằng Micrometer Context Propagation
+## 6. Automatically restoring ThreadLocal with Micrometer Context Propagation
 
-Nhiều thư viện quan sát và logging cũ vẫn đọc ThreadLocal. Micrometer Context Propagation cung cấp cơ chế capture và restore các giá trị ThreadLocal được đăng ký, để chúng có thể phối hợp với Reactor Context.
+Many legacy observability and logging libraries still read ThreadLocal. Micrometer Context Propagation provides a mechanism to capture and restore registered ThreadLocal values so they can interoperate with Reactor Context.
 
-Các thành phần thường gặp:
+Common components:
 
-- `ThreadLocalAccessor`: mô tả cách đọc, đặt và xóa một ThreadLocal.
-- `ContextRegistry`: đăng ký các accessor để thư viện có thể capture/restore.
-- `contextCapture()`: capture các ThreadLocal đã đăng ký tại thời điểm subscribe và đưa giá trị vào Reactor Context.
-- `Hooks.enableAutomaticContextPropagation()`: bật chế độ tự động khôi phục context propagation cho các subscription mới trong Reactor, khi ứng dụng đã cấu hình dependency và accessor phù hợp.
+- `ThreadLocalAccessor`: describes how to read, set, and remove a ThreadLocal.
+- `ContextRegistry`: registers accessors so the library can capture/restore them.
+- `contextCapture()`: captures registered ThreadLocals at subscribe time and puts their values into Reactor Context.
+- `Hooks.enableAutomaticContextPropagation()`: enables automatic context propagation restoration for new subscriptions in Reactor when the application has configured compatible dependencies and accessors.
 
-Ví dụ đăng ký một ThreadLocal tùy chỉnh:
+Example registering a custom ThreadLocal:
 
 ~~~java
 ContextRegistry.getInstance().registerThreadLocalAccessor(
@@ -183,30 +183,30 @@ ContextRegistry.getInstance().registerThreadLocalAccessor(
 );
 ~~~
 
-Tên và overload API cần đối chiếu với phiên bản Micrometer Context Propagation trong dependency management của ứng dụng. Sau khi accessor được đăng ký, `contextCapture()` có thể đưa giá trị ThreadLocal hiện tại vào Reactor Context khi subscribe:
+API names and overloads should be checked against the Micrometer Context Propagation version in the application's dependency management. Once the accessor is registered, `contextCapture()` can bring current ThreadLocal values into Reactor Context at subscribe time:
 
 ~~~java
 Mono<Result> result = service.load()
     .contextCapture();
 ~~~
 
-Nếu dùng automatic context propagation, cấu hình hook thường được bật một lần lúc khởi động ứng dụng, không bật lặp lại trong từng request:
+If using automatic context propagation, the hook configuration is usually enabled once at application startup, not repeatedly per request:
 
 ~~~java
 Hooks.enableAutomaticContextPropagation();
 ~~~
 
-Hãy bật cơ chế này theo hướng dẫn của phiên bản Reactor/Micrometer đang dùng và kiểm thử trên các ranh giới scheduler, callback và thư viện tích hợp. Automatic propagation có thể có chi phí capture/restore; chỉ đăng ký các ThreadLocal thực sự cần thiết. Không coi nó là bảo đảm cho mọi executor hoặc callback tùy chỉnh không tích hợp với cơ chế propagation.
+Enable this mechanism according to the guidelines for your Reactor/Micrometer versions and test across scheduler boundaries, callbacks, and integrated libraries. Automatic propagation can incur capture/restore overhead; register only ThreadLocals that are genuinely needed. Do not treat it as a guarantee for every custom executor or callback not integrated with the propagation mechanism.
 
-### Khi nào dùng contextCapture?
+### When to use contextCapture?
 
-`contextCapture()` hữu ích khi một thư viện imperative đặt metadata vào ThreadLocal trước khi subscribe publisher, và pipeline cần mang metadata đó vào Reactor Context. Nó capture ở thời điểm subscribe, không phải ở thời điểm khai báo publisher. Nếu giá trị ThreadLocal thay đổi sau khi publisher được subscribe, Context đã capture không tự cập nhật theo thay đổi đó.
+`contextCapture()` is useful when an imperative library places metadata into a ThreadLocal before subscribing to a publisher, and the pipeline needs to carry that metadata into Reactor Context. It captures at subscribe time, not at publisher assembly time. If the ThreadLocal value changes after the publisher is subscribed to, the captured Context does not automatically reflect that change.
 
-Trong ứng dụng mới, ưu tiên truyền metadata qua Reactor Context và chỉ bridge sang ThreadLocal ở ranh giới cần tích hợp. Điều này làm rõ ownership và tránh phụ thuộc vào trạng thái thread.
+In new applications, prefer passing metadata through Reactor Context and bridge to ThreadLocal only at boundaries requiring integration. This clarifies ownership and avoids depending on thread state.
 
-## 7. Bảo mật: đọc SecurityContext từ reactive context
+## 7. Security: reading SecurityContext from reactive context
 
-Spring Security WebFlux lưu SecurityContext trong Reactor Context để danh tính được giữ đúng qua pipeline bất đồng bộ. Trong code reactive, dùng `ReactiveSecurityContextHolder` để lấy thông tin xác thực:
+Spring Security WebFlux stores `SecurityContext` in Reactor Context so identity is preserved across asynchronous pipelines. In reactive code, use `ReactiveSecurityContextHolder` to retrieve authentication information:
 
 ~~~java
 Mono<String> currentUsername =
@@ -216,9 +216,9 @@ Mono<String> currentUsername =
         .map(Authentication::getName);
 ~~~
 
-Đoạn mã đọc Authentication gắn với subscription hiện tại. Nó không cần giả định request luôn chạy trên thread đã xác thực ban đầu.
+This snippet reads the `Authentication` bound to the current subscription. It does not need to assume the request always runs on the thread that originally authenticated it.
 
-Trong ứng dụng Spring Security, filter chain chịu trách nhiệm xác thực và thiết lập SecurityContext. Thông thường, code nghiệp vụ nên đọc context do framework cung cấp thay vì tự tạo hoặc ghi đè authentication. Nếu test hoặc một integration đặc biệt cần thiết lập context thủ công, Spring Security có các helper như `ReactiveSecurityContextHolder.withAuthentication(authentication)` để gắn Authentication vào Context:
+In a Spring Security application, the filter chain is responsible for authenticating and establishing `SecurityContext`. Normally, business code should read the context provided by the framework rather than creating or overwriting authentication itself. If tests or a special integration need to set the context manually, Spring Security provides helpers such as `ReactiveSecurityContextHolder.withAuthentication(authentication)` to attach an `Authentication` to Context:
 
 ~~~java
 Mono<String> secured = currentUsername
@@ -227,39 +227,39 @@ Mono<String> secured = currentUsername
     );
 ~~~
 
-Chỉ dùng cách thiết lập thủ công trong ranh giới được kiểm soát, ví dụ test hoặc adapter đã xác minh danh tính. Không lấy username từ header tùy ý rồi đặt thành Authentication. Context là phương tiện truyền dữ liệu; nó không tự xác thực dữ liệu được đưa vào.
+Use manual setup only within controlled boundaries, such as tests or adapters that have already verified identity. Do not take a username from an arbitrary header and set it as an `Authentication`. Context is a data-transport mechanism; it does not authenticate the data placed inside it.
 
-### Không chuyển reactive SecurityContext sang ThreadLocal tùy tiện
+### Do not transfer reactive SecurityContext to ThreadLocal arbitrarily
 
-`SecurityContextHolder` trong mô hình imperative thường dựa trên ThreadLocal. Trong WebFlux, không nên gọi API imperative này để lấy principal ở một callback bất kỳ rồi giả định nó đúng. Dùng `ReactiveSecurityContextHolder` trong pipeline reactive. Nếu phải gọi thư viện imperative cần SecurityContextHolder, dùng cơ chế context propagation được Spring/Micrometer hỗ trợ và giới hạn scope khôi phục. Không lưu Authentication trong biến static hoặc singleton mutable.
+`SecurityContextHolder` in the imperative model typically relies on ThreadLocal. In WebFlux, do not call this imperative API to fetch the principal in an arbitrary callback and assume it is accurate. Use `ReactiveSecurityContextHolder` in reactive pipelines. If you must call an imperative library requiring `SecurityContextHolder`, use the context propagation mechanism supported by Spring/Micrometer and keep the restoration scope narrow. Never store `Authentication` in static fields or mutable singletons.
 
-## 8. Truy vết phân tán: trace context và span
+## 8. Distributed tracing: trace context and spans
 
-Tracing phân tán liên kết các thao tác trong nhiều service thành một trace. Một request HTTP có thể tạo server span, gọi database tạo client span, rồi gọi service khác tạo thêm span. Khi pipeline chuyển thread hoặc kết hợp nhiều publisher, trace context cần được truyền đúng để span con thuộc đúng trace và parent.
+Distributed tracing links operations across multiple services into a single trace. An HTTP request may create a server span, query a database creating a client span, and call another service creating additional spans. When pipelines switch threads or combine multiple publishers, trace context must be propagated properly so child spans belong to the right trace and parent.
 
-Trong hệ sinh thái Spring hiện đại, Micrometer Observation và Micrometer Tracing có thể tích hợp với Reactor và WebFlux. Spring Boot thường cấu hình các thành phần observation/tracing dựa trên dependency và cấu hình ứng dụng. Hãy ưu tiên cơ chế instrumentation chính thức của stack thay vì tự tạo trace ID hoặc tự gắn span bằng ThreadLocal.
+In the modern Spring ecosystem, Micrometer Observation and Micrometer Tracing integrate with Reactor and WebFlux. Spring Boot typically configures observation/tracing components based on dependencies and application settings. Prefer the stack's official instrumentation rather than generating trace IDs manually or attaching spans via ThreadLocal yourself.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-| Khái niệm | Mục đích |
+| Concept | Purpose |
 | --- | --- |
-| Trace ID | Định danh toàn bộ hành trình của một request qua nhiều service |
-| Span ID | Định danh một thao tác cụ thể trong trace |
-| Parent span | Liên kết thao tác hiện tại với thao tác gọi nó |
-| Baggage | Metadata được truyền cùng trace theo chính sách propagation |
-| Correlation ID | Mã ứng dụng dùng để tìm log hoặc liên kết sự kiện; có thể khác trace ID |
+| Trace ID | Identifies the entire journey of a request across multiple services |
+| Span ID | Identifies a specific operation within a trace |
+| Parent span | Links the current operation to the operation that invoked it |
+| Baggage | Metadata propagated alongside the trace according to propagation policies |
+| Correlation ID | Application identifier used to search logs or correlate events; may differ from trace ID |
 
-Không nên dùng correlation ID thay thế trace ID nếu hệ thống tracing đã có định danh riêng. Cũng không nên đưa dữ liệu cá nhân, token hoặc thông tin nhạy cảm vào baggage vì nó có thể được truyền qua nhiều service và xuất hiện trong telemetry.
+Do not use correlation ID as a replacement for trace ID if the tracing system already has its own identifiers. Also avoid putting personal data, tokens, or sensitive information into baggage because it can be transmitted across many services and appear in telemetry.
 
-### Không tự tạo span thủ công nếu instrumentation đã làm việc đó
+### Do not create spans manually if instrumentation already handles it
 
-Nếu WebClient, database driver hoặc framework đã được instrument, mỗi request có thể đã tạo span phù hợp. Tạo thêm span thủ công cho cùng một thao tác có thể làm trace bị lặp hoặc sai cấu trúc. Chỉ tạo span/Observation thủ công khi có một thao tác nghiệp vụ đáng được đo riêng và chưa được instrumentation tự động bao phủ.
+If WebClient, database drivers, or the framework are already instrumented, each request may already create appropriate spans. Manually creating extra spans for the same operation can duplicate traces or distort their structure. Create manual spans/Observations only when a specific business operation warrants separate measurement and is not covered by automatic instrumentation.
 
-Nếu một callback bên ngoài Reactor cần trace context, hãy kiểm tra adapter có tích hợp Micrometer Context Propagation hay không. Nếu không, cần bridge context ở ranh giới callback bằng API phù hợp; không truyền một ThreadLocal global dùng chung giữa các request.
+If a callback outside Reactor needs trace context, verify whether the adapter integrates with Micrometer Context Propagation. If not, bridge context at the callback boundary using the appropriate API; never pass a global ThreadLocal shared across requests.
 
-## 9. Context qua publishOn, subscribeOn và flatMap
+## 9. Context across publishOn, subscribeOn, and flatMap
 
-Reactor Context gắn với subscription, không gắn cố định với một thread. Vì vậy, các toán tử scheduler như `publishOn` và `subscribeOn` không làm mất Reactor Context trong pipeline Reactor:
+Reactor Context is bound to a subscription, not fixed to a thread. Therefore, scheduler operators like `publishOn` and `subscribeOn` do not lose Reactor Context inside a Reactor pipeline:
 
 ~~~java
 Mono<String> result = Mono.deferContextual(context ->
@@ -272,9 +272,9 @@ Mono<String> result = Mono.deferContextual(context ->
     );
 ~~~
 
-Context vẫn có thể được đọc trong các operator Reactor sau khi đổi scheduler. Điều này khác với ThreadLocal: ThreadLocal cần được restore trên thread đang thực thi nếu thư viện imperative muốn đọc nó.
+Context remains readable in Reactor operators after switching schedulers. This differs from ThreadLocal: ThreadLocal must be restored on the executing thread if imperative libraries want to read it.
 
-Với `flatMap`, mỗi publisher con kế thừa subscriber context theo semantics của Reactor. Nếu cần thêm metadata riêng cho một nhánh, có thể dùng `contextWrite` trên publisher con:
+With `flatMap`, each inner publisher inherits subscriber context according to Reactor semantics. If you need to add branch-specific metadata, use `contextWrite` on the inner publisher:
 
 ~~~java
 Flux<Result> results = ids.flatMap(id ->
@@ -285,28 +285,28 @@ Flux<Result> results = ids.flatMap(id ->
 );
 ~~~
 
-Context riêng cho nhánh giúp ghi nhận operation ID mà không sửa Context của nhánh khác. Tránh lưu một object mutable dùng chung trong Context rồi sửa nó ở nhiều nhánh đồng thời; Context bất biến không làm cho object bên trong tự trở nên bất biến.
+Branch-specific Context records the operation ID without altering another branch's Context. Avoid storing a shared mutable object in Context and mutating it concurrently across branches; an immutable Context does not make objects stored inside it immutable.
 
-## 10. Thiết kế key và dữ liệu Context an toàn
+## 10. Designing safe Context keys and data
 
-Context được truyền theo subscription nên mọi dữ liệu đặt vào đó có thể được các toán tử upstream đọc. Chỉ lưu những gì cần cho xử lý và quan sát.
+Context is passed along the subscription, so any data placed in it can be read by upstream operators. Store only what is needed for processing and observability.
 
-Khuyến nghị:
+Recommendations:
 
-- Dùng key có tên rõ ràng hoặc object key riêng, tránh va chạm.
-- Dùng kiểu dữ liệu bất biến, nhỏ và có vòng đời phù hợp với request.
-- Phân biệt metadata đã xác thực với dữ liệu do client gửi.
-- Không lưu password, access token, refresh token hoặc secret trong Context.
-- Không dùng Context thay database, cache hoặc state store.
-- Không lưu collection lớn hoặc object graph giữ nhiều tài nguyên.
-- Không dùng một key tenant/user để tự cấp quyền; authorization vẫn phải được kiểm tra tại service/repository.
-- Quy định rõ nơi đặt và nơi được phép ghi đè từng key.
+- Use clearly named keys or dedicated key objects to avoid collisions.
+- Use small, immutable data types with lifetimes matching the request.
+- Distinguish verified metadata from client-supplied data.
+- Do not store passwords, access tokens, refresh tokens, or secrets in Context.
+- Do not use Context as a replacement for a database, cache, or state store.
+- Do not store large collections or resource-heavy object graphs.
+- Do not rely on a tenant/user key alone to grant access; authorization must still be checked in services/repositories.
+- Clearly define where each key is set and where overrides are allowed.
 
-Context có thể mang tenant ID đã được xác thực để repository thêm điều kiện lọc. Tuy nhiên, repository vẫn phải kiểm tra tenant scope tại ranh giới truy cập dữ liệu; không tin một tenant ID tùy ý nếu nó không đến từ danh tính đã xác thực.
+Context can carry a verified tenant ID so a repository can add filtering conditions. Nevertheless, the repository must still validate tenant scope at the data access boundary; never trust an arbitrary tenant ID unless it originates from a verified identity.
 
-## 11. Ví dụ kết hợp correlation logging và security context
+## 11. Example combining correlation logging and security context
 
-Một service có thể cần đọc username từ Spring Security và request ID từ Reactor Context để ghi log:
+A service may need to read the username from Spring Security and the request ID from Reactor Context for logging:
 
 ~~~java
 Mono<Order> loadOrder(String orderId) {
@@ -321,7 +321,7 @@ Mono<Order> loadOrder(String orderId) {
         .doOnNext(tuple -> {
             try (MDC.MDCCloseable ignored =
                      MDC.putCloseable("requestId", tuple.getT2())) {
-                log.info("User {} đang tải order {}",
+                log.info("User {} loading order {}",
                     tuple.getT1(), orderId);
             }
         })
@@ -329,24 +329,24 @@ Mono<Order> loadOrder(String orderId) {
 }
 ~~~
 
-Đây là ví dụ về cách đọc hai loại ngữ cảnh trong một pipeline. Trong ứng dụng thực tế, nên tránh gọi subscribe() bên trong service; trả publisher cho caller để framework quản lý subscription và cancellation. Nếu cần bảo đảm authorization, phải kiểm tra quyền truy cập order theo principal trước khi trả dữ liệu. Ghi username vào log không thay thế kiểm tra quyền.
+This illustrates reading both types of context in one pipeline. In real applications, avoid calling `subscribe()` inside services; return the publisher to the caller so the framework manages subscription and cancellation. If authorization must be enforced, verify order access against the principal before returning data. Logging the username does not replace an authorization check.
 
-Một thiết kế thường tốt hơn là dùng một service authorization riêng, rồi mới truy vấn dữ liệu:
+A generally better design uses a dedicated authorization service before querying data:
 
 ~~~java
 Mono<Order> loadAuthorizedOrder(String orderId) {
     return authorizationService.currentUserCanRead(orderId)
         .filter(Boolean::booleanValue)
-        .switchIfEmpty(Mono.error(new AccessDeniedException("Không có quyền")))
+        .switchIfEmpty(Mono.error(new AccessDeniedException("Access denied")))
         .then(orderRepository.findById(orderId));
 }
 ~~~
 
-Context giúp truyền principal và request metadata; logic nghiệp vụ vẫn cần xác minh quyền ở nơi phù hợp.
+Context helps carry principal and request metadata; business logic still must verify permissions in the appropriate place.
 
-## 12. Kiểm thử Reactor Context
+## 12. Testing Reactor Context
 
-StepVerifier hỗ trợ tạo subscription với Context ban đầu thông qua StepVerifierOptions. Cách này giúp kiểm tra publisher đọc đúng metadata mà không cần ThreadLocal:
+`StepVerifier` supports creating subscriptions with an initial Context via `StepVerifierOptions`. This lets you verify that a publisher reads metadata correctly without requiring ThreadLocal:
 
 ~~~java
 Mono<String> requestId = Mono.deferContextual(context ->
@@ -362,7 +362,7 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Có thể kiểm tra Context riêng cho từng publisher con:
+You can test branch-specific Context for each inner publisher:
 
 ~~~java
 Flux<String> values = Flux.just("A", "B")
@@ -380,48 +380,48 @@ StepVerifier.create(values)
     .verifyComplete();
 ~~~
 
-Nếu cần xác minh thứ tự output, dùng expectNext với giá trị cụ thể hoặc expectNextMatches. Với flatMap, thứ tự kết quả có thể không ổn định nếu publisher con bất đồng bộ; test nên chỉ khẳng định thứ tự khi pipeline có bảo đảm như concatMap hoặc nguồn đồng bộ.
+If you need to verify output order, use `expectNext` with specific values or `expectNextMatches`. With `flatMap`, result ordering may be non-deterministic when inner publishers are asynchronous; tests should assert strict order only when the pipeline guarantees it, such as with `concatMap` or synchronous sources.
 
-### Kiểm thử ThreadLocal bridge
+### Testing the ThreadLocal bridge
 
-Khi dùng Micrometer Context Propagation, cần test riêng:
+When using Micrometer Context Propagation, test explicitly:
 
-1. Giá trị ThreadLocal được capture ở thời điểm subscribe như mong đợi.
-2. Giá trị được restore khi callback chạy trên scheduler khác.
-3. ThreadLocal được reset sau callback để không rò rỉ sang tác vụ tiếp theo.
-4. Hai subscription đồng thời không nhìn thấy giá trị của nhau.
-5. Cancellation và error vẫn khôi phục trạng thái thread đúng cách.
+1. ThreadLocal values are captured at subscribe time as expected.
+2. Values are restored when callbacks run on a different scheduler.
+3. ThreadLocals are reset after callbacks so they do not leak to subsequent tasks.
+4. Two concurrent subscriptions do not see each other's values.
+5. Cancellation and errors still restore thread state cleanly.
 
-Các test này cần chạy với scheduler và thư viện thực tế của ứng dụng. Một test chỉ chạy Mono.just đồng bộ không đủ để chứng minh context bridge đúng khi có publishOn, flatMap hoặc callback từ thư viện ngoài.
+These tests must run against the application's actual schedulers and libraries. A test running only synchronous `Mono.just` is not enough to prove the context bridge works across `publishOn`, `flatMap`, or external library callbacks.
 
-## 13. Những lỗi thường gặp
+## 13. Common pitfalls
 
-- **Dùng ThreadLocal như context chính trong reactive code:** thread có thể thay đổi; dùng Reactor Context cho metadata theo subscription.
-- **Đặt contextWrite trước sai vị trí:** toán tử cần đọc Context có thể nằm downstream của nơi ghi; nhớ Context đi ngược chiều subscription.
-- **Nghĩ Context là payload:** Context mang metadata của subscription, không thay thế giá trị phát qua onNext.
-- **Lưu object mutable trong Context:** các nhánh đồng thời có thể cùng sửa object; ưu tiên giá trị bất biến.
-- **Đặt MDC mà không khôi phục:** thread pool tái sử dụng có thể làm log request sau nhận nhầm request ID.
-- **Cho rằng publishOn tự chuyển ThreadLocal:** scheduler chuyển thread; ThreadLocal cần bridge riêng.
-- **Tự đặt Authentication từ header không tin cậy:** Context không xác thực danh tính; để Spring Security xác thực và thiết lập SecurityContext.
-- **Dùng SecurityContextHolder imperative trong WebFlux:** dùng ReactiveSecurityContextHolder hoặc cơ chế bridge được hỗ trợ.
-- **Tự tạo trace ID khi tracing đã quản lý:** có thể phá liên kết parent/child hoặc tạo trace trùng.
-- **Đưa secret vào baggage hoặc Context:** metadata có thể được truyền rộng và xuất hiện trong log/telemetry.
-- **Dùng Context thay authorization:** phải kiểm tra quyền ở tầng nghiệp vụ và truy cập dữ liệu.
-- **Giả định callback bên ngoài tự nhận Reactor Context:** tích hợp ngoài Reactor cần adapter hoặc context propagation bridge.
+- **Using ThreadLocal as the primary context in reactive code:** threads can change; use Reactor Context for per-subscription metadata.
+- **Placing `contextWrite` in the wrong position:** operators needing Context may sit downstream of the write; remember Context propagates upstream along subscription.
+- **Treating Context as payload:** Context carries subscription metadata, not replacements for values emitted via `onNext`.
+- **Storing mutable objects in Context:** concurrent branches may mutate the same object; prefer immutable values.
+- **Setting MDC without restoring it:** thread pool reuse can cause later request logs to pick up the wrong request ID.
+- **Assuming `publishOn` transfers ThreadLocal:** schedulers switch threads; ThreadLocal needs a dedicated bridge.
+- **Setting Authentication from an untrusted header:** Context does not authenticate identity; let Spring Security authenticate and establish `SecurityContext`.
+- **Using imperative `SecurityContextHolder` in WebFlux:** use `ReactiveSecurityContextHolder` or a supported bridge mechanism.
+- **Generating trace IDs manually when tracing already manages them:** can break parent/child links or produce duplicate traces.
+- **Putting secrets in baggage or Context:** metadata can propagate widely and appear in logs/telemetry.
+- **Using Context instead of authorization:** permissions must be checked at business and data-access layers.
+- **Assuming external callbacks automatically receive Reactor Context:** integrations outside Reactor need adapters or a context propagation bridge.
 
-## 14. Quy trình thiết kế context cho một request
+## 14. Request context design workflow
 
-Trước khi thêm metadata vào pipeline, hãy xác định:
+Before adding metadata to a pipeline, determine:
 
-1. Thông tin đó là payload nghiệp vụ hay metadata của subscription?
-2. Nguồn nào tạo và xác thực giá trị?
-3. Key nào được dùng và thành phần nào sở hữu key?
-4. Các operator nào cần đọc giá trị?
-5. Có thư viện ThreadLocal nào cần bridge không?
-6. Logging cần request ID, trace ID hay cả hai?
-7. Spring Security đã thiết lập SecurityContext trong reactive context chưa?
-8. Tracing đã được instrumentation tự động quản lý chưa?
-9. Có dữ liệu nhạy cảm hoặc object mutable cần loại khỏi Context không?
-10. Test có bao phủ scheduler switch, flatMap, concurrency, error và cancellation không?
+1. Is the information a business payload or subscription metadata?
+2. Which source creates and validates the value?
+3. Which key is used, and which component owns it?
+4. Which operators need to read the value?
+5. Are there ThreadLocal-based libraries that require a bridge?
+6. Does logging need request ID, trace ID, or both?
+7. Has Spring Security established `SecurityContext` in reactive context?
+8. Is tracing already managed by automatic instrumentation?
+9. Is there sensitive data or mutable objects that must be excluded from Context?
+10. Do tests cover scheduler switches, `flatMap`, concurrency, errors, and cancellation?
 
-Reactor Context cung cấp nền tảng để mang metadata theo subscription qua pipeline bất đồng bộ. contextWrite đặt dữ liệu, deferContextual đọc dữ liệu và các hook như doOnEach có thể dùng Context của signal để ghi log. Spring Security reactive dựa vào Context để giữ SecurityContext; Micrometer Context Propagation kết nối Reactor với ThreadLocal khi thư viện cũ cần MDC hoặc trạng thái imperative; Micrometer Tracing/Observation giúp duy trì trace và span qua các ranh giới bất đồng bộ. Hãy giữ Context nhỏ, bất biến, có nguồn đáng tin cậy và kiểm thử việc bridge giữa các thread. Khi metadata, bảo mật và truy vết được gắn với đúng subscription, các pipeline Mono/Flux có thể đổi scheduler và chạy đồng thời mà vẫn giữ được ngữ cảnh của request.
+Reactor Context provides the foundation for carrying per-subscription metadata through asynchronous pipelines. `contextWrite` sets data, `deferContextual` reads data, and hooks such as `doOnEach` can use a signal's Context for logging. Reactive Spring Security relies on Context to hold `SecurityContext`; Micrometer Context Propagation connects Reactor to ThreadLocal when legacy libraries require MDC or imperative state; Micrometer Tracing/Observation maintains traces and spans across asynchronous boundaries. Keep Context small, immutable, sourced from trusted boundaries, and test bridging across threads. When metadata, security, and tracing are bound to the proper subscription, `Mono`/`Flux` pipelines can switch schedulers and execute concurrently while retaining request context.

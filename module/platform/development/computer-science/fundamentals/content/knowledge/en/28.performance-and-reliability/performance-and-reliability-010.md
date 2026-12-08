@@ -1,55 +1,55 @@
-# Quan sát bằng log, metric, trace và lựa chọn bằng chứng phù hợp
+# Observability with Logs, Metrics, Traces, and Choosing the Right Evidence
 
-Khi một ứng dụng chậm, trả lỗi hoặc hoạt động không ổn định, câu hỏi quan trọng không chỉ là **“hệ thống có vấn đề không?”** mà còn là **“bằng chứng nào giúp xác định vấn đề xảy ra ở đâu, khi nào, với ai và vì sao?”**.
+When an application slows down, returns errors, or behaves erratically, the key question is not merely **“is something wrong?”** but **“what evidence pinpoints where, when, for whom, and why it is happening?”**.
 
-Giả sử người dùng báo thao tác đặt hàng đôi khi mất hơn hai giây. Máy chủ vẫn chạy, CPU trung bình chỉ 25%, và kiểm thử đơn vị đều đạt. Có thể chương trình đang chờ kết nối cơ sở dữ liệu, nghẽn mạng, tranh chấp khóa, gọi dịch vụ bên ngoài chậm, hoặc chỉ một số yêu cầu gặp đường xử lý bất thường. Một con số CPU riêng lẻ không đủ trả lời.
+Suppose users report that checkout occasionally takes over two seconds. Servers are up, average CPU is only 25%, and unit tests pass. Perhaps the program is waiting for database connections, hitting network congestion, contending on locks, waiting on slow external services, or hitting an unusual code path for specific requests. A single CPU percentage cannot answer that.
 
-Ba loại tín hiệu quan sát phổ biến giúp ghép bức tranh đó:
+Three common observability signals help assemble the picture:
 
-- **Log (nhật ký sự kiện):** ghi nhận điều gì đã xảy ra tại một thời điểm, kèm ngữ cảnh.
-- **Metric (chỉ số):** biểu diễn đại lượng có thể tổng hợp và theo dõi theo thời gian, ví dụ tỉ lệ lỗi, độ trễ và mức sử dụng tài nguyên.
-- **Trace (dấu vết thực thi phân tán):** nối các bước xử lý có quan hệ nhân quả của một yêu cầu hoặc luồng công việc để thấy đường đi và thời gian ở từng giai đoạn.
+- **Logs:** record what happened at a point in time, along with context.
+- **Metrics:** represent numeric quantities aggregated and tracked over time, such as error rate, latency, and resource utilization.
+- **Traces (distributed execution traces):** link causally related processing steps of a request or workflow to reveal its path and time spent at each stage.
 
-Mỗi loại bằng chứng có thế mạnh và giới hạn. Kỹ năng cốt lõi là **bắt đầu từ triệu chứng cần giải thích**, chọn loại tín hiệu có khả năng kiểm chứng giả thuyết, sau đó đối chiếu các bằng chứng để đi từ quan sát đến nguyên nhân có thể xác nhận.
+Each evidence type has strengths and limits. The core skill is **starting from the symptom to explain**, selecting signals capable of testing a hypothesis, and cross-checking evidence to move from observation to verifiable root cause.
 
-Bài học thuộc nền tảng khoa học máy tính vì nó kết nối cách chương trình thực thi với **đồng hồ và thời gian**, **lập lịch hệ điều hành**, **mạng**, **cơ sở dữ liệu**, **cấu trúc dữ liệu**, **thuật toán tổng hợp thống kê** và **độ tin cậy của dịch vụ**.
+This lesson belongs to computer science fundamentals because it connects program execution with **clocks and time**, **OS scheduling**, **networking**, **databases**, **data structures**, **statistical aggregation algorithms**, and **service reliability**.
 
-## 1. Quan sát hệ thống là gì?
+## 1. What is system observability?
 
-Trong một chương trình nhỏ, lập trình viên có thể đặt breakpoint, xem biến và đọc kết quả. Nhưng trong hệ thống đang phục vụ nhiều người dùng, các vấn đề khó hơn:
+In a small program, a developer can set breakpoints, inspect variables, and read outputs. In a system serving many users, challenges multiply:
 
-- Yêu cầu được xử lý qua nhiều luồng, tiến trình hoặc máy.
-- Lỗi xảy ra không thường xuyên và khó tái hiện trên máy phát triển.
-- Hệ thống có nhiều hàng đợi, bộ nhớ đệm, cơ sở dữ liệu và dịch vụ ngoài.
-- Việc gắn debugger hay bật log quá chi tiết có thể làm thay đổi hiệu năng.
-- Đôi khi triệu chứng xuất hiện trước khi chúng ta biết câu hỏi cần điều tra.
+- Requests traverse multiple threads, processes, or hosts.
+- Bugs occur intermittently and are hard to reproduce on a dev laptop.
+- Systems include queues, caches, databases, and external services.
+- Attaching debuggers or enabling verbose logging can alter performance.
+- Symptoms often appear before we even know which questions to investigate.
 
-**Observability (khả năng quan sát)** là khả năng suy luận về trạng thái và hành vi bên trong dựa trên tín hiệu có thể thu thập từ bên ngoài. Log, metric và trace là những nguồn dữ liệu quan trọng, nhưng khả năng quan sát còn phụ thuộc việc định nghĩa hành vi cần đo, giữ ngữ cảnh, tổ chức dữ liệu, truy vấn và đặt câu hỏi đúng.
+**Observability** is the ability to infer internal system state and behavior from externally collected signals. Logs, metrics, and traces are primary data sources, yet observability also depends on defining what to measure, preserving context, organizing data, querying, and asking the right questions.
 
-**Monitoring (giám sát)** là hoạt động theo dõi những tín hiệu đã lựa chọn, phát hiện điều kiện bất thường và cảnh báo khi cần phản ứng. Observability giúp điều tra cả những câu hỏi chưa biết trước; monitoring thường tập trung vào các điều kiện và mục tiêu đã định nghĩa.
+**Monitoring** is tracking selected signals, detecting abnormal conditions, and alerting when intervention is needed. Observability enables investigating unforeseen questions; monitoring typically focuses on predefined conditions and targets.
 
-Chúng bổ sung cho nhau: giám sát phát hiện dấu hiệu suy giảm; dữ liệu quan sát giúp giải thích suy giảm và đánh giá biện pháp khắc phục.
+They complement each other: monitoring detects degradation; observability data explains degradation and validates fixes.
 
-### 1.1. Câu hỏi trước, công cụ sau
+### 1.1. Questions first, tools second
 
-| Câu hỏi điều tra | Bằng chứng thường hữu ích |
+| Investigation question | Typically useful evidence |
 | --- | --- |
-| Tỉ lệ yêu cầu lỗi có tăng không? | Metric đếm yêu cầu và lỗi |
-| Một yêu cầu cụ thể lỗi gì? | Log có ID tương quan, trace |
-| Yêu cầu chậm ở bước nào? | Trace và span duration |
-| Có bao nhiêu kết nối DB đang được dùng? | Gauge và metric của pool |
-| Lỗi xuất hiện sau bản phát hành nào? | Metric chia theo phiên bản, log deployment |
-| Vì sao một giao dịch bị từ chối? | Log sự kiện nghiệp vụ theo hợp đồng |
-| Tiến trình tiêu tốn CPU ở hàm nào? | CPU profiler, kết hợp metric và trace |
-| Người dùng có đạt mục tiêu độ trễ? | Metric latency và định nghĩa SLI/SLO |
+| Is the error rate rising? | Request and error count metrics |
+| What failed on one specific request? | Logs with correlation IDs, traces |
+| Which step slowed a request down? | Traces and span durations |
+| How many DB connections are active? | Pool gauges and metrics |
+| Which release introduced errors? | Version-tagged metrics, deployment logs |
+| Why was a transaction rejected? | Contractual business-event logs |
+| Which function burns CPU? | CPU profiler combined with metrics and traces |
+| Are users meeting latency targets? | Latency metrics and SLI/SLO definitions |
 
-Không nên kỳ vọng một loại dữ liệu trả lời tất cả câu hỏi.
+Never expect a single telemetry type to answer every question.
 
-## 2. Log: bằng chứng về các sự kiện cụ thể
+## 2. Logs: evidence of discrete events
 
-**Log** là bản ghi của một sự kiện, thường có thời gian, mức độ, tên sự kiện và các thuộc tính mô tả bối cảnh.
+A **log** is a record of an event, typically containing a timestamp, severity level, event name, and contextual attributes.
 
-Ví dụ log có cấu trúc:
+Example structured log:
 
 ```json
 {
@@ -67,56 +67,56 @@ Ví dụ log có cấu trúc:
 }
 ```
 
-Đây là **dữ liệu minh họa**, không phải bản ghi thực tế. Các trường trả lời được: lỗi gì, dịch vụ nào, ở môi trường nào, lúc nào, liên quan yêu cầu nào và đã chờ bao lâu.
+This is **illustrative data**, not a real production record. Its fields answer: what failed, which service, which environment, when, which request it belonged to, and how long it waited.
 
-### 2.1. Log dạng văn bản và log có cấu trúc
+### 2.1. Plain text logs vs. structured logs
 
-Log tự do:
+Unstructured log:
 
 ```text
 Order failed at 08:10, database connection problem
 ```
 
-Log có cấu trúc sử dụng các trường ổn định giúp tìm kiếm, nhóm và liên kết:
+Structured logs use stable fields for searching, grouping, and joining:
 
-- `service`, `environment`, `version`: phân biệt thành phần và bản phát hành.
-- `event`: tên loại sự kiện có ý nghĩa, ví dụ `order_created`.
-- `trace_id`, `span_id` hoặc `request_id`: liên kết hoạt động giữa các bước.
-- `duration_ms`, `status_code`, `error_type`: dữ kiện phục vụ chẩn đoán.
-- `timestamp`: mốc thời gian có múi giờ rõ ràng, thường chuẩn UTC.
+- `service`, `environment`, `version`: identify component and release.
+- `event`: meaningful event name, e.g., `order_created`.
+- `trace_id`, `span_id`, or `request_id`: link actions across steps.
+- `duration_ms`, `status_code`, `error_type`: diagnostic facts.
+- `timestamp`: timestamp with explicit timezone, typically UTC.
 
-Thông điệp cho con người vẫn hữu ích, nhưng tên trường có cấu trúc giúp máy truy vấn đáng tin hơn việc phân tích câu chữ tự do.
+Human-readable messages remain helpful, yet structured fields make automated querying far more reliable than parsing free-form prose.
 
-### 2.2. Chọn mức độ log
+### 2.2. Choosing log levels
 
-| Mức thông dụng | Dùng khi | Ví dụ |
+| Common level | When to use | Example |
 | --- | --- | --- |
-| DEBUG | Cần diễn giải chi tiết khi điều tra | Đã chọn nhánh thuật toán nào |
-| INFO | Sự kiện vận hành bình thường nhưng có giá trị | Bắt đầu hoặc hoàn tất một tác vụ |
-| WARN | Tình trạng bất thường vẫn có thể phục hồi | Hàng đợi vượt ngưỡng cảnh báo |
-| ERROR | Một thao tác thất bại hoặc không đáp ứng hợp đồng | Ghi DB thất bại |
-| FATAL/CRITICAL | Tiến trình không còn đáp ứng điều kiện hoạt động | Không nạp được cấu hình bắt buộc |
+| DEBUG | Detailed reasoning needed during investigation | Which algorithmic branch was selected |
+| INFO | Normal operational milestones worth recording | Starting or completing a job |
+| WARN | Abnormal condition that can still recover | Queue depth crossing warning threshold |
+| ERROR | Operation failed or breached contract | DB write failure |
+| FATAL/CRITICAL | Process can no longer meet operating conditions | Failed to load mandatory config |
 
-Tên và cách ánh xạ mức độ có thể khác theo thư viện. Không nên coi mọi phản hồi 4xx là lỗi hệ thống nghiêm trọng: ví dụ người dùng nhập dữ liệu không hợp lệ có thể là hành vi dự kiến.
+Level names and mappings vary by library. Avoid treating every 4xx response as a severe system error: invalid user input is often expected behavior.
 
-### 2.3. Điểm mạnh và giới hạn của log
+### 2.3. Strengths and limits of logs
 
-**Log mạnh khi cần biết sự kiện chi tiết** như loại ngoại lệ, trạng thái của một tác vụ hoặc nguyên nhân một nhánh xử lý bị từ chối. Tuy nhiên:
+**Logs excel at event-level detail** such as exception types, task states, or why a branch rejected input. However:
 
-- Log chỉ tồn tại nếu mã hoặc hạ tầng đã ghi nhận sự kiện.
-- Một số log có thể bị mất do tiến trình chết, đệm ghi hoặc giới hạn thu thập.
-- Lượng log lớn gây chi phí lưu trữ và truy vấn.
-- Timestamp của các máy khác nhau có thể lệch; chỉ sắp xếp theo giờ chưa chắc xác định được quan hệ nhân quả.
-- Log có thể chứa thông tin nhạy cảm nếu thu thập không cẩn thận.
-- Đếm số dòng log lỗi không phải lúc nào cũng bằng số yêu cầu lỗi: một yêu cầu có thể ghi nhiều dòng, hoặc không ghi dòng nào.
+- Logs exist only if code or infrastructure explicitly emitted them.
+- Logs can be dropped if processes crash, write buffers overflow, or ingestion throttles.
+- High log volume drives up storage and query costs.
+- Clocks across hosts can skew; sorting purely by timestamp does not establish causal order.
+- Logs can expose sensitive data if collected carelessly.
+- Counting error log lines does not always equal failed requests: one request can emit multiple lines or none.
 
-Để đếm tỉ lệ lỗi đáng tin, thường cần **metric theo yêu cầu** thay vì suy từ số dòng log.
+For reliable error rates, use **per-request metrics** rather than counting log lines.
 
-## 3. Metric: quan sát xu hướng và mức độ ảnh hưởng
+## 3. Metrics: observing trends and blast radius
 
-**Metric** là đại lượng số được đo lặp lại, đi kèm thời gian và một số thuộc tính (label/dimension). Metric hữu ích để trả lời các câu hỏi như: hệ thống có đang chậm hơn bình thường, bao nhiêu yêu cầu bị lỗi, tài nguyên có đang cạn và xu hướng thay đổi thế nào?
+A **metric** is a numeric measurement sampled repeatedly, accompanied by timestamps and attributes (labels/dimensions). Metrics answer questions like: is the system slower than usual, how many requests fail, are resources exhausting, and how are trends shifting?
 
-Ví dụ:
+Example:
 
 ```text
 http_requests_total{service="order-api",route="/orders",status_class="2xx"} 120034
@@ -125,63 +125,63 @@ db_pool_connections_in_use{service="order-api",pool="primary"} 32
 worker_queue_depth{service="order-api",queue="orders"} 117
 ```
 
-Tên và giá trị chỉ nhằm minh họa. Cách đặt metric và label phải thống nhất với hệ thống thu thập thực tế.
+Names and values are illustrative. Align naming and label conventions with your actual telemetry stack.
 
-### 3.1. Counter, gauge và histogram
+### 3.1. Counters, gauges, and histograms
 
-| Loại | Ý nghĩa | Ví dụ | Cách đọc đúng |
+| Type | Meaning | Example | How to read properly |
 | --- | --- | --- | --- |
-| **Counter** | Số sự kiện tích lũy, thông thường chỉ tăng giữa các lần reset | Tổng yêu cầu HTTP, tổng lỗi | Xem mức tăng hoặc tốc độ tăng theo thời gian |
-| **Gauge** | Giá trị có thể tăng hoặc giảm | Số kết nối đang sử dụng, độ dài hàng đợi | Xem giá trị hiện tại và diễn biến |
-| **Histogram** | Phân phối các giá trị quan sát | Thời gian đáp ứng, kích thước payload | Xem bucket, tổng, số mẫu và phân vị ước lượng |
-| **Summary** | Thống kê tập quan sát, có thể gồm quantile ở phía ứng dụng | Thời gian một thao tác | Chú ý phạm vi và khả năng gộp thống kê |
+| **Counter** | Cumulative event count, typically monotonic between resets | Total HTTP requests, total errors | Inspect deltas or rate of increase over time |
+| **Gauge** | Value that can rise or fall | Active connections, queue depth | Inspect current value and fluctuations |
+| **Histogram** | Distribution of observed values | Response times, payload sizes | Inspect buckets, sums, sample counts, estimated percentiles |
+| **Summary** | Statistical aggregation, possibly with client-side quantiles | Duration of an operation | Watch scope and cross-instance aggregation limits |
 
-Một **counter** có thể về 0 khi tiến trình khởi động lại; không được hiểu rằng số yêu cầu thực đã giảm. Hệ thống truy vấn thường dùng tốc độ thay đổi và xử lý reset theo quy tắc riêng.
+A **counter** resets to 0 on process restarts; never interpret that as real requests disappearing. Query engines calculate rates while handling counter resets per specific rules.
 
-Một **gauge** là ảnh chụp của một đại lượng theo thời gian; nếu chỉ lấy mẫu mỗi phút, có thể bỏ sót một đỉnh tăng trong vài giây.
+A **gauge** is a snapshot over time; sampling once per minute can completely miss a few-second spike.
 
-Một **histogram** thường gom quan sát vào các bucket. Với Prometheus classic histogram, các chuỗi `_bucket` là các bộ đếm **tích lũy theo ngưỡng** `le`; không nên cộng trực tiếp các bucket tích lũy như thể chúng là các nhóm rời nhau.
+A **histogram** groups observations into buckets. In Prometheus classic histograms, `_bucket` series are **cumulative counters** per `le` bound; never sum cumulative buckets directly as if they were disjoint intervals.
 
-### 3.2. Tỉ lệ lỗi thay vì một con số lỗi
+### 3.2. Error rate instead of raw error counts
 
-Giả sử trong 5 phút:
+Suppose over 5 minutes:
 
-- Dịch vụ A xử lý 10.000 yêu cầu và có 50 lỗi.
-- Dịch vụ B xử lý 100 yêu cầu và có 20 lỗi.
+- Service A processes 10,000 requests with 50 errors.
+- Service B processes 100 requests with 20 errors.
 
-Tỉ lệ lỗi:
+Error rates:
 
 \[
-\mathrm{ErrorRate}_A = \frac{50}{10\,000}=0{,}5\%
+\mathrm{ErrorRate}_A = \frac{50}{10\,000}=0.5\%
 \]
 
 \[
 \mathrm{ErrorRate}_B = \frac{20}{100}=20\%.
 \]
 
-B có ít lỗi tuyệt đối hơn nhưng **tỉ lệ ảnh hưởng lớn hơn nhiều**. Khi theo dõi độ tin cậy, cần đặt số lỗi trong bối cảnh tổng số yêu cầu và loại yêu cầu.
+Service B has fewer absolute errors yet a **far larger blast radius**. When tracking reliability, contextualize error counts against total requests and request types.
 
-Nếu có rất ít yêu cầu, tỉ lệ phần trăm có thể biến động mạnh. Báo cáo nên xem cả **mẫu số**, khoảng quan sát và sự khác biệt giữa lỗi người dùng (ví dụ 4xx do nhập sai) và lỗi hệ thống (thường 5xx, timeout hoặc kết quả nghiệp vụ sai).
+With tiny request counts, percentages swing wildly. Reports should include the **denominator**, observation interval, and distinction between client input errors (e.g., 4xx) and system failures (typically 5xx, timeouts, or wrong business outputs).
 
-### 3.3. Độ trễ trung bình chưa đủ
+### 3.3. Average latency is not enough
 
-Giả sử 99 yêu cầu mất 50 ms, một yêu cầu mất 5.000 ms. Độ trễ trung bình là:
+Suppose 99 requests take 50 ms and 1 request takes 5,000 ms. Average latency is:
 
 \[
-\frac{99\times50+5\,000}{100}=99{,}5\ \mathrm{ms}.
+\frac{99\times50+5\,000}{100}=99.5\ \mathrm{ms}.
 \]
 
-Trung bình gần 100 ms có thể che giấu một yêu cầu chậm đến 5 giây. Do đó, nên quan sát **phân phối độ trễ** và các phân vị phù hợp:
+A ~100 ms mean hides a 5-second request. Track **latency distributions** and suitable percentiles:
 
-- `p50`: khoảng một nửa số quan sát không vượt quá giá trị này.
-- `p95`: khoảng 95% số quan sát không vượt quá giá trị này.
-- `p99`: nhấn mạnh nhóm yêu cầu ở phần đuôi phân phối.
+- `p50`: roughly half of observations do not exceed this value.
+- `p95`: roughly 95% of observations do not exceed this value.
+- `p99`: highlights requests in the distribution tail.
 
-Định nghĩa và cách tính phân vị phụ thuộc thuật toán và phương pháp nội suy, đặc biệt khi số mẫu nhỏ. Phân vị từ histogram thường là **ước lượng** chịu ảnh hưởng ranh giới bucket. Không nên lấy trung bình trực tiếp `p95` của từng máy để suy ra `p95` toàn hệ thống: phải gộp phân phối hoặc bucket một cách hợp lệ.
+Exact percentile values depend on calculation algorithms and interpolation, especially on small samples. Histogram-derived percentiles are **approximations** influenced by bucket boundaries. Never average per-host `p95` values to estimate system-wide `p95`: aggregate distributions or buckets properly first.
 
-### 3.4. Ví dụ truy vấn chuỗi thời gian
+### 3.4. Time-series query example
 
-Nếu hệ thống dùng Prometheus với classic histogram tên `http_request_duration_seconds`, một truy vấn mẫu cho p95 trên toàn bộ các instance của dịch vụ là:
+If a system exports a Prometheus classic histogram named `http_request_duration_seconds`, a sample query for p95 across all instances of a service is:
 
 ```promql
 histogram_quantile(
@@ -194,15 +194,15 @@ histogram_quantile(
 )
 ```
 
-Truy vấn này **chỉ phù hợp** khi metric thực tế là classic histogram với bucket đúng quy ước và các instance có cấu hình bucket tương thích. Với native histogram hoặc metric khác, cú pháp và cách tổng hợp sẽ khác. Ngoài ra, p95 ở phạm vi toàn dịch vụ không cho biết chính xác một yêu cầu cụ thể nào đã chậm; lúc đó cần trace hoặc log liên quan.
+This query **only works properly** when the metric is a classic histogram with well-chosen buckets and compatible bucket layouts across instances. Native histograms or other tools use different syntax and aggregation rules. Moreover, a service-wide p95 does not show which specific request slowed down; pair it with traces or correlated logs.
 
-## 4. Trace: theo dõi đường đi của một yêu cầu
+## 4. Traces: following a request's journey
 
-Trong hệ thống gồm nhiều thành phần, một yêu cầu có thể đi qua:
+In multi-component systems, one request may pass through:
 
 ```mermaid
 flowchart LR
-    C["Ứng dụng khách"] --> G["Gateway"]
+    C["Client app"] --> G["Gateway"]
     G --> O["Order API"]
     O --> P["Pricing service"]
     O --> D[("Database")]
@@ -210,23 +210,23 @@ flowchart LR
     M --> W["Notification worker"]
 ```
 
-Khi người dùng gặp lỗi, biết “Order API có lỗi” có thể chưa đủ. Ta cần xem liệu lỗi phát sinh khi tính giá, đợi DB, gửi message hay bước khác.
+When a user hits an error, knowing “Order API failed” is often too vague. You need to see whether it occurred while calculating prices, waiting on the DB, publishing a message, or elsewhere.
 
-**Distributed trace** là biểu diễn quá trình xử lý một luồng công việc qua các thành phần liên quan. Trace thường gồm nhiều **span**, mỗi span mô tả một đơn vị hoạt động và mốc thời gian của nó.
+A **distributed trace** represents the execution of one workflow across participating components. Traces consist of **spans**, each describing an operation unit and its timing.
 
-Một span có thể chứa:
+A span typically holds:
 
-- Tên thao tác, ví dụ `HTTP POST /orders` hoặc `DB INSERT orders`.
-- Thời điểm bắt đầu, kết thúc hoặc thời lượng.
-- Các thuộc tính như tên dịch vụ, phương thức, route, hệ quản trị DB.
-- Trạng thái và thông tin lỗi khi có.
-- `trace_id` liên kết các span trong cùng dấu vết.
-- `span_id` định danh một span; quan hệ parent/child và đôi khi span link thể hiện mối liên hệ giữa các thao tác.
+- Operation name, e.g., `HTTP POST /orders` or `DB INSERT orders`.
+- Start time, end time, or duration.
+- Attributes like service name, method, route, DB engine.
+- Status and error details if applicable.
+- `trace_id` linking all spans in the same trace.
+- `span_id` identifying one span; parent/child relationships and sometimes span links express dependencies across steps.
 
-### 4.1. Một trace minh họa
+### 4.1. An illustrative trace
 
 ```text
-Trace: 7f3b... (tổng thời gian phía server khoảng 810 ms)
+Trace: 7f3b... (total server time ~810 ms)
 
 POST /orders                        ├────────────────────────────────────┤ 810 ms
   validate_request                 ├──┤                                    20 ms
@@ -234,100 +234,100 @@ POST /orders                        ├─────────────�
   INSERT orders                                                   ├──┤      35 ms
   send_event                                                       ├───┤    60 ms
   serialize_response                                                   ├─┤  15 ms
-  overhead / đoạn chưa instrument                             ...         60 ms
+  overhead / uninstrumented gaps                                ...         60 ms
 ```
 
-Các số đo và vị trí trong sơ đồ là **giả định**, được rút gọn để minh họa. Thông điệp quan trọng: phần lớn độ trễ quan sát được nằm ở **chờ lấy kết nối DB**, không phải thời gian thực thi câu SQL.
+Measurements and positions in the diagram are **hypothetical** and simplified for illustration. The key takeaway: most observed latency lies in **waiting for a DB connection**, not executing the SQL statement.
 
-Không được mặc định cộng mọi span để ra tổng elapsed time: span có thể **lồng nhau** hoặc **chạy song song**. Trace của một yêu cầu thường giúp xác định **critical path (đường găng)**, tức chuỗi hoạt động quyết định thời gian hoàn thành.
+Never assume all spans simply add up to total elapsed time: spans can be **nested** or **parallel**. Inspecting a trace reveals the **critical path**, the chain of activities governing completion time.
 
-### 4.2. Trace khác log ra sao?
+### 4.2. How traces differ from logs
 
-- **Log** ghi một sự kiện: “không lấy được kết nối DB trong thời hạn”.
-- **Trace** cho thấy vị trí của thao tác lấy kết nối trong toàn bộ yêu cầu và thời lượng nó chiếm.
-- **Metric** cho thấy triệu chứng đó có lặp lại trên hàng nghìn yêu cầu hay chỉ một nhóm nhỏ.
+- **Logs** record discrete events: “failed to acquire DB connection within timeout.”
+- **Traces** show where connection acquisition sits inside the whole request and how much time it took.
+- **Metrics** reveal whether that symptom repeats across thousands of requests or affects a tiny slice.
 
-Trace mang ngữ cảnh cho một đường xử lý cụ thể; metric mạnh hơn trong đánh giá xu hướng và tỉ lệ ảnh hưởng toàn hệ thống; log thường cung cấp chi tiết ngoại lệ hoặc quyết định nghiệp vụ.
+Traces give context for one execution path; metrics excel at trends and system-wide impact; logs supply exception details or business decisions.
 
-### 4.3. Propagation: giữ cùng ngữ cảnh giữa các dịch vụ
+### 4.3. Propagation: keeping shared context across services
 
-Khi Order API gọi Pricing Service, nếu không truyền ngữ cảnh, hai dịch vụ có thể tạo hai trace rời rạc và khó nối với nhau. Một cơ chế tiêu chuẩn phổ biến là truyền ngữ cảnh trace qua header như `traceparent` theo W3C Trace Context.
+When Order API calls Pricing Service without passing context, the two services generate disconnected traces. A common standard passes trace context via headers like `traceparent` per W3C Trace Context.
 
-Cần phân biệt:
+Distinguish:
 
-- **Trace ID:** định danh dấu vết cho luồng xử lý liên quan.
-- **Span ID:** định danh thao tác trong dấu vết đó.
-- **Request ID/correlation ID:** một ID ứng dụng dùng liên kết log hoặc xử lý nghiệp vụ; có thể hữu ích nhưng **không tự tạo đầy đủ cấu trúc distributed trace**.
+- **Trace ID:** identifies the trace for a related workflow.
+- **Span ID:** identifies a single operation inside that trace.
+- **Request ID / correlation ID:** an application ID linking logs or business actions; helpful, yet **does not by itself construct a distributed trace hierarchy**.
 
-Dịch vụ nhận ngữ cảnh sẽ tiếp tục hoặc liên kết các span theo quan hệ thích hợp. Các tác vụ bất đồng bộ qua hàng đợi có thể dùng span link khi quan hệ cha-con trực tiếp không phù hợp.
+Receiving services continue or link spans appropriately. Async tasks over queues can use span links when strict parent-child hierarchy does not fit.
 
-### 4.4. Hạn chế của trace
+### 4.4. Limitations of traces
 
-- Nếu không instrument một bước, trace có thể xuất hiện “khoảng trống”.
-- Nếu không truyền ngữ cảnh, các span bị tách thành nhiều trace.
-- Nếu lấy mẫu, không phải mọi yêu cầu đều có trace chi tiết.
-- Đồng hồ giữa các máy có thể lệch; không nên suy diễn quan hệ thứ tự chỉ từ timestamp tuyệt đối.
-- Một trace chậm không chứng minh **mọi** yêu cầu đều chậm.
-- Trace duration là thời gian trôi qua của hoạt động, **không đồng nghĩa CPU time**.
-- Trace có thể chứa metadata nhạy cảm nếu đặt attribute tùy tiện.
+- Uninstrumented steps leave “blind gaps” in traces.
+- Missing context propagation fractures spans into separate traces.
+- Sampling means not every request has a stored trace.
+- Clock skew across machines makes ordering solely by absolute timestamps unreliable.
+- One slow trace does not prove **all** requests are slow.
+- Span duration is wall-clock elapsed time, **not CPU time**.
+- Arbitrary attributes can accidentally leak sensitive metadata.
 
-Để kết luận một nguyên nhân mang tính hệ thống, cần tìm sự lặp lại và kiểm chứng bằng metric, log hoặc dữ liệu chuyên biệt.
+To establish a systemic cause, confirm repetition and cross-check with metrics, logs, or specialized diagnostics.
 
-## 5. Bảng lựa chọn bằng chứng: hỏi gì, đo gì?
+## 5. Evidence selection table: what to ask, what to measure
 
-| Triệu chứng hoặc câu hỏi | Tín hiệu bắt đầu | Tín hiệu bổ sung | Tránh suy luận |
+| Symptom or question | Starting signal | Supporting signal | Inference to avoid |
 | --- | --- | --- | --- |
-| p95 latency tăng | Metric latency theo route/version | Trace của yêu cầu chậm | CPU cao chắc chắn gây chậm |
-| Tỉ lệ lỗi 5xx tăng | Counter yêu cầu/lỗi | Log lỗi, trace thất bại | Mọi 4xx đều là lỗi hệ thống |
-| Chỉ một người dùng gặp lỗi | Log theo correlation ID | Trace và trạng thái liên quan | Một trường hợp phản ánh toàn bộ |
-| CPU của dịch vụ tăng | Metric CPU/quota | CPU profiler, flame graph | Trace span dài là CPU làm việc dài |
-| DB chậm | Metric truy vấn, pool, kết nối | Trace DB span, slow query log, query plan | Mọi chậm trễ nằm ở SQL |
-| Bộ nhớ tăng liên tục | Metric RSS, heap, GC | Heap profile, log GC | Chỉ cần log request là tìm được leak |
-| Hàng đợi tăng | Gauge queue depth, lag, throughput | Trace enqueue/dequeue, log lỗi worker | Queue dài luôn do thiếu worker |
-| Lỗi sau triển khai | Metric chia theo phiên bản | Deployment log, trace, change history | Bản triển khai chắc chắn là nguyên nhân |
-| Giao dịch sai số tiền | Log/bản ghi nghiệp vụ có kiểm soát | Truy vết trạng thái, kiểm thử đối chiếu | Dashboard “xanh” chứng minh dữ liệu đúng |
-| Timeout bất thường | Timeout counter, latency distribution | Trace critical path, log timeout | Retry nhiều lần sẽ giải quyết |
+| p95 latency rises | Latency metric by route/version | Traces of slow requests | High CPU must be the cause |
+| 5xx error rate rises | Request/error counters | Error logs, failed traces | All 4xx responses are system faults |
+| Only one user hits an error | Logs by correlation ID | Trace and related state | One case reflects everyone |
+| Service CPU climbs | CPU/quota metrics | CPU profiler, flame graph | Long trace span equals long CPU execution |
+| DB slows down | Query, pool, connection metrics | DB trace spans, slow query log, query plan | All slowness lies inside SQL |
+| Memory grows steadily | RSS, heap, GC metrics | Heap profile, GC logs | Request logs alone will find leaks |
+| Queues back up | Queue depth, lag, throughput gauges | Enqueue/dequeue traces, worker error logs | Long queues always mean too few workers |
+| Errors post-deployment | Version-grouped metrics | Deployment logs, traces, change history | The deployment is definitely the cause |
+| Wrong transaction amounts | Controlled business logs/records | State tracing, reconciliation tests | Green dashboards prove data accuracy |
+| Abnormal timeouts | Timeout counters, latency distribution | Critical-path traces, timeout logs | Adding retries will fix it |
 
-**Nguyên tắc:** metric giúp đặt vấn đề ở quy mô tổng thể; trace định vị hành trình; log giải thích sự kiện và lỗi cụ thể. Khi câu hỏi liên quan tính toán CPU ở mức hàm, **profiler** thường là bằng chứng trực tiếp hơn cả ba loại.
+**Principle:** metrics scope impact globally; traces locate slow stages along a path; logs explain discrete events and errors. For function-level CPU questions, a **profiler** provides more direct evidence than all three.
 
-## 6. Case study: tìm nguyên nhân API đặt hàng chậm
+## 6. Case study: diagnosing a slow checkout API
 
-Giả sử dịch vụ `order-api` phục vụ 100 request/giây. Sau một đợt tăng tải, nhóm vận hành nhận được thông báo các yêu cầu tạo đơn chậm. Các số liệu dưới đây đều là **ví dụ giả định**.
+Suppose `order-api` serves 100 requests/second. After a traffic spike, operators receive reports of slow order creation. All numbers below are **hypothetical examples**.
 
-### Bước 1 — Xác nhận triệu chứng bằng metric
+### Step 1 — Confirm symptoms via metrics
 
-Trước thời điểm tăng tải:
+Before the traffic spike:
 
-- p95 latency của `POST /orders`: khoảng 180 ms.
-- Tỉ lệ timeout: 0,1%.
-- Số kết nối DB trong pool đang sử dụng: 10/32.
-- Độ dài hàng đợi chờ kết nối: gần 0.
+- p95 latency of `POST /orders`: ~180 ms.
+- Timeout rate: 0.1%.
+- Active DB pool connections: 10/32.
+- Connection wait queue depth: near 0.
 
-Sau khi tăng tải:
+After the traffic spike:
 
-- p95 latency: khoảng 950 ms.
-- Tỉ lệ timeout: 3,5%.
-- Số kết nối đang sử dụng: 32/32.
-- Số yêu cầu đợi kết nối: tăng cao.
+- p95 latency: ~950 ms.
+- Timeout rate: 3.5%.
+- Active connections: 32/32.
+- Requests waiting for connections: high.
 
-**Kết luận được hỗ trợ:** dịch vụ có suy giảm về độ trễ và timeout, trùng với hiện tượng pool DB đầy. Đây là **tương quan cần điều tra**, chưa đủ kết luận chính xác nguyên nhân gốc.
+**Supported conclusion:** latency and timeouts degraded alongside DB pool saturation. This is a **correlation worth investigating**, not yet definitive proof of root cause.
 
-### Bước 2 — Mở một trace chậm
+### Step 2 — Inspect a slow trace
 
-Một trace có tổng elapsed khoảng 900 ms, trong đó:
+One trace shows ~900 ms total elapsed time, broken down as:
 
-| Giai đoạn | Elapsed quan sát |
+| Stage | Observed elapsed |
 | --- | ---: |
-| Kiểm tra dữ liệu | 15 ms |
-| Chờ lấy kết nối từ DB pool | 680 ms |
-| Chạy truy vấn DB | 45 ms |
-| Gửi event | 70 ms |
-| Các giai đoạn/overhead khác | 90 ms |
-| **Tổng minh họa theo chuỗi tuần tự** | **900 ms** |
+| Input validation | 15 ms |
+| Waiting for DB pool connection | 680 ms |
+| Executing DB query | 45 ms |
+| Publishing event | 70 ms |
+| Other stages / overhead | 90 ms |
+| **Illustrative sequential total** | **900 ms** |
 
-**Giả thuyết mạnh hơn:** yêu cầu bị chậm chủ yếu ở việc **đợi kết nối DB**, không phải ở câu truy vấn đang thực thi trên DB. Việc tối ưu một hàm CPU dùng 5 ms khó đem lại cải thiện đáng kể.
+**Stronger hypothesis:** requests stall primarily **waiting for a DB connection**, not inside SQL execution. Optimizing a 5 ms CPU helper would barely help.
 
-### Bước 3 — Đọc log của trace liên quan
+### Step 3 — Read logs matching the trace
 
 ```json
 {
@@ -342,48 +342,48 @@ Một trace có tổng elapsed khoảng 900 ms, trong đó:
 }
 ```
 
-Log cho thấy cơ chế cấp kết nối thực sự ghi nhận thời gian chờ dài. Nhưng câu hỏi tiếp theo vẫn cần giải đáp: **vì sao các kết nối bị giữ lâu hoặc vì sao số yêu cầu cùng lúc tăng?**
+Logs confirm long pool acquisition waits. Next question: **why are connections held so long, or why did concurrency surge?**
 
-### Bước 4 — Kiểm tra bằng chứng ở tầng DB
+### Step 4 — Gather DB-tier evidence
 
-Nhóm có thể xem:
+Check:
 
-- Thời gian giữ kết nối trong ứng dụng.
-- Số giao dịch đang mở lâu, lock wait và truy vấn chậm.
-- Có luồng nào quên trả kết nối về pool hay không.
-- Số request đồng thời và giới hạn worker.
-- Thay đổi code hoặc cấu hình gần thời điểm suy giảm.
+- Connection hold duration inside the app.
+- Long-running transactions, lock waits, and slow queries.
+- Any code paths leaking connections without returning them to the pool.
+- Concurrent request count and worker limits.
+- Recent code or config changes around degradation onset.
 
-Giả sử trace và metric giao dịch cho thấy nhiều kết nối bị giữ trong lúc gọi API thanh toán. Đây là bằng chứng cụ thể của lỗi thiết kế vòng đời tài nguyên: kết nối DB đang được giữ **trong thời gian chờ mạng không liên quan đến giao dịch DB**.
+Suppose traces and transaction metrics reveal connections are held while calling an external payment API. That pinpoints a resource-lifecycle bug: DB connections stay locked **during unrelated network waits**.
 
-### Bước 5 — Khắc phục và kiểm chứng
+### Step 5 — Remediate and verify
 
-Một thay đổi phù hợp là rút ngắn vùng sử dụng kết nối, kết thúc giao dịch trước khi gọi dịch vụ ngoài nếu **quy tắc nhất quán nghiệp vụ cho phép**. Nếu cần giao dịch xuyên nhiều bước, phải thiết kế lại quy trình đáng tin cậy, không đơn giản ngắt transaction rồi bỏ qua hậu quả.
+A sound fix shrinks connection hold scope, ending the transaction before calling external services if **business consistency rules allow**. If multi-step atomicity is required, redesign the workflow reliably rather than arbitrarily splitting transactions and ignoring side effects.
 
-Sau thay đổi, nhóm xác minh trên cùng loại tải:
+Post-fix, verify under equivalent load:
 
-- p95 latency có giảm không?
-- Tỉ lệ timeout có về mức mong muốn không?
-- Thời gian đợi pool và số kết nối đang sử dụng thay đổi thế nào?
-- Có phát sinh lỗi tính nhất quán, ghi đơn trùng hoặc mất giao dịch không?
+- Did p95 latency drop?
+- Did timeouts return to target?
+- How did pool wait time and active connection count change?
+- Did consistency errors, duplicate orders, or lost transactions appear?
 
-Trường hợp này minh họa chuỗi **metric → trace → log → bằng chứng chuyên biệt → thử giả thuyết → đo lại**. Một kết luận tốt có thể được người khác kiểm tra và phản bác bằng dữ liệu.
+This case illustrates the chain **metrics → traces → logs → specialized evidence → hypothesis test → re-measurement**. Good conclusions invite verification and falsification via data.
 
-## 7. Thiết kế log hữu ích cho việc điều tra
+## 7. Designing logs useful for investigation
 
-### 7.1. Log sự kiện có ngữ nghĩa
+### 7.1. Semantic event logging
 
-Tên log nên biểu đạt hoạt động có ý nghĩa, ví dụ:
+Event names should convey meaningful operations, e.g.:
 
-- `order_validation_failed`.
-- `payment_authorization_timed_out`.
-- `db_connection_acquire_failed`.
-- `message_publish_retried`.
-- `migration_completed`.
+- `order_validation_failed`
+- `payment_authorization_timed_out`
+- `db_connection_acquire_failed`
+- `message_publish_retried`
+- `migration_completed`
 
-Tránh lặp hàng nghìn dòng như “đã vào hàm A” mà không có ngữ cảnh. Ghi thông tin tại **ranh giới nghiệp vụ, I/O, xử lý lỗi và thay đổi trạng thái quan trọng** thường hữu ích hơn.
+Avoid emitting thousands of “entered function A” lines without context. Logging at **business boundaries, I/O boundaries, error handlers, and major state transitions** is far more valuable.
 
-### 7.2. Ví dụ Python: structured logging và elapsed time
+### 7.2. Python example: structured logging and elapsed time
 
 ```python
 import json
@@ -421,91 +421,91 @@ def find_order(repo, order_id: str, trace_id: str):
         raise
 ```
 
-Ví dụ giả định `repo.find_by_id` là lời gọi đồng bộ. Mã đo **elapsed time của thao tác repository**; không khẳng định đó là CPU time hay thời gian riêng của máy DB. `logger.exception` trong nhánh lỗi ghi cả stack trace, nên hệ thống thu thập log phải kiểm soát dữ liệu nhạy cảm từ exception và traceback.
+This assumes `repo.find_by_id` is synchronous. The code times **elapsed duration of the repository call**; do not claim it is CPU time or isolated DB server time. `logger.exception` logs stack traces on failure, so log pipelines must guard against sensitive data inside exception messages and tracebacks.
 
-Trong ứng dụng thực tế, `trace_id` nên được lấy từ ngữ cảnh trace đã được nhận/truyền qua các dịch vụ. Không nên tạo một ID mới tùy ý cho từng hàm bên trong cùng request.
+In production apps, extract `trace_id` from propagated trace context across services rather than inventing a fresh ID inside every function.
 
-### 7.3. Log quá nhiều cũng làm xấu hệ thống
+### 7.3. Excessive logging harms systems too
 
-Log đồng bộ với khối lượng lớn có thể tăng độ trễ và chi phí I/O. Log chứa body, token, mật khẩu hoặc thông tin cá nhân có thể tạo rủi ro nghiêm trọng. Những biện pháp thường cần thiết:
+High-volume synchronous logging raises latency and I/O overhead. Logs containing request bodies, tokens, passwords, or PII create severe security risks. Standard safeguards:
 
-- Không ghi mật khẩu, token truy cập, khóa bí mật, thông tin thanh toán hay toàn bộ payload nhạy cảm.
-- Chỉ ghi các trường được phê duyệt; che/mã hóa dữ liệu khi phù hợp.
-- Giới hạn kích thước sự kiện và số dòng ở đường xử lý nóng.
-- Quản lý thời gian lưu, quyền truy cập và xóa log theo chính sách.
-- Ghi lỗi ở ranh giới phù hợp để tránh cùng một exception bị log lặp nhiều lần mà không thêm giá trị.
-- Dùng sampling/rate limit cho log quá nhiều; vẫn giữ tín hiệu quan trọng về lỗi và mức độ ảnh hưởng.
+- Never log passwords, access tokens, secret keys, payment card numbers, or sensitive payloads.
+- Log only approved fields; mask or redact data where appropriate.
+- Cap event payload sizes and log volume on hot paths.
+- Enforce retention, access control, and deletion policies.
+- Log errors at appropriate boundaries so the same exception is not logged redundantly at every layer.
+- Apply sampling or rate limiting to noisy logs while preserving error signals and blast-radius accuracy.
 
-## 8. Thiết kế metric: làm sao đo đúng và tránh bùng nổ nhãn?
+## 8. Designing metrics: measuring accurately without label explosions
 
-### 8.1. Chọn tên và đơn vị nhất quán
+### 8.1. Consistent naming and units
 
-Đại lượng phải có nghĩa rõ ràng và đơn vị nhất quán. Ví dụ:
+Quantities need unambiguous meaning and consistent units. Examples:
 
-| Metric | Loại | Đơn vị | Ý nghĩa |
+| Metric | Type | Unit | Meaning |
 | --- | --- | --- | --- |
-| `http_requests_total` | Counter | request | Số yêu cầu nhận/hoàn thành theo quy ước |
-| `http_request_duration_seconds` | Histogram | giây | Phân phối độ trễ HTTP |
-| `db_pool_connections_in_use` | Gauge | kết nối | Số kết nối đang được sử dụng |
-| `queue_messages_pending` | Gauge | message | Số message đang đợi |
-| `process_cpu_seconds_total` | Counter | giây CPU | Thời gian CPU tích lũy được đo cho tiến trình |
-| `job_failures_total` | Counter | lỗi | Số lần tác vụ thất bại theo định nghĩa |
+| `http_requests_total` | Counter | requests | Requests received/completed per convention |
+| `http_request_duration_seconds` | Histogram | seconds | HTTP latency distribution |
+| `db_pool_connections_in_use` | Gauge | connections | Connections currently active |
+| `queue_messages_pending` | Gauge | messages | Messages awaiting processing |
+| `process_cpu_seconds_total` | Counter | CPU seconds | Cumulative process CPU time |
+| `job_failures_total` | Counter | errors | Failed jobs per definition |
 
-Phải ghi rõ sự kiện được đếm ở thời điểm nào: “yêu cầu nhận được” và “yêu cầu hoàn thành” không đồng nhất khi có request đang xử lý hoặc bị hủy.
+Document precisely when counts increment: “requests received” and “requests completed” diverge whenever requests are in flight or aborted.
 
-### 8.2. Cardinality: số chuỗi thời gian phát sinh
+### 8.2. Cardinality: time-series explosion
 
-Mỗi tổ hợp giá trị label tạo ra một chuỗi thời gian riêng. Ví dụ metric với:
+Every unique combination of label values spawns a distinct time series. Consider a metric with:
 
-- 5 giá trị `service`.
-- 20 giá trị `route`.
-- 5 giá trị `status_class`.
+- 5 `service` values.
+- 20 `route` values.
+- 5 `status_class` values.
 
-Có thể sinh tối đa:
+Max potential series:
 
 \[
-5\times20\times5=500\ \text{chuỗi}.
+5\times20\times5=500\ \text{series}.
 \]
 
-Nếu thêm label `user_id` với 100.000 giá trị, số kết hợp tiềm năng tăng đến 50 triệu. Không phải mọi tổ hợp nhất thiết xuất hiện, nhưng rủi ro lưu trữ và truy vấn có thể rất lớn.
+Adding a `user_id` label with 100,000 values blows potential combinations up to 50 million. Even if not every tuple materializes, storage and query costs can explode.
 
-**Tránh label có cardinality cao** như `user_id`, `order_id`, `request_id`, `trace_id`, đường dẫn có ID thật hoặc thông điệp lỗi tùy ý. Các định danh chi tiết phù hợp hơn trong log hoặc trace với chính sách bảo mật và lấy mẫu.
+**Avoid high-cardinality labels** like `user_id`, `order_id`, `request_id`, `trace_id`, raw URLs with IDs, or arbitrary error strings. Put fine-grained identifiers in logs or traces with proper security and sampling.
 
-Đối với URL, ưu tiên route chuẩn hóa như `/orders/{id}` thay vì `/orders/12345`.
+For URLs, normalize routes to `/orders/{id}` instead of `/orders/12345`.
 
-### 8.3. Chọn khoảng đo và mẫu số
+### 8.3. Matching intervals and denominators
 
-Khi so sánh tỉ lệ lỗi, cần bảo đảm tử số và mẫu số cùng:
+When comparing error rates, ensure numerator and denominator share the same:
 
-- Khoảng thời gian.
-- Môi trường và nhóm instance.
-- Định nghĩa request thành công/thất bại.
-- Phạm vi loại bỏ những truy cập không liên quan khi cần.
+- Time window.
+- Environment and instance group.
+- Success/failure definition.
+- Traffic filtering rules where applicable.
 
-Nếu hệ thống không có request trong khoảng đo, `error / total` không xác định do mẫu số bằng 0; đừng tự động coi đây là 0% lỗi hoặc 100% sẵn sàng nếu đặc tả chỉ số chưa quy định.
+If traffic is zero in a window, `error / total` is undefined (`0` denominator); never automatically treat zero traffic as 0% errors or 100% availability unless metric rules specify it.
 
-### 8.4. Metric không chứa nguyên nhân
+### 8.4. Metrics do not carry root causes
 
-Số liệu `db_pool_connections_in_use = 32` cho biết kết nối đã được sử dụng hết trong thời điểm đo. Nó **không tự chứng minh** DB quá yếu. Có thể do giao dịch giữ kết nối lâu, kết nối bị rò rỉ, ứng dụng gọi DB quá nhiều hoặc nhiều truy vấn bất thường. Phải bổ sung dữ kiện khác trước khi sửa.
+Seeing `db_pool_connections_in_use = 32` shows the pool is exhausted at measurement time. It **does not prove** the DB is underpowered. Connections might be held too long, leaked, queried excessively, or hit by abnormal query plans. Gather corroborating evidence before changing configs.
 
-## 9. Instrument trace hiệu quả
+## 9. Instrumenting traces effectively
 
-### 9.1. Đặt span ở những ranh giới quan trọng
+### 9.1. Place spans at key boundaries
 
-Các span thường có ích tại:
+Useful span boundaries include:
 
-- Xử lý request vào (HTTP/RPC).
-- Truy vấn và giao dịch DB.
-- Gọi API hoặc dịch vụ ngoài.
-- Gửi/nhận message và xử lý tác vụ nền.
-- Thao tác cache quan trọng.
-- Bước nghiệp vụ phức tạp khi cần đo riêng.
+- Inbound request handling (HTTP/RPC).
+- DB queries and transactions.
+- Outbound API or external service calls.
+- Message publishing/consumption and background jobs.
+- Significant cache operations.
+- Complex business stages needing isolated timing.
 
-Không cần tạo span cho mọi phép cộng hoặc mỗi dòng mã. Quá nhiều span làm tăng overhead và khiến trace khó đọc.
+Do not create spans for every addition or line of code. Excessive spans inflate overhead and clutter traces.
 
-### 9.2. Ví dụ khái niệm với OpenTelemetry
+### 9.2. Conceptual example with OpenTelemetry
 
-Đoạn dưới minh họa API kiểu Python của OpenTelemetry; để thực sự xuất trace cần cài thư viện và cấu hình SDK/exporter thích hợp.
+The snippet illustrates OpenTelemetry's Python-style API; actually exporting traces requires installing the SDK and configuring an exporter.
 
 ```python
 from opentelemetry import trace
@@ -526,332 +526,331 @@ def place_order(order_input, repository):
         return order.id
 ```
 
-Ở đây, span `orders.save` nằm trong span `place_order`. Nếu repository có instrumentation DB, nó có thể tạo các span con tiếp theo. Không đưa nội dung đơn hàng, thông tin cá nhân hoặc token vào attribute chỉ vì trace giúp truy vấn thuận tiện.
+Here, `orders.save` nests inside `place_order`. If the repository uses DB instrumentation, child DB spans nest underneath. Never attach order contents, PII, or tokens to span attributes merely for search convenience.
 
-### 9.3. Không nhầm span duration với CPU time
+### 9.3. Do not confuse span duration with CPU time
 
-Một span `orders.save` dài 500 ms có thể gồm 490 ms chờ DB và 10 ms CPU, hoặc ngược lại. Trace cho biết **thời lượng thao tác**, còn nguyên nhân cần được xác định bằng span con, log, metric hạ tầng hay profiler.
+A 500 ms `orders.save` span could be 490 ms waiting on DB and 10 ms CPU, or vice versa. Traces show **operation elapsed time**; pinpoint CPU vs. wait using child spans, logs, infrastructure metrics, or profilers.
 
-Tương tự, span của client HTTP thường bao gồm chờ mạng và phía server; không thể dùng nó để kết luận server đã sử dụng CPU bao nhiêu.
+Similarly, an HTTP client span includes network transit and remote server time; never infer remote server CPU usage from it.
 
-### 9.4. Sampling: hiệu quả và đánh đổi
+### 9.4. Sampling: efficiency and trade-offs
 
-Ghi mọi trace có thể quá tốn tài nguyên. Các cách thường gặp:
+Recording 100% of traces can be prohibitively expensive. Common approaches:
 
-- **Head-based sampling:** quyết định lấy mẫu gần đầu luồng yêu cầu theo tỉ lệ hoặc quy tắc.
-- **Tail-based sampling:** quyết định sau khi đã có thêm thông tin về trace, có thể ưu tiên trace lỗi hoặc chậm.
-- **Rule-based sampling:** ưu tiên một số loại hoạt động, ví dụ thao tác thanh toán hay lỗi hiếm.
+- **Head-based sampling:** decides near request start using fixed ratios or rules.
+- **Tail-based sampling:** decides after trace completion, keeping error or slow traces preferentially.
+- **Rule-based sampling:** prioritizes critical operations such as payments or rare errors.
 
-Lấy mẫu 1% nghĩa là nhiều yêu cầu sẽ **không có trace lưu trữ**. Một trace của lỗi hiếm có thể bị bỏ sót khi head sampling. Tail sampling đòi hỏi cơ chế giữ/thu thập trace tạm thời và tăng chi phí. Vì vậy, không nên dùng **số trace lỗi đã lưu** làm mẫu số trực tiếp để tính tỉ lệ lỗi toàn bộ dịch vụ nếu chưa điều chỉnh theo thiết kế sampling.
+A 1% sample means most requests **have no stored trace**. Head sampling can miss rare error traces. Tail sampling requires temporary buffering and raises collector cost. Never use **stored error traces** directly as the numerator for service-wide error rates without accounting for sampling design.
 
-## 10. Kết nối log, metric và trace thành chuỗi bằng chứng
+## 10. Connecting logs, metrics, and traces into an evidence chain
 
-Muốn điều tra nhanh, các tín hiệu cần chia sẻ ngữ cảnh thích hợp.
+To speed up investigations, telemetry signals should share joinable context.
 
 ```mermaid
 flowchart TD
-    A["Metric: p95 latency tăng ở POST /orders"] --> B["Chọn route, version, thời điểm"]
-    B --> C["Trace: request chậm"]
-    C --> D["Span: chờ kết nối DB"]
-    D --> E["Log cùng trace_id: pool timeout / wait"]
-    E --> F["DB & pool metrics: giao dịch giữ lâu"]
-    F --> G["Giả thuyết và kiểm chứng bằng thay đổi có kiểm soát"]
+    A["Metric: p95 latency rises on POST /orders"] --> B["Filter route, version, timestamp"]
+    B --> C["Trace: slow request"]
+    C --> D["Span: DB connection wait"]
+    D --> E["Log with same trace_id: pool timeout / wait"]
+    E --> F["DB & pool metrics: long-held transactions"]
+    F --> G["Hypothesis and verification via controlled change"]
 ```
 
-Những trường thường giúp liên kết:
+Common correlation fields:
 
-| Trường | Vai trò | Đặt ở đâu hợp lý |
+| Field | Role | Where to place |
 | --- | --- | --- |
-| `service.name` | Nhận diện dịch vụ | Metric, log, trace |
-| `deployment.environment` | Phân biệt môi trường | Metric, log, trace |
-| `service.version` | Liên hệ với phát hành | Metric có số phiên bản giới hạn, log, trace |
-| `http.route` | Nhóm request theo route chuẩn hóa | Metric, trace, log |
-| `trace_id` | Nối sự kiện cụ thể với trace | Log và trace; tránh làm label metric |
-| `span_id` | Nối log với span cụ thể | Log và trace |
-| `error_type` | Gom loại lỗi | Log, trace; metric nếu số giá trị được kiểm soát |
-| `request_id` | Hỗ trợ truy tìm request | Log; có thể nằm trong trace nếu phù hợp |
+| `service.name` | Identifies service | Metrics, logs, traces |
+| `deployment.environment` | Distinguishes environment | Metrics, logs, traces |
+| `service.version` | Links to release | Metrics (bounded versions), logs, traces |
+| `http.route` | Groups by normalized route | Metrics, traces, logs |
+| `trace_id` | Joins logs with traces | Logs and traces; avoid as metric label |
+| `span_id` | Joins logs with specific span | Logs and traces |
+| `error_type` | Groups error classes | Logs, traces; metrics if cardinality is bounded |
+| `request_id` | Supports request lookup | Logs; optionally traces if appropriate |
 
-Các tên trường chỉ là quy ước minh họa; nếu dùng tiêu chuẩn telemetry cụ thể, cần theo phiên bản semantic convention của hệ thống đó.
+Field names are illustrative conventions; if adopting a telemetry standard, follow that standard's semantic conventions.
 
-**Exemplar** là một cơ chế mà một số nền tảng metric hỗ trợ để gắn một quan sát mẫu với định danh như trace ID, giúp chuyển từ điểm dữ liệu trên biểu đồ sang trace liên quan. Không phải mọi metric backend hoặc đường ống thu thập đều hỗ trợ exemplar; cần kiểm tra cấu hình trước khi dựa vào tính năng này.
+An **exemplar** is a feature in some metrics backends that attaches a sample identifier like a trace ID to a metric point, letting engineers jump straight from a chart spike to a matching trace. Not all backends or pipelines support exemplars; verify setup before relying on them.
 
-## 11. Quan sát độ tin cậy qua SLI, SLO và cảnh báo
+## 11. Observing reliability through SLIs, SLOs, and alerting
 
-Thu thập dữ liệu nhiều không tự tạo ra dịch vụ đáng tin. Cần định nghĩa **mức chất lượng được mong đợi từ góc nhìn người dùng**.
+Collecting mountains of data does not automatically make services reliable. Define **expected quality from the user's viewpoint**.
 
-- **SLI (Service Level Indicator):** chỉ báo đo mức chất lượng, ví dụ tỉ lệ request thành công hay tỉ lệ request đủ nhanh.
-- **SLO (Service Level Objective):** mục tiêu định lượng cho SLI trong một khoảng thời gian.
-- **SLA (Service Level Agreement):** cam kết theo thỏa thuận với khách hàng, có thể có hậu quả nếu không đạt; không đồng nhất với mục tiêu kỹ thuật nội bộ.
+- **SLI (Service Level Indicator):** quantitative measure of quality, e.g., share of successful or fast-enough requests.
+- **SLO (Service Level Objective):** target threshold for an SLI over a time window.
+- **SLA (Service Level Agreement):** formal agreement with customers, potentially carrying penalties; distinct from internal engineering targets.
 
-### 11.1. Ví dụ chỉ số sẵn sàng
+### 11.1. Availability indicator example
 
-Giả sử dịch vụ định nghĩa một request là **good** khi trả kết quả hợp lệ và đúng hạn; các request nằm trong phạm vi đo là **eligible**.
+Suppose a service defines a request as **good** when it returns a valid result on time; requests in scope are **eligible**.
 
 \[
 SLI_{\text{availability}}
-=\frac{\text{số request good}}{\text{số request eligible}}.
+=\frac{\text{good requests}}{\text{eligible requests}}.
 \]
 
-Nếu trong tháng có 1.000.000 request đủ điều kiện và 999.200 request được phân loại good:
+If a month sees 1,000,000 eligible requests and 999,200 are good:
 
 \[
-SLI=\frac{999\,200}{1\,000\,000}=99{,}92\%.
+SLI=\frac{999\,200}{1\,000\,000}=99.92\%.
 \]
 
-Nếu SLO là 99,9% cho cùng khoảng thời gian thì ví dụ này đạt mục tiêu. Cách phân loại timeout, 4xx, request do kiểm thử hoặc traffic nội bộ phải được định nghĩa thống nhất; không thể đo dựa trên việc nhìn metric tên `errors_total` một cách tùy ý.
+If the SLO is 99.9% for that window, this example meets target. Classifying timeouts, 4xx errors, synthetic checks, and internal traffic must follow consistent rules; never define availability arbitrarily off a raw `errors_total` counter.
 
 ### 11.2. Error budget
 
-Với SLO 99,9% trên 1.000.000 request đủ điều kiện:
+With a 99.9% SLO across 1,000,000 eligible requests:
 
 \[
-\text{error budget}=1\,000\,000\times(1-0{,}999)=1\,000\ \text{request xấu}.
+\text{error budget}=1\,000\,000\times(1-0.999)=1\,000\ \text{bad requests}.
 \]
 
-Nếu quan sát có 800 request xấu, ngân sách lỗi còn 200 request trong mô hình request-based này. Error budget giúp quyết định mức chấp nhận thay đổi/rủi ro, nhưng **không có nghĩa được phép cố ý tạo lỗi** cho đủ ngân sách.
+If 800 bad requests occur, 200 remain in this request-based model. Error budgets guide risk and release velocity decisions, **not permission to deliberately cause errors** up to the budget.
 
-### 11.3. Alert dựa trên tác động
+### 11.3. Impact-based alerting
 
-Cảnh báo thường hữu ích hơn khi dựa trên triệu chứng có ảnh hưởng rõ đến người dùng:
+Alerts are most actionable when tied to user-visible symptoms:
 
-- Tỉ lệ request không thành công hoặc trễ quá hạn tăng.
-- SLO bị tiêu hao nhanh trong một khoảng thời gian.
-- Khả năng xử lý cốt lõi bị suy giảm.
-- Hàng đợi tăng và có nguy cơ vượt deadline.
+- Rising failure or deadline-miss rates.
+- Rapid SLO error-budget burn over a window.
+- Degraded core processing capacity.
+- Growing queues threatening deadlines.
 
-CPU 90% có thể là tín hiệu cần quan sát, nhưng chưa chắc gây mất chất lượng. Ngược lại, DB connection pool đầy có thể làm yêu cầu chậm dù CPU thấp.
+90% CPU may merit observation without impacting users. Conversely, a saturated DB connection pool can stall requests while CPU looks idle.
 
-Một alert chất lượng nên nói rõ: **điều gì đang bị ảnh hưởng**, **phạm vi**, **thời gian**, **bằng chứng chính** và đường dẫn tới biểu đồ/trace/runbook hữu ích.
+A quality alert states clearly: **what is impacted**, **scope**, **duration**, **key evidence**, and links to useful dashboards, traces, or runbooks.
 
-## 12. Bằng chứng mạnh, yếu và cách tránh kết luận vội
+## 12. Strong vs. weak evidence and avoiding premature conclusions
 
-### 12.1. Quan sát khác với giả thuyết nguyên nhân
+### 12.1. Observation vs. causal hypothesis
 
-Ví dụ:
+Example:
 
-- **Quan sát:** p95 của `POST /orders` tăng từ 180 lên 950 ms.
-- **Quan sát:** nhiều trace chậm có span `db.pool.acquire` kéo dài.
-- **Quan sát:** pool đang dùng 32/32 kết nối và lượng yêu cầu chờ tăng.
-- **Giả thuyết:** kết nối DB bị giữ quá lâu hoặc pool không đủ năng lực cho tải thực.
-- **Kiểm chứng:** đo thời gian giữ kết nối, số giao dịch dài, tốc độ cấp/trả kết nối và thử thay đổi có kiểm soát.
+- **Observation:** `POST /orders` p95 jumped from 180 to 950 ms.
+- **Observation:** many slow traces show prolonged `db.pool.acquire` spans.
+- **Observation:** pool shows 32/32 active connections and rising wait queues.
+- **Hypothesis:** DB connections are held too long or pool capacity is insufficient for real load.
+- **Verification:** measure hold times, long transactions, acquisition/release rates, and test a controlled fix.
 
-Sự trùng thời điểm giữa một deployment và một sự cố **là manh mối, chưa phải bằng chứng nhân quả hoàn chỉnh**. Có thể tải tăng đúng lúc hoặc dịch vụ phụ thuộc gặp sự cố.
+Coincidence between a deployment and an incident **is a clue, not complete causal proof**. Traffic might have spiked simultaneously or a dependency might have degraded.
 
-### 12.2. Kiểm tra chất lượng của bằng chứng
+### 12.2. Evaluating evidence quality
 
-Trước khi tin một con số hoặc trace, hãy hỏi:
+Before trusting any number or trace, ask:
 
-1. **Phạm vi:** số liệu áp dụng cho route, phiên bản, môi trường, instance và nhóm người dùng nào?
-2. **Thời gian:** timestamp, múi giờ, khoảng tổng hợp, độ trễ đưa dữ liệu lên hệ thống quan sát có đúng không?
-3. **Định nghĩa:** metric đếm request nhận, request hoàn thành hay lỗi retry? Đơn vị ms hay giây?
-4. **Lấy mẫu:** trace/log có bị sample hoặc drop không? Mẫu có đại diện không?
-5. **Tính toàn vẹn:** các span có bị thiếu do mất propagation; metric có reset; exporter có lỗi?
-6. **Tính độc lập:** có nguồn khác xác nhận không, hay các chỉ số đều được tính từ cùng một dữ liệu sai?
-7. **Khả năng tái hiện:** có thể chỉ ra cùng hiện tượng qua một yêu cầu khác hoặc một lần chạy kiểm soát không?
+1. **Scope:** which routes, versions, environments, instances, and user cohorts do metrics cover?
+2. **Time:** are timestamps, timezones, aggregation windows, and ingestion delays accurate?
+3. **Definitions:** does the counter track received requests, completed requests, or retries? Are units ms or seconds?
+4. **Sampling:** were traces/logs sampled or dropped? Is the sample representative?
+5. **Completeness:** are spans missing due to broken propagation, counter resets, or exporter errors?
+6. **Independence:** do independent signals corroborate the finding, or do multiple charts derive from the same flawed source?
+7. **Reproducibility:** can the symptom be demonstrated on another request or a controlled run?
 
-### 12.3. Đừng lấy thiếu dữ liệu làm bằng chứng không có lỗi
+### 12.3. Never treat missing data as proof of zero errors
 
-Không có log `ERROR` không chứng minh không có lỗi. Có thể mã không ghi log, collector ngừng hoạt động hoặc lỗi chỉ thể hiện bằng dữ liệu nghiệp vụ sai.
+Zero `ERROR` logs does not prove zero failures. Code might not log the path, collectors might be down, or errors might manifest silently as corrupted business state.
 
-Không thấy trace chậm cũng chưa chắc mọi request đều nhanh: có thể chỉ lấy mẫu 1%, exporter mất dữ liệu hoặc một bước chưa instrument.
+Seeing no slow traces does not prove every request is fast: 1% sampling, dropped spans, or uninstrumented code can hide slowness.
 
-Một hệ thống quan sát cần tự giám sát **sức khỏe đường ống telemetry**: số bản ghi bị drop, lỗi exporter, độ trễ ingestion, khả năng truy vấn, mức độ mất span và tình trạng clock khi cần.
+An observability stack must monitor **telemetry pipeline health**: dropped records, exporter errors, ingestion lag, query availability, missing spans, and clock drift when critical.
 
-## 13. Chi phí, bảo mật và tác động của telemetry
+## 13. Cost, security, and performance impact of telemetry
 
-### 13.1. Telemetry không miễn phí
+### 13.1. Telemetry is not free
 
-Việc thêm log, metric và trace làm phát sinh:
+Adding logs, metrics, and traces consumes:
 
-- CPU, RAM, đĩa và lưu lượng mạng.
-- Chi phí collector, lưu trữ, index và truy vấn.
-- Công sức duy trì cấu hình, nhãn và các dashboard.
-- Overhead ở đường xử lý nóng, đôi khi làm sai lệch chính số đo đang quan sát.
+- CPU, RAM, disk, and network bandwidth.
+- Collector, storage, indexing, and query costs.
+- Engineering effort maintaining configs, labels, and dashboards.
+- Hot-path overhead, occasionally skewing the very timings being observed.
 
-Phải chọn **độ chi tiết**, **thời gian lưu** và **chính sách sampling** dựa trên nhu cầu điều tra và mục tiêu dịch vụ.
+Choose **granularity**, **retention**, and **sampling policies** based on investigative value and service goals.
 
-Metric tổng hợp phù hợp với dữ liệu dài hạn về xu hướng. Log và trace chi tiết có thể giữ trong khoảng thời gian ngắn hơn hoặc chỉ giữ mẫu cần thiết, tùy yêu cầu pháp lý và vận hành.
+Aggregated metrics suit long-term trend storage. Detailed logs and traces can use shorter retention or selective sampling per compliance and operational needs.
 
-### 13.2. Giữ ranh giới dữ liệu nhạy cảm
+### 13.2. Protecting sensitive data boundaries
 
-Không đưa các dữ liệu sau vào log, trace attribute hay metric label nếu chưa có căn cứ và cơ chế bảo vệ phù hợp:
+Never place the following into logs, trace attributes, or metric labels without sound justification and proper protections:
 
-- Mật khẩu, access token, API key, private key.
-- Số thẻ thanh toán, mã xác thực, thông tin tài khoản nhạy cảm.
-- Nội dung yêu cầu mang dữ liệu cá nhân.
-- Giá trị ID không cần thiết cho điều tra khi có thể được liên kết sang hồ sơ riêng có kiểm soát.
+- Passwords, access tokens, API keys, private keys.
+- Payment card numbers, verification codes, sensitive account details.
+- Request payloads containing personal data.
+- Unnecessary IDs when correlation can happen securely via controlled internal records.
 
-Không nên xem trace là vùng an toàn hơn log: trace cũng được truyền, lưu, tìm kiếm và cấp quyền truy cập. Metric label có cardinality cao còn có thể gây rò rỉ danh tính qua hệ thống giám sát.
+Do not treat traces as safer than logs: traces are also transmitted, stored, indexed, and queried. High-cardinality metric labels can even leak identities via monitoring dashboards.
 
-Cần áp dụng kiểm soát truy cập, chính sách lưu/xóa, giảm thiểu dữ liệu thu thập và quy tắc che thông tin tại điểm ghi nhận, không chỉ sau khi đã xuất lên hệ thống.
+Apply access controls, retention/deletion policies, data minimization, and redaction at capture time—not solely after export.
 
-### 13.3. Ưu tiên theo giá trị điều tra
+### 13.3. Prioritizing by investigative value
 
-Có thể bắt đầu từ một bộ tín hiệu nhỏ nhưng có ý nghĩa:
+Start with a lean, high-signal baseline:
 
-1. Mỗi dịch vụ có request count, error count và latency distribution theo route chuẩn hóa.
-2. Các phụ thuộc quan trọng có số lần gọi, thời lượng, lỗi, timeout và trạng thái pool/hàng đợi.
-3. Log lỗi có cấu trúc và liên kết được với ngữ cảnh request.
-4. Trace bao phủ đường đi chính giữa các dịch vụ và các I/O quan trọng.
-5. Cảnh báo phản ánh SLI/SLO và tác động đến người dùng.
+1. Per service: request counts, error counts, and latency distributions by normalized route.
+2. Key dependencies: call counts, durations, errors, timeouts, and pool/queue state.
+3. Structured error logs linked to request context.
+4. Traces spanning primary cross-service paths and critical I/O.
+5. Alerts tied to SLIs/SLOs and user impact.
 
-Sau đó thêm telemetry tại những điểm điều tra thực tế thường thiếu bằng chứng.
+Expand instrumentation where real investigations reveal blind spots.
 
-## 14. Quy trình điều tra sự cố bằng ba loại tín hiệu
+## 14. Incident investigation workflow using all three signals
 
 ```mermaid
 flowchart TD
-    S["Triệu chứng: người dùng báo chậm/lỗi"] --> Q["Xác định route, thời gian, phạm vi"]
-    Q --> M["Metric: xác nhận mức độ và xu hướng"]
-    M --> H{"Có trace liên quan?"}
-    H -->|"Có"| T["Trace: tìm giai đoạn chậm/lỗi"]
-    H -->|"Không"| L["Log có tương quan và metric chuyên biệt"]
+    S["Symptom: user reports slowness/errors"] --> Q["Identify route, timeframe, scope"]
+    Q --> M["Metrics: confirm severity and trend"]
+    M --> H{"Relevant traces available?"}
+    H -->|"Yes"| T["Traces: locate slow/failing stage"]
+    H -->|"No"| L["Correlated logs and targeted metrics"]
     T --> L
-    L --> V["Kiểm tra giả thuyết qua DB/profiler/queue/config"]
-    V --> C{"Có bằng chứng đủ mạnh?"}
-    C -->|"Chưa"| Q
-    C -->|"Có"| F["Thay đổi có kiểm soát"]
-    F --> R["Đo lại triệu chứng và tác dụng phụ"]
+    L --> V["Verify hypothesis via DB/profiler/queue/config"]
+    V --> C{"Evidence strong enough?"}
+    C -->|"No"| Q
+    C -->|"Yes"| F["Make controlled change"]
+    F --> R["Re-measure symptom and side effects"]
 ```
 
-Một quy trình thực tế:
+A practical workflow:
 
-**Bước 1 — Viết rõ triệu chứng.** “P95 của `POST /orders` trên production tăng từ khoảng 200 ms lên 900 ms trong 15 phút” tốt hơn “hệ thống bị chậm”.
+**Step 1 — State symptoms precisely.** “Production `POST /orders` p95 jumped from ~200 ms to 900 ms over 15 minutes” beats “the system is slow.”
 
-**Bước 2 — Xác định tác động.** Bao nhiêu request/user bị ảnh hưởng, lỗi hay chỉ chậm, ở khu vực, phiên bản, route hoặc thời điểm nào?
+**Step 2 — Quantify blast radius.** How many requests/users are impacted, errors vs. slowness, which regions, versions, routes, or times?
 
-**Bước 3 — So sánh với baseline.** Xem số liệu trước đó với cùng phạm vi và loại tải, đánh dấu deployment hay sự kiện bất thường.
+**Step 3 — Compare to baseline.** Check prior metrics under matching scope and load; note deployments or unusual events.
 
-**Bước 4 — Chọn ví dụ đại diện.** Mở trace chậm và trace bình thường, so sánh các span và thời lượng.
+**Step 4 — Pick representative examples.** Compare slow traces against normal traces across spans and durations.
 
-**Bước 5 — Tìm log liên quan.** Theo `trace_id`, `request_id` hoặc sự kiện nghiệp vụ có kiểm soát. Không tìm bằng toàn bộ payload cá nhân.
+**Step 5 — Pull matching logs.** Query by `trace_id`, `request_id`, or controlled business event—never search by full personal payloads.
 
-**Bước 6 — Điều tra phần phụ thuộc.** Đối với CPU dùng profiler; đối với DB xem connection pool, truy vấn, lock; đối với mạng xem timeout và dịch vụ đích; đối với hàng đợi xem lag và throughput.
+**Step 6 — Inspect the implicated dependency.** For CPU use a profiler; for DB inspect pools, queries, locks; for network inspect timeouts and downstream health; for queues check lag and throughput.
 
-**Bước 7 — Phân biệt dữ kiện với suy luận.** Ghi rõ quan sát, giả thuyết, phép kiểm chứng và giới hạn của bằng chứng.
+**Step 7 — Separate facts from hypotheses.** Document observations, hypotheses, verification tests, and evidence limits.
 
-**Bước 8 — Kiểm chứng sau thay đổi.** Đo lại latency, error, resource, chất lượng nghiệp vụ và tác động trên toàn hệ thống, tránh kết luận chỉ vì một chỉ số đã giảm.
+**Step 8 — Verify post-change.** Re-measure latency, errors, resources, business correctness, and system-wide effects rather than stopping once one chart dips.
 
-## 15. Tình huống so sánh: cùng triệu chứng, bằng chứng khác nhau
+## 15. Comparison scenarios: same symptom, different evidence
 
-### 15.1. CPU cao nhưng request vẫn nhanh
+### 15.1. High CPU yet fast requests
 
-Metric cho thấy CPU 85–95%, p95 latency vẫn dưới mục tiêu và tỉ lệ lỗi ổn định. Đây có thể là hệ thống đang tận dụng CPU tốt cho một tải tính toán dự kiến. Cần kiểm tra khả năng chịu tải tăng và biên an toàn, nhưng không nên vội kết luận có sự cố.
+Metrics show 85–95% CPU, while p95 latency stays below target and error rates stay flat. The system may simply be utilizing CPU efficiently for expected compute load. Check headroom for traffic growth and safety margins, without prematurely declaring an outage.
 
-Nếu muốn biết CPU dành thời gian cho hàm nào, hãy dùng **profiling**. Trace chủ yếu mô tả elapsed time, có thể gợi ý thao tác cần profile nhưng không thay thế CPU sampling.
+To see which functions consume CPU, run a **profiler**. Traces mostly reflect elapsed time and can point to suspect operations, yet cannot replace CPU sampling.
 
-### 15.2. CPU thấp nhưng request rất chậm
+### 15.2. Low CPU yet very slow requests
 
-Metric cho thấy CPU 12%, p95 tăng lên nhiều giây; trace cho thấy span gọi dịch vụ ngoài chiếm đa số thời lượng. Log ghi timeout và retry. Đây là dấu hiệu cần kiểm tra **độ trễ của phụ thuộc, timeout, backoff, số kết nối và chính sách retry**.
+Metrics show 12% CPU, p95 climbs to multiple seconds; traces show outbound service spans dominating total duration. Logs record timeouts and retries. Investigate **dependency latency, timeouts, backoff, connection limits, and retry policies**.
 
-Đổi thuật toán tính tổng tiền có thể không giúp được.
+Optimizing a subtotal algorithm will not help here.
 
-### 15.3. Nhiều log lỗi nhưng metric tỉ lệ lỗi vẫn thấp
+### 15.3. Many error logs yet low error-rate metrics
 
-Có thể một request log lại cùng exception ở ba lớp, hoặc một tác vụ nền liên tục retry gây nhiều dòng log nhưng không trực tiếp tương ứng với HTTP lỗi. Cần thống nhất **đơn vị đếm** trước khi so sánh hai nguồn.
+Perhaps one request logs the same exception across three layers, or a background job retries repeatedly, emitting dozens of log lines without corresponding HTTP errors. Align **counting units** before comparing sources.
 
-### 15.4. P99 tăng nhưng p50 không đổi
+### 15.4. P99 rises while p50 stays flat
 
-Phân vị thấp ổn định có thể có nghĩa phần lớn request vẫn nhanh, trong khi một nhóm nhỏ gặp lock contention, GC, timeout hoặc trường hợp dữ liệu đặc biệt. Nên phân tích trace của **các request thuộc đuôi phân phối**, phân nhóm theo route/version và kiểm tra tác vụ nền.
+A steady median indicates most requests remain fast, while a small subset hits lock contention, GC pauses, timeouts, or outlier data shapes. Inspect traces of **tail requests**, segment by route/version, and check background tasks.
 
-### 15.5. Sau triển khai xuất hiện lỗi chỉ ở một phiên bản
+### 15.5. Post-deploy errors in one version only
 
-Metric phân theo `service.version` có thể cho thấy bản mới có tỉ lệ lỗi cao hơn. Log và trace giúp xác định hành vi liên quan. Nhưng cần so sánh loại request và lượng tải của hai phiên bản, nhất là trong canary, trước khi khẳng định chính bản phát hành gây ra lỗi.
+Metrics split by `service.version` show higher errors on the new release. Logs and traces pinpoint offending behavior. Still, verify request types and traffic volumes between versions—especially in canaries—before blaming the release unconditionally.
 
-## 16. Những sai lầm thường gặp
+## 16. Common mistakes
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Ghi log cho mọi dòng mã | Chi phí cao, dữ liệu nhiễu | Ghi sự kiện có ý nghĩa, kiểm soát mức log |
-| Chỉ đo CPU và RAM | Không nhìn thấy DB, mạng, queue hoặc lock | Đo latency và các phụ thuộc quan trọng |
-| Gắn `user_id` vào mọi metric | Cardinality tăng rất mạnh | Dùng label hữu hạn; ID chi tiết trong log/trace có bảo vệ |
-| Cộng mọi span thành tổng latency | Đếm trùng span lồng nhau/song song | Phân tích elapsed của root span và critical path |
-| Xem trace là toàn bộ traffic | Bỏ sót yêu cầu không được lấy mẫu | Dùng metric để đánh giá tỉ lệ toàn hệ thống |
-| Tính tỉ lệ lỗi bằng số dòng log | Một request có thể ghi nhiều log | Dùng counter theo request, xác định mẫu số |
-| Lấy trung bình các p95 của từng instance | Không phản ánh phân phối tổng | Gộp histogram/bucket hợp lệ rồi tính quantile |
-| Đọc metric counter như gauge | Sai khi counter reset hoặc tăng | Dùng tốc độ tăng trên cửa sổ phù hợp |
-| Thấy tương quan rồi kết luận nguyên nhân | Dễ sửa sai chỗ | Tìm bằng chứng bổ sung và thử nghiệm có kiểm soát |
-| Chỉ giám sát độ sẵn sàng máy chủ | Không phát hiện giao dịch nghiệp vụ sai | Thêm SLI theo hành vi người dùng |
-| Log request body chứa dữ liệu nhạy cảm | Tạo rủi ro riêng tư/bảo mật | Giảm thiểu dữ liệu và phân quyền telemetry |
-| Cảnh báo trên mọi biến động nhỏ | Báo động giả, mệt mỏi cảnh báo | Dựa trên tác động, ngưỡng có căn cứ và thời gian |
-| Kết luận “không có lỗi” vì thiếu log | Có thể bị drop hoặc thiếu instrumentation | Giám sát đường ống telemetry, kết hợp nhiều nguồn |
+| Logging every line of code | High cost, noisy data | Log meaningful events, control log levels |
+| Measuring only CPU and RAM | Blind to DB, network, queues, or locks | Measure latency and critical dependencies |
+| Adding `user_id` to every metric | Massive cardinality explosion | Keep labels bounded; put fine IDs in protected logs/traces |
+| Summing all spans for total latency | Double-counts nested/parallel spans | Analyze root-span elapsed time and critical path |
+| Treating traces as 100% of traffic | Misses unsampled requests | Use metrics for system-wide ratios |
+| Computing error rate from log line counts | One request can emit multiple logs | Use per-request counters with clear denominators |
+| Averaging per-instance p95 values | Misrepresents aggregate distribution | Merge histograms/buckets properly, then compute quantiles |
+| Reading counter metrics as gauges | Misleads across resets or climbs | Query rates over appropriate windows |
+| Treating correlation as causation | Risks fixing the wrong thing | Gather corroborating evidence and run controlled tests |
+| Monitoring only host uptime | Misses broken business transactions | Add user-journey SLIs |
+| Logging raw bodies with sensitive data | Privacy and security breaches | Minimize collected data and enforce telemetry access control |
+| Alerting on minor blips | False alarms, alert fatigue | Alert on user impact, grounded thresholds, and duration |
+| Concluding “zero errors” from empty logs | Might be dropped or uninstrumented | Monitor telemetry pipelines and cross-check sources |
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-### Bài tập 1 — Chọn loại bằng chứng
+### Exercise 1 — Choosing evidence types
 
-Một API có tỉ lệ timeout tăng từ 0,2% lên 6% trong 10 phút. Hãy nêu loại bằng chứng nên xem đầu tiên để xác nhận mức độ ảnh hưởng, rồi nêu cách xác định một request lỗi cụ thể đang bị chậm ở bước nào.
+An API's timeout rate climbs from 0.2% to 6% in 10 minutes. Name which evidence to inspect first to confirm blast radius, then how to pinpoint which stage stalled a specific failed request.
 
-*Gợi ý:* Dùng metric request/timeout theo thời gian, route và version; dùng trace để xem đường đi cụ thể; đối chiếu log lỗi theo trace ID.
+*Hint:* Use request/timeout metrics over time by route and version; inspect traces to view the specific path; correlate error logs via trace ID.
 
-### Bài tập 2 — Tính tỉ lệ lỗi
+### Exercise 2 — Calculating error rates
 
-Trong 5 phút, dịch vụ X xử lý 8.000 request với 80 request lỗi; dịch vụ Y xử lý 200 request với 10 lỗi. Hãy tính tỉ lệ lỗi từng dịch vụ và giải thích vì sao chỉ so sánh số lỗi tuyệt đối dễ gây hiểu nhầm.
+Over 5 minutes, service X processes 8,000 requests with 80 errors; service Y processes 200 requests with 10 errors. Compute each service's error rate and explain why comparing raw error counts misleads.
 
-*Gợi ý:* X: 1%; Y: 5%.
+*Hint:* X: 1%; Y: 5%.
 
-### Bài tập 3 — Cardinality
+### Exercise 3 — Cardinality
 
-Một metric có label `route` (10 giá trị), `status_class` (5 giá trị) và `region` (3 giá trị). Tối đa có bao nhiêu tổ hợp? Điều gì xảy ra nếu thêm `request_id` với 1 triệu giá trị?
+A metric has labels `route` (10 values), `status_class` (5 values), and `region` (3 values). What is the maximum number of combinations? What happens if `request_id` with 1 million values is added?
 
-*Gợi ý:* 10 × 5 × 3 = 150; khi thêm request ID có thể lên tới 150 triệu tổ hợp tiềm năng, phụ thuộc tổ hợp thực tế.
+*Hint:* 10 × 5 × 3 = 150; adding request ID explodes potential combinations up to 150 million, depending on realized tuples.
 
-### Bài tập 4 — Tránh đếm trùng trace
+### Exercise 4 — Avoiding trace double-counting
 
-Một trace gồm root span 600 ms; bên trong là span DB 300 ms và HTTP client 200 ms, hai span này không chồng nhau. Có đúng là tổng thời gian request = 600 + 300 + 200 = 1.100 ms không? Nếu không, phải hiểu thế nào?
+A trace has a 600 ms root span; inside it are a 300 ms DB span and a non-overlapping 200 ms HTTP client span. Is total request time = 600 + 300 + 200 = 1,100 ms? If not, how should it be read?
 
-*Gợi ý:* Root span đã chứa các span con; elapsed tổng vẫn khoảng 600 ms. Cần xem khoảng không được instrument và overhead.
+*Hint:* The root span already encloses child spans; total elapsed remains ~600 ms. Account for uninstrumented gaps and overhead.
 
-### Bài tập 5 — Khi nào dùng profiler?
+### Exercise 5 — When to use a profiler
 
-Dashboard cho thấy CPU tăng liên tục, nhưng không có nhiều lỗi hay request chờ DB. Trace cho biết thao tác `serialize_report` dài 350 ms. Hãy lựa chọn bằng chứng để biết CPU đang chạy trong hàm con nào.
+A dashboard shows CPU climbing steadily, with few errors or DB waits. Traces reveal `serialize_report` takes 350 ms. Select the right evidence to find which child function burns CPU.
 
-*Gợi ý:* CPU profiler/flame graph; trace chỉ giúp xác định phạm vi thời gian và thao tác nghi vấn.
+*Hint:* CPU profiler / flame graph; traces only narrow down the timeframe and suspect operation.
 
-### Bài tập 6 — Đánh giá một kết luận
+### Exercise 6 — Evaluating a conclusion
 
-Một người nói: “Ngay sau deployment A, p99 tăng. Vậy A chắc chắn gây chậm.” Hãy viết ba câu hỏi hoặc kiểm tra cần làm trước khi chấp nhận kết luận.
+Someone claims: “Right after deployment A, p99 rose. Therefore A definitely caused the slowdown.” Write three questions or checks required before accepting that conclusion.
 
-*Gợi ý:* So sánh canary và bản cũ trong cùng loại tải; xem dịch vụ phụ thuộc và các sự kiện cùng thời gian; đối chiếu log/trace liên quan đến hành vi mới.
+*Hint:* Compare canary vs. baseline under identical load; check dependencies and concurrent events; inspect logs/traces tied to new behavior.
 
-### Bài tập 7 — Chọn SLI
+### Exercise 7 — Defining an SLI
 
-Một chức năng tạo đơn có mục tiêu “99,9% yêu cầu hợp lệ phải hoàn thành với kết quả đúng trong 800 ms, tính trong 30 ngày”. Hãy đề xuất tử số, mẫu số, cách phân loại timeout và một nhóm metric cần thu thập.
+An order-creation feature targets “99.9% of valid requests must complete with accurate results within 800 ms, measured over 30 days.” Propose the numerator, denominator, timeout classification, and a metric set to collect.
 
-*Gợi ý:* Tử số là request hợp lệ đáp ứng đúng và dưới 800 ms; mẫu số là toàn bộ request hợp lệ thuộc phạm vi đo. Phải xác định quy tắc request hủy, retry và điều kiện loại trừ trước khi tính.
+*Hint:* Numerator is valid requests succeeding accurately under 800 ms; denominator is all valid eligible requests. Specify rules for cancellations, retries, and exclusions upfront.
 
-### Bài tập 8 — Thiết kế bộ tín hiệu tối thiểu
+### Exercise 8 — Designing a minimal signal set
 
-Cho hệ thống gồm API đặt hàng, PostgreSQL và hàng đợi gửi email. Hãy đề xuất:
+Given a system with an Order API, PostgreSQL, and an email queue, propose:
 
-1. Ba metric chính để phát hiện suy giảm.
-2. Ba sự kiện log có cấu trúc.
-3. Các span cần có cho đường đi tạo đơn.
-4. Một ID giúp liên kết log và trace.
-5. Hai nguyên tắc tránh lộ dữ liệu nhạy cảm.
+1. Three core metrics to detect degradation.
+2. Three structured log events.
+3. Spans needed along the order-creation path.
+4. An ID linking logs and traces.
+5. Two rules preventing sensitive data leaks.
 
-*Gợi ý:* Metric request duration/error rate/DB pool hoặc queue lag; log khi lưu đơn thất bại, publish message lỗi, worker retry; trace HTTP → DB → broker, với span link khi cần cho xử lý bất đồng bộ.
+*Hint:* Metrics for request duration, error rate, and DB pool or queue lag; logs on order-save failure, message-publish error, worker retry; spans HTTP → DB → broker, using span links where async requires; `trace_id`; redact secrets/PII at source and bound labels.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Sự khác nhau cơ bản giữa log, metric và trace là gì?
-2. Vì sao metric phù hợp để đánh giá tỉ lệ ảnh hưởng hơn việc đếm số dòng log?
-3. Tại sao trace chỉ của một request không chứng minh tất cả request đều chậm?
-4. Root span và các span con có quan hệ thời gian thế nào khi xuất hiện chồng lấp?
-5. Khi nào cần CPU profiler thay vì chỉ xem trace duration?
-6. Counter khác gauge và histogram ở những điểm nào?
-7. Vì sao không nên dùng `user_id` hay `trace_id` làm metric label?
-8. Điều gì khiến hai metric cùng tên chưa chắc so sánh trực tiếp được?
-9. SLI/SLO giúp ưu tiên điều tra và cảnh báo như thế nào?
-10. Có thể kiểm chứng giả thuyết “DB pool là nút thắt” bằng những dữ kiện nào?
-11. Vì sao thiếu log lỗi không chứng minh hệ thống không có lỗi?
-12. Cần kiểm soát dữ liệu riêng tư và chi phí telemetry ở những đâu?
+1. What are the fundamental differences among logs, metrics, and traces?
+2. Why are metrics better than counting log lines for measuring impact rates?
+3. Why does a single slow trace not prove all requests are slow?
+4. How do root spans and child spans relate in time when overlaps occur?
+5. When do you need a CPU profiler rather than just reading trace durations?
+6. How do counters differ from gauges and histograms?
+7. Why should `user_id` or `trace_id` never be metric labels?
+8. What can prevent two identically named metrics from being directly comparable?
+9. How do SLIs/SLOs help prioritize investigations and alerts?
+10. Which facts verify the hypothesis “the DB pool is the bottleneck”?
+11. Why does an absence of error logs not prove a system is error-free?
+12. Where must telemetry privacy and cost be controlled?
 
-## 19. Tổng kết
+## 19. Summary
 
-**Log** cho biết những sự kiện đã xảy ra và ngữ cảnh của chúng. **Metric** cho biết xu hướng, quy mô ảnh hưởng và mức sử dụng tài nguyên theo thời gian. **Trace** nối các hoạt động của một luồng xử lý để xác định nơi tiêu tốn thời gian hoặc phát sinh lỗi. Khi cần biết CPU đang thực thi hàm nào, **profiler** cung cấp bằng chứng bổ sung chuyên biệt.
+**Logs** capture discrete events and their context. **Metrics** reveal trends, blast radius, and resource utilization over time. **Traces** link operations along a single execution flow to show where time goes or failures arise. When you need to know which function runs on the CPU, **profilers** supply specialized evidence.
 
-Đừng bắt đầu bằng việc bật mọi loại log hay dựng một dashboard thật lớn. Hãy xác định câu hỏi cần trả lời, chọn phép đo đúng phạm vi và đơn vị, liên kết dữ liệu bằng ngữ cảnh có kiểm soát rồi phân biệt rõ **điều đã quan sát** với **giả thuyết cần kiểm chứng**.
+Do not start by turning on every log or building massive dashboards. Define the question to answer, choose measurements with matching scopes and units, link signals via controlled context, and clearly separate **observations** from **hypotheses requiring verification**.
 
-Một hệ thống có khả năng quan sát tốt giúp nhóm phát triển phát hiện suy giảm sớm, phân tích nguyên nhân bằng bằng chứng có thể kiểm tra lại và đánh giá tác động của thay đổi lên hiệu năng, tính đúng đắn và độ tin cậy của phần mềm.
-
+Good observability helps engineering teams catch degradation early, diagnose root causes with verifiable evidence, and evaluate how changes affect software performance, correctness, and reliability.

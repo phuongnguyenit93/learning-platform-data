@@ -1,102 +1,102 @@
-# Tránh đọc Provider sớm và nhận diện tác dụng phụ khi cấu hình Gradle
+# Avoiding Early Provider Reads and Identifying Side Effects During Gradle Configuration
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Gradle sử dụng **Provider API** và **cấu hình lười (lazy configuration)** để trì hoãn việc tìm giá trị, tạo task và thực hiện công việc cho đến khi thực sự cần. Cách này đặc biệt hữu ích trong build nhiều module, có nhiều plugin, task tùy chọn hoặc CI phải chạy những lệnh rất nhỏ như `help`, `tasks` hay `:app:test`.
+Gradle uses the **Provider API** and **lazy configuration** to defer locating values, creating tasks, and performing work until genuinely needed. This is especially valuable in multi-module builds, builds with many plugins and optional tasks, or CI pipelines running focused commands such as `help`, `tasks`, or `:app:test`.
 
-Tuy nhiên, code có thể tạo ra một `Provider` rồi lập tức gọi `get()`, đọc file, chạy lệnh hệ điều hành hoặc ghi file ngay khi Gradle đang đọc `build.gradle`. Khi đó, chi phí và tác dụng phụ đã diễn ra trong **configuration phase**, dù task liên quan có thể không hề được yêu cầu. Configuration Cache cũng có thể phải cấu hình lại nhiều hơn cần thiết khi các giá trị bị đọc quá sớm.
+However, code can create a `Provider` and immediately call `get()`, read files, run OS commands, or write files while Gradle is still evaluating `build.gradle`. When that happens, both cost and side effects occur during the **configuration phase**, even though the related task may never be requested. The Configuration Cache may also have to reconfigure more often than necessary when values are read too early.
 
-Bài học tập trung vào bốn kỹ năng:
+This lesson focuses on four skills:
 
-1. Phân biệt **tham chiếu tới giá trị** với **việc yêu cầu giá trị ngay lập tức**.
-2. Nhận ra nơi `Provider.get()`, `TaskProvider.get()` hoặc một API eager gây ra công việc trước thời điểm mong muốn.
-3. Phân loại **tác dụng phụ của quá trình cấu hình**: in log, ghi/xóa file, truy cập mạng, chạy chương trình bên ngoài, phân giải dependency, thay đổi trạng thái toàn cục.
-4. Chuyển build logic sang **Provider/Property được nối trực tiếp vào task input/output**, dùng task registration và task action phù hợp, rồi kiểm chứng bằng Configuration Cache và kết quả thực thi.
+1. Distinguishing **a reference to a value** from **demanding the value immediately**.
+2. Spotting where `Provider.get()`, `TaskProvider.get()`, or eager APIs trigger work before the intended time.
+3. Classifying **configuration-phase side effects**: console logging, file writes/deletes, network access, spawning external processes, resolving dependencies, and mutating global state.
+4. Migrating build logic to **Providers/Properties wired directly into task inputs/outputs**, using appropriate task registration and task actions, and verifying via Configuration Cache and execution results.
 
-Ví dụ sử dụng **Gradle Groovy DSL**, các tệp `settings.gradle` và `build.gradle`, cùng Gradle Wrapper (`./gradlew` trên Linux/macOS hoặc `.\gradlew.bat` trong PowerShell Windows). Không cần mã nguồn Java cho các bài demo, nhưng máy vẫn phải có Java/JDK tương thích bản Gradle của dự án; Java 17+ là lựa chọn thích hợp khi phiên bản Gradle đang chạy hỗ trợ.
+Examples use **Gradle Groovy DSL**, `settings.gradle` and `build.gradle`, and the Gradle Wrapper (`./gradlew` on Linux/macOS or `.\gradlew.bat` in Windows PowerShell). No Java source code is needed for the demo exercises, though the machine still needs a Java/JDK compatible with the project's Gradle version; Java 17+ is a good choice when supported by the Gradle version in use.
 
-## 2. Ba giai đoạn của Gradle và nghĩa của “đọc sớm”
+## 2. Gradle's Three Phases and What “Early Read” Means
 
-Một build thường đi qua:
+A typical build progresses through:
 
 ~~~text
 INITIALIZATION
-    Xác định settings, các project và cấu trúc build
+    Determine settings, participating projects, and build structure
             |
             v
 CONFIGURATION
-    Đọc build.gradle, áp dụng plugin, đăng ký/cấu hình task,
-    tạo đồ thị Provider/Property và task graph cần thiết
+    Evaluate build.gradle, apply plugins, register/configure tasks,
+    build the Provider/Property graph and required task graph
             |
             v
 EXECUTION
-    Chạy các task đã chọn: đọc/ghi đầu vào-đầu ra,
-    biên dịch, chạy test, tạo artifact, ...
+    Execute selected tasks: read/write inputs-outputs,
+    compile, run tests, produce artifacts, ...
 ~~~
 
-Nếu **Configuration Cache** được bật và có cache hit hợp lệ, Gradle có thể **bỏ qua việc cấu hình lại project**, khôi phục task graph đã ghi và tiếp tục thực thi. Do đó, một đoạn ghi file hoặc gọi API bên ngoài trong configuration sẽ có tần suất thực thi khác nhau giữa cache miss và cache hit.
+When **Configuration Cache** is enabled and has a valid cache hit, Gradle can **skip reconfiguring projects**, restore the recorded task graph, and proceed to execution. Consequently, file writes or external API calls placed in configuration will execute at different frequencies on cache misses versus cache hits.
 
-“Đọc Provider sớm” nghĩa là **yêu cầu giá trị khi đang cấu hình và chưa cần giá trị cụ thể để xây dựng model**. Ví dụ:
+“Reading a Provider early” means **requesting its value during configuration when that concrete value is not yet needed to construct the model**. Example:
 
 ~~~groovy
-// build.gradle — minh họa anti-pattern
+// build.gradle — antipattern illustration
 def targetEnv = providers.gradleProperty('targetEnv').orElse('dev')
-def targetEnvNow = targetEnv.get()   // Ép đọc ngay khi script được đánh giá.
+def targetEnvNow = targetEnv.get()   // Forces immediate read when script is evaluated.
 
-println('Đang cấu hình cho: ' + targetEnvNow)
+println('Configuring for: ' + targetEnvNow)
 ~~~
 
-`providers.gradleProperty(...)` tạo một mô tả nguồn giá trị. `orElse('dev')` tạo Provider có fallback. Nhưng `get()` buộc Gradle lấy giá trị ở **configuration time**. Nếu giá trị chỉ phục vụ cho một task được chạy sau này, việc ép đọc này không cần thiết. `println` chạy mỗi lần script được đánh giá, ngay cả với lệnh không dùng `targetEnv`.
+`providers.gradleProperty(...)` creates a description of a value source. `orElse('dev')` creates a Provider with a fallback. Yet `get()` forces Gradle to resolve the value at **configuration time**. If the value is only used by a task running later, forcing this read is unnecessary. `println` executes every time the script is evaluated, even for commands that do not use `targetEnv`.
 
-**Không có quy tắc cấm tuyệt đối `get()` trong configuration.** Có API bắt buộc nhận giá trị cụ thể để xây dựng cấu hình, hoặc giá trị thực sự quyết định plugin/repository/task graph; khi đó đọc sớm là có chủ đích và cần coi nó là **configuration input**. Vấn đề là đọc một giá trị không cần thiết hoặc làm tác dụng phụ xảy ra ngoài task.
+**There is no absolute ban on calling `get()` during configuration.** Some APIs strictly require a concrete value to build configuration, or a value genuinely determines plugins, repositories, or the task graph; in those cases, reading early is intentional and must be treated as a **configuration input**. The problem is reading an unneeded value or causing side effects outside tasks.
 
-## 3. Phân biệt `Provider<T>`, `Property<T>` và `TaskProvider<T>`
+## 3. Distinguishing `Provider<T>`, `Property<T>`, and `TaskProvider<T>`
 
-| API | Đại diện cho | Điều nên làm |
+| API | Represents | Recommended Practice |
 | --- | --- | --- |
-| `Provider<T>` | Một giá trị có thể được tính/tra cứu sau | Chuyển Provider sang nơi dùng; `map`, `flatMap`, `orElse` để xây chuỗi |
-| `Property<T>` | Property có thể cấu hình, cũng là Provider | `set(provider)` hoặc `convention(provider)` để nối đầu vào mà không tự mở giá trị |
-| `RegularFileProperty`/`DirectoryProperty` | Tệp/thư mục có thể được cung cấp lười | Truyền vào `@InputFile`, `@OutputFile`, `@OutputDirectory`... |
-| `ListProperty<T>`/`MapProperty<K,V>` | Tập giá trị cấu hình lười, có kiểu | Nối Provider cho danh sách/Map thay vì tự kết hợp eager |
-| `TaskProvider<T>` | Tham chiếu đến task có thể chưa được tạo/cấu hình | Dùng `tasks.register`, `tasks.named` và chuyển TaskProvider vào `dependsOn` |
-| `ProviderFactory` qua `providers` | Tạo Provider cho Gradle property, env, system property, file contents... | Ưu tiên nguồn có theo dõi input rõ như `gradleProperty` và `environmentVariable` |
+| `Provider<T>` | A value that can be computed/looked up later | Pass Provider to consumer; use `map`, `flatMap`, `orElse` to build chains |
+| `Property<T>` | A configurable property that is also a Provider | Call `set(provider)` or `convention(provider)` to wire inputs without unwrapping values |
+| `RegularFileProperty`/`DirectoryProperty` | A file/directory that can be supplied lazily | Attach `@InputFile`, `@OutputFile`, `@OutputDirectory`, etc. |
+| `ListProperty<T>`/`MapProperty<K,V>` | Typed lazy configurable collections | Wire Providers into lists/maps instead of eager manual assembly |
+| `TaskProvider<T>` | Reference to a task that may not be created/configured yet | Use `tasks.register`, `tasks.named`, and pass `TaskProvider` into `dependsOn` |
+| `ProviderFactory` via `providers` | Creates Providers for Gradle properties, env, system properties, file contents... | Prefer explicitly tracked sources like `gradleProperty` and `environmentVariable` |
 
-**Đọc `Provider.get()`** là yêu cầu lấy giá trị. Tùy Provider và thời điểm, nó có thể thực thi supplier/transformer, truy cập file/biến môi trường hoặc đưa giá trị vào model. Gradle **không hứa một transformer được chạy đúng một lần**: nó có thể được yêu cầu lại khi cần.
+**Calling `Provider.get()`** demands the value. Depending on the Provider and timing, it may run suppliers/transformers, read files or environment variables, or pull values into the model. Gradle **does not promise a transformer runs strictly once**: it may be re-evaluated when needed.
 
-**Đọc `TaskProvider.get()`** thì có thêm ý nghĩa đặc biệt: nó khiến một task được **realize**, tức là tạo và cấu hình task sớm hơn. Tạo TaskProvider bằng `tasks.register` chưa đồng nghĩa task đã được tạo thực tế.
+**Calling `TaskProvider.get()`** carries a special consequence: it causes a task to be **realized**, meaning created and configured prematurely. Creating a `TaskProvider` with `tasks.register` does not mean the task object has been instantiated yet.
 
-### 3.1. Những lời gọi đọc giá trị cần rà soát
+### 3.1. Value-Reading Calls to Audit
 
 ~~~groovy
 def p = providers.gradleProperty('releaseTag')
 
-// Mỗi lời gọi dưới đây là một cách hỏi về giá trị/trạng thái p:
-p.get()                    // Nếu không có giá trị, ném lỗi.
-p.getOrElse('snapshot')     // Yêu cầu giá trị, nếu thiếu dùng fallback cụ thể.
-p.orNull                   // Đọc hoặc trả null khi thiếu.
-p.isPresent()              // Kiểm tra có giá trị, có thể phải truy vấn nguồn.
+// Each call below asks for p's value/status:
+p.get()                    // Throws if absent.
+p.getOrElse('snapshot')    // Demands value immediately; uses fallback if absent.
+p.orNull                   // Reads value or returns null if absent.
+p.isPresent()              // Checks presence; may have to query the source.
 
-// Còn những cách dưới đây tạo Provider mới để sử dụng về sau:
+// Meanwhile, these create new Providers for later use:
 def defaulted = p.orElse('snapshot')
 def normalized = defaulted.map { tag -> tag.trim() }
 ~~~
 
-Ở Groovy, `p.orNull` tương ứng `getOrNull()`; `p.isPresent()` cũng là truy vấn có thể buộc provider xác định trạng thái. Không dùng `isPresent` như một cách “kiểm tra miễn phí” mọi lúc. `orElse('snapshot')` **khác** `getOrElse('snapshot')`: cách đầu tạo Provider vẫn trì hoãn, cách sau lấy giá trị ngay tại chỗ gọi.
+In Groovy, `p.orNull` corresponds to `getOrNull()`; `p.isPresent()` is also a query that can force the provider to determine its state. Do not treat `isPresent` as an always-free check. `orElse('snapshot')` **differs** from `getOrElse('snapshot')`: the first returns a still-deferred Provider, while the second retrieves a value immediately at the call site.
 
-Các phép `map` và `flatMap` **khai báo phép biến đổi**; bản thân việc nối chúng không có nghĩa lambda đã chạy. Tuy vậy, khi một consumer lấy giá trị, lambda có thể chạy trong configuration, khi xác định input task hoặc ở execution tùy loại provider và cơ chế Gradle. Vì thế lambda phải **thuần, nhanh, dự đoán được**, không dựa vào tác dụng phụ hoặc số lần được gọi.
+`map` and `flatMap` **declare transformations**; chaining them does not mean the lambdas have executed yet. Nevertheless, when a consumer pulls the value, lambdas may run during configuration, while resolving task inputs, or at execution depending on the provider type and Gradle's mechanics. Therefore, lambdas must be **pure, fast, and predictable**, never relying on side effects or call counts.
 
-### 3.2. Provider “có giá trị” không phải “đã được đánh giá”
+### 3.2. A Provider “Having a Value” Does Not Mean It Is “Already Evaluated”
 
-Một `Provider<String>` có thể được tạo từ `-P`/`gradle.properties`, hoặc một `Property<String>` được thiết lập bằng Provider khác. Điều đó chỉ nói rằng model biết **cách tìm giá trị**. Để kiểm tra đúng thời điểm, phải xem dòng gọi `get()`, API consumer có đòi giá trị cụ thể không và task nào được Gradle yêu cầu.
+A `Provider<String>` may be created from `-P`/`gradle.properties`, or a `Property<String>` set to another Provider. That only means the model knows **how to find the value**. To verify proper timing, check where `get()` is called, whether consumer APIs demand concrete values, and which tasks Gradle actually requires.
 
-Đừng đồng nhất “lazy” với “chỉ chạy đúng lúc `@TaskAction`”. Gradle có thể đọc task inputs trước action để tính fingerprint/up-to-date, hoặc tính toán provider khi lưu Configuration Cache. Mục đích chính của lazy wiring là **tránh đọc quá sớm do build script tự ép** và cho Gradle biết quan hệ dữ liệu cần tính.
+Do not equate “lazy” with “runs strictly inside `@TaskAction`.” Gradle may read task inputs before the action to compute fingerprints/up-to-date status, or evaluate providers while storing the Configuration Cache. The primary purpose of lazy wiring is **avoiding premature reads forced by build scripts** and letting Gradle understand data dependencies.
 
-## 4. Anti-pattern: tạo Provider nhưng lập tức ép thành giá trị
+## 4. Antipattern: Creating a Provider Only to Unwrap It Immediately
 
-Giả sử script cần tên môi trường để một task in thông tin:
+Suppose a script needs an environment name for a task to print:
 
 ~~~groovy
-// build.gradle — không nên khi chỉ task reportEnv cần giá trị
+// build.gradle — avoid when only task reportEnv needs the value
 def envProvider = providers.gradleProperty('environment').orElse('local')
 def envName = envProvider.get()
 
@@ -107,20 +107,20 @@ tasks.register('reportEnv') {
 }
 ~~~
 
-Vấn đề:
+Problems:
 
-- `envName` được tính ngay cả khi gọi `./gradlew help` hoặc task không liên quan.
-- Nếu nguồn là file hoặc chương trình ngoài, chi phí đó có thể diễn ra ở mọi cấu hình.
-- `envName` là một String được chụp sớm; việc chọn nguồn theo execution/task input trở nên kém rõ.
-- Nếu closure task vô tình giữ tham chiếu tới Project/Script hoặc object không serializable, Configuration Cache có thể báo lỗi. Chỉ đổi biến thành Provider không đủ nếu task action vẫn truy cập model Gradle bị cấm.
+- `envName` is evaluated even when running `./gradlew help` or an unrelated task.
+- If the source were a file or external command, that cost would happen on every configuration.
+- `envName` is a `String` captured early; selecting sources per execution/task input becomes obscure.
+- If the task closure accidentally captures references to `Project`/`Script` or non-serializable objects, Configuration Cache can fail. Simply switching a variable to a Provider is insufficient if the task action still touches forbidden Gradle model objects.
 
-Một cách an toàn và dễ bảo trì là **khai báo task type có Property riêng**, sau đó nối Provider vào Property.
+A safer, more maintainable pattern is **declaring a task type with its own `Property`**, then wiring the Provider into that Property.
 
-## 5. Ví dụ hoàn chỉnh: nối Gradle property vào task input
+## 5. Complete Example: Wiring a Gradle Property into a Task Input
 
-Đây là ví dụ độc lập, **chạy được trên một Gradle project có Wrapper**. Tệp `build.gradle` định nghĩa một custom task theo Groovy, không yêu cầu plugin ngoài.
+This is a standalone example, **runnable in a Gradle project with a Wrapper**. `build.gradle` defines a custom Groovy task and requires no external plugins.
 
-### 5.1. Cấu trúc dự án
+### 5.1. Project Structure
 
 ~~~text
 provider-lazy-demo/
@@ -134,7 +134,7 @@ provider-lazy-demo/
         └── gradle-wrapper.properties
 ~~~
 
-Bốn tệp Wrapper đã có sẵn từ project Gradle; khi dùng lại ví dụ, cần chạy tại root project. Không phải điền mã nguồn Java vào thư mục `src/`.
+The four Wrapper files come with the Gradle project; when reusing the example, run from the project root. No Java source files are needed under `src/`.
 
 ### 5.2. `settings.gradle`
 
@@ -164,25 +164,25 @@ abstract class PrintGreeting extends DefaultTask {
     }
 }
 
-// Đây là đồ thị Provider; chưa cần gọi get() trong build script.
+// This is the Provider graph; no need to call get() in the build script.
 def greetingProvider = providers.gradleProperty('greeting')
     .orElse('Xin chào')
 
 tasks.register('showGreeting', PrintGreeting) {
-    // Property.set(Provider) nối nguồn với input của task.
+    // Property.set(Provider) wires the source to the task input.
     greeting.set(greetingProvider)
 }
 ~~~
 
-Cần chú ý:
+Key points:
 
-1. `@Input Property<String>` nêu rõ dữ liệu đầu vào ảnh hưởng hành vi task; nó có kiểu và được Gradle quản lý.
-2. `greeting.set(greetingProvider)` giữ **mối liên hệ Provider**. Không viết `greeting.set(greetingProvider.get())` nếu chưa có lý do bắt buộc tính cụ thể ngay.
-3. `get()` trong `@TaskAction` chỉ đọc **property thuộc chính task**, khi task thực thi. Task không gọi `project` hoặc đọc `ext` tại execution.
-4. Gradle có thể truy vấn input khi chuẩn bị chạy task/kiểm tra trạng thái trước action, nhưng input này không bị ép bởi script trong configuration.
-5. `tasks.register` giữ task chưa được realize cho đến khi nó thực sự cần, thay vì tạo eager bằng `tasks.create`.
+1. `@Input Property<String>` clearly states the input data influencing task behavior; it is typed and managed by Gradle.
+2. `greeting.set(greetingProvider)` preserves the **Provider link**. Do not write `greeting.set(greetingProvider.get())` unless forced to compute immediately for a compelling reason.
+3. `get()` inside `@TaskAction` reads only **the task's own property** when the task executes. The task never touches `project` or `ext` at execution time.
+4. Gradle may query the input while preparing task execution or checking state before the action, yet the script does not force it during configuration.
+5. `tasks.register` keeps the task unrealized until actually needed, instead of eagerly creating it via `tasks.create`.
 
-### 5.4. Chạy và kết quả
+### 5.4. Running and Results
 
 Linux/macOS:
 
@@ -191,28 +191,28 @@ Linux/macOS:
 ./gradlew -q showGreeting -Pgreeting=Hello-Team
 ~~~
 
-Với build không có một cấu hình `greeting` khác ghi đè, stdout do `PrintGreeting` in lần lượt là:
+In a build without another configuration overriding `greeting`, stdout printed by `PrintGreeting` is respectively:
 
 ~~~text
 greeting=Xin chào
 ~~~
 
-và:
+and:
 
 ~~~text
 greeting=Hello-Team
 ~~~
 
-PowerShell Windows:
+Windows PowerShell:
 
 ~~~powershell
 .\gradlew.bat -q showGreeting
 .\gradlew.bat -q showGreeting -Pgreeting=Hello-Team
 ~~~
 
-`-P` truyền **Gradle project property**; `providers.gradleProperty('greeting')` đọc nguồn này. Nếu không có `-P` hoặc `gradle.properties` tương ứng, `orElse` cung cấp giá trị mặc định. Trên CI/plugin đặc biệt, có thể có log riêng ngoài stdout của task; `-q` giảm log Gradle nhưng không loại trừ mọi cảnh báo môi trường.
+`-P` passes a **Gradle project property**; `providers.gradleProperty('greeting')` reads that source. Without `-P` or a matching `gradle.properties` entry, `orElse` supplies the default. On CI or with special plugins, separate logs may appear alongside task stdout; `-q` reduces Gradle logs but does not suppress every environment warning.
 
-### 5.5. Kiểm tra Configuration Cache
+### 5.5. Testing Configuration Cache
 
 ~~~bash
 ./gradlew showGreeting --configuration-cache
@@ -220,19 +220,19 @@ PowerShell Windows:
 ./gradlew showGreeting --configuration-cache -Pgreeting=Hello-Team
 ~~~
 
-- Lần đầu thường cần tạo/lưu cấu hình của task graph, tùy cache sẵn có.
-- Lần hai với **cùng task và cùng các configuration inputs** có thể reuse Configuration Cache; log Gradle cho biết việc reuse.
-- Khi đổi `-Pgreeting`, dữ liệu task phải phản ánh giá trị mới. Tùy mô hình input và việc Gradle xét khóa/cache, lần chạy có thể cần cấu hình lại hoặc dùng cơ chế invalidation phù hợp. **Không khẳng định mọi thay đổi của `-P` bắt buộc cache miss hoặc bắt buộc cache hit trong mọi trường hợp**.
-- Vì `PrintGreeting` không khai báo output file, đây là task minh họa Provider/Configuration Cache, **không phải bài kiểm thử cho Build Cache của output**.
+- The first run typically creates/stores the task graph configuration, depending on existing cache entries.
+- The second run with **the same tasks and same configuration inputs** can reuse the Configuration Cache; Gradle logs indicate cache reuse.
+- When changing `-Pgreeting`, task data must reflect the new value. Depending on the input model and how Gradle handles keys/caching, the run may reconfigure or apply appropriate invalidation. **Do not claim every `-P` change always forces a cache miss or always achieves a cache hit.**
+- Because `PrintGreeting` declares no output file, this task demonstrates Provider/Configuration Cache behavior, **not Build Cache output reuse**.
 
-Để kiểm tra đúng, hãy xem log `--configuration-cache` thay vì kết luận chỉ từ dòng `greeting=...`. Nếu Gradle báo lỗi serialize state hay vi phạm ở task execution, sửa theo báo cáo trước khi coi bài là tương thích.
+To verify properly, inspect `--configuration-cache` logs rather than judging solely from the `greeting=...` line. If Gradle reports state-serialization errors or execution-time violations, fix them per the report before treating the build as compatible.
 
-## 6. Hệ quả của `TaskProvider.get()`: task bị realize
+## 6. Consequences of `TaskProvider.get()`: Realizing the Task
 
-Provider của **giá trị** và Provider của **task** cùng có phương thức `get()`, nhưng hệ quả cần chú ý khác nhau. Xem ví dụ:
+Value Providers and Task Providers both expose `get()`, yet the consequences differ significantly. Consider:
 
 ~~~groovy
-// build.gradle — minh họa, có thể đặt trong project thử nghiệm
+// build.gradle — illustrative, runnable in a test project
 def report = tasks.register('report') {
     println('CONFIGURE: report')
     doLast {
@@ -240,13 +240,13 @@ def report = tasks.register('report') {
     }
 }
 
-// Anti-pattern: ép tạo/cấu hình report ngay tại cấu hình script.
+// Antipattern: forces creation/configuration of report during script configuration.
 def reportTask = report.get()
 ~~~
 
-Dù chỉ chạy `./gradlew help`, việc gọi `report.get()` khiến Gradle phải realize `report` và thực thi closure cấu hình của nó. Dòng `CONFIGURE: report` được in trong configuration, nhưng `EXECUTE: report` **không được in** khi task `report` không chạy. Mục đích ví dụ là phân biệt thời điểm, không khuyến khích giữ `println` trong configuration.
+Even when running only `./gradlew help`, calling `report.get()` forces Gradle to realize `report` and execute its configuration closure. `CONFIGURE: report` is printed during configuration, whereas `EXECUTE: report` **is not printed** because `report` does not execute. This example illustrates timing; keeping `println` in configuration is not recommended.
 
-Nếu cần một task khác phụ thuộc vào nó, **chuyển TaskProvider**:
+If another task needs to depend on it, **pass the `TaskProvider`**:
 
 ~~~groovy
 def report = tasks.register('report') {
@@ -256,88 +256,88 @@ def report = tasks.register('report') {
 }
 
 tasks.register('allReports') {
-    dependsOn(report)  // Không cần report.get().
+    dependsOn(report)  // No need for report.get().
     doLast {
         println('EXECUTE: allReports')
     }
 }
 ~~~
 
-Lệnh `./gradlew -q allReports` chạy hai task theo quan hệ phụ thuộc. Phần stdout do task in ra theo thứ tự:
+Running `./gradlew -q allReports` executes both tasks in dependency order. Task stdout in order:
 
 ~~~text
 EXECUTE: report
 EXECUTE: allReports
 ~~~
 
-Gradle hỗ trợ dùng `TaskProvider` trực tiếp trong `dependsOn`. Khi task `allReports` không được chạy, dependency đó không mặc nhiên buộc `report` tạo/configure ngay. So sánh:
+Gradle supports passing `TaskProvider` directly to `dependsOn`. When `allReports` is not run, that dependency does not force `report` to be created/configured prematurely. Comparison:
 
-| API | Mục đích | Rủi ro eager |
+| API | Purpose | Eager Risk |
 | --- | --- | --- |
-| `tasks.register('name', Type)` | Đăng ký task lazily | Thấp |
-| `tasks.named('name')` | Lấy `TaskProvider` của task đã đăng ký | Thấp; báo lỗi nếu task không tồn tại |
-| `tasks.named('name') { ... }` | Thêm action cấu hình task lazily | Thấp |
-| `tasks.withType(Type).configureEach { ... }` | Cấu hình mọi task đúng kiểu khi chúng cần | Thấp |
-| `tasks.create('name')` | Tạo task ngay | Cao |
-| `tasks.getByName('name')` | Lấy Task instance và realize | Cao |
-| `taskProvider.get()` | Ép realize task | Cao |
-| `tasks.all { ... }` / `tasks.withType(Type) { ... }` | Action eager theo collection | Cao với nhiều task |
+| `tasks.register('name', Type)` | Register task lazily | Low |
+| `tasks.named('name')` | Obtain `TaskProvider` of a registered task | Low; throws if task does not exist |
+| `tasks.named('name') { ... }` | Add lazy task configuration action | Low |
+| `tasks.withType(Type).configureEach { ... }` | Configure matching tasks only when needed | Low |
+| `tasks.create('name')` | Create task immediately | High |
+| `tasks.getByName('name')` | Obtain Task instance and realize | High |
+| `taskProvider.get()` | Force task realization | High |
+| `tasks.all { ... }` / `tasks.withType(Type) { ... }` | Eager collection actions | High with many tasks |
 
-**Lưu ý:** `tasks.register` không tự bảo đảm toàn build lazy. Một plugin khác có thể dùng `getByName`, lặp qua toàn bộ task collection hoặc gọi `get()` trên TaskProvider, làm task bị realize ngoài ý muốn.
+**Note:** `tasks.register` alone does not guarantee the entire build stays lazy. Another plugin might call `getByName`, iterate the whole task collection, or invoke `get()` on a `TaskProvider`, unintentionally realizing tasks.
 
-## 7. Tác dụng phụ trong configuration: nhận diện bằng mắt
+## 7. Side Effects During Configuration: Spotting Them by Sight
 
-**Tác dụng phụ** là hành động tạo hiệu ứng bên ngoài giá trị trả về: viết tệp, gửi request, sửa database, xuất log có ý nghĩa vận hành, tạo tiến trình, thay đổi trạng thái hệ thống. Những hành động đó nguy hiểm khi đặt trong build script/transformer chạy configuration nếu người viết nghĩ chúng chỉ xảy ra khi task được chọn.
+**Side effects** are actions causing observable effects outside the returned value: writing files, sending network requests, modifying databases, emitting operational logs, spawning processes, or mutating system state. These are dangerous inside configuration-time scripts/transformers if authors assume they only happen when a task is selected.
 
-| Dấu hiệu trong build logic | Điều có thể xảy ra ngay ở configuration | Hướng đặt đúng |
+| Clues in Build Logic | What Can Happen During Configuration | Proper Placement |
 | --- | --- | --- |
-| `println(...)`, `logger.lifecycle(...)` ngoài task | Log ngay cả khi chạy `help`; cache hit có thể bỏ qua | Log chẩn đoán hoặc task action phù hợp |
-| `new File(...).text = ...`, `Files.write(...)` | Ghi output khi không có task nào cần | `@OutputFile`/`@OutputDirectory` và `@TaskAction` |
-| `delete(...)`, `mkdir(...)` ở top level | Thay đổi filesystem trước task execution | Task có đầu ra/tác vụ dọn phù hợp |
-| `"git".execute()`, `ProcessBuilder.start()` | Spawn process dù task không được yêu cầu | Task `Exec` hoặc Provider API chuyên biệt cho giá trị process |
-| HTTP client/request trực tiếp | Gọi mạng khi cấu hình, có thể tốn thời gian và khó tái lập | Task có inputs/outputs, timeout và retry hợp lý |
-| `System.currentTimeMillis()`, `Math.random()` | Giá trị thay đổi giữa lần cấu hình; khó làm cache đúng | Định nghĩa đầu vào build rõ ràng; nếu cần thời gian thực, dùng task |
-| `configuration.files`, `resolvedConfiguration` | Kích hoạt resolution dependency sớm | Dùng `FileCollection`/Provider và truyền vào task input |
-| `tasks.create` / `tasks.getByName` / duyệt task collection | Realize task không cần | `register`, `named`, `configureEach` |
-| `System.getenv(...)`, `System.getProperty(...)`, `file(...).text` | Đọc input tại configuration | Cân nhắc các Provider built-in; không mặc nhiên là lỗi cache |
+| `println(...)`, `logger.lifecycle(...)` outside tasks | Logs even on `help`; skipped on cache hits | Diagnostic logging or proper task actions |
+| `new File(...).text = ...`, `Files.write(...)` | Writes output when no task needed it | `@OutputFile`/`@OutputDirectory` and `@TaskAction` |
+| `delete(...)`, `mkdir(...)` at top level | Mutates filesystem prior to task execution | Dedicated clean/output-owning tasks |
+| `"git".execute()`, `ProcessBuilder.start()` | Spawns processes even if task is unrequested | `Exec` task or dedicated process Provider API |
+| Direct HTTP client/requests | Performs network calls at configure time; slow and non-reproducible | Task with inputs/outputs, timeouts, and retries |
+| `System.currentTimeMillis()`, `Math.random()` | Value changes across configures; hard to cache cleanly | Explicit build inputs; use a task if wall-clock time is required |
+| `configuration.files`, `resolvedConfiguration` | Triggers eager dependency resolution | Pass `FileCollection`/Provider into task inputs |
+| `tasks.create` / `tasks.getByName` / iterating task collections | Realizes unnecessary tasks | `register`, `named`, `configureEach` |
+| `System.getenv(...)`, `System.getProperty(...)`, `file(...).text` | Reads input during configuration | Consider built-in Providers; not automatically a cache failure |
 
-**Điểm cuối rất quan trọng:** Trong Gradle hiện đại, việc đọc trực tiếp **environment variable, system property, file hoặc trạng thái filesystem** ở configuration thường **được Configuration Cache theo dõi như configuration input**. Vì thế không nên nói mọi lần gọi `System.getenv` đều “không được track”. Vấn đề chính của đọc sớm là **biến một thay đổi chỉ liên quan tới task thành lý do phải reconfigure cả build**, hoặc làm tác dụng phụ không tương ứng với task. Với nguồn phức tạp/tùy biến, cần kiểm tra khả năng theo dõi thực tế.
+**That last point is vital:** In modern Gradle, directly reading **environment variables, system properties, files, or filesystem state** during configuration is often **tracked by the Configuration Cache as a configuration input**. Thus, do not claim every `System.getenv` call is “untracked.” The core problem with early reads is **turning a task-specific change into a reason to reconfigure the entire build**, or causing side effects unrelated to the selected tasks. For complex/custom sources, verify actual tracking behavior.
 
-### 7.1. Ví dụ nguy hiểm: ghi file trước khi task chạy
+### 7.1. Dangerous Example: Writing a File Before a Task Runs
 
 ~~~groovy
-// build.gradle — phản ví dụ; không chạy trên repository thật.
+// build.gradle — counterexample; do not run on a real repository.
 def reportFile = layout.buildDirectory.file('reports/status.txt').get().asFile
 reportFile.parentFile.mkdirs()
-reportFile.text = 'Đã cấu hình Gradle'
+reportFile.text = 'Gradle configured'
 
 tasks.register('writeStatus') {
     doLast {
-        println('Task writeStatus được thực thi')
+        println('Task writeStatus executed')
     }
 }
 ~~~
 
-Vì lệnh `mkdirs()` và gán `text` chạy **ngay khi đánh giá build.gradle**, `./gradlew help` cũng có thể tạo `build/reports/status.txt`. File xuất hiện **không chứng minh** task `writeStatus` đã được thực thi.
+Because `mkdirs()` and assigning `text` execute **immediately while evaluating `build.gradle`**, even `./gradlew help` can create `build/reports/status.txt`. The file appearing **does not prove** `writeStatus` ever ran.
 
-Với Configuration Cache, một cache hit có thể bỏ qua configuration nên lần sau file **không được tạo lại** theo cùng cách. Nếu output đã bị xóa ở giữa, việc dựa vào tác dụng phụ configuration sẽ dẫn đến trạng thái khó dự đoán. Các thao tác sinh artifact phải thuộc task có output được khai báo.
+With Configuration Cache, a cache hit can skip configuration so subsequent runs **will not recreate** the file in the same way. If outputs are cleared in between, relying on configuration side effects leaves unpredictable state. Artifact-producing operations must belong to tasks with declared outputs.
 
-### 7.2. Ví dụ nguy hiểm: đưa tác dụng phụ vào `map`
+### 7.2. Dangerous Example: Putting Side Effects Inside `map`
 
 ~~~groovy
-// build.gradle — phản ví dụ
+// build.gradle — counterexample
 def configProvider = providers.gradleProperty('stage').orElse('dev')
 
 def transformed = configProvider.map { value ->
     println('CALL REMOTE SERVICE for ' + value)
-    // Không thực sự gọi mạng trong ví dụ này.
+    // No actual network call is made in this example.
     return value.toUpperCase()
 }
 ~~~
 
-Đoạn `map` thường **chưa chạy ngay** khi được khai báo. Nhưng nếu Provider này được query trong configuration, trong lúc xác định task input hoặc ở nơi khác, đoạn `println` sẽ chạy **theo thời điểm Gradle yêu cầu giá trị**. Không được dựa vào việc closure chạy đúng một lần, đúng thứ tự hoặc chỉ khi một task cụ thể chạy.
+The `map` block normally **does not run immediately** when declared. However, if this Provider is queried during configuration, while determining task inputs, or elsewhere, `println` runs **whenever Gradle asks for the value**. Never depend on the closure running once, in a fixed order, or only when a particular task runs.
 
-Đúng hơn: để `map` chỉ **biến đổi giá trị thuần**:
+Better: keep `map` purely for **value transformation**:
 
 ~~~groovy
 def transformed = providers.gradleProperty('stage')
@@ -345,14 +345,14 @@ def transformed = providers.gradleProperty('stage')
     .map { value -> value.toUpperCase(java.util.Locale.ROOT) }
 ~~~
 
-Nếu cần gọi dịch vụ bên ngoài, hãy xây dựng **task riêng** với dữ liệu đầu vào, output và chiến lược lỗi rõ ràng; đừng nhét network call hoặc file write vào transformer.
+If calling an external service is required, build a **dedicated task** with clear inputs, outputs, and error handling; never hide network calls or file writes inside transformers.
 
-## 8. Nguồn Provider: Gradle property, environment, system property và file
+## 8. Provider Sources: Gradle Properties, Environment, System Properties, and Files
 
-Gradle cung cấp các nguồn phù hợp để mô hình hóa dữ liệu cấu hình mà không tự mở giá trị quá sớm:
+Gradle offers suitable sources to model configuration data without unwrapping values prematurely:
 
 ~~~groovy
-// build.gradle — các dòng minh họa nguồn, không tự tạo task
+// build.gradle — illustrative source lines, creates no tasks
 def region = providers.gradleProperty('region').orElse('local')
 def buildNumber = providers.environmentVariable('BUILD_NUMBER')
     .orElse('developer')
@@ -362,19 +362,19 @@ def banner = providers.fileContents(
 ).asText
 ~~~
 
-| Nguồn | Khởi tạo Provider | Điểm cần chú ý |
+| Source | Provider Creation | Key Notes |
 | --- | --- | --- |
-| `-Pfoo=bar` / `gradle.properties` | `providers.gradleProperty('foo')` | Phù hợp với project property |
-| Biến môi trường | `providers.environmentVariable('FOO')` | Đừng in secret; tránh đọc eager nếu chỉ task cần |
-| Java system property | `providers.systemProperty('foo')` | Không tự giống project property `-Pfoo` |
-| Nội dung một tệp | `providers.fileContents(regularFile).asText` | Giá trị phụ thuộc nội dung file; phù hợp để wire vào task |
-| Giá trị tùy chỉnh | `providers.provider { ... }` | Supplier phải thuần/được kiểm soát; cẩn thận việc theo dõi input và Configuration Cache |
-| Lệnh bên ngoài | `providers.exec { ... }.standardOutput.asText` | Dùng API chuyên dụng nếu cần output process; tránh chạy trong config trừ khi bắt buộc |
+| `-Pfoo=bar` / `gradle.properties` | `providers.gradleProperty('foo')` | Fits project properties |
+| Environment variable | `providers.environmentVariable('FOO')` | Do not print secrets; avoid eager reads if only a task needs it |
+| Java system property | `providers.systemProperty('foo')` | Not automatically identical to `-Pfoo` project properties |
+| File contents | `providers.fileContents(regularFile).asText` | Value depends on file contents; suitable for task wiring |
+| Custom value | `providers.provider { ... }` | Supplier must be pure/controlled; mind input tracking and Configuration Cache |
+| External command | `providers.exec { ... }.standardOutput.asText` | Use dedicated API when process output is needed; avoid running in config unless mandatory |
 
-### 8.1. Đọc sớm một file làm thay đổi phạm vi invalidation
+### 8.1. Early File Reads Broaden the Invalidation Scope
 
 ~~~groovy
-// build.gradle — anti-pattern khi file chỉ dành cho một task
+// build.gradle — antipattern when the file is only for a single task
 def readmeTextProvider = providers.fileContents(
     layout.projectDirectory.file('config/banner.txt')
 ).asText
@@ -382,46 +382,46 @@ def readmeTextProvider = providers.fileContents(
 def bannerNow = readmeTextProvider.get()
 ~~~
 
-Khi `get()` được gọi trong configuration, nội dung `config/banner.txt` trở thành đầu vào được dùng **để cấu hình build**. Gradle có thể phải invalid Configuration Cache và đánh giá lại build khi file thay đổi, ngay cả khi chỉ một task sử dụng file.
+When `get()` is called during configuration, `config/banner.txt`'s content becomes an input used **to configure the build**. Gradle may have to invalidate the Configuration Cache and re-evaluate the build whenever the file changes, even if only one task uses it.
 
-Nếu chỉ task `createBanner` cần giá trị, hãy nối Provider/file property vào input của task, để Gradle xử lý thay đổi ở phạm vi task. Việc truy cập file cần nằm trong task action hoặc trong provider input/task fingerprint theo cơ chế được Gradle hỗ trợ.
+If only `createBanner` needs the value, wire the Provider/file property to that task's input so Gradle scopes changes to that task. File access should reside inside the task action or in Gradle-supported input providers/task fingerprints.
 
-### 8.2. Environment đọc sớm vẫn có thể được track
+### 8.2. Early Environment Reads Can Still Be Tracked
 
 ~~~groovy
-// build.gradle — chỉ minh họa đọc eager
+// build.gradle — illustrates eager read only
 def stageNow = System.getenv('DEPLOY_STAGE') ?: 'local'
 ~~~
 
-Đây không tự động là lỗi Configuration Cache. Gradle có cơ chế ghi nhận environment variable đọc trong configuration; khi giá trị thay đổi, cache có thể invalid để đảm bảo cấu hình đúng. Nhưng nếu `DEPLOY_STAGE` chỉ ảnh hưởng tới một task, đọc sớm làm cả configuration phụ thuộc nó. Khi đó nên nối:
+This is not automatically a Configuration Cache error. Gradle has mechanisms recording environment variables read during configuration; when values change, the cache can invalidate to keep configuration accurate. Still, if `DEPLOY_STAGE` affects only a single task, reading it early makes the entire configuration depend on it. Instead, wire:
 
 ~~~groovy
 def stageProvider = providers.environmentVariable('DEPLOY_STAGE')
     .orElse('local')
 ~~~
 
-vào property input riêng của task. **Không đọc secret rồi chèn vào logger hoặc text file output công khai**. Gradle có cơ chế bảo vệ Configuration Cache, nhưng vẫn cần quản lý quyền truy cập vào thư mục cache và các input nhạy cảm.
+into the task's own input property. **Never read secrets and write them to loggers or public text output files**. Gradle protects Configuration Cache storage, yet access permissions for cache directories and sensitive inputs must still be managed properly.
 
-### 8.3. Provider cho process ngoài có giới hạn
+### 8.3. Providers for External Processes Have Limits
 
-Nếu thực sự cần output của một lệnh làm giá trị build:
+If a build genuinely needs a command's output as a build value:
 
 ~~~groovy
-// Chỉ minh họa cách khai báo một process-backed provider
+// Illustrates declaring a process-backed provider
 def gitRevision = providers.exec {
     commandLine 'git', 'rev-parse', '--short', 'HEAD'
 }.standardOutput.asText.map { value -> value.trim() }
 ~~~
 
-Không được gọi `gitRevision.get()` ở configuration nếu một task riêng mới là consumer. Lưu ý: công cụ `git` phải có trong môi trường, lệnh cần chạy trong repository Git hợp lệ, output và khả năng cache phụ thuộc Gradle và inputs mà cơ chế process provider theo dõi. Provider-backed external process có thể được thực thi khi Gradle xác nhận Configuration Cache còn hợp lệ nếu giá trị đã trở thành **configuration input**, nên **không dùng lệnh tốn kém hoặc có tác dụng phụ** như một nguồn Provider configuration.
+Do not call `gitRevision.get()` during configuration if a separate task is the consumer. Note: the `git` binary must exist in the environment, the command must run in a valid Git repository, and output/caching behavior depends on Gradle and inputs tracked by the process provider. A process-backed Provider may execute when Gradle validates whether the Configuration Cache is still valid if its value became a **configuration input**, so **do not use expensive or side-effecting commands** as configuration Provider sources.
 
-Đối với thao tác có trạng thái (gọi API cập nhật dữ liệu, deploy, publish), một **Task** có input/output/quyền thực thi riêng vẫn phù hợp hơn việc ẩn tác dụng phụ trong Provider. `providers.exec` thích hợp cho **đọc output** một công cụ, không phải cơ chế thay cho deployment task.
+For stateful operations (updating external APIs, deploying, publishing), a **Task** with dedicated inputs/outputs and execution control remains far better than hiding side effects in a Provider. `providers.exec` is meant for **reading tool output**, not replacing a deployment task.
 
-## 9. Ví dụ đầy đủ về xử lý file: chuyển tác dụng phụ sang task action
+## 9. Complete File-Processing Example: Moving Side Effects into Task Actions
 
-Trong một project thử nghiệm, muốn đọc `config/message.txt`, chuyển nội dung sang chữ hoa và tạo `build/generated/message.txt`. Cách đúng là mô hình hóa **file input và output**. Đây là ví dụ khác, độc lập với `PrintGreeting` ở mục 5.
+In a test project, suppose you want to read `config/message.txt`, convert its content to uppercase, and create `build/generated/message.txt`. The right way is modeling **file inputs and outputs**. This is a separate example, independent of `PrintGreeting` in section 5.
 
-### 9.1. Các file cần tạo
+### 9.1. Files to Create
 
 ~~~text
 file-task-demo/
@@ -437,19 +437,19 @@ file-task-demo/
     └── message.txt
 ~~~
 
-Nội dung `settings.gradle`:
+Contents of `settings.gradle`:
 
 ~~~groovy
 rootProject.name = 'file-task-demo'
 ~~~
 
-Nội dung `config/message.txt` (một dòng có newline cuối):
+Contents of `config/message.txt` (one line with trailing newline):
 
 ~~~text
 hello gradle
 ~~~
 
-### 9.2. `build.gradle` hoàn chỉnh
+### 9.2. Complete `build.gradle`
 
 ~~~groovy
 import java.util.Locale
@@ -490,16 +490,16 @@ tasks.register('normalizeMessage', NormalizeMessage) {
 }
 ~~~
 
-Chức năng mỗi phần:
+Role of each part:
 
-- `@InputFile` khai báo file mà task đọc; `@PathSensitive(PathSensitivity.RELATIVE)` làm rõ cách Gradle xét đường dẫn input khi tính fingerprint.
-- `@OutputFile` khai báo file task tạo; Gradle có cơ sở để quyết định task `UP-TO-DATE` khi input và output phù hợp.
-- `sourceFile.set(layout.projectDirectory.file(...))` truyền **file location bằng Provider-compatible API**, không tự đọc nội dung.
-- `targetFile.set(layout.buildDirectory.file(...))` định vị output theo build directory, không tạo file ngay.
-- `get()` trong `@TaskAction` lấy file input/output thuộc chính task **khi task cần thao tác thật**.
-- `mkdirs()` và `setText(...)` là tác dụng phụ **ở execution**, gắn với task đã đăng ký, thay vì top level trong build script.
+- `@InputFile` declares the file read by the task; `@PathSensitive(PathSensitivity.RELATIVE)` clarifies how Gradle normalizes input paths during fingerprinting.
+- `@OutputFile` declares the file created by the task; Gradle has what it needs to mark the task `UP-TO-DATE` when inputs and output match.
+- `sourceFile.set(layout.projectDirectory.file(...))` passes the **file location via a Provider-compatible API** without reading contents.
+- `targetFile.set(layout.buildDirectory.file(...))` locates the output under the build directory without creating the file eagerly.
+- `get()` inside `@TaskAction` retrieves the task's own input/output files **when the task performs real work**.
+- `mkdirs()` and `setText(...)` are side effects **during execution**, attached to the registered task instead of sitting at top level in the build script.
 
-### 9.3. Chạy và xác minh
+### 9.3. Running and Verifying
 
 ~~~bash
 ./gradlew normalizeMessage
@@ -507,56 +507,56 @@ cat build/generated/message.txt
 ./gradlew normalizeMessage
 ~~~
 
-Nội dung file sau lần chạy đầu (không phải toàn bộ log Gradle):
+File content after the first run (not full Gradle logs):
 
 ~~~text
 HELLO GRADLE
 ~~~
 
-Lần hai, nếu không thay đổi input/output, Gradle thường báo task `UP-TO-DATE` trong log. Nếu sửa `config/message.txt`, task sẽ được xem xét chạy lại. Đây là **up-to-date checking**; task không tự động lấy kết quả từ remote Build Cache nếu chưa được thiết kế/đánh dấu và cấu hình để cache output.
+On the second run, if inputs/outputs have not changed, Gradle typically logs the task as `UP-TO-DATE`. Editing `config/message.txt` causes the task to rerun. This is **up-to-date checking**; the task does not automatically pull results from a remote Build Cache unless designed/annotated and configured for output caching.
 
-Trên Windows PowerShell, chạy `.\gradlew.bat normalizeMessage` và dùng `Get-Content build\generated\message.txt` để xem nội dung. File path trên từng hệ điều hành có thể khác, nhưng nội dung chữ hoa đầu ra vẫn như trên.
+On Windows PowerShell, run `.\gradlew.bat normalizeMessage` and use `Get-Content build\generated\message.txt` to inspect contents. OS path separators may vary, while the uppercase output content remains the same.
 
-Với task sản xuất, còn cần xét encoding, newline policy, xử lý lỗi IO và việc output có deterministic hay không. Trong ví dụ, chữ hoa dùng `Locale.ROOT` để tránh thay đổi bất ngờ theo locale máy.
+For production tasks, also consider encoding, newline policy, I/O error handling, and output determinism. In the example, uppercasing uses `Locale.ROOT` to prevent surprises across machine locales.
 
-## 10. Phân biệt ba cơ chế thường bị gộp làm một
+## 10. Distinguishing Three Mechanisms Often Lumped Together
 
-| Cơ chế | Tác dụng chính | Nó không làm gì? |
+| Mechanism | Primary Effect | What It Does Not Do |
 | --- | --- | --- |
-| **Provider API / Property API** | Biểu diễn và nối nguồn giá trị, hỗ trợ cấu hình lười | Không tự biến hàm có tác dụng phụ thành thuần; không tự đảm bảo mọi supplier chỉ chạy lúc task action |
-| **Task configuration avoidance** | Tránh tạo/cấu hình task không cần cho lần build | Không ngăn mã top level trong `build.gradle` chạy khi cấu hình |
-| **Configuration Cache** | Lưu/khôi phục kết quả configuration, có thể bỏ qua bước cấu hình trên cache hit | Không cache output task giống Build Cache; không biến logic không tương thích thành an toàn |
+| **Provider API / Property API** | Represents and wires value sources, enabling lazy configuration | Does not make side-effecting functions pure; does not guarantee suppliers run only during task actions |
+| **Task configuration avoidance** | Avoids creating/configuring tasks unneeded for the build | Does not stop top-level code in `build.gradle` from running during configuration |
+| **Configuration Cache** | Saves/restores configuration results, potentially skipping configuration on hits | Does not cache task outputs like Build Cache; does not make incompatible logic safe |
 
-**Build Cache** là cơ chế khác: lưu kết quả task dựa trên inputs, implementation và outputs để tái sử dụng. Một build có thể có Configuration Cache hit nhưng vẫn phải chạy task; hoặc task có kết quả `UP-TO-DATE`/`FROM-CACHE` mà configuration vẫn diễn ra. Đừng dùng một dòng log làm kết luận cho cả ba cơ chế.
+**Build Cache** is a separate mechanism: it saves task outputs based on inputs, implementation, and outputs for reuse. A build can hit the Configuration Cache yet still run tasks; or a task can be `UP-TO-DATE`/`FROM-CACHE` while configuration still ran. Never judge all three mechanisms from a single log line.
 
-### 10.1. Side effect configuration rất dễ tạo kết quả lệch với task
+### 10.1. Configuration Side Effects Easily Diverge from Tasks
 
 ~~~groovy
-// Phản ví dụ: không dùng cho sinh artifact thật
-println('CONFIGURATION: chạy build script')
+// Counterexample: do not use for generating real artifacts
+println('CONFIGURATION: running build script')
 
 tasks.register('printExecution') {
     doLast {
-        println('EXECUTION: chạy task')
+        println('EXECUTION: running task')
     }
 }
 ~~~
 
-Chạy `./gradlew -q help` có thể in dòng `CONFIGURATION` nhưng không in `EXECUTION` vì task không chạy. Chạy `./gradlew -q printExecution` khi cấu hình bình thường sẽ in cả hai. Với Configuration Cache hit, dòng configuration có thể không xuất hiện do script không được đánh giá lại; task action vẫn chạy khi task được chọn. **Không phụ thuộc vào chính các dòng log configuration để triển khai side effect hay đánh dấu trạng thái “đã hoàn thành”.**
+Running `./gradlew -q help` prints `CONFIGURATION` without `EXECUTION` because the task does not run. Running `./gradlew -q printExecution` under normal configuration prints both. On a Configuration Cache hit, the configuration line may vanish because the script is not re-evaluated; the task action still runs when selected. **Never depend on configuration log/execution side effects to mark “completion” state.**
 
-### 10.2. Dùng `afterEvaluate` để ép thứ tự không chữa gốc bệnh
+### 10.2. Using `afterEvaluate` to Force Order Does Not Fix the Root Cause
 
-Một dự án cũ có thể dùng:
+An older project might use:
 
 ~~~groovy
 afterEvaluate {
-    println('Thực hiện công việc cấu hình muộn')
+    println('Performing late configuration work')
 }
 ~~~
 
-`afterEvaluate` chỉ dời callback tới **cuối quá trình evaluate Project**, không tự chuyển nó sang execution hoặc làm build compatible với Configuration Cache. Nếu callback thực hiện IO, gọi HTTP, truy cập task khác bằng `getByName` hoặc mutate module khác, các vấn đề vẫn còn.
+`afterEvaluate` only moves the callback to **the end of Project evaluation**; it does not push work into execution or make builds Configuration Cache–compatible. If the callback performs I/O, makes HTTP calls, accesses other tasks via `getByName`, or mutates other modules, the underlying bugs remain.
 
-Khi cần chờ plugin để cấu hình task phù hợp:
+When waiting for a plugin to configure matching tasks:
 
 ~~~groovy
 plugins.withId('java') {
@@ -566,38 +566,38 @@ plugins.withId('java') {
 }
 ~~~
 
-Đây là **đoạn cấu hình bổ sung** cho một project có Java plugin. `plugins.withId` chạy khi plugin có ID `java` được áp dụng, còn `tasks.named` dùng API configuration avoidance. Không cần `afterEvaluate` chỉ để chờ task được plugin tạo. Nếu build **không áp dụng** Java plugin, callback không chạy, tránh lỗi truy cập task không tồn tại.
+This is an **additional configuration snippet** for a project with the Java plugin. `plugins.withId` runs when plugin ID `java` is applied, and `tasks.named` uses configuration avoidance. There is no need for `afterEvaluate` just to wait for plugin-created tasks. If the build **does not apply** the Java plugin, the callback does not run, avoiding missing-task errors.
 
-## 11. Nhận diện và gỡ eager dependency resolution
+## 11. Identifying and Removing Eager Dependency Resolution
 
-Một sai lầm hay gặp là gọi API đòi toàn bộ file đã được phân giải:
+A common mistake is calling APIs that resolve all files immediately:
 
 ~~~groovy
-// Phản ví dụ, giả định project đã tạo configuration 'runtimeClasspath'
+// Counterexample, assuming project already created 'runtimeClasspath' configuration
 def dependencyJars = configurations.runtimeClasspath.files
-println('Số file runtime: ' + dependencyJars.size())
+println('Runtime file count: ' + dependencyJars.size())
 ~~~
 
-Đặt ở top level, đoạn này có thể khiến Gradle phân giải dependency ngay trong configuration, bao gồm tải metadata/artifact cần thiết, dù lần build chỉ cần `help`. Chi phí mạng/đĩa và lỗi resolution không còn được giới hạn ở task cần dependency.
+Placed at top level, this forces Gradle to resolve dependencies during configuration—including downloading required metadata/artifacts—even when the build only asks for `help`. Network/disk costs and resolution failures are no longer isolated to tasks that actually need those dependencies.
 
-Hướng tốt hơn là để task nhận **FileCollection** hoặc Provider tương ứng:
+Better: let the task accept a **`FileCollection`** or appropriate Provider:
 
 ~~~groovy
-// Đoạn cấu hình cho project đã áp dụng plugin 'java'
+// Configuration snippet for a project applying the 'java' plugin
 tasks.register('listRuntimeFiles') {
     def runtimeFiles = configurations.named('runtimeClasspath')
 
     doLast {
-        // Đây chỉ là minh họa ý tưởng, không phải công thức
-        // để lưu Configuration trong task action sản xuất.
+        // Conceptual illustration only, not a recipe
+        // for capturing Configuration inside production task actions.
         println('runtimeClasspath configuration was selected')
     }
 }
 ~~~
 
-Để viết **task thực sự sử dụng classpath**, khai báo `@Classpath ConfigurableFileCollection` trong một typed task, rồi nối `sourceSets.main.runtimeClasspath` hoặc FileCollection vào property từ configuration. Gradle có thể quản lý dependency inference, fingerprint và execution đúng hơn.
+To write a **task that genuinely uses a classpath**, declare `@Classpath ConfigurableFileCollection` in a typed task, then wire `sourceSets.main.runtimeClasspath` or a `FileCollection` into that property during configuration. Gradle can then handle dependency inference, fingerprinting, and execution properly.
 
-Một cách minh họa task input **không truy cập configuration từ action**:
+Example illustrating a task input **without accessing `configurations` from the action**:
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -624,112 +624,112 @@ tasks.register('countRuntimeFiles', CountRuntimeFiles) {
 }
 ~~~
 
-Đoạn `build.gradle` này **độc lập**, có thể chạy trên dự án Java hợp lệ bằng `./gradlew -q countRuntimeFiles`, nhưng giá trị số file phụ thuộc dependency và output của dự án nên **không có một stdout số cố định**. Đọc `runtimeFiles.files` trong task action là hành vi của task input thuộc chính task, khác việc đọc `configurations.runtimeClasspath.files` ở top level. Với Configuration Cache, Gradle có thể thực hiện resolution của các configuration trước execution khi serialize task graph; đó là chi tiết của cơ chế cache, không phải lý do để build script chủ động resolve eager.
+This `build.gradle` is **standalone** and runnable in a valid Java project via `./gradlew -q countRuntimeFiles`, though the numeric file count depends on project dependencies and outputs so **there is no single fixed stdout number**. Reading `runtimeFiles.files` inside the task action acts on the task's own input, unlike calling `configurations.runtimeClasspath.files` at top level. With Configuration Cache, Gradle may resolve configurations prior to execution when serializing the task graph; that is a cache-mechanism detail, not a reason for build scripts to eagerly resolve them manually.
 
-## 12. Những điểm kiểm tra thực tế khi review code
+## 12. Practical Code Review Checks
 
-Khi review một `build.gradle`, plugin Groovy/Java/Kotlin hoặc build logic trong `buildSrc`/`build-logic`, dùng chuỗi câu hỏi:
+When reviewing a `build.gradle`, Groovy/Java/Kotlin plugin, or build logic in `buildSrc`/`build-logic`, walk through this checklist:
 
-1. **Mã này chạy khi nào?** Top level của script, closure `map`, action cấu hình task, `@TaskAction`, hay process fork?
-2. **Có cần lấy giá trị bây giờ không?** Nếu code chỉ chuyển input cho task, có thể dùng `Property.set(provider)` thay `provider.get()` không?
-3. **Có ép realize task không?** Có `TaskProvider.get()`, `getByName`, `tasks.all`, `tasks.create`, hoặc việc duyệt toàn bộ tasks không?
-4. **Có tác dụng phụ không?** Có thao tác file/mạng/tiến trình/mutable global state/log với ý nghĩa vận hành không?
-5. **Nguồn giá trị có được theo dõi đúng không?** Là Gradle property, environment, system property, file content, command output hay thời gian/giá trị ngẫu nhiên?
-6. **Task có khai báo input/output đúng không?** Có `@Input`, `@InputFile`, `@Classpath`, `@OutputFile` và `PathSensitivity` thích hợp không?
-7. **Task action có giữ Project/Gradle/Settings không?** Nếu có, cần chuyển dữ liệu cần dùng vào Property/Provider hoặc service phù hợp trước khi execution.
-8. **Thay đổi input nào làm Configuration Cache miss, input nào chỉ khiến task chạy lại?** Hãy kiểm tra bằng log và báo cáo, không phỏng đoán.
-9. **Có phải hành vi cần thiết ở configuration?** Một số plugin cần đọc version hoặc repository URL để tạo model; nếu có, hãy khai báo nguồn rõ và giữ việc đọc nhanh, xác định được.
-10. **Có thể bỏ tác dụng phụ khỏi transformer không?** `map`, `flatMap`, `zip` nên kết hợp giá trị; HTTP/deploy/upload nên là task/operation tường minh.
+1. **When does this code run?** Top level of script, `map` closure, task configuration action, `@TaskAction`, or forked process?
+2. **Do we need the value right now?** If code only forwards input to a task, can `Property.set(provider)` replace `provider.get()`?
+3. **Does it force task realization?** Are there `TaskProvider.get()`, `getByName`, `tasks.all`, `tasks.create`, or full-collection iterations?
+4. **Are there side effects?** Any file/network/process operations, mutable global state, or operational logging?
+5. **Are value sources tracked properly?** Is the value a Gradle property, env var, system property, file content, command output, or time/random value?
+6. **Does the task declare inputs/outputs properly?** Are `@Input`, `@InputFile`, `@Classpath`, `@OutputFile`, and `PathSensitivity` appropriately applied?
+7. **Does the task action capture `Project`/`Gradle`/`Settings`?** If so, pass needed data via Properties/Providers or compatible services before execution.
+8. **Which input changes cause Configuration Cache misses vs. only rerunning tasks?** Verify via logs and reports instead of guessing.
+9. **Is this genuinely required during configuration?** Some plugins must read versions or repository URLs to build the model; if so, declare the source clearly and keep reads fast and deterministic.
+10. **Can side effects be removed from transformers?** `map`, `flatMap`, and `zip` should combine values; HTTP/deploy/upload belong in explicit tasks/operations.
 
-### 12.1. Dấu hiệu “lazy trên danh nghĩa”
+### 12.1. Signs of “Lazy in Name Only”
 
-Những dòng này nên kiểm tra kỹ:
+Inspect lines like these closely:
 
 ~~~groovy
-// 1. Tạo Provider rồi mở ngay
+// 1. Creates a Provider then immediately unwraps it
 def p = providers.gradleProperty('region').orElse('local')
 def region = p.get()
 
-// 2. TaskProvider bị ép realize
+// 2. Forces TaskProvider realization
 def compileTask = tasks.named('compileJava').get()
 
-// 3. Cấu hình tất cả task eager
+// 3. Configures all tasks eagerly
 tasks.all {
     println('Configuring ' + name)
 }
 
-// 4. Provider transformer có tác dụng phụ
+// 4. Provider transformer with side effects
 def uppercase = p.map {
     println('Transform ' + it)
     it.toUpperCase()
 }
 
-// 5. Truy cập filesystem ngay trong configuration
+// 5. Filesystem access right inside configuration
 def appConfig = file('config/app.txt').text
 
-// 6. Gọi lệnh ngay từ build script
+// 6. Spawning a command straight from the build script
 def commitText = ['git', 'rev-parse', 'HEAD'].execute().text
 ~~~
 
-Đây là **các ví dụ nhận diện từng vấn đề**, không phải một build script hoàn chỉnh để dán cùng lúc. Dòng 2 còn yêu cầu task `compileJava` tồn tại (thường do Java plugin), dòng 5 yêu cầu file tồn tại và dòng 6 yêu cầu có Git. Đừng chạy các phản ví dụ trên hệ thống CI/production để “kiểm tra”.
+These are **per-issue diagnostic snippets**, not a complete build script to paste together. Line 2 also requires `compileJava` to exist (typically via the Java plugin), line 5 requires the file to exist, and line 6 requires Git. Do not run these antipatterns in CI/production just to “test.”
 
-Cách thay thường là: giữ `p`, dùng `map` thuần và `Property.set(p)`; dùng `TaskProvider` nguyên vẹn; chuyển sang `tasks.withType(...).configureEach`; dùng `providers.fileContents(...)` cho dữ liệu file; cấu hình typed task và để thực thi nằm trong action.
+Typical fixes: keep `p` as-is, use pure `map` and `Property.set(p)`; keep `TaskProvider` intact; switch to `tasks.withType(...).configureEach`; use `providers.fileContents(...)` for file data; configure typed tasks and keep execution inside actions.
 
-## 13. Phân tích các lỗi thường gặp
+## 13. Analyzing Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng chẩn đoán và sửa |
+| Symptom | Common Cause | Diagnosis and Fix |
 | --- | --- | --- |
-| Chạy `./gradlew help` vẫn tải dữ liệu/gọi API | IO hoặc `get()` ở top level/configure callback | Xác định call site, chuyển sang task input + action |
-| Task không chạy nhưng file đã được tạo | `Files.write`/`File.text` ở configuration | Khai báo `@OutputFile`, chỉ ghi file trong task action |
-| Đổi biến môi trường khiến cấu hình lại toàn build | Đọc env ở configuration và coi nó là configuration input | Dùng `providers.environmentVariable` đưa vào task property |
-| Gọi task nhẹ mà rất nhiều task khác được configure | `tasks.create`, `getByName`, `TaskProvider.get()`, `all` | Dùng `register`, `named`, `configureEach`, tìm plugin eager |
-| Có `Provider.map` nhưng hành vi không nhất quán | Transformer có IO, side effect, phụ thuộc thời gian | Làm transformer thuần; dữ liệu bất ổn chuyển thành input task |
-| `Provider.get()` báo không có giá trị | Property chưa được cung cấp, supplier trả absent/null | Xem nguồn, dùng `orElse` khi có default hợp lệ; validate input bắt buộc |
-| Lỗi Configuration Cache về Project ở task execution | Action/chữ ký closure capture `project` hoặc script instance | Typed task với `@Input Property`, tránh `project`/`Gradle` trong `@TaskAction` |
-| Cache hit khiến callback tạo file không chạy | Side effect đặt ở configuration bị bỏ qua | Chuyển việc sinh file vào task có output |
-| Build chậm do phân giải dependency khi chưa cần | `configurations.foo.files` ở configuration | Đưa classpath/FileCollection vào input task |
-| Task chạy lại dù input “không đổi” | Input chưa được khai báo đầy đủ, biến ngoài/clock/random, output bị sửa | Kiểm tra task input/output, log up-to-date và nguồn dữ liệu |
-| `--configuration-cache` báo problem khi lưu | Task giữ model object không serialize hoặc callback không được hỗ trợ | Đọc report, sửa logic rồi chạy lại, không chỉ tắt cảnh báo |
-| Provider chứa password in ra log | Logging `get()` hoặc map có println; credential nằm trong task state | Không log secret; xử lý credential qua provider/credential API và quyền cache phù hợp |
+| Running `./gradlew help` still fetches data/calls APIs | I/O or `get()` at top level or in configure callbacks | Locate call sites, move into task inputs + actions |
+| Task did not run yet file was created | `Files.write`/`File.text` during configuration | Declare `@OutputFile`, write files only in task actions |
+| Changing an env var reconfigures the whole build | Reading env in configuration makes it a configuration input | Use `providers.environmentVariable` wired to a task property |
+| Calling one lightweight task configures many unrelated tasks | `tasks.create`, `getByName`, `TaskProvider.get()`, `all` | Use `register`, `named`, `configureEach`; locate eager plugins |
+| `Provider.map` behaves inconsistently | Transformer performs I/O, side effects, or depends on clock | Make transformers pure; turn unstable data into task inputs |
+| `Provider.get()` reports missing value | Property unprovided, supplier returns absent/null | Inspect source, use `orElse` when a default is valid; validate required inputs |
+| Configuration Cache error about `Project` in task execution | Action/closure captures `project` or script instance | Use typed tasks with `@Input Property`, avoid `project`/`Gradle` in `@TaskAction` |
+| Cache hit prevents file-generating callback from running | Side effect placed in configuration was skipped | Move file generation into a task with declared outputs |
+| Build slow from resolving dependencies prematurely | `configurations.foo.files` during configuration | Pass classpath/`FileCollection` as task input |
+| Task reruns even though inputs “did not change” | Incomplete input declarations, external state/clock/random, modified outputs | Inspect task inputs/outputs, up-to-date logs, and data sources |
+| `--configuration-cache` reports problems on store | Task retains unserializable model objects or unsupported callbacks | Read report, fix logic and retest instead of merely suppressing warnings |
+| Provider containing a password gets printed to logs | Logging `get()`, `println` in `map`, or credentials inside task state | Never log secrets; handle credentials via dedicated provider/credential APIs and restrict cache access |
 
-### 13.1. Đừng “chữa” bằng cách tắt mọi cache
+### 13.1. Do Not “Fix” by Disabling All Caches
 
-Câu lệnh `--no-configuration-cache` có thể giúp **khoanh vùng** lỗi nhưng không giải quyết gốc vấn đề. Nếu output task được tạo trong configuration, tắt cache khiến nó có vẻ chạy “đúng” mỗi lần nhưng vẫn bị sinh khi người dùng chạy task khác. Chuyển trách nhiệm vào task và khai báo đầu vào/đầu ra mới là sửa đúng.
+`--no-configuration-cache` can help **isolate** errors, yet never solves the root cause. If a task output is created during configuration, disabling caching makes it look like it “works” every time while still wrongly running when unrelated tasks are invoked. Moving responsibility into tasks and declaring inputs/outputs is the real fix.
 
-Tương tự, tăng `org.gradle.jvmargs` hoặc `--max-workers` không sửa được build mất thời gian vì HTTP call ở configuration. Cần đo chính xác thời điểm chậm và đặt operation đúng vòng đời.
+Likewise, increasing `org.gradle.jvmargs` or `--max-workers` will not fix builds slowed down by HTTP calls during configuration. Measure precisely where time goes and place operations in the right lifecycle phase.
 
-## 14. Quy trình kiểm chứng từng bước
+## 14. Step-by-Step Verification Workflow
 
-### Bước 1 — tạo baseline
+### Step 1 — Establish a Baseline
 
-Trong demo dùng `PrintGreeting` và/hoặc `NormalizeMessage`:
+Using `PrintGreeting` and/or `NormalizeMessage` in the demos:
 
 ~~~bash
 ./gradlew help --info
 ./gradlew showGreeting --info
 ~~~
 
-Quan sát lệnh `help` không cần input/output của các task demo; nếu nó vẫn gây HTTP call/file write/tải dữ liệu cho task không liên quan, tìm các side effect ở configuration.
+Verify `help` does not need inputs/outputs of the demo tasks; if it still triggers HTTP calls, file writes, or data downloads for unrelated tasks, hunt down configuration-time side effects.
 
-### Bước 2 — chạy Configuration Cache
+### Step 2 — Run Configuration Cache
 
 ~~~bash
 ./gradlew showGreeting --configuration-cache
 ./gradlew showGreeting --configuration-cache
 ~~~
 
-Kiểm tra log cache store/reuse. Với plugin/script lớn, đọc **báo cáo Configuration Cache** nếu Gradle chỉ ra issue. Một lần chạy thành công không chứng minh mọi task hoặc mọi cấu hình build đều tương thích; cần thử các task path đại diện.
+Inspect cache store/reuse logs. For large plugins/scripts, read the **Configuration Cache report** if Gradle flags issues. One passing run does not prove every task or build configuration is compatible; test representative task paths.
 
-### Bước 3 — thay đổi một input có chủ đích
+### Step 3 — Deliberately Change an Input
 
 ~~~bash
 ./gradlew showGreeting --configuration-cache -Pgreeting=first
 ./gradlew showGreeting --configuration-cache -Pgreeting=second
 ~~~
 
-Xem task output có phản ánh từng giá trị không. Với file task, sửa `config/message.txt` rồi chạy lại `normalizeMessage`; nội dung output phải thay đổi theo input, và Gradle phải có lý do chính đáng để thực thi lại.
+Verify task outputs reflect each value. For the file task, edit `config/message.txt` and rerun `normalizeMessage`; output contents must update with the input, and Gradle must have a valid reason to re-execute.
 
-### Bước 4 — phân biệt cache và up-to-date
+### Step 4 — Distinguish Cache and Up-to-Date
 
 ~~~bash
 ./gradlew normalizeMessage
@@ -737,21 +737,21 @@ Xem task output có phản ánh từng giá trị không. Với file task, sửa
 ./gradlew normalizeMessage --rerun-tasks
 ~~~
 
-`--rerun-tasks` ép Gradle chạy lại task thay vì bỏ qua do trạng thái up-to-date; nó không thay thế việc khai báo input/output. Khi dùng Configuration Cache đồng thời, xem thông báo của từng cơ chế để phân biệt chúng.
+`--rerun-tasks` forces Gradle to re-execute tasks rather than skipping them as up-to-date; it does not replace input/output declarations. When using Configuration Cache simultaneously, inspect both sets of status messages to distinguish them.
 
-### Bước 5 — tìm nơi eager xảy ra
+### Step 5 — Locate Eager Behavior
 
-- Tìm `get()`/`getOrNull()`/`isPresent()` trong top-level script, plugin `apply(...)`, action cấu hình task và provider transformer.
-- Tìm `tasks.create`, `tasks.getByName`, `tasks.all`, `withType(Type) { ... }` và `TaskProvider.get()`.
-- Tìm `File.write`, `Files.write`, `delete`, `mkdir`, `ProcessBuilder`, `execute()`, HTTP client và static mutable state.
-- Đối chiếu stack trace, `--info` hoặc Build Scan/profile khi cần xác định task được realize và chi phí configuration.
-- Xem code của plugin bên thứ ba nếu có side effect mà `build.gradle` không chứa.
+- Search for `get()`/`getOrNull()`/`isPresent()` in top-level scripts, plugin `apply(...)`, task configuration actions, and provider transformers.
+- Search for `tasks.create`, `tasks.getByName`, `tasks.all`, `withType(Type) { ... }`, and `TaskProvider.get()`.
+- Search for `File.write`, `Files.write`, `delete`, `mkdir`, `ProcessBuilder`, `execute()`, HTTP clients, and static mutable state.
+- Cross-check stack traces, `--info`, or Build Scan/profiling when identifying realized tasks and configuration cost.
+- Inspect third-party plugin code if side effects occur outside `build.gradle`.
 
-Không kết luận rằng mọi dòng `get()` đều xấu chỉ dựa vào tìm kiếm chuỗi; xem **thời điểm, tác nhân, lý do cần giá trị và API nhận**.
+Never conclude every `get()` is bad from string matching alone; check **timing, caller, reason the value is needed, and the receiving API**.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-**Bài 1 — đọc sớm hay nối lười?** Cho ba đoạn:
+**Exercise 1 — Early read or lazy wiring?** Given three statements:
 
 ~~~groovy
 def source = providers.gradleProperty('branch').orElse('main')
@@ -759,37 +759,37 @@ def a = source.map { it.toUpperCase(java.util.Locale.ROOT) }
 def b = a.get()
 ~~~
 
-Hãy chỉ ra bước nào tạo Provider mới và bước nào buộc tra cứu giá trị. Trả lời: `source` và `a` là Provider; `a.get()` đọc giá trị và chạy transformer khi cần.
+Identify which step creates a new Provider and which forces value lookup. Answer: `source` and `a` are Providers; `a.get()` reads the value and runs the transformer when needed.
 
-**Bài 2 — tìm tác dụng phụ.** Trong phản ví dụ `reportFile.text = '...'` ở mục 7, thử tưởng tượng lệnh `help`. File output có thể xuất hiện không? Trả lời: có, vì thao tác ghi file đang ở configuration. Hãy chuyển thành task như `NormalizeMessage`.
+**Exercise 2 — Spot the side effect.** In the `reportFile.text = '...'` counterexample in section 7, consider running `help`. Could the output file appear? Answer: yes, because the file write sits in configuration. Refactor into a task like `NormalizeMessage`.
 
-**Bài 3 — task bị realize.** Một plugin gọi `tasks.named('report').get()` ngay sau `register`. Khi chạy task khác, action cấu hình `report` có thể được thực thi không? Trả lời: có. Loại bỏ `get()` và truyền TaskProvider vào nơi cần.
+**Exercise 3 — Realized task.** A plugin calls `tasks.named('report').get()` right after `register`. When running a different task, can `report`'s configuration action execute? Answer: yes. Remove `get()` and pass the `TaskProvider` where needed.
 
-**Bài 4 — thay input file.** Trong `NormalizeMessage`, đổi `hello gradle` thành `good morning` và chạy lại. Nội dung đầu ra dự kiến là `GOOD MORNING` (giữ newline cuối nếu file đầu vào có). Giải thích tại sao Gradle có thể nhận biết thay đổi nhờ `@InputFile`.
+**Exercise 4 — Change the input file.** In `NormalizeMessage`, change `hello gradle` to `good morning` and rerun. Expected output content is `GOOD MORNING` (preserving trailing newline if present in the input file). Explain why Gradle detects the change thanks to `@InputFile`.
 
-**Bài 5 — kiểm tra cache.** Chạy một task hai lần với `--configuration-cache`, sau đó thay `-P`. Ghi lại cache hit/miss và task output thực tế. Giải thích kết quả dựa trên việc giá trị được đọc ở **configuration** hay được nối vào **task input**; không khẳng định một kết quả cố định cho mọi phiên bản/plugin.
+**Exercise 5 — Check caching.** Run a task twice with `--configuration-cache`, then change `-P`. Record cache hits/misses and actual task outputs. Explain the outcome based on whether the value is read during **configuration** or wired into a **task input**; do not assert one fixed outcome for every version/plugin.
 
-**Bài 6 — transformer thuần.** Thay một `Provider.map { ... }` có lệnh `println` và HTTP request bằng một hàm chỉ biến đổi String. Chuyển HTTP request thành task có input xác định, timeout, kiểm soát lỗi và output rõ ràng. Chỉ gọi endpoint bạn có quyền dùng, trong môi trường thử nghiệm.
+**Exercise 6 — Pure transformer.** Replace a `Provider.map { ... }` containing `println` and an HTTP request with a function that only transforms a String. Move the HTTP request into a task with explicit inputs, timeouts, error handling, and clear outputs. Call only endpoints you are authorized to access, in a test environment.
 
-## 16. Ghi nhớ khi viết build logic
+## 16. Takeaways When Writing Build Logic
 
-1. `Provider` là một **nguồn giá trị**; `Property.set(provider)` nối dữ liệu mà không bắt buộc tự đọc ở configuration.
-2. `get()`, `getOrElse`, `orNull` và `isPresent` đều có thể buộc tra cứu giá trị. Hãy xem **lúc gọi** và **mục đích**.
-3. `map`, `flatMap`, `zip` và `orElse` giúp dựng chuỗi lazy. Transformer nên **thuần, không có tác dụng phụ**.
-4. `TaskProvider.get()` có thể realize task; ưu tiên `tasks.register`, `tasks.named` và `configureEach`.
-5. File write, network request, process spawn, deploy và xuất artifact thuộc trách nhiệm **task action**, với input/output và lỗi được định nghĩa rõ.
-6. Environment/file reads ở configuration **có thể được Gradle theo dõi**; đọc sớm vẫn làm phạm vi invalidation lớn hơn. Không gọi chúng luôn “không track”.
-7. **Configuration Cache**, **Build Cache** và **task configuration avoidance** giải quyết các vấn đề khác nhau; dùng đúng log và thử nghiệm để đánh giá.
-8. Với task production, ưu tiên **typed task, Provider/Property input, file output và API Gradle managed state**; tránh giữ `Project` hoặc script instance trong task action.
-9. Đọc Provider ở configuration là chấp nhận được nếu API thực sự cần giá trị để xây model, nhưng phải hiểu chi phí và tính cacheable của nguồn.
-10. Mục tiêu không phải “không bao giờ gọi `get()`”, mà là **đọc giá trị đúng lúc, ở đúng đối tượng chịu trách nhiệm, không làm thêm công việc ngoài yêu cầu của build**.
+1. `Provider` is a **value source**; `Property.set(provider)` wires data without forcing reads during configuration.
+2. `get()`, `getOrElse`, `orNull`, and `isPresent` can all trigger value lookup. Always check **call timing** and **purpose**.
+3. `map`, `flatMap`, `zip`, and `orElse` build lazy chains. Transformers must be **pure, with no side effects**.
+4. `TaskProvider.get()` can realize tasks; prefer `tasks.register`, `tasks.named`, and `configureEach`.
+5. File writes, network requests, process spawning, deployment, and artifact generation belong in **task actions**, with clearly defined inputs, outputs, and errors.
+6. Environment/file reads during configuration **can be tracked by Gradle**; early reads still broaden the invalidation scope. Never label them blindly as “untracked.”
+7. **Configuration Cache**, **Build Cache**, and **task configuration avoidance** solve distinct problems; use proper logs and tests to evaluate them.
+8. For production tasks, prefer **typed tasks, Provider/Property inputs, file outputs, and Gradle-managed state APIs**; avoid capturing `Project` or script instances inside task actions.
+9. Reading a Provider during configuration is acceptable when an API truly needs the value to build the model, provided you understand the cost and cacheability of the source.
+10. The goal is not “never call `get()`,” but **reading values at the right time, in the right responsible object, without doing extra work outside what the build requested**.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Gradle User Manual — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): `Provider`, `Property`, `map`, `flatMap`, `orElse` và lazy wiring.
-- [Gradle User Manual — Avoiding Unnecessary Task Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `TaskProvider`, `register`, `named`, `configureEach` và eager API cần tránh.
-- [Gradle User Manual — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): typed task, `@Input`, `Property`, `@TaskAction` và input/output.
-- [Gradle User Manual — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): vòng đời build, cache hit/miss, configuration inputs và phân biệt với Build Cache.
-- [Gradle User Manual — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): đọc file/env ở configuration, Provider input, Project access trong execution.
-- [Gradle User Manual — Enabling and Configuring Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache_enabling.html): bật `--configuration-cache` và kiểm tra báo cáo.
-- [Gradle User Manual — Worker API](https://docs.gradle.org/current/userguide/worker_api.html): mô hình tác vụ/process khi viết plugin và task nâng cao.
+- [Gradle User Manual — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): `Provider`, `Property`, `map`, `flatMap`, `orElse`, and lazy wiring.
+- [Gradle User Manual — Avoiding Unnecessary Task Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `TaskProvider`, `register`, `named`, `configureEach`, and eager APIs to avoid.
+- [Gradle User Manual — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): typed tasks, `@Input`, `Property`, `@TaskAction`, and inputs/outputs.
+- [Gradle User Manual — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): build lifecycle, cache hits/misses, configuration inputs, and differences from Build Cache.
+- [Gradle User Manual — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): file/env reads during configuration, Provider inputs, `Project` access during execution.
+- [Gradle User Manual — Enabling and Configuring Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache_enabling.html): enabling `--configuration-cache` and inspecting reports.
+- [Gradle User Manual — Worker API](https://docs.gradle.org/current/userguide/worker_api.html): task/process execution model for advanced plugins and tasks.

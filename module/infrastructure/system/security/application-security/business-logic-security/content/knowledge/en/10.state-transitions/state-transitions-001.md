@@ -1,20 +1,20 @@
-# Allowed transition map: bản đồ chuyển trạng thái hợp lệ
+# Allowed transition map: map of valid state transitions
 
-Trong chương **State Transitions** của module bảo vệ logic nghiệp vụ, allowed transition map là bản đồ quy định một đối tượng được chuyển từ trạng thái nào sang trạng thái nào, thông qua hành động nào. Đây là nền tảng để ngăn bỏ qua bước phê duyệt, thực hiện sai thứ tự và lợi dụng các API khác nhau để đưa dữ liệu vào trạng thái trái quy tắc.
+In the **State Transitions** chapter of the business logic security module, an allowed transition map defines which state an object may transition from, which state it may transition to, and through which action. This is the foundation for preventing approval bypasses, out-of-order execution, and abuse of different APIs to drive data into rule-violating states.
 
-Một bản đồ đúng chỉ giải quyết phần cấu trúc của luồng nghiệp vụ. Để bảo vệ toàn bộ thao tác, ứng dụng còn phải kiểm tra quyền trên đúng đối tượng, điều kiện nghiệp vụ, tính nhất quán khi có yêu cầu đồng thời và cách xử lý yêu cầu lặp. Bài học kết nối những yếu tố đó bằng một ví dụ đề nghị mua hàng.
+A correct map only solves the structural part of the business flow. To protect the entire operation, the application must also verify permissions on the specific object, business conditions, consistency under concurrent requests, and how repeated requests are handled. This lesson connects those elements through a purchase request example.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển mô tả quy trình thành tập trạng thái, hành động và cạnh được phép.
-- Phân biệt cạnh hợp lệ với quyền thực hiện và điều kiện cho phép cạnh đó xảy ra.
-- Thiết kế API theo hành động, để máy chủ quyết định trạng thái đích.
-- Dùng transaction, kiểm tra phiên bản và idempotency để bảo vệ việc chuyển trạng thái.
-- Xây dựng các ca kiểm thử cố tình đi sai luồng.
+- Translate a process description into a set of states, actions, and allowed edges.
+- Distinguish valid edges from execution permissions and conditions allowing an edge to occur.
+- Design action-oriented APIs so the server decides the target state.
+- Use transactions, version checks, and idempotency to protect state transitions.
+- Build test cases that intentionally take invalid paths.
 
-## 1. Vì sao một trường `status` có thể trở thành lỗ hổng?
+## 1. Why can a `status` field become a vulnerability?
 
-Giả sử ứng dụng cho phép người dùng gửi yêu cầu:
+Suppose an application allows users to send a request:
 
 ```http
 PATCH /purchase-requests/pr-123
@@ -27,104 +27,104 @@ Content-Type: application/json
 }
 ```
 
-Nếu máy chủ ánh xạ trực tiếp các trường này vào đối tượng rồi lưu, người tạo đề nghị có thể tự đánh dấu đã được duyệt. Việc giao diện chỉ hiển thị nút “Gửi duyệt” không ngăn được người dùng gọi API bằng một công cụ khác.
+If the server maps these fields directly onto the object and saves it, the requester can mark their own request as approved. Simply hiding everything except a "Submit for approval" button in the UI does not stop a user from calling the API with another tool.
 
-Ngay cả cách sửa “chỉ người có vai trò quản lý mới được đặt `APPROVED`” vẫn chưa đủ. Người quản lý có thể đang duyệt đề nghị thuộc đơn vị khác, tự duyệt đề nghị của mình hoặc duyệt một bản nháp chưa hoàn tất dữ liệu. Một API khác cũng có thể sửa số tiền sau khi phê duyệt.
+Even a fix stating "only users with a manager role may set `APPROVED`" is still insufficient. A manager might approve a request belonging to another unit, self-approve their own request, or approve an incomplete draft. Another API might also modify the amount after approval.
 
-Câu hỏi cần trả lời là:
+The question that needs to be answered is:
 
-> Với đối tượng cụ thể này, ở trạng thái và phiên bản hiện tại, chủ thể này có được thực hiện hành động này để tạo ra kết quả đó hay không?
+> For this specific object, in its current state and version, is this actor allowed to perform this action to produce that outcome?
 
-Trạng thái là dữ liệu do máy chủ quản lý. Client thể hiện ý định bằng hành động; client không được tự ghi bằng chứng rằng ý định đã hoàn tất.
+State is server-managed data. The client expresses intent through an action; the client must not write the proof that the intent has been fulfilled.
 
-## 2. Mô hình: trạng thái, hành động, cạnh và điều kiện
+## 2. Model: states, actions, edges, and conditions
 
-Gọi:
+Let:
 
-- `S`: tập trạng thái đã biết.
-- `A`: tập hành động đã biết.
-- `T`: tập cạnh được cho phép, với `T ⊆ S × A × S`.
+- `S`: the set of known states.
+- `A`: the set of known actions.
+- `T`: the set of allowed edges, with `T ⊆ S × A × S`.
 
-Một cạnh có dạng:
+An edge has the form:
 
 ```text
-(trạng thái nguồn, hành động, trạng thái đích)
+(source state, action, target state)
 
 (PENDING_APPROVAL, APPROVE, APPROVED)
 ```
 
-Trong bài này, mỗi cặp `(trạng thái nguồn, hành động)` có tối đa một trạng thái đích. Nếu một hành động có nhiều kết quả nghiệp vụ, cần mô hình hóa rõ điều kiện lựa chọn kết quả hoặc tách thành các sự kiện riêng; không để thứ tự các câu `if` vô tình quyết định.
+In this lesson, each `(source state, action)` pair has at most one target state. If an action has multiple business outcomes, the selection conditions must be explicitly modeled or split into separate events; do not let the ordering of `if` statements decide this accidentally.
 
-Điều kiện chấp nhận một thao tác có thể diễn đạt như sau:
+The acceptance condition for an operation can be expressed as:
 
 ```text
-accept(actor, object, action, context) khi và chỉ khi:
-  tồn tại cạnh tương ứng trong bản đồ
-  AND actor được phép thực hiện action trên chính object
-  AND các guard của cạnh đều đúng
-  AND trạng thái sau thao tác thỏa business invariants
-  AND việc kiểm tra và ghi nhận không bị một cập nhật đồng thời làm mất hiệu lực
+accept(actor, object, action, context) if and only if:
+  a corresponding edge exists in the map
+  AND actor is authorized to perform action on that exact object
+  AND all guards for the edge evaluate to true
+  AND the post-operation state satisfies business invariants
+  AND the check and persistence are not invalidated by a concurrent update
 ```
 
-**Guard** là điều kiện phải đúng để đi qua một cạnh, chẳng hạn đề nghị còn trong hạn duyệt. **Business invariant** là quy tắc phải luôn đúng ở các trạng thái liên quan, chẳng hạn đề nghị đã duyệt phải có bằng chứng duyệt gắn với đúng nội dung đã duyệt.
+A **guard** is a condition that must be true to traverse an edge, such as the request still being within the approval deadline. A **business invariant** is a rule that must always hold in the relevant states, such as an approved request having approval evidence bound to the exact approved content.
 
-Một cách phân chia thực dụng:
+A pragmatic breakdown:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 | --- | --- | --- |
-| Bản đồ chuyển trạng thái | Luồng có cạnh này không? | `DRAFT` không có cạnh `APPROVE` |
-| Quyền theo đối tượng | Ai được đi cạnh này trên đối tượng này? | Người duyệt phải có phạm vi quyền với đơn vị của đề nghị |
-| Guard | Những điều kiện nào phải đúng ngay lúc thực hiện? | Số tiền nằm trong hạn mức duyệt của chủ thể |
-| Invariant | Sau thao tác, điều gì vẫn phải đúng? | Nội dung đã duyệt không bị thay đổi âm thầm |
-| Cơ chế nhất quán | Kết luận còn đúng khi có yêu cầu đồng thời không? | Chỉ một cập nhật từ cùng phiên bản được commit |
+| Transition map | Does the flow have this edge? | `DRAFT` does not have an `APPROVE` edge |
+| Object-level authorization | Who is allowed to traverse this edge on this object? | The approver must have permission scope over the request's unit |
+| Guard | Which conditions must hold at execution time? | The amount is within the actor's approval limit |
+| Invariant | After the operation, what must remain true? | Approved content is not silently altered |
+| Consistency mechanism | Does the conclusion remain valid under concurrent requests? | Only one update from the same version is committed |
 
-Không nên nhét tất cả điều kiện này vào một ma trận vai trò rồi coi ma trận là toàn bộ cơ chế bảo vệ.
+Do not stuff all of these conditions into a role matrix and treat that matrix as the entire protection mechanism.
 
-## 3. Ví dụ xuyên suốt: đề nghị mua hàng
+## 3. Running example: purchase request
 
-Xét một quy trình **một cấp duyệt** với các quy tắc được xác định trước:
+Consider a **single-level approval** workflow with predefined rules:
 
-- Người tạo soạn đề nghị và gửi duyệt trong tổ chức của mình.
-- Người duyệt phải có quyền trên đơn vị của đề nghị, đủ hạn mức và khác người tạo.
-- Khi gửi duyệt, nội dung được chốt thành một bản dữ liệu dùng để phê duyệt. Số tiền được máy chủ tính từ dữ liệu giá và các quy tắc áp dụng, không tin một trường tổng tiền do client khai báo.
-- Sau phê duyệt, nhân sự mua hàng được phát hành một đơn mua hàng nội bộ từ đúng nội dung đã duyệt.
-- Trong phạm vi ví dụ, đề nghị đã bị từ chối, bị hủy hoặc đã phát hành đơn không được mở lại. Muốn chỉnh sửa sau khi gửi duyệt, người dùng thực hiện quy trình tạo đề nghị mới hoặc quy trình sửa đổi được thiết kế riêng.
+- The creator drafts the request and submits it for approval within their organization.
+- The approver must have authority over the request's unit, sufficient approval limit, and must differ from the creator.
+- Upon submission, the content is frozen into a data snapshot used for approval. The amount is computed by the server from pricing data and applicable rules, without trusting a total amount field declared by the client.
+- After approval, procurement staff may issue an internal purchase order from the exact approved content.
+- Within the scope of this example, rejected, cancelled, or ordered requests cannot be reopened. To make edits after submission, the user follows a process to create a new request or a separately designed revision workflow.
 
-Các trạng thái:
+States:
 
-| Trạng thái | Ý nghĩa | Trạng thái kết thúc trong mô hình này? |
+| State | Meaning | Terminal state in this model? |
 | --- | --- | --- |
-| `DRAFT` | Bản nháp đang được chuẩn bị | Không |
-| `PENDING_APPROVAL` | Nội dung đã chốt và đang chờ duyệt | Không |
-| `APPROVED` | Đã được phê duyệt, chưa phát hành đơn | Không |
-| `REJECTED` | Bị người có thẩm quyền từ chối | Có |
-| `CANCELLED` | Bị người tạo hủy ở giai đoạn cho phép | Có |
-| `ORDERED` | Đơn mua hàng nội bộ đã được tạo thành công | Có |
+| `DRAFT` | Draft being prepared | No |
+| `PENDING_APPROVAL` | Content frozen and awaiting approval | No |
+| `APPROVED` | Approved, order not yet issued | No |
+| `REJECTED` | Rejected by an authorized person | Yes |
+| `CANCELLED` | Cancelled by the creator at an allowed stage | Yes |
+| `ORDERED` | Internal purchase order successfully created | Yes |
 
-“Kết thúc” là thuộc tính của quy trình đang mô hình hóa, không phải quy luật chung cho mọi doanh nghiệp. Nếu doanh nghiệp cho phép thu hồi phê duyệt, hủy đơn hay mở lại đề nghị, phải bổ sung hành động, quyền, guard và hiệu ứng tương ứng.
+"Terminal" is a property of the process being modeled, not a universal rule for every enterprise. If an organization allows revoking approvals, cancelling orders, or reopening requests, the corresponding actions, permissions, guards, and effects must be added.
 
-Trong ví dụ này, `ORDERED` chỉ khẳng định đã tạo đơn trong cơ sở dữ liệu nội bộ. Nó không khẳng định nhà cung cấp bên ngoài đã nhận đơn hoặc đã giao hàng.
+In this example, `ORDERED` only asserts that an order has been created in the internal database. It does not assert that an external supplier has received the order or delivered the goods.
 
-## 4. Viết bảng cạnh được phép trước khi viết endpoint
+## 4. Write the allowed edge table before writing endpoints
 
-| Nguồn | Hành động | Đích | Chủ thể và phạm vi quyền | Guard và hiệu ứng chính |
+| Source | Action | Target | Actor and permission scope | Key guards and effects |
 | --- | --- | --- | --- | --- |
-| `DRAFT` | `SUBMIT` | `PENDING_APPROVAL` | Người tạo, đúng tổ chức | Đủ dữ liệu; tổng tiền hợp lệ do máy chủ tính; chốt nội dung gửi duyệt |
-| `DRAFT` | `CANCEL` | `CANCELLED` | Người tạo, đúng tổ chức | Ghi người hủy và thời điểm hủy |
-| `PENDING_APPROVAL` | `APPROVE` | `APPROVED` | Người có quyền duyệt đối tượng này | Không tự duyệt; trong hạn mức; còn hạn duyệt; ghi bằng chứng duyệt cho nội dung đã chốt |
-| `PENDING_APPROVAL` | `REJECT` | `REJECTED` | Người có quyền duyệt đối tượng này | Không tự xử lý với tư cách người duyệt; có lý do từ chối |
-| `PENDING_APPROVAL` | `CANCEL` | `CANCELLED` | Người tạo, đúng tổ chức | Việc hủy thắng được cập nhật cạnh tranh trước khi một cạnh khác commit |
-| `APPROVED` | `ISSUE_ORDER` | `ORDERED` | Nhân sự có quyền phát hành đơn cho đối tượng này | Bằng chứng duyệt khớp nội dung; tạo duy nhất một đơn nội bộ từ đề nghị |
+| `DRAFT` | `SUBMIT` | `PENDING_APPROVAL` | Creator, matching organization | Complete data; valid server-computed total amount; freeze submitted content snapshot |
+| `DRAFT` | `CANCEL` | `CANCELLED` | Creator, matching organization | Record canceller and cancellation timestamp |
+| `PENDING_APPROVAL` | `APPROVE` | `APPROVED` | Authorized approver for this object | No self-approval; within limit; within approval deadline; record approval evidence for the frozen content |
+| `PENDING_APPROVAL` | `REJECT` | `REJECTED` | Authorized approver for this object | No self-processing as approver; rejection reason provided |
+| `PENDING_APPROVAL` | `CANCEL` | `CANCELLED` | Creator, matching organization | Cancellation wins the concurrent update before another edge commits |
+| `APPROVED` | `ISSUE_ORDER` | `ORDERED` | Staff authorized to issue orders for this object | Approval evidence matches content; create a single internal order from the request |
 
-Mọi cặp nguồn–hành động không xuất hiện trong bảng đều bị từ chối. Ví dụ:
+Every source–action pair not appearing in the table is rejected. For example:
 
-- `DRAFT + APPROVE`: bỏ qua gửi duyệt.
-- `PENDING_APPROVAL + ISSUE_ORDER`: bỏ qua phê duyệt.
-- `REJECTED + APPROVE`: phục hồi trái phép đề nghị đã bị từ chối.
-- `ORDERED + ISSUE_ORDER`: tạo thêm đơn bằng một lần thực thi mới.
-- `APPROVED + CANCEL`: chưa có quy trình hủy sau duyệt trong mô hình này.
+- `DRAFT + APPROVE`: bypasses submission for approval.
+- `PENDING_APPROVAL + ISSUE_ORDER`: bypasses approval.
+- `REJECTED + APPROVE`: unauthorized resurrection of a rejected request.
+- `ORDERED + ISSUE_ORDER`: creates additional orders via a new execution.
+- `APPROVED + CANCEL`: no post-approval cancellation flow exists in this model.
 
-Không có quy tắc “nếu đang ở trạng thái nào đó thì được chuyển tới mọi trạng thái có tên hợp lệ”. Trạng thái đích tồn tại trong enum không có nghĩa cạnh dẫn tới nó được phép.
+There is no rule saying "if in some state, transitioning to any validly named state is allowed." The existence of a target state in an enum does not mean an edge leading to it is permitted.
 
 ```mermaid
 stateDiagram-v2
@@ -140,11 +140,11 @@ stateDiagram-v2
     ORDERED --> [*]
 ```
 
-Các mũi tên tới hoặc từ `[*]` chỉ biểu diễn điểm bắt đầu và kết thúc của sơ đồ. Chúng không tự tạo API “đặt lại trạng thái”. Sơ đồ giúp nhìn luồng; bảng cạnh cung cấp các điều kiện mà hình vẽ không thể hiện hết.
+Arrows to or from `[*]` only represent the start and end points of the diagram. They do not automatically create a "reset state" API. The diagram helps visualize the flow; the edge table provides conditions that the drawing cannot fully express.
 
-## 5. Thiết kế API theo hành động
+## 5. Design action-oriented APIs
 
-Thay cho API cập nhật tùy ý `status`, có thể cung cấp các endpoint:
+Instead of an API that arbitrarily updates `status`, you can expose endpoints:
 
 ```http
 POST /purchase-requests/pr-123/submit
@@ -154,7 +154,7 @@ POST /purchase-requests/pr-123/cancel
 POST /purchase-requests/pr-123/issue-order
 ```
 
-Ví dụ yêu cầu duyệt:
+Example approval request:
 
 ```http
 POST /purchase-requests/pr-123/approve
@@ -163,21 +163,21 @@ Content-Type: application/json
 
 {
   "expectedVersion": 7,
-  "comment": "Đồng ý theo đề nghị đã gửi"
+  "comment": "Approved as submitted"
 }
 ```
 
-Endpoint quyết định hành động là `APPROVE`. Máy chủ lấy danh tính người duyệt từ ngữ cảnh đã xác thực; tải đối tượng trong phạm vi tổ chức được phép; đọc trạng thái và phiên bản từ dữ liệu lưu trữ; rồi suy ra trạng thái đích từ bản đồ.
+The endpoint determines that the action is `APPROVE`. The server obtains the approver's identity from the authenticated context; loads the object within the permitted organization scope; reads the state and version from storage; and derives the target state from the map.
 
-DTO đầu vào chỉ chứa các trường mà người dùng được quyền đề xuất. Những trường như `approvedBy`, `approvedAt`, `tenantId`, `approvalSnapshotId`, `orderId` và `status` không phải dữ liệu cập nhật tự do. Nếu có chọn tổ chức làm việc, máy chủ vẫn phải xác minh tư cách thành viên và phạm vi quyền cho lựa chọn đó.
+The input DTO only contains fields that the user is authorized to propose. Fields such as `approvedBy`, `approvedAt`, `tenantId`, `approvalSnapshotId`, `orderId`, and `status` are not freely updatable data. If selecting a working organization is supported, the server must still verify membership and permission scope for that selection.
 
-Client gửi `expectedVersion` để nói rằng người dùng đang thao tác trên bản đã xem. Giá trị này là điều kiện cần kiểm tra, không phải phiên bản mới để máy chủ ghi vào cơ sở dữ liệu.
+The client sends `expectedVersion` to state that the user is acting on the version they viewed. This value is a condition to check, not a new version for the server to write into the database.
 
-Một endpoint chung nhận `action` cũng có thể an toàn, nếu chỉ chấp nhận tập hành động xác định trước và gọi cùng cơ chế bảo vệ. Tên endpoint riêng không tự làm cho luồng an toàn.
+A generic endpoint accepting `action` can also be safe, provided it only accepts a predefined set of actions and invokes the same enforcement mechanism. Separate endpoint names do not by themselves make the flow secure.
 
-## 6. Biểu diễn bản đồ trong Java
+## 6. Representing the map in Java
 
-Đoạn mã sau chỉ biểu diễn quan hệ nguồn–hành động–đích. Nó dùng enum, record và map bất biến; các record yêu cầu Java 16 trở lên.
+The following snippet represents only the source–action–target relationship. It uses enums, records, and an immutable map; records require Java 16 or later.
 
 ```java
 import java.util.Map;
@@ -243,35 +243,35 @@ final class AllowedTransitions {
 }
 ```
 
-`targetFor()` không xác nhận quyền và không thay đổi đối tượng. Không được gọi hàm này rồi coi kết quả là giấy phép lưu dữ liệu. Trong ứng dụng thực tế, nên dùng lỗi miền có mã ổn định thay cho ngoại lệ chung và ánh xạ lỗi sang hợp đồng API của hệ thống.
+`targetFor()` does not verify permissions and does not mutate the object. Do not call this method and treat its return value as authorization to persist data. In a real application, use domain errors with stable codes instead of generic exceptions and map those errors to the system's API contract.
 
-Không dùng `ordinal()` của enum để cho phép “chỉ tiến lên”. Luồng có nhánh hủy, từ chối và có thể có bước khôi phục; vị trí khai báo enum không biểu diễn quy tắc nghiệp vụ. Cũng không nên mặc định cho phép chuyển từ một trạng thái về chính nó: một lần thực thi như vậy vẫn có thể tạo thêm đơn, trừ tiền hoặc phát sự kiện lần nữa.
+Do not use enum `ordinal()` to allow "forward-only" progression. Workflows have cancellation branches, rejection branches, and potentially recovery steps; enum declaration order does not represent business rules. Nor should you allow self-transitions from a state to itself by default: such an execution could still create another order, deduct money, or emit an event a second time.
 
-## 7. Quyền và guard phải gắn với đối tượng đang xử lý
+## 7. Permissions and guards must be bound to the object being processed
 
-Với hành động `APPROVE`, các kiểm tra không thể chỉ dừng ở `hasRole("APPROVER")`:
+For the `APPROVE` action, checks cannot stop at `hasRole("APPROVER")`:
 
 ```text
 authorizeApproval(actor, request):
-  actor thuộc tổ chức đang xử lý request
-  actor có quyền duyệt trong phạm vi đơn vị của request
-  actor.id khác request.createdBy
-  hạn mức của actor đủ cho số tiền và loại tiền của request
+  actor belongs to the organization processing request
+  actor has approval permission within request's unit scope
+  actor.id differs from request.createdBy
+  actor's approval limit covers request's amount and currency
 
 checkApprovalGuards(request, now):
-  request đang ở PENDING_APPROVAL
-  request có bản nội dung gửi duyệt hợp lệ
-  request chưa quá hạn duyệt
-  nội dung hiện tại khớp bản được gửi duyệt
+  request is in PENDING_APPROVAL
+  request has a valid submitted content snapshot
+  request has not passed the approval deadline
+  current content matches the submitted snapshot
 ```
 
-Đây là giả mã; cách biểu diễn vai trò, phạm vi đơn vị, hạn mức và tỷ giá phụ thuộc mô hình nghiệp vụ. Nếu so sánh hạn mức khác loại tiền, hệ thống phải có quy tắc chuyển đổi và thời điểm lấy tỷ giá rõ ràng. Không so sánh trực tiếp hai con số mà bỏ qua đơn vị tiền.
+This is pseudocode; how roles, unit scopes, limits, and exchange rates are represented depends on the business model. When comparing limits across different currencies, the system must have explicit conversion rules and exchange-rate lookup timestamps. Do not compare two numbers directly while ignoring currency units.
 
-Kiểm tra “không tự duyệt” vẫn cần thiết khi một người đồng thời có vai trò người tạo và người duyệt. Việc có nhiều vai trò không tự xóa quy tắc phân tách trách nhiệm.
+The "no self-approval" check remains necessary when a single user holds both creator and approver roles. Holding multiple roles does not automatically negate segregation-of-duties rules.
 
-Đối tượng dùng để kiểm tra phải là đối tượng mà máy chủ vừa tải và sẽ cập nhật. Đừng kiểm tra quyền trên `departmentId` trong request body rồi cập nhật một bản ghi được chọn bằng ID khác.
+The object used for checking must be the exact object the server just loaded and will update. Do not check permissions against a `departmentId` in the request body and then update a record selected by a different ID.
 
-Với hệ thống nhiều tổ chức, một cách truy vấn là dùng đồng thời ID đối tượng và tổ chức đã được xác minh:
+In multi-tenant systems, one query pattern uses both the object ID and the verified organization ID:
 
 ```sql
 SELECT id, tenant_id, created_by, state, version,
@@ -282,52 +282,52 @@ WHERE id = :request_id
 FOR UPDATE;
 ```
 
-Điều kiện tổ chức hạn chế phạm vi truy cập; các chính sách chi tiết theo đối tượng vẫn phải được đánh giá. Việc ẩn đối tượng ngoài phạm vi bằng `404` hoặc trả `403` cần nhất quán với hợp đồng API và chính sách tiết lộ sự tồn tại của tài nguyên.
+The tenant predicate restricts access scope; fine-grained object-level policies must still be evaluated. Hiding out-of-scope objects with `404` or returning `403` must be consistent with the API contract and resource existence disclosure policy.
 
-## 8. Invariant phải bao phủ cả nội dung được phê duyệt
+## 8. Invariants must cover the approved content
 
-Giả sử người duyệt chấp nhận đề nghị 1 triệu đồng. Sau đó một endpoint sửa chi tiết cho phép thay tổng tiền thành 100 triệu đồng nhưng giữ nguyên `APPROVED`. Không cạnh trạng thái nào bị vi phạm, nhưng ý nghĩa của việc phê duyệt đã bị phá vỡ.
+Suppose an approver approves a request for 1 million VND. Later, a detail-editing endpoint allows changing the total amount to 100 million VND while keeping `APPROVED`. No state edge is violated, yet the meaning of the approval is broken.
 
-Vì vậy, cần xác định rõ các invariant:
+Therefore, invariants must be explicitly defined:
 
-1. Khi `PENDING_APPROVAL`, đề nghị có bản nội dung đã chốt, gồm mặt hàng, số lượng, đơn giá, loại tiền và các dữ liệu ảnh hưởng quyết định duyệt.
-2. Khi `APPROVED` hoặc `ORDERED`, phải có bằng chứng duyệt trỏ tới đúng bản nội dung đó; người duyệt khác người tạo theo chính sách ví dụ.
-3. Nội dung làm căn cứ duyệt không được sửa qua endpoint thông thường sau khi gửi duyệt.
-4. Khi `ORDERED`, tồn tại đúng một đơn nội bộ được tạo từ đề nghị và đúng bản nội dung được duyệt.
-5. Các bản ghi đề nghị, bằng chứng duyệt và đơn thuộc cùng phạm vi tổ chức hợp lệ.
+1. When in `PENDING_APPROVAL`, the request has a frozen content snapshot consisting of items, quantities, unit prices, currency, and other data affecting the approval decision.
+2. When in `APPROVED` or `ORDERED`, approval evidence must exist pointing to that exact content snapshot; the approver differs from the creator per the example policy.
+3. Content serving as the basis for approval cannot be modified through normal endpoints after submission.
+4. When in `ORDERED`, exactly one internal order exists created from the request and the exact approved content snapshot.
+5. The request, approval evidence, and order records belong to the same valid organization scope.
 
-Có thể dùng bản nội dung bất biến với ID riêng, hoặc một cơ chế phiên bản nội dung tương đương. Nếu dùng hash để đối chiếu, dữ liệu đầu vào cho hash phải được chuẩn hóa và lưu từ nguồn đáng tin cậy; một hash client tự gửi không chứng minh nội dung đã được duyệt.
+You can use an immutable content snapshot with its own ID, or an equivalent content versioning mechanism. If using a hash for comparison, the input data for the hash must be canonicalized and stored from a trusted source; a client-supplied hash does not prove the content was approved.
 
-Phân biệt **phiên bản nội dung được duyệt** với **phiên bản khóa lạc quan của bản ghi**. Phiên bản khóa tăng mỗi lần cập nhật bản ghi; việc tăng nó không có nghĩa nội dung đã được phê duyệt lại.
+Distinguish the **approved content version** from the **record's optimistic locking version**. The locking version increments on every record update; incrementing it does not mean the content has been re-approved.
 
-Nếu nghiệp vụ thực sự cho phép sửa sau duyệt, cần một quy trình sửa đổi rõ ràng: làm mất hiệu lực phê duyệt cũ khi thích hợp, tạo bản nội dung mới và đi qua các bước duyệt bắt buộc. Thêm cạnh quay lại mà giữ nguyên mọi bằng chứng cũ có thể mở đường bỏ qua duyệt.
+If the business truly allows post-approval edits, an explicit revision workflow is required: invalidate the old approval as appropriate, create a new content version, and go through the mandatory approval steps. Adding a backward edge while keeping all old evidence can open an approval bypass path.
 
-## 9. Kiểm tra và ghi nhận trong cùng ranh giới nhất quán
+## 9. Checking and persisting within the same consistency boundary
 
-Mẫu sau dễ gặp lỗi kiểm tra trước, sử dụng sau:
+The following pattern is prone to time-of-check to time-of-use bugs:
 
 ```text
-đọc state = PENDING_APPROVAL
-kiểm tra được phép duyệt
-                 yêu cầu khác hủy đề nghị và commit
-ghi state = APPROVED mà không kiểm tra bản vừa đọc còn hiện hành
+read state = PENDING_APPROVAL
+check that approval is allowed
+                 another request cancels the request and commits
+write state = APPROVED without checking whether the read snapshot is still current
 ```
 
-Mỗi yêu cầu riêng lẻ trông có vẻ đi qua một cạnh hợp lệ. Kết quả kết hợp lại có thể ghi đè quyết định đã commit của yêu cầu khác.
+Each individual request appears to traverse a valid edge. The combined result can overwrite a decision already committed by another request.
 
-Hai cách tiếp cận thường dùng:
+Two common approaches:
 
-### 9.1. Khóa bản ghi trong transaction
+### 9.1. Locking the record within a transaction
 
-Trong một transaction, tải bản ghi với khóa cập nhật phù hợp cơ sở dữ liệu, kiểm tra phiên bản người dùng đã xem, đánh giá cạnh, quyền và guard, rồi lưu trạng thái cùng các dữ liệu liên quan trước khi commit.
+Within a transaction, load the record with an update lock appropriate to the database, verify the version the user viewed, evaluate the edge, permissions, and guards, and then persist the state along with related data before committing.
 
-Khóa trên hàng đề nghị chỉ bảo vệ các thao tác cạnh tranh biết tuân thủ cùng giao thức và dữ liệu nằm trong phạm vi khóa đó. Nếu guard phụ thuộc ngân sách dùng chung, tồn kho hoặc một bảng quyền có thể thay đổi đồng thời, phải xác định cơ chế nhất quán cho những dữ liệu đó nữa. Khóa một hàng không tự bảo vệ toàn bộ hệ thống.
+A lock on the request row only protects competing operations that follow the same protocol and data within that lock's scope. If guards depend on shared budgets, inventory, or a permissions table that can change concurrently, a consistency mechanism must be defined for those data sources as well. Locking a single row does not automatically protect the entire system.
 
-Không giữ transaction cơ sở dữ liệu mở trong lúc chờ người dùng duyệt hoặc chờ một API bên ngoài phản hồi. Mỗi hành động là một transaction ngắn; trạng thái được lưu giữa các hành động.
+Do not keep a database transaction open while waiting for a user to approve or waiting for an external API response. Each action is a short transaction; state is persisted between actions.
 
-### 9.2. Cập nhật có điều kiện bằng phiên bản
+### 9.2. Conditional update using version
 
-Một mẫu SQL cho thao tác duyệt:
+An SQL pattern for the approve operation:
 
 ```sql
 UPDATE purchase_request
@@ -342,206 +342,206 @@ WHERE id = :request_id
   AND version = :expected_version;
 ```
 
-Trước câu lệnh này, quyền và guard phải được đánh giá trên dữ liệu tin cậy tương ứng. Điều kiện `state` và `version` không thay thế những kiểm tra đó. Mọi thao tác sửa bản ghi liên quan phải tuân thủ quy tắc tăng phiên bản; nếu một đường ghi bỏ qua quy tắc, cơ chế sẽ có lỗ hổng.
+Before this statement, permissions and guards must be evaluated against the corresponding trusted data. The `state` and `version` predicates do not replace those checks. Every operation that modifies the related record must follow the version-increment rule; if any write path bypasses the rule, the mechanism has a gap.
 
-- Cập nhật đúng một hàng: tiếp tục các thay đổi liên quan trong cùng transaction rồi commit.
-- Không cập nhật hàng nào: không được kết luận duyệt thành công. Đối tượng có thể đã đổi phiên bản, đổi trạng thái hoặc không còn nằm trong phạm vi truy cập.
-- Nếu một bước tiếp theo như ghi bằng chứng duyệt hay audit thất bại và được xem là bắt buộc, rollback toàn bộ transaction.
+- Exactly one row updated: proceed with related changes in the same transaction and commit.
+- Zero rows updated: do not conclude the approval succeeded. The object may have changed version, changed state, or no longer be within access scope.
+- If a subsequent step such as writing approval evidence or audit fails and is considered mandatory, roll back the entire transaction.
 
-Không tự đọc phiên bản mới rồi âm thầm thực hiện lại một quyết định duyệt trên nội dung khác. Người dùng có thể cần xem lại bản mới trước khi gửi ý định mới.
+Do not automatically read the new version and silently re-execute an approval decision on different content. The user may need to review the new version before submitting a new intent.
 
-Khóa bi quan, khóa lạc quan hoặc kết hợp chúng đều cần thiết kế nhất quán với cơ sở dữ liệu và các đường ghi thực tế. Chỉ đặt tên hàm là `approveInTransaction()` không tạo ra transaction.
+Pessimistic locking, optimistic locking, or a combination of both must be designed consistently with the database and actual write paths. Simply naming a method `approveInTransaction()` does not create a transaction.
 
-## 10. Một luồng xử lý chuyển trạng thái hoàn chỉnh
+## 10. A complete state transition handling flow
 
-Giả mã dưới đây ghép các trách nhiệm lại với nhau. Đây là thiết kế luồng, không phải đoạn mã tích hợp có thể chạy nguyên trạng:
+The pseudocode below brings these responsibilities together. This is a flow design, not copy-pasteable integration code:
 
 ```text
 handleCommand(authenticatedActor, requestId, action, command, key):
-  xác thực cấu trúc dữ liệu và tập hành động được hỗ trợ
-  xác định tổ chức và danh tính từ ngữ cảnh đã được xác minh
-  kiểm tra quyền gọi loại hành động này
+  validate data structure and supported action set
+  determine organization and identity from verified context
+  check permission to invoke this action type
 
   BEGIN TRANSACTION
-    nhận quyền xử lý key trong phạm vi tổ chức + chủ thể + loại thao tác
-    nếu key đã có kết quả hoàn tất:
-      kiểm tra dấu vân tay yêu cầu có khớp không
-      kiểm tra chủ thể hiện vẫn được quyền xem kết quả tương ứng
-      trả kết quả đã lưu, không thực thi lại hành động
+    acquire claim to process key within organization + actor + operation type scope
+    if key already has a completed result:
+      check whether request fingerprint matches
+      check whether actor is still authorized to view the corresponding result
+      return stored result without re-executing the action
 
-    tải và bảo vệ bản ghi requestId trong phạm vi truy cập
-    kiểm tra quyền theo đối tượng
-    kiểm tra expectedVersion
-    suy ra target từ bản đồ bằng state hiện tại và action
-    kiểm tra guard và bản nội dung nghiệp vụ
-    tạo các dữ liệu nghiệp vụ bắt buộc của cạnh
-    cập nhật state và tăng version bằng cơ chế chống cạnh tranh
-    kiểm tra/thi hành các invariant bắt buộc
-    ghi audit thành công
-    ghi outbox nếu cần gửi sự kiện ra ngoài
-    lưu kết quả idempotency của thao tác
+    load and protect requestId record within access scope
+    check object-level permissions
+    check expectedVersion
+    derive target from map using current state and action
+    check guards and business content snapshot
+    create mandatory business data for the edge
+    update state and increment version via concurrency-control mechanism
+    check/enforce mandatory invariants
+    write success audit
+    write outbox if external events need to be emitted
+    save idempotency result of the operation
   COMMIT
 
-  trả kết quả đã commit
+  return committed result
 ```
 
-Nếu dùng khóa lạc quan, bước “bảo vệ bản ghi” có thể là đọc phiên bản rồi dùng cập nhật có điều kiện, thay vì `FOR UPDATE`. Điều cần giữ là các quyết định dựa trên dữ liệu có hiệu lực và mọi thay đổi bắt buộc được commit nguyên tử trong phạm vi transaction đã chọn.
+If using optimistic locking, the "protect record" step can read the version and then use a conditional update instead of `FOR UPDATE`. What must hold is that decisions are based on valid data and all mandatory changes commit atomically within the chosen transaction boundary.
 
-Nhánh trả kết quả idempotency cũng phải kết thúc transaction đúng cách, thông qua cơ chế quản lý transaction của ứng dụng. Nếu có lỗi, rollback và xử lý theo chính sách retry; không để lại một bản ghi “đã thành công” cho thao tác chưa commit.
+The idempotency result return branch must also close the transaction properly through the application's transaction management mechanism. On error, roll back and handle per retry policy; do not leave behind a "succeeded" record for an uncommitted operation.
 
-Với `ISSUE_ORDER`, việc tạo đơn, đổi trạng thái sang `ORDERED`, ghi audit và hoàn tất kết quả idempotency nằm trong cùng transaction nếu cùng cơ sở dữ liệu. Ràng buộc duy nhất trên quan hệ đề nghị–đơn giúp chặn tạo đơn trùng ngay cả khi mã ứng dụng có lỗi cạnh tranh.
+For `ISSUE_ORDER`, creating the order, transitioning to `ORDERED`, writing the audit, and completing the idempotency result occur in the same transaction if in the same database. A unique constraint on the request–order relationship prevents duplicate order creation even if application code has a concurrency bug.
 
-## 11. Yêu cầu lặp khác với cạnh tự chuyển trạng thái
+## 11. Repeated requests differ from self-transition edges
 
-Giả sử lần đầu `APPROVE` thành công, nhưng kết nối bị đứt trước khi client nhận phản hồi. Client gửi lại cùng yêu cầu.
+Suppose the first `APPROVE` succeeds, but the connection drops before the client receives the response. The client resends the same request.
 
-Bản đồ không có cạnh `APPROVED + APPROVE`. Nếu chỉ kiểm tra trạng thái, máy chủ sẽ trả lỗi dù ý định ban đầu đã được thực hiện. Nhưng nếu thêm cạnh tự chuyển rồi chạy lại toàn bộ hiệu ứng, máy chủ có thể tạo audit thành công, thông báo hoặc sự kiện lần nữa.
+The map has no `APPROVED + APPROVE` edge. If the server only checks the state, it will return an error even though the original intent was already fulfilled. But if you add a self-transition edge and re-run all effects, the server might create another success audit, notification, or event.
 
-Idempotency giải quyết việc nhận diện lại cùng một ý định:
+Idempotency solves recognizing the same intent again:
 
-| Tình huống | Cách xử lý mong muốn |
+| Scenario | Desired handling |
 | --- | --- |
-| Cùng key, cùng yêu cầu, lần trước đã commit | Trả kết quả đã lưu; không đi qua cạnh và không tạo hiệu ứng lần nữa |
-| Cùng key nhưng đổi ID đối tượng, hành động hoặc payload có ý nghĩa | Từ chối vì tái sử dụng key cho yêu cầu khác |
-| Hai yêu cầu cùng key đến đồng thời | Một yêu cầu nhận quyền thực thi; yêu cầu còn lại chờ hoặc nhận phản hồi đang xử lý theo hợp đồng API |
-| Key khác nhưng cùng cố tạo đơn cho một đề nghị | Bản đồ, kiểm soát phiên bản và ràng buộc duy nhất vẫn phải chặn thực thi trùng |
-| Lần trước rollback trước khi commit | Cho phép xử lý lại theo chính sách; không trả thành công giả |
+| Same key, same request, previous attempt committed | Return stored result; do not traverse the edge or re-trigger effects |
+| Same key but changed object ID, action, or meaningful payload | Reject due to key reuse for a different request |
+| Two requests with the same key arrive concurrently | One request wins execution claim; the other waits or receives an in-progress response per the API contract |
+| Different key but attempting to create another order for the same request | The map, version control, and unique constraint must still block duplicate execution |
+| Previous attempt rolled back before commit | Allow reprocessing per policy; do not return false success |
 
-Một phạm vi khóa có thể là `(tenantId, actorId, operation, key)`. Dấu vân tay đi kèm phải bao gồm ID đối tượng, hành động và các dữ liệu có ý nghĩa như `expectedVersion`; cách chuẩn hóa dữ liệu phải được xác định rõ. Cơ sở dữ liệu cần ràng buộc duy nhất để bảo vệ việc nhận quyền xử lý key, không chỉ kiểm tra “chưa thấy key” rồi insert ở hai yêu cầu khác nhau.
+A key scope could be `(tenantId, actorId, operation, key)`. The accompanying fingerprint must include the object ID, action, and meaningful fields such as `expectedVersion`; the canonicalization scheme must be clearly defined. The database needs a unique constraint to protect claiming the key, rather than just checking "key not seen yet" and inserting across two separate requests.
 
-Máy chủ vẫn xác thực lại và kiểm tra quyền truy cập kết quả khi trả bản ghi cũ. Idempotency key không phải token cấp quyền.
+The server still re-authenticates and checks access permissions for the result when returning an old record. An idempotency key is not an authorization token.
 
-Thời gian lưu key cần phù hợp thời gian client có thể retry. Sau khi bản ghi key hết hạn, quy tắc trạng thái và các ràng buộc nghiệp vụ lâu dài vẫn phải ngăn tạo đơn trùng. Không dựa duy nhất vào bộ nhớ đệm key có thời hạn để bảo vệ một invariant vĩnh viễn.
+The key retention period must align with how long clients may retry. After the key record expires, state rules and durable business constraints must still prevent duplicate order creation. Do not rely solely on a time-limited key cache to protect a permanent invariant.
 
-## 12. Hiệu ứng bên ngoài cần có trạng thái và bằng chứng riêng
+## 12. External effects need their own state and evidence
 
-Nếu phát hành đơn còn phải gửi sang nhà cung cấp, một transaction cục bộ không thể tự rollback tác dụng đã xảy ra ở hệ thống ngoài. Tránh thiết kế “gọi nhà cung cấp xong mới ghi trạng thái” rồi kỳ vọng mọi lỗi kết nối đều có thể xử lý bằng cách gọi lại.
+If issuing an order also requires sending it to a supplier, a local transaction cannot automatically roll back effects that occurred in an external system. Avoid designs that "call the supplier first and record the state afterward," expecting every connection error to be safely resolved by retrying.
 
-Có thể tách rõ các sự kiện:
+You can explicitly separate the events:
 
 ```text
 APPROVED
   --REQUEST_DISPATCH--> DISPATCH_PENDING
-  --x không chuyển thẳng sang xác nhận nếu chưa có bằng chứng
+  --x do not transition directly to confirmed without evidence
 
 DISPATCH_PENDING
   --DISPATCH_CONFIRMED--> DISPATCHED
   --DISPATCH_FAILED_DEFINITIVELY--> DISPATCH_FAILED
 ```
 
-Ví dụ này mở rộng mô hình ban đầu; các tên trạng thái chỉ minh họa và phải được đưa vào bản đồ chính thức nếu triển khai. `REQUEST_DISPATCH` có thể ghi một thông điệp outbox cùng transaction cục bộ. Worker gửi thông điệp với định danh thao tác ổn định; hệ thống nhận cần cơ chế chống lặp tương ứng hoặc ứng dụng phải có cách đối soát.
+This example extends the initial model; the state names are illustrative and must be added to the official map if implemented. `REQUEST_DISPATCH` can write an outbox message in the same local transaction. A worker sends the message with a stable operation identifier; the receiving system needs a corresponding deduplication mechanism or the application must have a way to reconcile.
 
-Timeout chỉ nói rằng chưa biết kết quả. Nó không chứng minh phía ngoài chưa thực hiện. Khi chưa biết, nên giữ trạng thái đang chờ/không rõ kết quả theo mô hình và đối soát, thay vì lập tức đánh dấu thất bại cuối cùng rồi cho tạo một thao tác mới.
+A timeout only says the outcome is unknown. It does not prove the external side did not execute. When unknown, keep a pending/unknown-outcome state per the model and reconcile, rather than immediately marking a definitive failure and allowing a new operation to be created.
 
-Các sự kiện nội bộ như `DISPATCH_CONFIRMED` cũng có chủ thể và phạm vi quyền riêng. Không mở API công khai cho người dùng tự gửi “đã xác nhận”. Callback cần được xác thực, đối chiếu đúng đối tượng và thao tác, kiểm tra chống lặp, rồi mới đi qua bản đồ chuyển trạng thái.
+Internal events such as `DISPATCH_CONFIRMED` also have their own actors and permission scopes. Do not expose a public API for users to self-report "confirmed." Callbacks must be authenticated, matched to the exact object and operation, deduplicated, and then routed through the state transition map.
 
-Outbox giúp gắn việc phát sinh ý định gửi với commit dữ liệu cục bộ. Nó không tự bảo đảm một hiệu ứng bên ngoài chỉ xảy ra đúng một lần.
+An outbox binds emitting the send intent to the local data commit. It does not by itself guarantee that an external effect occurs exactly once.
 
-## 13. Bao phủ mọi đường có thể sửa trạng thái hoặc dữ liệu liên quan
+## 13. Cover every path that can modify state or related data
 
-Bảo vệ endpoint `/approve` là chưa đủ nếu vẫn có các đường ghi khác:
+Protecting the `/approve` endpoint is insufficient if other write paths remain:
 
-- API cập nhật tổng quát nhận `status` hoặc bằng chứng phê duyệt.
-- Chức năng xử lý hàng loạt trực tiếp cập nhật trạng thái.
-- Công cụ quản trị có nút “sửa trạng thái” không theo quy trình.
-- Worker nền, consumer sự kiện, callback hoặc tác vụ đồng bộ bỏ qua guard.
-- API sửa chi tiết thay số tiền sau khi duyệt nhưng giữ nguyên bằng chứng duyệt.
+- A generic update API accepting `status` or approval evidence.
+- A batch processing feature updating state directly.
+- An admin tool with an "edit status" button bypassing the workflow.
+- A background worker, event consumer, callback, or sync job skipping guards.
+- A detail-editing API changing the amount after approval while keeping the approval evidence.
 
-Các đường ghi hợp lệ nên dùng chung cơ chế thực thi quy tắc miền. Chủ thể là dịch vụ hay quản trị viên vẫn phải được biểu diễn rõ; quyền sửa ngoại lệ, nếu doanh nghiệp cần, phải là một quy trình được cấp quyền, có điều kiện và có audit riêng.
+Valid write paths should share the same domain rule enforcement mechanism. Service or administrator actors must still be explicitly represented; exception overrides, if required by the business, must be an authorized, conditional workflow with separate auditing.
 
-Ràng buộc cơ sở dữ liệu bổ sung lớp bảo vệ:
+Database constraints add a defense layer:
 
-| Ràng buộc | Điều nó giúp bảo vệ | Điều nó không tự bảo vệ |
+| Constraint | What it helps protect | What it does not protect by itself |
 | --- | --- | --- |
-| Giá trị trạng thái thuộc tập xác định | Không lưu trạng thái không được mô hình hóa | Không biết cạnh trước đó có hợp lệ không |
-| `version` và cập nhật có điều kiện | Phát hiện cập nhật dựa trên phiên bản cũ | Không tự kiểm tra quyền của chủ thể |
-| Duy nhất một đơn cho mỗi đề nghị | Chặn tạo nhiều đơn từ cùng đề nghị | Không tự chứng minh đề nghị đã được duyệt đúng |
-| Khóa ngoại và quan hệ có tổ chức phù hợp | Giữ liên kết dữ liệu và phạm vi tổ chức khi được mô hình hóa đúng | Không tự quyết định hạn mức duyệt |
-| Ràng buộc dữ liệu duyệt ở trạng thái cần duyệt | Chặn một số tổ hợp dữ liệu thiếu nhất quán | Không thay thế kiểm chứng nguồn gốc bằng chứng duyệt |
+| Status value belongs to a defined set | Prevents storing unmodeled states | Does not know whether the prior edge was valid |
+| `version` and conditional updates | Detects updates based on stale versions | Does not check actor permissions |
+| Unique order per request | Blocks creating multiple orders from the same request | Does not prove the request was properly approved |
+| Foreign keys and proper organizational relations | Preserves data links and org scope when modeled properly | Does not determine approval limits |
+| Conditional approval data constraints on approved states | Blocks certain inconsistent data combinations | Does not replace verifying the origin of approval evidence |
 
-Một `CHECK` thông thường trên hàng hiện tại không tự biết trạng thái trước đó. Nếu cần thực thi cạnh ở tầng cơ sở dữ liệu, phải có thiết kế như thủ tục hoặc trigger kiểm tra giá trị cũ–mới và kiểm soát quyền ghi; không suy rằng enum hay `CHECK` đã làm việc đó.
+An ordinary `CHECK` constraint on the current row does not know the previous state. If edge enforcement is needed at the database layer, a design such as stored procedures or triggers checking old–new values and restricting write permissions is required; do not assume an enum or `CHECK` already does that.
 
-## 14. Audit để giải thích được ai đã đi qua cạnh nào
+## 14. Auditing to explain who traversed which edge
 
-Một bản ghi audit chuyển trạng thái nên đủ để trả lời:
+A state transition audit record should be sufficient to answer:
 
 ```text
-đối tượng nào, thuộc tổ chức nào
-trạng thái nguồn, hành động, trạng thái đích
-chủ thể thực hiện và loại chủ thể
-phiên bản trước và sau
-bản nội dung làm căn cứ quyết định
-thời gian máy chủ, mã tương quan và định danh thao tác
-lý do nghiệp vụ nếu hành động yêu cầu
+which object, belonging to which organization
+source state, action, target state
+performing actor and actor type
+before and after versions
+content snapshot used as the decision basis
+server timestamp, correlation ID, and operation identifier
+business reason if required by the action
 ```
 
-Audit thành công cần gắn với commit của thay đổi nghiệp vụ, bằng cùng transaction hoặc cơ chế bền vững phù hợp. Nếu ghi audit rồi transaction rollback, không được để bản ghi đó bị hiểu thành bằng chứng thao tác đã thành công.
+Success audits must be tied to the commit of the business change, via the same transaction or an appropriate durable mechanism. If an audit is written and the transaction rolls back, that record must not be interpreted as evidence that the operation succeeded.
 
-Các lần cố gắng đi cạnh bị cấm có thể được ghi vào nhật ký an ninh với kết quả từ chối, tách nghĩa rõ với audit thành công. Đừng ghi token, bí mật hoặc toàn bộ payload có dữ liệu nhạy cảm chỉ để theo dõi một lần chuyển trạng thái.
+Attempts to traverse forbidden edges can be recorded in security logs with a denied outcome, clearly separated semantically from success audits. Do not log tokens, secrets, or full payloads containing sensitive data solely to trace a state transition.
 
-Có thể theo dõi số lần gọi `APPROVE` trên `DRAFT`, số lần truy cập khác tổ chức và xung đột phiên bản bất thường. Những tín hiệu này hỗ trợ điều tra, không thay thế cơ chế từ chối ở thời điểm xử lý.
+You can monitor the number of `APPROVE` calls on `DRAFT`, cross-organization access attempts, and abnormal version conflicts. These signals aid investigation; they do not replace rejecting invalid requests at processing time.
 
-## 15. Kiểm thử các đường đi được phép và bị cấm
+## 15. Testing allowed and forbidden paths
 
-### 15.1. Kiểm tra bản đồ một cách có hệ thống
+### 15.1. Systematically testing the map
 
-Với sáu trạng thái và năm hành động của ví dụ, có `6 × 5 = 30` cặp nguồn–hành động. Chỉ sáu cặp trong bảng được phép; 24 cặp còn lại phải bị từ chối khi gọi cơ chế xác định cạnh.
+With six states and five actions in the example, there are `6 × 5 = 30` source–action pairs. Only the six pairs in the table are allowed; the remaining 24 pairs must be rejected when calling the edge resolution mechanism.
 
-Kiểm thử nên dựa trên bảng nghiệp vụ đã được rà soát độc lập. Nếu chỉ lấy chính map trong mã rồi lặp lại từng phần tử để khẳng định nó tồn tại, một cạnh bị thêm nhầm vẫn có thể khiến toàn bộ kiểm thử xanh.
+Tests should be based on an independently reviewed business table. If you simply iterate over the very map in code to assert each entry exists, an accidentally added edge can still leave all tests green.
 
-### 15.2. Kiểm tra quyền, guard và hiệu ứng
+### 15.2. Testing permissions, guards, and effects
 
-| Ca kiểm thử | Kết quả bắt buộc |
+| Test case | Required outcome |
 | --- | --- |
-| Người duyệt hợp lệ duyệt đề nghị đang chờ và đúng phiên bản | `APPROVED`, tăng phiên bản một lần, bằng chứng duyệt khớp nội dung |
-| Người tạo có cả vai trò duyệt tự duyệt đề nghị của mình | Từ chối; trạng thái và bằng chứng duyệt không đổi |
-| Người có vai trò duyệt thao tác trên đề nghị ngoài tổ chức | Từ chối truy cập; không thay đổi dữ liệu |
-| Người duyệt đúng tổ chức nhưng ngoài phạm vi đơn vị | Từ chối theo quyền đối tượng |
-| Số tiền vượt hạn mức hoặc sai quy tắc loại tiền | Từ chối; không hạ số tiền tạm thời để vượt guard |
-| Gửi `status`, `approvedBy` hoặc `tenantId` giả trong payload | Không trường nào làm thay đổi dữ liệu do máy chủ quản lý |
-| Sửa chi tiết sau gửi duyệt qua API cập nhật chung | Bị chặn hoặc đi đúng quy trình sửa đổi đã định nghĩa |
-| Phát hành đơn khi chưa duyệt | Từ chối; không có đơn, sự kiện hoặc audit thành công phát sinh |
-| Ghi đơn thất bại sau khi đã chuẩn bị đổi trạng thái | Transaction rollback; không còn trạng thái `ORDERED` mồ côi |
-| Cùng key nhưng đổi đối tượng hoặc nội dung | Từ chối tái sử dụng key; không thực thi yêu cầu mới |
+| Valid approver approves a pending request at the correct version | `APPROVED`, version incremented once, approval evidence matches content |
+| Creator who also holds an approver role self-approves their own request | Rejected; state and approval evidence unchanged |
+| User with approver role acts on a request outside their organization | Access denied; data unchanged |
+| Approver in the right organization but outside the unit scope | Rejected by object-level authorization |
+| Amount exceeds limit or violates currency rules | Rejected; no temporary lowering of amount to bypass guards |
+| Sending forged `status`, `approvedBy`, or `tenantId` in payload | No field alters server-managed data |
+| Editing details after submission via a generic update API | Blocked or routed through the defined revision workflow |
+| Issuing an order before approval | Rejected; no order, event, or success audit generated |
+| Order write fails after preparing state transition | Transaction rolls back; no orphaned `ORDERED` state remains |
+| Same key but changed object or content | Key reuse rejected; new request not executed |
 
-Khi một thao tác bị từ chối, kiểm tra cả dữ liệu phụ: đơn mua hàng, bằng chứng duyệt, outbox và audit thành công. Chỉ kiểm tra HTTP trả lỗi có thể bỏ sót hiệu ứng đã xảy ra trước đó.
+When an operation is rejected, check secondary data as well: purchase orders, approval evidence, outbox, and success audits. Checking only for an HTTP error can miss side effects that already occurred earlier.
 
-### 15.3. Kiểm tra cạnh tranh và retry
+### 15.3. Testing concurrency and retries
 
-**Duyệt đồng thời với hủy:** chuẩn bị hai yêu cầu cùng dựa trên một phiên bản `PENDING_APPROVAL`. Chỉ một yêu cầu được commit việc rời phiên bản đó. Yêu cầu còn lại nhận xung đột hoặc thấy cạnh không còn hợp lệ; không tồn tại cả bằng chứng hủy và hiệu ứng duyệt được coi là thành công cho hai nhánh loại trừ nhau.
+**Concurrent approval and cancellation:** prepare two requests based on the same `PENDING_APPROVAL` version. Only one request may commit leaving that version. The other request receives a conflict or sees the edge is no longer valid; neither cancellation evidence nor approval effects may coexist as succeeded for the two mutually exclusive branches.
 
-**Phát hành đơn đồng thời:** gửi hai yêu cầu với key khác nhau trên cùng đề nghị `APPROVED`. Kết quả cuối cùng chỉ có một đơn liên kết với đề nghị, một lần chuyển sang `ORDERED` và các hiệu ứng bắt buộc tương ứng.
+**Concurrent order issuance:** send two requests with different keys on the same `APPROVED` request. The final outcome has only one order linked to the request, one transition to `ORDERED`, and the corresponding mandatory effects.
 
-**Mất phản hồi sau commit:** cho thao tác thành công rồi mô phỏng mất phản hồi. Gửi lại cùng key và cùng payload; nhận kết quả đã lưu mà không tăng phiên bản hoặc tạo hiệu ứng thêm lần nữa.
+**Lost response after commit:** let an operation succeed and simulate a lost response. Resend with the same key and same payload; receive the stored result without incrementing the version or triggering effects again.
 
-**Sự kiện trễ:** nhận callback thuộc một thao tác cũ sau khi đối tượng đã được xử lý theo quy trình mới. Hệ thống đối chiếu định danh thao tác và bản nội dung, không chỉ nhìn thấy tên sự kiện hợp lệ rồi cập nhật trạng thái.
+**Late event:** receive a callback belonging to an old operation after the object has been processed under a new workflow. The system matches the operation identifier and content snapshot, rather than merely seeing a valid event name and updating the state.
 
-Các ca transaction và cạnh tranh cần kiểm chứng ở tầng tích hợp với cơ sở dữ liệu phù hợp. Mock trả về một hàng cập nhật không chứng minh khóa, ràng buộc duy nhất hoặc rollback hoạt động đúng.
+Transaction and concurrency cases must be verified at the integration layer against an appropriate database. A mock returning one updated row does not prove locks, unique constraints, or rollbacks work properly.
 
-## 16. Những lỗi thiết kế dễ bỏ qua
+## 16. Easy-to-miss design flaws
 
-| Cách làm | Vấn đề | Hướng sửa |
+| Practice | Problem | Fix |
 | --- | --- | --- |
-| Chỉ ẩn nút trên giao diện | Người dùng vẫn gọi API trực tiếp | Thực thi cạnh và quyền ở phía máy chủ |
-| Có enum trạng thái nên cho cập nhật tùy ý | Enum giới hạn giá trị, không giới hạn đường đi | Dùng tập cạnh cho phép, mặc định từ chối |
-| Chỉ kiểm tra vai trò người duyệt | Bỏ sót chủ sở hữu, tổ chức, đơn vị và tự duyệt | Kiểm tra quyền trên đối tượng và phân tách trách nhiệm |
-| Chỉ bảo vệ trường `status` | Nội dung đã duyệt vẫn có thể bị sửa | Bảo vệ cả bản nội dung và bằng chứng phê duyệt |
-| Đọc rồi ghi trạng thái không kiểm tra cạnh tranh | Hai quyết định dựa trên cùng dữ liệu cũ có thể cùng thành công | Khóa hoặc cập nhật có điều kiện trong transaction |
-| Thêm cạnh tự chuyển để hỗ trợ retry | Hiệu ứng có thể chạy lại | Nhận diện ý định bằng idempotency và lưu kết quả |
-| Gắn mọi sự kiện có tên đúng vào đối tượng | Callback cũ hoặc giả có thể hoàn tất sai thao tác | Xác thực nguồn và khớp định danh thao tác, phiên bản nội dung |
-| Cho quản trị viên sửa thẳng trạng thái | Có đường vòng bỏ qua invariant | Quy trình ngoại lệ có quyền, guard và audit rõ ràng |
+| Only hiding buttons in the UI | Users can still call APIs directly | Enforce edges and permissions server-side |
+| Having a state enum so allowing arbitrary updates | An enum restricts values, not paths | Use an allowed-edge set, default deny |
+| Only checking the approver role | Misses owner, organization, unit, and self-approval | Check object-level permissions and segregation of duties |
+| Only protecting the `status` field | Approved content can still be edited | Protect both the content snapshot and approval evidence |
+| Reading then writing state without concurrency checks | Two decisions based on the same stale data can both succeed | Lock or conditionally update within a transaction |
+| Adding self-transition edges to support retries | Effects may run again | Identify intent with idempotency and store results |
+| Applying any event with a valid name to the object | Old or forged callbacks can complete the wrong operation | Authenticate source and match operation ID and content version |
+| Letting administrators directly edit state | Creates a bypass around invariants | Exception workflow with explicit permissions, guards, and audit |
 
-## 17. Tự thiết kế một bản đồ cho quy trình của bạn
+## 17. Designing a map for your own workflow
 
-Chọn một đối tượng như đơn hàng, yêu cầu hoàn tiền hoặc hồ sơ cấp quyền, rồi thực hiện theo thứ tự:
+Pick an object such as an order, refund request, or entitlement record, and follow these steps in order:
 
-1. Liệt kê các trạng thái có ý nghĩa nghiệp vụ, điều kiện bắt đầu và các trạng thái kết thúc.
-2. Viết từng cạnh dưới dạng `nguồn + hành động → đích`; chỉ thêm cạnh khi có yêu cầu nghiệp vụ rõ ràng.
-3. Với mỗi cạnh, ghi chủ thể, phạm vi đối tượng, guard, dữ liệu thay đổi và hiệu ứng phải xảy ra nguyên tử.
-4. Xác định nội dung nào trở thành bất biến sau một quyết định như duyệt, thanh toán hoặc phát hành.
-5. Chọn cách xử lý cạnh tranh và quy định rõ phản hồi cho dữ liệu cũ.
-6. Thiết kế retry, phạm vi idempotency key, dấu vân tay và ràng buộc chống trùng lâu dài.
-7. Liệt kê mọi đường ghi, kể cả worker, quản trị, xử lý hàng loạt và callback; bảo đảm chúng thực thi cùng quy tắc.
-8. Viết ca kiểm thử đi tắt, đi ngược, gọi lặp, sai quyền và chạy đồng thời; xác nhận cả trạng thái lẫn các hiệu ứng liên quan.
+1. List business-meaningful states, starting conditions, and terminal states.
+2. Write each edge in the form `source + action → target`; only add an edge when there is a clear business requirement.
+3. For each edge, document the actor, object scope, guards, modified data, and effects that must happen atomically.
+4. Identify which content becomes immutable after a decision such as approval, payment, or issuance.
+5. Choose a concurrency handling strategy and clearly specify responses for stale data.
+6. Design retries, idempotency key scope, fingerprints, and durable deduplication constraints.
+7. List every write path, including workers, admin tools, batch jobs, and callbacks; ensure they enforce the same rules.
+8. Write tests for shortcuts, reversals, repeated calls, wrong permissions, and concurrent execution; verify both state and related effects.
 
-Một allowed transition map có giá trị khi nó trở thành hợp đồng được thực thi trên mọi đường thay đổi nghiệp vụ. Sơ đồ mô tả đường đi; quyền, guard, invariant và ranh giới commit làm cho từng bước trên đường đi đó đáng tin cậy.
+An allowed transition map is valuable when it becomes a contract enforced across every business-changing path. Diagrams describe the paths; permissions, guards, invariants, and commit boundaries make every step along those paths trustworthy.

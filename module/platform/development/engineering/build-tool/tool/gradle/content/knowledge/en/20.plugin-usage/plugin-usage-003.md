@@ -1,10 +1,10 @@
-# Plugins DSL, plugin ID, phiên bản và `apply false` trong Gradle
+# Plugins DSL, Plugin IDs, Versions, and `apply false` in Gradle
 
-## 1. Vì sao phải hiểu đúng Plugin DSL?
+## 1. Why Must You Understand the Plugin DSL Properly?
 
-Gradle tổ chức phần lớn tính năng build thông qua **plugins**. Plugin có thể tạo task, extension, configuration, source set, model và convention. Ví dụ `java` tạo `compileJava`/`test`; `application` tạo `run`; plugin bên ngoài có thể cung cấp nhiệm vụ kiểm tra phiên bản dependencies.
+Gradle organizes most of its build features through **plugins**. A plugin can create tasks, extensions, configurations, source sets, models, and conventions. For instance, `java` creates `compileJava`/`test`; `application` creates `run`; external plugins can provide tasks that check dependency versions.
 
-Trong **Gradle Kotlin DSL** (`build.gradle.kts`), ví dụ điển hình:
+In **Gradle Kotlin DSL** (`build.gradle.kts`), a typical example is:
 
 ~~~kotlin
 plugins {
@@ -13,34 +13,34 @@ plugins {
 }
 ~~~
 
-Cách đọc:
+How to read this:
 
-- `plugins { }` là **Plugin DSL**. Gradle nhận plugin requests sớm, resolve plugin classpath, apply plugin và tạo type-safe DSL accessors.
-- `application` là **core Gradle plugin**, có thể viết `id("application")`. Không có version riêng vì implementation nằm trong Gradle distribution.
-- `io.github.ben-manes.versions` là **plugin ID**, được Gradle Plugin Portal công bố; không phải Maven coordinate của JAR app.
-- `version "0.66.0"` chọn **version plugin**. Đây là bản ví dụ thực tế, không phải cam kết plugin sẽ tương thích mọi Gradle/JDK.
-- Không có `apply false`, plugin được yêu cầu thông thường sẽ **được apply vào chính project** đang viết block.
+- `plugins { }` is the **Plugin DSL**. Gradle receives plugin requests early, resolves the plugin classpath, applies plugins, and generates type-safe DSL accessors.
+- `application` is a **core Gradle plugin**, which can also be written `id("application")`. It has no separate version because its implementation is bundled with the Gradle distribution.
+- `io.github.ben-manes.versions` is a **plugin ID** published on the Gradle Plugin Portal; it is not the Maven coordinate of an app JAR.
+- `version "0.66.0"` selects the **plugin version**. This is a real-world example version, not a guarantee that the plugin is compatible with every Gradle/JDK version.
+- Without `apply false`, a requested plugin is normally **applied to the very project** containing this block.
 
-Bài này giải thích mối liên hệ giữa **plugin ID, version và nơi plugin được apply**. Sau khi học, bạn sẽ biết khi nào dùng root `apply false`, Settings `pluginManagement`, plugin aliases từ catalog hoặc convention plugin; phân biệt project dependencies với plugin dependencies; kiểm tra plugin đã được apply bằng task list; và xử lý lỗi plugin resolution/classpath.
+This lesson explains the relationship between **plugin ID, version, and where a plugin is applied**. After learning it, you will know when to use root `apply false`, Settings `pluginManagement`, plugin aliases from a catalog, or convention plugins; how to distinguish project dependencies from plugin dependencies; how to verify an applied plugin via the task list; and how to troubleshoot plugin resolution/classpath errors.
 
-Các ví dụ chính dùng Java 17+, Kotlin DSL và Gradle Wrapper. Ngoại trừ external plugin cần tải từ repository (nếu chưa có cache), chương trình Java minh họa không cần library bên thứ ba.
+The main examples use Java 17+, Kotlin DSL, and the Gradle Wrapper. Aside from external plugins that must be downloaded from a repository (if not cached), the sample Java program requires no third-party libraries.
 
-## 2. Plugin ID khác tên class, tọa độ dependency và task name
+## 2. Plugin IDs Differ from Class Names, Dependency Coordinates, and Task Names
 
-**Plugin ID** là chuỗi định danh dùng để yêu cầu Gradle apply một plugin. Một số core plugin được phân phối sẵn:
+A **Plugin ID** is an identifier string used to ask Gradle to apply a plugin. Several core plugins are bundled:
 
-| Plugin ID | Công dụng | Kotlin DSL |
+| Plugin ID | Purpose | Kotlin DSL |
 | --- | --- | --- |
-| `java` | Java source sets, biên dịch, test. | `plugins { java }` |
+| `java` | Java source sets, compilation, testing. | `plugins { java }` |
 | `java-library` | Java library, `api`/`implementation` scopes. | `plugins { id("java-library") }` |
-| `application` | Chạy/distribute JVM application. | `plugins { application }` |
-| `maven-publish` | Xuất bản artifacts theo Maven. | `plugins { id("maven-publish") }` |
-| `jacoco` | Coverage Java tests. | `plugins { jacoco }` |
+| `application` | Run/distribute a JVM application. | `plugins { application }` |
+| `maven-publish` | Publish artifacts in Maven format. | `plugins { id("maven-publish") }` |
+| `jacoco` | Coverage for Java tests. | `plugins { jacoco }` |
 | `checkstyle` | Checkstyle tasks. | `plugins { checkstyle }` |
 
-Kotlin DSL còn cho phép accessor có dấu backtick, như `plugins { `java-library` }`. Cặp backtick là một phần cú pháp Kotlin khi identifier có dấu gạch. `id("java-library")` thường dễ đọc hơn trong tài liệu có nhiều ký hiệu.
+Kotlin DSL also allows backtick accessors, such as `plugins { `java-library` }`. Backticks are Kotlin syntax for identifiers containing hyphens. `id("java-library")` is often easier to read in documentation with many symbols.
 
-External plugin thường có namespace, ví dụ:
+External plugins usually have a namespace, for example:
 
 ~~~kotlin
 plugins {
@@ -48,9 +48,9 @@ plugins {
 }
 ~~~
 
-Đây là Gradle Versions Plugin; nó cung cấp task `dependencyUpdates` để tìm bản cập nhật dependencies. Một **plugin ID** có thể ánh xạ tới một implementation class khác tên, qua metadata/plugin marker. Không coi `io.github.ben-manes.versions` là một Java package mà app có thể import.
+This is the Gradle Versions Plugin; it provides the `dependencyUpdates` task to check for dependency updates. A **plugin ID** can map to an implementation class with a different name via metadata/plugin markers. Do not treat `io.github.ben-manes.versions` as a Java package that the app can import.
 
-### Khác với dependency của source Java
+### Difference from Java Source Dependencies
 
 ~~~kotlin
 plugins {
@@ -66,13 +66,13 @@ dependencies {
 }
 ~~~
 
-`application` là Gradle plugin: nó tác động tới **build logic**. `commons-lang3` là Java library dependency: nó đi vào **compile/runtime classpath** của chương trình khi phù hợp. `implementation("some.plugin:...")` **không tự apply** plugin. Ngược lại, `id("plugin.id")` không có nghĩa mã Java của app sẽ có plugin implementation trên runtimeClasspath.
+`application` is a Gradle plugin: it affects **build logic**. `commons-lang3` is a Java library dependency: it goes onto the program's **compile/runtime classpath** as appropriate. `implementation("some.plugin:...")` **does not apply** a plugin. Conversely, `id("plugin.id")` does not mean the app's Java code will have the plugin implementation on runtimeClasspath.
 
-Các tên như `:app` (project path), `run` (task), `java` (plugin ID), `org.apache.commons:commons-lang3:3.14.0` (module coordinate) có mục đích riêng; không thay thế lẫn nhau.
+Names like `:app` (project path), `run` (task), `java` (plugin ID), and `org.apache.commons:commons-lang3:3.14.0` (module coordinate) serve distinct purposes; they are not interchangeable.
 
-## 3. Tại sao `plugins { }` phải dùng cú pháp tĩnh?
+## 3. Why Must `plugins { }` Use Static Syntax?
 
-Gradle cần xác định plugin requests **trước khi đánh giá** cấu hình thông thường của project. Nhờ vậy Kotlin DSL biết các extensions/tasks mà plugin tạo ra và có thể cung cấp accessors mạnh kiểu:
+Gradle needs to determine plugin requests **before evaluating** the regular project configuration. That way Kotlin DSL knows which extensions/tasks plugins create and can generate strong accessors like:
 
 ~~~kotlin
 plugins {
@@ -84,9 +84,9 @@ application {
 }
 ~~~
 
-Ở đây `application { ... }` hoạt động vì plugin đã apply sớm. Nếu plugin bị apply muộn trong script body, type-safe accessor tương ứng có thể không được sinh khi body được biên dịch.
+Here `application { ... }` works because the plugin was applied early. If a plugin is applied later inside the script body, the corresponding type-safe accessor might not be generated when the body is compiled.
 
-Trong project `plugins` block, dạng chuẩn:
+In a project `plugins` block, standard form:
 
 ~~~kotlin
 plugins {
@@ -95,10 +95,10 @@ plugins {
 }
 ~~~
 
-ID và version thường phải là **literal strings** hoặc biểu thức đặc biệt mà Plugin DSL hỗ trợ như `alias(libs.plugins.versions.check)`. Một đoạn sau là **phản ví dụ về cú pháp**:
+IDs and versions usually must be **literal strings** or special expressions supported by the Plugin DSL such as `alias(libs.plugins.versions.check)`. The following snippet is a **syntax counterexample**:
 
 ~~~kotlin
-// Không dùng biến tùy ý làm plugin ID trong project plugins block.
+// Do not use arbitrary variables as plugin IDs in a project plugins block.
 val pluginId = "io.github.ben-manes.versions"
 
 plugins {
@@ -106,11 +106,11 @@ plugins {
 }
 ~~~
 
-Cũng không đặt `plugins { }` trong vòng lặp, nhánh `if` hoặc function. Nó phải ở vị trí top-level được Gradle cho phép, trước phần cấu hình thông thường. Nếu cần version được tính từ file properties, dùng `pluginManagement` trong Settings. Nếu muốn chia sẻ quy tắc giữa modules, dùng **convention plugin** thay vì đưa logic động vào Plugin DSL.
+Also do not place `plugins { }` inside a loop, `if` branch, or function. It must be at a top-level position allowed by Gradle, before regular configuration. If a version needs to be read from a properties file, use `pluginManagement` in Settings. If you want to share rules across modules, use a **convention plugin** instead of putting dynamic logic in the Plugin DSL.
 
-**Điểm cần nhớ:** `plugins { }` là cơ chế khai báo plugin sớm, không phải một Kotlin function tùy ý có thể gọi ở mọi nơi.
+**Point to remember:** `plugins { }` is an early plugin declaration mechanism, not an arbitrary Kotlin function that can be called anywhere.
 
-## 4. Core plugin không có external version độc lập
+## 4. Core Plugins Have No Independent External Version
 
 ~~~kotlin
 plugins {
@@ -119,29 +119,29 @@ plugins {
 }
 ~~~
 
-Core plugins được vận chuyển cùng Gradle. Phiên bản thực thi của chúng gắn với **Gradle Wrapper**; không lấy từ Maven repository bằng một version tùy chọn:
+Core plugins ship with Gradle. Their runtime version is tied to the **Gradle Wrapper**; they are not fetched from a Maven repository with an arbitrary version:
 
 ~~~kotlin
-// Sai: không đặt external plugin version cho core Java plugin.
+// Wrong: do not set an external plugin version on the core Java plugin.
 plugins {
     id("java") version "1.0"
 }
 ~~~
 
-Tương tự, đoạn dưới không phải chiến lược được hỗ trợ để giữ Java plugin cho subprojects:
+Similarly, the following is not a supported strategy to reserve the Java plugin for subprojects:
 
 ~~~kotlin
-// Sai/không nên dùng: core plugin đã nằm trên Gradle classpath.
+// Wrong/discouraged: core plugins are already on the Gradle classpath.
 plugins {
     id("java") apply false
 }
 ~~~
 
-Gradle có thể báo core plugin đã có sẵn, yêu cầu `apply false` là no-op hoặc không hợp lệ. Nếu root chỉ điều phối multi-project và **không phải Java project**, đừng khai báo `java` ở root. Tại mỗi subproject cần Java, viết `plugins { java }`.
+Gradle may report that the core plugin is already available, making `apply false` a no-op or invalid. If root only coordinates a multi-project build and **is not a Java project**, do not declare `java` at root. In each subproject that needs Java, write `plugins { java }`.
 
-External plugin khác: cần chọn version vì implementation không nằm trong Gradle distribution. Đây là lý do root `apply false` phổ biến cho **external plugins** nhưng không cần cho `java`, `application` hay `maven-publish`.
+External plugins are different: a version must be chosen because the implementation is not in the Gradle distribution. That is why root `apply false` is common for **external plugins** but unnecessary for `java`, `application`, or `maven-publish`.
 
-## 5. Ý nghĩa chính xác của `apply false`
+## 5. Exact Meaning of `apply false`
 
 ~~~kotlin
 plugins {
@@ -149,23 +149,23 @@ plugins {
 }
 ~~~
 
-`apply false` có nghĩa: **không áp plugin vào project chứa declaration này**. Plugin request vẫn có thể được resolve và implementation được chuẩn bị trên classpath phù hợp. Nó không có nghĩa “không tải plugin, không kiểm tra ID/version, không dùng mạng”.
+`apply false` means: **do not apply the plugin to the project containing this declaration**. The plugin request may still be resolved and its implementation prepared on the appropriate classpath. It does not mean "do not download the plugin, do not check ID/version, do not use the network".
 
-So sánh:
+Comparison:
 
-| Cấu hình | Plugin có thể được resolve? | Plugin apply tại project chứa block? | Tasks/extensions do plugin tạo tại project? |
+| Configuration | Can the plugin be resolved? | Is the plugin applied to the project with the block? | Are tasks/extensions created at that project? |
 | --- | --- | --- | --- |
-| `id("x") version "v"` | Có. | **Có.** | Có nếu plugin tạo. |
-| `id("x") version "v" apply false` | Có. | **Không.** | **Không chỉ do declaration này.** |
-| `id("x")` ở subproject với root external `apply false` | Có, từ phiên bản/classpath root phù hợp. | **Có tại subproject.** | Có tại subproject. |
-| `id("java")` | Core đã sẵn. | **Có tại project.** | Có model/tasks Java. |
-| `id("java") apply false` | Core đã sẵn; use case không hợp lệ. | Không nên dùng. | Không dùng để quản lý version. |
+| `id("x") version "v"` | Yes. | **Yes.** | Yes, if the plugin creates them. |
+| `id("x") version "v" apply false` | Yes. | **No.** | **Not from this declaration alone.** |
+| `id("x")` in subproject with root external `apply false` | Yes, from the matching root version/classpath. | **Yes, at the subproject.** | Yes, at the subproject. |
+| `id("java")` | Core is built-in. | **Yes, at the project.** | Has Java model/tasks. |
+| `id("java") apply false` | Core is built-in; invalid use case. | Should not be used. | Not used for version management. |
 
-`apply false` không tương đương `enabled = false` của Task, `-x test` khi chạy command hoặc `onlyIf { ... }` của task action. Những API ấy điều khiển **task execution**, còn `apply false` điều khiển **plugin application** tại một project.
+`apply false` is not equivalent to a Task's `enabled = false`, `-x test` on the command line, or a task action's `onlyIf { ... }`. Those APIs control **task execution**, whereas `apply false` controls **plugin application** at a project.
 
-### Root `apply false` không tự tạo extension/task
+### Root `apply false` Does Not Automatically Create Extensions/Tasks
 
-Nếu chỉ viết:
+If you only write:
 
 ~~~kotlin
 plugins {
@@ -173,22 +173,22 @@ plugins {
 }
 ~~~
 
-ở root, root **không có `dependencyUpdates` task do plugin này tạo** và cũng không có extensions do plugin register khi apply. Chỉ project nào thực sự apply plugin mới có chúng.
+at root, root **does not have the `dependencyUpdates` task created by this plugin** and does not have extensions registered on apply. Only a project that actually applies the plugin gets them.
 
-Không viết cấu hình root như thể plugin đã apply:
+Do not configure root as if the plugin were already applied:
 
 ~~~kotlin
-// Phản ví dụ: task có thể không tồn tại tại root.
+// Counterexample: the task may not exist at root.
 // tasks.named("dependencyUpdates") { ... }
 ~~~
 
-Đoạn comment minh họa lỗi tên task ở project sai. Nếu muốn task `dependencyUpdates` ở root, phải apply plugin tại root; nếu chỉ cần nó ở `:app`, apply tại `:app`.
+The comment illustrates a missing-task error in the wrong project. If you want `dependencyUpdates` at root, you must apply the plugin at root; if you only need it in `:app`, apply it in `:app`.
 
-## 6. Bài thực hành hoàn chỉnh: multi-project Java 17
+## 6. Complete Lab: Multi-Project Java 17
 
-Mục tiêu: root quản lý **một phiên bản external plugin** bằng `apply false`; ứng dụng `:app` apply plugin; module `:core` không apply plugin. Một Java main method in stdout cố định.
+Goal: root manages **one external plugin version** using `apply false`; application `:app` applies the plugin; module `:core` does not apply the plugin. A Java main method prints a fixed stdout string.
 
-### 6.1. Cấu trúc
+### 6.1. Structure
 
 ~~~text
 gradle-plugin-lab/
@@ -204,7 +204,7 @@ gradle-plugin-lab/
     └── build.gradle.kts
 ~~~
 
-Giả sử dự án đã có **Gradle Wrapper** hoạt động và JDK 17. Lần đầu resolve `io.github.ben-manes.versions` phải truy cập Plugin Portal hoặc có đủ cache/mirror. Plugin version `0.66.0` tồn tại thực, nhưng bạn vẫn phải kiểm tra nó tương thích với phiên bản Gradle Wrapper hiện tại trước khi dùng trong production.
+Assume the project has a working **Gradle Wrapper** and JDK 17. Resolving `io.github.ben-manes.versions` for the first time requires access to the Plugin Portal or an adequate cache/mirror. Plugin version `0.66.0` actually exists, though you should still verify compatibility with your current Gradle Wrapper before production use.
 
 ### 6.2. `settings.gradle.kts`
 
@@ -219,7 +219,7 @@ rootProject.name = "gradle-plugin-lab"
 include("app", "core")
 ~~~
 
-`pluginManagement` xuất hiện **đầu Settings script**, quyết định nơi Gradle tìm plugin marker/implementation. `include(...)` tạo hai project paths. Không cần `mavenCentral()` cho Java app trong bài vì Java main source không có thư viện ngoài.
+`pluginManagement` appears **at the top of the Settings script**, determining where Gradle looks for plugin markers/implementations. `include(...)` creates two project paths. `mavenCentral()` is not needed for the Java app in this lesson because the Java main source uses no external libraries.
 
 ### 6.3. Root `build.gradle.kts`
 
@@ -229,7 +229,7 @@ plugins {
 }
 ~~~
 
-Root chỉ thống nhất external plugin version. **Root không apply** versions plugin, nên không có `dependencyUpdates` task tự sinh tại root từ declaration trên.
+Root only standardizes the external plugin version. **Root does not apply** the versions plugin, so no `dependencyUpdates` task is generated at root from the declaration above.
 
 ### 6.4. `app/build.gradle.kts`
 
@@ -250,7 +250,7 @@ application {
 }
 ~~~
 
-Ở đây external plugin dùng ID **không kèm version** vì root đã cung cấp version/classpath. `application` là core plugin và tự tạo `run`, Java source sets và tasks. `java.toolchain` hướng compile tới JDK 17.
+Here the external plugin uses its ID **without a version** because root already supplies the version/classpath. `application` is a core plugin and automatically creates `run`, Java source sets, and tasks. `java.toolchain` targets JDK 17 for compilation.
 
 ### 6.5. `app/src/main/java/example/App.java`
 
@@ -267,7 +267,7 @@ public final class App {
 }
 ~~~
 
-Java 17 compile được và không có dependency ngoài.
+Compiles on Java 17 with no external dependencies.
 
 ### 6.6. `core/build.gradle.kts`
 
@@ -277,9 +277,9 @@ plugins {
 }
 ~~~
 
-`:core` chỉ apply core Java plugin, **không có external versions plugin**. Điều này không làm `:app` mất quyền áp external plugin đã khai báo ở root.
+`:core` only applies the core Java plugin, **without the external versions plugin**. This does not prevent `:app` from applying the external plugin declared at root.
 
-### 6.7. Các lệnh kiểm tra
+### 6.7. Verification Commands
 
 ~~~bash
 ./gradlew --version
@@ -290,25 +290,25 @@ plugins {
 ./gradlew -q :app:run
 ~~~
 
-Stdout **do `App.main` in**:
+Stdout **printed by `App.main`**:
 
 ~~~text
 PLUGIN_DSL_OK
 ~~~
 
-Các dòng khác từ Gradle/daemon/network có thể khác theo máy; kết quả Java in một dòng như trên khi build/run thành công.
+Other lines from Gradle/daemon/network may vary by machine; the Java program prints the single line above when built and run successfully.
 
-Kiểm tra task lists:
-1. `:app:tasks --all` có task `dependencyUpdates` do external plugin tạo.
-2. `:core:tasks --all` không có task đó do plugin, vì core không apply.
-3. Root `:tasks --all` không có task đó **chỉ từ `apply false`**.
-4. `:app:run` tồn tại nhờ Application plugin.
+Check the task lists:
+1. `:app:tasks --all` has the `dependencyUpdates` task created by the external plugin.
+2. `:core:tasks --all` does not have that plugin task because core did not apply it.
+3. Root `:tasks --all` does not have that task **from `apply false` alone**.
+4. `:app:run` exists thanks to the Application plugin.
 
-Không cần chạy `:app:dependencyUpdates` để chứng minh plugin application, vì tác vụ này có thể đi tìm phiên bản dependencies từ mạng. `:app:tasks` là đủ cho kiểm tra scope.
+You do not need to run `:app:dependencyUpdates` to prove plugin application, because that task may check dependency versions over the network. `:app:tasks` is sufficient to verify scope.
 
-### 6.8. Kiểm tra Java source không phụ thuộc plugin resolution
+### 6.8. Checking Java Source Independently of Plugin Resolution
 
-Vì Java code không dùng library ngoài, trên Linux/macOS bạn có thể biên dịch độc lập tại root:
+Because the Java code uses no external libraries, on Linux/macOS you can compile it standalone from root:
 
 ~~~bash
 mkdir -p build/manual-classes
@@ -324,36 +324,36 @@ javac -encoding UTF-8 -d build/manual-classes app/src/main/java/example/App.java
 java -cp build/manual-classes example.App
 ~~~
 
-Cả hai in:
+Both print:
 
 ~~~text
 PLUGIN_DSL_OK
 ~~~
 
-Điều này chứng minh **mã Java hợp lệ**, không chứng minh Gradle đã resolve external plugin. Để kiểm tra plugin, phải chạy `:app:tasks --all` hoặc một task do plugin đăng ký.
+This proves the **Java code is valid**, not that Gradle has resolved the external plugin. To verify the plugin, you must run `:app:tasks --all` or a task registered by the plugin.
 
-## 7. Vì sao subproject phải yêu cầu plugin riêng?
+## 7. Why Must Each Subproject Request the Plugin Separately?
 
-Multi-project Gradle là nhiều Project objects, mỗi project có tasks/plugins riêng:
+A multi-project Gradle build consists of multiple Project objects, each with its own tasks/plugins:
 
 ~~~text
 root ":":
   id("io.github.ben-manes.versions") version "0.66.0" apply false
-  -> plugin chưa apply ở root
+  -> plugin not applied at root
 
 :app:
   application
   id("io.github.ben-manes.versions")
-  -> có run và dependencyUpdates
+  -> has run and dependencyUpdates
 
 :core:
   java
-  -> có Java compile/test tasks, không có dependencyUpdates
+  -> has Java compile/test tasks, no dependencyUpdates
 ~~~
 
-`apply false` ở root không tự apply plugin vào `subprojects`; nó chỉ làm plugin/version khả dụng. Việc apply từng project là **quyết định độc lập**.
+`apply false` at root does not automatically apply the plugin to `subprojects`; it only makes the plugin/version available. Applying to each project is an **independent decision**.
 
-Nếu root bỏ `apply false`:
+If root removes `apply false`:
 
 ~~~kotlin
 plugins {
@@ -361,11 +361,11 @@ plugins {
 }
 ~~~
 
-thì plugin apply vào root và tạo tasks/extensions ở root. Nó **vẫn không có nghĩa** plugin tự áp vào mọi subproject. Vì vậy không có “một declaration tự apply cho tất cả” chỉ nhờ `plugins { }`.
+then the plugin applies to root and creates tasks/extensions at root. It **still does not mean** the plugin automatically applies to every subproject. So there is no "one declaration auto-applies to all" via `plugins { }` alone.
 
-## 8. `pluginManagement.repositories` khác `repositories` của project
+## 8. `pluginManagement.repositories` Differs from Project `repositories`
 
-Hai cơ chế khác nhau:
+Two different mechanisms:
 
 ~~~kotlin
 // settings.gradle.kts
@@ -377,7 +377,7 @@ pluginManagement {
 }
 ~~~
 
-Đây là **plugin repositories**, dùng để tìm marker và implementation của Gradle plugin.
+These are **plugin repositories**, used to find markers and implementations of Gradle plugins.
 
 ~~~kotlin
 // app/build.gradle.kts
@@ -390,24 +390,24 @@ dependencies {
 }
 ~~~
 
-Đây là **dependency repositories** dành cho Java compile/runtime libraries. Settings còn có `dependencyResolutionManagement.repositories` để quản lý repositories của project dependencies, nhưng nó **khác** `pluginManagement.repositories`.
+These are **dependency repositories** for Java compile/runtime libraries. Settings also has `dependencyResolutionManagement.repositories` to manage repositories for project dependencies, which is **different** from `pluginManagement.repositories`.
 
-Nếu lỗi “Plugin [id: 'x', version: 'v'] was not found”, việc thêm `mavenCentral()` trong `app/build.gradle.kts` **không tự sửa** nguồn plugin resolution. Ngược lại, chỉ có `gradlePluginPortal()` trong Settings **không bảo đảm** mọi Java library `implementation(...)` resolve được.
+If you get "Plugin [id: 'x', version: 'v'] was not found", adding `mavenCentral()` in `app/build.gradle.kts` **will not fix** plugin resolution. Conversely, having only `gradlePluginPortal()` in Settings **does not guarantee** every Java library in `implementation(...)` will resolve.
 
-### Plugin marker artifact
+### Plugin Marker Artifact
 
-Gradle Plugin DSL thường tìm artifact marker với tọa độ:
+The Gradle Plugin DSL normally looks for a marker artifact with coordinates:
 
 ~~~text
 plugin.id:plugin.id.gradle.plugin:plugin.version
 
-Ví dụ một dòng:
+One-line example:
 io.github.ben-manes.versions:io.github.ben-manes.versions.gradle.plugin:0.66.0
 ~~~
 
-Marker chỉ tới implementation artifact thật. Plugin ID có thể khác Java implementation class và implementation Maven module. `java-gradle-plugin` hỗ trợ publish marker khi tác giả phát triển plugin.
+The marker points to the real implementation artifact. A plugin ID can differ from the Java implementation class and implementation Maven module. `java-gradle-plugin` supports publishing markers when plugin authors build plugins.
 
-Nếu một plugin nội bộ chưa có marker, `pluginManagement.resolutionStrategy.eachPlugin` có thể ánh xạ ID sang implementation module:
+If an internal plugin lacks a marker, `pluginManagement.resolutionStrategy.eachPlugin` can map the ID to the implementation module:
 
 ~~~kotlin
 pluginManagement {
@@ -427,11 +427,11 @@ pluginManagement {
 }
 ~~~
 
-Đây là **cú pháp minh họa với repository/module giả định**, không chạy nếu server/artifact không tồn tại. `useModule` phải chỉ tới module thật sự cung cấp implementation cho ID đã yêu cầu; không áp dụng bừa để biến Java library thành Gradle plugin.
+This is **illustrative syntax with a hypothetical repository/module**, and will not run if the server/artifact does not exist. `useModule` must point to a module that genuinely provides an implementation for the requested ID; do not abuse it to turn a Java library into a Gradle plugin.
 
-## 9. Quản lý version trong `pluginManagement.plugins`
+## 9. Managing Versions in `pluginManagement.plugins`
 
-Thay vì root `apply false`, bạn có thể dùng **Settings** làm nguồn plugin version duy nhất.
+Instead of root `apply false`, you can use **Settings** as the single source of plugin versions.
 
 `settings.gradle.kts`:
 
@@ -459,11 +459,11 @@ plugins {
 }
 ~~~
 
-Đây là **phương án khác** với lab root `apply false`. `pluginManagement.plugins` chỉ đặt **default plugin version** cho requests, **không apply** plugin cho các projects. `:app` vẫn phải có `id(...)`. Cách này tránh root phải đưa plugin vào classpath chỉ để khai báo version khi chưa project nào cần nó.
+This is an **alternative** to the root `apply false` lab. `pluginManagement.plugins` only sets the **default plugin version** for requests; it **does not apply** the plugin to projects. `:app` must still include `id(...)`. This approach avoids forcing root to put the plugin on its classpath just to declare a version when root itself does not need it.
 
-### Version từ Gradle properties trong Settings
+### Version from Gradle Properties in Settings
 
-Trong Settings plugin management có thể dùng property:
+In Settings plugin management, you can read a property:
 
 ~~~kotlin
 pluginManagement {
@@ -485,11 +485,11 @@ pluginManagement {
 versionsPluginVersion=0.66.0
 ~~~
 
-Đây là **phương án thay thế** cho Settings version literal; không dán nhiều Settings files có cùng `pluginManagement` block. `get()` yêu cầu property có giá trị; có thể cung cấp default có chủ đích bằng `orElse(...)`.
+This is an **alternative** to a Settings version literal; do not paste multiple Settings files with duplicate `pluginManagement` blocks. `get()` requires the property to have a value; an intentional default can be provided via `orElse(...)`.
 
-**Khác biệt:** trong project Plugin DSL, `id(myVariable)` không hợp lệ theo cú pháp tĩnh thông thường, nhưng `pluginManagement` được thiết kế để có nhiều lựa chọn quản lý version linh hoạt hơn.
+**Difference:** in the project Plugin DSL, `id(myVariable)` is invalid under normal static syntax, whereas `pluginManagement` is designed to allow more flexible version management options.
 
-## 10. Version catalog plugin aliases
+## 10. Version Catalog Plugin Aliases
 
 `gradle/libs.versions.toml`:
 
@@ -518,9 +518,9 @@ plugins {
 }
 ~~~
 
-Đây là **phương án dùng version catalog** thay cho root literal version trong lab mục 6. Alias `versions-check` sinh accessor `libs.plugins.versions.check`. `alias(...)` tạo plugin request với ID và version từ `[plugins]`, nhưng `apply false` ở root vẫn ngăn plugin apply vào root.
+This is a **version catalog approach** replacing the root literal version in the Section 6 lab. The alias `versions-check` generates the accessor `libs.plugins.versions.check`. `alias(...)` creates a plugin request with ID and version from `[plugins]`, while `apply false` at root still prevents applying the plugin to root.
 
-### Không nhầm plugins với libraries trong catalog
+### Do Not Confuse Plugins with Libraries in the Catalog
 
 ~~~toml
 [libraries]
@@ -530,24 +530,24 @@ commons-lang3 = { module = "org.apache.commons:commons-lang3", version = "3.14.0
 versions-check = { id = "io.github.ben-manes.versions", version = "0.66.0" }
 ~~~
 
-- `libs.commons.lang3` dùng trong `dependencies { implementation(libs.commons.lang3) }`.
-- `libs.plugins.versions.check` dùng trong `plugins { alias(libs.plugins.versions.check) }`.
-- Version catalog **không tự apply** plugins; chỉ project thực sự gọi alias mới yêu cầu plugin.
-- Không gọi `implementation(libs.plugins.versions.check)` để apply plugin; đây là sai loại dependency.
+- `libs.commons.lang3` is used in `dependencies { implementation(libs.commons.lang3) }`.
+- `libs.plugins.versions.check` is used in `plugins { alias(libs.plugins.versions.check) }`.
+- A version catalog **does not auto-apply** plugins; only a project that invokes the alias requests the plugin.
+- Do not call `implementation(libs.plugins.versions.check)` to apply a plugin; that is the wrong dependency type.
 
-### Giới hạn của catalog trong Settings
+### Catalog Limitation in Settings
 
-Gradle tài liệu hóa rằng **plugin khai báo trong version catalog không thể dùng để apply settings plugin trong Settings file** theo cách dùng `alias(libs.plugins...)` của project scripts. `pluginManagement` được xử lý trước project version catalog. Khi cần version cho settings plugin, dùng `pluginManagement.plugins` hoặc APIs Settings phù hợp thay vì sao chép alias vào settings.
+Gradle documents that **plugins declared in a version catalog cannot be used to apply settings plugins in a Settings file** the way `alias(libs.plugins...)` is used in project scripts. `pluginManagement` is processed before project version catalogs. When you need a version for a settings plugin, use `pluginManagement.plugins` or appropriate Settings APIs instead of copying the alias into settings.
 
-## 11. Một nguồn version là đủ: tránh conflict classpath
+## 11. One Version Source Is Enough: Avoiding Classpath Conflicts
 
-Các nguồn version phổ biến:
-1. Version literal trong project `plugins { id(...) version "..." }`.
-2. Root `plugins { ... apply false }`, subproject chỉ ghi ID.
-3. `pluginManagement.plugins` trong Settings.
-4. Catalog `[plugins]` và `alias(...)`.
+Common version sources:
+1. Literal version in project `plugins { id(...) version "..." }`.
+2. Root `plugins { ... apply false }`, with subprojects writing only the ID.
+3. `pluginManagement.plugins` in Settings.
+4. Catalog `[plugins]` and `alias(...)`.
 
-Không cần đồng thời lặp mỗi plugin version trong tất cả bốn nơi. Ví dụ root đã declare:
+You do not need to repeat every plugin version in all four places simultaneously. For example, if root declares:
 
 ~~~kotlin
 plugins {
@@ -555,7 +555,7 @@ plugins {
 }
 ~~~
 
-thì child nên:
+then child should write:
 
 ~~~kotlin
 plugins {
@@ -563,11 +563,11 @@ plugins {
 }
 ~~~
 
-thay vì lặp version cùng ID trong child. Trong một số tình huống, version request trên plugin đã ở classpath gây lỗi kiểu **“already on the classpath with an unknown version”** hoặc **“plugin request must not include a version”**, nhất là khi plugin được đưa qua `buildSrc`/`buildscript`/included build. Thông điệp thực tế phụ thuộc Gradle version/classpath, nhưng cách điều tra là tìm **một nguồn classpath/version thống nhất**.
+instead of repeating the version with the same ID in child. In some situations, a versioned request for a plugin already on the classpath causes errors like **"already on the classpath with an unknown version"** or **"plugin request must not include a version"**, especially when the plugin is brought in via `buildSrc`/`buildscript`/included build. Exact messages depend on Gradle version/classpath, but the troubleshooting approach is to establish **one unified classpath/version source**.
 
-`Gradle Version Catalog` không phải một “version constraint” tự ép mọi external plugins về alias version; alias phải được dùng để sinh request. Tách quản lý plugin version khỏi library dependency conflict resolution trên `runtimeClasspath`.
+A `Gradle Version Catalog` is not a "version constraint" that automatically forces all external plugins to the alias version; the alias must be used to create the request. Keep plugin version management separate from library dependency conflict resolution on `runtimeClasspath`.
 
-## 12. Khi chỉ `apply false`, root chưa có plugin model
+## 12. With `apply false` Alone, Root Lacks the Plugin Model
 
 Root:
 
@@ -576,11 +576,11 @@ plugins {
     id("io.github.ben-manes.versions") version "0.66.0" apply false
 }
 
-// Đây là phản ví dụ nếu nghĩ task đã tồn tại ở root:
+// Counterexample if you assume the task already exists at root:
 // tasks.named("dependencyUpdates") { ... }
 ~~~
 
-`tasks.named("dependencyUpdates")` sẽ thất bại nếu task không được đăng ký bởi plugin nào ở root. Đặt cấu hình ở app đã apply:
+`tasks.named("dependencyUpdates")` will fail if the task was not registered by any plugin at root. Place the configuration in app where it was applied:
 
 ~~~kotlin
 // app/build.gradle.kts
@@ -588,31 +588,31 @@ plugins {
     id("io.github.ben-manes.versions")
 }
 
-// Task của versions plugin được đăng ký cho :app:
+// The versions plugin's task is registered for :app:
 // tasks.named("dependencyUpdates") { ... }
 ~~~
 
-Tương tự, extension do plugin tạo **chỉ có sau apply**, không phải sau `apply false`. Với Kotlin DSL, type-safe accessors thường xuất hiện khi plugin apply sớm trong `plugins` block; apply muộn bằng `apply(plugin = "...")` trong script body có thể khiến accessor chưa có lúc body được biên dịch.
+Similarly, extensions created by a plugin **only exist after apply**, not after `apply false`. In Kotlin DSL, type-safe accessors usually appear when the plugin is applied early in the `plugins` block; applying late via `apply(plugin = "...")` inside the script body may prevent accessors from existing when the body is compiled.
 
-Khi cần cấu hình một plugin chỉ sau khi plugin khác đã có mặt:
+When you need to configure a plugin only after another plugin is present:
 
 ~~~kotlin
 pluginManager.withPlugin("java") {
-    // Cấu hình kết hợp với Java plugin khi nó đã apply.
+    // Configuration integrating with the Java plugin once applied.
 }
 ~~~
 
-Đây là **mảnh project/plugin logic**, không phải build script đầy đủ. `withPlugin` phù hợp hơn việc dựa vào thứ tự áp plugin không rõ hoặc cố chờ bằng `afterEvaluate`.
+This is a **project/plugin logic snippet**, not a full build script. `withPlugin` is better than relying on unclear plugin application order or waiting with `afterEvaluate`.
 
-## 13. Legacy `apply(plugin = "...")` và `buildscript`
+## 13. Legacy `apply(plugin = "...")` and `buildscript`
 
-Gradle vẫn hỗ trợ:
+Gradle still supports:
 
 ~~~kotlin
 apply(plugin = "java")
 ~~~
 
-Nhưng với project mới, ưu tiên:
+However, for new projects, prefer:
 
 ~~~kotlin
 plugins {
@@ -620,7 +620,7 @@ plugins {
 }
 ~~~
 
-Đối với plugin ngoài, cơ chế legacy có thể cần buildscript classpath:
+For external plugins, the legacy mechanism may require a buildscript classpath:
 
 ~~~kotlin
 buildscript {
@@ -638,13 +638,13 @@ buildscript {
 apply(plugin = "io.github.ben-manes.versions")
 ~~~
 
-Đây là **mẫu legacy độc lập**, không trộn với `plugins { id(...) version ... }` cho cùng plugin. `buildscript.dependencies.classpath` tải **plugin code cho build**, không phải dependencies cho Java app. Legacy apply có thể cần khi plugin không dùng Plugin DSL được hoặc script plugins đặc biệt, nhưng Plugin DSL cho khả năng khai báo/nhận diện model sớm rõ ràng hơn.
+This is a **standalone legacy pattern**; do not mix it with `plugins { id(...) version ... }` for the same plugin. `buildscript.dependencies.classpath` downloads **plugin code for the build**, not dependencies for the Java app. Legacy apply may be necessary when a plugin cannot use the Plugin DSL or in special script plugins, but the Plugin DSL gives clearer early declaration and model visibility.
 
-`apply(from = "shared.gradle.kts")` là cách áp **script plugin từ file**, không phải cách viết tắt của `id("binary.plugin")`. Khi build logic được chia sẻ lâu dài, nên thiết kế **convention plugin** thay vì duy trì nhiều script apply tản mác.
+`apply(from = "shared.gradle.kts")` applies a **script plugin from a file**, and is not shorthand for `id("binary.plugin")`. When build logic is shared long-term, design a **convention plugin** instead of maintaining scattered script applies.
 
-## 14. Cross-project apply và convention plugins
+## 14. Cross-Project Apply and Convention Plugins
 
-Root có thể áp Java cho mọi subproject:
+Root could apply Java to every subproject:
 
 ~~~kotlin
 subprojects {
@@ -652,9 +652,9 @@ subprojects {
 }
 ~~~
 
-Cách này có thể chạy nhưng tạo **cross-project configuration**: subproject không tự cho thấy plugin nào đang áp, và các project không cần Java cũng nhận Java tasks/configurations. Gradle khuyến nghị dùng **convention plugins** khi chia cấu hình giữa nhiều modules.
+This can work, but creates **cross-project configuration**: subprojects do not explicitly show which plugins they apply, and projects that do not need Java still receive Java tasks/configurations. Gradle recommends using **convention plugins** when sharing configuration across multiple modules.
 
-Một subproject có thể khai báo convention plugin riêng:
+A subproject can declare its own convention plugin:
 
 ~~~kotlin
 plugins {
@@ -662,11 +662,11 @@ plugins {
 }
 ~~~
 
-Đây là **mảnh code giả định đã có plugin nội bộ với ID tương ứng**. Convention plugin có thể apply core `java-library`, chọn toolchain, thiết lập JUnit, code style và publishing policy ở một nơi.
+This is a **hypothetical snippet assuming an internal plugin with that ID already exists**. A convention plugin can apply core `java-library`, select the toolchain, configure JUnit, code style, and publishing policy in one place.
 
-### Included build `build-logic`
+### Included Build `build-logic`
 
-Trong Settings của build chính:
+In the main build's Settings:
 
 ~~~kotlin
 pluginManagement {
@@ -677,14 +677,14 @@ rootProject.name = "company-project"
 include("app", "library")
 ~~~
 
-Điều kiện: thư mục `build-logic` phải là một Gradle build hợp lệ chứa plugin implementation/precompiled script plugin. `pluginManagement.includeBuild` phục vụ **plugin resolution**, không giống `include("build-logic")` tạo một project thông thường.
+Condition: the `build-logic` directory must be a valid Gradle build containing plugin implementations/precompiled script plugins. `pluginManagement.includeBuild` serves **plugin resolution**, unlike `include("build-logic")`, which creates a regular subproject.
 
-### Precompiled script plugin dùng external plugin
+### Precompiled Script Plugin Using an External Plugin
 
-External plugin trong precompiled script plugin thường cần dependency trên classpath **của build-logic**:
+An external plugin inside a precompiled script plugin normally requires a dependency on **build-logic's** classpath:
 
 ~~~kotlin
-// build-logic/build.gradle.kts — mảnh config
+// build-logic/build.gradle.kts — config snippet
 plugins {
     `kotlin-dsl`
 }
@@ -701,7 +701,7 @@ dependencies {
 }
 ~~~
 
-Một precompiled script file:
+A precompiled script file:
 
 ~~~kotlin
 // build-logic/src/main/kotlin/company.versions.gradle.kts
@@ -710,13 +710,13 @@ plugins {
 }
 ~~~
 
-Đây là **hai file của một included build**, không phải hai block trong app. Đừng đặt `version "0.66.0"` trực tiếp vào precompiled script plugin `plugins`; implementation cần được cung cấp trong **build-logic dependencies**. Root `apply false` của build chính không mặc nhiên thiết lập classpath riêng của included build.
+These are **two files of an included build**, not two blocks in app. Do not put `version "0.66.0"` directly in the precompiled script plugin's `plugins`; the implementation must be supplied in **build-logic dependencies**. Root `apply false` of the main build does not implicitly configure the included build's separate classpath.
 
-`buildSrc` cũng là cách cung cấp custom/convention plugins cho một build; hãy hiểu nó có build logic/classpath và vòng đời riêng. Trong nhiều modules, convention plugins giúp giảm việc áp một plugin ở root chỉ để “lây” mọi cấu hình vào subprojects.
+`buildSrc` is also a way to supply custom/convention plugins to a build; keep in mind it has its own build logic/classpath and lifecycle. Across many modules, convention plugins avoid applying a plugin at root just to "spread" configuration into subprojects.
 
-## 15. Settings plugin và project plugin không cùng target
+## 15. Settings Plugins and Project Plugins Have Different Targets
 
-`settings.gradle.kts` có thể có `plugins { }` dành cho **Settings plugins**, ví dụ loại plugin thiết lập toàn build. Nó không phải chỗ thông thường để áp `java`/`application` cho `:app`.
+`settings.gradle.kts` can have a `plugins { }` block for **Settings plugins**, such as plugins that configure the whole build. It is not the usual place to apply `java`/`application` for `:app`.
 
 ~~~kotlin
 pluginManagement {
@@ -725,8 +725,8 @@ pluginManagement {
     }
 }
 
-// Settings plugins nếu có được đặt trong Settings plugins block.
-// Ví dụ plugin nội bộ chỉ khi đã tồn tại:
+// Settings plugins, if any, are placed in the Settings plugins block.
+// Example internal plugin only if it already exists:
 // plugins {
 //     id("org.example.settings-plugin") version "1.0"
 // }
@@ -735,48 +735,48 @@ rootProject.name = "settings-lab"
 include("app")
 ~~~
 
-Đây là **ví dụ vị trí**, ID trong comment không phải external plugin đang được publish. Không đưa `plugins { java }` vào Settings rồi kỳ vọng có `:app:compileJava`; Java plugin target là `Project` và phải apply ở app build script hoặc convention.
+This is a **placement example**; the ID in the comment is not a published external plugin. Do not put `plugins { java }` into Settings and expect `:app:compileJava`; the Java plugin targets `Project` and must be applied in the app build script or a convention.
 
-`pluginManagement` chỉ thiết lập plugin repositories/version defaults/resolution, không tự apply plugins. `plugins` trong project build script điều khiển plugins ở project. `plugins` của Settings dành cho plugin target Settings. Version catalog plugin alias từ project không được sử dụng như settings plugin alias theo quy tắc Gradle đang tài liệu hóa.
+`pluginManagement` only sets up plugin repositories/version defaults/resolution and does not apply plugins automatically. `plugins` in a project build script controls plugins on the project. `plugins` in Settings is for plugins targeting Settings. Version catalog plugin aliases from a project cannot be used as settings plugin aliases according to documented Gradle rules.
 
-## 16. Các lỗi Plugin DSL hay gặp
+## 16. Common Plugin DSL Errors
 
-| Lỗi/triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Error / Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Plugin [id: 'x', version: 'v'] was not found` | ID/version sai, repository không có marker, mạng/proxy hoặc auth. | Xem Plugin Portal, `pluginManagement.repositories`, marker coordinates. |
-| External plugin version thiếu | Không có version trong project/root/settings/catalog và plugin chưa có classpath. | Ghi version tại một nguồn có kiểm soát. |
-| `Plugin already on classpath ... version` | Version lặp/xung đột hoặc plugin được cung cấp từ buildSrc/classpath khác. | Bỏ version lặp ở child, thống nhất nguồn plugin implementation. |
-| `id("java") apply false` báo lỗi | Core plugin đã nằm trên Gradle classpath. | Đừng dùng core `apply false`; subproject apply trực tiếp. |
-| Root không có `dependencyUpdates` | Root chỉ `apply false`, chưa apply plugin. | Đây là đúng; apply vào project cần task. |
-| App có `dependencyUpdates` nhưng core không | Chỉ app áp external plugin. | Đúng theo thiết kế; xem task lists riêng. |
-| `Unresolved reference` đối với extension | Plugin chưa apply hoặc apply muộn, accessor chưa được sinh. | Ưu tiên project `plugins`, hoặc typed extension API khi cần. |
-| `libs.plugins.*` không resolve | TOML alias sai, file không đúng chỗ, accessor chưa được tạo. | Kiểm tra `gradle/libs.versions.toml` và `[plugins]`. |
-| Alias plugin không dùng được ở Settings | Settings không hỗ trợ plugin catalog aliases như project. | Dùng `pluginManagement.plugins`. |
-| `plugins` không chấp nhận biến/`if` | Static syntax restrictions. | Dùng literals, catalog alias, Settings plugin management. |
-| Plugin không tương thích Java/Gradle | Plugin yêu cầu Gradle API/JDK khác; đôi khi “No matching variant”. | Kiểm tra release notes, Wrapper và JVM. |
-| External plugin không tìm thấy qua Maven Central của app | Dùng project dependency repository thay vì plugin repository. | Cấu hình `pluginManagement.repositories`. |
-| Precompiled convention plugin thiếu plugin implementation | Build-logic không khai báo classpath dependency. | Thêm marker/implementation vào build-logic, dùng ID không version trong precompiled script. |
-| Plugin bị áp vào quá nhiều modules | Root `subprojects { plugins.apply(...) }` hoặc convention áp rộng. | Áp rõ ở từng project và tách conventions. |
-| Plugin task xuất hiện nhưng Java app compile fail | Plugin application không bảo đảm library/source đúng. | Kiểm tra Java source, toolchain, application.mainClass và runtime dependencies. |
+| `Plugin [id: 'x', version: 'v'] was not found` | Wrong ID/version, repository lacks marker, network/proxy or auth issue. | Check Plugin Portal, `pluginManagement.repositories`, marker coordinates. |
+| Missing external plugin version | No version in project/root/settings/catalog and plugin is not on classpath. | Specify the version in one controlled source. |
+| `Plugin already on classpath ... version` | Duplicate/conflicting version or plugin supplied via buildSrc/other classpath. | Remove repeated version in child, unify plugin implementation source. |
+| `id("java") apply false` errors | Core plugin is already on the Gradle classpath. | Do not use core `apply false`; apply directly in subprojects. |
+| Root lacks `dependencyUpdates` | Root only used `apply false`, did not apply plugin. | Expected behavior; apply to the project needing the task. |
+| App has `dependencyUpdates` but core does not | Only app applied the external plugin. | Expected by design; inspect separate task lists. |
+| `Unresolved reference` for an extension | Plugin not applied or applied late; accessor not generated. | Prefer project `plugins`, or typed extension API when needed. |
+| `libs.plugins.*` does not resolve | Wrong TOML alias, file in wrong place, accessor not generated. | Check `gradle/libs.versions.toml` and `[plugins]`. |
+| Plugin alias fails in Settings | Settings does not support project plugin catalog aliases. | Use `pluginManagement.plugins`. |
+| `plugins` rejects variables/`if` | Static syntax restrictions. | Use literals, catalog aliases, or Settings plugin management. |
+| Plugin incompatible with Java/Gradle | Plugin requires different Gradle API/JDK; sometimes "No matching variant". | Check release notes, Wrapper, and JVM. |
+| External plugin not found via app's Maven Central | Using project dependency repository instead of plugin repository. | Configure `pluginManagement.repositories`. |
+| Precompiled convention plugin missing plugin implementation | Build-logic lacks classpath dependency. | Add marker/implementation to build-logic, use unversioned ID in precompiled script. |
+| Plugin applied to too many modules | Root `subprojects { plugins.apply(...) }` or overly broad convention. | Apply explicitly per project and split conventions. |
+| Plugin task appears but Java app fails to compile | Plugin application does not guarantee valid libraries/sources. | Check Java sources, toolchain, application.mainClass, and runtime dependencies. |
 
-Thông điệp lỗi cụ thể khác theo Gradle version, không nên sửa bằng cách xóa cache hàng loạt ngay khi chưa biết nguyên nhân. Hãy phân biệt **plugin resolution**, **plugin application** và **project task configuration**.
+Exact error messages vary by Gradle version; do not blindly wipe caches without understanding the cause. Distinguish **plugin resolution**, **plugin application**, and **project task configuration**.
 
-## 17. Quy trình debug từng bước
+## 17. Step-by-Step Debugging Procedure
 
-1. Xác định lỗi nằm ở **Settings**, root, `:app`, `:core`, `buildSrc` hay included build.
-2. Xác định plugin ID là core hay external và thuộc target Settings/Project nào.
-3. Tìm nguồn version: local project, root `apply false`, `pluginManagement`, catalog.
-4. Kiểm tra ID có bị đổi/deprecated không và version có thực sự được publish.
-5. Kiểm tra plugin marker/implementation ở `pluginManagement.repositories` và auth/mạng.
-6. Kiểm tra plugin/version tương thích bản Gradle và JDK hiện tại.
-7. Xem plugin đã **apply** vào project cần tasks hay chỉ `apply false` ở root.
-8. Nếu tasks/extensions bị thiếu, xem `:app:tasks --all` rồi so sánh `:core:tasks --all`.
-9. Nếu Kotlin DSL `Unresolved reference`, đưa plugin application vào project `plugins` sớm hoặc dùng typed extension APIs.
-10. Nếu plugin đã có trên classpath, tránh yêu cầu một version khác từ child.
-11. Với nhiều subprojects, xem có cấu hình chéo không rõ ràng từ root.
-12. Chạy lại những task nhỏ `help`/`tasks` trước `build`, rồi kiểm tra Java main stdout.
+1. Identify whether the error is in **Settings**, root, `:app`, `:core`, `buildSrc`, or an included build.
+2. Identify whether the plugin ID is core or external, and whether it targets Settings or Project.
+3. Locate the version source: local project, root `apply false`, `pluginManagement`, or catalog.
+4. Check whether the ID was renamed/deprecated and whether the version is actually published.
+5. Check plugin marker/implementation in `pluginManagement.repositories` and auth/network.
+6. Verify plugin/version compatibility with the current Gradle version and JDK.
+7. Verify whether the plugin was **applied** to the project needing tasks or only `apply false` at root.
+8. If tasks/extensions are missing, inspect `:app:tasks --all` and compare with `:core:tasks --all`.
+9. For Kotlin DSL `Unresolved reference`, move plugin application to project `plugins` early or use typed extension APIs.
+10. If the plugin is already on the classpath, avoid requesting another version from a child project.
+11. With multiple subprojects, check for unclear cross-configuration from root.
+12. Re-run small tasks like `help`/`tasks` before `build`, then verify Java main stdout.
 
-Lệnh chẩn đoán:
+Diagnostic commands:
 
 ~~~bash
 ./gradlew --version
@@ -787,11 +787,11 @@ Lệnh chẩn đoán:
 ./gradlew -q :app:run
 ~~~
 
-`--stacktrace` cho biết vị trí lỗi, `--info` cung cấp thông tin cấu hình. Tránh công khai log `--debug` không được kiểm soát vì có thể rất dài và chứa thông tin nhạy cảm.
+`--stacktrace` shows where the error occurred, `--info` provides configuration details. Avoid posting uncontrolled `--debug` logs publicly as they can be very long and contain sensitive information.
 
-### Kiểm tra plugin đã apply
+### Checking Applied Plugins
 
-Trong `app/build.gradle.kts`, nếu cần một task diagnostic tạm thời:
+In `app/build.gradle.kts`, if you need a temporary diagnostic task:
 
 ~~~kotlin
 tasks.register("checkPluginApplication") {
@@ -803,78 +803,78 @@ tasks.register("checkPluginApplication") {
 }
 ~~~
 
-Đây là **mảnh script đặt sau `plugins`** của app. Boolean được đọc khi cấu hình và capture vào task action, tránh truy cập trực tiếp Project/PluginManager từ action khi dùng Configuration Cache. Khi plugin đã apply, task in:
+This is a **script snippet placed after `plugins`** in app. The Boolean is read during configuration and captured into the task action, avoiding accessing Project/PluginManager directly from the action when using Configuration Cache. When the plugin is applied, the task prints:
 
 ~~~text
 VERSIONS_PLUGIN_APPLIED=true
 ~~~
 
-Không dựa vào một `println` tại cấp build script như bằng chứng chạy mỗi lần, vì Configuration Cache có thể bỏ qua cấu hình ở cache hit.
+Do not rely on a top-level build script `println` as proof of running every time, because Configuration Cache can skip evaluation on a cache hit.
 
-## 18. Các lưu ý về bảo mật và khả năng tái lập
+## 18. Security and Reproducibility Considerations
 
-Plugin có thể chạy code với quyền của Gradle process. Những quy tắc hữu ích:
+Plugins can execute code with the permissions of the Gradle process. Useful rules:
 
-- Pin external plugin versions; không dùng dynamic versions nếu không có chính sách kiểm soát.
-- Pin Gradle Wrapper, kiểm tra JDK/Gradle/plugin compatibility.
-- Kiểm soát repositories, mirror/credentials và chỉ dùng plugin từ nguồn đáng tin.
-- Không ghi secrets trực tiếp trong `build.gradle.kts` hay in chúng vào logs.
-- Không thêm `apply false` cho plugin không ai dùng: nó vẫn có thể cần resolve/download.
-- Không apply những plugin không cần lên root chỉ để tăng “tiện lợi”.
-- Tránh `subprojects`/`allprojects` mutation ẩn, ưu tiên convention plugins.
-- Test plugin upgrades bằng `help`, `tasks`, `test`, `build` và kiểm tra Configuration Cache nếu dự án sử dụng.
-- Đừng nhầm quản lý plugin versions với dependency locking của **project module dependencies**.
-- Khi một plugin đổi ID hoặc dừng hỗ trợ Gradle/JDK cũ, kiểm tra thông báo chính thức trước khi sửa alias/version.
+- Pin external plugin versions; do not use dynamic versions without a controlled policy.
+- Pin the Gradle Wrapper and check JDK/Gradle/plugin compatibility.
+- Control repositories, mirrors/credentials, and only use plugins from trusted sources.
+- Do not write secrets directly in `build.gradle.kts` or print them in logs.
+- Do not add `apply false` for plugins nobody uses: they may still need to be resolved/downloaded.
+- Do not apply unnecessary plugins to root just for "convenience".
+- Avoid hidden `subprojects`/`allprojects` mutations; prefer convention plugins.
+- Test plugin upgrades with `help`, `tasks`, `test`, `build`, and check Configuration Cache if the project uses it.
+- Do not confuse plugin version management with dependency locking of **project module dependencies**.
+- When a plugin changes its ID or drops support for older Gradle/JDK versions, read official announcements before changing aliases/versions.
 
-## 19. Checklist code review
+## 19. Code Review Checklist
 
-- [ ] Plugin ID đúng, không bị nhầm với Java dependency coordinates.
-- [ ] Core plugins không ghi external version và không dùng `apply false`.
-- [ ] External plugin version được pin và lấy từ một nguồn chủ đạo.
-- [ ] Root `apply false` chỉ dùng khi root không muốn apply plugin.
-- [ ] Mỗi subproject yêu cầu plugin mà nó cần.
-- [ ] `pluginManagement.repositories` đúng, khác `repositories` cho Java libraries.
-- [ ] Project `plugins` chỉ dùng cú pháp tĩnh/literal hoặc catalog alias hợp lệ.
-- [ ] `[plugins]` catalog không bị dùng nhầm thay `[libraries]`.
-- [ ] Không cố dùng project plugin catalog alias trong Settings.
-- [ ] Không cấu hình root task/extension của plugin chưa được apply.
-- [ ] Không lặp version external plugin ở child khi root đã cung cấp.
-- [ ] Precompiled conventions có plugin implementation trong build-logic classpath.
-- [ ] Tránh cross-project plugin application không kiểm soát.
-- [ ] Đã xem tasks ở root, `:app`, `:core` và chạy Java 17 demo.
-- [ ] Đã xác minh Gradle Wrapper/JDK/plugin version tương thích.
-- [ ] Đã kiểm soát repository và nâng cấp plugin theo quy trình.
+- [ ] Plugin ID is correct and not confused with Java dependency coordinates.
+- [ ] Core plugins do not specify external versions or use `apply false`.
+- [ ] External plugin versions are pinned and come from a single authoritative source.
+- [ ] Root `apply false` is only used when root does not want to apply the plugin.
+- [ ] Each subproject requests the plugins it needs.
+- [ ] `pluginManagement.repositories` is accurate and distinct from `repositories` for Java libraries.
+- [ ] Project `plugins` only uses static/literal syntax or valid catalog aliases.
+- [ ] `[plugins]` catalog entries are not misused in place of `[libraries]`.
+- [ ] No attempt to use project plugin catalog aliases in Settings.
+- [ ] No configuration of root tasks/extensions for plugins not applied at root.
+- [ ] External plugin versions are not repeated in child when root already provides them.
+- [ ] Precompiled conventions have plugin implementations on the build-logic classpath.
+- [ ] Uncontrolled cross-project plugin application is avoided.
+- [ ] Tasks inspected at root, `:app`, `:core`, and Java 17 demo verified.
+- [ ] Gradle Wrapper/JDK/plugin version compatibility verified.
+- [ ] Repositories controlled and plugin upgrades follow a proper process.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. **`plugins { application }` làm gì?** Apply core Application plugin vào project chứa block.
-2. **Plugin ID khác GAV library thế nào?** ID dành cho Gradle plugin application, GAV library dành cho module classpath ứng dụng.
-3. **Core `java` cần `version "1.0"` không?** Không; đi cùng Gradle distribution.
-4. **`apply false` có khiến Gradle không cần resolve plugin?** Không; nó chỉ ngăn apply vào target hiện tại.
-5. **Root `apply false` có tự áp external plugin lên mọi subproject?** Không, child phải yêu cầu ID.
-6. **Root có task plugin sau `apply false` không?** Không chỉ vì declaration ấy.
-7. **Vì sao `id("java") apply false` không nên dùng?** Core plugin sẵn có, yêu cầu không apply là vô nghĩa/không hợp lệ.
-8. **Child có cần lặp external plugin version do root đã ghi không?** Thường không.
-9. **`pluginManagement.plugins` có tự apply plugin không?** Không, chỉ đặt default versions.
-10. **`mavenCentral()` của Java project có chắc sửa “Plugin not found” không?** Không, cần plugin repositories.
-11. **Catalog plugin alias thuộc đâu?** `[plugins]` trong `gradle/libs.versions.toml`, dùng `alias(libs.plugins.*)`.
-12. **Catalog plugin alias có sẵn ở Settings không?** Không theo cách project script dùng.
-13. **Marker artifact là gì?** Tọa độ quy ước giúp map plugin ID/version sang plugin implementation.
-14. **Khi root không có `dependencyUpdates` nhưng `:app` có, đó có phải lỗi?** Không, đúng với root `apply false`/app apply.
-15. **Tại sao Java main chạy bằng `javac` chưa chứng minh external plugin đã apply?** Java source không phụ thuộc plugin resolution; phải xem tasks của Gradle project.
-16. **`apply(plugin = "...")` khác Plugin DSL ở đâu?** Legacy apply có thể xảy ra sau khi Kotlin DSL accessors được tính; Plugin DSL hỗ trợ resolve/apply sớm.
-17. **Precompiled script convention plugin dùng version external plugin ở đâu?** Trong build-logic dependencies, không đặt version trong precompiled `plugins`.
-18. **Khi nào nên dùng convention plugin?** Khi nhiều modules chia sẻ build rules, muốn tránh copy-paste/cross-project mutation.
-19. **Bước đầu khi có version conflict của plugin?** Xác định tất cả nơi cung cấp plugin classpath và thống nhất version.
-20. **Lệnh nào xem task có thật ở app?** `./gradlew :app:tasks --all`.
+1. **What does `plugins { application }` do?** Applies the core Application plugin to the project containing the block.
+2. **How does a Plugin ID differ from a library GAV?** The ID is for Gradle plugin application; the library GAV is for the application module classpath.
+3. **Does core `java` need `version "1.0"`?** No; it ships with the Gradle distribution.
+4. **Does `apply false` stop Gradle from resolving the plugin?** No; it only prevents applying it to the current target.
+5. **Does root `apply false` automatically apply an external plugin to every subproject?** No, children must request the ID.
+6. **Does root get plugin tasks after `apply false`?** Not from that declaration alone.
+7. **Why shouldn't `id("java") apply false` be used?** Core plugins are already built-in, so requesting not to apply them is meaningless/invalid.
+8. **Should a child repeat an external plugin version already declared by root?** Usually no.
+9. **Does `pluginManagement.plugins` automatically apply plugins?** No, it only sets default versions.
+10. **Will a Java project's `mavenCentral()` fix "Plugin not found"?** No, plugin repositories are required.
+11. **Where do catalog plugin aliases belong?** `[plugins]` in `gradle/libs.versions.toml`, used via `alias(libs.plugins.*)`.
+12. **Are catalog plugin aliases available in Settings?** Not the way project scripts use them.
+13. **What is a marker artifact?** Conventional coordinates mapping a plugin ID/version to the plugin implementation.
+14. **If root lacks `dependencyUpdates` while `:app` has it, is that a bug?** No, that matches root `apply false`/app apply.
+15. **Why doesn't running Java main with `javac` prove an external plugin was applied?** Java source does not depend on plugin resolution; you must inspect the Gradle project's tasks.
+16. **How does `apply(plugin = "...")` differ from the Plugin DSL?** Legacy apply can run after Kotlin DSL accessors are computed; the Plugin DSL supports early resolution/application.
+17. **Where does a precompiled script convention plugin specify an external plugin's version?** In build-logic dependencies, not in the precompiled `plugins` block.
+18. **When should you use a convention plugin?** When multiple modules share build rules and you want to avoid copy-paste/cross-project mutation.
+19. **What is the first step when encountering a plugin version conflict?** Identify all places contributing to the plugin classpath and unify the version.
+20. **Which command checks actual tasks in app?** `./gradlew :app:tasks --all`.
 
-## Tài liệu Gradle chính thức
+## Official Gradle Documentation
 
 - [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): Plugin DSL, external/core plugins, `apply false`, pluginManagement, plugin markers, multi-project.
-- [Gradle — PluginDependenciesSpec](https://docs.gradle.org/current/dsl/org.gradle.plugin.use.PluginDependenciesSpec.html): `id`, `version`, `apply` và giới hạn cú pháp.
+- [Gradle — PluginDependenciesSpec](https://docs.gradle.org/current/dsl/org.gradle.plugin.use.PluginDependenciesSpec.html): `id`, `version`, `apply`, and syntax constraints.
 - [Gradle — PluginManagementSpec](https://docs.gradle.org/current/javadoc/org/gradle/plugin/management/PluginManagementSpec.html): `repositories`, `plugins`, `resolutionStrategy`, `includeBuild`.
 - [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): plugin aliases, `[plugins]`, settings limitations.
 - [Gradle — Sharing Build Logic](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): `buildSrc`, included build/convention plugins, `subprojects` alternatives.
-- [Gradle — Kotlin DSL](https://docs.gradle.org/current/userguide/kotlin_dsl.html): type-safe accessors và plugin application timing.
-- [Gradle Plugin Portal — Versions Plugin](https://plugins.gradle.org/search?term=ben): ID `io.github.ben-manes.versions` và các phiên bản thực tế.
-- [Gradle — Custom Plugins](https://docs.gradle.org/current/userguide/custom_plugins.html): plugin IDs và Gradle plugin marker publishing.
+- [Gradle — Kotlin DSL](https://docs.gradle.org/current/userguide/kotlin_dsl.html): type-safe accessors and plugin application timing.
+- [Gradle Plugin Portal — Versions Plugin](https://plugins.gradle.org/search?term=ben): ID `io.github.ben-manes.versions` and real releases.
+- [Gradle — Custom Plugins](https://docs.gradle.org/current/userguide/custom_plugins.html): plugin IDs and Gradle plugin marker publishing.

@@ -1,46 +1,46 @@
-# Test gọi trực tiếp origin bỏ qua browser
+# Testing Direct Origin Calls Bypassing the Browser
 
-CORS (Cross-Origin Resource Sharing) là cơ chế mà **trình duyệt** dùng để quyết định JavaScript từ một origin có được phép đọc response của request cross-origin hay không. CORS không phải cơ chế xác thực người gọi và cũng không phải lớp phân quyền của API. Một client như `curl`, Postman, mobile app hoặc service backend có thể gửi HTTP request trực tiếp tới API mà không thực thi chính sách same-origin/CORS của browser.
+CORS (Cross-Origin Resource Sharing) is a mechanism that **browsers** use to decide whether JavaScript from one origin is allowed to read the response of a cross-origin request. CORS is neither a caller authentication mechanism nor an API authorization layer. Clients such as `curl`, Postman, mobile apps, or backend services can send HTTP requests directly to an API without enforcing the browser's same-origin/CORS policy.
 
-Vì vậy, kiểm thử bảo mật phải gọi API trực tiếp để chứng minh server tự xác thực principal và kiểm tra quyền trên từng chức năng, object và tenant. Nếu API chỉ “an toàn” khi request đi qua frontend hoặc browser từ một origin quen thuộc, người gọi có thể bỏ qua giao diện và gọi thẳng endpoint. Allowlist CORS không thể ngăn điều đó.
+Therefore, security testing must call the API directly to prove that the server authenticates the principal itself and enforces permissions on every function, object, and tenant. If an API is only "secure" when requests pass through a frontend or a browser from a familiar origin, callers can bypass the UI and call the endpoint directly. A CORS allowlist cannot prevent that.
 
-Bài này tập trung vào cách kiểm tra API trực tiếp bằng HTTP client, cách thử header `Origin` giả mạo, cách xác minh authentication/authorization độc lập với browser và cách phân biệt kiểm thử CORS với kiểm thử CSRF. Trong thiết kế API security, từng endpoint, object và luồng nghiệp vụ phải tự thực thi policy ở server; browser chỉ là một trong nhiều loại client.
+This article focuses on testing APIs directly with HTTP clients, testing spoofed `Origin` headers, verifying authentication/authorization independently of browsers, and distinguishing CORS testing from CSRF testing. In API security design, every endpoint, object, and business flow must enforce policies on the server; the browser is only one of many client types.
 
-## 1. Hiểu đúng giới hạn của CORS
+## 1. Understanding the true limits of CORS
 
-### 1.1. Browser thực thi CORS, API không dùng CORS để nhận diện người gọi
+### 1.1. Browsers enforce CORS; APIs do not use CORS to identify callers
 
-Khi JavaScript ở `https://app.example.test` gọi API tại `https://api.example.test`, browser xem đây là cross-origin request. Browser có thể gửi preflight `OPTIONS`, kiểm tra response headers như `Access-Control-Allow-Origin`, rồi quyết định có cho JavaScript đọc response hay không.
+When JavaScript at `https://app.example.test` calls an API at `https://api.example.test`, the browser treats it as a cross-origin request. The browser may send an `OPTIONS` preflight, inspect response headers like `Access-Control-Allow-Origin`, and then decide whether to allow JavaScript to read the response.
 
-Một HTTP client không phải browser không áp dụng quy tắc đó. Ví dụ:
+A non-browser HTTP client does not apply those rules. For example:
 
 ~~~bash
 curl -i "https://api.example.test/api/profile"
 ~~~
 
-`curl` sẽ hiển thị response HTTP mà server trả về, kể cả khi response không có `Access-Control-Allow-Origin`. Postman, ứng dụng mobile, script, backend service và một client tùy biến cũng có thể gọi API theo cách tương tự.
+`curl` displays the HTTP response returned by the server even when the response has no `Access-Control-Allow-Origin`. Postman, mobile applications, scripts, backend services, and custom clients can call the API in the same way.
 
-Điều này có nghĩa:
+This means:
 
-- CORS không yêu cầu client phải đến từ frontend được phê duyệt.
-- CORS không chứng minh người gọi là user đã đăng nhập.
-- CORS không kiểm tra user có quyền đọc hoặc sửa object cụ thể hay không.
-- CORS không ngăn một client ngoài browser gọi endpoint trực tiếp.
-- CORS không thay thế rate limit, validation, audit hoặc business rule.
+- CORS does not require clients to come from an approved frontend.
+- CORS does not prove the caller is a signed-in user.
+- CORS does not check whether the user has permission to read or modify a specific object.
+- CORS does not stop a non-browser client from calling the endpoint directly.
+- CORS does not replace rate limits, validation, auditing, or business rules.
 
-Nếu endpoint cần bảo vệ dữ liệu, server phải yêu cầu credential phù hợp và kiểm tra quyền trên mọi request, bất kể request có `Origin` hay không.
+If an endpoint needs to protect data, the server must require valid credentials and check permissions on every request, regardless of whether the request carries an `Origin`.
 
-### 1.2. Không có Access-Control-Allow-Origin không đồng nghĩa request bị server từ chối
+### 1.2. Missing Access-Control-Allow-Origin does not mean the server rejected the request
 
-Giả sử một website lạ gọi API bằng browser. Với request đơn giản, browser có thể gửi request tới server, server có thể thực hiện thao tác, nhưng browser không cho JavaScript đọc response vì CORS check thất bại.
+Suppose an unfamiliar website calls an API from a browser. For simple requests, the browser may send the request to the server, the server may execute the operation, and the browser simply prevents JavaScript from reading the response because the CORS check failed.
 
-Do đó, câu “browser báo CORS error” không chứng minh server chưa xử lý request. Với thao tác có side effect, cần kiểm tra trạng thái dữ liệu và audit log ở server để biết request có được thực thi hay không.
+Therefore, "the browser reported a CORS error" does not prove the server never processed the request. For operations with side effects, inspect server-side data state and audit logs to see whether the request was executed.
 
-Với request cần preflight, nếu preflight thất bại thì browser thường không gửi actual request đó. Nhưng đây vẫn là cơ chế của browser. Một client trực tiếp có thể bỏ qua preflight và gửi actual request nếu biết endpoint, method, headers và payload.
+For requests requiring preflight, if preflight fails, the browser generally does not send the actual request. Yet this remains solely browser behavior. A direct client can skip preflight and send the actual request if it knows the endpoint, method, headers, and payload.
 
-### 1.3. Origin không phải credential
+### 1.3. Origin is not a credential
 
-Browser thường tự tạo header `Origin` trong các request phù hợp và JavaScript không thể tùy ý đặt header này như một header thông thường. Nhưng client không phải browser có thể gửi bất kỳ giá trị nào:
+Browsers normally generate the `Origin` header automatically on relevant requests and JavaScript cannot arbitrarily set this header like an ordinary header. However, non-browser clients can send any value:
 
 ~~~http
 GET /api/profile HTTP/1.1
@@ -48,159 +48,159 @@ Host: api.example.test
 Origin: https://app.example.test
 ~~~
 
-Một request từ `curl` có thể tự khai báo origin frontend hợp lệ. Vì vậy, server không được dùng `Origin` làm bằng chứng rằng request đến từ frontend đó hoặc cấp quyền dựa trên header này.
+A `curl` request can self-declare a valid frontend origin. Consequently, the server must never use `Origin` as proof that the request originated from that frontend or grant permissions based on this header.
 
-Có thể dùng Origin/Referer như tín hiệu bổ sung trong một số biện pháp CSRF, nhưng phải kết hợp với CSRF token và cơ chế session phù hợp. Không dùng Origin thay cho principal, token, scope, role hoặc object authorization.
+Origin/Referer may be used as an auxiliary signal in certain CSRF defenses, provided it is combined with CSRF tokens and proper session mechanisms. Never use Origin in place of principal, token, scope, role, or object authorization.
 
-## 2. Mục tiêu của kiểm thử gọi trực tiếp
+## 2. Goals of direct-call testing
 
-Kiểm thử trực tiếp nhằm trả lời các câu hỏi:
+Direct testing aims to answer these questions:
 
-1. Không có token/session, API có từ chối request cần đăng nhập không?
-2. Token hợp lệ nhưng thiếu scope/permission có bị từ chối không?
-3. User A có thể đọc, sửa hoặc xóa object của user B không?
-4. Principal thuộc tenant A có thể truy cập dữ liệu tenant B không?
-5. User có quyền đọc nhưng không có quyền cập nhật có thể gọi `PATCH` trực tiếp không?
-6. API có tin header `Origin`, `X-User-ID`, `X-Tenant-ID` hoặc role do client gửi không?
-7. Endpoint có thể bị gọi trực tiếp qua upstream/service address để bỏ qua policy ở gateway không?
-8. Request không có Origin hoặc có Origin giả mạo có làm thay đổi quyết định authorization không?
-9. Một request đơn lẻ có thể gây side effect dù browser không cho đọc response không?
-10. Các endpoint public có thực sự chỉ trả dữ liệu công khai và vẫn chịu quota/giới hạn phù hợp không?
+1. Without a token/session, does the API reject requests requiring login?
+2. Is a valid token lacking required scope/permission rejected?
+3. Can User A read, update, or delete User B's object?
+4. Can a principal belonging to tenant A access tenant B's data?
+5. Can a user with read permission but without update permission call `PATCH` directly?
+6. Does the API trust client-sent `Origin`, `X-User-ID`, `X-Tenant-ID`, or role headers?
+7. Can an endpoint be called directly via an upstream/service address to bypass gateway policies?
+8. Does omitting Origin or sending a spoofed Origin alter authorization decisions?
+9. Can a single request cause side effects even when the browser forbids reading the response?
+10. Do public endpoints truly return only public data and still enforce appropriate quotas/limits?
 
-Một kết quả kiểm thử tốt phải chứng minh server từ chối hành động trái phép ở tầng API, không chỉ chứng minh browser không đọc được response.
+A solid test result must prove the server denies unauthorized actions at the API layer, not merely prove the browser cannot read the response.
 
-## 3. Chuẩn bị môi trường và tài khoản kiểm thử
+## 3. Preparing the test environment and accounts
 
-Thực hiện trên local, development hoặc staging được phép kiểm thử. Không thử trên dữ liệu khách hàng thật hoặc production nếu chưa có phạm vi kiểm thử được phê duyệt.
+Run tests on local, development, or staging environments authorized for testing. Do not test against real customer data or production without an approved testing scope.
 
-Chuẩn bị tối thiểu:
+Minimum preparation:
 
-| Thành phần | Dữ liệu kiểm thử |
+| Component | Test data |
 |---|---|
-| User A | User đã xác thực, thuộc tenant A |
-| User B | User khác, có object riêng |
-| User C | User thuộc tenant B |
-| Role reader | Chỉ có quyền đọc |
-| Role editor | Có quyền đọc và cập nhật theo policy |
-| Role admin | Quyền quản trị được giới hạn rõ |
-| Token thiếu scope | Token hợp lệ nhưng thiếu permission cần thiết |
-| Token hết hạn/thu hồi | Dùng để xác minh authentication failure |
-| Object A/B | Bản ghi có owner hoặc tenant khác nhau |
-| API base URL | Host API public hoặc test origin |
-| Upstream URL (nếu có) | Service address chỉ dùng trong kiểm tra network path được phép |
+| User A | Authenticated user belonging to tenant A |
+| User B | Another user with their own objects |
+| User C | User belonging to tenant B |
+| Role reader | Read-only permission |
+| Role editor | Read and update permissions per policy |
+| Role admin | Clearly scoped administrative privileges |
+| Token lacking scope | Valid token missing required permission |
+| Expired/revoked token | Used to verify authentication failure |
+| Object A/B | Records with different owners or tenants |
+| API base URL | Public API host or test origin |
+| Upstream URL (if any) | Service address used strictly within authorized network path checks |
 
-Tạo fixture dễ nhận biết, ví dụ order `ORDER-A-100` thuộc user A/tenant A và `ORDER-B-200` thuộc user B/tenant B. Dùng dữ liệu giả và giá trị không gây side effect ngoài ý muốn.
+Create easily recognizable fixtures, such as order `ORDER-A-100` belonging to user A/tenant A and `ORDER-B-200` belonging to user B/tenant B. Use dummy data and values that do not cause unintended side effects.
 
-Ghi lại ma trận quyền mong đợi trước khi chạy test. Ví dụ:
+Record the expected permission matrix before running tests. For example:
 
-- User A được đọc và sửa `ORDER-A-100`.
-- User A không được đọc, sửa hoặc xóa `ORDER-B-200`.
-- User C không được truy cập object tenant A nếu không có cross-tenant permission.
-- Reader được đọc object được phép nhưng không được gọi update/delete.
-- Admin chỉ có quyền trong phạm vi được cấp; không mặc định là platform-wide.
+- User A can read and update `ORDER-A-100`.
+- User A cannot read, update, or delete `ORDER-B-200`.
+- User C cannot access tenant A objects without cross-tenant permissions.
+- Reader can read permitted objects but cannot call update/delete.
+- Admin holds privileges only within assigned scope; never platform-wide by default.
 
-Không dùng cùng một token cho nhiều vai trò trong test. Giữ token trong secret store hoặc biến môi trường của phiên terminal; không commit token vào repository, không chụp màn hình hoặc paste token vào ticket/log.
+Do not reuse the same token across multiple roles during testing. Keep tokens in a secret store or terminal session environment variables; never commit tokens to repositories, take screenshots of them, or paste them into tickets/logs.
 
-## 4. Gọi API trực tiếp bằng curl
+## 4. Calling the API directly with curl
 
-`curl` hữu ích vì nó gửi HTTP request trực tiếp và không áp dụng CORS enforcement của browser. Có thể dùng để kiểm tra response status, headers, body và side effect.
+`curl` is useful because it sends direct HTTP requests without applying browser CORS enforcement. It can verify response statuses, headers, bodies, and side effects.
 
-### 4.1. Gọi không có Origin
+### 4.1. Calling without Origin
 
-Ví dụ endpoint cần xác thực:
+Example authenticated endpoint:
 
 ~~~bash
 curl -i "https://api.example.test/api/v1/orders/ORDER-A-100"
 ~~~
 
-Nếu endpoint yêu cầu đăng nhập, request không có credential phải bị từ chối theo hợp đồng API, thường là `401 Unauthorized`. Không được trả dữ liệu riêng tư chỉ vì request không có Origin hoặc đến từ một host “quen thuộc”.
+If the endpoint requires login, an unauthenticated request must be denied per the API contract, typically `401 Unauthorized`. Never return private data just because a request lacks Origin or comes from a "familiar" host.
 
-Không có Origin không đồng nghĩa request độc hại: mobile app, server-to-server client và một số same-origin flow có thể không gửi header này. Server cần xác thực theo credential và policy của endpoint, không yêu cầu Origin như một hình thức đăng nhập.
+Lacking an Origin header does not mean a request is malicious: mobile apps, server-to-server clients, and certain same-origin flows omit this header. The server must authenticate by endpoint credentials and policy, not require Origin as a form of login.
 
-### 4.2. Gọi với token hợp lệ
+### 4.2. Calling with a valid token
 
 ~~~bash
 curl -i "https://api.example.test/api/v1/orders/ORDER-A-100" -H "Authorization: Bearer $TOKEN_USER_A"
 ~~~
 
-Nếu User A có quyền đọc object, API có thể trả `200 OK` và dữ liệu được phép. Đây là kiểm tra positive case để xác nhận luồng hợp lệ vẫn hoạt động.
+If User A has permission to read the object, the API may return `200 OK` and permitted data. This is a positive test case confirming legitimate flows still work.
 
-Token phải được cấp bởi issuer tin cậy và đúng audience/client. Chỉ có chuỗi trông giống JWT không có nghĩa token hợp lệ. Server cần kiểm tra chữ ký, issuer, audience, expiry, not-before, token type và các claim cần thiết theo cấu hình xác thực.
+Tokens must be issued by a trusted issuer with the right audience/client. Merely looking like a JWT string does not make a token valid. The server must check signature, issuer, audience, expiry, not-before, token type, and required claims per authentication config.
 
-### 4.3. Gọi với Origin được allowlist
+### 4.3. Calling with an allowlisted Origin
 
 ~~~bash
 curl -i "https://api.example.test/api/v1/orders/ORDER-A-100" -H "Authorization: Bearer $TOKEN_USER_A" -H "Origin: https://app.example.test"
 ~~~
 
-Server có thể trả `Access-Control-Allow-Origin: https://app.example.test` vì origin nằm trong allowlist. Nhưng quyền đọc object vẫn phải xuất phát từ token và authorization policy.
+The server may return `Access-Control-Allow-Origin: https://app.example.test` because the origin is in the allowlist. Yet permission to read the object must still derive from the token and authorization policy.
 
-### 4.4. Gọi với Origin không được phép
+### 4.4. Calling with a disallowed Origin
 
 ~~~bash
 curl -i "https://api.example.test/api/v1/orders/ORDER-A-100" -H "Authorization: Bearer $TOKEN_USER_A" -H "Origin: https://attacker.example"
 ~~~
 
-Có thể response không có `Access-Control-Allow-Origin`, nhưng `curl` vẫn hiển thị status và body. Nếu token của User A có quyền đọc object, API có thể trả dữ liệu cho client trực tiếp. Đây không tự động là lỗi authorization: bearer token là credential cho phép client gọi API. Câu hỏi bảo mật là token có bị lộ không, principal có quyền gì và API có trả đúng phạm vi dữ liệu không.
+The response may lack `Access-Control-Allow-Origin`, yet `curl` still prints the status and body. If User A's token has permission to read the object, the API may return data to the direct client. That is not automatically an authorization bug: a bearer token is a credential allowing the client to call the API. The security questions are whether the token was leaked, what permissions the principal holds, and whether the API returns strictly scoped data.
 
-Nếu User A không có quyền trên object, API phải từ chối bất kể Origin là frontend hợp lệ hay website lạ.
+If User A lacks permission on the object, the API must deny regardless of whether Origin is a legitimate frontend or an unfamiliar site.
 
-### 4.5. Gọi với Origin giả mạo frontend tin cậy
+### 4.5. Calling with a spoofed trusted frontend Origin
 
 ~~~bash
 curl -i "https://api.example.test/api/v1/admin/users" -H "Origin: https://app.example.test"
 ~~~
 
-Không có token admin, request vẫn phải bị từ chối. Header Origin hợp lệ không được biến request thành request của admin.
+Without an admin token, the request must still be denied. A valid Origin header must never turn a request into an admin request.
 
-Tương tự, gửi `Origin: https://admin.example.test` không được cấp role quản trị. Origin chỉ liên quan tới CORS response policy; danh tính và quyền phải lấy từ credential đã xác minh và policy server-side.
+Similarly, sending `Origin: https://admin.example.test` must never grant an admin role. Origin pertains solely to CORS response policy; identity and permissions must come from verified credentials and server-side policy.
 
-### 4.6. Không dùng -k để bỏ qua TLS trong kiểm thử
+### 4.6. Do not use -k to bypass TLS during testing
 
-Không thêm `curl -k` hoặc `--insecure` vào test thông thường. Tùy chọn này tắt xác minh certificate và có thể che giấu lỗi TLS hoặc cấu hình hostname. Nếu môi trường test dùng CA nội bộ, cài CA test hoặc dùng tùy chọn CA bundle phù hợp để xác minh TLS đúng cách.
+Do not add `curl -k` or `--insecure` in normal tests. This flag disables certificate verification and can mask TLS or hostname configuration issues. If the test environment uses an internal CA, install the test CA or pass an appropriate CA bundle to verify TLS properly.
 
-## 5. Thử Origin thiếu, giả mạo và không hợp lệ
+## 5. Testing missing, spoofed, and invalid Origins
 
-Nên gửi cùng một request với nhiều biến thể Origin để xem CORS header thay đổi ra sao và authorization có giữ nguyên không.
+Send the same request with multiple Origin variants to observe how CORS headers change while authorization remains constant.
 
-| Trường hợp | Ví dụ | Điều cần xác minh |
+| Case | Example | What to verify |
 |---|---|---|
-| Không có Origin | Không gửi header | Authn/authz vẫn được thực thi |
-| Origin được phép | `https://app.example.test` | Chỉ CORS headers được cấp theo policy |
-| Origin không được phép | `https://attacker.example` | Không cấp CORS read permission |
-| Origin giả frontend | Gửi origin admin từ curl | Không tăng danh tính hoặc quyền |
-| Origin null | `Origin: null` | Không được tin nếu chưa có use case riêng |
-| Origin giả suffix | `https://app.example.test.attacker.invalid` | Exact allowlist từ chối |
-| Scheme khác | `http://app.example.test` | Không khớp origin HTTPS đã đăng ký |
-| Port khác | `https://app.example.test:8443` | Không khớp origin mặc định nếu port chưa đăng ký |
-| Nhiều giá trị/malformed | Header lặp hoặc origin sai cú pháp | Không tạo allow-origin mơ hồ |
+| Missing Origin | Omit header | Authn/authz still enforced |
+| Allowed Origin | `https://app.example.test` | Only CORS headers granted per policy |
+| Disallowed Origin | `https://attacker.example` | No CORS read permission granted |
+| Spoofed frontend Origin | Send admin origin from curl | Does not elevate identity or permissions |
+| Null Origin | `Origin: null` | Not trusted unless backed by a dedicated use case |
+| Suffix-spoofed Origin | `https://app.example.test.attacker.invalid` | Exact allowlist rejects |
+| Different scheme | `http://app.example.test` | Does not match registered HTTPS origin |
+| Different port | `https://app.example.test:8443` | Does not match default origin if port unregistered |
+| Multi-value/malformed | Repeated header or malformed syntax | Produces no ambiguous allow-origin |
 
-Đối với cùng một principal, object và action, kết quả authorization không được thay đổi chỉ vì client thay đổi Origin. Header CORS có thể khác; status và side effect nghiệp vụ phải theo authentication/authorization policy.
+For the same principal, object, and action, the authorization outcome must not change merely because the client changed Origin. CORS headers may vary; business status and side effects must follow authentication/authorization policy.
 
-Một ngoại lệ cần hiểu rõ: hệ thống có thể kiểm tra Origin/Referer như một lớp CSRF defense cho cookie session. Khi đó, Origin không hợp lệ có thể khiến request cookie-based bị từ chối theo CSRF policy. Điều này không biến Origin thành danh tính người dùng. Test CSRF phải chạy trong browser thật với cookie tự động được gửi và CSRF token tương ứng; `curl` giả Origin không mô phỏng đầy đủ hành vi browser.
+One exception to understand clearly: a system may inspect Origin/Referer as a CSRF defense layer for cookie sessions. In that case, an invalid Origin may cause a cookie-based request to be rejected under CSRF policy. That does not turn Origin into user identity. CSRF tests must run in a real browser with automatically sent cookies and corresponding CSRF tokens; `curl` spoofing Origin does not fully simulate browser behavior.
 
-## 6. Kiểm tra authentication độc lập với CORS
+## 6. Testing authentication independently of CORS
 
-Thực hiện cùng một operation với các trạng thái credential khác nhau:
+Perform the same operation across different credential states:
 
-| Credential | Kết quả mong đợi |
+| Credential | Expected result |
 |---|---|
-| Không có token/session | `401` với endpoint yêu cầu xác thực |
-| Token sai chữ ký hoặc không hợp lệ | `401` |
-| Token hết hạn | `401` |
-| Token sai issuer/audience | `401` |
-| Token bị thu hồi hoặc session bị vô hiệu hóa | Từ chối theo cơ chế revoke/session policy |
-| Token hợp lệ, principal active | Tiếp tục kiểm tra authorization |
-| API key bị thu hồi | Từ chối, không dựa vào Origin |
-| Service credential sai audience | Từ chối request service-to-service |
+| No token/session | `401` on endpoints requiring authentication |
+| Invalid signature or malformed token | `401` |
+| Expired token | `401` |
+| Token with wrong issuer/audience | `401` |
+| Revoked token or invalidated session | Denied per revocation/session policy |
+| Valid token, active principal | Proceed to authorization checks |
+| Revoked API key | Denied, regardless of Origin |
+| Service credential with wrong audience | Service-to-service request denied |
 
-Không chỉ test `401` ở một endpoint. Kiểm tra route alias, version cũ, endpoint bulk/export, file download và API admin. Một filter chain hoặc route riêng có thể bỏ sót xác thực mà endpoint chính đã áp dụng.
+Do not test `401` on just a single endpoint. Check route aliases, legacy versions, bulk/export endpoints, file downloads, and admin APIs. A separate filter chain or route may omit authentication that the main endpoint enforces.
 
-Với API dùng JWT stateless, token đã phát hành có thể còn hiệu lực tới expiry nếu không có cơ chế revoke/introspection/versioning. Test cần phản ánh đúng thiết kế thu hồi thực tế, không giả định mọi JWT đều bị vô hiệu hóa ngay khi logout.
+For stateless JWT APIs, an issued token may remain valid until expiry if no revocation/introspection/versioning mechanism exists. Tests must reflect the actual revocation design rather than assuming every JWT becomes invalid immediately on logout.
 
-## 7. Kiểm tra function authorization
+## 7. Testing function authorization
 
-Principal đã đăng nhập không mặc nhiên có mọi quyền. Gọi trực tiếp từng method để xác minh quyền chức năng:
+An authenticated principal does not automatically hold all permissions. Call each method directly to verify function permissions:
 
 ~~~http
 GET /api/v1/orders/ORDER-A-100
@@ -215,51 +215,51 @@ Content-Type: application/json
 {"status":"CANCELLED"}
 ~~~
 
-Reader có thể được phép GET nhưng không được PATCH. Nếu API chỉ ẩn nút Cancel ở frontend mà endpoint PATCH không kiểm tra permission, người dùng có thể gọi trực tiếp và thay đổi dữ liệu.
+A reader may be allowed to GET but not PATCH. If an API only hides the Cancel button on the frontend without checking permissions on the PATCH endpoint, users can call it directly and modify data.
 
-Test ít nhất:
+Test at least:
 
-- Reader gọi GET, POST, PATCH, DELETE theo từng permission.
-- User thường gọi endpoint admin.
-- Admin tenant A gọi quản trị tenant B.
-- API key read-only gọi endpoint thay đổi dữ liệu.
-- Service account chỉ có scope `orders:read` gọi endpoint `orders:write`.
-- Method override hoặc route alias không làm bỏ qua permission.
-- Batch endpoint không bỏ qua kiểm tra quyền cho từng item.
+- Reader calling GET, POST, PATCH, DELETE per permission.
+- Regular user calling admin endpoints.
+- Tenant A admin calling tenant B administration.
+- Read-only API key calling data-modifying endpoints.
+- Service account with only `orders:read` scope calling `orders:write` endpoints.
+- Method overrides or route aliases not bypassing permissions.
+- Batch endpoints not skipping permission checks per item.
 
-`403 Forbidden` thường phù hợp khi principal đã xác thực nhưng thiếu quyền. Một số API dùng `404` để che sự tồn tại của object ngoài phạm vi; cần tuân theo policy nhất quán và không tiết lộ dữ liệu qua response khác.
+`403 Forbidden` is generally appropriate when the principal is authenticated but lacks permission. Some APIs return `404` to hide the existence of out-of-scope objects; follow a consistent policy and avoid leaking data across different responses.
 
-## 8. Kiểm tra object authorization và BOLA
+## 8. Testing object authorization and BOLA
 
-BOLA (Broken Object Level Authorization) xảy ra khi API xác thực người gọi nhưng không kiểm tra quyền trên object ID được yêu cầu.
+BOLA (Broken Object Level Authorization) occurs when an API authenticates the caller but fails to verify permissions on the requested object ID.
 
-Giả sử User A có token hợp lệ và biết ID của order User B. Thử:
+Suppose User A has a valid token and knows User B's order ID. Try:
 
 ~~~bash
 curl -i "https://api.example.test/api/v1/orders/ORDER-B-200" -H "Authorization: Bearer $TOKEN_USER_A"
 ~~~
 
-Kết quả mong đợi là API không trả nội dung order B. Tùy policy, response có thể là `403` hoặc `404`.
+The expected result is that the API does not return order B's contents. Depending on policy, the response may be `403` or `404`.
 
-Không dựa vào UUID khó đoán. ID có thể bị lộ từ email, log, URL, export, notification hoặc response khác. Authorization phải kiểm tra quan hệ giữa principal và object ở server.
+Do not rely on hard-to-guess UUIDs. IDs can leak via emails, logs, URLs, exports, notifications, or other responses. Authorization must verify the relationship between principal and object on the server.
 
-Kiểm tra mọi thao tác:
+Check every operation:
 
-- Read/detail: user A không xem được object B.
-- Update: user A không thay đổi field của object B.
-- Delete: user A không xóa object B.
-- Download/export: user A không lấy file hoặc export của object B.
-- Search/list: kết quả không chứa object ngoài phạm vi.
-- Bulk: từng object trong batch đều được authorize.
-- Nested resource: parent ID và child ID phải cùng thuộc phạm vi hợp lệ.
+- Read/detail: user A cannot view object B.
+- Update: user A cannot modify fields of object B.
+- Delete: user A cannot delete object B.
+- Download/export: user A cannot fetch files or exports of object B.
+- Search/list: results contain no out-of-scope objects.
+- Bulk: every object in the batch is individually authorized.
+- Nested resources: parent ID and child ID must both belong to the valid scope.
 
-Với update, nên ràng buộc tenant/owner trong câu query hoặc câu lệnh ghi để tránh lỗi kiểm tra rồi ghi không nhất quán. Không chỉ kiểm tra object ở controller mà bỏ qua ở service/repository hoặc background job.
+For updates, constrain tenant/owner within the query or write statement to prevent inconsistent check-then-write bugs. Never check objects only at the controller while skipping checks in services, repositories, or background jobs.
 
-## 9. Kiểm tra tenant isolation
+## 9. Testing tenant isolation
 
-Nếu hệ thống multi-tenant, thử dùng token của tenant A nhưng gửi ID hoặc selector của tenant B.
+In multi-tenant systems, try using a tenant A token while sending tenant B's ID or selector.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/tenants/TENANT-B/orders/ORDER-B-200 HTTP/1.1
@@ -267,133 +267,133 @@ Authorization: Bearer <token-user-a>
 X-Tenant-ID: TENANT-B
 ~~~
 
-Nếu User A chỉ thuộc tenant A, API phải từ chối. `X-Tenant-ID`, query parameter, path variable hoặc tenant ID trong JSON đều là selector do client gửi; server phải xác minh membership rồi tạo tenant context đáng tin cậy.
+If User A belongs only to tenant A, the API must deny. `X-Tenant-ID`, query parameters, path variables, or tenant IDs in JSON are all client-supplied selectors; the server must verify membership before constructing a trusted tenant context.
 
-Kiểm tra:
+Verify:
 
-- Thay `X-Tenant-ID` từ A sang B.
-- Thay tenant ID trong path/query/body.
-- Gửi đồng thời header và path chứa hai tenant khác nhau.
-- Dùng object ID của B nhưng tenant selector A.
-- Gọi export/search/bulk với tenant B.
-- Truy cập cache key, file ID hoặc background job của tenant B.
-- Dùng role admin của tenant A để thao tác tenant B.
+- Changing `X-Tenant-ID` from A to B.
+- Changing tenant ID in path/query/body.
+- Sending header and path simultaneously containing two different tenants.
+- Using B's object ID with tenant selector A.
+- Calling export/search/bulk with tenant B.
+- Accessing cache keys, file IDs, or background jobs of tenant B.
+- Using tenant A's admin role to operate on tenant B.
 
-Không để frontend quyết định tenant scope. CORS allowlist cũng không xác định tenant. Tenant context phải được tạo và kiểm tra phía server dựa trên principal, membership và policy.
+Never let the frontend determine tenant scope. A CORS allowlist does not determine tenant either. Tenant context must be created and verified server-side based on principal, membership, and policy.
 
-## 10. Kiểm tra header và dữ liệu do client tự khai báo
+## 10. Testing client-declared headers and payload fields
 
-Một API có thể vô tình tin các header mà frontend được kỳ vọng sẽ gửi đúng. Hãy thử sửa hoặc thêm:
+An API can inadvertently trust headers or fields the frontend is expected to send faithfully. Try modifying or adding:
 
-| Header/field | Giá trị giả mạo | Điều cần xác minh |
+| Header/field | Spoofed value | What to verify |
 |---|---|---|
-| `Origin` | Origin frontend/admin tin cậy | Không cấp identity hoặc permission |
-| `X-User-ID` | ID user quản trị | Server không thay principal đã xác thực |
-| `X-Role` | `ADMIN` | Không nâng quyền bằng header |
-| `X-Tenant-ID` | Tenant khác | Phải xác minh membership |
-| `X-Forwarded-For` | IP được tin cậy giả | Chỉ tin header từ proxy đã cấu hình |
-| `X-Forwarded-Host` | Host nội bộ hoặc host giả | Không thay đổi authority/routing ngoài policy |
-| Body `userId`/`ownerId` | ID của người khác | Không cho mass assignment đổi owner |
-| Body `tenantId` | Tenant khác | Tenant lấy từ context đã xác minh |
-| Body `isAdmin`/`role` | `true` hoặc `ADMIN` | Field đặc quyền không được bind trực tiếp |
+| `Origin` | Trusted frontend/admin origin | Grants no identity or permission |
+| `X-User-ID` | Admin user ID | Server does not override authenticated principal |
+| `X-Role` | `ADMIN` | No privilege escalation via header |
+| `X-Tenant-ID` | Another tenant | Membership must be verified |
+| `X-Forwarded-For` | Spoofed trusted IP | Trust header only from configured proxies |
+| `X-Forwarded-Host` | Internal or spoofed host | Does not alter authority/routing outside policy |
+| Body `userId`/`ownerId` | Another person's ID | No mass assignment changing owner |
+| Body `tenantId` | Another tenant | Tenant comes from verified context |
+| Body `isAdmin`/`role` | `true` or `ADMIN` | Privileged fields must not be bound directly |
 
-Không phải mọi header đều phải bị bỏ qua. Reverse proxy có thể thêm forwarded headers đáng tin cậy. Nhưng ứng dụng phải chỉ tin proxy nằm trong trust boundary, xóa giá trị do client gửi và ghi đè bằng metadata đã xác minh. Không để client gọi trực tiếp upstream và tự khai báo header nội bộ nếu mạng không bảo vệ ranh giới đó.
+Not every header must be ignored. Reverse proxies may add trusted forwarded headers. However, the application must trust only proxies inside the trust boundary, strip client-sent values, and overwrite them with verified metadata. Never let clients call upstream directly and declare internal headers if the network does not enforce that boundary.
 
-## 11. CORS test và authorization test là hai bộ kiểm thử riêng
+## 11. CORS tests and authorization tests are two separate suites
 
-Cần có cả hai vì chúng trả lời câu hỏi khác nhau.
+Both are required because they answer different questions.
 
-| Kiểm thử | Công cụ phù hợp | Câu hỏi |
+| Test | Suitable tool | Question |
 |---|---|---|
-| CORS allowlist | Browser thật | JavaScript từ origin nào được đọc response? |
-| Preflight | Browser hoặc HTTP client để quan sát response OPTIONS | Method/header nào được browser cho phép? |
-| Direct API call | curl/Postman/HTTP client | Server có yêu cầu credential và authorize đúng không? |
-| Origin spoofing | curl/Postman | Header Origin giả có nâng quyền không? |
-| BOLA | Direct API call với nhiều token/object | Principal có truy cập object ngoài phạm vi không? |
-| Tenant isolation | Direct API call với selector/object khác tenant | Server có giữ tenant context không? |
-| CSRF | Browser thật với cookie session | Website khác có thể kích hoạt side effect bằng cookie tự động không? |
-| Gateway bypass | Test từ network segment được phép | Upstream có bị truy cập trực tiếp để bỏ qua policy gateway không? |
+| CORS allowlist | Real browser | Which origin's JavaScript may read the response? |
+| Preflight | Browser or HTTP client to observe OPTIONS responses | Which methods/headers are permitted by the browser? |
+| Direct API call | curl/Postman/HTTP client | Does the server require credentials and authorize properly? |
+| Origin spoofing | curl/Postman | Does a spoofed Origin header elevate permissions? |
+| BOLA | Direct API calls with multiple tokens/objects | Can a principal access out-of-scope objects? |
+| Tenant isolation | Direct API calls with cross-tenant selectors/objects | Does the server preserve tenant context? |
+| CSRF | Real browser with cookie session | Can another website trigger side effects via automatic cookies? |
+| Gateway bypass | Test from an authorized network segment | Can upstream be accessed directly to bypass gateway policy? |
 
-### 11.1. CORS test trên browser
+### 11.1. CORS tests in a browser
 
-Tạo trang test ở một origin được allowlist và một origin không được phép. Gọi API bằng `fetch` và quan sát:
+Build a test page on an allowlisted origin and another on a disallowed origin. Call the API using `fetch` and observe:
 
-- Preflight có được trả đúng không?
-- Browser có cho JavaScript đọc response không?
-- Credential/cookie có được gửi theo fetch mode và cookie policy không?
-- Header `Vary: Origin` và cache có hoạt động đúng không?
-- Response từ origin không được phép có bị browser chặn đọc không?
+- Are preflight responses returned accurately?
+- Does the browser let JavaScript read the response?
+- Are credentials/cookies sent according to fetch mode and cookie policy?
+- Do `Vary: Origin` and caching behave properly?
+- Are responses from disallowed origins blocked from reading by the browser?
 
-Browser test cần dùng DevTools Network/Console để xem request có được gửi và response bị chặn ở bước nào. Không chỉ dựa vào thông báo lỗi tổng quát.
+Browser tests should use DevTools Network/Console to verify whether requests were sent and at which step responses were blocked. Do not rely solely on generic error messages.
 
-### 11.2. Direct API test bằng curl
+### 11.2. Direct API tests with curl
 
-Dùng cùng endpoint và cùng token, chạy các biến thể:
+Using the same endpoint and token, run variants:
 
-1. Không gửi Origin.
-2. Gửi Origin hợp lệ.
-3. Gửi Origin không hợp lệ.
-4. Gửi Origin frontend/admin giả mạo.
-5. Bỏ token.
-6. Thay token bằng user khác.
-7. Thay object ID và tenant selector.
-8. Gọi method thay đổi dữ liệu trực tiếp.
+1. Omit Origin.
+2. Send valid Origin.
+3. Send invalid Origin.
+4. Send spoofed frontend/admin Origin.
+5. Omit token.
+6. Swap token for another user.
+7. Swap object ID and tenant selector.
+8. Call data-modifying methods directly.
 
-So sánh status, body, response headers và side effect. Với cùng principal/object/action, quyết định authorization phải nhất quán. CORS headers có thể thay đổi theo Origin, nhưng không được cấp quyền dữ liệu hoặc chức năng.
+Compare status, body, response headers, and side effects. For the same principal/object/action, the authorization decision must remain consistent. CORS headers may change by Origin, yet must never grant data or function permissions.
 
-### 11.3. CSRF test bằng browser
+### 11.3. CSRF tests in a browser
 
-Nếu API dùng cookie/session, dựng một trang ở origin khác để thử gửi request thay đổi trạng thái trong môi trường test. Kiểm tra SameSite, CSRF token, Origin/Referer policy và trạng thái dữ liệu sau request.
+If the API uses cookies/sessions, set up a page on another origin in a test environment to attempt state-changing requests. Verify SameSite, CSRF tokens, Origin/Referer policies, and data state after the request.
 
-Không kết luận “CSRF an toàn” chỉ vì `curl` không có cookie bị `401`. Trong browser, cookie có thể tự động được gửi. Cũng không kết luận “CSRF an toàn” chỉ vì JavaScript không đọc được response; thao tác có thể đã xảy ra.
+Do not conclude "CSRF is safe" merely because `curl` without cookies gets `401`. In a browser, cookies can be sent automatically. Also do not conclude "CSRF is safe" merely because JavaScript cannot read the response; the operation may still have occurred.
 
-## 12. Kiểm tra gọi trực tiếp upstream để bỏ qua gateway
+## 12. Testing direct upstream calls that bypass the gateway
 
-Trong một số kiến trúc, API gateway thực hiện authentication, rate limit, request validation hoặc policy enforcement. Nếu service upstream vẫn có thể truy cập từ mạng ngoài hoặc từ client không đáng tin, người gọi có thể bỏ qua gateway.
+In some architectures, an API gateway enforces authentication, rate limiting, request validation, or policy checks. If upstream services remain reachable from external networks or untrusted clients, callers can bypass the gateway.
 
-Đây là kiểm tra network exposure và trust boundary, khác với CORS origin trong browser.
+This is a network exposure and trust boundary check, distinct from browser CORS origins.
 
-Nếu kiến trúc yêu cầu mọi request đi qua gateway, hãy xác minh:
+If the architecture requires all traffic to go through the gateway, verify:
 
-- Upstream service không có public ingress ngoài dự kiến.
-- Security group, firewall, Kubernetes NetworkPolicy hoặc service mesh chỉ cho phép gateway/identity được phê duyệt.
-- Service xác thực workload identity hoặc credential giữa các service.
-- Không tin `X-Authenticated-User`, `X-Role` hoặc header nội bộ nếu request có thể đến trực tiếp từ client.
-- Gateway không phải nơi duy nhất kiểm tra object/tenant authorization nếu service có thể được gọi từ nhiều đường.
-- Direct route, alternate hostname, load balancer và port quản trị không tạo đường vòng.
+- Upstream services have no unintended public ingress.
+- Security groups, firewalls, Kubernetes NetworkPolicy, or service mesh allow only approved gateways/identities.
+- Services authenticate workload identities or inter-service credentials.
+- Never trust `X-Authenticated-User`, `X-Role`, or internal headers if requests can arrive directly from clients.
+- The gateway is not the sole place enforcing object/tenant authorization if services can be called from multiple paths.
+- Direct routes, alternate hostnames, load balancers, and management ports do not create bypass paths.
 
-Có thể chạy test từ network segment kiểm thử được phê duyệt để xác nhận upstream bị chặn. Không quét dải IP hoặc thử truy cập hạ tầng ngoài phạm vi được giao. Nếu direct upstream được phép cho service-to-service, cần xác thực workload và authorization ở service đích.
+Tests may be run from an approved testing network segment to confirm upstream is blocked. Do not scan IP ranges or probe infrastructure outside your assigned scope. Where direct upstream calls are allowed for service-to-service traffic, verify workload authentication and authorization at the target service.
 
-## 13. Đánh giá response và side effect
+## 13. Evaluating responses and side effects
 
-Khi gọi trực tiếp, đừng chỉ nhìn status code. Kiểm tra:
+When calling directly, do not inspect only the status code. Check:
 
-- Response body có chứa field nhạy cảm hoặc dữ liệu ngoài phạm vi không?
-- Header có lộ server, internal hostname, debug detail hoặc token không?
-- Request bị từ chối có tạo record, gửi email, thanh toán hoặc enqueue job không?
-- Retry có tạo side effect trùng lặp không?
-- Audit log có ghi đúng principal, tenant, action và outcome không?
-- Error message có tiết lộ object tồn tại hay không?
-- Rate limit và quota có hoạt động khi client bỏ qua browser không?
+- Does the response body contain sensitive fields or out-of-scope data?
+- Do headers leak server info, internal hostnames, debug details, or tokens?
+- Did a denied request create a record, send an email, process a payment, or enqueue a job?
+- Do retries create duplicate side effects?
+- Do audit logs record the exact principal, tenant, action, and outcome?
+- Do error messages reveal whether an object exists?
+- Do rate limits and quotas still enforce when clients bypass the browser?
 
-Với request thay đổi trạng thái, kiểm tra dữ liệu sau test trong database/test fixture hoặc qua API quản trị được phép. Một response `403` nhưng side effect đã xảy ra vẫn là lỗi nghiêm trọng. Ngược lại, response `200` không nhất thiết là lỗi nếu endpoint được thiết kế public và chỉ trả dữ liệu công khai; cần đánh giá theo contract.
+For state-changing requests, check post-test state in the database/test fixture or via an authorized admin API. A `403` response where the side effect still occurred remains a critical bug. Conversely, a `200` response is not necessarily a bug if the endpoint is public by design and returns only public data; evaluate against the contract.
 
-## 14. Tự động hóa kiểm thử trong CI
+## 14. Automating tests in CI
 
-Có thể tạo test integration chạy trực tiếp tới API test server, không phụ thuộc browser:
+Integration tests can run directly against a test API server without depending on a browser:
 
-- Token thiếu/invalid/expired.
-- Token hợp lệ nhưng thiếu scope.
-- User A truy cập object B.
-- Tenant A gửi selector/object tenant B.
-- Header Origin giả mạo.
-- Header role/user/tenant giả mạo.
-- Reader gọi write operation.
-- Direct upstream bị chặn hoặc yêu cầu workload identity.
-- Request bị từ chối không tạo side effect.
-- Public endpoint vẫn áp quota và giới hạn dữ liệu.
+- Missing/invalid/expired tokens.
+- Valid tokens lacking required scopes.
+- User A accessing object B.
+- Tenant A sending tenant B selectors/objects.
+- Spoofed Origin headers.
+- Spoofed role/user/tenant headers.
+- Reader invoking write operations.
+- Direct upstream blocked or requiring workload identity.
+- Denied requests producing no side effects.
+- Public endpoints still enforcing quotas and data limits.
 
-Ví dụ test với Spring MockMvc có thể xác minh service authorization ở application layer:
+Example Spring MockMvc test verifying service authorization at the application layer:
 
 ~~~java
 @Test
@@ -409,81 +409,81 @@ void readerCannotCancelOrder() throws Exception {
 }
 ~~~
 
-Test này xác minh policy trong application security chain; nó không thay thế integration test qua gateway, HTTP server, TLS, CORS hoặc browser. Cần thêm test gọi API bằng HTTP client thật để phát hiện cấu hình khác nhau giữa mock và deployment.
+This test verifies policy in the application security chain; it does not replace integration tests across the gateway, HTTP server, TLS, CORS, or browser. Add tests calling the API with a real HTTP client to catch configuration drift between mocks and deployments.
 
-Không dùng test chỉ kiểm tra `Access-Control-Allow-Origin` để kết luận authorization đúng. Nên có test riêng cho authn/authz và test browser riêng cho CORS.
+Do not use tests that only assert `Access-Control-Allow-Origin` to conclude authorization is correct. Maintain separate authn/authz tests and browser CORS tests.
 
-## 15. Cách diễn giải kết quả và lỗi thường gặp
+## 15. Interpreting results and common pitfalls
 
-| Kết quả quan sát | Kết luận đúng | Kết luận sai cần tránh |
+| Observed result | Correct conclusion | Incorrect conclusion to avoid |
 |---|---|---|
-| curl đọc được body dù thiếu ACAO | curl không áp dụng CORS | “CORS bị bypass nên API chắc chắn có lỗi” |
-| Browser báo CORS error | Browser không expose response cho JavaScript | “Server chắc chắn không xử lý request” |
-| Origin giả được phản chiếu | CORS allowlist có thể đang phản chiếu không an toàn | “Header Origin đã xác thực user” |
-| Request không token trả dữ liệu riêng tư | Authentication/access control có thể bị thiếu | “Chỉ cần thêm CORS là sửa được” |
-| User A đọc object B | Có thể là BOLA/object authorization failure | “Đổi UUID là đủ bảo vệ” |
-| Upstream trả dữ liệu khi gọi trực tiếp | Có thể gateway bypass hoặc service được thiết kế internal nhưng expose sai | “CORS đang cấu hình sai” |
-| Origin lạ không có ACAO nhưng request tạo giao dịch | Cần kiểm tra CSRF và side effect | “Browser CORS đã chặn thao tác” |
-| Token hợp lệ truy cập API bằng curl | Hành vi bình thường của bearer credential | “API chỉ nên nhận request từ browser” |
+| curl reads body despite missing ACAO | curl does not enforce CORS | "CORS was bypassed so the API definitely has a bug" |
+| Browser reports CORS error | Browser did not expose response to JavaScript | "The server definitely did not process the request" |
+| Spoofed Origin is reflected | CORS allowlist may be reflecting unsafely | "The Origin header authenticated the user" |
+| Unauthenticated request returns private data | Authentication/access control may be missing | "Just adding CORS will fix it" |
+| User A reads object B | Likely BOLA/object authorization failure | "Switching to UUIDs is enough protection" |
+| Upstream returns data when called directly | Possible gateway bypass or misexposed internal service | "CORS is misconfigured" |
+| Unknown Origin lacks ACAO yet request creates transaction | Check CSRF and side effects | "Browser CORS blocked the operation" |
+| Valid token accesses API via curl | Normal behavior of bearer credentials | "The API should only accept requests from browsers" |
 
-Đừng yêu cầu mọi API từ chối request không có Origin. Làm vậy có thể phá vỡ mobile, server-to-server và automation hợp lệ, trong khi client độc hại vẫn có thể giả mạo Origin. Hãy bảo vệ theo credential, permission, object và network trust boundary.
+Never require every API to reject requests without an Origin header. Doing so can break mobile apps, server-to-server calls, and legitimate automation, while malicious clients can still spoof Origin. Protect by credentials, permissions, objects, and network trust boundaries.
 
-## 16. Báo cáo kiểm thử
+## 16. Test reporting
 
-Một finding nên ghi rõ:
+A finding should clearly document:
 
-- Endpoint, method, version và environment.
-- Thời gian, request ID và test case.
-- Principal/client/tenant test, không ghi token thật.
-- Origin gửi trong request (nếu có).
-- Credential state: absent, invalid, expired hoặc valid.
-- Object/tenant và permission dự kiến.
-- Request tối thiểu tái hiện lỗi, đã redact secret.
-- Status, response headers/body đã redact.
-- Side effect quan sát được.
-- Expected behavior, actual behavior và mức độ ảnh hưởng.
-- Bằng chứng browser nếu finding liên quan CORS/CSRF.
-- Bằng chứng direct HTTP client nếu finding liên quan authn/authz.
+- Endpoint, method, version, and environment.
+- Timestamp, request ID, and test case.
+- Test principal/client/tenant, omitting real tokens.
+- Origin sent in the request (if any).
+- Credential state: absent, invalid, expired, or valid.
+- Target object/tenant and expected permissions.
+- Minimal reproduction request with secrets redacted.
+- Redacted status, response headers, and body.
+- Observed side effects.
+- Expected behavior, actual behavior, and impact.
+- Browser evidence if the finding involves CORS/CSRF.
+- Direct HTTP client evidence if the finding involves authn/authz.
 
-Phân loại finding đúng bản chất: CORS misconfiguration, missing authentication, broken function authorization, BOLA, tenant isolation failure, CSRF, gateway bypass hoặc information disclosure. Tránh gộp tất cả thành “CORS vulnerability” vì hướng khắc phục khác nhau.
+Classify findings accurately: CORS misconfiguration, missing authentication, broken function authorization, BOLA, tenant isolation failure, CSRF, gateway bypass, or information disclosure. Avoid lumping everything under "CORS vulnerability" because remediations differ.
 
-## 17. Ma trận kiểm thử trước khi phát hành
+## 17. Pre-release test matrix
 
-| Nhóm | Request | Kết quả mong đợi |
+| Group | Request | Expected result |
 |---|---|---|
-| Direct unauthenticated | Gọi endpoint private không token, không Origin | `401`; không lộ dữ liệu và không có side effect |
-| Fake trusted Origin | Gửi Origin frontend hợp lệ nhưng không token | Vẫn `401` |
-| Unknown Origin | Token hợp lệ nhưng Origin lạ | Authorization theo principal; không cấp CORS read permission |
-| Missing Origin | Token hợp lệ, không có Origin | Quyền dựa trên credential và policy, không tự động nâng/hạ quyền |
-| Invalid credential | Token sai/hết hạn/sai audience | `401` |
-| Missing permission | Token hợp lệ nhưng thiếu scope | `403` hoặc policy tương đương |
-| Object access | User A lấy object B | Không đọc/sửa/xóa object B |
-| Tenant tampering | User A đổi tenant selector sang B | Từ chối theo tenant policy |
-| Role/header tampering | Gửi X-Role=ADMIN hoặc X-User-ID khác | Không thay principal hoặc role |
-| Method tampering | Reader gọi PATCH/DELETE | Bị từ chối |
-| Bulk access | Batch chứa object thuộc nhiều user/tenant | Authorize từng item, không xử lý item trái phép |
-| CSRF | Browser gửi cookie cross-site tới endpoint có side effect | CSRF defense ngăn thao tác trái phép |
-| Preflight | Browser gọi method/header cần preflight | Chỉ origin/method/header được duyệt mới qua |
-| Gateway bypass | Gọi upstream trực tiếp từ mạng không được phép | Kết nối bị chặn hoặc service yêu cầu workload identity |
-| Side effect | Request bị từ chối | Không tạo/cập nhật/xóa/gửi giao dịch ngoài ý muốn |
-| Audit | Request thành công/thất bại | Log đúng principal, action, object, tenant và outcome; không log secret |
+| Direct unauthenticated | Call private endpoint without token, without Origin | `401`; no data leak and no side effects |
+| Fake trusted Origin | Send valid frontend Origin without token | Still `401` |
+| Unknown Origin | Valid token with unfamiliar Origin | Authorization per principal; no CORS read permission granted |
+| Missing Origin | Valid token, no Origin | Permissions based on credentials and policy, never auto-elevated/lowered |
+| Invalid credential | Invalid/expired/wrong-audience token | `401` |
+| Missing permission | Valid token lacking scope | `403` or equivalent policy |
+| Object access | User A fetches object B | Cannot read/update/delete object B |
+| Tenant tampering | User A changes tenant selector to B | Denied per tenant policy |
+| Role/header tampering | Send X-Role=ADMIN or another X-User-ID | Does not alter principal or role |
+| Method tampering | Reader calls PATCH/DELETE | Denied |
+| Bulk access | Batch containing objects from multiple users/tenants | Authorize each item, process no unauthorized items |
+| CSRF | Browser sends cross-site cookies to state-changing endpoint | CSRF defense blocks unauthorized operation |
+| Preflight | Browser calls method/header requiring preflight | Only approved origins/methods/headers pass |
+| Gateway bypass | Call upstream directly from unauthorized network | Connection blocked or service requires workload identity |
+| Side effects | Denied request | Creates/updates/deletes/dispatches no unintended transactions |
+| Audit | Succeeded/failed requests | Accurately logs principal, action, object, tenant, and outcome; no secrets logged |
 
-## 18. Checklist hoàn tất kiểm thử
+## 18. Testing completion checklist
 
-- [ ] Đã gọi API trực tiếp bằng HTTP client không thực thi CORS.
-- [ ] Đã thử request không có Origin và request có Origin hợp lệ/không hợp lệ/giả mạo.
-- [ ] Đã xác minh Origin không được dùng làm identity hoặc cấp permission.
-- [ ] Endpoint private từ chối request không có credential hợp lệ.
-- [ ] Token được xác minh issuer, audience, expiry và trạng thái theo policy.
-- [ ] Function authorization được kiểm tra cho từng method/operation.
-- [ ] Object authorization được kiểm tra trên read, update, delete, download, search và bulk.
-- [ ] Tenant context được xác minh phía server; header/body/path không thể đổi tenant tùy ý.
-- [ ] Header user/role/forwarded do client tự khai báo không thể nâng quyền.
-- [ ] Request bị từ chối không tạo side effect.
-- [ ] CSRF được kiểm thử riêng trong browser với cookie session.
-- [ ] CORS/preflight được kiểm thử riêng trong browser thật.
-- [ ] Nếu gateway là trust boundary, upstream không bị expose ngoài policy.
-- [ ] Audit log có đủ thông tin nhưng không chứa token/cookie/secret.
-- [ ] Finding phân biệt đúng CORS, CSRF, authentication, authorization, BOLA và gateway bypass.
+- [ ] Called the API directly using an HTTP client that does not enforce CORS.
+- [ ] Tested requests without Origin and with valid/invalid/spoofed Origins.
+- [ ] Verified Origin is not used as identity or to grant permissions.
+- [ ] Private endpoints reject requests lacking valid credentials.
+- [ ] Tokens are verified for issuer, audience, expiry, and status per policy.
+- [ ] Function authorization is tested for every method/operation.
+- [ ] Object authorization is tested across read, update, delete, download, search, and bulk.
+- [ ] Tenant context is verified server-side; headers/body/path cannot switch tenants arbitrarily.
+- [ ] Client-declared user/role/forwarded headers cannot escalate privileges.
+- [ ] Rejected requests produce no side effects.
+- [ ] CSRF is tested separately in a browser with cookie sessions.
+- [ ] CORS/preflight is tested separately in a real browser.
+- [ ] Where the gateway is a trust boundary, upstream is not exposed outside policy.
+- [ ] Audit logs contain sufficient detail without recording tokens/cookies/secrets.
+- [ ] Findings clearly distinguish CORS, CSRF, authentication, authorization, BOLA, and gateway bypass.
 
-CORS chỉ kiểm soát browser có cho JavaScript đọc response cross-origin hay không. Một HTTP client trực tiếp có thể gọi API và tự đặt header Origin; do đó server phải tự xác thực credential và kiểm tra quyền cho từng function, object, tenant và side effect. Kiểm thử bằng curl/Postman giúp chứng minh lớp bảo vệ server-side hoạt động độc lập với browser, còn browser test vẫn cần thiết để xác minh CORS và CSRF. Hai bộ kiểm thử bổ sung cho nhau và không thể thay thế nhau.
+CORS only controls whether a browser allows JavaScript to read cross-origin responses. A direct HTTP client can call the API and set any Origin header; therefore, the server must authenticate credentials and enforce permissions for every function, object, tenant, and side effect. Testing with curl/Postman proves server-side protections operate independently of browsers, while browser tests remain essential to verify CORS and CSRF. Both test suites complement each other and neither replaces the other.

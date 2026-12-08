@@ -1,225 +1,225 @@
-# Promotion schedule: bảo vệ lịch khuyến mại bằng quy tắc thời gian
+# Promotion schedule: protecting promotion schedules with time rules
 
-## Mục tiêu và phạm vi
+## Objectives and scope
 
-Promotion schedule là tập quy tắc xác định một chương trình khuyến mại có thể được sử dụng vào lúc nào. Lịch này có thể là một khoảng liên tục, nhiều khung giờ trong ngày, các ngày lặp lại hoặc một chuỗi đợt mở bán.
+A promotion schedule is the set of rules defining when a promotional campaign can be used. This schedule may be a continuous interval, multiple daily time windows, recurring days, or a series of flash-sale drops.
 
-Trong bảo mật logic nghiệp vụ, lịch khuyến mại là một điều kiện cấp quyền hưởng lợi. Kiểm tra lịch sai có thể cho phép mua trước giờ mở bán, dùng giá ưu đãi sau khi kết thúc, kéo dài suất đã giữ hoặc sử dụng lịch chưa được phê duyệt. Rủi ro vẫn tồn tại dù mọi request đều có đăng nhập và không chứa mã độc.
+In business logic security, a promotion schedule is a condition for granting benefits. Flawed schedule checks can allow purchasing before launch, using discounted prices after end time, extending held slots, or using an unapproved schedule. This risk persists even when every request is authenticated and free of malicious code.
 
-Một lịch an toàn cần phối hợp với trạng thái chương trình, quyền theo đối tượng, phiên bản chính sách, transaction, idempotency và xử lý bất đồng bộ. Đồng hồ đếm ngược hay cron job bật chương trình chỉ hỗ trợ trải nghiệm và vận hành; chúng không thay thế kiểm tra nghiệp vụ tại nơi ghi nhận quyền hưởng ưu đãi.
+A secure schedule must coordinate with campaign state, object-level authorization, policy versions, transactions, idempotency, and asynchronous processing. Countdown timers or cron jobs toggling a campaign only support UX and operations; they do not replace business checks at the point where benefit entitlement is recorded.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Biểu diễn khoảng hiệu lực với ranh giới rõ ràng, không tạo khe hở giữa các đợt.
-- Chọn nguồn thời gian tin cậy và mốc xét điều kiện trong luồng đặt hàng.
-- Phân biệt thời điểm đủ điều kiện với hạn giữ ưu đãi và hạn thanh toán.
-- Xử lý múi giờ, lịch lặp, cache cũ và tác vụ chạy trễ.
-- Ngăn sửa lịch trái quyền, phát lại yêu cầu và tranh chấp sát giờ kết thúc.
-- Thiết kế kiểm thử tình huống tấn công logic dựa trên các bất biến thời gian.
+- Represent effective windows with clear boundaries that leave no gaps between drops.
+- Choose an authoritative time source and evaluation point in the ordering flow.
+- Distinguish eligibility time from hold deadlines and payment deadlines.
+- Handle timezones, recurring schedules, stale caches, and late-running jobs.
+- Prevent unauthorized schedule edits, request replays, and race conditions near end times.
+- Design logic-attack test scenarios based on temporal invariants.
 
-## 1. Vì sao lịch khuyến mại là một ranh giới bảo mật?
+## 1. Why is a promotion schedule a security boundary?
 
-Giả sử chương trình giảm 20% chỉ nhận lượt tham gia từ 10:00 đến trước 11:00, theo múi giờ đã công bố. Kẻ lạm dụng có thể thử:
+Suppose a 20% discount campaign only accepts entries from 10:00 until before 11:00 in the published timezone. An abuser might try to:
 
-1. Đổi giờ máy hoặc trường thời gian trong request để giả là đang trong khung giờ.
-2. Giữ một báo giá trước 11:00 rồi thanh toán nhiều giờ sau.
-3. Gửi request vào hàng đợi trước 11:00 nhưng để worker tạo quyền hưởng sau giờ kết thúc.
-4. Phát lại request có timestamp cũ với một idempotency key mới.
-5. Gọi trực tiếp endpoint checkout dù nút ưu đãi đã bị ẩn.
-6. Sửa thời điểm bắt đầu, múi giờ hoặc hạn giữ qua API quản trị thiếu kiểm tra quyền.
-7. Lợi dụng cache vẫn báo chương trình hoạt động sau khi lịch được rút ngắn hoặc tạm dừng.
+1. Change the device clock or a timestamp field in the request to pretend to be inside the window.
+2. Hold a quote before 11:00 and then pay many hours later.
+3. Enqueue a request before 11:00 so a worker creates the entitlement after the end time.
+4. Replay a request carrying an old timestamp with a new idempotency key.
+5. Call the checkout endpoint directly even though the offer button is hidden.
+6. Edit the start time, timezone, or hold duration via an admin API lacking authorization checks.
+7. Exploit a cache still reporting the campaign active after the schedule was shortened or paused.
 
-Điểm chung là cố làm cho hệ thống công nhận một quyền hưởng ưu đãi ngoài điều kiện đã được cho phép. Phòng vệ phải nằm ở thao tác chấp nhận nghiệp vụ, không chỉ ở nơi hiển thị banner.
+The common thread is attempting to make the system recognize a benefit entitlement outside permitted conditions. Defense must reside in the business acceptance operation, not just where banners are rendered.
 
-### 1.1. Phân biệt các loại thời hạn
+### 1.1. Distinguishing deadline types
 
-| Thời hạn | Câu hỏi cần trả lời |
+| Deadline | Question to answer |
 | --- | --- |
-| Campaign window | Trong khoảng nào hệ thống được chấp nhận lượt hưởng ưu đãi mới? |
-| Quote expiry | Báo giá còn tham khảo hoặc được bảo đảm đến lúc nào? |
-| Reservation expiry | Một quyền đã giữ được sử dụng đến lúc nào? |
-| Payment deadline | Giao dịch thanh toán cần đạt điều kiện nào trước thời điểm nào? |
-| Fulfillment window | Khi nào hàng hóa hoặc dịch vụ được thực hiện? |
+| Campaign window | During what interval may the system accept new benefit entries? |
+| Quote expiry | Until when is a quote valid for reference or guaranteed? |
+| Reservation expiry | Until when may an already-held entitlement be used? |
+| Payment deadline | What conditions must a payment transaction meet and by when? |
+| Fulfillment window | When are goods or services delivered/fulfilled? |
 
-Các thời hạn có thể liên quan nhưng không tự đồng nhất. Một chương trình kết thúc lúc 11:00 có thể cho quyền đã giữ hợp lệ thanh toán tới 11:05. Cũng có chương trình buộc hoàn tất trước 11:00. Cả hai đều có thể là chính sách hợp lệ nếu được định nghĩa và thực thi nhất quán.
+These deadlines may relate to one another but are not automatically identical. A campaign ending at 11:00 might allow a validly held entitlement to pay until 11:05. Another campaign may force completion before 11:00. Both can be valid policies if consistently defined and enforced.
 
-## 2. Bất biến và mô hình khoảng thời gian
+## 2. Invariants and the time-interval model
 
-### 2.1. Chọn khoảng nửa kín nửa hở
+### 2.1. Choosing a half-open interval
 
-Một cách biểu diễn dễ kết hợp là:
+A composable representation is:
 
 ~~~text
 [S, E)
 
-S: thời điểm bắt đầu, được tính vào khoảng
-E: thời điểm kết thúc, không được tính vào khoảng
+S: start time, included in the interval
+E: end time, excluded from the interval
 
 eligible(t) = (S <= t) AND (t < E)
 ~~~
 
-Điều này tạo hành vi rõ ở biên:
+This yields clear behavior at the boundaries:
 
-| Thời điểm xét | Kết quả theo lịch |
+| Evaluation time | Schedule result |
 | --- | --- |
-| Trước S | Chưa được hưởng |
-| Đúng S | Được xét hưởng |
-| Giữa S và E | Được xét hưởng |
-| Đúng E | Đã hết cửa sổ nhận lượt mới |
-| Sau E | Đã hết cửa sổ nhận lượt mới |
+| Before S | Not yet eligible |
+| Exactly S | Eligible for consideration |
+| Between S and E | Eligible for consideration |
+| Exactly E | New-entry window has ended |
+| After E | New-entry window has ended |
 
-“Được xét hưởng” chưa có nghĩa chắc chắn được giảm giá. Còn phải kiểm tra đối tượng, sản phẩm, ngân sách, số lượt, trạng thái quản trị và các điều kiện khác.
+“Eligible for consideration” does not guarantee a discount. Subject, product, budget, usage limits, administrative state, and other conditions must still be checked.
 
-Hai đợt liền nhau `[10:00, 11:00)` và `[11:00, 12:00)` không cùng bao gồm thời điểm 11:00. Không cần tự tạo một khoảng hở rất nhỏ để tránh giao nhau.
+Two adjacent drops `[10:00, 11:00)` and `[11:00, 12:00)` do not both include 11:00. There is no need to invent a tiny gap to avoid overlap.
 
-### 2.2. Không biểu diễn kết thúc bằng “23:59:59.999”
+### 2.2. Do not represent end times as “23:59:59.999”
 
-Nếu chương trình có hiệu lực hết một ngày theo lịch địa phương, hãy biểu diễn điểm kết thúc bằng đầu ngày tiếp theo trong múi giờ đó.
+If a campaign is effective through the end of a local calendar day, represent the end point as the start of the following day in that timezone.
 
 ~~~text
-Bắt đầu: 00:00 ngày D
-Kết thúc không bao gồm: 00:00 ngày D + 1
+Start: 00:00 on day D
+Exclusive end: 00:00 on day D + 1
 ~~~
 
-Một mốc kiểu 23:59:59.999 phụ thuộc độ chính xác của API, runtime và cơ sở dữ liệu. Nếu hệ thống khác giữ độ chính xác cao hơn, phần thời gian còn lại sau mốc ấy có thể bị xử lý không nhất quán.
+A timestamp like 23:59:59.999 depends on API, runtime, and database precision. If another system keeps higher precision, the remaining fraction after that mark can be handled inconsistently.
 
-Quy định rõ độ chính xác lưu trữ và so sánh. Không làm tròn thời điểm xét xuống phút hoặc giây chỉ để request muộn trông như còn hợp lệ.
+Specify storage and comparison precision explicitly. Never round evaluation timestamps down to minutes or seconds just so late requests look valid.
 
-### 2.3. Các bất biến tối thiểu
+### 2.3. Minimum invariants
 
-Với mỗi phiên bản lịch:
+For each schedule version:
 
 ~~~text
 S < E
-Mọi lượt nhận ưu đãi mới có accepted_at nằm trong [S, E)
-Mọi lượt được nhận gắn với đúng phiên bản lịch và chính sách
-Không nhận lượt mới khi chương trình bị chặn theo chính sách quản trị
-Không gia hạn quyền đã giữ chỉ vì request được gửi lại
+Every accepted new benefit entry has accepted_at in [S, E)
+Every accepted entry binds to the exact schedule and policy version
+No new entries are accepted when the campaign is blocked by administrative policy
+Never extend a held entitlement merely because a request was retried
 ~~~
 
-Nếu nhiều khung giờ không được phép chồng nhau, phải bảo đảm điều đó trên phạm vi mà chương trình quy định. Nếu cho phép chồng nhau, cần quy tắc chọn hoặc cộng dồn rõ ràng; không để thứ tự duyệt bản ghi quyết định khách được giảm bao nhiêu.
+If multiple windows must not overlap, enforce that across the campaign's defined scope. If overlap is allowed, define explicit selection or stacking rules; never let record scan order decide how much discount a customer receives.
 
-Đối với chương trình không có ngày kết thúc, hãy mô hình hóa đó là một dạng chính sách được cho phép. Không ngầm coi trường kết thúc bị thiếu trong một payload hỏng là “chạy mãi mãi”.
+For campaigns with no end date, model that explicitly as an allowed policy mode. Never implicitly treat a missing end field in a malformed payload as “runs forever.”
 
-## 3. Nguồn thời gian và mốc chấp nhận nghiệp vụ
+## 3. Time sources and the business acceptance point
 
-### 3.1. Thời gian từ client là dữ liệu không có thẩm quyền
+### 3.1. Client-provided time is non-authoritative data
 
-Không dùng các nguồn sau để quyết định khách có vào đúng khung giờ hay không:
+Never use the following sources to decide whether a customer is inside the window:
 
-- Đồng hồ thiết bị, JavaScript trong trình duyệt hoặc thời gian trên ứng dụng di động.
-- Trường `requestedAt`, `checkoutStartedAt` hoặc `clientTimezone` do client gửi.
-- Header `Date` hoặc trường tương tự mà người gọi có thể tự đặt.
-- Thời điểm nằm trong URL, local storage hoặc một báo giá không được xác thực.
+- Device clocks, browser JavaScript, or mobile app time.
+- Client-sent fields like `requestedAt`, `checkoutStartedAt`, or `clientTimezone`.
+- The `Date` header or similar headers callers can set freely.
+- Timestamps embedded in URLs, local storage, or unverified quotes.
 
-Client có thể gửi thời gian để chẩn đoán hoặc hiển thị. Quyết định hưởng ưu đãi phải dựa trên nguồn thời gian phía hệ thống được chọn làm nguồn có thẩm quyền.
+Clients may send timestamps for diagnostics or display. Entitlement decisions must rely on the system time source designated as authoritative.
 
-Một token báo giá có chữ ký chống sửa vẫn có thể đã hết hạn. Chữ ký chứng minh tính toàn vẹn của nội dung, không tự chứng minh nội dung còn được phép dùng.
+A signed quote token that prevents tampering can still be expired. A signature proves content integrity, not that the content is still permitted to be used.
 
-### 3.2. Chọn mốc xét theo ý nghĩa nghiệp vụ
+### 3.2. Choosing the evaluation point by business meaning
 
-Một yêu cầu có thể đi qua nhiều thời điểm:
+A request may pass through several timestamps:
 
 ~~~text
-T1: khách bấm mua
-T2: gateway nhận request
-T3: request vào hàng đợi
-T4: dịch vụ lấy được khóa và kiểm tra điều kiện
-T5: transaction ghi nhận quyền được commit
-T6: thanh toán có kết quả
+T1: customer clicks buy
+T2: gateway receives request
+T3: request enters queue
+T4: service acquires locks and evaluates conditions
+T5: transaction recording entitlement commits
+T6: payment produces a result
 ~~~
 
-Không tự động lấy T1, T2 hoặc T3 làm thời điểm hưởng ưu đãi. Nếu chính sách chọn T4, request tới gateway trước giờ kết thúc nhưng chờ khóa tới sau giờ kết thúc phải bị từ chối nhận lượt mới.
+Do not automatically take T1, T2, or T3 as the benefit-qualifying time. If policy picks T4, a request arriving at the gateway before end time that waits on locks past end time must be rejected from receiving a new slot.
 
-Ngược lại, nếu doanh nghiệp chọn “đã được gateway tiếp nhận hợp lệ trước hạn”, cần một bản ghi tiếp nhận bền vững và có xác thực, chống phát lại, giới hạn lưu lượng và quy tắc xử lý hàng đợi. Một timestamp trong payload không đủ để thực thi chính sách đó.
+Conversely, if the business chooses “validly received at the gateway before deadline,” it needs a durable authenticated intake record, replay protection, traffic shaping, and queue-processing rules. A timestamp in a payload is insufficient to enforce that policy.
 
-Trong bài này, các ví dụ chọn **thời điểm máy chủ kiểm tra và giữ quyền trong transaction** làm `accepted_at`. Thời gian được lấy sau khi có các khóa cần thiết. Nếu transaction rollback thì chưa có lượt được chấp nhận.
+In this lesson, examples select **the moment the server checks and holds entitlement inside the transaction** as `accepted_at`. Time is read after acquiring needed locks. If the transaction rolls back, no entry was accepted.
 
-Transaction có thể commit ngay sau biên kết thúc trong khi mốc chấp nhận nằm trước biên. Đó là hệ quả của chính sách chọn mốc quyết định, cần được thống nhất với yêu cầu kinh doanh. Nếu yêu cầu là phải commit trước hạn, cần thiết kế riêng cơ chế thực thi yêu cầu đó; phép đọc đồng hồ một lần không thể chứng minh thời điểm commit tương lai.
+A transaction may commit slightly after the end boundary while its acceptance timestamp fell before the boundary. That is a consequence of choosing the decision point and must be agreed with business requirements. If the requirement is to commit before the deadline, design a dedicated mechanism to enforce it; a single clock read cannot prove future commit time.
 
-### 3.3. Lấy một mốc nhất quán cho một quyết định
+### 3.3. Taking a single consistent timestamp per decision
 
-Trong một lần xét:
+Within a single evaluation:
 
 ~~~text
 t = authoritativeNow()
 
-kiểm tra lịch bằng t
-tính hạn giữ từ t
-ghi accepted_at = t
-ghi lý do và phiên bản đã xét
+check schedule using t
+compute hold deadline from t
+record accepted_at = t
+record reason and evaluated version
 ~~~
 
-Không lấy `now()` riêng tại mỗi phép kiểm tra rồi ghi một thời điểm khác. Ngay tại biên, điều này có thể tạo bản ghi nói rằng lượt được nhận sau giờ kết thúc dù phép kiểm tra trước đó vừa thành công.
+Do not call `now()` separately for each check and then write a different timestamp. Right at the boundary, doing so can produce a record showing an entry accepted after end time even though the earlier check just passed.
 
-Nếu dùng thời gian cơ sở dữ liệu, cần hiểu hàm đang trả thời điểm bắt đầu transaction, bắt đầu câu lệnh hay thời điểm thực tế gọi hàm. Không mặc định mọi biểu thức tên “current time” có cùng ngữ nghĩa.
+When using database time, understand whether the function returns transaction start time, statement start time, or actual invocation wall-clock time. Never assume every expression named “current time” has identical semantics.
 
-Một transaction mở từ lâu rồi chờ khóa có thể mang thời gian cũ nếu dùng nguồn được cố định từ lúc mở transaction. Chọn nguồn phù hợp với mốc chấp nhận đã định nghĩa và hạn chế transaction kéo dài.
+A transaction opened long ago and waiting on locks can carry a stale time if using a source frozen at transaction start. Pick a source matching the defined acceptance point and avoid long-running transactions.
 
-### 3.4. Nhiều dịch vụ và đồng hồ lệch
+### 3.4. Multiple services and clock skew
 
-Nếu dịch vụ báo giá, checkout và thanh toán tự xét bằng đồng hồ riêng, cùng một request có thể được cho phép ở nơi này và từ chối ở nơi khác.
+If quoting, checkout, and payment services each evaluate against their own clocks, the same request can be allowed in one place and rejected in another.
 
-Nên chỉ định nơi quyết định nhận lượt mới, ghi lại kết quả bền vững, rồi để các dịch vụ sau kiểm tra quyền đã được cấp và hạn của quyền đó. Các đồng hồ vẫn cần được đồng bộ và theo dõi sai lệch, nhưng không dùng việc “đồng hồ chắc gần giống nhau” thay cho mô hình quyền.
+Designate where new-entry acceptance is decided, persist the outcome durably, and let downstream services check the issued entitlement and its deadline. Clocks must still be synchronized and monitored for skew, yet never rely on “clocks are probably close enough” in place of an entitlement model.
 
-Đồng hồ đơn điệu hữu ích khi đo độ dài xử lý trong một tiến trình. Nó không phải timestamp lịch dùng chung giữa máy chủ hoặc qua lần khởi động lại.
+Monotonic clocks are useful for measuring elapsed duration within one process. They are not shared calendar timestamps across servers or restarts.
 
-Nếu nguồn thời gian không còn đủ tin cậy để xét biên, cần chính sách rõ: tạm dừng nhận lượt mới, chuyển sang nguồn đã được chấp thuận hoặc xử lý qua quy trình vận hành. Không tự bù thêm vài phút cho mọi người gọi mà không giới hạn, vì đó là một thay đổi điều kiện khuyến mại.
+If the time source loses sufficient reliability for boundary checks, define a clear policy: pause new entries, switch to an approved fallback source, or handle via operations. Never silently add a few extra minutes for all callers without bounds, as that alters promotional terms.
 
-## 4. Múi giờ, ngày địa phương và lịch lặp
+## 4. Timezones, local dates, and recurring schedules
 
-### 4.1. Tách thời gian hiển thị khỏi thời điểm tuyệt đối
+### 4.1. Separating display time from absolute instants
 
-Một mốc giờ địa phương không có múi giờ chưa xác định được một thời điểm tuyệt đối. Trong khi đó, số offset như `+07:00` xác định độ lệch tại mốc cụ thể nhưng không đủ mô tả đầy đủ quy tắc lịch lặp của một vùng.
+A local wall-clock time without a timezone does not identify an absolute instant. Meanwhile, a numeric offset like `+07:00` fixes the offset at a specific instant but cannot fully describe recurring rules for a region.
 
-Ví dụ minh họa một đợt cố định:
+Illustrative example of a fixed wave:
 
 ~~~text
-Bắt đầu hiển thị: 2026-12-01 10:00, offset +07:00
-Kết thúc hiển thị: 2026-12-01 11:00, offset +07:00
+Display start: 2026-12-01 10:00, offset +07:00
+Display end:   2026-12-01 11:00, offset +07:00
 
-Bắt đầu tuyệt đối: 2026-12-01T03:00:00Z
-Kết thúc tuyệt đối: 2026-12-01T04:00:00Z
+Absolute start: 2026-12-01T03:00:00Z
+Absolute end:   2026-12-01T04:00:00Z
 ~~~
 
-Máy chủ so sánh các thời điểm tuyệt đối. Giao diện có thể hiển thị lại theo múi giờ đã công bố hoặc múi giờ người xem, nhưng không để lựa chọn hiển thị của khách làm thay đổi cửa sổ hưởng ưu đãi.
+The server compares absolute instants. The UI may reformat them in the published timezone or viewer's timezone, yet never let a customer's display preference alter the benefit window.
 
-Tại API quản trị, có thể nhận mốc có offset rõ ràng hoặc nhận ngày giờ địa phương kèm định danh múi giờ. Hợp đồng phải xác định cách diễn giải và xử lý mâu thuẫn; không đoán múi giờ từ cấu hình mặc định của máy chạy dịch vụ.
+On admin APIs, either accept timestamps with explicit offsets or accept local date-time alongside a timezone identifier. The contract must define interpretation and conflict handling; never guess the timezone from the host machine's default configuration.
 
-### 4.2. Lịch theo ngày không phải luôn là cộng số giây cố định
+### 4.2. Daily schedules are not always adding fixed seconds
 
-Nếu yêu cầu là “toàn bộ ngày D tại múi giờ Z”, hãy lấy đầu ngày D và đầu ngày kế tiếp theo quy tắc của Z rồi chuyển thành các mốc tuyệt đối. Không mặc định mọi ngày địa phương đều dài đúng 86.400 giây.
+If the requirement is “all of day D in timezone Z,” take the start of day D and the start of the next day under Z's rules and convert them to absolute instants. Never assume every local day is exactly 86,400 seconds long.
 
-Với lịch lặp, cần phân biệt:
+For recurring schedules, distinguish:
 
-| Yêu cầu kinh doanh | Cách mô hình hóa |
+| Business requirement | Modeling approach |
 | --- | --- |
-| Ưu đãi kéo dài đúng hai giờ thực | Khoảng thời gian tuyệt đối có độ dài hai giờ |
-| Mỗi ngày từ 09:00 đến 10:00 tại vùng Z | Quy tắc theo giờ địa phương và múi giờ Z |
-| Chạy vào ngày nghỉ được chỉ định | Tập ngày theo lịch và nguồn lịch đã xác định |
-| Mở ba đợt cố định | Ba khoảng có định danh và phiên bản riêng |
+| Offer lasts exactly two elapsed hours | Absolute duration of two hours |
+| Daily from 09:00 to 10:00 in zone Z | Rule using local time and timezone Z |
+| Runs on designated holidays | Calendar date set and defined calendar source |
+| Opens three fixed drops | Three intervals with distinct identifiers and versions |
 
-Hai yêu cầu “cùng giờ địa phương mỗi ngày” và “mỗi 24 giờ” có thể cho kết quả khác nhau ở nơi thay đổi offset.
+“Same local time every day” and “every 24 hours” produce different results where UTC offsets change.
 
-### 4.3. Giờ không tồn tại hoặc xuất hiện hai lần
+### 4.3. Non-existent or ambiguous local times
 
-Khi vùng áp dụng thay đổi giờ mùa, một giờ địa phương có thể:
+When a region transitions daylight saving time, a local time may:
 
-- Không ánh xạ tới thời điểm nào vì đồng hồ nhảy qua khoảng đó.
-- Ánh xạ tới một thời điểm duy nhất.
-- Ánh xạ tới hai thời điểm vì đồng hồ lùi lại.
+- Map to no instant because the clock skips forward over that interval.
+- Map to a single instant.
+- Map to two instants because the clock falls back.
 
-Cần quy định rõ: bỏ qua lượt không tồn tại, dịch sang giờ hợp lệ tiếp theo, từ chối cấu hình hay yêu cầu người quản trị chọn cách xử lý. Với giờ xuất hiện hai lần, phải quyết định chọn lần đầu, lần sau hoặc mở cả hai lượt riêng.
+Define explicitly whether to skip non-existent occurrences, shift to the next valid time, reject the configuration, or require the admin to choose. For repeated hours, decide whether to pick the first, the second, or open two separate occurrences.
 
-Không để thư viện tự chọn mặc định trong khi mô tả chiến dịch hứa hành vi khác. Nếu mở hai lượt, mỗi lượt cần định danh riêng; một mốc giờ địa phương dạng chuỗi không còn là khóa duy nhất.
+Never let a library pick an arbitrary default while campaign copy promises different behavior. If opening two occurrences, give each a unique identifier; a local-time string alone is no longer a unique key.
 
-Quy tắc múi giờ có thể được cập nhật. Với các lượt tương lai, cần biết đang dùng phiên bản quy tắc nào và có tái tạo lịch hay không. Các lượt đã phát sinh quyền hưởng ưu đãi phải giữ các mốc tuyệt đối đã ghi nhận để truy vết; không viết lại lịch sử theo quy tắc mới.
+Timezone rules themselves can be updated. For future occurrences, track which rule version is active and whether schedules regenerate. Occurrences that already produced benefit entitlements must keep their recorded absolute instants for traceability; never rewrite history under new rules.
 
-## 5. Tách trạng thái quản trị khỏi trạng thái theo đồng hồ
+## 5. Separating administrative state from clock-derived state
 
-### 5.1. Một cờ ACTIVE không mô tả đủ điều kiện
+### 5.1. A single ACTIVE flag does not describe enough conditions
 
-Có thể mô hình hóa trạng thái quản trị:
+Administrative states can be modeled as:
 
 ~~~text
 DRAFT → APPROVED → PUBLISHED
@@ -227,9 +227,9 @@ PUBLISHED → PAUSED → PUBLISHED
 PUBLISHED/PAUSED → CANCELLED
 ~~~
 
-Đây chỉ là mô hình ví dụ. Luồng phê duyệt có thể đơn giản hơn hoặc nghiêm ngặt hơn tùy quyền hạn của hệ thống.
+This is only an example model. Approval flows may be simpler or stricter depending on system authority requirements.
 
-Trạng thái thời gian được suy ra riêng từ lịch:
+Temporal state is derived separately from the schedule:
 
 ~~~text
 t < S       : UPCOMING
@@ -237,90 +237,90 @@ S <= t < E  : IN_WINDOW
 t >= E      : ENDED
 ~~~
 
-Một chương trình chỉ nhận lượt mới khi đồng thời đáp ứng các điều kiện:
+A campaign accepts new entries only when all conditions hold simultaneously:
 
 ~~~text
-đúng tenant và phạm vi áp dụng
-AND phiên bản được phép nhận lượt đang PUBLISHED
-AND không bị chặn bởi quyết định quản trị có hiệu lực
-AND t thuộc ít nhất một cửa sổ hợp lệ
-AND đáp ứng điều kiện đối tượng, hàng hóa, ngân sách và lượt dùng
+correct tenant and applicable scope
+AND eligible version is PUBLISHED
+AND not blocked by an effective administrative decision
+AND t falls within at least one valid window
+AND satisfies audience, item, budget, and usage rules
 ~~~
 
-Chương trình vẫn có thể mang trạng thái quản trị `PUBLISHED` sau giờ kết thúc; phép kiểm tra lịch sẽ từ chối lượt mới. Nhờ đó, việc cron job cập nhật nhãn “đã kết thúc” chạy chậm không tạo thêm quyền hưởng.
+A campaign may still carry administrative state `PUBLISHED` after end time; schedule checks reject new entries. Thus, a delayed cron job updating an “ended” label never creates extra entitlements.
 
-Tương tự, một tác vụ “bắt đầu đợt” chạy sớm không được mở bán trước S. Tác vụ chỉ được kích hoạt công việc vận hành; điều kiện thời gian vẫn phải được xét.
+Similarly, an early-running “start drop” job must not open sales before S. Jobs merely trigger operational tasks; temporal conditions must still be evaluated.
 
-### 5.2. Resume không đồng nghĩa với còn hiệu lực
+### 5.2. Resume does not mean still effective
 
-Nếu chương trình đang tạm dừng rồi được mở lại sau E, thao tác resume không được tự làm cửa sổ cũ sống lại. Cần kiểm tra lịch hoặc tạo một phiên bản lịch mới theo quyền hạn được cho phép.
+If a paused campaign is resumed after E, the resume action must not revive the old window. Check the schedule or create a new schedule version under authorized permissions.
 
-Nếu doanh nghiệp yêu cầu một đợt đã đóng không bao giờ tự mở lại khi đồng hồ hệ thống lùi, có thể bổ sung dấu đóng cuối cùng cho phiên bản hoặc lượt lịch. Khi đã đóng theo cơ chế tin cậy, quyền nhận lượt mới không được khôi phục chỉ vì một máy chủ báo thời gian cũ. Sự cố đồng hồ cần được xử lý riêng, không tự động coi là gia hạn.
+If the business requires a closed drop never to reopen automatically if a system clock skews backward, add a final closed marker on the version or occurrence. Once closed by a trusted mechanism, new-entry permission must not return merely because one host reports an earlier time. Clock faults require dedicated handling, not automatic extensions.
 
-### 5.3. Phê duyệt phải gắn với đúng cấu hình
+### 5.3. Approvals must bind to the exact configuration
 
-Một phê duyệt nên gắn với phiên bản hoặc dấu vân tay của cấu hình có ý nghĩa nghiệp vụ, bao gồm:
+An approval should bind to the version or fingerprint of business-significant configuration, including:
 
-- Điểm bắt đầu, điểm kết thúc và múi giờ.
-- Quy tắc lặp, các ngoại lệ và cách xử lý thời gian mơ hồ.
-- Loại đối tượng, sản phẩm, ngân sách và cách cộng dồn.
-- Thời hạn giữ, khoảng thanh toán bổ sung và quy tắc áp dụng cho quyền đã giữ.
+- Start time, end time, and timezone.
+- Recurrence rules, exceptions, and ambiguous-time handling.
+- Audience, products, budget, and stacking rules.
+- Hold duration, grace payment window, and rules for held entitlements.
 
-Nếu người quản trị đổi giờ kết thúc sau khi được duyệt, không tiếp tục dùng phê duyệt cũ như thể nội dung chưa thay đổi.
+If an admin shifts the end time after approval, do not keep using the old approval as though content did not change.
 
-API phải kiểm tra quyền trên chính chương trình và tenant. Quyền xem lịch không đồng nghĩa với quyền kéo dài chương trình; quyền sửa bản nháp không đồng nghĩa với quyền publish hoặc bỏ qua phê duyệt.
+APIs must enforce authorization on the exact campaign and tenant. Permission to view schedules does not grant permission to extend a campaign; permission to edit drafts does not grant permission to publish or bypass approval.
 
-## 6. Báo giá, quyền giữ và cửa sổ thanh toán
+## 6. Quotes, holds, and payment windows
 
-### 6.1. Chọn một chính sách rõ cho quyền đã giữ
+### 6.1. Choosing an explicit policy for held entitlements
 
-Hai chính sách phổ biến:
+Two common policies:
 
-| Chính sách | Lượt mới | Quyền đã giữ |
+| Policy | New entries | Held entitlements |
 | --- | --- | --- |
-| Kết thúc cứng | Chỉ nhận trong [S, E) | Cũng phải hoàn thành bước được quy định trước E |
-| Cho hoàn tất quyền đã giữ | Chỉ nhận trong [S, E) | Có thể hoàn tất tới hạn giữ D theo điều kiện đã công bố |
+| Hard cutoff | Accepted only in [S, E) | Must also complete the defined step before E |
+| Allow completing held slots | Accepted only in [S, E) | May complete up to hold deadline D per published terms |
 
-Không được vô tình biến chính sách thứ nhất thành thứ hai chỉ vì báo giá hoặc token có TTL dài hơn E.
+Never accidentally turn the first policy into the second simply because quotes or tokens have a TTL extending past E.
 
-Với chính sách cho hoàn tất quyền đã giữ, đặt:
+Under the policy allowing held slots to complete, let:
 
 ~~~text
-t: thời điểm nhận lượt hợp lệ
-H: thời lượng giữ tối đa
-G: khoảng cho hoàn tất thêm sau E, nếu được phép
-P: hạn thanh toán của đơn, nếu có
+t: valid entry acceptance time
+H: maximum hold duration
+G: extra completion grace after E, if allowed
+P: order payment deadline, if any
 
 D = min(t + H, E + G, P)
 ~~~
 
-Nếu không cho hoàn tất sau E thì dùng `G = 0`. Chỉ tạo quyền khi `D > t`. Các phép tính phải có đơn vị và giới hạn rõ ràng, tránh nhầm giây với mili giây hoặc tràn số khi nhận cấu hình quá lớn.
+If completion after E is disallowed, set `G = 0`. Create an entitlement only when `D > t`. Calculations need explicit units and bounds to prevent confusing seconds with milliseconds or integer overflow on oversized inputs.
 
-Ví dụ:
+Example:
 
 ~~~text
 E = 11:00:00
 t = 10:59:50
-H = 5 phút
-G = 2 phút
+H = 5 minutes
+G = 2 minutes
 P = 11:10:00
 
 D = min(11:04:50, 11:02:00, 11:10:00)
   = 11:02:00
 ~~~
 
-Request thử lại lúc 11:01 không được lấy thời điểm mới để tính lại D. Quyền cũ vẫn có hạn 11:02. Nếu quyền hết hạn, việc tạo quyền thay thế là một quyết định mới và phải kiểm tra cửa sổ nhận lượt mới.
+A retry at 11:01 must not take a new timestamp to recalculate D. The existing hold retains deadline 11:02. If the hold expires, creating a replacement hold is a new decision that must check the new-entry window.
 
-### 6.2. Nội dung một quyền giữ phía máy chủ
+### 6.2. Server-side contents of a hold
 
 ~~~text
 reservation_id
 tenant_id
 promotion_id
 schedule_revision
-occurrence_id, nếu là lịch nhiều lượt
-owner_id hoặc định danh phiên được phép
-order_id và phiên bản nội dung đặt hàng
+occurrence_id, if recurring schedule
+owner_id or authorized session identifier
+order_id and order content version
 accepted_at
 expires_at
 pricing_snapshot
@@ -328,31 +328,31 @@ reserved_budget / reserved_usage
 status
 ~~~
 
-Quyền giữ phải được ràng buộc với đúng chủ thể và nội dung. Không cho đổi sản phẩm, số lượng hoặc đơn đích rồi tiếp tục dùng mức giảm của quyền cũ.
+The hold must bind to the exact subject and content. Never allow changing items, quantities, or target order and continuing to use the old hold's discount.
 
-Một token có chữ ký có thể là cách mang định danh và dữ liệu xác thực, nhưng vẫn cần kiểm tra hết hạn, đối tượng sử dụng, mục đích và tình trạng tiêu dùng. Chữ ký không ngăn cùng token được tiêu dùng hai lần nếu không có cơ chế chống trùng phù hợp.
+A signed token can carry identifiers and verification data, yet still requires checking expiration, subject, purpose, and consumption status. Signatures do not prevent using the same token twice without proper deduplication.
 
-### 6.3. Hết hạn quyền giữ không đồng nghĩa an toàn để hoàn ngân sách
+### 6.3. Hold expiration does not automatically make refunding budget safe
 
-Khi chưa có lệnh thanh toán nào được gửi, hệ thống có thể hết hạn quyền theo chính sách và giải phóng phần giữ bằng một chuyển trạng thái nguyên tử.
+When no payment command has been sent, the system may expire the hold per policy and release held budget via an atomic state transition.
 
-Khi một yêu cầu thanh toán đang thực hiện hoặc kết quả còn chưa rõ, không giải phóng phần giữ chỉ vì đồng hồ đi qua D rồi cho người khác dùng hết ngân sách. Khoản thanh toán cũ có thể thành công muộn, làm tổng lợi ích vượt giới hạn.
+When a payment request is in flight or its outcome is unknown, do not release the hold merely because the clock passed D and let someone else spend the remaining budget. The old payment might succeed late, pushing total benefits over the limit.
 
-Cần phân biệt trạng thái như `HELD`, `PAYMENT_PENDING`, `REDEEMED`, `EXPIRED` và trạng thái chờ đối soát nếu cần. Quy tắc xử lý thành công muộn phải xác định rõ mốc nào được công nhận: thời điểm khởi tạo, thời điểm thực hiện được xác minh hay thời điểm hệ thống chốt kết quả.
+Distinguish states such as `HELD`, `PAYMENT_PENDING`, `REDEEMED`, `EXPIRED`, and a reconciliation-pending state if needed. Late-success rules must specify which timestamp is recognized: initiation time, verified execution time, or system finalization time.
 
-Không tin timestamp trong callback chưa xác thực. Nếu chính sách từ chối một thanh toán thực sự đã thu tiền, phải có luồng bù trừ hoặc giải quyết thích hợp; không chỉ bỏ qua sự kiện và coi như tiền chưa từng được thu.
+Never trust timestamps in unverified callbacks. If policy rejects a payment that actually collected funds, provide a proper compensation or resolution workflow; never simply drop the event and act as if money was never taken.
 
-### 6.4. Báo giá không tự là quyền giữ
+### 6.4. A quote is not automatically a hold
 
-Có thể hiển thị giá ưu đãi lúc 10:30 mà chưa giữ ngân sách hoặc lượt dùng. Nếu khách checkout lúc 11:05, báo giá ấy không chứng minh họ đã được cấp quyền trước 11:00.
+A discounted price can be shown at 10:30 without reserving budget or usage. If the customer checks out at 11:05, that quote does not prove they were granted entitlement before 11:00.
 
-API cần trả rõ báo giá chỉ tham khảo hay đã có reservation. Khi báo giá hết hiệu lực, máy chủ tính lại và yêu cầu xác nhận thay đổi theo trải nghiệm sản phẩm, thay vì âm thầm tin số tiền client gửi.
+APIs should clarify whether a quote is informational only or backed by a reservation. When a quote expires, the server recalculates and asks for confirmation of changes per product UX, instead of silently trusting client-sent amounts.
 
-## 7. Chấp nhận ưu đãi trong một thao tác nguyên tử
+## 7. Accepting an offer in an atomic operation
 
-### 7.1. Luồng tạo reservation
+### 7.1. Reservation creation flow
 
-Đoạn giả mã sau minh họa chính sách nhận lượt tại lúc kiểm tra trong transaction. Các hàm thể hiện trách nhiệm cần triển khai, không phải API của một framework.
+The following pseudocode illustrates the policy of accepting entries at check time inside a transaction. Functions represent responsibilities to implement, not a framework API.
 
 ~~~text
 reservePromotion(actor, orderId, promotionId, command, idempotencyKey):
@@ -421,75 +421,75 @@ reservePromotion(actor, orderId, promotionId, command, idempotencyKey):
     return reservation
 ~~~
 
-Các điểm cần bảo vệ:
+Key protections:
 
-- Mọi đường ghi dùng cùng nguyên tắc, kể cả công cụ quản trị và tác vụ tự động.
-- Kiểm tra lịch, chọn phiên bản, giữ ngân sách và tạo reservation nằm trong cùng ranh giới nhất quán.
-- Thay đổi lịch phải phối hợp với đường tạo reservation bằng khóa hoặc kiểm tra phiên bản nguyên tử, tránh đọc lịch cũ rồi ghi dưới lịch mới.
-- Hạn mức đồng thời phải tính cả phần đang giữ lẫn phần đã tiêu dùng.
-- Có khóa nghiệp vụ hoặc ràng buộc dữ liệu để không cấp hai quyền cho cùng ý định đặt hàng chỉ vì đổi idempotency key.
-- Nếu transaction xung đột và phải thử lại trước khi có reservation bền vững, lần thử lại lấy mốc thời gian mới. Không dùng lại mốc cũ để lách qua giờ kết thúc.
+- All write paths follow the same principles, including admin tools and automated jobs.
+- Schedule checking, version selection, budget reservation, and reservation creation sit in the same consistency boundary.
+- Schedule modifications coordinate with reservation creation via locks or atomic version checks, avoiding reading an old schedule and writing under a new one.
+- Concurrency limits must count both held and consumed portions.
+- Business locks or data constraints prevent granting two entitlements for the same order intent just by swapping idempotency keys.
+- If a transaction conflicts and must retry before persisting a reservation, the retry takes a fresh decision timestamp. Never reuse the old timestamp to slip past end time.
 
-Giả mã dùng khóa để dễ nhìn thấy ranh giới. Có thể triển khai bằng optimistic locking hoặc cập nhật có điều kiện nếu vẫn bảo vệ được cùng các bất biến. Một lần kiểm tra trước transaction rồi ghi dữ liệu sau đó không đủ.
+Pseudocode uses locks to make boundaries explicit. Optimistic locking or conditional updates may be used if they preserve the same invariants. Checking before the transaction and writing afterward is insufficient.
 
-### 7.2. Chống lỗi time-of-check to time-of-use
+### 7.2. Preventing time-of-check to time-of-use bugs
 
-Một luồng dễ lỗi:
-
-~~~text
-10:59:58  Kiểm tra trong cache: khuyến mại còn hiệu lực
-10:59:59  Chờ khóa ngân sách
-11:00:02  Lấy được khóa và tạo reservation
-~~~
-
-Theo chính sách của bài, mốc chấp nhận ở bước giữ quyền là 11:00:02 nên phải từ chối. Kết quả cache lúc 10:59:58 chỉ là gợi ý ban đầu.
-
-Một dạng lỗi khác:
+A vulnerable flow:
 
 ~~~text
-Đọc revision 7, thấy kết thúc 12:00
-Quản trị publish revision 8, đổi kết thúc về 11:00
-Request cũ tạo reservation lúc 11:30 theo revision 7
+10:59:58  Check in cache: campaign is active
+10:59:59  Wait for budget lock
+11:00:02  Acquire lock and create reservation
 ~~~
 
-Nếu revision 8 đã được quy định có hiệu lực cho lượt mới, lần ghi dựa trên revision 7 không được thành công. Cần kiểm tra phiên bản hiện hành trong transaction hoặc dùng điều kiện cập nhật bảo đảm phiên bản chưa đổi.
+Under the lesson's policy, acceptance time at the hold step is 11:00:02 and must be rejected. The cache result at 10:59:58 was only an initial hint.
 
-Điều này khác với reservation đã được chấp nhận hợp lệ trước thay đổi: quyền cũ có thể được giữ theo chính sách đã công bố, như phần quản lý phiên bản bên dưới.
-
-### 7.3. Tiêu dùng quyền đã giữ
-
-Khi checkout sử dụng reservation, máy chủ cần kiểm tra:
+Another bug pattern:
 
 ~~~text
-đúng chủ thể, tenant, đơn và phiên bản nội dung
-AND trạng thái cho phép tiêu dùng
-AND chưa bị tiêu dùng bởi thao tác khác
-AND thỏa hạn và mốc thanh toán đã quy định
-AND không thuộc trường hợp thu hồi quyền có hiệu lực
+Read revision 7, sees end time 12:00
+Admin publishes revision 8, moving end time to 11:00
+Old request creates reservation at 11:30 under revision 7
 ~~~
 
-Không mặc định kiểm tra lại cửa sổ nhận lượt mới rồi từ chối mọi reservation sau E. Nếu chính sách cho hoàn tất tới D, quyền cũ được xét theo D và điều kiện của nó. Ngược lại, không coi mọi reservation là được miễn hạn của chiến dịch khi chính sách chọn kết thúc cứng.
+If revision 8 is designated effective for new entries, a write based on revision 7 must fail. Check the current version inside the transaction or use update conditions ensuring the version has not changed.
 
-Cạnh tranh giữa tiêu dùng và hết hạn cần được phân xử nguyên tử. Hai worker không được cùng chuyển một quyền từ HELD sang REDEEMED và EXPIRED, khiến ngân sách vừa được tiêu dùng vừa được trả lại.
+This differs from reservations validly accepted before the change: existing entitlements may be honored per published policy, as covered in version management below.
 
-## 8. Scheduler, hàng đợi và cache
+### 7.3. Redeeming a held entitlement
 
-### 8.1. Scheduler không cấp quyền thay cho bộ quy tắc
+When checkout redeems a reservation, the server must verify:
 
-Các tác vụ theo lịch có thể:
+~~~text
+exact subject, tenant, order, and content version
+AND state allows redemption
+AND not already redeemed by another operation
+AND satisfies deadline and defined payment milestone
+AND not covered by an effective entitlement revocation
+~~~
 
-- Chuẩn bị nội dung hiển thị và làm nóng cache.
-- Gửi thông báo hoặc phát sự kiện bắt đầu, kết thúc.
-- Dọn các quyền giữ thực sự đủ điều kiện hết hạn.
-- Cập nhật trạng thái phục vụ báo cáo.
+Do not blindly re-check the new-entry window and reject every reservation after E. If policy allows completion until D, existing entitlements are evaluated against D and its conditions. Conversely, never treat every reservation as exempt from campaign bounds when policy specifies a hard cutoff.
 
-Dù tác vụ bắt đầu chưa chạy, request hợp lệ vẫn phải được xét theo nguồn dữ liệu có thẩm quyền. Dù tác vụ kết thúc chạy chậm, request ngoài cửa sổ vẫn phải bị từ chối.
+Contention between redemption and expiration must be arbitrated atomically. Two workers must not simultaneously move one entitlement from HELD to REDEEMED and EXPIRED, causing budget to be both consumed and refunded.
 
-Không thiết kế toàn bộ quyền hưởng dựa trên việc cron đã đổi `active = true` hay chưa. Trạng thái công việc nền có thể trễ, lặp hoặc bị gián đoạn; điều kiện lịch phải tồn tại độc lập.
+## 8. Schedulers, queues, and caches
 
-### 8.2. Tác vụ cũ sau khi lịch được sửa
+### 8.1. Schedulers do not grant entitlement in place of the rule engine
 
-Một tác vụ nên mang định danh đủ rõ:
+Scheduled jobs can:
+
+- Prepare display content and warm caches.
+- Send notifications or emit start/end events.
+- Clean up holds genuinely eligible for expiration.
+- Update statuses for reporting.
+
+Even if a start job has not run yet, valid requests must still be evaluated against authoritative data. Even if an end job runs late, out-of-window requests must still be rejected.
+
+Never design all benefit eligibility around whether cron flipped `active = true`. Background job status can lag, duplicate, or pause; schedule conditions must hold independently.
+
+### 8.2. Stale jobs after schedule edits
+
+A job should carry sufficiently explicit identity:
 
 ~~~text
 promotion_id
@@ -500,203 +500,203 @@ scheduled_for
 job_key
 ~~~
 
-Trước khi tạo hiệu ứng, worker đối chiếu phiên bản và trạng thái. Nếu tác vụ revision 7 yêu cầu mở chương trình nhưng revision 8 đã hủy đợt đó, tác vụ cũ phải bỏ qua hoặc ghi nhận không còn áp dụng.
+Before applying effects, the worker checks version and state. If a revision 7 job asks to open a campaign while revision 8 cancelled that drop, the old job must skip or record no longer applicable.
 
-Khóa chống trùng của công việc có thể dựa trên bộ `(promotion_id, revision, occurrence_id, action)`. Một lần retry không được gửi thông báo nhiều lần hoặc gia hạn reservation. Riêng các hiệu ứng bên ngoài còn cần cơ chế chống trùng phù hợp với bên nhận.
+Job deduplication keys can use `(promotion_id, revision, occurrence_id, action)`. A retry must not send notifications repeatedly or extend reservations. External side effects additionally require deduplication compatible with the receiver.
 
-Đối với lịch lặp, mỗi occurrence nên có định danh ổn định. Không dùng duy nhất giờ chạy thực tế của worker làm khóa, vì retry vào phút sau sẽ trông như một lượt khác.
+For recurring schedules, each occurrence should have a stable identifier. Never use only the worker's actual run time as the key, since a retry a minute later looks like a different occurrence.
 
-### 8.3. Hàng đợi không bảo quản quyền chưa từng được cấp
+### 8.3. Queues do not preserve ungranted entitlements
 
-Một message “khách đã bấm mua lúc 10:59” không tương đương reservation. Nếu worker chỉ bắt đầu xét lúc 11:01, nó phải áp dụng đúng mốc chấp nhận đã được quy định.
+A message saying “customer clicked buy at 10:59” does not equal a reservation. If the worker only evaluates at 11:01, it must apply the defined acceptance point.
 
-Nếu muốn bảo đảm quyền ở thời điểm tiếp nhận, phía tiếp nhận phải thực sự tạo một bản ghi chấp nhận bền vững, kiểm tra hạn mức và giữ tài nguyên. Đưa message vào queue mà không giữ gì chỉ dời race sang một vị trí khác.
+If guaranteeing entitlement at intake time is desired, the intake layer must actually create a durable acceptance record, check quotas, and hold resources. Dropping a message into a queue without holding anything merely shifts the race elsewhere.
 
-### 8.4. Cache phục vụ đọc và quyết định ghi
+### 8.4. Caches for reads vs. write decisions
 
-Có thể cache danh sách, nội dung mô tả và giá dự kiến. Với thao tác cấp lợi ích, dữ liệu dùng để quyết định phải còn có hiệu lực theo chính sách nhất quán.
+Listings, descriptions, and estimated prices can be cached. For benefit-granting operations, decision data must remain valid per consistency policy.
 
-Những lựa chọn có thể áp dụng:
+Applicable options:
 
-- Đọc phiên bản và trạng thái có thẩm quyền trong transaction tạo quyền.
-- Dùng dữ liệu cache làm đầu vào tính toán, nhưng xác nhận revision hoặc epoch hiện hành khi ghi.
-- Thiết kế một quyền đã cấp có hạn và phạm vi rõ ràng, rồi kiểm tra quyền đó ở bước sau.
+- Read authoritative version and state inside the entitlement-creation transaction.
+- Use cached data as calculation inputs, but verify current revision or epoch upon write.
+- Design an issued entitlement with an explicit deadline and scope, then validate that entitlement at the next step.
 
-TTL ngắn không tự bảo đảm “tạm dừng có hiệu lực ngay”. Nếu hệ thống hứa chặn ngay lượt mới, đường ghi phải kiểm tra tín hiệu chặn đủ mạnh; không tiếp tục tin cache dương tính chỉ vì nó chưa hết TTL.
+Short TTLs do not guarantee “pause takes effect immediately.” If the system promises immediate blocking of new entries, write paths must check a sufficiently strong block signal; never continue trusting a positive cache entry solely because its TTL has not expired.
 
-## 9. Thay đổi lịch và phạm vi hiệu lực
+## 9. Schedule changes and effective scope
 
-### 9.1. Lưu phiên bản thay vì viết đè lịch sử
+### 9.1. Version history instead of overwriting history
 
-Mỗi thay đổi cần lưu ai thực hiện, lý do, cấu hình trước/sau, phê duyệt liên quan và mốc hiệu lực. Các reservation cũ vẫn tham chiếu phiên bản đã dùng lúc chấp nhận.
+Every change should log who acted, reason, before/after configuration, relevant approval, and effective time. Existing reservations continue referencing the version active when they were accepted.
 
-Cần phân biệt:
+Distinguish:
 
-| Loại thay đổi | Cách xử lý cần xác định |
+| Change type | Handling to specify |
 | --- | --- |
-| Kéo dài cửa sổ cho lượt mới | Publish phiên bản mới; không tự tăng hạn mọi reservation cũ |
-| Rút ngắn cửa sổ | Chặn lượt mới theo mốc hiệu lực; quyết định riêng về quyền đã giữ |
-| Sửa bản nháp chưa publish | Không làm thay đổi phiên bản đang phục vụ |
-| Tạm dừng | Xác định ảnh hưởng với lượt mới và quyền cũ |
-| Hủy khẩn cấp | Có quy tắc thu hồi, thanh toán đang chạy và xử lý bù trừ |
-| Đổi múi giờ hoặc lịch lặp | Tái xác định các lượt tương lai theo chính sách; giữ lịch sử lượt đã nhận |
+| Extending window for new entries | Publish new version; do not auto-extend all old reservations |
+| Shortening window | Block new entries per effective time; decide separately for held entitlements |
+| Editing unpublished draft | Must not alter the serving version |
+| Pausing | Define impact on new entries and existing entitlements |
+| Emergency cancellation | Define revocation rules, in-flight payments, and compensation handling |
+| Changing timezone or recurrence | Recompute future occurrences per policy; preserve accepted occurrence history |
 
-Nếu chính sách giữ quyền đã cấp, không lấy việc revision hiện hành đã đổi làm lý do tự động phủ nhận mọi reservation cũ. Nếu có quyền thu hồi khẩn cấp, phải mô hình hóa điều kiện ấy và thực thi trên bước tiêu dùng tương ứng.
+If policy honors issued entitlements, do not treat a changed current revision as automatically invalidating all old reservations. If emergency revocation exists, model that condition explicitly and enforce it at the redemption step.
 
-### 9.2. Phân quyền và phê duyệt thay đổi
+### 9.2. Authorization and approval for edits
 
-Máy chủ cần từ chối các đường như:
+The server must reject paths such as:
 
-- Nhân viên của tenant A sửa lịch của tenant B bằng cách thay ID.
-- Người chỉ được sửa nội dung marketing thay thời điểm kết thúc hoặc khoảng thanh toán bổ sung.
-- Người được sửa bản nháp trực tiếp publish bản chưa duyệt.
-- Request cũ ghi đè một thay đổi mới bằng revision đã lỗi thời.
-- Tác vụ tự động cũ mở lại chương trình đã hủy.
+- Tenant A staff editing tenant B's schedule by swapping IDs.
+- Someone authorized only to edit marketing copy changing the end time or extra payment grace window.
+- Someone authorized to edit drafts directly publishing an unapproved version.
+- An old request overwriting a newer edit using a stale revision.
+- An old automated job reopening a cancelled campaign.
 
-Có thể dùng `expected_revision` để phát hiện ghi đè. Việc khớp revision không thay thế kiểm tra quyền và phê duyệt; nó chỉ xác nhận người ghi chưa dựa trên trạng thái lỗi thời.
+`expected_revision` can detect overwrites. Matching revisions do not replace authorization and approval checks; they only verify the writer is not acting on stale state.
 
-### 9.3. Khung giờ chồng nhau
+### 9.3. Overlapping windows
 
-Nếu cho phép nhiều đợt hoặc nhiều chương trình cùng áp dụng, cần xác định:
+If multiple drops or campaigns can apply concurrently, define:
 
 ~~~text
-Chọn ưu đãi tốt nhất?
-Chọn theo độ ưu tiên?
-Chỉ một ưu đãi trong nhóm loại trừ?
-Cho cộng dồn theo thứ tự đã quy định?
-Giới hạn lượt tính theo từng occurrence hay toàn chương trình?
+Pick the best offer?
+Pick by priority?
+Only one offer within an exclusion group?
+Allow stacking in a defined order?
+Count usage limits per occurrence or across the campaign?
 ~~~
 
-Thời điểm biên không được làm một đơn nhận hai lần cùng một lợi ích chỉ vì hai worker chọn hai occurrence khác nhau. Khóa nghiệp vụ phải phản ánh phạm vi giới hạn, chẳng hạn theo đơn và nhóm lợi ích, thay vì chỉ chống trùng trong từng occurrence.
+Boundary timestamps must not allow one order to receive the same benefit twice merely because two workers picked two different occurrences. Business locks must reflect the limit's scope, such as per order and benefit group, rather than deduplicating only within each occurrence.
 
-Với lịch không được chồng nhau, thao tác kiểm tra xung đột và publish cũng cần bảo vệ trước hai yêu cầu quản trị đồng thời. Hai transaction cùng đọc “chưa có lịch trùng” rồi cùng thêm lịch là một lỗi logic khác của cùng bài toán.
+For non-overlapping schedules, conflict checks and publishing must also be protected against two concurrent admin requests. Two transactions both reading “no conflicting schedule” and both inserting a schedule is another instance of the same logic flaw.
 
-## 10. Kiểm thử tình huống tấn công logic
+## 10. Testing logic attack scenarios
 
-### 10.1. Kiểm soát thời gian trong bài kiểm thử
+### 10.1. Controlling time in tests
 
-Tách nguồn thời gian thành một thành phần có thể thay thế trong kiểm thử. Bộ kiểm thử đặt thời gian ở trước, đúng và sau từng biên mà không phải chờ tới giờ thật.
+Isolate the time source as an injectable component in tests. Test suites can set time before, at, and after each boundary without waiting for real wall-clock time.
 
-Nguồn thời gian kiểm thử không được trở thành một tùy chọn để client sản xuất tự đặt giờ xét. Đây là khả năng do môi trường kiểm thử kiểm soát, không phải header công khai để bỏ qua lịch.
+Test time controls must never become a production option allowing clients to set evaluation time. It is a capability controlled by the test environment, not a public header to bypass schedules.
 
-Trong bảng dưới, giả định độ chính xác thời gian là mili giây. Hệ thống thực tế phải kiểm thử theo đúng độ chính xác mà nó lưu và so sánh.
+In the table below, millisecond precision is assumed. Real systems must test at the exact precision they store and compare.
 
-### 10.2. Ma trận kiểm thử
+### 10.2. Test matrix
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Expected observation |
 | --- | --- |
-| Xét tại S trừ 1 ms | Không tạo reservation hoặc giữ ngân sách |
-| Xét đúng S | Có thể nhận lượt nếu các điều kiện khác hợp lệ |
-| Xét tại E trừ 1 ms | Có thể nhận lượt; ghi đúng accepted_at và hạn giữ |
-| Xét đúng E hoặc sau E | Không tạo quyền mới |
-| Client sửa giờ, múi giờ hoặc requestedAt | Quyết định không thay đổi theo dữ liệu giả |
-| Payload quản trị có S bằng hoặc sau E | Từ chối cấu hình |
-| Thiếu múi giờ cho giờ địa phương theo hợp đồng yêu cầu | Không tự đoán rồi publish |
-| Nhầm đơn vị giây và mili giây, thời lượng quá lớn | Bị kiểm tra và từ chối; không tạo hạn vô lý |
-| Múi giờ mặc định của máy chủ thay đổi | Đợt cố định đã lưu bằng thời điểm tuyệt đối không đổi |
-| Ngày địa phương có thay đổi offset | Biên ngày được tính theo múi giờ, không cộng cứng 86.400 giây |
-| Giờ lặp không tồn tại hoặc xuất hiện hai lần | Hành vi khớp chính sách đã lưu; occurrence có định danh đúng |
-| Request chờ khóa qua E | Xét bằng mốc sau khi có khóa; không giữ quyền từ mốc kiểm tra sơ bộ |
-| Request chỉ vào queue trước E, worker chạy sau E | Không hưởng quyền cũ nếu chưa có bản ghi chấp nhận hợp lệ |
-| Transaction rollback rồi thử lại sau E | Không dùng lại thời điểm cũ để nhận lượt mới |
-| Gửi lại cùng khóa sau E | Trả operation cũ và trạng thái hiện tại; không tăng expires_at |
-| Cùng khóa nhưng đổi đơn hoặc nội dung | Xung đột, không chuyển quyền sang đối tượng mới |
-| Đổi khóa để lấy thêm quyền cho cùng ý định | Khóa nghiệp vụ ngăn cấp lặp |
-| Quyền cũ đã EXPIRED được gửi lại | Không hồi sinh; muốn nhận quyền mới phải theo quy trình và lịch hiện hành |
-| Hai request tranh lượt cuối cùng | Chỉ số lượt và ngân sách hợp lệ được giữ |
-| Tiêu dùng và hết hạn cùng lúc | Một chuyển trạng thái hợp lệ; không vừa tiêu dùng vừa trả ngân sách |
-| Thanh toán chưa rõ kết quả khi qua D | Không tự giải phóng phần giữ có thể còn phát sinh hiệu ứng |
-| Cron kết thúc chạy trễ | Request ngoài cửa sổ vẫn bị từ chối |
-| Job cũ chạy sau khi lịch bị hủy hoặc sửa | Không mở lại chương trình hoặc tạo hiệu ứng của revision cũ |
-| Cache còn báo hợp lệ sau tạm dừng có hiệu lực | Đường ghi vẫn tuân thủ quyết định chặn có thẩm quyền |
-| Sửa lịch sau khi phê duyệt | Không dùng phê duyệt cũ cho nội dung đã đổi |
-| Nhân viên khác tenant sửa hoặc publish lịch | Bị từ chối, không có thay đổi hay tác vụ phát sinh |
-| Hai quản trị viên publish hai lịch xung đột | Không phá quy tắc cấm chồng nhau hoặc ghi đè revision |
-| Kéo dài chiến dịch sau khi có quyền giữ | Không tự gia hạn quyền cũ ngoài chính sách |
-| Hai occurrence chồng nhau áp cùng lợi ích | Quy tắc loại trừ hoặc cộng dồn được thực thi một lần đúng phạm vi |
-| Đồng hồ lùi sau khi lượt đã được đóng cuối cùng | Không tự mở lại nếu chính sách quy định đóng không đảo ngược |
+| Evaluate at S minus 1 ms | No reservation created or budget held |
+| Evaluate at exact S | May receive entry if other conditions hold |
+| Evaluate at E minus 1 ms | May receive entry; records exact accepted_at and hold deadline |
+| Evaluate at exact E or after E | No new entitlement created |
+| Client alters clock, timezone, or requestedAt | Decision unaffected by spoofed data |
+| Admin payload has S equal to or after E | Configuration rejected |
+| Missing timezone for local time when contract requires it | Does not guess and publish |
+| Confused seconds vs. milliseconds, oversized duration | Validated and rejected; no absurd deadline created |
+| Host machine's default timezone changes | Fixed drop stored as absolute instants stays unchanged |
+| Local day has an offset transition | Day boundaries computed per timezone, not hardcoded +86,400 seconds |
+| Non-existent or repeated recurring hour | Behavior matches stored policy; occurrences have distinct IDs |
+| Request waits on lock past E | Evaluates with post-lock timestamp; does not hold from pre-check |
+| Request entered queue before E, worker runs after E | Does not enjoy old window without valid durable acceptance record |
+| Transaction rolls back then retries after E | Does not reuse old timestamp to accept new entry |
+| Resend same key after E | Returns old operation and current state; does not extend expires_at |
+| Same key with altered order or payload | Conflict, does not transfer entitlement to new object |
+| Swap keys to get extra entitlement for same intent | Business lock prevents duplicate grant |
+| Expired entitlement resubmitted | Not revived; obtaining new entitlement follows current workflow and schedule |
+| Two requests race for the last slot | Only valid slot count and budget are reserved |
+| Redemption and expiration race simultaneously | One valid transition; never both redeemed and budget refunded |
+| Payment outcome unclear past D | Does not auto-release hold that could still produce effects |
+| End cron job runs late | Out-of-window requests still rejected |
+| Old job runs after schedule cancelled or edited | Does not reopen campaign or apply stale revision effects |
+| Cache still reports valid after effective pause | Write path still obeys authoritative block decision |
+| Edit schedule after approval | Does not use old approval for changed content |
+| Cross-tenant staff edits or publishes schedule | Rejected, no changes or jobs spawned |
+| Two admins publish conflicting schedules | Cannot violate non-overlap rule or overwrite revision |
+| Extend campaign after holds exist | Does not auto-extend old holds outside policy |
+| Two overlapping occurrences apply same benefit | Exclusion or stacking rule enforced once within right scope |
+| Clock skews backward after drop permanently closed | Does not reopen if policy specifies irreversible closure |
 
-### 10.3. Kiểm tra hiệu ứng, không chỉ mã HTTP
+### 10.3. Verify side effects, not just HTTP status codes
 
-Sau mỗi tình huống, cần kiểm tra:
-
-~~~text
-Reservation có được tạo hay không?
-accepted_at thuộc cửa sổ nào và revision nào?
-expires_at có bị tăng ngoài ý muốn không?
-Ngân sách đang giữ và đã tiêu dùng có đúng không?
-Có bao nhiêu quyền cho cùng ý định nghiệp vụ?
-Outbox có phát sinh công việc trái phép không?
-Audit có giải thích được quyết định không?
-~~~
-
-Một request bị trả lỗi nhưng transaction trước đó đã giữ ngân sách vẫn là lỗi cần phát hiện. Tương tự, trả HTTP thành công cho request thử lại là hợp lệ nếu đó là đọc kết quả đã có, không phát sinh thêm lợi ích.
-
-Với kiểm thử đồng thời, điều phối các tiến trình tới điểm tranh chấp thay vì chỉ thêm khoảng ngủ ngẫu nhiên. Cần kiểm tra sau cùng rằng giới hạn, trạng thái và liên kết quyền vẫn đúng.
-
-## 11. Ví dụ diễn tiến sát giờ kết thúc
-
-Chọn chính sách:
+After each scenario, verify:
 
 ~~~text
-Cửa sổ nhận lượt mới: [10:00:00, 11:00:00)
-Thời gian giữ tối đa H: 5 phút
-Cho hoàn tất thêm sau E: tối đa 2 phút
-Hạn thanh toán khác của đơn: không sớm hơn 11:02:00
-Mốc nhận lượt: kiểm tra và giữ quyền trong transaction
-Mốc hoàn tất quyền: thao tác tiêu dùng hợp lệ trước expires_at
+Was a reservation created?
+Which window and revision does accepted_at belong to?
+Was expires_at extended unintentionally?
+Are held and consumed budgets accurate?
+How many entitlements exist for the same business intent?
+Did the outbox schedule unauthorized work?
+Does the audit explain the decision?
 ~~~
 
-Tất cả giờ trong ví dụ cùng thuộc múi giờ đã công bố và đã được máy chủ chuyển sang mốc tuyệt đối.
+A request returning an error whose prior transaction held budget is still a bug to catch. Conversely, returning HTTP success on a retry is valid if it reads an already-committed result without creating extra benefits.
 
-| Thời điểm | Sự kiện | Quyết định |
+For concurrency tests, align threads at the contention point instead of adding random sleeps. Verify afterward that limits, states, and entitlement links remain intact.
+
+## 11. Example progression near end time
+
+Chosen policy:
+
+~~~text
+New-entry window: [10:00:00, 11:00:00)
+Maximum hold duration H: 5 minutes
+Extra completion after E: up to 2 minutes
+Other order payment deadline: no earlier than 11:02:00
+Entry acceptance point: check and hold inside transaction
+Entitlement completion point: valid redemption operation before expires_at
+~~~
+
+All times in the example belong to the published timezone and have been converted server-side to absolute instants.
+
+| Time | Event | Decision |
 | --- | --- | --- |
-| 10:59:50 | A được giữ quyền thành công | accepted_at = 10:59:50; expires_at = 11:02:00 |
-| 10:59:59 | B gửi request vào queue, chưa có reservation | Chưa có bằng chứng B đã được nhận lượt |
-| 11:00:00 | C yêu cầu một quyền mới | Từ chối vì đúng biên kết thúc |
-| 11:00:02 | Worker xét B lần đầu | Từ chối theo mốc chấp nhận đã chọn |
-| 11:00:30 | A thử lại request giữ quyền cùng khóa | Trả quyền A đang có, không đổi hạn 11:02:00 |
-| 11:01:30 | A hoàn tất tiêu dùng đúng quyền, đúng đơn và điều kiện thanh toán | Có thể thành công vì còn trước hạn giữ và chính sách cho phép |
-| 11:02:10 | Request cũ của A được phát lại | Trả kết quả đã có, không tạo thêm lượt |
-| Sau 11:02 | Worker dọn quyền thấy A đã tiêu dùng | Không chuyển A sang hết hạn hoặc trả lại ngân sách |
+| 10:59:50 | A successfully holds entitlement | accepted_at = 10:59:50; expires_at = 11:02:00 |
+| 10:59:59 | B sends request to queue, no reservation yet | No evidence B was accepted |
+| 11:00:00 | C requests a new entitlement | Rejected at exact end boundary |
+| 11:00:02 | Worker evaluates B for the first time | Rejected per chosen acceptance point |
+| 11:00:30 | A retries hold request with same key | Returns A's existing entitlement, deadline remains 11:02:00 |
+| 11:01:30 | A completes redemption for exact entitlement, order, and payment rules | Can succeed because still before hold deadline and allowed by policy |
+| 11:02:10 | A's old request is replayed | Returns existing result, creates no additional entry |
+| After 11:02 | Cleanup worker sees A already redeemed | Does not transition A to expired or refund budget |
 
-Nếu chọn chính sách kết thúc cứng thay vì chính sách trên, hạn của A tối đa là 11:00:00 và việc hoàn tất lúc 11:01:30 không được tự chấp nhận. Khác biệt phải xuất phát từ cấu hình chính sách có thẩm quyền, không từ việc endpoint nào được gọi.
+If hard-cutoff policy were chosen instead, A's deadline would be at most 11:00:00 and completing at 11:01:30 would not be accepted automatically. Differences must originate from authoritative policy configuration, not which endpoint was called.
 
-## 12. Dữ liệu vận hành và truy vết
+## 12. Operational data and traceability
 
-Một quyết định nhận hoặc từ chối quan trọng nên truy vết được:
+Important acceptance or denial decisions should be traceable:
 
 ~~~text
 promotion_id, revision, occurrence_id
-tenant_id, chủ thể và đối tượng nghiệp vụ
-decision_time, nguồn thời gian được sử dụng
-starts_at, ends_at, expires_at nếu có
-kết quả và reason_code
+tenant_id, subject, and business object
+decision_time, time source used
+starts_at, ends_at, expires_at if any
+outcome and reason_code
 reservation_id, idempotency mapping, correlation_id
 ~~~
 
-Các mã lý do có thể gồm `NOT_STARTED`, `WINDOW_ENDED`, `PAUSED`, `REVISION_CHANGED`, `RESERVATION_EXPIRED` hoặc `ALREADY_REDEEMED`. Chúng giúp phân biệt lỗi lịch với hết ngân sách hay sai đối tượng.
+Reason codes can include `NOT_STARTED`, `WINDOW_ENDED`, `PAUSED`, `REVISION_CHANGED`, `RESERVATION_EXPIRED`, or `ALREADY_REDEEMED`. They distinguish schedule rejections from budget exhaustion or audience mismatches.
 
-Các tín hiệu vận hành hữu ích:
+Useful operational signals:
 
-- Số lần từ chối gần biên bắt đầu hoặc kết thúc.
-- Độ trễ scheduler và tuổi message trong queue.
-- Tỷ lệ transaction phải thử lại vì revision đổi hoặc tranh hạn mức.
-- Lượng reservation chưa giải quyết sau hạn, nhất là thanh toán chưa rõ kết quả.
-- Sự khác nhau giữa giá hiển thị và kết quả xét tại checkout.
-- Sai lệch thời gian hoặc việc thay đổi nguồn thời gian có thẩm quyền.
+- Rejection counts near start or end boundaries.
+- Scheduler lag and queue message age.
+- Transaction retry rate due to revision changes or quota contention.
+- Unresolved reservations past deadline, especially with unclear payment status.
+- Divergence between displayed prices and checkout evaluation outcomes.
+- Clock skew or changes to the authoritative time source.
 
-Dùng các tín hiệu này để phát hiện và giải thích sự cố. Không tự mở thêm cửa sổ khuyến mại chỉ vì tỷ lệ từ chối tăng. Nếu doanh nghiệp quyết định gia hạn, đó là một thay đổi lịch có quyền hạn, phiên bản, mốc hiệu lực và audit.
+Use these signals to detect and explain incidents. Never automatically open extra promo windows merely because rejection rates spike. If the business decides to extend, that is a schedule change with authorization, versioning, effective time, and audit.
 
-## 13. Câu hỏi tự đánh giá thiết kế
+## 13. Design self-review questions
 
-1. Một lượt mới được coi là nhận tại gateway, tại lúc giữ quyền hay tại mốc nào khác?
-2. Nguồn nào cung cấp thời gian có thẩm quyền, và có thể bị client tác động không?
-3. Điều gì xảy ra đúng tại S và E? Các API có cùng độ chính xác và quy tắc biên không?
-4. Báo giá, reservation và thanh toán có các thời hạn riêng được mô tả rõ chưa?
-5. Retry hoặc đổi idempotency key có kéo dài thời hạn hay tạo thêm quyền không?
-6. Thay đổi lịch có được bảo vệ khỏi ghi đè, vượt quyền và dùng lại phê duyệt cũ không?
-7. Request đang chờ khóa hoặc trong queue có thể dùng một timestamp cũ để vượt biên không?
-8. Nếu cron dừng hoặc cache cũ, đường ghi có còn từ chối đúng lịch không?
-9. Quyền đã giữ chịu ảnh hưởng thế nào khi lịch bị rút ngắn, tạm dừng hoặc hủy?
-10. Thanh toán thành công muộn và cạnh tranh hết hạn đã có quy tắc nguyên tử, đối soát và xử lý bù trừ chưa?
+1. Is a new entry considered accepted at the gateway, at hold time, or at another milestone?
+2. Which source provides authoritative time, and can clients influence it?
+3. What happens at exact S and E? Do all APIs share the same precision and boundary rules?
+4. Do quotes, reservations, and payments have distinct, clearly documented deadlines?
+5. Can retries or swapping idempotency keys extend deadlines or mint extra entitlements?
+6. Are schedule edits protected from overwrites, privilege escalation, and reusing stale approvals?
+7. Can requests waiting on locks or queued use a stale timestamp to cross boundaries?
+8. If cron stops or caches are stale, do write paths still reject per schedule?
+9. How are existing holds affected when schedules are shortened, paused, or cancelled?
+10. Do late payment successes and expiration races have atomic rules, reconciliation, and compensation handling?

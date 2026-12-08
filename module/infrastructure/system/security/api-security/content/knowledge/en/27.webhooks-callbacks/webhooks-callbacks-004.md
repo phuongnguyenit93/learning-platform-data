@@ -1,12 +1,12 @@
-# Allowlist provider và endpoint callback
+# Provider and Callback Endpoint Allowlisting
 
-Webhook giúp một hệ thống gửi sự kiện đến hệ thống khác mà không cần bên nhận liên tục polling. Một provider có thể gửi event đến API của doanh nghiệp; ngược lại, nền tảng cũng có thể gửi callback đến URL do khách hàng đăng ký. Cả hai chiều đều tạo ra một ranh giới mạng cần kiểm soát: inbound webhook phải đến từ provider hợp lệ, còn outbound callback chỉ được gửi đến endpoint đã được xác minh và nằm trong phạm vi cấu hình được phép.
+Webhooks allow one system to push events to another without requiring the receiver to poll continuously. A provider can push events to your enterprise API; conversely, your platform can send callbacks to URLs registered by customers. Both directions introduce a network boundary that requires control: inbound webhooks must originate from valid providers, while outbound callbacks must only be delivered to verified endpoints within permitted configuration boundaries.
 
-**Allowlist provider và endpoint callback** là việc xác định rõ nhà cung cấp nào được phép gửi webhook, địa chỉ/hostname nào được phép nhận callback, và điều kiện nào phải được đáp ứng trước khi chấp nhận hoặc tạo kết nối. Allowlist giảm bề mặt tấn công, nhưng không thay thế chữ ký webhook, xác thực service, authorization, chống replay hay kiểm soát SSRF.
+**Provider and callback endpoint allowlisting** defines which providers are permitted to send webhooks, which addresses/hostnames are allowed to receive callbacks, and which conditions must be met before accepting or establishing a connection. Allowlisting reduces the attack surface, but it does not replace webhook signatures, service authentication, authorization, replay protection, or SSRF controls.
 
-Trong phạm vi `SECURITY_API_SECURITY`, webhook cần được thiết kế theo endpoint, tenant, event type và luồng nghiệp vụ. Cần phân biệt hai luồng: provider gửi vào hệ thống (inbound) và hệ thống gửi ra callback của khách hàng (outbound). Mỗi luồng có trust model và cách quản lý allowlist khác nhau.
+Within `SECURITY_API_SECURITY`, webhooks must be designed around endpoints, tenants, event types, and business workflows. Two flows must be distinguished: providers sending into the system (inbound) and the system sending out to customer callbacks (outbound). Each direction has a distinct trust model and allowlist management approach.
 
-## 1. Hai chiều webhook và ranh giới tin cậy
+## 1. Two webhook directions and trust boundaries
 
 ```mermaid
 flowchart LR
@@ -18,71 +18,71 @@ flowchart LR
     O -->|HTTPS callback| C[Customer callback endpoint]
 ```
 
-| Luồng | Ai khởi tạo kết nối? | Allowlist kiểm soát điều gì? | Bằng chứng xác thực chính |
+| Flow | Who initiates the connection? | What does the allowlist control? | Primary authentication evidence |
 |---|---|---|---|
-| Inbound webhook | Provider gọi endpoint của doanh nghiệp | Provider network ranges/egress identity và endpoint route được chấp nhận | Chữ ký payload, timestamp, event ID; có thể thêm mTLS |
-| Outbound callback | Hệ thống gọi URL do tenant đăng ký | Hostname, scheme, port, DNS/IP và path callback được phép | Endpoint ownership/verification, TLS và secret/signature của callback sender |
+| Inbound webhook | Provider calls the enterprise endpoint | Provider network ranges/egress identity and accepted endpoint routes | Payload signature, timestamp, event ID; optionally mTLS |
+| Outbound callback | System calls URL registered by tenant | Permitted callback hostname, scheme, port, DNS/IP, and path | Endpoint ownership/verification, TLS, and callback sender secret/signature |
 
-Không nên nhập hai danh sách này làm một. IP provider gửi webhook là nguồn kết nối inbound; URL callback là đích kết nối outbound. Một provider có thể dùng nhiều IP hoặc CDN thay đổi theo thời gian, trong khi callback endpoint có thể do từng tenant tự quản lý.
+Do not merge these two lists into one. Provider webhook IPs are inbound connection sources; callback URLs are outbound connection destinations. A provider may use multiple IPs or CDNs that change over time, whereas callback endpoints may be independently managed by each tenant.
 
-## 2. Allowlist provider cho inbound webhook
+## 2. Provider allowlisting for inbound webhooks
 
-Inbound webhook endpoint thường public trên Internet để provider có thể gọi. Hệ thống cần xác định provider hợp lệ và event nào provider đó được phép gửi.
+Inbound webhook endpoints are typically exposed on the public Internet so providers can reach them. The system must identify valid providers and which events each provider is permitted to send.
 
-### 2.1. Danh mục provider được hỗ trợ
+### 2.1. Registry of supported providers
 
-Quản lý provider trong registry cấu hình phía server, ví dụ:
+Manage providers in a server-side configuration registry, for example:
 
-| Provider ID | Inbound route | Cơ chế xác minh | Event được chấp nhận |
+| Provider ID | Inbound route | Verification mechanism | Accepted events |
 |---|---|---|---|
 | `payment-a` | `/webhooks/payment-a` | HMAC signature + timestamp | `payment.succeeded`, `payment.failed` |
 | `shipping-b` | `/webhooks/shipping-b` | Public-key signature | `shipment.updated`, `shipment.delivered` |
-| `identity-c` | `/webhooks/identity-c` | mTLS + signature theo hợp đồng | `identity.changed` |
+| `identity-c` | `/webhooks/identity-c` | mTLS + signature per contract | `identity.changed` |
 
-Các tên trên chỉ là ví dụ. Mỗi provider cần có owner, tài liệu giao thức, secret/key version, endpoint route, event allowlist, retry semantics và quy trình rotation. Không nhận `providerId` từ body rồi tin đó là nguồn phát hành. Provider phải được xác định bởi route/cấu hình và bằng chứng xác thực tương ứng.
+These names are examples only. Each provider needs an owner, protocol documentation, secret/key versions, endpoint route, event allowlist, retry semantics, and a rotation procedure. Never take `providerId` from the request body and trust it as the originating source. The provider must be determined by the route/configuration and corresponding authentication evidence.
 
-### 2.2. IP allowlist của provider
+### 2.2. Provider IP allowlisting
 
-Nếu provider công bố dải IP nguồn ổn định, có thể giới hạn inbound traffic theo CIDR ở firewall, load balancer, API gateway hoặc reverse proxy. Cách này giúp giảm traffic không liên quan trước khi request vào ứng dụng.
+If a provider publishes stable source IP ranges, inbound traffic can be restricted by CIDR at the firewall, load balancer, API gateway, or reverse proxy. This drops unrelated traffic before it hits the application.
 
-Khi dùng IP allowlist:
+When using an IP allowlist:
 
-- Lấy dải IP từ tài liệu hoặc kênh hỗ trợ chính thức của provider.
-- Lưu nguồn thông tin, thời điểm xác minh, owner và thời điểm review tiếp theo.
-- Hỗ trợ nhiều CIDR/IPv4/IPv6 nếu provider công bố.
-- Cập nhật trước khi provider thay đổi IP; theo dõi thông báo thay đổi mạng.
-- Dùng firewall/gateway để lọc sớm, tránh chỉ kiểm tra trong controller.
-- Có quy trình rollback nếu cập nhật CIDR làm mất webhook hợp lệ.
-- Không tự mở rộng dải IP quá rộng để xử lý sự cố tạm thời.
+- Obtain IP ranges from the provider's official documentation or official support channels.
+- Record the source, verification timestamp, owner, and next review date.
+- Support multiple IPv4/IPv6 CIDRs if published by the provider.
+- Update before the provider changes IPs; monitor network change announcements.
+- Filter early at the firewall/gateway rather than checking only inside the controller.
+- Maintain a rollback plan in case a CIDR update drops legitimate webhooks.
+- Never overly broaden IP ranges as a temporary workaround for an incident.
 
-IP allowlist là một tín hiệu nguồn mạng, không chứng minh payload chưa bị sửa và không chứng minh event thuộc tenant nào. IP có thể được chia sẻ qua cloud egress, CDN hoặc proxy; một địa chỉ được phép cũng có thể bị dùng bởi workload khác trong cùng hạ tầng. Vì vậy, vẫn phải xác minh chữ ký và event context.
+An IP allowlist is a network-origin signal; it does not prove the payload is unaltered or which tenant an event belongs to. IPs can be shared via cloud egress, CDNs, or proxies; an allowed IP might also be used by other workloads on the same infrastructure. Therefore, signatures and event context must still be verified.
 
-### 2.3. Không dùng IP allowlist làm lớp xác thực duy nhất
+### 2.3. Never rely on IP allowlisting as the sole authentication layer
 
-Nếu attacker có thể gửi request từ một IP được phép, ví dụ thông qua hạ tầng dùng chung hoặc một máy bị xâm nhập, họ có thể vượt qua IP filter. Chữ ký HMAC hoặc chữ ký số trên raw request body giúp xác minh payload được tạo bởi bên giữ key tương ứng.
+If an attacker can send requests from an allowed IP—such as via shared infrastructure or a compromised host—they can bypass an IP filter. HMAC or digital signatures over the raw request body verify that the payload was created by the party holding the corresponding key.
 
-Với HMAC:
+For HMAC:
 
-- Mỗi provider hoặc endpoint nên có secret riêng.
-- So sánh chữ ký bằng constant-time comparison.
-- Tính chữ ký trên đúng raw body/chuỗi canonical theo tài liệu provider.
-- Không parse rồi serialize JSON trước khi verify nếu giao thức ký raw bytes.
-- Hỗ trợ key ID/version để rotation và chọn đúng secret.
-- Không log secret hoặc signature đầy đủ nếu không cần.
+- Each provider or endpoint should have its own secret.
+- Compare signatures using constant-time comparison.
+- Compute signatures over the exact raw body / canonical string specified by provider documentation.
+- Do not parse and re-serialize JSON before verification if the protocol signs raw bytes.
+- Support key IDs/versions for rotation and selecting the right secret.
+- Do not log secrets or full signatures unless necessary.
 
-Với public-key signature, provider ký bằng private key và hệ thống xác minh bằng public key đã tin cậy. Quản lý key ID, thuật toán được phép, issuer, rotation và thời hạn tin cậy. Không lấy public key URL tùy ý từ payload rồi tự động tin nó.
+For public-key signatures, the provider signs with a private key and the system verifies with a trusted public key. Manage key IDs, allowed algorithms, issuers, rotation, and trust lifetimes. Never fetch an arbitrary public key URL from the payload and automatically trust it.
 
-### 2.4. mTLS và identity ở tầng kết nối
+### 2.4. mTLS and connection-layer identity
 
-Mutual TLS có thể xác minh client certificate của provider tại gateway hoặc service. Certificate phải được kiểm tra chain, SAN/identity, expiry, revocation và trust store phù hợp. Không chỉ kiểm tra certificate do một CA công cộng bất kỳ cấp; cần ràng buộc identity với provider cụ thể.
+Mutual TLS can verify the provider's client certificate at the gateway or service. Certificates must be validated for chain, SAN/identity, expiry, revocation, and the appropriate trust store. Do not merely accept a certificate signed by any public CA; bind the identity to the specific provider.
 
-mTLS bảo vệ identity của kết nối, còn signature có thể bảo vệ tính toàn vẹn của event qua proxy/queue và hỗ trợ xác minh ở application layer. Có thể dùng cả hai nếu threat model yêu cầu. Không giả định TLS termination tại load balancer đồng nghĩa application đã xác minh provider identity; cần truyền identity qua kênh tin cậy hoặc xác minh lại tại service.
+mTLS protects connection identity, whereas signatures protect event integrity across proxies/queues and enable application-layer verification. Both can be combined if the threat model warrants it. Never assume TLS termination at the load balancer means the application has verified provider identity; pass the identity over a trusted channel or re-verify at the service.
 
-## 3. Inbound endpoint phải gắn provider với route và event type
+## 3. Inbound endpoints must bind provider to route and event type
 
-Nên dùng route riêng cho từng provider hoặc một route chung nhưng có registry và verifier lựa chọn provider rõ ràng. Route riêng thường giúp giới hạn cấu hình, key và parser theo giao thức.
+Prefer dedicated routes per provider, or a shared route backed by a registry and verifier that explicitly selects the provider. Dedicated routes generally help isolate configurations, keys, and parsers by protocol.
 
-Ví dụ:
+Example:
 
 ```text
 POST /webhooks/provider-a
@@ -90,133 +90,133 @@ POST /webhooks/provider-b
 POST /webhooks/provider-c
 ```
 
-Không dùng một endpoint nhận mọi payload rồi tự đoán provider chỉ dựa vào field `source` trong JSON. Nếu cần endpoint chung, phải xác minh credential trước khi chấp nhận `providerId`, và mỗi provider phải có schema/event allowlist riêng.
+Do not use a single endpoint accepting all payloads and guessing the provider solely from a `source` field in JSON. If a shared endpoint is necessary, verify credentials before accepting `providerId`, and enforce separate schemas/event allowlists per provider.
 
-Sau khi xác minh chữ ký, tiếp tục kiểm tra:
+After verifying the signature, also check:
 
-- Event type có nằm trong danh sách provider được phép không?
-- Event ID và timestamp có hợp lệ không?
-- Account/merchant/project reference có map đến tenant đã đăng ký không?
-- Resource ID có thuộc tenant và integration tương ứng không?
-- Event có phù hợp trạng thái nghiệp vụ hiện tại không?
-- Payload có đúng schema/version, giới hạn kích thước và content type không?
+- Is the event type in the provider's allowlist?
+- Are the event ID and timestamp valid?
+- Does the account/merchant/project reference map to a registered tenant?
+- Does the resource ID belong to that tenant and integration?
+- Is the event valid for the current business state?
+- Does the payload conform to the expected schema/version, size limit, and content type?
 
-Một chữ ký hợp lệ chỉ chứng minh event được ký bởi bên giữ key; nó không tự cấp quyền cho event thay đổi mọi object trong hệ thống. Cần kiểm tra tenant/object scope và business invariant trước side effect.
+A valid signature proves only that the event was signed by the key holder; it does not automatically authorize the event to modify arbitrary objects in the system. Enforce tenant/object scoping and business invariants before side effects.
 
-## 4. Quản lý allowlist CIDR và cập nhật provider IP an toàn
+## 4. Managing CIDR allowlists and updating provider IPs safely
 
-Dải IP provider có thể thay đổi do mở rộng region, chuyển CDN hoặc thay hạ tầng. Một quy trình cập nhật nên có:
+Provider IP ranges can change due to region expansion, CDN migrations, or infrastructure changes. An update procedure should include:
 
-1. Nguồn chính thức và chữ ký/xác thực nếu provider cung cấp feed.
-2. Kiểm tra định dạng CIDR, loại địa chỉ và phạm vi hợp lý.
-3. Review thay đổi bất thường, đặc biệt khi dải mới quá rộng hoặc bao gồm private/reserved space.
-4. Lưu version và thời điểm hiệu lực của allowlist.
-5. Cập nhật firewall/gateway theo cách atomic hoặc có overlap được kiểm soát.
-6. Theo dõi tỷ lệ webhook bị từ chối và provider delivery failures.
-7. Có rollback về version trước nếu phát hiện lỗi.
+1. Official source and signature/authentication if the provider offers a feed.
+2. Validation of CIDR syntax, address classes, and reasonable scope.
+3. Review of unusual changes, especially overly broad ranges or entries covering private/reserved space.
+4. Recording allowlist versions and effective timestamps.
+5. Atomic firewall/gateway updates or controlled overlap windows.
+6. Monitoring rejected webhook rates and provider delivery failures.
+7. Rollback capability to the previous version if issues arise.
 
-Không tải danh sách IP từ URL do request hoặc tenant cung cấp. Nếu cần tự động đồng bộ từ provider, endpoint nguồn phải được cấu hình cố định, xác minh TLS/issuer và kiểm tra nội dung. Feed cập nhật CIDR là dữ liệu có ảnh hưởng đến network trust nên cần quyền thay đổi hạn chế và audit.
+Never load IP lists from a URL supplied by a request or tenant. If auto-syncing from a provider, the source URL must be statically configured, TLS/issuer verified, and content-validated. CIDR feeds affect network trust and therefore require restricted change permissions and auditing.
 
-Không nên cache allowlist không thời hạn hoặc để nhiều gateway instance có version khác nhau kéo dài. Cần quan sát version đang hoạt động trên từng node và cảnh báo khi cấu hình drift.
+Avoid caching allowlists indefinitely or leaving gateway instances with divergent versions for long periods. Monitor the active version on each node and alert on configuration drift.
 
-## 5. Allowlist endpoint callback cho outbound webhook
+## 5. Callback endpoint allowlisting for outbound webhooks
 
-Outbound callback thường cho phép tenant đăng ký URL để hệ thống gửi event. Đây là chức năng nhạy cảm vì backend sẽ mở kết nối đến địa chỉ do khách hàng cung cấp. Nếu không kiểm soát, callback URL có thể trở thành SSRF primitive để truy cập metadata endpoint, private network hoặc service quản trị.
+Outbound callbacks typically allow tenants to register URLs to receive events. This is a sensitive feature because the backend opens network connections to customer-supplied addresses. Left unchecked, callback URLs become an SSRF primitive for probing metadata endpoints, private networks, or management services.
 
-### 5.1. Lưu callback endpoint dưới dạng resource được quản lý
+### 5.1. Store callback endpoints as managed resources
 
-Một callback endpoint nên có metadata rõ ràng:
+A callback endpoint should have clear metadata:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `endpoint_id` | Định danh nội bộ, không phải secret |
-| `tenant_id` | Chủ sở hữu endpoint |
-| `url` | URL đã parse/normalize và được mã hóa/lưu theo policy |
+| `endpoint_id` | Internal identifier, not a secret |
+| `tenant_id` | Owner of the endpoint |
+| `url` | Parsed/normalized URL stored/encrypted per policy |
 | `status` | `PENDING_VERIFICATION`, `ACTIVE`, `PAUSED`, `REVOKED` |
-| `allowed_events` | Event type tenant được đăng ký nhận |
-| `verification_method` | Challenge, secret proof hoặc quy trình xác minh ownership |
-| `secret_version` | Phiên bản signing secret dùng ký callback |
-| `created_at`, `verified_at` | Audit lifecycle |
-| `last_delivery_at` | Theo dõi hoạt động gần nhất |
-| `failure_count` | Tín hiệu vận hành, không dùng đơn lẻ để kết luận abuse |
+| `allowed_events` | Event types the tenant is subscribed to receive |
+| `verification_method` | Challenge, secret proof, or ownership verification workflow |
+| `secret_version` | Signing secret version used to sign callbacks |
+| `created_at`, `verified_at` | Lifecycle auditing |
+| `last_delivery_at` | Recent activity tracking |
+| `failure_count` | Operational signal; not used alone to conclude abuse |
 
-Không để client gửi `tenant_id` rồi ghi trực tiếp vào bản ghi endpoint mà không xác minh quyền. Tenant được lấy từ principal/context tin cậy. Chỉ user/service có quyền quản lý integration của tenant mới được tạo, sửa, verify hoặc revoke callback endpoint.
+Never allow a client to submit `tenant_id` and write it directly into the endpoint record without authorization checks. Derive the tenant from the trusted principal/context. Only users/services authorized to manage the tenant's integrations may create, edit, verify, or revoke callback endpoints.
 
-### 5.2. URL policy và scheme
+### 5.2. URL policy and scheme
 
-Với callback công khai, ưu tiên chỉ cho phép `https`. Chỉ cho phép `http` trong môi trường local/test hoặc use case đã được phê duyệt rõ; không để production tenant tự chọn HTTP vì payload có thể chứa dữ liệu nghiệp vụ.
+For public callbacks, prefer allowing only `https`. Permit `http` only in local/test environments or explicitly approved use cases; never allow production tenants to pick HTTP arbitrarily since payloads may carry business data.
 
-Parse URL bằng thư viện chuẩn, kiểm tra:
+Parse URLs with a standard library and validate:
 
-- Scheme được phép.
-- Hostname hợp lệ sau canonicalization.
-- Port thuộc allowlist, thường là 443 cho HTTPS.
-- Không có userinfo như `user:password@host`.
-- Không có fragment hoặc thành phần không cần thiết.
-- Path nằm trong giới hạn độ dài và không chứa ký tự/control sequence bất thường.
-- URL không chứa credential trong query string.
+- Allowed scheme.
+- Valid hostname after canonicalization.
+- Port in allowlist, typically 443 for HTTPS.
+- No userinfo such as `user:password@host`.
+- No fragments or unnecessary components.
+- Path within length limits and free of unusual characters/control sequences.
+- No credentials embedded in query strings.
 
-Không kiểm tra URL bằng `startsWith("https://")` hoặc regex đơn giản. URL parser khác nhau có thể diễn giải userinfo, Unicode/IDN, IPv6 literal, percent encoding và dấu chấm cuối hostname khác nhau. Dùng một parser canonical, lưu representation chuẩn và dùng chính representation đó ở lúc dispatch.
+Never validate URLs with `startsWith("https://")` or naive regexes. Different URL parsers interpret userinfo, Unicode/IDN, IPv6 literals, percent-encoding, and trailing dots in hostnames differently. Use a single canonical parser, persist the normalized representation, and use that exact representation at dispatch time.
 
-### 5.3. Chặn địa chỉ nội bộ và SSRF
+### 5.3. Blocking internal addresses and SSRF
 
-Nếu callback URL được phép là hostname tùy ý, mỗi lần gửi cần resolve DNS và kiểm tra toàn bộ A/AAAA record. Từ chối đích loopback, private, link-local, unspecified, multicast, reserved và các subnet nội bộ của tổ chức. Xử lý IPv4-mapped IPv6 và các dạng địa chỉ IP đặc biệt bằng thư viện IP/CIDR đáng tin cậy.
+If callback URLs allow arbitrary hostnames, resolve DNS on every delivery and check all A/AAAA records. Reject loopback, private, link-local, unspecified, multicast, reserved, and internal organizational subnets. Handle IPv4-mapped IPv6 and special IP formats using a reliable IP/CIDR library.
 
-Không chỉ kiểm tra DNS khi tenant đăng ký endpoint. DNS có thể thay đổi sau khi verify; attacker có thể dùng DNS rebinding để trả public IP lúc đăng ký rồi trả private IP khi callback được gửi. Cần kiểm tra tại thời điểm kết nối và đảm bảo HTTP client kết nối đúng IP đã xác minh, trong khi vẫn giữ TLS hostname verification và SNI cho hostname gốc.
+Do not check DNS only when the tenant registers the endpoint. DNS can change after verification; an attacker can use DNS rebinding to return a public IP at registration time and a private IP at callback delivery time. Validate at connection time and ensure the HTTP client connects to the exact verified IP while keeping TLS hostname verification and SNI set to the original hostname.
 
-Nếu không thể pin destination đã kiểm tra một cách an toàn, dùng egress proxy chuyên dụng có SSRF protection. Kết hợp network firewall chặn private/link-local/metadata và subnet quản trị. Không dựa vào application URL validation làm lớp duy nhất.
+If safe pinning of the validated destination is not possible, use a dedicated egress proxy with SSRF protection. Combine this with network firewalls blocking private/link-local/metadata ranges and administrative subnets. Never rely on application URL validation as the sole defense.
 
-### 5.4. Redirect và callback destination
+### 5.4. Redirects and callback destinations
 
-Tắt auto-follow redirect cho callback delivery theo mặc định. Redirect có thể chuyển từ hostname public đã verify sang internal IP hoặc domain ngoài allowlist. Nếu sản phẩm cần hỗ trợ redirect:
+Disable auto-follow redirects for callback delivery by default. A redirect can move traffic from a verified public hostname to an internal IP or a non-allowlisted domain. If the product must support redirects:
 
-- Giới hạn số hop nhỏ.
-- Validate lại scheme, host, port, DNS/IP và policy cho từng `Location`.
-- Không forward signing secret, authorization header hoặc cookie sang origin mới.
-- Giữ tổng timeout và byte budget cho toàn chuỗi.
-- Ghi audit host redirect đã được chuẩn hóa, không ghi signed query secret.
+- Cap the maximum hop count to a small number.
+- Revalidate scheme, host, port, DNS/IP, and policy for every `Location`.
+- Never forward signing secrets, authorization headers, or cookies to a new origin.
+- Enforce total timeout and byte budgets across the entire chain.
+- Audit the normalized redirect host without logging signed query secrets.
 
-Redirect không phải cách hợp lệ để tenant chuyển callback sang endpoint khác mà không qua quy trình cập nhật và verify. Tốt hơn là yêu cầu tenant sửa endpoint và xác minh lại.
+Redirects are not a valid way for tenants to move callbacks to a different endpoint without going through the update and verification process. It is better to require tenants to update the endpoint and re-verify.
 
-## 6. Xác minh quyền sở hữu callback endpoint
+## 6. Verifying callback endpoint ownership
 
-Trước khi gửi dữ liệu thật, cần chứng minh tenant kiểm soát endpoint hoặc được phép cấu hình endpoint đó. Một số phương pháp:
+Before sending real data, verify that the tenant controls the endpoint or is authorized to configure it. Common methods:
 
 ### 6.1. Challenge verification
 
-Hệ thống tạo challenge ngẫu nhiên, thời hạn ngắn và gửi đến callback URL. Endpoint của tenant phải trả lại challenge theo một response format đã định nghĩa. Challenge cần gắn với `endpoint_id`, tenant và expiry; không tái sử dụng cho endpoint khác.
+The system generates a short-lived random challenge and sends it to the callback URL. The tenant's endpoint must echo the challenge in a defined response format. Bind the challenge to `endpoint_id`, tenant, and expiry; never reuse it across endpoints.
 
-Challenge chỉ chứng minh endpoint có thể nhận và phản hồi challenge tại thời điểm xác minh. Nó không chứng minh endpoint luôn thuộc tenant hoặc an toàn về network trong tương lai. Mọi lần delivery vẫn cần SSRF destination check.
+A challenge only proves the endpoint can receive and respond at the time of verification. It does not prove the endpoint always belongs to the tenant or remains network-safe in the future. Every delivery still requires SSRF destination checks.
 
-### 6.2. DNS TXT hoặc domain ownership proof
+### 6.2. DNS TXT or domain ownership proof
 
-Nếu sản phẩm yêu cầu custom domain, có thể yêu cầu tenant tạo DNS TXT record hoặc thực hiện một challenge ở domain. Xác minh domain ownership giúp chứng minh quyền kiểm soát domain, nhưng không tự động chứng minh mọi path/port trên host an toàn. Nếu tenant có thể trỏ DNS đến IP nội bộ sau đó, vẫn cần DNS/IP validation tại thời điểm kết nối.
+If the product uses custom domains, you can require tenants to publish a DNS TXT record or complete a domain challenge. Domain ownership verification proves control of the domain, but does not automatically guarantee every path/port on that host is safe. If a tenant can subsequently point DNS to an internal IP, connection-time DNS/IP validation is still mandatory.
 
-### 6.3. Secret proof hoặc signed challenge
+### 6.3. Secret proof or signed challenge
 
-Có thể gửi challenge có chữ ký hoặc yêu cầu endpoint chứng minh sở hữu secret được cấp qua kênh quản trị. Secret dùng cho callback verification phải riêng theo endpoint/tenant, có rotation và revoke. Không gửi secret qua URL hoặc ghi vào log.
+You can send a signed challenge or require the endpoint to prove possession of a secret provisioned through an administrative channel. Secrets used for callback verification must be scoped per endpoint/tenant and support rotation and revocation. Never pass secrets in URLs or write them to logs.
 
 ### 6.4. Endpoint lifecycle
 
-Endpoint chỉ chuyển sang `ACTIVE` khi verification thành công. Nếu URL thay đổi, quay lại `PENDING_VERIFICATION` và xác minh destination mới. Khi tenant bị khóa, integration bị revoke hoặc endpoint có dấu hiệu bị lạm dụng, có thể pause/revoke endpoint. Mọi chuyển trạng thái cần actor, timestamp, lý do và audit event.
+An endpoint transitions to `ACTIVE` only after verification succeeds. If the URL changes, revert to `PENDING_VERIFICATION` and re-verify the new destination. When a tenant is suspended, an integration is revoked, or an endpoint exhibits abuse, pause or revoke the endpoint. Every state transition requires actor, timestamp, reason, and an audit event.
 
-## 7. Allowlist hostname và mô hình callback cho tenant
+## 7. Hostname allowlisting and callback models for tenants
 
-Có ba mô hình phổ biến:
+Three common models exist:
 
-| Mô hình | Cách hoạt động | Độ linh hoạt và kiểm soát |
+| Model | How it works | Flexibility and control |
 |---|---|---|
-| Provider-managed destinations | Chỉ gửi đến hostname cố định của đối tác | Kiểm soát cao, ít SSRF surface |
-| Tenant allowlisted domains | Tenant đăng ký domain, chứng minh ownership và được duyệt | Linh hoạt vừa phải, cần lifecycle và DNS check |
-| Arbitrary public HTTPS URL | Tenant có thể đăng ký gần như mọi URL public | Linh hoạt cao nhưng cần SSRF-safe fetcher và egress isolation mạnh |
+| Provider-managed destinations | Send only to fixed partner hostnames | High control, minimal SSRF surface |
+| Tenant allowlisted domains | Tenant registers domains, proves ownership, and gets approval | Moderate flexibility, requires lifecycle and DNS checks |
+| Arbitrary public HTTPS URLs | Tenant can register almost any public URL | High flexibility, requires SSRF-safe fetcher and strong egress isolation |
 
-Nếu nghiệp vụ không cần URL tùy ý, không cung cấp khả năng đó. Ví dụ tenant có thể chọn một integration provider đã cấu hình sẵn thay vì nhập URL. Khi phải hỗ trợ URL tùy ý, giới hạn nó ở public HTTPS endpoint, cấm private/internal destination và áp dụng kiểm tra ở mỗi lần dispatch.
+If the business does not need arbitrary URLs, do not offer that capability. For example, tenants can pick from preconfigured integration providers instead of typing a raw URL. When arbitrary URLs must be supported, restrict them to public HTTPS endpoints, block private/internal destinations, and enforce checks on every dispatch.
 
-Không cho phép callback đến hostname nội bộ chỉ vì tenant nói đó là endpoint hợp lệ. Nếu có use case private connectivity với đối tác, cần một mô hình kết nối riêng như VPN/private link, workload identity hoặc egress connector được quản trị; không mở chung private IP cho mọi tenant.
+Never allow callbacks to internal hostnames simply because a tenant claims the endpoint is valid. If a private-connectivity use case with partners exists, build a dedicated connectivity model such as VPN/private link, workload identity, or a managed egress connector; never open private IPs globally for all tenants.
 
-## 8. Chữ ký callback outbound
+## 8. Outbound callback signing
 
-Khi gửi callback, provider nên ký payload để receiver xác minh nguồn và tính toàn vẹn. Một định dạng phổ biến gồm:
+When sending callbacks, the provider should sign payloads so receivers can verify origin and integrity. A common header format:
 
 ```http
 POST /hooks/events HTTP/1.1
@@ -227,237 +227,237 @@ X-Webhook-Key-Id: key_v3
 X-Webhook-Signature: v1=...
 ```
 
-Chữ ký có thể được tính trên timestamp kết hợp raw body theo giao thức đã công bố, ví dụ:
+The signature can be computed over the timestamp combined with the raw body per the published protocol, for example:
 
 ```text
 signed_payload = timestamp + "." + raw_request_body
 signature = HMAC_SHA256(endpoint_secret, signed_payload)
 ```
 
-Receiver cần:
+The receiver must:
 
-- Chọn secret theo endpoint/key ID đã đăng ký.
-- Tính lại chữ ký trên đúng bytes và so sánh constant-time.
-- Kiểm tra timestamp nằm trong cửa sổ chấp nhận.
-- Kiểm tra event ID chưa được xử lý để chống replay.
-- Xác thực content type và giới hạn body size.
-- Xử lý idempotent vì webhook có thể được gửi lại.
+- Select the secret based on the registered endpoint/key ID.
+- Recompute the signature over the exact bytes and compare in constant time.
+- Verify the timestamp falls within the acceptance window.
+- Check that the event ID has not been processed to prevent replay.
+- Validate content type and enforce body size limits.
+- Process idempotently since webhooks may be redelivered.
 
-Không ký JSON đã parse rồi serialize lại nếu hai bên không có canonical JSON specification giống nhau. Thứ tự key, khoảng trắng và encoding có thể làm chữ ký khác. Dùng raw body hoặc canonicalization được đặc tả rõ.
+Do not sign parsed and re-serialized JSON unless both sides share an identical canonical JSON specification. Key ordering, whitespace, and encoding can change the signature. Use raw bodies or an explicitly specified canonicalization.
 
-Secret callback cần riêng cho từng endpoint hoặc ít nhất từng tenant/integration, không dùng một secret toàn hệ thống. Hỗ trợ rotation có thời hạn: receiver có thể xác minh key cũ và mới trong cửa sổ được công bố, sau đó key cũ bị revoke. Nếu secret bị lộ, thu hồi khẩn cấp thay vì giữ overlap vô hạn.
+Callback secrets must be unique per endpoint or at least per tenant/integration, never a single global system secret. Support time-bounded rotation: receivers can verify both old and new keys during a published window before the old key is revoked. If a secret is exposed, perform an emergency revocation rather than keeping an indefinite overlap.
 
-## 9. Inbound signature, timestamp và chống replay
+## 9. Inbound signatures, timestamps, and replay protection
 
-Với webhook inbound, kiểm tra chữ ký trước khi tin bất kỳ field nào trong payload. Trình tự tham khảo:
+For inbound webhooks, verify the signature before trusting any field in the payload. Reference order:
 
-1. Kiểm tra request size, content type và method.
-2. Xác định provider theo route/cấu hình.
-3. Lấy raw body và signature headers theo giao thức.
-4. Xác minh chữ ký và key ID.
-5. Kiểm tra timestamp và cửa sổ thời gian.
-6. Kiểm tra event ID/idempotency để phát hiện replay.
-7. Parse payload và validate schema/event type.
-8. Map provider account/reference đến tenant/object đã xác minh.
-9. Enqueue hoặc thực hiện nghiệp vụ idempotent.
+1. Check request size, content type, and method.
+2. Identify the provider from route/configuration.
+3. Extract raw body and signature headers per protocol.
+4. Verify signature and key ID.
+5. Check timestamp and time window.
+6. Check event ID/idempotency to detect replays.
+7. Parse payload and validate schema/event type.
+8. Map provider account/reference to the verified tenant/object.
+9. Enqueue or execute idempotent business logic.
 
-Không xử lý business side effect trước khi verify signature. Nếu cần trả `2xx` nhanh để provider ngừng retry, có thể xác minh và ghi durable event vào queue/outbox trước, sau đó xử lý bất đồng bộ.
+Do not trigger business side effects before verifying the signature. If a fast `2xx` response is needed so the provider stops retrying, verify and durably persist the event to a queue/outbox first, then process asynchronously.
 
 ### 9.1. Timestamp window
 
-Timestamp giúp giới hạn việc replay request cũ. Cửa sổ phải tính đến clock skew và retry policy của provider. Không dùng timestamp đơn lẻ làm replay defense: attacker có thể gửi lại cùng payload trong cửa sổ còn hợp lệ. Kết hợp event ID đã lưu với unique constraint/idempotency store.
+Timestamps bound how long old requests can be replayed. The window must account for clock skew and the provider's retry policy. Never rely on timestamps alone for replay defense: an attacker can replay the same payload within the valid window. Combine persisted event IDs with a unique constraint / idempotency store.
 
-### 9.2. Event ID và idempotency
+### 9.2. Event ID and idempotency
 
-Đặt unique key theo provider + event ID hoặc namespace tương đương. Nếu event đã xử lý, trả response phù hợp theo giao thức mà không thực hiện side effect lần nữa. Lưu trạng thái đủ lâu theo retry/replay window và yêu cầu audit. Cùng event ID nhưng payload/signature khác cần được xem là bất thường và điều tra.
+Create a unique key on provider + event ID or an equivalent namespace. If the event has already been processed, return an appropriate response per protocol without repeating side effects. Retain status long enough to cover retry/replay windows and audit requirements. Same event ID with differing payload/signature must be treated as an anomaly and investigated.
 
-### 9.3. Không tin IP, User-Agent hoặc provider name trong body
+### 9.3. Never trust IP, User-Agent, or provider name in the body
 
-IP source, User-Agent và field `provider` là metadata phụ. Chúng không thay chữ ký. Nếu proxy ghi đè `X-Forwarded-For`, chỉ tin header từ proxy được cấu hình; không dùng giá trị do Internet client tự gửi để quyết định provider.
+Source IP, User-Agent, and a body `provider` field are secondary metadata. They do not replace signatures. If a proxy overwrites `X-Forwarded-For`, trust headers only from configured proxies; never use values sent directly by Internet clients to select a provider.
 
-## 10. Retry, timeout và delivery policy outbound
+## 10. Outbound retries, timeouts, and delivery policies
 
-Webhook delivery có thể thất bại do endpoint khách hàng tạm thời không sẵn sàng. Cần retry có giới hạn và tránh tạo retry storm.
+Webhook delivery can fail when customer endpoints are temporarily unavailable. Retries must be bounded to avoid retry storms.
 
-- Dùng connect/read/total timeout rõ ràng.
-- Dùng exponential backoff kèm jitter.
-- Tôn trọng retry window và delivery policy đã công bố.
-- Giới hạn số lần retry và thời gian lưu event chờ gửi.
-- Dùng event ID ổn định qua mọi lần retry.
-- Không tạo delivery song song không giới hạn cho một endpoint.
-- Có dead-letter/failure state và cơ chế replay có kiểm soát.
-- Tách queue/concurrency theo tenant hoặc endpoint để một endpoint lỗi không chiếm hết worker.
+- Enforce explicit connect, read, and total timeouts.
+- Use exponential backoff with jitter.
+- Honor published retry windows and delivery policies.
+- Cap the number of retries and event retention duration.
+- Keep the event ID stable across all retry attempts.
+- Do not permit unbounded concurrent deliveries to a single endpoint.
+- Implement a dead-letter/failure state and a controlled replay mechanism.
+- Isolate queues/concurrency per tenant or endpoint so one failing endpoint cannot starve all workers.
 
-Chỉ coi status code theo delivery contract. Ví dụ `2xx` thường được xem là đã nhận; `4xx` có thể không retry hoặc chỉ retry theo mã cụ thể; `5xx`/timeout có thể retry. Không áp một quy tắc chung nếu provider/receiver contract quy định khác.
+Interpret status codes strictly per the delivery contract. For example, `2xx` normally indicates receipt; `4xx` may not be retried or only retried on specific codes; `5xx`/timeouts may be retried. Never apply a blanket rule if the provider/receiver contract specifies otherwise.
 
-Nếu endpoint trả redirect, mặc định coi là delivery failure và yêu cầu tenant cập nhật URL. Việc tự động follow redirect vừa có thể thay đổi destination vừa làm khó kiểm soát SSRF và credential forwarding.
+If an endpoint returns a redirect, treat it as a delivery failure by default and ask the tenant to update the URL. Auto-following redirects both shifts the destination and complicates SSRF and credential-forwarding controls.
 
-## 11. Tenant isolation và authorization cho callback endpoint
+## 11. Tenant isolation and authorization for callback endpoints
 
-Callback endpoint là tài nguyên thuộc tenant. Các thao tác quản trị cần permission cụ thể:
+Callback endpoints are tenant-owned resources. Management operations require specific permissions:
 
-| Action | Permission gợi ý | Kiểm tra bổ sung |
+| Action | Suggested permission | Additional checks |
 |---|---|---|
-| Tạo endpoint | `webhooks:endpoints:create` | Quota endpoint/tenant, URL policy |
-| Xem metadata | `webhooks:endpoints:read` | Tenant scope, không trả secret |
-| Cập nhật URL | `webhooks:endpoints:update` | Ownership verification lại |
-| Chọn event type | `webhooks:subscriptions:update` | Chỉ event tenant được phép nhận |
-| Xoay secret | `webhooks:secrets:rotate` | Secret chỉ hiển thị một lần, audit |
-| Pause/revoke | `webhooks:endpoints:manage` | Xác minh owner và trạng thái |
-| Replay delivery | `webhooks:deliveries:replay` | Kiểm tra quyền, idempotency và quota |
+| Create endpoint | `webhooks:endpoints:create` | Per-tenant endpoint quota, URL policy |
+| View metadata | `webhooks:endpoints:read` | Tenant scope, never return secret |
+| Update URL | `webhooks:endpoints:update` | Re-run ownership verification |
+| Select event types | `webhooks:subscriptions:update` | Only events the tenant is authorized to receive |
+| Rotate secret | `webhooks:secrets:rotate` | Show secret only once, audit |
+| Pause/revoke | `webhooks:endpoints:manage` | Verify owner and state |
+| Replay delivery | `webhooks:deliveries:replay` | Check permission, idempotency, and quota |
 
-Không cho tenant A đọc, sửa, pause hoặc replay endpoint của tenant B bằng cách thay `endpoint_id`. Truy vấn endpoint phải scope theo tenant từ principal, ví dụ `findByIdAndTenantId`, và policy service phải kiểm tra owner/action. Endpoint ID không phải secret và không thay object authorization.
+Never allow tenant A to read, modify, pause, or replay tenant B's endpoint by swapping `endpoint_id`. Endpoint queries must be scoped by the tenant from the principal, such as `findByIdAndTenantId`, and the policy service must check ownership/action. Endpoint IDs are not secrets and do not replace object authorization.
 
-Không trả callback signing secret qua list/detail API. Chỉ hiển thị khi tạo hoặc rotate đúng một lần; nếu mất secret, phát hành secret mới. Audit event cần ghi actor, tenant, endpoint ID, action và kết quả nhưng không ghi secret.
+Never expose callback signing secrets in list/detail APIs. Display a secret exactly once at creation or rotation; if lost, issue a new secret. Audit events must record actor, tenant, endpoint ID, action, and outcome without recording the secret.
 
-## 12. Callback URL validation không dừng ở lúc đăng ký
+## 12. Callback URL validation does not stop at registration
 
-Một lỗi thường gặp là chỉ kiểm tra URL khi tenant tạo endpoint rồi tin rằng URL đó an toàn mãi mãi. DNS, CNAME, redirect, domain ownership và network routing có thể thay đổi. Vì vậy:
+A common flaw is checking a URL only when a tenant creates an endpoint and assuming it stays safe forever. DNS, CNAMEs, redirects, domain ownership, and network routing can all change. Therefore:
 
-- Kiểm tra URL khi create/update.
-- Thực hiện ownership challenge.
-- Revalidate DNS/IP ngay trước mỗi delivery hoặc theo một cơ chế pin/lease ngắn có kiểm soát.
-- Kết nối đến destination đã kiểm tra, giữ TLS hostname verification.
-- Không follow redirect tự động.
-- Chặn private/link-local/metadata ở egress firewall.
-- Revoke hoặc pause endpoint nếu policy không còn đáp ứng.
+- Validate the URL on create and update.
+- Execute an ownership challenge.
+- Revalidate DNS/IP right before every delivery or use a tightly controlled short-lived pin/lease mechanism.
+- Connect directly to the validated destination while keeping TLS hostname verification active.
+- Never auto-follow redirects.
+- Block private/link-local/metadata ranges at the egress firewall.
+- Revoke or pause endpoints if policy compliance fails.
 
-Nếu callback URL trỏ đến hostname hợp lệ nhưng DNS trả cả public và private address, policy cần từ chối hoặc chọn địa chỉ đã được kiểm chứng theo thiết kế fetcher. Không để HTTP client tự chọn một record bất kỳ sau khi application đã kiểm tra record khác.
+If a callback URL points to a valid hostname whose DNS returns both public and private addresses, policy must reject it or strictly select a verified address per fetcher design. Never let the HTTP client arbitrarily pick a different record after the application checked another.
 
-## 13. Giới hạn tài nguyên và chống abuse webhook
+## 13. Resource limits and webhook abuse prevention
 
-Webhook endpoint và callback dispatcher đều có thể bị lạm dụng để tiêu thụ tài nguyên.
+Both inbound webhook endpoints and outbound callback dispatchers can be abused to exhaust resources.
 
 Inbound:
 
-- Giới hạn body size, header size, số event và tốc độ theo provider.
-- Giới hạn concurrent request và thời gian verify signature.
-- Rate limit ở gateway; không chỉ dựa IP vì provider có thể dùng CDN/shared egress.
-- Kiểm tra event ID và idempotency để tránh xử lý trùng.
-- Enqueue vào bounded queue; không để queue tăng vô hạn.
+- Cap body size, header size, event count, and rate per provider.
+- Limit concurrent requests and signature verification duration.
+- Enforce rate limits at the gateway; do not rely solely on IP because providers may use CDNs/shared egress.
+- Check event IDs and idempotency to avoid duplicate work.
+- Enqueue into bounded queues; never let queues grow without limit.
 
 Outbound:
 
-- Quota số endpoint và số event/giờ theo tenant.
-- Giới hạn concurrency theo endpoint/tenant và tổng worker.
-- Giới hạn payload size, retry count và delivery retention.
-- Cooldown hoặc pause endpoint lỗi liên tục theo policy.
-- Không cho tenant tạo hàng loạt callback URL nhằm biến hệ thống thành network scanner.
-- Theo dõi chi phí outbound và queue backlog.
+- Enforce quotas on endpoints and events per hour per tenant.
+- Cap concurrency per endpoint/tenant and total workers.
+- Cap payload size, retry count, and delivery retention.
+- Apply cooldowns or pause persistently failing endpoints per policy.
+- Prevent tenants from registering massive numbers of callback URLs to turn the system into a network scanner.
+- Monitor outbound costs and queue backlogs.
 
-Không dùng một ngưỡng IP duy nhất để khóa tất cả webhook từ provider lớn. Hãy kết hợp provider identity, signature, event rate, tenant mapping và global capacity.
+Never apply a single IP threshold that blocks all webhooks from a major provider. Combine provider identity, signatures, event rate, tenant mapping, and global capacity.
 
-## 14. Logging, audit và monitoring
+## 14. Logging, auditing, and monitoring
 
-Ghi nhận các trường cần thiết để vận hành:
+Record essential operational fields:
 
-- Provider ID hoặc tenant/endpoint ID đã xác minh.
-- Inbound/outbound direction, event type và event ID.
-- Signature verification result, key version và timestamp check result.
-- Source IP hoặc destination hostname/IP đã chuẩn hóa theo chính sách log.
-- CORS/route/network policy decision nếu có liên quan.
-- Delivery attempt, response status, latency và retry count.
-- Operation/correlation ID, trạng thái queue và kết quả business processing.
-- Actor thực hiện create/update/verify/rotate/pause/revoke endpoint.
+- Verified provider ID or tenant/endpoint ID.
+- Inbound/outbound direction, event type, and event ID.
+- Signature verification result, key version, and timestamp check result.
+- Source IP or normalized destination hostname/IP per logging policy.
+- Relevant CORS/route/network policy decisions.
+- Delivery attempt, response status, latency, and retry count.
+- Operation/correlation ID, queue state, and business processing result.
+- Actor performing endpoint create/update/verify/rotate/pause/revoke actions.
 
-Không log signing secret, Authorization header, cookie, full signature nếu không cần, signed query URL hoặc toàn bộ payload chứa dữ liệu nhạy cảm. Với URL callback, log hostname/path đã lọc; query string có thể chứa token hoặc signed parameter.
+Never log signing secrets, Authorization headers, cookies, full signatures unless required, signed query URLs, or full payloads containing sensitive data. For callback URLs, log filtered hostname/path; query strings can hold tokens or signed parameters.
 
-Alert nên bao gồm:
+Alerts should cover:
 
-- Webhook đến từ IP/provider chưa được nhận diện.
-- Chữ ký sai tăng đột biến hoặc timestamp ngoài cửa sổ.
-- Event ID bị replay hoặc cùng ID có payload khác.
-- Provider CIDR allowlist thay đổi bất thường.
-- Callback endpoint resolve đến private/link-local/metadata address.
-- Redirect bị từ chối hoặc DNS/IP thay đổi bất thường.
-- Endpoint có tỷ lệ timeout/5xx cao hoặc retry backlog lớn.
-- Tenant tạo nhiều endpoint hoặc subscription bất thường.
-- Secret được rotate/revoke hoặc endpoint bị đổi URL.
+- Webhooks arriving from unrecognized IPs/providers.
+- Spikes in invalid signatures or out-of-window timestamps.
+- Replayed event IDs or same ID with differing payloads.
+- Unexpected changes to provider CIDR allowlists.
+- Callback endpoints resolving to private/link-local/metadata addresses.
+- Rejected redirects or unusual DNS/IP changes.
+- Endpoints with high timeout/5xx rates or large retry backlogs.
+- Tenants creating abnormal numbers of endpoints or subscriptions.
+- Secret rotations/revocations or endpoint URL changes.
 
-Audit log cần có quyền truy cập hạn chế, retention và khả năng truy vết. Không dùng raw IP/hostname có cardinality cao làm metric label nếu hệ thống metrics không phù hợp; dùng log có kiểm soát hoặc nhóm theo provider/tenant/route.
+Audit logs require restricted access, retention policies, and traceability. Avoid using high-cardinality raw IPs/hostnames as metric labels if your metrics backend cannot handle them; use controlled logs or aggregate by provider/tenant/route.
 
-## 15. Kiểm thử allowlist provider và callback endpoint
+## 15. Testing provider allowlists and callback endpoints
 
-Kiểm thử phải xác minh cả quyết định policy và kết nối thực tế. Dùng provider giả lập và canary server trong môi trường test cô lập.
+Tests must verify both policy decisions and real network connections. Use mock providers and canary servers in an isolated test environment.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Inbound từ CIDR provider được duyệt, chữ ký hợp lệ | Được tiếp nhận sau khi kiểm tra timestamp/event/schema |
-| Inbound từ IP ngoài allowlist | Bị chặn ở gateway/firewall nếu policy dùng IP filter |
-| IP hợp lệ nhưng chữ ký sai | Bị từ chối; không side effect |
-| Chữ ký hợp lệ nhưng event type không cho phép | Bị từ chối hoặc quarantine theo policy |
-| Timestamp quá cũ/quá xa tương lai | Bị từ chối theo replay window |
-| Event ID đã xử lý | Không thực hiện side effect lần nữa |
-| Cùng event ID nhưng payload khác | Cảnh báo và xử lý như bất thường |
-| Provider IP list thay đổi | Rollout version có audit, gateway nodes đồng bộ |
-| Tenant A sửa endpoint tenant B | Bị từ chối bởi object/tenant authorization |
-| Callback URL dùng `http` hoặc scheme lạ | Bị từ chối theo policy production |
-| Callback URL là loopback/private/link-local | Bị từ chối |
-| DNS trả public và private A/AAAA | Bị từ chối hoặc xử lý theo pinning policy đã chứng minh an toàn |
-| DNS rebinding giữa verify và dispatch | Kết nối không thể đi đến IP cấm |
-| URL redirect sang private IP | Redirect bị từ chối; không mở kết nối đích |
-| Callback endpoint đổi URL | Quay lại pending verification và revalidate |
-| Endpoint owner verification thất bại | Endpoint không chuyển sang ACTIVE |
-| Callback receiver trả timeout/5xx | Retry có giới hạn, backoff và jitter |
-| Endpoint liên tục lỗi | Pause/cooldown theo policy, không chiếm toàn bộ worker |
-| Callback payload có secret | Log không ghi secret; signature vẫn verify được |
-| Nhiều event đồng thời | Bounded queue và concurrency limit được thực thi |
+| Inbound from approved provider CIDR, valid signature | Accepted after timestamp/event/schema checks |
+| Inbound from IP outside allowlist | Blocked at gateway/firewall if IP filtering is used |
+| Valid IP but invalid signature | Rejected; no side effects |
+| Valid signature but disallowed event type | Rejected or quarantined per policy |
+| Timestamp too old or too far in the future | Rejected per replay window |
+| Already processed event ID | Side effect not executed again |
+| Same event ID with different payload | Alert raised and handled as anomaly |
+| Provider IP list changes | Versioned rollout with audit, gateway nodes synchronized |
+| Tenant A modifies Tenant B's endpoint | Denied by object/tenant authorization |
+| Callback URL uses `http` or unknown scheme | Rejected under production policy |
+| Callback URL is loopback/private/link-local | Rejected |
+| DNS returns both public and private A/AAAA | Rejected or handled per proven-safe pinning policy |
+| DNS rebinding between verification and dispatch | Connection cannot reach forbidden IP |
+| URL redirects to private IP | Redirect rejected; no destination connection opened |
+| Callback endpoint changes URL | Reverts to pending verification and revalidates |
+| Endpoint ownership verification fails | Endpoint does not transition to ACTIVE |
+| Callback receiver returns timeout/5xx | Bounded retries with backoff and jitter |
+| Endpoint fails persistently | Paused/cooled down per policy without starving workers |
+| Callback payload contains secret | Secret omitted from logs; signature still verifies |
+| High volume of concurrent events | Bounded queues and concurrency limits enforced |
 
-### 15.1. Test network path thực tế
+### 15.1. Testing the real network path
 
-Không chỉ unit test `isAllowedIp()`. Dựng canary ở loopback/private/link-local giả lập trong mạng test và xác nhận không có kết nối đến đó. Test đường đi qua proxy, service mesh, IPv4/IPv6 và DNS rebinding. Kiểm tra socket thực tế kết nối đúng IP đã xác minh và TLS vẫn kiểm tra hostname gốc.
+Do not unit test only `isAllowedIp()`. Stand up mock canaries on loopback/private/link-local addresses in a test network and verify no connections reach them. Test paths through proxies, service meshes, IPv4/IPv6, and DNS rebinding. Verify that the actual socket connects to the validated IP while TLS still checks the original hostname.
 
-### 15.2. Test provider rotation
+### 15.2. Testing provider rotation
 
-Mô phỏng provider thay CIDR hoặc signing key:
+Simulate a provider rotating CIDRs or signing keys:
 
-1. Thêm version mới đã xác minh.
-2. Cho phép overlap theo lịch nếu an toàn.
-3. Gửi event test từ nguồn mới và xác nhận signature.
-4. Theo dõi traffic từ version cũ.
-5. Thu hồi CIDR/key cũ đúng hạn.
-6. Xác nhận request dùng credential cũ bị từ chối.
+1. Add the new verified version.
+2. Allow a scheduled overlap if safe.
+3. Send test events from the new source and verify signatures.
+4. Monitor traffic arriving under the old version.
+5. Revoke the old CIDR/key on schedule.
+6. Verify requests using old credentials are rejected.
 
-Nếu key hoặc hạ tầng cũ bị compromise, bỏ qua overlap thông thường và thu hồi khẩn cấp.
+If an old key or host is compromised, skip the normal overlap and perform an emergency revocation.
 
-## 16. Những lỗi triển khai thường gặp
+## 16. Common implementation mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ tin IP provider | Request từ IP được phép nhưng payload giả vẫn có thể được nhận | Verify signature/mTLS và event context |
-| Dùng IP allowlist quá rộng | Attacker từ nhiều nguồn không liên quan được vào endpoint | CIDR chính xác, review và audit |
-| Lấy provider từ JSON body | Caller tự khai tên provider để chọn verifier | Route/credential registry quyết định provider |
-| Tin `X-Forwarded-For` từ Internet | Giả mạo source IP và bypass filter | Trust proxy chain, overwrite header tại edge |
-| Cho callback URL tùy ý không kiểm tra | SSRF đến private/metadata/service nội bộ | HTTPS policy, DNS/IP validation và egress isolation |
-| Chỉ validate callback URL lúc tạo | DNS rebinding sau đó dẫn đến private IP | Revalidate tại thời điểm dispatch |
-| Auto-follow redirect | Callback bị chuyển sang destination cấm | Tắt redirect hoặc validate từng hop |
-| Chỉ challenge domain ownership | Domain có thể đổi DNS sang IP nội bộ | Ownership proof cộng DNS/IP policy liên tục |
-| Dùng chung signing secret | Lộ một tenant ảnh hưởng mọi tenant | Secret riêng theo endpoint/tenant |
-| Không chống replay/idempotency | Event cũ tạo side effect lặp | Timestamp + event ID + durable deduplication |
-| Tenant ID lấy từ request | Tenant A có thể quản lý endpoint tenant B | Tenant scope từ principal và repository query |
-| Retry vô hạn | Queue/worker quá tải | Retry budget, bounded queue và pause policy |
+| Trusting only provider IPs | Requests from allowed IPs can still carry forged payloads | Verify signature/mTLS and event context |
+| Overly broad IP allowlist | Attackers from unrelated sources reach the endpoint | Precise CIDRs, review, and audit |
+| Reading provider from JSON body | Callers self-declare provider name to select verifier | Route/credential registry determines provider |
+| Trusting `X-Forwarded-For` from the Internet | Spoofed source IP bypasses filters | Trust proxy chain, overwrite header at edge |
+| Allowing arbitrary callback URLs unchecked | SSRF to private/metadata/internal services | HTTPS policy, DNS/IP validation, and egress isolation |
+| Validating callback URL only at creation | Subsequent DNS rebinding leads to private IPs | Revalidate at dispatch time |
+| Auto-following redirects | Callbacks redirected to forbidden destinations | Disable redirects or revalidate each hop |
+| Checking domain ownership alone | Domain can later flip DNS to an internal IP | Ownership proof plus continuous DNS/IP policy |
+| Sharing one signing secret | Compromising one tenant affects all tenants | Dedicated secret per endpoint/tenant |
+| Missing replay/idempotency defenses | Old events cause repeated side effects | Timestamp + event ID + durable deduplication |
+| Taking tenant ID from request | Tenant A can manage Tenant B's endpoints | Tenant scope from principal and repository query |
+| Unbounded retries | Overloaded queues and workers | Retry budgets, bounded queues, and pause policies |
 
-## 17. Checklist review provider allowlist và callback endpoint
+## 17. Provider allowlist and callback endpoint review checklist
 
-- [ ] Provider registry có owner, route, event allowlist và verifier riêng.
-- [ ] CIDR provider đến từ nguồn chính thức, có version, review và lịch cập nhật.
-- [ ] IP allowlist chỉ là lớp lọc mạng; signature hoặc mTLS vẫn xác minh provider.
-- [ ] Raw body được verify đúng giao thức; secret/key không bị log.
-- [ ] Timestamp, event ID, replay protection và idempotency được áp dụng.
-- [ ] Provider/account/event được map đến tenant/object bằng dữ liệu tin cậy.
-- [ ] Callback endpoint có tenant owner, lifecycle và permission quản trị rõ.
-- [ ] URL dùng scheme/port allowlist; parser canonical và hostname policy rõ.
-- [ ] Endpoint ownership được xác minh trước khi ACTIVE.
-- [ ] DNS A/AAAA, IP literal, private/link-local/metadata và IPv6 được kiểm tra.
-- [ ] DNS rebinding/TOCTOU được xử lý ở thời điểm kết nối; TLS hostname verification vẫn bật.
-- [ ] Redirect tắt mặc định hoặc từng hop được kiểm tra lại.
-- [ ] Proxy/egress firewall chặn mạng nội bộ và không có đường bypass.
-- [ ] Không forward credential nội bộ hoặc secret sang callback destination.
-- [ ] Callback signing secret riêng theo endpoint/tenant, có rotation/revoke.
-- [ ] Inbound/outbound body size, timeout, concurrency, quota và retry có giới hạn.
-- [ ] Tenant isolation được kiểm tra trên create/read/update/replay/revoke.
-- [ ] Audit/log không chứa secret, signed query hoặc payload nhạy cảm.
-- [ ] Có test thực tế cho IP/signature, replay, DNS rebinding, redirect, proxy và network canary.
-- [ ] Có alert cho CIDR/key drift, invalid signature, destination block và delivery backlog.
+- [ ] Provider registry defines owner, route, event allowlist, and dedicated verifier.
+- [ ] Provider CIDRs come from official sources with versioning, reviews, and update schedules.
+- [ ] IP allowlist acts only as a network filter; signatures or mTLS still verify the provider.
+- [ ] Raw bodies are verified per protocol; secrets/keys are never logged.
+- [ ] Timestamps, event IDs, replay protection, and idempotency are enforced.
+- [ ] Providers/accounts/events map to tenants/objects via trusted data.
+- [ ] Callback endpoints have explicit tenant owners, lifecycles, and admin permissions.
+- [ ] URLs enforce scheme/port allowlists, canonical parsing, and clear hostname policies.
+- [ ] Endpoint ownership is verified before transitioning to ACTIVE.
+- [ ] DNS A/AAAA, IP literals, private/link-local/metadata ranges, and IPv6 are checked.
+- [ ] DNS rebinding/TOCTOU is mitigated at connection time; TLS hostname verification stays enabled.
+- [ ] Redirects are disabled by default or revalidated on every hop.
+- [ ] Proxies/egress firewalls block internal networks with no bypass paths.
+- [ ] Internal credentials or secrets are never forwarded to callback destinations.
+- [ ] Callback signing secrets are unique per endpoint/tenant with rotation/revocation.
+- [ ] Inbound/outbound body size, timeouts, concurrency, quotas, and retries are bounded.
+- [ ] Tenant isolation is tested across create/read/update/replay/revoke operations.
+- [ ] Audits/logs contain no secrets, signed queries, or sensitive payloads.
+- [ ] Realistic tests cover IP/signatures, replays, DNS rebinding, redirects, proxies, and network canaries.
+- [ ] Alerts exist for CIDR/key drift, invalid signatures, blocked destinations, and delivery backlogs.
 
-Allowlist provider và endpoint callback hiệu quả khi nó gắn với identity, tenant và luồng nghiệp vụ cụ thể. Với inbound webhook, CIDR giúp lọc nguồn nhưng chữ ký, timestamp, event ID và authorization mới xác minh event có thể được xử lý. Với outbound callback, URL cần được xác minh ownership, kiểm tra DNS/IP ngay trước kết nối, giới hạn redirect và egress, đồng thời ký payload để receiver kiểm chứng. Kết hợp các lớp này giúp webhook giao tiếp với đối tác linh hoạt mà không biến endpoint public hoặc callback dispatcher thành đường truy cập trái phép vào hệ thống nội bộ.
+Provider and callback endpoint allowlisting works best when bound to specific identities, tenants, and business workflows. For inbound webhooks, CIDRs filter sources while signatures, timestamps, event IDs, and authorization verify whether an event may be processed. For outbound callbacks, URLs require ownership verification, DNS/IP validation immediately prior to connection, redirect and egress restrictions, and signed payloads so receivers can verify origin. Combining these layers enables flexible partner webhook communication without turning public endpoints or callback dispatchers into unauthorized pathways into internal systems.

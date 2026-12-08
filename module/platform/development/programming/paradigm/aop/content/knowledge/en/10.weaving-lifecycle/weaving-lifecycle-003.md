@@ -1,63 +1,63 @@
-# Dệt khi nạp và quan hệ với cơ chế nạp lớp hoặc mô-đun trong AOP
+# Load-Time Weaving and Its Relationship to Class Loading and Modules in AOP
 
-**Dệt khi nạp (load-time weaving, LTW)** là cách đưa xử lý của **aspect/advice** vào mã chương trình khi các lớp được JVM nạp/định nghĩa, thay vì yêu cầu toàn bộ bytecode đích đã được biến đổi từ bước biên dịch. Cách tiếp cận này đặc biệt hữu ích khi một mối quan tâm cắt ngang phải áp dụng cho nhiều lớp hoặc thư viện, nhưng nó gắn chặt với **vòng đời nạp lớp, class loader, Java module, thời điểm gắn transformer và phạm vi class thật sự được xử lý**.
+**Load-time weaving (LTW)** is a technique for introducing **aspect/advice** processing into program code when classes are loaded/defined by the JVM, rather than requiring all target bytecode to have already been transformed during compilation. This approach is particularly useful when a cross-cutting concern must apply to many classes or libraries, yet it is tightly coupled to the **class-loading lifecycle, class loaders, Java modules, when transformers are attached, and which classes are actually processed**.
 
-Một hiểu lầm dễ gặp là: “Chỉ cần khai báo aspect hoặc bật agent thì mọi phương thức được dệt.” Trên thực tế, một advice chỉ hoạt động tại join point nếu **mã chứa điểm đó đã được can thiệp theo cơ chế được hỗ trợ**, kết quả dệt phù hợp với JVM, và runtime dùng đúng phiên bản lớp được xử lý.
+A common misconception is: "Simply declaring an aspect or enabling an agent means every method is woven." In practice, an advice only operates at a join point if **the code containing that point has been intercepted via a supported mechanism**, the woven result complies with the JVM, and runtime uses the processed version of the class.
 
-Đối với một class chưa được nạp, transformer có thể được gọi trước khi class được JVM định nghĩa. Đối với một class **đã được định nghĩa**, câu chuyện khác: cơ chế nạp thông thường không chạy lại chỉ vì ta thay cấu hình. Nếu muốn can thiệp về sau, cần xét **retransformation/redefinition hoặc một đường interception khác**, với nhiều giới hạn riêng.
+For a class not yet loaded, a transformer can be invoked before the class is defined by the JVM. For an **already-defined** class, the story is different: normal loading mechanisms do not re-run just because configuration changed. If you want to intervene afterward, you must consider **retransformation/redefinition or another interception path**, each with its own constraints.
 
-> **Trọng tâm:** Phân biệt *load-time weaving* với *load-time class observation*, hiểu trình tự nạp–liên kết–khởi tạo lớp, xác định class loader và Java module ảnh hưởng tới weaving như thế nào, và biết cách kiểm chứng một class thực sự đã được dệt. Bài trình bày AOP cơ bản và nâng cao nói chung, không phụ thuộc framework cụ thể.
+> **Focus:** Distinguish *load-time weaving* from *load-time class observation*, understand the loading–linking–initialization sequence of classes, determine how class loaders and Java modules affect weaving, and know how to verify that a class has genuinely been woven. This lesson presents general basic and advanced AOP without depending on a specific framework.
 
-## 1. Ôn lại mô hình AOP: từ pointcut đến mã chạy
+## 1. Reviewing the AOP Model: From Pointcut to Running Code
 
-Trong AOP:
+In AOP:
 
-- **Join point:** vị trí/sự kiện mà công cụ có thể can thiệp, chẳng hạn method call hoặc method execution nếu mô hình AOP hỗ trợ.
-- **Pointcut:** biểu thức/quy tắc chọn những join point mong muốn.
-- **Advice:** hành vi trước, sau, khi lỗi hoặc bao quanh một join point.
-- **Aspect:** thành phần đóng gói pointcut và advice cho một mối quan tâm cắt ngang.
-- **Weaving:** quá trình kết hợp hành vi aspect với chương trình để advice thực sự được áp dụng.
+- **Join point:** a program location/event where a tool can intervene, such as a method call or method execution if supported by the AOP model.
+- **Pointcut:** an expression/rule selecting the desired join points.
+- **Advice:** behavior running before, after, on error, or around a join point.
+- **Aspect:** a component encapsulating pointcuts and advice for a cross-cutting concern.
+- **Weaving:** the process of combining aspect behavior with the program so that advice is actually applied.
 
 ```text
-Aspect / advice / pointcut       Class bytecode chưa dệt
+Aspect / advice / pointcut       Unwoven class bytecode
              |                          |
              +------------+-------------+
                           |
                        Weaver
                           |
                           v
-              Class bytecode sau dệt
+               Woven class bytecode
                           |
-                      JVM thực thi
+                      JVM executes
                           |
-                Advice + hành vi gốc
+                Advice + original behavior
 ```
 
-Điều kiện pointcut **đúng** chưa đủ để chứng minh advice sẽ chạy. Phải trả lời thêm: **loại join point được hỗ trợ không, class chứa điểm đó có nằm trong phạm vi biến đổi không, bytecode đã được biến đổi chưa, và JVM có đang dùng đúng class được dệt không?**
+A **correct** pointcut condition is not enough to prove advice will run. You must also answer: **is the join point kind supported, is the class containing that point within the transformation scope, has the bytecode actually been transformed, and is the JVM using the woven version of the class?**
 
-Một số AOP được thực hiện bằng **proxy/interceptor** tại ranh giới lời gọi thay vì sửa bytecode của class đích. Đó là cách can thiệp hợp lệ ở mức ý tưởng AOP, nhưng **không nên tự gọi nó là load-time weaving của method body**. Bài này đặt trọng tâm ở quá trình **biến đổi hoặc chuẩn bị bytecode khi class được nạp**, sau đó so sánh với proxy để tránh nhầm phạm vi.
+Some AOP implementations work via **proxies/interceptors** at call boundaries rather than modifying the target class's bytecode. That is a valid interception approach at the AOP conceptual level, but **should not be casually called load-time weaving of the method body**. This lesson focuses on **transforming or preparing bytecode when a class is loaded**, and then compares it with proxies to avoid confusing their scope.
 
-## 2. Các thời điểm dệt: LTW nằm ở đâu?
+## 2. Weaving Times: Where Does LTW Sit?
 
-| Thời điểm | Điều được xử lý | Ưu điểm điển hình | Ràng buộc chính |
+| Timing | What Is Processed | Typical Advantages | Primary Constraints |
 | --- | --- | --- | --- |
-| **Compile-time weaving** | Source/class trong lúc biên dịch | Có thể phát hiện nhiều lỗi lúc build | Build cần đúng compiler/toolchain và aspect |
-| **Post-compile / binary weaving** | `.class` hoặc JAR đã được biên dịch | Không nhất thiết phải sửa source target | Artifact sau dệt phải được đóng gói và chạy thật |
-| **Load-time weaving** | Class bytes khi runtime định nghĩa lớp | Có thể can thiệp theo tập class được nạp | Transformer phải được cài đúng lúc; phụ thuộc loader/module/JVM |
-| **Runtime proxy/interceptor** | Lời gọi đi qua proxy/hook | Không nhất thiết đổi bytecode của target | Direct call, self-invocation hoặc phương thức ngoài hook có thể bỏ qua |
+| **Compile-time weaving** | Source/classes during compilation | Can catch many errors at build time | Build requires the right compiler/toolchain and aspects |
+| **Post-compile / binary weaving** | Already-compiled `.class` or JAR | Does not strictly require editing target source | Post-weave artifact must be packaged and actually run |
+| **Load-time weaving** | Class bytes when runtime defines the class | Can intervene based on the set of loaded classes | Transformer must be installed in time; depends on loader/module/JVM |
+| **Runtime proxy/interceptor** | Calls passing through a proxy/hook | Does not necessarily alter target bytecode | Direct calls, self-invocation, or methods outside the hook may bypass |
 
-Bảng mô tả các nhóm cơ chế, **không bảo đảm mọi engine có đầy đủ khả năng tương đương**. Ví dụ, một LTW engine có thể hỗ trợ cả call lẫn execution join point, trong khi engine khác chỉ hỗ trợ một phần. Việc phương thức là `private`, `static`, `final`, synthetic hay nằm ở thư viện khác cũng phải xem theo giới hạn engine.
+The table describes mechanism categories, **without guaranteeing every engine has identical capabilities**. For example, one LTW engine may support both call and execution join points, while another supports only a subset. Whether a method is `private`, `static`, `final`, synthetic, or resides in another library must also be checked against engine limits.
 
-### Sơ đồ thời điểm
+### Timing Diagram
 
 ```text
 Source code
     |
-    +-- compile-time weaving --> .class đã dệt
+    +-- compile-time weaving --> woven .class
     |
-    +-- javac -----------------> .class gốc
+    +-- javac -----------------> original .class
                                   |
-                                  +-- post-compile weaving --> .class đã dệt
+                                  +-- post-compile weaving --> woven .class
                                   |
                                   +-- JVM / loader -----------+
                                                               |
@@ -67,31 +67,31 @@ Source code
                                                               |
                                                            execution
 
-Proxy/interceptor: bao quanh đường gọi ở runtime, không tự sửa .class gốc.
+Proxy/interceptor: wraps the call path at runtime, does not automatically alter the original .class.
 ```
 
-**Điểm khác biệt thiết yếu của LTW:** việc kết hợp advice xảy ra trên đường chuẩn bị bytecode để JVM **định nghĩa class**. Nó không có nghĩa mỗi lần method được gọi, bytecode lại được weave từ đầu.
+**Essential distinction of LTW:** combining advice happens along the path of preparing bytecode for the JVM to **define the class**. It does not mean that every time a method is called, bytecode is re-woven from scratch.
 
-## 3. “Nạp class” là một quá trình có nhiều giai đoạn
+## 3. "Loading a Class" Is a Multi-Stage Process
 
-Trong JVM, nên phân biệt các khái niệm:
+In the JVM, the following concepts should be distinguished:
 
-1. **Loading:** JVM tìm/thu nhận biểu diễn nhị phân và tạo lớp tương ứng; class loader tham gia quá trình này.
-2. **Verification:** kiểm tra các ràng buộc của class file và bytecode.
-3. **Preparation:** chuẩn bị các biến static theo quy tắc JVM.
-4. **Resolution:** chuyển các symbolic reference thành tham chiếu runtime; thời điểm thực hiện từng resolution có thể khác nhau theo JVM và tình huống.
-5. **Initialization:** thực thi các static initializer/class initialization logic khi điều kiện khởi tạo xảy ra.
+1. **Loading:** the JVM locates/acquires the binary representation and creates the corresponding class; a class loader participates in this process.
+2. **Verification:** checks the constraints of the class file and bytecode.
+3. **Preparation:** prepares static variables according to JVM rules.
+4. **Resolution:** converts symbolic references into runtime references; exact resolution timing can vary by JVM and situation.
+5. **Initialization:** executes static initializers/class initialization logic when initialization triggers occur.
 
-Các bước liên kết và khởi tạo không nhất thiết xảy ra cùng lúc với câu lệnh `new` mà ta nhìn thấy trong source. Java có **nạp và resolution theo nhu cầu**, còn JVM được phép có những lựa chọn thời điểm hợp lệ theo đặc tả.
+The linking and initialization steps do not necessarily occur at the exact moment a `new` statement appears in source code. Java supports **on-demand loading and resolution**, and the JVM is permitted valid timing choices under the specification.
 
-Với một transformer kiểu `ClassFileTransformer` của Java Instrumentation, việc can thiệp xảy ra trong đường tạo/định nghĩa class, **trước khi bytecode đã biến đổi được sử dụng như class runtime**. Do đó, một transformer cần trả bytecode **hợp lệ**, với cấu trúc và tham chiếu phù hợp để bước xác minh/liên kết sau đó có thể thành công.
+With a transformer like Java Instrumentation's `ClassFileTransformer`, interception happens on the class creation/definition path, **before the transformed bytecode is used as a runtime class**. Consequently, a transformer must return **valid** bytecode with proper structure and references so that subsequent verification and linking can succeed.
 
-### Loading khác initialization
+### Loading Differs from Initialization
 
-Ví dụ:
+Example:
 
 ```java
-// Mã minh họa, không phải chương trình độc lập.
+// Illustrative code, not a standalone program.
 Class<?> type = Class.forName(
         "example.business.InvoiceService",
         false,
@@ -99,108 +99,108 @@ Class<?> type = Class.forName(
 );
 ```
 
-Tham số `false` của overload `Class.forName(name, initialize, loader)` yêu cầu **không khởi tạo class chỉ vì lời gọi này**, nhưng vẫn yêu cầu tìm/nạp class theo contract API. Lệnh này hữu ích khi muốn khảo sát “đã load” mà chưa chạy static initializer.
+The `false` argument of the `Class.forName(name, initialize, loader)` overload requests **not initializing the class merely because of this call**, while still locating/loading the class per the API contract. This call is useful when inspecting "already loaded" without running static initializers.
 
-Ngược lại, `Class.forName("...")` thông thường sử dụng semantics khiến class được khởi tạo nếu cần. Dù vậy, **thời điểm định nghĩa class không luôn trùng thời điểm initializer chạy**; một advice vào static initialization join point (nếu engine có) không giống transformation callback khi class được định nghĩa.
+Conversely, standard `Class.forName("...")` uses semantics that initialize the class if needed. Even so, **class definition time does not always coincide with initializer execution time**; an advice on a static initialization join point (if the engine has one) is not the same as a transformation callback when the class is defined.
 
-### Transformer không phải advice invocation
+### Transformer Is Not Advice Invocation
 
-- **Transformer:** chạy khi class được xử lý; có thể nhận bytes và trả bytes mới.
-- **Advice:** chạy mỗi khi một join point đã được kết hợp xuất hiện, theo cơ chế được triển khai.
-- **Method invocation:** có thể xảy ra rất nhiều lần sau khi class được nạp một lần.
+- **Transformer:** runs when a class is processed; can receive bytes and return new bytes.
+- **Advice:** runs each time an incorporated join point occurs, according to the implemented mechanism.
+- **Method invocation:** can occur very many times after the class has been loaded once.
 
-Một class được transform **một lần** vẫn có thể thực thi method **một triệu lần**; advice được chèn vào method execution có thể chạy một triệu lần tùy pointcut/luồng.
+A class transformed **once** can still execute a method **one million times**; advice injected into method execution can run one million times depending on pointcuts/control flow.
 
-## 4. Kiến trúc LTW tổng quát
+## 4. General LTW Architecture
 
-Một hệ thống LTW dựa trên instrumentation thường có ba nhóm thành phần:
+An instrumentation-based LTW system usually has three component groups:
 
-**(1) Runtime hook:** một agent hoặc khả năng tương đương đăng ký transformer để nhận các class bytes trên đường định nghĩa class.
+**(1) Runtime hook:** an agent or equivalent capability registering a transformer to receive class bytes on the class definition path.
 
-**(2) Weaver:** phân tích class/method metadata, đối chiếu pointcut, chỉnh sửa bytecode để gọi advice hoặc tạo cấu trúc trung gian phù hợp.
+**(2) Weaver:** analyzes class/method metadata, matches pointcuts, and modifies bytecode to invoke advice or create suitable intermediate structures.
 
-**(3) Runtime support:** các type và hàm mà bytecode đã biến đổi cần gọi khi thực thi, kèm cấu hình, khởi tạo aspect, quản lý context và quan hệ class loader/module.
+**(3) Runtime support:** types and functions that the transformed bytecode needs to call at execution time, along with configuration, aspect initialization, context management, and class loader/module relationships.
 
 ```text
 ClassLoader.loadClass(...)
           |
           v
-  Tìm bytes của lớp
+   Locate class bytes
           |
           v
-  Transformer được gọi
+  Transformer is invoked
           |
-          +-- Không thuộc phạm vi -> giữ nguyên bytes
+          +-- Out of scope -> keep original bytes
           |
-          +-- Có join point hợp lệ
+          +-- Valid join points present
                       |
                    Weaver
                       |
-              Bytecode đã dệt
+              Woven bytecode
                       |
                   defineClass
                       |
               JVM verify / link
                       |
-              Class có thể chạy
+              Class ready to run
                       |
-          Advice được gọi khi join point xảy ra
+          Advice invoked when join point occurs
 ```
 
-Đây là **sơ đồ nguyên lý**. Trật tự chi tiết, cách nhiều transformer được áp dụng và khả năng biến đổi class đã nạp phụ thuộc JVM/API instrumentation và công cụ weaving cụ thể.
+This is a **conceptual diagram**. Detailed ordering, how multiple transformers are applied, and the ability to transform already-loaded classes depend on the JVM/instrumentation API and the specific weaving tool.
 
-### Phạm vi chọn class và phạm vi match pointcut
+### Class Selection Scope and Pointcut Matching Scope
 
-Một LTW engine thường cần hai lớp lọc khác nhau:
+An LTW engine typically needs two distinct filtering layers:
 
-- **Class filter:** những class/package/module/loader nào được phép đi qua chi phí phân tích/dệt?
-- **Join-point matcher:** trong class ấy, call site hoặc method execution nào thỏa pointcut?
+- **Class filter:** which classes/packages/modules/loaders are allowed to incur the cost of analysis/weaving?
+- **Join-point matcher:** within that class, which call sites or method executions satisfy the pointcut?
 
-Nếu class bị loại ngay ở filter, pointcut bên trong nó không được xét. Ngược lại, transformer có thể quan sát một class nhưng không tìm được join point phù hợp; trường hợp đó **không đồng nghĩa dệt thất bại**.
+If a class is excluded at the filter layer, pointcuts inside it are not evaluated. Conversely, a transformer may inspect a class yet find no matching join points; that case **does not mean weaving failed**.
 
-## 5. Java Instrumentation và `ClassFileTransformer`
+## 5. Java Instrumentation and `ClassFileTransformer`
 
-Java SE cung cấp API `java.lang.instrument` để tạo agent và đăng ký transformer. Đây là **cơ chế nền tảng** cho một số giải pháp instrumentation/LTW trên JVM, không phải một ngôn ngữ AOP hoàn chỉnh.
+Java SE provides the `java.lang.instrument` API to build agents and register transformers. This is the **foundational mechanism** for some instrumentation/LTW solutions on the JVM, not a complete AOP language.
 
-Một agent khởi động cùng JVM có thể khai báo phương thức `premain`. Khi JVM chạy với tùy chọn `-javaagent:path/to/agent.jar`, agent được khởi tạo trước khi gọi ứng dụng `main` theo contract của Java Instrumentation.
+An agent starting alongside the JVM can declare a `premain` method. When the JVM runs with `-javaagent:path/to/agent.jar`, the agent is initialized before calling the application's `main` according to the Java Instrumentation contract.
 
-Một transformer có thể nhận:
+A transformer can receive:
 
-- `ClassLoader loader`: loader định nghĩa class, có thể `null` với bootstrap loader.
-- `String className`: tên nội bộ kiểu `com/example/Service`, có thể có trường hợp đặc biệt theo API.
-- `Class<?> classBeingRedefined`: thường `null` khi class **được load lần đầu**; có giá trị tương ứng khi redefinition/retransformation.
-- `ProtectionDomain protectionDomain`: thông tin domain bảo vệ theo runtime.
-- `byte[] classfileBuffer`: biểu diễn class file ban đầu hoặc đã được các transformer trước xử lý.
-- Ở API hỗ trợ module: `Module module` cung cấp thông tin module liên quan tới class.
+- `ClassLoader loader`: the defining loader, which may be `null` for the bootstrap loader.
+- `String className`: internal name like `com/example/Service`, with special cases per the API.
+- `Class<?> classBeingRedefined`: typically `null` when the class **is loaded for the first time**; has a corresponding value during redefinition/retransformation.
+- `ProtectionDomain protectionDomain`: runtime protection domain information.
+- `byte[] classfileBuffer`: original class file representation or bytes already processed by prior transformers.
+- On module-aware APIs: `Module module` provides module information associated with the class.
 
-Một transformer thường **trả `null` để không thay đổi bytes**, hoặc trả **mảng byte mới** hợp lệ nếu nó thực hiện biến đổi. Việc in log trong transform là **quan sát quá trình load**, không phải dệt advice vào method.
+A transformer typically **returns `null` to leave bytes unchanged**, or returns a valid **new byte array** if it performs a transformation. Printing logs inside `transform` is **observing the loading process**, not weaving advice into methods.
 
-### Ví dụ sơ đồ transformer thật
+### Conceptual Transformer Sketch
 
 ```java
-// Pseudocode: weaveMethods không phải API có sẵn của Java SE.
+// Pseudocode: weaveMethods is not a built-in Java SE API.
 byte[] transformClass(
         ClassLoader loader,
         String internalClassName,
         byte[] originalBytes) {
 
     if (!isAllowedByWeavingScope(loader, internalClassName)) {
-        return null; // Không biến đổi.
+        return null; // No transformation.
     }
 
     return weaveMethods(originalBytes, configuredPointcuts);
 }
 ```
 
-Mã này mô tả trách nhiệm, **không phải chương trình Java chạy độc lập**. Để biến đổi bytecode an toàn, một engine cần giải quyết instruction offsets, stack map frames, constant pool, exception tables, verifier constraints và các tham chiếu runtime. Không nên chỉnh bytecode tùy ý theo chuỗi byte mà không hiểu class-file format.
+This code describes responsibilities, **not a standalone runnable Java program**. To transform bytecode safely, an engine must resolve instruction offsets, stack map frames, the constant pool, exception tables, verifier constraints, and runtime references. You should never arbitrarily patch bytecode as raw byte sequences without understanding the class-file format.
 
-## 6. Ví dụ Java 17+ chạy được: quan sát class lúc được nạp
+## 6. Runnable Java 17+ Example: Observing a Class at Load Time
 
-Ví dụ này có một **agent** và một **ứng dụng**. Agent đăng ký `ClassFileTransformer` để phát hiện đúng lúc class `demo.app.Worker` được định nghĩa. Transformer **không sửa bytecode**: nó trả `null`.
+This example consists of an **agent** and an **application**. The agent registers a `ClassFileTransformer` to detect the exact moment class `demo.app.Worker` is defined. The transformer **does not modify bytecode**: it returns `null`.
 
-**Tại sao dùng ví dụ “quan sát” thay vì giả vờ đã weave advice?** Java SE cung cấp hook instrumentation nhưng **không cung cấp sẵn một DSL pointcut hay một bộ dệt phương thức đầy đủ**. Ví dụ tập trung vào việc xác minh **thời điểm và phạm vi hook LTW**. Bước kế tiếp trong một engine AOP thật là dùng một bytecode weaver hợp lệ tại hook đó để chèn advice, được giải thích ở những mục sau.
+**Why use an "observation" example instead of pretending advice has been woven?** Java SE provides the instrumentation hook, **not a built-in pointcut DSL or full method weaver**. The example focuses on verifying **the timing and scope of the LTW hook**. The next step in a real AOP engine is to use a valid bytecode weaver inside that hook to inject advice, as explained in subsequent sections.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 demo/
@@ -240,15 +240,15 @@ public final class LoadProbeAgent {
             if ("demo/app/Worker".equals(internalName)) {
                 System.out.println("agent.transform demo/app/Worker");
             }
-            return null; // Quan sát, không sửa bytecode.
+            return null; // Observe only, do not modify bytecode.
         }
     }
 }
 ```
 
-`premain` chạy khi agent được kích hoạt tại JVM startup. `addTransformer(new Probe(), false)` đăng ký transformer với ý định chỉ quan sát đường load và **không khai báo transformer này hỗ trợ retransform**. Tham số `false` **không có nghĩa** toàn bộ JVM không hỗ trợ retransformation; nó chỉ cho biết transformer được đăng ký ở chế độ không hỗ trợ việc gọi lại kiểu đó theo API.
+`premain` runs when the agent is activated at JVM startup. `addTransformer(new Probe(), false)` registers the transformer with the intent to only observe the load path and **does not declare that this transformer supports retransformation**. The `false` parameter **does not mean** the whole JVM lacks retransformation support; it only indicates that this transformer was registered in a mode that does not support such callbacks per the API.
 
-Matcher `"demo/app/Worker"` sử dụng **internal class name có dấu `/`**, khác với tên fully qualified dùng trong `Class.forName` là `"demo.app.Worker"`.
+The matcher `"demo/app/Worker"` uses the **internal class name with `/`**, differing from the fully qualified name used in `Class.forName`, which is `"demo.app.Worker"`.
 
 ### 6.3. `src/demo/app/Main.java`
 
@@ -268,7 +268,7 @@ public final class Main {
 }
 ```
 
-Ứng dụng cố ý dùng `Class.forName` **sau khi đã in `app.main`** để buộc yêu cầu nạp `Worker` tại một vị trí rõ ràng, tránh phụ thuộc vào việc JVM chủ động resolve một class được tham chiếu trực tiếp trong bytecode của `Main` vào lúc nào.
+The application deliberately uses `Class.forName` **after printing `app.main`** to force loading `Worker` at an explicit point, avoiding reliance on when the JVM eagerly resolves a class referenced directly in `Main`'s bytecode.
 
 ### 6.4. `src/demo/app/Worker.java`
 
@@ -290,11 +290,11 @@ public final class Worker {
 Premain-Class: demo.agent.LoadProbeAgent
 ```
 
-Tệp manifest cần có một dòng kết thúc hợp lệ. Công cụ `jar` sẽ kết hợp nội dung manifest được cung cấp với metadata JAR cần thiết. `Premain-Class` là entry point cho agent được tải khi khởi động, **không phải Main-Class của ứng dụng**.
+The manifest file must have a valid trailing newline. The `jar` tool combines the supplied manifest content with required JAR metadata. `Premain-Class` is the entry point for an agent loaded at startup, **not the application's Main-Class**.
 
-### 6.6. Biên dịch, tạo agent JAR và chạy
+### 6.6. Compiling, Creating the Agent JAR, and Running
 
-Tại thư mục `demo` chứa `src`, dùng các lệnh sau (chạy lần lượt):
+From the `demo` directory containing `src`, run the following commands (sequentially):
 
 ```bash
 mkdir -p classes
@@ -311,9 +311,9 @@ java -cp classes demo.app.Main
 java -javaagent:load-probe-agent.jar -cp classes demo.app.Main
 ```
 
-Khối lệnh trên dùng cú pháp shell có ký tự nối dòng `\`, phù hợp môi trường Unix-like shell. Trên Windows PowerShell, có thể gõ mỗi lệnh trên một dòng để tránh khác biệt ký tự nối dòng; tùy chọn `javac`/`jar`/`java` vẫn giữ nguyên.
+The command block above uses shell syntax with line continuation `\`, suitable for Unix-like shells. On Windows PowerShell, you can place each command on a single line to avoid line-continuation differences; the `javac`/`jar`/`java` flags remain the same.
 
-**Đầu ra khi chạy KHÔNG có agent:**
+**Output WITHOUT the agent:**
 
 ```text
 app.main
@@ -321,7 +321,7 @@ worker.execute
 app.done
 ```
 
-**Đầu ra khi chạy CÓ agent:**
+**Output WITH the agent:**
 
 ```text
 agent.premain
@@ -331,31 +331,31 @@ worker.execute
 app.done
 ```
 
-Ví dụ đã được biên dịch với `javac --release 17` và chạy bằng JDK tương thích để đối chiếu hai đầu ra. Mã không yêu cầu thư viện AOP bên ngoài.
+The example was compiled with `javac --release 17` and run on a compatible JDK to compare both outputs. The code requires no external AOP libraries.
 
-### 6.7. Đọc đúng ý nghĩa kết quả
+### 6.7. Reading the Meaning of the Results Correctly
 
-1. `agent.premain` xuất hiện trước `app.main`: agent startup đã được kích hoạt.
-2. `app.main` in trước khi gọi `Class.forName("demo.app.Worker")`.
-3. Transformer thấy bytes của `demo/app/Worker` trên đường load, in `agent.transform ...`.
-4. Transformer trả `null` nên **class vẫn dùng bytes không đổi**.
-5. `worker.execute` chạy và chỉ in `worker.execute`; không có advice nào được chèn.
-6. Khi không dùng `-javaagent`, `premain` và transformer không được đăng ký, nên không có log của agent.
+1. `agent.premain` appears before `app.main`: startup agent initialization was triggered.
+2. `app.main` prints before `Class.forName("demo.app.Worker")` is called.
+3. The transformer sees the bytes of `demo/app/Worker` on the load path and prints `agent.transform ...`.
+4. The transformer returns `null`, so **the class still uses unmodified bytes**.
+5. `worker.execute` runs and only prints `worker.execute`; no advice was injected.
+6. When `-javaagent` is omitted, `premain` and the transformer are not registered, so no agent logs appear.
 
-**Quan trọng:** Dòng `agent.transform` chứng minh transformer **được gọi**, **không chứng minh weaving đã xảy ra**. Một bài kiểm thử weaving thật phải xác nhận mã đã biến đổi và advice thực sự chạy tại join point mong muốn.
+**Important:** The `agent.transform` line proves the transformer **was invoked**; it **does not prove weaving occurred**. A real weaving test must confirm that the code was transformed and advice actually runs at the desired join points.
 
-### 6.8. Nếu muốn từ “quan sát” tiến tới “weaving” thật
+### 6.8. Moving from "Observation" to Real "Weaving"
 
-Một weaver có thể thay nhánh:
+A weaver can replace the branch:
 
 ```java
 return null;
 ```
 
-bằng logic sinh ra **bytecode hợp lệ có thêm lời gọi tới advice**, sau đó trả `byte[]` mới. Chẳng hạn về ý tưởng, thân `execute` có thể được biến đổi thành:
+with logic that produces **valid bytecode containing additional calls to advice**, and then returns the new `byte[]`. For example, conceptually, the body of `execute` could be transformed into:
 
 ```java
-// Pseudocode kết quả mong muốn, không phải mã mà demo agent tự sinh.
+// Pseudocode of desired outcome, not code auto-generated by the demo agent.
 void execute() {
     TraceAdvice.before("demo.app.Worker.execute");
     try {
@@ -366,129 +366,129 @@ void execute() {
 }
 ```
 
-Một bytecode weaver thực tế phải bảo tồn semantics Java, return values, exception flow, verifier rules và đường gọi advice. Nó không thể đơn giản gọi `originalExecuteBody()` nếu method đó không tồn tại; engine phải tạo wrapper/di chuyển/chỉnh sửa instruction flow một cách hợp lệ. Sơ đồ chỉ nhằm giải thích **hiệu ứng cần đạt**, không phải khẳng định agent demo đã thực hiện nó.
+A real bytecode weaver must preserve Java semantics, return values, exception flow, verifier rules, and advice call paths. It cannot simply call `originalExecuteBody()` if that method does not exist; the engine must create wrappers or relocate/rewrite the instruction flow validly. The snippet only illustrates the **desired effect**, not that the demo agent performs it.
 
-## 7. Vì sao cần gắn transformer trước khi class đích được định nghĩa?
+## 7. Why Must the Transformer Be Attached Before the Target Class Is Defined?
 
-Giả sử:
+Suppose:
 
 ```text
 t0  JVM start
 t1  Load class A
-t2  Agent/transformer được đăng ký
+t2  Agent/transformer is registered
 t3  Load class B
 t4  A.execute()
 t5  B.execute()
 ```
 
-Nếu A đã được định nghĩa ở `t1` mà transformer mới được đăng ký ở `t2`, **load-time callback thông thường không tự chạy lại cho A**. B được định nghĩa sau `t2` có thể đi qua transformer.
+If A was already defined at `t1` while the transformer was only registered at `t2`, **normal load-time callbacks do not automatically re-run for A**. B, defined after `t2`, can pass through the transformer.
 
-Từ đó:
+From this:
 
-- Một startup agent thường phải được cung cấp bằng `-javaagent` để được khởi tạo đủ sớm cho các class ứng dụng cần dệt.
-- Cấu hình weaving có thể được nạp sớm, trước khi nhiều class mục tiêu được định nghĩa.
-- Một đoạn code gọi class mục tiêu khi khởi tạo agent có thể **vô tình nạp target trước khi transformer sẵn sàng**.
-- Class được load theo nhu cầu nên cần test ở cả startup path và những đường load muộn.
-- Nếu class đã nạp, việc đổi file JAR hoặc đăng ký transformer mới **không tự biến đổi Class object đang sống**.
+- A startup agent typically must be supplied via `-javaagent` so it initializes early enough for the application classes needing weaving.
+- Weaving configuration can be loaded early, before many target classes are defined.
+- Code that touches a target class during agent initialization can **accidentally load the target before the transformer is ready**.
+- Classes are loaded on demand, so tests should cover both startup paths and late-loading paths.
+- If a class is already loaded, replacing the JAR file or registering a new transformer **does not automatically transform the live Class object**.
 
-### Nạp quá sớm trong chính agent
+### Premature Loading Inside the Agent Itself
 
-Giả sử agent khởi tạo một helper, helper tham chiếu trực tiếp target business class, và JVM phải load target để giải quyết dependency. Nếu điều này xảy ra **trước `addTransformer`**, cơ hội dệt lần load đầu của class đó có thể đã mất.
+Suppose the agent initializes a helper, the helper directly references a target business class, and the JVM must load the target to resolve the dependency. If this happens **before `addTransformer`**, the first-load weaving opportunity for that class may already be lost.
 
-Một phương án thiết kế là giữ logic `premain` tối giản:
+One design strategy is to keep `premain` logic minimal:
 
-1. Đọc cấu hình tối thiểu mà không chủ động chạm target.
-2. Đăng ký transformer phù hợp.
-3. Hoãn khởi tạo những helper có dependency rộng nếu việc ấy có nguy cơ load target.
-4. Kiểm tra class thực tế được load sau khi transformer đã sẵn sàng.
+1. Read minimal configuration without eagerly touching targets.
+2. Register the appropriate transformer.
+3. Defer initializing helpers with broad dependencies if doing so risks loading targets.
+4. Verify that target classes actually load after the transformer is ready.
 
-Không phải mọi load muộn đều có vấn đề; vấn đề là **thứ tự tương đối giữa thời điểm định nghĩa class và thời điểm hook có hiệu lực**.
+Not every late load is a problem; the issue is **the relative ordering between when a class is defined and when the hook takes effect**.
 
-## 8. Đã nạp rồi thì sao: retransformation khác LTW thông thường
+## 8. Already Loaded: Retransformation Differs from Ordinary LTW
 
-Java Instrumentation có khả năng liên quan đến:
+Java Instrumentation offers capabilities related to:
 
-- `Instrumentation.isRetransformClassesSupported()`: runtime có hỗ trợ cơ chế retransformation không.
-- `Instrumentation.addTransformer(transformer, true)`: đăng ký transformer có khả năng tham gia retransformation khi được hỗ trợ.
-- `Instrumentation.retransformClasses(...)`: yêu cầu xử lý lại một số class đã nạp, nếu được hỗ trợ và class phù hợp.
-- `Instrumentation.isModifiableClass(...)`: kiểm tra một class có thể được biến đổi theo API tương ứng không.
-- `Instrumentation.redefineClasses(...)`: cơ chế redefinition khác có tập ràng buộc riêng.
+- `Instrumentation.isRetransformClassesSupported()`: whether the runtime supports the retransformation mechanism.
+- `Instrumentation.addTransformer(transformer, true)`: registers a transformer capable of participating in retransformation when supported.
+- `Instrumentation.retransformClasses(...)`: requests re-processing of certain already-loaded classes, if supported and the classes are eligible.
+- `Instrumentation.isModifiableClass(...)`: checks whether a class can be modified via the corresponding API.
+- `Instrumentation.redefineClasses(...)`: another redefinition mechanism with its own set of constraints.
 
-**Retransformation không phải “lần nạp class mới”.** Class object và các instance hiện có không đơn giản bị thay bằng một class vừa được define. JVM áp đặt các giới hạn thay đổi cấu trúc trong quá trình redefinition/retransformation; tùy API/JVM, không thể giả định được thêm/xóa method, field, thay class hierarchy hoặc đổi signature tùy ý.
+**Retransformation is not "a new class load."** Existing `Class` objects and live instances are not simply replaced by a freshly defined class. The JVM imposes restrictions on structural changes during redefinition/retransformation; depending on the API/JVM, one cannot assume the freedom to add/remove methods, fields, change the class hierarchy, or alter signatures arbitrarily.
 
-### Hai phương án cần phân biệt
+### Two Approaches to Distinguish
 
-**Dệt lúc load lần đầu:** transformer tạo bytes phù hợp trước `defineClass`, khi class chưa được sử dụng như type runtime. Đây là load-time weaving theo nghĩa trực tiếp.
+**Weaving at first load:** the transformer generates suitable bytes before `defineClass`, while the class has not yet been used as a runtime type. This is load-time weaving in the direct sense.
 
-**Biến đổi class đã load:** dùng API bổ sung nếu môi trường hỗ trợ; cần kiểm tra modifiability và structural restrictions. Nó không phải một chiến lược đáng tin nếu ứng dụng tùy ý muốn đổi mọi đặc điểm của class giữa lúc đang chạy.
+**Transforming already-loaded classes:** uses additional APIs if supported by the environment; requires checking modifiability and structural restrictions. It is not a reliable strategy if an application arbitrarily wants to alter every characteristic of a class mid-flight.
 
-Nếu mục tiêu yêu cầu một cấu trúc bytecode không thể bổ sung sau load, hãy thiết kế agent và weaver để can thiệp **trước định nghĩa class**, hoặc dùng một ranh giới interception khác được hỗ trợ.
+If the goal requires a bytecode structure that cannot be added post-load, design the agent and weaver to intervene **before class definition**, or use another supported interception boundary.
 
-## 9. Class loader quyết định class được định nghĩa ở đâu
+## 9. Class Loaders Determine Where Classes Are Defined
 
-Một **class loader** tham gia việc tìm và định nghĩa lớp. Trong nhiều ứng dụng JVM có:
+A **class loader** participates in locating and defining classes. In many JVM applications there are:
 
-- **Bootstrap loader** cho các class nền tảng.
-- **Platform loader** cho một tập module nền tảng.
-- **Application/system loader** cho mã ứng dụng thông thường.
-- **Custom loaders** dùng trong plugin architecture, container hoặc khi cần cô lập phiên bản thư viện.
+- **Bootstrap loader** for foundational platform classes.
+- **Platform loader** for a set of platform modules.
+- **Application/system loader** for normal application code.
+- **Custom loaders** used in plugin architectures, containers, or when isolating library versions.
 
-Không nên mặc định mọi custom loader đều theo một chính sách parent-first giống nhau; điều quan trọng là **lớp đích được định nghĩa bởi loader nào** và transformer/runtime support có quan sát/truy cập được đường load đó không.
+Do not assume every custom loader follows the exact same parent-first policy; what matters is **which loader defines the target class** and whether the transformer/runtime support can observe/access that loading path.
 
-### Class identity: tên không đủ
+### Class Identity: Name Alone Is Not Enough
 
-Trong JVM, class có thể được phân biệt theo **tên nhị phân và defining class loader**. Hai class có tên `example.Service` nhưng do hai loader khác nhau định nghĩa có thể là **hai runtime types khác nhau**.
+In the JVM, a class can be distinguished by its **binary name and defining class loader**. Two classes named `example.Service` defined by two different loaders can be **two distinct runtime types**.
 
 ```text
 PluginLoader A --defines--> example.Service  [Type A]
 PluginLoader B --defines--> example.Service  [Type B]
 
-Tên binary giống nhau, nhưng type identity không nhất thiết giống nhau.
+Same binary name, but type identity is not necessarily the same.
 ```
 
-Điều đó ảnh hưởng:
+This affects:
 
-- Type matching của pointcut khi class cùng tên xuất hiện ở loader khác.
-- Cache metadata theo `Class<?>` hoặc key class name.
-- Các cast/reflection callback giữa advice và target.
-- Khả năng nạp helper/advice class mà bytes đã dệt sẽ tham chiếu.
-- Quy trình reload plugin: loader mới có thể tạo một thế hệ class khác.
+- Pointcut type matching when classes of the same name appear in different loaders.
+- Metadata caches keyed by `Class<?>` or class name.
+- Casts/reflection callbacks between advice and target.
+- Ability to load helper/advice classes referenced by the woven bytes.
+- Plugin reload workflows: a new loader can create a new generation of classes.
 
-### Class loader filter và pointcut filter
+### Class Loader Filters and Pointcut Filters
 
-Một engine có thể cho phép chỉ weave class do loader cụ thể định nghĩa. Nhờ đó, nó tránh dệt nhầm thư viện framework/runtime hoặc plugin không thuộc chính sách. Nhưng nếu loader filter quá hẹp, target hợp lệ có thể không được instrument.
+An engine may allow weaving only classes defined by specific loaders. That helps avoid accidentally weaving framework/runtime libraries or out-of-policy plugins. However, if the loader filter is too narrow, valid targets may miss instrumentation.
 
-Đặt điều kiện chỉ theo **class name** cũng chưa chắc đủ khi nhiều loader có class trùng tên; thêm thông tin loader/module/artifact nếu công cụ hỗ trợ và yêu cầu có giá trị.
+Filtering solely by **class name** may also be insufficient when multiple loaders host identically named classes; add loader/module/artifact criteria when supported by the tool and worthwhile for the requirement.
 
-## 10. Vì sao bytecode đã dệt phải truy cập được advice runtime?
+## 10. Why Woven Bytecode Must Be Able to Access the Advice Runtime
 
-Giả sử weaver chèn vào `app.Service` một instruction tương đương:
+Suppose the weaver inserts an instruction into `app.Service` equivalent to:
 
 ```java
 TraceRuntime.before("Service.run");
 ```
 
-Khi JVM xác minh/liên kết/thực thi class đã dệt, nó phải giải quyết tham chiếu tới `TraceRuntime` theo quy tắc nạp lớp và truy cập phù hợp.
+When the JVM verifies/links/executes the woven class, it must resolve the reference to `TraceRuntime` according to class-loading and access rules.
 
-Một transformer có thể **nhìn thấy class bytes** nhưng bytecode nó tạo ra lại **không nạp hoặc gọi được advice runtime**. Kết quả có thể là lỗi liên kết/lỗi truy cập hoặc hành vi không mong đợi.
+A transformer may **see the class bytes**, yet the bytecode it produces may **fail to load or invoke the advice runtime**. The result can be linkage errors, access errors, or unexpected behavior.
 
-Vì thế phải bảo đảm:
+Therefore, you must ensure:
 
-1. Helper/advice class ở đường nạp phù hợp cho target loader.
-2. Các type mà helper cần dùng có thể được resolve theo module graph.
-3. Mã đã dệt không tham chiếu trái phép tới package/member không được truy cập.
-4. Cơ chế khởi tạo helper không tạo vòng nạp hoặc recursion vào cùng transformer.
-5. Nếu hỗ trợ nhiều class loader, mỗi loader có thể có **phiên bản helper riêng** hoặc phải chia sẻ một bản được thiết kế cẩn thận.
+1. Helper/advice classes are on a loading path accessible to the target loader.
+2. Types needed by the helper can be resolved along the module graph.
+3. Woven code does not make illegal references to inaccessible packages/members.
+4. Helper initialization does not trigger circular loading or recursion back into the same transformer.
+5. If multiple class loaders are supported, each loader either has **its own helper version** or shares one carefully designed for that purpose.
 
-### Bootstrap classes là trường hợp đặc biệt
+### Bootstrap Classes Are a Special Case
 
-Không nên suy luận rằng một agent quan sát được application classes sẽ tự instrument an toàn mọi class lõi do bootstrap loader quản lý. Việc dệt các class nền tảng có thể làm vòng nạp phụ thuộc, thay đổi hiệu năng quan trọng, hoặc chạm tới giới hạn bảo mật/runtime. Các agent có thể cần cung cấp helper qua bootstrap search path hay chiến lược đặc biệt, nhưng đó là bài toán nâng cao phải kiểm thử rất kỹ.
+Do not infer that an agent observing application classes will safely and automatically instrument core classes managed by the bootstrap loader. Weaving platform classes can create circular loading dependencies, degrade critical performance, or hit security/runtime boundaries. Agents may provide helpers via the bootstrap search path or special strategies, but that is an advanced problem requiring thorough testing.
 
-**Giải pháp mặc định nên là phạm vi hẹp đúng nhu cầu**, không phải biến đổi toàn bộ JDK.
+**The default strategy should be a narrow scope tailored to real needs**, not transforming the entire JDK.
 
-## 11. Class loading và JPMS: hai khái niệm liên quan nhưng khác nhau
+## 11. Class Loading and JPMS: Related but Distinct Concepts
 
-**Java Platform Module System (JPMS)** là cơ chế tổ chức named modules. Một module có `module-info.java` khai báo quan hệ như:
+The **Java Platform Module System (JPMS)** is a mechanism for organizing named modules. A module has a `module-info.java` declaring relationships such as:
 
 ```java
 module com.example.business {
@@ -496,7 +496,7 @@ module com.example.business {
 }
 ```
 
-Một module sử dụng nó:
+A module consuming it:
 
 ```java
 module com.example.app {
@@ -504,33 +504,33 @@ module com.example.app {
 }
 ```
 
-Các khái niệm quan trọng:
+Key concepts:
 
-- **Readability:** module nào được quyền đọc module nào.
-- **Exports:** package public API nào cho phép truy cập biên dịch/runtime theo quy tắc JPMS.
-- **Opens:** package nào cho phép deep reflective access ở runtime đối với module được chỉ định hoặc rộng hơn.
-- **Module layer:** tập module đã resolve trong một cấu trúc runtime, có thể có nhiều layer.
-- **Class loader:** cơ chế định nghĩa class; nhiều module có thể được định nghĩa bởi một loader, và một ứng dụng có thể dùng nhiều loader/layer.
+- **Readability:** which module is permitted to read which module.
+- **Exports:** which public API packages are accessible at compile/runtime under JPMS rules.
+- **Opens:** which packages permit deep reflective access at runtime to specified modules or more broadly.
+- **Module layer:** a set of resolved modules in a runtime structure; multiple layers can exist.
+- **Class loader:** the mechanism defining classes; multiple modules can be defined by one loader, and an application can use multiple loaders/layers.
 
-**JPMS không phải weaver.** `requires` hoặc `exports` không tự gắn advice vào method. Chúng ảnh hưởng khả năng **code đã dệt** hoặc **helper phản chiếu** truy cập các type/member cần thiết.
+**JPMS is not a weaver.** `requires` or `exports` does not attach advice to methods. They affect the ability of **woven code** or **reflective helpers** to access required types/members.
 
-### `exports` và `opens` không tương đương
+### `exports` and `opens` Are Not Equivalent
 
-| JPMS declaration | Mục đích chính | Không bảo đảm |
+| JPMS Declaration | Primary Purpose | Does Not Guarantee |
 | --- | --- | --- |
-| `requires other.module;` | Khai báo dependency/readability | Cho phép truy cập mọi package private trong module kia |
-| `exports p;` | Công khai public API package `p` cho các module đọc được | Deep reflection tùy ý lên private member |
-| `exports p to x;` | Export public API chỉ cho những module được nêu | Quyền của mọi module khác |
-| `opens p;` | Cho phép reflective access sâu với package `p` ở runtime | Compile-time access tương đương `exports` |
-| `opens p to x;` | Cho phép reflective access sâu có chọn lọc | Tự động dệt code trong package `p` |
+| `requires other.module;` | Declares dependency/readability | Access to every private package in the other module |
+| `exports p;` | Exposes public API of package `p` to modules that read it | Arbitrary deep reflection on private members |
+| `exports p to x;` | Exports public API only to named modules | Access for any other module |
+| `opens p;` | Allows deep reflective access to package `p` at runtime | Compile-time access equivalent to `exports` |
+| `opens p to x;` | Allows selective deep reflective access | Automatic code weaving in package `p` |
 
-Một agent hoặc weaver chỉ cần đọc **bytes** của class có thể có nhu cầu quyền khác với advice runtime sử dụng **Reflection** để gọi private method. Cần xác định lỗi thực tế thuộc **bytecode transformation**, **module readability**, **Java access control** hay **Reflection access**, thay vì tùy tiện mở mọi package.
+An agent or weaver that only needs to read class **bytes** may have different permission needs from runtime advice using **Reflection** to call private methods. Diagnose whether an error belongs to **bytecode transformation**, **module readability**, **Java access control**, or **Reflection access**, instead of blindly opening every package.
 
-## 12. Java 9+ cung cấp thông tin Module cho transformer
+## 12. Java 9+ Provides Module Information to Transformers
 
-Trong Java Instrumentation hiện đại có phiên bản `transform` bổ sung tham số `Module`. Điều này hữu ích khi nhiều named module chứa các class có tên/package tương tự hoặc cần chọn phạm vi theo module.
+Modern Java Instrumentation provides an overload of `transform` with an additional `Module` parameter. This is useful when multiple named modules contain classes with similar names/packages or when scoping by module.
 
-Ví dụ **đoạn code minh họa thay thế hàm `transform` trong một transformer**, không phải file Java độc lập:
+Example of **an illustrative code snippet replacing the `transform` method in a transformer**, not a standalone Java file:
 
 ```java
 @Override
@@ -553,70 +553,70 @@ public byte[] transform(
 }
 ```
 
-Khi triển khai cụ thể, cần đảm bảo transformer tương thích với version Java mục tiêu và cách override API. `Module.getName()` trả `null` cho unnamed module; kiểm tra `isNamed()` giúp đặt nhãn có ý nghĩa.
+In a concrete implementation, ensure the transformer is compatible with the target Java version and API override signature. `Module.getName()` returns `null` for unnamed modules; checking `isNamed()` helps produce meaningful labels.
 
-### Module name chưa phải điều kiện pointcut đủ
+### Module Name Alone Is Not a Sufficient Pointcut Condition
 
-Một class trong module `com.example.business` chưa chắc chứa join point phù hợp. Vẫn cần kết hợp:
+A class inside module `com.example.business` does not necessarily contain matching join points. You still need to combine:
 
-- Module/loader/class filter.
+- Module/loader/class filters.
 - Type/method metadata.
-- Loại join point (call hay execution).
-- Điều kiện pointcut.
-- Cấu hình runtime, nếu có.
+- Join point kind (call vs. execution).
+- Pointcut conditions.
+- Runtime conditions, if any.
 
-Nếu chỉ log `moduleName` trong transform, bạn chỉ biết module nào đang được định nghĩa class, **chưa biết advice có được dệt vào từng method hay chưa**.
+Logging `moduleName` in `transform` only tells you which module is having a class defined; **it does not tell you whether advice was woven into individual methods**.
 
-## 13. `Instrumentation.redefineModule` và quyền truy cập
+## 13. `Instrumentation.redefineModule` and Access Permissions
 
-Java Instrumentation cung cấp API để điều chỉnh một số quan hệ module đã nạp, chẳng hạn **bổ sung read edges, exports hoặc opens** cho các mục đích phù hợp trong runtime instrumentation.
+Java Instrumentation provides an API to adjust certain module relationships for already-loaded modules, such as **adding read edges, exports, or opens** for legitimate runtime instrumentation needs.
 
-Nhưng cần hết sức thận trọng:
+However, proceed with caution:
 
-- Không dùng API này như lời giải chung cho mọi lỗi weaving.
-- Chỉ thêm quan hệ/module access thật sự cần cho code đã biến đổi hoặc helper.
-- Không mặc định một lần sửa module graph tạo được khả năng instrument những class đã load trước đó.
-- Thay module access không tự biến một method thành join point được dệt.
-- Một bộ công cụ có thể cần xử lý lại class hoặc lập kế hoạch transformer riêng.
+- Do not treat this API as a universal fix for every weaving error.
+- Add only the module relationships/access genuinely required by transformed code or helpers.
+- Do not assume a module graph adjustment enables instrumenting previously loaded classes.
+- Changing module access does not automatically turn a method into a woven join point.
+- Tools may still need to reprocess classes or plan transformers separately.
 
-Ví dụ, nếu bytecode đã dệt trong module business tham chiếu `TraceRuntime` ở module agent, phải đảm bảo JVM có thể resolve và truy cập tham chiếu đó theo module graph. Nếu một reflection helper gọi private method, có thể phát sinh thêm nhu cầu opens. **Thêm reads không thay thế opens**, và opens không tự thêm mọi điều kiện matching hoặc weaving.
+For example, if woven bytecode in a business module references `TraceRuntime` in an agent module, ensure the JVM can resolve and access that reference under the module graph. If a reflective helper calls a private method, an additional `opens` need may arise. **Adding `reads` does not replace `opens`**, and `opens` does not automatically supply matching or weaving conditions.
 
-## 14. Named module và unnamed module
+## 14. Named Modules and Unnamed Modules
 
-Class chạy trên **classpath** thường thuộc **unnamed module** của class loader tương ứng. Class chạy trên **module path** có thể thuộc **named module** được resolve.
+Classes running on the **classpath** typically belong to the **unnamed module** of the corresponding class loader. Classes running on the **module path** can belong to resolved **named modules**.
 
-Một agent được cấp bằng JAR không có module descriptor có thể chạy theo cơ chế module/classloader của Java agent, trong khi target lại thuộc named module. Điều này tạo ra những câu hỏi mà một ứng dụng classpath nhỏ không có:
+An agent supplied as a JAR without a module descriptor can run under Java agent module/classloader rules while its targets belong to named modules. This raises questions absent from a small classpath application:
 
-- Target module có đọc được module chứa advice helper không?
-- Helper package có cần được export tới target module không?
-- Target có gọi được public/static entry point mà weaver chèn vào không?
-- Annotation resolver có deep reflection vào package target không?
-- Runtime agent có cách chuẩn để điều chỉnh module graph khi cần không?
-- Class được nạp bởi loader của module layer nào?
+- Can the target module read the module containing the advice helper?
+- Does the helper package need to be exported to the target module?
+- Can the target call the public/static entry point injected by the weaver?
+- Does an annotation resolver perform deep reflection into target packages?
+- Does the runtime agent have a proper mechanism to adjust the module graph if needed?
+- Which module layer's loader loaded the class?
 
-Đừng chuyển một ứng dụng sang module path rồi suy luận **agent nhất định ngừng chạy**; cũng đừng cho rằng **agent chắc chắn có đủ quyền cho mọi reference đã dệt**. Phải kiểm chứng đúng mô hình runtime.
+Do not move an application to the module path and assume **the agent will definitely stop working**; nor assume **the agent definitely has access for every woven reference**. Verify against the real runtime model.
 
-### Module layer và plugin động
+### Module Layers and Dynamic Plugins
 
-Một ứng dụng có thể tạo module layer riêng để nạp plugin sau khi `main` đã bắt đầu. Nếu transformer vẫn được đăng ký và đường class-definition tương ứng được runtime instrumentation quan sát, các class được định nghĩa sau đó **có thể** được xử lý. Nhưng cần lưu ý:
+An application can create a dedicated module layer to load plugins after `main` has started. If the transformer remains registered and the corresponding class-definition path is observed by runtime instrumentation, subsequently defined classes **can** be processed. Keep in mind:
 
-- Class loader của layer mới có thể khác.
-- Module graph/readability riêng.
-- Cùng tên class ở layer/loader khác có thể là type khác.
-- Helper mà class đã dệt gọi cần khả dụng trong layer/loader thích hợp.
-- Cache matcher theo class name có thể sai khi plugin reload.
+- The new layer's class loader may differ.
+- Separate module graph/readability applies.
+- Identical class names in different layers/loaders can be distinct types.
+- Helpers called by woven classes must be available in the appropriate layer/loader.
+- Matcher caches keyed by class name can break during plugin reloads.
 
-**Không coi module được resolve là mọi class của module đã được load.** JPMS resolve module graph và loading từng class là hai cấp khác nhau.
+**Do not equate a resolved module with all of its classes already being loaded.** JPMS module graph resolution and individual class loading are two distinct levels.
 
-## 15. Phân biệt quan hệ Java module với quan hệ build module
+## 15. Distinguishing Java Module Relationships from Build Module Relationships
 
-“Dệt khi nạp module B” có thể bị hiểu nhầm là JVM định nghĩa toàn bộ class của B cùng lúc. Với JPMS, một named module có thể được resolve từ đầu nhưng **từng class vẫn được nạp khi cần**. Transformer làm việc với **class bytes**, không có bước mặc định “transform toàn bộ module một lần” chỉ vì module xuất hiện trong graph.
+"Load-time weaving module B" can be misunderstood as the JVM defining all classes of B at once. With JPMS, a named module may be resolved upfront, yet **individual classes are still loaded on demand**. Transformers operate on **class bytes**; there is no default "transform the entire module at once" step simply because a module appears in the graph.
 
 ```text
-Module graph đã resolve:
+Resolved module graph:
   app ---> business ---> storage
 
-Class loading theo nhu cầu:
+On-demand class loading:
   app.Main
   business.OrderService
   storage.ConnectionFactory
@@ -624,17 +624,17 @@ Class loading theo nhu cầu:
   ...
 ```
 
-Một LTW engine có thể **lọc theo module** nhưng vẫn nhận callback cho **từng class** khi class được định nghĩa. Điều này khác **post-compile weaving** nơi một tool có thể mở cả JAR chứa nhiều class trước khi chạy chương trình.
+An LTW engine can **filter by module** while still receiving callbacks for **each individual class** as it is defined. This differs from **post-compile weaving**, where a tool can inspect an entire JAR containing many classes before the program runs.
 
-### Nếu một module không được sử dụng
+### If a Module Is Never Used
 
-Nếu class của module B không bao giờ được nạp, transformer có thể không nhìn thấy những class đó. Điều đó không nhất thiết là lỗi: **không có class-definition event thì không có điểm để LTW xử lý class ấy**.
+If classes in module B are never loaded, the transformer may never see them. That is not necessarily a bug: **without a class-definition event, there is no hook point for LTW to process that class**.
 
-Một test chỉ kiểm tra startup path có thể bỏ sót class chỉ xuất hiện khi chạy tính năng ít dùng. Cần test cả những đường load muộn nếu coverage quan trọng.
+A test that only exercises the startup path can miss classes loaded only by rarely used features. Test late-loading paths as well when coverage matters.
 
-## 16. Method call và method execution: loader của bên nào quan trọng?
+## 16. Method Call vs. Method Execution: Which Side's Loader Matters?
 
-Giả sử module `checkout` gọi method `invoice.create()` của module `billing`:
+Suppose module `checkout` calls `invoice.create()` in module `billing`:
 
 ```text
 Module checkout                      Module billing
@@ -645,177 +645,177 @@ Module checkout                      Module billing
                                          execution
 ```
 
-Nếu pointcut chọn **method call join point** phát sinh từ `Checkout.submit`, bytecode cần dệt thường là **caller class trong checkout**, vì đó là nơi chứa instruction phát lời gọi.
+If the pointcut selects a **method call join point** originating from `Checkout.submit`, the bytecode needing weaving is usually **the caller class in checkout**, because that is where the call instruction lives.
 
-Nếu pointcut chọn **method execution join point** của `InvoiceService.create`, bytecode cần dệt thường là **callee class trong billing**, vì đó là nơi chứa method body.
+If the pointcut selects a **method execution join point** on `InvoiceService.create`, the bytecode needing weaving is usually **the callee class in billing**, because that is where the method body lives.
 
-Với LTW:
+With LTW:
 
-- Transformer quan sát checkout class khi nó được nạp thì có thể instrument call site checkout nếu engine hỗ trợ call join point.
-- Transformer quan sát billing class khi nó được nạp thì có thể instrument method execution billing nếu engine hỗ trợ execution join point.
-- Chỉ nhìn thấy class của một phía **không tự instrument mọi điểm thuộc phía kia**.
-- Việc aspect được định nghĩa trong module thứ ba `observability` **không quyết định** nơi bytecode phải được chỉnh.
+- A transformer observing checkout classes as they load can instrument the checkout call site if the engine supports call join points.
+- A transformer observing billing classes as they load can instrument billing method execution if the engine supports execution join points.
+- Seeing classes on only one side **does not automatically instrument points belonging to the other side**.
+- Defining the aspect in a third module `observability` **does not determine** where bytecode must be modified.
 
-### Quan sát ở caller chưa chắc tương đương execution ở callee
+### Observing at the Caller Is Not Equivalent to Execution at the Callee
 
-Một call site có thể được gọi nhiều lần nhưng không dẫn tới target execution vì lời gọi bị chặn hoặc argument evaluation ném lỗi trước khi vào method body. Ngược lại, một target execution có thể được gọi từ nhiều caller và có self-invocation. **Hai loại điểm có thể quan sát tập sự kiện khác nhau**, nên metric và coverage cần xác định ranh giới từ đầu.
+A call site may be invoked multiple times without reaching target execution because the call was blocked or argument evaluation threw an exception before entering the method body. Conversely, a target execution can be invoked from many callers as well as self-invocation. **The two point kinds can observe different sets of events**, so metrics and coverage must define boundaries from the outset.
 
-## 17. Điểm khác giữa LTW và proxy đối với self-invocation
+## 17. How LTW Differs from Proxies for Self-Invocation
 
-Xét:
+Consider:
 
 ```java
-// Đoạn khai báo minh họa.
+// Illustrative declaration snippet.
 class PaymentService {
     void run() {
-        validate(); // gọi nội bộ trên this
+        validate(); // internal call on this
     }
 
     private void validate() { }
 }
 ```
 
-Một **proxy bên ngoài target** có thể intercept `proxy.run()`, nhưng lời gọi `this.validate()` bên trong target không quay ra proxy. Nếu `validate` là private, proxy dựa trên override/interface cũng không thể intercept trực tiếp như một public method.
+A **proxy outside the target** can intercept `proxy.run()`, but the internal `this.validate()` call inside the target does not go back out through the proxy. If `validate` is private, an override/interface-based proxy cannot directly intercept it like a public method either.
 
-Nếu **bytecode của `PaymentService` được weave** tại execution `validate` hoặc call site trong `run` và engine hỗ trợ loại điểm ấy, nó có thể áp dụng advice cho lời gọi nội bộ. Nhưng điều kiện đó **không tự có chỉ vì đã bật agent**:
+If **`PaymentService` bytecode is woven** at `validate` execution or the call site in `run` and the engine supports that point kind, it can apply advice to internal calls. However, that condition **does not hold automatically merely because an agent was enabled**:
 
-1. Class phải nằm trong weaving scope.
-2. Transformer phải áp dụng đúng lúc và tạo bytes hợp lệ.
-3. Pointcut phải khớp join point.
-4. Engine phải hỗ trợ can thiệp ở private method/call site tương ứng.
-5. JVM phải dùng bản class đã được dệt.
+1. The class must be within weaving scope.
+2. The transformer must apply in time and emit valid bytes.
+3. The pointcut must match the join point.
+4. The engine must support intervening at that private method/call site.
+5. The JVM must use the woven class version.
 
-Do đó **LTW có thể giải quyết những lỗ coverage của proxy trong một số mô hình**, nhưng không nên phát biểu “LTW luôn bắt mọi self-invocation” nếu chưa xác minh công cụ.
+Hence **LTW can close proxy coverage gaps in certain models**, yet one should not claim "LTW always catches every self-invocation" without verifying the tool.
 
-## 18. Nhiều transformer và thứ tự biến đổi
+## 18. Multiple Transformers and Transformation Ordering
 
-Một JVM có thể có **nhiều java agents** hoặc nhiều `ClassFileTransformer` được đăng ký. Mỗi transformer có thể quan sát class bytes ở một giai đoạn phù hợp của chuỗi transformation.
+A JVM can have **multiple Java agents** or multiple registered `ClassFileTransformer` instances. Each transformer can observe class bytes at an appropriate stage of the transformation chain.
 
-Điều này tạo ra các câu hỏi:
+This raises several questions:
 
-- Transformer A nhận bytes gốc hay bytes đã qua B?
-- Hai transformer có cùng sửa một method không?
-- Một transformer có thể làm mất thông tin mà transformer sau cần để match pointcut không?
-- Có một transformer tạo bytecode mà JVM không verify được không?
-- Nếu cả hai chèn advice vào cùng method, thứ tự advice thực tế thế nào?
-- Một class có thể bị weave hai lần do agent hoặc bước build khác không?
+- Does Transformer A receive original bytes or bytes already processed by B?
+- Do two transformers modify the same method?
+- Could an earlier transformer strip information that a later transformer needs for pointcut matching?
+- Does any transformer emit bytecode that fails JVM verification?
+- If both inject advice into the same method, what is the actual advice order?
+- Could a class be woven twice due to another agent or build step?
 
-Java Instrumentation có các quy tắc cụ thể về thứ tự transformer dựa trên việc đăng ký và khả năng retransformation; cần xem contract API và cấu hình triển khai. Không nên dựa vào một thứ tự tùy ý trừ khi runtime/tool cam kết.
+Java Instrumentation defines specific rules for transformer ordering based on registration and retransformation capability; consult the API contract and deployment configuration. Do not rely on an arbitrary ordering unless guaranteed by the runtime/tool.
 
-### Dệt trùng và reentrancy
+### Double Weaving and Reentrancy
 
-Nếu method `save` bị dệt hai lần, một advice ghi audit có thể chạy hai lần cho một execution. Nếu advice tự gọi code cũng thỏa pointcut, có thể xảy ra recursion. Giải pháp thường liên quan **matching scope**, nhận diện bytecode đã dệt, loại trừ lớp runtime support hoặc thiết kế idempotency phù hợp, **không phải chỉ xóa log thừa**.
+If method `save` is woven twice, an auditing advice may execute twice for a single execution. If advice calls code that also satisfies the pointcut, recursion can occur. Fixes typically involve **matching scope**, detecting already-woven bytecode, excluding runtime support classes, or designing proper idempotency—**not merely filtering out duplicate logs**.
 
-Đừng áp đặt một transformer “bao tất cả” mà không tính tới các transformer quan sát, profiler và công cụ instrumentation cùng chạy.
+Do not deploy a "catch-all" transformer without accounting for co-running observation transformers, profilers, and instrumentation tools.
 
-## 19. Bytecode hợp lệ: giới hạn của class transformation
+## 19. Valid Bytecode: Limits of Class Transformation
 
-Dệt advice không chỉ là “chèn một dòng Java” vào file class. Engine phải tạo ra cấu trúc class file đúng:
+Weaving advice is not just "inserting a Java line" into a class file. The engine must produce a valid class file structure:
 
-- Constant pool entries và symbolic references hợp lệ.
-- Method descriptors và access flags phù hợp.
-- Control-flow graph vẫn có nhánh/return/throw đúng.
-- Exception handlers và `finally` tương đương phải bảo toàn semantics.
-- Stack map frames, operand stack và local variables phải hợp lệ.
-- Bytecode version phù hợp với JDK runtime.
-- Không phá invariant của constructor/class initialization.
-- Các type helper được resolve theo class loader/module access.
-- Không làm sai đồng bộ hóa, exception propagation hay giá trị trả về.
+- Valid constant pool entries and symbolic references.
+- Proper method descriptors and access flags.
+- Control-flow graph retains valid branches/returns/throws.
+- Exception handlers and `finally` equivalents must preserve semantics.
+- Stack map frames, operand stack, and local variables must be valid.
+- Bytecode version matches the runtime JDK.
+- Does not break constructor/class initialization invariants.
+- Helper types resolve under class loader/module access rules.
+- Does not corrupt synchronization, exception propagation, or return values.
 
-Một lỗi ở một điểm có thể khiến class không load được với `VerifyError`, `ClassFormatError`, `NoClassDefFoundError`, `IllegalAccessError` hoặc lỗi liên kết khác tùy nguyên nhân. **Không phải lỗi nào trong nhóm này cũng bắt nguồn từ pointcut sai**.
+A flaw in any of these can prevent class loading with `VerifyError`, `ClassFormatError`, `NoClassDefFoundError`, `IllegalAccessError`, or other linkage errors depending on the cause. **Not every error in this group stems from a bad pointcut**.
 
-### Lỗi ở lớp nào thì sửa lớp ấy
+### Fix at the Layer Where the Error Occurs
 
-| Triệu chứng | Nhóm nguyên nhân cần kiểm tra |
+| Symptom | Cause Categories to Check |
 | --- | --- |
-| `premain` không in gì | Agent không được nạp, manifest/đường dẫn sai hoặc startup lỗi |
-| Có `premain` nhưng không có transform target | Class chưa load, load quá sớm, filter loại, module/loader khác |
-| Có transform nhưng không có advice | Transformer chỉ quan sát, pointcut không khớp, bytes trả `null`, hoặc engine bỏ qua method |
-| Class load thất bại sau transform | Bytecode không hợp lệ, helper không resolve, quyền truy cập |
-| Advice chỉ chạy trên một số đường gọi | Call vs execution, proxy bypass, variant implementation/loader |
-| Advice chạy trùng | Dệt nhiều lượt, nhiều aspect, retry/proceed hoặc matcher quá rộng |
-| Advice thấy context sai trên worker | Context propagation/scope, không nhất thiết do load-time weaving |
+| `premain` prints nothing | Agent not loaded, wrong manifest/path, or startup error |
+| `premain` runs, no target transform | Class not yet loaded, loaded too early, filtered out, different module/loader |
+| Transform runs, no advice | Transformer only observes, pointcut doesn't match, returns `null`, or engine skips method |
+| Class load fails after transform | Invalid bytecode, unresolvable helper, access permissions |
+| Advice runs only on some call paths | Call vs. execution, proxy bypass, implementation/loader variants |
+| Advice runs multiple times | Multi-pass weaving, multiple aspects, retry/proceed, or overly broad matcher |
+| Advice sees wrong context on workers | Context propagation/scoping, not necessarily caused by LTW |
 
-**Đầu tiên cần phân biệt “transform callback được gọi” với “bytes thực sự thay đổi” và “advice chạy tại join point”.**
+**First distinguish "transform callback invoked" from "bytes actually modified" and "advice executed at the join point."**
 
-## 20. Khởi tạo class và side effect do instrumentation
+## 20. Class Initialization and Side Effects from Instrumentation
 
-Khi transformer và helper được load, chúng có thể kích hoạt thêm các class khác. Nếu helper lại tham chiếu những class đang thuộc weaving scope, có thể gây chuỗi nạp phức tạp, recursion hoặc thứ tự khởi tạo khó đoán.
+When transformers and helpers load, they can trigger loading of additional classes. If a helper references classes inside the weaving scope, complex loading chains, recursion, or unpredictable initialization order can occur.
 
-Nên giữ:
+Best practices:
 
-- Code bootstrap của agent tối giản.
-- Transformer lọc sớm theo class name/package/module.
-- Helper của weaver tách rõ khỏi đối tượng nghiệp vụ.
-- Logging trong transformer đơn giản, tránh phụ thuộc vào chính code đang được weave.
-- Không làm network I/O hoặc blocking nặng trên đường nạp class nếu không thật sự cần.
-- Tính tới khả năng nhiều thread có thể yêu cầu nạp class và callback xảy ra ở các thread khác nhau.
+- Keep agent bootstrap code minimal.
+- Filter early in the transformer by class name/package/module.
+- Separate weaver helpers cleanly from business objects.
+- Keep transformer logging simple and avoid depending on code being woven.
+- Avoid network I/O or heavy blocking on the class-loading path unless truly necessary.
+- Account for multiple threads requesting class loads and callbacks firing on different threads.
 
-Một aspect runtime có thể cần instance state, nhưng **khởi tạo aspect** và **biến đổi class** là các vòng đời khác nhau. Không nên suy từ việc transformer đã chạy rằng instance aspect đã được tạo và sẵn sàng cho mọi lời gọi.
+A runtime aspect may require instance state, yet **aspect initialization** and **class transformation** are distinct lifecycles. Do not infer from a transformer having run that aspect instances are created and ready for all invocations.
 
-## 21. Cache khi module hoặc class loader thay đổi
+## 21. Caching When Modules or Class Loaders Change
 
-Một weaver có thể cache kết quả phân tích:
+A weaver may cache analysis decisions:
 
 ```text
 (classLoader, className, module, configVersion) -> weave decision
 ```
 
-Đây chỉ là **thiết kế key khái niệm**. Mức cache thực tế còn phụ thuộc bytecode digest, class version, pointcut set và các trạng thái nội bộ.
+This is only a **conceptual key design**. Real cache keys also depend on bytecode digest, class version, pointcut set, and internal state.
 
-Nếu chỉ cache theo `className`, hai plugin loader cùng có `com.example.Service` nhưng khác bytes có thể bị dùng nhầm quyết định. Nếu cache giữ reference mạnh tới `ClassLoader` trong hệ thống plugin có unload/reload, nó có thể gây rò bộ nhớ.
+If caching only by `className`, two plugin loaders both having `com.example.Service` with different bytes could receive the wrong decision. If the cache holds strong references to `ClassLoader` in a plugin system supporting unload/reload, it can cause memory leaks.
 
-Cần xem xét:
+Consider:
 
-- Identity của loader, không chỉ tên.
+- Loader identity, not just name.
 - Module layer/version.
-- Hash/fingerprint của bytes nếu nhiều biến thể cùng tên.
-- Phiên bản pointcut và cấu hình.
-- Chính sách invalidation khi plugin unload/reload.
-- Giữ cache phù hợp với vòng đời loader.
+- Byte hash/fingerprint when multiple variants share a name.
+- Pointcut and configuration versions.
+- Invalidation policy on plugin unload/reload.
+- Aligning cache lifetime with loader lifecycle.
 
-**Một class loader có thể không được thu gom nếu vẫn có reference mạnh không cần thiết từ cache toàn cục**. Công cụ instrumentation có thể có chiến lược cache riêng; không bắt buộc mọi ứng dụng phải tự triển khai.
+**A class loader may fail to be garbage-collected if unnecessary strong references remain in a global cache.** Instrumentation tools may have their own caching strategies; not every application needs to implement one itself.
 
-## 22. Cấu hình LTW có thể thay đổi sau startup không?
+## 22. Can LTW Configuration Change After Startup?
 
-Có thể thay đổi cấu hình của một engine đang chạy, nhưng cần phân biệt:
+A running engine's configuration can be changed, but distinguish:
 
-**Quy tắc cho class sẽ load về sau:** nếu transformer đọc cấu hình mới lúc được gọi, class load sau đó có thể nhận cách biến đổi mới.
+**Rules for classes loaded later:** if the transformer reads new config when invoked, subsequently loaded classes can receive the new transformation.
 
-**Những class đã được định nghĩa:** không tự đổi chỉ vì pointcut được cập nhật. Muốn can thiệp vào chúng, engine cần cơ chế phù hợp (retransformation/redefinition, proxy reconfiguration hoặc restart/redeploy).
+**Already-defined classes:** do not automatically change just because a pointcut was updated. To affect them, the engine needs a suitable mechanism (retransformation/redefinition, proxy reconfiguration, or restart/redeploy).
 
-**Advice runtime:** một class đã dệt có thể gọi helper đọc cấu hình runtime động ở mỗi invocation. Khi đó **hành vi advice** có thể đổi mà **bytecode không đổi**, nhưng việc thêm một join point trước đây chưa được instrument không tự xảy ra.
+**Advice runtime:** a woven class can call a helper that reads dynamic runtime configuration on each invocation. In that case, **advice behavior** can change while **bytecode stays unchanged**, yet adding a previously uninstrumented join point does not happen automatically.
 
-Vì vậy có ba kiểu cập nhật khác nhau:
+Thus there are three distinct kinds of updates:
 
-1. **Đổi điều kiện runtime** mà bytecode đã có sẵn khả năng kiểm tra.
-2. **Đổi phạm vi weaving cho class sắp nạp**.
-3. **Đổi bytecode của class đã nạp** bằng cơ chế động được phép.
+1. **Changing runtime conditions** that existing bytecode can already check.
+2. **Changing weaving scope for soon-to-be-loaded classes**.
+3. **Changing bytecode of already-loaded classes** via permitted dynamic mechanisms.
 
-Không gom cả ba thành một câu “LTW có hot reload”.
+Do not lump all three into a blanket claim that "LTW supports hot reload."
 
-## 23. Phiên bản Java, module và agent compatibility
+## 23. Java Version, Module, and Agent Compatibility
 
-Một LTW engine có thể tạo bytecode không phù hợp JDK mục tiêu, hoặc dùng API/feature không tồn tại ở runtime cũ. Với Java 17+:
+An LTW engine might generate bytecode incompatible with the target JDK, or use APIs/features absent on an older runtime. With Java 17+:
 
-- Class file version phải được runtime hỗ trợ.
-- Agent JAR manifest và `premain` phải hợp lệ.
-- API `Instrumentation` có thể có khả năng optional; phải kiểm tra support thay vì chỉ gọi.
-- Runtime module graph phải cho phép các reference/helper đã được weave.
-- Class loader có thể khác giữa unit test và deployment.
-- Build tool có thể chạy test bằng một JVM có `-javaagent` nhưng production không có, hoặc ngược lại.
+- Class file version must be supported by the runtime.
+- Agent JAR manifest and `premain` must be valid.
+- `Instrumentation` APIs may have optional capabilities; check support rather than assuming.
+- Runtime module graph must allow woven references/helpers.
+- Class loaders may differ between unit tests and deployment.
+- Build tools might run tests on a JVM with `-javaagent` while production omits it, or vice versa.
 
-Ví dụ demo đã biên dịch với `--release 17` để tránh phụ thuộc vào API mới hơn 17. Đối với bytecode weaver thực tế, cũng cần kiểm tra nó **hỗ trợ class files của JDK đang chạy** và không làm hỏng những class có đặc điểm compiler mới.
+The demo example compiled with `--release 17` to avoid depending on APIs newer than 17. For a real bytecode weaver, also verify it **supports class files of the running JDK** and does not break classes with newer compiler features.
 
-### Dynamic agent attachment không đồng nghĩa startup LTW
+### Dynamic Agent Attachment Is Not Startup LTW
 
-Một số Java runtime/công cụ cho phép agent được gắn vào JVM đang chạy và gọi entry point kiểu `agentmain`, nếu việc attach được hỗ trợ/cho phép. Khi ấy nhiều class mục tiêu có thể **đã được định nghĩa**. Phải xác định ranh giới hỗ trợ retransform/redefine; không suy luận dynamic attach có toàn bộ quyền của một startup agent trước class loading.
+Some Java runtimes/tools allow attaching an agent to a running JVM and invoking an `agentmain` entry point if attach is supported/permitted. By then, many target classes may **already be defined**. Clarify retransform/redefine support boundaries; do not infer that dynamic attach possesses all the privileges of a pre-class-loading startup agent.
 
-Các chính sách attach và cảnh báo JVM có thể thay đổi theo phiên bản và môi trường. Với một quy trình cần coverage tin cậy, thường phải **kiểm thử chính xác cách agent được triển khai ở môi trường chạy**.
+Attach policies and JVM warnings can vary across versions and environments. For workflows requiring reliable coverage, **test the exact way the agent is deployed in the runtime environment**.
 
-## 24. AOP theo module: chọn nơi dệt theo join point
+## 24. Module-Based AOP: Choosing Where to Weave by Join Point
 
-Một ứng dụng nhiều module:
+A multi-module application:
 
 ```text
 module checkout
@@ -826,194 +826,194 @@ module tracing
     TraceAdvice
 ```
 
-Với **execution pointcut** của `InvoiceService.create`, transformer cần xử lý **class định nghĩa execution ở billing** nếu muốn bytecode weaving tại method này.
+For an **execution pointcut** on `InvoiceService.create`, the transformer must process **the class defining execution in billing** if bytecode weaving on that method is desired.
 
-Với **call pointcut** phát ra từ `CheckoutFlow.submit`, transformer cần xử lý **class caller ở checkout**.
+For a **call pointcut** originating from `CheckoutFlow.submit`, the transformer must process **the caller class in checkout**.
 
-Với một proxy API ở checkout, code tracing có thể intercept lời gọi đi qua proxy mà không sửa bytecode billing; nhưng đường gọi khác vào billing có thể bypass.
+With an API proxy in checkout, tracing code can intercept calls passing through the proxy without modifying billing bytecode; however, other call paths into billing may bypass it.
 
-Điều quan trọng không phải advice nằm ở module nào, mà là **join point được đặt ở đâu trong bytecode/đường gọi**, và module chứa điểm ấy có được runtime instrumentation quan sát không.
+What matters is not which module holds the advice, but **where the join point sits in bytecode/call paths**, and whether the module containing that point is observed by runtime instrumentation.
 
-### Module được resolve nhưng class chưa load
+### Module Resolved but Class Not Loaded
 
-Một module `billing` có thể đã được resolve trên module path. `InvoiceService` của nó chưa chắc đã được nạp. Khi class được sử dụng lần đầu, transformer có thể có cơ hội xử lý bytes. **Module resolution và class definition là hai sự kiện khác nhau**.
+Module `billing` may be resolved on the module path while its `InvoiceService` has not yet been loaded. When the class is first used, the transformer gets an opportunity to process its bytes. **Module resolution and class definition are two separate events**.
 
-### Loader của advice khác loader của target
+### Advice Loader Differs from Target Loader
 
-Weaver có thể hoạt động từ agent loader, nhưng code đã dệt trong billing chạy dưới target loader/module. Vì vậy phải kiểm chứng **caller của helper là class đã dệt**, chứ không chỉ agent tự gọi được helper. Không phải mọi cấu hình giúp agent nhìn thấy `TraceRuntime` đều giúp billing resolve được tham chiếu đến nó.
+The weaver may run from the agent loader, whereas woven code in billing executes under the target loader/module. Therefore, verify **the woven class as caller of the helper**, not merely that the agent itself can access `TraceRuntime`. Not every setup letting the agent see `TraceRuntime` lets billing resolve references to it.
 
-## 25. Security boundary: LTW không thay thế kiểm tra bắt buộc
+## 25. Security Boundaries: LTW Does Not Replace Mandatory Checks
 
-Một aspect audit có thể được dệt trên nhiều class. Nhưng nếu engine loại trừ một module/plugin hoặc không xử lý class load sớm, một số đường thực thi có thể thiếu audit.
+An auditing aspect may be woven across many classes. Yet if the engine excludes a module/plugin or misses early-loaded classes, some execution paths may lack auditing.
 
-Với chính sách bảo mật:
+For security policies:
 
-- Không coi việc có agent là bằng chứng **mọi phương thức nhạy cảm** được can thiệp.
-- Xác định điểm thực thi đáng tin cậy không có đường bypass.
-- Có test cho class load sớm/muộn, multi-loader, module path và deployment.
-- Xác minh đúng policy và thứ tự các advice nếu nhiều aspect cùng match.
-- Không đưa bí mật, token hoặc dữ liệu cá nhân vào log transformer chỉ để debug.
-- Không mở toàn bộ module cho reflection nếu một thay đổi truy cập hẹp hơn đủ giải quyết vấn đề.
+- Do not treat the presence of an agent as proof that **every sensitive method** is intercepted.
+- Establish trustworthy execution points with no bypass paths.
+- Test early/late class loading, multi-loader, module path, and deployment setups.
+- Verify exact policies and advice ordering when multiple aspects match.
+- Never dump secrets, tokens, or personal data into transformer logs just for debugging.
+- Do not open entire modules to reflection when a narrower access change suffices.
 
-Nếu security check là bất biến phải luôn đúng, việc thiết kế boundary bảo vệ cần độc lập với giả định “weaver chắc sẽ chạy”. AOP có thể là một cách triển khai hoặc lớp bổ sung, nhưng phải có chứng cứ coverage thích hợp.
+If a security check is an invariant that must always hold, designing the protective boundary should not rely on an assumption that "the weaver will surely run." AOP can be one implementation mechanism or an added layer, backed by proper coverage evidence.
 
-## 26. Tương tác với asynchronous tasks và thread context
+## 26. Interaction with Asynchronous Tasks and Thread Context
 
-LTW xảy ra khi **class được nạp**, nhưng advice đã weave chạy tại **join point runtime**. Nếu một method được gọi từ worker thread hoặc callback:
+LTW occurs when **classes are loaded**, whereas woven advice executes at **runtime join points**. If a method is called from a worker thread or callback:
 
-- Class có thể đã được weave từ lâu, trước khi worker được tạo.
-- Advice vẫn chạy ở worker nếu execution đi qua join point đã dệt.
-- Dữ liệu `ThreadLocal` của caller không tự chuyển sang worker.
-- Một pointcut dựa trên ngữ cảnh control-flow đồng bộ không tự nối qua executor/task.
-- Method trả `CompletableFuture` có thể kết thúc trước khi công việc bất đồng bộ hoàn tất.
+- The class may have been woven long before the worker was created.
+- Advice still runs on the worker if execution passes through the woven join point.
+- The caller's `ThreadLocal` data does not automatically transfer to the worker.
+- A pointcut relying on synchronous control-flow context does not automatically span across executors/tasks.
+- A method returning a `CompletableFuture` may return before asynchronous work completes.
 
-**Giới hạn class-loading coverage** và **giới hạn context propagation** là hai vấn đề riêng. Weaving đầy đủ vào method body không tự làm trace ID của thread A xuất hiện trên thread B.
+**Class-loading coverage limits** and **context propagation limits** are two separate concerns. Fully weaving a method body does not automatically make thread A's trace ID appear on thread B.
 
-Nếu cần đo end-to-end async, phải xác định join point lúc submit, lúc thực thi, lúc hoàn tất và cách liên kết chúng bằng context phù hợp.
+To measure end-to-end async execution, identify join points at submission, execution, and completion, and link them via appropriate context propagation.
 
-## 27. Kiểm thử LTW: cần quan sát ba lớp chứng cứ
+## 27. Testing LTW: Observing Three Layers of Evidence
 
-Một quy trình QA tốt phân biệt:
+A sound QA process distinguishes:
 
-### (1) Agent/transformer đã được kích hoạt?
+### (1) Was the Agent/Transformer Activated?
 
-- `premain` có chạy không?
-- Transformer có được đăng ký không?
-- Runtime có gọi transformer cho class cụ thể không?
-- Class được load ở module/loader nào?
+- Did `premain` run?
+- Was the transformer registered?
+- Did runtime invoke the transformer for the specific class?
+- Under which module/loader was the class loaded?
 
-**Chứng cứ:** log callback, diagnostics của instrumentation, số class đi qua filter.
+**Evidence:** callback logs, instrumentation diagnostics, count of classes passing the filter.
 
-### (2) Bytecode class đích có thực sự được biến đổi đúng?
+### (2) Was Target Class Bytecode Actually Transformed Properly?
 
-- Transformer có trả bytes mới thay vì `null` không?
-- Pointcut có tìm được join point không?
-- Class sau biến đổi có thể verify/link không?
-- Reference tới helper có resolve và truy cập được không?
+- Did the transformer return new bytes instead of `null`?
+- Did the pointcut locate join points?
+- Can the transformed class verify and link?
+- Do helper references resolve and remain accessible?
 
-**Chứng cứ:** diagnostics của weaver, snapshot bytes có kiểm soát, kiểm tra bytecode, test class loading. Không lưu/ghi thông tin nhạy cảm từ class/argument vào log.
+**Evidence:** weaver diagnostics, controlled byte snapshots, bytecode inspection, class-loading tests. Do not log sensitive data from classes/arguments.
 
-### (3) Advice có chạy đúng tại đường nghiệp vụ?
+### (3) Does Advice Execute Properly on Business Paths?
 
-- Method execution hoặc call site mong muốn thực sự xảy ra không?
-- Advice chạy bao nhiêu lần so với target?
-- Kết quả/ngoại lệ có giữ contract?
-- Có đường bypass hoặc implementation khác chưa được weave?
+- Does the intended method execution or call site actually occur?
+- How many times does advice run relative to the target?
+- Do results/exceptions preserve contracts?
+- Are there bypass paths or unwoven implementation variants?
 
-**Chứng cứ:** test hành vi từ caller/target, test positive/negative, concurrency và failure paths.
+**Evidence:** behavioral tests from caller/target, positive/negative tests, concurrency and failure paths.
 
-Ba lớp này **không thể thay thế nhau**. Ví dụ demo ở trên chứng minh (1), cố ý **không thực hiện** (2) hoặc (3).
+These three layers **cannot substitute for one another**. The demo example above proves (1) and intentionally **does not perform** (2) or (3).
 
-## 28. Ma trận kiểm thử class loading và module
+## 28. Class Loading and Module Test Matrix
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Agent bật từ `-javaagent` | `premain` chạy trước ứng dụng |
-| Không bật agent | Không có transformation callback |
-| Target class load sau khi đăng ký | Transformer quan sát đúng class |
-| Target class load trước khi đăng ký | Không tự nhận callback load lần đầu sau đó |
-| Target class đã load, yêu cầu retransform | Runtime cho phép không; class có modifiable không |
-| Một class không nằm trong scope | Không bị weave ngoài ý định |
-| Một class đúng scope nhưng pointcut không khớp | Không chèn advice sai |
-| Class nằm trong named JPMS module | Module identity và helper access chính xác |
-| Class nằm trong unnamed module | Xử lý đúng module không tên |
-| Custom class loader | Matching/cache theo loader phù hợp |
-| Hai loader nạp cùng tên class | Không dùng nhầm type/bytecode/policy |
-| Plugin/module layer load muộn | Transformer bao phủ class ở layer mới nếu được hỗ trợ |
-| Helper nằm ở module khác | Class đã dệt có thể resolve/access helper |
-| Package không `opens` | Phân biệt lỗi Reflection với lỗi weaving |
-| JAR đã biến đổi nhưng runtime dùng bản gốc | Test phát hiện sai artifact/loader |
-| Hai transformer cùng áp dụng | Không sinh bytes hỏng hoặc advice trùng |
-| Một method private/static/final | Engine có thực sự hỗ trợ join point cần chọn? |
-| Self-invocation | Test call site/execution theo cơ chế đã dùng |
-| Caller ở module A, callee ở B | Phân biệt nơi có call và execution join point |
-| Callback chạy ở worker thread | Advice coverage và context propagation là hai test riêng |
-| Target ném exception | Advice giữ/thay outcome đúng contract |
-| Thay cấu hình sau load | Behavior nào đổi mà không retransform? |
+| Agent enabled via `-javaagent` | `premain` runs before the application |
+| Agent disabled | No transformation callbacks occur |
+| Target class loaded after registration | Transformer observes the target class |
+| Target class loaded before registration | Does not automatically receive first-load callback afterward |
+| Target class already loaded, retransform requested | Does runtime allow it; is the class modifiable |
+| Class outside scope | Not unintentionally woven |
+| Class in scope but pointcut doesn't match | No unintended advice injected |
+| Class in a named JPMS module | Module identity and helper access are accurate |
+| Class in an unnamed module | Unnamed module handled correctly |
+| Custom class loader | Matching/caching respects loader appropriately |
+| Two loaders load same class name | Types/bytecode/policies are not mixed up |
+| Late-loaded plugin/module layer | Transformer covers classes in new layer if supported |
+| Helper in another module | Woven class can resolve/access helper |
+| Package not `opens` | Distinguish Reflection errors from weaving errors |
+| JAR transformed, runtime uses original | Tests catch wrong artifact/loader |
+| Two transformers applied together | Neither corrupted bytes nor duplicate advice |
+| `private`/`static`/`final` method | Does engine actually support the targeted join point |
+| Self-invocation | Test call site/execution per mechanism used |
+| Caller in module A, callee in B | Distinguish where call vs. execution join points reside |
+| Callback running on worker thread | Advice coverage and context propagation tested separately |
+| Target throws exception | Advice preserves/alters outcome per contract |
+| Config changed after load | Which behavior changes without retransform |
 
-### Kiểm thử đúng với production configuration
+### Testing Against Production-Like Configuration
 
-Một test JVM có `-javaagent` không bảo đảm production startup cũng có flag đó. Một ứng dụng chạy từ IDE/classpath có thể khác khi deploy trên module path/container. Cần kiểm tra:
+A test JVM with `-javaagent` does not guarantee production startup has that flag. An app run from an IDE/classpath can behave differently when deployed on module paths/containers. Check:
 
-- JVM startup arguments đã thực dùng.
-- Đường dẫn và manifest của agent JAR.
-- Module path/classpath, loader/layer thực tế.
-- Version JDK, bytecode weaver và class-file format.
-- Class nào load sớm trong production nhưng muộn ở test.
-- Việc bật/tắt các filter và cấu hình dệt.
+- Actual JVM startup arguments used.
+- Path and manifest of the agent JAR.
+- Actual module path/classpath, loaders/layers.
+- JDK version, bytecode weaver, and class-file format.
+- Which classes load early in production but late in tests.
+- Enabled/disabled state of filters and weaving configs.
 
-## 29. Quy trình chẩn đoán khi advice không chạy
+## 29. Diagnostic Procedure When Advice Does Not Run
 
-**Bước 1 — Kiểm tra agent.** Có đúng `-javaagent`? Manifest có `Premain-Class`? Agent startup có lỗi?
+**Step 1 — Check the agent.** Is `-javaagent` correct? Does the manifest have `Premain-Class`? Were there agent startup errors?
 
-**Bước 2 — Kiểm tra transformer.** Đã đăng ký thành công? Có thấy class đích? Tên nội bộ đúng với `/` hay đang so chuỗi có dấu `.`?
+**Step 2 — Check the transformer.** Was it registered successfully? Did it see the target class? Are internal names using `/` rather than comparing `.`-separated strings?
 
-**Bước 3 — Kiểm tra thời điểm.** Class đã được load trước khi transformer đăng ký chưa? Có dynamic attach nhưng thiếu retransform không?
+**Step 3 — Check timing.** Was the class loaded before the transformer registered? Was dynamic attach used without retransformation?
 
-**Bước 4 — Kiểm tra class loader/module.** Target thuộc loader và JPMS module nào? Có plugin layer hoặc nhiều class trùng tên không?
+**Step 4 — Check class loader/module.** Which loader and JPMS module does the target belong to? Are there plugin layers or duplicate class names?
 
-**Bước 5 — Kiểm tra scope.** Transformer có loại class do filter package/module/loader không? Điểm cần chọn nằm ở bytecode của caller hay callee?
+**Step 5 — Check scope.** Did the transformer exclude the class via package/module/loader filters? Is the target point in caller or callee bytecode?
 
-**Bước 6 — Kiểm tra pointcut.** Join point là call, execution hay loại khác? Chữ ký, overriding, inherited method, annotation/generic bridge có khớp không?
+**Step 6 — Check pointcut.** Is the join point call, execution, or another kind? Do signatures, overriding, inherited methods, annotations/generic bridges match?
 
-**Bước 7 — Kiểm tra bytes.** Weaver có thật sự trả bytes đã biến đổi hay `null`? Có lỗi verify/link hoặc helper access không?
+**Step 7 — Check bytes.** Did the weaver actually return modified bytes or `null`? Were there verification/linkage or helper access errors?
 
-**Bước 8 — Kiểm tra thứ tự và các aspect khác.** Around advice ở ngoài có bỏ qua `proceed`, khiến target/inner advice không chạy không?
+**Step 8 — Check ordering and other aspects.** Did an outer around advice skip `proceed`, preventing target/inner advice from running?
 
-**Bước 9 — Kiểm tra đường nghiệp vụ.** Lời gọi có xảy ra không, bị proxy bypass, được gọi qua reflection, hay nằm trong worker/process khác?
+**Step 9 — Check business path.** Did the call occur, bypass a proxy, invoke via reflection, or run in another worker/process?
 
-**Bước 10 — Kiểm tra observability.** Advice đã chạy nhưng log/metric bị tắt hoặc sampling không? Tách “advice entered” khỏi “có stdout”.
+**Step 10 — Check observability.** Did advice run while logs/metrics were disabled or sampled? Separate "advice entered" from "stdout produced."
 
-Không nên thay `opens` hay thêm wildcard weave toàn bộ module ngay khi chưa phân loại lỗi.
+Do not add `opens` or wildcard-weave entire modules before classifying the failure.
 
-## 30. Những sai lầm thường gặp
+## 30. Common Mistakes
 
-1. **“Agent in `premain` nghĩa là mọi class đều đã dệt.”** Chỉ là agent có cơ hội đăng ký transformer.
-2. **“Transformer in tên class là advice đã chạy.”** Callback load khác runtime join point.
-3. **“Trả `null` từ transformer là dệt thành công.”** `null` nghĩa là không thay bytes trong callback đó.
-4. **“Class đã nạp sẽ được dệt khi đổi config.”** Không tự xảy ra nếu không có cơ chế động khác.
-5. **“Retransformation như compile lại source.”** API có giới hạn cấu trúc/class modifiability.
-6. **“Có named module tức mọi class đã load.”** Module resolution khác class loading.
-7. **“`requires`/`exports` tự làm AOP hoạt động.”** JPMS quản lý quyền truy cập, không tự weave.
-8. **“Thêm `opens` sửa được mọi vấn đề.”** Chỉ giúp một lớp vấn đề Reflection/access.
-9. **“Agent thấy bytes nên target chắc gọi được advice helper.”** Vẫn cần class resolution và module access.
-10. **“Cùng class name nghĩa là cùng runtime class.”** Defining loader cũng thuộc identity.
-11. **“Một transformer luôn được gọi đúng một lần với mọi class.”** Ràng buộc retransform, loaders và pipeline có thể tạo nhiều sự kiện; cần xem contract.
-12. **“LTW cho mọi method kể cả private/final.”** Phải kiểm tra engine và loại join point.
-13. **“Call pointcut ở module A có thể thấy mọi call site trong B.”** Không nếu bytecode B không được instrument.
-14. **“Execution pointcut ở B chỉ cần weave interface của B.”** Implementation method body có thể ở class khác.
-15. **“Weaving đồng nghĩa với proxy.”** Proxy có đường interception riêng và có thể bypass.
-16. **“Weave đầy đủ là ThreadLocal tự lan qua executor.”** Class transformation không tự truyền ngữ cảnh.
-17. **“Hai agents độc lập sẽ không xung đột.”** Thứ tự, bytes và helper dependencies có thể tương tác.
-18. **“Một test startup bao phủ cả plugin load muộn.”** Loader/module layer mới phải được kiểm thử.
-19. **“Có advice rồi thì thay được mọi result/argument.”** Quyền thay dữ liệu còn tùy advice, join point và type contract.
-20. **“Mất log đồng nghĩa thiếu weaving.”** Có thể advice chạy nhưng sink/metric bị tắt; phải có chứng cứ theo tầng.
+1. **"Agent printing in `premain` means every class is woven."** It only means the agent got a chance to register a transformer.
+2. **"Transformer printing the class name means advice ran."** A load callback differs from a runtime join point.
+3. **"Returning `null` from a transformer means weaving succeeded."** `null` means bytes were left unchanged in that callback.
+4. **"Already-loaded classes get woven when config changes."** Does not happen automatically without another dynamic mechanism.
+5. **"Retransformation is like recompiling source."** The API has structural/class-modifiability limits.
+6. **"Having a named module means every class is loaded."** Module resolution differs from class loading.
+7. **"`requires`/`exports` makes AOP work by itself."** JPMS governs access, not weaving.
+8. **"Adding `opens` fixes everything."** It only addresses Reflection/access issues.
+9. **"Agent sees bytes, so target can definitely call the advice helper."** Class resolution and module access are still required.
+10. **"Same class name means same runtime class."** The defining loader is part of class identity.
+11. **"A transformer is always called exactly once per class."** Retransformation, loaders, and pipelines can produce multiple callbacks; check the contract.
+12. **"LTW handles every method including private/final."** Check the engine and join point kind.
+13. **"A call pointcut in module A sees every call site in B."** Not if B's bytecode was not instrumented.
+14. **"An execution pointcut in B only needs to weave B's interface."** The implementation method body may reside in another class.
+15. **"Weaving is synonymous with proxying."** Proxies have their own interception path and can be bypassed.
+16. **"Full weaving automatically propagates ThreadLocal across executors."** Class transformation does not propagate context.
+17. **"Two independent agents won't conflict."** Ordering, bytes, and helper dependencies can interact.
+18. **"One startup test covers late-loaded plugins."** New loaders/module layers must be tested.
+19. **"With advice in place, any result/argument can be changed."** Modification rights depend on advice, join point, and type contracts.
+20. **"Missing logs equals missing weaving."** Advice may have run while the sink/metric was disabled; gather layered evidence.
 
-## 31. Bài tập thực hành
+## 31. Hands-On Exercises
 
-1. Tạo đúng ba file Java và manifest trong ví dụ, chạy không có agent và có agent; giải thích hai output.
-2. Thay matcher class name thành `"demo/app/Main"`. Có thể log transform của Main xuất hiện trước `app.main` không? Vì sao?
-3. Thêm class `demo.app.Helper` và gọi `Class.forName` cho nó trước `Worker`; tạo bộ lọc quan sát cả hai class và phân tích thứ tự log.
-4. Đổi `Class.forName` thành overload có `initialize=false`. Phân biệt load và initialization; thêm static initializer vào Worker để kiểm tra.
-5. Cho agent tạo `new Worker()` **trước `addTransformer`** (đảm bảo app class trên agent classpath phù hợp). Dự đoán việc load class sớm ảnh hưởng hook ra sao và giải thích rủi ro của thiết kế này.
-6. Sửa matcher để in thêm thông tin `loader == null`, class loader class/name nếu không null. Đừng dùng thông tin ấy như dữ liệu bảo mật.
-7. Thêm phiên bản `transform(Module, ...)` hỗ trợ Java 9+, in `module.isNamed()` và `getName()` cho Worker.
-8. Chạy ứng dụng classpath, sau đó tổ chức Main/Worker trong một named JPMS module, điều chỉnh biên dịch và quan sát module name.
-9. Thiết kế mô hình hai module `checkout` và `billing`; xác định nơi bytecode cần được dệt nếu chọn call site ở checkout.
-10. Với cùng hai module, xác định nơi cần dệt nếu chọn execution của `BillingService.create`, bất kể caller nào.
-11. Vẽ timeline: transformer đăng ký ở t2, class A load t1, class B load t3. Có những class nào được can thiệp ở first-load callback?
-12. Tìm contract của `Instrumentation.isRetransformClassesSupported()` và `isModifiableClass` trong JDK bạn đang dùng; vì sao kết quả này cần kiểm tra trước khi retransform?
-13. Viết test cho hai class cùng tên qua hai custom loader để minh họa class identity và nguy cơ cache chỉ theo tên.
-14. Tạo một helper class ở module khác; phân tích những read/export/open edge thực sự cần khi bytecode đã dệt tham chiếu helper.
-15. Mô phỏng hai transformer: một chỉ log, một giả định sinh advice. Nêu ít nhất ba lỗi tiềm ẩn nếu cả hai cùng chỉnh một method.
-16. Thiết kế test phân biệt “transform callback được gọi” với “bytecode đã sửa” và “advice thực thi”.
-17. Một method được gọi từ worker trong executor: LTW có tự truyền trace ID từ `ThreadLocal` của caller không? Nếu không, phần nào phải xử lý riêng?
-18. Một module plugin được load sau startup: liệt kê các giả định cần xác minh về transformer registration, class loader, module layer và advice helper.
-19. Xây coverage matrix có ít nhất năm đường **phải có advice** và năm đường **không được có advice**, kiểm tra từng đường bằng runtime test.
-20. Đưa ra quy trình phát hành nhằm đảm bảo production thực sự chạy với đúng agent JAR, config, module path và JDK version.
+1. Create the exact three Java files and manifest from the example, run without and with the agent, and explain both outputs.
+2. Change the class name matcher to `"demo/app/Main"`. Could the transform log for `Main` appear before `app.main`? Why?
+3. Add a `demo.app.Helper` class and call `Class.forName` for it before `Worker`; build a filter observing both classes and analyze log order.
+4. Change `Class.forName` to the `initialize=false` overload. Distinguish loading from initialization; add a static initializer to `Worker` to verify.
+5. Have the agent instantiate `new Worker()` **before `addTransformer`** (ensuring app classes are on the agent classpath appropriately). Predict how early class loading affects the hook and explain the risks of this design.
+6. Modify the matcher to also print `loader == null`, or the class loader's class/name if non-null. Do not use that information as security data.
+7. Add the Java 9+ `transform(Module, ...)` overload and print `module.isNamed()` and `getName()` for `Worker`.
+8. Run the classpath application, then organize `Main`/`Worker` into a named JPMS module, adjust compilation, and observe the module name.
+9. Design a two-module model `checkout` and `billing`; identify where bytecode needs weaving if selecting call sites in `checkout`.
+10. With the same two modules, identify where to weave if selecting execution of `BillingService.create`, regardless of caller.
+11. Draw a timeline: transformer registered at t2, class A loaded at t1, class B loaded at t3. Which classes can be intercepted in the first-load callback?
+12. Look up the contract of `Instrumentation.isRetransformClassesSupported()` and `isModifiableClass` in your JDK; why must these results be checked before retransforming?
+13. Write a test with two identically named classes across two custom loaders to illustrate class identity and the risk of name-only caches.
+14. Create a helper class in another module; analyze which `read`/`export`/`open` edges are actually required when woven bytecode references the helper.
+15. Simulate two transformers: one that only logs and one that hypothetically injects advice. Name at least three potential bugs if both edit the same method.
+16. Design tests distinguishing "transform callback invoked" from "bytecode modified" and "advice executed."
+17. A method is called from a worker in an executor: does LTW automatically propagate trace IDs from the caller's `ThreadLocal`? If not, what must be handled separately?
+18. A plugin module is loaded after startup: list assumptions that must be verified about transformer registration, class loaders, module layers, and advice helpers.
+19. Build a coverage matrix with at least five paths that **must run advice** and five paths that **must not run advice**, checking each via runtime tests.
+20. Propose a release checklist ensuring production actually runs with the right agent JAR, config, module path, and JDK version.
 
-**Tự kiểm tra:** Khi thấy `agent.transform`, đã đủ kết luận code được dệt chưa? Vì sao `return null` không thay đổi bytecode? Module đã resolve có nghĩa toàn bộ class đã được load không? Tại sao class loader identity làm matching khác nhau? Nếu pointcut chọn call từ A và execution ở B, loại bytecode nào cần can thiệp? Vì sao retransform khác first-load weaving? `opens` có tự tạo advice không?
+**Self-Check:** When you see `agent.transform`, is that enough to conclude the code is woven? Why does `return null` leave bytecode unchanged? Does a resolved module mean all its classes are loaded? Why does class loader identity alter matching? If a pointcut selects calls from A and execution in B, what bytecode needs intervention? Why does retransformation differ from first-load weaving? Does `opens` create advice by itself?
 
-## Kết luận
+## Conclusion
 
-**Dệt khi nạp là sự kết hợp AOP tại ranh giới định nghĩa class, không phải một lần gọi method hoặc một cờ bật toàn cục.** Để hiểu và triển khai đúng, cần nắm **loading–linking–initialization**, thời điểm đăng ký transformer, sự khác biệt giữa first-load và retransformation, phạm vi class loader, Java module readability/exports/opens, và khả năng resolve runtime helper. Một thiết kế LTW đáng tin cậy phải phân biệt **transform callback được gọi**, **bytecode thật sự được dệt** và **advice thực sự chạy tại join point**, đồng thời kiểm thử cả module/class loader, caller/callee, class load sớm/muộn, các đường bypass và cấu hình triển khai. Khi những ranh giới này rõ ràng, AOP mới có thể áp dụng nhất quán mà không đánh đổi sự chính xác của chương trình chỉ để đạt cảm giác “dệt được mọi nơi”.
+**Load-time weaving is AOP composition at the class-definition boundary, not per-method invocation or a global switch.** Understanding and implementing it properly requires grasping **loading–linking–initialization**, transformer registration timing, the difference between first-load and retransformation, class loader scope, Java module readability/exports/opens, and runtime helper resolution. A reliable LTW design separates **transform callback invoked**, **bytecode genuinely woven**, and **advice actually running at join points**, while testing modules/class loaders, caller/callee, early/late class loading, bypass paths, and deployment configurations. Once these boundaries are clear, AOP can be applied consistently without sacrificing program correctness just for the illusion of "weaving everywhere."

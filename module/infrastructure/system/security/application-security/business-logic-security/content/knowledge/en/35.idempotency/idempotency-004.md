@@ -1,23 +1,23 @@
-# Idempotency response replay: trả lại kết quả mà không thực thi lại nghiệp vụ
+# Idempotency Response Replay: Returning Results Without Re-Executing Business Logic
 
-## 1. Response replay giải quyết khoảng không chắc chắn nào?
+## 1. What Uncertainty Does Response Replay Resolve?
 
-Một yêu cầu có thể đã tạo tác động nghiệp vụ dù client chưa nhận được phản hồi. Ví dụ, service hoàn tiền đã ghi nhận giao dịch và cộng tiền vào ví, nhưng kết nối bị ngắt trước khi response đến ứng dụng. Nếu lần gửi lại tiếp tục chạy toàn bộ luồng hoàn tiền, hệ thống có thể cộng tiền hai lần.
+A request may have already produced a business effect even though the client never received the response. For example, a refund service recorded the transaction and credited a wallet, but the connection dropped before the response reached the app. If the retry runs the entire refund flow again, the system might credit the wallet twice.
 
-**Idempotency response replay là việc nhận diện request lặp lại và trả lại kết quả đã được chốt cho cùng thao tác, thay vì thực thi lại tác động nghiệp vụ.** Kết quả đó có thể là một biên nhận đã hoàn tất, một kết quả từ chối được lưu, hoặc thông tin đã tiếp nhận một công việc bất đồng bộ.
+**Idempotency response replay is identifying repeated requests and returning the finalized outcome for the same operation instead of re-executing the business effect.** That outcome can be a completed receipt, a persisted rejection, or confirmation that an asynchronous job was accepted.
 
-Trong bảo mật logic nghiệp vụ, cơ chế này cần đồng thời bảo vệ hai điều:
+In business logic security, this mechanism must simultaneously protect two properties:
 
-- Không tạo thêm tác động như hoàn tiền, đổi trạng thái phê duyệt hoặc phát lệnh thanh toán khi client retry.
-- Không làm lộ kết quả đã lưu cho người không còn quyền truy cập đối tượng.
+- Do not create additional effects—such as issuing another refund, changing approval status, or dispatching another payment—when the client retries.
+- Do not disclose stored results to anyone who no longer has access to the target object.
 
-Response replay nằm trong chủ đề Idempotency của Business Logic Security. Nó phối hợp với transaction, business invariants, state machine và quyền theo đối tượng; một bản sao response không tự bảo vệ được toàn bộ những quy tắc ấy.
+Response replay sits within the Idempotency topic of Business Logic Security. It works alongside transactions, business invariants, state machines, and object-level authorization; a cached copy of a response cannot enforce all those rules on its own.
 
-Bài này tập trung vào hợp đồng phản hồi, cách lưu kết quả có thể replay, thứ tự xử lý và các tình huống lạm dụng. Mục tiêu là thiết kế được nhánh replay rõ ràng, không vô tình gọi lại nhánh thực thi mới.
+This lesson focuses on the response contract, how to store replayable outcomes, processing order, and abuse scenarios. The goal is to design a clean replay path that never accidentally invokes the new-execution path.
 
-## 2. Ví dụ xuyên suốt: hoàn tiền về ví nội bộ
+## 2. Running Example: Refunding to an Internal Wallet
 
-Giả sử hệ thống có một yêu cầu hoàn tiền đã được phê duyệt mang mã `rr_17`. Nhân viên có quyền gửi lệnh thực hiện hoàn tiền 50.000 đồng về ví của khách hàng. Trong ví dụ này, bản ghi hoàn tiền, số dư ví, sổ cái và dữ liệu idempotency cùng nằm trong một cơ sở dữ liệu.
+Suppose the system has an approved refund request identified as `rr_17`. An authorized staff member submits a command to refund 50,000 VND to the customer's wallet. In this example, the refund record, wallet balance, ledger, and idempotency data reside in the same database.
 
 ```http
 POST /v1/payments/pay_42/refunds
@@ -32,9 +32,9 @@ Content-Type: application/json
 }
 ```
 
-Server không chỉ tin số tiền trong request. Server phải kiểm tra số tiền đã được phê duyệt, quyền thực hiện hoàn tiền, trạng thái thanh toán và phần tiền còn được phép hoàn. Idempotency không hợp thức hóa một request sửa giá hoặc vượt hạn mức.
+The server does not blindly trust the amount in the request. It must verify the approved amount, refund authorization, payment state, and remaining refundable balance. Idempotency never legitimizes a tampered-price or limit-exceeding request.
 
-Lần thực thi đầu tiên thành công:
+First execution succeeds:
 
 ```http
 HTTP/1.1 201 Created
@@ -52,7 +52,7 @@ Cache-Control: no-store
 }
 ```
 
-Transaction đã commit nhưng response bị mất. Client gửi lại cùng key và cùng ý định. Sau khi kiểm tra người gọi còn quyền nhận kết quả, server trả lại biên nhận `ref_901`; không tạo `ref_902`, không cộng tiền thêm và không phát thêm sự kiện hoàn tiền mới.
+The transaction committed, but the response was lost. The client resends the same key and the same intent. After verifying the caller is still authorized to receive the outcome, the server returns receipt `ref_901`; it does not create `ref_902`, does not credit additional funds, and does not emit a new refund event.
 
 ```mermaid
 sequenceDiagram
@@ -61,108 +61,108 @@ sequenceDiagram
     participant D as Database
     C->>S: POST refund, key K
     S->>D: Transaction: refund + ledger + replay result
-    D-->>S: Commit thành công
-    S--xC: Response bị mất
-    C->>S: Retry cùng K và cùng nội dung
-    S->>D: Đọc kết quả đã chốt của K
-    D-->>S: Biên nhận ref_901
-    S->>S: Kiểm tra quyền replay hiện tại
-    S-->>C: Trả lại biên nhận ref_901
+    D-->>S: Commit succeeded
+    S--xC: Response lost
+    C->>S: Retry with K and same content
+    S->>D: Read finalized result for K
+    D-->>S: Receipt ref_901
+    S->>S: Check current replay permission
+    S-->>C: Return receipt ref_901
 ```
 
-Việc tìm được bản ghi chỉ cung cấp dữ liệu để xử lý. Server chưa được gửi nội dung nhạy cảm cho client trước khi hoàn thành kiểm tra quyền.
+Finding the record only provides data to process. The server must not send sensitive content to the client before completing authorization checks.
 
-## 3. Phân biệt ba hành vi: replay, tra cứu và thực thi mới
+## 3. Distinguishing Three Behaviors: Replay, Lookup, and New Execution
 
-| Hành vi | Câu hỏi được trả lời | Có thực thi tác động nghiệp vụ mới không? |
+| Behavior | Question Answered | Executes a New Business Effect? |
 |---|---|---|
-| Replay kết quả | Lần gửi trước của cùng ý định đã được ghi nhận với kết quả nào? | Không |
-| Tra cứu trạng thái hiện tại | Tài nguyên hoặc công việc hiện giờ đang ở trạng thái nào? | Không |
-| Thực thi một ý định mới | Yêu cầu mới này có được phép tạo thêm tác động không? | Có thể, sau mọi kiểm tra nghiệp vụ |
+| Result replay | What outcome was recorded for the prior submission of this same intent? | No |
+| Current status lookup | What state is the resource or job currently in? | No |
+| Execute a new intent | Is this new request permitted to produce an additional effect? | Potentially, after all business checks |
 
-Ba hành vi có thể trả dữ liệu trông giống nhau, nhưng không được trộn đường xử lý.
+All three behaviors may return similar-looking data, yet their execution paths must never be mixed.
 
-Ví dụ, response ban đầu xác nhận đã tạo một yêu cầu hoàn tiền đang chờ xử lý. Khi client retry sau vài phút, hệ thống có thể đã hoàn tiền xong. Nếu hợp đồng là replay biên nhận tiếp nhận, server vẫn trả biên nhận đó và cùng mã thao tác. Trạng thái hiện tại được lấy qua endpoint tra cứu riêng.
+For instance, an initial response may confirm creation of a pending refund request. When the client retries minutes later, the system might have finished processing the refund. If the contract is to replay the acceptance receipt, the server still returns that receipt and the same operation ID. Current status is retrieved through a dedicated lookup endpoint.
 
-Một API cũng có thể công bố rằng retry trả biểu diễn hiện tại của cùng thao tác. Đây là một lựa chọn khác hợp lệ nếu được mô tả rõ, vẫn kiểm tra quyền và tuyệt đối không thực thi lại tác động. Không nên vừa hứa “trả lại response gốc”, vừa âm thầm dựng response từ trạng thái hiện tại có ý nghĩa khác.
+An API can also publish that retries return the current representation of the same operation. That is another valid option if documented clearly, still enforces authorization, and strictly never re-executes the effect. Do not promise "return the original response" while silently reconstructing responses from current state with different semantics.
 
-Trong phần còn lại, thiết kế chính là **lưu kết quả đã chốt và replay kết quả đó**, với một lớp HTTP có thể thêm metadata mới cho từng lần gọi.
+In the remainder of this lesson, the primary design is **persisting the finalized outcome and replaying that outcome**, with an HTTP layer that may attach fresh per-call metadata.
 
-## 4. Hợp đồng replay phải xác định những gì?
+## 4. What Must the Replay Contract Specify?
 
-Không phải toàn bộ byte trên đường truyền đều nên được sao chép từ lần gọi đầu. Cần tách kết quả nghiệp vụ ổn định khỏi metadata của từng lần truyền tải.
+Not every byte on the wire should be copied from the first call. Separate the stable business outcome from per-transport metadata.
 
-### 4.1. Phần ổn định của kết quả
+### 4.1. Stable Part of the Outcome
 
-Thông thường cần giữ:
+Typically retain:
 
-- Mã thao tác hoặc tài nguyên đã được tạo.
-- Kết quả nghiệp vụ tại thời điểm được chốt.
-- Số tiền, tiền tệ và các thông tin biên nhận liên quan.
-- Mã HTTP được hợp đồng chọn để replay.
-- Kiểu nội dung và phiên bản biểu diễn đã dùng.
-- Một số header đã được kiểm soát, nếu cần để hiểu hoặc theo dõi kết quả.
+- Identifier of the created operation or resource.
+- Business outcome at the time of finalization.
+- Amount, currency, and related receipt details.
+- HTTP status code designated by the contract for replay.
+- Content type and representation version used.
+- Selected controlled headers, if needed to interpret or track the outcome.
 
-Trong ví dụ, replay có thể tiếp tục trả `201 Created` cùng `refundId` đã tồn tại. Mã này đang trả lại kết quả tạo tài nguyên của thao tác gốc; nó không có nghĩa server vừa tạo thêm một refund. Một hợp đồng khác có thể chọn mã phản hồi khác, nhưng phải thống nhất với client.
+In the example, replay can continue returning `201 Created` with the existing `refundId`. This status returns the resource-creation outcome of the original operation; it does not mean the server just created another refund. Another contract may choose a different replay status code, provided it is consistent with clients.
 
-### 4.2. Phần thuộc lần gọi hiện tại
+### 4.2. Per-Call Part
 
-Thông tin như request ID, thời điểm phục vụ response và trace của lần retry nên phản ánh lần gọi hiện tại. Hệ thống có thể liên kết thêm mã thao tác hoặc request gốc để truy vết.
+Details such as request ID, response timestamp, and trace ID for the retry should reflect the current call. The system may link the original operation or request ID for traceability.
 
-Nếu muốn báo rằng phản hồi được replay, API có thể định nghĩa header riêng, chẳng hạn:
+To indicate a response was replayed, the API may define a dedicated header, for example:
 
 ```http
 Idempotency-Replayed: true
 ```
 
-Đây là tên header minh họa do API tự quy định. Client không được dựa vào một header chưa được công bố trong hợp đồng để quyết định có cần gửi lại thao tác hay không.
+This is an illustrative API-defined header name. Clients must not rely on an undocumented header to decide whether an operation needs retrying.
 
-### 4.3. Không sao chép mù toàn bộ header
+### 4.3. Do Not Blindly Copy All Headers
 
-| Thành phần | Chính sách thích hợp |
+| Component | Appropriate Policy |
 |---|---|
-| Body biên nhận | Lưu snapshot ổn định hoặc dựng từ dữ liệu bất biến theo hợp đồng |
-| HTTP status | Replay theo chính sách đã công bố cho kết quả được lưu |
-| `Content-Type` | Giữ tương thích với biểu diễn đã lưu |
-| `Location` | Chỉ lưu hoặc dựng lại từ định tuyến tin cậy, trỏ về cùng tài nguyên |
-| `Date`, request ID | Tạo theo lần phục vụ hiện tại |
-| `Set-Cookie`, token xác thực | Không lưu rồi phát lại như một phần biên nhận nghiệp vụ |
-| URL truy cập có chữ ký ngắn hạn | Không xem URL cũ là kết quả ổn định; cần luồng cấp quyền và URL phù hợp |
-| `Content-Length`, nén, header truyền tải | Để lớp HTTP tính theo nội dung thực sự được gửi |
+| Receipt body | Store a stable snapshot or reconstruct from immutable data per contract |
+| HTTP status | Replay per published policy for stored outcomes |
+| `Content-Type` | Keep compatible with stored representation |
+| `Location` | Store or reconstruct only from trusted routing, pointing to the same resource |
+| `Date`, request ID | Generate for the current response |
+| `Set-Cookie`, auth tokens | Do not store and replay as part of a business receipt |
+| Short-lived signed access URLs | Do not treat old URLs as stable outcomes; require proper authorization and URL issuance |
+| `Content-Length`, compression, transport headers | Let the HTTP layer compute based on actual bytes sent |
 
-Không dựng `Location` từ host hoặc URL tùy ý do client gửi mà chưa kiểm soát. Không phát lại header hết hạn hoặc làm thay đổi phiên đăng nhập chỉ vì chúng từng xuất hiện trong response gốc.
+Never construct `Location` from untrusted client-supplied hosts or URLs. Never replay expired headers or session-altering headers merely because they appeared in the original response.
 
-`Cache-Control: no-store` trong ví dụ hạn chế việc lưu response nhạy cảm ở các HTTP cache. Nó không ngăn server lưu một bản ghi idempotency trong kho dữ liệu nội bộ được kiểm soát. Hai loại lưu trữ có trách nhiệm và chính sách truy cập khác nhau.
+`Cache-Control: no-store` in the example restricts caching sensitive responses in intermediate HTTP caches. It does not prevent the server from storing an idempotency record in a controlled internal data store. The two stores have different responsibilities and access policies.
 
-## 5. Snapshot và tham chiếu kết quả: chọn cách nào để lưu?
+## 5. Snapshot vs. Result Reference: Which to Store?
 
-### 5.1. Lưu snapshot phản hồi
+### 5.1. Storing a Response Snapshot
 
-Server lưu status, phần body và danh sách header được phép replay ngay khi chốt kết quả.
+The server persists the status, body, and allowlisted headers as soon as the outcome is finalized.
 
-Ưu điểm là không phải tính lại kết quả, không bị thay đổi bởi dữ liệu hiện tại và có thể giữ đúng biểu diễn đã trả ban đầu. Nhược điểm là tăng dung lượng lưu trữ, có thể nhân bản dữ liệu nhạy cảm và cần quản lý tương thích khi triển khai phiên bản mới.
+The advantage is avoiding recomputation, immunity to subsequent data changes, and preserving the exact initial representation. The drawbacks are higher storage usage, potential duplication of sensitive data, and compatibility management across deployments.
 
-Nếu hợp đồng yêu cầu body giống hệt ở mức byte, cần lưu byte hoặc một biểu diễn có thể tái tạo đúng byte. Deserialize rồi serialize bằng cấu hình mới có thể thay đổi thứ tự thuộc tính, định dạng số hoặc cách thể hiện thời gian dù ý nghĩa tương đương.
+If the contract guarantees byte-for-byte identical bodies, store raw bytes or a deterministic representation capable of regenerating exact bytes. Deserializing and re-serializing under new settings can change field ordering, number formatting, or timestamp serialization even when semantics match.
 
-Không cần cam kết byte giống hệt nếu sản phẩm chỉ cần cùng biên nhận và cùng ý nghĩa. Hãy cam kết đúng mức mà client thực sự cần.
+Do not promise byte-for-byte identity if the product only needs the same receipt and semantics. Commit only to the level clients actually require.
 
-### 5.2. Lưu tham chiếu đến dữ liệu kết quả bất biến
+### 5.2. Storing a Reference to Immutable Result Data
 
-Server lưu `refundId` và đủ dữ liệu phiên bản để dựng lại biên nhận từ một bản ghi kết quả bất biến.
+The server stores `refundId` and enough version metadata to rebuild the receipt from an immutable outcome record.
 
-Cách này giảm sao chép body, nhưng chỉ đúng khi dữ liệu được tham chiếu thực sự đủ ổn định. Nếu hàm dựng response đọc số dư ví hiện tại, thông tin khách hàng vừa sửa hoặc trạng thái mới nhất của payment, nó không còn tái tạo kết quả gốc.
+This reduces body duplication, but only remains accurate when the referenced data is truly immutable. If the response builder reads current wallet balance, updated customer details, or latest payment status, it no longer reproduces the original outcome.
 
-Việc lưu `refundId` rồi đọc một bảng có thể bị ghi đè hoặc xóa theo vòng đời khác cũng có thể làm mất khả năng replay. Cần thống nhất vòng đời và ý nghĩa của dữ liệu kết quả với hợp đồng idempotency.
+Storing `refundId` and reading a table subject to overwrites or separate retention lifecycles can also break replayability. Align the lifecycle and semantics of result data with the idempotency contract.
 
-### 5.3. Không tính lại các quyết định nghiệp vụ khi replay
+### 5.3. Never Recompute Business Decisions During Replay
 
-Không chạy lại tính phí, tính giá, chọn chính sách giảm giá, chọn người phê duyệt hoặc gọi nhà cung cấp chỉ để dựng response cũ. Dữ liệu và cấu hình có thể đã thay đổi; tính lại sẽ biến retry thành một lần ra quyết định khác.
+Do not rerun fee calculations, pricing, discount eligibility, approver selection, or provider calls just to reconstruct an old response. Data and configurations may have changed; recomputing turns a retry into a different decision.
 
-Trong ví dụ hoàn tiền, biên nhận giữ số tiền đã được hoàn của thao tác `ref_901`. Số dư ví hiện tại, nếu cần hiển thị, nên được tra cứu theo một hợp đồng riêng thay vì được gắn nhãn là số dư của response gốc.
+In the refund example, the receipt retains the refunded amount of operation `ref_901`. Current wallet balance, if displayed, should be queried under a separate contract rather than labeled as the original response's balance.
 
-## 6. Nhận diện đúng bản ghi được phép replay
+## 6. Identifying the Right Record Allowed for Replay
 
-Một key không nên được tra cứu như một định danh toàn cục không có ngữ cảnh. Thiết kế ví dụ dùng:
+A key should not be looked up as a contextless global identifier. The example design uses:
 
 ```text
 identity = (
@@ -173,9 +173,9 @@ identity = (
 )
 ```
 
-Trong đó `operation_name` có thể là `payment.refund.v1`. Tenant và subject đến từ ngữ cảnh xác thực đã được kiểm chứng. Nếu luồng nghiệp vụ cần nhiều chủ thể cùng tiếp tục một thao tác, phải chọn scope phù hợp và vẫn kiểm tra quyền của từng người gọi.
+Here `operation_name` can be `payment.refund.v1`. Tenant and subject come from verified authentication context. If a business workflow requires multiple subjects to resume one operation, pick an appropriate scope while still verifying each caller's permissions.
 
-Bản ghi còn cần fingerprint của ý định:
+The record also requires an intent fingerprint:
 
 ```text
 fingerprint = HASH(canonicalize({
@@ -187,15 +187,15 @@ fingerprint = HASH(canonicalize({
 }))
 ```
 
-Fingerprint phải bao gồm các trường quyết định tác động và được tạo từ dữ liệu đã chuẩn hóa theo schema. Không băm access token hoặc trace ID để định nghĩa thao tác, vì chúng có thể thay đổi qua các lần retry. Quy tắc mặc định và chuẩn hóa cũng cần nhất quán trong phiên bản hợp đồng được hỗ trợ.
+The fingerprint must cover fields determining the effect and be built from schema-canonicalized data. Do not hash access tokens or trace IDs to define the operation, as they can change across retries. Defaulting and canonicalization rules must stay consistent across supported contract versions.
 
-Khi key khớp nhưng fingerprint khác, server phải trả lỗi xung đột theo hợp đồng. Không được trả body cũ rồi coi request mới đã thành công, không ghi đè fingerprint và không dùng cùng key để chạy nội dung mới.
+When the key matches but the fingerprint differs, the server must return a conflict error per contract. Do not return the old body and treat the new request as succeeded, do not overwrite the fingerprint, and do not execute the new payload under the same key.
 
-Trong ví dụ, cùng key nhưng thay `amountMinor` từ `50000` thành `100000` là xung đột, dù người gọi vẫn có quyền trên payment.
+In the example, using the same key while changing `amountMinor` from `50000` to `100000` is a conflict, even if the caller is authorized on the payment.
 
-## 7. Mô hình dữ liệu phục vụ replay an toàn
+## 7. Data Model for Safe Replay
 
-Một bản ghi minh họa:
+An illustrative record:
 
 ```text
 IdempotencyRecord
@@ -216,25 +216,25 @@ IdempotencyRecord
   expires_at
 ```
 
-Cần ràng buộc duy nhất cho bộ định danh, với các cột định danh được quy định không rỗng phù hợp. `target_id` và `business_operation_id` giúp kiểm tra quyền, liên kết audit và phân giải kết quả; chúng không thay thế fingerprint.
+Require a unique constraint on the identity tuple, with non-null rules on identity columns. `target_id` and `business_operation_id` support authorization checks, audit linkage, and outcome resolution; they do not replace the fingerprint.
 
-Các trạng thái cần được định nghĩa theo mô hình xử lý cụ thể:
+States must be defined according to the specific processing model:
 
-| Trạng thái minh họa | Ý nghĩa | Cách đáp ứng retry |
+| Illustrative State | Meaning | Retry Response |
 |---|---|---|
-| `IN_PROGRESS` | Đã có chủ thể xử lý hoặc đã tiếp nhận công việc nhưng chưa có kết quả chốt của request | Chờ có giới hạn hoặc báo đang xử lý; không khởi tạo tác động song song |
-| `COMPLETED` | Đã có kết quả ổn định để replay | Kiểm tra fingerprint, quyền và chính sách lưu trước khi trả kết quả |
-| `UNKNOWN` | Chưa đủ bằng chứng xác định tác động, thường liên quan hệ thống bên ngoài | Tra cứu hoặc đối soát; không tự mở lại như request mới |
+| `IN_PROGRESS` | An owner is processing or work is accepted without a finalized request outcome | Wait within a bounded limit or report in-progress; do not start parallel effects |
+| `COMPLETED` | A stable outcome exists for replay | Check fingerprint, permissions, and retention policy before returning |
+| `UNKNOWN` | Insufficient evidence to determine effect, often involving external systems | Look up or reconcile; do not reopen as a new request |
 
-Đây là các tên trạng thái minh họa, không phải yêu cầu phải có đúng ba giá trị. Một mô hình transaction nội bộ đồng bộ có thể chỉ làm lộ bản ghi `COMPLETED` sau commit. Một hệ thống bất đồng bộ có thể công bố trạng thái đã tiếp nhận từ trước.
+These are illustrative state names, not a mandate for exactly three values. A synchronous internal-transaction model might only expose `COMPLETED` records after commit. An asynchronous system might expose an accepted state beforehand.
 
-Đặc biệt, `COMPLETED` của request không nhất thiết là “hoàn tiền thành công”. Nếu response đã chốt là `202 Accepted`, request tiếp nhận đã hoàn tất nhưng công việc hoàn tiền có thể còn chạy. Tương tự, kết quả bị từ chối được lưu cũng có thể là một kết quả hoàn tất để replay.
+Note that `COMPLETED` for a request does not necessarily mean "refund succeeded". If the finalized response was `202 Accepted`, the acceptance request completed, yet the refund job may still be running. Likewise, a stored rejection can also be a completed outcome for replay.
 
-## 8. Thứ tự xử lý để nhánh replay không tạo tác động
+## 8. Processing Order So Replay Creates Zero Side Effects
 
-### 8.1. Mã giả cho tác động trong cùng cơ sở dữ liệu
+### 8.1. Pseudocode for Same-Database Effects
 
-Ví dụ dưới đây dùng transaction để chốt đồng thời khoản hoàn tiền về ví và biên nhận. Đây là mã giả mô tả thiết kế, không phải mã Java hoặc SQL có thể chạy trực tiếp.
+The example below uses a transaction to finalize both the wallet refund and the receipt atomically. This is design pseudocode, not runnable Java or SQL.
 
 ```text
 actor = authenticate(request)
@@ -280,77 +280,77 @@ outcome = inDatabaseTransaction:
     saveCompletedIdempotencyResult(scope, key, digest, snapshot)
     return ORIGINAL(snapshot)
 
-# Chỉ đến đây khi transaction đã commit thành công.
+# Reached only after the transaction has committed successfully.
 return renderHttpOutcomeWithCurrentRequestMetadata(outcome)
 ```
 
-Nếu một bước nghiệp vụ thất bại, transaction phải rollback các thay đổi chưa commit, hoặc đi qua nhánh lưu kết quả từ chối được thiết kế rõ ràng. Không được bắt lỗi rồi commit một phần khoản hoàn tiền hoặc một response thành công không có tác động tương ứng.
+If a business step fails, the transaction must roll back uncommitted changes, or follow an explicitly designed branch to store a rejection outcome. Never catch an error and commit a partial refund or a success response without its corresponding effect.
 
-`reserveOrFindWithUniqueConstraint` phải xử lý tranh chấp bằng ràng buộc nguyên tử tại nơi ghi. Nếu một transaction khác đang sở hữu cùng định danh chưa commit, request sau có thể phải chờ, nhận lỗi có thể retry, hoặc thực hiện lại bước tra cứu sau khi transaction kia kết thúc. Không thể hiện thực hàm này bằng một phép đọc “chưa thấy key” rồi cho mọi request cùng thực thi.
+`reserveOrFindWithUniqueConstraint` must resolve contention using an atomic write constraint. If another transaction owns the same uncommitted identity, the later request may have to wait, receive a retryable error, or re-query after the other transaction finishes. This function cannot be implemented as a "key not found" read letting every request execute.
 
-### 8.2. Điểm phân tách quan trọng
+### 8.2. Critical Separation Point
 
-Nhánh `REPLAY` không đi qua các hàm tạo refund, cộng ví, cập nhật tổng hoàn tiền hoặc phát sự kiện nghiệp vụ mới. Nó chỉ đọc kết quả đã chốt và dựng phản hồi theo hợp đồng.
+The `REPLAY` branch never invokes refund creation, wallet crediting, refund total updates, or new business event emission. It solely reads the finalized outcome and builds a response per contract.
 
-Audit cho lần truy cập replay có thể được ghi để theo dõi bảo mật, nhưng phải phân biệt với sự kiện “một khoản hoàn tiền mới đã được thực hiện”. Consumer không được hiểu log replay là lệnh hoàn tiền hoặc sự kiện hoàn tiền thành công mới.
+Replay access audits may be logged for security monitoring, but must be distinguished from "a new refund was executed" events. Consumers must not interpret replay logs as refund commands or new successful refund events.
 
-Việc đọc rồi replay phải kiểm tra quyền theo chính sách hiện tại. Tuy nhiên, không chạy lại điều kiện chỉ đúng trước lần thực thi đầu: yêu cầu hoàn tiền `rr_17` đã thực hiện xong thì không còn ở trạng thái “chưa thực hiện”. Nếu áp dụng điều kiện đó cho replay, client sẽ không lấy lại được biên nhận của chính thao tác thành công.
+Reading and replaying must verify current access policies. However, do not re-run preconditions valid only before the first execution: once `rr_17` is executed, it is no longer "unexecuted". Applying that check to replay would prevent clients from retrieving receipts of their own successful operations.
 
-### 8.3. Phân biệt quyền xem kết quả và quyền thực thi mới
+### 8.3. Distinguishing Read Authorization from New Execution Authorization
 
-Tùy chính sách sản phẩm, replay có thể yêu cầu quyền gọi endpoint và quyền xem biên nhận hiện tại; một hệ thống nhạy cảm hơn có thể yêu cầu thêm quyền cụ thể. Cần mô tả rõ chính sách này thay vì tự động lấy response trong cache làm câu trả lời cuối.
+Depending on product policy, replay may require endpoint access and current receipt-viewing permission; stricter systems may require specific permissions. Document this policy explicitly rather than treating a cache hit as the final authority.
 
-Nếu quyền đã bị thu hồi, trả lỗi truy cập theo chính sách che giấu tài nguyên của API. Không ghi đè kết quả gốc bằng lỗi truy cập của lần retry. Quyền của một lần gọi hiện tại và kết quả bền vững của thao tác gốc là hai dữ kiện khác nhau.
+If permissions were revoked, return an access error consistent with the API's resource-hiding policy. Do not overwrite the original outcome with the retry's access error. Current caller authorization and the original operation's durable outcome are two distinct facts.
 
-## 9. Đồng thời và sự cố: kết quả nào được phép replay?
+## 9. Concurrency and Failures: Which Outcomes May Be Replayed?
 
-### 9.1. Hai request cùng key đến đồng thời
+### 9.1. Two Concurrent Requests with the Same Key
 
-Hai request có thể đến hai instance khác nhau. Một instance thực thi; instance còn lại phải phối hợp qua kho dữ liệu dùng chung hoặc cơ chế nguyên tử tương đương.
+Two requests may hit different instances. One instance executes; the other must coordinate via a shared store or equivalent atomic mechanism.
 
-Nếu chọn một transaction cho toàn bộ tác động nội bộ và kết quả idempotency, bản ghi đang đăng ký chưa commit thường chưa đọc được như một bản ghi hoàn tất. Request sau phải giải quyết tranh chấp trước khi quyết định trả kết quả. Không được trả body thành công được dựng tạm khi transaction đầu còn có thể rollback.
+If using a single transaction for all internal effects and the idempotency result, an uncommitted claim record is typically invisible as a completed record. The second request must resolve the contention before deciding what to return. Never return a provisionally built success body while the first transaction can still roll back.
 
-Nếu thiết kế có bản ghi `IN_PROGRESS` đã commit riêng, phải có cơ chế sở hữu, phục hồi và quản lý tác động phù hợp. Một cờ “đang xử lý” không tự giải quyết tình huống worker chết hoặc chạy quá thời hạn thuê quyền xử lý.
+If the design commits a separate `IN_PROGRESS` record, it must implement ownership, recovery, and effect management. An "in-progress" flag alone does not solve crashed workers or expired processing leases.
 
-### 9.2. Dừng tiến trình tại các thời điểm khác nhau
+### 9.2. Process Crashes at Different Points
 
-| Điểm xảy ra lỗi | Cách xử lý an toàn |
+| Failure Point | Safe Handling |
 |---|---|
-| Trước khi tạo tác động và transaction đã rollback | Có thể thực thi lại cùng key theo điều kiện nghiệp vụ lúc thực thi mới |
-| Trong transaction nội bộ, trước commit và rollback đã được xác nhận | Không có kết quả thành công để replay; tác động chưa commit phải bị hủy |
-| Sau commit, trước khi gửi response | Replay snapshot đã commit, không thực thi lại |
-| Mất kết nối đúng lúc xác nhận commit | Giữ cùng key để phân giải; exception không chứng minh rollback |
-| Sau khi bên ngoài đã nhận lệnh nhưng trước khi lưu kết quả nội bộ | Giữ mã thao tác ổn định và tra cứu hoặc đối soát |
-| Đọc được bản ghi hoàn tất nhưng body bị mất hoặc hỏng | Báo lỗi phục hồi kết quả; không tự chạy lại nghiệp vụ |
+| Before creating effects and transaction rolled back | Can re-execute with the same key per business preconditions at retry time |
+| Inside internal transaction, before commit with confirmed rollback | No successful result to replay; uncommitted effects must be discarded |
+| After commit, before sending response | Replay committed snapshot; do not re-execute |
+| Connection dropped right while confirming commit | Keep same key to resolve; an exception does not prove rollback |
+| After external system accepted command, before internal result saved | Keep stable operation ID and look up or reconcile |
+| Completed record found, but body is missing or corrupted | Return result-recovery error; do not automatically rerun business logic |
 
-Điểm cuối rất dễ bị xử lý sai: “không dựng được response” khác với “nghiệp vụ chưa xảy ra”. Nếu bản ghi refund và sổ cái đã tồn tại, khởi tạo lại refund để có một response mới sẽ tạo thêm rủi ro.
+The last row is easily mishandled: "cannot build response" is different from "business logic never ran". If the refund record and ledger already exist, re-initiating the refund just to produce a new response introduces major risk.
 
-Chỉ có thể dựng lại từ dữ liệu bền vững khi dữ liệu đó đủ để bảo đảm cùng kết quả theo hợp đồng. Quá trình sửa hoặc phục hồi snapshot phải được kiểm soát, không âm thầm sửa ý nghĩa của thao tác đã commit.
+Rebuilding from durable data is only permissible when that data suffices to guarantee the same outcome per contract. Snapshot repair or recovery must be strictly controlled and must never silently alter the meaning of a committed operation.
 
-## 10. Replay lỗi và kết quả chưa xác định
+## 10. Replaying Errors and Indeterminate Outcomes
 
-Không nên có quy tắc đơn giản “lưu mọi lỗi” hoặc “chỉ lưu mọi response 2xx”. Cần xét kết quả đã được chốt chưa và tác động có thể đã xảy ra chưa.
+Avoid simplistic rules like "store all errors" or "store only 2xx responses". Evaluate whether the outcome is finalized and whether an effect may have occurred.
 
-| Loại phản hồi hoặc tình huống | Chính sách minh họa |
+| Response Type or Scenario | Illustrative Policy |
 |---|---|
-| JSON sai cú pháp, key sai định dạng | Từ chối trước khi tiếp nhận thao tác; thường không tạo kết quả idempotency |
-| Không xác thực hoặc không có quyền | Từ chối theo ngữ cảnh hiện tại; không phát lại response nhạy cảm đã lưu |
-| Rate limit trước khi tiếp nhận | Trả lỗi giới hạn; không coi đó là bằng chứng thao tác đã được chốt |
-| Key trùng nhưng fingerprint khác | Trả xung đột; giữ nguyên kết quả của ý định gốc |
-| Kết quả nghiệp vụ bị từ chối và được lưu như kết quả cuối | Replay cùng kết quả từ chối theo hợp đồng |
-| Hạ tầng lỗi trước khi tạo tác động, đã xác nhận không có commit | Có thể cho retry thực thi bằng cùng key theo chính sách |
-| Lỗi mạng hoặc `5xx` nhưng kết quả tác động chưa rõ | Tra cứu trạng thái bền vững, giữ liên kết với thao tác cũ |
-| Thành công đã commit nhưng proxy trả lỗi cho client | Replay thành công từ dữ liệu đã commit |
+| Malformed JSON, invalid key format | Reject before accepting operation; typically do not create an idempotency record |
+| Unauthenticated or unauthorized | Reject per current context; do not replay sensitive stored responses |
+| Rate limited before acceptance | Return limit error; do not treat as proof the operation finalized |
+| Duplicate key with different fingerprint | Return conflict; keep original intent's outcome intact |
+| Business rejection stored as final outcome | Replay the same rejection per contract |
+| Infrastructure failure before effect, confirmed no commit | May permit execution retry with the same key per policy |
+| Network or `5xx` error with unknown effect outcome | Look up durable state; preserve link to original operation |
+| Committed success, but proxy returned an error to client | Replay success from committed data |
 
-Ví dụ, nếu hệ thống đã lưu kết quả từ chối “yêu cầu hoàn tiền chưa được phê duyệt”, retry cùng key có thể tiếp tục nhận kết quả đó dù sau này có người phê duyệt. Người dùng muốn thực hiện một ý định mới phải đi theo luồng được sản phẩm cho phép, không sửa nội dung dưới cùng key.
+For instance, if the system stored a rejection "refund request not yet approved", retrying with the same key can keep returning that outcome even if someone approves it later. Users wishing to submit a new intent after conditions change must follow the product's allowed workflow instead of editing payloads under the same key.
 
-Mã HTTP do proxy hoặc tầng truyền tải tạo ra không nhất thiết là kết quả nghiệp vụ đã được lưu. Vì vậy, “response đầu tiên client nhìn thấy” không luôn là thứ server phải chốt để replay. Nguồn quyết định là trạng thái bền vững và hợp đồng xử lý của thao tác.
+HTTP codes generated by proxies or transport layers are not necessarily the business outcome stored by the server. Therefore, "the first response the client observed" is not always what the server must persist for replay. The source of truth is durable state and the operation contract.
 
-## 11. Response replay với xử lý bất đồng bộ và hệ thống ngoài
+## 11. Response Replay with Asynchronous Processing and External Systems
 
-Giả sử hoàn tiền được gửi đến cổng thanh toán. Transaction nội bộ thông thường không bao trùm lời gọi HTTP ra ngoài, nên không thể dùng cách lưu body và tác động cùng một transaction như ví nội bộ cho toàn bộ luồng.
+Suppose refunds are sent to a payment gateway. A typical internal transaction does not cover outbound HTTP calls, so storing the body and external effect in a single transaction like an internal wallet is impossible for the entire chain.
 
-Một hợp đồng phổ biến là chốt kết quả tiếp nhận:
+A common contract finalizes acceptance:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -365,98 +365,98 @@ Cache-Control: no-store
 }
 ```
 
-Server lưu đồng thời thao tác `rop_901`, công việc outbox và kết quả tiếp nhận trong transaction nội bộ. Retry cùng key nhận lại cùng thao tác, không tạo công việc hoàn tiền mới. Client tra cứu trạng thái hiện tại qua `statusUrl`.
+The server persists operation `rop_901`, the outbox job, and the acceptance result atomically in the internal transaction. Retries with the same key receive the same operation without spawning a new refund job. Clients query current status via `statusUrl`.
 
-Worker gửi lệnh ra ngoài cần dùng định danh ổn định cho cùng thao tác, bao gồm key phía nhà cung cấp nếu họ hỗ trợ, và tuân thủ phạm vi cùng thời hạn lưu của nhà cung cấp. Outbox có thể được giao lại; nó không tự làm cho cổng thanh toán chỉ thực thi một lần.
+The outbound worker must use a stable identifier for the same operation, including a provider key if supported, respecting provider scope and retention limits. The outbox can redeliver; it does not automatically make the gateway execute only once.
 
-Nếu kết quả gọi ngoài chưa rõ, không replay một response “đã hoàn tiền thành công” chỉ vì request đã được tiếp nhận. Cũng không xóa key rồi gửi lệnh mới. Cần tra cứu, nhận kết quả hoặc đối soát để cập nhật trạng thái công việc.
+If the external call outcome is unknown, do not replay a "refund succeeded" response merely because the request was accepted. Also never delete the key and dispatch a new command. Query, await callbacks, or reconcile to update job status.
 
-Webhook và message kết quả cũng có thể đến lặp hoặc sai thứ tự. Việc ghi kết quả phải có chống trùng và điều kiện chuyển trạng thái phù hợp. Không phát lại sự kiện nghiệp vụ thành công mỗi lần client yêu cầu replay response.
+Webhooks and result messages can also arrive duplicated or out of order. Result persistence must deduplicate and enforce valid state transitions. Never emit a new business-success event every time a client triggers a response replay.
 
-## 12. Các rủi ro bảo mật đặc thù của replay
+## 12. Replay-Specific Security Risks
 
-### 12.1. Rò rỉ chéo người dùng hoặc tenant
+### 12.1. Cross-User or Cross-Tenant Leakage
 
-Tra cứu chỉ theo chuỗi key có thể lấy nhầm response của người khác. Scope phải được xây từ ngữ cảnh tin cậy, đồng thời kiểm tra quyền trên đối tượng được tham chiếu. Độ khó đoán của key không biến nó thành thông tin cấp quyền.
+Looking up solely by key string can fetch someone else's response. Scope must be constructed from trusted context while verifying access permissions on the referenced object. Key unpredictability does not turn a key into an authorization credential.
 
-Nếu nhân viên A mất quyền truy cập payment sau khi thực hiện refund, việc biết key cũ không cho phép A tiếp tục lấy biên nhận có dữ liệu nhạy cảm. Nếu chính sách cho phép truy cập lịch sử riêng, quyền đó cũng phải được kiểm tra rõ ràng.
+If staff member A loses access to a payment after executing a refund, knowing the old key must not let A keep retrieving sensitive receipts. If policy permits separate historical access, that permission must be explicitly checked too.
 
-### 12.2. Replay response chứa quyền hoặc thông tin truy cập đã hết hạn
+### 12.2. Replaying Expired Credentials or Access Grants
 
-Không đưa token, cookie phiên hoặc URL truy cập ngắn hạn vào phần snapshot được phát lại tự động. Nếu cần cấp lại khả năng truy cập tài liệu, hãy dùng luồng kiểm tra quyền hiện tại rồi tạo thông tin truy cập phù hợp, tách khỏi biên nhận bất biến.
+Never include tokens, session cookies, or short-lived signed URLs in automatically replayed snapshots. To re-grant document access, enforce current permission checks and issue fresh access credentials separately from the immutable receipt.
 
-Nếu phạm vi dữ liệu người dùng được xem đã hẹp hơn lần đầu, không được tự động phát lại toàn bộ snapshot cũ. Với hợp đồng replay snapshot nguyên vẹn, có thể phải từ chối replay và cung cấp luồng tra cứu được phép riêng. Nếu chọn trả biểu diễn được lọc theo quyền hiện tại, phải công bố rằng đây là cùng kết quả theo ý nghĩa, không phải bản sao nguyên vẹn response gốc.
+If a user's data-visibility scope narrowed since the first call, do not automatically replay the full old snapshot. Under a verbatim-snapshot contract, you may need to deny replay and offer a separate authorized lookup flow. If choosing to return a view filtered by current permissions, disclose that it is semantically the same outcome rather than a verbatim copy of the original response.
 
-### 12.3. Cache poisoning và sửa kết quả đã chốt
+### 12.3. Cache Poisoning and Tampering with Finalized Outcomes
 
-Không cho client cung cấp response, `Location`, trạng thái thành công hoặc fingerprint được coi là đáng tin mà server không tự kiểm chứng. Kết quả replay phải xuất phát từ lần xử lý phía server được chốt đúng quy tắc.
+Never let clients supply responses, `Location` values, success statuses, or trusted fingerprints without server verification. Replay outcomes must originate solely from properly finalized server processing.
 
-Key trùng với nội dung khác không được phép ghi đè bản ghi. Quyền ghi vào kho idempotency cần bị giới hạn như các dữ liệu nghiệp vụ liên quan; sửa một biên nhận có thể làm hệ thống hoặc người vận hành hiểu sai tác động đã xảy ra.
+Duplicate keys with different content must never overwrite records. Write permissions to the idempotency store must be restricted as tightly as the underlying business data; altering a receipt can mislead systems or operators about what actually happened.
 
-### 12.4. Lạm dụng kho lưu và đường replay
+### 12.4. Abuse of the Store and Replay Path
 
-Giới hạn độ dài key, kích thước request và response được lưu, số thao tác đang xử lý, tốc độ tạo key mới và tần suất tra cứu. Replay không trừ tiền thêm nhưng vẫn có thể gây tải lên cơ sở dữ liệu hoặc làm đầy kho dữ liệu.
+Limit key lengths, stored request and response sizes, in-flight operation counts, key creation rates, and lookup frequencies. Replaying does not debit funds again, yet it can still overload databases or exhaust storage.
 
-Không ghi toàn bộ body nhạy cảm vào log cho mỗi lần replay. Log nên chứa mã thao tác, kết quả nhánh xử lý và định danh truy vết được bảo vệ phù hợp. Không dùng key có số lượng giá trị rất lớn trực tiếp làm nhãn metric.
+Do not log full sensitive bodies on every replay. Logs should capture the operation ID, processing branch, and appropriately protected trace identifiers. Never use unbounded keys directly as metric labels.
 
-## 13. Phiên bản response, thời hạn lưu và phục hồi
+## 13. Response Versioning, Retention, and Recovery
 
-### 13.1. Phiên bản hợp đồng
+### 13.1. Contract Versioning
 
-Một lần triển khai mới không được làm bản ghi cũ trở thành lệnh thực thi mới chỉ vì serializer đã thay đổi. Cần giữ khả năng đọc phiên bản snapshot còn trong cửa sổ hỗ trợ, hoặc dùng biểu diễn bất biến đã lưu.
+A new deployment must not turn an old record into a new command execution merely because a serializer changed. Maintain compatibility to read snapshots still within the support window, or store immutable representations.
 
-Nếu endpoint hỗ trợ nhiều phiên bản hoặc kiểu nội dung, phải quyết định retry có bắt buộc dùng cùng hợp đồng biểu diễn hay không. Có thể ràng buộc phiên bản vào loại thao tác, hoặc từ chối yêu cầu biểu diễn không tương thích. Không lấy một body thuộc hợp đồng cũ rồi gắn nhãn kiểu nội dung hay phiên bản mới.
+If an endpoint supports multiple versions or content types, decide whether retries must use the same representation contract. You can bind version to operation type or reject incompatible representation requests. Never take a body formatted under an old contract and label it with a new content type or version.
 
-Không đưa một phiên bản phần mềm triển khai thay đổi liên tục vào scope rồi mặc nhiên xem key cũ là chưa tồn tại sau mỗi lần deploy. Phiên bản hợp đồng nghiệp vụ và phiên bản tiến trình chạy là hai thứ khác nhau.
+Never put a continuously changing build or deployment version into scope and implicitly treat old keys as unseen after each deploy. Business contract versions and running build versions are two different things.
 
-### 13.2. Thời hạn replay không đồng nghĩa thời hạn tồn tại tác động
+### 13.2. Replay Expiration Does Not Mean Effect Expiration
 
-Sau khi snapshot hết hạn, khoản hoàn tiền và sổ cái vẫn còn hiệu lực. Không được kết luận “body đã hết hạn nên có thể hoàn tiền lại”.
+Once a snapshot expires, the refund and ledger remain in effect. Never conclude "the body expired, so we can refund again".
 
-Một thiết kế có thể giữ bản ghi đánh dấu thao tác đã tồn tại và tham chiếu nghiệp vụ lâu hơn body. Khi không còn replay được nguyên vẹn, API trả thông tin theo chính sách đã công bố, chẳng hạn yêu cầu tra cứu thao tác; không giả vờ vừa xử lý mới thành công.
+A design may retain markers indicating an operation occurred and its business references longer than the response body. When full replay is no longer possible, the API responds per published policy—such as directing to operation lookup—without pretending a fresh execution just succeeded.
 
-Với ví dụ `rr_17`, ràng buộc nghiệp vụ “một yêu cầu hoàn tiền đã phê duyệt chỉ được thực hiện một lần” vẫn phải tồn tại độc lập với TTL của idempotency. Với nhiều yêu cầu hoàn tiền hợp lệ khác nhau, invariant tổng tiền hoàn không vượt tiền đã thu cũng phải chịu được cập nhật đồng thời.
+In the `rr_17` example, the business constraint "an approved refund request executes at most once" must persist independently of idempotency TTL. Across multiple valid refund requests, the invariant that total refunded amount never exceeds total captured amount must also withstand concurrent updates.
 
-Nếu sản phẩm cho phép nhiều thao tác có nội dung giống nhau, không dùng việc trùng nội dung để cấm vĩnh viễn mọi thao tác tương lai. Cần mã ý định hoặc yêu cầu nghiệp vụ phù hợp và chính sách retry muộn rõ ràng.
+If a product permits multiple identical operations, do not use payload matching to permanently block future operations. Use proper intent IDs or business request IDs and clear late-retry policies.
 
-### 13.3. Dữ liệu bị xóa, hỏng hoặc chưa phục hồi đủ
+### 13.3. Missing, Corrupted, or Partially Restored Data
 
-Nếu snapshot không còn nhưng vẫn có bằng chứng thao tác đã thực hiện, cần trả trạng thái không thể replay hoặc dùng luồng phục hồi có kiểm soát. Không fallback sang gọi hàm nghiệp vụ mới.
+If the snapshot is gone yet evidence proves the operation executed, return an unreplayable status or use a controlled recovery flow. Never fall back to invoking the business logic again.
 
-Sao lưu và phục hồi cũng phải bảo toàn mối liên kết giữa sổ cái, bản ghi nghiệp vụ và kết quả idempotency. Nếu khôi phục kho key và cơ sở dữ liệu tác động về những thời điểm khác nhau, trạng thái “không thấy key” có thể không phản ánh tác động thật. Khi chưa phân giải được, phải dựa vào dữ liệu nghiệp vụ và đối soát trước khi cho thực thi lại.
+Backups and restores must preserve consistency across the ledger, business records, and idempotency results. If the key store and effect database are restored to different points in time, "key not found" may not reflect reality. When unresolved, rely on business data and reconciliation before allowing re-execution.
 
-## 14. Ma trận kiểm thử cho response replay
+## 14. Response Replay Test Matrix
 
-Kiểm thử cần quan sát cả response và số tác động thực tế. Một body có cùng `refundId` chưa đủ chứng minh server không vô tình cộng ví hoặc phát lệnh ngoài thêm lần nữa.
+Tests must inspect both responses and actual side-effect counts. Two bodies sharing the same `refundId` do not prove the server did not accidentally credit the wallet or call an external service again.
 
-| Tình huống | Khẳng định về response | Khẳng định về nghiệp vụ và bảo mật |
+| Scenario | Response Assertion | Business & Security Assertion |
 |---|---|---|
-| Retry tuần tự cùng scope, key và fingerprint | Cùng biên nhận theo hợp đồng | Một khoản hoàn tiền, một tác động cộng ví tương ứng |
-| Nhiều request cùng key đến nhiều instance | Replay hoặc trạng thái chờ đúng hợp đồng | Không có hai chủ thể cùng commit tác động |
-| Commit thành công nhưng mất response đầu | Lấy lại được kết quả đã chốt | Không tạo refund hoặc outbox mới |
-| Cùng key, đổi số tiền hoặc mã payment | Lỗi xung đột, không trả thành công cho nội dung mới | Kết quả gốc không bị ghi đè |
-| Access token thay mới, cùng người và quyền hợp lệ | Vẫn nhận diện cùng thao tác | Token không tham gia định nghĩa ý định |
-| Key giống nhau ở tenant khác | Không nhận response của tenant cũ | Không rò rỉ dữ liệu chéo tenant |
-| Người gọi mất quyền sau lần đầu | Lỗi truy cập theo chính sách | Không trả body nhạy cảm đã lưu |
-| Trạng thái nghiệp vụ đã thay đổi sau thành công | Replay biên nhận gốc theo hợp đồng | Không chạy lại điều kiện chuyển trạng thái của lần thực thi đầu |
-| Quyền xem dữ liệu bị thu hẹp | Từ chối hoặc trả biểu diễn được phép theo hợp đồng | Không lộ trường nhạy cảm từ snapshot cũ |
-| Lỗi nghiệp vụ đã được chốt và lưu | Replay đúng kết quả từ chối | Không tự đổi ý định để thử lại |
-| Snapshot thiếu hoặc lỗi deserialize | Lỗi hoặc luồng phục hồi rõ ràng | Không thực thi lại tác động để tạo response mới |
-| Deploy phiên bản mới | Đọc đúng snapshot còn được hỗ trợ | Không xem key cũ là mới vì đổi bản build |
-| Snapshot hết hạn nhưng thao tác cũ còn | Phản hồi đúng chính sách request muộn | Invariant và mã yêu cầu nghiệp vụ vẫn chặn tác động trùng |
-| Response gốc có cookie hoặc URL ngắn hạn | Không phát lại thông tin truy cập cũ ngoài chính sách | Không tạo quyền truy cập trái ngữ cảnh hiện tại |
-| Công việc ngoài hệ thống chưa rõ kết quả | Trả cùng mã thao tác hoặc trạng thái chưa rõ | Không phát lệnh hoàn tiền mới bằng định danh khác |
+| Sequential retry with same scope, key, and fingerprint | Same receipt per contract | One refund, one corresponding wallet credit |
+| Multiple requests with same key hitting multiple instances | Replay or in-progress status per contract | No two owners commit effects |
+| Commit succeeds, initial response lost | Finalized outcome retrieved | No new refund or outbox event created |
+| Same key, changed amount or payment ID | Conflict error; no success for new payload | Original outcome not overwritten |
+| Access token refreshed, same authorized user | Same operation recognized | Token excluded from intent definition |
+| Same key in a different tenant | Does not receive prior tenant's response | No cross-tenant data leakage |
+| Caller loses permission after first call | Access error per policy | Stored sensitive body not returned |
+| Business state changed after initial success | Replays original receipt per contract | Does not rerun initial execution's state-transition preconditions |
+| Data-view permissions narrowed | Denies or returns authorized view per contract | Sensitive fields from old snapshot not leaked |
+| Finalized business rejection stored | Replays exact rejection | Does not alter intent to retry |
+| Missing or corrupted snapshot deserialization | Explicit error or recovery flow | Does not re-execute effect to rebuild response |
+| New software version deployed | Reads supported old snapshots properly | Does not treat old keys as new due to build change |
+| Snapshot expired while old operation remains | Responds per late-request policy | Invariants and business request ID still block duplicates |
+| Original response held cookies or short-lived URLs | Does not replay stale credentials outside policy | Does not grant access violating current context |
+| External job outcome unknown | Returns same operation ID or unknown state | Does not issue a new refund command with a different ID |
 
-Trong ví dụ ví nội bộ, cần kiểm chứng tổng cộng ví đúng 50.000 đồng, chỉ một refund gắn với `rr_17`, tổng tiền hoàn không vượt tiền đã thu và biên nhận replay trỏ đúng thao tác đã commit. Đồng thời, sự kiện “hoàn tiền thành công” không được phát sinh thêm chỉ vì có một lượt replay.
+In the internal wallet example, verify total wallet credit equals 50,000 VND, only one refund is linked to `rr_17`, total refunded amount does not exceed captured funds, and replayed receipts point to the committed operation. Additionally, "refund succeeded" events must not be re-emitted merely because a replay occurred.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao dựng lại response bằng cách gọi lại hàm hoàn tiền là sai dù response cuối cùng trông giống nhau?
-2. Những phần nào của HTTP response nên ổn định, phần nào nên thuộc lần gọi hiện tại?
-3. Vì sao một snapshot đã lưu vẫn cần kiểm tra quyền trước khi gửi?
-4. Khi snapshot không còn nhưng refund đã tồn tại, server có được chạy lại thao tác không?
-5. Một response `202 Accepted` được replay có chứng minh tác động bên ngoài đã hoàn tất không?
-6. Nếu cùng key nhưng số tiền khác, bản ghi gốc cần được xử lý thế nào?
-7. Khi deploy hoặc TTL thay đổi, điều gì tiếp tục ngăn tác động trùng?
+1. Why is rebuilding a response by re-calling the refund function wrong even if the final response looks identical?
+2. Which parts of an HTTP response should remain stable, and which belong to the current call?
+3. Why must a stored snapshot still undergo authorization checks before being sent?
+4. When a snapshot is missing but the refund already exists, may the server re-run the operation?
+5. Does a replayed `202 Accepted` response prove an external effect has completed?
+6. If the key matches but the amount differs, how must the original record be handled?
+7. When deployments occur or TTLs expire, what continues preventing duplicate effects?
 
-Một thiết kế replay đầy đủ phải trả lời được cả ba câu hỏi: đây có đúng là cùng ý định không, người gọi hiện tại có được nhận kết quả này không, và kết quả đã được chốt cùng tác động bằng cơ chế nào. Chỉ khi các câu trả lời rõ ràng, nhánh replay mới giúp client phục hồi sau lỗi mạng mà vẫn giữ đúng quy tắc nghiệp vụ.
+A complete replay design must answer three questions: is this genuinely the same intent, is the current caller authorized to receive this outcome, and how was the outcome finalized atomically with the effect? Only when these answers are clear does the replay branch help clients recover from network errors while keeping business rules intact.

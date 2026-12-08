@@ -1,126 +1,126 @@
-# Không dùng 404 để tạo enumeration không chủ ý
+# Do Not Use 404 to Create Unintended Enumeration
 
-API thường trả `404 Not Found` khi resource không tồn tại. Trong một số hệ thống, server cũng trả `404` khi resource có tồn tại nhưng caller không được phép biết về nó. Cách che giấu này có thể giảm khả năng dò tìm dữ liệu giữa user hoặc tenant. Tuy nhiên, nếu API dùng `404` không nhất quán hoặc để lộ khác biệt qua body, header, thời gian phản hồi, cache hay endpoint khác, response vẫn trở thành một oracle giúp attacker xác định resource nào tồn tại.
+APIs typically return `404 Not Found` when a resource does not exist. In some systems, the server also returns `404` when a resource exists, yet the caller is not permitted to know about it. This concealment approach can reduce data probing across users or tenants. However, if the API uses `404` inconsistently or exposes differences through the body, headers, response time, caching, or other endpoints, the response still becomes an oracle enabling attackers to determine which resources exist.
 
-Enumeration là việc thu thập hoặc suy ra danh sách tài khoản, resource, mã đơn hàng, tenant hay định danh hợp lệ bằng cách thử nhiều giá trị và quan sát phản hồi. Mục tiêu không chỉ là tránh trả `200` cho người không có quyền. API cần tránh tạo ra tín hiệu phân biệt giữa “không tồn tại” và “có tồn tại nhưng không được xem” khi chính sách yêu cầu che giấu sự tồn tại.
+Enumeration is the gathering or inferring of lists of valid accounts, resources, order IDs, tenants, or identifiers by trying multiple values and observing responses. The goal is not merely to avoid returning `200` to unauthorized callers. The API must avoid creating signals that distinguish between "does not exist" and "exists but cannot be viewed" when policy requires concealing existence.
 
-`404` là một mã HTTP hợp lệ và đôi khi là lựa chọn phù hợp để che resource. Nhưng nó không tự tạo ra bảo mật. Chỉ dùng `404` ở một endpoint trong khi endpoint khác trả `403`, thông báo khác, kích thước body khác hoặc thời gian xử lý khác có thể làm lộ chính thông tin mà server muốn che.
+`404` is a valid HTTP status code and is sometimes the right choice to conceal resources. Yet it does not create security on its own. Simply returning `404` at one endpoint while another endpoint returns `403`, a different message, a different body size, or a different processing time can expose the very information the server intended to hide.
 
-## 1. Enumeration qua response của API
+## 1. Enumeration Through API Responses
 
-Giả sử API cung cấp:
+Suppose an API provides:
 
 ```http
 GET /api/orders/ORD-1042
 Authorization: Bearer <user-token>
 ```
 
-Attacker thử nhiều mã đơn hàng. Nếu server phản hồi:
+An attacker tests multiple order IDs. If the server responds:
 
-| Trường hợp | Response |
+| Case | Response |
 |---|---|
-| `ORD-1042` tồn tại và thuộc user | `200 OK` |
-| `ORD-1043` tồn tại nhưng thuộc tenant khác | `403 Forbidden` |
-| `ORD-1044` không tồn tại | `404 Not Found` |
+| `ORD-1042` exists and belongs to the user | `200 OK` |
+| `ORD-1043` exists but belongs to another tenant | `403 Forbidden` |
+| `ORD-1044` does not exist | `404 Not Found` |
 
-Attacker có thể xác định `ORD-1043` là một đơn hàng có thật dù không đọc được nội dung. Từ đó họ có thể lập danh sách resource, suy ra hoạt động của tenant khác hoặc kết hợp với các lỗ hổng khác.
+The attacker can determine that `ORD-1043` is a real order even without reading its contents. From there, they can build a resource list, infer another tenant's activity, or combine it with other vulnerabilities.
 
-Một chính sách che giấu có thể trả cùng một kết quả cho hai trường hợp cuối:
+A concealment policy can return the exact same result for the last two cases:
 
-| Trường hợp | Response khi áp dụng concealment |
+| Case | Response when concealment is applied |
 |---|---|
-| Resource tồn tại nhưng caller không được biết | `404 Not Found` |
-| Resource không tồn tại | `404 Not Found` |
+| Resource exists, yet caller must not know | `404 Not Found` |
+| Resource does not exist | `404 Not Found` |
 
-Điều quan trọng là mọi tín hiệu quan sát được phải nhất quán theo cùng một chính sách, không chỉ status code.
+What matters is that every observable signal aligns under the same policy, not just the status code.
 
-### 1.1. Enumeration không chỉ dựa vào mã trạng thái
+### 1.1. Enumeration Does Not Rely Only on Status Codes
 
-Attacker có thể so sánh:
+Attackers can compare:
 
-- Status code: `403`, `404`, `200`, `409` hoặc `204`.
-- Error code, `title`, `detail` hoặc tên exception trong response body.
-- Kích thước response, số field, thứ tự field hoặc cấu trúc JSON.
-- Header như `ETag`, `Last-Modified`, `Location`, `Content-Range` hoặc cache metadata.
-- Thời gian phản hồi và số lần truy vấn downstream.
-- Redirect, hành vi `HEAD`, `OPTIONS` hoặc conditional request.
-- Số lượng phần tử, pagination total, facet, aggregate và kết quả bulk operation.
-- Khác biệt khi resource được gọi qua API version, alias hoặc service khác.
+- Status codes: `403`, `404`, `200`, `409`, or `204`.
+- Error codes, `title`, `detail`, or exception names in the response body.
+- Response size, field count, field order, or JSON structure.
+- Headers such as `ETag`, `Last-Modified`, `Location`, `Content-Range`, or cache metadata.
+- Response time and number of downstream queries.
+- Redirects, `HEAD`, `OPTIONS` behavior, or conditional requests.
+- Item counts, pagination totals, facets, aggregates, and bulk operation results.
+- Differences when calling the resource through another API version, alias, or service.
 
-Ví dụ, cả hai trường hợp đều trả `404`, nhưng body của resource bị che là `{"code":"ACCESS_DENIED"}` còn resource không tồn tại là `{"code":"NOT_FOUND"}`. Attacker vẫn phân biệt được. Tương tự, một response `404` có `ETag` hoặc `Last-Modified` trong khi response còn lại không có có thể làm lộ sự tồn tại.
+For example, both cases return `404`, yet the concealed resource body is `{"code":"ACCESS_DENIED"}` while the non-existent resource is `{"code":"NOT_FOUND"}`. An attacker can still distinguish them. Similarly, a `404` response with `ETag` or `Last-Modified` while the other lacks them can expose existence.
 
-### 1.2. ID khó đoán không thay thế kiểm soát enumeration
+### 1.2. Unpredictable IDs Do Not Replace Enumeration Controls
 
-UUID hoặc public ID có entropy cao làm giảm khả năng đoán ID tuần tự, nhưng không loại bỏ enumeration. ID có thể xuất hiện trong URL, log phía client, email, webhook, tài liệu hoặc bị rò qua một endpoint khác. Khi attacker đã có một tập ID, API vẫn phải bảo vệ resource.
+UUIDs or high-entropy public IDs reduce the ability to guess sequential IDs, but they do not eliminate enumeration. IDs can appear in URLs, client-side logs, emails, webhooks, documents, or leak through another endpoint. Once an attacker has a set of IDs, the API must still protect the resource.
 
-Không xem “ID không tuần tự” hoặc “URL khó đoán” là authorization. Mọi request vẫn cần xác minh quyền truy cập trên resource cụ thể.
+Do not treat "non-sequential IDs" or "hard-to-guess URLs" as authorization. Every request still needs access verification on the specific resource.
 
-## 2. Hiểu đúng 403 và 404
+## 2. Understanding 403 and 404 Properly
 
-Theo semantics HTTP thông dụng:
+According to standard HTTP semantics:
 
-- `403 Forbidden`: server hiểu request nhưng từ chối thực hiện. Caller có thể đã xác thực nhưng không có quyền.
-- `404 Not Found`: server không tìm thấy representation hiện tại cho target resource, hoặc không muốn tiết lộ rằng resource đó tồn tại.
+- `403 Forbidden`: the server understood the request but refuses to authorize it. The caller may be authenticated yet lack permission.
+- `404 Not Found`: the server did not find a current representation for the target resource, or is unwilling to disclose that one exists.
 
-Vì vậy, dùng `404` để che resource có thể phù hợp. Tuy nhiên, không nên biến mọi lỗi authorization thành `404` một cách máy móc. Một số API cần trả `403` để client biết họ đã xác thực nhưng thiếu permission chức năng, trong khi vẫn che sự tồn tại của resource cụ thể ở bước object-level authorization.
+Thus, using `404` to conceal resources can be appropriate. However, do not mechanically turn every authorization error into `404`. Some APIs need to return `403` so clients know they are authenticated yet lack functional permission, while still concealing specific resource existence during object-level authorization.
 
-### 2.1. Chọn chính sách theo loại quyết định
+### 2.1. Choosing Policies by Decision Type
 
-| Tình huống | Response thường phù hợp | Ghi chú bảo mật |
+| Scenario | Typically appropriate response | Security note |
 |---|---|---|
-| Thiếu hoặc token không hợp lệ | `401 Unauthorized` | Không tiết lộ thông tin về resource phía sau |
-| Thiếu permission chức năng trên endpoint | `403 Forbidden` | Có thể dùng `403` vì không nhất thiết tiết lộ resource cụ thể |
-| Resource không tồn tại | `404 Not Found` | Phản hồi theo hợp đồng API |
-| Resource tồn tại nhưng caller không được biết | `404` hoặc `403` theo threat model | Nếu cần che existence, phải nhất quán với trường hợp không tồn tại |
-| Request sai cú pháp hoặc ID sai định dạng | `400 Bad Request` hoặc `404` theo hợp đồng | Không để validation phản ánh sự tồn tại của ID |
-| Method không được hỗ trợ | `405 Method Not Allowed` | Không nhầm với thiếu permission trên method được hỗ trợ |
-| Trạng thái nghiệp vụ xung đột | `409 Conflict` | Tránh trả thông tin trạng thái riêng tư cho caller không có quyền |
+| Missing or invalid token | `401 Unauthorized` | Do not disclose information about underlying resources |
+| Missing functional permission on endpoint | `403 Forbidden` | `403` can be used as it does not necessarily expose a specific resource |
+| Resource does not exist | `404 Not Found` | Respond per the API contract |
+| Resource exists, yet caller must not know | `404` or `403` per threat model | If existence must be hidden, align with the non-existent case |
+| Malformed syntax or invalid ID format | `400 Bad Request` or `404` per contract | Do not let validation reflect whether the ID exists |
+| Unsupported method | `405 Method Not Allowed` | Do not confuse with missing permission on a supported method |
+| Conflicting business state | `409 Conflict` | Avoid returning private state information to unauthorized callers |
 
-Không có một bảng status áp dụng cứng cho mọi API. Cần xác định threat model, thông tin mà client được phép biết và semantics hợp đồng. Quan trọng nhất là cùng một quyết định phải có hành vi nhất quán trên mọi đường truy cập.
+There is no rigid status table applicable to every API. Determine the threat model, what information clients are allowed to know, and contract semantics. Most importantly, the same decision must behave consistently across all access paths.
 
-### 2.2. Phân biệt function authorization và object authorization
+### 2.2. Distinguishing Function Authorization and Object Authorization
 
-Có thể trả `403` khi caller thiếu quyền gọi chức năng nói chung, nhưng trả `404` khi resource cụ thể không tồn tại hoặc nằm ngoài phạm vi được biết.
+You can return `403` when the caller lacks permission to invoke the function in general, while returning `404` when a specific resource does not exist or falls outside visible scope.
 
-Ví dụ:
+Example:
 
-1. User không có `orders:read` gọi endpoint danh sách đơn: trả `403`.
-2. User có `orders:read` nhưng yêu cầu một ID ngoài tenant: trả `404` theo concealment policy.
-3. User có `orders:read` và resource thuộc tenant: trả `200` nếu các kiểm tra khác đạt.
+1. A user without `orders:read` calls the order list endpoint: return `403`.
+2. A user has `orders:read` but requests a cross-tenant ID: return `404` per the concealment policy.
+3. A user has `orders:read` and the resource belongs to the tenant: return `200` if other checks pass.
 
-Cách phân lớp này giữ thông tin permission chức năng rõ ràng cho client, đồng thời tránh xác nhận sự tồn tại của resource ngoài phạm vi. Hãy áp dụng thống nhất cho GET, PATCH, DELETE, export, nested resource và các API khác cùng dữ liệu.
+This layered approach keeps functional permission feedback clear for clients while avoiding confirmation of out-of-scope resource existence. Apply it uniformly across GET, PATCH, DELETE, exports, nested resources, and other APIs sharing the same data.
 
-## 3. Thiết kế concealment policy rõ ràng
+## 3. Designing an Explicit Concealment Policy
 
-Trước khi triển khai `404` cho resource bị cấm truy cập, hãy quyết định:
+Before implementing `404` for forbidden resources, decide:
 
-- Loại resource nào cần che giấu sự tồn tại?
-- Những principal nào được biết resource tồn tại?
-- Có vai trò hỗ trợ hoặc kiểm toán được phép nhận `403`/metadata chi tiết không?
-- Policy áp dụng cho endpoint nào, method nào và API version nào?
-- Có endpoint phụ nào trả cùng resource hoặc metadata theo cách khác không?
-- Client có cần phân biệt “không tồn tại” và “không được phép” cho một use case hợp lệ không?
-- Những tín hiệu nào được phép công bố, ví dụ mã lỗi chung hoặc correlation ID?
+- Which resource types need their existence concealed?
+- Which principals are allowed to know a resource exists?
+- Should support or audit roles receive `403`/detailed metadata?
+- Which endpoints, methods, and API versions does the policy apply to?
+- Are there secondary endpoints returning the same resource or metadata differently?
+- Do clients need to distinguish "non-existent" and "forbidden" for a valid use case?
+- Which signals are permitted for disclosure, such as generic error codes or correlation IDs?
 
-Chính sách nên được ghi trong contract/API design và triển khai gần nơi quyết định object authorization. Tránh để từng controller tự chọn `403` hoặc `404` theo cách riêng.
+The policy should be documented in the contract/API design and implemented near where object authorization decisions are made. Avoid letting individual controllers choose `403` or `404` ad hoc.
 
-### 3.1. Không dùng concealment để thay authorization
+### 3.1. Do Not Use Concealment to Replace Authorization
 
-Trả `404` không có nghĩa server có thể bỏ qua việc kiểm tra quyền. Server vẫn phải xác minh principal, permission chức năng, tenant, quan hệ sở hữu và điều kiện nghiệp vụ trước khi đọc hoặc thay đổi dữ liệu.
+Returning `404` does not mean the server can skip permission checks. The server must still verify the principal, functional permissions, tenant, ownership relationships, and business conditions before reading or modifying data.
 
-Không thực hiện thao tác rồi mới trả `404`. Ví dụ, không cập nhật một đơn hàng ngoài tenant rồi che kết quả bằng response `404`. Quyết định truy cập phải xảy ra trước mọi side effect.
+Do not execute an operation and then return `404`. For example, never update a cross-tenant order and mask the outcome with a `404` response. Access decisions must occur prior to any side effects.
 
-### 3.2. Không che mọi lỗi thành 404
+### 3.2. Do Not Mask Every Error as 404
 
-Nếu mọi lỗi đều trở thành `404`, client có thể không biết request sai cú pháp, token hết hạn, thiếu scope hay server đang lỗi. Điều này làm khó vận hành và có thể che giấu lỗi cấu hình nghiêm trọng.
+If every error turns into `404`, clients may not know whether a request is malformed, a token expired, a scope is missing, or the server is failing. This complicates operations and can mask critical misconfigurations.
 
-Giữ các lớp lỗi có ý nghĩa khi chúng không tiết lộ thông tin cần che. Có thể trả `401` cho authentication, `403` cho thiếu function permission và `404` cho resource không được phép biết. Lỗi hệ thống như database unavailable vẫn cần được xử lý theo error contract, thường là `5xx`, mà không làm lộ chi tiết nội bộ.
+Keep meaningful error categories when they do not expose information that must be concealed. Return `401` for authentication, `403` for missing functional permissions, and `404` for resources callers are not allowed to know about. System errors like unavailable databases still need handling per the error contract, usually `5xx`, without leaking internal details.
 
-## 4. Thực hiện truy vấn theo tenant và quyền truy cập
+## 4. Querying by Tenant and Access Rights
 
-Một cách giảm cả rủi ro BOLA lẫn enumeration là truy vấn resource trong phạm vi caller được phép thay vì tải bản ghi toàn cục rồi trả các lỗi khác nhau.
+One way to reduce both BOLA and enumeration risks is querying resources within the caller's permitted scope instead of loading records globally and returning different errors.
 
-Ví dụ truy vấn an toàn hơn:
+Safer query example:
 
 ```java
 public OrderView getOrder(UUID orderId, AuthenticatedActor actor) {
@@ -135,7 +135,7 @@ public OrderView getOrder(UUID orderId, AuthenticatedActor actor) {
 }
 ```
 
-Truy vấn minh họa:
+Illustrative query:
 
 ```sql
 SELECT id, tenant_id, status, total_amount, created_at
@@ -144,13 +144,13 @@ WHERE id = :order_id
   AND tenant_id = :tenant_id;
 ```
 
-Nếu ID không tồn tại hoặc thuộc tenant khác, truy vấn scoped trả cùng kết quả rỗng. Điều này giúp tránh nhánh code dễ làm lộ existence. Tuy nhiên, nếu hệ thống có quyền chia sẻ chéo tenant, vai trò hỗ trợ hoặc quan hệ phức tạp, cần áp dụng policy tương ứng và bảo đảm mọi nhánh vẫn tuân thủ concealment policy.
+If the ID does not exist or belongs to another tenant, the scoped query returns the same empty result. This avoids code branches that easily leak existence. However, if the system has cross-tenant sharing permissions, support roles, or complex relationships, apply the corresponding policy and ensure every branch still adheres to the concealment policy.
 
-Không truy vấn unrestricted trước rồi trả `403` cho tenant khác nếu chính sách yêu cầu che existence. Cũng không nhận `tenantId` từ query/body làm phạm vi truy vấn duy nhất; tenant phải lấy từ principal hoặc context đã được xác minh.
+Do not run an unrestricted query first and then return `403` for other tenants if policy requires concealing existence. Also do not accept `tenantId` from query/body as the sole query scope; the tenant must come from the verified principal or context.
 
-## 5. Chuẩn hóa response lỗi
+## 5. Standardizing Error Responses
 
-Khi dùng `404` cho cả resource không tồn tại và resource bị che, response nên có cùng cấu trúc và mã lỗi công khai. Ví dụ:
+When using `404` for both non-existent and concealed resources, responses should share the same structure and public error code. Example:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -166,11 +166,11 @@ Cache-Control: no-store
 }
 ```
 
-Không trả `RESOURCE_EXISTS_BUT_FORBIDDEN`, `TENANT_MISMATCH`, owner ID hoặc tenant ID trong response công khai nếu những chi tiết đó cần được che.
+Do not return `RESOURCE_EXISTS_BUT_FORBIDDEN`, `TENANT_MISMATCH`, owner ID, or tenant ID in public responses if those details must be concealed.
 
-### 5.1. Dùng một error mapper chung
+### 5.1. Use a Shared Error Mapper
 
-Nên ánh xạ exception/domain result sang error response ở một lớp tập trung để tránh controller trả thông tin khác nhau.
+Map exceptions/domain results to error responses in a centralized layer so controllers do not return differing details.
 
 ```java
 @RestControllerAdvice
@@ -187,171 +187,171 @@ public class ApiErrorHandler {
 }
 ```
 
-Nếu cả trường hợp nonexistent và concealed đều ném cùng loại exception, handler sẽ tạo cùng response. Chi tiết nội bộ về nguyên nhân có thể ghi vào audit log được bảo vệ, nhưng không nên ghi secret hoặc dữ liệu nhạy cảm không cần thiết.
+If both non-existent and concealed cases throw the same exception type, the handler produces the same response. Internal cause details can be written to protected audit logs, but avoid logging secrets or unnecessary sensitive data.
 
-Không để message từ ORM, database hoặc exception upstream đi thẳng vào `detail`. Không tạo mã lỗi khác nhau cho hai trường hợp nếu mục tiêu là không xác nhận sự tồn tại.
+Do not let messages from ORMs, databases, or upstream exceptions pass directly into `detail`. Do not create distinct error codes for the two cases if the goal is not confirming existence.
 
-## 6. Kiểm soát side channel ngoài body
+## 6. Controlling Side Channels Outside the Body
 
-Ngay cả khi status và body giống nhau, những khác biệt khác có thể làm lộ thông tin.
+Even when statuses and bodies match, other differences can leak information.
 
-### 6.1. Thời gian phản hồi
+### 6.1. Response Timing
 
-Nếu resource tồn tại, server tải bản ghi, kiểm tra owner và sau đó trả `404`; nếu không tồn tại, server trả ngay sau một truy vấn index. Attacker có thể gửi nhiều lần và so sánh latency để suy ra resource có tồn tại hay không.
+If a resource exists, the server loads the record, checks the owner, and then returns `404`; if it does not exist, the server returns immediately after an index lookup. Attackers can send many requests and compare latencies to infer whether the resource exists.
 
-Không phải lúc nào cũng cần cố làm thời gian tuyệt đối giống nhau; điều đó thường khó trong hệ thống phân tán. Nhưng cần tránh khác biệt lớn và ổn định do nhánh xử lý riêng. Truy vấn scoped, response mapper chung và tránh gọi downstream không cần thiết giúp giảm tín hiệu.
+It is not always necessary to make execution times strictly identical; that is often difficult in distributed systems. However, avoid large, consistent discrepancies caused by separate processing branches. Scoped queries, shared response mappers, and avoiding unnecessary downstream calls help minimize signals.
 
-Không thêm delay ngẫu nhiên tùy tiện cho mọi response như một giải pháp duy nhất. Delay có thể làm tăng nguy cơ DoS và không loại bỏ được thống kê timing qua nhiều mẫu.
+Do not add arbitrary random delays to every response as a sole fix. Delays increase DoS risk and do not eliminate statistical timing analysis across many samples.
 
-### 6.2. Header và metadata
+### 6.2. Headers and Metadata
 
-Kiểm tra `ETag`, `Last-Modified`, `Content-Length`, `Location`, `Content-Range`, cache status và custom header. Không phát hành ETag hoặc timestamp chỉ khi resource thực sự tồn tại nếu response đang cố che existence.
+Inspect `ETag`, `Last-Modified`, `Content-Length`, `Location`, `Content-Range`, cache status, and custom headers. Do not emit an ETag or timestamp only when the resource actually exists if the response is supposed to conceal existence.
 
-`HEAD` phải tuân theo cùng quyền và concealment policy với `GET`; việc không trả body không có nghĩa request an toàn. Conditional request dùng `If-None-Match` hoặc `If-Modified-Since` cũng không được trở thành oracle xác nhận resource.
+`HEAD` must follow the exact same permissions and concealment policy as `GET`; returning no body does not make a request harmless. Conditional requests using `If-None-Match` or `If-Modified-Since` must also not become an oracle confirming the resource.
 
-### 6.3. Cache và shared proxy
+### 6.3. Caching and Shared Proxies
 
-Response phụ thuộc principal hoặc tenant không được cache theo URL đơn thuần ở shared cache. Với response `404` có thể khác theo quyền của caller, cấu hình cache phải tránh việc một user nhận kết quả đã được tạo trong ngữ cảnh user khác.
+Principal- or tenant-dependent responses must not be cached by URL alone in shared caches. For `404` responses that may differ by caller permissions, cache configuration must prevent one user from receiving a result generated in another user's context.
 
-Với response nhạy cảm hoặc phụ thuộc authorization, cân nhắc `Cache-Control: private` hoặc `no-store` theo nhu cầu. Một số cache có thể lưu `404` theo heuristic; hãy cấu hình rõ TTL hoặc cấm cache cho response cần concealment. Không dựa vào cache mặc định để bảo vệ thông tin.
+For sensitive or authorization-dependent responses, consider `Cache-Control: private` or `no-store` as needed. Some caches may store `404` heuristically; explicitly configure TTLs or disable caching for responses requiring concealment. Do not rely on default cache behavior to protect information.
 
-## 7. Enumeration qua collection, search và pagination
+## 7. Enumeration via Collections, Search, and Pagination
 
-Không chỉ endpoint lấy một resource theo ID mới có nguy cơ enumeration. Endpoint danh sách có thể làm lộ số lượng hoặc sự tồn tại của dữ liệu ngoài tenant qua:
+Not only single-resource ID endpoints carry enumeration risks. List endpoints can expose counts or the existence of cross-tenant data via:
 
-- `totalElements`, `totalCount` hoặc tổng số trang.
-- Facet/filter count và aggregation.
-- Search suggestion hoặc autocomplete.
-- Export file, báo cáo và analytics.
-- Cursor token có thể đoán hoặc sửa.
-- Bulk lookup trả từng ID với trạng thái tồn tại khác nhau.
-- Thông báo “email đã đăng ký” hoặc “username chưa tồn tại” trong flow tài khoản.
+- `totalElements`, `totalCount`, or total page counts.
+- Facet/filter counts and aggregations.
+- Search suggestions or autocomplete.
+- Export files, reports, and analytics.
+- Predictable or modifiable cursor tokens.
+- Bulk lookups returning per-ID items with differing existence statuses.
+- "Email already registered" or "username does not exist" messages in account flows.
 
-Mọi query phải áp dụng tenant/authorization filter trước khi tính count, aggregation hoặc pagination. Không lấy tổng số toàn hệ thống rồi chỉ lọc các phần tử trong response; metadata tổng vẫn có thể làm lộ dữ liệu.
+Every query must apply tenant/authorization filters before computing counts, aggregations, or pagination. Do not fetch a system-wide total and only filter items in the response; total metadata can still leak data.
 
-Với bulk endpoint, cần quyết định có cho caller biết kết quả từng ID hay không. Nếu không, dùng kết quả tổng quát cho item không tồn tại hoặc ngoài phạm vi. Nếu nghiệp vụ cần báo lỗi từng item cho operator có quyền, policy phải xác định rõ role và phạm vi được phép nhận thông tin đó.
+For bulk endpoints, decide whether callers may know per-ID results. If not, use a generic result for non-existent or out-of-scope items. If business needs require per-item errors for authorized operators, the policy must explicitly define the roles and scopes allowed to receive that information.
 
-### 7.1. Tránh account enumeration
+### 7.1. Avoiding Account Enumeration
 
-Các endpoint đăng nhập, đăng ký, reset password, mời thành viên và xác minh email thường vô tình tiết lộ tài khoản tồn tại.
+Endpoints for login, registration, password reset, member invitations, and email verification often inadvertently reveal existing accounts.
 
-Ví dụ response không an toàn:
-
-```json
-{"message":"Email này đã được đăng ký"}
-```
-
-Trong khi email chưa tồn tại trả:
+Unsafe response example:
 
 ```json
-{"message":"Có thể sử dụng email này"}
+{"message":"This email is already registered"}
 ```
 
-Kẻ tấn công có thể thu thập danh sách tài khoản. Với flow phù hợp, dùng thông báo trung tính như “Nếu địa chỉ này hợp lệ, chúng tôi sẽ gửi hướng dẫn tiếp theo”. Các bước xác minh tiếp theo được thực hiện qua kênh riêng.
+While an unregistered email returns:
 
-Không phải mọi API đều phải che trạng thái tài khoản. Một operator hoặc user có quyền quản trị có thể cần thông tin cụ thể. Khi đó, cung cấp qua endpoint được bảo vệ với authorization rõ ràng thay vì làm lộ cho mọi caller.
+```json
+{"message":"This email is available"}
+```
 
-## 8. Đồng bộ concealment trên mọi method và API version
+Attackers can harvest account lists. For suitable flows, use neutral messaging such as "If this address is valid, we will send further instructions." Subsequent verification steps are carried out through a separate channel.
 
-Nếu `GET /orders/{id}` che resource ngoài tenant nhưng `PATCH /orders/{id}` trả `403`, attacker vẫn có thể dùng method ghi để kiểm tra existence. Cần áp dụng policy nhất quán cho:
+Not every API must conceal account status. An operator or user with administrative privileges may need specific details. When so, provide them through a protected endpoint with explicit authorization rather than exposing them to all callers.
 
-- `GET`, `HEAD`, `PATCH`, `PUT`, `DELETE` và command endpoint.
-- Nested route như `/orders/{id}/payments` hoặc `/users/{id}/roles`.
-- API version cũ và mới.
-- GraphQL resolver, gRPC method và message consumer.
-- Export, search, report, webhook callback và internal API.
+## 8. Aligning Concealment Across All Methods and API Versions
 
-Không nhất thiết mọi endpoint phải trả cùng status code. Function permission có thể trả `403`; object-level concealment có thể trả `404`. Nhưng cùng một loại quyết định phải được xử lý nhất quán trên các method và đường truy cập.
+If `GET /orders/{id}` conceals cross-tenant resources yet `PATCH /orders/{id}` returns `403`, attackers can still use write methods to probe existence. Apply the policy consistently across:
 
-Với GraphQL, không chỉ kiểm tra HTTP status vì lỗi authorization có thể xuất hiện trong `errors` hoặc field trả `null`. Resolver cần tránh khác biệt có thể tiết lộ resource. Với gRPC, `NOT_FOUND` và `PERMISSION_DENIED` cũng cần được chọn theo cùng threat model.
+- `GET`, `HEAD`, `PATCH`, `PUT`, `DELETE`, and command endpoints.
+- Nested routes such as `/orders/{id}/payments` or `/users/{id}/roles`.
+- Old and new API versions.
+- GraphQL resolvers, gRPC methods, and message consumers.
+- Exports, searches, reports, webhook callbacks, and internal APIs.
 
-## 9. Rate limit và phát hiện enumeration
+Every endpoint does not necessarily have to return the same status code. Functional permissions can return `403`; object-level concealment can return `404`. Yet the same type of decision must be handled consistently across methods and access paths.
 
-Rate limit không thay thế concealment hoặc authorization, nhưng giúp giảm tốc độ dò tìm và tăng khả năng phát hiện.
+For GraphQL, do not check only the HTTP status because authorization errors can appear in `errors` or fields returning `null`. Resolvers must avoid discrepancies that reveal resources. For gRPC, `NOT_FOUND` and `PERMISSION_DENIED` must also be selected under the same threat model.
 
-Có thể kết hợp:
+## 9. Rate Limiting and Enumeration Detection
 
-- Giới hạn theo principal, API key, client, tenant và IP.
-- Giới hạn riêng cho endpoint lookup, login, reset password và bulk query.
-- Giới hạn số ID trong một batch và độ rộng search.
-- Giới hạn concurrency và query cost.
-- Backoff hoặc challenge khi có hành vi bất thường.
-- Alert khi một principal thử nhiều ID không liên quan hoặc có tỷ lệ not-found tăng đột biến.
+Rate limiting does not replace concealment or authorization, but it slows down probing and improves detection.
 
-Không chỉ rate limit theo IP vì nhiều user có thể dùng chung NAT/proxy và attacker có thể phân tán request qua nhiều IP. Cũng không khóa tài khoản ngay khi có nhiều `404`, vì attacker có thể dùng điều đó để gây từ chối dịch vụ cho user khác.
+You can combine:
 
-Metric nên dùng route template và mã kết quả tổng quát, không đưa raw resource ID hoặc email vào label có cardinality cao. Log chi tiết cần giới hạn quyền truy cập và retention.
+- Limits by principal, API key, client, tenant, and IP.
+- Dedicated limits for lookup, login, password reset, and bulk query endpoints.
+- Limits on the number of IDs per batch and search breadth.
+- Concurrency and query cost limits.
+- Backoff or challenges upon abnormal behavior.
+- Alerts when a principal probes many unrelated IDs or shows a spike in not-found rates.
 
-## 10. Audit mà không làm lộ thêm thông tin
+Do not rate limit by IP alone, as many users share NAT/proxies and attackers can distribute requests across multiple IPs. Also do not lock accounts immediately upon many `404`s, as attackers can abuse that to cause denial of service against other users.
 
-Server có thể cần phân biệt nội bộ giữa:
+Metrics should use route templates and generic outcome codes; do not put raw resource IDs or emails into high-cardinality labels. Detailed logs require restricted access controls and retention.
 
-- Resource không tồn tại.
-- Resource tồn tại nhưng nằm ngoài tenant.
-- Caller thiếu quyền trên object.
-- ID sai định dạng hoặc bị từ chối bởi policy.
+## 10. Auditing Without Leaking Additional Information
 
-Thông tin này hữu ích cho điều tra và vận hành nhưng không nên đưa nguyên vẹn vào response công khai. Ghi audit event với principal, route, action, tenant context đã xác minh, resource reference ở dạng được phép, decision code và correlation ID.
+The server may need to internally distinguish between:
 
-Không ghi toàn bộ dữ liệu resource, token hoặc secret chỉ để điều tra enumeration. Với dữ liệu cá nhân, có thể dùng identifier nội bộ hoặc hash có kiểm soát theo chính sách log.
+- Resource does not exist.
+- Resource exists but lies outside the tenant.
+- Caller lacks permission on the object.
+- ID is malformed or denied by policy.
 
-Theo dõi:
+This information is useful for investigation and operations, yet should not go verbatim into public responses. Record audit events with principal, route, action, verified tenant context, permitted resource reference format, decision code, and correlation ID.
 
-- Tỷ lệ `404` theo principal/route và mức tăng đột biến.
-- Nhiều ID liên tiếp hoặc ID có pattern tuần tự.
-- Một client thử resource trên nhiều tenant.
-- Khác biệt bất thường giữa `GET`, `HEAD`, `PATCH` và `DELETE`.
-- Nhiều request reset password hoặc lookup account.
-- Tỷ lệ batch item không tìm thấy hoặc ngoài phạm vi.
+Do not log full resource data, tokens, or secrets just to investigate enumeration. For personal data, internal identifiers or controlled hashes can be used per log policy.
 
-## 11. Ma trận kiểm thử chống enumeration
+Monitor:
 
-Test phải so sánh phản hồi của resource không tồn tại với resource tồn tại nhưng caller không được biết. Không chỉ assert status code; cần kiểm tra body, header, cache, timing ở mức thống kê và side effect.
+- `404` rates by principal/route and sudden spikes.
+- Multiple consecutive IDs or IDs following sequential patterns.
+- A client probing resources across multiple tenants.
+- Unusual differences among `GET`, `HEAD`, `PATCH`, and `DELETE`.
+- High volumes of password reset or account lookup requests.
+- High proportions of not-found or out-of-scope batch items.
 
-| Tình huống | Kết quả cần xác minh |
+## 11. Anti-Enumeration Testing Matrix
+
+Tests must compare responses for non-existent resources against existing resources that the caller is not permitted to know about. Do not assert only the status code; inspect body, headers, caching, statistical timing, and side effects.
+
+| Scenario | Outcome to verify |
 |---|---|
-| Resource thuộc caller | Được truy cập theo permission và business rule |
-| Resource không tồn tại | `404` theo contract |
-| Resource thuộc tenant khác, concealment bật | Response quan sát được tương đương trường hợp không tồn tại |
-| Resource thuộc tenant khác, policy cho phép tiết lộ | `403` nhất quán theo contract và chỉ với caller phù hợp |
-| Thiếu function permission | `403` hoặc policy đã công bố; không truy vấn resource ngoài phạm vi không cần thiết |
-| ID sai định dạng | Response không cho biết ID tương ứng có tồn tại |
-| GET so với HEAD | Không có khác biệt metadata làm lộ existence |
-| GET so với PATCH/DELETE | Không thể dùng method khác để dò existence |
-| Conditional request | ETag/304 không tiết lộ resource bị che |
-| Error body | Cùng code/title/detail cho hai trường hợp cần conceal |
-| Response headers | Không có ETag, Last-Modified hoặc header riêng chỉ xuất hiện khi tồn tại |
-| Timing | Không có chênh lệch lớn, ổn định tạo oracle dễ khai thác |
-| Collection count/facet | Chỉ tính trên dữ liệu caller được phép thấy |
-| Bulk lookup | Không trả existence từng ID ngoài phạm vi nếu policy cấm |
-| Account reset/register | Response trung tính không xác nhận email có tài khoản |
-| Cache/shared proxy | Không rò response giữa principal hoặc tenant |
-| API version/alias | Cùng concealment policy trên mọi version và route |
-| GraphQL/gRPC | Field/error/status không làm lộ existence ngoài policy |
-| Rate limit | Hành vi dò nhiều ID bị giới hạn và ghi nhận |
+| Resource belongs to caller | Accessible per permissions and business rules |
+| Resource does not exist | `404` per contract |
+| Resource belongs to another tenant, concealment enabled | Observable response equivalent to non-existent case |
+| Resource belongs to another tenant, policy permits disclosure | Consistent `403` per contract and only for appropriate callers |
+| Missing functional permission | `403` or published policy; avoids unnecessarily querying out-of-scope resources |
+| Malformed ID | Response does not indicate whether a corresponding ID exists |
+| GET vs. HEAD | No metadata differences exposing existence |
+| GET vs. PATCH/DELETE | Cannot use another method to probe existence |
+| Conditional request | ETag/304 does not expose concealed resource |
+| Error body | Same code/title/detail for both cases requiring concealment |
+| Response headers | No ETag, Last-Modified, or custom headers appearing only when existent |
+| Timing | No large, consistent gap creating an easily exploitable oracle |
+| Collection count/facet | Computed only over data the caller is authorized to see |
+| Bulk lookup | Does not return per-ID existence outside scope if prohibited by policy |
+| Account reset/register | Neutral response not confirming whether an email has an account |
+| Cache/shared proxy | Does not leak responses across principals or tenants |
+| API version/alias | Same concealment policy across all versions and routes |
+| GraphQL/gRPC | Fields/errors/statuses do not expose existence outside policy |
+| Rate limit | Probing of many IDs is throttled and logged |
 
-Một test integration hữu ích tạo hai resource: một resource không tồn tại và một resource tồn tại ở tenant khác. Gửi request bằng cùng principal, cùng method và cùng cấu hình; so sánh status, body schema, header và cache directive. Có thể đo nhiều lần để phát hiện chênh lệch timing đáng kể, nhưng không yêu cầu thời gian tuyệt đối bằng nhau.
+A useful integration test creates two resources: one non-existent resource and one resource existing in another tenant. Send requests using the same principal, same method, and same configuration; compare status, body schema, headers, and cache directives. Multiple measurements can be taken to detect significant timing discrepancies, without requiring strictly identical execution times.
 
-## 12. Checklist thiết kế response chống enumeration
+## 12. Anti-Enumeration Response Design Checklist
 
-- [ ] Đã xác định resource/identity nào cần che giấu sự tồn tại.
-- [ ] Có chính sách rõ ràng khi dùng `403` và khi dùng `404`.
-- [ ] Resource ngoài phạm vi và resource không tồn tại có response tương đương khi concealment được yêu cầu.
-- [ ] Function authorization và object authorization được tách biệt.
-- [ ] Query được giới hạn theo tenant/owner trước khi đọc dữ liệu.
-- [ ] Không trả error code, message hoặc field tiết lộ owner/tenant/resource existence.
-- [ ] Header, ETag, Last-Modified, redirect và `HEAD` tuân thủ cùng policy.
-- [ ] Timing và số lần gọi downstream không tạo side channel rõ ràng.
-- [ ] Collection, count, facet, search, export và bulk API chỉ xử lý dữ liệu được phép.
-- [ ] Account lookup/reset/register dùng response trung tính khi cần chống account enumeration.
-- [ ] Cache không chia sẻ response phụ thuộc quyền giữa principal/tenant.
-- [ ] Policy nhất quán trên mọi method, nested route, version và giao thức.
-- [ ] Rate limit và monitoring hỗ trợ phát hiện hành vi dò tìm.
-- [ ] Audit phân biệt nguyên nhân nội bộ mà không làm lộ thông tin qua response.
-- [ ] Có test so sánh resource nonexistent với resource concealed.
+- [ ] Identified which resources/identities require concealing existence.
+- [ ] Clear policy defines when to use `403` and when to use `404`.
+- [ ] Out-of-scope resources and non-existent resources yield equivalent responses when concealment is required.
+- [ ] Function authorization and object authorization are separated.
+- [ ] Queries are scoped by tenant/owner before reading data.
+- [ ] Error codes, messages, or fields do not expose owner/tenant/resource existence.
+- [ ] Headers, ETag, Last-Modified, redirects, and `HEAD` follow the same policy.
+- [ ] Timing and downstream call counts do not create an obvious side channel.
+- [ ] Collections, counts, facets, searches, exports, and bulk APIs process only authorized data.
+- [ ] Account lookup/reset/registration use neutral responses when anti-account-enumeration is needed.
+- [ ] Caches do not share permission-dependent responses across principals/tenants.
+- [ ] Policy is consistent across all methods, nested routes, versions, and protocols.
+- [ ] Rate limiting and monitoring support detecting probing behavior.
+- [ ] Audits distinguish internal causes without exposing details via responses.
+- [ ] Tests compare non-existent resources against concealed resources.
 
-## 13. Nguyên tắc thiết kế
+## 13. Design Principles
 
-`404` có thể được dùng để che giấu resource mà caller không được biết, nhưng chỉ hiệu quả khi được áp dụng nhất quán. Nếu resource không tồn tại trả `404` còn resource tồn tại nhưng bị cấm trả `403`, khác biệt đó tạo ra một oracle. Nếu status giống nhau nhưng body, header, timing, cache hoặc endpoint phụ khác nhau, enumeration vẫn có thể xảy ra.
+`404` can be used to conceal resources the caller should not know about, but it is only effective when applied consistently. If a non-existent resource returns `404` while an existing yet forbidden resource returns `403`, that discrepancy creates an oracle. If statuses match while bodies, headers, timing, caches, or secondary endpoints differ, enumeration can still occur.
 
-Hãy xác định rõ khi nào cần `403` và khi nào cần concealment bằng `404`; truy vấn resource trong tenant scope; dùng error mapper thống nhất; kiểm soát metadata, cache, collection và bulk response; áp dụng rate limit và audit. Không biến mọi lỗi thành `404` để che vấn đề vận hành, và không dùng ID khó đoán thay cho authorization. **Mục tiêu là để caller chỉ biết resource tồn tại khi policy cho phép họ biết, trên mọi đường truy cập của API.**
+Explicitly define when `403` is needed and when `404` concealment is required; query resources within tenant scope; use a unified error mapper; control metadata, caching, collection, and bulk responses; and apply rate limiting and auditing. Do not turn every error into `404` to hide operational issues, and do not substitute unpredictable IDs for authorization. **The goal is for callers to know a resource exists only when policy permits them to know, across every API access path.**

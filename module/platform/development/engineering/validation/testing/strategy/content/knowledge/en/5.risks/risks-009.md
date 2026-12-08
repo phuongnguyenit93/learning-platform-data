@@ -1,364 +1,364 @@
-# Theo dõi rủi ro còn lại sau khi thực hiện các hoạt động kiểm chứng
+# Tracking Residual Risk After Verification Activities
 
-## 1. Vì sao rủi ro vẫn còn sau kiểm chứng?
+## 1. Why Does Risk Remain After Verification?
 
-Hoạt động kiểm chứng như kiểm thử, rà soát thiết kế, phân tích mã nguồn, kiểm tra bảo mật, thử nghiệm với người dùng hoặc diễn tập khôi phục giúp thu thập bằng chứng về chất lượng sản phẩm. Tuy nhiên, kết quả kiểm chứng không thể chứng minh rằng mọi lỗi đều đã được tìm thấy hoặc mọi điều kiện vận hành đều đã được mô phỏng. Rủi ro có thể vẫn tồn tại do phạm vi kiểm thử giới hạn, dữ liệu chưa đại diện, môi trường khác sản xuất, phụ thuộc bên ngoài, thay đổi mới hoặc những tình huống chưa được nhận diện.
+Verification activities—such as testing, design reviews, code analysis, security checks, user trials, or recovery drills—gather evidence about product quality. However, verification results cannot prove that every bug has been found or every operating condition simulated. Risk may still exist due to limited test scope, unrepresentative data, non-production environments, external dependencies, new changes, or unidentified scenarios.
 
-**Rủi ro còn lại (residual risk)** là phần rủi ro vẫn tồn tại sau khi đã áp dụng các biện pháp xử lý và kiểm chứng. Theo dõi rủi ro còn lại giúp nhóm hiểu điều gì vẫn có thể xảy ra, hậu quả có thể là gì, tín hiệu nào cho thấy rủi ro đang tăng và ai phải hành động khi điều kiện thay đổi.
+**Residual risk** is the portion of risk that still exists after applying treatments and verification. Tracking residual risk helps the team understand what can still go wrong, what consequences might result, which signals indicate rising risk, and who must act when conditions change.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, theo dõi rủi ro còn lại nối kết quả kiểm chứng với quyết định phát hành và vận hành. Một báo cáo kiểm thử chỉ nêu số ca đạt/trượt chưa đủ để trả lời liệu sản phẩm có an toàn để phát hành hay không. Cần biết những rủi ro nào đã giảm, rủi ro nào chưa giảm, giới hạn của bằng chứng và rủi ro nào được chấp nhận có điều kiện.
+Within **VALIDATION_TESTING_STRATEGY**, tracking residual risk bridges verification outcomes with release and operational decisions. A test report listing only pass/fail counts is insufficient to answer whether the product is safe to ship. Stakeholders need to know which risks declined, which did not, the limitations of evidence, and which risks are conditionally accepted.
 
-Ví dụ, kiểm thử tải đạt ngưỡng trong môi trường gần sản xuất là bằng chứng tốt cho kịch bản đã chạy. Nó không tự chứng minh hệ thống chịu được lưu lượng tăng gấp nhiều lần, sự cố đồng thời ở nhiều vùng hoặc hành vi bất thường của nhà cung cấp. Những khoảng trống này phải được ghi nhận và theo dõi theo mức tác động.
+For example, load tests passing thresholds in a production-like environment are solid evidence for the executed scenario. They do not automatically prove the system survives multi-fold traffic spikes, simultaneous multi-region failures, or erratic vendor behavior. Those gaps must be documented and monitored according to impact.
 
-## 2. Phân biệt rủi ro vốn có, rủi ro còn lại và vấn đề đã xảy ra
+## 2. Distinguishing Inherent Risk, Residual Risk, and Occurred Issues
 
-Ba khái niệm cần được dùng nhất quán:
+Three concepts must be used consistently:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Rủi ro vốn có (inherent risk) | Mức rủi ro trước khi xét đến các biện pháp kiểm soát cụ thể | Nếu xử lý retry thanh toán sai, người mua có thể bị thu tiền hai lần |
-| Rủi ro còn lại (residual risk) | Mức rủi ro sau khi đã áp dụng kiểm soát và đánh giá bằng chứng | Cơ chế idempotency và đối soát đã được kiểm thử, nhưng vẫn còn khả năng lỗi do phản hồi không nhất quán từ nhà cung cấp |
-| Vấn đề/sự cố (issue/incident) | Sự kiện đã xảy ra và cần được xử lý | Đã phát sinh giao dịch thu tiền trùng trong môi trường thật |
+| Inherent risk | Risk level before considering specific control measures | If payment retries are handled wrongly, buyers may be charged twice |
+| Residual risk | Risk level after applying controls and evaluating evidence | Idempotency and reconciliation were tested, yet risk of error remains from inconsistent vendor responses |
+| Issue/incident | An event that has occurred and requires handling | Duplicate charge transactions occurred in the live environment |
 
-Rủi ro thường được diễn đạt dưới dạng nguyên nhân, sự kiện có thể xảy ra và hậu quả: “Do [nguyên nhân], [sự kiện] có thể xảy ra, dẫn đến [hậu quả]”. Cách viết này giúp nhóm xác định biện pháp kiểm soát và chỉ báo phù hợp.
+Risks are typically phrased in terms of cause, event that may occur, and consequence: "Due to [cause], [event] may occur, leading to [consequence]." This phrasing helps the team choose appropriate controls and indicators.
 
-Ví dụ: “Do dữ liệu kiểm thử không bao phủ các bản ghi cũ có định dạng bất thường, quá trình chuyển đổi có thể bỏ sót một số trường, dẫn đến sai lệch hồ sơ khách hàng sau phát hành.”
+Example: "Due to test data not covering legacy records with unusual formats, migration may skip certain fields, leading to corrupted customer profiles post-release."
 
-Khi sự kiện đã xảy ra, cần mở quy trình xử lý lỗi hoặc sự cố, đồng thời cập nhật hồ sơ rủi ro nếu nguyên nhân có thể tiếp tục gây ra các sự kiện khác. Không dùng trạng thái “rủi ro” để thay thế việc quản lý một lỗi đã biết.
+Once an event has occurred, initiate defect or incident handling while updating the risk profile if the root cause could trigger further events. Do not use a "risk" status as a substitute for managing a known defect.
 
-### 2.1. Rủi ro còn lại không đồng nghĩa với lỗi chưa sửa
+### 2.1. Residual Risk Is Not Synonymous with Unfixed Bugs
 
-Lỗi đã biết là một nguồn rủi ro, nhưng rủi ro còn lại rộng hơn. Một hệ thống có thể không còn lỗi nghiêm trọng đã biết mà vẫn có rủi ro do:
+Known bugs are one source of risk, yet residual risk is broader. A system can have zero known severe defects and still carry risks from:
 
-- Những nhánh xử lý chưa được kiểm thử hoặc chỉ được kiểm tra với ít dữ liệu.
-- Khác biệt giữa môi trường kiểm thử và môi trường sản xuất.
-- Hệ thống bên ngoài, nhà cung cấp hoặc thiết bị người dùng nằm ngoài quyền kiểm soát.
-- Giới hạn của công cụ, dữ liệu quan sát hoặc phương pháp kiểm chứng.
-- Thay đổi cấu hình, tải, kiến trúc hoặc yêu cầu sau khi kiểm thử.
-- Hành vi mới phát sinh khi nhiều thành phần tương tác đồng thời.
+- Untested branches or branches verified only with sparse data.
+- Differences between test environments and production environments.
+- External systems, vendors, or user devices beyond team control.
+- Limitations of tools, observability data, or verification methods.
+- Changes in config, load, architecture, or requirements after testing.
+- Emergent behaviors when multiple components interact concurrently.
 
-Do đó, danh sách lỗi đã đóng không thể thay thế hồ sơ rủi ro. Ngược lại, một lỗi đã được chấp nhận có điều kiện vẫn phải có liên kết với rủi ro, biện pháp giảm thiểu và thời hạn xử lý.
+Therefore, a closed bug list cannot replace a risk profile. Conversely, a conditionally accepted bug must still link to its risk, mitigations, and remediation deadline.
 
-## 3. Đánh giá rủi ro sau khi kiểm chứng
+## 3. Assessing Risk After Verification
 
-### 3.1. Xác định rủi ro và phạm vi ảnh hưởng
+### 3.1. Defining Risk and Impact Scope
 
-Mỗi rủi ro nên có một phát biểu cụ thể, chỉ rõ nguyên nhân, sự kiện và hậu quả. Xác định thành phần, luồng nghiệp vụ, nhóm người dùng, loại dữ liệu, phiên bản và môi trường liên quan. Tránh ghi chung chung như “hệ thống có thể không ổn định” hoặc “có rủi ro bảo mật”.
+Each risk should have a concrete statement specifying cause, event, and consequence. Identify affected components, business flows, user groups, data types, versions, and environments. Avoid generic phrasing like "system may be unstable" or "there is a security risk."
 
-Ví dụ cụ thể hơn: “Khi dịch vụ định danh phản hồi chậm và ứng dụng gửi lại yêu cầu, trạng thái phiên có thể được cập nhật không đồng nhất giữa hai dịch vụ, khiến người dùng phải đăng nhập lại hoặc một thao tác được thực hiện lặp.”
+More concrete example: "When the identity service responds slowly and the application retries requests, session state may update inconsistently across the two services, forcing users to log in again or executing an action twice."
 
-### 3.2. Đánh giá khả năng xảy ra và tác động
+### 3.2. Assessing Likelihood and Impact
 
-Đánh giá rủi ro cần xét ít nhất hai chiều: khả năng sự kiện xảy ra và mức độ hậu quả nếu xảy ra. Có thể bổ sung khả năng phát hiện, khả năng khôi phục, phạm vi ảnh hưởng và mức độ không chắc chắn. Dùng thang đo nhất quán trong tổ chức, chẳng hạn thấp, trung bình, cao và nghiêm trọng.
+Risk assessment must consider at least two dimensions: likelihood of occurrence and severity of consequences if it occurs. Detectability, recoverability, blast radius, and uncertainty can be added. Use an organization-wide consistent scale, such as low, medium, high, and critical.
 
-| Mức | Khả năng xảy ra - ví dụ diễn giải | Tác động - ví dụ diễn giải |
+| Level | Likelihood – illustrative interpretation | Impact – illustrative interpretation |
 |---|---|---|
-| Thấp | Hiếm gặp trong điều kiện đã quan sát; có nhiều lớp kiểm soát đáng tin cậy | Ảnh hưởng nhỏ, cục bộ, dễ khôi phục và không tác động đáng kể đến người dùng |
-| Trung bình | Có thể xảy ra khi một số điều kiện nhất định xuất hiện | Làm gián đoạn một phần hành trình, cần can thiệp hoặc khắc phục có kế hoạch |
-| Cao | Đã xuất hiện trong kiểm thử/vận hành hoặc điều kiện kích hoạt tương đối phổ biến | Ảnh hưởng đáng kể đến nhiều người dùng, dữ liệu, hoạt động hoặc cam kết dịch vụ |
-| Nghiêm trọng | Có điều kiện kích hoạt rõ ràng, kiểm soát yếu hoặc dấu hiệu sự kiện có thể lặp lại | Có thể gây mất dữ liệu, thiệt hại tài chính lớn, vi phạm bảo mật/tuân thủ hoặc gián đoạn diện rộng |
+| Low | Rare under observed conditions; multiple reliable control layers exist | Minor, local effect; easy recovery and negligible user impact |
+| Medium | May occur when certain specific conditions arise | Disrupts part of a journey; requires planned intervention or workaround |
+| High | Appeared in testing/operations or triggering conditions are fairly common | Significant impact on many users, data, operations, or service commitments |
+| Critical | Clear trigger conditions, weak controls, or signs the event can recur | Can cause data loss, major financial damage, security/compliance breaches, or widespread outage |
 
-Đây là thang tham khảo. Tổ chức cần định nghĩa ngưỡng và ví dụ theo sản phẩm. Nếu dùng ma trận xác suất/tác động, hãy lưu cả hai mức thành phần và lý do đánh giá. Điểm số tổng hợp không được che khuất hậu quả nghiêm trọng hoặc yêu cầu bắt buộc.
+This is a reference scale. Organizations must define thresholds and examples per product. When using a probability/impact matrix, retain both component ratings and assessment rationale. Composite scores must not obscure critical consequences or mandatory requirements.
 
-Không nên gán xác suất chính xác khi không có dữ liệu hỗ trợ. Có thể ghi “chưa đủ dữ liệu”, nêu giả định và lên kế hoạch thu thập thêm bằng chứng. Thiếu dữ liệu không đồng nghĩa với xác suất thấp.
+Do not assign exact probabilities without supporting data. Record "insufficient data", state assumptions, and plan to gather further evidence. Missing data does not equal low probability.
 
-### 3.3. Đánh giá lại hiệu quả của biện pháp kiểm soát
+### 3.3. Re-Evaluating Control Effectiveness
 
-Sau khi thực hiện kiểm thử hoặc biện pháp giảm thiểu, cần xác định kiểm soát đã thực sự làm giảm rủi ro đến đâu. Hãy kiểm tra:
+After running tests or mitigations, determine how much the controls actually reduced risk. Check:
 
-- Kiểm soát có được triển khai đúng trên phiên bản và môi trường mục tiêu không?
-- Hoạt động kiểm chứng có bao phủ đúng tình huống và điều kiện kích hoạt rủi ro không?
-- Kết quả có lặp lại được và có đủ dữ liệu để đưa ra kết luận không?
-- Có lỗi, ngoại lệ, kiểm thử bị bỏ qua hoặc kiểm thử không ổn định nào làm giảm độ tin cậy của bằng chứng không?
-- Kiểm soát có thể bị vô hiệu hóa bởi cấu hình, quyền truy cập, thay đổi hoặc phụ thuộc bên ngoài không?
-- Có tín hiệu vận hành nào cho thấy rủi ro vẫn đang xảy ra hoặc có xu hướng tăng không?
+- Were controls deployed properly on the target version and environment?
+- Did verification cover the exact scenario and risk triggers?
+- Are results reproducible, with enough data to draw conclusions?
+- Are there bugs, exceptions, skipped tests, or flaky tests eroding evidence reliability?
+- Can controls be disabled by config, access permissions, changes, or external dependencies?
+- Are operational signals indicating the risk is still happening or trending upward?
 
-Một kiểm thử đạt chỉ hỗ trợ kết luận trong phạm vi điều kiện đã chạy. Nếu kiểm thử chỉ mô phỏng một nhà cung cấp trong sandbox, không nên kết luận mọi tình huống lỗi của nhà cung cấp thật đã được loại trừ. Ghi rõ giới hạn này trong đánh giá rủi ro còn lại.
+A passing test only supports conclusions within the executed conditions. If tests only simulated one vendor in a sandbox, do not conclude all real vendor failure modes are eliminated. Document this limitation in the residual risk assessment.
 
-### 3.4. Xác định mức rủi ro còn lại
+### 3.4. Determining the Residual Risk Level
 
-Đánh giá lại khả năng xảy ra và tác động sau khi xét hiệu quả kiểm soát. So sánh với mức chấp nhận rủi ro (risk appetite/tolerance) đã được tổ chức hoặc chủ sở hữu sản phẩm thống nhất. Kết quả cần phân loại rõ:
+Reassess likelihood and impact after factoring in control effectiveness. Compare against the risk appetite/tolerance agreed by the organization or product owner. Classify outcomes clearly:
 
-- **Được kiểm soát trong ngưỡng:** bằng chứng hiện có cho thấy rủi ro còn lại nằm trong mức chấp nhận và có cơ chế theo dõi phù hợp.
-- **Chấp nhận có điều kiện:** rủi ro được chấp nhận trong phạm vi, thời hạn và điều kiện cụ thể, kèm kiểm soát bổ sung và người phê duyệt.
-- **Cần giảm thiểu thêm:** biện pháp hiện tại chưa đủ; cần kiểm thử bổ sung, thay đổi thiết kế, giới hạn phát hành hoặc tăng kiểm soát.
-- **Không chấp nhận:** rủi ro vượt ngưỡng hoặc vi phạm điều kiện bắt buộc; cần dừng phát hành, thu hẹp phạm vi hay chuyển cấp quyết định.
+- **Controlled within threshold:** current evidence shows residual risk sits within acceptable bounds with suitable monitoring.
+- **Conditionally accepted:** risk is accepted within a specific scope, timeframe, and conditions, with added controls and an approver.
+- **Needs further mitigation:** current measures are insufficient; additional testing, design changes, release limits, or tighter controls are needed.
+- **Unacceptable:** risk exceeds thresholds or breaches mandatory conditions; release must halt, scope shrink, or escalate for decision.
 
-Không tự động hạ mức rủi ro chỉ vì số ca kiểm thử đạt tăng lên. Cần xem xét chất lượng kiểm thử, độ bao phủ theo rủi ro, tính đại diện của dữ liệu và bằng chứng từ môi trường thật.
+Do not automatically lower risk levels simply because passing test counts rose. Evaluate test quality, risk-based coverage, data representativeness, and real-environment evidence.
 
-## 4. Liên kết rủi ro với kiểm soát và bằng chứng
+## 4. Linking Risks to Controls and Evidence
 
-Hồ sơ rủi ro cần truy vết được từ nguyên nhân đến quyết định xử lý. Một chuỗi liên kết hữu ích là:
+Risk records need traceability from cause to handling decisions. A useful linkage chain is:
 
 ```text
-Nhu cầu / mục tiêu chất lượng
+Quality needs / objectives
           |
           v
-Rủi ro (nguyên nhân -> sự kiện -> hậu quả)
+Risk (cause -> event -> consequence)
           |
           v
-Biện pháp phòng ngừa / phát hiện / khôi phục
+Preventive / detective / recovery measures
           |
           v
-Hoạt động kiểm chứng và tiêu chí đạt
+Verification activities and pass criteria
           |
           v
-Bằng chứng, giới hạn và kết quả
+Evidence, limitations, and outcomes
           |
           v
-Đánh giá rủi ro còn lại
+Residual risk assessment
           |
           v
-Chấp nhận / giảm thiểu / giới hạn / dừng phát hành
+Accept / mitigate / limit / halt release
           |
           v
-Chỉ báo, ngưỡng và hành động theo dõi
+Indicators, thresholds, and monitoring actions
 ```
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ bằng chứng |
+| Element | Question to answer | Example evidence |
 |---|---|---|
-| Rủi ro | Điều gì có thể xảy ra và hậu quả là gì? | Hồ sơ rủi ro gắn với luồng nghiệp vụ và tài sản liên quan |
-| Kiểm soát | Điều gì ngăn ngừa, phát hiện hoặc giảm hậu quả? | Cơ chế idempotency, phân quyền, giới hạn tải, sao lưu |
-| Kiểm chứng | Kiểm soát được xác nhận bằng cách nào? | Kiểm thử tích hợp, kiểm thử âm tính, kiểm thử tải, diễn tập phục hồi |
-| Kết quả | Điều kiện nào đã đạt hoặc chưa đạt? | Báo cáo chạy, log, dữ liệu đối chiếu, biên bản rà soát |
-| Giới hạn | Bằng chứng không bao phủ điều gì? | Môi trường, phiên bản, tải, dữ liệu hoặc nhánh chưa kiểm tra |
-| Rủi ro còn lại | Sau kiểm soát, rủi ro ở mức nào và tại sao? | Đánh giá khả năng, tác động, giả định và mức không chắc chắn |
-| Theo dõi | Tín hiệu nào cho biết rủi ro thay đổi? | Chỉ báo rủi ro, ngưỡng cảnh báo, người trực và quy trình xử lý |
+| Risk | What could happen and what is the consequence? | Risk record tied to business flow and affected assets |
+| Controls | What prevents, detects, or reduces consequences? | Idempotency mechanism, authorization, rate limits, backups |
+| Verification | How are controls confirmed? | Integration tests, negative tests, load tests, recovery drills |
+| Results | Which conditions passed or failed? | Run reports, logs, reconciliation data, review minutes |
+| Limitations | What does the evidence not cover? | Unchecked environments, versions, loads, data, or branches |
+| Residual risk | After controls, what is the risk level and why? | Assessment of likelihood, impact, assumptions, and uncertainty |
+| Monitoring | What signals show the risk is shifting? | Risk indicators, alert thresholds, on-call owner, and handling workflow |
 
-Nếu một kiểm soát quan trọng chưa được xác nhận, hồ sơ phải thể hiện rõ. Không đánh dấu kiểm soát là hiệu quả chỉ vì tài liệu thiết kế nói rằng nó tồn tại; cần có bằng chứng triển khai và vận hành phù hợp.
+If a key control remains unconfirmed, the record must reflect that clearly. Never mark a control effective merely because design docs claim it exists; deployment and operational evidence are required.
 
-## 5. Thiết kế chỉ báo để theo dõi rủi ro còn lại
+## 5. Designing Indicators to Track Residual Risk
 
-Rủi ro còn lại cần được theo dõi bằng tín hiệu có thể quan sát, có nguồn dữ liệu và có hành động tương ứng. Có thể kết hợp chỉ báo dẫn dắt (leading indicators), cảnh báo sớm về điều kiện có thể làm rủi ro tăng, với chỉ báo kết quả (lagging indicators), phản ánh sự kiện đã xảy ra.
+Residual risk must be monitored through observable signals tied to data sources and corresponding actions. Combine leading indicators—early warnings of conditions that could raise risk—with lagging indicators—reflecting events that have already occurred.
 
-| Nhóm rủi ro | Chỉ báo có thể theo dõi | Hành động khi tín hiệu xấu đi |
+| Risk group | Trackable indicators | Action when signals worsen |
 |---|---|---|
-| Chất lượng chức năng | Lỗi nghiêm trọng sau phát hành, tỷ lệ giao dịch thất bại, lỗi lặp lại ở luồng trọng yếu | Phân tích nguyên nhân, bổ sung kiểm thử hồi quy, giới hạn hoặc tắt luồng bị ảnh hưởng |
-| Hiệu năng và tải | p95/p99 độ trễ, thông lượng, tỷ lệ timeout, mức sử dụng tài nguyên | Điều chỉnh năng lực, giới hạn tải, tối ưu điểm nghẽn và chạy lại kiểm thử đại diện |
-| Độ tin cậy | Tỷ lệ lỗi dịch vụ, thời gian gián đoạn, số lần vượt SLO, thời gian khôi phục | Kích hoạt quy trình sự cố, đánh giá error budget, kiểm tra dự phòng và phục hồi |
-| Bảo mật và riêng tư | Lỗ hổng mới, cảnh báo truy cập bất thường, lỗi phân quyền, thay đổi phụ thuộc có rủi ro | Đánh giá mức nghiêm trọng, vá lỗi, thu hồi quyền hoặc tạm dừng tính năng liên quan |
-| Toàn vẹn dữ liệu | Sai lệch đối soát, bản ghi không hợp lệ, sự kiện trùng, lỗi di trú | Dừng xử lý lô bị ảnh hưởng, đối soát, khôi phục hoặc chạy quy trình sửa dữ liệu có kiểm soát |
-| Tích hợp bên ngoài | Tỷ lệ phản hồi lỗi, timeout, độ trễ và thay đổi hợp đồng API | Kích hoạt retry có kiểm soát, hàng đợi dự phòng, quy trình đối soát và trao đổi với nhà cung cấp |
-| Khả năng phục hồi | Kết quả sao lưu, thời gian khôi phục thực tế, lỗi diễn tập, độ mới bản sao | Sửa quy trình sao lưu, diễn tập lại và đánh giá khả năng đáp ứng RTO/RPO |
-| Độ tin cậy của kiểm thử | Tỷ lệ kiểm thử chập chờn, kiểm thử bị bỏ qua, thời gian phản hồi pipeline | Sửa kiểm thử, khôi phục cổng kiểm tra và đánh giá lại mức tin cậy của bằng chứng |
+| Functional quality | Severe post-release defects, failed transaction rate, recurring defects on core flows | Analyze root cause, add regression tests, throttle or disable affected flow |
+| Performance and load | p95/p99 latency, throughput, timeout rate, resource utilization | Adjust capacity, rate-limit, optimize bottlenecks, and re-run representative tests |
+| Reliability | Service error rate, downtime, SLO breaches, recovery time | Trigger incident workflow, assess error budget, check redundancy and recovery |
+| Security and privacy | New vulnerabilities, anomalous access alerts, authorization bugs, risky dependency updates | Assess severity, patch, revoke permissions, or pause related feature |
+| Data integrity | Reconciliation mismatches, invalid records, duplicate events, migration errors | Stop affected batch processing, reconcile, restore, or run controlled data repair |
+| External integrations | Error response rate, timeouts, latency, and API contract changes | Trigger controlled retries, fallback queues, reconciliation, and vendor coordination |
+| Recoverability | Backup outcomes, actual restore time, drill failures, replica freshness | Fix backup procedures, re-drill, and assess RTO/RPO compliance |
+| Test reliability | Flaky test rate, skipped tests, pipeline feedback time | Fix tests, restore check gates, and re-evaluate evidence confidence |
 
-Chỉ báo cần có định nghĩa cụ thể. Ví dụ, “tỷ lệ giao dịch thất bại” phải phân biệt lỗi kỹ thuật với giao dịch bị từ chối hợp lệ bởi ngân hàng hoặc người dùng chủ động hủy. Nếu định nghĩa thay đổi, phải ghi lại thời điểm và cách điều chỉnh để so sánh xu hướng không bị sai lệch.
+Indicators need exact definitions. For example, "failed transaction rate" must separate technical errors from legitimate bank declines or user-initiated cancellations. If definitions change, record when and how they shifted so trend comparisons do not skew.
 
-### 5.1. Đặt ngưỡng cảnh báo và ngưỡng hành động
+### 5.1. Setting Warning and Action Thresholds
 
-Mỗi chỉ báo quan trọng nên có ít nhất:
+Every critical indicator should have at least:
 
-- **Mức nền:** giá trị hoặc xu hướng thông thường trong điều kiện đã xác định.
-- **Ngưỡng cảnh báo:** tín hiệu cho biết rủi ro đang tăng và cần điều tra.
-- **Ngưỡng hành động:** điều kiện yêu cầu thực hiện biện pháp cụ thể, như giảm tải, tắt tính năng, dừng phát hành hoặc kích hoạt ứng phó sự cố.
-- **Cửa sổ đo:** khoảng thời gian và cách tổng hợp để tránh phản ứng quá mức với một mẫu đơn lẻ hoặc bỏ qua xu hướng kéo dài.
-- **Chủ sở hữu và thời gian phản hồi:** người nhận cảnh báo, thời gian đánh giá và kênh xử lý.
+- **Baseline:** normal value or trend under defined conditions.
+- **Warning threshold:** signal showing risk is increasing and needs investigation.
+- **Action threshold:** condition requiring concrete steps, such as shedding load, disabling a feature, halting release, or triggering incident response.
+- **Measurement window:** duration and aggregation method to avoid overreacting to a single sample or missing sustained trends.
+- **Owner and response time:** alert recipient, evaluation window, and handling channel.
 
-Ngưỡng nên dựa trên mục tiêu chất lượng, dữ liệu nền, mức rủi ro và khả năng phản ứng. Ví dụ, một dịch vụ có SLO về tỷ lệ yêu cầu thành công có thể dùng tốc độ tiêu thụ error budget làm tín hiệu cảnh báo. Khi error budget bị tiêu thụ nhanh, nhóm cần giảm tốc độ thay đổi hoặc ưu tiên độ tin cậy theo chính sách vận hành.
+Thresholds should reflect quality goals, baseline data, risk levels, and response capacity. For instance, a service with an SLO on request success rate can use error budget burn rate as a warning signal. When the error budget burns quickly, the team slows changes or prioritizes reliability per operational policy.
 
-Không nên đặt ngưỡng tùy ý hoặc tạo cảnh báo không có người xử lý. Cảnh báo quá nhạy gây mệt mỏi; cảnh báo quá lỏng khiến nhóm phát hiện muộn. Cần rà soát ngưỡng bằng dữ liệu thực tế và sau mỗi sự cố đáng kể.
+Do not set arbitrary thresholds or create alerts with no responder. Overly sensitive alerts cause fatigue; overly loose alerts delay detection. Review thresholds using real data and after every notable incident.
 
-### 5.2. Theo dõi cả tín hiệu dẫn dắt và tín hiệu kết quả
+### 5.2. Tracking Both Leading and Lagging Signals
 
-Chỉ báo dẫn dắt có thể gồm số thay đổi lớn chưa qua kiểm thử ảnh hưởng, số phụ thuộc sắp hết hỗ trợ, tỷ lệ kiểm thử bị bỏ qua, dung lượng tài nguyên còn lại, độ mới bản sao lưu hoặc số ngoại lệ chưa hết hạn. Những tín hiệu này cho phép hành động trước khi sự cố xảy ra.
+Leading indicators can include major changes lacking impact testing, dependencies nearing end-of-support, skipped test rates, remaining resource headroom, backup freshness, or open non-expired exceptions. These signals enable action before incidents occur.
 
-Chỉ báo kết quả có thể gồm lỗi lọt ra sản xuất, vi phạm SLO, mất dữ liệu, giao dịch sai, sự cố bảo mật hoặc thời gian khôi phục thực tế. Chúng phản ánh rủi ro đã hiện thực hóa và cần được dùng để cập nhật đánh giá, kiểm soát và kế hoạch kiểm thử.
+Lagging indicators can include production escapes, SLO violations, data loss, erroneous transactions, security incidents, or actual recovery durations. They reflect materialized risks and must feed back into updating assessments, controls, and test plans.
 
-Một chỉ báo đơn lẻ hiếm khi đủ. Ví dụ, số lỗi sản xuất giảm có thể do ít phát hành hơn chứ không nhất thiết do chất lượng tốt lên. Hãy đọc chỉ báo cùng tần suất thay đổi, mức sử dụng, phạm vi kiểm thử và phản hồi người dùng.
+A single indicator rarely suffices. For instance, falling production bug counts may reflect fewer releases rather than better quality. Read indicators alongside change frequency, usage volume, test scope, and user feedback.
 
-## 6. Quản lý hành động xử lý rủi ro
+## 6. Managing Risk Treatment Actions
 
-Khi theo dõi cho thấy rủi ro vượt ngưỡng hoặc biện pháp kiểm soát không còn hiệu quả, cần xác định hành động. Các chiến lược xử lý thường gồm:
+When monitoring shows risk crossing thresholds or controls losing effectiveness, define actions. Common treatment strategies include:
 
-| Chiến lược | Ý nghĩa | Ví dụ |
+| Strategy | Meaning | Example |
 |---|---|---|
-| Tránh rủi ro | Thay đổi kế hoạch hoặc loại bỏ điều kiện gây rủi ro | Không phát hành tính năng chưa đáp ứng yêu cầu bảo mật bắt buộc |
-| Giảm thiểu | Giảm khả năng xảy ra hoặc mức độ hậu quả | Bổ sung kiểm tra quyền, kiểm thử hồi quy, giới hạn tốc độ hoặc đối soát |
-| Chuyển giao/chia sẻ | Phân bổ một phần trách nhiệm hoặc tác động qua hợp đồng/bảo hiểm/dịch vụ | Thỏa thuận trách nhiệm và mức dịch vụ với nhà cung cấp; vẫn phải quản lý rủi ro tích hợp còn lại |
-| Chấp nhận | Có thẩm quyền quyết định giữ rủi ro trong giới hạn đã thống nhất | Chấp nhận lỗi hiển thị nhỏ trong phạm vi người dùng hạn chế, có thời hạn sửa và theo dõi |
+| Avoid | Change plan or remove the risk-causing condition | Do not ship a feature failing mandatory security requirements |
+| Mitigate | Reduce likelihood or consequence severity | Add permission checks, regression tests, rate limiting, or reconciliation |
+| Transfer/share | Allocate part of responsibility or impact via contracts/insurance/services | Define vendor liability and service levels; still manage remaining integration risk |
+| Accept | Authorized decision to keep risk within agreed bounds | Accept minor display bug for limited users with fix deadline and monitoring |
 
-Chuyển giao rủi ro không có nghĩa là loại bỏ trách nhiệm của tổ chức đối với người dùng hoặc dữ liệu. Chấp nhận rủi ro cũng không phải là bỏ qua theo mặc định; cần nêu lý do, phạm vi, người phê duyệt, thời hạn và điều kiện xem xét lại.
+Transferring risk does not remove the organization's duty toward users or data. Accepting risk is not ignoring it by default; it requires stating rationale, scope, approver, deadline, and re-review conditions.
 
-Mỗi hành động cần có chủ sở hữu, thời hạn, tiêu chí hoàn tất và bằng chứng xác nhận hiệu quả. Nếu hành động là bổ sung kiểm thử, phải ghi rõ kịch bản, dữ liệu, môi trường, tiêu chí đạt và cách cập nhật đánh giá rủi ro sau khi có kết quả.
+Each action needs an owner, deadline, completion criteria, and effectiveness evidence. If the action is adding tests, specify scenarios, data, environment, pass criteria, and how risk assessment updates afterward.
 
-### 6.1. Điều kiện kích hoạt xem xét lại
+### 6.1. Triggers for Reassessment
 
-Không chờ đến kỳ rà soát định kỳ nếu có thay đổi đáng kể. Các điều kiện kích hoạt thường gồm:
+Do not wait for scheduled review cycles if significant shifts occur. Common triggers include:
 
-- Xuất hiện lỗi nghiêm trọng, sự cố, khiếu nại có xu hướng hoặc vi phạm SLO.
-- Chỉ báo vượt ngưỡng cảnh báo/hành động hoặc có xu hướng xấu đi liên tục.
-- Thay đổi kiến trúc, dữ liệu, cấu hình, quyền truy cập, tải hoặc nhà cung cấp.
-- Có lỗ hổng bảo mật mới, yêu cầu pháp lý mới hoặc thay đổi nghĩa vụ hợp đồng.
-- Kiểm soát bị tắt, không hoạt động, mất dữ liệu giám sát hoặc kiểm thử quan trọng bị bỏ qua.
-- Môi trường sản xuất khác đáng kể so với giả định dùng khi kiểm chứng.
-- Rủi ro được chấp nhận có điều kiện sắp hết hạn hoặc không còn đáp ứng điều kiện chấp thuận.
+- Severe defects, incidents, trending complaints, or SLO breaches appear.
+- Indicators cross warning/action thresholds or trend downward continuously.
+- Changes in architecture, data, config, permissions, load, or vendors.
+- New security vulnerabilities, legal mandates, or contract obligation shifts.
+- Controls disabled, failing, monitoring data lost, or key tests skipped.
+- Production differs substantially from assumptions used during verification.
+- Conditionally accepted risks near expiration or stop meeting approval conditions.
 
-Khi có trigger, chủ sở hữu cần xác định phạm vi ảnh hưởng, cập nhật mức rủi ro, quyết định hành động và thông báo cho người chịu trách nhiệm phát hành/vận hành.
+Upon a trigger, the owner determines blast radius, updates risk levels, decides actions, and notifies release/operations leads.
 
-## 7. Vai trò và cơ chế chấp nhận rủi ro
+## 7. Roles and Risk Acceptance Governance
 
-Theo dõi rủi ro cần có trách nhiệm rõ ràng. Vai trò có thể được tổ chức khác nhau, nhưng cần xác định tối thiểu:
+Tracking risk requires clear accountability. Roles may vary by organization, yet at minimum define:
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibility |
 |---|---|
-| Chủ sở hữu rủi ro | Duy trì mô tả, đánh giá, chỉ báo, hành động và trạng thái rủi ro |
-| Nhóm kiểm thử/xác nhận | Cung cấp bằng chứng, nêu giới hạn kiểm thử, phát hiện rủi ro mới và xác nhận hiệu quả kiểm soát trong phạm vi kiểm thử |
-| Chủ sở hữu kỹ thuật/dịch vụ | Triển khai kiểm soát, duy trì khả năng quan sát, xử lý vấn đề và cung cấp dữ liệu vận hành |
-| Chủ sở hữu sản phẩm/nghiệp vụ | Đánh giá tác động đến người dùng và mục tiêu kinh doanh, ưu tiên xử lý |
-| Bảo mật/dữ liệu/tuân thủ | Tư vấn và quyết định trong phạm vi chuyên môn, xác định yêu cầu bắt buộc và giới hạn không thể miễn trừ |
-| Người có thẩm quyền phát hành | Cân nhắc bằng chứng và rủi ro còn lại để quyết định phát hành theo chính sách |
+| Risk owner | Maintain risk description, assessment, indicators, actions, and status |
+| Testing/validation team | Supply evidence, state test limitations, surface new risks, and verify control effectiveness within test scope |
+| Technical/service owner | Implement controls, maintain observability, fix defects, and supply operational data |
+| Product/business owner | Assess user and business goal impact, prioritize remediation |
+| Security/data/compliance | Advise and decide within specialist domains, define mandatory requirements and non-waivable limits |
+| Release authority | Weigh evidence and residual risks to decide release per policy |
 
-Người thực hiện kiểm thử có trách nhiệm báo cáo trung thực kết quả và giới hạn bằng chứng, nhưng không mặc nhiên có quyền chấp nhận rủi ro kinh doanh hoặc pháp lý. Việc chấp nhận phải do người có thẩm quyền phù hợp với loại rủi ro và chính sách tổ chức thực hiện.
+Testers are responsible for truthfully reporting results and evidence limitations, yet do not automatically hold authority to accept business or legal risks. Acceptance must come from the role authorized for that risk type under organizational policy.
 
-Một quyết định chấp nhận rủi ro cần ghi:
+A risk acceptance decision must record:
 
-- Rủi ro cụ thể và mức rủi ro còn lại tại thời điểm quyết định.
-- Bằng chứng đã xem xét và các giới hạn còn tồn tại.
-- Phạm vi sản phẩm, người dùng, môi trường và phiên bản áp dụng.
-- Lý do chấp nhận và các biện pháp giảm thiểu đang có.
-- Người chấp thuận, ngày quyết định và thời hạn hiệu lực.
-- Chỉ báo, ngưỡng, hành động khi vượt ngưỡng và điều kiện thu hồi chấp thuận.
+- Specific risk and residual risk level at the time of decision.
+- Evidence reviewed and remaining limitations.
+- Applicable product, user, environment, and version scope.
+- Acceptance rationale and existing mitigation measures.
+- Approver, decision date, and validity period.
+- Indicators, thresholds, breach actions, and revocation conditions.
 
-Không dùng một lần phê duyệt vô thời hạn cho rủi ro thay đổi theo tải, phiên bản hoặc môi trường. Rủi ro cần được đánh giá lại khi điều kiện chấp thuận không còn đúng.
+Never issue perpetual approvals for risks that shift with load, versions, or environments. Reassess whenever acceptance conditions stop holding.
 
-## 8. Ví dụ theo dõi rủi ro còn lại
+## 8. Examples of Tracking Residual Risk
 
-### Ví dụ A: Giao dịch thanh toán có thể bị ghi nhận trùng
+### Example A: Payment Transactions May Be Recorded Twice
 
-**Rủi ro:** khi cổng thanh toán phản hồi chậm, người mua gửi lại yêu cầu và hệ thống có thể tạo hai giao dịch.
+**Risk:** when the payment gateway responds slowly, buyers retry requests and the system may create two transactions.
 
-**Kiểm soát và bằng chứng:** dịch vụ dùng khóa idempotency, lưu trạng thái giao dịch và chạy đối soát. Kiểm thử tích hợp mô phỏng timeout, phản hồi trễ và retry đã đạt trên các kịch bản được xác định.
+**Controls and evidence:** the service uses idempotency keys, stores transaction states, and runs reconciliation. Integration tests simulating timeouts, delayed responses, and retries passed on defined scenarios.
 
-**Rủi ro còn lại:** hành vi của nhà cung cấp trong sự cố diện rộng hoặc khi webhook đến sai thứ tự chưa được mô phỏng đầy đủ. Kiểm thử đạt không loại bỏ hoàn toàn rủi ro từ hệ thống bên ngoài.
+**Residual risk:** vendor behavior during widespread outages or out-of-order webhooks is not fully simulated. Passing tests do not eliminate external system risks entirely.
 
-**Theo dõi:** tỷ lệ giao dịch ở trạng thái chưa rõ, số giao dịch không khớp đối soát, số yêu cầu lặp và cảnh báo webhook lỗi. Khi chỉ báo vượt ngưỡng, tạm giới hạn luồng thanh toán liên quan, chuyển giao dịch sang hàng đợi đối soát và kích hoạt quy trình phối hợp với nhà cung cấp.
+**Monitoring:** rate of transactions in undetermined status, reconciliation mismatches, duplicate request counts, and webhook error alerts. When indicators exceed thresholds, throttle the affected payment flow, route transactions to a reconciliation queue, and trigger vendor coordination workflows.
 
-### Ví dụ B: Di trú dữ liệu khách hàng
+### Example B: Customer Data Migration
 
-**Rủi ro:** một số bản ghi lịch sử có giá trị rỗng hoặc định dạng cũ có thể bị chuyển đổi sai.
+**Risk:** some historical records with null values or legacy formats may convert incorrectly.
 
-**Kiểm soát và bằng chứng:** kiểm thử chuyển đổi trên tập dữ liệu đại diện, đối chiếu số lượng bản ghi, kiểm tra tổng kiểm và lấy mẫu các trường quan trọng. Kết quả cho thấy các quy tắc đã xác định được đáp ứng.
+**Controls and evidence:** migration tests on a representative dataset, record count checks, checksum verification, and sampling of critical fields. Results showed defined rules were satisfied.
 
-**Rủi ro còn lại:** dữ liệu hiếm gặp hoặc không có trong tập mẫu vẫn có thể gây lỗi. Tập dữ liệu kiểm thử không bao phủ toàn bộ biến thể lịch sử.
+**Residual risk:** rare records absent from the sample set can still fail. Test datasets never cover all historical variants.
 
-**Theo dõi:** số bản ghi bị từ chối, tỷ lệ trường thiếu, sai lệch đối soát và số lỗi nhập dữ liệu theo lô. Triển khai theo đợt, giữ bản sao lưu, tạm dừng lô khi vượt ngưỡng sai lệch và chỉ tiếp tục sau khi xác định nguyên nhân.
+**Monitoring:** rejected record count, missing-field rate, reconciliation discrepancies, and per-batch import errors. Roll out in batches, retain backups, pause batches when error thresholds breach, and resume only after finding root causes.
 
-### Ví dụ C: Hiệu năng khi lưu lượng tăng đột biến
+### Example C: Performance Under Traffic Spikes
 
-**Rủi ro:** dịch vụ có thể tăng độ trễ hoặc từ chối yêu cầu khi lưu lượng vượt mức đã kiểm thử.
+**Risk:** the service may suffer rising latency or reject requests when traffic exceeds tested levels.
 
-**Kiểm soát và bằng chứng:** kiểm thử tải ở mức bình thường và đỉnh dự báo, kiểm tra tự động mở rộng và giới hạn tốc độ. Các ngưỡng trong kịch bản đã chạy đều đạt.
+**Controls and evidence:** load tests at normal and projected peaks, testing autoscaling and rate limits. Thresholds in executed scenarios all passed.
 
-**Rủi ro còn lại:** chưa kiểm thử tải kéo dài vượt dự báo và tình huống nhiều phụ thuộc cùng chậm.
+**Residual risk:** sustained loads above projections and simultaneous slowdowns across multiple dependencies remain untested.
 
-**Theo dõi:** p95/p99, tỷ lệ timeout, hàng đợi, CPU/bộ nhớ và tốc độ tiêu thụ error budget. Khi ngưỡng hành động bị vượt, giảm tải hoặc giới hạn chức năng ít quan trọng, mở rộng năng lực và đánh giá lại trước khi tiếp tục chiến dịch.
+**Monitoring:** p95/p99 latency, timeout rates, queue depth, CPU/memory, and error budget burn rate. When action thresholds breach, shed load or throttle non-critical features, scale capacity, and reassess before continuing campaigns.
 
-### Ví dụ D: Khả năng khôi phục dịch vụ
+### Example D: Service Recoverability
 
-**Rủi ro:** dịch vụ có thể không khôi phục trong thời gian yêu cầu khi mất một vùng triển khai.
+**Risk:** the service may fail to recover within required timeframes when losing a deployment region.
 
-**Kiểm soát và bằng chứng:** sao lưu được xác minh và khôi phục thành công trong môi trường thử nghiệm riêng; thời gian phục hồi của kịch bản đó đáp ứng mục tiêu.
+**Controls and evidence:** backups verified and successfully restored in a dedicated test environment; recovery duration in that scenario met targets.
 
-**Rủi ro còn lại:** diễn tập chưa mô phỏng đầy đủ sự cố đồng thời ở vùng dữ liệu và hệ thống định danh.
+**Residual risk:** drills did not fully simulate simultaneous failures in the data region and identity system.
 
-**Theo dõi:** độ mới bản sao lưu, kết quả kiểm tra tự động, thời gian khôi phục trong diễn tập, lỗi phụ thuộc và tình trạng sao chép dữ liệu. Lập lịch diễn tập đầy đủ và xác định rõ điều kiện phải chuyển cấp nếu bản sao lưu không đạt.
+**Monitoring:** backup freshness, automated check results, drill recovery durations, dependency errors, and data replication health. Schedule comprehensive drills and define clear escalation criteria if backups fail.
 
-## 9. Mẫu hồ sơ rủi ro còn lại
+## 9. Residual Risk Record Template
 
-Mỗi rủi ro nên có một bản ghi ổn định để có thể cập nhật xuyên suốt vòng đời sản phẩm.
+Every risk should have a stable record updatable across the product lifecycle.
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| ID và tên | Mã định danh duy nhất, tên ngắn mô tả rủi ro |
-| Mục tiêu chất lượng liên quan | Nhu cầu, yêu cầu hoặc mục tiêu có thể bị ảnh hưởng |
-| Phát biểu rủi ro | Nguyên nhân, sự kiện có thể xảy ra và hậu quả |
-| Phạm vi | Thành phần, luồng, người dùng, dữ liệu, phiên bản và môi trường |
-| Rủi ro vốn có | Đánh giá khả năng và tác động trước kiểm soát |
-| Biện pháp kiểm soát | Phòng ngừa, phát hiện, giảm thiểu và khôi phục |
-| Hoạt động kiểm chứng | Kịch bản, dữ liệu, môi trường, phiên bản và tiêu chí đạt |
-| Bằng chứng | Kết quả, liên kết báo cáo, thời điểm và người xác nhận |
-| Giới hạn bằng chứng | Phần chưa bao phủ, giả định và độ không chắc chắn |
-| Rủi ro còn lại | Đánh giá khả năng, tác động và lý do sau kiểm soát |
-| Chỉ báo và ngưỡng | Nguồn dữ liệu, mức nền, cảnh báo và ngưỡng hành động |
-| Kế hoạch xử lý | Hành động, chủ sở hữu, thời hạn và tiêu chí hoàn tất |
-| Chấp thuận | Người có thẩm quyền, lý do, phạm vi và ngày quyết định |
-| Điều kiện xem xét lại | Sự kiện kích hoạt, thời điểm rà soát hoặc ngày hết hạn |
-| Trạng thái | Mở, đang xử lý, chấp nhận có điều kiện, đã giảm thiểu hoặc đóng |
+| ID and name | Unique identifier, short risk title |
+| Related quality objective | Needs, requirements, or goals potentially affected |
+| Risk statement | Cause, event that may occur, and consequence |
+| Scope | Components, flows, users, data, version, and environment |
+| Inherent risk | Likelihood and impact rating pre-control |
+| Control measures | Preventive, detective, mitigating, and recovery measures |
+| Verification activities | Scenarios, data, environment, version, and pass criteria |
+| Evidence | Results, report links, timestamps, and verifier |
+| Evidence limitations | Uncovered areas, assumptions, and uncertainty |
+| Residual risk | Post-control likelihood, impact, and rationale |
+| Indicators and thresholds | Data source, baseline, warning, and action thresholds |
+| Treatment plan | Actions, owner, deadline, and completion criteria |
+| Approval | Authorized person, rationale, scope, and decision date |
+| Re-review conditions | Trigger events, review timing, or expiration date |
+| Status | Open, in progress, conditionally accepted, mitigated, or closed |
 
-Ví dụ bản ghi rút gọn:
+Condensed record example:
 
 ```yaml
 id: RISK-PAY-007
-title: "Giao dịch thanh toán có thể chưa rõ trạng thái sau timeout"
-statement: "Do phản hồi từ nhà cung cấp có thể đến trễ, trạng thái giao dịch có thể không đồng bộ, dẫn đến đối soát chậm hoặc xử lý lặp."
+title: "Payment transaction status may remain unknown after timeout"
+statement: "Due to provider responses potentially arriving late, transaction statuses may fall out of sync, leading to delayed reconciliation or duplicate processing."
 inherent_risk:
   likelihood: medium
   impact: critical
 controls:
-  - "Idempotency key cho yêu cầu tạo giao dịch"
-  - "Đối soát trạng thái và xử lý webhook lặp"
+  - "Idempotency key for transaction creation requests"
+  - "Status reconciliation and duplicate webhook handling"
 verification:
-  - "Kiểm thử timeout, retry và webhook đến trễ"
-  - "Đối chiếu nhật ký giao dịch với kết quả nhà cung cấp"
-evidence_limit: "Chưa mô phỏng đầy đủ sự cố diện rộng và webhook sai thứ tự từ nhà cung cấp thật."
+  - "Test timeouts, retries, and delayed webhooks"
+  - "Cross-check transaction logs against provider results"
+evidence_limit: "Widespread outages and out-of-order webhooks from the live provider are not fully simulated."
 residual_risk:
   likelihood: low
   impact: critical
   decision: conditional_acceptance
 indicators:
-  - "Tỷ lệ giao dịch ở trạng thái chưa rõ"
-  - "Số giao dịch không khớp đối soát"
-action_threshold: "Vượt ngưỡng vận hành đã được chủ dịch vụ phê duyệt"
+  - "Rate of transactions in undetermined status"
+  - "Count of reconciliation mismatches"
+action_threshold: "Exceeds operational threshold approved by service owner"
 owner: "Payment service owner"
-review_trigger: "Thay đổi API nhà cung cấp hoặc sự cố thanh toán nghiêm trọng"
+review_trigger: "Provider API changes or severe payment incidents"
 ```
 
-Ví dụ YAML chỉ minh họa cấu trúc. Mức `likelihood` và `impact`, ngưỡng hành động, chủ sở hữu và quyết định chấp nhận phải được xác định bằng dữ liệu và chính sách thực tế của tổ chức. Không sao chép mức rủi ro ví dụ thành đánh giá chính thức.
+The YAML example illustrates structure only. `likelihood` and `impact` levels, action thresholds, owners, and acceptance decisions must be determined from real organizational data and policies. Do not copy example risk ratings into official assessments.
 
-## 10. Rà soát định kỳ và báo cáo trạng thái
+## 10. Periodic Reviews and Status Reporting
 
-Rủi ro còn lại cần được xem xét ở các thời điểm có ý nghĩa với vòng đời sản phẩm:
+Residual risk needs review at meaningful points in the product lifecycle:
 
-- Trước cổng quyết định phát hành, khi tổng hợp bằng chứng và các ngoại lệ.
-- Sau triển khai, khi dữ liệu thực tế bắt đầu cho thấy hành vi của sản phẩm.
-- Trong các buổi rà soát chất lượng, độ tin cậy hoặc an toàn định kỳ.
-- Sau sự cố, lỗi nghiêm trọng, thay đổi kiến trúc hoặc thay đổi phụ thuộc.
-- Trước khi hết hạn một quyết định chấp nhận rủi ro có điều kiện.
-- Khi thay đổi nhóm người dùng, quy mô tải, phạm vi dữ liệu hoặc nghĩa vụ pháp lý.
+- Before release decision gates, when summarizing evidence and exceptions.
+- Post-deployment, as live data starts revealing real product behavior.
+- During periodic quality, reliability, or safety reviews.
+- After incidents, severe bugs, architectural changes, or dependency changes.
+- Before a conditional risk acceptance expires.
+- When user groups, load scale, data scope, or legal obligations change.
 
-Báo cáo trạng thái nên tập trung vào thay đổi kể từ lần rà soát trước: rủi ro mới, rủi ro tăng/giảm, kiểm soát mất hiệu lực, chỉ báo vượt ngưỡng, hành động quá hạn và quyết định cần cấp có thẩm quyền. Không chỉ báo cáo số lượng rủi ro mở hoặc đóng; một rủi ro nghiêm trọng có thể quan trọng hơn nhiều rủi ro thấp.
+Status reports should focus on changes since the previous review: new risks, rising/falling risks, failing controls, breached indicators, overdue actions, and decisions needing authorized sign-off. Do not merely count open or closed risks; one critical risk can outweigh many low ones.
 
-Khi đóng rủi ro, cần ghi căn cứ: nguyên nhân đã bị loại bỏ, kiểm soát được xác nhận hiệu quả, phạm vi không còn tồn tại hoặc rủi ro đã được chuyển thành một vấn đề được quản lý theo quy trình khác. Không đóng chỉ vì đã hoàn thành một hoạt động kiểm thử hoặc vì không còn ai nhắc đến rủi ro.
+When closing a risk, document the basis: cause eliminated, control confirmed effective, scope retired, or risk converted into an issue managed under another workflow. Do not close merely because one test activity finished or nobody brings it up anymore.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-- **Cho rằng kiểm thử đạt nghĩa là không còn rủi ro:** mọi hoạt động kiểm chứng đều có giới hạn về phạm vi, dữ liệu và môi trường.
-- **Đồng nhất rủi ro còn lại với lỗi chưa sửa:** rủi ro còn bao gồm tình huống chưa xảy ra và khoảng trống bằng chứng.
-- **Hạ mức rủi ro mà không có căn cứ:** số ca đạt tăng không tự chứng minh xác suất lỗi đã giảm.
-- **Không ghi giới hạn kiểm chứng:** người đọc có thể hiểu nhầm bằng chứng chỉ áp dụng cho một kịch bản là bảo đảm cho mọi điều kiện.
-- **Dùng điểm số giả chính xác:** con số không có dữ liệu hỗ trợ tạo cảm giác chắc chắn sai lệch.
-- **Theo dõi chỉ báo nhưng không có ngưỡng hoặc người xử lý:** tín hiệu không dẫn đến hành động kịp thời.
-- **Chỉ theo dõi chỉ báo kết quả:** nhóm phát hiện vấn đề sau khi hậu quả đã xảy ra mà bỏ qua tín hiệu cảnh báo sớm.
-- **Chấp nhận rủi ro vô thời hạn:** điều kiện vận hành và mức phơi nhiễm có thể thay đổi sau quyết định.
-- **Không cập nhật sau thay đổi hoặc sự cố:** đánh giá cũ không còn phản ánh sản phẩm hiện tại.
-- **Để người kiểm thử tự chấp nhận mọi rủi ro:** quyết định cần đúng thẩm quyền và có trách nhiệm nghiệp vụ/kỹ thuật phù hợp.
+- **Assuming passing tests mean zero risk:** every verification has limits in scope, data, and environment.
+- **Equating residual risk with unfixed bugs:** risk also covers unrealized scenarios and evidence gaps.
+- **Lowering risk levels without evidence:** rising pass counts do not automatically prove failure probability dropped.
+- **Failing to note verification limits:** readers may mistake evidence from one scenario as a guarantee across all conditions.
+- **Using fake-precision scores:** numbers lacking data backing create misleading certainty.
+- **Tracking indicators without thresholds or responders:** signals fail to trigger timely action.
+- **Tracking only lagging indicators:** teams discover problems after damage occurs while missing early warnings.
+- **Accepting risks indefinitely:** operating conditions and exposure can shift after approval.
+- **Failing to update after changes or incidents:** stale assessments no longer reflect the live product.
+- **Letting testers unilaterally accept all risks:** decisions require proper authority and matching business/technical accountability.
 
-## 12. Checklist theo dõi rủi ro còn lại
+## 12. Residual Risk Tracking Checklist
 
-- [ ] Rủi ro được mô tả bằng nguyên nhân, sự kiện có thể xảy ra và hậu quả.
-- [ ] Phạm vi, người dùng, dữ liệu, phiên bản và môi trường bị ảnh hưởng được xác định.
-- [ ] Rủi ro vốn có và rủi ro còn lại được phân biệt.
-- [ ] Biện pháp kiểm soát đã được triển khai và có bằng chứng về hiệu quả.
-- [ ] Kết quả kiểm chứng nêu rõ điều kiện chạy, phạm vi bao phủ và giới hạn.
-- [ ] Khả năng xảy ra, tác động và mức độ không chắc chắn được đánh giá có căn cứ.
-- [ ] Rủi ro còn lại được so sánh với ngưỡng chấp nhận và yêu cầu bắt buộc.
-- [ ] Chỉ báo, nguồn dữ liệu, mức nền, ngưỡng cảnh báo và ngưỡng hành động đã được xác định.
-- [ ] Mỗi chỉ báo có chủ sở hữu, thời gian phản hồi và hành động tương ứng.
-- [ ] Kế hoạch xử lý có người phụ trách, thời hạn và tiêu chí hoàn tất.
-- [ ] Quyết định chấp nhận có đúng thẩm quyền, phạm vi và thời hạn.
-- [ ] Có điều kiện kích hoạt rà soát lại sau thay đổi hoặc sự cố.
-- [ ] Hồ sơ được cập nhật và liên kết với quyết định phát hành/vận hành.
+- [ ] Risk is described by cause, event that may occur, and consequence.
+- [ ] Affected scope, users, data, versions, and environments are identified.
+- [ ] Inherent risk and residual risk are distinguished.
+- [ ] Controls are deployed and backed by effectiveness evidence.
+- [ ] Verification results state run conditions, coverage scope, and limitations.
+- [ ] Likelihood, impact, and uncertainty are assessed with sound rationale.
+- [ ] Residual risk is compared against acceptance thresholds and mandatory requirements.
+- [ ] Indicators, data sources, baselines, warning thresholds, and action thresholds are defined.
+- [ ] Each indicator has an owner, response time, and corresponding action.
+- [ ] Treatment plans have owners, deadlines, and completion criteria.
+- [ ] Acceptance decisions have proper authority, scope, and timeframes.
+- [ ] Re-review triggers exist following changes or incidents.
+- [ ] Records are updated and linked to release/operational decisions.
 
-## Kết luận
+## Conclusion
 
-Theo dõi rủi ro còn lại sau kiểm chứng đòi hỏi đánh giá cả hiệu quả lẫn giới hạn của các biện pháp đã thực hiện. Nhóm cần liên kết rủi ro với kiểm soát, hoạt động xác nhận, bằng chứng và chỉ báo vận hành; đánh giá lại khả năng xảy ra cùng tác động; xác định ngưỡng và người chịu trách nhiệm; đồng thời ghi rõ quyết định chấp nhận hoặc xử lý thêm. Nhờ đó, kết quả kiểm thử trở thành căn cứ cho quyết định phát hành và quản lý chất lượng liên tục, thay vì một báo cáo đạt/trượt tách rời khỏi rủi ro thực tế.
+Tracking residual risk after verification requires evaluating both the effectiveness and the limitations of executed measures. The team must link risks to controls, validation activities, evidence, and operational indicators; re-evaluate likelihood and impact; define thresholds and accountable owners; and explicitly record acceptance or further treatment decisions. As a result, test outcomes serve as a foundation for release decisions and continuous quality management, rather than a pass/fail report detached from real-world risks.

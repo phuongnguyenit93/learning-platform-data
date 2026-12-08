@@ -1,125 +1,125 @@
-# Khai thác trường hợp đặc biệt để có lời giải hiệu quả
+# Exploiting Special Cases for Efficient Solutions
 
-## 1. Một bài toán khó nói chung vẫn có thể dễ trên một lớp đầu vào
+## 1. A generally hard problem can still be easy on an input subclass
 
-Trong **lý thuyết độ khó bài toán** và thiết kế thuật toán, một bài toán có thể rất khó ở **trường hợp tổng quát**, nhưng giải nhanh trên những đầu vào có cấu trúc đặc biệt. Việc nhận ra và chứng minh cấu trúc ấy thường quan trọng không kém việc nghĩ ra thuật toán.
+In **problem hardness theory** and algorithm design, a problem can be very hard in the **general case**, yet solvable quickly on inputs with special structure. Recognizing and proving that structure is often just as important as inventing the algorithm itself.
 
-Ví dụ tiêu biểu:
+Representative examples:
 
-- **Minimum Vertex Cover** (phủ đỉnh nhỏ nhất) trên đồ thị vô hướng tổng quát là bài toán tối ưu **NP-hard**; nhưng trên **cây**, có quy hoạch động giải chính xác trong **O(n)**.
-- **3-SAT** là NP-complete, nhưng **2-SAT** giải được trong **O(n+m)** bằng đồ thị kéo theo và thành phần liên thông mạnh, với n biến và m mệnh đề.
-- **Đường đi đơn dài nhất** trên đồ thị tổng quát là bài toán khó; trên **đồ thị có hướng không chu trình (DAG)**, quy hoạch động theo thứ tự tô-pô tìm đường đi dài nhất trong **O(V+E)**.
-- **Subset Sum** với các số nguyên không âm có thuật toán **O(nS)** theo tổng đích S. Điều này có thể hiệu quả khi S nhỏ, nhưng là **giả đa thức (pseudo-polynomial)**, không tự động là đa thức theo số bit đầu vào.
-- Nhiều bài toán khó với kích thước n lớn nhưng có **tham số k nhỏ** có thể giải bằng thuật toán **FPT** thời gian f(k)·poly(n), chẳng hạn nhánh cận theo kích thước phủ đỉnh k.
+- **Minimum Vertex Cover** on general undirected graphs is an **NP-hard** optimization problem; yet on **trees**, dynamic programming solves it exactly in **O(n)**.
+- **3-SAT** is NP-complete, yet **2-SAT** is solvable in **O(n+m)** using an implication graph and strongly connected components, with n variables and m clauses.
+- **Longest simple path** on general graphs is hard; on **directed acyclic graphs (DAGs)**, dynamic programming in topological order finds the longest path in **O(V+E)**.
+- **Subset Sum** with nonnegative integers has an **O(nS)** algorithm by target sum S. This can be effective when S is small, yet it is **pseudo-polynomial**, not automatically polynomial in input bit length.
+- Many hard problems with large n yet **small parameter k** can be solved by an **FPT** algorithm in f(k)·poly(n) time, such as branching by vertex cover size k.
 
-Tư duy chính:
+Core mindset:
 
 ~~~text
-Bai toan tong quat
+General problem
         |
         v
-Tim rang buoc co cau truc / tham so nho / mien gia tri hep
+Find structural constraint / small parameter / narrow value range
         |
         v
-Chung minh dau vao dap ung rang buoc
+Prove input satisfies the constraint
         |
         v
-Chon thuat toan chuyen biet + chung minh dung
+Choose specialized algorithm + prove correctness
         |
         v
-Phan tich do phuc tap tren lop dau vao do
+Analyze complexity on that input class
 ~~~
 
-**Không được đánh đồng** “khó trong trường hợp tổng quát” với “mọi đầu vào đều khó”. Cũng không được suy luận ngược rằng giải nhanh một lớp con đã giải được bài toán tổng quát.
+**Do not equate** “hard in general” with “every input is hard.” Nor should one reason backward that solving a subclass quickly solves the general problem.
 
-### Hai câu hỏi bắt buộc
+### Two mandatory questions
 
-1. Cấu trúc đặc biệt là **giả thiết được đề bảo đảm** hay là điều kiện cần **kiểm tra trên input**?
-2. Thuật toán chuyên biệt có **bảo toàn mục tiêu và định nghĩa nghiệm** của bài gốc hay chỉ giải một bài toán gần giống?
+1. Is the special structure a **guaranteed problem assumption** or a condition that must be **checked on the input**?
+2. Does the specialized algorithm **preserve the objective and solution definition** of the original problem, or solve only a similar-looking problem?
 
-Bài này lấy **Minimum Vertex Cover trên cây** làm ví dụ xuyên suốt, với một chương trình Java 17 hoàn chỉnh và kiểm thử vét cạn độc lập.
+This lesson uses **Minimum Vertex Cover on trees** as its running example, with a complete Java 17 program and independent brute-force testing.
 
-## 2. Hiểu đúng các phát biểu P, NP, NP-hard và NP-complete
+## 2. Understanding P, NP, NP-hard, and NP-complete statements accurately
 
-Một bài toán **quyết định** yêu cầu câu trả lời YES/NO. Ví dụ:
+A **decision** problem requires a YES/NO answer. For example:
 
 ~~~text
 VERTEX COVER DECISION
 
-Input: do thi G=(V,E), so nguyen k.
-Question: co ton tai tap dinh C, |C|<=k,
-          sao cho moi canh co it nhat mot dau mut trong C?
+Input: graph G=(V,E), integer k.
+Question: does there exist vertex set C, |C|<=k,
+          such that every edge has at least one endpoint in C?
 ~~~
 
-Bài toán này là **NP-complete** trên đồ thị vô hướng tổng quát. Bài toán **tối ưu** tìm |C| nhỏ nhất là **NP-hard**.
+This problem is **NP-complete** on general undirected graphs. The **optimization** problem finding the smallest |C| is **NP-hard**.
 
-- **P:** các bài toán quyết định giải được trong thời gian đa thức bằng thuật toán xác định.
-- **NP:** có thể kiểm chứng chứng nhận YES trong thời gian đa thức theo kích thước input.
-- **NP-hard:** khó ít nhất như các bài toán trong NP theo kiểu phép quy dẫn được định nghĩa; không nhất thiết bản thân là bài toán quyết định thuộc NP.
-- **NP-complete:** vừa thuộc NP vừa NP-hard.
+- **P:** decision problems solvable in polynomial time by a deterministic algorithm.
+- **NP:** YES certificates can be verified in polynomial time in input size.
+- **NP-hard:** at least as hard as problems in NP under the defined reduction; not necessarily itself a decision problem in NP.
+- **NP-complete:** both in NP and NP-hard.
 
-**P so với NP vẫn là vấn đề chưa được giải quyết.** Vì vậy, nói “NP-hard nên chắc chắn không có thuật toán đa thức” là **không có cơ sở chứng minh hiện nay**. Cách diễn đạt đúng là chưa biết thuật toán đa thức tổng quát cho các bài toán NP-complete và một thuật toán như vậy sẽ kéo theo P=NP.
+**P versus NP remains unsolved.** Thus saying “NP-hard so no polynomial algorithm can exist” has **no current proof basis**. The accurate phrasing is that no general polynomial-time algorithm is known for NP-complete problems, and having one would imply P=NP.
 
-### Độ khó đo theo kích thước mã hóa
+### Hardness is measured by encoding size
 
-Tính chất đa thức được tính theo **độ dài biểu diễn input**, không chỉ giá trị số học của một tham số.
+Polynomiality is measured in **input representation length**, not merely the numeric value of one parameter.
 
-Ví dụ:
+Example:
 
 ~~~text
 S = 1,000,000,000
 
-Do dai ma nhi phan cua S chi khoang 30 bit,
-nhung mang boolean dp[0..S] can hon mot ty vi tri.
+Binary encoding length of S is only about 30 bits,
+yet boolean array dp[0..S] needs over one billion entries.
 ~~~
 
-Do đó O(nS) không được gọi là đa thức theo độ dài bit của S khi S có thể tăng theo lũy thừa của độ dài input.
+Hence O(nS) cannot be called polynomial in the bit length of S when S can grow exponentially in input length.
 
-### Hạn chế miền input thay đổi bài toán thế nào?
+### How does restricting the input domain change the problem?
 
-Bài toán tổng quát cho phép mọi G. Bài toán “VERTEX COVER trên cây” chỉ cho phép G là cây. Đây là một **lớp input con** có tính chất rất mạnh (không chu trình, một đường đơn duy nhất nối hai đỉnh). Một thuật toán đa thức trên lớp con ấy không mâu thuẫn với NP-hard của bài toán tổng quát.
+The general problem allows any G. “VERTEX COVER on trees” allows only G that are trees. That is a **input subclass** with a very strong property (acyclic, unique simple path between any two vertices). A polynomial-time algorithm on that subclass does not contradict NP-hardness of the general problem.
 
-### Bảng phân biệt
+### Distinction table
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or false? | Explanation |
 | --- | --- | --- |
-| General Vertex Cover là NP-hard | Đúng | Bài tối ưu tổng quát |
-| Vertex Cover trên cây giải được tuyến tính | Đúng | Tree DP |
-| NP-hard có nghĩa mọi instance đều chậm | Sai | Nhiều instance/lớp con dễ |
-| Có thuật toán O(n) trên cây thì general Vertex Cover thuộc P | Sai | Chưa xử lý đồ thị có chu trình |
-| Mọi thuật toán O(nS) đều đa thức theo bit input | Sai | S có thể rất lớn |
-| Có nghiệm đúng trên input “hầu hết là cây” thì luôn đúng | Sai | Chỉ cần một chu trình đã có thể phá giả thiết DP |
+| General Vertex Cover is NP-hard | True | General optimization problem |
+| Vertex Cover on trees solves in linear time | True | Tree DP |
+| NP-hard means every instance is slow | False | Many instances/subclasses are easy |
+| Having O(n) on trees puts general Vertex Cover in P | False | Does not handle graphs with cycles |
+| Every O(nS) algorithm is polynomial in input bits | False | S can be huge |
+| An algorithm correct on “almost tree” inputs is always right | False | Even one cycle can break DP assumptions |
 
-## 3. Những dạng trường hợp đặc biệt hay đem lại lợi ích
+## 3. Types of special cases that often yield gains
 
-Khi tiếp cận bài toán khó, kiểm tra các dạng ràng buộc sau:
+When facing a hard problem, check for these constraint types:
 
-1. **Cấu trúc đồ thị:** cây, rừng, DAG, hai phía, bậc tối đa nhỏ, ít chu trình, treewidth nhỏ.
-2. **Ràng buộc độ dài logic:** mỗi mệnh đề chứa tối đa hai literal (2-SAT) thay vì CNF tùy ý.
-3. **Kích thước tham số:** số đỉnh cần chọn k, số lần sửa, số nhóm, số tài nguyên đặc biệt.
-4. **Miền số nhỏ:** tổng S, capacity W, độ dài thời gian hay khoảng giá trị nhỏ cho DP dạng bảng.
-5. **Dữ liệu đã có thứ tự:** đã sort, khoảng không giao, tính đơn điệu, thứ tự tô-pô.
-6. **Tính chất đại số:** đơn điệu, lồi, tuyến tính, ma trận đặc biệt, phép toán có nghịch đảo.
-7. **Bài toán chỉ cần một dạng đầu ra yếu hơn:** tìm nghiệm bất kỳ thay vì tối ưu, xấp xỉ thay vì exact (phải được đề cho phép).
-8. **Các thành phần độc lập:** có thể giải riêng từng thành phần liên thông, sau đó ghép nghiệm.
+1. **Graph structure:** tree, forest, DAG, bipartite, small max degree, few cycles, small treewidth.
+2. **Logical length constraints:** each clause has at most two literals (2-SAT) instead of arbitrary CNF.
+3. **Parameter size:** vertices to pick k, edits allowed, groups, special resources.
+4. **Small numeric range:** sum S, capacity W, time span, or small value domain for table DP.
+5. **Pre-ordered data:** already sorted, non-overlapping intervals, monotonicity, topological order.
+6. **Algebraic properties:** monotonicity, convexity, linearity, special matrices, invertible operations.
+7. **Weaker output required:** any valid solution instead of optimum, approximation instead of exact (must be permitted by the prompt).
+8. **Independent components:** solve each connected component separately, then combine.
 
-Nhưng **không phải mọi ràng buộc đều làm bài toán dễ**. Ví dụ một đồ thị thưa vẫn có thể chứa các cấu trúc khó; chỉ ít cạnh hơn không tự tạo tính chất tree hay DAG.
+Yet **not every constraint makes a problem easy**. For example, a sparse graph can still harbor hard substructures; merely having fewer edges does not create tree or DAG properties.
 
-### Phân biệt “đặc biệt” với “nhỏ”
+### Distinguishing “special” from “small”
 
-Nếu n≤20, có thể liệt kê 2ⁿ tập con và kết quả có thể đủ nhanh trong một bài thực tế. Nhưng đó là khai thác **giới hạn kích thước**, không phải chứng minh rằng bài toán tổng quát đã chuyển thành P.
+If n≤20, enumerating 2ⁿ subsets may be fast enough in practice. Yet that exploits a **size limit**, not a proof that the general problem turned into P.
 
-Ngược lại, nếu G là cây, n có thể lên tới hàng trăm nghìn và thuật toán O(n) vẫn có cơ sở rõ ràng.
+Conversely, if G is a tree, n can reach hundreds of thousands while an O(n) algorithm remains well-grounded.
 
-### Cần bảo toàn đầu ra
+### Output must be preserved
 
-Một trường hợp đặc biệt phải dẫn tới **đúng nghiệm cho đầu vào thuộc lớp đó**. Không được tùy tiện xóa cạnh để làm đồ thị thành cây rồi áp dụng tree DP; nghiệm của cây đã xóa cạnh có thể không phủ được các cạnh bị xóa.
+A special case must yield **the exact right solution for inputs in that class**. Never arbitrarily delete edges to turn a graph into a tree and then run tree DP; the tree solution after deleting edges may fail to cover the deleted edges.
 
-## 4. Ví dụ trung tâm: Minimum Vertex Cover
+## 4. Central example: Minimum Vertex Cover
 
-Cho đồ thị vô hướng G=(V,E), một tập C⊆V là **vertex cover** nếu **mỗi cạnh** (u,v)∈E có **u∈C hoặc v∈C**.
+Given an undirected graph G=(V,E), a set C⊆V is a **vertex cover** if **every edge** (u,v)∈E satisfies **u∈C or v∈C**.
 
-Mục tiêu tối ưu là tìm tập C có số đỉnh nhỏ nhất:
+The optimization objective is to find C with the fewest vertices:
 
 ~~~text
 minimize |C|
@@ -129,92 +129,92 @@ subject to:
       u in C OR v in C
 ~~~
 
-### Ví dụ đường đi
+### Path example
 
 ~~~text
 0 -- 1 -- 2 -- 3 -- 4
 ~~~
 
-Một phủ đỉnh tối ưu là {1,3}, kích thước 2. Mỗi cạnh đều có ít nhất một đầu mút thuộc {1,3}.
+An optimal vertex cover is {1,3}, size 2. Every edge has at least one endpoint in {1,3}.
 
-Lưu ý:
+Notes:
 
-- Không yêu cầu **cả hai** đầu mút thuộc C; chỉ **ít nhất một**.
-- Không yêu cầu các đỉnh trong C liên thông với nhau.
-- Đây là **vertex cover**, không phải **edge cover**, **independent set** hay **dominating set**.
-- Với n≥1 và không có cạnh, tập rỗng là một vertex cover tối ưu kích thước 0.
+- Does not require **both** endpoints in C; only **at least one**.
+- Vertices in C do not need to be connected to each other.
+- This is **vertex cover**, not **edge cover**, **independent set**, or **dominating set**.
+- For n≥1 with no edges, the empty set is an optimal vertex cover of size 0.
 
-### Bài tổng quát khó ở đâu?
+### Where is the general problem hard?
 
-Trên đồ thị có chu trình và cấu trúc tùy ý, quyết định chọn một đỉnh có thể ảnh hưởng đến nhiều cạnh chéo giữa các vùng. Không có một cách tách cây cha–con tự nhiên để mỗi nhánh độc lập sau khi cố định trạng thái của nút cha.
+On graphs with cycles and arbitrary structure, choosing one vertex can affect many cross-edges across regions. There is no natural parent–child tree split making branches independent once a parent's state is fixed.
 
-Bài toán quyết định “có phủ đỉnh kích thước ≤k không?” là NP-complete, còn việc tối thiểu hóa số đỉnh là NP-hard.
+The decision problem “is there a vertex cover of size ≤k?” is NP-complete, and minimizing vertex count is NP-hard.
 
-### Khi đồ thị là cây
+### When the graph is a tree
 
-Cây là đồ thị vô hướng **liên thông và không chu trình**. Cây có n đỉnh thì có đúng n−1 cạnh (với n≥1), và mỗi cặp đỉnh có một đường đi đơn duy nhất.
+A tree is a **connected, acyclic** undirected graph. A tree with n vertices has exactly n−1 edges (for n≥1), and every pair of vertices has a unique simple path.
 
-Ta có thể chọn một đỉnh bất kỳ làm **gốc** (ví dụ 0), tạo quan hệ cha–con. Nếu biết trạng thái có/chưa chọn của một đỉnh v, mọi cây con của các con của v trở nên **độc lập** cho mục tiêu phủ cạnh: giữa hai cây con không có cạnh nối ngang.
+We can pick an arbitrary vertex as **root** (e.g., 0), establishing parent–child relationships. Once whether vertex v is picked or not is fixed, the subtrees of v's children become **independent** for covering edges: no cross-edges connect two different subtrees.
 
-Đây chính là tính chất cấu trúc làm xuất hiện lời giải DP tuyến tính.
+This structural property gives rise to a linear-time DP solution.
 
-## 5. Quy hoạch động hai trạng thái trên cây
+## 5. Two-state dynamic programming on trees
 
-Chọn gốc 0 và xét mỗi đỉnh v cùng cây con của nó. Định nghĩa:
-
-~~~text
-dp0[v] = so dinh it nhat de phu moi canh
-         o trong cay con goc v,
-         VOI dieu kien v KHONG DUOC CHON
-
-dp1[v] = so dinh it nhat de phu moi canh
-         o trong cay con goc v,
-         VOI dieu kien v DUOC CHON
-~~~
-
-Hai trạng thái này đã cố định việc chọn v, nên có thể ghép các phương án tối ưu của cây con.
-
-### Trường hợp v không được chọn
-
-Với mỗi cạnh (v,u), u là con của v. Nếu v không thuộc C thì **u bắt buộc thuộc C** để phủ cạnh (v,u).
+Root at 0 and consider each vertex v with its subtree. Define:
 
 ~~~text
-dp0[v] = SUM_{u la con cua v} dp1[u]
+dp0[v] = minimum vertices to cover all edges
+         inside subtree rooted at v,
+         GIVEN v IS NOT CHOSEN
+
+dp1[v] = minimum vertices to cover all edges
+         inside subtree rooted at v,
+         GIVEN v IS CHOSEN
 ~~~
 
-### Trường hợp v được chọn
+These two states fix the choice at v, allowing optimal child subtree solutions to be combined.
 
-Nếu v thuộc C, mọi cạnh (v,u) đã được phủ tại v, nên mỗi u có thể chọn hoặc không, miễn phần cây con bên dưới được phủ tối ưu:
+### Case where v is not chosen
+
+For every edge (v,u) where u is a child of v: if v∉C, then **u must belong to C** to cover edge (v,u).
+
+~~~text
+dp0[v] = SUM_{u is a child of v} dp1[u]
+~~~
+
+### Case where v is chosen
+
+If v∈C, every edge (v,u) is already covered at v, so each child u may be chosen or not, as long as its subtree below is covered optimally:
 
 ~~~text
 dp1[v] = 1
-       + SUM_{u la con cua v} min(dp0[u], dp1[u])
+       + SUM_{u is a child of v} min(dp0[u], dp1[u])
 ~~~
 
-Số 1 là chi phí chọn chính v.
+The 1 is the cost of choosing v itself.
 
-### Lá và cây chỉ có một đỉnh
+### Leaves and single-vertex tree
 
-Với lá v không có con:
+For a leaf v with no children:
 
 ~~~text
 dp0[v] = 0
 dp1[v] = 1
 ~~~
 
-Không có cạnh nào trong cây con gồm một đỉnh; nếu không chọn v thì cần 0 đỉnh. Nếu buộc chọn v thì cần 1 đỉnh.
+There are no edges inside a single-vertex subtree; skipping v needs 0 vertices. Forcing v needs 1 vertex.
 
-### Kết quả tại gốc
+### Result at the root
 
 ~~~text
 minVertexCoverSize = min(dp0[root], dp1[root])
 ~~~
 
-Nếu cần **trả cả tập đỉnh**, phải truy vết lựa chọn phù hợp trạng thái tối ưu từ gốc xuống các con, không chỉ in kích thước.
+If **returning the vertex set itself** is required, reconstruct choices matching optimal states from root down to children, rather than printing only the size.
 
-## 6. Mô phỏng trên một cây cụ thể
+## 6. Walkthrough on a concrete tree
 
-Cây có 7 đỉnh:
+Tree with 7 vertices:
 
 ~~~text
         0
@@ -224,20 +224,20 @@ Cây có 7 đỉnh:
     3  4 5  6
 ~~~
 
-Danh sách cạnh:
+Edge list:
 
 ~~~text
 (0,1), (0,2), (1,3), (1,4), (2,5), (2,6)
 ~~~
 
-Lấy 0 làm gốc. Các lá 3,4,5,6 đều có:
+Root at 0. Leaves 3,4,5,6 all have:
 
 ~~~text
 dp0[leaf]=0
 dp1[leaf]=1
 ~~~
 
-Với v=1, có hai con 3,4:
+For v=1, with children 3,4:
 
 ~~~text
 dp0[1] = dp1[3] + dp1[4] = 1+1 = 2
@@ -248,9 +248,9 @@ dp1[1] = 1 + min(dp0[3],dp1[3])
        = 1
 ~~~
 
-Với v=2 tương tự: dp0[2]=2, dp1[2]=1.
+For v=2 similarly: dp0[2]=2, dp1[2]=1.
 
-Tại gốc v=0:
+At root v=0:
 
 ~~~text
 dp0[0] = dp1[1] + dp1[2]
@@ -261,27 +261,27 @@ dp1[0] = 1 + min(2,1) + min(2,1)
        = 3
 ~~~
 
-Bảng DP:
+DP table:
 
-| Đỉnh | dp0 (không chọn đỉnh) | dp1 (chọn đỉnh) |
+| Vertex | dp0 (skip vertex) | dp1 (pick vertex) |
 | ---: | ---: | ---: |
 | 3,4,5,6 | 0 | 1 |
 | 1 | 2 | 1 |
 | 2 | 2 | 1 |
 | 0 | 2 | 3 |
 
-Vì dp0[0] nhỏ hơn dp1[0], phương án tối ưu **không chọn 0**. Khi đó cả 1 và 2 buộc phải chọn:
+Since dp0[0] is smaller than dp1[0], the optimal plan **skips 0**. Then both 1 and 2 must be chosen:
 
 ~~~text
 C = {1,2}
 |C| = 2
 ~~~
 
-Mỗi cạnh có ít nhất một đầu mút 1 hoặc 2. Không có nghiệm kích thước 1 vì một đỉnh không thể phủ đồng thời các cạnh thuộc hai nhánh sâu. DP đã chứng minh một cách tổng quát rằng kích thước tối ưu là 2.
+Every edge has at least one endpoint in {1,2}. No size-1 solution exists because one vertex cannot simultaneously cover edges in two deep branches. DP proves generally that the optimal size is 2.
 
-### Ví dụ đường đi và ngôi sao
+### Path and star examples
 
-Đường đi năm đỉnh:
+Five-vertex path:
 
 ~~~text
 0 -- 1 -- 2 -- 3 -- 4
@@ -290,7 +290,7 @@ optimal C={1,3}
 size=2
 ~~~
 
-Ngôi sao sáu đỉnh có 0 nối với 1,2,3,4,5:
+Six-vertex star with 0 connected to 1,2,3,4,5:
 
 ~~~text
        1
@@ -303,26 +303,26 @@ optimal C={0}
 size=1
 ~~~
 
-Hai cây đều có n−1 cạnh, nhưng cấu trúc khác nhau tạo ra nghiệm tối ưu khác nhau. Đây là ví dụ tại sao không thể quyết định bằng một quy tắc tham lam đơn giản như “cứ lấy lá”, nếu không chứng minh.
+Both trees have n−1 edges, yet different structures produce different optimal covers. This shows why one cannot rely on a simple greedy rule like “always pick leaves” without proof.
 
-## 7. Truy vết tập đỉnh tối ưu và xử lý hòa
+## 7. Reconstructing the optimal vertex set and tie-breaking
 
-Chỉ biết dp0[root] và dp1[root] cho kích thước tối ưu, chưa đủ để trả tập đỉnh.
+Knowing only dp0[root] and dp1[root] gives optimal size, insufficient to return the vertex set.
 
-Gọi `take[v]` là việc chọn đỉnh v. Tại gốc:
+Let `take[v]` denote whether vertex v is chosen. At the root:
 
 ~~~text
 take[root] = (dp1[root] < dp0[root])
 ~~~
 
-Bài này chọn quy tắc **ưu tiên không chọn** nếu hai trạng thái bằng nhau; đây chỉ là một tie-break hợp lệ, không phải điều kiện tối ưu bắt buộc.
+This lesson chooses the rule **prefer not taking** on ties; that is merely one valid tie-breaker, not a mandatory optimality condition.
 
-Sau đó đi từ cha xuống con:
+Then traverse parent-before-child:
 
-- Nếu cha **không được chọn**, con **bắt buộc được chọn** để phủ cạnh nối cha–con.
-- Nếu cha **được chọn**, con có thể chọn trạng thái chi phí nhỏ hơn: chọn khi dp1[con]<dp0[con], không chọn nếu ngược lại hoặc hòa.
+- If parent is **not chosen**, child **must be chosen** to cover the parent–child edge.
+- If parent **is chosen**, child can take whichever state has lower cost: pick if dp1[child]<dp0[child], skip otherwise or on ties.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 take[root] = dp1[root] < dp0[root]
@@ -336,83 +336,83 @@ for each non-root vertex v in parent-before-child order:
         take[v] = dp1[v] < dp0[v]
 ~~~
 
-Kết thúc, thu các v có `take[v]=true`. Bởi vì mỗi nhánh con được chọn nhất quán với trạng thái của cha và DP, tập thu được vừa phủ mọi cạnh, vừa có kích thước tối ưu.
+Finally, collect all v with `take[v]=true`. Because each subtree's choices remain consistent with its parent's state and DP, the collected set both covers all edges and has optimal size.
 
-### Có thể có nhiều nghiệm tối ưu
+### Multiple optimal solutions may exist
 
-Nếu hai trạng thái ở một con cùng tối ưu, có thể chọn một trong hai miễn không vi phạm việc phủ cạnh với cha. Bài này cố định tie-break để output **có thể dự đoán** và dễ test.
+If both states at a child are tied for optimal, either can be picked as long as covering the parent edge is respected. This lesson fixes a tie-breaker so output is **predictable** and easy to test.
 
-Không được khẳng định nghiệm tối ưu là duy nhất chỉ vì chương trình trả một danh sách đỉnh cụ thể.
+Do not claim the optimal solution is unique merely because the program returns one specific vertex list.
 
-### Lưu ý về thứ tự output
+### Note on output order
 
-Java demo thu các đỉnh được chọn theo thứ tự chỉ số tăng dần, bất kể thứ tự duyệt cây. Điều này giúp output ổn định và kiểm thử đơn giản.
+The Java demo collects selected vertices in ascending index order regardless of traversal order. This keeps output stable and simplifies testing.
 
-## 8. Chứng minh tính đúng của Tree DP
+## 8. Proof of correctness of Tree DP
 
-Chứng minh bằng **quy nạp trên kích thước cây con**.
+Proof by **induction on subtree size**.
 
-**Cơ sở:** cây con chỉ chứa lá v và không có cạnh nội bộ. Nếu v không được chọn, phủ 0 cạnh cần 0 đỉnh; nếu v buộc được chọn thì cần đúng 1 đỉnh. Nên dp0[v]=0 và dp1[v]=1 là tối ưu.
+**Base case:** subtree contains only leaf v and no internal edges. If v is skipped, covering 0 edges needs 0 vertices; if v is forced, it needs exactly 1 vertex. Thus dp0[v]=0 and dp1[v]=1 are optimal.
 
-**Giả thiết quy nạp:** với mọi con u của v, dp0[u] và dp1[u] là chi phí tối ưu đúng theo trạng thái đã cố định của u.
+**Inductive hypothesis:** for every child u of v, dp0[u] and dp1[u] are exact optimal costs given u's fixed state.
 
-**Trường hợp v không chọn:** mỗi cạnh (v,u) buộc u phải được chọn. Vì cây không có cạnh nối giữa các cây con khác nhau, việc lựa chọn trong cây con u không ảnh hưởng các cây con khác. Chi phí nhỏ nhất là tổng dp1[u]. Bất kỳ lời giải hợp lệ nào cũng phải trả ít nhất mức đó; ghép các nghiệm đạt dp1[u] lại đạt chính mức đó. Nên dp0[v] tối ưu.
+**Case v is skipped:** every edge (v,u) forces u to be chosen. Because a tree has no edges between distinct subtrees, choices in subtree u do not affect other subtrees. Minimum cost is the sum of dp1[u]. Any valid solution must pay at least this much; combining solutions achieving dp1[u] attains exactly this cost. Thus dp0[v] is optimal.
 
-**Trường hợp v được chọn:** cạnh (v,u) đã được phủ, trạng thái u có thể tùy chọn. Với mỗi u, chi phí tốt nhất là min(dp0[u],dp1[u]), cộng thêm 1 cho v. Các cây con độc lập nên tổng này đạt được và không có lời giải rẻ hơn. Nên dp1[v] tối ưu.
+**Case v is chosen:** every edge (v,u) is already covered, so u's state is unconstrained. For each u, best cost is min(dp0[u],dp1[u]), plus 1 for v. Subtrees are independent, so this sum is achievable and no cheaper valid cover exists. Thus dp1[v] is optimal.
 
-Suy ra đúng tại mọi đỉnh. Tại gốc, không có cạnh nối với cha, nên nghiệm toàn cây có thể chọn hoặc không chọn gốc, và **min(dp0[root],dp1[root])** là tối ưu toàn cục.
+By induction, this holds at every vertex. At the root, there is no parent edge, so the whole-tree solution may skip or take the root, and **min(dp0[root],dp1[root])** is globally optimal.
 
-### Vì sao giả thiết “không có chu trình” quan trọng?
+### Why is the “acyclic” assumption crucial?
 
-Nếu có cạnh nối giữa hai cây con khác nhau, các lựa chọn không còn độc lập. Chẳng hạn thêm cạnh (3,5) vào cây ở phần 6: chọn {1,2} không phủ cạnh (3,5). Công thức DP ban đầu không ghi nhận ràng buộc mới này.
+If an edge connects two different subtrees, choices are no longer independent. For instance, adding edge (3,5) to the tree in section 6: picking {1,2} leaves edge (3,5) uncovered. The original DP recurrence does not capture this extra constraint.
 
-**Không được** lấy tùy ý một spanning tree của đồ thị có chu trình rồi áp dụng tree DP cho toàn bộ đồ thị gốc. Nó chỉ tối ưu trên cạnh của spanning tree, có thể bỏ sót các cạnh còn lại.
+**Never** grab an arbitrary spanning tree of a cyclic graph and run tree DP for the whole original graph. It only optimizes over spanning-tree edges and can miss remaining edges.
 
-## 9. Độ phức tạp của lời giải chuyên biệt
+## 9. Complexity of the specialized solution
 
-Với một cây n đỉnh:
+For an n-vertex tree:
 
-- Kiểm số cạnh bằng n−1: O(1) cho điều kiện và O(n) để duyệt input.
-- Xây danh sách kề: O(n+m), m=n−1.
-- Duyệt từ gốc để lấy cha và thứ tự: O(n+m).
-- Tính DP từ cuối thứ tự về đầu: mỗi cạnh xét hữu hạn lần, O(n+m).
-- Truy vết và thu danh sách đỉnh: O(n).
+- Checking edge count equals n−1: O(1) for the condition and O(n) to read input.
+- Building adjacency lists: O(n+m), m=n−1.
+- Traversing from root for parents and order: O(n+m).
+- Computing DP backward from end of order to start: each edge examined finitely often, O(n+m).
+- Reconstructing and collecting vertex list: O(n).
 
-Tổng **O(n+m)=O(n)** cho cây, dùng **O(n+m)=O(n)** bộ nhớ. Việc kiểm cạnh trùng qua hash set như mã ví dụ có **thời gian kỳ vọng O(n)** với giả thiết thao tác hash bình quân O(1).
+Total **O(n+m)=O(n)** for trees, using **O(n+m)=O(n)** memory. Checking duplicate edges via a hash set as in the sample code takes **expected O(n) time** assuming O(1) average hash operations.
 
-### Tránh stack overflow trên cây đường dài
+### Avoiding stack overflow on long path trees
 
-Cách cài DFS đệ quy rất dễ hiểu nhưng với cây là đường đi dài hàng trăm nghìn đỉnh có thể gây `StackOverflowError` trong Java.
+Recursive DFS is easy to read, yet on a path tree hundreds of thousands of vertices long it can trigger `StackOverflowError` in Java.
 
-Chương trình dưới đây dùng **thứ tự duyệt dạng hàng đợi trong một mảng `order`**, rồi tính DP theo thứ tự đảo ngược. Không có đệ quy theo chiều cao cây, nên tránh rủi ro stack overflow từ độ sâu lớn.
+The program below uses a **queue-style traversal in an `order` array**, then computes DP in reverse order. There is no recursion proportional to tree height, avoiding deep-stack overflow risk.
 
-### So với vét cạn
+### Comparison with brute force
 
-Vét cạn thử 2ⁿ tập đỉnh, kiểm từng tập có phủ đủ cạnh hay không, chi phí khoảng:
+Brute force tests 2ⁿ vertex sets, checking whether each covers all edges, costing roughly:
 
 ~~~text
 O(2^n * m)
 ~~~
 
-Với n=6, cách này rất phù hợp làm **oracle kiểm thử**. Nhưng với n=100.000, nó bất khả thi. DP trên cây vẫn tuyến tính, kể cả khi n rất lớn.
+For n=6, this serves well as a **testing oracle**. Yet for n=100,000, it is infeasible. Tree DP remains linear even when n is huge.
 
-### Thực tế của input
+### Input realities
 
-Câu “thuật toán O(n)” giả định input đúng dạng cây đơn vô hướng, cấu trúc kề đủ để duyệt cạnh O(1) trung bình và thao tác cộng/so sánh trên số nguyên kích thước đủ nhỏ. Với một thuật toán kiểm tra tính cây trên input tổng quát n đỉnh m cạnh, riêng bước đọc/kiểm điều kiện tốn O(n+m).
+The statement “O(n) algorithm” assumes input is a valid simple undirected tree, adjacency representation supports O(1) amortized edge iteration, and integer additions/comparisons stay small. For an algorithm verifying tree validity on general n-vertex, m-edge inputs, reading and checking conditions alone takes O(n+m).
 
-## 10. Java 17: chương trình Tree Vertex Cover hoàn chỉnh
+## 10. Java 17: complete Tree Vertex Cover program
 
-Chương trình `SpecialCaseVertexCoverDemo.java` chứng minh cả quy trình:
+`SpecialCaseVertexCoverDemo.java` demonstrates the whole workflow:
 
-1. Nhận đồ thị vô hướng dưới dạng n và danh sách cạnh 0-index.
-2. **Xác nhận đầu vào đúng là cây**; không âm thầm bỏ cạnh hoặc tự giả định.
-3. Chọn gốc 0, tạo cha và thứ tự duyệt, không đệ quy.
-4. Tính dp0, dp1 từ lá lên gốc.
-5. Truy vết một vertex cover tối ưu và trả danh sách đỉnh tăng dần.
-6. So kết quả với **brute force** trên mọi cây có nhãn n=1..6, được sinh bằng **chuỗi Prüfer**.
-7. Có ví dụ đồ thị tổng quát là tam giác; brute force vẫn giải được khi rất nhỏ, nhưng **tree solver từ chối** thay vì cho kết quả sai.
+1. Accepts an undirected graph as n and 0-indexed edge list.
+2. **Validates that the input is a tree**; never silently drops edges or assumes validity.
+3. Picks root 0, builds parents and traversal order without recursion.
+4. Computes dp0, dp1 bottom-up from leaves to root.
+5. Reconstructs an optimal vertex cover and returns ascending vertex list.
+6. Compares results against **brute force** on all labeled trees n=1..6, generated via **Prüfer sequences**.
+7. Includes a general-graph triangle example; brute force still solves it when tiny, while **the tree solver rejects** instead of returning a wrong answer.
 
-**Lưu toàn bộ mã sau thành `SpecialCaseVertexCoverDemo.java`:**
+**Save full code as `SpecialCaseVertexCoverDemo.java`:**
 
 ~~~java
 import java.util.ArrayList;
@@ -759,14 +759,14 @@ public class SpecialCaseVertexCoverDemo {
 }
 ~~~
 
-**Biên dịch và chạy với JDK 17 trở lên:**
+**Compile and run with JDK 17 or later:**
 
 ~~~bash
 javac SpecialCaseVertexCoverDemo.java
 java SpecialCaseVertexCoverDemo
 ~~~
 
-**Stdout xác định:**
+**Deterministic stdout:**
 
 ~~~text
 balanced: size=2, vertices=[1, 2]
@@ -781,44 +781,44 @@ all labeled trees n=1..6 checked = 1442
 all DP sizes match brute force = true
 ~~~
 
-### Điểm quan trọng của chương trình
+### Key points of the program
 
-- `solveTree` **chỉ** trả lời đúng trên đồ thị là cây vô hướng đơn; đầu vào không thỏa điều kiện bị từ chối rõ ràng.
-- Kiểm n−1 cạnh là **cần nhưng không đủ** nếu chưa kiểm liên thông: tam giác cộng một đỉnh cô lập vẫn có n−1 cạnh nhưng không phải cây.
-- Kiểm cạnh trùng và self-loop ngăn những mô hình không phải đồ thị đơn lọt qua giả thiết.
-- Thứ tự duyệt `order` bảo đảm cha được xét trước con, và thứ tự đảo cho phép tính DP từ con lên cha **không cần đệ quy**.
-- `bruteForceMinimum` chỉ dùng làm kiểm thử hoặc xử lý đồ thị rất nhỏ; độ phức tạp mũ không thuộc lời giải chuyên biệt O(n).
-- Tập đỉnh kết quả được kiểm cả **kích thước tối ưu** lẫn **thực sự phủ mọi cạnh**.
+- `solveTree` **only** answers correctly on simple undirected trees; inputs failing the condition are explicitly rejected.
+- Checking n−1 edges is **necessary but not sufficient** without connectivity: a triangle plus an isolated vertex still has n−1 edges yet is not a tree.
+- Checking duplicate edges and self-loops keeps non-simple inputs from violating assumptions.
+- Traversal order `order` ensures parents precede children, and reverse order computes DP bottom-up **without recursion**.
+- `bruteForceMinimum` serves only for testing or tiny graphs; its exponential complexity does not belong to the O(n) specialized solver.
+- The resulting vertex set is verified both for **optimal size** and **actually covering all edges**.
 
-Đây là bài học quan trọng về thiết kế API: thuật toán chuyên biệt nên công bố và kiểm tra điều kiện áp dụng thay vì lặng lẽ đưa ra đáp án có vẻ hợp lý trên đầu vào không được hỗ trợ.
+This is an important API design lesson: specialized algorithms should declare and verify their applicability conditions rather than silently returning plausible-looking answers on unsupported inputs.
 
-## 11. Kiểm thử độc lập bằng chuỗi Prüfer và brute force
+## 11. Independent testing with Prüfer sequences and brute force
 
-Để xác minh quy hoạch động trên nhiều cây khác nhau, ta không chỉ thử một vài ví dụ do người viết chọn.
+To verify dynamic programming across diverse trees, we do not just test a few hand-picked examples.
 
-**Chuỗi Prüfer** là một cách mã hóa cây có nhãn. Với n≥2, mỗi chuỗi độ dài n−2 mà mỗi phần tử nằm trong {0,…,n−1} tương ứng duy nhất với một cây có nhãn n đỉnh, và ngược lại. Do đó số cây có nhãn là:
+A **Prüfer sequence** is an encoding of labeled trees. For n≥2, each sequence of length n−2 with elements in {0,…,n−1} corresponds bijectively to a labeled n-vertex tree, and vice versa. Hence the number of labeled trees is:
 
 ~~~text
 n^(n-2)
 ~~~
 
-Với n=1 có đúng một cây một đỉnh.
+For n=1 there is exactly one single-vertex tree.
 
-Số cây cho từng n nhỏ:
+Tree counts for small n:
 
-| n | Số cây có nhãn |
+| n | Labeled trees |
 | ---: | ---: |
 | 1 | 1 |
 | 2 | 1 |
 | 3 | 3 |
 | 4 | 16 |
 | 5 | 125 |
-| 6 | 1.296 |
-| **Tổng** | **1.442** |
+| 6 | 1,296 |
+| **Total** | **1,442** |
 
-### Oracle vét cạn không dùng công thức DP
+### Brute-force oracle without DP formulas
 
-Trên từng cây, thử mọi bitmask chọn/không chọn n đỉnh:
+On each tree, try every bitmask selecting/skipping the n vertices:
 
 ~~~text
 for mask in [0, 2^n):
@@ -826,72 +826,72 @@ for mask in [0, 2^n):
         best = min(best, number of selected vertices)
 ~~~
 
-Với n≤6, nhiều nhất có 64 tập đỉnh cho mỗi cây. Oracle không giả sử cấu trúc cha–con; nó giải bài tối ưu theo đúng định nghĩa gốc.
+For n≤6, there are at most 64 vertex sets per tree. The oracle assumes no parent–child structure; it solves the optimization directly from the original definition.
 
-Sau đó so với Tree DP:
+Then compare against Tree DP:
 
-1. `dp.size` bằng optimum vét cạn.
-2. Số đỉnh trong `dp.vertices` bằng optimum.
-3. Mọi cạnh có ít nhất một đầu mút nằm trong `dp.vertices`.
-4. Có đúng 1.442 cây được kiểm, không bỏ sót dạng cây có nhãn n≤6.
+1. `dp.size` equals brute-force optimum.
+2. Number of vertices in `dp.vertices` equals optimum.
+3. Every edge has at least one endpoint in `dp.vertices`.
+4. Exactly 1,442 trees are tested, missing no labeled tree shape for n≤6.
 
-Đây là một kiểm thử rất mạnh cho thuật toán nhỏ. Nó **không thay thế chứng minh quy nạp** ở phần 8, nhưng giúp phát hiện nhiều lỗi cài đặt như thiếu trạng thái, sai truy vết, nhầm cha/con hoặc đếm sai.
+This is a very strong test for small algorithms. It **does not replace the inductive proof** in section 8, yet catches many implementation bugs such as missing states, wrong reconstruction, swapped parent/child, or miscounting.
 
-### Không phải “1.442 cây ngẫu nhiên”
+### Not “1,442 random trees”
 
-Bộ test **liệt kê toàn bộ** các cây có nhãn từ 1 đến 6 đỉnh, chứ không phải lấy ngẫu nhiên 1.442 mẫu. Khi vượt n=6, số cây tăng nhanh theo n^(n−2), nên exhaustive không còn thực tế với n lớn. Có thể kết hợp test sinh cây ngẫu nhiên và các dạng cực trị như đường dài, sao, cây cân bằng.
+The test suite **exhaustively enumerates all** labeled trees from 1 to 6 vertices, rather than sampling 1,442 random ones. Beyond n=6, tree counts explode as n^(n−2), making exhaustive testing impractical for large n. One can combine random tree generators and extreme shapes such as long paths, stars, and balanced trees.
 
-## 12. Trường hợp đặc biệt khác của Vertex Cover
+## 12. Other special cases of Vertex Cover
 
-### Rừng (forest)
+### Forests
 
-Rừng là hợp của các thành phần liên thông **không có chu trình**. Mỗi thành phần là một cây, nên có thể chạy Tree DP độc lập trên từng thành phần rồi hợp các tập phủ đỉnh tối ưu.
+A forest is a union of **acyclic** connected components. Each component is a tree, so Tree DP can run independently on each component and combine optimal covers.
 
 ~~~text
 optimum(forest)
   = SUM over connected tree components optimum(component)
 ~~~
 
-Tổng thời gian vẫn O(n+m) với danh sách kề. **Mã Java hiện tại chỉ nhận cây liên thông**, không tự cài rừng; để hỗ trợ rừng cần chọn gốc cho từng thành phần và tính/truy vết riêng.
+Total time remains O(n+m) with adjacency lists. **The current Java code only accepts connected trees**, not forests directly; supporting forests requires rooting and solving/reconstructing each component separately.
 
-### Đồ thị hai phía (bipartite)
+### Bipartite graphs
 
-Minimum Vertex Cover **không trọng số** trên đồ thị hai phía giải được đa thức nhờ **định lý König**: kích thước phủ đỉnh nhỏ nhất bằng kích thước **maximum matching**.
+Unweighted Minimum Vertex Cover on bipartite graphs is polynomial-time solvable via **König's theorem**: minimum vertex cover size equals **maximum matching** size.
 
-Nếu đồ thị có hai phía L,R, có thể tìm matching cực đại bằng **Hopcroft–Karp**, thời gian O(E√V) trong cài đặt chuẩn. Từ matching, xây phủ đỉnh tối ưu bằng các đường luân phiên theo quy tắc thích hợp.
+With bipartition L, R, a maximum matching can be found via **Hopcroft–Karp** in O(E√V) time under standard implementation. From the matching, an optimal vertex cover is constructed using alternating paths per the standard rule.
 
-Cần xác nhận đồ thị **thực sự hai phía** (ví dụ tô hai màu qua BFS/DFS). Đồ thị có chu trình lẻ không hai phía, và không được dùng định lý König để suy ra kích thước vertex cover của nó.
+One must confirm the graph **is truly bipartite** (e.g., 2-coloring via BFS/DFS). A graph with an odd cycle is not bipartite, and König's theorem must not be applied to deduce its vertex cover size.
 
-**Cây là một lớp con của đồ thị hai phía**, nhưng Tree DP trực tiếp O(n) thường đơn giản hơn cho cây.
+**Trees are a subclass of bipartite graphs**, though direct O(n) Tree DP is usually simpler for trees.
 
-### Trọng số trên đỉnh của cây
+### Weighted vertices on trees
 
-Nếu chọn đỉnh v có chi phí w[v] thay vì 1, chỉ cần thay:
+If picking vertex v costs w[v] instead of 1, simply change:
 
 ~~~text
 dp1[v] = w[v] + SUM min(dp0[child],dp1[child])
 dp0[v] = SUM dp1[child]
 ~~~
 
-Vẫn giải được trong O(n) trên cây, với kiểu số đủ rộng cho tổng chi phí. Mã minh họa dùng trọng số đơn vị và trả **số lượng đỉnh**, không cài weighted version.
+Still solvable in O(n) on trees, using numeric types wide enough for total cost. The demo code uses unit weights and returns **vertex count**, not implementing the weighted version.
 
-### Đồ thị bậc tối đa 2
+### Graphs of maximum degree 2
 
-Mỗi thành phần liên thông của đồ thị đơn vô hướng có bậc tối đa 2 là **đường đi hoặc chu trình**. Trên đường đi, DP tương tự cây; trên chu trình, có thể xét hai trường hợp chọn/không chọn một đỉnh cố định rồi chạy DP trên phần còn lại, kết hợp ràng buộc biên.
+Every connected component of a simple undirected graph with max degree 2 is either a **path or a cycle**. On paths, DP matches trees; on cycles, one can case-split on picking vs skipping a fixed vertex and run DP on the rest, enforcing boundary constraints.
 
-Đây là ví dụ khác về “ít cấu trúc hơn cây nhưng vẫn xử lý được bằng số trạng thái nhỏ”. Không được suy ra rằng mọi đồ thị bậc nhỏ bất kỳ đều dễ theo cách này.
+This is another example of “less structure than a tree yet still tractable with small state.” Do not infer that arbitrary small-degree graphs are easy in the same way.
 
-### Treewidth nhỏ
+### Small treewidth
 
-Một đồ thị có **treewidth t nhỏ** có thể hỗ trợ DP trên một tree decomposition, giữ trạng thái cho các đỉnh trong mỗi bag. Nhiều bài toán khó trên đồ thị có thời gian dạng 2^O(t)·poly(n) khi đã có phân rã thích hợp.
+A graph with **small treewidth t** supports DP over a tree decomposition, maintaining states for vertices in each bag. Many hard graph problems run in 2^O(t)·poly(n) time given an appropriate decomposition.
 
-Nhưng không phải chỉ cần “nhìn có vẻ giống cây” là có treewidth nhỏ. Tìm phân rã phù hợp cũng là một phần của bài toán thuật toán và không được bỏ qua trong phân tích.
+Yet “looking somewhat tree-like” is not enough for small treewidth. Finding a suitable decomposition is itself part of the algorithmic problem and must not be omitted from complexity analysis.
 
-## 13. 2-SAT dễ hơn 3-SAT: khai thác độ dài mệnh đề
+## 13. 2-SAT is easier than 3-SAT: exploiting clause length
 
-**SAT** hỏi một công thức Boolean có tồn tại cách gán true/false cho các biến làm công thức đúng hay không.
+**SAT** asks whether a Boolean formula has a true/false variable assignment making it true.
 
-Trong dạng CNF, công thức là phép AND của các mệnh đề OR. Ví dụ:
+In CNF, the formula is an AND of OR clauses. Example:
 
 ~~~text
 (x OR y)
@@ -899,78 +899,78 @@ AND (NOT x OR z)
 AND (NOT y OR NOT z)
 ~~~
 
-Nếu mỗi mệnh đề có **tối đa hai literal**, ta có bài toán **2-SAT**, giải được trong **O(n+m)** theo số biến n và mệnh đề m bằng đồ thị kéo theo (implication graph) và SCC.
+If every clause has **at most two literals**, we have **2-SAT**, solvable in **O(n+m)** in variables n and clauses m using an implication graph and SCCs.
 
-### Biến đổi mệnh đề 2 literal thành hai cung kéo theo
+### Turning a 2-literal clause into two implication arcs
 
 ~~~text
 (a OR b)  equivalent to
 (NOT a => b) AND (NOT b => a)
 ~~~
 
-Tạo một đỉnh cho mỗi literal x và NOT x. Với mỗi mệnh đề (a OR b), thêm hai cung:
+Create one vertex for each literal x and NOT x. For each clause (a OR b), add two directed arcs:
 
 ~~~text
 NOT a -> b
 NOT b -> a
 ~~~
 
-Tính các thành phần liên thông mạnh (SCC) trong đồ thị có hướng. Công thức **vô nghiệm khi và chỉ khi** có một biến x sao cho x và NOT x thuộc **cùng một SCC**.
+Compute strongly connected components (SCCs) in the directed graph. The formula is **unsatisfiable if and only if** some variable x has x and NOT x in the **same SCC**.
 
-Nếu không có mâu thuẫn này, có thể suy ra một phép gán thỏa bằng thứ tự SCC thích hợp.
+If no such contradiction exists, a satisfying assignment can be derived using an appropriate SCC topological order.
 
-### Tại sao 3-SAT không áp dụng y nguyên?
+### Why doesn't 3-SAT work the same way?
 
-**3-SAT** (mệnh đề có đúng ba literal trong dạng chuẩn) là NP-complete. Phép thay mỗi mệnh đề ba literal thành hai literal bằng cách bỏ một literal **không bảo toàn** tập nghiệm.
+**3-SAT** (clauses with three literals in standard form) is NP-complete. Replacing a three-literal clause with two literals by dropping one literal **does not preserve** the solution set.
 
-Ví dụ `(x OR y OR z)` đúng khi x=y=false và z=true, nhưng `(x OR y)` sẽ sai. Vì thế không thể “rút ngắn” mệnh đề tùy ý để biến 3-SAT thành 2-SAT mà vẫn nói đã giải đúng bài toán gốc.
+For example, `(x OR y OR z)` is true when x=y=false and z=true, yet `(x OR y)` is false. Thus one cannot arbitrarily “shorten” clauses to turn 3-SAT into 2-SAT while claiming to solve the original problem.
 
-### Ý nghĩa thiết kế
+### Design implication
 
-Ràng buộc “mỗi mệnh đề có tối đa hai literal” là **thuộc tính hình thức của input**, có thể kiểm qua từng mệnh đề. Nó đổi một bài toán khó tổng quát thành lớp có cấu trúc kéo theo mạnh, dẫn tới thuật toán tuyến tính.
+The constraint “every clause has at most two literals” is a **syntactic input property** checkable per clause. It shifts a generally hard problem into a class with strong implication structure, yielding a linear-time algorithm.
 
-## 14. Đường đi dài nhất: DAG thay cho đồ thị có chu trình
+## 14. Longest path: DAGs instead of cyclic graphs
 
-Bài toán **longest simple path** trên đồ thị tổng quát là NP-hard trong dạng tối ưu thích hợp, vì không được lặp đỉnh và có thể phải chọn giữa nhiều chu trình/nhánh tương tác.
+The **longest simple path** problem on general graphs is NP-hard in its appropriate optimization form, because vertices cannot repeat and multiple interacting cycles/branches may compete.
 
-Nếu đồ thị có hướng là **DAG (Directed Acyclic Graph)**, ta có thể tìm đường đi dài nhất bằng DP theo thứ tự tô-pô.
+If a directed graph is a **DAG (Directed Acyclic Graph)**, the longest path can be found via DP in topological order.
 
-### Công thức
+### Recurrence
 
-Giả sử tìm đường đi có trọng số lớn nhất từ nguồn s. Khởi tạo:
+Suppose we want the maximum-weight path from source s. Initialize:
 
 ~~~text
 dist[s] = 0
-dist[v] = -INFINITY voi v khac s
+dist[v] = -INFINITY for v != s
 ~~~
 
-Lấy thứ tự tô-pô `topo` trong đó mỗi cung u→v có u đứng trước v. Duyệt các đỉnh theo thứ tự đó, với mỗi cung (u,v,w):
+Compute a topological order `topo` where every arc u→v has u before v. Iterate vertices in that order, and for each arc (u,v,w):
 
 ~~~text
 if dist[u] is reachable:
     dist[v] = max(dist[v], dist[u] + w)
 ~~~
 
-Vì không có chu trình, lúc xử lý v thì mọi tiền nhiệm của v đều đã được xét. Không có ràng buộc đường đi đơn khó xử lý: mọi đường đi có hướng trong DAG tự động không lặp đỉnh.
+Because there are no cycles, when processing v all predecessors of v have already been finalized. There is no difficult simple-path constraint: every directed path in a DAG is automatically vertex-simple.
 
-### Độ phức tạp
+### Complexity
 
-Tính topo bằng Kahn/DFS và nới lỏng mọi cạnh đúng một lần: **O(V+E)** thời gian, **O(V+E)** bộ nhớ nếu tính cả danh sách kề.
+Computing topological order via Kahn/DFS and relaxing every edge once: **O(V+E)** time, **O(V+E)** space including adjacency lists.
 
-### Điều kiện cần kiểm
+### Condition to check
 
-Nếu input chỉ hứa “đồ thị có hướng” mà **không bảo đảm DAG**, phải kiểm có thứ tự tô-pô chứa đủ V đỉnh. Nếu còn chu trình, không áp dụng công thức này như thuật toán longest simple path tổng quát.
+If input only promises “directed graph” without **guaranteeing a DAG**, check that topological ordering includes all V vertices. If a cycle exists, do not apply this formula as a general longest-simple-path solver.
 
-Trọng số cạnh âm vẫn xử lý được trên DAG, vì DP theo topo không dựa vào giả định trọng số không âm. Nhưng cần dùng sentinel cho trạng thái không đến được và kiểu số tránh tràn khi cộng trọng số.
+Negative edge weights still work on DAGs because topological DP does not rely on nonnegative weight assumptions. Still use a sentinel for unreachable states and numeric types preventing overflow when summing weights.
 
-## 15. Miền số nhỏ: Subset Sum và giả đa thức
+## 15. Small numeric range: Subset Sum and pseudo-polynomiality
 
-Bài toán **Subset Sum** hỏi có chọn một tập con các số sao cho tổng đúng S không.
+The **Subset Sum** problem asks whether a subset of numbers summing to exact target S can be chosen.
 
-Với n số **nguyên không âm** và S nguyên không âm, ta có thể dùng DP:
+With n **nonnegative integers** and nonnegative integer S, we can use DP:
 
 ~~~text
-dp[t] = co the tao tong t tu cac phan tu da xu ly?
+dp[t] = can sum t be formed from processed elements?
 
 dp[0] = true
 
@@ -979,36 +979,36 @@ for each value a:
         dp[t] = dp[t] OR dp[t-a]
 ~~~
 
-Vòng t **phải duyệt giảm** nếu mỗi phần tử chỉ được dùng một lần; duyệt tăng dễ dùng lại cùng phần tử trong một lượt, biến bài thành dạng unbounded.
+Loop t **must iterate descending** if each element can be used only once; iterating ascending risks reusing the same element in one pass, turning it into the unbounded variant.
 
-Thời gian **O(nS)**, bộ nhớ **O(S)**, có thể phù hợp nếu S chỉ vài nghìn hoặc vài trăm nghìn.
+Time **O(nS)**, space **O(S)**, practical when S is only a few thousand or a few hundred thousand.
 
-### Vì sao đây không chứng minh Subset Sum thuộc P?
+### Why doesn't this prove Subset Sum is in P?
 
-Nếu S được mã hóa nhị phân, độ dài mã hóa của S chỉ O(log S). Một thuật toán phụ thuộc tuyến tính vào **giá trị S** có thể là mũ theo số bit dùng để viết S.
+If S is binary-encoded, S's encoding length is only O(log S). An algorithm linear in the **value S** can be exponential in the bits used to write S.
 
-Vì vậy phải gọi O(nS) là **pseudo-polynomial**. Nó thực tế nhanh khi S nhỏ nhưng không phải chứng minh đa thức cho các trường hợp có S cực lớn.
+Hence O(nS) must be called **pseudo-polynomial**. It is fast in practice when S is small, yet not a polynomial proof for cases with huge S.
 
-### Những điều kiện không được bỏ qua
+### Conditions that cannot be omitted
 
-- Các số a phải không âm với DP đơn giản trên các tổng 0..S; nếu có số âm, cần trạng thái hoặc miền tổng khác.
-- Các phần tử lớn hơn S có thể bỏ qua **khi tất cả số không âm**, vì chúng không thể góp vào tổng S; điều này không còn đúng nếu có số âm để bù.
-- Nếu bài cho phép lặp lại phần tử tùy ý, công thức chuyển và thứ tự vòng lặp thay đổi.
-- Nếu mục tiêu là **đếm số cách** hoặc **tối ưu số phần tử**, boolean DP trên không trả đủ thông tin.
+- Numbers a must be nonnegative for simple DP over sums 0..S; negatives require different states or sum ranges.
+- Elements >S can be skipped **when all numbers are nonnegative**, since they cannot contribute to S; this fails when negatives can cancel them out.
+- If repeated element use is allowed, recurrence and loop direction change.
+- If the goal is **counting ways** or **optimizing item count**, the boolean DP above lacks sufficient information.
 
-Đây là ví dụ điển hình của khai thác **miền trị số nhỏ** thay vì khai thác cấu trúc đồ thị.
+This is a classic example of exploiting a **small numeric value range** rather than graph structure.
 
-## 16. Tham số nhỏ: Vertex Cover theo k và FPT
+## 16. Small parameter: Vertex Cover by k and FPT
 
-Đôi khi đồ thị không phải cây hoặc hai phía, nhưng câu hỏi là:
+Sometimes a graph is neither a tree nor bipartite, yet the question is:
 
 ~~~text
-Co vertex cover kich thuoc <= k hay khong?
+Does a vertex cover of size <= k exist?
 ~~~
 
-Với k nhỏ, ta có thể dùng **branching theo một cạnh chưa được phủ**.
+For small k, we can use **branching on an uncovered edge**.
 
-Chọn một cạnh (u,v). Bất kỳ vertex cover hợp lệ nào cũng phải chứa **u hoặc v**. Từ đây tách hai nhánh:
+Pick an edge (u,v). Any valid vertex cover must contain **u or v**. From here split into two branches:
 
 ~~~text
 hasCoverAtMostK(G,k):
@@ -1023,49 +1023,49 @@ hasCoverAtMostK(G,k):
         OR hasCoverAtMostK(G minus v, k-1)
 ~~~
 
-Ở đây “G minus u” nghĩa là chọn u vào phủ đỉnh và loại các cạnh kề u khỏi danh sách cạnh còn phải phủ. Hai nhánh là đầy đủ vì mỗi phủ đỉnh phải chứa ít nhất một trong hai đầu mút cạnh (u,v).
+Here “G minus u” means adding u to the cover and removing edges incident to u from the remaining uncovered edges. The two branches are exhaustive because every vertex cover must include at least one endpoint of (u,v).
 
-### Độ phức tạp theo k
+### Complexity in k
 
-Mỗi nhánh giảm k ít nhất 1, có tối đa 2 nhánh mỗi mức, nên cây tìm kiếm có O(2^k) nút trong phân tích đơn giản. Nếu mỗi nút xử lý đồ thị bằng thời gian đa thức, ta được:
+Each branch reduces k by at least 1 with at most 2 branches per level, so the search tree has O(2^k) nodes in simple analysis. If each node processes the graph in polynomial time, we obtain:
 
 ~~~text
 O(2^k * poly(n+m))
 ~~~
 
-Đây là dạng **Fixed-Parameter Tractable (FPT)** theo k. Khi k nhỏ, thuật toán có thể hữu ích dù n lớn. Khi k≈n, nó vẫn có thể rất chậm.
+This is **Fixed-Parameter Tractable (FPT)** in k. When k is small, the algorithm can be useful even for large n. When k≈n, it can still be very slow.
 
-### Điều khác với tree DP
+### Difference from tree DP
 
-- Tree DP O(n+m) giải **tối ưu chính xác** khi đồ thị là cây, bất kể kích thước nghiệm.
-- Branching FPT giải **bài quyết định ≤k** trên đồ thị tổng quát, nhưng thời gian mũ theo k.
-- Một chiến lược thực tế có thể kiểm tra tree trước, sau đó dùng FPT nếu k nhỏ, nếu không thì chọn thuật toán tổng quát hoặc thông báo giới hạn.
+- Tree DP O(n+m) solves **exact optimization** when the graph is a tree, regardless of solution size.
+- FPT branching solves the **≤k decision problem** on general graphs, yet runs exponential in k.
+- A practical strategy can check for trees first, then use FPT if k is small, otherwise pick a general solver or report limits.
 
 ### Kernelization
 
-Một thuật toán FPT đôi khi có thể **rút gọn instance** trong thời gian đa thức thành một instance tương đương với kích thước phụ thuộc k; đây gọi là **kernelization**. Các quy tắc rút gọn phải bảo toàn câu trả lời YES/NO theo chứng minh, không phải tùy tiện xóa cạnh/đỉnh.
+An FPT algorithm can sometimes **reduce an instance** in polynomial time into an equivalent instance of size depending on k; this is called **kernelization**. Reduction rules must preserve YES/NO answers by proof, rather than arbitrarily deleting edges or vertices.
 
-## 17. Kiểm tra giả thiết, promise và chiến lược hybrid
+## 17. Checking assumptions, promises, and hybrid strategies
 
-### Trường hợp đề hứa cấu trúc
+### When the prompt promises structure
 
-Nếu đề ghi rõ input **luôn là một cây**, thuật toán có thể tin vào hợp đồng đó. Tất nhiên cần vẫn hiểu các quy ước về chỉ số, self-loop và cạnh trùng. Không cần tìm lời giải tổng quát cho những input bị loại khỏi miền đề.
+If the specification explicitly guarantees input **is always a tree**, an algorithm may rely on that contract. Still understand conventions on indices, self-loops, and duplicate edges. There is no need to solve general inputs excluded from the problem domain.
 
-### Trường hợp input không được bảo đảm
+### When input is not guaranteed
 
-Nếu một chương trình thư viện nhận đồ thị tùy ý, nên **kiểm điều kiện** trước khi gọi thuật toán chuyên biệt. Với cây vô hướng đơn:
+If a library routine takes arbitrary graphs, **check conditions** before calling a specialized algorithm. For simple undirected trees:
 
 - n≥1.
-- Có đúng n−1 cạnh.
-- Mọi đỉnh hợp lệ, không có self-loop, không có cạnh song song nếu định nghĩa input là đồ thị đơn.
-- Đồ thị liên thông (kiểm BFS/DFS).
-- Hai điều kiện n−1 cạnh và liên thông là đủ kết luận không có chu trình đối với đồ thị vô hướng đơn.
+- Exactly n−1 edges.
+- Valid vertices, no self-loops, no parallel edges if input is defined as simple.
+- Connected graph (BFS/DFS check).
+- Having n−1 edges and being connected suffices to prove acyclicity for simple undirected graphs.
 
-Chương trình Java demo kiểm các yêu cầu ấy. Một tam giác cộng một đỉnh cô lập có 4 đỉnh và 3 cạnh, vẫn **không phải cây**. Đây là lý do kiểm mỗi `m==n−1` là chưa đủ.
+The Java demo checks these requirements. A triangle plus an isolated vertex has 4 vertices and 3 edges, yet is **still not a tree**. That is why checking `m==n−1` alone is insufficient.
 
 ### Hybrid algorithm
 
-Một chiến lược có thể là:
+A possible strategy:
 
 ~~~text
 if graph is tree:
@@ -1081,134 +1081,134 @@ else:
     or report unsupported exact instance
 ~~~
 
-Ở mỗi nhánh:
+In every branch:
 
-- Phải chứng minh test điều kiện đúng và không quá tốn thời gian.
-- Phải giữ đúng định nghĩa nghiệm mà bài toán yêu cầu.
-- Nếu dùng xấp xỉ, phải **ghi rõ đây là xấp xỉ**, có tỷ lệ bảo đảm hay không; không lặng lẽ gọi đáp án tối ưu.
-- Nếu từ chối đầu vào, thông báo không hỗ trợ **khác với** kết luận “không có nghiệm”.
+- Verify the condition test is accurate and not overly expensive.
+- Preserve the exact solution definition requested by the problem.
+- If using approximation, **explicitly label it as an approximation**, with or without a ratio guarantee; never silently call the answer optimal.
+- If rejecting input, reporting unsupported **differs from** concluding “no solution exists.”
 
-### Một lưu ý về kiểm điều kiện
+### A note on checking conditions
 
-Không phải ràng buộc nào cũng dễ nhận diện. Kiểm một đồ thị có phải cây hoặc DAG có thể làm tuyến tính; nhưng việc tìm ra một tham số cấu trúc thích hợp như treewidth nhỏ **kèm decomposition tối ưu** có thể là phần khó riêng. Không được bỏ qua chi phí nhận dạng cấu trúc trong phân tích thuật toán tổng thể.
+Not every constraint is easy to recognize. Checking whether a graph is a tree or DAG takes linear time; yet finding a structural parameter like small treewidth **along with an optimal decomposition** can be a hard problem in itself. Do not ignore structure-recognition cost in overall algorithm analysis.
 
-## 18. Quy trình thực hành để tận dụng một trường hợp đặc biệt
+## 18. Practical workflow to exploit a special case
 
-Một quy trình đáng tin cho bài thi và ứng dụng:
+A reliable workflow for exams and applications:
 
-**Bước 1 – Xác định bài toán quyết định/tối ưu.** Input là gì, đầu ra cần tối ưu gì, một nghiệm hợp lệ phải thỏa điều kiện nào? Tránh nhầm vertex cover với independent set, hoặc đúng một phương án với tất cả phương án.
+**Step 1 – Clarify the decision/optimization problem.** What is the input, what is optimized, and what conditions must a valid solution satisfy? Avoid confusing vertex cover with independent set, or one solution with all solutions.
 
-**Bước 2 – Nhận ra khó khăn tổng quát.** Nếu bài thuộc nhóm NP-hard, đừng mặc định cần thử mọi tập con ngay. Kiểm các điều kiện mà đề hoặc dữ liệu có thể cho.
+**Step 2 – Recognize general hardness.** If the problem is NP-hard, do not immediately assume all subsets must be tried. Check constraints offered by the prompt or data.
 
-**Bước 3 – Tìm cấu trúc có chứng minh.** Cây/rừng, đồ thị hai phía, DAG, độ dài mệnh đề, tổng đích nhỏ, tham số k nhỏ. Ghi chính xác điều kiện thay vì nói chung “graph sparse”.
+**Step 3 – Find a provable structure.** Tree/forest, bipartite graph, DAG, clause length, small target sum, small parameter k. State exact conditions instead of vaguely saying “sparse graph.”
 
-**Bước 4 – Thiết kế trạng thái đủ.** Với tree vertex cover, trạng thái duy nhất từ phía cha ảnh hưởng cây con là “v được chọn hay không”, nên hai giá trị dp0/dp1 là đủ. Với cấu trúc khác, số trạng thái có thể lớn hơn.
+**Step 4 – Design sufficient state.** For tree vertex cover, the only parent state affecting a subtree is “is v chosen or not,” so two values dp0/dp1 suffice. Other structures may need more states.
 
-**Bước 5 – Chứng minh các phần con độc lập.** Đây là chỗ quan trọng nhất. Nếu có cạnh chéo giữa các cây con, cộng chi phí riêng từng cây con sẽ không còn đúng.
+**Step 5 – Prove subproblems are independent.** This is the crucial step. If cross-edges exist between subtrees, summing individual subtree costs is no longer valid.
 
-**Bước 6 – Phân tích độ phức tạp với miền input thật.** Tree DP O(n), Subset Sum O(nS) giả đa thức, FPT O(2^k poly(n)), chứ không gom tất cả vào từ “nhanh”.
+**Step 6 – Analyze complexity on the real input domain.** Tree DP O(n), Subset Sum O(nS) pseudo-polynomial, FPT O(2^k poly(n)), rather than lumping everything into the word “fast.”
 
-**Bước 7 – Chọn cách xử lý input ngoài miền.** Xác minh điều kiện, áp dụng nhánh fallback đúng, hoặc từ chối; tuyệt đối không âm thầm bỏ dữ liệu để khớp giả thiết.
+**Step 7 – Handle out-of-domain inputs.** Validate conditions, use proper fallback branches, or reject; never silently drop data to match assumptions.
 
-**Bước 8 – Kiểm thử độc lập.** Với n nhỏ, so lời giải chuyên biệt với vét cạn theo định nghĩa bài toán, sau đó test dữ liệu lớn kiểu đường dài/sao để kiểm hiệu năng và stack.
+**Step 8 – Test independently.** For small n, compare the specialized solver with brute force by problem definition, then test large inputs like long paths/stars to verify performance and stack safety.
 
-### Quy tắc đặt tên
+### Naming conventions
 
-Trong code và tài liệu, nên đặt rõ `solveTree`, `solveBipartite`, `solveAtMostK` thay vì một hàm tên quá rộng `solveVertexCover` nhưng ngầm chỉ hỗ trợ cây. Tên phản ánh miền hợp lệ làm giảm nguy cơ gọi nhầm thuật toán.
+In code and documentation, name functions clearly like `solveTree`, `solveBipartite`, `solveAtMostK` rather than an overly broad `solveVertexCover` that secretly supports only trees. Names reflecting valid domains reduce the risk of calling the wrong algorithm.
 
-## 19. Lỗi phổ biến, phản ví dụ và bài tập
+## 19. Common mistakes, counterexamples, and exercises
 
-### Những lỗi hay làm sai lời giải
+### Mistakes that commonly break solutions
 
-| Sai lầm | Vì sao sai? | Cách sửa |
+| Mistake | Why wrong? | Fix |
 | --- | --- | --- |
-| “NP-hard thì mọi input đều khó” | Nhầm worst-case tổng quát với lớp con | Tìm cấu trúc đặc biệt |
-| “Giải cây O(n) nên giải mọi graph O(n)” | Không còn độc lập cây con khi có chu trình | Giữ điều kiện tree |
-| Chỉ kiểm m=n−1 | Tam giác + đỉnh cô lập cũng thỏa | Kiểm liên thông/chu trình |
-| Xóa cạnh dư để tạo spanning tree | Có thể bỏ ràng buộc phủ cạnh | Không biến input một cách sai |
-| Chỉ dùng greedy chọn bậc cao nhất | Không bảo đảm optimal cho general graph | DP/FPT/matching/đối chứng |
-| Lấy mọi lá làm đáp án | Có thể chọn quá nhiều đỉnh | Sử dụng dp0/dp1 |
-| Quên điều kiện cha không chọn thì con phải chọn | Cạnh cha–con không được phủ | Truy vết đúng |
-| Trộn `dp0` và `dp1` | Sai ngữ nghĩa trạng thái | Ghi rõ từng trạng thái |
-| Duyệt DP trước khi xử lý con | Lấy giá trị con chưa tính | Thứ tự con trước cha |
-| Không xác minh tập đỉnh đầu ra | Kích thước có thể đúng nhưng tập không phủ | Kiểm mỗi cạnh |
-| Nhầm vertex cover với edge cover | Hai bài khác nhau | Định nghĩa đầu ra |
-| Coi 2-SAT và 3-SAT cùng độ khó | Độ dài mệnh đề quyết định thuật toán | SCC cho 2-SAT |
-| Tự bỏ literal khỏi mệnh đề 3-SAT | Đổi tập nghiệm | Giữ đúng công thức |
-| Chạy longest-path topo trên graph có chu trình | Thứ tự topo không hợp lệ | Kiểm DAG |
-| Gọi O(nS) là đa thức theo bit input | S có thể mũ theo số bit | Ghi pseudo-polynomial |
-| Dùng DP Subset Sum 0..S cho số âm không sửa trạng thái | Bỏ tổng âm hoặc bù | Thiết kế miền trạng thái mới |
-| Duyệt tổng tăng ở 0/1 Subset Sum | Dùng một item nhiều lần | Duyệt giảm |
-| Gọi FPT là polynomial tổng quát | Vẫn có 2^k | Phân tích tham số |
-| Bỏ chi phí nhận diện đặc trưng | Tổng runtime bị đánh giá thấp | Tính cả recognition |
-| Dùng brute force cho n rất lớn | 2^n không khả thi | Khai thác lớp con thật sự |
-| Giữ đệ quy trên cây cực dài | Stack overflow | Duyệt lặp + đảo thứ tự |
-| Dùng approximation rồi ghi “optimal” | Sai hợp đồng đầu ra | Báo rõ mức xấp xỉ |
+| “NP-hard means every input is hard” | Confuses general worst-case with subclass | Look for special structure |
+| “Tree takes O(n) so every graph takes O(n)” | Subtree independence breaks on cycles | Keep the tree condition |
+| Checking only m=n−1 | Triangle + isolated vertex also satisfies it | Check connectivity/cycles |
+| Deleting extra edges to make a spanning tree | Can drop edge-cover constraints | Never alter input invalidly |
+| Pure greedy picking highest degree | Not guaranteed optimal on general graphs | DP/FPT/matching/verification |
+| Picking all leaves as the answer | Can pick too many vertices | Use dp0/dp1 |
+| Forgetting that skipped parent forces child | Parent–child edge left uncovered | Reconstruct properly |
+| Mixing up `dp0` and `dp1` | Wrong state semantics | Document each state |
+| Computing DP before children | Reads uncomputed child values | Process children before parents |
+| Not verifying output vertex set | Size might match while set fails to cover | Check every edge |
+| Confusing vertex cover with edge cover | Two different problems | Check output definition |
+| Treating 2-SAT and 3-SAT as same hardness | Clause length dictates algorithm | SCC for 2-SAT |
+| Dropping literals from 3-SAT clauses | Changes solution set | Keep exact formula |
+| Running DAG longest-path on cyclic graphs | Topological order invalid | Check DAG |
+| Calling O(nS) polynomial in input bits | S can be exponential in bit count | Label pseudo-polynomial |
+| Using 0..S Subset Sum DP on negatives unchanged | Misses negative sums or compensation | Design new state domain |
+| Iterating sums ascending in 0/1 Subset Sum | Reuses an item multiple times | Iterate descending |
+| Calling FPT general polynomial | Still has 2^k | Analyze parameters |
+| Omitting feature recognition cost | Underestimates total runtime | Include recognition cost |
+| Brute-forcing very large n | 2^n infeasible | Exploit genuine subclass |
+| Keeping recursion on huge path trees | Stack overflow | Iterative traversal + reverse order |
+| Using approximation and labeling “optimal” | Breaks output contract | Report approximation ratio |
 
-### Bài tập từ cơ bản đến nâng cao
+### Exercises from basic to advanced
 
-1. Định nghĩa vertex cover của một đồ thị vô hướng.
-2. Phân biệt “bài toán quyết định Vertex Cover” với “Minimum Vertex Cover tối ưu”.
-3. Giải thích tại sao NP-hard không có nghĩa mọi instance đều khó.
-4. Nêu điểm khác nhau giữa thời gian đa thức theo input bits và giả đa thức.
-5. Với cây 0–1–2–3–4, tìm một vertex cover nhỏ nhất.
-6. Với ngôi sao có tâm 0 và năm lá, giải thích vì sao chọn 0 là tối ưu.
-7. Viết hai trạng thái dp0[v] và dp1[v] của Tree Vertex Cover.
-8. Chứng minh nếu v không được chọn thì mọi con của v phải được chọn.
-9. Chứng minh công thức dp1[v]=1+Σ min(dp0[u],dp1[u]).
-10. Tính dp của các lá trong cây 7 đỉnh ở phần 6.
-11. Tính dp0[1],dp1[1] và dp0[2],dp1[2].
-12. Tính dp0[0]=2,dp1[0]=3 và truy vết {1,2}.
-13. Tự tạo cây có nhiều vertex cover tối ưu khác nhau.
-14. Thay đổi tie-break khi dp0==dp1 và kiểm kích thước optimum không đổi.
-15. Viết trình duyệt lặp tránh stack overflow trên cây đường dài.
-16. Chứng minh đồ thị vô hướng đơn liên thông có n−1 cạnh là cây.
-17. Tạo phản ví dụ m=n−1 nhưng đồ thị không liên thông.
-18. Thêm cạnh (3,5) vào cây nhị phân; giải thích vì sao DP cũ có thể cho tập không phủ cạnh đó.
-19. Viết predicate kiểm một tập đỉnh có phủ mọi cạnh hay không.
-20. Viết brute force 2^n để tìm optimum khi n≤20.
-21. Đối chiếu Tree DP với brute force trên mọi cây n=4.
-22. Mã hóa/giải mã chuỗi Prüfer để sinh cây có nhãn n=6.
-23. Giải thích tại sao có 1.296 cây có nhãn n=6 và 1.442 cây cho n=1..6.
-24. Mở rộng tree solver thành forest solver bằng duyệt các thành phần.
-25. Mở rộng dp1[v] cho trọng số w[v] trên cây.
-26. Giải thích cách dùng matching để giải min vertex cover trên đồ thị hai phía.
-27. Cho một đồ thị chu trình lẻ, giải thích vì sao không hai phía.
-28. Biến một mệnh đề (a∨b) thành hai cung kéo theo.
-29. Giải thích điều kiện SCC cho biết 2-SAT vô nghiệm.
-30. Tìm một phép gán làm `(x∨y∨z)` đúng nhưng `(x∨y)` sai.
-31. Viết DP longest path cho DAG từ một nguồn cho trước.
-32. Tạo đồ thị có hướng chứa chu trình và kiểm thuật toán topo phải từ chối.
-33. Giải thích tại sao O(nS) cho Subset Sum là pseudo-polynomial.
-34. Dùng Subset Sum với các số không âm và mục tiêu S nhỏ; giải thích vòng duyệt giảm.
-35. Thiết kế phản ví dụ duyệt tổng tăng làm dùng một item nhiều lần.
-36. Viết nhánh theo cạnh (u,v) cho Vertex Cover với tham số k.
-37. Chứng minh mọi vertex cover phải chứa u hoặc v với cạnh (u,v).
-38. Phân tích cây tìm kiếm O(2^k) khi mỗi nhánh giảm k một đơn vị.
-39. Đề xuất hybrid solver: cây, hai phía, n nhỏ, k nhỏ, còn lại từ chối hoặc dùng solver tổng quát.
-40. Phân biệt “đầu vào không được hỗ trợ” với “không tồn tại nghiệm”.
-41. Thiết kế kiểm thử đường 100.000 đỉnh cho thuật toán không đệ quy.
-42. Kiểm thử tính đúng của tập vertex cover trả về và so với optimum trên n nhỏ.
+1. Define a vertex cover of an undirected graph.
+2. Distinguish “Vertex Cover decision problem” from “Minimum Vertex Cover optimization.”
+3. Explain why NP-hard does not mean every instance is hard.
+4. State the difference between polynomial time in input bits and pseudo-polynomial time.
+5. For tree 0–1–2–3–4, find a minimum vertex cover.
+6. For a star with center 0 and five leaves, explain why picking 0 is optimal.
+7. Write the two states dp0[v] and dp1[v] of Tree Vertex Cover.
+8. Prove that if v is not chosen, every child of v must be chosen.
+9. Prove the formula dp1[v]=1+Σ min(dp0[u],dp1[u]).
+10. Compute DP for the leaves in the 7-vertex tree in section 6.
+11. Compute dp0[1], dp1[1] and dp0[2], dp1[2].
+12. Compute dp0[0]=2, dp1[0]=3 and reconstruct {1,2}.
+13. Construct a tree having multiple distinct optimal vertex covers.
+14. Change tie-breaking when dp0==dp1 and verify optimal size stays unchanged.
+15. Write an iterative traversal avoiding stack overflow on long path trees.
+16. Prove a connected simple undirected graph with n−1 edges is a tree.
+17. Construct a counterexample with m=n−1 where the graph is disconnected.
+18. Add edge (3,5) to the binary tree; explain why the old DP can produce a set failing to cover that edge.
+19. Write a predicate checking whether a vertex set covers all edges.
+20. Write 2^n brute force to find the optimum when n≤20.
+21. Cross-check Tree DP against brute force on all n=4 trees.
+22. Encode/decode Prüfer sequences to generate n=6 labeled trees.
+23. Explain why there are 1,296 labeled trees for n=6 and 1,442 trees for n=1..6.
+24. Extend the tree solver to a forest solver by iterating over components.
+25. Extend dp1[v] for vertex weights w[v] on trees.
+26. Explain how to use matching to solve minimum vertex cover on bipartite graphs.
+27. Given an odd-cycle graph, explain why it is not bipartite.
+28. Convert a clause (a∨b) into two implication arcs.
+29. Explain the SCC condition indicating 2-SAT is unsatisfiable.
+30. Find an assignment making `(x∨y∨z)` true yet `(x∨y)` false.
+31. Write longest-path DP for a DAG from a given source.
+32. Build a directed graph with a cycle and verify the topological algorithm rejects it.
+33. Explain why O(nS) for Subset Sum is pseudo-polynomial.
+34. Solve Subset Sum with nonnegative numbers and small target S; explain the descending loop.
+35. Design a counterexample where ascending sum iteration reuses an item multiple times.
+36. Write edge-branching (u,v) for Vertex Cover parameterized by k.
+37. Prove every vertex cover must contain u or v for edge (u,v).
+38. Analyze the O(2^k) search tree when each branch reduces k by one.
+39. Propose a hybrid solver: tree, bipartite, small n, small k, otherwise reject or call general solver.
+40. Distinguish “unsupported input” from “no solution exists.”
+41. Design a 100,000-vertex path test for the non-recursive algorithm.
+42. Verify correctness of returned vertex cover sets and compare with optimum on small n.
 
-## 20. Checklist và tổng kết
+## 20. Checklist and summary
 
-Trước khi khai thác một trường hợp đặc biệt, hãy trả lời:
+Before exploiting a special case, answer:
 
-- Bài toán đang yêu cầu **quyết định, tìm một nghiệm, hay tối ưu**?
-- Độ khó tổng quát được phát biểu chính xác là gì? Có nhầm NP-hard và NP-complete không?
-- Đầu vào có cấu trúc được đề **hứa bảo đảm** hay phải tự nhận diện?
-- Điều kiện đặc biệt là **cây, rừng, DAG, bipartite, 2-SAT, tổng nhỏ hay tham số k nhỏ**?
-- Có chứng minh thuật toán chuyên biệt đúng trên **mọi input thuộc lớp đó**?
-- Có làm mất cạnh/mệnh đề/điều kiện khi “đơn giản hóa” input không?
-- Nếu dùng DP, trạng thái có ghi đủ tương tác giữa các phần con không?
-- Nếu trả tập nghiệm, đã truy vết và kiểm tính hợp lệ độc lập chưa?
-- Runtime có tính chi phí nhận diện, chuẩn bị dữ liệu và ghép kết quả không?
-- Đã phân biệt đa thức theo input bits, giả đa thức và FPT chưa?
-- Nếu input không thuộc lớp đặc biệt, có **fallback đúng hoặc thông báo không hỗ trợ**?
-- Đã test ca nhỏ bằng brute force và ca lớn theo cấu trúc xấu nhất chưa?
-- Có tránh gọi xấp xỉ là tối ưu khi đề đòi nghiệm exact không?
+- Does the problem ask for **decision, one solution, or optimization**?
+- How is general hardness stated accurately? Are NP-hard and NP-complete confused?
+- Is the input structure **promised by the problem** or must it be detected?
+- Is the special condition **tree, forest, DAG, bipartite, 2-SAT, small sum, or small parameter k**?
+- Is there a proof that the specialized algorithm is correct on **every input in that class**?
+- Does “simplifying” the input drop any edges/clauses/conditions?
+- If using DP, do states capture all interactions across subparts?
+- If returning a solution set, is it reconstructed and independently verified?
+- Does runtime include recognition, data prep, and combination costs?
+- Distinguished polynomial in input bits, pseudo-polynomial, and FPT?
+- If an input falls outside the special class, is there a **proper fallback or unsupported error**?
+- Tested small cases via brute force and large cases via worst-case shapes?
+- Avoided calling approximations optimal when exactness is required?
 
-**Kết luận:** Độ khó của một bài toán phụ thuộc vào **miền input và mục tiêu cần giải**, chứ không chỉ tên bài toán. Minimum Vertex Cover là NP-hard trên đồ thị tổng quát nhưng có lời giải DP **O(n)** trên cây:
+**Conclusion:** Problem hardness depends on **the input domain and target objective**, not just the problem name. Minimum Vertex Cover is NP-hard on general graphs yet has an **O(n)** DP solution on trees:
 
 ~~~text
 dp0[v] = SUM dp1[child]
@@ -1216,4 +1216,4 @@ dp1[v] = 1 + SUM min(dp0[child],dp1[child])
 answer = min(dp0[root],dp1[root])
 ~~~
 
-Tương tự, 2-SAT, longest path trên DAG, Subset Sum khi tổng nhỏ và Vertex Cover theo tham số k minh họa nhiều cách giảm độ khó nhờ **cấu trúc, miền trị số hoặc tham số**. Một lời giải đáng tin phải chứng minh điều kiện áp dụng, giữ nguyên ý nghĩa nghiệm, phân tích độ phức tạp đúng mô hình và kiểm thử độc lập; chỉ như vậy “khai thác trường hợp đặc biệt” mới là một **thuật toán hiệu quả và đúng**, không phải một mẹo tối ưu thiếu bảo đảm.
+Similarly, 2-SAT, longest path on DAGs, Subset Sum with small target, and Vertex Cover parameterized by k illustrate multiple ways to reduce difficulty via **structure, numeric range, or parameters**. A trustworthy solution proves its applicability conditions, preserves solution semantics, analyzes complexity in the right model, and tests independently; only then is “exploiting a special case” an **efficient and correct algorithm**, rather than an unproven shortcut.

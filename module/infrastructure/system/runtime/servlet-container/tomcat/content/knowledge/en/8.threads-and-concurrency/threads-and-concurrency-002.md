@@ -1,21 +1,21 @@
-# Thread pool của Connector và Executor dùng chung
+# Connector Thread Pool and Shared Executor
 
-Tomcat xử lý request đồng thời bằng các worker thread. Khi một request HTTP đi vào Connector, các thành phần I/O tiếp nhận socket và chuyển công việc xử lý đến một thread trong pool. Thread đó đọc và phân tích request, gọi Catalina, chạy Filter/Servlet hoặc controller, rồi tạo response. Nếu ứng dụng xử lý đồng bộ, worker thường bị giữ cho đến khi request hoàn tất.
+Tomcat handles concurrent requests using worker threads. When an HTTP request enters a Connector, the I/O components accept the socket and hand the processing work off to a thread in a pool. That thread reads and parses the request, invokes Catalina, runs Filters/Servlets or controllers, and produces the response. If the application processes synchronously, the worker is typically held until the request completes.
 
-Mỗi Connector có thể sử dụng thread pool nội bộ của chính nó hoặc tham chiếu đến một **Executor** được khai báo trong Service. Executor có thể được nhiều Connector cùng sử dụng. Cách chọn này ảnh hưởng đến giới hạn xử lý đồng thời, mức độ cô lập tải giữa các cổng và cách điều tra khi thread bị bão hòa.
+Each Connector can use its own internal thread pool or reference an **Executor** declared in the Service. An Executor can be shared by multiple Connectors. This choice affects concurrency limits, load isolation between ports, and how thread saturation is investigated.
 
-Trong vận hành Tomcat, cần phân biệt:
+In Tomcat operations, distinguish:
 
-- **maxThreads:** giới hạn số worker thread xử lý công việc đồng thời trong pool tương ứng.
-- **maxConnections:** giới hạn số kết nối mà Endpoint quản lý; đây không phải số request đồng thời.
-- **acceptCount:** backlog chờ kết nối ở tầng socket khi Endpoint đạt giới hạn kết nối; đây không phải hàng đợi task của Executor.
-- **maxQueueSize:** giới hạn số task chờ trong hàng đợi của StandardThreadExecutor khi dùng Executor đó.
+- **maxThreads:** limits the number of worker threads processing work concurrently in the respective pool.
+- **maxConnections:** limits the number of connections managed by the Endpoint; this is not the number of concurrent requests.
+- **acceptCount:** socket-level connection backlog waiting when the Endpoint reaches its connection limit; this is not the Executor's task queue.
+- **maxQueueSize:** limits the number of tasks waiting in the queue of `StandardThreadExecutor` when using that Executor.
 
-Các giới hạn thuộc những tầng khác nhau. Tăng một giới hạn không tự động làm các tầng còn lại tăng năng lực.
+These limits belong to different layers. Increasing one limit does not automatically increase the capacity of the other layers.
 
-## 1. Thread pool nằm ở đâu trong luồng request?
+## 1. Where Does the Thread Pool Sit in the Request Flow?
 
-Với NIO Connector, Acceptor nhận TCP connection mới, Poller theo dõi sự kiện I/O, sau đó SocketProcessor được thực thi bởi worker thread. Worker gọi Protocol Processor để phân tích HTTP và chuyển request qua Coyote Adapter vào Catalina.
+With the NIO Connector, the Acceptor accepts new TCP connections, the Poller monitors I/O events, and then `SocketProcessor` is executed by a worker thread. The worker calls the Protocol Processor to parse HTTP and passes the request through the Coyote Adapter into Catalina.
 
 ~~~text
 Client
@@ -25,7 +25,7 @@ Connector / Endpoint
   |
   +-- Acceptor: accept TCP connection
   |
-  +-- Poller: theo dõi socket readiness
+  +-- Poller: monitor socket readiness
           |
           v
       SocketProcessor
@@ -46,23 +46,23 @@ Connector / Endpoint
       Filter -> Servlet / Controller -> Application
 ~~~
 
-Thread pool giúp tái sử dụng thread thay vì tạo một thread mới cho mỗi request. Việc tái sử dụng giảm chi phí tạo/hủy thread, đồng thời cho phép giới hạn số công việc chạy đồng thời để bảo vệ CPU, heap và các dependency.
+A thread pool enables thread reuse instead of creating a new thread for each request. Reusing threads reduces thread creation/destruction overhead while allowing you to limit concurrent work to protect CPU, heap, and dependencies.
 
-Với request xử lý đồng bộ, worker thường tiếp tục gắn với request trong lúc servlet chạy. Nếu servlet gọi database hoặc API bên ngoài theo cách blocking, worker vẫn bị giữ trong thời gian chờ đó. Khi request hoàn tất, worker quay lại pool để nhận task khác.
+For synchronously processed requests, the worker typically remains tied to the request while the servlet runs. If the servlet calls a database or external API in a blocking manner, the worker remains held during that wait. When the request finishes, the worker returns to the pool to accept another task.
 
-Không phải mỗi kết nối TCP luôn giữ một worker thread. Với NIO, socket keep-alive nhàn rỗi thường được theo dõi bằng Poller và không chiếm một worker liên tục. Vì vậy số connection có thể lớn hơn số worker thread. Điều này khác với mô hình xử lý blocking cũ, nơi một thread có thể gắn lâu hơn với một connection.
+Not every TCP connection permanently holds a worker thread. With NIO, idle keep-alive sockets are usually monitored by the Poller and do not continuously occupy a worker. Therefore, the number of connections can exceed the number of worker threads. This differs from older blocking models where a thread could stay attached to a connection much longer.
 
-## 2. Pool mặc định của Connector
+## 2. The Connector's Default Pool
 
-Nếu Connector không tham chiếu đến một Executor bên ngoài, Tomcat sử dụng cơ chế thực thi nội bộ của Endpoint. Connector có thể cấu hình các thuộc tính như:
+If a Connector does not reference an external Executor, Tomcat uses the Endpoint's internal execution mechanism. A Connector can configure attributes such as:
 
-- **maxThreads:** số thread xử lý request tối đa của pool nội bộ.
-- **minSpareThreads:** số thread nhàn rỗi tối thiểu mà pool cố duy trì theo cơ chế của implementation.
-- **maxQueueSize:** giới hạn hàng đợi task nếu thuộc tính được hỗ trợ bởi Endpoint/implementation tương ứng.
+- **maxThreads:** maximum number of request-processing threads in the internal pool.
+- **minSpareThreads:** minimum number of idle threads the pool tries to maintain according to the implementation's mechanism.
+- **maxQueueSize:** task queue limit if supported by the corresponding Endpoint/implementation.
 
-Tên thuộc tính, mặc định và mức độ hỗ trợ có thể khác giữa phiên bản Tomcat và loại Connector. Cần kiểm tra tài liệu đúng phiên bản thay vì sao chép một giá trị mặc định từ môi trường khác.
+Attribute names, defaults, and levels of support can vary across Tomcat versions and Connector types. Check the documentation for your exact version rather than copying a default from another environment.
 
-Ví dụ Connector HTTP/1.1 dùng NIO với pool nội bộ:
+Example of an HTTP/1.1 NIO Connector with an internal pool:
 
 ~~~xml
 <Connector
@@ -76,26 +76,26 @@ Ví dụ Connector HTTP/1.1 dùng NIO với pool nội bộ:
     keepAliveTimeout="15000" />
 ~~~
 
-Ví dụ trên chỉ minh họa cách cấu hình. 200 worker không có nghĩa Tomcat chỉ nhận được 200 TCP connection. Endpoint NIO có thể quản lý nhiều kết nối hơn, trong khi tối đa 200 worker xử lý công việc đồng thời theo pool được cấu hình. Kết quả thực tế còn phụ thuộc các giới hạn khác, workload, phiên bản và cấu hình hệ điều hành.
+The example above only illustrates configuration syntax. Having 200 workers does not mean Tomcat can only accept 200 TCP connections. The NIO Endpoint can manage many more connections, while up to 200 workers process tasks concurrently according to the configured pool. Actual outcomes also depend on other limits, workload, version, and OS configuration.
 
-### Khi nào dùng pool nội bộ?
+### When to Use an Internal Pool?
 
-Pool nội bộ phù hợp khi:
+An internal pool is appropriate when:
 
-- Chỉ có một Connector hoặc các Connector cần mức cô lập thread riêng.
-- Tải trên từng cổng khác nhau rõ rệt và cần điều chỉnh riêng.
-- Muốn cấu hình đơn giản, không cần một pool chia sẻ.
-- Cần tránh một Connector chiếm toàn bộ worker capacity của Connector khác.
+- There is only one Connector or Connectors need separate thread isolation.
+- Load differs significantly across ports and requires separate tuning.
+- You want a simple configuration without a shared pool.
+- You need to prevent one Connector from consuming all worker capacity of another Connector.
 
-Nhược điểm là mỗi Connector có thể duy trì pool riêng, dẫn đến tổng số thread lớn nếu có nhiều Connector. Khi nhiều Connector cùng phục vụ một workload tương tự, Executor dùng chung có thể giảm số pool cần quản lý.
+The downside is that each Connector may maintain its own pool, leading to a high total thread count if there are many Connectors. When multiple Connectors serve a similar workload, a shared Executor can reduce the number of pools to manage.
 
-## 3. Executor là gì?
+## 3. What Is an Executor?
 
-Tomcat cung cấp thành phần **Executor** để quản lý một thread pool có thể được Connector tham chiếu. Implementation thường dùng là StandardThreadExecutor, triển khai interface Executor của Tomcat và cơ chế thực thi task của Java.
+Tomcat provides the **Executor** component to manage a thread pool that can be referenced by Connectors. The commonly used implementation is `StandardThreadExecutor`, which implements Tomcat's `Executor` interface and Java's task execution mechanism.
 
-Executor có vòng đời do Tomcat quản lý và có thể được khai báo trong Service. Connector đặt thuộc tính executor bằng tên của Executor muốn sử dụng. Một Executor có thể được nhiều Connector trong cùng cấu hình tham chiếu, do đó tổng năng lực worker được chia sẻ.
+An Executor has a lifecycle managed by Tomcat and can be declared inside a Service. A Connector sets its `executor` attribute to the name of the Executor it wants to use. One Executor can be referenced by multiple Connectors in the same configuration, so total worker capacity is shared.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Service name="Catalina">
@@ -119,20 +119,20 @@ Ví dụ:
 </Service>
 ~~~
 
-Executor cần được khai báo trước các Connector tham chiếu đến nó trong cấu hình Service. Tên trong thuộc tính executor phải khớp chính xác với tên Executor.
+The Executor must be declared before the Connectors that reference it in the Service configuration. The name in the `executor` attribute must match the Executor's name exactly.
 
-Khi Connector sử dụng Executor bên ngoài:
+When a Connector uses an external Executor:
 
-- Worker task của Connector được đưa vào pool được tham chiếu.
-- maxThreads và minSpareThreads của pool được điều khiển tại Executor.
-- Các thuộc tính thread pool nội bộ trên Connector không còn là nơi điều khiển pool được chia sẻ.
-- Các thuộc tính kết nối riêng của Connector như port, maxConnections, acceptCount và timeout vẫn thuộc Connector đó.
+- The Connector's worker tasks are submitted to the referenced pool.
+- `maxThreads` and `minSpareThreads` of the pool are controlled at the Executor.
+- Internal thread pool attributes on the Connector are no longer what control the shared pool.
+- Connector-specific connection attributes such as `port`, `maxConnections`, `acceptCount`, and timeouts still belong to that Connector.
 
-Điều này tạo ra một ranh giới rõ ràng: Executor quản lý năng lực worker; mỗi Connector vẫn quản lý listener, connection và các chính sách protocol riêng.
+This creates a clear boundary: the Executor manages worker capacity; each Connector still manages its own listener, connections, and protocol policies.
 
-## 4. Dùng chung một Executor cho nhiều Connector
+## 4. Sharing One Executor Across Multiple Connectors
 
-Một Service có thể có HTTP Connector và HTTPS Connector cùng tham chiếu một Executor:
+A Service can have both an HTTP Connector and an HTTPS Connector referencing the same Executor:
 
 ~~~xml
 <Service name="Catalina">
@@ -162,155 +162,155 @@ Một Service có thể có HTTP Connector và HTTPS Connector cùng tham chiế
 </Service>
 ~~~
 
-Trong ví dụ này, hai Connector có thể cùng gửi task vào pool có tối đa 250 worker thread. Đây là giới hạn tổng của Executor, không phải 250 thread cho mỗi Connector. Nếu HTTP và HTTPS cùng bận, chúng cạnh tranh sử dụng các worker đó.
+In this example, the two Connectors can both submit tasks to a pool with a maximum of 250 worker threads. This is the total limit of the Executor, not 250 threads per Connector. If HTTP and HTTPS are busy at the same time, they compete for those workers.
 
-### Lợi ích của Executor dùng chung
+### Benefits of a Shared Executor
 
-- Giảm số pool độc lập và đơn giản hóa quản lý thread.
-- Cho phép chia sẻ năng lực worker giữa nhiều Connector có tải biến động.
-- Tránh trường hợp một Connector giữ nhiều thread nhàn rỗi trong khi Connector khác thiếu worker.
-- Tập trung quan sát pool và đặt giới hạn xử lý tổng thể.
+- Reduces the number of independent pools and simplifies thread management.
+- Allows sharing worker capacity across multiple Connectors with fluctuating load.
+- Avoids situations where one Connector holds many idle threads while another Connector runs short on workers.
+- Centralizes pool observability and sets an overall processing limit.
 
-### Rủi ro khi chia sẻ
+### Risks of Sharing
 
-- Một Connector có lượng request lớn hoặc request chậm có thể chiếm phần lớn worker.
-- Sự cố hoặc tải đột biến ở một cổng có thể ảnh hưởng các Connector còn lại.
-- Khó đảm bảo mức phục vụ riêng cho traffic quan trọng nếu không có cơ chế ưu tiên hoặc cô lập.
-- Hàng đợi chung có thể khiến request từ Connector ít tải phải chờ task của Connector đang quá tải.
+- A Connector with high request volume or slow requests can consume most of the workers.
+- An incident or traffic spike on one port can affect the remaining Connectors.
+- Hard to guarantee a dedicated service level for critical traffic without prioritization or isolation mechanisms.
+- A shared queue can force requests from a lightly loaded Connector to wait behind tasks from an overloaded Connector.
 
-Nếu traffic công khai và traffic quản trị có yêu cầu độ sẵn sàng khác nhau, dùng một pool chung có thể tạo ra điểm tranh chấp. Khi cần cô lập, có thể tạo Executor riêng cho từng nhóm Connector hoặc tách instance Tomcat. Cách lựa chọn phụ thuộc yêu cầu vận hành và mức tải.
+If public traffic and administrative traffic have different availability requirements, using a single shared pool can create contention. When isolation is needed, you can create separate Executors per Connector group or separate Tomcat instances. The choice depends on operational requirements and load levels.
 
-## 5. Các thuộc tính quan trọng của StandardThreadExecutor
+## 5. Key Attributes of StandardThreadExecutor
 
-Các thuộc tính thường được dùng để cấu hình Executor:
+Common attributes used to configure an Executor:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| name | Tên Executor để Connector tham chiếu |
-| namePrefix | Tiền tố tên worker thread, hữu ích khi đọc thread dump |
-| maxThreads | Số worker thread tối đa trong pool |
-| minSpareThreads | Số worker thread nhàn rỗi tối thiểu mà pool cố duy trì |
-| maxQueueSize | Số task tối đa có thể chờ trong hàng đợi |
-| maxIdleTime | Thời gian thread vượt mức tối thiểu có thể nhàn rỗi trước khi được thu hồi |
-| prestartminSpareThreads | Có khởi tạo trước các thread tối thiểu khi Executor start hay không |
-| threadPriority | Độ ưu tiên thread theo cơ chế của JVM |
-| daemon | Có tạo worker thread dạng daemon hay không |
+| `name` | Executor name for Connectors to reference |
+| `namePrefix` | Prefix for worker thread names, useful when reading thread dumps |
+| `maxThreads` | Maximum number of worker threads in the pool |
+| `minSpareThreads` | Minimum number of idle worker threads the pool tries to maintain |
+| `maxQueueSize` | Maximum number of tasks that can wait in the queue |
+| `maxIdleTime` | Time an excess thread above the minimum can stay idle before being reclaimed |
+| `prestartminSpareThreads` | Whether to pre-create minimum threads when the Executor starts |
+| `threadPriority` | Thread priority per JVM mechanism |
+| `daemon` | Whether to create worker threads as daemon threads |
 
-Mặc định và giá trị hợp lệ phụ thuộc phiên bản Tomcat. Ví dụ cấu hình cần được kiểm tra với tài liệu của bản Tomcat đang sử dụng.
+Defaults and valid values depend on the Tomcat version. Example configurations should be verified against the documentation for the Tomcat version in use.
 
 ### maxThreads
 
-maxThreads giới hạn số task có thể chạy đồng thời trên pool. Nếu đặt quá thấp, request phải chờ dù CPU và dependency còn khả năng xử lý. Nếu đặt quá cao, nhiều request có thể đồng thời tranh CPU, heap, lock hoặc connection database, làm latency tăng và gây quá tải downstream.
+`maxThreads` limits how many tasks can run concurrently in the pool. If set too low, requests have to wait even though CPU and dependencies still have capacity. If set too high, many requests can simultaneously contend for CPU, heap, locks, or database connections, increasing latency and overloading downstream services.
 
 ### minSpareThreads
 
-minSpareThreads giúp pool có sẵn một số worker nhàn rỗi để đáp ứng nhanh khi request đến. Đặt quá cao làm tăng số thread thường trực và bộ nhớ stack; đặt quá thấp có thể khiến pool cần tạo thêm thread khi tải tăng.
+`minSpareThreads` keeps a baseline of idle workers ready to respond quickly when requests arrive. Setting it too high increases permanent threads and stack memory; setting it too low may force the pool to create additional threads when load rises.
 
 ### maxQueueSize
 
-maxQueueSize giới hạn số task được chấp nhận chờ khi worker chưa thể xử lý ngay. Hàng đợi lớn hấp thụ burst ngắn, nhưng cũng có thể làm request chờ lâu, tăng latency và giữ tài nguyên liên quan.
+`maxQueueSize` limits the number of tasks accepted to wait when workers cannot handle them immediately. A large queue absorbs short bursts, but can also make requests wait a long time, increasing latency and tying up associated resources.
 
-Hàng đợi không giới hạn có thể che giấu tình trạng thiếu năng lực xử lý. Khi tốc độ task đến liên tục cao hơn tốc độ hoàn thành, backlog tăng cho đến khi bộ nhớ hoặc timeout trở thành vấn đề.
+An unbounded queue can mask insufficient processing capacity. When the task arrival rate persistently exceeds the completion rate, the backlog grows until memory or timeouts become an issue.
 
 ### maxIdleTime
 
-maxIdleTime kiểm soát thời gian thread vượt mức tối thiểu có thể tồn tại khi nhàn rỗi trước khi được thu hồi. Giá trị phù hợp cân bằng giữa khả năng đáp ứng burst và chi phí duy trì thread.
+`maxIdleTime` controls how long threads above the minimum can remain alive while idle before being reclaimed. An appropriate value balances burst responsiveness against the cost of maintaining threads.
 
-## 6. Phân biệt maxThreads, maxConnections, acceptCount và maxQueueSize
+## 6. Distinguishing maxThreads, maxConnections, acceptCount, and maxQueueSize
 
-Đây là bốn tham số dễ bị nhầm lẫn nhất khi tuning Tomcat:
+These are the four parameters most frequently confused when tuning Tomcat:
 
-| Tham số | Tầng | Giới hạn điều gì? | Khi chạm giới hạn |
+| Parameter | Layer | What does it limit? | When the limit is reached |
 |---|---|---|---|
-| maxConnections | Connector / Endpoint | Số kết nối đồng thời được quản lý | Kết nối mới có thể chờ trong backlog hoặc bị từ chối tùy hệ điều hành và cấu hình |
-| acceptCount | Socket listen backlog | Số kết nối chờ được hệ điều hành xếp hàng khi không thể accept thêm | Client có thể chờ, timeout hoặc bị từ chối khi backlog đầy |
-| maxThreads | Executor hoặc pool nội bộ | Số task xử lý đồng thời bằng worker thread | Task mới có thể phải chờ trong queue |
-| maxQueueSize | Executor queue | Số task chờ thực thi | Task có thể bị từ chối khi queue đầy |
+| `maxConnections` | Connector / Endpoint | Concurrent connections managed | New connections may wait in backlog or be rejected depending on OS and config |
+| `acceptCount` | Socket listen backlog | Connections waiting to be queued by the OS when unable to accept more | Clients may wait, time out, or be rejected when backlog is full |
+| `maxThreads` | Executor or internal pool | Concurrent tasks processed by worker threads | New tasks may have to wait in the queue |
+| `maxQueueSize` | Executor queue | Tasks waiting for execution | Tasks may be rejected when the queue is full |
 
-Một ví dụ:
+An example:
 
-- Tomcat quản lý 5.000 TCP connection nhờ NIO.
-- Chỉ 200 worker thread đang được cấu hình để xử lý task.
-- Có thể có hàng trăm request đang chờ hoặc được xử lý theo các giai đoạn khác nhau.
-- Nếu 200 worker đều bận và queue đã đạt maxQueueSize, task mới không thể được nhận vào queue.
-- Nếu maxConnections đã đạt, kết nối mới có thể phải chờ ở backlog hoặc bị từ chối.
+- Tomcat manages 5,000 TCP connections thanks to NIO.
+- Only 200 worker threads are configured to process tasks.
+- Hundreds of requests may be waiting or being processed across various stages.
+- If all 200 workers are busy and the queue has reached `maxQueueSize`, new tasks cannot be accepted into the queue.
+- If `maxConnections` is reached, new connections may have to wait in the backlog or be rejected.
 
-Những giới hạn này không cộng thành một con số duy nhất. Chúng kiểm soát các loại tài nguyên khác nhau và cần được giám sát riêng.
+These limits do not add up to a single number. They control different types of resources and must be monitored separately.
 
-## 7. Điều gì xảy ra khi pool hoặc queue bị bão hòa?
+## 7. What Happens When the Pool or Queue Saturates?
 
-Giả sử pool có 100 worker. Nếu 100 request đều đang chạy đồng thời và mỗi request mất 2 giây, các request đến tiếp theo có thể phải đợi worker rảnh. Nếu thời gian chờ vượt timeout của client hoặc proxy, người dùng sẽ thấy request chậm hoặc lỗi timeout dù Tomcat process vẫn sống.
+Suppose a pool has 100 workers. If 100 requests are running concurrently and each takes 2 seconds, subsequent requests may have to wait for a free worker. If the wait time exceeds the client or proxy timeout, users will see slow requests or timeout errors even though the Tomcat process is still alive.
 
-Khi queue đầy, Executor có thể từ chối task. Biểu hiện phía client tùy thời điểm và cách Connector xử lý lỗi: kết nối có thể bị đóng, request không nhận response hoàn chỉnh hoặc proxy ghi nhận lỗi upstream. Cần đối chiếu log Tomcat, metrics queue, rejected task và log proxy để xác định nơi kết thúc request.
+When the queue is full, the Executor may reject tasks. Client-side symptoms depend on timing and how the Connector handles errors: the connection may be closed, the request may receive an incomplete response, or the proxy may record an upstream error. Correlate Tomcat logs, queue metrics, rejected tasks, and proxy logs to identify where requests terminate.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Request xử lý lâu do database query, lock hoặc API ngoài.
-- Một endpoint tiêu thụ CPU cao hoặc giữ worker trong thời gian dài.
-- Database connection pool nhỏ hơn số request cần truy cập đồng thời.
-- Retry làm tăng request rate khi dependency đang lỗi.
-- maxThreads quá thấp so với concurrency cần thiết.
-- maxQueueSize quá lớn khiến request tích tụ và timeout muộn.
-- Một Connector dùng chung Executor chiếm phần lớn năng lực pool.
+- Slow requests due to database queries, locks, or external APIs.
+- An endpoint consuming high CPU or holding workers for a long time.
+- Database connection pool smaller than the number of requests needing concurrent access.
+- Retries increasing the request rate while a dependency is failing.
+- `maxThreads` too low for the required concurrency.
+- `maxQueueSize` too large, causing requests to pile up and time out late.
+- One Connector sharing an Executor consuming most of the pool's capacity.
 
-Không nên xử lý bão hòa bằng cách tăng đồng thời cả maxThreads và maxQueueSize. Nếu nguyên nhân nằm ở database hoặc API ngoài, điều này có thể đẩy nhiều công việc hơn xuống dependency và làm sự cố lan rộng.
+Do not handle saturation by increasing both `maxThreads` and `maxQueueSize` at the same time. If the root cause lies in the database or an external API, doing so can push even more work downstream and widen the outage.
 
-## 8. Sizing thread pool theo workload
+## 8. Sizing the Thread Pool by Workload
 
-Không có một con số maxThreads đúng cho mọi ứng dụng. Cần ước lượng concurrency dựa trên lưu lượng, thời gian xử lý và tỷ lệ thời gian chờ.
+There is no single right `maxThreads` number for every application. Concurrency must be estimated from traffic rate, processing time, and wait ratio.
 
-Một quan hệ hữu ích là định luật Little:
+A useful relationship is Little's Law:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- **L** là số request trung bình đang ở trong hệ thống.
-- **λ** là tốc độ request đến, tính bằng request/giây.
-- **W** là thời gian trung bình một request ở trong hệ thống, tính bằng giây.
+- **L** is the average number of requests currently in the system.
+- **λ** is the request arrival rate, in requests/second.
+- **W** is the average time a request spends in the system, in seconds.
 
-Ví dụ, hệ thống nhận 80 request/giây và thời gian xử lý trung bình là 0,5 giây:
+For example, a system receives 80 requests/second and average processing time is 0.5 seconds:
 
 \[
 L = 80 \times 0.5 = 40
 \]
 
-Trung bình có khoảng 40 request đang ở trong hệ thống. Đây là mức concurrency trung bình theo giả định ổn định; nó không trực tiếp quyết định maxThreads. Cần tính thêm burst, latency tail, tỷ lệ request blocking, CPU, số instance, queue và khả năng dependency.
+On average, about 40 requests are in the system. This is the steady-state average concurrency; it does not directly dictate `maxThreads`. You must factor in bursts, tail latency, blocking request ratio, CPU, instance count, queues, and dependency capacity.
 
-### Các bước chọn cấu hình
+### Steps to Choose Configuration
 
-1. Đo request rate theo endpoint và theo Connector.
-2. Đo latency p50, p95, p99 và thời gian xử lý ứng dụng.
-3. Xác định tỷ lệ thời gian CPU-bound so với thời gian chờ I/O.
-4. Đo connection pool, database throughput và concurrency cho phép ở downstream.
-5. Chọn maxThreads ban đầu dựa trên khả năng CPU và dependency, sau đó kiểm thử tải.
-6. Đặt maxQueueSize hữu hạn phù hợp với thời gian chờ mà người dùng chấp nhận.
-7. Quan sát busy threads, queue length, rejected tasks, latency và error rate.
-8. Điều chỉnh từng tham số một và đo lại dưới cùng workload.
+1. Measure request rate by endpoint and by Connector.
+2. Measure p50, p95, p99 latency and application processing time.
+3. Determine the ratio of CPU-bound time versus I/O wait time.
+4. Measure connection pools, database throughput, and allowable downstream concurrency.
+5. Choose an initial `maxThreads` based on CPU and dependency capacity, then load test.
+6. Set a finite `maxQueueSize` matching acceptable user wait time.
+7. Observe busy threads, queue length, rejected tasks, latency, and error rate.
+8. Adjust one parameter at a time and re-measure under the same workload.
 
-Với tác vụ CPU-bound, số worker lớn hơn số core hữu dụng nhiều lần thường không giúp tăng throughput và có thể tăng context switching. Với tác vụ I/O-bound, có thể cần nhiều worker hơn số core vì nhiều thread đang chờ I/O; tuy nhiên số lượng vẫn bị giới hạn bởi database pool, API quota, memory và timeout.
+For CPU-bound tasks, having many times more workers than usable cores usually does not increase throughput and can increase context switching. For I/O-bound tasks, more workers than cores may be needed because many threads wait on I/O; however, the count is still bounded by database pools, API quotas, memory, and timeouts.
 
-### Đừng để thread pool vượt khả năng database
+### Do Not Let the Thread Pool Exceed Database Capacity
 
-Giả sử Tomcat có 300 worker nhưng DataSource chỉ có 40 connection. Nếu phần lớn request cần database, nhiều worker sẽ chờ connection. Khi đó tăng worker lên 600 có thể chỉ làm tăng số thread chờ và bộ nhớ tiêu thụ.
+Suppose Tomcat has 300 workers while the DataSource only has 40 connections. If most requests need the database, many workers will wait for a connection. Increasing workers to 600 may simply increase the number of waiting threads and memory consumption.
 
-Cần xem xét:
+Consider:
 
-- Số request đồng thời thực sự truy cập database.
-- Kích thước connection pool và thời gian giữ connection.
-- Query latency, lock và transaction duration.
-- Tổng connection từ tất cả Tomcat instance đến database.
-- Giới hạn connection của database và các ứng dụng khác.
+- Number of concurrent requests actually accessing the database.
+- Connection pool size and connection hold time.
+- Query latency, locks, and transaction duration.
+- Total connections from all Tomcat instances to the database.
+- Connection limits of the database and other applications.
 
-Thread pool và connection pool là hai cơ chế độc lập nhưng có quan hệ năng lực. Nên đặt giới hạn concurrency của ứng dụng sao cho không làm downstream vượt khả năng phục vụ.
+The thread pool and connection pool are independent mechanisms with coupled capacity. Set application concurrency limits so downstream services are not pushed beyond their serving capacity.
 
-## 9. Ví dụ cấu hình nhiều Connector với pool riêng và pool chung
+## 9. Examples of Configuring Multiple Connectors with Dedicated vs. Shared Pools
 
-### Một pool riêng cho từng Connector
+### A Dedicated Pool per Connector
 
-Nếu không đặt thuộc tính executor, mỗi Connector có thể dùng pool nội bộ:
+If the `executor` attribute is not set, each Connector can use its internal pool:
 
 ~~~xml
 <Service name="Catalina">
@@ -333,9 +333,9 @@ Nếu không đặt thuộc tính executor, mỗi Connector có thể dùng pool
 </Service>
 ~~~
 
-HTTP và HTTPS có pool nội bộ riêng, cho phép giới hạn worker khác nhau. Đổi lại, tổng worker tiềm năng là tổng năng lực của các pool, không phải một giới hạn chung.
+HTTP and HTTPS have separate internal pools, allowing different worker limits. In exchange, potential total workers equal the sum of the pools, not a single shared limit.
 
-### Một pool dùng chung
+### A Shared Pool
 
 ~~~xml
 <Service name="Catalina">
@@ -365,21 +365,21 @@ HTTP và HTTPS có pool nội bộ riêng, cho phép giới hạn worker khác n
 </Service>
 ~~~
 
-Hai Connector cùng chia sẻ tối đa 220 worker. Cấu hình này đơn giản hóa quản lý tổng pool nhưng không tạo ra quota riêng cho từng Connector. Nếu HTTPS có tải lớn, nó có thể chiếm worker khiến HTTP phải chờ, và ngược lại.
+Both Connectors share up to 220 workers. This configuration simplifies overall pool management but does not provide separate quotas per Connector. If HTTPS receives heavy load, it can consume workers and force HTTP to wait, and vice versa.
 
-## 10. Asynchronous Servlet và thread pool
+## 10. Asynchronous Servlets and Thread Pools
 
-Servlet asynchronous processing cho phép ứng dụng giải phóng worker ban đầu trong lúc chờ một công việc hoàn tất. Servlet có thể gọi startAsync, sau đó một executor của ứng dụng thực hiện tác vụ nền và cuối cùng gọi dispatch hoặc complete.
+Servlet asynchronous processing allows the application to release the initial worker while waiting for work to complete. A Servlet can call `startAsync`, after which an application executor performs the background task and finally calls `dispatch` or `complete`.
 
-Điều này không có nghĩa công việc nền miễn phí hoặc không cần giới hạn:
+This does not mean background work is free or needs no limits:
 
-- Executor của ứng dụng là pool khác với Executor của Connector, trừ khi được cấu hình tích hợp rõ ràng.
-- Tạo thread mới cho mỗi tác vụ có thể gây cạn bộ nhớ và scheduler.
-- Queue của tác vụ nền cần có giới hạn và chính sách từ chối.
-- AsyncContext cần được hoàn tất hoặc timeout đúng cách.
-- Nếu tác vụ nền gọi database, vẫn phải tính đến connection pool và khả năng downstream.
+- An application executor is a separate pool from the Connector's Executor, unless explicitly configured to integrate.
+- Creating a new thread per task can exhaust memory and the scheduler.
+- Background task queues must have bounds and a rejection policy.
+- `AsyncContext` must be properly completed or timed out.
+- If the background task calls a database, you still must account for connection pools and downstream capacity.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 @WebServlet(urlPatterns = "/report", asyncSupported = true)
@@ -414,92 +414,92 @@ public class ReportServlet extends HttpServlet {
 }
 ~~~
 
-Đây chỉ là ví dụ khái niệm để minh họa AsyncContext; code production cần xử lý exception, response state, timeout, thread safety, encoding và vòng đời Executor đầy đủ. Không tạo hoặc bỏ quên Executor mà không shutdown khi ứng dụng dừng. Cũng cần tránh ghi response sau khi async request đã timeout hoặc hoàn tất.
+This is only a conceptual example illustrating `AsyncContext`; production code must handle exceptions, response state, timeouts, thread safety, encoding, and complete Executor lifecycle management. Do not create or leave an Executor un-shut down when the application stops. Also avoid writing to the response after an async request has timed out or completed.
 
-## 11. Monitoring và chẩn đoán thread pool
+## 11. Monitoring and Diagnosing Thread Pools
 
-Khi kiểm tra thread pool, cần kết hợp số liệu pool với latency và dependency. Một pool có 100 busy thread chưa chắc là lỗi nếu maxThreads là 500 và latency ổn định; một pool có 50 busy thread có thể đã bão hòa nếu maxThreads là 50 và queue liên tục tăng.
+When inspecting a thread pool, combine pool metrics with latency and dependencies. A pool with 100 busy threads is not necessarily an error if `maxThreads` is 500 and latency is stable; a pool with 50 busy threads may already be saturated if `maxThreads` is 50 and the queue is growing continuously.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 |---|---|
-| currentThreadCount / poolSize | Hiện có bao nhiêu worker thread? |
-| currentThreadsBusy / activeCount | Bao nhiêu worker đang xử lý task? |
-| maxThreads | Giới hạn pool là bao nhiêu? |
-| queueSize | Có bao nhiêu task đang chờ? |
-| maxQueueSize | Queue có gần chạm giới hạn không? |
-| completedTaskCount | Pool hoàn thành bao nhiêu task trong khoảng thời gian? |
-| rejected tasks | Có task bị từ chối do pool/queue không nhận thêm được không? |
-| request latency | Request chậm ở mức nào và phân vị nào tăng? |
-| downstream wait | Worker chờ database/API/lock bao lâu? |
+| `currentThreadCount` / `poolSize` | How many worker threads currently exist? |
+| `currentThreadsBusy` / `activeCount` | How many workers are actively processing tasks? |
+| `maxThreads` | What is the pool limit? |
+| `queueSize` | How many tasks are waiting? |
+| `maxQueueSize` | Is the queue approaching its limit? |
+| `completedTaskCount` | How many tasks did the pool complete in the interval? |
+| `rejected tasks` | Are tasks being rejected because the pool/queue cannot accept more? |
+| `request latency` | How slow are requests and which percentiles are rising? |
+| `downstream wait` | How long are workers waiting on databases/APIs/locks? |
 
-Tomcat có thể expose thông tin qua JMX. Tên MBean và thuộc tính cụ thể phụ thuộc phiên bản và loại pool; thường có MBean cho Executor hoặc ThreadPool. Có thể dùng JConsole, VisualVM hoặc hệ thống monitoring tích hợp JMX để quan sát.
+Tomcat can expose information via JMX. Specific MBean names and attributes depend on the version and pool type; there are usually MBeans for the Executor or ThreadPool. You can use JConsole, VisualVM, or JMX-integrated monitoring systems to observe them.
 
-Thread dump giúp hiểu worker đang làm gì:
+Thread dumps help understand what workers are doing:
 
 ~~~bash
 jcmd <pid> Thread.print
 ~~~
 
-Thay <pid> bằng PID JVM Tomcat. Khi điều tra sự cố kéo dài, lấy vài thread dump cách nhau một khoảng ngắn và so sánh:
+Replace `<pid>` with the Tomcat JVM PID. When investigating prolonged incidents, capture several thread dumps spaced shortly apart and compare:
 
-- Nhiều thread cùng chờ cùng một JDBC pool: nghi ngờ thiếu connection hoặc query chậm.
-- Nhiều thread cùng chờ một monitor: có thể có lock contention.
-- Nhiều thread ở trạng thái RUNNABLE và CPU cao: kiểm tra code CPU-bound, vòng lặp hoặc serialization.
-- Nhiều thread chờ socket/API: kiểm tra timeout, network và dependency.
-- Nhiều worker bận nhưng queue thấp: task có thể đang chạy lâu hoặc task arrival chưa vượt năng lực.
+- Many threads waiting on the same JDBC pool: suspect connection shortage or slow queries.
+- Many threads waiting on a monitor: possible lock contention.
+- Many threads in `RUNNABLE` state with high CPU: inspect CPU-bound code, loops, or serialization.
+- Many threads waiting on sockets/APIs: check timeouts, network, and dependencies.
+- Many busy workers but low queue: tasks may be running slowly or task arrival has not exceeded capacity yet.
 
-Không chỉ nhìn tên thread để kết luận. Thread dump là ảnh chụp tại một thời điểm; cần đối chiếu stack trace, metrics, log và thời gian.
+Do not draw conclusions from thread names alone. A thread dump is a point-in-time snapshot; correlate stack traces, metrics, logs, and timestamps.
 
-## 12. Tình huống: một Connector làm nghẽn pool dùng chung
+## 12. Scenario: One Connector Bottlenecks a Shared Pool
 
-Giả sử Service có hai Connector:
+Suppose a Service has two Connectors:
 
-- HTTP nội bộ phục vụ health check và API quản trị.
-- HTTPS công khai phục vụ người dùng.
+- Internal HTTP serving health checks and administrative APIs.
+- Public HTTPS serving end users.
 
-Cả hai tham chiếu một Executor có maxThreads bằng 200. Trong giờ cao điểm, traffic HTTPS tăng mạnh. Một số endpoint thực hiện truy vấn báo cáo lâu, khiến nhiều worker bị giữ trong lúc chờ database. Health check và API quản trị dùng cùng pool nên cũng phải chờ, dù bản thân chúng rất nhẹ.
+Both reference an Executor with `maxThreads` set to 200. During peak hours, HTTPS traffic surges. Several endpoints run slow report queries, holding many workers while waiting on the database. Health checks and admin APIs share the same pool and therefore also have to wait, even though they themselves are very lightweight.
 
-Điều tra:
+Investigation:
 
-1. JMX cho thấy busy threads gần 200 và queue tăng.
-2. Access log cho thấy latency cao tập trung ở một số endpoint báo cáo HTTPS.
-3. Thread dump cho thấy nhiều worker chờ lấy connection hoặc chờ query.
-4. Database metrics cho thấy pool/DB đang bão hòa.
-5. Request health check chậm vì dùng chung Executor, không phải do health endpoint tự xử lý nặng.
+1. JMX shows busy threads near 200 and a growing queue.
+2. Access logs show high latency concentrated on several HTTPS reporting endpoints.
+3. Thread dumps show many workers waiting to acquire connections or waiting on queries.
+4. Database metrics show the pool/DB is saturated.
+5. Health check requests are slow because they share the Executor, not because the health endpoint itself does heavy work.
 
-Các hướng xử lý có thể gồm tối ưu query và transaction, giới hạn concurrency của endpoint báo cáo, điều chỉnh DataSource theo năng lực database, và tách Executor riêng cho traffic quản trị nếu cần bảo đảm health check. Chỉ tăng maxThreads có thể làm số request đồng thời chờ database lớn hơn.
+Remediation options include optimizing queries and transactions, limiting concurrency of reporting endpoints, sizing the DataSource to database capacity, and separating an Executor for admin traffic if health checks must be protected. Simply increasing `maxThreads` may increase the number of concurrent requests waiting on the database.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-**Nhầm maxConnections với maxThreads.** NIO có thể giữ nhiều kết nối nhàn rỗi mà không cần một worker cho mỗi connection. Hãy theo dõi connection và busy thread riêng.
+**Confusing maxConnections with maxThreads.** NIO can hold many idle connections without needing one worker per connection. Monitor connections and busy threads separately.
 
-**Nhầm acceptCount với queue của Executor.** acceptCount là backlog ở tầng socket; maxQueueSize là hàng đợi task trong thread pool. Hai tham số bảo vệ các tầng khác nhau.
+**Confusing acceptCount with the Executor queue.** `acceptCount` is a socket-level backlog; `maxQueueSize` is the task queue in the thread pool. The two parameters protect different layers.
 
-**Đặt maxThreads rất cao để tăng throughput.** Nếu CPU hoặc database đã bão hòa, nhiều worker hơn có thể tăng contention, context switching và số request chờ downstream.
+**Setting maxThreads very high to increase throughput.** If CPU or the database is already saturated, more workers can increase contention, context switching, and requests waiting downstream.
 
-**Dùng một Executor chung mà không xét cô lập tải.** Connector có traffic lớn có thể chiếm năng lực chung và làm Connector khác bị ảnh hưởng.
+**Using a shared Executor without considering load isolation.** A high-traffic Connector can consume shared capacity and impact another Connector.
 
-**Đặt queue quá lớn để tránh rejected task.** Queue lớn có thể biến quá tải tức thời thành thời gian chờ kéo dài, làm request timeout và tiêu thụ bộ nhớ.
+**Setting the queue too large to avoid rejected tasks.** A large queue can turn transient overload into prolonged wait times, causing request timeouts and consuming memory.
 
-**Chỉ nhìn số thread mà không xem stack.** Busy thread có thể đang chạy CPU, chờ database, chờ lock hoặc chờ network. Mỗi nguyên nhân cần cách xử lý khác nhau.
+**Looking only at thread counts without inspecting stacks.** Busy threads could be executing CPU work, waiting on the database, waiting on locks, or waiting on the network. Each cause requires a different fix.
 
-**Quên Executor riêng của ứng dụng.** Thread pool do ứng dụng tạo cho AsyncContext hoặc tác vụ nền không tự động bị giới hạn bởi pool của Connector. Cần quản lý vòng đời và giới hạn riêng.
+**Forgetting application-owned Executors.** Thread pools created by the application for `AsyncContext` or background tasks are not automatically bounded by the Connector's pool. Manage their lifecycle and limits separately.
 
-## 14. Checklist thiết kế và vận hành
+## 14. Design and Operations Checklist
 
-1. Xác định mỗi Connector dùng pool nội bộ hay tham chiếu Executor.
-2. Nếu dùng Executor chung, xác định tất cả Connector đang chia sẻ pool đó.
-3. Kiểm tra maxThreads, minSpareThreads, maxQueueSize và maxIdleTime của pool thực tế.
-4. Kiểm tra maxConnections và acceptCount riêng trên từng Connector.
-5. Đo request rate, latency và tỷ lệ request blocking.
-6. Đối chiếu worker concurrency với giới hạn DataSource, database và API ngoài.
-7. Theo dõi busy threads, queue, completed tasks, rejected tasks và thread dump.
-8. Cân nhắc pool riêng nếu cần cô lập traffic hoặc bảo vệ endpoint quan trọng.
-9. Thay đổi từng tham số dựa trên workload kiểm thử, không dựa trên một con số mặc định.
-10. Kiểm tra lại latency, throughput, error rate, CPU, heap và dependency sau mỗi lần tuning.
+1. Determine whether each Connector uses an internal pool or references an Executor.
+2. If using a shared Executor, identify all Connectors sharing that pool.
+3. Verify `maxThreads`, `minSpareThreads`, `maxQueueSize`, and `maxIdleTime` of the actual pool in use.
+4. Verify `maxConnections` and `acceptCount` individually on each Connector.
+5. Measure request rate, latency, and proportion of blocking requests.
+6. Cross-check worker concurrency against DataSource, database, and external API limits.
+7. Monitor busy threads, queue, completed tasks, rejected tasks, and thread dumps.
+8. Consider separate pools if traffic isolation or protection of critical endpoints is needed.
+9. Adjust one parameter at a time based on workload testing, not a default guess.
+10. Re-verify latency, throughput, error rate, CPU, heap, and dependencies after every tuning change.
 
-## Kết luận
+## Conclusion
 
-Connector có thể dùng thread pool nội bộ hoặc tham chiếu một Executor do Service quản lý. Executor dùng chung cho phép nhiều Connector chia sẻ một giới hạn worker tổng, giúp tận dụng tài nguyên nhưng cũng tạo ra cạnh tranh và khả năng ảnh hưởng chéo giữa các cổng. Khi vận hành, cần phân biệt maxThreads, maxConnections, acceptCount và maxQueueSize; đo busy worker, queue, request latency và thời gian chờ dependency. Cấu hình thread pool tốt phải cân bằng năng lực xử lý của Tomcat với CPU, bộ nhớ, database và các dịch vụ phía sau, đồng thời bảo đảm mức cô lập phù hợp giữa các loại traffic.
+A Connector can use an internal thread pool or reference an Executor managed by the Service. A shared Executor lets multiple Connectors share an overall worker limit, improving resource utilization while also introducing contention and cross-port impact. In operations, distinguish `maxThreads`, `maxConnections`, `acceptCount`, and `maxQueueSize`; measure busy workers, queues, request latency, and dependency wait times. Good thread pool configuration balances Tomcat's processing capacity with CPU, memory, databases, and backend services while ensuring proper isolation across traffic types.

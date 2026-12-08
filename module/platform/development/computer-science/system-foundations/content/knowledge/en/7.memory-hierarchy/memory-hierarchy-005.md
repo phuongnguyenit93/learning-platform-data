@@ -1,42 +1,42 @@
-# Chính sách thay thế, ghi xuyên, ghi trả và cấp phát khi ghi
+# Replacement Policies, Write-Through, Write-Back, and Write Allocation
 
-Cache giữ các bản sao dữ liệu gần CPU để giảm thời gian truy cập trung bình. Vì dung lượng cache hữu hạn, hệ thống phải quyết định **giữ cache line nào và loại line nào khi cần chỗ trống**. Khi CPU ghi dữ liệu, cache còn phải quyết định **khi nào cập nhật tầng bộ nhớ thấp hơn** và **có đưa line mới vào cache khi ghi miss hay không**.
+Caches keep copies of data close to the CPU to reduce average memory access time. Because cache capacity is finite, the system must decide **which cache line to keep and which line to evict when space is needed**. When the CPU writes data, the cache must also decide **when to update lower memory tiers** and **whether to bring a new line into the cache on a write miss**.
 
-Ba nhóm chính sách thường được nhắc cùng nhau nhưng giải quyết ba câu hỏi khác nhau:
+Three policy groups are often mentioned together, yet they answer three distinct questions:
 
-- **Chính sách thay thế (replacement policy):** khi một set đã đầy và cần nạp line mới, chọn line nào làm nạn nhân (*victim*)?
-- **Chính sách ghi (write policy):** khi CPU ghi vào một line đang có trong cache, cập nhật tầng thấp hơn ngay hay trì hoãn?
-- **Chính sách cấp phát khi ghi (write-miss allocation policy):** nếu ghi vào địa chỉ chưa có trong cache, có nạp line đó vào cache hay ghi thẳng xuống tầng thấp hơn?
+- **Replacement policy:** when a set is full and a new line must be loaded, which line is chosen as the *victim*?
+- **Write policy:** when the CPU writes to a line already in the cache, is the lower tier updated immediately or deferred?
+- **Write-miss allocation policy:** when writing to an address not present in the cache, is that line loaded into the cache or written straight through to the lower tier?
 
-Bài này thuộc chương **Phân cấp bộ nhớ** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ hiểu các chính sách LRU, FIFO, LFU và những biến thể phần cứng; phân biệt write-through với write-back; phân biệt write-allocate với no-write-allocate; theo dõi dirty bit và chi phí eviction; rồi lựa chọn chính sách phù hợp với workload.
+This lesson belongs to the **Memory Hierarchy** chapter in the Computer Science System Foundations track. Learners will examine LRU, FIFO, LFU, and hardware approximations; distinguish write-through from write-back; distinguish write-allocate from no-write-allocate; track dirty bits and eviction costs; and select policies suited to different workloads.
 
-## 1. Vì sao cache cần chính sách?
+## 1. Why Do Caches Need Policies?
 
-Cache lưu dữ liệu theo **cache line**, không chỉ từng byte riêng lẻ. Khi CPU truy cập một địa chỉ, bộ điều khiển cache xác định line chứa địa chỉ đó. Nếu line có trong cache thì xảy ra hit; nếu không có thì xảy ra miss và hệ thống cần lấy dữ liệu từ tầng thấp hơn.
+Caches store data in **cache lines**, not just individual bytes. When the CPU accesses an address, the cache controller identifies the line containing that address. If the line is in the cache, a hit occurs; otherwise, a miss occurs and the system fetches the data from a lower tier.
 
-Trong cache set-associative, mỗi địa chỉ ánh xạ tới một set và có thể nằm ở một trong nhiều way của set đó. Nếu set còn way trống, line mới có thể được đặt vào way trống. Nếu tất cả way đã được sử dụng, cache phải chọn một line để thay thế.
+In a set-associative cache, each address maps to one set and can reside in any of several ways in that set. If the set has a free way, the new line can be placed there. If all ways are occupied, the cache must select a line to replace.
 
 ~~~mermaid
 flowchart TD
-    A["CPU yêu cầu địa chỉ"] --> B{"Cache hit?"}
-    B -->|"Có"| C["Đọc hoặc ghi line hiện có"]
-    B -->|"Không"| D["Cache miss"]
-    D --> E{"Set còn way trống?"}
-    E -->|"Có"| F["Nạp line vào way trống"]
-    E -->|"Không"| G["Chọn victim theo replacement policy"]
-    G --> H["Xử lý victim: bỏ hoặc ghi trả nếu dirty"]
+    A["CPU requests address"] --> B{"Cache hit?"}
+    B -->|"Yes"| C["Read or write existing line"]
+    B -->|"No"| D["Cache miss"]
+    D --> E{"Free way in set?"}
+    E -->|"Yes"| F["Load line into free way"]
+    E -->|"No"| G["Select victim per replacement policy"]
+    G --> H["Handle victim: discard or write back if dirty"]
     H --> F
 ~~~
 
-**Replacement policy** quyết định lựa chọn victim trong set. **Write policy** quyết định cách một lần ghi được lan xuống tầng dưới. **Write allocation** quyết định hành vi khi ghi miss. Ba quyết định này có liên quan đến cùng một lần truy cập nhưng không thể dùng thay thế tên gọi cho nhau.
+The **replacement policy** determines victim selection within a set. The **write policy** determines how a write propagates to lower tiers. **Write allocation** governs behavior on a write miss. These three decisions relate to the same access, yet their names are not interchangeable.
 
-## 2. Ánh xạ cache và phạm vi lựa chọn victim
+## 2. Cache Mapping and Victim Selection Scope
 
-Trước khi nói về thay thế, cần phân biệt ba kiểu tổ chức cache:
+Before discussing replacement, distinguish three cache organizations:
 
-- **Direct-mapped:** mỗi block bộ nhớ chỉ ánh xạ vào đúng một line cache. Khi địa chỉ mới ánh xạ tới line đang có dữ liệu, line cũ bị thay thế theo vị trí cố định; không có lựa chọn giữa nhiều way.
-- **Set-associative:** mỗi block ánh xạ tới một set và có thể nằm trong một trong \(N\) way của set. Khi set đầy, replacement policy chọn một way.
-- **Fully associative:** block có thể nằm ở bất kỳ line nào trong cache. Khi cache đầy, policy chọn một line trên toàn cache.
+- **Direct-mapped:** each memory block maps to exactly one cache line. When a new address maps to an occupied line, the existing line is replaced at that fixed slot; there is no choice among multiple ways.
+- **Set-associative:** each block maps to one set and can reside in any of \(N\) ways in that set. When the set is full, the replacement policy selects one way.
+- **Fully associative:** a block can reside in any line in the cache. When the cache is full, the policy selects a line across the entire cache.
 
 ~~~mermaid
 flowchart LR
@@ -45,325 +45,325 @@ flowchart LR
         D1["Set 1: 1 way"]
     end
     subgraph SA["4-way set-associative"]
-        S0["Set 0: way 0, 1, 2, 3"]
-        S1["Set 1: way 0, 1, 2, 3"]
+        S0["Set 0: ways 0, 1, 2, 3"]
+        S1["Set 1: ways 0, 1, 2, 3"]
     end
     subgraph FA["Fully associative"]
-        F["Một tập line có thể chứa mọi block"]
+        F["Single pool of lines holding any block"]
     end
 ~~~
 
-Replacement policy chủ yếu có ý nghĩa khi có nhiều ứng viên trong cùng một set hoặc trong cache fully associative. Với direct-mapped, vị trí victim đã được quyết định bởi ánh xạ địa chỉ.
+The replacement policy is primarily meaningful when there are multiple candidates within a set or in a fully associative cache. In a direct-mapped cache, the victim slot is fixed by the address mapping.
 
-Một địa chỉ thường được chia thành các trường:
+An address is typically split into fields:
 
 \[
 \text{Address}=\text{Tag}\;|\;\text{Set index}\;|\;\text{Block offset}.
 \]
 
-Tag xác định block bộ nhớ; set index chọn set; block offset chọn byte bên trong cache line. Khi một line được nạp, cache lưu tag cùng các bit trạng thái như valid và dirty.
+The tag identifies the memory block; the set index selects the set; the block offset selects the byte inside the cache line. When a line is loaded, the cache stores the tag along with state bits such as valid and dirty.
 
-## 3. Chính sách thay thế là gì?
+## 3. What Is a Replacement Policy?
 
-Khi set đầy, cache cần chọn line nào có khả năng ít được dùng trong tương lai để nhường chỗ cho line mới. Phần cứng không biết chính xác tương lai, vì vậy replacement policy dùng lịch sử truy cập hoặc một quy tắc xấp xỉ.
+When a set is full, the cache must pick the line least likely to be used in the future to make room for a new line. Hardware does not know the future exactly, so replacement policies rely on access history or an approximate rule.
 
-Một số chính sách thường gặp:
+Common policies include:
 
-- **LRU (Least Recently Used):** thay line lâu nhất chưa được truy cập.
-- **FIFO (First In, First Out):** thay line đã được đưa vào cache sớm nhất.
-- **LFU (Least Frequently Used):** thay line có số lần truy cập thấp nhất trong cửa sổ hoặc từ lúc bắt đầu theo dõi.
-- **Random:** chọn một way ngẫu nhiên.
-- **Pseudo-LRU (PLRU):** dùng một lượng bit trạng thái nhỏ để xấp xỉ LRU.
-- **RRIP (Re-Reference Interval Prediction):** dự đoán khoảng cách tới lần tái sử dụng tiếp theo để tránh giữ quá lâu các line chỉ được quét một lần.
+- **LRU (Least Recently Used):** replaces the line that has not been accessed for the longest time.
+- **FIFO (First In, First Out):** replaces the line that was loaded into the cache earliest.
+- **LFU (Least Frequently Used):** replaces the line with the fewest accesses within a window or since tracking began.
+- **Random:** selects a way at random.
+- **Pseudo-LRU (PLRU):** uses a small number of state bits to approximate LRU.
+- **RRIP (Re-Reference Interval Prediction):** predicts the interval until next reuse to avoid retaining lines that are only scanned once.
 
-Các thuật toán có thể khác nhau về metadata, độ phức tạp, năng lượng và khả năng thích ứng. Không có policy tốt nhất cho mọi workload.
+Algorithms differ in metadata, complexity, power, and adaptability. There is no single best policy for every workload.
 
-## 4. LRU — thay line ít được dùng gần đây nhất
+## 4. LRU — Replacing the Least Recently Used Line
 
-LRU dựa trên giả định **temporal locality**: dữ liệu vừa được truy cập có khả năng được truy cập lại sớm. Khi cần thay thế, line có thời điểm truy cập gần nhất xa nhất sẽ bị loại.
+LRU rests on the **temporal locality** assumption: recently accessed data is likely to be accessed again soon. When replacement is needed, the line with the oldest most-recent access timestamp is evicted.
 
-Ví dụ một set có 3 way, ban đầu rỗng. Xét chuỗi truy cập A, B, C, A, D:
+Example: a 3-way set, initially empty. Consider access sequence A, B, C, A, D:
 
-| Bước | Truy cập | Kết quả | Thứ tự từ MRU tới LRU sau bước |
+| Step | Access | Result | Order from MRU to LRU after step |
 |---:|---|---|---|
-| 1 | A | Miss, nạp A | A |
-| 2 | B | Miss, nạp B | B, A |
-| 3 | C | Miss, nạp C | C, B, A |
-| 4 | A | Hit, đưa A lên đầu | A, C, B |
-| 5 | D | Miss, thay B | D, A, C |
+| 1 | A | Miss, load A | A |
+| 2 | B | Miss, load B | B, A |
+| 3 | C | Miss, load C | C, B, A |
+| 4 | A | Hit, move A to front | A, C, B |
+| 5 | D | Miss, replace B | D, A, C |
 
-Ở bước 4, A được dùng lại nên trở thành MRU (*Most Recently Used*). Khi D tới, B là line ít được dùng gần đây nhất nên bị thay thế.
+At step 4, A is reused and becomes the MRU (*Most Recently Used*) line. When D arrives, B is the least recently used line and is evicted.
 
 ~~~mermaid
 flowchart LR
-    A1["A, B, C"] --> A2["Truy cập A"]
-    A2 --> A3["Thứ tự: A, C, B"]
-    A3 --> A4["Truy cập D"]
+    A1["A, B, C"] --> A2["Access A"]
+    A2 --> A3["Order: A, C, B"]
+    A3 --> A4["Access D"]
     A4 --> A5["Evict B"]
-    A5 --> A6["Còn D, A, C"]
+    A5 --> A6["Remaining: D, A, C"]
 ~~~
 
-LRU hữu ích khi workload có tính cục bộ theo thời gian. Tuy nhiên, một vòng quét tuần tự qua vùng dữ liệu lớn hơn cache có thể đẩy các line hữu ích ra ngoài dù chúng sẽ được dùng lại sau đó. Đây là hiện tượng *scan pollution*.
+LRU works well when the workload has strong temporal locality. However, a sequential scan over a region larger than the cache can push useful lines out even though they will be needed again later. This phenomenon is known as *scan pollution*.
 
-## 5. FIFO — thay line được nạp sớm nhất
+## 5. FIFO — Replacing the Earliest-Loaded Line
 
-FIFO không quan tâm line nào vừa được truy cập. Nó chỉ theo dõi thứ tự nạp vào cache. Line vào trước sẽ bị thay trước khi cần chỗ trống, kể cả khi line đó vừa được truy cập gần đây.
+FIFO ignores which line was accessed most recently. It tracks only insertion order into the cache. The earliest-inserted line is replaced first when space is needed, even if that line was accessed recently.
 
-Với cùng chuỗi A, B, C, A, D trong set 3 way:
+With the same sequence A, B, C, A, D in a 3-way set:
 
-| Bước | Truy cập | Kết quả | Thứ tự tuổi nạp từ cũ tới mới |
+| Step | Access | Result | Insertion age order (oldest to newest) |
 |---:|---|---|---|
 | 1 | A | Miss | A |
 | 2 | B | Miss | A, B |
 | 3 | C | Miss | A, B, C |
-| 4 | A | Hit, thứ tự FIFO không đổi | A, B, C |
-| 5 | D | Miss, thay A | B, C, D |
+| 4 | A | Hit, FIFO order unchanged | A, B, C |
+| 5 | D | Miss, replace A | B, C, D |
 
-Ở bước 5, FIFO loại A dù A vừa được truy cập ở bước 4. Đây là điểm khác biệt với LRU.
+At step 5, FIFO evicts A even though A was just accessed at step 4. This is the key difference from LRU.
 
-FIFO đơn giản, dễ triển khai, nhưng không phản ánh tần suất hay độ gần đây của truy cập. Trong một số chuỗi tham chiếu, tăng số frame có thể làm số page fault tăng; hiện tượng này được gọi là **Belady's anomaly** trong một số mô hình thay trang FIFO.
+FIFO is simple and easy to implement, yet reflects neither access frequency nor recency. For certain reference strings, increasing the number of frames can paradoxically increase page faults; this phenomenon is known as **Belady's anomaly** in certain FIFO page-replacement models.
 
-## 6. LFU, Random và các policy xấp xỉ
+## 6. LFU, Random, and Approximate Policies
 
-**LFU** ưu tiên giữ line có tần suất truy cập cao. Nếu một line từng rất nóng nhưng workload đã đổi, bộ đếm tích lũy có thể khiến line đó được giữ quá lâu. Các triển khai có thể dùng aging hoặc cửa sổ đếm để giảm ảnh hưởng lịch sử cũ.
+**LFU** prioritizes keeping lines with high access counts. If a line was once very hot but the workload shifts, accumulated counters can keep that line resident for too long. Implementations can use aging or counting windows to decay old history.
 
-**Random** chọn victim ngẫu nhiên trong các way hợp lệ. Dù có vẻ đơn giản, random có thể hoạt động khá tốt trong một số workload và tránh một số mẫu xung đột lặp lại. Nó cũng cần ít trạng thái theo dõi lịch sử hơn LRU chính xác.
+**Random** selects a victim randomly from valid ways. Despite its simplicity, random replacement can perform reasonably well on some workloads and avoid certain pathological conflict patterns. It also requires less history-tracking state than exact LRU.
 
-**Pseudo-LRU** xấp xỉ thứ tự gần đây bằng cây bit hoặc metadata nhỏ. LRU chính xác trong một set có nhiều way có thể tốn chi phí cập nhật trạng thái ở mỗi hit; PLRU giảm chi phí nhưng đôi lúc chọn victim khác với LRU thật.
+**Pseudo-LRU** approximates recency using a bit tree or compact metadata. Exact LRU in a set with many ways can be expensive to update on every hit; PLRU lowers overhead, though it occasionally picks a different victim than true LRU.
 
-**RRIP** gán một giá trị dự đoán tái sử dụng cho mỗi line. Line được dự đoán còn lâu mới dùng lại có thể được chọn làm victim. Một số biến thể RRIP hữu ích khi workload quét nhiều dữ liệu một lần và làm ô nhiễm cache.
+**RRIP** assigns a predicted re-reference value to each line. Lines predicted to be far from reuse become eviction candidates. Some RRIP variants help when workloads perform large one-time scans that would otherwise pollute the cache.
 
-Các CPU thương mại thường dùng chính sách riêng hoặc biến thể được tối ưu theo kích thước cache, số way, loại cache và mục tiêu năng lượng. Phần mềm thông thường không thể giả định L1, L2 hay LLC đang dùng đúng LRU.
+Commercial CPUs often use proprietary or tuned variants tailored to cache size, way count, cache type, and power targets. Ordinary software cannot assume L1, L2, or LLC uses exact LRU.
 
-## 7. So sánh các replacement policy
+## 7. Comparing Replacement Policies
 
-| Policy | Thông tin theo dõi | Ưu điểm | Hạn chế |
+| Policy | Tracked Information | Advantages | Limitations |
 |---|---|---|---|
-| LRU | Thứ tự truy cập gần đây | Tận dụng temporal locality | Metadata và cập nhật có thể tốn kém; dễ bị scan pollution |
-| FIFO | Thứ tự nạp | Đơn giản, ít trạng thái | Không biết line vừa được dùng lại |
-| LFU | Số lần truy cập | Giữ dữ liệu có tần suất cao | Lịch sử cũ có thể chi phối; cần aging |
-| Random | Bộ chọn ngẫu nhiên | Đơn giản, tránh một số mẫu xấu | Không tận dụng trực tiếp locality |
-| Pseudo-LRU | Một số bit xấp xỉ | Chi phí thấp hơn LRU chính xác | Có thể chọn victim không phải LRU thật |
-| RRIP | Mức dự đoán tái sử dụng | Có thể chống scan pollution | Phức tạp hơn và cần hiệu chỉnh |
+| LRU | Recency order of accesses | Exploits temporal locality | Metadata and updates can be costly; vulnerable to scan pollution |
+| FIFO | Load order | Simple, minimal state | Ignores recent reuse of a line |
+| LFU | Access count | Retains high-frequency data | Stale history can dominate; requires aging |
+| Random | Random selector | Simple, avoids certain pathological patterns | Does not directly exploit locality |
+| Pseudo-LRU | Few approximation bits | Lower cost than exact LRU | May choose a victim other than true LRU |
+| RRIP | Predicted reuse interval | Can resist scan pollution | More complex and requires tuning |
 
-Không nên chọn policy chỉ từ tên gọi. Cần xét access pattern, kích thước working set, associativity, tỷ lệ hit/miss, chi phí miss và việc cache có được chia sẻ giữa các lõi hay không.
+Do not pick a policy by name alone. Consider access pattern, working set size, associativity, hit/miss rate, miss penalty, and whether the cache is shared across cores.
 
-## 8. Chính sách ghi: write-through và write-back
+## 8. Write Policy: Write-Through and Write-Back
 
-Khi CPU ghi vào một địa chỉ đang có trong cache, cache phải xác định khi nào cập nhật dữ liệu ở tầng thấp hơn.
+When the CPU writes to an address present in the cache, the cache must determine when to update data in the lower memory tier.
 
-Hai chính sách cơ bản:
+Two basic policies:
 
-- **Write-through (ghi xuyên):** mỗi lần ghi vào cache đồng thời được chuyển xuống tầng thấp hơn theo thứ tự và cơ chế của hệ thống.
-- **Write-back (ghi trả):** cập nhật line trong cache trước; chỉ ghi dữ liệu đã thay đổi xuống tầng thấp hơn khi line bị thay thế hoặc có thao tác đồng bộ/ghi trả phù hợp.
+- **Write-through:** every write to the cache is simultaneously forwarded down to the lower tier according to the system's ordering and mechanism.
+- **Write-back:** updates the line in the cache first; modified data is written to the lower tier only when the line is evicted or when an appropriate synchronization/write-back operation occurs.
 
-Trong mô hình nhiều tầng, “tầng thấp hơn” có thể là cache L2/L3 hoặc bộ điều khiển bộ nhớ, không nhất thiết là DRAM ngay lập tức.
+In a multi-tier hierarchy, the "lower tier" may be L2/L3 cache or the memory controller, not necessarily DRAM immediately.
 
-## 9. Write-through — cập nhật tầng dưới ngay khi ghi
+## 9. Write-Through — Updating Lower Tiers Immediately on Write
 
-Với write-through, khi CPU ghi vào một line có trong cache:
+With write-through, when the CPU writes to a line present in cache:
 
-1. Cache cập nhật byte hoặc word tương ứng trong line.
-2. Ghi được gửi tới tầng thấp hơn.
-3. Hệ thống có thể dùng write buffer để CPU không phải chờ mọi giao dịch ghi hoàn tất ngay lập tức.
+1. The cache updates the corresponding byte or word in the line.
+2. The write is sent to the lower tier.
+3. The system may use a write buffer so the CPU does not have to wait for every write transaction to finish immediately.
 
 ~~~mermaid
 sequenceDiagram
     participant CPU
     participant C as Cache
-    participant L as Tầng bộ nhớ thấp hơn
-    CPU->>C: Store dữ liệu mới
-    C->>C: Cập nhật cache line
-    C->>L: Chuyển ghi xuống tầng dưới
-    L-->>C: Chấp nhận ghi / hoàn tất theo giao thức
-    C-->>CPU: Store được hoàn tất theo quy tắc kiến trúc
+    participant L as Lower memory tier
+    CPU->>C: Store new data
+    C->>C: Update cache line
+    C->>L: Forward write to lower tier
+    L-->>C: Accept write / complete per protocol
+    C-->>CPU: Store completes per architectural rules
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Tầng dưới được cập nhật thường xuyên hơn, giảm khả năng chứa một bản sao cũ khi line bị loại khỏi cache.
-- Eviction một line sạch thường không cần ghi trả dữ liệu cũ.
-- Một số thiết kế dễ quản lý hơn vì không cần dirty bit cho mục đích ghi trả của cache đó.
+- Lower tiers are updated more frequently, reducing the chance of stale copies when a line leaves cache.
+- Evicting a clean line normally requires no data write-back.
+- Some designs are simpler to manage because no dirty bit is needed for write-back in that cache.
 
-Hạn chế:
+Limitations:
 
-- Nhiều thao tác ghi nhỏ có thể tạo lưu lượng lớn xuống tầng thấp hơn.
-- Store có thể bị giới hạn bởi năng lực write buffer hoặc băng thông tầng dưới.
-- Nếu cùng line được ghi nhiều lần liên tiếp, nhiều lần ghi xuống dưới có thể lặp lại công việc.
+- Many small writes can generate heavy write traffic down to the lower tier.
+- Stores may become limited by write buffer capacity or lower-tier bandwidth.
+- Repeated writes to the same line can repeat redundant downstream write operations.
 
-Write-through không có nghĩa dữ liệu đã được ghi bền vững xuống SSD hoặc thiết bị lưu trữ. Nó chỉ nói về việc cập nhật tầng bộ nhớ thấp hơn trong hierarchy cache; tính bền vững cần cơ chế riêng.
+Write-through does not mean data is durably persisted to an SSD or storage device. It refers only to updating lower memory tiers in the cache hierarchy; durability requires separate mechanisms.
 
-## 10. Write-back — trì hoãn ghi xuống tầng dưới
+## 10. Write-Back — Deferring Writes to Lower Tiers
 
-Với write-back, CPU cập nhật line trong cache. Cache đánh dấu line đó là **dirty** vì nội dung hiện tại khác với bản sao ở tầng thấp hơn. Khi line bị thay thế, cache ghi cả line dirty xuống tầng dưới trước hoặc trong quá trình hoàn tất eviction.
+With write-back, the CPU updates the line in the cache. The cache marks that line as **dirty** because its current contents differ from the copy in the lower tier. When the line is replaced, the cache writes the entire dirty line down to the lower tier before or during eviction completion.
 
 ~~~mermaid
 flowchart TD
-    STORE["CPU ghi vào cache hit"] --> UPDATE["Cập nhật dữ liệu trong line"]
-    UPDATE --> DIRTY["Đặt dirty bit = 1"]
-    DIRTY --> KEEP["Line tiếp tục ở cache"]
-    KEEP --> EVICT{"Line bị thay thế?"}
-    EVICT -->|"Chưa"| KEEP
-    EVICT -->|"Rồi"| CHECK{"Dirty bit = 1?"}
-    CHECK -->|"Có"| WRITEBACK["Ghi line xuống tầng thấp hơn"]
-    CHECK -->|"Không"| DISCARD["Có thể loại line"]
-    WRITEBACK --> REUSE["Way được dùng cho line mới"]
+    STORE["CPU writes on cache hit"] --> UPDATE["Update data in line"]
+    UPDATE --> DIRTY["Set dirty bit = 1"]
+    DIRTY --> KEEP["Line stays in cache"]
+    KEEP --> EVICT{"Line evicted?"}
+    EVICT -->|"No"| KEEP
+    EVICT -->|"Yes"| CHECK{"Dirty bit = 1?"}
+    CHECK -->|"Yes"| WRITEBACK["Write line down to lower tier"]
+    CHECK -->|"No"| DISCARD["Line can be discarded"]
+    WRITEBACK --> REUSE["Way reused for new line"]
     DISCARD --> REUSE
 ~~~
 
-**Dirty bit** là trạng thái theo cache line. Nếu line chưa từng bị ghi kể từ lần nạp hoặc lần ghi trả gần nhất, nó có thể là clean. Khi line dirty bị eviction, dữ liệu mới phải được chuyển xuống tầng thấp hơn để không mất cập nhật.
+The **dirty bit** is per-cache-line state. If a line has not been written since its most recent load or write-back, it can remain clean. When a dirty line is evicted, the updated data must be transferred to the lower tier so updates are not lost.
 
-Ưu điểm:
+Advantages:
 
-- Nhiều lần ghi lên cùng line có thể được gộp thành một lần ghi trả.
-- Giảm lưu lượng ghi xuống tầng dưới nếu dữ liệu được ghi lặp lại trước khi eviction.
-- CPU có thể tiếp tục làm việc trong khi write buffer xử lý các line cần ghi trả, nếu tài nguyên cho phép.
+- Multiple writes to the same line can coalesce into a single write-back.
+- Reduces write traffic to lower tiers when data is written repeatedly before eviction.
+- The CPU can continue working while a write-back buffer handles dirty evictions, resources permitting.
 
-Hạn chế:
+Limitations:
 
-- Eviction line dirty có thể tốn thêm thời gian và băng thông.
-- Tầng dưới có thể giữ dữ liệu cũ cho tới khi line được ghi trả.
-- Cần theo dõi dirty state, xử lý writeback buffer và phối hợp với coherence.
-- Việc ghi trả có thể dồn thành burst khi nhiều line dirty bị thay thế.
+- Evicting dirty lines can cost extra time and bandwidth.
+- Lower tiers may hold stale data until the line is written back.
+- Requires tracking dirty state, managing write-back buffers, and coordinating with coherence.
+- Write-backs can occur in bursts when many dirty lines are evicted together.
 
-## 11. Dirty eviction và write buffer
+## 11. Dirty Evictions and Write Buffers
 
-Khi cache chọn một line làm victim:
+When a cache selects a line as a victim:
 
-- Nếu line **clean**, cache có thể loại nó mà không cần ghi dữ liệu trở lại tầng dưới.
-- Nếu line **dirty**, cache phải chuyển dữ liệu mới xuống tầng dưới trước khi tái sử dụng nơi chứa line đó, hoặc đưa dữ liệu vào một writeback buffer để giao dịch tiếp tục bất đồng bộ.
+- If the line is **clean**, the cache can discard it without writing data back to the lower tier.
+- If the line is **dirty**, the cache must transfer the modified data to the lower tier before reusing that slot, or place the data into a write-back buffer so the transaction proceeds asynchronously.
 
-Writeback buffer giúp tách thời điểm chọn victim khỏi thời điểm ghi dữ liệu hoàn tất. Tuy nhiên, nếu buffer đầy hoặc tầng dưới quá chậm, CPU có thể phải chờ và eviction trở thành một phần của critical path.
+A write-back buffer decouples victim selection from write completion. However, if the buffer fills up or the lower tier is too slow, the CPU may have to wait and eviction becomes part of the critical path.
 
-Write buffer cũng xuất hiện trong write-through để giữ các store đang chờ được chuyển xuống dưới. Tên gọi và chức năng cụ thể khác nhau theo kiến trúc; không nên giả định mọi CPU có cùng cấu trúc buffer.
+Write buffers also appear in write-through caches to hold pending stores waiting to propagate downstream. Exact naming and functionality vary by architecture; do not assume all CPUs share the same buffer structure.
 
-## 12. Write-allocate và no-write-allocate
+## 12. Write-Allocate and No-Write-Allocate
 
-Write-through/write-back mô tả **cách xử lý lần ghi lên cache và cập nhật tầng dưới**. Một câu hỏi khác xuất hiện khi CPU ghi vào địa chỉ chưa có trong cache: có đưa line đó vào cache không?
+Write-through and write-back describe **how writes to cached lines are handled and how lower tiers are updated**. Another question arises when the CPU writes to an address absent from the cache: should that line be brought into the cache?
 
-- **Write-allocate (cấp phát khi ghi miss):** khi write miss, cache nạp line chứa địa chỉ vào cache, rồi thực hiện ghi trên line đó. Nếu set đầy, replacement policy có thể phải chọn victim.
-- **No-write-allocate (không cấp phát khi ghi miss, còn gọi write-around):** khi write miss, ghi được chuyển xuống tầng thấp hơn mà không đưa line mới vào cache.
+- **Write-allocate (allocate on write miss):** on a write miss, the cache loads the line containing the address into the cache, then performs the write on that line. If the set is full, the replacement policy may have to choose a victim.
+- **No-write-allocate (write-around):** on a write miss, the write is sent to the lower tier without bringing a new line into the cache.
 
 ~~~mermaid
 flowchart TD
-    MISS["CPU ghi vào địa chỉ không có trong cache"] --> POLICY{"Write-miss policy"}
-    POLICY -->|"Write-allocate"| FETCH["Nạp cache line từ tầng dưới"]
-    FETCH --> UPDATE["Cập nhật phần dữ liệu cần ghi"]
-    UPDATE --> CACHE["Line ở lại cache"]
-    POLICY -->|"No-write-allocate"| BYPASS["Ghi trực tiếp xuống tầng thấp hơn"]
-    BYPASS --> LOWER["Không nạp line mới vào cache"]
+    MISS["CPU writes to address absent from cache"] --> POLICY{"Write-miss policy"}
+    POLICY -->|"Write-allocate"| FETCH["Fetch cache line from lower tier"]
+    FETCH --> UPDATE["Update written bytes"]
+    UPDATE --> CACHE["Line stays in cache"]
+    POLICY -->|"No-write-allocate"| BYPASS["Write directly to lower tier"]
+    BYPASS --> LOWER["Do not allocate new line in cache"]
 ~~~
 
-Write-allocate hữu ích nếu dữ liệu vừa ghi sẽ được đọc hoặc ghi lại sớm, vì lần truy cập sau có thể hit. No-write-allocate hữu ích khi chương trình ghi một vùng dữ liệu lớn theo kiểu streaming và ít có khả năng tái sử dụng line vừa ghi; bỏ qua cache giúp tránh đẩy dữ liệu hữu ích ra khỏi cache.
+Write-allocate is helpful if the written data will soon be read or written again, since subsequent accesses can hit. No-write-allocate is helpful when a program writes a large streaming region unlikely to be reused soon; bypassing the cache avoids evicting useful data.
 
-Write-allocate không có nghĩa chỉ ghi đúng một byte xuống cache. Cache thường nạp cả line; sau đó cập nhật phần byte/word theo store. Điều này có thể gây read-for-ownership hoặc giao dịch lấy line độc quyền trong hệ thống coherent nhiều lõi.
+Write-allocate does not mean writing only a single byte into cache. Caches normally load the entire line and then update the stored byte/word portion. This can trigger a read-for-ownership or exclusive-line acquisition transaction in a coherent multicore system.
 
-## 13. Kết hợp write policy và write-miss policy
+## 13. Combining Write Policies and Write-Miss Policies
 
-Write policy và write-miss allocation là hai trục độc lập. Có thể kết hợp như sau:
+Write policy and write-miss allocation are two orthogonal axes. They can be combined as follows:
 
-| Chính sách khi ghi hit | Chính sách khi ghi miss | Hành vi khái quát | Trường hợp thường cân nhắc |
+| Write-Hit Policy | Write-Miss Policy | High-Level Behavior | Typical Use Cases |
 |---|---|---|---|
-| Write-through | Write-allocate | Nạp line, cập nhật cache và chuyển ghi xuống dưới | Khi muốn cache line sau lần ghi và tầng dưới được cập nhật thường xuyên |
-| Write-through | No-write-allocate | Ghi miss đi xuống dưới, không đưa line vào cache; hit thì ghi cả cache và tầng dưới | Streaming write ít tái sử dụng |
-| Write-back | Write-allocate | Nạp line, sửa trong cache và đánh dấu dirty | Phổ biến ở nhiều cache CPU cho dữ liệu có khả năng tái sử dụng |
-| Write-back | No-write-allocate | Ghi miss bỏ qua cache; hit vẫn cập nhật cache và đánh dấu dirty | Khi muốn giữ cache cho dữ liệu nóng, tránh allocate line ghi một lần |
+| Write-through | Write-allocate | Load line, update cache, and forward write downstream | When lines should be cached after writes and lower tier updated frequently |
+| Write-through | No-write-allocate | Miss writes go downstream without caching line; hits update both cache and lower tier | Streaming writes with low reuse |
+| Write-back | Write-allocate | Load line, modify in cache, and mark dirty | Common in many CPU caches for data with reuse potential |
+| Write-back | No-write-allocate | Miss writes bypass cache; hits still update cache and mark dirty | When preserving cache for hot data and avoiding allocating write-once lines |
 
-Trong nhiều tài liệu, write-back thường đi cùng write-allocate và write-through thường đi cùng no-write-allocate. Đây là các cặp thường gặp, không phải định luật bắt buộc. Kiến trúc, loại cache và chính sách thiết bị quyết định tổ hợp thực tế.
+In many references, write-back is commonly paired with write-allocate and write-through with no-write-allocate. These are common pairings, not strict laws. Architecture, cache level, and device policies determine the actual combination.
 
-## 14. Ví dụ so sánh một chuỗi ghi
+## 14. Example Comparing a Write Sequence
 
-Giả sử cache line chưa có trong cache, CPU ghi giá trị mới vào địa chỉ X, rồi ngay sau đó đọc lại X.
+Suppose a cache line is not yet in cache; the CPU writes a new value to address X, and immediately afterward reads X.
 
-### Trường hợp A — Write-allocate
+### Case A — Write-allocate
 
-1. Ghi X gây write miss.
-2. Cache nạp line chứa X từ tầng dưới.
-3. Cache cập nhật X trong line.
-4. Lần đọc X tiếp theo có thể cache hit nếu line chưa bị thay thế hoặc invalidated.
+1. Writing X causes a write miss.
+2. The cache fetches the line containing X from the lower tier.
+3. The cache updates X in the line.
+4. The subsequent read of X can be a cache hit if the line has not been evicted or invalidated.
 
-### Trường hợp B — No-write-allocate
+### Case B — No-write-allocate
 
-1. Ghi X gây write miss.
-2. Cache không nạp line chứa X.
-3. Ghi được chuyển xuống tầng thấp hơn.
-4. Lần đọc X sau đó vẫn có thể cache miss vì line chưa được cấp phát vào cache.
+1. Writing X causes a write miss.
+2. The cache does not load the line containing X.
+3. The write is forwarded down to the lower tier.
+4. The subsequent read of X can still be a cache miss because the line was not allocated in cache.
 
-| Truy cập | Write-allocate | No-write-allocate |
+| Access | Write-allocate | No-write-allocate |
 |---|---|---|
-| Store X khi miss | Nạp line rồi ghi | Ghi xuống tầng dưới, không nạp line |
-| Load X ngay sau đó | Có thể hit | Thường miss và phải nạp line |
-| Tác động lên cache line khác | Có thể phải eviction | Tránh eviction do lần ghi miss này |
+| Store X on miss | Load line then write | Write to lower tier, do not load line |
+| Load X immediately after | Can hit | Usually misses and must load line |
+| Impact on other cache lines | May trigger eviction | Avoids eviction from this write miss |
 
-Nếu workload ghi một lần rồi đọc lại nhiều lần, write-allocate có thể có lợi. Nếu workload ghi tuần tự một vùng rất lớn nhưng không đọc lại, no-write-allocate có thể tránh làm ô nhiễm cache. Cần xét liệu phần cứng có write combining, non-temporal store hoặc cơ chế streaming riêng hay không.
+If a workload writes once and reads back many times, write-allocate can be beneficial. If a workload sequentially writes a very large region without reading it back, no-write-allocate can avoid cache pollution. Check whether hardware provides write combining, non-temporal stores, or dedicated streaming instructions.
 
-## 15. Ví dụ trace: write-back, write-allocate và dirty eviction
+## 15. Trace Example: Write-Back, Write-Allocate, and Dirty Eviction
 
-Giả sử một set có hai way, cache dùng write-back + write-allocate và replacement policy là LRU. Ban đầu set rỗng. Các line A, B, C ánh xạ vào cùng set:
+Suppose a 2-way set uses write-back + write-allocate with an LRU replacement policy. Initially the set is empty. Lines A, B, and C map to the same set:
 
-| Bước | Thao tác | Kết quả | Nội dung set sau thao tác |
+| Step | Operation | Result | Set contents after operation |
 |---:|---|---|---|
-| 1 | Load A | Read miss, nạp A clean | A(clean) |
-| 2 | Load B | Read miss, nạp B clean | A(clean), B(clean) |
-| 3 | Store A | Hit, cập nhật A và đặt dirty | A(dirty), B(clean) |
-| 4 | Load C | Miss, set đầy; B là LRU nên bị thay | A(dirty), C(clean) |
-| 5 | Store C | Hit, C trở thành dirty | A(dirty), C(dirty) |
-| 6 | Load B | Miss, A là LRU nên bị thay và phải ghi trả | B(clean), C(dirty) |
+| 1 | Load A | Read miss, load A clean | A(clean) |
+| 2 | Load B | Read miss, load B clean | A(clean), B(clean) |
+| 3 | Store A | Hit, update A and mark dirty | A(dirty), B(clean) |
+| 4 | Load C | Miss, set full; B is LRU so replaced | A(dirty), C(clean) |
+| 5 | Store C | Hit, C becomes dirty | A(dirty), C(dirty) |
+| 6 | Load B | Miss, A is LRU so replaced and written back | B(clean), C(dirty) |
 
-Ở bước 4, B là victim nhưng không cần ghi trả vì B clean. Ở bước 6, A là victim và cache phải ghi dữ liệu A đã sửa xuống tầng thấp hơn. Ví dụ này minh họa hai quyết định độc lập: LRU chọn line cần thay, còn dirty state quyết định có cần writeback hay không.
+At step 4, B is the victim and needs no write-back because B is clean. At step 6, A is the victim and the cache must write A's modified data down to the lower tier. This trace illustrates two independent decisions: LRU picks which line to replace, while dirty state determines whether a write-back is required.
 
-## 16. Cache coherence và các lõi CPU
+## 16. Cache Coherence and CPU Cores
 
-Trên hệ thống nhiều lõi, mỗi lõi có thể có cache riêng. Một line có thể được cache ở nhiều lõi; khi một lõi ghi, các bản sao ở lõi khác phải được phối hợp để tránh đọc dữ liệu cũ theo mô hình nhất quán mà hệ thống hỗ trợ.
+In multicore systems, each core can have private caches. A line may be cached in multiple cores; when one core writes, copies in other cores must be coordinated to prevent reading stale data under the system's consistency model.
 
-Các giao thức coherence như MESI dùng trạng thái line để điều phối chia sẻ, độc quyền, sửa đổi và invalidation. Một store có thể yêu cầu quyền sở hữu line; cache khác có thể phải invalidated hoặc cập nhật theo giao thức.
+Coherence protocols such as MESI use line states to coordinate sharing, exclusivity, modification, and invalidation. A store may require exclusive line ownership; other caches may have to be invalidated or updated per the protocol.
 
-Write-back không có nghĩa các lõi khác được phép dùng bản sao cũ vô thời hạn. Coherence protocol đảm bảo các giao dịch cần thiết để duy trì tính nhất quán giữa các cache theo mô hình kiến trúc. Khi một line dirty được chuyển quyền hoặc bị eviction, dữ liệu mới có thể được cung cấp cho cache khác hoặc ghi xuống tầng thấp hơn tùy giao thức.
+Write-back does not allow other cores to use stale copies indefinitely. The coherence protocol ensures the necessary transactions to preserve consistency across caches per the architectural model. When a dirty line transfers ownership or is evicted, fresh data can be supplied to another cache or written down to a lower tier depending on the protocol.
 
-Replacement, write policy và coherence phối hợp với nhau nhưng là các cơ chế khác nhau:
+Replacement, write policy, and coherence work together, yet remain separate mechanisms:
 
-- Replacement quyết định line nào rời cache khi cần chỗ.
-- Write-back/write-through quyết định cách cập nhật tầng thấp hơn.
-- Coherence quyết định cách các bản sao line giữa các lõi được đồng bộ.
+- Replacement decides which line leaves the cache when space is needed.
+- Write-back/write-through decides how updates propagate to lower tiers.
+- Coherence decides how line copies across cores stay synchronized.
 
-## 17. Tác động tới hiệu năng
+## 17. Performance Impact
 
-Các policy ảnh hưởng đến nhiều chỉ số:
+These policies affect multiple metrics:
 
-- **Miss rate:** tỷ lệ truy cập không tìm thấy line ở cache.
-- **Miss penalty:** chi phí xử lý một miss, gồm lấy line, chọn victim và có thể ghi trả victim dirty.
-- **Write traffic:** lượng dữ liệu ghi xuống tầng thấp hơn.
-- **Eviction rate:** số line bị thay thế trong một đơn vị thời gian.
-- **Writeback rate:** số line dirty được ghi trả.
-- **Memory bandwidth:** băng thông đọc/ghi sử dụng ở các tầng dưới.
-- **Average memory access time (AMAT):** thời gian truy cập trung bình, có xét hit time và miss penalty.
+- **Miss rate:** fraction of accesses not finding the line in cache.
+- **Miss penalty:** cost of handling a miss, including fetching the line, selecting a victim, and possibly writing back a dirty victim.
+- **Write traffic:** amount of data written down to lower tiers.
+- **Eviction rate:** number of lines evicted per unit time.
+- **Write-back rate:** number of dirty lines written back.
+- **Memory bandwidth:** read/write bandwidth consumed at lower tiers.
+- **Average memory access time (AMAT):** average access time accounting for hit time and miss penalty.
 
-Một mô hình đơn giản cho cache một tầng:
+A simple model for a single-level cache:
 
 \[
 AMAT=HitTime+MissRate\times MissPenalty.
 \]
 
-Nếu miss dẫn tới dirty eviction, miss penalty có thể tăng vì phải ghi trả line cũ ngoài việc nạp line mới. Write buffer có thể che giấu một phần chi phí, nhưng không loại bỏ lượng dữ liệu phải chuyển xuống dưới.
+If a miss causes a dirty eviction, the miss penalty can grow because the old line must be written back in addition to loading the new line. Write buffers can hide part of this cost, but do not eliminate the volume of data that must move downstream.
 
-Write-through có thể làm tăng write traffic khi cùng một line được ghi nhiều lần. Write-back có thể gộp nhiều lần ghi vào cùng line, nhưng tạo writeback burst khi nhiều line dirty bị eviction. Không policy nào luôn tối ưu nếu không biết mẫu truy cập.
+Write-through can increase write traffic when the same line is written repeatedly. Write-back can coalesce multiple writes to the same line, yet create write-back bursts when many dirty lines are evicted. Neither policy is universally optimal without knowing the access pattern.
 
-## 18. Khi nào nên chọn policy nào?
+## 18. When Should Each Policy Be Chosen?
 
-Các nguyên tắc định hướng:
+Guiding principles:
 
-- **LRU hoặc pseudo-LRU:** phù hợp khi temporal locality có ý nghĩa và cache có thể giữ tập dữ liệu nóng.
-- **RRIP hoặc policy chống scan:** đáng cân nhắc khi workload có nhiều lần quét dữ liệu lớn một lần và gây scan pollution.
-- **Write-back:** thường có lợi khi cùng line được ghi nhiều lần hoặc cần giảm lưu lượng ghi xuống tầng thấp hơn.
-- **Write-through:** có thể phù hợp khi muốn tầng dưới nhận cập nhật thường xuyên và workload không tạo quá nhiều write traffic.
-- **Write-allocate:** phù hợp khi line vừa ghi có khả năng được đọc hoặc ghi lại sớm.
-- **No-write-allocate:** phù hợp với write stream ít tái sử dụng và cần tránh đẩy line nóng ra khỏi cache.
+- **LRU or pseudo-LRU:** suitable when temporal locality is significant and the cache can hold the hot dataset.
+- **RRIP or scan-resistant policies:** worth considering when workloads perform many large one-time scans causing scan pollution.
+- **Write-back:** generally advantageous when the same line is written multiple times or when reducing downstream write traffic matters.
+- **Write-through:** may fit when lower tiers need frequent updates and the workload does not generate excessive write traffic.
+- **Write-allocate:** appropriate when newly written lines are likely to be read or written again soon.
+- **No-write-allocate:** appropriate for write streams with little reuse where evicting hot cache lines should be avoided.
 
-Trong phần mềm, người lập trình thường không trực tiếp chọn replacement policy cho cache CPU. Nhưng họ có thể thay đổi access pattern, blocking/tiling, cấu trúc dữ liệu, thứ tự duyệt và cách ghi để tăng locality. Một số ISA có non-temporal store hoặc streaming instruction để gợi ý bỏ qua một số tầng cache; cách dùng cần dựa trên kiến trúc và đo đạc.
+In software, programmers usually do not directly choose the CPU cache's replacement policy. However, they can adjust access patterns, blocking/tiling, data structures, traversal order, and write behavior to improve locality. Some ISAs offer non-temporal stores or streaming instructions to hint at bypassing certain cache levels; their use should be guided by architecture documentation and measurement.
 
-## 19. Đo và quan sát hành vi cache
+## 19. Measuring and Observing Cache Behavior
 
-Trên Linux, có thể bắt đầu với:
+On Linux, you can start with:
 
 ~~~bash
 lscpu -C
@@ -371,36 +371,36 @@ perf list | grep -i cache
 perf stat -e cycles,instructions,cache-references,cache-misses ./program
 ~~~
 
-Các bộ đếm tổng quát có thể không chỉ ra chính xác writeback hay victim policy. Muốn phân tích sâu hơn, cần sự kiện phần cứng cụ thể, profiler của nhà sản xuất hoặc công cụ mô phỏng cache. Tên sự kiện và quyền truy cập khác nhau giữa CPU.
+Generic counters may not directly reveal write-backs or victim selection policies. Deeper analysis requires vendor-specific hardware events, vendor profilers, or cache simulators. Event names and access permissions vary across CPUs.
 
-Để so sánh hai cách ghi, hãy giữ cùng dữ liệu, cùng số thao tác và cùng kích thước working set. Ghi riêng:
+To compare two write approaches, keep the dataset, operation count, and working set size identical. Record separately:
 
-- Throughput ghi và thời gian hoàn tất.
-- Cache miss và số chu kỳ.
-- Lượng dữ liệu ghi xuống tầng thấp hơn nếu công cụ hỗ trợ.
-- Tỷ lệ line được đọc lại sau khi ghi.
-- Mức độ cạnh tranh với workload khác.
+- Write throughput and completion time.
+- Cache misses and cycle counts.
+- Downstream write volume if supported by tooling.
+- Fraction of lines read back after being written.
+- Contention levels with competing workloads.
 
-Không suy ra write-through hay write-back chỉ từ một giá trị cache-misses tổng quát. Cần biết cấu trúc cache, kiến trúc CPU và sự kiện đang đếm.
+Do not infer write-through versus write-back solely from an aggregate `cache-misses` count. Know the cache geometry, CPU architecture, and exact event definitions.
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common Misconceptions
 
-1. **Đồng nhất replacement policy với write policy:** một policy chọn victim; policy kia quyết định cách cập nhật dữ liệu khi ghi.
-2. **Đồng nhất write-allocate với write-back:** write-allocate nói về write miss; write-back nói về thời điểm ghi xuống tầng dưới.
-3. **Cho rằng LRU luôn chọn line ít truy cập nhất:** LRU chọn line lâu nhất chưa được dùng, không đếm tổng tần suất.
-4. **Cho rằng FIFO quan tâm lần truy cập gần nhất:** FIFO chỉ quan tâm thứ tự nạp vào.
-5. **Cho rằng mọi CPU dùng LRU chính xác:** phần cứng thường dùng xấp xỉ hoặc policy riêng.
-6. **Cho rằng write-through bảo đảm dữ liệu xuống SSD:** write-through chỉ mô tả cập nhật tầng thấp hơn trong hierarchy cache.
-7. **Cho rằng dirty eviction luôn ghi thẳng tới DRAM:** line có thể được ghi tới tầng cache thấp hơn hoặc writeback buffer.
-8. **Cho rằng no-write-allocate có nghĩa bỏ qua cache cho mọi lần ghi:** nó áp dụng cho write miss; write hit vẫn cập nhật line đang có.
-9. **Cho rằng write-allocate luôn tốt hơn:** streaming write ít tái sử dụng có thể gây cache pollution.
-10. **Cho rằng write-back làm các lõi khác thấy dữ liệu cũ:** coherence protocol xử lý các bản sao giữa cache theo mô hình kiến trúc.
-11. **Cho rằng cache flush đồng nghĩa dữ liệu bền vững:** cần phân biệt ghi trả cache, memory ordering và cơ chế persistence của thiết bị lưu trữ.
+1. **Confusing replacement policy with write policy:** one picks the victim; the other determines how writes update lower tiers.
+2. **Confusing write-allocate with write-back:** write-allocate governs write misses; write-back governs when lower tiers are updated.
+3. **Assuming LRU always picks the least-frequently accessed line:** LRU picks the line unused for the longest time, not by total frequency count.
+4. **Assuming FIFO considers the most recent access:** FIFO tracks only insertion order.
+5. **Assuming all CPUs use exact LRU:** hardware typically uses approximations or custom policies.
+6. **Assuming write-through guarantees data on SSD:** write-through only describes updates to lower tiers in the cache hierarchy.
+7. **Assuming dirty evictions always write straight to DRAM:** lines may be written to a lower cache level or a write-back buffer.
+8. **Assuming no-write-allocate bypasses cache for all writes:** it applies to write misses; write hits still update the resident line.
+9. **Assuming write-allocate is always better:** low-reuse streaming writes can cause cache pollution.
+10. **Assuming write-back leaves other cores seeing stale data:** coherence protocols coordinate copies across caches per the architectural model.
+11. **Assuming cache flushes equal durable storage:** distinguish cache write-backs, memory ordering, and storage persistence mechanisms.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-Replacement policy quyết định victim khi cần chỗ trong set đầy. LRU dùng độ gần đây, FIFO dùng thứ tự nạp, LFU dùng tần suất, Random chọn ngẫu nhiên; phần cứng có thể dùng pseudo-LRU hoặc RRIP để giảm chi phí và chống scan pollution.
+The replacement policy chooses the victim when space is needed in a full set. LRU uses recency, FIFO uses insertion order, LFU uses frequency, and Random picks randomly; hardware may use pseudo-LRU or RRIP to lower cost and resist scan pollution.
 
-Write-through chuyển các lần ghi xuống tầng thấp hơn thường xuyên; write-back cập nhật cache và đánh dấu dirty, rồi ghi trả line khi cần. Write-allocate nạp line khi write miss; no-write-allocate ghi xuống tầng dưới mà không đưa line mới vào cache. Đây là hai trục chính sách độc lập và có thể kết hợp theo workload.
+Write-through forwards writes downstream frequently; write-back updates the cache, marks lines dirty, and writes them back when needed. Write-allocate loads lines on write misses; no-write-allocate writes downstream without caching the missed line. These are two independent policy axes combinable by workload.
 
-Khi đánh giá hiệu năng, hãy xét hit/miss rate, miss penalty, dirty eviction, write traffic, locality và cache coherence. **Không có một chính sách tốt nhất cho mọi chương trình; lựa chọn phù hợp phụ thuộc vào việc dữ liệu có được tái sử dụng, cách ghi diễn ra và chi phí của các tầng bộ nhớ thấp hơn.**
+When evaluating performance, examine hit/miss rates, miss penalties, dirty evictions, write traffic, locality, and cache coherence. **No single policy is best for every program; the right choice depends on data reuse, write patterns, and the cost of lower memory tiers.**

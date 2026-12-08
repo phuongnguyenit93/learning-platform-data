@@ -1,48 +1,48 @@
-# Opaque origin: danh tính origin đặc biệt trong trình duyệt
+# Opaque Origin: Special Origin Identities in the Browser
 
-> **Chương:** Origin  
-> **Học phần:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi.
+> **Chapter:** Origin  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing the security boundary between the browser, origin, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing defense against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and empirical behavior verification.
 
-Một trang web thông thường có origin được xác định từ **scheme, hostname và port**. Tuy nhiên, trình duyệt còn có thể cấp cho tài liệu một **opaque origin**: danh tính origin nội bộ không được biểu diễn bằng bộ ba scheme–host–port. Cơ chế này đặc biệt quan trọng khi nhúng nội dung không đáng tin trong iframe, tải tài liệu `data:` hoặc thực thi các chính sách `sandbox`.
+A standard web page has an origin determined by **scheme, hostname, and port**. However, the browser can also assign a document an **opaque origin**: an internal origin identity not represented by a scheme–host–port tuple. This mechanism is particularly important when embedding untrusted content in iframes, loading `data:` documents, or enforcing `sandbox` policies.
 
-Điểm cốt lõi: nhiều opaque origin có thể được biểu diễn thành cùng một chuỗi **`"null"`** khi đưa ra ngoài, nhưng chúng **không phải cùng một origin**. Chuỗi hiển thị không thay thế cho danh tính bảo mật nội bộ của trình duyệt.
+Core takeaway: multiple opaque origins can serialize to the exact same string **`"null"`** when exposed externally, yet they are **not the same origin**. The display string does not replace the browser's internal security identity.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt **tuple origin** và **opaque origin**, giải thích vì sao hai opaque origin cùng biểu diễn `"null"` vẫn khác nhau.
-2. Dự đoán origin của tài liệu `data:`, `about:blank`, `about:srcdoc`, `blob:`, `file:` và iframe có/không có sandbox.
-3. Phân tích tác động lên **Same-Origin Policy (SOP)**, quyền đọc DOM, storage, cookie, Fetch, CORS và `postMessage`.
-4. Cấu hình iframe sandbox để tách nội dung không đáng tin khỏi trang chính mà vẫn hỗ trợ giao tiếp cần thiết.
-5. Thực hành quan sát giá trị `MessageEvent.origin` và lỗi `SecurityError` bằng DevTools.
-6. Nhận diện các lỗi cấu hình nguy hiểm, đặc biệt là việc xem `Origin: null` như danh tính đáng tin ở máy chủ.
+1. Distinguish between a **tuple origin** and an **opaque origin**, and explain why two opaque origins both represented as `"null"` remain distinct.
+2. Predict the origin of `data:`, `about:blank`, `about:srcdoc`, `blob:`, and `file:` documents as well as iframes with and without `sandbox`.
+3. Analyze the impact on the **Same-Origin Policy (SOP)**, DOM read access, storage, cookies, Fetch, CORS, and `postMessage`.
+4. Configure sandboxed iframes to isolate untrusted content from the main page while still supporting necessary communication.
+5. Practice observing `MessageEvent.origin` values and `SecurityError` exceptions using DevTools.
+6. Identify dangerous misconfigurations, especially treating `Origin: null` as a trusted identity on the server.
 
-## 1. Origin thông thường và opaque origin
+## 1. Standard Origins and Opaque Origins
 
-### 1.1 Tuple origin
+### 1.1 Tuple Origin
 
-Trong mô hình web, origin của một URL HTTP(S) thường là bộ ba:
+In the web model, the origin of an HTTP(S) URL is typically a tuple:
 
 \[
 \text{origin}=(\text{scheme},\ \text{host},\ \text{port})
 \]
 
-Ví dụ:
+Examples:
 
-| URL | Origin | So với `https://app.example.com` |
+| URL | Origin | Compared to `https://app.example.com` |
 |---|---|---|
 | `https://app.example.com/profile` | `https://app.example.com` | Same-origin |
-| `https://app.example.com:8443/api` | `https://app.example.com:8443` | Cross-origin do khác cổng |
-| `https://api.example.com/data` | `https://api.example.com` | Cross-origin do khác host |
-| `http://app.example.com` | `http://app.example.com` | Cross-origin do khác scheme |
-| `https://app.example.com/a?q=1` | `https://app.example.com` | Same-origin; path/query không quyết định origin |
+| `https://app.example.com:8443/api` | `https://app.example.com:8443` | Cross-origin due to different port |
+| `https://api.example.com/data` | `https://api.example.com` | Cross-origin due to different host |
+| `http://app.example.com` | `http://app.example.com` | Cross-origin due to different scheme |
+| `https://app.example.com/a?q=1` | `https://app.example.com` | Same-origin; path/query do not determine origin |
 
-Các origin thuộc dạng bộ ba như vậy được gọi là **tuple origin**. Trình duyệt dùng so sánh origin để quyết định liệu JavaScript trong tài liệu này có thể đọc nội dung hoặc thao tác trực tiếp trên tài liệu khác hay không.
+Origins of this tuple form are called **tuple origins**. The browser uses origin comparison to decide whether JavaScript in one document may read content from or directly manipulate another document.
 
-### 1.2 Định nghĩa opaque origin
+### 1.2 Definition of Opaque Origin
 
-**Opaque origin** là một origin được trình duyệt nhận diện bằng một giá trị nội bộ riêng, không có scheme, host, port theo kiểu tuple origin. Về trực giác, ta có thể minh họa hai opaque origin mới được cấp phát là hai danh tính khác nhau:
+An **opaque origin** is an origin identified internally by the browser with its own distinct value, without a tuple-origin scheme, host, or port. Intuitively, we can illustrate two newly allocated opaque origins as two distinct identities:
 
 ~~~text
 A = (https, app.example.com, 443)  → serializes as "https://app.example.com"
@@ -53,86 +53,86 @@ sameOrigin(A, B) = false
 sameOrigin(B, C) = false
 ~~~
 
-**`"null"` ở đây là chuỗi literal**, khác giá trị JavaScript `null` hoặc việc không có header HTTP `Origin`. Việc hai origin cùng *serialize* thành `"null"` không biến chúng thành same-origin.
+**`"null"` here is a literal string**, distinct from the JavaScript value `null` or the absence of an HTTP `Origin` header. The fact that two origins both *serialize* to `"null"` does not make them same-origin.
 
-Các bối cảnh thường thấy chuỗi này:
+Contexts where this string commonly appears:
 
-- Header `Origin: null` trong một số cross-origin request xuất phát từ opaque origin.
-- Giá trị `event.origin === "null"` trong sự kiện `message` gửi từ tài liệu có opaque origin.
-- Một số URL và công cụ chẩn đoán có cách thể hiện nguồn là `null`; giá trị cụ thể còn tùy API.
+- The `Origin: null` header in certain cross-origin requests originating from an opaque origin.
+- The value `event.origin === "null"` in a `message` event sent from a document with an opaque origin.
+- Certain URLs and diagnostic tools represent the source as `null`; exact values depend on the API.
 
-**Không được dùng chuỗi `"null"` như định danh đáng tin** cho một ứng dụng, một iframe hay một tài khoản cụ thể.
+**Do not use the string `"null"` as a trusted identifier** for a specific application, iframe, or account.
 
-### 1.3 Vì sao cần opaque origin?
+### 1.3 Why Do We Need Opaque Origins?
 
-Nếu một trang thương mại điện tử cho phép người dùng gửi nội dung HTML rồi hiển thị preview, nội dung đó có thể chứa script độc hại. Nếu iframe preview được xem là cùng origin với trang chính, script có nguy cơ truy cập DOM, Web Storage hoặc những giao diện nhạy cảm của trang.
+If an e-commerce site lets users submit HTML content and renders a preview, that content may contain malicious scripts. If the preview iframe were considered same-origin with the main page, scripts could access the page's DOM, Web Storage, or sensitive interfaces.
 
-Opaque origin giúp **ép tài liệu bị cách ly** khỏi origin của trang chính. Điều này đặc biệt hữu ích khi dùng iframe `sandbox` thiếu quyền `allow-same-origin`.
+Opaque origins help **force a document to be isolated** from the main page's origin. This is especially useful when using an iframe `sandbox` without the `allow-same-origin` permission.
 
 ~~~mermaid
 flowchart TD
-    A["Trang chính<br/>https://app.example.com"] --> B["iframe srcdoc<br/>không sandbox"]
+    A["Main page<br/>https://app.example.com"] --> B["iframe srcdoc<br/>no sandbox"]
     A --> C["iframe srcdoc<br/>sandbox=allow-scripts"]
-    B --> D["Kế thừa origin trang cha"]
-    C --> E["Opaque origin riêng"]
-    D --> F["Có thể same-origin với trang cha"]
-    E --> G["Không đọc trực tiếp DOM cha theo SOP"]
+    B --> D["Inherits parent origin"]
+    C --> E["Separate opaque origin"]
+    D --> F["Can be same-origin with parent"]
+    E --> G["Cannot directly read parent DOM under SOP"]
 ~~~
 
-Opaque origin **không phải cơ chế ẩn danh trên mạng**: tài liệu vẫn có thể tải tài nguyên và gửi request nếu chính sách cho phép; máy chủ vẫn có thể nhận các kết nối đó.
+An opaque origin **is not a network anonymity mechanism**: the document can still load resources and send requests if policies allow; servers can still receive those connections.
 
-## 2. Khi nào tài liệu có opaque origin?
+## 2. When Does a Document Have an Opaque Origin?
 
-| Trường hợp | Origin thường có | Điều cần nhớ |
+| Case | Typical Origin | Key Point to Remember |
 |---|---|---|
-| Trang HTTP(S) thông thường | Tuple origin | Xác định từ scheme + host + port |
-| Tài liệu `data:text/html,...` | **Opaque origin mới** | Hai tài liệu `data:` riêng biệt không vì có cùng chuỗi URL mà same-origin |
-| Iframe có `sandbox` và **không có** `allow-same-origin` | **Opaque origin** | Kể cả khi nội dung đến từ URL cùng host với trang cha |
-| Iframe `srcdoc` không sandbox | Thường kế thừa origin trang cha | `about:srcdoc` không mặc nhiên là opaque |
-| Trang `about:blank` do một trang khác tạo/nhúng | Thường kế thừa origin của trang tạo | Có ngoại lệ tùy cách tạo và sandbox |
-| `blob:` URL tạo trong tài liệu có tuple origin | Thường mang origin của môi trường tạo | Không mặc nhiên opaque vì dùng scheme `blob:` |
-| `blob:` URL tạo từ môi trường có opaque origin | Gắn với opaque origin của môi trường tạo | Có thể thấy dạng URL `blob:null/...` |
-| `file:` URL | Tùy browser/triển khai; thường bị hạn chế như opaque | Không giả định hai file cục bộ cùng thư mục là same-origin |
-| Iframe sandbox **có** `allow-same-origin` | Không bị sandbox ép sang opaque | Không đồng nghĩa nó cùng origin với trang cha nếu URL thực sự khác origin |
+| Standard HTTP(S) page | Tuple origin | Determined from scheme + host + port |
+| `data:text/html,...` document | **New opaque origin** | Two separate `data:` documents are not same-origin just because they share the same URL string |
+| Iframe with `sandbox` and **without** `allow-same-origin` | **Opaque origin** | Even when the content comes from a URL on the same host as the parent page |
+| Unsandboxed `srcdoc` iframe | Typically inherits parent origin | `about:srcdoc` is not automatically opaque |
+| `about:blank` page created/embedded by another page | Typically inherits creating page's origin | Exceptions exist depending on creation method and sandboxing |
+| `blob:` URL created inside a tuple-origin document | Typically carries creating environment's origin | Not automatically opaque just because it uses the `blob:` scheme |
+| `blob:` URL created from an opaque-origin environment | Bound to creating environment's opaque origin | Can result in URLs of the form `blob:null/...` |
+| `file:` URL | Depends on browser/implementation; often restricted like opaque | Do not assume two local files in the same directory are same-origin |
+| Sandboxed iframe **with** `allow-same-origin` | Not forced opaque by sandbox | Does not mean it is same-origin with the parent if the URL is actually cross-origin |
 
-### 2.1 Tài liệu `data:`
+### 2.1 `data:` Documents
 
-Một `data:` URL chứa dữ liệu ngay trong URL:
+A `data:` URL embeds data directly inside the URL:
 
 ~~~html
 <iframe src="data:text/html,%3Ch1%3EHello%3C%2Fh1%3E"></iframe>
 ~~~
 
-Tài liệu ở đây thường nhận một **opaque origin mới**. Trang cha tạo iframe không làm nội dung `data:` mặc nhiên được dùng origin của trang cha. Nếu tạo thêm iframe khác từ cùng URL `data:`, cũng không nên coi hai iframe đó same-origin.
+The document here typically receives a fresh **opaque origin**. A parent page creating the iframe does not grant its own origin to the `data:` content. Creating another iframe from the exact same `data:` URL should also not be assumed to make those two iframes same-origin.
 
-Trình duyệt hiện đại còn có những giới hạn riêng với điều hướng top-level đến `data:`. Ví dụ trên minh họa ngữ nghĩa origin của tài liệu nhúng, không khẳng định mọi trình duyệt hoặc CSP sẽ cho phép mọi kiểu điều hướng `data:`.
+Modern browsers also impose separate restrictions on top-level navigation to `data:`. The example above illustrates the origin semantics of an embedded document, not a guarantee that every browser or CSP permits all `data:` navigations.
 
-### 2.2 `about:blank` và `srcdoc` thường kế thừa origin
+### 2.2 `about:blank` and `srcdoc` Typically Inherit Origin
 
-Ví dụ:
+Example:
 
 ~~~html
-<iframe srcdoc="<p>Nội dung do trang cha tạo</p>"></iframe>
+<iframe srcdoc="<p>Content created by parent page</p>"></iframe>
 ~~~
 
-Không có sandbox, `srcdoc` thông thường nhận origin của trang cha. Tài liệu `about:blank` được tạo từ trang khác cũng thường kế thừa origin của ngữ cảnh tạo/nhúng.
+Without `sandbox`, `srcdoc` normally receives the parent page's origin. An `about:blank` document created by another page also typically inherits the origin of the creating/embedding context.
 
-Nhưng với cấu hình:
+However, with this configuration:
 
 ~~~html
 <iframe
   sandbox="allow-scripts"
-  srcdoc="<p>Preview có script, nhưng bị cách ly origin</p>">
+  srcdoc="<p>Preview with script, but origin-isolated</p>">
 </iframe>
 ~~~
 
-thuộc tính sandbox **không có** `allow-same-origin` khiến tài liệu nhận **opaque origin**. Dù nội dung HTML do chính trang cha cung cấp, iframe vẫn không được đọc trực tiếp DOM của cha theo SOP.
+the `sandbox` attribute **without** `allow-same-origin` causes the document to receive an **opaque origin**. Even though the HTML content was supplied by the parent page itself, the iframe still cannot directly read the parent's DOM under SOP.
 
-**Lưu ý:** `location.href` hoặc `location.origin` phản ánh URL và ngữ cảnh của Location API; với các tình huống sandbox, không nên suy ra *effective security origin* chỉ từ chuỗi URL hiển thị. Hãy quan sát chính sách sandbox, hành vi truy cập DOM và origin của thông điệp `postMessage`.
+**Note:** `location.href` or `location.origin` reflects the URL and context of the Location API; in sandboxed scenarios, do not infer the *effective security origin* solely from the displayed URL string. Observe the sandbox policy, DOM access behavior, and `postMessage` message origins.
 
-### 2.3 `blob:` không mặc nhiên tạo opaque origin
+### 2.3 `blob:` Does Not Automatically Create an Opaque Origin
 
-Ví dụ:
+Example:
 
 ~~~js
 const blob = new Blob(
@@ -142,45 +142,45 @@ const blob = new Blob(
 const blobUrl = URL.createObjectURL(blob);
 ~~~
 
-Nếu code chạy trong trang `https://app.example.com`, blob URL thông thường gắn với origin của môi trường tạo nó. Khi code chạy từ một môi trường vốn có opaque origin, blob URL có thể gắn với opaque origin đó.
+If the code runs in `https://app.example.com`, the blob URL normally binds to the origin of the environment that created it. When code runs inside an environment that already has an opaque origin, the blob URL can bind to that opaque origin.
 
-Đừng suy ra origin dựa duy nhất vào tiền tố URL. Cách origin được xác lập phụ thuộc **kiểu URL, ngữ cảnh tạo tài liệu và chính sách sandbox**.
+Do not deduce an origin solely from the URL prefix. How an origin is established depends on **URL type, document creation context, and sandbox policy**.
 
-### 2.4 `file:` phụ thuộc trình duyệt
+### 2.4 `file:` Depends on the Browser
 
-Chính sách đối với file cục bộ có khác biệt giữa trình duyệt và phiên bản; nhiều trình duyệt dùng chính sách cô lập mạnh cho `file:`. Vì thế khi xây dựng bài thực hành, hãy phục vụ trang qua `http://localhost` thay vì mở thẳng bằng `file://`. Một ví dụ chạy được trên một trình duyệt từ ổ đĩa không chứng minh quy tắc origin áp dụng cho production.
+Policies for local files vary across browsers and versions; many browsers apply strong isolation policies to `file:`. Therefore, when building hands-on exercises, serve pages over `http://localhost` instead of opening them directly via `file://`. An example working from disk in one browser does not prove the origin rules that apply in production.
 
-## 3. Same-Origin Policy với opaque origin
+## 3. Same-Origin Policy with Opaque Origins
 
-### 3.1 Bị tách khỏi quyền đọc DOM của trang cha
+### 3.1 Isolated from Reading the Parent Page's DOM
 
-Giả sử trang `https://app.example.com` tạo iframe:
+Suppose `https://app.example.com` creates an iframe:
 
 ~~~html
 <iframe
   id="preview"
   sandbox="allow-scripts"
-  srcdoc="<script>console.log('iframe chạy script')</script>">
+  srcdoc="<script>console.log('iframe runs script')</script>">
 </iframe>
 ~~~
 
-Script trong iframe được phép chạy vì có `allow-scripts`. Nhưng vì không có `allow-same-origin`, iframe nhận opaque origin. Quyền chạy script **khác** quyền đọc DOM ở origin khác.
+Scripts inside the iframe are allowed to run because `allow-scripts` is present. Yet without `allow-same-origin`, the iframe receives an opaque origin. Permission to run scripts **is different from** permission to read a different origin's DOM.
 
-Trong iframe, những truy cập như sau có thể bị SOP ngăn và ném `SecurityError`:
+Inside the iframe, accesses like the following can be blocked by SOP and throw `SecurityError`:
 
 ~~~js
 try {
   console.log(parent.document.body.innerText);
 } catch (error) {
-  console.log(error.name); // Thường là "SecurityError"
+  console.log(error.name); // Usually "SecurityError"
 }
 ~~~
 
-Chiều ngược lại cũng vậy: JavaScript của trang cha không thể tùy ý đọc DOM của iframe có opaque origin, dù chính trang cha tạo ra nội dung `srcdoc`.
+The reverse is also true: JavaScript on the parent page cannot arbitrarily read the DOM of an opaque-origin iframe, even when the parent page itself supplied the `srcdoc` content.
 
-### 3.2 Hai iframe đều báo `null` vẫn khác origin
+### 3.2 Two Iframes Both Reporting `null` Still Have Different Origins
 
-Nếu tạo hai iframe sandbox A và B, mỗi iframe có một opaque origin:
+If you create two sandboxed iframes A and B, each iframe gets an opaque origin:
 
 ~~~text
 iframe A  ── security origin ──> opaque-A ── serialize ──> "null"
@@ -189,11 +189,11 @@ iframe B  ── security origin ──> opaque-B ── serialize ──> "null
 opaque-A !== opaque-B
 ~~~
 
-Việc thấy `event.origin` của cả hai đều bằng `"null"` **không chứng minh chúng được phép truy cập tài liệu của nhau**.
+Seeing `event.origin` equal `"null"` for both **does not prove they are allowed to access each other's documents**.
 
-### 3.3 SOP không cấm mọi giao tiếp
+### 3.3 SOP Does Not Forbid All Communication
 
-SOP kiểm soát nhiều kiểu truy cập trực tiếp tới dữ liệu/DOM nhưng không có nghĩa mọi giao tiếp giữa origin khác nhau bị cấm. Ví dụ, trang khác origin có thể trao đổi dữ liệu được đóng gói có chủ đích qua `window.postMessage`.
+SOP restricts many forms of direct data/DOM access, but does not mean all communication across different origins is forbidden. For example, cross-origin pages can exchange intentionally packaged data via `window.postMessage`.
 
 ~~~js
 parent.postMessage(
@@ -202,15 +202,15 @@ parent.postMessage(
 );
 ~~~
 
-Ở ví dụ này, chỉ gửi trạng thái công khai. Dùng đích `"*"` mà không kiểm soát có thể làm lộ dữ liệu nhạy cảm khi frame điều hướng; thiết kế giao tiếp thực tế cần kiểm tra nguồn, dữ liệu và vòng đời của frame.
+In this example, only public state is sent. Using target `"*"` without controls can leak sensitive data if the frame navigates; real communication designs must verify the source, payload, and frame lifecycle.
 
-## 4. Storage, cookie và network request
+## 4. Storage, Cookies, and Network Requests
 
-### 4.1 Web Storage không dùng được như origin thông thường
+### 4.1 Web Storage Cannot Be Used Like a Standard Origin
 
-`localStorage`, `IndexedDB` và nhiều khả năng lưu trữ được ràng buộc với origin và các chính sách truy cập của browser. Tài liệu có opaque origin thường **không được dùng storage gắn với origin như trang HTTP(S) thông thường**.
+`localStorage`, `IndexedDB`, and many storage capabilities are bound to origin and browser access policies. Documents with an opaque origin typically **cannot use origin-bound storage like standard HTTP(S) pages**.
 
-Dùng `try/catch` để phát hiện:
+Use `try/catch` to detect this:
 
 ~~~js
 try {
@@ -221,24 +221,24 @@ try {
 }
 ~~~
 
-Trong iframe opaque, thao tác có thể ném `SecurityError`. Đừng thiết kế một widget bị sandbox dựa trên khả năng đọc token từ `localStorage` hoặc cookie của trang chính.
+Inside an opaque iframe, this operation may throw `SecurityError`. Do not design a sandboxed widget expecting to read tokens from `localStorage` or the main page's cookies.
 
-### 4.2 Cookie theo cơ chế khác SOP
+### 4.2 Cookies Follow a Different Mechanism Than SOP
 
-Cookie có quy tắc **Domain, Path, Secure, HttpOnly, SameSite**, cùng bối cảnh site và chính sách cookie của trình duyệt. Đây là hệ thống khác với danh tính tuple/opaque origin.
+Cookies follow **Domain, Path, Secure, HttpOnly, SameSite** rules, along with site context and browser cookie policies. This is a different system from tuple/opaque origin identity.
 
-Khi tài liệu bị sandbox ép opaque origin:
+When a document is forced into an opaque origin by sandboxing:
 
-- Script thường không có quyền sử dụng `document.cookie` như tài liệu cùng origin thông thường.
-- Không thể suy ra mọi request đi ra ngoài đều không mang cookie. Điều đó còn phụ thuộc URL đích, lựa chọn `credentials` của Fetch, thuộc tính cookie, site context, hạn chế cookie bên thứ ba và chính sách browser.
-- Cookie `HttpOnly` không đọc được trực tiếp bằng JavaScript, nhưng một request hợp lệ vẫn có thể được trình duyệt đính kèm cookie nếu các điều kiện gửi thỏa mãn.
-- `SameSite` xét ranh giới **site**, còn CORS/SOP xét **origin**; cross-origin không nhất thiết là cross-site.
+- Scripts generally cannot use `document.cookie` as a standard same-origin document would.
+- You cannot assume every outbound request carries no cookies. That still depends on the destination URL, Fetch `credentials` option, cookie attributes, site context, third-party cookie restrictions, and browser policies.
+- `HttpOnly` cookies cannot be read directly by JavaScript, yet a valid request can still have cookies attached by the browser if sending conditions are met.
+- `SameSite` checks **site** boundaries, whereas CORS/SOP check **origin**; cross-origin is not necessarily cross-site.
 
-Vì thế khi phân tích rủi ro, cần kiểm tra riêng **quyền truy cập DOM/storage**, **cookie có được gửi**, và **server có chấp nhận request hay không**.
+Therefore, when analyzing risk, check **DOM/storage access permissions**, **whether cookies are sent**, and **whether the server accepts the request** separately.
 
-### 4.3 Fetch từ opaque origin
+### 4.3 Fetch from an Opaque Origin
 
-Giả sử một iframe opaque gửi:
+Suppose an opaque iframe sends:
 
 ~~~js
 const response = await fetch('https://api.example.com/public', {
@@ -248,7 +248,7 @@ const response = await fetch('https://api.example.com/public', {
 const data = await response.json();
 ~~~
 
-API có tuple origin `https://api.example.com`, còn iframe có opaque origin. Đây là **cross-origin request**. Với một yêu cầu chịu CORS và có header `Origin`, trình duyệt có thể gửi:
+The API has the tuple origin `https://api.example.com`, while the iframe has an opaque origin. This is a **cross-origin request**. For a CORS-governed request carrying an `Origin` header, the browser may send:
 
 ~~~http
 GET /public HTTP/1.1
@@ -257,9 +257,9 @@ Origin: null
 Accept: */*
 ~~~
 
-Không phải mọi request đều có header `Origin`; cần kiểm tra method, mode, loại tài nguyên và hành vi browser.
+Not every request carries an `Origin` header; check the method, mode, resource type, and browser behavior.
 
-Nếu endpoint thực sự công khai, không cần credentials, API có thể dùng:
+If the endpoint is genuinely public and requires no credentials, the API can use:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -267,83 +267,83 @@ Access-Control-Allow-Origin: *
 Content-Type: application/json
 ~~~
 
-Khi các điều kiện Fetch/CORS khác phù hợp, script có thể đọc response. Opaque origin **không phải lệnh cấm network tuyệt đối**.
+When other Fetch/CORS conditions match, the script can read the response. An opaque origin **is not an absolute network ban**.
 
-### 4.4 Rủi ro khi CORS cho phép `Origin: null`
+### 4.4 Risks When CORS Allows `Origin: null`
 
-Ví dụ cấu hình máy chủ:
+Example server configuration:
 
 ~~~http
 Access-Control-Allow-Origin: null
 Access-Control-Allow-Credentials: true
 ~~~
 
-Đây là cấu hình **cần tránh nếu mục tiêu là chỉ tin một iframe nhất định**. Nhiều ngữ cảnh không đáng tin có thể tạo request mà origin được serialize thành `null`. Máy chủ không thể phân biệt các opaque origin riêng chỉ bằng chuỗi header này.
+This configuration **must be avoided if the goal is to trust only a specific iframe**. Many untrusted contexts can produce requests whose origin serializes to `null`. The server cannot distinguish individual opaque origins using this header string alone.
 
-Nếu credentials thực sự được gửi và các điều kiện CORS khác đều thỏa mãn, cấu hình trên có thể cho phép mã từ nhiều ngữ cảnh opaque đọc response nhạy cảm. Việc chặn cookie bên thứ ba có thể hạn chế một số trường hợp, nhưng không biến `null` thành định danh đáng tin.
+If credentials are actually sent and other CORS conditions are satisfied, this configuration can allow code from many opaque contexts to read sensitive responses. Third-party cookie blocking may restrict some cases, but does not turn `null` into a trustworthy identifier.
 
-| Cấu hình response | Credentials mode | Kết quả CORS cho iframe opaque |
+| Response Configuration | Credentials Mode | CORS Outcome for Opaque Iframe |
 |---|---|---|
-| Không có `Access-Control-Allow-Origin` | `omit` | Không đọc được response chịu CORS |
-| `Access-Control-Allow-Origin: *` | `omit` | Có thể đọc nếu các điều kiện khác hợp lệ |
-| `Access-Control-Allow-Origin: *` | `include` | Không được chia sẻ response vì wildcard không hợp lệ với mode `include` |
-| `Access-Control-Allow-Origin: null` và `Access-Control-Allow-Credentials: true` | `include` | Có thể đọc nếu các điều kiện khác hợp lệ; **không an toàn nếu mặc định tin mọi opaque origin** |
-| `Access-Control-Allow-Origin: https://app.example.com` | `omit` | Không khớp origin opaque được serialize thành `null` |
+| No `Access-Control-Allow-Origin` | `omit` | Cannot read CORS-governed response |
+| `Access-Control-Allow-Origin: *` | `omit` | Readable if other conditions are valid |
+| `Access-Control-Allow-Origin: *` | `include` | Response not shared because wildcard is invalid with `include` mode |
+| `Access-Control-Allow-Origin: null` and `Access-Control-Allow-Credentials: true` | `include` | Readable if other conditions are valid; **unsafe if trusting all opaque origins by default** |
+| `Access-Control-Allow-Origin: https://app.example.com` | `omit` | Does not match an opaque origin serialized as `null` |
 
-Phòng vệ đúng: định nghĩa allowlist origin chính xác cho các frontend có tuple origin khi cần CORS, đồng thời bắt buộc **authentication, authorization, CSRF protection, validation** ở server. **CORS không thay thế xác thực hoặc CSRF**; form và các request khác có thể đến server ngay cả khi script không đọc được response.
+Proper defense: define an exact origin allowlist for frontends with tuple origins when CORS is needed, while enforcing **authentication, authorization, CSRF protection, and validation** on the server. **CORS does not replace authentication or CSRF defenses**; forms and other requests can reach the server even when scripts cannot read the response.
 
-### 4.5 Đừng nhầm opaque origin với opaque response
+### 4.5 Do Not Confuse Opaque Origin with Opaque Response
 
-Có hai khái niệm khác nhau:
+These are two distinct concepts:
 
-- **Opaque origin:** danh tính bảo mật của tài liệu/ngữ cảnh.
-- **Opaque response:** loại response của Fetch (ví dụ từ `mode: 'no-cors'` trong nhiều trường hợp cross-origin), khiến JavaScript không đọc trực tiếp body, status thực và headers.
+- **Opaque origin:** security identity of a document/context.
+- **Opaque response:** a Fetch response type (e.g., from `mode: 'no-cors'` in many cross-origin cases) that prevents JavaScript from directly reading the body, real status, and headers.
 
 ~~~js
 const response = await fetch('https://cdn.example.net/pixel.png', {
   mode: 'no-cors'
 });
-console.log(response.type); // Thường là "opaque"
+console.log(response.type); // Typically "opaque"
 ~~~
 
-`no-cors` không “sửa lỗi CORS” để đọc JSON. Một tài liệu có tuple origin vẫn có thể nhận opaque response, và một tài liệu có opaque origin vẫn có thể đọc response CORS hợp lệ.
+`no-cors` does not "fix CORS errors" to let you read JSON. A document with a tuple origin can still receive an opaque response, and a document with an opaque origin can still read valid CORS responses.
 
-## 5. Iframe sandbox: cách sử dụng đúng
+## 5. Iframe Sandbox: Using It Correctly
 
-Thuộc tính `sandbox` đặt những hạn chế như cấm script, form, popup, điều hướng top-level và **ép opaque origin**. Thiếu `allow-same-origin` thì tài liệu bị ép opaque; thêm `allow-same-origin` chỉ bỏ giới hạn này, **không tự tạo quan hệ same-origin với một URL vốn khác origin**.
+The `sandbox` attribute applies restrictions such as forbidding scripts, forms, popups, top-level navigation, and **forcing an opaque origin**. Omitting `allow-same-origin` forces the document to be opaque; adding `allow-same-origin` only removes that restriction, **it does not create a same-origin relationship with a URL that is already cross-origin**.
 
-### 5.1 Bảng quyền với iframe `srcdoc`
+### 5.1 Permissions Table for `srcdoc` Iframes
 
-Giả sử trang cha có origin `https://app.example.com`:
+Suppose the parent page has origin `https://app.example.com`:
 
-| Cấu hình | Script trong iframe | Origin thường gặp | Hệ quả |
+| Configuration | Scripts in Iframe | Typical Origin | Consequence |
 |---|---|---|---|
-| Không có `sandbox` | Có thể chạy theo chính sách bình thường | Kế thừa origin cha | Có thể đọc DOM cha theo SOP |
-| `sandbox=""` | Bị sandbox chặn | Opaque | Mức cách ly mạnh, nhiều chức năng bị chặn |
-| `sandbox="allow-scripts"` | Được chạy | **Opaque** | Chạy được script nhưng không đọc trực tiếp DOM cha |
-| `sandbox="allow-same-origin"` | Vẫn bị sandbox chặn | Kế thừa origin cha | Không tự cấp quyền script |
-| `sandbox="allow-scripts allow-same-origin"` | Được chạy | Kế thừa origin cha | Nguy hiểm với nội dung không đáng tin cùng origin |
+| No `sandbox` | Can run under normal policies | Inherits parent origin | Can read parent DOM per SOP |
+| `sandbox=""` | Blocked by sandbox | Opaque | Strong isolation, many features blocked |
+| `sandbox="allow-scripts"` | Allowed to run | **Opaque** | Runs scripts but cannot directly read parent DOM |
+| `sandbox="allow-same-origin"` | Still blocked by sandbox | Inherits parent origin | Does not grant script execution by itself |
+| `sandbox="allow-scripts allow-same-origin"` | Allowed to run | Inherits parent origin | Dangerous for untrusted same-origin content |
 
-Nếu iframe tải từ URL có origin khác với cha, `allow-same-origin` chỉ bỏ việc ép opaque; SOP giữa hai origin thực vẫn tồn tại.
+If the iframe loads from a URL cross-origin to the parent, `allow-same-origin` only removes the forced opaque origin; SOP between the two real origins still applies.
 
-**Tránh kết hợp `allow-scripts` và `allow-same-origin` cho nội dung không đáng tin được phục vụ từ cùng origin với trang cha.** Script same-origin có thể tác động tới phần tử iframe và tạo đường làm suy yếu sandbox sau khi điều hướng/tải lại. Nên phục vụ preview nội dung người dùng từ **origin riêng** và chỉ cấp quyền tối thiểu.
+**Avoid combining `allow-scripts` and `allow-same-origin` for untrusted content served from the same origin as the parent page.** A same-origin script can manipulate the iframe element and create a path to weaken the sandbox upon navigation/reload. Serve user content previews from a **separate origin** and grant only minimal permissions.
 
-### 5.2 Ví dụ nhúng preview
+### 5.2 Preview Embedding Example
 
 ~~~html
 <iframe
-  title="Preview nội dung người dùng"
+  title="User content preview"
   src="https://preview.example.net/widget"
   sandbox="allow-scripts"
   referrerpolicy="no-referrer">
 </iframe>
 ~~~
 
-Cấu hình này cho phép script trong widget nhưng ép tài liệu dùng opaque origin. Nếu preview không cần script, có thể giữ `sandbox=""` để hạn chế mạnh hơn. Nếu cần form/popup/download, cân nhắc từng quyền trước khi thêm flag tương ứng.
+This setup allows scripts in the widget while forcing the document to use an opaque origin. If the preview does not need scripts, keep `sandbox=""` for stronger restriction. If forms/popups/downloads are required, evaluate each privilege before adding the corresponding flag.
 
-### 5.3 CSP và các security headers hỗ trợ
+### 5.3 CSP and Supporting Security Headers
 
-Ví dụ trang cha có thể trả:
+For example, the parent page can return:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; frame-src https://preview.example.net; object-src 'none'; base-uri 'none'
@@ -351,33 +351,33 @@ X-Content-Type-Options: nosniff
 Referrer-Policy: strict-origin-when-cross-origin
 ~~~
 
-- **CSP `frame-src`:** giới hạn những iframe mà trang cha được tải.
-- **CSP `frame-ancestors`** và **X-Frame-Options:** quy định ai được nhúng trang, góp phần chống clickjacking; không trực tiếp làm tài liệu thành opaque origin.
-- **CSP `sandbox`:** khi gửi từ response header có thể áp đặt sandbox; nếu không có `allow-same-origin`, tài liệu có thể bị ép opaque.
-- **CSP `connect-src`:** giới hạn đích fetch/XHR/WebSocket; khác với CORS là chính sách ai được đọc response cross-origin.
-- **Trusted Types:** giúp kiểm soát một số DOM sink nguy hiểm nhằm giảm DOM XSS ở trình duyệt hỗ trợ; không thay thế sandbox và không tự tạo opaque origin.
+- **CSP `frame-src`:** restricts which iframes the parent page may load.
+- **CSP `frame-ancestors`** and **X-Frame-Options:** specify who may embed the page, helping prevent clickjacking; they do not directly turn a document into an opaque origin.
+- **CSP `sandbox`:** when sent as a response header, can enforce sandboxing; without `allow-same-origin`, the document can be forced into an opaque origin.
+- **CSP `connect-src`:** restricts fetch/XHR/WebSocket targets; distinct from CORS, which governs who may read cross-origin responses.
+- **Trusted Types:** helps govern dangerous DOM sinks to reduce DOM XSS in supporting browsers; does not replace sandboxing and does not create an opaque origin by itself.
 
-Các chính sách hỗ trợ nhau nhưng có phạm vi riêng. Nội dung người dùng còn cần encode/sanitize theo ngữ cảnh, kiểm tra input và phân quyền phía server.
+These policies support one another, each with its own scope. User content still requires context-aware encoding/sanitization, input validation, and server-side authorization.
 
-## 6. `postMessage` với nguồn có origin `"null"`
+## 6. `postMessage` with a `"null"`-Origin Sender
 
-### 6.1 Vì sao không nên tin chỉ dựa vào `event.origin`
+### 6.1 Why Not Trust Based Only on `event.origin`
 
-Mã sau không đủ để xác minh một iframe cụ thể:
+The following code is insufficient to verify a specific iframe:
 
 ~~~js
 window.addEventListener('message', (event) => {
   if (event.origin === 'null') {
-    // KHÔNG mặc nhiên coi đây là widget nội bộ đáng tin.
+    // DO NOT automatically treat this as a trusted internal widget.
   }
 });
 ~~~
 
-Một tài liệu sandbox hoặc `data:` khác cũng có thể gửi thông điệp với giá trị origin đó. Xác minh danh tính bằng đúng chuỗi `"null"` là sai về mặt mô hình bảo mật.
+Another sandboxed or `data:` document could also send a message with that origin value. Verifying identity using the literal string `"null"` is flawed in the security model.
 
-### 6.2 Bộ lọc message cơ bản
+### 6.2 Basic Message Filter
 
-Trang cha có thể nhận thông báo trạng thái **không nhạy cảm** từ iframe đã biết:
+The parent page can receive **non-sensitive** status notifications from a known iframe:
 
 ~~~js
 const widget = document.querySelector('#widget');
@@ -387,36 +387,36 @@ window.addEventListener('message', (event) => {
   if (!event.data || event.data.type !== 'widget-ready') return;
   if (event.data.version !== 1) return;
 
-  console.log('Widget đã báo sẵn sàng:', event.origin);
+  console.log('Widget reported ready:', event.origin);
 });
 ~~~
 
-Các điểm cần chú ý:
+Key points to observe:
 
-1. **`event.source`** liên kết với browsing context được mong đợi, nhưng iframe có thể điều hướng nên phải kiểm soát vòng đời.
-2. **`event.data`** cần được xác thực kiểu, schema, giới hạn dữ liệu và ý nghĩa nghiệp vụ. Không đưa HTML nhận được vào các DOM sink nguy hiểm.
-3. Nếu cần tác vụ nhạy cảm, nên dùng **nonce/capability gắn với phiên** và giao thức bắt tay; đừng coi thông điệp `ready` là xác thực.
-4. **MessageChannel/MessagePort** có thể cung cấp kênh giao tiếp có kiểm soát sau khi thiết lập, nhưng vẫn phải bảo đảm port được cấp đúng đối tượng.
-5. **`postMessage(..., "*")`** có thể cần khi đích là opaque origin không thể biểu diễn bằng tuple origin chính xác; không truyền bí mật nếu chưa xác minh đối tượng nhận và ngăn rủi ro frame điều hướng.
+1. **`event.source`** ties to the expected browsing context, though an iframe can navigate, so its lifecycle must be controlled.
+2. **`event.data`** must be validated for type, schema, data bounds, and business meaning. Do not pass received HTML into dangerous DOM sinks.
+3. If sensitive operations are needed, use a **session-bound nonce/capability** and handshake protocol; do not treat a `ready` message as authentication.
+4. **MessageChannel/MessagePort** can provide a controlled communication channel once established, though you must still ensure the port is handed to the right party.
+5. **`postMessage(..., "*")`** may be required when the target is an opaque origin that cannot be expressed as an exact tuple origin; do not transmit secrets without verifying the recipient and preventing frame navigation risks.
 
-Cần nhớ `event.source` và dữ liệu message là lớp lọc, **không thay thế xác thực server** khi thực hiện thao tác quan trọng.
+Remember that `event.source` and message validation are filtering layers; they **do not replace server authentication** when performing critical operations.
 
-## 7. Thực hành: quan sát origin thật của iframe
+## 7. Hands-On: Observing the Real Origin of an Iframe
 
-Bài thực hành này so sánh hai iframe có **cùng nội dung `srcdoc`** nhưng khác cấu hình sandbox.
+This exercise compares two iframes with **identical `srcdoc` content** but different sandbox configurations.
 
-### 7.1 Lưu tệp `opaque-origin-lab.html`
+### 7.1 Save the File `opaque-origin-lab.html`
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Opaque origin lab</title>
 </head>
 <body>
   <h1>Opaque origin lab</h1>
-  <p>Iframe A không sandbox; iframe B có sandbox="allow-scripts".</p>
+  <p>Iframe A has no sandbox; iframe B has sandbox="allow-scripts".</p>
 
   <iframe id="regular" title="Iframe A"></iframe>
   <iframe id="isolated" title="Iframe B"
@@ -428,9 +428,9 @@ Bài thực hành này so sánh hai iframe có **cùng nội dung `srcdoc`** nh�
     const isolated = document.querySelector('#isolated');
     const log = document.querySelector('#log');
 
-    // Tách tên thẻ đóng để parser không kết thúc script cha sớm.
+    // Split closing tag name so the parser does not end the parent script early.
     const childDocument = [
-      '<!doctype html><html lang="vi">',
+      '<!doctype html><html lang="en">',
       '<meta charset="utf-8"><h2>Child document</h2>',
       '<script>',
       'let storage;',
@@ -471,114 +471,113 @@ Bài thực hành này so sánh hai iframe có **cùng nội dung `srcdoc`** nh�
 </html>
 ~~~
 
-Trong demo, thông điệp chỉ chứa dữ liệu quan sát công khai. Cờ `allow-scripts` ở iframe B cần thiết để JavaScript trong tài liệu con gửi kết quả.
+In the demo, the message contains only public observation data. The `allow-scripts` flag on iframe B is needed so JavaScript in the child document can send its result.
 
-### 7.2 Chạy qua localhost
+### 7.2 Serve Over localhost
 
-Đặt tệp HTML trong một thư mục riêng và phục vụ qua HTTP. Ví dụ dùng Node.js có sẵn, không cần package bên ngoài:
+Place the HTML file in a separate directory and serve it via HTTP. For example, using built-in Node.js with no external packages:
 
 ~~~bash
 node -e "const h=require('node:http'),f=require('node:fs');h.createServer((q,r)=>{r.setHeader('Content-Type','text/html; charset=utf-8');f.createReadStream('opaque-origin-lab.html').on('error',()=>{r.statusCode=404;r.end('Not found')}).pipe(r)}).listen(8080)"
 ~~~
 
-Sau đó mở **http://localhost:8080**. Không dùng `file://` cho lab này vì chính sách file cục bộ có thể khác nhau giữa trình duyệt.
+Then open **http://localhost:8080**. Do not use `file://` for this lab because local file policies can differ between browsers.
 
-### 7.3 Dự đoán và kiểm chứng
+### 7.3 Predict and Verify
 
-| Quan sát | Iframe A: không sandbox | Iframe B: `sandbox="allow-scripts"` |
+| Observation | Iframe A: no sandbox | Iframe B: `sandbox="allow-scripts"` |
 |---|---|---|
-| Nội dung | `srcdoc` | Cùng `srcdoc` |
-| Script chạy | Có nếu không bị policy khác chặn | Có do `allow-scripts` |
-| `event.origin` ở trang cha | Thường là `"http://localhost:8080"` | **`"null"`** |
-| `localStorage` | Thường hoạt động | Thường ném **SecurityError** |
-| Đọc DOM cha theo SOP | Có thể do origin kế thừa | Bị chặn |
+| Content | `srcdoc` | Same `srcdoc` |
+| Scripts run | Yes unless blocked by another policy | Yes due to `allow-scripts` |
+| `event.origin` on parent page | Typically `"http://localhost:8080"` | **`"null"`** |
+| `localStorage` | Typically works | Typically throws **SecurityError** |
+| Read parent DOM under SOP | Allowed due to inherited origin | Blocked |
 
-Dùng DevTools ở ngữ cảnh trang cha, thử:
+Using DevTools in the parent page context, try:
 
 ~~~js
 document.querySelector('#regular').contentWindow.document.body
 document.querySelector('#isolated').contentWindow.document.body
 ~~~
 
-Lệnh thứ nhất thường trả về DOM của iframe A; lệnh thứ hai thường bị từ chối do khác origin. Tên lỗi hoặc thông báo cụ thể có thể khác nhau giữa các browser.
+The first command typically returns iframe A's DOM; the second is typically denied due to cross-origin isolation. Exact error names or messages may differ across browsers.
 
-**Bài thử mở rộng:** tạo iframe C cùng `sandbox="allow-scripts"` và cùng `srcdoc`. C và B có thể cùng gửi `"null"` nhưng không được đọc DOM của nhau vì nhận opaque origin riêng.
+**Extension exercise:** create iframe C with the same `sandbox="allow-scripts"` and same `srcdoc`. C and B may both send `"null"`, yet cannot read each other's DOM because each receives a separate opaque origin.
 
-### 7.4 Quan sát CORS nếu có API thử nghiệm
+### 7.4 Observe CORS if Using a Test API
 
-Nếu iframe opaque gọi API `http://localhost:4000/public` bằng Fetch ở mode `cors`, hãy kiểm tra Network:
+If an opaque iframe calls `http://localhost:4000/public` using Fetch in `cors` mode, inspect Network:
 
-- Header `Origin` của request chịu CORS từ iframe opaque có thể là `null`, còn từ iframe A sẽ là `http://localhost:8080`.
-- Nếu response thiếu header CORS cần thiết, JavaScript không đọc được dữ liệu dù máy chủ đã nhận GET.
-- Nếu response là dữ liệu công khai và `Access-Control-Allow-Origin: *`, script có thể đọc response khi không dùng credentials và các điều kiện khác hợp lệ.
-- Nếu `connect-src` của CSP chặn đích, request có thể không được gửi; đây là lỗi khác với CORS.
-- Đừng thử với tài khoản thật hay hệ thống không thuộc quyền kiểm thử của mình.
+- The `Origin` header of a CORS-governed request from the opaque iframe may be `null`, whereas from iframe A it will be `http://localhost:8080`.
+- If the response lacks required CORS headers, JavaScript cannot read the data even though the server received the GET.
+- If the response is public data and `Access-Control-Allow-Origin: *`, the script can read the response when credentials are omitted and other conditions pass.
+- If CSP's `connect-src` blocks the target, the request may not be sent at all; this is a different error from CORS.
+- Do not test against real accounts or systems you are not authorized to test.
 
-## 8. Những hiểu lầm thường gặp
+## 8. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| “Hai origin cùng serialize thành `null` là cùng origin” | Opaque origin có danh tính nội bộ riêng; chuỗi serialize không phải phép so sánh same-origin |
-| “`srcdoc` luôn opaque” | Không sandbox, `srcdoc` thường kế thừa origin của trang nhúng |
-| “`blob:` luôn opaque” | Blob URL thông thường gắn origin của môi trường tạo |
-| “`allow-scripts` cấp quyền đọc DOM cha” | Quyền chạy script và SOP là hai kiểm tra khác nhau |
-| “`allow-same-origin` làm URL khác origin trở thành cùng origin với cha” | Nó bỏ ép opaque của sandbox; origin thực của URL vẫn được giữ |
-| “CORS `Origin: null` tin được một iframe cụ thể” | Nhiều nguồn không đáng tin có thể cùng serialize thành `null` |
-| “Opaque origin không được gửi HTTP request” | Request vẫn có thể gửi nếu policy cho phép, nhưng bị xét là cross-origin khi thích hợp |
-| “`no-cors` biến opaque response thành dữ liệu đọc được” | Opaque response là một loại Fetch response không đọc được body, khác với opaque origin |
-| “`event.origin === 'null'` là xác thực” | Cần kiểm tra source, dữ liệu, phiên và cơ chế xác thực phù hợp |
-| “Bật Trusted Types là đủ cô lập iframe” | Trusted Types phòng DOM XSS ở sink phù hợp, không thay thế sandbox/SOP |
+| "Two origins that both serialize to `null` are same-origin" | Opaque origins have distinct internal identities; the serialized string is not a same-origin check |
+| "`srcdoc` is always opaque" | Without `sandbox`, `srcdoc` typically inherits the embedding page's origin |
+| "`blob:` is always opaque" | Standard blob URLs carry the origin of the creating environment |
+| "`allow-scripts` grants permission to read the parent DOM" | Script execution permission and SOP are two separate checks |
+| "`allow-same-origin` makes a cross-origin URL same-origin with the parent" | It only removes the sandbox's forced opaque origin; the URL's real origin is preserved |
+| "CORS `Origin: null` identifies a specific trusted iframe" | Many untrusted sources can serialize to `null` |
+| "Opaque origins cannot send HTTP requests" | Requests can still be sent if policies permit, but are treated as cross-origin where applicable |
+| "`no-cors` turns an opaque response into readable data" | Opaque response is a Fetch response type with an unreadable body, distinct from opaque origin |
+| "`event.origin === 'null'` is authentication" | You must validate source, payload, session, and appropriate authentication mechanisms |
+| "Enabling Trusted Types is enough to isolate an iframe" | Trusted Types prevent DOM XSS at applicable sinks, not a replacement for sandbox/SOP |
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**Câu 1.** Hai iframe cùng chứa `data:text/html,...` và đều gửi `event.origin === "null"`. Chúng có được coi là same-origin không?
+**Question 1.** Two iframes both contain `data:text/html,...` and both send `event.origin === "null"`. Are they considered same-origin?
 
-**Đáp án:** Không. Các tài liệu `data:` riêng được gán opaque origin khác nhau. Giá trị `"null"` chỉ là serialization.
+**Answer:** No. Separate `data:` documents are assigned different opaque origins. The value `"null"` is only the serialization.
 
-**Câu 2.** Trang `https://app.example.com` nhúng iframe `srcdoc` với `sandbox="allow-scripts"`. Script trong iframe có thể đọc `parent.document.cookie` không?
+**Question 2.** The page `https://app.example.com` embeds a `srcdoc` iframe with `sandbox="allow-scripts"`. Can scripts inside the iframe read `parent.document.cookie`?
 
-**Đáp án:** Không theo quyền same-origin. Iframe có opaque origin khác cha; SOP ngăn quyền đọc DOM/cookie của cha dù script vẫn được phép chạy.
+**Answer:** Not under same-origin privileges. The iframe has an opaque origin distinct from the parent; SOP blocks reading the parent's DOM/cookies even though scripts are allowed to run.
 
-**Câu 3.** Mọi URL `blob:` có opaque origin không?
+**Question 3.** Do all `blob:` URLs have an opaque origin?
 
-**Đáp án:** Không. Blob URL thường gắn với origin của môi trường tạo. Nếu tạo trong tuple origin, nó thường gắn với tuple origin đó; nếu tạo trong opaque origin, nó có thể gắn với origin opaque đó.
+**Answer:** No. A blob URL typically binds to the origin of its creating environment. If created inside a tuple origin, it usually binds to that tuple origin; if created inside an opaque origin, it can bind to that opaque origin.
 
-**Câu 4.** API trả `Access-Control-Allow-Origin: null` có chắc chỉ cho phép iframe sandbox của ứng dụng mình không?
+**Question 4.** Does an API returning `Access-Control-Allow-Origin: null` guarantee it only allows your own application's sandboxed iframe?
 
-**Đáp án:** Không. Nhiều ngữ cảnh khác cũng có origin serialize thành `null`. Không coi giá trị này là định danh đáng tin; phải dùng authentication, authorization và các kiểm soát server tương ứng.
+**Answer:** No. Many other contexts also have origins that serialize to `null`. Do not treat this value as a trusted identifier; use authentication, authorization, and corresponding server-side controls.
 
-**Câu 5.** Vì sao `sandbox="allow-scripts allow-same-origin"` rủi ro với HTML không đáng tin được phục vụ cùng origin với trang cha?
+**Question 5.** Why is `sandbox="allow-scripts allow-same-origin"` risky for untrusted HTML served from the same origin as the parent page?
 
-**Đáp án:** Script được chạy và không còn bị ép opaque. Nếu thực tế cùng origin với cha, nó có thể có khả năng thay đổi phần tử iframe và làm suy yếu sandbox khi tải lại. Cần cách ly bằng origin riêng và quyền tối thiểu.
+**Answer:** Scripts can execute and are no longer forced into an opaque origin. If genuinely same-origin with the parent, they may be able to modify the iframe element and weaken the sandbox upon reload. Isolate with a separate origin and minimal privileges.
 
-**Câu 6.** Iframe opaque không dùng được `localStorage`. Điều đó chứng minh mọi request từ nó đều không có cookie?
+**Question 6.** An opaque iframe cannot use `localStorage`. Does that prove none of its requests carry cookies?
 
-**Đáp án:** Không. Quyền lưu trữ và quy tắc gửi cookie là hai cơ chế riêng. Cần kiểm tra Fetch credentials, SameSite, Secure, phạm vi cookie và chính sách trình duyệt.
+**Answer:** No. Storage permissions and cookie-sending rules are two separate mechanisms. You must check Fetch credentials, SameSite, Secure, cookie scope, and browser policies.
 
-**Câu 7.** Trang cha muốn trao đổi thông tin không nhạy cảm với iframe opaque mà vẫn giữ SOP thì dùng cơ chế nào?
+**Question 7.** If a parent page wants to exchange non-sensitive information with an opaque iframe while preserving SOP, which mechanism should it use?
 
-**Đáp án:** `postMessage` hoặc kênh MessageChannel được thiết kế có kiểm soát source, schema và vòng đời. Không dùng `event.origin === "null"` làm bằng chứng danh tính duy nhất.
+**Answer:** `postMessage` or a MessageChannel designed with source, schema, and lifecycle validation. Never rely on `event.origin === "null"` as sole proof of identity.
 
-## 10. Checklist ứng dụng
+## 10. Application Checklist
 
-Trước khi quyết định tin hoặc cấp quyền cho một tài liệu có opaque origin, hãy hỏi:
+Before deciding to trust or grant permissions to a document with an opaque origin, ask:
 
-1. **Vì sao origin opaque được tạo?** Do `data:`, sandbox thiếu `allow-same-origin`, môi trường opaque trước đó hay đặc thù browser?
-2. **Script có được chạy không?** Quyền này khác với quyền đọc DOM, cookie hoặc storage.
-3. **Nó có thể đọc origin nào?** Không dùng chuỗi `"null"` để suy đoán quan hệ same-origin.
-4. **Nó gọi API nào?** Kiểm tra CSP, Fetch mode, CORS và kiểm soát server.
-5. **Credentials có thể đi cùng request không?** Đánh giá cookie flags, SameSite và chính sách trình duyệt.
-6. **Ai gửi thông điệp `postMessage`?** Kiểm tra nguồn và tính hợp lệ của nội dung; dùng capability/nonce nếu có tác vụ nhạy cảm.
-7. **CSP, sandbox, Trusted Types và frame headers có vai trò nào?** Dùng đúng lớp phòng vệ cho XSS, CSRF, clickjacking và cách ly.
+1. **Why was an opaque origin created?** Due to `data:`, sandbox lacking `allow-same-origin`, a prior opaque environment, or browser specifics?
+2. **Are scripts allowed to execute?** This permission is separate from permission to read DOM, cookies, or storage.
+3. **Which origins can it read?** Never use the string `"null"` to assume a same-origin relationship.
+4. **Which APIs does it call?** Check CSP, Fetch mode, CORS, and server controls.
+5. **Can credentials travel with the request?** Evaluate cookie flags, SameSite, and browser policies.
+6. **Who is sending `postMessage` messages?** Validate the source and payload validity; use a capability/nonce for sensitive operations.
+7. **What roles do CSP, sandbox, Trusted Types, and frame headers play?** Apply the right defensive layer for XSS, CSRF, clickjacking, and isolation.
 
-**Kết luận kiến thức:** Opaque origin là một danh tính bảo mật nội bộ giúp tách tài liệu khỏi quyền same-origin thông thường. Nhiều opaque origin serialize thành **`"null"`** nhưng **không cùng origin**. Phòng vệ ứng dụng vẫn cần kết hợp sandbox tối thiểu, SOP, CORS đúng phạm vi, bảo vệ cookie/CSRF, CSP, Trusted Types và kiểm soát nhúng.
+**Key takeaway:** An opaque origin is an internal security identity that separates a document from normal same-origin privileges. Multiple opaque origins serialize to **`"null"`** yet are **not same-origin**. Application defense still requires combining least-privilege sandboxing, SOP, properly scoped CORS, cookie/CSRF protection, CSP, Trusted Types, and framing controls.
 
-## Tài liệu tham khảo
+## References
 
 - [WHATWG HTML Standard — Origins](https://html.spec.whatwg.org/multipage/browsers.html#concept-origin)
 - [MDN — Same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy)
 - [MDN — Data URLs](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Schemes/data)
-- [MDN — Iframe và thuộc tính sandbox](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe)
+- [MDN — Iframe and the sandbox attribute](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe)
 - [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)
 - [MDN — Window.postMessage()](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage)
-

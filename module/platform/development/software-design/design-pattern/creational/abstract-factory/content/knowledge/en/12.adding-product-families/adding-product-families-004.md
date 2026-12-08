@@ -1,12 +1,12 @@
-# Xác minh client tiếp tục hoạt động qua các interface hiện có
+# Verifying That Clients Continue Working Through Existing Interfaces
 
-Trong module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — **Học về abstract factory trong design pattern** — một lợi ích quan trọng của **Abstract Factory** là cho phép thêm **họ sản phẩm** mới mà không buộc phần lớn mã client phải thay đổi. Tuy nhiên, chỉ tạo thêm các lớp sản phẩm và factory là chưa đủ: ta cần **xác minh client cũ vẫn biên dịch, thực thi đúng và chỉ phụ thuộc vào các interface hiện có**.
+In the module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — **Learning about the abstract factory in design patterns** — a key benefit of **Abstract Factory** is allowing a new **product family** to be added without forcing most client code to change. However, merely creating additional product and factory classes is not enough: we must **verify that existing clients still compile, behave properly, and depend only on existing interfaces**.
 
-Bài học thuộc chương **Thêm họ sản phẩm**. Ta giả sử một ứng dụng có hai họ giao diện Windows, macOS và vừa bổ sung họ Linux. Trọng tâm là **kiểm chứng tính tương thích của client sau khi mở rộng**, từ hợp đồng kiểu dữ liệu đến hành vi, khả năng chọn họ mới và các kiểm thử hồi quy.
+This lesson belongs to the **Adding Product Families** chapter. Suppose an application has two UI families, Windows and macOS, and has just added the Linux family. The focus is on **verifying client compatibility after extension**, from type contracts to behavior, selecting the new family, and regression checks.
 
-## 1. “Client tiếp tục hoạt động” nghĩa là gì?
+## 1. What Does "Clients Continue Working" Mean?
 
-Giả sử màn hình cài đặt (`SettingsScreen`) luôn cần một `Button` để lưu cấu hình và một `Checkbox` để bật thông báo. Nó nhận một `GUIFactory` và chỉ biết các hợp đồng:
+Suppose a settings screen (`SettingsScreen`) always needs a `Button` to save configuration and a `Checkbox` to enable notifications. It receives a `GUIFactory` and knows only these contracts:
 
 ```java
 interface Button {
@@ -23,57 +23,57 @@ interface GUIFactory {
 }
 ```
 
-Hai loại sản phẩm và ba họ được bố trí như sau:
+The two product types and three families are laid out as follows:
 
-| Loại sản phẩm | Windows (cũ) | macOS (cũ) | Linux (mới) |
+| Product type | Windows (existing) | macOS (existing) | Linux (new) |
 | --- | --- | --- | --- |
 | `Button` | `WindowsButton` | `MacButton` | **`LinuxButton`** |
 | `Checkbox` | `WindowsCheckbox` | `MacCheckbox` | **`LinuxCheckbox`** |
 | Factory | `WindowsFactory` | `MacFactory` | **`LinuxFactory`** |
 
-Trong tình huống này, **thêm họ Linux** phải thỏa mãn các tiêu chí:
+In this scenario, **adding the Linux family** must satisfy these criteria:
 
-1. **Giữ hợp đồng hiện có:** không thay đổi phương thức của `Button`, `Checkbox` và `GUIFactory` chỉ vì thêm Linux.
-2. **Giữ nguyên mã client:** `SettingsScreen` không cần thêm `if (linux)`, `switch (platform)`, ép kiểu hay câu lệnh `new LinuxButton()`.
-3. **Đúng hành vi:** với mỗi concrete factory, `SettingsScreen` tạo và sử dụng các sản phẩm thông qua interface mà không lỗi.
-4. **Cùng họ:** `LinuxFactory` tạo cả `LinuxButton` lẫn `LinuxCheckbox`; các factory cũ vẫn trả về sản phẩm thuộc họ của chúng.
-5. **Được tích hợp:** điểm cấu hình ứng dụng cho phép chọn `LinuxFactory` khi người dùng yêu cầu Linux; giá trị không hỗ trợ phải được xử lý rõ ràng.
-6. **Không hồi quy:** các luồng Windows và macOS tiếp tục hoạt động đúng như trước.
+1. **Preserve existing contracts:** do not change the methods of `Button`, `Checkbox`, and `GUIFactory` just to add Linux.
+2. **Keep client code unchanged:** `SettingsScreen` does not need `if (linux)`, `switch (platform)`, casts, or `new LinuxButton()`.
+3. **Correct behavior:** for every concrete factory, `SettingsScreen` creates and uses the products through the interfaces without errors.
+4. **Same family:** `LinuxFactory` creates both `LinuxButton` and `LinuxCheckbox`; existing factories continue returning products from their own families.
+5. **Properly integrated:** the application's configuration point allows selecting `LinuxFactory` when the user requests Linux; unsupported values must be handled clearly.
+6. **No regressions:** the Windows and macOS flows continue working as before.
 
-**Chú ý:** “Không sửa client” **không đồng nghĩa** “không sửa dòng mã nào trong ứng dụng”. Điểm khởi tạo hoặc đăng ký factory có thể phải thay đổi để có cách chọn Linux. Đảm bảo ở đây là **mã nghiệp vụ dùng sản phẩm không cần biết hoặc sửa theo biến thể cụ thể**.
+**Note:** "Not modifying the client" **does not mean** "not modifying a single line of code in the application." The startup or factory-registration point may need to change so Linux can be selected. The guarantee here is that **business code using products does not need to know about or change for specific variants**.
 
-## 2. Ranh giới nào được phép biết họ sản phẩm mới?
+## 2. Which Boundary Is Allowed to Know the New Product Family?
 
 ```mermaid
 flowchart TD
-    A["main() nhận cấu hình platform"] --> B{"Chọn factory"}
+    A["main() receives platform config"] --> B{"Select factory"}
     B -->|windows| C["WindowsFactory"]
     B -->|mac| D["MacFactory"]
-    B -->|linux| E["LinuxFactory mới"]
+    B -->|linux| E["New LinuxFactory"]
     C --> F["new SettingsScreen(factory)"]
     D --> F
     E --> F
     F --> G["SettingsScreen.render()"]
     G --> H["GUIFactory.createButton()"]
     G --> I["GUIFactory.createCheckbox()"]
-    H --> J["Button qua interface"]
-    I --> K["Checkbox qua interface"]
+    H --> J["Button via interface"]
+    I --> K["Checkbox via interface"]
 ```
 
-Trong sơ đồ, `main()` là **composition root**, nơi biết các concrete factory và chịu trách nhiệm chọn một họ. `SettingsScreen` chỉ giữ tham chiếu kiểu `GUIFactory`. Khi factory được truyền vào, client không cần nhận thêm tham số `platform` để quyết định tạo sản phẩm.
+In the diagram, `main()` is the **composition root**, which knows the concrete factories and is responsible for picking a family. `SettingsScreen` holds only a reference of type `GUIFactory`. Once the factory is passed in, the client does not need an extra `platform` parameter to decide how to create products.
 
-Ta có thể đọc cấu trúc phụ thuộc theo hai chiều:
+We can read the dependency structure in two directions:
 
-- **Luồng khởi tạo:** cấu hình → concrete factory → constructor của client → phương thức tạo sản phẩm.
-- **Phụ thuộc mã nguồn của client:** `SettingsScreen` → `GUIFactory`, `Button`, `Checkbox`. Không có phụ thuộc trực tiếp từ `SettingsScreen` tới `LinuxFactory` hoặc `LinuxButton`.
+- **Initialization flow:** configuration → concrete factory → client constructor → product creation methods.
+- **Client source-code dependencies:** `SettingsScreen` → `GUIFactory`, `Button`, `Checkbox`. There is no direct dependency from `SettingsScreen` to `LinuxFactory` or `LinuxButton`.
 
-Điều kiện quan trọng là **mọi concrete factory đều thực hiện đúng hợp đồng**. Interface chung làm cho client có thể làm việc với các factory, nhưng **tính đúng đắn của từng họ** vẫn cần được kiểm chứng.
+A critical condition is that **every concrete factory implements the contract properly**. Shared interfaces allow the client to work with different factories, while **the correctness of each family** still has to be verified.
 
-## 3. Ví dụ Java hoàn chỉnh: chạy lại cùng client với ba họ
+## 3. Complete Java Example: Re-running the Same Client with Three Families
 
-Đoạn mã sau mô phỏng các thành phần UI bằng chuỗi đầu ra. Mục tiêu là quan sát **đường tạo sản phẩm và khả năng sử dụng interface**, không phải dựng widget native thực. Trong một ứng dụng GUI thật, các concrete product sẽ dùng toolkit thích hợp và có thêm kiểm thử trực quan.
+The code below simulates UI components with output strings. The goal is to observe the **product creation path and interface usability**, not to build real native widgets. In a real GUI application, concrete products use the appropriate toolkit and have additional visual tests.
 
-Lưu toàn bộ vào `VerifyClientAfterNewFamily.java`:
+Save everything into `VerifyClientAfterNewFamily.java`:
 
 ```java
 import java.util.Locale;
@@ -81,7 +81,7 @@ import java.util.Objects;
 
 public class VerifyClientAfterNewFamily {
 
-    // Hợp đồng tồn tại từ trước khi có Linux.
+    // Contracts that existed before Linux was added.
     interface Button {
         String render(String label);
     }
@@ -95,7 +95,7 @@ public class VerifyClientAfterNewFamily {
         Checkbox createCheckbox();
     }
 
-    // Họ Windows: các lớp cũ.
+    // Windows family: existing classes.
     static final class WindowsButton implements Button {
         @Override
         public String render(String label) {
@@ -123,7 +123,7 @@ public class VerifyClientAfterNewFamily {
         }
     }
 
-    // Họ macOS: các lớp cũ.
+    // macOS family: existing classes.
     static final class MacButton implements Button {
         @Override
         public String render(String label) {
@@ -151,7 +151,7 @@ public class VerifyClientAfterNewFamily {
         }
     }
 
-    // Họ Linux: các concrete product mới.
+    // Linux family: new concrete products.
     static final class LinuxButton implements Button {
         @Override
         public String render(String label) {
@@ -167,7 +167,7 @@ public class VerifyClientAfterNewFamily {
         }
     }
 
-    // Concrete factory mới: hiện thực đủ hợp đồng cũ.
+    // New concrete factory: fully implements the existing contract.
     static final class LinuxFactory implements GUIFactory {
         @Override
         public Button createButton() {
@@ -180,7 +180,7 @@ public class VerifyClientAfterNewFamily {
         }
     }
 
-    // CLIENT DÙNG CHUNG: không biết Windows, macOS hay Linux.
+    // SHARED CLIENT: unaware of Windows, macOS, or Linux.
     static final class SettingsScreen {
         private final GUIFactory factory;
 
@@ -192,13 +192,13 @@ public class VerifyClientAfterNewFamily {
             Button save = factory.createButton();
             Checkbox notifications = factory.createCheckbox();
 
-            return save.render("Lưu cài đặt")
+            return save.render("Save settings")
                     + "\n"
-                    + notifications.render("Nhận thông báo", true);
+                    + notifications.render("Receive notifications", true);
         }
     }
 
-    // Điểm chọn factory; đây là nơi bổ sung nhánh Linux.
+    // Factory selection point; this is where the Linux branch is added.
     static GUIFactory selectFactory(String platform) {
         String key = Objects.requireNonNull(platform, "platform")
                 .trim().toLowerCase(Locale.ROOT);
@@ -213,46 +213,46 @@ public class VerifyClientAfterNewFamily {
                 return new LinuxFactory();
             default:
                 throw new IllegalArgumentException(
-                        "Nền tảng không hỗ trợ: " + platform);
+                        "Unsupported platform: " + platform);
         }
     }
 
-    // Kiểm tra hành vi client trên một factory bất kỳ.
+    // Check client behavior on any given factory.
     static void verifyScreen(String name, GUIFactory factory,
                              String expected) {
         String actual = new SettingsScreen(factory).render();
         if (!expected.equals(actual)) {
             throw new AssertionError(
-                    name + " không tương thích: " + actual);
+                    name + " is incompatible: " + actual);
         }
     }
 
-    // Kiểm thử hồi quy và tương thích với họ mới.
+    // Regression and new-family compatibility checks.
     static void verifyAllFamilies() {
         verifyScreen(
                 "Windows", new WindowsFactory(),
-                "[Windows] Button: Lưu cài đặt\n"
-                + "[Windows] Checkbox: Nhận thông báo [checked]");
+                "[Windows] Button: Save settings\n"
+                + "[Windows] Checkbox: Receive notifications [checked]");
 
         verifyScreen(
                 "macOS", new MacFactory(),
-                "[macOS] Button: Lưu cài đặt\n"
-                + "[macOS] Checkbox: Nhận thông báo [checked]");
+                "[macOS] Button: Save settings\n"
+                + "[macOS] Checkbox: Receive notifications [checked]");
 
         verifyScreen(
                 "Linux", new LinuxFactory(),
-                "[Linux] Button: Lưu cài đặt\n"
-                + "[Linux] Checkbox: Nhận thông báo [checked]");
+                "[Linux] Button: Save settings\n"
+                + "[Linux] Checkbox: Receive notifications [checked]");
 
-        // Phát hiện việc factory Linux vô tình trộn họ.
+        // Catch a Linux factory accidentally mixing families.
         GUIFactory linux = new LinuxFactory();
         if (!(linux.createButton() instanceof LinuxButton)
                 || !(linux.createCheckbox() instanceof LinuxCheckbox)) {
             throw new AssertionError(
-                    "LinuxFactory trả về sản phẩm sai họ");
+                    "LinuxFactory returned a product from the wrong family");
         }
 
-        System.out.println("PASS: client tương thích với cả 3 họ");
+        System.out.println("PASS: client is compatible with all 3 families");
     }
 
     public static void main(String[] args) {
@@ -267,7 +267,7 @@ public class VerifyClientAfterNewFamily {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa file:
+Compile and run in the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 VerifyClientAfterNewFamily.java
@@ -276,21 +276,21 @@ java VerifyClientAfterNewFamily mac
 java VerifyClientAfterNewFamily linux
 ```
 
-Với tham số `linux`, **đầu ra dự kiến**:
+With the `linux` argument, **expected output**:
 
 ```text
-PASS: client tương thích với cả 3 họ
-[Linux] Button: Lưu cài đặt
-[Linux] Checkbox: Nhận thông báo [checked]
+PASS: client is compatible with all 3 families
+[Linux] Button: Save settings
+[Linux] Checkbox: Receive notifications [checked]
 ```
 
-Với `mac` hoặc `windows`, dòng `PASS` vẫn xuất hiện trước hai dòng sản phẩm tương ứng với họ được chọn. `verifyAllFamilies()` luôn kiểm tra cả ba họ trước khi hiển thị màn hình của nền tảng đầu vào.
+With `mac` or `windows`, the `PASS` line still appears before the two product lines corresponding to the selected family. `verifyAllFamilies()` always checks all three families before displaying the screen for the input platform.
 
-Đây là ví dụ mô phỏng và mã tham khảo để người học tự biên dịch. Các chuỗi kỳ vọng trong `verifyScreen()` được viết tường minh, nên nếu một factory thay đổi hành vi hoặc trả sản phẩm không đúng, phép kiểm tra có thể phát hiện được sự khác biệt quan sát được.
+This is a simulation example and reference code for learners to compile themselves. The expected strings in `verifyScreen()` are written explicitly, so if a factory alters behavior or returns the wrong product, the check can detect the observable difference.
 
-## 4. Chứng minh rằng client không phải sửa
+## 4. Proving That the Client Did Not Need Modification
 
-Mã client cốt lõi vẫn là:
+The core client code remains:
 
 ```java
 final class SettingsScreen {
@@ -303,38 +303,38 @@ final class SettingsScreen {
     String render() {
         Button button = factory.createButton();
         Checkbox checkbox = factory.createCheckbox();
-        return button.render("Lưu cài đặt") + "\n"
-                + checkbox.render("Nhận thông báo", true);
+        return button.render("Save settings") + "\n"
+                + checkbox.render("Receive notifications", true);
     }
 }
 ```
 
-Đoạn trên minh họa lại cấu trúc client trong chương trình hoàn chỉnh. Để hiểu một thay đổi thực tế, hãy đối chiếu mã nguồn **trước khi có Linux** và **sau khi thêm Linux**:
+The snippet above re-illustrates the client structure within the complete program. To understand a real change, compare the codebase **before Linux** and **after adding Linux**:
 
-| Thành phần | Có cần thay khi thêm Linux? | Lý do |
+| Component | Must it change when adding Linux? | Reason |
 | --- | --- | --- |
-| Interface `Button` | Không, nếu hợp đồng cũ đáp ứng yêu cầu | Mọi button cùng cung cấp `render(label)` |
-| Interface `Checkbox` | Không, nếu hợp đồng cũ đáp ứng yêu cầu | Mọi checkbox cùng cung cấp `render(label, checked)` |
-| Interface `GUIFactory` | Không | Các loại sản phẩm cần tạo vẫn là Button và Checkbox |
-| `SettingsScreen` | Không | Chỉ tham chiếu ba interface kể trên |
-| `WindowsFactory` và `MacFactory` | Không | Không thay đổi hợp đồng hay họ cũ |
-| `LinuxButton`, `LinuxCheckbox` | **Bổ sung** | Cần hiện thực cho họ mới |
-| `LinuxFactory` | **Bổ sung** | Cần tạo đủ sản phẩm Linux |
-| `selectFactory()` hoặc cấu hình DI | **Có thể cần cập nhật** | Đăng ký/cho phép chọn factory mới |
+| `Button` interface | No, if the old contract meets requirements | Every button provides `render(label)` |
+| `Checkbox` interface | No, if the old contract meets requirements | Every checkbox provides `render(label, checked)` |
+| `GUIFactory` interface | No | The product types to create are still Button and Checkbox |
+| `SettingsScreen` | No | References only the three interfaces above |
+| `WindowsFactory` and `MacFactory` | No | Neither the contract nor the existing families changed |
+| `LinuxButton`, `LinuxCheckbox` | **Added** | Implementations needed for the new family |
+| `LinuxFactory` | **Added** | Must create all Linux products |
+| `selectFactory()` or DI configuration | **May need updating** | Register/enable selection of the new factory |
 
-Đây là ý nghĩa thực tế của **mở rộng theo chiều họ sản phẩm**: thêm các lớp hiện thực mới và cập nhật điểm cấu hình, còn logic client và các abstraction tiếp tục được dùng lại. Cụm “có thể cần cập nhật” áp dụng khi hệ thống đã có cơ chế tự đăng ký plugin hoặc phát hiện factory; trong ví dụ `switch`, ta **phải thêm nhánh Linux**.
+This is the practical meaning of **extending along the product family dimension**: add new implementation classes and update the configuration point, while client logic and abstractions continue to be reused. The phrase "may need updating" applies when a system already has plugin auto-registration or factory discovery; in the `switch` example, we **must add the Linux branch**.
 
-## 5. Các lớp kiểm chứng: biên dịch chưa phải là đủ
+## 5. Verification Layers: Compilation Alone Is Not Enough
 
-### 5.1. Hợp đồng kiểu dữ liệu
+### 5.1. Type Contract
 
-`LinuxButton implements Button`, `LinuxCheckbox implements Checkbox` và `LinuxFactory implements GUIFactory`. Trình biên dịch Java có thể phát hiện việc thiếu phương thức bắt buộc hoặc trả về kiểu không tương thích.
+`LinuxButton implements Button`, `LinuxCheckbox implements Checkbox`, and `LinuxFactory implements GUIFactory`. The Java compiler can catch missing required methods or incompatible return types.
 
-Tuy nhiên, `LinuxFactory.createButton()` trả `new WindowsButton()` **vẫn có thể biên dịch** vì `WindowsButton` cũng triển khai `Button`. Vì vậy, còn cần kiểm tra đúng họ và hành vi.
+However, `LinuxFactory.createButton()` returning `new WindowsButton()` **still compiles** because `WindowsButton` also implements `Button`. Therefore, family correctness and behavior must also be checked.
 
-### 5.2. Khả năng hoán đổi và kết quả nghiệp vụ
+### 5.2. Interchangeability and Business Output
 
-Đoạn sau thể hiện phép kiểm tra cơ bản:
+The snippet below shows a basic check:
 
 ```java
 GUIFactory[] factories = {
@@ -347,37 +347,37 @@ for (GUIFactory factory : factories) {
     SettingsScreen screen = new SettingsScreen(factory);
     String output = screen.render();
     if (output == null || output.isEmpty()) {
-        throw new AssertionError("Màn hình không hiển thị nội dung");
+        throw new AssertionError("Screen rendered no content");
     }
 }
 ```
 
-Đoạn minh họa này có thể đặt **bên trong lớp** `VerifyClientAfterNewFamily`. Nó chứng minh client chạy trên mọi factory, nhưng điều kiện “không rỗng” vẫn **quá yếu** để kiểm chứng đúng họ hay đúng nội dung. Vì thế, `verifyAllFamilies()` ở mục 3 còn so sánh kết quả mong đợi và kiểm tra lớp sản phẩm do `LinuxFactory` tạo.
+This illustration can be placed **inside** `VerifyClientAfterNewFamily`. It proves the client runs across all factories, yet the "non-empty" condition is still **too weak** to verify the right family or content. For that reason, `verifyAllFamilies()` in Section 3 also compares expected results and checks the product classes created by `LinuxFactory`.
 
-### 5.3. Kiểm tra nguồn gốc sản phẩm
+### 5.3. Verifying Product Origin
 
-Cần xác nhận:
+You should confirm:
 
-- Factory Linux trả về cả hai sản phẩm Linux, không âm thầm trả sản phẩm Windows/macOS.
-- Factory Windows/macOS vẫn trả về sản phẩm thuộc họ cũ.
-- Client không ép kiểu sang `LinuxButton`, không sử dụng `instanceof` để quyết định xử lý và không gọi constructor của concrete product.
+- The Linux factory returns both Linux products and does not silently return Windows/macOS products.
+- The Windows/macOS factories continue returning products from their existing families.
+- The client does not cast to `LinuxButton`, does not use `instanceof` to branch behavior, and does not invoke concrete product constructors.
 
-Phép kiểm tra `instanceof` **ở vùng kiểm thử factory** là phù hợp để kiểm tra quy tắc họ. Đưa nó **vào mã nghiệp vụ của client** sẽ tạo phụ thuộc vào lớp cụ thể và làm giảm khả năng thay thế họ.
+Using `instanceof` **in factory test code** is appropriate to verify family rules. Putting it **into client business code** creates a dependency on concrete classes and undermines family substitutability.
 
-### 5.4. Kiểm tra cách chọn và lỗi cấu hình
+### 5.4. Verifying Selection and Configuration Errors
 
-Lệnh `java VerifyClientAfterNewFamily linux` phải chọn được `LinuxFactory`. Với tham số không hỗ trợ, ví dụ `freebsd`, `selectFactory()` ném `IllegalArgumentException` thay vì ngầm chọn Windows. Trong ứng dụng thật, có thể thay ngoại lệ bằng thông báo lỗi cấu hình rõ ràng và chiến lược fallback đã được thống nhất.
+Running `java VerifyClientAfterNewFamily linux` must select `LinuxFactory`. With an unsupported argument, such as `freebsd`, `selectFactory()` throws `IllegalArgumentException` rather than silently choosing Windows. In a real application, the exception can be replaced with a clear configuration error message and an agreed fallback strategy.
 
-### 5.5. Kiểm thử hồi quy
+### 5.5. Regression Testing
 
-Thêm Linux không được làm hỏng Windows/macOS. Tối thiểu, kiểm tra các luồng đã hoạt động trước đó và chạy lại những kiểm thử hiện có. Trong chương trình này, `verifyAllFamilies()` kiểm tra lại hai họ cũ ngay cả khi tham số dòng lệnh là `linux`.
+Adding Linux must not break Windows/macOS. At a minimum, check the previously working flows and re-run existing tests. In this program, `verifyAllFamilies()` re-verifies both existing families even when the command-line argument is `linux`.
 
-## 6. Dùng fake factory để kiểm tra ranh giới client
+## 6. Using a Fake Factory to Test the Client Boundary
 
-Một bài kiểm thử tốt có thể kiểm tra **client yêu cầu những sản phẩm nào** mà không phụ thuộc vào kiểu Windows/macOS/Linux cụ thể. Ta tạo một fake factory chỉ ghi nhận số lần yêu cầu sản phẩm:
+A good test can verify **which products the client requests** without depending on concrete Windows/macOS/Linux types. Create a fake factory that simply counts product requests:
 
 ```java
-// Có thể đặt lớp và phương thức dưới đây bên trong
+// The class and method below can be placed inside
 // VerifyClientAfterNewFamily.
 static final class RecordingFactory implements GUIFactory {
     int buttonCalls;
@@ -403,79 +403,79 @@ static void verifyClientUsesFactory() {
 
     String output = screen.render();
     if (fake.buttonCalls != 1 || fake.checkboxCalls != 1) {
-        throw new AssertionError("Client không yêu cầu đủ sản phẩm");
+        throw new AssertionError("Client did not request all required products");
     }
     if (!output.contains("[Fake] Button:")
             || !output.contains("[Fake] Checkbox:")) {
-        throw new AssertionError("Client không dùng sản phẩm của factory");
+        throw new AssertionError("Client did not use products from the factory");
     }
 }
 ```
 
-Để sử dụng phép thử, gọi `verifyClientUsesFactory()` từ `main()`; không cần sửa `SettingsScreen`. **Fake factory** giúp xác nhận client phụ thuộc vào `GUIFactory` và sử dụng các sản phẩm được cấp, còn **kiểm thử concrete factory** xác nhận mỗi họ tạo đúng thành phần thật. Hai mức kiểm tra bổ sung nhau.
+To run this test, call `verifyClientUsesFactory()` from `main()`; no edit to `SettingsScreen` is needed. A **fake factory** confirms the client depends on `GUIFactory` and uses the supplied products, while **concrete factory tests** confirm each family creates the right real components. The two test levels complement each other.
 
-Trong dự án thực tế, nên đưa các phép thử vào JUnit hoặc bộ kiểm thử phù hợp, thay vì để chúng trong `main()`. Tất cả đoạn mã trong mục này chỉ nhằm minh họa hướng kiểm chứng với các interface đã định nghĩa.
+In a real project, place tests in JUnit or the appropriate test suite instead of keeping them in `main()`. All snippets in this section only illustrate verification approaches with the defined interfaces.
 
-## 7. Những tình huống làm mất tính tương thích
+## 7. Scenarios That Break Compatibility
 
-**Trường hợp 1 — Client tự tạo sản phẩm của một họ.**
+**Case 1 — The client directly instantiates a family's product.**
 
 ```java
-// Thiết kế làm client phụ thuộc cụ thể:
+// Design that couples the client to a concrete class:
 Button button = new WindowsButton();
 
-// Thiết kế cho phép thay họ qua factory:
+// Design that allows switching families via a factory:
 Button buttonFromFactory = factory.createButton();
 ```
 
-Nếu client dùng `new WindowsButton()`, việc truyền `LinuxFactory` vào client **không đủ** để toàn bộ màn hình chuyển sang Linux. Cần rà soát các vị trí tạo product nằm ngoài factory.
+If the client uses `new WindowsButton()`, passing `LinuxFactory` to the client **is not enough** to switch the entire screen to Linux. Audit any product instantiations outside factories.
 
-**Trường hợp 2 — Client điều kiện hóa hành vi theo lớp concrete.**
+**Case 2 — The client branches behavior on concrete classes.**
 
 ```java
-// Ví dụ nên tránh trong client:
+// Example to avoid in the client:
 if (button instanceof MacButton) {
-    // Xử lý riêng cho macOS.
+    // macOS-specific handling.
 }
 ```
 
-Đoạn kiểm tra này không nhất thiết gây lỗi ngay, nhưng cho thấy client đang biết các lớp cụ thể. Khi thêm Linux, nhánh xử lý có thể bị bỏ sót. Nếu hành vi thật sự phải khác theo họ, nên xem xét đưa nó vào hợp đồng sản phẩm, một abstraction phù hợp hoặc cơ chế chính sách được cấp từ bên ngoài.
+This check may not cause an immediate error, yet it shows the client knows concrete classes. When Linux is added, a handling branch can easily be missed. If behavior genuinely differs by family, consider moving it into the product contract, an appropriate abstraction, or an externally supplied policy mechanism.
 
-**Trường hợp 3 — Interface vẫn giống nhau, hành vi lại không đúng.** Một `LinuxCheckbox` có thể trả về sai trạng thái checked/unchecked hoặc không đáp ứng yêu cầu truy cập bàn phím. Biên dịch thành công chỉ chứng minh khớp chữ ký phương thức, không chứng minh đúng hành vi. Cần kiểm thử ngữ nghĩa hợp đồng và các tình huống UI thực tế.
+**Case 3 — The interface stays the same, but behavior is wrong.** A `LinuxCheckbox` might return the wrong checked/unchecked state or fail keyboard accessibility requirements. Successful compilation only proves matching method signatures, not correct behavior. Test contract semantics and real UI scenarios.
 
-**Trường hợp 4 — Factory mới không trả đủ sản phẩm.** Trả về `null`, ném `UnsupportedOperationException` ở `createCheckbox()` hoặc trộn sản phẩm từ các họ khác khiến client thất bại khi thực thi dù interface được triển khai đầy đủ trên giấy tờ.
+**Case 4 — The new factory does not return all products.** Returning `null`, throwing `UnsupportedOperationException` in `createCheckbox()`, or mixing products from other families causes the client to fail at runtime even though the interface is nominally implemented.
 
-**Trường hợp 5 — Đã thêm họ nhưng chưa đăng ký.** `LinuxFactory` tồn tại trong codebase nhưng `selectFactory()` không có lựa chọn Linux. Khi đó mã client có thể hoàn toàn tương thích với factory mới, nhưng người dùng **không thể đi đến luồng chạy mới**.
+**Case 5 — The family is added but not registered.** `LinuxFactory` exists in the codebase, yet `selectFactory()` has no Linux option. In that case, client code may be completely compatible with the new factory, but users **cannot reach the new execution path**.
 
-**Trường hợp 6 — Thay đổi luôn abstract factory.** Nếu nhân dịp thêm Linux mà đổi tên `createButton()`, xóa `createCheckbox()` hoặc thay chữ ký phương thức, client cũ có thể ngừng biên dịch. Đây là thay đổi **hợp đồng**, khác với việc chỉ thêm họ. Mở rộng thêm **loại sản phẩm** (ví dụ `Slider`) là một thay đổi khác: khi đó thường phải thêm phương thức tạo mới vào interface factory và cập nhật mọi concrete factory.
+**Case 6 — The abstract factory itself is altered.** If while adding Linux you rename `createButton()`, delete `createCheckbox()`, or change method signatures, existing clients may stop compiling. That is a **contract change**, distinct from merely adding a family. Adding a new **product type** (such as `Slider`) is a different kind of change: it usually requires adding a new creation method to the factory interface and updating every concrete factory.
 
-## 8. Quy trình kiểm chứng trong một dự án thật
+## 8. Verification Process in a Real Project
 
-| Bước | Việc thực hiện | Bằng chứng nên thu được |
+| Step | Action | Evidence to collect |
 | --- | --- | --- |
-| 1. So sánh hợp đồng | Kiểm tra các interface sản phẩm và factory trước/sau khi thêm họ | Chữ ký public được giữ nguyên trong phạm vi thay đổi này |
-| 2. So sánh client | Xem diff các màn hình/service đang dùng factory | Không cần thêm tên lớp Linux hoặc nhánh chọn biến thể |
-| 3. Biên dịch toàn hệ thống | Build mã nguồn client và các concrete factory | Các lớp triển khai khớp hợp đồng |
-| 4. Kiểm tra factory mới | Xác nhận mỗi phương thức tạo đúng product trong họ | LinuxButton và LinuxCheckbox được tạo đầy đủ |
-| 5. Kiểm tra hoán đổi | Chạy cùng một client với Windows, macOS, Linux factory | Hành vi client hợp lệ với mọi họ |
-| 6. Kiểm tra đăng ký | Chọn Linux qua cấu hình thực tế | Luồng khởi tạo thực sự sử dụng LinuxFactory |
-| 7. Kiểm thử hồi quy | Chạy lại các kiểm thử của Windows/macOS | Không phá vỡ chức năng cũ |
-| 8. Kiểm tra UI thực tế | Thử trạng thái focus, disabled, tương phản, bàn phím… | Sản phẩm của họ mới hoạt động theo yêu cầu giao diện |
+| 1. Compare contracts | Inspect product and factory interfaces before/after adding the family | Public signatures remain unchanged within this scope |
+| 2. Compare clients | Review diffs of screens/services using the factory | No Linux class names or variant branches added |
+| 3. Compile the whole system | Build client code and concrete factories | Implementing classes match the contracts |
+| 4. Verify the new factory | Confirm every method creates the right product in the family | Both LinuxButton and LinuxCheckbox are created |
+| 5. Verify interchangeability | Run the same client with Windows, macOS, and Linux factories | Client behavior is valid for every family |
+| 6. Verify registration | Select Linux via real configuration | Startup flow actually uses LinuxFactory |
+| 7. Run regression tests | Re-run Windows/macOS tests | Existing functionality is unbroken |
+| 8. Check real UI | Test focus, disabled, contrast, keyboard states, etc. | New family's products meet UI requirements |
 
-Khi chạy kiểm thử trong CI, nên phân biệt ba nguồn lỗi: **client vi phạm abstraction**, **factory tạo sản phẩm sai**, và **cấu hình không chọn được factory**. Cách tách này giúp định vị nguyên nhân thay vì sửa ngay trong mỗi màn hình.
+When running tests in CI, distinguish three failure sources: **client violating the abstraction**, **factory creating the wrong product**, and **configuration failing to select the factory**. Separating these helps pinpoint the root cause instead of patching individual screens.
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-**Bài tập 1 — Thêm họ nữa mà không sửa client.** Bổ sung `WebButton`, `WebCheckbox` và `WebFactory`, sau đó cập nhật `selectFactory()` để nhận `web`. Mở rộng `verifyAllFamilies()` với kỳ vọng Web. Kiểm tra `SettingsScreen` có cần sửa một dòng nào không.
+**Exercise 1 — Add another family without editing the client.** Add `WebButton`, `WebCheckbox`, and `WebFactory`, then update `selectFactory()` to accept `web`. Extend `verifyAllFamilies()` with Web expectations. Check whether `SettingsScreen` needed a single line changed.
 
-**Bài tập 2 — Cố ý làm hỏng factory.** Trong `LinuxFactory.createCheckbox()`, thử trả về `new WindowsCheckbox()`. Chương trình có biên dịch không? Phép kiểm tra nào phát hiện sai họ? Sửa lại và chạy lại bộ kiểm thử.
+**Exercise 2 — Intentionally break the factory.** In `LinuxFactory.createCheckbox()`, try returning `new WindowsCheckbox()`. Does the program compile? Which check detects the wrong family? Fix it and re-run the test suite.
 
-**Bài tập 3 — Xác minh hành vi.** Thay giá trị `true` truyền cho checkbox thành `false` trong client. Đặt ra kỳ vọng cho cả ba họ và bổ sung kiểm tra kết quả `[unchecked]`. Thảo luận vì sao cần kiểm tra cả hai trạng thái chứ không chỉ kiểm tra lớp sản phẩm.
+**Exercise 3 — Verify behavior.** Change the `true` passed to the checkbox to `false` in the client. Define expectations for all three families and add checks for `[unchecked]`. Discuss why both states must be verified rather than only checking product classes.
 
-**Bài tập 4 — Phân tích thay đổi hợp đồng.** Nếu màn hình mới cần thêm `Slider`, hãy liệt kê những interface và factory phải thay đổi. Giải thích vì sao trường hợp này khác với việc chỉ thêm họ Linux và vì sao không thể cam kết mọi mã hiện có đều không cần biên dịch/kiểm thử lại.
+**Exercise 4 — Analyze a contract change.** If a new screen needs `Slider`, list which interfaces and factories must change. Explain why this differs from merely adding the Linux family and why you cannot promise that all existing code needs no recompilation/retesting.
 
-**Tự đánh giá:** Nếu factory Linux đã được viết và chương trình biên dịch thành công, liệu đã đủ cơ sở nói `SettingsScreen` tiếp tục hoạt động đúng? Tại sao cần thử cùng client trên cả các họ cũ, họ mới và đường chọn cấu hình?
+**Self-assessment:** If the Linux factory has been written and the program compiles, is that enough basis to say `SettingsScreen` still works properly? Why must the same client be tested across existing families, the new family, and the configuration-selection path?
 
-## Kết luận
+## Conclusion
 
-Xác minh khả năng mở rộng theo **họ sản phẩm** của Abstract Factory đòi hỏi nhiều hơn việc thấy các lớp mới biên dịch được. Ta cần chứng minh **client vẫn dùng các interface cũ**, mọi concrete factory tạo đủ sản phẩm thuộc cùng họ, cấu hình chọn được họ mới và chức năng của các họ cũ không hồi quy. Trong ví dụ, cùng một `SettingsScreen` chạy với `WindowsFactory`, `MacFactory` và `LinuxFactory` mà không chứa điều kiện chọn nền tảng. Đó là bằng chứng thực tế cho việc **thêm họ mới nhưng vẫn tái sử dụng được client qua các abstraction hiện có**.
+Verifying Abstract Factory's extensibility along the **product family** dimension requires more than seeing the new classes compile. We must prove that **clients still use the existing interfaces**, every concrete factory creates complete products belonging to the same family, configuration can select the new family, and existing families suffer no regressions. In the example, the same `SettingsScreen` runs with `WindowsFactory`, `MacFactory`, and `LinuxFactory` without containing platform-selection conditionals. That is practical proof of **adding a new family while reusing the client through existing abstractions**.

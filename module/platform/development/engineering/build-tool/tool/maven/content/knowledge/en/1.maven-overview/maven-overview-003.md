@@ -1,16 +1,16 @@
-# Quy ước thay cho cấu hình trong thiết kế dự án Maven
+# Convention over Configuration in Maven Project Design
 
-## 1. Ý tưởng cốt lõi
+## 1. Core Idea
 
-**Convention over Configuration (CoC)**, hay **quy ước thay cho cấu hình**, là nguyên tắc thiết kế: khi nhiều dự án làm cùng một việc theo một cách phổ biến, công cụ cung cấp sẵn cách đó làm mặc định. Người phát triển chỉ cần khai báo những điểm khác mặc định hoặc những thông tin thực sự riêng của dự án.
+**Convention over Configuration (CoC)** is a design principle: when many projects do the same task in a common way, the tool provides that way out of the box as the default. Developers only need to declare what differs from the defaults or information truly specific to their project.
 
-Maven áp dụng nguyên tắc này cho **cấu trúc thư mục, mô hình dự án, vòng đời build và việc gắn plugin vào các pha build**. Thay vì viết một chuỗi lệnh tùy chỉnh để tìm mã nguồn, biên dịch, chạy kiểm thử rồi đóng gói, một dự án theo quy ước có thể chạy các mục tiêu quen thuộc như **mvn test** hoặc **mvn package**.
+Maven applies this principle to **directory structure, project model, build lifecycle, and binding plugins to build phases**. Instead of writing a custom script to locate sources, compile, run tests, and package, a project following conventions can run familiar targets such as **mvn test** or **mvn package**.
 
-CoC không có nghĩa là “không cần cấu hình”. Maven vẫn cần định danh dự án, các dependency, phiên bản công cụ phù hợp và mọi ngoại lệ có chủ đích. Mục tiêu là **giữ cấu hình ngắn, dễ đoán và đủ tường minh ở những điểm ảnh hưởng đến tính tái lập**.
+CoC does not mean "zero configuration." Maven still needs project identifiers, dependencies, appropriate tool versions, and any intentional overrides. The goal is to **keep configuration concise, predictable, and explicit where it affects reproducibility**.
 
-## 2. Maven mặc định hiểu gì từ một POM tối thiểu?
+## 2. What Does Maven Infer by Default from a Minimal POM?
 
-Tệp **pom.xml** ở thư mục gốc mô tả Project Object Model. Với dự án độc lập đơn giản, một POM có thể bắt đầu như sau:
+The **pom.xml** file in the root directory describes the Project Object Model. For a simple standalone project, a POM can start like this:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -24,55 +24,55 @@ Tệp **pom.xml** ở thư mục gốc mô tả Project Object Model. Với dự
 </project>
 ```
 
-Ba tọa độ **groupId:artifactId:version** xác định artifact. Vì không khai báo **packaging**, Maven dùng mặc định **jar**. Với kiểu đóng gói này, Maven có các phép gắn plugin mặc định theo lifecycle: xử lý resource, biên dịch Java, chạy test và tạo JAR ở những pha tương ứng.
+The three coordinates **groupId:artifactId:version** identify the artifact. Because **packaging** is omitted, Maven defaults to **jar**. With this packaging type, Maven has default plugin bindings across the lifecycle: processing resources, compiling Java, running tests, and creating a JAR at the corresponding phases.
 
-POM tối thiểu trên **minh họa các mặc định**, chưa bảo đảm biên dịch đúng cho một phiên bản Java cụ thể hay chạy kiểm thử bằng một framework bất kỳ. Ví dụ thực hành ở mục 5 sẽ khai báo riêng Java 17 và bộ công cụ test.
+The minimal POM above **illustrates the defaults**; it does not yet guarantee compiling for a specific Java version or running tests with a given framework. The hands-on example in Section 5 explicitly declares Java 17 and the test tooling.
 
-## 3. Quy ước cấu trúc thư mục
+## 3. Directory Structure Convention
 
 ```text
 maven-convention-demo/
 ├── pom.xml
 ├── src/
 │   ├── main/
-│   │   ├── java/              # Mã nguồn ứng dụng
-│   │   └── resources/         # Cấu hình, dữ liệu đi cùng ứng dụng
+│   │   ├── java/              # Application source code
+│   │   └── resources/         # Configuration and data shipped with the app
 │   └── test/
-│       ├── java/              # Mã nguồn kiểm thử
-│       └── resources/         # Tài nguyên phục vụ kiểm thử
-└── target/                    # Kết quả build; Maven tạo khi cần
+│       ├── java/              # Test source code
+│       └── resources/         # Test resources
+└── target/                    # Build outputs; created by Maven as needed
 ```
 
-Theo mặc định, Maven lấy mã Java ứng dụng từ **src/main/java**, mã test từ **src/test/java**, sao chép resource ứng dụng vào **target/classes** và resource kiểm thử vào **target/test-classes**. Mã biên dịch chính cũng nằm trong **target/classes**; mã test biên dịch vào **target/test-classes**. Artifact đóng gói thường xuất hiện trong **target/**.
+By default, Maven reads application Java code from **src/main/java**, test code from **src/test/java**, copies application resources into **target/classes**, and copies test resources into **target/test-classes**. Main compiled classes also go into **target/classes**; compiled test classes go into **target/test-classes**. Packaged artifacts typically appear under **target/**.
 
-Việc đặt lớp Java theo package cũng quan trọng. Chẳng hạn, lớp **vn.example.Greeting** nằm tại **src/main/java/vn/example/Greeting.java**. Maven không cần khai báo đường dẫn này trong POM khi dự án theo quy ước.
+Placing Java classes according to their package also matters. For instance, the class **vn.example.Greeting** resides at **src/main/java/vn/example/Greeting.java**. Maven does not require declaring this path in the POM when the project follows convention.
 
-**Lợi ích trong thiết kế dự án:** người mới mở repository có thể tìm mã ứng dụng, test và resource ngay; IDE, CI và các plugin Maven phổ biến cũng nhận diện cấu trúc theo cách nhất quán. Thư mục **target/** là kết quả sinh ra từ build, thông thường được thêm vào **.gitignore**.
+**Project design benefit:** newcomers opening the repository can immediately find application code, tests, and resources; IDEs, CI, and standard Maven plugins also recognize the structure consistently. The **target/** directory holds build-generated outputs and is normally added to **.gitignore**.
 
-## 4. Vòng đời build: gọi pha, Maven thực hiện những bước trước đó
+## 4. Build Lifecycle: Invoke a Phase, Maven Executes Preceding Steps
 
-Maven có ba lifecycle dựng sẵn thường được nhắc đến: **default** (xây dựng dự án), **clean** (dọn kết quả build) và **site** (tạo trang thông tin dự án). Mỗi lifecycle gồm các pha có thứ tự; chạy một pha sẽ chạy các pha đứng trước nó **trong cùng lifecycle**.
+Maven has three commonly referenced built-in lifecycles: **default** (building the project), **clean** (cleaning build outputs), and **site** (generating a project information site). Each lifecycle consists of ordered phases; running a phase executes all phases preceding it **within the same lifecycle**.
 
-| Lệnh / pha | Ý nghĩa thực tế |
+| Command / phase | Practical meaning |
 | --- | --- |
-| **mvn validate** | Kiểm tra thông tin và cấu trúc dự án cơ bản. |
-| **mvn compile** | Chạy các pha trước **compile**, xử lý resource và biên dịch nguồn chính theo binding của kiểu dự án. |
-| **mvn test** | Biên dịch mã test rồi thực thi test được plugin test nhận diện; chưa đóng gói JAR. |
-| **mvn package** | Chạy đến pha **package**, bao gồm bước test trước đó; với packaging **jar** thì tạo tệp JAR. |
-| **mvn verify** | Chạy đến **verify**, thực thi các kiểm tra được gắn vào các pha liên quan; không tự xuất hiện mọi loại kiểm tra nếu chưa cấu hình plugin tương ứng. |
-| **mvn install** | Chạy đến **install**, đưa artifact vào repository Maven cục bộ để dự án khác có thể dùng. |
-| **mvn deploy** | Chạy đến **deploy**; việc xuất bản lên repository từ xa cần cấu hình địa chỉ, quyền truy cập phù hợp. |
-| **mvn clean package** | Chạy pha **clean** của lifecycle clean, sau đó chạy tới **package** của lifecycle default. |
+| **mvn validate** | Validates basic project information and structure. |
+| **mvn compile** | Runs phases prior to **compile**, processes resources, and compiles main sources according to project-type bindings. |
+| **mvn test** | Compiles test code and executes tests recognized by the test plugin; does not package a JAR. |
+| **mvn package** | Runs up to the **package** phase, including the prior test step; with **jar** packaging, creates a JAR file. |
+| **mvn verify** | Runs up to **verify**, executing checks bound to relevant phases; does not automatically provide every check type unless the corresponding plugin is configured. |
+| **mvn install** | Runs up to **install**, putting the artifact into the local Maven repository for other projects to consume. |
+| **mvn deploy** | Runs up to **deploy**; publishing to a remote repository requires appropriate URL and credentials configuration. |
+| **mvn clean package** | Runs the **clean** phase of the clean lifecycle, then runs up to **package** of the default lifecycle. |
 
-**Pha (phase) khác goal của plugin.** Ví dụ **package** là pha; **jar:jar** là một goal của Maven JAR Plugin. Với dự án có packaging **jar**, các goal được Maven bind mặc định vào những pha như **resources**, **compile**, **test** và **package**. Đổi packaging thành **war** hoặc **pom** làm thay đổi hành vi/binding thích hợp; không thể giả định mọi dự án luôn tạo JAR.
+**A phase is distinct from a plugin goal.** For example, **package** is a phase; **jar:jar** is a goal of the Maven JAR Plugin. For a project with **jar** packaging, Maven binds default goals to phases such as **resources**, **compile**, **test**, and **package**. Changing packaging to **war** or **pom** changes the applicable behavior/bindings; you cannot assume every project always creates a JAR.
 
-Maven tuân theo quy ước **về thứ tự và cách gọi build**, còn kết quả cụ thể phụ thuộc vào POM hiệu lực, packaging, plugin, phiên bản, cấu hình profile và môi trường thực thi.
+Maven follows conventions **for build ordering and invocation**, whereas concrete results depend on the effective POM, packaging, plugins, versions, profile configurations, and execution environment.
 
-## 5. Ví dụ đầy đủ: dự án Java 17 có kiểm thử
+## 5. Complete Example: A Java 17 Project with Tests
 
-Mục tiêu: tạo một ứng dụng đơn giản và một bài test bằng JUnit Jupiter. Ta **giữ nguyên các đường dẫn mặc định**, nhưng khai báo những thứ Maven không thể suy ra: Java 17, dependency JUnit và phiên bản plugin cần thiết để biên dịch/chạy JUnit 5 ổn định.
+Goal: build a simple application and a test using JUnit Jupiter. We **keep all default paths**, while declaring what Maven cannot infer: Java 17, the JUnit dependency, and the plugin versions needed to compile and run JUnit 5 reliably.
 
-**Bước 1 — pom.xml**
+**Step 1 — pom.xml**
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -116,9 +116,9 @@ Mục tiêu: tạo một ứng dụng đơn giản và một bài test bằng JU
 </project>
 ```
 
-Không có **sourceDirectory**, **testSourceDirectory**, **outputDirectory** hay cấu hình thủ công cho goal **jar:jar**: Maven dùng quy ước. Thuộc tính **maven.compiler.release** yêu cầu biên dịch theo API/bytecode của Java 17; môi trường chạy Maven phải có JDK hỗ trợ release 17. Dependency JUnit chỉ cần trong scope **test**, còn Maven Surefire Plugin phiên bản được nêu hỗ trợ chạy test JUnit Platform.
+There is no **sourceDirectory**, **testSourceDirectory**, **outputDirectory**, or manual configuration for the **jar:jar** goal: Maven uses convention. The **maven.compiler.release** property targets Java 17 APIs/bytecode; the environment running Maven must have a JDK supporting release 17. The JUnit dependency is only needed in **test** scope, and the specified Maven Surefire Plugin version supports running JUnit Platform tests.
 
-**Bước 2 — src/main/java/vn/example/Greeting.java**
+**Step 2 — src/main/java/vn/example/Greeting.java**
 
 ```java
 package vn.example;
@@ -137,7 +137,7 @@ public final class Greeting {
 }
 ```
 
-**Bước 3 — src/test/java/vn/example/GreetingTest.java**
+**Step 3 — src/test/java/vn/example/GreetingTest.java**
 
 ```java
 package vn.example;
@@ -153,52 +153,52 @@ class GreetingTest {
 }
 ```
 
-Tên **GreetingTest** phù hợp kiểu tên test mặc định mà Surefire nhận diện. Chạy từ thư mục chứa POM, với Maven và JDK 17+ đã cài:
+The name **GreetingTest** matches the default test naming pattern recognized by Surefire. Run from the directory containing the POM, with Maven and JDK 17+ installed:
 
 ```bash
 mvn clean verify
 java -cp target/maven-convention-demo-1.0.0-SNAPSHOT.jar vn.example.Greeting
 ```
 
-Lệnh Maven đầu tiên dọn thư mục build, biên dịch nguồn, biên dịch/chạy test và tạo JAR; **verify** kết thúc thành công khi các bước đã cấu hình đều đạt. Lệnh Java thứ hai chạy lớp có phương thức **main** bên trong JAR. **Đầu ra của riêng lệnh Java thứ hai** là:
+The first Maven command cleans the build directory, compiles sources, compiles/runs tests, and creates the JAR; **verify** completes successfully when all configured steps pass. The second Java command runs the class with the **main** method inside the JAR. **The output of that second Java command alone** is:
 
 ```text
 Xin chào, Maven!
 ```
 
-Không dùng **java -jar** cho ví dụ này: JAR mặc định chưa được khai báo thuộc tính **Main-Class** trong manifest. Muốn khởi chạy bằng **java -jar**, cần cấu hình manifest/plugin hoặc cách đóng gói phù hợp.
+Do not use **java -jar** for this example: the default JAR does not have a **Main-Class** attribute declared in its manifest. To launch via **java -jar**, you need to configure the manifest/plugin or an appropriate packaging method.
 
-## 6. Khi nào giữ mặc định, khi nào cấu hình rõ ràng?
+## 6. When to Keep Defaults vs. Configure Explicitly?
 
-| Thành phần | Quy ước Maven | Khi cần cấu hình |
+| Component | Maven convention | When explicit configuration is needed |
 | --- | --- | --- |
-| Mã nguồn và test | **src/main/java**, **src/test/java** | Dự án legacy buộc phải giữ layout khác; cân nhắc chuyển về chuẩn nếu có thể. |
-| Resource | **src/main/resources**, **src/test/resources** | Cần lọc token, chọn resource bổ sung hoặc xử lý đặc biệt. |
-| Packaging | **jar** khi bỏ trống | Dự án web cần **war**, dự án aggregator/parent thường dùng **pom**. |
-| Kết quả build | Thư mục **target/**, tên artifact dựa vào tọa độ | Có yêu cầu đặt tên/đường dẫn đầu ra khác. |
-| Java release | Không suy ra chắc chắn phiên bản Java mong muốn từ JDK đang cài | Khai báo release/toolchain phù hợp với sản phẩm và CI. |
-| Dependency | Maven có cơ chế tải, giải quyết dependency bắc cầu | Phải khai báo dependency trực tiếp, phiên bản/quản lý phiên bản và scope cần thiết. |
-| Kiểm thử | Các pha và plugin test có quy ước nhận diện | Cần framework, plugin hỗ trợ, test integration hoặc chính sách coverage. |
-| Phân phối artifact | **install** vào repository cục bộ | **deploy** lên repository tổ chức cần cấu hình và thông tin xác thực. |
+| Source and test code | **src/main/java**, **src/test/java** | Legacy projects forced to keep another layout; consider migrating to standard if possible. |
+| Resources | **src/main/resources**, **src/test/resources** | Token filtering, selecting extra resources, or special processing is needed. |
+| Packaging | **jar** when omitted | Web projects need **war**, aggregator/parent projects typically use **pom**. |
+| Build outputs | **target/** directory, artifact name from coordinates | Different output naming or paths are required. |
+| Java release | Cannot reliably infer desired Java version from installed JDK | Declare release/toolchain matching the target product and CI. |
+| Dependencies | Maven downloads and resolves transitive dependencies | Must explicitly declare direct dependencies, versions/version management, and required scopes. |
+| Testing | Test phases and plugins have discovery conventions | Need frameworks, supporting plugins, integration tests, or coverage policies. |
+| Artifact distribution | **install** into the local repository | **deploy** to an organizational repository requires configuration and credentials. |
 
-Một dự án có thể **cấu hình đúng mức** mà vẫn theo CoC. Ví dụ nêu trên chỉ khai báo Java release, JUnit và phiên bản plugin; phần lớn quá trình build vẫn được suy ra từ quy ước.
+A project can be **properly configured** while still following CoC. The example above only declares the Java release, JUnit, and plugin versions; most of the build workflow is still inferred from convention.
 
-Trong dự án nhiều module, POM cha có thể quản lý phiên bản dependency và plugin. **dependencyManagement** giúp quy định phiên bản/thông số cho dependency được khai báo ở nơi sử dụng; nó không tự thêm dependency vào classpath của mọi module. **pluginManagement** cung cấp phiên bản/cấu hình khi plugin được dùng hoặc bind vào lifecycle; một goal tùy chỉnh không tự chạy chỉ vì xuất hiện trong pluginManagement. Các module con vẫn nên theo bố cục **src/main** và **src/test** khi không có lý do khác.
+In multi-module projects, the parent POM can manage dependency and plugin versions. **dependencyManagement** specifies versions/settings for dependencies where they are declared; it does not automatically add dependencies to every module's classpath. **pluginManagement** supplies versions/configurations when plugins are used or bound to the lifecycle; a custom goal will not run automatically simply by appearing in pluginManagement. Child modules should still follow the **src/main** and **src/test** layout unless there is a compelling reason not to.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common Mistakes
 
-1. **Để mã nguồn ở src/ hoặc source/ rồi thắc mắc Maven không biên dịch.** Maven mặc định tìm **src/main/java**. Giải pháp ưu tiên là đặt đúng thư mục; chỉ sửa **build/sourceDirectory** khi thực sự phải giữ cấu trúc cũ.
-2. **Tưởng Maven tự chọn Java release chuẩn cho mọi máy.** Phiên bản JDK chạy Maven và phiên bản bytecode cần xuất ra là hai quyết định khác nhau. Khai báo release tương thích, quản lý plugin và kiểm tra trên CI.
-3. **Tưởng mvn test tương đương mvn package.** Pha test chạy trước package, nhưng gọi **test** không tự chạy các pha sau nó.
-4. **Tưởng mọi test Java đều được chạy chỉ vì nằm trong thư mục test.** Cần framework/engine phù hợp, test class có tên được plugin nhận diện và Surefire/thiết lập tương thích. Các bài integration test có thể cần Failsafe cùng binding riêng.
-5. **Nhầm dependencyManagement với dependencies.** Khai báo quản lý phiên bản không tương đương khai báo sử dụng thư viện; tương tự, mã nguồn import một package không khiến Maven tự tải dependency.
-6. **Nhầm JAR mặc định với executable/fat JAR.** Đóng gói thành JAR không tự thêm **Main-Class** và không tự gom toàn bộ thư viện phụ thuộc. Muốn chạy trực tiếp hoặc tạo uber JAR phải có cấu hình đóng gói tương ứng.
-7. **Sao chép cấu hình plugin mặc định sang mọi POM.** Việc lặp các cấu hình đường dẫn, execution và output giống mặc định khiến dự án khó duy trì, nhất là khi đổi phiên bản Maven/plugin. Nhưng những phiên bản plugin, yêu cầu release hoặc kiểm tra bắt buộc vẫn nên được kiểm soát tường minh.
-8. **Đặt bí mật truy cập repository vào POM.** Thông tin xác thực thường đặt trong **settings.xml** của môi trường/người dùng hoặc qua cơ chế quản lý secret của CI; POM không phải nơi lưu mật khẩu.
+1. **Placing source code in src/ or source/ and wondering why Maven does not compile it.** Maven looks in **src/main/java** by default. The preferred fix is moving files to the standard directory; only edit **build/sourceDirectory** when you genuinely must preserve a legacy layout.
+2. **Assuming Maven automatically picks the right Java release on every machine.** The JDK running Maven and the target bytecode version are two separate decisions. Declare a compatible release, manage plugins, and verify on CI.
+3. **Assuming mvn test is equivalent to mvn package.** The test phase runs before package, but invoking **test** does not execute subsequent phases.
+4. **Assuming every Java test runs simply because it sits in the test directory.** You need a matching framework/engine, a test class name recognized by the plugin, and compatible Surefire/settings. Integration tests may need Failsafe with separate bindings.
+5. **Confusing dependencyManagement with dependencies.** Declaring version management is not the same as declaring library usage; likewise, importing a package in source code does not make Maven download the dependency.
+6. **Confusing the default JAR with an executable/fat JAR.** Packaging as a JAR does not automatically add **Main-Class** or bundle all dependent libraries. Running directly or building an uber JAR requires corresponding packaging configuration.
+7. **Copying default plugin configurations into every POM.** Duplicating default path, execution, and output settings makes projects harder to maintain, especially across Maven/plugin upgrades. However, plugin versions, release requirements, and mandatory checks should still be controlled explicitly.
+8. **Putting repository access secrets in the POM.** Credentials belong in environment/user **settings.xml** or CI secret management; a POM is not the place to store passwords.
 
-## 8. Cách kiểm tra Maven đang dùng những mặc định nào
+## 8. How to Check Which Defaults Maven Is Actually Using
 
-Thay vì phỏng đoán vì sao Maven chạy một goal hoặc chọn một giá trị, xem **effective POM**: mô hình sau khi tổng hợp POM dự án, kế thừa từ parent/Super POM và các profile đang áp dụng.
+Instead of guessing why Maven runs a goal or picks a value, inspect the **effective POM**: the model resulting from merging the project POM, inheritance from parent/Super POM, and active profiles.
 
 ```bash
 mvn help:effective-pom
@@ -206,14 +206,14 @@ mvn help:effective-settings
 mvn -X test
 ```
 
-- **help:effective-pom** giúp đối chiếu cấu hình POM sau khi hợp nhất/kế thừa.
-- **help:effective-settings** giúp xem settings hiệu lực (cẩn trọng khi chia sẻ output vì cấu hình môi trường có thể nhạy cảm).
-- **-X** bật log chẩn đoán để kiểm tra plugin/goal thực sự được chạy; log có thể dài và có thông tin môi trường.
+- **help:effective-pom** helps compare POM settings after merging and inheritance.
+- **help:effective-settings** lets you inspect effective settings (be careful when sharing output because environment settings may contain sensitive info).
+- **-X** enables diagnostic debug logs to check which plugins/goals actually run; logs can be verbose and include environment details.
 
-Khi công cụ hoặc cách đóng gói thay đổi, hãy xác nhận lại hành vi thực tế của lifecycle và các phiên bản plugin. Với nhóm phát triển, có thể cung cấp **Maven Wrapper** trong repository để thống nhất phiên bản Maven chạy trên máy cá nhân và CI; wrapper phải được bổ sung vào dự án, không tự xuất hiện từ POM tối thiểu.
+When tools or packaging approaches change, re-verify actual lifecycle behavior and plugin versions. For teams, you can commit **Maven Wrapper** into the repository to standardize the Maven version across developer machines and CI; the wrapper must be added to the project—it does not appear automatically from a minimal POM.
 
-## 9. Áp dụng CoC khi thiết kế một dự án Maven mới
+## 9. Applying CoC When Designing a New Maven Project
 
-Hãy bắt đầu bằng **pom.xml** với tọa độ rõ ràng, chọn packaging đúng mục tiêu và tạo thư mục nguồn/test chuẩn. Tiếp theo, khai báo dependency, phiên bản Java, plugin/kiểm thử và các yêu cầu về tính tái lập; giữ nguyên những mặc định phù hợp, chỉ thêm cấu hình cho nhu cầu có lý do cụ thể. Chạy **mvn clean verify** trong CI để xác nhận toàn bộ đường đi từ biên dịch đến kiểm thử và đóng gói.
+Start with a **pom.xml** with clear coordinates, choose the packaging matching your target, and create the standard source/test directories. Next, declare dependencies, Java version, test/plugin settings, and reproducibility requirements; keep sensible defaults intact and only add configuration for justified needs. Run **mvn clean verify** in CI to validate the entire path from compilation to testing and packaging.
 
-Khi tiếp nhận một dự án cũ, đối chiếu từng tùy biến POM với quy ước Maven: nếu cấu hình chỉ lặp mặc định thì có thể đơn giản hóa; nếu phản ánh yêu cầu nghiệp vụ/kỹ thuật thật sự thì giữ lại và giải thích ngắn gọn. Mục tiêu cuối cùng là **một dự án mà người khác đoán đúng được cách build từ cấu trúc và POM**, đồng thời mọi ngoại lệ quan trọng đều hiện diện rõ ràng.
+When inheriting an existing project, compare each POM customization against Maven conventions: if a configuration merely repeats defaults, it can be simplified; if it reflects real business or technical requirements, keep it and document why briefly. The ultimate goal is **a project where others can accurately predict how it builds from its structure and POM**, while every important exception stands out clearly.

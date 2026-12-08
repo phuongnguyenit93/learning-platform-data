@@ -1,39 +1,39 @@
-# Duyệt lưới và đồ thị được sinh ngầm
+# Grid Traversal and Implicitly Generated Graphs
 
-> **Chủ đề:** Computer Science Algorithms → Duyệt đồ thị.  
-> **Mục tiêu:** Nhìn một lưới hoặc bài toán trạng thái như một **đồ thị không cần liệt kê sẵn cạnh**; tự sinh hàng xóm hợp lệ, chọn đúng BFS, DFS, BFS nhiều nguồn hoặc 0-1 BFS; đánh dấu đã thăm, tìm đường ngắn nhất và khôi phục đường đi; tránh nhầm quan hệ kề 4/8 hướng, nhầm trọng số, bùng nổ không gian trạng thái và các lỗi chỉ số. Mã hoàn chỉnh dùng **Java 17+**.
+> **Topic:** Computer Science Algorithms → Graph Traversal.  
+> **Goal:** View a grid or state-space problem as a **graph without pre-listing edges**; generate valid neighbors on the fly, pick the right algorithm among BFS, DFS, multi-source BFS, or 0-1 BFS; mark visited states, find shortest paths, and reconstruct routes; avoid confusing 4/8-way adjacency, edge weights, state-space explosion, and indexing bugs. Complete code uses **Java 17+**.
 
-## 1. Đồ thị không nhất thiết được cho bằng danh sách cạnh
+## 1. Graphs Do Not Have to Be Given as Edge Lists
 
-Một đồ thị có các đỉnh `V` và các cạnh `E`. Trong bài quen thuộc, đầu vào liệt kê các cạnh hoặc một danh sách kề. Nhưng trong nhiều bài, các đỉnh và cạnh **được định nghĩa bằng quy tắc**:
+A graph has vertices `V` and edges `E`. In familiar problems, the input lists edges or provides an adjacency list. In many problems, however, vertices and edges **are defined by rules**:
 
-- Trong lưới, mỗi ô đi được là một đỉnh. Từ ô `(r,c)`, ta có thể thử đi lên, xuống, trái, phải.
-- Trong trò chơi khóa số, mỗi cấu hình bốn bánh xe là một đỉnh. Một thao tác xoay một bánh tạo một cạnh.
-- Trong puzzle trượt ô, mỗi cách sắp xếp hợp lệ của các ô là một đỉnh. Đổi chỗ ô trống với một ô kề tạo một cạnh.
-- Trong đường đi cần thu thập chìa khóa, một trạng thái có thể gồm **tọa độ và tập chìa khóa đang có**, không chỉ tọa độ.
-- Trong bài chuyển đổi chuỗi, một chuỗi là một đỉnh. Thay một ký tự theo luật cho trước tạo hàng xóm.
+- On a grid, each walkable cell is a vertex. From `(r,c)`, you can try moving up, down, left, right.
+- In a combination lock puzzle, each four-wheel configuration is a vertex. Rotating one wheel creates an edge.
+- In a sliding-tile puzzle, each valid arrangement of tiles is a vertex. Swapping the blank with an adjacent tile creates an edge.
+- In key-collecting mazes, a state may consist of **coordinates plus the set of held keys**, not coordinates alone.
+- In word-ladder transformations, each string is a vertex. Changing one character under given rules produces neighbors.
 
-Các bài này gọi là **đồ thị được sinh ngầm** (*implicit graph*): ta biết cách tạo cạnh từ một đỉnh nhưng không cần dựng toàn bộ tập cạnh trước khi duyệt.
+These are called **implicit graphs**: we know how to generate edges from any vertex without constructing the full edge set ahead of time.
 
-**Nguyên tắc cốt lõi:** thuật toán BFS/DFS vẫn là duyệt đồ thị; điều thay đổi là cách cài `neighbors(state)`.
+**Core principle:** BFS/DFS remains graph traversal; what changes is how `neighbors(state)` is implemented.
 
-### 1.1. Vì sao không tạo danh sách kề cho mọi ô?
+### 1.1. Why Not Build an Adjacency List for Every Cell?
 
-Với lưới `R×C`, có tối đa `R·C` ô; nếu mỗi ô có không quá bốn hàng xóm thì số cạnh có hướng để kiểm tra là tối đa `4RC`. Có thể tạo danh sách kề, nhưng thường không cần:
+On an `R×C` grid, there are at most `R·C` cells; if each cell has up to four neighbors, at most `4RC` directed edges exist to check. You could build an adjacency list, yet it is usually unnecessary:
 
 ```text
-for mỗi hướng trong {xuống, phải, lên, trái}:
-    nr = r + dr[hướng]
-    nc = c + dc[hướng]
-    if tọa độ nằm trong lưới và ô có thể đi:
-        xử lý hàng xóm (nr, nc)
+for each direction in {down, right, up, left}:
+    nr = r + dr[direction]
+    nc = c + dc[direction]
+    if coordinates inside grid and cell is walkable:
+        process neighbor (nr, nc)
 ```
 
-Không lưu danh sách cạnh có thể giảm bộ nhớ và tránh khởi tạo một cấu trúc trung gian rất lớn. Đổi lại, mỗi khi mở rộng một trạng thái, ta phải **tính lại hàng xóm**.
+Not storing the edge list reduces memory and avoids allocating a huge intermediate structure. The trade-off is **recomputing neighbors** whenever a state is expanded.
 
-### 1.2. Hình dung nút và cạnh cho đúng
+### 1.2. Modeling Nodes and Edges Accurately
 
-Với quy tắc di chuyển bốn hướng, từ ô `S`:
+With 4-directional movement from cell `S`:
 
 ```text
       ↑
@@ -43,48 +43,48 @@ Với quy tắc di chuyển bốn hướng, từ ô `S`:
       ↓
 ```
 
-Mỗi mũi tên chỉ trở thành **cạnh hợp lệ** khi điểm đến nằm trong biên lưới và không bị cản. Nếu luật yêu cầu chỉ được di chuyển theo một chiều, đi xuống dốc, mở cửa bằng chìa khóa hoặc tốn năng lượng, đồ thị có thể **có hướng** hoặc cần trạng thái nhiều thành phần.
+Each arrow becomes a **valid edge** only if the destination lies inside grid bounds and is unblocked. If rules permit only one-way movement, sliding downhill, unlocking doors with keys, or spending energy, the graph can be **directed** or require multi-component states.
 
-**Đừng đồng nhất “kề về tọa độ” với “có cạnh trong bài”.** Cạnh chỉ tồn tại khi **toàn bộ điều kiện di chuyển** được thỏa.
+**Do not equate "coordinate-adjacent" with "having a graph edge."** An edge exists only when **every movement condition** is satisfied.
 
-## 2. Biểu diễn lưới và sinh hàng xóm
+## 2. Grid Representation and Neighbor Generation
 
-Một lưới `R` hàng, `C` cột thường đánh chỉ số:
+A grid with `R` rows and `C` columns is usually indexed:
 
 `0 <= r < R`, `0 <= c < C`.
 
-Với bốn hướng:
+For four directions:
 
 ```text
 dr = [ 1,  0, -1,  0]
 dc = [ 0,  1,  0, -1]
 ```
 
-Tức là: **xuống, phải, lên, trái**. Thứ tự hướng không đổi độ dài đường ngắn nhất khi tất cả cạnh cùng chi phí, nhưng có thể thay đổi **đường đi tối ưu cụ thể** được khôi phục nếu có nhiều đường dài bằng nhau.
+Namely: **down, right, up, left**. Direction order does not change shortest path length when all edges have equal cost, though it can alter **which specific optimal path** is reconstructed when ties exist.
 
-### 2.1. Kiểm tra biên và điều kiện ô
+### 2.1. Bounds and Cell Condition Checks
 
-Với một hàng xóm `(nr,nc)`, phải kiểm tra:
+For a candidate neighbor `(nr,nc)`, check:
 
 1. `0 <= nr < R`.
 2. `0 <= nc < C`.
-3. Ô đích không phải chướng ngại (`#` trong các ví dụ ASCII).
-4. Điều kiện bổ sung của bài: ô có thể đi vào, có chìa khóa, thời điểm hợp lệ, chưa bị chặn bởi vật thể khác, v.v.
-5. Nếu cần tránh thăm lại, trạng thái đích chưa được xử lý theo chính sách của thuật toán.
+3. Destination is not an obstacle (`#` in ASCII examples).
+4. Problem-specific conditions: enterable terrain, required key held, valid timestamp, not blocked by another object, etc.
+5. To avoid revisiting, target state has not yet been handled per algorithm policy.
 
-Kiểm tra biên **trước khi truy cập** `grid[nr][nc]` hoặc `grid[nr].charAt(nc)`, vì Java sẽ ném `ArrayIndexOutOfBoundsException`/`StringIndexOutOfBoundsException` nếu chỉ số sai.
+Check bounds **before accessing** `grid[nr][nc]` or `grid[nr].charAt(nc)`, because Java throws `ArrayIndexOutOfBoundsException`/`StringIndexOutOfBoundsException` on bad indices.
 
-### 2.2. Quan hệ kề bốn hướng và tám hướng
+### 2.2. Four-Way vs. Eight-Way Adjacency
 
-**4-neighbor** chỉ gồm các ô có khoảng cách Manhattan bằng 1:
+**4-neighbor** includes only cells at Manhattan distance 1:
 
 `(r+1,c), (r-1,c), (r,c+1), (r,c-1)`.
 
-**8-neighbor** còn gồm bốn đường chéo:
+**8-neighbor** adds the four diagonals:
 
 `(r±1,c±1)`.
 
-Hai bài có thể cùng đầu vào lưới nhưng **đáp án khác hẳn** chỉ vì định nghĩa hàng xóm. Ví dụ:
+Two problems can share the exact same grid input yet have **completely different answers** solely from neighbor definition. Example:
 
 ```text
 .#.
@@ -92,96 +92,96 @@ Hai bài có thể cùng đầu vào lưới nhưng **đáp án khác hẳn** ch
 .#.
 ```
 
-Nếu `.` là ô đất và `#` là vật cản:
+If `.` is land and `#` is obstacle:
 
-- Theo **4 hướng**, có **5 thành phần liên thông** độc lập.
-- Theo **8 hướng**, mọi góc đều nối chéo vào ô chính giữa, nên chỉ có **1 thành phần**.
+- Under **4 directions**, there are **5 separate connected components**.
+- Under **8 directions**, all corners connect diagonally into the center cell, leaving **1 component**.
 
-### 2.3. Đường chéo có được “cắt góc” không?
+### 2.3. Are Diagonals Allowed to "Cut Corners"?
 
-Trong một số trò chơi/robot, cho đi chéo từ `(r,c)` đến `(r+1,c+1)` **chỉ khi cả hai ô kề bên** `(r+1,c)` và `(r,c+1)` không bị chặn. Quy tắc này gọi nôm na là **không cắt góc**.
+In some games/robotics problems, diagonal movement from `(r,c)` to `(r+1,c+1)` is permitted **only when both orthogonally adjacent cells** `(r+1,c)` and `(r,c+1)` are unblocked. This is often called **no corner cutting**.
 
-Trong các bài đếm vùng nối tám hướng thông thường, cạnh chéo thường được phép **ngay cả khi hai ô kề trục bị chặn**. Phải đọc đề để chọn chính xác mô hình.
+In standard 8-directional region counting, diagonal edges are normally allowed **even if the two axis-adjacent cells are blocked**. Read the problem carefully to match the exact model.
 
-Không có một tập `dr/dc` duy nhất đúng cho mọi bài lưới.
+No single `dr/dc` rule fits every grid problem.
 
-### 2.4. Mã hóa tọa độ thành một số nguyên
+### 2.4. Encoding Coordinates into a Single Integer
 
-Khi lưới hình chữ nhật có `C` cột, có thể mã hóa:
+On a rectangular grid with `C` columns, encode:
 
 `id = r*C + c`.
 
-Giải mã:
+Decode:
 
 `r = id / C`, `c = id % C`.
 
-Điều kiện là `0<=id<R*C` và phép nhân `R*C` **không tràn kiểu chỉ số**. Mã hóa giúp dùng `int[] distance`, `int[] parent`, `boolean[] visited`, `ArrayDeque<Integer>` thay vì tạo nhiều đối tượng `Cell`.
+Conditions are `0<=id<R*C` and ensuring `R*C` **does not overflow the index type**. Encoding lets you use `int[] distance`, `int[] parent`, `boolean[] visited`, and `ArrayDeque<Integer>` instead of allocating many `Cell` objects.
 
-Nếu lưới có **hàng dài ngắn khác nhau** (*jagged grid*), công thức dùng C cố định không còn đúng nếu chưa chuẩn hóa dữ liệu. Các chương trình Java dưới đây yêu cầu lưới hình chữ nhật và kiểm tra điều đó.
+If a grid has **rows of varying lengths** (*jagged grid*), a fixed-C formula fails unless normalized first. The Java programs below require rectangular grids and validate that explicitly.
 
-## 3. BFS: đường đi ít bước nhất khi mọi cạnh cùng giá
+## 3. BFS: Minimum Steps When All Edges Have Equal Cost
 
-**BFS — Breadth-First Search** thăm các đỉnh theo lớp khoảng cách từ nguồn. Nếu mỗi bước di chuyển có chi phí bằng **1**, lần đầu một đỉnh được đưa vào hàng đợi, độ dài đường đi tìm được tới đó là ngắn nhất.
+**BFS — Breadth-First Search** explores vertices in distance layers from the source. When every move costs **1**, the first time a vertex enters the queue gives the shortest path length to it.
 
-Cần sử dụng **FIFO queue**, không phải stack.
+A **FIFO queue** is required, not a stack.
 
-### 3.1. Bất biến của BFS
+### 3.1. BFS Invariant
 
-Đặt `dist[s]=0` cho nguồn s. Khi xét một đỉnh u có `dist[u]=d`, mỗi hàng xóm chưa phát hiện v nhận:
+Set `dist[s]=0` for source s. When expanding vertex u with `dist[u]=d`, each undiscovered neighbor v receives:
 
 `dist[v] = d + 1`.
 
-Do các đỉnh ở lớp d được xử lý trước các đỉnh ở lớp d+1, không có đường đi ngắn hơn tới v có thể xuất hiện sau lần phát hiện đầu tiên.
+Because vertices in layer d are processed before vertices in layer d+1, no shorter path to v can appear after first discovery.
 
-**Điều kiện:** mọi cạnh có **cùng chi phí dương** (trong code là 1). Nếu chi phí khác nhau, BFS ít cạnh nhất không chắc tối ưu tổng chi phí.
+**Condition:** all edges have **equal positive cost** (1 in code). When costs vary, minimum-edge BFS does not guarantee minimum total cost.
 
-### 3.2. Khi nào đánh dấu visited?
+### 3.2. When to Mark Visited?
 
-**Đánh dấu ngay khi đưa vào queue**, không chờ tới lúc lấy ra.
+**Mark immediately when pushing into the queue**, without waiting for dequeue.
 
 ```text
 dist[source] = 0
 queue.add(source)
 
-while queue không rỗng:
+while queue not empty:
     u = queue.removeFirst()
-    for v trong neighbors(u):
-        if dist[v] chưa có:
+    for v in neighbors(u):
+        if dist[v] unset:
             dist[v] = dist[u] + 1
             parent[v] = u
             queue.addLast(v)
 ```
 
-Nếu đợi đến lúc pop rồi mới đánh dấu, cùng một đỉnh có thể bị **nhiều đỉnh cha cùng đưa vào queue**, làm bộ nhớ phình to và khiến `parent` bị ghi đè, nhất là trên lưới có nhiều chu trình.
+Waiting until pop to mark lets the same vertex be **enqueued by multiple parent cells**, bloating memory and overwriting `parent`, especially on grids full of cycles.
 
-Ta có thể dùng `dist==-1` để vừa biểu diễn **chưa thăm**, vừa biểu diễn **chưa tìm thấy đường**.
+`dist==-1` can represent both **unvisited** and **no path found yet**.
 
-### 3.3. Khôi phục đường đi bằng parent
+### 3.3. Reconstructing the Path via `parent`
 
-Khi lần đầu phát hiện v qua u, lưu `parent[v]=u`.
+When first discovering v via u, store `parent[v]=u`.
 
-Nếu đích t được phát hiện:
+If target t is discovered:
 
-1. Bắt đầu từ t, đi lần lượt `t, parent[t], parent[parent[t]], ...` cho tới nguồn.
-2. Đảo thứ tự để có đường đi nguồn → đích.
-3. Số bước bằng `dist[t]`.
-4. Số ô trong đường đi bằng `dist[t]+1`, kể cả nguồn và đích.
+1. Start at t and step through `t, parent[t], parent[parent[t]], ...` back to source.
+2. Reverse to obtain the source → target path.
+3. Step count equals `dist[t]`.
+4. Cell count in the path equals `dist[t]+1`, including both source and target.
 
-**Nếu t không tới được:** trả `-1` hoặc một trạng thái “không có đường”, không đọc `parent[t]` như thể nó hợp lệ.
+**If t is unreachable:** return `-1` or a "no path" sentinel; do not read `parent[t]` as if valid.
 
-Khi **nguồn cũng là đích**, đáp án lý thuyết là 0 bước và đường đi chỉ có một đỉnh, miễn nguồn hợp lệ. Bài có hai ký hiệu S/E riêng vẫn có thể tách hai vị trí nên không trực tiếp minh họa trường hợp trùng.
+When **source equals target**, the answer is 0 steps and a 1-vertex path, provided source is valid. Grids using two distinct symbols `S`/`E` keep them at separate cells, so they do not directly trigger that coincident case.
 
-## 4. Java 17: BFS mê cung và khôi phục đường ngắn nhất
+## 4. Java 17: Maze BFS and Shortest Path Reconstruction
 
-Bài mẫu dùng:
+The example uses:
 
-- `#`: tường, không đi được.
-- `.`: ô trống.
-- `S`: nguồn duy nhất.
-- `E`: đích duy nhất.
-- Chỉ di chuyển **4 hướng**, mỗi bước tốn 1.
+- `#`: wall, impassable.
+- `.`: open cell.
+- `S`: unique source.
+- `E`: unique target.
+- **4-directional** movement only, cost 1 per step.
 
-Lưu thành **GridShortestPathBfsDemo.java**:
+Save as **GridShortestPathBfsDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -334,14 +334,14 @@ public class GridShortestPathBfsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 GridShortestPathBfsDemo.java
 java GridShortestPathBfsDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 Steps: 9
@@ -351,69 +351,69 @@ Unreachable: -1
 Adjacent: 1
 ```
 
-### 4.1. Đọc đường đi
+### 4.1. Reading the Path
 
-Tọa độ bắt đầu từ **0**. Từ S ở `(1,1)`, đường đi đi xuống qua `(2,1),(3,1),(4,1)`, đi ngang hàng 4 tới `(4,5)`, rồi lên `(3,5),(2,5)` đến E.
+Coordinates are **0-based**. From S at `(1,1)`, the path goes down through `(2,1),(3,1),(4,1)`, across row 4 to `(4,5)`, then up `(3,5),(2,5)` to E.
 
-Đường đi gồm **10 ô** và **9 cạnh**, đúng với `Steps: 9`. Một đường khác có thể cùng 9 bước, nhưng `DR/DC` xác định cách phá hòa giữa những đường có độ dài bằng nhau.
+The path has **10 cells** and **9 edges**, matching `Steps: 9`. Another path might also take 9 steps, and `DR/DC` decides tie-breaking among equal-length paths.
 
-### 4.2. Tính đúng
+### 4.2. Correctness
 
-BFS đặt `dist[source]=0`, phát hiện mỗi ô không bị chặn tối đa một lần, rồi phát hiện các ô theo lớp số bước. Mỗi cạnh giữa các ô di chuyển hợp lệ có độ dài 1. Do đó khi E được phát hiện lần đầu, `dist[E]` là số bước nhỏ nhất. `parent` được ghi ở cùng thời điểm, nên chuỗi parent chính là một đường đi hợp lệ dài `dist[E]`.
+BFS sets `dist[source]=0`, discovers each unblocked cell at most once, and expands by step-count layers. Every valid move between adjacent cells has length 1. Hence when E is first discovered, `dist[E]` is minimum steps. `parent` is recorded at that same instant, so the parent chain reconstructs a valid path of length `dist[E]`.
 
-### 4.3. Độ phức tạp
+### 4.3. Complexity
 
-Lưới hình chữ nhật có `V<=R*C` đỉnh hợp lệ. Mỗi ô được đưa vào queue tối đa một lần; mỗi lần kiểm không quá 4 hướng:
+A rectangular grid has `V<=R*C` valid vertices. Each cell enters the queue at most once; each checks at most 4 directions:
 
-- Thời gian: **`O(R*C)`**, bao gồm quét tìm S/E.
-- Bộ nhớ: **`O(R*C)`** cho dist, parent và hàng đợi, cộng tối đa `O(R*C)` ô trong đường đi.
+- Time: **`O(R*C)`**, including scanning for S/E.
+- Space: **`O(R*C)`** for `dist`, `parent`, and queue, plus up to `O(R*C)` cells in the path.
 
-Không cần tạo danh sách kề chiếm thêm bộ nhớ.
+No adjacency list needs to be allocated.
 
-**Lưu ý:** code kiểm tra tích `rows*cols` không vượt `Integer.MAX_VALUE`, nhưng Java có thể hết RAM với số ô nhỏ hơn rất nhiều. Một hệ thống thực phải có hạn mức cấp phát theo cấu hình máy.
+**Note:** the code verifies `rows*cols` fits in `Integer.MAX_VALUE`, yet Java can run out of RAM at far smaller counts. Real systems must enforce memory caps matching machine limits.
 
-## 5. DFS và flood fill: tìm vùng liên thông
+## 5. DFS and Flood Fill: Finding Connected Regions
 
-Nếu mục tiêu là “bao nhiêu **vùng đất** tách biệt?” hoặc “đánh dấu toàn bộ ô trong một vùng”, **DFS** là lựa chọn tự nhiên.
+If the goal is "how many separate **land regions**?" or "mark every cell in a region," **DFS** is a natural choice.
 
-Định nghĩa thành phần liên thông trên lưới vô hướng:
+Definition of a connected component on an undirected grid:
 
-> Một tập ô đi được là một **thành phần liên thông** nếu từ bất kỳ ô nào trong tập có thể tới các ô còn lại bằng các cạnh di chuyển được phép, và không có cạnh từ tập đó sang một ô đi được nằm ngoài tập.
+> A set of walkable cells is a **connected component** if any cell in the set can reach every other cell in the set via allowed movement edges, and no edge leads from that set to a walkable cell outside it.
 
-**Thuật toán:**
+**Algorithm:**
 
-1. Duyệt mọi ô.
-2. Nếu ô là đất và **chưa thăm**, tăng số thành phần.
-3. Từ ô đó, chạy DFS để đánh dấu **toàn bộ ô đất trong cùng thành phần**.
-4. Tiếp tục quét; ô nào đã thăm thì không tạo thành phần mới.
+1. Iterate through all cells.
+2. If a cell is land and **unvisited**, increment component count.
+3. From that cell, run DFS to mark **all land cells in the same component**.
+4. Continue scanning; already-visited cells do not start new components.
 
-### 5.1. DFS đệ quy hay DFS dùng stack?
+### 5.1. Recursive DFS or Stack-Based DFS?
 
-DFS đệ quy rất gọn, nhưng trên một vùng lớn gồm hàng triệu ô nối thành một đường dài, stack đệ quy Java có thể **tràn** (`StackOverflowError`).
+Recursive DFS is concise, yet on a huge region of millions of cells forming a long winding path, Java's call stack can **overflow** (`StackOverflowError`).
 
-Với lưới lớn, DFS **lặp bằng `ArrayDeque` như stack** thường an toàn hơn:
+For large grids, **iterative DFS using `ArrayDeque` as a stack** is safer:
 
 ```text
 visited[start] = true
 stack.push(start)
 
-while stack chưa rỗng:
+while stack not empty:
     u = stack.pop()
-    for v trong neighbors(u):
-        if v hợp lệ và chưa thăm:
+    for v in neighbors(u):
+        if v is valid and unvisited:
             visited[v] = true
             stack.push(v)
 ```
 
-**Đánh dấu ngay khi push** giúp một ô không bị thêm vào stack nhiều lần do nhiều đường đi khác nhau.
+**Marking right on push** prevents a cell from being pushed onto the stack multiple times via different paths.
 
-### 5.2. BFS cũng đếm vùng được không?
+### 5.2. Can BFS Also Count Regions?
 
-Có. Để đánh dấu một thành phần, BFS và DFS đều duyệt toàn bộ những ô đi được từ nguồn; **số thành phần giống nhau** nếu dùng **cùng định nghĩa cạnh** và không có lỗi visited. Lựa chọn stack/queue ảnh hưởng thứ tự, không ảnh hưởng tập ô tới được.
+Yes. For marking a component, both BFS and DFS visit every cell reachable from the start; **component counts are identical** under the **same edge definition** and proper `visited` logic. Choosing stack vs. queue affects order, not the reachable cell set.
 
-## 6. Java 17: đếm thành phần theo 4 hoặc 8 hướng bằng DFS lặp
+## 6. Java 17: Counting 4-Way or 8-Way Components Using Iterative DFS
 
-Lưu thành **GridComponentsDfsDemo.java**:
+Save as **GridComponentsDfsDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -516,7 +516,7 @@ public class GridComponentsDfsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 GridComponentsDfsDemo.java
@@ -532,61 +532,61 @@ All blocked: 0
 One land cell: 1
 ```
 
-### 6.1. Chứng minh số vùng là đúng
+### 6.1. Proof That Region Count Is Correct
 
-Mỗi lần vòng quét thấy một ô đất chưa thăm, ô đó **không** nằm trong bất kỳ thành phần nào đã duyệt trước; nếu có, DFS của thành phần cũ đã thăm nó. Vì vậy ta tăng bộ đếm **đúng một lần** cho thành phần mới.
+Each time the scan encounters an unvisited land cell, it **does not** lie in any previously traversed component; otherwise that prior DFS would have visited it. Thus we increment the counter **once** for a new component.
 
-DFS từ ô đó đánh dấu **mọi ô đất tới được** theo những hướng được phép, không đánh dấu ô tường hoặc ô ngoài lưới. Do đó không bỏ sót ô nào của thành phần và không đi sang thành phần khác.
+DFS from that cell marks **every land cell reachable** along permitted directions, never marking walls or out-of-bounds cells. Thus no cell of the component is missed and no other component is entered.
 
-Lặp lại cho tới hết lưới ⇒ số lần bắt đầu DFS là số thành phần liên thông.
+Repeating across the grid ⇒ number of DFS starts equals number of connected components.
 
-### 6.2. Độ phức tạp
+### 6.2. Complexity
 
-- Thời gian: **`O(R*C)`** vì mỗi ô được đánh dấu tối đa một lần, mỗi ô kiểm tối đa 8 hàng xóm (một hằng số).
-- Bộ nhớ: **`O(R*C)`** trong trường hợp xấu cho `seen` và stack.
+- Time: **`O(R*C)`** because each cell is marked at most once and checks at most 8 neighbors (a constant).
+- Space: **`O(R*C)`** worst case for `seen` and stack.
 
-Nếu chỉ cần số vùng, **không cần** lưu danh sách ô của từng vùng. Nếu cần diện tích mỗi vùng, có thể tăng `area` khi pop mỗi ô, rồi lưu diện tích sau khi DFS kết thúc.
+If only region count is needed, **no** per-region cell list is required. If each region's area is needed, increment `area` upon popping each cell and record `area` when DFS finishes.
 
-## 7. BFS nhiều nguồn: khoảng cách đến nguồn gần nhất
+## 7. Multi-Source BFS: Distance to the Nearest Source
 
-**Multi-source BFS** là BFS bắt đầu đồng thời từ **nhiều đỉnh nguồn**.
+**Multi-source BFS** is BFS starting simultaneously from **multiple source vertices**.
 
-Ví dụ: với lưới nhị phân, mọi ô chứa `0` được coi là nguồn. Với mỗi ô chứa `1`, tìm số bước 4 hướng ít nhất tới **ô 0 gần nhất**.
+Example: on a binary grid, every `0` cell is a source. For every `1` cell, find the minimum 4-directional steps to the **nearest `0`**.
 
-Thay vì chạy BFS riêng từ **từng ô 1** hoặc **từng ô 0**, ta:
+Rather than running separate BFS passes from **each `1`** or **each `0`**, we:
 
-1. Đặt `dist=0` cho **tất cả ô nguồn 0**.
-2. Đưa **tất cả nguồn** vào cùng queue ban đầu.
-3. Chạy BFS một lần như thường.
-4. Lần đầu một ô chưa được thăm, gán `dist[neighbor]=dist[current]+1`.
+1. Set `dist=0` for **all `0` source cells**.
+2. Push **all sources** into the same initial queue.
+3. Run BFS once as usual.
+4. When first visiting an unvisited cell, set `dist[neighbor]=dist[current]+1`.
 
-**Vì sao đúng?** Có thể tưởng tượng thêm một **siêu nguồn** nối với tất cả nguồn gốc bằng cạnh chi phí 0. BFS đồng thời từ mọi nguồn tương đương lan tỏa từng lớp khoảng cách từ **tập nguồn**; mỗi ô nhận khoảng cách nhỏ nhất tới một nguồn bất kỳ.
+**Why is this correct?** Imagine a **super-source** connected to all original sources with 0-cost edges. Simultaneous BFS from all sources expands distance layers from the **source set**; each cell receives the minimum distance to any source.
 
-### 7.1. Ví dụ
+### 7.1. Example
 
 ```text
-Lưới:
+Grid:
 0 0 0
 0 1 0
 1 1 1
 
-Khoảng cách gần ô 0 nhất:
+Distance to nearest 0:
 0 0 0
 0 1 0
 1 2 1
 ```
 
-Ô giữa hàng cuối (chỉ số `(2,1)`) cách ô 0 gần nhất **2 bước**; các ô `(2,0)` và `(2,2)` cách 1 bước.
+The middle cell on the bottom row (index `(2,1)`) is **2 steps** from the nearest 0; cells `(2,0)` and `(2,2)` are 1 step away.
 
-### 7.2. Nếu không có nguồn?
+### 7.2. What If There Are No Sources?
 
-Nếu lưới **không có ô 0**, queue ban đầu rỗng. Không ô nào có thể có khoảng cách đến nguồn 0, nên có thể trả **`-1` ở mọi ô** (theo hợp đồng lựa chọn).
+If a grid has **no `0` cells**, the initial queue is empty. No cell can have a distance to a `0`, so we can return **`-1` everywhere** (by chosen contract).
 
-Điều này khác với việc trả 0 vì “không cần di chuyển”: 0 chỉ phù hợp nếu **đỉnh đã là nguồn**. Không tồn tại nguồn nghĩa là truy vấn khoảng cách **không có đích hợp lệ**.
+This differs from returning 0 for "no move needed": 0 applies only if **the vertex itself is already a source**. Having no sources means the distance query **has no valid destination**.
 
-## 8. Java 17: Multi-source BFS trên lưới nhị phân
+## 8. Java 17: Multi-Source BFS on a Binary Grid
 
-Lưu thành **MultiSourceGridBfsDemo.java**:
+Save as **MultiSourceGridBfsDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -674,7 +674,7 @@ public class MultiSourceGridBfsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 MultiSourceGridBfsDemo.java
@@ -690,60 +690,60 @@ Stdout:
 No sources: -1
 ```
 
-**Tính đúng:** mọi ô nguồn có khoảng cách 0 và được đưa vào queue trước các ô không phải nguồn; các lần mở rộng sau đó đi theo số bước tăng dần. Một ô được gán khi được phát hiện đầu tiên, đúng khoảng cách nhỏ nhất tới tập nguồn.
+**Correctness:** every source cell has distance 0 and enters the queue ahead of non-source cells; subsequent expansions proceed by increasing step count. Each cell is assigned on first discovery, matching minimum distance to the source set.
 
-**Độ phức tạp:** `O(R*C)` thời gian và `O(R*C)` bộ nhớ. So với chạy nhiều BFS độc lập, multi-source BFS loại bỏ phần việc lặp của những vùng gần nhau.
+**Complexity:** `O(R*C)` time and `O(R*C)` space. Compared to running many separate BFS passes, multi-source BFS eliminates redundant overlapping work.
 
-**Phân biệt với lưới tường:** demo này cho phép đi qua cả ô `0` và `1`, bởi `1` không phải tường mà là ô cần tính khoảng cách. Nếu bài là **lửa lan qua các ô trống nhưng không qua tường**, phải thêm điều kiện ô đi được vào bước sinh hàng xóm.
+**Distinction from obstacle grids:** this demo allows passing through both `0` and `1` cells, because `1` is not a wall—it is a cell needing distance. For **fire spreading through open cells without crossing walls**, add walkability checks when generating neighbors.
 
-## 9. Đồ thị được sinh ngầm: không gian trạng thái không phải tọa độ
+## 9. Implicitly Generated Graphs: Non-Coordinate State Spaces
 
-Bây giờ xét một ổ khóa bốn bánh, mỗi bánh là chữ số `0..9`. Trạng thái ban đầu `"0000"`, muốn tới trạng thái đích, nhưng một số mã bị khóa (*deadends*) không được đi qua.
+Now consider a four-wheel combination lock, each wheel showing digits `0..9`. Starting from `"0000"`, we want to reach a target state, while certain forbidden codes (*deadends*) cannot be entered.
 
-Mỗi thao tác hợp lệ:
+Each valid move:
 
-- Chọn **một** trong bốn bánh.
-- Tăng hoặc giảm **1**, tính vòng `0↔9`.
-- Mỗi lần xoay chỉ tốn **một bước**.
+- Pick **one** of the four wheels.
+- Increment or decrement by **1**, wrapping `0↔9`.
+- Each turn costs **one step**.
 
-Một trạng thái `"1234"` có tối đa **8 hàng xóm**: hai hướng cho mỗi bánh, miễn trạng thái mới không bị cấm.
+A state `"1234"` has up to **8 neighbors**: two directions for each wheel, provided the new state is not forbidden.
 
-### 9.1. Mô hình đồ thị
+### 9.1. Graph Model
 
-- Đỉnh: mọi chuỗi 4 ký tự chữ số, có tối đa `10^4 = 10.000` trạng thái.
-- Cạnh: hai trạng thái khác nhau do xoay đúng **một bánh** đúng một đơn vị, theo modulo 10.
-- Các mã bị cấm không được tới, kể cả mã bắt đầu hoặc mã đích.
-- Trọng số mọi cạnh là 1.
+- Vertices: all 4-digit strings, up to `10^4 = 10,000` states.
+- Edges: pairs differing by rotating **one wheel** by one step modulo 10.
+- Forbidden codes cannot be visited, including if start or target is forbidden.
+- Every edge weight is 1.
 
-Cần tìm số lần xoay ít nhất từ `"0000"` đến đích ⇒ **BFS trên đồ thị sinh ngầm** là lựa chọn đúng.
+Finding minimum turns from `"0000"` to target ⇒ **BFS on an implicit graph** is the right choice.
 
-Không cần tạo danh sách gồm 10.000 đỉnh và 80.000 cạnh trước. Từ một mã, sinh 8 mã hàng xóm ngay trong lúc duyệt.
+There is no need to pre-build 10,000 vertices and 80,000 edges. From any code, generate its 8 neighbor codes on the fly during traversal.
 
-### 9.2. Mã hóa trạng thái
+### 9.2. State Encoding
 
-Vì luôn có **bốn chữ số**, ta có thể dùng số nguyên `0..9999`. Mã `"0007"` được lưu là số nguyên `7`; khi sinh hàng xóm, ta vẫn coi nó là cấu hình bốn bánh có các chữ số hàng nghìn, trăm, chục, đơn vị.
+Because there are always **four digits**, we can use integers `0..9999`. Code `"0007"` is stored as integer `7`; when generating neighbors, we still treat it as four wheels for thousands, hundreds, tens, and ones digits.
 
-Với trọng số vị trí `place ∈ {1,10,100,1000}`:
+With place weights `place ∈ {1,10,100,1000}`:
 
 `digit = (state / place) % 10`.
 
-Tăng một bánh:
+Incrementing a wheel:
 
 `newDigit = (digit+1)%10`.
 
-Giảm một bánh:
+Decrementing a wheel:
 
 `newDigit = (digit+9)%10`.
 
-Mã mới:
+New code:
 
 `next = state + (newDigit-digit)*place`.
 
-Tất cả các phép tính trên nằm trong miền số nguyên 0..9999. **Không dùng `String.valueOf(state)` làm mã bốn ký tự** nếu muốn so sánh trực tiếp với các chuỗi có số 0 đầu; cần định dạng đủ bốn chữ số hoặc giữ quy ước số nguyên nội bộ nhất quán.
+All arithmetic stays within integers `0..9999`. **Never use `String.valueOf(state)` as a four-character code** when comparing against strings with leading zeros; either zero-pad to four digits or maintain a consistent integer convention internally.
 
-## 10. Java 17: BFS cho ổ khóa bốn bánh
+## 10. Java 17: BFS for a Four-Wheel Combination Lock
 
-Lưu thành **ImplicitLockBfsDemo.java**:
+Save as **ImplicitLockBfsDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -834,7 +834,7 @@ public class ImplicitLockBfsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 ImplicitLockBfsDemo.java
@@ -850,135 +850,135 @@ Blocked start: -1
 Sealed start: -1
 ```
 
-### 10.1. Giải thích
+### 10.1. Explanation
 
-Trong ví dụ thứ nhất, BFS tìm đường dài **6 lượt xoay** từ `"0000"` đến `"0202"` mà không đi vào năm mã cấm.
+In the first example, BFS finds a **6-turn** path from `"0000"` to `"0202"` avoiding the five forbidden codes.
 
-Nếu đích chính là `"0000"` và `"0000"` không bị cấm, đáp án là **0**. Nếu `"0000"` bị cấm, không có trạng thái xuất phát hợp lệ, trả **-1**.
+If target is `"0000"` itself and `"0000"` is not forbidden, the answer is **0**. If `"0000"` is forbidden, there is no valid starting state, returning **-1**.
 
-Ở ví dụ `sealed`, **toàn bộ 8 hàng xóm** của `"0000"` đều nằm trong danh sách cấm; BFS không thể đi đâu, trả **-1**.
+In `sealed`, **all 8 neighbors** of `"0000"` are forbidden; BFS cannot move anywhere, returning **-1**.
 
-### 10.2. Độ phức tạp và visited
+### 10.2. Complexity and Visited
 
-Có tối đa `V=10^4` trạng thái, mỗi trạng thái sinh đúng 8 ứng viên, nên:
+There are at most `V=10^4` states, each generating 8 candidates, so:
 
-- Thời gian `O(V+E)`, với `E<=8V` cạnh có hướng ⇒ cỡ `O(8×10^4)` thao tác sinh hàng xóm ở mức mô hình.
-- Bộ nhớ `O(V)` cho `dist`, `forbidden` và queue.
+- Time `O(V+E)` with `E<=8V` directed edges ⇒ roughly `O(8×10^4)` neighbor operations at model level.
+- Space `O(V)` for `dist`, `forbidden`, and queue.
 
-BFS chỉ đánh dấu mã khi **enqueuing**, nên mỗi mã hợp lệ được đưa vào queue tối đa một lần.
+BFS marks codes only when **enqueuing**, so each valid code enters the queue at most once.
 
-Với khóa b bánh và a chữ số mỗi bánh, không gian có **`a^b`** cấu hình; mỗi cấu hình có tối đa `2b` hàng xóm. Khi b tăng, lưu mảng trực tiếp theo mã có thể không còn khả thi, cần `HashSet` visited, mã hóa phù hợp hoặc thuật toán tìm kiếm khác.
+With a lock of b wheels and a digits per wheel, the space has **`a^b`** configurations, each with up to `2b` neighbors. As b grows, direct indexing arrays become infeasible; you need a `HashSet` visited set, compact encoding, or different search algorithms.
 
-## 11. Khi tọa độ không đủ làm trạng thái
+## 11. When Coordinates Alone Are Not Enough for State
 
-Nhiều bài lưới có quy tắc phụ thuộc **lịch sử hợp lệ đã tích lũy**. Khi đó cùng một ô `(r,c)` có thể phải được thăm **nhiều lần với trạng thái phụ khác nhau**.
+Many grid problems depend on **accumulated valid history**. Then the same cell `(r,c)` may need to be visited **multiple times with different auxiliary states**.
 
-### 11.1. Lưới có cửa và chìa khóa
+### 11.1. Grids with Doors and Keys
 
-Giả sử:
+Suppose:
 
-- `a` là chìa khóa A.
-- `A` là cửa chỉ đi qua khi đã nhặt chìa khóa A.
-- Có k loại chìa khóa.
+- `a` is key A.
+- `A` is a door passable only after picking up key A.
+- There are k key types.
 
-Trạng thái nên là:
+The state should be:
 
 `(r,c,mask)`,
 
-trong đó bit thứ j của `mask` nói đã có chìa khóa j hay chưa.
+where bit j of `mask` records whether key j has been collected.
 
-Khi vào ô chứa chìa khóa j:
+When stepping onto key j:
 
 `newMask = mask | (1 << j)`.
 
-Khi xét ô chứa cửa j, chỉ cho đi nếu:
+When checking door j, allow entry only if:
 
 `(mask & (1 << j)) != 0`.
 
-**Sai lầm:** dùng `visited[r][c]` một lần cho mọi mask. Có thể đến ô đó **trước khi nhặt chìa khóa**, rồi sau khi nhặt chìa khóa quay lại nhưng bị visited cũ chặn, khiến không mở được cửa.
+**Mistake:** using one `visited[r][c]` across all masks. You might pass `(r,c)` **before picking up a key**, then return after picking up the key only to be blocked by old `visited`, missing the solution.
 
-Phải dùng `visited[r][c][mask]` hoặc tập trạng thái đã thăm chứa **cả tọa độ và mask**.
+Use `visited[r][c][mask]` or a visited set keyed on **both coordinates and mask**.
 
-Với R hàng, C cột và k chìa khóa, số trạng thái khả dĩ tối đa khoảng:
+With R rows, C columns, and k keys, maximum possible states are:
 
 `R*C*2^k`.
 
-BFS trên mỗi cạnh một bước có thời gian và bộ nhớ `O(R*C*2^k)` với 4 hướng và không gian trạng thái đầy đủ, trong điều kiện thao tác mask hằng số. Đây là một trường hợp **bùng nổ không gian trạng thái**.
+Unit-cost BFS takes `O(R*C*2^k)` time and space for 4-way movement and full state space, assuming constant-time mask operations. This is an example of **state-space explosion**.
 
-### 11.2. Lưới có thời điểm chẵn/lẻ
+### 11.2. Grids with Even/Odd Time Parity
 
-Nếu cửa đổi trạng thái theo **chẵn/lẻ của thời gian**, điều kiện đi từ cùng một ô có thể khác ở thời điểm t chẵn và t lẻ. Nếu quy tắc chỉ phụ thuộc t mod 2, trạng thái cần:
+If doors toggle by **even/odd time**, moves from the same cell differ at even t vs. odd t. When rules depend only on `t mod 2`, state needs:
 
-`(r,c,parity)` với `parity ∈ {0,1}`.
+`(r,c,parity)` with `parity ∈ {0,1}`.
 
-Một ô có thể cần được thăm ở **cả hai parity**, và BFS đánh dấu theo cả `(r,c,parity)`.
+A cell may need to be visited at **both parities**, and BFS marks `(r,c,parity)`.
 
-Nếu có thao tác **đợi một lượt**, nó cũng là một cạnh trạng thái cần được sinh đúng cách. Không thêm hành động đợi nếu đề không cho phép.
+If **waiting one turn** is allowed, that is also a state transition to generate properly. Do not add a wait action unless the problem permits it.
 
-### 11.3. Vị trí và hướng nhìn
+### 11.3. Position and Facing Direction
 
-Robot có thể đi thẳng hoặc quay trái/phải; từ cùng ô nhưng đang hướng Bắc khác với đang hướng Đông. Trạng thái:
+A robot can move straight or turn left/right; standing at the same cell facing North differs from facing East. State:
 
 `(r,c,direction)`.
 
-Nếu mỗi hành động tốn một đơn vị, dùng BFS. Nếu đi thẳng, quay hoặc phá tường có chi phí khác nhau, cần thuật toán đường ngắn nhất phù hợp.
+If every action costs one unit, use BFS. If moving forward, turning, or breaking walls have different costs, use an appropriate shortest-path algorithm.
 
-### 11.4. Quy tắc đủ thông tin
+### 11.4. State Sufficiency Rule
 
-Một trạng thái phải chứa **đủ thông tin để xác định tập hành động hợp lệ và chi phí chuyển tiếp**, không cần biết toàn bộ lịch sử nếu phần lịch sử đó không còn ảnh hưởng tương lai.
+A state must contain **enough information to determine valid actions and transition costs**, without tracking full history if older details no longer affect the future.
 
-Đây là nguyên tắc *Markov/state sufficiency*: hai lịch sử có thể gộp thành một trạng thái nếu từ đó chúng có cùng những lựa chọn tương lai **liên quan đến mục tiêu** và cùng trạng thái chi phí cần thiết.
+This is the *Markov / state sufficiency* principle: two histories can merge into one state if from that point onward they share identical **goal-relevant** future choices and needed cost state.
 
-Gộp quá mạnh làm mất nghiệm; giữ quá nhiều thông tin làm nổ không gian trạng thái.
+Merging too aggressively loses solutions; keeping too much history blows up the state space.
 
-## 12. Khi BFS thường không còn đúng: trọng số trên cạnh
+## 12. When Ordinary BFS Stops Working: Weighted Edges
 
-BFS bằng FIFO tìm đường có **ít cạnh nhất**, đúng với bài mọi bước chi phí 1. Nếu đi vào ô có phí khác nhau, số bước và tổng chi phí có thể không cùng tối ưu.
+FIFO BFS finds the path with the **fewest edges**, valid when every move costs 1. When cells have different entry costs, step count and total cost may no longer align.
 
-Ví dụ từ S đến E có hai đường:
+For example, from S to E there are two paths:
 
-- Đường ngắn 2 bước nhưng tổng phí 10.
-- Đường dài 5 bước nhưng tổng phí 3.
+- A short 2-step path costing 10 total.
+- A longer 5-step path costing 3 total.
 
-BFS thường có thể chọn đường 2 bước, **không tối ưu chi phí 3**.
+Ordinary BFS picks the 2-step path, **failing to minimize cost 3**.
 
-Chọn thuật toán dựa trên trọng số:
+Choose algorithm by edge weights:
 
-| Quy tắc chi phí cạnh | Thuật toán phù hợp |
+| Edge Cost Rule | Appropriate Algorithm |
 |---|---|
-| Mọi cạnh bằng 1 | BFS |
-| Mọi cạnh cùng chi phí dương cố định | BFS theo số bước, nhân chi phí nếu cần |
-| Chi phí chỉ **0 hoặc 1** | **0-1 BFS** bằng deque |
-| Trọng số không âm bất kỳ | **Dijkstra** với priority queue |
-| Có cạnh âm và không có chu trình âm tới đích | Cần thuật toán khác như Bellman–Ford hoặc cấu trúc đặc biệt; Dijkstra không đảm bảo |
-| Đồ thị có thứ tự topo / DAG | DP đường đi theo topo có thể phù hợp, kể cả trọng số âm nếu DAG |
+| All edges equal 1 | BFS |
+| All edges have the same fixed positive cost | Step-count BFS, multiply cost if needed |
+| Costs only **0 or 1** | **0-1 BFS** with deque |
+| Arbitrary non-negative weights | **Dijkstra** with priority queue |
+| Negative edges with no negative cycle to target | Use Bellman–Ford or specialized structure; Dijkstra is not guaranteed |
+| DAG / topological order | Topological DP works, even with negative weights on a DAG |
 
-**DFS không tự đảm bảo đường ngắn nhất**, ngay cả khi mọi cạnh giá 1, vì nó có thể đi sâu theo một đường dài trước đường ngắn.
+**DFS never guarantees shortest paths**, even with all edges costing 1, because it can descend along a long path ahead of a short one.
 
-### 12.1. Chi phí theo ô hay theo cạnh?
+### 12.1. Cost per Cell vs. Cost per Edge?
 
-Trong ví dụ 0-1 BFS dưới đây, **chi phí của cạnh u→v bằng giá trị ô v**: đi vào ô 0 tốn 0, đi vào ô 1 tốn 1. Chi phí ô bắt đầu **không** được tính vì không có bước đi **vào** nó.
+In the 0-1 BFS example below, **the cost of edge `u→v` equals cell `v`'s value**: entering a 0-cell costs 0, entering a 1-cell costs 1. The starting cell's cost is **not** counted because no move enters it.
 
-Đề khác có thể quy định phí khi **rời ô**, phí cho cả ô nguồn, hoặc phí cho hành động thay vì ô; phải thay quan hệ chuyển cho đúng hợp đồng.
+Other problems may charge when **leaving** a cell, charge the start cell too, or charge per action rather than per cell; adjust the transition cost relation to match the specification.
 
-## 13. 0-1 BFS: dùng deque thay cho priority queue
+## 13. 0-1 BFS: Using a Deque Instead of a Priority Queue
 
-Khi mọi cạnh có trọng số **0 hoặc 1**, thuật toán **0-1 BFS** dùng một `Deque` hai đầu:
+When every edge has weight **0 or 1**, **0-1 BFS** uses a double-ended `Deque`:
 
-1. `dist[source]=0`, đưa source vào deque.
-2. Lấy trạng thái ở **đầu deque**.
-3. Với cạnh `u→v` có phí `w∈{0,1}`, thử `candidate=dist[u]+w`.
-4. Nếu candidate nhỏ hơn `dist[v]`, cập nhật dist:
-   - Nếu `w=0`, đưa v vào **đầu deque**.
-   - Nếu `w=1`, đưa v vào **cuối deque**.
+1. `dist[source]=0`, push source into the deque.
+2. Pop a state from the **front of the deque**.
+3. For edge `u→v` with cost `w∈{0,1}`, compute `candidate=dist[u]+w`.
+4. If `candidate < dist[v]`, update `dist`:
+   - If `w=0`, push v to the **front of the deque**.
+   - If `w=1`, push v to the **back of the deque**.
 
-**Trực giác:** một cạnh phí 0 không làm tăng khoảng cách nên cần ưu tiên xử lý ngay; cạnh phí 1 nằm sau những trạng thái có khoảng cách hiện tại thấp hơn.
+**Intuition:** a 0-cost edge adds no distance and should be processed immediately; 1-cost edges wait behind states at lower current distances.
 
-Đây không phải BFS thường vì **một đỉnh có thể được cải thiện khoảng cách sau lần phát hiện đầu**. Vì thế không được khóa visited vĩnh viễn ngay ở lần enqueue đầu tiên như BFS không trọng số. Dùng điều kiện **relax nếu tìm được khoảng cách nhỏ hơn**, kết hợp bỏ entry cũ nếu muốn.
+This is not plain BFS because **a vertex's distance can still be improved after first discovery**. Therefore, never permanently lock `visited` on first enqueue as in unweighted BFS. Relax **whenever a smaller distance is found**, skipping stale entries if desired.
 
-### 13.1. Ví dụ chỉ ra khác biệt
+### 13.1. Example Highlighting the Difference
 
-Lưới phí khi bước **vào** ô:
+Grid of **entry** costs:
 
 ```text
 0 1 1
@@ -986,25 +986,25 @@ Lưới phí khi bước **vào** ô:
 0 0 0
 ```
 
-Nguồn `(0,0)`, đích `(0,2)`.
+Source `(0,0)`, target `(0,2)`.
 
-Đường ít bước nhất đi ngang hàng đầu:
+Fewest-step path straight across the top row:
 
 `(0,0)→(0,1)→(0,2)`
 
-chỉ **2 bước**, nhưng tổng phí `1+1=2`.
+takes only **2 steps**, yet total cost is `1+1=2`.
 
-Một đường nhiều bước hơn:
+A longer path in steps:
 
 `(0,0)→(1,0)→(2,0)→(2,1)→(2,2)→(1,2)→(0,2)`
 
-gồm 6 bước nhưng chỉ đi vào **một ô phí 1** là đích `(0,2)`, nên tổng phí **1**. Đáp án tối ưu theo chi phí là **1**.
+takes 6 steps yet enters **only one cost-1 cell**, target `(0,2)`, for total cost **1**. Optimal cost is **1**.
 
-BFS thường theo số bước và 0-1 BFS **trả lời hai câu hỏi khác nhau**.
+Step-count BFS and 0-1 BFS **answer two different questions**.
 
-## 14. Java 17: 0-1 BFS trên lưới chi phí 0/1
+## 14. Java 17: 0-1 BFS on a 0/1-Cost Grid
 
-Lưu thành **ZeroOneGridBfsDemo.java**:
+Save as **ZeroOneGridBfsDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -1052,14 +1052,14 @@ public class ZeroOneGridBfsDemo {
         Arrays.fill(dist, Integer.MAX_VALUE);
 
         ArrayDeque<State> deque = new ArrayDeque<>();
-        dist[0] = 0; // Bắt đầu tại (0,0), không tính phí ô nguồn.
+        dist[0] = 0; // Start at (0,0), no entry cost for source.
         deque.addFirst(new State(0, 0));
 
         while (!deque.isEmpty()) {
             State state = deque.removeFirst();
             int id = state.id();
 
-            // Bỏ entry cũ nếu đã tìm được khoảng cách tốt hơn.
+            // Skip stale entry if a better distance was already found.
             if (state.distance() != dist[id]) {
                 continue;
             }
@@ -1112,7 +1112,7 @@ public class ZeroOneGridBfsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 ZeroOneGridBfsDemo.java
@@ -1127,430 +1127,430 @@ Single row: 2
 Start equals target: 0
 ```
 
-### 14.1. Vì sao dùng record `State(id,distance)`?
+### 14.1. Why Use `record State(id,distance)`?
 
-Khi `dist[v]` được cải thiện, một entry cũ của v có thể vẫn nằm trong deque. Record giữ **snapshot khoảng cách khi enqueue**. Khi lấy ra, nếu `state.distance()!=dist[id]`, entry đã lỗi thời và bị bỏ.
+When `dist[v]` improves, an older entry for v may still sit in the deque. The record captures a **distance snapshot at enqueue time**. Upon popping, if `state.distance()!=dist[id]`, that entry is outdated and skipped.
 
-Đây là kỹ thuật giúp dễ lập luận về các lần relax; khác với BFS trọng số 1 nơi mỗi ô chỉ được enqueue **một lần**.
+This makes reasoning about relaxations clean, unlike unit-weight BFS where each cell is enqueued **once**.
 
-### 14.2. Tính đúng và độ phức tạp
+### 14.2. Correctness and Complexity
 
-Với trọng số chỉ 0/1, deque tổ chức các ứng viên theo mức khoảng cách tăng không quá 1 ở lân cận, tương tự Dijkstra nhưng không cần heap so khóa tổng quát. Mỗi phép relax đặt đỉnh theo đúng đầu/cuối dựa trên trọng số; khi không còn relax có lợi, `dist` thỏa điều kiện đường ngắn nhất.
+With 0/1 weights, the deque keeps candidates ordered by distances differing by at most 1 across adjacent waves, akin to Dijkstra without needing a general heap. Each relaxation places the vertex at the front or back according to edge weight; once no beneficial relaxation remains, `dist` satisfies shortest-path optimality.
 
-Trong mô hình chuẩn 0-1 BFS, tổng thời gian **`O(V+E)`** và bộ nhớ `O(V+E)` theo cách lưu queue snapshot trong trường hợp xấu; trên lưới bốn hướng có `V=RC`, `E<=4RC`, nên thường viết **`O(RC)`** thời gian và không gian phụ tuyến tính theo số ô. Bộ nhớ riêng `dist` là `O(RC)`.
+In standard 0-1 BFS, total time is **`O(V+E)`** and worst-case space for queue snapshots is `O(V+E)`; on a 4-way grid with `V=RC`, `E<=4RC`, this is commonly stated as **`O(RC)`** time and linear auxiliary space in cell count. `dist` alone takes `O(RC)`.
 
-**Giới hạn:** code dùng `int` cho khoảng cách, phù hợp lưới nhỏ/thông thường. Một ứng dụng hỗ trợ lưới cực lớn phải kiểm tra nguy cơ tràn chỉ số, chi phí và thiếu RAM. Giá trị chỉ **0/1** mới cho phép dùng deque theo quy tắc này; nếu phí có giá trị 2, 7, ... thì dùng Dijkstra hoặc kỹ thuật riêng được chứng minh.
+**Limitation:** the code uses `int` for distances, fitting small/normal grids. Applications supporting massive grids must guard against index/cost overflow and RAM exhaustion. Only **0/1** costs allow this deque rule; weights like 2, 7, ... require Dijkstra or another proven technique.
 
-## 15. Sinh hàng xóm ngầm một cách an toàn
+## 15. Generating Implicit Neighbors Safely
 
-Một hàm sinh hàng xóm tốt phải thỏa ba đặc tính:
+A good neighbor generator satisfies three properties:
 
-1. **Không bỏ sót:** mọi chuyển hợp lệ theo đề đều được sinh.
-2. **Không sinh sai:** mọi chuyển được xử lý thực sự phù hợp điều kiện biên và luật.
-3. **Nhất quán với state:** nếu chi phí hoặc hành động phụ thuộc chìa khóa, thời gian, hướng, v.v., trạng thái đầu vào phải chứa dữ liệu đó.
+1. **No omissions:** every valid transition under the problem rules is generated.
+2. **No invalid generation:** every processed transition obeys bounds and rules.
+3. **State consistency:** if costs or actions depend on keys, time, direction, etc., the input state includes that data.
 
-### 15.1. Không cần lưu edges nhưng vẫn phải tránh trùng state
+### 15.1. Avoiding Edge Storage Still Requires Avoiding Duplicate States
 
-Một trạng thái có thể được đạt qua nhiều đường, ví dụ một ô lưới có bốn hàng xóm đều có thể tiến vào. Không dựng danh sách kề không đồng nghĩa tránh được chu trình. Cần:
+A state can be reached along multiple paths—e.g., a grid cell can be entered from four neighbors. Not building an adjacency list does not eliminate cycles. You still need:
 
-- `visited` hoặc `dist==-1` trong BFS không trọng số.
-- `visited` khi push trong DFS đánh dấu vùng.
-- `dist` và relax theo chi phí khi cạnh có trọng số.
-- `Set<State>` nếu không có mã hóa mảng nhỏ, với `equals/hashCode` ổn định.
+- `visited` or `dist==-1` in unweighted BFS.
+- `visited` on push in region-marking DFS.
+- `dist` and cost relaxation when edges are weighted.
+- `Set<State>` with stable `equals/hashCode` when no compact array encoding exists.
 
-Nếu đồ thị trạng thái có hàng triệu/không giới hạn cấu hình, cần phân tích xem việc duyệt có **kết thúc** hay không trước khi dùng BFS/DFS một cách mù quáng.
+If the state graph has millions or unbounded configurations, verify whether traversal **terminates** before blindly running BFS/DFS.
 
-### 15.2. Không dùng `HashMap` với khóa bị sửa
+### 15.2. Never Use Mutated Keys in `HashMap`/`HashSet`
 
-Với trạng thái chứa mảng, nếu đưa một đối tượng có nội dung thay đổi vào `HashSet/HashMap` mà `equals/hashCode` phụ thuộc nội dung đó, rồi sửa mảng, việc tìm lại khóa có thể thất bại.
+If a state holds an array and you insert an object whose `equals/hashCode` depends on that array into a `HashSet/HashMap`, then mutate the array, lookups will fail.
 
-Có thể dùng:
+You can use:
 
-- Một `record State(int row,int col,int mask)` bất biến.
-- Số nguyên mã hóa state.
-- Chuỗi chuẩn hóa không bị sửa.
-- Một đối tượng key bất biến có triển khai `equals/hashCode` đúng.
+- An immutable `record State(int row,int col,int mask)`.
+- Integer-encoded states.
+- Unmutated canonical strings.
+- An immutable key object with proper `equals/hashCode`.
 
-**Cùng cấu hình phải có cùng key**; hai cấu hình ảnh hưởng tương lai khác nhau không được dùng cùng key.
+**Identical configurations must share the same key**; two configurations with different future capabilities must never share a key.
 
-### 15.3. Sinh chuyển trong đồ thị có hướng
+### 15.3. Generating Transitions in Directed Graphs
 
-Nếu từ A có thể sang B nhưng B **không thể** quay lại A, chỉ thêm cạnh A→B trong `neighbors(A)`. Không tự động thêm cạnh ngược vì “trông giống một lưới”, trừ khi đề xác nhận chuyển ngược cũng hợp lệ.
+If you can move from A to B yet B **cannot** return to A, generate only `A→B` in `neighbors(A)`. Never automatically add reverse transitions just because "it looks like a grid," unless the problem confirms reverse moves are valid.
 
-Ví dụ một ô mũi tên `>` chỉ cho đi sang phải, hoặc đường trượt dốc chỉ cho đi xuống, sẽ tạo đồ thị có hướng ngay trên lưới hình học.
+For example, an arrow cell `>` permitting movement only right, or a one-way downhill slope, creates a directed graph directly on a geometric grid.
 
-## 16. Độ phức tạp: tính theo trạng thái thật, không chỉ kích thước hình
+## 16. Complexity: Measure Actual States, Not Just Visual Dimensions
 
-Với lưới thường và số hướng cố định:
+For ordinary grids with constant directions:
 
-- Có tối đa `RC` đỉnh.
-- Mỗi đỉnh thử tối đa 4/8 hàng xóm.
-- BFS/DFS chạy **`O(RC)`** khi tất cả ô có thể tới được.
+- At most `RC` vertices.
+- Each vertex tries up to 4/8 neighbors.
+- BFS/DFS runs in **`O(RC)`** when all cells are reachable.
 
-Nhưng với lưới có trạng thái bổ sung:
+With expanded state dimensions:
 
-| Trạng thái | Số trạng thái có thể có |
+| State | Maximum Possible States |
 |---|---:|
 | `(r,c)` | `R*C` |
 | `(r,c,parity)` | `2*R*C` |
-| `(r,c,direction)` với 4 hướng | `4*R*C` |
-| `(r,c,mask)` với k chìa khóa | `R*C*2^k` |
-| `(r,c,remainingEnergy)` với E mức | `R*C*(E+1)` |
-| Khóa b bánh a chữ số | `a^b` |
+| `(r,c,direction)` with 4 directions | `4*R*C` |
+| `(r,c,mask)` with k keys | `R*C*2^k` |
+| `(r,c,remainingEnergy)` with E levels | `R*C*(E+1)` |
+| Lock with b wheels, a digits | `a^b` |
 
-Các con số là **chặn trên kích thước không gian**, không nhất thiết là số trạng thái thực sự đạt được từ nguồn.
+These numbers are **upper bounds on state-space size**, not necessarily the number of states actually reachable from the start.
 
-**Cảnh báo:** nếu `mask` có k lớn, `1<<k` có thể tràn số nguyên Java. Với k vượt kích thước bit sử dụng được, cần kiểu dữ liệu khác hoặc biểu diễn tập trạng thái thưa. Không cấp phát mảng `R*C*2^k` khi chưa ước lượng RAM và kiểm tra tràn.
+**Warning:** when k is large in `mask`, `1<<k` can overflow Java `int`. When k exceeds available bits, switch data types or use sparse state representations. Never allocate an array of size `R*C*2^k` without checking RAM limits and arithmetic overflow.
 
-### 16.1. Tại sao đôi khi dùng map thay vì mảng?
+### 16.1. Why Sometimes Use a Map Instead of an Array?
 
-Nếu phạm vi mã hóa nhỏ và dày (như 10.000 mã khóa), mảng `int[] dist` nhanh, đơn giản và tiết kiệm overhead.
+When the encoded range is small and dense (like 10,000 lock codes), an `int[] dist` array is fast, simple, and free of object overhead.
 
-Nếu trạng thái là chuỗi dài, cặp số lớn hoặc chỉ phần rất nhỏ của không gian có thể đạt, `HashMap<State,Integer>`/`HashSet<State>` có thể hợp lý hơn. Thời gian trung bình thao tác hash thường coi `O(1)` nhưng vẫn phụ thuộc chiều dài key, chất lượng hash và overhead bộ nhớ.
+When states are long strings, huge number pairs, or only a tiny fraction of the state space is reachable, `HashMap<State,Integer>`/`HashSet<State>` can be more practical. Average hash operations are typically `O(1)` yet depend on key length, hash quality, and memory overhead.
 
-### 16.2. Khi một tìm kiếm trên đồ thị vô hạn không dừng
+### 16.2. When Searches on Infinite Graphs Do Not Terminate
 
-Ví dụ phép chuyển từ số nguyên x được phép sang `x+1` và `x-1`, không có giới hạn miền và không có đích có thể đạt do ràng buộc khác. Một BFS không bị giới hạn có thể liên tục sinh trạng thái mới mãi mãi.
+For instance, integer transitions from x to `x+1` and `x-1` with no domain bounds and an unreachable target due to other constraints. An unbounded BFS keeps generating new states forever.
 
-Muốn dùng tìm kiếm toàn diện, cần chứng minh:
+Before using exhaustive search, prove one of:
 
-- Không gian trạng thái hữu hạn; **hoặc**
-- Có chặn tìm kiếm an toàn; **hoặc**
-- Có điều kiện dừng phù hợp với yêu cầu và tính đúng.
+- State space is finite; **or**
+- A safe search bound exists; **or**
+- A stopping condition preserves requirements and correctness.
 
-Một giới hạn `maxSteps` tự đặt có thể làm mất nghiệm nếu không được chứng minh hợp lệ.
+An arbitrary `maxSteps` cap can miss valid solutions unless proven sound.
 
-## 17. BFS hai chiều và tìm kiếm từ cả hai đầu
+## 17. Bidirectional BFS and Searching from Both Ends
 
-Nếu bài tìm **đường ngắn nhất giữa đúng hai đỉnh** trong một đồ thị **không trọng số, cạnh đảo chiều được**, có thể dùng **bidirectional BFS**:
+When finding the **shortest path between two specific vertices** in an **unweighted graph with reversible edges**, **bidirectional BFS** can be used:
 
-- Một BFS từ nguồn s.
-- Một BFS từ đích t theo **cạnh ngược**.
-- Khi hai vùng đã duyệt gặp nhau, ghép độ dài đường đi.
+- One BFS from source s.
+- One BFS from target t along **reversed edges**.
+- When the two explored regions meet, combine path lengths.
 
-Trên đồ thị vô hướng (lưới di chuyển đối xứng, khóa xoay lên/xuống đối xứng), điều này có thể giảm mạnh số trạng thái phải mở khi khoảng cách lớn và hệ số phân nhánh cao.
+On undirected graphs (symmetric grids, symmetric +/- lock turns), this can sharply reduce expanded states when distances are long and branching factors are high.
 
-### 17.1. Điều kiện quan trọng
+### 17.1. Key Conditions
 
-- Nếu đồ thị có hướng, tìm từ đích phải dùng **các cạnh ngược** chứ không chạy cùng luật thuận tùy tiện.
-- Nếu một bên chạm một đỉnh của bên kia, cần biết khoảng cách BFS hai bên và kiểm soát thứ tự mở rộng/lớp để kết luận đúng đường ngắn nhất.
-- Nếu bài có trọng số, không thể lấy bản bidirectional BFS thường áp nguyên xi.
-- Nếu các hành động có điều kiện phụ thuộc lịch sử, state của hai phía và cách ghép cần được chứng minh hợp lệ.
+- In directed graphs, searching backward from target must use **reversed edges**, not arbitrary forward rules.
+- When one side touches a vertex from the other side, you must track both BFS distances and control level-by-level expansion to conclude the true shortest path.
+- For weighted problems, standard unweighted bidirectional BFS cannot be applied directly.
+- When actions depend on history, states on both sides and the meeting/merging rule must be proven valid.
 
-Bidirectional BFS không phải lúc nào nhanh hơn: khi đích có vùng tiền nhiệm rất lớn hoặc sinh cạnh ngược khó, chi phí có thể cao hơn BFS một chiều.
+Bidirectional BFS is not always faster: if the target has a huge predecessor fan-in or reverse transitions are hard to generate, it can cost more than single-direction BFS.
 
-## 18. Tối ưu bộ nhớ và thời gian trên lưới lớn
+## 18. Optimizing Time and Space on Large Grids
 
-### 18.1. BitSet cho visited
+### 18.1. `BitSet` for `visited`
 
-`boolean[][]` hoặc `boolean[]` dễ đọc; `BitSet` có thể giảm bộ nhớ khi số ô lớn và mỗi trạng thái chỉ cần một bit. Dùng `id=r*C+c` làm chỉ số.
+`boolean[][]` or `boolean[]` is readable; `BitSet` cuts memory on huge grids needing just one bit per state, indexed by `id=r*C+c`.
 
-Nhưng BitSet không tự lưu khoảng cách hay parent; nếu cần đường đi ngắn nhất và truy vết, vẫn phải có cấu trúc tương ứng.
+However, `BitSet` does not store distances or parents; if shortest paths or reconstruction are required, you still need arrays for those.
 
-### 18.2. Dùng queue số nguyên thay vì tạo nhiều đối tượng
+### 18.2. Primitive Integer Queues Instead of Object Allocations
 
-`ArrayDeque<Integer>` có boxing và overhead. Khi kích thước lưới lớn và biết số trạng thái không vượt một giới hạn, có thể dùng `int[] queue` cùng hai con trỏ `head/tail` để giảm object allocations.
+`ArrayDeque<Integer>` incurs boxing overhead. For huge grids with a known state-count bound, an `int[] queue` with `head/tail` pointers avoids object allocations.
 
-BFS không trọng số với visited-on-enqueue đưa mỗi state vào queue tối đa một lần nên mảng queue kích thước V thường đủ. 0-1 BFS với cập nhật khoảng cách có thể có entry lặp, nên không tự dùng mảng queue V phần tử nếu chưa chứng minh giới hạn.
+Unweighted BFS with mark-on-enqueue inserts each state at most once, so a size-V queue array suffices. 0-1 BFS with distance updates can insert duplicate entries, so do not use a fixed size-V queue array without proving a bound.
 
-### 18.3. Không tạo cạnh trước khi duyệt
+### 18.3. Never Pre-Generate Edges Before Traversal
 
-Thay vì `List<Integer>[] adjacency` cho mọi ô, sinh tối đa 4 hoặc 8 cạnh từ tọa độ lúc cần. Điều này thường tiết kiệm bộ nhớ và ít công cấp phát, đặc biệt khi phần lớn lưới bị chặn hoặc không đạt được từ nguồn.
+Instead of building `List<Integer>[] adjacency` for every cell, generate up to 4 or 8 neighbors from coordinates on demand. This saves memory and allocation work, especially when most of the grid is blocked or unreachable.
 
-### 18.4. Chọn đúng cấu trúc frontier
+### 18.4. Choosing the Right Frontier Structure
 
-- **Queue** FIFO cho BFS.
-- **Stack** LIFO hoặc đệ quy cho DFS.
-- **Deque** hai đầu cho 0-1 BFS.
-- **PriorityQueue** theo khoảng cách cho Dijkstra.
+- **Queue** (FIFO) for BFS.
+- **Stack** (LIFO) or recursion for DFS.
+- **Deque** (double-ended) for 0-1 BFS.
+- **PriorityQueue** by distance for Dijkstra.
 
-Nhầm stack và queue có thể khiến câu trả lời **đường ngắn nhất** sai ngay cả khi visited và sinh hàng xóm đúng.
+Mixing up stacks and queues breaks **shortest path** results even if `visited` and neighbor generation are right.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-### Lỗi 1 — Đổi DFS thành BFS mà không đổi cấu trúc
+### Mistake 1 — Swapping DFS for BFS Without Changing Structure
 
-Dùng `stack.pop()` cho bài ít bước nhất rồi dừng khi gặp đích sẽ trả đường đầu tiên theo DFS, **không nhất thiết ngắn nhất**. Dùng queue FIFO và BFS theo lớp.
+Using `stack.pop()` for minimum steps and stopping on target returns the first DFS path found, **not necessarily shortest**. Use a FIFO queue and layered BFS.
 
-### Lỗi 2 — Đánh dấu khi dequeue
+### Mistake 2 — Marking on Dequeue
 
-Với BFS thường, đánh dấu ngay khi **enqueue** để tránh nhiều đường cùng đưa một đỉnh vào queue. Mark quá trễ có thể tạo nhiều entry và làm parent không ổn định.
+In ordinary BFS, mark right on **enqueue** to prevent multiple paths from queueing the same vertex repeatedly. Marking too late causes duplicate entries and unstable parents.
 
-### Lỗi 3 — Quên kiểm tra chỉ số âm
+### Mistake 3 — Forgetting Negative Index Checks
 
-Từ `(0,0)` thử lên/trái tạo chỉ số `-1`. Phải kiểm tra biên trước khi truy cập mảng/chuỗi.
+From `(0,0)`, stepping up/left produces index `-1`. Check bounds before indexing arrays/strings.
 
-### Lỗi 4 — Quên kiểm tra tường
+### Mistake 4 — Forgetting Wall Checks
 
-Một ô nằm trong biên không có nghĩa được đi qua. Cần điều kiện `grid[nr][nc] != '#'` hoặc luật tương ứng.
+Being inside grid bounds does not mean a cell is walkable. Check `grid[nr][nc] != '#'` or the corresponding rule.
 
-### Lỗi 5 — Dùng 8 hướng khi đề chỉ cho 4 hướng
+### Mistake 5 — Using 8 Directions When Only 4 Are Allowed
 
-Thêm cạnh chéo có thể rút ngắn đường đi hoặc nối các vùng vốn rời nhau, trả đáp án sai.
+Adding diagonal edges can shorten paths or merge disconnected regions, returning wrong answers.
 
-### Lỗi 6 — Bỏ quy tắc không cắt góc
+### Mistake 6 — Dropping No-Corner-Cutting Rules
 
-Trong bài cấm đi chéo qua góc bị chặn, chỉ kiểm tra ô đích chéo là chưa đủ. Cần kiểm cả hai ô kề trục theo luật.
+When diagonal corner cutting is banned, checking only the diagonal destination cell is insufficient. You must also check both axis-adjacent cells per the rules.
 
-### Lỗi 7 — Dùng visited chỉ theo tọa độ khi state có chìa khóa
+### Mistake 7 — Coordinate-Only `visited` When Keys Exist
 
-Nếu hai lần tới cùng `(r,c)` có `mask` khác nhau, khả năng mở cửa khác nhau. Gộp chúng bằng một `visited[r][c]` có thể bỏ sót lời giải.
+Two arrivals at `(r,c)` with different `mask` values can unlock different doors. Collapsing them into `visited[r][c]` misses valid solutions.
 
-### Lỗi 8 — Không gán visited/dist trước khi enqueue
+### Mistake 8 — Not Setting `visited/dist` Before Enqueueing
 
-Nếu thêm nguồn vào queue nhưng để `dist[source]=-1`, các hàng xóm có thể thêm nguồn trở lại và tạo chu trình vô ích.
+If the source is enqueued with `dist[source]=-1`, neighbors can push the source back into the queue in pointless loops.
 
-### Lỗi 9 — Tính sai số bước và số ô
+### Mistake 9 — Confusing Step Count with Cell Count
 
-Đường đi có k cạnh chứa **k+1 đỉnh**, nếu nguồn và đích giống nhau thì 0 cạnh và 1 đỉnh. Không in số ô như số bước.
+A path with k edges contains **k+1 vertices**; if source equals target, 0 edges and 1 vertex. Never print cell count as step count.
 
-### Lỗi 10 — Quên reset visited giữa các truy vấn
+### Mistake 10 — Forgetting to Reset `visited` Between Queries
 
-Nếu giải nhiều bộ test độc lập, phải tạo mảng `visited/dist` mới hoặc dùng cơ chế đánh dấu theo lượt được thiết kế đúng. Tái sử dụng visited cũ làm những ô cần thăm bị bỏ qua.
+Across independent test cases, allocate fresh `visited/dist` arrays or use a properly designed generation stamp. Reusing stale `visited` skips cells that needed visiting.
 
-### Lỗi 11 — Multi-source BFS nhưng cho mỗi nguồn một lượt BFS riêng
+### Mistake 11 — Running Separate BFS Passes for Multi-Source BFS
 
-Chạy một BFS từ từng nguồn rồi lấy min có thể đúng nhưng thừa việc lớn; đẩy **mọi nguồn vào queue lúc đầu** và duyệt một lần.
+Running one BFS per source and taking min can be correct yet vastly redundant; seed **all sources into the queue upfront** and traverse once.
 
-### Lỗi 12 — Không xử lý nguồn/đích bị cấm
+### Mistake 12 — Not Handling Forbidden Start/Target
 
-Ở khóa số, kiểm tra deadends trước khi kết luận `start==target`; nếu start đã cấm thì không có trạng thái xuất phát hợp lệ theo hợp đồng demo.
+On combination locks, check deadends before concluding `start==target`; if start is forbidden, no valid starting state exists per the demo contract.
 
-### Lỗi 13 — Mất số 0 đầu mã khóa
+### Mistake 13 — Losing Leading Zeros in Lock Codes
 
-`"0007"` và `"7"` không phải hai chuỗi bốn ký tự giống nhau; khi lưu state bằng int 7, phải giữ **mô hình cố định bốn bánh**. Không dùng string length của số nguyên để sinh vòng quay.
+`"0007"` and `"7"` are not identical 4-character strings; when storing state as integer `7`, keep a **fixed four-wheel model**. Never use an integer's string length to drive wheel rotations.
 
-### Lỗi 14 — Dùng BFS thường cho trọng số 0/1
+### Mistake 14 — Using Plain BFS for 0/1 Weights
 
-Đường đi ít bước chưa chắc ít chi phí. Với cạnh phí 0/1, dùng **0-1 BFS**; với trọng số không âm tổng quát, dùng Dijkstra.
+Minimum steps may not mean minimum cost. For 0/1 edge costs, use **0-1 BFS**; for general non-negative weights, use Dijkstra.
 
-### Lỗi 15 — Khóa visited trong 0-1 BFS ở lần gặp đầu
+### Mistake 15 — Locking `visited` in 0-1 BFS on First Discovery
 
-Một đỉnh có thể được phát hiện lần đầu qua cạnh phí 1 rồi sau đó được cải thiện bằng một chuỗi cạnh 0. Phải dùng **relax khi candidate < dist[v]**, không chặn mọi lần đến tiếp theo bằng visited vĩnh viễn.
+A vertex can be discovered first across a cost-1 edge and later improved via a chain of cost-0 edges. Always **relax when `candidate < dist[v]`**, never blocking subsequent visits with permanent `visited`.
 
-### Lỗi 16 — Cho phép cạnh trọng số âm trong Dijkstra
+### Mistake 16 — Allowing Negative Edge Weights in Dijkstra
 
-Dijkstra dựa trên trọng số không âm để chốt khoảng cách. Có cạnh âm thì không được áp nguyên thuật toán mà không chứng minh thêm tính chất đặc biệt của bài.
+Dijkstra relies on non-negative weights to finalize distances. With negative edges, never apply plain Dijkstra without proving special problem properties.
 
-### Lỗi 17 — DFS đệ quy trên lưới cực lớn
+### Mistake 17 — Recursive DFS on Huge Grids
 
-Một vùng dài có thể khiến độ sâu đệ quy lên tới O(RC), gây `StackOverflowError`. Dùng DFS lặp với stack hoặc BFS.
+A long winding region can reach `O(RC)` recursion depth and throw `StackOverflowError`. Use iterative DFS with a stack or BFS.
 
-### Lỗi 18 — Tạo mảng visited có kích thước tích bị tràn
+### Mistake 18 — Integer Overflow in `visited` Array Allocation
 
-`rows*cols` hoặc `R*C*2^k` có thể tràn `int`, gây `NegativeArraySizeException` hoặc tạo mảng sai kích thước. Dùng kiểu rộng để kiểm tra kích thước trước khi cấp phát.
+`rows*cols` or `R*C*2^k` can overflow `int`, throwing `NegativeArraySizeException` or allocating an undersized array. Check product bounds with a wider type before allocating.
 
-### Lỗi 19 — Dùng `HashSet` với key không ổn định
+### Mistake 19 — Unstable Keys in `HashSet`
 
-Nếu thay đổi nội dung key sau khi thêm vào hash set, truy vấn `contains` có thể thất bại. Tạo state bất biến hoặc mã hóa số nguyên ổn định.
+Mutating a key's fields after inserting it into a hash set breaks `contains` lookups. Use immutable states or stable integer encodings.
 
-### Lỗi 20 — Kết luận không tới được khi tìm chưa hết
+### Mistake 20 — Concluding Unreachable Before Search Exhausts
 
-Nếu BFS chưa lấy tới đích và queue vẫn còn state, không được trả -1 chỉ vì chưa thấy đích ở một lớp nào đó. Kết luận vô nghiệm khi **frontier cạn** (hoặc có chứng minh cắt an toàn).
+If BFS has not popped the target while the queue is still non-empty, never return `-1` merely because the target wasn't seen in some layer. Report unreachable only when the **frontier empties** (or under a proven pruning bound).
 
-### Lỗi 21 — Xem đồ thị có hướng như vô hướng
+### Mistake 21 — Treating Directed Grids as Undirected
 
-Trong lưới chỉ được đi theo mũi tên hoặc một chiều, mỗi cạnh có hướng; không tự thêm chuyển ngược.
+On grids with one-way arrows or directed transitions, edges have orientation; do not add reverse transitions.
 
-### Lỗi 22 — Đo độ phức tạp chỉ theo RC dù state mở rộng
+### Mistake 22 — Stating Complexity as `O(RC)` Despite Expanded State
 
-Với chìa khóa, hướng, thời gian hoặc năng lượng, cùng ô có thể chứa nhiều state. Phải ước lượng số state thật (`RC2^k`, `4RC`, ...), không nói mọi bài lưới đều O(RC).
+With keys, directions, time, or energy, each cell holds multiple states. Estimate true state count (`RC2^k`, `4RC`, ...) instead of claiming every grid problem is `O(RC)`.
 
-## 20. Kiểm thử và đối chiếu với oracle
+## 20. Testing and Oracle Verification
 
-### 20.1. Các chỉ tiêu cần kiểm tra
+### 20.1. Criteria to Verify
 
-- **Hợp lệ:** mọi bước trên đường đi là một cạnh được phép; không có bước xuyên tường.
-- **Nguồn/đích:** bắt đầu đúng S, kết thúc đúng E.
-- **Chi phí:** tổng số bước, số ô hoặc tổng trọng số phải đúng định nghĩa.
-- **Optimality:** đường đi không dài/đắt hơn một lời giải khác có thể tìm bằng oracle trên test nhỏ.
-- **Visited:** không tái thêm state ở BFS thường; trong 0-1 BFS chỉ relax khi cải thiện.
-- **Đường không tồn tại:** trả sentinel đúng (`-1`, danh sách trống, v.v.).
-- **Input xấu:** lưới rỗng, jagged, ký tự lạ, thiếu S/E, mã khóa sai độ dài.
-- **Nhiều bộ test:** không lây visited từ test trước sang test sau.
+- **Validity:** every step along the path is a permitted edge; no stepping through walls.
+- **Start/End:** starts at S, ends at E.
+- **Cost:** step count, cell count, or total weight matches the definition.
+- **Optimality:** no shorter/cheaper path is found by an oracle on small tests.
+- **Visited:** no re-enqueues in plain BFS; in 0-1 BFS, relax only on strict improvement.
+- **No path:** returns the right sentinel (`-1`, empty list, etc.).
+- **Bad inputs:** empty grid, ragged grid, unknown characters, missing S/E, invalid lock code length.
+- **Multiple tests:** no `visited` state leaks from one test into the next.
 
-### 20.2. Bộ test quan trọng
+### 20.2. Key Test Cases
 
-| Dữ liệu / tình huống | Kết quả kỳ vọng |
+| Input / Scenario | Expected Result |
 |---|---|
-| Mê cung ở phần 4 | **9 bước**, đường có 10 ô |
-| `#S#E#` với S/E bị tường chia cắt | **-1** |
-| `#SE.#` S sát E | **1 bước** |
-| Lưới `.#. / #.# / .#.` theo 4 hướng | **5 vùng** |
-| Cùng lưới theo 8 hướng | **1 vùng** |
-| Lưới toàn `#` | **0 vùng** |
-| Lưới chỉ một `.` | **1 vùng** |
-| Multi-source ma trận 3×3 ở phần 7 | Khoảng cách hàng cuối `1,2,1` |
-| Multi-source không có ô 0 | Mọi dist **-1** |
-| Khóa `"0000"→"0202"` và năm deadends mẫu | **6 lượt xoay** |
-| Khóa mục tiêu `"0000"`, không deadends | **0** |
-| Khóa cấm trạng thái xuất phát | **-1** |
-| Khóa cấm cả 8 trạng thái kề `"0000"` | **-1** với đích khác nguồn |
-| Lưới phí 0/1 ở phần 13 đến `(0,2)` | **Tổng phí 1**, không phải 2 |
-| Một hàng chi phí `[0,1,1]` đến ô cuối | **2** |
-| Lưới một ô 0 và đích chính nó | **0** |
+| Maze in Section 4 | **9 steps**, path of 10 cells |
+| `#S#E#` with S/E separated by wall | **-1** |
+| `#SE.#` with S next to E | **1 step** |
+| Grid `.#. / #.# / .#.` 4-way | **5 regions** |
+| Same grid 8-way | **1 region** |
+| All `#` grid | **0 regions** |
+| Single `.` grid | **1 region** |
+| Multi-source 3×3 matrix in Section 7 | Bottom row distances `1,2,1` |
+| Multi-source with no 0 cells | All `dist` **-1** |
+| Lock `"0000"→"0202"` with sample five deadends | **6 turns** |
+| Lock target `"0000"`, no deadends | **0** |
+| Lock forbidding starting state | **-1** |
+| Lock forbidding all 8 neighbors of `"0000"` | **-1** for any target != start |
+| 0/1-cost grid in Section 13 to `(0,2)` | **Total cost 1**, not 2 |
+| Single row `[0,1,1]` to last cell | **2** |
+| Single-cell 0 grid to itself | **0** |
 
-### 20.3. Oracle BFS trên đồ thị nhỏ
+### 20.3. Explicit-Graph BFS Oracle on Small Grids
 
-Với một lưới rất nhỏ (ví dụ 3×3), có thể **xây danh sách cạnh tường minh** của những ô hợp lệ theo đúng luật 4 hoặc 8 hướng, rồi chạy BFS trên danh sách kề. So kết quả với BFS **sinh hàng xóm ngầm**.
+For a very small grid (e.g., 3×3), **build an explicit edge list** of valid cells under the 4-way or 8-way rules and run adjacency-list BFS. Compare against **implicit neighbor-generating BFS**.
 
-Hai chương trình dùng **biểu diễn đồ thị khác nhau**, nên có khả năng phát hiện lỗi tính tọa độ, sai số cột hoặc điều kiện cản.
+The two programs use **different graph representations**, making them effective at catching coordinate math, column-stride, or obstacle bugs.
 
-### 20.4. Oracle Dijkstra cho 0-1 BFS
+### 20.4. Dijkstra Oracle for 0-1 BFS
 
-Với lưới có chi phí chỉ 0/1, có thể chạy Dijkstra dùng priority queue, phí cạnh bằng phí ô đích. Kết quả phải bằng 0-1 BFS cho mọi ô đích.
+On 0/1-cost grids, run priority-queue Dijkstra with edge weight equal to destination cell cost. Outputs must match 0-1 BFS for every target cell.
 
-Dijkstra chậm hơn về hệ số và `log V` trên đồ thị nhỏ, nhưng thích hợp làm **oracle độc lập** để kiểm tra kỹ thuật deque.
+Dijkstra has an extra `log V` factor on small graphs, making it an ideal **independent oracle** to verify the deque logic.
 
-### 20.5. Oracle cho lưới có nhiều nguồn
+### 20.5. Oracle for Multi-Source Grids
 
-Từng ô nguồn 0 có thể chạy BFS riêng (chậm trên lưới lớn). Với test nhỏ, lấy min khoảng cách từ các nguồn tới mỗi ô, so với kết quả multi-source BFS. Khi không có nguồn, giữ sentinel -1 cho mọi ô.
+Run individual BFS from each `0` source cell (slow on large grids). For small tests, take the minimum distance across all sources for each cell and compare with multi-source BFS. With no sources, keep `-1` everywhere.
 
-### 20.6. Xác minh đường đi chứ không chỉ độ dài
+### 20.6. Verify the Path Itself, Not Just Length
 
-Một chương trình có thể in đúng độ dài 9 nhưng khôi phục đường chứa bước nhảy qua tường do lỗi parent. Với mỗi cặp ô liên tiếp trên đường:
+A buggy program might print the right length 9 yet reconstruct a path jumping through walls due to a `parent` bug. For each consecutive pair of cells on the path:
 
-- Cả hai ô nằm trong biên.
-- Cả hai là ô đi được.
-- Với bốn hướng: `abs(r1-r2)+abs(c1-c2)==1`.
-- Tổng số cạnh đúng bằng `path.size()-1`.
-- Đầu đường là S, cuối đường là E.
+- Both cells are in bounds.
+- Both are walkable.
+- For 4-way movement: `abs(r1-r2)+abs(c1-c2)==1`.
+- Total edge count equals `path.size()-1`.
+- Path begins at S and ends at E.
 
-Đó là kiểm tra **đúng về cấu trúc**, độc lập với phép so khoảng cách.
+This provides a **structural validity** check independent of distance comparison.
 
-## 21. Bài tập tự luyện có đáp án
+## 21. Practice Exercises with Answers
 
-### Bài 1 — Sinh hàng xóm
+### Exercise 1 — Neighbor Generation
 
-Từ `(2,3)` trên lưới có R=5, C=7, nếu cho đi bốn hướng và không có tường, các ô kề là gì?
+From `(2,3)` on a grid with R=5, C=7, with 4-way movement and no walls, what are the neighbor cells?
 
-**Đáp án:** `(3,3)`, `(2,4)`, `(1,3)`, `(2,2)`; tất cả đều trong biên.
+**Answer:** `(3,3)`, `(2,4)`, `(1,3)`, `(2,2)`; all in bounds.
 
-### Bài 2 — Ô góc
+### Exercise 2 — Corner Cell
 
-Từ ô `(0,0)` của lưới 3×3, tối đa bao nhiêu ô kề theo bốn hướng?
+From `(0,0)` on a 3×3 grid, at most how many 4-way neighbors exist?
 
-**Đáp án:** 2: `(1,0)` và `(0,1)`. Hai hướng còn lại ra ngoài biên.
+**Answer:** 2: `(1,0)` and `(0,1)`. The other two directions fall out of bounds.
 
-### Bài 3 — Đếm vùng theo bốn và tám hướng
+### Exercise 3 — Counting Regions 4-Way and 8-Way
 
-Với lưới `.#. / #.# / .#.` gồm năm dấu `.`, có bao nhiêu thành phần liên thông theo hai quy tắc?
+On `.#. / #.# / .#.` containing five `.` cells, how many connected components exist under both rules?
 
-**Đáp án:** 4 hướng có **5**, 8 hướng có **1** nếu cho phép nối chéo qua góc cản.
+**Answer:** 4-way has **5**, 8-way has **1** if diagonal moves across blocked corners are allowed.
 
-### Bài 4 — BFS và DFS
+### Exercise 4 — BFS vs. DFS
 
-Cần tìm số bước ít nhất từ S tới E với mọi cạnh giá 1. Chọn BFS hay DFS?
+Need minimum steps from S to E when all edges cost 1. Choose BFS or DFS?
 
-**Đáp án:** **BFS**. DFS có thể tìm một đường hợp lệ nhưng không đảm bảo ít bước nhất.
+**Answer:** **BFS**. DFS can find a valid path yet does not guarantee minimum steps.
 
-### Bài 5 — Số ô so với số bước
+### Exercise 5 — Cells vs. Steps
 
-Một đường đi ngắn nhất có 12 cạnh. Nó chứa bao nhiêu đỉnh kể cả nguồn và đích?
+A shortest path has 12 edges. How many vertices does it contain including source and target?
 
-**Đáp án:** **13 đỉnh**.
+**Answer:** **13 vertices**.
 
-### Bài 6 — Multi-source BFS
+### Exercise 6 — Multi-Source BFS
 
-Ba nguồn cùng có khoảng cách 0 và được đưa hết vào queue. Một ô cách các nguồn lần lượt 4,2,5 bước sẽ nhận dist bao nhiêu?
+Three sources all start at distance 0 in the queue. A cell 4, 2, and 5 steps from the three sources respectively gets what `dist`?
 
-**Đáp án:** **2**, vì multi-source BFS tìm min khoảng cách tới **một trong các nguồn**.
+**Answer:** **2**, because multi-source BFS finds the minimum distance to **any source**.
 
-### Bài 7 — Khóa số
+### Exercise 7 — Combination Lock
 
-Khóa có 4 bánh, mỗi bánh 10 chữ số. Có tối đa bao nhiêu trạng thái và bao nhiêu hàng xóm khi mỗi lượt chỉ xoay một bánh ±1?
+A lock has 4 wheels of 10 digits each. How many total states and how many neighbors per state when rotating one wheel by ±1?
 
-**Đáp án:** **10.000 trạng thái** và tối đa **8 hàng xóm** mỗi trạng thái, chưa loại deadends.
+**Answer:** **10,000 states** and up to **8 neighbors** per state before excluding deadends.
 
-### Bài 8 — Số 0 đầu trong khóa
+### Exercise 8 — Leading Zeros in Lock Codes
 
-Có thể lưu `"0007"` thành int 7 không? Điều kiện nào bắt buộc?
+Can `"0007"` be stored as integer `7`? Under what mandatory condition?
 
-**Đáp án:** được, nếu các phép toán luôn coi đây là **bốn vị trí chữ số**, không dựa vào `String.valueOf(7)` như mã bốn ký tự. Mã hóa và giải mã nhất quán.
+**Answer:** yes, provided operations always treat it as **four digit places**, never relying on `String.valueOf(7)` as a 4-character string. Keep encoding and decoding consistent.
 
-### Bài 9 — Chìa khóa và visited
+### Exercise 9 — Keys and `visited`
 
-Tại sao `visited[r][c]` có thể sai nếu cửa chỉ mở sau khi lấy chìa?
+Why can `visited[r][c]` fail when doors open only after picking up keys?
 
-**Đáp án:** cùng tọa độ nhưng tập chìa khóa khác nhau có **những chuyển tiếp hợp lệ khác nhau**. Dùng `visited[r][c][mask]`.
+**Answer:** the same coordinates with different held key sets have **different valid transitions**. Use `visited[r][c][mask]`.
 
-### Bài 10 — Bùng nổ state
+### Exercise 10 — State Explosion
 
-Lưới R×C có 6 loại chìa khóa. Số trạng thái tối đa của `(r,c,mask)` là bao nhiêu?
+An R×C grid has 6 key types. What is the maximum number of `(r,c,mask)` states?
 
-**Đáp án:** `R*C*2^6 = 64RC`. Không mặc định mọi state đều đạt được.
+**Answer:** `R*C*2^6 = 64RC`. Do not assume all states are reachable.
 
-### Bài 11 — 0-1 BFS
+### Exercise 11 — 0-1 BFS
 
-Khi relax cạnh có phí 0, đỉnh được đưa vào đầu hay cuối deque?
+When relaxing a 0-cost edge, is the vertex pushed to the front or back of the deque?
 
-**Đáp án:** **đầu deque**; với cạnh phí 1 đưa vào **cuối**.
+**Answer:** **front of the deque**; for a 1-cost edge, push to the **back**.
 
-### Bài 12 — BFS và chi phí
+### Exercise 12 — BFS vs. Cost
 
-Một đường 2 bước tốn 10, một đường 5 bước tốn 3. BFS không trọng số ưu tiên tiêu chí nào?
+A 2-step path costs 10, and a 5-step path costs 3. Which does unweighted BFS favor?
 
-**Đáp án:** **2 bước** vì BFS đếm số cạnh; nếu cần tối thiểu tổng chi phí, phải dùng thuật toán trọng số phù hợp.
+**Answer:** **2 steps** because BFS counts edges; to minimize total cost, use an appropriate weighted shortest-path algorithm.
 
-### Bài 13 — Lưới 0-1 minh họa
+### Exercise 13 — Illustrative 0-1 Grid
 
-Trên lưới `0 1 1 / 0 1 0 / 0 0 0`, từ góc trên trái đến góc trên phải, phí nhỏ nhất (phí khi bước vào ô) là bao nhiêu?
+On `0 1 1 / 0 1 0 / 0 0 0`, from top-left to top-right, what is the minimum entry cost?
 
-**Đáp án:** **1**, theo đường vòng phía dưới; đường thẳng hai bước tốn phí 2.
+**Answer:** **1**, along the bottom detour; the straight 2-step path costs 2.
 
-### Bài 14 — visited-on-enqueue
+### Exercise 14 — Visited-on-Enqueue
 
-Vì sao BFS thường nên đánh dấu visited khi đưa vào queue?
+Why should ordinary BFS mark visited when pushing into the queue?
 
-**Đáp án:** tránh một đỉnh bị nhiều cha **đưa vào queue lặp**, và giữ parent/khoảng cách ở lần phát hiện đầu tiên, vốn là ngắn nhất khi mọi cạnh giá 1.
+**Answer:** to avoid a vertex being **enqueued repeatedly** by multiple parents, and to preserve `parent`/distance at first discovery, which is shortest when all edges cost 1.
 
-### Bài 15 — DFS lặp
+### Exercise 15 — Iterative DFS
 
-Một vùng nối thành chuỗi dài 1 triệu ô nên duyệt DFS bằng đệ quy Java hay bằng stack lặp?
+Should a 1-million-cell snaking region be traversed with recursive Java DFS or an iterative stack?
 
-**Đáp án:** **stack lặp** thường an toàn hơn, tránh stack đệ quy sâu dẫn tới `StackOverflowError`.
+**Answer:** **iterative stack** is safer, avoiding deep recursion causing `StackOverflowError`.
 
-### Bài 16 — Sinh cạnh có hướng
+### Exercise 16 — Generating Directed Edges
 
-Từ ô mũi tên `>` chỉ được sang phải. Có được tự động thêm cạnh đi ngược từ ô bên phải về ô đó không?
+From arrow cell `>` you can only move right. Can you automatically add the reverse edge from the cell to its right back into this cell?
 
-**Đáp án:** **không** trừ khi luật tại ô bên phải cũng cho phép. Đồ thị có thể có hướng.
+**Answer:** **no** unless the rules at the right cell also allow moving left. The graph can be directed.
 
-### Bài 17 — Không có nguồn
+### Exercise 17 — No Sources
 
-Multi-source BFS trên lưới chỉ gồm các ô 1, không có ô 0. Khoảng cách đến ô 0 gần nhất là bao nhiêu?
+Multi-source BFS on a grid of only `1` cells and no `0` cells. What is the distance to the nearest `0`?
 
-**Đáp án:** **không xác định/không có nguồn**; theo hợp đồng demo, trả **-1** cho mọi ô.
+**Answer:** **undefined / no source**; per the demo contract, return **-1** for all cells.
 
-### Bài 18 — Kiểm tra parent
+### Exercise 18 — Validating `parent`
 
-Với đường 4 hướng, nếu có hai ô liên tiếp `(1,1)` và `(2,3)`, chúng có phải hai đỉnh kề trực tiếp không?
+For 4-way movement, if two consecutive path cells are `(1,1)` and `(2,3)`, are they directly adjacent?
 
-**Đáp án:** **không**, vì khoảng cách Manhattan `|1-2|+|1-3|=3`, khác 1. Parent đã tạo một bước không hợp lệ.
+**Answer:** **no**, because Manhattan distance `|1-2|+|1-3|=3`, not 1. `parent` produced an invalid jump.
 
-## 22. Checklist áp dụng cho bài lưới và đồ thị sinh ngầm
+## 22. Checklist for Grid and Implicit-Graph Problems
 
-1. **Đỉnh thật sự là gì?** Ô `(r,c)`, mã khóa hay `(r,c,mask)`?
-2. **Cạnh hợp lệ sinh ra bằng luật gì?** 4/8 hướng, xoay bánh, đổi chỗ, cửa/chìa khóa?
-3. **Đồ thị có hướng không?** Chỉ thêm chuyển tiếp đề cho phép.
-4. **Mỗi cạnh có phí bao nhiêu?** Giá 1 ⇒ BFS; 0/1 ⇒ deque 0-1 BFS; phí không âm tổng quát ⇒ Dijkstra.
-5. **Nguồn và đích là gì?** Có nhiều nguồn, nguồn trùng đích hay nguồn bị cấm không?
-6. **Grid có hình chữ nhật không?** Kiểm tra R,C, hàng rỗng hoặc jagged trước khi dùng `r*C+c`.
-7. **Đã kiểm tra biên trước khi truy cập?** Không để chỉ số âm hoặc vượt R,C.
-8. **Ô được đi là những loại nào?** `#` có phải tường không, `1` là tường hay phí?
-9. **Có quy tắc chéo/cắt góc không?** Chọn 4/8 hướng đúng theo đề.
-10. **Visited đủ thông tin chưa?** Tọa độ, key mask, parity, hướng và các thành phần quyết định tương lai.
-11. **Với BFS thường, đã đánh dấu khi enqueue chưa?**
-12. **Với DFS vùng, đã đánh dấu khi push chưa?** Tránh duyệt lặp.
-13. **Với 0-1 BFS, có relax khi tốt hơn không?** Không khóa visited quá sớm.
-14. **Nếu cần đường đi, parent lưu ở lần phát hiện/cập nhật đúng chưa?**
-15. **Nếu không có đường, trả sentinel và đường trống đúng chưa?**
-16. **Nếu nhiều nguồn, đã khởi tạo cả tập nguồn dist 0 ngay đầu?**
-17. **Nếu đồ thị ngầm lớn, số trạng thái tiềm năng là bao nhiêu?** Tính cả bitmask/hướng/thời gian.
-18. **Có tràn số trong id hoặc cấp phát không?** Dùng kiểm tra kiểu rộng trước khi nhân.
-19. **Dùng queue/stack/deque/heap đúng chưa?** Không chọn cấu trúc chỉ vì “đều là hàng đợi”.
-20. **Đã test input biên và so oracle cho lưới nhỏ chưa?** Đường đi, tính hợp lệ, optimum, thành phần và unreachable.
-21. **Nếu chạy nhiều bộ test, visited/dist có được reset đúng không?**
-22. **Nếu trạng thái có hash key, key có bất biến và equals/hashCode ổn định không?**
+1. **What is the true vertex?** Cell `(r,c)`, lock code, or `(r,c,mask)`?
+2. **What rule generates valid edges?** 4/8-way, wheel turns, tile swaps, doors/keys?
+3. **Is the graph directed?** Add only transitions permitted by the specification.
+4. **What does each edge cost?** Unit 1 ⇒ BFS; 0/1 ⇒ 0-1 deque BFS; general non-negative ⇒ Dijkstra.
+5. **What are sources and targets?** Multiple sources, source equal to target, or forbidden states?
+6. **Is the grid rectangular?** Validate R, C, empty rows, or ragged grids before using `r*C+c`.
+7. **Checked bounds before indexing?** Prevent negative or out-of-range R,C indices.
+8. **Which cells are walkable?** Is `#` a wall, and is `1` a wall or a cost?
+9. **Any diagonal/corner-cutting rules?** Match 4/8-way exactly to the spec.
+10. **Does `visited` capture enough state?** Coordinates, key mask, parity, direction, and any fields affecting future moves.
+11. **In ordinary BFS, marked on enqueue?**
+12. **In region DFS, marked on push?** Prevent duplicate traversal.
+13. **In 0-1 BFS, relaxing whenever strictly better?** Never lock `visited` too early.
+14. **If paths are needed, is `parent` saved at the right discovery/update moment?**
+15. **When no path exists, returning the right sentinel and empty path?**
+16. **If multi-source, seeded the entire source set at dist 0 upfront?**
+17. **If implicit graph is large, how many potential states exist?** Account for bitmasks, directions, time.
+18. **Any arithmetic overflow in IDs or allocations?** Check with wider integer types before multiplying.
+19. **Using the right queue/stack/deque/heap?** Never pick one just because "they're all queues."
+20. **Tested boundary inputs and verified against an oracle on small grids?** Paths, validity, optimality, components, unreachable.
+21. **Across multiple test cases, are `visited/dist` properly reset?**
+22. **If states use hash keys, are keys immutable with stable `equals/hashCode`?**
 
-**Ghi nhớ:** lưới là một cách mô tả đồ thị, không phải một thuật toán riêng. Đỉnh có thể là **ô** hoặc một **cấu hình trạng thái phức tạp**; cạnh được **sinh tại chỗ** bằng quy tắc. BFS cho khoảng cách ít bước nhất khi mọi cạnh có cùng chi phí; DFS/BFS đều có thể flood fill vùng; multi-source BFS tìm khoảng cách gần nhất tới **tập nguồn**; 0-1 BFS giải đường đi tối ưu trên cạnh phí 0/1. Tính đúng phụ thuộc **định nghĩa state đủ thông tin, sinh đủ các chuyển hợp lệ, chọn đúng thuật toán theo trọng số và đánh dấu/relax/rollback thích hợp**.
+**Key takeaway:** a grid is a way of describing a graph, not a separate algorithm. Vertices can be **cells** or **complex state configurations**; edges are **generated on demand** by rules. BFS gives minimum-step distances when all edges have equal cost; DFS/BFS both flood-fill regions; multi-source BFS finds distances to the nearest vertex in a **source set**; 0-1 BFS solves optimal paths over 0/1-cost edges. Correctness depends on **defining sufficient state, generating all and only valid transitions, choosing the right algorithm for edge weights, and properly marking/relaxing/reconstructing**.

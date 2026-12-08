@@ -1,8 +1,8 @@
-# Chuyển đổi kiểu, giá trị mặc định và kiểm tra cấu hình bắt buộc trong Gradle
+# Type Conversion, Default Values, and Validating Required Configuration in Gradle
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to Solve
 
-Trong **Build Tool Gradle**, cấu hình thường đến từ tham số dòng lệnh, `gradle.properties`, Java system properties và biến môi trường. Phần lớn giá trị ngoài build được biểu diễn bằng **chuỗi**, dù ý nghĩa thực tế của chúng là số, boolean, mode hoặc đường dẫn. Chẳng hạn:
+In **Build Tool Gradle**, configuration typically comes from command-line flags, `gradle.properties`, Java system properties, and environment variables. Most external build inputs are represented as **strings**, even when their actual meaning is a number, boolean, mode, or path. For example:
 
 ```properties
 appPort=8080
@@ -10,63 +10,63 @@ appMode=dev
 featureEnabled=false
 ```
 
-Một build đáng tin cậy cần thực hiện đúng trình tự: **xác định nguồn → lấy giá trị → quyết định mặc định khi thiếu → chuyển sang kiểu đích → kiểm tra miền hợp lệ → báo lỗi có thể xử lý**.
+A reliable build must follow the right sequence: **identify the source → retrieve the value → decide a default when missing → convert to the target type → validate the allowed domain → report actionable errors**.
 
-Các lỗi thường gặp:
+Common pitfalls:
 
-- Dùng chuỗi `'false'` trong `if ('false')`: Groovy xem chuỗi không rỗng là true.
-- Dùng `Integer.parseInt('abc')` hoặc `Integer.parseInt('999999999999999')`: lỗi chuyển số.
-- Chỉ đặt giá trị mặc định khi biến không tồn tại mà quên kiểm tra trường hợp người dùng truyền `-PappPort=` (có mặt nhưng trống).
-- Dùng `Boolean.parseBoolean('flase')`: Java trả false âm thầm, làm lỗi đánh máy trở thành một quyết định cấu hình.
-- Đòi token deploy ngay khi Gradle cấu hình dự án, khiến `help` hoặc `test` cũng thất bại mặc dù không cần deploy.
-- In token/secret ra thông báo lỗi hoặc CI log để “debug”.
+- Using the string `'false'` in `if ('false')`: Groovy treats any non-empty string as true.
+- Calling `Integer.parseInt('abc')` or `Integer.parseInt('999999999999999')`: number parsing failure.
+- Setting a default only when a variable does not exist while forgetting the case where the user passes `-PappPort=` (present yet empty).
+- Using `Boolean.parseBoolean('flase')`: Java silently returns false, turning a typo into a configuration decision.
+- Requiring a deploy token as soon as Gradle configures the project, causing `help` or `test` to fail even though no deployment is needed.
+- Printing tokens/secrets into error messages or CI logs to "debug".
 
-Bài học dùng **Gradle Groovy DSL** trong `build.gradle`; ví dụ không viết cho `build.gradle.kts` (Kotlin DSL). Lệnh minh hoạ dùng Gradle Wrapper của dự án.
+This lesson uses **Gradle Groovy DSL** in `build.gradle`; examples are not written for `build.gradle.kts` (Kotlin DSL). Illustrative commands use the project's Gradle Wrapper.
 
-## 2. Nguồn cấu hình và API đọc tương ứng
+## 2. Configuration Sources and Corresponding Read APIs
 
-### 2.1. Phân biệt project property, system property, environment variable
+### 2.1. Distinguishing Project Properties, System Properties, and Environment Variables
 
-| Nguồn | Cách cấp giá trị | API lấy giá trị |
+| Source | How Value Is Supplied | API to Read Value |
 | --- | --- | --- |
-| Project property từ CLI | `./gradlew help -PappPort=9090` | `providers.gradleProperty('appPort')` |
-| Project property trong `gradle.properties` | `appPort=8080` | `providers.gradleProperty('appPort')` |
-| Project property qua system property đặc biệt | `-Dorg.gradle.project.appPort=9090` | `providers.gradleProperty('appPort')` |
-| Project property qua biến môi trường theo quy ước | `ORG_GRADLE_PROJECT_appPort=9090` | `providers.gradleProperty('appPort')` |
-| Java system property thông thường | `-Dapp.port=9090` | `providers.systemProperty('app.port')` |
-| Biến môi trường thông thường | `APP_PORT=9090` | `providers.environmentVariable('APP_PORT')` |
+| Project property from CLI | `./gradlew help -PappPort=9090` | `providers.gradleProperty('appPort')` |
+| Project property in `gradle.properties` | `appPort=8080` | `providers.gradleProperty('appPort')` |
+| Project property via special system property | `-Dorg.gradle.project.appPort=9090` | `providers.gradleProperty('appPort')` |
+| Project property via convention environment variable | `ORG_GRADLE_PROJECT_appPort=9090` | `providers.gradleProperty('appPort')` |
+| Ordinary Java system property | `-Dapp.port=9090` | `providers.systemProperty('app.port')` |
+| Ordinary environment variable | `APP_PORT=9090` | `providers.environmentVariable('APP_PORT')` |
 
-**Quan trọng:** `-PappPort=9090` không tương đương `-DappPort=9090`. Cờ `-P` tạo **project property**. Cờ `-D` tạo **Java system property**. Dùng prefix `org.gradle.project.` nếu cố ý cấp project property qua `-D`.
+**Important:** `-PappPort=9090` is not equivalent to `-DappPort=9090`. The `-P` flag creates a **project property**. The `-D` flag creates a **Java system property**. Use the `org.gradle.project.` prefix if you intentionally pass a project property via `-D`.
 
-Đối với project properties cấp build, các nguồn `providers.gradleProperty()` tìm kiếm theo thứ tự ưu tiên được Gradle tài liệu hoá: `-P` → system property `org.gradle.project.*` → environment `ORG_GRADLE_PROJECT_*` → `gradle.properties` tại Gradle User Home → `gradle.properties` tại build root → `gradle.properties` tại Gradle installation. Bởi vậy lệnh:
+For build-level project properties, `providers.gradleProperty()` searches sources in the precedence order documented by Gradle: `-P` → system property `org.gradle.project.*` → environment `ORG_GRADLE_PROJECT_*` → `gradle.properties` in Gradle User Home → `gradle.properties` at the build root → `gradle.properties` in the Gradle installation. Therefore the command:
 
 ```bash
 ./gradlew help -PappPort=9090
 ```
 
-ghi đè giá trị `appPort=8080` ở file `gradle.properties`. Không suy đoán thứ tự giữa `APP_PORT` và `appPort` nếu chưa tự định nghĩa cách kết hợp: đó là **hai key ở hai nguồn khác nhau**.
+overrides `appPort=8080` in `gradle.properties`. Do not assume any precedence between `APP_PORT` and `appPort` unless you explicitly define how to combine them: those are **two keys in two different sources**.
 
-`providers.gradleProperty('name')` chỉ đọc **build-level Gradle properties**; nó không tự đọc tất cả `ext`/extra properties được gán động hay `gradle.properties` của subproject. `project.findProperty('name')` là API tìm property động của `Project`, có phạm vi khác và giá trị có thể là kiểu `Object` không phải String. Với cấu hình do người chạy build cấp, nên dùng Provider API để giữ tính lazy và rõ nguồn.
+`providers.gradleProperty('name')` reads only **build-level Gradle properties**; it does not automatically read all dynamically assigned `ext`/extra properties or subproject `gradle.properties` files. `project.findProperty('name')` is `Project`'s dynamic lookup API, which has a different scope and may return an `Object` rather than a `String`. For configuration supplied by whoever invokes the build, use the Provider API to preserve laziness and source clarity.
 
-### 2.2. Với bí mật (secret)
+### 2.2. Regarding Secrets
 
-Token triển khai, mật khẩu và private key không nên được commit trong `gradle.properties` của repository. CI nên cấp chúng qua secret store thành biến môi trường, ví dụ `APP_DEPLOY_TOKEN`. Dùng `providers.environmentVariable('APP_DEPLOY_TOKEN')` để đọc khi cần; **không in giá trị bí mật** ra terminal, exception, file báo cáo hay Gradle debug output. Khi cấu hình repository xác thực, ưu tiên API credentials chuyên dụng của Gradle.
+Deployment tokens, passwords, and private keys should not be committed in the repository's `gradle.properties`. CI should supply them via a secret store as environment variables, such as `APP_DEPLOY_TOKEN`. Use `providers.environmentVariable('APP_DEPLOY_TOKEN')` to read them when needed; **never print secret values** to the terminal, exceptions, report files, or Gradle debug output. When configuring repository authentication, prefer Gradle's dedicated credentials APIs.
 
-## 3. Provider: giá trị có thể chưa được cung cấp
+## 3. Provider: A Value That May Not Be Supplied Yet
 
-Gradle `providers.gradleProperty('appPort')` tạo `Provider<String>` — một nguồn giá trị chỉ đọc, có thể **hiện hữu hoặc vắng mặt**, cho phép trì hoãn việc giải quyết giá trị đến khi cần.
+Gradle's `providers.gradleProperty('appPort')` creates a `Provider<String>` — a read-only value source that can be **present or absent**, allowing resolution to be deferred until needed.
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `isPresent()` | Cho biết Provider có giá trị hay không. |
-| `get()` | Lấy giá trị; khi không có giá trị có thể ném exception. |
-| `getOrNull()` | Lấy giá trị hoặc `null` nếu vắng mặt. |
-| `getOrElse(defaultValue)` | Lấy **giá trị ngay lúc gọi**; thiếu thì trả default. |
-| `orElse(defaultValue)` | Trả **Provider mới** có fallback, vẫn có thể gắn vào task khác một cách lazy. |
-| `map { ... }` | Biến đổi dữ liệu sang kiểu mới khi Provider được yêu cầu. |
-| `flatMap { ... }` | Biến đổi sang một Provider khác (dùng cho phụ thuộc vào Provider). |
+| `isPresent()` | Indicates whether the Provider has a value. |
+| `get()` | Retrieves the value; throws an exception when no value is present. |
+| `getOrNull()` | Retrieves the value, or `null` if absent. |
+| `getOrElse(defaultValue)` | Retrieves the **value immediately at call time**; returns default if missing. |
+| `orElse(defaultValue)` | Returns a **new Provider** with a fallback, still attachable lazily to another task. |
+| `map { ... }` | Transforms data into a new type when the Provider is requested. |
+| `flatMap { ... }` | Transforms into another Provider (used when depending on another Provider). |
 
-Ví dụ:
+Example:
 
 ```groovy
 def rawPort = providers.gradleProperty('appPort')  // Provider<String>
@@ -76,23 +76,23 @@ def typedPort = withDefault.map { String text ->
 }
 ```
 
-Ba dòng chỉ **xây dựng chuỗi Provider**. Để lấy số thực, `typedPort.get()` hoặc nối Provider vào `Property<Integer>` của task. Việc giữ Provider giúp tránh tính toàn bộ cấu hình ngay khi Gradle đang nạp build script.
+These three lines merely **build a Provider chain**. To obtain the actual integer, call `typedPort.get()` or wire the Provider into a task's `Property<Integer>`. Holding onto the Provider avoids evaluating all configuration immediately while Gradle loads the build script.
 
-### 3.1. “Không có giá trị” khác “giá trị trống”
+### 3.1. "No Value" Differs from "Empty Value"
 
-Xét `appPort`:
+Consider `appPort`:
 
-- **Không khai báo** ở bất cứ nguồn nào: `rawPort.isPresent()` là false; `orElse('8080')` dùng mặc định.
-- **Khai báo `-PappPort=`**: property **có mặt** với chuỗi rỗng. `orElse('8080')` không thay `''`; parser phải quyết định rằng rỗng là lỗi hay trường hợp hợp lệ.
-- **Khai báo `-PappPort=abc`**: property có mặt nhưng sai định dạng; lỗi được phát hiện khi chuyển kiểu/validate.
+- **Not declared** in any source: `rawPort.isPresent()` is false; `orElse('8080')` uses the default.
+- **Declared as `-PappPort=`**: the property **is present** with an empty string. `orElse('8080')` does not replace `''`; the parser must decide whether empty is an error or a valid case.
+- **Declared as `-PappPort=abc`**: the property is present but malformed; the error is caught during type conversion/validation.
 
-Vì thế mặc định phải phục vụ **trường hợp thiếu**, còn dữ liệu sai phải được xử lý bằng **validation**. Không nên xóa đi lỗi cấu hình bằng cách fallback vô điều kiện.
+Therefore defaults should serve **the missing case**, while invalid data must be handled by **validation**. Do not erase configuration errors with unconditional fallbacks.
 
-### 3.2. Provider và Property
+### 3.2. `Provider` and `Property`
 
-`Provider<T>` chỉ cung cấp giá trị. `Property<T>` là loại Provider có thể cấu hình với `set(...)` và `convention(...)`. Trong custom Gradle task, khai báo typed input như `Property<Integer>` sẽ giúp Gradle hiểu kiểu và quản lý input.
+`Provider<T>` only supplies a value. `Property<T>` is a configurable Provider supporting `set(...)` and `convention(...)`. In a custom Gradle task, declaring typed inputs such as `Property<Integer>` helps Gradle understand the type and manage inputs.
 
-Ví dụ **minh hoạ bên trong phần cấu hình một task đã có Property<Integer> tên port**:
+Example **illustrating code inside the configuration of a task that already has a `Property<Integer>` named `port`**:
 
 ```groovy
 port.convention(
@@ -100,17 +100,17 @@ port.convention(
         .orElse('8080')
         .map { Integer.parseInt(it.trim()) }
 )
-// Một cấu hình tường minh có thể ghi đè giá trị quy ước:
+// An explicit configuration can override the convention value:
 port.set(9090)
 ```
 
-`convention` là mặc định cho Property; `set` là lựa chọn được cấu hình tường minh, sẽ ưu tiên giá trị mới. Đoạn này là **mã minh hoạ API**, không phải build script độc lập vì `port` cần được khai báo trong một task/extension typed.
+`convention` acts as the default for the `Property`; `set` is an explicitly configured choice that overrides with the new value. This snippet is **API illustration code**, not a standalone build script, because `port` must be declared on a typed task/extension.
 
-## 4. Chuyển từ chuỗi sang số nguyên có kiểm tra
+## 4. Converting Strings to Integers with Validation
 
-### 4.1. Chuyển kiểu khác với xác minh giá trị hợp lệ
+### 4.1. Type Conversion Differs from Valid Value Verification
 
-Chuỗi `'8080'` phải được parse trước khi dùng như số:
+The string `'8080'` must be parsed before being used as a number:
 
 ```groovy
 String raw = ' 9090 '
@@ -118,29 +118,29 @@ int port = Integer.parseInt(raw.trim())
 assert port == 9090
 ```
 
-Có ít nhất **hai lỗi độc lập**:
+There are at least **two independent errors**:
 
-1. **Sai định dạng:** `abc`, `12.5`, `''`, chuỗi số vượt phạm vi Integer. Java `Integer.parseInt` ném `NumberFormatException`.
-2. **Ngoài miền nghiệp vụ:** `0`, `-1`, `65536` parse có thể thành công, nhưng không hợp lệ nếu đây là số cổng mạng (miền ví dụ: 1–65535).
+1. **Malformed format:** `abc`, `12.5`, `''`, or a numeric string exceeding `Integer` range. Java's `Integer.parseInt` throws `NumberFormatException`.
+2. **Outside business domain:** `0`, `-1`, `65536` may parse successfully, yet are invalid if representing a network port number (example domain: 1–65535).
 
-Một parser bảo vệ hai tầng:
+A two-layer protective parser:
 
 ```groovy
 def parsePort = { String raw ->
     String text = raw.trim()
     if (!(text ==~ /[0-9]+/)) {
         throw new GradleException(
-            "appPort phải là số nguyên 1..65535; đã nhập '${text}'"
+            "appPort must be an integer 1..65535; got '${text}'"
         )
     }
     int value
     try {
         value = Integer.parseInt(text)
     } catch (NumberFormatException cause) {
-        throw new GradleException('appPort vượt phạm vi Integer', cause)
+        throw new GradleException('appPort exceeds Integer range', cause)
     }
     if (value < 1 || value > 65535) {
-        throw new GradleException('appPort phải nằm trong 1..65535')
+        throw new GradleException('appPort must be within 1..65535')
     }
     value
 }
@@ -148,11 +148,11 @@ def parsePort = { String raw ->
 assert parsePort(' 9090 ') == 9090
 ```
 
-Regex `==~ /[0-9]+/` buộc **toàn bộ** chuỗi phải gồm chữ số, nên `-1` và `+1` bị từ chối theo chính sách này. Với retry count, timeout hoặc tỷ lệ phần trăm, miền được phép có thể khác; phải đặt validation riêng cho từng thuộc tính.
+The regex `==~ /[0-9]+/` requires **the entire** string to consist of digits, so `-1` and `+1` are rejected under this policy. For retry counts, timeouts, or percentages, the allowed range may differ; define dedicated validation for each property.
 
-## 5. Chuyển từ chuỗi sang boolean an toàn
+## 5. Safely Converting Strings to Booleans
 
-Trong Groovy, chuỗi không rỗng được xem là **true** khi dùng làm điều kiện:
+In Groovy, a non-empty string evaluates to **true** when used as a condition:
 
 ```groovy
 String text = 'false'
@@ -160,14 +160,14 @@ assert (text ? true : false) == true
 assert Boolean.parseBoolean(text) == false
 ```
 
-Cả `Boolean.parseBoolean('maybe')` và `Boolean.parseBoolean('flase')` đều trả false, nên **không dùng riêng parseBoolean** nếu cần phát hiện lỗi cấu hình. Đặt chính sách rõ ràng chỉ chấp nhận `true`/`false`:
+Both `Boolean.parseBoolean('maybe')` and `Boolean.parseBoolean('flase')` return `false`, so **do not rely on `parseBoolean` alone** if you need to catch configuration typos. Define an explicit policy accepting only `true`/`false`:
 
 ```groovy
 def parseStrictBoolean = { String raw ->
     String text = raw.trim().toLowerCase(Locale.ROOT)
     if (!(text in ['true', 'false'])) {
         throw new GradleException(
-            'featureEnabled chỉ nhận true hoặc false'
+            'featureEnabled only accepts true or false'
         )
     }
     text == 'true'
@@ -176,18 +176,18 @@ assert parseStrictBoolean(' TRUE ') == true
 assert parseStrictBoolean('false') == false
 ```
 
-Nếu dự án muốn hỗ trợ `yes/no` hoặc `1/0`, hãy công khai tập giá trị đó và parse riêng. Không tự coi mọi giá trị ngoài `true` là false. Đừng dùng `if (project.findProperty('featureEnabled'))` trực tiếp: nếu kết quả là String `'false'` thì nhánh if vẫn được chạy.
+If a project wants to support `yes/no` or `1/0`, publish that allowed set explicitly and parse it deliberately. Never silently treat everything other than `true` as `false`. Do not write `if (project.findProperty('featureEnabled'))` directly: if the result is the string `'false'`, the `if` branch still executes.
 
-## 6. Chuyển kiểu theo tập giá trị và các kiểu khác
+## 6. Converting by Allowed Value Set and Other Types
 
-### 6.1. Chỉ chấp nhận mode được phép
+### 6.1. Accepting Only Allowed Modes
 
 ```groovy
 def parseMode = { String raw ->
     String mode = raw.trim().toLowerCase(Locale.ROOT)
     if (!(mode in ['dev', 'test', 'prod'])) {
         throw new GradleException(
-            'appMode chỉ nhận dev, test hoặc prod'
+            'appMode only accepts dev, test, or prod'
         )
     }
     mode
@@ -196,29 +196,29 @@ def parseMode = { String raw ->
 assert parseMode(' PROD ') == 'prod'
 ```
 
-Kiểu giá trị đã chuẩn hóa có thể là String hoặc một enum được định nghĩa sẵn. Với ID, token và đường dẫn có phân biệt hoa/thường, không tùy tiện `toLowerCase` hoặc trim nếu không được chính sách cho phép.
+The normalized type can be a `String` or a predefined enum. For case-sensitive IDs, tokens, and paths, do not arbitrarily call `toLowerCase` or `trim` unless permitted by policy.
 
-### 6.2. Các phép chuyển khác
+### 6.2. Other Conversions
 
-| Kiểu đích | Cách xử lý mẫu | Bẫy cần tránh |
+| Target Type | Sample Handling | Pitfalls to Avoid |
 | --- | --- | --- |
-| `Long` | `Long.parseLong(raw.trim())` | Chuỗi không hợp lệ hoặc số quá lớn. |
-| `BigDecimal` | `new BigDecimal(raw.trim())` | Dấu thập phân và định dạng theo locale. |
-| Danh sách | `raw.split(',').collect { it.trim() }` | Phần tử rỗng, trùng, dấu phẩy bên trong giá trị. |
-| Tệp tương đối | `layout.projectDirectory.file(relativePath)` | Cần quyết định chấp nhận đường dẫn nào. |
-| Thư mục output | `layout.buildDirectory.dir('reports')` | Nên giữ Provider của Gradle thay vì ghép path thủ công. |
+| `Long` | `Long.parseLong(raw.trim())` | Invalid string or value too large. |
+| `BigDecimal` | `new BigDecimal(raw.trim())` | Decimal separator and locale-specific formatting. |
+| List | `raw.split(',').collect { it.trim() }` | Empty items, duplicates, commas inside values. |
+| Relative file | `layout.projectDirectory.file(relativePath)` | Need to decide which paths are accepted. |
+| Output directory | `layout.buildDirectory.dir('reports')` | Keep Gradle's Provider rather than concatenating paths manually. |
 
-Các type `DirectoryProperty`, `RegularFileProperty`, `ListProperty<T>`, `MapProperty<K,V>` có cơ chế lazy và theo dõi input riêng; không ép chúng thành String hoặc List thường khi Gradle API cung cấp model typed phù hợp.
+Types like `DirectoryProperty`, `RegularFileProperty`, `ListProperty<T>`, and `MapProperty<K,V>` provide lazy evaluation and built-in input tracking; do not force them into plain `String` or `List` when Gradle's API provides a typed model.
 
-## 7. Giá trị mặc định: thiếu, trống hay giá trị falsey?
+## 7. Default Values: Missing, Empty, or Falsey?
 
-Một thuộc tính có thể thuộc một trong ba dạng:
+A property can fall into one of three categories:
 
-- **Optional có mặc định:** `appMode` không được cấp thì là `dev`.
-- **Optional không có mặc định:** chẳng hạn `reportLabel` vắng mặt có ý nghĩa “bỏ qua nhãn”.
-- **Required:** thiếu hoặc chỉ có khoảng trắng phải báo lỗi khi chức năng cần thuộc tính đó.
+- **Optional with a default:** if `appMode` is not supplied, it becomes `dev`.
+- **Optional without a default:** for instance, an absent `reportLabel` means "omit label".
+- **Required:** missing or whitespace-only must throw an error when the feature needing that property runs.
 
-Cú pháp lazy phổ biến:
+Common lazy syntax:
 
 ```groovy
 def modeProvider = providers.gradleProperty('appMode').orElse('dev')
@@ -226,21 +226,21 @@ def retryProvider = providers.gradleProperty('retryCount').orElse('3')
     .map { Integer.parseInt(it.trim()) }
 ```
 
-`orElse` trả Provider; `getOrElse('dev')` trả String ngay khi gọi. Nếu có thể chuyển Provider thẳng vào task/extension, hãy dùng `orElse` và trì hoãn `get` đến lúc cần.
+`orElse` returns a `Provider`; `getOrElse('dev')` returns a `String` at call time. Whenever you can pass a `Provider` directly to a task/extension, use `orElse` and defer `get` until needed.
 
-**Bẫy toán tử Elvis `?:` của Groovy:** `value ?: fallback` chọn fallback khi `value` mang giá trị falsey — có thể là `null`, `false`, `0` hoặc `''`. Nếu số retry `0` là hợp lệ, hoặc cờ boolean false được người dùng chỉ định tường minh, Elvis có thể xóa mất ý nghĩa của chúng. Chỉ dùng Elvis khi bạn **thực sự muốn coi mọi giá trị falsey là thiếu**. `Provider.orElse` áp dụng khi Provider vắng mặt, không “nuốt” `false` hoặc chuỗi rỗng.
+**Groovy Elvis operator `?:` trap:** `value ?: fallback` selects `fallback` whenever `value` is falsey — which can be `null`, `false`, `0`, or `''`. If a retry count of `0` is valid, or a user explicitly sets a boolean flag to `false`, Elvis can wipe out their intent. Use Elvis only when you **genuinely want every falsey value treated as missing**. `Provider.orElse` triggers when the Provider is absent, without swallowing `false` or empty strings.
 
-## 8. Kiểm tra cấu hình bắt buộc và thông điệp lỗi
+## 8. Validating Required Configuration and Error Messages
 
-Một validation cần phân loại rõ:
+Validation should distinguish clearly among:
 
-- **Missing:** Provider không có giá trị.
-- **Blank:** có giá trị nhưng `trim().isEmpty()`.
-- **Malformed:** định dạng không đổi được sang kiểu cần thiết.
-- **Out-of-range:** đúng kiểu, sai miền nghiệp vụ.
-- **Conflicting:** hai thuộc tính không thể đồng thời nhận giá trị đã cho.
+- **Missing:** Provider has no value.
+- **Blank:** has a value, yet `trim().isEmpty()`.
+- **Malformed:** format cannot be converted to the target type.
+- **Out-of-range:** valid type, outside the business domain.
+- **Conflicting:** two properties cannot simultaneously hold their given values.
 
-Ví dụ token deploy chỉ bắt buộc với tác vụ triển khai:
+Example where a deploy token is required only for deployment tasks:
 
 ```groovy
 def tokenProvider = providers.environmentVariable('APP_DEPLOY_TOKEN')
@@ -250,7 +250,7 @@ tasks.register('checkDeploySettings') {
         String token = tokenProvider.getOrNull()
         if (token == null || token.trim().isEmpty()) {
             throw new GradleException(
-                'Thiếu APP_DEPLOY_TOKEN: hãy cấp biến môi trường khi deploy'
+                'Missing APP_DEPLOY_TOKEN: provide this environment variable when deploying'
             )
         }
         logger.quiet('Required deploy configuration: OK')
@@ -258,19 +258,19 @@ tasks.register('checkDeploySettings') {
 }
 ```
 
-Nếu token trống hoặc không có, Gradle fail với thông điệp nêu tên key và hành động sửa. Nếu token được cấp hợp lệ, output của task:
+If the token is blank or missing, Gradle fails with a message naming the key and the corrective action. When a valid token is provided, the task output is:
 
 ```text
 Required deploy configuration: OK
 ```
 
-**Đọc và kiểm tra khi nào?** Với token chỉ dùng cho deploy, validate trong task deploy hoặc task kiểm tra riêng. Khi đó `./gradlew help` và `./gradlew test` không bị chặn vì thiếu token. Với cấu hình bắt buộc cho toàn bộ plugin/build, có thể fail fast ở pha configuration với thông điệp rõ ràng. Không nên kiểm tra tất cả biến của mọi môi trường trong mọi build.
+**When to read and validate?** For a token used only during deployment, validate inside the deploy task or a dedicated check task. That way `./gradlew help` and `./gradlew test` are not blocked by a missing token. For configuration required by the entire plugin/build, failing fast during the configuration phase with a clear message can be appropriate. Do not validate variables for every environment on every single build.
 
-Trong Gradle plugin/task thực tế, ưu tiên `Property<T>` và khai báo input bằng `@Input`/`@InputFile` khi thích hợp để Gradle hiểu dữ liệu liên quan đến task, incremental build và configuration cache. Tránh gọi `project` hay duyệt mọi biến từ `System.getenv()` bên trong task action; dùng `providers.environmentVariable('KEY')` để chỉ định chính xác nguồn. Không ghi giá trị secret vào exception hoặc log; cân nhắc chính sách lưu cache khi cấu hình bí mật.
+In real Gradle plugins/tasks, prefer `Property<T>` and declare inputs with `@Input`/`@InputFile` when appropriate so Gradle understands task data, incremental builds, and the configuration cache. Avoid accessing `project` or scanning all variables from `System.getenv()` inside a task action; use `providers.environmentVariable('KEY')` to specify the exact source. Never include secret values in exceptions or logs; keep cache policies in mind when handling secrets.
 
-## 9. Ví dụ Gradle Groovy DSL đầy đủ và chạy được
+## 9. Complete Runnable Gradle Groovy DSL Example
 
-Tạo project thực hành riêng có Gradle Wrapper rồi đặt toàn bộ mã này trong **`build.gradle`**, không phải `build.gradle.kts`. Ví dụ dùng Gradle API cơ bản, không cần plugin bên thứ ba.
+Create a dedicated practice project with a Gradle Wrapper and place this entire code in **`build.gradle`**, not `build.gradle.kts`. The example uses core Gradle APIs and requires no third-party plugins.
 
 ```groovy
 import java.util.Locale
@@ -282,17 +282,17 @@ def portProvider = providers.gradleProperty('appPort')
         String text = raw.trim()
         if (!(text ==~ /[0-9]+/)) {
             throw new GradleException(
-                "appPort phải là số nguyên 1..65535; đã nhập '${text}'"
+                "appPort must be an integer 1..65535; got '${text}'"
             )
         }
         int port
         try {
             port = Integer.parseInt(text)
         } catch (NumberFormatException cause) {
-            throw new GradleException('appPort vượt phạm vi Integer', cause)
+            throw new GradleException('appPort exceeds Integer range', cause)
         }
         if (port < 1 || port > 65535) {
-            throw new GradleException('appPort phải nằm trong 1..65535')
+            throw new GradleException('appPort must be within 1..65535')
         }
         port
     }
@@ -303,7 +303,7 @@ def modeProvider = providers.gradleProperty('appMode')
         String mode = raw.trim().toLowerCase(Locale.ROOT)
         if (!(mode in ['dev', 'test', 'prod'])) {
             throw new GradleException(
-                'appMode chỉ nhận dev, test hoặc prod'
+                'appMode only accepts dev, test, or prod'
             )
         }
         mode
@@ -315,7 +315,7 @@ def featureProvider = providers.gradleProperty('featureEnabled')
         String value = raw.trim().toLowerCase(Locale.ROOT)
         if (!(value in ['true', 'false'])) {
             throw new GradleException(
-                'featureEnabled chỉ nhận true hoặc false'
+                'featureEnabled only accepts true or false'
             )
         }
         value == 'true'
@@ -337,7 +337,7 @@ tasks.register('checkDeploySettings') {
         String token = deployTokenProvider.getOrNull()
         if (token == null || token.trim().isEmpty()) {
             throw new GradleException(
-                'Thiếu APP_DEPLOY_TOKEN: hãy cấp biến môi trường khi deploy'
+                'Missing APP_DEPLOY_TOKEN: provide this environment variable when deploying'
             )
         }
         logger.quiet('Required deploy configuration: OK')
@@ -345,17 +345,17 @@ tasks.register('checkDeploySettings') {
 }
 ```
 
-Các Provider được tạo bên ngoài task để diễn tả các nguồn cấu hình một cách lazy. Phần `doLast` chỉ giải quyết giá trị khi task tương ứng chạy. Đây là ví dụ học tập; với task sản xuất có output cần cache, hãy dùng custom task có typed input properties.
+The Providers are created outside the tasks to express configuration sources lazily. Each `doLast` resolves values only when its task runs. This is a learning example; for production tasks with cacheable outputs, use a custom task with typed input properties.
 
-### 9.1. Chạy với giá trị mặc định
+### 9.1. Running with Default Values
 
-Khi không có `appPort`, `appMode`, `featureEnabled` ở bất kỳ nguồn cấu hình nào, chạy:
+With no `appPort`, `appMode`, or `featureEnabled` in any configuration source, run:
 
 ```bash
 ./gradlew -q inspectSettings --console=plain
 ```
 
-Output do task in:
+Output printed by the task:
 
 ```text
 appMode=dev
@@ -363,16 +363,16 @@ appPort=8080
 featureEnabled=false
 ```
 
-`-q` tương đương `--quiet`. Vì code dùng `logger.quiet`, ba dòng vẫn được in dù Gradle được yêu cầu giảm log.
+`-q` is equivalent to `--quiet`. Because the code uses `logger.quiet`, the three lines still print even though Gradle was asked to reduce logging.
 
-### 9.2. Ghi đè bằng -P
+### 9.2. Overriding with `-P`
 
 ```bash
 ./gradlew -q inspectSettings --console=plain \
   -PappMode=prod -PappPort=9090 -PfeatureEnabled=true
 ```
 
-Output task:
+Task output:
 
 ```text
 appMode=prod
@@ -380,17 +380,17 @@ appPort=9090
 featureEnabled=true
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 .\gradlew.bat -q inspectSettings --console=plain -PappMode=prod -PappPort=9090 -PfeatureEnabled=true
 ```
 
-Tương tự, có thể đặt các property trong `gradle.properties` nếu phù hợp với chính sách của project. Nếu property xuất hiện cả file và `-P`, tham số CLI có ưu tiên cao hơn.
+Similarly, you can put these properties in `gradle.properties` if appropriate for your project policy. If a property appears in both a file and `-P`, the CLI flag takes precedence.
 
-### 9.3. Thử đầu vào sai
+### 9.3. Testing Invalid Inputs
 
-Chạy **riêng từng lệnh**:
+Run **each command individually**:
 
 ```bash
 ./gradlew -q inspectSettings -PappPort=abc --console=plain
@@ -400,39 +400,39 @@ Chạy **riêng từng lệnh**:
 ./gradlew -q inspectSettings -PappMode= --console=plain
 ```
 
-Tất cả được thiết kế để **fail (exit code khác 0)**. Thông điệp từ validation tương ứng:
+All are designed to **fail (non-zero exit code)**. Corresponding validation messages:
 
 ```text
-appPort phải là số nguyên 1..65535; đã nhập 'abc'
-appPort phải nằm trong 1..65535
-appMode chỉ nhận dev, test hoặc prod
-featureEnabled chỉ nhận true hoặc false
-appMode chỉ nhận dev, test hoặc prod
+appPort must be an integer 1..65535; got 'abc'
+appPort must be within 1..65535
+appMode only accepts dev, test, or prod
+featureEnabled only accepts true or false
+appMode only accepts dev, test, or prod
 ```
 
-Đây là **các thông điệp exception do script sinh ra**, không phải toàn bộ output stderr của Gradle. Gradle còn có thể in `FAILURE: Build failed with an exception.` và task name. `-PappMode=` có mặt nhưng trống nên **không** được default thành `dev`.
+These are **the exception messages produced by the script**, not Gradle's full stderr output. Gradle will also print `FAILURE: Build failed with an exception.` and the task name. `-PappMode=` is present yet empty, so it does **not** default to `dev`.
 
-### 9.4. Bắt buộc có token khi chạy task liên quan
+### 9.4. Requiring a Token When Running the Related Task
 
-Nếu chưa có `APP_DEPLOY_TOKEN`:
+When `APP_DEPLOY_TOKEN` is unset:
 
 ```bash
 ./gradlew -q checkDeploySettings --console=plain
 ```
 
-Task thất bại với thông điệp:
+The task fails with the message:
 
 ```text
-Thiếu APP_DEPLOY_TOKEN: hãy cấp biến môi trường khi deploy
+Missing APP_DEPLOY_TOKEN: provide this environment variable when deploying
 ```
 
-Thử với giá trị demo **không phải secret thật** trên Linux/macOS:
+Test with a demo value **that is not a real secret** on Linux/macOS:
 
 ```bash
 APP_DEPLOY_TOKEN=local-test-only ./gradlew -q checkDeploySettings --console=plain
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $env:APP_DEPLOY_TOKEN = 'local-test-only'
@@ -440,73 +440,73 @@ $env:APP_DEPLOY_TOKEN = 'local-test-only'
 Remove-Item Env:APP_DEPLOY_TOKEN
 ```
 
-Output task khi token không trống:
+Task output when the token is non-blank:
 
 ```text
 Required deploy configuration: OK
 ```
 
-Không đặt token thật vào command line có lịch sử hoặc log công khai. Hãy cấp secret bằng CI secret store. `help` không gọi task kiểm tra deploy, nên không cần token để xem danh sách task hoặc thông tin trợ giúp.
+Never place real tokens in command lines that enter history or public logs. Supply secrets via a CI secret store. `help` does not invoke the deploy check task, so no token is needed to list tasks or view help information.
 
-## 10. Khi có điều kiện bắt buộc phụ thuộc vào tùy chọn khác
+## 10. Conditional Requirements Depending on Another Option
 
-Đôi khi một thuộc tính chỉ bắt buộc nếu một thuộc tính khác được bật:
+Sometimes a property is required only if another property is enabled:
 
-- `publishEnabled=true` yêu cầu `repositoryUrl` hợp lệ.
-- `integrationTests=true` yêu cầu `testEndpoint`.
-- `appMode=prod` có thể không được đồng thời `debugEnabled=true`.
-- Giá trị retry `0` có thể hợp lệ và không nên bị thay bằng fallback qua `?:`.
+- `publishEnabled=true` requires a valid `repositoryUrl`.
+- `integrationTests=true` requires `testEndpoint`.
+- `appMode=prod` may be disallowed alongside `debugEnabled=true`.
+- A retry value of `0` may be valid and must not be replaced with a fallback via `?:`.
 
-Ví dụ kiểm tra tương quan:
+Cross-property validation example:
 
 ```groovy
 def validatePublishing = { boolean enabled, String url ->
     if (enabled && (url == null || url.trim().isEmpty())) {
         throw new GradleException(
-            'publishEnabled=true yêu cầu repositoryUrl không rỗng'
+            'publishEnabled=true requires a non-empty repositoryUrl'
         )
     }
 }
 ```
 
-Đây là **closure kiểm tra riêng**, phải được gọi ở nơi có các giá trị `enabled` và `url` đã được parse. Đừng áp dụng nó cho mọi task nếu chỉ task publish cần các giá trị đó. Với URL thực, kiểm tra thêm scheme, host và chính sách nguồn kết nối nếu phù hợp.
+This is a **standalone validation closure** that must be called where parsed `enabled` and `url` values are available. Do not apply it to every task if only the publish task requires those values. For real URLs, also validate scheme, host, and allowed connection policies where appropriate.
 
-Một thông báo lỗi tốt nêu **tên key, kỳ vọng, giá trị không nhạy cảm hoặc phạm vi hợp lệ và cách cung cấp**. Với secret, chỉ nhắc key bị thiếu, không lặp lại giá trị người dùng nhập.
+A good error message states **the key name, expectation, non-sensitive value or valid range, and how to supply it**. For secrets, mention only the missing key—never echo the value the user entered.
 
-## 11. Lỗi phổ biến và cách tránh
+## 11. Common Mistakes and How to Avoid Them
 
-| Lỗi | Nguyên nhân | Giải pháp |
+| Mistake | Cause | Solution |
 | --- | --- | --- |
-| `if ('false')` chạy nhánh true | Chuỗi không rỗng là truthy. | Parse boolean tường minh. |
-| `Boolean.parseBoolean('flase')` không báo lỗi | Java trả false khi text khác true. | Chỉ chấp nhận tập `true/false`, báo lỗi nếu ngoài tập. |
-| `Provider.get()` thất bại khi property thiếu | Không có giá trị. | Optional dùng fallback; required đưa thông điệp lỗi. |
-| `-PappMode=` không dùng default | Chuỗi rỗng vẫn được xem là present. | Validate blank và báo lỗi. |
-| `'80.5'` hoặc số quá lớn không parse được | Không phải Integer hợp lệ. | Kiểm tra định dạng, bắt `NumberFormatException`. |
-| Port `65536` parse thành công | Sai miền ứng dụng. | Validate `1..65535`. |
-| Dùng `value ?: default` làm mất `0`/`false` | Elvis coi falsey là thiếu. | Dùng Provider `orElse` hoặc null check. |
-| Thiếu deploy token làm `help` thất bại | Kiểm tra required quá sớm. | Chỉ kiểm tra ở task cần token. |
-| `-DappPort=9090` không đổi `gradleProperty('appPort')` | System property thường khác project property. | Dùng `-PappPort` hoặc prefix `org.gradle.project.`. |
-| `ext.foo` không hiện khi đọc `gradleProperty('foo')` | `gradleProperty` truy vấn build-level properties. | Dùng đúng API theo nguồn. |
-| Token xuất hiện trong CI log | In giá trị bí mật khi debug. | Chỉ log trạng thái kiểm tra và tên biến thiếu. |
-| Sử dụng `get()` tại pha cấu hình cho mọi task | Đọc sớm dữ liệu chỉ cần cho task nhất định. | Giữ Provider đến khi task cần; gắn vào typed property. |
+| `if ('false')` enters the true branch | Non-empty strings are truthy. | Parse booleans explicitly. |
+| `Boolean.parseBoolean('flase')` fails silently | Java returns false for any text other than true. | Accept only `true`/`false`; fail on anything else. |
+| `Provider.get()` fails when property is missing | No value present. | Use fallback for optional; clear error message for required. |
+| `-PappMode=` does not use default | Empty string is still considered present. | Validate blank values and throw an error. |
+| `'80.5'` or huge number fails to parse | Not a valid `Integer`. | Validate format and catch `NumberFormatException`. |
+| Port `65536` parses cleanly | Outside application domain. | Validate range `1..65535`. |
+| `value ?: default` drops `0`/`false` | Elvis treats falsey values as missing. | Use Provider `orElse` or explicit null check. |
+| Missing deploy token breaks `help` | Checking required values too early. | Validate only in the task that needs the token. |
+| `-DappPort=9090` does not change `gradleProperty('appPort')` | Ordinary system property differs from project property. | Use `-PappPort` or `org.gradle.project.` prefix. |
+| `ext.foo` does not appear in `gradleProperty('foo')` | `gradleProperty` queries build-level properties. | Use the matching API for the source. |
+| Token appears in CI log | Printing secret value while debugging. | Log only check status and missing variable name. |
+| Calling `get()` at configuration time for every task | Reading data early that only a specific task needs. | Keep as a Provider until needed; wire to typed property. |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1 — Default:** bỏ các property nguồn và chạy `inspectSettings`. Giải thích tại sao in `dev/8080/false`. Thử `-PappPort=` và giải thích tại sao không fallback.
+**Exercise 1 — Defaults:** remove all source properties and run `inspectSettings`. Explain why it prints `dev/8080/false`. Try `-PappPort=` and explain why it does not fall back.
 
-**Bài 2 — Integer:** thử `-PappPort=0`, `-PappPort=65535`, `-PappPort=65536` và `-PappPort=abc`. Phân biệt không parse được với parse được nhưng ngoài miền.
+**Exercise 2 — Integers:** try `-PappPort=0`, `-PappPort=65535`, `-PappPort=65536`, and `-PappPort=abc`. Distinguish unparseable input from parseable-yet-out-of-range input.
 
-**Bài 3 — Boolean:** so sánh `if ('false')` với parser nghiêm ngặt. Dự đoán khi chạy `-PfeatureEnabled=FALSE` và `-PfeatureEnabled=maybe`.
+**Exercise 3 — Booleans:** compare `if ('false')` with a strict parser. Predict the output when running `-PfeatureEnabled=FALSE` and `-PfeatureEnabled=maybe`.
 
-**Bài 4 — Nguồn:** so sánh `-PappPort=9090`, `-Dorg.gradle.project.appPort=9090`, `-Dapp.port=9090` và `APP_PORT=9090`. API nào đọc từng trường hợp?
+**Exercise 4 — Sources:** compare `-PappPort=9090`, `-Dorg.gradle.project.appPort=9090`, `-Dapp.port=9090`, and `APP_PORT=9090`. Which API reads each case?
 
-**Bài 5 — Required:** chạy `checkDeploySettings` trước và sau khi cấp biến môi trường thử nghiệm `APP_DEPLOY_TOKEN`. Kiểm tra không có token nào bị in ra.
+**Exercise 5 — Required values:** run `checkDeploySettings` before and after supplying the test environment variable `APP_DEPLOY_TOKEN`. Verify no token value is printed.
 
-**Bài 6 — Phụ thuộc:** xây dựng quy tắc `publishEnabled=true` yêu cầu `repositoryUrl` hợp lệ. Vì sao không nên kiểm tra repository URL khi chỉ chạy `help`?
+**Exercise 6 — Dependencies:** design the rule `publishEnabled=true` requires a valid `repositoryUrl`. Why should you avoid validating the repository URL when only running `help`?
 
-**Đáp án cần nắm:** `Provider.orElse` chỉ thay khi **vắng mặt**; `getOrElse` trả giá trị tức thời; text `'false'` vẫn truthy trong Groovy; parsing đúng kiểu chưa đồng nghĩa đúng miền; required nên được kiểm tra tại tác vụ dùng giá trị.
+**Key answers to grasp:** `Provider.orElse` replaces only when **absent**; `getOrElse` returns a concrete value immediately; the text `'false'` is still truthy in Groovy; valid type parsing does not imply valid domain; required checks should happen when the task consuming the value runs.
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
 - Gradle Build Environment Configuration: https://docs.gradle.org/current/userguide/build_environment.html
 - Gradle Properties and Providers: https://docs.gradle.org/current/userguide/properties_providers.html
@@ -516,4 +516,4 @@ Một thông báo lỗi tốt nêu **tên key, kỳ vọng, giá trị không nh
 - Java `Integer.parseInt`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Integer.html
 - Java `Boolean.parseBoolean`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Boolean.html
 
-**Kết luận kiến thức:** đọc cấu hình từ đúng nguồn bằng Provider, định nghĩa default có chủ đích, parse một cách rõ ràng, kiểm tra cả miền nghiệp vụ và sự hiện diện của giá trị bắt buộc ở đúng thời điểm.
+**Knowledge takeaway:** read configuration from the right source via Providers, define intentional defaults, parse explicitly, and validate both the business domain and the presence of required values at the right time.

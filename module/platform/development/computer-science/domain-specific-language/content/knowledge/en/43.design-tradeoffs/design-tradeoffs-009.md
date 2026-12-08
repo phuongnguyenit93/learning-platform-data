@@ -1,22 +1,22 @@
-# Khả năng liên thông
+# Interoperability
 
-## 1. Khả năng liên thông trong thiết kế DSL là gì?
+## 1. What Is Interoperability in DSL Design?
 
-Một DSL (*Domain-Specific Language*) thường được tạo ra để mô tả một miền nghiệp vụ hoặc một loại công việc cụ thể. Tuy nhiên, DSL hiếm khi hoạt động độc lập. Nó cần trao đổi dữ liệu với service khác, tích hợp vào IDE, sinh client/server code, chuyển mô hình sang công cụ workflow, đọc schema từ registry hoặc xuất tài liệu cho hệ thống quản trị.
+A DSL (*Domain-Specific Language*) is typically created to model a specific business domain or class of tasks. However, a DSL rarely operates in isolation. It must exchange data with other services, integrate into IDEs, generate client/server code, export workflow models to execution engines, read schemas from registries, or publish documentation for governance systems.
 
-**Khả năng liên thông (*interoperability*)** là khả năng một DSL và các thành phần xung quanh trao đổi dữ liệu, mô hình hoặc hành vi với hệ thống khác theo cách có thể hiểu, kiểm chứng và duy trì được.
+**Interoperability** is the ability of a DSL and its surrounding components to exchange data, models, or behavior with other systems in a manner that can be understood, verified, and maintained.
 
-Liên thông không chỉ là hai hệ thống cùng đọc được JSON hoặc XML. Hai bên còn phải thống nhất:
-- Cấu trúc dữ liệu.
-- Kiểu và đơn vị của giá trị.
-- Identity của entity và operation.
-- Semantics của field, event, transition và error.
-- Version và compatibility.
-- Security context và quyền truy cập.
-- Thứ tự, tính nhất quán và delivery guarantees.
-- Quy tắc xử lý phần không thể biểu diễn ở hệ thống đích.
+Interoperability is more than two systems both reading JSON or XML. Both sides must also agree on:
+- Data structures.
+- Value types and units.
+- Identity of entities and operations.
+- Semantics of fields, events, transitions, and errors.
+- Versioning and compatibility.
+- Security contexts and access permissions.
+- Ordering, consistency, and delivery guarantees.
+- Rules for handling constructs that cannot be represented in the target system.
 
-Ví dụ, một DSL mô tả quy trình đơn hàng có thể xuất workflow model sang BPMN, cung cấp API contract bằng OpenAPI và phát event theo AsyncAPI. Ba artifact này có thể liên quan cùng một quy trình nhưng phục vụ mục tiêu và semantics khác nhau.
+For example, an order-processing DSL might export workflow models to BPMN, publish API contracts via OpenAPI, and emit events conforming to AsyncAPI. These three artifacts describe different facets of the same process with distinct purposes and semantics.
 
 ~~~text
                  DSL Source
@@ -33,31 +33,31 @@ Ví dụ, một DSL mô tả quy trình đơn hàng có thể xuất workflow mo
            Engine    /Clients  /Consumers
 ~~~
 
-Một thiết kế DSL tốt xác định đâu là source of truth, đâu là representation được chuyển đổi, thông tin nào được giữ nguyên và thông tin nào cần extension hoặc adapter.
+A well-designed DSL clearly establishes what serves as the source of truth, what is a derived representation, which details are preserved intact, and which require extensions or adapters.
 
-## 2. Vì sao DSL cần interoperability?
+## 2. Why Does a DSL Need Interoperability?
 
-Interoperability giúp DSL tham gia vào hệ sinh thái kỹ thuật hiện có thay vì buộc mọi team phải sử dụng một công cụ duy nhất.
+Interoperability lets a DSL fit into an existing engineering ecosystem instead of forcing every team onto a single tool.
 
-Các mục tiêu thường gặp:
-- Trao đổi schema giữa nhiều service.
-- Kết nối DSL với API gateway và service runtime.
-- Chuyển workflow sang engine khác.
-- Import/export mô hình qua định dạng tiêu chuẩn.
-- Sinh SDK cho nhiều ngôn ngữ.
-- Tích hợp IDE, debugger và language server.
-- Đồng bộ event schema với message broker.
-- Kết nối metadata với catalog hoặc registry.
-- Hỗ trợ migration khỏi hoặc sang một nền tảng khác.
-- Chia sẻ mô hình giữa business analyst và developer.
+Common goals include:
+- Exchanging schemas across multiple services.
+- Connecting the DSL to API gateways and service runtimes.
+- Exporting workflows to external engines.
+- Importing/exporting models via standard formats.
+- Generating SDKs across multiple programming languages.
+- Integrating with IDEs, debuggers, and language servers.
+- Syncing event schemas with message brokers.
+- Connecting metadata to catalogs or registries.
+- Supporting migration to or from another platform.
+- Sharing models between business analysts and developers.
 
-### 2.1. Tránh vendor lock-in
+### 2.1. Avoiding vendor lock-in
 
-Một định dạng trao đổi ổn định giúp project chuyển công cụ hoặc runtime dễ hơn. Tuy nhiên, export sang format mở không tự động loại bỏ lock-in nếu semantics quan trọng chỉ tồn tại trong proprietary extension hoặc runtime behavior.
+A stable interchange format makes switching tools or runtimes easier. However, exporting to an open format does not eliminate lock-in if vital semantics live solely in proprietary extensions or runtime quirks.
 
-### 2.2. Tái sử dụng hệ sinh thái
+### 2.2. Reusing the ecosystem
 
-Nếu DSL có thể ánh xạ sang chuẩn phổ biến, project có thể dùng sẵn:
+When a DSL maps cleanly to established standards, projects can leverage existing:
 - API documentation generators.
 - Schema validators.
 - Workflow engines.
@@ -67,133 +67,133 @@ Nếu DSL có thể ánh xạ sang chuẩn phổ biến, project có thể dùng
 - Code generators.
 - Observability platforms.
 
-### 2.3. Chia sẻ trách nhiệm giữa team
+### 2.3. Sharing responsibility across teams
 
-Team thiết kế domain model có thể dùng DSL; team API dùng OpenAPI; team event dùng schema registry; team vận hành dùng workflow engine. Interoperability giúp mỗi team dùng công cụ phù hợp nhưng vẫn chia sẻ contract.
+Domain teams can author the DSL; API teams work with OpenAPI; event teams manage schema registries; operations teams run workflow engines. Interoperability lets each team use its preferred tools while sharing one contract.
 
-### 2.4. Giảm duplicate source of truth
+### 2.4. Eliminating duplicate sources of truth
 
-Nếu mỗi hệ thống tự định nghĩa lại schema và mapping, chúng dễ drift. Một canonical model hoặc một contract source có version giúp đồng bộ các representation.
+When each system redefines schemas and mappings independently, they drift apart. A versioned canonical model or contract source keeps derived representations synchronized.
 
-## 3. Các tầng interoperability
+## 3. Layers of Interoperability
 
-Có thể phân chia interoperability thành nhiều tầng. Một hệ thống có thể thành công ở tầng này nhưng thất bại ở tầng khác.
+Interoperability can be divided into distinct layers. Systems may succeed at one layer while failing at another.
 
-| Tầng | Điều cần tương thích | Ví dụ |
+| Layer | What must align | Example |
 |---|---|---|
-| Syntax | Cách biểu diễn và parse | DSL source, JSON, YAML |
-| Data | Field, type, encoding, units | JSON Schema, Avro |
-| Model | Quan hệ và cấu trúc domain | BPMN, UML, graph model |
-| Semantic | Ý nghĩa của construct | Retry, transaction, state transition |
-| Protocol | Cách trao đổi message | HTTP, gRPC, AMQP |
-| Runtime | Execution behavior | Workflow engine, function runtime |
-| Tooling | Editor, diagnostics, navigation | LSP, debugger |
-| Operational | Identity, tracing, security, lifecycle | OAuth, trace context, audit |
+| Syntax | Representation and parsing | DSL source, JSON, YAML |
+| Data | Fields, types, encoding, units | JSON Schema, Avro |
+| Model | Relationships and domain structure | BPMN, UML, graph models |
+| Semantic | Meaning of constructs | Retries, transactions, state transitions |
+| Protocol | Message exchange rules | HTTP, gRPC, AMQP |
+| Runtime | Execution behavior | Workflow engines, function runtimes |
+| Tooling | Editors, diagnostics, navigation | LSP, debuggers |
+| Operational | Identity, tracing, security, lifecycle | OAuth, trace context, auditing |
 
 ### 3.1. Syntactic interoperability
 
-Hai hệ thống có thể đọc cùng định dạng hoặc parse được cùng grammar. Điều này chỉ xác nhận cấu trúc được hiểu, chưa xác nhận ý nghĩa giống nhau.
+Two systems can read the same format or parse the same grammar. This confirms structural understanding, not shared meaning.
 
 ### 3.2. Data interoperability
 
-Hai bên hiểu field, type, encoding, nullability, precision và units giống nhau. Ví dụ Integer và Decimal không thể hoán đổi tùy tiện nếu một bên làm tròn dữ liệu.
+Both sides agree on fields, types, encoding, nullability, precision, and units. For example, `Integer` and `Decimal` cannot be swapped casually if one side truncates values.
 
 ### 3.3. Model interoperability
 
-Hai hệ thống hiểu các entity và quan hệ ở mức mô hình. Ví dụ một BPMN task có thể map sang một DSL activity, nhưng cần xác định loại task và participant.
+Both systems understand entities and relationships at the modeling level—for instance, mapping a BPMN task to a DSL activity while specifying task type and participants.
 
 ### 3.4. Semantic interoperability
 
-Đây là tầng khó nhất. Hai hệ thống phải hiểu cùng hành vi. Ví dụ retry count 3 có thể nghĩa là ba lần tổng cộng hoặc ba lần retry sau lần đầu; nếu không định nghĩa, hai runtime có thể thực thi khác nhau.
+This is the hardest layer. Both systems must agree on actual behavior. For example, `retry count 3` could mean three total attempts or three retries after the initial attempt; left unspecified, two runtimes behave differently.
 
 ### 3.5. Protocol interoperability
 
-Hai hệ thống phải thống nhất framing, authentication, request/response, ordering, timeout, error và delivery behavior.
+Systems must agree on framing, authentication, request/response patterns, ordering, timeouts, errors, and delivery guarantees.
 
 ### 3.6. Operational interoperability
 
-Một hệ thống cần giữ correlation ID, trace context, principal, tenant, policy version và audit metadata khi chuyển qua nhiều service.
+Systems must propagate correlation IDs, trace contexts, principals, tenants, policy versions, and audit metadata across service boundaries.
 
-## 4. Chọn canonical model và source of truth
+## 4. Choosing a Canonical Model and Source of Truth
 
-Một trong những quyết định quan trọng nhất là chọn representation nào làm nguồn dữ liệu chuẩn.
+One of the most consequential decisions is selecting which representation acts as the authoritative source.
 
-### 4.1. DSL source là source of truth
+### 4.1. DSL source as source of truth
 
-Trong mô hình text-first, DSL source là nguồn chính. Compiler parse source thành canonical model rồi sinh OpenAPI, BPMN hoặc code.
+In a text-first approach, DSL source files are primary. The compiler parses source into a canonical model and emits OpenAPI, BPMN, or code.
 
-Ưu điểm:
-- Dễ review bằng version control.
-- Có thể dùng text diff.
-- Grammar và semantics được quản lý cùng nhau.
-- Generated artifacts có thể tái tạo.
+Pros:
+- Easy to review in version control.
+- Supports clean text diffs.
+- Grammar and semantics are managed together.
+- Generated artifacts are reproducible.
 
-Giới hạn:
-- Một số người dùng thích chỉnh sửa diagram hoặc schema trực quan.
-- Presentation metadata có thể cần lưu riêng.
+Limitations:
+- Some users prefer editing visual diagrams or schemas directly.
+- Visual layout metadata may need separate storage.
 
-### 4.2. Canonical model là source of truth
+### 4.2. Canonical model as source of truth
 
-Một số hệ thống lưu một model trung gian có schema rõ ràng. DSL source và các format khác đều là view hoặc serialization của model.
+Some platforms persist a strongly typed intermediate model as primary; DSL source and other formats act as projections or serializations of that model.
 
-Ưu điểm:
-- Nhiều frontend có thể cùng chỉnh sửa.
-- Mapping sang nhiều target dễ tổ chức.
-- Identity và metadata có thể dùng chung.
+Pros:
+- Multiple frontends can edit the same model.
+- Multi-target mappings are straightforward to organize.
+- Identities and metadata are shared directly.
 
-Giới hạn:
-- Cần quản lý model schema và migration.
-- Text representation có thể không round-trip lossless.
-- Tooling phải xử lý concurrent edits và merge.
+Limitations:
+- Model schemas and migrations must be managed.
+- Text representations may not round-trip losslessly.
+- Tooling must handle concurrent edits and merges.
 
-### 4.3. External standard là source of truth
+### 4.3. External standard as source of truth
 
-Một project có thể dùng OpenAPI, BPMN XML hoặc protobuf làm nguồn chính rồi import vào DSL để viết extension hoặc business logic.
+Projects may treat OpenAPI, BPMN XML, or Protobuf as primary, importing them into the DSL to attach extensions or business logic.
 
-Trong trường hợp này, DSL cần giữ reference đến artifact gốc và không âm thầm ghi đè phần mà format chuẩn quản lý.
+In this model, the DSL must track references to the original artifact and avoid silently overwriting fields owned by the external standard.
 
 ### 4.4. Multiple authoritative sources
 
-Một hệ thống lớn có thể có nhiều source of truth theo domain:
-- API contract do API team quản lý.
-- Event schema do event platform quản lý.
-- Workflow model do process team quản lý.
-- Identity policy do security platform quản lý.
+Large systems often split ownership by domain:
+- API contracts owned by the API team.
+- Event schemas owned by the event platform.
+- Workflow models owned by the process team.
+- Identity policies owned by the security platform.
 
-Cần định nghĩa ownership theo từng field hoặc artifact, tránh hai hệ thống cùng authoritative cho một thuộc tính.
+Define explicit ownership per field or artifact so two systems never claim authority over the same attribute.
 
 ### 4.5. Canonical model boundaries
 
-Canonical model không nên trở thành bản sao mọi chi tiết của mọi target format. Chỉ đưa vào model những khái niệm thực sự dùng chung; phần đặc thù có thể nằm trong extension metadata.
+The canonical model should not mirror every quirk of every target format. Include only genuinely shared concepts; store target-specific details in extension metadata.
 
-## 5. Import, export và transformation
+## 5. Import, Export, and Transformation
 
-Interoperability thường cần các phép biến đổi giữa DSL và format khác.
+Interoperability commonly relies on transformations between the DSL and external formats.
 
 ### 5.1. Import
 
-Import chuyển artifact bên ngoài thành model mà DSL có thể hiểu.
+Importing converts an external artifact into a model the DSL understands.
 
-Một pipeline có thể gồm:
-1. Đọc artifact.
-2. Kiểm tra encoding và format version.
-3. Parse thành syntax tree của format nguồn.
+A typical pipeline:
+1. Read the artifact.
+2. Check encoding and format version.
+3. Parse into the source format's syntax tree.
 4. Resolve references.
-5. Map sang canonical model.
-6. Gắn source provenance.
+5. Map to the canonical model.
+6. Attach source provenance.
 7. Validate semantics.
-8. Tạo DSL representation hoặc model artifact.
+8. Emit the DSL representation or model artifact.
 
 ### 5.2. Export
 
-Export chuyển canonical model sang target format:
-1. Chọn target version.
-2. Kiểm tra feature compatibility.
+Exporting converts the canonical model to a target format:
+1. Select the target version.
+2. Check feature compatibility.
 3. Map constructs.
-4. Serialize.
-5. Validate bằng target schema/parser.
-6. Tạo loss report.
-7. Lưu provenance và source version.
+4. Serialize output.
+5. Validate against the target schema/parser.
+6. Generate a loss report.
+7. Record provenance and source version.
 
 ### 5.3. Transformation pipeline
 
@@ -224,43 +224,43 @@ Target Serializer
 External Artifact
 ~~~
 
-### 5.4. One-way và two-way transformation
+### 5.4. One-way vs. two-way transformation
 
-One-way export phù hợp khi DSL là source of truth và target chỉ là generated artifact.
+One-way export works when the DSL is the source of truth and targets are derived artifacts.
 
-Two-way transformation cần round-trip rules. Nếu người dùng sửa target artifact, hệ thống phải biết cách đưa thay đổi về DSL mà không mất semantics.
+Two-way transformation requires round-trip rules: when users edit target artifacts directly, changes must reconcile back into the DSL without corrupting semantics.
 
-### 5.5. Lossless và lossy conversion
+### 5.5. Lossless vs. lossy conversion
 
-- Lossless: mọi thông tin cần bảo toàn đều được giữ.
-- Lossy: một số construct không có representation tương đương.
-- Partially lossless: core semantics được giữ nhưng metadata hoặc presentation bị mất.
+- Lossless: all required information is preserved intact.
+- Lossy: certain constructs lack equivalents in the target.
+- Partially lossless: core semantics survive while metadata or formatting is lost.
 
-Export tool cần nói rõ mức fidelity và liệt kê phần không được chuyển.
+Export tools should state fidelity guarantees explicitly and report unmapped constructs.
 
-## 6. Mapping semantics giữa các hệ thống
+## 6. Semantic Mapping Across Systems
 
-Không nên chỉ map tên field hoặc node type. Cần map ý nghĩa.
+Do not map merely by field names or node types—map underlying meaning.
 
 ### 6.1. Structural mapping
 
-Structural mapping chuyển:
-- Object thành record.
-- Array thành collection.
-- Field thành property.
-- Reference thành link.
-- Node thành activity.
-- Edge thành transition.
+Structural mapping translates:
+- Objects to records.
+- Arrays to collections.
+- Fields to properties.
+- References to links.
+- Nodes to activities.
+- Edges to transitions.
 
 ### 6.2. Semantic mapping
 
-Semantic mapping cần xét:
-- Required và optional.
-- Null và absent.
+Semantic mapping must account for:
+- Required vs. optional.
+- Null vs. absent.
 - Default behavior.
 - Evaluation order.
 - Transaction boundaries.
-- Retry and timeout.
+- Retries and timeouts.
 - Error propagation.
 - Concurrency.
 - Authorization.
@@ -268,13 +268,13 @@ Semantic mapping cần xét:
 
 ### 6.3. Mapping table
 
-Ví dụ một số construct:
+Example construct mappings:
 
-| DSL concept | Target concept | Điều cần kiểm tra |
+| DSL concept | Target concept | What to verify |
 |---|---|---|
-| Entity | Schema/record | Identity, key, nullability |
+| Entity | Schema/record | Identity, keys, nullability |
 | Operation | API operation | Method, route, security |
-| Event | Message schema | Delivery, ordering, version |
+| Event | Message schema | Delivery, ordering, versioning |
 | Workflow | Process model | Transition and gateway semantics |
 | Rule | Decision/policy | Evaluation and priority |
 | Type | Target type | Precision, format, constraints |
@@ -282,191 +282,191 @@ Ví dụ một số construct:
 
 ### 6.4. Unsupported constructs
 
-Nếu target không hỗ trợ construct:
-- Reject export.
-- Sinh extension.
-- Giữ opaque metadata.
-- Bỏ qua có cảnh báo nếu thông tin không thiết yếu.
-- Yêu cầu user cung cấp mapping.
+When a target cannot represent a construct:
+- Reject the export.
+- Emit an extension.
+- Preserve opaque metadata.
+- Skip with a warning if non-essential.
+- Prompt the user for an explicit mapping.
 
-Không nên silently drop construct có ảnh hưởng execution hoặc security.
+Never silently drop constructs that affect execution or security.
 
 ### 6.5. Semantic equivalence
 
-Hai representation tương đương khi mọi behavior quan trọng theo contract đều giống nhau trong phạm vi xác định. Chỉ so sánh JSON structure hoặc graph shape là chưa đủ.
+Two representations are equivalent when all contractually significant behaviors match within defined bounds. Comparing JSON shape or graph structure alone is insufficient.
 
-## 7. Interoperability với data formats
+## 7. Interoperability with Data Formats
 
-DSL có thể import/export nhiều định dạng dữ liệu.
+DSLs frequently import and export standard data formats.
 
 ### 7.1. JSON
 
-JSON phổ biến cho API và configuration. Cần xác định:
+JSON is ubiquitous for APIs and configs. Clarify:
 - Number precision.
 - Null semantics.
 - Unknown fields.
-- Object property ordering nếu có ý nghĩa.
+- Object key ordering if significant.
 - Unicode escaping.
 - Duplicate keys.
-- Date/time representation.
+- Date/time formats.
 
-JSON number không tự mang decimal precision hoặc integer width. Mapping sang typed DSL cần schema.
+JSON numbers carry neither decimal precision nor integer bit width; mapping into a typed DSL requires a schema.
 
 ### 7.2. YAML
 
-YAML tiện cho configuration nhưng có các tính năng như implicit scalar typing, aliases và tags. Importer cần giới hạn hoặc quy định rõ behavior để tránh parser khác nhau hiểu khác nhau.
+YAML is convenient for configs yet introduces implicit scalar typing, anchors/aliases, and tags. Importers should restrict or standardize these features so different parsers agree.
 
 ### 7.3. XML
 
-XML có namespaces, attributes, mixed content và schema mechanisms. Mapping XML sang object model có thể mất thứ tự, namespace identity hoặc distinction giữa attribute và element nếu model quá đơn giản.
+XML features namespaces, attributes, mixed content, and schema definitions. Mapping XML onto naive object models can lose element ordering, namespace identity, or attribute/element distinctions.
 
 ### 7.4. CSV
 
-CSV thường thiếu type metadata và nesting. Cần quy định:
-- Delimiter.
-- Quote/escape.
+CSV lacks type metadata and nesting. Specify:
+- Delimiters.
+- Quoting/escaping rules.
 - Header mapping.
-- Encoding.
-- Null marker.
-- Decimal/date format.
-- Duplicate column names.
+- Character encoding.
+- Null markers.
+- Decimal/date formats.
+- Duplicate column handling.
 
 ### 7.5. Protocol Buffers
 
-Protobuf dùng field numbers và typed messages. Khi map DSL schema:
-- Field number phải ổn định.
-- Reserved fields không được tái sử dụng.
-- Optional/presence semantics cần giữ.
-- Enum evolution phải tương thích.
-- Unknown fields cần được xử lý đúng.
+Protobuf relies on field numbers and typed messages. When mapping DSL schemas:
+- Keep field numbers stable.
+- Never reuse reserved fields.
+- Preserve optional/presence semantics.
+- Maintain compatible enum evolution.
+- Handle unknown fields properly.
 
-### 7.6. Avro và schema registry
+### 7.6. Avro and schema registries
 
-Avro hỗ trợ writer/reader schema resolution. DSL cần xác định schema compatibility policy, default values và logical types khi import/export.
+Avro supports writer/reader schema resolution. Define schema compatibility policies, default values, and logical types during import/export.
 
-### 7.7. Database schema
+### 7.7. Database schemas
 
-Mapping DSL entity sang relational schema cần xử lý:
+Mapping DSL entities to relational schemas requires handling:
 - Primary/foreign keys.
 - Nullability.
 - Precision/scale.
 - Indexes.
 - Unique constraints.
 - Transactions.
-- Migration.
+- Migrations.
 - Referential actions.
 
-Một type DSL không nhất thiết map một-một sang SQL type trên mọi database.
+A single DSL type does not necessarily map one-to-one to the same SQL type across all databases.
 
-## 8. Interoperability với API và service protocols
+## 8. Interoperability with APIs and Service Protocols
 
-DSL có thể mô tả hoặc sinh contract cho service.
+A DSL may describe or generate service contracts.
 
 ### 8.1. OpenAPI
 
-OpenAPI mô tả HTTP API: paths, methods, parameters, request body, responses, schemas và security schemes.
+OpenAPI describes HTTP APIs: paths, methods, parameters, request bodies, responses, schemas, and security schemes.
 
-DSL cần mapping rõ:
-- Operation ID.
-- HTTP method/path.
-- Parameter location.
-- Request/response schema.
+The DSL must map clearly:
+- Operation IDs.
+- HTTP methods/paths.
+- Parameter locations.
+- Request/response schemas.
 - Status codes.
 - Security requirements.
 - Examples.
-- Deprecation.
+- Deprecations.
 
-Nếu DSL có runtime policy hoặc business semantics không biểu diễn được trong OpenAPI, cần extension hoặc tài liệu bổ sung.
+If the DSL carries runtime policies or business semantics beyond OpenAPI, attach extensions or companion documentation.
 
-### 8.2. gRPC và Protocol Buffers
+### 8.2. gRPC and Protocol Buffers
 
-gRPC mô tả service methods và typed messages. Mapping cần xét:
-- Unary RPC.
+gRPC defines service methods and typed messages. Mapping must consider:
+- Unary RPCs.
 - Client/server streaming.
 - Bidirectional streaming.
-- Deadline.
+- Deadlines.
 - Metadata.
 - Status codes.
 - Cancellation.
 - Authentication.
 
-HTTP request/response semantics không hoàn toàn tương đương gRPC stream semantics.
+HTTP request/response semantics are not directly equivalent to gRPC streaming semantics.
 
 ### 8.3. GraphQL
 
-GraphQL có schema, object types, queries, mutations và subscriptions. Mapping từ DSL cần xác định:
-- Field resolver.
+GraphQL models schemas, object types, queries, mutations, and subscriptions. DSL mappings must define:
+- Field resolvers.
 - Null propagation.
 - Input types.
 - Enum behavior.
-- Authorization per field.
-- Pagination convention.
+- Per-field authorization.
+- Pagination conventions.
 - Subscription delivery.
 
-Không nên map mọi REST endpoint thành GraphQL field mà không xét resource model và query semantics.
+Do not mechanically map every REST endpoint into a GraphQL field without considering resource models and query semantics.
 
-### 8.4. AsyncAPI và messaging
+### 8.4. AsyncAPI and messaging
 
-AsyncAPI mô tả message-driven interfaces. Cần map:
-- Channel/topic.
-- Publisher/subscriber.
-- Message schema.
-- Protocol binding.
-- Correlation ID.
+AsyncAPI describes message-driven interfaces. Map:
+- Channels/topics.
+- Publishers/subscribers.
+- Message schemas.
+- Protocol bindings.
+- Correlation IDs.
 - Delivery guarantees.
 - Retry/dead-letter behavior.
 
-### 8.5. HTTP, AMQP và message brokers
+### 8.5. HTTP, AMQP, and message brokers
 
-Protocol adapter cần xử lý framing, acknowledgements, redelivery, ordering, backpressure và connection lifecycle. Một event được gửi thành công tới broker không đồng nghĩa consumer đã xử lý thành công.
+Protocol adapters must handle framing, acknowledgements, redelivery, ordering, backpressure, and connection lifecycles. Successfully publishing an event to a broker does not mean a consumer processed it successfully.
 
-## 9. Interoperability với workflow và modeling standards
+## 9. Interoperability with Workflow and Modeling Standards
 
-DSL có thể mô tả quy trình rồi chuyển sang notation hoặc engine khác.
+A DSL may model processes and export them to other notations or engines.
 
 ### 9.1. BPMN
 
-BPMN có event, activity, gateway, pool, lane, sequence flow và message flow. Mapping cần phân biệt:
-- Exclusive/inclusive/parallel gateway.
+BPMN defines events, activities, gateways, pools, lanes, sequence flows, and message flows. Mapping must distinguish:
+- Exclusive/inclusive/parallel gateways.
 - Boundary events.
-- Timer.
+- Timers.
 - Compensation.
-- Subprocess.
-- Message flow.
+- Subprocesses.
+- Message flows.
 - Transaction behavior.
 
-Một flowchart node không tự động tương đương một BPMN activity nếu semantics khác.
+A generic flowchart node does not automatically equal a BPMN activity if semantics differ.
 
 ### 9.2. UML
 
-UML có class, activity, state machine, sequence và component diagrams. Mỗi diagram type biểu diễn một góc nhìn. Không nên xuất cùng một model thành class diagram rồi giả định đã bảo toàn process execution.
+UML spans class, activity, state machine, sequence, and component diagrams, each expressing a distinct viewpoint. Exporting a model as a class diagram does not preserve process execution semantics.
 
 ### 9.3. State machine formats
 
-State machine mapping cần giữ:
+State machine mappings must preserve:
 - State identity.
-- Transition trigger.
-- Guard.
-- Entry/exit action.
-- Initial/final state.
-- Composite state.
-- History semantics nếu có.
+- Transition triggers.
+- Guards.
+- Entry/exit actions.
+- Initial/final states.
+- Composite states.
+- History semantics, if present.
 
 ### 9.4. Petri nets
 
-Nếu DSL có parallelism hoặc resource synchronization, Petri net có thể biểu diễn token flow. Mapping cần bảo toàn concurrency và synchronization rules.
+If the DSL models parallelism or resource synchronization, Petri nets can represent token flows while preserving concurrency and synchronization rules.
 
 ### 9.5. Target engine differences
 
-Hai workflow engine có thể hỗ trợ cùng BPMN version nhưng khác runtime extensions, transaction, retry hoặc compensation behavior. Export sang standard format không bảo đảm execution tương đương trên mọi engine.
+Two workflow engines may both support the same BPMN version while differing in runtime extensions, transactions, retries, or compensation. Exporting to a standard format does not guarantee identical execution across engines.
 
-## 10. Interoperability với programming languages và runtime
+## 10. Interoperability with Programming Languages and Runtimes
 
-DSL có thể gọi code được viết bằng ngôn ngữ khác hoặc sinh code sang target language.
+A DSL may invoke code written in other languages or emit target-language code.
 
-### 10.1. Foreign function interface
+### 10.1. Foreign function interfaces
 
-Một FFI hoặc host binding cần xác định:
+An FFI or host binding must specify:
 - Function identity.
 - Parameter types.
 - Return type.
@@ -475,194 +475,194 @@ Một FFI hoặc host binding cần xác định:
 - Error mapping.
 - Threading behavior.
 - Cancellation.
-- Security capability.
+- Security capabilities.
 
 ### 10.2. Type mapping
 
-Một số type không map trực tiếp:
-- BigInteger.
-- Decimal.
-- DateTime with timezone.
-- Duration.
-- Binary.
-- Optional.
-- Union.
-- Generic collection.
-- Domain-specific value object.
+Some types do not map directly:
+- `BigInteger`.
+- `Decimal`.
+- `DateTime` with timezone.
+- `Duration`.
+- `Binary`.
+- `Optional`.
+- `Union`.
+- Generic collections.
+- Domain-specific value objects.
 
-Cần adapter hoặc wrapper type có semantics được công bố.
+Provide adapters or wrapper types with documented semantics.
 
-### 10.3. Nullability và optionality
+### 10.3. Nullability and optionality
 
-Một language có null reference, language khác có Option/Maybe, language khác dùng field presence. Mapping phải giữ distinction giữa missing, null và value.
+One language uses null references, another uses `Option`/`Maybe`, and another uses field presence. Mapping must preserve distinctions among `missing`, `null`, and present values.
 
 ### 10.4. Error mapping
 
-Exception, error result, status code và DSL diagnostic có thể khác nhau. Adapter cần chuyển:
-- Error category.
-- Stable code.
-- Safe message.
+Exceptions, error results, status codes, and DSL diagnostics vary. Adapters should translate:
+- Error categories.
+- Stable codes.
+- Safe messages.
 - Retryability.
-- Cause chain.
-- Correlation ID.
+- Cause chains.
+- Correlation IDs.
 
-Không nên truyền stack trace hoặc secret qua boundary công khai.
+Never leak stack traces or secrets across public boundaries.
 
 ### 10.5. Memory ownership
 
-Khi dữ liệu đi qua FFI, cần quy định ai sở hữu buffer, ai giải phóng và object có được giữ sau callback không. Sai ownership có thể gây leak hoặc use-after-free.
+When data crosses an FFI boundary, specify who owns buffers, who frees them, and whether objects may outlive callbacks. Ownership mistakes cause leaks or use-after-free bugs.
 
-### 10.6. Threading và async
+### 10.6. Threading and async
 
-Một runtime có thể synchronous, một runtime khác asynchronous. Adapter cần xử lý scheduler, callback, cancellation và context propagation.
+One runtime may be synchronous while another is asynchronous. Adapters must coordinate schedulers, callbacks, cancellation, and context propagation.
 
-## 11. Identity, references và entity resolution
+## 11. Identity, References, and Entity Resolution
 
-Interoperability đòi hỏi hai hệ thống biết một đối tượng ở bên này tương ứng với đối tượng nào bên kia.
+Interoperability requires both systems to know which object on one side corresponds to which object on the other.
 
 ### 11.1. Stable IDs
 
-Nên dùng stable IDs cho:
-- Entity.
-- Schema.
-- Operation.
-- Event.
-- Workflow.
-- Module.
-- Rule.
-- Field nếu cần compatibility tracking.
+Use stable IDs for:
+- Entities.
+- Schemas.
+- Operations.
+- Events.
+- Workflows.
+- Modules.
+- Rules.
+- Fields, when tracking compatibility.
 
-Tên hiển thị có thể đổi; identity nên ổn định nếu semantics vẫn là cùng một element.
+Display names may change; identities should stay stable while semantics represent the same element.
 
-### 11.2. Natural key và surrogate key
+### 11.2. Natural keys vs. surrogate keys
 
-Natural key đến từ domain, như country code. Surrogate key được tạo riêng như UUID. Mapping cần xác định key nào dùng để join hoặc resolve reference.
+Natural keys come from the domain, such as country codes. Surrogate keys are generated identifiers such as UUIDs. Mappings must state which key joins or resolves references.
 
 ### 11.3. External references
 
-Một DSL model có thể tham chiếu resource bên ngoài qua URI hoặc registry ID. Cần xác định:
-- Namespace.
-- Authority.
-- Version.
-- Resolution endpoint.
-- Cache.
+A DSL model may reference external resources via URIs or registry IDs. Specify:
+- Namespaces.
+- Authorities.
+- Versions.
+- Resolution endpoints.
+- Caching.
 - Expiry.
-- Access policy.
+- Access policies.
 
-### 11.4. Duplicate identity
+### 11.4. Duplicate identities
 
-Khi import hai artifact có cùng ID nhưng nội dung khác, cần conflict policy. Không nên tự merge chỉ vì ID trùng.
+When importing two artifacts with matching IDs and differing contents, apply an explicit conflict policy. Never silently merge simply because IDs collide.
 
 ### 11.5. Identity migration
 
-Khi đổi ID scheme, cần alias hoặc migration mapping để consumer cũ tiếp tục resolve trong thời gian chuyển đổi.
+When changing ID schemes, provide aliases or migration mappings so legacy consumers keep resolving during transition periods.
 
-## 12. Versioning và compatibility
+## 12. Versioning and Compatibility
 
-Một interface có thể thay đổi độc lập với DSL source. Cần versioning ở nhiều lớp.
+Interfaces often evolve independently from DSL source code. Version across multiple layers.
 
 ### 12.1. Format version
 
-Format version xác định cấu trúc serialization. Ví dụ JSON document schema version 2.
+Defines serialization structure—for example, JSON document schema version 2.
 
 ### 12.2. Contract version
 
-Contract version xác định public API/event interface và compatibility promises.
+Defines public API/event interfaces and compatibility commitments.
 
 ### 12.3. DSL language version
 
-DSL language version xác định grammar và language semantics.
+Defines grammar and language semantics.
 
 ### 12.4. Runtime version
 
-Runtime version có thể thay đổi operation behavior, scheduling hoặc error mapping dù source không đổi.
+Can alter operational behavior, scheduling, or error mapping even when source files remain unchanged.
 
 ### 12.5. Backward compatibility
 
-Một thay đổi backward-compatible khi consumer cũ vẫn hoạt động theo contract được bảo đảm. Ví dụ thêm optional response field thường ít rủi ro hơn xóa field, nhưng strict decoders có thể không chấp nhận field mới.
+A change is backward-compatible when legacy consumers continue operating under guaranteed contracts. Adding an optional response field is generally safer than removing a field, though strict decoders may still reject unknown fields.
 
 ### 12.6. Forward compatibility
 
-Consumer cũ có thể xử lý artifact mới trong phạm vi thiết kế, ví dụ bỏ qua unknown fields hoặc giữ unknown enum values. Cần ghi rõ policy.
+Older consumers handle newer artifacts within designed bounds—for example, ignoring unknown fields or preserving unknown enum values. Document policies explicitly.
 
 ### 12.7. Compatibility matrix
 
-Một matrix có thể mô tả:
+A matrix can capture compatibility:
 
 | Producer | Consumer | Compatibility |
 |---|---|---|
 | Schema v1 | Reader v1 | Native |
-| Schema v2 | Reader v1 | Chỉ nếu thay đổi additive |
-| Schema v1 | Reader v2 | Cần default/migration rules |
+| Schema v2 | Reader v1 | Only if changes are additive |
+| Schema v1 | Reader v2 | Requires defaults/migration rules |
 | Schema v2 | Reader v2 | Native |
 
-Ma trận thực tế phụ thuộc schema format và policy của dự án.
+Actual matrices depend on schema formats and project policies.
 
-### 12.8. Deprecation và sunset
+### 12.8. Deprecation and sunsetting
 
-Một field, operation hoặc format có thể được deprecated trước khi loại bỏ. Cần thông báo:
-- Replacement.
-- Thời điểm bắt đầu deprecation.
+Fields, operations, or formats should be deprecated before removal, announcing:
+- Replacements.
+- Deprecation start date/version.
 - Sunset date.
-- Migration guide.
-- Usage telemetry nếu có.
-- Owner hỗ trợ.
+- Migration guides.
+- Usage telemetry, if collected.
+- Support owners.
 
-## 13. Schema evolution và contract governance
+## 13. Schema Evolution and Contract Governance
 
-Schema thường được nhiều service cùng sử dụng. Thay đổi schema cần quy trình governance.
+Schemas are often shared across multiple services, requiring structured governance.
 
 ### 13.1. Compatibility rules
 
-Có thể phân loại thay đổi:
+Classify changes as:
 - Additive.
 - Breaking.
 - Behavior-changing.
 - Security-impacting.
 - Documentation-only.
 
-### 13.2. Schema registry
+### 13.2. Schema registries
 
-Registry có thể lưu schema versions, compatibility policy, owner và references. DSL tooling có thể resolve schema theo immutable ID hoặc version.
+Registries store schema versions, compatibility policies, owners, and references. DSL tooling can resolve schemas by immutable ID or version.
 
-### 13.3. Contract review
+### 13.3. Contract reviews
 
-Review cần xét consumer impact, field semantics, privacy, retention và migration path. Chỉ compile thành công không chứng minh contract an toàn để phát hành.
+Reviews should check consumer impact, field semantics, privacy, retention, and migration paths. Compiling cleanly alone does not prove a contract is safe to ship.
 
 ### 13.4. Consumer-driven contracts
 
-Consumer có thể công bố assumptions mà họ cần từ provider. Contract tests xác nhận provider vẫn đáp ứng các expectations đó.
+Consumers can publish assumptions they rely on from providers. Contract tests verify providers keep honoring those expectations.
 
-### 13.5. Dependent artifact graph
+### 13.5. Dependent artifact graphs
 
-Một schema có thể được dùng bởi nhiều endpoint, event và workflow. Tooling nên hiển thị dependency graph để xác định blast radius khi thay đổi.
+One schema may feed multiple endpoints, events, and workflows. Tooling should visualize the dependency graph to assess blast radius before changes land.
 
-## 14. Security và trust boundaries khi liên thông
+## 14. Security and Trust Boundaries in Interoperability
 
-Mỗi integration tạo thêm một boundary nơi dữ liệu và identity đi qua hệ thống khác.
+Every integration introduces a boundary where data and identities cross between systems.
 
 ### 14.1. Authentication across systems
 
-Cần xác định identity được xác minh bằng:
+Specify how identities are verified:
 - OAuth/OIDC.
 - Mutual TLS.
 - Signed messages.
-- Workload identity.
-- API keys nếu policy cho phép.
+- Workload identities.
+- API keys, where permitted by policy.
 
-Không nên chuyển một user token sang audience không phù hợp.
+Never forward user tokens to unintended audiences.
 
 ### 14.2. Authorization propagation
 
-Khi service A gọi service B thay mặt user, cần giữ actor/subject/delegation context theo policy. Service B phải quyết định quyền của request theo trust model của nó.
+When service A calls service B on a user's behalf, preserve actor/subject/delegation context per policy. Service B must enforce authorization against its own trust model.
 
 ### 14.3. Tenant context
 
-Tenant ID cần được xác minh từ trusted identity hoặc routing context. Không tin tenant field chỉ vì nó xuất hiện trong payload.
+Derive tenant IDs from verified identity or trusted routing context. Never trust a tenant field merely because it appears in a payload.
 
 ### 14.4. Data classification
 
-Schema có thể đánh dấu:
+Schemas can tag fields as:
 - Public.
 - Internal.
 - Confidential.
@@ -670,126 +670,126 @@ Schema có thể đánh dấu:
 - Personal data.
 - Secret.
 
-Adapter và export tool phải giữ classification hoặc áp dụng redaction theo policy.
+Adapters and exporters must preserve classifications or apply policy-driven redaction.
 
 ### 14.5. Secret handling
 
-Không serialize credential vào artifact chia sẻ hoặc log. Secret reference có thể được truyền qua secret manager identifier, không phải secret value.
+Never serialize credentials into shared artifacts or logs. Pass secret references via secret manager identifiers rather than raw secret values.
 
 ### 14.6. Untrusted schemas and documents
 
-Parser cần giới hạn payload size, nesting và external references. Với XML, JSON hoặc YAML import, cần bảo vệ khỏi entity expansion, path traversal, unsafe tags và parser resource exhaustion.
+Parsers must bound payload sizes, nesting depth, and external references. For XML, JSON, or YAML imports, defend against entity expansion, path traversal, unsafe tags, and parser resource exhaustion.
 
 ### 14.7. Supply chain
 
-External schema, plugin và generator cần version pinning, integrity verification và trusted source policy.
+External schemas, plugins, and generators require version pinning, integrity verification, and trusted-source policies.
 
-## 15. Reliability, transactions và delivery semantics
+## 15. Reliability, Transactions, and Delivery Semantics
 
-Liên thông qua network thường không có một transaction đơn giản bao trùm mọi service.
+Networked interoperability rarely has one global transaction spanning all services.
 
-### 15.1. At-most-once, at-least-once và effectively-once
+### 15.1. At-most-once, at-least-once, and effectively-once
 
-Message delivery có thể:
-- At-most-once: có thể mất nhưng không giao lặp theo contract.
-- At-least-once: có thể giao lặp.
-- Exactly-once claim: thường chỉ đúng trong một phạm vi kỹ thuật nhất định.
-- Effectively-once: đạt kết quả không trùng nhờ idempotency/deduplication.
+Message delivery guarantees may be:
+- At-most-once: messages may be lost, never delivered twice per contract.
+- At-least-once: duplicate delivery is possible.
+- Exactly-once claims: typically hold only within narrow technical boundaries.
+- Effectively-once: non-duplicate outcomes achieved via idempotency/deduplication.
 
-DSL cần mô tả delivery guarantee thực tế thay vì dùng từ exactly-once chung chung.
+The DSL must state real delivery guarantees instead of using vague "exactly-once" promises.
 
 ### 15.2. Idempotency
 
-Operation có side effect cần idempotency key hoặc deduplication strategy nếu có retry. Key phải có scope, retention và behavior khi payload khác nhau.
+Side-effecting operations need idempotency keys or deduplication strategies under retries. Specify key scope, retention, and behavior when payloads differ.
 
 ### 15.3. Ordering
 
-Event có thể được sắp thứ tự theo partition, entity hoặc global stream. Consumer không nên giả định global ordering nếu protocol không bảo đảm.
+Events may be ordered per partition, per entity, or globally. Consumers should not assume global ordering unless the protocol guarantees it.
 
-### 15.4. Transaction boundary
+### 15.4. Transaction boundaries
 
-Một transaction database không tự bao trùm HTTP call hoặc message publish. Có thể cần outbox, saga hoặc compensation.
+A local database transaction does not span HTTP calls or broker publishes. Use patterns such as outbox, sagas, or compensation.
 
-### 15.5. Saga và compensation
+### 15.5. Sagas and compensation
 
-Khi workflow gồm nhiều service, lỗi ở bước sau có thể cần action bù. Compensation là business operation riêng, không phải rollback distributed transaction tự động.
+In multi-service workflows, later failures may require compensating actions. Compensation is an explicit business operation, not automatic distributed rollback.
 
-### 15.6. Timeout và retry
+### 15.6. Timeouts and retries
 
-Timeout cần được propagate; retry cần backoff, jitter, retryable error classification và total deadline. Retry không có giới hạn có thể khuếch đại outage.
+Propagate timeouts; configure retries with backoff, jitter, retryable-error classification, and total deadlines. Unbounded retries amplify outages.
 
-## 16. Adapters, connectors và anti-corruption layer
+## 16. Adapters, Connectors, and Anti-Corruption Layers
 
-Adapter chuyển đổi giữa model của DSL và model của hệ thống đích.
+Adapters translate between the DSL's model and external systems.
 
 ### 16.1. Adapter responsibilities
 
-Một adapter có thể đảm nhiệm:
+An adapter may handle:
 - Protocol conversion.
 - Data mapping.
 - Type conversion.
 - Identity resolution.
 - Error translation.
 - Authentication.
-- Retry/timeout.
+- Retries/timeouts.
 - Observability propagation.
 
 ### 16.2. Anti-corruption layer
 
-Anti-corruption layer bảo vệ domain model của DSL khỏi việc rò rỉ khái niệm hoặc quirks của hệ thống bên ngoài.
+An anti-corruption layer shields the DSL domain model from external concepts and quirks.
 
-Ví dụ external CRM dùng status codes 1, 2, 9. Domain DSL có thể map thành Active, Suspended và Archived thay vì để numeric codes lan khắp source.
+For example, an external CRM returns status codes `1`, `2`, `9`. The DSL domain maps them to `Active`, `Suspended`, and `Archived` rather than leaking raw numeric codes throughout the DSL.
 
-### 16.3. Adapter contract
+### 16.3. Adapter contracts
 
-Adapter cần khai báo:
-- Input/output schema.
+Adapters should declare:
+- Input/output schemas.
 - Supported versions.
 - Mapping rules.
 - Loss behavior.
-- Timeout/retry.
-- Error model.
+- Timeouts/retries.
+- Error models.
 - Security requirements.
 - Resource limits.
 
-### 16.4. Connector lifecycle
+### 16.4. Connector lifecycles
 
-Connector cần:
+Connectors require:
 - Configuration.
 - Credential acquisition.
-- Health check.
-- Connection pool.
-- Reconnect.
-- Shutdown.
-- Version upgrade.
-- Revocation.
+- Health checks.
+- Connection pooling.
+- Reconnection.
+- Graceful shutdown.
+- Version upgrades.
+- Credential revocation.
 
 ### 16.5. Avoid leaking vendor-specific types
 
-Domain model không nên phụ thuộc trực tiếp vào proprietary SDK types nếu muốn giữ portability. Adapter nên chuyển sang type trung lập hoặc domain type.
+Keep proprietary SDK types out of the domain model when portability matters. Adapters should translate into neutral or domain types.
 
-## 17. Interoperability với IDE và developer tools
+## 17. Interoperability with IDEs and Developer Tools
 
-DSL có thể tích hợp với editor, language server, debugger và build tools.
+A DSL can integrate with editors, language servers, debuggers, and build systems.
 
 ### 17.1. Language Server Protocol
 
-LSP cung cấp giao thức chung cho:
+LSP provides a shared protocol for:
 - Diagnostics.
 - Completion.
 - Hover.
-- Definition.
+- Definitions.
 - References.
 - Rename.
 - Formatting.
 - Code actions.
 - Semantic tokens.
 
-DSL language server cần mapping source locations và semantic model sang LSP structures.
+The DSL language server maps source locations and semantic models onto LSP structures.
 
 ### 17.2. Debug Adapter Protocol
 
-DAP cho phép IDE giao tiếp với debugger. Adapter cần map:
+DAP lets IDEs talk to debuggers. Adapters map:
 - Breakpoints.
 - Stack frames.
 - Variables.
@@ -799,208 +799,207 @@ DAP cho phép IDE giao tiếp với debugger. Adapter cần map:
 
 ### 17.3. Source maps
 
-Khi DSL sinh code sang Java, Kotlin, JavaScript hoặc bytecode, source map giúp runtime error và debugger quay về DSL source.
+When a DSL generates Java, Kotlin, JavaScript, or bytecode, source maps tie runtime errors and debuggers back to DSL source lines.
 
 ### 17.4. Build integration
 
-Build tool cần biết:
+Build tools need to know:
 - DSL source files.
 - Dependencies.
 - Generated outputs.
-- Incremental invalidation.
+- Incremental invalidation rules.
 - Compiler version.
-- Diagnostics format.
-- Cache identity.
+- Diagnostic format.
+- Cache keys.
 
-### 17.5. Formatter và linter
+### 17.5. Formatters and linters
 
-Formatter/linter có thể dùng AST hoặc canonical model. Cần bảo đảm formatter không đổi semantics và linter diagnostics có source mapping đúng.
+Formatters and linters can operate on ASTs or canonical models. Ensure formatting preserves semantics and linter diagnostics map accurately to source spans.
 
-## 18. Performance và scalability của integration
+## 18. Integration Performance and Scalability
 
-Interoperability thêm serialization, network và transformation cost.
+Interoperability adds serialization, network, and transformation overhead.
 
 ### 18.1. Serialization cost
 
-Object graph lớn có thể tốn CPU và memory khi chuyển thành JSON/XML/protobuf. Có thể dùng streaming hoặc zero-copy techniques nếu phù hợp.
+Large object graphs consume CPU and memory when serialized to JSON/XML/Protobuf. Use streaming or zero-copy techniques where appropriate.
 
 ### 18.2. Batching
 
-Batch request giảm round trips nhưng có thể tăng payload và latency. Cần giới hạn batch size và hỗ trợ partial failures.
+Batch requests cut round trips at the cost of larger payloads and latency. Bound batch sizes and support partial failures.
 
 ### 18.3. Caching
 
-Schema và metadata có thể cache theo immutable version. Cache key cần có format version, tenant/namespace và authorization context khi dữ liệu bị giới hạn quyền.
+Schemas and metadata can cache by immutable version. Include format version, tenant/namespace, and authorization context in cache keys whenever data is access-controlled.
 
 ### 18.4. Backpressure
 
-Producer cần tôn trọng consumer capacity. Streaming adapter nên propagate backpressure và giới hạn buffer.
+Producers must respect consumer capacity. Streaming adapters should propagate backpressure and bound buffers.
 
 ### 18.5. Connection pools
 
-Connection pool cần bounded size, timeout và isolation theo dependency. Một integration bị chậm không nên chiếm toàn bộ pool của runtime.
+Bound connection pool sizes, timeouts, and isolate pools per dependency so one slow integration cannot starve the entire runtime.
 
-### 18.6. Bulkhead
+### 18.6. Bulkheads
 
-Bulkhead tách resource pool theo integration hoặc workload để lỗi một dependency không làm sập mọi connector.
+Bulkheads isolate resource pools per integration or workload so one failing dependency does not take down every connector.
 
-## 19. Observability và traceability xuyên hệ thống
+## 19. Cross-System Observability and Traceability
 
-Một request có thể đi qua DSL runtime, API gateway, nhiều service và message broker. Cần khả năng nối các bước lại.
+A single request can traverse the DSL runtime, API gateways, services, and message brokers. Steps must remain traceable end to end.
 
-### 19.1. Correlation ID
+### 19.1. Correlation IDs
 
-Correlation ID giúp tìm các log liên quan cùng một business operation. Cần giữ ID qua HTTP headers, message metadata và workflow context.
+Correlation IDs tie together logs belonging to one business operation. Propagate them across HTTP headers, message metadata, and workflow contexts.
 
 ### 19.2. Distributed tracing
 
-Trace context giúp nối spans giữa service. Adapter phải propagate context đúng chuẩn và không tự tạo trace mới làm mất parent relationship.
+Trace contexts connect spans across services. Adapters must propagate standard trace headers rather than starting disconnected root traces.
 
 ### 19.3. Semantic attributes
 
-Trace có thể ghi:
+Traces can record:
 - DSL operation ID.
 - Workflow ID.
 - Schema version.
 - Adapter name/version.
 - External service.
 - Retry attempt.
-- Tenant class nếu policy cho phép.
+- Tenant classification, if permitted by policy.
 
 ### 19.4. Error mapping
 
-Khi downstream trả lỗi, adapter nên ghi error category và source system. Không nên biến mọi lỗi thành một generic integration error.
+When downstream calls fail, adapters should record the error category and source system rather than collapsing everything into a generic integration error.
 
 ### 19.5. Data privacy
 
-Trace/log không nên chứa payload nhạy cảm hoặc secret. Có thể ghi payload size, schema ID và redacted fields thay vì raw body.
+Keep sensitive payloads and secrets out of traces and logs. Record payload sizes, schema IDs, and redacted fields instead of raw bodies.
 
-## 20. Testing interoperability
+## 20. Testing Interoperability
 
-Một adapter có thể pass unit tests nhưng vẫn không tương thích với hệ thống thực tế.
+An adapter can pass unit tests yet fail against real external systems.
 
 ### 20.1. Mapping tests
 
-Kiểm tra field, type, enum, nullability, identity và semantics mapping.
+Verify field, type, enum, nullability, identity, and semantic mappings.
 
 ### 20.2. Round-trip tests
 
-Export rồi import lại artifact và so sánh canonical model trong phạm vi được cam kết. Với lossy conversion, test cần xác nhận loss report.
+Export and re-import artifacts, comparing canonical models within guaranteed bounds. For lossy conversions, verify the loss report.
 
 ### 20.3. Contract tests
 
-Consumer/provider contract tests xác nhận hai phía thống nhất schema và behavior.
+Consumer/provider contract tests verify both sides agree on schemas and behaviors.
 
 ### 20.4. Protocol integration tests
 
-Test với broker, gateway hoặc service thật/compatible test environment để xác nhận framing, authentication, retry, ordering và timeout.
+Test against real or compatible brokers, gateways, and services to verify framing, authentication, retries, ordering, and timeouts.
 
 ### 20.5. Compatibility matrix tests
 
-Test producer/consumer versions theo matrix được hỗ trợ, gồm old reader/new writer và new reader/old writer khi cần.
+Test supported producer/consumer version combinations, including old reader/new writer and new reader/old writer pairs where required.
 
 ### 20.6. Negative tests
 
 Test:
-- Unknown field.
-- Unknown enum.
-- Missing required field.
-- Invalid schema version.
-- Unsupported feature.
-- Duplicate identity.
-- Unauthorized reference.
-- Timeout.
-- Partial failure.
-- Malformed payload.
+- Unknown fields.
+- Unknown enums.
+- Missing required fields.
+- Invalid schema versions.
+- Unsupported features.
+- Duplicate identities.
+- Unauthorized references.
+- Timeouts.
+- Partial failures.
+- Malformed payloads.
 
 ### 20.7. Fault injection
 
-Mô phỏng network partition, slow response, duplicate delivery, out-of-order event, broker outage và connector restart.
+Simulate network partitions, slow responses, duplicate deliveries, out-of-order events, broker outages, and connector restarts.
 
 ### 20.8. Golden artifacts
 
-Lưu sample artifact và expected canonical model để phát hiện mapping drift khi compiler hoặc adapter đổi version.
+Maintain sample artifacts and expected canonical models to detect mapping drift across compiler or adapter updates.
 
-## 21. Governance và quản lý integration contracts
+## 21. Governance and Integration Contract Management
 
-Interoperability cần ownership và quy trình thay đổi.
+Interoperability requires clear ownership and change processes.
 
 ### 21.1. Contract ownership
 
-Mỗi API, event schema hoặc external mapping cần owner rõ. Owner chịu trách nhiệm compatibility, documentation và deprecation.
+Every API, event schema, or external mapping needs a clear owner responsible for compatibility, documentation, and deprecation.
 
-### 21.2. Registry và catalog
+### 21.2. Registries and catalogs
 
-Registry có thể lưu:
+Registries can track:
 - Schema IDs.
 - Versions.
 - Owners.
-- Compatibility policy.
+- Compatibility policies.
 - References.
 - Deprecation status.
-- Security classification.
+- Security classifications.
 
-### 21.3. Change review
+### 21.3. Change reviews
 
-Thay đổi cần đánh giá:
+Evaluate changes for:
 - Consumer impact.
 - Semantic drift.
 - Security impact.
 - Migration cost.
 - Runtime support.
-- Rollback plan.
+- Rollback plans.
 
-### 21.4. Deprecation process
+### 21.4. Deprecation processes
 
-Cần thông báo trước, theo dõi usage, cung cấp replacement và thời gian migration. Không xóa interface chỉ vì producer đã đổi.
+Announce deprecations early, track usage, provide replacements, and allow sufficient migration windows. Do not delete an interface simply because the producer moved on.
 
 ### 21.5. Documentation
 
-Integration docs nên ghi supported versions, mapping limitations, examples, error behavior, auth requirements và operational ownership.
+Integration docs should document supported versions, mapping limitations, examples, error behavior, auth requirements, and operational ownership.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-1. **Chỉ chuyển đổi được syntax:** dữ liệu parse được nhưng semantics khác.
-2. **Không có source of truth:** DSL và external schema drift.
-3. **Mapping dựa vào tên:** hai field cùng tên bị coi là cùng meaning.
-4. **Bỏ qua nullability:** absent và null bị nhập làm một.
-5. **Không giữ stable identity:** references hỏng khi rename hoặc re-import.
-6. **Silent data loss:** target format không hỗ trợ construct nhưng exporter bỏ qua.
-7. **Không version mapping:** cùng artifact tạo kết quả khác sau upgrade.
-8. **Giả định exactly-once:** duplicate message tạo side effect trùng.
-9. **Không truyền deadline:** downstream tiếp tục xử lý sau timeout.
-10. **Không propagate security context:** service nhận request không biết actor thực tế.
-11. **Dùng vendor-specific types trong domain model:** giảm portability.
-12. **Không có anti-corruption layer:** external quirks lan vào DSL.
-13. **Không test compatibility matrix:** old/new clients không hoạt động cùng nhau.
-14. **Cache thiếu tenant/version:** dữ liệu hoặc schema sai context được tái sử dụng.
-15. **Không có ownership:** không ai chịu trách nhiệm khi contract thay đổi.
-16. **Không ghi loss report:** người dùng tưởng export giữ nguyên mọi semantics.
+1. **Translating syntax only:** data parses cleanly while semantics diverge.
+2. **Lacking a source of truth:** DSL and external schemas drift apart.
+3. **Mapping by name alone:** identically named fields are assumed to share meaning.
+4. **Ignoring nullability:** absent and null collapse together.
+5. **Dropping stable identities:** references break across renames or re-imports.
+6. **Silent data loss:** target format lacks a construct and the exporter drops it quietly.
+7. **Unversioned mappings:** the same artifact yields different outputs after an upgrade.
+8. **Assuming exactly-once:** duplicate deliveries trigger duplicate side effects.
+9. **Not propagating deadlines:** downstream work continues after the caller times out.
+10. **Not propagating security context:** downstream services lose track of the real actor.
+11. **Using vendor-specific types in the domain model:** destroys portability.
+12. **Omitting an anti-corruption layer:** external quirks leak into the DSL.
+13. **Skipping compatibility matrix tests:** old and new clients fail together.
+14. **Caching without tenant/version keys:** stale or cross-tenant schemas get served.
+15. **Missing ownership:** nobody takes responsibility when contracts shift.
+16. **Omitting loss reports:** users mistakenly assume exports preserve all semantics.
 
-## 23. Quy trình thiết kế interoperability cho DSL
+## 23. Process for Designing DSL Interoperability
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Xác định hệ thống cần kết nối:** API, database, workflow engine, broker, IDE hoặc code generator.
-2. **Xác định use case:** import, export, runtime invocation, event exchange hay two-way editing.
-3. **Chọn source of truth:** DSL source, canonical model hoặc external contract.
-4. **Định nghĩa canonical concepts:** identity, type, operation, event, resource và relation.
-5. **Chọn target standards:** OpenAPI, AsyncAPI, JSON Schema, Protobuf, BPMN, UML hoặc format phù hợp.
-6. **Viết semantic mapping:** type, nullability, error, transaction, retry, ordering và security.
-7. **Xác định fidelity:** lossless, partially lossless hay lossy; tạo report cho unsupported constructs.
-8. **Thiết kế adapter boundary:** protocol, credentials, timeouts, retries, cancellation và resource limits.
-9. **Quản lý identity và references:** stable IDs, namespaces, version và resolution.
-10. **Thiết kế compatibility policy:** backward/forward compatibility, deprecation và migration.
-11. **Bảo vệ trust boundaries:** authentication, authorization, tenant, classification và secret handling.
-12. **Tích hợp tooling:** LSP, DAP, source maps, build và documentation.
-13. **Thêm observability:** correlation, tracing, metrics và safe logging.
-14. **Kiểm thử:** mapping, round-trip, contract, protocol, compatibility và fault injection.
-15. **Thiết lập governance:** owner, registry, review và deprecation lifecycle.
-16. **Triển khai từng integration:** đo hiệu năng, theo dõi error và mở rộng khi contract ổn định.
+1. **Identify connected systems:** APIs, databases, workflow engines, brokers, IDEs, or code generators.
+2. **Identify use cases:** import, export, runtime invocation, event exchange, or two-way editing.
+3. **Select the source of truth:** DSL source, canonical model, or external contract.
+4. **Define canonical concepts:** identity, types, operations, events, resources, and relations.
+5. **Select target standards:** OpenAPI, AsyncAPI, JSON Schema, Protobuf, BPMN, UML, or suitable formats.
+6. **Write semantic mappings:** types, nullability, errors, transactions, retries, ordering, and security.
+7. **Define fidelity:** lossless, partially lossless, or lossy; emit reports for unsupported constructs.
+8. **Design adapter boundaries:** protocols, credentials, timeouts, retries, cancellation, and resource limits.
+9. **Manage identities and references:** stable IDs, namespaces, versions, and resolution.
+10. **Establish compatibility policies:** backward/forward compatibility, deprecation, and migration.
+11. **Secure trust boundaries:** authentication, authorization, tenants, classification, and secret handling.
+12. **Integrate tooling:** LSP, DAP, source maps, builds, and documentation.
+13. **Add observability:** correlation, tracing, metrics, and safe logging.
+14. **Test thoroughly:** mapping, round-trip, contract, protocol, compatibility, and fault injection.
+15. **Establish governance:** owners, registries, reviews, and deprecation lifecycles.
+16. **Roll out per integration:** measure performance, monitor errors, and expand once contracts stabilize.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Khả năng liên thông giúp DSL trao đổi dữ liệu, mô hình và hành vi với các hệ thống khác. Một integration thực sự tương thích cần nhiều hơn định dạng chung: nó phải thống nhất type, identity, semantics, protocol, version, security và operational behavior.
+Interoperability enables a DSL to exchange data, models, and behavior with external systems. True integration requires more than a shared file format: both sides must align on types, identities, semantics, protocols, versions, security, and operational behavior.
 
-Thiết kế nên xác định source of truth, canonical model, mapping rules và fidelity của import/export. Adapter cần giữ trust boundary, xử lý timeout/retry/cancellation, truyền identity và trace context, đồng thời báo rõ phần không thể biểu diễn. Schema governance, compatibility tests, round-trip tests và ownership giúp integration bền vững khi hệ thống phát triển. Khi các tầng syntax, data, model, semantic, protocol và runtime được thiết kế có chủ đích, DSL có thể kết nối với hệ sinh thái công cụ mà không làm mất ý nghĩa của domain model.
-
+Design should establish the source of truth, canonical model, mapping rules, and import/export fidelity. Adapters must guard trust boundaries, handle timeouts/retries/cancellation, propagate identity and trace contexts, and explicitly report anything that cannot be represented. Schema governance, compatibility testing, round-trip checks, and clear ownership keep integrations durable as systems evolve. When syntax, data, model, semantic, protocol, and runtime layers are designed deliberately, a DSL connects seamlessly with the broader toolchain without compromising the meaning of its domain model.

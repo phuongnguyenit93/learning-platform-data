@@ -1,54 +1,54 @@
-# Mô hình khối dữ liệu và chi phí đọc, ghi
+# Data Block Model and Read/Write Cost
 
-Khi bộ dữ liệu lớn hơn RAM, thuật toán không thể giả định mọi lần lấy phần tử đều có chi phí tương đương nhau. Một phép so sánh trong CPU có thể rất rẻ, trong khi việc đưa dữ liệu từ SSD/HDD vào RAM, ghi một trang bẩn ra thiết bị hoặc truy cập ngẫu nhiên hàng triệu vùng dữ liệu có thể chiếm phần lớn thời gian chạy. Vì vậy, **thuật toán ngoài bộ nhớ** (*external-memory algorithms*, *out-of-core algorithms*) thường phân tích **số lần truyền khối dữ liệu** thay vì chỉ đếm phép toán CPU.
+When a dataset is larger than RAM, an algorithm cannot assume that every element access has the same cost. A comparison in the CPU can be very cheap, whereas bringing data from an SSD/HDD into RAM, writing a dirty page out to the device, or randomly accessing millions of data regions can dominate the running time. Therefore, **external-memory algorithms** (*out-of-core algorithms*) typically analyze the **number of data block transfers** rather than counting only CPU operations.
 
-Bài thuộc chủ đề **Ngoài bộ nhớ** (*External Memory*). Trọng tâm là **mô hình khối dữ liệu và chi phí đọc, ghi**: định nghĩa `N`, `M`, `B`; khác biệt giữa đọc một bản ghi và đọc một khối; đọc tuần tự so với truy cập ngẫu nhiên; page cache, eviction, write-back/flush; phép trộn có bộ đệm; B-tree và sắp xếp ngoài bộ nhớ; cũng như cách chuyển phân tích số khối sang thiết kế hệ thống thực tế.
+This lesson belongs to the **External Memory** topic. The focus is on the **data block model and read/write cost**: defining `N`, `M`, `B`; the difference between reading a record and reading a block; sequential reading versus random access; page cache, eviction, write-back/flush; buffered merging; B-trees and external-memory sorting; as well as how to translate block-count analysis into real-world system design.
 
-Chương trình Java 17+ ở cuối bài mô phỏng một thiết bị khối, bộ đệm **LRU** và phép trộn hai đoạn đã sắp xếp. Nó đếm chính xác **block reads / block writes** trong mô hình, kiểm tra độ đúng bằng mảng đối chiếu, và phân biệt **số I/O mô phỏng** với **thời gian thực của hệ điều hành hoặc SSD**.
+The Java 17+ program at the end of the lesson simulates a block device, an **LRU** buffer, and merging two sorted runs. It accurately counts **block reads / block writes** in the model, checks correctness using a reference array, and distinguishes **simulated I/O counts** from **actual OS or SSD wall-clock time**.
 
-## 1. Vì sao mô hình RAM thông thường chưa đủ?
+## 1. Why Is the Standard RAM Model Insufficient?
 
-Trong mô hình **RAM** đơn giản, ta thường tính:
-
-```text
-Đọc a[i]:          O(1)
-Ghi a[i]:          O(1)
-So sánh hai số:    O(1)
-```
-
-Mô hình này rất hữu ích khi dữ liệu ở RAM và truy cập tương đối đồng đều. Tuy nhiên, nếu tập dữ liệu gồm hàng terabyte trên đĩa còn RAM chỉ có vài gigabyte, lệnh đọc `a[i]` có thể khiến hệ thống phải **nạp cả một trang/khối**. Một truy cập tiếp theo tới bản ghi gần đó có thể được phục vụ từ bộ đệm, trong khi một truy cập tới vị trí xa lại cần I/O khác.
-
-Đặc biệt, hai thuật toán cùng đọc N phần tử có thể tốn số lần truyền khối rất khác:
-
-- **Quét tuần tự:** đọc các phần tử theo thứ tự vật lý, tận dụng cả khối vừa nạp.
-- **Truy cập phân tán:** mỗi phần tử nằm trong khối khác và khối cũ bị đẩy khỏi cache trước khi dùng lại.
-
-Trong thực tế, các thiết bị lưu trữ còn có độ trễ, băng thông, hàng đợi, page cache và write amplification khác nhau. **Mô hình I/O** cố ý trừu tượng hóa các yếu tố đó để tập trung câu hỏi căn bản: *Thuật toán phải chuyển bao nhiêu khối giữa bộ nhớ nhanh và bộ nhớ chậm?*
-
-## 2. Mô hình hai tầng bộ nhớ (*external-memory / I/O model*)
-
-Mô hình cổ điển thường gắn với **Aggarwal–Vitter** có hai tầng:
-
-1. **Bộ nhớ trong** (*internal memory*), kích thước chứa tối đa `M` mục dữ liệu.
-2. **Bộ nhớ ngoài** (*external memory*, đĩa hoặc SSD), chứa tập dữ liệu lớn hơn.
-3. Mỗi thao tác I/O chuyển một **khối** gồm `B` mục liên tiếp giữa hai tầng.
-4. Thuật toán xử lý dữ liệu đang nằm trong bộ nhớ trong và bị giới hạn dung lượng `M`.
-
-Trong ký hiệu đơn giản cho các bản ghi có kích thước cố định:
+In the simple **RAM** model, we usually count:
 
 ```text
-N = tổng số bản ghi cần xử lý.
-M = số bản ghi có thể nằm trong RAM dành cho thuật toán.
-B = số bản ghi chứa trong một khối truyền I/O.
-
-1 <= B <= M, thường N >> M.
+Read a[i]:           O(1)
+Write a[i]:          O(1)
+Compare two numbers: O(1)
 ```
 
-Trong hệ thống thực, `B` thường được đo bằng **byte mỗi page** (ví dụ page size), còn M đo bằng byte. Khi bản ghi kích thước thay đổi, “B bản ghi mỗi khối” chỉ là cách đơn giản hóa để học thuật toán; muốn chuyển sang byte phải tính kích thước và cách đóng gói bản ghi.
+This model is very useful when data resides in RAM and access is relatively uniform. However, if a dataset consists of terabytes on disk while RAM has only a few gigabytes, reading `a[i]` can force the system to **load an entire page/block**. A subsequent access to a nearby record can be served from the buffer, whereas an access to a distant location requires another I/O.
 
-### 2.1. Một lần I/O là một lần truyền khối
+In particular, two algorithms that both read N elements can incur vastly different numbers of block transfers:
 
-Nếu một khối chứa 4 số nguyên:
+- **Sequential scan:** reads elements in physical order, utilizing the entire loaded block.
+- **Scattered access:** each element lies in a different block and old blocks are evicted from the cache before being reused.
+
+In practice, storage devices also have different latencies, bandwidths, queues, page caches, and write amplification. The **I/O model** intentionally abstracts away those factors to focus on the fundamental question: *How many blocks must the algorithm transfer between fast memory and slow memory?*
+
+## 2. The Two-Level Memory Model (*External-Memory / I/O Model*)
+
+The classical model, commonly associated with **Aggarwal–Vitter**, has two levels:
+
+1. **Internal memory**, of size holding at most `M` data items.
+2. **External memory** (disk or SSD), holding the larger dataset.
+3. Each I/O operation transfers a **block** of `B` consecutive items between the two levels.
+4. The algorithm processes data residing in internal memory and is constrained by capacity `M`.
+
+In simplified notation for fixed-size records:
+
+```text
+N = total number of records to process.
+M = number of records that fit in RAM allocated to the algorithm.
+B = number of records contained in one I/O transfer block.
+
+1 <= B <= M, usually N >> M.
+```
+
+In real systems, `B` is typically measured in **bytes per page** (e.g., page size), and M is measured in bytes. When records have variable sizes, "B records per block" is only a simplification for studying algorithms; converting to bytes requires accounting for record sizes and packing.
+
+### 2.1. One I/O Is One Block Transfer
+
+If one block holds 4 integers:
 
 ```text
 Block 0: [8, 3, 7, 1]
@@ -57,162 +57,162 @@ Block 2: [13,11,15,9]
 Block 3: [10,16,12,14]
 ```
 
-đọc một phần tử của Block 0 từ đĩa vào RAM thường kéo theo việc **nạp toàn bộ Block 0** trong mô hình. Khi Block 0 đã ở bộ đệm, đọc thêm ba phần tử cùng block **không tốn thêm truyền khối**, miễn block chưa bị đẩy ra.
+reading one element of Block 0 from disk into RAM typically entails **loading all of Block 0** in the model. Once Block 0 is in the buffer, reading the other three elements in the same block **costs no additional block transfers**, provided the block has not been evicted.
 
-Chi phí được mô tả:
+Cost is described as:
 
 ```text
-Q_read  = số lần tải khối từ bộ nhớ ngoài vào bộ nhớ trong.
-Q_write = số lần ghi khối từ bộ nhớ trong ra bộ nhớ ngoài.
+Q_read  = number of block loads from external memory into internal memory.
+Q_write = number of block writes from internal memory out to external memory.
 
 Q_total = Q_read + Q_write.
 ```
 
-Các ký hiệu này là **bộ đếm I/O**, không phải thời gian tính bằng mili giây. Một block read và một block write có thể khác chi phí thực tế; mô hình cơ bản vẫn đếm chúng cùng đơn vị *một lần truyền khối*.
+These symbols are **I/O counters**, not time in milliseconds. A block read and a block write can have different actual costs; the basic model still counts them in the same unit of *one block transfer*.
 
-### 2.2. Ví dụ N=16, B=4, M=8
+### 2.2. Example: N=16, B=4, M=8
 
 ```text
-N = 16 bản ghi.
-B =  4 bản ghi / khối.
-M =  8 bản ghi trong RAM.
+N = 16 records.
+B =  4 records / block.
+M =  8 records in RAM.
 
-Số khối đĩa: N/B = 4.
-Số frame chứa khối trong RAM: M/B = 2.
+Number of disk blocks: N/B = 4.
+Number of block frames in RAM: M/B = 2.
 ```
 
-Hình dung:
+Illustration:
 
 ```text
-DISK                            RAM: tối đa 2 frame
+DISK                            RAM: at most 2 frames
 +-----------+                   +-----------+
 | block 0   | -- read -->       | frame A   |
 +-----------+                   +-----------+
 | block 1   | -- read -->       | frame B   |
 +-----------+                   +-----------+
-| block 2   |                   Khi cần block 2:
-+-----------+                   đẩy một frame cũ,
-| block 3   |                   có thể phải ghi nếu dirty.
+| block 2   |                   When block 2 is needed:
++-----------+                   evict an old frame,
+| block 3   |                   possibly writing if dirty.
 +-----------+
 ```
 
-Nếu chương trình cần block 2 khi cả hai frame đã đầy, nó phải **thay thế một trang** (*eviction*). Nếu trang bị thay thế đã được sửa và chưa ghi xuống đĩa, phải phát sinh **block write** trong chính sách write-back.
+If the program needs block 2 when both frames are full, it must perform a **page replacement** (*eviction*). If the evicted page has been modified and not yet written to disk, a **block write** must occur under a write-back policy.
 
-### 2.3. Đếm block khác đếm record và phép so sánh
+### 2.3. Counting Blocks Differs from Counting Records and Comparisons
 
-Ví dụ quét 16 số:
+For example, scanning 16 numbers:
 
 ```text
-16 lần xử lý record
-4 lần block read (trong tình huống dữ liệu chưa ở cache)
-0 lần block write nếu chỉ đọc
+16 record accesses
+4 block reads (when the data is not yet in cache)
+0 block writes if read-only
 ```
 
-Một thuật toán có thể thực hiện hàng nghìn phép tính nội bộ trên dữ liệu đã nạp mà không tăng `Q_total`. Ngược lại, thuật toán chỉ làm vài phép tính nhưng liên tục tải các block khác nhau có thể rất tốn I/O.
+An algorithm can perform thousands of internal computations on already-loaded data without increasing `Q_total`. Conversely, an algorithm that performs only a few computations but continually loads different blocks can be very I/O-expensive.
 
-**Không đồng nhất `Q_total` với số lệnh Java, số phần tử truy cập, hoặc tổng byte đọc từ thiết bị khi có nén/ghi log/prefetch.**
+**Do not equate `Q_total` with the number of Java instructions, the number of accessed elements, or total bytes read from the device when compression, logging, or prefetching is involved.**
 
-## 3. Chi phí quét tuần tự: `Scan(N)`
+## 3. Sequential Scan Cost: `Scan(N)`
 
-Nếu cần đọc **toàn bộ N bản ghi**, chúng được xếp liên tiếp thành các block B bản ghi, và bộ nhớ ban đầu chưa có dữ liệu:
+If we need to read **all N records**, stored consecutively in blocks of B records, and memory initially holds no data:
 
 ```text
 Scan(N) = ceil(N/B) block reads.
 ```
 
-Khi N chia hết B:
+When N is divisible by B:
 
 ```text
 Scan(N) = N/B.
 ```
 
-Ví dụ:
+Example:
 
 ```text
 N=16, B=4
-Đọc a[0],a[1],...,a[15]
+Read a[0],a[1],...,a[15]
 
-Block 0: 1 lần đọc.
-Block 1: 1 lần đọc.
-Block 2: 1 lần đọc.
-Block 3: 1 lần đọc.
+Block 0: 1 read.
+Block 1: 1 read.
+Block 2: 1 read.
+Block 3: 1 read.
 
 Q_read=4.
 ```
 
-Độ phức tạp I/O:
+I/O complexity:
 
 ```text
 Theta(1 + N/B)
 ```
 
-khi tính cả chi phí bắt đầu nhỏ nhất; với N≥B, thường viết **Theta(N/B)**. Trong trường hợp đầu vào phải đọc hết và chưa nằm sẵn trong RAM, **ít nhất** phải chuyển số khối chứa toàn bộ dữ liệu cần thiết, nên scan gần tối ưu về số block transfers.
+when accounting for the minimum startup cost; for N≥B, this is commonly written **Theta(N/B)**. When the entire input must be read and is not already in RAM, **at least** the blocks containing all required data must be transferred, so scanning is near-optimal in block transfers.
 
-### 3.1. Nếu N không chia hết B
+### 3.1. If N Is Not Divisible by B
 
-Ví dụ:
+Example:
 
 ```text
 N=10, B=4
-Các block có 4,4,2 bản ghi hữu ích.
+The blocks hold 4, 4, and 2 useful records.
 
-ceil(10/4)=3 lần đọc khối.
+ceil(10/4)=3 block reads.
 ```
 
-Block cuối có thể chứa vùng padding hoặc vài bản ghi không dùng. Một phép toán block I/O vẫn tính như một lần truyền nguyên block trong mô hình đơn giản.
+The last block may contain padding or unused records. One block I/O operation still counts as one full-block transfer in the simple model.
 
-### 3.2. Quét nhiều lần có tốn cùng số I/O không?
+### 3.2. Do Multiple Scans Cost the Same I/O?
 
-Không nhất thiết. Nếu toàn bộ tập dữ liệu vừa với RAM `N<=M` và không bị đuổi khỏi cache, quét lần hai có thể không phát sinh block read. Nếu `N>>M`, mỗi lượt quét thường phải đọc lại nhiều block và tốn gần `N/B` I/O, trừ khi có tầng cache khác hoặc hệ thống phân phối lại dữ liệu.
+Not necessarily. If the entire dataset fits in RAM `N<=M` and is not evicted from cache, a second scan may incur zero block reads. If `N>>M`, each scan pass typically must re-read many blocks and costs nearly `N/B` I/Os, unless another cache layer exists or the system redistributes data.
 
-Một thuật toán đọc cùng dữ liệu p lượt có cận trực giác:
+An algorithm that reads the same data p times has the intuitive bound:
 
 ```text
 O(p * N/B) block reads
 ```
 
-khi mỗi lượt phải nạp lại dữ liệu. Tuy nhiên đây không phải đẳng thức bất biến: cache và thứ tự xử lý có thể làm kết quả khác.
+when each pass must reload the data. However, this is not an invariant equality: caching and processing order can change the result.
 
-### 3.3. Prefetch và quét song song
+### 3.3. Prefetching and Parallel Scanning
 
-Hệ điều hành có thể đoán rằng chương trình đang quét tuần tự và **nạp trước** các block tiếp theo. Điều này có thể giảm thời gian chờ và tận dụng băng thông, nhưng không nhất thiết làm số khối dữ liệu thực sự truyền xuống thấp hơn `ceil(N/B)` khi bắt buộc phải đọc hết. Vì thế **chi phí I/O theo số khối** và **độ trễ wall-clock** phải báo riêng.
+The operating system may detect that a program is scanning sequentially and **prefetch** subsequent blocks. This can reduce wait time and utilize bandwidth, though it does not necessarily reduce the number of data blocks actually transferred below `ceil(N/B)` when all data must be read. Therefore, **block-count I/O cost** and **wall-clock latency** must be reported separately.
 
-## 4. Truy cập ngẫu nhiên và working set vượt RAM
+## 4. Random Access and Working Sets Exceeding RAM
 
-Đọc `a[i]` cần block:
+Reading `a[i]` requires block:
 
 ```text
 blockId = floor(i / B).
 offset  = i mod B.
 ```
 
-Nếu block tương ứng đã có trong RAM:
+If the corresponding block is already in RAM:
 
 ```text
-Q_read tăng 0.
+Q_read increases by 0.
 ```
 
-Nếu chưa có:
+If not yet present:
 
 ```text
-Q_read tăng 1.
+Q_read increases by 1.
 ```
 
-Bởi vậy t truy vấn theo vị trí có thể tốn **t lượt đọc khối** nếu mỗi truy vấn gây cache miss, mặc dù chỉ có t bản ghi được sử dụng.
+Hence, t positional queries can cost **t block reads** if each query causes a cache miss, even though only t records are used.
 
-### 4.1. Ví dụ cache 2 frame và bốn block
+### 4.1. Example: 2-Frame Cache and Four Blocks
 
-Với `B=4`, bộ đệm chứa **2 block**, xét thứ tự:
+With `B=4` and a buffer holding **2 blocks**, consider the sequence:
 
 ```text
-Truy cập record index:
+Access record indices:
 0, 4, 8, 12, 0, 4, 8, 12.
 
-Tương ứng block:
+Corresponding blocks:
 0, 1, 2, 3, 0, 1, 2, 3.
 ```
 
-Chính sách **LRU** (*least recently used*) giữ hai block truy cập gần nhất. Vì mỗi lần quay lại block cũ thì hai frame đã bị các block khác chiếm, cả **8 truy vấn đều miss**:
+The **LRU** (*least recently used*) policy keeps the two most recently accessed blocks. Because every time an old block is revisited both frames are occupied by other blocks, all **8 queries miss**:
 
 ```text
 Q_read=8.
@@ -220,46 +220,46 @@ Q_write=0.
 LRU evictions=6.
 ```
 
-Trong khi đó quét **16 bản ghi liên tục** của cùng tập dữ liệu chỉ tốn `4 block reads`. Đây là **sự khác nhau về locality**, không phải chỉ số lượng record.
+Meanwhile, scanning **16 consecutive records** of the same dataset costs only `4 block reads`. This is a **difference in locality**, not just record count.
 
-### 4.2. Locality theo không gian và thời gian
+### 4.2. Spatial and Temporal Locality
 
-**Spatial locality**: truy cập các bản ghi gần nhau trong cùng block.
-
-```text
-0,1,2,3      => chỉ cần tải block 0 một lần.
-```
-
-**Temporal locality**: truy cập lại block vừa dùng khi nó còn trong cache.
+**Spatial locality**: accessing nearby records within the same block.
 
 ```text
-0,2,1,3      => cả bốn index cùng block 0.
+0,1,2,3      => only requires loading block 0 once.
 ```
 
-Cấu trúc dữ liệu đặt các phần tử liên quan gần nhau có thể giảm I/O mạnh. Ngược lại, danh sách liên kết có các node nằm ở những block xa nhau có thể phát sinh gần một I/O mỗi bước truy cập nếu không cache được.
+**Temporal locality**: re-accessing a recently used block while it is still in cache.
 
-### 4.3. LRU là chính sách cache, không phải định lý tối ưu
+```text
+0,2,1,3      => all four indices are in block 0.
+```
 
-LRU đẩy block **lâu nhất chưa được sử dụng**. Nó thường tốt cho workload có tính thời gian cục bộ, nhưng có thể bị *thrashing* khi working set lớn hơn số frame. LRU không phải thuật toán thay thế tối ưu cho mọi chuỗi truy cập. Một chính sách có quyền biết tương lai có thể quyết định tốt hơn, nhưng trong thực tế không thể giả định biết trước mọi truy vấn.
+Data structures that place related elements close together can drastically reduce I/O. Conversely, a linked list whose nodes reside in distant blocks can incur nearly one I/O per traversal step if uncached.
 
-**Bài toán thuật toán ngoài bộ nhớ** đôi khi phân tích một lịch I/O tối ưu trong mô hình lý tưởng thay vì yêu cầu LRU cụ thể. Chương trình Java dùng LRU để minh họa chính xác tác động của buffer capacity và thứ tự truy cập.
+### 4.3. LRU Is a Cache Policy, Not an Optimality Theorem
 
-## 5. Chi phí ghi: dirty page, write-back, flush
+LRU evicts the block that has gone **unused for the longest time**. It often works well for workloads with temporal locality, but it can suffer *thrashing* when the working set exceeds the number of frames. LRU is not the optimal replacement algorithm for every access sequence. A policy with clairvoyant knowledge of the future can make better decisions, but in practice we cannot assume all future queries are known.
 
-Đọc một block để sửa một bản ghi rồi ghi lại xuống đĩa có thể cần:
+**External-memory algorithm problems** sometimes analyze an optimal I/O schedule in an ideal model rather than requiring LRU specifically. The Java program uses LRU to illustrate precisely the impact of buffer capacity and access order.
+
+## 5. Write Cost: Dirty Pages, Write-Back, Flush
+
+Reading a block to modify one record and then writing it back to disk can require:
 
 ```text
 1 block read
 1 block write.
 ```
 
-Tuy nhiên, nếu nhiều bản ghi trong **cùng một block** được sửa khi block còn ở RAM, hệ thống có thể **gom nhiều sửa đổi** thành **một block write**.
+However, if multiple records in **the same block** are modified while the block remains in RAM, the system can **coalesce multiple edits** into **one block write**.
 
-### 5.1. Write-through và write-back
+### 5.1. Write-Through and Write-Back
 
-**Write-through** là chính sách ghi thay đổi xuống tầng dưới sớm hoặc ngay khi có thao tác ghi theo hợp đồng. Ưu điểm là việc đồng bộ có thể dễ hiểu hơn; nhược điểm là nhiều sửa đổi nhỏ có thể tạo nhiều ghi.
+**Write-through** is a policy that writes changes to the lower layer early or immediately upon a write operation per contract. Its advantage is simpler synchronization; its disadvantage is that many small edits can generate many writes.
 
-**Write-back** chỉ đánh dấu block **dirty**, chờ đến khi eviction hoặc flush mới ghi block xuống thiết bị:
+**Write-back** only marks the block **dirty**, waiting until eviction or flush to write the block out to the device:
 
 ```text
 cache.set(index,value):
@@ -272,7 +272,7 @@ cache.flush():
   mark clean
 ```
 
-Trong ví dụ, cập nhật bốn record ở **cùng block** rồi flush:
+In the example, updating four records in **the same block** and then flushing:
 
 ```text
 4 logical record edits
@@ -280,11 +280,11 @@ Trong ví dụ, cập nhật bốn record ở **cùng block** rồi flush:
 1 block write
 ```
 
-Đây là **coalescing**: một lần ghi block chứa toàn bộ bốn thay đổi. Không nên cộng “bốn lần sửa record = bốn block write” khi dùng write-back.
+This is **coalescing**: a single block write carries all four changes. Do not add "four record edits = four block writes" when using write-back.
 
-### 5.2. Eviction trang dirty
+### 5.2. Dirty Page Eviction
 
-Với 2 frame, giả sử lần lượt sửa một record trong block 0,1,2,3, rồi flush.
+With 2 frames, suppose we sequentially edit one record in blocks 0, 1, 2, and 3, then flush.
 
 ```text
 Update block 0: load 0, dirty 0.
@@ -302,7 +302,7 @@ Flush:
   write dirty blocks 2 and 3.
 ```
 
-Tổng:
+Total:
 
 ```text
 Q_read = 4
@@ -310,79 +310,79 @@ Q_write = 4
 evictions = 2
 ```
 
-Không có lỗi nếu một trang bị ghi nhiều lần qua nhiều vòng đọc–sửa–đẩy: bộ đệm hạn chế có thể phải tải lại và ghi lại cùng block trong một workload dài.
+It is not a bug if a page is written multiple times across multiple read–modify–evict cycles: a constrained buffer may have to reload and rewrite the same block in a long workload.
 
-### 5.3. Khác biệt giữa partial-block update và bulk write
+### 5.3. Difference Between Partial-Block Update and Bulk Write
 
-Nếu muốn sửa **một phần** của một block nhưng chưa có bản sao block trong RAM, mô hình trang thường cần **đọc block hiện tại** trước khi sửa để không làm mất các bản ghi khác trong block. Ngược lại, nếu thuật toán tạo mới **toàn bộ block đầu ra** từ các giá trị đã tính trong RAM, có thể **ghi nguyên block trực tiếp mà không đọc block đầu ra cũ**.
+If we want to modify **part** of a block without already having a copy of the block in RAM, the page model generally requires **reading the existing block** before modifying it so as not to lose other records in the block. Conversely, if an algorithm constructs an **entirely new output block** from values computed in RAM, it can **write the whole block directly without reading the old output block**.
 
-Đó là lý do phép trộn ngoại vi trong Java:
+That is why the external merge in Java does:
 
 ```text
-Đọc toàn bộ block đầu vào: block reads.
-Tạo block đầu ra hoàn chỉnh trong RAM.
-Ghi nguyên block đầu ra: block writes.
+Read full input blocks: block reads.
+Build complete output block in RAM.
+Write full output block: block writes.
 ```
 
-Bộ ghi block đầu ra không cần gọi `readBlock` để biết các giá trị cũ mà nó sẽ ghi đè hoàn toàn.
+The output block writer does not need to call `readBlock` to learn old values that it will completely overwrite.
 
-### 5.4. Dirty buffer không giống tính bền vững của dữ liệu
+### 5.4. Dirty Buffers Are Not Data Durability
 
-Một bản ghi đã được cập nhật trong RAM chưa chắc đã **bền vững sau mất điện**. Flush trong mô phỏng Java chỉ chuyển dữ liệu vào mảng đại diện thiết bị, không phải cam kết tương đương `fsync` trên hệ thống tệp, FUA, journal hoặc tính năng lưu trữ bền vững của ổ đĩa.
+A record updated in RAM is not guaranteed to be **durable across power loss**. Flushing in the Java simulation merely copies data into an array representing the device, rather than providing guarantees equivalent to filesystem `fsync`, FUA, a journal, or persistent drive storage features.
 
-Trong hệ thống thật phải phân biệt:
+In a real system, one must distinguish:
 
-- Sửa giá trị logic.
-- Sửa page cache.
-- Gửi lệnh write tới thiết bị.
-- Thiết bị đã hoàn thành ghi.
-- Dữ liệu đã đạt yêu cầu durability sau sự cố.
+- Logical value modification.
+- Page cache modification.
+- Issuing a write command to the device.
+- Device write completion.
+- Data meeting durability requirements after a crash.
 
-Mô hình I/O cơ bản chỉ **đếm truyền khối**, không tự chứng minh ACID, crash consistency hoặc tính an toàn giao dịch.
+The basic I/O model only **counts block transfers**; it does not by itself prove ACID properties, crash consistency, or transaction safety.
 
-## 6. Mô hình chi phí có hai hướng đọc và ghi
+## 6. Two-Way Read and Write Cost Model
 
-Có thể dùng cặp:
+We can use the pair:
 
 ```text
 (Q_read, Q_write)
 ```
 
-thay vì chỉ ghi tổng để thấy workload thiên về đọc hay ghi. Trong mô hình hai tầng cơ bản:
+instead of reporting only the sum, to see whether a workload is read-heavy or write-heavy. In the basic two-level model:
 
 ```text
 Q_total = Q_read + Q_write.
 ```
 
-Nếu cần dự báo thời gian thực tế, có thể dùng một ước lượng kỹ thuật đơn giản:
+If an estimate of practical time is needed, a simple engineering approximation can be used:
 
 ```text
 Time_IO ≈ Q_read * time_per_read
         + Q_write * time_per_write
 ```
 
-Nhưng đây **không phải công thức thời gian chính xác phổ quát**, vì I/O có thể chồng lấp, thực hiện song song, được cache/nén, gom lệnh hoặc bị ảnh hưởng bởi truy cập ngẫu nhiên, độ dài request và bandwidth.
+However, this is **not a universal exact time formula**, because I/O can overlap, execute in parallel, be cached/compressed, batched, or be affected by random access, request size, and bandwidth.
 
-Cách báo có trách nhiệm thường tách:
+Responsible reporting usually separates:
 
-1. **Block transfers trong mô hình** (`Q_read`, `Q_write`).
-2. **Dung lượng byte** được truyền, gần `B * recordSize * Q_total` với fixed-size records và block đầy.
-3. **Số seek/lệnh random I/O** nếu workload quan tâm.
-4. **Thời gian CPU**, gồm so sánh, sắp xếp nội bộ, giải mã/nén.
-5. **Wall-clock**, đo trên hệ điều hành/hardware thực tế.
+1. **In-model block transfers** (`Q_read`, `Q_write`).
+2. **Byte volume** transferred, approximately `B * recordSize * Q_total` for fixed-size records and full blocks.
+3. **Number of seeks / random I/O commands** if relevant to the workload.
+4. **CPU time**, including comparisons, internal sorting, and encoding/compression.
+5. **Wall-clock time**, measured on a real OS/hardware environment.
 
-**Không dùng Big-O thời gian CPU để kết luận ưu thế I/O**, và cũng không dùng số I/O mô phỏng để tự khẳng định một tốc độ MB/s trên phần cứng chưa đo.
+**Do not use CPU Big-O time to conclude I/O superiority**, and do not use simulated I/O counts to claim an unmeasured MB/s throughput on real hardware.
 
-## 7. Phép trộn hai đoạn đã sắp xếp với bộ đệm khối
+## 7. Merging Two Sorted Runs with a Block Buffer
 
-Xét hai đoạn liên tiếp đã sắp xếp trong một tập dữ liệu ngoài RAM:
+Consider two contiguous sorted runs in an out-of-RAM dataset:
 
 ```text
 Run A: [1,4,7,10,13,16,19,22]
 Run B: [2,3,8,9,14,15,20,21]
 ```
 
-Giả sử mỗi block chứa 4 số:
+Suppose each block holds 4 numbers:
 
 ```text
 Input disk:
@@ -392,19 +392,19 @@ Input disk:
   Block 3: [14,15,20,21]
 ```
 
-Để trộn hai run:
+To merge the two runs:
 
-- Giữ **một block đầu vào của Run A**.
-- Giữ **một block đầu vào của Run B**.
-- Giữ **một block đầu ra**.
-- So hai phần tử đầu chưa dùng của mỗi run, chọn nhỏ hơn, append vào output buffer.
-- Khi một input buffer hết, đọc block tiếp theo của run đó.
-- Khi output buffer đầy, ghi block mới ra thiết bị đầu ra.
-- Đến cuối, output là một run đã sắp xếp.
+- Hold **one input block of Run A**.
+- Hold **one input block of Run B**.
+- Hold **one output block**.
+- Compare the first unused element of each run, pick the smaller, and append it to the output buffer.
+- When an input buffer is exhausted, read the next block of that run.
+- When the output buffer is full, write the new block to the output device.
+- At the end, the output is a single sorted run.
 
-### 7.1. Số block transfers cho hai-run merge
+### 7.1. Number of Block Transfers for Two-Run Merge
 
-Với tổng N=16, B=4, giả sử mỗi block đầu vào được đọc một lần và output mỗi block được ghi một lần:
+With total N=16, B=4, assuming each input block is read once and each output block is written once:
 
 ```text
 Q_read  = 16/4 = 4
@@ -419,48 +419,48 @@ Output:
 [1,2,3,4,7,8,9,10,13,14,15,16,19,20,21,22]
 ```
 
-**Quan trọng:** Phép trộn này cần ít nhất **3 frame khối** khi muốn giữ một block cho mỗi run đầu vào và một block đầu ra. Đó là **M>=3B** trong cách tổ chức này. Nó là một ví dụ **khác cấu hình** với cache LRU hai frame ở phần 2: nếu chỉ có `M=2B`, không thể đồng thời giữ nguyên ba buffer B bản ghi như trên.
+**Important:** This merge requires at least **3 block frames** when keeping one block per input run and one output block. That is **M>=3B** under this layout. It is a **different configuration** from the two-frame LRU cache in section 2: with only `M=2B`, we cannot simultaneously retain three full B-record buffers as shown above.
 
-### 7.2. Chứng minh tính đúng của merge
+### 7.2. Proof of Merge Correctness
 
-Bất biến sau khi tạo p phần tử output:
+Invariant after producing p output elements:
 
 ```text
-Output[0..p-1] gồm p phần tử nhỏ nhất
-đã lấy từ hai tiền tố đã tiêu thụ,
-theo thứ tự không giảm.
+Output[0..p-1] consists of the p smallest elements
+taken from the two consumed prefixes,
+in nondecreasing order.
 ```
 
-Vì từng run đã được sắp xếp, phần tử chưa lấy nhỏ nhất của run nằm ở vị trí đầu còn lại. Lấy min của hai đầu run là phần tử nhỏ nhất trong toàn bộ phần tử chưa sử dụng. Quy nạp theo p chứng minh output cuối là hợp của hai run được sắp xếp đúng, giữ nguyên đa tập phần tử.
+Because each run is already sorted, the smallest untaken element of a run sits at its remaining head position. Taking the minimum of the two run heads yields the smallest element among all unused elements. Induction on p proves that the final output is the correctly sorted union of the two runs, preserving the element multiset.
 
-**Bộ nhớ** cho hai input block và một output block là `O(B)` bản ghi (hằng số ba khối). **Số thao tác so sánh** là `O(N)`, còn **I/O** là `O(N/B)` reads và `O(N/B)` writes. Đây là ví dụ tiêu biểu cho việc I/O có thể thấp hơn đáng kể số record được xử lý.
+**Memory** for two input blocks and one output block is `O(B)` records (a constant three blocks). **Number of comparisons** is `O(N)`, while **I/O** is `O(N/B)` reads and `O(N/B)` writes. This is a classic example showing that I/O can be substantially lower than the number of records processed.
 
-### 7.3. Đầu ra cần đọc lại block cũ không?
+### 7.3. Does the Output Need to Re-Read Old Blocks?
 
-Không, vì code xây **nguyên block output từ đầu**, rồi gọi `writeBlock(blockId,values)` để ghi trực tiếp. Nếu thay vào đó sửa từng bản ghi của một block output đã tồn tại bằng API read-modify-write, có thể phát sinh các reads không cần thiết. **Chọn primitive I/O phù hợp** là một phần của thiết kế external-memory algorithm.
+No, because the code constructs **an entire output block from scratch** and then calls `writeBlock(blockId,values)` to write directly. If instead we modified individual records of an existing output block using a read-modify-write API, unnecessary reads could occur. **Choosing the right I/O primitive** is part of external-memory algorithm design.
 
-## 8. Multiway merge và cách sử dụng M/B frame
+## 8. Multiway Merge and Utilizing M/B Frames
 
-Đối với nhiều run đã sắp xếp, thay vì trộn hai run một lần, ta có thể trộn **F run cùng lúc** nếu RAM đủ chỗ:
+Given many sorted runs, instead of merging two runs at a time, we can merge **F runs simultaneously** if RAM has enough room:
 
 ```text
-F input buffers: mỗi buffer một block B bản ghi.
-1 output buffer: một block B bản ghi.
+F input buffers: one block of B records each.
+1 output buffer: one block of B records.
 
 (F+1)*B <= M.
 ```
 
-Do đó trong mô hình buffer đơn giản:
+Therefore, in the simple buffer model:
 
 ```text
 F <= floor(M/B)-1.
 ```
 
-Nếu M=12B, có thể cấp 11 buffer đầu vào và 1 buffer đầu ra, tức trộn **11 run cùng một pass**. Nếu chỉ cần 10 run, 11 buffer đầu vào không bắt buộc dùng hết. Với M<3B, cách trộn hai run có một output buffer cần một thiết kế khác hoặc giảm yêu cầu buffer; các công thức multiway dưới đây giả định **ít nhất ba block frame**.
+If M=12B, we can allocate 11 input buffers and 1 output buffer, i.e., merge **11 runs in one pass**. If only 10 runs are needed, not all 11 input buffers have to be used. For M<3B, two-way merging with an output buffer requires a different design or reduced buffer requirements; the multiway formulas below assume **at least three block frames**.
 
-### 8.1. Một pass trộn F-way tốn bao nhiêu I/O?
+### 8.1. How Much I/O Does One F-Way Merge Pass Cost?
 
-Nếu tổng N bản ghi nằm trong F run đã sắp xếp, mỗi record được đưa vào output đúng một lần:
+If a total of N records reside across F sorted runs, each record is written to the output exactly once:
 
 ```text
 Q_read  ≈ ceil(N/B)
@@ -468,48 +468,48 @@ Q_write ≈ ceil(N/B)
 Q_pass  ≈ 2*ceil(N/B)
 ```
 
-Bỏ qua phần block cuối và bookkeeping, dùng ký hiệu:
+Ignoring partial trailing blocks and bookkeeping, we write:
 
 ```text
 Theta(N/B) block transfers per merge pass.
 ```
 
-CPU còn phải chọn phần tử nhỏ nhất trong F đầu run, có thể dùng **priority queue / loser tree** để giảm chi phí chọn xuống `O(log F)` so sánh mỗi record. Điều đó ảnh hưởng **CPU**, nhưng không đổi bậc I/O của một merge pass khi các input buffer được quản lý tốt.
+The CPU must also select the smallest element among the F run heads, which can use a **priority queue / loser tree** to reduce selection cost to `O(log F)` comparisons per record. That affects **CPU**, without changing the I/O order of a merge pass when input buffers are properly managed.
 
-### 8.2. Vì sao merge fan-in lớn giúp giảm số pass?
+### 8.2. Why Does a Large Merge Fan-In Reduce the Number of Passes?
 
-Nếu có R run ban đầu, mỗi pass trộn được F run thành một:
+If there are R initial runs, each pass merges F runs into one:
 
 ```text
 R -> ceil(R/F) -> ceil(R/F^2) -> ...
 ```
 
-Số merge pass:
+Number of merge passes:
 
 ```text
 ceil(log_F R)
 ```
 
-khi F≥2, với quy ước không cần pass nếu R=1. Vì mỗi pass quét và ghi lại toàn bộ N phần tử, **giảm số pass** là mục tiêu then chốt trong sắp xếp ngoài bộ nhớ.
+for F≥2, with the convention that no pass is needed when R=1. Because each pass scans and rewrites all N elements, **reducing the number of passes** is a primary goal in external-memory sorting.
 
-## 9. Sắp xếp ngoài bộ nhớ (*external merge sort*)
+## 9. External Merge Sort
 
-Khi `N>>M`, không thể nạp toàn bộ tập vào RAM rồi gọi `Arrays.sort`. Một chiến lược quen thuộc:
+When `N>>M`, we cannot load the entire dataset into RAM and call `Arrays.sort`. A familiar strategy:
 
-**Pha 1 — tạo run:**
+**Phase 1 — Run generation:**
 
-1. Đọc tối đa M record từ đĩa.
-2. Sắp xếp hoàn toàn trong RAM bằng thuật toán phù hợp.
-3. Ghi run đã sắp xếp ra bộ nhớ ngoài.
-4. Lặp cho đến khi xử lý hết N record.
+1. Read at most M records from disk.
+2. Sort them completely in RAM with a suitable algorithm.
+3. Write the sorted run out to external memory.
+4. Repeat until all N records are processed.
 
-Số run khoảng:
+Number of runs is approximately:
 
 ```text
 R = ceil(N/M).
 ```
 
-I/O pha tạo run khi toàn bộ input/output nằm ngoài RAM:
+Run-generation I/O when all input/output resides outside RAM:
 
 ```text
 Q_read  ≈ N/B
@@ -517,24 +517,24 @@ Q_write ≈ N/B
 Q_run   ≈ 2N/B.
 ```
 
-**Pha 2 — trộn nhiều run:** Giữ F block đầu vào cộng một output block trong RAM. Mỗi merge pass có khoảng:
+**Phase 2 — Multiway merging:** Keep F input blocks plus one output block in RAM. Each merge pass takes roughly:
 
 ```text
 Q_mergePass ≈ 2N/B.
 ```
 
-Cần khoảng `ceil(log_F R)` pass. Tổng I/O cho một triển khai đơn giản:
+Approximately `ceil(log_F R)` passes are needed. Total I/O for a straightforward implementation:
 
 ```text
 Q_sort ≈ 2(N/B) * [1+ceil(log_F ceil(N/M))],
 F=floor(M/B)-1, F>=2.
 ```
 
-Biểu thức này bỏ qua chi phí block chưa đầy, quản lý file, và việc **loại bớt một lần ghi/đọc** trong một vài tình huống tối ưu pipeline. Nó vẫn là một mô hình bậc lớn hữu ích để thiết kế.
+This expression omits partial-block overhead, file management, and **eliminating a read/write** in certain pipelined optimizations. It remains a useful high-level design model.
 
-### 9.1. Cận Big-O quan trọng
+### 9.1. Key Big-O Bounds
 
-Trong mô hình external-memory với giả thiết phù hợp `M/B` đủ lớn cho trộn nhiều ngả, sorting comparison-based có cận I/O kinh điển dạng:
+In the external-memory model with appropriate assumptions that `M/B` is large enough for multiway merging, comparison-based sorting has the classic I/O bound:
 
 ```text
 Sort(N) =
@@ -542,17 +542,17 @@ Sort(N) =
     (1 + log_{M/B}(N/B)))
 ```
 
-cho miền N lớn hơn M và điều kiện mô hình chuẩn (có thể dùng dạng log có cắt dưới để tránh số âm khi N<=B). Với `N<=M`, có thể đọc dữ liệu vào RAM, sort CPU, ghi kết quả, dùng **Theta(1+N/B)** I/O, nếu bắt buộc lưu kết quả ra bộ nhớ ngoài.
+for the regime N larger than M under standard model conditions (a clamped logarithm can be used to avoid negative values when N<=B). When `N<=M`, the data can be read into RAM, CPU-sorted, and written out using **Theta(1+N/B)** I/O, if the result must be stored in external memory.
 
-Cách ghi phổ biến khác:
+Another common notation:
 
 ```text
 O((N/B) * log_{M/B}(N/B))
 ```
 
-ở miền ngoài bộ nhớ thực sự, khi logarithm đủ lớn và các giả thiết asymptotic áp dụng. **Đừng bỏ term đọc/ghi đầu vào tối thiểu** khi N nhỏ hoặc dữ liệu đã nằm RAM.
+in the truly external-memory regime, when the logarithm is sufficiently large and asymptotic assumptions apply. **Do not drop the minimum input read/write term** when N is small or data already resides in RAM.
 
-### 9.2. Ví dụ với N=1.000.000, B=1.000, M=100.000
+### 9.2. Example with N=1,000,000, B=1,000, M=100,000
 
 ```text
 N = 1,000,000 records.
@@ -565,7 +565,7 @@ R = ceil(N/M) = 10 sorted runs.
 F = floor(M/B)-1 = 99 possible input runs.
 ```
 
-Chỉ cần **một merge pass** vì `R=10<=F=99`:
+Only **one merge pass** is needed because `R=10<=F=99`:
 
 ```text
 Create runs:
@@ -577,33 +577,33 @@ Merge 10 runs:
 TOTAL ≈ 4000 block transfers.
 ```
 
-Đây là một **ước lượng của kế hoạch sắp xếp cụ thể**, không phải đồng nghĩa 4000 câu lệnh Java và không bao gồm ghi log, metadata, paging phụ, filesystem cache hoặc tối ưu thực tế như in-place final output.
+This is an **estimate for a specific sorting plan**, not equivalent to 4000 Java statements, and excludes logging, metadata, extra paging, filesystem cache, or practical optimizations like in-place final output.
 
-### 9.3. Vì sao không gọi sort trong RAM trên toàn N?
+### 9.3. Why Not Call In-RAM Sort on All N?
 
-Nếu dùng `Arrays.sort` cho mảng N bản ghi mà RAM chỉ cấp M nhỏ hơn N, chương trình không thể chứa toàn bộ array theo giả thiết. Hệ điều hành có thể swap/page, nhưng số I/O phát sinh không được kiểm soát như một chiến lược ngoại vi có **buffering rõ ràng**. Kỹ thuật external merge sort bảo đảm thứ tự quét và bộ nhớ làm việc phù hợp giới hạn M.
+If `Arrays.sort` is used on an array of N records when RAM only provides M < N, the program cannot hold the entire array by assumption. The OS may swap/page, but the resulting I/O is uncontrolled compared to an out-of-core strategy with **explicit buffering**. External merge sort guarantees sequential scan patterns and a working set within the M limit.
 
-### 9.4. CPU time và I/O time của external sort
+### 9.4. CPU Time vs. I/O Time of External Sort
 
-Mỗi run sort trong RAM có thể tốn `O(M log M)` so sánh, tổng gần `O(N log M)`; merge F-way dùng queue/loser tree có thể thêm `O(N log F)` so sánh mỗi pass, tổng vẫn có chi phí CPU đáng kể. Tuy vậy số lần truyền block được thiết kế gần các pass tuần tự. Không được gọi một thuật toán là “tốt hơn” chỉ vì I/O ít hơn nếu CPU/disk write bandwidth/khả năng song song thực tế làm thay đổi kết quả; **đánh giá đa mục tiêu** là cần thiết.
+Sorting each run in RAM can take `O(M log M)` comparisons, totaling around `O(N log M)`; an F-way merge using a priority queue or loser tree adds `O(N log F)` comparisons per pass, so CPU cost remains significant. Nevertheless, block transfers are structured around sequential passes. One must not call an algorithm "better" solely because of fewer I/Os if CPU, disk write bandwidth, or real parallelism changes the outcome; **multi-objective evaluation** is required.
 
-## 10. B-tree, B+tree và số I/O truy vấn
+## 10. B-Trees, B+Trees, and Query I/O Count
 
-Một cây tìm kiếm nhị phân thông thường có chiều cao `O(log_2 N)`, nhưng nếu mỗi node ở một block đĩa khác nhau thì một lần search có thể đi qua **nhiều block**.
+An ordinary binary search tree has height `O(log_2 N)`, but if each node resides in a different disk block, a single search can traverse **many blocks**.
 
-**B-tree / B+tree** đặt nhiều key và con trỏ liên quan vào **mỗi node có kích thước gần một page**, giúp fan-out khoảng Theta(B) trong mô hình khóa/record cố định. Với cây cân bằng, chiều cao theo block thường là:
+**B-trees / B+trees** place multiple related keys and pointers into **each node sized near one page**, yielding a fan-out of roughly Theta(B) in a fixed key/record model. For a balanced tree, the height in blocks is typically:
 
 ```text
 O(log_B N)
 ```
 
-hoặc viết chính xác hơn theo số phần tử/keys mỗi node và mức lấp đầy của cây.
+or more precisely expressed in terms of the number of keys/entries per node and tree fill factor.
 
-### 10.1. Lý do base B xuất hiện
+### 10.1. Why Base B Appears
 
-Trong một BST nhị phân, mỗi node có tối đa hai nhánh, nên đường đi dài khoảng log base2 của N.
+In a binary BST, each node has at most two branches, so path lengths are roughly log base 2 of N.
 
-Trong một B-tree được đóng gói page tốt, một node có thể chỉ tới **nhiều block con**. Với fan-out F:
+In a well-packed page-oriented B-tree, one node can point to **many child blocks**. With fan-out F:
 
 ```text
 level 0: 1 node/page
@@ -612,76 +612,76 @@ level 2: F^2 pages
 ...
 ```
 
-Chiều cao nhỏ nhất đạt để bao phủ N key là cỡ `log_F N`. Vì mỗi level có thể đọc một page, chi phí search là `O(log_F N)` I/O, thường mô tả thành `O(log_B N)` khi F=Theta(B).
+The minimum height needed to cover N keys is around `log_F N`. Since each level may read one page, search cost is `O(log_F N)` I/O, commonly written `O(log_B N)` when F=Theta(B).
 
-**Không nên hiểu** một B-tree search chắc chắn đòi `log_B N` I/O thực tế trên mọi lần: root và các node cấp cao có thể được cache, dữ liệu mới có thể đã nằm RAM, hoặc index chỉ chứa con trỏ khiến cần thêm page read để lấy record.
+**Do not assume** a B-tree search necessarily requires `log_B N` physical I/Os on every query: the root and upper-level nodes may be cached, recent data may already be in RAM, or an index may store only pointers, requiring an extra page read to fetch the record.
 
-### 10.2. Truy cập index vs full scan
+### 10.2. Index Access vs. Full Scan
 
-Nếu truy vấn tìm một key:
+When querying for a key:
 
-- Full scan không index có thể tốn `Theta(N/B)` I/O.
-- B-tree cân bằng có thể tốn `O(log_B N)` I/O tìm index, cộng I/O lấy record nếu record nằm ngoài leaf.
-- Hash index có thể gần `O(1)` I/O trung bình cho lookup theo khóa dưới giả thiết phân bố/load factor tốt, nhưng không tự hỗ trợ range query theo thứ tự.
-- Nếu truy vấn cần lấy **phần lớn toàn bộ bảng**, quét tuần tự có thể tốt hơn việc đi qua index rồi đọc hàng loạt page phân tán.
+- A full scan without an index can cost `Theta(N/B)` I/O.
+- A balanced B-tree can cost `O(log_B N)` I/O to search the index, plus I/O to fetch the record if it resides outside the leaf.
+- A hash index can approach `O(1)` average I/O for exact-key lookups under good distribution/load-factor assumptions, but does not natively support ordered range queries.
+- If a query needs to retrieve **a large fraction of the entire table**, sequential scanning can beat traversing an index and reading scattered pages.
 
-Chọn cấu trúc dữ liệu phải dựa trên **mẫu truy vấn**: point lookup, range scan, append/update, batch processing, hay sort/merge.
+Data structure selection must be based on **access patterns**: point lookup, range scan, append/update, batch processing, or sort/merge.
 
-## 11. Blocked binary search và cây tìm kiếm ngoài RAM
+## 11. Blocked Binary Search and Out-of-RAM Search Trees
 
-Giả sử một file đã sắp xếp liên tục. Binary search trên vị trí record cần `O(log_2 N)` phép so sánh. Nhưng nếu từng phép so sánh yêu cầu tìm record ở một block chưa cache, số block I/O có thể cao hơn thuật toán được thiết kế theo page.
+Suppose a file is sorted contiguously. Binary search on record positions takes `O(log_2 N)` comparisons. However, if each comparison requires fetching a record from an uncached block, the number of block I/Os can exceed that of a page-designed algorithm.
 
-### 11.1. Vì sao count comparisons chưa đủ?
+### 11.1. Why Counting Comparisons Is Not Enough
 
-Hai cách tổ chức:
+Two layouts:
 
 ```text
-A. sorted array nằm trên disk:
-   tìm giữa đoạn, rồi giữa nửa còn lại...
-   Các vị trí có thể rơi vào block khác nhau.
+A. sorted array on disk:
+   check middle of range, then middle of remaining half...
+   Positions may fall into different blocks.
 
-B. B-tree có node tương ứng page:
-   mỗi lần đọc một page biết được nhiều mốc phân hoạch;
-   chọn một trong nhiều nhánh ngay khi page còn ở RAM.
+B. B-tree with page-sized nodes:
+   each page read yields multiple partition keys;
+   choose one of many branches immediately while the page is in RAM.
 ```
 
-Cả hai có thể dùng O(log N) phép so sánh CPU, nhưng số block I/O khác. B-tree tổ chức mốc tìm kiếm theo khả năng mang **nhiều key trên một block**, nên giảm số cấp cần nạp.
+Both may use O(log N) CPU comparisons, yet block I/O counts differ. A B-tree organizes search pivots to carry **many keys per block**, reducing the number of levels that must be loaded.
 
-### 11.2. Có trường hợp binary search đã tốt?
+### 11.2. Are There Cases Where Binary Search Is Already Good?
 
-Có. Nếu toàn bộ array vừa RAM, binary search không cần I/O sau lần nạp đầu. Nếu index nhỏ và cache tốt, chi phí vật lý rất thấp. Mô hình block có giá trị để làm rõ **điều kiện** dẫn tới I/O, không phải cấm binary search trên file.
+Yes. If the entire array fits in RAM, binary search needs no I/O after the initial load. If the index is small and well-cached, physical cost is very low. The block model is valuable for clarifying the **conditions** that trigger I/O, not for forbidding binary search on files.
 
-## 12. Block-aware, cache-aware và cache-oblivious
+## 12. Block-Aware, Cache-Aware, and Cache-Oblivious
 
-**Cache-aware algorithm** biết hoặc sử dụng các tham số M và B để chọn kích thước run, block buffer, branching factor và chiến lược quét.
+A **cache-aware algorithm** knows or uses parameters M and B to pick run size, block buffers, branching factor, and scan strategy.
 
-Ví dụ external merge sort từ M,B tính:
+For example, external merge sort computes from M and B:
 
 ```text
 runSize ≈ M
 fanIn   ≈ floor(M/B)-1.
 ```
 
-**Cache-oblivious algorithm** không hardcode M và B trong logic phân chia, nhưng có thể đạt cận số cache misses tốt trong mô hình lý tưởng với giả thiết thích hợp. Nó thường dựa vào cấu trúc đệ quy và locality tự nhiên; không phải cứ viết mã đệ quy là “cache-oblivious”, và không phải nó không dùng cache thực tế.
+A **cache-oblivious algorithm** does not hardcode M and B in its partitioning logic, yet can achieve good cache-miss bounds in an ideal cache model under suitable assumptions. It often relies on recursive structure and natural locality; simply writing recursive code does not make an algorithm "cache-oblivious," nor does it mean the algorithm avoids using real caches.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Cache-aware:** thuật toán chủ động kích thước block/buffer.
-- **Cache-oblivious:** thuật toán không biết tham số nhưng phân tích I/O dưới mô hình cache lý tưởng.
-- **Cache-unfriendly:** truy cập phân tán khiến thiếu locality, dù CPU complexity tốt.
-- **Cache simulation:** như mã Java demo, tự mô phỏng cơ chế LRU; nó minh họa cache behavior, không phải thực hiện I/O thật.
+- **Cache-aware:** algorithm actively sizes blocks/buffers.
+- **Cache-oblivious:** algorithm is parameter-independent but analyzed for I/O under an ideal cache model.
+- **Cache-unfriendly:** scattered accesses lacking locality, even with good CPU complexity.
+- **Cache simulation:** like the Java demo code, simulates an LRU mechanism itself; it demonstrates cache behavior rather than performing real I/O.
 
-## 13. Cấu trúc ghi nhiều: vì sao LSM tree được nhắc tới?
+## 13. Write-Heavy Structures: Why LSM-Trees Are Mentioned
 
-Một số hệ thống lưu trữ phải nhận rất nhiều cập nhật nhỏ. Nếu mỗi update sửa page rời rạc của một index trên đĩa, nhiều lần random I/O có thể đắt. Ý tưởng **Log-Structured Merge Tree (LSM-tree)** là tích lũy update trong RAM rồi ghi thành các **run/sorted files lớn**, định kỳ **merge/compact** chúng.
+Some storage systems must ingest very many small updates. If every update modifies scattered pages of an on-disk index, frequent random I/O can be expensive. The idea of a **Log-Structured Merge Tree (LSM-tree)** is to accumulate updates in RAM and flush them as large **sorted runs/files**, periodically **merging/compacting** them.
 
-Điều này chuyển một phần workload từ random writes thành sequential writes, thường cải thiện throughput ghi trong nhiều tình huống. Tuy vậy, compaction có thể đọc và ghi lại dữ liệu nhiều lần, sinh **write amplification**. Số pass, chính sách compaction, mức dữ liệu, query amplification và bộ lọc thường ảnh hưởng kết quả.
+This converts part of the workload from random writes into sequential writes, often improving write throughput in many scenarios. However, compaction may read and rewrite data multiple times, producing **write amplification**. Number of passes, compaction policy, data levels, query amplification, and filters all affect the result.
 
-**Không đồng nhất LSM với external merge sort của bài:** chúng cùng dùng tư tưởng run và merge, nhưng mục tiêu và lịch ghi khác nhau. Muốn phân tích LSM cần mô tả rõ kiến trúc level/size ratio, buffer, flush, compaction và workload; không thể áp máy móc `2N/B` cho cả đời sống một LSM.
+**Do not equate an LSM with the external merge sort in this lesson:** both share the idea of runs and merging, but their goals and write schedules differ. Analyzing an LSM requires specifying its level/size ratio, buffers, flushes, compaction, and workload; one cannot mechanically apply `2N/B` to an LSM's entire lifecycle.
 
-### 13.1. Write amplification là gì?
+### 13.1. What Is Write Amplification?
 
-Một record có thể bị ghi nhiều lần qua nhiều cấp hoặc đợt compaction. Một tỷ số đơn giản:
+A record may be written multiple times across levels or compaction rounds. A simple ratio:
 
 ```text
 write amplification =
@@ -689,24 +689,24 @@ write amplification =
     logical bytes inserted or updated.
 ```
 
-Tỷ số thực tế phụ thuộc định nghĩa đo, ghi metadata, WAL, compaction, compression và việc dữ liệu được viết lại nhiều lần. Trong mô hình khối, một workload thường xuyên đẩy dirty pages ra rồi nạp lại cũng cho thấy **nhiều block writes hơn số block dữ liệu duy nhất**.
+The actual ratio depends on measurement definition, metadata writes, WAL, compaction, compression, and repeated rewriting of data. In the block model, a workload that repeatedly evicts dirty pages and reloads them also exhibits **more block writes than unique data blocks**.
 
-## 14. Chi phí đọc, ghi bất đối xứng và mô hình thực tế
+## 14. Asymmetric Read/Write Cost and Real-World Models
 
-Mô hình I/O cơ bản coi block read và block write là một lần truyền. Nhưng thiết bị và hệ thống có thể cho chúng chi phí rất khác:
+The basic I/O model treats a block read and a block write as one transfer. Yet devices and systems can assign them very different costs:
 
-- HDD có thể chịu **seek/rotation** lớn với truy cập ngẫu nhiên; đọc liên tiếp thường tận dụng băng thông tốt hơn.
-- SSD giảm nhiều chi phí seek cơ học, nhưng random vs sequential I/O vẫn khác về request size, queue depth, cache và write amplification.
-- Tầng OS page cache có thể khiến một read logic được phục vụ hoàn toàn từ RAM, không đụng thiết bị vật lý.
-- Write-back thường có độ trễ phát sinh sau thời điểm record logic được sửa.
-- Hệ thống có thể dùng DMA, batching, prefetch hoặc I/O bất đồng bộ; **độ trễ tổng không bằng tổng tuần tự mọi request** nếu có chồng lấp/parallelism.
+- HDDs can suffer large **seek/rotation** penalties on random access; sequential reading generally utilizes bandwidth better.
+- SSDs eliminate much mechanical seek cost, but random vs. sequential I/O still differs in request size, queue depth, caching, and write amplification.
+- The OS page cache layer can serve a logical read entirely from RAM without touching the physical device.
+- Write-back often introduces latency at a time later than the logical record edit.
+- Systems can use DMA, batching, prefetching, or asynchronous I/O; **total latency does not equal the sequential sum of all requests** when overlap/parallelism occurs.
 
-Do đó, khi benchmark hệ thống thật cần ghi:
+Therefore, when benchmarking real systems, record:
 
 ```text
 N, M, B, record size
-trình tự truy cập
-số page faults / cache hits
+access sequence
+page faults / cache hits
 logical reads / writes
 physical reads / writes
 bytes read / written
@@ -714,33 +714,33 @@ latency / throughput
 hardware, filesystem, cache state
 ```
 
-Ví dụ không được so “4 block read” của simulator với “8 page faults” của JVM như cùng đơn vị nếu hai hệ thống đang đo những sự kiện khác nhau. Simulator có khối B gồm số nguyên cố định; JVM và OS có cache và page size riêng.
+For instance, do not compare "4 block reads" from the simulator with "8 page faults" from the JVM as the same unit when the two systems are measuring different events. The simulator has blocks of B fixed integers; the JVM and OS have their own caches and page sizes.
 
-### 14.1. Dữ liệu có thể bị nén
+### 14.1. Data May Be Compressed
 
-Nếu dữ liệu ngoài bộ nhớ được nén, một block vật lý có thể chứa số record thay đổi. CPU phải giải nén trước khi truy cập record; hiệu quả I/O có thể tăng vì chuyển ít byte hơn nhưng CPU tốn hơn. Mô hình fixed-size B-records là nền tảng để phân tích, còn hệ thống có nén cần đo các chi phí bổ sung.
+If external data is compressed, a physical block can hold a variable number of records. The CPU must decompress before accessing records; I/O efficiency may improve because fewer bytes are transferred, at higher CPU cost. The fixed-size B-record model serves as the analytical baseline, while compressed systems require measuring the extra overhead.
 
-### 14.2. Random write có thể thành sequential write trong tầng dưới
+### 14.2. Random Writes Can Become Sequential Writes Below
 
-Bộ nhớ đệm, hệ thống file hoặc storage engine có thể gom và sắp xếp các dirty pages trước khi ghi. Vì thế từ code gọi update ngẫu nhiên **không thể mặc định** thiết bị vật lý nhận số write ngẫu nhiên bằng số update logic. Mô hình block giúp chỉ ra cơ hội gom, chứ không dự đoán mọi tối ưu ở tầng dưới.
+Caches, filesystems, or storage engines may coalesce and sort dirty pages before writing. Thus, from code issuing random updates, one **cannot assume** the physical device receives as many random writes as logical updates. The block model highlights coalescing opportunities rather than predicting every lower-layer optimization.
 
-## 15. Java 17+: thiết bị khối, cache LRU và merge
+## 15. Java 17+: Block Device, LRU Cache, and Merge
 
-Tệp **`ExternalMemoryBlockCostDemo.java`** chứa một mô phỏng **hoàn toàn trong RAM của JVM**, với hai tầng logic `BlockDevice` và `LruBuffer`. Không có file thật, không có `FileChannel`, không đo seek/SSD thực. Nó cố ý đếm **logical block transfers** để các ví dụ có stdout ổn định và dễ kiểm chứng.
+The file **`ExternalMemoryBlockCostDemo.java`** contains a **purely in-RAM JVM simulation**, with two logical layers `BlockDevice` and `LruBuffer`. There are no real files, no `FileChannel`, and no actual seek/SSD timing. It intentionally counts **logical block transfers** so the examples have deterministic, easily verifiable stdout.
 
-Các thành phần:
+Components:
 
-- `BlockDevice`: giữ mảng record, `blockSize`, bộ đếm `reads`,`writes`; chỉ nạp/ghi **nguyên block**.
-- `LruBuffer`: cache tối đa một số frame. Khi miss đọc block; khi eviction trang dirty thì ghi block trước khi xóa; `flush()` ghi tất cả trang dirty còn trong cache.
-- `RunCursor`: giữ một block của một run đã sắp xếp, gọi `readBlock` khi cursor sang block mới.
-- `mergeTwoSortedRuns`: giữ hai input buffers và một output buffer; trực tiếp ghi mỗi block đầu ra đầy, **không đọc output cũ**.
-- `example`: quét tuần tự, truy cập luân phiên gây thrashing, ghi phân tán, nhiều sửa trong một block và trộn hai run.
-- `randomOracleTests`: **500 workload cache**, mỗi workload **120 thao tác record** đối chiếu với mảng chính xác, tổng 60.000 thao tác; **300 bài merge hai run** đối chiếu với `Arrays.sort`, bao gồm số lần đọc/ghi khối đúng.
-- `check`: dừng ngay nếu bất biến bị sai.
+- `BlockDevice`: holds the record array, `blockSize`, and `reads`, `writes` counters; only loads/writes **whole blocks**.
+- `LruBuffer`: caches up to a fixed number of frames. On a miss, reads a block; on evicting a dirty page, writes the block before removal; `flush()` writes all remaining dirty pages in the cache.
+- `RunCursor`: holds one block of a sorted run, calling `readBlock` when the cursor crosses into a new block.
+- `mergeTwoSortedRuns`: keeps two input buffers and one output buffer; directly writes each full output block, **without reading old output**.
+- `example`: sequential scan, alternating accesses causing thrashing, scattered writes, multiple edits in one block, and merging two runs.
+- `randomOracleTests`: **500 cache workloads**, each with **120 record operations** verified against an exact array, totaling 60,000 operations; **300 two-run merges** verified against `Arrays.sort`, including exact block read/write counts.
+- `check`: fails immediately if any invariant is violated.
 
-**Phạm vi giản lược:** Đầu vào không rỗng, số record chia hết B, block chứa số nguyên `int`, cache không dùng đồng bộ đa luồng. Dữ liệu được sao chép khi truyền khối. Đây là **mô hình khối**, không phải mã external sort dùng file thật. Muốn áp dụng với file lớn cần thay `BlockDevice` bằng đọc/ghi page qua `FileChannel` hoặc cơ chế phù hợp, quản lý block cuối, lỗi I/O, crash recovery và durability riêng.
+**Simplifying assumptions:** Input is non-empty, record count is divisible by B, blocks hold `int` integers, and the cache is single-threaded without synchronization. Data is copied on block transfers. This is a **block model**, not external sort code using real files. To apply it to large files, replace `BlockDevice` with page reads/writes via `FileChannel` or an appropriate mechanism, handling partial trailing blocks, I/O errors, crash recovery, and durability separately.
 
-### 15.1. Mã Java đầy đủ
+### 15.1. Complete Java Code
 
 ```java
 import java.util.*;
@@ -1090,16 +1090,16 @@ public class ExternalMemoryBlockCostDemo {
 }
 ```
 
-### 15.2. Chạy bằng JDK 17+
+### 15.2. Running with JDK 17+
 
-Lưu đúng tên file rồi chạy:
+Save with the exact filename and run:
 
 ```bash
 javac ExternalMemoryBlockCostDemo.java
 java ExternalMemoryBlockCostDemo
 ```
 
-**Stdout chính xác với seed trong chương trình:**
+**Exact stdout with the program's seed:**
 
 ```text
 Sequential scan: sum=136, blockReads=4, blockWrites=0
@@ -1111,274 +1111,274 @@ Two-run merge: readBlocks=4, writtenBlocks=4, sorted=[1, 2, 3, 4, 7, 8, 9, 10, 1
 Oracle QA: PASS (500 cached workloads, 60000 record operations, 300 merges)
 ```
 
-### 15.3. Giải thích kết quả Java
+### 15.3. Explaining the Java Output
 
-**Sequential scan:** Quét 16 record nằm trong bốn block, mỗi block B=4 được đọc một lần. Tổng giá trị 136 xác nhận dữ liệu trả về đúng.
+**Sequential scan:** Scanning 16 records across four blocks, each block B=4 is read once. The sum 136 confirms the returned data is correct.
 
-**Round-robin reads:** Tám truy cập tới các block 0,1,2,3,0,1,2,3. Với cache LRU chỉ chứa hai block, tất cả miss, dẫn đến 8 lần read và 6 lần eviction. Các eviction này đều clean nên **không ghi**.
+**Round-robin reads:** Eight accesses to blocks 0, 1, 2, 3, 0, 1, 2, 3. With an LRU cache holding only two blocks, all accesses miss, resulting in 8 reads and 6 evictions. These evictions are clean, so **no writes occur**.
 
-**Write-back:** Mỗi trong bốn block bị sửa đúng một lần. Hai dirty block đầu bị ghi khi eviction, hai dirty block cuối được ghi khi flush. Bốn block reads và bốn block writes, dữ liệu cuối đúng mảng mong đợi. Nếu quên flush, hai trang cuối vẫn có thể chỉ nằm trong RAM mô phỏng.
+**Write-back:** Each of the four blocks is modified exactly once. The first two dirty blocks are written on eviction, and the last two dirty blocks are written on flush. Four block reads and four block writes occur, and the final data matches the expected array. Without flushing, the last two pages would remain only in simulated RAM.
 
-**Four edits in one block:** Bốn lần read-modify-write ở cùng block chỉ làm phát sinh một block read và một block write khi flush. Đây là lợi ích của locality và write coalescing.
+**Four edits in one block:** Four read-modify-write operations on the same block incur only one block read and one block write on flush. This demonstrates the benefit of locality and write coalescing.
 
-**Two-run merge:** Hai run đã sắp xếp có tổng 16 phần tử. Thuật toán dùng hai input buffers và một output buffer, đọc mỗi block input đúng một lần và ghi mỗi block output đúng một lần. Kết quả tăng dần chính xác như `Arrays.sort` trên toàn mảng, tổng 4 reads +4 writes.
+**Two-run merge:** Two sorted runs totaling 16 elements. The algorithm uses two input buffers and one output buffer, reading each input block once and writing each output block once. The result is sorted identically to `Arrays.sort` over the entire array, totaling 4 reads + 4 writes.
 
-**Oracle QA:** 500 workload ×120 truy cập = **60.000 thao tác bản ghi** đối chiếu với mảng chính xác, với số frame cache ngẫu nhiên từ 1 tới 4. Ngoài ra 300 lần tạo hai run sorted ngẫu nhiên rồi merge, so toàn bộ kết quả với `Arrays.sort`. Đếm khối được kiểm thử cùng bất biến về nội dung. Các kết quả này xác minh **mã mô phỏng**, không chứng minh thời gian SSD thật hoặc hiệu năng trên mọi workload ngoài máy.
+**Oracle QA:** 500 workloads × 120 accesses = **60,000 record operations** checked against an exact reference array, with random cache frame counts from 1 to 4. In addition, 300 randomly generated pairs of sorted runs are merged and compared completely against `Arrays.sort`. Block counts are tested alongside content invariants. These results verify the **simulation code**, not real SSD timing or performance across arbitrary external workloads.
 
-## 16. Chứng minh bất biến cache và I/O
+## 16. Proving Cache and I/O Invariants
 
-### 16.1. Bất biến “mỗi block trong cache có đúng nội dung logic mới nhất”
+### 16.1. Invariant: "Every Block in Cache Holds the Latest Logical Content"
 
-Với một block b:
+For any block b:
 
-- Nếu nó không nằm trong cache, phiên bản bền vững đã commit sau lần eviction/flush cuối nằm trong `BlockDevice`.
-- Nếu nó ở cache và sạch, nội dung cache bằng nội dung device.
-- Nếu nó ở cache và dirty, cache chứa các sửa đổi chưa được ghi vào device.
-- Khi eviction dirty, ghi toàn bộ block về device trước khi loại trang.
-- Khi flush, ghi mọi trang dirty còn lại rồi đánh dấu sạch.
+- If it is not in the cache, the latest committed version after the last eviction/flush resides in `BlockDevice`.
+- If it is in the cache and clean, cache content equals device content.
+- If it is in the cache and dirty, the cache holds edits not yet written to the device.
+- On dirty eviction, the entire block is written back to the device before removing the page.
+- On flush, all remaining dirty pages are written and marked clean.
 
-Bằng quy nạp trên `read`, `set`, eviction và `flush`, mọi `read(index)` đi qua cache đều nhìn thấy **giá trị logic mới nhất trong chuỗi thao tác một luồng**. Sau `flush` thành công, `snapshot()` của disk mô phỏng khớp mảng oracle.
+By induction over `read`, `set`, eviction, and `flush`, every `read(index)` through the cache sees **the latest logical value in the single-threaded operation sequence**. After a successful `flush`, `snapshot()` of the simulated disk matches the oracle array.
 
-**Chú ý:** Nếu một `writeBlock` thất bại do lỗi I/O thật, cần xử lý lỗi và chính sách phục hồi; `BlockDevice` chỉ là một mảng không có lỗi thiết bị. Chứng minh trên không tự áp dụng khi nhiều luồng đồng thời thay đổi dữ liệu không được đồng bộ.
+**Note:** If a `writeBlock` fails due to a real I/O error, error handling and recovery policies are needed; `BlockDevice` is just an array without device faults. The proof above does not automatically apply when multiple concurrent threads mutate data without synchronization.
 
-### 16.2. Đếm số read trong merge
+### 16.2. Counting Reads in Merge
 
-Mỗi `RunCursor` giữ một block tại một thời điểm. Khi vị trí cursor tiến sang block mới, nó gọi `readBlock` một lần. Vì cursor chỉ **tăng vị trí**, không quay lại, mỗi block thuộc run đó được đọc tối đa một lần. Hai run bao phủ toàn bộ N record, không chồng lấn và chia đúng theo block, nên:
+Each `RunCursor` holds one block at a time. When the cursor position advances to a new block, it calls `readBlock` once. Because the cursor only **advances forward** and never moves backward, each block belonging to that run is read at most once. The two runs cover all N records without overlap and align to block boundaries, so:
 
 ```text
 Q_read = N/B.
 ```
 
-Output buffer cứ đủ B record thì ghi một lần; tổng N chia hết B trong mã, nên:
+The output buffer writes once every B records; total N is divisible by B in the code, so:
 
 ```text
 Q_write = N/B.
 ```
 
-Vì hai run được trộn đúng và không bỏ/thêm record:
+Since the two runs are merged correctly without dropping or adding records:
 
 ```text
 Q_total = 2N/B.
 ```
 
-Đây là **đẳng thức của ví dụ được thiết kế với block đầy**, không phải lời hứa cho mọi file chưa căn chỉnh hoặc mọi pipeline đọc ghi có nén/cache.
+This is an **equality for an example designed with full blocks**, not a promise for unaligned files or read/write pipelines with compression or caching.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-1. Chỉ đếm phép so sánh CPU khi dữ liệu lớn hơn RAM.
-2. Đồng nhất một lần đọc record với một lần đọc block.
-3. Coi mọi truy cập `a[i]` trên disk đều có chi phí ngang nhau.
-4. Không định nghĩa N, M, B và đơn vị **record/byte** rõ ràng.
-5. Lấy `N/B` nhưng quên làm tròn lên khi block cuối chưa đầy.
-6. Giả định dữ liệu đã nằm RAM nhưng vẫn đếm nạp đĩa lần đầu như miss chắc chắn.
-7. Coi quét lại dữ liệu luôn cần N/B I/O dù toàn bộ N có thể vẫn trong cache.
-8. Coi truy cập random có cùng locality như quét liên tục.
-9. Không xét working set lớn hơn số frame RAM.
-10. Cho rằng LRU luôn tối ưu cho mọi chuỗi truy cập.
-11. Nhầm cache hit với block read.
-12. Nhầm eviction của trang clean với block write.
-13. Quên ghi dirty page trước khi eviction.
-14. Quên `flush` và tưởng dữ liệu disk đã phản ánh mọi update trong RAM.
-15. Đếm một write cho mỗi thao tác set trong cơ chế write-back.
-16. Không gom nhiều sửa cùng block trước khi ghi.
-17. Ghi đè toàn block mới nhưng vẫn đọc output block cũ không cần thiết.
-18. Sửa một phần block mà không bảo toàn các record không được thay đổi.
-19. Coi flush mô phỏng đồng nghĩa đã đạt durable fsync trên SSD.
-20. Coi I/O count là thời gian wall-clock chính xác.
-21. Coi một block read và block write luôn có cùng latency thực tế.
-22. Tuyên bố thiết bị SSD không còn chênh lệch random/sequential I/O.
-23. Không tính chi phí write amplification hoặc compaction trong storage engine.
-24. Trộn hai run với chỉ một input buffer và không quản lý các trang luân phiên.
-25. Cấp hai input blocks cộng một output block khi M<3B.
-26. Quên mỗi run phải được sắp xếp trước khi dùng merge logic.
-27. Quên ghi phần block output cuối khi số record không chia hết B.
-28. Gán kết quả trộn đúng nhưng làm mất/lặp các phần tử có khóa bằng nhau.
-29. Không phân biệt số lần truyền khối và số phép so sánh trong priority queue.
-30. Chỉ tăng fan-in mà quên RAM phải có ít nhất một output buffer.
-31. Dùng `log_F R` khi F=1, phép log không hợp lệ và không giảm run count.
-32. Gọi sắp xếp một triệu phần tử ngoài RAM là O(N log N) I/O mà không phân tích B,M.
-33. Bỏ I/O của pha tạo run khi tính external merge sort.
-34. Đếm một merge pass như N/B reads mà quên ghi N/B output blocks.
-35. Bỏ sự khác biệt giữa index lookup và đọc record data page.
-36. Coi B-tree luôn cần đúng một page read cho toàn bộ lookup.
-37. Coi binary search trên disk giống hệt binary search trong RAM.
-38. Không tính root/index pages được cache khi ước lượng lookup thực tế.
-39. Gắn nhãn “cache-oblivious” chỉ vì mã có đệ quy.
-40. Coi một benchmark với OS page cache nóng là chi phí I/O đĩa lạnh.
-41. So một bộ đếm I/O mô phỏng với cache miss hardware như cùng đơn vị.
-42. Đo dung lượng khối theo byte nhưng áp trực tiếp B như số record cố định.
-43. Bỏ qua chi phí nén/giải nén hoặc serialization khi chuyển sang hệ thống thật.
-44. Thiết kế thuật toán out-of-core nhưng giữ toàn bộ N trong một mảng RAM trước khi bắt đầu.
-45. Không kiểm thử random read/write, dirty eviction, flush và merge bằng oracle độc lập.
+1. Counting only CPU comparisons when data exceeds RAM.
+2. Equating one record read with one block read.
+3. Treating every access `a[i]` on disk as having equal cost.
+4. Failing to define N, M, B, and **record/byte** units clearly.
+5. Taking `N/B` and forgetting to round up when the last block is partial.
+6. Assuming data is already in RAM while still counting initial disk loads as guaranteed misses.
+7. Assuming re-scanning data always requires N/B I/Os even when all N may remain in cache.
+8. Treating random access as having the same locality as sequential scanning.
+9. Failing to account for a working set larger than RAM frames.
+10. Assuming LRU is always optimal for every access sequence.
+11. Confusing a cache hit with a block read.
+12. Confusing clean page eviction with a block write.
+13. Forgetting to write a dirty page before eviction.
+14. Forgetting `flush` and assuming disk data reflects all RAM updates.
+15. Counting one write per `set` operation under a write-back mechanism.
+16. Failing to coalesce multiple edits within the same block before writing.
+17. Overwriting an entire new block while needlessly reading the old output block.
+18. Modifying part of a block without preserving unchanged records.
+19. Treating a simulated flush as equivalent to a durable `fsync` on SSD.
+20. Treating I/O counts as exact wall-clock time.
+21. Assuming a block read and block write always have the same real-world latency.
+22. Claiming SSDs have no difference between random and sequential I/O.
+23. Ignoring write amplification or compaction costs in storage engines.
+24. Merging two runs with only one input buffer without managing alternating pages.
+25. Allocating two input blocks plus one output block when M<3B.
+26. Forgetting each run must be sorted before applying merge logic.
+27. Forgetting to write the final partial output block when record count is not divisible by B.
+28. Labeling a merge result correct while dropping or duplicating elements with equal keys.
+29. Failing to distinguish block transfers from priority queue comparisons.
+30. Increasing fan-in while forgetting RAM must hold at least one output buffer.
+31. Using `log_F R` when F=1, which is an invalid logarithm base and fails to reduce run count.
+32. Calling sorting a million elements outside RAM O(N log N) I/O without analyzing B and M.
+33. Omitting the run-generation phase I/O when analyzing external merge sort.
+34. Counting a merge pass as N/B reads while forgetting N/B output block writes.
+35. Ignoring the difference between an index lookup and reading the record data page.
+36. Assuming a B-tree always needs exactly one page read for the entire lookup.
+37. Treating binary search on disk as identical to binary search in RAM.
+38. Ignoring cached root/index pages when estimating real lookup costs.
+39. Labeling code "cache-oblivious" merely because it uses recursion.
+40. Treating a benchmark with a warm OS page cache as cold disk I/O cost.
+41. Comparing a simulated I/O counter with hardware cache misses as the same unit.
+42. Measuring block capacity in bytes while plugging B directly as a fixed record count.
+43. Ignoring compression/decompression or serialization costs when moving to a real system.
+44. Designing an out-of-core algorithm that first holds all N elements in a RAM array before starting.
+45. Failing to test random reads/writes, dirty evictions, flush, and merge against an independent oracle.
 
-## 18. Bài tập tự luyện có đáp án
+## 18. Practice Exercises with Answers
 
-**Bài 1.** N,M,B lần lượt biểu thị gì?
+**Exercise 1.** What do N, M, and B represent respectively?
 
-**Đáp án:** N là số record đầu vào; M là dung lượng RAM dành cho thuật toán; B là số record trên một block I/O trong mô hình giản lược.
+**Answer:** N is the number of input records; M is the RAM capacity allocated to the algorithm; B is the number of records per I/O block in the simplified model.
 
-**Bài 2.** Nếu N=1000, B=100, quét toàn bộ từ disk lạnh cần bao nhiêu block reads?
+**Exercise 2.** If N=1000, B=100, how many block reads does a full scan from a cold disk require?
 
-**Đáp án:** 10.
+**Answer:** 10.
 
-**Bài 3.** Nếu N=1001, B=100?
+**Exercise 3.** What if N=1001, B=100?
 
-**Đáp án:** `ceil(1001/100)=11`.
+**Answer:** `ceil(1001/100)=11`.
 
-**Bài 4.** N=16, B=4, M=8, có bao nhiêu disk blocks và RAM frames?
+**Exercise 4.** For N=16, B=4, M=8, how many disk blocks and RAM frames are there?
 
-**Đáp án:** 4 disk blocks và 2 RAM frames.
+**Answer:** 4 disk blocks and 2 RAM frames.
 
-**Bài 5.** Đọc index 0,1,2,3 với B=4 và cache trống cần bao nhiêu block read?
+**Exercise 5.** Reading indices 0, 1, 2, 3 with B=4 and an empty cache requires how many block reads?
 
-**Đáp án:** 1, nếu block 0 không bị đẩy ra giữa các đọc.
+**Answer:** 1, if block 0 is not evicted between reads.
 
-**Bài 6.** Đọc index 0,4,8,12 với B=4, cache lạnh 2 frames, bao nhiêu reads?
+**Exercise 6.** Reading indices 0, 4, 8, 12 with B=4 and a cold 2-frame cache requires how many reads?
 
-**Đáp án:** 4 block reads.
+**Answer:** 4 block reads.
 
-**Bài 7.** Lặp dãy 0,4,8,12 hai lần, cache LRU 2 frames, bao nhiêu reads?
+**Exercise 7.** Repeating the sequence 0, 4, 8, 12 twice on a 2-frame LRU cache requires how many reads?
 
-**Đáp án:** 8 block reads; 6 evictions.
+**Answer:** 8 block reads; 6 evictions.
 
-**Bài 8.** Evict một trang clean có tạo block write không?
+**Exercise 8.** Does evicting a clean page produce a block write?
 
-**Đáp án:** Không, vì dữ liệu không thay đổi so với device.
+**Answer:** No, because the data has not changed relative to the device.
 
-**Bài 9.** Evict một trang dirty ở write-back có tạo write không?
+**Exercise 9.** Does evicting a dirty page under write-back produce a write?
 
-**Đáp án:** Có, nếu chưa có cơ chế ghi khác lưu các thay đổi; mô hình demo ghi trước khi loại.
+**Answer:** Yes, unless another write mechanism has already persisted the changes; the demo model writes before eviction.
 
-**Bài 10.** Sửa bốn record thuộc cùng một block rồi flush, block đọc/ghi bao nhiêu lần?
+**Exercise 10.** Editing four records in the same block and then flushing causes how many block reads/writes?
 
-**Đáp án:** Nếu block ban đầu chưa có cache, 1 read và 1 write.
+**Answer:** If the block is initially not in cache, 1 read and 1 write.
 
-**Bài 11.** Sửa một record trong mỗi bốn block, LRU 2 frames, rồi flush?
+**Exercise 11.** Editing one record in each of four blocks with a 2-frame LRU cache, then flushing?
 
-**Đáp án:** 4 reads, 4 writes, 2 evictions dirty.
+**Answer:** 4 reads, 4 writes, 2 dirty evictions.
 
-**Bài 12.** Một thuật toán thực hiện 1 triệu phép cộng trên dữ liệu vừa ở cache có cần 1 triệu I/O không?
+**Exercise 12.** Does an algorithm performing 1 million additions on data already in cache require 1 million I/Os?
 
-**Đáp án:** Không. I/O đếm truyền khối, không đếm phép toán nội bộ.
+**Answer:** No. I/O counts block transfers, not internal arithmetic operations.
 
-**Bài 13.** Khi nào quét dữ liệu N record có I/O Theta(N/B)?
+**Exercise 13.** When does scanning N records have Theta(N/B) I/O?
 
-**Đáp án:** Khi phải đọc toàn bộ dữ liệu từ bộ nhớ ngoài và các record được lưu tuần tự theo block B.
+**Answer:** When all data must be read from external memory and records are stored sequentially in blocks of size B.
 
-**Bài 14.** Hai run có tổng N=16, B=4, một merge pass đọc bao nhiêu block?
+**Exercise 14.** Two runs totaling N=16, B=4; how many blocks does one merge pass read?
 
-**Đáp án:** 4.
+**Answer:** 4.
 
-**Bài 15.** Cùng phép trộn, nếu output được ghi full-block thì cần bao nhiêu block writes?
+**Exercise 15.** For the same merge, if output is written in full blocks, how many block writes are needed?
 
-**Đáp án:** 4.
+**Answer:** 4.
 
-**Bài 16.** Hai-run merge buffer một block mỗi input và một output cần ít nhất bao nhiêu RAM?
+**Exercise 16.** How much minimum RAM does a two-run merge buffering one block per input and one output need?
 
-**Đáp án:** 3B record.
+**Answer:** 3B records.
 
-**Bài 17.** Tại sao two-way merge có thể đạt O(N/B) I/O dù làm O(N) so sánh?
+**Exercise 17.** Why can two-way merge achieve O(N/B) I/O despite doing O(N) comparisons?
 
-**Đáp án:** Vì mỗi block đầu vào chỉ đọc một lần, mỗi block đầu ra chỉ ghi một lần, còn so sánh diễn ra trong RAM.
+**Answer:** Because each input block is read only once and each output block is written only once, while comparisons happen in RAM.
 
-**Bài 18.** M/B=10 frame, cần 1 output frame, fan-in tối đa bao nhiêu?
+**Exercise 18.** With M/B=10 frames and 1 output frame needed, what is the maximum fan-in?
 
-**Đáp án:** 9 run đầu vào trong mô hình buffer đơn giản.
+**Answer:** 9 input runs in the simple buffer model.
 
-**Bài 19.** Có R=81 run, fan-in F=3, cần bao nhiêu pass merge?
+**Exercise 19.** Given R=81 runs and fan-in F=3, how many merge passes are needed?
 
-**Đáp án:** `ceil(log_3 81)=4`.
+**Answer:** `ceil(log_3 81)=4`.
 
-**Bài 20.** Tạo run từ N record khi mỗi run được sort trong RAM cần cỡ bao nhiêu I/O?
+**Exercise 20.** Creating runs from N records when each run is sorted in RAM requires roughly how much I/O?
 
-**Đáp án:** Khoảng N/B reads + N/B writes, tổng 2N/B.
+**Answer:** About N/B reads + N/B writes, totaling 2N/B.
 
-**Bài 21.** Vì sao merge pass thêm chi phí ghi?
+**Exercise 21.** Why does a merge pass incur write cost?
 
-**Đáp án:** Vì phải lưu run đầu ra đã trộn ra bộ nhớ ngoài, không chỉ đọc input.
+**Answer:** Because the merged output run must be written out to external memory, not just reading the inputs.
 
-**Bài 22.** Với N=1.000.000, B=1.000, M=100.000, có mấy run ban đầu?
+**Exercise 22.** With N=1,000,000, B=1,000, M=100,000, how many initial runs are there?
 
-**Đáp án:** 10 run.
+**Answer:** 10 runs.
 
-**Bài 23.** Fan-in tối đa theo buffer đơn giản ở bài 22?
+**Exercise 23.** What is the maximum fan-in under the simple buffer model in Exercise 22?
 
-**Đáp án:** `floor(100000/1000)-1=99`.
+**Answer:** `floor(100000/1000)-1=99`.
 
-**Bài 24.** Với 10 run và fan-in 99, cần mấy merge pass?
+**Exercise 24.** With 10 runs and fan-in 99, how many merge passes are required?
 
-**Đáp án:** 1.
+**Answer:** 1.
 
-**Bài 25.** Tổng I/O ước lượng ở bài 22–24?
+**Exercise 25.** What is the estimated total I/O in Exercises 22–24?
 
-**Đáp án:** 2000 truyền khối tạo run +2000 truyền khối merge = khoảng 4000.
+**Answer:** 2000 block transfers for run creation + 2000 block transfers for merging = roughly 4000.
 
-**Bài 26.** Vì sao B-tree có ít I/O hơn BST node-per-page trong nhiều trường hợp?
+**Exercise 26.** Why does a B-tree incur fewer I/Os than a node-per-page BST in many cases?
 
-**Đáp án:** B-tree lưu nhiều key/con trỏ trên một page, fan-out lớn, giảm chiều cao tính theo page.
+**Answer:** A B-tree stores many keys/pointers per page, yielding a large fan-out and reducing height measured in pages.
 
-**Bài 27.** B-tree search có độ phức tạp block transfers thường viết thế nào?
+**Exercise 27.** How is the block-transfer complexity of B-tree search usually written?
 
-**Đáp án:** O(log_B N), dưới giả thiết fan-out Theta(B) và cấu trúc cân bằng.
+**Answer:** O(log_B N), assuming Theta(B) fan-out and a balanced structure.
 
-**Bài 28.** B-tree có bảo đảm cần đúng O(log_B N) page từ disk lạnh cho từng query không?
+**Exercise 28.** Does a B-tree guarantee needing exactly O(log_B N) pages from cold disk for every query?
 
-**Đáp án:** Đây là cận asymptotic; các trang đã cache và cách bố trí dữ liệu có thể giảm I/O thực.
+**Answer:** That is an asymptotic bound; cached pages and data layout can reduce actual I/O.
 
-**Bài 29.** Full scan có thể tốt hơn index khi nào?
+**Exercise 29.** When can a full scan beat an index?
 
-**Đáp án:** Khi truy vấn lấy phần lớn dữ liệu liên tiếp, index có thể gây nhiều lần đọc record rải rác.
+**Answer:** When a query retrieves a large portion of contiguous data, an index may cause many scattered record reads.
 
-**Bài 30.** Phân biệt cache-aware với cache-oblivious.
+**Exercise 30.** Distinguish cache-aware from cache-oblivious.
 
-**Đáp án:** Cache-aware dùng M,B trong cấu hình/thuật toán; cache-oblivious không hardcode chúng nhưng được phân tích trong mô hình cache thích hợp.
+**Answer:** Cache-aware uses M and B in configuration/algorithm logic; cache-oblivious does not hardcode them but is analyzed in a suitable cache model.
 
-**Bài 31.** Trong write-back, vì sao nhiều sửa đổi gần nhau có thể ít I/O hơn sửa phân tán?
+**Exercise 31.** Under write-back, why can multiple nearby edits incur less I/O than scattered edits?
 
-**Đáp án:** Vì những sửa đổi chung block có thể gom trước khi ghi một lần.
+**Answer:** Because edits sharing a block can be coalesced before a single write.
 
-**Bài 32.** Ghi 1 record logic có luôn tương đương 1 SSD write vật lý không?
+**Exercise 32.** Does writing 1 logical record always equal 1 physical SSD write?
 
-**Đáp án:** Không; buffer cache, filesystem, WAL, compaction và thiết bị có thể thay đổi số ghi thật.
+**Answer:** No; buffer caches, filesystems, WALs, compaction, and devices can change actual physical writes.
 
-**Bài 33.** Một thuật toán chỉ so 100 key nhưng lần nào cũng load block mới có thể tốn hơn scan 1000 key không?
+**Exercise 33.** Can an algorithm that compares only 100 keys—but loads a new block every time—cost more than scanning 1000 keys?
 
-**Đáp án:** Có thể, nếu scan có locality và B đủ lớn; phải so block I/O, không chỉ số phép so.
+**Answer:** Yes, if the scan has locality and B is sufficiently large; block I/O must be compared, not just comparison counts.
 
-**Bài 34.** Chương trình Java trong bài có đo latency SSD thật không?
+**Exercise 34.** Does the Java program in this lesson measure real SSD latency?
 
-**Đáp án:** Không; `BlockDevice` dùng mảng trong RAM và đếm block transfers logic.
+**Answer:** No; `BlockDevice` uses an in-RAM array and counts logical block transfers.
 
-**Bài 35.** Nêu hai tiêu chí QA quan trọng cho bộ đệm write-back.
+**Exercise 35.** State two important QA criteria for a write-back buffer.
 
-**Đáp án:** Đọc luôn trả dữ liệu logic mới nhất, và sau flush nội dung device khớp oracle; đồng thời đếm read/write và dirty eviction đúng.
+**Answer:** Reads always return the latest logical data, and after flushing, the device contents match the oracle; additionally, read/write and dirty eviction counts must be accurate.
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-- [ ] Đã định nghĩa N, M, B và đơn vị record/byte?
-- [ ] N có vượt RAM không; dữ liệu nào thật sự nằm trong RAM?
-- [ ] Có phân biệt record operations với block transfers?
-- [ ] Đã tính `ceil(N/B)` khi block cuối không đầy?
-- [ ] Đã xác định trình tự truy cập và locality?
-- [ ] Số RAM frames `floor(M/B)` có đủ cho các input/output buffers?
-- [ ] Có xét cache hit/miss và eviction khi working set vượt RAM?
-- [ ] Dirty page có được ghi đúng trước khi bị thay thế?
-- [ ] Có flush và kiểm tra dữ liệu bền vững theo đúng hợp đồng hệ thống?
-- [ ] Những sửa đổi cùng block có thể gom ghi không?
-- [ ] Đầu ra mới có thể ghi nguyên block mà không đọc lại?
-- [ ] Với merge, mỗi run đã sorted và output không bỏ/trùng record?
-- [ ] Với external sort, đã tính **pha tạo run và mọi merge pass**?
-- [ ] Fan-in F≥2 và không vượt số frame RAM trừ output buffer?
-- [ ] Đã phân tích CPU complexity riêng với I/O complexity?
-- [ ] Nếu dùng B-tree/index, đã phân biệt index pages và data pages?
-- [ ] Nếu dùng LSM/compaction, đã tính write amplification?
-- [ ] Có xác định read/write tương ứng logical block hay physical device I/O?
-- [ ] Benchmark có kiểm soát page cache nóng/lạnh và record size?
-- [ ] Có bài test oracle cho scan, random access, dirty eviction, flush và merge?
+- [ ] Have N, M, B, and record/byte units been defined?
+- [ ] Does N exceed RAM; which data actually resides in RAM?
+- [ ] Are record operations distinguished from block transfers?
+- [ ] Is `ceil(N/B)` accounted for when the final block is partial?
+- [ ] Have access sequence and locality been identified?
+- [ ] Are there enough RAM frames `floor(M/B)` for input/output buffers?
+- [ ] Are cache hits/misses and evictions considered when the working set exceeds RAM?
+- [ ] Are dirty pages written properly before replacement?
+- [ ] Is flushing performed and durability verified per the system contract?
+- [ ] Can edits to the same block be coalesced before writing?
+- [ ] Can fresh output blocks be written whole without re-reading?
+- [ ] For merging, is each run sorted and does output avoid dropping/duplicating records?
+- [ ] For external sort, are **both run generation and all merge passes** accounted for?
+- [ ] Is fan-in F≥2 and within RAM frames minus the output buffer?
+- [ ] Is CPU complexity analyzed separately from I/O complexity?
+- [ ] If using a B-tree/index, are index pages distinguished from data pages?
+- [ ] If using an LSM/compaction, is write amplification accounted for?
+- [ ] Is it specified whether reads/writes represent logical blocks or physical device I/O?
+- [ ] Do benchmarks control for warm/cold page cache and record size?
+- [ ] Are there oracle tests for scan, random access, dirty eviction, flush, and merge?
 
-## Kết luận
+## Conclusion
 
-Trong mô hình ngoài bộ nhớ, **đơn vị chi phí chính là một lần truyền block gồm B record** giữa RAM sức chứa M và vùng dữ liệu N record trên bộ nhớ ngoài:
+In the external-memory model, **the primary cost unit is one transfer of a block of B records** between RAM of capacity M and a dataset of N records in external memory:
 
 ```text
 Q_total = Q_read + Q_write.
@@ -1396,6 +1396,6 @@ B-tree point lookup:
   O(log_B N) I/Os in a balanced page-oriented layout.
 ```
 
-Cùng một số thao tác record, thuật toán **quét tuần tự, tận dụng block và gom write** thường cần ít truyền khối hơn thuật toán truy cập phân tán hoặc liên tục gây cache eviction. Thiết kế dữ liệu theo block, sử dụng buffer có chủ đích, chọn fan-in phù hợp RAM và tách **số I/O** khỏi **thời gian CPU/thiết bị thực** là nền tảng của thuật toán ngoài bộ nhớ.
+For the same number of record operations, algorithms that **scan sequentially, utilize blocks, and coalesce writes** typically require fewer block transfers than algorithms with scattered access or frequent cache evictions. Structuring data in blocks, buffering deliberately, choosing fan-in to fit RAM, and separating **I/O counts** from **CPU/real-device time** form the foundation of external-memory algorithms.
 
-Chương trình Java đã cho thấy sự khác biệt này bằng các bộ đếm chính xác, chứng minh bất biến read/write-back và kiểm thử bằng oracle. Khi chuyển sang hệ thống thực, phải bổ sung I/O thật, lỗi thiết bị, concurrency và durability; bản thân mô hình khối là công cụ **phân tích thuật toán**, không phải cam kết về tốc độ hoặc an toàn dữ liệu của một hệ lưu trữ cụ thể.
+The Java program demonstrated these differences with exact counters, proofs of read/write-back invariants, and oracle-based verification. When moving to a real system, real I/O, device faults, concurrency, and durability must be added; the block model itself is an **algorithmic analysis tool**, not a guarantee of speed or data safety for a specific storage system.

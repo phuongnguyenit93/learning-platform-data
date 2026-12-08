@@ -1,8 +1,8 @@
-# Action endpoint semantics: ngữ nghĩa của endpoint hành động nghiệp vụ
+# Action endpoint semantics: semantics of business action endpoints
 
-## 1. Endpoint hành động phải diễn đạt một ý định cụ thể
+## 1. An action endpoint must express a specific intent
 
-Một hệ thống cho phép cập nhật đề nghị chi phí bằng:
+A system allows updating expense requests via:
 
 ```http
 PATCH /expense-requests/expense-17
@@ -15,106 +15,106 @@ Content-Type: application/json
 }
 ```
 
-Nếu backend chỉ ánh xạ các field vào entity, người gọi có thể vừa sửa số tiền vừa tự khai người duyệt và trạng thái đích. Đúng kiểu dữ liệu hoặc đúng tên enum không chứng minh được phép thực hiện quyết định đó.
+If the backend simply maps fields onto the entity, the caller can both alter the amount and self-declare the approver and target state. Valid data types or valid enum names do not prove permission to make that decision.
 
-Một **action endpoint** biểu đạt một hành động nghiệp vụ như gửi duyệt, duyệt, từ chối, rút yêu cầu hoặc bắt đầu chi trả. Hợp đồng cần nêu rõ ai được làm, trên đối tượng nào, với căn cứ gì và kết quả thành công thực sự có nghĩa gì.
+An **action endpoint** expresses a business action such as submitting for review, approving, rejecting, withdrawing a request, or initiating disbursement. The contract must state who is allowed to do it, on which object, with what basis, and what a successful outcome actually means.
 
-Ví dụ:
+Example:
 
 ```http
 POST /tenants/{tenantId}/expense-requests/{expenseId}/approve
 ```
 
-Tên `approve` giúp biểu đạt ý định nhưng không tự bảo vệ hệ thống. Endpoint vẫn cần authorization theo đối tượng, state machine, business invariants, transaction và kiểm soát gửi lại.
+The name `approve` helps express intent, yet does not protect the system by itself. The endpoint still needs object-level authorization, state machine enforcement, business invariants, transactions, and retry controls.
 
-Mục tiêu là để một lệnh có ý nghĩa xác định, không biến request thành quyền tùy ý sửa trạng thái nội bộ.
+The goal is for a command to have well-defined semantics, rather than turning the request into arbitrary authority to modify internal state.
 
-## 2. Action khác với cập nhật biểu diễn và tạo tài nguyên
+## 2. Actions differ from representation updates and resource creation
 
-### 2.1. Chọn hợp đồng theo điều nghiệp vụ cần thể hiện
+### 2.1. Choose the contract based on the business meaning to express
 
-| Cách biểu diễn | Ví dụ | Điều cần làm rõ |
+| Representation style | Example | What must be clarified |
 |---|---|---|
-| Cập nhật dữ liệu được phép | Sửa ghi chú bản nháp | Field nào được ghi và ở trạng thái nào |
-| Endpoint hành động | `POST .../approve` | Hành động, quyền, guards và outcome |
-| Tạo tài nguyên quyết định | `POST .../approval-decisions` | Quyết định mới thuộc vòng/căn cứ nào và được tính thế nào |
-| Operation bất đồng bộ | Tạo yêu cầu chi trả rồi theo dõi operation | Đã tiếp nhận hay đã hoàn tất tác động |
+| Update permitted data | Edit draft notes | Which fields may be written and in which state |
+| Action endpoint | `POST .../approve` | Action, permissions, guards, and outcome |
+| Create decision resource | `POST .../approval-decisions` | Which round/basis the new decision belongs to and how it is evaluated |
+| Asynchronous operation | Create payout request then track operation | Whether accepted or effect completed |
 
-Không có quy tắc rằng mọi URI phải tránh động từ hoặc mọi workflow phải dùng endpoint action. Một tài nguyên quyết định có thể phù hợp khi cần định danh, lịch sử và trạng thái riêng.
+There is no rule that every URI must avoid verbs or that every workflow must use action endpoints. A decision resource can fit when separate identity, history, and status are needed.
 
-Điều quan trọng là hợp đồng giữ được ý nghĩa và điều kiện bảo vệ, bất kể cách đặt tên được dự án chọn.
+What matters is that the contract preserves semantics and protective conditions, regardless of the naming style chosen by the project.
 
-### 2.2. PATCH không tự là lỗ hổng
+### 2.2. PATCH is not inherently a vulnerability
 
-Một PATCH có thể được triển khai an toàn nếu mọi thay đổi được ánh xạ thành lệnh hợp lệ, kiểm tra đúng quyền và invariants. Vấn đề là cho client gán trạng thái hoặc field đặc quyền mà không thực hiện các điều kiện cần thiết.
+A PATCH can be implemented securely if every change is mapped to a valid command, checked for proper permissions and invariants. The problem is letting clients assign privileged states or fields without satisfying required conditions.
 
-Ngược lại, đổi URL thành `/approve` nhưng bên trong vẫn bind toàn bộ entity sẽ không khắc phục mass assignment hoặc bỏ bước duyệt.
+Conversely, changing the URL to `/approve` while still binding the entire entity inside will not fix mass assignment or skipped approval steps.
 
-### 2.3. Cùng trạng thái đích có thể là những action khác nhau
+### 2.3. The same target state can represent different actions
 
-`withdraw` do người lập thực hiện và `returnForCorrection` do người kiểm tra thực hiện có thể cùng đưa hồ sơ về `DRAFT`. Quyền, lý do và tác động lên các phiếu duyệt có thể khác nhau.
+`withdraw` performed by the creator and `returnForCorrection` performed by the reviewer can both transition the record back to `DRAFT`. Permissions, reasons, and effects on approval records may differ.
 
-Không chỉ phân quyền bằng cặp `fromState → toState`. Action cần giữ ý định để policy kiểm tra đúng chủ thể và hệ quả.
+Do not authorize solely by the `fromState → toState` pair. The action must preserve intent so policies can verify the right subject and consequences.
 
-Một workflow engine tổng quát vẫn có thể dùng action có tên và policy rõ. Không nên thay nó bằng một API cho phép gửi bất kỳ `toState` nào miễn cạnh tồn tại trong sơ đồ.
+A generic workflow engine can still use named actions and explicit policies. One should not replace it with an API allowing any `toState` to be sent as long as an edge exists in the diagram.
 
-## 3. Hợp đồng action cần những thành phần nào?
+## 3. What components does an action contract require?
 
-Với mỗi hành động, hãy xác định:
+For each action, define:
 
-1. **Mục tiêu:** aggregate/đối tượng nào và trong tenant nào.
-2. **Ý định:** gửi duyệt, ghi một phiếu duyệt, hủy bản nháp hay tạo payment operation.
-3. **Chủ thể:** danh tính thực tế và căn cứ đại diện nếu có.
-4. **Đầu vào:** những lựa chọn hoặc điều kiện client được phép cung cấp.
-5. **Preconditions:** version, basis, vòng duyệt và trạng thái nguồn.
-6. **Authorization:** quyền hành động, phạm vi đối tượng, hạn mức và phân tách nhiệm vụ.
-7. **Business guards:** chứng từ, quota, số dư, approval hoặc các điều kiện domain cần thiết.
-8. **Outcome:** dữ liệu đã commit, trạng thái workflow và tác động còn chờ.
-9. **Retry:** cách nhận diện gửi lại và hành vi khi chưa rõ kết quả.
+1. **Target:** which aggregate/object and in which tenant.
+2. **Intent:** submit for review, record an approval vote, cancel a draft, or create a payment operation.
+3. **Subject:** actual identity and delegation basis if any.
+4. **Inputs:** choices or conditions the client is permitted to provide.
+5. **Preconditions:** version, basis, approval round, and source state.
+6. **Authorization:** action permission, object scope, limits, and separation of duties.
+7. **Business guards:** documents, quotas, balances, approvals, or required domain conditions.
+8. **Outcome:** committed data, workflow state, and pending effects.
+9. **Retry:** how retransmissions are recognized and behavior when outcome is ambiguous.
 
-### 3.1. Không lấy danh tính và quyết định server từ body
+### 3.1. Do not take identity and server decisions from the body
 
-Một DTO duyệt có thể chỉ gồm:
+An approval DTO might contain only:
 
 ```json
 {
   "expectedVersion": 12,
   "basisPackageId": "basis-4",
-  "note": "Đã đối chiếu chứng từ"
+  "note": "Verified supporting documents"
 }
 ```
 
-Actor, role hiệu lực, tenant của bản ghi, người duyệt và thời điểm quyết định được xác định phía server. Không dùng `approvedBy`, `isManager`, `state` hoặc hạn mức client khai làm bằng chứng quyền.
+Actor, effective role, record tenant, approver, and decision timestamp are determined server-side. Do not use client-declared `approvedBy`, `isManager`, `state`, or limits as proof of permission.
 
-`expectedVersion` và `basisPackageId` biểu thị dữ liệu mà client muốn thao tác. Chúng là điều kiện để đối chiếu, không tự chứng minh actor được phép duyệt.
+`expectedVersion` and `basisPackageId` indicate the data the client intends to act upon. They are comparison conditions, not self-proof that the actor is allowed to approve.
 
-### 3.2. Action phải có một cách diễn giải nhất quán
+### 3.2. An action must have one consistent interpretation
 
-Nếu route là `/approve` nhưng query/body lại chỉ định `action=reject`, không để router, security middleware và service mỗi nơi chọn một nghĩa.
+If the route is `/approve` yet query/body specifies `action=reject`, do not let the router, security middleware, and service each pick a different meaning.
 
-Chọn nguồn biểu đạt action rõ, giới hạn enum nếu có và từ chối mâu thuẫn theo hợp đồng. Không dùng một field tùy ý để chọn hàm nội bộ hoặc bypass policy đã gắn cho route khác.
+Choose a clear source for expressing the action, constrain enums if present, and reject conflicts per contract. Do not use an arbitrary field to select an internal function or bypass a policy attached to another route.
 
-### 3.3. Tham chiếu vẫn cần được kiểm tra
+### 3.3. References still need to be verified
 
-Basis, quote, approval round, payee hoặc operation phải thuộc đúng đối tượng và phạm vi được phép. ID tồn tại hoặc khó đoán không tạo quyền sử dụng.
+Basis, quote, approval round, payee, or operation must belong to the right object and permitted scope. Existing or hard-to-guess IDs do not grant usage permission.
 
-Một người có role duyệt tại tenant A không được duyệt đối tượng B bằng việc đặt ID của B vào URL. Role trong tenant khác cũng không được gộp thành quyền chung cho action.
+Someone with an approver role in tenant A must not approve object B by placing B's ID in the URL. Roles in another tenant also must not be merged into global permission for the action.
 
-## 4. HTTP method và trạng thái phản hồi
+## 4. HTTP methods and response statuses
 
-### 4.1. Không đưa mutation nghiệp vụ vào safe method
+### 4.1. Do not put business mutations on safe methods
 
-GET, HEAD hoặc OPTIONS không phải đường xác nhận duyệt, hủy hoặc chi trả. Link preview, prefetch và thao tác giao thức không được tạo quyết định nghiệp vụ.
+GET, HEAD, or OPTIONS are not paths to confirm approval, cancellation, or disbursement. Link previews, prefetches, and protocol operations must not create business decisions.
 
-POST thường phù hợp cho một action xử lý theo ngữ nghĩa riêng của tài nguyên. Điều đó không tự cung cấp authorization, chống request giả mạo hoặc idempotency.
+POST is typically suitable for an action processed according to the resource's specific semantics. That does not automatically provide authorization, anti-forgery protection, or idempotency.
 
-Nếu một route không hỗ trợ method được gửi, xử lý theo hợp đồng, chẳng hạn `405 Method Not Allowed` với `Allow` phù hợp. Không fallback từ GET sang command chỉ để client nhận một response thành công.
+If a route does not support the sent method, handle it per contract, such as `405 Method Not Allowed` with an appropriate `Allow` header. Do not fall back from GET to a command merely so the client receives a success response.
 
-### 4.2. Thành công của command khác trạng thái cuối của workflow
+### 4.2. Command success differs from final workflow state
 
-Giả sử một hồ sơ cần hai người duyệt độc lập. Lệnh `approve` của người thứ nhất ghi một quyết định hợp lệ nhưng hồ sơ vẫn ở `IN_REVIEW`.
+Suppose a record requires two independent approvers. The first person's `approve` command records a valid decision, yet the record remains in `IN_REVIEW`.
 
-Một response có thể là:
+A response might be:
 
 ```http
 HTTP/1.1 200 OK
@@ -129,36 +129,36 @@ Content-Type: application/json
 }
 ```
 
-Hợp đồng cần nói rõ `approve` là ghi quyết định của actor hay đảm bảo toàn bộ hồ sơ lập tức thành `APPROVED`. Không để UI suy từ HTTP `200` rằng mọi cấp duyệt đã xong.
+The contract must clarify whether `approve` records the actor's decision or guarantees the entire record immediately becomes `APPROVED`. Do not let the UI infer from HTTP `200` that all approval levels are complete.
 
-### 4.3. Các response thường gặp
+### 4.3. Common responses
 
-| Response | Ý nghĩa có thể dùng trong hợp đồng |
+| Response | Meaning usable in a contract |
 |---|---|
-| `200` | Action đã được xử lý và có kết quả trong body |
-| `201` | Đã tạo một tài nguyên như approval decision; có thể trả `Location` của tài nguyên mới |
-| `204` | Action hoàn tất theo hợp đồng, không có body |
-| `202` | Đã tiếp nhận để xử lý, chưa khẳng định hoàn tất tác động |
-| `400` hoặc `422` | Đầu vào không đáp ứng hợp đồng/rule được API quy định |
-| `401` | Hành động cần danh tính nhưng credential chưa hợp lệ |
-| `403` hoặc `404` theo chính sách tiết lộ | Không có quyền hoặc không có tài nguyên trong phạm vi được biết |
-| `409` | Xung đột trạng thái, version, basis hoặc ý định theo hợp đồng |
-| `412` | Precondition HTTP như `If-Match` không được thỏa mãn |
-| Lỗi dịch vụ phù hợp | Chưa thể đánh giá/thực hiện vì dependency hoặc lỗi nội bộ |
+| `200` | Action processed with outcome in body |
+| `201` | Created a resource such as an approval decision; may return `Location` of the new resource |
+| `204` | Action completed per contract, no body |
+| `202` | Accepted for processing, not yet asserting completion of effects |
+| `400` or `422` | Input fails API-defined contract/rules |
+| `401` | Action requires identity and credentials are invalid |
+| `403` or `404` per disclosure policy | Lacks permission or resource absent within visible scope |
+| `409` | State, version, basis, or intent conflict per contract |
+| `412` | HTTP precondition such as `If-Match` not satisfied |
+| Appropriate service error | Unable to evaluate/execute due to dependency or internal error |
 
-Không cần dùng mọi mã cho mọi API. Chọn cách nhất quán và trả nội dung đúng ý nghĩa nghiệp vụ.
+Every code does not need to be used for every API. Choose consistently and return content matching business semantics.
 
-### 4.4. Từ chối nghiệp vụ không đồng nghĩa từ chối authorization
+### 4.4. Business rejection is not synonymous with authorization denial
 
-`POST .../reject` do người có quyền thực hiện có thể trả thành công trong khi workflow chuyển sang `REJECTED`. Ngược lại, `403` cho một người không được duyệt không được tự ghi quyết định từ chối hồ sơ thay họ.
+`POST .../reject` executed by an authorized user may return success while the workflow transitions to `REJECTED`. Conversely, returning `403` to someone unpermitted to approve must not automatically record a rejection decision on the record on their behalf.
 
-Tách rõ “lệnh ghi quyết định từ chối đã thành công” với “request không được cấp quyền thực hiện”. Nhầm hai nghĩa có thể làm một người ngoài quyền gây ảnh hưởng hồ sơ chỉ bằng cách gọi endpoint.
+Clearly separate "the command to record a rejection decision succeeded" from "the request was not authorized to execute." Conflating the two can allow an unauthorized user to affect the record simply by calling the endpoint.
 
-## 5. Authorization và domain guards của từng action
+## 5. Authorization and domain guards for each action
 
-### 5.1. Quyền ghi chung không đủ
+### 5.1. Generic write permissions are not enough
 
-Các khả năng sau thường cần policy riêng:
+The following capabilities typically require separate policies:
 
 ```text
 editDraft
@@ -170,29 +170,29 @@ startPayment
 confirmPaymentResult
 ```
 
-Người được sửa bản nháp không tự được duyệt. Người được duyệt không tự được thay người nhận. Service xác nhận kết quả thanh toán không tự được tạo approval.
+Someone permitted to edit a draft is not automatically permitted to approve it. Someone permitted to approve is not automatically permitted to change the payee. A service confirming payment results is not automatically permitted to create approvals.
 
-Một permission như `expense:write` dùng làm điều kiện duy nhất dễ gom các quyền khác bản chất vào cùng một cửa.
+A permission like `expense:write` used as the sole check easily funnels fundamentally different privileges through the same door.
 
-### 5.2. Giữ bất biến dù action hợp lệ về hình dạng
+### 5.2. Preserve invariants even when the action has a valid shape
 
-Một lệnh approve cần kiểm tra trạng thái nguồn, nhưng state machine đúng chưa đủ. Còn phải xét người duyệt có đúng phạm vi, trong hạn mức, không tự duyệt và quyết định có gắn với nội dung được xem hay không.
+An approve command must check source state, yet a valid state machine is insufficient. One must also check whether the reviewer has the right scope, is within limits, is not self-approving, and whether the decision binds to the inspected content.
 
-Một lệnh startPayment cần approval đúng basis, số tiền và người nhận được chấp nhận, cùng điều kiện chống chi trùng. Đường dẫn chuyên biệt không tự tạo các bảo đảm đó.
+A `startPayment` command needs valid approval for the basis, approved amount and recipient, plus duplicate-payout protection. A dedicated endpoint path does not automatically establish those guarantees.
 
-### 5.3. Căn cứ phải được bảo vệ khỏi thay đổi
+### 5.3. Basis must be protected against modification
 
-Nếu người dùng duyệt phiên bản có số tiền nhỏ nhưng cập nhật áp lên phiên bản đã đổi số tiền, policy có thể bị vô hiệu.
+If a user approves a version with a small amount while an update applies to a version whose amount changed, the policy can be defeated.
 
-Action cần ràng buộc quyết định với snapshot/version hoặc basis bất biến. Mọi đường sửa dữ liệu ảnh hưởng phải tham gia cùng cơ chế khóa/version hoặc quy tắc vô hiệu hóa quyết định.
+The action must bind the decision to an immutable snapshot/version or basis. Every path modifying affected data must participate in the same locking/versioning mechanism or decision-invalidation rules.
 
-Đọc authority trong transaction cũng không tự đồng bộ với thu hồi quyền ở hệ thống khác. Cam kết về độ mới và thứ tự phải được thiết kế thực tế, không suy ra từ việc endpoint dùng POST.
+Reading authority inside a transaction also does not automatically stay synchronized with permission revocation in another system. Freshness and ordering guarantees must be designed practically, not inferred from the endpoint using POST.
 
-## 6. Minh họa Java: ghi phiếu duyệt và đánh giá quorum
+## 6. Java illustration: recording an approval vote and evaluating quorum
 
-Ví dụ chọn mô hình một action approve ghi phiếu của một danh tính; hồ sơ chỉ `APPROVED` khi đủ quorum. Các dependency là hợp đồng ứng dụng, không phải API thư viện có sẵn.
+This example models an approve action recording one identity's vote; the record becomes `APPROVED` only when quorum is met. Dependencies are application contracts, not ready-made library APIs.
 
-Nhánh idempotency đã xác định đây là lệnh mới.
+The idempotency branch has already determined this is a new command.
 
 ```java
 record ApproveExpenseCommand(
@@ -252,67 +252,67 @@ ApprovalResult approve(
 }
 ```
 
-Các hợp đồng quan trọng:
+Critical contracts:
 
-- Policy kiểm tra tenant, quyền theo đối tượng, hạn mức, maker–checker và quan hệ đại diện cần thiết.
-- `appendUniqueApproval` không đếm một người nhiều lần trái policy, kể cả qua tài khoản phụ khi mô hình có liên kết danh tính.
-- Quorum chỉ xét quyết định có hiệu lực của đúng vòng và basis, đủ người độc lập và vai trò cần thiết.
-- `advanceDecisionProgress` tăng version cho một quyết định mới dù chưa đủ quorum; cập nhật có điều kiện theo trạng thái nguồn và các căn cứ đã kiểm tra.
-- Audit, decision, cập nhật và outbox bắt buộc cùng transaction; lỗi làm rollback theo hợp đồng.
-- Sự kiện `DecisionRecorded` không được consumer mặc định hiểu là `ExpenseApproved` hoặc được phép chi tiền.
-- Không có lời gọi thanh toán trước quyết định hợp lệ hoặc trong nhánh từ chối.
+- Policy checks tenant, object permissions, limits, maker–checker, and required delegation relationships.
+- `appendUniqueApproval` does not count one person multiple times contrary to policy, including across secondary accounts when the model links identities.
+- Quorum evaluates only valid decisions for the right round and basis, with enough independent people and required roles.
+- `advanceDecisionProgress` increments version for a new decision even before quorum is met; conditional update checks source state and verified basis attributes.
+- Audit, decision, update, and outbox must share the same transaction; errors roll back per contract.
+- The `DecisionRecorded` event must not be interpreted by default by consumers as `ExpenseApproved` or authorization to disburse funds.
+- No payment calls occur before a valid decision or in rejection branches.
 
-Đây là ví dụ phối hợp trách nhiệm. Tên hàm không thay thế triển khai constraint, khóa hoặc kiểm tra nguồn authority thực tế.
+This is an example of coordinating responsibilities. Method names do not replace implementing actual constraints, locks, or authoritative source checks.
 
-## 7. Idempotency và hành vi khi action đã được thực hiện
+## 7. Idempotency and behavior when an action has already been executed
 
-### 7.1. POST không tự bảo đảm chỉ thực hiện một lần
+### 7.1. POST does not guarantee single execution
 
-Client có thể gửi lại vì mất response. Nếu mỗi lần approve lại tạo một phiếu, cùng một người có thể bị đếm nhiều lần. Với payment, hậu quả có thể là thêm khoản thu/chi.
+Clients can resend due to lost responses. If every approve call creates a vote, the same person may be counted multiple times. For payments, the consequence can be extra charges/disbursements.
 
-Idempotency cần phạm vi phù hợp, chẳng hạn:
+Idempotency needs an appropriate scope, such as:
 
 ```text
-tenant + chủ thể + action + đối tượng + client key
+tenant + subject + action + object + client key
 ```
 
-Kèm fingerprint của nội dung có ý nghĩa như basis, version và ghi chú theo hợp đồng. Key là dữ liệu client cung cấp, không phải bằng chứng được phép làm action.
+Combined with a fingerprint of meaningful content such as basis, version, and note per contract. The key is client-supplied data, not proof of permission to perform the action.
 
-### 7.2. Replay khác với thực hiện một lệnh mới
+### 7.2. Replay differs from executing a new command
 
-Sau một approve thành công, hồ sơ có thể đã sang `APPROVED`. Nếu cùng key/nội dung được gửi lại, nhánh replay có thể trả kết quả đã commit mà không yêu cầu trạng thái nguồn vẫn là `IN_REVIEW`.
+After a successful approve, the record may have transitioned to `APPROVED`. If the same key/content is resent, the replay branch can return the committed result without requiring the source state to still be `IN_REVIEW`.
 
-Nhưng trước khi trả kết quả, vẫn kiểm tra quyền hiện tại để nhận dữ liệu theo chính sách. Không trả biên nhận của người hoặc tenant khác chỉ vì biết key.
+However, before returning the result, still check current permission to receive the data per policy. Do not return another person's or another tenant's receipt simply because the key is known.
 
-Nếu client đổi nội dung trong cùng key, xử lý xung đột theo hợp đồng. Một ý định mới sau khi đọc lại căn cứ cần được nhận diện đúng, không lén sửa payload của lệnh cũ đã ghi nhận.
+If the client changes content under the same key, handle the conflict per contract. A new intent after re-reading the basis must be identified properly, rather than quietly editing the payload of the previously recorded command.
 
-### 7.3. Action đã hoàn tất bởi một request khác
+### 7.3. Action already completed by another request
 
-Khi một người khác đã hoàn tất workflow, request mới có thể nhận xung đột hoặc một kết quả không tạo thêm tác động nếu hợp đồng cho phép. Cần quy định rõ.
+When someone else has already completed the workflow, a new request may receive a conflict or a no-op result if the contract permits. Define this explicitly.
 
-Không tự ghi rằng actor mới cũng đã duyệt chỉ vì trạng thái hiện là `APPROVED`. Cũng không dùng trạng thái đó để trả kết quả nhạy cảm trước kiểm tra truy cập.
+Do not automatically record that the new actor also approved merely because the current state is `APPROVED`. Nor use that state to return sensitive results before access checks.
 
-### 7.4. Khác key vẫn phải giữ bất biến
+### 7.4. Different keys still must preserve invariants
 
-Client có thể sinh key mới cho mỗi lần gọi. Uniqueness theo vòng/danh tính, điều kiện trạng thái và logical operation vẫn cần ngăn phiếu hoặc tác động trùng.
+Clients may generate a new key on every call. Uniqueness per round/identity, state conditions, and logical operation still must prevent duplicate votes or effects.
 
-Không coi idempotency là cơ chế duy nhất để bảo vệ số người độc lập, số lần sử dụng quyền lợi hoặc một nghĩa vụ chi trả.
+Do not treat idempotency as the sole mechanism protecting independent approver counts, entitlement usage counts, or a disbursement obligation.
 
-## 8. Action bất đồng bộ và ý nghĩa của 202
+## 8. Asynchronous actions and the meaning of 202
 
-### 8.1. Đã tiếp nhận chưa phải đã hoàn tất
+### 8.1. Accepted is not yet completed
 
-Một action như tạo báo cáo lớn hoặc bắt đầu chi trả có thể trả `202` và một tham chiếu operation. Client cần biết cách xem trạng thái, kết quả và lỗi theo quyền hiện tại.
+An action such as generating a large report or initiating disbursement may return `202` and an operation reference. Clients need to know how to view status, results, and errors according to current permissions.
 
-Không dùng `202` chỉ vì workflow còn chờ người duyệt thứ hai trong khi phiếu đầu đã được ghi hoàn tất đồng bộ. Đó có thể là thành công của lệnh ghi phiếu, dù workflow chưa tới trạng thái cuối.
+Do not use `202` merely because the workflow awaits a second approver while the first vote was recorded synchronously and completely. That is a success of the vote-recording command, even though the workflow has not reached its final state.
 
-Hợp đồng cần chỉ ra công việc nào thực sự đang được xử lý bất đồng bộ.
+The contract must indicate which work is genuinely being processed asynchronously.
 
-### 8.2. State operation khác state đối tượng nghiệp vụ
+### 8.2. Operation state differs from business object state
 
-Một operation có thể `ACCEPTED`, `RUNNING`, `SUCCEEDED` hoặc `FAILED`, trong khi expense/order có state machine riêng.
+An operation can be `ACCEPTED`, `RUNNING`, `SUCCEEDED`, or `FAILED`, while the expense/order has its own state machine.
 
-Không gán đối tượng thành `PAID` chỉ vì công việc đã vào queue. Cũng không coi operation thành công nếu chỉ hoàn tất bước gửi lệnh mà chưa có bằng chứng kết quả theo yêu cầu workflow.
+Do not mark an object `PAID` simply because the job entered a queue. Nor treat an operation as succeeded if only the dispatch step finished without result evidence required by the workflow.
 
 ```mermaid
 flowchart LR
@@ -324,141 +324,141 @@ flowchart LR
     D --> G[GET operation status with access checks]
 ```
 
-### 8.3. Worker phải có thẩm quyền đúng, không chỉ credential rộng
+### 8.3. Workers must hold proper authority, not just broad credentials
 
-Xác định quyền cần còn ở lúc nhận hay lúc worker thực hiện. Nếu xử lý theo ủy nhiệm đã chấp nhận, lưu phạm vi, căn cứ và thời hạn cần thiết. Nếu yêu cầu quyền hiện hành, phải kiểm tra theo cam kết đó.
+Determine whether permissions must hold at acceptance time or when the worker executes. If processing under accepted delegation, store required scope, basis, and expiration. If current permissions are required, check according to that guarantee.
 
-Không để service account rộng thay cho việc người dùng không có quyền trên đối tượng. Thông điệp cũng phải giữ tenant, aggregate, operation và nguồn khởi xướng đáng tin.
+Do not let a broad service account substitute for a user lacking object permissions. Messages must also carry trustworthy tenant, aggregate, operation, and initiator metadata.
 
-### 8.4. Polling không thực hiện lại action
+### 8.4. Polling does not re-execute the action
 
-GET trạng thái operation phải là đường quan sát theo quyền, không tạo một lần thực thi mới khi operation chưa xong.
+GET on operation status must be an authorized observation path, not create a new execution when the operation is unfinished.
 
-Timeout không chứng minh tác động ngoài hệ thống thất bại. Tiếp tục cùng operation bằng giao thức chống trùng/đối soát phù hợp; không tạo khoản thanh toán thay thế tùy ý.
+A timeout does not prove the external effect failed. Continue the same operation via appropriate deduplication/reconciliation protocols; do not arbitrarily create a replacement payment.
 
-Transaction cục bộ và outbox không rollback được tiền đã chuyển, cũng không tự bảo đảm tác động mạng đúng một lần.
+Local transactions and outboxes cannot roll back money already transferred, nor do they automatically guarantee exactly-once network effects.
 
-## 9. Cạnh tranh, batch và các đường ghi khác
+## 9. Contention, batches, and other write paths
 
-### 9.1. Hai action cùng tranh một căn cứ
+### 9.1. Two actions contending for the same basis
 
-Approve và withdraw có thể chạy đồng thời. Khóa hoặc cập nhật có điều kiện phải bảo đảm không vừa rút thành công vừa giữ quyết định có hiệu lực trên vòng đã bị vô hiệu theo policy.
+Approve and withdraw can run concurrently. Locks or conditional updates must ensure it cannot both withdraw successfully and retain a valid decision on a round invalidated per policy.
 
-Với hai người duyệt hợp lệ dùng cùng expected version, một hợp đồng version chặt có thể buộc một request nhận xung đột rồi xử lý lại. Thiết kế khác có thể tuần tự hóa và nhận cả hai nếu điều kiện cho phép.
+For two valid approvers using the same expected version, a strict-version contract can force one request to receive a conflict and reprocess. Another design may serialize and accept both if conditions permit.
 
-Không áp quy tắc “mọi hai request đồng thời chỉ một được thành công” cho tất cả action. Điều cần giữ là không mất quyết định đã commit và không tính quorum sai.
+Do not apply a blanket rule "for any two concurrent requests, only one succeeds" to all actions. What must be preserved is losing no committed decisions and never miscalculating quorum.
 
-### 9.2. Batch là tập action, không phải một quyền chung
+### 9.2. A batch is a collection of actions, not one blanket permission
 
-Mỗi phần tử cần kiểm tra tenant, đối tượng, quyền, basis và trạng thái. Role chung không đủ nếu một batch có cả hồ sơ của người gọi và hồ sơ ngoài phạm vi.
+Each item needs tenant, object, permission, basis, and state checks. A general role is insufficient if a batch contains both the caller's records and out-of-scope records.
 
-Chọn rõ toàn bộ hoặc không phần nào, hay outcome từng phần tử. Không commit các phần đầu rồi trả một lỗi chung khiến client tưởng tất cả chưa chạy.
+Clearly choose all-or-nothing or per-item outcomes. Do not commit initial items and then return a generic error making the client believe none ran.
 
-Với từng phần, retry cần không lặp tác động ở phần đã thành công. Chi tiết lỗi vẫn phải tuân thủ quyền tiết lộ.
+For each item, retries must not repeat effects on already-succeeded items. Error details still must obey disclosure permissions.
 
-### 9.3. Generic update, admin và import không được bỏ qua invariants
+### 9.3. Generic updates, admin tools, and imports must not bypass invariants
 
-Một action endpoint đúng vẫn có thể bị vượt nếu endpoint PATCH tổng quát cho đặt `state`, công cụ admin ghi trực tiếp hoặc import chấp nhận `approvedBy` tùy ý.
+A proper action endpoint can still be bypassed if a generic PATCH endpoint allows setting `state`, an admin tool writes directly, or an import accepts arbitrary `approvedBy`.
 
-Đưa các đường thay đổi cùng ý nghĩa qua lệnh/domain policy chung hoặc một quy trình ngoại lệ được thiết kế rõ. Không coi mọi đường nội bộ là đáng tin vô điều kiện.
+Route changes of the same meaning through shared commands/domain policies or an explicitly designed exception workflow. Do not treat all internal paths as unconditionally trustworthy.
 
-### 9.4. Một action mới không được vô tình mở rộng action cũ
+### 9.4. A new action must not inadvertently expand an old action
 
-Khi thêm `forceApprove`, `approveWithOverride` hoặc khả năng sửa giá lúc duyệt, phải xác định thẩm quyền, căn cứ và audit riêng. Không thêm một boolean vào DTO chung rồi để mọi người có quyền approve dùng nó.
+When adding `forceApprove`, `approveWithOverride`, or the ability to edit prices during approval, define separate authority, basis, and audits. Do not add a boolean to a shared DTO and let everyone with approve permission use it.
 
-Field đặc quyền mới không nên tự trở thành đầu vào của các endpoint cũ qua mapper hoặc entity dùng chung.
+New privileged fields should not automatically become inputs to legacy endpoints via shared mappers or entities.
 
-## 10. Hành vi lỗi và audit theo đúng ý nghĩa action
+## 10. Error behavior and audits matching exact action semantics
 
-### 10.1. Không có thành công giả hoặc mutation sau deny
+### 10.1. No fake success or mutation after deny
 
-Nếu thiếu quyền, không ghi decision, không đổi state và không phát event cho phép thực thi. Audit từ chối hoặc bộ đếm quan sát có thể được ghi theo hợp đồng riêng.
+If permission is lacking, do not record a decision, change state, or emit an event authorizing execution. Denial audits or observability counters may be recorded under a separate contract.
 
-Không trả `200` cùng kết quả trống cho một action đơn lẻ bị cấm mà không có outcome rõ. Không biến lỗi đánh giá policy thành permit hoặc tự retry bằng token có quyền cao hơn.
+Do not return `200` with an empty result for a single forbidden action without a clear outcome. Do not turn a policy-evaluation failure into a permit or automatically retry using a higher-privilege token.
 
-### 10.2. Chỉ tiết lộ chi tiết sau kiểm tra truy cập
+### 10.2. Only disclose details after access checks
 
-Thông báo basis cũ, owner thật, số tiền hoặc người đã duyệt có thể làm lộ dữ liệu. Kiểm tra quyền nhận thông tin trước khi trả chi tiết xung đột hoặc kết quả cũ.
+Disclosing stale basis, true owner, amount, or prior approvers can leak data. Check permission to receive information before returning conflict details or previous results.
 
-Dependency lỗi là chưa đánh giá/thực hiện được, không nhất thiết là actor chắc chắn thiếu quyền. Phân loại nội bộ rõ và không thực hiện hành động khi điều kiện bắt buộc chưa được xác lập.
+A dependency error means it could not be evaluated/executed yet, not necessarily that the actor definitely lacks permission. Classify clearly internally and do not perform the action when mandatory conditions are unestablished.
 
-### 10.3. Audit phân biệt các outcome
+### 10.3. Audits distinguish outcomes
 
-Các kết quả nên có ý nghĩa riêng:
+Outcomes should have distinct semantics:
 
 ```text
-bị từ chối authorization
-xung đột căn cứ/trạng thái
-quyết định phê duyệt đã ghi
-quyết định từ chối nghiệp vụ đã ghi
-đã tiếp nhận operation, còn chờ xử lý
-operation hoàn tất hoặc thất bại
+authorization denied
+basis/state conflict
+approval decision recorded
+business rejection decision recorded
+operation accepted, pending execution
+operation completed or failed
 ```
 
-Ghi actor thực tế, đại diện nếu có, tenant, action đã được server xác định, đối tượng, basis/vòng, version trước–sau và operation/idempotency reference cần thiết.
+Record the actual actor, delegate if any, tenant, server-determined action, object, basis/round, before–after versions, and necessary operation/idempotency references.
 
-Không log credential, token hoặc toàn bộ payload nhạy cảm. Sự kiện deny cần cơ chế lưu phù hợp để không mất khi transaction nghiệp vụ rollback.
+Do not log credentials, tokens, or full sensitive payloads. Deny events need an appropriate persistence mechanism so they are not lost when business transactions roll back.
 
-### 10.4. Tên sự kiện không được gây hiểu sai downstream
+### 10.4. Event names must not mislead downstream consumers
 
-Nếu phiếu đầu chỉ được ghi nhận, không phát một sự kiện mà consumer hiểu là toàn bộ hồ sơ đã được duyệt. Hợp đồng event cần nói rõ điều gì đã commit và điều gì còn chờ.
+If only the first vote was recorded, do not emit an event that consumers interpret as the entire record being approved. The event contract must clarify what was committed and what remains pending.
 
-Consumer vẫn cần kiểm tra operation/căn cứ phù hợp trước tác động. Một tên event không thay thế thẩm quyền và trạng thái ở ranh giới thực thi.
+Consumers still must verify appropriate operation/basis before acting. An event name does not replace authority and state checks at the execution boundary.
 
-## 11. Kiểm thử action endpoint semantics
+## 11. Testing action endpoint semantics
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Action hợp lệ với actor, trạng thái và basis phù hợp | Ghi đúng quyết định/tác động theo hợp đồng |
-| Phiếu đầu trong workflow cần hai người | Command thành công nhưng không báo sai toàn bộ workflow đã APPROVED |
-| Action reject của người có quyền | Ghi quyết định nghiệp vụ REJECTED theo policy, không nhầm với lỗi authorization |
-| Người ngoài quyền gọi approve/reject | Không tạo decision hoặc đổi trạng thái hồ sơ |
-| Body giả actor, state, giá, tenant hoặc cờ override | Không thay căn cứ server hoặc mở field đặc quyền |
-| Hai action cùng trạng thái đích nhưng khác thẩm quyền | Không dùng quyền của action này cho action kia |
-| GET/HEAD/OPTIONS vào đường command | Không thực hiện mutation qua safe method |
-| Basis/vòng/version đã cũ | Xử lý xung đột đúng, không tự chấp nhận nội dung mới |
-| Người lập tự duyệt hoặc một người dùng nhiều account | Không vượt maker–checker/quorum theo mô hình danh tính |
-| Gửi lại cùng lệnh sau commit nhưng mất response | Trả kết quả phù hợp, không thêm decision/operation |
-| Cùng key nhưng khác payload | Phát hiện xung đột theo hợp đồng |
-| Khác key nhưng cùng nghĩa vụ chỉ cho một lần | Invariants/constraint vẫn ngăn tác động trùng |
-| Replay sau khi mất quyền nhận kết quả | Không lộ response cũ vượt quyền hiện tại |
-| Hai action chạy đồng thời | State, basis và quyết định được commit nhất quán |
-| Lỗi ở audit/outbox bắt buộc sau ghi decision | Không commit một phần trái hợp đồng transaction |
-| 202 rồi worker thất bại | Client quan sát được outcome thật, không có thành công nghiệp vụ giả |
-| GET polling operation nhiều lần | Không tạo thêm lần thực thi |
-| Generic PATCH, admin, import hoặc batch | Không là đường bỏ qua cùng bất biến |
+| Valid action with appropriate actor, state, and basis | Records right decision/effect per contract |
+| First vote in a two-person workflow | Command succeeds without falsely reporting entire workflow is APPROVED |
+| Reject action by authorized user | Records REJECTED business decision per policy; not confused with authorization error |
+| Unauthorized user calls approve/reject | Creates no decision and does not alter record state |
+| Body fakes actor, state, price, tenant, or override flag | Does not alter server basis or unlock privileged fields |
+| Two actions sharing target state but differing in authority | Does not use permission of one action for the other |
+| GET/HEAD/OPTIONS to command path | Performs no mutation via safe methods |
+| Stale basis/round/version | Handles conflict properly; does not silently accept new content |
+| Creator self-approves or one person uses multiple accounts | Does not bypass maker–checker/quorum under identity model |
+| Resend same command after commit due to lost response | Returns appropriate result; no extra decision/operation |
+| Same key with different payload | Detects conflict per contract |
+| Different key for a once-only obligation | Invariants/constraints still prevent duplicate effects |
+| Replay after losing permission to receive results | Does not leak old response beyond current permissions |
+| Two actions run concurrently | State, basis, and decisions commit consistently |
+| Failure in mandatory audit/outbox after recording decision | No partial commit violating transaction contract |
+| 202 followed by worker failure | Client observes real outcome; no fake business success |
+| Repeated GET polling of operation | Creates no additional executions |
+| Generic PATCH, admin, import, or batch | Does not serve as a bypass around the same invariants |
 
-### 11.1. Assertion phải theo ý nghĩa, không chỉ status
+### 11.1. Assertions must check meaning, not just status
 
-Kiểm tra decision ID, người thực hiện, basis/vòng, state và version đã ghi. Với action bất đồng bộ, kiểm tra operation được tạo đúng và không đánh dấu tác động cuối trước bằng chứng cần thiết.
+Verify decision ID, actor, basis/round, recorded state, and version. For asynchronous actions, verify the operation is created properly and does not mark the final effect before required evidence.
 
-Sau deny hoặc conflict, kiểm tra dữ liệu và cổng tác động không đổi trái hợp đồng. Một response `403` không đủ nếu outbox đã ghi lệnh chi trả.
+After deny or conflict, verify data and effect gateways did not change contrary to contract. A `403` response is insufficient if the outbox already recorded a disbursement command.
 
-### 11.2. Positive test ngăn chặn quá mức
+### 11.2. Positive tests prevent over-blocking
 
-Cần có actor độc lập, đủ quyền và đúng scope hoàn thành được action. Với nhiều cấp duyệt, kiểm tra cả kết quả trung gian và đủ quorum.
+There must be an independent, sufficiently privileged, properly scoped actor able to complete the action. With multiple approval levels, test both intermediate results and reaching quorum.
 
-Nếu chỉ có test từ chối, một implementation luôn trả lỗi có thể trông an toàn nhưng không đáp ứng nghiệp vụ.
+With only negative tests, an implementation that always returns errors can look safe while failing business requirements.
 
-### 11.3. Kiểm thử tại ranh giới gây lỗi
+### 11.3. Test at fault-inducing boundaries
 
-Qua HTTP stack để kiểm tra method, DTO và error mapping. Qua cơ sở dữ liệu phù hợp để kiểm tra constraint, khóa và rollback. Dùng fake/quan sát ở ranh giới hệ thống ngoài để kiểm tra operation thực sự được gửi.
+Go through the HTTP stack to test methods, DTOs, and error mapping. Go through an appropriate database to test constraints, locks, and rollbacks. Use fakes/observers at external system boundaries to verify operations actually dispatched.
 
-Điều khiển lịch đọc–ghi trong test cạnh tranh và lưu phản ví dụ có thể tái hiện. Không chỉ kiểm tra một hàm mang tên `authorize` đã được gọi.
+Control read–write schedules in concurrency tests and save reproducible counterexamples. Do not merely assert that a function named `authorize` was called.
 
-## 12. Tự rà soát hợp đồng action
+## 12. Self-review of action contracts
 
-Trước khi thêm một endpoint hành động, hãy trả lời:
+Before adding an action endpoint, answer:
 
-1. Action biểu đạt ý định gì, khác với sửa field hoặc action gần giống ở đâu?
-2. Thành công là ghi một quyết định, đổi toàn bộ workflow hay chỉ tiếp nhận operation?
-3. Actor, tenant, căn cứ và trạng thái được xác định từ nguồn nào?
-4. DTO có loại bỏ các field server phải quyết định không?
-5. Quyền có được xét theo action và đối tượng, cùng maker–checker/hạn mức không?
-6. Basis và dữ liệu ảnh hưởng có được bảo vệ tới lúc commit không?
-7. Retry, action đã hoàn tất và idempotency replay có hợp đồng rõ không?
-8. Nếu bất đồng bộ, quyền thực thi và cách nhận kết quả được xác định ở thời điểm nào?
-9. Batch, endpoint tổng quát, admin và import có cùng giữ invariants không?
-10. Response, audit và event có cùng nói đúng điều đã thực sự xảy ra không?
+1. What intent does the action express, and how does it differ from field edits or similar actions?
+2. Does success mean recording a decision, transitioning the entire workflow, or merely accepting an operation?
+3. From which sources are actor, tenant, basis, and state determined?
+4. Does the DTO exclude fields that the server must decide?
+5. Are permissions evaluated per action and object, along with maker–checker/limits?
+6. Are the basis and affected data protected through commit?
+7. Do retries, already-completed actions, and idempotency replays have clear contracts?
+8. If asynchronous, at which point are execution permissions and result retrieval determined?
+9. Do batches, generic endpoints, admin tools, and imports preserve the same invariants?
+10. Do responses, audits, and events all accurately state what actually happened?
 
-Một action endpoint có ngữ nghĩa tốt làm rõ điều người gọi yêu cầu và điều server đã chấp nhận, rồi giữ mối liên kết đó qua quyền, trạng thái, dữ liệu và tác động. Đặt tên endpoint đúng chỉ là điểm bắt đầu; hợp đồng phải được thực thi nhất quán tới kết quả cuối cùng.
+A well-defined action endpoint clarifies what the caller requested and what the server accepted, then preserves that link across permissions, state, data, and effects. Naming the endpoint properly is only the starting point; the contract must be enforced consistently all the way to the final outcome.

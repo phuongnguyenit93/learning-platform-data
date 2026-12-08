@@ -1,673 +1,673 @@
-# Điều chỉnh chiến lược cho hệ thống nhiều tenant và nhiều cấu hình
+# Adapting Strategy for Multi-Tenant and Multi-Configuration Systems
 
-Trong module **VALIDATION_TESTING_STRATEGY**, hệ thống nhiều tenant (multi-tenant) và nhiều cấu hình (multi-configuration) đặt ra thách thức kiểm thử riêng: cùng một phiên bản ứng dụng có thể phục vụ nhiều tổ chức, khách hàng hoặc không gian dữ liệu, trong khi mỗi tenant có thể có vai trò, gói dịch vụ, feature flag, locale, quy tắc nghiệp vụ và cấu hình tích hợp khác nhau. Một kiểm thử thành công với tenant mẫu và cấu hình mặc định không chứng minh các tenant khác được cô lập đúng, cũng không chứng minh mọi tổ hợp cấu hình quan trọng hoạt động chính xác.
+Within **VALIDATION_TESTING_STRATEGY**, multi-tenant and multi-configuration systems pose distinct testing challenges: a single application version may serve multiple organizations, customers, or data spaces, while each tenant can carry different roles, subscription plans, feature flags, locales, business rules, and integration configurations. A test passing with a sample tenant and default configuration neither proves other tenants are properly isolated nor proves all critical configuration combinations work accurately.
 
-**Tenant** là một phạm vi khách hàng hoặc tổ chức được hệ thống quản lý như một đơn vị riêng, có thể có người dùng, dữ liệu, quyền và cấu hình riêng. **Multi-configuration** là tình huống sản phẩm có nhiều biến thể cấu hình có ảnh hưởng đến hành vi, chẳng hạn gói dịch vụ, tính năng bật/tắt, chính sách, khu vực, tích hợp hoặc cách triển khai. Hai chiều này thường kết hợp: một tenant có thể dùng cấu hình riêng, nhưng vẫn chia sẻ mã nguồn, hạ tầng hoặc dịch vụ với các tenant khác.
+A **tenant** is a customer or organizational boundary managed by the system as a distinct unit, potentially having its own users, data, permissions, and configuration. **Multi-configuration** refers to situations where a product has multiple configuration variants altering behavior—such as subscription tiers, toggled features, policies, regions, integrations, or deployment modes. These two dimensions often intersect: a tenant may apply custom configuration while still sharing source code, infrastructure, or services with other tenants.
 
-Chiến lược kiểm thử cần xác minh cả hành vi chung và khác biệt theo tenant/cấu hình, đặc biệt là ranh giới dữ liệu, phân quyền, định tuyến, giới hạn tài nguyên, khả năng tùy biến, tương thích và vận hành. Không thể kiểm thử mọi tổ hợp nếu số tenant và tham số cấu hình lớn; nhóm cần phân loại biến thể, chọn tổ hợp theo rủi ro, dùng dữ liệu đại diện và kiểm tra các bất biến áp dụng cho mọi tenant.
+The testing strategy must verify both shared behavior and tenant/configuration-specific differences—especially data boundaries, authorization, routing, resource limits, customizability, compatibility, and operations. Testing every permutation is impossible when tenant and parameter counts are large; teams must classify variants, choose combinations by risk, use representative data, and verify invariants that hold across all tenants.
 
-Bài học này hướng dẫn cách mô hình hóa tenant và cấu hình, xác định rủi ro đặc thù, xây dựng ma trận kiểm thử, chọn chiến lược bao phủ tổ hợp, chuẩn bị dữ liệu và môi trường, kiểm tra cô lập và phân quyền, đánh giá thay đổi cấu hình, cũng như theo dõi chất lượng trong vận hành. Mục tiêu là có bằng chứng đủ tin cậy rằng hệ thống hoạt động đúng trong các biến thể được hỗ trợ và không làm lộ hoặc làm sai dữ liệu giữa các tenant.
+This lesson explains how to model tenants and configurations, identify domain-specific risks, build test matrices, select combination coverage strategies, prepare isolated data and environments, test isolation and authorization, evaluate configuration changes, and monitor quality in operations. The objective is having reliable evidence that the system behaves accurately across supported variants without leaking or corrupting data across tenants.
 
-## 1. Hiểu mô hình multi-tenant và multi-configuration
+## 1. Understanding multi-tenant and multi-configuration models
 
-### 1.1. Các mô hình triển khai nhiều tenant
+### 1.1. Multi-tenant deployment models
 
-Các hệ thống nhiều tenant có thể dùng những mô hình khác nhau:
+Multi-tenant systems may use different models:
 
-| Mô hình | Đặc điểm | Hệ quả kiểm thử |
+| Model | Characteristics | Testing implications |
 |---|---|---|
-| Shared application, shared database | Các tenant dùng chung ứng dụng và database; dữ liệu được phân biệt bằng tenant key hoặc cơ chế tương đương | Cần kiểm tra tenant scoping ở mọi truy vấn, cache, event và báo cáo |
-| Shared application, separate schema | Ứng dụng dùng chung nhưng mỗi tenant có schema riêng | Cần kiểm tra định tuyến schema, migration và quyền truy cập |
-| Shared application, separate database | Ứng dụng dùng chung, database tách theo tenant | Cần kiểm tra mapping tenant–database, connection pool và backup/restore riêng |
-| Dedicated deployment | Tenant có cụm hoặc môi trường riêng | Cần kiểm tra cấu hình triển khai, drift giữa các tenant và quy trình nâng cấp |
-| Hybrid | Kết hợp tenant dùng chung và tenant chuyên biệt | Cần kiểm tra cả luồng dùng chung, luồng chuyên biệt và chuyển đổi giữa mô hình |
+| Shared application, shared database | Tenants share app and database; data separated by tenant key or equivalent | Must verify tenant scoping across all queries, caches, events, and reports |
+| Shared application, separate schema | Shared app, dedicated schema per tenant | Must verify schema routing, migrations, and access permissions |
+| Shared application, separate database | Shared app, database isolated per tenant | Must verify tenant–database mapping, connection pools, and per-tenant backup/restore |
+| Dedicated deployment | Tenant runs on dedicated cluster or environment | Must verify deployment configs, cross-tenant drift, and upgrade workflows |
+| Hybrid | Combines shared tenants and dedicated tenants | Must verify shared flows, dedicated flows, and transitions between models |
 
-Không có mô hình nào tự động bảo đảm cô lập. Shared database có thể an toàn nếu tenant scoping được áp dụng nhất quán; dedicated database vẫn có thể bị định tuyến nhầm hoặc dùng sai credential.
+No model guarantees isolation automatically. A shared database can be safe if tenant scoping is enforced consistently; a dedicated database can still suffer from misrouting or wrong credentials.
 
-### 1.2. Tenant là một ranh giới nghiệp vụ và bảo mật
+### 1.2. Tenant as a business and security boundary
 
-Tenant có thể đại diện cho tổ chức, khách hàng doanh nghiệp, nhóm người dùng hoặc workspace. Ranh giới tenant có thể áp dụng cho:
+A tenant may represent an organization, enterprise customer, user group, or workspace. Tenant boundaries can apply to:
 
-- Dữ liệu và tệp.
-- Người dùng, nhóm và vai trò.
-- API key, token và session.
-- Cấu hình và feature flag.
-- Hóa đơn, quota và mức sử dụng.
-- Báo cáo, audit và lịch sử hoạt động.
-- Tích hợp bên ngoài.
-- Chính sách retention và lưu trữ.
+- Data and files.
+- Users, groups, and roles.
+- API keys, tokens, and sessions.
+- Configurations and feature flags.
+- Billing, quotas, and usage metering.
+- Reports, audits, and activity history.
+- External integrations.
+- Retention and archiving policies.
 
-Kiểm thử phải xác định rõ những tài nguyên nào thuộc tenant, tài nguyên nào được chia sẻ hợp lệ và thao tác nào cần quyền ở cấp nền tảng. Không nên giả định rằng mọi dữ liệu có tenant ID đều đã được bảo vệ; cần xác minh cơ chế kiểm soát tại các ranh giới thực tế.
+Testing must clearly establish which resources belong to a tenant, which are legitimately shared, and which actions require platform-level privileges. Do not assume data tagged with a tenant ID is automatically protected; verify enforcement controls at actual boundaries.
 
-### 1.3. Các chiều cấu hình thường gặp
+### 1.3. Common configuration dimensions
 
-Một tenant hoặc deployment có thể khác nhau theo:
+A tenant or deployment may vary by:
 
-- Gói dịch vụ hoặc subscription tier.
-- Feature flag và quyền sử dụng tính năng.
-- Vai trò, policy và giới hạn.
-- Locale, timezone, tiền tệ và ngôn ngữ.
-- Khu vực lưu trữ hoặc data residency.
-- Tích hợp và endpoint của nhà cung cấp.
-- Quy tắc nghiệp vụ do tenant quản trị.
-- Giao diện, branding và tùy biến.
-- Quota, rate limit và dung lượng.
-- Phiên bản API hoặc khả năng tương thích.
-- Cấu hình triển khai, topology và resource limit.
+- Service plan or subscription tier.
+- Feature flags and feature entitlements.
+- Roles, policies, and limits.
+- Locale, timezone, currency, and language.
+- Storage region or data residency.
+- Provider integrations and endpoints.
+- Tenant-administered business rules.
+- UI, branding, and customizations.
+- Quotas, rate limits, and storage capacity.
+- API versions or compatibility modes.
+- Deployment configuration, topology, and resource limits.
 
-Cần phân biệt cấu hình do sản phẩm định nghĩa, cấu hình do tenant quản lý và cấu hình hạ tầng. Mỗi loại có nguồn sự thật, quyền thay đổi và quy trình xác minh khác nhau.
+Distinguish product-defined configuration, tenant-managed configuration, and infrastructure configuration. Each category has a different source of truth, change permissions, and verification process.
 
-### 1.4. Shared behavior và tenant-specific behavior
+### 1.4. Shared behavior versus tenant-specific behavior
 
-Một chiến lược tốt chia hành vi thành hai nhóm:
+A sound strategy divides behavior into two categories:
 
-- **Hành vi chung:** quy tắc áp dụng cho mọi tenant, chẳng hạn xác thực, ghi audit, xử lý lỗi, tenant isolation và các hợp đồng API chung.
-- **Hành vi riêng:** quy tắc hoặc tính năng chỉ áp dụng cho một gói, khu vực, tenant hoặc cấu hình nhất định.
+- **Shared behavior:** rules applying to all tenants, such as authentication, audit logging, error handling, tenant isolation, and common API contracts.
+- **Tenant-specific behavior:** rules or features applying only to a certain plan, region, tenant, or configuration.
 
-Hành vi chung cần được kiểm tra trên nhiều tenant đại diện để xác nhận không có rò rỉ hoặc phụ thuộc ngầm vào một tenant. Hành vi riêng cần kiểm tra cả trường hợp được phép, không được phép và chuyển đổi cấu hình.
+Shared behavior should be tested across multiple representative tenants to confirm zero leakage or implicit reliance on a single tenant. Specific behavior must test permitted cases, denied cases, and configuration switches.
 
-## 2. Nhận diện rủi ro đặc thù
+## 2. Identifying domain-specific risks
 
-### 2.1. Rò rỉ dữ liệu giữa tenant
+### 2.1. Cross-tenant data leakage
 
-Đây là một trong những rủi ro nghiêm trọng nhất. Có thể xảy ra khi:
+This is one of the most severe risks. It can occur when:
 
-- Truy vấn database thiếu điều kiện tenant.
-- API chấp nhận tenant ID do client gửi mà không xác minh quyền.
-- Cache key không bao gồm tenant.
-- File storage dùng đường dẫn hoặc object key có thể đoán.
-- Search index hoặc analytics gộp dữ liệu sai.
-- Background job xử lý bản ghi mà không giữ tenant context.
-- Export hoặc report không áp dụng tenant filter.
-- Log hoặc trace chứa dữ liệu của tenant khác.
+- Database queries omit the tenant filter.
+- APIs accept a client-supplied tenant ID without verifying authorization.
+- Cache keys exclude the tenant identifier.
+- File storage uses predictable paths or object keys.
+- Search indexes or analytics merge data incorrectly.
+- Background jobs process records without preserving tenant context.
+- Exports or reports omit tenant filtering.
+- Logs or traces capture data belonging to another tenant.
 
-Một test chỉ kiểm tra tenant A đọc được dữ liệu của A chưa đủ. Cần kiểm tra tenant A không thể đọc, sửa, xóa hoặc suy ra dữ liệu của B qua mọi đường truy cập phù hợp.
+A test verifying only that tenant A can read A's data is insufficient. Verify tenant A cannot read, modify, delete, or infer B's data via any relevant access path.
 
-### 2.2. Sai phân quyền theo tenant và vai trò
+### 2.2. Tenant and role authorization flaws
 
-Một người dùng có thể có quyền khác nhau theo tenant. Rủi ro gồm:
+A user may hold different permissions across tenants. Risks include:
 
-- User thuộc tenant A truy cập resource của tenant B.
-- Role administrator trong một tenant bị hiểu thành administrator toàn nền tảng.
-- Token cũ tiếp tục giữ quyền sau khi user bị loại khỏi tenant.
-- Quyền ở API khác với quyền giao diện.
-- Tenant owner có thể thay đổi cấu hình ngoài phạm vi.
-- Service account được cấp quyền quá rộng.
+- A user in tenant A accesses tenant B's resources.
+- A tenant administrator role is misinterpreted as a platform-wide administrator.
+- Stale tokens retain permissions after a user is removed from a tenant.
+- API permissions diverge from UI permissions.
+- A tenant owner alters configurations outside allowed scope.
+- Service accounts receive overly broad privileges.
 
-Cần kiểm tra cả danh tính, tenant context, resource ownership và action permission. Ẩn nút trên UI không phải bằng chứng rằng API từ chối thao tác trái quyền.
+Verify identity, tenant context, resource ownership, and action permissions together. Hiding a button in the UI is not proof that the API denies unauthorized operations.
 
-### 2.3. Cấu hình sai hoặc drift giữa tenant
+### 2.3. Misconfiguration or drift across tenants
 
-Cùng một thay đổi có thể được áp dụng cho một số tenant nhưng không phải tất cả. Rủi ro:
+The same change may roll out to some tenants but not others. Risks:
 
-- Feature flag bật nhầm tenant.
-- Tenant mới nhận cấu hình mặc định không đúng.
-- Cấu hình giữa staging và production không đồng nhất.
-- Một tenant chuyên biệt bị bỏ sót khi nâng cấp.
-- Thay đổi cấu hình không có audit.
-- Giá trị cấu hình cũ không còn tương thích với phiên bản mới.
+- Feature flags enabled for the wrong tenant.
+- New tenants receive wrong default configurations.
+- Staging and production configurations diverge.
+- A dedicated tenant gets skipped during upgrades.
+- Configuration changes lack audit trails.
+- Legacy configuration values become incompatible with new versions.
 
-Cần kiểm tra nguồn cấu hình, thứ tự ưu tiên, giá trị mặc định, kế thừa và lịch sử thay đổi.
+Inspect configuration sources, precedence order, defaults, inheritance, and change history.
 
-### 2.4. Noisy neighbor và tranh chấp tài nguyên
+### 2.4. Noisy neighbor and resource contention
 
-Trong mô hình dùng chung, một tenant có tải lớn có thể ảnh hưởng tenant khác thông qua CPU, database connection, queue, cache, storage hoặc quota. Các biểu hiện:
+In shared models, a heavy-load tenant can degrade other tenants through CPU, database connections, queues, caches, storage, or quotas. Symptoms include:
 
-- Latency của tenant khác tăng.
-- Một tenant chiếm hết worker hoặc connection pool.
-- Rate limit áp dụng sai phạm vi.
-- Queue chung bị backlog.
-- Cache eviction làm giảm hiệu năng của tenant ít hoạt động.
-- Một tenant tạo dữ liệu lớn làm chậm report chung.
+- Latency spikes for other tenants.
+- One tenant exhausting workers or connection pools.
+- Rate limits applied at the wrong scope.
+- Shared queues building backlogs.
+- Cache evictions degrading performance for quieter tenants.
+- One tenant's large dataset slowing down shared reporting.
 
-Kiểm thử cần xem xét công bằng tài nguyên, giới hạn theo tenant và hành vi khi một tenant vượt quota.
+Testing must inspect resource fairness, per-tenant limits, and behavior when a tenant exceeds its quota.
 
-### 2.5. Sai lệch dữ liệu và quy tắc theo cấu hình
+### 2.5. Rule and data discrepancies by configuration
 
-Một cấu hình có thể làm thay đổi:
+Configuration can alter:
 
-- Cách tính thuế hoặc giá.
-- Quy tắc phê duyệt.
-- Ngày hết hạn hoặc timezone.
-- Currency và rounding.
-- Retention, export hoặc xóa dữ liệu.
-- Quy tắc thông báo.
-- Luồng nghiệp vụ và trạng thái.
+- Tax or pricing calculations.
+- Approval workflows.
+- Expiration dates or timezones.
+- Currencies and rounding.
+- Retention, export, or deletion behaviors.
+- Notification rules.
+- Business flows and state machines.
 
-Nếu test chỉ dùng cấu hình mặc định, lỗi có thể xuất hiện ở tenant có chính sách khác. Cần xác định cấu hình nào thay đổi logic nghiệp vụ và kiểm tra biên của từng quy tắc.
+If tests run solely with default configuration, defects emerge in tenants using alternative policies. Identify which configurations alter business logic and test boundary conditions of each rule.
 
-### 2.6. Rủi ro onboarding, offboarding và chuyển đổi tenant
+### 2.6. Onboarding, offboarding, and tenant transition risks
 
-Vòng đời tenant tạo nhiều trạng thái:
+Tenant lifecycles introduce multiple states:
 
-- Tạo tenant mới.
-- Khởi tạo cấu hình và dữ liệu mặc định.
-- Mời và gán người dùng.
-- Nâng cấp hoặc hạ cấp gói.
-- Tạm ngừng hoặc kích hoạt lại.
-- Chuyển vùng hoặc thay mô hình lưu trữ.
-- Xuất dữ liệu.
-- Xóa hoặc đóng tenant.
+- Provisioning a new tenant.
+- Initializing default configuration and seed data.
+- Inviting and assigning users.
+- Upgrading or downgrading plans.
+- Suspending or reactivating tenants.
+- Migrating regions or storage models.
+- Exporting data.
+- Deleting or closing a tenant.
 
-Cần kiểm tra dữ liệu, quyền, subscription, job nền và tích hợp trong từng chuyển trạng thái. Đặc biệt, offboarding phải xác minh dữ liệu được giữ, xuất hoặc xóa theo chính sách mà không ảnh hưởng tenant khác.
+Verify data, permissions, subscriptions, background jobs, and integrations across every state transition. In particular, offboarding must confirm data is retained, exported, or purged per policy without affecting other tenants.
 
-## 3. Xây dựng mô hình tenant và cấu hình làm cơ sở kiểm thử
+## 3. Modeling tenants and configurations as a testing foundation
 
-### 3.1. Lập hồ sơ tenant
+### 3.1. Profiling test tenants
 
-Mỗi tenant test nên có hồ sơ tối thiểu:
+Each test tenant should carry a minimal profile:
 
-| Thuộc tính | Nội dung |
+| Attribute | Contents |
 |---|---|
-| Tenant ID | Định danh ổn định, không trùng |
-| Tenant type | Loại tổ chức hoặc phân khúc |
-| Deployment model | Shared, schema riêng, database riêng hoặc dedicated |
-| Subscription | Gói dịch vụ và giới hạn |
-| Region | Khu vực hoặc data residency |
-| Locale | Ngôn ngữ, timezone, currency |
-| Feature set | Tính năng bật/tắt |
-| Policy | Quy tắc và quyền riêng |
-| Integrations | Nhà cung cấp hoặc endpoint |
-| Data profile | Quy mô, trạng thái và phân bố dữ liệu |
-| Lifecycle state | Active, suspended, trial, closing hoặc deleted |
-| Owner | Nhóm quản lý tenant test |
+| Tenant ID | Stable, unique identifier |
+| Tenant type | Organization type or segment |
+| Deployment model | Shared, separate schema, separate DB, or dedicated |
+| Subscription | Service plan and limits |
+| Region | Hosting region or data residency |
+| Locale | Language, timezone, currency |
+| Feature set | Enabled/disabled features |
+| Policy | Custom rules and permissions |
+| Integrations | Providers or endpoints |
+| Data profile | Data scale, states, and distribution |
+| Lifecycle state | Active, suspended, trial, closing, or deleted |
+| Owner | Team managing the test tenant |
 
-Không cần dùng dữ liệu khách hàng thật để tạo hồ sơ đại diện. Có thể dùng dữ liệu tổng hợp với cấu trúc và phân bố phù hợp.
+Real customer data is unnecessary to build representative profiles. Synthetic data with realistic structure and distribution suffices.
 
-### 3.2. Lập configuration profile
+### 3.2. Defining configuration profiles
 
-Cấu hình nên được gom thành profile có thể tái sử dụng, ví dụ:
+Configurations should be grouped into reusable profiles, for example:
 
-- Standard: cấu hình mặc định phổ biến.
-- Enterprise: nhiều người dùng, quyền phức tạp, tích hợp và quota lớn.
-- Restricted: giới hạn tính năng hoặc chính sách nghiêm ngặt.
-- Regional: timezone, locale, currency hoặc data residency riêng.
-- Custom: cấu hình đặc biệt có lý do nghiệp vụ.
+- Standard: common default configuration.
+- Enterprise: many users, complex permissions, integrations, and high quotas.
+- Restricted: capped features or strict policies.
+- Regional: specific timezone, locale, currency, or data residency.
+- Custom: special configurations backed by business justification.
 
-Tên profile chỉ là nhãn; cần ghi giá trị và quy tắc cụ thể. Hai tenant cùng profile có thể vẫn có khác biệt về dữ liệu, quyền hoặc tích hợp.
+Profile names are just labels; document exact values and rules. Two tenants sharing a profile may still differ in data, permissions, or integrations.
 
-### 3.3. Xác định nguồn sự thật của cấu hình
+### 3.3. Identifying configuration sources of truth
 
-Cần biết cấu hình được lấy từ đâu và có thứ tự ưu tiên thế nào:
+Know where configurations come from and their precedence order:
 
-1. Giá trị mặc định của sản phẩm.
-2. Cấu hình cấp môi trường hoặc nền tảng.
-3. Cấu hình cấp gói dịch vụ.
-4. Cấu hình riêng của tenant.
-5. Tùy chọn theo người dùng hoặc phiên.
-6. Override tạm thời có thời hạn.
+1. Product default values.
+2. Environment- or platform-level configuration.
+3. Subscription plan configuration.
+4. Tenant-specific configuration.
+5. User- or session-level preferences.
+6. Time-bound temporary overrides.
 
-Thứ tự thực tế phải được tài liệu hóa. Kiểm thử cần xác nhận giá trị cuối cùng có đúng với quy tắc ưu tiên, đặc biệt khi nhiều lớp cấu hình cùng đặt một thuộc tính.
+Actual precedence must be documented. Tests must confirm effective values match precedence rules, especially when multiple layers set the same property.
 
-### 3.4. Kiểm tra cấu hình hiệu lực
+### 3.4. Verifying effective configuration
 
-Không chỉ kiểm tra file hoặc bản ghi cấu hình đã lưu. Cần xác minh cấu hình hiệu lực mà ứng dụng thực sự sử dụng:
+Do not inspect only saved config files or database records. Verify the effective configuration actually used by the application:
 
-- API hoặc admin view trả về giá trị nào?
-- Feature flag được đánh giá theo tenant nào?
-- Cache cấu hình có được làm mới đúng không?
-- Instance khác nhau có cùng nhận giá trị không?
-- Thay đổi có được áp dụng ngay hay ở phiên mới?
-- Có audit record và version cấu hình không?
+- What values do APIs or admin views return?
+- Under which tenant are feature flags evaluated?
+- Are configuration caches refreshed properly?
+- Do different instances receive the same value?
+- Do changes take effect immediately or on the next session?
+- Are audit records and config versions created?
 
-Nếu cấu hình được cache, kiểm tra invalidation và thời gian lan truyền. Một tenant có thể thấy cấu hình mới ở một instance nhưng cấu hình cũ ở instance khác.
+If configurations are cached, verify invalidation and propagation delay. A tenant could otherwise observe new settings on one instance and stale settings on another.
 
-## 4. Thiết kế chiến lược bao phủ tenant
+## 4. Designing a tenant coverage strategy
 
-### 4.1. Không kiểm thử chỉ với một tenant
+### 4.1. Never test with only a single tenant
 
-Một tenant mẫu thường không đại diện cho các khác biệt về gói, quyền, dữ liệu và cấu hình. Tập tenant kiểm thử cần bao gồm các đặc trưng quan trọng, chẳng hạn:
+One sample tenant rarely represents differences in plans, permissions, data, and configurations. The test tenant set should cover key characteristics such as:
 
-- Tenant mới tạo với cấu hình mặc định.
-- Tenant lâu năm có dữ liệu lịch sử.
-- Tenant có nhiều user và role.
-- Tenant có cấu hình tùy chỉnh.
-- Tenant có quota thấp hoặc đã gần giới hạn.
-- Tenant bị tạm ngừng.
-- Tenant ở region hoặc locale khác.
-- Tenant dùng tích hợp ngoài.
-- Tenant dedicated hoặc hybrid nếu sản phẩm hỗ trợ.
+- Newly created tenant with default config.
+- Long-lived tenant with historical data.
+- Tenant with many users and roles.
+- Tenant with custom configuration.
+- Tenant with low quotas or near limits.
+- Suspended tenant.
+- Tenant in a different region or locale.
+- Tenant using external integrations.
+- Dedicated or hybrid tenant if supported.
 
-Chọn tenant theo đặc tính rủi ro, không theo tên hoặc thứ tự tạo.
+Select tenants by risk characteristics, not by name or creation order.
 
-### 4.2. Kiểm tra tenant isolation theo cặp
+### 4.2. Pairwise tenant isolation checks
 
-Với các thao tác nhạy cảm, dùng ít nhất hai tenant độc lập:
+For sensitive operations, use at least two independent tenants:
 
-- Tenant A tạo resource A.
-- Tenant B tạo resource B.
-- A chỉ thấy và thao tác được resource A.
-- B chỉ thấy và thao tác được resource B.
-- A thử truy cập resource B bằng ID trực tiếp.
-- B thử cập nhật hoặc xóa resource A.
-- Kiểm tra tìm kiếm, export, report, cache và file storage.
-- Xác minh audit ghi đúng tenant và actor.
+- Tenant A creates resource A.
+- Tenant B creates resource B.
+- A sees and manipulates only resource A.
+- B sees and manipulates only resource B.
+- A attempts to access resource B by direct ID.
+- B attempts to update or delete resource A.
+- Check search, exports, reports, caches, and file storage.
+- Confirm audit logs record the right tenant and actor.
 
-Nên kiểm tra cả trường hợp tenant ID bị thay đổi trong request, token có claim sai, resource ID được đoán và đường dẫn truy cập gián tiếp.
+Test tampered tenant IDs in requests, forged token claims, guessed resource IDs, and indirect access paths.
 
-### 4.3. Kiểm tra tenant context qua các ranh giới
+### 4.3. Verifying tenant context across boundaries
 
-Tenant context cần được giữ đúng khi đi qua:
+Tenant context must stay intact across:
 
-- API gateway.
-- Service-to-service call.
-- Message broker và event.
-- Background job và scheduler.
-- Cache.
-- Search index.
+- API gateways.
+- Service-to-service calls.
+- Message brokers and events.
+- Background jobs and schedulers.
+- Caches.
+- Search indexes.
 - File storage.
-- Data warehouse và reporting.
-- Webhook hoặc callback.
+- Data warehouses and reporting.
+- Webhooks or callbacks.
 
-Ví dụ, một event được phát từ tenant A cần mang tenant context đáng tin cậy và consumer phải dùng context đó khi đọc/ghi dữ liệu. Không nên tin một trường tenant ID tùy ý từ payload mà không xác thực nguồn và quyền.
+For example, an event emitted from tenant A must carry trustworthy tenant context, and consumers must rely on that context when reading/writing data. Never trust an arbitrary tenant ID field in a payload without verifying source and authority.
 
-### 4.4. Kiểm tra ranh giới tenant trong cache và tìm kiếm
+### 4.4. Checking tenant boundaries in caches and search
 
-Cache key thường cần chứa tenant scope nếu dữ liệu không chia sẻ. Test cần xác nhận:
+Cache keys generally need tenant scoping whenever data is not shared. Tests must confirm:
 
-- Cùng một key ở hai tenant không trả dữ liệu chéo.
-- Cache invalidation chỉ ảnh hưởng phạm vi phù hợp.
-- Search query luôn áp dụng tenant filter.
-- Facet, suggestion và autocomplete không tiết lộ dữ liệu khác.
-- Cache miss và fallback không bỏ qua tenant context.
-- Dữ liệu cũ không còn truy cập sau khi tenant bị khóa hoặc quyền thay đổi.
+- Identical keys in two tenants never return cross-tenant data.
+- Cache invalidation affects only the intended scope.
+- Search queries always apply tenant filters.
+- Facets, suggestions, and autocomplete never disclose other tenants' data.
+- Cache misses and fallbacks do not bypass tenant context.
+- Stale data becomes inaccessible once a tenant is locked or permissions change.
 
-### 4.5. Kiểm tra thao tác quản trị cấp nền tảng
+### 4.5. Testing platform-level administrative operations
 
-Một số vai trò có thể truy cập nhiều tenant để hỗ trợ hoặc vận hành. Cần xác định:
+Certain roles may access multiple tenants for support or operations. Clarify:
 
-- Vai trò nào được phép cross-tenant?
-- Cần lý do hoặc approval nào?
-- Có audit đầy đủ không?
-- Quyền có thời hạn không?
-- Có phân biệt support access và tenant owner không?
-- Giao diện và API có cùng enforce policy không?
+- Which roles permit cross-tenant access?
+- What justification or approval is required?
+- Is auditing complete?
+- Is access time-bounded?
+- Are support access and tenant owner roles separated?
+- Do UI and API enforce identical policies?
 
-Test phải xác nhận quyền cross-tenant chỉ hoạt động với vai trò được phê duyệt và không bị kế thừa ngoài ý muốn.
+Tests must confirm cross-tenant privileges work only for approved roles and are never inadvertently inherited.
 
-## 5. Thiết kế chiến lược bao phủ cấu hình
+## 5. Designing a configuration coverage strategy
 
-### 5.1. Xác định tham số cấu hình ảnh hưởng hành vi
+### 5.1. Identifying behavior-impacting parameters
 
-Không phải mọi setting đều cần tạo tổ hợp test. Phân loại:
+Not every setting warrants test permutations. Categorize them:
 
-- **Behavioral:** thay đổi logic hoặc kết quả nghiệp vụ.
-- **Access control:** thay đổi quyền hoặc khả năng sử dụng.
-- **Presentation:** thay đổi hiển thị, locale hoặc branding.
-- **Operational:** thay đổi timeout, retry, quota hoặc resource.
-- **Integration:** thay đổi endpoint, credential hoặc provider.
-- **Deployment:** thay đổi topology, region hoặc storage.
+- **Behavioral:** alters business logic or outcomes.
+- **Access control:** alters permissions or feature availability.
+- **Presentation:** alters display, locale, or branding.
+- **Operational:** alters timeouts, retries, quotas, or resources.
+- **Integration:** alters endpoints, credentials, or providers.
+- **Deployment:** alters topology, regions, or storage.
 
-Ưu tiên tham số có thể thay đổi kết quả, ranh giới bảo mật hoặc khả năng vận hành.
+Prioritize parameters capable of changing business outcomes, security boundaries, or operability.
 
-### 5.2. Kiểm tra giá trị mặc định, tùy chỉnh và biên
+### 5.2. Testing defaults, customizations, and boundaries
 
-Với mỗi setting quan trọng, kiểm tra:
+For each critical setting, check:
 
-- Không được cấu hình: hệ thống dùng default đúng không?
-- Giá trị hợp lệ tối thiểu và tối đa.
-- Giá trị ngoài miền hoặc sai định dạng.
-- Giá trị null, rỗng hoặc bị thiếu nếu được phép.
-- Hai setting xung đột.
-- Thay đổi khi tenant đang hoạt động.
-- Giá trị cũ sau nâng cấp.
-- Giá trị bị ghi đè bởi lớp cấu hình khác.
+- Unconfigured: does the system apply the right default?
+- Minimum and maximum valid values.
+- Out-of-range or malformed values.
+- Null, empty, or missing values if allowed.
+- Two conflicting settings.
+- Changes made while a tenant is active.
+- Legacy values post-upgrade.
+- Values overridden by another configuration layer.
 
-Ví dụ, với session timeout, cần kiểm tra default, tenant override, giới hạn tối thiểu/tối đa và hiệu lực trên các instance. Không chỉ xác nhận admin UI lưu được giá trị.
+For instance, with session timeouts, verify the default, tenant overrides, min/max bounds, and enforcement across instances—not merely that the admin UI saves the value.
 
-### 5.3. Kiểm tra tương tác giữa cấu hình
+### 5.3. Testing interactions between configurations
 
-Hai setting riêng lẻ có thể đúng nhưng kết hợp lại gây lỗi. Ví dụ:
+Two settings valid individually can fail when combined. Examples:
 
-- Feature flag bật nhưng gói dịch vụ không có entitlement.
-- Locale và currency không tương thích quy tắc tính tiền.
-- Retry cao kết hợp timeout thấp gây tải tăng.
-- Quota thấp kết hợp batch job lớn gây xử lý dở dang.
-- Region và data residency khiến service định tuyến sai.
-- Role override xung đột với policy mặc định.
+- Feature flag enabled while subscription plan lacks entitlement.
+- Locale and currency incompatible with pricing rules.
+- High retries paired with low timeouts amplifying load.
+- Low quota paired with large batch jobs leaving partial states.
+- Region and data residency causing service misrouting.
+- Role overrides conflicting with default policies.
 
-Xác định các cặp hoặc nhóm cấu hình có quan hệ logic và kiểm thử tương tác. Không cần kiểm tra mọi tổ hợp ngẫu nhiên nếu không có khả năng kết hợp thực tế.
+Identify logically coupled configuration pairs or groups and test their interactions. Random permutations unlikely to occur in practice are unnecessary.
 
-### 5.4. Feature flag và entitlement
+### 5.4. Feature flags and entitlements
 
-Phân biệt:
+Distinguish clearly:
 
-- Feature flag: bật/tắt triển khai hoặc thử nghiệm tính năng.
-- Entitlement: quyền tenant được sử dụng tính năng theo gói hoặc hợp đồng.
-- Authorization: người dùng cụ thể có quyền thực hiện thao tác hay không.
+- Feature flag: toggles rollout or experimentation of a capability.
+- Entitlement: tenant right to use a capability per plan or contract.
+- Authorization: whether a specific user holds permission to perform an action.
 
-Một tính năng chỉ nên hoạt động khi tất cả điều kiện liên quan đều thỏa mãn. Test cần bao phủ flag bật/tắt, entitlement có/không, role được phép/không được phép và trạng thái tenant.
+A feature should operate only when all relevant conditions hold. Tests must cover flag on/off, entitlement present/absent, role permitted/denied, and tenant state.
 
-Ví dụ, flag bật toàn hệ thống không được làm tenant chưa mua gói có thể sử dụng tính năng trả phí.
+For example, enabling a global flag must never grant unentitled tenants access to paid features.
 
-## 6. Chọn tổ hợp kiểm thử khi số chiều lớn
+## 6. Selecting test combinations when dimensions explode
 
-### 6.1. Vì sao không thể brute-force mọi tổ hợp?
+### 6.1. Why brute-forcing all combinations is impossible
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- 4 gói dịch vụ.
-- 5 region.
-- 3 locale.
-- 6 nhóm feature flag.
-- 4 role.
-- 3 mô hình triển khai.
+- 4 subscription plans.
+- 5 regions.
+- 3 locales.
+- 6 feature flag groups.
+- 4 roles.
+- 3 deployment models.
 
-Số tổ hợp lý thuyết là tích của các chiều này và có thể lên đến hàng nghìn hoặc nhiều hơn. Khi thêm tenant lifecycle, dữ liệu và tích hợp, số trường hợp tăng rất nhanh.
+Theoretical combinations equal the product of these dimensions—thousands or more. Adding tenant lifecycle, data, and integrations causes counts to explode rapidly.
 
-Chạy toàn bộ tổ hợp thường không khả thi. Cần phân tích quan hệ và chọn tập đại diện có mục tiêu.
+Running all permutations is usually infeasible. Analyze relationships and select a targeted representative subset.
 
 ### 6.2. Equivalence partitioning
 
-Chia giá trị thành các nhóm có hành vi tương đương theo quy tắc. Ví dụ, gói dịch vụ có thể chia thành:
+Group values exhibiting equivalent behavior under rules. For instance, subscription plans might partition into:
 
-- Không có entitlement.
-- Có entitlement cơ bản.
-- Có entitlement nâng cao.
-- Gói tùy chỉnh.
+- No entitlement.
+- Basic entitlement.
+- Advanced entitlement.
+- Custom plan.
 
-Chọn đại diện từ mỗi nhóm, sau đó bổ sung giá trị biên và ngoại lệ. Không nên coi hai tenant tương đương chỉ vì cùng subscription nếu họ khác region, policy hoặc integration có liên quan.
+Pick representatives from each partition, adding boundary values and exceptions. Do not treat two tenants as equivalent merely for sharing a subscription if they differ in relevant regions, policies, or integrations.
 
-### 6.3. Pairwise và combinatorial testing
+### 6.3. Pairwise and combinatorial testing
 
-Pairwise testing chọn tập tổ hợp sao cho mỗi cặp giá trị của các tham số xuất hiện ít nhất một lần. Cách này hữu ích khi nhiều lỗi phát sinh từ tương tác hai chiều.
+Pairwise testing picks a subset of combinations such that every pair of parameter values appears at least once. This works well because many defects stem from two-way interactions.
 
-Ví dụ các chiều:
+Example dimensions:
 
 - Plan: Basic, Enterprise.
 - Region: APAC, EU.
 - Locale: vi-VN, en-US.
 - Feature: Enabled, Disabled.
 
-Pairwise có thể giảm số trường hợp so với kiểm tra toàn bộ tổ hợp. Tuy nhiên, pairwise không bảo đảm phát hiện lỗi chỉ xuất hiện khi ba hoặc nhiều điều kiện kết hợp. Với rủi ro cao, cần kiểm thử t-way cao hơn hoặc tổ hợp cụ thể theo kiến thức miền.
+Pairwise shrinks test cases compared to exhaustive testing. However, pairwise does not guarantee catching defects triggered when three or more conditions coincide. For high-risk areas, apply higher t-way coverage or explicit domain-informed combinations.
 
-### 6.4. Risk-based combination
+### 6.4. Risk-based combinations
 
-Chọn tổ hợp dựa trên:
+Select combinations based on:
 
-- Mức hậu quả nếu sai.
-- Tần suất sử dụng.
-- Độ phổ biến của cấu hình.
-- Số lượng tenant bị ảnh hưởng.
-- Độ phức tạp của tương tác.
-- Lịch sử lỗi.
-- Mức độ khác biệt giữa môi trường.
-- Khả năng phát hiện và phục hồi.
+- Consequence severity if wrong.
+- Usage frequency.
+- Configuration prevalence.
+- Number of affected tenants.
+- Interaction complexity.
+- Defect history.
+- Degree of divergence across environments.
+- Detectability and recoverability.
 
-Một tổ hợp hiếm nhưng có thể làm lộ dữ liệu giữa region cần được ưu tiên hơn một tổ hợp hiếm chỉ làm sai màu giao diện.
+A rare combination capable of leaking cross-region data outranks a rare combination causing a minor UI color glitch.
 
-### 6.5. Bộ tenant và cấu hình đại diện
+### 6.5. Representative tenant and configuration set
 
-Có thể tạo một ma trận tối thiểu:
+A minimal matrix might look like:
 
-| Profile | Đặc trưng | Mục tiêu chính |
+| Profile | Characteristics | Primary focus |
 |---|---|---|
-| T1 Standard | Gói phổ biến, default config | Hành vi cơ bản |
-| T2 Enterprise | Nhiều user, role và quota lớn | Phân quyền, tải và quản trị |
-| T3 Restricted | Entitlement hạn chế, quota thấp | Deny path và giới hạn |
-| T4 Regional | Locale, timezone, data residency riêng | Định dạng, định tuyến và dữ liệu |
-| T5 Customized | Override và integration riêng | Cấu hình tùy chỉnh và hợp đồng |
-| T6 Lifecycle | Tenant suspended hoặc closing | Trạng thái vòng đời và quyền |
+| T1 Standard | Common plan, default config | Core baseline behavior |
+| T2 Enterprise | Many users, roles, high quotas | Permissions, load, administration |
+| T3 Restricted | Limited entitlements, low quotas | Deny paths and limits |
+| T4 Regional | Specific locale, timezone, data residency | Formatting, routing, data placement |
+| T5 Customized | Overrides and custom integrations | Custom configs and contracts |
+| T6 Lifecycle | Suspended or closing tenant | Lifecycle states and permissions |
 
-Đây là profile minh họa. Chọn profile thực tế theo kiến trúc và phân khúc được hỗ trợ; không cần tạo tenant cho mọi tổ hợp nếu có thể kiểm tra setting bằng fixture hoặc môi trường cô lập.
+These are illustrative profiles. Choose real profiles matching supported architecture and segments; dedicated tenants need not exist for every combination when settings can be verified via fixtures or isolated environments.
 
-## 7. Kiểm thử phân quyền và bảo mật nhiều tenant
+## 7. Testing multi-tenant authorization and security
 
-### 7.1. Ma trận actor–tenant–resource–action
+### 7.1. Actor–tenant–resource–action matrix
 
-Mỗi kiểm tra quyền cần xác định bốn yếu tố:
+Each permission check should specify four elements:
 
-- Actor: người dùng hoặc service account.
-- Tenant context: tenant đang được xác thực.
-- Resource: tài nguyên và tenant owner của nó.
-- Action: read, create, update, delete, export hoặc administer.
+- Actor: user or service account.
+- Tenant context: authenticated tenant.
+- Resource: target resource and its owning tenant.
+- Action: read, create, update, delete, export, or administer.
 
-Ví dụ:
+Example:
 
-| Actor | Tenant context | Resource | Action | Kết quả mong đợi |
+| Actor | Tenant context | Resource | Action | Expected outcome |
 |---|---|---|---|---|
-| User A | Tenant A | Resource A | Read | Allow nếu role có quyền |
+| User A | Tenant A | Resource A | Read | Allow if role permits |
 | User A | Tenant A | Resource B | Read | Deny |
-| Admin A | Tenant A | Resource B | Update | Deny nếu không có quyền nền tảng |
-| Platform support | Support context được phê duyệt | Resource B | Read | Allow có audit và phạm vi |
+| Admin A | Tenant A | Resource B | Update | Deny unless platform privilege exists |
+| Platform support | Approved support context | Resource B | Read | Allow with audit and scoped access |
 | Suspended user | Tenant A | Resource A | Update | Deny |
 
-Cần kiểm tra cả API trực tiếp và giao diện. Nếu API từ chối nhưng UI hiển thị dữ liệu nhạy cảm từ cache, vẫn là lỗi.
+Verify both direct API calls and UI views. If the API denies access yet the UI renders cached sensitive data, it remains a defect.
 
-### 7.2. Tenant context đáng tin cậy
+### 7.2. Trustworthy tenant context
 
-Tenant context có thể được lấy từ token, session, host/domain, header hoặc routing layer. Cần xác định nguồn có thẩm quyền và cách xác minh:
+Tenant context may derive from tokens, sessions, hosts/domains, headers, or routing layers. Identify authoritative sources and validation rules:
 
-- Client không thể tự chọn tenant tùy ý.
-- Token được phát hành cho đúng tenant.
-- Tenant claim được xác minh và không bị thay đổi.
-- Session không bị tái sử dụng giữa tenant.
-- Host/domain mapping đúng.
-- Service-to-service identity mang context đúng.
-- Background job không dùng tenant context mặc định sai.
+- Clients cannot arbitrarily pick a tenant.
+- Tokens are issued for the exact tenant.
+- Tenant claims are verified and tamper-resistant.
+- Sessions cannot be reused across tenants.
+- Host/domain mappings are accurate.
+- Service-to-service identities propagate accurate context.
+- Background jobs never default to a wrong tenant context.
 
-Không nên tin tenant ID do request body cung cấp nếu chưa kiểm tra actor có quyền với tenant đó.
+Never trust a tenant ID supplied in a request body without verifying the actor's authority over that tenant.
 
-### 7.3. Kiểm tra dữ liệu phụ và kênh rò rỉ
+### 7.3. Checking secondary data and leakage channels
 
-Ngoài API chính, kiểm tra:
+Beyond primary APIs, inspect:
 
-- Export CSV/PDF.
-- Search và autocomplete.
-- Notification và email.
-- Attachment và file download.
-- Audit log.
-- Analytics và dashboard.
-- Cache và CDN.
-- Error message.
-- URL, metadata và object storage.
-- Backup và restore theo tenant.
+- CSV/PDF exports.
+- Search and autocomplete.
+- Notifications and emails.
+- Attachments and file downloads.
+- Audit logs.
+- Analytics and dashboards.
+- Caches and CDNs.
+- Error messages.
+- URLs, metadata, and object storage.
+- Per-tenant backups and restores.
 
-Rò rỉ có thể xuất hiện trong metadata, tên file hoặc thông báo dù nội dung chính đã được lọc.
+Leaks can hide in metadata, filenames, or error text even when primary payloads are filtered.
 
-### 7.4. Kiểm tra lifecycle và thu hồi quyền
+### 7.4. Testing lifecycle and permission revocation
 
-Khi user bị xóa khỏi tenant hoặc tenant bị suspended:
+When a user is removed from a tenant or a tenant is suspended:
 
-- Token và session cũ còn hiệu lực không?
-- API có từ chối request mới không?
-- Job đang chạy có tiếp tục ghi dữ liệu không?
-- Cache quyền có được invalidated không?
-- Link chia sẻ hoặc file download còn truy cập được không?
-- Audit và lịch sử được giữ theo policy không?
+- Do old tokens and sessions remain valid?
+- Do APIs reject new requests?
+- Do in-flight jobs keep writing data?
+- Are permission caches invalidated?
+- Do shared links or file downloads remain accessible?
+- Are audits and history retained per policy?
 
-Cần xác định độ trễ cho phép giữa thay đổi quyền và hiệu lực thực tế. Test nên bao gồm ngay sau thay đổi và sau thời gian cache/propagation được quy định.
+Define acceptable propagation delay between permission changes and actual enforcement. Tests should verify both immediately after changes and after the specified cache/propagation window.
 
-## 8. Kiểm thử dữ liệu, migration và vòng đời tenant
+## 8. Testing data, migrations, and tenant lifecycles
 
-### 8.1. Dữ liệu cô lập và dữ liệu chia sẻ
+### 8.1. Isolated versus shared data
 
-Phân loại:
+Categorize data into:
 
-- Dữ liệu riêng của tenant.
-- Dữ liệu danh mục dùng chung.
-- Dữ liệu tham chiếu toàn nền tảng.
-- Dữ liệu được chia sẻ có kiểm soát.
-- Dữ liệu tổng hợp hoặc ẩn danh.
-- Metadata vận hành.
+- Tenant-private data.
+- Shared catalog data.
+- Platform-wide reference data.
+- Controllably shared data.
+- Aggregated or anonymized data.
+- Operational metadata.
 
-Với mỗi loại, xác định ai được đọc/ghi, nơi lưu, cách phân vùng và retention. Test phải xác nhận dữ liệu dùng chung không vô tình cho phép truy cập vào dữ liệu riêng.
+For each type, define who reads/writes, storage location, partitioning, and retention. Tests must verify shared data never inadvertently opens access to private data.
 
 ### 8.2. Tenant provisioning
 
-Khi tạo tenant mới, kiểm tra:
+When creating a new tenant, check:
 
-- Tenant ID duy nhất và được cấp đúng.
-- Default config đúng theo plan và region.
-- Schema/database hoặc partition được tạo nếu cần.
-- Role và owner ban đầu đúng.
-- Entitlement được khởi tạo.
-- Quota và billing context chính xác.
-- Audit record được ghi.
-- Tenant chỉ hoạt động khi các thành phần cần thiết sẵn sàng.
+- Tenant ID is unique and properly issued.
+- Default config matches plan and region.
+- Schemas/databases or partitions are created if needed.
+- Initial roles and owner are accurate.
+- Entitlements are initialized.
+- Quotas and billing context are accurate.
+- Audit records are logged.
+- Tenant becomes active only once required components are ready.
 
-Kiểm tra provisioning thất bại giữa chừng, retry và chạy lại. Quy trình cần idempotent để không tạo tenant hoặc tài nguyên trùng.
+Test mid-provisioning failures, retries, and re-runs. Provisioning should be idempotent to prevent duplicate tenants or resources.
 
-### 8.3. Nâng cấp, hạ cấp và thay đổi cấu hình
+### 8.3. Upgrades, downgrades, and configuration changes
 
-Khi plan hoặc cấu hình đổi:
+When plans or configurations change:
 
-- Tính năng nào được bật hoặc tắt?
-- Dữ liệu hiện có được giữ hay chuyển đổi?
-- User đang dùng tính năng bị ảnh hưởng thế nào?
-- Quota vượt mức được xử lý ra sao?
-- Có job nền cần dừng hoặc tiếp tục không?
-- Các instance có nhận cấu hình nhất quán không?
-- Có audit và khả năng khôi phục cấu hình không?
+- Which features enable or disable?
+- Is existing data retained or transformed?
+- How are active users of affected features handled?
+- How is over-quota data handled?
+- Must any background jobs pause or continue?
+- Do all instances adopt the updated config consistently?
+- Are audit trails and config rollback supported?
 
-Hạ cấp không nên âm thầm xóa dữ liệu nếu chính sách chỉ yêu cầu chặn tạo mới. Cần xác định rõ hành vi với dữ liệu vượt quota và quyền đã cấp.
+Downgrades should not silently wipe data if policy only requires blocking new creation. Clarify behavior for over-quota data and previously granted permissions.
 
-### 8.4. Migration theo tenant
+### 8.4. Per-tenant migrations
 
-Migration có thể chạy toàn hệ thống hoặc từng tenant. Cần kiểm tra:
+Migrations may run system-wide or tenant by tenant. Verify:
 
-- Tenant nào đã migrate và tenant nào chưa?
-- Có thể chạy lại an toàn không?
-- Một tenant lỗi có chặn tất cả tenant không?
-- Có giới hạn tốc độ để tránh ảnh hưởng tải chung không?
-- Có thể pause/resume theo checkpoint không?
-- Schema cũ và mới có thể cùng tồn tại trong giai đoạn chuyển tiếp không?
-- Báo cáo tiến độ và lỗi có phân tách theo tenant không?
+- Which tenants migrated and which have not?
+- Can migrations re-run safely?
+- Does one failing tenant block all others?
+- Is rate limiting applied to protect shared load?
+- Can migrations pause/resume via checkpoints?
+- Can old and new schemas coexist during transition?
+- Are progress and error reports broken down by tenant?
 
-Với migration hàng loạt, cần kiểm tra cả tenant lớn, tenant nhỏ, tenant có dữ liệu bất thường và tenant đang suspended nếu quy trình hỗ trợ.
+For bulk migrations, test large tenants, small tenants, tenants with anomalous data, and suspended tenants if supported by the process.
 
-### 8.5. Offboarding và xóa tenant
+### 8.5. Offboarding and tenant deletion
 
-Kiểm tra:
+Verify:
 
-- Ai có quyền yêu cầu đóng tenant?
-- Có thời gian chờ hoặc export trước xóa không?
-- Dữ liệu nào được xóa, lưu trữ hoặc giữ vì nghĩa vụ?
-- Backup và replica xử lý thế nào?
-- Cache, search index, file và queue có được dọn đúng không?
-- Tenant ID có bị tái sử dụng không?
-- Xóa một tenant có ảnh hưởng dữ liệu dùng chung hoặc tenant khác không?
+- Who holds permission to request tenant closure?
+- Is there a grace period or pre-deletion export?
+- Which data is deleted, archived, or retained for legal obligations?
+- How are backups and replicas handled?
+- Are caches, search indexes, files, and queues cleaned properly?
+- Can tenant IDs ever be reused?
+- Does deleting one tenant affect shared data or other tenants?
 
-Cần xác minh xóa theo tenant scope và kiểm tra không còn đường truy cập ngoài ý muốn sau khi hoàn tất.
+Verify deletion by tenant scope and confirm zero unintended access paths remain afterward.
 
-## 9. Kiểm thử quota, hiệu năng và tính công bằng tài nguyên
+## 9. Testing quotas, performance, and resource fairness
 
-### 9.1. Quota và rate limit theo tenant
+### 9.1. Per-tenant quotas and rate limits
 
-Kiểm tra:
+Verify:
 
-- Giới hạn request theo tenant.
-- Dung lượng lưu trữ.
-- Số user hoặc project tối đa.
-- Số job đồng thời.
-- Giới hạn API provider.
-- Quota theo gói và override.
-- Hành vi ở ngay dưới, đúng tại và vượt giới hạn.
-- Reset quota theo chu kỳ và timezone.
+- Per-tenant request limits.
+- Storage capacity.
+- Maximum users or projects.
+- Concurrent jobs.
+- Provider API limits.
+- Plan-based quotas and overrides.
+- Behavior just below, right at, and above limits.
+- Quota resets by cycle and timezone.
 
-Đảm bảo một tenant vượt quota không làm các tenant khác bị từ chối sai. Thông báo giới hạn cần chính xác và không tiết lộ dữ liệu tenant khác.
+Ensure one tenant exceeding quota never causes false rejections for others. Limit messages must be accurate and avoid exposing other tenants' details.
 
 ### 9.2. Noisy-neighbor testing
 
-Tạo tải có kiểm soát từ một tenant và quan sát tenant còn lại:
+Apply controlled load from one tenant while observing others:
 
-1. Thiết lập baseline cho tenant A và B.
-2. Chạy tải bình thường trên cả hai.
-3. Tăng tải tenant A đến ngưỡng hoặc vượt quota.
-4. Đo latency, error rate và resource của B.
-5. Xác minh rate limit, queue isolation hoặc scheduling policy.
-6. Giảm tải A và quan sát phục hồi.
+1. Establish baselines for tenants A and B.
+2. Run normal load on both.
+3. Ramp tenant A load up to or beyond its quota.
+4. Measure latency, error rates, and resource consumption of B.
+5. Verify rate limits, queue isolation, or scheduling policies.
+6. Reduce A's load and observe recovery.
 
-Không nên chỉ đo tổng throughput toàn hệ thống. Cần có metric theo tenant hoặc cách phân tách đủ tin cậy để thấy tác động chéo.
+Do not measure system-wide aggregate throughput alone. Capture per-tenant metrics or reliable segmentation to reveal cross-tenant impact.
 
-### 9.3. Kiểm tra fairness và isolation tài nguyên
+### 9.3. Testing resource fairness and isolation
 
-Tùy kiến trúc, có thể kiểm tra:
+Depending on architecture, inspect:
 
-- Connection pool có giới hạn theo tenant hoặc workload không?
-- Một tenant có thể chiếm hết worker không?
-- Queue có phân vùng hoặc cơ chế ưu tiên không?
-- Cache có quota hoặc eviction policy phù hợp không?
-- Autoscaling có bị một tenant kích hoạt quá mức không?
-- Storage và bandwidth có giới hạn riêng không?
+- Are connection pools bounded per tenant or workload?
+- Can one tenant monopolize all workers?
+- Are queues partitioned or prioritized?
+- Do caches have appropriate quotas or eviction policies?
+- Can one tenant trigger excessive autoscaling?
+- Do storage and bandwidth have dedicated limits?
 
-Fairness không nhất thiết có nghĩa chia đều tuyệt đối. Nó phải phù hợp với gói dịch vụ, hợp đồng và chính sách ưu tiên đã công bố.
+Fairness does not necessarily mean strictly equal shares. It must align with published service plans, contracts, and priority policies.
 
-### 9.4. Kiểm thử dữ liệu quy mô khác nhau
+### 9.4. Testing across data scales
 
-Chọn tenant có:
+Select tenants with:
 
-- Dữ liệu nhỏ và mới.
-- Dữ liệu lớn hoặc lịch sử dài.
-- Phân bố lệch.
-- Nhiều quan hệ và attachment.
-- Nhiều user đồng thời.
-- Số lượng event hoặc job lớn.
+- Small, fresh datasets.
+- Large datasets or deep history.
+- Skewed distributions.
+- Dense relationships and attachments.
+- High concurrent users.
+- Large volumes of events or jobs.
 
-Kiểm tra truy vấn, export, report, migration và cleanup ở quy mô đại diện. Dữ liệu nhỏ của tenant test mặc định không chứng minh hiệu năng với tenant lớn.
+Test queries, exports, reports, migrations, and cleanup at representative scale. Small data in default test tenants does not prove performance for enterprise tenants.
 
-## 10. Kiểm thử locale, region và tích hợp theo tenant
+## 10. Testing per-tenant locales, regions, and integrations
 
-### 10.1. Locale và timezone
+### 10.1. Locale and timezone
 
-Với tenant ở khu vực khác nhau, xác minh:
+For tenants across regions, confirm:
 
-- Ngày giờ hiển thị theo timezone đã chọn.
-- Timestamp lưu trữ và chuyển đổi đúng.
-- DST và ranh giới ngày nếu region có áp dụng.
-- Currency và rounding.
-- Định dạng số, địa chỉ và tên.
-- Ngôn ngữ thông báo và email.
-- Lịch làm việc hoặc ngày nghỉ nếu có.
+- Dates and times display in selected timezones.
+- Timestamps store and convert accurately.
+- DST and day boundaries where applicable.
+- Currency and rounding.
+- Number, address, and name formatting.
+- Notification and email languages.
+- Working calendars or holidays, if applicable.
 
-Không suy ra timezone chỉ từ ngôn ngữ. Một tenant có thể dùng ngôn ngữ tiếng Việt nhưng hoạt động ở múi giờ khác.
+Never infer timezone solely from language. A Vietnamese-speaking tenant may operate in a completely different timezone.
 
-### 10.2. Data residency và region routing
+### 10.2. Data residency and region routing
 
-Nếu dữ liệu phải lưu ở khu vực xác định, kiểm tra:
+When data must reside in a designated region, verify:
 
-- Tenant được định tuyến đến region đúng.
-- Dữ liệu chính, backup, log và file có tuân thủ phạm vi.
-- Replication có theo policy.
-- Service-to-service call không chuyển dữ liệu sai region.
-- Failover có giữ ràng buộc residency không.
-- Export và support access có được kiểm soát.
+- Tenants route to the right region.
+- Primary data, backups, logs, and files honor residency boundaries.
+- Replication complies with policy.
+- Service-to-service calls do not ship data to wrong regions.
+- Failover preserves residency constraints.
+- Exports and support access remain controlled.
 
-Cần phân biệt vị trí xử lý, lưu trữ, backup và telemetry. Một database nằm đúng region không đủ chứng minh toàn bộ dữ liệu của tenant không đi ra ngoài khu vực.
+Distinguish processing location, storage location, backup location, and telemetry. A database placed in the right region does not prove all tenant data stays within that boundary.
 
-### 10.3. Tích hợp riêng theo tenant
+### 10.3. Tenant-specific integrations
 
-Tenant có thể cấu hình endpoint, credential hoặc mapping riêng. Test cần xác minh:
+Tenants may configure custom endpoints, credentials, or mappings. Tests must confirm:
 
-- Credential thuộc đúng tenant và có phạm vi tối thiểu.
-- Request được gửi đến đúng endpoint.
-- Retry và timeout không gây giao dịch trùng.
-- Webhook xác thực đúng nguồn.
-- Lỗi của tích hợp tenant A không ảnh hưởng tenant B.
-- Secret rotation không làm lộ hoặc dùng chéo credential.
-- Sandbox và production config không bị nhầm.
+- Credentials belong to the right tenant with minimal scope.
+- Requests route to the right endpoint.
+- Retries and timeouts avoid duplicate transactions.
+- Webhooks authenticate sources accurately.
+- Integration failures in tenant A do not disrupt tenant B.
+- Secret rotation neither leaks nor cross-wires credentials.
+- Sandbox and production configs are never mixed up.
 
-Khi một provider chung phục vụ nhiều tenant, cần kiểm tra mapping tenant–account–credential và giới hạn quota riêng.
+When a shared provider serves multiple tenants, verify tenant–account–credential mappings and per-tenant quota limits.
 
-## 11. Quản lý ma trận kiểm thử và tự động hóa
+## 11. Managing test matrices and automation
 
-### 11.1. Ma trận tenant–configuration–test
+### 11.1. Tenant–configuration–test matrix
 
-Một ma trận có thể ghi:
+A matrix can record:
 
-| Tenant profile | Plan | Region | Feature | Role | Test focus |
+| Tenant profile | Plan | Region | Features | Roles | Test focus |
 |---|---|---|---|---|---|
-| T1 | Standard | APAC | Default | Member/Admin | Luồng cơ bản |
-| T2 | Enterprise | EU | Advanced | Multi-role | Quyền, data residency, quota |
-| T3 | Restricted | APAC | Limited | Read-only | Deny path và entitlement |
-| T4 | Custom | US | Custom flags | Tenant admin | Override và integration |
-| T5 | Suspended | APAC | Disabled | Former member | Thu hồi quyền và lifecycle |
+| T1 | Standard | APAC | Default | Member/Admin | Core flows |
+| T2 | Enterprise | EU | Advanced | Multi-role | Permissions, data residency, quotas |
+| T3 | Restricted | APAC | Limited | Read-only | Deny paths and entitlements |
+| T4 | Custom | US | Custom flags | Tenant admin | Overrides and integrations |
+| T5 | Suspended | APAC | Disabled | Former member | Permission revocation and lifecycle |
 
-Không nhất thiết mọi test chạy trên mọi dòng. Ma trận phải chỉ ra test nào cần chạy ở profile nào và vì sao.
+Not every test must run on every row. The matrix must indicate which tests run on which profiles and why.
 
-### 11.2. Tách test dùng chung và test đặc thù
+### 11.2. Separating shared versus specialized tests
 
-Có thể tổ chức:
+Organize suites into:
 
 - Shared tenant contract tests.
 - Tenant isolation tests.
@@ -676,210 +676,210 @@ Có thể tổ chức:
 - Plan/entitlement tests.
 - Region/locale tests.
 - Tenant lifecycle tests.
-- Noisy-neighbor và quota tests.
+- Noisy-neighbor and quota tests.
 - Dedicated deployment tests.
 
-Tách nhóm giúp chọn test theo thay đổi và giảm việc chạy toàn bộ suite không cần thiết.
+Splitting groups supports change-targeted selection and avoids unnecessary full-suite runs.
 
-### 11.3. Parameterize thay vì nhân bản test
+### 11.3. Parameterize instead of duplicating tests
 
-Với hành vi chung, dùng test data hoặc profile parameterized để chạy cùng một test trên nhiều tenant/cấu hình. Lợi ích:
+For shared behavior, use parameterized test data or profiles to run the same test across multiple tenants/configurations. Benefits:
 
-- Giảm duplicate test logic.
-- Giữ assertion nhất quán.
-- Dễ thêm profile.
-- Dễ so sánh kết quả.
+- Reduces duplicate test logic.
+- Keeps assertions consistent.
+- Simplifies adding new profiles.
+- Makes comparing outcomes straightforward.
 
-Tuy nhiên, không ép mọi biến thể vào một test chung nếu setup hoặc oracle khác nhau đáng kể. Các hành vi đặc thù cần test riêng để thể hiện quy tắc rõ ràng.
+However, do not force every variant into one shared test if setup or oracles differ substantially. Specialized behaviors deserve dedicated tests to keep rules clear.
 
-### 11.4. Tạo tenant và dữ liệu cô lập cho từng test run
+### 11.4. Creating isolated tenants and data per test run
 
-Test automation cần tránh trạng thái chia sẻ gây nhiễu:
+Automated tests must avoid shared mutable state causing interference:
 
-- Tạo tenant hoặc namespace riêng cho run khi phù hợp.
-- Dùng ID duy nhất và seed xác định.
-- Không dùng chung tài khoản admin nếu có thể tránh.
-- Dọn dữ liệu theo tenant scope.
-- Xử lý cleanup khi test fail giữa chừng.
-- Không để test song song thay đổi cùng một cấu hình.
-- Ghi tenant ID, profile và config version vào report.
+- Spin up dedicated tenants or namespaces per run where feasible.
+- Use unique IDs and deterministic seeds.
+- Avoid sharing admin accounts where preventable.
+- Clean up data within tenant scope.
+- Handle cleanup when tests fail mid-execution.
+- Prevent parallel tests from mutating the same configuration.
+- Record tenant ID, profile, and config version in reports.
 
-Cleanup phải được kiểm tra để không xóa dữ liệu của tenant khác. Với test cần giữ bằng chứng, lưu artifact trước khi dọn.
+Verify cleanup routines so they never wipe another tenant's data. For tests retaining evidence, capture artifacts prior to cleanup.
 
-### 11.5. Chạy test theo phạm vi thay đổi
+### 11.5. Scoping tests by change impact
 
-Khi một thay đổi chỉ ảnh hưởng một nhóm cấu hình, có thể chọn test liên quan. Nhưng nếu thay đổi nằm ở tenant context, authorization, cache hoặc shared library, cần mở rộng sang nhiều profile và đường đi.
+When a change affects only a narrow config group, select related tests. However, if a change touches tenant context, authorization, caching, or shared libraries, expand coverage across multiple profiles and execution paths.
 
-Quy tắc lựa chọn nên dựa trên dependency và rủi ro, không chỉ dựa vào tên thư mục hoặc nhãn tenant.
+Selection rules should rely on dependencies and risk rather than folder names or tenant labels alone.
 
-## 12. Kiểm soát thay đổi cấu hình và rollout
+## 12. Controlling configuration changes and rollouts
 
-### 12.1. Version hóa cấu hình
+### 12.1. Versioning configuration
 
-Cần có cách nhận diện:
+Track:
 
-- Version hoặc revision cấu hình.
-- Ai thay đổi và khi nào.
-- Giá trị cũ và mới.
-- Phạm vi tenant áp dụng.
-- Lý do và approval.
-- Kết quả validation.
-- Cách rollback hoặc khôi phục.
+- Configuration version or revision.
+- Author and timestamp of change.
+- Old and new values.
+- Target tenant scope.
+- Reason and approval.
+- Validation results.
+- Rollback or recovery procedure.
 
-Nếu cấu hình thay đổi mà không có version, khó xác định test run nào đã dùng giá trị nào.
+Without configuration versioning, reproducing which values a past test run used becomes difficult.
 
-### 12.2. Kiểm tra rollout theo tenant
+### 12.2. Testing per-tenant rollouts
 
-Khi bật tính năng theo tenant hoặc cohort:
+When toggling features by tenant or cohort:
 
-- Tenant nào được chọn?
-- Điều kiện chọn có đúng không?
-- Có tenant bị bật ngoài danh sách không?
-- Có thể dừng hoặc đảo flag nhanh không?
-- Có theo dõi metric theo cohort không?
-- Tenant có cấu hình đặc biệt có bị bỏ sót không?
+- Which tenants are selected?
+- Are targeting rules accurate?
+- Are any unintended tenants enabled?
+- Can the flag be halted or reversed rapidly?
+- Are metrics tracked per cohort?
+- Were custom-configured tenants inadvertently missed?
 
-Canary theo tenant cần chọn nhóm đủ đại diện và có khả năng giới hạn tác động. Không nên chỉ chọn tenant nội bộ nếu hành vi khách hàng khác đáng kể.
+Tenant-based canaries should select a representative cohort with bounded blast radius. Avoid picking only internal tenants if customer behavior differs meaningfully.
 
-### 12.3. Thay đổi cấu hình khi hệ thống đang chạy
+### 12.3. Runtime configuration updates
 
-Kiểm tra:
+Verify:
 
-- Thay đổi có hiệu lực tức thì hay ở request/session tiếp theo?
-- Các instance có nhận cùng revision không?
-- Cache được invalidated đúng không?
-- Request đang chạy xử lý theo config cũ hay mới?
-- Có race condition khi đổi nhiều setting liên quan không?
-- Rollback cấu hình có khôi phục đúng trạng thái không?
+- Do changes apply immediately or on the next request/session?
+- Do all instances receive the same revision?
+- Are caches invalidated properly?
+- Do in-flight requests execute under old or new config?
+- Are there race conditions when toggling multiple coupled settings?
+- Does config rollback restore expected state cleanly?
 
-Cần xác định hành vi nhất quán khi cấu hình cập nhật giữa chừng. Với thay đổi có thể ảnh hưởng dữ liệu, cân nhắc áp dụng theo từng tenant và có checkpoint.
+Specify consistency behavior when configurations update mid-flight. For data-impacting changes, consider per-tenant rollout with checkpoints.
 
-## 13. Báo cáo kết quả và đánh giá mức sẵn sàng
+## 13. Reporting results and assessing readiness
 
-### 13.1. Báo cáo theo profile và rủi ro
+### 13.1. Reporting by profile and risk
 
-Không chỉ báo tổng số test pass. Cần thể hiện:
+Report more than total passing test counts. Show:
 
-- Tenant profile và config version đã kiểm tra.
-- Những profile chưa được kiểm tra.
-- Kết quả isolation và authorization.
-- Các cấu hình có hành vi khác nhau.
-- Quota, performance và noisy-neighbor results.
-- Migration và lifecycle evidence.
-- Lỗi theo severity/priority.
-- Giới hạn do mock, môi trường hoặc dữ liệu.
-- Rủi ro còn lại và owner.
+- Tested tenant profiles and config versions.
+- Untested profiles.
+- Isolation and authorization outcomes.
+- Configurations exhibiting distinct behaviors.
+- Quota, performance, and noisy-neighbor outcomes.
+- Migration and lifecycle evidence.
+- Defects by severity/priority.
+- Limitations from mocks, environments, or data.
+- Residual risks and owners.
 
-### 13.2. Tránh kết luận từ tenant mẫu
+### 13.2. Avoid generalizing from a sample tenant
 
-Nếu chỉ kiểm thử tenant Standard ở APAC, không nên kết luận hệ thống đã được xác minh cho Enterprise ở EU hoặc tenant dedicated. Báo cáo cần ghi rõ profile được đại diện và khoảng trống.
+Testing only a Standard tenant in APAC does not prove the system works for Enterprise in EU or dedicated tenants. Reports must state exactly which profiles are represented and where gaps lie.
 
-Có thể đưa ra kết luận theo phạm vi: “Hành vi chung đã được kiểm tra trên các profile T1, T2 và T3; cấu hình tích hợp riêng của T4 chưa được xác minh.” Đây là kết luận rõ hơn một câu “multi-tenant tests passed”.
+Write scoped conclusions: “Shared behavior was verified across profiles T1, T2, and T3; T4's custom integration configuration remains unverified.” This is far clearer than “multi-tenant tests passed.”
 
-### 13.3. Quality gate đặc thù
+### 13.3. Domain-specific quality gates
 
-Một gate cho hệ thống multi-tenant có thể yêu cầu:
+A gate for multi-tenant systems may require:
 
-- Không có lỗi cross-tenant access.
-- Các role và entitlement trọng yếu được xác minh.
-- Cấu hình mặc định và override quan trọng đúng.
-- Migration và provisioning không ảnh hưởng tenant khác.
-- Quota và isolation tài nguyên đạt mục tiêu.
-- Các region hoặc data residency bắt buộc được kiểm tra.
-- Không có tenant profile quan trọng bị bỏ qua mà không có quyết định rủi ro.
-- Artifact và config version có thể truy vết.
+- Zero cross-tenant access defects.
+- Key roles and entitlements verified.
+- Critical default and override settings accurate.
+- Migrations and provisioning leave other tenants unaffected.
+- Quotas and resource isolation meet targets.
+- Required regions or data residency constraints verified.
+- No critical tenant profile skipped without an explicit risk decision.
+- Artifacts and config versions traceable.
 
-Điều kiện cụ thể phải theo yêu cầu sản phẩm, hợp đồng và chính sách bảo mật.
+Exact criteria must follow product requirements, contracts, and security policies.
 
-## 14. Ví dụ tổng hợp: thay đổi feature flag cho tenant Enterprise
+## 14. Comprehensive example: changing a feature flag for Enterprise tenants
 
-Giả sử tính năng báo cáo nâng cao được bật cho tenant Enterprise ở một số region. Thay đổi lần này bổ sung một flag mới và nâng giới hạn export.
+Suppose advanced reporting is enabled for Enterprise tenants in selected regions. This change adds a new flag and raises export limits.
 
-### 14.1. Các chiều cần đánh giá
+### 14.1. Dimensions to evaluate
 
 - Tenant plan: Standard, Enterprise.
 - Region: APAC, EU.
 - Flag: Enabled, Disabled.
 - Role: Tenant Admin, Analyst, Member.
-- Quota: dưới, sát và vượt giới hạn.
-- Data size: nhỏ và lớn.
+- Quota: below, near, and exceeding limit.
+- Data size: small and large.
 
-### 14.2. Rủi ro chính
+### 14.2. Key risks
 
-- Tenant Standard truy cập được tính năng chưa có entitlement.
-- Member có quyền export vượt policy.
-- Flag bật nhầm tenant hoặc sai region.
-- Export chứa dữ liệu tenant khác.
-- Quota mới gây tải hoặc làm đầy storage.
-- Cấu hình cũ không có flag mới nhận default sai.
-- Cache cấu hình giữa các instance không nhất quán.
+- Standard tenants access an unentitled feature.
+- Members export beyond policy limits.
+- Flag enables on wrong tenants or wrong regions.
+- Exports include another tenant's data.
+- Raised quotas overload shared systems or fill storage.
+- Legacy configurations lacking the new flag receive wrong defaults.
+- Config caches diverge across running instances.
 
-### 14.3. Tập kiểm thử đại diện
+### 14.3. Representative test set
 
-| Trường hợp | Cấu hình | Kết quả cần xác minh |
+| Case | Configuration | Outcome to verify |
 |---|---|---|
-| A | Enterprise, APAC, flag on, Admin | Có thể dùng báo cáo trong quota |
-| B | Standard, APAC, flag on nhưng không entitlement | Bị từ chối theo policy |
-| C | Enterprise, EU, flag on, Analyst | Chỉ truy cập dữ liệu tenant và region được phép |
-| D | Enterprise, flag off | Tính năng không khả dụng |
-| E | Enterprise, flag on, Member | Quyền export bị giới hạn |
-| F | Enterprise, export vượt quota | Từ chối rõ ràng, không tạo dữ liệu dở dang |
-| G | Tenant khác cố truy cập export ID | Bị từ chối |
-| H | Thay đổi flag khi nhiều instance chạy | Cấu hình hiệu lực nhất quán theo quy tắc |
+| A | Enterprise, APAC, flag on, Admin | Can use reports within quota |
+| B | Standard, APAC, flag on but no entitlement | Denied per policy |
+| C | Enterprise, EU, flag on, Analyst | Accesses only permitted tenant and region data |
+| D | Enterprise, flag off | Feature unavailable |
+| E | Enterprise, flag on, Member | Export privileges restricted |
+| F | Enterprise, export exceeds quota | Rejected cleanly without partial artifacts |
+| G | Another tenant tries accessing export ID | Denied |
+| H | Toggle flag across multiple running instances | Effective config stays consistent per rules |
 
-Bổ sung test noisy-neighbor nếu export có thể chiếm tài nguyên dùng chung.
+Add noisy-neighbor tests if exports can monopolize shared resources.
 
-### 14.4. Điều kiện chấp nhận
+### 14.4. Acceptance criteria
 
-- Không có truy cập chéo tenant hoặc vượt role.
-- Entitlement và flag được áp dụng đúng.
-- Export tuân thủ quota và region policy.
-- Cấu hình hiệu lực có thể truy vết.
-- Các trường hợp lỗi không tạo artifact hoặc job dở dang ngoài dự kiến.
-- Các profile quan trọng có bằng chứng.
-- Rủi ro của tổ hợp chưa kiểm tra được ghi rõ trước rollout.
+- Zero cross-tenant or privilege-escalation access.
+- Entitlements and flags enforced accurately.
+- Exports respect quota and region policies.
+- Effective configuration is traceable.
+- Failure cases leave no unexpected partial artifacts or jobs.
+- Critical profiles have supporting evidence.
+- Risks for untested combinations are documented prior to rollout.
 
-## 15. Những sai lầm thường gặp
+## 15. Common pitfalls
 
-1. **Chỉ dùng một tenant mẫu:** bỏ sót khác biệt về plan, role, region và lifecycle.
-2. **Coi tenant ID là cơ chế bảo mật:** không kiểm tra enforcement ở API, cache, storage và job nền.
-3. **Chỉ kiểm tra UI:** bỏ qua request trực tiếp và service-to-service.
-4. **Không kiểm tra cross-tenant negative path:** chỉ chứng minh tenant đọc được dữ liệu của chính mình.
-5. **Tin tenant context từ client:** cho phép request giả mạo tenant.
-6. **Bỏ qua cache và search:** dữ liệu có thể rò rỉ ngoài database.
-7. **Không phân biệt feature flag với entitlement:** tenant không có gói vẫn truy cập tính năng.
-8. **Kiểm thử mọi tổ hợp máy móc:** tốn tài nguyên mà không tập trung rủi ro.
-9. **Dùng pairwise như bảo đảm đầy đủ:** bỏ qua lỗi cần tương tác ba hoặc nhiều chiều.
-10. **Không kiểm tra giá trị mặc định và override:** tenant mới hoặc cấu hình cũ nhận hành vi sai.
-11. **Không kiểm tra tenant lớn và noisy neighbor:** bỏ sót ảnh hưởng tài nguyên chéo.
-12. **Bỏ qua provisioning và offboarding:** dữ liệu, quyền hoặc tài nguyên còn sót.
-13. **Không version hóa cấu hình:** khó tái hiện kết quả và điều tra drift.
-14. **Dùng dữ liệu chung cho test song song:** tạo xung đột hoặc cleanup nhầm tenant.
-15. **Kết luận toàn hệ thống từ một profile:** mở rộng kết luận vượt quá bằng chứng.
-16. **Không kiểm tra migration theo từng tenant:** một tenant lỗi có thể làm dừng hoặc làm sai cả batch.
+1. **Using only one sample tenant:** misses differences across plans, roles, regions, and lifecycles.
+2. **Treating tenant IDs as security:** skips enforcement checks at APIs, caches, storage, and background jobs.
+3. **Testing only the UI:** overlooks direct requests and service-to-service calls.
+4. **Omitting cross-tenant negative paths:** proves only that a tenant reads its own data.
+5. **Trusting client-supplied tenant context:** enables forged tenant requests.
+6. **Ignoring caches and search:** data can leak outside the primary database.
+7. **Conflating feature flags with entitlements:** unentitled tenants access paid capabilities.
+8. **Testing every combination mechanically:** wastes resources without targeting risk.
+9. **Treating pairwise as complete assurance:** misses defects requiring three- or multi-way interactions.
+10. **Skipping defaults and overrides:** new tenants or legacy configs receive wrong behavior.
+11. **Ignoring large tenants and noisy neighbors:** misses cross-tenant resource contention.
+12. **Skipping provisioning and offboarding:** leaves orphaned data, permissions, or resources behind.
+13. **Not versioning configuration:** makes reproducing results and diagnosing drift hard.
+14. **Sharing mutable data in parallel tests:** creates conflicts or accidental cross-tenant cleanup.
+15. **Extrapolating system-wide readiness from one profile:** stretches conclusions beyond evidence.
+16. **Skipping per-tenant migration checks:** a single bad tenant can halt or corrupt an entire batch.
 
-## 16. Checklist điều chỉnh chiến lược cho hệ thống nhiều tenant và nhiều cấu hình
+## 16. Checklist for adapting strategy to multi-tenant and multi-configuration systems
 
-- [ ] Mô hình tenant và mô hình triển khai được xác định rõ.
-- [ ] Ranh giới dữ liệu, quyền và tài nguyên của từng tenant được mô tả.
-- [ ] Các chiều cấu hình có ảnh hưởng hành vi được liệt kê.
-- [ ] Nguồn sự thật, thứ tự ưu tiên và version cấu hình được xác định.
-- [ ] Có tenant profile đại diện cho gói, region, role, quota và lifecycle.
-- [ ] Hành vi chung và hành vi riêng theo tenant được phân biệt.
-- [ ] Có kiểm tra positive và negative cho tenant isolation.
-- [ ] Tenant context được xác minh qua API, event, job, cache, search và storage.
-- [ ] Role, entitlement và feature flag được kiểm tra độc lập và kết hợp.
-- [ ] Giá trị mặc định, override, giá trị biên và xung đột cấu hình được kiểm tra.
-- [ ] Tổ hợp được chọn theo equivalence, pairwise hoặc rủi ro có căn cứ.
-- [ ] Tổ hợp nhiều chiều có rủi ro cao được kiểm tra sâu hơn khi cần.
-- [ ] Dữ liệu và fixture được cô lập theo test run hoặc tenant scope.
-- [ ] Provisioning, upgrade, downgrade, suspension và offboarding được kiểm tra.
-- [ ] Migration và cleanup được xác minh theo tenant.
-- [ ] Quota, rate limit và noisy-neighbor behavior được đo theo tenant.
-- [ ] Locale, timezone, region và data residency được kiểm tra.
-- [ ] Tích hợp riêng theo tenant có credential và endpoint đúng.
-- [ ] Cấu hình rollout, cache propagation và rollback được xác minh.
-- [ ] Báo cáo nêu rõ profile đã kiểm tra, profile chưa kiểm tra và rủi ro còn lại.
-- [ ] Quality gate có điều kiện rõ cho isolation, entitlement, migration và cấu hình trọng yếu.
+- [ ] Tenant model and deployment models are clearly defined.
+- [ ] Data, permission, and resource boundaries per tenant are documented.
+- [ ] Behavior-impacting configuration dimensions are listed.
+- [ ] Sources of truth, precedence order, and config versions are defined.
+- [ ] Representative tenant profiles cover plans, regions, roles, quotas, and lifecycles.
+- [ ] Shared behavior and tenant-specific behavior are distinguished.
+- [ ] Positive and negative tenant isolation checks exist.
+- [ ] Tenant context is verified across APIs, events, jobs, caches, search, and storage.
+- [ ] Roles, entitlements, and feature flags are tested individually and combined.
+- [ ] Defaults, overrides, boundaries, and conflicting settings are tested.
+- [ ] Combinations are chosen via equivalence partitioning, pairwise, or justified risk.
+- [ ] High-risk multi-dimensional combinations receive deeper testing when needed.
+- [ ] Data and fixtures are isolated per test run or tenant scope.
+- [ ] Provisioning, upgrades, downgrades, suspension, and offboarding are verified.
+- [ ] Migrations and cleanup are verified per tenant.
+- [ ] Quotas, rate limits, and noisy-neighbor behavior are measured per tenant.
+- [ ] Locales, timezones, regions, and data residency are tested.
+- [ ] Tenant-specific integrations use accurate credentials and endpoints.
+- [ ] Config rollouts, cache propagation, and rollbacks are verified.
+- [ ] Reports clearly state tested profiles, untested profiles, and residual risks.
+- [ ] Quality gates define clear rules for isolation, entitlements, migrations, and key configs.
 
-Điều chỉnh chiến lược cho hệ thống nhiều tenant và nhiều cấu hình đòi hỏi kiểm thử vượt ra ngoài tenant mặc định và luồng thành công phổ biến. Khi tenant được mô hình hóa rõ, cấu hình được version hóa, ranh giới dữ liệu và quyền được kiểm tra theo cả chiều cho phép lẫn từ chối, còn tổ hợp được chọn theo rủi ro, nhóm có thể tạo bằng chứng đại diện mà vẫn kiểm soát chi phí. Điều quan trọng là mọi kết luận phải nêu đúng profile và cấu hình đã được xác minh, đồng thời chỉ rõ khoảng trống còn lại trước khi mở rộng triển khai.
+Adapting strategy for multi-tenant and multi-configuration systems requires testing beyond default tenants and common happy paths. When tenants are modeled clearly, configurations are versioned, data and permission boundaries are tested for both allow and deny cases, and combinations are risk-selected, teams obtain representative evidence while keeping costs controlled. Above all, conclusions must state the exact verified profiles and configs while surfacing remaining gaps prior to broader rollout.

@@ -1,77 +1,77 @@
-# Cache, proxy và intermediary ảnh hưởng đến security
+# How Caches, Proxies, and Intermediaries Affect Security
 
-## 1. Vì sao cache và intermediary là một phần của mô hình bảo mật?
+## 1. Why Are Caches and Intermediaries Part of the Security Model?
 
-Một API hiếm khi giao tiếp trực tiếp từ client đến ứng dụng. Request có thể đi qua CDN, reverse proxy, load balancer, API gateway, WAF, service mesh và nhiều cache trước khi tới application service. Response cũng có thể được lưu, biến đổi, nén, giải nén, chuyển tiếp hoặc phục vụ lại bởi các thành phần này.
+An API rarely communicates directly from client to application. Requests often traverse CDNs, reverse proxies, load balancers, API gateways, WAFs, service meshes, and multiple caches before reaching the application service. Responses can also be stored, transformed, compressed, decompressed, forwarded, or re-served by these components.
 
-Mỗi intermediary có thể thay đổi cách hệ thống hiểu danh tính người gọi, địa chỉ đích, scheme, đường dẫn, header, trạng thái kết nối và nội dung response. Cache còn có thể trả dữ liệu đã lưu mà không gọi lại ứng dụng. Vì vậy, một quyết định phân quyền đúng ở application vẫn có thể bị vô hiệu hóa nếu cache phục vụ nhầm response của người dùng khác; một giới hạn theo IP có thể sai nếu proxy chuyển tiếp địa chỉ không đáng tin; một WAF có thể kiểm tra request theo cách khác với backend và tạo ra lỗ hổng parsing.
+Each intermediary can alter how the system perceives the caller's identity, target address, scheme, path, headers, connection state, and response payload. Caches can also serve stored data without invoking the application at all. Consequently, a sound authorization check in application code can still be defeated if a cache serves another user's response; IP-based rate limits can fail if a proxy forwards untrusted addresses; and a WAF may inspect a request differently from the backend, creating parsing vulnerabilities.
 
-Các rủi ro thường gặp gồm:
+Common risks include:
 
-- Dữ liệu cá nhân, token hoặc response theo tenant bị lưu trong shared cache rồi phục vụ cho người khác.
-- Cache key thiếu một tham số quan trọng, khiến hai request khác nhau nhận cùng một response.
-- Kẻ tấn công đầu độc cache bằng Host, header hoặc tham số không được đưa vào cache key.
-- Proxy ghi đè hoặc tin nhầm Forwarded, X-Forwarded-For, X-Forwarded-Proto hay Host, làm sai IP nguồn, scheme hoặc địa chỉ ứng dụng tin cậy.
-- CDN, WAF và backend diễn giải độ dài body, đường dẫn hoặc header khác nhau, tạo request smuggling hoặc bypass kiểm soát.
-- TLS chỉ được bảo vệ đến proxy đầu tiên, trong khi đoạn mạng nội bộ sau đó truyền dữ liệu nhạy cảm không được mã hóa.
-- Proxy tự retry một request có side effect, khiến đơn hàng, giao dịch hoặc thông báo được thực hiện nhiều lần.
+- Personal data, tokens, or tenant-specific responses stored in a shared cache and served to other users.
+- Cache keys missing a critical parameter, causing two distinct requests to receive the same response.
+- Attackers poisoning caches via `Host`, headers, or parameters excluded from the cache key.
+- Proxies overwriting or mistakenly trusting `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, or `Host`, corrupting the source IP, scheme, or trusted application host.
+- CDNs, WAFs, and backends interpreting body length, paths, or headers differently, enabling request smuggling or control bypasses.
+- TLS terminating at the first proxy while subsequent internal network hops carry sensitive data unencrypted.
+- Proxies automatically retrying a request with side effects, causing orders, transactions, or notifications to execute multiple times.
 
-Trong thiết kế bảo mật API, cần lập bản đồ toàn bộ đường đi của request và response. Với mỗi hop, xác định dữ liệu nào được tin cậy, thành phần nào có quyền sửa header, cache nào được phép lưu dữ liệu, và kiểm soát nào phải được thực thi lại ở phía ứng dụng.
+In API security design, map the entire path of both requests and responses. At every hop, define which data is trusted, which component has authority to modify headers, which caches are allowed to store data, and which controls must be re-enforced by the application.
 
-## 2. Các loại intermediary và ranh giới tin cậy
+## 2. Types of Intermediaries and Trust Boundaries
 
-| Thành phần | Vai trò thường gặp | Rủi ro bảo mật cần xét |
+| Component | Common Role | Security Risks to Evaluate |
 |---|---|---|
-| Forward proxy | Đại diện client truy cập mạng ngoài | Rò rỉ thông tin xác thực, kiểm soát đích đến và nhật ký truy cập |
-| Reverse proxy | Nhận request công khai và chuyển đến backend | Tin sai Host/Forwarded header, path rewrite, TLS termination |
-| Load balancer | Phân phối request tới nhiều instance | Sai affinity, retry trùng, lộ địa chỉ backend, giới hạn không đồng nhất |
-| CDN / edge cache | Phân phối nội dung gần client và cache response | Rò rỉ response cá nhân, cache poisoning, cache key thiếu |
-| API gateway | Định tuyến, xác thực sơ bộ, quota và chuyển đổi protocol | Chính sách khác application, header bị sửa hoặc bỏ qua |
-| WAF | Phát hiện hoặc chặn request đáng ngờ | Khác biệt parser với backend, false negative/positive, bypass |
-| Service mesh / sidecar | Mã hóa, định tuyến và quan sát traffic nội bộ | Danh tính workload sai, policy lệch giữa các service |
-| Browser cache | Lưu response phía client | Dữ liệu nhạy cảm tồn tại trên thiết bị dùng chung hoặc sau logout |
+| Forward proxy | Acts on behalf of clients to access external networks | Credential leakage, destination control, and access logging |
+| Reverse proxy | Receives public requests and forwards them to backends | Trusting spoofed Host/Forwarded headers, path rewrites, TLS termination |
+| Load balancer | Distributes requests across instances | Affinity mismatches, duplicate retries, backend address disclosure, inconsistent limits |
+| CDN / edge cache | Serves content near clients and caches responses | Personal response leakage, cache poisoning, incomplete cache keys |
+| API gateway | Routing, preliminary auth, quotas, and protocol translation | Policy drift from application, headers modified or dropped |
+| WAF | Detects or blocks suspicious requests | Parser differentials with backend, false negatives/positives, bypasses |
+| Service mesh / sidecar | Encrypts, routes, and observes internal traffic | Incorrect workload identity, policy mismatch across services |
+| Browser cache | Stores responses on the client side | Sensitive data persisting on shared devices or after logout |
 
-Không phải intermediary nào cũng đáng tin như nhau. CDN có thể là bên thứ ba; proxy nội bộ có thể do nhóm khác vận hành; thiết bị của người dùng có thể bị chia sẻ hoặc bị kiểm soát. Hãy xác định rõ:
+Not all intermediaries deserve equal trust. A CDN may be operated by a third party; an internal proxy may be managed by another team; user devices may be shared or compromised. Clarify:
 
-1. Ai vận hành thành phần và ai có quyền thay đổi cấu hình?
-2. Thành phần có thể đọc body, cookie, Authorization hoặc dữ liệu cá nhân không?
-3. Nó có thể thêm, sửa, xóa header hay thay đổi đường dẫn không?
-4. Nó có lưu request/response, log body hoặc tạo bản sao dữ liệu không?
-5. Backend xác thực được intermediary bằng cách nào: mạng riêng, mTLS, workload identity hay chữ ký?
-6. Khi thành phần lỗi hoặc bị bỏ qua, backend có còn thực thi xác thực, phân quyền và giới hạn tài nguyên không?
+1. Who operates the component and who has permission to change its configuration?
+2. Can the component read bodies, cookies, `Authorization`, or personal data?
+3. Can it add, modify, or strip headers or rewrite paths?
+4. Does it store requests/responses, log bodies, or create copies of data?
+5. How does the backend authenticate the intermediary: private network, mTLS, workload identity, or cryptographic signatures?
+6. If the component fails or is bypassed, does the backend still enforce authentication, authorization, and resource limits?
 
-Mô hình tin cậy nên thể hiện cả các hop bên ngoài và nội bộ. Không coi một request là đáng tin chỉ vì nó đến từ địa chỉ IP private hoặc từ một subnet của cluster.
+The trust model must cover both external and internal hops. Never treat a request as trustworthy merely because it arrives from a private IP address or a cluster subnet.
 
-## 3. HTTP cache hoạt động như thế nào?
+## 3. How HTTP Caching Works
 
-HTTP cache lưu một response để có thể dùng lại cho request phù hợp trong tương lai. Cache có thể ở browser, reverse proxy, CDN hoặc gateway. Việc response có được lưu và có thể dùng lại hay không phụ thuộc method, status, header điều khiển cache, validator và chính sách riêng của cache.
+An HTTP cache stores responses so they can be reused for matching future requests. Caches can live in browsers, reverse proxies, CDNs, or gateways. Whether a response can be stored and reused depends on the method, status code, cache-control headers, validators, and the cache's own policy.
 
-Một cache thường thực hiện các bước:
+A cache typically follows these steps:
 
-1. Xác định cache key từ request, thường bắt đầu bằng method và target URI; các header được nêu trong Vary có thể bổ sung vào khóa.
-2. Tìm response đã lưu phù hợp với cache key.
-3. Kiểm tra response còn fresh hay đã stale dựa trên freshness lifetime và tuổi response.
-4. Nếu còn fresh và được phép dùng lại, trả response đã lưu.
-5. Nếu stale, có thể gửi conditional request tới origin bằng If-None-Match hoặc If-Modified-Since.
-6. Nếu origin trả 304 Not Modified, cache có thể dùng body đã lưu và cập nhật metadata; nếu origin trả response mới, cache cập nhật bản lưu theo chính sách.
+1. Compute a cache key from the request, usually starting with the method and target URI; headers listed in `Vary` may extend the key.
+2. Look up a stored response matching the cache key.
+3. Check whether the response is fresh or stale based on freshness lifetime and response age.
+4. If fresh and allowed for reuse, return the stored response.
+5. If stale, optionally send a conditional request to the origin using `If-None-Match` or `If-Modified-Since`.
+6. If the origin returns `304 Not Modified`, the cache may reuse the stored body and update metadata; if the origin returns a new response, the cache updates its entry per policy.
 
-Điểm quan trọng về bảo mật: khi cache trả response, application có thể không được gọi. Do đó, kiểm tra quyền chỉ nằm trong code của application không đủ để bảo vệ một response đã được cache. Cache key và chỉ thị cache phải bảo đảm response chỉ được dùng lại trong đúng phạm vi danh tính và ngữ cảnh.
+Critical security point: when a cache serves a response, the application may not be called at all. Therefore, permission checks inside application code alone cannot protect a cached response. Cache keys and cache directives must ensure responses are only reused within the exact identity and context scope.
 
-### 3.1 Phân biệt các chỉ thị Cache-Control
+### 3.1 Distinguishing Cache-Control Directives
 
-| Chỉ thị | Ý nghĩa | Lưu ý bảo mật |
+| Directive | Meaning | Security Notes |
 |---|---|---|
-| no-store | Cache tuân thủ không được lưu request/response tương ứng | Dùng cho dữ liệu nhạy cảm cần tránh lưu ở cache; không xóa bản sao đã lưu trước đó |
-| no-cache | Có thể lưu nhưng phải xác thực lại trước khi dùng lại | Không đồng nghĩa với “không lưu” |
-| private | Response chỉ dành cho private cache, không dành cho shared cache | Hữu ích cho response cá nhân có thể cache ở browser |
-| public | Cho phép shared cache lưu response trong những điều kiện phù hợp | Không dùng tùy tiện cho dữ liệu phụ thuộc người dùng |
-| max-age=N | Freshness lifetime tối đa theo giây cho cache | Chọn thời gian phù hợp với độ nhạy và tốc độ thay đổi dữ liệu |
-| s-maxage=N | Freshness lifetime cho shared cache; ưu tiên hơn max-age tại shared cache | Cần kiểm soát CDN/reverse proxy có dùng shared cache |
-| must-revalidate | Khi stale, phải xác thực lại trước khi dùng lại | Hạn chế dùng response cũ khi không liên hệ được origin |
-| proxy-revalidate | Yêu cầu shared cache xác thực lại response stale | Áp dụng cho shared cache |
-| no-transform | Cấm intermediary biến đổi nội dung khi chỉ thị được tuân thủ | Hữu ích khi biến đổi nội dung có thể làm hỏng chữ ký hoặc kiểm soát toàn vẹn |
+| `no-store` | Compliant caches must not store the request or response | Use for sensitive data that must never be cached; does not purge previously stored copies |
+| `no-cache` | May store, but must revalidate with origin before reuse | Does not mean "do not store" |
+| `private` | Response is only for a private cache, not a shared cache | Useful for personal responses cacheable in the user's browser |
+| `public` | Allows shared caches to store the response under appropriate conditions | Do not use carelessly for user-dependent data |
+| `max-age=N` | Maximum freshness lifetime in seconds | Choose duration based on sensitivity and data change rate |
+| `s-maxage=N` | Freshness lifetime for shared caches; overrides `max-age` on shared caches | Carefully audit CDNs/reverse proxies using shared caches |
+| `must-revalidate` | Once stale, must revalidate before reuse | Prevents serving stale responses when the origin is unreachable |
+| `proxy-revalidate` | Requires shared caches to revalidate stale responses | Applies to shared caches |
+| `no-transform` | Prohibits compliant intermediaries from altering payload content | Useful when transformations could break signatures or integrity checks |
 
-Ví dụ response không nên được lưu:
+Example of a response that must not be stored:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -79,7 +79,7 @@ Cache-Control: no-store
 Content-Type: application/json
 ~~~
 
-Ví dụ response cá nhân được phép cache riêng ở browser nhưng không ở shared cache:
+Example of a personal response cacheable privately in the browser but not in shared caches:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -88,7 +88,7 @@ Vary: Accept-Language
 Content-Type: application/json
 ~~~
 
-Ví dụ response công khai có thể được CDN cache trong thời gian ngắn:
+Example of a public response safely cacheable by a CDN for a short duration:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -97,123 +97,123 @@ ETag: "catalog-v42"
 Content-Type: application/json
 ~~~
 
-Các ví dụ chỉ minh họa. Chính sách thực tế phải xét dữ liệu, danh tính, khả năng thay đổi, cấu hình CDN và hợp đồng dịch vụ. no-store là chỉ thị cho cache tuân thủ HTTP; nó không thể ngăn mọi thành phần độc hại, công cụ debug hoặc hệ thống log cố ý sao chép dữ liệu.
+These examples are illustrative. Real policies must consider data sensitivity, identity, volatility, CDN behavior, and service contracts. `no-store` is a directive for HTTP-compliant caches; it cannot stop malicious actors, debugging tools, or logging systems from deliberately copying data.
 
-### 3.2 no-cache khác no-store
+### 3.2 `no-cache` vs. `no-store`
 
-Hai chỉ thị thường bị nhầm lẫn:
+These two directives are frequently confused:
 
-- Cache-Control: no-cache cho phép cache lưu response nhưng buộc phải xác thực lại trước khi dùng response đó.
-- Cache-Control: no-store yêu cầu cache không lưu response.
+- `Cache-Control: no-cache` allows a cache to store the response, but forces revalidation before reusing it.
+- `Cache-Control: no-store` instructs the cache not to store the response at all.
 
-Nếu response chứa thông tin cá nhân hoặc bí mật mà không muốn browser hay shared cache lưu lại, hãy dùng no-store. Nếu muốn browser giữ bản sao nhưng phải hỏi server trước mỗi lần dùng lại, có thể cân nhắc no-cache kết hợp validator và kiểm tra quyền phù hợp.
+If a response contains personal data or secrets that neither browsers nor shared caches should store, use `no-store`. If you want the browser to retain a copy while checking with the server before every reuse, `no-cache` combined with validators and proper authorization checks may be considered.
 
-Không nên chỉ dựa vào tên chỉ thị để suy ra chính sách. Hãy kiểm tra cả header thực tế sau khi qua CDN/gateway, vì intermediary có thể ghi đè, gộp hoặc loại bỏ header.
+Do not infer policy solely from directive names in application code. Inspect the actual headers after traversing CDNs and gateways, since intermediaries can overwrite, merge, or strip headers.
 
-## 4. Phân loại dữ liệu trước khi bật cache
+## 4. Classifying Data Before Enabling Caching
 
-Không phải mọi response đều có cùng yêu cầu bảo mật. Có thể phân loại như sau:
+Not every response shares the same security requirements. Responses can be classified as follows:
 
-| Loại response | Ví dụ | Chính sách khởi điểm |
+| Response Type | Examples | Starting Policy |
 |---|---|---|
-| Công khai, không cá nhân hóa | Danh mục công khai, metadata phiên bản | Có thể dùng shared cache với TTL và validator |
-| Công khai nhưng thay đổi thường xuyên | Tỷ giá hiển thị, trạng thái công khai | TTL ngắn, revalidation hoặc purge có kiểm soát |
-| Cá nhân hóa | Hồ sơ người dùng, giỏ hàng, lịch sử giao dịch | Thường dùng private; cân nhắc no-store tùy độ nhạy |
-| Nhạy cảm | Token, dữ liệu thanh toán, hồ sơ định danh | no-store; kiểm soát cả log và bản sao tại intermediary |
-| Nội dung theo tenant | Báo cáo, cấu hình, dữ liệu dự án | Không đưa vào shared cache trừ khi khóa phân vùng tenant được chứng minh an toàn |
-| Response lỗi có ngữ cảnh | 401, 403, 404, 429 | Tránh cache chung nếu kết quả phụ thuộc principal, quota hoặc trạng thái hiện tại |
+| Public, non-personalized | Public catalog, version metadata | Shared cache acceptable with TTL and validators |
+| Public, frequently changing | Displayed exchange rates, public status | Short TTL, revalidation, or controlled purging |
+| Personalized | User profile, shopping cart, order history | Usually `private`; consider `no-store` based on sensitivity |
+| Sensitive | Tokens, payment data, identity records | `no-store`; also control intermediary logs and copies |
+| Tenant-scoped content | Reports, settings, project data | Do not put in shared caches unless tenant partitioning in keys is proven safe |
+| Context-dependent error responses | `401`, `403`, `404`, `429` | Avoid shared caching if outcomes depend on principal, quota, or current state |
 
-Đây là hướng dẫn khởi điểm, không phải luật áp dụng tuyệt đối cho mọi status code. Cần đánh giá body, header, cookie và quyền truy cập của response. Ví dụ một trang 404 có thể tiết lộ sự tồn tại của đối tượng; một response 429 có thể phản ánh quota riêng của tenant; một response 401 có thể chứa challenge hoặc thông tin xác thực.
+These are starting guidelines, not absolute rules for every status code. Evaluate the body, headers, cookies, and access permissions of every response. For instance, a `404` page can disclose object existence; a `429` response can reflect a tenant's quota; a `401` response can carry challenges or authentication details.
 
-Đối với API có đăng nhập, lựa chọn an toàn thường là đặt chính sách cache tường minh ở từng loại endpoint. Đừng để CDN tự suy đoán rằng mọi GET đều công khai. GET có thể trả dữ liệu cá nhân; ngược lại, một số dữ liệu công khai có thể cache an toàn nếu cache key và chính sách được thiết kế đúng.
+For authenticated APIs, the safer default is setting explicit cache policies per endpoint category. Never let a CDN assume all `GET` responses are public. `GET` can return personal data; conversely, some public data can be safely cached if cache keys and policies are properly designed.
 
-## 5. Cache key, Vary và nguy cơ rò rỉ dữ liệu
+## 5. Cache Keys, `Vary`, and Data Leakage Risks
 
-Cache key quyết định response nào được coi là có thể dùng lại cho request nào. Nếu hai request khác nhau về quyền truy cập nhưng cache xem chúng là cùng một key, response có thể bị phục vụ sai người.
+The cache key determines which stored response can be reused for a given request. If two requests differ in access permissions but the cache maps them to the same key, a response can be served to the wrong user.
 
-Ví dụ một endpoint:
+Example endpoint:
 
 ~~~http
 GET /api/me HTTP/1.1
-Authorization: Bearer token-cua-A
+Authorization: Bearer user-A-token
 ~~~
 
-Nếu CDN cấu hình cache chỉ theo URL và bỏ qua danh tính, response của A có thể bị trả cho B. Đặt Vary: Authorization không phải biện pháp mặc định tốt để sửa lỗi thiết kế này: token tạo cardinality lớn, có nguy cơ bị đưa vào cache key/log và chính sách shared cache quanh Authorization có quy tắc riêng. Với endpoint cá nhân, thường nên tránh shared caching và trả Cache-Control: private hoặc no-store tùy yêu cầu.
+If the CDN caches solely by URL and ignores identity, User A's response may be served to User B. Setting `Vary: Authorization` is not a good default fix for this design flaw: tokens have high cardinality, risk leaking into cache keys or logs, and shared caches have specific rules around `Authorization`. For personal endpoints, it is usually best to avoid shared caching and return `Cache-Control: private` or `no-store` as required.
 
-### 5.1 Vary dùng khi nào?
+### 5.1 When to Use `Vary`
 
-Vary khai báo những request header có ảnh hưởng đến biểu diễn response. Ví dụ:
+`Vary` declares which request headers affect the response representation. Example:
 
 ~~~http
 Vary: Accept-Encoding, Accept-Language
 ~~~
 
-Cache cần phân biệt response nén gzip với response không nén, hoặc nội dung tiếng Việt với nội dung tiếng Anh. Nếu origin chọn response theo một header nhưng cache không đưa header đó vào biến thể, client có thể nhận sai nội dung.
+Caches need to distinguish gzip-compressed responses from uncompressed ones, or Vietnamese content from English content. If the origin varies responses by a header that the cache omits from its key variants, clients may receive the wrong content.
 
-Các lưu ý:
+Key considerations:
 
-- Chỉ đưa vào Vary những header thực sự ảnh hưởng đến biểu diễn.
-- Không dùng Vary như một cơ chế phân quyền.
-- Vary: Cookie hoặc Vary: Authorization có thể tạo rất nhiều biến thể và làm tăng rủi ro vận hành; hãy cân nhắc không cache shared.
-- Nếu response phụ thuộc tenant, vai trò hoặc quyền, cần kiểm soát ở tầng application và tránh cache dùng chung theo URL đơn thuần.
-- Kiểm tra cách CDN chuẩn hóa header và cache key; một số nhà cung cấp cho phép cấu hình key riêng ngoài Vary.
+- Only include headers in `Vary` that genuinely affect the representation.
+- Never use `Vary` as an authorization mechanism.
+- `Vary: Cookie` or `Vary: Authorization` can explode key cardinality and increase operational risk; consider disabling shared caching instead.
+- If responses depend on tenant, role, or permissions, enforce controls at the application layer and avoid plain URL-based shared caching.
+- Verify how your CDN normalizes headers and cache keys; some providers allow custom cache-key configurations beyond `Vary`.
 
-### 5.2 Đưa danh tính vào cache key có phải luôn an toàn?
+### 5.2 Is Putting Identity in the Cache Key Always Safe?
 
-Không. Thêm user ID hoặc tenant ID vào cache key có thể tách response giữa người dùng, nhưng chỉ an toàn khi giá trị đó được suy ra từ danh tính đã xác thực ở một lớp đáng tin. Không dùng X-Tenant-ID, X-User-ID hoặc query parameter do client tự đặt làm bằng chứng danh tính. Nếu proxy tạo cache key từ header không được xác minh, kẻ tấn công có thể giả mạo giá trị hoặc tạo lượng lớn cache entry.
+No. Adding a user ID or tenant ID to a cache key can partition responses across users, but it is only safe when that value is derived from an authenticated identity at a trusted layer. Never use client-set `X-Tenant-ID`, `X-User-ID`, or query parameters as identity proof. If a proxy builds cache keys from unverified headers, attackers can spoof values or flood the cache with entries.
 
-Nếu thật sự cần cache response cá nhân ở một lớp trung gian, cần thiết kế key dựa trên principal đã được xác minh, quyền hiện tại, phiên bản dữ liệu và mọi yếu tố ảnh hưởng nội dung. Cần có kiểm thử chéo tenant/user, invalidation khi quyền thay đổi và kiểm soát không để token thô xuất hiện trong key hoặc log.
+If caching personalized responses at an intermediary layer is truly necessary, build keys from the verified principal, active permissions, data version, and every factor affecting content. Include cross-tenant/cross-user tests, invalidation upon permission changes, and controls ensuring raw tokens never appear in keys or logs.
 
-## 6. Cache poisoning và cache deception
+## 6. Cache Poisoning and Cache Deception
 
-### 6.1 Cache poisoning
+### 6.1 Cache Poisoning
 
-Cache poisoning xảy ra khi kẻ tấn công khiến cache lưu một response không an toàn rồi phục vụ response đó cho người dùng khác. Một nguyên nhân phổ biến là origin sử dụng một header hoặc giá trị request để tạo nội dung nhưng cache không đưa giá trị đó vào cache key.
+Cache poisoning occurs when an attacker tricks a cache into storing an unsafe response and serving it to other users. A common cause is the origin using an unkeyed header or request value to generate response content while the cache omits that value from its cache key.
 
-Ví dụ ứng dụng tạo liên kết tuyệt đối từ Host hoặc X-Forwarded-Host. Kẻ tấn công gửi request với Host tùy ý; origin phản chiếu giá trị đó trong response; CDN lưu response theo URL chuẩn mà không phân biệt header bị sửa. Người dùng khác nhận nội dung đã bị đầu độc.
+For example, an application builds absolute links from `Host` or `X-Forwarded-Host`. An attacker sends a request with an arbitrary `Host`; the origin reflects that value in the response; the CDN caches the response under the canonical URL without differentiating the altered header. Other users then receive the poisoned content.
 
-Biện pháp:
+Countermeasures:
 
-- Chỉ chấp nhận Host thuộc danh sách domain hợp lệ; từ chối host không mong đợi ở edge và application.
-- Không xây dựng URL tuyệt đối, redirect hoặc liên kết nhạy cảm từ header do client tùy ý cung cấp.
-- Chỉ tin Forwarded/X-Forwarded-* khi request đến từ proxy được xác thực và proxy đã xóa giá trị do client gửi.
-- Kiểm tra mọi header có ảnh hưởng nội dung; đưa vào cache key một cách có chủ đích hoặc tắt shared cache.
-- Không phản chiếu input chưa kiểm tra vào response có thể được cache.
-- Xóa cache đã bị đầu độc khi phát hiện; sửa cả nguyên nhân và phạm vi cache key.
+- Only accept `Host` values on an allowlist of valid domains; reject unexpected hosts at both edge and application.
+- Never construct absolute URLs, redirects, or sensitive links from arbitrary client-supplied headers.
+- Only trust `Forwarded`/`X-Forwarded-*` when requests arrive from an authenticated proxy that strips client-supplied values.
+- Audit every header influencing output; intentionally include them in the cache key or disable shared caching.
+- Never reflect unvalidated input into cacheable responses.
+- Purge poisoned cache entries immediately upon discovery; fix both the root cause and cache key scope.
 
-### 6.2 Web cache deception
+### 6.2 Web Cache Deception
 
-Web cache deception xảy ra khi cache hiểu một URL là tài nguyên tĩnh có thể cache, còn application hiểu đó là endpoint cá nhân. Ví dụ một ứng dụng trả hồ sơ người dùng tại /account/profile; một quy tắc CDN quá rộng coi đường dẫn kết thúc bằng .css hoặc .jpg là tài nguyên tĩnh. Nếu đường dẫn được định tuyến hoặc chuẩn hóa khiến request vẫn tới endpoint hồ sơ nhưng CDN cache response, dữ liệu cá nhân có thể bị lộ.
+Web cache deception happens when a cache interprets a URL as a cacheable static asset while the application resolves it to a personal endpoint. For example, an application serves a user's profile at `/account/profile`; an overly broad CDN rule caches any path ending in `.css` or `.jpg` as a static asset. If path routing or normalization still routes `/account/profile/avatar.css` to the profile endpoint and the CDN caches it, personal data is exposed.
 
-Biện pháp:
+Countermeasures:
 
-- Chỉ cache allowlist các đường dẫn/tài nguyên tĩnh đã xác định; tránh quy tắc mở rộng dựa đơn thuần vào phần đuôi file.
-- Đồng bộ cách chuẩn hóa path giữa CDN, proxy và application.
-- Endpoint cá nhân luôn trả chỉ thị cache rõ ràng; cấu hình CDN tôn trọng hoặc có rule bảo vệ tương đương.
-- Kiểm thử đường dẫn có dấu chấm, encoded slash, tham số, dấu gạch chéo cuối và các biến thể path.
-- Không để route fallback trả nội dung cá nhân cho URL được CDN coi là asset công khai.
+- Only cache an explicit allowlist of defined static paths/assets; avoid broad rules based solely on file extensions.
+- Align path normalization behavior across CDN, proxy, and application.
+- Ensure personal endpoints always emit explicit cache directives; configure the CDN to respect them or apply equivalent protection rules.
+- Test paths containing dots, encoded slashes, parameters, trailing slashes, and path variants.
+- Never let fallback routes return personal content for URLs the CDN treats as public assets.
 
-### 6.3 Invalidation và thay đổi quyền
+### 6.3 Invalidation and Permission Changes
 
-TTL ngắn không giải quyết mọi trường hợp. Nếu người dùng vừa bị thu hồi quyền, response cũ vẫn có thể được cache phục vụ cho đến khi hết hạn. Với dữ liệu có thay đổi quyền truy cập, cần quyết định:
+Short TTLs do not solve every case. If a user's permissions are revoked, a cached response may still be served until expiration. For data with changing access rights, determine:
 
-- Có nên cache shared hay không?
-- Sự kiện nào phải purge/invalidate: cập nhật dữ liệu, đổi tenant, thu hồi quyền, khóa tài khoản, logout hoặc xóa đối tượng?
-- Purge có đảm bảo tới mọi edge location không, và độ trễ tối đa là bao lâu?
-- Trong thời gian purge chưa hoàn tất, có thể tạm chuyển endpoint sang no-store hoặc tăng cường kiểm tra tại origin không?
+- Should shared caching be used at all?
+- Which events must trigger a purge/invalidation: data updates, tenant changes, permission revocations, account locks, logouts, or object deletions?
+- Is purging guaranteed to reach all edge locations, and what is the maximum propagation delay?
+- While purging is in progress, can the endpoint temporarily switch to `no-store` or enforce origin checks?
 
-Cache invalidation là một phần của quy trình thay đổi quyền và vòng đời dữ liệu. Không giả định rằng logout ở application tự động xóa browser cache hoặc CDN cache.
+Cache invalidation is part of permission lifecycle and data lifecycle management. Never assume logging out of the application automatically clears browser caches or CDN caches.
 
-## 7. Conditional request, ETag và rủi ro xác thực lại
+## 7. Conditional Requests, ETags, and Revalidation Risks
 
-ETag và Last-Modified giúp giảm băng thông bằng cách cho phép client/cache hỏi response có thay đổi hay chưa:
+`ETag` and `Last-Modified` save bandwidth by letting clients/caches ask whether a response has changed:
 
 ~~~http
 GET /api/reports/123 HTTP/1.1
 If-None-Match: "report-v7"
 ~~~
 
-Nếu representation không thay đổi, server có thể trả:
+If the representation has not changed, the server may return:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -221,199 +221,199 @@ ETag: "report-v7"
 Cache-Control: private, no-cache
 ~~~
 
-Client/cache dùng lại body đã lưu. Vì vậy, response 304 cũng có ý nghĩa bảo mật: nó cho biết representation tương ứng vẫn được xem là hợp lệ để dùng lại.
+The client/cache then reuses its stored body. Therefore, a `304` response also carries security significance: it affirms that the corresponding representation remains valid for reuse.
 
-Các quy tắc cần tuân thủ:
+Rules to follow:
 
-1. Xác thực người gọi và kiểm tra quyền truy cập đối tượng trước khi trả 304.
-2. Không coi việc client biết ETag là bằng chứng họ có quyền đọc dữ liệu.
-3. Khi quyền thay đổi, bảo đảm validator và cache entry cũ không cho phép tiếp tục dùng body.
-4. Không tạo ETag dễ suy ra từ dữ liệu nhạy cảm nếu việc so sánh có thể tiết lộ nội dung hoặc trạng thái.
-5. Cân nhắc ETag yếu (W/) khi chỉ cần so sánh ngữ nghĩa; ETag mạnh phù hợp khi cần xác nhận byte representation tương đương.
-6. Đảm bảo ETag được tính theo representation đúng, gồm biến thể ngôn ngữ/nén nếu cần.
+1. Authenticate the caller and verify object access permissions before returning `304`.
+2. Never treat a client knowing an ETag as proof that they are authorized to read the data.
+3. When permissions change, ensure old validators and cache entries can no longer authorize reuse of the stored body.
+4. Do not derive ETags predictably from sensitive data if comparison could leak content or state.
+5. Consider weak ETags (`W/`) when only semantic equivalence is needed; strong ETags apply when byte-for-byte equivalence is required.
+6. Ensure ETags are computed per exact representation, including language or compression variants when applicable.
 
-Last-Modified cũng không thay thế phân quyền. Một mốc thời gian có thể không đủ chính xác hoặc không phản ánh thay đổi quyền. Luôn thực hiện kiểm tra authorization theo principal hiện tại.
+`Last-Modified` likewise does not replace authorization. Timestamps may lack granularity or fail to reflect permission changes. Always evaluate authorization against the current principal.
 
-## 8. Proxy header và xác định danh tính nguồn
+## 8. Proxy Headers and Source Identity
 
-Reverse proxy thường kết thúc kết nối client rồi mở kết nối mới đến backend. Backend khi đó nhìn thấy IP của proxy thay vì IP gốc. Proxy có thể truyền thông tin qua:
+Reverse proxies typically terminate client connections and open new connections to backends. As a result, the backend sees the proxy's IP rather than the client's original IP. Proxies can forward metadata via:
 
-- Forwarded theo chuẩn RFC 7239.
-- X-Forwarded-For cho địa chỉ client/proxy.
-- X-Forwarded-Proto cho scheme gốc, ví dụ https.
-- X-Forwarded-Host cho host ban đầu.
-- X-Forwarded-Port cho cổng bên ngoài.
-- Một số header riêng như X-Real-IP hoặc X-Original-URI.
+- `Forwarded` per RFC 7239.
+- `X-Forwarded-For` for client/proxy addresses.
+- `X-Forwarded-Proto` for the original scheme, e.g., `https`.
+- `X-Forwarded-Host` for the original host.
+- `X-Forwarded-Port` for the external port.
+- Vendor-specific headers such as `X-Real-IP` or `X-Original-URI`.
 
-Các header này không tự động đáng tin. Client có thể gửi chúng trực tiếp. Nếu proxy chỉ nối thêm giá trị vào header do client gửi mà backend lấy phần tử đầu tiên, kẻ tấn công có thể giả mạo IP nguồn, vượt allowlist hoặc né rate limit.
+These headers are not automatically trustworthy. Clients can send them directly. If a proxy simply appends to a client-sent header and the backend reads the first element, an attacker can spoof source IPs, bypass IP allowlists, or evade rate limits.
 
-### 8.1 Mẫu xử lý an toàn
+### 8.1 Safe Handling Patterns
 
-- Chỉ backend nhận traffic từ các proxy được xác định; dùng firewall, network policy hoặc mTLS/workload identity để giới hạn nguồn.
-- Proxy biên phải xóa header forwarding do client gửi trước khi tự tạo giá trị mới.
-- Cấu hình application framework chỉ tin đúng số hop hoặc dải IP proxy đã biết.
-- Khi phân tích chuỗi X-Forwarded-For, hiểu rõ thứ tự proxy và chọn địa chỉ dựa trên danh sách proxy tin cậy; không mù quáng lấy phần tử đầu hoặc cuối.
-- Không dùng header forwarding để cấp quyền nghiệp vụ; IP chỉ nên là tín hiệu cho logging, phát hiện bất thường hoặc chính sách mạng.
-- Ghi log cả địa chỉ kết nối trực tiếp tới backend và địa chỉ client đã suy ra, kèm nguồn suy luận nếu cần điều tra.
+- Ensure the backend only accepts traffic from designated proxies; enforce source restrictions via firewalls, network policies, or mTLS/workload identity.
+- Edge proxies must strip client-supplied forwarding headers before generating authoritative values.
+- Configure the application framework to trust only the exact hop count or known proxy IP ranges.
+- When parsing `X-Forwarded-For` chains, understand proxy ordering and extract the client IP relative to trusted proxies; never blindly pick the first or last element.
+- Never use forwarding headers to grant business permissions; IP should only serve as a signal for logging, anomaly detection, or network policies.
+- Log both the direct peer IP connected to the backend and the resolved client IP alongside its derivation source for investigations.
 
-Ví dụ chuỗi:
+Example chain:
 
 ~~~text
 Client -> Edge proxy -> Internal load balancer -> API
 
-TCP peer tại API: 10.0.4.12 (load balancer)
+TCP peer at API: 10.0.4.12 (load balancer)
 X-Forwarded-For: 198.51.100.27, 10.0.2.8
 ~~~
 
-Nếu 10.0.4.12 và 10.0.2.8 thuộc danh sách proxy tin cậy và proxy biên đã ghi đè header đầu vào, địa chỉ client có thể được suy ra là 198.51.100.27. Nếu không biết chuỗi này do ai tạo, không được dùng nó làm cơ sở chặn/mở quyền.
+If `10.0.4.12` and `10.0.2.8` belong to the trusted proxy list and the edge proxy overwrote incoming headers, the resolved client IP is `198.51.100.27`. If you do not know who constructed the chain, never use it as a basis for blocking or granting access.
 
-### 8.2 Scheme và Host sau TLS termination
+### 8.2 Scheme and Host After TLS Termination
 
-Proxy có thể nhận HTTPS từ client rồi chuyển HTTP nội bộ. Nếu backend không biết scheme gốc, ứng dụng có thể:
+A proxy may accept HTTPS from the client and forward plain HTTP internally. If the backend does not know the original scheme, the application may:
 
-- Tạo redirect về HTTP, làm lộ dữ liệu hoặc gây vòng lặp redirect.
-- Phát cookie thiếu thuộc tính Secure.
-- Sinh absolute URL với host sai.
-- Tạo callback hoặc link reset password trỏ đến domain do kẻ tấn công kiểm soát.
+- Generate redirects to HTTP, exposing data or causing redirect loops.
+- Issue cookies missing the `Secure` attribute.
+- Generate absolute URLs with the wrong host.
+- Create callbacks or password reset links pointing to an attacker-controlled domain.
 
-Chỉ tin X-Forwarded-Proto và X-Forwarded-Host từ proxy đáng tin. Đặt canonical host ở cấu hình ứng dụng khi có thể; kiểm tra host allowlist trước khi tạo redirect, URL email hoặc callback. Cookie phiên nên được cấu hình Secure, HttpOnly và SameSite phù hợp ngay cả khi TLS kết thúc ở edge.
+Only trust `X-Forwarded-Proto` and `X-Forwarded-Host` from trusted proxies. Configure a canonical host in application settings whenever possible; validate against a host allowlist before generating redirects, email URLs, or callbacks. Session cookies should carry `Secure`, `HttpOnly`, and appropriate `SameSite` attributes even when TLS terminates at the edge.
 
-## 9. TLS termination và bảo vệ hop nội bộ
+## 9. TLS Termination and Protecting Internal Hops
 
-TLS termination ở CDN hoặc load balancer có thể hợp lý để giảm tải và quản lý chứng thư. Tuy nhiên, TLS từ client đến edge không tự bảo vệ đoạn edge đến backend.
+Terminating TLS at a CDN or load balancer can be sensible for offloading computation and certificate management. However, client-to-edge TLS does not automatically protect the edge-to-backend segment.
 
-Đánh giá từng đoạn:
+Evaluate each segment:
 
-| Đoạn kết nối | Câu hỏi bảo mật |
+| Connection Segment | Security Questions |
 |---|---|
-| Client → CDN/edge | Chứng thư đúng domain? TLS version/cipher phù hợp? Có HSTS? |
-| CDN → load balancer | Có mã hóa? Xác thực origin? Có thể bị truy cập trực tiếp bỏ qua CDN? |
-| Load balancer → service | Có TLS hoặc mTLS? Danh tính workload được xác minh? |
-| Service → service | Có xác thực hai chiều, policy mạng và kiểm soát audience/identity? |
-| Proxy → dependency bên ngoài | Có xác minh chứng thư, hostname và egress policy? |
+| Client → CDN/edge | Does certificate match domain? Are TLS versions/ciphers strong? Is HSTS enabled? |
+| CDN → load balancer | Is it encrypted? Is origin authenticated? Can the CDN be bypassed via direct access? |
+| Load balancer → service | Is TLS or mTLS enabled? Is workload identity verified? |
+| Service → service | Is mutual authentication, network policy, and audience/identity validation enforced? |
+| Proxy → external dependency | Are certificates, hostnames, and egress policies verified? |
 
-Với dữ liệu nhạy cảm hoặc môi trường có nhiều vùng mạng, nên mã hóa cả hop nội bộ và xác thực peer bằng mTLS hoặc cơ chế workload identity phù hợp. Nếu dùng HTTP nội bộ, cần có đánh giá rủi ro rõ ràng về mạng, tenant hạ tầng, khả năng sniffing và kiểm soát truy cập.
+For sensitive data or multi-zone networks, encrypt internal hops as well and authenticate peers using mTLS or workload identity. If plain internal HTTP is used, document a clear risk assessment covering network isolation, infrastructure tenancy, sniffing exposure, and access controls.
 
-Backend nên giới hạn truy cập trực tiếp nếu kiến trúc yêu cầu mọi request đi qua edge đã kiểm soát. Nếu backend vẫn có thể truy cập từ Internet, kẻ tấn công có thể bỏ qua WAF, rate limit và header sanitization ở proxy. Không dùng địa chỉ private như bằng chứng duy nhất cho danh tính service.
+Backends should block direct access whenever the architecture requires all traffic to flow through a controlled edge. If the backend remains directly reachable from the Internet, attackers can bypass the WAF, rate limits, and header sanitization at the proxy. Never treat a private IP address as sole proof of service identity.
 
-## 10. Khác biệt parsing giữa proxy và backend
+## 10. Parsing Differentials Between Proxy and Backend
 
-Một request có thể được nhiều thành phần phân tích theo các quy tắc khác nhau. Nếu proxy và backend không thống nhất về ranh giới message, đường dẫn hoặc header, kẻ tấn công có thể khiến chúng nhìn thấy hai request khác nhau.
+A single request may be parsed by multiple components under slightly different rules. If a proxy and backend disagree on message boundaries, paths, or headers, an attacker can make them see two different requests.
 
-### 10.1 HTTP request smuggling
+### 10.1 HTTP Request Smuggling
 
-Request smuggling thường liên quan đến bất đồng trong cách các hop xác định độ dài body, đặc biệt khi request có các chỉ thị mâu thuẫn như Content-Length và Transfer-Encoding. Một thành phần có thể dùng header này, thành phần khác dùng header kia, khiến phần byte còn lại bị hiểu thành request kế tiếp trên kết nối được tái sử dụng.
+Request smuggling typically stems from disagreements in how hops determine body length, especially when requests contain conflicting indicators such as `Content-Length` and `Transfer-Encoding`. One component may honor one header while another honors the other, causing trailing bytes to be interpreted as the start of the next request on a reused connection.
 
-Các biện pháp:
+Countermeasures:
 
-- Dùng proxy và backend đã được cập nhật, cấu hình theo cùng cách xử lý HTTP framing.
-- Từ chối request có framing mơ hồ hoặc header độ dài mâu thuẫn; không cố “sửa” theo các cách khác nhau giữa các hop.
-- Chuẩn hóa và loại bỏ header hop-by-hop theo đúng quy tắc HTTP trước khi chuyển tiếp.
-- Hạn chế hoặc tắt connection reuse nếu một thành phần không thể bảo đảm xử lý framing an toàn.
-- Kiểm thử đường đi HTTP/1.1, HTTP/2 và HTTP/3; chú ý downgrade từ HTTP/2 ở edge sang HTTP/1.1 ở origin.
-- Theo dõi bất thường như response lệch request, request treo, 400 không nhất quán hoặc kết nối bị đóng bất thường.
+- Keep proxies and backends updated and configured with aligned HTTP framing behavior.
+- Reject requests with ambiguous framing or conflicting length headers rather than trying to "fix" them differently across hops.
+- Normalize and strip hop-by-hop headers per HTTP specifications before forwarding.
+- Restrict or disable connection reuse if any component cannot guarantee safe framing.
+- Test HTTP/1.1, HTTP/2, and HTTP/3 paths, paying special attention to HTTP/2-at-edge to HTTP/1.1-at-origin downgrades.
+- Monitor anomalies such as mismatched responses, hanging requests, inconsistent `400` errors, or abrupt connection closes.
 
-Không tự viết HTTP parser nếu có thể dùng thư viện và proxy được duy trì. Khi cấu hình nhiều sản phẩm, phải kiểm thử toàn bộ chuỗi thay vì chỉ kiểm thử riêng từng thành phần.
+Never write custom HTTP parsers when maintained libraries and proxies are available. When chaining multiple products, test the entire chain rather than testing each component in isolation.
 
-### 10.2 Header hop-by-hop
+### 10.2 Hop-by-Hop Headers
 
-Một số header chỉ có ý nghĩa trên một kết nối cụ thể, không được chuyển tiếp nguyên trạng qua mọi hop. Header Connection có thể liệt kê những header hop-by-hop bổ sung. Proxy cần xử lý các header này đúng chuẩn, tránh để header dành cho hop trước ảnh hưởng tới hop sau.
+Certain headers apply only to a single connection and must not be forwarded verbatim across hops. The `Connection` header can also list additional hop-by-hop headers. Proxies must process these properly so headers intended for an upstream hop do not influence downstream hops.
 
-Không chuyển tiếp mù quáng mọi header từ client tới backend. Xác định allowlist header nghiệp vụ cần giữ, loại bỏ header nội bộ do client giả mạo, rồi thêm metadata do proxy có thẩm quyền tạo. Những header như Connection, Keep-Alive, Transfer-Encoding, TE, Trailer, Upgrade và Proxy-Authorization cần được xử lý theo ngữ nghĩa hop-by-hop tương ứng.
+Never blindly forward all client headers to the backend. Define an allowlist of required business headers, strip client-spoofed internal headers, and attach authoritative proxy metadata. Headers such as `Connection`, `Keep-Alive`, `Transfer-Encoding`, `TE`, `Trailer`, `Upgrade`, and `Proxy-Authorization` must be handled according to hop-by-hop semantics.
 
-### 10.3 Path normalization và định tuyến
+### 10.3 Path Normalization and Routing
 
-Proxy, WAF và framework có thể khác nhau trong việc giải mã %2F, xử lý dấu chấm . và .., dấu gạch chéo kép, dấu gạch chéo cuối, chữ hoa/thường hoặc ký tự Unicode. Nếu WAF kiểm tra /public/../admin theo một cách nhưng backend chuẩn hóa thành /admin, request có thể đi qua policy sai.
+Proxies, WAFs, and frameworks may differ in how they decode `%2F`, resolve `.` and `..` dot segments, collapse duplicate slashes, handle trailing slashes, handle case sensitivity, or normalize Unicode characters. If a WAF inspects `/public/../admin` one way while the backend normalizes it to `/admin`, a request can bypass security policies.
 
-Biện pháp:
+Countermeasures:
 
-- Chọn một quy tắc canonical path và áp dụng nhất quán ở edge, gateway và application.
-- Không thực hiện authorization trên một dạng path rồi định tuyến trên dạng đã chuẩn hóa khác.
-- Từ chối path có encoding mơ hồ hoặc không cần thiết.
-- Kiểm thử encoded slash, double encoding, dot segment, duplicate slash, trailing slash và Unicode normalization.
-- Ưu tiên route theo cấu trúc đã khai báo; không ghép path tùy ý từ input vào đường dẫn nội bộ.
+- Enforce one canonical path rule consistently across edge, gateway, and application.
+- Never evaluate authorization against one path form and route using a differently normalized form.
+- Reject paths with ambiguous or unnecessary encodings.
+- Test encoded slashes, double encoding, dot segments, duplicate slashes, trailing slashes, and Unicode normalization.
+- Prefer structured route matching; never concatenate arbitrary input paths into internal paths.
 
-## 11. Proxy retry, timeout và side effect
+## 11. Proxy Retries, Timeouts, and Side Effects
 
-Reverse proxy hoặc load balancer có thể tự retry khi upstream lỗi, kết nối bị reset hoặc timeout. Điều này hữu ích cho tính sẵn sàng nhưng có thể làm thao tác được thực hiện nhiều lần.
+Reverse proxies or load balancers may automatically retry when an upstream errors, resets a connection, or times out. While helpful for availability, this can cause operations to execute multiple times.
 
-Ví dụ client gửi POST /payments; backend đã tạo giao dịch nhưng response bị mất trước khi proxy nhận được. Proxy retry sang instance khác và giao dịch thứ hai được tạo. Client chỉ thấy một lần gửi request nhưng hệ thống ghi nhận hai side effect.
+For example, a client sends `POST /payments`; the backend creates the transaction, but the response is lost before reaching the proxy. The proxy retries against another instance, creating a second transaction. The client only sent one request, yet the system recorded two side effects.
 
-Quy tắc thiết kế:
+Design rules:
 
-- Chỉ retry tự động các method/thao tác có ngữ nghĩa an toàn hoặc idempotent, trừ khi ứng dụng có cơ chế bảo đảm khác.
-- Với thao tác tạo đơn, thanh toán, gửi thông báo hoặc cấp tài nguyên, dùng idempotency key được kiểm tra ở tầng nghiệp vụ và lưu bền vững.
-- Định nghĩa timeout nhất quán giữa client, proxy, gateway và service; timeout ngoài phải đủ dài cho timeout trong cộng thêm thời gian xử lý phản hồi.
-- Không để nhiều tầng retry độc lập nhân số lần thử. Đặt retry budget tổng và giới hạn số lần retry tại một tầng có đủ ngữ cảnh.
-- Khi timeout tạo kết quả không rõ, cung cấp API tra cứu trạng thái bằng idempotency key hoặc operation ID thay vì gửi lại thao tác mù quáng.
-- Theo dõi request ID và attempt ID để phân biệt request gốc với lần thử lại.
+- Only automatically retry safe or idempotent methods/operations unless the application explicitly guarantees duplicate safety.
+- For order creation, payments, notifications, or resource provisioning, use idempotency keys validated at the business layer and persisted durably.
+- Align timeouts across client, proxy, gateway, and service; outer timeouts should exceed inner timeouts plus response-handling overhead.
+- Do not let independent retry layers multiply total attempts. Set an overall retry budget and limit retries to one layer with sufficient context.
+- When timeouts yield uncertain outcomes, offer a status-lookup API using the idempotency key or operation ID instead of blindly re-issuing the command.
+- Track request IDs and attempt IDs to distinguish initial requests from retries.
 
-Proxy có thể buffer request body trước khi gửi backend. Cần giới hạn kích thước buffer, thời gian nhận body, số kết nối và số request đồng thời để tránh chiếm bộ nhớ hoặc giữ kết nối quá lâu. Giới hạn ở edge không thay thế kiểm tra lại ở application.
+Proxies may buffer request bodies before forwarding to backends. Bound buffer sizes, body read timeouts, connection counts, and concurrent requests to prevent memory exhaustion or connection starvation. Edge limits do not replace re-validation at the application layer.
 
-## 12. Cache, xác thực và phân quyền trong API nhiều tenant
+## 12. Caching, Authentication, and Authorization in Multi-Tenant APIs
 
-Trong hệ thống multi-tenant, cache cần giữ đúng ranh giới tenant và quyền. Một response có thể phụ thuộc vào:
+In multi-tenant systems, caches must preserve tenant and permission boundaries. A response may depend on:
 
-- Tenant hiện tại.
-- Người dùng và vai trò.
-- Quyền trên đối tượng cụ thể.
-- Trạng thái nghiệp vụ, ví dụ đơn hàng đang ở bước nào.
-- Feature flag hoặc gói dịch vụ.
-- Ngôn ngữ, định dạng và vùng dữ liệu.
+- The active tenant.
+- The user and roles.
+- Object-level permissions.
+- Business state, such as an order's current workflow step.
+- Feature flags or subscription tiers.
+- Language, format, and data region.
 
-Nếu cache key không thể hiện các yếu tố ảnh hưởng response, hoặc cache không xác thực lại trước khi phục vụ, có thể xảy ra rò rỉ dữ liệu chéo tenant. Không phải mọi yếu tố đều nên đưa vào cache key; với response cá nhân, tắt shared cache thường đơn giản và an toàn hơn.
+If a cache key omits factors affecting the response, or if a cache fails to revalidate permissions before serving, cross-tenant data leakage can occur. Not every factor belongs in a cache key; for personalized responses, disabling shared caching is usually simpler and safer.
 
-Các nguyên tắc:
+Core principles:
 
-1. Xác thực và phân quyền tại application cho mọi request có thể tới origin.
-2. Không coi cache hit là bằng chứng người gọi có quyền.
-3. Không dùng ID do client gửi để phân vùng cache nếu chưa đối chiếu với principal.
-4. Với dữ liệu công khai, chỉ cache khi response thực sự không phụ thuộc quyền hoặc danh tính.
-5. Với dữ liệu riêng, dùng private cache hoặc no-store theo độ nhạy; cấu hình CDN không cache bất chấp header.
-6. Khi đổi quyền, xóa hoặc chuyển tenant, có cơ chế invalidation phù hợp.
-7. Kiểm thử hai user và hai tenant có cùng URL nhưng quyền khác nhau.
+1. Authenticate and authorize at the application for every request that reaches the origin.
+2. Never treat a cache hit as proof that the caller is authorized.
+3. Never partition caches using client-supplied IDs without validating against the principal.
+4. For public data, cache only when responses genuinely do not depend on permissions or identity.
+5. For private data, use `private` caches or `no-store` per sensitivity; configure CDNs not to override headers and force-cache.
+6. Implement invalidation when permissions change, objects are deleted, or tenants are switched.
+7. Test two users and two tenants hitting identical URLs with different permissions.
 
-Nếu application dùng cache nội bộ (Redis, in-memory cache), các nguyên tắc tương tự vẫn áp dụng. Cache nội bộ không phải lý do để bỏ qua tenant scoping, authorization hoặc TTL.
+If the application uses internal caches (Redis, in-memory caches), the same rules apply. Internal caching is never a reason to skip tenant scoping, authorization, or TTLs.
 
-## 13. Các header bảo mật qua intermediary
+## 13. Security Headers Across Intermediaries
 
-Proxy có thể thêm, xóa hoặc ghi đè header response. Cần quyết định thành phần nào là nơi chịu trách nhiệm cuối cùng cho từng header:
+Proxies can add, remove, or overwrite response headers. Decide which component holds final responsibility for each header:
 
-| Header | Mục đích | Lưu ý khi có proxy |
+| Header | Purpose | Considerations with Proxies |
 |---|---|---|
-| Strict-Transport-Security | Yêu cầu browser ưu tiên HTTPS | Chỉ phát từ host HTTPS hợp lệ; cân nhắc phạm vi includeSubDomains |
-| Content-Security-Policy | Giới hạn nguồn nội dung browser được tải | Tránh proxy ghi đè policy theo cách làm yếu bảo vệ |
-| X-Content-Type-Options: nosniff | Ngăn một số kiểu MIME sniffing | Đảm bảo không bị loại bỏ trên response cuối |
-| Referrer-Policy | Giới hạn thông tin referrer gửi đi | Kiểm tra response qua CDN và redirect |
-| Permissions-Policy | Giới hạn tính năng browser | Đồng bộ với chính sách ứng dụng |
-| Cache-Control | Điều khiển lưu và dùng lại response | CDN có thể có rule override; cần kiểm thử header thực tế |
-| Set-Cookie | Tạo hoặc cập nhật cookie | Không gộp sai nhiều Set-Cookie; bảo toàn Secure/HttpOnly/SameSite |
+| `Strict-Transport-Security` | Instructs browsers to prefer HTTPS | Only emit over valid HTTPS hosts; evaluate `includeSubDomains` scope |
+| `Content-Security-Policy` | Restricts content sources browsers may load | Prevent proxies from overwriting policies in ways that weaken protection |
+| `X-Content-Type-Options: nosniff` | Prevents certain MIME sniffing behaviors | Ensure it is not stripped from final responses |
+| `Referrer-Policy` | Limits referrer information sent outbound | Verify responses through CDNs and across redirects |
+| `Permissions-Policy` | Restricts browser features | Keep aligned with application policy |
+| `Cache-Control` | Controls response storage and reuse | CDNs may apply override rules; inspect actual edge headers |
+| `Set-Cookie` | Sets or updates cookies | Avoid improperly merging multiple `Set-Cookie` headers; preserve `Secure`/`HttpOnly`/`SameSite` |
 
-Không giả định header do application phát ra sẽ tới client nguyên vẹn. Hãy kiểm tra response tại edge và từ client thực tế. Nếu proxy thêm security header, cần quản lý cấu hình tập trung, tránh hai lớp phát các giá trị mâu thuẫn. Với cookie, bảo đảm proxy không vô tình bỏ thuộc tính Secure hoặc làm sai Domain/Path.
+Never assume headers emitted by the application reach the client intact. Inspect responses at the edge and from real clients. If a proxy injects security headers, manage configurations centrally to avoid two layers emitting conflicting values. For cookies, ensure proxies do not accidentally strip `Secure` or corrupt `Domain`/`Path`.
 
-## 14. Thiết kế chính sách cache và proxy theo endpoint
+## 14. Designing Cache and Proxy Policies per Endpoint
 
-Một ma trận endpoint giúp tránh cấu hình chung quá rộng:
+An endpoint matrix prevents overly broad global configurations:
 
-| Endpoint | Dữ liệu/side effect | Cache | Proxy/gateway |
+| Endpoint | Data / Side Effect | Cache | Proxy / Gateway |
 |---|---|---|---|
-| GET /catalog | Danh mục công khai | Shared cache, TTL ngắn, ETag | Host allowlist, giới hạn request |
-| GET /me | Hồ sơ cá nhân | private hoặc no-store; không shared cache | Xác thực; forwarding header chỉ từ proxy tin cậy |
-| GET /orders/{id} | Dữ liệu theo quyền đối tượng | Thường không shared cache; kiểm tra quyền trước 304 | Không cho bypass gateway; giới hạn body/timeout |
-| POST /payments | Side effect tài chính | Không cache | Idempotency, không retry mù, audit |
-| GET /reports/{id}/download | Tệp theo tenant | Chính sách riêng; URL ký có hạn nếu dùng CDN | Kiểm tra quyền khi cấp URL; giới hạn egress |
-| GET /health | Trạng thái vận hành | Thường không public; chỉ expose tối thiểu | Chỉ mạng giám sát được phép truy cập |
+| `GET /catalog` | Public catalog | Shared cache, short TTL, ETag | Host allowlist, request rate limits |
+| `GET /me` | Personal profile | `private` or `no-store`; no shared cache | Authentication; forwarding headers only from trusted proxies |
+| `GET /orders/{id}` | Object-scoped data | Usually no shared cache; check permissions before `304` | Block gateway bypass; bound body/timeouts |
+| `POST /payments` | Financial side effect | No cache | Idempotency, no blind retries, audit logging |
+| `GET /reports/{id}/download` | Tenant-scoped file | Custom policy; time-limited signed URLs if using CDN | Authorize when issuing URLs; enforce egress limits |
+| `GET /health` | Operational status | Usually non-public; minimal exposure | Restrict access to monitoring networks only |
 
-Với download qua CDN, có thể dùng signed URL hoặc token ngắn hạn để cấp quyền truy cập. Token phải có thời hạn, phạm vi tài nguyên và quyền tối thiểu; tránh đưa token vào log hoặc referrer. Khi quyền bị thu hồi, cân nhắc TTL ngắn, revoke list hoặc cơ chế kiểm tra origin tùy yêu cầu.
+For CDN downloads, short-lived signed URLs or tokens can grant temporary access. Tokens must be time-bounded, scoped to specific resources, and least-privilege; avoid exposing tokens in logs or referrers. When permissions are revoked, use short TTLs, revocation lists, or origin-validation hooks as required.
 
-## 15. Ví dụ: cấu hình response cho API hồ sơ và danh mục
+## 15. Example: Response Configuration for Profile and Catalog APIs
 
-Giả sử hệ thống có hai endpoint:
+Suppose a system exposes two endpoints:
 
-- GET /api/me: trả hồ sơ của người đang đăng nhập.
-- GET /api/catalog: trả danh mục công khai.
+- `GET /api/me`: returns the logged-in user's profile.
+- `GET /api/catalog`: returns a public catalog.
 
-Response hồ sơ:
+Profile response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -422,9 +422,9 @@ Content-Type: application/json
 Vary: Accept
 ~~~
 
-Application xác thực token, lấy user ID từ principal, kiểm tra trạng thái tài khoản và trả đúng hồ sơ của user. CDN được cấu hình bypass cache cho /api/me; browser không được yêu cầu lưu response. Không dùng X-User-ID do client gửi để chọn hồ sơ.
+The application validates the token, extracts the user ID from the principal, checks account status, and returns the exact user's profile. The CDN is configured to bypass caching for `/api/me`, and browsers are instructed not to store the response. Never use client-sent `X-User-ID` to select the profile.
 
-Response danh mục:
+Catalog response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -434,102 +434,102 @@ Vary: Accept-Language, Accept-Encoding
 Content-Type: application/json
 ~~~
 
-CDN có thể cache response danh mục theo URL và các biến thể ngôn ngữ/nén. Origin kiểm soát canonical host và chỉ phát response công khai. Khi danh mục thay đổi, hệ thống cập nhật ETag và purge cache theo quy trình đã định.
+The CDN can cache the catalog response by URL and language/compression variants. The origin enforces canonical hosts and serves strictly public data. When the catalog changes, the system updates the ETag and purges the cache per defined procedures.
 
-Nếu một request /api/catalog mang cookie đăng nhập nhưng nội dung vẫn hoàn toàn công khai, cần xác nhận cookie không làm thay đổi response và CDN không dùng cookie để cá nhân hóa. Nếu nội dung phụ thuộc gói thuê bao hoặc tenant, endpoint không còn là response công khai đơn giản và cần chính sách khác.
+If a `GET /api/catalog` request carries a login cookie while its content remains completely public, verify that the cookie does not alter the response and the CDN does not use cookies to personalize or fragment caches unexpectedly. If content depends on subscription tier or tenant, the endpoint is no longer a simple public response and requires a different policy.
 
-## 16. Kiểm thử bảo mật cache và intermediary
+## 16. Testing Cache and Intermediary Security
 
-Kiểm thử phải chạy qua toàn bộ đường đi thực tế, không chỉ gọi thẳng application.
+Tests must traverse the real production-like path rather than calling the application directly:
 
-| Nhóm kiểm thử | Kịch bản | Kết quả mong đợi |
+| Test Category | Scenario | Expected Result |
 |---|---|---|
-| Cache isolation | User A gọi trước, user B gọi cùng URL sau | B không nhận response riêng của A |
-| Tenant isolation | Hai tenant cùng gọi endpoint có cùng resource ID | Không có dữ liệu chéo tenant |
-| Cache directive | Kiểm tra response nhạy cảm qua browser/CDN | Không có shared cache entry ngoài chính sách |
-| Conditional request | User mất quyền nhưng gửi ETag cũ | Server kiểm tra quyền và không xác nhận 304 trái phép |
-| Vary | Thay Accept-Language/Accept-Encoding | Nhận đúng biến thể, không trộn response |
-| Cache poisoning | Thay Host, Forwarded, query hoặc header không được key | Không đầu độc response phục vụ người khác |
-| Cache deception | Thêm suffix/encoded path vào endpoint cá nhân | CDN không cache response cá nhân |
-| Forwarded header | Client tự gửi X-Forwarded-For giả | Proxy biên xóa và tạo metadata tin cậy |
-| Direct origin | Gọi backend bỏ qua CDN/gateway | Bị chặn hoặc vẫn được bảo vệ đầy đủ |
-| TLS hop | Quan sát cấu hình edge-to-origin và service-to-service | Mã hóa/xác thực theo yêu cầu |
-| Parser differential | Gửi framing mơ hồ và path encoding khác nhau | Bị từ chối nhất quán; không smuggle/bypass |
-| Retry | Upstream timeout sau khi xử lý POST | Không tạo side effect trùng |
-| Header integrity | Kiểm tra response cuối sau CDN/proxy | Security header và Set-Cookie được bảo toàn |
+| Cache isolation | User A requests first, then User B requests the same URL | B does not receive A's private response |
+| Tenant isolation | Two tenants request an endpoint with the same resource ID | No cross-tenant data leakage |
+| Cache directives | Inspect sensitive responses across browser/CDN | No shared cache entries outside policy |
+| Conditional requests | User loses access and sends an old ETag | Server checks permissions and refuses unauthorized `304` |
+| `Vary` | Change `Accept-Language`/`Accept-Encoding` | Receives matching variant without mixing responses |
+| Cache poisoning | Alter `Host`, `Forwarded`, query, or unkeyed headers | Does not poison responses served to other users |
+| Cache deception | Append static suffixes/encoded paths to personal endpoints | CDN does not cache personal responses |
+| Forwarded headers | Client injects fake `X-Forwarded-For` | Edge proxy strips and sets authoritative metadata |
+| Direct origin | Call backend bypassing CDN/gateway | Blocked or still fully protected |
+| TLS hops | Inspect edge-to-origin and service-to-service configs | Encrypted and authenticated per requirements |
+| Parser differentials | Send ambiguous framing and varied path encodings | Consistently rejected; no smuggling or bypass |
+| Retries | Upstream times out after processing POST | No duplicate side effects created |
+| Header integrity | Inspect final response after CDN/proxy | Security headers and `Set-Cookie` preserved |
 
-Trong môi trường kiểm thử, dùng hai tài khoản và hai tenant riêng biệt; không dùng dữ liệu thật. Với cache poisoning và request smuggling, chỉ kiểm thử trong môi trường được phép và có khả năng quan sát cả edge lẫn backend.
+In test environments, use two separate accounts and two separate tenants; never use real production data. Test cache poisoning and request smuggling only in authorized environments with visibility into both edge and backend layers.
 
-## 17. Giám sát và điều tra
+## 17. Monitoring and Investigation
 
-Ghi nhận đường đi request bằng correlation ID hoặc trace ID xuyên qua proxy, gateway và service. Các trường hữu ích gồm:
+Trace request paths using correlation IDs or trace IDs across proxies, gateways, and services. Useful telemetry fields include:
 
-- Client IP đã xác minh, peer IP kết nối trực tiếp và chuỗi proxy tin cậy.
-- Host/scheme sau khi canonicalize, route cuối cùng và upstream được chọn.
-- Cache status: HIT, MISS, BYPASS, REVALIDATED hoặc trạng thái tương đương của nhà cung cấp.
-- Cache key ở dạng đã loại bỏ bí mật; không log token, cookie hoặc dữ liệu nhạy cảm.
-- Response status, Age, ETag, Cache-Control và Vary cuối cùng.
-- Số lần retry, upstream attempt, timeout và lỗi parsing.
-- Phiên bản cấu hình CDN/gateway/WAF và thời điểm thay đổi.
+- Verified client IP, direct peer IP, and trusted proxy chain.
+- Canonicalized host/scheme, resolved route, and selected upstream.
+- Cache status: `HIT`, `MISS`, `BYPASS`, `REVALIDATED`, or provider equivalents.
+- Cache keys with secrets stripped; never log tokens, cookies, or sensitive data.
+- Final response status, `Age`, `ETag`, `Cache-Control`, and `Vary`.
+- Retry counts, upstream attempts, timeouts, and parsing errors.
+- CDN/gateway/WAF configuration version and change timestamps.
 
-Theo dõi các dấu hiệu:
+Monitor for warning signals:
 
-- Cache HIT cho endpoint vốn được phân loại là cá nhân hoặc nhạy cảm.
-- Tỷ lệ cache hit tăng bất thường sau thay đổi rule.
-- Nhiều request có Host hoặc Forwarded header không thuộc allowlist.
-- Client IP suy ra khác thường so với peer IP hoặc thay đổi đột ngột.
-- Response 304 tăng mạnh, đặc biệt ở endpoint có quyền thay đổi thường xuyên.
-- Request bị edge chấp nhận nhưng backend từ chối theo cách lặp lại.
-- Retry tăng, nhiều attempt cho cùng operation ID hoặc POST bị thực hiện lặp.
-- Header bảo mật biến mất hoặc Cache-Control khác giữa origin và edge.
+- Cache `HIT`s on endpoints classified as personal or sensitive.
+- Sudden spikes in cache hit ratio following rule changes.
+- High volume of requests carrying non-allowlisted `Host` or `Forwarded` headers.
+- Unusual divergence between derived client IP and peer IP, or sudden shifts.
+- Spikes in `304` responses, especially on endpoints where permissions change frequently.
+- Requests accepted at the edge but repeatedly rejected by the backend.
+- Rising retries, multiple attempts for the same operation ID, or repeated POST executions.
+- Disappearing security headers or `Cache-Control` mismatches between origin and edge.
 
-Log phải tránh chứa Authorization, cookie phiên, signed URL đầy đủ hoặc body nhạy cảm. Khi cần điều tra cache key, dùng fingerprint hoặc giá trị đã che. Giới hạn quyền truy cập log và thời gian lưu vì log của proxy thường có thể chứa URL, query string và metadata nhạy cảm.
+Logs must avoid capturing `Authorization`, session cookies, full signed URLs, or sensitive bodies. When investigating cache keys, use fingerprints or masked values. Restrict log access and retention because proxy logs often capture URLs, query strings, and sensitive metadata.
 
-Khi cấu hình CDN/proxy thay đổi, quản lý như thay đổi bảo mật: review, kiểm thử staging, rollout có kiểm soát, theo dõi metric và có phương án rollback. Một rule cache sai có thể làm rò rỉ dữ liệu ngay cả khi code application không thay đổi.
+Treat CDN and proxy configuration changes as security changes: review, stage-test, roll out gradually, monitor metrics, and maintain a rollback plan. A single misconfigured cache rule can leak data even when application code has not changed.
 
-## 18. Các lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-1. **Cache mọi GET:** bỏ qua việc GET có thể trả dữ liệu cá nhân hoặc phụ thuộc tenant.
-2. **Nhầm no-cache với no-store:** response vẫn có thể được lưu.
-3. **Chỉ dựa vào Vary: Authorization:** biến header thành cache key không thay thế thiết kế phân quyền và cache scope.
-4. **Tin X-Forwarded-For từ mọi nguồn:** cho phép giả mạo IP, né rate limit hoặc vượt allowlist.
-5. **Backend truy cập trực tiếp được:** request có thể bỏ qua WAF, gateway và header sanitization.
-6. **Host không được allowlist:** tạo redirect, reset link hoặc response poisoning qua Host header.
-7. **Proxy và backend chuẩn hóa path khác nhau:** tạo bypass route hoặc authorization.
-8. **Không kiểm tra quyền trước 304:** xác nhận lại response đã cache cho người đã mất quyền.
-9. **Retry POST tự động:** tạo side effect hoặc giao dịch trùng.
-10. **Chỉ mã hóa client-to-edge:** dữ liệu có thể đi rõ trên mạng nội bộ.
-11. **Không kiểm thử header response cuối:** security header hoặc Cache-Control bị proxy ghi đè.
-12. **Không purge khi đổi quyền/dữ liệu:** response cũ tiếp tục tồn tại sau khi chính sách thay đổi.
+1. **Caching every GET:** ignoring that GET requests can return personal or tenant-scoped data.
+2. **Confusing `no-cache` with `no-store`:** responses can still be stored.
+3. **Relying solely on `Vary: Authorization`:** turning a header into a cache key does not replace authorization and cache-scope design.
+4. **Trusting `X-Forwarded-For` from any source:** enables IP spoofing, rate-limit evasion, and allowlist bypass.
+5. **Directly reachable backends:** requests can bypass the WAF, gateway, and header sanitization.
+6. **Un-allowlisted `Host` headers:** enables redirects, reset link hijacking, or response poisoning via `Host`.
+7. **Mismatched path normalization between proxy and backend:** enables route or authorization bypasses.
+8. **Skipping permission checks before `304`:** re-authorizes cached responses for callers who lost access.
+9. **Automatic POST retries:** creates duplicate side effects or transactions.
+10. **Encrypting only client-to-edge:** leaves internal network traffic exposed in plaintext.
+11. **Not testing final response headers:** proxies may overwrite security headers or `Cache-Control`.
+12. **Failing to purge on permission/data changes:** stale responses remain accessible after policy updates.
 
-## 19. Quy trình rà soát cache và intermediary cho một API
+## 19. Cache and Intermediary Review Workflow for an API
 
-Khi thiết kế hoặc thay đổi endpoint, thực hiện lần lượt:
+When designing or modifying an endpoint, work through these steps in order:
 
-1. Vẽ request path từ client qua CDN, proxy, gateway, WAF, load balancer đến service; vẽ cả đường response.
-2. Xác định trust boundary, chủ sở hữu từng intermediary và header mà mỗi hop được phép tạo hoặc sửa.
-3. Phân loại response là công khai, cá nhân, theo tenant hay nhạy cảm; xác định browser cache và shared cache có được phép lưu không.
-4. Đặt Cache-Control, validator, Vary và cache key dựa trên các yếu tố thực sự ảnh hưởng response.
-5. Kiểm tra Host, Forwarded header, path normalization và HTTP framing đồng nhất giữa các hop.
-6. Quy định TLS termination và mã hóa/xác thực trên từng hop nội bộ.
-7. Kiểm soát retry, timeout, buffering, body size và concurrency tại proxy lẫn application.
-8. Xác định purge/invalidation khi dữ liệu hoặc quyền thay đổi.
-9. Kiểm thử cross-user, cross-tenant, cache poisoning/deception, parser differential và direct-origin access.
-10. Thiết lập log/metric an toàn, quản lý thay đổi cấu hình và diễn tập rollback.
+1. Diagram the request path from client through CDN, proxy, gateway, WAF, and load balancer to the service, along with the return path.
+2. Identify trust boundaries, the owner of each intermediary, and which headers each hop may add or modify.
+3. Classify responses as public, personal, tenant-scoped, or sensitive; specify whether browser and shared caches may store them.
+4. Set `Cache-Control`, validators, `Vary`, and cache keys based strictly on factors that genuinely affect the response.
+5. Verify consistent `Host`, `Forwarded` headers, path normalization, and HTTP framing across all hops.
+6. Define TLS termination and internal encryption/authentication at every internal hop.
+7. Control retries, timeouts, buffering, body sizes, and concurrency at both proxies and applications.
+8. Define purge/invalidation triggers when data or permissions change.
+9. Test cross-user, cross-tenant, cache poisoning/deception, parser differentials, and direct-origin access.
+10. Set up safe logging/metrics, govern config changes, and rehearse rollbacks.
 
-## 20. Checklist rà soát
+## 20. Review Checklist
 
-- [ ] Đã lập bản đồ tất cả CDN, proxy, gateway, WAF, load balancer, mesh và cache liên quan.
-- [ ] Đã xác định trust boundary và nguồn đáng tin cho từng forwarding header.
-- [ ] Host và scheme được canonicalize; redirect và URL tuyệt đối không phụ thuộc input tùy ý.
-- [ ] Endpoint cá nhân/nhạy cảm có Cache-Control tường minh và không bị shared cache ghi đè.
-- [ ] Cache key/Vary bao phủ mọi yếu tố ảnh hưởng representation; không dùng cache làm cơ chế phân quyền.
-- [ ] Đã kiểm thử cross-user, cross-tenant, conditional request và invalidation khi thu hồi quyền.
-- [ ] Proxy xóa header do client giả mạo và chỉ backend nhận traffic từ nguồn được phép.
-- [ ] Parsing framing, path và header nhất quán giữa intermediary và origin.
-- [ ] TLS và xác thực được đánh giá trên từng hop, gồm edge-to-origin.
-- [ ] Retry có giới hạn và side effect được bảo vệ bằng idempotency.
-- [ ] Security header, cookie và Cache-Control được kiểm tra ở response cuối.
-- [ ] Log/metric không làm lộ token, cookie, signed URL hoặc dữ liệu cá nhân.
+- [ ] All relevant CDNs, proxies, gateways, WAFs, load balancers, meshes, and caches are mapped.
+- [ ] Trust boundaries and trusted sources are defined for every forwarding header.
+- [ ] Host and scheme are canonicalized; redirects and absolute URLs never depend on arbitrary input.
+- [ ] Personal/sensitive endpoints set explicit `Cache-Control` and cannot be overridden by shared caches.
+- [ ] Cache keys and `Vary` cover every factor affecting representations; caches are never used as an authorization mechanism.
+- [ ] Cross-user, cross-tenant, conditional request, and permission-revocation invalidation tests are complete.
+- [ ] Proxies strip client-spoofed headers and backends only accept traffic from authorized sources.
+- [ ] Framing, path, and header parsing are consistent between intermediaries and origin.
+- [ ] TLS and peer authentication are evaluated at every hop, including edge-to-origin.
+- [ ] Retries are bounded and side effects are protected by idempotency.
+- [ ] Security headers, cookies, and `Cache-Control` are verified on the final response.
+- [ ] Logs and metrics do not expose tokens, cookies, signed URLs, or personal data.
 
-Cache và intermediary có thể cải thiện hiệu năng, khả năng sẵn sàng và khả năng bảo vệ ở biên. Chúng cũng trở thành một phần của ranh giới tin cậy và luồng dữ liệu. Khi cache scope, header forwarding, TLS, parsing và retry được thiết kế nhất quán với xác thực, phân quyền và nghiệp vụ của API, các lớp trung gian sẽ hỗ trợ bảo mật thay vì vô tình tạo ra đường vòng.
+Caches and intermediaries improve performance, availability, and perimeter defense, while also becoming part of the trust boundary and data flow. When cache scoping, header forwarding, TLS, parsing, and retries are designed consistently with API authentication, authorization, and business logic, intermediary layers reinforce security instead of accidentally creating bypass paths.

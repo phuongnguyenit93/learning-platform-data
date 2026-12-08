@@ -1,27 +1,27 @@
-# Request treo do cạn luồng, khóa hoặc chờ cơ sở dữ liệu
+# Hung Requests Due to Thread Exhaustion, Locks, or Database Waits
 
-Một dịch vụ web Java chạy trên Apache Tomcat có thể giữ CPU ở mức thấp, tiến trình JVM vẫn sống và cổng HTTP vẫn mở, nhưng người dùng liên tục thấy trình duyệt quay vòng, request timeout hoặc reverse proxy trả 504. Nguyên nhân thường không nằm ở Connector đã “chết”, mà ở **các công việc bên trong request không thể tiến lên**: hết worker threads, tranh chấp lock Java, thiếu JDBC connections, câu SQL bị chặn bởi transaction khác, hoặc một hệ thống downstream không có timeout.
+A Java web service running on Apache Tomcat can sit at low CPU, keep its JVM process alive, and keep its HTTP port open, while users watch browser spinners, hit request timeouts, or receive HTTP 504 from a reverse proxy. Usually the fault is not a “dead” Connector, but **work inside requests unable to make progress**: exhausted worker threads, Java lock contention, scarce JDBC connections, SQL queries blocked by other transactions, or a downstream system lacking timeouts.
 
-Bài học này hướng dẫn **đi từ triệu chứng đến bằng chứng**, lần theo request qua Tomcat và dependency, phân biệt thread exhaustion với lock contention và database wait, rồi chọn cách khôi phục an toàn. Không nên chữa một request treo bằng cách tăng đồng loạt maxThreads, kích hoạt restart loop hoặc kill database sessions tùy tiện: những thao tác đó có thể che nguyên nhân, làm tăng lượng công việc bị kẹt và mở rộng phạm vi sự cố.
+This lesson walks **from symptoms to evidence**, tracing requests across Tomcat and dependencies, separating thread exhaustion from lock contention and database waits, and choosing safe recovery actions. Never treat hung requests by blindly raising `maxThreads`, triggering restart loops, or killing database sessions at random: those actions obscure root causes, pile up more stuck work, and widen the outage.
 
-Bài thuộc chương **Chẩn đoán sự cố** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, phục vụ mục tiêu học kiến trúc và vận hành Apache Tomcat như Servlet container cho ứng dụng web Java: HTTP Connector, Servlet lifecycle, ThreadPool/Executor, classloader và WAR, session/JNDI, TLS, logging, monitoring, hiệu năng và troubleshooting production. Các ví dụ tập trung vào Tomcat 10.1.x trên Java 17/21, Java Servlet API dùng namespace jakarta.servlet.*; tên endpoint, PID, hostname và chỉ số đều là dữ liệu giả định để học, không đại diện cho một hệ thống đang hoạt động.
+This lesson belongs to the **Troubleshooting** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module, supporting the goal of mastering Apache Tomcat architecture and operations as a Servlet container for Java web applications: HTTP Connectors, Servlet lifecycle, ThreadPools/Executors, classloaders and WARs, sessions/JNDI, TLS, logging, monitoring, performance, and production troubleshooting. Examples focus on Tomcat 10.1.x on Java 17/21 and the `jakarta.servlet.*` Servlet API; endpoints, PIDs, hostnames, and metrics are illustrative training data rather than any live system.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Vẽ đường đi của một HTTP request qua proxy, Connector/Executor, Servlet/Filter, pool JDBC và database.
-- Phân biệt **số connections**, **threads đang bận**, **requests đang chờ**, **pool JDBC pending**, **lock contenders** và **query/transaction waits**.
-- Thu thập bằng chứng trước khi restart: timestamps, request IDs, HTTP metrics, JMX, JVM thread dumps, JDBC pool metrics, PostgreSQL wait events và blockers.
-- Đọc thread state RUNNABLE, BLOCKED, WAITING, TIMED_WAITING mà không suy luận nhầm RUNNABLE = đang dùng CPU.
-- Phân biệt Java monitor deadlock với database lock waits và queueing do pool hết connections.
-- Thiết lập timeout tại đúng tầng, giới hạn concurrency, bảo đảm resource cleanup và backpressure.
-- Thực hành tái hiện tình huống trên staging có kiểm soát, lập hypothesis và kiểm chứng sửa lỗi bằng load/fault tests.
-- Sử dụng incident runbook giảm ảnh hưởng khách hàng, bảo toàn tính đúng dữ liệu và tránh thao tác nguy hiểm lên production.
+- Trace an HTTP request through proxies, Connectors/Executors, Servlets/Filters, JDBC pools, and the database.
+- Distinguish **connection counts**, **busy threads**, **queued requests**, **JDBC pool waiters**, **lock contenders**, and **query/transaction waits**.
+- Capture pre-restart evidence: timestamps, request IDs, HTTP metrics, JMX, JVM thread dumps, JDBC pool metrics, PostgreSQL wait events, and blockers.
+- Read thread states `RUNNABLE`, `BLOCKED`, `WAITING`, and `TIMED_WAITING` without misinterpreting `RUNNABLE` as CPU usage.
+- Separate Java monitor deadlocks from database lock waits and pool-exhaustion queueing.
+- Configure timeouts at the right layers, bound concurrency, ensure resource cleanup, and apply backpressure.
+- Safely reproduce scenarios in staging, formulate hypotheses, and verify fixes with load/fault tests.
+- Follow an incident runbook to reduce user impact, preserve data correctness, and avoid hazardous production actions.
 
-**Kết quả mong muốn không chỉ là “request hết treo”:** phải nhận diện nơi request dừng, lý do tài nguyên bị giữ, thời gian chờ, những request khác bị ảnh hưởng, và chứng cứ cho thấy thay đổi đã ngăn tái diễn.
+**The target outcome is not merely “requests stop hanging”:** you must pinpoint where requests stopped, why resources stayed held, wait durations, other impacted requests, and evidence proving the fix prevents recurrence.
 
-## 2. Request đi qua những tầng nào?
+## 2. Which Layers Does a Request Traverse?
 
 ~~~mermaid
 flowchart LR
@@ -41,92 +41,92 @@ flowchart LR
     P --> C
 ~~~
 
-Một request đồng bộ chiếm worker thread từ lúc Tomcat bắt đầu xử lý đến khi Servlet/Filter hoàn thành request. Nếu code gọi một phương thức JDBC và chờ 30 giây, worker đó thường **không phục vụ request khác trong thời gian chờ**, dù CPU của JVM gần như không tăng. Với Servlet asynchronous hoặc virtual-thread executor, cơ chế giữ tài nguyên có thể khác; không giả định mọi connection đều có một platform thread bị giữ.
+A synchronous request occupies a worker thread from the moment Tomcat dispatches it until the Servlet/Filter completes. If code executes a JDBC call and waits 30 seconds, that worker normally **cannot serve other requests while waiting**, even though JVM CPU barely moves. With asynchronous Servlets or virtual-thread executors, resource retention behaves differently; never assume every connection holds a platform thread.
 
-### 2.1. Các trạng thái phải tách riêng
+### 2.1. States That Must Stay Separate
 
-| Khái niệm | Ví dụ | Không được suy ra |
+| Concept | Example | Do not infer |
 |---|---|---|
-| TCP connections | 8.000 sockets keep-alive | 8.000 active Servlet invocations |
-| Busy HTTP workers | 200 threads đang xử lý task | 200 threads đang tiêu thụ CPU |
-| Pending executor work | 500 tasks trong queue | Tất cả đã đến Servlet |
-| Hikari active connections | 20 connections được application mượn | Cả 20 đang chạy SQL |
-| Hikari pending threads | 100 callers đợi connection | Database hiện có 100 queries active |
-| PostgreSQL active backend | SQL đang thực hiện hoặc chờ event | CPU database chắc chắn cao |
-| PostgreSQL idle in transaction | Transaction mở và chờ client | Session an toàn, không giữ locks |
-| HTTP 504 | Proxy hết thời gian chờ upstream | Chính Tomcat trả status 504 |
+| TCP connections | 8,000 keep-alive sockets | 8,000 active Servlet invocations |
+| Busy HTTP workers | 200 threads processing tasks | 200 threads burning CPU |
+| Pending executor work | 500 queued tasks | All reached a Servlet |
+| Hikari active connections | 20 connections borrowed by app | All 20 actively executing SQL |
+| Hikari pending threads | 100 callers waiting on pool | Database has 100 active queries |
+| PostgreSQL active backend | SQL executing or waiting on an event | Database CPU is definitely high |
+| PostgreSQL `idle in transaction` | Open transaction awaiting client | Session is harmless and holds no locks |
+| HTTP 504 | Proxy timed out waiting on upstream | Tomcat itself returned 504 |
 
-**Thread starvation** là tình trạng không còn năng lực xử lý một khối lượng công việc mới; **lock contention** là nhiều tác vụ chờ quyền sở hữu một khóa; **database wait** có thể là chờ pool, chờ connection/network, chờ SQL hoàn thành, chờ row lock, chờ I/O hoặc bị transaction khác khóa. Những hiện tượng có thể xuất hiện nối tiếp nhau.
+**Thread starvation** means zero capacity remains to process new work; **lock contention** means multiple tasks contend for ownership of one lock; **database waits** can mean waiting on the pool, connection/network, SQL execution, row locks, I/O, or blocking transactions. These phenomena often cascade sequentially.
 
-### 2.2. Sơ đồ tác động dây chuyền
+### 2.2. Cascading Impact Diagram
 
 ~~~mermaid
 flowchart TB
-    A[Transaction giữ row lock quá lâu] --> B[DB queries chờ lock]
-    B --> C[JDBC connections được giữ lâu]
+    A[Transaction holds row lock too long] --> B[DB queries wait on lock]
+    B --> C[JDBC connections held long]
     C --> D[JDBC pool active=max, idle=0]
-    D --> E[Servlet workers chờ getConnection]
+    D --> E[Servlet workers wait on getConnection]
     E --> F[Tomcat busy threads=max]
     F --> G[Request queue / HTTP timeouts]
-    G --> H[Client retries và tăng tải]
+    G --> H[Client retries amplify load]
     H --> D
 ~~~
 
-Điểm xuất phát là **một transaction/lock phía database**, nhưng symptom người dùng thấy lại giống “Tomcat thiếu threads”. Nếu chỉ tăng maxThreads, nhiều callers sẽ đồng thời chờ JDBC pool, queue dài thêm và bộ nhớ/latency tệ hơn.
+The root trigger is **a database transaction/lock**, yet the visible symptom looks like “Tomcat is out of threads.” Raising `maxThreads` alone simply lets more callers pile up on the JDBC pool, lengthening queues and worsening memory and latency.
 
-## 3. Dấu hiệu đặc trưng của từng loại treo
+## 3. Signature Clues for Each Hang Type
 
-| Quan sát | Giả thuyết thường gặp | Cần kiểm chứng thêm |
+| Observation | Common hypothesis | Further verification |
 |---|---|---|
-| Tomcat currentThreadsBusy gần max | Worker saturation | Threads đang ở đâu qua dumps; executor nào thực dùng |
-| CPU JVM thấp, busy threads cao | I/O/pool/lock wait | Thread stacks, socket/DB waits |
-| CPU JVM cao, nhiều RUNNABLE stacks | Hot loop/serialization/GC/CPU | top -H, JFR CPU, GC logs |
-| Thread dumps có nhiều BLOCKED trên cùng monitor | Java synchronized contention | Thread đang giữ monitor, lock owner |
-| Nhiều WAITING tại AQS/ReentrantLock | Java lock/condition/pool | Owner, lock graph, context stack |
-| Nhiều stacks ở HikariPool.getConnection | JDBC pool starvation | active/idle/pending; connection holder |
-| JDBC pool active=max, DB query count thấp | Leaked/idle-in-tx/slow holders | DB sessions, transaction boundaries |
-| pg_stat_activity wait_event_type=Lock | PostgreSQL lock wait | pg_blocking_pids, blocker transaction |
-| DB active queries lâu, wait=IO | Slow I/O/query | Query plan, DB disk/IO metrics |
-| Proxy 504, Tomcat request còn chạy | Upstream deadline ngắn hơn xử lý | Request ID traces và timeout ladder |
-| Thread states bình thường nhưng client treo | Network/proxy/client/readiness | Hop-by-hop timing, packet capture được phép |
+| Tomcat `currentThreadsBusy` near max | Worker saturation | Inspect thread dumps for stack locations; check active executor |
+| Low JVM CPU, high busy threads | I/O, pool, or lock wait | Thread stacks, socket/DB waits |
+| High JVM CPU, many `RUNNABLE` stacks | Hot loop, serialization, GC, compute | `top -H`, JFR CPU, GC logs |
+| Thread dumps show many `BLOCKED` on one monitor | Java `synchronized` contention | Monitor holder thread, lock owner |
+| Many `WAITING` in AQS/`ReentrantLock` | Java lock, condition, or pool | Owner, lock graph, call stacks |
+| Many stacks at `HikariPool.getConnection` | JDBC pool starvation | Active/idle/pending; connection holders |
+| JDBC pool active=max, low DB query count | Leaked, idle-in-tx, or slow holders | DB sessions, transaction boundaries |
+| `pg_stat_activity` `wait_event_type=Lock` | PostgreSQL lock wait | `pg_blocking_pids`, blocker transaction |
+| Long active DB queries, `wait=IO` | Slow I/O or query plan | Query plans, DB disk/IO metrics |
+| Proxy 504 while Tomcat requests still run | Upstream deadline shorter than processing | Request ID traces and timeout ladder |
+| Thread states normal yet clients hang | Network, proxy, client, or readiness | Hop-by-hop timings, authorized packet captures |
 
-Không chọn root cause chỉ dựa vào một dòng stack hoặc một biểu đồ tại một thời điểm. **Lấy nhiều snapshots theo timeline** vì nguyên nhân có thể chuyển từ DB lock → JDBC queue → Tomcat worker saturation trong vài giây.
+Never pick a root cause from a single stack line or a single point-in-time chart. **Capture multiple snapshots across a timeline**, because bottlenecks cascade from DB lock → JDBC queue → Tomcat worker saturation in seconds.
 
-## 4. Quy trình điều tra trong những phút đầu
+## 4. Investigation Workflow in the First Minutes
 
-Khi có incident, nhiệm vụ đầu tiên là **giảm tác động mà không xóa bằng chứng**.
+During an incident, the priority is **reducing impact without erasing evidence**.
 
-### 4.1. Xác định phạm vi
+### 4.1. Define Scope
 
-Hỏi và ghi vào incident log:
+Ask and record in the incident log:
 
-- Bắt đầu lúc nào (timestamp + timezone), có deploy/restart/config/DB migration nào trước đó?
-- Chỉ một endpoint, một tenant, một node, một availability zone hay toàn dịch vụ?
-- Người dùng thấy timeout ở client, proxy 499/502/503/504, hay app trả 5xx?
-- Có spike của RPS, retries, HTTP connections, JDBC pool, slow queries hoặc database locks?
-- Các nodes mới/old versions có cùng triệu chứng không?
+- When did it start (timestamp + timezone), and did any deploy, restart, config edit, or DB migration precede it?
+- Is it one endpoint, one tenant, one node, one availability zone, or service-wide?
+- Are users seeing client timeouts, proxy 499/502/503/504, or app-returned 5xx?
+- Did RPS, retries, HTTP connections, JDBC pools, slow queries, or database locks spike?
+- Do new and old release nodes show identical symptoms?
 
-Ghi timestamp rõ để đồng bộ log Tomcat, proxy, DB và traces. Đồng hồ sai hoặc timezone khác có thể khiến một request bị so với nhầm SQL session.
+Record explicit timestamps to synchronize Tomcat, proxy, DB, and trace logs. Clock skew or mixed timezones can match a request to the wrong SQL session.
 
-### 4.2. Hạn chế hành động phá chứng cứ
+### 4.2. Avoid Actions That Destroy Evidence
 
-Trước khi làm restart/kill, ưu tiên chụp nhanh:
+Before restarting or killing processes, quickly capture:
 
-- Dashboard: RPS, p95/p99, 5xx/timeouts, busy threads, queue, pool saturation.
-- 2–3 JVM thread dumps cách nhau ngắn, có bảo vệ dữ liệu.
-- Các query/transactions đang chờ và blocker relations ở DB.
-- Tomcat/JVM/DB versions, MainPID, deploy/config revision.
-- 1–3 request IDs hoặc traces thể hiện critical path.
+- Dashboards: RPS, p95/p99, 5xx/timeouts, busy threads, queues, pool saturation.
+- 2–3 closely spaced JVM thread dumps with proper data protection.
+- Waiting queries/transactions and blocker relationships in the DB.
+- Tomcat/JVM/DB versions, `MainPID`, and deploy/config revisions.
+- 1–3 representative request IDs or traces showing the critical path.
 
-Trong sự cố nghiêm trọng, bảo toàn availability vẫn là ưu tiên; nếu cần rollback hoặc drain ngay, hãy lấy tối thiểu bằng chứng khả thi không gây tải lớn rồi thực hiện mitigation theo runbook. Không đợi thu một heap dump nhiều GB trong khi traffic đang sụp đổ.
+In severe outages, restoring availability comes first; if immediate rollback or draining is required, grab whatever lightweight evidence poses no extra load, then mitigate per runbook. Never wait for multi-GB heap dumps while production collapses.
 
-### 4.3. Bảo vệ thông tin khi điều tra
+### 4.3. Protecting Sensitive Investigation Data
 
-Thread dumps, SQL text, HTTP headers, heap dumps và JFR có thể chứa usernames, token, JWT, cookie hoặc dữ liệu giao dịch. Chỉ thu trên hệ được ủy quyền, giới hạn người đọc và retention. Không đưa raw JSESSIONID, JDBC passwords, Authorization headers hoặc user data vào ticket công khai.
+Thread dumps, SQL text, HTTP headers, heap dumps, and JFR files can expose usernames, tokens, JWTs, cookies, or transaction data. Capture only on authorized hosts with tight reader ACLs and retention limits. Never put raw `JSESSIONID`, JDBC passwords, `Authorization` headers, or user data into public tickets.
 
-### 4.4. Chọn một request đại diện
+### 4.4. Pick a Representative Request
 
-Ví dụ:
+Example:
 
 ~~~text
 Request ID:          r-incident-0042
@@ -139,11 +139,11 @@ Tomcat still active: 14:05:30.100
 DB wait:             transaction lock
 ~~~
 
-Đây là dữ liệu minh họa. Mỗi mốc phải có bằng chứng từ trace/log/metrics hoặc được đánh dấu là suy đoán. Nếu chưa có distributed tracing, request ID ở proxy/app logs và DB application_name có thể giúp correlation; không truyền secret qua application_name.
+This is illustrative data. Every milestone must come from trace/log/metric evidence or be explicitly marked as inferred. Without distributed tracing, proxy/app request IDs and DB `application_name` help correlate hops; never put secrets into `application_name`.
 
-## 5. Timeouts ở đâu và có nghĩa gì?
+## 5. Where Timeouts Live and What They Mean
 
-Một request end-to-end chịu nhiều deadline, **không có một biến timeout chung**:
+End-to-end requests face multiple deadlines, **with no single global timeout**:
 
 ~~~text
 Client total deadline
@@ -155,51 +155,51 @@ Client total deadline
                  -> DB statement_timeout / lock_timeout
 ~~~
 
-Ví dụ client timeout 20 giây, proxy 30 giây, app chờ SQL 90 giây: client đã bỏ cuộc nhưng Tomcat thread vẫn có thể giữ connection/DB workload lâu hơn nếu app không phát hiện cancellation. Điều này tạo “zombie work” và làm cạn threads/pool dưới retries.
+Suppose client timeout is 20s, proxy is 30s, and SQL waits 90s: the client gives up, yet the Tomcat thread can hold the connection and DB work far longer if cancellation is missing. This spawns “zombie work” that exhausts threads and pools under retries.
 
-### 5.1. Không đánh đồng từng timeout
+### 5.1. Never Equate Distinct Timeouts
 
-| Timeout | Tác dụng điển hình | Không tự giải quyết |
+| Timeout | Typical effect | Does not automatically handle |
 |---|---|---|
-| TCP connect timeout | Giới hạn thời gian mở kết nối | Query đang chạy chậm sau khi đã connected |
-| Tomcat connectionTimeout | Chờ network request data ở Connector theo semantics version/config | Thời gian xử lý toàn Servlet |
-| Tomcat asyncTimeout | Timeout mặc định cho Servlet async | Mọi synchronous request |
-| Proxy upstream read timeout | Chờ dữ liệu response từ backend | DB query tiếp tục chạy bên trong |
-| Hikari connectionTimeout | Chờ mượn connection từ pool | Query trên connection đã mượn |
-| JDBC driver socketTimeout | Network read/write theo driver | App lock hoặc DB lock nội bộ nếu không được cancel phù hợp |
-| Statement/query timeout | Giới hạn thời gian SQL execution/cancel theo driver/DB | Toàn bộ HTTP request nếu còn work khác |
-| PostgreSQL lock_timeout | Giới hạn thời gian chờ lock | Query chậm do CPU/I/O không chờ lock |
-| PostgreSQL statement_timeout | Giới hạn statement duration | Không tương đương timeout cho entire transaction |
+| TCP connect timeout | Caps connection establishment | Slow queries after connection succeeds |
+| Tomcat `connectionTimeout` | Connector network request-data wait per version/config | Total Servlet execution duration |
+| Tomcat `asyncTimeout` | Default timeout for async Servlets | Synchronous requests |
+| Proxy upstream read timeout | Waiting for backend response bytes | Underlying DB query still running inside |
+| Hikari `connectionTimeout` | Waiting to borrow a connection from pool | Queries running once borrowed |
+| JDBC driver `socketTimeout` | Driver-level network read/write | App locks or internal DB locks unless canceled |
+| Statement / query timeout | Caps SQL execution/cancellation per driver/DB | Remaining HTTP request work |
+| PostgreSQL `lock_timeout` | Caps time waiting to acquire a DB lock | Slow CPU/I/O queries not waiting on locks |
+| PostgreSQL `statement_timeout` | Caps single statement duration | Entire multi-statement transaction duration |
 
-Tên thuộc tính/đơn vị và cách interruption khác theo Tomcat/JDBC driver/DB version. Khi đặt timeout, kiểm tra semantics ở **đúng phiên bản** và test đường lỗi. Một timeout ở tầng trên **không luôn tự hủy** công việc ở tầng dưới.
+Exact attribute names, units, and interruption semantics vary across Tomcat, JDBC driver, and DB versions. Check documentation for your **exact version** and test failure paths. An outer timeout **does not automatically abort** work at inner layers.
 
-### 5.2. Phân biệt hết deadline với từ chối tải
+### 5.2. Separating Expired Deadlines from Load Rejection
 
-- Proxy 504 thường cho biết upstream không trả lời trước deadline cấu hình.
-- HTTP 503 có thể do load balancer không có backend ready, app overload hoặc filter/circuit breaker.
-- Nginx status 499 (không thuộc HTTP chuẩn) thường chỉ client đóng connection.
-- Java SocketTimeoutException có thể xuất hiện ở driver HTTP hoặc JDBC, phải đọc stack.
-- SQLSTATE 57014 ở PostgreSQL thường phản ánh query được cancel, ví dụ statement timeout hoặc thao tác hủy; xem message/cause cụ thể.
+- Proxy 504 typically means the upstream did not respond within the configured deadline.
+- HTTP 503 can come from a load balancer with zero ready backends, app overload, or filters/circuit breakers.
+- Nginx status 499 (non-standard) usually means the client closed the connection early.
+- Java `SocketTimeoutException` can arise from HTTP or JDBC drivers—read the stack trace.
+- PostgreSQL `SQLSTATE 57014` normally reflects query cancellation, such as `statement_timeout` or explicit cancel; inspect the specific message/cause.
 
-Không quy trách nhiệm cho Tomcat chỉ vì 504 xuất hiện trên dashboard; cần theo request ID từ proxy tới Servlet/DB.
+Never blame Tomcat solely because dashboards show 504; follow request IDs from proxy through Servlet and DB.
 
-## 6. Cạn Tomcat worker threads: tìm đúng Executor
+## 6. Exhausting Tomcat Worker Threads: Locate the Right Executor
 
-### 6.1. NIO Connector không có nghĩa Servlet không chiếm thread
+### 6.1. NIO Connectors Still Occupy Threads During Synchronous Servlets
 
-Tomcat NIO/NIO2 xử lý nhiều phần I/O mạng theo cơ chế non-blocking, đặc biệt việc chờ keep-alive/readiness trên socket. Tuy nhiên **một synchronous Servlet request đang thực thi vẫn cần worker** trong phần lớn thời gian xử lý. Nếu Servlet gọi JDBC hoặc một HTTP API blocking, worker có thể bị giữ suốt lúc chờ.
+Tomcat NIO/NIO2 handles network socket readiness and keep-alive waits non-blockingly. Nevertheless, **an executing synchronous Servlet request holds a worker thread** throughout most of its processing. If the Servlet performs blocking JDBC or HTTP calls, the worker remains tied up waiting.
 
-Các khái niệm cần phân biệt:
+Concepts to separate:
 
-- **maxThreads:** giới hạn số request-processing platform threads của Connector **khi dùng internal executor**.
-- **maxConnections:** giới hạn số connections Connector chấp nhận/xử lý theo implementation, không đồng nghĩa số đồng thời đang chạy Servlet.
-- **acceptCount:** kích thước backlog socket accept từ OS trong những điều kiện đã đạt giới hạn kết nối; kernel có thể áp giới hạn thực khác.
-- **connectionTimeout:** liên quan hoạt động I/O network ở Connector, không tự đặt deadline cho mọi Servlet code.
-- **keepAliveTimeout:** thời gian chờ request kế tiếp trên persistent connection, không phải thời gian SQL.
+- **`maxThreads`:** cap on request-processing platform threads managed by the Connector **when using its internal pool**.
+- **`maxConnections`:** cap on simultaneous accepted/managed connections per implementation, not concurrent executing Servlets.
+- **`acceptCount`:** OS socket accept backlog when connection limits are hit; the kernel may enforce a different effective cap.
+- **`connectionTimeout`:** Connector network I/O timeout, not a total Servlet execution deadline.
+- **`keepAliveTimeout`:** idle wait for the next HTTP request on a persistent socket, not SQL execution time.
 
-Theo HTTP Connector documentation cho Tomcat 10.1, maxThreads mặc định của internal pool thường là 200. **Nếu Connector tham chiếu shared Executor, thuộc tính maxThreads trên Connector sẽ bị bỏ qua**, và JMX có thể báo giá trị -1 để cho thấy nó không có hiệu lực. Đừng tăng maxThreads trên Connector trong khi pool đang dùng thực nằm ở một Executor riêng.
+Per Tomcat 10.1 HTTP Connector docs, internal pool `maxThreads` typically defaults to 200. **If the Connector references a shared Executor, `maxThreads` on the Connector is ignored**, and JMX may report `-1` to signal it has no effect. Never raise `maxThreads` on the Connector when the active thread pool lives in a separate `<Executor>`.
 
-### 6.2. Connector với internal thread pool
+### 6.2. Connector with an Internal Thread Pool
 
 ~~~xml
 <Connector port="8080"
@@ -211,9 +211,9 @@ Theo HTTP Connector documentation cho Tomcat 10.1, maxThreads mặc định củ
            connectionTimeout="20000" />
 ~~~
 
-Ví dụ đặt trong Service của server.xml, các giá trị là minh họa. Giới hạn 200 worker threads có thể làm 200 synchronous requests đồng thời đang xử lý; điều đó **không** bảo đảm 200 requests/s hay 200 CPU cores đang được dùng.
+Placed inside `<Service>` in `server.xml` with illustrative numbers. A 200-thread cap allows 200 synchronous requests in flight concurrently; it **never** guarantees 200 requests/s or 200 active CPU cores.
 
-### 6.3. Connector dùng shared Executor
+### 6.3. Connector Using a Shared Executor
 
 ~~~xml
 <Service name="Catalina">
@@ -228,73 +228,73 @@ Ví dụ đặt trong Service của server.xml, các giá trị là minh họa. 
                executor="inventoryExecutor"
                maxConnections="8192"
                acceptCount="100" />
-    <!-- Các Engine/Host/Context thực còn nằm trong Service. -->
+    <!-- Actual Engine/Host/Context elements also sit inside Service. -->
 </Service>
 ~~~
 
-Đây là cấu trúc **minh họa thành phần**, không phải server.xml production hoàn chỉnh. Khi dùng Executor named, kiểm tra đúng className/queue/maxThreads và tên Connector đang reference. Với StandardThreadExecutor, maxQueueSize giới hạn số **runnable tasks đang queue trong executor**, khác với kernel backlog acceptCount hay JDBC pool pending. Nếu queue quá lớn, latency có thể tăng rất lâu trước khi overload hiển thị; nếu quá nhỏ, load spike có thể làm task rejection. Phải benchmark theo SLO và implementation thay vì copy số 500.
+This is a **component structure illustration**, not a complete production `server.xml`. With a named Executor, inspect the exact `className`, queue, `maxThreads`, and which Connectors reference it. In `StandardThreadExecutor`, `maxQueueSize` caps **runnable tasks queued in the executor**, distinct from kernel `acceptCount` or JDBC pending queues. Overly large queues let latency explode before overload surfaces; overly small queues trigger rejections on bursts. Benchmark against SLOs and implementation rather than copying `500`.
 
-### 6.4. Shared Executor làm đổi phạm vi ảnh hưởng
+### 6.4. Shared Executors Change Blast Radius
 
-Nếu nhiều Connectors hoặc web applications chia sẻ một Executor, một ứng dụng giữ workers quá lâu có thể ảnh hưởng cả các Context khác. Với một Connector, request worker thread thường xử lý requests của nhiều webapps trong Host/Engine; không có quota worker riêng mặc định cho từng WAR.
+If multiple Connectors or web apps share one Executor, one app holding workers indefinitely starves sibling Contexts. Even on a single Connector, worker threads serve all webapps under that Host/Engine without per-WAR worker quotas by default.
 
-Khi thấy /health trả timeout dù business endpoint khác bị kẹt, có thể health cũng cần cùng worker pool. **Một readiness endpoint tốt có thể vẫn không chạy được khi toàn bộ pool đã bận**; vì vậy liveness chỉ dựa vào một HTTP endpoint có thể gây restart storm nếu bị starvation.
+When `/health` times out alongside a stuck business endpoint, health checks may rely on the same saturated worker pool. **Even a lightweight readiness endpoint fails to execute when every worker thread is busy**; thus liveness checks relying solely on HTTP endpoints can trigger restart storms under starvation.
 
-### 6.5. HTTP/2 và Servlet async
+### 6.5. HTTP/2 and Async Servlets
 
-HTTP/2 multiplexing tăng số streams/requests trên ít TCP connections, nhưng không xóa giới hạn CPU, workers, downstream pools. Servlet 3+ async có thể giải phóng request worker sau khi startAsync, song async work có thể lại dùng Executor khác hoặc blocking calls; timeout và cleanup vẫn bắt buộc.
+HTTP/2 multiplexing packs more streams onto fewer TCP connections without removing CPU, worker, or downstream pool caps. Servlet 3+ async releases the request worker via `startAsync()`, yet async work often runs on another Executor or makes blocking calls—timeouts and cleanup remain mandatory.
 
-Với Tomcat 10.1 trên Java 21+, StandardVirtualThreadExecutor là một lựa chọn khác để xử lý tasks bằng virtual threads. Cơ chế này có giới hạn và điểm nghẽn riêng, không tự biến JDBC/DB pool thành vô hạn. Vì vậy khi đo capacity, phải ghi **loại Executor đang chạy** thay vì áp phép tính platform threads cho mọi phiên bản.
+With Tomcat 10.1 on Java 21+, `StandardVirtualThreadExecutor` runs tasks on virtual threads. It carries its own constraints and bottlenecks and never makes JDBC/DB pools infinite. Always record **which Executor type is active** when sizing capacity rather than applying platform-thread assumptions universally.
 
-## 7. Quan sát Tomcat bằng JMX và HTTP metrics
+## 7. Observing Tomcat via JMX and HTTP Metrics
 
-### 7.1. MBeans cần biết
+### 7.1. Key MBeans
 
-Tomcat exposes MBeans cho ThreadPool, GlobalRequestProcessor và các components khác, nhưng **ObjectName/attribute chính xác có thể đổi theo Connector protocol, domain, version hoặc exporter mapping**. Ví dụ dạng phổ biến:
+Tomcat exposes MBeans for `ThreadPool`, `GlobalRequestProcessor`, and other components, though **exact ObjectNames and attributes vary by Connector protocol, domain, version, and exporter**. Common examples:
 
 ~~~text
 Catalina:type=ThreadPool,name="http-nio-8080"
 Catalina:type=GlobalRequestProcessor,name="http-nio-8080"
 ~~~
 
-Trong một instance dùng shared Executor, quan sát metrics của chính Executor và Connector, không đọc Connector maxThreads bị ignored rồi suy pool có giới hạn bằng 0 hoặc -1. Đọc MBeans thực qua JConsole/JMX exporter đã được bảo vệ, không mở remote JMX không auth/TLS ra Internet.
+On instances using a shared Executor, inspect metrics on both the Executor and Connector rather than misreading an ignored `-1` or `0` on Connector `maxThreads`. Access MBeans through secured JConsole or JMX exporters; never expose unauthenticated/unencrypted remote JMX to the Internet.
 
-### 7.2. Các nhóm tín hiệu
+### 7.2. Signal Groups
 
-| Nhóm | Đo điều gì | Phân tích |
+| Group | What to measure | Analysis |
 |---|---|---|
-| Worker busy | currentThreadsBusy hoặc executor active threads | Bao nhiêu request tasks đang chiếm workers |
-| Worker capacity | currentThreadCount/maxThreads hoặc max active | Đã sát saturation chưa |
-| Task queue | Queue length/rejected tasks nếu exporter có | Backpressure/rejection có diễn ra không |
-| Connector connections | Connections open/limit theo protocol | Socket pressure khác worker pressure |
-| Request processor | requestCount, errorCount, processingTime | Throughput/errors và tổng processing |
-| Application | In-flight requests by endpoint, duration histogram | Điểm nghẽn ở endpoint nào |
-| JDBC | Active, idle, pending, acquisition time | Pool starvation và latency |
-| JVM | CPU, GC pauses, after-GC heap, native threads | CPU-bound vs waiting/resource |
+| Busy workers | `currentThreadsBusy` or executor active threads | How many request tasks hold workers |
+| Worker capacity | `currentThreadCount`/`maxThreads` or max active | How close to saturation |
+| Task queue | Queue depth / rejected tasks (if exported) | Whether backpressure or rejection occurs |
+| Connector connections | Open connections / limit per protocol | Socket pressure vs. worker pressure |
+| Request processor | `requestCount`, `errorCount`, `processingTime` | Throughput, errors, cumulative processing |
+| Application | In-flight requests per endpoint, duration histograms | Which endpoint is bottlenecked |
+| JDBC | Active, idle, pending, acquisition duration | Pool starvation and latency |
+| JVM | CPU, GC pauses, post-GC heap, native threads | CPU-bound vs. waiting / resources |
 
-**Mọi số đo cần có định nghĩa.** RequestCount tăng không nghĩa requests đều thành công; processingTime tổng hợp không thay histogram p99; open connections không tương đương active Servlet invocations. Nếu exporter không công bố queue depth thì không suy từ biểu đồ vắng mặt rằng queue = 0.
+**Every metric requires clear semantics.** Rising `requestCount` does not mean requests succeeded; cumulative `processingTime` cannot substitute for p99 histograms; open sockets do not equal active Servlet invocations. If an exporter omits queue depth, never infer queue = 0 from an empty graph.
 
-### 7.3. Vẽ timeline thay vì snapshot duy nhất
+### 7.3. Build a Timeline Instead of One Snapshot
 
 ~~~text
-14:00 request latency p99 tăng từ 300ms lên 5s
-14:01 JDBC active tăng tới 20/20, idle còn 0
-14:02 JDBC pending tăng 0 -> 150
-14:03 Tomcat workers busy tăng 80 -> 200
-14:04 proxy 504 xuất hiện; client retries đẩy RPS lên
+14:00 request latency p99 jumps from 300ms to 5s
+14:01 JDBC active hits 20/20, idle drops to 0
+14:02 JDBC pending climbs 0 -> 150
+14:03 Tomcat busy workers climb 80 -> 200
+14:04 proxy 504s appear; client retries push RPS up
 ~~~
 
-Đây là số liệu minh họa. Thứ tự trên gợi ý pool/DB gây áp lực lên Tomcat, nhưng phải xác nhận thread dumps và DB sessions để tìm nguyên nhân **vì sao 20 connections bị giữ lâu**. Nếu DB đang idle mà app giữ connection trong lúc gọi HTTP downstream, root cause có thể nằm ngoài database.
+These numbers are illustrative. The sequence suggests pool/DB contention driving Tomcat saturation, yet you must inspect thread dumps and DB sessions to learn **why those 20 connections stayed held**. If the DB sits idle while apps hold connections waiting on outbound HTTP calls, the root cause lies outside the database.
 
-### 7.4. Baseline cần có lúc hệ thống khỏe
+### 7.4. Healthy Baselines to Record Ahead of Time
 
-Ghi trước incident: mỗi Connector đang dùng Executor nào; maxThreads, queue policy; request p50/p95/p99; JDBC maximumPoolSize; median/peak borrowed duration; SQL query latency; DB max_connections/lock wait; CPU/thread count. Không có baseline sẽ dễ coi một con số “busy=70” là lỗi dù đó là hoạt động bình thường theo traffic.
+Document before incidents: which Executor each Connector uses; `maxThreads` and queue policy; route p50/p95/p99; JDBC `maximumPoolSize`; median/peak borrow duration; SQL latency; DB `max_connections` and lock waits; CPU and thread counts. Without baselines, “busy=70” might be mistaken for a fault during normal peak traffic.
 
-## 8. Lấy thread dump an toàn khi request treo
+## 8. Taking Thread Dumps Safely During Hangs
 
-### 8.1. Chọn đúng JVM PID
+### 8.1. Pick the Right JVM PID
 
-Trên Linux có systemd:
+On systemd Linux:
 
 ~~~bash
 systemctl status tomcat-inventory.service --no-pager
@@ -302,75 +302,75 @@ systemctl show tomcat-inventory.service -p MainPID -p SubState
 ps -eo pid,ppid,user,comm,args | grep '[j]ava'
 ~~~
 
-Phải xác nhận PID thực sự thuộc Tomcat incident; host có thể chạy nhiều JVMs. Nếu JVM trong container, PID host và PID namespace có thể khác nhau; sử dụng công cụ đúng namespace/container. Không chẩn đoán bằng cách gửi tín hiệu đến mọi process java.
+Confirm the PID genuinely belongs to the affected Tomcat instance; hosts often run multiple JVMs. Inside containers, host PIDs differ from container-namespace PIDs; run tools inside the proper namespace/container. Never signal arbitrary `java` processes.
 
-### 8.2. jcmd Thread.print
+### 8.2. `jcmd Thread.print`
 
-Với JDK công cụ tương thích và quyền cùng user/group phù hợp:
+With a compatible JDK and matching user/group permissions:
 
 ~~~bash
-# Thay 12345 bằng PID JVM đã xác nhận, không dùng PID mẫu trên host thật.
+# Replace 12345 with the verified JVM PID; never use example PIDs on live hosts.
 sudo -u tomcat jcmd 12345 Thread.print -l > /secure/incident/thread-01.txt
 ~~~
 
-Đường /secure/incident là thư mục minh họa do operator được phép quản lý; dữ liệu thread dump có thể nhạy cảm. Command cần quyền write từ shell thực hiện redirect: nếu sudo chỉ áp cho jcmd mà người mở shell không có quyền ghi file, redirect vẫn thất bại. Thiết kế output ownership/quyền trước khi chạy; có thể chạy trong shell bảo mật hoặc stream tới collector đã được ủy quyền.
+`/secure/incident` represents an operator-managed restricted directory; thread dumps can hold sensitive data. Ensure shell redirection permissions match: if `sudo` elevates only `jcmd` while your current shell cannot write the output file, redirection fails. Design file ownership beforehand, or run inside a secured subshell / approved collector.
 
-Trước khi dùng tùy chọn, xác nhận:
+Check options before running:
 
 ~~~bash
 jcmd 12345 help Thread.print
 ~~~
 
-Tùy JDK version, syntax/options của diagnostic commands có thể khác. Attach có thể bị disable và jcmd có thể fail do container isolation, JVM options, security policy hoặc user mismatch. **Không** khẳng định đó là bằng chứng process không sống.
+Diagnostic command flags vary across JDK versions. Dynamic attach may be disabled or blocked by container isolation, JVM flags, security policies, or user mismatches. **Never** treat an attach failure as proof the process is dead.
 
-### 8.3. Chụp nhiều thời điểm
+### 8.3. Capture Multiple Snapshots
 
-Một chiến lược nhẹ:
+Lightweight pattern:
 
 ~~~text
-Thread dump A tại T0
-Thread dump B tại T0 + 5s
-Thread dump C tại T0 + 10s
+Thread dump A at T0
+Thread dump B at T0 + 5s
+Thread dump C at T0 + 10s
 ~~~
 
-Các thời gian chỉ minh họa. Dựa trên SLA/impact, có thể chụp ít hơn; đừng lấy dump mỗi vài mili-giây từ hàng trăm nodes. So sánh cùng thread name/ID hoặc stack signatures: một thread ở cùng một JDBC read qua nhiều snapshots có khả năng stuck/waiting lâu hơn một stack chỉ xuất hiện một lần.
+Intervals are illustrative. Adjust frequency to SLA/impact; never dump hundreds of nodes every few milliseconds. Compare identical thread names/IDs and stack signatures: a thread parked at the exact same JDBC read across all three dumps is far more likely stuck than a stack appearing once.
 
-### 8.4. Fallback bằng tín hiệu Java
+### 8.4. Signal Fallback
 
-Trên nhiều HotSpot JVMs, gửi SIGQUIT (ví dụ kill -3 PID trên Unix) in thread dump vào standard error/logs. Đây là thao tác **chẩn đoán**, khác SIGTERM và SIGKILL, nhưng cần kiểm tra JVM/launcher/logging để biết output xuất hiện ở đâu. Trong systemd foreground, thường tìm trên journal; với catalina.sh start có thể nằm ở catalina.out.
+On many HotSpot JVMs, sending `SIGQUIT` (`kill -3 <PID>` on Unix) prints a thread dump to standard error/logs. This is a **diagnostic action**, unlike `SIGTERM` or `SIGKILL`, though you must verify launcher/logging redirection to know where output goes (journald for systemd foreground, `catalina.out` for `catalina.sh start`).
 
-Không gửi tín hiệu bừa đến một process chưa xác định hoặc vào cluster production khi chưa được phép. Nếu organization policy cấm signals, dùng JMX/JFR/tooling được phê duyệt.
+Never send signals blindly to unverified PIDs or across production clusters without authorization. Where policies forbid signals, rely on JMX, JFR, or approved diagnostic tooling.
 
-### 8.5. JFR và các công cụ khác
+### 8.5. JFR and Complementary Tools
 
-Java Flight Recorder có thể giúp xác định Java monitor blocked events, thread parking, socket reads, execution samples, allocations và một số JDBC/application-specific events khi instrumentation hỗ trợ. Bật recording với duration/settings phù hợp và bảo vệ file JFR. Không giả định **JFR tự động ghi lại SQL text, DB blockers hay mọi virtual thread**; events tùy JDK/config/application instrumentation.
+Java Flight Recorder captures Java monitor blocked events, thread parking, socket reads, CPU execution samples, allocations, and supported JDBC/app events. Start short recordings with bounded settings and protect `.jfr` files. Never assume **JFR automatically records SQL text, DB blockers, or all virtual threads**; available events depend on JDK version, config, and instrumentation.
 
-JVM thread dumps là snapshots, còn JFR/traces là dữ liệu theo thời gian. Dùng kết hợp để giảm xác suất kết luận sai do stack được chụp ở một khoảnh khắc đặc biệt.
+Thread dumps give snapshots while JFR and traces capture behavior over time. Combining both prevents misreading a single transient snapshot.
 
-### 8.6. Dùng top -H và ps -L khi nghi CPU
+### 8.6. Using `top -H` and `ps -L` When Suspecting CPU
 
 ~~~bash
 top -H -p 12345
 ps -L -p 12345 -o pid,tid,stat,pcpu,comm
 ~~~
 
-Đây là cách nhận diện Linux thread tiêu thụ CPU. Để map TID sang dump dạng nid hex, cần chuyển đổi định dạng số và đối chiếu JVM/OS thread mapping đúng JDK; không tự đoán từ tên thread. Với virtual threads, ánh xạ OS thread riêng cho mỗi virtual thread **không tồn tại**, nên cách làm này chỉ thấy carrier/platform threads.
+This identifies CPU-burning Linux threads. Convert decimal TIDs to hex `nid` to match thread dump entries using your JDK's OS thread mapping rather than guessing from thread names. With virtual threads, 1:1 OS-thread mappings **do not exist**, so OS tools reveal only carrier/platform threads.
 
-## 9. Đọc thread states mà không suy luận nhầm
+## 9. Reading Thread States Without Misinterpreting Them
 
-### 9.1. Những trạng thái chính
+### 9.1. Core States
 
-| Java Thread.State | Ý nghĩa khái quát | Ví dụ stack |
+| Java `Thread.State` | General meaning | Example stacks |
 |---|---|---|
-| RUNNABLE | Đang được JVM xem là thực thi/runnable, có thể ở native I/O | socketRead0, database driver read, code CPU |
-| BLOCKED | Chờ vào một synchronized monitor | Blocked waiting to lock object |
-| WAITING | Chờ không có deadline Java-level | Object.wait, LockSupport.park, Future.get |
-| TIMED_WAITING | Chờ có thời hạn | sleep, parkNanos, timed wait |
-| NEW/TERMINATED | Chưa start hoặc đã kết thúc | Không đại diện ongoing HTTP worker |
+| `RUNNABLE` | Considered runnable/executing by the JVM; may be in native I/O | `socketRead0`, DB driver read, CPU code |
+| `BLOCKED` | Waiting to enter a `synchronized` monitor | `waiting to lock <object>` |
+| `WAITING` | Waiting indefinitely at the Java level | `Object.wait`, `LockSupport.park`, `Future.get` |
+| `TIMED_WAITING` | Waiting with a timeout | `sleep`, `parkNanos`, timed waits |
+| `NEW` / `TERMINATED` | Not yet started or finished | Not an active HTTP worker |
 
-**RUNNABLE không đồng nghĩa CPU-bound.** Một platform thread đọc socket trong native I/O có thể hiển thị RUNNABLE trong dump nhưng sử dụng CPU thấp. Ngược lại, một pool thread WAITING trong queue vì không có task là trạng thái khỏe, không phải request bị treo.
+**`RUNNABLE` does not mean CPU-bound.** A platform thread blocked in native socket `read0` shows `RUNNABLE` while consuming near-zero CPU. Conversely, an executor worker `WAITING` in a task queue is healthy and idle—not a hung request.
 
-### 9.2. Stack signature: JDBC acquisition wait
+### 9.2. Stack Signature: JDBC Acquisition Wait
 
 ~~~text
 "http-nio-8080-exec-87" WAITING (parking)
@@ -382,9 +382,9 @@ ps -L -p 12345 -o pid,tid,stat,pcpu,comm
     at com.example.inventory.OrderServlet.doPost(...)
 ~~~
 
-Đây là **stack rút gọn minh họa**, không phải output byte-for-byte của một JDK. Nếu nhiều request threads cùng đợi ở getConnection, pool đang gây queueing. Root cause vẫn có thể là transaction locks, slow SQL, connection leak hoặc downstream call giữ connection lâu; cần pool metrics và DB evidence.
+This is an **abbreviated conceptual stack**, not verbatim JDK output. Multiple request threads parked at `getConnection` indicate pool queueing. The underlying cause may still be DB transaction locks, slow SQL, connection leaks, or downstream calls holding connections; check pool metrics and DB evidence.
 
-### 9.3. Stack signature: Java synchronized monitor
+### 9.3. Stack Signature: Java `synchronized` Monitor
 
 ~~~text
 "http-nio-8080-exec-12" BLOCKED (on object monitor)
@@ -397,9 +397,9 @@ ps -L -p 12345 -o pid,tid,stat,pcpu,comm
     at com.example.inventory.InventoryServlet.doGet(...)
 ~~~
 
-Giá trị 0x là ví dụ. So sánh monitor ID để tìm **owner**: thread có locked monitor cùng ID có thể đang giữ khóa mà thread khác đợi. Nhưng stack dump không phải luôn liệt kê lock owner ở mọi tình huống, đặc biệt java.util.concurrent locks/virtual threads; cần thêm JFR/trace hoặc Java lock info.
+Hex `0x...` IDs are illustrative. Match monitor IDs to find the **owner**: the thread showing `- locked <0x...>` holds the monitor others wait on. Note that stack dumps do not always identify lock owners in every case—especially for `java.util.concurrent` locks or virtual threads—so supplement with JFR/traces or explicit lock info.
 
-### 9.4. Stack signature: downstream socket read
+### 9.4. Stack Signature: Downstream Socket Read
 
 ~~~text
 "http-nio-8080-exec-35" RUNNABLE
@@ -410,26 +410,26 @@ Giá trị 0x là ví dụ. So sánh monitor ID để tìm **owner**: thread có
     at com.example.inventory.InventoryRepository.find(...)
 ~~~
 
-Class/method names phụ thuộc JDK và JDBC driver, nên đây là ví dụ khái niệm. Thread đang ở read của PostgreSQL driver có thể chờ server trả query result, network hoặc DB lock; cần đối chiếu pg_stat_activity, backend PID, wait_event và network metrics.
+Exact class/method names vary by JDK and JDBC driver. A thread inside PostgreSQL driver reads may be awaiting query results, network packets, or DB locks; cross-check `pg_stat_activity`, backend PID, `wait_event`, and network metrics.
 
-### 9.5. Không kết luận deadlock khi chỉ thấy BLOCKED
+### 9.5. Do Not Call `BLOCKED` a Deadlock
 
-Nhiều threads chờ một synchronized lock **có thể là contention bình thường** hoặc một thread giữ monitor quá lâu; deadlock chỉ xảy ra khi có vòng chờ mà không tác vụ nào có thể tiến lên. Java ThreadMXBean deadlock detection giúp phát hiện một số deadlocks của monitors/ownable synchronizers, nhưng không phát hiện mọi distributed/DB/external wait cycle.
+Threads waiting on a `synchronized` monitor **may simply reflect heavy contention** or one thread holding the lock too long; a deadlock requires a cyclic wait where zero threads can progress. `ThreadMXBean` deadlock detection catches monitor and ownable-synchronizer cycles, yet misses distributed, database, or external I/O cycles.
 
-### 9.6. Pool threads WAITING trong getTask là bình thường
+### 9.6. Pool Threads `WAITING` in `getTask` Are Normal
 
 ~~~text
 "http-nio-8080-exec-19" WAITING (parking)
     at java.util.concurrent.ThreadPoolExecutor.getTask(...)
 ~~~
 
-Đây thường là worker rảnh đang chờ task, **không phải request treo**. Một dump có 200 WAITING threads ở getTask nhưng HTTP latencies cao sẽ gợi ý request đang kẹt trước worker, trong proxy/accept queue, hoặc trên Executor khác; phải xác minh đúng pool.
+This is an idle worker awaiting work, **not a hung request**. A dump showing 200 threads `WAITING` in `getTask` while client latency climbs points to requests stalling upstream of workers—in the proxy, accept queue, or a different Executor.
 
-## 10. Java lock contention: ai đang giữ khóa?
+## 10. Java Lock Contention: Who Holds the Lock?
 
-### 10.1. Chờ synchronized monitor
+### 10.1. Waiting on a `synchronized` Monitor
 
-Một Servlet hoặc singleton service có thể dùng synchronized để bảo vệ cache hoặc một object dùng chung:
+A Servlet or singleton service may guard a cache or shared object with `synchronized`:
 
 ~~~java
 public final class InventoryCache {
@@ -437,40 +437,40 @@ public final class InventoryCache {
 
     public InventorySnapshot refresh() {
         synchronized (refreshMonitor) {
-            // Đọc / tính toán dữ liệu và cập nhật cache.
+            // Read / compute data and update cache.
             return recomputeSnapshot();
         }
     }
 
     private InventorySnapshot recomputeSnapshot() {
-        throw new UnsupportedOperationException("Ví dụ minh họa");
+        throw new UnsupportedOperationException("Illustrative example");
     }
 }
 ~~~
 
-Đây là snippet minh họa, không phải implementation chạy được đầy đủ. Nếu recomputeSnapshot gọi DB, HTTP client hoặc xử lý rất lâu trong synchronized block, mọi request cùng muốn refresh phải đợi. Lock giúp bảo vệ đồng thời nhưng phạm vi quá rộng có thể làm **cả Executor bận chỉ vì một monitor**.
+This snippet is illustrative, not runnable production code. If `recomputeSnapshot` calls a DB, HTTP API, or slow computation inside `synchronized`, every concurrent caller wanting a refresh queues behind it. Coarse locks can stall an **entire Executor behind a single monitor**.
 
-### 10.2. Chẩn đoán đúng owner và contender
+### 10.2. Identifying Owners and Contenders Properly
 
-Trong thread dumps:
+In thread dumps:
 
-1. Nhóm threads có cùng stack location và cùng monitor ID.
-2. Xác định thread đang **giữ** monitor (dòng locked ID) hoặc owner qua JVM tooling.
-3. Đọc stack của owner: CPU loop, JDBC read, HTTP downstream hay nested lock?
-4. So sánh các snapshots để thấy owner có di chuyển không.
-5. Đối chiếu endpoint/correlation IDs để biết mức độ lan rộng.
+1. Group threads blocked at the same stack site and monitor ID.
+2. Identify the thread **holding** the monitor (`- locked <ID>`) via JVM tooling.
+3. Read the holder's stack: CPU loop, JDBC read, outbound HTTP, or nested lock?
+4. Compare consecutive snapshots to check whether the holder moves.
+5. Correlate endpoints and request IDs to measure blast radius.
 
-Không kết luận rằng synchronized là lỗi chỉ vì có BLOCKED threads. Khóa ngắn với throughput ổn định là bình thường; vấn đề là contention duration, số contenders và khả năng tiến lên của owner.
+Never label `synchronized` a bug merely because `BLOCKED` threads appear. Short locks with healthy throughput are fine; what matters is hold duration, contender count, and whether the holder progresses.
 
-### 10.3. ReentrantLock, Semaphore, Condition
+### 10.3. `ReentrantLock`, `Semaphore`, and `Condition`
 
-Các primitives thuộc java.util.concurrent.locks thường sử dụng AbstractQueuedSynchronizer và LockSupport. Thread có thể hiện WAITING/TIMED_WAITING ở park, **không phải BLOCKED**, khi chờ ReentrantLock.lock hoặc Semaphore.acquire. Với tryLock(timeout) thường có deadline và status TIMED_WAITING.
+`java.util.concurrent.locks` primitives build on `AbstractQueuedSynchronizer` and `LockSupport`. Waiting threads show `WAITING` or `TIMED_WAITING` at `park`, **not `BLOCKED`**, when awaiting `ReentrantLock.lock()` or `Semaphore.acquire()`. `tryLock(timeout)` adds a deadline and shows `TIMED_WAITING`.
 
-Hãy đọc call path tới lock acquisition, không chỉ chữ WAITING. Cùng LockSupport.park có thể là idle thread trong executor queue, JDBC pool wait hoặc một lock thực sự đang tranh chấp.
+Read the call stack above `LockSupport.park` rather than stopping at `WAITING`. The exact same `park` call can represent an idle executor worker, a JDBC pool waiter, or real lock contention.
 
-### 10.4. Đừng giữ lock khi gọi I/O bên ngoài
+### 10.4. Never Hold Locks Across External I/O
 
-Thiết kế dễ gây treo:
+Hang-prone design:
 
 ~~~text
 lock(cache)
@@ -480,41 +480,41 @@ lock(cache)
 unlock(cache)
 ~~~
 
-Giải pháp thường là tách lấy snapshot/commit state ngắn khỏi phần I/O blocking, giảm critical section, dùng immutable data và optimistic versioning nếu phù hợp. Tuy nhiên **không bỏ khóa tùy tiện** nếu nó đang bảo vệ tính đúng nghiệp vụ; phải thiết kế lại invariant và test concurrent writes.
+The fix typically separates slow blocking I/O from short critical sections, uses immutable snapshots or optimistic versioning, and shrinks lock scope. Still, **never remove synchronization blindly** if it guards correctness invariants; redesign concurrency guarantees and write concurrent tests.
 
-### 10.5. synchronized trên HttpSession
+### 10.5. `synchronized` on `HttpSession`
 
-Một số ứng dụng synchronize trên session object để xử lý hai tabs cùng user. Điều này có thể serialize mọi request có cùng cookie, khiến request dài khóa tất cả request kế tiếp của user đó. Không dùng synchronized(session) làm distributed lock khi hệ thống có nhiều Tomcat nodes: mỗi node có object/reference riêng.
+Some apps synchronize on the session object to serialize concurrent tabs for one user. A single slow request then blocks every subsequent request carrying that session cookie. Furthermore, `synchronized(session)` never acts as a cluster-wide lock across multiple Tomcat nodes, since each JVM holds a separate object instance.
 
-Đối với business-critical updates, dùng DB transaction/version, unique constraint, idempotency key hoặc optimistic concurrency, không coi Java monitor là giải pháp xuyên nodes.
+For business-critical state, use DB transactions/versions, unique constraints, idempotency keys, or optimistic locking instead of per-node Java monitors.
 
-## 11. Java deadlock: vòng chờ khác với contention
+## 11. Java Deadlocks: Cycles vs. Contention
 
-### 11.1. Mô hình hai khóa
+### 11.1. Classic Two-Lock Cycle
 
 ~~~text
-Thread A: đã lock inventory -> chờ order
-Thread B: đã lock order     -> chờ inventory
+Thread A: holds inventory -> waits for order
+Thread B: holds order     -> waits for inventory
                          ↓
-                  Vòng chờ A ↔ B
+                   Cycle A ↔ B
 ~~~
 
-Nếu không có timeout/interruption hoặc intervention phù hợp, cả hai không tiến được. Những threads khác cùng chờ một trong hai locks có thể khiến Tomcat busy threads tăng dần tới max dù bản thân deadlock chỉ xuất phát từ hai threads.
+Without timeouts, interrupts, or intervention, neither thread ever progresses. Subsequent threads needing either lock pile up until Tomcat busy threads hit max—even though the cycle itself involves only two threads.
 
-### 11.2. Dấu hiệu trong dump
+### 11.2. Signature in Thread Dumps
 
-HotSpot thread dump có thể có mục:
+HotSpot thread dumps can print:
 
 ~~~text
 Found one Java-level deadlock:
 ...
 ~~~
 
-Nhưng không phải mọi dump đều phát hiện mọi dạng deadlock: ví dụ một thread chờ network response sẽ không được JVM biết rằng downstream response lại phụ thuộc vào thread kia. Java-level deadlock detection thường liên quan object monitors và ownable synchronizers được JVM theo dõi.
+Not every deadlock appears in that section: e.g., a thread waiting on a network response whose remote handler depends back on the caller is invisible to JVM lock graphs. JVM deadlock detection covers tracked object monitors and ownable synchronizers.
 
-### 11.3. ThreadMXBean
+### 11.3. `ThreadMXBean`
 
-Java Management API có ThreadMXBean.findDeadlockedThreads() khi JVM hỗ trợ, trả IDs của threads tham gia monitor/ownable synchronizer deadlock được phát hiện. Cần bảo đảm API được dùng trong môi trường cho phép và không gọi nó liên tục như một công cụ thay tracing.
+Java's `ThreadMXBean.findDeadlockedThreads()` (where supported by the JVM) returns IDs of threads caught in monitor or ownable-synchronizer cycles. Use it only in authorized diagnostics, not as a continuous polling substitute for tracing.
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -525,28 +525,28 @@ long[] deadlocked = threads.findDeadlockedThreads();
 boolean detected = deadlocked != null && deadlocked.length > 0;
 ~~~
 
-Code trên minh họa API call; **không tự sửa deadlock**. Kết quả null không chứng minh không có PostgreSQL deadlock, distributed deadlock hoặc custom lock wait vô hạn.
+This illustrates the API call; **it does not fix deadlocks**. Receiving `null` does not rule out PostgreSQL deadlocks, distributed cycles, or unbounded custom waits.
 
-### 11.4. Cách sửa dựa trên invariant
+### 11.4. Invariant-Driven Fixes
 
-- Thiết lập **thứ tự khóa toàn cục**: luôn lấy inventory trước order hoặc ngược lại.
-- Giảm số locks được giữ đồng thời và thời gian giữ lock.
-- Dùng tryLock có timeout/rollback khi bài toán cho phép.
-- Tránh synchronized gọi callback bên ngoài khiến thứ tự khóa không kiểm soát.
-- Dùng DB transaction/optimistic locking cho business state xuyên request/nodes.
-- Thêm concurrency test nhiều lần và đo contention ở staging.
+- Enforce a **strict global lock order**: always acquire `inventory` before `order` (or vice versa).
+- Minimize nested locks and lock hold times.
+- Use `tryLock` with timeouts and rollback where domain logic permits.
+- Never invoke external callbacks while holding locks that invert ordering.
+- Use DB transactions and optimistic locking for cross-request/cross-node business state.
+- Add repeated concurrency tests and measure contention in staging.
 
-Nếu chuyển từ Java lock sang DB lock, cần tiếp tục kiểm tra DB lock order/transaction isolation; deadlock không biến mất mà có thể chuyển tầng.
+Moving from Java locks to DB locks requires checking DB lock ordering and isolation too; deadlocks do not vanish if moved down a layer.
 
-### 11.5. PostgreSQL deadlock khác Java deadlock
+### 11.5. PostgreSQL Deadlocks Differ from Java Deadlocks
 
-PostgreSQL có cơ chế phát hiện deadlock trong lock manager và có thể abort một transaction với SQLSTATE 40P01 theo deadlock detection policy. Java deadlock trên monitors thường không được Tomcat tự phá. Khi thấy SQLSTATE 40P01, cần retry **toàn bộ transaction** có điều kiện, có backoff và idempotency, không retry một statement tùy tiện ở giữa transaction đã abort.
+PostgreSQL's lock manager detects lock cycles and aborts one transaction with `SQLSTATE 40P01`. Java monitor deadlocks are not automatically broken by Tomcat. Upon `SQLSTATE 40P01`, conditionally retry the **entire transaction** with backoff and idempotency—never retry one statement mid-aborted transaction.
 
-## 12. JDBC connection pool starvation
+## 12. JDBC Connection Pool Starvation
 
-### 12.1. Pool là một tài nguyên hữu hạn
+### 12.1. Pools Are Finite Resources
 
-Giả sử:
+Suppose:
 
 ~~~text
 Hikari maximumPoolSize = 20
@@ -556,44 +556,44 @@ threadsAwaitingConnection = 140
 Tomcat busyWorkers     = 180 / 200
 ~~~
 
-Những con số chỉ minh họa. HikariCP khi hết idle connections và pool đạt maximumPoolSize sẽ khiến getConnection chờ tối đa connectionTimeout trước khi SQLException. **Waiting for connection khác waiting for SQL result**: người chờ pool chưa được cấp JDBC Connection, nên chưa gửi query của request đó tới DB.
+Numbers are illustrative. When HikariCP has zero idle connections at `maximumPoolSize`, `getConnection()` blocks up to `connectionTimeout` before throwing `SQLException`. **Waiting for a connection differs from waiting for a SQL query**: pool waiters have not even obtained a JDBC Connection yet, so their queries have not hit the DB.
 
-### 12.2. Ba nguyên nhân pool active=max thường gặp
+### 12.2. Three Common Reasons Pool `active=max`
 
-1. **Slow holders:** queries/transactions quá lâu hoặc bị DB locks khiến connections chưa được trả.
-2. **Connection leak:** application quên close Connection/ResultSet/Statement hoặc giữ resource qua async lifecycle.
-3. **Pool sizing mismatch:** concurrency và thời gian giữ connection quá lớn so với DB capacity/pool, dù query không bất thường.
+1. **Slow holders:** long queries/transactions or DB locks prevent connections from returning.
+2. **Connection leaks:** application code forgets to close `Connection`/`Statement`/`ResultSet` or leaks across async boundaries.
+3. **Pool sizing mismatch:** concurrency and hold times exceed pool/DB capacity even with normal queries.
 
-Đôi khi còn có **downstream call bên trong transaction**: connection đã được checkout nhưng thread lại chờ HTTP API 15 giây; database session có thể hiện idle in transaction, chứ không chạy SQL. Đây là lý do không được suy active=20 nghĩa DB có 20 queries đang dùng CPU.
+Also watch for **downstream calls inside transactions**: a connection stays checked out while the thread waits 15s on an external HTTP API; the DB session sits `idle in transaction` rather than running SQL. Hence `active=20` never guarantees 20 queries are burning DB CPU.
 
-### 12.3. Hikari metrics
+### 12.3. Hikari Metrics
 
-Tên metrics tùy Micrometer/exporter, nhưng logic cần:
+Exact names vary by Micrometer/exporter, yet watch these logical signals:
 
-| Metric logic | Ý nghĩa |
+| Logical metric | Meaning |
 |---|---|
-| active | Connections đang được mượn |
-| idle | Connections rảnh |
-| total | Tổng connections pool hiện có |
-| pending | Callers đang chờ mượn |
-| acquisition duration | Thời gian lấy Connection |
-| usage/borrow duration | Thời gian giữ Connection |
-| timeout count | Số lần chờ quá connectionTimeout |
+| `active` | Connections currently borrowed |
+| `idle` | Free connections |
+| `total` | Total open pool connections |
+| `pending` | Callers waiting to borrow |
+| `acquisition duration` | Time spent obtaining a `Connection` |
+| `usage/borrow duration` | Time a `Connection` stays checked out |
+| `timeout count` | Failures exceeding `connectionTimeout` |
 
-So sánh borrow duration p95/p99 với query latency: nếu hold time rất cao nhưng DB query durations thấp, xem application đang giữ connection trong lúc chờ gì khác.
+Compare borrow duration p95/p99 against DB query latency: high hold times paired with tiny SQL durations point straight to work happening inside the transaction outside SQL.
 
-### 12.4. Connection leak và try-with-resources
+### 12.4. Connection Leaks and `try-with-resources`
 
-Code dễ gây leak:
+Leak-prone code:
 
 ~~~java
 Connection connection = dataSource.getConnection();
 PreparedStatement ps = connection.prepareStatement(sql);
 ResultSet rs = ps.executeQuery();
-// Một exception ở đây có thể bỏ qua close nếu không dùng finally.
+// An exception here skips close() without try-with-resources/finally.
 ~~~
 
-Một pattern an toàn hơn:
+Safer pattern:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -607,30 +607,30 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-Trong ví dụ code cần tồn tại biến sql, dataSource và hàm consumeRow theo app thực; đây là pattern cleanup, không phải chương trình standalone. Với Spring/JPA/Hibernate hoặc JTA, framework có thể sở hữu connection/transaction; **không gọi close thủ công lên một connection đang do transaction manager quản lý** nếu contract cấm. Mục tiêu là rõ resource ownership và release tại thời điểm đúng.
+This snippet assumes `sql`, `dataSource`, and `consumeRow` exist in the app; it demonstrates cleanup rather than a standalone program. With Spring/JPA/Hibernate or JTA, the framework/transaction manager often owns connections; **never manually close a connection managed by an active transaction manager** if forbidden by contract. Clear ownership and timely release are what prevent leaks.
 
-### 12.5. Leak detection chỉ là tín hiệu
+### 12.5. Leak Detection Thresholds Are Only Signals
 
-HikariCP có leakDetectionThreshold để log cảnh báo khi một connection được giữ quá ngưỡng. **Cảnh báo không kết luận leak đã xảy ra:** một query dài hợp lệ cũng khiến connection bị mượn lâu. Bật với ngưỡng hợp lý ở staging/incident theo quyền, kiểm tra overhead và stack checkout; không để ngưỡng quá thấp gây log spam.
+HikariCP's `leakDetectionThreshold` logs a warning whenever a connection stays checked out past the threshold. **A warning does not prove a leak:** legitimate slow report queries trigger it too. Enable it at sensible thresholds in staging or authorized incident windows while watching overhead; overly tight thresholds flood logs.
 
-### 12.6. Tăng maximumPoolSize có nguy hiểm?
+### 12.6. Is Raising `maximumPoolSize` Dangerous?
 
-Có. Nếu DB đã quá tải, tăng pool từ 20 lên 100 có thể tạo thêm locks/queries, I/O và context switching; latency tổng thể tăng. Nếu DB max_connections còn thấp và nhiều services cùng kết nối, tăng một pool có thể làm service khác hết connection.
+Yes. On an overloaded DB, raising pool size from 20 to 100 increases lock contention, concurrent I/O, and context switching, degrading overall latency. Where DB `max_connections` is shared across services, inflating one pool starves sibling services.
 
-Quy trình đúng: đo **DB CPU/I/O/lock waits/connection limit**, pool acquisition latency, query hold time và request rate. Tăng pool chỉ khi có headroom và load test chứng minh cải thiện. Nhiều khi **giảm thời gian giữ connection** có giá trị hơn tăng số lượng.
+Proper process: measure **DB CPU, I/O, lock waits, connection limits**, pool acquisition times, query hold times, and request rates. Raise pool size only when DB headroom exists and load tests prove gains. **Shortening connection hold times** almost always helps more than enlarging pools.
 
-### 12.7. Connection timeout không phải query timeout
+### 12.7. Pool `connectionTimeout` Is Not a Query Timeout
 
 ~~~text
 maximumPoolSize=20
 connectionTimeout=2000 ms
 ~~~
 
-Điều đó chỉ giới hạn thời gian một caller chờ lấy connection từ pool khoảng 2 giây (theo configuration Hikari). Khi đã có connection, query có thể kéo dài hơn nếu không có JDBC/statement/database timeout khác. Không đặt connectionTimeout=2s rồi cho rằng mọi HTTP request sẽ dưới 2s.
+This only caps waiting to borrow a connection from Hikari around 2 seconds. Once acquired, queries can run indefinitely unless bounded by JDBC/statement/database timeouts. Never set `connectionTimeout=2s` assuming every HTTP call will finish in 2 seconds.
 
-## 13. Transaction boundaries và giữ connection quá lâu
+## 13. Transaction Boundaries and Overly Long Connection Holds
 
-### 13.1. Anti-pattern: gọi HTTP downstream trong transaction
+### 13.1. Anti-Pattern: Calling Downstream HTTP Inside a DB Transaction
 
 ~~~text
 POST /checkout
@@ -641,36 +641,36 @@ POST /checkout
   -> COMMIT
 ~~~
 
-Trong 20 giây chờ payment provider, transaction có thể giữ row locks và JDBC connection, làm mọi checkout khác chờ. Nếu client timeout và retry, hệ thống có thể lại giữ thêm sessions/connections và làm tăng nguy cơ duplicate payment nếu không có idempotency.
+During those 20 seconds waiting on the payment provider, the transaction holds row locks and a JDBC connection, blocking sibling checkouts. Under timeouts and retries, duplicate sessions/connections pile up and risk duplicate payments unless idempotency exists.
 
-### 13.2. Hướng thiết kế an toàn
+### 13.2. Safer Design Principles
 
-- Xác định ranh giới giao dịch nhỏ nhất bảo vệ tính đúng dữ liệu.
-- Tránh network I/O chậm trong cùng DB transaction nếu architecture có thể tách.
-- Dùng idempotency keys, state machine và outbox/inbox pattern khi workflow nhiều hệ thống.
-- Đặt deadlines cho HTTP downstream và DB queries riêng.
-- Tránh holding connection qua CPU-heavy serialization, file upload hoặc long polling.
-- Khi rollback/cancel phải đóng tài nguyên và khôi phục transaction state đúng.
+- Define the smallest transaction boundary protecting data invariants.
+- Keep slow network I/O outside DB transactions whenever architecture permits.
+- Use idempotency keys, state machines, and outbox/inbox patterns for multi-system workflows.
+- Set independent deadlines for outbound HTTP calls and DB queries.
+- Never hold connections across CPU-heavy serialization, file uploads, or long polling.
+- Ensure rollbacks/cancellations close resources and restore clean transaction state.
 
-Không đơn giản “commit sớm” rồi thực hiện thanh toán mà không thiết kế invariant: tách transaction có thể gây oversell/duplicate business actions. Cần hiểu mô hình nhất quán và xác thực bằng test.
+Never blindly “commit early” before charging payments without designing state invariants: splitting transactions improperly risks overselling or duplicate business actions. Model consistency carefully and validate with concurrent tests.
 
-### 13.3. Spring @Transactional và self-invocation
+### 13.3. Spring `@Transactional` and Self-Invocation
 
-Trong ứng dụng dùng Spring proxies, @Transactional thường được áp qua proxy; self-invocation trong cùng bean có thể không qua proxy, khiến transaction boundary khác dự kiến. Ngoài ra transaction propagation REQUIRES_NEW có thể mượn thêm connection khi connection bên ngoài còn giữ, làm pool cần headroom và có nguy cơ deadlock/pool starvation nếu concurrency cao.
+With Spring proxies, `@Transactional` normally applies through proxy boundaries; self-invocation inside the same bean bypasses the proxy and alters expected transaction scopes. Moreover, `REQUIRES_NEW` propagation borrows a second connection while keeping the outer connection open, demanding pool headroom and risking pool deadlock under high concurrency.
 
-Kiểm tra transaction manager thực, propagation, isolation, timeout, flush timing và cách framework cấp/trả connections. Không suy từ một annotation rằng connection đã trả ngay khi một method kết thúc nếu transaction bao ngoài vẫn còn.
+Verify active transaction managers, propagation, isolation, timeouts, flush timing, and connection release modes. Never assume a method returning immediately frees its connection if an enclosing transaction remains open.
 
-### 13.4. Open Session in View và lazy loading
+### 13.4. Open Session in View and Lazy Loading
 
-Với ORM/JPA, Open Session in View có thể giữ persistence context dài đến cuối request, và lazy-loading có thể phát SQL khi render view/serialize JSON. Điều này làm DB access diễn ra ở điểm operator không đoán trước. Một session mở không luôn đồng nghĩa connection đang được checkout toàn thời gian (phụ thuộc framework/connection handling mode), nên cần trace borrow/return thật.
+In ORM/JPA stacks, Open Session in View keeps persistence contexts alive until view rendering, letting lazy loading fire SQL during JSON serialization or template rendering—unexpectedly triggering DB work late in the request. An open persistence session does not always hold a physical JDBC connection the entire time (depending on framework/release mode), so trace actual borrow/return events.
 
-Giải pháp là xác định truy vấn, fetch strategy và transaction boundaries có chủ đích; không gọi nhiều SQL bất ngờ trong response serialization.
+Fetch intentionally, set clear query plans, and keep transaction scopes explicit instead of triggering surprise queries during response serialization.
 
-## 14. PostgreSQL: phân biệt query chậm và query bị khóa
+## 14. PostgreSQL: Separating Slow Queries from Blocked Queries
 
-### 14.1. Đọc pg_stat_activity bằng quyền phù hợp
+### 14.1. Reading `pg_stat_activity` with Authorized Privileges
 
-Với PostgreSQL và account được cấp quyền giám sát, dùng câu lệnh **chỉ đọc**:
+On PostgreSQL using an authorized monitoring role, run a **read-only** query:
 
 ~~~sql
 SELECT pid,
@@ -689,48 +689,48 @@ WHERE datname = current_database()
 ORDER BY query_age DESC NULLS LAST;
 ~~~
 
-Đây là query staging/incident mẫu, không phải lệnh cần chạy liên tục mỗi giây trên production. **query_excerpt có thể chứa dữ liệu/PII hoặc SQL literals**, nên hạn chế người xem, không xuất báo cáo công khai và có thể bỏ hẳn cột query khi chính sách bảo mật yêu cầu. PostgreSQL giới hạn dữ liệu quan sát được theo quyền; nếu account không được phép xem sessions khác, kết quả có thể thiếu thông tin.
+This is a staging/incident diagnostic query, not something to poll every second on production. **`query_excerpt` can expose PII or SQL literals**, so restrict access, never post in public reports, and omit the `query` column when security policy forbids it. PostgreSQL restricts visibility by role; insufficient privileges hide peer session details.
 
-### 14.2. Các cột nói gì?
+### 14.2. What Each Column Tells You
 
-| Cột | Ý nghĩa | Dễ hiểu sai |
+| Column | Meaning | Easy to misread |
 |---|---|---|
-| pid | Backend process ID trong PostgreSQL | Không phải JVM PID |
-| state | active, idle, idle in transaction... | active không luôn đang dùng CPU |
-| wait_event_type | Loại wait đang xảy ra: Lock, IO, Client... | NULL không chứng minh query nhanh |
-| wait_event | Event cụ thể, thay theo version | Một event không nói toàn bộ timeline |
-| query_start | Bắt đầu query hiện tại hoặc query cuối | Với state idle, có thể là query trước |
-| xact_start | Thời điểm transaction hiện tại bắt đầu | Có thể NULL nếu không có transaction |
-| pg_blocking_pids(pid) | Các backend PIDs đang chặn lock acquisition | Không phải danh sách mọi SQL liên quan |
-| application_name | Tên client application do kết nối đặt | Dữ liệu phải được cấu hình/đối chiếu |
+| `pid` | PostgreSQL backend process ID | Not the JVM PID |
+| `state` | `active`, `idle`, `idle in transaction`, etc. | `active` is not always burning CPU |
+| `wait_event_type` | Wait class: `Lock`, `IO`, `Client`, etc. | `NULL` does not prove a query is fast |
+| `wait_event` | Specific event (varies by version) | One snapshot does not show the full timeline |
+| `query_start` | Start of current or last query | On `idle` sessions, shows the prior query |
+| `xact_start` | Start of current transaction | `NULL` if outside an explicit transaction |
+| `pg_blocking_pids(pid)` | Backend PIDs blocking lock acquisition | Not a list of every related query |
+| `application_name` | Client-supplied app label | Only useful if explicitly set and verified |
 
-Với state=idle in transaction, backend có thể đang chờ app gửi command mới **vẫn giữ transaction/locks**. Đây là một trong những nguồn blockers rất nguy hiểm: user request hoặc background job đã mở transaction rồi bị kẹt ở HTTP downstream.
+With `state='idle in transaction'`, the backend sits waiting on the app **while holding open transaction snapshots and locks**. This is one of the deadliest blocker patterns—for example, a request or background job opened a transaction and then stalled on an HTTP downstream call.
 
-### 14.3. Không chỉ lọc state=active
+### 14.3. Never Filter Only `state = 'active'`
 
-Nếu bạn chỉ tìm những sessions active lâu, có thể bỏ sót session **idle in transaction** đang giữ khóa và chặn cả cụm. Hãy nhìn cả query_age, xact_start, wait_event_type và blockers. Thời gian query_age có thể khác transaction_age rất nhiều; transaction mở 30 phút có thể thực hiện SQL gần đây hoặc đang idle.
+Looking solely at long-running `active` queries misses **`idle in transaction`** sessions holding locks and blocking everyone else. Always inspect `query_age`, `xact_start`, `wait_event_type`, and blockers together. A transaction open for 30 minutes may have run its last quick SQL 29 minutes ago and sat idle since.
 
-### 14.4. pg_blocking_pids tốt hơn tự ghép pg_locks thiếu chính xác
+### 14.4. `pg_blocking_pids` Beats Error-Prone Manual `pg_locks` Joins
 
-PostgreSQL cung cấp pg_blocking_pids để tìm blocker PIDs cho một backend đang chờ. Việc tự join pg_locks theo locktype, relation, mode có thể bỏ sót transactionid locks, fast-path locks hoặc thứ tự lock conflicts. Dùng pg_blocking_pids trước để phân loại nhanh; chỉ phân tích pg_locks sâu hơn khi thực sự cần và đủ hiểu cấu trúc.
+PostgreSQL provides `pg_blocking_pids()` to list backend PIDs blocking a waiting session. Hand-rolled `pg_locks` joins by `locktype`/`relation`/`mode` often miss `transactionid` locks, fast-path locks, or wait-queue ordering. Use `pg_blocking_pids()` first for fast triage; dive into `pg_locks` only when deeper lock mechanics require it.
 
-### 14.5. Phân biệt nguyên nhân trong DB
+### 14.5. Distinguishing Causes Inside the Database
 
-| DB observation | Giả thuyết | Bước tiếp |
+| DB observation | Hypothesis | Next step |
 |---|---|---|
-| active + Lock wait | Bị transaction khác chặn | pg_blocking_pids, xact_age blocker |
-| active + IO wait | Chờ disk/storage read/write | DB storage latency, query plan |
-| active, wait_event NULL, CPU cao | Query CPU-bound | EXPLAIN/pg_stat_statements trong môi trường phù hợp |
-| idle in transaction lâu | App giữ transaction mở | Trace connection holder, transaction code |
-| Nhiều sessions idle | Pool keep-alive bình thường hoặc overprovision | Pool metrics, DB connection budget |
-| Session count gần max_connections | Quá nhiều pools/callers | Per-service max pool, DB limits |
-| Network timeout từ JDBC, DB query không còn | Network partition/timeout/cancel | Socket metrics, query ID, retry policy |
+| `active` + `Lock` wait | Blocked by another transaction | `pg_blocking_pids`, blocker `xact_age` |
+| `active` + `IO` wait | Waiting on disk/storage read/write | Storage latency, query execution plan |
+| `active`, `wait_event` NULL, high CPU | CPU-bound query | `EXPLAIN` / `pg_stat_statements` in right environment |
+| Long `idle in transaction` | App holding transaction open | Trace connection holder and transaction code |
+| Many `idle` sessions | Normal pool keep-alive or over-provisioned pools | Pool metrics, DB connection budget |
+| Session count near `max_connections` | Too many pools/callers | Per-service max pool caps, DB limits |
+| JDBC network timeout while DB query vanishes | Network partition, timeout, or cancel | Socket metrics, query IDs, retry policy |
 
-Một số wait events hoặc semantics khác giữa PostgreSQL versions; luôn đối chiếu tài liệu version đang dùng.
+Wait event names and semantics evolve across PostgreSQL releases; verify against docs for your exact version.
 
-## 15. Tìm blocker và xử lý database lock waits
+## 15. Finding Blockers and Handling Database Lock Waits
 
-### 15.1. Query mối quan hệ waiter → blocker
+### 15.1. Querying Waiter → Blocker Relationships
 
 ~~~sql
 SELECT waiting.pid AS waiter_pid,
@@ -751,91 +751,91 @@ WHERE waiting.datname = current_database()
 ORDER BY blocker_transaction_age DESC NULLS LAST;
 ~~~
 
-Query chỉ đọc, nhằm xác định **ai đang bị chặn** và **blocker nào đang giữ transaction lâu**. Một backend có thể bị nhiều blockers; blocker hiện tại có thể lại đang chờ backend khác, tạo chuỗi blocker → waiter. Với prepared transactions hoặc parallel query, có chi tiết cần xem thêm trong tài liệu PostgreSQL; không coi mỗi wait một thread duy nhất.
+This read-only query identifies **who is waiting** and **which blocker holds a long transaction**. A session can have multiple blockers, and a blocker may itself wait on another session, forming a blocker chain. Prepared transactions or parallel workers add nuances covered in PostgreSQL docs—never assume every lock wait involves just one thread.
 
-### 15.2. Kết nối đúng Java request tới DB session
+### 15.2. Linking a Java Request to Its Exact DB Session
 
-Có thể instrument app ghi nhận:
+Instrument applications to record:
 
-- Request ID/trace ID ngắn, không phải session token.
-- DataSource pool name, application_name.
-- PostgreSQL backend PID cho connection nếu driver hỗ trợ; có thể lấy bằng SELECT pg_backend_pid() trên **cùng connection** khi debug.
-- Transaction start/end timestamps và SQL operation identifier.
-- JDBC acquisition/borrow/usage durations.
+- Compact request/trace ID (never session tokens).
+- DataSource pool name and `application_name`.
+- PostgreSQL backend PID if exposed by the driver, or via `SELECT pg_backend_pid()` on the **exact active connection** during debug.
+- Transaction start/end timestamps and logical SQL operation identifiers.
+- JDBC acquire, borrow, and execution durations.
 
-Không chạy SELECT pg_backend_pid() trên một connection bất kỳ rồi gắn nó vào HTTP request khác. Với connection pool, backend PID chỉ liên quan **connection checkout hiện tại**, có thể được tái sử dụng bởi nhiều requests theo thời gian.
+Never run `SELECT pg_backend_pid()` on an arbitrary connection and map it to another HTTP request. Pooled connections get reused across requests, so a backend PID maps only to the **current checkout**.
 
-### 15.3. Không dùng pg_terminate_backend theo cảm tính
+### 15.3. Never Run `pg_terminate_backend` Impulsively
 
-Một transaction đang giữ lock có thể thuộc payment/inventory migration hoặc hệ thống khác; hủy ngay có thể rollback công việc lâu, phá giao dịch đang chạy và gây retries/lock storms. Nếu cần can thiệp:
+A lock-holding transaction might belong to a critical payment, inventory update, or migration; killing it triggers a massive rollback, breaks in-flight business work, and sparks retry/lock storms. If intervention is unavoidable:
 
-1. Xác định owner/application, blocker PID và transaction effects.
-2. Kiểm tra đã có timeout/cancellation phù hợp hoặc có thể yêu cầu owner rollback/commit an toàn.
-3. Nhận phê duyệt incident DBA/application owner.
-4. Chọn biện pháp ít tác động nhất theo DB runbook.
-5. Theo dõi backlog có giảm, pool connections có được release, HTTP p99 phục hồi không.
+1. Identify the owner/app, blocker PID, and transactional side effects.
+2. Check whether timeouts/cancellations exist or the owner can safely commit/roll back.
+3. Obtain DBA and application owner approval per incident protocol.
+4. Pick the least disruptive action per DB runbook.
+5. Watch whether queues drain, pool connections recover, and HTTP p99 drops.
 
-PostgreSQL có pg_cancel_backend (thường hủy query) và pg_terminate_backend (kết thúc session), nhưng chúng **không tương đương** và không phải lệnh đầu tiên cho mọi sự cố. Không đưa ra hướng dẫn kill tất cả sessions theo điều kiện state hoặc query age.
+PostgreSQL distinguishes `pg_cancel_backend` (cancels active query) from `pg_terminate_backend` (kills session); they are **not equivalent** and neither is a first-resort reflex. Never run mass session-kill scripts based solely on `state` or `query_age`.
 
-### 15.4. Lock timeout và statement timeout
+### 15.4. `lock_timeout` and `statement_timeout`
 
-Ví dụ policy trong một transaction PostgreSQL test:
+Test transaction-scoped policy example in PostgreSQL:
 
 ~~~sql
 BEGIN;
 SET LOCAL lock_timeout = '1s';
 SET LOCAL statement_timeout = '5s';
--- Các SELECT/UPDATE/INSERT thực tế, với bind parameters.
+-- Actual parameterized SELECT/UPDATE/INSERT statements.
 COMMIT;
 ~~~
 
-Đây là ví dụ cấu hình transaction-scoped. SET LOCAL chỉ có tác dụng trong transaction hiện tại; không tự khiến Java HTTP request kết thúc ngay khi statement timeout. Khi server cancel statement, JDBC/framework phải xử lý exception, rollback transaction và trả error contract hợp lệ. Không đặt lock_timeout cao hơn hoặc bằng statement_timeout rồi cho rằng luôn có insight rõ về lock wait: statement timeout có thể nổ trước.
+`SET LOCAL` scopes to the current transaction; statement cancellation does not instantly force the Java HTTP request to return unless JDBC/framework catches the exception, rolls back, and produces a valid error response. Never set `lock_timeout` greater than or equal to `statement_timeout` expecting clear lock-wait diagnostics—`statement_timeout` will fire first and mask the lock wait.
 
-### 15.5. idle_in_transaction_session_timeout
+### 15.5. `idle_in_transaction_session_timeout`
 
-PostgreSQL có timeout cho session idle nhưng vẫn mở transaction. Dùng như guardrail chống transaction bị bỏ quên, **không** dùng để thay application cleanup. Cần test tác động tới frameworks/long-running jobs và kết nối pool: server đóng session có thể khiến app gặp exception rồi phải loại connection lỗi khỏi pool.
+PostgreSQL provides a timeout that terminates sessions sitting idle inside open transactions. Treat it as a **safety guardrail against forgotten transactions**, not a substitute for proper application cleanup. Test impacts on frameworks, batch jobs, and connection pools: server-closed sockets cause exceptions that pools must evict cleanly.
 
-### 15.6. Cơ chế deadlock ở DB
+### 15.6. Database Deadlocks
 
-Khi hai transactions khóa tài nguyên theo thứ tự đối nghịch, PostgreSQL có thể phát hiện deadlock và abort một transaction. Điều đó khác với một request đang bị **long lock wait** mà không có cycle: DB không thể tự biết ứng dụng muốn chờ tối đa bao lâu nếu policy timeout không được đặt.
+When two transactions lock rows in opposite order, PostgreSQL detects the deadlock and aborts one transaction. This differs from an acyclic **long lock wait**: the DB cannot guess how long your app wants to wait unless `lock_timeout` is set.
 
-Chỉ retry transient concurrency errors khi transaction có thể retry an toàn, idempotency và deadline rõ. Không retry vô hạn một request client đã timeout rồi tạo thêm nhiều transaction.
+Retry transient concurrency errors only when the transaction is idempotent, retry-safe, and bounded by deadlines. Never endlessly retry timed-out client requests and spawn duplicate transactions.
 
-## 16. Slow SQL: không phải mọi database wait đều do khóa
+## 16. Slow SQL: Not Every Database Wait Is a Lock
 
-### 16.1. Các nguyên nhân thường gặp
+### 16.1. Common Non-Lock Causes
 
-- Query plan quét bảng lớn, index thiếu hoặc statistics stale.
-- N+1 queries do ORM lazy loading.
-- Disk latency, WAL/checkpoint pressure hoặc storage saturation.
-- Connection setup/TLS/DNS/network bị chậm.
-- Sort/hash/aggregation sử dụng memory quá ít, spill sang disk.
-- DB CPU quá tải hoặc contention nội bộ khác.
-- Vacuum/autovacuum, maintenance và long transactions ảnh hưởng throughput.
+- Full table scans, missing indexes, or stale planner statistics.
+- ORM N+1 query cascades from lazy loading.
+- Disk latency, WAL/checkpoint pressure, or storage saturation.
+- Slow connection setup, TLS handshakes, DNS, or network hops.
+- Undersized sort/hash memory spilling temporary files to disk.
+- Saturated DB CPU or internal DB contention.
+- Vacuum/autovacuum interference, maintenance tasks, and long-running transactions inflating bloat.
 
-**Một thread Java đang ở socket read của JDBC không nói được query bị lock hay chậm do plan/I/O.** Phải xem PostgreSQL state/wait events và metrics.
+**A Java thread in JDBC socket read never tells you whether the DB is blocked on a lock or slow on plan/I/O.** Check PostgreSQL `state`, wait events, and metrics.
 
-### 16.2. EXPLAIN và rủi ro thực thi
+### 16.2. `EXPLAIN` vs. Execution Risks of `EXPLAIN ANALYZE`
 
-EXPLAIN mô tả estimated plan; EXPLAIN ANALYZE **thực sự thực thi** câu lệnh và có thể gây writes/locks/CPU/I/O. Với SELECT nặng cũng có thể làm hệ thống chậm. Chỉ chạy EXPLAIN ANALYZE trên staging hoặc môi trường/transaction được DBA phê duyệt và hiểu side effects; không copy nguyên SQL update/delete production vào EXPLAIN ANALYZE một cách thiếu cân nhắc.
+`EXPLAIN` shows the planner's estimated plan; `EXPLAIN ANALYZE` **actually executes the statement**, potentially triggering writes, locks, CPU, and I/O spikes. Even a heavy `SELECT` can degrade production. Run `EXPLAIN ANALYZE` strictly in staging or DBA-approved windows/transactions after assessing side effects—never run raw production `UPDATE`/`DELETE` statements inside `EXPLAIN ANALYZE` carelessly.
 
-### 16.3. pg_stat_statements và sampling
+### 16.3. `pg_stat_statements` and Sampling
 
-Khi extension pg_stat_statements được bật bởi DBA, có thể xem aggregated query statistics để tìm fingerprints chậm, calls/mean/max durations; dữ liệu aggregation và reset windows có giới hạn. Dùng kết hợp DB query plans, lock waits và application traces; không dùng SQL literal containing PII trong exported dashboards.
+When enabled by DBAs, `pg_stat_statements` surfaces aggregated query fingerprints, call counts, and mean/max durations (subject to aggregation and stats-reset windows). Combine with query plans, lock waits, and app traces; never export SQL literals containing PII to dashboards.
 
-### 16.4. N+1 trong Servlet request
+### 16.4. N+1 Queries Inside Servlet Requests
 
-Một GET /orders tưởng chỉ làm một query nhưng ORM lặp qua 100 orders và fetch items từng đơn, tạo 101 queries. Under low load mỗi query 3 ms, tổng có thể chấp nhận; khi DB latency tăng, tổng request time tăng theo số queries và Tomcat workers bị giữ lâu.
+`GET /orders` looks like a single query yet loops over 100 orders fetching items individually, issuing 101 queries. Under light load at 3 ms each, total latency looks acceptable; once DB latency creeps up, total duration multiplies and pins Tomcat workers.
 
-Đo SQL count/request và durations qua instrumentation, dùng batch fetch hoặc query phù hợp, không chỉ tăng maxThreads. Query optimization cần giữ đúng data access boundaries và tránh over-fetch/DB memory spikes.
+Instrument SQL counts/request and durations, switch to batch fetching or proper joins instead of raising `maxThreads`, and preserve data-access boundaries without over-fetching into memory.
 
-### 16.5. Đừng sửa slow SQL bằng pool lớn hơn
+### 16.5. Never Fix Slow SQL with Larger Connection Pools
 
-Khi một query chậm 10s do index thiếu, tăng pool size có thể khiến nhiều cùng loại queries chèn lên DB, tăng I/O contention và kéo request time dài hơn. Ưu tiên sửa query/index/batch size, giảm concurrent demand và có admission control; chỉ chỉnh pool sau load test chứng minh DB headroom.
+When missing indexes make a query take 10s, expanding the pool lets even more concurrent slow queries slam the DB, worsening I/O contention and tail latency. Fix the query, indexes, or batch size, enforce admission control, and adjust pools only after load tests confirm DB headroom.
 
-## 17. Ứng dụng chờ hệ thống downstream chứ không phải DB
+## 17. Waiting on Downstream Systems Instead of the Database
 
-Không phải mọi request treo đều liên quan SQL. Một Servlet có thể gọi HTTP payment service, Redis, message broker hoặc file system NFS:
+Not every hang involves SQL. A Servlet may call a payment API, Redis, message broker, or NFS mount:
 
 ~~~text
 http-nio-exec-41 -> HttpClient.send()
@@ -843,33 +843,33 @@ http-nio-exec-41 -> HttpClient.send()
                    -> Waiting for remote response
 ~~~
 
-Nếu downstream không có connection/read/total timeout, worker có thể bị giữ vô hạn trong một số failure modes. Nếu application còn giữ JDBC transaction trong lúc gọi downstream, nó làm pool/DB lock starvation nghiêm trọng hơn.
+Without connect, read, and total timeouts, workers can block indefinitely in several failure modes. Keeping an open JDBC transaction while awaiting slow downstream HTTP turns an external blip into full DB pool starvation.
 
-### 17.1. Metrics nên có
+### 17.1. Metrics to Track
 
-- Outbound HTTP connection acquisition, connect, TLS handshake, response wait durations.
-- Request timeout/cancellation/error rates theo dependency.
-- Circuit breaker state, bulkhead concurrency, retry attempts, retry budgets.
-- Connection pool active/pending của HTTP client (khác JDBC pool).
-- Distribution of downstream duration by endpoint và trace span.
+- Outbound HTTP connection acquire, connect, TLS handshake, and response durations.
+- Timeouts, cancellations, and error rates per dependency.
+- Circuit breaker state, bulkhead concurrency, retry counts, and retry budgets.
+- HTTP client pool active/pending counts (separate from JDBC pools).
+- Downstream duration histograms and trace spans per endpoint.
 
-### 17.2. Retry có thể biến sự cố nhỏ thành lớn
+### 17.2. Retries Can Turn Minor Glitches into Outages
 
-Client timeout sau 5 giây nhưng retry ngay 3 lần; mỗi attempt tạo request/DB work mới và không hủy attempt trước. Dưới traffic cao, retries nhân tải làm nghẽn nhiều hơn. Cần deadline propagation, bounded retries, exponential backoff/jitter và idempotency; không retry các POST tạo tác động không đảo ngược nếu chưa có design chống trùng.
+Suppose client timeout is 5s with 3 immediate retries, none canceling the prior attempt. Under high load, retries multiply traffic and DB work against an already strained backend. Enforce deadline propagation, bounded retries, exponential backoff with jitter, and idempotency—never retry mutating `POST`s lacking deduplication.
 
-### 17.3. Circuit breaker khác bulkhead
+### 17.3. Circuit Breakers vs. Bulkheads
 
-Circuit breaker giới hạn các calls tới một dependency đang lỗi dựa trên failures/latency; bulkhead giới hạn số concurrent calls/threads/permits dành cho một nhóm công việc để bảo vệ phần còn lại. Có thể cần cả hai, nhưng phải test fail-fast status và không để infinite queue.
+Circuit breakers stop calling a failing dependency based on failure/latency thresholds; bulkheads cap concurrent calls, threads, or permits allocated to one workload to isolate blast radius. Often both belong together, tested for fail-fast responses and never backed by unbounded queues.
 
-### 17.4. Thread dump cũng có thể chỉ ra file/I/O
+### 17.4. Thread Dumps Can Reveal File or Other I/O Waits Too
 
-Một thread đang chờ file lock, DNS resolution, SSL handshake, NFS read hoặc slow disk có thể làm request treo với CPU thấp. Khi đã loại trừ DB pool và Java locks, xem OS socket/file metrics, driver/library stack và network path. Không cố ép mọi sự cố vào ba nguyên nhân đầu tiên chỉ vì tên bài.
+Threads stuck on file locks, DNS resolution, SSL handshakes, NFS reads, or slow disks produce low-CPU hangs just like DB waits. Once DB pools and Java locks are ruled out, check OS socket/file metrics, driver/library stacks, and network paths—never force every hang into the first three buckets.
 
-## 18. Thiết kế timeout theo ngân sách end-to-end
+## 18. Designing End-to-End Timeout Budgets
 
-### 18.1. Một deadline chung và các timeout cục bộ
+### 18.1. One Shared Deadline and Nested Local Timeouts
 
-Giả sử API reservation đặt deadline ứng dụng 8 giây trong môi trường ví dụ. Một thiết kế khái niệm:
+Suppose the reservation API adopts an 8-second application budget in an illustrative design:
 
 ~~~text
 Client timeout:             12s
@@ -878,97 +878,97 @@ Application total deadline:  8s
 JDBC acquire timeout:        0.8s
 SQL statement timeout:       3s
 Outbound API timeout:        3s
-Response/other budget:       phần còn lại
+Response/other budget:       remainder
 ~~~
 
-Các ngưỡng là **ví dụ để hiểu thứ tự ngân sách**, không phải khuyến nghị chung. Thực tế SQL và HTTP API có thể chạy tuần tự hoặc song song, overhead thay đổi, và một timeout của một call có thể bắt đầu khi request đã tiêu tốn phần lớn total deadline. Cần tính **remaining time** và không cho bước sau dùng full timeout bất chấp tổng deadline đã gần hết.
+These thresholds **illustrate budget hierarchy**, not universal defaults. SQL and HTTP calls may run sequentially or concurrently, overhead varies, and later calls start with part of the budget already spent. Track **remaining time** so downstream calls never receive a full timeout when the overall deadline is almost gone.
 
-### 18.2. Những điều timeout phải bảo đảm
+### 18.2. Guarantees Every Timeout Must Uphold
 
-- Không giữ worker/thread/connection vô hạn vì downstream không phản hồi.
-- Không trả “success” nếu transaction đã rollback hoặc operation chưa xác định.
-- Có cách cancel/bỏ công việc còn chạy sau khi caller đã timeout.
-- Có cleanup trong finally và rollback transaction theo đúng ownership.
-- Có status/error code nhất quán để clients quyết định retry.
-- Không tạo retry storm hoặc duplicate side effects.
+- Never hold workers, threads, or connections endlessly on unresponsive dependencies.
+- Never report “success” when a transaction rolled back or outcome is unknown.
+- Cancel or abandon background work once callers time out.
+- Clean up resources in `finally` and roll back transactions per ownership.
+- Return consistent status/error codes so clients know whether retrying is safe.
+- Prevent retry storms and duplicate side effects.
 
-**Timeout không bảo đảm tự động rollback cả workflow.** Một remote payment API có thể đã xử lý giao dịch dù client local nhận timeout. Dùng idempotency và reconciliation để xác định kết quả trước khi retry.
+**A timeout never automatically rolls back remote workflows.** A payment API may finish charging after the local client timed out. Use idempotency keys and reconciliation before retrying.
 
-### 18.3. JDBC và database layers
+### 18.3. JDBC and Database Layers
 
-Trong Java JDBC, Statement.setQueryTimeout(...) thường đặt thời gian tối đa query theo đơn vị giây khi driver hỗ trợ. JDBC connection acquisition timeout thuộc pool riêng; socketTimeout/connectTimeout thuộc driver; statement_timeout/lock_timeout là policies bên PostgreSQL. Cách một driver thực hiện cancellation, reconnect và transaction state cần kiểm tra theo phiên bản.
+`Statement.setQueryTimeout(...)` typically bounds query execution in seconds where the driver supports it. Pool acquisition timeouts belong to the pool; `socketTimeout`/`connectTimeout` belong to the driver; `statement_timeout`/`lock_timeout` live in PostgreSQL. Verify cancellation, reconnect, and transaction-state semantics for your exact driver version.
 
-Không tự suy rằng gọi Statement.cancel chắc chắn SQL dừng ngay hoặc DB transaction đã rollback. Khi driver/network không thể nhận ACK của cancel, app cần xử lý outcome không xác định và không dùng connection lỗi trở lại pool nếu đã bị hỏng.
+Never assume `Statement.cancel()` guarantees SQL immediately halted or the DB rolled back. If cancellation fails over the network, handle uncertain outcomes safely and evict broken connections instead of returning them to the pool.
 
-### 18.4. Tomcat Servlet async timeout
+### 18.4. Tomcat Servlet Async Timeouts
 
 ~~~java
 AsyncContext async = request.startAsync();
 async.setTimeout(5000); // milliseconds
 ~~~
 
-Đây là snippet đặt trong Servlet đã cấu hình asyncSupported, không phải solution đầy đủ. Phải đăng ký AsyncListener và bảo đảm complete/dispatch/error response theo contract; timeout event không tự bảo đảm application task bị hủy. Với synchronous doGet/doPost, asyncTimeout của Connector **không** biến thành tổng request deadline.
+This snippet sits inside a Servlet with `asyncSupported=true`, not a complete implementation. Register an `AsyncListener` to enforce `complete()`/dispatch/error responses per contract; timing out does not automatically cancel background tasks. On synchronous `doGet`/`doPost`, Connector `asyncTimeout` **does not** cap total request execution.
 
-### 18.5. Khi proxy timeout ngắn hơn app
+### 18.5. When Proxy Timeout Is Shorter Than App Execution
 
-Nếu proxy trả 504 ở 30 giây còn app cho query chạy 120 giây, những request đã mất khách hàng vẫn chiếm DB connections. Giải pháp là thiết kế inner timeout/deadline thấp hơn outer deadline với đủ budget cho response propagation, và chủ động cancel work khi điều kiện cho phép. Không tăng proxy timeout lên 120 giây như giải pháp đầu tiên cho mọi sự cố: nó giữ client connections lâu và có thể làm tải tệ hơn.
+If the proxy returns 504 at 30s while the app lets queries run 120s, orphaned requests keep tying up DB connections long after users left. Keep inner deadlines shorter than outer deadlines with room for error propagation, and cancel work actively where feasible. Never solve hangs by bumping proxy timeouts to 120s first: that holds client sockets longer and worsens saturation.
 
-### 18.6. Timeout và transaction retry
+### 18.6. Timeouts and Transaction Retries
 
-Nếu transaction bị rollback vì lock timeout/serialization failure, retry có thể hợp lý với một operation idempotent và có retry budget. Retry **toàn bộ transaction** khi cần đảm bảo snapshot/lock state mới, không chạy lại chỉ câu SQL cuối giữa transaction đã abort. Với HTTP request đã gần deadline, return fail-fast/pending state có thể phù hợp hơn retry tiếp.
+When a transaction rolls back due to `lock_timeout` or serialization errors, retrying **the entire transaction** makes sense for idempotent operations within a retry budget—ensuring a fresh snapshot and lock state rather than re-running one statement mid-aborted transaction. When the overall HTTP deadline is nearly spent, failing fast or returning a pending state beats further retries.
 
-## 19. Biện pháp giảm tác động khi đang incident
+## 19. Mitigations During Live Incidents
 
-### 19.1. Ưu tiên bảo toàn năng lực phục vụ
+### 19.1. Protect Serving Capacity First
 
-Tùy nguyên nhân và quyền vận hành:
+Depending on root cause and authorization:
 
-1. Dừng/giới hạn các background jobs hoặc traffic source làm tăng request queuing.
-2. Bật/điều chỉnh rate limiting ở ingress hoặc admission control để hạn chế overload.
-3. Bảo vệ endpoints quan trọng bằng bulkheads/queues có giới hạn.
-4. Rollback release/config nghi gây lock contention hoặc query regression.
-5. Drain một node lỗi khỏi LB khi cụm còn đủ capacity và có phương án session state.
-6. Khôi phục database blocker theo runbook DBA khi đã xác minh tác động giao dịch.
+1. Halt or throttle background jobs or traffic sources driving queueing.
+2. Tighten ingress rate limiting or admission control to shed excess load.
+3. Isolate critical endpoints using bulkheads and bounded queues.
+4. Roll back WAR/query/config changes suspected of triggering lock contention or query regressions.
+5. Drain an unhealthy node from the LB if surviving nodes have headroom and sessions are handled.
+6. Resolve DB lock blockers per DBA runbooks after assessing transactional impact.
 
-Không đồng thời restart toàn bộ Tomcat cluster và kill hàng loạt DB connections. Những thao tác này có thể phá dữ liệu đang xử lý, làm mất session và gây connection storm khi các nodes trở lại.
+Never simultaneously restart the entire Tomcat cluster and mass-kill DB connections. That corrupts in-flight work, drops sessions, and hits the DB with a thundering-herd reconnect storm.
 
-### 19.2. Tại sao thêm worker threads có thể làm xấu hơn
+### 19.2. Why Adding Worker Threads Can Make Things Worse
 
-Nếu 200 workers đều chờ 20 JDBC connections, tăng maxThreads lên 400 cho phép 200 request khác bước vào và chờ thêm. Queue length, memory, timeout và retries có thể tăng; DB vẫn có 20 active connections. Tăng threads chỉ hợp lý khi workers là bottleneck độc lập, downstream có capacity và load test chứng minh lợi ích.
+If 200 workers already wait on 20 JDBC connections, raising `maxThreads` to 400 admits 200 more requests to pile onto the same pool. Queues, memory footprint, timeouts, and retries all climb while the DB still runs on 20 connections. Add threads only when workers themselves are the bottleneck, downstream headroom exists, and load tests prove gains.
 
-### 19.3. Tại sao tăng JDBC pool cũng có thể làm xấu hơn
+### 19.3. Why Expanding the JDBC Pool Can Make Things Worse
 
-Nếu 20 DB connections đang bị locks do một transaction không commit, tăng lên 100 có thể tạo nhiều waiters phía DB, tăng số backend và pressure. Hãy xử lý blocker/transaction lifetime trước; sau đó mới đánh giá pool size với DB headroom.
+If 20 connections sit blocked behind an uncommitted transaction, jumping to 100 connections stacks up more DB backends and lock pressure. Clear the blocker and shorten transaction lifetimes first; size pools afterward against real DB headroom.
 
-### 19.4. Khi nào restart Tomcat có ích?
+### 19.4. When Is Restarting Tomcat Useful?
 
-Restart có thể giải phóng local locks, leaked resources hoặc một state hỏng trong JVM, nhưng nó cũng **xóa thread dumps/stack evidence**, kết thúc in-flight work, mất local HttpSession và gây connection re-establishment. Nếu một blocker ở database vẫn còn hoặc client retries không đổi, hệ thống có thể lại bão hòa ngay sau restart.
+Restarting clears local locks, leaked resources, and wedged JVM state, yet **destroys thread dumps/stack evidence**, severs in-flight requests, drops local `HttpSession`s, and triggers reconnect storms. If a DB blocker persists or clients keep retrying, the cluster immediately saturates again.
 
-Khi phải restart:
+When restarting is required:
 
-- Có duyệt incident và được phép trên node đó.
-- Thu tối thiểu thread dump/pool/DB evidence trước nếu khả thi.
-- Drain traffic và cân nhắc session affinity/HA.
-- Restart **một node** rồi xác minh readiness/SLO trước khi tiếp tục.
-- Kiểm tra DB workload và connection count sau restart.
+- Obtain incident approval and authorization for that node.
+- Capture minimal thread dumps, pool stats, and DB evidence beforehand where safe.
+- Drain traffic and account for session affinity/HA.
+- Restart **one node**, verify readiness and SLOs before touching peers.
+- Watch DB workload and connection counts afterward.
 
-Không tự bật Restart=always như cách chữa application deadlock: process bị kẹt vẫn có thể active, systemd không tự phát hiện “request không tiến lên” nếu thiếu watchdog/health logic phù hợp.
+Never enable `Restart=always` hoping it fixes application deadlocks: wedged processes often remain alive, and systemd cannot detect “requests stopped making progress” without proper health/watchdog logic.
 
-### 19.5. Cân nhắc breaker/fail-fast thay vì queue vô hạn
+### 19.5. Prefer Circuit Breakers and Fail-Fast Over Unbounded Queues
 
-Một queue nhận vô hạn công việc trong lúc dependencies down có thể khiến p99 tăng tới phút, sau đó OOME. Giới hạn in-flight concurrency, queue bounded và trả 429/503 theo hợp đồng có thể tốt hơn giữ 10.000 requests không thể hoàn thành. Nhưng backpressure policies cần phân loại endpoints ưu tiên và tránh làm mất các tác vụ bắt buộc đã được chấp nhận.
+An unbounded queue while dependencies are down drives p99 into minutes before triggering `OutOfMemoryError`. Capping in-flight concurrency, bounding queues, and returning contracted 429/503 responses protects the cluster better than holding 10,000 doomed requests—while prioritizing critical endpoints and never dropping already-accepted durable work.
 
-### 19.6. Bảo vệ tính đúng dữ liệu khi giảm tải
+### 19.6. Preserve Business Correctness When Shedding Load
 
-Đừng drop/abort một payment/order request nếu application đã cam kết xử lý và không có cơ chế trạng thái để khách hàng tra cứu sau. Với giao dịch quan trọng, có thể trả 202 với durable job ID rồi thực hiện bất đồng bộ, hoặc trả lỗi cho request chưa được tiếp nhận. Quyết định thuộc workflow/business semantics, không phải một tham số Tomcat đơn lẻ.
+Never abort a payment or order request once the application committed to processing it without a status-lookup mechanism for users. For critical workflows, return 202 with a durable job ID for async execution, or reject early before accepting side effects. That boundary belongs to workflow semantics, not a single Tomcat knob.
 
-## 20. Servlet async, virtual threads và các giới hạn mới
+## 20. Async Servlets, Virtual Threads, and New Boundaries
 
-### 20.1. Async không tự làm SQL nhanh hơn
+### 20.1. Async Does Not Make SQL Faster
 
-Servlet async cho phép rời khỏi request thread sau startAsync và sau này complete/dispatch response. Nhưng nếu chạy JDBC blocking trên một Executor nhỏ, vẫn có khả năng nghẽn chính Executor đó. Nếu async task không complete, request giữ resources và có thể hết timeout.
+Servlet async lets request threads return after `startAsync()` and complete responses later. Yet running blocking JDBC on a tiny background Executor simply bottlenecks that Executor instead. If async tasks fail to call `complete()`, requests leak resources until timeout.
 
-Ví dụ luồng:
+Typical flow:
 
 ~~~text
 Tomcat request worker
@@ -982,127 +982,127 @@ Background task
   -> async.complete()
 ~~~
 
-Cần kiểm soát background executor size, task queue, cancellations và database pool. Không triển khai CompletableFuture.supplyAsync mặc định trên common ForkJoinPool rồi cho rằng nó phù hợp mọi blocking JDBC workload; đo contention với những tasks khác đang dùng chung pool.
+Control background executor sizes, queues, cancellations, and DB pools. Never offload blocking JDBC blindly onto `CompletableFuture.supplyAsync`'s default `ForkJoinPool.commonPool()` without measuring contention against other common-pool users.
 
-### 20.2. Async timeout và cancellation
+### 20.2. Async Timeouts and Cancellation
 
-Khi client đóng kết nối hoặc async request timeout:
+When a client disconnects or an async request times out:
 
-- Servlet container có thể phát event cho AsyncListener.
-- Application task có thể còn chạy nếu không được cancel/interrupt.
-- JDBC statement có thể cần timeout/cancel riêng.
-- Connection/transaction phải release ngay khi workflow thực sự kết thúc.
+- The Servlet container notifies `AsyncListener`.
+- Background tasks keep running unless explicitly canceled/interrupted.
+- JDBC statements may require separate timeouts/cancellations.
+- Connections and transactions must release as soon as the workflow truly finishes.
 
-Không coi AsyncContext.complete() là tương đương cancel một DB query đang giữ lock; chúng là hai thao tác ở hai tầng khác nhau.
+Never mistake `AsyncContext.complete()` for canceling a lock-holding DB query; they operate at completely separate layers.
 
-### 20.3. Virtual threads giải quyết loại giới hạn nào?
+### 20.3. Which Bottlenecks Do Virtual Threads Actually Solve?
 
-Trên Java 21+, Tomcat 10.1 hỗ trợ StandardVirtualThreadExecutor. Virtual threads giúp giảm chi phí **platform thread per blocking request** trong các trường hợp JVM có thể unmount virtual thread khỏi carrier khi blocking. Nhưng:
+On Java 21+, Tomcat 10.1 supports `StandardVirtualThreadExecutor`. Virtual threads cut the cost of **holding one OS platform thread per blocking call** when the JVM unmounts virtual threads during blocking. However:
 
-- JDBC pool vẫn hữu hạn.
-- DB vẫn có giới hạn connections/CPU/locks.
-- Một lock/transaction sai vẫn có thể treo hàng nghìn virtual threads.
-- Heap/object allocations, per-request state và queueing vẫn tồn tại.
-- Native/blocking operations, synchronized pinning và thread-local-heavy code có thể làm giảm lợi ích (mức hỗ trợ/thay đổi theo JDK version).
+- JDBC pools remain finite.
+- DB connections, CPU, and locks remain finite.
+- One bad lock or long transaction can still stall thousands of virtual threads.
+- Heap allocations, per-request state, and queueing still consume memory.
+- Native operations, `synchronized` pinning, and heavy `ThreadLocal` usage can reduce gains (exact behavior varies across JDK versions).
 
-Nếu chỉ theo dõi số OS threads sau khi chuyển sang virtual threads, có thể bỏ sót hàng nghìn virtual tasks đang chờ. Dùng structured telemetry, JFR và virtual-thread-aware diagnostics theo JDK đang chạy.
+Tracking only OS thread counts after adopting virtual threads hides thousands of parked virtual tasks. Use structured telemetry, JFR, and virtual-thread-aware diagnostics matching your JDK.
 
-### 20.4. Pinning và JDK version
+### 20.4. Pinning and JDK Versions
 
-Trong một số JDK phiên bản đầu hỗ trợ virtual threads, blocking trong synchronized/native sections có thể pin carrier threads; những bản JDK sau có thể thay đổi behavior. Không viết một câu khẳng định pinning luôn xảy ra trên mọi JDK, cũng không dùng kết quả Java 21 áp y nguyên cho Java 25+; kiểm tra JDK release notes và công cụ của đúng JVM.
+Early virtual-thread JDK releases could pin carrier threads during blocking inside `synchronized` or native frames, while newer JDK releases evolve this behavior. Avoid blanket claims that pinning hits every JDK identically, and avoid applying Java 21 measurements verbatim to Java 25+; check release notes and tools for your exact JVM.
 
-### 20.5. Một phép thử đúng với virtual threads
+### 20.5. Running a Fair Comparison Test for Virtual Threads
 
-So sánh platform-thread Executor và virtual-thread Executor trên staging với:
+Compare platform-thread vs. virtual-thread Executors in staging holding constant:
 
-- Cùng Tomcat patch/JDK và WAR behavior, chỉ đổi Executor mode.
-- Cùng JDBC maximumPoolSize, DB latency/locks.
-- Cùng RPS distribution và timeout policy.
-- CPU/RSS/heap, number of active virtual tasks, carrier thread usage và p99.
+- Identical Tomcat patch, JDK, and WAR behavior—varying only Executor mode.
+- Identical Hikari `maximumPoolSize` and DB latency/locks.
+- Identical RPS distributions and timeout policies.
+- Measure CPU, RSS, heap, active virtual tasks, carrier thread usage, and p99.
 
-Nếu DB pool pending vẫn tăng và p99 không cải thiện, điều đó hợp lý: bottleneck nằm ở DB/lock, không nằm ở chi phí platform threads.
+If DB pool pending still climbs and p99 stays flat, that confirms the bottleneck lives in DB/locks rather than platform-thread overhead.
 
-### 20.6. Không bỏ yêu cầu giới hạn đồng thời
+### 20.6. Virtual Threads Do Not Remove the Need for Concurrency Caps
 
-Virtual threads rẻ hơn platform threads không đồng nghĩa mở vô hạn simultaneous requests. Dùng Semaphore/bulkhead, connection pool và rate limiting để bảo vệ downstream; hiểu rằng Semaphore.acquire cũng có thể tạo hàng đợi virtual tasks lớn nếu không có admission control ở tầng trước.
+Cheap virtual threads never justify unbounded concurrency. Enforce semaphores/bulkheads, connection pools, and rate limits to protect downstream dependencies—remembering that `Semaphore.acquire()` can still build massive virtual-task queues without upfront admission control.
 
-## 21. Phân biệt CPU-bound, GC pauses và wait-bound
+## 21. Distinguishing CPU-Bound, GC Pauses, and Wait-Bound Work
 
-### 21.1. CPU thấp không chứng minh JVM khỏe
+### 21.1. Low CPU Does Not Prove the JVM Is Healthy
 
-Một process Tomcat có CPU trung bình 10% nhưng toàn bộ 200 HTTP workers đang chờ database có thể không phục vụ request mới. Ngược lại, CPU 95% và high throughput có thể là tải thực hợp lệ, dù p99 vẫn cần được kiểm tra. Phải đọc CPU cùng:
+A Tomcat process at 10% CPU with all 200 HTTP workers waiting on the DB accepts zero useful new work. Conversely, 95% CPU with high throughput may reflect healthy real load, though p99 still merits checking. Always read CPU alongside:
 
-- Busy workers và executor queue.
-- DB pool pending/active.
-- Thread dumps/JFR wait and CPU samples.
-- JVM GC pauses và heap after-GC.
-- Downstream latency, DB query wait events.
-- Host CPU throttling/steal và kernel scheduler pressure.
+- Busy workers and executor queues.
+- DB pool pending/active counts.
+- Thread dumps and JFR wait/CPU samples.
+- JVM GC pauses and post-GC heap.
+- Downstream latencies and DB wait events.
+- Host CPU throttling/steal and OS scheduler pressure.
 
-**Không xử lý tất cả high CPU bằng tăng maxThreads.** Nếu request đang CPU-bound, thêm threads có thể tăng context switching và latency.
+**Never respond to all high CPU by raising `maxThreads`.** Under CPU saturation, extra threads add context-switching overhead and worsen latency.
 
-### 21.2. Stop-the-world GC có thể giống “cả JVM treo”
+### 21.2. Stop-the-World GC Can Look Like a Full JVM Freeze
 
-Khi GC stop-the-world pause lớn, nhiều Java threads tạm dừng cùng lúc, HTTP requests tăng latency đột ngột. Dấu hiệu:
+Long stop-the-world GC pauses halt application threads simultaneously, spiking latency across endpoints:
 
-- GC logs/JFR có long pause tại thời điểm p99 spike.
-- CPU/heap/allocation rate thay đổi tương ứng.
-- Thread dumps chụp ngoài pause có thể không cho thấy lock/DB waits kéo dài.
-- JDBC pool chưa chắc pending cao trước sự kiện.
+- GC logs/JFR show long pauses aligned with p99 spikes.
+- CPU, heap, and allocation rates move accordingly.
+- Thread dumps taken outside pauses may reveal zero lock or DB waits.
+- JDBC pending does not necessarily climb before the pause.
 
-Thu GC logs với cùng timestamp/tracing. Phân biệt GC root cause do heap pressure, session objects, allocations, large responses hoặc native memory; không tăng -Xmx bằng đúng container limit mà thiếu Metaspace/direct/thread memory headroom.
+Capture GC logs with aligned timestamps/traces. Separate heap pressure, session retention, excessive temporary allocations, oversized responses, and native memory; never set `-Xmx` equal to the container limit without reserving headroom for Metaspace, direct buffers, and thread stacks.
 
-### 21.3. CPU throttling của container/cgroup
+### 21.3. Container / Cgroup CPU Throttling
 
-Nếu JVM chạy trong Kubernetes/container có CPU limits thấp, Tomcat có thể bị throttled và mọi request mất nhiều wall-clock time dù logic vẫn tiến. Dấu hiệu có thể là CPU usage bị chặn gần quota, throttling metrics tăng, p99 cao nhưng DB waits không nổi bật. Không coi Thread.State.RUNNABLE nhiều là deadlock.
+Inside Kubernetes/containers with tight CPU limits, Tomcat can get throttled, stretching wall-clock latency while code keeps advancing slowly. Look for CPU pinned near quota, rising throttling metrics, and high p99 without DB waits. Never mistake numerous `Thread.State.RUNNABLE` stacks under throttling for a deadlock.
 
-### 21.4. OS swapping và native memory
+### 21.4. OS Swapping and Native Memory
 
-Swap pressure, disk I/O cao, page faults, native thread exhaustion hoặc file descriptor exhaustion cũng làm requests chậm/treo. Kiểm tra cùng với Tomcat logs/JVM metrics, nhưng tránh dùng một command gây scan/copy toàn memory trong lúc production gần OOM. Heap dumps có thể lớn và chứa PII; chỉ thu khi có quyền, đủ disk và giá trị chẩn đoán.
+Swap thrashing, disk I/O stalls, page faults, native thread exhaustion, and file descriptor exhaustion also trigger hangs. Check them alongside Tomcat/JVM metrics while avoiding full-memory scans when production sits near OOM. Heap dumps can be huge and carry PII; capture only with authorization, disk headroom, and clear diagnostic value.
 
-### 21.5. Cân nhắc CPU profiling so với thread dumps
+### 21.5. Choosing CPU Profiling vs. Thread Dumps
 
-- Thread dump: phù hợp để thấy call stacks/waits/lock contenders tại thời điểm chụp.
-- JFR: phù hợp xem events/samples theo thời gian, allocation, monitor, socket.
-- CPU profiler: phù hợp xác định methods chiếm CPU, có overhead và quyền cần xét.
-- DB query plan: phù hợp xác định chi phí SQL, không trả lời việc Java đang BLOCKED.
+- **Thread dumps:** show call stacks, waits, and lock contenders at capture instants.
+- **JFR:** captures time-series events/samples for CPU, allocations, monitors, and sockets.
+- **CPU profilers:** pinpoint CPU-burning methods, with overhead and access considerations.
+- **DB query plans:** measure SQL execution cost, not Java `BLOCKED` monitors.
 
-Mỗi công cụ giải quyết **một câu hỏi riêng**. Không dùng heap dump như giải pháp đầu tiên khi có bằng chứng rõ một JDBC connection pool đang pending.
+Each tool answers **a distinct question**. Never start with a heap dump when metrics clearly show JDBC pool pending waits.
 
-## 22. Sizing bằng Little's Law và thời gian giữ tài nguyên
+## 22. Capacity Sizing with Little's Law and Resource Hold Times
 
-### 22.1. Công thức trung bình
+### 22.1. Average-State Formula
 
-Trong một hệ thống ổn định:
+In a stable system:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- L: số công việc trung bình đang trong hệ.
-- λ: throughput hoàn tất trung bình theo số công việc/giây.
-- W: thời gian mỗi công việc nằm trong hệ, tính bằng giây.
+- `L`: average number of concurrent work items inside the system.
+- `λ`: average completion throughput in work items per second.
+- `W`: average time each item spends in the system, in seconds.
 
-Little's Law không dự đoán trực tiếp p99, và chỉ nên áp vào trạng thái đo ổn định với định nghĩa cùng boundary. Với request được xử lý qua hệ có retries/queues, số requests trong hệ và throughput phải được định nghĩa rõ.
+Little's Law does not predict p99 directly and applies strictly to steady state across matching boundaries. With retries and queues, define request counts and throughput clearly.
 
-### 22.2. Ví dụ worker budget
+### 22.2. Worker Budget Example
 
-Giả sử một Tomcat có 200 worker threads, mọi requests đều synchronous và mỗi request **giữ worker trung bình** 200 ms; giới hạn throughput lý tưởng do worker occupancy xấp xỉ 200/0,2 = 1.000 requests/s, trước khi xét CPU/DB/network. Nếu dependency chậm làm thời gian giữ worker tăng thành 5 giây, giới hạn lý tưởng giảm còn 200/5 = 40 requests/s.
+Suppose Tomcat has 200 synchronous worker threads, and each request **holds a worker for an average** of 200 ms: ideal worker-limited throughput ceiling is roughly `200 / 0.2 = 1,000` req/s before factoring CPU, DB, or network limits. If a slow dependency pushes worker hold time to 5 seconds, that ceiling plunges to `200 / 5 = 40` req/s.
 
-| Thời gian giữ worker (avg) | 200 workers — lý tưởng request/s |
+| Avg worker hold time | 200 workers — ideal req/s |
 |---:|---:|
-| 0,2 giây | 1.000 |
-| 1 giây | 200 |
-| 5 giây | 40 |
-| 10 giây | 20 |
+| 0.2 s | 1,000 |
+| 1 s | 200 |
+| 5 s | 40 |
+| 10 s | 20 |
 
-Đây là **ước lượng upper bound đơn giản**, không phải capacity đo thật: app có nhiều endpoints, CPU/GC, async, keep-alive, queueing, context switching và database pools. Khi tải đến gần giới hạn, queueing latency/p99 thường tăng trước khi hệ thống đạt một throughput lý tưởng.
+This is a **simplified upper-bound estimate**, not measured capacity: mixed endpoints, CPU/GC, async, keep-alive, queueing, context switching, and DB pools all tighten real limits. As load approaches saturation, queueing latency/p99 spikes well before ideal throughput.
 
-### 22.3. Ví dụ pool JDBC 20 connections
+### 22.3. 20-Connection JDBC Pool Example
 
-Nếu mỗi request giữ connection trung bình 0,4 giây, 20 slots có khả năng phục vụ khoảng 50 checkouts/giây ở giới hạn lý tưởng do connection occupancy. Nếu hold duration tăng lên 2 giây vì lock waits, giới hạn chỉ còn khoảng 10 checkouts/giây.
+If each request holds a connection for 0.4 seconds on average, 20 slots sustain up to roughly 50 checkouts/s. If lock waits stretch hold duration to 2 seconds, capacity drops to ~10 checkouts/s.
 
 ~~~text
 JDBC max pool 20
@@ -1112,31 +1112,31 @@ Incoming demand: 60/s
 Result: growing pending queue / timeouts unless admission control
 ~~~
 
-Không suy rằng tăng pool size lên 120 là solution: DB có thể chỉ xử lý được 10/s do lock contention. Tìm tại sao hold duration tăng và bảo vệ queue trước.
+Never jump to “bump the pool to 120”: the DB may still handle only 10/s due to lock contention. Find why hold time grew and protect the queue first.
 
-### 22.4. Queue length và tail latency
+### 22.4. Queue Depth and Tail Latency
 
-Nếu λ vượt service capacity trong một khoảng, backlog tích lũy. Chờ trong queue có thể làm deadline hết **trước khi request bắt đầu Servlet**, trong khi CPU thấp. Một queue “không giới hạn” chỉ dời failure từ request rejection sang timeout/OOME. Chọn bounded queue theo maximum acceptable latency, arrival burst và retry budget, không chỉ theo số tasks tối đa bộ nhớ còn chứa được.
+Whenever `λ` exceeds service capacity temporarily, queues build. Waiting in queue can burn through deadlines **before a request even enters the Servlet**, while CPU stays low. “Unlimited” queues simply trade fast rejections for timeouts and OOMEs. Size bounded queues around max tolerable latency, burst absorption, and retry budgets—not how many tasks fit in RAM.
 
-### 22.5. Cách sizing đúng với workload nhiều loại
+### 22.5. Sizing Across Heterogeneous Endpoints
 
-Không lấy một average duration chung cho:
+Never average together:
 
-- GET health 2 ms.
-- GET items 100 ms.
-- POST checkout 1–3 s.
-- Long-polling 30 s.
-- File upload/download dài nhiều giây.
+- `GET /health` at 2 ms.
+- `GET /items` at 100 ms.
+- `POST /checkout` at 1–3 s.
+- Long-polling at 30 s.
+- Multi-second file uploads/downloads.
 
-Tách bằng endpoint class, synchronous vs async, downstream resource class và p95/p99 hold durations. Một nhóm requests chậm hiếm nhưng giữ connection 60 giây có thể chi phối pool starvation dù overall average latency còn đẹp.
+Segment by endpoint class, sync vs. async, downstream resource class, and p95/p99 hold times. A rare endpoint holding connections for 60 seconds can starve the pool even while overall average latency looks healthy.
 
-### 22.6. Đo trước và sau khi sửa
+### 22.6. Measuring Before and After Fixes
 
-Trước sửa: λ, W, busy workers, pending DB pool, SQL wait durations, DB blockers và p99. Sau sửa: cùng workload, cùng phiên bản runtime và query data distribution, thêm failure injection để chứng minh timeout/backpressure. Không kết luận thành công chỉ vì lần thử sau có ít traffic hơn.
+Before fixing: record `λ`, `W`, busy workers, pending DB pool, SQL wait durations, DB blockers, and p99. After fixing: test under identical workload, runtime version, and data distribution, adding fault injection to prove timeouts and backpressure. Never declare victory just because post-fix traffic happened to be lighter.
 
-## 23. Dashboard và cảnh báo phục vụ điều tra
+## 23. Dashboards and Alerts Built for Troubleshooting
 
-### 23.1. Một dashboard phải thấy cả chuỗi
+### 23.1. One Dashboard Must Span the Whole Chain
 
 ~~~text
 USER / EDGE
@@ -1153,27 +1153,27 @@ JVM / HOST
   CPU • GC pauses • after-GC heap • RSS • native threads
 ~~~
 
-Panel nên có labels version, node, Context/app, poolName và DB service. Không tổng hợp mọi pools thành một con số nếu chúng phục vụ nhiều DataSources khác nhau. Đối với multiple JDBC pools, pool A có thể hết connection trong khi pool B rảnh.
+Include labels for version, node, Context/app, `poolName`, and DB service. Never aggregate distinct JDBC pools into one number: Pool A may be completely exhausted while Pool B sits idle.
 
-### 23.2. Metrics cần instrument ngoài Tomcat mặc định
+### 23.2. Application Metrics Beyond Default Tomcat JMX
 
-Tomcat JMX có request/thread metrics nhưng **không tự ghi chi tiết transaction/SQL durations hoặc Java lock wait của từng business operation**. Application nên instrument:
+Tomcat JMX tracks connectors and threads yet **never breaks down transaction/SQL durations or Java lock waits per business operation**. Instrument:
 
-- Request duration và in-flight theo route template, không dùng raw user ID trong labels.
-- JDBC pool acquire/usage time, active/idle/pending.
-- SQL logical operation duration, timeouts, retries (không gắn query literals làm labels).
-- Wait time cho application locks/semaphores.
-- Outbound HTTP dependency name/response status/timeout.
-- Transaction duration, rollback, deadlock/lock timeout counters.
+- Request duration and in-flight counts per route template (never raw user IDs in labels).
+- JDBC pool acquire/usage durations, active/idle/pending.
+- Logical SQL operation durations, timeouts, and retries (never raw query literals in labels).
+- Wait times on application locks and semaphores.
+- Outbound HTTP dependency names, statuses, and timeouts.
+- Transaction durations, rollbacks, and deadlock/lock-timeout counters.
 
-Cardinality quá cao (label theo request ID, user ID, full URL) có thể làm metrics backend quá tải, tạo sự cố mới. Request IDs nên nằm trong traces/logs có sampling.
+High-cardinality labels (request IDs, user IDs, full URLs) can crash metrics backends and create a second outage. Keep request IDs in sampled traces and logs.
 
-### 23.3. PromQL mẫu với metrics do ứng dụng tự khai báo
+### 23.3. Sample PromQL Using Custom App Metrics
 
-Những tên dưới đây là **ví dụ custom metrics**, không phải metric mặc định của Tomcat/Hikari:
+These metric names are **custom application examples**, not default Tomcat/Hikari names:
 
 ~~~promql
-# Request p99 theo route; yêu cầu histogram đã được instrument
+# Route p99 latency; requires an instrumented histogram
 histogram_quantile(
   0.99,
   sum by (le, route) (
@@ -1183,36 +1183,36 @@ histogram_quantile(
 ~~~
 
 ~~~promql
-# Số request đang xử lý theo pod
+# In-flight requests per pod
 sum by (instance) (
   inventory_http_inflight_requests
 )
 ~~~
 
 ~~~promql
-# Số lần JDBC acquisition timeout / giây
+# JDBC acquisition timeouts per second
 sum by (pool) (
   rate(inventory_jdbc_acquire_timeout_total[5m])
 )
 ~~~
 
-Nếu exporter không có các metrics đó, PromQL sẽ trả No data. **No data không đồng nghĩa không có timeout.** Cần xác định exporter, metric names/units/labels đúng runtime; đối với Hikari Micrometer có thể có tên chuẩn hóa khác tùy registry/version.
+If your exporter lacks these names, PromQL returns `No data`. **`No data` does not mean zero timeouts.** Verify exact metric names, units, and labels at runtime; Hikari Micrometer names vary by registry and version.
 
-### 23.4. Alert theo tác động
+### 23.4. Impact-Based Alerts
 
-| Alert class | Trigger logic gợi ý | Hành động |
+| Alert class | Suggested trigger logic | Action |
 |---|---|---|
-| Page — user impact | p99/timeout/5xx vượt SLO bền vững | Incident response, mitigate traffic |
-| Warning — worker saturation | Busy workers gần max + queue tăng | Thread dump, downstream waits |
-| Warning — JDBC starvation | Active=max, idle=0, pending tăng | Identify holders, DB blockers |
-| Warning — DB lock waits | wait_event_type=Lock tăng, long transactions | DBA/app investigation |
-| Warning — deadlock | SQLSTATE 40P01 hoặc JVM deadlock found | Retry correctness, lock order review |
-| Warning — resource | GC pause/RSS/cgroup/fd gần limit | JVM/OS capacity investigation |
-| Warning — telemetry | Exporter/JMX data missing | Restore observation, no false PASS |
+| Page — user impact | Sustained p99/timeout/5xx SLO breach | Incident response, mitigate traffic |
+| Warning — worker saturation | Busy workers near max + queue rising | Thread dumps, check downstream waits |
+| Warning — JDBC starvation | Active=max, idle=0, pending climbing | Identify holders and DB blockers |
+| Warning — DB lock waits | Rising `wait_event_type=Lock`, long transactions | DBA/app investigation |
+| Warning — deadlocks | `SQLSTATE 40P01` or JVM deadlock found | Check retry correctness and lock ordering |
+| Warning — resources | GC pauses, RSS, cgroup, or FDs near limit | JVM/OS capacity investigation |
+| Warning — telemetry | Missing exporter/JMX data | Restore observability; prevent false green |
 
-Đặt ngưỡng theo baseline/SLO và kết hợp nhiều tín hiệu. Đừng page chỉ vì active=max trong 1 giây khi pool có thể hoạt động bình thường dưới burst và không có pending/latency. Alert phải có owner, runbook, suppression window và kiểm soát no-data.
+Base thresholds on baselines and SLOs, combining multiple signals. Never page solely because `active=max` for one second during a harmless burst with zero pending or latency impact. Every alert needs an owner, runbook, suppression policy, and no-data check.
 
-### 23.5. Traces có thể chỉ ra critical path
+### 23.5. Traces Reveal the Critical Path
 
 ~~~text
 POST /reservations        12.5s
@@ -1224,13 +1224,13 @@ POST /reservations        12.5s
   remaining overhead      ...
 ~~~
 
-Không cộng durations của những spans chạy song song như thể tất cả tuần tự. Một trace có thể lấy mẫu và không cover mọi requests; cần histogram/metrics để đánh giá population. SQL statement names nên được sanitized; không log thẻ thanh toán/token/PII vào traces.
+Never sum parallel span durations as if they ran sequentially. Because tracing often samples requests, pair traces with full-population histograms/metrics. Sanitize SQL operation names and keep payment cards, tokens, and PII out of traces.
 
-## 24. Thực hành staging: tạo một request bị kẹt có kiểm soát
+## 24. Staging Practice: Reproducing Controlled Hangs
 
-Thực hành này dành cho **Tomcat, database và dữ liệu giả trong môi trường cô lập**. Không cố giữ lock trên database production, chặn mạng chung hay tải quá capacity của máy người khác. Giới hạn số requests/threads, đặt deadline và có phương án cleanup.
+These drills belong strictly on **isolated staging Tomcat, DB, and dummy data**. Never hold locks on production DBs, block shared networks, or overload shared hosts. Cap requests/threads, set hard deadlines, and enforce cleanup.
 
-### 24.1. Mô hình lab
+### 24.1. Lab Topology
 
 ~~~mermaid
 flowchart LR
@@ -1241,55 +1241,55 @@ flowchart LR
     PG --> DBS[pg_stat_activity + pg_blocking_pids]
 ~~~
 
-**Bài lab đặt pool nhỏ có chủ ý**, không copy max=4 sang production. Tomcat có thể dùng Executor riêng với maxThreads=20 trên staging để quan sát rõ saturation từ vài requests, nhưng chỉ đặt qua cấu hình test đã được quản lý và có giới hạn.
+**The lab sets `max=4` intentionally**—never copy `max=4` to production. Staging Tomcat can also use a dedicated `maxThreads=20` Executor to surface saturation cleanly from small test loads under controlled config.
 
-### 24.2. Chuẩn bị endpoints có kiểm soát
+### 24.2. Controlled Test Endpoints
 
-Gợi ý có một controller/Servlet test-only cung cấp:
+A test-only controller/Servlet may expose:
 
-- GET /lab/fast: trả ngay, không gọi DB.
-- GET /lab/db-read: SELECT đơn giản trên DB test.
-- GET /lab/db-hold?duration=...: giữ connection trong một khoảng tối đa nhỏ có quota.
-- GET /lab/lock-wait: truy vấn một row đang bị khóa bởi transaction của test.
+- `GET /lab/fast`: returns immediately without DB access.
+- `GET /lab/db-read`: simple `SELECT` on the test DB.
+- `GET /lab/db-hold?duration=...`: holds a connection up to a tiny capped maximum.
+- `GET /lab/lock-wait`: updates a row locked by a separate test transaction.
 
-**Không đưa các endpoint cố tình giữ lock/connection vào WAR phát hành production** hoặc expose ngoài private staging. Tham số duration phải validate giới hạn cứng; tuyệt đối không cho người dùng tự chọn sleep vô hạn.
+**Never ship lock/hold endpoints in production WARs** or expose them outside private staging. Enforce strict server-side upper bounds on `duration`; never let callers pass unbounded sleep values.
 
-### 24.3. Lab A — baseline khỏe
+### 24.3. Lab A — Healthy Baseline
 
-1. Khởi động Tomcat/DB test, xác minh readiness.
-2. Gửi 1 request/giây đến /lab/fast và /lab/db-read.
-3. Ghi p95, workers busy, JDBC active/idle/pending, PostgreSQL state.
-4. Chụp một thread dump để thấy idle workers ở executor getTask.
+1. Start staging Tomcat and test DB; verify readiness.
+2. Send 1 req/s to `/lab/fast` and `/lab/db-read`.
+3. Record p95, busy workers, JDBC active/idle/pending, and PostgreSQL state.
+4. Take a thread dump showing idle workers parked in `getTask`.
 
-Kỳ vọng: ít pending, latency thấp, ThreadPool có spare workers; thread dumps không có nhiều requests giữ JDBC hoặc Java locks kéo dài.
+Expected: near-zero pending, low latency, ample spare workers, and zero long JDBC or Java lock stacks.
 
-### 24.4. Lab B — pool starvation không có DB slow query
+### 24.4. Lab B — Pool Starvation Without Slow DB Queries
 
-Trong một fixture riêng, giữ cả 4 JDBC connections trong một thời gian **giới hạn**, không thực hiện SQL trong lúc giữ. Gửi thêm vài requests tới /lab/db-read. Quan sát:
+In an isolated test fixture, hold all 4 JDBC connections for a **short bounded period** without running SQL. Send concurrent requests to `/lab/db-read`. Observe:
 
-- Hikari active=4, idle=0, pending tăng.
-- Thread dump của callers mới ở HikariPool.getConnection.
-- PostgreSQL có thể thấy nhiều sessions idle hoặc idle in transaction tùy code.
-- HTTP latency tăng dù CPU/DB query CPU thấp.
+- Hikari `active=4`, `idle=0`, `pending` climbing.
+- Caller thread dumps stacked at `HikariPool.getConnection`.
+- PostgreSQL showing `idle` or `idle in transaction` sessions depending on code.
+- HTTP latency climbing despite low JVM CPU and near-zero DB query CPU.
 
-Khi holder release connections, pending và latency phải hạ. Kết luận từ case này: **pool starvation có thể do app giữ connection** ngay cả khi database không có slow query.
+Once holders release connections, pending and latency drop. Takeaway: **pool starvation can be driven purely by the app holding connections** even with zero slow SQL.
 
-### 24.5. Lab C — PostgreSQL lock wait
+### 24.5. Lab C — PostgreSQL Lock Wait
 
-Dùng database test với một row giả, tạo transaction A cập nhật row và giữ chưa commit trong thời gian được giới hạn; transaction B cố cập nhật cùng row. Thu pg_stat_activity/pg_blocking_pids và thread dumps.
+On a dummy test table/row, have transaction A update the row and pause uncommitted for a bounded duration while transaction B tries updating the same row. Capture `pg_stat_activity`/`pg_blocking_pids` and thread dumps.
 
 ~~~sql
--- Session A trên DB test:
+-- Session A on test DB:
 BEGIN;
 UPDATE inventory_test
 SET reserved = reserved + 1
 WHERE id = 100;
--- Giữ transaction có kiểm soát trong vài giây; sau đó ROLLBACK.
+-- Hold briefly under strict timeout control, then ROLLBACK.
 ROLLBACK;
 ~~~
 
 ~~~sql
--- Session B trên DB test, chạy khi A chưa ROLLBACK:
+-- Session B on test DB, while A has not rolled back:
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 UPDATE inventory_test
@@ -1298,91 +1298,91 @@ WHERE id = 100;
 ROLLBACK;
 ~~~
 
-Đoạn SQL minh họa cần bảng/row test tồn tại; không chạy trực tiếp trong cùng một psql session vì nó không tạo contention. Khi lock_timeout kích hoạt, transaction B có thể chuyển sang trạng thái aborted; ROLLBACK là cleanup đúng. **Không tạo transaction mở vô hạn**: thiết kế harness có finally và deadline cưỡng chế, đảm bảo rollback.
+This SQL assumes the test table/row exists; run Sessions A and B in two separate sessions to create real contention. Once `lock_timeout` trips, Session B aborts and `ROLLBACK` cleans up. **Never leave open transactions unbounded**: wrap test harnesses in `finally` with forced deadlines guaranteeing rollback.
 
-### 24.6. Lab D — Java monitor contention
+### 24.6. Lab D — Java Monitor Contention
 
-Tạo một test-only singleton có một synchronized section tối đa 2 giây, gửi 5 concurrent requests. Chụp thread dumps, xác định owner/contenders, đối chiếu wall-clock latencies và CPU thấp. Sau đó thay thiết kế để giảm thời gian giữ lock mà vẫn bảo vệ invariant; đo lại p99.
+Create a test-only singleton holding a `synchronized` block up to 2 seconds and send 5 concurrent requests. Take thread dumps, identify holder and contenders, and compare wall-clock latency against low CPU. Refactor to keep slow work outside the lock while preserving invariants; re-measure p99.
 
-Không để synchronized sleep không giới hạn hay tạo một Java deadlock không thể recover trong Tomcat service chung. Nếu muốn luyện phát hiện deadlock thực sự, dùng **JVM test process riêng có timeout/kill cleanup được quản lý**, không chạy trên node đang phục vụ traffic.
+Never place unbounded `synchronized` sleeps or unrecoverable Java deadlocks inside shared Tomcat services. To practice deadlock detection safely, use an **isolated test JVM process with automated timeout/kill cleanup**, never a traffic-serving node.
 
-### 24.7. Lab E — hủy request và cleanup
+### 24.7. Lab E — Request Cancellation and Cleanup
 
-Đặt client timeout ngắn hơn thời gian xử lý cố ý, hủy connection của một request và kiểm tra:
+Set a client timeout shorter than intentional work, drop the client connection mid-request, and verify:
 
-- JDBC statement/connection có được giải phóng sau deadline đúng không?
-- App có tiếp tục chạy “zombie work” một thời gian vô hạn không?
-- Có duplicate side effects nếu client retry?
-- Servlet AsyncContext được complete/cancel theo policy?
-- Pool pending/worker busy có trở về baseline không?
+- Do JDBC statements/connections release promptly after the deadline?
+- Does the app keep running unbounded “zombie work”?
+- Do client retries trigger duplicate side effects?
+- Does `AsyncContext` complete/cancel per policy?
+- Do pool pending and busy workers return to baseline?
 
-Nếu test client timeout mà server vẫn tiếp tục xử lý, đừng chỉ tăng client timeout; cần thiết kế cancellation/idempotency/transaction lifecycle phù hợp.
+If server work keeps running after client timeouts, fix cancellation, idempotency, and transaction lifecycles instead of merely bumping client timeouts.
 
-### 24.8. Lab F — kiểm chứng thay đổi
+### 24.8. Lab F — Verifying a Targeted Fix
 
-Chọn một fix duy nhất: thêm timeout cho JDBC acquisition, giảm thời gian giữ lock, giới hạn queue, hoặc sửa transaction scope. Chạy lại cùng workload; so:
+Apply one fix at a time: add JDBC acquire timeout, shrink lock hold duration, bound queues, or fix transaction boundaries. Replay the identical load and compare:
 
-| Chỉ số | Trước sửa | Sau sửa cần quan sát |
+| Metric | Before fix | Expected after fix |
 |---|---|---|
-| p95/p99 request | Cao khi lock/pool saturated | Giảm hoặc fail-fast đúng |
-| Busy workers | Sát max kéo dài | Trở về headroom |
-| JDBC pending | Tăng dần | Bounded/zero khi ổn |
-| DB blockers | Long blocker | Được resolve/giới hạn |
-| Errors | 504/timeouts mơ hồ | Contract rõ với owner |
-| Cleanup | Connections/threads còn giữ | Release đúng khi timeout |
-| Business state | Có khả năng ghi trùng/lost update | Đúng invariant/idempotency |
+| Request p95/p99 | Spikes during lock/pool saturation | Drops or fails fast cleanly |
+| Busy workers | Pinned near max | Headroom restored |
+| JDBC pending | Climbs continuously | Bounded / zero at steady state |
+| DB blockers | Long-lived blockers | Resolved or tightly bounded |
+| Errors | Ambiguous 504s/timeouts | Contracted error responses |
+| Cleanup | Connections/threads stay pinned | Released cleanly on timeout |
+| Business state | Risk of duplicates / lost updates | Invariants and idempotency intact |
 
-**Không kết luận PASS chỉ vì request nhanh hơn sau khi bỏ bớt validation hoặc transactional safety.** Mục tiêu là đúng nghiệp vụ trong giới hạn thời gian và tài nguyên.
+**Never mark PASS solely because latencies dropped after deleting validation or transaction safety.** Correctness within time and resource limits is the real goal.
 
-## 25. Ma trận thử nghiệm và tiêu chí chấp nhận
+## 25. Test Matrix and Acceptance Criteria
 
-Một kế hoạch kiểm thử không thể chỉ có happy-path 200. Những trường hợp sau giúp xác nhận recovery và tính đúng sau khi sửa thread/pool/DB bottleneck.
+Verification cannot stop at happy-path 200s. Cover these cases to confirm recovery and correctness after fixing thread, pool, or DB bottlenecks:
 
-| Kịch bản | Tín hiệu đầu vào | Kỳ vọng và evidence |
+| Scenario | Input signal | Expected behavior and evidence |
 |---|---|---|
-| Bình thường | Request rate thấp | Busy headroom, pool pending=0, p99 trong SLO |
-| Short burst | Tải tăng có giới hạn | Queue bounded, p99/rejection theo policy |
-| JDBC slow query | SQL trả chậm trong staging | Statement timeout/cleanup, clear error contract |
-| JDBC pool exhausted | Active=max, idle=0 | Acquisition timeout, không giữ worker vô hạn |
-| Leaked connection fixture | Một resource không đóng trong test riêng | Detect borrow duration, cảnh báo, teardown |
-| Java lock contention | Nhiều requests cùng monitor | Owner/contenders xác định qua dumps |
-| Java deadlock | JVM test process riêng | Tool phát hiện trong phạm vi hỗ trợ, có cleanup |
-| PostgreSQL row lock wait | Session A giữ row, B chờ | pg_blocking_pids, lock_timeout/rollback |
-| PostgreSQL deadlock | Hai transactions lock ngược thứ tự | SQLSTATE 40P01, retry toàn transaction có giới hạn |
-| DB idle in transaction | App mở transaction rồi chờ downstream | Transaction age, owner được nhận diện |
-| Downstream HTTP timeout | Stub chậm/không phản hồi | Timeout, cancel, bulkhead, idempotency |
-| Proxy timeout | Proxy hạn trước app | Không để orphan JDBC work kéo dài |
-| Client disconnect | Hủy connection giữa response | Resource cleanup, không leak threads |
-| Servlet async timeout | Async task không trả trong deadline | Listener/error/complete behavior |
-| Memory/GC pressure | Load bounded với size distribution | Không nhầm GC pause với DB lock |
-| Executor saturation | Busy=max, pending queue tăng | Backpressure/reject minh bạch, bảo vệ core endpoints |
-| Rolling deploy | Node đi xuống có in-flight work | Draining, request cancellation, session behavior |
+| Normal baseline | Low request rate | Worker headroom, pool pending=0, p99 within SLO |
+| Short burst | Bounded load spike | Bounded queues, p99/rejections per policy |
+| JDBC slow query | Delayed SQL in staging | Statement timeout/cleanup, clear error contract |
+| JDBC pool exhausted | `active=max`, `idle=0` | Acquire timeout fires without pinning workers forever |
+| Leaked connection fixture | Unclosed resource in isolated test | Borrow duration alerts, clean teardown |
+| Java lock contention | Concurrent requests on same monitor | Holder and contenders visible in dumps |
+| Java deadlock | Dedicated test JVM process | Detected by tooling within support scope, cleaned up |
+| PostgreSQL row lock wait | Session A holds row, B waits | `pg_blocking_pids`, `lock_timeout`/rollback |
+| PostgreSQL deadlock | Two txns lock in reverse order | `SQLSTATE 40P01`, bounded full-txn retries |
+| DB `idle in transaction` | App opens txn then waits on downstream | Transaction age and owner identified |
+| Downstream HTTP timeout | Slow/unresponsive stub | Timeout, cancel, bulkhead, idempotency |
+| Proxy timeout | Proxy cuts off before app | Zero prolonged orphaned JDBC work |
+| Client disconnect | Mid-response socket abort | Resource cleanup, zero thread leaks |
+| Servlet async timeout | Async task misses deadline | Listener/error/complete fires cleanly |
+| Memory / GC pressure | Bounded load with payload mix | GC pauses distinguished from DB locks |
+| Executor saturation | `busy=max`, pending queue climbs | Transparent backpressure/rejections, core routes shielded |
+| Rolling deploy | Node stops with in-flight work | Draining, cancellation, clean session handling |
 
-### 25.1. SLO và tính đúng nghiệp vụ đi cùng nhau
+### 25.1. SLOs and Business Correctness Go Hand in Hand
 
-Ví dụ một checkout API có SLO p99 dưới 2 giây nhưng bắt buộc đảm bảo không đặt hai đơn cho cùng một idempotency key. Việc giảm lock timeout có thể trả lỗi nhanh hơn, nhưng không đạt yêu cầu nếu client retry làm nhân đôi đơn hàng. Vì vậy gate cần cả performance **và business correctness assertions**.
+Suppose a checkout API targets p99 < 2s while guaranteeing no duplicate orders per idempotency key. Lowering `lock_timeout` alone returns errors faster yet fails acceptance if client retries create double orders. Gates must assert both latency **and business invariants**.
 
-### 25.2. Tái hiện dưới tải kiểm soát
+### 25.2. Reproducing Under Controlled Load
 
-Khi test pool/thread starvation, phải ghi workload composition, concurrency, request rate, DB data size, versions, timeout policy và server resource limits. Giữ số concurrent requests đủ nhỏ để không vượt quota staging; không tái hiện bằng cách mở hàng nghìn socket trên shared production service.
+When testing pool or thread starvation, document workload mix, concurrency, request rate, DB data volume, versions, timeout configs, and server limits. Keep concurrency bounded inside staging quotas; never open thousands of sockets against shared production services.
 
-### 25.3. Phân biệt lỗi do test harness
+### 25.3. Separating Harness Failures from App Bugs
 
-Một CI failure có thể do test DB container không chạy, Docker memory thấp, port collision hoặc leak từ fixture trước. Không kết luận app đã deadlock nếu chưa phân biệt “Tomcat target chưa start” với “request đã vào Servlet nhưng bị khóa”. Harness failure vẫn phải được khắc phục trước khi báo test PASS.
+CI failures often stem from stopped test DB containers, tiny Docker RAM caps, port collisions, or leftover fixture leaks. Never declare an app deadlocked until you separate “Tomcat never booted” from “requests entered Servlets and hung.” Fix harness bugs before reporting test passes.
 
-## 26. Incident runbook production: từ phát hiện đến phục hồi
+## 26. Production Incident Runbook: From Detection to Recovery
 
-### 26.1. Pha 1 — xác nhận customer impact và thời gian
+### 26.1. Phase 1 — Confirm Customer Impact and Timeline
 
-1. Mở incident theo severity/SLO được định nghĩa.
-2. Ghi start time/timezone, cluster/node/tenant/endpoints bị ảnh hưởng.
-3. So sánh proxy/client timeouts, Tomcat busy/queue, DB pool active/pending, DB wait events.
-4. Xác nhận có deploy/config/DB migration/traffic spike ở cùng thời điểm.
-5. Chọn một request trace/log correlation để theo từ client tới DB.
+1. Declare incident per severity/SLO definitions.
+2. Record start time/timezone and affected clusters, nodes, tenants, and endpoints.
+3. Compare proxy/client timeouts, Tomcat busy/queue metrics, DB pool active/pending, and DB wait events.
+4. Check for coinciding deploys, config edits, DB migrations, or traffic spikes.
+5. Pick one correlated trace/request ID to follow end-to-end from client to DB.
 
-Đừng giả định 504 là do database nếu JDBC pool vẫn bình thường và thread dumps chỉ ra outbound HTTP call.
+Never assume 504 means DB trouble if JDBC pools look healthy and thread dumps show outbound HTTP calls.
 
-### 26.2. Pha 2 — thu bằng chứng tối thiểu
+### 26.2. Phase 2 — Capture Minimum Viable Evidence
 
 ~~~text
 T0:
@@ -1397,289 +1397,273 @@ T0 + few seconds:
   Thread dump 3 when safe/needed
 ~~~
 
-Nếu load đang nguy hiểm, giảm bớt dumps và ưu tiên mitigation. Cấp quyền file chặt; thread dumps và SQL text có thể chứa thông tin nhạy cảm. Không chạy toàn bộ các lệnh trên mọi JVM đồng thời nếu incident ảnh hưởng hàng trăm nodes.
+If load is critical, trim dump collection and prioritize mitigation. Enforce strict ACLs on captured dumps and SQL excerpts. Never fire diagnostic commands simultaneously across hundreds of nodes.
 
-### 26.3. Pha 3 — chọn nhánh nguyên nhân
+### 26.3. Phase 3 — Follow the Causal Branch
 
 ~~~mermaid
 flowchart TD
-    A[Request latency / timeout tăng] --> B{Workers busy gần max?}
-    B -->|Có| C[Thread dumps: phần lớn worker ở đâu?]
+    A[Request latency / timeouts climb] --> B{Workers busy near max?}
+    B -->|Yes| C[Thread dumps: where are most workers?]
     C --> D{getConnection?}
-    D -->|Có| E[JDBC pool + DB holder investigation]
-    D -->|Không| F{BLOCKED / LockSupport lock?}
-    F -->|Có| G[Java lock owner / deadlock]
-    F -->|Không| H[Socket read / CPU / GC / downstream]
-    B -->|Không| I[Proxy/connection/async/other executor queues]
+    D -->|Yes| E[Investigate JDBC pool + DB holders]
+    D -->|No| F{BLOCKED / LockSupport lock?}
+    F -->|Yes| G[Find Java lock holder / deadlock]
+    F -->|No| H[Socket read / CPU / GC / downstream]
+    B -->|No| I[Proxy/connection/async/other executor queues]
     E --> J{DB Lock wait?}
-    J -->|Có| K[pg_blocking_pids và transaction owner]
-    J -->|Không| L[Slow SQL / leaked connection / HTTP call]
+    J -->|Yes| K[pg_blocking_pids and transaction owner]
+    J -->|No| L[Slow SQL / leaked connections / HTTP calls]
 ~~~
 
-Một nhánh không loại trừ tất cả nhánh khác: DB locks có thể gây pool exhaustion rồi worker saturation; khi tìm được nguyên nhân upstream, vẫn kiểm tra effects downstream để chắc chắn recovery hoàn tất.
+Branches are not mutually exclusive: DB locks trigger pool exhaustion which saturates workers; even after fixing an upstream cause, verify downstream effects cleared completely.
 
-### 26.4. Pha 4 — mitigation được phép
+### 26.4. Phase 4 — Authorized Mitigation
 
-Chọn biện pháp ít rủi ro nhất có thể:
+Pick the lowest-risk option:
 
-- Giảm load/stop noisy background jobs hoặc dùng rate limiting có kiểm soát.
-- Thực hiện rollback bản WAR/query/config mới nghi gây regression.
-- Dùng bulkhead/circuit breaker nếu hệ thống có sẵn và policy hỗ trợ.
-- Với DB lock blocker, mời DBA/app owner xác minh transaction, cân nhắc cancel/rollback theo runbook.
-- Nếu chỉ một Tomcat node bị hỏng state và cụm còn đủ capacity, drain và restart node sau khi thu bằng chứng.
-- Nếu nghi systemic DB failure, tránh restart toàn cluster gây thundering herd.
+- Shed load, pause noisy background jobs, or apply controlled rate limits.
+- Roll back recent WAR, query, or config changes suspected of regression.
+- Trip existing bulkheads or circuit breakers per policy.
+- For DB lock blockers, coordinate with DBA/app owners to evaluate safe cancel/rollback per runbook.
+- If a single Tomcat node is wedged while peers have capacity, drain and restart it after capturing dumps.
+- For systemic DB outages, avoid mass cluster restarts that trigger thundering-herd reconnects.
 
-**Không chỉnh maxThreads, Hikari maximumPoolSize, statement_timeout và proxy timeout cùng lúc**: điều đó làm khó đánh giá tác dụng và có thể tăng tải lên dependency đang lỗi.
+**Never change `maxThreads`, Hikari `maximumPoolSize`, `statement_timeout`, and proxy timeouts simultaneously**: you lose track of what helped and risk overloading the struggling dependency.
 
-### 26.5. Pha 5 — xác minh phục hồi
+### 26.5. Phase 5 — Verify Recovery
 
-Không kết thúc incident chỉ vì hệ thống trả 200 sau restart. Kiểm tra ít nhất:
+Do not close an incident merely because 200s returned post-restart. Verify:
 
-- Request p95/p99, timeout/5xx trở về SLO.
-- Executor busy/queue xuống mức có headroom.
-- Hikari active/pending/borrow duration phục hồi.
-- PostgreSQL blocker chains và long transactions đã được giải quyết.
-- Throughput/client retries ổn định; DB CPU/I/O không tăng vọt.
-- Không có duplicate payment/order, stale session/auth hoặc side effects thiếu kiểm soát.
-- Các nodes mới có readiness và không bị restart loop.
+- Route p95/p99, timeouts, and 5xx meet SLOs.
+- Executor busy/queue counts show healthy headroom.
+- Hikari active, pending, and borrow durations normalized.
+- PostgreSQL blocker chains and long transactions cleared.
+- Throughput and client retries stabilized without DB CPU/I/O spikes.
+- Zero duplicate payments/orders, broken sessions, or uncontrolled side effects.
+- Replaced/restarted nodes report Ready without restart loops.
 
-### 26.6. Pha 6 — postmortem và phòng ngừa
+### 26.6. Phase 6 — Postmortem and Prevention
 
-Ghi primary/root cause, contributing causes, khoảng tác động, timeline, detection gap, đúng sai của hypothesis và remediation owner. Cụ thể hóa hành động:
+Record primary root cause, contributing factors, impact window, timeline, detection gaps, verified vs. disproved hypotheses, and remediation owners. Concrete follow-ups include:
 
-- Bổ sung thread/pool/SQL wait metrics và tracing.
-- Chặn application I/O trong lock/transaction scope quá rộng.
-- Đặt deadlines/limits và test cancellation.
-- Tối ưu query/index hoặc transaction ordering.
-- Giới hạn queues/retries và chuẩn hóa SLO-based alert.
-- Thêm integration/concurrency tests tái hiện lỗi.
+- Instrumenting thread, pool, and SQL wait metrics plus tracing.
+- Eliminating network/slow I/O inside broad locks or DB transactions.
+- Adding deadlines/limits and testing cancellation paths.
+- Optimizing queries, indexes, or lock acquisition ordering.
+- Bounding queues/retries and adding SLO-aligned alerts.
+- Adding integration and concurrency tests reproducing the bug.
 
-Không dùng kết luận “Tomcat hết threads” làm root cause cuối nếu thread exhaustion chỉ là hệ quả của DB lock bị giữ 30 giây.
+Never stop at “Tomcat ran out of threads” if thread exhaustion was merely a downstream victim of a 30-second DB lock.
 
-## 27. Các tình huống minh họa thực tế
+## 27. Practical Illustrative Scenarios
 
-Các case dưới đây được dựng để luyện suy luận kỹ thuật, **không phải incident logs từ production cụ thể**.
+These cases build technical reasoning; **they are not logs from any specific live production incident**.
 
-### 27.1. Case A — CPU thấp nhưng mọi HTTP request treo
+### 27.1. Case A — Low CPU Yet All HTTP Requests Hang
 
-Tomcat có 200 workers, CPU 12%, currentThreadsBusy ~200. Nhiều thread dumps đều ở HikariPool.getConnection. Pool active=20/20, pending=180; PostgreSQL có một backend idle in transaction 4 phút đang giữ locks.
+Tomcat has 200 workers, 12% CPU, and `currentThreadsBusy ~ 200`. Multiple thread dumps show stacks in `HikariPool.getConnection`. Pool sits at `active=20/20`, `pending=180`; PostgreSQL shows a backend `idle in transaction` for 4 minutes holding locks.
 
-**Chuỗi nguyên nhân:** transaction chưa đóng → DB locks → connections bị giữ → pool hết → Servlet workers chờ → proxy 504. **Xử lý:** DBA/app owner kiểm tra blocker transaction và rollback/cancel an toàn; sửa code để không giữ transaction qua remote call, thêm timeout và integration test. **Không xử lý gốc** bằng tăng maxThreads lên 400.
+**Causal chain:** unclosed transaction → DB locks → held connections → pool exhausted → Servlet workers wait → proxy 504. **Fix:** DBA/app owner inspects blocker transaction for safe rollback/cancel; patch code to avoid holding transactions across remote calls, add timeouts and integration tests. **Do not** “fix” by bumping `maxThreads` to 400.
 
-### 27.2. Case B — Một lock Java làm nghẽn mọi route
+### 27.2. Case B — One Java Lock Stalls Every Route
 
-InventoryCache.refresh() giữ synchronized monitor trong khi fetch dữ liệu HTTP 8 giây. Tất cả requests khác, kể cả GET đơn giản, đều vào refresh() và BLOCKED trên monitor ID giống nhau.
+`InventoryCache.refresh()` holds a `synchronized` monitor during an 8-second HTTP fetch. All other callers, even simple GETs, enter `refresh()` and pile up `BLOCKED` on the identical monitor ID.
 
-**Bằng chứng:** owner thread stack gọi HttpClient.send bên trong synchronized; nhiều contenders trên cùng object monitor, CPU thấp. **Xử lý:** chuyển I/O ngoài critical section, dùng immutable snapshots/double-check hoặc optimistic update có test concurrency. Không chỉ tăng pool HTTP client.
+**Evidence:** holder stack calls `HttpClient.send()` inside `synchronized`; contenders stack on the same object monitor at low CPU. **Fix:** move I/O outside the critical section, use immutable snapshots/double-checking or optimistic updates with concurrency tests—not merely enlarging the HTTP client pool.
 
-### 27.3. Case C — Deadlock Java hai khóa order và inventory
+### 27.3. Case C — Java Deadlock Between `order` and `inventory` Locks
 
-Thread A lấy inventoryLock rồi muốn orderLock; Thread B lấy orderLock rồi muốn inventoryLock. JVM deadlock section hoặc ThreadMXBean phát hiện vòng chờ. Tomcat threads còn lại dần đầy vì requests xếp hàng.
+Thread A acquires `inventoryLock` and waits for `orderLock`; Thread B acquires `orderLock` and waits for `inventoryLock`. JVM deadlock detection or `ThreadMXBean` flags the cycle. Remaining Tomcat threads slowly fill up as requests queue behind both locks.
 
-**Xử lý:** thống nhất lock acquisition order, giảm nested locks, thêm concurrent integration tests. Restart một node có thể tạm giải phóng deadlock nhưng sẽ lặp lại dưới tải tương tự nếu code không đổi.
+**Fix:** enforce consistent global lock ordering, shrink nested locks, and add concurrent integration tests. Restarting a node clears the deadlock temporarily, yet it recurs under matching load unless code changes.
 
-### 27.4. Case D — Nâng JDBC pool làm DB tệ hơn
+### 27.4. Case D — Expanding the JDBC Pool Makes the DB Worse
 
-Hikari maximumPoolSize tăng từ 20 lên 80 để giảm pending. DB đã gần connection/IO capacity, 80 queries cùng quét bảng lớn làm disk wait và lock contention tăng; response p99 tệ hơn.
+Hikari `maximumPoolSize` grows from 20 to 80 to shrink pending queues. The DB already sat near connection/I/O saturation, so 80 simultaneous full-table scans worsen disk waits and lock contention—pushing p99 even higher.
 
-**Xử lý:** quay lại giới hạn có headroom, tối ưu SQL/index, sử dụng read replicas/query batching nếu mô hình cho phép, test capacity của DB và kiểm tra queue admission. Pool lớn chỉ giúp khi DB có đủ năng lực thực.
+**Fix:** restore a headroom-safe limit, optimize SQL/indexes, offload reads to replicas or batch queries where appropriate, load-test DB capacity, and enforce queue admission. Larger pools help only when the DB has spare capacity.
 
-### 27.5. Case E — Query nhanh nhưng connection checkout lâu
+### 27.5. Case E — Fast Queries Yet Slow Connection Checkouts
 
-DB query p95 chỉ 30 ms, nhưng Hikari usage duration p95 là 15 giây. Thread dumps cho thấy application gọi outbound fraud service 14 giây khi transaction còn mở, DB session chủ yếu idle in transaction.
+DB query p95 is only 30 ms, yet Hikari usage duration p95 hits 15 seconds. Thread dumps show the app calling an outbound fraud service for 14 seconds inside an open transaction while the DB session sits mostly `idle in transaction`.
 
-**Xử lý:** tách transaction khỏi call network hoặc thiết kế workflow có outbox/idempotency; timeout fraud client và không giữ JDBC connection trong lúc chờ. Không làm index tuning khi DB query vốn nhanh.
+**Fix:** move network calls outside DB transactions or adopt outbox/idempotency workflows; set timeouts on the fraud client and keep JDBC connections free while waiting. Do not waste time tuning indexes when SQL itself is fast.
 
-### 27.6. Case F — Retry storm sau proxy 504
+### 27.6. Case F — Retry Storm Following Proxy 504
 
-Proxy timeout 20 giây, app query timeout 90 giây, client retry 3 lần. Mỗi request cũ vẫn giữ SQL connection sau khi proxy trả 504; chỉ trong vài phút, pending queue tăng và hệ thống mất khả năng tự phục hồi.
+Proxy timeout is 20s, app query timeout is 90s, and clients retry 3 times. Every timed-out request keeps holding a SQL connection after the proxy emitted 504; within minutes, pending queues explode and the service cannot self-recover.
 
-**Xử lý:** cấu hình deadline ladder, bounded retry budgets, cancellation/bulkhead, response contract cho ambiguous outcomes và idempotency. Không tăng proxy timeout lên 180 giây chỉ để che query kéo dài.
+**Fix:** align a deadline ladder, enforce bounded retry budgets, implement cancellation/bulkheads, define contracts for ambiguous outcomes, and enforce idempotency. Never raise the proxy timeout to 180s just to hide slow queries.
 
-### 27.7. Case G — Hikari leak detection báo false-positive
+### 27.7. Case G — False-Positive Hikari Leak Detection Warnings
 
-Connection được giữ 4 giây do một report query hợp lệ; leakDetectionThreshold đặt 2 giây và log cảnh báo. Developer kết luận connection leak mặc dù active giảm ngay khi query kết thúc.
+A legitimate report query holds a connection for 4 seconds while `leakDetectionThreshold` is 2 seconds, emitting warnings. Developers suspect a connection leak even though `active` drops immediately once the query ends.
 
-**Xử lý:** xác minh checkout/release events, SQL duration, usage histogram và traces trước khi kết luận; cân nhắc optimize report query hoặc điều chỉnh threshold. Log leak detection là **suspected leak**, không phải xác nhận tài nguyên không được close.
+**Fix:** verify checkout/release events, SQL duration, usage histograms, and traces before concluding a leak; either optimize the report query or adjust thresholds. Leak-detection logs report **suspected leaks**, not confirmed unclosed resources.
 
-### 27.8. Case H — GC pause gây timeout dù không có lock
+### 27.8. Case H — GC Pauses Cause Timeouts Without Any Locks
 
-Một WAR deploy mới tạo lượng objects lớn khi serialize JSON; GC pause tăng 6 giây, một loạt requests timeout. JDBC pool pending không tăng đáng kể, Java monitor contention thấp.
+A newly deployed WAR allocates huge temporary objects during JSON serialization; GC pauses hit 6 seconds and bursts of requests time out. JDBC pending barely moves and Java monitor contention is low.
 
-**Xử lý:** phân tích allocation/JFR/GC logs và heap/memory budget, giảm allocations, thử GC/JDK tuning trên staging. Không sửa PostgreSQL locks nếu không có DB blocker evidence.
+**Fix:** analyze allocations via JFR/GC logs and heap budgets, cut allocations, and test GC/JDK tuning in staging. Do not hunt PostgreSQL locks when zero DB blocker evidence exists.
 
-### 27.9. Case I — Health endpoint bị starvation
+### 27.9. Case I — Starved Health Endpoint
 
-Application business workers bị chặn ở một REST call xuống hệ thống khác. Health endpoint dùng cùng Tomcat Executor, không được phân thread, nên readiness timeout; orchestrator restart mọi pods và tạo thêm connection storms.
+Business workers block on an external REST call. Because `/health` shares the same Tomcat Executor without dedicated isolation, readiness times out; the orchestrator restarts all Pods and triggers reconnect storms.
 
-**Xử lý:** cấu hình timeouts/bulkhead cho dependency, phân biệt liveness/readiness và tránh liveness phụ thuộc vào HTTP handler dễ starvation như một tín hiệu duy nhất. Có canary test để bảo đảm restart policy không phóng đại sự cố.
+**Fix:** set dependency timeouts/bulkheads, separate liveness from readiness, and avoid relying solely on an easily starved HTTP handler for liveness restarts. Canary-test probe policies so they do not amplify outages.
 
-### 27.10. Case J — PostgreSQL row lock bởi một migration
+### 27.10. Case J — PostgreSQL Row Lock from a Migration
 
-Một schema/data migration giữ transaction trên bảng inventory quá lâu. Trước đó GET nhanh, sau migration nhiều UPDATE chờ wait_event_type=Lock; Hikari active=max và Tomcat worker saturation xảy ra tiếp theo.
+A schema/data migration holds an open transaction on `inventory` too long. Prior GETs were fast; post-migration, UPDATEs pile up at `wait_event_type=Lock`, exhausting Hikari and saturating Tomcat workers.
 
-**Xử lý:** DBA/app owner đánh giá migration transaction và khả năng rollback/cancel; tách migration batches, dùng timeout/lock acquisition policy và chạy tại window phù hợp. Không khởi động lại Tomcat nếu blocker nằm ngoài JVM.
+**Fix:** DBA/app owner evaluates the migration transaction for safe rollback/cancel, splits migrations into bounded batches, sets `lock_timeout` policies, and runs in maintenance windows. Never restart Tomcat when the blocker sits outside the JVM.
 
-### 27.11. Case K — Virtual threads không cứu được DB pool
+### 27.11. Case K — Virtual Threads Do Not Rescue the DB Pool
 
-Tomcat chuyển StandardThreadExecutor sang StandardVirtualThreadExecutor trên Java 21; số OS platform threads giảm nhưng 5.000 virtual requests vẫn chờ Hikari maximumPoolSize=20 và DB lock chain dài.
+Tomcat switches `StandardThreadExecutor` to `StandardVirtualThreadExecutor` on Java 21; OS thread counts drop, yet 5,000 virtual tasks still bottleneck behind `Hikari maximumPoolSize=20` and a long DB lock chain.
 
-**Xử lý:** giới hạn in-flight DB operations, tối ưu transaction/query, giảm retries và có admission control. Không coi virtual threads là thay thế DB concurrency management.
+**Fix:** bound in-flight DB work, tune transactions/queries, curb retries, and enforce admission control. Never treat virtual threads as a substitute for DB concurrency management.
 
-### 27.12. Case L — Thread dump có nhiều WAITING nhưng không có cạn worker
+### 27.12. Case L — Many `WAITING` Threads Without Worker Exhaustion
 
-Operator thấy 100 threads WAITING và kết luận deadlock; thực tế tất cả là idle Executor workers ở ThreadPoolExecutor.getTask, currentThreadsBusy thấp. Request treo xảy ra ở proxy DNS routing hoặc một upstream khác.
+An operator spots 100 `WAITING` threads and assumes deadlock; in reality all are idle Executor workers parked in `ThreadPoolExecutor.getTask`, and `currentThreadsBusy` is low. Hangs occur at proxy DNS routing or another upstream.
 
-**Xử lý:** phân biệt idle waiting với contender stack, kiểm tra actual connected backend, proxy logs/hop timings và Tomcat request counts. Không restart JVM chỉ vì dump có nhiều WAITING.
+**Fix:** distinguish idle pool waits from active contender stacks; check actual backend connections, proxy hop timings, and Tomcat request counts. Never restart the JVM solely for idle `WAITING` workers.
 
-## 28. Những nhầm lẫn và phản ứng sai thường gặp
+## 28. Common Misconceptions and Counterproductive Reactions
 
-**“CPU thấp nghĩa Tomcat không bị quá tải.”** Không. Threads có thể chờ lock, socket hoặc JDBC pool mà tiêu thụ CPU rất ít.
+**“Low CPU means Tomcat is not overloaded.”** False. Threads can wait on locks, sockets, or JDBC pools while consuming minimal CPU.
 
-**“maxThreads=200 nghĩa server luôn xử lý được 200 requests/s.”** Sai. maxThreads là số threads, còn throughput phụ thuộc worker occupancy time, CPU, DB, I/O và queues.
+**“maxThreads=200 means the server always handles 200 req/s.”** False. `maxThreads` caps threads; throughput depends on worker hold times, CPU, DB, I/O, and queues.
 
-**“Tất cả connections đang mở đều chiếm một Tomcat request worker.”** Không. NIO keep-alive connections có thể idle và không giữ Servlet thread.
+**“Every open connection ties up a Tomcat request worker.”** False. Idle NIO keep-alive sockets do not pin Servlet threads.
 
-**“Nếu Connector có executor riêng thì maxThreads trên Connector vẫn có hiệu lực.”** Không theo Tomcat HTTP Connector documentation: khi dùng named Executor, Connector thread attributes tương ứng bị bỏ qua.
+**“Connector `maxThreads` still applies when using a shared Executor.”** False per Tomcat HTTP Connector docs: referencing a named Executor ignores Connector-level thread attributes.
 
-**“acceptCount là kích thước hàng đợi application.”** Không. Nó liên quan OS socket accept backlog khi đạt điều kiện giới hạn connections; khác Executor queue và JDBC pool wait queue.
+**“`acceptCount` is the application queue size.”** False. It relates to OS socket accept backlogs when connection limits are hit—distinct from Executor queues and JDBC pool wait queues.
 
-**“maxConnections là số SQL queries đồng thời.”** Không. Đó là số connections HTTP theo Connector; JDBC pool và DB có limits riêng.
+**“`maxConnections` caps concurrent SQL queries.”** False. That caps Connector HTTP sockets; JDBC pools and databases enforce separate limits.
 
-**“Tăng maxThreads sẽ chữa mọi request treo.”** Không. Nếu tất cả workers chờ DB pool, tăng workers chỉ thêm waiters.
+**“Raising `maxThreads` fixes every hung request.”** False. If workers wait on the DB pool, extra threads simply create more pool waiters.
 
-**“Tăng maximumPoolSize JDBC chắc chắn nhanh hơn.”** Không. DB có thể quá tải hoặc lock conflict nhiều hơn khi có thêm connections.
+**“Raising JDBC `maximumPoolSize` always speeds things up.”** False. Added concurrency can overwhelm DB I/O or lock contention.
 
-**“Hikari active=max nghĩa cả max queries đang chạy CPU.”** Không. Application có thể giữ connections trong khi chờ HTTP hoặc idle transaction.
+**“Hikari `active=max` means max queries are burning DB CPU.”** False. Apps can hold connections during HTTP waits or `idle in transaction`.
 
-**“Pool pending lớn chứng minh PostgreSQL đang slow.”** Chưa đủ. Có thể application không trả connections hoặc pool sizing mismatch.
+**“High pool pending proves PostgreSQL is slow.”** Insufficient proof. The app may leak connections or have mismatched pool sizing.
 
-**“Hikari leakDetectionThreshold log thì chắc chắn connection leak.”** Không. Query hợp lệ nhưng lâu cũng phát cảnh báo.
+**“A `leakDetectionThreshold` log proves a connection leak.”** False. Valid long-running queries also trip threshold warnings.
 
-**“Connection.close nghĩa đóng TCP socket vật lý ngay.”** Với connection pool, close thường là trả logical connection vào pool; DB backend có thể tiếp tục idle/reuse.
+**“`Connection.close()` immediately closes the physical TCP socket.”** With pools, `close()` usually returns the logical handle to the pool while the DB backend stays idle/reused.
 
-**“Nếu pool connectionTimeout=2 giây thì API tối đa 2 giây.”** Không. Đó là thời gian chờ mượn connection, không bao gồm query, downstream calls, queueing và response.
+**“Pool `connectionTimeout=2s` caps API latency at 2 seconds.”** False. That covers only borrowing from the pool—not query runtime, downstream calls, queueing, or responses.
 
-**“SocketTimeoutException chỉ có một nguyên nhân.”** Không. Xem stack và driver; HTTP client read timeout khác JDBC network read timeout.
+**“`SocketTimeoutException` always has one cause.”** False. Inspect stacks and drivers; HTTP client read timeouts differ from JDBC network timeouts.
 
-**“Tomcat connectionTimeout là timeout tổng cho Servlet code.”** Không. Đây là Connector connection/I/O timeout, không thay application total deadline.
+**“Tomcat `connectionTimeout` caps total Servlet runtime.”** False. It governs Connector socket/I/O waits, not application execution deadlines.
 
-**“Proxy 504 có nghĩa Tomcat chủ động trả 504.”** Không nhất thiết. Proxy có thể tạo 504 khi upstream chậm, trong khi Tomcat vẫn xử lý.
+**“Proxy 504 means Tomcat explicitly returned 504.”** Not necessarily. Proxies emit 504 on slow upstreams while Tomcat keeps running.
 
-**“Client đóng kết nối thì Java task và SQL tự bị hủy.”** Không đảm bảo. Cần thiết kế cancellation và timeouts theo từng tầng.
+**“Client disconnect automatically cancels Java tasks and SQL.”** Not guaranteed. Explicit cancellation and per-layer timeouts are required.
 
-**“RUNNABLE nghĩa thread đang dùng CPU.”** Không. Thread đang chờ native socket I/O có thể mang state RUNNABLE.
+**“`RUNNABLE` means the thread is using CPU.”** False. Threads blocked in native socket I/O often show `RUNNABLE`.
 
-**“WAITING nghĩa deadlock.”** Không. Pool worker idle ở getTask thường đang WAITING là bình thường.
+**“`WAITING` means deadlock.”** False. Idle pool workers parked in `getTask` normally show `WAITING`.
 
-**“BLOCKED đồng nghĩa deadlock.”** Không. BLOCKED thường là chờ synchronized monitor; deadlock cần vòng chờ.
+**“`BLOCKED` equals deadlock.”** False. `BLOCKED` normally means waiting on a `synchronized` monitor; deadlocks require a cycle.
 
-**“Deadlock detector Java sẽ phát hiện PostgreSQL deadlocks.”** Không. JVM chỉ thấy locks nó quản lý; DB deadlock được DB xử lý và phản ánh qua SQL error.
+**“Java's deadlock detector catches PostgreSQL deadlocks.”** False. JVM detection covers JVM-managed locks only; DB deadlocks trigger DB detection and SQL errors.
 
-**“Có 100 threads BLOCKED thì cần kill thread owner.”** Không nên kill Java threads tùy tiện. Tìm root cause, thiết kế lock/cancellation, rollback hoặc restart có kiểm soát nếu cần.
+**“100 `BLOCKED` threads means you should kill the owner thread.”** Never kill Java threads blindly. Fix root lock design, cancellation, rollbacks, or perform controlled restarts.
 
-**“Một thread dump đủ chứng minh request đứng yên.”** Không chắc. So sánh các snapshots/timeline và trace để thấy tiến độ hoặc cùng stack signature.
+**“A single thread dump proves requests are frozen.”** Uncertain. Compare multi-snapshot timelines and traces to confirm progress vs. identical stuck stacks.
 
-**“Thread dumps là dữ liệu vô hại.”** Không. Chúng có thể lộ app strings, SQL, secrets và cấu trúc hệ thống, cần bảo vệ.
+**“Thread dumps are harmless data.”** False. They can expose app strings, SQL, secrets, and internals—protect them carefully.
 
-**“pg_stat_activity active nghĩa query đang dùng CPU.”** Không. Active backend có thể đang chờ Lock/IO/Client event.
+**“`pg_stat_activity` `active` means the query burns CPU.”** False. An active backend may be waiting on `Lock`, `IO`, or `Client` events.
 
-**“pg_stat_activity idle in transaction là bình thường nên bỏ qua.”** Có thể giữ locks lâu và chặn writers khác, cần xem transaction age/owner.
+**“`idle in transaction` is harmless and ignorable.”** It can hold row locks and block writers—inspect transaction age and owner.
 
-**“Một PostgreSQL query blocker PID là JVM process PID.”** Không. Backend PID thuộc PostgreSQL; JVM/Tomcat có PID khác.
+**“A PostgreSQL blocker PID is a JVM process PID.”** False. Backend PIDs belong to PostgreSQL; Tomcat JVMs have separate PIDs.
 
-**“SQL timeout có nghĩa transaction đã rollback hoàn toàn.”** Không tự động ở mọi stack. Cần xử lý exception/transaction state và commit/rollback rõ.
+**“SQL timeout guarantees the transaction rolled back completely.”** Not automatic across all stacks. Catch exceptions explicitly and ensure clean commit/rollback.
 
-**“pg_cancel_backend và pg_terminate_backend tương đương.”** Không. Một thao tác cancel query, một thao tác kết thúc backend/session; đều cần quyền và đánh giá tác động.
+**“`pg_cancel_backend` and `pg_terminate_backend` do the same thing.”** False. One cancels the current query while the other kills the session; both demand authorization and impact checks.
 
-**“Tìm query chậm bằng EXPLAIN ANALYZE không làm gì đến database.”** Sai. EXPLAIN ANALYZE thực thi câu lệnh và có thể gây side effects.
+**“`EXPLAIN ANALYZE` never touches the database.”** False. `EXPLAIN ANALYZE` executes the query and can trigger real side effects.
 
-**“Chỉ cần rollback một SQL statement rồi retry phần còn lại.”** Không an toàn khi transaction bị abort; cần retry toàn transaction theo policy/idempotency.
+**“Just roll back one failed statement and continue the rest of the transaction.”** Unsafe once a transaction enters aborted state; retry the entire transaction cleanly with idempotency.
 
-**“Synchronized trên HttpSession là khóa xuyên cluster.”** Không. Mỗi JVM có object riêng; session replication không đồng bộ monitor.
+**“`synchronized(session)` acts as a cluster-wide lock.”** False. Each JVM holds separate session objects; replication never synchronizes Java monitors.
 
-**“Migrate sang virtual threads là hết pool starvation.”** Không. Connection pool/DB/lock capacity vẫn hữu hạn.
+## 29. Production Checklist for Request Hangs
 
-**“Async Servlet không dùng threads nữa.”** Nó có thể giải phóng request worker lúc chờ, nhưng asynchronous work vẫn cần resources/threads/queues.
+### 29.1. Observability and Correlation
 
-**“Circuit breaker và retry đều làm hệ thống ổn định hơn nếu bật tối đa.”** Không. Retry không giới hạn có thể nhân tải, breaker sai threshold có thể từ chối traffic tốt.
+- [ ] Request IDs/traces correlate proxy, Tomcat, app, JDBC, and DB where appropriate.
+- [ ] Clocks/timezones are synchronized across nodes for accurate incident timelines.
+- [ ] HTTP RPS, p50/p95/p99, 4xx/5xx/504, in-flight, and retry metrics exist.
+- [ ] `currentThreadsBusy`/`maxThreads` or active/max metrics target the **effective** Executor.
+- [ ] Executor queue depth and rejections are captured where runtime/exporter supports them.
+- [ ] Connector connections and FDs are tracked separately from busy workers.
+- [ ] Hikari active, idle, pending, acquisition, usage, and timeout metrics are exported.
+- [ ] PostgreSQL sessions, long transactions, `wait_event_type`, and blockers are observable under proper permissions.
+- [ ] JVM CPU, GC, post-GC heap, RSS, native threads, and container throttling are monitored.
+- [ ] Protected incident channels/storage exist for thread dumps, logs, and SQL excerpts.
 
-**“Tăng proxy timeout luôn giải quyết p99.”** Chỉ làm clients chờ lâu hơn nếu root cause vẫn tồn tại, thậm chí tăng resource occupancy.
+### 29.2. Tomcat and Java Concurrency
 
-**“Restart Tomcat là root-cause fix.”** Có thể là mitigation tạm; phải chứng minh nguyên nhân gây deadlock/connection retention đã được sửa.
+- [ ] Confirmed whether Connectors use internal pools or named shared Executors.
+- [ ] `maxThreads` is read from the **effective pool**, not an ignored Connector field.
+- [ ] Executor queues are bounded and rejection policies load-tested.
+- [ ] Servlets/Filters avoid holding `synchronized` locks across slow JDBC/HTTP calls wherever possible.
+- [ ] Monitors, `ReentrantLock`s, and `Semaphore`s enforce clear ownership and lock ordering.
+- [ ] No unbounded waits on `Future.get`, `CountDownLatch.await`, or `LockSupport.park`.
+- [ ] Application executors and async contexts shut down/complete cleanly in lifecycles.
+- [ ] Virtual-thread strategy (if Java 21+ enabled) enforces downstream DB concurrency caps.
+- [ ] Tomcat restart policies are never treated as deadlock handling.
 
-**“Nếu Tomcat process alive, health check chắc chắn pass.”** Health endpoint cũng có thể bị starvation bởi cùng worker pool; readiness/liveness cần thiết kế cẩn thận.
+### 29.3. JDBC and Transactions
 
-**“Chỉ theo dõi average latency đủ phát hiện request treo.”** Không. p95/p99, timeouts, queue depth và long transactions quan trọng hơn average trong tail problems.
+- [ ] JDBC `maximumPoolSize` is sized across all nodes against total DB capacity.
+- [ ] Connection acquisition timeouts are finite and instrumented on breach.
+- [ ] Connection borrow duration p95/p99 is monitored.
+- [ ] `Connection`, `Statement`, and `ResultSet` are closed cleanly by their owners.
+- [ ] Transactions avoid slow external network calls wherever workflows can separate them.
+- [ ] `@Transactional` propagation, isolation, and timeouts are verified under concurrency.
+- [ ] Traces/metrics separate pool acquisition waits from SQL execution waits.
+- [ ] SQL query, lock, and network timeouts have clear error contracts and handlers.
+- [ ] Long DB transactions and `idle in transaction` alerts are tuned to workloads.
+- [ ] Database concurrency-error retries enforce idempotency and deadlines.
 
-**“Có một lần test staging PASS nghĩa production không bao giờ kẹt.”** Không. Race, DB data distribution, traffic mix, GC và network topology thay đổi; cần monitoring và fault tests theo rủi ro.
+### 29.4. Database and Downstream Dependencies
 
-## 29. Checklist production cho request hangs
+- [ ] DBAs and app owners have runbooks to locate blockers via `pg_stat_activity`/`pg_blocking_pids`.
+- [ ] No blind backend kills or destructive diagnostics run on production.
+- [ ] Query plans, planner stats, and slow-query monitoring follow DB policies.
+- [ ] Query, index, and schema edits undergo load and concurrency testing.
+- [ ] Outbound HTTP clients enforce connect, read, and total deadlines plus cancellation.
+- [ ] Circuit breakers, bulkheads, and rate limits use reviewed thresholds.
+- [ ] Requests with side effects carry idempotency keys or reconciliation flows.
+- [ ] Proxy timeouts and app deadlines align to prevent orphaned backend work.
+- [ ] Unhealthy dependencies cannot trigger infinite retries or restart storms.
 
-### 29.1. Quan sát và khả năng correlation
+### 29.5. Incidents and Testing
 
-- [ ] Có request IDs/traces giữa proxy, Tomcat, application, JDBC và DB khi phù hợp.
-- [ ] Đồng hồ/timezone giữa các nodes được đồng bộ, incident timestamps chính xác.
-- [ ] Có HTTP RPS/p50/p95/p99, 4xx/5xx/504, in-flight và retry metrics.
-- [ ] Có currentThreadsBusy/maxThreads hoặc Executor active/capacity đúng pool.
-- [ ] Có queue depth/rejections cho Executor nếu runtime/exporter hỗ trợ.
-- [ ] Có Connector connections và file descriptor metrics, không đánh đồng với busy workers.
-- [ ] Có Hikari active/idle/pending/acquisition/usage/timeout metrics.
-- [ ] Có PostgreSQL sessions, long transactions, wait_event_type và blocker visibility theo quyền.
-- [ ] Có JVM CPU/GC/after-GC heap/RSS/native threads và container throttling.
-- [ ] Có protected incident channel cho thread dumps, logs và SQL excerpts.
+- [ ] Triage cheat sheet covers proxy → Connector → worker → Java lock → JDBC → DB.
+- [ ] Operators hold authorization and instructions to capture thread dumps/JFR safely without leaking secrets.
+- [ ] Runbooks require 2–3 snapshots to separate stuck stacks from transient work.
+- [ ] Playbooks exist for load shedding, draining/canarying, and approved rollbacks.
+- [ ] Simultaneous cluster restarts are avoided where they threaten availability or sessions.
+- [ ] Staging labs exercise pool starvation, Java monitor contention, and DB lock waits.
+- [ ] Timeout, cancellation, and client retry tests run against dummy data.
+- [ ] Integration tests assert both latency SLOs and business correctness.
+- [ ] Post-mitigation verification checks DB blockers, pool queues, and worker headroom before closure.
+- [ ] Postmortems document root causes, detection gaps, owners, and due dates.
 
-### 29.2. Tomcat và Java concurrency
-
-- [ ] Đã xác định Connector dùng internal pool hay named shared Executor.
-- [ ] Giá trị maxThreads ở **pool đang có hiệu lực**, không đọc một field ignored.
-- [ ] Executor queue bounded và rejection policy đã được load test.
-- [ ] Servlet/Filter không giữ synchronized lock trong long JDBC/HTTP calls nếu có thể tránh.
-- [ ] Các monitors/ReentrantLocks/Semaphores có owner và lock acquisition order rõ.
-- [ ] Không có blocking vô hạn trên Future.get/CountDownLatch.await/LockSupport.park.
-- [ ] Application executors/async contexts được shutdown/complete đúng lifecycle.
-- [ ] Có strategy cho virtual threads nếu Java 21+ được bật, bao gồm DB concurrency limits.
-- [ ] Không dùng Tomcat restart policy thay cho application deadlock handling.
-
-### 29.3. JDBC và transaction
-
-- [ ] JDBC maximumPoolSize tính theo tổng kết nối của mọi nodes và DB capacity.
-- [ ] Connection acquisition timeout hữu hạn, có metric khi chạm ngưỡng.
-- [ ] Connection borrow duration p95/p99 được theo dõi.
-- [ ] Connection/Statement/ResultSet được đóng theo resource ownership.
-- [ ] Transaction không chứa calls external network chậm nếu workflow có thể tách.
-- [ ] @Transactional propagation/isolation/timeout phù hợp và đã test dưới concurrency.
-- [ ] Có trace/metrics phân biệt pool wait với query execution wait.
-- [ ] SQL query/lock/network timeout có hợp đồng và exception handling rõ.
-- [ ] DB long transactions/idle in transaction được cảnh báo theo đúng workload.
-- [ ] Retry các database concurrency errors có idempotency và deadline.
-
-### 29.4. Database và downstream
-
-- [ ] DBA/app owner có runbook xác định blockers qua pg_stat_activity/pg_blocking_pids.
-- [ ] Không terminate database backends tùy tiện hoặc chạy destructive diagnostics.
-- [ ] Có query plan/statistics/slow query monitoring theo DB policy.
-- [ ] Query/index/schema changes có load/concurrency tests.
-- [ ] External HTTP clients có connect/read/total deadline và cancellation policy.
-- [ ] Circuit breakers/bulkheads/rate limits có thresholds đã được đánh giá.
-- [ ] Các request có side effects có idempotency key hoặc reconciliation phù hợp.
-- [ ] Proxy timeout và application timeout được phối hợp để tránh orphan work.
-- [ ] Dependency chưa sẵn sàng không tạo infinite retries/restart storms.
-
-### 29.5. Incident và kiểm thử
-
-- [ ] Có bảng triage từ proxy → Connector → worker → Java lock → JDBC → DB.
-- [ ] Có quyền và hướng dẫn lấy thread dumps/JFR an toàn, không lộ secrets.
-- [ ] Có cách lấy 2–3 snapshots để nhận diện stack bị kẹt lâu.
-- [ ] Có playbook giảm tải, drain/canary, rollback với approval đúng.
-- [ ] Không restart cả cluster đồng thời nếu sẽ gây mất availability/session.
-- [ ] Có staging lab cho pool starvation, Java monitor contention và DB lock wait.
-- [ ] Có timeout/cancel/client retry tests với dữ liệu giả.
-- [ ] Có integration tests khẳng định cả latency và business correctness.
-- [ ] Sau mitigation, kiểm tra DB blockers/pool queue/worker headroom trước khi đóng incident.
-- [ ] Postmortem ghi root cause, detection gaps, follow-up owner và deadline.
-
-### 29.6. Một bản ghi incident hoàn chỉnh nên có
+### 29.6. Complete Incident Record Template
 
 ~~~text
 incident_id:              INC-STAGING-EXAMPLE
@@ -1703,46 +1687,46 @@ root_cause:               <evidence or explicitly unknown>
 prevention_actions:       <owners and deadlines>
 ~~~
 
-Tài liệu hóa evidence an toàn; nếu root cause chưa xác định, ghi rõ **chưa xác định** và các giả thuyết còn mở, không tạo một nguyên nhân nghe hợp lý nhưng không có bằng chứng.
+Document evidence accurately; where root cause remains unproven, write **unknown** alongside open hypotheses rather than inventing a plausible-sounding cause without evidence.
 
-## 30. Tài liệu tham khảo chính thức và hướng đọc
+## 30. Official References and Further Reading
 
 ### 30.1. Tomcat / Servlet
 
-- [Apache Tomcat 10.1 — HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): maxThreads, maxConnections, acceptCount, connectionTimeout, asyncTimeout và named Executor behavior.
-- [Apache Tomcat 10.1 — Executor Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): StandardThreadExecutor, maxQueueSize và StandardVirtualThreadExecutor.
-- [Apache Tomcat 10.1 — Monitoring and Management](https://tomcat.apache.org/tomcat-10.1-doc/monitoring.html): JMX MBeans, request/connector monitoring và quản trị an toàn.
-- [Apache Tomcat 10.1 — Manager Application](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html): trạng thái ứng dụng và giao diện quản lý; không mở Manager công khai.
-- [Apache Tomcat 10.1 — Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html): JULI handlers, Catalina logs, stdout/stderr và đường dẫn log.
-- [Apache Tomcat 10.1 — Realm Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/realm.html): authentication và những điểm chung với Connector/Context runtime.
-- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): synchronous/async request lifecycle, AsyncContext, Filter dispatch, HttpSession và request handling.
+- [Apache Tomcat 10.1 — HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): `maxThreads`, `maxConnections`, `acceptCount`, `connectionTimeout`, `asyncTimeout`, and named Executor behavior.
+- [Apache Tomcat 10.1 — Executor Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): `StandardThreadExecutor`, `maxQueueSize`, and `StandardVirtualThreadExecutor`.
+- [Apache Tomcat 10.1 — Monitoring and Management](https://tomcat.apache.org/tomcat-10.1-doc/monitoring.html): JMX MBeans, request/connector monitoring, and safe administration.
+- [Apache Tomcat 10.1 — Manager Application](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html): application states and management interface; never expose Manager publicly.
+- [Apache Tomcat 10.1 — Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html): JULI handlers, Catalina logs, stdout/stderr, and log paths.
+- [Apache Tomcat 10.1 — Realm Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/realm.html): authentication and shared Connector/Context runtime considerations.
+- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): synchronous/async request lifecycle, `AsyncContext`, Filter dispatch, `HttpSession`, and request handling.
 
-### 30.2. Java / JVM concurrency
+### 30.2. Java / JVM Concurrency
 
-- [Java SE 21 — Thread.State](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.State.html): RUNNABLE, BLOCKED, WAITING và TIMED_WAITING definitions.
-- [Java SE 21 — jcmd command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): Thread.print, JFR commands và diagnostic command syntax.
-- [Java SE 21 — ThreadMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html): monitors, thread info và deadlock detection capabilities.
-- [Java SE 21 — LockSupport](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/LockSupport.html): park/unpark và Java AQS-based waiting.
-- [Java SE 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html): virtual-thread scheduling, blocking, scalability limitations và diagnostics theo JDK.
-- [Java SE 21 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/21/jfapi/): profiling/event recording API; cách bật recording thực tế phải theo JDK/config.
+- [Java SE 21 — Thread.State](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.State.html): definitions of `RUNNABLE`, `BLOCKED`, `WAITING`, and `TIMED_WAITING`.
+- [Java SE 21 — jcmd command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): `Thread.print`, JFR commands, and diagnostic command syntax.
+- [Java SE 21 — ThreadMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html): monitors, thread info, and deadlock detection APIs.
+- [Java SE 21 — LockSupport](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/LockSupport.html): `park`/`unpark` and AQS-based waiting.
+- [Java SE 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html): virtual-thread scheduling, blocking, scalability limits, and JDK diagnostics.
+- [Java SE 21 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/21/jfapi/): profiling/event recording API; exact activation varies by JDK/config.
 
-### 30.3. JDBC và database
+### 30.3. JDBC and Databases
 
-- [HikariCP — Official Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): maximumPoolSize, connectionTimeout, leakDetectionThreshold và connection lifecycle.
-- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): pg_stat_activity, wait_event_type/wait_event và các biểu đồ stats.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row/table/advisory locks và deadlock behavior.
-- [PostgreSQL — Lock Management Functions](https://www.postgresql.org/docs/current/functions-info.html): pg_blocking_pids, pg_cancel_backend, pg_terminate_backend và session information.
-- [PostgreSQL — Client Connection Defaults](https://www.postgresql.org/docs/current/runtime-config-client.html): statement_timeout, lock_timeout, idle_in_transaction_session_timeout.
-- [PostgreSQL — EXPLAIN](https://www.postgresql.org/docs/current/sql-explain.html): execution plans và tác động của ANALYZE.
-- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): REQUIRED/REQUIRES_NEW và nguy cơ connection pool exhaustion.
+- [HikariCP — Official Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): `maximumPoolSize`, `connectionTimeout`, `leakDetectionThreshold`, and connection lifecycle.
+- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_activity`, `wait_event_type`/`wait_event`, and stats views.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row/table/advisory locks and deadlock behavior.
+- [PostgreSQL — Lock Management Functions](https://www.postgresql.org/docs/current/functions-info.html): `pg_blocking_pids`, `pg_cancel_backend`, `pg_terminate_backend`, and session utilities.
+- [PostgreSQL — Client Connection Defaults](https://www.postgresql.org/docs/current/runtime-config-client.html): `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout`.
+- [PostgreSQL — EXPLAIN](https://www.postgresql.org/docs/current/sql-explain.html): execution plans and side effects of `ANALYZE`.
+- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): `REQUIRED`/`REQUIRES_NEW` and connection pool exhaustion risks.
 
-### 30.4. Monitoring và resilience
+### 30.4. Monitoring and Resilience
 
-- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram_quantile, phân phối latency và cardinality considerations.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): instrumentation latency/percentiles/histograms theo registry.
-- [OpenTelemetry — Java Instrumentation](https://opentelemetry.io/docs/languages/java/): HTTP/JDBC tracing và context propagation, phụ thuộc instrumentation/version.
-- [OWASP — Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): khái niệm resource exhaustion và resilience; không thay cho capacity test.
+- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): `histogram_quantile`, latency distributions, and cardinality considerations.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): instrumenting latencies, percentiles, and histograms per registry.
+- [OpenTelemetry — Java Instrumentation](https://opentelemetry.io/docs/languages/java/): HTTP/JDBC tracing and context propagation across versions.
+- [OWASP — Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): resource exhaustion and resilience concepts; not a replacement for capacity tests.
 
-**Lưu ý về phiên bản:** Các trang Tomcat 10.1 phản ánh tài liệu cho nhánh và có thể thay đổi theo bản vá; PostgreSQL docs/current cũng chuyển theo bản đang mới nhất. Khi điều tra incident, lưu **Tomcat exact patch, JVM build, JDBC driver/Hikari version và PostgreSQL major version**, rồi đối chiếu tài liệu tương ứng trước khi áp thuộc tính/câu lệnh. Những snippets Java/XML/SQL/PromQL trong bài là ví dụ giảng dạy, **chưa được thực thi trên một dịch vụ cụ thể** trong quá trình soạn; một số endpoint, metric names, permissions hoặc test tables là giả định và phải được kiểm chứng khi đưa vào hệ thống thật.
+**Version note:** Tomcat 10.1 docs reflect that release branch and can evolve across patches; PostgreSQL `docs/current` shifts with the latest major version. During incidents, record **exact Tomcat patch, JVM build, JDBC driver/Hikari version, and PostgreSQL major version**, then verify docs before applying attributes or commands. Java/XML/SQL/PromQL snippets here are instructional examples **not executed against a specific live service** during authoring; certain endpoints, metric names, permissions, and test tables are illustrative and must be validated in your real environment.
 
-**Kết luận:** Request treo trong Tomcat là một **triệu chứng xuyên nhiều tầng**, không phải một lỗi duy nhất của HTTP Connector. Một PostgreSQL transaction giữ row lock có thể khiến SQL calls kéo dài, JDBC pool cạn, Servlet worker threads bị chiếm hết và proxy trả 504 dù JVM CPU thấp. Chẩn đoán đúng cần nối timeline proxy/request IDs với Tomcat Executor metrics, nhiều thread dumps/JFR, Hikari borrow/pending, PostgreSQL pg_stat_activity và pg_blocking_pids để tìm **tài nguyên đầu tiên không được giải phóng hoặc không thể tiến lên**. Cách sửa bền vững thường là rút ngắn lock/transaction scope, tối ưu SQL, đóng connection đúng, đặt deadline và cancellation ở đúng tầng, giới hạn queues/retries và thiết kế backpressure/idempotency. Chỉ tăng maxThreads, mở rộng pool hoặc restart hàng loạt có thể tạm che triệu chứng nhưng làm sự cố nặng hơn. Với thực hành staging có kiểm soát, dashboard/runsheet rõ ràng và rollback theo quyền, đội vận hành có thể phục hồi dịch vụ nhanh hơn mà vẫn bảo vệ tính đúng dữ liệu và availability.
+**Conclusion:** Hung requests in Tomcat are a **cross-layer symptom**, rarely a standalone HTTP Connector bug. One PostgreSQL transaction holding a row lock can stall SQL calls, drain the JDBC pool, saturate Servlet workers, and trigger proxy 504s while JVM CPU stays low. Accurate diagnosis correlates proxy/request IDs with Tomcat Executor metrics, multi-snapshot thread dumps/JFR, Hikari borrow/pending stats, PostgreSQL `pg_stat_activity`, and `pg_blocking_pids` to locate **the first resource failing to release or progress**. Lasting fixes shorten lock and transaction scopes, tune SQL, close connections cleanly, enforce per-layer deadlines and cancellation, cap queues/retries, and build backpressure and idempotency. Blindly raising `maxThreads`, expanding pools, or restarting fleets only masks symptoms while worsening outages. With controlled staging drills, clear dashboards/runbooks, and authorized rollbacks, operations teams recover faster while safeguarding data correctness and availability.

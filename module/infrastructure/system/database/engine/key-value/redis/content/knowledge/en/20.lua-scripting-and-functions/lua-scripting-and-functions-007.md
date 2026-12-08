@@ -1,37 +1,37 @@
-# Nạp, gọi và quản lý thư viện bằng Redis Functions
+# Loading, Calling, and Managing Libraries with Redis Functions
 
-## 1. Vì sao cần Redis Functions thay vì ghép nhiều lệnh từ Java?
+## 1. Why Use Redis Functions Instead of Combining Commands from Java?
 
-Redis hỗ trợ nhiều thao tác nguyên tử như `INCR`, `HINCRBY`, `SET ... NX`, `ZINCRBY`. Tuy nhiên, một quy trình nghiệp vụ gồm nhiều bước có thể phát sinh race condition nếu ứng dụng đọc rồi quyết định ở client:
+Redis supports many atomic operations such as `INCR`, `HINCRBY`, `SET ... NX`, and `ZINCRBY`. However, a multi-step business workflow can suffer from race conditions if the application reads and makes decisions client-side:
 
 ```text
 Java A                           Redis                       Java B
   | GET stock:42 -> "1"            |                           |
   |                                |            GET -> "1" <----|
-  | Điều kiện còn hàng: đúng       |                           |
-  |                                |       Điều kiện: đúng      |
+  | Condition in stock: true       |                           |
+  |                                |       Condition: true     |
   | SET stock:42 0 --------------->|                           |
   |                                |<------------- SET ... 0   |
-  | Cả A và B đều báo thành công   |                           |
+  | Both A and B report success    |                           |
 ```
 
-Từng lệnh `GET` hoặc `SET` là nguyên tử, nhưng **toàn bộ bước kiểm tra rồi ghi** không nguyên tử. Một cách giải quyết là chuyển phần logic ngắn, xác định rõ đầu vào và thao tác trên Redis về phía server. Redis Functions cho phép **đăng ký hàm vào một thư viện**, nạp thư viện lên Redis, gọi hàm bằng `FCALL` hoặc `FCALL_RO` và quản lý vòng đời mã.
+Each individual `GET` or `SET` is atomic, but **the overall check-then-write step** is not atomic. One solution is moving short, well-scoped logic operating on Redis keys to the server side. Redis Functions allow **registering functions inside a library**, loading that library onto Redis, calling functions by name with `FCALL` or `FCALL_RO`, and managing code lifecycle.
 
-Redis Functions có từ **Redis 7.0**. Chúng khác việc lưu một đoạn Lua tùy ý trong Java: mã được **đăng ký với tên hàm**, tổ chức theo thư viện và là một phần của trạng thái Redis được quản lý qua các lệnh `FUNCTION.*`. Các hàm vẫn cần thiết kế đúng về hiệu năng, tính nguyên tử, quyền truy cập và tương thích phiên bản.
+Introduced in **Redis 7.0**, Redis Functions differ from keeping arbitrary Lua snippets in Java: code is **registered under function names**, organized into libraries, and becomes part of Redis state managed via `FUNCTION *` commands. Functions still require proper design for performance, atomicity, access control, and version compatibility.
 
-**Sau bài này, người học có thể:**
+**After this lesson, learners can:**
 
-1. Viết một thư viện `#!lua name=...` và đăng ký nhiều hàm bằng `redis.register_function`.
-2. Nạp thư viện với `FUNCTION LOAD`, gọi hàm với `FCALL`/`FCALL_RO`.
-3. Xem và quản lý thư viện qua `FUNCTION LIST`, `FUNCTION STATS`, `FUNCTION DELETE`, `FUNCTION DUMP`, `FUNCTION RESTORE`.
-4. Hiểu `KEYS`, `ARGV`, `numkeys`, cờ `no-writes`, Redis Cluster và ACL.
-5. Triển khai versioning, thay thế, backup, kiểm thử và rollback thư viện an toàn.
-6. Tích hợp Java client mà không tạo xung đột với logic ghi dữ liệu đang chạy.
+1. Write a `#!lua name=...` library and register multiple functions via `redis.register_function`.
+2. Load a library with `FUNCTION LOAD` and invoke functions with `FCALL`/`FCALL_RO`.
+3. Inspect and manage libraries using `FUNCTION LIST`, `FUNCTION STATS`, `FUNCTION DELETE`, `FUNCTION DUMP`, and `FUNCTION RESTORE`.
+4. Understand `KEYS`, `ARGV`, `numkeys`, the `no-writes` flag, Redis Cluster, and ACLs.
+5. Execute safe library versioning, replacement, backup, testing, and rollback.
+6. Integrate a Java client without conflicting with live data mutations.
 
-## 2. Ba lớp cần phân biệt: thư viện, hàm và lời gọi
+## 2. Three Layers to Distinguish: Library, Function, and Call
 
 ```text
-Tệp mã Lua (library source)
+Lua source file (library source)
   #!lua name=inventory_v1
   redis.register_function('reserve_stock_v1', callback)
   redis.register_function({function_name='read_stock_v1', ...})
@@ -41,29 +41,29 @@ Tệp mã Lua (library source)
 Redis Function library: inventory_v1
            |
            +-- Function: reserve_stock_v1
-           |      Gọi: FCALL reserve_stock_v1 1 stock:key 2
+           |      Call: FCALL reserve_stock_v1 1 stock:key 2
            |
            +-- Function: read_stock_v1 [no-writes]
-                  Gọi: FCALL_RO read_stock_v1 1 stock:key
+                  Call: FCALL_RO read_stock_v1 1 stock:key
 ```
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Engine** | Môi trường chạy mã thư viện. Redis 7+ hỗ trợ engine Lua cho Functions. | `lua` |
-| **Library** | Đơn vị chứa nguồn mã và các hàm được đăng ký. | `inventory_v1` |
-| **Function** | Tên toàn cục của callback có thể gọi từ client. | `reserve_stock_v1` |
-| **KEYS** | Danh sách những key được caller khai báo cho lời gọi. | `stock:42` |
-| **ARGV** | Các giá trị tham số không phải key. | `2` (số lượng) |
-| **FCALL** | Gọi Function có thể thực hiện ghi. | `FCALL reserve_stock_v1 1 stock:42 2` |
-| **FCALL_RO** | Gọi Function được khai báo chỉ đọc, theo ràng buộc lệnh. | `FCALL_RO read_stock_v1 1 stock:42` |
+| **Engine** | Runtime executing library code. Redis 7+ supports the Lua engine for Functions. | `lua` |
+| **Library** | Unit containing source code and registered functions. | `inventory_v1` |
+| **Function** | Global callback name callable by clients. | `reserve_stock_v1` |
+| **KEYS** | List of keys declared by the caller for the invocation. | `stock:42` |
+| **ARGV** | Non-key parameter values. | `2` (quantity) |
+| **FCALL** | Calls a Function that may perform writes. | `FCALL reserve_stock_v1 1 stock:42 2` |
+| **FCALL_RO** | Calls a Function declared read-only, under command constraints. | `FCALL_RO read_stock_v1 1 stock:42` |
 
-Tên **hàm** được đăng ký không chỉ có phạm vi trong thư viện: cần tránh trùng tên với các hàm của thư viện khác. Khi tổ chức nhiều đội hoặc nhiều bản triển khai, đặt tên đủ cụ thể, chẳng hạn `inventory_reserve_v1` hoặc `orders_get_status_v2`, để tránh xung đột và dễ nhận diện.
+Registered **function** names are not scoped solely to their library: avoid name collisions with functions from other libraries. Across multiple teams or deployments, choose specific names like `inventory_reserve_v1` or `orders_get_status_v2` to prevent clashes and stay recognizable.
 
-**Đơn vị nạp/quản lý là library; đơn vị gọi là function.** `FCALL` nhận tên hàm, **không** nhận cặp `library.function` theo cách chấm như nhiều ngôn ngữ hướng đối tượng.
+**The load/management unit is the library; the invocation unit is the function.** `FCALL` takes a function name, **not** a dotted `library.function` pair as in many object-oriented languages.
 
-## 3. Điều kiện tiên quyết: phiên bản và quyền
+## 3. Prerequisites: Version and Permissions
 
-Không phải mọi Redis server đều hỗ trợ Redis Functions. Kiểm tra trước trên môi trường thử nghiệm:
+Not every Redis server supports Redis Functions. Check beforehand in your test environment:
 
 ```redis
 INFO server
@@ -71,25 +71,25 @@ COMMAND INFO FUNCTION FCALL FCALL_RO
 COMMAND INFO FUNCTION LOAD
 ```
 
-Nếu server trả lệnh không tồn tại, cần xác nhận phiên bản/distribution và quyền truy cập của endpoint. Redis Functions được giới thiệu từ Redis 7; phiên bản rất cũ chỉ hỗ trợ cơ chế Lua `EVAL`/`EVALSHA`. Không coi việc Java client kết nối thành công hoặc `EVAL` chạy được là bằng chứng Functions đã sẵn sàng.
+If the server reports unknown commands, verify the version/distribution and endpoint permissions. Redis Functions were introduced in Redis 7; older versions support only `EVAL`/`EVALSHA` Lua scripting. Do not take a working Java client connection or `EVAL` success as proof that Functions are available.
 
-Các tác vụ quản trị thư viện có thể yêu cầu quyền ACL riêng và không nên được cấp cho tài khoản web request thông thường. Phân tách tài khoản:
+Library administration commands may require distinct ACL permissions and must not be granted to ordinary web-request accounts. Separate identities:
 
-- **Deployment/provisioning identity:** có quyền nạp, xem và thay thế thư viện theo quy trình được phê duyệt.
-- **Application identity:** chỉ cần gọi các function được phép và truy cập những key được ủy quyền.
-- **Operations identity:** dùng để quan sát, backup và thực hiện thao tác cứu hộ có kiểm soát.
+- **Deployment/provisioning identity:** permitted to load, list, and replace libraries under an approved pipeline.
+- **Application identity:** only needs permission to call allowed functions and access authorized keys.
+- **Operations identity:** used for observability, backups, and controlled recovery actions.
 
-Khả năng và quy tắc ACL cụ thể cần kiểm tra trên deployment thực tế. **Một function chạy phía server không có nghĩa logic của nó được phép bỏ qua phân quyền tenant hoặc giới hạn key của ứng dụng.** Kiểm tra authorization trước khi tạo key và gọi hàm.
+Exact ACL behavior and capabilities must be tested on the real deployment. **Running a function server-side does not allow its logic to bypass tenant authorization or application key restrictions.** Validate authorization before building keys and calling functions.
 
-## 4. Viết thư viện Lua đầu tiên
+## 4. Writing Your First Lua Library
 
-Tạo nội dung thư viện `inventory_v1.lua` dưới dạng sau (đây là **mẫu mã trong tài liệu**, không cần tạo tệp ngoài phạm vi bài học để hiểu ví dụ):
+Define the contents of library `inventory_v1.lua` as follows (this is an **in-lesson code sample**; you do not need to create external files to understand it):
 
 ```lua
 #!lua name=inventory_v1
 
--- Một callback đọc tồn kho.
--- keys[1] = key chứa số lượng
+-- Callback for reading stock.
+-- keys[1] = key holding quantity
 redis.register_function{
     function_name = 'inventory_read_v1',
     callback = function(keys, args)
@@ -100,9 +100,9 @@ redis.register_function{
     description = 'Read a stock counter without modifying Redis'
 }
 
--- Một callback đặt trước hàng bằng thao tác kiểm tra và giảm.
--- keys[1] = key chứa số lượng
--- args[1] = số lượng muốn đặt trước (nguyên dương)
+-- Callback for reserving stock via check-and-decrement.
+-- keys[1] = key holding quantity
+-- args[1] = quantity to reserve (positive integer)
 redis.register_function('inventory_reserve_v1', function(keys, args)
     if #keys ~= 1 or #args ~= 1 then
         return redis.error_reply('ERR expected one key and one amount')
@@ -120,71 +120,71 @@ redis.register_function('inventory_reserve_v1', function(keys, args)
     end
 
     if current < amount then
-        return 0  -- Không đủ hàng, không thực hiện cập nhật.
+        return 0  -- Insufficient stock; perform no update.
     end
 
     return redis.call('DECRBY', keys[1], amount)
 end)
 ```
 
-**Ý nghĩa của ví dụ:**
+**Meaning of the example:**
 
-- Dòng đầu phải là **shebang engine** với tên thư viện: `#!lua name=inventory_v1`. Đây là metadata để `FUNCTION LOAD` nhận diện engine và library, không phải một lệnh Lua thông thường.
-- `redis.register_function` đăng ký callback với tên có thể gọi từ client.
-- `keys[1]` trong Lua là key thứ nhất được caller khai báo. Lua đánh chỉ số mảng từ **1**, còn cú pháp `FCALL` đếm số key qua `numkeys`.
-- `args[1]` là tham số số lượng, được truyền từ Redis dưới dạng chuỗi; cần kiểm tra rồi chuyển kiểu.
-- `redis.call` gửi lệnh Redis từ function. Lỗi của `redis.call` được ném ra; không tự động rollback những lệnh Redis đã thực hiện trước đó trong cùng function.
-- `inventory_read_v1` được khai báo `no-writes`, còn `inventory_reserve_v1` có khả năng ghi.
-- `DECRBY` chỉ được gọi **sau khi** kiểm tra đủ hàng, nên hai request cạnh tranh không thể cùng giảm dựa vào cùng một giá trị cũ theo cách GET/SET từ Java.
+- The first line must be the **engine shebang** with the library name: `#!lua name=inventory_v1`. This is metadata for `FUNCTION LOAD` to recognize engine and library, not an ordinary Lua comment.
+- `redis.register_function` registers callbacks under names callable from clients.
+- `keys[1]` in Lua is the first key declared by the caller. Lua uses **1-based** array indexing, while `FCALL` syntax counts keys via `numkeys`.
+- `args[1]` is the quantity parameter, passed by Redis as a string; validate and convert it.
+- `redis.call` invokes Redis commands from inside the function. Errors from `redis.call` propagate out; earlier Redis commands inside the same function are not automatically rolled back.
+- `inventory_read_v1` is flagged `no-writes`, whereas `inventory_reserve_v1` can write.
+- `DECRBY` runs **only after** checking sufficient stock, so two competing requests cannot decrement from the same stale value as with Java-side `GET`/`SET`.
 
-Ví dụ chỉ minh họa counter tồn kho trên **một Redis key**. Nó **không** tạo giao dịch với SQL, không phát sự kiện đơn hàng, không bảo đảm đặt hàng exactly-once và không tự chống retry trùng một request. Tên function có hậu tố `v1` để minh họa chiến lược versioning, không bắt buộc theo Redis.
+This example illustrates an inventory counter on **one Redis key**. It does **not** form a transaction with SQL, emit order events, guarantee exactly-once ordering, or prevent duplicate retries of the same request. Function names carry a `v1` suffix to demonstrate versioning, not as a Redis syntax requirement.
 
-## 5. FUNCTION LOAD: nạp mã thành thư viện
+## 5. FUNCTION LOAD: Loading Code as a Library
 
-Cú pháp:
+Syntax:
 
 ```redis
 FUNCTION LOAD [REPLACE] function-code
 ```
 
-Giá trị `function-code` là **toàn bộ nguồn thư viện**, bao gồm dòng `#!lua name=...`, các callback và lời đăng ký. Redis parse/biên dịch và nạp thư viện; nếu thành công, thường trả tên library.
+`function-code` is **the entire library source**, including `#!lua name=...`, callbacks, and registrations. Redis parses, compiles, and loads the library; on success, it typically returns the library name.
 
-Ở môi trường dùng shell POSIX và có sẵn tệp nguồn:
+In a POSIX shell with the source file present:
 
 ```bash
 redis-cli -x FUNCTION LOAD < inventory_v1.lua
 ```
 
-Tùy chọn `-x` của `redis-cli` đọc nội dung standard input và truyền nó làm tham số cuối của lệnh. Ví dụ này dùng chuyển hướng đầu vào kiểu POSIX; với PowerShell hoặc Java, hãy sử dụng cách truyền **nguyên nội dung UTF-8** theo API/CLI đang có. Không đưa đường dẫn `inventory_v1.lua` làm tham số của `FUNCTION LOAD`, vì Redis **không tự đọc tệp trên máy client**.
+`redis-cli`'s `-x` flag reads standard input and passes it as the last argument of the command. This uses POSIX input redirection; on PowerShell or Java, pass **the full UTF-8 content** via your client API or CLI capabilities. Never pass the path `inventory_v1.lua` as the `FUNCTION LOAD` argument, because Redis **does not read files on the client machine**.
 
-Nếu không muốn tạo tệp vật lý, application/deployment tool có thể gửi một String UTF-8 chứa toàn bộ nguồn:
+If you prefer not to create a physical file, an application/deployment tool can pass a single UTF-8 String containing the whole source:
 
 ```text
 FUNCTION LOAD "<source with first line #!lua name=inventory_v1>"
 ```
 
-Dòng trên là mô tả giao thức; placeholder không chạy trực tiếp. Trong Redis CLI, khác biệt escape dấu nháy/xuống dòng giữa hệ điều hành có thể làm mã bị sai. Truyền nguyên nội dung qua API client hoặc stdin là lựa chọn an toàn hơn cho thư viện nhiều dòng.
+That line is a protocol description; placeholders cannot run literally. In `redis-cli`, quote and newline escaping differences across OSes can mangle code. Passing the full source via a client API or stdin is safer for multiline libraries.
 
-### Điều gì xảy ra khi nạp?
+### What Happens During Load?
 
-1. Redis nhận mã và dòng khai báo engine/library.
-2. Nguồn được biên dịch và các callback được đăng ký bằng `redis.register_function`.
-3. Tên thư viện và tên function phải không xung đột với trạng thái đã có, trừ trường hợp thay thế có kiểm soát được phép.
-4. Sau khi nạp thành công, caller có thể dùng `FCALL`/ `FCALL_RO` theo tên function.
+1. Redis reads the code and the engine/library header line.
+2. Source is compiled and callbacks are registered via `redis.register_function`.
+3. Library and function names must not clash with existing state, unless controlled replacement is permitted.
+4. Once loaded, callers can invoke `FCALL`/`FCALL_RO` by function name.
 
-**Nạp không phải gọi.** `FUNCTION LOAD` không tự thực thi một request `inventory_reserve_v1` để giảm tồn kho; callback chỉ được thực hiện khi có lời gọi. Tuy nhiên, code library vẫn được server xử lý lúc nạp, nên chỉ triển khai **mã tin cậy**, đã được review và kiểm thử.
+**Loading is not calling.** `FUNCTION LOAD` does not execute `inventory_reserve_v1` to deduct stock; callbacks run only when invoked. Still, library top-level code executes at load time, so deploy only **trusted, reviewed, tested code**.
 
-## 6. FCALL: truyền KEYS và ARGV theo hợp đồng
+## 6. FCALL: Passing KEYS and ARGV by Contract
 
-Cú pháp:
+Syntax:
 
 ```redis
-FCALL function numkeys [key ...] [arg ...]
+FCALL function numkeys [key [key ...]] [arg [arg ...]]
 ```
 
-`numkeys` xác định bao nhiêu tham số ngay sau nó thuộc danh sách **key**. Những tham số còn lại thuộc **ARGV**, không phải key.
+`numkeys` determines how many immediately following arguments belong to the **key** list. Remaining arguments belong to **`ARGV`**, not keys.
 
-Ví dụ chuẩn bị trên Redis thử nghiệm, sau khi library đã được nạp:
+Test-Redis example after the library has been loaded:
 
 ```redis
 SET lab:inventory:42 8
@@ -194,43 +194,43 @@ FCALL inventory_reserve_v1 1 lab:inventory:42 6
 GET lab:inventory:42
 ```
 
-Kết quả dự kiến:
+Expected results:
 
-| Lệnh | Kết quả | Giải thích |
+| Command | Result | Explanation |
 | --- | --- | --- |
-| `SET ... 8` | `OK` | Bắt đầu còn 8 sản phẩm. |
-| `FCALL ... 3` | `5` | Đủ hàng, giảm 3 và trả số còn lại. |
-| `GET ...` | `"5"` | Giá trị Redis đang giữ. |
-| `FCALL ... 6` | `0` | Không đủ hàng, callback trả 0 và không giảm. |
-| `GET ...` | `"5"` | Không đổi sau lần bị từ chối. |
+| `SET ... 8` | `OK` | Start with 8 items. |
+| `FCALL ... 3` | `5` | Enough stock; deduct 3 and return remaining. |
+| `GET ...` | `"5"` | Value currently held in Redis. |
+| `FCALL ... 6` | `0` | Insufficient stock; callback returns 0 without deducting. |
+| `GET ...` | `"5"` | Unchanged after rejection. |
 
-### Phải công bố key, không giấu key trong ARGV
+### Declare Keys Explicitly; Never Hide Keys in ARGV
 
 ```redis
 FCALL inventory_reserve_v1 1 lab:inventory:42 3
 ```
 
-`keys[1]` nhận `lab:inventory:42`; `args[1]` nhận `3`.
+`keys[1]` receives `lab:inventory:42`; `args[1]` receives `3`.
 
-Không thiết kế function nhận tên key trong `args[1]` rồi tự dùng `redis.call('GET', args[1])` để tránh khai báo `numkeys`. Redis cần danh sách key **được khai báo rõ** nhằm kiểm tra định tuyến, ACL và xử lý Redis Cluster. Những function có nhiều key phải tính cả điều kiện cùng hash slot khi cần.
+Do not design a function that takes a key name in `args[1]` and runs `redis.call('GET', args[1])` to skip declaring `numkeys`. Redis needs **explicitly declared** key lists to validate routing, ACLs, and Redis Cluster constraints. Multi-key functions must also respect same-hash-slot requirements when applicable.
 
-### Dữ liệu đầu vào phải được kiểm tra
+### Input Data Must Be Validated
 
-Tham số từ client có thể là:
+Client arguments can include:
 
 ```text
-"-1"     -> giảm số âm, nếu không chặn có thể tăng hàng
-"0"      -> không có ý nghĩa giữ chỗ
-"abc"    -> không chuyển thành số
-"3.5"    -> giá trị không nguyên
-"999999999999999999999" -> có nguy cơ vượt miền số
+"-1"     -> negative deduction; if unblocked, could increase stock
+"0"      -> meaningless reservation
+"abc"    -> not numeric
+"3.5"    -> non-integer value
+"999999999999999999999" -> risks exceeding numeric range
 ```
 
-Trước khi phát triển production, bổ sung kiểm tra **giới hạn trên**, miền số an toàn, overflow và định dạng số nguyên dạng chuỗi. Lua dùng number với giới hạn biểu diễn nhất định; `tonumber` không đủ để xác thực mọi ID/giá trị nguyên lớn. Với các giá trị tài chính hoặc quota cực lớn, tránh dùng phép toán số thực Lua khi yêu cầu độ chính xác nguyên tuyệt đối.
+Before production use, add **upper-bound** checks, safe numeric ranges, overflow guards, and integer format validation. Lua numbers have representation limits; `tonumber` alone is not enough to validate huge IDs or integer values. For financial values or huge quotas, avoid Lua floating-point math when exact integer precision is mandatory.
 
-## 7. FCALL_RO và cờ no-writes
+## 7. FCALL_RO and the `no-writes` Flag
 
-Đối với logic chỉ đọc, Redis Functions cho phép khai báo hàm bằng cờ:
+For read-only logic, Redis Functions let you register a function with a flag:
 
 ```lua
 redis.register_function{
@@ -242,25 +242,25 @@ redis.register_function{
 }
 ```
 
-Sau khi đã nạp library chứa hàm đó:
+Once the library containing it is loaded:
 
 ```redis
 FCALL_RO inventory_read_v1 1 lab:inventory:42
 ```
 
-`FCALL_RO` chỉ được dùng với function **được khai báo không ghi**, theo quy tắc thực thi của Redis; nó không phải tên gọi khác của `FCALL` dành cho bất kỳ function nào. Cờ `no-writes` giúp Redis kiểm soát các thao tác ghi bị cấm và hỗ trợ các tình huống đọc trên replica/đường kết nối read-only phù hợp.
+`FCALL_RO` may only be used with functions **declared non-writing** under Redis's execution rules; it is not an alias for `FCALL` on arbitrary functions. The `no-writes` flag lets Redis block disallowed writes and supports read queries on replicas/read-only connections where appropriate.
 
-**Không được**:
+**Do not:**
 
-- Gọi `inventory_reserve_v1` qua `FCALL_RO`: function này có thao tác `DECRBY`.
-- Khai báo `no-writes` nhưng cố ghi bằng `redis.call('SET', ...)` rồi kỳ vọng ghi thành công.
-- Xem một function không ghi là hoàn toàn “miễn phí”: nó vẫn dùng CPU Redis và có thể đọc lượng dữ liệu lớn, làm tăng latency.
+- Call `inventory_reserve_v1` via `FCALL_RO`: that function executes `DECRBY`.
+- Declare `no-writes` while attempting `redis.call('SET', ...)` expecting the write to succeed.
+- Treat a non-writing function as "free": it still consumes Redis CPU and can read large datasets, raising latency.
 
-Một function đọc có thể gọi qua `FCALL` trên primary nếu quyền cho phép, nhưng khi muốn bảo đảm đường thực thi chỉ đọc và tương thích replica, dùng `FCALL_RO` cho đúng hợp đồng.
+A read function can be called via `FCALL` on a primary when permitted, yet when you want read-only enforcement and replica compatibility, use `FCALL_RO` per contract.
 
-## 8. FUNCTION LIST: xem thư viện và mã đã nạp
+## 8. FUNCTION LIST: Inspecting Loaded Libraries and Code
 
-Cú pháp thông dụng:
+Common syntax:
 
 ```redis
 FUNCTION LIST
@@ -269,30 +269,30 @@ FUNCTION LIST LIBRARYNAME inventory_v1
 FUNCTION LIST LIBRARYNAME inventory_v1 WITHCODE
 ```
 
-`FUNCTION LIST` cung cấp thông tin về các library/function đã nạp; `WITHCODE` yêu cầu trả thêm nguồn mã thư viện. Tùy phiên bản Redis, cú pháp và cấu trúc phản hồi có thể thay đổi chi tiết; cần parse theo API client và phiên bản thực tế.
+`FUNCTION LIST` returns metadata about loaded libraries and functions; `WITHCODE` requests the library source code as well. Exact reply details may vary by Redis version; parse according to your client API and target version.
 
-**Tại sao cần lệnh này?**
+**Why use this command?**
 
-1. Xác nhận deployment thực sự chứa đúng library.
-2. Xác định tên các function có thể gọi; tránh lỗi “function not found”.
-3. Phục vụ đối chiếu source/version sau rollout.
-4. Phát hiện thư viện hoặc function không còn được sử dụng.
+1. Confirm a deployment actually contains the expected library.
+2. Identify callable function names; prevent "function not found" errors.
+3. Verify source/version after rollout.
+4. Detect unused libraries or functions.
 
-### Không dùng tên thư viện như một bản kiểm kê đủ tin cậy
+### Do Not Treat Library Name Alone as a Trusted Inventory
 
-`inventory_v1` chỉ là tên. Người triển khai có thể nạp lại mã **khác** dưới cùng tên qua `REPLACE`. Để quản lý phiên bản nghiêm túc, giữ source, commit hash, release ID hoặc checksum trong hệ thống triển khai; có thể so sánh source lấy qua `FUNCTION LIST WITHCODE` với bản đã phê duyệt.
+`inventory_v1` is just a name. Someone could load **different** code under the same name using `REPLACE`. For rigorous version management, track source, commit hashes, release IDs, or checksums in your deployment pipeline; compare source fetched via `FUNCTION LIST WITHCODE` against the approved artifact.
 
-Không nhúng password, access token hoặc dữ liệu bí mật vào Lua source: quyền xem mã từ `WITHCODE`, backup và logging có thể làm lộ chúng. Những cấu hình nhạy cảm phải được quản lý theo cơ chế bảo mật phù hợp, không hardcode vào function.
+Never embed passwords, access tokens, or secrets inside Lua source: `WITHCODE`, backups, and logging can expose them. Manage sensitive config through proper secret mechanisms, never hardcoded into functions.
 
-## 9. FUNCTION STATS: nhận biết engine và function đang chạy
+## 9. FUNCTION STATS: Inspecting Engine and Running Functions
 
 ```redis
 FUNCTION STATS
 ```
 
-Đây là lệnh quan sát trạng thái hệ thống Functions, chẳng hạn engine đang có, số lượng library/function và thông tin function đang chạy (nếu có), theo cấu trúc trả về của Redis. Không nên giả định mọi deployment trả một JSON object giống nhau; `redis-cli` và Java client có thể hiển thị reply dưới các dạng cấu trúc khác.
+This command observes Functions subsystem status—such as active engines, library/function counts, and any currently running function—structured per Redis's reply format. Do not assume every deployment prints an identical JSON object; `redis-cli` and Java clients may display replies differently.
 
-Đối với ứng dụng có latency yêu cầu thấp, kết hợp số liệu Functions với:
+For latency-sensitive apps, pair Function stats with:
 
 ```redis
 INFO commandstats
@@ -300,200 +300,200 @@ INFO memory
 SLOWLOG GET 10
 ```
 
-`SLOWLOG` hữu ích khi function hoặc lệnh server chạy chậm, nhưng không thay thế tracing đầu cuối từ Java, số lần gọi `FCALL`, p95/p99 và tần suất lỗi/timeout. Phân quyền truy vấn giám sát nên giới hạn phù hợp.
+`SLOWLOG` helps spot slow functions or commands, but it does not replace end-to-end Java tracing, `FCALL` call rates, p95/p99 latency, and error/timeout frequencies. Restrict monitoring command permissions appropriately.
 
-**Điểm cốt lõi:** một function chứa vòng lặp lớn, duyệt nhiều key hoặc thao tác dữ liệu quá nặng có thể chặn Redis trong lúc thực thi. Không dùng Redis Functions như môi trường chạy batch CPU nặng hoặc gọi API mạng tùy ý.
+**Core point:** a function with a large loop, multi-key scan, or heavy data work can block Redis while running. Never use Redis Functions for heavy CPU batch jobs or arbitrary network calls.
 
-## 10. FUNCTION LOAD REPLACE: thay thế thư viện và rủi ro tương thích
+## 10. FUNCTION LOAD REPLACE: Library Replacement and Compatibility Risks
 
-Khi thư viện đã tồn tại, `FUNCTION LOAD` với cùng tên library thường báo lỗi. Redis cung cấp:
+When a library already exists, `FUNCTION LOAD` with the same name fails. Redis provides:
 
 ```redis
 FUNCTION LOAD REPLACE function-code
 ```
 
-`REPLACE` thay thế thư viện có cùng tên theo cơ chế hỗ trợ của Redis. Điều này hữu ích để cập nhật logic, nhưng **không tự bảo đảm backward compatibility** cho những Java instance vẫn gọi tên function cũ.
+`REPLACE` overwrites the library sharing that name per Redis semantics. This is convenient for updates, but **does not automatically ensure backward compatibility** for Java instances still calling old functions.
 
-### Điều có thể sai khi thay nóng
+### What Can Go Wrong During a Hot Replace
 
 ```text
 Java instance v1     FCALL inventory_reserve_v1
                          |
                          v
-Redis library inventory_v1 được REPLACE
+Redis library inventory_v1 is REPLACED
                          |
-                         +-- callback cũ bị đổi ngữ nghĩa
-                         +-- callback cũ bị xóa
-                         +-- callback mới đòi thêm ARGV
+                         +-- old callback semantics changed
+                         +-- old callback removed
+                         +-- new callback expects extra ARGV
 
-Java v1 vẫn đang chạy -> lỗi hoặc diễn giải reply sai
+Java v1 still running -> errors or misinterprets reply
 ```
 
-Một thay đổi từ “trả số tồn kho mới” sang “trả mã trạng thái 0/1/2” dưới cùng tên `inventory_reserve_v1` có thể gây lỗi logic nghiêm trọng ở client cũ, ngay cả khi Redis nạp mã thành công.
+Changing from "return remaining stock" to "return status code 0/1/2" under the same name `inventory_reserve_v1` can break old clients silently or violently, even when Redis loaded the code cleanly.
 
-### Chiến lược an toàn hơn
+### Safer Strategy
 
-- **Giữ nguyên hợp đồng** của function đang được các client cũ sử dụng.
-- Khi thay đổi không tương thích, tạo **library/function mới**, chẳng hạn `inventory_v2`, `inventory_reserve_v2`.
-- Đảm bảo function names giữa các library **không trùng**.
-- Triển khai library mới trước, kiểm tra `FUNCTION LIST` và smoke test, sau đó chuyển Java traffic theo tỷ lệ.
-- Giữ v1 trong thời gian rollback; chỉ `FUNCTION DELETE inventory_v1` khi không còn consumer.
+- **Preserve the contract** of functions still used by active older clients.
+- For breaking changes, create a **new library/function**, e.g., `inventory_v2`, `inventory_reserve_v2`.
+- Keep function names **globally unique** across libraries.
+- Deploy the new library first, check `FUNCTION LIST` and smoke tests, then shift Java traffic gradually.
+- Keep v1 during the rollback window; run `FUNCTION DELETE inventory_v1` only when zero consumers remain.
 
-Không dùng `REPLACE` như một cách mặc định cho mọi lần release. Nếu library có nhiều hàm, thay thế library tác động đến **toàn bộ các hàm thuộc library**, không chỉ một callback.
+Do not default to `REPLACE` for every release. If a library holds multiple functions, replacing the library affects **all functions in that library**, not just a single callback.
 
-## 11. FUNCTION DELETE và FUNCTION FLUSH: giới hạn phạm vi thao tác
+## 11. FUNCTION DELETE and FUNCTION FLUSH: Operation Scope Limits
 
-Để gỡ **một thư viện**:
+To remove **one library**:
 
 ```redis
 FUNCTION DELETE inventory_v1
 ```
 
-Lệnh này xóa library và các function do library đó đăng ký. Sau khi xóa, mọi caller còn gọi `inventory_reserve_v1` hay `inventory_read_v1` sẽ nhận lỗi không tìm thấy function.
+This deletes the library and all functions registered by it. Afterward, any caller invoking `inventory_reserve_v1` or `inventory_read_v1` gets a function-not-found error.
 
-Để xóa **tất cả thư viện Functions**:
+To delete **all Function libraries**:
 
 ```redis
 FUNCTION FLUSH
 ```
 
-`FUNCTION FLUSH` là thao tác phá hủy trên phạm vi **toàn bộ Functions đang được nạp trên Redis server**, không phải “xóa cache của một function”. Một số phiên bản hỗ trợ các tùy chọn `ASYNC`/`SYNC`. Không chạy nó trên shared Redis production chỉ để cập nhật một library hoặc giải quyết lỗi thông thường.
+`FUNCTION FLUSH` is a destructive operation scoped to **all Functions loaded on the Redis server**, not "clear one function's cache." Some versions support `ASYNC`/`SYNC` options. Never run it on a shared production Redis just to update one library or troubleshoot routine bugs.
 
-**Quy trình trước khi xóa:**
+**Pre-deletion checklist:**
 
-1. Kiểm kê client/worker/job còn tham chiếu đến function.
-2. Xác nhận rollout phiên bản mới và khả năng rollback.
-3. Có bản backup source và kế hoạch khôi phục.
-4. Đảm bảo không còn lời gọi đang chạy hoặc sẽ gọi tên function cũ theo lịch.
-5. Chỉ dùng `FUNCTION DELETE` cho đúng library đã được phép gỡ.
+1. Inventory all clients, workers, and scheduled jobs referencing the function.
+2. Confirm the new version's rollout and rollback readiness.
+3. Have source backups and a restoration plan.
+4. Ensure no active or scheduled calls still target the old function name.
+5. Run `FUNCTION DELETE` only on the specific authorized library.
 
-Trong bài thực hành, hãy sử dụng tên thư viện `lab_...` riêng trên Redis thử nghiệm; không xóa những library thuộc ứng dụng hoặc worker khác.
+In labs, name your library `lab_...` on a test Redis; never delete libraries belonging to other apps or workers.
 
-## 12. FUNCTION DUMP và FUNCTION RESTORE: backup và di chuyển thư viện
+## 12. FUNCTION DUMP and FUNCTION RESTORE: Backing Up and Migrating Libraries
 
-Redis cung cấp cơ chế xuất/nhập trạng thái Functions:
+Redis provides export/import commands for Functions state:
 
 ```redis
 FUNCTION DUMP
 FUNCTION RESTORE serialized-value [FLUSH | APPEND | REPLACE]
 ```
 
-`FUNCTION DUMP` trả một **payload nhị phân** mô tả các library Functions được nạp, không phải văn bản Lua thuần hay riêng một function. Dùng client **binary-safe** để lưu payload, không dùng cách copy/paste text đã bị chuyển mã.
+`FUNCTION DUMP` returns a **binary payload** describing all loaded Function libraries—not plain Lua text and not a single function. Use a **binary-safe** client to save the payload rather than copying/pasting re-encoded text.
 
-`FUNCTION RESTORE` nhận lại blob đó và có những chính sách xử lý library đã tồn tại:
+`FUNCTION RESTORE` ingests that blob with policies for handling existing libraries:
 
-| Chế độ restore | Ý nghĩa vận hành |
+| Restore mode | Operational meaning |
 | --- | --- |
-| `APPEND` | Thêm library từ payload; xung đột tên với library đang có có thể làm restore thất bại. |
-| `REPLACE` | Cho phép thay thế các library trùng tên theo ngữ nghĩa lệnh. |
-| `FLUSH` | Dọn các library hiện tại trước khi khôi phục từ payload. **Rất rủi ro trên server dùng chung.** |
+| `APPEND` | Adds libraries from payload; name collisions with existing libraries cause restore to fail. |
+| `REPLACE` | Replaces colliding library names per command semantics. |
+| `FLUSH` | Clears all existing libraries before restoring from payload. **Very risky on shared servers.** |
 
-Các lựa chọn/default và tính tương thích payload cần được kiểm tra theo phiên bản Redis. Chỉ dùng `FLUSH` khi chủ đích khôi phục toàn bộ trạng thái Functions, đã chấp nhận xóa các library không thuộc payload.
+Verify options/defaults and payload compatibility against your Redis version. Use `FLUSH` only when intentionally restoring the full Functions state and accepting deletion of libraries outside the payload.
 
-### DUMP không phải một bản backup ứng dụng hoàn chỉnh
+### DUMP Is Not a Complete Application Backup
 
-- Nó không thay thế RDB/AOF backup của **dữ liệu Redis**.
-- Nếu function tham chiếu key như `stock:42`, backup thư viện **không chứa** giá trị tồn kho.
-- Backup chỉ hữu ích khi có cả nguồn library trong quản lý phiên bản, metadata release, checksum và quy trình khôi phục đã kiểm thử.
-- Restore trên môi trường có khác biệt engine/version/quyền có thể thất bại; phải thử restore ở môi trường tương thích trước.
+- It does not replace RDB/AOF backups of **Redis data**.
+- If a function references keys like `stock:42`, library backups **do not contain** stock values.
+- Backups are useful only alongside versioned library source, release metadata, checksums, and a tested restore procedure.
+- Restoring across differing engines, versions, or permissions can fail; test restoration in a compatible staging environment first.
 
-**Không** dùng đầu ra `FUNCTION DUMP` như một chuỗi UTF-8 rồi ghi qua serializer JSON mà không encode bytes phù hợp (ví dụ Base64 khi thật sự cần lưu trong JSON). Có thể dùng kết nối trả `byte[]`, lưu file nhị phân, xác minh checksum và khôi phục trên môi trường thử nghiệm.
+**Never** treat `FUNCTION DUMP` output as a UTF-8 string fed to a JSON serializer without binary encoding (e.g., Base64 if storing in JSON is truly needed). Use a binary-safe connection returning `byte[]`, write a binary file, verify its checksum, and test restoring on a test instance.
 
-## 13. Functions so với EVAL và EVALSHA
+## 13. Functions vs. EVAL and EVALSHA
 
-Redis hỗ trợ Lua script qua `EVAL`/`EVALSHA` từ trước Redis Functions. Hai mô hình cùng có khả năng chạy logic server-side, nhưng khác nhau về vòng đời:
+Redis supported Lua scripts via `EVAL`/`EVALSHA` before Redis Functions. Both run server-side logic, but differ in lifecycle:
 
-| Tiêu chí | EVAL / EVALSHA | Redis Functions |
+| Criterion | EVAL / EVALSHA | Redis Functions |
 | --- | --- | --- |
-| Đơn vị triển khai | Lua script được gửi hoặc tham chiếu qua SHA. | **Library** có tên và các callback đã đăng ký. |
-| Cách gọi | `EVAL script numkeys ...` hoặc `EVALSHA sha ...`. | `FCALL function numkeys ...`; chỉ đọc dùng `FCALL_RO`. |
-| Quản lý phiên bản | Ứng dụng thường quản lý nội dung/hash và cache scripts. | Có tên library/function; triển khai/replace/delete/backup. |
-| Khả năng còn sau restart | Script cache không nên được xem là kho mã bền vững; client có thể cần tải lại. | Function libraries là một phần trạng thái Redis, được persistence/replication theo cấu hình phù hợp. |
-| Nhiều function chung mã phụ trợ | Thường phải đóng gói script hoặc quản lý cache riêng. | Một library đăng ký nhiều hàm, có thể dùng helper trong nguồn. |
-| Tương thích | Hữu ích với Redis cũ chưa có Functions. | Cần Redis 7+ có Functions. |
-| Chi phí CPU/blocking | Có thể chặn Redis nếu script quá nặng. | Cũng có thể chặn Redis nếu function quá nặng. |
+| Deployment unit | Lua script sent or referenced by SHA. | Named **library** with registered callbacks. |
+| Invocation | `EVAL script numkeys ...` or `EVALSHA sha ...`. | `FCALL function numkeys ...`; reads use `FCALL_RO`. |
+| Versioning | App manages body/hash and script cache. | Named library/function; load/replace/delete/dump. |
+| Persistence across restart | Script cache must not be treated as durable code storage; clients may need to reload. | Function libraries are part of Redis state, persisted/replicated per configuration. |
+| Multiple functions sharing helpers | Often requires bundling scripts or separate cache handling. | One library registers multiple functions and shares local helpers. |
+| Compatibility | Useful on older Redis lacking Functions. | Requires Redis 7+ with Functions. |
+| CPU/blocking cost | Blocks Redis if script is heavy. | Also blocks Redis if function is heavy. |
 
-**Không kết luận Functions luôn nhanh hơn EVAL** trong mọi benchmark. Cả hai cùng chạy logic server-side; lợi ích nổi bật của Functions là **quản lý mã/lifecycle**. Chọn theo khả năng server, nhu cầu deployment và quy tắc vận hành, sau đó đo latency thật.
+**Do not conclude Functions are always faster than EVAL** in benchmarks. Both run the same server-side Lua engine; Functions' standout benefit is **code/lifecycle management**. Pick based on server support, deployment workflow, and operational rules, then measure real latency.
 
-## 14. Tính nguyên tử không đồng nghĩa rollback
+## 14. Atomicity Does Not Equal Rollback
 
-Một function là một đơn vị thực thi Redis không có lệnh của client khác chen vào giữa các lệnh nó đang chạy theo mô hình thực thi chuẩn. Đây là lợi ích lớn khi cần kiểm tra dữ liệu rồi ghi.
+A function runs as a Redis execution unit without commands from other clients interleaving between its internal commands under normal execution. This is a major advantage for check-then-write logic.
 
-Nhưng **Redis Functions không cung cấp rollback tự động** nếu callback đã chạy một số lệnh ghi rồi gặp lỗi runtime.
+However, **Redis Functions provide no automatic rollback** if a callback executes writes and then hits a runtime error.
 
-Ví dụ function **không nên dùng**:
+Function **to avoid**:
 
 ```lua
 redis.register_function('bad_transfer_v1', function(keys, args)
-    redis.call('DECRBY', keys[1], 10)  -- Đã thay đổi dữ liệu.
-    redis.call('LPUSH', keys[2], 'event')  -- Có thể WRONGTYPE.
+    redis.call('DECRBY', keys[1], 10)  -- Data already mutated.
+    redis.call('LPUSH', keys[2], 'event')  -- May fail with WRONGTYPE.
     return 1
 end)
 ```
 
-Nếu `LPUSH` lỗi vì key thứ hai đang là String, phần `DECRBY` trước đó **không tự đảo ngược**. Redis script/function có tính nguyên tử về **thứ tự thực thi và tính xen kẽ**, không phải giao dịch ACID có rollback từng thay đổi như SQL.
+If `LPUSH` errors because the second key is a String, the earlier `DECRBY` **is not undone**. Redis scripts/functions are atomic in **execution ordering and non-interleaving**, not SQL-style ACID transactions with per-change rollback.
 
-Thiết kế đúng:
+Proper design:
 
-1. Kiểm tra số lượng tham số và kiểu dữ liệu **trước khi ghi**.
-2. Xác minh quyền/điều kiện nghiệp vụ và trạng thái tồn tại cần thiết.
-3. Thực hiện các bước ghi theo thứ tự giảm rủi ro lỗi.
-4. Nếu một invariant đòi rollback nhiều nguồn dữ liệu, chuyển sang thiết kế transaction/source-of-truth/outbox phù hợp.
-5. Không gọi `redis.pcall` để che mọi lỗi rồi báo thành công; nó chỉ giúp xử lý reply lỗi có kiểm soát, không hoàn tác lệnh trước.
+1. Check argument counts and data types **before writing**.
+2. Verify permissions, business rules, and required key existence.
+3. Order writes to minimize error exposure.
+4. If an invariant demands rollback across data stores, use a proper transaction/source-of-truth/outbox design.
+5. Never use `redis.pcall` to hide all errors and report success; it only enables controlled error handling, not undoing prior commands.
 
-Khi function hoạt động với nhiều key, cần tính đến Redis Cluster, khả năng key thay đổi do expire giữa các request, và hậu quả của timeout của client.
+When a function touches multiple keys, account for Redis Cluster, keys expiring between requests, and client timeouts.
 
-## 15. Thời gian chạy, FUNCTION KILL và xử lý timeout
+## 15. Runtime Limits, FUNCTION KILL, and Timeout Handling
 
-Function chạy quá lâu có thể làm Redis chậm hoặc tạm thời không đáp ứng các lệnh khác. Giới hạn thực thi của Lua và cơ chế xử lý busy/timeout được Redis cấu hình theo phiên bản và triển khai.
+Long-running functions slow Redis down or temporarily block other commands. Lua execution thresholds and busy/timeout handling depend on Redis version and deployment config.
 
 ```redis
 FUNCTION STATS
 FUNCTION KILL
 ```
 
-`FUNCTION KILL` được thiết kế để dừng một function đang chạy trong **những điều kiện an toàn**: nếu function đã thực hiện thao tác ghi, Redis thường **không cho dừng** theo cách có thể để lại trạng thái đã ghi một phần. Vì vậy, không nên dựa vào `FUNCTION KILL` như một “công tắc rollback”.
+`FUNCTION KILL` is designed to halt a running function under **safe conditions**: if the function has already executed write commands, Redis generally **refuses to stop it** to avoid leaving partial writes. Therefore, never treat `FUNCTION KILL` as a "rollback switch."
 
-### Ba loại timeout cần phân biệt
+### Three Types of Timeouts to Distinguish
 
-| Timeout | Tác dụng | Không được suy diễn |
+| Timeout | Effect | What must NOT be inferred |
 | --- | --- | --- |
-| **Java command timeout** | Client dừng chờ phản hồi. | Không chứng minh Redis chưa thực hiện `FCALL`. |
-| **Server script/function time limit** | Phát hiện quá thời gian/busy theo cấu hình. | Không tương đương rollback của các lệnh đã chạy. |
-| **Deadline nghiệp vụ** | Giới hạn toàn bộ workflow, gồm retry, network và các tác vụ khác. | Không được cộng dồn retry vô hạn vì còn function trên server. |
+| **Java command timeout** | Client stops waiting for reply. | Does not prove Redis failed to execute `FCALL`. |
+| **Server script/function time limit** | Detects long execution/`BUSY` per config. | Not equivalent to rolling back executed commands. |
+| **Business deadline** | Caps whole workflow including retries, network, and other steps. | Must not pile up unbounded retries while the server function runs. |
 
-Ví dụ, nếu `FCALL inventory_reserve_v1 ... 3` đã giảm kho nhưng Java mất kết nối trước khi nhận reply, gửi lại nguyên `FCALL` sẽ **có thể giảm kho lần thứ hai**. Function nguyên tử **không tự idempotent**. Với nghiệp vụ quan trọng, cần `operationId`, receipt/dedup được cập nhật trong một thiết kế nguyên tử, hoặc một nguồn dữ liệu chính có ràng buộc duy nhất và quy trình đối soát.
+For instance, if `FCALL inventory_reserve_v1 ... 3` already decremented stock yet Java dropped connection before receiving the reply, resending the exact `FCALL` **will deduct stock a second time**. An atomic function **is not automatically idempotent**. Critical flows need an `operationId`, atomic receipt/dedup tracking, or an authoritative store with unique constraints and reconciliation.
 
-Không giữ logic vòng lặp vô hạn, quét toàn keyspace, parse payload khổng lồ hoặc tính toán mô hình AI trong Redis Function. Ưu tiên hàm **ngắn, có giới hạn công việc rõ ràng** và kiểm soát kích thước input.
+Never put infinite loops, full keyspace scans, giant payload parsing, or AI model inference inside a Redis Function. Prefer **short functions with bounded work** and validated input sizes.
 
-## 16. Redis Cluster và quy tắc khai báo key
+## 16. Redis Cluster and Key Declaration Rules
 
-Redis Cluster định tuyến theo **hash slot của key**. Với `FCALL` nhiều key, các key cần tuân thủ quy tắc slot của deployment; trong trường hợp Redis Cluster tiêu chuẩn, các key dùng trong cùng function nhiều key nên thuộc **cùng hash slot**, trừ khi một khả năng/flag được hỗ trợ có quy tắc riêng đã được kiểm tra.
+Redis Cluster routes commands by **key hash slot**. For multi-key `FCALL`, keys must obey the deployment's slot rules; in standard Redis Cluster, all keys touched in a single multi-key function must reside in **the same hash slot**, unless a supported capability/flag explicitly defines otherwise.
 
-Ví dụ:
+Example:
 
 ```text
 inventory:{sku42}:stock
 inventory:{sku42}:receipt:req-abc
 ```
 
-Cả hai key có hash tag `{sku42}` nên cùng slot. Một function được thiết kế xử lý tồn kho và receipt có thể nhận:
+Both keys share hash tag `{sku42}`, placing them in the same slot. A function updating stock and receipt can take:
 
 ```redis
 FCALL inventory_reserve_with_receipt_v2 2 inventory:{sku42}:stock inventory:{sku42}:receipt:req-abc 3
 ```
 
-**Lưu ý:** `inventory_reserve_with_receipt_v2` trong ví dụ chỉ là một **tên thiết kế giả định**, không được đăng ký trong library `inventory_v1` ở mục 4; lệnh này chỉ dùng để giải thích cấu trúc key và `numkeys=2`, không thể chạy trước khi triển khai function v2 tương ứng.
+**Note:** `inventory_reserve_with_receipt_v2` here is purely a **hypothetical design name**, not registered in Section 4's `inventory_v1` library; this command illustrates key structure and `numkeys=2`, and cannot run without deploying the corresponding v2 function.
 
-Không tạo key mới bằng cách ghép tenant/user ID không kiểm soát trong Lua rồi chỉ khai báo một key ở `FCALL`. Danh sách key phải được cung cấp rõ từ caller; ứng dụng cần chuẩn hóa namespace và kiểm tra quyền tenant.
+Do not synthesize new keys by concatenating unchecked tenant/user IDs in Lua while declaring only one key in `FCALL`. Key lists must be supplied explicitly by the caller; apps must normalize namespaces and validate tenant permissions.
 
-**Đánh đổi của hash tag:** nếu gom mọi item vào `{all}`, toàn bộ key rơi vào một slot, có thể tạo hot shard. Thiết kế tag theo đơn vị nghiệp vụ thực sự phải được cập nhật nguyên tử, không phải theo cách “cho tiện gọi function” mà phá phân phối tải.
+**Hash tag trade-off:** putting all items into `{all}` routes every key to one slot, creating a hot shard. Scope tags to the business entity that genuinely requires atomic updates, not "for convenience" at the expense of load distribution.
 
-Không coi khả năng replication/cluster-awareness của Functions là bằng chứng mọi function đều chạy được trên mọi node. Dùng client cluster-aware, kiểm tra slot, ACL, role primary/replica và trạng thái function libraries trên các node sau deploy/failover.
+Do not treat Functions' replication/cluster capabilities as proof that every function automatically works on every node. Use cluster-aware clients and verify slots, ACLs, primary/replica roles, and function library state across nodes after deploys and failovers.
 
-## 17. Java: gọi FCALL với Jedis theo contract
+## 17. Java: Calling FCALL with Jedis by Contract
 
-Ví dụ sử dụng Jedis ở phiên bản có API `fcall`. **Giả định library `inventory_v1` đã được nạp bởi bước triển khai**; application không nên `FUNCTION LOAD` ở mọi request.
+Example using a Jedis version with the `fcall` API. **Assumes `inventory_v1` was already loaded during deployment**; applications should not run `FUNCTION LOAD` on every request.
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -503,7 +503,7 @@ public class RedisFunctionsInventoryExample {
     public static void main(String[] args) {
         try (Jedis jedis = new Jedis("localhost", 6379)) {
             String key = "lab:inventory:java-demo";
-            jedis.set(key, "8"); // Chuẩn bị dữ liệu thử nghiệm.
+            jedis.set(key, "8"); // Set up test data.
 
             Object stockBefore = jedis.fcall(
                     "inventory_read_v1",
@@ -531,137 +531,137 @@ public class RedisFunctionsInventoryExample {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- Danh sách keys từ `List.of(key)` tương ứng `numkeys = 1`; danh sách args là số lượng hoặc rỗng.
-- `inventory_read_v1` được khai báo `no-writes` nhưng ví dụ gọi bằng `fcall` cho API phổ biến; khi client hỗ trợ `FCALL_RO`, nên dùng biến thể chỉ đọc cho truy vấn này.
-- Reply của `inventory_reserve_v1` là giá trị số kho còn lại hoặc `0` khi không đủ hàng theo hợp đồng ví dụ. Java phải phân biệt kiểu reply thực tế của client và không đoán theo chuỗi JSON.
-- Nếu library chưa được nạp, `fcall` báo lỗi; client **không** tự tải mã từ classpath.
+- `List.of(key)` sets `numkeys = 1`; the args list passes the quantity or is empty.
+- `inventory_read_v1` is declared `no-writes`, though the example calls `fcall` for broad API familiarity; when your client supports `FCALL_RO`, prefer the read-only variant for read queries.
+- `inventory_reserve_v1` returns the remaining stock or `0` on insufficient inventory per the example contract. Java must inspect the actual client reply type rather than guessing JSON strings.
+- If the library has not been loaded yet, `fcall` throws an error; the client **does not** load code from the classpath automatically.
 
-API Jedis, chữ ký phương thức và cơ chế read-only có thể thay đổi theo phiên bản; đối chiếu dependency được khóa của dự án. Với Lettuce cũng vậy, chọn API Functions phù hợp với phiên bản; không tự tưởng tượng một phương thức `functionLoad` hoặc `fcallReadonly` có cùng tên và chữ ký trên mọi release.
+Jedis APIs, method signatures, and read-only support can differ across versions; verify against your project's pinned dependency. The same applies to Lettuce: pick Functions APIs matching your version rather than assuming `functionLoad` or `fcallReadonly` shares identical signatures across releases.
 
-### Quy trình ứng dụng production
+### Production Application Practices
 
-- Tái sử dụng client/pool theo cấu hình, không tạo kết nối mới cho mỗi HTTP request.
-- Cấp quyền app để `FCALL` và chỉ những key cần thiết; tách quyền deploy `FUNCTION LOAD/DELETE`.
-- Đặt command timeout, deadline tổng và retry có điều kiện. **Không retry mù** lệnh ghi có kết quả chưa rõ.
-- Ghi metrics theo `functionName`, `libraryVersion`, thời gian gọi, loại lỗi; tránh log payload/ID nhạy cảm.
-- Khi rollout, đảm bảo function/library được nạp **trước khi** Java bắt đầu gọi bản mới; chuẩn bị cách rollback.
+- Reuse configured clients/pools rather than opening new connections per HTTP request.
+- Grant apps permission for `FCALL` and required keys only; isolate `FUNCTION LOAD/DELETE` deploy privileges.
+- Enforce command timeouts, overall deadlines, and conditional retries. **Never blindly retry** write commands with unknown outcomes.
+- Emit metrics by `functionName`, `libraryVersion`, duration, and error class; avoid logging sensitive payloads/IDs.
+- During rollouts, ensure the function/library is loaded **before** Java starts calling the new version, with a rollback path ready.
 
-## 18. Quy trình phát hành, kiểm tra và rollback thư viện
+## 18. Release, Verification, and Library Rollback Process
 
-Một quy trình tiêu chuẩn có thể gồm những bước sau.
+A standard process includes the following steps.
 
-### Bước 1 — Định nghĩa hợp đồng
+### Step 1 — Define the Contract
 
-Với mỗi function, ghi rõ:
+Document for every function:
 
-| Thuộc tính | Ví dụ `inventory_reserve_v1` |
+| Attribute | Example `inventory_reserve_v1` |
 | --- | --- |
 | Function name | `inventory_reserve_v1` |
 | Library name | `inventory_v1` |
-| Số key | 1 |
-| Ý nghĩa KEYS | `KEYS[1]`: tồn kho của một SKU |
-| Ý nghĩa ARGV | `ARGV[1]`: số nguyên dương cần giữ chỗ |
-| Kết quả | Số còn lại; `0` khi không đủ hàng |
-| Điều kiện lỗi | Sai tham số, key kiểu sai, số kho không hợp lệ |
-| Read/write | Có ghi nếu đủ hàng |
-| Idempotency | Chưa có; không retry mù sau timeout |
-| Redis tối thiểu | Redis 7+ có Functions |
+| Key count | 1 |
+| Meaning of `KEYS` | `KEYS[1]`: stock for one SKU |
+| Meaning of `ARGV` | `ARGV[1]`: positive integer to reserve |
+| Result | Remaining stock; `0` if insufficient |
+| Error conditions | Bad arguments, wrong key type, invalid stock value |
+| Read/write | Writes if stock is sufficient |
+| Idempotency | Not included; avoid blind retries after timeout |
+| Minimum Redis | Redis 7+ with Functions |
 
-### Bước 2 — Kiểm thử trước triển khai
+### Step 2 — Pre-Deployment Testing
 
-- Parse/validate source và chạy smoke test trên Redis thử nghiệm tương thích.
-- Thử args thiếu/thừa, số 0/âm, số không hợp lệ, key không tồn tại, WRONGTYPE.
-- Gọi đồng thời để xác minh invariant không bị vi phạm khi nhiều client cạnh tranh.
-- Kiểm tra không có bước ghi trước lỗi có thể tránh; xem giới hạn và thời gian thực thi.
-- Kiểm tra quyền `FCALL` của app và việc app **không** có quyền quản trị library khi không cần.
+- Parse/validate source and run smoke tests on a compatible test Redis.
+- Test missing/extra args, 0/negative/invalid numbers, missing keys, and `WRONGTYPE`.
+- Test concurrent calls to confirm invariants hold under contention.
+- Verify no writes occur before avoidable validation errors; check execution bounds and duration.
+- Verify the app account has `FCALL` permission and **lacks** library admin rights when unnecessary.
 
-### Bước 3 — Nạp và xác nhận
+### Step 3 — Load and Verify
 
 ```redis
 FUNCTION LIST LIBRARYNAME inventory_v2
 ```
 
-Nếu v2 chưa tồn tại, nạp source v2 đã review bằng `FUNCTION LOAD`; sau đó:
+If v2 is not loaded yet, load the reviewed v2 source with `FUNCTION LOAD`, then run:
 
 ```redis
 FUNCTION LIST LIBRARYNAME inventory_v2 WITHCODE
 FUNCTION STATS
 ```
 
-Không tự động `FUNCTION LOAD REPLACE` nếu đang có v2 trong môi trường và chưa xác định release ID. Với library cần rollback nhanh, giữ v1 đang hoạt động và có thể gọi được.
+Do not automatically run `FUNCTION LOAD REPLACE` if v2 already exists without checking the release ID. For libraries requiring fast rollback, keep v1 loaded and callable.
 
-### Bước 4 — Chuyển lưu lượng theo phiên bản
+### Step 4 — Shift Traffic by Version
 
 ```text
 Deploy library inventory_v2
          |
          v
-Smoke test FCALL trên key test
+Smoke test FCALL on test key
          |
          v
-Java 1% -> 10% -> 50% -> 100% gọi function v2
+Java 1% -> 10% -> 50% -> 100% calling v2 function
          |
          v
-Theo dõi error, p95/p99, keys, retry, bất biến dữ liệu
+Monitor errors, p95/p99, keys, retries, data invariants
          |
-         +-- Vi phạm ngưỡng: dừng rollout, quay lại v1
+         +-- Threshold breached: halt rollout, revert to v1
          |
-         +-- Ổn định: giữ thời gian rollback, rồi gỡ v1 có kiểm soát
+         +-- Stable: hold during rollback window, then delete v1 carefully
 ```
 
-Đừng coi thành công của một lần `FUNCTION LOAD` là đủ: function mới có thể gọi được nhưng **trả dữ liệu khác hợp đồng Java**. Cần kiểm tra cả reply, trạng thái key sau gọi, TTL và logic điều kiện nghiệp vụ.
+Do not consider a single `FUNCTION LOAD` success enough: the new function might run cleanly yet **return data incompatible with Java's contract**. Check replies, resulting key state, TTLs, and business branch logic.
 
-### Bước 5 — Rollback, dọn dẹp
+### Step 5 — Rollback and Cleanup
 
-Rollback chỉ an toàn khi dữ liệu do function v2 ghi còn tương thích với function/client v1. Nếu v2 thay đổi schema hoặc tạo key mới, rollback có thể cần migration ngược, dual-read hoặc kế hoạch chuyển trạng thái riêng.
+Rollback is safe only when data written by v2 remains compatible with v1 functions and clients. If v2 altered schemas or created new keys, rollback may need reverse migration, dual-reads, or a dedicated state-transition plan.
 
-Sau khi chắc mọi client cũ đã rời:
+Once you are sure all old clients are gone:
 
 ```redis
 FUNCTION DELETE inventory_v1
 ```
 
-Không gỡ library dựa trên giả định “không thấy call vài phút”: job nền, scheduler hoặc ứng dụng ở region khác có thể còn dùng. Xem metrics, dependency inventory và thời gian giữ khả năng rollback.
+Do not remove a library solely because "no calls were seen for a few minutes": background jobs, schedulers, or apps in other regions may still use it. Check metrics, dependency inventories, and rollback retention windows.
 
-## 19. Lỗi thường gặp và cách chẩn đoán
+## 19. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Troubleshooting |
 | --- | --- | --- |
-| `unknown command FUNCTION` | Server cũ/không hỗ trợ Functions. | Kiểm tra `INFO server` và capability. |
-| `FUNCTION LOAD` thất bại khi mã hợp lệ Lua thông thường. | Thiếu shebang `#!lua name=...` hoặc callback chưa đăng ký đúng. | Kiểm tra đầu source và `redis.register_function`. |
-| Nạp báo library đã tồn tại. | Đã load cùng tên. | Dùng library version mới hoặc `REPLACE` được phép, không xóa bừa. |
-| Nạp báo function trùng tên. | Tên function mang phạm vi toàn cục. | Đặt tên hàm duy nhất theo sản phẩm/phiên bản. |
-| `FCALL` báo không tìm thấy function. | Library chưa nạp ở deployment hiện tại hoặc đã bị xóa/thay. | `FUNCTION LIST`, kiểm tra rollout/endpoint. |
-| Function nhận sai key/args. | `numkeys` bị đếm sai. | Kiểm tra hợp đồng KEYS/ARGV và số tham số. |
-| `FCALL_RO` từ chối function. | Function có ghi hoặc chưa khai báo `no-writes`. | Phân loại callback rõ; không lách cơ chế read-only. |
-| `FCALL` bị `CROSSSLOT`. | Key dùng cùng function nằm ở các slot khác nhau. | Thiết kế hash tag có chủ đích. |
-| Function trả lỗi sau khi đã giảm số. | Lệnh ghi trước đó chạy, lỗi runtime không rollback. | Validate trước khi ghi, kiểm tra và đối soát dữ liệu. |
-| Java timeout nhưng số kho đã thay đổi. | Lệnh được chạy, reply bị mất/trễ. | Không retry mù; cần idempotency và trạng thái đối soát. |
-| `FUNCTION LIST WITHCODE` hiển thị phiên bản mã không mong đợi. | `REPLACE` hoặc deploy thủ công đã thay library. | So sánh source checksum với release được duyệt. |
-| `FUNCTION DUMP` bị hỏng khi lưu qua text. | Payload là nhị phân. | Dùng byte-safe client/file và checksum. |
-| `FUNCTION RESTORE FLUSH` làm mất library khác. | Chế độ FLUSH xóa toàn bộ thư viện hiện tại. | Không dùng trong shared production nếu chưa có kế hoạch restore đầy đủ. |
-| `FUNCTION DELETE` làm app lỗi sau deploy. | Client cũ còn gọi tên function thuộc library đã gỡ. | Expand–migrate–contract cho library và callers. |
-| Function chạy lâu khiến Redis trả BUSY. | Logic không giới hạn, vòng lặp/tác vụ CPU nặng. | Giới hạn công việc, xem `FUNCTION STATS`, cảnh báo latency. |
-| Replica không phục vụ `FCALL_RO`. | Chưa có thư viện/cấu hình/ACL/định tuyến phù hợp. | Kiểm tra replication, role, flags và khả năng read-only. |
+| `unknown command FUNCTION` | Server too old or Functions disabled. | Check `INFO server` and capabilities. |
+| `FUNCTION LOAD` fails on valid plain Lua. | Missing `#!lua name=...` shebang or invalid `redis.register_function`. | Inspect header and registrations. |
+| Load reports library already exists. | Same library name already loaded. | Use new versioned library or authorized `REPLACE`; do not delete recklessly. |
+| Load reports duplicate function name. | Function names are globally scoped. | Use unique names per product/version. |
+| `FCALL` reports function not found. | Library not loaded on current deployment or deleted/replaced. | Check `FUNCTION LIST`, rollout, and target endpoint. |
+| Function receives wrong keys/args. | Wrong `numkeys` count. | Check `KEYS`/`ARGV` contract and arg counts. |
+| `FCALL_RO` rejects function. | Function writes or lacks `no-writes`. | Classify callbacks accurately; never bypass read-only checks. |
+| `FCALL` fails with `CROSSSLOT`. | Keys in one function sit in different slots. | Design intentional hash tags. |
+| Function errors after decrementing stock. | Earlier write succeeded; runtime errors do not roll back. | Validate before writing; inspect and reconcile data. |
+| Java times out yet stock changed. | Command ran, reply lost/delayed. | Never retry blindly; use idempotency and state reconciliation. |
+| `FUNCTION LIST WITHCODE` shows unexpected code. | `REPLACE` or manual deploy altered library. | Compare source checksum against approved release. |
+| `FUNCTION DUMP` corrupted when saved as text. | Payload is binary. | Use binary-safe clients/files and checksums. |
+| `FUNCTION RESTORE FLUSH` wiped other libraries. | `FLUSH` removes all existing libraries. | Never run in shared production without a full restore plan. |
+| `FUNCTION DELETE` broke apps after deploy. | Old clients still called deleted library's function. | Follow expand–migrate–contract for libraries and callers. |
+| Long function causes Redis `BUSY`. | Unbounded logic, heavy loops/CPU work. | Bound work, check `FUNCTION STATS`, set latency alerts. |
+| Replica refuses `FCALL_RO`. | Missing library/config/ACL/routing setup. | Check replication, role, flags, and read-only settings. |
 
-## 20. Bài thực hành trên Redis thử nghiệm
+## 20. Hands-On Practice on Test Redis
 
-Không chạy `FUNCTION FLUSH` trên server dùng chung. Tạo thư viện có tên riêng `lab_inventory_v1` nếu môi trường đã có các library của ứng dụng khác; khi đổi tên library trong mã, giữ tên function phù hợp và duy nhất.
+Never run `FUNCTION FLUSH` on a shared server. Give your library a distinct name `lab_inventory_v1` if other apps' libraries exist; when renaming the library in code, keep function names unique and descriptive.
 
-### Bài A — Nạp và gọi library
+### Exercise A — Load and Call a Library
 
-1. Viết thư viện như mục 4 nhưng đổi tên library thành `lab_inventory_v1`, tên hàm thành `lab_inventory_read_v1` và `lab_inventory_reserve_v1` để tránh trùng.
-2. Nạp source bằng `FUNCTION LOAD` trên Redis thử nghiệm.
-3. Gọi `FUNCTION LIST LIBRARYNAME lab_inventory_v1 WITHCODE` để xác minh.
-4. `SET lab:stock:42 10`; gọi `FCALL lab_inventory_reserve_v1 1 lab:stock:42 4`.
-5. Kiểm tra `GET lab:stock:42`; kỳ vọng `6`.
-6. Thử đặt 8 khi còn 6; kỳ vọng bị từ chối và tồn kho **không đổi**.
+1. Write the library from Section 4, renaming the library to `lab_inventory_v1` and functions to `lab_inventory_read_v1` and `lab_inventory_reserve_v1` to avoid collisions.
+2. Load the source using `FUNCTION LOAD` on a test Redis.
+3. Run `FUNCTION LIST LIBRARYNAME lab_inventory_v1 WITHCODE` to verify.
+4. Run `SET lab:stock:42 10`; call `FCALL lab_inventory_reserve_v1 1 lab:stock:42 4`.
+5. Check `GET lab:stock:42`; expect `6`.
+6. Try reserving 8 when 6 remain; expect rejection and stock **unchanged**.
 
-### Bài B — Kiểm tra key/args và no-writes
+### Exercise B — Testing Keys/Args and `no-writes`
 
-Với library mẫu đã nạp, thử:
+With the sample library loaded, run:
 
 ```redis
 FCALL_RO lab_inventory_read_v1 1 lab:stock:42
@@ -669,57 +669,57 @@ FCALL lab_inventory_reserve_v1 1 lab:stock:42 -1
 FCALL lab_inventory_reserve_v1 0 lab:stock:42 1
 ```
 
-Giải thích vì sao lệnh đầu thuộc nhóm đọc; lệnh thứ hai bị từ chối vì amount âm; lệnh thứ ba **không khai báo key** và callback có thể trả lỗi khi xử lý KEYS. Tên key không được chuyển sang ARGV nhằm né ràng buộc định tuyến.
+Explain why the first belongs to read-only calls; the second is rejected for negative amount; and the third **declares zero keys**, causing the callback to return an error when inspecting `KEYS`. Key names must never move into `ARGV` to dodge routing constraints.
 
-### Bài C — Triển khai library phiên bản mới
+### Exercise C — Deploying a New Library Version
 
-Tạo library `lab_inventory_v2` với tên function khác `lab_inventory_reserve_v2`, bổ sung tham số `operationId` trên hợp đồng mới. Viết bảng contract cho cả v1/v2; thiết kế cách nạp v2 trước, chuyển caller, đo lỗi và rollback. Không tự tuyên bố đã đạt exactly-once chỉ vì v2 nhận được `operationId`: cần chứng minh receipt/dedup và thao tác giảm hàng được phối hợp an toàn.
+Create library `lab_inventory_v2` with a distinct function name `lab_inventory_reserve_v2`, adding an `operationId` parameter to the new contract. Write contract tables for v1/v2; plan loading v2 first, migrating callers, monitoring errors, and rolling back. Never claim v2 achieves exactly-once solely because it accepts `operationId`: you must verify receipt/dedup storage coordinates safely with stock deduction.
 
-### Bài D — DUMP/RESTORE trên môi trường cách ly
+### Exercise D — DUMP/RESTORE in an Isolated Environment
 
-1. Gọi `FUNCTION DUMP` bằng client binary-safe; lưu blob và checksum.
-2. Trên **Redis thử nghiệm khác, không có dữ liệu cần giữ**, restore payload theo chế độ được phép.
-3. Kiểm tra `FUNCTION LIST` và smoke test `FCALL`.
-4. Giải thích vì sao restore function source không khôi phục `lab:stock:42` nếu dữ liệu key chưa được backup riêng.
-5. Phân biệt `APPEND`, `REPLACE`, `FLUSH`; chỉ ra chế độ nào có thể xóa library khác.
+1. Call `FUNCTION DUMP` with a binary-safe client; save the blob and its checksum.
+2. On **another test Redis with no data to preserve**, restore the payload under an allowed mode.
+3. Verify with `FUNCTION LIST` and smoke-test `FCALL`.
+4. Explain why restoring function source does not restore `lab:stock:42` unless key data was backed up separately.
+5. Distinguish `APPEND`, `REPLACE`, and `FLUSH`; identify which mode can wipe other libraries.
 
-### Bài E — Lỗi runtime, timeout và Redis Cluster
+### Exercise E — Runtime Errors, Timeouts, and Redis Cluster
 
-Cho một function giả định gọi `DECRBY` trên key kho rồi `LPUSH` vào key đang là String:
+Given a hypothetical function calling `DECRBY` on a stock key then `LPUSH` on a String key:
 
-1. Vì sao lệnh thứ hai lỗi nhưng thay đổi tồn kho trước đó không tự rollback?
-2. Nếu Java timeout khi `FCALL`, có an toàn khi gửi lại lời gọi không?
-3. Chọn hash tag nào cho key tồn kho và receipt của cùng SKU?
-4. Vì sao không nên đặt tất cả SKU vào một hash tag `{all}`?
-5. Nêu biện pháp quan sát `FCALL` latency, BUSY, tỉ lệ lỗi và version mismatch.
+1. Why does the second command fail without rolling back the earlier stock change?
+2. If Java times out during `FCALL`, is it safe to resend the call?
+3. What hash tag should be used for the stock key and receipt key of the same SKU?
+4. Why should all SKUs not share a single `{all}` hash tag?
+5. List ways to monitor `FCALL` latency, `BUSY`, error rates, and version mismatches.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Redis Functions xuất hiện từ phiên bản Redis nào?
-2. Library và function khác nhau về vòng đời, tên gọi và cách gọi như thế nào?
-3. Dòng `#!lua name=inventory_v1` có tác dụng gì?
-4. Vì sao `redis.register_function` phải được thực hiện khi nạp library?
-5. `FCALL func 2 keyA keyB arg1` ánh xạ KEYS và ARGV ra sao?
-6. Vì sao không nên giấu key trong ARGV?
-7. Cờ `no-writes` và `FCALL_RO` có quan hệ gì?
-8. `FUNCTION LIST WITHCODE` giúp kiểm tra điều gì, có rủi ro gì nếu mã chứa bí mật?
-9. Khi nào cần `FUNCTION LOAD REPLACE`, và vì sao đổi contract của callback cũ là nguy hiểm?
-10. `FUNCTION DELETE` và `FUNCTION FLUSH` khác nhau như thế nào?
-11. Payload `FUNCTION DUMP` có phải file Lua dạng text không? Nó có chứa dữ liệu của các key ứng dụng không?
-12. Vì sao Redis Functions thường giúp triển khai ổn định hơn việc dựa hoàn toàn vào script cache của `EVALSHA`?
-13. Function gặp runtime error sau một lệnh ghi có tự rollback lệnh đó không?
-14. Vì sao command timeout của Java không chứng minh `FCALL` đã thất bại về mặt ghi?
-15. Điều kiện hash slot quan trọng thế nào khi `FCALL` dùng nhiều key?
-16. Tại sao idempotency vẫn cần thiết cho function có hiệu ứng ghi?
-17. Khi nào library v1 có thể được gỡ sau khi v2 đã deploy?
+1. Which Redis version introduced Redis Functions?
+2. How do a library and a function differ in lifecycle, naming, and invocation?
+3. What does the line `#!lua name=inventory_v1` do?
+4. Why must `redis.register_function` execute when loading a library?
+5. How does `FCALL func 2 keyA keyB arg1` map `KEYS` and `ARGV`?
+6. Why should keys never be hidden in `ARGV`?
+7. How are the `no-writes` flag and `FCALL_RO` related?
+8. What does `FUNCTION LIST WITHCODE` inspect, and what risk arises if secrets are embedded in code?
+9. When is `FUNCTION LOAD REPLACE` used, and why is changing an old callback's contract dangerous?
+10. How do `FUNCTION DELETE` and `FUNCTION FLUSH` differ?
+11. Is `FUNCTION DUMP`'s payload a plain Lua text file? Does it contain application key data?
+12. Why do Redis Functions typically deploy more reliably than relying solely on `EVALSHA`'s script cache?
+13. If a Function hits a runtime error after a write, does it roll back that write?
+14. Why doesn't a Java command timeout prove `FCALL` failed to write?
+15. Why do hash-slot constraints matter when `FCALL` uses multiple keys?
+16. Why is idempotency still needed for write-performing functions?
+17. When can a v1 library be deleted after v2 is deployed?
 
-## 21. Tổng kết
+## 21. Summary
 
-**Redis Functions** biến logic server-side từ những đoạn Lua gọi theo script thành **các library được đặt tên, có hàm đăng ký và vòng đời quản lý**. Viết nguồn với `#!lua name=...`, đăng ký bằng `redis.register_function`, nạp qua `FUNCTION LOAD`, gọi qua `FCALL` hoặc `FCALL_RO`, quan sát bằng `FUNCTION LIST`/`FUNCTION STATS`. Khi cần backup hoặc di chuyển, có `FUNCTION DUMP`/`FUNCTION RESTORE`; khi cần cập nhật hoặc gỡ, dùng versioned library, `REPLACE` hoặc `FUNCTION DELETE` theo quy trình kiểm soát.
+**Redis Functions** turn server-side logic from ad-hoc Lua script calls into **named libraries with registered functions and a managed lifecycle**. Write source starting with `#!lua name=...`, register callbacks via `redis.register_function`, load via `FUNCTION LOAD`, invoke via `FCALL` or `FCALL_RO`, and inspect via `FUNCTION LIST`/`FUNCTION STATS`. For backups or migration, use `FUNCTION DUMP`/`FUNCTION RESTORE`; for updates or removal, use versioned libraries, `REPLACE`, or `FUNCTION DELETE` under controlled procedures.
 
-Lợi ích nổi bật là giảm race condition cho những thao tác kiểm tra–rồi–ghi và **quản lý mã có tên ổn định**. Tuy nhiên, một function chạy nguyên tử **không tự bảo đảm rollback, idempotency, durability tuyệt đối hoặc giao dịch xuyên SQL/Kafka**. Đối với ứng dụng Java dùng Redis Cluster, hãy khai báo KEYS rõ, giữ các key liên quan trong slot phù hợp, kiểm tra ACL, giữ function ngắn, kiểm thử timeout/unknown outcome và triển khai library theo cách tương thích với callers đang chạy.
+The standout advantages are preventing race conditions in check-then-write flows and **managing code under stable names**. Still, atomic execution **does not automatically provide rollback, idempotency, absolute durability, or cross-system SQL/Kafka transactions**. For Java applications on Redis Cluster, declare `KEYS` explicitly, keep related keys in compatible slots, enforce ACLs, keep functions short, test timeouts/unknown outcomes, and deploy libraries compatibly with active callers.
 
-### Tài liệu tham khảo
+### References
 
 - Redis Docs — [Redis Functions](https://redis.io/docs/latest/develop/programmability/functions-intro/).
 - Redis command reference — [FUNCTION LOAD](https://redis.io/docs/latest/commands/function-load/), [FUNCTION LIST](https://redis.io/docs/latest/commands/function-list/), [FUNCTION DELETE](https://redis.io/docs/latest/commands/function-delete/).

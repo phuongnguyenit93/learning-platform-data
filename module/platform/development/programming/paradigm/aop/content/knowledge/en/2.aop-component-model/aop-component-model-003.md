@@ -1,91 +1,91 @@
-# Pointcut là điều kiện lựa chọn tập điểm can thiệp trong AOP
+# A Pointcut Is the Selection Condition for a Set of Interception Points in AOP
 
-> **Mục tiêu:** Hiểu đúng pointcut là **điều kiện lựa chọn các join point** trong mô hình lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP); phân biệt pointcut với join point, advice và aspect; biết xây dựng quy tắc lựa chọn theo cấu trúc hoặc theo ngữ cảnh thực thi; giải thích phạm vi bao phủ, phép kết hợp điều kiện và các lỗi thiết kế thường gặp.
+> **Goal:** Understand accurately that a pointcut is **a condition selecting join points** in the Aspect-Oriented Programming (AOP) model; distinguish pointcut from join point, advice, and aspect; learn to build selection rules based on structure or runtime context; explain coverage scope, logical combinations of conditions, and common design mistakes.
 
-## 1. Câu hỏi mà pointcut trả lời
+## 1. The Question a Pointcut Answers
 
-Trong một chương trình có hàng trăm phương thức và nhiều luồng xử lý, một hành vi xuyên suốt như ghi vết, đo thời gian hay kiểm toán **không nhất thiết được áp dụng ở mọi chỗ**.
+In a program with hundreds of methods and multiple processing flows, a cross-cutting behavior such as tracing, timing, or auditing **does not necessarily apply everywhere**.
 
-Giả sử muốn ghi kiểm toán **chỉ khi** thao tác gửi đơn hàng thuộc nhóm cần theo dõi. Câu hỏi đầu tiên không phải “ghi dòng log nào?”, mà là:
+Suppose we want to record an audit **only when** an order submission operation belongs to a group needing tracking. The first question is not "which log line should we write?", but:
 
-> **Ở những điểm thực thi nào, và khi thỏa những điều kiện nào, hành vi bổ sung được phép tham gia?**
+> **At which execution points, and when which conditions are met, is additional behavior allowed to participate?**
 
-**Pointcut** là thành phần mô tả điều kiện chọn các điểm đó. Hãy hình dung chương trình tạo ra một tập các điểm có khả năng can thiệp, gọi là tập join point ứng viên. Pointcut cung cấp **quy tắc lọc** tập ứng viên, xác định điểm nào được chọn và điểm nào bị loại.
+A **pointcut** is the component describing the condition selecting those points. Imagine the program produces a set of interceptable points, called the candidate join-point set. A pointcut provides the **filtering rule** on the candidate set, determining which points are selected and which are excluded.
 
-Có thể mô tả bằng ký hiệu khái niệm:
+It can be expressed in conceptual notation:
 
 ```text
-J = tập các join point mà mô hình AOP có thể nhận diện
-P = điều kiện pointcut
+J = set of join points the AOP model can recognize
+P = pointcut condition
 
-Matched(P) = { j thuộc J | P(j) đúng }
+Matched(P) = { j in J | P(j) is true }
 ```
 
-Nếu có một lần thực thi phương thức `submitOrder("VIP")` và điều kiện chọn “lời thực thi submitOrder có đối số VIP” được thỏa mãn, lần thực thi đó thuộc tập điểm được chọn. Lần thực thi `submitOrder("NORMAL")` có cùng tên phương thức nhưng không thỏa điều kiện ở thời điểm chạy nên bị loại.
+If there is an execution of `submitOrder("VIP")` and the selection condition "execution of submitOrder with argument VIP" is satisfied, that execution belongs to the selected set. An execution `submitOrder("NORMAL")` has the same method name but does not satisfy the runtime condition, so it is excluded.
 
-**Pointcut chọn vị trí/ngữ cảnh; nó không tự định nghĩa hành động cần chạy.** Hành động ở các điểm được chọn thuộc trách nhiệm của *advice*.
+**A pointcut selects location/context; it does not by itself define the action to run.** The action at selected points is the responsibility of *advice*.
 
-## 2. Đặt pointcut vào mô hình thành phần của AOP
+## 2. Placing Pointcuts in the AOP Component Model
 
-| Thành phần | Câu hỏi chính | Ví dụ |
+| Component | Key question | Example |
 |---|---|---|
-| **Concern** | Chương trình đang có trách nhiệm gì? | Xử lý đơn hàng, ghi kiểm toán |
-| **Cross-cutting concern** | Trách nhiệm nào cần được áp dụng ở nhiều điểm? | Ghi kiểm toán theo chính sách chung |
-| **Join point** | Mô hình AOP có thể can thiệp vào điểm/hoạt động nào? | Một lần thực thi phương thức gửi đơn |
-| **Pointcut** | **Điểm nào trong các join point được chọn?** | Thao tác gửi đơn thuộc nhóm VIP |
-| **Advice** | Cần làm gì tại những điểm đã chọn? | Ghi sự kiện kiểm toán trước/sau thao tác |
-| **Aspect** | Các quy tắc lựa chọn và hành vi liên quan được tổ chức như thế nào? | Khía cạnh kiểm toán thao tác |
-| **Weaving** | Hành vi aspect được kết hợp với chương trình ra sao? | Kết nối advice với các join point phù hợp |
+| **Concern** | What responsibility does the program have? | Order processing, audit logging |
+| **Cross-cutting concern** | Which responsibility must be applied across many points? | Auditing under a shared policy |
+| **Join point** | Which points/activities can the AOP model intervene at? | An execution of the order submission method |
+| **Pointcut** | **Which of the join points are selected?** | Order submission operations in the VIP tier |
+| **Advice** | What should be done at the selected points? | Record audit events before/after the operation |
+| **Aspect** | How are selection rules and related behaviors organized? | Operation audit aspect |
+| **Weaving** | How is aspect behavior combined with the program? | Connecting advice to matching join points |
 
-Sơ đồ tư duy:
-
-```text
-Chương trình nghiệp vụ
-       |
-       v
-Các join point ứng viên
-       |
-       | pointcut: kiểm tra điều kiện lựa chọn
-       v
-Các join point được chọn
-       |
-       | weaving/cơ chế kết hợp hành vi
-       v
-Advice tham gia vào luồng thực thi
-```
-
-Ví dụ có ba join point ứng viên:
+Mental diagram:
 
 ```text
-j1: thực thi submitOrder("VIP")       → P(j1) = true
-j2: thực thi submitOrder("NORMAL")    → P(j2) = false
-j3: thực thi cancelOrder("VIP")       → P(j3) = false
+Business program
+       |
+       v
+Candidate join points
+       |
+       | pointcut: evaluate selection condition
+       v
+Selected join points
+       |
+       | weaving / behavior combination mechanism
+       v
+Advice participates in execution flow
 ```
 
-Một pointcut có thể được mô tả là “chọn thực thi phương thức `submitOrder` có đối số `"VIP"`”. Nó chọn **j1**, không chọn j2 hoặc j3. Advice kiểm toán được kết hợp với j1 theo cơ chế AOP cụ thể.
+Suppose there are three candidate join points:
 
-Đây là **mô tả ngữ nghĩa độc lập công cụ**. Một cơ chế AOP có thể hỗ trợ điểm thực thi phương thức, lời gọi phương thức, truy cập trường, khởi tạo đối tượng hoặc chỉ một tập con trong số đó. Không được giả định mọi loại join point đều được hỗ trợ.
+```text
+j1: execute submitOrder("VIP")       → P(j1) = true
+j2: execute submitOrder("NORMAL")    → P(j2) = false
+j3: execute cancelOrder("VIP")       → P(j3) = false
+```
 
-## 3. Join point khác pointcut ở đâu?
+A pointcut may be described as "select executions of method `submitOrder` with argument `"VIP"`." It selects **j1**, and does not select j2 or j3. Audit advice is combined with j1 according to the specific AOP mechanism.
 
-Hai khái niệm này dễ bị nhầm vì đều nhắc đến “điểm”.
+This is a **tool-independent semantic description**. An AOP mechanism may support method execution points, method calls, field accesses, object instantiation, or only a subset of them. Never assume every join-point type is supported.
 
-**Join point** là **điểm có khả năng can thiệp**, chẳng hạn một lần thực thi phương thức hoặc một lời gọi cụ thể. **Pointcut** là **quy tắc chọn** một hoặc nhiều join point phù hợp.
+## 3. How Does a Join Point Differ from a Pointcut?
 
-So sánh bằng hình ảnh bộ lọc:
+These two concepts are easily confused because both mention "point."
 
-- Join point tương tự một bản ghi đầu vào cần được kiểm tra.
-- Pointcut tương tự một điều kiện lọc bản ghi.
-- Tập join point phù hợp là **kết quả** của việc áp dụng điều kiện.
-- Advice là hành vi chạy tại kết quả đã chọn, không phải điều kiện lọc.
+A **join point** is an **interceptable point**, such as a specific method execution or call. A **pointcut** is a **selection rule** matching one or more appropriate join points.
 
-Về mặt logic, cùng một pointcut có thể chọn nhiều join point; nhiều pointcut có thể chọn cùng một join point; và một pointcut cũng có thể không chọn được điểm nào trong lần chạy hiện tại.
+Comparison via a filter analogy:
 
-**Không nên hiểu pointcut là “một điểm duy nhất”** chỉ vì tên có chữ *point*. Nó thường là biểu thức hoặc định nghĩa điều kiện đại diện cho **một tập**.
+- A join point is like an input record to be inspected.
+- A pointcut is like a filter condition on records.
+- The set of matching join points is the **result** of applying the condition.
+- Advice is the behavior running on the selected result, not the filter condition.
 
-### 3.1. Một vị trí mã và nhiều lần xuất hiện động
+Logically, one pointcut can select multiple join points; multiple pointcuts can select the same join point; and a pointcut might also select zero points during a given run.
 
-Xét phương thức:
+**Do not think of a pointcut as "a single point"** just because its name contains the word *point*. It is usually an expression or condition definition representing **a set**.
+
+### 3.1. One Code Location and Multiple Dynamic Occurrences
+
+Consider the method:
 
 ```java
 void submitOrder(String tier) {
@@ -93,110 +93,110 @@ void submitOrder(String tier) {
 }
 ```
 
-Một điểm thực thi được mô tả ở mức cấu trúc có thể có nhiều **lần xuất hiện khi chạy**:
+A single structurally described execution point can have many **runtime occurrences**:
 
 ```text
-Lần 1: submitOrder("VIP")
-Lần 2: submitOrder("NORMAL")
-Lần 3: submitOrder("VIP")
+Run 1: submitOrder("VIP")
+Run 2: submitOrder("NORMAL")
+Run 3: submitOrder("VIP")
 ```
 
-Nếu pointcut chỉ kiểm tra tên/phương thức, cả ba lần đều phù hợp. Nếu điều kiện đồng thời kiểm tra đối số bằng `"VIP"`, chỉ lần 1 và lần 3 phù hợp. Vì vậy, phải phân biệt **mẫu vị trí mã** với **ngữ cảnh của từng lần thực thi**.
+If the pointcut checks only the method name, all three runs match. If the condition also checks that the argument equals `"VIP"`, only run 1 and run 3 match. Therefore, you must distinguish a **code-location pattern** from the **context of each execution**.
 
-## 4. Điều kiện pointcut thường xét những gì?
+## 4. What Do Pointcut Conditions Typically Inspect?
 
-Ngôn ngữ/cơ chế AOP có thể cung cấp nhiều cách mô tả điều kiện. Bảng dưới đây diễn đạt **khái niệm**, không khẳng định một cú pháp chung cho tất cả công cụ.
+An AOP language/mechanism can provide multiple ways to describe conditions. The table below expresses **concepts**, without claiming a universal syntax across all tools.
 
-| Nhóm điều kiện | Điều được kiểm tra | Tình huống |
+| Condition group | What is inspected | Scenario |
 |---|---|---|
-| **Loại join point** | Thực thi phương thức, gọi phương thức, truy cập trường… nếu được hỗ trợ | Chỉ quan sát lúc thực thi phương thức |
-| **Chữ ký phương thức** | Tên, kiểu trả về, kiểu tham số, khả năng hiển thị… theo phạm vi công cụ | Chọn các thao tác `submit...` |
-| **Kiểu hoặc phạm vi khai báo** | Lớp, giao diện, gói hoặc nhóm thành phần | Chỉ thao tác trong mô-đun đơn hàng |
-| **Metadata/annotation** | Phương thức, kiểu hoặc phần tử có một dấu hiệu khai báo | Chọn phương thức mang dấu hiệu cần kiểm toán |
-| **Đối tượng nhận lời gọi** | Đặc tính đối tượng thực thi/đích, nếu được hỗ trợ | Chọn thành phần có vai trò nhất định |
-| **Đối số thực tế** | Giá trị hoặc kiểu dữ liệu đối số lúc chạy | Chỉ xử lý đơn thuộc nhóm VIP |
-| **Luồng điều khiển** | Join point xảy ra trong ngữ cảnh lời gọi nhất định, nếu được hỗ trợ | Chỉ khi đi qua một thao tác cấp cao |
-| **Điều kiện ngữ cảnh khác** | Trạng thái hoặc ngữ cảnh có sẵn tại điểm can thiệp | Chỉ khi một điều kiện cho phép được thỏa mãn |
+| **Join-point kind** | Method execution, method call, field access… if supported | Observe only during method execution |
+| **Method signature** | Name, return type, parameter types, visibility… per tool scope | Select `submit...` operations |
+| **Declaring type or scope** | Class, interface, package, or component group | Only operations inside the order module |
+| **Metadata/annotation** | Method, type, or element carrying a declarative marker | Select methods marked for auditing |
+| **Receiver/target object** | Characteristics of executing/target object, if supported | Select components with a specific role |
+| **Actual arguments** | Argument value or type at runtime | Handle only VIP-tier orders |
+| **Control flow** | Join point occurs within a certain call context, if supported | Only when passing through a high-level operation |
+| **Other context conditions** | State or context available at the interception point | Only when an enabling condition is met |
 
-Cần phân biệt “một cơ chế nhận diện được phương thức” với “cơ chế có thể kiểm tra điều kiện bất kỳ trong thân phương thức”. **Pointcut không mặc nhiên đọc được mọi trạng thái nội bộ hay mọi biến cục bộ**; phạm vi phụ thuộc loại join point và thông tin mà mô hình cung cấp.
+Distinguish "a mechanism that recognizes a method" from "a mechanism that can inspect any condition inside a method body." **A pointcut does not by default read every internal state or local variable**; scope depends on the join-point type and information exposed by the model.
 
-## 5. Điều kiện theo cấu trúc và điều kiện tại thời điểm chạy
+## 5. Structural Conditions vs. Runtime Conditions
 
-Đây là sự phân chia rất hữu ích khi thiết kế và đánh giá chi phí.
+This is a very useful split when designing and evaluating cost.
 
-### 5.1. Phần có thể xác định từ cấu trúc
+### 5.1. Structurally Determinable Part
 
-Một điều kiện như “thực thi phương thức tên `submitOrder` của nhóm lớp được chỉ định” có thể được xác định dựa trên tên, kiểu và mô tả chương trình, khi cơ chế có đủ metadata.
+A condition like "execution of method named `submitOrder` on a designated group of classes" can be determined from names, types, and program descriptions, when the mechanism has sufficient metadata.
 
-Ví dụ:
-
-```text
-Tên phương thức = submitOrder
-AND lớp khai báo thuộc mô-đun order
-```
-
-Điều kiện này thường **không phụ thuộc giá trị đối số của từng lần gọi**. Một lần xác định cấu trúc có thể giúp thu hẹp danh sách điểm cần xử lý.
-
-Tuy nhiên, thời điểm xác định (lúc biên dịch, nạp lớp hoặc chạy) phụ thuộc cơ chế weaving; không nên kết luận tất cả điều kiện cấu trúc luôn được quyết định tại thời điểm biên dịch.
-
-### 5.2. Phần phụ thuộc ngữ cảnh động
-
-Một điều kiện khác có thể phụ thuộc đối số thực tế:
+Example:
 
 ```text
-Giá trị đối số đầu tiên = "VIP"
+Method name = submitOrder
+AND declaring class belongs to order module
 ```
 
-Ngay cả khi đã biết đúng phương thức `submitOrder(String)`, điều kiện này có thể cần kiểm tra **mỗi lần thực thi** vì mỗi lần truyền một giá trị khác nhau.
+This condition typically **does not depend on argument values of individual calls**. One structural determination can narrow down the list of points to handle.
 
-Kết hợp:
+However, when determination occurs (compile time, class-load time, or runtime) depends on the weaving mechanism; do not conclude that all structural conditions are always decided at compile time.
+
+### 5.2. Dynamic-Context-Dependent Part
+
+Another condition may depend on actual arguments:
 
 ```text
-P = thực thi phương thức submitOrder(String)
-    AND giá trị tham số thứ nhất = "VIP"
+First argument value = "VIP"
 ```
 
-Nếu đầu vào là `"NORMAL"`, phần cấu trúc đúng nhưng toàn bộ P sai.
+Even when `submitOrder(String)` is already known to be the right method, this condition may need checking on **every execution** because each call passes a different value.
 
-**Điều kiện cấu trúc** và **điều kiện động** là hai loại kiểm tra có chi phí, khả năng bao phủ và giới hạn khác nhau. Nhiều cơ chế tối ưu bằng cách loại trước ứng viên không thể khớp theo cấu trúc rồi mới đánh giá phần động khi cần.
-
-## 6. Biểu thức logic: AND, OR, NOT
-
-Pointcut thường cần biểu diễn điều kiện phức hợp. Các phép logic phổ biến ở cấp khái niệm:
-
-- **AND (và):** mọi điều kiện phải đúng; thường **thu hẹp** tập điểm.
-- **OR (hoặc):** ít nhất một điều kiện đúng; thường **mở rộng** tập điểm.
-- **NOT (phủ định):** loại các điểm thỏa điều kiện bị phủ định, trong **miền join point mà cơ chế xét**.
-
-Giả sử:
+Combined:
 
 ```text
-A: join point thuộc thao tác submitOrder
-B: đối số tier bằng "VIP"
-C: join point thuộc thao tác nội bộ cần loại trừ
+P = execution of method submitOrder(String)
+    AND first parameter value = "VIP"
 ```
 
-Ta có:
+If the input is `"NORMAL"`, the structural part is true while P as a whole is false.
+
+**Structural conditions** and **dynamic conditions** are two check types with different costs, coverage, and limits. Many mechanisms optimize by pre-filtering candidates that cannot match structurally and evaluating the dynamic part only when needed.
+
+## 6. Logical Expressions: AND, OR, NOT
+
+Pointcuts often need to express compound conditions. Common logical operators at the conceptual level:
+
+- **AND:** all conditions must be true; typically **narrows** the point set.
+- **OR:** at least one condition is true; typically **widens** the point set.
+- **NOT:** excludes points satisfying the negated condition, within the **join-point domain considered by the mechanism**.
+
+Suppose:
+
+```text
+A: join point belongs to submitOrder operation
+B: tier argument equals "VIP"
+C: join point belongs to internal operation to exclude
+```
+
+We have:
 
 ```text
 P = (A AND B) AND NOT C
 ```
 
-Bảng quyết định:
+Decision table:
 
 | A | B | C | P = A ∧ B ∧ ¬C |
 |---|---|---|---|
-| Đúng | Đúng | Sai | **Đúng** |
-| Đúng | Đúng | Đúng | Sai |
-| Đúng | Sai | Sai | Sai |
-| Sai | Đúng | Sai | Sai |
-| Sai | Sai | Sai | Sai |
+| True | True | False | **True** |
+| True | True | True | False |
+| True | False | False | False |
+| False | True | False | False |
+| False | False | False | False |
 
-Dấu ngoặc thể hiện nhóm điều kiện. Trong công cụ có ngôn ngữ pointcut cụ thể, phải kiểm tra **cú pháp, độ ưu tiên toán tử và khả năng hỗ trợ phép phủ định**; sơ đồ trên chỉ nói về logic.
+Parentheses indicate condition grouping. In a tool with a concrete pointcut language, check **syntax, operator precedence, and support for negation**; the table above only illustrates the logic.
 
-### 6.1. Đọc biểu thức như phép toán trên tập hợp
+### 6.1. Reading Expressions as Set Operations
 
-Với tập các join point ứng viên J:
+Given candidate join-point set J:
 
 ```text
 Matched(A AND B) = Matched(A) ∩ Matched(B)
@@ -204,19 +204,19 @@ Matched(A OR B)  = Matched(A) ∪ Matched(B)
 Matched(NOT A)   = J \ Matched(A)
 ```
 
-Cách đọc này giúp đánh giá một pointcut lớn có quá rộng hoặc quá hẹp không. Ví dụ `A OR B` có thể vô tình đưa thêm các thao tác chỉ thỏa B nhưng không có ý nghĩa nghiệp vụ mong đợi; `A AND B` có thể bỏ sót hành vi cần quan sát nếu B quá hạn chế.
+This reading helps evaluate whether a large pointcut is too wide or too narrow. For example, `A OR B` can unintentionally pull in operations satisfying only B without the intended business meaning; `A AND B` can miss behaviors needing observation if B is overly restrictive.
 
-## 7. Ví dụ Java 17: minh họa điểm chọn bằng điều kiện rõ ràng
+## 7. Java 17 Example: Demonstrating Selection Points with Explicit Conditions
 
-Ví dụ sau dùng Java thuần để mô phỏng quá trình **lọc điểm thực thi** và **bao hành vi trước/sau**. Nó **không phải một ngôn ngữ pointcut AOP hoàn chỉnh**. Trong ví dụ, `Proxy` chỉ chặn các lời gọi được thực hiện **qua đối tượng đại diện cho giao diện**; lớp triển khai gọi trực tiếp sẽ đi đường khác.
+The following example uses plain Java to simulate **filtering execution points** and **wrapping before/after behavior**. It is **not a complete AOP pointcut language**. In this example, `Proxy` only intercepts calls made **through the interface proxy object**; calling the implementation class directly takes another path.
 
-Chúng ta chọn đúng những lời gọi thỏa **cả ba điều kiện**:
+We select strictly those calls satisfying **all three conditions**:
 
-1. Phương thức của giao diện có dấu hiệu `@Observed`.
-2. Tên phương thức bằng `submit`.
-3. Đối số thứ nhất đúng bằng chuỗi `"VIP"`.
+1. The interface method carries the `@Observed` marker.
+2. The method name equals `submit`.
+3. The first argument strictly equals the string `"VIP"`.
 
-Lưu tệp `PointcutSelectionDemo.java`:
+Save file `PointcutSelectionDemo.java`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -251,7 +251,7 @@ public class PointcutSelectionDemo {
         }
     }
 
-    // Quy tắc chọn, mô phỏng vai trò của một pointcut.
+    // Selection rule simulating the role of a pointcut.
     static boolean matches(Method method, Object[] args) {
         boolean structural =
                 method.isAnnotationPresent(Observed.class)
@@ -298,20 +298,20 @@ public class PointcutSelectionDemo {
         observed.submit("NORMAL");
         observed.cancel("VIP");
 
-        // Gọi trực tiếp: không đi qua proxy ở ví dụ này.
+        // Direct call: does not go through the proxy in this example.
         target.submit("VIP");
     }
 }
 ```
 
-Biên dịch và chạy bằng Java 17 trở lên:
+Compile and run with Java 17 or newer:
 
 ```bash
 javac PointcutSelectionDemo.java
 java PointcutSelectionDemo
 ```
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ```text
 [audit] before submit
@@ -322,196 +322,196 @@ cancel VIP
 submit VIP
 ```
 
-Giải thích từng lời gọi:
+Explanation of each call:
 
-| Lời gọi | Dấu hiệu và tên | Đối số VIP | Kết quả chọn |
+| Call | Marker and name | VIP argument | Selection result |
 |---|---|---|---|
-| `observed.submit("VIP")` | Đúng | Đúng | Chọn, chạy phần audit |
-| `observed.submit("NORMAL")` | Đúng | Sai | Không chọn |
-| `observed.cancel("VIP")` | Sai | Đúng | Không chọn |
-| `target.submit("VIP")` | Nếu kiểm tra thuần túy thì đúng | Đúng | **Không được cơ chế proxy này chặn** |
+| `observed.submit("VIP")` | True | True | Selected, runs audit |
+| `observed.submit("NORMAL")` | True | False | Not selected |
+| `observed.cancel("VIP")` | False | True | Not selected |
+| `target.submit("VIP")` | True if checked purely | True | **Not intercepted by this proxy mechanism** |
 
-**Điểm cần phân biệt:** `matches(...)` mô phỏng **điều kiện pointcut**, còn những câu `System.out.println("[audit] ...")` mô phỏng **hành vi advice**. `Proxy.newProxyInstance(...)` là phương tiện Java được chọn cho ví dụ để dẫn lời gọi qua bộ lọc; đây không phải bằng chứng rằng AOP nói chung bị giới hạn ở proxy.
+**Distinction to make:** `matches(...)` simulates **the pointcut condition**, while the `System.out.println("[audit] ...")` statements simulate **advice behavior**. `Proxy.newProxyInstance(...)` is the Java vehicle chosen for the example to route calls through the filter; this is not evidence that AOP in general is limited to proxies.
 
-Phần `method.isAnnotationPresent(Observed.class)` đang kiểm tra **metadata trên phương thức của giao diện**, vì `Method` mà proxy giao diện nhận được mô tả phương thức giao diện. Một công cụ khác có thể chọn quy tắc dựa trên khai báo của lớp triển khai; hai cách này không đương nhiên cho cùng kết quả. `@Retention(RUNTIME)` làm annotation xuất hiện khi dùng reflection lúc chạy.
+`method.isAnnotationPresent(Observed.class)` checks **metadata on the interface method**, because the `Method` received by an interface proxy describes the interface method. Another tool might base rules on the implementation class declaration; the two approaches do not necessarily yield the same result. `@Retention(RUNTIME)` makes the annotation visible to reflection at runtime.
 
-Phần `invokeTarget` giải gói `InvocationTargetException` để truyền nguyên nhân lỗi từ phương thức đích; `finally` ghi “after” dù phương thức đích kết thúc bình thường hay ném lỗi. “after” ở đây nghĩa là **đã rời lời gọi được bao**, không có nghĩa thao tác thành công. Ví dụ dùng `void` để giữ trọng tâm tại điều kiện chọn; với phương thức trả kết quả, cơ chế bao phải bảo toàn cả giá trị trả về.
+`invokeTarget` unwraps `InvocationTargetException` to propagate the cause from the target method; `finally` prints "after" whether the target method finishes normally or throws an error. "after" here means **exited the wrapped call**, not that the operation succeeded. The example uses `void` to keep focus on the selection condition; for value-returning methods, the wrapper must also preserve the return value.
 
-### 7.1. Điều ví dụ chứng minh và điều nó không chứng minh
+### 7.1. What the Example Proves and What It Does Not Prove
 
-Ví dụ chứng minh rằng một **điều kiện chọn** có thể tách riêng khỏi **hành động bổ sung**, có thể kết hợp thông tin tĩnh với thông tin động, và có thể bị giới hạn bởi **đường đi mà cơ chế can thiệp quan sát được**.
+The example proves that a **selection condition** can be separated from **additional actions**, can combine static information with dynamic information, and can be bounded by **the paths observable by the interception mechanism**.
 
-Ví dụ **không** chứng minh việc weaving ở mọi loại join point; không chọn truy cập trường, khởi tạo đối tượng hay mọi lời gọi tự diễn ra bên trong lớp; không tự động áp dụng cho `target` gốc. Một hệ AOP thực sự cần định nghĩa rõ cơ chế weaving và tập join point hỗ trợ.
+The example does **not** prove weaving at every kind of join point; it does not select field accesses, object instantiation, or internal calls occurring inside the class; it does not automatically apply to the raw `target`. A real AOP system must clearly define its weaving mechanism and supported join-point set.
 
-## 8. Pointcut và advice: cùng liên quan join point nhưng khác trách nhiệm
+## 8. Pointcut and Advice: Both Relate to Join Points, Yet Have Different Responsibilities
 
-Xét yêu cầu:
+Consider the requirement:
 
-> Khi thực thi thao tác gửi đơn VIP, ghi thời điểm bắt đầu và kết thúc.
+> When executing a VIP order submission operation, record the start and end timestamps.
 
-Có hai phần độc lập:
+There are two independent parts:
 
 ```text
-Pointcut: chọn thực thi submitOrder với tier = VIP
-Advice:   ghi sự kiện "begin" và "end"
+Pointcut: select executions of submitOrder with tier = VIP
+Advice:   record "begin" and "end" events
 ```
 
-Nếu sau này thay định dạng ghi sự kiện từ văn bản sang cấu trúc dữ liệu, quy tắc chọn join point **có thể không đổi**. Nếu mở rộng sang mọi đơn hàng thay vì chỉ VIP, phần hành vi audit **có thể không đổi**. Đó là lợi ích của việc phân biệt hai trách nhiệm.
+If we later change the event logging format from plain text to a structured record, the join-point selection rule **can stay unchanged**. If we expand to all orders instead of only VIP, the audit behavior **can stay unchanged**. That is the benefit of separating the two responsibilities.
 
-Một pointcut có thể được tái sử dụng bởi nhiều advice; một advice có thể được liên kết với nhiều điều kiện chọn, tùy mô hình tổ chức. **Aspect** đóng vai trò mô-đun quản lý các định nghĩa liên quan. Mối quan hệ này giúp giảm scattering của việc áp dụng chính sách và tangling của mã nghiệp vụ, nhưng chỉ khi chính sách thực sự là mối quan tâm xuyên suốt.
+One pointcut can be reused by multiple advice; one advice can be linked to multiple selection conditions, depending on the organizational model. An **aspect** acts as the module managing related definitions. This relationship helps reduce policy-application scattering and business-code tangling, though only when the policy is truly a cross-cutting concern.
 
-### 8.1. Pointcut không quyết định việc tiếp tục xử lý
+### 8.1. A Pointcut Does Not Decide Whether Processing Continues
 
-Pointcut trả lời **“có khớp hay không?”**. Nó không tự trả lời **“chạy trước hay sau?”**, **“có thực hiện phần gốc hay không?”** hoặc **“xử lý ngoại lệ thế nào?”**.
+A pointcut answers **"does it match?"**. It does not by itself answer **"run before or after?"**, **"execute the original part or not?"**, or **"how to handle exceptions?"**.
 
-Những quyết định đó thuộc semantics của advice và cơ chế kết hợp hành vi. Với một loại advice bao quanh, hành vi có thể gọi phần thực thi gốc qua thao tác tương tự `proceed`; việc bỏ qua hoặc gọi nhiều lần phần gốc có thể thay đổi đáng kể kết quả nghiệp vụ.
+Those decisions belong to advice semantics and the behavior-combination mechanism. With a wrapping advice type, behavior may invoke the original execution via an operation like `proceed`; skipping or invoking the original part multiple times can significantly change business results.
 
-Vì thế không nên gán cho pointcut các chức năng như bắt lỗi, thử lại, điều khiển transaction hay thay đổi giá trị trả về. Pointcut chỉ **chọn nơi** một hành vi như vậy có thể áp dụng.
+Therefore, do not assign responsibilities such as error catching, retry, transaction control, or return-value modification to pointcuts. A pointcut only **selects where** such behavior can apply.
 
-## 9. Pointcut tĩnh, động và thời điểm đánh giá
+## 9. Static vs. Dynamic Pointcuts and Evaluation Timing
 
-Nói “điều kiện được kiểm tra khi nào?” đòi hỏi nêu đúng phạm vi:
+Asking "when is the condition checked?" requires stating the exact scope:
 
-- **Điều kiện dựa trên cấu trúc** thường có thể được xác định từ mô tả lớp/phương thức. Công cụ có thể xử lý sớm trong quá trình weaving hoặc khi hệ thống tạo cơ chế can thiệp.
-- **Điều kiện dựa trên dữ liệu động** có thể cần kiểm tra ở từng lần join point xuất hiện, sau khi biết đối tượng, đối số hoặc ngữ cảnh tương ứng.
-- **Điều kiện phụ thuộc luồng điều khiển** (nếu hỗ trợ) có thể cần theo dõi ngữ cảnh lời gọi hoặc trạng thái thực thi bổ sung.
+- **Structure-based conditions** can often be resolved from class/method descriptors. A tool may process them early during weaving or when setting up the interception mechanism.
+- **Dynamic-data-based conditions** may need checking on each join-point occurrence, once the object, arguments, or corresponding context are known.
+- **Control-flow-dependent conditions** (if supported) may require tracking call context or additional execution state.
 
-Trong một số mô hình AOP, pointcut trộn cả phần tĩnh và động. Tối ưu hợp lý là thu hẹp phạm vi theo cấu trúc rồi mới kiểm tra điều kiện động ở những chỗ có thể khớp. Nhưng **cú pháp và thời điểm đánh giá chính xác phụ thuộc triển khai**.
+In some AOP models, pointcuts mix static and dynamic parts. A reasonable optimization is to narrow scope structurally first and check dynamic conditions only where a match is possible. However, **exact syntax and evaluation timing depend on the implementation**.
 
-Điều này ảnh hưởng đến hiệu năng. Một biểu thức chỉ xét tên phương thức không có cùng chi phí với biểu thức cần kiểm tra trạng thái phức tạp ở mọi lần thực thi. Với hệ thống tần suất lời gọi cao, cần đo đạc số điểm khớp, chi phí kiểm tra và chi phí advice riêng rẽ.
+This affects performance. An expression checking only a method name does not have the same cost as an expression evaluating complex state on every execution. For high-call-frequency systems, measure matched-point count, predicate cost, and advice cost separately.
 
-## 10. Các bẫy thường gặp khi viết điều kiện chọn
+## 10. Common Pitfalls When Writing Selection Conditions
 
-### 10.1. Chọn quá rộng (*overmatching*)
+### 10.1. Selecting Too Broadly (*Overmatching*)
 
-Quy tắc “mọi phương thức có tên bắt đầu `save`” có thể bao gồm thao tác nội bộ, thao tác thử nghiệm hoặc nhóm dữ liệu khác. Một advice ghi chi tiết dữ liệu có thể vô tình thu thập quá nhiều thông tin hoặc áp dụng sai chính sách.
+A rule like "every method whose name starts with `save`" may include internal operations, test helpers, or unrelated data groups. Advice logging detailed data might accidentally collect excessive information or apply the wrong policy.
 
-**Cách xử lý:** xác định mục đích của chính sách rồi giới hạn theo **ranh giới có ý nghĩa** (nhóm thành phần, loại join point, metadata rõ ràng), kết hợp phép loại trừ nếu phù hợp; kiểm tra các điểm khớp ngoài dự kiến.
+**How to handle:** identify the policy's purpose and restrict it along **meaningful boundaries** (component groups, join-point kinds, explicit metadata), adding exclusions where appropriate; inspect unexpected match points.
 
-### 10.2. Chọn quá hẹp (*undermatching*)
+### 10.2. Selecting Too Narrowly (*Undermatching*)
 
-Quy tắc “chỉ phương thức tên `submitOrder`” sẽ không bao phủ thao tác cùng ý nghĩa nhưng tên `placeOrder`. Khi mã được refactor, pointcut có thể không còn khớp như mong muốn.
+A rule like "only method named `submitOrder`" will miss an operation with the same meaning named `placeOrder`. When code is refactored, the pointcut may stop matching as intended.
 
-**Cách xử lý:** ưu tiên hợp đồng/metadata ổn định khi thích hợp; kiểm thử những thao tác **phải** khớp, và rà soát chính sách khi thay tên hoặc tách chức năng.
+**How to handle:** prefer stable contracts/metadata when appropriate; test operations that **must** match, and review policies when renaming or splitting features.
 
-### 10.3. Nhầm lời gọi (*call*) với thực thi (*execution*)
+### 10.3. Confusing *Call* with *Execution*
 
-Ở mô hình có phân biệt hai loại join point:
+In models distinguishing these two join-point kinds:
 
-- **Call:** điểm một vị trí mã tạo lời gọi đến phương thức.
-- **Execution:** điểm phương thức đích thực sự bắt đầu thực thi.
+- **Call:** the point where a code site makes a call to a method.
+- **Execution:** the point where the target method actually begins executing.
 
-Một phương thức có thể được gọi từ nhiều vị trí, nên lựa chọn theo call site có ý nghĩa khác chọn theo execution. Không phải mọi cơ chế AOP đều cung cấp cả hai loại; với cơ chế giới hạn ở lời gọi qua một lớp trung gian, phạm vi chặn còn phụ thuộc đường đi lời gọi.
+One method can be called from many places, so selecting by call site has a different meaning from selecting by execution. Not every AOP mechanism provides both kinds; in mechanisms limited to calls through an intermediary layer, interception scope also depends on the call path.
 
-Đừng diễn giải hai loại này như từ đồng nghĩa khi cần chứng minh độ bao phủ.
+Do not treat these two kinds as synonyms when proving coverage.
 
-### 10.4. Giả định mọi lời gọi nội bộ đều được chặn
+### 10.4. Assuming Every Internal Call Is Intercepted
 
-Một phương thức trong đối tượng có thể gọi phương thức khác của **chính đối tượng đó**. Nếu cơ chế can thiệp chỉ hoạt động khi lời gọi đi qua proxy bên ngoài, đường gọi nội bộ có thể không đi qua proxy. Ngược lại, một cơ chế weaving ở cấp mã có thể hỗ trợ ngữ nghĩa khác.
+One method on an object can call another method on **that same object**. If the interception mechanism only works when calls pass through an outer proxy, the internal call may bypass the proxy. Conversely, a code-level weaving mechanism may support different semantics.
 
-**Cách xử lý:** kiểm tra đường đi cụ thể, đối tượng/giao diện qua đó lời gọi phát sinh, và các join point thực sự được cơ chế hỗ trợ. Không suy ra phạm vi AOP từ chỉ một tên pointcut.
+**How to handle:** inspect concrete call paths, the object/interface through which calls originate, and the join points actually supported by the mechanism. Never infer AOP scope solely from a pointcut's name.
 
-### 10.5. Nhầm chữ ký khai báo với giá trị thực tế
+### 10.5. Confusing Declared Signature with Actual Value
 
-Ví dụ `submitOrder(String tier)` có kiểu tham số luôn là `String`, nhưng đối số thực tế có thể là `"VIP"`, `"NORMAL"` hoặc `null`. Điều kiện **kiểu đối số** không tự tương đương điều kiện **giá trị đối số**.
+For example, `submitOrder(String tier)` always has parameter type `String`, yet the actual argument can be `"VIP"`, `"NORMAL"`, or `null`. An **argument-type** condition is not automatically equivalent to an **argument-value** condition.
 
-Tương tự, metadata trên phương thức giao diện có thể khác metadata trên phương thức của lớp triển khai. Luôn chỉ rõ nơi metadata được đọc và thời điểm ngữ cảnh được kiểm tra.
+Similarly, metadata on an interface method can differ from metadata on the implementation class's method. Always specify where metadata is read from and when context is inspected.
 
-### 10.6. Điều kiện chọn gây tác dụng phụ
+### 10.6. Selection Conditions Causing Side Effects
 
-Về mặt thiết kế, một điều kiện pointcut nên dễ dự đoán, diễn tả chính sách lựa chọn và hạn chế tác dụng phụ. Nếu điều kiện vừa truy vấn mạng, vừa thay đổi trạng thái hoặc ném ngoại lệ, việc đánh giá pointcut có thể làm chương trình khó giải thích, khó kiểm thử và gây chi phí đáng kể.
+By design, a pointcut condition should be predictable, express a selection policy, and minimize side effects. If a condition performs network queries, mutates state, or throws exceptions, evaluating the pointcut can make the program hard to explain, hard to test, and costly.
 
-Nếu có điều kiện động cần dữ liệu phức tạp, cân nhắc điểm áp dụng ổn định hơn, cung cấp metadata phù hợp hoặc tổ chức kiểm tra rõ ràng bên trong thành phần chính sách.
+If a dynamic condition requires complex data, consider a more stable application point, supplying appropriate metadata, or organizing explicit checks inside the policy component.
 
-### 10.7. Một điểm khớp nhiều aspect
+### 10.7. One Point Matching Multiple Aspects
 
-Một join point có thể thỏa nhiều pointcut của các aspect khác nhau. Pointcut **không tự quyết định thứ tự** các advice. Ví dụ có advice đo thời gian và advice kiểm toán; kết quả đo có thể bao gồm hoặc loại trừ chi phí ghi kiểm toán tùy thứ tự bao quanh.
+A join point can satisfy multiple pointcuts from different aspects. A pointcut **does not by itself determine the order** of advice. For instance, given timing advice and audit advice, the measured time may include or exclude audit-writing overhead depending on the wrapping order.
 
-Cần xác định thứ tự bằng hợp đồng hoặc cấu hình của cơ chế đang dùng, và có kiểm thử chứng minh đường chạy khi thứ tự thực sự ảnh hưởng đến ngữ nghĩa.
+Ordering must be specified by the contract or configuration of the mechanism in use, with tests proving the execution path when order genuinely affects semantics.
 
-## 11. Thiết kế pointcut có thể kiểm chứng
+## 11. Designing Verifiable Pointcuts
 
-Một pointcut hữu ích cần có **tên thể hiện ý định** và có phạm vi giải thích được bằng ví dụ cụ thể. Thay vì đặt tên “allMethods”, có thể chọn tên khái niệm như “các thao tác hoàn tất đơn hàng cần kiểm toán”. Tên là tài liệu cho chính sách, còn biểu thức phải thực sự khớp với tài liệu đó.
+A useful pointcut should have an **intent-expressing name** and a scope explainable with concrete examples. Instead of naming it "allMethods", choose a conceptual name like "order-completion operations requiring audit." The name documents the policy, and the expression must actually match that documentation.
 
-Quy trình thực hành:
+Practical workflow:
 
-1. **Viết yêu cầu bằng ngôn ngữ nghiệp vụ/kỹ thuật:** “Ghi kiểm toán cho thao tác gửi đơn hàng VIP”. Làm rõ mục tiêu, điểm bắt đầu/kết thúc, các trường hợp ngoại lệ.
-2. **Chọn loại join point:** cần quan sát lúc thực thi phương thức, tại nơi gọi hay một sự kiện khác? Xác minh cơ chế hỗ trợ loại đó.
-3. **Chọn điều kiện cấu trúc:** phạm vi lớp/giao diện, tên hoặc metadata biểu đạt chủ đích.
-4. **Bổ sung điều kiện động nếu cần:** đối số, đối tượng, ngữ cảnh có thể thay đổi từng lần chạy.
-5. **Xác định ngoại lệ lựa chọn:** thao tác nội bộ, các đối tượng/loại dữ liệu không thuộc chính sách.
-6. **Lập bảng tình huống khớp/không khớp:** ưu tiên cả nhánh biên, `null`, lỗi và luồng nội bộ.
-7. **Kiểm tra bằng hành vi quan sát được:** advice chạy tại điểm nào, bao nhiêu lần, theo thứ tự nào; xác nhận mã nghiệp vụ vẫn giữ đúng kết quả.
-8. **Rà lại khi refactor:** đổi tên, đổi phân tầng hoặc chuyển lời gọi qua ranh giới khác có thể làm tập join point được chọn thay đổi.
+1. **Write the requirement in business/technical language:** "Audit VIP order submission operations." Clarify goal, start/end points, and edge cases.
+2. **Choose join-point kind:** observe at method execution, at the call site, or another event? Verify the mechanism supports that kind.
+3. **Choose structural conditions:** class/interface scope, names, or metadata expressing intent.
+4. **Add dynamic conditions if needed:** arguments, object, or context that may vary per run.
+5. **Specify selection exclusions:** internal operations, objects/data types outside the policy.
+6. **Build a match/non-match scenario table:** prioritize boundary cases, `null`, errors, and internal flows.
+7. **Verify by observable behavior:** at which points advice runs, how many times, in what order; confirm business code still preserves exact results.
+8. **Review upon refactoring:** renaming, changing layers, or routing calls across different boundaries can change the selected join-point set.
 
-### 11.1. Bảng kiểm thử lựa chọn
+### 11.1. Selection Test Table
 
-Với pointcut minh họa ở phần 7, lập bảng mong đợi trước khi chạy:
+For the illustrative pointcut in section 7, write the expected table before running:
 
-| Trường hợp | Dự kiến |
+| Case | Expected |
 |---|---|
-| `observed.submit("VIP")` | Khớp |
-| `observed.submit("NORMAL")` | Không khớp |
-| `observed.submit(null)` | Không khớp |
-| `observed.cancel("VIP")` | Không khớp |
-| `target.submit("VIP")` qua tham chiếu gốc | Không được proxy can thiệp, dù bản thân điều kiện dữ liệu có thể đúng |
+| `observed.submit("VIP")` | Matches |
+| `observed.submit("NORMAL")` | Does not match |
+| `observed.submit(null)` | Does not match |
+| `observed.cancel("VIP")` | Does not match |
+| `target.submit("VIP")` via raw reference | Not intercepted by the proxy, even though the data condition itself would be true |
 
-Đây là hai tầng kiểm chứng khác nhau:
+These are two different verification layers:
 
-- **Kiểm chứng điều kiện:** với một join point/ngữ cảnh được đưa vào bộ lọc, `P(j)` trả về đúng hay sai?
-- **Kiểm chứng phạm vi can thiệp:** join point đó có **thực sự được cơ chế AOP nhìn thấy/bao phủ** khi chạy không?
+- **Condition verification:** given a join point/context passed into the filter, does `P(j)` return true or false?
+- **Interception-scope verification:** is that join point **actually seen/covered by the AOP mechanism** at runtime?
 
-Một bộ kiểm thử tốt kiểm tra cả hai tầng; chỉ kiểm tra logic biểu thức nhưng bỏ qua đường gọi có thể tạo cảm giác bao phủ sai.
+A good test suite checks both layers; testing expression logic alone while ignoring call paths can create a false sense of coverage.
 
-### 11.2. Quan sát được vì sao một điểm được chọn
+### 11.2. Observing Why a Point Was Selected
 
-Khi một pointcut phức tạp khớp bất ngờ, cần cách xác định **phần nào của biểu thức đúng**, loại join point đã xét, đối tượng/ngữ cảnh nào được dùng và advice nào tham gia. Điều này có thể thực hiện bằng chẩn đoán của công cụ hoặc bằng phép thử nhỏ độc lập với nghiệp vụ.
+When a complex pointcut matches unexpectedly, we need a way to determine **which part of the expression evaluated to true**, which join-point kind was examined, which object/context was used, and which advice participated. This can be done using tool diagnostics or small tests isolated from business logic.
 
-Mục tiêu của khả năng chẩn đoán là giải thích được: “lần thực thi nào được chọn, theo điều kiện gì, dẫn tới hành vi bổ sung nào?”. Pointcut càng rộng và càng động, nhu cầu kiểm chứng càng cao.
+The goal of diagnosability is to explain: "which execution was selected, under which condition, leading to which additional behavior?" The broader and more dynamic the pointcut, the higher the need for verification.
 
-## 12. Tình huống nâng cao cần cân nhắc
+## 12. Advanced Scenarios to Consider
 
-### 12.1. Điều kiện theo luồng điều khiển
+### 12.1. Control-Flow-Based Conditions
 
-Có nhu cầu chọn “mọi thao tác ghi dữ liệu xảy ra **bên trong** quy trình xử lý đơn hàng”. Đây không đơn thuần là điều kiện tên lớp hoặc phương thức: một thao tác ghi dữ liệu chỉ phù hợp khi xuất hiện trong ngữ cảnh lời gọi được chỉ định.
+There is sometimes a need to select "every data-write operation occurring **inside** the order-processing workflow." This is not purely a class-name or method-name condition: a data-write operation only qualifies when it appears within the designated call context.
 
-Nếu cơ chế hỗ trợ pointcut theo **control flow**, chính sách này có thể biểu diễn được. Nhưng khả năng hỗ trợ, chi phí theo dõi ngữ cảnh, ranh giới giữa luồng đồng bộ và tác vụ chạy ở luồng khác đều phải xác minh. Không nên đồng nhất “được gọi sau” với “nằm trong cùng luồng điều khiển”.
+If the mechanism supports **control-flow** pointcuts, this policy can be expressed. However, support availability, context-tracking overhead, and boundaries between synchronous threads and tasks running on other threads must all be verified. Do not equate "called afterward" with "within the same control flow."
 
-### 12.2. Kết hợp pointcut bằng các định nghĩa tái sử dụng
+### 12.2. Composing Pointcuts with Reusable Definitions
 
-Khi nhiều chính sách dùng chung một miền hoạt động, có thể đặt tên những tập con ở mức ý định:
+When multiple policies share an operational domain, you can name intent-level subsets:
 
 ```text
-P_orderOperation = join point thuộc thao tác đơn hàng
-P_observed       = thao tác được đánh dấu cần quan sát
-P_vip            = đối số tier là VIP
+P_orderOperation = join points belonging to order operations
+P_observed       = operations marked for observation
+P_vip            = tier argument is VIP
 
 P_auditVIP = P_orderOperation AND P_observed AND P_vip
 ```
 
-Phân rã như vậy giúp kiểm tra từng phần riêng rẽ. Tuy nhiên, nếu định nghĩa trung gian quá nhiều hoặc dùng điều kiện tên khó hiểu, hệ thống vẫn có thể trở nên khó lần dấu. Dùng tên mô tả ý nghĩa, có bảng trường hợp và chỉ trừu tượng hóa khi phần điều kiện thực sự được chia sẻ.
+Such decomposition makes testing each part separately easier. Still, if there are too many intermediate definitions or obscurely named conditions, the system can become hard to trace. Use meaningful names, maintain case tables, and abstract only when condition fragments are genuinely shared.
 
-### 12.3. Pointcut và thay đổi phiên bản mã
+### 12.3. Pointcuts and Code Version Changes
 
-Một pointcut phụ thuộc tên/signature có thể thay đổi tập khớp khi phương thức được đổi tên, overload, chuyển sang giao diện khác hoặc thay đổi khả năng hiển thị. Một pointcut dựa trên metadata có thể khác đi khi một annotation được đặt tại lớp khai báo khác.
+A pointcut relying on names/signatures can change its matched set when methods are renamed, overloaded, moved to another interface, or change visibility. A metadata-based pointcut can behave differently when an annotation is placed on a different declaring class.
 
-Do đó, khi thay đổi API nội bộ, cần coi tập điểm được pointcut chọn như một phần hợp đồng tích hợp, đặc biệt với chính sách kiểm toán, truy cập hay tác vụ có ảnh hưởng lớn đến tính đúng đắn.
+Accordingly, when changing internal APIs, treat the set of points selected by pointcuts as part of the integration contract — especially for audit, access-control, or correctness-critical policies.
 
-### 12.4. Đối số, dữ liệu nhạy cảm và an toàn của chính sách
+### 12.4. Arguments, Sensitive Data, and Policy Safety
 
-Điều kiện theo đối số không đồng nghĩa được phép ghi toàn bộ đối số ra log. Pointcut có thể chọn đúng, nhưng advice phải tuân thủ chính sách xử lý dữ liệu. Nếu kết quả kiểm tra quyền phụ thuộc thông tin nhạy cảm hoặc trạng thái thay đổi nhanh, cần đặt kiểm tra đúng ranh giới đáng tin cậy và tránh để bộ chọn tạo ra sự bảo đảm an toàn giả.
+A condition on an argument does not mean permission to write the entire argument to logs. A pointcut may select accurately, yet advice must still obey data-handling policies. If permission checks depend on sensitive information or rapidly changing state, place checks at trustworthy boundaries and avoid letting selectors create a false security guarantee.
 
-Không nên dùng tên phương thức hoặc một pointcut dễ bỏ sót như **bằng chứng duy nhất** rằng một yêu cầu kiểm soát bắt buộc đã được áp dụng cho mọi đường đi. Các đường gọi bị loại trừ và phạm vi join point phải được kiểm chứng độc lập.
+Never use a method name or an easily bypassed pointcut as **the sole proof** that a mandatory control has been enforced across all paths. Excluded call paths and join-point scope must be verified independently.
 
-### 12.5. Lời gọi bất đồng bộ và ý nghĩa của thời điểm can thiệp
+### 12.5. Asynchronous Calls and the Meaning of Intervention Timing
 
-Một phương thức có thể trả về ngay một đối tượng đại diện cho công việc chưa hoàn thành. Pointcut ở **thực thi phương thức tạo tác vụ** chọn thời điểm tạo/lập lịch, không tự động có nghĩa chọn thời điểm hoàn tất công việc. Tùy mục tiêu, có thể cần một join point/sự kiện khác hoặc theo dõi vòng đời tác vụ.
+A method may immediately return an object representing unfinished work. A pointcut on **execution of the task-creating method** selects the time of creation/scheduling, which does not automatically mean the time of task completion. Depending on the goal, a different join point/event or task-lifecycle tracking may be required.
 
-Pointcut chỉ chọn một tập điểm đã mô tả. Nó không tự mở rộng ý nghĩa “đã xử lý xong” sang toàn bộ công việc bất đồng bộ nếu điểm được chọn mới phản ánh phần bắt đầu.
+A pointcut only selects a described set of points. It does not automatically extend the meaning "processing finished" to the entire asynchronous job if the selected point only reflects its start.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài 1.** Một hệ thống có các lần thực thi:
+**Exercise 1.** A system has the following executions:
 
 ```text
 createOrder("VIP")
@@ -520,30 +520,30 @@ cancelOrder("VIP")
 createOrder("VIP")
 ```
 
-Điều kiện `P = tên phương thức là createOrder AND đối số thứ nhất bằng "VIP"` chọn những lần nào?
+Which executions does the condition `P = method name is createOrder AND first argument equals "VIP"` select?
 
-**Đáp án:** lần thứ nhất và thứ tư. Có hai lần xuất hiện động phù hợp dù cùng một phương thức khai báo.
+**Answer:** the first and fourth executions. There are two matching dynamic occurrences even though they share one declared method.
 
-**Bài 2.** Một advice đo thời gian đang chạy trên cả `healthCheck()`, `calculateTotal()` và `generateReport()`, nhưng yêu cầu chỉ đo tác vụ có ảnh hưởng lớn đến người dùng. Cần sửa pointcut hay sửa advice?
+**Exercise 2.** A timing advice is running on `healthCheck()`, `calculateTotal()`, and `generateReport()`, yet the requirement is to measure only user-impacting heavy tasks. Should you modify the pointcut or modify the advice?
 
-**Gợi ý:** trước tiên làm rõ tập thao tác cần quan sát và **điều chỉnh pointcut** cho đúng phạm vi; hành vi đo thời gian trong advice có thể không cần đổi. Việc đưa hay không đưa `healthCheck()` vào tập chọn là quyết định phạm vi chính sách, không phải thuật toán tính thời lượng.
+**Hint:** first clarify the set of operations to observe and **adjust the pointcut** to the right scope; the timing behavior inside the advice may not need changing. Whether to include `healthCheck()` in the selected set is a policy-scope decision, not a duration-calculation algorithm.
 
-**Bài 3.** Pointcut dự kiến khớp `submit("VIP")`, kiểm tra riêng hàm `matches` cho ra `true`, nhưng lúc chạy advice không xuất hiện. Nêu hai nguyên nhân có thể kiểm tra.
+**Exercise 3.** A pointcut is expected to match `submit("VIP")`, and testing `matches` in isolation returns `true`, yet at runtime no advice appears. Name two possible causes to check.
 
-**Đáp án gợi ý:** (1) lời gọi không đi qua **cơ chế can thiệp** (ví dụ đi trực tiếp đến đối tượng đích trong ví dụ proxy); (2) join point/định nghĩa metadata thực tế mà công cụ xét không giống đối tượng `Method` dùng trong phép thử. Cũng cần xét giới hạn loại join point và cấu hình weaving.
+**Suggested answer:** (1) the call does not pass through the **interception mechanism** (e.g., going directly to the target object in the proxy example); (2) the actual join point/metadata definition examined by the tool differs from the `Method` object used in the isolated test. Also check join-point kind limitations and weaving configuration.
 
-**Bài 4.** Vì sao `P = A OR B` có thể rủi ro hơn `P = A AND B` nếu advice thực hiện thao tác có tác dụng phụ?
+**Exercise 4.** Why can `P = A OR B` be riskier than `P = A AND B` if advice performs an operation with side effects?
 
-**Gợi ý:** OR mở rộng tập khớp, có thể áp dụng hành vi vào điểm chỉ thuộc một nhóm; AND thu hẹp tập khớp và có nguy cơ bỏ sót điểm cần xử lý. Không có toán tử “an toàn hơn” trong mọi trường hợp; phải khớp với hợp đồng nghiệp vụ và kiểm thử cả các điểm nên chọn lẫn điểm phải loại.
+**Hint:** OR widens the matched set, potentially applying behavior to points belonging to only one group; AND narrows the matched set and risks missing points needing handling. Neither operator is "safer" in all cases; it must match the business contract and be tested for both points that should match and points that must be excluded.
 
-## 14. Checklist ghi nhớ
+## 14. Retention Checklist
 
-- **Join point**: một điểm mà mô hình AOP nhận diện và có thể can thiệp.
-- **Pointcut**: **điều kiện/bộ lọc chọn một tập join point**; có thể khớp không, một hoặc nhiều điểm.
-- **Advice**: hành vi bổ sung tại các điểm được chọn; không phải biểu thức lựa chọn.
-- **Aspect**: mô-đun hóa chính sách và hành vi liên quan; **weaving** là bước kết hợp vào chương trình.
-- Điều kiện có thể dựa trên **cấu trúc** hoặc **ngữ cảnh động**, và dùng **AND/OR/NOT** để kết hợp.
-- Tập điểm được chọn chịu ảnh hưởng bởi **loại join point, ranh giới can thiệp, thời điểm đánh giá và khả năng hỗ trợ thực tế**.
-- Chất lượng pointcut được đo bằng việc nó **chọn đúng điểm, không bỏ sót, không chọn thừa và kiểm chứng được**.
+- **Join point**: a point recognized by the AOP model where intervention is possible.
+- **Pointcut**: **a condition/filter selecting a set of join points**; can match zero, one, or many points.
+- **Advice**: additional behavior at selected points; not a selection expression.
+- **Aspect**: modularizes policy and related behavior; **weaving** is the step combining them into the program.
+- Conditions can rely on **structure** or **dynamic context**, and use **AND/OR/NOT** to combine.
+- The selected point set is influenced by **join-point kind, interception boundary, evaluation timing, and actual tool support**.
+- Pointcut quality is measured by **selecting the right points, missing none, overmatching none, and being verifiable**.
 
-Khi nhìn thấy một pointcut, hãy luôn hỏi: **“Quy tắc này chọn những join point nào, dựa vào thông tin gì, tại thời điểm nào, và cơ chế AOP có nhìn thấy tất cả những điểm đó không?”** Trả lời được bốn câu này mới hiểu đầy đủ vai trò “điều kiện lựa chọn tập điểm can thiệp” của pointcut.
+Whenever you see a pointcut, always ask: **"Which join points does this rule select, based on what information, at what time, and does the AOP mechanism see all of those points?"** Only by answering all four questions do you fully understand the pointcut's role as "the selection condition for a set of interception points."

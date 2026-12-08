@@ -1,303 +1,303 @@
-# Thực hiện kiểm tra sớm với yêu cầu, thiết kế và mã nguồn
+# Performing Early Checks on Requirements, Design, and Source Code
 
-**Chương:** Vòng đời phát triển  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** Development Lifecycle  
+**Module scope:** `VALIDATION_TESTING_STRATEGY`
 
-Lỗi được phát hiện càng muộn thường càng tốn công tìm nguyên nhân, sửa chữa và đánh giá ảnh hưởng. Một yêu cầu mơ hồ có thể dẫn đến thiết kế sai, mã nguồn sai, bộ kiểm thử sai và cuối cùng là sản phẩm không đáp ứng nhu cầu. Nếu nhóm chỉ bắt đầu kiểm tra khi phần mềm đã tích hợp hoặc gần phát hành, nhiều giả định sai đã lan qua nhiều thành phần.
+The later a defect is discovered, the more effort it usually takes to find the root cause, fix it, and assess its impact. An ambiguous requirement can lead to flawed design, flawed code, flawed test suites, and ultimately a product that fails to meet needs. If the team only begins checking when the software is already integrated or near release, many false assumptions have already spread across multiple components.
 
-Kiểm tra sớm nghĩa là đưa hoạt động xem xét và xác minh vào ngay từ khi yêu cầu, thiết kế và mã nguồn được hình thành. Nhóm có thể phát hiện vấn đề qua trao đổi với bên liên quan, rà soát tài liệu, phân tích kiến trúc, kiểm thử đơn vị, phân tích tĩnh và tích hợp liên tục. Mỗi hoạt động cung cấp một loại bằng chứng khác nhau; không một kỹ thuật riêng lẻ nào có thể thay thế toàn bộ các kỹ thuật còn lại.
+Early checking means bringing review and verification activities in right as requirements, design, and source code are taking shape. The team can detect issues through stakeholder discussions, document reviews, architectural analysis, unit testing, static analysis, and continuous integration. Each activity provides a different kind of evidence; no single technique can replace all the others.
 
-Bài học này giải thích cách tổ chức kiểm tra sớm trong vòng đời phát triển phần mềm, từ yêu cầu đến mã nguồn, và cách chuyển phản hồi thành hành động có thể theo dõi.
+This lesson explains how to organize early checks in the software development lifecycle, from requirements to source code, and how to turn feedback into trackable actions.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích lợi ích và giới hạn của việc kiểm tra sớm.
-- Chọn hoạt động kiểm tra phù hợp với yêu cầu, thiết kế và mã nguồn.
-- Viết tiêu chí có thể xác minh và chuẩn bị bằng chứng ngay từ đầu.
-- Tổ chức rà soát, phân tích tĩnh, kiểm thử đơn vị và kiểm thử hợp đồng ở thời điểm phù hợp.
-- Tích hợp kiểm tra vào quy trình phát triển và xử lý phản hồi nhanh.
-- Đánh giá hiệu quả bằng chất lượng phát hiện, thời gian phản hồi và chi phí sửa lỗi.
+- Explain the benefits and limitations of early checking.
+- Select appropriate checking activities for requirements, design, and source code.
+- Write verifiable criteria and prepare evidence from the start.
+- Organize reviews, static analysis, unit testing, and contract testing at appropriate times.
+- Integrate checks into the development workflow and act on feedback quickly.
+- Evaluate effectiveness using detection quality, feedback time, and defect-fixing cost.
 
-## 1. Kiểm tra sớm trong vòng đời phát triển là gì?
+## 1. What Is Early Checking in the Development Lifecycle?
 
-Kiểm tra sớm (early testing) là việc thực hiện các hoạt động đánh giá chất lượng trước khi phần mềm hoàn thiện hoặc trước khi lỗi có cơ hội lan rộng. Các hoạt động có thể bắt đầu ngay khi nhóm nhận yêu cầu, tiếp tục trong thiết kế, lập trình, tích hợp và triển khai.
+Early testing (early checking) is performing quality assessment activities before the software is complete or before defects have a chance to spread. Activities can begin as soon as the team receives requirements and continue through design, coding, integration, and deployment.
 
-Khái niệm này thường được gọi là *shift-left testing*: đưa một phần hoạt động kiểm thử về sớm hơn trong dòng thời gian phát triển. Mục tiêu là nhận phản hồi sớm và giảm chi phí do phát hiện muộn. Điều đó không có nghĩa mọi kiểm thử hệ thống hoặc kiểm thử chấp nhận đều phải được thực hiện ở giai đoạn đầu. Mỗi giai đoạn vẫn cần loại kiểm tra phù hợp với đối tượng và rủi ro của nó.
+This concept is often called *shift-left testing*: moving part of testing activities earlier in the development timeline. The goal is to get early feedback and reduce costs caused by late discovery. That does not mean all system tests or acceptance tests must be executed at the very beginning. Each stage still needs checks suited to its targets and risks.
 
-Có thể hình dung dòng công việc như sau:
+The workflow can be pictured as follows:
 
 ```mermaid
 flowchart LR
-    A[ Yêu cầu ] --> B[ Thiết kế ]
-    B --> C[ Mã nguồn ]
-    C --> D[ Tích hợp ]
-    D --> E[ Hệ thống ]
-    E --> F[ Phát hành ]
-    A -. rà soát và làm rõ .-> A
-    B -. phân tích và mô hình hóa .-> B
-    C -. kiểm tra mã và kiểm thử đơn vị .-> C
-    D -. kiểm thử hợp đồng và tích hợp .-> D
-    E -. kiểm thử đầu cuối và phi chức năng .-> E
+    A[ Requirements ] --> B[ Design ]
+    B --> C[ Source Code ]
+    C --> D[ Integration ]
+    D --> E[ System ]
+    E --> F[ Release ]
+    A -. review and clarification .-> A
+    B -. analysis and modeling .-> B
+    C -. code checks and unit tests .-> C
+    D -. contract and integration tests .-> D
+    E -. end-to-end and non-functional tests .-> E
 ```
 
-Các hoạt động kiểm tra không chỉ nằm ở cuối dòng. Khi yêu cầu được viết, nhóm đã có thể đánh giá tính rõ ràng và khả năng kiểm chứng. Khi thiết kế được đề xuất, nhóm có thể xem xét rủi ro kiến trúc và khả năng quan sát. Khi mã nguồn được tạo, nhóm có thể rà soát thay đổi và chạy kiểm thử tự động.
+Checking activities do not sit only at the end of the pipeline. When requirements are written, the team can already assess clarity and testability. When design is proposed, the team can examine architectural risks and observability. When source code is created, the team can review changes and run automated checks.
 
-### 1.1. Kiểm tra sớm khác với chỉ chạy kiểm thử sớm
+### 1.1. Early Checking Differs from Just Running Tests Early
 
-Chạy một bộ kiểm thử tự động sớm là hữu ích, nhưng kiểm tra sớm rộng hơn việc chạy test. Một yêu cầu không rõ nghĩa có thể được phát hiện bằng buổi làm rõ nghiệp vụ trước khi có mã. Một lỗ hổng kiến trúc có thể được phát hiện qua rà soát thiết kế. Một lỗi kiểu dữ liệu có thể được phát hiện bởi trình biên dịch hoặc phân tích tĩnh.
+Running an automated test suite early is useful, but early checking is broader than running tests. An ambiguous requirement can be caught in a business clarification session before code exists. An architectural flaw can be caught via design review. A data type error can be caught by a compiler or static analysis.
 
-Những hoạt động này có chung mục đích là phát hiện sai lệch càng gần thời điểm tạo ra chúng càng tốt. Chúng khác nhau về đối tượng, cách thực hiện và loại bằng chứng:
+These activities share the goal of detecting deviations as close as possible to when they are created. They differ in target, execution method, and type of evidence:
 
-| Đối tượng | Hoạt động kiểm tra sớm | Bằng chứng điển hình |
+| Target | Early Checking Activity | Typical Evidence |
 |---|---|---|
-| Yêu cầu | Rà soát, phân tích tính nhất quán, viết ví dụ và tiêu chí chấp nhận | Biên bản quyết định, yêu cầu được làm rõ, tiêu chí có thể kiểm chứng |
-| Thiết kế | Rà soát kiến trúc, mô hình dữ liệu, luồng tương tác và phân tích mối đe dọa | Sơ đồ, quyết định kiến trúc, danh sách rủi ro và vấn đề cần xử lý |
-| Mã nguồn | Rà soát mã, kiểm tra kiểu, phân tích tĩnh, kiểm thử đơn vị | Kết quả review, báo cáo công cụ, log và kết quả test |
-| Tích hợp | Kiểm thử hợp đồng, kiểm thử API và kiểm thử tích hợp sớm | Báo cáo tương thích, kết quả trao đổi giữa các thành phần |
+| Requirements | Review, consistency analysis, writing examples and acceptance criteria | Decision logs, clarified requirements, verifiable criteria |
+| Design | Architecture review, data modeling, interaction flows, and threat modeling | Diagrams, architectural decisions, risk and issue lists |
+| Source code | Code review, type checking, static analysis, unit testing | Review outcomes, tool reports, logs, and test results |
+| Integration | Contract testing, API testing, and early integration testing | Compatibility reports, inter-component exchange results |
 
-### 1.2. Phát hiện sớm không thay thế kiểm thử ở giai đoạn sau
+### 1.2. Early Detection Does Not Replace Later-Stage Testing
 
-Rà soát yêu cầu có thể phát hiện một quy tắc nghiệp vụ mâu thuẫn, nhưng không chứng minh ứng dụng triển khai quy tắc đó đúng. Kiểm thử đơn vị có thể xác minh một hàm, nhưng không chứng minh toàn bộ hệ thống hoạt động đúng khi kết nối với dịch vụ thật. Vì vậy, cần nhiều lớp kiểm tra xuyên suốt vòng đời.
+A requirements review can catch a contradictory business rule, but it does not prove the application implements that rule correctly. A unit test can verify a function, but it does not prove the entire system works properly when connected to live services. Therefore, multiple layers of checks are needed across the lifecycle.
 
-Kiểm tra sớm giúp giảm số lỗi đi tiếp sang giai đoạn sau và cung cấp đầu vào tốt hơn cho các hoạt động kiểm thử tiếp theo. Kiểm thử tích hợp, hệ thống, chấp nhận và kiểm thử phi chức năng vẫn cần thiết để đánh giá hành vi trong bối cảnh thực tế.
+Early checking reduces the number of defects passing to later stages and provides better input for subsequent testing activities. Integration, system, acceptance, and non-functional testing remain necessary to evaluate behavior in realistic contexts.
 
-## 2. Vì sao phát hiện lỗi sớm có giá trị?
+## 2. Why Early Defect Detection Is Valuable
 
-### 2.1. Giảm phạm vi điều tra và sửa chữa
+### 2.1. Reducing Investigation and Repair Scope
 
-Khi một lỗi được phát hiện ngay trong yêu cầu hoặc thiết kế, nhóm thường chỉ cần làm rõ một quyết định hoặc điều chỉnh một mô hình. Nếu lỗi đã được triển khai trong nhiều thành phần, nhóm có thể phải sửa mã, cập nhật dữ liệu, thay đổi API, điều chỉnh tài liệu, viết lại kiểm thử và đánh giá khả năng tương thích.
+When a defect is found directly in requirements or design, the team often only needs to clarify a decision or adjust a model. If the defect has already been implemented across multiple components, the team may have to fix code, update data, change APIs, adjust documentation, rewrite tests, and evaluate compatibility.
 
-Ví dụ, yêu cầu quy định “đơn hàng được xác nhận sau khi thanh toán thành công” nhưng không định nghĩa thế nào là thành công. Nếu phát hiện sự mơ hồ trong buổi rà soát, nhóm có thể thống nhất rằng chỉ phản hồi đã được xác thực từ cổng thanh toán mới được dùng để cập nhật trạng thái. Nếu phát hiện sau khi phát hành, hệ thống có thể đã đánh dấu đơn hàng đã thanh toán dựa trên phản hồi không đáng tin cậy.
+For example, a requirement states "an order is confirmed after payment succeeds" without defining what constitutes success. If the ambiguity is caught during review, the team can agree that only authenticated responses from the payment gateway update the status. If found after release, the system might have already marked orders as paid based on untrusted responses.
 
-### 2.2. Ngăn sai lệch lan qua các thành phần
+### 2.2. Preventing Deviations from Spreading Across Components
 
-Một giả định sai ở giao diện có thể được sao chép vào API, cơ sở dữ liệu, dịch vụ báo cáo và bộ kiểm thử. Khi các thành phần cùng dựa trên giả định đó, lỗi có thể khó nhận ra vì chúng nhất quán với nhau nhưng không đúng với nhu cầu thực tế.
+A wrong assumption in the UI can be replicated into APIs, databases, reporting services, and test suites. When components all rely on the same flawed assumption, the defect can be hard to spot because they are consistent with one another yet wrong relative to real needs.
 
-Rà soát sớm giúp các bên thống nhất thuật ngữ, dữ liệu, trạng thái và hợp đồng giữa các thành phần trước khi nhiều nhóm triển khai độc lập.
+Early reviews help stakeholders align on terminology, data, states, and component contracts before multiple teams implement independently.
 
-### 2.3. Cải thiện khả năng dự đoán và lập kế hoạch
+### 2.3. Improving Predictability and Planning
 
-Khi rủi ro được nhận diện từ đầu, nhóm có thể ước lượng công việc, chuẩn bị môi trường, bố trí chuyên gia và lựa chọn phương án kiến trúc phù hợp. Những phát hiện sớm cũng giúp kế hoạch kiểm thử phản ánh đúng mức độ quan trọng của từng yêu cầu.
+When risks are identified from the outset, the team can estimate work, prepare environments, allocate specialists, and choose suitable architectural options. Early findings also help test plans accurately reflect the importance of each requirement.
 
-### 2.4. Tạo phản hồi nhanh cho người phát triển
+### 2.4. Giving Fast Feedback to Developers
 
-Một lỗi được phát hiện ngay sau khi lập trình thường dễ liên hệ với thay đổi vừa thực hiện. Nếu phản hồi đến sau nhiều ngày hoặc sau khi nhiều nhánh mã đã được tích hợp, người phát triển phải tốn thêm công sức tái dựng bối cảnh.
+A defect caught right after coding is easy to connect to the change just made. If feedback arrives days later or after multiple code branches have integrated, developers spend extra effort reconstructing context.
 
-Tích hợp liên tục, kiểm thử tự động và rà soát thay đổi giúp rút ngắn khoảng thời gian giữa lúc tạo lỗi và lúc nhận biết lỗi.
+Continuous integration, automated tests, and change reviews shorten the gap between introducing a defect and noticing it.
 
-### 2.5. Tăng khả năng kiểm chứng và truy vết
+### 2.5. Increasing Verifiability and Traceability
 
-Khi tiêu chí kiểm thử được xây dựng cùng với yêu cầu, nhóm có thể liên kết mục tiêu, thay đổi mã, ca kiểm thử và kết quả. Điều này giúp trả lời câu hỏi: yêu cầu nào đã được kiểm tra, bằng cách nào, trên phiên bản nào và bằng chứng nằm ở đâu.
+When test criteria are built alongside requirements, the team can link goals, code changes, test cases, and results. This helps answer: which requirements were tested, how, on which version, and where the evidence lives.
 
-## 3. Kiểm tra sớm ở giai đoạn yêu cầu
+## 3. Early Checking at the Requirements Stage
 
-Yêu cầu là đầu vào cho thiết kế, phát triển và kiểm thử. Một yêu cầu tốt cần thể hiện đúng nhu cầu, có phạm vi rõ ràng và có thể được xác minh. Nhóm kiểm thử nên tham gia khi yêu cầu còn có thể thay đổi với chi phí thấp.
+Requirements are the input to design, development, and testing. A good requirement must express the real need, have clear scope, and be verifiable. The testing team should participate while requirements can still change at low cost.
 
-### 3.1. Rà soát chất lượng của yêu cầu
+### 3.1. Reviewing Requirement Quality
 
-Khi đọc một yêu cầu, hãy xem xét:
+When reading a requirement, examine:
 
-- **Rõ ràng:** người đọc có hiểu cùng một ý nghĩa không? Thuật ngữ có được định nghĩa không?
-- **Đầy đủ:** điều kiện trước, luồng thay thế, lỗi và kết quả có được mô tả đủ không?
-- **Nhất quán:** yêu cầu có mâu thuẫn với yêu cầu khác hoặc quy tắc hiện có không?
-- **Khả thi:** công nghệ, dữ liệu, thời gian và nguồn lực có thể đáp ứng không?
-- **Có thể kiểm chứng:** có thể quan sát hoặc đo lường để xác định đạt hay không đạt không?
-- **Có thể truy vết:** yêu cầu có mã định danh và liên kết đến mục tiêu hoặc quy tắc nghiệp vụ không?
-- **Có ưu tiên:** mức quan trọng và hậu quả nếu không đáp ứng đã rõ chưa?
+- **Clarity:** do readers interpret the same meaning? Are terms defined?
+- **Completeness:** are preconditions, alternate flows, errors, and outcomes sufficiently described?
+- **Consistency:** does the requirement conflict with other requirements or existing rules?
+- **Feasibility:** can technology, data, time, and resources satisfy it?
+- **Verifiability:** can it be observed or measured to determine pass or fail?
+- **Traceability:** does the requirement have an identifier and link to business goals or rules?
+- **Priority:** are importance and consequences of not meeting it clear?
 
-Các tiêu chí này giúp phát hiện vấn đề trước khi yêu cầu trở thành công việc triển khai.
+These criteria help catch problems before requirements become implementation work.
 
-### 3.2. Chuyển câu mơ hồ thành tiêu chí có thể kiểm chứng
+### 3.2. Turning Vague Statements into Verifiable Criteria
 
-Ví dụ yêu cầu ban đầu:
+Example initial requirement:
 
-> Hệ thống phải gửi email xác nhận đơn hàng nhanh chóng.
+> The system must send order confirmation emails quickly.
 
-Yêu cầu này chưa xác định “nhanh chóng” là bao lâu, sự kiện nào kích hoạt gửi, hành vi khi dịch vụ email lỗi và cách tránh gửi trùng. Có thể làm rõ thành:
+This requirement does not define how long "quickly" is, which event triggers sending, behavior when the email service fails, or how to prevent duplicate sends. It can be clarified as:
 
-> Khi đơn hàng chuyển sang trạng thái đã xác nhận, hệ thống tạo một thông báo email cho địa chỉ đã được xác minh trong vòng 60 giây. Nếu dịch vụ gửi email tạm thời không khả dụng, thông báo được đưa vào hàng đợi để thử lại theo chính sách đã định; một đơn hàng không tạo nhiều thông báo xác nhận giống nhau.
+> When an order transitions to confirmed status, the system creates an email notification to the verified address within 60 seconds. If the email sending service is temporarily unavailable, the notification is queued for retry per defined policy; one order does not generate multiple identical confirmation notifications.
 
-Từ yêu cầu đã làm rõ, nhóm có thể xây dựng các tiêu chí chấp nhận:
+From the clarified requirement, the team can construct acceptance criteria:
 
-1. Với đơn hàng được xác nhận hợp lệ, thông báo được tạo và gửi trong ngưỡng thời gian đã thống nhất.
-2. Nếu dịch vụ email không khả dụng, thông báo được giữ để xử lý lại và trạng thái được ghi nhận.
-3. Khi sự kiện xác nhận được xử lý lặp, hệ thống không gửi nhiều email xác nhận giống nhau.
-4. Log có mã đơn hàng hoặc mã tương quan để điều tra mà không làm lộ thông tin nhạy cảm.
+1. For a valid confirmed order, a notification is created and sent within the agreed time threshold.
+2. If the email service is unavailable, the notification is retained for reprocessing and its status is logged.
+3. When the confirmation event is processed more than once, the system does not send multiple identical confirmation emails.
+4. Logs contain the order ID or correlation ID for investigation without exposing sensitive information.
 
-Các tiêu chí cần được bên nghiệp vụ và kỹ thuật thống nhất. Những con số trong ví dụ là giả định để minh họa, không phải ngưỡng chung cho mọi hệ thống.
+Criteria must be agreed upon by business and engineering. Numbers in the example are illustrative assumptions, not universal thresholds for all systems.
 
-### 3.3. Dùng ví dụ, bảng quyết định và mô hình trạng thái
+### 3.3. Using Examples, Decision Tables, and State Models
 
-Một đoạn văn có thể khó thể hiện hết các điều kiện. Nhóm có thể dùng ví dụ cụ thể, bảng quyết định hoặc mô hình trạng thái để làm rõ hành vi.
+A paragraph can struggle to express all conditions clearly. Teams can use concrete examples, decision tables, or state models to clarify behavior.
 
-Ví dụ về quy tắc áp dụng mã giảm giá:
+Example of coupon application rules:
 
-| Khách hàng | Mã còn hiệu lực | Giá trị đơn hàng đạt tối thiểu | Kết quả mong đợi |
+| Customer | Coupon Valid | Order Value Meets Minimum | Expected Result |
 |---|---|---|---|
-| Đã đăng nhập | Có | Có | Áp dụng mã giảm giá |
-| Đã đăng nhập | Có | Không | Từ chối và giải thích điều kiện tối thiểu |
-| Đã đăng nhập | Không | Có | Từ chối vì mã hết hạn hoặc không hợp lệ |
-| Chưa đăng nhập | Có | Có | Yêu cầu đăng nhập nếu chương trình chỉ dành cho thành viên |
+| Logged in | Yes | Yes | Apply discount code |
+| Logged in | Yes | No | Reject and explain minimum condition |
+| Logged in | No | Yes | Reject because code is expired or invalid |
+| Not logged in | Yes | Yes | Require login if campaign is members-only |
 
-Bảng này giúp người viết yêu cầu và người kiểm thử cùng nhìn thấy các tổ hợp điều kiện. Nó cũng cung cấp đầu vào trực tiếp để thiết kế ca kiểm thử sau đó.
+This table lets requirement authors and testers see condition combinations together. It also provides direct input for designing test cases later.
 
-### 3.4. Rà soát yêu cầu phi chức năng từ sớm
+### 3.4. Reviewing Non-Functional Requirements Early
 
-Yêu cầu hiệu năng, bảo mật, độ tin cậy, khả năng sử dụng và khả năng tương thích thường bị bỏ qua nếu chỉ tập trung vào luồng chức năng. Hãy xác định kịch bản và thước đo sớm:
+Performance, security, reliability, usability, and compatibility requirements are often overlooked when focusing solely on functional flows. Identify scenarios and metrics early:
 
-- Hiệu năng: tải dự kiến, phân vị thời gian phản hồi, thông lượng và tỷ lệ lỗi.
-- Bảo mật: dữ liệu nhạy cảm, vai trò, quyền truy cập, yêu cầu xác thực và mối đe dọa chính.
-- Độ tin cậy: hành vi khi phụ thuộc lỗi, mục tiêu phục hồi và mức mất dữ liệu có thể chấp nhận.
-- Khả năng sử dụng: nhiệm vụ người dùng cần hoàn thành, nhóm người dùng và cách đánh giá mức hoàn thành.
-- Tương thích: hệ điều hành, trình duyệt, thiết bị, phiên bản hoặc giao thức được hỗ trợ.
+- Performance: expected load, response time percentiles, throughput, and error rate.
+- Security: sensitive data, roles, access permissions, authentication requirements, and primary threats.
+- Reliability: behavior when dependencies fail, recovery targets, and acceptable data loss levels.
+- Usability: user tasks to complete, user groups, and how completion is evaluated.
+- Compatibility: supported operating systems, browsers, devices, versions, or protocols.
 
-Yêu cầu phi chức năng cần được xác định trong bối cảnh vận hành. Một chỉ tiêu hiệu năng không có mức tải và cách đo sẽ khó kiểm chứng.
+Non-functional requirements must be defined within operational context. A performance target without load levels and measurement methods is hard to verify.
 
-### 3.5. Tổ chức buổi rà soát yêu cầu
+### 3.5. Organizing a Requirements Review Session
 
-Một buổi rà soát có thể gồm chủ sản phẩm, chuyên gia nghiệp vụ, kiến trúc sư, người phát triển, kiểm thử và vận hành. Người tham gia đọc trước tài liệu, ghi câu hỏi và tập trung vào những điểm có rủi ro hoặc ảnh hưởng lớn.
+A review session can include the product owner, domain expert, architect, developer, tester, and operations. Participants read documents beforehand, note questions, and focus on high-risk or high-impact areas.
 
-Đầu ra nên bao gồm:
+Outputs should include:
 
-- Các câu hỏi và điểm mơ hồ cần làm rõ.
-- Mâu thuẫn hoặc phụ thuộc giữa các yêu cầu.
-- Tiêu chí chấp nhận được thống nhất.
-- Rủi ro và giả định cần xác minh.
-- Người chịu trách nhiệm và thời hạn xử lý từng vấn đề.
+- Questions and ambiguities needing clarification.
+- Conflicts or dependencies among requirements.
+- Agreed acceptance criteria.
+- Risks and assumptions needing verification.
+- Owners and deadlines for resolving each issue.
 
-Rà soát không nên kết thúc bằng nhận xét chung như “yêu cầu ổn”. Cần ghi quyết định hoặc việc cần làm tiếp theo để tránh cùng một câu hỏi được thảo luận lại nhiều lần.
+Reviews should not end with generic remarks like "requirements look good." Record decisions or next steps so the same questions are not debated repeatedly.
 
-## 4. Kiểm tra sớm ở giai đoạn thiết kế
+## 4. Early Checking at the Design Stage
 
-Thiết kế quyết định cấu trúc hệ thống, ranh giới thành phần, luồng dữ liệu, cách xử lý lỗi và các cơ chế kiểm soát. Sai sót ở giai đoạn này có thể ảnh hưởng đến nhiều phần mã nguồn. Rà soát thiết kế giúp đánh giá các quyết định trước khi chúng trở nên khó thay đổi.
+Design determines system structure, component boundaries, data flows, error handling, and control mechanisms. Flaws at this stage can affect large portions of code. Design reviews help evaluate decisions before they become costly to reverse.
 
-### 4.1. Rà soát kiến trúc và ranh giới thành phần
+### 4.1. Reviewing Architecture and Component Boundaries
 
-Nhóm có thể đặt các câu hỏi:
+The team can ask:
 
-- Trách nhiệm của mỗi thành phần có rõ ràng không?
-- Các thành phần trao đổi dữ liệu qua giao diện hoặc hợp đồng nào?
-- Có phụ thuộc vòng hoặc phụ thuộc không cần thiết không?
-- Khi một dịch vụ lỗi, hệ thống xử lý và phục hồi như thế nào?
-- Có điểm nghẽn hoặc điểm lỗi đơn lẻ nào không?
-- Cách mở rộng và triển khai có đáp ứng quy mô dự kiến không?
-- Các quyết định có hỗ trợ mục tiêu chất lượng đã xác định không?
+- Is each component's responsibility clear?
+- Through which interfaces or contracts do components exchange data?
+- Are there circular or unnecessary dependencies?
+- When a service fails, how does the system handle it and recover?
+- Are there bottlenecks or single points of failure?
+- Do scaling and deployment approaches meet expected capacity?
+- Do decisions support the defined quality goals?
 
-Rà soát kiến trúc nên tập trung vào rủi ro và các quyết định khó đảo ngược. Không cần tranh luận mọi chi tiết triển khai khi thiết kế chưa đủ chín.
+Architecture reviews should focus on risks and hard-to-reverse decisions. There is no need to debate every implementation detail before the design is mature enough.
 
-### 4.2. Rà soát mô hình dữ liệu và trạng thái
+### 4.2. Reviewing Data Models and States
 
-Nhiều lỗi xuất phát từ cách biểu diễn trạng thái hoặc quan hệ dữ liệu không rõ. Với một luồng thanh toán, nhóm cần thống nhất:
+Many defects stem from unclear state representations or data relationships. For a payment flow, the team must agree on:
 
-- Những trạng thái giao dịch nào tồn tại và chuyển đổi giữa chúng ra sao?
-- Sự kiện nào được phép cập nhật trạng thái?
-- Hệ thống xử lý callback trùng hoặc đến sai thứ tự như thế nào?
-- Có thể đối soát khi phản hồi bị mất hay không?
-- Khóa định danh nào giúp liên kết đơn hàng, yêu cầu và giao dịch?
-- Dữ liệu nhạy cảm nào được lưu, mã hóa, che giấu hoặc loại bỏ?
+- Which transaction states exist and how transitions occur between them?
+- Which events are allowed to update state?
+- How does the system handle duplicate or out-of-order callbacks?
+- Can reconciliation occur when responses are lost?
+- Which identifiers link orders, requests, and transactions?
+- Which sensitive data is stored, encrypted, masked, or discarded?
 
-Mô hình trạng thái có thể giúp phát hiện chuyển đổi không hợp lệ trước khi viết mã:
+State modeling can reveal invalid transitions before writing code:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Pending
-    Pending --> Authorized: Xác nhận hợp lệ
-    Pending --> Failed: Từ chối hoặc thất bại
-    Pending --> Expired: Hết thời hạn
-    Authorized --> Captured: Thu tiền thành công
-    Authorized --> Reversed: Hoàn tác hợp lệ
-    Captured --> Refunded: Hoàn tiền
+    Pending --> Authorized: Valid confirmation
+    Pending --> Failed: Declined or failed
+    Pending --> Expired: Timed out
+    Authorized --> Captured: Capture succeeded
+    Authorized --> Reversed: Valid reversal
+    Captured --> Refunded: Refunded
     Failed --> [*]
     Expired --> [*]
     Refunded --> [*]
     Reversed --> [*]
 ```
 
-Sơ đồ minh họa một phần vòng đời; trạng thái và chuyển đổi thực tế phải theo nghiệp vụ và hợp đồng tích hợp. Việc mô hình hóa giúp nhóm nhận diện trạng thái thiếu, chuyển đổi không hợp lệ và trường hợp cần kiểm thử.
+The diagram illustrates part of a lifecycle; actual states and transitions must follow business rules and integration contracts. Modeling helps the team spot missing states, invalid transitions, and cases requiring testing.
 
-### 4.3. Rà soát bảo mật và quyền riêng tư
+### 4.3. Reviewing Security and Privacy
 
-Phân tích mối đe dọa (threat modeling) có thể được thực hiện khi kiến trúc và luồng dữ liệu đã đủ rõ. Nhóm xác định tài sản cần bảo vệ, ranh giới tin cậy, tác nhân, điểm vào, mối đe dọa và biện pháp kiểm soát.
+Threat modeling can be performed once architecture and data flows are clear enough. The team identifies assets to protect, trust boundaries, actors, entry points, threats, and controls.
 
-Ví dụ với API thanh toán:
+Example with a payment API:
 
-- Tài sản: thông tin tài khoản, mã giao dịch và dữ liệu thanh toán.
-- Điểm vào: API tạo thanh toán, callback từ nhà cung cấp và giao diện quản trị.
-- Ranh giới tin cậy: trình duyệt, dịch vụ cửa hàng, nhà cung cấp thanh toán và hệ thống lưu trữ.
-- Mối đe dọa: truy cập giao dịch của người khác, giả mạo callback, phát lại yêu cầu hoặc ghi dữ liệu nhạy cảm vào log.
-- Kiểm soát cần xem xét: xác thực chữ ký callback, phân quyền ở phía máy chủ, chống phát lại, quản lý bí mật và lọc dữ liệu log.
+- Assets: account details, transaction IDs, and payment data.
+- Entry points: payment creation API, provider callbacks, and admin UI.
+- Trust boundaries: browser, store service, payment provider, and storage systems.
+- Threats: accessing other users' transactions, spoofing callbacks, replaying requests, or logging sensitive data.
+- Controls to consider: callback signature verification, server-side authorization, anti-replay, secrets management, and log data filtering.
 
-Phân tích này giúp đưa các tình huống bảo mật vào yêu cầu, thiết kế và kế hoạch kiểm thử từ sớm. Nó không thay thế đánh giá bảo mật chuyên sâu hoặc kiểm thử xâm nhập khi hệ thống và rủi ro yêu cầu.
+This analysis brings security scenarios into requirements, design, and test plans early. It does not replace specialized security assessments or penetration testing when the system and risks require them.
 
-### 4.4. Đánh giá khả năng kiểm thử của thiết kế
+### 4.4. Evaluating Design Testability
 
-Một thiết kế dễ kiểm thử giúp nhóm quan sát trạng thái, cô lập thành phần và tạo điều kiện kiểm soát phụ thuộc. Khi rà soát thiết kế, hãy xem xét:
+A testable design helps the team observe state, isolate components, and control dependencies. When reviewing design, consider:
 
-- Thành phần có giao diện rõ ràng và có thể kiểm tra độc lập không?
-- Có thể thay thế dịch vụ bên ngoài bằng stub, fake hoặc sandbox trong kiểm thử không?
-- Log và số liệu giám sát có đủ để hiểu hành vi mà không làm lộ dữ liệu nhạy cảm không?
-- Có thể tạo dữ liệu kiểm thử và khôi phục trạng thái một cách an toàn không?
-- Lỗi và timeout có được biểu diễn rõ để kiểm thử không?
-- Có cách kiểm tra hợp đồng giữa các thành phần không?
+- Do components have clear interfaces and can they be tested independently?
+- Can external services be replaced by stubs, fakes, or sandboxes during testing?
+- Are logs and monitoring metrics sufficient to understand behavior without leaking sensitive data?
+- Can test data be generated and state restored safely?
+- Are errors and timeouts clearly represented for testing?
+- Is there a way to test contracts between components?
 
-Khả năng kiểm thử nên được xem là một yêu cầu thiết kế. Nếu hệ thống khó quan sát hoặc không thể tái tạo điều kiện lỗi, việc xác minh và điều tra sau này sẽ tốn kém hơn.
+Testability should be treated as a design requirement. If the system is hard to observe or failure conditions cannot be reproduced, verification and investigation later will be much costlier.
 
-### 4.5. Ghi nhận quyết định kiến trúc
+### 4.5. Recording Architectural Decisions
 
-Với quyết định có ảnh hưởng lớn, hãy ghi bối cảnh, lựa chọn đã cân nhắc, quyết định, hệ quả và cách xác minh. Ví dụ, nếu nhóm chọn xử lý thanh toán bất đồng bộ để tăng khả năng chịu lỗi, cần ghi cách bảo đảm trạng thái nhất quán, cách thử lại, cách chống xử lý trùng và cách đối soát.
+For high-impact decisions, record context, options considered, the decision, consequences, and verification methods. For instance, if the team chooses asynchronous payment processing to improve fault tolerance, record how state consistency, retries, duplicate prevention, and reconciliation are ensured.
 
-Quyết định kiến trúc có thể được kiểm chứng bằng mô hình, thử nghiệm nguyên mẫu, kiểm thử hiệu năng hoặc kiểm thử tích hợp nhỏ trước khi triển khai rộng.
+Architectural decisions can be validated via modeling, prototypes, performance tests, or small integration tests before broad implementation.
 
-## 5. Kiểm tra sớm ở giai đoạn mã nguồn
+## 5. Early Checking at the Source Code Stage
 
-Khi mã nguồn được tạo hoặc thay đổi, nhóm có thể phát hiện lỗi qua nhiều cơ chế tự động và thủ công. Các cơ chế nên được đặt gần nơi tạo thay đổi để người phát triển nhận phản hồi kịp thời.
+When source code is created or modified, the team can detect defects through multiple automated and manual mechanisms. Mechanisms should be placed close to where changes are made so developers receive timely feedback.
 
-### 5.1. Rà soát mã nguồn (code review)
+### 5.1. Code Review
 
-Code review là hoạt động một hoặc nhiều người xem xét thay đổi mã trước khi hợp nhất. Mục tiêu không chỉ là tìm lỗi cú pháp mà còn đánh giá tính đúng đắn, khả năng bảo trì, bảo mật, hiệu năng và mức phù hợp với thiết kế.
+Code review is the activity where one or more people inspect code changes before merging. The goal is not just finding syntax errors, but also evaluating correctness, maintainability, security, performance, and alignment with design.
 
-Người rà soát có thể xem xét:
+Reviewers can check:
 
-- Thay đổi có đáp ứng yêu cầu và tiêu chí chấp nhận không?
-- Có xử lý trường hợp biên, dữ liệu không hợp lệ và lỗi phụ thuộc không?
-- Có vấn đề về phân quyền, xác thực, mã hóa hoặc xử lý dữ liệu nhạy cảm không?
-- Mã có dễ hiểu, có trách nhiệm rõ và tránh lặp logic không cần thiết không?
-- Kiểm thử mới có bao phủ hành vi quan trọng và có kết quả mong đợi rõ ràng không?
-- Thay đổi có ảnh hưởng đến API, dữ liệu, cấu hình hoặc khả năng tương thích không?
+- Does the change meet requirements and acceptance criteria?
+- Are boundary cases, invalid data, and dependency errors handled?
+- Are there issues with authorization, authentication, encryption, or sensitive data handling?
+- Is the code readable, with clear responsibilities and without unnecessary logic duplication?
+- Do new tests cover important behavior with clear expected outcomes?
+- Does the change affect APIs, data, configuration, or compatibility?
 
-Review nên tập trung vào thay đổi và rủi ro liên quan. Một thay đổi nhỏ nhưng nằm trong luồng thanh toán có thể cần rà soát kỹ hơn một thay đổi lớn ở thành phần ít quan trọng.
+Reviews should focus on the change and related risks. A small change in a payment flow may warrant deeper review than a large change in a low-criticality component.
 
-### 5.2. Phân tích tĩnh và kiểm tra tự động
+### 5.2. Static Analysis and Automated Checks
 
-Phân tích tĩnh kiểm tra mã mà không cần thực thi ứng dụng. Tùy công cụ và ngôn ngữ, nó có thể phát hiện lỗi kiểu, biến không dùng, đường đi có thể gây null, lỗi định dạng, vi phạm quy tắc mã, một số mẫu lỗ hổng bảo mật hoặc độ phức tạp bất thường.
+Static analysis inspects code without executing the application. Depending on the tool and language, it can detect type errors, unused variables, potential null paths, formatting issues, code rule violations, certain vulnerability patterns, or abnormal complexity.
 
-Các công cụ phổ biến trong quy trình phát triển gồm:
+Common tools in development workflows include:
 
-- Trình biên dịch và kiểm tra kiểu.
-- Linter và bộ định dạng mã.
+- Compilers and type checkers.
+- Linters and code formatters.
 - Static application security testing (SAST).
-- Công cụ phân tích phụ thuộc và phát hiện gói có lỗ hổng đã biết.
-- Kiểm tra bí mật vô tình bị đưa vào mã nguồn.
-- Phân tích chất lượng và độ phức tạp mã.
+- Dependency analysis tools detecting packages with known vulnerabilities.
+- Checks for secrets accidentally committed into source code.
+- Code quality and complexity analyzers.
 
-Kết quả công cụ cần được diễn giải. Có thể có cảnh báo sai (false positive), vấn đề không được phát hiện (false negative) hoặc cảnh báo không liên quan đến phạm vi thay đổi. Nhóm cần có quy tắc phân loại, xử lý ngoại lệ và theo dõi cảnh báo quan trọng.
+Tool results require interpretation. There can be false positives, undetected issues (false negatives), or warnings outside the change scope. Teams need rules for triaging, handling exceptions, and tracking critical alerts.
 
-Phân tích tĩnh không chứng minh chương trình hoạt động đúng trong mọi tình huống. Nó bổ sung cho review và kiểm thử động.
+Static analysis does not prove a program works correctly in all situations. It complements code reviews and dynamic testing.
 
-### 5.3. Kiểm thử đơn vị
+### 5.3. Unit Testing
 
-Kiểm thử đơn vị (unit testing) xác minh hành vi của một đơn vị mã nhỏ, thường là hàm, phương thức hoặc lớp trong phạm vi có thể cô lập. Kiểm thử đơn vị thường chạy nhanh và giúp phát hiện lỗi gần nơi thay đổi.
+Unit testing verifies the behavior of a small unit of code, typically a function, method, or class within an isolatable scope. Unit tests generally run fast and detect defects close to the change.
 
-Một kiểm thử đơn vị tốt thường:
+A good unit test typically:
 
-- Có mục tiêu rõ và tập trung vào một hành vi.
-- Chuẩn bị đầu vào và trạng thái ban đầu xác định.
-- Kiểm tra kết quả hoặc tác dụng phụ có ý nghĩa.
-- Không phụ thuộc vào mạng, thời gian thực hoặc dịch vụ bên ngoài không ổn định.
-- Có thể chạy lặp lại và cho kết quả nhất quán.
-- Có tên mô tả hành vi được kiểm tra.
+- Has a clear goal focused on a single behavior.
+- Prepares deterministic inputs and initial states.
+- Checks meaningful outcomes or side effects.
+- Does not depend on networks, real-time clocks, or unstable external services.
+- Is repeatable and yields consistent results.
+- Has a name describing the tested behavior.
 
-Ví dụ kiểm thử quy tắc tính chiết khấu:
+Example test for a discount calculation rule:
 
 ```java
 @Test
@@ -310,200 +310,200 @@ void appliesTenPercentDiscountWhenOrderMeetsThreshold() {
 }
 ```
 
-Đoạn mã chỉ minh họa ý tưởng; kiểu dữ liệu và API phụ thuộc vào ứng dụng thực tế. Kiểm thử cần có thêm trường hợp dưới ngưỡng, đúng ngưỡng, giá trị biên và dữ liệu không hợp lệ theo quy tắc nghiệp vụ.
+The snippet illustrates the idea; types and APIs depend on the actual application. Tests need additional cases below the threshold, at the threshold, boundary values, and invalid data per business rules.
 
-### 5.4. Kiểm thử dựa trên thuộc tính và kiểm thử dựa trên dữ liệu
+### 5.4. Property-Based and Data-Driven Testing
 
-Với một số quy tắc, nhóm có thể kiểm tra tính chất phải đúng trên nhiều đầu vào thay vì chỉ một ví dụ cụ thể. Ví dụ, tổng tiền sau giảm giá không được âm; sắp xếp danh sách không làm mất hoặc nhân đôi phần tử; chuẩn hóa một mã định danh hai lần phải cho cùng kết quả.
+For some rules, the team can check properties that must hold across many inputs rather than just one specific example. For instance, total price after discount must never be negative; sorting a list neither drops nor duplicates elements; normalizing an identifier twice yields the same result.
 
-Property-based testing tạo nhiều dữ liệu đầu vào theo quy tắc sinh dữ liệu và kiểm tra thuộc tính chung. Kỹ thuật này có thể tìm ra trường hợp biên khó dự đoán bằng tay, nhưng cần định nghĩa thuộc tính chính xác và giới hạn miền dữ liệu hợp lý.
+Property-based testing generates many input values according to generation rules and checks general properties. This technique can uncover edge cases hard to predict manually, though it requires defining accurate properties and reasonable input domains.
 
-### 5.5. Kiểm thử hợp đồng và tích hợp sớm
+### 5.5. Contract Testing and Early Integration Testing
 
-Khi các thành phần được phát triển độc lập, thay đổi hợp đồng API có thể làm hỏng bên sử dụng. Kiểm thử hợp đồng (contract testing) xác minh các bên tuân thủ cấu trúc và quy tắc giao tiếp đã thống nhất.
+When components are developed independently, API contract changes can break consumers. Contract testing verifies that parties adhere to agreed communication structures and rules.
 
-Ví dụ, cửa hàng gửi yêu cầu thanh toán với mã đơn hàng, số tiền và đơn vị tiền tệ. Hợp đồng có thể quy định trường bắt buộc, kiểu dữ liệu, mã phản hồi và cách biểu diễn lỗi. Kiểm thử hợp đồng giúp phát hiện việc một bên đổi tên trường hoặc thay đổi kiểu dữ liệu trước khi tích hợp đầy đủ.
+For example, a store sends a payment request with order ID, amount, and currency. The contract may define required fields, data types, response codes, and error representations. Contract testing catches one party renaming a field or changing a data type before full integration.
 
-Kiểm thử tích hợp sớm xác minh các thành phần phối hợp đúng với nhau. Có thể dùng môi trường sandbox, stub hoặc fake để kiểm tra các tình huống cụ thể, nhưng cần bổ sung kiểm thử với dịch vụ thật hoặc môi trường gần thực tế khi điều đó cần thiết.
+Early integration testing verifies components work together properly. Sandboxes, stubs, or fakes can be used to test specific scenarios, while adding tests against real services or near-production environments when needed.
 
-## 6. Đưa kiểm tra sớm vào quy trình phát triển
+## 6. Integrating Early Checks into Development Workflows
 
-Các hoạt động kiểm tra sớm phát huy hiệu quả khi được gắn với luồng công việc thường ngày. Nhóm nên xác định kiểm tra nào chạy tự động, kiểm tra nào cần người xem xét và điều kiện nào cho phép hợp nhất thay đổi.
+Early checks become effective when tied into daily workflows. Teams should define which checks run automatically, which require human review, and which conditions permit merging changes.
 
-### 6.1. Tích hợp liên tục (CI)
+### 6.1. Continuous Integration (CI)
 
-Trong tích hợp liên tục, thay đổi mã được kiểm tra tự động khi tạo hoặc cập nhật nhánh, pull request hoặc commit theo quy ước của nhóm. Một pipeline cơ bản có thể gồm:
+In continuous integration, code changes are automatically checked when creating or updating branches, pull requests, or commits per team conventions. A basic pipeline can include:
 
 ```mermaid
 flowchart TD
-    A[ Tạo thay đổi mã ] --> B[ Biên dịch và kiểm tra kiểu ]
-    B --> C[ Lint và phân tích tĩnh ]
-    C --> D[ Kiểm thử đơn vị ]
-    D --> E[ Kiểm thử hợp đồng / tích hợp phù hợp ]
-    E --> F{ Các điều kiện bắt buộc đạt? }
-    F -- Có --> G[ Rà soát và hợp nhất ]
-    F -- Không --> H[ Phản hồi lỗi cho người tạo thay đổi ]
-    H --> I[ Sửa và chạy lại kiểm tra ]
+    A[ Create code change ] --> B[ Compile and type check ]
+    B --> C[ Lint and static analysis ]
+    C --> D[ Unit testing ]
+    D --> E[ Appropriate contract / integration tests ]
+    E --> F{ Mandatory conditions passed? }
+    F -- Yes --> G[ Review and merge ]
+    F -- No --> H[ Report failure to change author ]
+    H --> I[ Fix and re-run checks ]
     I --> B
 ```
 
-Không phải mọi pipeline đều cần chạy tất cả kiểm thử ở mọi lần commit. Có thể chia thành các lớp phản hồi nhanh và chậm hơn, nhưng các kiểm tra bắt buộc phải được thực hiện trước điểm quyết định tương ứng.
+Not every pipeline must run all checks on every commit. Layers can be split into faster and slower feedback loops, provided mandatory checks execute before corresponding decision points.
 
-### 6.2. Phân tầng thời gian phản hồi
+### 6.2. Tiering Feedback Times
 
-Một cách tổ chức thực tế:
+A practical organization:
 
-| Thời điểm | Kiểm tra phù hợp | Mục tiêu |
+| Timing | Appropriate Checks | Goal |
 |---|---|---|
-| Khi lập trình cục bộ | Biên dịch, lint, kiểm thử đơn vị nhỏ | Phản hồi gần như tức thời |
-| Khi tạo pull request | Kiểm tra kiểu, phân tích tĩnh, unit test, contract test và review | Ngăn thay đổi có vấn đề được hợp nhất |
-| Sau khi hợp nhất | Kiểm thử tích hợp và kiểm thử trên môi trường dùng chung | Phát hiện lỗi phối hợp giữa thành phần |
-| Theo lịch hoặc trước phát hành | Kiểm thử hồi quy rộng, hiệu năng, bảo mật và kiểm thử đầu cuối | Đánh giá hệ thống trong phạm vi và điều kiện gần thực tế |
+| During local coding | Compile, lint, small unit tests | Near-instant feedback |
+| On pull request creation | Type checking, static analysis, unit tests, contract tests, and review | Prevent problematic changes from merging |
+| After merge | Integration tests and tests in shared environments | Detect inter-component coordination defects |
+| Scheduled or pre-release | Broad regression, performance, security, and end-to-end tests | Evaluate the system under near-realistic scope and conditions |
 
-Các mốc có thể thay đổi theo kiến trúc và mức rủi ro. Điều quan trọng là phản hồi đủ nhanh để người phát triển xử lý được lỗi, đồng thời không bỏ qua kiểm tra cần thiết.
+Milestones can vary by architecture and risk level. What matters is providing fast enough feedback for developers to fix defects without skipping necessary checks.
 
-### 6.3. Định nghĩa điều kiện chặn và ngoại lệ
+### 6.3. Defining Blocking Conditions and Exceptions
 
-Nhóm cần xác định kiểm tra nào bắt buộc đạt trước khi hợp nhất hoặc phát hành. Ví dụ, lỗi biên dịch, kiểm thử đơn vị quan trọng thất bại hoặc phát hiện bí mật có thể là điều kiện chặn. Một cảnh báo phân tích tĩnh ít nghiêm trọng có thể được ghi nhận và xử lý theo thời hạn.
+Teams must define which checks must pass before merging or releasing. For example, compile errors, critical unit test failures, or detected secrets can be blocking conditions. A low-severity static analysis warning might be logged and addressed within a deadline.
 
-Ngoại lệ phải có lý do, người chấp nhận, phạm vi và thời điểm xem xét lại. Không nên tắt toàn bộ kiểm tra chỉ vì một cảnh báo cụ thể gây nhiễu. Nếu cần miễn trừ, hãy giới hạn ngoại lệ và giữ khả năng truy vết.
+Exceptions must have a rationale, approver, scope, and review date. Never disable an entire check just because one specific warning is noisy. If an exemption is needed, scope the exception narrowly and preserve traceability.
 
-### 6.4. Giữ pipeline đáng tin cậy
+### 6.4. Keeping the Pipeline Reliable
 
-Kiểm tra tự động chỉ có giá trị khi kết quả đáng tin. Pipeline thường xuyên thất bại do môi trường hoặc dữ liệu không ổn định sẽ khiến người phát triển bỏ qua cảnh báo.
+Automated checks only add value when results are trustworthy. A pipeline that frequently fails due to unstable environments or data causes developers to ignore alerts.
 
-Để tăng độ tin cậy:
+To improve reliability:
 
-- Giữ kiểm thử đơn vị độc lập với dịch vụ bên ngoài.
-- Chuẩn bị và dọn dẹp dữ liệu kiểm thử rõ ràng.
-- Tránh phụ thuộc vào thứ tự chạy hoặc trạng thái dùng chung không được kiểm soát.
-- Theo dõi flaky tests và xác định nguyên nhân.
-- Phân biệt lỗi sản phẩm với lỗi hạ tầng kiểm thử.
-- Ghi log đủ để tái hiện và điều tra thất bại.
-- Đo thời gian pipeline và loại bỏ kiểm tra trùng lặp không tạo thêm giá trị.
+- Keep unit tests independent of external services.
+- Prepare and clean up test data explicitly.
+- Avoid dependencies on execution order or uncontrolled shared state.
+- Track flaky tests and investigate root causes.
+- Distinguish product defects from test infrastructure failures.
+- Log enough information to reproduce and investigate failures.
+- Measure pipeline duration and remove duplicate checks that add no extra value.
 
-## 7. Ví dụ xuyên suốt: kiểm tra sớm luồng thanh toán
+## 7. End-to-End Example: Early Checking a Payment Flow
 
-Giả sử nhóm phát triển chức năng thanh toán cho cửa hàng trực tuyến. Mục tiêu là bảo đảm giao dịch được xử lý đúng, không tạo giao dịch trùng và có thể phục hồi khi dịch vụ bên ngoài gặp lỗi.
+Suppose a team develops a payment feature for an online store. The goal is ensuring transactions process accurately, do not create duplicates, and can recover when external services fail.
 
-### 7.1. Ở giai đoạn yêu cầu
+### 7.1. At the Requirements Stage
 
-Nhóm làm rõ:
+The team clarifies:
 
-- Trạng thái nào được coi là thanh toán thành công?
-- Cần xác minh phản hồi thanh toán bằng cách nào?
-- Khi yêu cầu hết thời gian chờ, người dùng có thể thử lại không?
-- Làm thế nào để tránh tạo giao dịch trùng khi thử lại?
-- Đơn hàng được cập nhật khi nào và dựa trên sự kiện nào?
-- Thời gian phản hồi và khả năng phục hồi cần đạt ngưỡng nào?
+- Which statuses count as successful payment?
+- How must payment responses be verified?
+- When a request times out, can the user retry?
+- How are duplicate transactions prevented on retry?
+- When is the order updated and based on which event?
+- What thresholds must response time and recovery capability meet?
 
-Đầu ra là các yêu cầu rõ, tiêu chí chấp nhận và rủi ro đã được thống nhất. Nhóm có thể tạo ví dụ cho thành công, thất bại, timeout, callback trùng và callback đến sai thứ tự.
+Outputs are clear requirements, acceptance criteria, and agreed risks. The team can produce examples for success, failure, timeout, duplicate callbacks, and out-of-order callbacks.
 
-### 7.2. Ở giai đoạn thiết kế
+### 7.2. At the Design Stage
 
-Nhóm xác định ranh giới giữa cửa hàng và cổng thanh toán, mô hình trạng thái giao dịch, cách xác thực callback, cơ chế idempotency, retry có giới hạn và đối soát. Các quyết định này được rà soát với người phát triển, kiểm thử và vận hành.
+The team defines the boundary between the store and the payment gateway, transaction state model, callback verification method, idempotency mechanism, bounded retries, and reconciliation. These decisions are reviewed by developers, testers, and operations.
 
-Nhóm cũng xác định cách quan sát luồng xử lý: mã tương quan, log trạng thái và số liệu về callback lỗi hoặc bị lặp. Thiết kế kiểm thử được xem xét để có thể mô phỏng phản hồi chậm, mất kết nối và sự kiện đến sai thứ tự.
+The team also defines flow observability: correlation IDs, status logs, and metrics on failed or duplicate callbacks. Testability is reviewed so slow responses, dropped connections, and out-of-order events can be simulated.
 
-### 7.3. Ở giai đoạn mã nguồn
+### 7.3. At the Source Code Stage
 
-- Kiểm thử đơn vị cho quy tắc chuyển trạng thái và tính idempotent.
-- Phân tích tĩnh và review cho xác thực callback, xử lý bí mật và kiểm tra quyền.
-- Kiểm thử hợp đồng cho cấu trúc yêu cầu và phản hồi.
-- Kiểm thử tích hợp với sandbox cho thành công, thất bại, timeout và callback lặp.
-- Kiểm thử hồi quy cho các luồng tạo đơn, hủy đơn và hoàn tiền có liên quan.
+- Unit tests for state transition rules and idempotency.
+- Static analysis and code review for callback validation, secret handling, and permission checks.
+- Contract tests for request and response structures.
+- Integration tests with a sandbox for success, failure, timeout, and duplicate callbacks.
+- Regression tests for related order creation, cancellation, and refund flows.
 
-### 7.4. Trong CI và trước phát hành
+### 7.4. In CI and Before Release
 
-Pipeline chạy các kiểm tra nhanh ở mỗi thay đổi. Sau khi hợp nhất, kiểm thử tích hợp được chạy trên môi trường phù hợp. Trước phát hành, nhóm chạy thêm kiểm thử tải, kiểm thử phục hồi và kiểm thử đầu cuối với các kịch bản ưu tiên cao.
+The pipeline runs fast checks on every change. After merge, integration tests run in the appropriate environment. Before release, the team runs additional load tests, recovery tests, and high-priority end-to-end scenarios.
 
-Kết quả được liên kết với yêu cầu và phiên bản. Nếu có lỗi hoặc kiểm tra bị chặn, nhóm ghi rõ ảnh hưởng, người xử lý và quyết định tiếp tục hay dừng. Cách làm này tạo chuỗi bằng chứng từ nhu cầu ban đầu đến kết quả kiểm tra.
+Results are linked to requirements and versions. If defects or blocked checks exist, the team records the impact, owner, and proceed/stop decision. This creates an evidence chain from initial need to check results.
 
-## 8. Phối hợp vai trò và trách nhiệm
+## 8. Coordinating Roles and Responsibilities
 
-Kiểm tra sớm là trách nhiệm chung. Người kiểm thử có chuyên môn về rủi ro và thiết kế kiểm thử, nhưng người phát triển, chủ sản phẩm, kiến trúc sư và vận hành cũng cần tham gia vào các hoạt động phù hợp.
+Early checking is a shared responsibility. Testers have expertise in risk and test design, while developers, product owners, architects, and operations also need to participate in relevant activities.
 
-| Vai trò | Đóng góp điển hình |
+| Role | Typical Contribution |
 |---|---|
-| Chủ sản phẩm / chuyên gia nghiệp vụ | Làm rõ mục tiêu, quy tắc và tiêu chí chấp nhận |
-| Người kiểm thử | Phát hiện điểm mơ hồ, phân tích rủi ro, đề xuất kiểm tra và bằng chứng |
-| Người phát triển | Thiết kế mã có thể kiểm thử, viết unit test, xử lý lỗi từ công cụ và review thay đổi |
-| Kiến trúc sư | Rà soát cấu trúc, phụ thuộc, thuộc tính chất lượng và quyết định khó đảo ngược |
-| Vận hành / nền tảng | Đánh giá khả năng triển khai, quan sát, phục hồi và môi trường kiểm thử |
-| Bảo mật | Phân tích mối đe dọa, kiểm tra kiểm soát và hướng dẫn xử lý rủi ro bảo mật |
+| Product owner / domain expert | Clarifying goals, rules, and acceptance criteria |
+| Tester | Identifying ambiguities, analyzing risks, proposing checks and evidence |
+| Developer | Designing testable code, writing unit tests, fixing tool issues, and reviewing changes |
+| Architect | Reviewing structure, dependencies, quality attributes, and hard-to-reverse decisions |
+| Operations / platform | Evaluating deployability, observability, recovery, and test environments |
+| Security | Threat modeling, verifying controls, and guiding security risk mitigation |
 
-Vai trò cụ thể phụ thuộc tổ chức. Một người có thể đảm nhiệm nhiều vai trò, nhưng trách nhiệm và quyền quyết định cần rõ ràng, nhất là khi có ngoại lệ hoặc rủi ro còn lại.
+Specific roles depend on the organization. One person may hold multiple roles, but responsibilities and decision authority must be clear, especially when exceptions or remaining risks arise.
 
-## 9. Đo lường hiệu quả của kiểm tra sớm
+## 9. Measuring the Effectiveness of Early Checking
 
-Không nên đánh giá hiệu quả chỉ bằng số lượng test hoặc số lỗi tìm được. Nhiều lỗi được phát hiện có thể phản ánh hoạt động kiểm tra tốt, nhưng cũng có thể cho thấy chất lượng đầu vào hoặc mã nguồn đang kém. Cần xem kết quả trong bối cảnh.
+Effectiveness should not be evaluated solely by test counts or number of bugs found. Many detected bugs may reflect strong checking, or it may indicate poor input or code quality. Results must be viewed in context.
 
-Các chỉ số có thể theo dõi:
+Metrics to track include:
 
-- **Thời gian phản hồi:** khoảng thời gian từ lúc thay đổi được tạo đến khi người thực hiện nhận kết quả kiểm tra.
-- **Giai đoạn phát hiện lỗi:** tỷ lệ lỗi được phát hiện ở yêu cầu, thiết kế, mã nguồn, tích hợp và hệ thống.
-- **Chi phí sửa lỗi tương đối:** thời gian điều tra, sửa, kiểm tra lại và đánh giá ảnh hưởng theo từng giai đoạn.
-- **Tỷ lệ lỗi lọt qua:** số lỗi được phát hiện ở giai đoạn sau hoặc trong vận hành so với tổng số lỗi có liên quan.
-- **Độ ổn định của kiểm thử:** tỷ lệ kiểm thử tự động thất bại do môi trường hoặc tính không ổn định.
-- **Mức độ bao phủ rủi ro:** các rủi ro ưu tiên cao có được liên kết với hoạt động kiểm tra và bằng chứng không.
-- **Tỷ lệ vấn đề yêu cầu được làm rõ trước triển khai:** giúp đánh giá chất lượng hoạt động rà soát đầu vào.
+- **Feedback time:** duration from when a change is created until the author receives check results.
+- **Defect detection phase:** proportion of defects found in requirements, design, code, integration, and system stages.
+- **Relative cost to fix:** time to investigate, fix, retest, and assess impact per stage.
+- **Defect escape rate:** defects found in later stages or production relative to total relevant defects.
+- **Test stability:** rate of automated test failures caused by environment or flakiness.
+- **Risk coverage:** whether high-priority risks are linked to checking activities and evidence.
+- **Rate of requirement issues clarified before implementation:** helps evaluate input review quality.
 
-Các chỉ số cần được dùng để cải thiện hệ thống làm việc, không dùng riêng lẻ để đánh giá hiệu suất cá nhân. Ví dụ, tỷ lệ lỗi phát hiện sớm tăng có thể là dấu hiệu tốt nếu lỗi được tìm thấy trước khi lan rộng; nhưng cần xem thêm số lỗi nghiêm trọng lọt đến sản xuất.
+Metrics must be used to improve the work system, not individually to judge personal performance. For example, a rising early-detection rate can be a positive sign if defects are caught before spreading, while also checking severe defects escaping to production.
 
-### 9.1. Dùng dữ liệu để cải thiện điểm kiểm tra
+### 9.1. Using Data to Improve Checkpoints
 
-Định kỳ xem xét lỗi phát hiện muộn và truy ngược về nơi có thể nhận biết sớm hơn. Nếu nhiều lỗi bắt nguồn từ yêu cầu không rõ, cải thiện mẫu yêu cầu và hoạt động rà soát. Nếu nhiều lỗi do hợp đồng API không nhất quán, bổ sung contract test. Nếu lỗi thường xuất hiện khi phụ thuộc gặp sự cố, cải thiện mô hình lỗi và kiểm thử chịu lỗi.
+Periodically review late-detected defects and trace back where they could have been recognized earlier. If many defects stem from unclear requirements, improve requirement templates and review activities. If many stem from inconsistent API contracts, add contract tests. If defects often occur during dependency failures, improve failure models and fault-tolerance testing.
 
-Không nên thêm checklist hoặc cổng kiểm soát cho mọi lỗi riêng lẻ mà không tìm nguyên nhân. Một điểm kiểm tra mới chỉ có giá trị khi nó giảm xác suất bỏ sót hoặc giúp phát hiện lỗi sớm hơn với chi phí hợp lý.
+Do not add checklists or gates for every isolated defect without investigating root causes. A new checkpoint only adds value when it reduces miss probability or helps detect defects earlier at reasonable cost.
 
-## 10. Những giới hạn và sai lầm thường gặp
+## 10. Limitations and Common Pitfalls
 
-### 10.1. Đồng nhất kiểm tra sớm với việc kiểm thử mọi thứ từ đầu
+### 10.1. Equating Early Checking with Testing Everything Upfront
 
-Không phải mọi kiểm thử đều có thể thực hiện trước khi hệ thống tồn tại. Kiểm thử hiệu năng, khả năng sử dụng hoặc tích hợp thực tế cần môi trường và thành phần phù hợp. Hãy đưa hoạt động phù hợp về sớm, đồng thời giữ kiểm thử ở giai đoạn cần thiết.
+Not every test can be executed before the system exists. Performance, usability, or realistic integration tests require suitable environments and components. Shift appropriate activities early while keeping later-stage tests where needed.
 
-### 10.2. Chỉ kiểm tra mã nguồn mà bỏ qua yêu cầu và thiết kế
+### 10.2. Checking Only Code While Skipping Requirements and Design
 
-Một bộ kiểm thử đơn vị tốt vẫn có thể xác minh sai yêu cầu. Nếu tiêu chí chấp nhận sai hoặc thiếu, mã có thể vượt qua toàn bộ test mà vẫn không đáp ứng người dùng. Cần kiểm tra đầu vào trước khi kiểm tra đầu ra.
+A strong unit test suite can still verify the wrong requirement. If acceptance criteria are wrong or missing, code can pass all tests yet fail users. Check inputs before checking outputs.
 
-### 10.3. Quá phụ thuộc vào công cụ tự động
+### 10.3. Over-Reliance on Automated Tools
 
-Trình biên dịch, linter và SAST phát hiện được một số lớp vấn đề. Chúng không hiểu đầy đủ mục tiêu nghiệp vụ, mọi rủi ro kiến trúc hoặc trải nghiệm người dùng. Review và trao đổi chuyên môn vẫn cần thiết.
+Compilers, linters, and SAST catch certain classes of problems. They do not fully understand business goals, architectural risks, or user experience. Reviews and expert discussions remain essential.
 
-### 10.4. Tạo quá nhiều kiểm tra làm chậm phản hồi
+### 10.4. Adding Too Many Checks That Slow Feedback
 
-Nếu mọi kiểm tra chạy trong mỗi thay đổi đều quá chậm, người phát triển có thể trì hoãn hoặc bỏ qua. Hãy phân tầng kiểm tra theo thời gian phản hồi và rủi ro, đồng thời loại bỏ bước trùng lặp.
+If checks running on every change are too slow, developers may delay or bypass them. Tier checks by feedback time and risk, and remove redundant steps.
 
-### 10.5. Chỉ đo độ bao phủ mã
+### 10.5. Measuring Only Code Coverage
 
-Code coverage cho biết phần mã được thực thi trong các test, nhưng không chứng minh các kết quả mong đợi đã được kiểm tra đúng. Một dòng mã có thể được chạy mà không có assertion có ý nghĩa. Hãy đánh giá chất lượng kịch bản và assertion cùng với độ bao phủ.
+Code coverage shows which code lines ran during tests, not whether expected outcomes were properly verified. Code can be executed without meaningful assertions. Evaluate scenario and assertion quality alongside coverage.
 
-### 10.6. Không xử lý cảnh báo và kiểm thử không ổn định
+### 10.6. Ignoring Warnings and Flaky Tests
 
-Cảnh báo tồn đọng và flaky tests làm giảm niềm tin vào pipeline. Cần phân loại, giao người xử lý, đặt thời hạn và theo dõi xu hướng. Ngoại lệ phải được ghi nhận thay vì âm thầm bỏ qua.
+Backlogged warnings and flaky tests erode trust in the pipeline. Triage them, assign owners, set deadlines, and track trends. Exceptions must be documented rather than silently ignored.
 
-### 10.7. Không phản hồi lại yêu cầu và thiết kế
+### 10.7. Failing to Feed Back to Requirements and Design
 
-Khi kiểm thử phát hiện yêu cầu thiếu hoặc thiết kế có rủi ro, cần cập nhật nguồn quyết định. Nếu chỉ sửa mã để vượt qua test mà không xử lý nguyên nhân, vấn đề có thể xuất hiện ở thành phần khác.
+When testing reveals missing requirements or design risks, update the source decisions. Fixing code merely to pass a test without addressing the root cause can allow the issue to resurface in another component.
 
-## 11. Danh sách rà soát hoạt động kiểm tra sớm
+## 11. Early Checking Review Checklist
 
-Trước khi bắt đầu hoặc cải thiện quy trình kiểm tra sớm, hãy rà soát:
+Before starting or improving an early-checking process, review:
 
-- [ ] Nhóm kiểm thử tham gia từ khi yêu cầu còn có thể làm rõ.
-- [ ] Yêu cầu có phạm vi, thuật ngữ và tiêu chí chấp nhận có thể xác minh.
-- [ ] Các yêu cầu phi chức năng và rủi ro quan trọng được xem xét.
-- [ ] Thiết kế có ranh giới thành phần, mô hình trạng thái và cách xử lý lỗi rõ ràng.
-- [ ] Rủi ro bảo mật, dữ liệu và khả năng quan sát được xem xét trong thiết kế.
-- [ ] Mã nguồn có review và các kiểm tra tự động phù hợp.
-- [ ] Kiểm thử đơn vị tập trung vào hành vi và trường hợp biên có ý nghĩa.
-- [ ] Hợp đồng và tương tác giữa các thành phần được xác minh sớm.
-- [ ] Pipeline có phản hồi đủ nhanh, kết quả đáng tin và quy tắc xử lý ngoại lệ.
-- [ ] Kết quả kiểm tra liên kết được với yêu cầu, thay đổi và phiên bản.
-- [ ] Lỗi phát hiện muộn được phân tích để cải thiện điểm kiểm tra ở giai đoạn trước.
+- [ ] The testing team participates while requirements can still be clarified.
+- [ ] Requirements have clear scope, terminology, and verifiable acceptance criteria.
+- [ ] Non-functional requirements and significant risks are considered.
+- [ ] Design has clear component boundaries, state models, and error handling.
+- [ ] Security, data, and observability risks are considered in design.
+- [ ] Source code has reviews and appropriate automated checks.
+- [ ] Unit tests focus on meaningful behavior and boundary cases.
+- [ ] Contracts and inter-component interactions are verified early.
+- [ ] Pipelines provide fast feedback, reliable results, and exception rules.
+- [ ] Check results link back to requirements, changes, and versions.
+- [ ] Late-detected defects are analyzed to improve earlier checkpoints.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Kiểm tra sớm đưa hoạt động đánh giá chất lượng vào ngay khi yêu cầu, thiết kế và mã nguồn được hình thành. Rà soát yêu cầu giúp làm rõ nhu cầu và tiêu chí chấp nhận; rà soát thiết kế giúp phát hiện rủi ro kiến trúc, dữ liệu và bảo mật; review mã, phân tích tĩnh, kiểm thử đơn vị và kiểm thử hợp đồng giúp phát hiện lỗi gần nơi thay đổi.
+Early checking embeds quality assessment right as requirements, design, and source code take shape. Requirements reviews clarify needs and acceptance criteria; design reviews surface architectural, data, and security risks; code reviews, static analysis, unit tests, and contract tests catch defects close to changes.
 
-Để đạt hiệu quả, nhóm cần chọn kỹ thuật phù hợp với từng đối tượng, tạo phản hồi nhanh, lưu bằng chứng có thể truy vết và xử lý nguyên nhân thay vì chỉ sửa triệu chứng. Kiểm tra sớm bổ sung cho kiểm thử tích hợp, hệ thống và chấp nhận trong các giai đoạn sau, giúp chất lượng được xem xét liên tục trong toàn bộ vòng đời phát triển.
+To be effective, teams must select techniques suited to each target, establish fast feedback, store traceable evidence, and fix root causes rather than symptoms. Early checking complements integration, system, and acceptance testing in later phases, keeping quality continuously addressed across the entire development lifecycle.

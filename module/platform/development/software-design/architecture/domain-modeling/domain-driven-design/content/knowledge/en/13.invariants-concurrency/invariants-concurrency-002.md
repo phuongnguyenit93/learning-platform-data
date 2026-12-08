@@ -1,38 +1,38 @@
-# Phân biệt kiểm tra trước thao tác với bảo vệ bất biến khi ghi
+# Distinguishing Pre-Operation Checks from Write-Time Invariant Protection
 
-Trong Domain-Driven Design (DDD), kiểm tra điều kiện trước khi thực hiện một hành động và bảo vệ bất biến tại thời điểm ghi dữ liệu là hai việc có liên quan nhưng không thay thế cho nhau. Kiểm tra trước giúp phát hiện yêu cầu không hợp lệ và phản hồi sớm cho người dùng. Bảo vệ khi ghi giúp hệ thống duy trì tính đúng đắn ngay cả khi nhiều request cùng đọc một trạng thái rồi đồng thời cố gắng thay đổi nó.
+In Domain-Driven Design (DDD), checking conditions before executing an action and protecting invariants at write time are two related activities that cannot substitute for one another. Pre-operation checks catch invalid requests early and provide clear feedback to users. Write-time protection preserves correctness even when multiple requests read the same state and concurrently attempt to modify it.
 
-Một phép kiểm tra có thể đúng tại thời điểm đọc nhưng trở nên sai trước khi dữ liệu được ghi. Vì vậy, nếu quy tắc nghiệp vụ phải luôn đúng dưới tải đồng thời, hệ thống cần một cơ chế bảo vệ nguyên tử ở ranh giới cập nhật: optimistic locking, pessimistic locking, câu lệnh cập nhật có điều kiện hoặc ràng buộc của cơ sở dữ liệu. Trong DDD, Aggregate Root vẫn là nơi diễn đạt và kiểm tra quy tắc miền; cơ chế lưu trữ bảo vệ quy tắc đó trước cạnh tranh và những đường ghi khác.
+A check can hold true at read time yet become false before the data is written. Therefore, if a business rule must always hold under concurrent load, the system needs an atomic protection mechanism at the update boundary: optimistic locking, pessimistic locking, conditional update statements, or database constraints. In DDD, the Aggregate Root remains the place where domain rules are expressed and validated; the persistence mechanism protects those rules against contention and alternative write paths.
 
-## 1. Hai thời điểm kiểm tra có mục đích khác nhau
+## 1. Two Checkpoints Serve Different Purposes
 
-Hãy phân biệt hai câu hỏi:
+Distinguish between two questions:
 
-- **Trước thao tác:** Với trạng thái mà tôi đang quan sát, yêu cầu này có vẻ hợp lệ không?
-- **Tại thời điểm ghi:** Dựa trên trạng thái hiện hành và các cập nhật cạnh tranh, hệ thống có thể chấp nhận thay đổi này một cách an toàn không?
+- **Before the operation:** Given the state I am currently observing, does this request appear valid?
+- **At write time:** Given the current authoritative state and competing updates, can the system safely accept this change?
 
-Kiểm tra trước thao tác thường bao gồm:
+Pre-operation checks typically include:
 
-- Dữ liệu đầu vào có đầy đủ và đúng định dạng không?
-- Số lượng yêu cầu có lớn hơn 0 không?
-- Người dùng có quyền thực hiện hành động không?
-- Đơn hàng có đang ở trạng thái cho phép chỉnh sửa không?
-- Theo dữ liệu vừa đọc, tồn kho có đủ đáp ứng không?
+- Is the input data complete and properly formatted?
+- Is the requested quantity greater than 0?
+- Does the user have permission to perform the action?
+- Is the order in a state that permits modification?
+- Based on the data just read, is stock sufficient to fulfill the request?
 
-Bảo vệ khi ghi tập trung vào việc giữ cho bất biến không bị phá vỡ trong lúc cập nhật:
+Write-time protection focuses on keeping invariants unbroken during the update:
 
-- Tồn kho không được âm dù nhiều đơn cùng giữ hàng.
-- Một mã hóa đơn duy nhất không được cấp cho hai hóa đơn.
-- Một đơn không được xác nhận hai lần theo hai cập nhật cạnh tranh.
-- Số dư hoặc hạn mức không được vượt quá giới hạn do hai giao dịch cùng tiêu thụ.
+- Stock must never become negative even when multiple orders reserve simultaneously.
+- A unique invoice number must never be issued to two invoices.
+- An order must not be confirmed twice by two competing updates.
+- A balance or limit must not be exceeded by two transactions consuming it concurrently.
 
-Hai lớp kiểm tra bổ trợ nhau. Kiểm tra trước tạo thông báo dễ hiểu và tránh các thao tác không cần thiết. Cơ chế tại thời điểm ghi là nơi quyết định cuối cùng đối với các bất biến cần đúng khi dữ liệu được lưu.
+These two layers complement each other. Pre-operation checks produce understandable error messages and avoid unnecessary work. Write-time mechanisms serve as the final arbiter for invariants that must hold when data is persisted.
 
-## 2. Kiểm tra trước thao tác giúp gì?
+## 2. How Do Pre-Operation Checks Help?
 
-Kiểm tra trước thao tác thường dựa trên dữ liệu được nạp từ repository hoặc được truyền vào hành vi của Aggregate Root. Nó giúp phát hiện lỗi sớm, đưa ra thông báo nghiệp vụ rõ ràng và tránh gọi các bước tiếp theo khi điều kiện đã sai.
+Pre-operation checks are typically based on data loaded from a repository or passed into an Aggregate Root behavior. They help detect errors early, produce clear domain messages, and avoid invoking downstream steps when preconditions already fail.
 
-Ví dụ, khi người dùng muốn giữ 3 sản phẩm, mô hình miền có thể kiểm tra:
+For example, when a user wants to reserve 3 items, the domain model may check:
 
 ```java
 public void reserve(int quantity) {
@@ -47,53 +47,53 @@ public void reserve(int quantity) {
 }
 ```
 
-Đoạn mã thể hiện hai quy tắc quan trọng: số lượng yêu cầu phải dương và lượng khả dụng phải đủ. Nếu chỉ có một request tác động đến Aggregate tại một thời điểm, kiểm tra này có thể đủ để bảo vệ trạng thái trong bộ nhớ. Nhưng trong hệ thống nhiều request, hai instance của `Inventory` có thể cùng được nạp với một giá trị cũ.
+This snippet expresses two key rules: the requested quantity must be positive, and available quantity must be sufficient. If only one request acts on the Aggregate at a time, this check may suffice to protect in-memory state. In a multi-request system, however, two instances of `Inventory` can be loaded concurrently with the same stale value.
 
-Kiểm tra trước thao tác vẫn rất cần thiết. Nó giúp phân biệt dữ liệu đầu vào sai với tình trạng hết hàng, hỗ trợ giao diện hiển thị lỗi phù hợp và giữ quy tắc nghiệp vụ gần với mô hình. Điều cần hiểu là kết quả kiểm tra chỉ phản ánh snapshot đã đọc; nó không tự khóa dữ liệu và không bảo đảm trạng thái vẫn như vậy khi commit.
+Pre-operation checks remain essential. They distinguish bad input from out-of-stock situations, help the UI render appropriate messages, and keep business rules close to the model. What must be understood is that the check result reflects only the snapshot that was read; it does not lock the data or guarantee that the state will remain unchanged at commit time.
 
-## 3. Race condition: kiểm tra đúng nhưng kết quả ghi sai
+## 3. Race Conditions: Valid Check, Invalid Write Outcome
 
-Giả sử kho đang có 5 sản phẩm khả dụng. Hai khách hàng cùng lúc yêu cầu giữ 4 sản phẩm. Cả hai request đều đọc số lượng 5 và đều vượt qua kiểm tra `availableQuantity >= 4`.
+Suppose the warehouse currently has 5 items available. Two customers simultaneously request to reserve 4 items. Both requests read a quantity of 5 and both pass the `availableQuantity >= 4` check.
 
-**Diễn biến nếu chỉ kiểm tra rồi ghi theo giá trị đã đọc**
+**What happens when only checking and writing based on the read value**
 
 ```mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant DB as Inventory Store
-    A->>DB: Đọc available = 5
-    B->>DB: Đọc available = 5
-    A->>A: Kiểm tra 5 >= 4: hợp lệ
-    B->>B: Kiểm tra 5 >= 4: hợp lệ
-    A->>DB: Ghi available = 1
-    B->>DB: Ghi available = 1 (dựa trên snapshot cũ)
+    A->>DB: Read available = 5
+    B->>DB: Read available = 5
+    A->>A: Check 5 >= 4: valid
+    B->>B: Check 5 >= 4: valid
+    A->>DB: Write available = 1
+    B->>DB: Write available = 1 (based on stale snapshot)
 ```
 
-Nếu hai request ghi giá trị tuyệt đối `1`, hệ thống có thể chỉ ghi nhận một lần giữ hàng dù đã chấp nhận cả hai. Nếu chúng ghi trừ theo cách không nguyên tử hoặc cập nhật các bản ghi khác nhau mà không có bảo vệ phù hợp, tổng lượng giữ có thể vượt quá tồn kho. Đây là một dạng **race condition**: kết quả phụ thuộc vào thứ tự và thời điểm các thao tác đồng thời.
+If both requests write the absolute value `1`, the system may record only one reservation even though it accepted both. If they decrement non-atomically or update separate records without adequate protection, total reserved quantity can exceed stock on hand. This is a form of **race condition**: the outcome depends on the ordering and timing of concurrent operations.
 
-Vấn đề thường được gọi là **TOCTOU (Time Of Check to Time Of Use)**: điều kiện đúng lúc kiểm tra nhưng không còn đúng lúc sử dụng hoặc ghi. Một transaction thông thường chưa chắc loại bỏ được vấn đề này. Với mức cô lập như Read Committed, hai transaction vẫn có thể đọc cùng giá trị trước khi một transaction ghi.
+This problem is commonly known as **TOCTOU (Time Of Check to Time Of Use)**: a condition holds when checked, yet no longer holds when used or written. An ordinary transaction does not automatically eliminate this issue. Under isolation levels like Read Committed, two transactions can still read the same value before either writes.
 
-## 4. Bảo vệ bất biến ngay tại thời điểm ghi
+## 4. Protecting Invariants Directly at Write Time
 
-Muốn giữ tồn kho không âm, thao tác giảm tồn cần được kiểm tra và cập nhật như một hành động nguyên tử. Hệ thống không được tách việc đọc điều kiện và việc ghi kết quả thành hai bước không có bảo vệ cạnh tranh.
+To keep stock non-negative, decrementing stock must be checked and updated as a single atomic action. The system must not split checking the condition and writing the outcome into two unprotected steps.
 
-Các cơ chế thường dùng:
+Common mechanisms:
 
-| Cơ chế | Cách bảo vệ | Phù hợp khi |
+| Mechanism | How it protects | Best suited when |
 | --- | --- | --- |
-| Optimistic locking | Chỉ ghi nếu version chưa thay đổi | Xung đột không quá thường xuyên, muốn phát hiện và xử lý xung đột |
-| Pessimistic locking | Khóa bản ghi hoặc tài nguyên trước khi đọc và sửa | Xung đột thường xuyên, cần tuần tự hóa cập nhật |
-| Conditional update | Một câu lệnh ghi chỉ thành công nếu điều kiện vẫn đúng | Quy tắc có thể biểu diễn bằng điều kiện cập nhật nguyên tử |
-| Database constraint | Cơ sở dữ liệu từ chối dữ liệu vi phạm | Bất biến có thể biểu diễn bằng unique, check, foreign key hoặc constraint phù hợp |
+| Optimistic locking | Writes only if the version has not changed | Conflicts are relatively rare, and detecting/handling conflicts is desired |
+| Pessimistic locking | Locks the record or resource before reading and modifying | Conflicts are frequent and updates must be serialized |
+| Conditional update | A single write statement succeeds only if the condition still holds | The rule can be expressed as an atomic update predicate |
+| Database constraint | The database rejects violating data | The invariant can be expressed via unique, check, foreign key, or suitable constraints |
 
-Không có một cơ chế duy nhất phù hợp cho mọi trường hợp. Hãy chọn theo loại bất biến, phạm vi dữ liệu, tần suất xung đột và yêu cầu về trải nghiệm người dùng.
+No single mechanism fits every situation. Choose based on the type of invariant, data scope, conflict frequency, and user experience requirements.
 
-## 5. Optimistic locking: phát hiện dữ liệu đã thay đổi
+## 5. Optimistic Locking: Detecting Modified Data
 
-Optimistic locking giả định xung đột không xảy ra thường xuyên. Khi đọc Aggregate, hệ thống giữ lại version. Khi ghi, hệ thống chỉ cập nhật nếu version trong cơ sở dữ liệu vẫn là version đã đọc. Nếu một transaction khác đã ghi trước, cập nhật hiện tại thất bại thay vì ghi đè dữ liệu mới.
+Optimistic locking assumes conflicts happen infrequently. When reading the Aggregate, the system retains its version. When writing, the system updates only if the version in the database still matches the version that was read. If another transaction wrote first, the current update fails rather than overwriting newer data.
 
-Ví dụ với JPA:
+Example with JPA:
 
 ```java
 @Entity
@@ -119,7 +119,7 @@ public class Inventory {
 }
 ```
 
-Application service nạp Aggregate, gọi hành vi miền rồi lưu trong transaction:
+The application service loads the Aggregate, invokes domain behavior, and persists within a transaction:
 
 ```java
 @Transactional
@@ -128,11 +128,11 @@ public void reserve(InventoryId id, int quantity) {
         .orElseThrow(() -> new InventoryNotFound(id));
 
     inventory.reserve(quantity);
-    // JPA phát hiện thay đổi và ghi khi flush/commit.
+    // JPA detects changes and writes on flush/commit.
 }
 ```
 
-Với `@Version`, ORM thường tạo câu lệnh cập nhật có điều kiện tương tự:
+With `@Version`, the ORM typically generates a conditional update statement similar to:
 
 ```sql
 UPDATE inventory
@@ -140,17 +140,17 @@ SET available_quantity = ?, version = version + 1
 WHERE id = ? AND version = ?;
 ```
 
-Nếu transaction khác đã tăng version, câu lệnh cập nhật không khớp bản ghi nào và ORM báo lỗi optimistic locking. Một transaction có thể thành công; transaction còn lại phải rollback.
+If another transaction has incremented the version, the update statement matches zero rows and the ORM raises an optimistic locking failure. One transaction succeeds; the other must roll back.
 
-Điểm quan trọng là sau xung đột, không được chỉ phát lại câu lệnh ghi với dữ liệu cũ. Hãy nạp lại Aggregate trong transaction mới, chạy lại kiểm tra nghiệp vụ và quyết định xem yêu cầu còn hợp lệ không. Với ví dụ tồn kho, request thứ hai sau khi đọc lại số lượng 1 sẽ nhận kết quả `InsufficientInventory`.
+Crucially, after a conflict, you must not simply replay the write statement with stale data. Reload the Aggregate in a new transaction, re-run the business checks, and decide whether the request is still valid. In the inventory example, the second request—after re-reading a quantity of 1—will receive `InsufficientInventory`.
 
-Trong JPA, lỗi có thể chỉ xuất hiện tại lúc flush hoặc commit, không nhất thiết ngay ở dòng gọi `save`. Vì vậy, việc bắt lỗi và thử lại cần nằm ngoài transaction đã rollback, thường ở một lớp điều phối retry có giới hạn số lần. Không tiếp tục dùng một persistence context đã rơi vào trạng thái rollback.
+In JPA, the exception may surface only at flush or commit time, not necessarily at the line calling `save`. Therefore, catching the error and retrying must sit outside the rolled-back transaction, typically in a retry coordinator with a bounded attempt limit. Never continue using a persistence context that has entered a rollback state.
 
-Optimistic locking ngăn cập nhật mất dữ liệu đối với Aggregate có version được kiểm soát. Nó không tự giải quyết mọi bất biến trải qua nhiều Aggregate hoặc nhiều hàng dữ liệu không cùng được bảo vệ bởi version đó.
+Optimistic locking prevents lost updates on an Aggregate with a managed version. It does not automatically solve invariants spanning multiple Aggregates or multiple rows not governed by that same version.
 
-## 6. Conditional update: kiểm tra và ghi trong cùng câu lệnh
+## 6. Conditional Update: Checking and Writing in One Statement
 
-Với một quy tắc đơn giản như giảm tồn kho khi còn đủ số lượng, có thể dùng một câu lệnh cập nhật có điều kiện:
+For a straightforward rule like decrementing stock when enough units remain, you can use a conditional update statement:
 
 ```sql
 UPDATE inventory
@@ -159,9 +159,9 @@ WHERE id = ?
   AND available_quantity >= ?;
 ```
 
-Trước câu lệnh, ứng dụng vẫn kiểm tra `quantity > 0` để trả lỗi đầu vào rõ ràng. Câu lệnh cập nhật chỉ giảm số lượng nếu hàng vẫn đủ tại thời điểm database thực hiện cập nhật.
+Before executing the statement, the application still checks `quantity > 0` to return a clear input error. The update statement decrements the quantity only if sufficient stock remains at the moment the database performs the update.
 
-Ứng dụng kiểm tra số hàng bị ảnh hưởng:
+The application checks the number of affected rows:
 
 ```java
 if (quantity <= 0) {
@@ -175,13 +175,13 @@ if (updated == 0) {
 }
 ```
 
-Nếu hai request cùng giữ 4 sản phẩm từ lượng 5, một câu lệnh giảm thành công và lượng còn lại là 1. Câu lệnh kia đánh giá điều kiện trên giá trị hiện hành, không còn khớp nên cập nhật 0 hàng. Cơ sở dữ liệu đã thực hiện kiểm tra và thay đổi như một thao tác ghi nguyên tử. Kết quả 0 hàng có thể có nghĩa là không tìm thấy kho hoặc không còn đủ hàng; nếu nghiệp vụ cần phân biệt hai trường hợp, ứng dụng có thể đọc lại trạng thái để phân loại kết quả, nhưng quyết định giữ hàng vẫn phải dựa trên câu lệnh cập nhật nguyên tử.
+If two requests simultaneously reserve 4 items out of 5, one statement decrements successfully, leaving 1. The second statement evaluates the predicate against the current value, no longer matches, and updates 0 rows. The database has performed both check and update as an atomic write. A result of 0 rows may mean either the warehouse record was not found or stock was insufficient; if the business needs to distinguish those two cases, the application can re-read the state to classify the outcome, while keeping the reservation decision anchored to the atomic update.
 
-Conditional update đặc biệt hữu ích khi hành vi có thể biểu diễn gọn bằng một câu lệnh. Tuy nhiên, nếu Aggregate có nhiều quy tắc cần phối hợp hoặc cần phát domain event với đầy đủ trạng thái miền, hãy cân nhắc cách giữ mô hình và persistence nhất quán. Một câu lệnh SQL trực tiếp không nên âm thầm bỏ qua các hành vi mà Aggregate Root cần bảo vệ.
+Conditional updates are particularly useful when the behavior can be expressed concisely in a single statement. However, if the Aggregate has multiple rules to coordinate or must emit domain events with full domain state, consider how to keep the model and persistence consistent. A direct SQL statement should not silently bypass behaviors that the Aggregate Root is responsible for enforcing.
 
-## 7. Pessimistic locking: tuần tự hóa cập nhật
+## 7. Pessimistic Locking: Serializing Updates
 
-Pessimistic locking khóa tài nguyên trước khi đọc và thay đổi. Ví dụ, transaction có thể đọc một hàng tồn kho bằng `SELECT ... FOR UPDATE` để các transaction khác phải chờ khi muốn khóa cùng hàng.
+Pessimistic locking locks a resource before reading and modifying it. For example, a transaction can read an inventory row using `SELECT ... FOR UPDATE` so other transactions must wait when attempting to lock the same row.
 
 ```sql
 SELECT available_quantity
@@ -190,23 +190,23 @@ WHERE id = :inventory_id
 FOR UPDATE;
 ```
 
-Trong khi giữ khóa, transaction kiểm tra số lượng và cập nhật. Khi transaction commit hoặc rollback, khóa được giải phóng. Request tiếp theo mới có thể tiếp tục và nhìn thấy kết quả mới.
+While holding the lock, the transaction checks the quantity and updates it. Once the transaction commits or rolls back, the lock is released. The next request can then proceed and observe the updated state.
 
-Pessimistic locking có thể phù hợp với tài nguyên nóng có nhiều xung đột, nhưng cần chú ý:
+Pessimistic locking can suit hot resources with frequent contention, but keep these points in mind:
 
-- Giữ transaction ngắn; không gọi API bên ngoài hoặc chờ người dùng trong lúc giữ khóa.
-- Khóa theo thứ tự nhất quán nếu cần nhiều hàng để giảm nguy cơ deadlock.
-- Có timeout và xử lý trường hợp không lấy được khóa.
-- Chỉ khóa đúng phạm vi cần thiết để tránh làm giảm throughput.
-- Hiểu rõ hành vi khóa và isolation của hệ quản trị cơ sở dữ liệu đang dùng.
+- Keep transactions short; never call external APIs or wait for user input while holding a lock.
+- Lock rows in a consistent order when multiple rows are needed to reduce deadlock risk.
+- Configure timeouts and handle lock acquisition failures.
+- Lock only the minimal scope required to avoid degrading throughput.
+- Understand the locking and isolation behavior of the specific database management system in use.
 
-Khóa bi quan không thay thế kiểm tra nghiệp vụ. Sau khi lấy khóa, Root vẫn cần kiểm tra điều kiện và từ chối hành động không hợp lệ.
+Pessimistic locking does not replace business validation. After acquiring the lock, the Root must still check conditions and reject invalid actions.
 
-## 8. Database constraint là lớp bảo vệ cuối cùng
+## 8. Database Constraints as the Final Line of Defense
 
-Một số bất biến có thể và nên được bảo vệ ngay trong schema để mọi đường ghi đều phải tuân thủ, kể cả khi dữ liệu được cập nhật từ batch job, script quản trị hoặc một ứng dụng khác.
+Certain invariants can and should be enforced directly in the schema so that all write paths must comply, including batch jobs, administrative scripts, or other applications.
 
-Ví dụ:
+Examples:
 
 ```sql
 ALTER TABLE inventory
@@ -218,87 +218,87 @@ ADD CONSTRAINT uq_invoice_number
 UNIQUE (invoice_number);
 ```
 
-`CHECK` ngăn lượng tồn âm; `UNIQUE` ngăn hai bản ghi dùng cùng số hóa đơn. Cơ sở dữ liệu là nơi có thể thực thi các ràng buộc này một cách đáng tin cậy trong cạnh tranh.
+`CHECK` prevents negative stock; `UNIQUE` prevents two records from sharing the same invoice number. The database can enforce these constraints reliably under contention.
 
-Tuy nhiên, database constraint không thay thế mô hình miền:
+However, database constraints do not replace the domain model:
 
-- Constraint thường diễn đạt điều kiện ở mức dữ liệu, không giải thích đầy đủ ý nghĩa nghiệp vụ.
-- Một `CHECK` thường phù hợp với điều kiện trên một hàng; các bất biến tổng hợp nhiều hàng cần thiết kế khác.
-- Thông báo lỗi constraint thường mang tính kỹ thuật, cần được ánh xạ thành kết quả nghiệp vụ phù hợp.
-- Một số quy tắc cần dữ liệu hoặc quyết định từ bên ngoài database.
+- Constraints usually express data-level conditions rather than full business meaning.
+- A `CHECK` constraint typically applies to a single row; invariants aggregated across multiple rows require a different design.
+- Constraint violation messages are technical and must be mapped to appropriate business outcomes.
+- Some rules require data or decisions from outside the database.
 
-Giữ validation trong Value Object và Aggregate Root để mã nguồn diễn đạt nghiệp vụ. Dùng constraint để bảo vệ những điều kiện có thể thực thi ở tầng lưu trữ, đặc biệt trước các đường ghi ngoài luồng ứng dụng.
+Keep validation in Value Objects and Aggregate Roots so the codebase expresses domain semantics. Use constraints to safeguard conditions enforceable at the storage layer, especially against write paths outside the main application flow.
 
-## 9. Transaction không tự động giải quyết mọi race condition
+## 9. Transactions Alone Do Not Automatically Solve Every Race Condition
 
-Transaction giúp nhóm các thao tác thành một đơn vị commit hoặc rollback. Nhưng chỉ mở transaction không có nghĩa mọi chuỗi đọc rồi ghi đã an toàn trước cạnh tranh.
+Transactions group operations into an atomic commit or rollback unit. However, simply opening a transaction does not make every read-then-write sequence safe under contention.
 
-Ví dụ, hai transaction ở mức Read Committed có thể cùng đọc `available_quantity = 5`, cùng kiểm tra yêu cầu 4 là hợp lệ rồi cập nhật theo cách ghi đè. Mức isolation, câu lệnh SQL, khóa và constraint mới quyết định các thao tác cạnh tranh được xử lý ra sao.
+For example, two transactions running at Read Committed can both read `available_quantity = 5`, both verify that requesting 4 is valid, and then overwrite each other. Isolation levels, SQL statements, locks, and constraints determine how competing operations are handled.
 
-Một số hệ quản trị cung cấp mức Serializable để kết quả của các transaction tương đương với một thứ tự tuần tự. Khi xung đột, database có thể hủy một transaction để ứng dụng thử lại. Đây là lựa chọn mạnh nhưng có thể làm tăng chi phí, tỷ lệ abort và yêu cầu retry. Cần kiểm tra đặc tính cụ thể của database, không giả định mọi mức isolation có hành vi giống nhau giữa các hệ quản trị.
+Some databases provide a `Serializable` isolation level so that transaction results are equivalent to a serial execution order. When conflicts arise, the database may abort one transaction for the application to retry. This is a strong guarantee, though it can increase overhead, abort rates, and retry requirements. Always verify the specific behavior of your database rather than assuming identically named isolation levels behave the same across engines.
 
-## 10. Aggregate Root kiểm tra quy tắc, cơ chế ghi bảo vệ cạnh tranh
+## 10. Aggregate Root Checks Rules, Write Mechanism Protects Against Contention
 
-Trong DDD, Aggregate Root là nơi thực thi các hành vi và bất biến của Aggregate. Khi một command đến, application service nạp Root, gọi phương thức nghiệp vụ và lưu Aggregate trong transaction.
+In DDD, the Aggregate Root is where Aggregate behaviors and invariants are executed. When a command arrives, the application service loads the Root, invokes the domain method, and saves the Aggregate within a transaction.
 
-Hai lớp trách nhiệm cần phối hợp:
+Two layers of responsibility must work together:
 
-1. **Mô hình miền:** kiểm tra ý nghĩa yêu cầu, trạng thái hiện tại và các điều kiện nghiệp vụ; đưa ra kết quả rõ ràng như `InsufficientInventory` hoặc `OrderCannotBeConfirmed`.
-2. **Cơ chế nhất quán khi ghi:** bảo vệ cập nhật trước cạnh tranh bằng version, lock, conditional update hoặc constraint; phát hiện xung đột và ngăn ghi đè sai.
+1. **Domain model:** validates request semantics, current state, and business rules; returns clear outcomes such as `InsufficientInventory` or `OrderCannotBeConfirmed`.
+2. **Write-time consistency mechanism:** protects updates against contention via versioning, locking, conditional updates, or constraints; detects conflicts and prevents invalid overwrites.
 
-Nếu chỉ có lớp thứ nhất, hai request có thể cùng vượt qua kiểm tra trên snapshot cũ. Nếu chỉ có lớp thứ hai, database có thể từ chối dữ liệu nhưng mô hình miền không diễn đạt được vì sao hành động sai và người dùng nên làm gì.
+With only the first layer, two requests can pass checks on stale snapshots simultaneously. With only the second layer, the database may reject bad data, yet the domain model cannot explain why the action was invalid or what the user should do next.
 
-Ví dụ, Root có thể kiểm tra `availableQuantity >= quantity` để tạo lỗi nghiệp vụ dễ hiểu. Repository dùng optimistic locking để bảo vệ version. Schema có `CHECK (available_quantity >= 0)` để chặn dữ liệu âm nếu có một đường ghi khác bỏ qua ứng dụng. Ba cơ chế có vai trò khác nhau và bổ trợ nhau.
+For example, the Root can check `availableQuantity >= quantity` to raise a clear business error. The repository uses optimistic locking to guard the version. The schema enforces `CHECK (available_quantity >= 0)` to block negative quantities if another write path bypasses the application. All three mechanisms play distinct, complementary roles.
 
-## 11. Khi bất biến vượt qua một Aggregate
+## 11. When an Invariant Spans Multiple Aggregates
 
-Aggregate thường được thiết kế sao cho các bất biến cần bảo vệ ngay lập tức nằm trong cùng ranh giới nhất quán. Nếu một quy tắc trải qua nhiều Aggregate, chỉ kiểm tra từng Root riêng lẻ có thể chưa đủ.
+Aggregates are normally designed so that invariants requiring immediate consistency sit within the same consistency boundary. If a rule spans multiple Aggregates, checking each Root individually may not be enough.
 
-Ví dụ, một khách hàng có hạn mức tín dụng tổng 100 triệu đồng và nhiều đơn hàng được xử lý đồng thời. Mỗi đơn riêng lẻ có thể thấy hạn mức còn đủ, nhưng tổng giá trị các đơn cùng được chấp nhận có thể vượt giới hạn.
+For instance, suppose a customer has a total credit limit of 100 million VND and multiple orders are processed concurrently. Each order individually may see sufficient remaining credit, yet the combined total of accepted orders can exceed the limit.
 
-Các hướng xử lý có thể gồm:
+Possible approaches include:
 
-- Mô hình hóa một Aggregate hoặc tài nguyên hạn mức chuyên trách để tuần tự hóa việc phân bổ tín dụng.
-- Tạo thao tác giữ hạn mức (credit reservation) nguyên tử trước khi xác nhận đơn.
-- Dùng conditional update trên bản ghi hạn mức để chỉ phân bổ khi số dư hạn mức còn đủ.
-- Nếu nghiệp vụ cho phép nhất quán trễ, dùng quy trình điều phối và xử lý bù trừ khi tổng hợp phát hiện vượt giới hạn.
+- Modeling a dedicated credit-limit Aggregate or resource to serialize credit allocation.
+- Performing an atomic credit reservation operation before confirming orders.
+- Using a conditional update on the credit-limit record so credit is allocated only when sufficient balance remains.
+- If the business permits eventual consistency, using a coordination workflow and compensating actions when aggregation detects an over-limit condition.
 
-Không nên mở một transaction phân tán kéo dài chỉ để cố giữ mọi Aggregate đồng bộ. Hãy xác định mức nhất quán nghiệp vụ yêu cầu, ranh giới sở hữu quy tắc và cách phục hồi khi một bước thất bại.
+Avoid opening a long-running distributed transaction just to force every Aggregate into synchronous lockstep. Identify the level of consistency the business truly requires, the boundary that owns the rule, and how to recover when a step fails.
 
-## 12. Retry phải đọc lại và đánh giá lại nghiệp vụ
+## 12. Retries Must Reload and Re-Evaluate Business Rules
 
-Khi gặp optimistic lock exception, deadlock hoặc serialization failure, ứng dụng có thể cần thử lại. Nhưng retry đúng nghĩa không phải gửi lại nguyên câu lệnh ghi trên dữ liệu cũ.
+When encountering an optimistic lock exception, deadlock, or serialization failure, the application may need to retry. A genuine retry, however, does not mean re-issuing the exact same write statement against stale data.
 
-Một lần retry an toàn thường gồm:
+A safe retry typically involves:
 
-1. Rollback transaction đã thất bại.
-2. Bắt đầu transaction mới và nạp trạng thái hiện hành.
-3. Kiểm tra lại điều kiện và bất biến bằng dữ liệu mới.
-4. Thực hiện lại hành vi miền nếu vẫn hợp lệ.
-5. Lưu với cơ chế concurrency như trước.
-6. Dừng sau số lần giới hạn và trả kết quả có thể xử lý nếu xung đột tiếp tục.
+1. Rolling back the failed transaction.
+2. Starting a new transaction and loading the current state.
+3. Re-checking preconditions and invariants against the fresh data.
+4. Re-executing the domain behavior if still valid.
+5. Persisting with the same concurrency mechanism.
+6. Stopping after a bounded number of attempts and returning a handleable outcome if conflicts persist.
 
-Không retry mù quáng các lỗi nghiệp vụ như số lượng không đủ, tài khoản bị khóa hoặc báo giá hết hạn. Những lỗi này cần người dùng hoặc quy trình nghiệp vụ thay đổi đầu vào. Với command có thể được gửi lại từ message broker hoặc client, cần idempotency key để tránh thực hiện cùng một ý định hai lần.
+Do not blindly retry business errors such as insufficient stock, locked accounts, or expired quotes. Those failures require the user or business workflow to adjust the input. For commands that may be re-delivered by a message broker or client, use an idempotency key to avoid executing the same intent twice.
 
-Nếu thao tác có side effect bên ngoài như thu tiền hoặc gửi email, không thực hiện side effect đó trước khi biết transaction ghi Aggregate đã thành công. Có thể dùng transactional outbox để lưu sự kiện cần công bố cùng transaction, sau đó một tiến trình riêng gửi message và xử lý gửi lặp an toàn.
+If the operation triggers external side effects such as charging a card or sending an email, never execute those side effects before knowing the Aggregate write transaction succeeded. You can use the transactional outbox pattern to persist outgoing events within the same transaction, letting a separate worker publish messages and handle redelivery safely.
 
-## 13. Phân biệt loại lỗi để phản hồi đúng
+## 13. Distinguishing Failure Types for Proper Responses
 
-Không phải mọi thất bại khi ghi đều có cùng ý nghĩa. Hãy phân biệt:
+Not every write failure means the same thing. Distinguish among them:
 
-| Loại lỗi | Ví dụ | Cách xử lý thường gặp |
+| Failure type | Example | Typical handling |
 | --- | --- | --- |
-| Input validation | Số lượng bằng 0 | Trả lỗi đầu vào, yêu cầu sửa dữ liệu |
-| Business rule violation | Đơn đã hủy nên không thể xác nhận | Trả kết quả nghiệp vụ, không retry tự động |
-| Concurrency conflict | Version đã thay đổi | Rollback, đọc lại, đánh giá lại và có thể retry |
-| Constraint violation | Số hóa đơn bị trùng | Ánh xạ constraint sang lỗi nghiệp vụ hoặc xử lý xung đột định danh |
-| Infrastructure failure | Database timeout hoặc mất kết nối | Phân loại khả năng commit, xử lý retry có kiểm soát và idempotency |
+| Input validation | Quantity is 0 | Return input error, ask caller to fix data |
+| Business rule violation | Canceled order cannot be confirmed | Return business outcome, do not auto-retry |
+| Concurrency conflict | Version has changed | Roll back, reload, re-evaluate, and optionally retry |
+| Constraint violation | Duplicate invoice number | Map constraint to a domain error or resolve identifier conflict |
+| Infrastructure failure | Database timeout or connection drop | Classify commit uncertainty, apply controlled retry and idempotency |
 
-Một timeout khi commit có thể để lại kết quả không chắc chắn ở phía client: transaction có thể đã commit nhưng phản hồi bị mất. Với thao tác quan trọng, hãy dùng command ID hoặc idempotency key và cung cấp cách tra cứu kết quả thay vì giả định timeout đồng nghĩa rollback.
+A commit timeout can leave the client in an uncertain state: the transaction may have committed even though the response was lost. For critical operations, use a command ID or idempotency key and provide a way to query the outcome rather than assuming a timeout means rollback.
 
-## 14. Ví dụ tổng hợp: giữ hàng an toàn
+## 14. End-to-End Example: Safe Inventory Reservation
 
-Một luồng giữ hàng có thể được thiết kế như sau:
+A reservation flow can be designed as follows:
 
 ```mermaid
 sequenceDiagram
@@ -307,41 +307,41 @@ sequenceDiagram
     participant Root as Inventory Aggregate
     participant DB as Database
     Client->>App: ReserveInventory(id, quantity, commandId)
-    App->>App: Kiểm tra input và idempotency key
-    App->>DB: Nạp Inventory + version
-    DB-->>App: Snapshot hiện tại
+    App->>App: Validate input and idempotency key
+    App->>DB: Load Inventory + version
+    DB-->>App: Current snapshot
     App->>Root: reserve(quantity)
-    Root->>Root: Kiểm tra quantity > 0 và đủ tồn
-    Root-->>App: Thay đổi trạng thái trong bộ nhớ
-    App->>DB: UPDATE có version/điều kiện
-    alt Ghi thành công
+    Root->>Root: Check quantity > 0 and sufficient stock
+    Root-->>App: Mutate state in memory
+    App->>DB: UPDATE with version/condition
+    alt Write succeeds
         DB-->>App: Commit
         App-->>Client: Reservation accepted
-    else Xung đột hoặc không còn đủ hàng
+    else Conflict or insufficient stock
         DB-->>App: Conflict / 0 rows updated
-        App-->>Client: Đọc lại và đánh giá lại hoặc báo hết hàng
+        App-->>Client: Reload and re-evaluate or report out of stock
     end
 ```
 
-Trong thực tế, cách triển khai cụ thể phụ thuộc việc dùng ORM, SQL trực tiếp hay một cơ chế lưu trữ khác. Dù chọn cách nào, kết quả phải bảo đảm hai request không thể cùng tiêu thụ vượt lượng hàng hiện có.
+In practice, the concrete implementation depends on whether you use an ORM, raw SQL, or another persistence technology. Regardless of the choice, the result must ensure two requests cannot both consume more stock than is currently available.
 
-## 15. Checklist bảo vệ bất biến khi ghi
+## 15. Write-Time Invariant Protection Checklist
 
-Trước khi đưa một thao tác quan trọng vào vận hành, hãy tự hỏi:
+Before shipping a critical write operation to production, ask yourself:
 
-- Quy tắc nghiệp vụ nào phải luôn đúng sau khi ghi?
-- Kiểm tra trước đang dựa trên snapshot nào và snapshot đó có thể cũ không?
-- Hai request đồng thời có thể cùng vượt qua kiểm tra không?
-- Cơ chế nào bảo vệ cập nhật: version, lock, conditional update hay constraint?
-- Transaction bao phủ đúng Aggregate và các thao tác cần nhất quán chưa?
-- Nếu ghi thất bại do xung đột, hệ thống có đọc lại và chạy lại kiểm tra nghiệp vụ không?
-- Retry có giới hạn và có phân biệt lỗi nghiệp vụ với lỗi kỹ thuật không?
-- Command hoặc side effect có idempotent khi message được gửi lặp không?
-- Các đường ghi ngoài ứng dụng có bị ràng buộc bởi database constraint phù hợp không?
-- Bất biến có đang trải qua nhiều Aggregate và cần một mô hình phối hợp riêng không?
+- Which business rules must always hold after the write completes?
+- Which snapshot are pre-operation checks based on, and could that snapshot be stale?
+- Could two concurrent requests pass the pre-check at the same time?
+- Which mechanism protects the update: version, lock, conditional update, or constraint?
+- Does the transaction cover the exact Aggregate and operations that must be consistent?
+- When a write fails due to conflict, does the system reload and re-run business checks?
+- Are retries bounded and do they distinguish business errors from technical errors?
+- Are commands and side effects idempotent when messages are redelivered?
+- Are non-application write paths constrained by appropriate database constraints?
+- Does the invariant span multiple Aggregates and require a dedicated coordination model?
 
-## 16. Nguyên tắc cần ghi nhớ
+## 16. Core Principles to Remember
 
-Kiểm tra trước thao tác giúp phát hiện yêu cầu không hợp lệ trên trạng thái đang quan sát và tạo phản hồi dễ hiểu. Nó không khóa trạng thái, không ngăn request khác thay đổi dữ liệu và không bảo đảm điều kiện vẫn đúng lúc ghi.
+Pre-operation checks catch invalid requests against observed state and produce clear feedback. They do not lock state, prevent other requests from modifying data, or guarantee that conditions still hold at write time.
 
-Để bảo vệ bất biến dưới tải đồng thời, hãy đặt quy tắc trong mô hình miền và dùng cơ chế ghi nguyên tử phù hợp: optimistic locking, pessimistic locking, conditional update hoặc database constraint. Khi có xung đột, rollback, nạp lại trạng thái và đánh giá lại nghiệp vụ trước khi thử lại. Thiết kế đúng cả hai thời điểm giúp hệ thống vừa phản hồi tốt cho người dùng vừa giữ dữ liệu hợp lệ khi nhiều tiến trình cùng hoạt động.
+To protect invariants under concurrent load, keep rules in the domain model and use an appropriate atomic write mechanism: optimistic locking, pessimistic locking, conditional updates, or database constraints. On conflict, roll back, reload state, and re-evaluate business rules before retrying. Designing both checkpoints properly keeps the system both responsive to users and consistent when multiple processes run concurrently.

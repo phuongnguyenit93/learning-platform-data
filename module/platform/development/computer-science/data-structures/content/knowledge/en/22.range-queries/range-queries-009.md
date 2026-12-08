@@ -1,61 +1,61 @@
-# Truy vấn đoạn, tìm theo tổng tích lũy và điều kiện cần
+# Range Queries, Cumulative Sum Search, and Necessary Conditions
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Truy vấn đoạn
+> **Course:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Build data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learn invariants, operations, and time/space complexity to choose the right structure for each problem.  
+> **Chapter:** Range Queries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Biểu diễn tổng tích lũy bằng mảng tổng tiền tố (prefix sum).
-2. Tính tổng trên một đoạn bằng hiệu của hai tổng tiền tố.
-3. Phân biệt chỉ số phần tử với chỉ số ranh giới của đoạn nửa mở.
-4. Tìm vị trí đầu tiên mà tổng tích lũy đạt hoặc vượt một ngưỡng bằng binary search khi điều kiện đơn điệu được thỏa mãn.
-5. Nêu các điều kiện cần để truy vấn có lời giải và để binary search là hợp lệ.
-6. Giải thích vì sao số âm có thể phá tính đơn điệu của tổng tiền tố.
-7. Dùng hash map để đếm đoạn con có tổng bằng K trong trường hợp tổng có thể âm.
-8. Chọn prefix sum, Fenwick tree hoặc segment tree theo kiểu truy vấn và cập nhật.
+1. Represent cumulative sums using a prefix sum array.
+2. Compute the sum over a range using the difference of two prefix sums.
+3. Distinguish element indices from boundary indices of a half-open range.
+4. Find the first position where the cumulative sum reaches or exceeds a threshold using binary search when monotonicity holds.
+5. State the necessary conditions for a query to have a solution and for binary search to be valid.
+6. Explain why negative numbers break the monotonicity of prefix sums.
+7. Use a hash map to count subarrays with sum K when sums can be negative.
+8. Choose among prefix sums, Fenwick trees, and segment trees based on query and update patterns.
 
-## 1. Bài toán truy vấn đoạn
+## 1. The Range Query Problem
 
-Cho mảng số:
+Given a numeric array:
 
 ~~~text
 A = [3, 1, 4, 2, 5]
 ~~~
 
-Một truy vấn đoạn có thể hỏi:
+A range query might ask:
 
-- Tổng các phần tử từ vị trí l đến r.
-- Tổng tích lũy đã đạt ngưỡng X ở vị trí nào?
-- Có đoạn con nào có tổng bằng K không?
-- Có bao nhiêu đoạn con có tổng bằng K?
+- What is the sum of elements from position l to r?
+- At which position does the cumulative sum reach threshold X?
+- Is there a subarray with sum equal to K?
+- How many subarrays have sum equal to K?
 
-Nếu mỗi truy vấn tổng phải cộng lại từng phần tử, một truy vấn có thể tốn O(n). Với q truy vấn trên mảng tĩnh, cách làm trực tiếp có thể tốn O(qn).
+If every sum query has to re-add every element, one query can cost O(n). For q queries on a static array, the direct approach can cost O(qn).
 
-Ta có thể tiền xử lý **tổng tiền tố** để trả lời tổng đoạn trong O(1). Khi các phần tử không âm, tổng tiền tố còn có tính đơn điệu, cho phép tìm vị trí đạt ngưỡng bằng binary search.
+We can preprocess **prefix sums** to answer range sums in O(1). When elements are non-negative, prefix sums are also monotonic, allowing binary search to locate threshold positions.
 
-Điều cần nhớ: mỗi kỹ thuật có điều kiện áp dụng riêng. Prefix sum vẫn tính tổng đúng khi có số âm, nhưng binary search trên tổng tiền tố chỉ hợp lệ khi dãy tổng tiền tố có thứ tự đơn điệu.
+Keep in mind: every technique has its own applicability conditions. Prefix sums still compute sums accurately when negative numbers are present, but binary search on prefix sums is valid only when the prefix sum sequence is monotonic.
 
-## 2. Quy ước chỉ số: dùng đoạn nửa mở [l, r)
+## 2. Index Convention: Using Half-Open Ranges [l, r)
 
-Trong bài này, đoạn [l, r) bao gồm các phần tử:
+In this lesson, range [l, r) includes the elements:
 
 ~~~text
 A[l], A[l+1], ..., A[r-1]
 ~~~
 
-Đầu trái l được lấy, đầu phải r không được lấy.
+The left endpoint l is included; the right endpoint r is excluded.
 
-Với mảng có n phần tử:
+For an array with n elements:
 
-- Chỉ số phần tử hợp lệ: 0 đến n-1.
-- Chỉ số ranh giới hợp lệ: 0 đến n.
-- Đoạn toàn mảng là [0, n).
-- Đoạn rỗng tại vị trí k là [k, k).
+- Valid element indices: 0 through n-1.
+- Valid boundary indices: 0 through n.
+- Full-array range is [0, n).
+- Empty range at position k is [k, k).
 
-Ví dụ:
+Example:
 
 ~~~text
 A = [3, 1, 4, 2, 5]
@@ -64,50 +64,50 @@ A = [3, 1, 4, 2, 5]
 [1, 4) = [1, 4, 2]
 ~~~
 
-Độ dài đoạn [l, r) là r-l. Quy ước này giúp công thức tổng đoạn ngắn gọn và xử lý tự nhiên đoạn rỗng.
+The length of range [l, r) is r-l. This convention keeps the range sum formula concise and handles empty ranges naturally.
 
-## 3. Tổng tiền tố (prefix sum)
+## 3. Prefix Sums
 
-Định nghĩa mảng P có n+1 phần tử:
+Define an array P with n+1 elements:
 
 ~~~text
 P[0] = 0
-P[k+1] = P[k] + A[k], với 0 <= k < n
+P[k+1] = P[k] + A[k], for 0 <= k < n
 ~~~
 
-Nói cách khác:
+Equivalently:
 
 ~~~text
 P[k] = A[0] + A[1] + ... + A[k-1]
 ~~~
 
-P[k] là tổng của k phần tử đầu tiên. P[0] là tổng của đoạn rỗng, bằng 0.
+P[k] is the sum of the first k elements. P[0] is the sum of an empty range, equal to 0.
 
-Với:
+With:
 
 ~~~text
 A = [3, 1, 4, 2, 5]
 ~~~
 
-Ta có:
+We get:
 
 ~~~text
 index: 0  1  2  3  4  5
 P:     0  3  4  8 10 15
 ~~~
 
-### 3.1. Vì sao mảng P có n+1 phần tử?
+### 3.1. Why Does Array P Have n+1 Elements?
 
-Mảng A có n phần tử nhưng có n+1 ranh giới:
+Array A has n elements, which create n+1 boundaries:
 
 ~~~text
 | A[0] | A[1] | A[2] | ... | A[n-1] |
 0      1      2      3          n
 ~~~
 
-P[k] lưu tổng trước ranh giới k. Nhờ vậy, tổng đoạn [l, r) là hiệu P[r] và P[l], kể cả khi l = 0.
+P[k] stores the sum before boundary k. As a result, the sum of [l, r) is the difference between P[r] and P[l], even when l = 0.
 
-### 3.2. Tạo prefix sum
+### 3.2. Building Prefix Sums
 
 ~~~python
 def build_prefix_sum(values):
@@ -124,19 +124,19 @@ prefix = build_prefix_sum(values)
 assert prefix == [0, 3, 4, 8, 10, 15]
 ~~~
 
-Thời gian tiền xử lý O(n), bộ nhớ O(n).
+Preprocessing time O(n), memory O(n).
 
-## 4. Truy vấn tổng đoạn bằng hai prefix sum
+## 4. Range Sum Queries Using Two Prefix Sums
 
-Tổng đoạn [l, r) là:
+The sum of range [l, r) is:
 
 ~~~text
 sum(A[l:r]) = P[r] - P[l]
 ~~~
 
-Lý do: P[r] chứa tổng A[0] đến A[r-1], còn P[l] chứa phần A[0] đến A[l-1]. Lấy hiệu sẽ loại bỏ phần chung trước l, chỉ còn A[l] đến A[r-1].
+Reason: P[r] holds the sum A[0] through A[r-1], while P[l] holds A[0] through A[l-1]. Subtracting eliminates the shared part before l, leaving A[l] through A[r-1].
 
-Ví dụ:
+Example:
 
 ~~~text
 A      = [3, 1, 4, 2, 5]
@@ -147,7 +147,7 @@ sum([1, 4)) = P[4] - P[1]
             = 7
 ~~~
 
-### 4.1. Cài đặt
+### 4.1. Implementation
 
 ~~~python
 def range_sum(prefix, left, right):
@@ -163,103 +163,103 @@ assert range_sum(prefix, 0, 5) == 15
 assert range_sum(prefix, 2, 2) == 0
 ~~~
 
-Mỗi truy vấn cần hai lần đọc mảng và một phép trừ: O(1).
+Each query requires two array reads and one subtraction: O(1).
 
-### 4.2. Nếu đề bài dùng đoạn đóng [l, r]
+### 4.2. If the Problem Uses Closed Ranges [l, r]
 
-Một số đề bài đánh số đoạn gồm cả hai đầu mút. Khi đó:
+Some problem statements index ranges inclusively at both endpoints. Then:
 
 ~~~text
 sum(A[l:r+1]) = P[r+1] - P[l]
 ~~~
 
-Không được lấy P[r] vì phần tử A[r] sẽ bị bỏ sót. Khi chuyển từ đoạn đóng sang đoạn nửa mở, thay [l, r] bằng [l, r+1).
+Do not take P[r] because element A[r] would be omitted. When converting from closed to half-open, replace [l, r] with [l, r+1).
 
-### 4.3. Tổng đoạn có thể âm
+### 4.3. Range Sums Can Be Negative
 
-Prefix sum không yêu cầu các phần tử không âm. Ví dụ:
+Prefix sums do not require non-negative elements. For example:
 
 ~~~text
 A = [4, -7, 3, 2]
 P = [0, 4, -3, 0, 2]
 ~~~
 
-Công thức P[r]-P[l] vẫn đúng. Tính đúng của prefix sum đến từ phép cộng và phép trừ, không phụ thuộc dấu của phần tử.
+The formula P[r]-P[l] still holds. The correctness of prefix sums stems from addition and subtraction, regardless of element signs.
 
-## 5. Điều kiện hợp lệ của một truy vấn đoạn
+## 5. Validity Conditions for a Range Query
 
-Trước khi tính, cần xác định đoạn có nằm trong miền chỉ số không:
+Before computing, check that the range lies within the index domain:
 
 ~~~text
 0 <= l <= r <= n
 ~~~
 
-Đây là điều kiện cần cho đoạn nửa mở hợp lệ trong mảng độ dài n.
+This is the necessary condition for a valid half-open range in an array of length n.
 
-Các trường hợp:
+Cases:
 
-| Điều kiện | Ý nghĩa |
+| Condition | Meaning |
 | --- | --- |
-| l < 0 | Đầu trái nằm ngoài mảng |
-| r > n | Đầu phải vượt ranh giới cuối |
-| l > r | Đoạn có thứ tự ranh giới không hợp lệ |
-| l = r | Đoạn rỗng, tổng bằng 0 |
-| l = 0, r = n | Toàn bộ mảng |
+| l < 0 | Left boundary is outside the array |
+| r > n | Right boundary exceeds the end boundary |
+| l > r | Boundaries are in invalid order |
+| l = r | Empty range, sum equals 0 |
+| l = 0, r = n | Entire array |
 
-Trong API thực tế, nên chọn rõ cách xử lý chỉ số sai: phát sinh lỗi, trả kết quả báo lỗi hoặc kiểm tra từ caller. Không nên âm thầm kẹp chỉ số vào miền hợp lệ vì điều đó có thể che giấu bug.
+In production APIs, choose an explicit way to handle invalid indices: raise an error, return an error result, or require caller validation. Do not silently clamp indices into the valid range, because that can mask bugs.
 
-## 6. Tổng tích lũy và tính đơn điệu
+## 6. Cumulative Sums and Monotonicity
 
-Ta muốn tìm ranh giới nhỏ nhất k sao cho:
+We want to find the smallest boundary k such that:
 
 ~~~text
 P[k] >= X
 ~~~
 
-Đây là bài toán tìm **vị trí đầu tiên tổng tích lũy đạt ngưỡng X**.
+This is the problem of finding **the first position where the cumulative sum reaches threshold X**.
 
-Nếu mọi phần tử A[i] đều không âm:
+If every element A[i] is non-negative:
 
 ~~~text
 A[i] >= 0
 ~~~
 
-thì:
+then:
 
 ~~~text
 P[i+1] = P[i] + A[i] >= P[i]
 ~~~
 
-Do đó P là dãy **không giảm** (monotone non-decreasing).
+Hence P is **non-decreasing** (monotone non-decreasing).
 
-Ví dụ:
+Example:
 
 ~~~text
 A = [2, 0, 3, 1]
 P = [0, 2, 2, 5, 6]
 ~~~
 
-Các giá trị có thể bằng nhau khi A[i] = 0, nhưng không giảm. Ta có thể dùng lower_bound để tìm vị trí đầu tiên P[k] >= X.
+Values may repeat when A[i] = 0, but never decrease. We can use lower_bound to find the first position with P[k] >= X.
 
-### 6.1. Phân biệt không giảm và tăng nghiêm ngặt
+### 6.1. Non-Decreasing vs. Strictly Increasing
 
-- Nếu A[i] >= 0, P không giảm.
-- Nếu A[i] > 0 với mọi i, P tăng nghiêm ngặt.
+- If A[i] >= 0, P is non-decreasing.
+- If A[i] > 0 for all i, P is strictly increasing.
 
-Binary search lower_bound chỉ cần tính không giảm; không cần mọi giá trị phải khác nhau.
+Binary search lower_bound only requires non-decreasing order; values do not all have to be distinct.
 
-### 6.2. Vì sao số âm phá điều kiện?
+### 6.2. Why Do Negative Numbers Break This Condition?
 
-Nếu A[i] có thể âm, P có thể giảm:
+If A[i] can be negative, P can decrease:
 
 ~~~text
 A = [5, -8, 6]
 P = [0, 5, -3, 3]
 ~~~
 
-Với X = 4, điều kiện P[k] >= 4 đúng ở k = 1 rồi sai ở k = 2. Giá trị tổng tiền tố có thể quay xuống dưới ngưỡng sau khi đã vượt.
+With X = 4, condition P[k] >= 4 is true at k = 1 and then false at k = 2. The prefix sum can drop back below the threshold after having exceeded it.
 
-Một phản ví dụ rõ hơn:
+An even clearer counterexample:
 
 ~~~text
 A = [5, -2, 4]
@@ -267,25 +267,25 @@ P = [0, 5, 3, 7]
 X = 4
 ~~~
 
-Mẫu đúng/sai của điều kiện P[k] >= 4 là:
+The true/false pattern of P[k] >= 4 is:
 
 ~~~text
-k:        0  1  2  3
-P[k]:     0  5  3  7
-đạt X?:   F  T  F  T
+k:          0  1  2  3
+P[k]:       0  5  3  7
+reaches X?: F  T  F  T
 ~~~
 
-Điều kiện không còn có dạng một đoạn False rồi một đoạn True. Binary search không thể dựa vào một predicate không đơn điệu như vậy.
+The predicate no longer consists of a False block followed by a True block. Binary search cannot rely on such a non-monotonic predicate.
 
-## 7. Tìm vị trí đầu tiên tổng tích lũy đạt ngưỡng
+## 7. Finding the First Position Where Cumulative Sum Reaches a Threshold
 
-Với P không giảm, ta dùng binary search tìm lower_bound:
+When P is non-decreasing, use binary search for lower_bound:
 
 ~~~python
 def first_prefix_at_least(prefix, target):
-    """Trả k nhỏ nhất sao cho prefix[k] >= target; None nếu không có.
+    """Return smallest k such that prefix[k] >= target; None if none exists.
 
-    Tiền điều kiện: prefix không giảm (ví dụ mọi phần tử gốc không âm).
+    Precondition: prefix is non-decreasing (e.g., all original elements non-negative).
     """
     n = len(prefix) - 1
     if target <= prefix[0]:
@@ -304,7 +304,7 @@ def first_prefix_at_least(prefix, target):
     return left
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~python
 values = [2, 0, 3, 1]
@@ -320,37 +320,37 @@ assert first_prefix_equal(prefix, 2) == 1
 assert first_prefix_equal(prefix, 4) is None
 ~~~
 
-Chú ý: hàm trả về **chỉ số ranh giới k**, không phải chỉ số phần tử. Nếu muốn tìm phần tử đầu tiên khiến tổng tích lũy đạt ngưỡng, vị trí phần tử là k-1 (khi k > 0).
+Note: the function returns a **boundary index k**, not an element index. If you want the first element whose addition brings the cumulative sum to the threshold, that element index is k-1 (when k > 0).
 
-### 7.1. Bất biến của binary search
+### 7.1. Binary Search Invariant
 
-Trong vòng lặp, ta duy trì:
+Throughout the loop, we maintain:
 
-- Mọi vị trí nhỏ hơn left đều có P[k] < target.
-- Mọi vị trí từ right trở đi đều có P[k] >= target.
+- Every position strictly before left has P[k] < target.
+- Every position from right onward has P[k] >= target.
 
-Mỗi lần:
+At each step:
 
-- Nếu P[mid] >= target, đáp án không nằm bên phải mid; thu hẹp right = mid.
-- Nếu P[mid] < target, mid không thể là đáp án; chuyển left = mid + 1.
+- If P[mid] >= target, the answer cannot lie to the right of mid; narrow right = mid.
+- If P[mid] < target, mid cannot be the answer; advance left = mid + 1.
 
-Khi left = right, đó là vị trí đầu tiên thỏa điều kiện.
+When left = right, that is the first position satisfying the condition.
 
-### 7.2. Điều kiện cần để có kết quả
+### 7.2. Necessary Conditions for a Result
 
-Với P[0] = 0 và A[i] >= 0:
+With P[0] = 0 and A[i] >= 0:
 
-- Nếu target <= 0, ranh giới nhỏ nhất thỏa là 0.
-- Nếu target > P[n], không có ranh giới nào thỏa.
-- Nếu 0 < target <= P[n], chắc chắn tồn tại một ranh giới k trong [1, n] có P[k] >= target vì P không giảm và P[n] đạt ngưỡng.
+- If target <= 0, the smallest valid boundary is 0.
+- If target > P[n], no boundary satisfies the condition.
+- If 0 < target <= P[n], there definitely exists a boundary k in [1, n] with P[k] >= target because P is non-decreasing and P[n] reaches the threshold.
 
-Đây là các điều kiện cần/đủ cho câu hỏi “đạt ít nhất target” trong mô hình này.
+These are the necessary and sufficient conditions for "at least target" in this model.
 
-Nếu câu hỏi là “tổng tích lũy bằng chính xác target”, điều kiện 0 <= target <= P[n] chỉ là điều kiện cần, chưa đủ. Ví dụ P = [0, 2, 2, 5], target = 4 nằm trong [0, 5] nhưng không xuất hiện trong P.
+If the question is "cumulative sum equals target exactly," the condition 0 <= target <= P[n] is only necessary, not sufficient. For example, P = [0, 2, 2, 5] and target = 4 lies in [0, 5] yet never appears in P.
 
-### 7.3. Tìm tổng tích lũy bằng chính xác X
+### 7.3. Finding Cumulative Sum Exactly Equal to X
 
-Ta tìm lower_bound rồi kiểm tra lại:
+Find lower_bound first, then verify equality:
 
 ~~~python
 def first_prefix_equal(prefix, target):
@@ -362,49 +362,49 @@ def first_prefix_equal(prefix, target):
     return index
 ~~~
 
-Với dãy không giảm, nếu target tồn tại thì lower_bound trả vị trí xuất hiện đầu tiên. Nếu có nhiều số 0, tổng tiền tố có thể lặp lại; lower_bound vẫn chọn lần xuất hiện đầu tiên.
+For a non-decreasing sequence, if target exists then lower_bound returns its first occurrence. When zeros are present, prefix sum values may repeat; lower_bound still selects the first occurrence.
 
-## 8. Từ ranh giới tiền tố sang chỉ số phần tử
+## 8. From Prefix Boundary to Element Index
 
-Giả sử A là mảng tần suất không âm:
+Suppose A is a non-negative frequency array:
 
 ~~~text
 A = [2, 0, 3, 1]
 P = [0, 2, 2, 5, 6]
 ~~~
 
-Ta muốn tìm phần tử đầu tiên mà khi cộng từ trái sang phải, tổng đạt ít nhất 4.
+We want the first element where adding left to right reaches a sum of at least 4.
 
-Lower_bound trả k = 3 vì P[3] = 5 là giá trị đầu tiên đạt ngưỡng 4. Phần tử vừa được cộng là:
+lower_bound returns k = 3 because P[3] = 5 is the first value reaching threshold 4. The element just added is:
 
 ~~~text
 index = k - 1 = 2
 A[index] = 3
 ~~~
 
-Nếu dùng chỉ số 1-based, vị trí phần tử là k.
+If using 1-based indexing, the element position is k.
 
-### 8.1. Mảng tần suất và chọn phần tử theo thứ tự
+### 8.1. Frequency Arrays and Order Selection
 
-Một ứng dụng là chọn phần tử thứ X trong một tập giá trị rời rạc đã nén tọa độ. Mỗi A[i] là số lượng phần tử có giá trị ở tọa độ i. Prefix sum cho biết số lượng phần tử trong các tọa độ đầu.
+One application is selecting the X-th element in a discrete set of coordinate-compressed values. Each A[i] is the count of elements at coordinate i. Prefix sums tell how many elements appear in the first coordinates.
 
-Nếu X nằm trong [1, tổng số lượng], vị trí đầu tiên P[k] >= X xác định tọa độ chứa phần tử thứ X.
+If X lies in [1, total count], the first position with P[k] >= X identifies the coordinate containing the X-th element.
 
-Điều kiện cần:
+Necessary condition:
 
 ~~~text
 1 <= X <= P[n]
 ~~~
 
-Nếu tổng số lượng bằng 0, không có phần tử nào để chọn.
+If the total count is 0, there is no element to select.
 
-## 9. Hai con trỏ cho tổng đoạn khi phần tử không âm
+## 9. Two Pointers for Range Sums When Elements Are Non-Negative
 
-Ngoài binary search trên prefix sum, tính không âm còn cho phép dùng **two pointers / sliding window** để tìm đoạn con có tổng đạt ngưỡng hoặc bằng K trong một số bài toán.
+Besides binary search on prefix sums, non-negativity also enables **two pointers / sliding window** to find a subarray with sum reaching a threshold or equaling K in certain problems.
 
-Vì khi mở rộng đầu phải, tổng không giảm; khi tăng đầu trái, tổng không tăng. Tính đơn điệu này giúp mỗi con trỏ chỉ đi qua mảng tối đa một lần.
+Because expanding the right end never decreases the sum and advancing the left end never increases it, this monotonicity guarantees each pointer traverses the array at most once.
 
-Ví dụ tìm một đoạn không rỗng có tổng bằng K:
+Example finding a non-empty subarray with sum equal to K:
 
 ~~~python
 def find_subarray_sum_nonnegative(values, target):
@@ -424,32 +424,32 @@ def find_subarray_sum_nonnegative(values, target):
     return None
 ~~~
 
-Độ phức tạp O(n) thời gian, O(1) bộ nhớ phụ. Hàm trả đoạn nửa mở [left, right+1).
+Complexity: O(n) time, O(1) auxiliary space. The function returns half-open range [left, right+1).
 
-**Điều kiện quan trọng:** mọi phần tử phải không âm. Nếu có số âm, tăng right có thể làm tổng giảm và tăng left có thể làm tổng tăng; quy tắc co cửa sổ không còn đúng.
+**Important condition:** every element must be non-negative. If negative numbers exist, increasing right can decrease the sum and increasing left can increase it; the window-shrinking rule is no longer valid.
 
-Với target = 0 và cho phép phần tử bằng 0, hàm trên tìm đoạn không rỗng đầu tiên có tổng 0. Nếu bài toán cho phép đoạn rỗng, cần định nghĩa riêng vì đoạn rỗng luôn có tổng 0.
+When target = 0 and zero elements are allowed, the function above finds the first non-empty subarray with sum 0. If the problem permits empty subarrays, handle that separately since an empty subarray always has sum 0.
 
-## 10. Đếm đoạn con có tổng bằng K khi có số âm
+## 10. Counting Subarrays with Sum K When Negative Numbers Exist
 
-Nếu mảng có số âm, prefix sum vẫn dùng được, nhưng không còn đơn điệu. Ta không thể dùng lower_bound hoặc sliding window chỉ dựa vào tính không âm.
+If the array contains negative numbers, prefix sums still work, though they are no longer monotonic. We cannot use lower_bound or a sliding window that relies on non-negativity.
 
-Ta có:
+We have:
 
 ~~~text
 sum(A[i:j]) = P[j] - P[i]
 ~~~
 
-Muốn tổng đoạn bằng K:
+Wanting subarray sum equal to K:
 
 ~~~text
 P[j] - P[i] = K
 P[i] = P[j] - K
 ~~~
 
-Khi duyệt ranh giới j từ trái sang phải, ta cần đếm xem trước đó đã có bao nhiêu prefix sum bằng P[j]-K.
+While iterating boundary j from left to right, we need to count how many prior prefix sums equal P[j]-K.
 
-### 10.1. Cài đặt bằng hash map
+### 10.1. Implementation Using a Hash Map
 
 ~~~python
 from collections import defaultdict
@@ -470,7 +470,7 @@ def count_subarrays_sum_k(values, target):
     return answer
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~python
 assert count_subarrays_sum_k([1, -1, 1], 1) == 3
@@ -478,82 +478,82 @@ assert count_subarrays_sum_k([1, 2, 3], 3) == 2
 assert count_subarrays_sum_k([1, -1, 0], 0) == 3
 ~~~
 
-Thời gian O(n) trung bình, bộ nhớ O(n). Hash map lưu số lần xuất hiện của từng tổng tiền tố đã gặp.
+Time is O(n) on average, space O(n). The hash map stores the occurrence count of each prefix sum seen so far.
 
-### 10.2. Vì sao phải khởi tạo frequency[0] = 1?
+### 10.2. Why Must We Initialize frequency[0] = 1?
 
-Nếu một đoạn bắt đầu từ index 0 có tổng bằng K, ta cần tính prefix trước đoạn đó là P[0] = 0. Khởi tạo frequency[0] = 1 giúp đếm các đoạn đầu mảng mà không cần xử lý trường hợp riêng.
+If a subarray starting at index 0 has sum K, we need to count the prefix before that subarray, which is P[0] = 0. Initializing frequency[0] = 1 counts subarrays starting at the beginning without a special case.
 
-### 10.3. Phân biệt hai bài toán
+### 10.3. Comparing the Problems
 
-| Bài toán | Điều kiện | Kỹ thuật |
+| Problem | Condition | Technique |
 | --- | --- | --- |
-| Tìm ranh giới đầu tiên P[k] >= X | A[i] >= 0 để P không giảm | Binary search lower_bound |
-| Tìm đoạn con tổng K | Không cần điều kiện dấu | Prefix sum + hash map |
-| Tìm đoạn con tổng K bằng sliding window | A[i] >= 0 | Two pointers |
-| Tổng đoạn [l, r) bất kỳ | Không cần điều kiện dấu | P[r] - P[l] |
+| Find first boundary P[k] >= X | A[i] >= 0 so P is non-decreasing | Binary search lower_bound |
+| Find/count subarrays with sum K | No sign restriction | Prefix sum + hash map |
+| Find subarray with sum K via sliding window | A[i] >= 0 | Two pointers |
+| Sum of arbitrary range [l, r) | No sign restriction | P[r] - P[l] |
 
-## 11. Prefix sum khi dữ liệu thay đổi
+## 11. Prefix Sums When Data Changes
 
-Mảng prefix sum rất phù hợp khi dữ liệu gần như tĩnh:
+A prefix sum array fits well when data is nearly static:
 
-- Xây dựng O(n).
-- Mỗi truy vấn tổng O(1).
+- Build O(n).
+- Each sum query O(1).
 
-Nhưng nếu thay A[i] thành giá trị mới, nhiều prefix ở phía sau sẽ thay đổi:
+However, changing A[i] to a new value changes many subsequent prefixes:
 
 ~~~text
-P[k] thay đổi với mọi k > i
+P[k] changes for all k > i
 ~~~
 
-Do đó cập nhật một phần tử có thể tốn O(n) nếu sửa toàn bộ prefix array.
+Thus updating one element can cost O(n) if fixing the whole prefix array.
 
-### 11.1. Fenwick tree (Binary Indexed Tree)
+### 11.1. Fenwick Tree (Binary Indexed Tree)
 
-Fenwick tree hỗ trợ:
+A Fenwick tree supports:
 
-- Cập nhật một phần tử: O(log n).
-- Tính tổng prefix: O(log n).
-- Tính tổng đoạn bằng hiệu hai prefix: O(log n).
+- Updating one element: O(log n).
+- Computing a prefix sum: O(log n).
+- Computing a range sum via two prefixes: O(log n).
 
-Đây là lựa chọn tốt khi có nhiều point update và prefix/range sum query.
+This is a good choice when there are many point updates and prefix/range sum queries.
 
-### 11.2. Segment tree
+### 11.2. Segment Tree
 
-Segment tree lưu thông tin tổng cho các đoạn con:
+A segment tree stores sum information for subranges:
 
-- Cập nhật một phần tử: O(log n).
-- Truy vấn tổng đoạn: O(log n).
-- Có thể mở rộng cho min, max, gcd hoặc các phép gộp kết hợp được.
+- Updating one element: O(log n).
+- Range sum query: O(log n).
+- Extensible to min, max, gcd, or any associative combine operation.
 
-### 11.3. Bảng chọn cấu trúc
+### 11.3. Structure Selection Table
 
-| Tình huống | Cấu trúc nên cân nhắc |
+| Scenario | Structure to consider |
 | --- | --- |
-| Mảng tĩnh, rất nhiều truy vấn tổng đoạn | Prefix sum |
-| Có point update và prefix/range sum | Fenwick tree |
-| Có point update và nhiều loại range aggregate | Segment tree |
-| Tìm ngưỡng trên tổng tiền tố, mảng không âm và tĩnh | Prefix sum + binary search |
-| Tìm ngưỡng sau các cập nhật thường xuyên | Fenwick tree có tìm kth/lower_bound hoặc segment tree |
-| Đếm đoạn con tổng K khi có số âm | Prefix sum + hash map |
+| Static array, many range sum queries | Prefix sum |
+| Point updates and prefix/range sums | Fenwick tree |
+| Point updates and multiple kinds of range aggregates | Segment tree |
+| Threshold search on cumulative sum, non-negative and static | Prefix sum + binary search |
+| Threshold search under frequent updates | Fenwick tree with kth/lower_bound search or segment tree |
+| Counting subarrays with sum K with negative numbers | Prefix sum + hash map |
 
-## 12. Tìm theo tổng tích lũy trên Fenwick tree
+## 12. Searching by Cumulative Sum on a Fenwick Tree
 
-Khi mảng lưu tần suất không âm và có cập nhật, ta vẫn muốn tìm vị trí chứa phần tử thứ X mà không dựng lại prefix array.
+When an array stores non-negative frequencies and undergoes updates, we still want to find the position containing the X-th element without rebuilding the prefix array.
 
-Fenwick tree có thể tìm index nhỏ nhất sao cho prefix sum >= X bằng cách đi theo các bit của chỉ số, thường gọi là **binary lifting trên Fenwick tree**.
+A Fenwick tree can find the smallest index with prefix sum >= X by walking the bits of the index, commonly called **binary lifting on a Fenwick tree**.
 
-Điều kiện cần:
+Necessary conditions:
 
-- Các tần suất không âm để prefix sum không giảm.
-- X phải thỏa 1 <= X <= tổng toàn bộ.
-- Fenwick tree được xây từ đúng các tần suất hiện tại.
+- Frequencies are non-negative so prefix sums are non-decreasing.
+- X satisfies 1 <= X <= total sum.
+- The Fenwick tree is built from the current frequencies.
 
-Nếu có tần suất âm, diễn giải “phần tử thứ X” không còn hợp lệ và prefix không đơn điệu.
+If frequencies can be negative, the interpretation "X-th element" is invalid and prefixes are not monotonic.
 
-### 12.1. Fenwick tree hỗ trợ chọn phần tử thứ X
+### 12.1. Fenwick Tree Supporting X-th Element Selection
 
-Phiên bản dưới đây lưu tần suất không âm. Chỉ số bên ngoài là 0-based; mảng BIT nội bộ là 1-based.
+The version below stores non-negative frequencies. External indexing is 0-based; the internal BIT array is 1-based.
 
 ~~~python
 class FenwickFrequency:
@@ -570,7 +570,7 @@ class FenwickFrequency:
         self.n = len(self.values)
         self.bit = [0] * (self.n + 1)
 
-        # Build O(n) từ dưới lên.
+        # Bottom-up O(n) build.
         for i, value in enumerate(self.values, start=1):
             self.bit[i] += value
             parent = i + (i & -i)
@@ -592,7 +592,7 @@ class FenwickFrequency:
             i += i & -i
 
     def prefix_sum(self, end):
-        """Tổng frequencies[0:end]."""
+        """Sum of frequencies[0:end]."""
         if not 0 <= end <= self.n:
             raise IndexError("invalid prefix boundary")
 
@@ -609,7 +609,7 @@ class FenwickFrequency:
         return self.prefix_sum(right) - self.prefix_sum(left)
 
     def find_by_order(self, target):
-        """Trả index 0-based chứa phần tử thứ target; None nếu ngoài miền."""
+        """Return 0-based index containing the target-th element; None if out of range."""
         if not isinstance(target, int) or isinstance(target, bool):
             raise TypeError("target must be an integer")
         total = self.prefix_sum(self.n)
@@ -630,12 +630,12 @@ class FenwickFrequency:
                 accumulated += self.bit[candidate]
             step >>= 1
 
-        # index là số phần tử có prefix sum còn nhỏ hơn target,
-        # đồng thời chính là index 0-based của phần tử được chọn.
+        # index is the number of positions whose prefix sum is still < target,
+        # which is also the 0-based index of the selected element.
         return index
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~python
 fenwick = FenwickFrequency([2, 0, 3, 1])
@@ -653,113 +653,113 @@ fenwick.add(1, 2)
 assert fenwick.find_by_order(3) == 1
 ~~~
 
-Các thao tác add, prefix_sum và range_sum có thời gian O(log n). find_by_order cũng O(log n), không cần dựng lại toàn bộ prefix array.
+Operations add, prefix_sum, and range_sum run in O(log n). find_by_order also runs in O(log n) without rebuilding the prefix array.
 
-### 12.2. Vì sao binary lifting trả đúng index?
+### 12.2. Why Does Binary Lifting Return the Right Index?
 
-Ta tìm số phần tử lớn nhất có tổng tần suất vẫn nhỏ hơn target. Mỗi bước thử nhảy một đoạn có độ dài là lũy thừa của hai:
+We search for the largest count of elements whose total frequency is still strictly less than target. Each step tests jumping by a power-of-two segment:
 
-- Nếu cộng đoạn thử vẫn nhỏ hơn target, ta nhận đoạn đó và tăng index.
-- Nếu đã đạt hoặc vượt target, ta không nhận đoạn đó và thử bước nhỏ hơn.
+- If adding the candidate segment keeps the sum strictly below target, accept that segment and advance index.
+- If it reaches or exceeds target, skip that segment and try a smaller step.
 
-Sau khi xét hết các bit, index là số vị trí đứng trước phần tử chứa thứ tự target. Vì chỉ số mảng là 0-based, index cũng chính là vị trí cần trả về.
+After testing all bits, index equals the number of positions preceding the element holding order target. With 0-based array indexing, index is also the exact position to return.
 
-Điều kiện tần suất không âm là bắt buộc: nếu một tần suất âm, tổng tiền tố có thể giảm và phép nhảy không còn loại trừ được các vị trí theo thứ tự.
+Non-negative frequencies are mandatory: if any frequency were negative, prefix sums could decrease and jumps could no longer exclude positions in order.
 
-Ví dụ:
+Example:
 
 ~~~text
-Giá trị nén: [10, 20, 30, 40]
-Tần suất:    [ 2,  0,  3,  1]
-Tổng: 6
+Compressed values: [10, 20, 30, 40]
+Frequencies:       [ 2,  0,  3,  1]
+Total: 6
 ~~~
 
-X = 4 thuộc tọa độ 30 vì:
+X = 4 belongs to coordinate 30 because:
 
 ~~~text
 prefix = [0, 2, 2, 5, 6]
-vị trí đầu tiên prefix >= 4 là k = 3
-tọa độ = compressed[k-1] = 30
+first position where prefix >= 4 is k = 3
+coordinate = compressed[k-1] = 30
 ~~~
 
-Nếu X = 0 hoặc X > 6, truy vấn không hợp lệ theo hợp đồng chọn phần tử thứ X.
+If X = 0 or X > 6, the query is invalid under the X-th element selection contract.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Dùng P[r]-P[l-1] với prefix n+1:** dễ lệch một đơn vị; với đoạn [l, r), công thức là P[r]-P[l].
-2. **Quên P[0] = 0:** truy vấn bắt đầu ở index 0 cần xử lý riêng và dễ sai.
-3. **Nhầm chỉ số ranh giới với chỉ số phần tử:** lower_bound trên prefix trả k, phần tử vừa làm tổng đạt ngưỡng là k-1.
-4. **Dùng binary search khi có số âm:** prefix có thể giảm, predicate không còn đơn điệu.
-5. **Nhầm đạt ít nhất X với bằng X:** lower_bound chỉ tìm vị trí đầu tiên >= X; cần so sánh lại nếu muốn bằng chính xác.
-6. **Không kiểm tra X vượt tổng:** nếu X > P[n], không có vị trí đạt ngưỡng.
-7. **Cho rằng 0 <= X <= tổng đủ để có prefix bằng X:** có thể có khoảng trống giữa các giá trị prefix.
-8. **Dùng sliding window khi có số âm:** việc mở rộng/co cửa sổ không còn thay đổi tổng theo một chiều cố định.
-9. **Quên frequency[0] = 1:** bỏ sót đoạn con bắt đầu tại đầu mảng trong bài đếm tổng K.
-10. **Dùng prefix array khi point update quá nhiều:** mỗi cập nhật có thể phải sửa O(n) prefix.
-11. **Không quy định đoạn rỗng:** đoạn [l, l) có tổng 0; một số bài chỉ cho phép đoạn không rỗng.
-12. **Bỏ qua kiểu số:** tổng có thể vượt giới hạn integer cố định ở một số ngôn ngữ; cần chọn kiểu đủ rộng.
+1. **Using P[r]-P[l-1] with an (n+1)-element prefix:** easily off by one; for [l, r), the formula is P[r]-P[l].
+2. **Forgetting P[0] = 0:** queries starting at index 0 require special handling and become error-prone.
+3. **Confusing boundary index with element index:** lower_bound on prefix returns k; the element that pushed the sum over the threshold is k-1.
+4. **Using binary search when negative numbers exist:** prefixes can decrease, so the predicate is no longer monotonic.
+5. **Confusing at least X with equal to X:** lower_bound only finds the first position >= X; check equality if exact match is needed.
+6. **Not checking if X exceeds total:** if X > P[n], no position reaches the threshold.
+7. **Assuming 0 <= X <= total guarantees a prefix equals X:** there may be gaps between prefix values.
+8. **Using sliding window when negative numbers exist:** expanding/shrinking the window no longer changes the sum monotonically.
+9. **Forgetting frequency[0] = 1:** misses subarrays starting at the beginning of the array when counting sum K.
+10. **Using a prefix array when point updates are frequent:** each update can require fixing O(n) prefixes.
+11. **Not specifying empty range behavior:** [l, l) has sum 0; some problems allow only non-empty ranges.
+12. **Ignoring numeric types:** sums can exceed fixed-width integer limits in some languages; choose a sufficiently wide type.
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-**Câu 1.** Với A = [2, 5, 1, 4], hãy dựng mảng prefix sum P.
+**Question 1.** Given A = [2, 5, 1, 4], construct the prefix sum array P.
 
-**Câu 2.** Tính tổng đoạn [1, 4) bằng prefix sum.
+**Question 2.** Compute the sum of range [1, 4) using prefix sums.
 
-**Câu 3.** Vì sao P có n+1 phần tử?
+**Question 3.** Why does P have n+1 elements?
 
-**Câu 4.** Phát biểu công thức tổng đoạn [l, r).
+**Question 4.** State the sum formula for range [l, r).
 
-**Câu 5.** Điều kiện chỉ số nào xác định một đoạn nửa mở hợp lệ?
+**Question 5.** What index condition defines a valid half-open range?
 
-**Câu 6.** Nếu mọi A[i] >= 0, P có tính chất gì?
+**Question 6.** If all A[i] >= 0, what property does P have?
 
-**Câu 7.** Vì sao lower_bound tìm được vị trí đầu tiên P[k] >= X?
+**Question 7.** Why does lower_bound find the first position P[k] >= X?
 
-**Câu 8.** Nếu X > P[n], kết quả tìm ngưỡng là gì?
+**Question 8.** If X > P[n], what is the result of the threshold search?
 
-**Câu 9.** Nếu cần tìm prefix bằng chính xác X, vì sao phải kiểm tra lại P[k] == X sau lower_bound?
+**Question 9.** To find a prefix equal to X exactly, why must we check P[k] == X after lower_bound?
 
-**Câu 10.** Cho A = [5, -2, 4]. Vì sao binary search trên prefix không hợp lệ?
+**Question 10.** Given A = [5, -2, 4]. Why is binary search on prefixes invalid?
 
-**Câu 11.** Với số âm, làm thế nào đếm số đoạn con có tổng K trong O(n) trung bình?
+**Question 11.** With negative numbers, how can we count subarrays with sum K in O(n) average time?
 
-**Câu 12.** Vì sao khởi tạo frequency[0] = 1?
+**Question 12.** Why initialize frequency[0] = 1?
 
-**Câu 13.** Khi nào sliding window tìm tổng K là hợp lệ?
+**Question 13.** When is sliding window valid for finding sum K?
 
-**Câu 14.** Vì sao prefix array không phù hợp nếu có nhiều point update?
+**Question 14.** Why is a prefix array unsuitable when there are many point updates?
 
-**Câu 15.** Khi nào chọn Fenwick tree thay vì prefix array?
+**Question 15.** When should you choose a Fenwick tree over a prefix array?
 
-**Câu 16.** Trong bài chọn phần tử thứ X từ mảng tần suất, điều kiện cần của X là gì?
+**Question 16.** In selecting the X-th element from a frequency array, what is the necessary condition on X?
 
-**Câu 17.** Vì sao Fenwick tree chỉ có thể tìm phần tử thứ X bằng binary lifting khi các tần suất không âm?
+**Question 17.** Why can a Fenwick tree find the X-th element via binary lifting only when frequencies are non-negative?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
 1. P = [0, 2, 7, 8, 12].
 2. P[4]-P[1] = 12-2 = 10.
-3. Có n+1 ranh giới, từ trước phần tử đầu đến sau phần tử cuối; P[0] biểu diễn tổng rỗng.
+3. There are n+1 boundaries, from before the first element to after the last; P[0] represents the empty sum.
 4. sum(A[l:r]) = P[r]-P[l].
 5. 0 <= l <= r <= n.
-6. P không giảm vì P[i+1] = P[i]+A[i] >= P[i].
-7. Predicate P[k] >= X có dạng False rồi True trên dãy không giảm; lower_bound tìm ranh giới chuyển đầu tiên.
-8. Không có vị trí, trả None hoặc kết quả không tồn tại.
-9. Vì lower_bound tìm giá trị đầu tiên lớn hơn hoặc bằng X; có thể nhảy từ nhỏ hơn X sang lớn hơn X mà không có giá trị bằng X.
-10. P = [0, 5, 3, 7] giảm từ 5 xuống 3 nên predicate đạt ngưỡng có thể đổi True về False.
-11. Dùng prefix sum và hash map tần suất, tra frequency[prefix-K] khi duyệt.
-12. Để đếm prefix rỗng trước index 0, nhờ đó nhận diện đoạn con bắt đầu từ đầu mảng.
-13. Khi mọi phần tử không âm, để tổng thay đổi đơn điệu khi mở rộng/co cửa sổ.
-14. Một cập nhật A[i] ảnh hưởng mọi P[k] với k>i, có thể cần O(n).
-15. Khi có nhiều cập nhật điểm và truy vấn prefix/range sum xen kẽ.
-16. 1 <= X <= tổng tần suất.
-17. Vì prefix sum phải không giảm; nếu có tần suất âm, một prefix lớn có thể giảm xuống và các bước nhảy không còn loại trừ vị trí một cách đúng đắn.
+6. P is non-decreasing because P[i+1] = P[i]+A[i] >= P[i].
+7. Predicate P[k] >= X is False then True on a non-decreasing sequence; lower_bound finds the first transition boundary.
+8. No position exists; return None or non-existent result.
+9. Because lower_bound finds the first value greater than or equal to X; it can jump from below X to above X without hitting X.
+10. P = [0, 5, 3, 7] drops from 5 to 3, so the threshold predicate can switch from True back to False.
+11. Use prefix sums and a frequency hash map, looking up frequency[prefix-K] while scanning.
+12. To count the empty prefix before index 0, thereby detecting subarrays starting at the beginning of the array.
+13. When all elements are non-negative, so sums change monotonically when expanding/shrinking the window.
+14. One update to A[i] affects all P[k] with k>i, potentially requiring O(n).
+15. When there are many point updates interleaved with prefix/range sum queries.
+16. 1 <= X <= total frequency.
+17. Because prefix sums must be non-decreasing; with negative frequencies, a large prefix can drop down and jumps can no longer exclude positions properly.
 
 </details>
 
-## Ghi nhớ
+## Takeaways
 
-Prefix sum đặt P[0] = 0 và P[k+1] = P[k] + A[k]. Với đoạn nửa mở [l, r), tổng là P[r]-P[l], nên tiền xử lý O(n), truy vấn O(1). Công thức này đúng cả khi mảng có số âm.
+Prefix sums set P[0] = 0 and P[k+1] = P[k] + A[k]. For half-open range [l, r), the sum is P[r]-P[l], giving O(n) preprocessing and O(1) queries. This formula works even when the array contains negative numbers.
 
-Nếu mọi phần tử không âm, P không giảm. Khi đó lower_bound tìm được ranh giới đầu tiên P[k] >= X trong O(log n); cần kiểm tra X không vượt tổng và phân biệt truy vấn “đạt ít nhất” với “bằng chính xác”. Số âm phá tính đơn điệu, nhưng bài đếm đoạn con tổng K vẫn giải được bằng prefix sum kết hợp hash map trong O(n) trung bình. Với nhiều point update, cân nhắc Fenwick tree hoặc segment tree thay prefix array tĩnh.
+If all elements are non-negative, P is non-decreasing. Then lower_bound finds the first boundary P[k] >= X in O(log n); verify X does not exceed the total and distinguish "at least" queries from "exact match" queries. Negative numbers break monotonicity, yet counting subarrays with sum K is still solvable via prefix sums combined with a hash map in O(n) average time. With many point updates, consider a Fenwick tree or segment tree instead of a static prefix array.

@@ -1,282 +1,282 @@
-# Permissions Policy: kiểm soát quyền sử dụng tính năng trình duyệt
+# Permissions Policy: Controlling Browser Feature Access
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích Permissions Policy và lý do website cần giới hạn các API nhạy cảm của browser.
-2. Cấu hình HTTP response header Permissions-Policy để cho phép hoặc chặn tính năng theo origin.
-3. Dùng thuộc tính allow trên iframe để ủy quyền tính năng cho nội dung nhúng.
-4. Hiểu cách policy được kế thừa qua cây iframe và vì sao frame con không thể tự bật lại tính năng đã bị frame cha chặn.
-5. Phân biệt Permissions Policy với quyền do người dùng cấp, Permissions API, CSP, CORS và iframe sandbox.
-6. Áp dụng nguyên tắc least privilege cho camera, microphone, geolocation, fullscreen và các tính năng mạnh khác.
-7. Kiểm tra hành vi policy bằng HTTPS, Chrome DevTools và browser matrix.
+1. Explain Permissions Policy and why websites need to restrict sensitive browser APIs.
+2. Configure the `Permissions-Policy` HTTP response header to allow or block features by origin.
+3. Use the `allow` attribute on an `iframe` to delegate features to embedded content.
+4. Understand how policies are inherited across the `iframe` tree and why a child frame cannot re-enable a feature that has been blocked by a parent frame.
+5. Distinguish Permissions Policy from user-granted permissions, the Permissions API, CSP, CORS, and `iframe` `sandbox`.
+6. Apply the principle of least privilege to camera, microphone, geolocation, fullscreen, and other powerful features.
+7. Verify policy behavior using HTTPS, Chrome DevTools, and a browser matrix.
 
-> **Bối cảnh:** Module Browser Security phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; đồng thời thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers. Permissions Policy bổ sung một lớp kiểm soát cho các tính năng mạnh của browser, đặc biệt khi website nhúng iframe từ origin khác.
+> **Context:** The Browser Security module analyzes the security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; while also practicing defenses against XSS, CSRF, and clickjacking using CSP, Trusted Types, and security headers. Permissions Policy adds a control layer for powerful browser features, especially when a website embeds iframes from other origins.
 
-## 1. Permissions Policy giải quyết vấn đề gì?
+## 1. What Problem Does Permissions Policy Solve?
 
-Browser cung cấp nhiều API có thể truy cập tài nguyên hoặc khả năng nhạy cảm của thiết bị:
+Browsers provide many APIs that can access sensitive device resources or capabilities:
 
-- Camera và microphone.
-- Vị trí địa lý (geolocation).
-- Chia sẻ màn hình.
+- Camera and microphone.
+- Geolocation.
+- Screen sharing.
 - Fullscreen.
 - Clipboard.
-- USB, serial và một số thiết bị phần cứng.
-- Autoplay và các khả năng ảnh hưởng tới trải nghiệm người dùng.
+- USB, serial, and certain hardware devices.
+- Autoplay and capabilities that affect the user experience.
 
-Các API này hữu ích, nhưng một trang hoặc nội dung nhúng không phải lúc nào cũng cần chúng. Nếu một trang chứa nhiều iframe từ nhà cung cấp khác nhau, việc cho phép mọi frame sử dụng mọi tính năng sẽ mở rộng bề mặt tấn công và quyền riêng tư.
+These APIs are useful, but a page or embedded content does not always need them. If a page contains multiple iframes from different providers, allowing every frame to use every feature expands the attack surface and privacy exposure.
 
-Permissions Policy cho phép chủ website khai báo tính năng nào được sử dụng trong document và origin nào có thể được cấp tính năng đó trong các iframe lồng bên trong.
+Permissions Policy allows website owners to declare which features may be used within a document and which origins can be granted those features in nested iframes.
 
-Ví dụ website không cần camera, microphone hoặc vị trí:
+For example, a website that does not need the camera, microphone, or location:
 
     Permissions-Policy: camera=(), microphone=(), geolocation=()
 
-Browser áp dụng policy này cho document và các browsing context con trong phạm vi tương ứng. Nếu JavaScript cố gọi API bị policy chặn, browser có thể từ chối thao tác, trả trạng thái bị từ chối hoặc không cho phép tính năng hoạt động, tùy API.
+The browser applies this policy to the document and child browsing contexts within the corresponding scope. If JavaScript attempts to call an API blocked by the policy, the browser may reject the operation, return a denied state, or prevent the feature from functioning, depending on the API.
 
-### Permissions Policy là lớp kiểm soát của website
+### Permissions Policy Is a Website-Level Control Layer
 
-Permissions Policy trả lời câu hỏi: website này có cho phép document hoặc iframe sử dụng tính năng browser này hay không?
+Permissions Policy answers the question: does this website allow this document or iframe to use this browser feature?
 
-Nó không tự cấp quyền camera hoặc vị trí cho người dùng. Nếu policy cho phép, browser vẫn áp dụng permission prompt, cài đặt quyền của người dùng, yêu cầu secure context và các điều kiện khác của API.
+It does not automatically grant camera or location permission on behalf of the user. If the policy allows it, the browser still enforces permission prompts, user permission settings, secure context requirements, and other API-specific conditions.
 
-## 2. Hai cơ chế thiết lập policy
+## 2. Two Mechanisms for Setting Policy
 
-| Cơ chế | Phạm vi | Mục đích |
+| Mechanism | Scope | Purpose |
 | --- | --- | --- |
-| HTTP response header Permissions-Policy | Document nhận response và nội dung nhúng bên trong | Thiết lập ranh giới quyền ở cấp trang |
-| Thuộc tính allow trên iframe | Một iframe cụ thể | Ủy quyền hoặc thu hẹp tính năng cho frame đó |
+| `Permissions-Policy` HTTP response header | The document receiving the response and embedded content inside it | Establishes permission boundaries at the page level |
+| `allow` attribute on `iframe` | A specific `iframe` | Delegates or narrows features for that frame |
 
-Header được phát từ server của document. Thuộc tính allow được đặt trên phần tử iframe ở trang cha.
+The header is sent by the document's server. The `allow` attribute is placed on the `iframe` element in the parent page.
 
-### Header đặt giới hạn ở cấp trang
+### The Header Sets Page-Level Boundaries
 
     Permissions-Policy: camera=(), microphone=(), geolocation=(), display-capture=()
 
-Policy trên chặn các tính năng được liệt kê trong document và các frame con theo quy tắc kế thừa.
+The policy above blocks the listed features in the document and child frames according to inheritance rules.
 
-### iframe allow ủy quyền cho một frame cụ thể
+### The iframe `allow` Attribute Delegates to a Specific Frame
 
     <iframe
       src="https://meet.example.test/room/123"
-      title="Phòng họp"
+      title="Meeting room"
       allow="camera; microphone; fullscreen">
     </iframe>
 
-Thuộc tính allow yêu cầu browser cấp các tính năng được liệt kê cho nội dung của iframe, trong giới hạn policy của trang cha. Nó không tự vượt qua giới hạn mà header của parent đã đặt.
+The `allow` attribute asks the browser to grant the listed features to the iframe's content, within the bounds of the parent page's policy. It does not override restrictions set by the parent's header.
 
-### Hai cơ chế phối hợp
+### How the Two Mechanisms Work Together
 
-    Response của trang host
+    Host page response
     Permissions-Policy:
       camera=(self "https://meet.example.test")
       microphone=(self "https://meet.example.test")
                      |
                      v
-    Trang host tạo iframe
+    Host page creates iframe
     allow="camera; microphone"
                      |
                      v
-    Browser tính policy hiệu lực cho iframe
+    Browser computes effective policy for the iframe
                      |
                      v
-    Frame chỉ được dùng tính năng nếu mọi lớp đều cho phép
+    Frame can only use the feature if all layers allow it
 
-Header định nghĩa tập origin tối đa được phép. Thuộc tính allow của iframe giới hạn việc cấp quyền cho frame cụ thể. Cách làm này giúp trang host kiểm soát tập nguồn tin cậy ở cấp response và chỉ cấp đúng quyền cần thiết cho từng iframe.
+The header defines the maximum set of allowed origins. The iframe's `allow` attribute scopes the permission grant to a specific frame. This approach helps the host page control the set of trusted origins at the response level and grant only the exact permissions needed to each iframe.
 
-## 3. Cú pháp HTTP header Permissions-Policy
+## 3. Permissions-Policy HTTP Header Syntax
 
-Cú pháp tổng quát:
+General syntax:
 
     Permissions-Policy: <feature>=<allowlist>
 
-Header dùng cú pháp Structured Fields. Nhiều directive có thể được khai báo trong cùng header, phân tách bằng dấu phẩy:
+The header uses Structured Fields syntax. Multiple directives can be declared in the same header, separated by commas:
 
     Permissions-Policy: camera=(), microphone=(), geolocation=(), fullscreen=(self)
 
-Tên gọi cũ của cơ chế này là Feature Policy. Tên HTTP header và cú pháp header đã được đổi sang Permissions-Policy; cú pháp thuộc tính allow trên iframe vẫn giữ dạng riêng tương thích với cú pháp cũ. Với ứng dụng mới, dùng Permissions-Policy và không dựa vào header Feature-Policy cũ.
+The former name of this mechanism was Feature Policy. The HTTP header name and header syntax were changed to `Permissions-Policy`; the `allow` attribute syntax on iframes retains its own form compatible with the legacy syntax. For new applications, use `Permissions-Policy` and do not rely on the legacy `Feature-Policy` header.
 
-Permissions-Policy được gửi qua HTTP response header. Không đặt policy này trong meta http-equiv rồi kỳ vọng browser áp dụng như header.
+`Permissions-Policy` is delivered via an HTTP response header. Do not place this policy in a `meta http-equiv` tag expecting the browser to enforce it like a header.
 
-Các giá trị allowlist thường gặp:
+Common allowlist values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| () | Không cho phép origin nào sử dụng tính năng |
-| * | Cho phép mọi origin, bao gồm các browsing context lồng nhau |
-| (self) | Cho phép document cùng origin và các frame cùng origin theo quy tắc policy |
-| ("https://meet.example.test") | Chỉ cho phép origin được nêu |
-| (self "https://meet.example.test") | Cho phép origin hiện tại và origin đối tác |
+| () | Allows no origin to use the feature |
+| * | Allows all origins, including nested browsing contexts |
+| (self) | Allows the same-origin document and same-origin frames according to policy rules |
+| ("https://meet.example.test") | Allows only the stated origin |
+| (self "https://meet.example.test") | Allows the current origin and the partner origin |
 
-Ví dụ chặn hoàn toàn:
+Example of blocking completely:
 
     Permissions-Policy: camera=(), microphone=(), geolocation=()
 
-Ví dụ chỉ cho phép trang hiện tại và một origin họp video:
+Example of allowing only the current page and one video meeting origin:
 
     Permissions-Policy: camera=(self "https://meet.example.test"), microphone=(self "https://meet.example.test"), geolocation=()
 
-### Ý nghĩa của self
+### Meaning of `self`
 
-Trong HTTP header, self là token biểu thị origin của document đang áp dụng policy. Nó không có nghĩa là mọi subdomain cùng domain registrable đều được phép.
+In the HTTP header, `self` is a token representing the origin of the document applying the policy. It does not mean that all subdomains under the same registrable domain are allowed.
 
-Ví dụ:
+For example:
 
     https://app.example.test
     https://admin.example.test
     https://meet.example.test
 
-Ba origin trên khác nhau vì host khác nhau. Policy (self) ở app.example.test không tự cho phép admin.example.test hoặc meet.example.test.
+These three origins are different because their hosts differ. A `(self)` policy on `app.example.test` does not automatically allow `admin.example.test` or `meet.example.test`.
 
-### Ý nghĩa của wildcard và allowlist rỗng
+### Meaning of Wildcard and Empty Allowlist
 
-Wildcard * cho phép mọi origin trong phạm vi directive:
+The wildcard `*` allows all origins within the directive's scope:
 
     Permissions-Policy: geolocation=*
 
-Đây thường là lựa chọn quá rộng đối với camera, microphone, geolocation hoặc các tính năng nhạy cảm. Chỉ dùng wildcard khi có yêu cầu rõ ràng và đã đánh giá mọi iframe trong phạm vi.
+This is usually too broad for camera, microphone, geolocation, or sensitive features. Only use a wildcard when there is a clear requirement and every iframe in scope has been evaluated.
 
-Allowlist rỗng chặn mọi origin:
+An empty allowlist blocks all origins:
 
     Permissions-Policy: microphone=()
 
-Đây là lựa chọn rõ ràng khi ứng dụng không cần tính năng đó.
+This is the clear choice when the application does not need that feature.
 
-## 4. Default allowlist: không phải tính năng nào cũng có mặc định giống nhau
+## 4. Default Allowlists: Not Every Feature Has the Same Default
 
-Mỗi directive có default allowlist riêng. Tùy feature, mặc định có thể là self, * hoặc none. Khi một feature không được khai báo trong header, browser áp dụng default allowlist của feature đó.
+Each directive has its own default allowlist. Depending on the feature, the default may be `self`, `*`, or `none`. When a feature is not declared in the header, the browser applies that feature's default allowlist.
 
-Vì vậy:
+Therefore:
 
-- Không suy luận rằng mọi API nhạy cảm mặc định chỉ dành cho same-origin.
-- Không suy luận rằng mọi feature mặc định mở cho mọi origin.
-- Tra cứu default allowlist của từng directive trong tài liệu browser/spec đang hỗ trợ.
-- Với tính năng nhạy cảm, khai báo policy tường minh để ý định bảo mật dễ kiểm tra.
+- Do not assume every sensitive API defaults to same-origin only.
+- Do not assume every feature defaults to open for all origins.
+- Look up each directive's default allowlist in supported browser/spec documentation.
+- For sensitive features, declare the policy explicitly so the security intent is easy to verify.
 
-Một baseline có thể bắt đầu bằng việc chặn các tính năng ứng dụng không dùng:
+A baseline can start by blocking features the application does not use:
 
     Permissions-Policy: camera=(), microphone=(), geolocation=(), display-capture=(), usb=()
 
-Danh sách feature và mức hỗ trợ khác nhau giữa browser. Nếu browser không nhận diện một directive, directive đó có thể bị bỏ qua; do đó cần kiểm tra compatibility thay vì giả định header đã được thực thi đồng nhất.
+Feature lists and support levels vary across browsers. If a browser does not recognize a directive, that directive may be ignored; therefore, check compatibility rather than assuming the header is enforced uniformly.
 
-## 5. Ủy quyền tính năng cho iframe
+## 5. Delegating Features to an iframe
 
-Giả sử host ở origin https://shop.example.test và nhúng bản đồ ở origin https://maps.example.test. Host muốn cho bản đồ dùng geolocation, nhưng không muốn các frame khác có quyền này.
+Suppose the host is at origin `https://shop.example.test` and embeds a map at origin `https://maps.example.test`. The host wants to let the map use geolocation, but does not want other frames to have this capability.
 
-### Bước 1 — Khai báo tập origin tối đa ở header
+### Step 1 — Declare the Maximum Set of Origins in the Header
 
-Response của host:
+Host response:
 
     Permissions-Policy: geolocation=(self "https://maps.example.test")
 
-Header cho phép origin host và maps.example.test nằm trong tập origin có thể được cấp geolocation.
+The header allows the host origin and `maps.example.test` to be within the set of origins eligible to be granted geolocation.
 
-### Bước 2 — Cấp quyền cho iframe cụ thể
+### Step 2 — Grant Permission to a Specific iframe
 
     <iframe
       src="https://maps.example.test/embed"
-      title="Bản đồ"
+      title="Map"
       allow="geolocation">
     </iframe>
 
-Khi một feature được liệt kê trong allow nhưng không ghi allowlist tường minh, giá trị mặc định của iframe là src. Điều đó có nghĩa feature được cấp cho document có cùng origin với URL src của iframe.
+When a feature is listed in `allow` without an explicit allowlist, the iframe's default value is `src`. That means the feature is granted to the document sharing the same origin as the iframe's `src` URL.
 
-### Bước 3 — Kiểm tra permission của người dùng
+### Step 3 — Check User Permission
 
-Ngay cả khi Permissions Policy cho phép geolocation, browser vẫn có thể hỏi người dùng cấp quyền vị trí. Nếu người dùng từ chối, API vẫn không cung cấp vị trí.
+Even when Permissions Policy allows geolocation, the browser may still prompt the user to grant location permission. If the user denies it, the API still will not provide the location.
 
-    Feature được browser hỗ trợ?
+    Is the feature supported by the browser?
               |
               v
-    Secure context hợp lệ?
+    Is it a valid secure context?
               |
               v
-    Permissions Policy cho phép?
+    Does Permissions Policy allow it?
               |
               v
-    Iframe được parent delegate?
+    Did the parent delegate it to the iframe?
               |
               v
-    Người dùng/browser cho phép?
+    Do the user/browser allow it?
               |
               v
-    API còn đáp ứng điều kiện riêng?
+    Does the API meet its own specific requirements?
               |
               v
-    Tính năng hoạt động
+    Feature works
 
-### Không thể mở lại feature đã bị parent chặn
+### Features Blocked by a Parent Cannot Be Re-Enabled
 
-Nếu parent trả:
+If the parent returns:
 
     Permissions-Policy: geolocation=()
 
-thì iframe không thể tự bật geolocation bằng:
+then an iframe cannot re-enable geolocation for itself using:
 
     <iframe
       src="https://maps.example.test/embed"
       allow="geolocation">
     </iframe>
 
-Policy bị chặn ở ancestor là giới hạn một chiều. Frame con và các descendant của nó không thể nới rộng quyền đã bị parent loại bỏ.
+A policy blocked at an ancestor is a one-way restriction. Child frames and their descendants cannot widen permissions removed by a parent.
 
-## 6. Cú pháp allow trên iframe khác cú pháp HTTP header
+## 6. iframe `allow` Syntax Differs from HTTP Header Syntax
 
-Đây là điểm dễ nhầm khi chuyển cấu hình từ header sang HTML.
+This is an easy point of confusion when transferring configuration from headers to HTML.
 
 HTTP header:
 
     Permissions-Policy: geolocation=(self "https://maps.example.test")
 
-Iframe allow:
+Iframe `allow`:
 
     <iframe
       src="https://maps.example.test/embed"
       allow="geolocation 'src'; fullscreen 'none'">
     </iframe>
 
-Khác biệt cú pháp:
+Syntax differences:
 
-| Ý nghĩa | HTTP header | iframe allow |
+| Meaning | HTTP header | iframe allow |
 | --- | --- | --- |
-| Cho phép same-origin | self | 'self' |
-| Cho phép mọi origin | * | * |
-| Chặn mọi origin | () | 'none' |
-| Cho phép origin của src iframe | Không có token src trong header | 'src' |
-| Origin cụ thể | "https://maps.example.test" trong allowlist | https://maps.example.test, không đặt trong dấu nháy |
+| Allow same-origin | self | 'self' |
+| Allow all origins | * | * |
+| Block all origins | () | 'none' |
+| Allow the iframe `src` origin | No `src` token in header | 'src' |
+| Specific origin | "https://maps.example.test" inside allowlist | https://maps.example.test, without quotes |
 
-### Giá trị src
+### The `src` Value
 
-Trong iframe allow, src là keyword chỉ origin của URL trong thuộc tính src. Nếu iframe điều hướng sang origin khác, policy được gắn với src ban đầu không tự động áp dụng cho origin mới trừ khi origin đó cũng được cho phép trong allowlist.
+In iframe `allow`, `src` is a keyword referring to the origin of the URL in the `src` attribute. If the iframe navigates to another origin, a policy tied to the initial `src` does not automatically apply to the new origin unless that origin is also allowed in the allowlist.
 
-Ví dụ:
+For example:
 
     <iframe
       src="https://maps.example.test/embed"
       allow="geolocation">
     </iframe>
 
-tương đương với:
+is equivalent to:
 
     <iframe
       src="https://maps.example.test/embed"
       allow="geolocation 'src'">
     </iframe>
 
-### Chặn tính năng ở một iframe
+### Blocking Features on a Single iframe
 
     <iframe
       src="https://comments.example.test"
       allow="camera 'none'; microphone 'none'; geolocation 'none'">
     </iframe>
 
-Đây là giới hạn thêm cho iframe cụ thể. Nó không thay thế policy header ở cấp trang.
+This is an additional restriction for a specific iframe. It does not replace the page-level policy header.
 
-## 7. Policy kế thừa qua nhiều tầng iframe
+## 7. Policy Inheritance Across Multiple iframe Layers
 
-Một trang có thể nhúng frame nhiều tầng:
+A page can embed frames across multiple levels:
 
     Top-level: https://app.example.test
            |
@@ -289,60 +289,60 @@ Một trang có thể nhúng frame nhiều tầng:
            v
     Frame C: https://widget.vendor.test
 
-Để Frame C dùng camera, quyền phải được phép xuyên suốt các lớp policy liên quan:
+For Frame C to use the camera, permission must be allowed across all relevant policy layers:
 
-1. Header của top-level phải cho phép origin cần thiết nằm trong phạm vi.
-2. Iframe A phải delegate camera cho origin của frame con.
-3. Header của Frame A không được chặn camera đối với descendant.
-4. Iframe B phải tiếp tục delegate camera cho Frame C nếu Frame C cần sử dụng.
-5. Header của Frame B cũng không được chặn feature.
-6. Browser permission và các điều kiện API vẫn phải cho phép.
+1. The top-level header must allow the necessary origins within scope.
+2. Iframe A must delegate `camera` to the child frame's origin.
+3. Frame A's header must not block `camera` for descendants.
+4. Iframe B must further delegate `camera` to Frame C if Frame C needs to use it.
+5. Frame B's header must also not block the feature.
+6. Browser permissions and API conditions must still allow it.
 
-Nếu một ancestor đặt allowlist rỗng cho camera, frame sâu hơn không thể mở lại.
+If an ancestor sets an empty allowlist for `camera`, deeper frames cannot re-enable it.
 
-### Ví dụ policy bị chặn ở giữa cây
+### Example of a Policy Blocked Mid-Tree
 
 Top-level:
 
     Permissions-Policy: camera=(self "https://portal.partner.test" "https://video.partner.test" "https://widget.vendor.test")
 
-Frame A cho phép camera:
+Frame A allows camera:
 
     <iframe
       src="https://portal.partner.test"
       allow="camera">
     </iframe>
 
-Nhưng response của Frame A:
+However, Frame A's response is:
 
     Permissions-Policy: camera=()
 
-Frame A đã chặn camera cho chính nó và các frame con. Frame B hoặc C không thể tự bật lại camera, dù top-level đã cho phép origin của chúng.
+Frame A has blocked `camera` for itself and its child frames. Frame B or C cannot re-enable `camera` on their own, even though the top-level allowed their origins.
 
-### Nguyên tắc thiết kế
+### Design Principles
 
-- Xác định feature cần thiết ở từng iframe.
-- Header top-level chỉ liệt kê những origin có thể được cấp quyền.
-- Mỗi iframe chỉ nhận feature cần thiết qua allow.
-- Nếu có nhiều tầng embed, xác minh delegation ở từng cạnh trong cây.
-- Không cấp quyền rộng ở frame cha chỉ để một frame con có thể hoạt động.
+- Identify the features needed in each iframe.
+- The top-level header only lists origins that may be granted permission.
+- Each iframe only receives the features it needs via `allow`.
+- If there are multiple embed levels, verify delegation along every edge in the tree.
+- Do not grant broad permissions at a parent frame just so a single child frame can function.
 
-## 8. Permissions Policy không phải permission prompt
+## 8. Permissions Policy Is Not a Permission Prompt
 
-Permissions Policy và quyền do người dùng cấp là hai lớp khác nhau:
+Permissions Policy and user-granted permissions are two separate layers:
 
-| Lớp | Chủ thể quyết định | Ví dụ |
+| Layer | Decision Maker | Example |
 | --- | --- | --- |
-| Permissions Policy | Website qua response header và iframe allow | Host không cho iframe dùng camera |
-| User permission | Người dùng qua browser prompt/cài đặt | Người dùng từ chối camera |
-| Secure context | Browser đánh giá môi trường | API chỉ hoạt động trên HTTPS hoặc localhost được coi là secure |
-| API-specific requirement | Browser và API | Cần user gesture, thiết bị khả dụng hoặc điều kiện trạng thái |
+| Permissions Policy | Website via response header and iframe `allow` | Host denies camera to an iframe |
+| User permission | User via browser prompt/settings | User denies camera |
+| Secure context | Browser evaluating the environment | API only works on HTTPS or localhost considered secure |
+| API-specific requirement | Browser and API | Requires user gesture, available device, or state condition |
 
-Policy cho phép không có nghĩa browser sẽ bỏ qua prompt. Policy chặn thì user không thể dùng prompt để mở lại tính năng mà document đã bị cấm.
+An allowing policy does not mean the browser skips the prompt. A blocking policy means the user cannot use a prompt to re-enable a feature forbidden to the document.
 
-### Permissions API không thay Permissions Policy
+### The Permissions API Does Not Replace Permissions Policy
 
-JavaScript có thể hỏi trạng thái một số quyền qua navigator.permissions.query(). Ví dụ:
+JavaScript can query the state of certain permissions via `navigator.permissions.query()`. For example:
 
     const result = await navigator.permissions.query({
       name: "geolocation"
@@ -350,58 +350,58 @@ JavaScript có thể hỏi trạng thái một số quyền qua navigator.permis
 
     console.log(result.state);
 
-Giá trị có thể là granted, denied hoặc prompt tùy quyền và browser. API này mô tả trạng thái permission mà browser cung cấp; nó không thay thế việc cấu hình Permissions Policy.
+Values can be `granted`, `denied`, or `prompt` depending on the permission and browser. This API describes the permission state provided by the browser; it does not replace configuring Permissions Policy.
 
-Không dùng một kết quả query duy nhất làm bằng chứng rằng header đã được áp dụng đúng. Hãy kiểm tra response header, iframe delegation và thử gọi API trong browser mục tiêu.
+Do not use a single query result as proof that the header has been applied correctly. Inspect response headers, iframe delegation, and test calling the API in target browsers.
 
-## 9. Phân biệt Permissions Policy với CSP, CORS và sandbox
+## 9. Distinguishing Permissions Policy from CSP, CORS, and Sandbox
 
-| Cơ chế | Câu hỏi chính | Ví dụ |
+| Mechanism | Primary Question | Example |
 | --- | --- | --- |
-| Permissions Policy | Document/iframe được dùng API browser nào? | Chặn camera hoặc geolocation |
-| Content Security Policy | Trang được tải tài nguyên và thực thi script theo quy tắc nào? | script-src, frame-src |
-| CORS | JavaScript có được đọc response cross-origin không? | Access-Control-Allow-Origin |
-| iframe sandbox | Frame bị giới hạn khả năng thực thi và tương tác nào? | Chặn script, form, popup theo token |
-| Same-Origin Policy | Script được đọc DOM/dữ liệu origin nào? | Ngăn đọc DOM cross-origin tùy ý |
+| Permissions Policy | Which browser APIs may a document/iframe use? | Block camera or geolocation |
+| Content Security Policy | Under what rules may the page load resources and execute scripts? | script-src, frame-src |
+| CORS | May JavaScript read cross-origin responses? | Access-Control-Allow-Origin |
+| iframe sandbox | What execution and interaction capabilities is the frame restricted from? | Block scripts, forms, popups via tokens |
+| Same-Origin Policy | Which origins' DOM/data may a script read? | Prevent arbitrary cross-origin DOM reads |
 
-### Permissions Policy và CSP
+### Permissions Policy and CSP
 
-CSP frame-src kiểm soát nguồn iframe mà trang được phép tải. Permissions Policy kiểm soát tính năng browser mà document hoặc iframe được phép dùng.
+CSP `frame-src` controls which iframe sources the page is allowed to load. Permissions Policy controls which browser features the document or iframe is allowed to use.
 
     Content-Security-Policy: default-src 'self'; frame-src https://maps.example.test
     Permissions-Policy: geolocation=(self "https://maps.example.test")
 
-Hai header bổ sung cho nhau: CSP cho phép tải map frame; Permissions Policy cho phép origin map được sử dụng geolocation nếu iframe cũng được delegate.
+Both headers complement each other: CSP allows loading the map frame; Permissions Policy allows the map origin to use geolocation if the iframe is also delegated.
 
-### Permissions Policy và CORS
+### Permissions Policy and CORS
 
-CORS không cấp quyền camera hoặc vị trí. Nó điều khiển việc đọc response cross-origin qua các API mạng. Một iframe có thể được delegate geolocation nhưng vẫn không được phép đọc response của API cross-origin nếu CORS không cho phép.
+CORS does not grant camera or location permissions. It controls reading cross-origin responses through networking APIs. An iframe can be delegated geolocation while still not being allowed to read cross-origin API responses if CORS does not allow it.
 
-### Permissions Policy và iframe sandbox
+### Permissions Policy and iframe Sandbox
 
-Sandbox hạn chế một số hành vi của frame, còn Permissions Policy giới hạn các feature được dùng. Nếu iframe có cả sandbox và allow, browser phải thỏa cả hai nhóm quy tắc.
+`sandbox` restricts certain frame behaviors, while Permissions Policy restricts usable features. If an iframe has both `sandbox` and `allow`, the browser must satisfy both sets of rules.
 
-Không bỏ sandbox chỉ vì cần camera; hãy cấu hình token sandbox và delegation theo nhu cầu thực tế.
+Do not remove `sandbox` just because `camera` is needed; configure sandbox tokens and delegation according to actual requirements.
 
-## 10. Chọn feature và allowlist theo nguyên tắc least privilege
+## 10. Selecting Features and Allowlists Using Least Privilege
 
-| Feature | Rủi ro nếu cấp quá rộng | Baseline gợi ý |
+| Feature | Risk if Granted Too Broadly | Suggested Baseline |
 | --- | --- | --- |
-| camera | Thu hình ảnh/môi trường xung quanh | Chặn nếu không cần; chỉ cấp cho ứng dụng gọi video |
-| microphone | Thu âm thanh | Chặn nếu không cần; chỉ cấp cho phòng họp |
-| geolocation | Tiết lộ vị trí người dùng | Chỉ cấp cho bản đồ/dịch vụ có chức năng vị trí |
-| display-capture | Chia sẻ nội dung màn hình | Chỉ cấp cho dịch vụ họp hoặc hỗ trợ có yêu cầu |
-| fullscreen | Chiếm toàn màn hình và gây nhầm lẫn giao diện | Chỉ cấp cho trình phát/game cần thiết |
-| usb | Truy cập thiết bị USB được hỗ trợ | Chặn nếu không có nghiệp vụ phần cứng |
-| autoplay | Tự phát media gây ảnh hưởng trải nghiệm | Chỉ cấp nếu sản phẩm cần và browser hỗ trợ |
+| camera | Captures video/surroundings | Block if unused; grant only to video calling apps |
+| microphone | Captures audio | Block if unused; grant only to meeting rooms |
+| geolocation | Exposes user location | Grant only to maps/location-based services |
+| display-capture | Shares screen contents | Grant only to meeting or support services that require it |
+| fullscreen | Occupies full screen and causes UI confusion | Grant only to players/games that need it |
+| usb | Accesses supported USB devices | Block if there is no hardware workflow |
+| autoplay | Auto-plays media affecting UX | Grant only if product needs it and browser supports it |
 
-Tên directive và hỗ trợ thay đổi theo browser. Hãy đối chiếu danh sách feature trong MDN và compatibility table trước khi dùng trong production.
+Directive names and support vary by browser. Cross-check the feature list in MDN and compatibility tables before using them in production.
 
-### Baseline cho ứng dụng không cần tính năng nhạy cảm
+### Baseline for Applications Not Needing Sensitive Features
 
     Permissions-Policy: camera=(), microphone=(), geolocation=(), display-capture=(), usb=()
 
-### Baseline cho ứng dụng có video call đối tác
+### Baseline for Applications with Partner Video Calls
 
     Permissions-Policy: camera=(self "https://meet.example.test"), microphone=(self "https://meet.example.test"), geolocation=(), display-capture=()
 
@@ -413,13 +413,13 @@ Iframe:
       allow="camera; microphone">
     </iframe>
 
-Chỉ cấp camera/microphone cho origin họp đã xác minh. Không cấp geolocation nếu chức năng họp không cần vị trí.
+Grant camera/microphone only to the verified meeting origin. Do not grant geolocation if the meeting functionality does not need location.
 
-## 11. Triển khai Permissions-Policy trên server
+## 11. Deploying Permissions-Policy on the Server
 
 ### Nginx
 
-Ví dụ chặn các feature không dùng:
+Example blocking unused features:
 
     server {
         listen 443 ssl;
@@ -432,11 +432,11 @@ Ví dụ chặn các feature không dùng:
         }
     }
 
-Ví dụ cho phép một dịch vụ họp:
+Example allowing a meeting service:
 
     add_header Permissions-Policy "camera=(self \"https://meet.example.test\"), microphone=(self \"https://meet.example.test\"), geolocation=()" always;
 
-Kiểm tra quy tắc kế thừa add_header giữa server và location. Tránh để CDN, reverse proxy và ứng dụng cùng phát policy mâu thuẫn.
+Check `add_header` inheritance rules between `server` and `location`. Avoid having CDNs, reverse proxies, and applications emit conflicting policies simultaneously.
 
 ### Node.js / Express
 
@@ -458,11 +458,11 @@ Kiểm tra quy tắc kế thừa add_header giữa server và location. Tránh �
       next();
     });
 
-Nếu một route cần camera/microphone, hãy phát policy riêng cho response của route đó và kiểm tra mọi iframe được nhúng. Không bật feature toàn cục chỉ vì một trang duy nhất cần dùng.
+If a route needs camera/microphone, emit a separate policy for that route's response and inspect every embedded iframe. Do not enable a feature globally just because a single page needs it.
 
 ### Java / Spring Security
 
-Có thể thêm header qua StaticHeadersWriter:
+The header can be added via `StaticHeadersWriter`:
 
     import org.springframework.context.annotation.Bean;
     import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -481,28 +481,28 @@ Có thể thêm header qua StaticHeadersWriter:
         return http.build();
     }
 
-Đây là ví dụ cấu hình header tĩnh. API Spring Security có thể khác theo phiên bản; hãy xác minh dependency và response thực tế của ứng dụng.
+This is a static header configuration example. Spring Security APIs can differ by version; verify dependencies and actual application responses.
 
-## 12. Kiểm thử bằng Chrome DevTools
+## 12. Testing with Chrome DevTools
 
-Thực hiện trên HTTPS staging hoặc localhost. Camera, microphone và geolocation thường yêu cầu secure context; không kết luận policy sai chỉ vì trang thử nghiệm chạy trên HTTP không bảo mật.
+Test on HTTPS staging or localhost. Camera, microphone, and geolocation typically require a secure context; do not conclude a policy is wrong just because a test page runs over insecure HTTP.
 
-### Bước 1 — Xác minh response header
+### Step 1 — Verify the Response Header
 
-1. Mở trang trong browser.
+1. Open the page in the browser.
 2. DevTools → Network.
-3. Chọn document chính.
-4. Xem Response Headers.
-5. Xác nhận Permissions-Policy đúng với cấu hình server.
-6. Kiểm tra response của iframe nếu iframe có policy riêng.
+3. Select the main document.
+4. Inspect Response Headers.
+5. Confirm `Permissions-Policy` matches the server configuration.
+6. Check the iframe's response if the iframe has its own policy.
 
-### Bước 2 — Thử chặn camera và microphone
+### Step 2 — Test Blocking Camera and Microphone
 
-Phát header trong staging:
+Serve the header in staging:
 
     Permissions-Policy: camera=(), microphone=()
 
-Thử gọi API:
+Try calling the API:
 
     try {
       await navigator.mediaDevices.getUserMedia({
@@ -513,24 +513,24 @@ Thử gọi API:
       console.log(error.name, error.message);
     }
 
-Quan sát Console và lỗi API. Khi policy chặn, browser không nên cho document sử dụng feature dù người dùng đã từng cấp quyền ở cài đặt.
+Observe the Console and API errors. When the policy blocks them, the browser should not let the document use the features even if the user previously granted permission in settings.
 
-### Bước 3 — Thử geolocation
+### Step 3 — Test Geolocation
 
 Header:
 
     Permissions-Policy: geolocation=()
 
-Thử:
+Test:
 
     navigator.geolocation.getCurrentPosition(
       (position) => console.log(position.coords.latitude),
       (error) => console.log(error.code, error.message)
     );
 
-Không ghi tọa độ thật của người dùng vào log hoặc gửi lên hệ thống test.
+Do not log real user coordinates or send them to test systems.
 
-### Bước 4 — Thử iframe delegation
+### Step 4 — Test iframe Delegation
 
 Parent response:
 
@@ -544,103 +544,103 @@ HTML:
       allow="geolocation">
     </iframe>
 
-Kiểm tra:
+Verify:
 
-1. Frame đúng origin được khai báo trong header.
-2. iframe có allow phù hợp.
-3. Browser chạy trên secure context.
-4. Người dùng đã cấp quyền vị trí nếu browser yêu cầu.
-5. Thử bỏ allow hoặc bỏ origin khỏi header và xác nhận tính năng bị chặn.
+1. The frame matches the exact origin declared in the header.
+2. The `iframe` has the appropriate `allow` attribute.
+3. The browser runs in a secure context.
+4. The user has granted location permission if the browser requests it.
+5. Try removing `allow` or removing the origin from the header and confirm the feature is blocked.
 
-### Bước 5 — Kiểm tra nested iframe
+### Step 5 — Test Nested iframes
 
-Tạo parent → child → grandchild. Delegate feature ở từng iframe cần thiết. Sau đó đặt policy chặn ở child và xác nhận grandchild không thể tự bật lại.
+Create parent → child → grandchild. Delegate the feature on each required iframe. Then place a blocking policy on the child and confirm the grandchild cannot re-enable it on its own.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Ca kiểm thử | Thiết lập | Kết quả mong đợi |
+| Test Case | Setup | Expected Result |
 | --- | --- | --- |
-| Feature bị chặn ở header | camera=() | Document và frame con không dùng camera |
-| Feature same-origin | geolocation=(self) | Document cùng origin được phép theo policy |
-| Cross-origin không được liệt kê | geolocation=(self) | Frame khác origin không được cấp |
-| Cross-origin được liệt kê và delegate | Header có origin + iframe allow | Frame có thể dùng API nếu các điều kiện khác cho phép |
-| Header cho phép nhưng iframe thiếu allow | Không delegate feature cho frame | Frame không nhận quyền ngoài default policy áp dụng |
-| Parent chặn, child cho phép | Parent geolocation=() | Child vẫn bị chặn |
-| User từ chối permission | Policy cho phép | API vẫn không được cấp dữ liệu |
-| HTTP không secure | Feature yêu cầu secure context | API có thể không khả dụng dù policy cho phép |
-| Browser không hỗ trợ directive | Header có feature không được hỗ trợ | Không được giả định policy đã được enforce |
+| Feature blocked in header | camera=() | Document and child frames cannot use camera |
+| Same-origin feature | geolocation=(self) | Same-origin document is allowed by policy |
+| Unlisted cross-origin | geolocation=(self) | Different-origin frame is not granted |
+| Listed and delegated cross-origin | Origin in header + iframe allow | Frame can use API if other conditions allow |
+| Header allows but iframe lacks allow | Feature not delegated to frame | Frame receives no permissions beyond applicable default policy |
+| Parent blocks, child allows | Parent geolocation=() | Child remains blocked |
+| User denies permission | Policy allows | API still does not receive data |
+| Insecure HTTP | Feature requires secure context | API may be unavailable even if policy allows |
+| Browser does not support directive | Header contains unsupported feature | Must not assume policy is enforced |
 
-## 13. Reporting và quan sát vi phạm
+## 13. Reporting and Observing Violations
 
-Một số browser hỗ trợ báo cáo vi phạm Permissions Policy qua Reporting API hoặc quan sát trong trang. Khả năng hỗ trợ và cú pháp reporting có thể khác nhau theo browser và phiên bản.
+Some browsers support reporting Permissions Policy violations via the Reporting API or in-page observation. Reporting support and syntax can vary by browser and version.
 
-Nếu triển khai reporting:
+If deploying reporting:
 
-- Định nghĩa Reporting-Endpoints theo cơ chế browser hỗ trợ.
-- Kiểm tra directive report-to trong tài liệu hiện hành.
-- Không gửi dữ liệu vị trí, camera, microphone hoặc payload nhạy cảm vào report.
-- Coi report là tín hiệu chẩn đoán, không phải bằng chứng đầy đủ rằng mọi browser đều enforce.
+- Define `Reporting-Endpoints` according to mechanisms supported by the browser.
+- Check the `report-to` directive in current documentation.
+- Do not send location, camera, microphone, or sensitive payloads in reports.
+- Treat reports as diagnostic signals, not complete proof that all browsers enforce the policy.
 
-DevTools Console và kiểm thử API thực tế vẫn cần thiết. Không dựa duy nhất vào việc không thấy report để kết luận policy không có vi phạm.
+DevTools Console and real API testing remain necessary. Do not rely solely on the absence of reports to conclude the policy has no violations.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ header cho phép đồng nghĩa user đã cấp quyền | API vẫn có thể hiện permission prompt hoặc bị từ chối | Kiểm tra cả policy và user permission |
-| Dùng wildcard cho camera/microphone | Mọi iframe có thể được cấp feature | Allowlist origin cụ thể |
-| Nghĩ iframe allow ghi đè header parent | Frame con không thể mở lại feature đã bị ancestor chặn | Kiểm tra policy ở mọi ancestor |
-| Sao chép cú pháp header vào allow | Sai cú pháp do hai cơ chế khác nhau | Dùng syntax riêng của iframe allow |
-| Nghĩ self bao gồm mọi subdomain | Cho phép nhầm origin hoặc hiểu sai phạm vi | So khớp exact origin |
-| Không khai báo feature nhạy cảm | Default allowlist khác nhau theo directive | Đặt policy tường minh cho feature cần hạn chế |
-| Chỉ kiểm tra top-level document | Bỏ sót quyền được delegate cho iframe | Kiểm tra cả cây frame |
-| Nghĩ Permissions API thay header | Không kiểm soát được quyền của frame | Dùng Permissions-Policy và test thực tế |
-| Nhầm CSP frame-src với Permissions Policy | Tải được iframe nhưng API vẫn bị chặn hoặc ngược lại | Dùng đúng cơ chế cho đúng câu hỏi |
-| Tin browser nào cũng hỗ trợ mọi directive | Policy có thể bị bỏ qua ở browser cũ | Kiểm tra compatibility và fallback |
-| Bật feature toàn cục vì một trang cần | Mở quyền không cần thiết cho các trang khác | Phát header theo route và delegate đúng iframe |
+| Thinking an allowing header means the user already granted permission | API may still show a permission prompt or be denied | Check both policy and user permission |
+| Using wildcard for camera/microphone | Any iframe could be granted the feature | Allowlist specific origins |
+| Thinking iframe `allow` overrides parent header | Child frame cannot re-enable feature blocked by ancestor | Check policy at every ancestor |
+| Copying header syntax into `allow` | Syntax error because the two mechanisms differ | Use the specific syntax for iframe `allow` |
+| Thinking `self` includes all subdomains | Mistakenly allows origins or misunderstands scope | Match exact origin |
+| Omitting sensitive features | Default allowlists differ by directive | Set explicit policy for features needing restriction |
+| Checking only top-level document | Misses permissions delegated to iframes | Inspect the entire frame tree |
+| Thinking Permissions API replaces header | Cannot control frame permissions | Use `Permissions-Policy` and test in practice |
+| Confusing CSP `frame-src` with Permissions Policy | Can load iframe but API is still blocked or vice versa | Use the right mechanism for the right question |
+| Trusting every browser supports every directive | Policy may be ignored in older browsers | Check compatibility and fallbacks |
+| Enabling a feature globally because one page needs it | Opens unnecessary permissions to other pages | Serve route-specific headers and delegate to the right iframe |
 
-## 15. Câu hỏi củng cố
+## 15. Review Questions
 
-**Câu 1.** Permissions Policy kiểm soát điều gì?
+**Question 1.** What does Permissions Policy control?
 
-**Giải đáp:** Nó giới hạn document và các iframe được phép sử dụng những tính năng browser cụ thể, chẳng hạn camera, microphone hoặc geolocation.
+**Answer:** It restricts which specific browser features a document and iframes are allowed to use, such as camera, microphone, or geolocation.
 
-**Câu 2.** Header cho phép camera có nghĩa người dùng không cần cấp quyền nữa phải không?
+**Question 2.** Does a header allowing `camera` mean the user no longer needs to grant permission?
 
-**Giải đáp:** Không. Policy chỉ cho phép website sử dụng feature; browser vẫn có thể yêu cầu người dùng cấp quyền và áp dụng secure context cùng các điều kiện API.
+**Answer:** No. The policy only allows the website to use the feature; the browser may still ask the user for permission and enforce secure context along with API conditions.
 
-**Câu 3.** Header camera=() có thể bị iframe allow="camera" mở lại không?
+**Question 3.** Can a `camera=()` header be re-opened by `iframe allow="camera"`?
 
-**Giải đáp:** Không. Policy của ancestor đã chặn feature; iframe con không thể nới rộng quyền đó.
+**Answer:** No. An ancestor's policy has blocked the feature; a child iframe cannot expand that permission.
 
-**Câu 4.** HTTP header và iframe allow dùng cùng cú pháp không?
+**Question 4.** Do the HTTP header and iframe `allow` use the same syntax?
 
-**Giải đáp:** Không. Header dùng allowlist trong ngoặc, ví dụ geolocation=(self "https://maps.example.test"); iframe allow dùng cú pháp riêng, ví dụ allow="geolocation 'src'".
+**Answer:** No. The header uses an allowlist in parentheses, e.g., `geolocation=(self "https://maps.example.test")`; iframe `allow` uses its own syntax, e.g., `allow="geolocation 'src'"`.
 
-**Câu 5.** Vì sao cần kiểm tra nested iframe?
+**Question 5.** Why is it necessary to test nested iframes?
 
-**Giải đáp:** Mỗi ancestor có thể giới hạn hoặc delegate feature. Một frame bị chặn ở giữa cây sẽ không thể tự bật lại cho các descendant.
+**Answer:** Each ancestor can restrict or delegate a feature. A frame blocked mid-tree cannot re-enable it for descendants.
 
-**Câu 6.** Permissions Policy có thay CSP hoặc CORS không?
+**Question 6.** Does Permissions Policy replace CSP or CORS?
 
-**Giải đáp:** Không. Permissions Policy kiểm soát browser feature; CSP kiểm soát tài nguyên và thực thi; CORS kiểm soát quyền đọc response cross-origin.
+**Answer:** No. Permissions Policy controls browser features; CSP controls resources and execution; CORS controls cross-origin response reading permissions.
 
-**Câu 7.** Một iframe đã được delegate geolocation có luôn nhận được vị trí không?
+**Question 7.** Does an iframe delegated `geolocation` always receive location data?
 
-**Giải đáp:** Không. Browser vẫn có thể yêu cầu user permission, secure context và điều kiện API khác.
+**Answer:** No. The browser may still require user permission, a secure context, and other API conditions.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Permissions Policy** cho phép website giới hạn các tính năng mạnh của browser ở cấp document và delegate có chọn lọc cho iframe. Dùng HTTP response header để đặt ranh giới tối đa theo origin; dùng thuộc tính allow trên từng iframe để cấp đúng feature cần thiết.
+**Permissions Policy** enables websites to restrict powerful browser features at the document level and selectively delegate them to iframes. Use the HTTP response header to set maximum origin-based boundaries; use the `allow` attribute on individual iframes to grant only the necessary features.
 
-Policy được kế thừa qua cây browsing context và frame con không thể bật lại feature mà ancestor đã chặn. Cú pháp HTTP header khác cú pháp iframe allow, default allowlist thay đổi theo feature và browser, vì vậy cần khai báo tường minh cho quyền nhạy cảm và kiểm thử trên browser mục tiêu.
+Policies are inherited through the browsing context tree, and a child frame cannot re-enable a feature blocked by an ancestor. The HTTP header syntax differs from the iframe `allow` syntax, and default allowlists vary by feature and browser, so declare sensitive permissions explicitly and test on target browsers.
 
-Permissions Policy không thay quyền do người dùng cấp, secure context, CSP, CORS hoặc iframe sandbox. Hãy áp dụng least privilege, giảm wildcard, kiểm tra mọi frame lồng nhau và xác minh hành vi API thực tế trước khi phát hành.
+Permissions Policy does not replace user-granted permissions, secure contexts, CSP, CORS, or iframe `sandbox`. Apply least privilege, minimize wildcards, inspect all nested frames, and verify actual API behavior before release.
 
-## Tài liệu tham khảo
+## References
 
-1. [W3C — Permissions Policy](https://www.w3.org/TR/permissions-policy/): đặc tả policy, HTTP header, iframe allow và kế thừa.
-2. [MDN — Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy): khái niệm, cú pháp allowlist, default allowlist và ví dụ iframe.
-3. [MDN — Permissions-Policy header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy): cấu hình response header và ví dụ chặn feature.
-4. [MDN — HTMLIFrameElement.allow](https://developer.mozilla.org/en-US/docs/Web/API/HTMLIFrameElement/allow): thuộc tính allow và cách nó thu hẹp policy header.
-5. [Chrome for Developers — Control browser features with Permissions Policy](https://developer.chrome.com/docs/privacy-security/permissions-policy): ví dụ delegation và kiểm soát feature trong iframe.
+1. [W3C — Permissions Policy](https://www.w3.org/TR/permissions-policy/): policy specification, HTTP header, iframe `allow`, and inheritance.
+2. [MDN — Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy): concepts, allowlist syntax, default allowlists, and iframe examples.
+3. [MDN — Permissions-Policy header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy): response header configuration and feature-blocking examples.
+4. [MDN — HTMLIFrameElement.allow](https://developer.mozilla.org/en-US/docs/Web/API/HTMLIFrameElement/allow): the `allow` attribute and how it narrows header policies.
+5. [Chrome for Developers — Control browser features with Permissions Policy](https://developer.chrome.com/docs/privacy-security/permissions-policy): delegation examples and controlling features in iframes.

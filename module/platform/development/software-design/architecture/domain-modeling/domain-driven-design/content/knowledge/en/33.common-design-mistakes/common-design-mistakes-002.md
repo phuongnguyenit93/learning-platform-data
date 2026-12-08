@@ -1,47 +1,47 @@
-# Thiết kế một mô hình dùng chung cho mọi ngữ cảnh
+# Designing One Shared Model for Every Context
 
-Trong Domain-Driven Design (DDD), một trong những sai lầm thiết kế phổ biến là cố tạo một mô hình domain duy nhất rồi dùng nó cho mọi bộ phận, mọi quy trình và mọi bounded context. Ý định ban đầu thường có vẻ hợp lý: nếu toàn doanh nghiệp cùng nói về Customer, Order, Product hay Account thì tại sao không định nghĩa một lớp Customer, một lớp Order và một bộ schema chung để tất cả hệ thống sử dụng?
+In Domain-Driven Design (DDD), one of the common design mistakes is trying to create a single domain model and use it across every department, every workflow, and every bounded context. The initial intent often seems reasonable: if the whole enterprise talks about Customer, Order, Product, or Account, why not define one Customer class, one Order class, and one shared schema for all systems to use?
 
-Vấn đề nằm ở chỗ cùng một từ trong doanh nghiệp không nhất thiết mang cùng ý nghĩa, trách nhiệm và vòng đời trong mọi ngữ cảnh. Bộ phận bán hàng quan tâm đến khách hàng tiềm năng, quan hệ thương mại và điều kiện mua. Bộ phận hỗ trợ quan tâm đến danh tính liên hệ, lịch sử tương tác và quyền truy cập hỗ trợ. Bộ phận thanh toán quan tâm đến chủ thể chịu trách nhiệm thanh toán, phương thức thanh toán và rủi ro. Những góc nhìn đó có thể cùng nói về một người hoặc tổ chức, nhưng chúng phục vụ các quy tắc nghiệp vụ khác nhau.
+The problem is that the same word in a business does not necessarily carry the same meaning, responsibilities, and lifecycle across every context. Sales cares about prospective buyers, commercial relationships, and purchasing terms. Support cares about contact identity, interaction history, and support eligibility. Billing cares about the party responsible for payment, payment methods, and risk. Those perspectives may refer to the same person or organization, yet they serve different business rules.
 
-DDD khuyến khích một mô hình rõ ràng bên trong từng bounded context. Mỗi context có ubiquitous language, trách nhiệm và ranh giới nhất quán riêng. Các context hợp tác thông qua contract và cơ chế tích hợp được thiết kế có chủ đích. Mục tiêu là giữ mô hình đủ sát với nghiệp vụ của context, đồng thời kiểm soát việc dịch và trao đổi thông tin giữa các context.
+DDD encourages a clear model inside each bounded context. Each context has its own ubiquitous language, responsibilities, and consistency boundary. Contexts collaborate through purposefully designed contracts and integration mechanisms. The goal is to keep the model close enough to the context's business while controlling translation and information exchange between contexts.
 
-## 1. Vì sao một mô hình toàn cục nghe có vẻ hấp dẫn?
+## 1. Why Does a Global Model Sound Attractive?
 
-Một mô hình dùng chung thường được đề xuất để giải quyết những vấn đề thực tế:
+A shared model is often proposed to solve practical problems:
 
-- Tránh định nghĩa lặp lại Customer, Product hoặc Address.
-- Dùng chung một schema database và API.
-- Giảm số lượng DTO và mapping.
-- Giữ dữ liệu đồng nhất giữa các hệ thống.
-- Cho phép một thay đổi được triển khai một lần rồi mọi nơi cùng sử dụng.
-- Tạo cảm giác rằng toàn doanh nghiệp có một nguồn sự thật duy nhất cho mọi khái niệm.
+- Avoiding duplicate definitions of Customer, Product, or Address.
+- Sharing a single database schema and API.
+- Reducing the number of DTOs and mappings.
+- Keeping data uniform across systems.
+- Allowing a change to be deployed once and used everywhere.
+- Creating the impression that the entire enterprise has a single source of truth for every concept.
 
-Những mục tiêu này có giá trị, nhưng giải pháp “một mô hình cho tất cả” thường trộn lẫn hai vấn đề khác nhau: chia sẻ dữ liệu và chia sẻ ý nghĩa nghiệp vụ. Hai context có thể cần trao đổi cùng một định danh hoặc một số thuộc tính, nhưng không nhất thiết phải dùng chung object model hay cùng chịu một quy tắc.
+These goals have value, yet the "one model for all" solution often conflates two distinct issues: sharing data and sharing business meaning. Two contexts may need to exchange the same identifier or certain attributes without needing to share an object model or be governed by the same rules.
 
-Ví dụ, Sales và Customer Support đều cần biết tên khách hàng và mã khách hàng. Điều đó không có nghĩa Sales phải dùng trạng thái ticket, mức độ ưu tiên hỗ trợ hoặc chính sách SLA trong domain model của mình. Tương tự, Support không cần hiểu toàn bộ scoring, pipeline hay điều kiện chiết khấu mà Sales dùng để quản lý cơ hội bán hàng.
+For example, both Sales and Customer Support need to know the customer's name and customer ID. That does not mean Sales must carry ticket status, support priority level, or SLA policy inside its domain model. Likewise, Support does not need to understand all the scoring, pipeline, or discount terms Sales uses to manage sales opportunities.
 
-## 2. Cùng một thuật ngữ không đảm bảo cùng một khái niệm
+## 2. The Same Term Does Not Guarantee the Same Concept
 
-Ubiquitous Language là ngôn ngữ chung giữa chuyên gia nghiệp vụ và đội phát triển trong một model. Nó không có nghĩa mọi phòng ban phải ép mọi cách dùng từ vào cùng một định nghĩa toàn cục.
+Ubiquitous Language is the shared language between domain experts and the development team within a single model. It does not mean every department must force every usage of a word into one global definition.
 
-Một từ có thể có nhiều nghĩa hợp lệ:
+One word can have multiple valid meanings:
 
-| Thuật ngữ | Sales | Customer Support | Billing |
+| Term | Sales | Customer Support | Billing |
 |---|---|---|---|
-| Customer | Người mua hoặc tổ chức có quan hệ thương mại | Người liên hệ cần hỗ trợ | Chủ thể chịu trách nhiệm thanh toán |
-| Account | Hồ sơ khách hàng/cơ hội bán hàng | Hồ sơ truy cập hoặc hồ sơ hỗ trợ | Tài khoản công nợ hoặc tài khoản thanh toán |
-| Order | Yêu cầu mua hàng và trạng thái thương mại | Đối tượng được tham chiếu trong khi xử lý khiếu nại | Căn cứ tính tiền và đối soát |
-| Product | Mặt hàng được chào bán | Sản phẩm khách đang sử dụng và cần trợ giúp | Mã hàng dùng để lập hóa đơn |
-| Address | Địa chỉ giao hàng hoặc liên hệ bán hàng | Địa chỉ liên hệ được xác minh | Địa chỉ lập hóa đơn theo quy định |
+| Customer | Buyer or organization in a commercial relationship | Contact needing assistance | Party responsible for payment |
+| Account | Customer profile / sales opportunity | Access profile or support profile | Receivable account or billing account |
+| Order | Purchase request and commercial status | Referenced subject when handling complaints | Basis for charging and reconciliation |
+| Product | Item offered for sale | Product the customer uses and needs help with | Item code used for invoicing |
+| Address | Delivery address or sales contact address | Verified contact address | Regulatory billing address |
 
-Các định nghĩa này không nhất thiết mâu thuẫn. Chúng mô tả những khía cạnh khác nhau của cùng thế giới nghiệp vụ. Khi ép chúng thành một class dùng chung, class đó dễ trở thành tập hợp field và trạng thái không phải context nào cũng hiểu hoặc có quyền thay đổi.
+These definitions do not necessarily conflict. They describe different aspects of the same business world. When forced into a single shared class, that class easily becomes a bag of fields and states that not every context understands or is authorized to change.
 
-## 3. Bounded Context cho phép mô hình có ranh giới rõ
+## 3. Bounded Contexts Allow Models to Have Clear Boundaries
 
-Bounded Context là ranh giới trong đó một domain model và ngôn ngữ của nó có ý nghĩa nhất quán. Bên trong context, một thuật ngữ nên có định nghĩa rõ và các quy tắc phải phối hợp với nhau.
+A Bounded Context is the boundary within which a domain model and its language have consistent meaning. Inside the context, a term should have a clear definition and rules must work together coherently.
 
-Ví dụ:
+For example:
 
 ~~~mermaid
 flowchart LR
@@ -64,13 +64,13 @@ flowchart LR
     Sales -->|Order submitted contract| Billing
 ~~~
 
-Mỗi context có thể định nghĩa kiểu Customer hoặc Order riêng, vì mỗi kiểu phục vụ một model khác nhau. Khi dữ liệu cần được trao đổi, context gửi một contract có ý nghĩa rõ ràng thay vì chia sẻ toàn bộ domain object.
+Each context can define its own Customer or Order type, because each type serves a different model. When data needs to be exchanged, a context sends a contract with clear meaning rather than sharing entire domain objects.
 
-Điều này không có nghĩa phải tạo một microservice cho mỗi bounded context. Bounded context là ranh giới mô hình và ngôn ngữ. Nó có thể được triển khai trong một module, một ứng dụng modular monolith hoặc một nhóm service tùy nhu cầu vận hành.
+This does not mean creating one microservice per bounded context. A bounded context is a model and language boundary. It can be deployed within a module, a modular monolith application, or a group of services depending on operational needs.
 
-## 4. Mô hình dùng chung biến thành nơi thỏa hiệp
+## 4. A Shared Model Turns Into a Place of Compromise
 
-Khi một class phải phục vụ nhiều context, nó thường tích lũy thuộc tính và trạng thái:
+When one class must serve multiple contexts, it typically accumulates attributes and states:
 
 ~~~java
 public class Customer {
@@ -99,28 +99,28 @@ public class Customer {
 }
 ~~~
 
-Class này trông tiện lợi nhưng không trả lời được:
+This class looks convenient, yet cannot answer:
 
-- Context nào sở hữu từng thuộc tính?
-- Ai có quyền thay đổi field?
-- Field nào bắt buộc trong từng quy trình?
-- Trạng thái nào hợp lệ đối với Sales nhưng vô nghĩa với Billing?
-- Một thay đổi về Support có buộc Sales phải cập nhật dependency không?
-- Hai context có dùng cùng một định nghĩa về active customer không?
+- Which context owns each attribute?
+- Who has the right to change a field?
+- Which fields are required in each workflow?
+- Which state is valid for Sales but meaningless for Billing?
+- Does a Support change force Sales to update dependencies?
+- Do two contexts share the same definition of an active customer?
 
-Khi các câu hỏi này không có câu trả lời rõ, shared model trở thành nơi chứa các thỏa hiệp. Nó có thể có rất nhiều field nullable, boolean điều khiển hành vi, enum có giá trị chỉ một vài context hiểu và validation phụ thuộc vào caller.
+When these questions lack clear answers, the shared model becomes a container of compromises. It ends up with many nullable fields, behavior-controlling booleans, enums with values understood by only some contexts, and caller-dependent validation.
 
-## 5. Ví dụ: Customer trong nhiều bounded context
+## 5. Example: Customer Across Multiple Bounded Contexts
 
-Giả sử một doanh nghiệp có ba nhu cầu:
+Suppose a business has three needs:
 
-**Sales** quản lý khách hàng tiềm năng, tài khoản thương mại, phân khúc, owner và điều kiện bán hàng.
+**Sales** manages leads, commercial accounts, segments, owners, and sales terms.
 
-**Support** quản lý người liên hệ, kênh liên hệ, xác minh danh tính, ticket và mức độ ưu tiên hỗ trợ.
+**Support** manages contacts, contact channels, identity verification, tickets, and support priority levels.
 
-**Billing** quản lý bên chịu trách nhiệm thanh toán, thông tin hóa đơn, mã số thuế, hạn mức và trạng thái công nợ.
+**Billing** manages parties responsible for payment, invoice details, tax IDs, credit limits, and receivable status.
 
-Thay vì một Customer class toàn cục, mỗi context có model riêng:
+Instead of one global Customer class, each context has its own model:
 
 ~~~java
 // Sales context
@@ -151,31 +151,31 @@ public record BillingParty(
 ) {}
 ~~~
 
-Các model này có thể liên kết qua một định danh tham chiếu hoặc một contract tích hợp. Chúng không cần có cùng field, cùng lifecycle hay cùng validation.
+These models can link via a reference identifier or an integration contract. They do not need the same fields, the same lifecycle, or the same validation.
 
-Một người hoặc tổ chức trong thế giới thực có thể tương ứng với một SalesCustomer, nhiều SupportContact và một BillingParty. Quan hệ đó cần được diễn đạt theo nghiệp vụ và identity strategy, thay vì giả định luôn là một-một.
+One real-world person or organization may correspond to one SalesCustomer, multiple SupportContacts, and one BillingParty. That relationship should be expressed according to business rules and an identity strategy, rather than assuming it is always one-to-one.
 
-## 6. Không phải mọi dữ liệu trùng lặp đều là lỗi
+## 6. Not All Duplicate Data Is a Mistake
 
-Trong thiết kế database truyền thống, duplicate data thường được xem là điều cần tránh. Trong DDD, cần phân biệt:
+In traditional database design, duplicate data is usually treated as something to avoid. In DDD, distinguish between:
 
-- Dữ liệu bị nhân bản mà không có quy tắc đồng bộ rõ ràng.
-- Dữ liệu được sao chép có chủ đích để một context sở hữu model riêng.
-- Snapshot dữ liệu cần thiết để bảo toàn ý nghĩa của một giao dịch lịch sử.
+- Data replicated without clear synchronization rules.
+- Data intentionally copied so a context owns its own model.
+- Data snapshots needed to preserve the meaning of a historical transaction.
 
-Ví dụ, khi Order được xác nhận, hệ thống có thể lưu snapshot tên sản phẩm, đơn giá và địa chỉ giao hàng tại thời điểm đặt. Nếu catalog thay đổi sau đó, hóa đơn lịch sử vẫn cần phản ánh điều kiện tại thời điểm giao dịch.
+For example, when an Order is confirmed, the system may store a snapshot of product name, unit price, and delivery address at placement time. If the catalog changes later, the historical invoice still needs to reflect the conditions at transaction time.
 
-Snapshot này không phải bản sao vô nghĩa. Nó bảo vệ ý nghĩa lịch sử của Order. Tuy nhiên, phải xác định rõ dữ liệu nào là snapshot, dữ liệu nào là reference đến nguồn hiện tại và dữ liệu nào cần được đồng bộ.
+This snapshot is not pointless duplication. It protects the historical meaning of the Order. However, it must be clear which data is a snapshot, which is a reference to the current source, and which needs synchronization.
 
-## 7. Phân biệt shared model với shared contract
+## 7. Distinguishing Shared Model from Shared Contract
 
-Hai context cần tích hợp không có nghĩa chúng phải import cùng domain class.
+Two contexts needing to integrate does not mean they must import the same domain classes.
 
-**Shared domain model** thường làm consumer phụ thuộc vào cấu trúc và khái niệm nội bộ của provider.
+A **Shared domain model** typically forces the consumer to depend on the provider's internal structure and concepts.
 
-**Shared contract** định nghĩa thông tin được trao đổi và ý nghĩa của thông tin đó. Contract có thể là API request/response, event schema, message hoặc file exchange.
+A **Shared contract** defines the information exchanged and its meaning. The contract may be an API request/response, event schema, message, or file exchange.
 
-Ví dụ, Billing chỉ cần nhận thông tin đơn đã xác nhận:
+For example, Billing only needs information about a confirmed order:
 
 ~~~java
 public record OrderSubmittedV1(
@@ -188,7 +188,7 @@ public record OrderSubmittedV1(
 ) {}
 ~~~
 
-Billing có thể chuyển contract này thành model của mình:
+Billing can translate this contract into its own model:
 
 ~~~java
 public final class InvoiceDraft {
@@ -197,17 +197,17 @@ public final class InvoiceDraft {
     private final Money amountDue;
     private InvoiceStatus status;
 
-    // constructor và hành vi thuộc Billing context
+    // constructor and behavior belonging to the Billing context
 }
 ~~~
 
-Contract mô tả dữ liệu có ý nghĩa tại ranh giới. InvoiceDraft là domain model riêng của Billing. Consumer không cần biết Order aggregate được lưu bằng bảng nào, có bao nhiêu OrderLine object hay tên method nội bộ là gì.
+The contract describes meaningful data at the boundary. InvoiceDraft is Billing's own domain model. The consumer does not need to know which tables store the Order aggregate, how many OrderLine objects exist, or what internal method names are used.
 
-## 8. Context Map giúp mô tả quan hệ giữa các model
+## 8. Context Map Helps Describe Relationships Between Models
 
-Context Map thể hiện cách các bounded context liên hệ và tích hợp. Nó giúp trả lời context nào cung cấp thông tin, context nào tiêu thụ, hai bên phối hợp bằng contract nào và có cần lớp dịch hay không.
+A Context Map illustrates how bounded contexts relate and integrate. It helps answer which context supplies information, which consumes it, what contract both sides coordinate through, and whether a translation layer is needed.
 
-Một sơ đồ đơn giản:
+A simple diagram:
 
 ~~~mermaid
 flowchart LR
@@ -217,21 +217,21 @@ flowchart LR
     C -->|Support case outcome| S
 ~~~
 
-Sơ đồ này chưa chỉ rõ mọi chi tiết kỹ thuật, nhưng giúp đội ngũ thảo luận:
+This diagram does not specify every technical detail, yet helps the team discuss:
 
-- Ai là upstream và ai là downstream?
-- Consumer có phụ thuộc vào model nội bộ của provider không?
-- Contract có versioning và compatibility rule không?
-- Có cần Anti-Corruption Layer để dịch khái niệm không?
-- Có phần model nào hai bên thực sự cần phát triển chung không?
+- Who is upstream and who is downstream?
+- Does the consumer depend on the provider's internal model?
+- Does the contract have versioning and compatibility rules?
+- Is an Anti-Corruption Layer needed to translate concepts?
+- Is there any part of the model both sides genuinely need to co-develop?
 
-Context Map nên được duy trì cùng kiến trúc thực tế. Một sơ đồ cũ hoặc chỉ phản ánh tổ chức dự kiến có thể làm người đọc hiểu sai ownership.
+The Context Map should be maintained alongside the actual architecture. An outdated diagram or one reflecting only an intended organization chart can mislead readers about ownership.
 
-## 9. Anti-Corruption Layer bảo vệ model của consumer
+## 9. Anti-Corruption Layer Protects the Consumer's Model
 
-Anti-Corruption Layer (ACL) là lớp dịch giúp một context chuyển đổi contract hoặc model bên ngoài thành khái niệm phù hợp với model nội bộ. Nó ngăn cách biệt ngữ, cấu trúc và quy tắc của upstream lan vào domain model của downstream.
+An Anti-Corruption Layer (ACL) is a translation layer that helps a context convert an external contract or model into concepts fitting its internal model. It prevents upstream jargon, structures, and rules from leaking into the downstream domain model.
 
-Ví dụ, hệ thống CRM bên ngoài phát ra:
+For example, an external CRM system emits:
 
 ~~~json
 {
@@ -245,7 +245,7 @@ Ví dụ, hệ thống CRM bên ngoài phát ra:
 }
 ~~~
 
-Support context có thể không dùng khái niệm segment hoặc lifecycle theo nghĩa của CRM. ACL sẽ ánh xạ dữ liệu sang model riêng:
+The Support context may not use segment or lifecycle concepts in the CRM's sense. The ACL maps the data to its own model:
 
 ~~~java
 public final class CrmContactTranslator {
@@ -261,31 +261,31 @@ public final class CrmContactTranslator {
 }
 ~~~
 
-Ví dụ trên mang tính minh họa; trong hệ thống thật, việc xác minh contact, xử lý trạng thái không nhận diện được và lỗi mapping cần được định nghĩa theo policy của Support.
+The example above is illustrative; in a real system, contact verification, handling unrecognized states, and mapping errors must be defined according to Support's policies.
 
-ACL không chỉ đổi tên field. Nó chuyển đổi ý nghĩa và có thể từ chối hoặc cách ly dữ liệu không thể biểu diễn hợp lệ trong model nội bộ.
+An ACL does more than rename fields. It translates meaning and can reject or quarantine data that cannot be validly represented in the internal model.
 
-## 10. Khi nào nên dùng Shared Kernel?
+## 10. When Should You Use a Shared Kernel?
 
-DDD có pattern Shared Kernel cho phép hai context chia sẻ một phần model hoặc code được thống nhất cùng phát triển. Pattern này không phải lời khuyên tạo một thư viện domain dùng chung cho toàn doanh nghiệp.
+DDD includes the Shared Kernel pattern allowing two contexts to share an agreed-upon portion of a model or code developed jointly. This pattern is not advice to build one enterprise-wide shared domain library.
 
-Shared Kernel chỉ phù hợp khi:
+A Shared Kernel is only appropriate when:
 
-- Phần được chia sẻ nhỏ và có ý nghĩa ổn định.
-- Hai nhóm có quyền quyết định và quy trình thay đổi phối hợp rõ.
-- Mọi thay đổi đều được cả hai bên hiểu và chấp thuận.
-- Phần chia sẻ không kéo theo dependency vào model nội bộ của một context.
-- Lợi ích phối hợp lớn hơn chi phí đồng bộ.
+- The shared part is small and has stable meaning.
+- Both teams have clear decision authority and a coordinated change process.
+- Every change is understood and approved by both sides.
+- The shared part does not drag in dependencies on a single context's internal model.
+- Coordination benefits outweigh synchronization costs.
 
-Ví dụ, hai context có thể cùng thống nhất một định dạng định danh hoặc một thư viện giá trị kỹ thuật nhỏ. Nhưng việc dùng chung toàn bộ Customer aggregate, Order lifecycle hoặc Pricing policy thường tạo coupling lớn.
+For example, two contexts may agree on an identifier format or a small technical value library. However, sharing an entire Customer aggregate, Order lifecycle, or Pricing policy usually creates heavy coupling.
 
-Shared Kernel cần được xem là một cam kết phối hợp. Nếu một team thay đổi code và team kia bị ảnh hưởng bất ngờ, phần chia sẻ đang trở thành dependency không được quản lý.
+A Shared Kernel must be treated as a joint commitment. If one team changes code and the other is unexpectedly impacted, the shared part is turning into an unmanaged dependency.
 
-## 11. Shared database không đồng nghĩa shared domain model
+## 11. A Shared Database Does Not Mean a Shared Domain Model
 
-Hai bounded context có thể tạm thời dùng chung một database vật lý vì lý do vận hành, nhưng điều đó không có nghĩa chúng nên cùng sửa một bảng hoặc cùng import một entity.
+Two bounded contexts might temporarily share one physical database for operational reasons, yet that does not mean they should edit the same tables or import the same entities.
 
-Ví dụ một modular monolith có thể dùng chung PostgreSQL nhưng chia schema hoặc module ownership:
+For example, a modular monolith may share PostgreSQL while separating schemas or module ownership:
 
 ~~~text
 Database
@@ -301,44 +301,44 @@ Database
       └── payment
 ~~~
 
-Điều quan trọng là quyền ghi và trách nhiệm nghiệp vụ. Một context không nên cập nhật trực tiếp bảng nội bộ của context khác chỉ vì cùng kết nối được database. Nếu cần trao đổi, hãy dùng application interface, event, view được công bố có chủ đích hoặc một contract dữ liệu được quản lý.
+What matters is write authority and business responsibility. One context should not directly update another context's internal tables merely because it can connect to the database. To exchange data, use application interfaces, events, purposefully published views, or a managed data contract.
 
-Một shared database có thể tạo coupling ở mức schema và deployment. Bounded context vẫn cần ownership rõ để tránh việc database chung làm mất ranh giới mô hình.
+A shared database can create coupling at the schema and deployment levels. Bounded contexts still need clear ownership to avoid letting the shared database erase model boundaries.
 
-## 12. Shared DTO không phải lúc nào cũng là vấn đề
+## 12. Shared DTOs Are Not Always a Problem
 
-Không nên cực đoan rằng mọi class dùng chung đều sai. Một DTO thuần túy ở ranh giới kỹ thuật có thể được chia sẻ nếu nó thật sự là contract ổn định và không chứa behavior/domain policy.
+Do not take an extreme stance that every shared class is wrong. A pure DTO at a technical boundary can be shared if it is genuinely a stable contract and contains no behavior/domain policies.
 
-Tuy nhiên, cần phân biệt:
+However, distinguish between:
 
-- Domain entity/value object có identity, invariant và behavior.
-- API DTO dùng để nhận hoặc trả dữ liệu.
-- Integration event dùng để thông báo sự kiện đã xảy ra.
-- Persistence record dùng để lưu trữ.
-- Read model dùng để phục vụ truy vấn.
+- Domain entities/value objects with identity, invariants, and behavior.
+- API DTOs used to receive or return data.
+- Integration events used to announce events that occurred.
+- Persistence records used for storage.
+- Read models used to serve queries.
 
-Các loại này có mục đích và vòng đời khác nhau. Dùng một class cho tất cả các mục đích khiến thay đổi ở một tầng lan sang tầng khác.
+These have different purposes and lifecycles. Using one class for all purposes causes changes in one layer to bleed into another.
 
-Ví dụ, một API response có thể có field phục vụ UI mà domain không cần. Một domain value object có thể kiểm tra invariant nhưng JSON DTO chỉ cần biểu diễn dữ liệu. Tách chúng giúp mỗi tầng tiến hóa theo nhu cầu riêng.
+For example, an API response may need UI-specific fields that the domain does not need. A domain value object may enforce invariants while a JSON DTO only needs to represent data. Separating them allows each layer to evolve according to its own needs.
 
-## 13. Shared model làm tăng coupling theo thời gian
+## 13. Shared Models Increase Coupling Over Time
 
-Giả sử Billing muốn bổ sung trạng thái công nợ bị tranh chấp. Nếu Billing dùng một Customer model toàn cục, thay đổi có thể dẫn đến:
+Suppose Billing wants to add a disputed receivable status. If Billing uses a global Customer model, the change may lead to:
 
-1. Thêm field hoặc enum vào shared Customer.
-2. Cập nhật package chung và version.
-3. Build lại các consumer.
-4. Sửa mapping hoặc validation ở Sales và Support.
-5. Phân tích những nơi có thể hiểu sai trạng thái mới.
-6. Triển khai theo thứ tự tương thích.
+1. Adding a field or enum value to the shared Customer.
+2. Updating the shared package and version.
+3. Rebuilding consumers.
+4. Fixing mappings or validations in Sales and Support.
+5. Investigating places that might misinterpret the new status.
+6. Deploying in a compatible order.
 
-Một thay đổi cục bộ trở thành thay đổi nhiều context. Chi phí không chỉ là số dòng code; nó còn là điều tra, phối hợp, kiểm thử và phát hành.
+A local change becomes a multi-context change. The cost is not only lines of code; it is investigation, coordination, testing, and release.
 
-Nếu Billing sở hữu BillingParty riêng, trạng thái tranh chấp có thể được thêm vào model Billing mà không buộc Sales hoặc Support thay đổi. Chỉ khi thông tin đó cần được trao đổi, Billing mới công bố một contract phù hợp.
+If Billing owns its own BillingParty, the disputed status can be added to Billing's model without forcing Sales or Support to change. Only when that information needs to be exchanged does Billing publish an appropriate contract.
 
-## 14. Mô hình dùng chung thường dẫn đến enum và field nullable
+## 14. Shared Models Often Lead to Bloated Enums and Nullable Fields
 
-Khi nhiều context dùng chung một model, các trạng thái riêng của từng context thường được dồn vào cùng enum:
+When multiple contexts share one model, context-specific states are often crammed into the same enum:
 
 ~~~java
 public enum CustomerStatus {
@@ -353,32 +353,32 @@ public enum CustomerStatus {
 }
 ~~~
 
-Không phải trạng thái nào cũng có cùng chủ sở hữu hoặc cùng ý nghĩa. Sales có thể hiểu ACTIVE là quan hệ thương mại đang hoạt động. Support có thể cần biết contact còn được phép hỗ trợ. Billing có thể cần phân biệt tài khoản quá hạn.
+Not every state has the same owner or meaning. Sales may interpret ACTIVE as an ongoing commercial relationship. Support may need to know whether the contact is still eligible for support. Billing may need to distinguish overdue accounts.
 
-Một enum toàn cục khiến mọi context phải biết những trạng thái mà họ không sở hữu. Tương tự, một class có nhiều field nullable làm cho validation phụ thuộc vào ngữ cảnh gọi:
+A global enum forces every context to know about states it does not own. Similarly, a class with many nullable fields makes validation depend on the calling context:
 
 ~~~java
 if (customer.getTaxNumber() != null
         && customer.getSupportEnabled() != null
         && customer.getSalesOwner() != null) {
-    // Không rõ đây là một Customer hợp lệ trong context nào.
+    // Unclear which context considers this a valid Customer.
 }
 ~~~
 
-Model riêng cho phép mỗi context biểu diễn những trạng thái hợp lệ của mình bằng kiểu dữ liệu và behavior phù hợp.
+Separate models allow each context to express its valid states with appropriate data types and behavior.
 
-## 15. Tách mô hình không có nghĩa tách identity một cách tùy tiện
+## 15. Separating Models Does Not Mean Splitting Identities Arbitrarily
 
-Khi mỗi context có model riêng, cần quyết định cách nhận diện và liên kết các đối tượng.
+When each context has its own model, you need to decide how to identify and link objects.
 
-Một chiến lược phổ biến là:
+A common strategy is:
 
-- Context có identity nội bộ của riêng mình.
-- Context lưu external reference hoặc business identifier để liên kết.
-- Một identity mapping service hoặc integration process quản lý quan hệ khi cần.
-- Contract công bố định danh ổn định mà consumer được phép sử dụng.
+- Each context has its own internal identity.
+- Contexts store an external reference or business identifier for linking.
+- An identity mapping service or integration process manages relationships when needed.
+- Contracts publish stable identifiers that consumers are permitted to use.
 
-Ví dụ:
+For example:
 
 ~~~java
 public record SalesCustomerId(UUID value) {}
@@ -387,11 +387,11 @@ public record BillingPartyId(UUID value) {}
 public record EnterprisePartyRef(String value) {}
 ~~~
 
-Không nên mặc định các ID nội bộ phải giống nhau chỉ vì chúng mô tả cùng một khách hàng ngoài đời. Quan hệ một-một, một-nhiều hoặc nhiều-một cần được xác định theo nghiệp vụ, hợp đồng pháp lý và quy trình hợp nhất dữ liệu.
+Do not assume internal IDs must be identical just because they describe the same real-world customer. One-to-one, one-to-many, or many-to-one relationships must be determined by business rules, legal contracts, and data reconciliation processes.
 
-## 16. Dữ liệu thay đổi giữa các context được đồng bộ thế nào?
+## 16. How Is Changing Data Synchronized Between Contexts?
 
-Tách model có nghĩa mỗi context có thể sở hữu bản biểu diễn riêng. Khi một sự kiện cần được chia sẻ, provider phát hành contract:
+Separating models means each context can own its own representation. When an event needs to be shared, the provider publishes a contract:
 
 ~~~text
 Sales Customer Updated
@@ -404,45 +404,45 @@ CustomerProfileChanged
           +--> Billing updates its billing reference
 ~~~
 
-Consumer quyết định cách diễn giải và cập nhật model của mình. Không phải mọi field thay đổi ở provider đều phải được sao chép sang consumer.
+The consumer decides how to interpret and update its own model. Not every field changed in the provider must be copied to the consumer.
 
-Cần xác định:
+Determine:
 
-- Event có ý nghĩa nghiệp vụ gì?
-- Field nào là bắt buộc?
-- Event là fact đã xảy ra hay command yêu cầu làm việc?
-- Consumer có cần xử lý theo thứ tự không?
-- Duplicate delivery được xử lý thế nào?
-- Event cũ có thể được replay không?
-- Dữ liệu nào nhạy cảm và không được chia sẻ?
-- Consumer phản ứng thế nào khi nhận phiên bản schema chưa hỗ trợ?
+- What business meaning does the event have?
+- Which fields are required?
+- Is the event a fact that occurred or a command requesting work?
+- Does the consumer need ordered processing?
+- How is duplicate delivery handled?
+- Can old events be replayed?
+- Which data is sensitive and must not be shared?
+- How does the consumer react when receiving an unsupported schema version?
 
-Một event tốt công bố fact có ý nghĩa trong ngôn ngữ của provider. Consumer không nên phải suy ra ý nghĩa từ việc một bảng database vừa được cập nhật.
+A good event publishes a meaningful fact in the provider's language. Consumers should not have to infer meaning from a database table having just been updated.
 
-## 17. Eventual consistency phải phù hợp với nghiệp vụ
+## 17. Eventual Consistency Must Fit the Business
 
-Khi mỗi context sở hữu model và transaction riêng, dữ liệu giữa chúng có thể cập nhật không đồng thời. Đây là eventual consistency.
+When each context owns its own model and transactions, data between them may update asynchronously. This is eventual consistency.
 
-Ví dụ, sau khi Sales xác nhận Order, Billing nhận event và tạo InvoiceDraft. Trong một khoảng thời gian ngắn, Order đã ở trạng thái submitted nhưng InvoiceDraft chưa tồn tại.
+For example, after Sales confirms an Order, Billing receives the event and creates an InvoiceDraft. For a brief period, the Order is already submitted while the InvoiceDraft does not yet exist.
 
-Điều này có thể chấp nhận nếu nghiệp vụ cho phép quy trình tạo hóa đơn diễn ra sau. Nếu người dùng cần biết chắc chắn invoice đã được tạo trước khi xác nhận một hành động khác, use case cần có workflow và phản hồi rõ.
+This is acceptable if the business permits invoicing to happen afterward. If the user must be certain the invoice was created before confirming another action, the use case needs an explicit workflow and feedback.
 
-Không nên tách model chỉ vì muốn giảm coupling rồi bỏ qua trạng thái trung gian. Cần xác định:
+Do not split models just to reduce coupling and then ignore intermediate states. Determine:
 
-- Trạng thái nào là pending?
-- Ai sở hữu quyết định retry?
-- Điều gì xảy ra nếu consumer lỗi lâu dài?
-- Có cần compensation không?
-- Khi nào quy trình được xem là hoàn tất?
-- Người dùng nhìn thấy trạng thái chưa đồng bộ như thế nào?
+- Which state represents pending?
+- Who owns retry decisions?
+- What happens if a consumer fails persistently?
+- Is compensation needed?
+- When is the process considered complete?
+- How do users see unsynchronized state?
 
-Tách bounded context là quyết định về ownership; eventual consistency là quyết định về thời điểm đồng bộ. Hai việc liên quan nhưng không thể đánh đồng.
+Separating bounded contexts is an ownership decision; eventual consistency is a synchronization timing decision. They are related, yet cannot be equated.
 
-## 18. Application Service điều phối, không chia sẻ domain object
+## 18. Application Services Orchestrate Rather Than Sharing Domain Objects
 
-Một use case có thể cần dữ liệu từ nhiều context. Application layer hoặc process manager có thể điều phối mà không buộc domain model của các context phụ thuộc trực tiếp vào nhau.
+A use case may need data from multiple contexts. The application layer or a process manager can orchestrate without forcing the contexts' domain models to depend directly on one another.
 
-Ví dụ:
+For example:
 
 ~~~java
 public final class SubmitOrderHandler {
@@ -462,92 +462,92 @@ public final class SubmitOrderHandler {
 }
 ~~~
 
-Ví dụ này minh họa cách orchestration dùng port để lấy một quyết định hoặc dữ liệu từ context khác. Trong triển khai thật, cần xác định timeout, lỗi upstream, idempotency, transaction/outbox và semantics của eligibility result.
+This example illustrates how orchestration uses a port to obtain a decision or data from another context. In a real implementation, define timeouts, upstream errors, idempotency, transactions/outbox, and semantics of the eligibility result.
 
-Điểm chính là application service phối hợp use case; mỗi aggregate vẫn bảo vệ invariant trong model của chính nó. Không cần truyền một Customer aggregate toàn cục vào Order.
+The key point is that the application service coordinates the use case; each aggregate still protects invariants within its own model. There is no need to pass a global Customer aggregate into Order.
 
-## 19. Phân biệt Domain Model, Read Model và API Model
+## 19. Distinguishing Domain Model, Read Model, and API Model
 
-Một nguyên nhân khác dẫn đến mô hình toàn cục là dùng cùng một object cho mọi nhu cầu đọc và ghi.
+Another cause of global models is using the same object for all read and write needs.
 
-Trong một hệ thống DDD:
+In a DDD system:
 
-| Model | Mục đích | Đặc điểm |
+| Model | Purpose | Characteristics |
 |---|---|---|
-| Domain model | Bảo vệ invariant và biểu diễn behavior | Entity, Value Object, Aggregate, policy |
-| Read model | Trả lời truy vấn và hiển thị | Có thể denormalize, tối ưu theo màn hình/báo cáo |
-| API model | Contract với client | Theo version và nhu cầu giao tiếp |
-| Integration model | Trao đổi giữa bounded context | Event/message/DTO có semantics rõ |
-| Persistence model | Lưu và khôi phục dữ liệu | Theo mapping và chiến lược lưu trữ |
+| Domain model | Protect invariants and express behavior | Entity, Value Object, Aggregate, policy |
+| Read model | Answer queries and support display | Can be denormalized, optimized per screen/report |
+| API model | Client contract | Driven by versioning and communication needs |
+| Integration model | Exchange between bounded contexts | Event/message/DTO with clear semantics |
+| Persistence model | Store and restore data | Driven by mapping and storage strategy |
 
-Một màn hình có thể cần tên khách hàng, tổng doanh thu, ticket gần nhất và trạng thái thanh toán. Không có nghĩa một Customer aggregate phải chứa toàn bộ những dữ liệu đó. Read model có thể tổng hợp dữ liệu từ nhiều context mà không biến chúng thành một domain model dùng chung.
+A screen may need customer name, total revenue, latest ticket, and payment status. That does not mean a Customer aggregate must hold all of that data. A read model can aggregate data from multiple contexts without turning them into a shared domain model.
 
-## 20. Những dấu hiệu shared model đã trở thành anti-pattern
+## 20. Signs a Shared Model Has Become an Anti-Pattern
 
-Hãy xem xét lại thiết kế khi có nhiều dấu hiệu:
+Re-examine the design when several signs appear:
 
-- Một package common/domain được mọi bounded context import.
-- Một entity có nhiều field chỉ một context sử dụng.
-- Một enum chứa trạng thái thuộc các lifecycle khác nhau.
-- Validation thay đổi theo caller hoặc theo cờ boolean.
-- Một context phải deploy chỉ vì context khác thêm field không liên quan.
-- Consumer đọc trực tiếp bảng nội bộ của provider.
-- ORM entity đồng thời là API DTO, event schema và domain object.
-- Mọi context phải thống nhất cùng một lịch release cho model chung.
-- Một thay đổi nhỏ gây ra nhiều pull request ở các context không liên quan.
-- Tên class giống nhau nhưng các team tranh luận về ý nghĩa khác nhau.
-- Không xác định được owner cho một field hoặc behavior.
-- Các model context-specific chỉ là wrapper quanh một shared object lớn.
+- A common/domain package is imported by every bounded context.
+- An entity has many fields used by only one context.
+- An enum contains states belonging to different lifecycles.
+- Validation changes based on caller or boolean flags.
+- One context must deploy just because another context added an unrelated field.
+- Consumers directly read the provider's internal tables.
+- An ORM entity simultaneously acts as API DTO, event schema, and domain object.
+- All contexts must align on the same release schedule for the shared model.
+- A small change triggers multiple pull requests in unrelated contexts.
+- Class names match, yet teams argue over different meanings.
+- No owner can be identified for a field or behavior.
+- Context-specific models are merely wrappers around a large shared object.
 
-Một thư viện common nhỏ chứa kiểu kỹ thuật ổn định không tự động là anti-pattern. Vấn đề là chia sẻ domain semantics và quyền thay đổi mà không có ownership rõ.
+A small common library containing stable technical types is not automatically an anti-pattern. The problem is sharing domain semantics and change authority without clear ownership.
 
-## 21. Quy trình thoát khỏi mô hình dùng chung
+## 21. Process for Breaking Free of a Shared Model
 
-Không nên tách tất cả class cùng lúc. Hãy bắt đầu từ một khái niệm đang gây coupling và một thay đổi nghiệp vụ thực tế.
+Do not split all classes at once. Start with one concept causing coupling and one real business change.
 
-### Bước 1: Xác định các context đang dùng model
+### Step 1: Identify Contexts Using the Model
 
-Tìm consumer của class, schema hoặc package. Ghi lại context nào đọc, context nào ghi và use case nào phụ thuộc.
+Find consumers of the class, schema, or package. Record which context reads, which writes, and which use cases depend on it.
 
-### Bước 2: Thu thập cách dùng từ chuyên gia
+### Step 2: Gather Actual Usage from Domain Experts
 
-Phỏng vấn người làm Sales, Support, Billing hoặc Fulfillment. Hỏi họ định nghĩa Customer, Account, Order như thế nào và quyết định nghiệp vụ nào được đưa ra từ khái niệm đó.
+Interview people in Sales, Support, Billing, or Fulfillment. Ask how they define Customer, Account, and Order, and what business decisions are made using those concepts.
 
-### Bước 3: Ghi nhận sự khác biệt về behavior
+### Step 3: Record Behavioral Differences
 
-Liệt kê field, state, validation, lifecycle và invariant theo từng context. Đừng chỉ so sánh tên thuộc tính.
+List fields, states, validations, lifecycles, and invariants per context. Do not compare attribute names alone.
 
-### Bước 4: Xác định ownership
+### Step 4: Define Ownership
 
-Mỗi quy tắc và dữ liệu có một context chịu trách nhiệm. Nếu nhiều context cần cùng thông tin, xác định provider và contract được công bố.
+Every rule and piece of data has one responsible context. If multiple contexts need the same information, identify the provider and the published contract.
 
-### Bước 5: Thiết kế model riêng
+### Step 5: Design Separate Models
 
-Tạo Entity, Value Object và Aggregate phù hợp với ngôn ngữ và invariant của từng context. Không sao chép toàn bộ shared class rồi chỉ đổi tên.
+Create Entities, Value Objects, and Aggregates tailored to each context's language and invariants. Do not copy the entire shared class and merely rename it.
 
-### Bước 6: Thiết kế contract
+### Step 6: Design Contracts
 
-Chỉ công bố dữ liệu consumer thực sự cần. Xác định semantics, version, compatibility, identity và lỗi.
+Publish only the data consumers genuinely need. Define semantics, versioning, compatibility, identity, and errors.
 
-### Bước 7: Xây dựng ACL hoặc translator
+### Step 7: Build an ACL or Translator
 
-Dịch contract sang model nội bộ. Đưa logic mapping có ý nghĩa nghiệp vụ vào nơi phù hợp và xử lý rõ dữ liệu không hợp lệ.
+Translate contracts into internal models. Place mapping logic with business meaning where appropriate and handle invalid data explicitly.
 
-### Bước 8: Chuyển đổi dần consumer
+### Step 8: Migrate Consumers Incrementally
 
-Chọn một use case, chuyển sang model mới, kiểm thử và triển khai. Có thể duy trì adapter tạm thời trong giai đoạn migration, nhưng cần đặt mục tiêu loại bỏ đường đi cũ.
+Pick one use case, switch to the new model, test, and deploy. Temporary adapters may be maintained during migration, with the goal of removing the old path.
 
-### Bước 9: Thu hẹp quyền truy cập shared model
+### Step 9: Narrow Access to the Shared Model
 
-Khi consumer đã chuyển, giảm API công khai của shared model. Ngăn context mới phụ thuộc thêm vào nó.
+Once consumers migrate, shrink the shared model's public API. Prevent new contexts from adding dependencies on it.
 
-### Bước 10: Xác minh và loại bỏ model cũ
+### Step 10: Verify and Remove the Legacy Model
 
-Kiểm tra ownership, dữ liệu, contract, test và deployment. Chỉ loại bỏ shared model khi không còn consumer cần nó.
+Check ownership, data, contracts, tests, and deployments. Only remove the shared model when no consumers still depend on it.
 
-## 22. Ví dụ refactor: từ Customer toàn cục sang model riêng
+## 22. Refactoring Example: From Global Customer to Separate Models
 
-Thiết kế ban đầu:
+Initial design:
 
 ~~~text
 common-domain
@@ -563,7 +563,7 @@ Billing -------+
 Identity ------+
 ~~~
 
-Thiết kế mục tiêu:
+Target design:
 
 ~~~text
 Sales Context
@@ -584,96 +584,96 @@ Integration Contracts
   └── BillingPartyRegistered
 ~~~
 
-Lộ trình chuyển đổi có thể gồm:
+A migration path might include:
 
-1. Giữ nguyên identifier đang được công bố để không phá consumer.
-2. Tạo model riêng và mapper cho một context.
-3. Chuyển read path trước nếu rủi ro thấp.
-4. Chuyển write ownership và đảm bảo một nguồn ghi có thẩm quyền.
-5. Phát event hoặc cung cấp API contract cho consumer.
-6. Chuyển consumer còn lại theo từng đợt.
-7. Theo dõi dữ liệu lệch, duplicate event và lỗi mapping.
-8. Ngừng cập nhật shared model khi không còn writer.
-9. Xóa package hoặc schema chung sau khi xác minh không còn dependency.
+1. Keeping published identifiers intact so consumers do not break.
+2. Creating a separate model and mapper for one context.
+3. Migrating read paths first if risk is low.
+4. Migrating write ownership and ensuring a single authoritative writer.
+5. Publishing events or providing API contracts for consumers.
+6. Migrating remaining consumers in batches.
+7. Monitoring data drift, duplicate events, and mapping errors.
+8. Stopping updates to the shared model once no writers remain.
+9. Deleting the shared package or schema after verifying no dependencies remain.
 
-Nếu phải duy trì dual write trong giai đoạn chuyển tiếp, cần có cơ chế đối soát, idempotency và kế hoạch kết thúc rõ ràng. Dual write kéo dài không nên trở thành trạng thái kiến trúc mặc định.
+If dual writes must be maintained during transition, include reconciliation, idempotency, and a clear retirement plan. Prolonged dual writes should not become the default architectural state.
 
-## 23. Các pattern tích hợp và cách chọn
+## 23. Integration Patterns and How to Choose
 
-| Pattern | Khi phù hợp | Điều cần lưu ý |
+| Pattern | When Appropriate | Things to Watch |
 |---|---|---|
-| Customer/Supplier | Upstream có thể đáp ứng nhu cầu contract của downstream | Hai bên cần thống nhất quyền ưu tiên và lịch thay đổi |
-| Conformist | Downstream chấp nhận model upstream vì chi phí dịch quá cao hoặc provider có quyền quyết định | Model upstream có thể lan vào consumer |
-| Anti-Corruption Layer | Consumer cần bảo vệ model khỏi semantics bên ngoài | Có chi phí mapping và bảo trì |
-| Open Host Service | Provider công bố interface ổn định cho nhiều consumer | Phải quản lý version và compatibility |
-| Published Language | Nhiều context cần cùng hiểu một contract công khai | Contract không nên trở thành domain model toàn cục |
-| Shared Kernel | Một phần nhỏ thực sự cần được phát triển chung | Cần ownership và phối hợp thay đổi chặt chẽ |
-| Separate Ways | Chi phí tích hợp lớn hơn giá trị trao đổi | Có thể trùng lặp dữ liệu hoặc chức năng có chủ đích |
+| Customer/Supplier | Upstream can accommodate downstream contract needs | Both sides must align on priorities and change schedules |
+| Conformist | Downstream accepts upstream model because translation cost is too high or provider has full authority | Upstream model may bleed into consumer |
+| Anti-Corruption Layer | Consumer must shield its model from external semantics | Mapping and maintenance cost |
+| Open Host Service | Provider publishes a stable interface for multiple consumers | Must manage versioning and compatibility |
+| Published Language | Multiple contexts need to share understanding of a public contract | Contract should not become a global domain model |
+| Shared Kernel | A small part genuinely needs joint development | Requires tight ownership and change coordination |
+| Separate Ways | Integration cost exceeds exchange value | May involve intentional data or feature duplication |
 
-Không có pattern nào luôn tốt nhất. Lựa chọn phụ thuộc quyền kiểm soát upstream, nhu cầu consumer, tần suất thay đổi, chi phí dịch và mức độ khác biệt giữa các model.
+No single pattern is always best. Selection depends on upstream control, consumer needs, rate of change, translation cost, and how much the models differ.
 
-## 24. Một số hiểu nhầm cần tránh
+## 24. Misconceptions to Avoid
 
-**“Một doanh nghiệp chỉ nên có một Customer.”** Một thế giới thực có thể có một người hoặc tổ chức, nhưng các context có thể cần nhiều model để diễn đạt các quan hệ và trách nhiệm khác nhau.
+**"An enterprise should only have one Customer."** The real world may have one person or organization, yet contexts may need multiple models to express different relationships and responsibilities.
 
-**“Có nhiều model thì dữ liệu chắc chắn không nhất quán.”** Dữ liệu có thể được đồng bộ bằng contract, event, reference hoặc snapshot. Điều cần thiết là ownership và semantics rõ, không phải object class giống nhau.
+**"Multiple models guarantee inconsistent data."** Data can be synchronized via contracts, events, references, or snapshots. What is required is clear ownership and semantics, not identical object classes.
 
-**“Context nào cũng phải tự xây lại mọi thứ.”** Có thể chia sẻ contract, thư viện kỹ thuật hoặc Shared Kernel có kiểm soát. Chỉ nên tránh chia sẻ model domain khi semantics và lifecycle khác nhau.
+**"Every context must rebuild everything from scratch."** Contracts, technical libraries, or controlled Shared Kernels can be shared. Only avoid sharing domain models when semantics and lifecycles differ.
 
-**“Bounded Context phải là một microservice.”** Bounded context là ranh giới model. Có thể triển khai bằng module trong một ứng dụng hoặc nhiều service.
+**"A Bounded Context must be a microservice."** A bounded context is a model boundary. It can be deployed as modules inside one application or across multiple services.
 
-**“Tách model đồng nghĩa duplicate mọi field.”** Mỗi context chỉ cần dữ liệu phục vụ use case và invariant của nó. Có thể dùng projection, reference và snapshot theo mục đích.
+**"Splitting models means duplicating every field."** Each context only needs data serving its use cases and invariants. Projections, references, and snapshots can be used purposefully.
 
-**“ACL chỉ là mapper.”** ACL còn bảo vệ semantics và quyết định cách xử lý dữ liệu không tương thích, trạng thái không biết hoặc quy tắc từ upstream.
+**"An ACL is just a mapper."** An ACL also protects semantics and decides how to handle incompatible data, unknown states, or upstream rules.
 
-**“Một schema dùng chung luôn giúp giảm chi phí.”** Chi phí ban đầu có thể thấp nhưng coupling và chi phí phối hợp có thể tăng theo thời gian.
+**"One shared schema always lowers costs."** Initial cost may be low, yet coupling and coordination costs can grow over time.
 
-## 25. Đo hiệu quả sau khi tách model
+## 25. Measuring Impact After Splitting Models
 
-Sau khi thay shared model bằng các model theo context, hãy đo kết quả thay vì chỉ đếm số class mới:
+After replacing a shared model with context-specific models, measure outcomes rather than just counting new classes:
 
-- Số thay đổi có thể thực hiện trong một context mà không sửa context khác.
-- Thời gian tìm đúng owner của một quy tắc.
-- Số consumer bị ảnh hưởng khi provider thay đổi implementation nội bộ.
-- Số breaking contract change và thời gian xử lý chúng.
-- Effort mapping và xử lý dữ liệu không tương thích.
-- Tỷ lệ lỗi do hiểu sai semantics giữa các context.
-- Khả năng onboarding một developer vào một context.
-- Số lần cần phối hợp release đồng bộ.
-- Tính chính xác của dữ liệu được đồng bộ và khả năng đối soát.
+- Number of changes that can be made in one context without editing others.
+- Time needed to find the true owner of a rule.
+- Number of consumers affected when a provider changes internal implementation.
+- Number of breaking contract changes and time to resolve them.
+- Effort spent mapping and handling incompatible data.
+- Defect rate caused by semantic misunderstandings between contexts.
+- Ease of onboarding a developer into one context.
+- Frequency of synchronized cross-context releases required.
+- Accuracy of synchronized data and ease of reconciliation.
 
-Việc tách model có thể làm tăng số mapping hoặc contract, nhưng vẫn giảm tổng chi phí nếu các context thay đổi độc lập hơn. Cần đánh giá cả chi phí tích hợp mới và chi phí coupling cũ.
+Splitting models may increase mappings or contracts, yet still lowers overall cost when contexts evolve more independently. Evaluate both the new integration cost and the old coupling cost.
 
-## 26. Checklist review mô hình dùng chung
+## 26. Shared Model Review Checklist
 
-- [ ] Mỗi bounded context có ubiquitous language và định nghĩa khái niệm rõ.
-- [ ] Mỗi domain rule có context sở hữu.
-- [ ] Shared class không tích lũy field chỉ một vài context sử dụng.
-- [ ] Enum và trạng thái không trộn lifecycle khác nhau.
-- [ ] Domain model tách khỏi API DTO, integration event và persistence record.
-- [ ] Consumer chỉ nhận dữ liệu cần thiết qua contract rõ nghĩa.
-- [ ] Contract có owner, version và compatibility rule.
-- [ ] ACL được dùng khi semantics upstream khác model nội bộ.
-- [ ] Shared Kernel nhỏ, có chủ sở hữu và quy trình phối hợp thay đổi.
-- [ ] Shared database không cho context khác ghi trực tiếp dữ liệu nội bộ.
-- [ ] Identity và mapping giữa các context được xác định rõ.
-- [ ] Eventual consistency được nghiệp vụ chấp nhận và có quy trình xử lý lỗi.
-- [ ] Read model được thiết kế theo nhu cầu truy vấn thay vì ép vào domain aggregate.
-- [ ] Có lộ trình chuyển đổi và loại bỏ shared model cũ.
-- [ ] Đã đo coupling, effort tích hợp và lỗi mapping sau thay đổi.
+- [ ] Each bounded context has a clear ubiquitous language and concept definitions.
+- [ ] Every domain rule has an owning context.
+- [ ] Shared classes do not accumulate fields used by only a few contexts.
+- [ ] Enums and states do not mix different lifecycles.
+- [ ] Domain models are separated from API DTOs, integration events, and persistence records.
+- [ ] Consumers receive only needed data through clear-meaning contracts.
+- [ ] Contracts have owners, versions, and compatibility rules.
+- [ ] ACLs are used when upstream semantics differ from the internal model.
+- [ ] Shared Kernels are small, owned, and governed by a coordinated change process.
+- [ ] Shared databases do not let other contexts write directly to internal data.
+- [ ] Identities and cross-context mappings are clearly defined.
+- [ ] Eventual consistency is accepted by the business and has an error-handling process.
+- [ ] Read models are designed for query needs rather than forced into domain aggregates.
+- [ ] There is a migration and retirement path for the legacy shared model.
+- [ ] Coupling, integration effort, and mapping errors have been measured after the change.
 
-## 27. Kết nối với các khái niệm DDD khác
+## 27. Connection to Other DDD Concepts
 
-Sai lầm dùng một mô hình cho mọi ngữ cảnh thường bắt nguồn từ việc chưa phân biệt strategic design và tactical design. Strategic design xác định subdomain, bounded context và quan hệ giữa các context qua Context Map. Tactical design xây dựng Entity, Value Object, Aggregate, Repository và Domain Event bên trong một model cụ thể.
+The mistake of using one model for every context often stems from not distinguishing strategic design from tactical design. Strategic design identifies subdomains, bounded contexts, and relationships between contexts via a Context Map. Tactical design builds Entities, Value Objects, Aggregates, Repositories, and Domain Events inside a specific model.
 
-Ubiquitous Language cần nhất quán trong một context; cùng một thuật ngữ có thể được dịch sang khái niệm khác ở context khác. Aggregate bảo vệ invariant nội bộ, còn contract và domain event cho phép các aggregate/context hợp tác mà không chia sẻ toàn bộ object graph. ACL bảo vệ model của consumer khi upstream dùng một ngôn ngữ hoặc cấu trúc khác.
+Ubiquitous Language must be consistent within a context; the same term can be translated into a different concept in another context. Aggregates protect internal invariants, while contracts and domain events allow aggregates/contexts to collaborate without sharing entire object graphs. ACLs protect a consumer's model when upstream uses a different language or structure.
 
-Thiết kế tốt không đòi hỏi mọi context có dữ liệu hoàn toàn khác nhau. Nó đòi hỏi mỗi context sở hữu một model phù hợp với trách nhiệm và quy tắc của mình, đồng thời công bố những thông tin cần thiết qua ranh giới có chủ đích. Khi đó, đội phát triển có thể thay đổi một phần nghiệp vụ mà không phải kéo toàn doanh nghiệp vào cùng một lần sửa model.
+Good design does not require every context to hold completely different data. It requires each context to own a model suited to its responsibilities and rules, while publishing necessary information across deliberate boundaries. Teams can then change one part of the business without dragging the whole enterprise into a single model edit.
 
-## 28. Kết luận
+## 28. Conclusion
 
-Một mô hình domain dùng chung cho mọi ngữ cảnh thường làm mất đi sự khác biệt có ý nghĩa giữa các bộ phận và quy trình. Nó tạo ra class quá lớn, field nullable, enum hỗn hợp, validation phụ thuộc caller và coupling khiến một thay đổi cục bộ lan sang nhiều context.
+A domain model shared across every context often erases meaningful differences between departments and processes. It produces oversized classes, nullable fields, mixed enums, caller-dependent validations, and coupling that turns a local change into a multi-context ripple.
 
-DDD giải quyết vấn đề bằng cách đặt model trong bounded context, dùng ubiquitous language phù hợp với ngữ cảnh và xác định ownership rõ. Các context tích hợp qua contract, event, API, ACL hoặc Shared Kernel được quản lý có chủ đích. Chúng có thể chia sẻ identity, dữ liệu hoặc một số kiểu kỹ thuật mà không cần chia sẻ domain object và invariant.
+DDD addresses this by placing models inside bounded contexts, using context-appropriate ubiquitous language, and establishing clear ownership. Contexts integrate via contracts, events, APIs, ACLs, or purposefully managed Shared Kernels. They can share identities, data, or certain technical types without sharing domain objects and invariants.
 
-Hãy bắt đầu từ câu hỏi “context này cần hiểu và quyết định điều gì?” thay vì “làm sao để mọi nơi dùng cùng một class?”. Khi model phản ánh đúng trách nhiệm của từng context và việc trao đổi qua ranh giới được thiết kế rõ, hệ thống sẽ dễ hiểu hơn, thay đổi ít lan truyền hơn và ngôn ngữ nghiệp vụ trở nên hữu ích trong công việc hàng ngày.
+Start from the question "what does this context need to understand and decide?" rather than "how can everywhere use the same class?". When models accurately reflect each context's responsibilities and cross-boundary exchanges are explicitly designed, the system becomes easier to understand, changes propagate less, and business language becomes useful in daily work.

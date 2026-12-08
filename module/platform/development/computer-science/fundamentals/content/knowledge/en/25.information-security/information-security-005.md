@@ -1,129 +1,129 @@
-# Hàm băm mật mã, MAC, chữ ký số và các mục tiêu khác nhau
+# Cryptographic Hash Functions, MACs, Digital Signatures, and Their Different Goals
 
-Một hệ thống học tập cần xác minh rằng tệp bài giảng tải về không bị sửa, một webhook thật sự đến từ dịch vụ đã đăng ký và một chứng chỉ hoàn thành khóa học được ký bởi tổ chức phát hành. Cả ba tình huống đều liên quan đến mật mã học, nhưng **không nên dùng cùng một công cụ cho mọi mục tiêu**.
+A learning platform needs to verify that downloaded lecture files have not been tampered with, that an incoming webhook truly originates from a registered partner service, and that a course completion certificate was signed by the issuing organization. All three scenarios involve cryptography, yet **you should not use the exact same tool for all three goals**.
 
-**Hàm băm mật mã** tạo giá trị tóm tắt cố định hoặc có độ dài xác định từ dữ liệu, hỗ trợ phát hiện thay đổi khi giá trị băm kỳ vọng được lấy từ **nguồn đáng tin cậy**. **MAC (Message Authentication Code)** kiểm tra thông điệp bằng một **khóa bí mật chung**, giúp phát hiện sửa đổi và chứng minh thông điệp được tạo bởi một bên biết khóa. **Chữ ký số** sử dụng cơ chế khóa bất đối xứng: bên ký sở hữu **khóa riêng**, còn bên kiểm tra dùng **khóa công khai đáng tin cậy**. Chữ ký số tạo khả năng xác minh rộng rãi hơn MAC, nhưng cũng cần quản lý danh tính, khóa và phạm vi thông điệp được ký.
+A **cryptographic hash function** produces a fixed-length or parameterized digest from input bytes, detecting alterations whenever the expected hash comes from a **trusted source**. A **MAC (Message Authentication Code)** authenticates messages using a **shared secret key**, detecting tampering and proving the message came from a party holding that key. A **digital signature** relies on asymmetric keys: the signer holds a **private key**, while verifiers use a **trusted public key**. Signatures enable broader public verification than MACs, yet also demand identity governance, key lifecycle controls, and explicit signed message scopes.
 
-Vấn đề cốt lõi không phải công cụ nào tạo chuỗi ký tự “trông ngẫu nhiên” nhất. Vấn đề là phải xác định **mối đe dọa, mục tiêu bảo mật, ai giữ khóa, bên nào được phép kiểm chứng, và điều gì được coi là bằng chứng hợp lệ**.
+The central challenge is not finding whichever tool emits the "most random-looking" string. The challenge is defining **the threat model, security goal, who holds which keys, who is allowed to verify, and what counts as valid evidence**.
 
-Bài thuộc chương **An toàn thông tin** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung xây dựng nền tảng khoa học máy tính thông qua biểu diễn thông tin dưới dạng byte, logic và thuật toán, xác suất/độ phức tạp, cấu trúc dữ liệu, hệ điều hành, mạng, cơ sở dữ liệu và những ứng dụng thực tế. Các ví dụ sử dụng Python và giao thức minh họa; mọi khóa xuất hiện trong ví dụ là **dữ liệu giả**, không dùng làm khóa thực.
+This lesson belongs to the **Information Security** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. It builds foundational computer science understanding across byte representations, logic and algorithms, probability and complexity, data structures, operating systems, networks, databases, and practical applications. Examples use Python and illustrative protocols; every key shown in demos is **dummy sample material**, never for real use.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **tính toàn vẹn (integrity), xác thực nguồn gốc (authenticity), tính bí mật (confidentiality)** và khả năng quy trách nhiệm.
-2. Giải thích định nghĩa và tính chất của **cryptographic hash function**.
-3. Phân biệt **preimage resistance**, **second-preimage resistance** và **collision resistance**.
-4. Hiểu ước lượng độ khó \(2^n\) và hiệu ứng **birthday bound \(2^{n/2}\)** trong mô hình lý tưởng.
-5. Biết khi nào dùng **SHA-256, SHA-3, SHA-512, BLAKE2**, và vì sao **MD5/SHA-1** không còn thích hợp cho các mục đích yêu cầu chống va chạm.
-6. Phân biệt **checksum thông thường**, cryptographic hash và **keyed hash**.
-7. Giải thích tại sao hash của tệp từ cùng trang bị xâm nhập **không xác thực được nhà phát hành**.
-8. Hiểu **HMAC** và sự khác biệt giữa HMAC với việc ghép khóa rồi băm tùy tiện.
-9. Biết cách tạo và xác minh HMAC bằng **hashlib, hmac và compare_digest** của Python.
-10. Giải thích **shared-secret authentication**, giới hạn của MAC và vấn đề nhiều bên giữ cùng khóa.
-11. Thiết kế biện pháp chống **replay attacks** bằng nonce, timestamp, counter, sequence number hoặc operation ID.
-12. Biết cần xác thực **những byte nào**, thứ tự/cách chuẩn hóa header, body và request target.
-13. Giải thích chữ ký số với **private key, public key, signing và verification**.
-14. Phân biệt các họ chữ ký **Ed25519/EdDSA, ECDSA, RSA-PSS** và tác hại của dùng sai thuật toán hoặc randomness.
-15. Hiểu vai trò của **certificate, PKI, trust anchor và key rotation**.
-16. Phân biệt **chữ ký số, mã hóa bất đối xứng, mã hóa đối xứng và AEAD**.
-17. Hiểu việc băm mật khẩu cần **password hashing/KDF chuyên dụng** như Argon2id thay vì SHA-256 đơn giản.
-18. Phân tích các thiết kế có **manifest, Merkle tree, content address, artifact signing và authenticated updates**.
-19. Nhận diện các lỗi **key substitution, downgrade, canonicalization mismatch, algorithm confusion, timing leak và key reuse**.
-20. Áp dụng các cơ chế vào webhook, API, chứng nhận học tập, dữ liệu bền vững và phân phối phần mềm.
+1. Distinguish **integrity, authenticity, confidentiality**, and accountability/attribution.
+2. Explain the definition and core security properties of a **cryptographic hash function**.
+3. Distinguish **preimage resistance**, **second-preimage resistance**, and **collision resistance**.
+4. Understand the ideal \(2^n\) brute-force baseline and the **birthday bound \(2^{n/2}\)**.
+5. Know when to choose **SHA-256, SHA-3, SHA-512, BLAKE2**, and why **MD5/SHA-1** are unsuitable wherever collision resistance is needed.
+6. Distinguish **ordinary checksums**, cryptographic hashes, and **keyed hashes**.
+7. Explain why a file's hash hosted on the same compromised server **cannot authenticate the publisher**.
+8. Understand **HMAC** and how HMAC differs from ad-hoc key-plus-message concatenation before hashing.
+9. Create and verify HMACs using Python's `hashlib`, `hmac`, and `compare_digest`.
+10. Explain **shared-secret authentication**, MAC limits, and risks when too many parties share one key.
+11. Design anti-**replay attack** defenses via nonces, timestamps, counters, sequence numbers, or operation IDs.
+12. Determine **which bytes** to authenticate—headers, canonicalization order, body, and request target.
+13. Explain digital signatures via **private key, public key, signing, and verification**.
+14. Distinguish signature families **Ed25519/EdDSA, ECDSA, RSA-PSS** and the hazards of weak randomness or wrong schemes.
+15. Understand the role of **certificates, PKI, trust anchors, and key rotation**.
+16. Distinguish **digital signatures, asymmetric encryption, symmetric encryption, and AEAD**.
+17. Understand why password storage needs **dedicated password hashing/KDFs** such as Argon2id instead of plain SHA-256.
+18. Analyze architectures using **manifests, Merkle trees, content addressing, artifact signing, and authenticated updates**.
+19. Identify flaws such as **key substitution, downgrade, canonicalization mismatch, algorithm confusion, timing leaks, and key reuse**.
+20. Apply these mechanisms across webhooks, APIs, learning credentials, durable storage, and software distribution.
 
-## 2. Bốn mục tiêu bảo mật thường bị nhầm
+## 2. Four Frequently Confused Security Goals
 
-| Mục tiêu | Câu hỏi | Ví dụ |
+| Goal | Question | Example |
 | --- | --- | --- |
-| **Toàn vẹn** | Dữ liệu có bị thay đổi ngoài ý muốn không? | Tệp bài giảng bị sửa một byte |
-| **Xác thực nguồn gốc** | Dữ liệu có đến từ một bên được ủy quyền/biết khóa không? | Webhook từ đối tác hợp lệ |
-| **Bí mật** | Bên không được phép có đọc được nội dung không? | Điểm thi riêng tư |
-| **Chống chối bỏ/quy trách nhiệm** | Có đủ bằng chứng để gắn một hành động với chủ thể trong một mô hình pháp lý/vận hành không? | Tài liệu được ký bằng khóa thuộc tổ chức |
+| **Integrity** | Was data altered unexpectedly? | Lecture file modified by one byte |
+| **Authenticity** | Did data originate from an authorized key/party? | Webhook sent by a legitimate partner |
+| **Confidentiality** | Can unauthorized parties read the content? | Private exam grades |
+| **Non-repudiation / Accountability** | Is there sufficient evidence tying an action to a principal under a legal/operational model? | Document signed under an organizational key |
 
-### 2.1. Integrity không tự là authentication
+### 2.1. Integrity Is Not Automatically Authentication
 
-Nếu client có dữ liệu \(m\) và giá trị băm \(H(m)\), client có thể so sánh để phát hiện thay đổi **so với giá trị băm đã biết**. Nhưng nếu kẻ tấn công được sửa cả tệp lẫn hash mà client tin, phép so sánh vẫn qua.
+If a client obtains data \(m\) and hash \(H(m)\), comparing digests detects changes **relative to that expected hash**. However, if an attacker can replace both the file and the hash the client trusts, the check still passes.
 
-### 2.2. Authentication không tự là confidentiality
+### 2.2. Authentication Is Not Automatically Confidentiality
 
-Một HMAC hợp lệ có thể bảo vệ tính toàn vẹn/xác thực nguồn gốc nhưng **không giấu nội dung**. Một request ký số vẫn có thể được mọi người đọc nếu không được mã hóa.
+A valid HMAC protects integrity and source authenticity without **hiding message contents**. A digitally signed request remains readable by everyone unless encrypted separately.
 
-### 2.3. Chữ ký số không tự bảo đảm tính hợp pháp
+### 2.3. Digital Signatures Do Not Guarantee Business Truth or Legality Alone
 
-Chữ ký đúng về toán học chỉ chứng minh thông điệp đã được ký bởi khóa riêng tương ứng với khóa công khai kiểm tra. Muốn kết luận **tổ chức nào chịu trách nhiệm**, còn cần ràng buộc danh tính, chính sách tin cậy, kiểm soát khóa và bằng chứng bối cảnh.
+A mathematically valid signature proves only that the private key matching the verification public key signed those bytes. Attributing **organizational legal responsibility** still demands identity bindings, trust policies, key custody controls, and contextual evidence.
 
-### 2.4. Threat model quyết định giải pháp
+### 2.4. The Threat Model Drives the Choice
 
-Một tệp bị lỗi do truyền tải không cần cùng giải pháp như một thông điệp bị đối thủ chủ động giả mạo. Trước khi chọn thuật toán, cần xác định **đối thủ có thể đọc, sửa, thay thế, phát lại, trì hoãn hoặc kiểm soát khóa nào**.
+A file corrupted during download requires different controls from a message forged by an active adversary. Before selecting primitives, define **what an adversary can read, alter, substitute, replay, delay, or which keys they might compromise**.
 
-## 3. Từ thông tin tới chuỗi byte
+## 3. From Information to Byte Sequences
 
-Mật mã thao tác trên **byte sequences** theo định nghĩa thuật toán/giao thức. Chuỗi văn bản trong ứng dụng phải được mã hóa thành byte trước khi băm, MAC hoặc ký.
+Cryptographic algorithms operate on **byte sequences** defined by specs and protocols. Application strings must encode cleanly to bytes prior to hashing, MACing, or signing.
 
-Ví dụ Python:
+Python example:
 
 ~~~python
 message = "An toàn thông tin"
 raw = message.encode("utf-8")
 
 print(type(raw))       # <class 'bytes'>
-print(len(message))    # Số ký tự Unicode trong Python
-print(len(raw))        # Số byte UTF-8; có thể lớn hơn
+print(len(message))    # Number of Unicode code points in Python
+print(len(raw))        # Number of UTF-8 bytes; may be larger
 ~~~
 
-### 3.1. Cùng chữ hiển thị chưa chắc cùng byte
+### 3.1. Identical Visual Text Need Not Mean Identical Bytes
 
-Unicode có thể biểu diễn một số ký tự theo nhiều dạng mã hóa tương đương về hiển thị. Ngoài ra, newline LF và CRLF, khoảng trắng, chữ hoa/thường và thứ tự field JSON có thể khác nhau.
+Unicode can represent certain characters via multiple visually equivalent byte sequences. Differences in LF vs. CRLF newlines, whitespace, case, and JSON key order likewise shift raw bytes.
 
-### 3.2. Hàm băm không “hiểu ý nghĩa” thông điệp
+### 3.2. Hash Functions Do Not "Understand Semantics"
 
-Nếu hai văn bản mang cùng ý nghĩa nhưng byte khác nhau, kết quả hash thường khác. **Bảo vệ bytes** khác **bảo vệ ý nghĩa nghiệp vụ**.
+Two documents expressing identical business meaning with differing byte serializations normally yield different digests. **Protecting bytes** differs from **protecting business meaning**.
 
-### 3.3. Quy tắc biểu diễn là một phần hợp đồng
+### 3.3. Representation Rules Belong to the Contract
 
-Nếu bên gửi ký JSON và bên nhận parse/serialize lại trước khi kiểm tra, hai bên có thể đang tính chữ ký trên chuỗi byte khác nhau. Cần xác định rõ **ký bytes thô hay representation chuẩn hóa**.
+If a sender signs raw JSON and the receiver parses and re-serializes before verifying, both sides may verify different byte sequences. Explicitly specify whether signatures cover **raw wire bytes or a canonical representation**.
 
-### 3.4. Không băm một object Python trực tiếp theo hình thức tùy ý
+### 3.4. Never Hash Arbitrary Python Objects with Built-In `hash()`
 
-Hàm **hash()** built-in của Python được dùng cho hash table và không phải cryptographic hash ổn định cho giao thức bảo mật. Sử dụng **hashlib** và byte encoding đã quy định khi cần digest mật mã.
+Python's built-in `hash()` serves internal hash tables (with randomized seeds per run) and is not a stable cryptographic hash. Always use `hashlib` with explicitly defined byte encodings.
 
-## 4. Hàm băm mật mã là gì?
+## 4. What Is a Cryptographic Hash Function?
 
-Một hàm băm mật mã thường ánh xạ dữ liệu đầu vào có độ dài tùy ý sang một **digest** độ dài cố định (hoặc theo biến thể có tham số độ dài).
+A cryptographic hash maps arbitrary-length byte inputs to a fixed-size **digest** (or configurable output size in extendable-output variants).
 
-Ký hiệu:
+Notation:
 
 \[
 H:\{0,1\}^{*}\rightarrow\{0,1\}^{n}.
 \]
 
-Trong đó:
+where:
 
-- \(\{0,1\}^{*}\): mọi chuỗi bit hữu hạn.
-- \(n\): số bit của digest theo thuật toán/biến thể.
-- \(H(m)\): giá trị băm của thông điệp \(m\).
+- \(\{0,1\}^{*}\): all finite bit strings.
+- \(n\): digest length in bits.
+- \(H(m)\): digest of message \(m\).
 
-Ví dụ SHA-256 cho đầu ra **256 bit = 32 byte = 64 ký tự thập lục phân** khi biểu diễn hex.
+For instance, SHA-256 outputs **256 bits = 32 bytes = 64 hexadecimal characters** in hex notation.
 
 ### 4.1. Deterministic
 
-Với cùng thuật toán và **cùng byte đầu vào**, digest giống nhau.
+Given the same algorithm and **identical input bytes**, the digest is always identical.
 
-### 4.2. Avalanche effect
+### 4.2. Avalanche Effect
 
-Một thay đổi nhỏ ở đầu vào thường dẫn tới nhiều bit đầu ra đổi theo cách khó dự đoán. Đây là đặc tính thiết kế quan trọng, nhưng **không thay định nghĩa về chống preimage/collision**.
+Flipping a single input bit normally changes roughly half the output bits unpredictably. While valuable structurally, the avalanche effect **does not replace formal preimage or collision definitions**.
 
-### 4.3. Digest không phải bản nén có thể giải mã
+### 4.3. A Digest Is Not Compressed Reversible Data
 
-Hash thông thường là phép ánh xạ nhiều-đến-một. Không có thuật toán “giải mã SHA-256” để khôi phục tùy ý toàn bộ message từ 256 bit.
+Hashing is a many-to-one mapping. No general algorithm can "decrypt SHA-256" back into arbitrary messages from 256 bits.
 
-### 4.4. Va chạm bắt buộc tồn tại
+### 4.4. Collisions Mathematically Exist
 
-Vì số đầu vào vô hạn nhưng chỉ có \(2^n\) đầu ra, theo nguyên lý chuồng bồ câu chắc chắn có \(m_1 \ne m_2\) mà \(H(m_1)=H(m_2)\). Điều quan trọng là **khó tìm va chạm có ích về mặt tính toán** với một thuật toán an toàn.
+Because possible inputs are infinite while outputs number \(2^n\), by the pigeonhole principle there exist \(m_1 \ne m_2\) with \(H(m_1)=H(m_2)\). Security demands that **finding useful collisions be computationally infeasible** for vetted algorithms.
 
-## 5. Ví dụ SHA-256 bằng Python tiêu chuẩn
+## 5. Standard Python SHA-256 Example
 
 ~~~python
 import hashlib
@@ -137,14 +137,14 @@ print("Hex characters:", len(hex_digest)) # 64
 print("Digest:", hex_digest)
 ~~~
 
-### 5.1. digest và hexdigest
+### 5.1. `digest` vs. `hexdigest`
 
-- **digest():** trả bytes thực, phù hợp truyền vào các thuật toán khác.
-- **hexdigest():** trả biểu diễn văn bản hex của cùng digest, tiện lưu/log/hiển thị.
+- **`digest()`:** returns raw bytes suitable for passing into downstream protocols or MACs.
+- **`hexdigest()`:** returns lowercase hex string encoding of the same digest, handy for display/storage.
 
-Hex **không tăng độ dài bảo mật**; mỗi byte được biểu diễn bằng hai ký tự.
+Hex formatting **adds zero cryptographic strength**; each byte simply expands into two ASCII hex characters.
 
-### 5.2. Input phải là bytes
+### 5.2. Inputs Must Be Bytes
 
 ~~~python
 import hashlib
@@ -154,199 +154,199 @@ result = hashlib.sha256(name.encode("utf-8")).hexdigest()
 print(result)
 ~~~
 
-### 5.3. Không nên hardcode một digest tự đoán
+### 5.3. Never Hardcode Guessed Digests
 
-Ví dụ chỉ hướng dẫn cách tính; người học chạy chương trình để nhận digest thực tế. Không tự viết chuỗi hex giả rồi tuyên bố là kết quả SHA-256 đúng.
+Examples illustrate computation steps; learners run code locally to obtain exact digests rather than inventing dummy hex strings and claiming they match SHA-256 outputs.
 
-### 5.4. SHA-256 không tự che nội dung
+### 5.4. SHA-256 Does Not Hide Low-Entropy Content
 
-Nếu message có entropy thấp, đối thủ có thể thử các message dự đoán được rồi so hash. Vì vậy **băm không thay mã hóa** khi dữ liệu cần giữ bí mật.
+If a message has low entropy, attackers can hash candidate guesses and compare digests. Thus **hashing never replaces encryption** when confidentiality is required.
 
-## 6. Preimage resistance: khó đảo ngược
+## 6. Preimage Resistance: Hard to Invert
 
-**Preimage resistance** đặt bài toán: biết một digest \(y\), khó tìm được một đầu vào \(m\) sao cho:
+**Preimage resistance** states: given digest \(y\), it is computationally infeasible to find any input \(m\) such that:
 
 \[
 H(m)=y.
 \]
 
-Với hàm băm lý tưởng n bit và mục tiêu ngẫu nhiên phù hợp, chi phí brute-force điển hình cỡ \(2^n\) lần thử.
+For an ideal \(n\)-bit hash and random high-entropy target, brute force costs around \(2^n\) evaluations.
 
-### 6.1. Tại sao gọi là chống tìm tiền ảnh?
+### 6.1. Why "Preimage"?
 
-Kẻ tấn công nhìn thấy hash nhưng muốn tìm một thông điệp tạo ra hash đó. Với SHA-256 và đầu vào có entropy cao, bài toán này khó ở mức tính toán thực tế hiện biết.
+An attacker sees only the hash output and tries finding an input that maps to it. With SHA-256 and high-entropy inputs, inverting directly remains infeasible under current knowledge.
 
-### 6.2. Không đồng nghĩa mọi bí mật sau hash đều an toàn
+### 6.2. Not All Hashed Secrets Are Safe
 
-Mật khẩu **123456** có không gian đoán rất nhỏ. Kẻ tấn công không cần “đảo ngược hàm SHA-256”; họ chỉ băm các mật khẩu phổ biến rồi so sánh.
+Password `"123456"` comes from a tiny search space. Attackers don't "invert SHA-256"—they simply hash common candidate passwords and look up matches.
 
-### 6.3. Phụ thuộc phân phối đầu vào
+### 6.3. Security Depends on Input Distribution
 
-Bảo mật của một giá trị hash gắn với **độ khó tìm đầu vào có thể chấp nhận**, không chỉ n-bit digest. Đó là lý do mật khẩu cần password hashing chuyên dụng và chính sách chống đoán.
+Secrecy of a hashed input hinges on **how hard it is to guess acceptable inputs**, not solely on digest bit length \(n\). That is why passwords demand specialized password hashing and rate limits.
 
-## 7. Second-preimage resistance: khó tìm thông điệp khác cho một thông điệp đã chọn
+## 7. Second-Preimage Resistance: Hard to Forge a Twin for a Given Input
 
-Biết trước một thông điệp cụ thể \(m_1\), đối thủ tìm:
+Given a specific fixed message \(m_1\), an adversary seeks:
 
 \[
-m_2\ne m_1 \quad\text{sao cho}\quad H(m_2)=H(m_1).
+m_2\ne m_1 \quad\text{such that}\quad H(m_2)=H(m_1).
 \]
 
-Đây là **second-preimage attack**.
+This is a **second-preimage attack**.
 
-### 7.1. Khác collision attack
+### 7.1. Differs from General Collision Attacks
 
-Với second preimage, \(m_1\) đã được ấn định. Đối thủ không tự chọn cả hai thông điệp như trong bài toán tìm va chạm tổng quát.
+In second-preimage resistance, \(m_1\) is fixed ahead of time; the attacker cannot craft both inputs freely.
 
-### 7.2. Mô hình n-bit lý tưởng
+### 7.2. Ideal \(n\)-Bit Baseline
 
-Đối với một mục tiêu cố định và điều kiện thông thường, chi phí cỡ \(2^n\) trong mô hình lý tưởng. Các cấu trúc hash thực và thông điệp đặc biệt dài có thể có phân tích tinh tế hơn; không xem ước lượng này là định lý áp cho mọi thiết kế.
+For fixed targets under standard conditions, cost scales around \(2^n\) ideally (though long-message structural subtleties exist in Merkle–Damgård hashes, so avoid treating simple bounds as theorems across every construction).
 
-### 7.3. Ứng dụng
+### 7.3. Practical Use Case
 
-Nếu một bản phát hành phần mềm đã có digest được xác thực, kẻ tấn công muốn tạo tệp khác có cùng digest ấy. Khả năng chống second preimage giúp bảo vệ tình huống này, **miễn digest gốc thật sự đáng tin**.
+Once a software release digest is legitimately published and verified, second-preimage resistance protects against replacing the release file with another file sharing that exact digest—**provided the expected digest itself came from a trusted channel**.
 
-## 8. Collision resistance: khó tìm hai thông điệp cùng digest
+## 8. Collision Resistance: Hard to Find Any Two Inputs Sharing a Digest
 
-Bài toán tìm va chạm cho phép đối thủ tự chọn cả hai thông điệp:
+In a **collision attack**, the adversary freely chooses both inputs:
 
 \[
 m_1\ne m_2,\qquad H(m_1)=H(m_2).
 \]
 
-### 8.1. Birthday bound
+### 8.1. The Birthday Bound
 
-Với đầu ra n bit giống phân phối ngẫu nhiên lý tưởng, tìm collision có độ phức tạp khoảng:
+For an ideal \(n\)-bit hash output, finding any collision scales roughly as:
 
 \[
 O(2^{n/2}).
 \]
 
-Điều này thấp hơn nhiều so với \(2^n\) của preimage brute-force.
+This is vastly smaller than the \(2^n\) cost of brute-forcing a preimage.
 
-### 8.2. Ví dụ với n=256
+### 8.2. Example for \(n=256\)
 
-Một hash lý tưởng 256 bit có mức công sức collision khoảng \(2^{128}\) phép thử, không phải \(2^{256}\). Đây là **ước lượng độ mạnh collision**, không phải số lần chạy bảo đảm thành công ở mọi thuật toán/đối thủ.
+An ideal 256-bit hash yields roughly \(2^{128}\) collision work—not \(2^{256}\). This represents an **ideal collision-strength estimate**, not a fixed runtime guaranteed across every implementation or adversary.
 
-### 8.3. Vì sao quan trọng khi ký hash?
+### 8.3. Why It Matters When Signing Hashes
 
-Nhiều cơ chế chữ ký ký digest hoặc dùng hash nội bộ. Nếu đối thủ tạo được **hai tài liệu khác nghĩa nhưng cùng digest**, họ có thể tìm cách làm bên ký ký một tài liệu vô hại rồi tái sử dụng chữ ký cho tài liệu độc hại trong một số thiết kế.
+Signature schemes typically sign a digest internally. If attackers manufacture **two conflicting documents sharing one digest**, they can trick a signer into signing the benign document and substitute the harmful one sharing the signature.
 
-### 8.4. Hash có va chạm không đồng nghĩa mọi use case vỡ ngay
+### 8.4. Weakened Collision Resistance Does Not Break Every Non-Security Use Identically
 
-Mức rủi ro còn phụ thuộc cách dùng hash, khả năng tạo collision được kiểm soát và mô hình đe dọa. Tuy vậy **MD5 và SHA-1 không nên dùng khi cần collision resistance hiện đại**.
+Actual exposure depends on usage, chosen-prefix control, and threat model. Still, **never use MD5 or SHA-1 whenever modern collision resistance is needed**.
 
-## 9. Tổng hợp ba tính chất bảo mật
+## 9. Summary of the Three Security Properties
 
-| Tính chất | Đối thủ biết/chọn gì? | Mục tiêu | Chi phí lý tưởng n-bit |
+| Property | What Adversary Knows / Chooses | Objective | Ideal \(n\)-Bit Cost |
 | --- | --- | --- | --- |
-| **Preimage** | Digest mục tiêu | Tìm message cho digest | Cỡ \(2^n\) |
-| **Second preimage** | Message cố định \(m_1\) | Tìm message khác cùng digest | Cỡ \(2^n\) trong mô hình cơ bản |
-| **Collision** | Tự chọn cả hai message | Tìm cặp cùng digest | Cỡ \(2^{n/2}\) |
+| **Preimage** | Target digest | Find any message matching digest | \(\approx 2^n\) |
+| **Second preimage** | Fixed message \(m_1\) | Find distinct \(m_2\) matching \(H(m_1)\) | \(\approx 2^n\) baseline |
+| **Collision** | Freely picks both messages | Find any colliding pair | \(\approx 2^{n/2}\) |
 
-### 9.1. Không lấy số ký tự hex làm bit bảo mật
+### 9.1. Never Count Hex Characters as Security Bits
 
-SHA-256 tạo 64 hex chars nhưng digest vẫn là **256 bit**, với collision bound khoảng 128 bit trong mô hình lý tưởng.
+SHA-256 outputs 64 hex characters, yet its digest stays **256 bits**, offering roughly **128-bit collision strength** ideally.
 
-### 9.2. Không so độ dài mà bỏ thuật toán
+### 9.2. Length Does Not Excuse a Broken Algorithm
 
-Một digest dài không bù được thiết kế hash có điểm yếu nghiêm trọng hoặc bị triển khai sai.
+A long digest cannot rescue a flawed hash construction or buggy implementation.
 
-### 9.3. Hash output không chứng minh tính ngẫu nhiên tuyệt đối
+### 9.3. Uniform Output Does Not Prove Collision Security
 
-Avalanche và phân phối output tốt không tự chứng minh tính chống collision dưới mọi mô hình tấn công. Lựa chọn cần dựa trên **thuật toán đã được phân tích và tiêu chuẩn hóa**.
+Good avalanche behavior alone does not prove collision security against adversaries. Choose **vetted, standardized cryptographic hash families**.
 
-## 10. Hash thường gặp và cách chọn
+## 10. Common Hash Algorithms and How to Choose
 
-| Thuật toán/họ | Độ dài kết quả phổ biến | Điểm cần nhớ |
+| Algorithm / Family | Typical Output Sizes | Key Notes |
 | --- | --- | --- |
-| **SHA-256** | 256 bit | Lựa chọn chuẩn, phổ biến cho digest dữ liệu |
-| **SHA-512** | 512 bit | Thuộc họ SHA-2, khác cấu trúc từ SHA-256 |
-| **SHA-384** | 384 bit | Biến thể thuộc SHA-2 |
-| **SHA3-256** | 256 bit | Thuộc họ SHA-3/Keccak, cấu trúc khác SHA-2 |
-| **SHAKE128/SHAKE256** | Đầu ra biến độ dài | XOF, cần xác định output length và mục tiêu |
-| **BLAKE2b/BLAKE2s** | Nhiều độ dài cấu hình | Hash hiện đại, có keyed mode phù hợp |
-| **MD5** | 128 bit | Không còn thích hợp cho yêu cầu chống va chạm |
-| **SHA-1** | 160 bit | Có tấn công collision thực tế; tránh cho chữ ký/digest bảo mật mới |
+| **SHA-256** | 256 bits | Widely adopted default for general data digests |
+| **SHA-512** | 512 bits | SHA-2 family; different block/word parameters from SHA-256 |
+| **SHA-384** | 384 bits | Truncated variant of SHA-512 in SHA-2 |
+| **SHA3-256** | 256 bits | SHA-3 / Keccak sponge design, structurally independent from SHA-2 |
+| **SHAKE128 / SHAKE256** | Variable output length | XOF requiring explicit output-length and goal design |
+| **BLAKE2b / BLAKE2s** | Configurable sizes | Modern fast hash with built-in keyed mode |
+| **MD5** | 128 bits | Broken for collision resistance; avoid in security |
+| **SHA-1** | 160 bits | Practical collision attacks demonstrated; avoid for new security digests/signatures |
 
-### 10.1. Vì sao không dùng MD5 để chứng thực phần mềm?
+### 10.1. Why Never Use MD5 for Software Integrity?
 
-Có các kỹ thuật tạo collision có chủ đích cho MD5. Khi adversary được chuẩn bị các đầu vào, MD5 không cung cấp collision resistance phù hợp cho việc ký/chứng thực hiện đại.
+Practical chosen-prefix collision tools exist for MD5. Against prepared inputs, MD5 fails modern signature and release verification needs.
 
-### 10.2. SHA-1 và hệ thống cũ
+### 10.2. SHA-1 in Legacy Systems
 
-Một số hệ thống còn dùng SHA-1 cho mục tiêu không liên quan bảo mật hoặc tương thích cũ. Điều đó **không phải khuyến nghị dùng SHA-1 trong thiết kế mới có adversary**.
+Some legacy tools still use SHA-1 in non-adversarial or compatibility paths. That **is never a reason to adopt SHA-1 in new adversarial threat models**.
 
-### 10.3. SHA-256 và SHA3-256 không cùng digest
+### 10.3. SHA-256 and SHA3-256 Output Different Digests
 
-Cùng message nhưng hai thuật toán khác nhau tạo kết quả khác nhau. Giao thức phải chỉ rõ **algorithm identifier**, không chỉ ghi “hash 256 bit”.
+Identical bytes hashed under SHA-256 vs. SHA3-256 produce distinct digests. Always specify an explicit **algorithm identifier**, never merely "256-bit hash."
 
-### 10.4. Không tự chế biến thể bằng cách cắt digest tùy tiện
+### 10.4. Never Arbitrarily Truncate Digests
 
-Truncation có thể được dùng trong giao thức đã phân tích, nhưng nó làm giảm collision/preimage margin. Chọn độ dài/tag theo tiêu chuẩn và threat model, không tùy tiện cắt đến vài byte cho tiện.
+Protocol-standardized truncations exist carefully analyzed, yet cutting digests shrinks collision and preimage margins. Pick sizes per standard and threat model rather than slicing bytes casually.
 
-## 11. Checksum, CRC và cryptographic hash khác nhau
+## 11. Checksums, CRCs, and Cryptographic Hashes Differ
 
-Các checksum như **CRC32** hữu ích trong phát hiện lỗi dữ liệu tình cờ ở nhiều tầng truyền/lưu trữ.
+Checksums such as **CRC32** excel at catching accidental noise in storage and transmission.
 
-| Công cụ | Mục tiêu chính | Chống đối thủ chủ động? |
+| Tool | Primary Purpose | Resists Active Adversary? |
 | --- | --- | --- |
-| **Checksum đơn giản** | Phát hiện lỗi không cố ý | Không được thiết kế cho adversary |
-| **CRC** | Phát hiện nhiều dạng lỗi truyền dẫn theo đa thức | Không dùng thay MAC |
-| **Cryptographic hash** | Digest chống tiền ảnh/va chạm theo giả định | Có đặc tính mật mã, nhưng không xác thực nguồn một mình |
-| **MAC** | Toàn vẹn + xác thực khi chia sẻ khóa | Có, trong phạm vi khóa và mô hình |
-| **Chữ ký số** | Toàn vẹn + xác thực qua khóa công khai được tin cậy | Có, trong phạm vi khóa/trust model |
+| **Simple checksum** | Detect accidental errors | Not designed for adversaries |
+| **CRC** | Catch common bit-burst transmission errors | Never replace MACs |
+| **Cryptographic hash** | Preimage/collision-resistant digest under assumptions | Cryptographic properties, yet does not authenticate origin alone |
+| **MAC** | Integrity + origin authentication with shared secret | Yes, within shared-key scope |
+| **Digital signature** | Integrity + origin authentication via trusted public keys | Yes, within key/trust scope |
 
-### 11.1. CRC vẫn rất hữu ích
+### 11.1. CRCs Remain Very Useful
 
-Ổ lưu trữ, định dạng file và giao thức có thể dùng CRC để phát hiện lỗi bit nhanh. Vấn đề chỉ xuất hiện khi **dùng CRC như chữ ký chống sửa đổi ác ý**.
+Disk formats, archives, and network frames rely on CRCs for fast bit-error checks. Trouble arises only when **treating CRCs as tamper-proof security tags**.
 
-### 11.2. Hash không biến thành MAC vì dài hơn
+### 11.2. Longer Unkeyed Hashes Never Turn Into MACs
 
-SHA-512 không cần khóa; một đối thủ sửa được dữ liệu thường cũng tính được SHA-512 của dữ liệu mới.
+SHA-512 uses no secret key; an attacker altering data can trivially recompute SHA-512 over their altered version.
 
-### 11.3. Kết hợp đúng lớp
+### 11.3. Layer Mechanisms Properly
 
-Một file download có thể dùng checksum để kiểm tra lỗi tải; một **manifest được ký** có thể xác thực rằng digest kỳ vọng được nhà phát hành có thẩm quyền công bố.
+Downloads may check CRCs for transport errors while checking a **signed manifest** to verify expected cryptographic digests came from the authentic publisher.
 
-## 12. Vì sao hash của tệp phải đến từ nguồn đáng tin?
+## 12. Why Expected File Hashes Must Come from a Trusted Source
 
-Giả sử người dùng tải:
+Suppose a user downloads both:
 
 ~~~text
 lesson.zip
 lesson.zip.sha256
 ~~~
 
-từ cùng một máy chủ đã bị chiếm quyền. Đối thủ có thể thay **cả ZIP lẫn tệp SHA-256**, khiến phép so sánh khớp mà nội dung vẫn độc hại.
+from the same compromised mirror. An attacker can swap **both the ZIP and the `.sha256` file**, passing digest comparison while delivering tampered software.
 
 ~~~mermaid
 flowchart TD
-    D["Tải dữ liệu"] --> H["Tính SHA-256 dữ liệu"]
-    T["Giá trị hash kỳ vọng"] --> TRUST{"Nguồn giá trị hash có xác thực?"}
-    H --> CMP["So sánh digest"]
+    D["Download data"] --> H["Compute SHA-256 of data"]
+    T["Expected hash value"] --> TRUST{"Is hash source authenticated?"}
+    H --> CMP["Compare digests"]
     TRUST --> CMP
-    CMP --> EQ{"Digest bằng nhau?"}
-    EQ -->|Không| FAIL["Phát hiện sai khác"]
-    EQ -->|Có + digest đáng tin| PASS["Toàn vẹn so với bản kỳ vọng"]
-    EQ -->|Có + digest không tin| UNCERTAIN["Chưa xác thực nguồn phát hành"]
+    CMP --> EQ{"Digests match?"}
+    EQ -->|No| FAIL["Mismatch detected"]
+    EQ -->|Yes + trusted digest| PASS["Integrity verified against expected release"]
+    EQ -->|Yes + untrusted digest| UNCERTAIN["Publisher authenticity unproven"]
 ~~~
 
-### 12.1. Hash làm tốt việc gì?
+### 12.1. What Hashing Does Well
 
-Nếu digest được cung cấp qua **kênh xác thực độc lập** hoặc qua manifest được ký đúng cách, hash có thể phát hiện tệp bị sửa.
+When the expected digest comes via an **independently authenticated channel** or a properly signed manifest, hashing reliably detects altered bytes.
 
-### 12.2. HTTPS giải quyết điều gì?
+### 12.2. What HTTPS Solves
 
-HTTPS giúp xác thực kết nối tới hostname theo chính sách TLS và bảo vệ byte trên đoạn đó. Nhưng nếu tài khoản phát hành hoặc server gốc bị xâm nhập, HTTPS **không tự chứng minh nội dung vẫn là bản được tổ chức phê duyệt**.
+HTTPS authenticates the TLS endpoint hostname and protects wire bytes on that leg. Yet if the origin host or publisher account was breached, HTTPS **does not prove the hosted files represent an approved release**.
 
-### 12.3. Chữ ký manifest
+### 12.3. Signed Manifests
 
-Một tổ chức có thể ký metadata chứa tên file, digest, phiên bản, thời hạn và phạm vi sản phẩm. Client kiểm tra chữ ký bằng **khóa công khai đáng tin** rồi mới tin digest tệp.
+Organizations sign release metadata bundling filename, digest, version, expiration, and scope. Clients verify the signature with a **trusted public key** before trusting file digests.
 
-## 13. Băm tệp lớn theo streaming
+## 13. Streaming Hashes for Large Files
 
-Không cần đọc toàn bộ một tệp lớn vào RAM chỉ để tính SHA-256.
+Never read multi-gigabyte files entirely into RAM just to compute SHA-256.
 
 ~~~python
 from pathlib import Path
@@ -362,63 +362,63 @@ def sha256_file(path: Path) -> str:
             digest.update(chunk)
     return digest.hexdigest()
 
-# Ví dụ dùng đường dẫn do người học cung cấp:
+# Example with a caller-specified safe local path:
 # print(sha256_file(Path("lesson.zip")))
 ~~~
 
-### 13.1. Tại sao chunking không đổi digest?
+### 13.1. Why Does Chunking Yield the Exact Same Digest?
 
-Các thuật toán hash streaming được thiết kế để xử lý **chuỗi byte nối tiếp**. Với cùng tổng byte, nhiều lần **update** tạo kết quả như băm toàn bộ byte một lần theo API.
+Streaming hash APIs maintain internal compression state across contiguous bytes. Calling `update()` iteratively yields the identical digest as hashing the full byte stream at once.
 
-### 13.2. Độ phức tạp
+### 13.2. Complexity
 
-Với n byte đầu vào, việc tính hash thường phải đọc/xử lý O(n) byte. Streaming giúp giảm **bộ nhớ làm việc bổ sung** về O(kích thước chunk + state của hash), không xóa chi phí đọc dữ liệu.
+For \(n\) input bytes, hashing takes \(O(n)\) time reading all bytes. Streaming lowers **extra working memory** to \(O(\text{chunk size} + \text{hash state})\), without eliminating read I/O cost.
 
-### 13.3. Check sau khi ghi ra nơi dùng
+### 13.3. Guard Against Post-Check Modification
 
-Nếu file có thể thay đổi sau khi băm nhưng trước khi mở để chạy, có rủi ro **time-of-check to time-of-use**. Cần bảo vệ đường dẫn, quyền sửa và cơ chế atomic rename/immutable storage tùy hệ thống.
+If files can change between hashing and execution, **TOCTOU (time-of-check to time-of-use)** risks appear. Secure directory permissions, use atomic renames, or hash verified immutable copies.
 
-### 13.4. Không thực thi file chỉ vì hash tự tính trùng với hash đi kèm
+### 13.4. Never Execute Code Merely Because a Self-Computed Checksum Matched an Adjacent Hash
 
-Luôn xét **nguồn tin cậy của digest** trước khi dùng checksum để ra quyết định bảo mật.
+Always verify the **trust source of the expected digest** before making trust decisions.
 
-## 14. Băm mật khẩu không phải SHA-256 thông thường
+## 14. Password Hashing Is Not Plain SHA-256
 
-Mật khẩu của người dùng thường có **entropy thấp hơn nhiều** so với khóa ngẫu nhiên 256 bit. Nếu hệ thống lưu:
+User passwords hold **far lower entropy** than random 256-bit keys. Storing:
 
 ~~~text
 SHA256(password)
 ~~~
 
-thì người đánh cắp database có thể thử rất nhiều mật khẩu phổ biến và so sánh digest với tốc độ cao.
+lets anyone stealing the DB test vast password lists against stolen hashes at high speed.
 
-### 14.1. Password hashing/KDF chuyên dụng
+### 14.1. Purpose-Built Password Hashing / KDFs
 
-Đối với lưu xác thực mật khẩu, nên dùng một cơ chế **password hashing** được thiết kế để làm đoán mật khẩu tốn tài nguyên, chẳng hạn **Argon2id** với tham số phù hợp. Các lựa chọn tương thích như scrypt/bcrypt/PBKDF2 cần được cân nhắc theo hoàn cảnh và tiêu chuẩn hệ thống.
+Use a dedicated **password hashing** algorithm engineered to make offline guessing expensive—such as **Argon2id** with tuned cost settings (or approved scrypt/bcrypt/PBKDF2 per system rules).
 
-### 14.2. Salt
+### 14.2. Salts
 
-Salt là giá trị **ngẫu nhiên riêng cho từng mật khẩu** được đưa vào password hashing:
+A salt is a **unique random value per password record** fed into password hashing:
 
-- Ngăn hai mật khẩu giống nhau nhất thiết có cùng bản ghi hash.
-- Làm các bảng đoán sẵn khó tái sử dụng hàng loạt.
-- Không nhất thiết phải bí mật.
+- Ensures identical passwords yield different stored hashes.
+- Thwarts bulk precomputed rainbow/lookup tables.
+- Does not need to be secret.
 
-### 14.3. Pepper
+### 14.3. Peppers
 
-Pepper là một bí mật bổ sung được quản lý **ngoài database mật khẩu** khi kiến trúc chọn dùng nó, ví dụ trong hệ thống quản lý khóa. Pepper không thay salt hoặc password hashing có chi phí phù hợp.
+A pepper is an optional secret kept **outside the password database** (e.g., in KMS/secret vault). Peppers complement—never replace—unique salts and slow password KDFs.
 
-### 14.4. Vì sao không dùng HMAC thay toàn bộ password KDF?
+### 14.4. Why Not Replace Password KDFs with HMAC?
 
-HMAC là MAC nhanh được thiết kế xác thực thông điệp bằng khóa bí mật, **không có mục tiêu làm chậm việc thử hàng triệu mật khẩu yếu**. Nó không tự thay thế Argon2id.
+HMAC is a fast MAC meant for message authentication, **not slowing down millions of guesses against weak passwords**. It never substitutes for Argon2id.
 
-### 14.5. Thông điệp thực tế
+### 14.5. Core Distinction
 
-**Hash bảo mật dữ liệu và password hashing là hai bài toán khác nhau**: cùng dùng các thành phần mật mã nhưng có threat model và tham số bảo vệ riêng.
+**Data integrity hashing and password hashing address completely different problems**, even though both invoke cryptographic primitives.
 
-## 15. Hash không có khóa và hiểm họa giả mạo thông điệp
+## 15. Unkeyed Hashes and Message Forgery
 
-Một thiết kế API sai:
+Broken API design:
 
 ~~~text
 Request:
@@ -426,99 +426,99 @@ Request:
   digest = SHA256(body)
 ~~~
 
-Server tính lại SHA-256(body) rồi so sánh. Nếu attacker thay body thành courseId=99, họ chỉ việc tính **SHA256(body mới)** và gửi digest mới.
+The server recomputes `SHA256(body)` and compares. Changing `courseId=99`, an attacker simply computes **`SHA256(new body)`** and updates the digest field.
 
-### 15.1. Điều gì thiếu?
+### 15.1. What Is Missing?
 
-Không có **bí mật hoặc trust anchor** để phân biệt dữ liệu thật từ bên được ủy quyền với dữ liệu đối thủ tự tạo.
+There is no **secret or trust anchor** distinguishing authorized senders from attackers who control both payload and digest.
 
-### 15.2. Công cụ phù hợp
+### 15.2. Appropriate Choices
 
-- Nếu hai hệ thống có thể giữ một **khóa bí mật chung**: dùng MAC, thường HMAC.
-- Nếu nhiều bên phải kiểm chứng mà không được biết khóa ký: dùng chữ ký số với public key đã xác thực.
-- Nếu nội dung cần giữ bí mật khi truyền: dùng TLS/AEAD hoặc cơ chế mã hóa phù hợp.
+- Two systems sharing a **secret key**: use a MAC, typically HMAC.
+- Many verifiers lacking signing authority: use digital signatures with authenticated public keys.
+- Secrecy in transit/payloads: use TLS, AEAD, or suitable encryption.
 
-### 15.3. Chống sửa dữ liệu không chỉ là “hai digest giống nhau”
+### 15.3. Tamper Protection Requires More Than Matching Digests
 
-Nếu cả digest kỳ vọng và thông điệp đều do một nguồn không đáng tin cung cấp, equality check không cung cấp xác thực nguồn.
+Equality checks prove zero origin authenticity when untrusted senders supply both data and expected hash.
 
 ## 16. MAC: Message Authentication Code
 
-**MAC** là thuật toán có khóa tạo ra một tag từ thông điệp:
+A **MAC** is a keyed algorithm producing a tag from a secret key and message:
 
 \[
 t = \operatorname{MAC}_K(m).
 \]
 
-Bên nhận biết khóa bí mật K kiểm tra:
+A receiver holding shared key \(K\) verifies:
 
 \[
 \operatorname{Verify}_K(m,t)\in\{\text{accept},\text{reject}\}.
 \]
 
-### 16.1. Mục tiêu bảo vệ
+### 16.1. Protection Goal
 
-Nếu kẻ tấn công **không biết khóa**, họ không nên có khả năng tạo tag hợp lệ cho một thông điệp mới trong mô hình bảo mật tương ứng.
+Under standard security models, an adversary **lacking \(K\)** cannot forge a valid tag for a new message.
 
-### 16.2. Chia sẻ khóa tạo giới hạn về tác giả
+### 16.2. Key Sharing Limits Author Attribution
 
-Nếu A và B đều biết cùng K, về mặt mật mã **cả A lẫn B có thể tạo MAC hợp lệ**. Người thứ ba nhìn thấy MAC không thể chứng minh chỉ A mới có thể tạo nó.
+Because both A and B hold \(K\), cryptographically **either A or B can generate valid MACs**. A MAC never proves to a third party that strictly A produced the message.
 
-### 16.3. MAC không mã hóa dữ liệu
+### 16.3. MACs Do Not Encrypt Payloads
 
 ~~~text
 message:  "userId=42&role=student"
 tag:      MAC_K(message)
 ~~~
 
-Người chặn đường có thể đọc message nếu giao thức không mã hóa, dù không sửa được nó thành message mới có tag hợp lệ mà không biết khóa.
+Eavesdroppers read plaintext messages freely when protocols omit encryption, even though they cannot forge modified messages without \(K\).
 
-### 16.4. MAC phải xác thực chính xác phạm vi message
+### 16.4. Bind the Exact Message Scope
 
-Nếu body được MAC nhưng **method, path hoặc timestamp không được bao phủ**, đối thủ có thể tái sử dụng body/tag trong một ngữ cảnh khác nếu server không kiểm soát.
+If a MAC covers only the body while omitting **HTTP method, path, or timestamp**, attackers may replay or shift the signed body across contexts unless the server checks scope.
 
-## 17. HMAC: MAC xây từ hàm băm
+## 17. HMAC: Building a MAC Safely from Hash Functions
 
-**HMAC (Hash-based Message Authentication Code)** là một cấu trúc MAC chuẩn được thiết kế từ hash function và khóa bí mật, thay vì ghép chuỗi khóa với thông điệp một cách tùy tiện.
+**HMAC (Hash-based Message Authentication Code)** is a standardized construction combining a hash function with a secret key—avoiding ad-hoc concatenation hazards.
 
-Với một hash H thích hợp:
+For hash \(H\):
 
 \[
 \operatorname{HMAC}_K(m)
 =H\big((K'\oplus opad)\,\|\,H((K'\oplus ipad)\,\|\,m)\big).
 \]
 
-Trong đó:
+where:
 
-- \(K'\) là khóa đã chuẩn hóa về độ dài block theo cấu trúc HMAC.
-- \(ipad\), \(opad\) là những hằng pad đã định nghĩa.
-- \(\|\) là phép nối chuỗi byte.
-- \(\oplus\) là XOR trên bytes.
+- \(K'\) is the key padded/hashed to block size per HMAC spec.
+- \(ipad\), \(opad\) are fixed constant byte pads.
+- \(\|\) denotes byte concatenation.
+- \(\oplus\) denotes bitwise XOR.
 
-### 17.1. Vì sao có inner và outer hash?
+### 17.1. Why Nest Inner and Outer Hashes?
 
-Cấu trúc này được thiết kế và phân tích để tạo MAC an toàn trong các giả định mật mã phù hợp, xử lý những vấn đề có thể xuất hiện khi **tự ghép key và message**.
+HMAC's double-hash construction neutralizes **length-extension** and structural weaknesses encountered when naively concatenating keys and messages.
 
 ### 17.2. HMAC-SHA256
 
-Đây là cách dùng HMAC với SHA-256 làm hash primitive. Tag đầy đủ dài **32 byte**, dù giao thức có thể định nghĩa truncation với độ dài đủ an toàn.
+Applies HMAC with SHA-256, outputting a **32-byte** tag (though protocols occasionally define bounded safe truncation).
 
-### 17.3. Không triển khai HMAC bằng tay
+### 17.3. Never Hand-Roll HMAC
 
-Công thức để hiểu cấu trúc, **không phải chỉ dẫn viết lại bằng các phép XOR tự cài**. Sử dụng thư viện chuẩn, tránh bug ở padding, độ dài key và so sánh tag.
+Understand the formula conceptually—**never reimplement XOR padding manually**. Use standard libraries to avoid padding, key-length, and timing flaws.
 
-### 17.4. Hash mạnh không thay việc bảo vệ khóa
+### 17.4. Strong Hashes Cannot Rescue Leaked Keys
 
-Nếu K bị lộ, attacker có thể tạo HMAC hợp lệ cho thông điệp giả. Độ mạnh của SHA-256 không cứu được một khóa HMAC bị đánh cắp.
+If \(K\) leaks, attackers forge arbitrary valid HMAC-SHA256 tags effortlessly regardless of SHA-256 strength.
 
-## 18. HMAC bằng Python: tạo và xác minh
+## 18. Python HMAC Creation and Verification
 
 ~~~python
 import hashlib
 import hmac
 import secrets
 
-# Chỉ dùng khóa ngẫu nhiên được tạo tại runtime.
+# Generate random keys strictly at runtime.
 secret_key = secrets.token_bytes(32)
 message = b"POST\n/api/enrollments\ncourseId=42"
 
@@ -528,7 +528,7 @@ tag = hmac.new(
     hashlib.sha256,
 ).digest()
 
-# Giả lập bên nhận có cùng khóa:
+# Simulate receiver holding the same key:
 received_message = message
 received_tag = tag
 
@@ -541,7 +541,7 @@ expected = hmac.new(
 valid = hmac.compare_digest(expected, received_tag)
 print("HMAC valid:", valid)  # True
 
-# Khi dữ liệu bị sửa:
+# When data is modified:
 tampered = b"POST\n/api/enrollments\ncourseId=99"
 tampered_expected = hmac.new(
     secret_key,
@@ -551,85 +551,85 @@ tampered_expected = hmac.new(
 print(hmac.compare_digest(tampered_expected, tag))  # False
 ~~~
 
-### 18.1. Vì sao dùng secrets?
+### 18.1. Why `secrets`?
 
-Hàm **secrets.token_bytes** được thiết kế tạo bytes ngẫu nhiên thích hợp cho bí mật bảo mật trong môi trường Python phù hợp. Không dùng **random.Random** hoặc timestamp làm khóa MAC.
+`secrets.token_bytes` uses OS CSPRNGs suited for cryptographic secrets. Never use `random.Random` or system timestamps for MAC keys.
 
-### 18.2. Vì sao dùng compare_digest?
+### 18.2. Why `compare_digest`?
 
-So sánh chuỗi bí mật theo cách thông thường có thể có sai khác thời gian phụ thuộc vị trí byte không khớp trong một số triển khai. **hmac.compare_digest** là API được thiết kế giảm rủi ro timing leak trong so sánh digest.
+Standard equality checks can short-circuit on the first mismatched byte, leaking timing side channels. `hmac.compare_digest` mitigates byte-mismatch timing leaks.
 
-### 18.3. Không hứa compare_digest sửa mọi side-channel
+### 18.3. `compare_digest` Does Not Fix Every Side Channel
 
-Độ dài/kiểu của đầu vào và những công việc trước hoặc sau phép so sánh vẫn có thể làm rò thông tin. Thiết kế phải kiểm tra độ dài tag, loại dữ liệu, quy trình parse và giới hạn đầu vào.
+Input lengths, types, parsing errors, and surrounding branches can still leak timing signals. Enforce strict tag-length checks, types, canonical parsing, and bounds.
 
-### 18.4. Demo chưa chống replay
+### 18.4. This Demo Does Not Stop Replay
 
-Một message và tag hợp lệ có thể bị attacker ghi lại rồi gửi lần hai. **MAC tự nó chỉ xác thực bytes được ký**, không tự đảm bảo message chỉ được sử dụng một lần.
+Valid `(message, tag)` pairs captured once can be re-submitted identically. **MACs authenticate byte integrity, not one-time usage.**
 
-## 19. MAC không có nghĩa “chỉ người gửi mới tạo được”
+## 19. A MAC Does Not Prove "Only the Sender Could Create It"
 
-Giả sử service A gửi message cho service B qua một khóa chung K:
+Suppose Service A sends messages to Service B sharing key \(K\):
 
 ~~~text
-A có K -> có thể tạo HMAC_K(message)
-B có K -> có thể tạo HMAC_K(message)
-Attacker không có K -> khó tạo tag hợp lệ cho message mới
+A holds K -> can compute HMAC_K(message)
+B holds K -> can compute HMAC_K(message)
+Attacker without K -> cannot feasibly forge tags for new messages
 ~~~
 
-### 19.1. Xác thực một nhóm người biết khóa
+### 19.1. Authenticating Within a Shared-Key Group
 
-MAC hợp lệ cho thấy tag được tạo bởi **một thực thể có quyền dùng K** hoặc đã được tạo trước đó và phát lại, theo mô hình giả định khóa còn bí mật.
+A valid MAC proves a message came from **some holder of \(K\)** (or was replayed from one), assuming \(K\) stayed secret.
 
-### 19.2. Vì sao không có tính công khai kiểm chứng?
+### 19.2. Why No Public Verification?
 
-Người thứ ba muốn xác minh HMAC phải biết K; nhưng khi biết K, chính họ **cũng có khả năng tạo tag**. Vì vậy không thể chứng minh cho bên thứ ba rằng chắc chắn chỉ A đã ký.
+Any third party given \(K\) to verify HMAC tags **also gains the ability to forge tags**. Thus HMACs cannot prove sole authorship to outside parties.
 
-### 19.3. Số bên biết khóa nên được giới hạn
+### 19.3. Limit Key Sharing Scope
 
-Nếu 100 microservices dùng một khóa HMAC duy nhất, một service bị xâm nhập có thể giả message từ nhiều service khác. Tách khóa theo cặp service hoặc theo mục đích giúp giảm phạm vi ảnh hưởng.
+If 100 microservices share one HMAC key, compromising one lets it impersonate all others. Issue pairwise or purpose-scoped keys to contain blast radius.
 
-### 19.4. MAC không tự chứng minh danh tính con người
+### 19.4. MACs Do Not Authenticate Human Users Automatically
 
-Một service biết K và hoạt động đúng có thể tạo tag. Nhưng **tag không tự chứng minh người dùng nào đã bấm nút**; cần session, authorization và audit nghiệp vụ phù hợp.
+Service A holding \(K\) proves a request originated from that service key—**not which human user clicked a button**. Enforce user sessions, authorization, and audits alongside service auth.
 
-## 20. Không tự xây MAC bằng phép nối khóa và message
+## 20. Never Build a DIY MAC by Concatenating Key and Message
 
-Một ví dụ thiết kế rủi ro:
+Risky construction:
 
 ~~~text
 tag = SHA256(secret_key || message)
 ~~~
 
-Với một số cấu trúc hash dạng Merkle–Damgård như SHA-256, lược đồ prefix-MAC đơn giản này có thể bị **length-extension attack** trong những điều kiện thích hợp.
+For Merkle–Damgård hashes like SHA-256, naive prefix-MACs expose **length-extension attacks** under standard conditions.
 
-### 20.1. Length-extension trực giác
+### 20.1. Length-Extension Intuition
 
-Biết **H(key || message)** và độ dài thích hợp, attacker có thể tận dụng cơ chế trạng thái nội bộ của hash để tạo một digest hợp lệ cho:
+Knowing `H(key || message)` and total padded length, an attacker exploits internal hash chaining state to emit a valid digest for:
 
 ~~~text
 key || message || padding || attacker_controlled_suffix
 ~~~
 
-mà **không biết key**, khi giao thức chấp nhận định dạng message mở rộng ấy.
+**without knowing `key`**, whenever servers accept extended payloads.
 
-### 20.2. Điều kiện thực tế
+### 20.2. Practical Nuance
 
-Không phải mọi cách ghép khóa/hash hoặc mọi giao thức đều dễ bị khai thác giống nhau. Cấu trúc SHA-3, HMAC và các keyed hash được thiết kế khác nhau. Tuy nhiên **không có lý do để tự chế prefix-MAC** thay vì dùng cấu trúc đã chuẩn hóa.
+SHA-3 and HMAC resist this differently from Merkle–Damgård hashes. Regardless, **there is zero reason to invent custom prefix-MACs** instead of using HMAC.
 
-### 20.3. SHA256(message || key) có phải HMAC?
+### 20.3. Is `SHA256(message || key)` Equivalent to HMAC?
 
-Không. Việc đổi vị trí key không biến cấu trúc thành HMAC được phân tích. Dùng **HMAC-SHA256** hoặc MAC được tiêu chuẩn hóa.
+No. Reordering operands does not match HMAC's security proof. Stick to **HMAC-SHA256** or standardized MACs.
 
-### 20.4. Công dụng của hash không khóa vẫn hợp lệ
+### 20.4. Unkeyed Hashes Still Serve Valid Roles
 
-Nếu chỉ cần digest nội dung cho dedup hoặc integrity check với digest đã được xác thực, SHA-256 không khóa vẫn đúng công dụng. Không vì length-extension của prefix-MAC mà kết luận SHA-256 không dùng được làm hash.
+SHA-256 without a key remains right for deduplication or comparing against a trusted signed digest. Length extension applies to misusing unkeyed hashes as secret-prefix MACs, not hashing itself.
 
-## 21. Ký/MAC một HTTP request: chọn phạm vi byte đúng
+## 21. Signing/MACing HTTP Requests: Choose the Right Byte Scope
 
-Một webhook handler có thể cần xác minh cả **HTTP method, request target, timestamp và body**, chứ không chỉ dữ liệu JSON sau parse.
+Webhooks often must authenticate **HTTP method, request target, timestamp, and body**, not merely parsed JSON fields.
 
-Một định dạng minh họa:
+Illustrative canonical input:
 
 ~~~text
 METHOD
@@ -638,7 +638,7 @@ TIMESTAMP
 BODY_SHA256_HEX
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 POST
@@ -647,41 +647,41 @@ POST
 c18a...digest...
 ~~~
 
-### 21.1. Vì sao không chỉ MAC body?
+### 21.1. Why Not MAC Only the Body?
 
-Một payload có nội dung **{"state":"paid"}** có thể có ý nghĩa khác giữa endpoint **/payments/confirm** và **/orders/preview**. Nếu tag chỉ gắn với body và hai endpoint dùng chung khóa, có rủi ro **cross-context reuse**.
+`{"state":"paid"}` means something very different on `/payments/confirm` vs. `/orders/preview`. Authenticating only the body across shared-key endpoints invites **cross-context replay**.
 
-### 21.2. Phải chốt kiểu canonical request
+### 21.2. Lock Down Canonical Request Format
 
-Cần xác định:
+Explicitly define:
 
-- Method viết hoa hay giữ nguyên?
-- Path dùng percent-encoding nào?
-- Query params được sắp xếp ra sao, có cho phép key trùng không?
-- Host/authority có nằm trong dữ liệu được xác thực không?
-- Timestamp theo đơn vị/format nào?
-- Header nào được đưa vào MAC và theo thứ tự nào?
-- Body được tính từ raw bytes hay sau giải nén?
-- Dấu xuống dòng, UTF-8 và ký hiệu kết thúc có chính xác không?
+- Uppercase vs. preserved HTTP method?
+- Exact URL percent-encoding rules?
+- Query parameter sorting and duplicate-key handling?
+- Is `Host` / authority covered?
+- Exact timestamp unit and format?
+- Which headers are included and in what order?
+- Raw wire body bytes vs. post-decompression?
+- Newline characters, UTF-8 encoding, and delimiters?
 
-### 21.3. Tránh ghép chuỗi mơ hồ
+### 21.3. Avoid Ambiguous Delimiterless Concatenation
 
-Nếu sử dụng:
+Concatenating:
 
 ~~~text
 a || bc
 ab || c
 ~~~
 
-hai bộ trường khác nhau có thể tạo chuỗi giống nhau nếu không có dấu phân cách/độ dài được quy ước. Dùng **length-prefix encoding, cấu trúc canonical rõ ràng hoặc format chuẩn**.
+collides across distinct tuples unless framed cleanly. Use **length prefixes, unambiguous canonical separators, or standard encodings**.
 
-### 21.4. Dùng đúng bytes tại bên nhận
+### 21.4. Hash/MAC Exact Wire Bytes on the Receiver
 
-Không parse JSON rồi serialize tùy thư viện và giả định tag vẫn khớp. Nhiều webhook providers yêu cầu xác minh **raw request body bytes** trước khi parse, theo đúng tài liệu provider.
+Never parse JSON and re-serialize assuming tags match. Webhook providers compute signatures over **exact raw request body bytes** prior to JSON parsing per provider specs.
 
-## 22. Ví dụ HMAC webhook với timestamp
+## 22. Timestamped Webhook HMAC Example
 
-Ví dụ dưới đây tạo tag cho message gồm **timestamp** và **raw body** theo một format minh họa do hai bên thống nhất:
+This demo signs a message combining **timestamp** and **raw body** under an illustrative shared format:
 
 ~~~python
 import hashlib
@@ -692,7 +692,7 @@ import time
 SECRET = secrets.token_bytes(32)
 
 def payload_to_sign(timestamp: str, body: bytes) -> bytes:
-    # Chuỗi timestamp phải dùng ASCII dạng số nguyên giây.
+    # Timestamp string uses ASCII integer seconds.
     return timestamp.encode("ascii") + b"." + body
 
 def sign_webhook(timestamp: str, body: bytes) -> str:
@@ -745,62 +745,62 @@ assert not verify_webhook(
 )
 ~~~
 
-### 22.1. Thời gian chỉ thu hẹp replay window
+### 22.1. Timestamps Only Narrow the Replay Window
 
-Trong cửa sổ 300 giây, attacker ghi lại request hợp lệ vẫn có thể **phát lại nguyên message và tag**. Timestamp/HMAC một mình chưa bảo đảm mỗi event được xử lý một lần.
+Inside a 300-second window, captured requests can still **replay identically**. Timestamps + HMAC alone never enforce once-only event execution.
 
-### 22.2. Thêm event ID và trạng thái bền vững
+### 22.2. Add Durable Event ID Deduplication
 
-Nếu webhook chứa **eventId**, consumer nên áp dụng dedup theo event ID và cập nhật nghiệp vụ trong transaction phù hợp để tránh side effects lặp lại.
+Where webhooks carry `eventId`, deduplicate by event ID inside database transactions so retries or replays never repeat business side effects.
 
-### 22.3. Chú ý đồng hồ
+### 22.3. Watch Clock Skew
 
-Nhiều máy có thể lệch thời gian. Tính skew cho phù hợp và giám sát đồng bộ giờ; không tăng cửa sổ quá rộng chỉ để mọi request đều được nhận.
+Distributed hosts drift. Tune skew tolerances and monitor NTP synchronization rather than widening windows loosely just to silence false rejects.
 
-### 22.4. Đây không phải giao thức webhook sản xuất
+### 22.4. Not a Universal Production Webhook Spec
 
-Mỗi provider có header, canonicalization, timestamp, secret rotation và encoding riêng. **Không áp dụng ví dụ trên để kiểm tra chữ ký webhook của một provider nếu không đúng tài liệu provider**.
+Every provider defines custom signature headers, canonicalization, timestamp formats, secret rotation, and encodings. **Follow your specific provider's exact specification**, never copying this demo verbatim.
 
-## 23. Replay attack và cơ chế chống phát lại
+## 23. Replay Attacks and Anti-Replay Defenses
 
-**Replay attack** xảy ra khi một request/message hợp lệ bị ghi lại rồi gửi lại để tạo tác dụng không được phép.
+A **replay attack** captures a valid signed/MACed message and re-transmits it to trigger duplicate unintended effects.
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Client hợp lệ
-    participant A as Attacker quan sát
+    participant C as Legitimate client
+    participant A as Observing attacker
     participant S as Server
-    C->>S: Message + MAC hợp lệ
-    C-->>A: Attacker thu được bản sao trên đường có thể quan sát
-    A->>S: Phát lại Message + MAC cũ
-    Note over S: Tag vẫn đúng nếu không kiểm tra freshness/dedup
+    C->>S: Valid Message + MAC
+    C-->>A: Attacker captures copy on observable path
+    A->>S: Replays old Message + MAC
+    Note over S: Tag still validates without freshness/dedup checks
 ~~~
 
-### 23.1. Timestamp
+### 23.1. Timestamps
 
-Giới hạn message được chấp nhận trong một khoảng thời gian nhỏ. Hữu ích nhưng **không ngăn replay trong cửa sổ**.
+Limit acceptance to a narrow time window—helpful, yet **does not prevent replays inside that window**.
 
-### 23.2. Nonce
+### 23.2. Nonces
 
-Một giá trị **dùng một lần** do protocol yêu cầu. Server phải ghi nhớ các nonce đã nhận trong cửa sổ và từ chối nonce trùng.
+Require unique one-time protocol nonces tracked on the server within the window, rejecting duplicates.
 
-### 23.3. Sequence number
+### 23.3. Sequence Numbers
 
-Đối với một phiên có trạng thái, server có thể kiểm tra số thứ tự tăng dần hoặc một cửa sổ chống replay, tùy yêu cầu giao thức.
+Stateful channels track monotonically increasing sequence numbers or sliding replay windows per protocol.
 
-### 23.4. Operation ID
+### 23.4. Operation IDs
 
-Với hành động có side effect như payment, server có thể dùng **business operation ID/idempotency key**, unique constraint và transaction để chỉ thực thi effect một lần trong scope.
+Side-effect endpoints like payments bind **business operation IDs / idempotency keys** to database unique constraints and transactions so each effect executes at most once.
 
-### 23.5. Nonce ngẫu nhiên không đủ nếu không lưu dấu đã dùng
+### 23.5. Unused Random Nonces Do Nothing
 
-Gửi thêm một nonce mới vào message có MAC nhưng server **không lưu hay kiểm tra nonce đã dùng** vẫn cho phép phát lại nguyên request.
+Including a random nonce inside a MACed payload while the server **never stores or checks seen nonces** still permits infinite replays.
 
-## 24. Khóa MAC: sinh, phân phối và bảo vệ
+## 24. MAC Keys: Generation, Distribution, and Protection
 
-Một MAC an toàn cần **khóa bí mật có entropy đủ cao**, được sinh bởi nguồn randomness thích hợp.
+Secure MACs demand **high-entropy secret keys** generated via CSPRNGs.
 
-### 24.1. Không tạo khóa bằng mật khẩu tự chọn
+### 24.1. Never Use Human Passwords Directly as Keys
 
 ~~~text
 "mysecret"
@@ -808,155 +808,153 @@ Một MAC an toàn cần **khóa bí mật có entropy đủ cao**, được sin
 "companyname2026"
 ~~~
 
-là những ví dụ dễ đoán, không phù hợp làm khóa HMAC sản xuất.
+are easily guessed and completely unsuitable as production HMAC keys.
 
-### 24.2. Nơi lưu khóa
+### 24.2. Key Storage
 
-Có thể dùng secret manager, KMS, HSM hoặc cơ chế bảo vệ cấu hình được quản trị. Tránh đưa khóa vào source control, container image hoặc log.
+Use secret managers, KMS, HSMs, or governed runtime secret injection. Keep keys out of source code, git commits, container images, and logs.
 
-### 24.3. Phân phối khóa
+### 24.3. Key Distribution
 
-Cả bên tạo và bên kiểm tra MAC cần sở hữu khóa. Việc phân phối phải qua kênh có xác thực và kiểm soát quyền.
+Both creator and verifier must share the secret via authenticated, access-controlled channels.
 
-### 24.4. Vòng đời
+### 24.4. Lifecycle
 
-- Tạo bằng nguồn ngẫu nhiên tốt.
-- Gán **key ID** và scope.
-- Cấp quyền tối thiểu.
-- Đổi khóa định kỳ hoặc khi có sự cố.
-- Thu hồi khi nghi lộ.
-- Giám sát sử dụng và điều tra khi có dấu hiệu bất thường.
+- Generate via CSPRNG.
+- Assign **`key_id`** and scope.
+- Enforce least privilege.
+- Rotate periodically or on suspected exposure.
+- Revoke immediately if compromised.
+- Audit usage and investigate anomalies.
 
-### 24.5. HMAC key không phải password hash
+### 24.5. HMAC Keys Are Not Password Hashes
 
-Khóa HMAC cần **khó đoán/đủ ngẫu nhiên**. Đừng cho người dùng nhập mật khẩu rồi dùng trực tiếp làm key mà không có thiết kế KDF phù hợp.
+HMAC keys require **unpredictable random entropy**—never pipe user passwords straight into raw keys without appropriate KDFs.
 
-## 25. Rotation và key ID
+## 25. Key Rotation and Key IDs
 
-Khi thay khóa, hệ thống có thể cần tạm chấp nhận cả khóa mới và khóa cũ để xử lý message còn trong hành trình.
+During rotation, systems often honor both old and new keys briefly for in-flight traffic:
 
 ~~~text
-Key ID k2026-10: retired / verify-only trong thời hạn chuyển tiếp
-Key ID k2026-11: active / dùng để tạo tag mới
+Key ID k2026-10: retired / verify-only during grace window
+Key ID k2026-11: active / mints new tags
 ~~~
 
-### 25.1. Không thử vô hạn tất cả khóa
+### 25.1. Do Not Brute-Try Unbounded Keys
 
-Header **key_id** có thể giúp chọn khóa để kiểm tra. Key ID là metadata không bí mật nhưng vẫn phải được xử lý theo danh sách key đã tin cậy và policy.
+A `key_id` header selects the verification key cleanly. Although `key_id` is public metadata, validate it strictly against trusted allowlisted keys and policies.
 
-### 25.2. Phạm vi chấp nhận khóa cũ
+### 25.2. Scope Accepted Legacy Keys
 
-Một request dùng khóa cũ có thể chỉ được chấp nhận trong khoảng thời gian ngắn và đúng endpoint. Khi khóa bị xâm nhập, có thể phải **ngừng xác minh ngay**, không giữ vì “tương thích”.
+Limit legacy keys to short grace windows and specific routes. Upon key compromise, **revoke immediately**—never leave breached keys enabled for "compatibility."
 
-### 25.3. Key rotation và message cũ
+### 25.3. Key Rotation and Long-Lived Messages
 
-Những message lưu bền vững hoặc chữ ký trên tài liệu lâu dài có thể cần chiến lược lưu khóa public/verifier lịch sử để kiểm tra, trong khi secret MAC cũ cần chính sách bảo vệ và tiêu hủy phù hợp.
+Archived records requiring long-term verification need historical public verification keys/policies preserved, whereas retired shared MAC secrets require strict access controls and scheduled disposal.
 
-### 25.4. Không để attacker chọn thuật toán tùy ý
+### 25.4. Never Let Attackers Pick Arbitrary Algorithms
 
-Trường **alg** do bên gửi cung cấp không được trở thành quyền yêu cầu server **bỏ kiểm tra** hoặc chọn cơ chế yếu. Verifier phải ràng buộc key, thuật toán và context theo policy.
+Sender-supplied `alg` headers must never coerce servers into **skipping verification** or switching to weak algorithms. Verifiers enforce allowed `(key, algorithm, context)` policies strictly.
 
-## 26. Domain separation: không dùng cùng dữ liệu ký cho nhiều mục đích
+## 26. Domain Separation: Never Reuse Signed Formats Across Purposes
 
-Giả sử một hệ thống dùng cùng HMAC key và payload trong hai nghiệp vụ:
+Suppose two workflows share an HMAC key and payload layout:
 
 ~~~text
 Role assignment: user=42, value=admin
 Coupon issuance: user=42, value=admin
 ~~~
 
-Nếu cả hai ký đúng cùng chuỗi byte và không có context, tag có thể được tái sử dụng giữa hai nghiệp vụ.
+Without domain context, a valid tag minted for coupons can be replayed against role assignment.
 
-### 26.1. Domain separation bằng dữ liệu xác thực
+### 26.1. Explicit Context in Authenticated Bytes
 
-Ví dụ:
+Example:
 
 ~~~text
 "LEARNING_PLATFORM_ROLE_V1" || encoded_role_request
 "LEARNING_PLATFORM_COUPON_V1" || encoded_coupon_request
 ~~~
 
-Trong đó **prefix và payload encoding phải được chuẩn hóa không mơ hồ**.
+with **canonical, collision-free prefixes and encodings**.
 
-### 26.2. Phân khóa theo mục đích
+### 26.2. Separate Keys by Purpose
 
-Có thể dùng các **khóa độc lập** hoặc cơ chế key derivation chuẩn có thông tin ngữ cảnh, như HKDF theo cấu hình phù hợp, thay vì dùng một key cho mọi mục tiêu.
+Prefer **independent keys** or context-bound HKDF subkeys per workflow instead of sharing one key globally.
 
-### 26.3. Vì sao version protocol cũng nên được ràng buộc?
+### 26.3. Bind Protocol Versions Too
 
-Nếu message V1 và V2 có ngữ nghĩa khác nhau, tag V1 không nên tự được chấp nhận như message V2.
+If V1 and V2 messages carry differing semantics, V1 tags must never validate under V2 parsers.
 
-### 26.4. Domain separation không thay authentication
+### 26.4. Domain Separation Does Not Replace Authentication
 
-Một prefix rõ ràng giúp ngăn nhầm ngữ cảnh, nhưng attacker biết khóa vẫn có thể MAC bất kỳ message nào. Cần bảo vệ khóa và kiểm soát quyền.
+Clear prefixes stop cross-context confusion, yet anyone holding a leaked key can forge prefixed tags freely. Keep keys secret and scopes narrow.
 
-## 27. Các MAC khác: CMAC, GMAC, KMAC và Poly1305
+## 27. Other MACs: CMAC, GMAC, KMAC, and Poly1305
 
-HMAC không phải dạng MAC duy nhất.
+HMAC is not the only MAC family:
 
-| Cơ chế | Nguồn gốc | Lưu ý |
+| Mechanism | Basis | Notes |
 | --- | --- | --- |
-| **HMAC** | Hash function + khóa | Phổ biến, chuẩn hóa |
-| **CMAC** | Block cipher, thường AES-CMAC | Phải dùng API/implementation chuẩn |
-| **GMAC** | Phần xác thực của GCM | Phụ thuộc quản lý nonce/IV cực kỳ cẩn thận |
-| **KMAC** | Dựa trên cấu trúc Keccak/SHA-3 | Thiết kế keyed hashing chuẩn |
-| **Poly1305** | Universal-hash-based authenticator | One-time key/nonce discipline trong cơ chế được hỗ trợ |
+| **HMAC** | Cryptographic hash + key | Ubiquitous, standardized |
+| **CMAC** | Block cipher (often AES-CMAC) | Rely on standard vetted APIs |
+| **GMAC** | Authentication half of GCM | Depends strictly on never repeating nonces/IVs |
+| **KMAC** | Keccak / SHA-3 native keyed construct | Standardized keyed sponge MAC |
+| **Poly1305** | Universal-hash authenticator | Requires strict one-time per-message keys |
 
-### 27.1. Không dùng cùng một khóa một lần cho nhiều message theo cách tùy tiện
+### 27.1. Obey Strict Nonce / One-Time-Key Rules
 
-Một số MAC có ràng buộc rất quan trọng về **nonce hoặc one-time key**. Vi phạm có thể làm mất tính xác thực.
+GMAC and Poly1305 carry critical **one-time key/nonce invariants**—violating them shatters authentication.
 
-### 27.2. Ưu tiên thư viện giao thức
+### 27.2. Prefer Complete AEAD Library Protocols
 
-Ví dụ **ChaCha20-Poly1305** và **AES-GCM** là các AEAD hoàn chỉnh cung cấp mã hóa và xác thực theo mô hình được xác định. Không tự ghép primitive bằng tay khi một thư viện AEAD uy tín có thể đáp ứng.
+**ChaCha20-Poly1305** and **AES-GCM** package encryption and authentication safely together. Prefer vetted AEAD APIs over manually wiring primitives.
 
-### 27.3. Thuật toán khác nhau không có cùng API key/nonce
+### 27.3. Never Swap Keys or Nonces Across Algorithms
 
-Không chuyển tiếp key hoặc nonce giữa các thuật toán chỉ vì độ dài gần giống. Chọn theo tiêu chuẩn của giao thức cụ thể.
+Do not share keys or nonces across unrelated algorithms just because byte lengths happen to match.
 
-## 28. Hash, MAC và AEAD khác nhau
+## 28. How Hashes, MACs, and AEAD Differ
 
-**AEAD (Authenticated Encryption with Associated Data)** là họ cơ chế cho phép **mã hóa nội dung + kiểm tra xác thực/toàn vẹn** đồng thời bảo vệ các dữ liệu liên quan được xác thực nhưng không mã hóa.
-
-Mô hình:
+**AEAD (Authenticated Encryption with Associated Data)** delivers **payload encryption plus ciphertext/AAD integrity authentication** in one unified primitive:
 
 \[
 (c,t)=\operatorname{AEAD.Encrypt}_K(n,m,a),
 \]
 
-trong đó:
+where:
 
-- \(m\): plaintext cần giữ bí mật.
+- \(m\): confidential plaintext.
 - \(n\): nonce.
-- \(a\): associated data được xác thực nhưng không mã hóa.
+- \(a\): associated data authenticated without encryption.
 - \(c\): ciphertext.
 - \(t\): authentication tag.
 
-### 28.1. Gắn header/metadata vào associated data
+### 28.1. Bind Headers/Metadata in Associated Data
 
-Ví dụ một bản ghi có **record ID, version và tenant ID** có thể đưa metadata cần ràng buộc vào AAD để tránh chuyển ciphertext sang context khác.
+Include `record_id`, `version`, and `tenant_id` in AAD so encrypted payloads cannot be transplanted across tenants or records undetected.
 
-### 28.2. AEAD không tự chống phát lại
+### 28.2. AEAD Does Not Block Replay Automatically
 
-Nếu attacker gửi lại nguyên nonce+ciphertext+tag hợp lệ, verifier có thể giải mã và xác thực lại thành công. Cần **sequence/nonce tracking và idempotency** theo ứng dụng.
+Replaying identical `(n, c, a, t)` tuples still decrypts and verifies cleanly. Enforce **sequence/nonce tracking and idempotency** at application/protocol layers.
 
-### 28.3. Nonce reuse rất nguy hiểm
+### 28.3. Nonce Reuse Is Catastrophic
 
-Với một số AEAD như AES-GCM hoặc ChaCha20-Poly1305, sử dụng lại cùng nonce dưới cùng key có thể gây hậu quả nghiêm trọng về bí mật và/hoặc xác thực. Phải dùng thư viện và chiến lược nonce đúng quy tắc; không chọn nonce bừa bãi.
+In AES-GCM and ChaCha20-Poly1305, repeating a nonce under the same key can break confidentiality and forgery resistance. Follow library nonce generation/rotation contracts strictly.
 
-### 28.4. Khi nào cần AEAD thay MAC?
+### 28.4. When to Choose AEAD vs. MAC?
 
-Khi cần cả **bí mật lẫn xác thực nội dung**, AEAD thường là lựa chọn phù hợp. Nếu nội dung công khai nhưng cần nguồn gốc được xác minh, MAC hoặc chữ ký số có thể đáp ứng mà không cần mã hóa nội dung.
+When requiring both **confidentiality and integrity**, choose AEAD. When content is public yet origin/integrity must be proven, choose MAC (shared secret) or digital signatures (public verification).
 
-## 29. Chữ ký số (digital signature): mô hình khóa bất đối xứng
+## 29. Digital Signatures: The Asymmetric Signing Model
 
-Một hệ chữ ký số có ba thao tác khái niệm:
+A digital signature scheme defines three core operations:
 
-1. **KeyGen:** tạo cặp khóa riêng/công khai.
-2. **Sign:** dùng khóa riêng tạo chữ ký cho thông điệp.
-3. **Verify:** dùng khóa công khai kiểm tra chữ ký và message.
+1. **KeyGen:** generate private/public key pair.
+2. **Sign:** sign message using private key.
+3. **Verify:** check message and signature using public key.
 
-Ký hiệu:
+Notation:
 
 \[
 (pk,sk)\leftarrow\operatorname{KeyGen}(),
@@ -970,108 +968,108 @@ Ký hiệu:
 \operatorname{Verify}_{pk}(m,\sigma)\in\{\text{true},\text{false}\}.
 \]
 
-### 29.1. Ai có thể kiểm tra?
+### 29.1. Who Can Verify?
 
-Bất kỳ bên nào được cung cấp **khóa công khai đúng và đáng tin** có thể kiểm tra chữ ký mà không cần biết khóa riêng.
+Anyone holding the **authentic trusted public key** verifies signatures without needing the private key.
 
-### 29.2. Khóa công khai có bí mật không?
+### 29.2. Is a Public Key Secret?
 
-Không. Nó được thiết kế để phân phối; điều quan trọng là **khóa công khai ấy có thật thuộc danh tính/tổ chức cần tin hay không**.
+No—it is designed for distribution. Security depends on verifying **the public key genuinely belongs to the trusted identity/organization**.
 
-### 29.3. Chữ ký không che nội dung
+### 29.3. Signatures Never Hide Content
 
-Một chữ ký đúng trên tài liệu không làm tài liệu thành ciphertext. Muốn bí mật, cần mã hóa riêng.
+Signed documents stay readable plaintext. Use encryption when secrecy is needed.
 
-### 29.4. Xác thực của chữ ký có điều kiện
+### 29.4. Signature Verification Is Conditional
 
-Chữ ký hợp lệ xác nhận một khóa riêng tương ứng đã được sử dụng theo mô hình thuật toán. Việc gắn khóa ấy với người/tổ chức cần bằng chứng và chính sách quản lý khóa.
+A valid signature confirms use of the corresponding private key under algorithm assumptions. Binding that key to a human or organization depends on PKI, identity proofing, and key custody.
 
-## 30. Chữ ký số so với MAC
+## 30. Digital Signatures vs. MACs
 
-| Khía cạnh | MAC (ví dụ HMAC) | Chữ ký số |
+| Aspect | MAC (e.g., HMAC) | Digital Signature |
 | --- | --- | --- |
-| Bí mật cần giữ | Khóa chung K | Khóa riêng sk |
-| Khóa kiểm tra | Cũng cần K | Khóa công khai pk |
-| Số bên có thể xác minh | Các bên được chia sẻ K | Có thể rất nhiều bên có pk đáng tin |
-| Bên xác minh tự tạo tag/chữ ký? | Có thể tạo MAC vì biết K | Không thể ký nếu chỉ biết pk |
-| Kiểm tra cho bên thứ ba | Hạn chế vì shared key | Có thể nếu trust binding hợp lệ |
-| Chi phí phổ biến | Thường thấp | Thường cao hơn MAC, phụ thuộc thuật toán |
-| Quản lý khóa | Chia sẻ secret an toàn | PKI/trust public key và bảo vệ private key |
-| Bí mật nội dung | Không | Không |
-| Chống replay | Không tự có | Không tự có |
+| Secret kept private | Shared secret \(K\) | Private signing key \(sk\) |
+| Verification key | Same shared \(K\) | Public key \(pk\) |
+| Verifiers | Parties holding \(K\) | Arbitrarily many holding trusted \(pk\) |
+| Can verifier forge? | Yes, since verifier knows \(K\) | No, knowing \(pk\) cannot sign |
+| Third-party proof | Weak due to shared secret | Possible with valid identity trust binding |
+| Typical compute cost | Usually low | Higher than MAC depending on algorithm |
+| Key management | Secure shared-secret distribution | Public-key trust/PKI + private key custody |
+| Content secrecy | No | No |
+| Built-in anti-replay | No | No |
 
-### 30.1. MAC có ích trong service-to-service
+### 30.1. MACs Fit Tight Service-to-Service Links
 
-Nếu hai service được quản trị cùng nhau, khóa đối xứng có thể dễ triển khai trong những trường hợp cụ thể, nhưng việc chia sẻ secret phải được bảo vệ.
+Co-managed internal services can use HMAC effectively while protecting shared secrets carefully.
 
-### 30.2. Signature có ích cho phân phối rộng
+### 30.2. Signatures Fit Broad Public Verification
 
-Một tổ chức ký bản phát hành, nhiều người dùng tải xuống có thể dùng public key để kiểm tra mà **không được trao quyền ký bản phát hành mới**.
+An organization signs software releases; thousands of users verify via public keys **without ever receiving permission to sign new releases**.
 
-### 30.3. Không coi chi phí chữ ký luôn chậm hơn theo một hệ số cố định
+### 30.3. Do Not Assume Fixed Performance Ratios
 
-Ed25519, ECDSA, RSA-PSS, kích thước message, việc hash trước và phần cứng tạo ra chi phí khác nhau; cần benchmark nếu hiệu năng là một ràng buộc.
+Ed25519, ECDSA, RSA-PSS, message sizes, pre-hashing, and hardware acceleration vary widely—benchmark if throughput matters.
 
-## 31. Một quy trình ký và kiểm tra chữ ký
+## 31. Signing and Verification Flow
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Nhà phát hành
-    participant V as Người kiểm tra
-    A->>A: Có private key sk và public key pk
+    participant A as Publisher / Signer
+    participant V as Verifier
+    A->>A: Holds private key sk and public key pk
     A->>A: signature = Sign(sk, document bytes)
     A-->>V: document + signature + key identifier
-    V->>V: Lấy public key đáng tin từ trust store
+    V->>V: Fetch trusted public key from trust store
     V->>V: Verify(pk, document bytes, signature)
-    V-->>V: Chấp nhận nếu đúng key, message, policy
+    V-->>V: Accept only if key, message, and policy match
 ~~~
 
-### 31.1. Đổi một byte
+### 31.1. Altering One Byte
 
-Nếu document bytes bị sửa sau khi ký, chữ ký phải không còn hợp lệ dưới các giả định thuật toán và không có lỗ hổng triển khai.
+Modifying signed bytes breaks signature verification cleanly under sound implementations.
 
-### 31.2. Đổi public key
+### 31.2. Swapping the Public Key
 
-Nếu attacker được thay cả document, signature lẫn **public key** mà verifier tin, kiểm tra toán học vẫn có thể qua với khóa do attacker tạo. Vì vậy **trust store/key binding là thành phần thiết yếu**.
+If an attacker supplies tampered bytes, a matching forged signature, **and their own public key** to an unanchored verifier, math passes against the attacker's key. Therefore **trust stores / key bindings are mandatory**.
 
-### 31.3. Gắn ngữ cảnh nghiệp vụ
+### 31.3. Bind Business Context
 
-Ký **document bytes** chưa chắc xác định document ấy dùng cho **chứng nhận học tập** hay **hợp đồng khác**. Có thể cần ký metadata như issuer, document type, version, subject, timestamp, expiry và context.
+Signing bare text bytes does not specify whether a document is a **course certificate** or an **unrelated contract**. Include metadata: issuer, document type, version, subject, timestamp, expiry, and scope.
 
-### 31.4. Không bỏ qua thuật toán và parameter validation
+### 31.4. Enforce Algorithm and Parameter Allowlists
 
-Verifier phải biết thuật toán nào được phép với key đó. Không cho client tự chuyển từ Ed25519 sang một “none” algorithm hoặc thuật toán yếu không được cho phép.
+Verifiers must dictate allowed algorithms per key—never letting incoming payloads switch Ed25519 down to `"none"` or weak schemes.
 
-## 32. Ed25519/EdDSA, ECDSA và RSA-PSS
+## 32. Ed25519/EdDSA, ECDSA, and RSA-PSS
 
-Ba lựa chọn chữ ký thường gặp có mô hình khác nhau.
+Three mainstream signature families have distinct models:
 
-| Họ thuật toán | Đặc điểm | Điều cần lưu ý |
+| Algorithm Family | Characteristics | Key Things to Watch |
 | --- | --- | --- |
-| **Ed25519 (EdDSA)** | Chữ ký elliptic-curve theo thiết kế Edwards, được chuẩn hóa | Cần dùng đúng API, bytes và key serialization |
-| **ECDSA** | Chữ ký elliptic-curve với các đường cong đã chọn | Rủi ro nếu nonce/signing randomness lỗi hoặc trùng |
-| **RSA-PSS** | Chữ ký RSA với padding xác suất PSS được chuẩn hóa | Chọn modulus, hash, padding và policy phù hợp |
-| **RSA PKCS#1 v1.5 signature** | Cơ chế chữ ký RSA cũ còn trong hệ thống | Cần chính sách tương thích và verify chuẩn, ưu tiên lựa chọn mới khi thiết kế mới |
+| **Ed25519 (EdDSA)** | Standardized Edwards elliptic-curve signatures | Follow exact API, byte framing, and key serialization |
+| **ECDSA** | Elliptic-curve signatures over selected curves | Severe key compromise if signing nonce/RNG repeats or leaks |
+| **RSA-PSS** | Standardized probabilistic RSA padding scheme | Select appropriate modulus, hash, padding, and policy |
+| **RSA PKCS#1 v1.5 signature** | Legacy RSA signature format still seen in older tools | Enforce strict verification and migration; prefer newer schemes for new designs |
 
-### 32.1. Vì sao Ed25519 thường thuận tiện?
+### 32.1. Why Is Ed25519 Convenient?
 
-API phổ biến có thiết kế ít parameter rủi ro hơn nhiều cấu hình thủ công, kích thước khóa/chữ ký gọn. Nhưng vẫn phải **bảo vệ private key** và kiểm tra bằng thư viện đúng chuẩn.
+Ed25519 exposes fewer hazardous parameter knobs, deterministic/safe nonce handling, and compact keys/signatures. Still protect **private keys strictly** and verify via standard libraries.
 
-### 32.2. ECDSA nonce là vấn đề bảo mật trọng yếu
+### 32.2. ECDSA Nonce Safety Is Critical
 
-Nếu ECDSA tái sử dụng hoặc làm lộ nonce trong những điều kiện nhất định, private key có thể bị suy ra. Không tự cài đặt sinh nonce hoặc các phép toán chữ ký.
+In ECDSA, reusing or leaking a signing nonce \(k\) across messages lets attackers algebraically recover the private key. Never implement ECDSA RNG or signing math by hand.
 
-### 32.3. RSA-PSS không phải RSA encryption
+### 32.3. RSA-PSS Is Not Raw RSA Encryption
 
-RSA có các scheme khác nhau cho mã hóa và chữ ký; **không dùng phép lũy thừa RSA “thô”** thay cho chuẩn RSA-PSS hoặc OAEP khi ứng dụng phù hợp.
+RSA defines separate padding/verification specs for encryption vs. signatures; **never substitute raw modular exponentiation** for RSA-PSS or RSA-OAEP.
 
-### 32.4. Chọn theo giao thức
+### 32.4. Choose per Protocol Ecosystem
 
-TLS, chứng chỉ, artifact signing, token signatures và hệ thống thiết bị nhúng có thể có danh sách thuật toán/curve được hỗ trợ khác nhau. **Interoperability và policy** là một phần quyết định.
+TLS, X.509 certificates, artifact signing, tokens, and embedded devices support differing curves/algorithms. Factor **interoperability and policy** into selection.
 
-## 33. Ví dụ Ed25519 với thư viện chuyên dụng
+## 33. Ed25519 Example with a Dedicated Library
 
-Python standard library không cung cấp một API chữ ký Ed25519 cấp cao tương đương **hashlib/hmac**. Ví dụ sau dùng thư viện bên thứ ba **cryptography**, cần được cài đặt từ nguồn và phiên bản đáng tin, rồi quản lý dependency theo ứng dụng.
+Python's standard library offers no high-level Ed25519 API comparable to `hashlib/hmac`. This demo uses the third-party **cryptography** package, installed from trusted sources and tracked as a managed dependency.
 
 ~~~python
 from cryptography.exceptions import InvalidSignature
@@ -1079,7 +1077,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
 )
 
-# Demo: sinh khóa mới trong bộ nhớ. Không hardcode secret.
+# Demo: generate ephemeral keys in RAM. Never hardcode secrets.
 private_key = Ed25519PrivateKey.generate()
 public_key = private_key.public_key()
 
@@ -1100,84 +1098,84 @@ except InvalidSignature:
     print("Tampered document rejected")
 ~~~
 
-### 33.1. Ví dụ kiểm tra cái gì?
+### 33.1. What Does This Demo Verify?
 
-Thư viện kiểm tra chữ ký được tạo bởi **private_key** với **public_key tương ứng** và chính xác bytes document.
+The library verifies the signature over exact `document` bytes under the matching `(private_key, public_key)` pair.
 
-### 33.2. Chưa làm được điều gì?
+### 33.2. What Remains Unhandled?
 
-- Chưa chứng minh public key thuộc tổ chức phát hành.
-- Chưa lưu khóa bền vững hoặc bảo vệ private key ở HSM/KMS.
-- Chưa quản lý chứng chỉ hết hạn/thu hồi.
-- Chưa chống phát lại một document hợp lệ ở ngữ cảnh khác.
-- Chưa chuẩn hóa representation của chứng chỉ.
+- Does not prove the public key belongs to the issuing organization.
+- Does not persist keys safely or protect private keys inside HSM/KMS.
+- Does not handle certificate expiration or revocation.
+- Does not prevent replaying a valid document into a different context.
+- Does not define canonical certificate serialization.
 
-### 33.3. Không xuất private key ra log
+### 33.3. Never Log Private Keys
 
-Trong ứng dụng thật, private key là tài sản cực kỳ nhạy cảm. Không ghi nó vào print/log và không lưu plain text trong source code.
+In real systems, signing private keys are crown jewels—keep them out of stdout, logs, and plain source files.
 
-### 33.4. Không dùng một key demo ngẫu nhiên mỗi lần chạy để xác minh tài liệu lâu dài
+### 33.4. Never Use Ephemeral Startup Keys for Long-Lived Signatures
 
-Nếu public key thay đổi sau restart, chữ ký cũ không còn được xác minh bằng key mới. Cần **vòng đời khóa, key ID và trust store bền vững**.
+If public keys change on every server restart, previously issued signatures fail verification. Maintain **persistent key lifecycles, key IDs, and durable trust stores**.
 
-## 34. Chữ ký số không phải mã hóa bằng private key
+## 34. Digital Signatures Are Not "Encryption with a Private Key"
 
-Một lối giải thích đơn giản hóa thường nói “ký = mã hóa hash bằng private key”. Cách nói này có thể gây hiểu sai về **Ed25519, ECDSA và các scheme chữ ký được thiết kế hiện đại**.
+A common oversimplification claims "signing = encrypting a hash with your private key." That mental model misleads learners badly on **Ed25519, ECDSA, and modern signature padding**.
 
-### 34.1. Ký và mã hóa có mục tiêu riêng
+### 34.1. Signing and Encryption Have Distinct Purposes
 
-- **Digital signature:** xác thực thông điệp bằng public key.
-- **Public-key encryption:** mã hóa cho người có private key giải mã tương ứng.
-- **Symmetric encryption/AEAD:** dùng key đối xứng để giữ bí mật/xác thực theo scheme.
-- **Hash:** tạo digest không khóa.
+- **Digital signature:** authenticate messages under public keys.
+- **Public-key encryption:** encrypt confidential data for the matching private key.
+- **Symmetric encryption / AEAD:** share secret key to protect secrecy and integrity.
+- **Hash:** compute unkeyed digest.
 
-### 34.2. Không dùng encryption primitive thay chữ ký
+### 34.2. Never Substitute Encryption Primitives for Signatures
 
-Việc có một cặp khóa RSA không có nghĩa mọi phép toán “private-key transform” đều trở thành chữ ký an toàn. Cần dùng **signature scheme chuẩn và verify theo scheme ấy**.
+Possessing an RSA key pair does not make arbitrary "private-key transforms" safe signatures. Always call **dedicated standardized signature schemes and verifiers**.
 
-### 34.3. Ký không tự làm message mới
+### 34.3. Signatures Do Not Prove Freshness
 
-Bên nhận có thể kiểm tra chữ ký cũ ở nhiều thời điểm. Nếu quyền hết hạn hoặc hồ sơ bị thu hồi, policy phải xét **thời gian, trạng thái và context**, không chỉ kết quả Verify true.
+Old signatures remain mathematically valid indefinitely. When credentials expire or get revoked, policies must verify **timestamps, revocation status, and context**, not merely `Verify == True`.
 
-## 35. Chứng chỉ số, PKI và trust anchor
+## 35. Certificates, PKI, and Trust Anchors
 
-**Public Key Infrastructure (PKI)** tổ chức cách ràng buộc khóa công khai với danh tính và phân phối sự tin cậy qua chứng chỉ/chính sách.
+**Public Key Infrastructure (PKI)** organizes how public keys bind to identities and distribute trust through certificates and policies.
 
-Ví dụ web TLS:
+Web TLS example:
 
 ~~~text
-Root CA được hệ thống tin cậy
-    ↓ ký chứng chỉ CA trung gian
+System-trusted Root CA
+    ↓ signs intermediate CA cert
 Intermediate CA
-    ↓ ký chứng chỉ server
-Certificate của learning.example
-    ↓ chứa public key và danh tính phù hợp
-Client kiểm tra chain, hostname, thời hạn, policy
+    ↓ signs server cert
+learning.example certificate
+    ↓ binds public key and host identities
+Client verifies chain, hostname, validity dates, and policy
 ~~~
 
-### 35.1. Certificate là gì?
+### 35.1. What Is a Certificate?
 
-Chứng chỉ X.509 thường chứa public key, thông tin danh tính, thời hạn, extensions và chữ ký bởi issuer. Nó không chỉ là “một public key được đặt trong file”.
+An X.509 certificate bundles a public key, identity claims, validity period, key usage extensions, and issuer signature—far more than "just a public key file."
 
-### 35.2. Trust anchor
+### 35.2. Trust Anchors
 
-Một CA root/trust anchor đã được chấp nhận trong trust store của hệ thống hoặc ứng dụng. Chuỗi chữ ký chỉ có ý nghĩa khi **kết thúc tại điểm tin cậy được cho phép**.
+A root CA or pinned anchor explicitly trusted in client trust stores. Signature chains prove nothing unless **terminated at an authorized trust anchor**.
 
-### 35.3. Kiểm tra hostname
+### 35.3. Hostname Verification
 
-Một chứng chỉ hợp lệ về chữ ký nhưng dành cho **other.example** không tự chứng minh server là **learning.example**. Client TLS phải kiểm tra tên theo chính sách hiện hành.
+A validly signed certificate for **other.example** never proves a server is **learning.example**. TLS clients enforce hostname/SAN matching strictly.
 
-### 35.4. Thu hồi và thời hạn
+### 35.4. Expiration and Revocation
 
-Chứng chỉ có thể hết hạn hoặc bị thu hồi. Cách xử lý revocation/OCSP/CRL và chính sách fallback phụ thuộc giao thức/ứng dụng; **Verify chữ ký certificate không đồng nghĩa mọi trạng thái sử dụng đều hợp lệ**.
+Certificates expire or get revoked (OCSP/CRL). Handling revocation and offline states varies across ecosystems; **passing signature math never guarantees valid certificate status**.
 
-### 35.5. Chứng chỉ TLS khác chứng chỉ học tập
+### 35.5. TLS Certificates Differ from Learning Certificates
 
-Một **chứng chỉ HTTPS** xác thực endpoint theo mô hình TLS. Một **chứng nhận hoàn thành khóa học** là tài liệu nghiệp vụ có thể được ký để xác thực nhà phát hành; hai loại không dùng chung ý nghĩa dù cùng dùng chữ ký số.
+An **HTTPS certificate** authenticates network endpoints in TLS. A **course completion certificate** is a signed domain credential authenticating the academic issuer; though both rely on digital signatures, their semantics differ completely.
 
-## 36. Binding public key với danh tính là bước bắt buộc
+## 36. Binding Public Keys to Identities Is Mandatory
 
-Giả sử client nhận:
+Suppose a client receives:
 
 ~~~text
 document = "User A completed Course X"
@@ -1185,32 +1183,32 @@ signature = ...
 public_key = ...
 ~~~
 
-Nếu attacker tự tạo cả document, signature và public_key, phép kiểm tra signature có thể thành công — **nhưng chỉ cho thấy attacker ký bằng khóa của chính họ**.
+If attackers generate all three—document, signature, and `public_key`—math succeeds, **proving only that the attacker signed with their own key**.
 
-### 36.1. Cần một điểm tin cậy
+### 36.1. Anchor Trust Independently
 
-- Public key được nhúng sẵn vào ứng dụng qua kênh phân phối đã xác thực.
-- Certificate chain tới CA phù hợp.
-- Public key fingerprint được kiểm tra bằng kênh đáng tin độc lập.
-- Registry/metadata đã được ký bởi khóa gốc đáng tin.
+- Bundle trusted public keys inside the app via authenticated release channels.
+- Verify X.509 certificate chains up to trusted root CAs.
+- Verify public-key fingerprints over independent authenticated channels.
+- Fetch registries signed by an already-trusted root key.
 
 ### 36.2. TOFU: Trust On First Use
 
-Một số hệ thống chấp nhận khóa trong lần kết nối đầu, sau đó cảnh báo nếu đổi. Đây là một **mô hình tin cậy riêng**, có rủi ro nếu lần đầu bị chặn, không tương đương kiểm tra CA hoặc pin từ nguồn độc lập.
+Some tools remember a peer key on initial contact and alert if it later changes. TOFU accepts first-connection interception risk and is **not equivalent to CA PKI or out-of-band key verification**.
 
-### 36.3. Key pinning có thể gây khó vận hành
+### 36.3. Key Pinning Carries Operational Trade-Offs
 
-Pin key giảm một số loại thay thế khóa nhưng khiến rotation và phục hồi sau mất khóa khó hơn; cần kế hoạch backup keys/pins và thời hạn chuyển tiếp.
+Pinning keys curtails rogue CA swaps yet complicates legitimate rotation and recovery; maintain backup pins and migration windows.
 
-### 36.4. Đừng chấp nhận key từ cùng message cần xác thực mà không có trust binding
+### 36.4. Never Accept Unbound Keys Bundled Inside the Untrusted Message
 
-Đây là lỗi **key substitution** cơ bản: attacker có thể ký tài liệu mới rồi đưa kèm key của họ.
+That invites trivial **key substitution**: attackers sign forged payloads with self-minted keys attached alongside.
 
-## 37. Canonicalization trong chữ ký JSON, URL và tài liệu
+## 37. Canonicalization in JSON, URL, and Document Signatures
 
-Chữ ký trên **bytes** và chữ ký trên **“nội dung JSON”** không tự là cùng một thứ.
+Signing **raw bytes** differs fundamentally from signing **"logical JSON content."**
 
-Hai JSON có thể mang cùng các cặp trường nhưng byte khác:
+Two JSON payloads represent identical data with different byte strings:
 
 ~~~json
 {"courseId":42,"studentId":7}
@@ -1223,152 +1221,152 @@ Hai JSON có thể mang cùng các cặp trường nhưng byte khác:
 }
 ~~~
 
-### 37.1. Những khác biệt dễ gây lỗi
+### 37.1. Common Divergence Causes
 
-- Thứ tự khóa JSON.
-- Khoảng trắng và newline.
-- Number representation như 1, 1.0, số lớn.
-- Unicode normalization và escaping.
-- URL percent-encoding, query order và duplicate parameter.
-- Header casing/whitespace.
-- Kiểu dữ liệu sau parse (number vs string).
+- JSON key ordering.
+- Whitespace and line endings.
+- Numeric formatting (`1`, `1.0`, huge integers).
+- Unicode normalization and string escaping.
+- URL percent-encoding, query parameter sorting, duplicate keys.
+- Header casing and folding whitespace.
+- Type coercion post-parse (number vs. string).
 
-### 37.2. Hai lựa chọn có thể dùng
+### 37.2. Two Viable Options
 
-**Lựa chọn A:** ký nguyên raw bytes, truyền nguyên raw bytes tới verifier; không parse/serialize lại trước khi verify.
+**Option A:** sign exact raw bytes and verify exact raw bytes before parsing/re-serializing.
 
-**Lựa chọn B:** dùng một **canonical serialization specification** chuẩn hóa rõ và tương thích giữa các ngôn ngữ; hai bên tính chữ ký trên representation đã canonicalize.
+**Option B:** adopt a well-defined **canonical serialization specification** supported consistently across all sender/verifier languages.
 
-### 37.3. Không tự nghĩ “JSON stringify là canonical”
+### 37.3. Never Assume `JSON.stringify` Is Canonical
 
-Các ngôn ngữ/thư viện khác nhau có thể serialize number, Unicode và thứ tự field khác nhau. Nếu cần canonical JSON, dùng một chuẩn và implementation thích hợp.
+Languages and serializers vary on key ordering, float formatting, and Unicode escaping. Use formal canonicalization standards whenever logical canonical signing is needed.
 
-### 37.4. Kiểm tra trước hay sau parse?
+### 37.4. Verify Before or After Parsing?
 
-Với signed webhook thông thường, nên kiểm tra signature trên **raw bytes** theo tài liệu provider trước khi tin nội dung. Khi schema/security policy yêu cầu, vẫn phải parse và validate nghiêm ngặt sau bước verify.
+For signed webhooks, verify signatures over **raw wire bytes** per provider documentation before trusting parsed structures. Afterward, still validate schemas and policies strictly.
 
-## 38. JWT, JWS và lỗi chọn thuật toán
+## 38. JWT, JWS, and Algorithm Confusion Flaws
 
-**JSON Web Signature (JWS)** là một họ cách biểu diễn chữ ký/MAC trên dữ liệu; **JWT** có thể được bảo vệ bằng JWS hoặc JWE tùy thiết kế.
+**JSON Web Signature (JWS)** represents signed or MACed payloads; **JWT** tokens use JWS or JWE envelopes depending on architecture.
 
-### 38.1. JWT không đồng nghĩa được mã hóa
+### 38.1. JWT Does Not Mean Encrypted
 
-Một JWS compact token có phần header/payload được **base64url encode**, không phải mã hóa bí mật. Ai có token thường có thể đọc phần payload nếu định dạng không mã hóa.
+Compact JWS tokens simply **Base64url-encode** headers and claims—anyone holding the token reads its payload freely unless wrapped with encryption (JWE).
 
-### 38.2. Kiểm tra chữ ký không đủ
+### 38.2. Signature Verification Alone Is Insufficient
 
-Verifier phải kiểm tra:
+Verifiers must validate:
 
-- Thuật toán nằm trong **allowlist** và phù hợp với key đã cấu hình.
-- Key ID được dùng để chọn **key đáng tin**, không chấp nhận URL/key tùy ý từ attacker.
-- Issuer, audience, subject, expiry, not-before và các claims khác theo policy.
-- Token type/use-case phù hợp.
-- Quyền truy cập của subject đối với tài nguyên.
+- Algorithm matches an explicit server **allowlist** tied to the configured key.
+- `kid` selects strictly from **trusted server-side keys**, never fetching arbitrary attacker-controlled URLs.
+- `iss`, `aud`, `sub`, `exp`, `nbf`, and domain claims per policy.
+- Expected token type/use-case.
+- Subject authorization against target resources.
 
-### 38.3. Algorithm confusion
+### 38.3. Algorithm Confusion
 
-Một lỗi lịch sử là cho attacker ảnh hưởng tới cách verifier chọn algorithm, ví dụ nhầm một public key với HMAC secret trong cấu hình yếu. **Không để header alg của token tự quyết định trust model**.
+Historic flaws let attackers manipulate headers (e.g., switching asymmetric RS256 verification into symmetric HS256 using the server's public key as HMAC secret, or specifying `"alg": "none"`). **Never let untrusted token headers dictate verification trust rules.**
 
-### 38.4. Không tạo JWT tự chế bằng ba chuỗi base64
+### 38.4. Never Craft JWTs Manually by Concatenating Base64 Strings
 
-Sử dụng thư viện JOSE có bảo trì, cấu hình validation bắt buộc và kiểm thử token sai. Một JWT “trông đúng định dạng” chưa chắc đã được xác thực.
+Use maintained JOSE libraries configured with strict validation rules and comprehensive negative tests. Valid-looking formatting never implies verified tokens.
 
-## 39. Non-repudiation cần nhiều hơn một phép Verify
+## 39. Non-Repudiation Requires More Than `Verify() == True`
 
-Chữ ký số có thể giúp tạo bằng chứng kiểm chứng được mà không chia sẻ khóa riêng, nhưng **không nên tuyên bố mọi chữ ký hợp lệ tự động có giá trị chống chối bỏ pháp lý tuyệt đối**.
+Digital signatures yield third-party verifiable evidence without disclosing signing keys, yet **never claim every valid signature confers absolute legal non-repudiation automatically**.
 
-### 39.1. Những câu hỏi bổ sung
+### 39.1. Supporting Questions Required
 
-- Khóa riêng có được giữ độc quyền bởi người ký không?
-- Có ai được quyền sử dụng HSM/ký thay mặt họ?
-- Public key có được ràng buộc đúng danh tính không?
-- Khóa có bị lộ trước/sau thời điểm ký không?
-- Timestamp có nguồn đáng tin không?
-- Tài liệu có đúng phiên bản và ngữ cảnh được phê duyệt không?
-- Có log, quy trình xác thực và quy định pháp lý liên quan không?
+- Was the private key held exclusively by the attributed signer?
+- Could automated services or delegates invoke the HSM to sign?
+- Was the public key authoritatively identity-bound?
+- Could the key have leaked before or after signing?
+- Did timestamps originate from trustworthy authorities?
+- Were the exact document version and context formally approved?
+- Do audit logs, auth checks, and legal policies corroborate?
 
-### 39.2. MAC thường không tạo bằng chứng tác giả trước bên thứ ba
+### 39.2. MACs Lack Third-Party Attribution
 
-Bởi bên xác minh biết shared key cũng tạo được tag. Đây là một khác biệt chính giữa MAC và chữ ký số.
+Any party holding the shared MAC key can forge identical tags—marking a fundamental distinction between MACs and asymmetric signatures.
 
-### 39.3. Signature không tự chứng minh “ý chí” của người ký
+### 39.3. Signatures Alone Do Not Prove Human Intent
 
-Một phần mềm độc hại có quyền gọi API ký của tổ chức có thể tạo chữ ký hợp lệ mà người phụ trách không chủ đích phê duyệt. Cần **approval workflow, least privilege và audit** cho signing operations.
+Malware invoking an internal signing API produces mathematically valid signatures without authorized human approval. Enforce **approval workflows, least privilege, and signing audits**.
 
-### 39.4. Chống chối bỏ là một kết luận trong mô hình bằng chứng
+### 39.4. Non-Repudiation Is an Evidentiary Conclusion
 
-Tính chất mật mã của signature là thành phần quan trọng, nhưng **quy trình và trust management** quyết định mức độ có thể quy trách nhiệm.
+Cryptographic signatures supply vital math, while **process governance and trust anchors** determine real-world accountability.
 
-## 40. Key rotation, thu hồi và chữ ký lâu dài
+## 40. Key Rotation, Revocation, and Long-Lived Signatures
 
-Một tổ chức có thể phát hành hàng nghìn chứng nhận trong năm, rồi thay key ký.
+An institution may sign thousands of credentials per year and rotate signing keys periodically.
 
-### 40.1. Đừng xóa public keys cũ nếu còn cần verify
+### 40.1. Retain Old Public Keys While Old Credentials Need Verification
 
-Nếu chứng chỉ cũ hợp lệ và cần được kiểm chứng lâu dài, verifier cần biết **public key và policy tương ứng với thời kỳ phát hành**. Private key cũ có thể được thu hồi/hủy theo kế hoạch; public key không bí mật.
+For long-lived certificates, verifiers need the **historical public key and trust policy valid at issuance**. Private keys can retire securely on schedule while non-secret public keys remain available for audit/verification.
 
-### 40.2. Khi private key bị lộ
+### 40.2. When Private Keys Compromise
 
-Đối thủ có thể ký tài liệu giả trong phạm vi key. Cần:
+Adversaries can forge arbitrary items scoped to that key. Execute incident steps:
 
-- Thu hồi key khỏi danh sách được phép ký mới.
-- Công bố sự cố và trạng thái theo chính sách.
-- Xác định khoảng thời gian ảnh hưởng.
-- Chọn key mới qua kênh đáng tin.
-- Hướng dẫn verifier xử lý tài liệu cũ/không rõ.
+- Remove compromised key from active signing immediately.
+- Publish revocation/advisory notices per policy.
+- Bound the suspected compromise time window.
+- Provision trusted replacement keys via authenticated channels.
+- Instruct verifiers how to treat unverified or window-spanning artifacts.
 
-### 40.3. Timestamp không tự làm chữ ký đáng tin
+### 40.3. Unverified Timestamps Do Not Prove When Signing Occurred
 
-Một chuỗi “signed_at=...” trong payload có thể bị chính người ký kiểm soát. Nếu chứng minh thời điểm là yêu cầu quan trọng, có thể cần **trusted timestamping** và bằng chứng lưu trữ dài hạn.
+Payload strings like `"signed_at=..."` can be backdated by anyone holding the key. Where signing time is security-critical, pair with **trusted timestamping authorities** and archival proofs.
 
-### 40.4. Algorithm agility
+### 40.4. Algorithm Agility
 
-Thiết kế format cho phép thay thuật toán/khóa qua những phiên bản xác định, nhưng **verifier quyết định chính sách được chấp nhận**, không để attacker tự hạ chuẩn bảo mật.
+Version formats so suites and keys upgrade smoothly, while **verifiers enforce strict accepted policies**—blocking attacker-induced downgrades.
 
-## 41. Chữ ký phần mềm và tính toàn vẹn chuỗi cung ứng
+## 41. Software Signing and Supply Chain Integrity
 
-Một tổ chức phân phối bản cập nhật có thể:
+Software release pipelines typically:
 
-1. Tạo các file artifact.
-2. Tính digest bằng hash bảo mật.
-3. Ghi manifest gồm **tên, đường dẫn, phiên bản, kích thước, digest**.
-4. Ký manifest bằng private key được quản lý.
-5. Phân phối file, manifest và chữ ký.
-6. Client kiểm tra signer, metadata, signature và digest từng file.
+1. Build release artifacts.
+2. Hash each artifact securely.
+3. Assemble a manifest listing **names, paths, versions, sizes, and digests**.
+4. Sign the manifest with a protected release private key.
+5. Publish artifacts, manifest, and signature.
+6. Clients verify signer trust, metadata, manifest signature, and per-artifact digests.
 
 ~~~mermaid
 flowchart TD
-    ART["Release artifacts"] --> HASH["Tính SHA-256 từng artifact"]
-    HASH --> META["Manifest có version, path, digest, expiry"]
-    META --> SIGN["Ký manifest bằng private key"]
-    SIGN --> DELIVERY["Phân phối artifacts + manifest + signature"]
+    ART["Release artifacts"] --> HASH["Compute SHA-256 per artifact"]
+    HASH --> META["Manifest with version, path, digest, expiry"]
+    META --> SIGN["Sign manifest with private key"]
+    SIGN --> DELIVERY["Distribute artifacts + manifest + signature"]
     TRUST["Trusted public key / policy"] --> VERIFY["Verify signature & manifest"]
     DELIVERY --> VERIFY
-    VERIFY --> CHECK["So hash từng artifact và policy"]
-    CHECK --> USE["Chỉ sử dụng khi tất cả hợp lệ"]
+    VERIFY --> CHECK["Verify each artifact hash & policy"]
+    CHECK --> USE["Use only when all checks pass"]
 ~~~
 
-### 41.1. Vì sao ký manifest thay vì ký từng file riêng?
+### 41.1. Why Sign Manifests Instead of Isolated Loose Files?
 
-Một manifest có thể ràng buộc **bộ file cùng phiên bản và metadata**, giúp phát hiện file bị thay, thiếu hoặc ghép sai phiên bản. Ký từng file cũng có thể hợp lệ, tùy thiết kế.
+Signed manifests bind **coherent file sets, paths, and versions**, catching swapped, missing, or version-mismatched artifacts. Per-file signatures also work when designed carefully.
 
-### 41.2. Chống rollback/replay
+### 41.2. Anti-Rollback / Anti-Replay
 
-Chữ ký hợp lệ trên một bản phát hành **cũ** vẫn có thể được phát lại. Client cần kiểm tra **version monotonic, expiry, release channel và policy cập nhật** nếu chống rollback là mục tiêu.
+Valid signatures over **older vulnerable releases** remain valid. Clients enforcing anti-rollback check **monotonic versions, expirations, release channels, and update policies**.
 
-### 41.3. Không chỉ kiểm tra hash
+### 41.3. Never Verify Unanchored Signatures
 
-Nếu attacker thay cả manifest và cung cấp public key giả, chữ ký vẫn có thể tự khớp. **Trust anchor** phải nằm ngoài dữ liệu attacker có thể thay thế.
+If attackers swap manifests alongside bogus public keys, local signature math passes. **Trust anchors** must live outside attacker-controlled distribution channels.
 
-### 41.4. Tài liệu đã ký cần đúng ngữ cảnh
+### 41.4. Context Binding
 
-Đường dẫn file, kiểu package, nền tảng, tenant và quyền sử dụng cần được ràng buộc để tránh lấy artifact hợp lệ của một môi trường dùng ở môi trường khác.
+Bind file paths, package types, target architectures, tenants, and usage scopes so artifacts meant for one environment cannot masquerade in another.
 
-## 42. Merkle tree: xác thực tập dữ liệu bằng nhiều hash
+## 42. Merkle Trees: Authenticating Datasets Efficiently via Hashes
 
-**Merkle tree** là cây trong đó mỗi node thường chứa hash được tính từ dữ liệu hoặc từ các hash ở node con theo một quy tắc rõ ràng.
+A **Merkle tree** organizes hashes hierarchically where leaves hash data blocks and parent nodes hash child hashes deterministically.
 
-Ví dụ bốn khối dữ liệu:
+Four-block illustration:
 
 ~~~text
                      Root = H(N12 || N34)
@@ -1378,59 +1376,59 @@ Ví dụ bốn khối dữ liệu:
               L1=H(B1) L2=H(B2)   L3=H(B3) L4=H(B4)
 ~~~
 
-### 42.1. Lợi ích
+### 42.1. Benefits
 
-Để chứng minh **B3 thuộc tập các block có root đã được xác thực**, người kiểm tra có thể chỉ cần B3 và những hash của node anh em cần thiết để tính lại root, thay vì tải toàn bộ tập dữ liệu.
+To verify **B3 belongs under an authentic Root**, a verifier needs only B3 plus sibling hashes along its root path (`L4`, `N12`) instead of downloading the whole dataset.
 
-### 42.2. Độ phức tạp proof
+### 42.2. Proof Complexity
 
-Trong một cây cân bằng với N lá, số hash cần để chứng minh một lá thường ở mức **O(log N)**. Điều này kết nối mật mã với cấu trúc dữ liệu cây và độ phức tạp thuật toán.
+In a balanced binary tree of \(N\) leaves, inclusion proofs require **\(O(\log N)\)** sibling hashes—linking cryptography directly with trees and asymptotic complexity.
 
-### 42.3. Root phải đáng tin
+### 42.3. Roots Must Come from Trusted Sources
 
-Nếu attacker được tự chọn cả **Merkle root và proof**, họ có thể tạo cả cây giả. Chứng minh chỉ có giá trị khi root được xác thực qua signature, MAC, kênh tin cậy hoặc trạng thái đã cam kết.
+If an attacker freely picks both **Merkle root and proof**, they fabricate the whole tree. Proofs only carry security when the root itself is anchored via signatures, MACs, trusted channels, or committed consensus.
 
-### 42.4. Domain separation ở node/lá
+### 42.4. Domain Separation Between Leaves and Internal Nodes
 
-Một thiết kế tốt thường phân biệt bytes đại diện cho **leaf** và **internal node**, ví dụ dùng prefix hoặc cách mã hóa độ dài đã chuẩn hóa, tránh những diễn giải mơ hồ giữa các tầng.
+Sound trees tag byte encodings distinctly for **leaves** vs. **internal nodes** (e.g., `0x00` vs. `0x01` prefixes) to prevent structural ambiguity/second-preimage tricks.
 
-### 42.5. Cây Merkle không tự chứng minh dữ liệu mới nhất
+### 42.5. Merkle Trees Alone Do Not Prove Freshness
 
-Một root cũ vẫn có thể hợp lệ về mặt mật mã. Muốn chống rollback, cần **version, timestamp đáng tin hoặc cơ chế đồng thuận/chính sách cập nhật**.
+An outdated signed root remains cryptographically valid. Anti-rollback still demands **monotonic versions, trusted timestamps, or consensus policies**.
 
-## 43. Content-addressed storage: tên được tạo từ digest
+## 43. Content-Addressed Storage: Identifiers Derived from Digests
 
-Một hệ lưu trữ có thể dùng hash nội dung làm định danh:
+Storage systems often key blobs by content hash:
 
 ~~~text
 object key = SHA256(content)
 ~~~
 
-Khi đọc lại, hệ thống băm bytes nhận được và so với object key để phát hiện mismatch.
+On read, systems re-hash retrieved bytes and assert equality against the key.
 
-### 43.1. Hữu ích cho dedup và cache
+### 43.1. Great for Deduplication and Caching
 
-Hai byte sequences giống nhau có cùng digest nên có thể dùng chung một object theo thiết kế. Đây là cơ chế **content addressing**.
+Identical byte sequences share the identical key automatically via **content addressing**.
 
-### 43.2. Không tự chứng minh chủ sở hữu
+### 43.2. Keys Do Not Authenticate Ownership
 
-Một attacker có thể tạo nội dung khác rồi tính object key của nội dung đó. Nếu client chỉ biết key do attacker cung cấp thì chưa có xác thực nguồn.
+Attackers can mint bogus content and supply its matching SHA-256 key. Client safety requires obtaining expected keys from **trusted signed manifests or authorized indexes**.
 
-### 43.3. Lộ nội dung khi đầu vào dễ đoán
+### 43.3. Guessable Inputs Leak Under Public Content Keys
 
-Nếu object key là hash của một đoạn văn ngắn hoặc dữ liệu riêng tư dễ đoán, attacker có thể thử những nội dung ứng viên rồi so key. **Content addressing không phải encryption hoặc cơ chế giấu danh tính**.
+If content is short or low-entropy private data, attackers knowing a key can hash candidate plaintexts and test matches. **Content addressing never provides confidentiality or anonymity.**
 
-### 43.4. Không thay kiểm tra quyền truy cập
+### 43.4. Does Not Replace Access Control
 
-Biết một digest không nên tự là quyền đọc dữ liệu riêng tư. Hệ thống phải có authorization và policy tương ứng.
+Knowing a blob's digest must never bypass authorization checks for private objects.
 
-### 43.5. Độ dài digest và nguy cơ collision
+### 43.5. Digest Strength and Collision Resistance
 
-Với một hệ lưu trữ lớn có adversary, cần chọn hash đủ mạnh và giải quyết cách đối phó với collision/mismatch theo mô hình; **đừng dùng CRC32 làm content ID bảo mật**.
+Adversarial content stores demand collision-resistant cryptographic hashes—**never use CRC32 as a security content identifier**.
 
-## 44. Băm và kiểm tra toàn vẹn trong database
+## 44. Hashing and Integrity Checks in Databases
 
-Một ứng dụng có thể lưu:
+An application might store:
 
 ~~~text
 document_id
@@ -1438,32 +1436,32 @@ document_bytes
 document_sha256
 ~~~
 
-Sau này tính lại SHA-256(document_bytes) và so với document_sha256 để phát hiện sai khác theo mô hình.
+and recompute `SHA-256(document_bytes)` on reads to catch discrepancies.
 
-### 44.1. Giá trị băm và dữ liệu cùng bị sửa thì sao?
+### 44.1. What If Attacker Modifies Both Data and Hash?
 
-Nếu attacker có quyền UPDATE cả cột document_bytes và document_sha256, họ có thể thay cả hai thành cặp nhất quán. Hash **không tự bảo vệ trước người có quyền sửa cả dữ liệu lẫn hash**.
+Any account with `UPDATE` rights across both columns rewrites both consistently. Unkeyed DB hashes **cannot defend against adversaries able to modify both rows and digests**.
 
-### 44.2. Thiết kế an toàn hơn khi có adversary chủ động
+### 44.2. Stronger Integrity Under Active Threats
 
-- Ký digest/manifest bởi một dịch vụ ký có private key được bảo vệ ngoài DB.
-- Dùng MAC với secret nằm ngoài phạm vi xâm nhập DB.
-- Lưu checkpoint/root hash tại nơi được bảo vệ độc lập.
-- Tạo audit trail có kiểm soát và chính sách không cho sửa tùy ý.
+- Sign digests/manifests externally with private keys isolated outside DB privileges.
+- Compute MACs using secret keys stored outside DB compromise scope.
+- Anchor checkpoints/root hashes in independent tamper-resistant storage.
+- Enforce append policies and independent audit logs.
 
-### 44.3. Chống sửa đổi ở tầng lưu trữ không thay constraints
+### 44.3. Storage Integrity Does Not Replace Relational Constraints
 
-Hash không tự bảo đảm **student_id tham chiếu tới bản ghi hợp lệ** hoặc **courseId thuộc quyền của người dùng**. Foreign key, unique constraint, schema validation và transaction giải quyết những bất biến khác.
+Hashes never prove **`student_id` points to a real user** or **`courseId` belongs to the caller**. Foreign keys, unique constraints, schema rules, and transactions guard domain invariants.
 
-### 44.4. Backup cũng cần xác thực
+### 44.4. Backups Need Authentication Too
 
-Một bản backup có thể được lưu cùng digest để phát hiện lỗi truyền/lưu. Nhưng nếu backup và digest cùng bị attacker thay, cần **manifest/chữ ký/secret kiểm chứng độc lập** và quy trình phục hồi tin cậy.
+Bundling SHA-256 digests beside backups detects bit rot. Against active tampering of both backups and checksums, use **signed manifests, external MAC secrets, or immutable backup vaults**.
 
-## 45. TLS bảo vệ kết nối, chữ ký bảo vệ artifact
+## 45. TLS Protects Connections; Signatures Protect Artifacts
 
-Một trình duyệt tải tài liệu qua HTTPS có thể nhận được bảo vệ TLS trên kết nối giữa browser và endpoint đã được xác thực. Khi dữ liệu được giải mã tại server, proxy hoặc lưu vào disk, trạng thái bảo mật phụ thuộc hệ thống phía trong.
+HTTPS secures bytes across the network between browsers and verified TLS endpoints. Once decrypted at proxies, app servers, or disk, persistence relies on backend controls.
 
-### 45.1. Ranh giới end-to-end
+### 45.1. End-to-End Boundaries
 
 ~~~mermaid
 flowchart LR
@@ -1473,26 +1471,26 @@ flowchart LR
     S --> STORE["Object storage"]
 ~~~
 
-Nếu TLS kết thúc ở proxy, nội dung có thể được xử lý ở proxy. Việc TLS hợp lệ **không thay kiểm soát truy cập và chữ ký artifact lưu bền vững**.
+Where proxies terminate TLS, payloads are inspectable at proxies. Valid TLS **never replaces access controls or cryptographic signatures on persisted artifacts**.
 
-### 45.2. Khi nào cần chữ ký nội dung ngoài TLS?
+### 45.2. When Are Content Signatures Needed Beyond TLS?
 
-- Artifact được tải và chia sẻ qua nhiều CDN/mirror.
-- Tài liệu cần xác thực nhà phát hành **sau khi lưu offline**.
-- Một bên thứ ba phải xác minh mà không được biết secret.
-- Phần mềm/firmware được cập nhật trên thiết bị trong tương lai.
+- Artifacts served through untrusted CDNs or mirrors.
+- Files requiring publisher verification **after offline storage**.
+- Third-party verification without sharing secrets.
+- Future device firmware/software updates.
 
-### 45.3. MAC có thể phù hợp cho service nội bộ
+### 45.3. MACs Suit Trusted Internal Links
 
-Nếu chỉ hai bên tin cậy cần xác thực request, HMAC có thể phù hợp cùng TLS. Nhưng cả hai bên giữ secret nên không có tính công khai kiểm chứng như chữ ký.
+Between two co-owned internal services, HMAC pairs well alongside TLS—remembering shared secrets prevent public third-party proof.
 
-### 45.4. Không có một primitive thay được mọi tầng
+### 45.4. No Single Primitive Replaces All Layers
 
-TLS, MAC, signature, transaction, authorization và audit là **các cơ chế bổ trợ**, không phải những tên khác nhau của cùng một chức năng.
+TLS, MACs, digital signatures, transactions, authorization, and audits are **complementary layers**, never interchangeable aliases.
 
-## 46. Thiết kế chứng nhận hoàn thành khóa học có chữ ký
+## 46. Designing Signed Course Completion Certificates
 
-Giả sử nền tảng học tập phát hành chứng nhận:
+Suppose the platform issues completion records:
 
 ~~~json
 {
@@ -1505,218 +1503,218 @@ Giả sử nền tảng học tập phát hành chứng nhận:
 }
 ~~~
 
-### 46.1. Định nghĩa signed payload
+### 46.1. Define the Signed Payload
 
-Tổ chức cần xác định byte representation của những field quan trọng:
+Specify canonical byte representation covering critical fields:
 
 - Certificate ID.
 - Issuer identity.
 - Subject identifier.
-- Course and completion date.
-- Version của schema.
-- Có thể thêm expiry/revocation pointer hoặc credential status.
+- Course ID and completion timestamp.
+- Schema version.
+- Optional expiration/revocation status pointer.
 
-### 46.2. Ký bằng private key tổ chức
+### 46.2. Sign via Isolated Signing Service
 
-Chữ ký được tạo bởi một **signing service** có quyền hạn riêng. Nó không nên nằm trực tiếp trong mọi API worker có thể bị ảnh hưởng bởi input người dùng.
+Delegate signing to a dedicated **signing service** with tight permissions rather than scattering raw private keys across user-facing API workers.
 
-### 46.3. Verifier kiểm tra những gì?
+### 46.3. What Must Verifiers Check?
 
-1. Schema/canonicalization đúng.
-2. Chữ ký hợp lệ với public key phù hợp.
-3. Public key gắn với issuer được tin cậy.
-4. Algorithm/key ID được policy cho phép.
-5. Certificate còn hiệu lực và chưa bị thu hồi nếu hệ thống yêu cầu.
-6. Người đưa chứng nhận có quyền dùng nó trong ngữ cảnh kiểm tra.
+1. Valid schema and canonical serialization.
+2. Valid signature under matching public key.
+3. Public key anchored to trusted issuer identity.
+4. Allowed algorithm and `key_id` per policy.
+5. Unexpired and unrevoked credential status if required.
+6. Context appropriateness in verification workflow.
 
-### 46.4. Chứng nhận thật không phải bằng chứng mọi claim luôn đúng
+### 46.4. Authentic Signatures Never Guarantee Factual Truth
 
-Nếu hệ thống phát hành sai ngày hoàn thành hoặc account bị chiếm quyền, chữ ký vẫn có thể hợp lệ trên dữ liệu sai nghiệp vụ. **Chữ ký xác thực nguồn gốc và tính toàn vẹn**, không tự xác minh sự thật của mọi thông tin.
+If buggy grading logic or a breached admin account issues a wrong completion date, the signature still validates. **Signatures attest origin and byte integrity**, not business-process accuracy.
 
-### 46.5. Không ký trực tiếp ảnh hiển thị nếu muốn kiểm chứng trường dữ liệu
+### 46.5. Do Not Sign Visual Images Directly When Verifying Fields
 
-Một ảnh PNG của certificate có thể chứa text hiển thị, nhưng verifier khó trích xuất metadata chính xác. Có thể ký **structured credential data** rồi tạo PDF/ảnh cho người dùng; hai representation phải được nối với nhau qua quy tắc rõ.
+PNG images are poor formats for deterministic structured parsing. Sign **structured credential data**, rendering display PDFs/PNGs separately linked cleanly to the signed assertion.
 
-## 47. Khóa riêng, HSM/KMS và giới hạn quyền ký
+## 47. Private Keys, HSM/KMS, and Signing Authorization
 
-Dữ liệu ký nhạy cảm nhất thường là **private key** hoặc **MAC secret**, chứ không phải hash/digest công khai.
+The crown jewels are **private keys** and **MAC secrets**, never public digests or verification keys.
 
-### 47.1. Least privilege
+### 47.1. Least Privilege
 
-Một worker chỉ cần **kiểm tra chữ ký** nên chỉ có public key, không được truy cập private key.
+Workers that only **verify signatures** receive solely public keys—never private signing keys.
 
-### 47.2. Signer tách biệt
+### 47.2. Isolated Signers
 
-Một signing service có thể quản lý private key qua HSM/KMS và chỉ cho phép ký **đúng loại artifact** sau khi trải qua quy trình phê duyệt.
+Signing services wrap private keys inside HSMs/KMS, authorizing signatures only for **approved artifact types** after policy checks.
 
-### 47.3. Throttling
+### 47.3. Rate Limiting Sign APIs
 
-Dù key không rời HSM, attacker chiếm được quyền gọi **sign API** vẫn có thể tạo chữ ký hợp lệ. Cần quota, authentication, authorization, approval và audit.
+Even when private keys stay locked in HSMs, attackers breaching access to the **signing API** mint valid forged signatures. Pair with authentication, authorization, approvals, throttling, and audits.
 
-### 47.4. Backup và khôi phục
+### 47.4. Backup and Recovery
 
-Chìa khóa ký quan trọng cần quy trình backup/restore và phân quyền hai người hoặc cơ chế tương ứng, nhưng **không được tạo thêm bản private key thiếu bảo vệ** vì tiện vận hành.
+Guard critical signing keys with multi-party backup/recovery policies—**never spawn casual unencrypted private-key copies** for operational convenience.
 
-### 47.5. Thu hồi và thông báo
+### 47.5. Revocation and Communication
 
-Khi key bị nghi lộ, cần có quy trình thu hồi, khóa thay thế, thông báo cho verifier và chính sách kiểm tra artifact cũ. Chỉ đổi một biến môi trường không giải quyết toàn bộ hệ sinh thái.
+Key-compromise playbooks must revoke keys, roll out trusted replacements, notify verifiers, and handle historical artifacts—changing one env variable rarely covers the ecosystem.
 
-## 48. Thuật toán và khả năng tương thích
+## 48. Algorithms and Interoperability
 
-Một hệ thống chạy lâu năm có thể phải hỗ trợ nhiều client, thiết bị và thư viện.
+Long-lived systems support diverse clients, devices, and libraries.
 
-### 48.1. Chọn theo security level và chuẩn
+### 48.1. Choose per Standards and Security Margins
 
-Không tự chế thuật toán để “nhanh hơn”. Chọn theo **tiêu chuẩn đã phân tích, yêu cầu tổ chức, thư viện triển khai, tuổi thọ dữ liệu và đối tượng sử dụng**.
+Never invent shortcuts "for speed." Pick suites matching **vetted standards, organizational policies, library support, data lifetimes, and client targets**.
 
-### 48.2. Algorithm agility cần policy
+### 48.2. Policy-Governed Algorithm Agility
 
-Có thể hỗ trợ nhiều thuật toán trong thời gian migration, nhưng verifier phải có danh sách thuật toán được phép cho từng key/issuer và từ chối format sai.
+Migration windows can permit multiple algorithms, provided verifiers constrain accepted suites strictly per key/issuer and reject malformed inputs.
 
-### 48.3. Không lén downgrade
+### 48.3. Prevent Silent Downgrades
 
-Một message nói **alg=none** hoặc yêu cầu dùng MD5/SHA-1 không được làm hệ thống bỏ bước kiểm tra chỉ vì client đề xuất.
+Reject incoming requests asking for `alg=none`, MD5, or SHA-1 unconditionally.
 
-### 48.4. Crypto agility và post-quantum
+### 48.4. Crypto Agility and Post-Quantum Readiness
 
-Năng lực của đối thủ có thể thay đổi khi máy tính lượng tử thực dụng xuất hiện. Thuật toán hash đối xứng và chữ ký dựa trên RSA/ECC có những ảnh hưởng khác nhau trong các mô hình tính toán lượng tử; hệ thống cần **theo dõi tiêu chuẩn hậu lượng tử và kế hoạch migration** thay vì khẳng định mọi primitive sẽ an toàn mãi.
+Practical quantum computers would affect symmetric hashes vs. RSA/ECC signatures differently. Track **post-quantum standards and migration roadmaps** rather than assuming current suites stay permanent.
 
-### 48.5. Không tự nâng kích thước key/digest rồi nghĩ đã đủ
+### 48.5. Increasing Parameter Lengths Never Fixes Broken Logic
 
-Nếu thuật toán, implementation, RNG, quản lý khóa hoặc trust binding có lỗ hổng, tăng một tham số không nhất thiết giải quyết vấn đề.
+Broken RNGs, leaked keys, missing trust anchors, or flawed code fail regardless of doubling bit lengths.
 
-## 49. Lỗi triển khai và side-channel
+## 49. Implementation Flaws and Side Channels
 
-Một giao thức có thể dùng thuật toán tốt nhưng vẫn thất bại khi triển khai.
+Sound math fails through implementation bugs:
 
-| Lỗi | Tác động | Hướng khắc phục |
+| Bug | Impact | Remediation |
 | --- | --- | --- |
-| So sánh tag thông thường không bảo vệ timing | Có thể lộ thông tin qua thời gian | compare_digest hoặc API kiểm tra chuẩn |
-| Không kiểm tra tag length | Có thể chấp nhận tag rút ngắn bất thường | Cố định length/policy |
-| Dùng random không an toàn | Khóa/nonce dễ đoán | CSPRNG và API chuẩn |
-| Log private key/MAC secret | Lộ khả năng ký/xác thực | Secret management, lọc log |
-| Xác minh JSON đã serialize lại | Sai bytes hoặc tạo lỗ hổng diễn giải | Raw bytes/canonicalization chuẩn |
-| Không kiểm tra key binding | Chấp nhận public key attacker | Trust store/certificate verification |
-| Bỏ kiểm tra issuer/audience | Token hợp lệ nhưng dùng sai service | Verify claims và context |
-| Không chống replay | Side effect lặp | Nonce/sequence/idempotency |
-| Dùng chung key cho nhiều chức năng | Cross-protocol reuse | Domain separation/independent keys |
-| Không giới hạn đầu vào | CPU/RAM denial of service | Rate/body size/timeout limits |
-| Chấp nhận fallback không ký | Downgrade attack | Fail closed |
-| Sai xử lý exception | Bỏ qua lỗi Verify | Test negative cases |
-| Tự viết RSA/ECDSA | Sai toán, padding, nonce | Thư viện chuẩn |
+| Naive timing-leaky tag comparisons | Leaks correct bytes via timing | `compare_digest` or constant-time library APIs |
+| Missing tag-length checks | Accepts truncated weak tags | Enforce exact expected length/policy |
+| Weak RNGs | Predictable keys or ECDSA nonces | CSPRNGs and vetted signing APIs |
+| Logging private keys / MAC secrets | Total loss of forgery protection | Secret management and log redaction |
+| Re-serializing JSON before verifying | Byte mismatches / parser differentials | Verify exact wire bytes / strict canonical spec |
+| Unbound public keys | Accepts attacker-supplied keys | Trust stores and certificate/PKI verification |
+| Missing issuer/audience checks | Cross-service token abuse | Verify full claims and context |
+| Missing anti-replay | Repeated side effects | Nonces, sequence numbers, idempotency |
+| Reusing keys across features | Cross-protocol tag reuse | Domain separation and isolated keys |
+| Unbounded inputs | CPU/RAM exhaustion DoS | Rate limits, size caps, timeouts |
+| Unsigned fallbacks | Downgrade attacks | Fail closed |
+| Swallowed verification exceptions | Bypasses Verify failures | Strict exception handling and negative tests |
+| Hand-rolled RSA/ECDSA | Broken math, padding, nonces | Standardized cryptographic libraries |
 
-### 49.1. Fail closed có nghĩa gì?
+### 49.1. What Does "Fail Closed" Mean?
 
-Khi không xác minh được key, thuật toán, tag hoặc signature, hệ thống cần **từ chối thao tác cần bảo vệ** theo policy. Không chuyển sang “cho qua để người dùng không bị gián đoạn”.
+When keys, algorithms, tags, or signatures fail verification, **reject the protected action** completely—never fall back silently to accepting unverified inputs to keep UX smooth.
 
-### 49.2. Một lỗi parse cũng là lỗi an toàn
+### 49.2. Parser Differentials Are Security Bugs
 
-Nếu hai tầng hiểu cùng message khác nhau, dữ liệu có thể được kiểm tra một cách nhưng xử lý theo cách khác. Giữ **một representation có thẩm quyền**, validate input và hạn chế độ phức tạp parser.
+If verification and business handlers parse payloads differently, signed checks cover one interpretation while execution obeys another. Maintain **one authoritative parser/representation** and strict bounds.
 
-### 49.3. Side-channel không chỉ là timing
+### 49.3. Side Channels Go Beyond Timing
 
-Cache behavior, branch-dependent code, error messages và resource usage cũng có thể rò thông tin. Dùng thư viện mật mã được kiểm tra và thực hành giảm bề mặt quan sát.
+Cache lines, secret-dependent branches, error wording, and memory allocations leak signals too. Stick to hardened constant-time libraries.
 
-## 50. Kiểm thử mật mã đúng cách
+## 50. Testing Cryptography Properly
 
-### 50.1. Known-answer tests
+### 50.1. Known-Answer Tests (KATs)
 
-Với thuật toán hash, MAC hoặc chữ ký, sử dụng **test vectors công khai đã được tiêu chuẩn hóa** để xác minh implementation và encoding. Không chỉ kiểm tra “tạo tag rồi tự xác minh tag ấy” bởi cả signer và verifier tự cài sai có thể cùng sai.
+Verify hashes, MACs, and signatures against **published standard test vectors**, catching encoding/implementation bugs rather than solely testing self-generated round trips where both sides might share identical flaws.
 
-### 50.2. Negative tests
+### 50.2. Negative Tests
 
-Một verifier cần từ chối khi:
+Verifiers must reject when:
 
-- Body bị sửa một byte.
-- Method/path thuộc phạm vi ký bị sửa.
-- Tag/signature bị đổi một byte.
-- Key ID không thuộc trust store.
-- Timestamp nằm ngoài cửa sổ.
-- Nonce/event ID bị lặp.
-- Thuật toán không có trong allowlist.
-- Token hết hạn/sai audience.
-- Signature có định dạng sai.
-- Message quá lớn hoặc sai schema.
+- Body flips 1 byte.
+- Covered HTTP method or path alters.
+- Tag or signature flips 1 byte.
+- `kid` sits outside trusted stores.
+- Timestamps fall outside tolerance windows.
+- Nonces or event IDs repeat.
+- Algorithm falls outside allowlists.
+- Tokens expire or target wrong audiences.
+- Signatures fail format checks.
+- Payloads exceed size bounds or break schemas.
 
-### 50.3. Kiểm thử canonicalization cross-language
+### 50.3. Cross-Language Canonicalization Tests
 
-Nếu signer Python và verifier Java/Go, phải bảo đảm cùng bytes. Thử Unicode, newline, số lớn, whitespace, nhiều định dạng query và field duplicate theo hợp đồng.
+Where Python signs and Java/Go verify, test identical byte behavior across Unicode, newlines, large numbers, whitespace, query ordering, and duplicate fields.
 
-### 50.4. Kiểm thử rotation
+### 50.4. Rotation Tests
 
-Thử:
+Verify transitions across:
 
-- Key active.
-- Key verify-only trong giai đoạn chuyển.
-- Key bị thu hồi.
-- Key ID không tồn tại.
-- Tài liệu được ký trước/sau thời điểm rotation.
+- Active keys.
+- Verify-only retiring keys during grace periods.
+- Revoked keys.
+- Unknown key IDs.
+- Records signed pre- vs. post-rotation.
 
-### 50.5. Đừng dùng private key sản xuất trong bộ test
+### 50.5. Never Use Production Private Keys in Test Suites
 
-Dùng khóa riêng test độc lập; tránh commit bất kỳ secret nào đang được dùng để ký dữ liệu thực.
+Generate dedicated test keys; never check production secrets into test fixtures.
 
-## 51. Hiệu năng: hash, MAC, chữ ký và dữ liệu lớn
+## 51. Performance: Hashes, MACs, Signatures, and Large Payloads
 
-### 51.1. Chi phí đọc dữ liệu
+### 51.1. Data Reading Cost
 
-Để băm một tệp n byte, phải duyệt dữ liệu phù hợp; chi phí thời gian thường ít nhất O(n) với thuật toán streaming. Network/disk I/O có thể chi phối.
+Hashing \(n\) bytes requires reading all \(n\) bytes—at least \(O(n)\) streaming work, often bounded by disk/network I/O.
 
 ### 51.2. HMAC
 
-HMAC xử lý message và tính thêm phần inner/outer hash theo cấu trúc. Nó thường phù hợp để xác thực nhiều message nhỏ bằng secret chung, nhưng throughput vẫn phụ thuộc CPU/hardware và kích thước payload.
+HMAC computes inner and outer hashes cleanly, fitting high-volume small messages well within CPU/hardware limits.
 
-### 51.3. Chữ ký số
+### 51.3. Digital Signatures
 
-Các thuật toán ký/verify có chi phí bất đối xứng đặc thù. Đối với file lớn, nhiều scheme dùng digest nội bộ hoặc quy trình prehash được định nghĩa; **không tự đưa một digest đã băm vào Sign nếu scheme mong đợi raw message mà không xem tài liệu**.
+Asymmetric operations cost noticeably more per call. Large-file schemes typically pre-hash internally or follow prehash specs—**verify library docs before manually feeding pre-hashed digests into `Sign()`**.
 
-### 51.4. Chi phí kiểm tra nhiều chữ ký
+### 51.4. Amortizing Signature Verification Cost
 
-Một hệ phân phối phần mềm có thể kiểm tra manifest một lần rồi hash từng file. Điều này không nhất thiết tương đương việc yêu cầu mỗi byte tải về phải qua một phép chữ ký public-key riêng.
+Signing one release manifest containing file hashes pays asymmetric verification cost once per release while validating bulk files via fast SHA-256.
 
-### 51.5. Không đặt hiệu năng trên tính đúng
+### 51.5. Never Trade Correctness for Speed
 
-Một cắt ngắn HMAC tag từ 32 byte xuống 2 byte để tiết kiệm băng thông làm giảm đáng kể khả năng chống giả mạo. Chọn tag length phải dựa trên phân tích bảo mật, không chỉ số byte tiết kiệm.
+Truncating HMAC-SHA256 from 32 bytes down to 2 bytes saves 30 bytes while wrecking forgery resistance. Set lengths from security analysis, not byte counts saved.
 
-## 52. Khi tag bị rút ngắn
+## 52. Truncated Tags
 
-Giả sử một MAC có tag đầy đủ n bit nhưng giao thức chỉ truyền t bit đầu.
+Suppose a full \(n\)-bit MAC tag is truncated to its leading \(t\) bits.
 
-### 52.1. Đoán tag
+### 52.1. Guessing Probability
 
-Trong một mô hình đơn giản với tag lý tưởng và một message mới, xác suất đoán đúng một tag t-bit trong một lần thử xấp xỉ:
+Under an idealized model for one fresh message, a single-guess forgery succeeds roughly with probability:
 
 \[
 P_{\text{forge}}\approx 2^{-t}.
 \]
 
-Với q lần đoán độc lập khi q nhỏ so với \(2^t\), xác suất thành công xấp xỉ:
+Over \(q \ll 2^t\) independent attempts:
 
 \[
 P_{\text{forge in q trials}}\approx \frac{q}{2^t}.
 \]
 
-Các biểu thức là **minh họa đơn giản** và không thay bound bảo mật chính xác của từng MAC, khóa, số message hoặc chính sách chấp nhận.
+These **simplified illustrations** omit protocol-specific MAC bounds, key limits, and lockout rules.
 
-### 52.2. Ví dụ 16-bit tag
+### 52.2. 16-Bit Tag Example
 
-\(2^{16}=65536\) khả năng. Một tag 16 bit quá ngắn cho nhiều dịch vụ đối mặt adversary vì kẻ tấn công có thể thực hiện nhiều phép thử.
+\(2^{16}=65\,536\) guesses is tiny—easily exhausted over networks against online endpoints.
 
-### 52.3. Rate limiting giúp nhưng không thay bit bảo mật
+### 52.3. Rate Limiting Helps Yet Cannot Replace Tag Bits
 
-Giới hạn thử giảm cơ hội brute force, nhưng vẫn cần chọn tag đủ dài và key/algorithm đúng.
+Throttling slows probes without fixing tiny cryptographic security margins. Choose standard tag widths first.
 
-### 52.4. Không áp công thức tag MAC cho mọi chữ ký
+### 52.4. Do Not Apply MAC Truncation Formulas to Signatures
 
-Chữ ký số có định dạng và mức bảo mật khác; không thể cắt bớt bytes chữ ký tùy ý rồi dùng công thức tag HMAC để tuyên bố an toàn.
+Digital signatures carry distinct algebraic structures; never slice bytes off signatures assuming HMAC guessing math applies.
 
-## 53. Case study: bảo vệ một nền tảng học tập
+## 53. Case Study: Securing a Learning Platform
 
-Một hệ thống học tập có các thành phần:
+Platform components:
 
 ~~~mermaid
 flowchart TD
-    UI["Ứng dụng người học"] --> API["Learning API"]
+    UI["Learner app"] --> API["Learning API"]
     API --> DB["Database"]
     API --> SIGNER["Certificate signing service"]
     API --> WEBHOOK["Webhook receiver"]
@@ -1726,299 +1724,297 @@ flowchart TD
     WEBHOOK --> PAY["Payment / partner events"]
 ~~~
 
-Nhu cầu cụ thể:
+Core needs:
 
-1. Người học tải PDF bài giảng đúng bản phát hành.
-2. Dịch vụ đối tác gửi webhook cập nhật trạng thái thanh toán.
-3. Tổ chức phát chứng nhận hoàn thành khóa học.
-4. Người học đăng nhập bằng mật khẩu.
-5. Dữ liệu điểm thi được truyền và lưu an toàn.
+1. Learners download official unaltered lecture PDFs.
+2. Partners send payment-update webhooks.
+3. Organization issues verifiable completion certificates.
+4. Learners authenticate with passwords.
+5. Exam grades stay confidential in transit and storage.
 
-### 53.1. PDF: hash + signed manifest
+### 53.1. PDFs: Hashing + Signed Manifests
 
-Pipeline tính SHA-256 cho PDF, gắn digest, size, path, version vào manifest được ký bằng private key của nhà phát hành. Client tin public key qua kênh đã xác thực, kiểm tra manifest rồi so hash tệp tải về.
+Pipelines compute SHA-256 per PDF and embed digests, sizes, paths, and versions into a publisher-signed manifest. Clients verify the manifest with a trusted public key before validating downloaded file digests.
 
-**Hash giúp phát hiện thay đổi; signature giúp xác thực nhà phát hành manifest.**
+**Hashing detects file changes; signatures authenticate the manifest publisher.**
 
-### 53.2. Webhook: HMAC + chống replay
+### 53.2. Webhooks: HMAC + Anti-Replay
 
-Đối tác và webhook receiver chia sẻ secret K qua secret manager. Receiver:
+Partner and receiver share secret \(K\) via secret management. The receiver:
 
-- Nhận raw bytes.
-- Kiểm tra schema và kích thước tối đa theo chính sách.
-- Tính HMAC đúng format provider.
-- So tag bằng API thích hợp.
-- Kiểm tra timestamp.
-- Dùng event ID/transaction để dedup.
-- Chỉ áp dụng business state transition được phép.
+- Reads raw wire bytes.
+- Validates schema and max payload caps.
+- Computes HMAC per provider canonicalization.
+- Compares tags via `compare_digest`.
+- Enforces timestamp windows.
+- Deduplicates `event_id` inside transactions.
+- Applies only authorized business state transitions.
 
-**HMAC không tự chống gửi lại cùng request hợp lệ.**
+**HMAC alone never blocks replayed identical valid requests.**
 
-### 53.3. Chứng nhận học tập: Ed25519 signature
+### 53.3. Academic Certificates: Ed25519 Signatures
 
-Signing service giữ private key; người học hoặc nhà tuyển dụng nhận certificate data, signature và key ID. Verifier có public key được gắn với tổ chức và kiểm tra chữ ký, issuer, hiệu lực/thu hồi và context.
+The signing service guards private keys; learners and employers receive structured credential data, signature, and `key_id`. Verifiers hold organization-anchored public keys checking signature, issuer, revocation/expiry, and context.
 
-**Không chia sẻ private key cho bên kiểm tra.**
+**Never distribute private signing keys to verifiers.**
 
-### 53.4. Mật khẩu: Argon2id + salt
+### 53.4. Passwords: Argon2id + Salts
 
-Cơ sở dữ liệu lưu password hash theo thuật toán và tham số chuyên dụng, có salt riêng. Không lưu plain password hoặc chỉ SHA-256(password).
+Store memory-hard salted password verifiers—never plaintext or plain `SHA-256(password)`.
 
-### 53.5. Điểm thi: TLS/AEAD + authorization
+### 53.5. Grades: TLS/AEAD + Authorization
 
-Dữ liệu cần bí mật được bảo vệ khi truyền qua TLS và khi lưu bằng kiểm soát truy cập và/hoặc mã hóa phù hợp. MAC/chữ ký không đủ vì chúng không che nội dung.
+Protect secrecy in transit via verified TLS and at rest via access control and/or AEAD encryption. MACs/signatures alone never encrypt grade payloads.
 
-### 53.6. Logging và audit
+### 53.6. Logging and Audits
 
-Gắn request ID, certificate ID và key ID để truy vết; không ghi HMAC secrets, private keys, mật khẩu, bearer tokens hay những thông tin nhạy cảm không cần thiết.
+Log `request_id`, `certificate_id`, and `key_id` for traceability while omitting HMAC secrets, private keys, passwords, bearer tokens, and raw PII.
 
-### 53.7. Vòng đời khóa
+### 53.7. Key Lifecycles
 
-Có key rotation, certificate/credential revocation policy, key ID, key inventory và quy trình xử lý sự cố. Dữ liệu cũ vẫn cần xác minh theo những chính sách đã công bố.
+Define key rotations, credential revocation, key IDs, inventories, and incident response—keeping older public verification keys available per historical policy.
 
-### 53.8. Kết luận tình huống
+### 53.8. Case Study Takeaway
 
-Cùng một nền tảng cần **nhiều primitive khác nhau**, vì mỗi luồng dữ liệu có bên xác minh, độ nhạy cảm, trust anchor và yêu cầu về thời gian/hiệu ứng khác nhau.
+One platform requires **multiple distinct primitives**, tailored to who verifies, secrecy needs, trust anchors, and freshness/idempotency constraints.
 
-## 54. Bảng quyết định chọn công cụ
+## 54. Tool Selection Decision Table
 
-| Câu hỏi thực tế | Công cụ chính nên cân nhắc | Công cụ không thay thế được |
+| Practical Question | Primary Mechanism to Use | What Cannot Substitute |
 | --- | --- | --- |
-| Kiểm tra file có khớp digest đã xác thực | SHA-256 hoặc hash phù hợp | Hash không khóa không xác thực nhà phát hành |
-| Kiểm tra lỗi bit vô tình không có adversary | Checksum/CRC | Không dùng CRC như chữ ký |
-| Hai service cùng giữ secret, cần xác thực message | HMAC/MAC phù hợp | Không có public verification |
-| Webhook có thể bị replay | HMAC + timestamp/event dedup | HMAC đơn lẻ không đủ |
-| Nhiều người cần xác minh tài liệu mà không được ký | Digital signature | MAC shared key không phù hợp |
-| Muốn chứng minh public key thuộc issuer | Certificate/trust store/pinning phù hợp | Signature hợp lệ với key tùy ý không đủ |
-| Nội dung cần bí mật và toàn vẹn | TLS/AEAD + key management | Hash/signature đơn lẻ không che dữ liệu |
-| Lưu password để xác thực | Password KDF (Argon2id hoặc lựa chọn phù hợp) | SHA-256 đơn giản hoặc HMAC không thay password KDF |
-| Đảm bảo một webhook chỉ gây effect một lần | Unique event ID + transaction | Signature không chống replay |
-| Kiểm tra bản cập nhật phần mềm | Signed manifest + hash + anti-rollback | HTTPS và hash chưa đủ mọi tình huống |
-| Xác thực tập nhiều block mà không tải hết | Merkle proof với root tin cậy | Root tùy ý không bảo đảm tính xác thực |
-| Chống dữ liệu bị ghi đè đồng thời | Version/If-Match/transaction | Chữ ký không thay concurrency control |
-| Chứng minh thời điểm ký | Timestamping đáng tin + audit | Timestamp tự ghi trong payload không đủ |
-| Bảo vệ dữ liệu DB trước attacker sửa cả hash và row | MAC/signature với key ngoài DB | Hash lưu cùng dữ liệu không đủ |
-| Hỗ trợ thay khóa khi sự cố | Key IDs, allowlist, rotation/revocation | Cứ chấp nhận alg/key do client chọn là nguy hiểm |
+| Does file match an authentic digest? | SHA-256 / vetted hash | Unkeyed hashes alone cannot authenticate publishers |
+| Detect accidental non-malicious bit errors? | Checksum / CRC | Never use CRCs as security signatures |
+| Two services share a secret and verify messages? | HMAC / standard MAC | Offers no third-party public proof |
+| Could webhooks be replayed? | HMAC + timestamp / event dedup | Standalone HMAC fails to block replays |
+| Many outsiders verify without signing power? | Digital signature | Shared-key MACs fail separation |
+| Prove public key belongs to issuer? | Certificates / trust stores / pinning | Signature math with arbitrary embedded keys fails |
+| Payload needs both secrecy and integrity? | TLS / AEAD + key governance | Hashes/signatures alone leave plaintext exposed |
+| Store login passwords for checking? | Password KDF (Argon2id etc.) | Plain SHA-256 or HMAC never replaces password KDFs |
+| Ensure webhooks execute business logic once? | Unique event IDs + transactions | Signatures never enforce idempotency |
+| Verify software updates end-to-end? | Signed manifest + hashes + anti-rollback | HTTPS and bare hashes leave blind spots |
+| Verify selected blocks without full downloads? | Merkle proofs anchored to trusted root | Attacker-supplied roots prove nothing |
+| Prevent concurrent DB overwrites? | Versions / conditional updates / transactions | Signatures don't handle concurrency |
+| Prove when signing occurred? | Trusted timestamping + audits | Self-reported payload timestamps lack integrity |
+| Guard DB rows against DB tampering of row+hash? | External MAC/signature keys | Unkeyed hashes stored beside rows get recomputed |
+| Support smooth incident key replacement? | `key_id`s, allowlists, rotation/revocation | Letting clients pick `alg`/`key` invites downgrade |
 
-## 55. Những hiểu nhầm phổ biến
+## 55. Common Misconceptions
 
-| Hiểu nhầm | Vì sao sai hoặc thiếu | Cách hiểu đúng |
+| Misconception | Why Incorrect / Incomplete | Accurate Perspective |
 | --- | --- | --- |
-| “SHA-256 là mã hóa” | Hash không có thao tác giải mã ngược tổng quát | Hash tạo digest |
-| “Hash trùng nghĩa chắc chắn an toàn” | Digest kỳ vọng có thể cũng bị thay | Phải có nguồn hash đáng tin |
-| “Hash đủ dài tự chứng minh người gửi” | Bất kỳ ai cũng tính hash | MAC/chữ ký cho authenticity |
-| “CRC có thể ký file” | CRC không chống adversary chủ động | Dùng cryptographic primitives |
-| “Preimage và collision cùng độ khó” | Birthday bound khác | Phân biệt \(2^n\) và \(2^{n/2}\) |
-| “MD5 vẫn phù hợp nếu chỉ cần nhanh” | Collision attacks thực tế | Tránh cho mục đích bảo mật |
-| “SHA-256(password) đã an toàn” | Password entropy thấp, hash quá nhanh | Argon2id + salt |
-| “Salt phải giữ bí mật” | Salt thường công khai và riêng từng bản ghi | Pepper mới là secret bổ sung |
-| “HMAC là SHA256(key||message)” | Cấu trúc khác và có thể length-extension | Dùng HMAC chuẩn |
-| “HMAC giấu dữ liệu” | MAC không mã hóa plaintext | Dùng TLS/AEAD nếu cần bí mật |
-| “HMAC chứng minh chỉ bên gửi tạo message” | Bên nhận giữ cùng secret cũng có thể MAC | Hạn chế về tác giả |
-| “HMAC hợp lệ thì request chưa từng được gửi” | Replay giữ nguyên tag | Nonce/idempotency |
-| “Timestamp tự chống replay” | Replay vẫn được trong cửa sổ | Dedup bền vững |
-| “HMAC JSON parse lại rồi tính vẫn đúng” | Bytes có thể thay | Raw bytes/canonical spec |
-| “Dùng một key cho mọi API là tiện” | Cross-context và blast radius | Tách key/domain separation |
-| “Chữ ký số mã hóa message bằng private key” | Scheme hiện đại không tương đương | Dùng Sign/Verify chuẩn |
-| “Có signature và public key kèm theo là đủ” | Attacker có thể đưa key của họ | Trust binding |
-| “Signature có nghĩa tài liệu là sự thật” | Có thể ký dữ liệu nghiệp vụ sai | Kiểm tra quy trình/issuer |
-| “Ed25519 không cần bảo vệ private key” | Ai chiếm key đều ký được | HSM/KMS, least privilege |
-| “JWT là encrypted JSON” | JWS thường chỉ encoded + signed | Payload có thể đọc |
-| “Chỉ cần verify signature là được chấp nhận token” | Có thể sai issuer/audience/expiry | Verify claims và policy |
-| “CORS/TLS thay được chữ ký artifact” | Khác ranh giới/mục tiêu | Defense in depth |
-| “Merkle root tự xác thực tất cả” | Root phải đáng tin | Signed/trusted root |
-| “Ký file có nghĩa không thể phát lại bản cũ” | Chữ ký cũ vẫn hợp lệ | Version/anti-rollback |
-| “Key rotation chỉ việc đổi secret” | Verifiers và artifact cũ bị ảnh hưởng | Key IDs/transition/revocation |
-| “Constant-time compare sửa mọi timing bug” | Có thể rò ở parse/branch khác | Cả đường verify phải an toàn |
-| “Hash 256 bit luôn có 256-bit collision security” | Collision bound lý tưởng khoảng 128 bit | Phân biệt mục tiêu |
-| “Signature tự tạo chống chối bỏ pháp lý” | Cần danh tính, chính sách, audit | Xem trust/evidence model |
+| "SHA-256 is encryption." | No general decryption exists | Hashing creates one-way digests |
+| "Matching hashes guarantee safety." | Expected digest might be tampered too | Source the expected hash authentically |
+| "Long hashes prove sender identity." | Anyone can hash arbitrary data | Use MACs or signatures for authenticity |
+| "CRCs work as file signatures." | CRCs don't resist active adversaries | Use cryptographic primitives |
+| "Preimage and collision cost identically." | Birthday bound cuts collision cost | Distinguish \(2^n\) vs. \(2^{n/2}\) |
+| "MD5 is fine when speed matters." | Practical collision exploits exist | Avoid MD5 for security |
+| "`SHA-256(password)` is secure." | Low password entropy, fast brute forcing | Use Argon2id + unique salts |
+| "Salts must stay secret." | Salts are unique non-secret per-record values | Peppers add optional separate secrecy |
+| "HMAC equals `SHA256(key || message)`." | Different construction; vulnerable to length extension | Always use standard HMAC |
+| "HMAC hides plaintext." | MACs do not encrypt | Pair with TLS/AEAD when secrecy is needed |
+| "HMAC proves only sender created the message." | Recipients holding shared secrets can also MAC | Limits non-repudiation |
+| "Valid HMAC means fresh request." | Captured identical copies verify again | Track nonces/idempotency |
+| "Timestamps prevent all replays." | Replays succeed inside the grace window | Pair with durable deduplication |
+| "Re-serializing parsed JSON keeps HMAC identical." | Bytes change across parsers/orders | Sign/verify exact raw wire bytes or canonical specs |
+| "Sharing one key across all APIs is harmless." | Invites cross-context reuse and wide blast radius | Separate keys and domains |
+| "Digital signatures encrypt with private keys." | Modern schemes are distinct primitives | Call standard `Sign`/`Verify` |
+| "Bundled signature + public key suffices." | Attackers attach self-generated keys | Anchor trust independently |
+| "Valid signature proves factual truth." | Authorized keys can sign erroneous business facts | Validate issuers and processes |
+| "Ed25519 private keys need less protection." | Any key holder forges arbitrary signatures | Use HSM/KMS and least privilege |
+| "JWT means encrypted JSON." | Compact JWS payloads are Base64url plaintext | Never place secrets in unencrypted JWTs |
+| "Signature validation alone accepts tokens." | Misses `iss`, `aud`, `exp`, and claims | Enforce full claims and policy |
+| "CORS/TLS replace artifact signatures." | Separate boundaries and lifetimes | Layer defenses properly |
+| "Any Merkle root authenticates leaves." | Attacker-chosen roots fake trees | Authenticate the root first |
+| "Signed releases block version rollbacks." | Older signed versions remain valid | Enforce monotonic version checks |
+| "Key rotation only swaps secrets." | Breaks in-flight/historical verification without planning | Use key IDs, windows, and revocation |
+| "Constant-time comparison fixes every timing leak." | Earlier parsing/branches also leak timing | Secure the whole verification path |
+| "256-bit hashes have 256-bit collision resistance." | Ideal birthday bound is ~128 bits | Match property to security target |
+| "Signatures alone establish legal non-repudiation." | Legal accountability spans custody, ID, and logs | Consider full evidentiary trust models |
 
-## 56. Bài tập vận dụng
+## 56. Practice Exercises
 
-### Bài 1 — Chọn mục tiêu bảo mật
+### Exercise 1 — Choosing Security Mechanisms
 
-Một nền tảng có ba nhu cầu: phát hiện tệp tải bị sửa, xác thực webhook đối tác và chứng minh chứng nhận do tổ chức phát hành. Mỗi nhu cầu nên dùng công cụ chính nào?
+A platform needs to detect altered downloads, verify partner webhooks, and prove course certificates came from the organization. Which primary mechanism fits each?
 
-### Bài 2 — Độ dài digest
+### Exercise 2 — Digest Sizes
 
-SHA-256 có bao nhiêu bit, bao nhiêu byte và bao nhiêu ký tự hex khi hiển thị đầy đủ?
+How many bits, bytes, and full hex characters make up one SHA-256 digest?
 
-### Bài 3 — Hash không phải mật mã hóa
+### Exercise 3 — Hashing Is Not Encryption
 
-Vì sao không thể dùng SHA-256(message) như một phương pháp giữ bí mật message?
+Why can't `SHA-256(message)` protect message confidentiality?
 
-### Bài 4 — Preimage, second preimage và collision
+### Exercise 4 — Preimage, Second Preimage, and Collision
 
-Phân biệt ba bài toán. Với hash lý tưởng 256 bit, ước lượng chi phí collision so với preimage brute-force là bao nhiêu?
+Distinguish all three properties. For an ideal 256-bit hash, compare expected brute-force vs. collision complexity.
 
-### Bài 5 — SHA-1, MD5 và CRC
+### Exercise 5 — SHA-1, MD5, and CRC
 
-Nếu đang xây hệ thống ký bản phát hành phần mềm mới, vì sao không nên chọn MD5, SHA-1 hoặc CRC32 để làm cơ sở chống giả mạo?
+When designing new software release signing, why avoid MD5, SHA-1, and CRC32 for anti-tamper trust?
 
-### Bài 6 — Checksum từ cùng server bị chiếm quyền
+### Exercise 6 — Checksum Hosted on a Breached Server
 
-Người dùng tải software.zip và software.zip.sha256 từ cùng server bị attacker kiểm soát, hash so khớp. Có thể kết luận file là bản phát hành thật không? Cần gì bổ sung?
+A user downloads both `software.zip` and `software.zip.sha256` from one compromised server and the digests match. Is authenticity guaranteed? What is missing?
 
-### Bài 7 — Băm tệp lớn
+### Exercise 7 — Hashing Huge Files
 
-Một file 5 GiB cần tính SHA-256. Tại sao nên đọc theo chunk? Có làm giảm số byte phải xử lý không?
+You must SHA-256 hash a 5 GiB file. Why stream in chunks, and does chunking shrink total bytes processed?
 
-### Bài 8 — Mật khẩu
+### Exercise 8 — Passwords
 
-Vì sao lưu SHA256(password) không phải lựa chọn phù hợp? Salt và Argon2id có vai trò gì?
+Why is storing `SHA256(password)` flawed? What roles do salts and Argon2id serve?
 
-### Bài 9 — MAC so với hash
+### Exercise 9 — MAC vs. Unkeyed Hash
 
-Attacker sửa JSON rồi tự tính SHA-256 mới. Vì sao server chỉ so SHA-256(body) với digest attacker gửi không có xác thực nguồn?
+An attacker alters JSON and recomputes SHA-256. Why does checking `SHA-256(body)` against the attacker's digest provide no source authenticity?
 
-### Bài 10 — HMAC
+### Exercise 10 — HMAC
 
-Hãy nêu các bước tạo/kiểm tra HMAC-SHA256 bằng thư viện Python. Vì sao phải dùng compare_digest?
+Outline how to compute and verify HMAC-SHA256 in Python's standard library. Why call `compare_digest`?
 
-### Bài 11 — Shared secret
+### Exercise 11 — Shared Secrets
 
-A gửi HMAC cho B, cả hai biết khóa K. Một bên thứ ba có thể chứng minh chắc chắn chỉ A đã tạo HMAC ấy không? Vì sao?
+Service A sends an HMAC to Service B sharing key \(K\). Can a third party prove conclusively that only A minted that tag? Why?
 
-### Bài 12 — Replay webhook
+### Exercise 12 — Webhook Replay
 
-Một request có HMAC hợp lệ và timestamp nằm trong 5 phút được gửi lại hai lần. Cần kiểm tra gì ngoài HMAC để tránh xử lý cùng khoản thanh toán hai lần?
+A validly HMACed request with a fresh timestamp within 5 minutes arrives twice. What else stops processing the same payment twice?
 
-### Bài 13 — Canonicalization
+### Exercise 13 — Canonicalization
 
-Tại sao hai JSON có cùng trường/giá trị nhưng thứ tự field khác nhau có thể có signature khác? Đề xuất hai cách giải quyết.
+Why do two JSON strings with identical fields in different order yield different signatures? Propose two solutions.
 
-### Bài 14 — Length extension
+### Exercise 14 — Length Extension
 
-Vì sao không nên dùng SHA256(secret||message) như MAC tự chế? Nên dùng gì thay thế?
+Why avoid DIY `SHA256(secret || message)` MACs, and what should replace it?
 
-### Bài 15 — Chữ ký số
+### Exercise 15 — Digital Signatures
 
-Trong cơ chế chữ ký số, ai giữ private key và ai cần public key? Có thể dùng chữ ký để che nội dung tài liệu không?
+Who holds the private key vs. public key? Can signatures hide confidential documents?
 
-### Bài 16 — Public key giả
+### Exercise 16 — Forged Public Keys
 
-Client nhận tài liệu, signature và public key cùng từ một nguồn không đáng tin. Verify thành công. Điều đó chứng minh được gì và chưa chứng minh được gì?
+A client receives a document, signature, and public key together from an untrusted source, and `Verify()` passes. What does that prove, and what remains unproven?
 
-### Bài 17 — AEAD và replay
+### Exercise 17 — AEAD and Replay
 
-AES-GCM bảo vệ bí mật và toàn vẹn theo mô hình đúng. Vậy phát lại nguyên nonce+ciphertext+tag có nhất thiết bị từ chối không? Cần cơ chế bổ sung gì?
+AES-GCM guarantees confidentiality and integrity. Will replaying an intact `(nonce, ciphertext, tag)` tuple automatically be rejected? What must be added?
 
-### Bài 18 — Merkle tree
+### Exercise 18 — Merkle Trees
 
-Một hệ thống có 1024 block dữ liệu được đưa vào Merkle tree cân bằng. Số hash siblings trong một inclusion proof điển hình ở bậc độ lớn nào? Vì sao root phải được xác thực?
+A balanced Merkle tree holds 1,024 blocks. Roughly how many sibling hashes belong in an inclusion proof? Why must the root be authenticated?
 
-### Bài 19 — JWT và khóa ký
+### Exercise 19 — JWTs and Signing Keys
 
-Một JWT có chữ ký hợp lệ nhưng **audience sai** hoặc public key không thuộc issuer tin cậy. Có được chấp nhận token không? Vì sao?
+A JWT carries a valid signature yet has the **wrong audience** or comes signed under a key outside the trusted issuer's store. Should the API accept it? Why?
 
-### Bài 20 — Thiết kế đầy đủ
+### Exercise 20 — Full Design
 
-Một nền tảng học tập cần lưu mật khẩu, tiếp nhận webhook thanh toán, phát hành chứng nhận, phân phối file bài giảng qua CDN và kiểm tra kết quả học tập riêng tư. Hãy đề xuất cơ chế bảo vệ từng luồng, quản lý khóa, chống replay và cách thử nghiệm lỗi.
+Design cryptographic protections, key custody, anti-replay, and negative test cases for a learning platform storing passwords, receiving payment webhooks, issuing certificates, distributing CDN lecture files, and serving private exam results.
 
-## 57. Gợi ý lời giải
+## 57. Solution Hints
 
-**Bài 1.** Tệp tải: SHA-256 so với **digest từ nguồn đã xác thực**. Webhook: HMAC hoặc chữ ký theo provider cùng chống replay. Chứng nhận: chữ ký số bằng private key tổ chức, verifier dùng public key được tin cậy.
+**Exercise 1.** Downloads: SHA-256 verified against an **authentically sourced digest**. Webhooks: provider-spec HMAC or signature plus anti-replay. Certificates: digital signature with organization private key verified against trusted public keys.
 
-**Bài 2.** **256 bit**, **32 byte**, **64 ký tự hex**. Hex là cách biểu diễn, không tăng độ mạnh digest.
+**Exercise 2.** **256 bits**, **32 bytes**, **64 hex chars**. Hex is display formatting, adding no strength.
 
-**Bài 3.** Hash không có giải mã và không nhằm che thông điệp; message dễ đoán có thể bị thử và so digest. Cần mã hóa/TLS/AEAD theo môi trường để giữ bí mật.
+**Exercise 3.** Hashes are one-way digests rather than secret-key encryption; low-entropy or guessable messages are trivially brute-forced by hashing candidates. Use TLS/AEAD encryption for confidentiality.
 
-**Bài 4.** Preimage: tìm message cho digest; second preimage: tìm message khác cho một message đã định; collision: tìm bất kỳ hai message khác nhau cùng digest. Với 256 bit lý tưởng, preimage brute-force khoảng \(2^{256}\), collision khoảng \(2^{128}\).
+**Exercise 4.** Preimage: find any message matching a target digest; second preimage: find a distinct message matching a given fixed message's digest; collision: find any two distinct inputs sharing any digest. Ideally for 256 bits: \(\approx 2^{256}\) preimage work vs. \(\approx 2^{128}\) collision work.
 
-**Bài 5.** CRC không chống đối thủ chủ động; MD5/SHA-1 có các điểm yếu collision đã được chứng minh. Chọn hash hiện đại và **ký manifest/artifact bằng scheme chuẩn** theo chính sách.
+**Exercise 5.** CRCs ignore adversaries; MD5 and SHA-1 suffer practical collision breaks. Use modern SHA-256/SHA-3 alongside **properly signed manifests/artifacts** per policy.
 
-**Bài 6.** Không. Attacker có thể sửa cả ZIP và checksum. Cần manifest/chữ ký với public key đáng tin hoặc digest qua kênh tin cậy độc lập, cộng kiểm tra phiên bản/anti-rollback khi cần.
+**Exercise 6.** No. Attackers controlling the host swap both archive and checksum file. Obtain **signed manifests verified by trusted public keys** or hashes over independent authenticated channels, plus version/anti-rollback checks.
 
-**Bài 7.** Đọc chunk giảm RAM phải dùng, không cần tải cả 5 GiB vào bộ nhớ. Nhưng vẫn phải đọc và băm toàn bộ bytes tương ứng, thời gian thường O(n).
+**Exercise 7.** Chunk streaming bounds extra RAM usage rather than buffering 5 GiB upfront, while still processing all \(O(n)\) bytes.
 
-**Bài 8.** SHA-256 quá nhanh và mật khẩu có entropy thấp, dễ bị đoán offline. Dùng password hashing chuyên dụng như **Argon2id** với tham số bảo vệ và salt ngẫu nhiên riêng cho mỗi bản ghi; salt giúp tránh tái sử dụng bảng đoán trước và hash trùng.
+**Exercise 8.** SHA-256 is far too fast for low-entropy passwords offline. Use tuned **Argon2id** with unique per-record random salts to defeat precomputed tables and slow down brute guessing.
 
-**Bài 9.** Cả body và digest đều do attacker chọn, nên họ luôn tính được cặp phù hợp. Cần **HMAC với secret không lộ**, chữ ký số hoặc một kênh xác thực theo mục tiêu.
+**Exercise 9.** Attackers control both body and hash, making pairs self-consistent. Use **secret-keyed HMAC**, asymmetric signatures, or authenticated origin channels.
 
-**Bài 10.** Dùng **hmac.new(secret, raw_message, hashlib.sha256).digest()**; bên nhận tính tag kỳ vọng trên cùng bytes và kiểm tra bằng **hmac.compare_digest** để giảm rủi ro timing leak trong so sánh. Cần thêm kiểm tra độ dài, thuật toán và replay.
+**Exercise 10.** Call `hmac.new(secret, raw_message, hashlib.sha256).digest()`, recompute on the receiver over identical bytes, and check via **`hmac.compare_digest`** to reduce timing leaks—paired with tag-length, algorithm, and replay checks.
 
-**Bài 11.** Không. B cũng có K và có thể tạo một tag hợp lệ, nên bên thứ ba không thể chứng minh chỉ A là tác giả bằng HMAC ấy. Chữ ký số phù hợp hơn nếu cần public verification và trust binding.
+**Exercise 11.** No. B also possesses \(K\) and could generate identical tags, preventing cryptographic proof to third parties that strictly A created it. Digital signatures enable public verification with trust bindings.
 
-**Bài 12.** Dùng **event ID/operation ID** với unique constraint và transaction để dedup, hoặc nonce/sequence có lưu trạng thái. Timestamp chỉ giới hạn cửa sổ, không ngăn replay trong cửa sổ.
+**Exercise 12.** Persist **`event_id` / `operation_id`** with DB unique constraints/transactions (or stateful sequence/nonces) for strict deduplication. Timestamps merely narrow windows rather than preventing replays inside them.
 
-**Bài 13.** Hash/MAC/signature tính trên bytes; order/whitespace thay đổi bytes. Có thể **verify raw bytes** đúng như signer ký, hoặc dùng canonical serialization specification thống nhất giữa các bên.
+**Exercise 13.** Primitives sign raw bytes; field order/whitespace shifts bytes. Either **sign and verify exact untouched raw wire bytes**, or agree on a strict **canonical serialization spec**.
 
-**Bài 14.** Một số prefix-MAC đơn giản dựa trên hash Merkle–Damgård có thể bị length-extension trong điều kiện phù hợp. Dùng **HMAC-SHA256**, không tự ghép secret và message.
+**Exercise 14.** Naive Merkle–Damgård prefix-MACs expose length-extension flaws under certain protocol conditions. Use standardized **HMAC-SHA256**, never ad-hoc secret concatenation.
 
-**Bài 15.** Signer bảo vệ **private key**; verifier dùng **public key đã được tin cậy**. Signature không che nội dung; muốn bí mật cần mã hóa phù hợp.
+**Exercise 15.** Signers safeguard the **private key**; verifiers inspect with a **trusted public key**. Signatures leave messages readable plaintext; add encryption for secrecy.
 
-**Bài 16.** Verify thành công chỉ chứng minh chữ ký khớp với public key được đưa kèm; nếu attacker tự tạo key/signature, nó không chứng minh issuer thật. Cần certificate/trust store/pinning hoặc kênh xác thực khóa công khai.
+**Exercise 16.** Passing verification proves only the signature matches the bundled key—never proving the legitimate issuer created it. Anchor public keys via certificates, trust stores, pinning, or independent authenticated channels.
 
-**Bài 17.** Không nhất thiết bị từ chối; nguyên bộ dữ liệu xác thực vẫn có thể verify lại. Cần nonce/sequence tracking, idempotency event ID hoặc protocol state để chống replay.
+**Exercise 17.** Not necessarily; valid intact AEAD frames verify cleanly again on replay. Track sequences/nonces, idempotency event IDs, or protocol state machines.
 
-**Bài 18.** Với 1024 = \(2^{10}\) lá trong cây nhị phân cân bằng, inclusion proof điển hình cần khoảng **10 hash siblings**, tức O(log N). Root cần được tin cậy; attacker tự chọn root và proof thì không chứng minh được nguồn gốc.
+**Exercise 18.** For \(1024 = 2^{10}\) leaves in a balanced binary tree, proofs take roughly **10 sibling hashes** (\(O(\log N)\)). Roots must be trusted via signatures or authentic anchors—otherwise attackers forge whole fake trees.
 
-**Bài 19.** Không. Token phải thỏa **issuer, audience, expiry, key binding và chính sách quyền**. Verify một chữ ký bằng khóa không thuộc issuer tin cậy hoặc payload sai audience không đủ để chấp nhận.
+**Exercise 19.** No. Tokens must satisfy **issuer, audience, expiry, trusted key binding, and authorization rules**—not mere signature math under arbitrary keys or wrong audiences.
 
-**Bài 20.** Mật khẩu dùng Argon2id+salt. Webhook xác thực HMAC trên raw bytes, kiểm tra timestamp và dedup event ID trong transaction. Chứng nhận dùng Ed25519 hoặc scheme phù hợp, private key bảo vệ trong signer/KMS, verifier tin public key qua trust store. CDN phân phối file kèm SHA-256 và **signed manifest** có version/expiry. Kết quả riêng tư dùng HTTPS/TLS, authorization và mã hóa lưu trữ phù hợp. Quản lý key ID, rotation, revocation, phân quyền tối thiểu, không log secrets. Kiểm thử sửa một byte, key giả, chữ ký sai, replay, hết hạn, key rotation, canonicalization khác nhau và dữ liệu quá lớn.
+**Exercise 20.** Store passwords with Argon2id + per-user salts. Verify webhooks via raw-byte HMAC, bounded timestamps, and transactional `event_id` deduplication. Sign certificates with Ed25519 inside an isolated KMS/HSM signer, distributing trusted public keys cleanly. Deliver CDN files paired with SHA-256 and **signed manifests** enforcing version/expiry/anti-rollback. Serve private grades over verified HTTPS/TLS with authorization and storage encryption. Enforce `key_id` versioning, rotation, revocation, least privilege, and secret-free logs. Negative-test single-byte tampering, spoofed keys, bad tags/sigs, replays, expirations, rotations, canonicalization mismatches, and oversized inputs.
 
-## 58. Checklist tự đánh giá
+## 58. Self-Assessment Checklist
 
-### Mục tiêu và mô hình đe dọa
+### Goals and Threat Models
 
-- [ ] Đã phân biệt toàn vẹn, xác thực, bí mật và quy trách nhiệm?
-- [ ] Có biết ai được sửa dữ liệu, ai được kiểm tra và ai giữ khóa?
-- [ ] Có xác định nguồn tin cậy của digest/public key?
-- [ ] Có phân biệt lỗi vô tình với attacker chủ động?
-- [ ] Có biết dữ liệu được tính bảo vệ ở tầng bytes nào?
+- [ ] Can I separate integrity, authenticity, confidentiality, and accountability?
+- [ ] Do I know who may modify data, who verifies it, and who holds keys?
+- [ ] Have I identified trustworthy origins for expected digests and public keys?
+- [ ] Have I distinguished accidental corruption from active adversaries?
+- [ ] Do I know which exact byte representations are protected?
 
-### Hàm băm
+### Cryptographic Hashes
 
-- [ ] Nêu được preimage/second preimage/collision?
-- [ ] Biết birthday bound của hash n-bit lý tưởng?
-- [ ] Không dùng MD5/SHA-1 cho mục đích yêu cầu collision resistance?
-- [ ] Không dùng hash không khóa để xác thực người gửi?
-- [ ] Không dùng SHA-256 đơn thuần để lưu mật khẩu?
-- [ ] Có tính hash tệp lớn theo streaming khi phù hợp?
-- [ ] Có kiểm tra digest từ nguồn đáng tin cậy?
+- [ ] Can I explain preimage, second-preimage, and collision resistance?
+- [ ] Do I understand the birthday bound on ideal \(n\)-bit hashes?
+- [ ] Am I avoiding MD5 and SHA-1 wherever collision resistance applies?
+- [ ] Am I avoiding unkeyed hashes for sender authentication?
+- [ ] Am I avoiding plain SHA-256 for password storage?
+- [ ] Do large files stream chunk-by-chunk during hashing?
+- [ ] Are expected digests verified from authenticated sources?
 
-### MAC và HMAC
+### MACs and HMAC
 
-- [ ] Dùng HMAC/MAC được chuẩn hóa, không tự ghép key/message?
-- [ ] Khóa đủ ngẫu nhiên, có scope và được bảo vệ?
-- [ ] Verifier tính tag trên chính xác bytes đã được ký?
-- [ ] Có quy định method/path/timestamp/body được bao phủ?
-- [ ] Có so sánh tag bằng API thích hợp và validate length?
-- [ ] Có ngăn replay bằng nonce/event ID/sequence?
-- [ ] Có kế hoạch key rotation, key IDs và thu hồi?
-- [ ] Có tách key hoặc domain cho các mục tiêu khác nhau?
+- [ ] Am I using standardized HMAC/MACs rather than ad-hoc key-message joins?
+- [ ] Are keys high-entropy, scoped, and protected outside code/logs?
+- [ ] Do verifiers inspect the exact signed wire bytes?
+- [ ] Are covered HTTP methods, paths, timestamps, and bodies defined?
+- [ ] Are tags checked in constant time with strict length validation?
+- [ ] Are replays prevented via nonces, event IDs, or sequence tracking?
+- [ ] Are rotation, `key_id` handling, and revocation defined?
+- [ ] Are keys or domains separated cleanly across distinct operations?
 
-### Chữ ký số và PKI
+### Digital Signatures and PKI
 
-- [ ] Phân biệt private key và public key?
-- [ ] Không gửi private key cho verifier?
-- [ ] Có trust binding để xác thực public key/issuer?
-- [ ] Có dùng scheme chuẩn như Ed25519/ECDSA/RSA-PSS?
-- [ ] Không tự viết thuật toán ký/xác minh bằng tay?
-- [ ] Có kiểm tra algorithm allowlist và context?
-- [ ] Có kiểm tra expiry/revocation khi nghiệp vụ yêu cầu?
-- [ ] Không mặc định signature tạo confidentiality hoặc tính đúng nghiệp vụ?
-- [ ] Có kế hoạch kiểm chứng artifact cũ sau rotation?
+- [ ] Do I keep private and public keys strictly distinct?
+- [ ] Are private keys never sent to verifiers?
+- [ ] Are public keys bound to identities via trusted PKI or stores?
+- [ ] Are standard schemes like Ed25519/ECDSA/RSA-PSS used without DIY math?
+- [ ] Are algorithm allowlists and explicit contexts enforced?
+- [ ] Are certificate expirations and revocations checked where needed?
+- [ ] Do I avoid assuming signatures give confidentiality or business accuracy?
+- [ ] Is historical verification across key rotations planned?
 
-### Hệ thống thực tế
+### Production Systems
 
-- [ ] Dùng TLS/AEAD khi nội dung cần bí mật?
-- [ ] Không coi TLS là chữ ký artifact offline?
-- [ ] Dùng signed manifest/content hash khi phân phối qua CDN/mirror?
-- [ ] Có anti-rollback/version nếu nội dung cũ không được chấp nhận?
-- [ ] Không coi idempotency là tính chất của HMAC/signature?
-- [ ] Có kiểm soát quyền API và giao dịch dữ liệu?
-- [ ] Có test forged/replayed/expired/malformed messages?
-- [ ] Có giám sát signing operations và key usage?
-- [ ] Không ghi key, token, mật khẩu hoặc dữ liệu nhạy cảm vào log?
+- [ ] Do confidential payloads use verified TLS/AEAD?
+- [ ] Are TLS connections kept distinct from offline artifact signatures?
+- [ ] Do CDN/mirror downloads verify signed manifests and hashes?
+- [ ] Are version/anti-rollback guards enforced for updates?
+- [ ] Are idempotency/deduplication paired alongside HMAC/signatures?
+- [ ] Do API authorization and DB transactions protect side effects?
+- [ ] Are forged, replayed, expired, and malformed inputs tested negatively?
+- [ ] Are signing operations and key usages monitored and audited?
+- [ ] Are keys, tokens, passwords, and PII scrubbed from logs?
 
-## 59. Tổng kết
+## 59. Summary
 
-**Hàm băm mật mã, MAC và chữ ký số bảo vệ những mục tiêu có liên quan nhưng không thể hoán đổi tùy ý.** Cryptographic hash như SHA-256 tạo digest giúp xác minh dữ liệu có trùng với giá trị kỳ vọng, nhưng **không xác thực nhà phát hành nếu digest cũng do bên không đáng tin cung cấp**. MAC như HMAC thêm một secret chung để xác thực bytes giữa các bên giữ khóa, nhưng **không che nội dung, không tự chống replay và không tạo bằng chứng tác giả công khai** vì các bên đều biết secret có thể tạo tag.
+**Cryptographic hashes, MACs, and digital signatures solve overlapping yet distinct problems and must never be swapped blindly.** Cryptographic hashes like SHA-256 compute deterministic digests verifying data matches an expected value, yet **cannot authenticate publishers if untrusted hosts supply both file and hash**. MACs such as HMAC introduce a shared secret key to authenticate bytes among key-holders, yet **neither hide plaintext, prevent replays alone, nor provide third-party attribution** because any key-holder can generate tags.
 
-**Chữ ký số** cho phép người giữ private key tạo chữ ký và các bên có **public key được tin cậy** kiểm tra. Lợi ích này đặc biệt phù hợp để xác minh tài liệu, chứng nhận và bản phát hành phần mềm qua nhiều bên; tuy nhiên chữ ký không tự mã hóa dữ liệu và không tự chứng minh mọi claim nghiệp vụ là đúng. **PKI, key binding, certificate policy, canonicalization, rotation và revocation** là phần thiết yếu của việc dùng chữ ký an toàn.
+**Digital signatures** allow private-key holders to sign while letting anyone holding **trusted public keys** verify. This fits documents, credentials, and software distribution cleanly—yet signatures never encrypt payloads or verify factual domain correctness on their own. **PKI, identity key binding, certificate policy, canonicalization, key rotation, and revocation** are essential pillars of safe signature deployments.
 
-Khi cần **bí mật**, dùng các cơ chế mã hóa/TLS/AEAD phù hợp. Khi lưu **mật khẩu**, dùng password hashing chuyên dụng và salt. Khi cần tránh xử lý một giao dịch hai lần, thêm **nonce, idempotency key, unique constraint và transaction**; việc một request có HMAC/chữ ký hợp lệ không chứng minh nó chưa được phát lại. Khi cần bảo vệ nhiều file hoặc các khối dữ liệu lớn, có thể kết hợp **signed manifest, hash và Merkle tree**, với root/digest kỳ vọng từ nguồn đáng tin cậy.
+Use verified TLS/AEAD for **confidentiality**, tuned salted password KDFs for **passwords**, and **nonces, idempotency keys, unique constraints, and transactions** to stop duplicate processing—because a valid HMAC or signature alone never proves a request wasn't replayed. Across multi-file releases or huge datasets, combine **signed manifests, hashes, and Merkle trees** anchored to trusted roots/digests.
 
-Trong thực hành, hãy luôn xác định **thông điệp được bảo vệ là những byte nào, ai giữ secret/private key, verifier tin public key từ đâu, dữ liệu còn hiệu lực hay không, và attacker có thể phát lại hoặc đổi ngữ cảnh như thế nào**. Trả lời rõ những câu hỏi đó là bước quan trọng để dùng mật mã đúng mục đích và xây dựng hệ thống thông tin có thể tin cậy.
-
+In every real design, ask clearly: **which exact bytes are protected, who holds secrets/private keys, where verifiers establish public-key trust, how freshness/validity hold, and how replay or cross-context reuse is blocked.** Answering those turns cryptographic tools into reliable, verifiable engineering security.

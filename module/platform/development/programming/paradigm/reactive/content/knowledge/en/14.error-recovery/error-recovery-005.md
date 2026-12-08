@@ -1,14 +1,14 @@
-# Bỏ qua một phần tử lỗi bằng cách đặt phục hồi đúng vị trí
+# Skipping a Failed Element by Placing Recovery in the Right Spot
 
-Trong một luồng dữ liệu, một phần tử không hợp lệ đôi khi không nên làm dừng toàn bộ quá trình. Ví dụ, một batch nhập liệu có thể chứa một dòng sai định dạng nhưng các dòng còn lại vẫn cần được xử lý; một luồng sự kiện có thể chứa một bản ghi thiếu trường bắt buộc trong khi những sự kiện khác vẫn hợp lệ. Muốn bỏ qua đúng phần tử lỗi, ta phải đặt logic phục hồi ở đúng phạm vi của phần tử đó.
+In a data stream, a single invalid element should sometimes not stop the entire process. For example, an import batch may contain one malformed line while the remaining lines still need to be processed; an event stream may contain one record missing a required field while other events remain valid. To skip only the failed element, recovery logic must be placed at the scope of that element.
 
-Trong Project Reactor, lỗi thường là tín hiệu kết thúc: khi một toán tử phát `onError`, subscription kết thúc và các phần tử upstream chưa được xử lý sẽ không tiếp tục đi qua pipeline. `onErrorResume` thay thế phần còn lại của một Publisher đã lỗi; nó không tự quay lại nguồn để thử phần tử kế tiếp. Reactor có `onErrorContinue` để một số toán tử upstream có thể bỏ phần tử gây lỗi và tiếp tục, nhưng hành vi này phụ thuộc toán tử hỗ trợ và phạm vi tác động có thể khó nhìn thấy. Cách dễ kiểm soát hơn cho nhiều tình huống là cô lập từng phần tử thành một inner Publisher rồi phục hồi ngay bên trong inner đó.
+In Project Reactor, an error is normally a terminal signal: when an operator emits `onError`, the subscription terminates and unprocessed upstream elements will not continue flowing through the pipeline. `onErrorResume` replaces the remainder of a failed Publisher; it does not automatically return to the source to try the next item. Reactor provides `onErrorContinue` so certain upstream operators can skip the offending element and continue, yet its behavior depends on operator support and its blast radius can be hard to see. A more controllable approach for many situations is isolating each element into an inner Publisher and recovering right inside that inner Publisher.
 
-Chủ đề này thuộc chương **Lỗi và phục hồi** của REACTIVE_PROGRAMMING. Module học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; đồng thời thực hành Mono, Flux, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi thiết kế phục hồi, hãy xác định lỗi phát sinh ở đâu, phần dữ liệu nào bị ảnh hưởng và liệu các phần tử tiếp theo có thể tiếp tục an toàn hay không.
+This topic belongs to the **Errors and Recovery** chapter of REACTIVE_PROGRAMMING. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. When designing recovery, identify where errors originate, which slice of data is affected, and whether subsequent elements can safely continue.
 
-## Mặc định: lỗi của một toán tử kết thúc subscription
+## Default Behavior: An Operator Error Terminates the Subscription
 
-Hãy xét một luồng các chuỗi cần chuyển thành số nguyên:
+Consider a stream of strings to parse into integers:
 
 ```java
 Flux<String> rawValues = Flux.just("10", "20", "bad", "40");
@@ -17,19 +17,19 @@ Flux<Integer> parsed = rawValues
     .map(Integer::parseInt);
 ```
 
-Khi `map` xử lý `"bad"`, `Integer.parseInt` ném `NumberFormatException`. Reactor chuyển exception thành `onError`; `parsed` kết thúc ngay tại đó. Giá trị `"40"` phía sau không được xử lý trong subscription này.
+When `map` processes `"bad"`, `Integer.parseInt` throws `NumberFormatException`. Reactor turns the exception into `onError`; `parsed` terminates immediately at that point. The trailing value `"40"` is not processed in this subscription.
 
 ```text
-Nguồn:       10 ── 20 ── bad ── 40 ──|
+Source:      10 ── 20 ── bad ── 40 ──|
 map(parse):  10 ── 20 ── X
-                         lỗi kết thúc luồng
+                         error terminates stream
 ```
 
-Đây là hành vi đúng của Reactive Streams: một subscription kết thúc bằng `onComplete` hoặc `onError`. Muốn tiếp tục với phần tử kế tiếp, cần biến lỗi của từng phần tử thành một kết quả cục bộ trước khi nó trở thành lỗi kết thúc của toàn luồng.
+This is the proper Reactive Streams behavior: a subscription terminates with either `onComplete` or `onError`. To continue to the next element, each element's failure must be converted into a local outcome before it becomes a terminal error for the whole stream.
 
-## Đặt `onErrorContinue` sau toán tử có thể gây lỗi
+## Placing `onErrorContinue` After an Operator That Can Fail
 
-`onErrorContinue` cho phép các toán tử upstream có hỗ trợ cơ chế này bỏ qua phần tử gây lỗi và tiếp tục xử lý những phần tử tiếp theo. Ví dụ:
+`onErrorContinue` allows supporting upstream operators to skip the failing element and keep processing subsequent elements. Example:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -42,7 +42,7 @@ Flux.just("10", "20", "bad", "40")
     .subscribe(System.out::println);
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 10
@@ -50,9 +50,9 @@ Kết quả dự kiến:
 40
 ```
 
-Khi `map` xử lý `"bad"`, hook `onErrorContinue` nhận exception và giá trị đầu vào gây lỗi. Vì hook được đặt sau `map`, nó có thể tác động ngược tới toán tử `map` ở upstream. `map` hỗ trợ chế độ tiếp tục này nên phần tử lỗi được bỏ qua và phần tử `"40"` vẫn được xử lý.
+When `map` processes `"bad"`, the `onErrorContinue` hook receives the exception and the offending input value. Because the hook is placed after `map`, it can influence the upstream `map` operator. `map` supports this continuation mode, so the failed element is skipped and `"40"` is still processed.
 
-Vị trí đặt hook là điểm quan trọng. Nếu đặt `onErrorContinue` trước toán tử có thể lỗi, hook nằm ở phía upstream của toán tử đó và không cấu hình hành vi cho toán tử downstream:
+Placement is critical. If `onErrorContinue` is placed before the error-prone operator, the hook lies upstream of that operator and does not configure downstream operators:
 
 ```java
 Flux.just("10", "bad", "40")
@@ -60,25 +60,25 @@ Flux.just("10", "bad", "40")
     .map(Integer::parseInt);
 ```
 
-Trong pipeline này, `map` nằm sau hook. Lỗi phát sinh trong `map` không được hook đứng trước cấu hình để bỏ qua; lỗi vẫn kết thúc subscription. Quy tắc đọc pipeline là: nếu sử dụng `onErrorContinue`, đặt nó sau toán tử upstream có thể ném lỗi và xác nhận toán tử đó hỗ trợ cơ chế tiếp tục.
+In this pipeline, `map` comes after the hook. An error thrown inside `map` is not configured to be skipped by the preceding hook; the error still terminates the subscription. The rule for reading pipelines is: if using `onErrorContinue`, place it after the upstream operator that may throw and confirm that operator supports continuation mode.
 
-### Phạm vi và giới hạn của `onErrorContinue`
+### Scope and Limitations of `onErrorContinue`
 
-`onErrorContinue` không phải một bộ bắt mọi exception ở mọi nơi. Nó chỉ áp dụng cho những toán tử upstream có hỗ trợ chế độ tiếp tục khi lỗi phát sinh trong quá trình xử lý một phần tử. Không nên giả định mọi operator, mọi Publisher bên ngoài hoặc mọi callback đều hỗ trợ hành vi này.
+`onErrorContinue` is not a universal catch-all for exceptions everywhere. It applies only to upstream operators that support continuation mode when an error arises while processing a single element. Do not assume every operator, external Publisher, or callback supports this behavior.
 
-Một số giới hạn cần nhớ:
+Limitations to remember:
 
-- Hook tác động tới các toán tử hỗ trợ ở phía upstream của nó; phạm vi có thể rộng hơn một biểu thức `map` khiến người đọc khó nhận ra.
-- Nó không biến lỗi từ nguồn thành lỗi có thể bỏ qua một cách tổng quát. Ví dụ, lỗi kết nối hoặc lỗi terminal do Publisher nguồn phát vẫn có thể kết thúc luồng.
-- Nó không phải cơ chế khôi phục cho lỗi trong callback của Subscriber cuối cùng.
-- Nếu callback xử lý lỗi tự ném exception, pipeline có thể kết thúc bằng lỗi mới hoặc phát sinh lỗi bị drop tùy ngữ cảnh.
-- Nếu bỏ qua phần tử làm mất tính nhất quán của dữ liệu, việc pipeline tiếp tục có thể tạo kết quả nghiệp vụ sai.
+- The hook affects supporting operators upstream of it; its scope can be wider than a single `map` call, making it harder for readers to spot.
+- It does not generally turn source errors into skippable errors. For example, a connection error or terminal error emitted by the source Publisher can still terminate the stream.
+- It is not a recovery mechanism for errors in the final Subscriber's callbacks.
+- If the error-handling callback itself throws an exception, the pipeline may terminate with the new error or produce a dropped error depending on context.
+- If skipping an element breaks data consistency, letting the pipeline continue can produce incorrect business results.
 
-Vì phạm vi tác động của `onErrorContinue` có thể khó theo dõi khi pipeline dài, Reactor khuyến nghị cân nhắc xử lý lỗi cục bộ trong inner Publisher. Cách này thể hiện rõ phần tử nào được phục hồi và tránh làm thay đổi ngầm hành vi của các operator khác ở upstream.
+Because `onErrorContinue`'s blast radius can be hard to track in long pipelines, Reactor recommends considering local error handling inside an inner Publisher. This makes it obvious which item is recovered and avoids implicitly altering the behavior of other upstream operators.
 
-## Phục hồi riêng từng phần tử bằng `flatMap` hoặc `concatMap`
+## Per-Element Recovery Using `flatMap` or `concatMap`
 
-Để cô lập lỗi, hãy chuyển mỗi phần tử đầu vào thành một Publisher riêng. Đặt `onErrorResume` bên trong Publisher đó để chỉ thay thế kết quả của phần tử hiện tại:
+To isolate errors, turn each input element into its own Publisher. Place `onErrorResume` inside that Publisher so only the current element's outcome is replaced:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -95,9 +95,9 @@ Flux<Integer> parsed = rawValues.concatMap(raw ->
 );
 ```
 
-Mỗi `raw` tạo ra một `Mono` độc lập. Nếu parse thành công, Mono phát một số nguyên. Nếu parse thất bại, `onErrorResume` bên trong inner Mono chuyển lỗi đó thành `Mono.empty()`. Inner Publisher kết thúc bình thường mà không phát giá trị; `concatMap` tiếp tục với phần tử nguồn kế tiếp. Kết quả vẫn chứa `10`, `20`, `40`.
+Each `raw` produces an independent `Mono`. If parsing succeeds, the Mono emits an integer. If parsing fails, `onErrorResume` inside the inner Mono turns that error into `Mono.empty()`. The inner Publisher finishes normally without emitting a value; `concatMap` moves on to the next source element. The output still contains `10`, `20`, `40`.
 
-Sơ đồ phạm vi phục hồi:
+Recovery scope diagram:
 
 ```text
 raw:       10       bad       40
@@ -111,7 +111,7 @@ raw:       10       bad       40
              +---- concatMap ----> 10, 40
 ```
 
-`concatMap` đăng ký và chờ inner Publisher hiện tại hoàn tất trước khi chuyển sang phần tử tiếp theo. Cách này giữ thứ tự đầu vào và giới hạn việc xử lý đồng thời. Nếu mỗi phần tử độc lập và có thể xử lý song song, dùng `flatMap`:
+`concatMap` subscribes to and waits for the current inner Publisher to finish before moving to the next element. This preserves input order and avoids concurrency. If elements are independent and can be processed concurrently, use `flatMap`:
 
 ```java
 Flux<Integer> parsedConcurrently = rawValues.flatMap(raw ->
@@ -120,11 +120,11 @@ Flux<Integer> parsedConcurrently = rawValues.flatMap(raw ->
 );
 ```
 
-`flatMap` có thể phát kết quả theo thứ tự hoàn tất của các inner Publisher, không nhất thiết theo thứ tự đầu vào. Nếu cần giới hạn số phần tử xử lý đồng thời, truyền `concurrency` phù hợp cho overload của `flatMap`, ví dụ `flatMap(mapper, 8)`. Không nên mở concurrency quá lớn khi mỗi inner Publisher gọi dịch vụ bên ngoài hoặc giữ tài nguyên.
+`flatMap` may emit results in the completion order of inner Publishers rather than input order. If you need to bound concurrent processing, pass an appropriate `concurrency` to `flatMap`'s overload, such as `flatMap(mapper, 8)`. Avoid excessive concurrency when each inner Publisher calls external services or holds resources.
 
-### Vì sao không đặt `onErrorResume` ở ngoài `flatMap`?
+### Why Not Place `onErrorResume` Outside `flatMap`?
 
-Vị trí bên ngoài xử lý lỗi của toàn chuỗi `flatMap`, không phải riêng từng inner Publisher:
+An outer placement handles errors for the entire `flatMap` chain, not individual inner Publishers:
 
 ```java
 Flux<Integer> stopsAtFirstBadItem = rawValues
@@ -132,23 +132,23 @@ Flux<Integer> stopsAtFirstBadItem = rawValues
     .onErrorResume(NumberFormatException.class, error -> Mono.empty());
 ```
 
-Khi `"bad"` gây lỗi, inner Mono phát `onError`; `concatMap` chuyển lỗi đó xuống downstream và kết thúc chuỗi. `onErrorResume` bên ngoài thay thế toàn bộ phần còn lại bằng `Mono.empty()` được chuyển thành Publisher rỗng. `"40"` không được xử lý vì nguồn đã bị hủy sau lỗi. Để bỏ riêng phần tử lỗi, hãy đặt `onErrorResume` bên trong mapper, ngay trên inner Publisher đại diện cho phần tử đó.
+When `"bad"` fails, the inner Mono emits `onError`; `concatMap` forwards that error downstream and terminates the chain. The outer `onErrorResume` replaces the entire remainder with an empty Publisher via `Mono.empty()`. `"40"` is never processed because the source was cancelled after the error. To skip only the failed element, place `onErrorResume` inside the mapper, directly on the inner Publisher representing that element.
 
-| Vị trí phục hồi | Phạm vi được thay thế | Phần tử tiếp theo có được xử lý? |
+| Recovery Placement | Scope Replaced | Are Subsequent Elements Processed? |
 |---|---|---|
-| `onErrorResume` sau toàn bộ `map`/`concatMap` | Toàn bộ Publisher upstream đã lỗi | Thường không; nguồn đã kết thúc do lỗi |
-| `onErrorResume` bên trong inner Publisher của `flatMap`/`concatMap` | Chỉ công việc ứng với phần tử hiện tại | Có, nếu inner thay lỗi bằng kết quả kết thúc bình thường |
-| `onErrorContinue` sau operator hỗ trợ | Phần tử gây lỗi tại operator upstream hỗ trợ chế độ tiếp tục | Có, trong phạm vi hỗ trợ của operator |
+| `onErrorResume` after the entire `map`/`concatMap` | The entire failed upstream Publisher | Usually no; the source has terminated due to error |
+| `onErrorResume` inside the inner Publisher of `flatMap`/`concatMap` | Only the work for the current element | Yes, if the inner turns the error into a normal completion |
+| `onErrorContinue` after a supporting operator | The failing element at supporting upstream operators | Yes, within the operator's supported scope |
 
-## Chọn bỏ qua, thay thế hay đánh dấu phần tử lỗi
+## Choosing Whether to Skip, Replace, or Mark Failed Elements
 
-Bỏ qua phần tử lỗi không phải lúc nào cũng là chính sách tốt nhất. Có ba lựa chọn phổ biến:
+Skipping a failed element is not always the best policy. Three common options exist:
 
-1. **Bỏ qua:** trả về `Mono.empty()` nếu phần tử không thể sử dụng và không cần tạo đầu ra thay thế.
-2. **Thay bằng giá trị dự phòng:** trả về một giá trị có ý nghĩa nghiệp vụ, chẳng hạn một bản ghi mang trạng thái `INVALID`.
-3. **Giữ kết quả có trạng thái lỗi:** phát một kiểu kết quả như `Either`, `Result` hoặc record chứa dữ liệu gốc và lỗi để bước sau quyết định.
+1. **Skip:** return `Mono.empty()` if the element cannot be used and no replacement output is needed.
+2. **Replace with a fallback value:** return a business-meaningful value, such as a record carrying status `INVALID`.
+3. **Preserve a result with error status:** emit a result type such as `Either`, `Result`, or a record containing the original data and the error so downstream steps can decide.
 
-Ví dụ thay phần tử lỗi bằng một kết quả có trạng thái:
+Example replacing a failed element with a status-bearing result:
 
 ```java
 record ParseResult(String raw, Integer value, String error) {
@@ -169,13 +169,13 @@ Flux<ParseResult> results = rawValues.concatMap(raw ->
 );
 ```
 
-Pipeline vẫn phát một kết quả cho mỗi phần tử đầu vào. Phần tử sai định dạng được giữ lại dưới dạng `ParseResult.failure`, nhờ đó ứng dụng có thể ghi báo cáo lỗi hoặc gửi dữ liệu lỗi sang một luồng xử lý riêng. Cách này phù hợp khi cần kiểm toán hoặc đối soát số lượng bản ghi đã nhận.
+The pipeline still emits one result per input element. Malformed items are preserved as `ParseResult.failure`, allowing the application to write error reports or route failed data to a separate processing stream. This fits scenarios requiring auditing or reconciliation of received record counts.
 
-Không nên thay lỗi bằng một giá trị mặc định như `0` nếu `0` là dữ liệu hợp lệ và downstream không thể phân biệt giá trị thật với giá trị thay thế. Nếu cần fallback, hãy dùng kiểu dữ liệu thể hiện rõ trạng thái hoặc gắn metadata cho kết quả.
+Do not replace errors with a default value like `0` if `0` is valid data and downstream cannot distinguish real values from fallback values. If a fallback is needed, use a data type that explicitly carries status or attach metadata to the result.
 
-## Chỉ phục hồi loại lỗi dự kiến
+## Recover Only Expected Error Types
 
-Khi bỏ qua phần tử, hãy giới hạn loại exception được xử lý. Ví dụ, `NumberFormatException` có thể biểu thị dữ liệu đầu vào sai định dạng; `IllegalStateException` từ một thành phần bên dưới có thể biểu thị lỗi lập trình hoặc trạng thái hệ thống không hợp lệ. Bắt mọi `Throwable` rồi trả `Mono.empty()` có thể che giấu lỗi nghiêm trọng.
+When skipping elements, restrict which exception types are handled. For instance, `NumberFormatException` may indicate malformed input data; `IllegalStateException` from a lower-level component may indicate a programming bug or invalid system state. Catching every `Throwable` and returning `Mono.empty()` can hide serious defects.
 
 ```java
 Mono<Record> parseRecord(String line) {
@@ -187,24 +187,24 @@ Mono<Record> parseRecord(String line) {
 }
 ```
 
-Lỗi dữ liệu được dự kiến sẽ bị bỏ qua sau khi ghi nhận. Những lỗi khác tiếp tục truyền xuống downstream và kết thúc luồng. Nếu việc ghi audit cũng thất bại, cần quyết định rõ lỗi audit có được phép làm hỏng pipeline hay không; đừng âm thầm nuốt lỗi phụ nếu hệ thống yêu cầu dấu vết đầy đủ.
+Expected data errors are skipped after recording. Other errors continue propagating downstream and terminate the stream. If recording the audit also fails, explicitly decide whether an audit failure should fail the pipeline; never silently swallow secondary failures if the system requires a complete audit trail.
 
-## Phân biệt lỗi khi xử lý phần tử với lỗi của nguồn
+## Distinguishing Element-Processing Errors from Source Errors
 
-Phục hồi từng phần tử phù hợp với lỗi phát sinh khi xử lý một giá trị cụ thể, chẳng hạn parse, validate hoặc chuyển đổi. Nó không tự giải quyết lỗi terminal của nguồn như mất kết nối, timeout hoặc broker đóng subscription.
+Per-element recovery fits errors raised while processing an individual value, such as parsing, validating, or transforming. It does not solve terminal errors of the source itself, such as connection drops, timeouts, or broker subscription closures.
 
-| Loại lỗi | Ví dụ | Hướng xử lý thường dùng |
+| Error Type | Examples | Typical Handling |
 |---|---|---|
-| Lỗi dữ liệu của một phần tử | Chuỗi không parse được, trường bắt buộc thiếu | Phục hồi trong inner Publisher hoặc `onErrorContinue` nếu operator hỗ trợ |
-| Lỗi của một lời gọi độc lập cho từng phần tử | Một lần gọi API tra cứu thất bại | `onErrorResume` bên trong inner Publisher; có thể fallback hoặc bỏ phần tử |
-| Lỗi terminal của nguồn | Kết nối stream bị đóng, broker phát lỗi | `retry`, `onErrorResume` ở cấp nguồn hoặc kết thúc pipeline theo chính sách |
-| Lỗi lập trình/hạ tầng | Null ngoài dự kiến, cấu hình sai, database không khả dụng | Thường cần truyền lỗi, alert hoặc dừng xử lý; không tự động bỏ qua |
+| Single-element data error | Unparseable string, missing required field | Recover in inner Publisher or `onErrorContinue` if supported |
+| Independent per-element call error | A single lookup API call fails | `onErrorResume` inside inner Publisher; fall back or skip element |
+| Source terminal error | Stream connection closed, broker emits error | `retry`, `onErrorResume` at source level, or fail pipeline per policy |
+| Programming/infrastructure error | Unexpected null, misconfiguration, database unavailable | Usually propagate, alert, or halt processing; do not skip automatically |
 
-Nếu một lời gọi API nằm trong `flatMap`, có thể phục hồi riêng lời gọi đó để các phần tử khác tiếp tục. Nhưng nếu chính Publisher nguồn của `flatMap` phát `onError`, mapper không còn nhận phần tử mới; lỗi cần được xử lý ở cấp nguồn.
+If an API call sits inside `flatMap`, that call can be recovered individually so other elements continue. However, if the outer source Publisher of `flatMap` emits `onError`, the mapper receives no more elements; the error must be handled at the source level.
 
-## Ghi nhận phần tử bị bỏ và giữ khả năng quan sát
+## Recording Skipped Elements and Maintaining Observability
 
-Một pipeline bỏ qua dữ liệu mà không ghi nhận có thể trông như chạy thành công dù đã mất một phần đầu vào. Nên theo dõi số phần tử lỗi, loại lỗi, nguồn dữ liệu và mã tương quan; tránh ghi toàn bộ payload nhạy cảm vào log.
+A pipeline that skips data without recording it can appear to succeed even though part of the input was lost. Track the count of failed items, error types, data source, and correlation IDs; avoid logging full sensitive payloads.
 
 ```java
 AtomicLong skipped = new AtomicLong();
@@ -219,11 +219,11 @@ Flux<Integer> parsed = rawValues.concatMap(raw ->
 );
 ```
 
-Metric `skipped` giúp phát hiện khi tỷ lệ dữ liệu lỗi tăng đột biến. Trong hệ thống cần đối soát, nên ghi bản ghi lỗi vào dead-letter stream hoặc kho lưu trữ riêng thay vì chỉ tăng counter. Nếu việc ghi dead-letter thất bại, hãy xác định liệu pipeline chính phải dừng hay có một cơ chế bền vững khác.
+The `skipped` metric helps detect sudden spikes in malformed data rates. In systems requiring reconciliation, write failed records to a dead-letter stream or separate store instead of merely incrementing a counter. If writing to the dead-letter target fails, define whether the main pipeline must stop or use another durable mechanism.
 
-## Kiểm thử hành vi phục hồi bằng `StepVerifier`
+## Testing Recovery Behavior with `StepVerifier`
 
-Kiểm thử cần chứng minh phần tử lỗi bị bỏ đúng phạm vi và phần tử sau nó vẫn được xử lý. Ví dụ với `onErrorResume` trong inner Publisher:
+Tests must prove that the failed element is skipped at the right scope and subsequent elements are still processed. Example with `onErrorResume` inside an inner Publisher:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -248,9 +248,9 @@ class PerElementRecoveryTest {
 }
 ```
 
-Test xác nhận `"bad"` không làm dừng phần tử `"30"` và luồng kết thúc bình thường. Nên có thêm test cho fallback dạng `ParseResult.failure`, cho lỗi không thuộc loại được phục hồi và cho thứ tự khi dùng `concatMap`.
+The test confirms that `"bad"` does not stop `"30"` and the stream finishes normally. Add tests for `ParseResult.failure`-style fallbacks, unrecovered error types, and ordering when using `concatMap`.
 
-Nếu chọn `onErrorContinue`, hãy kiểm thử với đúng operator hỗ trợ và đặt hook ở vị trí dự định dùng trong production:
+If choosing `onErrorContinue`, test with the exact supporting operator and hook placement intended for production:
 
 ```java
 Flux<Integer> result = Flux.just("10", "bad", "30")
@@ -262,32 +262,32 @@ StepVerifier.create(result)
     .verifyComplete();
 ```
 
-Test này khóa hành vi mong đợi của pipeline hiện tại, nhưng không chứng minh `onErrorContinue` có thể xử lý lỗi từ mọi operator. Nếu thay đổi pipeline hoặc nâng phiên bản Reactor, hãy kiểm tra lại phạm vi hỗ trợ và cân nhắc chuyển sang phục hồi cục bộ trong inner Publisher.
+This test locks in the expected behavior of the current pipeline, though it does not prove `onErrorContinue` can handle errors from every operator. When modifying the pipeline or upgrading Reactor versions, re-verify operator support and consider migrating to local recovery inside inner Publishers.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-**Đặt `onErrorResume` sau toàn bộ luồng rồi kỳ vọng phần tử tiếp theo tiếp tục.** Khi lỗi đến đó, Publisher upstream đã kết thúc. Muốn cô lập lỗi từng phần tử, đặt phục hồi bên trong inner Publisher.
+**Placing `onErrorResume` after the entire stream and expecting the next element to continue.** By the time the error arrives there, the upstream Publisher has terminated. To isolate errors per element, place recovery inside an inner Publisher.
 
-**Đặt `onErrorContinue` trước operator gây lỗi.** Hook không cấu hình các toán tử downstream của nó. Nếu dùng cơ chế này, đặt sau operator upstream có hỗ trợ và kiểm thử vị trí thực tế.
+**Placing `onErrorContinue` before the error-producing operator.** The hook does not configure operators downstream of it. If using this mechanism, place it after supporting upstream operators and test the actual position.
 
-**Cho rằng `onErrorContinue` hỗ trợ mọi operator.** Đây là hành vi có điều kiện, phụ thuộc operator. Không dùng nó như một cơ chế bắt lỗi tổng quát.
+**Assuming `onErrorContinue` supports every operator.** It is conditional behavior dependent on operator support. Do not use it as a general-purpose error-catching mechanism.
 
-**Bắt mọi exception rồi bỏ qua.** Cách này có thể che giấu lỗi lập trình hoặc lỗi hạ tầng. Chỉ phục hồi những loại lỗi có chính sách nghiệp vụ rõ ràng.
+**Catching and skipping every exception.** This can mask programming or infrastructure bugs. Recover only error types backed by an explicit business policy.
 
-**Dùng `flatMap` không giới hạn cho công việc chậm.** Nhiều inner Publisher có thể hoạt động đồng thời và giữ tài nguyên. Đặt concurrency phù hợp hoặc dùng `concatMap` nếu cần tuần tự.
+**Using unbounded `flatMap` for slow work.** Many inner Publishers may run concurrently and hold resources. Set an appropriate concurrency limit or use `concatMap` if sequential execution is needed.
 
-**Bỏ phần tử mà không có metric hoặc audit.** Hệ thống có thể âm thầm mất dữ liệu. Ghi nhận số lượng, loại lỗi và mã tương quan phù hợp.
+**Skipping elements without metrics or auditing.** The system may silently lose data. Record counts, error types, and relevant correlation IDs.
 
-**Nhầm lỗi phần tử với lỗi nguồn.** Phục hồi inner Publisher không thể làm một nguồn đã phát terminal signal tiếp tục phát phần tử mới. Xử lý lỗi nguồn ở cấp phù hợp.
+**Confusing element errors with source errors.** Inner Publisher recovery cannot make a source that emitted a terminal signal emit new items. Handle source errors at the appropriate level.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Vì sao `onErrorResume` đặt sau `map(Integer::parseInt)` không tự bỏ riêng chuỗi lỗi rồi tiếp tục với phần tử kế tiếp?
-2. Với `onErrorContinue`, vì sao hook thường được đặt sau operator có thể gây lỗi?
-3. Những giới hạn nào khiến `onErrorContinue` không nên được xem là cơ chế phục hồi tổng quát?
-4. Vì sao đặt `onErrorResume` bên trong inner Publisher của `concatMap` giúp cô lập lỗi theo từng phần tử?
-5. Khi nào nên dùng `flatMap` thay cho `concatMap`, và cần kiểm soát điều gì?
-6. Khi nào nên bỏ phần tử, thay bằng fallback hoặc phát một kết quả mang trạng thái lỗi?
-7. Làm thế nào kiểm thử rằng phần tử sau phần tử lỗi vẫn được xử lý và luồng hoàn tất bình thường?
+1. Why does `onErrorResume` placed after `map(Integer::parseInt)` not automatically skip only the malformed string and continue to the next element?
+2. With `onErrorContinue`, why is the hook normally placed after the operator that can fail?
+3. What limitations keep `onErrorContinue` from being treated as a general recovery mechanism?
+4. Why does placing `onErrorResume` inside the inner Publisher of `concatMap` isolate errors per element?
+5. When should `flatMap` be used instead of `concatMap`, and what needs to be controlled?
+6. When should an element be skipped, replaced with a fallback, or emitted as a status-bearing failure result?
+7. How do you test that elements after a failed element are still processed and the stream completes normally?
 
-Khi đặt phục hồi đúng phạm vi, bạn có thể bỏ một phần tử dữ liệu lỗi mà vẫn giữ luồng xử lý các phần tử hợp lệ, đồng thời tránh che giấu lỗi nguồn hoặc làm thay đổi hành vi của những phần khác trong pipeline Reactor.
+By placing recovery at the right scope, you can skip a failed data element while keeping valid elements flowing, without masking source errors or altering the behavior of other parts of the Reactor pipeline.

@@ -1,83 +1,83 @@
-# PAI cho huấn luyện, quản lý và triển khai mô hình trên Alibaba Cloud
+# PAI for Training, Managing, and Deploying Models on Alibaba Cloud
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong một ứng dụng triển khai trên Alibaba Cloud, phần AI thường có vòng đời dài hơn một lần gọi API: dữ liệu thay đổi, mã huấn luyện được cập nhật, nhiều phiên bản mô hình cần được so sánh, và dịch vụ suy luận phải vận hành ổn định khi ứng dụng có lưu lượng thực. **Platform for AI (PAI)** cung cấp các công cụ để tổ chức quá trình đó trên hạ tầng đám mây Alibaba Cloud, từ phát triển đến huấn luyện, lưu phiên bản và triển khai mô hình.
+In an application deployed on Alibaba Cloud, the AI component usually has a lifecycle longer than a single API call: data changes, training code evolves, multiple model versions must be compared, and the inference service must run reliably under live production traffic. **Platform for AI (PAI)** provides tools to organize that lifecycle on Alibaba Cloud infrastructure, from development to training, version tracking, and model deployment.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Giải thích vai trò của PAI trong kiến trúc AI/ML và phân biệt các thành phần DSW, DLC, Designer, Model Gallery, Model Management và EAS.
-2. Thiết kế luồng dữ liệu → thử nghiệm → huấn luyện → đánh giá → đăng ký phiên bản → triển khai → giám sát.
-3. Thực hiện một bài huấn luyện minh họa với Python, chuẩn bị artifact và đưa mô hình vào quy trình quản lý của PAI.
-4. Lập kế hoạch đưa mô hình lên **Elastic Algorithm Service (EAS)** để ứng dụng Java/Spring Boot gọi suy luận qua HTTP.
-5. Nhận diện yêu cầu về quyền truy cập, khả năng tái lập, chất lượng mô hình, độ trễ, chi phí và quy trình rollback.
+1. Explain the role of PAI in an AI/ML architecture and distinguish DSW, DLC, Designer, Model Gallery, Model Management, and EAS.
+2. Design the end-to-end flow: data → experimentation → training → evaluation → version registration → deployment → monitoring.
+3. Run an illustrative Python training script, prepare artifacts, and bring the model into PAI's management workflow.
+4. Plan deploying the model to **Elastic Algorithm Service (EAS)** so a Java/Spring Boot application can call inference over HTTP.
+5. Identify requirements for access control, reproducibility, model quality, latency, cost, and rollback procedures.
 
-Ví dụ xuyên suốt là một mô hình phân loại nhị phân cho ứng dụng thương mại điện tử. Dữ liệu và mã học máy chỉ phục vụ thực hành; kết quả mô phỏng **không thể dùng để kết luận mô hình phù hợp với dữ liệu thực**.
+The running example is a binary classification model for an e-commerce application. The dataset and ML code are strictly for hands-on practice; simulated metrics **cannot be used to claim the model is suitable for real production data**.
 
-## 2. Các thành phần của PAI và khi nào dùng
+## 2. PAI Components and When to Use Them
 
-PAI là một nền tảng phát triển AI đầu cuối, nhưng không có nghĩa mọi dự án phải sử dụng mọi mô-đun. Chọn thành phần dựa trên loại công việc và mức độ tự động hóa cần thiết.
+PAI is an end-to-end AI development platform, but not every project needs every module. Select components based on workload type and required automation.
 
-| Thành phần | Công dụng chính | Khi nào nên dùng |
+| Component | Primary purpose | When to use |
 | --- | --- | --- |
-| **PAI Data Science Workshop (DSW)** | Môi trường phát triển tương tác trên cloud: Notebook, VS Code, terminal; chạy mã thử nghiệm | Khám phá dữ liệu, thử nhanh thuật toán, debug, viết mã huấn luyện |
-| **PAI Deep Learning Containers (DLC)** | Chạy training job một node hoặc phân tán với tài nguyên CPU/GPU và môi trường container | Huấn luyện có thể chạy lại, cần nhiều dữ liệu/tài nguyên hoặc lịch chạy theo job |
-| **PAI Machine Learning Designer** | Xây pipeline trực quan bằng các thành phần xử lý dữ liệu và thuật toán | Thử nghiệm low-code, workflow từ dữ liệu lớn và các thành phần sẵn có |
-| **Model Gallery** | Khám phá, tinh chỉnh và triển khai nhiều mô hình nền tảng/mã nguồn mở thông qua các luồng hướng dẫn | Fine-tuning hoặc phục vụ mô hình có sẵn, đặc biệt là LLM |
-| **AI Asset Management / Model Management** | Quản lý dataset, mô hình, phiên bản, thông số/metric và trạng thái phê duyệt | Cần truy xuất model artifact, so sánh phiên bản và tổ chức phát hành |
-| **PAI Elastic Algorithm Service (EAS)** | Triển khai model thành dịch vụ suy luận trực tuyến, cung cấp endpoint và năng lực mở rộng | Ứng dụng cần gọi dự đoán qua API với yêu cầu latency và availability |
-| **PAI-iTAG** | Hỗ trợ gán nhãn dữ liệu | Tác vụ cần dữ liệu được con người đánh nhãn |
+| **PAI Data Science Workshop (DSW)** | Cloud interactive development environment: Notebook, VS Code, terminal; run exploratory code | Data exploration, rapid algorithm prototyping, debugging, authoring training scripts |
+| **PAI Deep Learning Containers (DLC)** | Run single-node or distributed training jobs with CPU/GPU resources and containerized environments | Reproducible training, large datasets/compute, or scheduled job execution |
+| **PAI Machine Learning Designer** | Build visual pipelines with data processing and algorithm components | Low-code experimentation, workflows over large datasets using built-in components |
+| **Model Gallery** | Explore, fine-tune, and deploy foundation/open-source models via guided workflows | Fine-tuning or serving ready-made models, especially LLMs |
+| **AI Asset Management / Model Management** | Manage datasets, models, versions, metrics, and approval status | Artifact traceability, version comparison, and structured release workflows |
+| **PAI Elastic Algorithm Service (EAS)** | Deploy models as online inference services with endpoints and scaling | Applications calling predictions via API with latency and availability requirements |
+| **PAI-iTAG** | Data labeling support | Tasks requiring human-annotated data |
 
-DSW là **môi trường phát triển**, DLC là **môi trường chạy job huấn luyện**, còn EAS là **môi trường phục vụ dự đoán**. Một Notebook chạy thành công trong DSW chưa tự trở thành dịch vụ production. Model Management là nơi lưu danh tính và phiên bản mô hình; file trọng số/model artifact thường được đặt trong một kho lưu trữ như **Object Storage Service (OSS)**.
+DSW is a **development environment**, DLC is a **training job runner**, and EAS is an **inference serving environment**. A Notebook running successfully in DSW does not automatically become a production service. Model Management tracks model identities and versions; actual weight files/artifacts are typically stored in a repository like **Object Storage Service (OSS)**.
 
-Trong phạm vi module `CLOUD_PROVIDERS_ALIBABA`, PAI phối hợp với các dịch vụ Alibaba Cloud đã học: **RAM** để phân quyền, **VPC** để quản lý đường truy cập, **OSS** để lưu dữ liệu/artifact, **Container Registry (ACR)** để lưu ảnh container khi dùng custom image, cùng hệ thống log/giám sát để vận hành. **Model Studio/DashScope** hướng tới việc sử dụng các mô hình dịch vụ có sẵn; PAI phù hợp khi cần kiểm soát quy trình phát triển, huấn luyện, quản lý hoặc tự triển khai mô hình.
+Within the `CLOUD_PROVIDERS_ALIBABA` module, PAI integrates with previously covered Alibaba Cloud services: **RAM** for access control, **VPC** for network paths, **OSS** for datasets/artifacts, **Container Registry (ACR)** for custom container images, plus logging/monitoring for operations. **Model Studio/DashScope** focuses on consuming hosted models via API; PAI fits when you need control over development, training, model lifecycle, or self-managed serving.
 
-## 3. Kiến trúc vòng đời mô hình
+## 3. Model Lifecycle Architecture
 
 ```mermaid
 flowchart LR
-    A[OSS / MaxCompute / dữ liệu ứng dụng] --> B[Chuẩn bị dữ liệu & gán nhãn]
-    B --> C[PAI-DSW hoặc Designer]
+    A[OSS / MaxCompute / application data] --> B[Data prep & labeling]
+    B --> C[PAI-DSW or Designer]
     C --> D[PAI-DLC training job]
-    D --> E[Đánh giá & kiểm thử mô hình]
-    E --> F[Artifact trên OSS]
+    D --> E[Model evaluation & testing]
+    E --> F[Artifacts on OSS]
     F --> G[PAI Model Management: version/metrics]
-    G --> H[Phê duyệt & chọn phiên bản]
+    G --> H[Approval & version selection]
     H --> I[PAI-EAS: inference service]
-    I --> J[Ứng dụng Spring Boot / backend]
+    I --> J[Spring Boot / backend app]
     I --> K[Metrics / logs / traces]
-    K --> L[Phát hiện suy giảm & cải tiến]
+    K --> L[Degradation detection & iteration]
     L --> B
 ```
 
-Ở quy trình đơn giản, DSW có thể huấn luyện ngay hoặc Designer trực tiếp xây pipeline và xuất mô hình. Với hệ thống có yêu cầu vận hành, nên tách giai đoạn nghiên cứu và huấn luyện có thể tái lập: mã được version hóa, job chạy bằng image xác định, input và output được lưu bền vững, và mỗi lần phát hành có hồ sơ đánh giá rõ ràng.
+In simple workflows, DSW can train directly or Designer can build a pipeline and export a model. For systems with operational requirements, separate interactive research from reproducible training: version code, run jobs in pinned images, store inputs and outputs durably, and attach clear evaluation records to every release.
 
-### 3.1. Phân biệt ba loại tài sản
+### 3.1. Distinguishing Three Asset Types
 
-- **Dataset:** tập đầu vào, nhãn và metadata; phải xác định thời điểm cắt dữ liệu, schema, quyền sử dụng và phiên bản.
-- **Training run/job:** lần chạy cụ thể với mã, image, hyperparameter, seed, tài nguyên, log, metric và kết quả.
-- **Model version:** bản model artifact đã được đăng ký kèm kết quả đánh giá và cấu hình suy luận; bản này được chọn để đưa lên EAS.
+- **Dataset:** inputs, labels, and metadata; must record data cutoff time, schema, usage permissions, and version.
+- **Training run/job:** a concrete execution with code, image, hyperparameters, seed, resources, logs, metrics, and outputs.
+- **Model version:** a registered model artifact paired with evaluation results and inference configuration; this version is selected for EAS deployment.
 
-Một lần training có thể tạo nhiều checkpoint. Một tên mô hình có thể có nhiều version, và một EAS service có thể được cập nhật để chạy version mới. Tránh sử dụng tên file `model.pkl` như căn cứ duy nhất để xác định phiên bản.
+A single training run can produce multiple checkpoints. A logical model can have many versions, and an EAS service can be updated to serve a new version. Avoid relying on a bare filename like `model.pkl` as the sole version identifier.
 
-## 4. Chuẩn bị workspace, quyền và tài nguyên
+## 4. Preparing Workspace, Permissions, and Resources
 
-### 4.1. Kích hoạt và cấu hình
+### 4.1. Activation and Setup
 
-Trước khi thực hành:
+Before practicing:
 
-1. Đăng nhập Alibaba Cloud, chọn **region** hỗ trợ mô-đun/tài nguyên cần dùng, kích hoạt PAI và chọn hoặc tạo **workspace**.
-2. Thiết lập người dùng/nhóm bằng **Resource Access Management (RAM)** và vai trò thành viên workspace theo nguyên tắc quyền tối thiểu.
-3. Chọn nguồn tính toán public theo mức dùng hoặc resource quota của nhóm tài nguyên chuyên dụng; quyết định CPU/GPU dựa trên workload.
-4. Chuẩn bị bucket/prefix OSS cho dataset, checkpoint và model artifact; kiểm tra quyền đọc/ghi và region của kho lưu trữ.
-5. Nếu dùng image tùy biến, chuẩn bị ACR, tag bất biến hoặc digest để biết chính xác môi trường đã chạy.
-6. Tạo ngân sách, cơ chế gắn tag, log và cảnh báo tài nguyên để tránh tài nguyên thử nghiệm chạy ngoài kế hoạch.
+1. Log in to Alibaba Cloud, choose a **region** supporting the required modules/resources, activate PAI, and select or create a **workspace**.
+2. Configure users/groups with **Resource Access Management (RAM)** and workspace member roles following least privilege.
+3. Choose public pay-as-you-go compute or dedicated resource group quotas; select CPU/GPU based on the workload.
+4. Prepare OSS buckets/prefixes for datasets, checkpoints, and model artifacts; verify read/write permissions and storage region.
+5. If using custom images, prepare ACR with immutable tags or digests to know the exact execution environment.
+6. Set budgets, resource tags, logging, and alerts so experimental resources do not run unattended.
 
-Kích hoạt PAI và tạo workspace mặc định có thể không phát sinh phí dịch vụ PAI, nhưng **DSW instance, DLC job, EAS service và các tài nguyên lưu trữ/mạng liên quan có thể tính phí**. Giá, loại instance và khả năng cung cấp thay đổi theo region; kiểm tra bảng giá tại thời điểm chạy.
+Activating PAI and creating a default workspace may not incur PAI platform fees, **but DSW instances, DLC jobs, EAS services, and associated storage/networking can incur charges**. Pricing, instance types, and availability vary by region; verify current rates before running.
 
-### 4.2. Cấu trúc dự án được khuyến nghị
+### 4.2. Recommended Project Layout
 
-Ví dụ cấu trúc logic của artifact trong OSS (đây là quy ước do nhóm thiết kế, **không** phải tên thư mục PAI bắt buộc):
+Example logical artifact layout in OSS (a team convention, **not** mandatory PAI directory names):
 
 ```text
 oss://my-ml-bucket/ml/customer-conversion/
@@ -100,27 +100,27 @@ oss://my-ml-bucket/ml/customer-conversion/
         manifest.json
 ```
 
-Tên bucket ở trên là ví dụ. Khi chạy thật phải dùng bucket thuộc tài khoản, có quyền truy cập phù hợp và quy tắc vòng đời lưu trữ rõ ràng. Tách dữ liệu production nhạy cảm khỏi môi trường thực hành; mã hóa dữ liệu ở nơi lưu và trong lúc truyền.
+Bucket names above are illustrative. Real runs must use an account-owned bucket with proper access controls and lifecycle retention rules. Isolate sensitive production data from lab environments; encrypt data at rest and in transit.
 
-## 5. Chuẩn bị dữ liệu và đánh giá trước khi huấn luyện
+## 5. Data Preparation and Pre-Training Evaluation
 
-Chất lượng pipeline không chỉ phụ thuộc tốc độ GPU. Cần xác định **điều mô hình dự đoán** (target), **thời điểm dự đoán** và **các feature hợp lệ tại thời điểm đó**. Ví dụ dự đoán khách hàng có thực hiện giao dịch trong 7 ngày tiếp theo thì không được dùng số lần giao dịch xảy ra trong chính 7 ngày tương lai làm đầu vào; đó là *data leakage*.
+Pipeline quality depends on more than GPU speed. Define **what the model predicts** (target), **the prediction timestamp**, and **features valid at that timestamp**. For example, when predicting whether a customer will transact in the next 7 days, never include transactions occurring during those future 7 days as input features; that is *data leakage*.
 
-Quy trình khuyến nghị:
+Recommended workflow:
 
-1. Kiểm tra schema, dữ liệu thiếu, giá trị ngoại lai, trùng lặp và sự phân bố nhãn; ghi nhận nguồn và điều kiện đồng ý sử dụng dữ liệu.
-2. Chia tập `train`, `validation`, `test` trước các bước xử lý có khả năng học thống kê từ dữ liệu. Với dữ liệu có thứ tự thời gian, ưu tiên chia theo thời gian; với nhóm khách hàng liên quan, tránh rò rỉ cùng người dùng qua nhiều tập.
-3. Học scaler/encoder/feature selection **chỉ trên train**, dùng cùng biến đổi cho validation, test và online inference.
-4. Chọn metric theo nghiệp vụ: `precision`, `recall`, `F1`, `ROC-AUC`, `PR-AUC`, độ hiệu chỉnh xác suất, hoặc metric hồi quy; không mặc định accuracy là đủ, đặc biệt khi dữ liệu lệch lớp.
-5. Lưu dataset version, seed, định nghĩa feature, dữ liệu train/test và kết quả baseline. Không dùng test set để liên tục điều chỉnh hyperparameter.
+1. Inspect schema, missing values, outliers, duplicates, and label distribution; record provenance and data usage consent.
+2. Split `train`, `validation`, and `test` before any step that learns statistics from the data. For time-ordered data, prefer time-based splits; for grouped customer data, prevent the same user from appearing across multiple splits.
+3. Fit scalers/encoders/feature selectors **only on train**, and apply the exact same transformations to validation, test, and online inference.
+4. Pick business-aligned metrics: `precision`, `recall`, `F1`, `ROC-AUC`, `PR-AUC`, probability calibration, or regression metrics; never assume accuracy alone suffices, especially with class imbalance.
+5. Store dataset version, seed, feature definitions, train/test data, and baseline results. Never tune hyperparameters repeatedly against the test set.
 
-Ví dụ dữ liệu ở DSW có thể đến từ file OSS được mount, NAS hoặc hệ thống dữ liệu như MaxCompute. Với luồng big data, có thể dùng DataWorks để xử lý dữ liệu và Designer để xây pipeline trực quan; cần kiểm soát truy cập của cả PAI lẫn các dịch vụ phụ thuộc.
+Data in DSW can come from mounted OSS files, NAS, or systems like MaxCompute. For big data flows, DataWorks can prepare data and Designer can assemble visual pipelines; enforce access controls on both PAI and upstream data services.
 
-## 6. Ví dụ huấn luyện minh họa bằng Python
+## 6. Illustrative Python Training Example
 
-Ta huấn luyện một bộ phân loại đơn giản bằng `scikit-learn`, tạo artifact có thể nạp lại khi serving. Bộ dữ liệu tổng hợp từ `make_classification` giúp chạy ví dụ độc lập với dữ liệu thật; số liệu đánh giá **chỉ có ý nghĩa trên dữ liệu tổng hợp này**.
+We train a simple classifier with `scikit-learn` and produce a reloadable artifact for serving. Synthetic data from `make_classification` keeps the example independent of real data; evaluation metrics **are meaningful only for this synthetic dataset**.
 
-### 6.1. Mã `train.py`
+### 6.1. `train.py` Code
 
 ```python
 import argparse
@@ -141,7 +141,7 @@ def main():
     parser.add_argument("--output-dir", default="./artifacts")
     args = parser.parse_args()
 
-    # Dữ liệu giả lập: 12 feature, nhãn dương chiếm khoảng 10%.
+    # Synthetic data: 12 features, ~10% positive class.
     X, y = make_classification(
         n_samples=5000,
         n_features=12,
@@ -183,83 +183,83 @@ if __name__ == "__main__":
     main()
 ```
 
-Trong DSW, dùng một image Python có `scikit-learn` và `joblib` tương thích, tạo `train.py` rồi chạy:
+In DSW, select a Python image with compatible `scikit-learn` and `joblib`, create `train.py`, and run:
 
 ```bash
 python train.py --output-dir ./artifacts
 ```
 
-Chạy xong sẽ có `model.joblib` và `metrics.json`. Cần lưu **phiên bản chính xác** của Python, scikit-learn, joblib và dependency vào manifest/lockfile; nhiều model serialization format như pickle/joblib phụ thuộc phiên bản và **không an toàn khi tải từ nguồn không đáng tin cậy**.
+After execution, `model.joblib` and `metrics.json` are generated. Record the **exact versions** of Python, scikit-learn, joblib, and dependencies in a manifest/lockfile; serialization formats such as pickle/joblib are version-sensitive and **unsafe to load from untrusted sources**.
 
-Để minh họa dễ hiểu, ví dụ sử dụng một tập test duy nhất. Dự án thực tế phải có tập validation độc lập để chọn thuật toán/hyperparameter, sau đó chỉ đánh giá tập test giữ riêng khi chốt ứng viên phát hành.
+For simplicity, the example uses a single test split. Real projects must maintain an independent validation split for algorithm/hyperparameter selection, evaluating the held-out test set only when finalizing a release candidate.
 
-### 6.2. Đưa cùng mã sang PAI-DLC
+### 6.2. Moving the Same Code to PAI-DLC
 
-Sau khi đã thử trong DSW, chuyển tác vụ huấn luyện sang **DLC** để thực thi độc lập với Notebook và lưu lịch sử job:
+Once validated in DSW, promote training to **DLC** to run independently of the Notebook and retain job history:
 
-1. Đưa `train.py` vào Git/OSS hoặc nguồn mã mà DLC có thể truy cập; chốt commit hoặc phiên bản mã.
-2. Chọn image chứa đúng phiên bản Python và các thư viện; dùng image có sẵn phù hợp hoặc custom image trên registry được cho phép.
-3. Tạo training job trong mục **DLC** của workspace. Chọn resource source, số worker, CPU/RAM/GPU, mạng và cấu hình quyền cần thiết.
-4. Cấu hình nguồn mã và **đường dẫn output được mount vào kho lưu trữ bền vững**. Ví dụ nếu quản trị viên đã mount đường dẫn output OSS tại `/mnt/model-output`, startup command là:
+1. Place `train.py` in Git/OSS or a code source accessible to DLC; pin the commit or code version.
+2. Choose an image with the exact Python version and libraries; use a compatible built-in image or an approved custom image from your registry.
+3. Create a training job in the workspace **DLC** section. Select the resource source, worker count, CPU/RAM/GPU, network, and required permissions.
+4. Configure the code source and an **output path mounted to durable storage**. For example, if an admin mounted OSS output at `/mnt/model-output`, the startup command is:
 
    ```bash
    python train.py --output-dir /mnt/model-output
    ```
 
-5. Submit job, theo dõi trạng thái, log stdout/stderr, sự kiện khởi tạo container, CPU/GPU và kết quả. Xác minh `model.joblib` và `metrics.json` thực sự tồn tại trong OSS sau khi job kết thúc.
+5. Submit the job and monitor status, stdout/stderr logs, container startup events, CPU/GPU usage, and results. Verify `model.joblib` and `metrics.json` actually exist in OSS after the job finishes.
 
-Đường dẫn `/mnt/model-output` là **mount path minh họa do người dùng cấu hình**, không phải đường dẫn mặc định cho mọi DLC job. Nếu dùng PAI SDK/Estimator với cơ chế output channel của SDK, có thể có những đường dẫn và biến môi trường dành riêng cho SDK; cần tuân theo cách submit cụ thể. Không giả định file trên ổ đĩa tạm của container sẽ tự lưu lại sau khi job hoàn thành.
+`/mnt/model-output` is an **illustrative user-configured mount path**, not a universal default for every DLC job. When using the PAI SDK/Estimator with SDK output channels, specific paths and environment variables may apply; follow the chosen submission contract. Never assume files on ephemeral container local disks persist after job completion.
 
-**Một node hay nhiều node?** Bài ví dụ dùng một worker CPU là đủ. Chỉ tăng GPU và số worker khi thuật toán hỗ trợ training phân tán và dữ liệu/batch đủ lớn để lợi ích vượt overhead giao tiếp. Chạy nhiều GPU không tự động biến mã scikit-learn tuần tự thành mô hình phân tán.
+**Single node or multi-node?** This example needs only one CPU worker. Add GPUs and workers only when the algorithm supports distributed training and data/batch sizes justify communication overhead. Allocating multiple GPUs does not automatically parallelize sequential scikit-learn code.
 
-### 6.3. Lối đi low-code bằng Designer
+### 6.3. Low-Code Path with Designer
 
-Nếu không muốn viết mã cho toàn bộ pipeline, vào **Machine Learning Designer** và tạo workflow gồm các bước đọc dữ liệu → tiền xử lý → chia tập → huấn luyện → đánh giá. Chạy các thành phần, xem metric và lưu pipeline. Kết quả đạt yêu cầu có thể xuất/đăng ký mô hình theo khả năng của thành phần được chọn. Designer có nhiều thành phần tích hợp, nhưng định dạng artifact và đường triển khai khác nhau tùy thuật toán; kiểm tra khả năng deploy của thành phần thay vì giả định mọi model đều có cùng giao diện.
+If you prefer not to write code for the entire pipeline, open **Machine Learning Designer** and build a workflow: read data → preprocess → split → train → evaluate. Run the components, inspect metrics, and save the pipeline. Passing models can be exported/registered per the chosen component's capabilities. Designer offers many built-in components, but artifact formats and deployment paths vary by algorithm; verify a component's deployment support rather than assuming every model shares the same interface.
 
-## 7. Quản lý phiên bản mô hình trong PAI
+## 7. Model Version Management in PAI
 
-Sau training, đăng ký artifact vào **AI Asset Management → Models** trong workspace (tên menu chi tiết có thể thay đổi theo giao diện PAI). Model Management cho phép tạo model mới hoặc thêm version vào model hiện có, gắn địa chỉ artifact trên OSS, metric đánh giá, cấu hình inference và trạng thái phê duyệt.
+After training, register the artifact under **AI Asset Management → Models** in your workspace (exact menu labels may vary with PAI UI updates). Model Management lets you create a new model or add a version to an existing model, linking the OSS artifact URI, evaluation metrics, inference configuration, and approval status.
 
-Ví dụ sổ đăng ký do nhóm quy ước:
+Example team-defined registry record:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| Model | `conversion-classifier` | Danh tính logic của mô hình |
-| Version | `v1` | Phiên bản bất biến của artifact |
-| Artifact URI | `oss://my-ml-bucket/ml/customer-conversion/models/conversion-classifier/v1/` | Vị trí model phục vụ inference |
-| Code revision | `git:<commit-hash>` | Liên kết về mã huấn luyện |
-| Data revision | `v2026-11-01` | Dataset dùng huấn luyện/đánh giá |
-| Metrics | `roc_auc`, `average_precision`, kết quả kiểm thử nhóm | Căn cứ so sánh |
-| Approval | `Pending` / `Approved` / `Rejected` | Quyết định sẵn sàng phát hành |
-| Runtime | Python + phiên bản thư viện + serving image digest | Điều kiện tái lập khi triển khai |
+| Model | `conversion-classifier` | Logical identity of the model |
+| Version | `v1` | Immutable artifact version |
+| Artifact URI | `oss://my-ml-bucket/ml/customer-conversion/models/conversion-classifier/v1/` | Location of model for inference |
+| Code revision | `git:<commit-hash>` | Link back to training code |
+| Data revision | `v2026-11-01` | Dataset used for training/evaluation |
+| Metrics | `roc_auc`, `average_precision`, cohort test results | Comparison baseline |
+| Approval | `Pending` / `Approved` / `Rejected` | Release readiness gate |
+| Runtime | Python + library versions + serving image digest | Reproducibility conditions for deployment |
 
-**Lưu ý trạng thái phê duyệt:** tài liệu PAI mô tả version có các trạng thái `Pending`, `Approved`, `Rejected`; với luồng phê duyệt đã cấu hình, chuyển trạng thái có thể kích hoạt notification hoặc cập nhật EAS thông qua quy tắc sự kiện. **Trạng thái được phê duyệt không tự thay thế kiểm thử chất lượng, bảo mật và kiểm thử tải**, và không mặc định mọi workspace đã bật event rule. Chỉ tự động cập nhật production khi nhóm đã cấu hình kiểm soát phù hợp.
+**Approval status note:** PAI docs describe version statuses `Pending`, `Approved`, and `Rejected`; when approval workflows are configured, status transitions can trigger notifications or EAS updates via event rules. **Approved status does not replace quality, security, and load testing**, and event rules are not enabled by default in every workspace. Automate production updates only after putting proper controls in place.
 
-### Quy trình promotion có thể kiểm toán
+### Auditable Promotion Workflow
 
-1. Đăng ký version và lưu đầy đủ artifact URI, manifest, runtime, metric.
-2. Đánh giá offline với test set giữ riêng, baseline và các nhóm dữ liệu quan trọng; kiểm tra dữ liệu rò rỉ, mức suy giảm và sai lệch giữa nhóm.
-3. Chạy thử trên môi trường staging với cùng input schema, kiểm thử xác thực, lỗi và hiệu năng của endpoint.
-4. Phê duyệt version theo quyền được giao và phát hành sang EAS.
-5. Sau rollout, ghi lại version nào đang được EAS phục vụ, timestamp, cấu hình tài nguyên và người thực hiện. Giữ version trước để rollback.
+1. Register the version with complete artifact URI, manifest, runtime, and metrics.
+2. Run offline evaluation against the held-out test set, baseline, and key cohorts; check for data leakage, degradation, and subgroup disparities.
+3. Deploy to staging with the exact input schema; test authentication, error paths, and endpoint performance.
+4. Approve the version under assigned permissions and deploy to EAS.
+5. After rollout, record which version EAS is serving, timestamp, resource config, and operator. Keep the previous version ready for rollback.
 
-Model registry giúp truy xuất nguồn gốc; nhưng để **tái lập** một mô hình còn cần dataset snapshot, code, environment, seed, hyperparameter và runtime. Đối với mô hình dùng GPU, một số phép tính có thể vẫn không hoàn toàn deterministic, vì vậy nên ghi sai số chấp nhận được.
+A model registry provides traceability; **reproducing** a model also requires the dataset snapshot, code, environment, seed, hyperparameters, and runtime. Even on GPUs, some operations remain non-deterministic, so document acceptable variance tolerances.
 
-## 8. Triển khai mô hình thành API với PAI-EAS
+## 8. Deploying Models as APIs with PAI-EAS
 
-### 8.1. Chọn phương thức triển khai
+### 8.1. Choosing a Deployment Method
 
-EAS nhận model và cấu hình phục vụ để tạo dịch vụ suy luận. Có hai hướng thường gặp:
+EAS takes a model and serving config to stand up an inference service. Two common approaches exist:
 
-- **Runtime/processor hỗ trợ sẵn:** phù hợp với định dạng model mà EAS hỗ trợ; giảm công xây server.
-- **Custom image:** đóng gói inference server riêng nếu cần xử lý feature đặc thù, logic hậu xử lý hoặc framework không có processor phù hợp.
+- **Built-in runtime/processor:** fits model formats natively supported by EAS; avoids building an HTTP server.
+- **Custom image:** packages your own inference server when custom feature engineering, post-processing, or unsupported frameworks are needed.
 
-Để phát hành, chọn registered model/version, thao tác **Deploy in EAS**, kiểm tra cấu hình inference, chọn resource type, instance type/CPU/GPU, số instance, mạng, xác thực và địa chỉ artifact. Tài nguyên GPU có ích cho một số deep learning/LLM, nhưng mô hình logistic regression nhỏ thường chạy CPU hiệu quả hơn.
+To deploy, select the registered model/version, click **Deploy in EAS**, review inference settings, and configure resource type, instance type/CPU/GPU, instance count, networking, authentication, and artifact location. GPUs benefit deep learning/LLMs, while small logistic regression models generally run more cost-effectively on CPU.
 
-Mô hình từ `joblib` trong ví dụ cần một runtime Python tương thích. **Không coi file `model.joblib` là một API sẵn dùng**: khi chọn custom image, bạn phải cung cấp một HTTP inference server và cấu hình model path, cổng và hợp đồng request/response phù hợp. Ví dụ API bên trong container:
+The `joblib` model in our example needs a matching Python runtime. **Do not treat `model.joblib` as a ready-to-serve API**: with a custom image, you must provide an HTTP inference server and configure the model path, port, and request/response contract. Example in-container server:
 
 ```python
-# server.py — ví dụ giao diện inference cho custom image
+# server.py — illustrative inference interface for a custom image
 import os
 import joblib
 import numpy as np
@@ -286,7 +286,7 @@ def predict(payload: PredictRequest):
     return {"score": probability, "label": int(probability >= 0.5)}
 ```
 
-Một cấu hình chạy container tương ứng có thể là:
+A matching container definition:
 
 ```dockerfile
 FROM python:3.11-slim
@@ -299,32 +299,32 @@ EXPOSE 8080
 CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8080"]
 ```
 
-`requirements.txt` cần khai báo các phiên bản tương thích của `fastapi`, `uvicorn`, `numpy`, `scikit-learn` và `joblib`; để triển khai thật, khóa phiên bản/digest và kiểm tra lỗ hổng image. Build/push image lên registry được EAS cấp quyền truy cập, đồng thời cấu hình EAS để artifact mô hình được tải/mount đúng tại `/mnt/models/model.joblib`. **Cổng, health check và route phải khớp với cấu hình custom deployment**. Đoạn trên là khung server đào tạo, chưa đủ để một lần nhấn nút tự tạo dịch vụ nếu chưa cấu hình image, mount, quyền và networking.
+`requirements.txt` must pin compatible versions of `fastapi`, `uvicorn`, `numpy`, `scikit-learn`, and `joblib`; for production, pin versions/digests and scan images for vulnerabilities. Build and push the image to a registry accessible by EAS, and configure EAS to download/mount the model artifact at `/mnt/models/model.joblib`. **Port, health check, and route must match your custom deployment settings.** The snippet above is a training-lab server skeleton and will not become a working service with one click unless image, mounts, permissions, and networking are configured.
 
-### 8.2. Gọi endpoint inference
+### 8.2. Calling the Inference Endpoint
 
-Sau khi EAS ở trạng thái sẵn sàng, mở chi tiết dịch vụ để lấy **endpoint và token**. EAS có thể cung cấp địa chỉ truy cập qua Internet hoặc VPC tùy cấu hình. Đối với custom image, đường dẫn API phải khớp với đường dẫn server expose và quy tắc routing của EAS.
+Once EAS reaches `Running`, open service details to retrieve the **endpoint and token**. EAS can expose Internet or VPC access depending on configuration. With custom images, the API path must match the path exposed by your server and EAS routing rules.
 
 ```bash
-# EAS_INVOCATION_URL: URL đầy đủ đến route predict đã được cấu hình
-# EAS_TOKEN: token truy cập lấy từ thông tin dịch vụ, lưu trong secret manager
+# EAS_INVOCATION_URL: full URL to the configured predict route
+# EAS_TOKEN: access token from service details, stored in a secret manager
 curl -X POST "$EAS_INVOCATION_URL" \
   -H "Authorization: $EAS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"features":[0.1,1.2,-0.5,0.3,0,1.7,0.8,-0.9,0.2,1.0,-0.1,0.4]}'
 ```
 
-Ví dụ response từ **server tự viết ở trên**:
+Sample response from the **custom server above**:
 
 ```json
 {"score": 0.317, "label": 0}
 ```
 
-Giá trị score chỉ là ví dụ về **định dạng**, không phải kết quả được tính từ mô hình cụ thể. Với Model Gallery/LLM, schema yêu cầu và đường dẫn inference có thể hoàn toàn khác (ví dụ một API tương thích OpenAI). Hãy dùng chính mẫu gọi dịch vụ mà EAS hiển thị cho model/runtime đã chọn; không áp dụng một payload cho mọi model.
+The score value illustrates **response format only**, not a real prediction from a specific model. For Model Gallery/LLMs, request schemas and inference paths may differ completely (e.g., an OpenAI-compatible API). Always use the exact invocation template shown by EAS for your chosen model/runtime; never apply one payload blindly to every model.
 
-### 8.3. Tích hợp với Spring Boot
+### 8.3. Integrating with Spring Boot
 
-Ứng dụng Java nên giao tiếp với EAS như một dependency HTTP độc lập:
+The Java application should treat EAS as an independent HTTP dependency:
 
 ```mermaid
 sequenceDiagram
@@ -332,102 +332,102 @@ sequenceDiagram
     participant S as Spring Boot API
     participant E as PAI-EAS
     C->>S: POST /score
-    S->>S: Validate input + dựng features
+    S->>S: Validate input + build features
     S->>E: POST predict (token, timeout)
     E-->>S: score + label
-    S->>S: Áp dụng business rule
-    S-->>C: Kết quả nghiệp vụ
+    S->>S: Apply business rules
+    S-->>C: Business result
 ```
 
-Ở Spring Boot, sử dụng `RestClient` hoặc `WebClient` phù hợp phiên bản framework, đặt endpoint/token trong cấu hình bảo mật và khai báo rõ timeout, connection pool, retry có giới hạn và circuit breaker nếu cần. Đặc biệt, **feature order** phải đúng 12 giá trị và cùng preprocessing như lúc training. Không ghi token, dữ liệu cá nhân hoặc payload nhạy cảm vào log. Với mạng nội bộ, ưu tiên đường truy cập VPC và chính sách phân quyền phù hợp; cấm truy cập công khai khi không có nhu cầu.
+In Spring Boot, use `RestClient` or `WebClient` appropriate for your framework version, store endpoint/token in secure config, and configure explicit timeouts, connection pooling, bounded retries, and circuit breakers where appropriate. Crucially, **feature ordering** must match all 12 training values and preprocessing steps. Never log tokens, personal data, or sensitive payloads. For internal workloads, prefer VPC endpoints and proper authorization; disable public access unless needed.
 
-## 9. Giám sát suy luận và vận hành mô hình
+## 9. Inference Monitoring and Model Operations
 
-Đưa EAS lên trạng thái `Running` mới chứng minh hạ tầng bắt đầu phục vụ; hệ thống chỉ đạt yêu cầu khi phản hồi đúng, đủ nhanh và giữ được chất lượng dữ liệu/mô hình trong thời gian vận hành.
+Reaching `Running` in EAS only proves the infrastructure started; a service meets requirements only when responses are accurate, fast enough, and maintain data/model quality over time.
 
-| Nhóm metric | Quan sát | Quyết định hỗ trợ |
+| Metric group | What to observe | Decisions supported |
 | --- | --- | --- |
-| Dịch vụ EAS | RPS/QPS, concurrency, p50/p95/p99 latency, lỗi 4xx/5xx, timeout | Có cần scale hoặc sửa lỗi request/runtime? |
-| Tài nguyên | CPU/GPU utilization, GPU memory, RAM, OOM/restart, queue | Instance quá nhỏ, memory leak hay bị nghẽn tài nguyên? |
-| Độ chính xác | Metric trên dữ liệu đã gán nhãn phát sinh sau inference | Chất lượng model giảm so với baseline hay không? |
-| Drift | Phân bố feature, missing values, phân bố score, schema mismatch | Dữ liệu đầu vào có khác training data hay không? |
-| Chi phí | Số giờ chạy DSW/EAS, thời lượng DLC job, storage, network | Có thể dừng, giảm cấu hình hoặc tối ưu instance? |
-| Phiên bản | Model version đang chạy, serving image digest, lần rollout | Nếu có lỗi có xác định được version và rollback không? |
+| EAS service | RPS/QPS, concurrency, p50/p95/p99 latency, 4xx/5xx errors, timeouts | Need to scale or fix request/runtime errors? |
+| Resources | CPU/GPU utilization, GPU memory, RAM, OOM/restarts, queue | Instance undersized, memory leak, or resource bottleneck? |
+| Accuracy | Metrics on ground-truth labels arriving post-inference | Has model quality degraded compared to baseline? |
+| Drift | Feature distributions, missing values, score distributions, schema mismatches | Has live input shifted from training data? |
+| Cost | DSW/EAS runtime hours, DLC job duration, storage, network | Can instances be stopped, downsized, or optimized? |
+| Version | Active model version, serving image digest, rollout timestamp | On failure, can we pinpoint the version and roll back? |
 
-**Phân biệt hai dạng suy giảm:** inference p99 tăng là vấn đề hiệu năng phục vụ; prediction quality giảm dù p99 tốt là vấn đề dữ liệu/mô hình. Hai loại cần metric và quy trình khắc phục khác nhau. Dự đoán không tự có nhãn đúng: muốn theo dõi độ chính xác thực phải thiết kế luồng thu nhận ground truth (ví dụ kết quả giao dịch đến sau vài ngày) và ghép với dự đoán theo ID an toàn.
+**Distinguish two degradation modes:** rising inference p99 is a serving performance issue; falling prediction quality while p99 looks healthy is a data/model issue. They require different metrics and remediation playbooks. Predictions do not arrive with ground truth: tracking live accuracy requires designing a delayed ground-truth feedback loop (e.g., transaction outcomes arriving days later) joined securely to predictions by ID.
 
-Trước khi tăng số replica, xác định bottleneck: CPU/GPU, batch size, thời gian nạp model, I/O, hàng đợi hay API phụ thuộc. Với mô hình lớn, thời gian warm-up, dung lượng GPU và kích thước model làm ảnh hưởng tới cold start và autoscaling. Không đo capacity từ benchmark trên một payload duy nhất nếu lưu lượng thực có độ dài input rất khác nhau.
+Before adding replicas, locate the bottleneck: CPU/GPU, batch size, model load time, I/O, queues, or downstream dependencies. For large models, warm-up time, GPU memory, and model size affect cold starts and autoscaling. Never estimate capacity by benchmarking a single fixed payload if production traffic varies widely in input length.
 
-### Phát hành, canary và rollback
+### Release, Canary, and Rollback
 
-Một quy trình có thể dùng staging → smoke test → đo latency/tải → phát hành có kiểm soát → theo dõi error/latency/quality → mở rộng traffic. Cơ chế chia lưu lượng/canary phụ thuộc tính năng và cấu hình EAS tại region đang dùng; nếu không có, có thể làm ở lớp gateway hoặc ứng dụng. Giữ artifact và image của version cũ, kiểm thử đường quay lại trước khi phát hành. Khi rollback, cần xem xét tương thích feature schema và response schema, không chỉ đổi lại file model.
+A typical rollout path is staging → smoke test → latency/load test → controlled release → error/latency/quality monitoring → traffic expansion. Traffic splitting/canary capabilities depend on EAS features and configuration in your region; if unavailable, implement them at the gateway or application layer. Retain old version artifacts and images, and verify the rollback path before releasing. When rolling back, check feature schema and response schema compatibility rather than simply swapping the model file.
 
-## 10. Bảo mật, quản trị và kiểm soát chi phí
+## 10. Security, Governance, and Cost Control
 
-### 10.1. Bảo mật
+### 10.1. Security
 
-- **Quyền tối thiểu:** tách người xây mô hình, người phê duyệt và tài khoản thực thi; cấp RAM role/quyền OSS/ACR đúng phạm vi công việc.
-- **Kho dữ liệu:** phân vùng và mã hóa OSS, kiểm soát public access, giới hạn dữ liệu nhạy cảm và retention.
-- **Đường truy cập:** ưu tiên VPC/internal endpoint cho luồng backend; dùng TLS, token/secret store, rotation và audit nơi có hỗ trợ.
-- **Chuỗi cung ứng:** pin image digest, scan dependencies, kiểm soát ai có thể ghi artifact; không nạp `pickle`/`joblib` từ nguồn không tin cậy.
-- **Nội dung suy luận:** validate schema, kích thước payload, timeout, rate limit, loại bỏ log có dữ liệu riêng tư; với LLM cần thêm kiểm soát prompt injection và nội dung đầu ra phù hợp nghiệp vụ.
+- **Least privilege:** separate model authors, approvers, and execution identities; scope RAM roles and OSS/ACR permissions to the task.
+- **Data stores:** partition and encrypt OSS, restrict public access, minimize sensitive data, and enforce retention.
+- **Network access:** prefer VPC/internal endpoints for backend flows; enforce TLS, secret-store tokens, rotation, and auditing where supported.
+- **Supply chain:** pin image digests, scan dependencies, control who can overwrite artifacts; never load `pickle`/`joblib` from untrusted sources.
+- **Inference payloads:** validate schemas, payload sizes, timeouts, and rate limits; scrub private data from logs; for LLMs add prompt-injection controls and business output checks.
 
-### 10.2. Chi phí
+### 10.2. Cost
 
-Chi phí cần xét theo **toàn vòng đời**: compute thử nghiệm DSW, thời gian DLC chạy CPU/GPU, tài nguyên EAS chạy liên tục, lưu trữ OSS/NAS, băng thông, log và giám sát. Tạo cảnh báo ngân sách; dừng DSW instance khi không sử dụng, tránh để EAS service thử nghiệm chạy qua đêm, chọn quota và instance phù hợp với footprint của model. Dừng compute không đồng nghĩa xóa phí lưu trữ còn tồn tại; kiểm tra từng dịch vụ liên quan trước khi kết luận hết phát sinh phí.
+Evaluate costs across the **full lifecycle**: DSW exploratory compute, DLC CPU/GPU job hours, continuous EAS serving resources, OSS/NAS storage, bandwidth, logs, and monitoring. Set budget alerts; stop idle DSW instances, avoid leaving test EAS services running overnight, and right-size quotas and instances to the model footprint. Stopping compute does not stop remaining storage charges; audit all associated services before assuming billing has stopped.
 
-| Vấn đề | Gợi ý thực hành |
+| Issue | Practical recommendation |
 | --- | --- |
-| Notebook GPU để nhàn rỗi | Dừng DSW instance sau phiên nghiên cứu, lưu code/artifact ra storage bền vững |
-| Nhiều DLC job lặp lại vì lỗi dữ liệu | Chạy smoke test nhỏ, validate schema và quyền OSS trước huấn luyện lớn |
-| EAS luôn chạy ở cấu hình quá lớn | Benchmark inference và chọn số replica, CPU/GPU, autoscaling theo SLO |
-| Lưu nhiều checkpoint không cần thiết | Gắn vòng đời OSS phù hợp yêu cầu audit, giữ model release và checkpoint cần phục hồi |
-| Không truy xuất chi phí theo dự án | Gắn tag thống nhất cho workspace, job và tài nguyên có hỗ trợ |
+| Idle GPU Notebook | Stop the DSW instance after research sessions; save code/artifacts to durable storage |
+| Repeated DLC jobs failing on bad data | Run small smoke tests, validate schemas and OSS permissions before large runs |
+| Over-provisioned always-on EAS | Benchmark inference and pick replica count, CPU/GPU, and autoscaling per SLO |
+| Storing excessive unnecessary checkpoints | Apply OSS lifecycle rules matching audit needs; keep release models and recovery checkpoints |
+| Cannot attribute costs by project | Apply consistent tags across workspaces, jobs, and supported resources |
 
-## 11. Tình huống thực tế và cách xử lý
+## 11. Real-World Scenarios and Troubleshooting
 
-**Tình huống A — DLC job không đọc được OSS:** kiểm tra region, bucket/prefix, RAM/service-linked role, quyền mount và mạng. Đừng vội tăng CPU/GPU khi lỗi nguồn dữ liệu hoặc permission chưa được xử lý.
+**Scenario A — DLC job cannot read OSS:** check region, bucket/prefix, RAM/service-linked role, mount config, and networking. Do not scale up CPU/GPU before fixing data source or permission failures.
 
-**Tình huống B — Model tốt trong Notebook nhưng tệ trên EAS:** so sánh version artifact, thứ tự feature, scaler/encoder, dtype, missing value, runtime dependencies và tập request thực tế. Đặc biệt, cần đưa preprocessing vào cùng pipeline hoặc chia sẻ đúng phiên bản code biến đổi feature.
+**Scenario B — Model performs well in Notebook but poorly on EAS:** compare artifact version, feature order, scaler/encoder, dtypes, missing-value handling, runtime dependencies, and live request samples. Specifically, embed preprocessing inside the pipeline or share the exact versioned feature transformation code.
 
-**Tình huống C — EAS phản hồi chậm dù CPU thấp:** kiểm tra hàng đợi, batch, network, external dependency, thời gian tokenize/preprocess và giới hạn concurrency; GPU có thể nghẽn memory hoặc memory bandwidth dù chỉ số CPU thấp.
+**Scenario C — EAS is slow despite low CPU:** inspect queues, batching, network, external dependencies, tokenization/preprocessing time, and concurrency caps; GPUs can also bottleneck on memory or memory bandwidth while host CPU looks idle.
 
-**Tình huống D — Có model v2 và muốn thay v1:** đăng ký v2 riêng, đánh giá metric offline lẫn online, phê duyệt, cập nhật deployment và lưu dấu version. Không ghi đè artifact v1 ở cùng URI vì sẽ phá khả năng rollback và audit.
+**Scenario D — Replacing v1 with model v2:** register v2 separately, evaluate offline and online metrics, approve, update deployment, and log versions. Never overwrite v1 artifacts at the same URI, which breaks rollback and auditability.
 
-**Tình huống E — DSW đóng nhưng hóa đơn vẫn tăng:** kiểm tra DLC job còn chạy, EAS service còn giữ instance, OSS/NAS và log còn tính phí, cùng các resource pool đã mua. Mỗi thành phần có cơ chế tính phí riêng.
+**Scenario E — DSW is closed but the bill keeps rising:** check running DLC jobs, active EAS instances, persistent OSS/NAS/log charges, and purchased resource pools. Each component bills independently.
 
-## 12. Bài thực hành tích hợp và tiêu chí nghiệm thu
+## 12. Integrated Lab and Acceptance Criteria
 
-**Đề bài:** xây dựng proof-of-concept mô hình phân loại đơn giản, triển khai inference cho một API Spring Boot trên Alibaba Cloud.
+**Task:** build a proof-of-concept binary classification model and deploy inference for a Spring Boot API on Alibaba Cloud.
 
-1. Kích hoạt PAI và tạo workspace với quyền RAM phù hợp; chuẩn bị OSS, phân loại tài nguyên CPU/GPU và ước tính chi phí.
-2. Mở DSW và chạy `train.py` để có `model.joblib` và `metrics.json`; ghi nhận runtime và seed.
-3. Chạy lại mã tương đương bằng một DLC job có output lưu bền vững; lấy job ID, log, metric và kiểm tra artifact tồn tại trên OSS.
-4. Đăng ký `conversion-classifier` version `v1` trong Model Management, gắn URI model và metric; giữ trạng thái chờ review đến khi đạt tiêu chí nhóm.
-5. Tạo custom serving image hoặc chọn processor phù hợp, triển khai vào EAS staging; kiểm tra health, request hợp lệ, input sai schema và token sai.
-6. Gọi endpoint từ Spring Boot với timeout và secret quản lý đúng; đánh giá p95 latency, tỷ lệ lỗi, footprint của inference service.
-7. Mô phỏng v2 có thay đổi được kiểm soát, ghi tài liệu so sánh, thử promotion và rollback; dọn tài nguyên tính phí sau thực hành.
+1. Activate PAI and create a workspace with scoped RAM permissions; prepare OSS, classify CPU/GPU resources, and estimate costs.
+2. Open DSW and run `train.py` to generate `model.joblib` and `metrics.json`; record runtime versions and seed.
+3. Re-run equivalent training as a DLC job saving outputs durably; capture job ID, logs, metrics, and verify artifacts in OSS.
+4. Register `conversion-classifier` version `v1` in Model Management with model URI and metrics; keep pending review until team criteria pass.
+5. Build a custom serving image or pick a supported processor, deploy to EAS staging; verify health check, valid requests, invalid schema inputs, and bad tokens.
+6. Call the endpoint from Spring Boot with timeouts and properly managed secrets; measure p95 latency, error rate, and inference service footprint.
+7. Simulate a controlled v2 change, document comparison metrics, test promotion and rollback; clean up billable lab resources afterward.
 
-**Sản phẩm bàn giao tối thiểu** là tài liệu nêu rõ: workspace/region, mã và commit, image/runtime, source dữ liệu, job ID, dataset/model version, URI artifact, metrics, cấu hình EAS, mẫu gọi endpoint, latency/error, phân quyền và chi phí thử nghiệm. Tiêu chí đạt là mỗi bước có thể kiểm chứng được; model được phục vụ với schema nhất quán và có kế hoạch quay lại version trước khi xảy ra lỗi.
+**Minimum deliverables:** documentation stating workspace/region, code and commit, image/runtime, data source, job ID, dataset/model version, artifact URI, metrics, EAS config, sample endpoint calls, latency/errors, permissions, and lab cost. Passing requires every step to be verifiable, consistent schema serving, and a tested rollback plan to the prior version.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao không nên dùng DSW Notebook chạy liên tục như endpoint suy luận production, và thành phần nào phù hợp hơn?
-2. Khác biệt giữa **một training job DLC** và **một phiên bản trong Model Management** là gì?
-3. Mô hình v2 có ROC-AUC offline cao hơn nhưng p99 inference gấp ba lần v1. Bạn cần những số liệu nào để quyết định rollout?
-4. Một mô hình chạy chính xác trong DSW nhưng EAS báo lỗi `ModuleNotFoundError`. Bạn sẽ đối chiếu những thành phần nào?
-5. Tại sao chỉ thay đổi feature schema vẫn có thể khiến rollback về model cũ thất bại?
-6. Chi phí nào có thể tiếp tục phát sinh sau khi training job hoàn tất?
+1. Why shouldn't an always-on DSW Notebook serve as a production inference endpoint, and which component fits better?
+2. What is the difference between a **DLC training job** and a **Model Management version**?
+3. Model v2 has higher offline ROC-AUC but 3x higher p99 inference latency than v1. What data do you need to decide on rollout?
+4. A model runs cleanly in DSW but EAS throws `ModuleNotFoundError`. What components will you compare?
+5. Why can changing only the feature schema cause a rollback to an older model to fail?
+6. What costs can continue accruing after a training job finishes?
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Alibaba Cloud — What is Platform for AI (PAI)?](https://www.alibabacloud.com/help/en/pai/product-overview/what-is-machine-learning-platform-for-ai/): tổng quan mô-đun của PAI.
-- [Alibaba Cloud — Get started with PAI](https://www.alibabacloud.com/help/en/pai/product-overview/getting-started-pai): kích hoạt, workspace và các workflow thông dụng.
-- [Alibaba Cloud — Key concepts](https://www.alibabacloud.com/help/en/pai/product-overview/terms): workspace, resource, dataset, model và các thành phần quản trị.
-- [Alibaba Cloud — Create a training job](https://www.alibabacloud.com/help/en/pai/create-a-training-task): cấu hình DLC, tài nguyên, nguồn dữ liệu và lệnh chạy.
-- [Alibaba Cloud — Register and manage models](https://www.alibabacloud.com/help/en/pai/register-and-manage-models): đăng ký model, phiên bản, metric và phát hành sang EAS.
-- [Alibaba Cloud — Version approval and event triggers](https://www.alibabacloud.com/help/en/pai/model-version-approval-status-and-events): phê duyệt phiên bản và sự kiện theo trạng thái.
-- [Alibaba Cloud — EAS quick start](https://www.alibabacloud.com/help/en/pai/product-overview/eas-quick-start): triển khai, endpoint và token của dịch vụ suy luận.
-- [Alibaba Cloud — Billing FAQ for PAI](https://www.alibabacloud.com/help/en/pai/faq-about-billing): phạm vi các khoản phí và điều kiện dừng tính phí.
+- [Alibaba Cloud — What is Platform for AI (PAI)?](https://www.alibabacloud.com/help/en/pai/product-overview/what-is-machine-learning-platform-for-ai/): overview of PAI modules.
+- [Alibaba Cloud — Get started with PAI](https://www.alibabacloud.com/help/en/pai/product-overview/getting-started-pai): activation, workspaces, and common workflows.
+- [Alibaba Cloud — Key concepts](https://www.alibabacloud.com/help/en/pai/product-overview/terms): workspaces, resources, datasets, models, and governance entities.
+- [Alibaba Cloud — Create a training job](https://www.alibabacloud.com/help/en/pai/create-a-training-task): DLC configuration, compute resources, data sources, and startup commands.
+- [Alibaba Cloud — Register and manage models](https://www.alibabacloud.com/help/en/pai/register-and-manage-models): model registration, versioning, metrics, and EAS deployment.
+- [Alibaba Cloud — Version approval and event triggers](https://www.alibabacloud.com/help/en/pai/model-version-approval-status-and-events): version approval states and status-driven events.
+- [Alibaba Cloud — EAS quick start](https://www.alibabacloud.com/help/en/pai/product-overview/eas-quick-start): deployment, endpoints, and tokens for inference services.
+- [Alibaba Cloud — Billing FAQ for PAI](https://www.alibabacloud.com/help/en/pai/faq-about-billing): billable items and conditions to stop charges.
 
-**Điểm cần ghi nhớ:** PAI cung cấp các công cụ để tách rõ nghiên cứu (DSW/Designer), chạy huấn luyện (DLC), quản trị bản mô hình (Model Management) và vận hành suy luận (EAS). Giá trị của một pipeline ML trên cloud nằm ở **dữ liệu và artifact có thể truy xuất, phiên bản được kiểm chứng, endpoint có khả năng vận hành và hệ thống giám sát được chất lượng lẫn chi phí**, chứ không chỉ ở việc chạy xong một script huấn luyện.
+**Key takeaway:** PAI provides tools to cleanly separate research (DSW/Designer), training execution (DLC), model governance (Model Management), and inference operations (EAS). The value of a cloud ML pipeline lies in **traceable data and artifacts, verified versions, operable endpoints, and quality/cost observability**, not merely finishing a training script.

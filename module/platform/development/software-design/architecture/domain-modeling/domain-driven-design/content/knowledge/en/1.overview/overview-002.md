@@ -1,155 +1,155 @@
-# Miền nghiệp vụ, mô hình miền và phần mềm: mối liên hệ nền tảng
+# Business Domain, Domain Model, and Software: The Foundational Relationship
 
-Domain-Driven Design (DDD) bắt đầu từ một nhận thức đơn giản: phần mềm được xây dựng để giải quyết một vấn đề trong thế giới nghiệp vụ. Muốn thiết kế phần mềm phù hợp, đội phát triển cần hiểu vấn đề đó, diễn đạt nó bằng một mô hình đủ rõ và để mô hình ấy dẫn dắt cách tổ chức mã nguồn.
+Domain-Driven Design (DDD) starts with a simple insight: software is built to solve a problem in the business world. To design suitable software, the development team must understand that problem, express it in a clear enough model, and let that model guide how the source code is organized.
 
-Ba khái niệm **miền nghiệp vụ**, **mô hình miền** và **phần mềm** có quan hệ chặt chẽ nhưng không đồng nghĩa. Miền nghiệp vụ là nơi vấn đề tồn tại; mô hình miền là cách con người chọn lọc và diễn đạt những hiểu biết quan trọng về vấn đề; phần mềm là hệ thống hiện thực hóa một phần mô hình để hỗ trợ hoạt động nghiệp vụ. Hiểu đúng mối quan hệ này là nền tảng để học DDD, từ thiết kế chiến lược đến thiết kế chiến thuật.
+The three concepts—**business domain**, **domain model**, and **software**—are closely related but not synonymous. The business domain is where the problem exists; the domain model is how people selectively capture and express essential knowledge about the problem; software is the system that implements part of the model to support business operations. Understanding this relationship accurately is the foundation for learning DDD, from strategic design to tactical design.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích miền nghiệp vụ là gì và phân biệt nó với phạm vi của một ứng dụng.
-- Mô tả vai trò của mô hình miền trong việc chuyển kiến thức nghiệp vụ thành thiết kế phần mềm.
-- Nhận biết vì sao ngôn ngữ chung và ranh giới mô hình quan trọng.
-- Liên hệ mô hình miền với subdomain, bounded context, entity, value object, aggregate, repository và domain event.
+- Explain what a business domain is and distinguish it from the scope of an application.
+- Describe the role of a domain model in translating domain knowledge into software design.
+- Recognize why Ubiquitous Language and model boundaries matter.
+- Relate the domain model to subdomain, bounded context, entity, value object, aggregate, repository, and domain event.
 
-## 1. Miền nghiệp vụ: nơi bài toán thực sự tồn tại
+## 1. Business Domain: Where the Problem Actually Exists
 
-**Miền nghiệp vụ (domain)** là lĩnh vực hoạt động và tri thức mà tổ chức đang giải quyết. Miền bao gồm mục tiêu, khái niệm, quy tắc, quy trình, vai trò, sự kiện và những quyết định mà người trong lĩnh vực đó phải đưa ra.
+A **business domain** is the sphere of activity and knowledge that an organization operates in and seeks to address. A domain includes goals, concepts, rules, workflows, roles, events, and decisions that people in that field must make.
 
-Ví dụ, trong thương mại điện tử, nghiệp vụ không chỉ là hiển thị danh sách sản phẩm và nhận một yêu cầu HTTP. Nó bao gồm cách khách hàng chọn hàng, cách cửa hàng xác định giá, điều kiện áp dụng khuyến mãi, cách giữ tồn kho, cách xác nhận thanh toán, cách giao hàng và cách xử lý hoàn trả. Những hoạt động đó tạo thành miền nghiệp vụ mà phần mềm cần hỗ trợ.
+For example, in e-commerce, the business is not merely displaying a product list and receiving an HTTP request. It encompasses how customers select items, how the store determines prices, conditions for applying promotions, how inventory is reserved, how payment is confirmed, how goods are shipped, and how returns are handled. Those activities form the business domain that software must support.
 
-Miền nghiệp vụ không nhất thiết trùng với một ứng dụng, một phòng ban hay một hệ thống. Miền của một tổ chức bán lẻ có thể được chia thành các subdomain liên quan đến bán hàng, quản lý hàng tồn, vận chuyển, chăm sóc khách hàng và tài chính. Một ứng dụng có thể hỗ trợ nhiều phần của miền; ngược lại, một phần nghiệp vụ có thể được nhiều ứng dụng cùng hỗ trợ.
+A business domain does not necessarily match a single application, department, or system. A retail organization's domain may be divided into subdomains related to sales, inventory management, shipping, customer care, and finance. One application may support multiple parts of the domain; conversely, one part of the business may be supported by multiple applications.
 
-Điều quan trọng là phân biệt **hiểu nghiệp vụ** với **biết yêu cầu giao diện**. Yêu cầu “thêm nút Hủy đơn hàng” mô tả một hành động trên giao diện. Hiểu nghiệp vụ cần trả lời sâu hơn:
+It is important to distinguish **understanding the business** from **knowing UI requirements**. A requirement like “add a Cancel Order button” describes an action in the user interface. Understanding the business requires deeper answers:
 
-- Ai có quyền hủy đơn?
-- Đơn hàng được hủy ở những trạng thái nào?
-- Điều gì xảy ra với khoản thanh toán và lượng hàng đã giữ?
-- Nếu đơn đã bàn giao cho đơn vị vận chuyển thì quy trình xử lý ra sao?
+- Who has the authority to cancel an order?
+- In which states can an order be canceled?
+- What happens to the payment and the reserved stock?
+- If the order has already been handed over to the carrier, what is the handling process?
 
-Các câu trả lời mới cho thấy quy tắc và ràng buộc thực sự của miền. Nếu đội phát triển chỉ triển khai nút bấm mà không hiểu các quy tắc này, phần mềm có thể chạy đúng về mặt kỹ thuật nhưng vẫn cho phép một hoạt động sai về mặt nghiệp vụ.
+Those answers reveal the real rules and constraints of the domain. If the development team only implements the button without understanding these rules, the software may run cleanly from a technical standpoint while still allowing an operation that is invalid from a business standpoint.
 
-## 2. Mô hình miền: cách diễn đạt có chọn lọc về nghiệp vụ
+## 2. Domain Model: A Selective Expression of the Business
 
-**Mô hình miền (domain model)** là một sự trừu tượng hóa có chủ đích về miền nghiệp vụ. Mô hình chọn ra những khái niệm, mối quan hệ, trạng thái, hành vi và quy tắc cần thiết để giải thích hoặc giải quyết một nhóm vấn đề cụ thể.
+A **domain model** is a purposeful abstraction of the business domain. The model selects the concepts, relationships, states, behaviors, and rules necessary to explain or solve a specific group of problems.
 
-Mô hình không phải bản sao đầy đủ của thế giới thực. Nó bỏ qua những chi tiết không liên quan đến mục tiêu đang xét và làm nổi bật những điều ảnh hưởng đến quyết định nghiệp vụ. Vì vậy, hai đội có thể xây dựng hai mô hình khác nhau cho cùng một tổ chức nếu họ đang giải quyết hai vấn đề khác nhau.
+A model is not a complete copy of the real world. It omits details irrelevant to the goal at hand and highlights what influences business decisions. Therefore, two teams may build two different models for the same organization if they are solving two different problems.
 
-Hãy xét việc tạo đơn hàng trong một cửa hàng trực tuyến. Một mô hình đơn giản có thể chứa:
+Consider order creation in an online store. A simple model might contain:
 
-- **Khách hàng (Customer):** người thực hiện giao dịch và cung cấp thông tin nhận hàng.
-- **Đơn hàng (Order):** yêu cầu mua hàng có vòng đời và trạng thái riêng.
-- **Dòng hàng (Order Line):** sản phẩm, số lượng và đơn giá được chấp nhận tại thời điểm đặt.
-- **Tiền (Money):** giá trị tiền tệ có số tiền và đơn vị tiền tệ.
-- **Quy tắc:** số lượng phải hợp lệ; đơn hàng phải có ít nhất một dòng hàng trước khi xác nhận; đơn đã giao không thể bị hủy theo quy trình hủy trước giao hàng.
+- **Customer:** the person making the transaction and providing delivery details.
+- **Order:** a purchase request with its own lifecycle and state.
+- **Order Line:** the product, quantity, and unit price agreed upon at the time of ordering.
+- **Money:** a monetary value consisting of an amount and a currency.
+- **Rules:** quantity must be valid; an order must have at least one order line before confirmation; a shipped order cannot be canceled via the pre-shipment cancellation flow.
 
-Những thành phần này giúp đội phát triển suy nghĩ về nghiệp vụ bằng các khái niệm có ý nghĩa. Chúng cũng làm rõ các câu hỏi thiết kế: giá của dòng hàng có thay đổi khi giá niêm yết đổi không, trạng thái nào cho phép thêm sản phẩm, và hành động xác nhận đơn cần kiểm tra điều kiện nào?
+These elements help the development team reason about the business using meaningful concepts. They also clarify design questions: does an order line's price change if the catalog price changes, which states allow adding products, and what conditions must order confirmation verify?
 
-| Thông tin nghiệp vụ | Cách mô hình hóa | Hệ quả đối với phần mềm |
+| Business information | How to model it | Consequence for software |
 | --- | --- | --- |
-| Giá đã thỏa thuận tại lúc đặt hàng cần được giữ lại | Dòng hàng lưu đơn giá tại thời điểm đặt | Thay đổi giá sản phẩm về sau không làm đổi tổng tiền của đơn cũ |
-| Số lượng phải lớn hơn 0 | Số lượng là một giá trị được kiểm tra theo quy tắc | Không thể thêm dòng hàng có số lượng bằng 0 hoặc âm |
-| Đơn hàng có vòng đời | Đơn hàng có trạng thái và các hành vi chuyển trạng thái | Phần mềm kiểm soát được thời điểm xác nhận hoặc hủy |
-| Tổng tiền phải cộng các giá trị cùng loại tiền tệ | Giá trị tiền tệ biểu diễn cả số tiền và loại tiền | Phép tính có thể từ chối cộng hai loại tiền không tương thích |
+| The price agreed at order placement must be preserved | Order line stores the unit price at order time | Later product price changes do not alter totals of past orders |
+| Quantity must be greater than 0 | Quantity is a value validated against the rule | Cannot add an order line with zero or negative quantity |
+| An order has a lifecycle | Order has states and state-transition behaviors | Software controls when confirmation or cancellation is permitted |
+| Total amount must sum values of the same currency | Monetary value represents both amount and currency | Calculation can reject adding two incompatible currencies |
 
-Một mô hình tốt giúp người hiểu nghiệp vụ và người viết phần mềm cùng nói về một vấn đề bằng những khái niệm nhất quán. Nó cũng giúp đội phát hiện điểm chưa rõ: nếu hai người dùng cùng một từ nhưng hiểu khác nhau, mô hình cần làm lộ ra sự khác biệt đó để cả nhóm thống nhất.
+A good model enables people who understand the business and people who write software to talk about a problem using consistent concepts. It also helps the team uncover ambiguities: if two people use the same word with different meanings, the model should expose that difference so the team can align.
 
-### Mô hình miền không phải sơ đồ cơ sở dữ liệu
+### A Domain Model Is Not a Database Schema
 
-Sơ đồ cơ sở dữ liệu mô tả cách lưu trữ dữ liệu: bảng, cột, khóa và quan hệ. Mô hình miền mô tả ý nghĩa nghiệp vụ: đối tượng nào có vai trò gì, quy tắc nào phải được giữ đúng và hành vi nào làm thay đổi trạng thái.
+A database schema describes how data is stored: tables, columns, keys, and relationships. A domain model describes business meaning: which object has which role, which rules must hold true, and which behaviors change state.
 
-Hai thứ có thể liên hệ với nhau nhưng không bắt buộc giống nhau. Một mô hình miền có thể được lưu bằng nhiều bảng; một bảng có thể chỉ là chi tiết kỹ thuật để hỗ trợ truy vấn. Ngược lại, không phải cột dữ liệu nào cũng đại diện cho một khái niệm miền có ý nghĩa.
+The two may relate to each other, but they do not have to look identical. One domain model may be stored across multiple tables; a table may exist purely as a technical detail to support queries. Conversely, not every database column represents a meaningful domain concept.
 
-Nếu thiết kế chỉ xoay quanh việc ánh xạ bảng thành các lớp có getter và setter, các quy tắc nghiệp vụ dễ bị phân tán sang controller, service hoặc những đoạn kiểm tra rời rạc. Khi đó, cấu trúc dữ liệu có thể hiện diện rõ nhưng mô hình nghiệp vụ lại khó nhận ra.
+If design revolves solely around mapping tables to classes with getters and setters, business rules easily scatter into controllers, services, or disconnected validation snippets. In that case, the data structure may be visible, yet the business model becomes hard to discern.
 
-## 3. Phần mềm: hiện thực hóa mô hình để hỗ trợ nghiệp vụ
+## 3. Software: Implementing the Model to Support the Business
 
-**Phần mềm** là hệ thống có thể thực thi, lưu trữ thông tin, điều phối quy trình, áp dụng quy tắc và cung cấp khả năng tương tác cho người dùng hoặc hệ thống khác. Trong cách tiếp cận DDD, phần mềm cần phản ánh những khái niệm và quy tắc quan trọng của mô hình miền.
+**Software** is an executable system that stores information, orchestrates workflows, enforces rules, and provides interaction capabilities for users or other systems. In the DDD approach, software must reflect the critical concepts and rules of the domain model.
 
-Ví dụ, khi người dùng xác nhận đơn hàng, phần mềm có thể cần kiểm tra đơn có dòng hàng hay chưa, xác định các điều kiện xác nhận, cập nhật trạng thái và phát sinh sự kiện để những phần khác xử lý tiếp. Tên phương thức như **confirm()** hoặc **cancel()** có thể thể hiện trực tiếp hành động nghiệp vụ. Cách tổ chức này giúp người đọc mã nguồn hiểu hệ thống đang làm gì ở cấp độ nghiệp vụ.
+For example, when a user confirms an order, the software may need to check whether the order has line items, verify confirmation conditions, update the state, and raise an event for other parts to continue processing. Method names like **confirm()** or **cancel()** can directly express business actions. This organization helps anyone reading the code understand what the system is doing at the business level.
 
-Một phần mềm có thể lệch khỏi mô hình miền theo nhiều cách:
+Software can drift away from the domain model in several ways:
 
-- Quy tắc bị lặp lại ở nhiều màn hình hoặc API, khiến mỗi nơi xử lý một kiểu.
-- Tên trong mã nguồn dùng thuật ngữ kỹ thuật chung chung, không thể hiện ý nghĩa mà chuyên gia nghiệp vụ sử dụng.
-- Trạng thái được cập nhật tùy ý mà không kiểm tra điều kiện chuyển trạng thái.
-- Một thay đổi trong quy trình buộc phải sửa nhiều thành phần không có ranh giới rõ ràng.
+- Rules are duplicated across multiple screens or APIs, causing each place to handle things slightly differently.
+- Identifiers in code use generic technical terms that fail to express the meaning domain experts use.
+- State is updated arbitrarily without checking transition conditions.
+- A change in workflow forces edits across many components lacking clear boundaries.
 
-Khi đó, phần mềm vẫn có thể hoạt động, nhưng kiến thức nghiệp vụ trở nên khó tìm, khó kiểm chứng và khó thay đổi. Mục tiêu của DDD là làm cho mô hình miền trở thành một phần có ý nghĩa trong thiết kế và mã nguồn, để các thay đổi nghiệp vụ có thể được diễn đạt và thực hiện có kiểm soát.
+When that happens, the software may still function, but domain knowledge becomes hard to locate, hard to verify, and hard to change. DDD aims to make the domain model a meaningful part of both design and code so business changes can be expressed and carried out in a controlled way.
 
-## 4. Mối liên hệ giữa ba khái niệm là một vòng lặp
+## 4. The Relationship Between the Three Concepts Is a Loop
 
-Có thể hình dung mối quan hệ nền tảng như sau:
+The foundational relationship can be pictured as follows:
 
 ```mermaid
 flowchart LR
-    A["Miền nghiệp vụ<br/>Vấn đề, mục tiêu, quy tắc"] --> B["Khám phá và trao đổi<br/>Với chuyên gia nghiệp vụ"]
-    B --> C["Mô hình miền<br/>Khái niệm, quan hệ, hành vi"]
-    C --> D["Phần mềm<br/>Mã nguồn và hành vi thực thi"]
-    D --> E["Phản hồi từ vận hành<br/>Kết quả và vấn đề mới"]
+    A["Business domain<br/>Problems, goals, rules"] --> B["Discovery and collaboration<br/>With domain experts"]
+    B --> C["Domain model<br/>Concepts, relationships, behavior"]
+    C --> D["Software<br/>Code and runtime behavior"]
+    D --> E["Operational feedback<br/>Outcomes and new issues"]
     E --> B
 ```
 
-Đây không phải quy trình tuyến tính chỉ làm một lần. Đội phát triển khám phá nghiệp vụ, đề xuất mô hình, thử nghiệm mô hình trong thiết kế và mã nguồn, sau đó học thêm từ phản hồi thực tế. Khi quy trình hoặc quy tắc thay đổi, mô hình cũng cần được xem xét và phần mềm được điều chỉnh tương ứng.
+This is not a one-off linear process. The development team explores the domain, proposes a model, tests the model in design and code, and learns more from real-world feedback. When processes or rules change, the model must also be revisited and the software adjusted accordingly.
 
-Vòng lặp này cần sự hợp tác giữa **chuyên gia nghiệp vụ** và **đội phát triển**. Chuyên gia nghiệp vụ hiểu mục tiêu, ngoại lệ và những quy tắc thường không xuất hiện trong tài liệu yêu cầu. Đội phát triển giúp biến hiểu biết đó thành mô hình rõ ràng, phát hiện mâu thuẫn và đánh giá hệ quả kỹ thuật. Không bên nào có thể thay thế hoàn toàn bên còn lại.
+This loop requires collaboration between **domain experts** and the **development team**. Domain experts understand the goals, exceptions, and rules that often never appear in requirement documents. The development team helps turn that knowledge into a clear model, detects contradictions, and evaluates technical implications. Neither side can fully replace the other.
 
-### Ngôn ngữ chung giúp mô hình không bị đứt đoạn
+### Ubiquitous Language Keeps the Model Intact
 
-DDD khuyến khích xây dựng **ngôn ngữ chung (ubiquitous language)** cho một phạm vi mô hình. Những thuật ngữ quan trọng được dùng nhất quán trong trao đổi, tài liệu, thiết kế và mã nguồn.
+DDD encourages building a **ubiquitous language** for a model's scope. Important terms are used consistently across discussions, documentation, design, and source code.
 
-Chẳng hạn, nếu nghiệp vụ phân biệt “đã tiếp nhận đơn”, “đã xác nhận đơn” và “đã bàn giao vận chuyển”, đội phát triển không nên gộp cả ba thành một trạng thái chung như **PROCESSED** nếu sự khác biệt đó ảnh hưởng đến quy tắc. Tên gọi rõ giúp mọi người thảo luận chính xác hơn và giúp mã nguồn truyền tải ý định.
+For instance, if the business distinguishes between “order received,” “order confirmed,” and “handed over to shipping,” the development team should not collapse all three into a generic status like **PROCESSED** if that distinction affects rules. Clear naming helps everyone discuss more precisely and helps code convey intent.
 
-Ngôn ngữ chung không có nghĩa mỗi từ chỉ có một nghĩa trong toàn doanh nghiệp. Một thuật ngữ có thể mang nghĩa khác nhau trong các hoạt động khác nhau. Điều cần thiết là xác định phạm vi mà trong đó thuật ngữ và mô hình có ý nghĩa thống nhất.
+Ubiquitous language does not mean every word has only one meaning across the entire company. A term can carry different meanings in different activities. What is needed is defining the scope within which the terms and model have a unified meaning.
 
-## 5. Xác định phạm vi mô hình: từ strategic design đến bounded context
+## 5. Defining Model Scope: From Strategic Design to Bounded Context
 
-Trong một tổ chức lớn, cố gắng tạo một mô hình duy nhất cho mọi hoạt động thường dẫn đến mô hình quá rộng và nhiều khái niệm mâu thuẫn. DDD giải quyết vấn đề phạm vi bằng các khái niệm của **strategic design**.
+In a large organization, attempting to create a single model for all activities often produces an overly broad model full of conflicting concepts. DDD addresses scoping through the concepts of **strategic design**.
 
-### Domain và subdomain
+### Domain and Subdomain
 
-Domain là lĩnh vực nghiệp vụ tổng thể mà tổ chức hoạt động. **Subdomain** là một phần có phạm vi nhỏ hơn, tập trung vào một nhóm vấn đề hoặc năng lực nghiệp vụ.
+The domain is the overall business area in which the organization operates. A **subdomain** is a smaller-scoped part focused on a group of business problems or capabilities.
 
-Trong thương mại điện tử, có thể phân chia thành subdomain bán hàng, quản lý tồn kho, thanh toán và vận chuyển. Cách chia cụ thể phụ thuộc vào hoạt động thực tế của tổ chức; không có một danh sách cố định đúng cho mọi doanh nghiệp.
+In e-commerce, it can be split into sales, inventory management, payment, and shipping subdomains. The exact split depends on the organization's actual operations; there is no fixed list that fits every business.
 
-DDD thường phân loại subdomain theo vai trò:
+DDD commonly classifies subdomains by role:
 
-- **Core subdomain:** phần tạo ra năng lực khác biệt hoặc lợi thế cạnh tranh mà tổ chức cần đầu tư hiểu biết và thiết kế sâu.
-- **Supporting subdomain:** phần hỗ trợ hoạt động cốt lõi nhưng không tự tạo ra lợi thế cạnh tranh chính.
-- **Generic subdomain:** phần có thể dùng giải pháp phổ biến hoặc mua sẵn vì không cần tự tạo khác biệt.
+- **Core subdomain:** the part creating differentiating capability or competitive advantage where the organization needs deep understanding and design investment.
+- **Supporting subdomain:** the part supporting core operations without generating primary competitive advantage on its own.
+- **Generic subdomain:** the part where off-the-shelf or common solutions can be used because no custom differentiation is needed.
 
-Việc phân loại giúp đội xác định nơi cần tập trung nguồn lực thiết kế. Không nên mặc định một loại subdomain dựa trên tên phòng ban; cần xem xét chiến lược và cách tổ chức thực sự tạo ra giá trị.
+Classification helps the team decide where to focus design effort. You should not assume a subdomain type based on department names; you need to consider strategy and how the organization actually creates value.
 
-### Bounded context
+### Bounded Context
 
-**Bounded context** là ranh giới rõ ràng trong đó một mô hình và ngôn ngữ cụ thể có hiệu lực. Bên trong ranh giới đó, một thuật ngữ, quy tắc và quan hệ được hiểu theo cùng một cách.
+A **bounded context** is an explicit boundary within which a specific model and language apply. Inside that boundary, a term, rule, and relationship are understood in the same way.
 
-Ví dụ, khái niệm “sản phẩm” trong phạm vi bán hàng có thể tập trung vào tên hiển thị, giá bán và mô tả. Trong phạm vi tồn kho, khái niệm tương ứng có thể tập trung vào mã hàng, đơn vị lưu kho và số lượng có thể xuất. Hai mô hình cùng phục vụ một doanh nghiệp nhưng trả lời những câu hỏi khác nhau. Ép chúng dùng chung một đối tượng Product duy nhất có thể khiến đối tượng đó chứa nhiều thuộc tính và quy tắc không liên quan.
+For example, the concept “product” in the sales scope may focus on display name, selling price, and description. In the inventory scope, the corresponding concept may focus on SKU, storage unit, and available stock quantity. Both models serve the same business but answer different questions. Forcing them to share a single `Product` object can bloat that object with unrelated attributes and rules.
 
-Subdomain mô tả một phần của bài toán nghiệp vụ; bounded context xác định phạm vi áp dụng của một mô hình. Hai khái niệm có liên hệ nhưng không đồng nhất: một subdomain có thể được triển khai qua một hoặc nhiều bounded context, tùy độ phức tạp và cách tổ chức hệ thống.
+A subdomain describes part of the business problem; a bounded context defines the applicability scope of a model. The two concepts are related but not identical: a subdomain may be implemented across one or more bounded contexts depending on complexity and system organization.
 
-**Context map** mô tả các bounded context và cách chúng liên hệ, tích hợp hoặc phụ thuộc lẫn nhau. Nó giúp đội nhận biết nơi nào cần đồng bộ dữ liệu, nơi nào cần chuyển đổi ngôn ngữ và nơi nào có nguy cơ một mô hình áp đặt lên mô hình khác.
+A **context map** describes bounded contexts and how they relate, integrate, or depend on one another. It helps the team identify where data synchronization is needed, where language translation is required, and where one model risks imposing itself on another.
 
-Bounded context không tự động đồng nghĩa với microservice, một cơ sở dữ liệu riêng hay một đội riêng. Ranh giới mô hình là quyết định về ngữ nghĩa và trách nhiệm; cách triển khai vật lý cần được cân nhắc thêm theo yêu cầu vận hành và kiến trúc.
+A bounded context does not automatically mean a microservice, a separate database, or a dedicated team. Model boundaries are decisions about semantics and responsibility; physical deployment still requires weighing operational and architectural requirements.
 
-## 6. Từ mô hình miền đến tactical design
+## 6. From Domain Model to Tactical Design
 
-Sau khi xác định phạm vi và hiểu các khái niệm quan trọng, DDD cung cấp những mẫu thiết kế chiến thuật để biểu diễn mô hình trong phần mềm. Các mẫu này có ý nghĩa khi chúng diễn đạt đúng nghiệp vụ, không phải vì mọi dự án đều phải sử dụng đủ tất cả.
+After defining scope and understanding key concepts, DDD provides tactical design patterns to represent the model in software. These patterns are meaningful when they accurately express the business, not because every project must use all of them.
 
-| Khái niệm | Vai trò trong mô hình | Ví dụ trong cửa hàng |
+| Concept | Role in the model | Example in a store |
 | --- | --- | --- |
-| **Entity** | Đối tượng có định danh và vòng đời; các thuộc tính có thể thay đổi nhưng vẫn là cùng một đối tượng | Đơn hàng có mã đơn riêng và trải qua nhiều trạng thái |
-| **Value Object** | Giá trị được xác định bởi các thuộc tính; thường bất biến và không có định danh riêng | Money gồm số tiền và loại tiền tệ |
-| **Aggregate** | Nhóm đối tượng có ranh giới nhất quán; Aggregate Root kiểm soát các thay đổi cần bảo vệ quy tắc | Order quản lý các dòng hàng và trạng thái của đơn |
-| **Repository** | Cung cấp cách truy xuất và lưu Aggregate theo góc nhìn của miền | OrderRepository tìm hoặc lưu một đơn hàng |
-| **Domain Event** | Biểu diễn một sự kiện nghiệp vụ đã xảy ra và có ý nghĩa với phần khác của hệ thống | OrderConfirmed ghi nhận việc đơn hàng đã được xác nhận |
+| **Entity** | An object with identity and lifecycle; attributes may change while remaining the same object | An order has its own order ID and goes through multiple states |
+| **Value Object** | A value defined by its attributes; usually immutable and without separate identity | Money consisting of an amount and currency |
+| **Aggregate** | A group of objects with a consistency boundary; the Aggregate Root controls changes to protect rules | Order manages order lines and the order's state |
+| **Repository** | Provides a way to retrieve and store Aggregates from the domain perspective | OrderRepository finds or saves an order |
+| **Domain Event** | Represents a business event that has happened and matters to other parts of the system | OrderConfirmed records that the order was confirmed |
 
-Ví dụ, Money phù hợp với Value Object vì hai giá trị tiền có cùng số tiền và cùng loại tiền có thể được xem là bằng nhau theo giá trị. Order phù hợp với Entity vì cần phân biệt đơn hàng này với đơn hàng khác ngay cả khi thông tin bên trong giống nhau.
+For instance, `Money` fits a Value Object because two monetary values with the same amount and currency can be treated as equal by value. `Order` fits an Entity because one order must be distinguished from another even when their internal details are identical.
 
-Aggregate giúp xác định nơi bảo vệ các bất biến nghiệp vụ. Nếu Order là Aggregate Root, những thay đổi đối với các dòng hàng cần đi qua Order để kiểm tra trạng thái và điều kiện liên quan. Repository cung cấp điểm truy xuất Aggregate; nó không nên trở thành nơi chứa toàn bộ quy tắc nghiệp vụ. Domain Event giúp các phần khác phản ứng với một sự kiện đã xảy ra mà không phải biết toàn bộ chi tiết nội bộ của nơi phát sinh sự kiện.
+Aggregates help define where business invariants are protected. If `Order` is an Aggregate Root, changes to order lines must pass through `Order` so status and related conditions are checked. A Repository provides the access point for the Aggregate; it should not become the place holding all business rules. A Domain Event enables other parts to react to an event that occurred without knowing all internal details of the source that raised it.
 
-Đoạn mã Java sau minh họa cách một hành vi nghiệp vụ có thể được diễn đạt trong mô hình. Đây là ví dụ rút gọn, lược bỏ phần định nghĩa kiểu dữ liệu và lưu trữ:
+The following Java snippet illustrates how a business behavior can be expressed in the model. This is a simplified example omitting data type definitions and persistence:
 
 ```java
 public final class Order {
@@ -179,44 +179,44 @@ public final class Order {
 }
 ```
 
-Điểm đáng chú ý của ví dụ là Order giữ các quy tắc liên quan đến việc thay đổi và xác nhận đơn hàng. Người đọc có thể tìm thấy hành vi nghiệp vụ ngay trong đối tượng đại diện cho đơn hàng, thay vì phải ghép nhiều đoạn kiểm tra nằm rải rác. Trong hệ thống thực tế, quy tắc xác nhận có thể còn phụ thuộc vào tồn kho, thanh toán hoặc chính sách khác; khi đó mô hình cần thể hiện rõ trách nhiệm và ranh giới giữa các phần.
+Notably in this example, `Order` holds the rules governing order modification and confirmation. A reader can locate the business behavior directly inside the object representing the order rather than piecing together scattered checks. In a real system, confirmation rules may also depend on inventory, payment, or other policies; in that case, the model needs to clearly express responsibilities and boundaries between parts.
 
-## 7. Dấu hiệu cho thấy mô hình đang giúp ích
+## 7. Signs That the Model Is Helping
 
-Một mô hình miền hữu ích không được đánh giá chỉ bằng số lượng lớp hoặc độ phức tạp của sơ đồ. Hãy xem nó có giúp đội giải thích và thay đổi nghiệp vụ hay không:
+A useful domain model is not judged solely by the number of classes or the complexity of diagrams. Check whether it helps the team explain and evolve the business:
 
-1. **Tên gọi có ý nghĩa với người làm nghiệp vụ.** Thành viên trong nhóm có thể đọc tên khái niệm và hiểu chúng đang đại diện cho điều gì.
-2. **Quy tắc quan trọng được thể hiện rõ.** Nhóm có thể xác định nơi kiểm tra một điều kiện và lý do điều kiện đó tồn tại.
-3. **Trạng thái và hành vi nhất quán.** Các chuyển đổi quan trọng có điều kiện rõ ràng, thay vì cho phép cập nhật tùy ý.
-4. **Ranh giới mô hình dễ nhận biết.** Nhóm biết thuật ngữ nào có hiệu lực trong phạm vi nào và cách các phạm vi trao đổi với nhau.
-5. **Mô hình có thể thay đổi khi hiểu biết tăng lên.** Khi chuyên gia nghiệp vụ phát hiện ngoại lệ hoặc quy tắc mới, nhóm có thể cập nhật mô hình và xác định phần mềm cần thay đổi.
+1. **Names are meaningful to business people.** Team members can read concept names and understand what they represent.
+2. **Critical rules are explicit.** The team can pinpoint where a condition is checked and why that condition exists.
+3. **State and behavior stay consistent.** Important transitions have clear preconditions instead of allowing arbitrary updates.
+4. **Model boundaries are recognizable.** The team knows which terms are valid in which scope and how scopes exchange information.
+5. **The model can evolve as understanding grows.** When domain experts uncover exceptions or new rules, the team can update the model and identify which software parts need to change.
 
-Nếu một mô hình quá xa cách ngôn ngữ nghiệp vụ, chứa nhiều khái niệm không phục vụ quyết định nào hoặc buộc mọi phần của hệ thống phụ thuộc vào cùng một cấu trúc, nó có thể đang làm tăng độ phức tạp thay vì giảm bớt.
+If a model is too detached from business language, contains many concepts serving no decision, or forces every part of the system to depend on a single structure, it may be increasing complexity rather than reducing it.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Confusions
 
-- **Đồng nhất miền nghiệp vụ với ứng dụng:** một ứng dụng là phương tiện hỗ trợ; miền nghiệp vụ rộng hơn và có thể trải qua nhiều hệ thống.
-- **Đồng nhất mô hình miền với mô hình dữ liệu:** dữ liệu là một phần của mô hình, nhưng mô hình còn bao gồm ý nghĩa, hành vi và quy tắc.
-- **Cho rằng mọi danh từ đều phải thành Entity:** có khái niệm phù hợp với Value Object, có khái niệm chỉ là thuộc tính hoặc dữ liệu tham chiếu.
-- **Cho rằng DDD đồng nghĩa với microservices:** DDD giúp xác định mô hình và ranh giới; microservices là một lựa chọn kiến trúc có thể cân nhắc sau đó.
-- **Cố gắng mô hình hóa toàn bộ doanh nghiệp trong một lần:** mô hình cần có phạm vi và được cải thiện qua trao đổi, triển khai và phản hồi.
+- **Equating the business domain with an application:** an application is a supporting tool; the business domain is broader and may span multiple systems.
+- **Equating the domain model with the data model:** data is part of the model, yet the model also encompasses meaning, behavior, and rules.
+- **Assuming every noun must become an Entity:** some concepts fit Value Objects, while others are merely attributes or reference data.
+- **Assuming DDD equals microservices:** DDD helps define models and boundaries; microservices are an architectural choice to consider afterward.
+- **Trying to model the entire enterprise at once:** a model needs a defined scope and is refined through collaboration, implementation, and feedback.
 
-## 9. Cách bắt đầu mô hình hóa một bài toán
+## 9. How to Start Modeling a Problem
 
-Khi tiếp cận một yêu cầu mới, hãy bắt đầu bằng một tình huống nghiệp vụ cụ thể thay vì lập tức tạo bảng hoặc lớp. Có thể dùng trình tự sau:
+When approaching a new requirement, start with a concrete business scenario instead of immediately creating tables or classes. You can follow this sequence:
 
-1. Xác định ai đang gặp vấn đề và kết quả nghiệp vụ họ muốn đạt được.
-2. Yêu cầu chuyên gia mô tả một tình huống thực tế, bao gồm cả trường hợp bình thường và ngoại lệ.
-3. Ghi lại các thuật ngữ, vai trò, sự kiện, trạng thái và quy tắc xuất hiện trong tình huống.
-4. Hỏi lại những từ có nhiều cách hiểu; thống nhất ngôn ngữ trong phạm vi đang mô hình hóa.
-5. Xác định những khái niệm có định danh, những giá trị chỉ được nhận diện bằng thuộc tính và những quy tắc cần luôn đúng.
-6. Thử diễn đạt một hành vi nghiệp vụ bằng mô hình, sau đó kiểm tra với chuyên gia xem mô hình có phản ánh đúng thực tế không.
-7. Chuyển mô hình thành thiết kế phần mềm, quan sát kết quả và điều chỉnh khi có hiểu biết mới.
+1. Identify who faces the problem and what business outcome they want to achieve.
+2. Ask an expert to describe a real scenario, including both normal cases and exceptions.
+3. Record the terms, roles, events, states, and rules appearing in the scenario.
+4. Question words with multiple interpretations; align on language within the scope being modeled.
+5. Identify concepts with identity, values identified solely by attributes, and rules that must always hold true.
+6. Try expressing one business behavior in the model, then check with experts whether the model reflects reality accurately.
+7. Turn the model into software design, observe the results, and adjust as new knowledge emerges.
 
-Chẳng hạn, với tình huống “khách hàng hủy đơn”, đừng dừng ở thao tác cập nhật trạng thái. Hãy hỏi thời điểm nào được phép hủy, ai có quyền thực hiện, khoản tiền được xử lý ra sao, hàng đã giữ được giải phóng khi nào và hệ thống vận chuyển cần nhận thông tin gì. Những câu trả lời giúp xác định phạm vi mô hình và các quy tắc mà phần mềm phải bảo vệ.
+For instance, with the scenario “customer cancels an order,” do not stop at updating a status field. Ask when cancellation is permitted, who is allowed to perform it, how payments are handled, when reserved stock is released, and what information the shipping system must receive. Those answers define the model's scope and the rules the software must protect.
 
-## Kết luận
+## Conclusion
 
-Miền nghiệp vụ cung cấp vấn đề và tri thức cần hiểu; mô hình miền chọn lọc, tổ chức và diễn đạt tri thức đó; phần mềm hiện thực hóa mô hình để hỗ trợ hoạt động thực tế. Ba thành phần liên tục tác động lẫn nhau: hiểu biết nghiệp vụ định hình mô hình, mô hình dẫn dắt thiết kế, còn việc sử dụng phần mềm tạo ra phản hồi để nhóm cải thiện hiểu biết.
+The business domain supplies the problem and knowledge to understand; the domain model selects, organizes, and expresses that knowledge; software implements the model to support real-world operations. These three elements continuously influence one another: domain understanding shapes the model, the model guides design, and using the software generates feedback for the team to improve its understanding.
 
-DDD đưa mối liên hệ này thành trọng tâm của quá trình phát triển. Strategic design giúp xác định phạm vi và quan hệ giữa các mô hình; tactical design giúp biểu diễn các khái niệm và quy tắc trong mã nguồn. Khi mô hình được xây dựng cùng chuyên gia nghiệp vụ, dùng ngôn ngữ chung và có ranh giới rõ ràng, phần mềm có cơ hội phản ánh đúng hơn cách tổ chức tạo ra giá trị.
+DDD puts this relationship at the heart of the development process. Strategic design defines the scope and relationships between models; tactical design expresses concepts and rules in source code. When a model is built together with domain experts, uses a ubiquitous language, and maintains clear boundaries, software has a far better chance of accurately reflecting how the organization creates value.

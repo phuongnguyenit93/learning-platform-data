@@ -1,22 +1,22 @@
-# Token và lexeme trong phân tích từ vựng của DSL
+# Tokens and Lexemes in DSL Lexical Analysis
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của phân tích từ vựng (lexical analysis) trong pipeline xử lý một ngôn ngữ chuyên biệt miền (DSL).
-- Phân biệt token, loại token (token kind), lexeme, pattern và giá trị thuộc tính của token.
-- Đọc một đoạn DSL và xác định chuỗi ký tự nào tạo thành token nào.
-- Giải thích cách lexer xử lý từ khóa, định danh, số, chuỗi, toán tử, dấu phân cách, khoảng trắng và chú thích.
-- Hiểu các quy tắc chọn token như khớp dài nhất, thứ tự ưu tiên và xử lý từ khóa.
-- Nhận biết ranh giới giữa lỗi từ vựng, lỗi cú pháp và lỗi ngữ nghĩa.
-- Thiết kế và kiểm thử một lexer cơ bản cho DSL.
+- Explain the role of lexical analysis in the processing pipeline of a domain-specific language (DSL).
+- Distinguish between token, token kind, lexeme, pattern, and token attribute value.
+- Read a DSL snippet and identify which character sequences form which tokens.
+- Explain how a lexer handles keywords, identifiers, numbers, strings, operators, delimiters, whitespace, and comments.
+- Understand token selection rules such as longest match, precedence order, and keyword handling.
+- Recognize the boundary between lexical errors, syntax errors, and semantic errors.
+- Design and test a basic lexer for a DSL.
 
-## 1. Vị trí của token và lexeme trong pipeline DSL
+## 1. Where Tokens and Lexemes Fit in the DSL Pipeline
 
-Một DSL thường được viết dưới dạng văn bản hoặc được nhập từ một tệp cấu hình. Trước khi công cụ có thể hiểu ý nghĩa của biểu thức, nó phải chia chuỗi ký tự thành những đơn vị nhỏ có ý nghĩa đối với ngôn ngữ. Công việc đó thuộc về **phân tích từ vựng** (lexical analysis).
+A DSL is typically written as text or read from a configuration file. Before a tool can understand the meaning of an expression, it must split the character sequence into small units that are meaningful to the language. That job belongs to **lexical analysis**.
 
-Ví dụ, một quy tắc DSL giả định có thể được viết như sau:
+For example, a hypothetical DSL rule might be written as follows:
 
 ~~~text
 rule "free_shipping" {
@@ -25,129 +25,129 @@ rule "free_shipping" {
 }
 ~~~
 
-Người đọc nhìn thấy từ khóa, tên trường, toán tử, số, chuỗi và dấu ngoặc. Lexer cũng cần nhận diện các đơn vị đó để bước tiếp theo có thể phân tích cấu trúc câu lệnh.
+A human reader sees keywords, field names, operators, numbers, strings, and braces. The lexer also needs to recognize those units so that the next step can analyze the statement structure.
 
-Pipeline điển hình:
-
-~~~text
-Văn bản nguồn
-     |
-     v
-Phân tích từ vựng (Lexer)
-     |
-     v
-Dãy token
-     |
-     v
-Phân tích cú pháp (Parser)
-     |
-     v
-Cây cú pháp (AST)
-     |
-     v
-Phân giải tên và kiểm tra ngữ nghĩa
-     |
-     v
-Diễn giải / sinh mã / thực thi
-~~~
-
-Lexer xử lý chuỗi ký tự và tạo ra token. Parser nhận dãy token để xác định cách chúng kết hợp thành biểu thức, câu lệnh hoặc cấu trúc lớn hơn. Các bước sau mới xác định tên tham chiếu đến đối tượng nào, kiểu dữ liệu có phù hợp không và quy tắc miền có hợp lệ không.
-
-Ví dụ, lexer có thể nhận diện từ order là một định danh. Parser có thể nhận diện order.total là một biểu thức truy cập thuộc tính. Bộ phân giải tên mới kiểm tra order có được khai báo trong ngữ cảnh hiện tại hay không và có trường total hay không.
-
-## 2. Token, lexeme, token kind và pattern
-
-Các thuật ngữ này liên quan chặt chẽ nhưng không đồng nghĩa. Phân biệt chúng giúp đọc đặc tả lexer và hiểu dữ liệu mà lexer trả về.
-
-### 2.1. Lexeme là chuỗi ký tự thực tế trong mã nguồn
-
-**Lexeme** là đoạn ký tự liên tiếp trong văn bản nguồn được lexer nhận diện như một đơn vị từ vựng. Nó là phần văn bản cụ thể xuất hiện trong chương trình.
-
-Trong biểu thức:
+Typical pipeline:
 
 ~~~text
-order.total >= 500000
+Source text
+     |
+     v
+Lexical Analysis (Lexer)
+     |
+     v
+Token stream
+     |
+     v
+Syntax Analysis (Parser)
+     |
+     v
+Syntax tree (AST)
+     |
+     v
+Name resolution and semantic checking
+     |
+     v
+Interpretation / code generation / execution
 ~~~
 
-Các lexeme có thể là order, ., total, >= và 500000. Lexeme giữ cách viết thực tế của nguồn. Nếu người viết đổi 500000 thành 500_000 trong một DSL cho phép dấu gạch dưới phân nhóm chữ số, lexeme thay đổi dù giá trị số mà chương trình muốn biểu diễn có thể vẫn là 500000.
+The lexer processes the character sequence and produces tokens. The parser consumes the token stream to determine how they combine into expressions, statements, or larger structures. Subsequent steps determine which object a name refers to, whether data types match, and whether domain rules are valid.
 
-### 2.2. Token là đơn vị từ vựng mà lexer tạo ra
+For example, the lexer can recognize the word `order` as an identifier. The parser can recognize `order.total` as a property access expression. The name resolver then checks whether `order` is declared in the current context and whether it has a `total` field.
 
-**Token** là đơn vị đầu ra của lexer, đại diện cho một thành phần có ý nghĩa từ vựng. Một token thường có ít nhất một loại token và có thể mang thêm lexeme, giá trị đã chuyển đổi và vị trí trong nguồn.
+## 2. Token, Lexeme, Token Kind, and Pattern
 
-Ví dụ, lexeme order được phân loại thành token loại IDENTIFIER; lexeme >= được phân loại thành token loại GREATER_EQUAL; lexeme 500000 được phân loại thành token loại INTEGER.
+These terms are closely related but not synonymous. Distinguishing them helps when reading a lexer specification and understanding the data a lexer returns.
 
-Trong nhiều tài liệu, từ token được dùng theo hai cách:
+### 2.1. A lexeme is the actual character sequence in source code
 
-1. Chỉ **loại token** (token kind), chẳng hạn IDENTIFIER, INTEGER hoặc PLUS.
-2. Chỉ **một đối tượng token cụ thể** trong dãy đầu ra, có loại, lexeme, giá trị và vị trí.
+A **lexeme** is a contiguous sequence of characters in the source text recognized by the lexer as a lexical unit. It is the concrete piece of text that appears in the program.
 
-Khi đọc đặc tả hoặc API, cần xem ngữ cảnh để biết tác giả đang dùng nghĩa nào. Trong bài này, token object là một phần tử cụ thể; token kind là phân loại của phần tử đó.
-
-### 2.3. Pattern mô tả lexeme hợp lệ
-
-**Pattern** là quy tắc mô tả những chuỗi ký tự có thể được nhận diện thành một loại token. Pattern thường được biểu diễn bằng biểu thức chính quy (regular expression), grammar từ vựng hoặc mã nhận diện chuyên biệt.
-
-Ví dụ:
-
-| Token kind | Pattern minh họa | Lexeme ví dụ |
-|---|---|---|
-| IDENTIFIER | Chữ cái hoặc dấu gạch dưới, sau đó là chữ, số hoặc dấu gạch dưới | order, customer_id |
-| INTEGER | Một hoặc nhiều chữ số | 0, 42, 500000 |
-| DECIMAL | Chữ số, dấu chấm, chữ số | 3.14, 0.5 |
-| STRING | Chuỗi nằm trong dấu nháy theo quy tắc escape | "hello", "free shipping" |
-| PLUS | Dấu cộng | + |
-| GREATER_EQUAL | Dấu lớn hơn theo sau bởi dấu bằng | >= |
-| LEFT_BRACE | Dấu ngoặc nhọn mở | { |
-
-Pattern mô tả hình dạng của lexeme, không nhất thiết mô tả toàn bộ ý nghĩa của nó. Pattern số có thể nhận diện một chuỗi rất lớn, nhưng kiểu số đích hoặc giới hạn nghiệp vụ có thể không cho phép giá trị đó.
-
-### 2.4. Giá trị thuộc tính của token
-
-Lexeme và giá trị (value) có thể khác nhau. Với số và chuỗi, lexer thường chuyển phần văn bản thành giá trị có kiểu để các bước sau sử dụng.
-
-| Lexeme | Token kind | Giá trị có thể lưu |
-|---|---|---|
-| 0042 | INTEGER | Số nguyên 42, nếu DSL cho phép số 0 ở đầu |
-| "hello" | STRING | Chuỗi hello, không bao gồm dấu nháy |
-| "\\n" | STRING | Một ký tự xuống dòng sau khi xử lý escape |
-| >= | GREATER_EQUAL | Thường không cần giá trị riêng |
-| customerId | IDENTIFIER | Tên định danh customerId |
-
-Không phải lexer nào cũng chuyển đổi giá trị ngay. Một số lexer chỉ lưu lexeme và vị trí; parser hoặc bước xử lý sau mới chuyển đổi. Điều quan trọng là đặc tả phải nhất quán về nơi xử lý escape, dấu phân nhóm số và chuyển đổi literal.
-
-### 2.5. Bảng phân biệt nhanh
-
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
-|---|---|---|
-| Lexeme | Đoạn ký tự nào xuất hiện trong nguồn? | >= |
-| Token kind | Đoạn đó thuộc loại từ vựng nào? | GREATER_EQUAL |
-| Token object | Lexer tạo ra phần tử nào với thông tin gì? | GREATER_EQUAL, lexeme >=, vị trí dòng 2 cột 17 |
-| Pattern | Chuỗi nào được phép thuộc loại này? | > theo sau bởi = |
-| Giá trị | Literal biểu diễn dữ liệu gì? | 42 hoặc chuỗi đã giải mã |
-
-## 3. Ví dụ chuyển văn bản thành dãy token
-
-Xét biểu thức:
+In the expression:
 
 ~~~text
 order.total >= 500000
 ~~~
 
-Một lexer có thể tạo ra dãy token:
+The lexemes can be `order`, `.`, `total`, `>=`, and `500000`. A lexeme preserves the actual spelling from the source. If the author changes `500000` to `500_000` in a DSL that allows underscores as digit separators, the lexeme changes even though the numeric value the program intends to represent may still be `500000`.
 
-| Thứ tự | Lexeme | Token kind | Giá trị hoặc thông tin |
+### 2.2. A token is the lexical unit produced by the lexer
+
+A **token** is an output unit of the lexer representing a lexically meaningful element. A token usually has at least a token kind and may also carry the lexeme, converted value, and source location.
+
+For example, the lexeme `order` is classified as a token of kind `IDENTIFIER`; the lexeme `>=` is classified as a token of kind `GREATER_EQUAL`; the lexeme `500000` is classified as a token of kind `INTEGER`.
+
+In much literature, the word token is used in two ways:
+
+1. Referring to the **token kind**, such as `IDENTIFIER`, `INTEGER`, or `PLUS`.
+2. Referring to **a specific token object** in the output stream, having a kind, lexeme, value, and location.
+
+When reading a specification or API, check the context to know which meaning the author is using. In this lesson, a token object is a specific element; token kind is the classification of that element.
+
+### 2.3. A pattern describes valid lexemes
+
+A **pattern** is a rule describing which character sequences can be recognized as a token kind. A pattern is usually expressed using a regular expression, lexical grammar, or dedicated recognizer code.
+
+For example:
+
+| Token kind | Illustrative pattern | Example lexemes |
+|---|---|---|
+| IDENTIFIER | A letter or underscore, followed by letters, digits, or underscores | order, customer_id |
+| INTEGER | One or more digits | 0, 42, 500000 |
+| DECIMAL | Digits, a dot, digits | 3.14, 0.5 |
+| STRING | Characters inside quotes following escape rules | "hello", "free shipping" |
+| PLUS | Plus sign | + |
+| GREATER_EQUAL | Greater-than sign followed by equals sign | >= |
+| LEFT_BRACE | Opening curly brace | { |
+
+A pattern describes the shape of a lexeme, not necessarily its full meaning. A number pattern might recognize a very large digit sequence, while the target numeric type or business limit might not allow that value.
+
+### 2.4. Attribute value of a token
+
+A lexeme and its value can differ. For numbers and strings, the lexer often converts the text into a typed value for later stages to use.
+
+| Lexeme | Token kind | Possible stored value |
+|---|---|---|
+| 0042 | INTEGER | Integer 42, if the DSL allows leading zeros |
+| "hello" | STRING | String hello, excluding quotes |
+| "\\n" | STRING | A newline character after escape processing |
+| >= | GREATER_EQUAL | Usually no separate value needed |
+| customerId | IDENTIFIER | Identifier name customerId |
+
+Not every lexer converts values immediately. Some lexers store only the lexeme and location; the parser or a later stage performs the conversion. What matters is that the specification is consistent about where escapes, digit separators, and literal conversion are handled.
+
+### 2.5. Quick comparison table
+
+| Concept | Question answered | Example |
+|---|---|---|
+| Lexeme | Which character sequence appears in source? | >= |
+| Token kind | Which lexical category does it belong to? | GREATER_EQUAL |
+| Token object | What element does the lexer produce with what info? | GREATER_EQUAL, lexeme >=, location line 2 column 17 |
+| Pattern | Which strings are allowed in this category? | > followed by = |
+| Value | What data does the literal represent? | 42 or decoded string |
+
+## 3. Example of Turning Text into a Token Stream
+
+Consider the expression:
+
+~~~text
+order.total >= 500000
+~~~
+
+A lexer can produce the token stream:
+
+| Order | Lexeme | Token kind | Value or info |
 |---:|---|---|---|
-| 1 | order | IDENTIFIER | Tên order |
-| 2 | . | DOT | Không có |
-| 3 | total | IDENTIFIER | Tên total |
-| 4 | >= | GREATER_EQUAL | Không có |
-| 5 | 500000 | INTEGER | Số nguyên 500000 |
-| 6 | EOF | END_OF_FILE | Vị trí kết thúc nguồn |
+| 1 | order | IDENTIFIER | Name order |
+| 2 | . | DOT | None |
+| 3 | total | IDENTIFIER | Name total |
+| 4 | >= | GREATER_EQUAL | None |
+| 5 | 500000 | INTEGER | Integer 500000 |
+| 6 | EOF | END_OF_FILE | End-of-source location |
 
-Khoảng trắng giữa các lexeme thường bị bỏ qua trong DSL này. Lexer vẫn phải đọc chúng để xác định ranh giới, nhưng không nhất thiết tạo token WHITESPACE.
+Whitespace between lexemes is usually ignored in this DSL. The lexer still has to read it to determine boundaries, but does not necessarily emit a `WHITESPACE` token.
 
-Với cả quy tắc đầy đủ:
+For the full rule:
 
 ~~~text
 rule "free_shipping" {
@@ -156,7 +156,7 @@ rule "free_shipping" {
 }
 ~~~
 
-Dãy token có thể được biểu diễn rút gọn:
+The token stream can be represented concisely as:
 
 ~~~text
 RULE
@@ -178,60 +178,60 @@ RIGHT_BRACE
 EOF
 ~~~
 
-Các tên token cụ thể phụ thuộc vào thiết kế DSL. Có DSL dùng từ khóa THEN; DSL khác có thể dùng dấu mũi tên. Lexer không tự quyết định ngữ pháp câu lệnh; nó chỉ tạo ra những loại token được đặc tả.
+Specific token names depend on the DSL design. One DSL uses the keyword `THEN`; another might use an arrow symbol. The lexer does not decide statement grammar on its own; it only produces the specified token kinds.
 
-## 4. Lexer hoạt động như thế nào?
+## 4. How Does a Lexer Work?
 
-Lexer thường đọc nguồn từ trái sang phải, giữ vị trí hiện tại và thử nhận diện lexeme tiếp theo. Ở mỗi bước, nó:
+A lexer typically reads the source from left to right, maintains the current position, and tries to recognize the next lexeme. At each step, it:
 
-1. Bỏ qua hoặc lưu lại khoảng trắng và chú thích theo quy tắc.
-2. Xác định ký tự đầu tiên có thể bắt đầu loại token nào.
-3. Đọc thêm ký tự cho đến khi đạt ranh giới của lexeme.
-4. Chọn token theo quy tắc ưu tiên và khớp dài nhất.
-5. Tạo token object với loại, lexeme, giá trị và vị trí.
-6. Tiếp tục cho đến cuối nguồn hoặc gặp lỗi không thể khôi phục.
+1. Skips or preserves whitespace and comments according to the rules.
+2. Determines which token kinds the first character can start.
+3. Reads more characters until the lexeme boundary is reached.
+4. Selects the token according to precedence and longest-match rules.
+5. Creates a token object with kind, lexeme, value, and location.
+6. Continues until the end of source or an unrecoverable error.
 
-Một lexer có thể được triển khai bằng các nhánh điều kiện, bảng chuyển trạng thái, biểu thức chính quy, máy trạng thái hữu hạn (finite-state machine) hoặc thư viện sinh lexer từ grammar.
+A lexer can be implemented using conditional branches, state transition tables, regular expressions, finite-state machines, or a lexer generator library from a grammar.
 
-### 4.1. Nhận diện theo ký tự đầu
+### 4.1. Dispatching on the first character
 
-Với một DSL nhỏ, lexer có thể kiểm tra ký tự hiện tại:
+For a small DSL, the lexer can inspect the current character:
 
-- Chữ cái hoặc dấu gạch dưới: có thể bắt đầu định danh hoặc từ khóa.
-- Chữ số: có thể bắt đầu literal số.
-- Dấu nháy: bắt đầu literal chuỗi.
-- Dấu cộng, trừ, bằng hoặc so sánh: bắt đầu toán tử.
-- Dấu ngoặc, dấu phẩy, dấu chấm phẩy: dấu phân cách hoặc nhóm.
-- Ký tự không thuộc tập hợp hợp lệ: lỗi từ vựng.
+- Letter or underscore: can start an identifier or keyword.
+- Digit: can start a numeric literal.
+- Quote: starts a string literal.
+- Plus, minus, equals, or comparison sign: starts an operator.
+- Brackets, comma, semicolon: delimiters or grouping symbols.
+- Character outside the valid set: lexical error.
 
-Cách phân nhánh này đơn giản, nhưng mỗi nhánh vẫn phải xử lý đầy đủ quy tắc kết thúc lexeme, escape và các trường hợp nhập nhằng.
+This branching approach is simple, though each branch must still handle full lexeme-ending rules, escapes, and ambiguous cases.
 
-### 4.2. Khớp dài nhất (maximal munch)
+### 4.2. Longest match (maximal munch)
 
-Khi nhiều token có thể bắt đầu bằng cùng một chuỗi, lexer thường chọn lexeme dài nhất có thể khớp. Quy tắc này thường được gọi là maximal munch hoặc longest match.
+When multiple tokens can start with the same sequence, the lexer usually chooses the longest matching lexeme. This rule is commonly called maximal munch or longest match.
 
-Ví dụ, DSL có các toán tử >, >=, = và ==. Khi nguồn chứa >=, lexer nên tạo một token GREATER_EQUAL thay vì hai token GREATER và EQUAL. Tương tự, == nên được nhận diện như một token riêng nếu ngôn ngữ định nghĩa toán tử bằng nhau kép.
+For example, suppose a DSL has operators `>`, `>=`, `=`, and `==`. When the source contains `>=`, the lexer should produce one `GREATER_EQUAL` token rather than two tokens `GREATER` and `EQUAL`. Similarly, `==` should be recognized as a single token if the language defines a double-equals operator.
 
-Nếu lexer luôn chọn token ngắn nhất đầu tiên, nó có thể tách một toán tử hợp lệ thành các mảnh sai. Vì vậy, cách triển khai thường thử các toán tử dài trước hoặc dùng cơ chế tự động bảo đảm khớp dài nhất.
+If the lexer always picks the shortest match first, it can split a valid operator into wrong pieces. Therefore, implementations usually try longer operators first or use an automaton mechanism that guarantees longest match.
 
-### 4.3. Thứ tự ưu tiên khi nhiều pattern cùng khớp
+### 4.3. Precedence order when multiple patterns match
 
-Khớp dài nhất không giải quyết mọi trường hợp. Hai loại token có thể khớp cùng một lexeme với cùng độ dài. Khi đó, lexer cần quy tắc ưu tiên.
+Longest match does not resolve every case. Two token kinds can match the same lexeme with the same length. In that case, the lexer needs precedence rules.
 
-Ví dụ, chuỗi if có thể khớp pattern IDENTIFIER và cũng là từ khóa IF. DSL thường ưu tiên nhận diện từ khóa trước hoặc nhận diện định danh rồi tra bảng từ khóa.
+For example, the string `if` can match the `IDENTIFIER` pattern and is also the keyword `IF`. DSLs typically prioritize recognizing keywords first or scan an identifier and then look it up in a keyword table.
 
-Một từ như iffy cần là IDENTIFIER, không phải IF theo sau bởi IDENTIFIER fy. Do đó, việc nhận diện từ khóa phải kiểm tra toàn bộ lexeme và ranh giới, không chỉ so khớp tiền tố.
+A word like `iffy` must be `IDENTIFIER`, not `IF` followed by `IDENTIFIER` `fy`. Hence, keyword recognition must check the entire lexeme and its boundary, not just a prefix match.
 
-### 4.4. Ví dụ về từ khóa và định danh
+### 4.4. Example of keywords and identifiers
 
-Giả sử DSL có các từ khóa rule, when, then và true. Các tên order, orderTotal và thenValue là định danh.
+Suppose a DSL has keywords `rule`, `when`, `then`, and `true`. The names `order`, `orderTotal`, and `thenValue` are identifiers.
 
-Một cách triển khai phổ biến:
+A common implementation approach:
 
-1. Lexer nhận diện chuỗi theo pattern định danh.
-2. Sau khi thu được lexeme, lexer tra bảng từ khóa.
-3. Nếu lexeme trùng một từ khóa được định nghĩa, tạo token loại tương ứng.
-4. Nếu không trùng, tạo IDENTIFIER.
+1. The lexer recognizes a sequence using the identifier pattern.
+2. After obtaining the lexeme, the lexer looks it up in a keyword table.
+3. If the lexeme matches a defined keyword, emit the corresponding keyword token kind.
+4. If it does not match, emit `IDENTIFIER`.
 
 | Lexeme | Token kind |
 |---|---|
@@ -243,147 +243,147 @@ Một cách triển khai phổ biến:
 | thenValue | IDENTIFIER |
 | ruleName | IDENTIFIER |
 
-Cách này giúp pattern định danh đơn giản và giảm lỗi do từ khóa chỉ là tiền tố của tên dài hơn.
+This keeps the identifier pattern simple and reduces bugs caused by a keyword being a prefix of a longer name.
 
-## 5. Các nhóm token thường gặp trong DSL
+## 5. Common Token Categories in DSLs
 
-Một DSL không cần tất cả các nhóm dưới đây, nhưng chúng là những loại thường xuất hiện.
+A DSL does not need all the categories below, but these are the kinds that commonly appear.
 
-### 5.1. Từ khóa (keywords)
+### 5.1. Keywords
 
-Từ khóa có ý nghĩa cố định trong cú pháp DSL, chẳng hạn rule, when, then, and, or, not, true, false hoặc null.
+Keywords have fixed meaning in DSL syntax, such as `rule`, `when`, `then`, `and`, `or`, `not`, `true`, `false`, or `null`.
 
-Từ khóa thường không được dùng như định danh thông thường, trừ khi DSL hỗ trợ cơ chế escape hoặc tên có trích dẫn. Danh sách từ khóa là một phần của đặc tả ngôn ngữ và cần được quản lý cẩn thận vì thêm từ khóa có thể làm mã cũ đổi cách phân tích.
+Keywords normally cannot be used as ordinary identifiers unless the DSL supports an escape mechanism or quoted names. The keyword list is part of the language specification and must be managed carefully because adding a keyword can change how old code is parsed.
 
-### 5.2. Định danh (identifiers)
+### 5.2. Identifiers
 
-Định danh là tên do người viết đặt cho biến, trường, kiểu, hàm, quy tắc hoặc tài nguyên. Ví dụ: order, customerId, shipping_fee.
+Identifiers are author-chosen names for variables, fields, types, functions, rules, or resources. Examples: `order`, `customerId`, `shipping_fee`.
 
-Đặc tả định danh cần quy định:
+An identifier specification must define:
 
-- Ký tự nào được phép ở đầu và ở các vị trí tiếp theo.
-- Có phân biệt chữ hoa và chữ thường không.
-- Có cho phép Unicode hoặc dấu tiếng Việt không.
-- Có cho phép dấu gạch dưới hoặc chữ số không.
-- Có giới hạn độ dài không.
-- Từ khóa có thể được dùng làm tên bằng cách escape hay không.
+- Which characters are allowed at the start and in subsequent positions.
+- Whether it is case-sensitive.
+- Whether Unicode or Vietnamese diacritics are allowed.
+- Whether underscores or digits are allowed.
+- Whether there is a length limit.
+- Whether keywords can be used as names via escaping.
 
-Không nên giả định mọi DSL đều chỉ cho phép ASCII. Nếu cho phép Unicode, cần quy định chuẩn hóa ký tự và cách so sánh để tránh hai chuỗi nhìn giống nhau nhưng có biểu diễn mã khác nhau.
+Do not assume every DSL allows only ASCII. If Unicode is allowed, character normalization and comparison rules must be specified to prevent two visually identical strings with different code representations.
 
-### 5.3. Literal số
+### 5.3. Numeric literals
 
-Literal số biểu diễn giá trị số được viết trực tiếp trong nguồn. DSL có thể hỗ trợ:
+Numeric literals represent numeric values written directly in source. A DSL may support:
 
-- Số nguyên: 0, 42, 500000.
-- Số thực: 3.14, 0.5.
-- Số có dấu phân nhóm: 500_000 nếu được cho phép.
-- Số mũ: 1.2e3 nếu miền cần.
-- Hậu tố đơn vị: 15%, 10ms, 5kg nếu DSL định nghĩa rõ.
+- Integers: `0`, `42`, `500000`.
+- Decimals/floats: `3.14`, `0.5`.
+- Digit-grouped numbers: `500_000` if allowed.
+- Scientific notation: `1.2e3` if needed by the domain.
+- Unit suffixes: `15%`, `10ms`, `5kg` if explicitly defined by the DSL.
 
-Lexer cần quy định dấu chấm thập phân, dấu phân nhóm, dấu mũ, dấu cộng/trừ và hậu tố. Không nên để cùng một ký tự vừa là dấu phân nhóm vừa là dấu thập phân mà không có quy ước rõ ràng.
+The lexer needs rules for the decimal point, grouping separators, exponents, plus/minus signs, and suffixes. Do not let the same character serve as both a grouping separator and a decimal point without an explicit convention.
 
-Thông thường, dấu trừ được nhận diện thành token MINUS riêng; parser quyết định nó là toán tử trừ nhị phân hay dấu âm một ngôi. Một DSL có thể chọn gộp dấu vào literal số, nhưng phải đặc tả nhất quán vì lựa chọn này ảnh hưởng cách phân tích biểu thức.
+Usually, a minus sign is recognized as a separate `MINUS` token; the parser decides whether it is binary subtraction or unary negation. A DSL may choose to fold the sign into the numeric literal, but must specify this consistently because the choice affects how expressions are parsed.
 
-### 5.4. Literal chuỗi
+### 5.4. String literals
 
-Literal chuỗi thường nằm giữa dấu nháy đơn hoặc kép. Lexer cần xác định:
+String literals are usually enclosed in single or double quotes. The lexer must define:
 
-- Loại dấu nháy được hỗ trợ.
-- Ký tự escape như dấu nháy, dấu gạch chéo ngược, xuống dòng và tab.
-- Chuỗi nhiều dòng có hợp lệ không.
-- Cách xử lý Unicode.
-- Nội suy biến hoặc biểu thức có được hỗ trợ không.
-- Cách báo lỗi khi chuỗi chưa đóng hoặc escape không hợp lệ.
+- Which quote styles are supported.
+- Escape characters such as quotes, backslashes, newlines, and tabs.
+- Whether multiline strings are valid.
+- How Unicode is handled.
+- Whether variable or expression interpolation is supported.
+- How errors are reported for unclosed strings or invalid escapes.
 
-Lexeme của chuỗi có thể bao gồm cả dấu nháy, trong khi giá trị chuỗi đã giải mã thì không. Ví dụ, lexeme chứa ký hiệu escape n có thể tạo giá trị gồm hai dòng nếu DSL định nghĩa escape đó là ký tự xuống dòng.
+A string lexeme may include the quotes, whereas the decoded string value does not. For example, a lexeme containing the `\n` escape sequence can produce a two-line value if the DSL defines that escape as a newline character.
 
-### 5.5. Toán tử
+### 5.5. Operators
 
-Toán tử là các ký hiệu hoặc từ khóa biểu diễn thao tác. Ví dụ:
+Operators are symbols or keywords representing operations. Examples:
 
-| Lexeme | Token kind có thể dùng | Ý nghĩa thường gặp |
+| Lexeme | Possible token kind | Common meaning |
 |---|---|---|
-| + | PLUS | Cộng |
-| - | MINUS | Trừ hoặc âm một ngôi |
-| * | STAR | Nhân |
-| / | SLASH | Chia |
-| = | EQUAL | Gán hoặc so sánh tùy ngữ cảnh |
-| == | EQUAL_EQUAL | So sánh bằng |
-| != | NOT_EQUAL | Khác |
-| > | GREATER | Lớn hơn |
-| >= | GREATER_EQUAL | Lớn hơn hoặc bằng |
-| && | AND_AND | Logic AND |
-| || | OR_OR | Logic OR |
+| + | PLUS | Addition |
+| - | MINUS | Subtraction or unary minus |
+| * | STAR | Multiplication |
+| / | SLASH | Division |
+| = | EQUAL | Assignment or comparison depending on context |
+| == | EQUAL_EQUAL | Equality comparison |
+| != | NOT_EQUAL | Inequality |
+| > | GREATER | Greater than |
+| >= | GREATER_EQUAL | Greater than or equal |
+| && | AND_AND | Logical AND |
+| \|\| | OR_OR | Logical OR |
 
-Một số DSL dùng từ khóa and, or, not thay cho ký hiệu. Lexer cần tạo token riêng cho từng toán tử; parser và bước kiểm tra kiểu xác định toán tử đó áp dụng được cho kiểu nào.
+Some DSLs use the keywords `and`, `or`, `not` instead of symbols. The lexer needs to produce a distinct token for each operator; the parser and type checker determine which types an operator applies to.
 
-### 5.6. Dấu phân cách và dấu nhóm
+### 5.6. Delimiters and grouping symbols
 
-Các token này giúp phân chia cấu trúc:
+These tokens divide structure:
 
-- Ngoặc đơn: ( và ).
-- Ngoặc vuông: [ và ].
-- Ngoặc nhọn: { và }.
-- Dấu phẩy: ,
-- Dấu chấm: .
-- Dấu hai chấm: :
-- Dấu chấm phẩy: ;
+- Parentheses: `(` and `)`.
+- Square brackets: `[` and `]`.
+- Curly braces: `{` and `}`.
+- Comma: `,`
+- Dot: `.`
+- Colon: `:`
+- Semicolon: `;`
 
-Lexer nhận diện từng dấu. Parser quyết định chúng mở nhóm, kết thúc danh sách, phân cách tham số hay biểu diễn truy cập thuộc tính.
+The lexer recognizes each symbol. The parser decides whether they open a group, end a list, separate arguments, or represent property access.
 
-### 5.7. Khoảng trắng và xuống dòng
+### 5.7. Whitespace and newlines
 
-Khoảng trắng có thể chỉ dùng để phân tách token, hoặc có thể mang ý nghĩa cú pháp. Trong nhiều DSL, dấu cách và tab bị bỏ qua giữa các token; xuống dòng cũng bị bỏ qua trừ khi nó kết thúc câu lệnh.
+Whitespace may serve only to separate tokens, or it may carry syntactic meaning. In many DSLs, spaces and tabs are ignored between tokens; newlines are also ignored unless they terminate a statement.
 
-Một DSL dựa trên thụt lề có thể cần lexer tạo token INDENT và DEDENT khi mức thụt lề thay đổi. Một DSL cấu hình theo dòng có thể tạo token NEWLINE để parser nhận biết ranh giới câu lệnh.
+An indentation-based DSL may require the lexer to emit `INDENT` and `DEDENT` tokens when indentation levels change. A line-oriented configuration DSL may emit a `NEWLINE` token so the parser recognizes statement boundaries.
 
-Không nên xóa mọi khoảng trắng ngay từ đầu nếu chúng còn cần cho chuỗi, thông báo lỗi, định dạng lại mã hoặc cú pháp thụt lề.
+Do not strip all whitespace upfront if it is still needed for strings, error messages, code formatting, or indentation syntax.
 
-### 5.8. Chú thích (comments)
+### 5.8. Comments
 
-Chú thích thường dành cho con người và không ảnh hưởng đến ý nghĩa thực thi. Ví dụ:
+Comments are intended for humans and do not affect execution semantics. For example:
 
 ~~~text
-# Miễn phí vận chuyển cho đơn lớn
+# Free shipping for large orders
 when order.total >= 500000 then order.shipping_fee = 0
 ~~~
 
-Lexer có thể bỏ qua chú thích, nhưng vẫn cần cập nhật vị trí dòng và cột. Một số công cụ giữ chú thích như trivia để hỗ trợ formatter, tài liệu tự động hoặc chỉnh sửa mã mà không làm mất nội dung của người viết.
+The lexer can ignore comments, but still needs to update line and column positions. Some tools keep comments as trivia to support formatters, automatic documentation, or code editing without losing author content.
 
-### 5.9. Token kết thúc tệp
+### 5.9. End-of-file token
 
-Nhiều lexer tạo token EOF (end of file) khi đã đọc hết nguồn. EOF giúp parser biết không còn token nào và có thể báo lỗi nếu cấu trúc còn dang dở, chẳng hạn ngoặc mở chưa được đóng.
+Many lexers emit an `EOF` (end of file) token once the source is exhausted. `EOF` lets the parser know no more tokens remain and report errors if constructs are left unfinished, such as an unclosed brace.
 
-EOF không phải lexeme được người viết gõ vào. Nó là tín hiệu do lexer tạo ra tại vị trí kết thúc nguồn.
+`EOF` is not a lexeme typed by the author. It is a signal generated by the lexer at the end of the source.
 
-## 6. Khoảng trắng, chú thích và trivia
+## 6. Whitespace, Comments, and Trivia
 
-Trong nhiều triển khai, lexer bỏ qua khoảng trắng và chú thích vì parser không cần chúng để hiểu cấu trúc. Tuy nhiên, một công cụ DSL có thể cần giữ lại thông tin này.
+In many implementations, the lexer discards whitespace and comments because the parser does not need them to understand structure. However, a DSL tool may need to retain this information.
 
-Các thành phần không ảnh hưởng đến ngữ nghĩa nhưng hữu ích cho công cụ thường được gọi là **trivia**. Ví dụ:
+Elements that do not affect semantics but are useful to tools are often called **trivia**. Examples:
 
-- Khoảng trắng giữa hai token.
-- Dòng trống.
-- Chú thích một dòng hoặc nhiều dòng.
-- Ký tự xuống dòng và thụt lề.
+- Whitespace between two tokens.
+- Blank lines.
+- Single-line or multiline comments.
+- Newlines and indentation.
 
-Có hai chiến lược phổ biến:
+There are two common strategies:
 
-1. **Bỏ qua trivia:** lexer không đưa chúng vào dãy token, nhưng vẫn cập nhật vị trí nguồn.
-2. **Giữ trivia:** lexer gắn trivia vào token trước hoặc sau, hoặc lưu thành luồng phụ để formatter và IDE dùng.
+1. **Discard trivia:** the lexer omits them from the token stream, while still updating source locations.
+2. **Keep trivia:** the lexer attaches trivia to the preceding or following token, or stores it in a secondary stream for formatters and IDEs.
 
-Nếu DSL chỉ dùng để thực thi cấu hình, bỏ qua khoảng trắng và chú thích có thể đủ. Nếu DSL có trình soạn thảo, formatter, refactoring hoặc yêu cầu giữ nguyên định dạng, giữ trivia sẽ hữu ích hơn.
+If a DSL is only used to execute configuration, discarding whitespace and comments may suffice. If the DSL has an editor, formatter, refactoring, or formatting-preservation requirements, keeping trivia is more useful.
 
-## 7. Vị trí nguồn của token
+## 7. Source Location of a Token
 
-Một token nên mang thông tin vị trí để công cụ chỉ ra lỗi tại nơi người viết có thể sửa. Thông tin thường gồm:
+A token should carry location information so tools can point out errors where the author can fix them. This information typically includes:
 
-- Tệp nguồn hoặc tên tài liệu.
-- Offset bắt đầu và kết thúc trong chuỗi.
-- Dòng bắt đầu và cột bắt đầu.
-- Dòng kết thúc và cột kết thúc, nếu cần.
+- Source file or document name.
+- Start and end offset in the text.
+- Start line and start column.
+- End line and end column, if needed.
 
-Ví dụ token GREATER_EQUAL có thể lưu:
+For example, a `GREATER_EQUAL` token might store:
 
 ~~~text
 kind: GREATER_EQUAL
@@ -392,54 +392,54 @@ start: line 4, column 22
 end: line 4, column 24
 ~~~
 
-Quy ước cột cần được xác định. Một số công cụ đếm byte UTF-8, một số đếm code point Unicode, một số đếm UTF-16 code unit. Nếu editor và compiler dùng quy ước khác nhau, vị trí gạch chân lỗi có thể lệch khi nguồn chứa ký tự Unicode.
+Column conventions must be defined. Some tools count UTF-8 bytes, some count Unicode code points, and some count UTF-16 code units. If the editor and compiler use different conventions, error underlines can shift when the source contains Unicode characters.
 
-Nên lưu offset nguồn ổn định và chuyển đổi sang định dạng dòng/cột mà giao diện cần. Với ngôn ngữ hỗ trợ tab hoặc ký tự rộng, cần quy định cách tính cột hiển thị.
+It is good practice to store a stable source offset and convert it to the line/column format required by the UI. For languages supporting tabs or wide characters, define how display columns are calculated.
 
-## 8. Lỗi từ vựng và cách xử lý
+## 8. Lexical Errors and How to Handle Them
 
-Lỗi từ vựng xảy ra khi lexer gặp một chuỗi ký tự không thể tạo thành token hợp lệ theo đặc tả.
+A lexical error occurs when the lexer encounters a character sequence that cannot form a valid token according to the specification.
 
-Ví dụ:
+Examples:
 
-- Ký tự @ không được DSL hỗ trợ.
-- Chuỗi mở bằng dấu nháy nhưng không có dấu đóng.
-- Escape sequence không hợp lệ.
-- Literal số sai định dạng.
-- Định danh bắt đầu bằng ký tự không được phép.
-- Comment nhiều dòng không có dấu kết thúc.
+- A `@` character not supported by the DSL.
+- A string opened with a quote without a closing quote.
+- An invalid escape sequence.
+- A malformed numeric literal.
+- An identifier starting with a disallowed character.
+- A multiline comment without a closing delimiter.
 
-Lỗi từ vựng khác lỗi cú pháp. Với lỗi từ vựng, lexer không thể phân loại một phần nguồn thành token hợp lệ. Với lỗi cú pháp, lexer đã tạo token nhưng parser không thể kết hợp chúng theo grammar.
+Lexical errors differ from syntax errors. With a lexical error, the lexer cannot classify part of the source into a valid token. With a syntax error, the lexer has already produced tokens, but the parser cannot combine them according to the grammar.
 
-### 8.1. Ví dụ phân biệt lỗi
+### 8.1. Example of distinguishing errors
 
-Giả sử DSL cho phép câu lệnh:
+Suppose a DSL allows the statement:
 
 ~~~text
 set order.total = 100
 ~~~
 
-Các trường hợp:
+Cases:
 
-| Nguồn | Lớp lỗi | Giải thích |
+| Source | Error class | Explanation |
 |---|---|---|
-| set order.total = 100 | Không lỗi từ vựng | Tất cả lexeme đều có token tương ứng |
-| set order.total = @ | Lỗi từ vựng nếu @ không được hỗ trợ | Không nhận diện được ký tự @ |
-| set order.total = | Lỗi cú pháp | Token hợp lệ nhưng thiếu biểu thức sau dấu bằng |
-| set unknown.total = 100 | Có thể là lỗi phân giải tên | Cú pháp hợp lệ nhưng unknown không tồn tại trong ngữ cảnh |
-| set order.total = "many" | Có thể là lỗi kiểu | Chuỗi không tương thích kiểu trường total |
+| set order.total = 100 | No lexical error | All lexemes have corresponding tokens |
+| set order.total = @ | Lexical error if @ is unsupported | Character @ cannot be recognized |
+| set order.total = | Syntax error | Valid tokens, but missing expression after equals sign |
+| set unknown.total = 100 | Possible name resolution error | Valid syntax, but `unknown` does not exist in context |
+| set order.total = "many" | Possible type error | String is incompatible with the type of field `total` |
 
-### 8.2. Thông báo lỗi hữu ích
+### 8.2. Helpful error messages
 
-Thông báo lỗi từ vựng nên chỉ ra:
+A lexical error message should indicate:
 
-- Tên tệp hoặc nguồn.
-- Dòng và cột.
-- Lexeme hoặc ký tự gây lỗi.
-- Quy tắc mong đợi ở vị trí đó.
-- Cách sửa khả thi nếu có thể xác định.
+- File or source name.
+- Line and column.
+- Offending lexeme or character.
+- Rule expected at that position.
+- Possible fix if determinable.
 
-Ví dụ:
+Example:
 
 ~~~text
 Lexical error at rules.dsl:8:19
@@ -447,103 +447,103 @@ Unexpected character '@'.
 Expected an identifier, number, string, or operator.
 ~~~
 
-Với chuỗi chưa đóng:
+For an unclosed string:
 
 ~~~text
 Unterminated string literal at rules.dsl:12:7.
 The string starts here and reaches the end of the line without a closing quote.
 ~~~
 
-### 8.3. Khôi phục sau lỗi
+### 8.3. Error recovery
 
-Một lexer có thể dừng ngay khi gặp lỗi đầu tiên, hoặc ghi nhận lỗi và tiếp tục từ một vị trí có thể xác định. Với trình soạn thảo tương tác, tiếp tục phân tích thường hữu ích vì người dùng muốn thấy nhiều lỗi cùng lúc.
+A lexer can stop immediately on the first error, or record the error and continue from a determinable position. For interactive editors, continuing analysis is often useful because users want to see multiple errors at once.
 
-Khôi phục cần được thiết kế thận trọng. Lexer có thể bỏ qua ký tự không hợp lệ rồi tìm token tiếp theo, nhưng việc bỏ qua quá nhiều có thể tạo ra dãy token gây hiểu nhầm và dẫn đến lỗi dây chuyền ở parser.
+Recovery must be designed carefully. The lexer can skip the invalid character and look for the next token, but skipping too much can produce a misleading token stream and cause cascading errors in the parser.
 
-Đối với công cụ chạy cấu hình quan trọng, có thể yêu cầu không thực thi khi còn lỗi từ vựng hoặc cú pháp. Với IDE, công cụ có thể tạo token lỗi để giữ cấu trúc phần còn lại và tiếp tục cung cấp gợi ý.
+For tools running critical configurations, execution may be disallowed whenever lexical or syntax errors remain. For an IDE, the tool can emit an error token to preserve the structure of the rest of the file and continue providing suggestions.
 
-## 9. Ranh giới giữa lexer và parser
+## 9. Boundary Between Lexer and Parser
 
-Lexer và parser phối hợp với nhau nhưng giải quyết hai vấn đề khác nhau.
+The lexer and parser cooperate, but solve two different problems.
 
-| Nội dung | Lexer | Parser |
+| Aspect | Lexer | Parser |
 |---|---|---|
-| Đầu vào | Chuỗi ký tự | Dãy token |
-| Đầu ra | Token | Cây cú pháp hoặc cấu trúc cú pháp |
-| Quan tâm | Lexeme có hình dạng hợp lệ không? | Token có kết hợp theo grammar không? |
-| Ví dụ | Nhận >= thành GREATER_EQUAL | Xác định phép so sánh nằm trong biểu thức điều kiện |
-| Lỗi | Ký tự lạ, chuỗi chưa đóng, số sai định dạng | Thiếu toán hạng, ngoặc không cân bằng, sai thứ tự token |
+| Input | Character stream | Token stream |
+| Output | Tokens | Syntax tree or syntactic structures |
+| Concern | Does the lexeme have a valid shape? | Do the tokens combine according to the grammar? |
+| Example | Recognize `>=` as `GREATER_EQUAL` | Determine that the comparison is inside a conditional expression |
+| Errors | Unexpected characters, unclosed strings, malformed numbers | Missing operands, unbalanced brackets, wrong token order |
 
-Ví dụ, lexer nhận biểu thức thành:
+For example, the lexer turns an expression into:
 
 ~~~text
 IDENTIFIER DOT IDENTIFIER GREATER_EQUAL INTEGER
 ~~~
 
-Parser có thể dùng grammar:
+The parser might use the grammar:
 
 ~~~text
-comparison  ::= expression comparator expression
-comparator  ::= GREATER | GREATER_EQUAL | LESS | LESS_EQUAL
-expression  ::= propertyAccess | literal
+comparison     ::= expression comparator expression
+comparator     ::= GREATER | GREATER_EQUAL | LESS | LESS_EQUAL
+expression     ::= propertyAccess | literal
 propertyAccess ::= IDENTIFIER DOT IDENTIFIER
-literal     ::= INTEGER | STRING | TRUE | FALSE
+literal        ::= INTEGER | STRING | TRUE | FALSE
 ~~~
 
-Grammar này minh họa cách parser nhận diện một phép so sánh. Nó chưa kiểm tra order có tồn tại hay total có kiểu số hay không; những việc đó thuộc phân giải tên và kiểm tra ngữ nghĩa.
+This grammar illustrates how the parser recognizes a comparison. It does not yet check whether `order` exists or whether `total` has a numeric type; those tasks belong to name resolution and semantic checking.
 
-### 9.1. Không đưa mọi quy tắc vào lexer
+### 9.1. Do not put every rule into the lexer
 
-Lexer nên tập trung nhận diện đơn vị từ vựng. Không nên để lexer tự quyết định những vấn đề cần cấu trúc hoặc ngữ cảnh sâu hơn.
+The lexer should focus on recognizing lexical units. Do not let the lexer decide issues that require deeper structure or context.
 
-Ví dụ:
+Examples:
 
-- Lexer nhận diện dấu trừ thành MINUS; parser xác định nó là trừ nhị phân hay âm một ngôi.
-- Lexer nhận diện IDENTIFIER; bộ phân giải tên xác định định danh đó có được khai báo hay không.
-- Lexer nhận diện INTEGER; bộ kiểm tra kiểu hoặc runtime xác định giá trị có phù hợp kiểu đích hoặc giới hạn miền không.
-- Lexer nhận diện từ khóa; parser xác định vị trí cú pháp mà từ khóa đó được phép xuất hiện.
+- The lexer recognizes a minus sign as `MINUS`; the parser determines whether it is binary subtraction or unary negation.
+- The lexer recognizes `IDENTIFIER`; the name resolver determines whether that identifier is declared.
+- The lexer recognizes `INTEGER`; the type checker or runtime determines whether the value fits the target type or domain bounds.
+- The lexer recognizes keywords; the parser determines which syntactic positions allow that keyword.
 
-Một số DSL có thể dùng lexer theo ngữ cảnh hoặc nhiều chế độ từ vựng, nhưng đó là quyết định thiết kế có chủ đích và cần được mô tả rõ.
+Some DSLs may use a context-sensitive lexer or multiple lexical modes, but that is an intentional design decision and must be clearly documented.
 
-## 10. Lexer theo ngữ cảnh và chế độ từ vựng
+## 10. Context-Sensitive Lexers and Lexical Modes
 
-Không phải mọi ngôn ngữ đều có thể nhận diện token bằng một bộ quy tắc duy nhất. Một số DSL cho phép nhúng biểu thức, chuỗi mẫu hoặc đoạn mã của ngôn ngữ khác.
+Not every language can recognize tokens with a single rule set. Some DSLs allow embedding expressions, template strings, or code from another language.
 
-Ví dụ, một DSL mẫu có thể cho phép nội suy biểu thức trong một chuỗi. Phần ngoài vùng nội suy là văn bản; phần bên trong dấu phân cách lại cần phân tích như biểu thức DSL. Lexer có thể chuyển qua lại giữa các chế độ:
+For example, a template DSL might allow expression interpolation inside a string. Text outside the interpolation region is plain text; content inside the delimiters must be parsed as a DSL expression. The lexer can switch between modes:
 
-- Chế độ văn bản.
-- Chế độ chuỗi.
-- Chế độ biểu thức nội suy.
-- Chế độ mã hoặc truy vấn nhúng.
+- Text mode.
+- String mode.
+- Interpolated expression mode.
+- Embedded code or query mode.
 
-Mỗi chế độ có thể có quy tắc token khác nhau. Lexer cần biết khi nào vào chế độ mới và khi nào quay lại chế độ trước.
+Each mode can have different token rules. The lexer must know when to enter a new mode and when to return to the previous mode.
 
-Một số DSL dùng từ khóa theo ngữ cảnh (contextual keywords). Chẳng hạn, từ match chỉ là từ khóa trong một cấu trúc pattern matching, nhưng có thể được dùng làm định danh ở ngữ cảnh khác. Khi đó, lexer có thể phát token IDENTIFIER và parser diễn giải theo vị trí, hoặc lexer được cung cấp trạng thái từ parser.
+Some DSLs use contextual keywords. For instance, the word `match` is only a keyword inside a pattern-matching construct, but can be used as an identifier in another context. In such cases, the lexer can emit an `IDENTIFIER` token and let the parser interpret it by position, or the lexer can receive state from the parser.
 
-Lexer theo ngữ cảnh làm tăng độ phức tạp. Chỉ nên dùng khi cú pháp thực sự cần và cần có kiểm thử cho mọi điểm chuyển chế độ.
+Context-sensitive lexers increase complexity. Use them only when the syntax truly requires it, and write tests for every mode transition point.
 
-## 11. Từ vựng và Unicode
+## 11. Lexicon and Unicode
 
-Nếu DSL cho phép người dùng dùng tiếng Việt hoặc các ngôn ngữ khác trong định danh và chuỗi, lexer cần quy định rõ cách xử lý Unicode.
+If a DSL lets users use Vietnamese or other languages in identifiers and strings, the lexer must clearly specify how Unicode is handled.
 
-Những câu hỏi quan trọng:
+Key questions:
 
-- Định danh có được bắt đầu bằng chữ cái Unicode không?
-- Có cho phép dấu tiếng Việt trong tên biến hoặc trường không?
-- Có phân biệt chữ hoa và chữ thường không?
-- Có chuẩn hóa Unicode trước khi so sánh không?
-- Ký tự kết hợp dấu được xử lý như thế nào?
-- Thông báo lỗi hiển thị vị trí theo byte, code point hay đơn vị UTF-16?
+- Can an identifier start with a Unicode letter?
+- Are Vietnamese diacritics allowed in variable or field names?
+- Is it case-sensitive?
+- Is Unicode normalized before comparison?
+- How are combining marks handled?
+- Do error messages display positions in bytes, code points, or UTF-16 code units?
 
-Hai chuỗi nhìn giống nhau có thể có cách biểu diễn Unicode khác nhau: một ký tự có dấu có thể là một code point dựng sẵn hoặc chữ cái đi kèm dấu kết hợp. Nếu DSL dùng tên Unicode, nên quy định chuẩn hóa, chẳng hạn NFC, tại thời điểm xử lý định danh.
+Two visually identical strings can have different Unicode representations: an accented character can be a precomposed code point or a base letter followed by a combining mark. If a DSL uses Unicode names, specify normalization, such as NFC, when processing identifiers.
 
-Đối với chuỗi nội dung, việc chuẩn hóa cần được cân nhắc theo mục đích. Không nên tự động thay đổi nội dung chuỗi nếu ngữ nghĩa yêu cầu giữ nguyên chính xác dữ liệu người dùng nhập.
+For string contents, normalization must be weighed against intent. Do not automatically alter string contents if semantics require preserving the exact user input.
 
-## 12. Thiết kế pattern cho token
+## 12. Designing Token Patterns
 
-Một đặc tả từ vựng tốt cần cân bằng giữa tính rõ ràng, khả năng mở rộng và sự dễ đoán.
+A good lexical specification balances clarity, extensibility, and predictability.
 
-### 12.1. Ví dụ grammar từ vựng đơn giản
+### 12.1. Example of a simple lexical grammar
 
 ~~~text
 IDENTIFIER  := [A-Za-z_][A-Za-z0-9_]*
@@ -553,17 +553,17 @@ WHITESPACE  := [ \t\r\n]+
 STRING      := '"' (escaped-char | non-quote-char)* '"'
 ~~~
 
-Đây là cách viết minh họa gần với regex, không phải cú pháp chuẩn của mọi công cụ lexer. Đặc tả thực tế phải quyết định dấu escape, newline, Unicode và xung đột giữa INTEGER với DECIMAL.
+This illustrative notation resembles regex, not the exact syntax of every lexer tool. An actual specification must decide escapes, newlines, Unicode, and conflicts between `INTEGER` and `DECIMAL`.
 
-### 12.2. Tránh pattern chồng lấn không có quy tắc
+### 12.2. Avoiding unruled overlapping patterns
 
-Giả sử INTEGER là một hoặc nhiều chữ số và DECIMAL là chữ số, dấu chấm, chữ số. Chuỗi 12.5 có thể bắt đầu bằng INTEGER 12 rồi gặp dấu chấm nếu lexer chọn INTEGER quá sớm. Cơ chế khớp dài nhất hoặc quy tắc ưu tiên cần đảm bảo cả 12.5 được nhận diện thành DECIMAL.
+Suppose `INTEGER` is one or more digits and `DECIMAL` is digits, a dot, digits. The string `12.5` might start with `INTEGER` `12` and then hit a dot if the lexer picks `INTEGER` too early. Longest match or precedence rules must ensure the whole `12.5` is recognized as `DECIMAL`.
 
-Tương tự, nếu DSL có toán tử > và >=, cần ưu tiên token dài hơn. Nếu có từ khóa và định danh, cần xác định cách tra bảng từ khóa sau khi nhận diện toàn bộ định danh.
+Similarly, if a DSL has operators `>` and `>=`, the longer token must take priority. If there are keywords and identifiers, keyword-table lookup after scanning the full identifier must be defined.
 
-### 12.3. Literal có hậu tố đơn vị
+### 12.3. Literals with unit suffixes
 
-Một DSL miền vật lý hoặc tài chính có thể hỗ trợ literal mang đơn vị:
+A physical or financial domain DSL might support literals carrying units:
 
 ~~~text
 timeout = 250ms
@@ -571,27 +571,27 @@ distance = 12km
 discount = 15%
 ~~~
 
-Có hai cách phổ biến:
+There are two common approaches:
 
-1. Lexer tạo NUMBER rồi tạo token đơn vị riêng, ví dụ INTEGER(250), IDENTIFIER(ms).
-2. Lexer nhận cả chuỗi thành một token literal có hậu tố, ví dụ DURATION(250, ms).
+1. The lexer produces `NUMBER` followed by a separate unit token, e.g., `INTEGER(250)`, `IDENTIFIER(ms)`.
+2. The lexer recognizes the whole sequence as one suffixed literal token, e.g., `DURATION(250, ms)`.
 
-Cách thứ hai thuận tiện nếu hậu tố là một phần cố định của literal. Cách thứ nhất linh hoạt hơn nếu đơn vị có thể là tên do người dùng định nghĩa. Dù chọn cách nào, việc chuyển đổi đơn vị và kiểm tra tương thích thường cần xử lý ở bước ngữ nghĩa hoặc kiểu.
+The second approach is convenient if suffixes are a fixed part of the literal. The first is more flexible if units can be user-defined names. Regardless of the choice, unit conversion and compatibility checks usually belong in semantic or type checking.
 
-### 12.4. Dấu âm và số âm
+### 12.4. Negative signs and negative numbers
 
-Có thể định nghĩa -12 thành một token số âm, hoặc hai token MINUS và INTEGER(12). Cách tách riêng thường giúp parser xử lý nhất quán toán tử một ngôi và nhị phân:
+`-12` can be defined as a single negative-number token, or two tokens `MINUS` and `INTEGER(12)`. Keeping them separate usually helps the parser handle unary and binary operators uniformly:
 
 ~~~text
 a - 12
 -12
 ~~~
 
-Trong cả hai trường hợp, lexer có thể tạo MINUS và INTEGER(12). Parser dựa vào vị trí để quyết định dấu trừ là phép trừ hay dấu âm.
+In both cases, the lexer can emit `MINUS` and `INTEGER(12)`. The parser uses position to decide whether the minus sign is subtraction or negation.
 
-## 13. Cấu trúc dữ liệu token
+## 13. Token Data Structure
 
-Một token object có thể được mô hình hóa như sau:
+A token object can be modeled as follows:
 
 ~~~text
 Token {
@@ -605,9 +605,9 @@ Token {
 }
 ~~~
 
-Trong một số triển khai, token không giữ lexeme mà chỉ giữ offset vào nguồn. Cách đó giảm sao chép chuỗi, nhưng yêu cầu nguồn gốc phải còn tồn tại trong thời gian token được dùng.
+In some implementations, the token does not store the lexeme string, only offsets into the source. That reduces string copying, but requires the original source to remain alive while tokens are used.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -621,11 +621,11 @@ Ví dụ:
 }
 ~~~
 
-JSON trên chỉ minh họa một cách biểu diễn. API thực tế có thể dùng enum, class, record hoặc tagged union.
+The JSON above only illustrates one representation. An actual API might use an enum, class, record, or tagged union.
 
-### 13.1. Token kind thường được biểu diễn bằng enum
+### 13.1. Token kinds are usually represented as an enum
 
-Ví dụ danh sách loại token:
+Example list of token kinds:
 
 ~~~text
 RULE
@@ -654,19 +654,19 @@ DOT
 EOF
 ~~~
 
-Enum giúp parser xử lý loại token rõ ràng. Khi thêm token mới, cần cập nhật grammar, parser, formatter, thông báo lỗi và kiểm thử có liên quan.
+An enum helps the parser handle token kinds cleanly. When adding a new token, update the grammar, parser, formatter, error messages, and related tests.
 
-## 14. Thuật toán lexer đơn giản
+## 14. A Simple Lexer Algorithm
 
-Một lexer cơ bản có thể duy trì:
+A basic lexer can maintain:
 
-- source: văn bản nguồn.
-- start: vị trí bắt đầu lexeme hiện tại.
-- current: vị trí đang đọc.
-- line và column: vị trí hiện tại.
-- tokens: danh sách token đã tạo.
+- `source`: source text.
+- `start`: starting position of the current lexeme.
+- `current`: position currently being read.
+- `line` and `column`: current position.
+- `tokens`: list of produced tokens.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 function scanTokens(source):
@@ -709,9 +709,9 @@ function scanToken():
     reportUnexpectedCharacter(c)
 ~~~
 
-Đây là mã giả minh họa. Lexer thực tế cần thêm các toán tử, chú thích, chuỗi escape, số thập phân, vị trí nguồn, khôi phục lỗi và quy tắc Unicode.
+This is illustrative pseudocode. A production lexer needs additional operators, comments, string escapes, decimals, source locations, error recovery, and Unicode rules.
 
-### 14.1. Nhận diện định danh và từ khóa
+### 14.1. Scanning identifiers and keywords
 
 ~~~text
 function scanIdentifierOrKeyword():
@@ -726,9 +726,9 @@ function scanIdentifierOrKeyword():
         addToken(IDENTIFIER, text)
 ~~~
 
-Lexer đọc toàn bộ định danh trước, sau đó mới tra bảng từ khóa. Cách này bảo đảm tên thenValue không bị tách thành THEN và IDENTIFIER.
+The lexer reads the entire identifier first and then checks the keyword table. This ensures a name like `thenValue` is not split into `THEN` and `IDENTIFIER`.
 
-### 14.2. Nhận diện số
+### 14.2. Scanning numbers
 
 ~~~text
 function scanNumber():
@@ -744,9 +744,9 @@ function scanNumber():
         addToken(INTEGER, parseInteger(source[start:current]))
 ~~~
 
-Mã giả này chỉ nhận số thập phân có chữ số ở cả hai phía dấu chấm. Nếu DSL cho phép .5 hoặc 5., cần mở rộng quy tắc và xác định cách tránh nhầm dấu chấm truy cập thuộc tính.
+This pseudocode only accepts decimal numbers with digits on both sides of the dot. If the DSL allows `.5` or `5.`, extend the rule and specify how to avoid confusing the dot with property access.
 
-### 14.3. Nhận diện chuỗi
+### 14.3. Scanning strings
 
 ~~~text
 function scanString():
@@ -767,18 +767,18 @@ function scanString():
     addToken(STRING, value)
 ~~~
 
-Việc xử lý escape cần theo đúng đặc tả. Nếu lexer bỏ qua ký tự sau dấu gạch chéo ngược mà không kiểm tra, nó có thể chấp nhận những escape không hợp lệ.
+Escape handling must match the specification. If the lexer skips the character after a backslash without checking, it may silently accept invalid escapes.
 
-## 15. Kiểm thử lexer
+## 15. Testing a Lexer
 
-Lexer cần được kiểm thử độc lập với parser. Mục tiêu là xác nhận mỗi đầu vào tạo đúng dãy token, lexeme, giá trị và vị trí; đồng thời phát hiện lỗi ở đúng vị trí.
+The lexer should be tested independently of the parser. The goal is to confirm each input produces the exact expected token stream, lexemes, values, and locations, while detecting errors at the right position.
 
-### 15.1. Kiểm thử token đơn
+### 15.1. Single-token tests
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected result |
 |---|---|
 | order | IDENTIFIER |
-| when | WHEN nếu là từ khóa |
+| when | WHEN if it is a keyword |
 | 42 | INTEGER(42) |
 | 3.14 | DECIMAL(3.14) |
 | "hello" | STRING("hello") |
@@ -786,113 +786,113 @@ Lexer cần được kiểm thử độc lập với parser. Mục tiêu là xá
 | { | LEFT_BRACE |
 | } | RIGHT_BRACE |
 
-### 15.2. Kiểm thử ranh giới và ưu tiên
+### 15.2. Boundary and precedence tests
 
-Các cặp cần thử:
+Pairs to test:
 
-- > và >=
-- = và ==
-- ! và != nếu cả hai được hỗ trợ
-- if và iffy
-- rule và ruleName
-- 12 và 12.5
-- 1e3 và 1e nếu số mũ được hỗ trợ
+- `>` and `>=`
+- `=` and `==`
+- `!` and `!=` if both are supported
+- `if` and `iffy`
+- `rule` and `ruleName`
+- `12` and `12.5`
+- `1e3` and `1e` if scientific notation is supported
 
-Các bài kiểm thử này phát hiện lỗi maximal munch, thứ tự ưu tiên và ranh giới từ khóa.
+These tests catch maximal-munch bugs, precedence errors, and keyword-boundary bugs.
 
-### 15.3. Kiểm thử khoảng trắng và chú thích
+### 15.3. Whitespace and comment tests
 
-Thử cùng một biểu thức với một dấu cách, nhiều dấu cách, tab, xuống dòng, chú thích cuối dòng và dòng trống. Nếu DSL không nhạy với khoảng trắng, dãy token có ý nghĩa phải giống nhau. Nếu DSL dựa trên thụt lề hoặc xuống dòng, kết quả cần phản ánh đúng quy tắc đã định nghĩa.
+Test the same expression with a single space, multiple spaces, tabs, newlines, end-of-line comments, and blank lines. If the DSL is whitespace-insensitive, the meaningful token sequence must be identical. If the DSL is indentation- or newline-based, the output must reflect the defined rules.
 
-### 15.4. Kiểm thử literal và escape
+### 15.4. Literal and escape tests
 
-Thử chuỗi rỗng, chuỗi có dấu nháy được escape, chuỗi có dấu gạch chéo ngược, chuỗi nhiều dòng nếu được hỗ trợ, chuỗi chưa đóng, escape không hợp lệ, số nguyên ở giới hạn biểu diễn và số có hậu tố đơn vị không hợp lệ.
+Test empty strings, strings with escaped quotes, strings with backslashes, multiline strings if supported, unclosed strings, invalid escapes, integers at representation limits, and numbers with invalid unit suffixes.
 
-### 15.5. Kiểm thử vị trí nguồn
+### 15.5. Source-location tests
 
-Đặt lỗi ở đầu tệp, giữa dòng, sau nhiều dòng và cạnh ký tự Unicode. Kiểm tra thông báo lỗi trỏ đúng lexeme, dòng và cột theo quy ước của công cụ.
+Place errors at the start of the file, mid-line, after multiple lines, and next to Unicode characters. Verify that error messages point to the right lexeme, line, and column per the tool's convention.
 
-### 15.6. Kiểm thử thuộc tính (property-based testing)
+### 15.6. Property-based testing
 
-Với lexer ổn định, có thể tạo ngẫu nhiên các chuỗi token hợp lệ rồi ghép chúng bằng khoảng trắng hoặc chú thích. Nếu các thành phần đó không mang ý nghĩa cú pháp, lexer cần cho kết quả token tương đương.
+With a stable lexer, you can randomly generate valid token sequences and join them with whitespace or comments. If those elements have no syntactic significance, the lexer must yield an equivalent token sequence.
 
-Có thể kiểm tra thêm rằng:
+You can additionally check that:
 
-- Mỗi token có span nằm trong nguồn.
-- Các token không chồng lấn sai vị trí.
-- Lexeme của token khớp đoạn nguồn tương ứng.
-- Lexer luôn kết thúc hoặc báo lỗi có kiểm soát.
-- Mọi đầu vào đều có kết quả xác định, không treo hoặc lặp vô hạn.
+- Every token has a span inside the source.
+- Tokens do not overlap improperly.
+- A token's lexeme matches the corresponding slice of source.
+- The lexer always terminates or reports a controlled error.
+- Every input has a deterministic result, without hanging or looping infinitely.
 
-## 16. Những quyết định thiết kế từ vựng ảnh hưởng đến DSL
+## 16. Lexical Design Decisions That Impact the DSL
 
-### 16.1. Thêm từ khóa có thể phá mã cũ
+### 16.1. Adding keywords can break old code
 
-Nếu DSL trước đây cho phép người dùng đặt tên biến là match, việc thêm match thành từ khóa có thể làm mã cũ không còn được phân tích như trước. Đây là thay đổi tương thích cần được xem xét.
+If a DSL previously allowed users to name a variable `match`, turning `match` into a keyword can keep old code from parsing as before. This is a compatibility change that must be evaluated.
 
-Có thể tránh một phần vấn đề bằng từ khóa theo ngữ cảnh, cơ chế escape cho định danh hoặc quy tắc phiên bản. Nhưng mỗi lựa chọn đều làm đặc tả và lexer phức tạp hơn.
+This can be partially avoided using contextual keywords, identifier escaping, or versioning rules. However, each option makes the specification and lexer more complex.
 
-### 16.2. Phân biệt chữ hoa và chữ thường
+### 16.2. Case sensitivity
 
-Nếu DSL phân biệt hoa thường, Order và order là hai lexeme khác nhau. Nếu không phân biệt, lexer hoặc bước xử lý sau cần chuẩn hóa cách so sánh. Cần quyết định rõ đối với từ khóa và định danh.
+If a DSL is case-sensitive, `Order` and `order` are two different lexemes. If it is case-insensitive, the lexer or a later step must normalize comparisons. Decide clearly for both keywords and identifiers.
 
-Đừng âm thầm chuyển đổi toàn bộ lexeme nếu trường hợp chữ hoa có thể mang ý nghĩa trong chuỗi hoặc tên định danh.
+Do not silently convert the casing of every lexeme if casing can carry meaning in strings or identifier names.
 
-### 16.3. Dấu phân cách số và định dạng địa phương
+### 16.3. Number separators and regional formats
 
-Một DSL được dùng ở nhiều quốc gia có thể gặp khác biệt về dấu thập phân và dấu phân nhóm. Ví dụ, 1,234 có thể mang nghĩa khác nhau tùy quy ước. Đặc tả DSL nên chọn một định dạng ổn định hoặc quy định locale rõ ràng; không nên để cùng một nguồn có nhiều cách hiểu theo máy đang chạy.
+A DSL used across multiple countries can encounter differences in decimal points and grouping separators. For example, `1,234` can mean different things depending on convention. The DSL specification should pick one stable format or specify locale explicitly; do not let the same source be interpreted differently depending on the host machine.
 
-### 16.4. Token hóa literal có đơn vị
+### 16.4. Tokenizing literals with units
 
-Đơn vị như ms, s, kg hoặc % có thể được xem là hậu tố literal hoặc định danh riêng. Quyết định này ảnh hưởng đến khả năng thêm đơn vị tùy chỉnh, suy luận kiểu và kiểm tra chuyển đổi.
+Units like `ms`, `s`, `kg`, or `%` can be treated as literal suffixes or separate identifiers. This decision affects the ability to add custom units, type inference, and conversion checking.
 
-### 16.5. Giữ thông tin phục vụ công cụ
+### 16.5. Retaining information for tooling
 
-Một lexer chỉ phục vụ thực thi có thể bỏ chú thích và khoảng trắng. Nhưng nếu DSL cần formatter, IDE, diff có ý nghĩa hoặc chỉnh sửa cấu trúc, nên giữ trivia, lexeme và span nguồn đủ chi tiết.
+A lexer built only for execution can discard comments and whitespace. But if the DSL needs a formatter, IDE, meaningful diff, or structural editing, retain trivia, lexemes, and sufficiently detailed source spans.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### Bài 1: Phân loại token
+### Exercise 1: Token classification
 
-Cho đoạn DSL:
+Given the DSL snippet:
 
 ~~~text
 when customer.age >= 18 and customer.active == true
 ~~~
 
-Hãy liệt kê theo thứ tự từng lexeme, token kind và giá trị nếu có. Xác định khoảng trắng nào có thể bị bỏ qua.
+List each lexeme, token kind, and value (if any) in order. Identify which whitespace can be ignored.
 
-### Bài 2: Phân biệt token và lexeme
+### Exercise 2: Distinguishing tokens and lexemes
 
-Một tệp có hai lần xuất hiện của lexeme order và một lần xuất hiện của lexeme customer. Hãy giải thích vì sao hai token IDENTIFIER có thể có cùng token kind nhưng là hai token object ở hai vị trí khác nhau.
+A file contains two occurrences of the lexeme `order` and one occurrence of the lexeme `customer`. Explain why two `IDENTIFIER` tokens can share the same token kind yet be two distinct token objects at different locations.
 
-### Bài 3: Khớp dài nhất
+### Exercise 3: Longest match
 
-Một DSL hỗ trợ các toán tử >, >=, = và ==. Hãy mô tả lexer cần xử lý chuỗi >= và == như thế nào để không tạo ra các token ngắn sai.
+A DSL supports operators `>`, `>=`, `=`, and `==`. Describe how the lexer needs to process `>=` and `==` so it does not produce wrong shorter tokens.
 
-### Bài 4: Từ khóa và định danh
+### Exercise 4: Keywords and identifiers
 
-DSL có từ khóa if. Hãy xác định token kind của if, iffy và customer_if nếu định danh cho phép dấu gạch dưới. Giải thích vì sao lexer cần đọc hết định danh trước khi tra bảng từ khóa.
+A DSL has the keyword `if`. Determine the token kinds of `if`, `iffy`, and `customer_if` if identifiers allow underscores. Explain why the lexer must read the full identifier before looking up the keyword table.
 
-### Bài 5: Phân biệt các loại lỗi
+### Exercise 5: Distinguishing error kinds
 
-Phân loại lỗi trong các đầu vào sau thành lỗi từ vựng, lỗi cú pháp, lỗi phân giải tên hoặc lỗi kiểu:
+Classify the errors in the following inputs into lexical error, syntax error, name resolution error, or type error:
 
-- set order.total = @
-- set order.total =
-- set unknown.total = 10
-- set order.total = "ten"
+- `set order.total = @`
+- `set order.total =`
+- `set unknown.total = 10`
+- `set order.total = "ten"`
 
-Nêu giả định về schema và kiểu dữ liệu để câu trả lời có ý nghĩa.
+State assumptions about the schema and data types so the answer makes sense.
 
-### Bài 6: Thiết kế literal chuỗi
+### Exercise 6: Designing string literals
 
-Đề xuất quy tắc cho chuỗi có dấu nháy kép, dấu gạch chéo ngược, newline và Unicode. Viết ba ví dụ hợp lệ và hai ví dụ không hợp lệ, kèm token hoặc thông báo lỗi mong đợi.
+Propose rules for strings with double quotes, backslashes, newlines, and Unicode. Write three valid examples and two invalid examples, along with the expected tokens or error messages.
 
-### Bài 7: Thiết kế một lexer nhỏ
+### Exercise 7: Designing a small lexer
 
-Hãy liệt kê token kind và pattern cần có cho DSL tính phí giao hàng gồm biến, số, phần trăm, toán tử so sánh, AND/OR, ngoặc và từ khóa WHEN/THEN. Xác định quy tắc ưu tiên khi pattern chồng lấn.
+List the token kinds and patterns needed for a shipping-fee calculation DSL containing variables, numbers, percentages, comparison operators, `AND`/`OR`, parentheses, and `WHEN`/`THEN` keywords. Define precedence rules when patterns overlap.
 
-## Kết luận
+## Conclusion
 
-Lexeme là đoạn ký tự thực tế trong nguồn; token là đơn vị từ vựng mà lexer tạo ra; token kind phân loại đơn vị đó; pattern mô tả những lexeme hợp lệ. Lexer đọc văn bản, nhận diện từ khóa, định danh, literal, toán tử và dấu phân cách, sau đó tạo dãy token cho parser. Các quy tắc như khớp dài nhất, ưu tiên từ khóa, xử lý khoảng trắng, chú thích, Unicode và vị trí nguồn ảnh hưởng trực tiếp đến cách DSL được hiểu. Phân biệt rõ lỗi từ vựng với lỗi cú pháp, lỗi kiểu và lỗi nghiệp vụ giúp thiết kế pipeline dễ kiểm thử và thông báo lỗi chính xác hơn.
+A lexeme is the actual character sequence in source; a token is the lexical unit produced by the lexer; a token kind classifies that unit; a pattern describes valid lexemes. The lexer reads text, recognizes keywords, identifiers, literals, operators, and delimiters, and produces a token stream for the parser. Rules such as longest match, keyword precedence, whitespace handling, comments, Unicode, and source locations directly affect how the DSL is interpreted. Clearly distinguishing lexical errors from syntax, type, and business errors makes the pipeline easier to test and error messages more accurate.

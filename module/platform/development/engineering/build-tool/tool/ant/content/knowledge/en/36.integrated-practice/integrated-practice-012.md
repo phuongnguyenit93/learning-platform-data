@@ -1,92 +1,92 @@
-# Thực hành chẩn đoán buildfile lỗi và đánh giá chất lượng thiết kế build với Apache Ant
+# Practice: Diagnosing Broken Buildfiles and Evaluating Build Design Quality with Apache Ant
 
-## 1. Mục tiêu bài thực hành
+## 1. Practice Objectives
 
-Một file `build.xml` có thể hợp lệ về cú pháp, chạy được một vài target và kết thúc bằng thông báo `BUILD SUCCESSFUL` nhưng vẫn có lỗi thiết kế: bỏ qua kiểm thử, dùng lớp Java còn sót từ lần build trước, đóng gói thiếu tài nguyên, hoặc chỉ hoạt động trên máy tác giả.
+A `build.xml` file can be syntactically valid, execute several targets, and finish with `BUILD SUCCESSFUL` yet still harbor design flaws: skipping tests, reusing leftover Java classes from a prior build, omitting resources from packages, or working only on the author's machine.
 
-Trong bài thực hành thuộc chủ đề **Build Tool Ant**, bạn sẽ làm hai việc liên quan nhưng khác nhau:
+In this exercise under **Build Tool Ant**, you will perform two related yet distinct activities:
 
-1. **Chẩn đoán buildfile lỗi:** tái hiện lỗi bằng lệnh rõ ràng, tìm nguyên nhân ở XML, thuộc tính, target, classpath, đầu vào, đầu ra hoặc mã thoát, rồi sửa đúng chỗ.
-2. **Đánh giá chất lượng thiết kế build:** kiểm tra liệu đồ thị target, chính sách lỗi, khả năng tái lập, tính di động và cách tổ chức cấu hình có giúp người khác vận hành build lâu dài hay không.
+1. **Diagnosing broken buildfiles:** reproduce failures with clear commands, trace root causes across XML, properties, targets, classpaths, inputs, outputs, or exit codes, and fix the right layer.
+2. **Evaluating build design quality:** inspect whether the target graph, failure policies, reproducibility, portability, and configuration layout allow others to operate the build reliably long term.
 
-Một buildfile được đánh giá tốt phải trả lời được: **đầu vào lấy từ đâu, target nào tạo đầu ra nào, điều kiện nào làm build thất bại, và bằng chứng nào xác nhận sản phẩm cuối có thể sử dụng?**
+A well-designed buildfile must clearly answer: **where do inputs come from, which target produces which output, what conditions fail the build, and what evidence proves the final deliverable works?**
 
-### Kết quả mong đợi
+### Expected Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **lỗi cú pháp XML**, **lỗi cấu hình Ant**, **lỗi tác vụ**, **lỗi dependency/classpath** và **lỗi thiết kế khiến build xanh giả**.
-- Dùng `ant -p`, `ant -verbose`, `ant -debug` và thông báo của từng task để khoanh vùng sự cố.
-- Nhận ra các lỗi cụ thể như `srcdir` không đúng, chưa tạo `destdir`, thiếu `depends`, thiếu resource, bỏ qua exit code và đóng gói từ thư mục chứa dữ liệu cũ.
-- Sửa buildfile theo một đồ thị `clean → compile → test → package → verify` phù hợp.
-- Thiết lập tiêu chí đánh giá thiết kế build bằng **bằng chứng chạy thực tế**, thay vì chỉ dựa vào độ ngắn của XML hoặc số lượng target.
+- Distinguish **XML syntax errors**, **Ant configuration errors**, **task execution errors**, **dependency/classpath errors**, and **design flaws causing false-green builds**.
+- Use `ant -p`, `ant -verbose`, `ant -debug`, and task messages to isolate faults.
+- Spot concrete issues such as wrong `srcdir`, missing `destdir` creation, missing `depends`, omitted resources, ignored exit codes, and packaging from directories holding stale data.
+- Refactor a buildfile into an appropriate `clean → compile → test → package → verify` graph.
+- Establish build-design review criteria backed by **real execution evidence** rather than XML brevity or target count.
 
-> **Phạm vi:** các ví dụ chạy trên Apache Ant 1.10.x, JDK 17 trở lên và hệ điều hành có terminal phù hợp. Bài dùng một lớp Java kiểm thử bằng `main` để tránh yêu cầu tải JUnit. Trong dự án thực, thay nó bằng JUnit/TestNG hoặc test runner đang sử dụng, nhưng vẫn giữ nguyên quy tắc: test fail phải khiến pipeline fail.
+> **Scope:** examples run on Apache Ant 1.10.x, JDK 17 or higher, and an OS with a standard terminal. The project uses a `main`-based Java test class to avoid downloading JUnit. In real projects, substitute JUnit/TestNG or your chosen test runner while keeping the rule: failing tests must fail the pipeline.
 
-## 2. Mô hình chẩn đoán: từ triệu chứng tới nguyên nhân
+## 2. Diagnostic Model: From Symptom to Root Cause
 
-Khi Ant thất bại hoặc cho kết quả đáng nghi, đừng sửa ngay dòng gần cuối log mà chưa xác định lỗi thuộc lớp nào.
+When Ant fails or produces suspicious results, never patch the final line in the log without first identifying which layer failed.
 
 ```text
-Lệnh chạy + working directory + môi trường
+Command + working directory + environment
                     |
                     v
-             Đọc build.xml
+             Parse build.xml
                     |
-             XML parse thành công?
+             XML parsed cleanly?
                 /          \
-             Không          Có
-              |             |
-     Sửa XML/encoding       v
-                    Nạp property, task, classpath
+              No           Yes
+               |             |
+      Fix XML/encoding       v
+                    Load properties, tasks, classpaths
                                |
-                         Cấu hình hợp lệ?
+                         Valid configuration?
                            /        \
-                        Không        Có
-                         |           |
-                 Sửa thuộc tính      v
-                 và dependency    Chạy target
+                         No         Yes
+                          |           |
+                  Fix properties      v
+                  & dependencies   Run targets
                                       |
-                                  Task fail?
+                                  Task failed?
                                  /        \
-                               Có         Không
-                               |           |
-                         Lỗi thật cần      v
-                         khoanh vùng    Có tạo đúng
-                                      đầu ra/test?
+                               Yes         No
+                                |           |
+                         Real failure       v
+                         to isolate    Correct outputs
+                                       & tests run?
                                         /    \
-                                      Không  Có
+                                      No     Yes
                                        |      |
-                                   Xanh giả   v
-                                           Đối chiếu
-                                           chất lượng
+                                 False green  v
+                                           Evaluate
+                                           quality
 ```
 
-Một lệnh `ant package` không báo lỗi chỉ chứng minh những target **được cấu hình để chạy** đã hoàn tất. Nếu `package` không phụ thuộc `test`, việc kiểm thử không tự động xuất hiện trong kết quả.
+A passing `ant package` proves only that the targets **configured to execute** completed. If `package` does not depend on `test`, testing does not magically occur.
 
-### Các loại lỗi đáng phân biệt
+### Error Categories Worth Distinguishing
 
-| Nhóm lỗi | Dấu hiệu thường thấy | Nơi nên điều tra |
+| Error Category | Common Signs | Where to Investigate |
 | --- | --- | --- |
-| Cú pháp XML | `The element type ... must be terminated`, lỗi dòng/cột | Cặp thẻ, dấu nháy, ký tự `&`, mã hóa XML |
-| Cấu hình Ant | `Target "..." does not exist`, task không được nhận dạng | `name` của target, `depends`, `taskdef`, phiên bản Ant |
-| Đường dẫn/đầu vào | `srcdir ... does not exist` hoặc thiếu file | `basedir`, `location`, tên tệp, thư mục checkout |
-| Compiler/classpath | `cannot find symbol`, `package ... does not exist` | Classpath, phiên bản JDK, nguồn generate, dependency |
-| Thực thi chương trình | Exit code khác 0, exception, process không được tìm thấy | `<java>`/`<exec>`, `fork`, `failonerror`, working directory |
-| Logic target | `BUILD SUCCESSFUL` dù test không chạy | Đồ thị `depends`, `if`/`unless`, target bỏ trống |
-| Đóng gói | JAR thiếu class/resource hoặc có tệp cũ | `basedir`, `fileset`, `clean`, danh sách entry |
-| Khả năng tái lập | Hai lượt sạch cho sản phẩm khác nhau | Timestamp, nguồn động, thứ tự input, toolchain |
+| XML syntax | `The element type ... must be terminated`, line/column errors | Tag pairing, quotes, `&` escaping, XML encoding |
+| Ant configuration | `Target "..." does not exist`, unrecognized task | Target `name`, `depends`, `taskdef`, Ant version |
+| Paths / inputs | `srcdir ... does not exist` or missing file | `basedir`, `location`, filenames, checkout directory |
+| Compiler / classpath | `cannot find symbol`, `package ... does not exist` | Classpaths, JDK version, generated sources, dependencies |
+| Program execution | Non-zero exit code, exception, executable not found | `<java>`/`<exec>`, `fork`, `failonerror`, working directory |
+| Target logic | `BUILD SUCCESSFUL` even though tests never ran | `depends` graph, `if`/`unless`, empty targets |
+| Packaging | JAR missing classes/resources or containing stale files | `basedir`, `fileset`, `clean`, archive entry list |
+| Reproducibility | Two clean runs yield different outputs | Timestamps, dynamic inputs, input ordering, toolchain |
 
-Thông báo của Ant là **dữ kiện**, chưa phải kết luận. Một lỗi classpath trong `test` có thể bắt nguồn từ target `compile` không chạy; việc sửa câu lệnh Java test mà bỏ qua phụ thuộc target có thể chỉ che giấu vấn đề.
+Ant messages are **facts**, not instant conclusions. A classpath error inside `test` might stem from `compile` never running; patching the Java test command while ignoring target dependencies merely masks the bug.
 
-## 3. Tạo dự án Java nhỏ để thực hành
+## 3. Creating a Small Java Project for Practice
 
-Dùng cấu trúc thư mục:
+Use this directory layout:
 
 ```text
 ant-debug-lab/
 ├── build-broken.xml
-├── build.xml                  # tạo sau khi phân tích lỗi
+├── build.xml                  # created after fault analysis
 └── src/
     ├── main/
     │   ├── java/
@@ -100,9 +100,9 @@ ant-debug-lab/
                 └── GreeterTest.java
 ```
 
-Sau này Ant sinh `build/` và `dist/`; các thư mục này không chứa dữ liệu người dùng cần bảo tồn.
+Ant will later generate `build/` and `dist/`; these contain no user files that must be preserved.
 
-### Mã nguồn chính
+### Main Source Code
 
 `src/main/java/example/Greeter.java`:
 
@@ -124,7 +124,7 @@ public final class Greeter {
 }
 ```
 
-### Một phép kiểm thử không cần dependency bên ngoài
+### A Test Check Without External Dependencies
 
 `src/test/java/example/GreeterTest.java`:
 
@@ -147,9 +147,9 @@ public final class GreeterTest {
 }
 ```
 
-Nếu điều kiện kiểm tra sai, chương trình ném `AssertionError` chưa được bắt, JVM thoát với mã lỗi. Điều này giúp kiểm tra khả năng Ant **phát hiện và lan truyền lỗi** của một tiến trình Java mà không cần tải thêm framework.
+If the check fails, the program throws an uncaught `AssertionError` and the JVM exits with a non-zero code. This lets us test Ant's ability to **detect and propagate failures** from a Java process without downloading a test framework.
 
-### Tài nguyên phải được đóng gói
+### Resources That Must Be Packaged
 
 `src/main/resources/app.properties`:
 
@@ -158,11 +158,11 @@ app.name=ant-debug-lab
 app.locale=vi
 ```
 
-Khi hoàn thành bài, JAR cuối phải chứa cả `example/Greeter.class` lẫn `app.properties`, nhưng không chứa `example/GreeterTest.class`.
+By the end of the exercise, the final JAR must contain both `example/Greeter.class` and `app.properties`, while excluding `example/GreeterTest.class`.
 
-## 4. Buildfile cố ý có lỗi
+## 4. An Intentionally Broken Buildfile
 
-Tạo `build-broken.xml`:
+Create `build-broken.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -170,36 +170,36 @@ Tạo `build-broken.xml`:
          default="package"
          basedir=".">
 
-    <!-- LỖI: thư mục source thực tế là src/main/java -->
+    <!-- BUG: actual source directory is src/main/java -->
     <property name="src.dir" value="source"/>
     <property name="out.dir" value="out"/>
 
     <target name="compile"
-            description="Biên dịch ứng dụng (bản lỗi)">
-        <!-- LỖI: không chuẩn bị out/classes -->
+            description="Compile application (broken version)">
+        <!-- BUG: out/classes not created -->
         <javac srcdir="${src.dir}"
                destdir="${out.dir}/classes"
                includeantruntime="false"/>
     </target>
 
     <target name="test"
-            description="Kiểm thử (bản lỗi)">
-        <!-- LỖI: không phụ thuộc compile/compile-test -->
+            description="Run tests (broken version)">
+        <!-- BUG: does not depend on compile/compile-test -->
         <java classname="example.GreeterTest"
               fork="true"
               failonerror="false">
             <classpath>
-                <!-- LỖI: chưa biên dịch test và thiếu class main -->
+                <!-- BUG: tests not compiled and main classes omitted -->
                 <pathelement location="${out.dir}/test-classes"/>
             </classpath>
         </java>
     </target>
 
     <target name="package"
-            description="Đóng gói (bản lỗi)">
-        <!-- LỖI: không phụ thuộc compile/test -->
+            description="Package JAR (broken version)">
+        <!-- BUG: does not depend on compile/test -->
         <mkdir dir="dist"/>
-        <!-- LỖI: cho phép cập nhật archive cũ không kiểm soát -->
+        <!-- BUG: allows uncontrolled updates to stale archive -->
         <jar destfile="dist/demo.jar"
              basedir="${out.dir}/classes"
              update="true"/>
@@ -208,11 +208,11 @@ Tạo `build-broken.xml`:
 </project>
 ```
 
-File trên **hợp lệ về cú pháp XML** để tập trung vào lỗi vận hành và thiết kế. Nó có nhiều vấn đề độc lập; người học sẽ quan sát từng target trước khi chuyển sang bản sửa.
+The file above is **valid XML syntax** so we can focus on operational and design bugs. It contains several independent flaws; observe each target individually before moving to the fixed version.
 
-### Chạy từng tình huống
+### Running Each Scenario
 
-Trong thư mục dự án:
+From the project directory:
 
 ```bash
 ant -f build-broken.xml -p
@@ -221,26 +221,26 @@ ant -f build-broken.xml test
 ant -f build-broken.xml package
 ```
 
-Không bắt buộc chạy liên tiếp nếu một lệnh thất bại; hãy thực hiện từng lệnh để ghi nhận triệu chứng. Tạo dự án trong một thư mục thử nghiệm riêng vì target `package` có thể tạo `dist/`.
+You do not need to chain them if one command fails; run each one individually and record symptoms. Practice inside a dedicated sandbox directory because `package` may create `dist/`.
 
-| Lệnh | Kết quả có thể quan sát trên cây nguồn sạch | Lỗi cần tìm |
+| Command | Observable Result on Clean Tree | Bug to Identify |
 | --- | --- | --- |
-| `ant -f build-broken.xml -p` | Thấy target có `description` | Parser đọc được XML; điều đó chưa chứng minh các target đúng |
-| `... compile` | Báo `source` không tồn tại | `src.dir` sai; thiếu chuẩn bị nơi ghi class |
-| `... test` | JVM không tìm thấy `GreeterTest`; Ant vẫn có thể kết thúc thành công | Test chưa được compile, thiếu classpath, `failonerror="false"` che lỗi |
-| `... package` | Không thấy `out/classes` và lỗi archive, hoặc lấy class cũ nếu có | Không có `depends` và dùng `update="true"` |
+| `ant -f build-broken.xml -p` | Lists targets with `description` | XML parser succeeds; that does not prove targets work |
+| `... compile` | Reports `source` does not exist | Wrong `src.dir`; output dir not prepared |
+| `... test` | JVM cannot find `GreeterTest`; Ant may still succeed | Tests never compiled, missing classpath, `failonerror="false"` hides error |
+| `... package` | Missing `out/classes` and archive errors, or packages stale classes | Missing `depends` and uses `update="true"` |
 
-Kết quả chính xác của stdout/stderr có thể khác theo phiên bản Ant/JDK và tình trạng thư mục. **Không chép cứng câu thông báo dự kiến làm điều kiện pass**; hãy xác nhận mã thoát, target thực sự chạy và file kết quả.
+Exact stdout/stderr text may vary across Ant/JDK versions and directory state. **Never hardcode expected log wording as a pass condition**; check exit codes, which targets actually ran, and resulting output files.
 
-### Vì sao lỗi `test` nguy hiểm nhất?
+### Why Is the `test` Bug the Most Dangerous?
 
-`failonerror="false"` của `<java>` cho phép Ant tiếp tục khi tiến trình Java trả mã khác 0. Nó không biến phép thử thất bại thành thành công thực sự; nó chỉ khiến **trạng thái build** không phản ánh thất bại. Một CI chỉ nhìn exit code của Ant có thể báo xanh trong khi test không chạy.
+`failonerror="false"` on `<java>` lets Ant keep going when the Java process exits non-zero. It does not turn a failing test into a passing one; it merely prevents **build status** from reflecting the failure. Any CI checking only Ant's exit code may report green while tests never ran.
 
-Với trường hợp khác, `<exec>` gọi chương trình ngoài cũng cần quản lý exit code. Không nên xem một dòng `echo "Tests passed"` là bằng chứng đã thực thi test.
+Likewise, `<exec>` invoking external tools must manage exit codes. Never treat a printed `echo "Tests passed"` line as proof that tests actually ran.
 
-## 5. Công cụ điều tra của Ant: dùng đúng mục đích
+## 5. Ant's Diagnostic Tools: Using Each for the Right Purpose
 
-### 5.1. Xác nhận lệnh khởi động và buildfile được nạp
+### 5.1. Confirming the Command and Loaded Buildfile
 
 ```bash
 ant -version
@@ -248,61 +248,61 @@ java -version
 ant -f build-broken.xml -p
 ```
 
-- `ant -version` xác định phiên bản Ant đang chạy.
-- `java -version` cho biết JVM của terminal; nếu launcher hoặc cấu hình `JAVA_HOME` khác, cần xác minh JVM Ant thực sự dùng.
-- `-f` chọn buildfile cụ thể để tránh vô tình chạy một `build.xml` khác.
-- `-p`/`-projecthelp` hiển thị thông tin target được khai báo để hiển thị, đặc biệt các target có `description`. Không nhất thiết liệt kê mọi target nội bộ.
+- `ant -version` identifies the running Ant version.
+- `java -version` shows the terminal's JVM; if a launcher or `JAVA_HOME` differs, confirm which JVM Ant actually uses.
+- `-f` selects an explicit buildfile to avoid running a different `build.xml` by mistake.
+- `-p`/`-projecthelp` prints declared targets, especially those with `description`. Internal targets without descriptions may be omitted.
 
-Khi lỗi chỉ xuất hiện trên CI, ghi lại **working directory**, đường dẫn checkout, `JAVA_HOME` và `ANT_HOME` (nếu được dùng), cùng command line đầy đủ. Một target đúng nhưng thực thi từ sai dự án vẫn cho cảm giác “cấu hình Ant bị lỗi”.
+When an error occurs only in CI, record the **working directory**, checkout path, `JAVA_HOME`, `ANT_HOME` (if used), and full command line. A valid target executed from the wrong directory still looks like "Ant configuration is broken."
 
-### 5.2. Tăng mức log một cách có mục đích
+### 5.2. Increasing Log Detail Purposefully
 
 ```bash
 ant -f build-broken.xml -verbose compile
 ant -f build-broken.xml -debug compile
 ```
 
-- `-verbose` thường đủ để xem task và các file/tham số được xử lý.
-- `-debug` in nhiều thông tin về property, target, classpath và cơ chế nội bộ; dùng khi log thường chưa giải thích được.
-- Với output quá dài, tập trung vào **thông báo lỗi đầu tiên có nguyên nhân**, các task ngay trước đó và đầu vào của task. Một exception cuối log có thể là hậu quả dây chuyền.
+- `-verbose` is usually sufficient to inspect tasks, matched files, and arguments.
+- `-debug` prints extensive detail on properties, targets, classpaths, and internal resolution; use it when normal logs fail to explain behavior.
+- With long outputs, focus on **the first meaningful error message**, the tasks immediately preceding it, and their inputs. Later exceptions in the log are often cascading consequences.
 
-Có thể gửi log sang file trong môi trường thử nghiệm:
+Logs can be redirected to a file in test environments:
 
 ```bash
 ant -f build-broken.xml -verbose compile > ant-compile.log 2>&1
 ```
 
-Ví dụ redirect trên áp dụng cho Bash và nhiều shell thông dụng; cú pháp/ý nghĩa luồng lỗi có thể khác trên PowerShell, đặc biệt khi gọi chương trình native. **Trước khi chia sẻ log**, cần loại bỏ token, mật khẩu, URL có credential, đường dẫn riêng tư hoặc dữ liệu nhạy cảm mà lệnh `-debug` có thể in ra.
+This redirection syntax applies to Bash and common POSIX shells; stream syntax differs in PowerShell, especially with native commands. **Before sharing logs**, scrub any tokens, passwords, URLs with credentials, private paths, or sensitive data emitted by `-debug`.
 
-### 5.3. Xác định một lỗi là fail thật hay xanh giả
+### 5.3. Determining Whether an Outcome Is a Real Failure or a False Green
 
-Với Bash, chạy hai lệnh riêng để xem mã thoát:
+In Bash, run two separate commands to inspect the exit code:
 
 ```bash
 ant -f build-broken.xml test
 echo "Ant exit status: $?"
 ```
 
-Với PowerShell:
+In PowerShell:
 
 ```powershell
 ant -f build-broken.xml test
 Write-Output "Ant exit status: $LASTEXITCODE"
 ```
 
-Nếu output Java báo `ClassNotFoundException` nhưng Ant trả mã `0` vì `failonerror="false"`, đó là một **lỗi thiết kế cơ chế báo thất bại**. Đổi `failonerror`, xác định test phải được compile và kết nối đúng dependency sẽ giải quyết nguyên nhân.
+If Java logs `ClassNotFoundException` yet Ant exits `0` because `failonerror="false"`, that is a **failure-reporting design bug**. Fixing `failonerror`, compiling tests, and wiring dependencies addresses the root cause.
 
-### 5.4. `ant -diagnostics` dùng khi nào?
+### 5.4. When to Use `ant -diagnostics`?
 
 ```bash
 ant -diagnostics
 ```
 
-Lệnh này xuất thông tin chẩn đoán phiên bản và môi trường Ant/Java, hữu ích khi máy phát triển và CI có hành vi khác nhau hoặc task optional không được tìm thấy. Nó **không** tự chạy target và không xác định được logic test có bị bỏ qua. Chỉ chạy khi cần kiểm tra môi trường và lưu log cẩn thận vì thông tin môi trường có thể chứa dữ liệu nội bộ.
+This prints version and environment diagnostics for Ant and Java, useful when developer machines and CI behave differently or optional tasks cannot be found. It **does not** run targets and cannot tell if tests were skipped. Run it only when checking environment issues, and handle logs carefully since environment dumps can expose internal details.
 
-### 5.5. Kiểm tra một target riêng trước khi chạy toàn chuỗi
+### 5.5. Testing One Target Before Running the Whole Chain
 
-Khi nghi vấn buildfile, hãy gọi target nhỏ nhất có khả năng tái hiện vấn đề:
+When debugging a buildfile, invoke the smallest target capable of reproducing the symptom:
 
 ```bash
 ant -f build-broken.xml compile
@@ -310,11 +310,11 @@ ant -f build-broken.xml test
 ant -f build-broken.xml package
 ```
 
-Sau khi hiểu từng phần, mới gọi target tổng. Điều này giúp không nhầm “package bị lỗi” với nguyên nhân “compile chưa hề chạy”.
+Run top-level composite targets only after understanding individual parts. This avoids mistaking "compile never ran" for "packaging is broken."
 
-## 6. Chẩn đoán lỗi XML trước khi tìm lỗi target
+## 6. Fixing XML Errors Before Investigating Target Logic
 
-Buildfile có thể không được parse, khi đó **không target nào đã chạy**. Ví dụ đoạn XML sai:
+A buildfile may fail to parse at all, meaning **no targets ran**. Example invalid XML:
 
 ```xml
 <target name="compile">
@@ -322,7 +322,7 @@ Buildfile có thể không được parse, khi đó **không target nào đã ch
 </target>
 ```
 
-Thẻ `<mkdir>` chưa đóng; cần viết:
+`<mkdir>` is unclosed; write:
 
 ```xml
 <target name="compile">
@@ -330,40 +330,40 @@ Thẻ `<mkdir>` chưa đóng; cần viết:
 </target>
 ```
 
-Tương tự, ký tự `&` trong thuộc tính hoặc nội dung XML phải được escape khi không thuộc entity hợp lệ:
+Likewise, `&` inside attributes or XML text must be escaped when not part of a valid entity:
 
 ```xml
-<!-- Sai nếu viết trực tiếp & giữa hai từ -->
+<!-- Invalid if writing raw & between words -->
 <echo message="compile & package"/>
 
-<!-- Đúng -->
+<!-- Valid -->
 <echo message="compile &amp; package"/>
 ```
 
-XML khác với shell: cặp dấu nháy bao quanh thuộc tính XML không tự tách đối số tại khoảng trắng. Với đường dẫn trong task tích hợp, không thêm dấu nháy thành ký tự thật của tên file.
+XML differs from shell syntax: quotes around XML attributes do not split arguments on whitespace. For paths inside built-in tasks, do not include literal quote characters inside filenames.
 
-**Quy trình:** sửa lỗi parser trước; chỉ sau khi `ant -p`/target được đọc mới phân tích logic `depends` và các tác vụ. Một log báo lỗi dòng/cột là nơi bắt đầu, không phải bằng chứng mọi vấn đề đều nằm tại đúng dòng đó.
+**Order of work:** fix parser errors first; only once `ant -p` reads targets cleanly should you analyze `depends` logic and tasks. A parser line/column error is a starting clue, not proof the issue sits exclusively on that exact line.
 
-## 7. Lập bản đồ nguyên nhân cho buildfile lỗi
+## 7. Mapping Root Causes for Broken Buildfiles
 
-Trước khi viết lại `build.xml`, hãy ghi lại mỗi lỗi theo cấu trúc:
+Before rewriting `build.xml`, document every defect cleanly:
 
-| Triệu chứng | Chứng cứ | Nguyên nhân gốc | Thay đổi cần thực hiện |
+| Symptom | Evidence | Root Cause | Required Fix |
 | --- | --- | --- | --- |
-| `compile` không thấy source | Đường dẫn in ra là `source` | Property không khớp cấu trúc `src/main/java` | Khai báo `src.main.dir` đúng và độc lập |
-| Compiler không có nơi ghi | `destdir` chưa tồn tại | Target không tạo thư mục đầu ra | Tạo bằng `<mkdir>` trong target phụ thuộc |
-| `test` không tìm thấy class | Không có `build/test-classes` | Test chưa được compile | Thêm target `compile-tests` phụ thuộc compile chính |
-| `test` che lỗi tiến trình | Java exit khác 0 nhưng Ant thành công | `failonerror="false"` | Dùng `failonerror="true"` với `fork="true"` |
-| `package` không chạy test | Log không có target `test` | Thiếu `depends="test"` | Tạo đường dependency rõ ràng |
-| JAR thiếu resource | Không có `app.properties` trong archive | Không có bước copy resources | Copy vào class output trước package |
-| Archive có thể giữ byte cũ | `update="true"` và không làm sạch | Đóng gói tăng dần không có kiểm chứng | Dùng output sạch/không update cho đường xác minh |
-| Dùng tệp cũ sau build lỗi | Đầu ra không được tách và dọn | Không có contract cho clean build | Có `clean` giới hạn và CI gọi tường minh |
+| `compile` misses sources | Logged path is `source` | Property mismatches `src/main/java` layout | Define `src.main.dir` accurately and independently |
+| Compiler has nowhere to write | `destdir` does not exist | Target omits creating output directory | Create via `<mkdir>` in a prerequisite target |
+| `test` cannot find class | No `build/test-classes` | Tests were never compiled | Add `compile-tests` depending on main compilation |
+| `test` hides process failure | Java exits non-zero yet Ant passes | `failonerror="false"` | Set `failonerror="true"` with `fork="true"` |
+| `package` skips tests | Log lacks `test` target | Missing `depends="test"` | Enforce an explicit dependency path |
+| JAR missing resources | No `app.properties` in archive | Missing resource copy step | Copy into class output before packaging |
+| Archive retains stale bytes | `update="true"` without clean | Unverified incremental packaging | Use clean outputs / disable `update` in verification path |
+| Stale files reused after failed build | Outputs not isolated and cleaned | No clean-build contract | Provide scoped `clean` invoked explicitly by CI |
 
-Đây là **bản đồ để giải quyết đúng nguyên nhân**, không phải lý do sửa bất kỳ đoạn XML nào chỉ vì nó nằm gần thông báo lỗi.
+This serves as a **map to fix actual root causes**, rather than randomly editing whichever XML line sits nearest the error message.
 
-### Lưu ý với property bất biến
+### Watch Out for Immutable Properties
 
-Ant thường coi property là **set once**: khai báo sau không ghi đè khai báo trước. Chẳng hạn:
+Ant generally treats properties as **set once**: a later declaration does not overwrite an earlier one. For example:
 
 ```xml
 <property name="build.dir" value="out"/>
@@ -371,16 +371,16 @@ Ant thường coi property là **set once**: khai báo sau không ghi đè khai 
 <echo message="build.dir=${build.dir}"/>
 ```
 
-Thông thường log vẫn dùng `out`. Vì thế đừng “sửa” một đường dẫn bằng cách thêm property cùng tên ở cuối file; hãy chỉnh nguồn khai báo có hiệu lực hoặc thiết kế override rõ ràng bằng `-D...`.
+Normally the log still prints `out`. Therefore, do not "fix" a path by appending a duplicate property at the bottom of the file; edit the effective declaration or support explicit `-D...` overrides.
 
-Nếu dùng `<property environment="env"/>`, biến môi trường chỉ trở thành property đầu vào của Ant; sự có mặt của nó không đảm bảo phù hợp mọi hệ điều hành hoặc CI. Hạn chế phụ thuộc vào đường dẫn tuyệt đối riêng của máy lập trình.
+If using `<property environment="env"/>`, OS variables become Ant input properties; their presence is not guaranteed across operating systems or CI runners. Avoid relying on developer-specific absolute paths.
 
-## 8. Thiết kế lại đồ thị target trước khi sửa câu lệnh
+## 8. Redesigning the Target Graph Before Editing Tasks
 
-Đối với dự án này, chuỗi phù hợp là:
+For this project, an appropriate sequence is:
 
 ```text
-clean                    (gọi rõ khi cần clean build)
+clean                    (invoked explicitly for clean builds)
 
 prepare
    |
@@ -403,20 +403,20 @@ package
 verify
 ```
 
-- `prepare` tạo các thư mục thuộc build output.
-- `compile-main` biên dịch chỉ nguồn chính.
-- `copy-resources` đưa tài nguyên runtime vào cây classes.
-- `compile-tests` biên dịch test sang output riêng và dùng classes chính trong classpath.
-- `test` chạy tiến trình kiểm thử và lan truyền lỗi.
-- `package` lấy **chỉ** cây classes chính.
-- `verify` kiểm tra JAR được tạo và ghi nhận SHA-256.
-- `clean` xóa đúng `build/` và `dist/` của dự án, không xóa `src/` hoặc dữ liệu không thuộc build.
+- `prepare` creates build output directories.
+- `compile-main` compiles production sources only.
+- `copy-resources` places runtime resources into the classes tree.
+- `compile-tests` compiles tests into a separate output directory using main classes on its classpath.
+- `test` runs the test process and propagates failures.
+- `package` archives **only** the main classes tree.
+- `verify` confirms the JAR exists and computes SHA-256.
+- `clean` deletes only the project's `build/` and `dist/` directories, never `src/` or non-build files.
 
-Tại sao `clean` không nên là dependency tự động của mọi target? Trong quá trình phát triển, build tăng dần có thể hữu ích. Khi cần bằng chứng rằng không có output cũ, CI chạy rõ ràng `ant clean verify`. Cách này phân biệt **chính sách của lượt chạy** và **đồ thị sản xuất artifact**.
+Why shouldn't `clean` be an automatic dependency of every target? During local development, incremental builds save time. When proof against stale outputs is required, CI explicitly runs `ant clean verify`. This separates **run policy** from the **artifact production graph**.
 
-## 9. Bản `build.xml` tham khảo sau khi sửa
+## 9. Fixed Reference `build.xml`
 
-Tạo file `build.xml` mới:
+Create the new `build.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -424,12 +424,12 @@ Tạo file `build.xml` mới:
          default="verify"
          basedir=".">
 
-    <!-- Đầu vào được quản lý trong repository -->
+    <!-- Inputs tracked in the repository -->
     <property name="src.main.dir" location="src/main/java"/>
     <property name="src.test.dir" location="src/test/java"/>
     <property name="res.main.dir" location="src/main/resources"/>
 
-    <!-- Đầu ra chỉ do build tạo -->
+    <!-- Outputs created strictly by the build -->
     <property name="build.dir" location="build"/>
     <property name="classes.dir" location="${build.dir}/classes"/>
     <property name="test.classes.dir"
@@ -438,7 +438,7 @@ Tạo file `build.xml` mới:
     <property name="jar.file" location="${dist.dir}/demo.jar"/>
 
     <target name="clean"
-            description="Xóa các đầu ra được tạo bởi Ant">
+            description="Remove outputs generated by Ant">
         <delete dir="${build.dir}"/>
         <delete dir="${dist.dir}"/>
     </target>
@@ -450,7 +450,7 @@ Tạo file `build.xml` mới:
 
     <target name="compile-main"
             depends="prepare"
-            description="Biên dịch mã nguồn ứng dụng">
+            description="Compile application source code">
         <javac srcdir="${src.main.dir}"
                destdir="${classes.dir}"
                includeantruntime="false"
@@ -469,7 +469,7 @@ Tạo file `build.xml` mới:
 
     <target name="compile-tests"
             depends="copy-resources"
-            description="Biên dịch test sang thư mục riêng">
+            description="Compile tests into a separate directory">
         <javac srcdir="${src.test.dir}"
                destdir="${test.classes.dir}"
                includeantruntime="false"
@@ -483,7 +483,7 @@ Tạo file `build.xml` mới:
 
     <target name="test"
             depends="compile-tests"
-            description="Chạy phép kiểm thử bắt buộc">
+            description="Run mandatory checks">
         <java classname="example.GreeterTest"
               fork="true"
               failonerror="true">
@@ -496,7 +496,7 @@ Tạo file `build.xml` mới:
 
     <target name="package"
             depends="test"
-            description="Tạo JAR chỉ sau khi test đạt">
+            description="Build JAR only after tests pass">
         <mkdir dir="${dist.dir}"/>
         <jar destfile="${jar.file}"
              basedir="${classes.dir}">
@@ -509,11 +509,11 @@ Tạo file `build.xml` mới:
 
     <target name="verify"
             depends="package"
-            description="Xác nhận artifact và checksum">
+            description="Verify artifact and checksum">
         <available file="${jar.file}"
                    property="jar.exists"/>
         <fail unless="jar.exists"
-              message="Không tìm thấy JAR đã đóng gói"/>
+              message="Packaged JAR was not found"/>
 
         <checksum file="${jar.file}"
                   algorithm="SHA-256"
@@ -525,27 +525,27 @@ Tạo file `build.xml` mới:
 </project>
 ```
 
-Đây là bản tham khảo cho **cấu trúc dự án đã nêu**, không phải template có thể áp dụng nguyên xi cho mọi hệ thống. Trong dự án thực, cần điều chỉnh cách giải quyết dependency, test suite, Java version, loại archive, generated sources và yêu cầu phát hành.
+This is a reference implementation for **the stated project layout**, not a drop-in template for every system. Real projects must adjust dependency resolution, test suites, Java versions, archive types, generated sources, and release checks.
 
-### Những quyết định thiết kế đáng chú ý
+### Notable Design Decisions
 
-**1. Đường dẫn được khai báo bằng `location`.** Điều này giúp Ant phân giải chúng theo `basedir` và giảm phụ thuộc vào thư mục làm việc bên ngoài project.
+**1. Paths declared with `location`.** Ant resolves them relative to `basedir`, reducing sensitivity to external working directories.
 
-**2. Không compile nhầm test vào production.** `src/main/java` và `src/test/java` dùng hai thư mục output riêng biệt. Lệnh `<jar>` chỉ lấy `build/classes`.
+**2. No accidental test compilation into production.** `src/main/java` and `src/test/java` use separate output directories. `<jar>` reads only `build/classes`.
 
-**3. Có quan hệ phụ thuộc đầy đủ.** Chạy `ant package` tự đi qua compile, copy resource và test; thiếu test không thể bị bỏ qua do quên gọi target.
+**3. Complete dependency edges.** Running `ant package` automatically runs compilation, resource copying, and tests; tests cannot be skipped by forgetting a target name.
 
-**4. Một kiểm thử lỗi làm Ant trả lỗi.** `<java fork="true" failonerror="true">` khiến lỗi exit code của JVM con được phản ánh trong trạng thái target.
+**4. Failing tests fail Ant.** `<java fork="true" failonerror="true">` propagates non-zero child JVM exit codes into target status.
 
-**5. Không đóng gói tăng dần với `update="true"` ở đường xác minh.** Bản clean build được dùng để xác định tập tệp đúng. Nếu tối ưu build tăng dần về sau, phải có tiêu chí rằng file đã xóa khỏi nguồn không còn sót trong archive.
+**5. No incremental `update="true"` on the verification path.** Clean builds determine the exact entry set. If optimizing incremental builds later, enforce a policy ensuring deleted sources do not linger in archives.
 
-**6. Có tách điều kiện “tạo artifact” và “xác minh artifact”.** `verify` xác nhận file xuất hiện và ghi digest để liên hệ với lượt build, nhưng chưa phải phép kiểm tra hai lượt build tái lập.
+**6. Separation between "building the artifact" and "verifying the artifact."** `verify` checks file existence and logs a digest for traceability, though it is not yet a two-run reproducibility test.
 
-**7. Chỉ `clean` xóa thư mục sinh.** Không dùng `<delete dir="${basedir}"/>` hoặc xóa thư mục nằm ngoài quyền sở hữu của target build.
+**7. Only `clean` deletes generated folders.** Never run `<delete dir="${basedir}"/>` or delete paths outside build-owned directories.
 
-## 10. Chạy lại và ghi bằng chứng thực hành
+## 10. Re-Running and Recording Practice Evidence
 
-Đứng trong thư mục dự án, chạy:
+From the project directory, run:
 
 ```bash
 ant -f build.xml -p
@@ -554,48 +554,48 @@ jar tf dist/demo.jar
 java -jar dist/demo.jar
 ```
 
-Dự kiến theo mã nguồn mẫu:
+Expected from the sample sources:
 
-- `test` in `TEST PASSED: Greeter.greet` rồi kết thúc thành công.
-- `verify` thấy `dist/demo.jar` và in checksum SHA-256.
-- `jar tf` hiển thị `example/Greeter.class`, `app.properties` và manifest, không chứa `example/GreeterTest.class`.
-- `java -jar` in `Xin chào, Ant`.
+- `test` prints `TEST PASSED: Greeter.greet` and exits normally.
+- `verify` confirms `dist/demo.jar` and prints the SHA-256 checksum.
+- `jar tf` lists `example/Greeter.class`, `app.properties`, and the manifest, without `example/GreeterTest.class`.
+- `java -jar` prints `Xin chào, Ant`.
 
-Giá trị checksum có thể thay đổi theo thời gian nếu metadata entry trong JAR khác nhau. Khi cần đánh giá tính tái lập, chạy hai lượt clean build độc lập và đối chiếu digest, danh sách entry và metadata; không mặc định kết luận chỉ từ một lần build.
+Checksums may vary across runs if JAR entry metadata differs. When evaluating reproducibility, run two independent clean builds and compare digests, entry lists, and metadata; never assume determinism from a single run.
 
-### Kiểm tra lỗi âm tính để chống xanh giả
+### Negative Testing to Guard Against False Greens
 
-Thử sửa test trong dự án thực hành:
+Modify the test in your practice project:
 
 ```java
-String expected = "Sai cố ý";
+String expected = "Intentional mismatch";
 ```
 
-Sau đó chạy:
+Then run:
 
 ```bash
 ant -f build.xml clean verify
 ```
 
-Với cấu hình đúng, test sẽ thất bại và Ant phải kết thúc với lỗi; `package` và `verify` không được chạy sau khi test fail. **Hoàn nguyên test** sau khi quan sát.
+With proper configuration, the test fails and Ant must exit with an error; `package` and `verify` must not run after test failure. **Revert the test** after observing.
 
-Thử nghiệm này rất có giá trị vì một pipeline có thể pass hàng trăm lần nhưng vẫn che lỗi nếu không từng xác nhận quy tắc fail-fast. Làm trên môi trường thử nghiệm, không phá dữ liệu production.
+This experiment is valuable because a pipeline can pass hundreds of times while silently hiding broken checks unless fail-fast behavior has been verified. Test in a sandbox without harming production data.
 
-### Kiểm tra từ checkout sạch
+### Testing from a Clean Checkout
 
-Một cách tránh kết quả “đậu nhờ dữ liệu cũ” là tạo lại cây nguồn ở thư mục độc lập và chạy:
+One way to rule out "passes thanks to leftover data" is copying the source tree to an isolated directory and running:
 
 ```bash
 ant -f build.xml clean verify
 ```
 
-Nếu build chỉ thành công khi đã từng chạy một lệnh không được khai báo trong `depends`, có một dependency ẩn hoặc bước chuẩn bị chưa được mô tả. Đừng sửa bằng cách commit thư mục `build/` từ máy phát triển; hãy đưa điều kiện sinh file và target tương ứng vào build rõ ràng.
+If the build passes only after running some undocumented manual command not declared in `depends`, there is a hidden dependency or missing setup step. Never "fix" this by committing `build/` from a developer machine; model the file generation and target explicitly inside the build.
 
-## 11. Những lỗi Ant khó phát hiện khi XML vẫn hợp lệ
+## 11. Subtle Ant Bugs When XML Is Still Valid
 
-### 11.1. `if` và `unless` trên target kiểm tra *sự tồn tại* của property
+### 11.1. `if` and `unless` on Targets Check *Property Existence*
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="skip.tests" value="false"/>
@@ -605,9 +605,9 @@ Ví dụ:
 </target>
 ```
 
-Người mới có thể tưởng `skip.tests=false` sẽ cho target chạy. Nhưng `unless` của target dựa trên việc **property đã được định nghĩa hay chưa**, nên vì `skip.tests` tồn tại, target bị bỏ qua. Đây là một nguồn xanh giả phổ biến khi cờ boolean được lưu dưới dạng chuỗi.
+Beginners often expect `skip.tests=false` to let the target run. However, target `unless` checks **whether the property is defined**, so because `skip.tests` exists, the target is skipped. This is a frequent cause of false-green builds when boolean flags are stored as strings.
 
-Cách rõ hơn là tạo property điều kiện chỉ khi cần bỏ qua:
+A clearer pattern creates a conditional property only when skipping is requested:
 
 ```xml
 <condition property="tests.skipped">
@@ -615,15 +615,15 @@ Cách rõ hơn là tạo property điều kiện chỉ khi cần bỏ qua:
 </condition>
 
 <target name="test" unless="tests.skipped">
-    <!-- Test runner thật, không chỉ echo -->
+    <!-- Real test runner, not just echo -->
 </target>
 ```
 
-Nếu giá trị `skip.tests` chưa được khai báo, cần đặt mặc định hoặc xử lý rõ ngay trước `<condition>`. Trong đường phát hành, chính sách nên mặc định **không bỏ qua test**. Bản minh họa bằng `echo` không thay thế test runner thật.
+If `skip.tests` might be unset, set a default or handle unset values right before `<condition>`. On release paths, default policy should **never skip tests**. The `echo` placeholder does not replace a real test runner.
 
-### 11.2. Trộn `<antcall>` với `depends` làm luồng khó đọc
+### 11.2. Mixing `<antcall>` with `depends` Obscures Control Flow
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="package">
@@ -632,33 +632,33 @@ Ví dụ:
 </target>
 ```
 
-`<antcall>` chạy target trong một Ant project con với cơ chế truyền property/reference riêng; nó không tương đương quan hệ `depends` đơn giản. Nếu không có yêu cầu đặc biệt, nên biểu diễn phụ thuộc:
+`<antcall>` runs the target in a child Ant project with separate property/reference scoping; it is not equivalent to a simple `depends` edge. Unless specifically required, express dependencies cleanly:
 
 ```xml
 <target name="package" depends="compile-main">
-    <!-- Khâu đóng gói sau compile -->
+    <!-- Packaging step after compilation -->
 </target>
 ```
 
-Dùng `depends` khi target thực sự phụ thuộc vào đầu ra của target khác. Khi một target thực thi cùng công việc nhiều lần qua `antcall` hoặc đổi property theo các nhánh khó theo dõi, khả năng bảo trì giảm.
+Use `depends` whenever a target genuinely depends on another target's outputs. Re-running work multiple times via `antcall` or mutating properties along branches reduces maintainability.
 
-### 11.3. Dùng đường dẫn cố định của máy
+### 11.3. Hardcoding Machine-Specific Paths
 
 ```xml
 <property name="lib.dir" value="C:\Users\Dev\Desktop\libs"/>
 ```
 
-Cấu hình này có thể chạy trên một máy nhưng không có ý nghĩa ở runner Linux hoặc người mới clone repository. Ưu tiên đầu vào thuộc dự án hoặc property được truyền có hợp đồng rõ:
+This may work on one machine yet fails on Linux runners or teammates' clones. Prefer project-relative inputs or documented contract properties:
 
 ```xml
 <property name="lib.dir" location="lib"/>
 ```
 
-Khi thư viện lấy từ repository artifact, nên có bước resolve được kiểm soát và ghi dependency/version, thay vì phụ thuộc thư mục cá nhân.
+When libraries come from an artifact repository, use controlled dependency resolution with pinned versions instead of pointing at personal folders.
 
-### 11.4. Target `clean` xóa quá rộng
+### 11.4. Overly Broad `clean` Targets
 
-Cấu hình nguy hiểm:
+Dangerous configuration:
 
 ```xml
 <target name="clean">
@@ -666,15 +666,15 @@ Cấu hình nguy hiểm:
 </target>
 ```
 
-`basedir` là thư mục project; xóa nó có thể xóa cả mã nguồn. Một target clean cần chỉ xóa những thư mục **được sinh tự động và thuộc quyền sở hữu của build**, chẳng hạn `build/` và `dist/`, và phải cẩn thận với property có thể bị override từ command line.
+`basedir` is the project root; deleting it can wipe source code. A clean target must delete only **build-owned generated directories**, such as `build/` and `dist/`, and guard against properties overridden from the CLI.
 
-### 11.5. Classpath test bị đưa vào JAR phát hành
+### 11.5. Test Classpath Leaking into Release JARs
 
-Nếu dùng `<jar basedir="build">` thay vì `build/classes`, archive có thể chứa cả `test-classes`, báo cáo kiểm thử và file trung gian. Hãy xem `jar tf` và đánh giá **tập entry**, không chỉ sự tồn tại của một class cần thiết.
+Using `<jar basedir="build">` instead of `build/classes` can bundle `test-classes`, test reports, and intermediate files into the archive. Inspect `jar tf` and audit **the full entry set**, not just the presence of one main class.
 
-### 11.6. Cấu hình mã hóa mơ hồ
+### 11.6. Ambiguous Encoding Settings
 
-Nếu mã nguồn lưu UTF-8 nhưng compiler dùng charset phụ thuộc môi trường, chuỗi tiếng Việt có thể lỗi trên máy khác. Khai báo:
+If sources are saved in UTF-8 yet compilation relies on platform default charsets, Vietnamese strings can corrupt across machines. Declare:
 
 ```xml
 <javac srcdir="src/main/java"
@@ -684,61 +684,61 @@ Nếu mã nguồn lưu UTF-8 nhưng compiler dùng charset phụ thuộc môi tr
        release="17"/>
 ```
 
-Trong target thật, phải tạo `build/classes` trước. Thuộc tính `encoding` này điều khiển **nội dung file Java**; nó không tự giải quyết mọi khác biệt tên tệp Unicode hoặc mã hóa archive.
+In real targets, ensure `build/classes` exists beforehand. `encoding` governs **Java source file contents**; it does not automatically solve Unicode filename issues or archive encodings across OSes.
 
-### 11.7. Dùng phiên bản Java khác nhau
+### 11.7. Mismatched Java Versions
 
-Một build có thể pass với JDK mới nhưng không chạy trên runtime cũ. Dùng `release` phù hợp để giới hạn API và bytecode, kiểm tra JDK thực sự được sử dụng, và không dựa chỉ vào `java -version` nếu Ant fork compiler khác.
+A build may pass on a newer JDK yet fail on an older production runtime. Set an appropriate `release` to constrain APIs and bytecode, verify the actual JDK in use, and do not trust `java -version` alone if Ant forks a different compiler.
 
-### 11.8. Task download/exec thành công nhưng dữ liệu không đúng
+### 11.8. Download/Exec Tasks Succeeding with Bad Data
 
-Nếu Ant gọi `<get>` để lấy dependency hoặc `<exec>` để tạo code, việc tiến trình báo thành công chưa đảm bảo file có đúng checksum hay format. Với artifact ngoài, cần pin phiên bản, nguồn và kiểm tra nội dung. Với `<exec>`, hãy cấu hình lỗi thoát đúng và xác minh file đầu ra.
+If Ant runs `<get>` to fetch dependencies or `<exec>` to generate code, exit code 0 alone does not guarantee valid checksums or schemas. For external artifacts, pin versions, trusted sources, and verify digests. For `<exec>`, propagate non-zero exit codes and validate output files.
 
-## 12. Đánh giá chất lượng thiết kế build bằng tiêu chí có thể kiểm chứng
+## 12. Evaluating Build Design Quality with Verifiable Criteria
 
-Để đánh giá một `build.xml`, nên xem **thiết kế** và **kết quả vận hành**. Tài liệu đẹp hoặc target đặt tên rõ không bù được việc bỏ qua test. Ngược lại, build pass hôm nay chưa chứng minh thiết kế có thể duy trì khi tăng số module hoặc thay CI.
+To review a `build.xml`, examine both **design** and **runtime evidence**. Pretty comments and clean target names cannot compensate for skipped tests. Conversely, a build passing today does not guarantee maintainability as modules grow or CI runners change.
 
-Một bảng đánh giá thực hành gồm 10 tiêu chí, mỗi tiêu chí chấm từ **0 tới 2**:
+A practical review rubric uses 10 criteria, scored **0 to 2** each:
 
-- **0 điểm:** thiếu cơ chế hoặc có lỗi thiết kế rõ ràng.
-- **1 điểm:** có cơ chế nhưng chưa đầy đủ hoặc chưa có bằng chứng hoạt động.
-- **2 điểm:** thiết kế nhất quán và có bằng chứng phù hợp từ lệnh/log/sản phẩm.
+- **0 points:** mechanism missing or obvious design flaw.
+- **1 point:** mechanism exists but is incomplete or lacks execution evidence.
+- **2 points:** consistent design backed by evidence from commands, logs, and artifacts.
 
-| Tiêu chí (tối đa 2đ) | Dấu hiệu đạt mức tốt | Bằng chứng nên thu thập |
+| Criterion (max 2 pts) | Signs of Strong Design | Evidence to Collect |
 | --- | --- | --- |
-| 1. Đồ thị target | Target mô tả đúng thứ tự và dependency, không chạy thừa/thiếu | `ant -p`, log target, sơ đồ `depends` |
-| 2. Phát hiện lỗi | Compiler/test/package fail làm build fail; không có xanh giả | Chủ động gây lỗi và xem exit code |
-| 3. Đầu vào rõ ràng | Source, dependency, cấu hình/version có nguồn xác định | Danh sách input, commit và toolchain |
-| 4. Clean build | Không phụ thuộc output cũ, clean chỉ xóa đầu ra | Build từ checkout sạch, phạm vi `clean` |
-| 5. Tách output | Class production/test, resource, report, artifact có thư mục riêng | Cây `build/` và `dist/` |
-| 6. Đóng gói đúng | Đúng main class, resource, dependency runtime và định dạng phát hành | `jar tf`, manifest, smoke test |
-| 7. Đa nền tảng | Không hard-code đường dẫn riêng; encoding rõ ràng | Chạy trên CI và môi trường đích |
-| 8. An toàn build | Không lộ secret, không xóa quá rộng, input ngoài được kiểm soát | Review task `delete/exec/get` và quyền runner |
-| 9. Quan sát và truy lỗi | Log có target, lỗi và artifact tương ứng; CI lưu bằng chứng hữu ích | Log, report, mã thoát, checksum |
-| 10. Khả năng bảo trì | Property tập trung, target trách nhiệm rõ, ít logic trùng và dễ mở rộng | Cấu trúc `build.xml` và cách thêm test/module |
+| 1. Target graph | Targets express exact order and dependencies, no missing/redundant steps | `ant -p`, target logs, `depends` diagram |
+| 2. Failure detection | Compiler/test/package errors fail the build; no false greens | Deliberate failure tests and exit codes |
+| 3. Explicit inputs | Sources, dependencies, configs/versions come from known sources | Input list, commit, toolchain versions |
+| 4. Clean builds | No reliance on stale outputs; `clean` removes only outputs | Build from clean checkout, `clean` scope audit |
+| 5. Output separation | Main/test classes, resources, reports, artifacts use distinct folders | `build/` and `dist/` trees |
+| 6. Accurate packaging | Correct main class, resources, runtime deps, and distribution format | `jar tf`, manifest, smoke test |
+| 7. Portability | No hardcoded local paths; explicit encoding | Runs across CI and target environments |
+| 8. Build safety | No secret leaks, no broad deletes, external inputs controlled | Review `delete/exec/get` tasks and runner permissions |
+| 9. Observability & diagnostics | Logs show targets, failures, and artifacts; CI archives useful evidence | Logs, reports, exit codes, checksums |
+| 10. Maintainability | Centralized properties, clear target roles, minimal duplication, extensible | `build.xml` structure and ease of adding tests/modules |
 
-**Tổng tối đa: 20 điểm.** Đây là **thước đo thảo luận trong bài học**, không phải tiêu chuẩn chính thức của Apache Ant và không thay thế kiểm tra kỹ thuật. Có thể dùng mức tham khảo:
+**Maximum score: 20 points.** This is a **lesson discussion rubric**, not an official Apache Ant standard, nor a replacement for engineering reviews. Reference bands:
 
-- **18–20:** thiết kế phù hợp để xem xét dùng làm pipeline chính, với điều kiện các yêu cầu nghiệp vụ riêng đã đạt.
-- **14–17:** đã có cấu trúc tốt nhưng cần xử lý những điểm yếu được chỉ ra.
-- **0–13:** còn rủi ro đáng kể; ưu tiên sửa tính đúng, fail-fast và đầu vào trước khi tối ưu hiệu năng.
+- **18–20:** design is solid for consideration as a primary pipeline, provided domain-specific requirements are also met.
+- **14–17:** good baseline structure, though identified gaps need fixing.
+- **0–13:** significant risks remain; fix correctness, fail-fast behavior, and input controls before optimizing speed.
 
-**Điểm cao không cho phép bỏ qua lỗi nghiêm trọng.** Nếu build xóa mất nguồn, làm lộ secret hoặc không báo test fail, nó chưa phù hợp cho phát hành dù tổng điểm về các tiêu chí khác cao.
+**High scores never excuse critical defects.** A build that wipes source files, leaks secrets, or ignores test failures is unfit for release regardless of points earned on other criteria.
 
-### Ví dụ áp dụng bảng đánh giá
+### Applying the Rubric
 
-Với `build-broken.xml`, có thể quan sát ngay một số mức 0:
+For `build-broken.xml`, several 0-point scores jump out immediately:
 
-- Đồ thị target: `package` không phụ thuộc `compile` hay `test`.
-- Phát hiện lỗi: `failonerror="false"` che exit code của test.
-- Clean build: không có target clean, archive được cập nhật từ dữ liệu có thể cũ.
-- Đóng gói: không copy `app.properties` và không thiết lập main manifest.
+- Target graph: `package` omits `compile` and `test` dependencies.
+- Failure detection: `failonerror="false"` hides test exit codes.
+- Clean builds: lacks `clean`, updates archives over potentially stale data.
+- Packaging: omits `app.properties` and manifest `Main-Class`.
 
-Với `build.xml` tham khảo, những điểm này có cơ chế rõ hơn, nhưng chỉ nên đánh dấu **2 điểm** cho tiêu chí tương ứng sau khi người học chạy các phép thử và thu bằng chứng. Không suy luận “đúng tuyệt đối” chỉ bằng cách đọc XML.
+For the reference `build.xml`, mechanisms are solid, yet **2 points** per criterion should only be awarded after running tests and gathering real evidence. Never assume "100% correct" solely from reading XML.
 
-## 13. Mẫu biên bản điều tra dành cho người review build
+## 13. Investigation Report Template for Build Reviewers
 
-Với mỗi lỗi, ghi một mục có thể tái hiện:
+For each bug, record a reproducible entry:
 
 ```text
 Buildfile: build-broken.xml
@@ -769,26 +769,26 @@ Verification:
   3) package is not executed after test failure
 ```
 
-Thay placeholder bằng dữ kiện của lần chạy thật. Không lưu token hoặc mật khẩu trong biên bản. Một báo cáo tốt nói được **cách tái hiện**, **điều quan sát được**, **nguyên nhân**, **thay đổi** và **bằng chứng sau thay đổi**.
+Replace placeholders with facts from an actual run. Never record tokens or passwords in reports. A strong report captures **reproduction steps**, **observations**, **root cause**, **fix**, and **post-fix verification**.
 
-### Phân biệt khắc phục triệu chứng và sửa nguyên nhân
+### Treating Symptoms vs. Fixing Root Causes
 
-Nếu `test` không thấy `GreeterTest`, copy một file `.class` thủ công vào thư mục test có thể khiến lượt chạy sau pass. Nhưng giải pháp đó tạo dependency ẩn. Sửa đúng là đưa `compile-tests` vào DAG và khai báo classpath thích hợp.
+If `test` cannot find `GreeterTest`, manually copying a `.class` file into the test folder might make the next run pass—yet creates a hidden dependency. The real fix puts `compile-tests` in the DAG with the right classpath.
 
-Nếu `package` thiếu resource, copy resource sau khi đóng gói cũng chỉ tạo ra một artifact phụ ngoài pipeline. Sửa đúng là có target `copy-resources` trước `package` và kiểm tra resource trong archive.
+If `package` lacks a resource, copying that resource afterward produces an unrepeatable side artifact outside the pipeline. The real fix inserts `copy-resources` prior to `package` and verifies the archive contents.
 
-Nếu build cần gọi lệnh chuẩn bị bí mật trên máy cá nhân, chuẩn hóa thành bước CI có quyền hạn rõ ràng, không chép secret vào file build để “cho tiện”.
+If a build relies on manual local setup commands for secrets, standardize that as a properly scoped CI step rather than baking secrets into buildfiles for convenience.
 
-## 14. Kiểm tra tính tái lập và sự đầy đủ của artifact
+## 14. Verifying Reproducibility and Artifact Completeness
 
-Hai lần chạy có thể cho `BUILD SUCCESSFUL` nhưng khác sản phẩm. Cần xác định mục tiêu so sánh:
+Two runs can both report `BUILD SUCCESSFUL` yet yield different deliverables. Define exact comparison goals:
 
-- **Đúng tập file:** hai archive hoặc hai thư mục `dist/` có cùng danh sách file cần thiết không?
-- **Đúng nội dung:** SHA-256 của những artifact được so sánh có giống nhau không?
-- **Đúng runtime contract:** chương trình có chạy được theo lệnh triển khai không?
-- **Đúng tính độc lập:** build từ checkout sạch có cần cache/đầu ra của máy trước đó không?
+- **Completeness:** do two archives or `dist/` directories contain the exact required file set?
+- **Contents:** do SHA-256 digests match across compared artifacts?
+- **Runtime contract:** does the application launch and behave via its documented deployment command?
+- **Independence:** does building from a clean checkout succeed without personal caches or prior machine outputs?
 
-Ví dụ trên Bash:
+Bash example:
 
 ```bash
 ant -f build.xml clean verify
@@ -803,13 +803,13 @@ sha256sum ../ant-evidence/run-1/demo.jar
 sha256sum ../ant-evidence/run-2/demo.jar
 ```
 
-Các lệnh chỉ nên chạy trong workspace thực hành, và thư mục snapshot nằm ngoài `build/`, `dist/`. Nếu hai digest khác, so sánh entry sau giải nén rồi kiểm tra timestamp, thứ tự entry, cách nén và thuộc tính manifest. Nếu digest bằng, điều đó chứng minh mạnh về byte của **hai JAR đó**, chưa chứng minh mọi đầu vào và môi trường build đều bất biến.
+Run these only inside a practice workspace, keeping snapshot folders outside `build/` and `dist/`. If the two digests differ, compare extracted entry contents and check timestamps, entry ordering, compression, and manifest attributes. If digests match, that strongly verifies byte equality for **those two JARs**, though not that every upstream input or build environment is immutable.
 
-Với mục tiêu sửa buildfile lỗi, thứ tự ưu tiên là **tính đúng của target và artifact trước**, sau đó mới đo tính tái lập đầy đủ và tối ưu thời gian build.
+When fixing broken buildfiles, prioritize **target and artifact correctness first**, before optimizing build speed or full reproducibility.
 
-## 15. Đưa kiểm tra vào CI sau khi sửa
+## 15. Adding Checks to CI After Fixing
 
-Một job CI tối thiểu cho dự án mẫu có thể gồm:
+A minimal CI job for the sample project:
 
 ```yaml
 name: Ant build checks
@@ -853,81 +853,81 @@ jobs:
           if-no-files-found: error
 ```
 
-Đây là một **minh họa CI**, không phải cấu hình đã được kiểm thử cho mọi repository. Bản Ant do gói `apt-get` cung cấp có thể thay đổi theo kho của hệ điều hành; dự án cần yêu cầu tái lập nghiêm ngặt nên khóa toolchain theo cách được quản lý. Quyền phát hành production và secret triển khai không nên được cấp cho workflow chạy mã/`build.xml` chưa được review từ nguồn không đáng tin.
+This is a **CI illustration**, not a tested configuration for every repository. Ant installed via `apt-get` may change as OS repositories update; projects requiring strict reproducibility should lock toolchains through managed setups. Never grant production release rights or deployment secrets to workflows executing unreviewed code or untrusted `build.xml` changes.
 
-Điểm cần giữ là **nếu compile, test hoặc verify lỗi, bước upload artifact không được chạy như thể thành công**. Có thể thêm report test, scan dependency và kiểm tra nội dung ZIP/JAR khi dự án phát triển lớn hơn.
+What must remain invariant is that **if compile, test, or verify fails, artifact upload must never run as if the build succeeded**. Add structured test reports, dependency scans, and ZIP/JAR content checks as the project scales.
 
-## 16. Bài tập chẩn đoán mở rộng
+## 16. Extension Diagnostic Exercises
 
-Các bài dưới đây có thể làm độc lập sau khi hoàn tất ví dụ chính. Mỗi lần chỉ thay đổi một yếu tố để biết nguyên nhân gây ra kết quả.
+These exercises can be performed independently after finishing the main example. Change only one factor at a time to isolate its effect.
 
-### Bài A — Sai tên target
+### Exercise A — Misnamed Target
 
-Đổi `depends="compile-tests"` thành `depends="compile-test"` trong target `test`, nhưng không tạo target `compile-test`. Chạy `ant test` và đọc lỗi. Xác định vì sao đây là lỗi **cấu hình DAG**, không phải lỗi Java compiler.
+Change `depends="compile-tests"` to `depends="compile-test"` in `test` without creating `compile-test`. Run `ant test` and read the error. Explain why this is a **DAG configuration error**, not a Java compiler error.
 
-### Bài B — Test bị bỏ qua do property
+### Exercise B — Tests Skipped Due to Property Existence
 
-Thêm:
+Add:
 
 ```xml
 <property name="skip.tests" value="false"/>
 <target name="test" unless="skip.tests">
-    <!-- Chạy test runner -->
+    <!-- Run test runner -->
 </target>
 ```
 
-Quan sát target có thể bị skip dù chuỗi giá trị là `false`. Đề xuất cách dùng `<condition>` để tách nghĩa boolean khỏi việc property tồn tại.
+Observe how the target gets skipped even though the string value is `false`. Propose using `<condition>` to separate boolean meaning from property existence.
 
-### Bài C — Build xanh dù test lỗi
+### Exercise C — Green Build Despite Failing Tests
 
-Trong `build.xml` tham khảo, tạm đổi `failonerror="true"` thành `false`, rồi làm `GreeterTest` thất bại. Quan sát mã thoát của Ant và ảnh hưởng tới `package`. Sau đó phục hồi `failonerror="true"` và khẳng định pipeline fail đúng.
+In the reference `build.xml`, temporarily set `failonerror="true"` to `false`, then make `GreeterTest` fail. Observe Ant's exit code and its effect on `package`. Restore `failonerror="true"` afterward and verify the pipeline fails properly.
 
-### Bài D — Resource bị bỏ quên
+### Exercise D — Forgotten Resources
 
-Tạm bỏ `<copy>` trong `copy-resources` và chạy từ clean build. So sánh `jar tf` trước/sau. Dùng phép kiểm thử đọc `app.properties` từ classpath để chứng minh rằng chỉ tạo JAR có class chính chưa đủ.
+Temporarily remove `<copy>` inside `copy-resources` and run a clean build. Compare `jar tf` before and after. Add a check loading `app.properties` from the classpath to demonstrate that packaging only main classes is insufficient.
 
-### Bài E — Rủi ro file cũ
+### Exercise E — Stale File Risk
 
-Thêm một resource bất kỳ, build JAR, rồi xóa resource khỏi `src/main/resources`. Chạy một lượt không clean và một lượt có clean, so sánh nội dung JAR. Quan sát cách file sinh còn sót có thể làm sai kết quả package, sau đó điều chỉnh chính sách clean/staging/đóng gói.
+Add an arbitrary resource, build the JAR, then delete that resource from `src/main/resources`. Run once without `clean` and once with `clean`, comparing JAR contents. Observe how leftover generated files corrupt package contents, then refine your clean/staging/packaging policy.
 
-### Bài F — Đường dẫn chứa dấu cách
+### Exercise F — Paths Containing Spaces
 
-Chuyển dự án vào thư mục `Bài thực hành Ant`. Chạy từ thư mục cha:
+Move the project into a directory named `Bài thực hành Ant`. Run from the parent directory:
 
 ```bash
 ant -f "./Bài thực hành Ant/build.xml" clean verify
 ```
 
-Quan sát sự khác biệt giữa quote đường dẫn ở **shell** và việc dùng property `location` **bên trong Ant**. Từ đó đánh giá tính đa nền tảng của buildfile.
+Observe the difference between quoting paths in the **shell** versus using `location` properties **inside Ant**. Evaluate buildfile portability based on what you observe.
 
-### Bài G — Đánh giá buildfile của một dự án khác
+### Exercise G — Evaluating Another Project's Buildfile
 
-Lấy một buildfile đã được phép đọc và lập báo cáo theo 10 tiêu chí phần 12. Với mỗi tiêu chí, ghi:
+Take an authorized buildfile and write a review report using the 10 criteria in Section 12. For each criterion, record:
 
-1. Phát hiện dựa trên XML/log/sản phẩm nào.
-2. Mức 0/1/2 và lý do.
-3. Thay đổi cụ thể có giá trị cao nhất.
-4. Cách kiểm chứng sau thay đổi.
+1. Findings grounded in XML, logs, and artifacts.
+2. Score 0/1/2 with justification.
+3. The single highest-value concrete improvement.
+4. Verification steps after making the change.
 
-Không cho điểm `2` chỉ vì có tên target `test`; cần bằng chứng thực sự có runner test và quy tắc fail-fast.
+Never award `2` points merely because a target named `test` exists; require proof of an actual test runner and fail-fast enforcement.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao `BUILD SUCCESSFUL` chưa chứng minh ứng dụng đã được compile, test và đóng gói đủ?
-2. Khác biệt giữa lỗi XML malformed và lỗi target không tồn tại là gì?
-3. Khi `test` báo không tìm được class, cần kiểm tra những target và đường dẫn classpath nào?
-4. Tại sao `<java fork="true" failonerror="false">` có thể khiến CI báo xanh sai?
-5. `depends="test"` trong `package` giúp bảo vệ hợp đồng phát hành như thế nào?
-6. Vì sao `clean` chỉ được xóa thư mục build sở hữu?
-7. Giá trị `skip.tests=false` có khiến `unless="skip.tests"` cho phép chạy target không?
-8. Nếu JAR được tạo nhưng thiếu `app.properties`, bạn tìm nguyên nhân trong những target nào?
-9. Khi nào nên dùng `-verbose`, khi nào cần `-debug` hoặc `-diagnostics`?
-10. Một tiêu chí trong bảng đánh giá thiết kế chỉ có thể đạt mức cao khi có loại bằng chứng nào?
-11. Vì sao hai lần đóng gói JAR thành công vẫn có thể cho checksum khác nhau?
-12. Nếu pipeline chỉ pass sau khi từng chạy một script thủ công, đó có thể là dấu hiệu của lỗi thiết kế nào?
+1. Why does `BUILD SUCCESSFUL` not prove an application was fully compiled, tested, and packaged?
+2. What is the difference between a malformed XML error and a missing-target error?
+3. When `test` reports a missing class, which targets and classpath entries should you inspect?
+4. Why can `<java fork="true" failonerror="false">` cause CI to report false greens?
+5. How does `depends="test"` on `package` protect the release contract?
+6. Why must `clean` delete only build-owned directories?
+7. Does setting `skip.tests=false` allow a target with `unless="skip.tests"` to execute?
+8. If a JAR is created without `app.properties`, which targets likely hold the root cause?
+9. When should you use `-verbose`, and when are `-debug` or `-diagnostics` warranted?
+10. What type of evidence is required for any criterion in the design rubric to earn top marks?
+11. Why can two successful JAR builds still yield different checksums?
+12. If a pipeline passes only after someone manually ran an undocumented script beforehand, what design flaw does that indicate?
 
-## 18. Tổng kết bài thực hành
+## 18. Practice Summary
 
-Chẩn đoán buildfile lỗi trong Apache Ant là quá trình **tái hiện đúng triệu chứng, xác định target và đầu vào liên quan, sửa nguyên nhân, rồi kiểm chứng kết quả**. Lỗi parser cần được giải quyết trước; lỗi đường dẫn/classpath cần đọc giá trị thực tế; lỗi logic target đòi hỏi xem `depends` và kiểm tra thực sự có chạy test; lỗi xanh giả cần thử mã thoát khi gây lỗi có chủ đích.
+Diagnosing broken Apache Ant buildfiles means **reproducing exact symptoms, identifying affected targets and inputs, fixing the root cause, and verifying the outcome**. Parser errors come first; path/classpath bugs require inspecting resolved values; target-logic flaws require checking `depends` and confirming tests actually run; false greens require testing exit codes under deliberate failures.
 
-Đánh giá chất lượng thiết kế build phải xét cả **tính đúng, khả năng thất bại đúng, đầu ra sạch, khả năng tái lập, tính di động, an toàn và khả năng bảo trì**. Một `build.xml` đáng tin không đơn thuần chạy thành công ở máy tác giả: nó cho phép người khác thực thi từ một checkout sạch, hiểu vì sao từng bước chạy và dùng bằng chứng cụ thể để xác nhận sản phẩm cuối.
+Evaluating build design quality requires examining **correctness, accurate failure propagation, clean outputs, reproducibility, portability, safety, and maintainability**. A trustworthy `build.xml` does not merely pass on its author's machine: it lets anyone execute from a clean checkout, understand why each step runs, and verify final deliverables with concrete evidence.

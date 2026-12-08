@@ -1,39 +1,39 @@
-# Tránh lọc nhầm tệp nhị phân hoặc đóng gói bí mật trong Maven
+# Avoiding Accidental Binary Filtering or Secret Packaging in Maven
 
-## 1. Hai rủi ro khác nhau, một vùng cấu hình dễ bị hiểu nhầm
+## 1. Two distinct risks, one commonly misunderstood configuration area
 
-Maven thường xử lý **resource** — những tệp không phải mã Java như `.properties`, `.xml`, ảnh, PDF hoặc dữ liệu đi kèm chương trình — trước khi đóng gói JAR/WAR. Maven Resources Plugin có thể **sao chép nguyên byte** hoặc **resource filtering**, tức mở tệp dạng văn bản rồi thay các biểu thức theo biến Maven.
+Maven typically processes **resources** — non-Java files such as `.properties`, `.xml`, images, PDFs, or supporting application data — before packaging a JAR/WAR. The Maven Resources Plugin can **copy bytes verbatim** or perform **resource filtering**, which opens files as text and substitutes expressions using Maven variables.
 
-Hai lỗi nghiêm trọng dễ xuất hiện khi cấu hình quá rộng:
+Two severe mistakes easily occur when configuration is overly broad:
 
-1. **Tệp nhị phân bị filtering như văn bản:** nội dung ảnh, font, PDF, tệp nén hoặc dữ liệu byte có thể bị đổi/giải mã sai, dẫn tới file hỏng sau build. Một lỗi không nhất thiết xuất hiện ở phase `process-resources`; chương trình có thể chỉ gặp lỗi lúc mở file.
-2. **Tệp nhạy cảm bị copy hoặc đóng gói:** `.env`, private key, mật khẩu, file credentials, cấu hình môi trường hoặc token vô tình nằm trong thư mục được Maven copy tới `target/classes`, rồi được đưa vào JAR/WAR, image container hoặc artifact phát hành.
+1. **Binary files filtered as text:** images, fonts, PDFs, archives, or raw byte data can be altered or decoded improperly, resulting in corrupted files after the build. An error does not necessarily surface during `process-resources`; the program might only fail when opening the file.
+2. **Sensitive files copied or packaged:** `.env`, private keys, passwords, credential files, environment configs, or tokens accidentally sit in a directory copied by Maven into `target/classes`, and then enter a JAR/WAR, container image, or release artifact.
 
-**Điểm mấu chốt:** **`<filtering>false</filtering>` bảo vệ tính nguyên vẹn byte, KHÔNG bảo vệ bí mật.** Một tệp `.p12` được sao chép nguyên byte vẫn có thể bị lộ nếu đi vào artifact. Ngược lại, `<excludes>` hoặc allowlist mới quyết định file có được chọn để copy/đóng gói hay không; chúng không phải cơ chế mã hóa.
+**Key takeaway:** **`<filtering>false</filtering>` protects byte integrity, NOT secrets.** A `.p12` file copied byte-for-byte can still leak if it enters the artifact. Conversely, `<excludes>` or an allowlist determines whether a file is selected to be copied/packaged; they are not encryption mechanisms.
 
-**Nguyên tắc an toàn:** chỉ filter những tệp văn bản thật sự cần biến đổi; chỉ copy những tài nguyên công khai đã được chấp thuận; cấp secret từ môi trường chạy/secret manager thay vì nhúng vào build output. Sau khi đóng gói, **kiểm tra artifact thật**, không chỉ nhìn POM hoặc `.gitignore`.
+**Safety principle:** filter only text files that truly require substitution; copy only approved public resources; supply secrets from the runtime environment or a secret manager rather than embedding them into build output. After packaging, **inspect the actual artifact**, not just the POM or `.gitignore`.
 
-## 2. Maven xử lý tài nguyên ở giai đoạn nào?
+## 2. At which stage does Maven process resources?
 
-Với packaging `jar` thông thường, dòng chảy khái quát là:
+With standard `jar` packaging, the general flow is:
 
 ~~~text
-src/main/resources hoặc thư mục resources tùy chỉnh
+src/main/resources or custom resources directory
         |
         | maven-resources-plugin:resources
         | phase: process-resources
         v
 target/classes/
         |
-        | compiler:compile -> class Java cũng vào target/classes
+        | compiler:compile -> Java classes also go to target/classes
         v
-maven-jar-plugin:jar (thường ở package)
+maven-jar-plugin:jar (typically at package)
         |
         v
 target/<artifactId>-<version>.jar
 ~~~
 
-Đối với test:
+For tests:
 
 ~~~text
 src/test/resources/
@@ -45,73 +45,73 @@ target/test-classes/
         |
         | testCompile + surefire:test
         v
-Kiểm thử (không tự mặc định đóng trong JAR chính)
+Testing (not automatically packaged in the main JAR by default)
 ~~~
 
-Theo Maven, `src/main/resources` thường được **copy không lọc** khi không cấu hình gì đặc biệt. Nếu dự án thiết lập `<filtering>true</filtering>` hoặc thêm custom execution, quy tắc có thể thay đổi.
+In Maven, `src/main/resources` is normally **copied without filtering** unless configured otherwise. If a project sets `<filtering>true</filtering>` or adds a custom execution, that rule can change.
 
-**Không đồng nhất ba nơi:**
+**Do not conflate these three places:**
 
-- **Thư mục nguồn** (`src/main/resources`): nơi developer chọn tệp đầu vào.
-- **Thư mục staging** (`target/classes`): nơi các nguồn được copy/biên đổi để biên dịch, chạy và đóng gói.
-- **Artifact cuối** (JAR/WAR/ZIP/image): thứ người dùng hoặc hệ thống khác nhận được; cần kiểm tra nội dung thật.
+- **Source directory** (`src/main/resources`): where developers place input files.
+- **Staging directory** (`target/classes`): where inputs are copied/transformed for compilation, execution, and packaging.
+- **Final artifact** (JAR/WAR/ZIP/image): what users or downstream systems receive; its actual contents must be inspected.
 
-Mặc dù `src/test/resources` không tự đi vào JAR chính theo binding mặc định, nó có thể xuất hiện trong test JAR, test report, Docker build context hoặc artifact CI nếu pipeline copy toàn bộ `target/` hoặc cấu hình plugin khác. Vì vậy **không lưu secret thật trong test resources rồi cho rằng chắc chắn an toàn**.
+Although `src/test/resources` does not automatically enter the main JAR under default bindings, it can appear in test JARs, test reports, Docker build contexts, or CI artifacts if the pipeline copies all of `target/` or configures another plugin. Therefore, **never store real secrets in test resources assuming they are safe**.
 
-## 3. Filtering làm gì với dữ liệu?
+## 3. What does filtering do to data?
 
-Một tệp văn bản:
+A text file:
 
 ~~~properties
 app.name=@project.name@
 app.version=@project.version@
 ~~~
 
-nếu được resource filtering với delimiter `@` và project có tên/version, có thể trở thành:
+if passed through resource filtering with delimiter `@` and a project name/version, can become:
 
 ~~~properties
 app.name=Resource Guard Demo
 app.version=1.0.0
 ~~~
 
-Maven Resources Plugin có thể xử lý các token như `@name@` hoặc `${name}` theo cấu hình delimiter, project properties, filters và user/system properties. **Đừng dùng filtering cho mọi file chỉ vì có vài file `.properties` cần thay giá trị.**
+The Maven Resources Plugin can substitute tokens like `@name@` or `${name}` based on delimiter configuration, project properties, filters, and user/system properties. **Do not enable filtering across every file just because a few `.properties` files need value substitution.**
 
-Khi filtering tệp, plugin phải xử lý nội dung theo **character encoding**, tìm biểu thức và ghi lại dữ liệu. Với binary, những byte không hợp lệ dưới encoding chọn hoặc byte tình cờ trông như delimiter có thể gây lỗi hoặc làm nội dung đầu ra khác bản gốc.
+When filtering a file, the plugin must decode the content using a **character encoding**, search for expressions, and write the data back out. For binaries, byte sequences invalid under the chosen encoding or bytes that happen to resemble delimiters can cause errors or produce output differing from the original.
 
-Ví dụ một file PDF có thể chứa các byte không phải UTF-8; file ZIP, JAR, PNG, font `.woff2`, protobuf `.bin` hoặc keystore có thể chứa dữ liệu trông như chuỗi token. **Đọc-ghi qua bộ lọc văn bản không phải thao tác copy nhị phân an toàn.**
+For example, a PDF file can contain non-UTF-8 bytes; ZIPs, JARs, PNGs, `.woff2` fonts, `.bin` protobufs, or keystores can contain data resembling token strings. **Reading and writing through a text filter is not a safe binary copy operation.**
 
-### Định dạng ảnh mặc định được tránh filter
+### Image formats skipped from filtering by default
 
-Apache Maven Resources Plugin nêu năm extension mặc định được bảo vệ khỏi binary filtering:
+The Apache Maven Resources Plugin documents five extensions protected by default from binary filtering:
 
 ~~~text
 jpg, jpeg, gif, bmp, png
 ~~~
 
-Plugin còn có `nonFilteredFileExtensions` để bổ sung extension khác như `pdf`, `bin`.
+The plugin also provides `nonFilteredFileExtensions` to add other extensions such as `pdf` or `bin`.
 
-**Đừng suy ra mọi binary đều được bảo vệ.** PDF, ZIP, font, `.p12`, `.jks`, `.docx` hoặc một format do tổ chức tự tạo có thể không nằm trong danh sách mặc định. Với tài nguyên nhị phân, **đặt `<filtering>false</filtering>` ở resource set** vẫn là cách rõ ràng hơn so với mong extension list nhận diện hết.
+**Do not assume all binaries are protected.** PDFs, ZIPs, fonts, `.p12`, `.jks`, `.docx`, or custom organizational formats may not be in the default list. For binary resources, **setting `<filtering>false</filtering>` on the resource set** remains much clearer than relying on extension lists to catch everything.
 
-**Đặc biệt:** keystore hoặc private key cũng là bí mật. Đánh dấu extension `p12` là `nonFilteredFileExtension` chỉ tránh làm hỏng bytes nếu bị copy, **không có nghĩa được phép đóng gói** tệp đó.
+**Specifically:** a keystore or private key is also a secret. Marking the `p12` extension as a `nonFilteredFileExtension` only prevents byte corruption if it is copied; it **does not mean it is safe to package** that file.
 
-## 4. Copy đúng file khác với filter đúng file
+## 4. Copying the right files vs. filtering the right files
 
-Maven Resources Plugin có hai trục cấu hình độc lập:
+The Maven Resources Plugin has two independent configuration axes:
 
-| Câu hỏi | Cơ chế | Thí dụ |
+| Question | Mechanism | Example |
 | --- | --- | --- |
-| **Tệp nào được chọn để copy?** | `resources/resource/includes` hoặc `excludes` | Chỉ `config/app.properties` và ảnh công khai. |
-| **Tệp đã chọn có thay biến không?** | `<filtering>true/false</filtering>` | Chỉ filter text metadata. |
-| **Một extension không được filter nếu resource set lọc?** | `nonFilteredFileExtensions` | Bổ sung `pdf`, `bin` như lớp bảo vệ phụ. |
-| **Encoding của tệp text được filter?** | `encoding`, `propertiesEncoding` | Chọn UTF-8 cho text thông thường; riêng Java Properties qua `InputStream` cần chú ý ISO-8859-1. |
-| **Tệp nào được JAR Plugin đưa từ classesDirectory vào JAR?** | JAR Plugin `includes`/`excludes` | Chặn lần cuối các path nhạy cảm trong staging. |
-| **Tệp nào có trong artifact CI/Docker?** | CI publication, Dockerfile, Assembly/Shade, distribution configs | Audit riêng cho từng artifact đầu ra. |
+| **Which files are selected for copying?** | `resources/resource/includes` or `excludes` | Only `config/app.properties` and public images. |
+| **Are variables replaced in selected files?** | `<filtering>true/false</filtering>` | Filter only text metadata. |
+| **Which extensions stay unfiltered if a resource set filters?** | `nonFilteredFileExtensions` | Add `pdf`, `bin` as a secondary safeguard. |
+| **What encoding applies to filtered text files?** | `encoding`, `propertiesEncoding` | Choose UTF-8 for general text; note ISO-8859-1 for Java `Properties` via `InputStream`. |
+| **Which files does JAR Plugin put from `classesDirectory` into the JAR?** | JAR Plugin `includes`/`excludes` | Final check against sensitive paths in staging. |
+| **Which files enter CI/Docker artifacts?** | CI publication, Dockerfile, Assembly/Shade, distribution configs | Audit each output artifact separately. |
 
-Nếu một file là secret, **đừng copy nó vào staging**, dù đang filtering false. Nếu là binary công khai, **có thể copy nhưng không filter**. Nếu là text metadata công khai cần thay version, **có thể filter sau khi giới hạn tập file đầu vào**.
+If a file is a secret, **do not copy it to staging**, even with filtering off. If it is a public binary, **copy it without filtering**. If it is public text metadata needing version substitution, **filter it after restricting the input file set**.
 
-### Vì sao allowlist thường an toàn hơn denylist?
+### Why is an allowlist usually safer than a denylist?
 
-Một denylist chỉ viết:
+A denylist alone:
 
 ~~~xml
 <excludes>
@@ -120,15 +120,15 @@ Một denylist chỉ viết:
 </excludes>
 ~~~
 
-có thể bỏ sót tên file mới như `prod.credentials.json`, `vault-export.txt` hoặc file sao lưu. Đoạn trên chỉ là **cấu hình minh họa đặt trong một `<resource>`**, chưa đủ an toàn nếu mặc định copy mọi file còn lại.
+can miss new filenames like `prod.credentials.json`, `vault-export.txt`, or backup files. The snippet above is only an **illustrative configuration inside a `<resource>`** and is unsafe if everything else is copied by default.
 
-**Allowlist** chỉ chấp nhận tài nguyên có mục đích đã biết. Ví dụ `config/app.properties` (public metadata) được filter; các ảnh trong `assets/public/` được copy nguyên byte. Một file `config/admin-token.properties` không nằm trong allowlist sẽ không đi theo đường copy đã khai báo.
+An **allowlist** accepts only resources with a known purpose. For example, `config/app.properties` (public metadata) is filtered; images in `assets/public/` are copied verbatim. A file named `config/admin-token.properties` not on the allowlist will not follow the declared copy paths.
 
-Tuy nhiên allowlist **không tự xác minh nội dung file**. Nếu ai đó cố đưa secret vào `config/app.properties`, chính file được phép copy vẫn gây rò rỉ. Vì thế phải có **review nội dung, secret scanning và kiểm tra artifact**.
+However, an allowlist **does not inspect file contents automatically**. If someone puts a secret into `config/app.properties`, that allowed file will still leak it. Thus you also need **content review, secret scanning, and artifact inspection**.
 
-## 5. Thư mục nguồn: tách public resource và private configuration
+## 5. Source layout: separating public resources and private configuration
 
-Một cấu trúc dễ kiểm soát:
+An easily auditable layout:
 
 ~~~text
 resource-guard-demo/
@@ -137,30 +137,30 @@ resource-guard-demo/
 │   ├── main/
 │   │   ├── java/vn/example/resources/ResourceCheck.java
 │   │   ├── resources-filtered/
-│   │   │   └── config/app.properties       (text metadata công khai)
+│   │   │   └── config/app.properties       (public text metadata)
 │   │   └── resources/
-│   │       └── assets/public/              (binary công khai; tùy chọn)
+│   │       └── assets/public/              (public binaries; optional)
 │   └── test/
 │       └── java/vn/example/resources/ResourceCheckTest.java
 └── tools/
-    ├── CreateFixture.java                 (công cụ tạo binary mẫu)
-    └── ArtifactAudit.java                 (kiểm tra JAR đầu ra)
+    ├── CreateFixture.java                 (tool to generate binary sample)
+    └── ArtifactAudit.java                 (inspects output JAR)
 ~~~
 
-Ở đây:
+Here:
 
-- **`resources-filtered`** chỉ chứa những tệp text được phép thay token. Chỉ `config/app.properties` nằm trong allowlist lọc.
-- **`resources/assets/public`** chỉ dành cho những tệp binary được duyệt để phân phối; POM giới hạn các extension và đường dẫn.
-- **`tools/`** nằm ngoài `src/main/resources`, nên bản thân source của công cụ kiểm tra không bị sao chép như resource.
-- **Không có thư mục chứa secret thật trong ví dụ.** Không tạo file private key hoặc `.env` thật trong source tree để thử nghiệm.
+- **`resources-filtered`** contains only text files permitted to undergo token replacement. Only `config/app.properties` is in the filtering allowlist.
+- **`resources/assets/public`** is reserved for binary files approved for distribution; the POM restricts extensions and paths.
+- **`tools/`** sits outside `src/main/resources`, so the inspection tools' own source code is not copied as a resource.
+- **No directory with real secrets exists in the example.** Do not create real private keys or `.env` files in the source tree for testing.
 
-**Bí mật runtime** nên nằm trong môi trường triển khai hoặc secret store được kiểm soát, chẳng hạn biến môi trường của process hoặc credential provider. Tên biến môi trường không tự biến dữ liệu thành an toàn; vẫn phải kiểm soát log, quyền, vòng đời và tránh in giá trị ra stdout.
+**Runtime secrets** should live in the deployment environment or a controlled secret store, such as process environment variables or a credential provider. Naming something an environment variable does not automatically make it secure; you still must control logs, permissions, lifecycles, and avoid printing values to stdout.
 
-## 6. POM Java 17 hoàn chỉnh: filter text cho phép, copy binary không lọc
+## 6. Complete Java 17 POM: filter allowed text, copy binaries unfiltered
 
-Dưới đây là một **POM chạy được** với Maven 3.9+, JDK 17, các Maven Plugin được chốt version. Tài nguyên `config/app.properties` là metadata công khai; ảnh/PDF/fixture nhị phân nếu có được copy không lọc.
+Below is a **runnable POM** for Maven 3.9+ and JDK 17 with pinned Maven Plugin versions. `config/app.properties` is public metadata; images/PDFs/binary fixtures (if present) are copied unfiltered.
 
-### pom.xml
+### `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -190,7 +190,7 @@ Dưới đây là một **POM chạy được** với Maven 3.9+, JDK 17, các M
 
     <build>
         <resources>
-            <!-- Chỉ text metadata công khai được filter -->
+            <!-- Filter only public text metadata -->
             <resource>
                 <directory>src/main/resources-filtered</directory>
                 <filtering>true</filtering>
@@ -199,7 +199,7 @@ Dưới đây là một **POM chạy được** với Maven 3.9+, JDK 17, các M
                 </includes>
             </resource>
 
-            <!-- Binary công khai: copy nguyên bytes; không lọc -->
+            <!-- Public binaries: copy bytes verbatim; do not filter -->
             <resource>
                 <directory>src/main/resources</directory>
                 <filtering>false</filtering>
@@ -219,7 +219,7 @@ Dưới đây là một **POM chạy được** với Maven 3.9+, JDK 17, các M
                 <version>3.3.1</version>
                 <configuration>
                     <encoding>UTF-8</encoding>
-                    <!-- Properties.load(InputStream) dùng ISO-8859-1 -->
+                    <!-- Properties.load(InputStream) uses ISO-8859-1 -->
                     <propertiesEncoding>ISO-8859-1</propertiesEncoding>
                     <delimiters>
                         <delimiter>@</delimiter>
@@ -246,7 +246,7 @@ Dưới đây là một **POM chạy được** với Maven 3.9+, JDK 17, các M
                 <artifactId>maven-jar-plugin</artifactId>
                 <version>3.4.2</version>
                 <configuration>
-                    <!-- Chặn thêm theo tên file ở tầng JAR, không thay allowlist -->
+                    <!-- Additional filename block at the JAR layer, not a replacement for the allowlist -->
                     <excludes>
                         <exclude>**/.env</exclude>
                         <exclude>**/.env.*</exclude>
@@ -262,23 +262,23 @@ Dưới đây là một **POM chạy được** với Maven 3.9+, JDK 17, các M
 </project>
 ~~~
 
-**Điều gì được POM đảm bảo trong luồng build mặc định của ví dụ?**
+**What does this POM guarantee in the example's default build flow?**
 
-1. Maven Resources Plugin chỉ chọn `config/app.properties` để filter từ `src/main/resources-filtered`.
-2. Các file được chọn ở `src/main/resources/assets/public/` được copy **không filter**, dù có đuôi `.bin` hay `.pdf`.
-3. File `.env`, `config/secret.properties` hay `credentials.json` đặt tùy tiện trong `src/main/resources` **không khớp allowlist trên**, nên **không được copy bởi hai resource entries này**.
-4. JAR Plugin thêm **lớp excludes theo tên** cho một số dạng file nhạy cảm nếu chúng lọt vào classesDirectory từ nguồn khác. Đây chỉ là lớp bảo vệ phụ, không đủ nếu secret mang tên `app.properties` hay nằm trong nội dung file khác.
-5. Phần `<filtering>true</filtering>` chỉ áp dụng cho resource set thứ nhất. Danh sách `nonFilteredFileExtensions` ở cấu hình plugin là **lớp phụ** khi có resource set nào được lọc; nó không tự quyết định file nào được copy và không thay thế `<filtering>false</filtering>`.
-6. **JAR Plugin excludes được tính tương đối với `classesDirectory`**, tức với đường dẫn tệp trong output chứ không phải trực tiếp từ root Git repository.
-7. Nếu dự án có parent/profile/other plugins tự copy file vào `target/classes` hoặc tạo JAR/WAR khác, kết quả phải được kiểm tra lại; POM này không thể bảo đảm an toàn cho mọi pipeline bên ngoài.
+1. The Maven Resources Plugin selects only `config/app.properties` to filter from `src/main/resources-filtered`.
+2. Selected files in `src/main/resources/assets/public/` are copied **unfiltered**, even with `.bin` or `.pdf` extensions.
+3. Arbitrarily placed `.env`, `config/secret.properties`, or `credentials.json` files in `src/main/resources` **do not match the allowlist above**, so **they are not copied by these two resource entries**.
+4. The JAR Plugin adds a **filename-based exclusion layer** for certain sensitive file types in case they enter `classesDirectory` from another source. This is only a secondary safeguard, insufficient if a secret is named `app.properties` or sits inside another file.
+5. `<filtering>true</filtering>` applies only to the first resource set. The `nonFilteredFileExtensions` list in plugin configuration is a **secondary layer** when a resource set filters; it does not decide which files get copied and does not replace `<filtering>false</filtering>`.
+6. **JAR Plugin excludes are evaluated relative to `classesDirectory`**, i.e. relative to paths inside the output, not directly from the Git repository root.
+7. If the project has a parent, profile, or other plugins that copy files into `target/classes` or build a different JAR/WAR, the results must be re-verified; this POM cannot guarantee safety for external pipelines.
 
-**Vì sao `propertiesEncoding=ISO-8859-1`?** Ví dụ sẽ đọc file bằng `java.util.Properties.load(InputStream)`, theo quy ước ISO-8859-1. Các giá trị của file mẫu đều ASCII, nên không có vấn đề mã hóa. Với `ResourceBundle` ở Java 9+ hoặc cách đọc text UTF-8 khác, quy tắc encoding có thể khác; không copy một cấu hình encoding sang mọi dự án mà không xét cách chương trình đọc properties.
+**Why `propertiesEncoding=ISO-8859-1`?** The example reads the file with `java.util.Properties.load(InputStream)`, which by specification uses ISO-8859-1. All values in the sample file are ASCII, so there are no encoding issues. With `ResourceBundle` in Java 9+ or other UTF-8 text readers, encoding rules may differ; do not copy one encoding configuration across every project without considering how the program reads properties.
 
-**Vì sao delimiter chỉ là `@`?** Ví dụ chỉ cần `@project.name@` và `@project.version@`. Tắt default delimiters tránh vô tình xử lý `${...}` vốn có thể thuộc syntax của application framework. Đây là giảm rủi ro substitution, **không phải cơ chế ngăn tiết lộ secret nếu nội dung đã chứa secret**.
+**Why use only `@` as the delimiter?** The example only needs `@project.name@` and `@project.version@`. Disabling default delimiters avoids accidentally processing `${...}` intended for an application framework. This reduces substitution risk; it **is not a mechanism to prevent secret leaks if the content already holds secrets**.
 
-## 7. Tệp properties được phép filter và kết quả chính xác
+## 7. Filterable properties file and exact result
 
-Tạo **src/main/resources-filtered/config/app.properties**:
+Create **src/main/resources-filtered/config/app.properties**:
 
 ~~~properties
 app.name=@project.name@
@@ -286,13 +286,13 @@ app.version=@project.version@
 app.kind=public-metadata
 ~~~
 
-Sau khi Maven chạy `process-resources`, file được tạo tại:
+After Maven runs `process-resources`, the file is created at:
 
 ~~~text
 target/classes/config/app.properties
 ~~~
 
-với nội dung dự kiến:
+with the expected content:
 
 ~~~properties
 app.name=Resource Guard Demo
@@ -300,13 +300,13 @@ app.version=1.0.0
 app.kind=public-metadata
 ~~~
 
-Các giá trị đều **không nhạy cảm**. Chúng nên là những thông tin mà bạn hoàn toàn chấp nhận cho người tải JAR xem được. `project.name` và `project.version` xuất phát từ POM.
+All values are **non-sensitive**. They should be information you are completely comfortable letting anyone who downloads the JAR inspect. `project.name` and `project.version` come from the POM.
 
-Lưu ý `@project.name@` chỉ được thay khi **resource entry thật sự có `filtering=true`** và delimiter `@` được hỗ trợ/cấu hình. Nếu file vẫn chứa nguyên token sau build, cần kiểm tra `resources` entries, profile, plugin version và đường dẫn file đầu vào/đầu ra.
+Note that `@project.name@` is replaced only when **the resource entry actually has `filtering=true`** and the `@` delimiter is supported/configured. If the file still contains the raw token after building, check the `resources` entries, profiles, plugin version, and input/output paths.
 
-## 8. Chương trình Java 17 đọc resource sau filtering
+## 8. Java 17 program reading the filtered resource
 
-Tạo **src/main/java/vn/example/resources/ResourceCheck.java**:
+Create **src/main/java/vn/example/resources/ResourceCheck.java**:
 
 ~~~java
 package vn.example.resources;
@@ -342,11 +342,11 @@ public final class ResourceCheck {
 }
 ~~~
 
-Chương trình đọc **chỉ metadata công khai** bằng classloader; không cần kết nối network hoặc secret. File `.properties` nằm tại `/config/app.properties` trên classpath sau `process-resources`.
+The program reads **only public metadata** via the classloader; it requires no network connection or secrets. The `.properties` file resides at `/config/app.properties` on the classpath after `process-resources`.
 
-### Test tự động cho nội dung được phép
+### Automated test for allowed content
 
-Tạo **src/test/java/vn/example/resources/ResourceCheckTest.java**:
+Create **src/test/java/vn/example/resources/ResourceCheckTest.java**:
 
 ~~~java
 package vn.example.resources;
@@ -371,11 +371,11 @@ class ResourceCheckTest {
 }
 ~~~
 
-Test này xác minh **ba key công khai** được lọc đúng, không có key thứ tư trong file mẫu. Nhưng nó **không tự kiểm tra mọi entry trong JAR**, không phát hiện secret nhúng ở một file được allowlist khác, và không thay thế secret scanner của CI. Việc kiểm tra artifact được tách riêng ở mục 11.
+This test verifies that **the three public keys** are filtered correctly and that no fourth key exists in the sample file. However, it **does not automatically inspect every entry in the JAR**, does not detect secrets embedded in another allowlisted file, and does not replace a CI secret scanner. Artifact inspection is handled separately in section 11.
 
-## 9. Build, chạy chương trình và kiểm tra JAR
+## 9. Building, running the program, and inspecting the JAR
 
-Từ thư mục `resource-guard-demo/`:
+From `resource-guard-demo/`:
 
 ~~~bash
 mvn --version
@@ -383,7 +383,7 @@ mvn -B clean verify
 java -cp target/classes vn.example.resources.ResourceCheck
 ~~~
 
-Khi Maven/JDK/repository hợp lệ và đã tạo file theo mục 7–8, **stdout chính xác của riêng lệnh Java cuối** là:
+When Maven/JDK/repositories are valid and you have created the files from sections 7–8, the **exact stdout of the final Java command alone** is:
 
 ~~~text
 App: Resource Guard Demo
@@ -391,36 +391,36 @@ Version: 1.0.0
 Kind: public-metadata
 ~~~
 
-Lệnh `mvn clean verify` tự chạy `process-resources`, compile/test, package và verify theo packaging `jar`; nó **không tự chạy `ResourceCheck.main`**. Chương trình `java -cp ...` mới in ba dòng trên.
+`mvn clean verify` runs `process-resources`, compile/test, package, and verify according to `jar` packaging; it **does not automatically run `ResourceCheck.main`**. The `java -cp ...` command prints the three lines above.
 
-Dùng JDK `jar` để xem entry trong artifact:
+Use the JDK `jar` tool to inspect entries in the artifact:
 
 ~~~bash
 jar tf target/resource-guard-demo-1.0.0.jar
 ~~~
 
-Những entry quan trọng **phải có** gồm:
+Important entries that **must be present** include:
 
 ~~~text
 config/app.properties
 vn/example/resources/ResourceCheck.class
 ~~~
 
-JAR còn có `META-INF` và metadata khác; **không nên so khớp toàn bộ `jar tf` với hai dòng mẫu**. Nếu đã tạo binary fixture hoặc ảnh công khai thì các entry thuộc `assets/public` cũng có thể xuất hiện.
+The JAR also contains `META-INF` and other metadata; **do not compare the entire `jar tf` output against just those two sample lines**. If you have created the binary fixture or public images, entries under `assets/public` will appear as well.
 
-Kiểm tra metadata trong JAR có thể làm bằng công cụ lưu trữ hỗ trợ mở entry text; đừng chỉ nhìn file gốc còn chứa `@project.name@`, vì artifact chứa **bản đã lọc**.
+You can inspect metadata inside the JAR using an archive tool capable of opening text entries; do not look only at the source file that still contains `@project.name@`, because the artifact holds the **filtered copy**.
 
-### Vì sao phải dùng clean trước khi audit?
+### Why run `clean` before auditing?
 
-Nếu build trước từng copy `config/secret.properties` vào `target/classes`, rồi bạn sửa POM để loại file đó mà chạy `mvn package` **không qua clean**, file cũ có thể còn nằm trong staging và JAR mới vẫn chứa nó. Chạy **`mvn clean verify` trước khi kiểm tra** giúp loại bỏ hầu hết stale outputs trong `target`.
+If an earlier build copied `config/secret.properties` into `target/classes`, and you then edit the POM to exclude that file and run `mvn package` **without `clean`**, the stale file can remain in staging and the new JAR will still include it. Running **`mvn clean verify` before inspecting** eliminates most stale outputs under `target`.
 
-**Không kết luận an toàn chỉ vì đã thêm exclude vào POM mà chưa build sạch và kiểm tra artifact thật.**
+**Do not conclude it is safe simply because you added an `exclude` to the POM without running a clean build and inspecting the actual artifact.**
 
-## 10. Thí nghiệm tệp nhị phân: tạo bytes và chứng minh không bị đổi
+## 10. Binary file experiment: generating bytes and proving they are unchanged
 
-Binary có thể là ảnh, font, file nén, PDF hoặc một blob do hệ thống tạo. Để kiểm tra byte-for-byte mà không cần tải ảnh hoặc copy secret, ta tạo một **fixture `.bin` giả hoàn toàn công khai**.
+Binaries can be images, fonts, archives, PDFs, or system-generated blobs. To verify byte-for-byte integrity without downloading images or copying secrets, we create a **completely public dummy `.bin` fixture**.
 
-Tạo **tools/CreateFixture.java** (độc lập, không nằm trong `src/main/java`):
+Create **tools/CreateFixture.java** (standalone, outside `src/main/java`):
 
 ~~~java
 import java.nio.file.Files;
@@ -439,26 +439,26 @@ public final class CreateFixture {
 }
 ~~~
 
-Với JDK 17, có thể chạy Java ở chế độ **single-file source**:
+With JDK 17, you can run Java in **single-file source** mode:
 
 ~~~bash
 java tools/CreateFixture.java
 mvn -B clean verify
 ~~~
 
-**Stdout chính xác của lệnh Java đầu tiên:**
+**Exact stdout of the first Java command:**
 
 ~~~text
 Binary fixture ready: 8 bytes
 ~~~
 
-Vì POM có `<include>assets/public/fixture.bin</include>` trong **resource không filter**, Maven copy nguyên byte sang:
+Because the POM has `<include>assets/public/fixture.bin</include>` in an **unfiltered resource**, Maven copies it byte-for-byte to:
 
 ~~~text
 target/classes/assets/public/fixture.bin
 ~~~
 
-và đưa nó vào JAR. Có thể so sánh hash SHA-256 giữa file nguồn và file staging:
+and places it into the JAR. You can compare the SHA-256 hashes between the source file and the staging file:
 
 **Linux/macOS:**
 
@@ -474,15 +474,15 @@ Get-FileHash src\main\resources\assets\public\fixture.bin -Algorithm SHA256
 Get-FileHash target\classes\assets\public\fixture.bin -Algorithm SHA256
 ~~~
 
-**Hai giá trị hash phải giống nhau** nếu copy không làm thay bytes. Bản thân các giá trị hash cụ thể được tính từ file thật; không tự bịa một checksum rồi yêu cầu người đọc đối chiếu.
+**The two hashes must match** if copying did not alter bytes. The specific hash values are computed from the actual files; never fabricate a checksum and ask readers to match it.
 
-Một tệp `.bin` của ứng dụng thật **chỉ được đóng gói khi đã xác nhận nó công khai**. Keystore, private key hay database backup không được đưa vào `assets/public` chỉ vì chúng là binary.
+A real application `.bin` file **must only be packaged once confirmed to be public**. Keystores, private keys, or database backups must not be placed into `assets/public` just because they are binaries.
 
-## 11. Audit JAR sau package bằng một chương trình Java nhỏ
+## 11. Auditing the JAR after packaging with a small Java program
 
-Cần kiểm tra **artifact cuối cùng**, vì một file có thể lọt vào `target/classes` từ plugin execution khác, generated resources, parent profile hoặc thao tác CI. Công cụ dưới đây **chỉ kiểm tra các tên entry đáng ngờ và sự hiện diện của metadata**, không giả vờ là secret scanner hoàn chỉnh.
+You must inspect the **final artifact**, because files can enter `target/classes` from other plugin executions, generated resources, parent profiles, or CI steps. The tool below **checks only for suspicious entry names and the presence of metadata**; it does not pretend to be a complete secret scanner.
 
-Tạo **tools/ArtifactAudit.java** (single-file source, không được Maven đóng vào JAR chính):
+Create **tools/ArtifactAudit.java** (single-file source, not packaged by Maven into the main JAR):
 
 ~~~java
 import java.nio.file.Files;
@@ -547,27 +547,27 @@ public final class ArtifactAudit {
 }
 ~~~
 
-Sau `mvn -B clean package`, chạy:
+After `mvn -B clean package`, run:
 
 ~~~bash
 java tools/ArtifactAudit.java target/resource-guard-demo-1.0.0.jar
 ~~~
 
-Nếu có `config/app.properties`, không có entry trùng tên nhạy cảm bị liệt kê và fixture được copy nguyên byte (nếu có), **stdout chính xác**:
+If `config/app.properties` is present, no entries match the listed sensitive name patterns, and the fixture was copied byte-for-byte (if present), **exact stdout**:
 
 ~~~text
 Artifact audit OK
 ~~~
 
-Nếu tên entry đáng ngờ xuất hiện hoặc fixture bị thiếu/đổi bytes, chương trình ném exception và Java process kết thúc bằng mã lỗi, nên CI có thể xem bước audit là thất bại.
+If a suspicious entry name appears or the fixture is missing/modified, the program throws an exception and the Java process exits with a non-zero code, allowing CI to fail the audit step.
 
-**Giới hạn rất quan trọng:** một secret có thể nằm trong `config/app.properties`, một tệp `public.json` hay metadata của ảnh nhưng **tên entry không đáng ngờ**. Công cụ chỉ là ví dụ kiểm tra tên và binary bytes, **không thay thế scanning nội dung, kiểm soát quyền và review dữ liệu đầu vào**.
+**A very important limitation:** a secret could sit inside `config/app.properties`, a `public.json` file, or image metadata **without a suspicious entry name**. This tool is only an example checking filenames and binary bytes; **it does not replace content scanning, access controls, and input data review**.
 
-Không nên in toàn bộ nội dung entry chứa secret ra CI log khi audit thất bại; tên file đôi khi cũng nhạy cảm, nên chính sách thực tế cần quyết định mức thông tin được báo cáo.
+Do not print the full content of an entry containing a secret to CI logs when an audit fails; even filenames can sometimes be sensitive, so real policies should govern what gets reported.
 
-## 12. Cách cấu hình sai: filtering cả thư mục resources
+## 12. Misconfiguration: filtering the entire `resources` directory
 
-Một anti-pattern thường gặp:
+A common anti-pattern:
 
 ~~~xml
 <build>
@@ -580,14 +580,14 @@ Một anti-pattern thường gặp:
 </build>
 ~~~
 
-Đây là **đoạn POM minh họa, không dùng thay POM an toàn ở mục 6**. Nó có thể đưa mọi file nguồn trong thư mục vào `target/classes` và cố filter các file không thuộc danh sách binary extensions được tự bỏ qua. Nếu thư mục có `backup.zip`, `report.pdf`, `credentials.json`, `.env`, có hai vấn đề:
+This is an **illustrative POM snippet; do not use it in place of the safe POM in section 6**. It can put every source file in the directory into `target/classes` and attempt to filter files not on the automatically skipped binary extensions list. If the directory contains `backup.zip`, `report.pdf`, `credentials.json`, and `.env`, there are two problems:
 
-- File binary không nằm trong danh sách ngoại lệ có thể bị biến đổi hoặc lọc sai.
-- File bí mật có thể được copy/đóng gói dù không bị filter.
+- Binary files outside the exception list can be altered or mis-filtered.
+- Secret files can be copied/packaged even if not filtered.
 
-Thêm `nonFilteredFileExtensions` có thể giải quyết một phần **rủi ro binary**, nhưng **không giải quyết rủi ro secret inclusion**.
+Adding `nonFilteredFileExtensions` partially addresses the **binary risk**, but **does not solve the secret inclusion risk**.
 
-### Sai lầm “tắt filtering là đã an toàn”
+### The fallacy: "turning off filtering makes it safe"
 
 ~~~xml
 <resource>
@@ -596,22 +596,22 @@ Thêm `nonFilteredFileExtensions` có thể giải quyết một phần **rủi 
 </resource>
 ~~~
 
-Cấu hình copy rộng như trên giữ nguyên bytes, nhưng nếu nguồn chứa secret, secret được copy nguyên trạng. **Đây là lỗi phân phối dữ liệu**, không phải lỗi encoding.
+A broad copy configuration like this preserves bytes, so if the source contains a secret, the secret is copied verbatim. **This is a data distribution mistake**, not an encoding bug.
 
-### Sai lầm “chặn ở JAR Plugin là đủ”
+### The fallacy: "blocking in the JAR Plugin is enough"
 
-Nếu resource secret đã vào `target/classes`, JAR Plugin có thể loại một số file khỏi JAR, nhưng secret vẫn có thể bị lộ qua:
+If a secret resource has already entered `target/classes`, the JAR Plugin might omit certain files from the JAR, yet the secret can still leak via:
 
-- `target/classes` bị upload thành CI artifact.
-- Dockerfile `COPY target/ ...` hoặc Assembly/ZIP đóng gói rộng.
-- Một plugin khác đóng WAR hoặc shaded JAR từ output.
-- Log build, report, bộ nhớ cache hoặc file backup.
+- `target/classes` uploaded as a CI artifact.
+- Dockerfile `COPY target/ ...` or broad Assembly/ZIP packaging.
+- Another plugin building a WAR or shaded JAR from the output.
+- Build logs, reports, caches, or backup files.
 
-Tốt nhất là **không đưa secret vào inputs mà Maven có thể copy**. JAR exclusion là phòng tuyến cuối, không phải lớp bảo vệ duy nhất.
+It is best to **keep secrets out of inputs that Maven can copy**. JAR exclusion is a last line of defense, not the sole protective layer.
 
-## 13. nonFilteredFileExtensions: hữu ích nhưng phạm vi hẹp
+## 13. `nonFilteredFileExtensions`: useful but narrow in scope
 
-Khi có lý do kỹ thuật phải để cả text và binary trong một resource set có filtering, Maven Resources Plugin cho phép chỉ định **thêm** extension không áp dụng filtering:
+When technical reasons require keeping both text and binaries in one filtered resource set, the Maven Resources Plugin lets you specify **additional** extensions to skip filtering:
 
 ~~~xml
 <plugin>
@@ -627,209 +627,209 @@ Khi có lý do kỹ thuật phải để cả text và binary trong một resour
 </plugin>
 ~~~
 
-Đây là **đoạn plugin**, cần đặt trong `build/plugins` của POM thực. Maven Resources Plugin đã bỏ qua binary filtering mặc định cho `jpg`, `jpeg`, `gif`, `bmp`, `png` trong các bản được tài liệu hóa; đoạn này **bổ sung** `pdf`, `bin`.
+This is a **plugin snippet** to place in `build/plugins` of a real POM. The Maven Resources Plugin already skips binary filtering by default for `jpg`, `jpeg`, `gif`, `bmp`, and `png` in documented versions; this snippet **adds** `pdf` and `bin`.
 
-Hãy hiểu ba giới hạn:
+Understand three limitations:
 
-1. **Danh sách dựa trên extension.** Nếu file binary có extension không đúng hoặc file text lại có extension `bin`, hành vi có thể không như mục đích.
-2. **Chỉ bỏ qua filtering.** Một tệp `.pdf` được chọn để copy vẫn có thể nằm trong artifact; nếu PDF chứa dữ liệu nhạy cảm thì vẫn nguy hiểm.
-3. **Không thay thế resource separation.** Trong dự án có thể quản lý được cấu trúc, dùng filtered resource directory riêng và unfiltered resource set riêng giúp review dễ hơn.
+1. **The list is extension-based.** If a binary file has a non-standard extension or a text file uses `.bin`, behavior may not match intent.
+2. **It only skips filtering.** A `.pdf` selected for copying still enters the artifact; if the PDF holds sensitive data, it remains dangerous.
+3. **It does not replace resource separation.** In projects with manageable structure, using a dedicated filtered resource directory and a separate unfiltered resource set makes reviews much easier.
 
-Khi format binary có tính bảo mật như `.p12`/`.jks`, **đừng dùng `nonFilteredFileExtensions` để “hợp thức hóa” việc đóng gói**. Cần giữ những file này ngoài artifact nếu chúng chứa khóa/bí mật.
+For security-sensitive binary formats like `.p12`/`.jks`, **do not use `nonFilteredFileExtensions` to "legitimize" packaging them**. Keep such files out of artifacts if they contain keys/secrets.
 
-## 14. Encoding `.properties` và delimiter có thể gây lỗi tinh vi
+## 14. `.properties` encoding and delimiters can cause subtle errors
 
 ### Encoding
 
-Maven Resources Plugin dùng `encoding` để đọc/ghi resource được filter, thường mặc định từ `project.build.sourceEncoding`. Với Java Properties, cách đọc khác nhau:
+The Maven Resources Plugin uses `encoding` to read/write filtered resources, usually defaulting from `project.build.sourceEncoding`. For Java Properties, loading behavior varies:
 
-- `Properties.load(InputStream)` sử dụng **ISO-8859-1** theo đặc tả, ký tự ngoài dải thường được escape bằng `\uXXXX`.
-- `Properties.load(Reader)` sử dụng encoding của Reader mà ứng dụng chọn.
-- `ResourceBundle` ở Java 9+ có hành vi encoding khác so với Java 8; nên tham khảo tài liệu JDK theo runtime đích.
+- `Properties.load(InputStream)` uses **ISO-8859-1** by specification, with out-of-range characters typically escaped as `\uXXXX`.
+- `Properties.load(Reader)` uses the encoding of the `Reader` chosen by the application.
+- `ResourceBundle` in Java 9+ behaves differently regarding encoding than in Java 8; consult the JDK documentation for your target runtime.
 
-Ví dụ mục 6 đặt `propertiesEncoding=ISO-8859-1` và file toàn ASCII, nên tránh rủi ro giải mã sai. Nếu hệ thống cần text tiếng Việt trong properties, hãy **thiết kế encoding và cách đọc rõ ràng**, không tự đổi tất cả sang UTF-8 khi code vẫn dùng `Properties.load(InputStream)` cho bytes UTF-8.
+Section 6's example sets `propertiesEncoding=ISO-8859-1` with ASCII-only files, avoiding decoding errors. If the system needs Vietnamese text in properties, **design the encoding and reader intentionally**, rather than switching everything to UTF-8 while code still uses `Properties.load(InputStream)` on UTF-8 bytes.
 
-### Delimiter
+### Delimiters
 
-Resources Plugin có thể sử dụng delimiter dạng `${...}` và `@...@`. Nếu một file chứa placeholder của Spring hoặc framework khác, filter quá rộng có thể thay nhầm biểu thức.
+The Resources Plugin can use `${...}` and `@...@` delimiters. If a file contains placeholders for Spring or another framework, overly broad filtering can accidentally replace them.
 
-Ví dụ một cấu hình ứng dụng chứa placeholder runtime:
+For example, an application config containing a runtime placeholder:
 
 ~~~properties
 service.url=${SERVICE_URL}
 ~~~
 
-Nếu Maven filtering cùng nhận `${...}`, placeholder có thể bị thay thành một property tại build time hoặc giữ nguyên tùy cấu hình/giá trị. **Đừng phụ thuộc vào kết quả ngẫu nhiên đó.** Khi cần chỉ thay metadata Maven, dùng delimiter riêng (ví dụ `@project.version@`) và `useDefaultDelimiters=false` như POM mẫu.
+If Maven filtering also matches `${...}`, the placeholder could be replaced with a build-time property or left alone depending on configuration/values. **Do not rely on chance.** When you only want to replace Maven metadata, use a dedicated delimiter (such as `@project.version@`) and `useDefaultDelimiters=false` as in the sample POM.
 
-**Không dùng delimiter để đưa token thật vào JAR.** Một người có thể mở JAR và đọc file resources. Nếu secret được cung cấp qua `-Dsecret=...`, filter vẫn có thể nhúng giá trị vào artifact và lộ qua command line/log/cache. Hãy để credential được cung cấp tại **runtime** hoặc qua hạ tầng secret tương ứng.
+**Do not use delimiters to inject real tokens into a JAR.** Anyone can open a JAR and read resource files. Even if a secret is supplied via `-Dsecret=...`, filtering embeds it into the artifact and exposes it via command lines, logs, and caches. Supply credentials at **runtime** or through proper secret infrastructure.
 
-## 15. Git ignore, Maven excludes và secret scanner giải quyết các tầng khác nhau
+## 15. `.gitignore`, Maven excludes, and secret scanners solve different layers
 
-| Biện pháp | Bảo vệ điều gì? | Không bảo vệ điều gì? |
+| Measure | What does it protect? | What does it NOT protect? |
 | --- | --- | --- |
-| **`.gitignore`** | Tránh Git theo dõi file chưa được track và đúng pattern. | Không cấm Maven đọc file, không tự bỏ file đã track, không xóa file khỏi JAR. |
-| **Maven resource allowlist** | Giới hạn file được copy vào `target/classes` bởi resource entries đã cấu hình. | Không quét nội dung file được phép; không quản lý plugin khác hoặc Docker. |
-| **`<filtering>false>`** | Không biến đổi bytes file đã được chọn. | Không ngăn file được đóng gói. |
-| **`nonFilteredFileExtensions`** | Bỏ lọc các extension tương ứng khi resource filtering hoạt động. | Không loại file khỏi artifact, không ngăn secret lộ. |
-| **JAR Plugin `<excludes>`** | Loại các path từ classesDirectory khỏi JAR do goal này tạo. | Không xóa file ở source/target/classes, không tự bảo vệ WAR/Docker/ZIP. |
-| **Secret scanner** | Có thể phát hiện nhiều mẫu token/private key trong nội dung/code/artifact. | Không chắc phát hiện mọi loại bí mật, dữ liệu nhị phân mã hóa, bí mật chưa có pattern. |
-| **Artifact inspection** | Xác nhận file/path/bytes cuối đã đóng gói. | Không tự chứng minh không có bất kỳ secret nào nếu chỉ kiểm tên/kiểu file. |
-| **Secret manager/runtime injection** | Giảm nhu cầu nhúng secrets vào source/build output. | Vẫn cần bảo vệ log, access policy, lifecycle và memory của runtime. |
+| **`.gitignore`** | Prevents Git from tracking untracked files matching patterns. | Does not stop Maven from reading files, does not untrack already-tracked files, and does not remove files from JARs. |
+| **Maven resource allowlist** | Limits which files are copied to `target/classes` by configured resource entries. | Does not scan allowed files' contents; does not govern other plugins or Docker. |
+| **`<filtering>false>`** | Prevents altering bytes of selected files. | Does not prevent files from being packaged. |
+| **`nonFilteredFileExtensions`** | Skips filtering for specified extensions when filtering runs. | Does not exclude files from the artifact, does not prevent secret leaks. |
+| **JAR Plugin `<excludes>`** | Removes matching paths from `classesDirectory` when that goal builds the JAR. | Does not delete files from source or `target/classes`, does not automatically protect WAR/Docker/ZIP. |
+| **Secret scanner** | Can detect many token/private key patterns in content/code/artifacts. | Cannot guarantee catching every secret, encrypted binary data, or unfamiliar patterns. |
+| **Artifact inspection** | Confirms final packaged files, paths, and bytes. | Does not prove absence of secrets if checking only filenames/types. |
+| **Secret manager/runtime injection** | Reduces the need to embed secrets in source or build output. | Still requires protecting logs, access policies, lifecycle, and runtime memory. |
 
-**Lưu ý `.gitignore`:** file đã được Git track sẽ không biến mất khỏi lịch sử hoặc index chỉ vì bạn thêm pattern ignore. Nếu secret đã từng commit hay publish vào artifact, xử lý như một sự cố: **thu hồi/rotate credential**, giới hạn truy cập, xử lý bản phát hành và lịch sử theo quy trình an ninh; chỉ xóa file khỏi commit mới là không đủ.
+**Note on `.gitignore`:** files already tracked by Git do not disappear from history or the index just because you add an ignore pattern. If a secret was ever committed or published in an artifact, treat it as an incident: **revoke/rotate credentials**, restrict access, and address published releases and history per security procedures; merely deleting the file in a new commit is insufficient.
 
-**Tránh test bằng một secret thật:** dùng fixture giả hoặc token giả rõ ràng, vì ngay cả các bài test “để xem nó có lọt vào JAR không” cũng có thể tạo log, cache hoặc artifact chứa secret.
+**Avoid testing with a real secret:** use dummy fixtures or clearly fake tokens, because even tests "to see if it leaks into the JAR" can leave logs, caches, or artifacts containing the secret.
 
-## 16. Maven test resources, generated resources, profiles và multi-module
+## 16. Maven test resources, generated resources, profiles, and multi-module builds
 
-### Test resources cũng cần quy tắc
+### Test resources also need rules
 
-Mặc định Maven có vùng `src/test/resources` và `target/test-classes`; đây là vùng tài nguyên cho test. Nó không tự tạo artifact chính, nhưng các profile/custom packaging/CI upload có thể thay đổi điều đó. Test fixtures cần là **dữ liệu giả không nhạy cảm**. Nếu test cần key hoặc connection credential, dùng test secret store và môi trường tách biệt, không commit/đóng gói khóa thật.
+By default, Maven uses `src/test/resources` and `target/test-classes` for tests. They do not automatically go into the main artifact, but profiles, custom packaging, or CI uploads can change that. Test fixtures should contain **non-sensitive dummy data**. If tests need real keys or connection credentials, use a test secret store and isolated environment rather than committing or packaging real keys.
 
-### Generated resources có thể lọt qua allowlist sai
+### Generated resources can bypass an incorrect allowlist
 
-Các plugin như code generator, templating plugin, AntRun hoặc custom execution có thể sinh resource vào một thư mục được chọn rồi Maven copy/đóng gói. Nếu sinh ra file chứa secret vào `target/generated-resources` rồi cấu hình build thêm thư mục đó dưới `<resources>`, file có thể lọt vào output.
+Plugins such as code generators, templating plugins, AntRun, or custom executions can generate resources into a directory that Maven then copies and packages. If a file containing secrets is generated into `target/generated-resources` and the build adds that directory under `<resources>`, the file can end up in the output.
 
-**Tư duy an toàn không dừng ở `src/main/resources`.** Cần kiểm kê mọi resource directory có trong **effective POM**, mọi plugin execution tạo/copy file và mọi phần của pipeline chịu trách nhiệm phát hành.
+**Security thinking cannot stop at `src/main/resources`.** Inventory every resource directory in the **effective POM**, every plugin execution that creates/copies files, and every pipeline stage responsible for publishing.
 
-### Profiles có thể làm cấu hình khác nhau
+### Profiles can change configuration
 
-Một profile `dev` có thể thêm filtered resources hoặc file config; profile `prod` có thể khác. Nếu CI chạy `-Pprod`, kiểm tra effective POM và artifact của **profile đó**; audit ở build mặc định không chứng minh profile khác an toàn.
+A `dev` profile might add filtered resources or config files; a `prod` profile might differ. If CI runs `-Pprod`, inspect the effective POM and artifact of **that profile**; auditing the default build does not prove other profiles are safe.
 
-Tránh một profile có tên hấp dẫn như `release` nhưng âm thầm thêm `<resource>` trỏ tới thư mục chứa secret. Nếu thực sự cần cấu hình theo môi trường, để resource public được đóng gói giống nhau, còn secrets cấp ở runtime.
+Avoid an attractive profile named `release` that silently adds a `<resource>` pointing to a directory of secrets. If environment-specific configuration is needed, package identical public resources and inject secrets at runtime.
 
-### Multi-module
+### Multi-module builds
 
-Mỗi module có thể có resource set và packaging khác nhau (`jar`, `war`, `pom`). Parent có thể quản lý plugin version và cấu hình, child có thể ghi đè/hợp nhất resources. Khi audit, phải kiểm tra **artifact của từng module** mà tổ chức phát hành, không chỉ JAR ở parent/root.
+Each module can have different resource sets and packaging (`jar`, `war`, `pom`). A parent can manage plugin versions and config, while children override or merge resources. When auditing, inspect the **artifact of every module** your organization releases, not just a parent or root JAR.
 
-Một module chứa binary public và module khác chứa resource sinh mã không nên tự chia sẻ toàn bộ resource directory bằng đường dẫn tương đối trỏ rộng; nó làm khó kiểm toán và có thể mang dữ liệu không dự kiến.
+A module holding public binaries and another holding generated resources should not share entire resource directories via broad relative paths; that complicates auditing and can pull in unexpected data.
 
-## 17. JAR, WAR, Shade, Assembly, Docker và CI artifacts
+## 17. JAR, WAR, Shade, Assembly, Docker, and CI artifacts
 
-Một ứng dụng Java có thể phát hành nhiều loại output:
+A Java application can produce several output formats:
 
-- **JAR thông thường:** JAR Plugin thường lấy compiled classes và resource từ `target/classes`.
-- **WAR:** Web resources có thể đến từ `src/main/webapp`, `WEB-INF/classes` và dependency JARs; cần kiểm tra thêm web resources và cấu hình WAR Plugin.
-- **Shade/Assembly:** Có thể gộp dependency resources, license files, service descriptors hoặc copy cả thư mục ngoài nguồn chính. Exclude của Resources Plugin **không tự quản lý tất cả đầu vào của Shade/Assembly**.
-- **Docker/OCI image:** Dockerfile có thể `COPY .` hoặc `COPY target/` làm lọt file mà JAR đã loại; `.dockerignore`, multi-stage builds và image inspection có vai trò riêng.
-- **CI artifacts/cache:** Pipeline có thể upload `target/`, test reports hoặc workspace snapshot. Bí mật trong những đầu ra này vẫn nguy hiểm dù JAR chính sạch.
-- **Source JAR:** Một số cấu hình Source Plugin đóng gói source và file kèm theo; phải kiểm tra source artifacts riêng.
+- **Standard JAR:** The JAR Plugin usually pulls compiled classes and resources from `target/classes`.
+- **WAR:** Web resources can come from `src/main/webapp`, `WEB-INF/classes`, and dependency JARs; also check web resources and WAR Plugin config.
+- **Shade/Assembly:** Can merge dependency resources, license files, service descriptors, or copy directories outside main sources. Resources Plugin excludes **do not automatically govern all Shade/Assembly inputs**.
+- **Docker/OCI images:** A Dockerfile using `COPY .` or `COPY target/` can include files excluded from the JAR; `.dockerignore`, multi-stage builds, and image inspection each play a role.
+- **CI artifacts/caches:** Pipelines may upload `target/`, test reports, or workspace snapshots. Secrets in these outputs remain dangerous even if the main JAR is clean.
+- **Source JARs:** Some Source Plugin configurations package sources and accompanying files; inspect source artifacts separately.
 
-**Kết luận:** audit artifact phải áp dụng cho **mỗi dạng phân phối** thực tế: JAR/WAR/ZIP/image, test artifacts và file upload CI. Không có một `<exclude>` nào bảo đảm mọi công cụ đóng gói trong toàn bộ pipeline tuân theo cùng bộ lọc.
+**Conclusion:** artifact auditing must cover **every actual distribution format**: JAR/WAR/ZIP/image, test artifacts, and CI uploads. No single `<exclude>` ensures every packaging tool across the entire pipeline honors the same filter.
 
-## 18. Xác minh rằng secret không được lọc vào public config
+## 18. Verifying that secrets are not filtered into public configs
 
-Maven property interpolation có thể lấy giá trị từ POM, user properties, filter files và những nguồn khác. Việc dùng `-Ddb.password=...` rồi filter vào `.properties` là nguy hiểm vì có thể lộ:
+Maven property interpolation can pull values from the POM, user properties, filter files, and other sources. Passing `-Ddb.password=...` and filtering it into `.properties` is dangerous because it can expose:
 
-- Giá trị trong `target/classes/config/...`.
-- Nội dung JAR/WAR/image.
-- Build logs hoặc debug logs.
-- Local/shared caches và artifact repositories sau deploy.
-- Process command line hoặc build metadata.
+- Values inside `target/classes/config/...`.
+- Contents of JAR/WAR/images.
+- Build logs or debug logs.
+- Local/shared caches and artifact repositories after deployment.
+- Process command lines or build metadata.
 
-**Một POM tốt không đặt bí mật thành property để đóng vào bản phát hành.** Trong file public config có thể giữ **tên biến runtime**, nhưng không điền giá trị thật:
+**A good POM never sets secrets as properties to bake into a release.** Public config files may reference **runtime variable names**, without filling in real values:
 
 ~~~properties
 storage.mode=runtime-configured
 storage.endpoint=configure-at-deployment
 ~~~
 
-Đây là text minh họa **không chứa credentials**, không phải cấu hình ứng dụng production hoàn chỉnh. Tên biến môi trường và cơ chế cấp secret cụ thể thuộc ứng dụng/hạ tầng runtime; cần tránh in giá trị khi đọc.
+This is illustrative text **without credentials**, not a complete production application configuration. Specific environment variable names and secret injection mechanisms belong to the runtime application/infrastructure; avoid printing values when reading them.
 
-Nếu một ứng dụng thực sự cần cấu hình riêng theo môi trường, xem xét file config do orchestration mount ngoài artifact, secret manager API, hoặc biến môi trường có chính sách truy cập. Secret có thể vẫn bị lộ qua log và quá nhiều quyền; runtime injection chỉ giảm một nhóm rủi ro, không thay thế quy trình bảo mật.
+If an application truly requires per-environment configuration, consider config files mounted externally by orchestration, a secret manager API, or environment variables with access policies. Secrets can still leak through logs and overly broad permissions; runtime injection mitigates one class of risk and does not replace security practices.
 
-## 19. Các lỗi thường gặp và cách xử lý
+## 19. Common errors and how to handle them
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra/sửa |
+| Symptom | Possible cause | How to check/fix |
 | --- | --- | --- |
-| PDF hoặc tệp `.bin` bị hỏng sau build | Được đưa vào resource set `filtering=true`, extension không được loại trừ. | Tách sang `<filtering>false>`; so sánh hash nguồn và output. |
-| Ảnh vẫn hỏng dù PNG mặc định không filter | File không thực sự là PNG, custom plugin khác sửa file, hoặc lỗi ở bước packaging/runtime. | So bytes ở nguồn, `target/classes` và trong JAR; kiểm tra toàn bộ plugin executions. |
-| `.env` xuất hiện trong `target/classes` | Resources copy rộng hoặc plugin khác copy. | Xem effective resources/executions, thay bằng allowlist, build sạch. |
-| `.env` không có trong Git nhưng có trong JAR | `.gitignore` không điều khiển Maven resource copy. | Xóa/di chuyển khỏi resource inputs; chặn ở allowlist và audit artifact. |
-| Secret không trong JAR nhưng có trong CI artifact | Pipeline upload `target/` hoặc workspace rộng. | Sửa CI upload và kiểm tra mọi artifact/cache liên quan. |
-| Token hiện ngay trong `config/app.properties` | Filter nhận giá trị secret từ POM, filters hay `-D`. | Ngừng nhúng, rotate token nếu đã lộ, cấp tại runtime, quét artifact. |
-| `${VAR}` của framework bị thay sai | Maven lọc trùng delimiter của app. | Dùng delimiter `@` riêng và `useDefaultDelimiters=false`; kiểm tra output. |
-| `@project.version@` còn nguyên sau build | Sai resource directory, file không được filter hoặc delimiter config khác. | Xem effective POM, log Resources Plugin, tệp `target/classes`. |
-| Tiếng Việt trong `.properties` hiển thị sai | Encoding của filter không khớp cách `Properties.load`/ResourceBundle đọc. | Phân biệt `propertiesEncoding`, InputStream vs Reader và Java version. |
-| File bị loại khỏi resource allowlist nhưng còn trong JAR | Output từ build cũ hoặc plugin khác vẫn để file trong staging. | Chạy `mvn clean verify`, kiểm tra nguồn sinh file, `jar tf`. |
-| Test chạy tốt nhưng production không có resource | Resource chỉ nằm trong `testResources` hoặc profile khác. | Kiểm tra `target/classes`, JAR thực tế và classpath runtime. |
-| `java -jar` không chạy được | Không có Main-Class trong manifest, không liên quan resource safety. | Dùng `java -cp ... Main` như ví dụ hoặc cấu hình executable jar phù hợp. |
-| JAR sạch nhưng WAR/Shade/Docker vẫn có bí mật | Mỗi plugin đóng gói có input/rules riêng. | Kiểm tra riêng WAR/Shade/Assembly/image/CI artifacts. |
-| Audit chỉ theo tên file báo an toàn nhưng secret vẫn lọt | Secret ở file công khai có tên không đáng ngờ hoặc metadata nhị phân. | Bổ sung secret scanning theo nội dung và review dữ liệu, không tin chỉ một kiểm tra. |
+| PDF or `.bin` file corrupted after build | Included in a `filtering=true` resource set without excluding the extension. | Move to `<filtering>false>`; compare source and output hashes. |
+| Image still corrupted even though PNG is skipped by default | File is not actually a PNG, another custom plugin modified it, or a packaging/runtime bug occurred. | Compare bytes in source, `target/classes`, and inside the JAR; inspect all plugin executions. |
+| `.env` appears in `target/classes` | Broad resource copy or another plugin copied it. | Inspect effective resources/executions, switch to an allowlist, clean build. |
+| `.env` not in Git, yet present in JAR | `.gitignore` does not control Maven resource copying. | Remove/move out of resource inputs; block via allowlist and audit artifact. |
+| Secret absent from JAR, yet present in CI artifact | Pipeline uploads `target/` or broad workspace. | Fix CI uploads and inspect all related artifacts/caches. |
+| Token appears inside `config/app.properties` | Filter pulled secret value from POM, filters, or `-D`. | Stop embedding, rotate token if exposed, inject at runtime, scan artifacts. |
+| Framework `${VAR}` replaced wrongly | Maven filtered using the same delimiter as the app. | Use dedicated `@` delimiter and `useDefaultDelimiters=false`; check output. |
+| `@project.version@` stays literal after build | Wrong resource directory, file unfiltered, or different delimiter config. | Check effective POM, Resources Plugin logs, and `target/classes` files. |
+| Vietnamese text in `.properties` renders incorrectly | Filter encoding mismatches how `Properties.load`/`ResourceBundle` reads it. | Distinguish `propertiesEncoding`, `InputStream` vs. `Reader`, and Java version. |
+| File removed from resource allowlist still appears in JAR | Stale output from an earlier build or another plugin left it in staging. | Run `mvn clean verify`, check what produced the file, run `jar tf`. |
+| Tests pass, yet production lacks resource | Resource exists only in `testResources` or another profile. | Check `target/classes`, actual JAR, and runtime classpath. |
+| `java -jar` fails to run | Missing `Main-Class` in manifest; unrelated to resource safety. | Use `java -cp ... Main` as in the example or configure an executable JAR properly. |
+| JAR is clean, yet WAR/Shade/Docker contains secret | Each packaging plugin has its own inputs/rules. | Inspect WAR/Shade/Assembly/image/CI artifacts separately. |
+| Filename-only audit passes, yet a secret leaks | Secret sits in a public file with an unsuspicious name or binary metadata. | Add content-based secret scanning and data review; do not rely on a single check. |
 
-**Nếu phát hiện credential thật đã nằm trong artifact từng phát hành**, không chỉ “xóa khỏi source rồi build lại”. Cần đánh giá sự cố và **thu hồi/rotate secret**, thu hồi artifact liên quan nếu chính sách/hệ thống hỗ trợ, kiểm soát người đã tải và hạn chế tái phát. Không dán credential vào issue/chat để nhờ chẩn đoán.
+**If a real credential is found inside an already-released artifact**, do not merely "delete it from source and rebuild." Assess the incident, **revoke/rotate the secret**, retract the affected artifact if supported by policy/systems, audit who downloaded it, and prevent recurrence. Never paste credentials into issues or chats for troubleshooting.
 
-## 20. Quy trình CI kiểm soát resource và artifact
+## 20. CI workflow for controlling resources and artifacts
 
-Một pipeline dành cho ví dụ có thể tổ chức:
+A pipeline for this example can be structured as:
 
-1. Xây project từ source đã review.
-2. Dùng JDK/Maven Plugin versions đã chọn và repository đáng tin cậy.
-3. Chạy `mvn clean verify` để giảm nguy cơ stale output.
-4. Chạy **ArtifactAudit.java** cho từng JAR/variant cần phát hành.
-5. Chạy secret scanner phù hợp **trên source và trên artifact đầu ra**; không in giá trị secret lên log.
-6. So sánh hash những binary fixture/asset quan trọng nếu yêu cầu byte-for-byte.
-7. Chỉ publish artifact khi các bước kiểm chứng cần thiết đã pass.
-8. Kiểm tra cả artifact CI, container image và BOM/distribution khi pipeline tạo chúng.
+1. Build the project from reviewed source.
+2. Use pinned JDK/Maven/Plugin versions and trusted repositories.
+3. Run `mvn clean verify` to eliminate stale output risks.
+4. Run **ArtifactAudit.java** on each JAR/variant to be released.
+5. Run an appropriate secret scanner **on both source and output artifacts**; do not print secret values to logs.
+6. Compare hashes of critical binary fixtures/assets if byte-for-byte fidelity is required.
+7. Publish artifacts only after all required checks pass.
+8. Inspect CI artifacts, container images, and BOMs/distributions if the pipeline produces them.
 
-Ví dụ lệnh **Linux/macOS hoặc Windows có JDK 17/Maven trong PATH**:
+Example commands for **Linux/macOS or Windows with JDK 17/Maven on PATH**:
 
 ~~~bash
 mvn -B -ntp clean verify
 java tools/ArtifactAudit.java target/resource-guard-demo-1.0.0.jar
 ~~~
 
-Với Windows PowerShell, cú pháp hai lệnh trên cũng hợp lệ; chỉ cần đảm bảo chạy từ root dự án chứa `pom.xml` và `tools/`.
+On Windows PowerShell, both commands are also valid; just ensure you run from the project root containing `pom.xml` and `tools/`.
 
-**Không cần tạo file secret thật để chứng minh CI đang chặn nó**. Unit test có thể dùng filename giả `.env.example` hoặc fixture chứa chuỗi không nhạy cảm nếu muốn kiểm tra quy tắc. Tuy nhiên JAR audit ở đây cố ý fail khi tên `.env.example` xuất hiện vì coi nhóm `.env.*` là đáng nghi; thay quy tắc audit theo chính sách tổ chức sau khi review.
+**You do not need to create a real secret file to prove CI blocks it.** Unit tests can use a dummy filename `.env.example` or a fixture with non-sensitive text to verify rules. Note that the JAR audit here intentionally fails when `.env.example` appears because it treats `.env.*` as suspicious; adjust audit rules to match organizational policy after review.
 
-Một pipeline chất lượng nên xuất **cảnh báo có thể hành động** (artifact nào vi phạm, giai đoạn nào) nhưng không lộ nội dung credential. Scanner có thể có false positive/false negative, cần cơ chế review và exception có hạn thay vì tắt tất cả.
+A high-quality pipeline should emit **actionable warnings** (which artifact violated, at which stage) without exposing credential contents. Scanners can have false positives/negatives, so establish a review and time-bound exception process rather than disabling checks wholesale.
 
-### CI kiểm tra từng module
+### CI checks per module
 
-Trong reactor đa module, `mvn clean verify` có thể tạo nhiều artifact. Chạy bước kiểm tra tên/bytes trên **từng JAR/WAR được phát hành**; nếu các module khác nhau có định dạng artifact khác, công cụ audit phải hiểu đúng loại artifact đó. **Đừng chỉ kiểm tra JAR ở module demo rồi cho rằng cả repository sạch.**
+In a multi-module reactor, `mvn clean verify` can produce multiple artifacts. Run filename/byte checks on **every released JAR/WAR**; if different modules produce different artifact formats, the audit tool must understand those formats. **Do not inspect only a demo module's JAR and assume the entire repository is clean.**
 
-## 21. Checklist review POM trước release
+## 21. Pre-release POM review checklist
 
-1. **Liệt kê mọi resource directory** ở effective POM, kể cả inherited profiles và generated resources.
-2. **Chỉ bật filtering cho text thật sự cần substitution**; không bật toàn bộ `src/main/resources` nếu chứa binary.
-3. **Dùng allowlist đầu vào** cho những file được phép đưa vào `target/classes`/artifact, ưu tiên tách `resources-filtered`.
-4. **Đặt binary public ở resource set `filtering=false`**; bổ sung `nonFilteredFileExtensions` nếu có trường hợp phải dùng resource set filtered.
-5. **Không để secret thật trong source/resources/test fixtures**; cấp từ runtime secret manager hoặc môi trường đã bảo vệ.
-6. **Kiểm tra encoding** cho `.properties`, XML/JSON/YAML và Java API thực sự đọc chúng.
-7. **Giới hạn delimiter** để tránh thay nhầm placeholder của framework runtime.
-8. **Kiểm tra Maven Resource/JAR/Compiler/Surefire Plugin versions** đã được kiểm chứng; không phụ thuộc ngẫu nhiên default cũ.
-9. **Chạy build sạch**, kiểm tra `target/classes` và mở JAR thật với `jar tf`.
-10. **So sánh bytes binary** ở source, staging, JAR nếu có yêu cầu không biến đổi.
-11. **Quét secret trong nội dung**, không chỉ tên file; quét cả artifact phát hành và CI output.
-12. **Kiểm tra WAR/Assembly/Shade/Docker/source JAR** theo cách đóng gói thực tế.
-13. **Xem lại `.gitignore`** nhưng không coi nó là cơ chế ngăn packaging.
-14. **Không log secret/filter properties** khi chạy Maven với `-X`; kiểm soát người có quyền đọc log và artifact.
-15. **Nếu lỡ phát hành secret**, xử lý rotate/revoke theo quy trình sự cố, không chỉ xóa file ở commit mới.
+1. **List every resource directory** in the effective POM, including inherited profiles and generated resources.
+2. **Enable filtering only for text that genuinely needs substitution**; do not enable it across all of `src/main/resources` if binaries are present.
+3. **Use an input allowlist** for files permitted into `target/classes`/artifacts, preferring a separate `resources-filtered` root.
+4. **Place public binaries in a `filtering=false` resource set**; add `nonFilteredFileExtensions` if a filtered resource set must be used.
+5. **Never keep real secrets in source/resources/test fixtures**; supply them from a runtime secret manager or protected environment.
+6. **Verify encoding** for `.properties`, XML/JSON/YAML, and the Java APIs that read them.
+7. **Restrict delimiters** to avoid replacing runtime framework placeholders.
+8. **Use verified Maven Resource/JAR/Compiler/Surefire Plugin versions**; do not rely arbitrarily on old defaults.
+9. **Run a clean build**, inspect `target/classes`, and open the real JAR with `jar tf`.
+10. **Compare binary bytes** across source, staging, and JAR when immutability is required.
+11. **Scan contents for secrets**, not just filenames; scan both release artifacts and CI outputs.
+12. **Inspect WAR/Assembly/Shade/Docker/source JARs** according to actual packaging methods.
+13. **Review `.gitignore`**, without treating it as a packaging blocker.
+14. **Do not log secrets/filter properties** when running Maven with `-X`; restrict access to logs and artifacts.
+15. **If a secret is accidentally released**, rotate/revoke it per incident response, rather than merely deleting the file in a new commit.
 
-## 22. Bài tập thực hành
+## 22. Hands-on exercises
 
-**Bài 1 — tài nguyên được filter.** Tạo `pom.xml`, `ResourceCheck.java`, `ResourceCheckTest.java` và file `config/app.properties` theo mục 6–8. Chạy `mvn clean verify`, rồi `java -cp target/classes vn.example.resources.ResourceCheck`; đối chiếu chính xác ba dòng stdout.
+**Exercise 1 — filtered resources.** Create `pom.xml`, `ResourceCheck.java`, `ResourceCheckTest.java`, and `config/app.properties` following sections 6–8. Run `mvn clean verify`, then `java -cp target/classes vn.example.resources.ResourceCheck`; match the three exact stdout lines.
 
-**Bài 2 — binary public.** Thêm `tools/CreateFixture.java`, chạy Java để tạo file 8 bytes rồi build lại. So sánh SHA-256 source và `target/classes` trước khi xem JAR. Giải thích vì sao fixture `.bin` cần resource unfiltered.
+**Exercise 2 — public binaries.** Add `tools/CreateFixture.java`, run Java to generate the 8-byte file, then rebuild. Compare the SHA-256 hashes of the source and `target/classes` before inspecting the JAR. Explain why the `.bin` fixture needs an unfiltered resource set.
 
-**Bài 3 — kiểm tra JAR.** Chạy `jar tf target/resource-guard-demo-1.0.0.jar`; tìm `config/app.properties` và class `ResourceCheck`, thêm `assets/public/fixture.bin` nếu đã tạo. Chạy `ArtifactAudit.java` và xác nhận `Artifact audit OK`.
+**Exercise 3 — JAR inspection.** Run `jar tf target/resource-guard-demo-1.0.0.jar`; locate `config/app.properties` and the `ResourceCheck` class, plus `assets/public/fixture.bin` if created. Run `ArtifactAudit.java` and confirm `Artifact audit OK`.
 
-**Bài 4 — so sánh anti-pattern.** Trên nhánh thử nghiệm không có dữ liệu nhạy cảm, thay `resources` bằng một entry copy rộng và filtering true; dùng fixture binary công khai để quan sát nguy cơ đổi byte, nhưng không khẳng định file nào cũng hỏng (một số extension được plugin tự bảo vệ).
+**Exercise 4 — comparing the anti-pattern.** On an experimental branch with no sensitive data, replace `resources` with a single broad copy entry and `filtering=true`; use the public binary fixture to observe the risk of byte alteration, without claiming every file corrupts (some extensions are protected by the plugin).
 
-**Bài 5 — audit secret giả.** Tạo một tệp có tên `.env` với nội dung *hoàn toàn giả và không nhạy cảm* trong môi trường thử nghiệm, kiểm tra vì sao allowlist không copy nó. Không làm trên repo hoặc cache production có credentials thật.
+**Exercise 5 — dummy secret audit.** Create a file named `.env` with *completely fake, non-sensitive* content in a test environment and verify why the allowlist does not copy it. Do not do this in a repo or production cache containing real credentials.
 
-**Bài 6 — profiles/packaging.** Xem effective POM trong một dự án có profile release, phát hiện mọi source directory được copy và so sánh artifact thật với default build. Tìm mọi điểm có thể copy thêm resource vào `target/classes` hoặc image.
+**Exercise 6 — profiles/packaging.** Inspect the effective POM of a project with a release profile, identify every copied source directory, and compare the real artifact against the default build. Find every point that could copy extra resources into `target/classes` or an image.
 
-**Bài 7 — quyết định thiết kế.** Cho bốn file: `config/app.properties` chứa tên ứng dụng công khai; `assets/logo.png` công khai; `keystore.p12` chứa private key; `report.pdf` là tài liệu mật. Quyết định file nào được filter, file nào được copy nguyên bytes, file nào **không được đóng gói**, rồi giải thích vì sao “binary thì không filter” không đủ là chính sách bảo mật.
+**Exercise 7 — design decision.** Given four files: `config/app.properties` containing a public app name; public `assets/logo.png`; `keystore.p12` containing a private key; and confidential `report.pdf`. Decide which should be filtered, which copied byte-for-byte, and which **must not be packaged**, then explain why "do not filter binaries" is not a complete security policy.
 
-### Tổng kết
+### Summary
 
-**Có hai quyết định độc lập:** *(1) file nào được đưa vào artifact, (2) file nào được xử lý bằng bộ lọc văn bản*. Với Maven, nên **filter đúng những metadata công khai**, **copy binary công khai nguyên bytes**, và **không đưa secret vào đường đi đóng gói**. Dùng allowlist trong `build/resources`, đường dẫn resources tách biệt và kiểm tra bằng build sạch, `jar tf`, hash binary cùng secret scanning thực tế.
+**There are two independent decisions:** *(1) which files enter the artifact, and (2) which files go through text filtering*. With Maven, **filter only public metadata**, **copy public binaries byte-for-byte**, and **keep secrets off packaging paths**. Use allowlists in `build/resources`, separate resource paths, and verify using clean builds, `jar tf`, binary hashes, and real secret scanning.
 
-`nonFilteredFileExtensions` giải quyết nguy cơ **hỏng binary**, không giải quyết nguy cơ **rò rỉ bí mật**. `.gitignore` giúp quản lý Git, không chặn Maven packaging. Và **JAR sạch chưa chắc WAR, Docker hoặc CI artifact sạch**. Cần kiểm tra đúng đầu ra được phát hành.
+`nonFilteredFileExtensions` addresses **binary corruption**, not **secret leakage**. `.gitignore` manages Git, not Maven packaging. And **a clean JAR does not guarantee a clean WAR, Docker image, or CI artifact**. Always inspect the exact outputs being released.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [Apache Maven — Guide to Filtering Resources](https://maven.apache.org/guides/mini/guide-filtering-resources.html)
 - [Apache Maven Resources Plugin — Filtering](https://maven.apache.org/plugins/maven-resources-plugin/examples/filter.html)

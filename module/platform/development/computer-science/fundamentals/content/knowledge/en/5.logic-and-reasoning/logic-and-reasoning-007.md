@@ -1,146 +1,146 @@
-# Suy luận hợp lệ, giả thiết, kết luận và lỗi suy luận thường gặp
+# Valid Inference, Hypotheses, Conclusions, and Common Reasoning Fallacies
 
-“Nếu học viên đã đăng ký và thanh toán thì học viên được truy cập khóa học.” Một người nhìn thấy học viên **đã được truy cập** rồi kết luận người ấy **chắc chắn đã thanh toán**. Kết luận đó nghe có vẻ hợp lý, nhưng có thực sự suy ra từ quy tắc ban đầu? Nếu quản trị viên được cấp quyền theo một cơ chế khác, kết luận sẽ sai.
+"If a student has enrolled and paid, then the student gets access to the course." Someone sees that a student **already has access** and concludes that the person **must have paid**. That conclusion sounds plausible, yet does it actually follow from the original rule? If an administrator is granted access through a different mechanism, the conclusion will be false.
 
-Trong khoa học máy tính, những nhầm lẫn như vậy không chỉ xuất hiện trong tranh luận. Chúng có thể trở thành lỗi trong điều kiện `if`, truy vấn cơ sở dữ liệu, quy tắc phân quyền, thuật toán và cách diễn giải kết quả kiểm thử. Muốn lập luận đáng tin cậy, ta phải tách rõ **giả thiết**, **quy tắc suy diễn**, **kết luận**, đồng thời hiểu chính xác thế nào là **hợp lệ** và tìm được **phản ví dụ** khi suy luận không hợp lệ.
+In computer science, such confusions do not appear only in debates. They can turn into bugs in `if` conditions, database queries, authorization rules, algorithms, and how test results are interpreted. To reason reliably, we must clearly separate **hypotheses**, **inference rules**, and **conclusions**, while understanding precisely what **validity** means and finding a **counterexample** when an inference is invalid.
 
-Bài học thuộc phần **Logic và suy luận** trong nền tảng khoa học máy tính. Nó kết nối tư duy tính toán, logic hình thức, thuật toán, lập trình, cấu trúc dữ liệu, kiểm thử và việc vận hành ứng dụng thực tế.
+This lesson belongs to the **Logic and Reasoning** section of computer science fundamentals. It connects computational thinking, formal logic, algorithms, programming, data structures, testing, and operating real applications.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận biết mệnh đề, giả thiết, kết luận, giả định nền và các phép nối logic.
-2. Phân biệt **lập luận hợp lệ** với **lập luận có tiền đề đúng** và **lập luận vững chắc**.
-3. Áp dụng một số quy tắc suy diễn đúng như *modus ponens*, *modus tollens*, loại trừ trường hợp và suy luận với lượng từ.
-4. Bác bỏ một suy luận bằng **phản ví dụ** hoặc một phép gán giá trị chân lý.
-5. Phát hiện các lỗi thường gặp: khẳng định hệ quả, phủ định tiền đề, nhầm điều kiện cần với đủ, đánh tráo khái niệm, suy rộng vội vàng và nhầm tương quan với nhân quả.
-6. Biến một quy tắc nghiệp vụ thành biểu thức Boolean, kiểm tra bằng bảng chân trị và lập trình, đồng thời biết giới hạn của chứng minh so với hành vi hệ thống thực tế.
+1. Identify propositions, hypotheses, conclusions, background assumptions, and logical connectives.
+2. Distinguish a **valid argument** from an **argument with true premises** and a **sound argument**.
+3. Apply valid inference rules such as *modus ponens*, *modus tollens*, disjunctive syllogism, and quantified reasoning.
+4. Refute an inference using a **counterexample** or a truth-value assignment.
+5. Spot common fallacies: affirming the consequent, denying the antecedent, confusing necessary with sufficient conditions, equivocation, hasty generalization, and confusing correlation with causation.
+6. Translate a business rule into a Boolean expression, verify it via truth tables and code, and recognize the limits of formal proof relative to real system behavior.
 
-## 1. Một lập luận gồm những thành phần nào?
+## 1. What Components Make Up an Argument?
 
-**Lập luận** (*argument*) là việc đưa ra một hoặc nhiều **tiền đề** (*premises*) để hỗ trợ một **kết luận** (*conclusion*). Tiền đề có thể là dữ kiện, định nghĩa, quy tắc hoặc giả định được chấp nhận tạm thời.
+An **argument** presents one or more **premises** to support a **conclusion**. Premises can be facts, definitions, rules, or temporarily accepted assumptions.
 
-Ví dụ:
+Example:
 
-> Tiền đề 1: Nếu hệ thống nhận được mã xác minh hợp lệ thì yêu cầu được đánh dấu đã xác minh.
+> Premise 1: If the system receives a valid verification code, then the request is marked as verified.
 >
-> Tiền đề 2: Yêu cầu X đã nhận được mã xác minh hợp lệ.
+> Premise 2: Request X received a valid verification code.
 >
-> Kết luận: Yêu cầu X được đánh dấu đã xác minh.
+> Conclusion: Request X is marked as verified.
 
-Để kiểm tra suy luận, trước tiên cần hiểu những điều sau:
+To inspect an inference, first understand the following:
 
-| Thành phần | Ý nghĩa | Câu hỏi kiểm tra |
+| Component | Meaning | Verification Question |
 | --- | --- | --- |
-| Mệnh đề | Phát biểu có thể xác định đúng hoặc sai trong một ngữ cảnh rõ ràng | Phát biểu có đủ rõ để đánh giá chân trị không? |
-| Tiền đề | Điều được chấp nhận làm điểm xuất phát của lập luận | Tiền đề đến từ dữ liệu, quy tắc hay giả định? |
-| Giả định nền | Điều được hiểu ngầm, nhưng có thể quyết định kết luận | Có trường hợp ngoại lệ hoặc dữ liệu thiếu không? |
-| Quy tắc suy diễn | Cách chuyển từ các tiền đề thành kết luận | Mẫu suy luận có bảo toàn chân lý không? |
-| Kết luận | Điều người lập luận muốn suy ra | Nó được bảo đảm, chỉ có khả năng, hay chưa được hỗ trợ? |
+| Proposition | A statement determinable as true or false in a clear context | Is the statement clear enough to evaluate truth value? |
+| Premise | Something accepted as a starting point of the argument | Does the premise come from data, a rule, or an assumption? |
+| Background assumption | Something implicitly assumed, yet capable of determining the conclusion | Are there edge cases or missing data? |
+| Inference rule | How premises transition to a conclusion | Does the reasoning pattern preserve truth? |
+| Conclusion | What the reasoner aims to deduce | Is it guaranteed, merely probable, or unsupported? |
 
-Một câu hỏi như “Người dùng đã đăng nhập chưa?” **không** phải mệnh đề khẳng định đúng/sai cho đến khi có thông tin và ngữ cảnh. Câu “Hệ thống nhanh” cũng chưa đủ chính xác nếu không nêu phép đo và ngưỡng. Khi xây dựng đặc tả, ta cần biến phát biểu mơ hồ thành điều kiện có thể đánh giá.
+A question like "Is the user logged in?" is **not** a true/false assertive proposition until information and context are supplied. The sentence "The system is fast" is likewise insufficiently precise without stating a metric and threshold. When writing specifications, turn vague statements into evaluable conditions.
 
-### Mô hình ba bước
+### Three-Step Model
 
 ~~~mermaid
 flowchart LR
-    A["Giả thiết và dữ kiện"] --> B["Quy tắc suy diễn hợp lệ"]
-    B --> C["Kết luận được bảo đảm<br/>nếu tiền đề đúng"]
-    A --> D["Đánh giá nguồn và giả định"]
-    D --> E["Tiền đề thực sự có đúng?<br/>Có thiếu điều kiện?"]
+    A["Hypotheses and facts"] --> B["Valid inference rules"]
+    B --> C["Guaranteed conclusion<br/>if premises are true"]
+    A --> D["Evaluate sources and assumptions"]
+    D --> E["Are premises actually true?<br/>Any missing conditions?"]
 ~~~
 
-Hai nhánh phải được xem xét riêng: **hình thức suy luận** và **độ tin cậy của tiền đề**. Một lập luận có thể đúng về hình thức nhưng dựa trên dữ liệu sai.
+The two branches must be examined separately: **the form of the inference** and **the reliability of the premises**. An argument can be formally valid yet rest on false data.
 
-## 2. Cơ sở logic mệnh đề
+## 2. Foundations of Propositional Logic
 
-Trong **logic mệnh đề** (*propositional logic*), mỗi biến như P, Q, R đại diện cho một mệnh đề có giá trị **Đúng (T)** hoặc **Sai (F)**. Ta dùng các phép nối để tạo biểu thức phức hợp.
+In **propositional logic**, each variable such as P, Q, R represents a proposition taking **True (T)** or **False (F)**. We use connectives to form compound expressions.
 
-| Ký hiệu | Đọc là | Điều kiện đúng |
+| Symbol | Read as | Truth Condition |
 | --- | --- | --- |
-| `¬P` | không P | P sai |
-| `P ∧ Q` | P và Q | cả P, Q đều đúng |
-| `P ∨ Q` | P hoặc Q (bao hàm) | có ít nhất một trong hai đúng |
-| `P → Q` | nếu P thì Q | chỉ sai khi P đúng và Q sai |
-| `P ↔ Q` | P khi và chỉ khi Q | P và Q có cùng giá trị chân lý |
+| `¬P` | not P | P is false |
+| `P ∧ Q` | P and Q | both P and Q are true |
+| `P ∨ Q` | P or Q (inclusive) | at least one of the two is true |
+| `P → Q` | if P then Q | false only when P is true and Q is false |
+| `P ↔ Q` | P if and only if Q | P and Q have the same truth value |
 
-**“Hoặc” trong logic mệnh đề thường là hoặc bao hàm:** P ∨ Q đúng cả khi P và Q cùng đúng. “Chọn đúng một trong hai” là phép hoặc loại trừ (XOR), cần phát biểu riêng.
+**"Or" in propositional logic is normally inclusive:** P ∨ Q is true even when both P and Q are true. "Choose exactly one of the two" is exclusive OR (XOR), which must be stated separately.
 
-### 2.1. Bảng chân trị của phép kéo theo
+### 2.1. Truth Table of Implication
 
-Điểm dễ nhầm nhất là `P → Q`. Trong logic cổ điển, đây là **kéo theo vật chất** (*material implication*):
+The easiest operator to misread is `P → Q`. In classical logic, this is **material implication**:
 
 | P | Q | P → Q |
 | :---: | :---: | :---: |
-| Đúng | Đúng | Đúng |
-| Đúng | Sai | **Sai** |
-| Sai | Đúng | Đúng |
-| Sai | Sai | Đúng |
+| True | True | True |
+| True | False | **False** |
+| False | True | True |
+| False | False | True |
 
-Vì vậy “Nếu P thì Q” **không tự nói** rằng P là nguyên nhân của Q; cũng không khẳng định P đã xảy ra. Nó chỉ cấm trường hợp **P đúng mà Q sai**. Khi P sai, mệnh đề kéo theo được coi là đúng theo định nghĩa bảng chân trị, đôi khi gọi là **đúng một cách rỗng** (*vacuously true*).
+Therefore, "If P then Q" **does not claim** that P causes Q, nor does it assert that P has occurred. It merely forbids the case where **P is true while Q is false**. When P is false, the implication is deemed true by truth-table definition, sometimes called **vacuously true**.
 
-Ví dụ quy tắc: “Nếu sinh viên đã nộp đủ hồ sơ thì yêu cầu được chuyển sang trạng thái xét duyệt.” Một yêu cầu **chưa nộp đủ** không làm quy tắc trên sai, bất kể yêu cầu ấy được xét duyệt bằng một ngoại lệ hay chưa.
+Rule example: "If a student has submitted complete documents, then the request is moved to review status." A request **without complete documents** does not falsify the rule above, regardless of whether that request gets reviewed under an exception or not.
 
-Trong ngôn ngữ tự nhiên, từ “nếu” đôi khi gợi ý quan hệ nhân quả hoặc liên hệ thời gian. Khi chuyển sang logic hình thức, cần chỉ rõ ta đang dùng kéo theo vật chất, quan hệ nhân quả hay một quy tắc vận hành khác.
+In natural language, "if" sometimes implies causality or temporal sequence. When translating into formal logic, state clearly whether we are using material implication, causation, or another operational rule.
 
-### 2.2. Đọc phép phủ định và dấu ngoặc
+### 2.2. Reading Negation and Parentheses
 
-- `¬(P ∧ Q)` tương đương `¬P ∨ ¬Q`.
-- `¬(P ∨ Q)` tương đương `¬P ∧ ¬Q`.
-- `P → Q` tương đương `¬P ∨ Q`.
-- `P ↔ Q` tương đương `(P → Q) ∧ (Q → P)`.
+- `¬(P ∧ Q)` is equivalent to `¬P ∨ ¬Q`.
+- `¬(P ∨ Q)` is equivalent to `¬P ∧ ¬Q`.
+- `P → Q` is equivalent to `¬P ∨ Q`.
+- `P ↔ Q` is equivalent to `(P → Q) ∧ (Q → P)`.
 
-Đây là các **tương đương logic** đúng với mọi phép gán T/F trong logic mệnh đề cổ điển. Dùng ngoặc rõ ràng giúp tránh nhầm phạm vi phủ định: “không phải cả hai cùng đúng” không có nghĩa “cả hai cùng sai”.
+These are **logical equivalences** holding under every T/F assignment in classical propositional logic. Using explicit parentheses avoids misreading the scope of negation: "not both true" does not mean "both false".
 
-## 3. Suy luận hợp lệ khác tiền đề đúng và kết luận đúng
+## 3. Valid Inference Differs from True Premises and True Conclusions
 
-Một lập luận **hợp lệ** (*valid*) khi **không tồn tại** trường hợp mà **tất cả tiền đề đều đúng nhưng kết luận sai**. Đây là một tính chất **về cấu trúc suy diễn**, không phải nhận xét rằng nội dung ngoài đời đã được kiểm tra.
+An argument is **valid** when **there exists no** situation where **all premises are true yet the conclusion is false**. This is a property **of the inference structure**, not a claim that real-world facts have been verified.
 
-Ký hiệu:
+Notation:
 
 ~~~text
 Γ ⊨ C
 
-Nghĩa là: với mọi cách diễn giải làm tất cả tiền đề trong Γ đúng,
-kết luận C cũng đúng.
+Meaning: under every interpretation making all premises in Γ true,
+conclusion C is also true.
 ~~~
 
-Phân biệt ba câu hỏi:
+Distinguish three questions:
 
-1. **Lập luận có hợp lệ không?** Có thể có phản ví dụ làm tiền đề đúng và kết luận sai không?
-2. **Tiền đề có đúng trong thực tế không?** Có bằng chứng, điều kiện, thời điểm và dữ liệu đáng tin không?
-3. **Kết luận có thực sự đúng không?** Có thể xác nhận qua dữ liệu hoặc quan sát độc lập không?
+1. **Is the argument valid?** Can there be a counterexample making the premises true and the conclusion false?
+2. **Are the premises actually true in reality?** Are the evidence, conditions, timing, and data trustworthy?
+3. **Is the conclusion actually true?** Can it be confirmed through data or independent observation?
 
-Nếu **lập luận hợp lệ** và **mọi tiền đề thực sự đúng**, ta có một **lập luận vững chắc** (*sound argument*) trong nghĩa suy diễn: kết luận được bảo đảm đúng.
+If **the argument is valid** and **all premises are actually true**, we have a **sound argument** in the deductive sense: the conclusion is guaranteed to be true.
 
-### Ví dụ: hợp lệ nhưng tiền đề sai
+### Example: Valid Form Yet False Premise
 
 ~~~text
-Tiền đề 1: Mọi máy tính đều không cần điện năng.
-Tiền đề 2: Máy A là một máy tính.
-Kết luận: Máy A không cần điện năng.
+Premise 1: Every computer requires no electricity.
+Premise 2: Machine A is a computer.
+Conclusion: Machine A requires no electricity.
 ~~~
 
-Mẫu suy luận “mọi X có tính chất Y; A là X; vậy A có Y” là **hợp lệ**. Nhưng tiền đề 1 sai đối với máy tính thông thường. Lập luận do đó **không vững chắc**, dù hình thức suy luận không sai.
+The inference pattern "all X have property Y; A is X; therefore A has Y" is **valid**. However, Premise 1 is false for ordinary computers. The argument is therefore **unsound**, even though the inference structure has no flaw.
 
-### Ví dụ: kết luận đúng nhưng suy luận không hợp lệ
+### Example: True Conclusion Yet Invalid Inference
 
 ~~~text
-Tiền đề: Nếu một số chia hết cho 4 thì nó là số chẵn.
-Tiền đề: 6 là số chẵn.
-Kết luận: 6 chia hết cho 4.
+Premise: If a number is divisible by 4, then it is even.
+Premise: 6 is even.
+Conclusion: 6 is divisible by 4.
 ~~~
 
-Ở ví dụ này, kết luận sai. Nhưng ngay cả khi thay 6 bằng 8, khiến kết luận đúng, **mẫu suy luận** vẫn không hợp lệ. Độ đúng ngẫu nhiên của một kết luận không sửa được cấu trúc lập luận.
+In this example, the conclusion is false. Yet even if we replace 6 with 8, making the conclusion true, **the inference pattern** remains invalid. An accidentally true conclusion cannot fix a broken argument structure.
 
-**Quy tắc thực hành:** Khi đánh giá hợp lệ, đừng chỉ hỏi kết luận tình cờ đúng không; hãy hỏi liệu tiền đề **bắt buộc** kết luận phải đúng trong **mọi** trường hợp thỏa tiền đề hay không.
+**Practical rule:** When assessing validity, do not ask only whether the conclusion happens to be true; ask whether the premises **force** the conclusion to be true in **every** case satisfying the premises.
 
-## 4. Những quy tắc suy diễn hợp lệ cơ bản
+## 4. Fundamental Valid Inference Rules
 
-Các quy tắc này là “khối xây dựng” cho chứng minh toán học, suy luận trong mã nguồn và kiểm tra điều kiện nghiệp vụ.
+These rules are the "building blocks" for mathematical proofs, code-level reasoning, and business-condition checks.
 
-### 4.1. Modus ponens: khẳng định tiền đề
+### 4.1. Modus Ponens: Affirming the Antecedent
 
 ~~~text
 P → Q
@@ -149,9 +149,9 @@ P
 Q
 ~~~
 
-Ví dụ: “Nếu giao dịch được xác thực thì hệ thống đánh dấu trạng thái VERIFIED”; giao dịch X đã được xác thực; suy ra trạng thái X là VERIFIED **nếu quy tắc đang áp dụng đúng**.
+Example: "If a transaction is verified, then the system marks its status VERIFIED"; transaction X is verified; deduce X's status is VERIFIED **provided the applied rule holds**.
 
-### 4.2. Modus tollens: phủ định hệ quả
+### 4.2. Modus Tollens: Denying the Consequent
 
 ~~~text
 P → Q
@@ -160,9 +160,9 @@ P → Q
 ¬P
 ~~~
 
-Ví dụ: “Mọi bản ghi đã được xử lý thành công đều có mã kết quả SUCCESS”; bản ghi X **không** có mã SUCCESS; kết luận X **không thuộc nhóm đã được xử lý thành công** theo quy tắc và cách hiểu mã kết quả đã nêu. Cần phân biệt “không có mã” với “chưa kiểm tra mã”; thiếu thông tin chưa chắc là mệnh đề phủ định.
+Example: "Every record processed successfully has result code SUCCESS"; record X **does not** have code SUCCESS; conclude X **does not belong to the successfully processed group** under the stated rule and meaning of result codes. Distinguish "does not have the code" from "has not checked the code yet"; missing information is not automatically a negated proposition.
 
-### 4.3. Tam đoạn luận giả định
+### 4.3. Hypothetical Syllogism
 
 ~~~text
 P → Q
@@ -171,9 +171,9 @@ Q → R
 P → R
 ~~~
 
-Ví dụ: “Nếu nhập dữ liệu đúng định dạng thì bộ giải mã chấp nhận”; “nếu bộ giải mã chấp nhận thì dữ liệu được chuyển sang bước chuẩn hóa”; suy ra điều kiện nhập đúng định dạng **đủ để** dữ liệu được chuyển sang chuẩn hóa, giả sử hai quy tắc có hiệu lực đồng thời.
+Example: "If input data has valid format, then the parser accepts it"; "if the parser accepts it, then the data moves to normalization"; deduce valid input format **suffices for** data moving to normalization, assuming both rules hold simultaneously.
 
-### 4.4. Tam đoạn luận tuyển
+### 4.4. Disjunctive Syllogism
 
 ~~~text
 P ∨ Q
@@ -182,171 +182,171 @@ P ∨ Q
 Q
 ~~~
 
-Quy tắc này vẫn hợp lệ khi ∨ là **hoặc bao hàm**. Ví dụ dịch vụ chạy trên máy A hoặc B; máy A không chạy dịch vụ; vậy dịch vụ chạy trên B — với điều kiện tiền đề “A hoặc B” thực sự đúng.
+This rule remains valid when ∨ is **inclusive OR**. For example, the service runs on machine A or B; machine A is not running the service; thus the service runs on B — provided the premise "A or B" is actually true.
 
-### 4.5. Loại bỏ và giới thiệu phép hội
+### 4.5. Conjunction Elimination and Introduction
 
 ~~~text
-Loại bỏ phép hội:            Giới thiệu phép hội:
+Conjunction elimination:      Conjunction introduction:
 
 P ∧ Q                        P
 ─────                        Q
 P                            ─────
                              P ∧ Q
 
-Tương tự, từ P ∧ Q cũng có thể suy ra Q.
+Similarly, from P ∧ Q one can also infer Q.
 ~~~
 
-Từ `P ∧ Q` ta được phép suy ra riêng P và riêng Q. Ngược lại, nếu đã chứng minh **cả P lẫn Q**, ta được phép kết luận `P ∧ Q`. Không được từ **chỉ P** mà tự suy ra `P ∧ Q`.
+From `P ∧ Q`, we are allowed to infer P alone and Q alone. Conversely, having proven **both P and Q**, we may conclude `P ∧ Q`. One cannot infer `P ∧ Q` from **P alone**.
 
-## 5. Nhận biết suy luận không hợp lệ bằng phản ví dụ
+## 5. Identifying Invalid Inference via Counterexamples
 
-Một lập luận **không hợp lệ** nếu ta dựng được **một** tình huống mà tất cả tiền đề đúng còn kết luận sai. Tình huống này gọi là **phản ví dụ** (*counterexample*), hoặc **phản mô hình** (*countermodel*) trong logic hình thức.
+An argument is **invalid** if we can construct **one** situation where all premises are true while the conclusion is false. This situation is called a **counterexample**, or a **countermodel** in formal logic.
 
-### 5.1. Lỗi khẳng định hệ quả (*affirming the consequent*)
+### 5.1. Affirming the Consequent Fallacy
 
 ~~~text
 P → Q
 Q
 ─────
-P        ← KHÔNG HỢP LỆ
+P        ← INVALID
 ~~~
 
-Ví dụ: “Nếu máy chủ mất điện thì dịch vụ không phản hồi”; “dịch vụ không phản hồi”; kết luận “máy chủ mất điện”. Sai vì dịch vụ có thể không phản hồi do quá tải, lỗi phần mềm hoặc mạng.
+Example: "If the server loses power, then the service stops responding"; "the service is not responding"; conclude "the server lost power". Wrong because the service could be unresponsive due to overload, software bugs, or networking.
 
-**Phản ví dụ logic:** P = Sai (“máy không mất điện”), Q = Đúng (“dịch vụ không phản hồi”). Khi đó P → Q đúng, Q đúng, nhưng P sai.
+**Logical counterexample:** P = False ("server did not lose power"), Q = True ("service is not responding"). Then P → Q is true and Q is true, yet P is false.
 
-### 5.2. Lỗi phủ định tiền đề (*denying the antecedent*)
+### 5.2. Denying the Antecedent Fallacy
 
 ~~~text
 P → Q
 ¬P
 ─────
-¬Q       ← KHÔNG HỢP LỆ
+¬Q       ← INVALID
 ~~~
 
-Ví dụ: “Nếu người dùng là quản trị viên thì được xem báo cáo”; “người X không phải quản trị viên”; kết luận “X không được xem báo cáo”. Sai nếu X có quyền qua vai trò phân tích viên.
+Example: "If the user is an administrator, then they can view the report"; "user X is not an administrator"; conclude "X cannot view the report". Wrong if X has access through an analyst role.
 
-**Phản ví dụ logic:** P = Sai, Q = Đúng. Khi đó P → Q đúng và ¬P đúng, nhưng ¬Q sai.
+**Logical counterexample:** P = False, Q = True. Then P → Q is true and ¬P is true, yet ¬Q is false.
 
-### 5.3. Nhầm phép đảo và phản đảo
+### 5.3. Confusing the Converse and Contrapositive
 
-Từ `P → Q` không thể tự kết luận `Q → P` (mệnh đề **đảo**), nhưng luôn có thể suy ra tương đương logic với `¬Q → ¬P` (mệnh đề **phản đảo**, *contrapositive*).
+From `P → Q`, one cannot automatically conclude `Q → P` (the **converse**), yet one can always infer logical equivalence with `¬Q → ¬P` (the **contrapositive**).
 
-| Phát biểu | Quan hệ với P → Q |
+| Statement | Relation to P → Q |
 | --- | --- |
-| `P → Q` | Mệnh đề ban đầu |
-| `Q → P` | Đảo; **không tự tương đương** |
-| `¬P → ¬Q` | Phủ định điều kiện; **không tự tương đương** |
-| `¬Q → ¬P` | Phản đảo; **luôn tương đương trong logic cổ điển** |
+| `P → Q` | Original proposition |
+| `Q → P` | Converse; **not automatically equivalent** |
+| `¬P → ¬Q` | Inverse; **not automatically equivalent** |
+| `¬Q → ¬P` | Contrapositive; **always equivalent in classical logic** |
 
-Mẹo kiểm tra: thử một phép gán **P = Sai, Q = Đúng**. Khi ấy P → Q đúng nhưng cả Q → P và ¬P → ¬Q đều sai.
+Quick check: test an assignment **P = False, Q = True**. Then P → Q is true, while both Q → P and ¬P → ¬Q are false.
 
-## 6. Điều kiện cần, điều kiện đủ và điều kiện tương đương
+## 6. Necessary, Sufficient, and Equivalent Conditions
 
-Phát biểu `P → Q` có thể đọc chính xác:
+The statement `P → Q` can be read accurately as:
 
-- P là **điều kiện đủ** để có Q.
-- Q là **điều kiện cần** của P.
+- P is a **sufficient condition** for Q.
+- Q is a **necessary condition** for P.
 
-Nói cách khác, **mỗi khi P xảy ra thì Q phải xảy ra**, nhưng Q còn có thể xảy ra vì lý do khác.
+In other words, **whenever P occurs, Q must occur**, yet Q can still occur for another reason.
 
-Ví dụ: “Nếu một số nguyên chia hết cho 4 thì số đó chẵn.”
+Example: "If an integer is divisible by 4, then it is even."
 
-- Chia hết cho 4 **đủ để** kết luận số chẵn.
-- Là số chẵn **cần thiết** đối với một số chia hết cho 4.
-- Là số chẵn **chưa đủ** để kết luận chia hết cho 4; số 6 là phản ví dụ.
+- Divisibility by 4 **suffices to** conclude it is even.
+- Being even is **necessary** for a number divisible by 4.
+- Being even is **not sufficient** to conclude divisibility by 4; 6 is a counterexample.
 
-Nếu có cả `P → Q` và `Q → P`, ta được `P ↔ Q`: P là **điều kiện cần và đủ** của Q.
+If we have both `P → Q` and `Q → P`, we get `P ↔ Q`: P is a **necessary and sufficient condition** for Q.
 
-### Cẩn thận với quy tắc “chỉ khi”
+### Watch Out for "Only If" Rules
 
-- “Chỉ khi có vé hợp lệ, người dùng **mới được vào**” thường biểu diễn: `Được_vào → Có_vé_hợp_lệ`.
-- “Nếu có vé hợp lệ thì được vào” biểu diễn: `Có_vé_hợp_lệ → Được_vào`.
-- “Được vào khi và chỉ khi có vé hợp lệ” biểu diễn **cả hai chiều**.
+- "**Only if** the user has a valid ticket **may they enter**" is typically written: `May_enter → Has_valid_ticket`.
+- "**If** the user has a valid ticket, then they may enter" is written: `Has_valid_ticket → May_enter`.
+- "May enter **if and only if** having a valid ticket" expresses **both directions**.
 
-Trong hệ thống thật có thể còn điều kiện sức chứa, giờ mở cửa, quyền quản trị hoặc tình trạng khóa tài khoản; do đó phải làm rõ điều kiện nào là **cần**, điều kiện nào là **đủ**. Nhầm chiều kéo theo có thể dẫn đến cấp quyền sai.
+Real systems may also involve capacity limits, opening hours, admin overrides, or suspended accounts; hence we must clarify which conditions are **necessary** and which are **sufficient**. Mixing up implication direction can lead to granting access erroneously.
 
-## 7. Lượng từ: “mọi”, “tồn tại”, “không ai”
+## 7. Quantifiers: "Every", "There Exists", "No One"
 
-Logic mệnh đề xem một phát biểu như một biến T/F. **Logic vị từ** (*predicate logic*) cho phép nói về các đối tượng và quan hệ giữa chúng.
+Propositional logic treats a statement as a T/F variable. **Predicate logic** allows talking about objects and relationships between them.
 
-| Ký hiệu | Nghĩa | Ví dụ |
+| Symbol | Meaning | Example |
 | --- | --- | --- |
-| `∀x, P(x)` | Với mọi x, P(x) đúng | Mọi yêu cầu đã xác thực đều có mã phiên |
-| `∃x, P(x)` | Tồn tại ít nhất một x sao cho P(x) đúng | Có một học viên đã hoàn thành bài |
-| `∀x, A(x) → B(x)` | Mọi x thỏa A cũng thỏa B | Mọi bài đã xuất bản đều qua duyệt |
-| `∃x, A(x) ∧ B(x)` | Có x đồng thời thỏa A và B | Có bài vừa xuất bản vừa có hình minh họa |
+| `∀x, P(x)` | For all x, P(x) is true | Every authenticated request has a session token |
+| `∃x, P(x)` | There exists at least one x such that P(x) is true | At least one student completed the lesson |
+| `∀x, A(x) → B(x)` | Every x satisfying A also satisfies B | Every published lesson passed review |
+| `∃x, A(x) ∧ B(x)` | There exists x satisfying both A and B | There is a lesson that is both published and illustrated |
 
-Lưu ý các công thức có lượng từ cần ngầm hiểu hoặc ghi rõ **miền đối tượng**. “Mọi x” có thể là mọi người dùng trong một lớp, mọi bản ghi trong bảng hay mọi số nguyên; miền khác nhau có thể cho giá trị đúng/sai khác nhau.
+Note that quantified formulas implicitly or explicitly require a **domain of objects**. "Every x" could mean every user in a class, every row in a table, or every integer; different domains can yield different truth values.
 
-### 7.1. Suy luận với lượng từ
+### 7.1. Reasoning with Quantifiers
 
-Nếu biết `∀x, Student(x) → HasID(x)` và `Student(Lan)`, ta suy ra `HasID(Lan)`. Đây là **thế trường hợp cụ thể** của một quy tắc tổng quát, sau đó dùng modus ponens.
+Knowing `∀x, Student(x) → HasID(x)` and `Student(Lan)`, we infer `HasID(Lan)`. This is **instantiating a specific case** from a general rule, then applying modus ponens.
 
-Nếu tìm thấy học viên Lan đã hoàn thành bài, ta chứng minh được `∃x, Completed(x)`. Nhưng **một** ví dụ không chứng minh được `∀x, Completed(x)`.
+If we find student Lan completed the lesson, we prove `∃x, Completed(x)`. However, **one** example does not prove `∀x, Completed(x)`.
 
-### 7.2. Phủ định lượng từ
+### 7.2. Negating Quantifiers
 
 ~~~text
 ¬(∀x, P(x))  ⇔  ∃x, ¬P(x)
 ¬(∃x, P(x))  ⇔  ∀x, ¬P(x)
 ~~~
 
-“Không phải mọi học viên đã nộp bài” có nghĩa **có ít nhất một học viên chưa nộp**, chứ không phải “không học viên nào nộp”. “Không tồn tại học viên chưa nộp” mới tương đương “mọi học viên đều đã nộp”.
+"Not every student submitted" means **at least one student has not submitted**, not "no student submitted". "There does not exist a student who has not submitted" is what equals "every student submitted".
 
-### 7.3. Thứ tự lượng từ có ý nghĩa
+### 7.3. Quantifier Order Matters
 
-Hai phát biểu sau không tương đương:
+The following two statements are not equivalent:
 
-- `∀x ∃y, Helps(y, x)`: **mỗi** học viên có **một ai đó** giúp đỡ, có thể là người khác nhau.
-- `∃y ∀x, Helps(y, x)`: có **một người duy nhất nào đó** giúp đỡ **mọi** học viên.
+- `∀x ∃y, Helps(y, x)`: **each** student has **someone** helping them, possibly different helpers.
+- `∃y ∀x, Helps(y, x)`: there is **some single person** who helps **every** student.
 
-Phát biểu thứ hai mạnh hơn. Việc đổi thứ tự `∀` và `∃` trong đặc tả có thể làm thay đổi hẳn bài toán.
+The second statement is stronger. Swapping the order of `∀` and `∃` in a specification can completely alter the problem.
 
-## 8. Ví dụ xuyên suốt: suy luận về quyền truy cập khóa học
+## 8. Running Example: Reasoning About Course Access Permissions
 
-Giả sử một nền tảng học tập có quy tắc **trong phạm vi ví dụ**: người dùng được truy cập nội dung khi **là quản trị viên**, hoặc **đồng thời đã ghi danh và đã thanh toán**. Để kiểm tra quy tắc một cách chặt chẽ, ta định nghĩa:
+Suppose a learning platform has a rule **within the scope of this example**: a user can access content when they **are an administrator**, or **are both enrolled and paid**. To verify the rule rigorously, define:
 
-- E: người dùng đã ghi danh (*enrolled*).
-- P: người dùng đã thanh toán (*paid*).
-- A: người dùng có quyền quản trị (*admin*).
-- G: hệ thống cho phép truy cập (*granted*).
+- E: user is enrolled (*enrolled*).
+- P: user has paid (*paid*).
+- A: user has admin permissions (*admin*).
+- G: system grants access (*granted*).
 
-**Đặc tả đầy đủ:** `G ↔ (A ∨ (E ∧ P))`.
+**Complete specification:** `G ↔ (A ∨ (E ∧ P))`.
 
-Ở đây ký hiệu ↔ biểu thị **tương đương hai chiều**: trong mô hình của bài, G đúng **đúng khi** A đúng hoặc cả E và P cùng đúng. Đây là chính sách giả định dùng cho bài học, không phải chính sách phổ quát của mọi nền tảng.
+Here ↔ indicates **two-way equivalence**: in this lesson's model, G is true **if and only if** A is true or both E and P are true. This is a hypothetical policy for the lesson, not a universal policy across all platforms.
 
-### 8.1. Bảng chân trị của chính sách
+### 8.1. Policy Truth Table
 
-| E: Ghi danh | P: Thanh toán | A: Quản trị | G: Được truy cập |
+| E: Enrolled | P: Paid | A: Admin | G: Granted |
 | :---: | :---: | :---: | :---: |
-| Sai | Sai | Sai | Sai |
-| Sai | Sai | Đúng | Đúng |
-| Sai | Đúng | Sai | Sai |
-| Sai | Đúng | Đúng | Đúng |
-| Đúng | Sai | Sai | Sai |
-| Đúng | Sai | Đúng | Đúng |
-| Đúng | Đúng | Sai | Đúng |
-| Đúng | Đúng | Đúng | Đúng |
+| False | False | False | False |
+| False | False | True | True |
+| False | True | False | False |
+| False | True | True | True |
+| True | False | False | False |
+| True | False | True | True |
+| True | True | False | True |
+| True | True | True | True |
 
-Tám dòng bao phủ mọi tổ hợp của ba biến Boolean độc lập. Một số kết luận:
+Eight rows cover all combinations of three independent Boolean variables. Several conclusions:
 
-1. `E ∧ P → G` là **đúng** theo chính sách: đã ghi danh và đã thanh toán là **đủ** để được truy cập.
-2. `A → G` là **đúng**: là quản trị viên cũng đủ để truy cập.
-3. `G → P` là **sai**: quản trị viên chưa thanh toán vẫn có thể truy cập.
-4. `¬E → ¬G` là **sai**: người không ghi danh có thể là quản trị viên.
-5. `¬G → ¬A` là **đúng** theo chính sách: nếu không có quyền truy cập thì không thể đồng thời là quản trị viên, miễn là dữ liệu quyền và kết quả cấp quyền phản ánh đúng chính sách tại thời điểm xét.
+1. `E ∧ P → G` is **true** under the policy: being enrolled and paid is **sufficient** for access.
+2. `A → G` is **true**: being an administrator is also sufficient for access.
+3. `G → P` is **false**: an unpaid administrator can still access.
+4. `¬E → ¬G` is **false**: an unenrolled person can be an administrator.
+5. `¬G → ¬A` is **true** under the policy: if denied access, one cannot simultaneously be an administrator, provided permission data and access decisions accurately reflect the policy at evaluation time.
 
-### 8.2. Phản ví dụ cho một kết luận sai
+### 8.2. Counterexample to a False Conclusion
 
-Ai đó suy luận: “Nếu đã ghi danh và thanh toán thì được truy cập; người này được truy cập; vậy người này đã thanh toán.”
+Someone reasons: "If enrolled and paid then granted access; this person has access; therefore this person has paid."
 
-Phản ví dụ: `A = Đúng`, `E = Sai`, `P = Sai`. Khi đó theo chính sách `G = Đúng`. Các tiền đề “E ∧ P → G” và “G” đều đúng nhưng kết luận “P” sai. **Một phản ví dụ là đủ để bác bỏ tính hợp lệ.**
+Counterexample: `A = True`, `E = False`, `P = False`. Then under the policy `G = True`. The premises "E ∧ P → G" and "G" are both true, yet the conclusion "P" is false. **One counterexample suffices to refute validity.**
 
-### 8.3. Suy ra trường hợp bị từ chối
+### 8.3. Deriving the Denial Case
 
-Từ `G ↔ (A ∨ (E ∧ P))`, áp dụng phủ định và định luật De Morgan:
+From `G ↔ (A ∨ (E ∧ P))`, applying negation and De Morgan's laws:
 
 ~~~text
 ¬G
@@ -355,32 +355,32 @@ Từ `G ↔ (A ∨ (E ∧ P))`, áp dụng phủ định và định luật De M
 ⇔ ¬A ∧ (¬E ∨ ¬P)
 ~~~
 
-Theo chính sách này, bị từ chối nghĩa là **không có quyền quản trị** và **thiếu ít nhất một trong hai điều kiện ghi danh hoặc thanh toán**. Từ `¬G` không thể kết luận ngay **cả E lẫn P đều sai**.
+Under this policy, being denied means **lacking admin permissions** and **missing at least one of enrollment or payment**. From `¬G` one cannot immediately conclude **both E and P are false**.
 
 ~~~mermaid
 flowchart TD
-    S["Yêu cầu truy cập"] --> A{"Có quyền quản trị?"}
-    A -- "Có" --> Y["Cho phép"]
-    A -- "Không" --> E{"Đã ghi danh?"}
-    E -- "Không" --> N["Từ chối"]
-    E -- "Có" --> P{"Đã thanh toán?"}
-    P -- "Có" --> Y
-    P -- "Không" --> N
+    S["Access request"] --> A{"Has admin permission?"}
+    A -- "Yes" --> Y["Allow"]
+    A -- "No" --> E{"Enrolled?"}
+    E -- "No" --> N["Deny"]
+    E -- "Yes" --> P{"Paid?"}
+    P -- "Yes" --> Y
+    P -- "No" --> N
 ~~~
 
-Sơ đồ phản ánh thứ tự kiểm tra hợp lý của biểu thức Boolean. Tuy nhiên, thứ tự thực thi có thể thay đổi nếu một bước yêu cầu truy vấn mạng hoặc cơ sở dữ liệu. Điều quan trọng là kết quả phải tương đương với **đặc tả** trong cùng một trạng thái dữ liệu hợp lệ.
+The diagram reflects a logical check order for the Boolean expression. However, execution order may change if one step requires a network or database query. What matters is that the result matches **the specification** under the same valid data state.
 
-## 9. Chuyển biểu thức logic thành chương trình và kiểm thử
+## 9. Translating Logical Expressions into Code and Tests
 
-Ví dụ Python dưới đây giữ riêng biểu thức nghiệp vụ trong một hàm thuần, giúp kết quả dễ đối chiếu bằng bảng chân trị.
+The Python example below isolates the business expression inside a pure function, making results easy to verify against a truth table.
 
 ~~~python
 def can_access(enrolled: bool, paid: bool, admin: bool) -> bool:
-    """Quy tắc minh họa: quản trị HOẶC (ghi danh VÀ thanh toán)."""
+    """Illustrative rule: admin OR (enrolled AND paid)."""
     return admin or (enrolled and paid)
 
 
-# Các trường hợp độc lập được thiết kế từ bảng chân trị.
+# Independent test cases designed from the truth table.
 cases = [
     (False, False, False, False),
     (False, False, True,  True),
@@ -395,178 +395,178 @@ cases = [
 for enrolled, paid, admin, expected in cases:
     assert can_access(enrolled, paid, admin) == expected
 
-# Phản ví dụ: được truy cập không chứng minh đã thanh toán.
+# Counterexample: having access does not prove payment.
 assert can_access(enrolled=False, paid=False, admin=True) is True
 ~~~
 
-Khi chỉ có ba biến Boolean, kiểm thử cả 2³ = 8 tổ hợp là một dạng **kiểm thử vét cạn của bảng chân trị**. Kỹ thuật này chứng minh hàm cho kết quả đúng với **tám trường hợp Boolean được mô tả**, nhưng không tự xác nhận dữ liệu từ cơ sở dữ liệu đúng, người dùng có thực quyền quản trị hay chính sách nghiệp vụ đã hợp lý.
+With only three Boolean variables, testing all 2³ = 8 combinations is a form of **exhaustive truth-table testing**. This technique proves the function produces the right output for **the eight described Boolean cases**, yet does not by itself verify that database records are accurate, that the user genuinely holds admin privileges, or that the business policy itself is sensible.
 
-Trong Python, biểu thức `or` và `and` dùng **đánh giá ngắn mạch** (*short-circuit evaluation*): nếu `admin` là True thì phần `enrolled and paid` không cần được đánh giá để biết kết quả. Với các giá trị Boolean không có tác dụng phụ, điều đó giữ nguyên logic. Nếu biểu thức sau lại gọi API, đọc cơ sở dữ liệu hoặc thay đổi trạng thái, thứ tự đánh giá có thể ảnh hưởng hành vi thực tế. Nên tách phần **lấy dữ liệu** ra khỏi **kiểm tra logic** để giảm phụ thuộc ngoài ý muốn.
+In Python, `or` and `and` use **short-circuit evaluation**: if `admin` is True, `enrolled and paid` need not be evaluated to determine the result. For side-effect-free Boolean values, that preserves logic. If later terms call APIs, read databases, or mutate state, evaluation order can affect real behavior. Separate **data fetching** from **logic evaluation** to reduce unintended dependencies.
 
-### 9.1. Đúng logic nhưng sai vì dữ liệu
+### 9.1. Logically Sound Yet Wrong Due to Data
 
-Một kết luận chỉ mạnh bằng các tiền đề mà nó dựa vào. Giả sử cache lưu `paid=True` từ ngày hôm qua nhưng giao dịch hôm nay đã bị hoàn tiền; hàm `can_access` vẫn tính đúng công thức, song kết quả có thể không phản ánh chính sách hiện hành. Cần xác định **thời điểm**, **nguồn dữ liệu**, **tính nhất quán** và cách cập nhật thông tin.
+A conclusion is only as strong as the premises it relies on. Suppose a cache holds `paid=True` from yesterday while today's transaction was refunded; `can_access` still computes the formula correctly, yet the result no longer reflects current policy. One must specify **timing**, **data sources**, **consistency**, and how updates propagate.
 
-Đây là lý do cần phân biệt:
+That is why we must distinguish:
 
-- **Đúng theo logic:** biểu thức và quy tắc suy diễn không mắc lỗi hình thức.
-- **Đúng theo đặc tả:** hàm hiện thực đúng chính sách được chấp nhận.
-- **Đúng trong vận hành:** dữ liệu đầu vào và quá trình cấp quyền phản ánh đúng thực tế, bao gồm các ngoại lệ và thay đổi đồng thời.
+- **Logically valid:** expressions and inference rules contain no formal flaws.
+- **Specification-compliant:** the function implements the approved policy.
+- **Operationally correct:** input data and authorization enforcement reflect reality, including exceptions and concurrent changes.
 
-## 10. Suy luận với dữ liệu thiếu và logic nhiều giá trị
+## 10. Reasoning with Missing Data and Multi-Valued Logic
 
-Trong logic mệnh đề cổ điển, P nhận một trong hai giá trị T/F. Nhưng phần mềm thực tế thường gặp trạng thái **chưa biết**, **chưa tải được**, **không áp dụng** hoặc **thiếu bản ghi**. Không được tự động xem tất cả những trạng thái đó là Sai.
+In classical propositional logic, P takes either T or F. Yet real software frequently encounters **unknown**, **failed to load**, **not applicable**, or **missing record** states. Never automatically treat all such states as False.
 
-Ví dụ: hệ thống chưa nhận được phản hồi của dịch vụ thanh toán. Khi đó “đã thanh toán” có thể là **chưa xác định**, chứ không phải “đã xác nhận là chưa thanh toán”.
+Example: the system has not received a response from the payment service. Then "paid" may be **undetermined**, rather than "confirmed unpaid".
 
-### 10.1. SQL và giá trị NULL
+### 10.1. SQL and NULL Values
 
-Trong SQL, `NULL` biểu thị thông tin thiếu hoặc chưa biết theo ngữ cảnh; nhiều phép so sánh với `NULL` trả về **UNKNOWN** trong logic ba giá trị. Câu truy vấn sau **không** xác định được người dùng có mã thanh toán `NULL`:
+In SQL, `NULL` represents missing or unknown information depending on context; many comparisons with `NULL` return **UNKNOWN** in three-valued logic. The following query **fails** to identify users with a `NULL` transaction ID:
 
 ~~~sql
--- Không dùng "= NULL" để kiểm tra thiếu giá trị.
+-- Do not use "= NULL" to check for missing values.
 SELECT *
 FROM payments
 WHERE transaction_id = NULL;
 
--- Cách kiểm tra NULL theo cú pháp SQL:
+-- Proper SQL syntax to check NULL:
 SELECT *
 FROM payments
 WHERE transaction_id IS NULL;
 ~~~
 
-Trong mệnh đề `WHERE`, các hàng chỉ được giữ khi điều kiện là **TRUE**; FALSE và UNKNOWN không được chọn. Điều này khác với việc giả định UNKNOWN là FALSE trong mọi phép suy luận. Ví dụ `NOT (transaction_id = 'X')` trên một hàng có `transaction_id = NULL` vẫn là UNKNOWN, nên hàng đó cũng không được lấy.
+In a `WHERE` clause, rows are retained only when the condition is **TRUE**; FALSE and UNKNOWN are not selected. This differs from assuming UNKNOWN behaves like FALSE in every inference. For example, `NOT (transaction_id = 'X')` on a row with `transaction_id = NULL` remains UNKNOWN, so that row is also omitted.
 
-Các hệ thống cần định nghĩa rõ chính sách với dữ liệu chưa biết: **từ chối tạm thời**, **yêu cầu xác minh**, hay **xử lý riêng**. Đừng diễn giải “chưa chứng minh P” thành “đã chứng minh ¬P”.
+Systems must clearly define policies for unknown data: **temporary denial**, **verification prompt**, or **special handling**. Do not interpret "not yet proven P" as "proven ¬P".
 
-### 10.2. Giả định thế giới đóng và thế giới mở
+### 10.2. Closed-World vs. Open-World Assumptions
 
-- **Thế giới đóng (closed-world assumption):** trong một số hệ thống, điều không được lưu như sự thật có thể được xem là sai theo quy ước của ứng dụng.
-- **Thế giới mở (open-world assumption):** việc chưa biết một phát biểu đúng không đủ để kết luận nó sai.
+- **Closed-world assumption:** in some systems, anything not stored as a fact may be treated as false by application convention.
+- **Open-world assumption:** not knowing a statement is true is insufficient to conclude it is false.
 
-Hai mô hình này có các trường hợp sử dụng khác nhau. Khi thiết kế hệ luật, truy vấn và chính sách quyền hạn, cần nêu rõ **cách diễn giải sự thiếu dữ liệu**. Không áp dụng máy móc suy luận logic hai giá trị vào một môi trường có trạng thái chưa biết.
+These two models suit different use cases. When designing rule systems, queries, and permission policies, explicitly state **how missing data is interpreted**. Do not apply two-valued logical inference mechanically to an environment with unknown states.
 
-## 11. Suy diễn, quy nạp và suy luận nhân quả
+## 11. Deduction, Induction, and Causal Reasoning
 
-Ngoài suy diễn logic hình thức, con người còn dùng quan sát để dự đoán. Cần biết **mức độ chắc chắn** mà từng cách suy luận có thể cung cấp.
+Beyond formal deductive logic, humans also use observations to make predictions. One must know **the degree of certainty** each form of reasoning provides.
 
-| Loại suy luận | Đặc trưng | Ví dụ | Sức mạnh kết luận |
+| Reasoning Type | Characteristic | Example | Strength of Conclusion |
 | --- | --- | --- | --- |
-| Suy diễn (*deduction*) | Tiền đề kéo theo kết luận theo một quy tắc hợp lệ | Mọi yêu cầu đã phê duyệt có mã; X đã phê duyệt; vậy X có mã | Được bảo đảm nếu mọi tiền đề đúng |
-| Quy nạp từ quan sát (*induction*) | Khái quát từ nhiều trường hợp | 98/100 lần truy vấn gần đây hoàn tất dưới 1 giây | Hỗ trợ dự đoán, không bảo đảm lần tiếp theo |
-| Suy luận giải thích tốt nhất (*abduction*) | Chọn giả thuyết giải thích dữ liệu quan sát | Dịch vụ chậm và CPU cao, có thể do quá tải | Giả thuyết cần kiểm tra thêm |
-| Suy luận nhân quả | Xác định yếu tố tạo ra thay đổi ở kết quả | Thay thuật toán làm độ trễ giảm, sau khi kiểm soát yếu tố khác | Cần thiết kế đo lường và loại trừ nguyên nhân thay thế |
+| Deduction (*deduction*) | Premises entail conclusion via a valid rule | Every approved request has an ID; X is approved; thus X has an ID | Guaranteed if all premises are true |
+| Empirical induction (*induction*) | Generalizes from multiple cases | 98/100 recent queries finished under 1 second | Supports prediction, does not guarantee the next case |
+| Abduction (*abduction*) | Selects hypothesis explaining observed data | Service is slow and CPU is high, possibly due to overload | Hypothesis needing further verification |
+| Causal reasoning | Identifies factors producing changes in outcomes | Changing the algorithm lowered latency after controlling other factors | Requires controlled measurement and ruling out alternative causes |
 
-**Suy luận quy nạp từ quan sát** khác với **chứng minh bằng quy nạp toán học**. Quy nạp toán học là phương pháp **suy diễn chặt chẽ** trên các số tự nhiên: chứng minh trường hợp cơ sở và bước từ n sang n+1 để kết luận một mệnh đề đúng với mọi n thuộc miền xét.
+**Empirical induction** differs from **proof by mathematical induction**. Mathematical induction is a **rigorous deductive** method over natural numbers: proving a base case and the step from n to n+1 to conclude a proposition holds for all n in the domain.
 
-Ví dụ quy nạp toán học cho tổng:
+Example of mathematical induction for a sum:
 
 ~~~text
-Mệnh đề P(n): 1 + 2 + ... + n = n(n + 1)/2, n ≥ 1.
+Proposition P(n): 1 + 2 + ... + n = n(n + 1)/2, n ≥ 1.
 
-Cơ sở: n = 1, hai vế đều bằng 1.
-Giả sử P(n) đúng.
+Base case: n = 1, both sides equal 1.
+Assume P(n) holds.
 
 1 + 2 + ... + n + (n + 1)
 = n(n + 1)/2 + (n + 1)
 = (n + 1)(n + 2)/2
 
-Suy ra P(n + 1). Do đó P(n) đúng với mọi n ≥ 1.
+Thus P(n + 1) follows. Therefore P(n) holds for all n ≥ 1.
 ~~~
 
-Lập luận này có hai phần suy diễn hợp lệ để chứng minh một tập vô hạn trường hợp, **không phải** “thử một vài n rồi đoán quy luật chắc chắn đúng”.
+This argument uses two valid deductive parts to prove an infinite family of cases, **not** "testing a few n and guessing the pattern holds".
 
-## 12. Các lỗi suy luận thường gặp ngoài hình thức P → Q
+## 12. Common Fallacies Beyond the `P → Q` Form
 
-Không phải mọi lỗi đều có thể chỉ ra bằng bảng chân trị. Nhiều lỗi xuất hiện khi **chọn tiền đề**, **định nghĩa khái niệm** hoặc **đọc dữ liệu**.
+Not every fallacy can be exposed by a truth table. Many arise when **selecting premises**, **defining concepts**, or **reading data**.
 
-| Lỗi | Ví dụ | Vấn đề thực sự |
+| Fallacy | Example | Real Issue |
 | --- | --- | --- |
-| **Suy rộng vội vàng** (*hasty generalization*) | “Ba người thử giao diện đều thích, vậy mọi người dùng đều thích” | Mẫu quá nhỏ hoặc không đại diện |
-| **Nhầm tương quan với nhân quả** | “Người dùng bật chế độ tối có thời gian học cao hơn, nên chế độ tối gây tăng học tập” | Có thể do nhóm người dùng khác nhau hoặc biến ẩn |
-| **Sau đó nên do đó** (*post hoc*) | “Sau khi nâng phiên bản, mạng chậm; vậy phiên bản chắc chắn gây lỗi” | Trình tự thời gian chưa đủ chứng minh nguyên nhân |
-| **Lựa chọn giả chỉ có hai khả năng** (*false dilemma*) | “Hoặc lưu mọi dữ liệu, hoặc không thể gỡ lỗi” | Bỏ qua lựa chọn trung gian như ẩn danh và giới hạn lưu |
-| **Đánh tráo khái niệm** (*equivocation*) | Dùng từ “đã xác minh” lúc đầu cho email, lúc sau cho danh tính pháp lý | Cùng từ nhưng hai nghĩa khác nhau |
-| **Lập luận vòng tròn** (*circular reasoning*) | “Hệ thống đáng tin vì kết quả luôn đúng; kết quả đúng vì hệ thống đáng tin” | Kết luận đã bị giả định trong tiền đề |
-| **Công kích cá nhân** (*ad hominem*) | “Đề xuất kiểm thử sai vì người viết còn ít kinh nghiệm” | Đánh giá người nói thay vì bằng chứng |
-| **Người rơm** (*straw man*) | “Bạn muốn giảm log; tức bạn muốn không ghi log gì cả” | Bóp méo ý kiến để bác bỏ phiên bản dễ hơn |
-| **Ngụy biện thành phần/toàn thể** | “Mọi hàm đều nhanh, nên toàn bộ ứng dụng chắc chắn nhanh” | Bỏ qua mạng, I/O, phối hợp và tài nguyên |
-| **Đánh đồng thiếu bằng chứng với bằng chứng phủ định** | “Chưa thấy lỗi bảo mật, vậy chắc chắn không tồn tại lỗi” | Không phát hiện chưa có nghĩa không tồn tại |
+| **Hasty generalization** | "Three UI testers liked it, so all users will like it" | Sample too small or unrepresentative |
+| **Confusing correlation with causation** | "Dark-mode users study longer, so dark mode increases study time" | Could be user-group differences or confounding variables |
+| **Post hoc** | "After upgrading the version, the network slowed; so the release caused the bug" | Temporal sequence alone does not prove causation |
+| **False dilemma** | "Either store all data, or debugging is impossible" | Ignores middle options like anonymization and bounded retention |
+| **Equivocation** | Using "verified" first for email, later for legal identity | Same word carrying two different meanings |
+| **Circular reasoning** | "The system is reliable because outputs are always right; outputs are right because the system is reliable" | Conclusion is already assumed in the premises |
+| **Ad hominem** | "This test proposal is wrong because its author is junior" | Attacks the speaker instead of evaluating evidence |
+| **Straw man** | "You want to reduce logs; so you want zero logging at all" | Distorts an argument to attack an easier version |
+| **Composition/division fallacy** | "Every function is fast, so the whole app is fast" | Ignores networking, I/O, coordination, and resources |
+| **Absence of evidence as evidence of absence** | "No security bug found yet, so no bug exists" | Not detected does not mean non-existent |
 
-**Nhận diện lỗi không đồng nghĩa phủ nhận ngay kết luận.** Kết luận vẫn có thể đúng bởi lý do khác; điều ta đã chứng minh chỉ là **cách lập luận đang dùng chưa đủ** để hỗ trợ nó.
+**Spotting a fallacy does not automatically mean the conclusion is false.** The conclusion might still be true for other reasons; what we have shown is simply that **the argument being used fails** to support it.
 
-### 12.1. Phân biệt tương quan và nguyên nhân trong thực nghiệm
+### 12.1. Distinguishing Correlation and Causation in Experiments
 
-Ví dụ một ứng dụng thay cơ chế bộ nhớ đệm, sau đó thời gian phản hồi trung bình giảm. Trước khi kết luận bản thay đổi gây ra mức giảm, hãy kiểm tra **khối lượng yêu cầu**, **phần cứng**, **tỷ lệ cache hit**, **thời điểm đo**, **lưu lượng mạng** và các thay đổi song song. Thí nghiệm đối chứng hoặc so sánh phù hợp có thể củng cố suy luận nhân quả; chỉ nhìn hai con số trước/sau thì chưa đủ.
+Suppose an application swaps its caching mechanism, and afterward average response time drops. Before concluding the change caused the drop, check **request volume**, **hardware**, **cache hit ratio**, **measurement timing**, **network traffic**, and concurrent changes. Controlled experiments or proper comparisons strengthen causal inference; looking at two before/after numbers alone is insufficient.
 
-### 12.2. Phân biệt thiếu bằng chứng và bằng chứng không tồn tại
+### 12.2. Distinguishing Absence of Evidence from Evidence of Absence
 
-“Không tìm thấy bản ghi” có thể do truy vấn sai, thiếu quyền, dữ liệu chưa đồng bộ, hoặc thực sự không có bản ghi. Muốn từ kết quả rỗng suy ra “không tồn tại bản ghi”, ta cần có **tiền đề bổ sung**: truy vấn đúng, phạm vi tìm kiếm đầy đủ và dữ liệu tại thời điểm đó là nguồn đáng tin.
+"No record found" can result from a wrong query, lack of permissions, unsynchronized data, or genuinely no record. To infer "no record exists" from an empty result, we need **additional premises**: the query is correct, the search scope is complete, and the data at that moment is authoritative.
 
-## 13. Phương pháp kiểm tra suy luận theo từng bước
+## 13. Step-by-Step Method for Checking an Argument
 
-Khi đánh giá một lập luận trong bài học, thảo luận kỹ thuật hay đặc tả chương trình, có thể thực hiện theo quy trình:
+When evaluating an argument in coursework, technical discussions, or program specifications, follow this process:
 
-1. **Chép lại kết luận cần chứng minh.** Tránh thay đổi mục tiêu giữa chừng: “tồn tại một” khác “mọi”, “khả năng cao” khác “chắc chắn”.
-2. **Liệt kê tiền đề minh thị.** Viết rõ từng dữ kiện và quy tắc; ghi nguồn và thời điểm nếu là dữ liệu vận hành.
-3. **Làm lộ giả định ngầm.** Ví dụ “chỉ có một đường cấp quyền”, “không có ngoại lệ”, “mọi giao dịch đều đã đồng bộ”.
-4. **Chuẩn hóa thành biểu thức logic** khi có thể. Dùng P, Q, R, ngoặc, lượng từ và miền đối tượng.
-5. **Kiểm tra chiều kéo theo.** Phân biệt điều kiện cần, đủ, đảo và phản đảo.
-6. **Thử tìm phản ví dụ.** Cố tạo tình huống các tiền đề đúng mà kết luận sai. Chỉ cần **một** trường hợp như vậy để bác bỏ tính hợp lệ.
-7. **Nếu chưa có phản ví dụ, chứng minh tính hợp lệ.** Có thể dùng quy tắc suy diễn, bảng chân trị đầy đủ cho ít biến, biến đổi tương đương hoặc phương pháp chứng minh khác.
-8. **Kiểm tra tiền đề ngoài thực tế.** Sự hợp lệ hình thức không bảo đảm nguồn dữ liệu, số đo hay giả định nghiệp vụ đúng.
-9. **Kiểm thử hiện thực chương trình.** So sánh mã với đặc tả và các trường hợp biên, thay vì chỉ kiểm tra ví dụ thuận lợi.
+1. **Write down the exact conclusion to prove.** Avoid shifting the target midway: "there exists one" differs from "for all", "likely" differs from "certain".
+2. **List explicit premises.** Write each fact and rule clearly; note data source and timestamp if operational data.
+3. **Uncover hidden assumptions.** For example, "only one access path exists", "no exceptions", "all transactions are synced".
+4. **Formalize into logical expressions** where possible. Use P, Q, R, parentheses, quantifiers, and domains.
+5. **Check implication direction.** Distinguish necessary, sufficient, converse, and contrapositive.
+6. **Try to find a counterexample.** Try to construct a case where premises hold yet the conclusion fails. Just **one** such case refutes validity.
+7. **If no counterexample is found, prove validity.** Use inference rules, full truth tables for few variables, equivalence transformations, or other proof techniques.
+8. **Check premises against reality.** Formal validity does not guarantee data sources, measurements, or business assumptions are right.
+9. **Test the program implementation.** Compare code against specifications and edge cases, rather than checking only happy-path examples.
 
-### Một kỹ thuật phản chứng bằng SAT
+### A Refutation Technique Using SAT
 
-Với các tiền đề `P1, P2, ..., Pk` và kết luận `C`, để kiểm tra tính hợp lệ của suy luận trong logic mệnh đề cổ điển, ta tìm xem công thức sau **có thể thỏa mãn** (*satisfiable*) không:
+Given premises `P1, P2, ..., Pk` and conclusion `C`, to check inference validity in classical propositional logic, check whether the following formula is **satisfiable**:
 
 ~~~text
 P1 ∧ P2 ∧ ... ∧ Pk ∧ ¬C
 ~~~
 
-- Nếu **thỏa mãn được**, phép gán làm công thức đúng chính là **phản ví dụ**: tiền đề đều đúng nhưng kết luận sai.
-- Nếu **không thỏa mãn được (UNSAT)**, không có phản ví dụ, nên các tiền đề **kéo theo** kết luận.
+- If **satisfiable**, an assignment making it true is a **counterexample**: all premises are true while the conclusion is false.
+- If **unsatisfiable (UNSAT)**, no counterexample exists, so the premises **entail** the conclusion.
 
-Ý tưởng này liên hệ logic với các **bộ giải SAT/SMT**, kiểm chứng chương trình và một số công cụ phân tích ràng buộc. Với nhiều biến, bảng chân trị có 2ⁿ dòng nên có thể rất lớn; SAT có các kỹ thuật tìm kiếm và suy diễn để không nhất thiết phải duyệt tuần tự mọi dòng, dù những lớp bài toán khó vẫn có thể tốn nhiều tài nguyên.
+This idea connects logic to **SAT/SMT solvers**, program verification, and constraint-analysis tools. With many variables, a truth table has 2ⁿ rows and becomes huge; SAT uses search and deduction techniques to avoid scanning every row sequentially, though hard problem classes can still consume substantial resources.
 
-**Lưu ý:** Nếu toàn bộ tập tiền đề mâu thuẫn, công thức cũng UNSAT với mọi C. Trong logic cổ điển, kết luận khi ấy được kéo theo theo định nghĩa, nhưng nó **không** chứng minh C là sự thật hữu ích về thế giới. Vì vậy cần kiểm tra cả **tính nhất quán của tiền đề** khi làm việc với hệ luật và chính sách.
+**Note:** If the premise set itself is contradictory, the formula is UNSAT for any C. In classical logic, any conclusion is entailed by definition, yet this **does not** prove C is a useful real-world truth. Always check **consistency of premises** when working with rule systems and policies.
 
-## 14. Từ suy luận logic tới chứng minh chương trình
+## 14. From Logical Inference to Program Verification
 
-Trong lập trình, ta thường muốn chứng minh một hành động giữ được điều kiện quan trọng. Một cách ký hiệu là **bộ ba Hoare**:
+In programming, we often want to prove an action preserves an important condition. One notation is a **Hoare triple**:
 
 ~~~text
-{P}  chương_trình  {Q}
+{P}  program  {Q}
 
-P: điều kiện trước
-Q: điều kiện sau
+P: precondition
+Q: postcondition
 ~~~
 
-Nghĩa trực giác: nếu **P đúng trước khi chạy**, và chương trình **kết thúc bình thường**, thì **Q đúng sau khi chạy**, với các giả định của mô hình thực thi. Đây là mô tả **tính đúng một phần**; muốn chứng minh tính đúng hoàn toàn còn phải chứng minh chương trình **kết thúc**.
+Intuition: if **precondition P holds before execution**, and the program **terminates normally**, then **Q holds after execution**, under the assumptions of the execution model. This describes **partial correctness**; proving total correctness also requires proving the program **terminates**.
 
-Ví dụ:
+Example:
 
 ~~~python
 def add_one(x: int) -> int:
     return x + 1
 
-# Với điều kiện trước x >= 0 và giả định số nguyên Python,
-# điều kiện sau: kết quả >= 1.
+# Under precondition x >= 0 and Python arbitrary-precision integers,
+# postcondition: result >= 1.
 assert add_one(0) == 1
 assert add_one(5) == 6
 ~~~
 
-Hai phép `assert` chỉ kiểm tra một vài ví dụ; **chứng minh** điều kiện sau cần dựa vào tính chất số học “nếu x ≥ 0 thì x + 1 ≥ 1”, áp dụng cho mọi x thỏa tiền đề.
+Two `assert` statements test only a couple of examples; **proving** the postcondition requires arithmetic reasoning: "if x ≥ 0 then x + 1 ≥ 1", applied to every x satisfying the precondition.
 
-### 14.1. Bất biến vòng lặp
+### 14.1. Loop Invariants
 
-Xét chương trình cộng các số từ 1 đến n:
+Consider a program summing numbers from 1 to n:
 
 ~~~python
 def sum_to_n(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
 
     total = 0
     k = 0
@@ -576,100 +576,100 @@ def sum_to_n(n: int) -> int:
     return total
 ~~~
 
-Một **bất biến vòng lặp** là `total = k(k + 1)/2` và `0 ≤ k ≤ n`.
+A **loop invariant** is `total = k(k + 1)/2` and `0 ≤ k ≤ n`.
 
-- **Khởi tạo:** k = 0, total = 0 nên bất biến đúng.
-- **Duy trì:** khi tăng k từ k lên k+1, cộng thêm k+1 vào total, ta được `(k + 1)(k + 2)/2`.
-- **Kết thúc:** k tăng 1 mỗi vòng và không vượt n; tại khi vòng lặp dừng, k = n. Từ bất biến suy ra tổng trả về bằng `n(n + 1)/2`.
+- **Initialization:** k = 0, total = 0 so the invariant holds.
+- **Maintenance:** incrementing k from k to k+1 and adding k+1 to total yields `(k + 1)(k + 2)/2`.
+- **Termination:** k increases by 1 per iteration and never exceeds n; when the loop stops, k = n. From the invariant, the returned sum equals `n(n + 1)/2`.
 
-Điểm quan trọng là **cấu trúc chứng minh**: điều kiện trước, bất biến và điều kiện dừng làm cầu nối từ giả thiết đến kết luận. Chạy một vài bộ kiểm thử là hữu ích nhưng không thay thế toàn bộ lập luận đó.
+The key is **the proof structure**: precondition, invariant, and termination condition bridge hypotheses to the conclusion. Running a few tests is useful, yet does not replace that complete argument.
 
-### 14.2. Ngữ cảnh hệ điều hành, mạng và cơ sở dữ liệu
+### 14.2. Operating Systems, Networks, and Databases Context
 
-Trong một dịch vụ thực tế, kết luận về trạng thái sau thao tác còn phụ thuộc **tính nguyên tử của giao dịch**, lỗi mạng, xử lý đồng thời và dữ liệu có được đọc từ cùng thời điểm không. Ví dụ hai yêu cầu đồng thời cùng kiểm tra “còn một chỗ” rồi đều ghi nhận “đã nhận” có thể làm vi phạm ràng buộc số lượng nếu hệ thống không khóa hoặc ràng buộc cập nhật đúng.
+In a real service, conclusions about post-operation state also depend on **transaction atomicity**, network errors, concurrency, and whether data was read from the same instant. For example, two concurrent requests both checking "one seat remaining" and then both recording "booked" can violate capacity constraints if the system lacks proper locking or atomic updates.
 
-Chứng minh một hàm thuần theo logic Boolean vẫn có giá trị, nhưng chưa đủ chứng minh **toàn bộ dịch vụ** đúng trong môi trường có lỗi và sự kiện đồng thời. Khi xây dựng hệ thống, phải nêu rõ miền hiệu lực của từng tiền đề và phần nào do hạ tầng bảo đảm.
+Proving a pure function under Boolean logic remains valuable, yet is insufficient to prove **an entire service** correct in an environment with failures and concurrency. When building systems, explicitly state the validity scope of each premise and which guarantees are enforced by infrastructure.
 
-## 15. Bài tập và tình huống tự kiểm tra
+## 15. Self-Check Exercises and Scenarios
 
-### Bài 1 — Nhận diện mẫu suy luận
+### Exercise 1 — Identify the Inference Pattern
 
-Cho hai tiền đề:
+Given two premises:
 
-1. Nếu một tệp có chữ ký số hợp lệ thì bước kiểm tra chữ ký trả SUCCESS.
-2. Bước kiểm tra chữ ký của tệp X trả SUCCESS.
+1. If a file has a valid digital signature, then the signature-check step returns SUCCESS.
+2. File X's signature-check step returned SUCCESS.
 
-Một người kết luận “tệp X chắc chắn có chữ ký số hợp lệ”. Đây là mẫu nào? Viết P, Q tương ứng và chỉ ra một nguyên nhân khác có thể dẫn tới SUCCESS nếu quy tắc trên chỉ nói một chiều.
+Someone concludes "file X definitely has a valid digital signature". Which pattern is this? Write P, Q accordingly and point out another cause that could yield SUCCESS if the rule above holds in only one direction.
 
-*Gợi ý:* Đây là **khẳng định hệ quả**; cần biết SUCCESS **chỉ khi** chữ ký hợp lệ thì mới suy ra theo chiều đảo.
+*Hint:* This is **affirming the consequent**; one must know SUCCESS occurs **only if** the signature is valid before inferring the reverse.
 
-### Bài 2 — Chọn phản ví dụ
+### Exercise 2 — Choose a Counterexample
 
-Phát biểu “Nếu một người đã hoàn thành tất cả bài tập thì đã xem hết video”. Hãy giả định đây là quy tắc P → Q. Có được suy từ “người này chưa hoàn thành bài tập” rằng “người này chưa xem hết video” không? Hãy cho một phép gán T/F làm hai tiền đề đúng nhưng kết luận sai.
+Statement: "If someone completed all exercises, then they watched all videos." Assume this is rule P → Q. Can we infer from "this person did not complete the exercises" that "this person did not watch all videos"? Give a T/F assignment making both premises true yet the conclusion false.
 
-### Bài 3 — Cần, đủ và tương đương
+### Exercise 3 — Necessary, Sufficient, and Equivalence
 
-Một dịch vụ đặt phòng quy định: “Nếu yêu cầu có thời gian hợp lệ **và** phòng còn trống thì có thể **đưa vào danh sách chờ xử lý**”. Xác định điều kiện đủ của việc đưa vào danh sách chờ. Có thể suy ra mọi yêu cầu trong danh sách chờ đều đã có phòng trống không? Muốn suy ra điều đó, cần thêm quy tắc theo chiều nào?
+A booking service specifies: "If a request has a valid time **and** a room is available, then it can be **placed in the pending queue**". Identify the sufficient condition for entering the pending queue. Can we infer that every request in the pending queue had a room available? To infer that, which direction rule would need to be added?
 
-### Bài 4 — Bảng chân trị
+### Exercise 4 — Truth Table
 
-Tự lập bảng bốn dòng của `(P ∧ Q) → P` và cho biết mệnh đề này có **luôn đúng** không. Tiếp tục làm với `(P ∨ Q) → P` và chỉ ra dòng phản ví dụ nếu có.
+Build the four-row table of `(P ∧ Q) → P` and determine whether this proposition is **always true**. Do the same for `(P ∨ Q) → P` and point out the counterexample row if any.
 
-*Đáp án ngắn:* `(P ∧ Q) → P` luôn đúng. `(P ∨ Q) → P` sai khi P = Sai, Q = Đúng.
+*Short answer:* `(P ∧ Q) → P` is always true. `(P ∨ Q) → P` is false when P = False, Q = True.
 
-### Bài 5 — Phủ định lượng từ
+### Exercise 5 — Negating Quantifiers
 
-Phủ định chính xác hai phát biểu:
+Accurately negate both statements:
 
-1. “Mọi bản ghi được đồng bộ trong vòng 2 giây.”
-2. “Có ít nhất một máy chủ đang bị quá tải.”
+1. "Every record is synced within 2 seconds."
+2. "At least one server is currently overloaded."
 
-*Gợi ý:* Phủ định của “mọi” là “tồn tại ít nhất một ... không”; phủ định của “tồn tại ít nhất một” là “mọi ... đều không”.
+*Hint:* Negation of "every" is "there exists at least one ... not"; negation of "there exists at least one" is "every ... not".
 
-### Bài 6 — Suy luận sai trong hệ thống học tập
+### Exercise 6 — Invalid Inference in a Learning System
 
-Trong chính sách G ↔ (A ∨ (E ∧ P)) ở phần 8, hãy đánh giá:
+In the policy G ↔ (A ∨ (E ∧ P)) from Section 8, evaluate:
 
 1. `G → (A ∨ E)`
 2. `G → (E ∧ P)`
 3. `¬G → (¬A ∧ (¬E ∨ ¬P))`
 
-Với từng phát biểu, chứng minh bằng biến đổi logic hoặc chỉ ra phản ví dụ với E, P, A cụ thể.
+For each statement, prove via logical transformation or give a counterexample with specific values for E, P, A.
 
-### Bài 7 — Dữ liệu thực tế
+### Exercise 7 — Real-World Data
 
-Một báo cáo cho thấy 85% người dùng bật chức năng gợi ý học tập đã hoàn thành bài, so với 60% ở nhóm không bật. Hãy nêu ít nhất ba giả thuyết có thể giải thích chênh lệch ngoài tác động của chức năng gợi ý. Cần thêm dữ liệu hoặc thiết kế kiểm tra nào để củng cố một kết luận nhân quả?
+A report shows 85% of users who enabled the learning-hint feature completed the lesson, compared to 60% in the group who did not enable it. State at least three hypotheses that could explain the difference besides the effect of the hint feature. What additional data or experimental design would strengthen a causal conclusion?
 
-### Bài 8 — Chứng minh vòng lặp
+### Exercise 8 — Loop Proof
 
-Với hàm `sum_to_n` ở phần 14, hãy tự viết:
+For the `sum_to_n` function in Section 14, write out yourself:
 
-- Điều kiện trước và điều kiện sau.
-- Bất biến vòng lặp.
-- Lý do vòng lặp kết thúc.
-- Một trường hợp biên cần kiểm thử ngoài n = 5.
+- Precondition and postcondition.
+- Loop invariant.
+- Why the loop terminates.
+- One edge case to test besides n = 5.
 
-## 16. Checklist phát hiện lỗi suy luận
+## 16. Checklist for Catching Reasoning Errors
 
-Trước khi tin vào một kết luận trong phân tích, lập trình hoặc đánh giá thuật toán, hãy tự hỏi:
+Before trusting a conclusion in analysis, programming, or algorithm evaluation, ask yourself:
 
-1. **Giả thiết có được phát biểu rõ ràng không?** Có điều kiện ngầm hoặc ngoại lệ bị bỏ qua?
-2. **Các từ “nếu”, “chỉ khi”, “mọi”, “một số” có được hiểu đúng chiều và đúng miền?**
-3. **Có đang suy từ kết quả ngược về nguyên nhân** mà chưa loại trừ khả năng khác?
-4. **Có trường hợp tiền đề đều đúng nhưng kết luận sai không?** Nếu có, lập luận không hợp lệ.
-5. **Nếu lập luận hợp lệ, tiền đề có đúng và đáng tin không?** Dữ liệu có mới, đủ và nhất quán?
-6. **Đang chứng minh chắc chắn hay chỉ dự đoán có xác suất cao?** Có lẫn suy diễn với quy nạp quan sát?
-7. **Kiểm thử có kiểm tra phản ví dụ, dữ liệu thiếu và trường hợp biên không?**
-8. **Nếu dùng kết luận để điều khiển chương trình**, có rủi ro về đồng thời, cache, mạng hoặc cơ sở dữ liệu làm tiền đề thay đổi?
+1. **Are hypotheses stated explicitly?** Are there implicit conditions or omitted exceptions?
+2. **Are words like "if", "only if", "every", "some" interpreted with the right direction and domain?**
+3. **Are you inferring backward from effect to cause** without ruling out other possibilities?
+4. **Is there any case where all premises are true yet the conclusion is false?** If so, the argument is invalid.
+5. **If the argument is valid, are the premises true and trustworthy?** Is the data fresh, complete, and consistent?
+6. **Are you proving certainty or merely predicting with high probability?** Are you confusing deduction with empirical induction?
+7. **Do tests check counterexamples, missing data, and edge cases?**
+8. **If using the conclusion to drive program logic**, are there concurrency, caching, network, or database risks that could invalidate premises?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Suy luận hợp lệ** là suy luận **không thể** có tất cả tiền đề đúng mà kết luận sai. Một kết luận tình cờ đúng không làm mẫu suy luận sai trở thành hợp lệ.
-- **Lập luận vững chắc** cần cả **hình thức hợp lệ** và **tiền đề đúng**. Tính hợp lệ không thay thế việc kiểm tra dữ liệu, nguồn và giả định.
-- `P → Q` cho biết **P đủ để có Q** và **Q cần cho P**; nó không mặc nhiên cho phép suy ra `Q → P` hay `¬P → ¬Q`.
-- Những quy tắc suy diễn như **modus ponens**, **modus tollens** và phản đảo giúp lập luận chặt chẽ. **Một phản ví dụ** đủ bác bỏ tính hợp lệ của một suy luận.
-- Với lượng từ, “không phải mọi” khác “không ai”; thứ tự **mọi/tồn tại** có thể thay đổi nội dung của đặc tả.
-- Logic Boolean và bảng chân trị giúp kiểm tra chính sách chương trình. Trong thực tế vẫn cần quản lý dữ liệu thiếu, lỗi hạ tầng, trạng thái đồng thời và cách hiểu nghiệp vụ.
-- Đừng nhầm **chứng minh toán học** với **quan sát vài lần chạy**, hoặc **tương quan thống kê** với **quan hệ nhân quả**.
+- A **valid inference** is one where **it is impossible** for all premises to be true while the conclusion is false. An accidentally true conclusion never makes an invalid inference pattern valid.
+- A **sound argument** requires both **valid form** and **true premises**. Validity does not replace verifying data, sources, and assumptions.
+- `P → Q` states **P is sufficient for Q** and **Q is necessary for P**; it does not automatically permit inferring `Q → P` or `¬P → ¬Q`.
+- Inference rules like **modus ponens**, **modus tollens**, and the contrapositive enable rigorous reasoning. **A single counterexample** suffices to refute the validity of an inference.
+- With quantifiers, "not all" differs from "none"; the order of **for all / there exists** can change a specification's meaning.
+- Boolean logic and truth tables help verify program policies. In practice, one must still manage missing data, infrastructure failures, concurrent state, and business interpretation.
+- Never confuse **mathematical proof** with **observing a few test runs**, or **statistical correlation** with **causation**.
 
-**Câu hỏi tự kiểm tra:** Khi nhìn thấy một người dùng đã được truy cập khóa học, bạn cần những tiền đề bổ sung nào để kết luận chắc chắn họ đã thanh toán, và làm thế nào để kiểm tra suy luận ấy bằng bảng chân trị hoặc phản ví dụ?
+**Self-check question:** Upon seeing that a user already has access to a course, what additional premises do you need to conclude with certainty that they have paid, and how would you verify that inference using a truth table or counterexample?

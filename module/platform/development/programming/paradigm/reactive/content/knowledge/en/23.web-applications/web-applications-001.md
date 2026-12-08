@@ -1,54 +1,54 @@
-# Spring WebFlux: vị trí trong hệ sinh thái lập trình phản ứng
+# Spring WebFlux: Its Place in the Reactive Programming Ecosystem
 
-Trong module `REACTIVE_PROGRAMMING`, ta học cách xây dựng luồng sự kiện bất đồng bộ theo hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams, đồng thời thực hành `Mono`, `Flux`, toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. **Spring WebFlux** là lớp web reactive của Spring Framework: nó kết nối giao thức HTTP với các Publisher, cho phép ứng dụng nhận request, gọi dịch vụ bất đồng bộ và ghi response theo một pipeline reactive.
+In the `REACTIVE_PROGRAMMING` module, we learn how to build asynchronous event streams following the Publisher–Subscriber contract and Reactive Streams backpressure mechanism, while practicing `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in the Java ecosystem. **Spring WebFlux** is the reactive web layer of the Spring Framework: it connects the HTTP protocol with Publishers, allowing applications to receive requests, invoke asynchronous services, and write responses along a reactive pipeline.
 
-WebFlux không thay thế vai trò của Reactor hay Reactive Streams. Reactive Streams định nghĩa hợp đồng trao đổi tín hiệu và demand; Reactor cung cấp các kiểu triển khai như `Mono` và `Flux` cùng bộ toán tử; WebFlux tích hợp các kiểu đó vào tầng HTTP, routing, controller, codec và client. Hiểu vị trí của từng lớp giúp thiết kế ứng dụng web có khả năng xử lý I/O bất đồng bộ mà không nhầm rằng chỉ cần trả về `Mono` hoặc `Flux` là toàn bộ hệ thống đã non-blocking.
+WebFlux does not replace the role of Reactor or Reactive Streams. Reactive Streams defines the contract for exchanging signals and demand; Reactor provides implementation types such as `Mono` and `Flux` along with a suite of operators; WebFlux integrates those types into the HTTP layer, routing, controllers, codecs, and clients. Understanding the role of each layer helps you design web applications capable of handling asynchronous I/O without mistakenly assuming that simply returning `Mono` or `Flux` makes the entire system non-blocking.
 
-## 1. WebFlux nằm ở đâu trong hệ sinh thái?
+## 1. Where Does WebFlux Sit in the Ecosystem?
 
-Một ứng dụng web reactive thường có các lớp trách nhiệm sau:
+A reactive web application typically has the following layers of responsibility:
 
-| Lớp | Vai trò | Ví dụ trong Spring |
+| Layer | Role | Example in Spring |
 |---|---|---|
-| Giao thức và hợp đồng | Quy định Publisher, Subscriber, Subscription và demand | Reactive Streams |
-| Thư viện reactive | Cung cấp kiểu dữ liệu, toán tử, scheduler và xử lý lỗi | Project Reactor: `Mono`, `Flux` |
-| Tầng web | Ánh xạ HTTP request/response vào pipeline reactive | Spring WebFlux |
-| Runtime máy chủ | Nhận kết nối, đọc request và ghi response | Reactor Netty, hoặc Servlet container tương thích non-blocking I/O |
-| Tầng truy cập dịch vụ/dữ liệu | Gọi dịch vụ và kho dữ liệu theo API bất đồng bộ | `WebClient`, R2DBC, reactive Redis/MongoDB driver |
+| Protocol and contract | Specifies Publisher, Subscriber, Subscription, and demand | Reactive Streams |
+| Reactive library | Provides data types, operators, schedulers, and error handling | Project Reactor: `Mono`, `Flux` |
+| Web layer | Maps HTTP requests/responses to a reactive pipeline | Spring WebFlux |
+| Server runtime | Accepts connections, reads requests, and writes responses | Reactor Netty, or a Servlet container compatible with non-blocking I/O |
+| Service/data access layer | Calls services and data stores via asynchronous APIs | `WebClient`, R2DBC, reactive Redis/MongoDB drivers |
 
 ```mermaid
 flowchart TD
-    C[HTTP Client] --> R[Server Runtime<br/>Reactor Netty hoặc Servlet container]
+    C[HTTP Client] --> R[Server Runtime<br/>Reactor Netty or Servlet container]
     R --> W[Spring WebFlux<br/>Router / Controller / Codec]
     W --> P[Reactor<br/>Mono / Flux]
-    P --> D[Reactive service và data access]
+    P --> D[Reactive service and data access]
     D --> P
     P --> W
     W --> R
     R --> C
 ```
 
-Reactive Streams là hợp đồng giao tiếp giữa các thành phần; Reactor là một implementation phổ biến của hợp đồng đó; WebFlux là framework web sử dụng các abstraction reactive để xử lý HTTP. Một ứng dụng WebFlux thường dùng Reactor làm thư viện reactive chính, nhưng Spring cũng có cơ chế adapter cho một số kiểu reactive khác thông qua `ReactiveAdapterRegistry`.
+Reactive Streams is the communication contract between components; Reactor is a common implementation of that contract; WebFlux is the web framework that uses reactive abstractions to handle HTTP. A WebFlux application usually uses Reactor as its primary reactive library, though Spring also has an adapter mechanism for other reactive types via `ReactiveAdapterRegistry`.
 
-## 2. Vòng đời một HTTP request trong WebFlux
+## 2. Lifecycle of an HTTP Request in WebFlux
 
-Khi một client gửi request, server runtime nhận dữ liệu từ socket và chuyển request vào hạ tầng HTTP của Spring. WebFlux tìm handler phù hợp, giải mã body nếu cần, gọi controller hoặc handler function, rồi ghi kết quả trả về thành response.
+When a client sends a request, the server runtime receives data from the socket and passes the request into Spring's HTTP infrastructure. WebFlux finds the matching handler, decodes the body if needed, invokes the controller or handler function, and then writes the returned result as the response.
 
-Với một controller trả về `Mono<Order>`, luồng xử lý có thể hình dung như sau:
+For a controller returning `Mono<Order>`, the processing flow can be pictured as follows:
 
-1. Runtime nhận request và chuyển nó vào WebFlux.
-2. WebFlux chọn handler theo route hoặc mapping của controller.
-3. Các tham số request được giải mã và chuyển thành kiểu Java.
-4. Controller gọi service và trả về một Publisher, thường là `Mono` hoặc `Flux`.
-5. WebFlux subscribe vào Publisher để xử lý kết quả.
-6. Khi Publisher phát dữ liệu, codec chuyển dữ liệu thành bytes và runtime ghi chúng vào response.
-7. Khi Publisher hoàn tất hoặc lỗi, WebFlux kết thúc response theo trạng thái và quy tắc xử lý lỗi tương ứng.
+1. The runtime receives the request and passes it into WebFlux.
+2. WebFlux selects a handler based on the route or controller mapping.
+3. Request parameters are decoded and converted into Java types.
+4. The controller calls the service and returns a Publisher, typically `Mono` or `Flux`.
+5. WebFlux subscribes to the Publisher to process the result.
+6. As the Publisher emits data, the codec converts the data into bytes and the runtime writes them to the response.
+7. When the Publisher completes or errors, WebFlux terminates the response according to the corresponding status and error-handling rules.
 
-Điểm quan trọng là controller thường trả về một mô tả công việc reactive. Việc subscribe và ghi response thuộc trách nhiệm của framework. Không nên gọi `.block()` trong controller để lấy kết quả đồng bộ, vì thao tác đó sẽ chặn thread đang xử lý request và phá vỡ lợi ích của pipeline bất đồng bộ.
+The key point is that the controller typically returns a description of reactive work. Subscribing and writing the response are the framework's responsibility. You should not call `.block()` inside a controller to obtain a result synchronously, because that operation blocks the thread handling the request and defeats the benefits of an asynchronous pipeline.
 
-## 3. Dùng `Mono` và `Flux` trong annotated controller
+## 3. Using `Mono` and `Flux` in Annotated Controllers
 
-WebFlux hỗ trợ mô hình controller với annotation tương tự Spring MVC. Khác biệt quan trọng là method có thể trả về Publisher thay vì phải chờ lấy giá trị trước khi trả response.
+WebFlux supports the annotation-based controller model similar to Spring MVC. The important difference is that methods can return a Publisher instead of waiting to obtain a value before returning a response.
 
 ```java
 @RestController
@@ -74,9 +74,9 @@ class OrderController {
 }
 ```
 
-`Mono<OrderView>` phù hợp với một kết quả có thể không tồn tại hoặc chỉ có một giá trị. `Flux<OrderView>` phù hợp với một chuỗi kết quả. WebFlux quản lý việc subscribe và chuyển tín hiệu thành HTTP response.
+`Mono<OrderView>` fits a result that may not exist or has at most one value. `Flux<OrderView>` fits a sequence of results. WebFlux manages subscribing and translating signals into HTTP responses.
 
-Một endpoint tạo tài nguyên cũng có thể trả về `Mono<ResponseEntity<OrderView>>` để quyết định status và header theo kết quả bất đồng bộ:
+A resource creation endpoint can also return `Mono<ResponseEntity<OrderView>>` to decide the status and headers based on the asynchronous result:
 
 ```java
 @PostMapping
@@ -90,13 +90,13 @@ Mono<ResponseEntity<OrderView>> create(@RequestBody Mono<CreateOrder> body) {
 }
 ```
 
-Request body được biểu diễn bằng `Mono<CreateOrder>`, nên WebFlux có thể giải mã body theo pipeline. Nếu body không hợp lệ hoặc service phát lỗi, lỗi có thể được xử lý tại service, controller advice hoặc cơ chế xử lý lỗi chung của ứng dụng.
+The request body is represented by `Mono<CreateOrder>`, so WebFlux can decode the body along the pipeline. If the body is invalid or the service emits an error, the error can be handled in the service, a controller advice, or the application's shared error-handling mechanism.
 
-## 4. Phát dữ liệu theo luồng qua HTTP
+## 4. Streaming Data over HTTP
 
-Trả về `Flux<T>` không có nghĩa mọi media type đều được truyền đến client theo cùng cách. Cách mã hóa response quyết định dữ liệu được ghi theo dạng một tài liệu tổng hợp hay từng phần tử.
+Returning `Flux<T>` does not mean every media type is transmitted to the client in the same way. How the response is encoded determines whether data is written as a single aggregate document or element by element.
 
-Với dữ liệu sự kiện cần phát dần, có thể dùng Server-Sent Events (SSE):
+For event data that needs to be emitted incrementally, Server-Sent Events (SSE) can be used:
 
 ```java
 @GetMapping(value = "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -109,7 +109,7 @@ Flux<ServerSentEvent<OrderEvent>> events() {
 }
 ```
 
-SSE dùng `text/event-stream`, phù hợp với luồng sự kiện một chiều từ server đến client. Với dữ liệu dạng JSON Lines, có thể dùng media type `application/x-ndjson` để ghi từng JSON object theo dòng:
+SSE uses `text/event-stream`, which suits a unidirectional event stream from server to client. For JSON Lines data, the `application/x-ndjson` media type can be used to write each JSON object line by line:
 
 ```java
 @GetMapping(value = "/export", produces = "application/x-ndjson")
@@ -118,11 +118,11 @@ Flux<OrderView> exportOrders() {
 }
 ```
 
-Với `application/json`, client thường nhận một tài liệu JSON hoàn chỉnh, ví dụ một mảng. Không nên giả định client sẽ quan sát từng phần tử ngay khi Publisher phát ra. Nếu yêu cầu là streaming từng bản ghi, hãy chọn media type có ngữ nghĩa streaming và kiểm thử với client thực tế, proxy và gateway trong môi trường triển khai.
+With `application/json`, clients typically receive a complete JSON document, such as an array. Do not assume the client will observe each element as soon as the Publisher emits it. If the requirement is per-record streaming, choose a media type with streaming semantics and test with actual clients, proxies, and gateways in the deployment environment.
 
-## 5. Functional endpoints: RouterFunction và HandlerFunction
+## 5. Functional Endpoints: RouterFunction and HandlerFunction
 
-Ngoài annotated controller, WebFlux cung cấp mô hình functional endpoint. Route mô tả điều kiện khớp request, còn handler xử lý request và trả về `Mono<ServerResponse>`.
+Beyond annotated controllers, WebFlux provides the functional endpoint model. A route describes the request-matching criteria, while a handler processes the request and returns `Mono<ServerResponse>`.
 
 ```java
 @Configuration
@@ -160,11 +160,11 @@ class OrderHandler {
 }
 ```
 
-Functional endpoints hữu ích khi muốn mô tả routing bằng code và nhóm handler theo module. Annotated controller thường quen thuộc với ứng dụng CRUD và binding annotation; functional endpoint cung cấp cách tổ chức route và handler tường minh. Cả hai đều sử dụng cùng nền tảng reactive của WebFlux và có thể trả về `Mono`/`Flux`.
+Functional endpoints are useful when you want to describe routing in code and group handlers by module. Annotated controllers are often familiar for CRUD applications and binding annotations; functional endpoints provide an explicit way to organize routes and handlers. Both use the same reactive foundation of WebFlux and can return `Mono`/`Flux`.
 
-## 6. WebClient kết nối WebFlux với dịch vụ bên ngoài
+## 6. WebClient Connects WebFlux to External Services
 
-`WebClient` là HTTP client reactive của Spring. Nó cho phép gửi request và nhận response dưới dạng `Mono` hoặc `Flux`, phù hợp để kết hợp nhiều dịch vụ trong cùng pipeline mà không cần chờ bằng `block()`.
+`WebClient` is Spring's reactive HTTP client. It lets you send requests and receive responses as `Mono` or `Flux`, making it suitable for composing multiple services in the same pipeline without waiting with `block()`.
 
 ```java
 @Component
@@ -186,7 +186,7 @@ class InventoryClient {
 }
 ```
 
-Một service có thể kết hợp kết quả từ nhiều client:
+A service can combine results from multiple clients:
 
 ```java
 Mono<OrderSummary> loadSummary(String orderId) {
@@ -200,46 +200,46 @@ Mono<OrderSummary> loadSummary(String orderId) {
 }
 ```
 
-`Mono.zip` kết hợp hai lời gọi độc lập sau khi chúng phát giá trị. Nếu một nguồn hoàn tất rỗng, `zip` không thể tạo tuple và kết quả có thể hoàn tất rỗng; nếu một nguồn phát lỗi, lỗi được truyền xuống theo ngữ nghĩa của toán tử. Cần quyết định rõ chính sách khi một dịch vụ phụ trợ không có dữ liệu hoặc thất bại, ví dụ dùng `switchIfEmpty`, `onErrorResume` hoặc lỗi nghiệp vụ phù hợp.
+`Mono.zip` combines two independent calls once they emit values. If one source completes empty, `zip` cannot construct a tuple and the result may complete empty; if one source emits an error, the error propagates downstream according to the operator's semantics. Clearly define the policy when a downstream service has no data or fails, for example using `switchIfEmpty`, `onErrorResume`, or an appropriate domain error.
 
-## 7. WebFlux và Spring MVC khác nhau ở đâu?
+## 7. How Do WebFlux and Spring MVC Differ?
 
-Spring MVC và Spring WebFlux cùng thuộc Spring Framework nhưng được thiết kế quanh mô hình thực thi web khác nhau.
+Spring MVC and Spring WebFlux both belong to the Spring Framework, but they are designed around different web execution models.
 
-| Tiêu chí | Spring MVC | Spring WebFlux |
+| Criterion | Spring MVC | Spring WebFlux |
 |---|---|---|
-| Mô hình web | Servlet stack truyền thống | Reactive stack |
-| Mô hình xử lý thường gặp | Một request được xử lý trên thread servlet; có thể dùng async support | Pipeline bất đồng bộ, non-blocking I/O với event-loop hoặc runtime tương thích |
-| Kiểu trả về | Đối tượng, `Callable`, `DeferredResult`, reactive types... | `Mono`, `Flux`, reactive types và kiểu được adapter hỗ trợ |
-| Hệ sinh thái dữ liệu | Phù hợp với JDBC và thư viện blocking | Phù hợp với R2DBC và driver reactive |
-| Server | Servlet container | Reactor Netty mặc định phổ biến; cũng có thể chạy trên Servlet container tương thích |
-| Trường hợp phù hợp | Ứng dụng dùng nhiều API blocking, mô hình request/response truyền thống | I/O bất đồng bộ, streaming, nhiều kết nối đồng thời và stack reactive xuyên suốt |
+| Web model | Traditional Servlet stack | Reactive stack |
+| Common processing model | A request is handled on a servlet thread; async support can be used | Asynchronous pipeline, non-blocking I/O with an event loop or compatible runtime |
+| Return types | Objects, `Callable`, `DeferredResult`, reactive types... | `Mono`, `Flux`, reactive types, and adapter-supported types |
+| Data ecosystem | Fits JDBC and blocking libraries | Fits R2DBC and reactive drivers |
+| Server | Servlet container | Reactor Netty as a common default; can also run on compatible Servlet containers |
+| Suitable use cases | Applications heavily using blocking APIs, traditional request/response model | Asynchronous I/O, streaming, high concurrent connections, and end-to-end reactive stack |
 
-Spring MVC cũng có thể nhận reactive return types và hỗ trợ xử lý bất đồng bộ trên Servlet stack. Vì vậy, khác biệt không đơn giản là “MVC không hỗ trợ reactive”. WebFlux cung cấp một web stack được thiết kế quanh non-blocking I/O và Reactive Streams; MVC giữ mô hình Servlet và tích hợp reactive types ở những điểm phù hợp.
+Spring MVC can also accept reactive return types and supports asynchronous processing on the Servlet stack. Therefore, the difference is not simply "MVC does not support reactive." WebFlux provides a web stack designed around non-blocking I/O and Reactive Streams; MVC retains the Servlet model and integrates reactive types at appropriate points.
 
-WebFlux không tự động nhanh hơn MVC trong mọi tải. Nếu phần lớn công việc là CPU-bound hoặc ứng dụng phụ thuộc vào JDBC và SDK blocking, lợi ích của event-loop có thể không bù được chi phí chuyển đổi và cô lập blocking. Khi toàn bộ đường đi chủ yếu là I/O bất đồng bộ và có nhiều request đang chờ mạng hoặc dữ liệu, WebFlux có thể sử dụng tài nguyên thread hiệu quả hơn.
+WebFlux is not automatically faster than MVC under every workload. If most of the work is CPU-bound or the application depends on JDBC and blocking SDKs, the benefits of the event loop may not offset the overhead of switching and isolating blocking work. When the entire path is predominantly asynchronous I/O and many requests are waiting on network or data, WebFlux can use thread resources more efficiently.
 
-## 8. Backpressure ở ranh giới HTTP
+## 8. Backpressure at the HTTP Boundary
 
-Trong nội bộ pipeline, `Flux` và các Publisher tuân thủ Reactive Streams trao đổi demand qua `Subscription.request(n)`. WebFlux phối hợp việc đọc và ghi body với cơ chế reactive để tránh buộc ứng dụng phải giữ toàn bộ dữ liệu trong bộ nhớ trong mọi trường hợp.
+Inside the pipeline, `Flux` and Reactive Streams-compliant Publishers exchange demand via `Subscription.request(n)`. WebFlux coordinates reading and writing the body with the reactive mechanism to avoid forcing the application to hold all data in memory in every case.
 
-Tuy nhiên, backpressure không phải lúc nào cũng truyền nguyên vẹn qua mọi thành phần mạng. Browser, reverse proxy, API gateway, load balancer hoặc client HTTP có thể buffer dữ liệu, đọc theo tốc độ riêng hoặc áp dụng giới hạn. Một HTTP client thông thường cũng không nhất thiết cho phép ứng dụng cuối điều khiển demand theo cùng giao thức Reactive Streams.
+However, backpressure does not always propagate intact across every network component. Browsers, reverse proxies, API gateways, load balancers, or HTTP clients may buffer data, read at their own pace, or apply limits. A standard HTTP client also does not necessarily allow the end application to control demand over the same Reactive Streams protocol.
 
-Vì vậy:
+Therefore:
 
-- Dùng `Flux` cho dữ liệu nhiều phần tử và xử lý theo từng phần tử trong server.
-- Chọn media type streaming khi client cần nhận từng phần tử sớm.
-- Giới hạn buffer và concurrency ở các bước xử lý có thể tích lũy dữ liệu.
-- Đặt timeout và giới hạn kích thước request/response phù hợp.
-- Kiểm thử hành vi qua proxy và client thực tế, không chỉ kiểm thử Publisher trong JVM.
+- Use `Flux` for multi-element data and process element by element on the server.
+- Choose a streaming media type when clients need to receive individual elements early.
+- Bound buffers and concurrency at processing stages that can accumulate data.
+- Set appropriate timeouts and request/response size limits.
+- Test behavior through actual proxies and clients, not just Publisher tests inside the JVM.
 
-Backpressure giúp phối hợp tốc độ giữa các thành phần reactive tuân thủ giao thức. Nó không thay thế giới hạn tài nguyên, quota, rate limit hoặc chính sách chống quá tải ở biên HTTP.
+Backpressure coordinates pacing between reactive components that follow the protocol. It does not replace resource limits, quotas, rate limits, or overload-protection policies at the HTTP edge.
 
-## 9. Tránh blocking trên event-loop
+## 9. Avoiding Blocking on the Event Loop
 
-Một server runtime như Reactor Netty thường dùng số lượng thread event-loop tương đối nhỏ để phục vụ nhiều kết nối. Nếu callback trên event-loop gọi JDBC đồng bộ, `Thread.sleep`, file I/O blocking hoặc một SDK đồng bộ, thread đó bị giữ trong lúc chờ. Các request khác dùng chung event-loop có thể bị chậm theo.
+A server runtime like Reactor Netty typically uses a relatively small number of event-loop threads to serve many connections. If a callback on the event loop invokes synchronous JDBC, `Thread.sleep`, blocking file I/O, or a synchronous SDK, that thread is held while waiting. Other requests sharing the event loop may be delayed as a result.
 
-Không nên viết:
+Do not write:
 
 ```java
 @GetMapping("/legacy/{id}")
@@ -248,7 +248,7 @@ Mono<LegacyRecord> findLegacy(@PathVariable String id) {
 }
 ```
 
-`findById` được gọi ngay khi Java đánh giá đối số của `Mono.just`, và có thể block thread đang gọi controller. Nếu chưa thể thay thư viện blocking, có thể cô lập thao tác bằng `fromCallable` và `boundedElastic`:
+`findById` is called immediately when Java evaluates the argument to `Mono.just`, and it can block the thread calling the controller. If a blocking library cannot yet be replaced, isolate the operation using `fromCallable` and `boundedElastic`:
 
 ```java
 @GetMapping("/legacy/{id}")
@@ -258,13 +258,13 @@ Mono<LegacyRecord> findLegacy(@PathVariable String id) {
 }
 ```
 
-Đây là giải pháp chuyển tác vụ blocking sang scheduler phù hợp, không biến JDBC thành non-blocking. Về lâu dài, nếu ứng dụng cần một reactive stack xuyên suốt, hãy cân nhắc driver reactive như R2DBC cho cơ sở dữ liệu quan hệ và các client reactive tương ứng. Không nên gọi `.block()` trong controller hoặc service đang chạy trên event-loop.
+This is a workaround that offloads blocking tasks onto a suitable scheduler; it does not turn JDBC into non-blocking I/O. In the long run, if the application needs an end-to-end reactive stack, consider reactive drivers such as R2DBC for relational databases and corresponding reactive clients. Do not call `.block()` in a controller or service running on the event loop.
 
-## 10. Xử lý lỗi và cancellation theo vòng đời request
+## 10. Error Handling and Cancellation Along the Request Lifecycle
 
-Trong WebFlux, lỗi từ Publisher có thể được ánh xạ thành HTTP response bằng `@ExceptionHandler`, `@ControllerAdvice` hoặc cơ chế xử lý lỗi của ứng dụng. Không nên biến mọi lỗi thành HTTP 200 kèm body lỗi, vì điều đó làm sai ngữ nghĩa HTTP và gây khó khăn cho client.
+In WebFlux, errors from a Publisher can be mapped to HTTP responses using `@ExceptionHandler`, `@ControllerAdvice`, or the application's error-handling mechanism. Do not turn every error into HTTP 200 with an error body, as that breaks HTTP semantics and causes difficulties for clients.
 
-Ví dụ service phát `Mono.empty()` khi không tìm thấy dữ liệu; controller có thể ánh xạ thành 404:
+For example, a service emits `Mono.empty()` when data is not found; the controller can map that to 404:
 
 ```java
 @GetMapping("/{id}")
@@ -276,15 +276,15 @@ Mono<ResponseEntity<OrderView>> find(@PathVariable String id) {
 }
 ```
 
-Nếu client ngắt kết nối hoặc hủy việc đọc response, WebFlux có thể hủy subscription liên quan. Cancellation truyền ngược qua pipeline theo hợp đồng reactive, nhưng tác vụ bên dưới chỉ dừng thực sự nếu driver hoặc API hỗ trợ cancellation. Một JDBC call đang chạy hoặc side effect đã được gửi đến dịch vụ ngoài có thể không dừng ngay khi subscriber hủy.
+If the client disconnects or stops reading the response, WebFlux can cancel the associated subscription. Cancellation propagates backward through the pipeline according to the reactive contract, but the underlying task actually stops only if the driver or API supports cancellation. An in-flight JDBC call or a side effect already sent to an external service may not stop immediately when the subscriber cancels.
 
-Với thao tác ghi dữ liệu, cần xác định hành vi khi client mất kết nối sau khi server đã thực hiện side effect. Không nên coi cancellation là rollback. Dùng transaction, idempotency key hoặc cơ chế đối soát phù hợp với nghiệp vụ.
+For write operations, define the behavior when a client loses connection after the server has already performed a side effect. Do not treat cancellation as a rollback. Use transactions, idempotency keys, or reconciliation mechanisms suited to the business domain.
 
-## 11. Kiểm thử endpoint bằng WebTestClient
+## 11. Testing Endpoints with WebTestClient
 
-`WebTestClient` là công cụ kiểm thử HTTP dành cho Spring WebFlux. Nó có thể kiểm thử controller/handler trực tiếp hoặc gửi request đến ứng dụng đã khởi động.
+`WebTestClient` is the HTTP testing tool for Spring WebFlux. It can test controllers/handlers directly or send requests to a started application.
 
-Ví dụ kiểm thử controller:
+Example of testing a controller:
 
 ```java
 WebTestClient client = WebTestClient
@@ -299,7 +299,7 @@ client.get()
     .value(view -> assertEquals("order-100", view.id()));
 ```
 
-Để kiểm thử response streaming, có thể nhận body dưới dạng `Flux` từ kết quả:
+To test a streaming response, you can obtain the body as a `Flux` from the result:
 
 ```java
 FluxExchangeResult<OrderEvent> result = client.get()
@@ -315,35 +315,35 @@ StepVerifier.create(result.getResponseBody())
     .verify();
 ```
 
-Trong test thực tế, service nên dùng nguồn có thể điều khiển như `Sinks` hoặc `TestPublisher` để phát event theo kịch bản. `thenCancel()` mô phỏng consumer dừng đọc; có thể bổ sung kiểm tra rằng subscription upstream được hủy và tài nguyên liên quan được giải phóng theo thiết kế.
+In real tests, the service should use a controllable source such as `Sinks` or `TestPublisher` to emit events on demand. `thenCancel()` simulates the consumer stopping reads; you can add checks verifying that the upstream subscription is cancelled and related resources are released as designed.
 
-`WebTestClient` giúp kiểm tra status, header, codec và body HTTP. `StepVerifier` giúp kiểm tra tín hiệu reactive, demand và cancellation trong pipeline. Hai công cụ bổ trợ nhau: một kiểm tra ranh giới web, một kiểm tra hành vi Publisher.
+`WebTestClient` verifies HTTP status, headers, codecs, and body. `StepVerifier` verifies reactive signals, demand, and cancellation in the pipeline. The two tools complement each other: one checks the web boundary, and the other checks Publisher behavior.
 
-## 12. Khi nào nên chọn WebFlux?
+## 12. When Should You Choose WebFlux?
 
-WebFlux phù hợp khi ứng dụng có nhiều I/O bất đồng bộ, cần streaming response, cần kết hợp nhiều dịch vụ reactive hoặc cần phục vụ nhiều kết nối đồng thời trong khi phần lớn thời gian request đang chờ I/O. Nó phát huy hiệu quả tốt hơn khi các tầng service, HTTP client và data access cũng có API non-blocking.
+WebFlux fits when an application performs extensive asynchronous I/O, needs streaming responses, needs to compose multiple reactive services, or needs to serve many concurrent connections where requests spend most of their time waiting on I/O. It delivers greater effectiveness when the service, HTTP client, and data access layers also expose non-blocking APIs.
 
-Spring MVC có thể là lựa chọn đơn giản hơn nếu ứng dụng chủ yếu dùng JDBC, thư viện đồng bộ và mô hình xử lý request truyền thống. Chọn WebFlux chỉ vì muốn dùng `Mono` hoặc `Flux` thường không đủ lý do; cần đánh giá toàn bộ đường đi của request và năng lực của các dependency.
+Spring MVC may be the simpler choice if the application primarily uses JDBC, synchronous libraries, and a traditional request-handling model. Choosing WebFlux solely to use `Mono` or `Flux` is usually insufficient justification; you need to evaluate the entire request path and the capabilities of its dependencies.
 
-| Tình huống | Hướng chọn ban đầu |
+| Scenario | Initial Direction |
 |---|---|
-| API gọi nhiều dịch vụ HTTP reactive và R2DBC | WebFlux |
-| Endpoint SSE hoặc stream dữ liệu liên tục | WebFlux thường là lựa chọn tự nhiên |
-| Ứng dụng CRUD dựa chủ yếu trên JDBC và SDK blocking | Spring MVC thường đơn giản hơn |
-| Ứng dụng MVC hiện có chỉ cần một vài API trả reactive type | Có thể tích hợp reactive type trong MVC mà chưa cần chuyển toàn bộ stack |
-| Tải chủ yếu CPU-bound | Đo benchmark và thiết kế concurrency; WebFlux không tự làm phép tính nhanh hơn |
+| API calling multiple reactive HTTP services and R2DBC | WebFlux |
+| SSE endpoints or continuous data streaming | WebFlux is usually a natural choice |
+| CRUD application mainly based on JDBC and blocking SDKs | Spring MVC is usually simpler |
+| Existing MVC application needing only a few APIs returning reactive types | Reactive types can be integrated in MVC without migrating the whole stack |
+| Primarily CPU-bound workload | Benchmark and design concurrency; WebFlux does not inherently make computations faster |
 
-## 13. Quy trình thiết kế ứng dụng WebFlux
+## 13. Design Workflow for a WebFlux Application
 
-Khi bắt đầu một ứng dụng web reactive, hãy xác định theo thứ tự:
+When starting a reactive web application, determine the following in order:
 
-1. **Chọn mô hình web:** annotated controller hoặc functional endpoint theo cách tổ chức phù hợp.
-2. **Chọn kiểu kết quả:** dùng `Mono` cho tối đa một kết quả, `Flux` cho chuỗi phần tử.
-3. **Kiểm tra dependency:** ưu tiên `WebClient`, R2DBC và driver reactive; nhận diện mọi lời gọi blocking.
-4. **Chọn runtime:** dùng Reactor Netty hoặc Servlet container tương thích theo yêu cầu triển khai.
-5. **Xác định ngữ nghĩa HTTP:** status, header, codec và media type, đặc biệt với SSE/NDJSON.
-6. **Thiết kế quá tải:** giới hạn concurrency, buffer, payload, timeout và rate limit.
-7. **Thiết kế lỗi và cancellation:** xác định ánh xạ HTTP, tài nguyên cần giải phóng và side effect có thể đã xảy ra.
-8. **Kiểm thử hai lớp:** dùng `WebTestClient` cho HTTP và `StepVerifier` cho pipeline reactive.
+1. **Choose the web model:** annotated controllers or functional endpoints according to the preferred organization.
+2. **Choose the result type:** use `Mono` for at most one result, `Flux` for a sequence of elements.
+3. **Audit dependencies:** prefer `WebClient`, R2DBC, and reactive drivers; identify every blocking call.
+4. **Choose the runtime:** use Reactor Netty or a compatible Servlet container according to deployment requirements.
+5. **Define HTTP semantics:** status codes, headers, codecs, and media types, especially for SSE/NDJSON.
+6. **Design for overload:** bound concurrency, buffers, payloads, timeouts, and rate limits.
+7. **Design error handling and cancellation:** define HTTP mappings, resources to release, and side effects that may have already occurred.
+8. **Test at both layers:** use `WebTestClient` for HTTP and `StepVerifier` for the reactive pipeline.
 
-Spring WebFlux là cầu nối giữa HTTP và mô hình Publisher–Subscriber. Nó cung cấp routing, controller, codec, client và tích hợp runtime để ứng dụng dùng `Mono`/`Flux` trong xử lý request/response. Hiệu quả của WebFlux phụ thuộc vào việc giữ đường đi I/O non-blocking, hiểu giới hạn backpressure ở biên mạng, quản lý cancellation và chọn đúng nơi cho các tác vụ blocking. Khi nhìn WebFlux như một lớp trong hệ sinh thái gồm Reactive Streams, Reactor, server runtime và các driver dữ liệu, ta có thể thiết kế ứng dụng web reactive đúng ngữ nghĩa và dễ kiểm thử hơn.
+Spring WebFlux is the bridge between HTTP and the Publisher–Subscriber model. It provides routing, controllers, codecs, clients, and runtime integration so applications can use `Mono`/`Flux` in request/response handling. WebFlux's effectiveness depends on keeping the I/O path non-blocking, understanding backpressure limits at the network edge, managing cancellation, and choosing the right place for blocking tasks. Viewing WebFlux as one layer in an ecosystem alongside Reactive Streams, Reactor, the server runtime, and data drivers allows you to design reactive web applications with accurate semantics and better testability.

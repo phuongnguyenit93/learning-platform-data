@@ -1,10 +1,10 @@
-# ZSCORE, ZMSCORE, ZCARD và ZCOUNT trong Redis Sorted Set
+# ZSCORE, ZMSCORE, ZCARD, and ZCOUNT in Redis Sorted Set
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Redis **Sorted Set** (thường gọi là *ZSet*) lưu các **member duy nhất** và gắn với mỗi member một **score dạng số thực**. Redis dùng score để sắp xếp tăng dần; nếu hai member có cùng score, thứ tự được xác định theo thứ tự từ điển của các byte member. Từ đó, cùng một cấu trúc có thể phục vụ bảng xếp hạng, danh sách ưu tiên, chỉ mục thời gian và truy vấn theo khoảng.
+Redis **Sorted Set** (often called *ZSet*) stores **unique members** and attaches a **floating-point score** to each member. Redis uses the score to sort in ascending order; if two members have the same score, their order is determined by the lexicographical order of the member bytes. Thus, a single data structure can serve leaderboards, priority queues, time indexes, and range queries.
 
-Ví dụ hệ thống trò chơi có bảng điểm:
+For example, a game system has a scoreboard:
 
 | Member | Score |
 |---|---:|
@@ -13,27 +13,27 @@ Ví dụ hệ thống trò chơi có bảng điểm:
 | `player:binh` | 120 |
 | `player:chi` | 75 |
 
-Ứng dụng cần trả lời bốn câu hỏi:
+The application needs to answer four questions:
 
-- “Điểm của `player:lan` là bao nhiêu?” → `ZSCORE`.
-- “Điểm của `player:lan`, `player:chi` và một người chơi chưa tồn tại?” → `ZMSCORE`.
-- “Bảng xếp hạng có bao nhiêu người chơi?” → `ZCARD`.
-- “Có bao nhiêu người đạt từ 90 đến 120 điểm?” → `ZCOUNT`.
+- "What is `player:lan`'s score?" → `ZSCORE`.
+- "What are the scores of `player:lan`, `player:chi`, and a player who does not exist?" → `ZMSCORE`.
+- "How many players are on the leaderboard?" → `ZCARD`.
+- "How many players have scores from 90 to 120?" → `ZCOUNT`.
 
-Bốn lệnh đều **đọc** dữ liệu và không thay đổi score hay member. Chúng khác nhau về đối tượng cần đọc, ý nghĩa kết quả, độ phức tạp và cách xử lý trường hợp không tồn tại.
+All four commands **read** data and do not modify scores or members. They differ in target, result semantics, complexity, and how missing cases are handled.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Sử dụng đúng cú pháp và đọc đúng phản hồi của `ZSCORE`, `ZMSCORE`, `ZCARD`, `ZCOUNT`.
-2. Phân biệt member không tồn tại, tập rỗng, score bằng `0` và số đếm bằng `0`.
-3. Diễn giải **biên đóng/mở**, `-inf` và `+inf` trong truy vấn khoảng điểm.
-4. Ước lượng độ phức tạp của mỗi lệnh và biết khi nào cần dùng lệnh truy vấn khác.
-5. Viết Java client với Jedis, xử lý giá trị nullable, TTL, score dấu phẩy động và Redis Cluster.
-6. Vận dụng cho leaderboard, lịch xử lý theo thời điểm, mức ưu tiên và bài toán đo đạc hiệu năng.
+1. Use the correct syntax and interpret responses for `ZSCORE`, `ZMSCORE`, `ZCARD`, and `ZCOUNT`.
+2. Distinguish an absent member, an empty set, a score of `0`, and a count of `0`.
+3. Interpret **closed/open bounds**, `-inf`, and `+inf` in score-range queries.
+4. Estimate the complexity of each command and know when to use other query commands.
+5. Write a Java client using Jedis, handling nullable values, TTL, floating-point scores, and Redis Cluster.
+6. Apply them to leaderboards, time-based schedules, priorities, and performance measurement problems.
 
-## 2. Kiến thức nền: member, score và cardinality
+## 2. Background: Member, Score, and Cardinality
 
-Một Sorted Set là **một key Redis** chứa nhiều cặp `member → score`. Member không bị trùng trong cùng key: khi dùng `ZADD` để ghi lại cùng member, Redis cập nhật score của member đó thay vì tạo bản sao thứ hai.
+A Sorted Set is **one Redis key** holding many `member → score` pairs. Members do not duplicate within the same key: calling `ZADD` again for the same member updates its score instead of creating a second copy.
 
 ~~~text
 Key: app:lab:leaderboard:season-1
@@ -45,22 +45,22 @@ Type: zset
   "player:lan"  -> 120
 ~~~
 
-**Điểm số** là thành phần quyết định thứ tự, nhưng member vẫn cần ID ổn định. Redis không tự hiểu `player:an` là “An” theo mô hình Java, cũng không hiểu `120` là tiền, điểm thưởng hay timestamp. Đơn vị đo, ý nghĩa nghiệp vụ và quyền cập nhật là hợp đồng dữ liệu do ứng dụng quy định.
+**Score** determines ordering, while members still need stable IDs. Redis does not inherently understand that `player:an` means "An" in a Java model, nor whether `120` is money, reward points, or a timestamp. Measurement units, business meaning, and write permissions are part of the data contract defined by the application.
 
-| Thuật ngữ | Diễn giải | Ví dụ |
+| Term | Explanation | Example |
 |---|---|---|
-| Key | Tên của Sorted Set | `app:lab:leaderboard:season-1` |
-| Member | Một định danh duy nhất trong ZSet | `player:lan` |
-| Score | Giá trị số thực gắn với member | `120` |
-| Cardinality | Số member khác nhau trong ZSet | `4` |
-| Rank | Vị trí trong thứ tự sorted set, tính từ 0 | Có thể đọc bằng `ZRANK`, ngoài phạm vi chính của bài |
-| Score range | Khoảng điểm dùng để lọc hoặc đếm | Từ 90 đến 120 |
+| Key | Name of the Sorted Set | `app:lab:leaderboard:season-1` |
+| Member | Unique identifier within the ZSet | `player:lan` |
+| Score | Floating-point value attached to the member | `120` |
+| Cardinality | Number of distinct members in the ZSet | `4` |
+| Rank | 0-based position in Sorted Set order | Readable via `ZRANK`, outside the main scope of this lesson |
+| Score range | Interval of scores used to filter or count | From 90 to 120 |
 
-Một member có thể xuất hiện ở nhiều ZSet khác nhau, ví dụ `season-1` và `season-2`. Tính duy nhất chỉ áp dụng trong phạm vi một key.
+One member can appear in multiple different ZSets, such as `season-1` and `season-2`. Uniqueness applies only within a single key.
 
-### 2.1. Khởi tạo dữ liệu thực hành
+### 2.1. Initializing Practice Data
 
-Chỉ dùng Redis dành riêng cho học tập. Chọn key có prefix `app:lab:` để tránh ảnh hưởng dữ liệu ứng dụng:
+Use only a Redis instance dedicated to learning. Choose keys prefixed with `app:lab:` to avoid affecting application data:
 
 ~~~redis
 DEL app:lab:leaderboard:season-1
@@ -69,40 +69,40 @@ TYPE app:lab:leaderboard:season-1
 ZCARD app:lab:leaderboard:season-1
 ~~~
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ~~~text
-(integer) 4                 # Kết quả ZADD nếu ban đầu key chưa có
-zset                        # Kết quả TYPE
-(integer) 4                 # Kết quả ZCARD
+(integer) 4                 # ZADD result if key was absent initially
+zset                        # TYPE result
+(integer) 4                 # ZCARD result
 ~~~
 
-Trong thực tế `redis-cli` hiển thị mỗi kết quả ở câu lệnh riêng, định dạng có thể khác. Kết quả `DEL` là 0 hoặc 1 tùy key có tồn tại trước khi thử hay không.
+In practice `redis-cli` prints each command's output separately, and formatting may vary. The result of `DEL` is 0 or 1 depending on whether the key existed before the run.
 
-Với cùng member, cập nhật score:
+Updating the score of an existing member:
 
 ~~~redis
 ZADD app:lab:leaderboard:season-1 125 player:lan
 ZCARD app:lab:leaderboard:season-1
 ~~~
 
-`ZCARD` vẫn trả `4`. Theo mặc định, `ZADD` trả **số member mới được thêm**, nên lần cập nhật score của `player:lan` có thể trả `0`, dù score đã đổi thành `125`. Đây là khác biệt giữa “số member được thêm” và “số member bị thay đổi”.
+`ZCARD` still returns `4`. By default, `ZADD` returns **the number of newly added members**, so updating `player:lan`'s score can return `0`, even though the score changed to `125`. This is the difference between "number of added members" and "number of modified members".
 
-Để các ví dụ trong phần tiếp theo có kết quả thống nhất, đặt score về 120:
+To keep subsequent examples consistent, reset the score back to 120:
 
 ~~~redis
 ZADD app:lab:leaderboard:season-1 120 player:lan
 ~~~
 
-## 3. ZSCORE — đọc score của một member
+## 3. ZSCORE — Reading One Member's Score
 
-### 3.1. Cú pháp
+### 3.1. Syntax
 
 ~~~redis
 ZSCORE key member
 ~~~
 
-`ZSCORE` trả **score của đúng một member** trong Sorted Set. Đây là truy vấn nhanh khi ứng dụng đã biết member ID và chỉ cần score tương ứng, không cần tải toàn bộ ZSet.
+`ZSCORE` returns the **score of a single member** in the Sorted Set. This is a fast lookup when the application already knows the member ID and only needs its score, without loading the whole ZSet.
 
 ~~~redis
 ZSCORE app:lab:leaderboard:season-1 player:lan
@@ -110,7 +110,7 @@ ZSCORE app:lab:leaderboard:season-1 player:chi
 ZSCORE app:lab:leaderboard:season-1 player:unknown
 ~~~
 
-Kết quả tương ứng:
+Corresponding results:
 
 ~~~text
 "120"
@@ -118,11 +118,11 @@ Kết quả tương ứng:
 (nil)
 ~~~
 
-Công cụ và protocol có thể hiển thị giá trị `120` ở dạng chuỗi hoặc một biểu diễn phù hợp với RESP. Cần phân biệt giá trị logic **score là số** với biểu diễn phản hồi.
+Tools and protocols may display `120` as a string or another RESP-compatible representation. Distinguish the logical value **numeric score** from the wire reply representation.
 
-Nếu member **không có** hoặc key ZSet **không tồn tại**, `ZSCORE` trả **nil/null**. Nó không trả `0` để đại diện cho member vắng mặt.
+If the member **is absent** or the ZSet key **does not exist**, `ZSCORE` returns **nil/null**. It does not return `0` to represent a missing member.
 
-### 3.2. Điểm 0 khác member không tồn tại
+### 3.2. Score 0 Differs from a Non-Existent Member
 
 ~~~redis
 ZADD app:lab:leaderboard:season-1 0 player:new
@@ -130,202 +130,202 @@ ZSCORE app:lab:leaderboard:season-1 player:new
 ZSCORE app:lab:leaderboard:season-1 player:missing
 ~~~
 
-Member `player:new` thật sự có điểm bằng 0, trong khi `player:missing` không tồn tại. Nếu code Java viết:
+`player:new` genuinely has a score of 0, whereas `player:missing` does not exist. If Java code writes:
 
 ~~~java
-double score = jedis.zscore(key, member); // Không an toàn khi trả null.
+double score = jedis.zscore(key, member); // Unsafe when null is returned.
 ~~~
 
-thì có thể gặp `NullPointerException` do tự động unbox `Double`. Cần nhận `Double` nullable và xử lý rõ trạng thái không có score:
+it can throw a `NullPointerException` due to auto-unboxing `Double`. Receive a nullable `Double` and explicitly handle the missing-score state:
 
 ~~~java
 Double score = jedis.zscore(key, member);
 if (score == null) {
-    // Member chưa tồn tại hoặc key ZSet chưa tồn tại.
+    // Member does not exist yet or ZSet key does not exist yet.
 } else {
-    // score có thể bằng 0.0; đây vẫn là member hiện hữu.
+    // score may be 0.0; this is still an existing member.
 }
 ~~~
 
-Nếu nghiệp vụ cần phân biệt “ZSet chưa được tạo” với “member chưa có trong ZSet hiện hữu”, có thể kiểm tra `EXISTS key` hoặc dữ liệu metadata độc lập. Không suy rằng `nil` luôn có nghĩa “người chơi này đã bị xóa khỏi hệ thống”.
+If business logic must distinguish "ZSet not created yet" from "member absent in an existing ZSet", check `EXISTS key` or separate metadata. Do not infer that `nil` always means "this player was deleted from the system".
 
-### 3.3. ZSCORE không trả thứ hạng
+### 3.3. ZSCORE Does Not Return Rank
 
-Score 120 và thứ hạng trong leaderboard không phải cùng đại lượng. Hai người chơi có thể có cùng score, nhưng Redis vẫn có một quy tắc thứ tự cho member.
+A score of 120 and a leaderboard rank are not the same quantity. Two players can share the same score, yet Redis still maintains a deterministic member order.
 
-- `ZSCORE key member` trả **score**.
-- `ZRANK key member` trả **rank theo thứ tự score tăng dần** (nếu tồn tại).
-- `ZREVRANK key member` trả rank theo thứ tự score giảm dần.
-- `ZRANGE` hoặc `ZREVRANGE` dùng để lấy danh sách member theo thứ tự, có thể kèm score tùy cú pháp.
+- `ZSCORE key member` returns the **score**.
+- `ZRANK key member` returns the **rank in ascending score order** (if present).
+- `ZREVRANK key member` returns the rank in descending score order.
+- `ZRANGE` or `ZREVRANGE` retrieves a list of members in order, optionally with scores depending on syntax.
 
-Nếu câu hỏi là “đang đứng thứ mấy?”, phải dùng lệnh rank phù hợp, không dựa vào giá trị `ZSCORE` để đoán rank.
+If the question is "what place are they in?", use the appropriate rank command rather than guessing rank from `ZSCORE`.
 
-## 4. ZMSCORE — đọc score của nhiều member trong một lần gọi
+## 4. ZMSCORE — Reading Multiple Members' Scores in One Call
 
-### 4.1. Cú pháp và phiên bản
+### 4.1. Syntax and Version
 
 ~~~redis
 ZMSCORE key member [member ...]
 ~~~
 
-`ZMSCORE` có từ **Redis 6.2.0**. Nó giúp tránh nhiều lần round trip khi một request cần điểm của nhiều member thuộc **cùng một ZSet**.
+`ZMSCORE` was introduced in **Redis 6.2.0**. It avoids multiple network round trips when one request needs scores for several members belonging to the **same ZSet**.
 
 ~~~redis
 ZMSCORE app:lab:leaderboard:season-1 player:lan player:unknown player:an player:lan
 ~~~
 
-Kết quả logic theo thứ tự đối số:
+Logical result in argument order:
 
 ~~~text
 1) "120"   # player:lan
 2) (nil)   # player:unknown
 3) "90"    # player:an
-4) "120"   # player:lan được hỏi lại
+4) "120"   # player:lan queried again
 ~~~
 
-**Giữ nguyên thứ tự và số vị trí của danh sách member đầu vào.** Nếu hỏi bốn member, phản hồi chứa bốn vị trí, kể cả khi hai tham số trùng hoặc một member không tồn tại. Giá trị tại vị trí thứ `i` ứng với member thứ `i` trong yêu cầu.
+**Preserves both the order and positional count of the input member list.** Querying four members produces four positions in the reply, even when two arguments repeat or a member is missing. The value at index `i` corresponds to the `i`-th member in the request.
 
-Đây là khác biệt quan trọng với `ZCARD` hoặc các lệnh trả danh sách member: `ZMSCORE` không trả member ID đi cùng score trong từng vị trí, nên ứng dụng phải giữ danh sách ID ban đầu để ánh xạ chính xác.
+This is an important distinction from `ZCARD` or member-list commands: `ZMSCORE` does not return member IDs alongside each score, so the application must keep the original ID list to map values accurately.
 
-### 4.2. Member trùng trong yêu cầu không tạo trùng trong ZSet
+### 4.2. Duplicate Members in the Request Do Not Duplicate ZSet Entries
 
-Nếu input là:
+If the input is:
 
 ~~~text
 ["player:an", "player:an", "player:chi"]
 ~~~
 
-`ZMSCORE` trả ba điểm theo ba vị trí:
+`ZMSCORE` returns three scores across three positions:
 
 ~~~text
 ["90", "90", "75"]
 ~~~
 
-Sorted Set vẫn chỉ có **một** member `player:an`. Dữ liệu trùng nằm ở **tham số truy vấn**, không phải dữ liệu Redis. Nếu không cần duy trì vị trí trùng, ứng dụng có thể loại trùng trước khi gửi, nhưng phải giữ mapping trở lại yêu cầu gốc khi cần.
+The Sorted Set still holds only **one** `player:an` member. The duplication is in the **query arguments**, not in Redis storage. If duplicate positions do not need to be preserved, the application may deduplicate before sending, while keeping a mapping back to the original request if needed.
 
-### 4.3. Khi nào dùng ZMSCORE thay cho nhiều ZSCORE?
+### 4.3. When to Use ZMSCORE Instead of Multiple ZSCORE Calls?
 
-| Tình huống | Gợi ý |
+| Situation | Recommendation |
 |---|---|
-| Cần score của một member | `ZSCORE` là đủ |
-| Cần 5–50 score của cùng ZSet trong một request | `ZMSCORE` thường thuận tiện và giảm round trip |
-| Cần score của member ở các ZSet khác nhau | Mỗi `ZMSCORE` chỉ lấy trong **một** key; thiết kế nhiều lời gọi/pipeline phù hợp |
-| Cần toàn bộ member kèm score theo thứ tự | `ZRANGE ... WITHSCORES` hoặc lệnh range phù hợp |
-| Cần chỉ đếm member không cần score | `ZCARD` hoặc `ZCOUNT` |
+| Need one member's score | `ZSCORE` is sufficient |
+| Need 5–50 scores from the same ZSet in one request | `ZMSCORE` is usually convenient and saves round trips |
+| Need scores of members in different ZSets | Each `ZMSCORE` reads only **one** key; design multiple calls or a pipeline |
+| Need all members with scores in order | `ZRANGE ... WITHSCORES` or appropriate range command |
+| Only need to count members without scores | `ZCARD` or `ZCOUNT` |
 
-`ZMSCORE` tiết kiệm round trip, nhưng không miễn phí nếu yêu cầu chứa hàng trăm nghìn member. Danh sách đối số lớn làm tăng kích thước request và phản hồi, dùng bộ nhớ phía client và có thể kéo dài thời gian xử lý một lệnh. Nên giới hạn batch theo SLA.
+`ZMSCORE` saves round trips, but is not free if a request passes hundreds of thousands of members. Huge argument lists enlarge request and response payloads, consume client memory, and can lengthen single-command execution time. Bound batch sizes according to your SLA.
 
-### 4.4. ZMSCORE trả null theo từng vị trí
+### 4.4. ZMSCORE Returns Null Per Position
 
-Một key không tồn tại có thể khiến toàn bộ vị trí score trong phản hồi là nil. Nếu tồn tại ZSet nhưng một số member thiếu, chỉ những vị trí tương ứng là nil.
+A missing key can cause all score positions in the reply to be nil. If the ZSet exists while some members are absent, only those corresponding positions are nil.
 
-Không biến nil thành điểm 0 khi yêu cầu nghiệp vụ phân biệt “chưa tham gia” và “đang có 0 điểm”. Ví dụ bảng xếp hạng có thể hiển thị:
+Do not turn nil into score 0 when business logic distinguishes "has not participated" from "currently has 0 points". For example, a leaderboard might display:
 
 ~~~text
-player:an      -> 90 điểm
-player:unknown -> chưa tham gia
-player:new     -> 0 điểm
+player:an      -> 90 points
+player:unknown -> not participated
+player:new     -> 0 points
 ~~~
 
-Khi cần phân biệt hai trạng thái trong UI hoặc API, nên thể hiện field `present` hoặc trả score nullable.
+When the UI or API needs to distinguish these states, expose a `present` field or return a nullable score.
 
-## 5. ZCARD — đếm toàn bộ member của Sorted Set
+## 5. ZCARD — Counting All Members of a Sorted Set
 
-### 5.1. Cú pháp
+### 5.1. Syntax
 
 ~~~redis
 ZCARD key
 ~~~
 
-`ZCARD` trả **cardinality**: số member duy nhất đang tồn tại trong ZSet. Không cần đọc toàn bộ member hay score.
+`ZCARD` returns **cardinality**: the number of unique members currently in the ZSet, without reading all members or scores.
 
 ~~~redis
 ZCARD app:lab:leaderboard:season-1
 ~~~
 
-Sau các ví dụ trước, ZSet chứa 5 member, gồm `player:new`:
+Following the earlier examples, the ZSet contains 5 members, including `player:new`:
 
 ~~~text
 (integer) 5
 ~~~
 
-`ZCARD` **không phải** tổng score, không phải số lần `ZADD` đã được gọi và cũng không phải số người dùng từng xuất hiện trong lịch sử. Nó là số member còn tồn tại trong **key ZSet hiện tại**.
+`ZCARD` is **not** the sum of scores, not the number of times `ZADD` was called, and not the number of users who ever appeared historically. It is the count of members currently present in that **ZSet key**.
 
-### 5.2. ZCARD trả 0 khi key không tồn tại
+### 5.2. ZCARD Returns 0 When the Key Does Not Exist
 
 ~~~redis
 ZCARD app:lab:leaderboard:missing-season
 ~~~
 
-Kết quả là `0`, vì key không tồn tại. Trên Redis, không duy trì một key ZSet rỗng như một object bền vững: khi phần tử cuối bị xóa, key ZSet không còn tồn tại. Do đó, riêng `ZCARD = 0` không phân biệt:
+The result is `0` because the key does not exist. Redis does not retain an empty ZSet key as a persistent object: once the last element is removed, the ZSet key ceases to exist. Therefore, `ZCARD = 0` alone cannot distinguish:
 
-1. Bảng xếp hạng của mùa giải chưa được tạo.
-2. Bảng xếp hạng đã tạo, hiện không còn member.
-3. Bảng xếp hạng đã hết TTL hoặc bị xóa.
+1. The season leaderboard has not been created yet.
+2. The leaderboard was created and currently has no members left.
+3. The leaderboard's TTL expired or it was deleted.
 
-Khi nghiệp vụ cần phân biệt các trạng thái này, dùng một key metadata khác hoặc nguồn sự thật độc lập, ví dụ:
+When business logic needs to separate these states, use a separate metadata key or an independent source of truth, for example:
 
 ~~~text
-app:season:2026:meta       -> Hash {status="OPEN", start_at="..."}
-app:season:2026:leaderboard -> Sorted Set, có thể không tồn tại
+app:season:2026:meta        -> Hash {status="OPEN", start_at="..."}
+app:season:2026:leaderboard -> Sorted Set, may not exist
 ~~~
 
-### 5.3. ZCARD và ZCOUNT khác gì?
+### 5.3. How Do ZCARD and ZCOUNT Differ?
 
-- `ZCARD` đếm **mọi member** của ZSet, không xét score.
-- `ZCOUNT` đếm **những member có score thuộc một khoảng chỉ định**.
+- `ZCARD` counts **every member** in the ZSet, regardless of score.
+- `ZCOUNT` counts **members whose score lies within a specified range**.
 
-Hai giá trị bằng nhau khi khoảng đếm bao phủ toàn bộ score hiện hữu, ví dụ:
+Both values match when the range covers all existing scores, for example:
 
 ~~~redis
 ZCARD app:lab:leaderboard:season-1
 ZCOUNT app:lab:leaderboard:season-1 -inf +inf
 ~~~
 
-Khi key hợp lệ và tập dữ liệu không đổi giữa hai lệnh, hai kết quả bằng nhau. Nhưng hai lệnh gọi rời rạc không tạo một snapshot chung: nếu có client khác sửa ZSet giữa hai lần gọi, số liệu có thể khác.
+When the key is valid and the dataset does not change between the two commands, the two results are equal. However, two separate calls do not form a single snapshot: if another client modifies the ZSet between calls, the numbers can differ.
 
-## 6. ZCOUNT — đếm member có score trong khoảng
+## 6. ZCOUNT — Counting Members with Scores in a Range
 
-### 6.1. Cú pháp và khoảng mặc định
+### 6.1. Syntax and Default Bounds
 
 ~~~redis
 ZCOUNT key min max
 ~~~
 
-`ZCOUNT` trả số member có **score nằm trong khoảng từ `min` đến `max`**. Mặc định, cả hai biên đều **được tính vào** khoảng (inclusive).
+`ZCOUNT` returns the number of members whose **score falls between `min` and `max`**. By default, both bounds are **inclusive**.
 
-Với dữ liệu trong bài, có thể dùng:
+With the lesson data:
 
 ~~~redis
 ZCOUNT app:lab:leaderboard:season-1 90 120
 ~~~
 
-Score trong khoảng là:
+Scores in the range:
 
-| Member | Score | Có được tính vào [90, 120]? |
+| Member | Score | Included in [90, 120]? |
 |---|---:|---|
-| `player:new` | 0 | Không |
-| `player:chi` | 75 | Không |
-| `player:an` | 90 | Có |
-| `player:binh` | 120 | Có |
-| `player:lan` | 120 | Có |
+| `player:new` | 0 | No |
+| `player:chi` | 75 | No |
+| `player:an` | 90 | Yes |
+| `player:binh` | 120 | Yes |
+| `player:lan` | 120 | Yes |
 
-Kết quả `ZCOUNT ... 90 120` là `3`.
+The result of `ZCOUNT ... 90 120` is `3`.
 
-**ZCOUNT đếm member, không đếm số score khác nhau.** Hai member cùng score 120 vẫn được tính là hai member. Vì vậy các member `player:binh` và `player:lan` đóng góp 2 vào tổng đếm, không phải 1.
+**ZCOUNT counts members, not distinct scores.** Two members both having score 120 still count as two members. Thus `player:binh` and `player:lan` contribute 2 to the total count, not 1.
 
-### 6.2. Biên đóng và biên mở
+### 6.2. Closed and Open Bounds
 
-Muốn **loại trừ** một biên (exclusive), đặt dấu `(` ngay trước số trong tham số `min` hoặc `max`:
+To **exclude** a bound (exclusive), place `(` immediately before the number in `min` or `max`:
 
-| Lệnh | Khoảng toán học | Số member theo dữ liệu ví dụ |
+| Command | Mathematical Interval | Member Count on Sample Data |
 |---|---|---:|
 | `ZCOUNT key 90 120` | [90, 120] | 3 |
 | `ZCOUNT key (90 120` | (90, 120] | 2 |
 | `ZCOUNT key 90 (120` | [90, 120) | 1 |
 | `ZCOUNT key (90 (120` | (90, 120) | 0 |
 
-Lưu ý: Dấu `(` **là một phần của đối số** Redis, không phải một dấu ngoặc mở cần đóng. Trong chế độ tương tác `redis-cli`, có thể gửi:
+Note: `(` **is part of the Redis argument**, not an opening parenthesis that needs a closing one. In interactive `redis-cli`, you can run:
 
 ~~~redis
 ZCOUNT app:lab:leaderboard:season-1 (90 120
@@ -333,17 +333,17 @@ ZCOUNT app:lab:leaderboard:season-1 90 (120
 ZCOUNT app:lab:leaderboard:season-1 (90 (120
 ~~~
 
-Trong shell như bash hoặc PowerShell, dấu ngoặc có thể được diễn giải theo cú pháp shell. Để truyền từ terminal một lệnh có biên mở, đặt đối số trong dấu nháy, ví dụ:
+In shells like bash or PowerShell, parentheses may be interpreted by shell syntax. When invoking from a terminal, quote arguments containing exclusive bounds, e.g.:
 
 ~~~bash
 redis-cli ZCOUNT app:lab:leaderboard:season-1 "(90" "120"
 ~~~
 
-Với số âm, dấu ngoặc vẫn đặt **trước** dấu âm, ví dụ `(-5` có nghĩa “lớn hơn -5”.
+For negative numbers, the parenthesis still goes **before** the minus sign, e.g., `(-5` means "greater than -5".
 
-### 6.3. Khoảng không giới hạn với -inf và +inf
+### 6.3. Unbounded Intervals with -inf and +inf
 
-Redis chấp nhận `-inf` và `+inf` làm biên âm/dương vô cùng để biểu thị các khoảng không giới hạn:
+Redis accepts `-inf` and `+inf` as negative/positive infinity bounds to express unbounded intervals:
 
 ~~~redis
 ZCOUNT app:lab:leaderboard:season-1 -inf +inf
@@ -352,76 +352,76 @@ ZCOUNT app:lab:leaderboard:season-1 120 +inf
 ZCOUNT app:lab:leaderboard:season-1 (120 +inf
 ~~~
 
-Với ZSet chứa score 0, 75, 90, 120, 120, kết quả lần lượt là:
+For a ZSet with scores 0, 75, 90, 120, 120, the results are:
 
-| Khoảng | Kết quả | Diễn giải |
+| Range | Result | Interpretation |
 |---|---:|---|
-| `-inf +inf` | 5 | Toàn bộ member |
-| `-inf 90` | 3 | Điểm nhỏ hơn hoặc bằng 90 |
-| `120 +inf` | 2 | Điểm lớn hơn hoặc bằng 120 |
-| `(120 +inf` | 0 | Điểm lớn hơn nghiêm ngặt 120 |
+| `-inf +inf` | 5 | All members |
+| `-inf 90` | 3 | Scores less than or equal to 90 |
+| `120 +inf` | 2 | Scores greater than or equal to 120 |
+| `(120 +inf` | 0 | Scores strictly greater than 120 |
 
-Một lỗi thường gặp là viết `inf` hoặc dùng chuỗi phân cách theo locale như `1,5`; hãy theo đúng cú pháp điểm số mà Redis chấp nhận. Biên score cần được truyền theo dạng mà Redis có thể phân tích, thông thường dùng dấu chấm cho phần thập phân.
+A common mistake is writing `inf` or using locale-specific separators like `1,5`; follow the exact numeric syntax accepted by Redis. Score bounds must be passed in a format Redis can parse, typically using a dot for decimals.
 
-### 6.4. Đếm với khoảng không hợp lệ hoặc không có member phù hợp
+### 6.4. Counting Invalid Ranges or Ranges with No Matching Members
 
-Nếu khoảng không thể chứa score nào (ví dụ `min` lớn hơn `max`), `ZCOUNT` trả 0 cho khoảng rỗng:
+If the interval cannot contain any score (e.g., `min` is greater than `max`), `ZCOUNT` returns 0 for the empty range:
 
 ~~~redis
 ZCOUNT app:lab:leaderboard:season-1 200 100
 ZCOUNT app:lab:leaderboard:season-1 121 130
 ~~~
 
-Cả hai trả 0 đối với dữ liệu bài học. Nhưng ý nghĩa khác nhau: khoảng đầu bị đảo biên; khoảng sau là khoảng hợp lệ nhưng không có member. **Nên validate `min <= max` tại ứng dụng** nếu một khoảng đảo biên là lỗi nghiệp vụ, thay vì âm thầm coi như “không có kết quả”.
+Both return 0 on the lesson data. Yet their meanings differ: the first has inverted bounds; the second is a valid range containing no members. **Validate `min <= max` in the application** if an inverted range represents a business error, rather than silently treating it as "no results".
 
-Với key ZSet không tồn tại, `ZCOUNT` trả 0. Với key chứa kiểu dữ liệu khác như String hoặc Hash, Redis trả lỗi `WRONGTYPE`, không trả “0”.
+For a missing ZSet key, `ZCOUNT` returns 0. For a key holding another data type such as String or Hash, Redis returns a `WRONGTYPE` error, not `0`.
 
-### 6.5. ZCOUNT không trả danh sách member
+### 6.5. ZCOUNT Does Not Return the Member List
 
-`ZCOUNT` chỉ trả **số lượng**, không trả những member nào nằm trong khoảng. Nếu cần xem các member tương ứng, sử dụng các lệnh range theo score phù hợp với phiên bản Redis, ví dụ:
+`ZCOUNT` returns only the **count**, not which members fall in the range. If you need the matching members, use a score-range query supported by your Redis version, such as:
 
 ~~~redis
 ZRANGE app:lab:leaderboard:season-1 90 120 BYSCORE WITHSCORES
 ~~~
 
-`ZRANGE ... BYSCORE` được hỗ trợ theo cú pháp thống nhất trên các bản Redis mới (Redis 6.2 trở lên); trên hệ cũ có thể dùng `ZRANGEBYSCORE`. Với tập lớn, cần thêm `LIMIT` theo cú pháp lệnh để giới hạn kích thước kết quả.
+`ZRANGE ... BYSCORE` is supported under the unified syntax on newer Redis versions (Redis 6.2+); older systems may use `ZRANGEBYSCORE`. On large sets, add `LIMIT` per command syntax to cap response size.
 
-Không gọi `ZRANGE` để tải toàn bộ member rồi chỉ đếm trong Java nếu Redis đã có thể dùng `ZCOUNT` để đếm hiệu quả.
+Do not call `ZRANGE` to load all members just to count them in Java when Redis can count efficiently with `ZCOUNT`.
 
-## 7. Bảng đối chiếu nhanh bốn lệnh
+## 7. Quick Comparison of the Four Commands
 
-| Lệnh | Đầu vào chính | Trả về | Không tồn tại | Độ phức tạp thông dụng |
+| Command | Primary Input | Returns | When Absent | Typical Complexity |
 |---|---|---|---|---|
-| `ZSCORE` | Một member | Score của member | `nil` | O(1) |
-| `ZMSCORE` | Danh sách M member | M score theo đúng thứ tự yêu cầu | `nil` tại từng vị trí thiếu | O(M) |
-| `ZCARD` | Key ZSet | Tổng số member | `0` | O(1) |
-| `ZCOUNT` | Min và max score | Số member trong khoảng | `0` | O(log N) |
+| `ZSCORE` | One member | Member's score | `nil` | O(1) |
+| `ZMSCORE` | List of M members | M scores in request order | `nil` at missing positions | O(M) |
+| `ZCARD` | ZSet key | Total member count | `0` | O(1) |
+| `ZCOUNT` | Min and max score | Member count in range | `0` | O(log N) |
 
-Trong bảng, `N` là số member đang lưu trong ZSet, còn `M` là số member được hỏi trong một lần `ZMSCORE`. Độ phức tạp nêu theo tài liệu lệnh Redis thông dụng; chi phí thực tế còn có mạng, encoding/decoding, độ lớn response và tải server.
+In the table, `N` is the number of members in the ZSet, and `M` is the number of members queried in one `ZMSCORE` call. Complexities follow standard Redis command documentation; actual cost also includes network, encoding/decoding, response size, and server load.
 
-`ZCOUNT` thường không cần duyệt toàn bộ N member như cách gọi `ZRANGE` rồi đếm trong ứng dụng. Nhưng gọi hàng nghìn truy vấn khoảng khác nhau mỗi giây vẫn tạo tổng tải đáng kể.
+`ZCOUNT` generally avoids scanning all N members the way calling `ZRANGE` and counting in the application would. Still, issuing thousands of different range queries per second generates significant total load.
 
-Một hình dung theo quyết định:
+A decision flowchart:
 
 ~~~mermaid
 flowchart TD
-    A["Cần thông tin gì từ Sorted Set?"] --> B{"Biết member và muốn score?"}
-    B -- "Có" --> C{"Một hay nhiều member?"}
-    C -- "Một" --> D["ZSCORE"]
-    C -- "Nhiều" --> E["ZMSCORE"]
-    B -- "Không" --> F{"Đếm tất cả member?"}
-    F -- "Có" --> G["ZCARD"]
-    F -- "Không, đếm trong khoảng score" --> H["ZCOUNT"]
-    F -- "Cần danh sách/rank" --> I["ZRANGE / ZRANK phù hợp"]
+    A["What do you need from Sorted Set?"] --> B{"Know the member(s) and want score?"}
+    B -- "Yes" --> C{"One or multiple members?"}
+    C -- "One" --> D["ZSCORE"]
+    C -- "Multiple" --> E["ZMSCORE"]
+    B -- "No" --> F{"Count all members?"}
+    F -- "Yes" --> G["ZCARD"]
+    F -- "No, count in score range" --> H["ZCOUNT"]
+    F -- "Need list/rank" --> I["Appropriate ZRANGE / ZRANK"]
 ~~~
 
-## 8. Score là số thực: độ chính xác và so sánh biên
+## 8. Scores Are Floating-Point: Precision and Boundary Comparisons
 
-### 8.1. Score dùng số thực dấu phẩy động
+### 8.1. Scores Use Floating-Point Numbers
 
-Score của Sorted Set được Redis biểu diễn bằng số dấu phẩy động (floating point), với độ chính xác hữu hạn. Với các giá trị nguyên nằm trong phạm vi có thể biểu diễn chính xác, xử lý dễ dự đoán hơn. Những số thập phân như `0.1` không nhất thiết có biểu diễn nhị phân chính xác tuyệt đối.
+Sorted Set scores are represented by Redis as floating-point numbers with finite precision. Integer values inside the exact representable range behave more predictably. Decimal numbers such as `0.1` do not necessarily have an exact binary representation.
 
-Ví dụ:
+Example:
 
 ~~~redis
 ZADD app:lab:measurements 0.1 sensor:a 0.2 sensor:b 0.3 sensor:c
@@ -429,32 +429,32 @@ ZSCORE app:lab:measurements sensor:a
 ZCOUNT app:lab:measurements 0.1 0.3
 ~~~
 
-Nếu cả giá trị khi ghi và biên khi truy vấn đều được Redis phân tích theo quy tắc tương ứng, kết quả thường đúng như ý định. Nhưng đừng thiết kế nghiệp vụ bắt buộc **cộng số thập phân chính xác vô hạn** chỉ dựa trên floating point.
+When both stored values and query bounds are parsed by Redis under the same rules, results usually match intent. However, do not build business logic requiring **exact decimal addition** solely on floating-point arithmetic.
 
-Redis `ZADD` với `INCR` và lệnh `ZINCRBY` có thể cập nhật score theo phép cộng; qua nhiều lần cộng số thực, cần tính sai số và quy tắc làm tròn. `ZCOUNT` sẽ so sánh với **score thực sự đã lưu**, không với “score lý tưởng” ở dạng thập phân mà ứng dụng mong đợi.
+Redis `ZADD` with `INCR` and `ZINCRBY` update scores additively; across many floating-point additions, account for rounding drift and rules. `ZCOUNT` compares against the **actually stored score**, not an "ideal decimal score" expected by the application.
 
-### 8.2. Cần phân biệt score = 0 và score không tồn tại
+### 8.2. Distinguish Score = 0 from Absent Score
 
-Một member có score bằng 0 vẫn được `ZCOUNT key 0 0` tính vào kết quả. `ZSCORE` của member đó trả score 0, còn `ZSCORE` của member thiếu trả nil. Đừng dùng `0` làm sentinel cho “không tìm thấy”.
+A member with score 0 is still counted by `ZCOUNT key 0 0`. `ZSCORE` for that member returns score 0, whereas `ZSCORE` for a missing member returns nil. Never use `0` as a sentinel for "not found".
 
-### 8.3. Số nguyên theo đơn vị nhỏ nhất cho nghiệp vụ chính xác
+### 8.3. Smallest-Unit Integers for Exact Business Logic
 
-Nếu score có ý nghĩa là “số tiền” hoặc “số điểm có ba chữ số thập phân”, có thể quy đổi thành số nguyên **theo đơn vị nhỏ nhất** trước khi đưa vào score, miễn giá trị nằm trong phạm vi số nguyên có thể biểu diễn chính xác bởi floating point (chẳng hạn giới hạn an toàn quen thuộc của binary64 là các số nguyên từ `-2^53` tới `2^53`).
+If a score represents "money" or "points with three decimal places", you can convert it to an integer **in the smallest unit** before storing the score, provided values remain within the exact integer range of floating point (such as binary64's well-known safe integer bounds from `-2^53` to `2^53`).
 
-Ví dụ điểm đo có scale 1.000:
+Example measurement scaled by 1,000:
 
 ~~~text
-Giá trị nghiệp vụ 12.345
-→ Nhân 1.000 tại tầng ứng dụng, với số học decimal chính xác
-→ Score Redis = 12345
-→ Khi hiển thị: 12345 / 1.000 = 12.345
+Business value 12.345
+→ Multiply by 1,000 in application layer using exact decimal arithmetic
+→ Redis score = 12345
+→ On display: 12345 / 1,000 = 12.345
 ~~~
 
-Không tự động suy rằng score của ZSet thay thế hoàn toàn dữ liệu tài chính có giao dịch, kiểm toán và ràng buộc nhiều bản ghi. Redis là công cụ phù hợp cho xếp hạng hoặc chỉ mục phụ; độ chính xác và tính bền vững cần xét theo nguồn sự thật của hệ thống.
+Do not automatically assume ZSet scores replace financial records requiring transactions, auditing, and multi-record invariants. Redis is suitable for rankings or secondary indexes; durability and exactness must be evaluated against the system's source of truth.
 
-### 8.4. Dùng timestamp làm score
+### 8.4. Using Timestamps as Scores
 
-Sorted Set có thể làm chỉ mục thời gian:
+Sorted Set can act as a time index:
 
 ~~~redis
 ZADD app:lab:jobs:scheduled 1735689600000 job:a
@@ -462,13 +462,13 @@ ZADD app:lab:jobs:scheduled 1735689660000 job:b
 ZCOUNT app:lab:jobs:scheduled -inf 1735689600000
 ~~~
 
-Score ở đây là **Unix timestamp tính bằng mili giây**, được lưu như một số. Timestamp mili giây của những năm hiện nay vẫn nằm dưới giới hạn số nguyên biểu diễn chính xác của binary64. Khi ứng dụng dùng timestamp micro giây hoặc nano giây cho các khoảng thời gian rất lớn, phải đánh giá lại độ chính xác.
+Here the score is a **Unix timestamp in milliseconds**, stored as a number. Millisecond timestamps for current years stay below binary64's exact integer limit. If an application uses microsecond or nanosecond timestamps over large ranges, re-evaluate precision.
 
-`ZCOUNT` chỉ **đếm** job đến hạn, không lấy job và cũng không đánh dấu job đã xử lý. Nếu cần claim job an toàn khi nhiều worker, phải dùng thao tác lấy/xóa và cơ chế xác nhận phù hợp, không chỉ dùng `ZCOUNT` rồi `ZRANGE` và tự suy rằng không có tranh chấp.
+`ZCOUNT` only **counts** due jobs; it neither fetches nor marks jobs as processed. If multiple workers must claim jobs safely, use an atomic fetch/delete operation and proper acknowledgment rather than calling `ZCOUNT` then `ZRANGE` assuming no contention.
 
-## 9. TTL và vòng đời dữ liệu
+## 9. TTL and Data Lifecycle
 
-Redis đặt TTL thông thường **trên key Sorted Set**, không đặt expiration độc lập cho từng member. Ví dụ:
+Standard Redis TTL is set **on the Sorted Set key**, not independently on each member. Example:
 
 ~~~redis
 EXPIRE app:lab:leaderboard:season-1 600
@@ -478,42 +478,42 @@ ZCOUNT app:lab:leaderboard:season-1 -inf +inf
 TTL app:lab:leaderboard:season-1
 ~~~
 
-Bốn lệnh đang học là lệnh đọc, nên bản thân chúng **không gia hạn TTL** và không tạo key mới.
+The four commands studied here are read commands, so by themselves they **do not extend TTL** and do not create new keys.
 
-`ZADD` cập nhật một ZSet đang tồn tại thường giữ TTL của key. Nhưng nếu key đã hết hạn, một `ZADD` mới có thể tạo key ZSet mới **không có TTL**; ứng dụng cần đặt expiration theo chính sách.
+`ZADD` updating an existing ZSet normally preserves the key's TTL. However, if the key has already expired, a new `ZADD` can create a new ZSet key **with no TTL**; the application must apply expiration per policy.
 
-| Trạng thái key | ZSCORE | ZMSCORE | ZCARD | ZCOUNT |
-|---|---|---|---:|---:|
-| Key đang tồn tại và member phù hợp | Trả score | Trả từng score | Tổng member | Số member trong khoảng |
-| Key đang tồn tại nhưng member không có | nil | nil ở vị trí thiếu | Vẫn đếm các member khác | Tùy score các member khác |
-| Key không tồn tại hoặc đã hết hạn | nil | Các vị trí nil | 0 | 0 |
-| Key tồn tại nhưng là String/Hash, không phải ZSet | WRONGTYPE | WRONGTYPE | WRONGTYPE | WRONGTYPE |
+| Key State | ZSCORE | ZMSCORE | ZCARD | ZCOUNT |
+|---|---|---|---|---|
+| Key exists and member matches | Returns score | Returns each score | Total members | Members in range |
+| Key exists but member is absent | nil | nil at missing positions | Still counts other members | Depends on other members' scores |
+| Key absent or expired | nil | All positions nil | 0 | 0 |
+| Key exists as String/Hash, not ZSet | WRONGTYPE | WRONGTYPE | WRONGTYPE | WRONGTYPE |
 
-Với leaderboard theo mùa, nên cân nhắc thời gian giữ dữ liệu và archive sau mùa giải. Nếu ZSet là cache và có thể tái dựng từ database, TTL có thể phù hợp; nếu là nguồn điểm duy nhất, TTL có thể dẫn tới mất dữ liệu nghiệp vụ.
+For seasonal leaderboards, plan data retention and post-season archiving. If the ZSet is a cache rebuildable from a database, TTL can be appropriate; if it is the sole source of scores, TTL expiration can cause business data loss.
 
-## 10. Tính nguyên tử và góc nhìn nhất quán
+## 10. Atomicity and Consistency Perspective
 
-Mỗi lệnh `ZSCORE`, `ZMSCORE`, `ZCARD` và `ZCOUNT` được Redis xử lý như một thao tác đọc riêng. Nhưng **bốn lệnh gọi tách rời không nhất thiết quan sát cùng một trạng thái** nếu client khác đang ghi.
+Each `ZSCORE`, `ZMSCORE`, `ZCARD`, and `ZCOUNT` command is processed by Redis as an individual read operation. However, **four separate calls do not necessarily observe the exact same state** if other clients are writing.
 
-Ví dụ:
+Example:
 
 ~~~text
-T1: Client A gọi ZCARD → 100
-T2: Client B ZADD một người chơi mới → 101
-T3: Client A gọi ZCOUNT -inf +inf → 101
+T1: Client A calls ZCARD → 100
+T2: Client B calls ZADD for a new player → 101
+T3: Client A calls ZCOUNT -inf +inf → 101
 ~~~
 
-Không có mâu thuẫn: `ZCARD` và `ZCOUNT` được thực thi ở **hai thời điểm khác nhau**.
+There is no contradiction: `ZCARD` and `ZCOUNT` ran at **two different points in time**.
 
-Nếu API cần đồng thời lấy “tổng số người chơi và số người đạt từ 90 điểm” trên cùng một snapshot, có thể cần transaction đọc hoặc script ngắn phù hợp để gom các truy vấn tại server. Nếu cần snapshot nhất quán với database bên ngoài Redis, giải pháp còn phải phối hợp nguồn dữ liệu có thẩm quyền.
+If an API needs both "total players and players with at least 90 points" from the same snapshot, a read transaction or a short server-side script may be needed to group the queries. If consistency with an external database is required, the solution must also coordinate with the authoritative data source.
 
-`ZMSCORE` giúp lấy nhiều score **trong một lệnh**, do đó danh sách score được đọc ở cùng một điểm quan sát của Redis trong phạm vi lệnh đó. Tuy nhiên, nếu sau đó gọi `ZRANK` riêng để lấy thứ hạng, thứ hạng có thể đã thay đổi.
+`ZMSCORE` fetches multiple scores **in one command**, so the score list is read at a single observation point in Redis for that command. Even so, calling `ZRANK` separately afterward may observe changed ranks.
 
-## 11. Java/Jedis: đọc score, đếm tổng và đếm theo khoảng
+## 11. Java/Jedis: Reading Scores, Totals, and Range Counts
 
-### 11.1. Ví dụ trực tiếp với Jedis
+### 11.1. Direct Example with Jedis
 
-Ví dụ sau dùng Jedis và một Redis dành riêng cho thực hành ở `127.0.0.1:6379`. Giả định ứng dụng đã khai báo dependency Jedis tương thích, Redis cho phép kết nối và sử dụng các lệnh tương ứng.
+The following example uses Jedis against a practice Redis at `127.0.0.1:6379`. It assumes the project declares a compatible Jedis dependency and Redis permits the connection and commands.
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -546,11 +546,11 @@ public class SortedSetReadDemo {
 }
 ~~~
 
-Một số phiên bản Jedis có khác biệt nhỏ về kiểu trả về hoặc overload. Hãy kiểm tra API của phiên bản thư viện được dự án sử dụng. `zcount(key, double, double)` thể hiện khoảng **bao gồm hai biên**; nếu cần khoảng mở với cú pháp `(90`, sử dụng overload nhận tham số chuỗi/phương thức tương đương mà phiên bản client hỗ trợ, hoặc gửi lệnh tương ứng qua API thích hợp.
+Different Jedis versions have minor differences in return types or overloads. Verify the API of the library version used by your project. `zcount(key, double, double)` expresses a **closed (inclusive) interval**; to use open bounds like `(90`, use the string-parameter overload or equivalent method supported by your client version, or dispatch the command via the appropriate API.
 
-### 11.2. Xử lý null chính xác
+### 11.2. Handling Null Properly
 
-Trong Java:
+In Java:
 
 ~~~java
 Double score = jedis.zscore(KEY, "player:unknown");
@@ -563,11 +563,11 @@ if (score == null) {
 }
 ~~~
 
-Khi phân biệt member không có với score 0, dùng kiểu wrapper nullable hoặc `Optional` thay vì ép null thành primitive `double`. Không lưu score vào JSON dưới dạng 0 chỉ vì mapper tự đặt giá trị mặc định cho field `double`.
+When distinguishing an absent member from a score of 0, use nullable wrapper types or `Optional` rather than coercing null to primitive `double`. Do not serialize a missing score into JSON as 0 merely because a mapper defaults `double` fields.
 
-### 11.3. Đọc nhiều score trong một request
+### 11.3. Reading Multiple Scores in One Request
 
-Khi Jedis phiên bản đang sử dụng hỗ trợ `zmscore`, nguyên tắc dùng là:
+When your Jedis version supports `zmscore`, the usage pattern is:
 
 ~~~text
 inputMembers = ["player:lan", "player:unknown", "player:an"]
@@ -580,41 +580,41 @@ map:
   player:an      -> 90
 ~~~
 
-Đây là **giả mã về thứ tự và cách ghép kết quả**, không phải một đoạn Java có thể biên dịch. Chú ý xử lý `null` theo vị trí và giữ danh sách member gốc; không tự loại null khỏi kết quả trước khi ghép bởi việc làm đó sẽ làm lệch index.
+This is **pseudocode illustrating order and pairing**, not compilable Java code. Be sure to handle `null` positionally and retain the original member list; do not filter nulls out of the result before pairing, as that shifts indices.
 
-Nếu thư viện chưa có `ZMSCORE`, nâng client khi thích hợp, hoặc gọi nhiều `ZSCORE` bằng pipeline để giảm round trip (nhưng pipeline không tự bảo đảm snapshot nguyên tử). Tránh viết lệnh RESP thủ công trừ khi thực sự xây Redis client.
+If the library does not support `ZMSCORE` yet, upgrade the client when appropriate or pipeline multiple `ZSCORE` calls to reduce round trips (noting that pipelining alone does not guarantee an atomic snapshot). Avoid crafting raw RESP commands manually unless actually implementing a Redis client.
 
-## 12. Khi dùng Redis Cluster và nhiều node
+## 12. With Redis Cluster and Multiple Nodes
 
-Bốn lệnh `ZSCORE`, `ZMSCORE`, `ZCARD`, `ZCOUNT` đều thao tác trên **một Redis key mỗi lần gọi**. Với Redis Cluster, client hỗ trợ cluster sẽ định tuyến request tới node đang giữ hash slot của key đó. Không có yêu cầu multi-key cùng slot trong chính bốn lệnh này.
+All four commands—`ZSCORE`, `ZMSCORE`, `ZCARD`, and `ZCOUNT`—operate on **one Redis key per call**. In Redis Cluster, a cluster-aware client routes the request to the node holding that key's hash slot. There is no multi-key same-slot requirement within any of these four commands themselves.
 
-Tuy nhiên:
+However:
 
-- Nếu một tính năng cần đọc nhiều leaderboard khác nhau, mỗi key có thể nằm trên slot/node khác nhau; một `ZMSCORE` **không** đọc được nhiều key.
-- Nếu cần hợp nhất dữ liệu giữa các ZSet, có thể dùng những lệnh multi-key thích hợp nhưng phải tuân thủ ràng buộc hash slot trong Cluster.
-- Một key ZSet rất nóng chỉ thuộc về một slot, nên gom hàng triệu member vào một key không đồng nghĩa tải có thể phân tán đều trên tất cả shard.
-- Nếu cần nhiều bảng điểm khác nhau, thiết kế namespace rõ ràng, ví dụ `game:season:2026:region:vn:leaderboard`, và xem xét cách phân hoạch theo nghiệp vụ.
+- If a feature reads multiple distinct leaderboards, each key may sit on a different slot/node; a single `ZMSCORE` **cannot** read across multiple keys.
+- If merging data across ZSets is needed, appropriate multi-key commands exist, subject to Cluster hash-slot constraints.
+- A very hot ZSet key still maps to a single slot, so packing millions of members into one key does not distribute load evenly across shards.
+- When multiple leaderboards are needed, design clear namespaces such as `game:season:2026:region:vn:leaderboard` and consider business-aligned partitioning.
 
-**Lưu ý hiệu năng:** `ZCARD` nhỏ và nhanh, nhưng số lần gọi cực cao vẫn có thể thành điểm nóng. `ZMSCORE` giúp giảm số round trip khi đọc nhiều member **trong cùng một ZSet**, không biến một key thành nhiều shard.
+**Performance note:** `ZCARD` is small and fast, yet an extremely high call rate can still create a hotspot. `ZMSCORE` reduces round trips when reading multiple members **in the same ZSet**, not by sharding one key across nodes.
 
-## 13. Bộ nhớ, hiệu năng và điều kiện tải lớn
+## 13. Memory, Performance, and High-Load Conditions
 
-### 13.1. Độ phức tạp khác thời gian phản hồi ứng dụng
+### 13.1. Complexity vs. Application Response Time
 
-Dù `ZSCORE` và `ZCARD` có độ phức tạp O(1), tổng latency nhìn từ Java còn gồm:
+Even though `ZSCORE` and `ZCARD` are O(1), total latency observed from Java includes:
 
 ~~~text
-Chờ lấy connection từ pool
-+ gửi request qua mạng
-+ chờ Redis xử lý các request trước
-+ thời gian thực thi lệnh
-+ nhận phản hồi
-+ decode và xử lý kết quả ở ứng dụng
+Waiting for a connection from the pool
++ sending request over the network
++ waiting for Redis to finish queued commands ahead
++ command execution time
++ receiving the response
++ decoding and processing in the application
 ~~~
 
-Một `ZSCORE` mất 200 ms ở ứng dụng chưa chắc đã được Redis thực thi trong 200 ms. Có thể pool quá tải, Redis đang xử lý lệnh đắt tiền khác, mạng bất ổn hoặc phản hồi bị chậm.
+A `ZSCORE` taking 200 ms in the application does not necessarily mean Redis spent 200 ms executing it. The connection pool may be saturated, Redis may be blocked by an expensive command, the network may be unstable, or response handling may be delayed.
 
-### 13.2. Các lệnh quan sát phù hợp
+### 13.2. Useful Observation Commands
 
 ~~~redis
 TYPE app:lab:leaderboard:season-1
@@ -625,53 +625,53 @@ INFO clients
 SLOWLOG GET 10
 ~~~
 
-- `TYPE` xác nhận key là `zset`.
-- `ZCARD` cho số member.
-- `MEMORY USAGE` ước lượng bộ nhớ Redis dùng cho key cùng dữ liệu, không chỉ kích thước tên member.
-- `INFO commandstats` thống kê số lần gọi và thời gian thực thi lệnh theo nhóm.
-- `SLOWLOG` ghi những lệnh vượt ngưỡng thời gian thực thi trên server, không bao gồm thời gian mạng.
+- `TYPE` confirms the key is `zset`.
+- `ZCARD` gives the member count.
+- `MEMORY USAGE` estimates Redis RAM used by the key and its structure, not just member name lengths.
+- `INFO commandstats` aggregates call counts and execution time by command type.
+- `SLOWLOG` records commands exceeding the server execution-time threshold, excluding network time.
 
-Cần quyền ACL phù hợp để dùng `INFO`, `SLOWLOG` hay `MEMORY USAGE`. Không gọi `ZRANGE` toàn bộ hoặc `ZSCAN` liên tục chỉ để “xem dữ liệu” khi ZSet rất lớn; nếu cần duyệt, sử dụng `ZSCAN` theo cursor, chấp nhận tính chất có thể lặp phần tử và không có snapshot trong khi dữ liệu thay đổi.
+Appropriate ACL permissions are required for `INFO`, `SLOWLOG`, or `MEMORY USAGE`. Do not call full `ZRANGE` or repeated `ZSCAN` just to "inspect data" on huge ZSets; if scanning is necessary, iterate with `ZSCAN` using cursors while accepting possible duplicates and non-snapshot behavior during concurrent writes.
 
-### 13.3. Khi nào kết quả đếm gây hiểu nhầm?
+### 13.3. When Counting Results Mislead
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| `ZSCORE` trả nil dù điểm đã từng tồn tại | Member bị xóa, sai ID/key, key hết TTL hoặc đọc sai node | `TYPE`, `TTL`, namespace, id chuẩn hóa |
-| `ZMSCORE` trả ít score “thực” hơn số member hỏi | Các vị trí nil do member thiếu | Ghép theo index, không xóa phần tử null |
-| `ZCARD` không tăng sau `ZADD` | `ZADD` chỉ cập nhật score của member cũ | Đối chiếu member ID, `ZSCORE` |
-| `ZCOUNT 90 120` bằng 3 dù chỉ có hai mức điểm 90 và 120 | Đếm **member**, không đếm distinct score | Xem các member có score bằng nhau |
-| `ZCOUNT 90 (120` thấp hơn dự kiến | Biên 120 bị loại | Kiểm tra dấu `(` trong tham số |
-| `ZCOUNT -inf +inf` khác `ZCARD` ở hai lần gọi | Có writer/expiration xảy ra giữa hai lời gọi | Đo trên cùng snapshot nếu cần nhất quán |
-| `ZCOUNT` trả 0 dù vừa có dữ liệu | Khoảng sai đơn vị, đảo biên, sai key, TTL | Kiểm tra đơn vị score, `ZSCORE` mẫu, `ZCARD` |
-| `WRONGTYPE` | Key đang là String, Set hoặc Hash | `TYPE key`, schema version |
+| `ZSCORE` returns nil though score existed | Member removed, wrong ID/key, TTL expired, or read wrong node | `TYPE`, `TTL`, namespace, normalized ID |
+| `ZMSCORE` returns fewer "real" scores than requested | Null positions from missing members | Pair by index, do not drop nulls |
+| `ZCARD` did not increase after `ZADD` | `ZADD` only updated an existing member's score | Check member ID, `ZSCORE` |
+| `ZCOUNT 90 120` equals 3 despite only two score values 90 and 120 | Counts **members**, not distinct scores | Inspect members sharing the same score |
+| `ZCOUNT 90 (120` is lower than expected | Bound 120 is excluded | Check `(` in arguments |
+| `ZCOUNT -inf +inf` differs from `ZCARD` across two calls | Concurrent writer or expiration between calls | Read in a single snapshot if consistency is needed |
+| `ZCOUNT` returns 0 despite recent data | Wrong score unit, inverted bounds, wrong key, TTL | Check score units, sample `ZSCORE`, `ZCARD` |
+| `WRONGTYPE` | Key holds String, Set, or Hash | `TYPE key`, schema version |
 
-## 14. Các tình huống thiết kế thực tế
+## 14. Real-World Design Scenarios
 
-### 14.1. Bảng xếp hạng theo giải đấu
+### 14.1. Tournament Leaderboard
 
-Một trò chơi lưu `season:2026:rank` với member là ID người chơi và score là tổng điểm. Khi người dùng mở trang cá nhân:
+A game stores `season:2026:rank` with player IDs as members and total points as scores. When a user opens their profile:
 
-- `ZSCORE` lấy điểm của người chơi.
-- `ZMSCORE` lấy điểm của nhóm bạn đang hiển thị trên một màn hình.
-- `ZCARD` hiển thị tổng số người tham gia giải.
-- `ZCOUNT 1000 +inf` hiển thị số người đạt từ 1.000 điểm trở lên.
+- `ZSCORE` fetches the player's score.
+- `ZMSCORE` fetches scores for the group of friends shown on screen.
+- `ZCARD` shows total tournament participants.
+- `ZCOUNT 1000 +inf` shows how many players have 1,000 points or more.
 
-Muốn hiển thị **top 10**, phải dùng `ZREVRANGE` hoặc `ZRANGE ... REV` với giới hạn phù hợp, không dùng `ZCOUNT` hoặc `ZSCORE`. Khi nhiều user bằng điểm, xác định quy tắc xếp hạng nghiệp vụ rõ ràng; thứ tự từ điển của member trong Redis không nhất thiết là quy tắc “đồng hạng” theo sản phẩm.
+To display the **top 10**, use `ZREVRANGE` or `ZRANGE ... REV` with an appropriate range, not `ZCOUNT` or `ZSCORE`. When multiple users tie in score, define business ranking rules clearly; Redis's lexicographical member order is not necessarily the product's "tie-rank" rule.
 
-### 14.2. Chỉ mục job theo thời điểm
+### 14.2. Time-Based Job Index
 
-Một hệ thống có `jobs:scheduled`, score bằng thời điểm chạy theo epoch milliseconds. Có thể dùng:
+A system maintains `jobs:scheduled` with scores as run times in epoch milliseconds. It can run:
 
 ~~~redis
 ZCOUNT jobs:scheduled -inf 1735689600000
 ~~~
 
-để biết có bao nhiêu job đến hạn ở mốc kiểm tra. Nếu cần chạy job, worker phải lấy/claim job có kiểm soát, vì hai worker chỉ dựa vào `ZCOUNT` có thể cùng nhìn thấy một số lượng nhưng chưa “giữ chỗ” công việc nào.
+to see how many jobs are due at a check point. To run jobs, workers must claim them safely, because two workers checking `ZCOUNT` see the same count without reserving any job.
 
-### 14.3. Phân lớp người dùng theo khoảng điểm
+### 14.3. Tiering Users by Score Range
 
-Một dịch vụ loyalty lưu điểm hiện có làm score:
+A loyalty service stores current points as scores:
 
 ~~~redis
 ZCOUNT loyalty:members 0 99
@@ -679,9 +679,9 @@ ZCOUNT loyalty:members 100 499
 ZCOUNT loyalty:members 500 +inf
 ~~~
 
-Nếu các lớp là `[0,99]`, `[100,499]`, `[500,+inf]`, các khoảng không chồng nhau đối với **score số nguyên**. Nhưng nếu điểm có phần thập phân, giữa 99 và 100 tồn tại những giá trị như 99.5; chúng không thuộc lớp nào. Khi đó cần xác định biên kiểu `[0,100)`, `[100,500)`, `[500,+inf)` để bảo đảm bao phủ đúng miền score theo chính sách.
+If the tiers are `[0,99]`, `[100,499]`, and `[500,+inf]`, the ranges do not overlap for **integer scores**. However, if fractional points exist, values like 99.5 fall between 99 and 100 and belong to no tier. In that case, define half-open bounds `[0,100)`, `[100,500)`, `[500,+inf)` to cover the full domain per policy.
 
-Ví dụ tương ứng:
+Corresponding commands:
 
 ~~~redis
 ZCOUNT loyalty:members 0 (100
@@ -689,17 +689,17 @@ ZCOUNT loyalty:members 100 (500
 ZCOUNT loyalty:members 500 +inf
 ~~~
 
-Trong trường hợp score âm hoặc vô cực theo miền dữ liệu, cần xác định chính sách riêng; không mặc định mọi score không âm nếu ứng dụng có thể trừ điểm.
+If negative scores or unbounded values can occur in the data domain, define explicit policies; do not assume all scores are non-negative if the application can deduct points.
 
-### 14.4. Quản lý “đã xem” không cần thứ tự
+### 14.4. Tracking "Seen" Items Without Ordering
 
-Nếu nghiệp vụ chỉ cần biết một ID có thuộc tập hay không, không cần score hoặc thứ tự, Redis **Set** với `SISMEMBER`/`SCARD` thường đơn giản hơn. Sorted Set phù hợp khi score thực sự mang ý nghĩa như thời điểm hoặc điểm xếp hạng; thêm score giả chỉ để dùng `ZCARD` gây độ phức tạp không cần thiết.
+If business logic only checks set membership without needing a score or ordering, a Redis **Set** with `SISMEMBER`/`SCARD` is usually simpler. Sorted Set is appropriate when scores carry real meaning like timestamps or ranking points; adding dummy scores just to use `ZCARD` introduces unnecessary complexity.
 
-## 15. Bài thực hành từng bước
+## 15. Step-by-Step Practice Exercises
 
-Các bài sau giả định dữ liệu thực hành được xóa trước khi khởi tạo; thực hiện trong Redis riêng. Đặt tên key có prefix `app:lab:`.
+The following exercises assume practice data is cleared before initialization; run on a dedicated Redis instance. Prefix keys with `app:lab:`.
 
-### Bài 1 — Một score, nhiều score, member không tồn tại
+### Exercise 1 — Single Score, Multiple Scores, Absent Member
 
 ~~~redis
 DEL app:lab:zset:exercise
@@ -710,9 +710,9 @@ ZSCORE app:lab:zset:exercise missing
 ZMSCORE app:lab:zset:exercise bob missing alice bob
 ~~~
 
-Yêu cầu: giải thích tại sao `dave` có score 0 nhưng `missing` trả nil; viết danh sách kết quả `ZMSCORE` theo vị trí và giải thích tại sao `bob` xuất hiện hai lần trong kết quả dù chỉ có một member `bob` trong ZSet.
+Task: explain why `dave` has score 0 while `missing` returns nil; write out the `ZMSCORE` result list positionally and explain why `bob` appears twice in the result even though there is only one `bob` member in the ZSet.
 
-### Bài 2 — Đếm tổng và đếm khoảng
+### Exercise 2 — Total Count and Range Count
 
 ~~~redis
 ZCARD app:lab:zset:exercise
@@ -722,9 +722,9 @@ ZCOUNT app:lab:zset:exercise 10 (20
 ZCOUNT app:lab:zset:exercise -inf +inf
 ~~~
 
-Kỳ vọng với dữ liệu bài 1:
+Expected with Exercise 1 data:
 
-| Lệnh | Kết quả |
+| Command | Result |
 |---|---:|
 | `ZCARD` | 4 |
 | `ZCOUNT 10 20` | 3 |
@@ -732,9 +732,9 @@ Kỳ vọng với dữ liệu bài 1:
 | `ZCOUNT 10 (20` | 1 |
 | `ZCOUNT -inf +inf` | 4 |
 
-Giải thích ảnh hưởng của hai member `bob` và `carol` cùng score 20. Tại sao `ZCOUNT` không đếm “số mức điểm khác nhau”?
+Explain the effect of `bob` and `carol` sharing score 20. Why does `ZCOUNT` not count "distinct score levels"?
 
-### Bài 3 — Cập nhật score không tạo thêm member
+### Exercise 3 — Updating Score Does Not Add a Member
 
 ~~~redis
 ZADD app:lab:zset:exercise 25 alice
@@ -743,9 +743,9 @@ ZSCORE app:lab:zset:exercise alice
 ZCOUNT app:lab:zset:exercise 20 +inf
 ~~~
 
-Yêu cầu: giải thích `ZCARD` không đổi sau khi cập nhật `alice`; phân biệt số member và số lần cập nhật điểm.
+Task: explain why `ZCARD` remains unchanged after updating `alice`; distinguish member count from number of score updates.
 
-### Bài 4 — Biên mở và số thực
+### Exercise 4 — Open Bounds and Floating Point
 
 ~~~redis
 DEL app:lab:zset:decimal
@@ -755,15 +755,15 @@ ZCOUNT app:lab:zset:decimal (0.1 (0.3
 ZCOUNT app:lab:zset:decimal 0.2 +inf
 ~~~
 
-Yêu cầu: giải thích các kết quả theo biên. Sau đó giả sử score được tính qua nhiều phép cộng dấu phẩy động; nêu vì sao cần quan sát `ZSCORE` thực tế và kiểm soát đơn vị làm tròn trước khi đưa ra kết luận dựa trên một biên `0.3`.
+Task: explain the results based on bounds. Then assume scores were computed through repeated floating-point additions; state why you must inspect actual `ZSCORE` values and control rounding units before relying on a boundary like `0.3`.
 
-### Bài 5 — Java và member null
+### Exercise 5 — Java and Null Members
 
-Dùng lớp `SortedSetReadDemo` ở phần 11. Đổi `player:lan` thành `player:unknown` và quan sát cách Java `Double` trả null; thử một member có score đúng 0. Viết kiểm tra đúng hai trạng thái thay vì chuyển null thành 0.
+Use `SortedSetReadDemo` from Section 11. Change `player:lan` to `player:unknown` and observe how Java `Double` returns null; test a member with score exactly 0. Write checks that handle both states properly instead of converting null to 0.
 
-### Bài 6 — Thiết kế API thống kê
+### Exercise 6 — Statistics API Design
 
-Một API trả:
+An API returns:
 
 ~~~json
 {
@@ -777,23 +777,23 @@ Một API trả:
 }
 ~~~
 
-Hãy chọn lệnh Redis cho từng field và giải thích khi nào cần một snapshot nhất quán để tránh `totalPlayers` và `playersAtLeast1000` được tính ở hai thời điểm khác nhau. Đề xuất cách giới hạn số bạn bè được hỏi để request không quá lớn.
+Select the Redis command for each field and explain when a consistent snapshot is required so `totalPlayers` and `playersAtLeast1000` are not computed at two different points in time. Propose how to limit the number of queried friends so requests do not grow too large.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. `ZSCORE` trả giá trị gì khi member không tồn tại? Vì sao khác score bằng 0?
-2. `ZMSCORE` có bảo toàn thứ tự input và số vị trí trong phản hồi không?
-3. Nếu yêu cầu `ZMSCORE` có cùng member hai lần, ZSet có tạo bản sao member đó không?
-4. `ZCARD` đo số member hay tổng score?
-5. Tại sao `ZCARD` có thể trả 0 khi key bị xóa/hết TTL?
-6. `ZCOUNT key 90 120` có tính các member có score đúng 90 và 120 không?
-7. Cú pháp nào diễn đạt khoảng `(90, 120]`? Cú pháp nào diễn đạt `[90, 120)`?
-8. `ZCOUNT key -inf +inf` có quan hệ gì với `ZCARD key` khi dữ liệu không đổi?
-9. `ZCOUNT` đếm distinct score hay số member trong khoảng?
-10. Lệnh nào phù hợp để tìm top 10? Vì sao không dùng `ZCOUNT`?
-11. Vì sao score floating point có thể làm điều kiện biên không trùng với một giá trị thập phân “lý tưởng”?
-12. Nếu 2 lệnh `ZCARD` và `ZCOUNT` trả số khác nhau dù dùng khoảng toàn bộ, điều gì có thể đã xảy ra giữa hai lệnh?
-13. Các lệnh này trong Redis Cluster có yêu cầu nhiều key cùng hash slot không? Khi nào bài toán nhiều ZSet mới làm phát sinh ràng buộc?
-14. Nêu một tình huống mà Redis Set phù hợp hơn Sorted Set.
+1. What does `ZSCORE` return when a member does not exist? Why is that different from a score of 0?
+2. Does `ZMSCORE` preserve input order and positional count in its reply?
+3. If a `ZMSCORE` request lists the same member twice, does the ZSet create a duplicate of that member?
+4. Does `ZCARD` measure the number of members or the sum of scores?
+5. Why can `ZCARD` return 0 when a key was deleted or its TTL expired?
+6. Does `ZCOUNT key 90 120` include members with score exactly 90 and 120?
+7. What syntax expresses the interval `(90, 120]`? What syntax expresses `[90, 120)`?
+8. How does `ZCOUNT key -inf +inf` relate to `ZCARD key` when data does not change?
+9. Does `ZCOUNT` count distinct scores or members in the range?
+10. Which command is appropriate to find the top 10? Why not use `ZCOUNT`?
+11. Why can floating-point scores prevent boundary conditions from matching an "ideal" decimal value?
+12. If `ZCARD` and `ZCOUNT` over the full range return different counts, what might have happened between the two commands?
+13. Do these commands in Redis Cluster require multiple keys in the same hash slot? When do multi-ZSet problems introduce that constraint?
+14. Name a scenario where Redis Set is more appropriate than Sorted Set.
 
-**Ghi nhớ:** `ZSCORE` đọc điểm của **một** member; `ZMSCORE` đọc điểm của **nhiều** member theo thứ tự yêu cầu; `ZCARD` đếm **tất cả** member; `ZCOUNT` đếm member **trong khoảng score** với biên đóng/mở rõ ràng. Khi thiết kế API trên Redis Sorted Set, hãy phân biệt score 0 với nil, cardinality với điểm, độ chính xác dấu phẩy động với kỳ vọng nghiệp vụ, và một lần đọc riêng lẻ với snapshot nhất quán.
+**Key takeaway:** `ZSCORE` reads **one** member's score; `ZMSCORE` reads **multiple** members' scores in request order; `ZCARD` counts **all** members; `ZCOUNT` counts members **within a score range** using explicit closed/open bounds. When designing APIs on Redis Sorted Set, distinguish score 0 from nil, cardinality from scores, floating-point precision from business expectations, and individual reads from a consistent snapshot.

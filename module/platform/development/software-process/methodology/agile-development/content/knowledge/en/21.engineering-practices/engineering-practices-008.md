@@ -1,418 +1,418 @@
-# Tự động hóa xây dựng, kiểm thử và kiểm tra chất lượng
+# Build, Test, and Quality-Check Automation
 
-Một nhóm phát triển có thể viết xong mã nguồn cho user story “Học viên đăng ký workshop” chỉ trong hai ngày nhưng sau đó chờ nhiều ngày để người khác build, kiểm thử, review và tìm ra lỗi phân quyền. Khi mỗi thay đổi nhỏ đều phải qua nhiều bước thủ công, chi phí nhận phản hồi tăng; nhóm dễ gom nhiều thay đổi thành một đợt lớn và phát hiện vấn đề quá muộn.
+A development team might finish coding the "Learner registers for a workshop" user story in just two days, yet wait several more days for others to build, test, review, and catch an authorization bug. When every small change must pass through multiple manual steps, feedback costs rise; the team tends to batch edits into huge releases and discover issues too late.
 
-**Tự động hóa xây dựng, kiểm thử và kiểm tra chất lượng** tạo ra một chuỗi kiểm chứng có thể lặp lại để nhóm biết sớm mã nguồn có biên dịch được, hành vi đã kiểm tra có còn đúng và thay đổi có vi phạm những tiêu chuẩn cần thiết hay không. Kết hợp với **Continuous Integration (CI)**, đây là nền tảng kỹ thuật giúp Agile giao sản phẩm tăng dần, nhận phản hồi sớm và cải tiến liên tục.
+**Automating builds, tests, and quality checks** establishes a repeatable verification chain so the team learns early whether code compiles, verified behaviors still hold, and changes violate required standards. Paired with **Continuous Integration (CI)**, this forms the technical foundation enabling Agile to deliver software incrementally, get early feedback, and improve continuously.
 
-Tuy nhiên, **pipeline xanh không có nghĩa sản phẩm chắc chắn an toàn hoặc có giá trị**: công cụ chỉ kiểm tra những điều đã được cấu hình, còn nhu cầu người dùng, thiết kế, rủi ro chưa biết và điều kiện vận hành vẫn cần con người đánh giá. Bài học thuộc chương **Thực hành kỹ thuật** của module **AGILE_DEVELOPMENT** và liên hệ trực tiếp với user story, backlog, Scrum, Kanban và các thực hành XP như TDD, CI và refactoring.
+However, **a green pipeline does not guarantee the product is safe or valuable**: tools only check what was configured, whereas user needs, design, unknown risks, and operational conditions still require human judgment. This lesson belongs to the **Engineering Practices** chapter of the **AGILE_DEVELOPMENT** module and connects directly to user stories, backlogs, Scrum, Kanban, and XP practices such as TDD, CI, and refactoring.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Phân biệt **build automation, test automation, static analysis, quality gate, CI và CD**.
-2. Giải thích lý do phản hồi kỹ thuật sớm giúp giảm làm lại và hỗ trợ giao Increment nhỏ.
-3. Thiết kế quy trình build có đầu vào, công cụ, dependency và artifact có thể truy vết.
-4. Chọn tầng kiểm thử phù hợp với logic, tích hợp, dữ liệu, bảo mật và hành trình người dùng.
-5. Đọc pipeline minh họa Java/Gradle, biết check nào thực sự chạy và check nào cần cấu hình riêng.
-6. Xử lý tình huống build đỏ, test flaky, phát hiện lỗ hổng hoặc secret bị lộ.
-7. Đề xuất quality gate dựa trên rủi ro, không dùng coverage làm chứng nhận chất lượng tuyệt đối.
-8. Xây thử nghiệm cải tiến tốc độ và độ tin cậy của pipeline, kết hợp bằng chứng từ sản phẩm thật.
+1. Distinguish **build automation, test automation, static analysis, quality gates, CI, and CD**.
+2. Explain why early technical feedback reduces rework and supports delivering small Increments.
+3. Design a build workflow with traceable inputs, tools, dependencies, and artifacts.
+4. Select test layers suited to logic, integration, data, security, and user journeys.
+5. Read an illustrative Java/Gradle pipeline, identifying which checks actually run versus which require explicit configuration.
+6. Handle red builds, flaky tests, discovered vulnerabilities, or exposed secrets.
+7. Propose risk-based quality gates without treating coverage as an absolute quality certification.
+8. Design improvement experiments for pipeline speed and reliability, combined with evidence from real product usage.
 
-## 2. Tự động hóa giải quyết vấn đề nào của nhóm Agile?
+## 2. What Problems Does Automation Solve for an Agile Team?
 
-Phần mềm thường được thay đổi liên tục: sửa lỗi, bổ sung quy tắc, cải thiện giao diện, nâng dependency và tích hợp nhà cung cấp. Nếu kết quả một thay đổi chỉ được kiểm chứng cuối Sprint, mọi việc xây sau đó có thể đang dựa trên giả định sai.
+Software changes constantly: fixing defects, adding rules, refining UI, upgrading dependencies, and integrating providers. If a change's outcome is only verified at Sprint end, all subsequent work may rest on false assumptions.
 
-Tự động hóa giúp:
+Automation helps:
 
-- **Phát hiện lỗi sớm:** Một test phân quyền báo thất bại ngay khi thay đổi có liên quan.
-- **Giảm thao tác lặp:** Cùng một quy trình biên dịch và kiểm tra được thực hiện nhất quán.
-- **Giữ nhịp tích hợp:** Developers sớm biết thay đổi có xung đột với mã chung hay không.
-- **Làm rõ trạng thái hoàn tất:** Một PBI chưa qua kiểm chứng bắt buộc không bị gọi là Done chỉ vì đã merge mã.
-- **Giảm thời gian chờ:** Không cần đợi ai nhớ chạy lệnh đóng gói hoặc gửi kết quả bằng tay.
-- **Tạo bằng chứng để quyết định:** Product Owner và Developers biết Increment đang có những giới hạn nào.
-- **Tăng khả năng thay đổi:** Khi test đáng tin, nhóm có thể refactor và phản ứng với nhu cầu mới an toàn hơn.
+- **Catch bugs early:** An authorization test fails immediately on the relevant change.
+- **Reduce repetitive steps:** The exact same compile and check steps run consistently.
+- **Keep integration cadence:** Developers quickly learn whether changes conflict with shared code.
+- **Clarify completion state:** A PBI skipping mandatory checks is not marked Done merely because code merged.
+- **Cut wait times:** No need to wait for someone to remember running packaging commands or sending results manually.
+- **Provide decision evidence:** Product Owner and Developers see what limitations an Increment still has.
+- **Increase changeability:** With trustworthy tests, the team can refactor and respond to new needs more safely.
 
-### 2.1. Phản hồi muộn làm tăng phạm vi điều tra
+### 2.1. Late Feedback Expands Investigation Scope
 
-Giả sử một thay đổi ở chức năng giữ chỗ gây lỗi đăng ký trùng.
+Suppose a seat-reservation edit causes a duplicate-enrollment bug.
 
-| Lúc phát hiện | Công việc có thể phát sinh |
+| When Detected | Likely Follow-Up Work |
 | --- | --- |
-| Trong unit test cục bộ | Sửa quy tắc gần vị trí vừa thay đổi |
-| Trong CI của pull request | Xác định commit, phối hợp reviewer, sửa và chạy lại |
-| Trong kiểm thử tích hợp cuối Sprint | Điều tra nhiều thay đổi, sửa phụ thuộc và kiểm tra hồi quy |
-| Sau phát hành | Khắc phục dữ liệu, hỗ trợ người dùng, điều tra sự cố, cập nhật hệ thống |
+| In local unit tests | Fix rule right near the recent edit |
+| In pull-request CI | Identify commit, coordinate reviewer, fix and rerun |
+| In end-of-Sprint integration testing | Investigate multiple changes, fix dependencies, and regression-test |
+| Post-release | Remediate data, support users, handle incident, patch system |
 
-Bảng mô tả **xu hướng thường gặp**, không phải quy luật chi phí cố định. Giá trị chính của phản hồi sớm là **giảm lượng công việc đã được xây dựa trên lỗi chưa phát hiện**.
+This table illustrates **a common tendency**, not a fixed cost law. Early feedback's primary value is **shrinking the work built atop an undetected defect**.
 
-## 3. Phân biệt các hoạt động kiểm chứng
+## 3. Distinguishing Verification Activities
 
-| Hoạt động | Câu hỏi chính | Đầu ra thường gặp | Giới hạn |
+| Activity | Primary Question | Typical Output | Limitation |
 | --- | --- | --- | --- |
-| **Build automation** | Có thể biên dịch/đóng gói từ đầu vào đã định không? | JAR, image, bundle, build log | Không chứng minh nghiệp vụ đúng |
-| **Automated testing** | Những hành vi đã mô tả còn đúng không? | Kết quả pass/fail và test report | Chỉ bao phủ trường hợp đã kiểm tra |
-| **Static analysis** | Mã và cấu hình có mẫu lỗi/rủi ro theo quy tắc không? | Phát hiện từ linter hoặc analyzer | Có false positive và giới hạn nhận biết |
-| **Formatting** | Mã có tuân quy ước trình bày không? | Kết quả format/lint | Không đánh giá giá trị hoặc thiết kế tổng thể |
-| **Security/dependency checks** | Có dấu hiệu lỗ hổng, secret hoặc phụ thuộc rủi ro không? | Danh sách phát hiện và mức nghiêm trọng | Không chứng nhận không còn lỗ hổng |
-| **CI** | Thay đổi có được tích hợp thường xuyên và kiểm chứng sớm? | Trạng thái check gắn với commit | Không tự động phát hành production |
-| **Quality gate** | Có đủ điều kiện để merge, tạo artifact hoặc phát hành? | Pass/fail theo chính sách | Không thay thế phán đoán chuyên môn |
-| **Continuous Delivery/Deployment** | Artifact đủ điều kiện có thể được giao/triển khai thế nào? | Release candidate hoặc deployment | Không miễn trừ phê duyệt, bảo mật, vận hành |
+| **Build automation** | Can it compile/package from defined inputs? | JAR, image, bundle, build log | Does not prove business logic is right |
+| **Automated testing** | Do described behaviors still pass? | Pass/fail outcomes and test reports | Covers only tested cases |
+| **Static analysis** | Do code and configs match rule-based bug/risk patterns? | Findings from linters or analyzers | Produces false positives and has detection limits |
+| **Formatting** | Does code follow presentation conventions? | Format/lint results | Does not judge value or overall design |
+| **Security/dependency checks** | Are there signs of vulnerabilities, secrets, or risky dependencies? | Findings list and severity levels | Does not certify zero vulnerabilities |
+| **CI** | Are changes integrated frequently and verified early? | Check status tied to commit | Does not automatically release to production |
+| **Quality gate** | Are criteria met to merge, produce artifacts, or release? | Pass/fail per policy | Does not replace expert judgment |
+| **Continuous Delivery/Deployment** | How can qualified artifacts be delivered/deployed? | Release candidate or deployment | Does not exempt approvals, security, or ops |
 
-**Không nên nói “có CI” chỉ vì một máy chủ chạy lệnh build mỗi đêm.** CI còn bao gồm thói quen tích hợp thay đổi nhỏ, xem kết quả sớm và phản ứng khi nhánh chung có lỗi.
+**Do not claim "we have CI" solely because a server runs a nightly build.** CI also encompasses the habit of integrating small changes, reviewing results early, and reacting when the shared branch breaks.
 
-### 3.1. Luồng phản hồi cơ bản
+### 3.1. Basic Feedback Flow
 
 ~~~mermaid
 flowchart LR
-    A["User story và thay đổi nhỏ"] --> B["Kiểm tra cục bộ"]
+    A["User story and small change"] --> B["Local checks"]
     B --> C["Commit / pull request"]
-    C --> D["Build + test + static checks"]
-    D --> E{"Đạt điều kiện cần thiết?"}
-    E -->|"Chưa"| F["Làm rõ lỗi, sửa và chạy lại"]
+    C --> D["Build + tests + static checks"]
+    D --> E{"Meets required conditions?"}
+    E -->|"Not yet"| F["Diagnose failure, fix, and rerun"]
     F --> B
-    E -->|"Có"| G["Tích hợp vào nhánh chung"]
-    G --> H["Kiểm chứng rộng hơn và artifact"]
-    H --> I["Increment đủ chất lượng"]
-    I --> J["Phản hồi từ người dùng, vận hành"]
+    E -->|"Yes"| G["Integrate into shared branch"]
+    G --> H["Broader verification and artifact"]
+    H --> I["Quality-compliant Increment"]
+    I --> J["User and operational feedback"]
     J --> A
 ~~~
 
-Sơ đồ chỉ là một **mô hình minh họa**. Một nhóm có thể chạy kiểm thử tích hợp ngay trước merge, trên nhánh chung hoặc trong môi trường tiền sản xuất tùy rủi ro. Quan trọng là biết **bước nào bảo vệ quyết định nào**, không phải sao chép một sơ đồ công cụ.
+The diagram is an **illustrative model**. A team might run integration tests pre-merge, on the main branch, or in a pre-production environment depending on risk. What matters is knowing **which step guards which decision**, rather than copying a tool diagram verbatim.
 
-## 4. Build automation: cùng đầu vào, kết quả có thể truy vết
+## 4. Build Automation: Same Inputs, Traceable Results
 
-Build tốt không phụ thuộc vào câu “trên máy tôi vẫn chạy được”. Nhóm cần kiểm soát các đầu vào:
+A good build does not rely on "it works on my machine." The team must control inputs:
 
-1. **Mã nguồn:** Commit/tag cụ thể, không phụ thuộc file chưa được lưu vào quản lý phiên bản.
-2. **Toolchain:** Phiên bản JDK, Gradle/Maven, compiler và plugin tương thích.
-3. **Dependency:** Thư viện và nơi tải, quy tắc cập nhật hoặc khóa phiên bản.
-4. **Cấu hình build:** Các tham số có ảnh hưởng phải được nhận biết; secret không lưu trong repo.
-5. **Môi trường:** Hệ điều hành, kiến trúc, timezone, locale nếu có ảnh hưởng tới kết quả.
-6. **Artifact:** Tên, phiên bản, hash hoặc định danh giúp truy vết về mã và quy trình tạo ra nó.
+1. **Source code:** Specific commit/tag, without relying on untracked local files.
+2. **Toolchain:** Compatible JDK, Gradle/Maven, compiler, and plugin versions.
+3. **Dependencies:** Libraries and registries, update rules or version locking.
+4. **Build configuration:** Influential parameters must be explicit; secrets stay out of the repo.
+5. **Environment:** OS, architecture, time zone, locale when affecting outcomes.
+6. **Artifact:** Name, version, hash, or identifier tracing back to code and the producing process.
 
-**Có thể lặp lại** không nhất thiết là **bit-for-bit giống nhau** trong mọi dự án: timestamp hoặc metadata môi trường có thể làm artifact khác byte. Nếu yêu cầu reproducible build ở mức byte, phải kiểm soát những nguồn biến động đó.
+**Repeatability** need not mean **bit-for-bit identical** in every project: timestamps or environment metadata can alter artifact bytes. If byte-level reproducible builds are required, control those variance sources.
 
-### 4.1. Ví dụ lệnh Gradle cho dự án Java
+### 4.1. Gradle Command Examples for a Java Project
 
 ~~~bash
-# Build sạch bằng Gradle Wrapper nếu dự án đã cấu hình.
+# Clean build using Gradle Wrapper if configured in the project.
 ./gradlew --no-daemon clean build
 
-# Chạy task kiểm thử đơn vị đã đăng ký trong task graph.
+# Run unit tests registered in the task graph.
 ./gradlew --no-daemon test
 
-# Chạy các tác vụ kiểm tra nối vào vòng đời check.
+# Run verification tasks wired into the check lifecycle.
 ./gradlew --no-daemon check
 ~~~
 
-Trong dự án dùng Gradle Java plugin thông thường, **build** thường phụ thuộc vào **assemble** và **check**; **check** phụ thuộc vào **test**. Các suite kiểm thử hoặc plugin phân tích bổ sung **chỉ chạy khi được cấu hình và nối task phù hợp**. Vì vậy, không nên chạy cả ba lệnh trên liên tục như ba tầng độc lập mà không hiểu task graph.
+In standard Gradle Java-plugin projects, **build** typically depends on **assemble** and **check**; **check** depends on **test**. Additional test suites or analyzer plugins **only run when properly configured and wired into tasks**. Thus do not blindly run all three commands back-to-back as if they were three independent layers without understanding the task graph.
 
-Đây là **ví dụ trong tài liệu**, không có nghĩa repository cụ thể đã sẵn wrapper, plugin hoặc JDK tương ứng. Trên Windows, có thể dùng tệp **gradlew.bat** theo cấu hình dự án.
+These are **documentation examples**, not implying any particular repo already has the wrapper, plugins, or JDK ready. On Windows, **gradlew.bat** may be used per project configuration.
 
-### 4.2. Quản lý dependency để build đáng tin
+### 4.2. Dependency Management for Reliable Builds
 
-- Ghim hoặc kiểm soát phiên bản plugin và thư viện theo chính sách tổ chức.
-- Tránh dependency động không kiểm soát trên đường build quan trọng.
-- Dùng repository đáng tin, xác minh tính toàn vẹn khi cần.
-- Đánh giá quy tắc dependency locking/verification khi stack hỗ trợ.
-- Kiểm tra script tải từ bên ngoài trước khi thực thi.
-- Không lưu credential trong mã nguồn, build log hoặc artifact.
-- Hiểu rằng cache cải thiện tốc độ nhưng không thay thế việc kiểm tra nguồn.
+- Pin or govern plugin and library versions per organizational policy.
+- Avoid uncontrolled dynamic dependencies on critical build paths.
+- Use trusted repositories and verify integrity when required.
+- Evaluate dependency locking/verification rules when the stack supports them.
+- Inspect external download scripts before executing.
+- Never store credentials in source code, build logs, or artifacts.
+- Recognize that caching boosts speed yet does not replace source verification.
 
-### 4.3. Khả năng chẩn đoán cũng là chất lượng build
+### 4.3. Diagnosability Is Also Build Quality
 
-Khi CI đỏ, Developers cần biết:
+When CI turns red, Developers need to know:
 
-- Build của commit nào và môi trường nào?
-- Lỗi từ compiler, dependency, test, tool hay hạ tầng?
-- Báo cáo và log nào chỉ ra nguyên nhân đầu tiên?
-- Có thể tái hiện trong môi trường kiểm chứng tương đương không?
-- Ai sẽ sửa hoặc đưa nhánh chung trở lại trạng thái tin cậy?
+- Which commit and environment ran?
+- Did the error come from compiler, dependency, test, tool, or infra?
+- Which report and log show the primary failure?
+- Can it be reproduced in an equivalent verification environment?
+- Who will fix it or restore the shared branch to trust?
 
-Pipeline chỉ hiện biểu tượng đỏ mà không có ngữ cảnh sẽ **làm tăng thời gian chờ và giảm giá trị phản hồi**.
+A pipeline showing only a red icon without context **increases wait times and degrades feedback value**.
 
-## 5. Kiểm thử tự động: không phải mọi test có cùng mục đích
+## 5. Automated Testing: Not Every Test Has the Same Purpose
 
-| Loại test | Rủi ro cần kiểm tra | Ví dụ workshop | Lưu ý |
+| Test Type | Risk to Check | Workshop Example | Note |
 | --- | --- | --- | --- |
-| **Unit test** | Quy tắc trong một đơn vị mã | Học viên đủ điều kiện tham gia? | Nhanh nhưng có thể mock dependency thật |
-| **Component/service test** | Hành vi của một thành phần | Service trả kết quả đăng ký đúng? | Cần fixture phù hợp |
-| **Integration test** | Tương tác giữa các thành phần thật | Hai yêu cầu đồng thời có vượt sức chứa? | Cần kho dữ liệu và kiểm soát môi trường |
-| **Contract test** | Hai bên cùng hiểu giao diện API | Dịch vụ thông báo nhận payload đúng? | Không thay end-to-end của toàn luồng |
-| **End-to-end test** | Một hành trình người dùng qua nhiều tầng | Đăng nhập, đăng ký, xem trạng thái | Chậm hơn, nhạy với giao diện/môi trường |
-| **Performance/load test** | Thời gian đáp ứng và năng lực khi có tải | Nhiều lượt đăng ký trong giờ mở lớp | Cần workload đại diện |
-| **Security test** | Truy cập sai, cấu hình nguy hiểm, dữ liệu lộ | B không xem được đăng ký của A | Không có test nào bao phủ mọi tấn công |
-| **Accessibility test** | Khả năng sử dụng với nhu cầu tiếp cận khác nhau | Nút đăng ký dùng được bằng bàn phím | Cần bổ sung đánh giá thủ công |
-| **Smoke test** | Bản triển khai còn thực hiện được các hành vi cơ bản? | API trạng thái workshop còn phản hồi | Không thay hồi quy đầy đủ |
+| **Unit test** | Rules within a code unit | Is learner eligible to join? | Fast, yet may mock real dependencies |
+| **Component/service test** | Behavior of one component | Does service return accurate registration result? | Needs suitable fixtures |
+| **Integration test** | Interaction among real components | Do two concurrent requests exceed capacity? | Requires data store and environment control |
+| **Contract test** | Both sides share API interface understanding | Does notification service receive right payload? | Does not replace full-flow E2E |
+| **End-to-end test** | User journey across layers | Sign in, enroll, view status | Slower, sensitive to UI/environment |
+| **Performance/load test** | Response times and capacity under load | Burst registrations when class opens | Needs representative workload |
+| **Security test** | Improper access, unsafe config, leaked data | B cannot view A's registration | No test covers all attacks |
+| **Accessibility test** | Usability across diverse accessibility needs | Register button operable via keyboard | Needs supplementary manual evaluation |
+| **Smoke test** | Can deployed build still perform basic actions? | Workshop status API still responds | Does not replace full regression |
 
-### 5.1. Chiến lược kiểm thử theo rủi ro
+### 5.1. Risk-Based Testing Strategy
 
-Đừng bắt đầu bằng câu “phải có bao nhiêu test?”. Hãy xác định:
+Do not start with "how many tests must we have?". Determine:
 
-1. Hành vi nào có tác động lớn nhất nếu sai?
-2. Lỗi có thể xuất hiện trong logic, giao dịch dữ liệu, phân quyền, tích hợp hay trải nghiệm?
-3. Tầng kiểm thử nào cho tín hiệu **sớm, đúng và đủ tin cậy**?
-4. Những kịch bản nào cần môi trường gần thực tế hoặc chuyên gia thẩm định?
-5. Phần nào chưa thể tự động hóa và cần chính sách kiểm chứng bổ sung?
+1. Which behavior has the highest impact if wrong?
+2. Could bugs emerge in logic, data transactions, permissions, integration, or UX?
+3. Which test layer gives an **early, accurate, and trustworthy** signal?
+4. Which scenarios need realistic environments or expert review?
+5. Which parts cannot be automated yet and require supplementary verification policies?
 
-Đối với tính năng đăng ký chỗ cuối, **unit test với mock repository không đủ để chứng minh giao dịch an toàn khi hai yêu cầu đồng thời**. Nhóm cần kiểm thử trên cơ chế lưu trữ/giao dịch phù hợp, đồng thời xem xét thiết kế và các ràng buộc dữ liệu.
+For the last-seat registration rule, **unit tests with a mock repository cannot prove safe concurrent transactions**. The team must test against the real storage/transaction mechanism while reviewing design and data constraints.
 
-## 6. Ví dụ acceptance test cho user story đăng ký workshop
+## 6. Acceptance Test Example for the Workshop Registration Story
 
-**User story:** Là học viên đủ điều kiện, tôi muốn đăng ký workshop còn chỗ để nhận xác nhận đáng tin cậy.
+**User story:** As an eligible learner, I want to register for a workshop with seats remaining so I receive reliable confirmation.
 
 ~~~gherkin
-Feature: Dang ky workshop
+Feature: Workshop registration
 
-  Scenario: Dang ky thanh cong khi con cho
-    Given workshop W con mot cho
-    And hoc vien A du dieu kien
-    When A dang ky workshop W
-    Then dang ky cua A duoc xac nhan
-    And so cho da xac nhan khong vuot suc chua
+  Scenario: Successful registration when seats remain
+    Given workshop W has one seat remaining
+    And learner A is eligible
+    When A registers for workshop W
+    Then A's registration is confirmed
+    And confirmed seats do not exceed capacity
 
-  Scenario: Hai yeu cau tranh cho cuoi
-    Given W con dung mot cho
-    And A va B deu du dieu kien
-    When A va B gui yeu cau gan nhu dong thoi
-    Then he thong xac nhan khong qua mot dang ky moi
-    And moi yeu cau co ket qua ro rang
+  Scenario: Two requests compete for the last seat
+    Given W has exactly one seat remaining
+    And both A and B are eligible
+    When A and B submit requests nearly concurrently
+    Then the system confirms at most one new registration
+    And each request receives a clear outcome
 
-  Scenario: Bao ve du lieu dang ky
-    Given A co dang ky tai workshop W
-    When B yeu cau xem dang ky cua A
-    Then he thong tu choi truy cap khong hop le
+  Scenario: Protecting registration data
+    Given A has a registration in workshop W
+    When B requests to view A's registration
+    Then the system denies unauthorized access
 ~~~
 
-Những tình huống Gherkin này **chưa phải test tự chạy** nếu thiếu step definition, fixture, kết nối hệ thống và cách kích hoạt trong CI. Cần làm rõ ai chịu trách nhiệm kiểm chứng mỗi kịch bản và dữ liệu thử.
+These Gherkin scenarios **are not self-executing tests** without step definitions, fixtures, system wiring, and CI triggers. Clarify who owns verifying each scenario and its test data.
 
-### 6.1. Ghép tình huống với tầng test
+### 6.1. Mapping Scenarios to Test Layers
 
-| Điều cần xác minh | Kiểm tra nhanh | Kiểm tra hệ thống |
+| What to Verify | Fast Check | System Check |
 | --- | --- | --- |
-| Điều kiện được đăng ký | Unit test của policy | API với danh tính thật trong môi trường thử |
-| Không cho đăng ký trùng | Logic kiểm tra tuần tự | Ràng buộc duy nhất ở kho dữ liệu và transaction |
-| Không vượt sức chứa | Quy tắc sức chứa | Test các yêu cầu song song trên cơ chế lưu trữ thật |
-| Phân quyền xem đăng ký | Unit test policy | Hai tài khoản thật gọi endpoint |
-| Thông báo trạng thái | Mapping và mẫu thông điệp | Kiểm thử hành trình/khả năng tiếp cận |
+| Registration eligibility | Policy unit tests | API with real identity in test environment |
+| Preventing duplicates | Sequential check logic | Data-store unique constraint and transactions |
+| Preventing over-capacity | Capacity rule | Parallel request test against real storage mechanism |
+| Viewing-permission control | Policy unit tests | Two real accounts calling endpoint |
+| Status notifications | Mapping and message templates | Journey/accessibility testing |
 
-**Kiểm thử concurrency phải thực sự tạo tình huống gần đồng thời**, không chỉ chạy hai bước tuần tự. Ngay cả khi test đa luồng pass nhiều lần, nó vẫn chỉ là bằng chứng trong điều kiện đã thử; nhóm còn cần phân tích cơ chế nhất quán dữ liệu và quan sát sau phát hành.
+**Concurrency testing must genuinely create nearly concurrent requests**, not just run two sequential steps. Even if a multi-threaded test passes repeatedly, it remains evidence under tested conditions; the team also needs data-consistency analysis and post-release observability.
 
-## 7. TDD và chu kỳ Red – Green – Refactor
+## 7. TDD and the Red – Green – Refactor Cycle
 
-**Test-Driven Development (TDD)** thường được mô tả bằng ba bước:
+**Test-Driven Development (TDD)** is commonly described in three steps:
 
-1. **Red:** Viết một test thể hiện hành vi mong đợi và thấy nó thất bại đúng lý do.
-2. **Green:** Viết lượng mã vừa đủ để đáp ứng hành vi.
-3. **Refactor:** Cải thiện thiết kế trong khi các test vẫn xác nhận hành vi không bị phá.
+1. **Red:** Write a test expressing desired behavior and see it fail for the right reason.
+2. **Green:** Write just enough code to satisfy the behavior.
+3. **Refactor:** Improve design while tests keep confirming behavior stays intact.
 
-TDD giúp phản hồi nhanh và tạo điều kiện an toàn hơn để thay đổi mã. Nó cũng thúc đẩy các giá trị XP: **giao tiếp qua ví dụ, đơn giản trong thiết kế, phản hồi sớm, can đảm sửa và tôn trọng người bảo trì**.
+TDD delivers fast feedback and creates safer conditions for changing code. It also reinforces XP values: **communication via examples, simplicity in design, early feedback, courage to change, and respect for maintainers**.
 
-### 7.1. Những giới hạn cần nhớ
+### 7.1. Limits to Remember
 
-- Test xanh không chứng minh mọi yêu cầu đã được hiểu đúng.
-- Unit test không thay thế integration test cho database hoặc API thật.
-- Mock quá mức có thể kiểm tra cách triển khai giả chứ không kiểm tra hành vi quan trọng.
-- Không viết test chỉ để nâng coverage mà không có assert có ý nghĩa.
-- Sửa test khi yêu cầu thật đổi là hợp lý; sửa test để che bug thì không.
+- Green tests do not prove all requirements were understood correctly.
+- Unit tests do not replace integration tests for real databases or APIs.
+- Over-mocking can end up testing mock behavior rather than critical system behavior.
+- Never write assertion-free tests merely to boost coverage.
+- Updating tests when real requirements change is valid; editing tests to hide bugs is not.
 
-## 8. Làm cho bộ kiểm thử đáng tin
+## 8. Making the Test Suite Trustworthy
 
-| Thuộc tính | Lý do | Ví dụ thực hành |
+| Property | Rationale | Practical Example |
 | --- | --- | --- |
-| **Kỳ vọng rõ** | Khi fail biết quy tắc nào bị phá | Tên test mô tả hành vi và trạng thái mong đợi |
-| **Độc lập** | Tránh phụ thuộc thứ tự chạy | Dữ liệu test riêng, cleanup hoặc transaction đúng |
-| **Xác định khi có thể** | Giảm kết quả ngẫu nhiên | Kiểm soát thời gian, random seed và môi trường |
-| **Nhanh ở tầng phù hợp** | Cho phép chạy thường xuyên | Unit test không khởi động toàn bộ ứng dụng vô cớ |
-| **Gần thực tế khi cần** | Bắt lỗi giao tiếp giữa dependency | Integration test với database tương ứng |
-| **Chẩn đoán được** | Giảm thời gian tìm lỗi | Báo cáo expected/actual, log đủ ngữ cảnh |
-| **Không rò rỉ dữ liệu** | Tránh tiết lộ thông tin nhạy cảm qua log/test | Dùng dữ liệu tổng hợp, che secret |
-| **Có người bảo trì** | Tránh để test lỗi thời | Cập nhật fixture và ngưỡng theo thay đổi thực |
+| **Clear expectations** | On failure, immediately know which rule broke | Test name states behavior and expected outcome |
+| **Independent** | Avoid execution-order dependencies | Isolated test data, proper cleanup or transactions |
+| **Deterministic where possible** | Reduce random failures | Control clocks, random seeds, and environment |
+| **Fast at the right layer** | Enables frequent runs | Unit tests do not boot the entire app unnecessarily |
+| **Realistic where needed** | Catches dependency-communication defects | Integration tests with matching database |
+| **Diagnosable** | Cuts debugging time | Clear expected/actual diffs, contextual logs |
+| **No data leaks** | Avoids exposing sensitive data in logs/tests | Use synthetic data, mask secrets |
+| **Maintained** | Prevents stale tests | Update fixtures and thresholds with real changes |
 
-### 8.1. Test bất đồng bộ cần chờ theo điều kiện
+### 8.1. Async Tests Need Condition-Based Waiting
 
 ~~~text
-Cach yeu:
-  Gui yeu cau xu ly bat dong bo
-  Sleep co dinh 5 giay
-  Assert ket qua
+Weak approach:
+  Send async processing request
+  Fixed sleep 5 seconds
+  Assert result
 
-Cach phu hop hon:
-  Gui yeu cau
-  Cho theo dieu kien quan sat duoc voi timeout ro rang
-  Neu het han, bao trang thai va thong tin chan doan
+Better approach:
+  Send request
+  Wait on observable condition with clear timeout
+  If expired, report status and diagnostic info
 ~~~
 
-Sleep cố định dễ tạo flaky khi runner nhanh/chậm khác nhau. **Polling theo điều kiện với timeout hợp lý** thường đáng tin hơn, nhưng cũng cần giới hạn tần suất để không tạo tải hoặc che hệ thống quá chậm.
+Fixed sleeps easily create flakiness across fast vs. slow runners. **Condition polling with reasonable timeouts** is generally more reliable, though polling frequency must be bounded to avoid load spikes or masking an excessively slow system.
 
-## 9. Flaky test: khi tín hiệu không còn đáng tin
+## 9. Flaky Tests: When Signals Lose Trust
 
-Một **flaky test** có thể lúc pass lúc fail khi đầu vào và kỳ vọng không đổi. Nguyên nhân thường gồm:
+A **flaky test** may alternate between pass and fail with unchanged inputs and expectations. Common causes:
 
-- Đồng bộ bất đồng bộ sai, race condition trong test hoặc code.
-- Dữ liệu dùng chung giữa test, chạy song song không cách ly.
-- Network, service ngoài hoặc môi trường CI không ổn định.
-- Lệ thuộc giờ thực, timezone, locale, random hoặc thứ tự chạy.
-- Resource bị giới hạn làm timeout.
-- Fixture khởi tạo/cleanup không nhất quán.
+- Flawed async synchronization, race conditions in tests or code.
+- Shared data across parallel, unisolated test runs.
+- Unstable networks, external services, or CI environments.
+- Dependence on wall-clock time, time zones, locales, randomness, or run order.
+- Resource constraints triggering timeouts.
+- Inconsistent fixture setup/teardown.
 
-### 9.1. Tại sao không chỉ retry cho xanh?
+### 9.1. Why Not Just Retry Until Green?
 
-Chạy lại có thể cung cấp thêm thông tin, nhưng **lấy kết quả pass sau retry để giấu lần fail đầu** sẽ làm nhóm mất lòng tin vào pipeline. Đặc biệt, test bị chập chờn có thể đang phát hiện lỗi đồng thời thật.
+Rerunning can supply diagnostic info, yet **treating a post-retry pass as hiding the initial failure** erodes team trust in the pipeline. Worse, intermittent failures may expose real concurrency defects.
 
-Một chính sách thực dụng:
+A pragmatic policy:
 
-1. Ghi nhận test, tần suất fail, thời điểm và log đủ ngữ cảnh.
-2. Phân loại rủi ro: lỗi sản phẩm, test hay hạ tầng?
-3. Giao người chịu trách nhiệm và mục tiêu xử lý.
-4. Nếu phải cách ly tạm, ghi rõ mất loại bằng chứng nào và cách kiểm chứng thay thế.
-5. Định thời điểm đưa test trở lại đường kiểm chứng chính.
-6. Xem lại tỷ lệ flaky sau sửa; không chỉ kiểm tra một lần chạy xanh.
+1. Record test name, failure rate, timing, and contextual logs.
+2. Classify risk: product defect, test defect, or infra issue?
+3. Assign an owner and remediation goal.
+4. If temporary quarantine is unavoidable, document which evidence is lost and substitute checks.
+5. Set a deadline to restore the test to the main check path.
+6. Monitor flaky rates after fixing; do not judge from one green run.
 
-**Không xóa test bảo mật hoặc tính đúng đắn dữ liệu chỉ vì nó khiến báo cáo xấu.**
+**Never delete security or data-correctness tests simply because they spoil reports.**
 
-## 10. Static analysis và kiểm tra chất lượng mã
+## 10. Static Analysis and Code-Quality Checks
 
-Không phải mọi vấn đề đều cần chạy ứng dụng mới phát hiện được. Phân tích tĩnh và các rule kiểm tra có thể tìm:
+Not every issue requires running the application to detect. Static analysis and rule checks can catch:
 
-- Cú pháp, kiểu dữ liệu hoặc tình huống null có nguy cơ lỗi.
-- Biến không dùng, nhánh khó hiểu, code smell.
-- Vi phạm coding convention hoặc kiến trúc lớp/module.
-- Mẫu sử dụng API không an toàn.
-- Cấu hình hoặc hạ tầng dạng mã có sai lệch theo chính sách.
-- Chỗ xuất hiện token, khóa truy cập hoặc thông tin không nên commit.
+- Syntax, type issues, or risky null scenarios.
+- Unused variables, convoluted branches, code smells.
+- Coding convention or module/layer architecture violations.
+- Unsafe API usage patterns.
+- Policy-deviating configurations or infrastructure as code.
+- Committed tokens, access keys, or sensitive strings.
 
-### 10.1. Ví dụ nhóm công cụ trong dự án Java
+### 10.1. Example Tool Categories in Java Projects
 
-| Kiểm tra | Công cụ minh họa | Giá trị và giới hạn |
+| Check | Illustrative Tool | Value and Limitation |
 | --- | --- | --- |
-| **Formatting** | Formatter phù hợp Java/Gradle | Giảm tranh luận trình bày, không đảm bảo thiết kế |
-| **Style/lint** | Checkstyle | Thực thi quy ước, phụ thuộc rule set |
-| **Static bugs** | PMD, SpotBugs | Phát hiện một số mẫu lỗi, có thể có false positive |
-| **Architecture** | Test phụ thuộc module/lớp | Giữ ranh giới có chủ đích, cần chính sách rõ |
-| **SAST** | Scanner bảo mật phù hợp stack | Tìm một số mẫu lỗ hổng, không bao phủ mọi tấn công |
-| **Secret scanning** | Scanner hỗ trợ Git/CI | Phát hiện credential lộ, không thay quản lý secret |
+| **Formatting** | Java/Gradle formatter | Cuts style debates; does not ensure good design |
+| **Style/lint** | Checkstyle | Enforces conventions; depends on ruleset |
+| **Static bugs** | PMD, SpotBugs | Finds certain bug patterns; may yield false positives |
+| **Architecture** | Module/class dependency tests | Protects intentional boundaries; requires clear policy |
+| **SAST** | Stack-appropriate security scanner | Spots certain flaw patterns; cannot catch all attacks |
+| **Secret scanning** | Git/CI-integrated scanner | Catches leaked credentials; does not replace secret management |
 
-Các tên trên là **ví dụ công cụ**, không phải yêu cầu cài tất cả. Plugin hoặc task mới không tự chạy trong Gradle cho tới khi được cấu hình và nối vào vòng kiểm chứng.
+Tool names are **examples**, not mandates to install all of them. Plugins or tasks do not automatically run in Gradle until configured and wired into the verification lifecycle.
 
-### 10.2. Xử lý cảnh báo theo rủi ro
+### 10.2. Handling Warnings by Risk
 
-Một cảnh báo có thể là **true positive**, **false positive** hoặc tình huống **cần điều tra thêm**. Không nên dọn mọi warning bằng cách tắt rule. Nếu một ngoại lệ được chấp nhận, nên có:
+A warning may be a **true positive**, **false positive**, or need **further investigation**. Do not silence all warnings by disabling rules. When granting an exception, record:
 
-1. Lý do và bằng chứng.
-2. Phạm vi áp dụng nhỏ nhất.
-3. Người có thẩm quyền chấp nhận.
-4. Thời điểm xem lại.
-5. Biện pháp giảm rủi ro nếu cần.
+1. Rationale and evidence.
+2. Narrowest possible scope.
+3. Authorized approver.
+4. Review expiration date.
+5. Mitigating controls if needed.
 
-## 11. Security checks và supply chain trong pipeline
+## 11. Security and Supply-Chain Checks in the Pipeline
 
-Một bản build có thể chứa mã nghiệp vụ đúng nhưng vẫn có rủi ro do dependency, cấu hình hoặc pipeline được cấp quyền quá rộng.
+A build can contain accurate business logic while still carrying risks from dependencies, configs, or overly permissive pipelines.
 
-### 11.1. Những lớp kiểm soát có thể bổ sung
+### 11.1. Controls That Can Be Added
 
-- **Software Composition Analysis (SCA):** Kiểm tra dependency và lỗ hổng đã biết.
-- **SAST:** Phân tích mẫu code nguy hiểm.
-- **Secret scanning:** Phát hiện credential bị đưa vào repository.
-- **Container scanning:** Nếu dùng image, kiểm tra base image và package.
-- **Cấu hình/IaC scanning:** Phát hiện chính sách mạng hoặc quyền không phù hợp.
-- **Dependency licensing:** Kiểm tra ràng buộc giấy phép khi cần.
-- **Kiểm thử bảo mật theo hành vi:** Phân quyền, injection, dữ liệu, các lỗi logic quan trọng.
-- **Đánh giá chuyên môn:** Xử lý những rủi ro mà scanner không thể hiểu hết.
+- **Software Composition Analysis (SCA):** Checks dependencies for known vulnerabilities.
+- **SAST:** Analyzes risky code patterns.
+- **Secret scanning:** Detects credentials committed into the repository.
+- **Container scanning:** If using images, inspects base images and packages.
+- **Config/IaC scanning:** Catches improper network or permission policies.
+- **Dependency licensing:** Checks license constraints where needed.
+- **Behavioral security tests:** Authorization, injection, data exposure, critical logic flaws.
+- **Expert assessment:** Handles risks scanners cannot fully comprehend.
 
-### 11.2. CVE không phải một con số để xử lý máy móc
+### 11.2. A CVE Is Not a Number for Mechanical Action
 
-Khi scanner phát hiện CVE, nhóm cần hỏi:
+When a scanner reports a CVE, ask:
 
-1. Phiên bản đang dùng có thực sự bị ảnh hưởng?
-2. Ứng dụng có sử dụng đường code có thể bị khai thác?
-3. Có bản vá hoặc biện pháp giảm thiểu an toàn?
-4. Artifact nào đang được phát hành và ai bị ảnh hưởng?
-5. Ai có thẩm quyền quyết định rủi ro tồn dư?
-6. Khi nào kiểm tra lại nếu chưa thể sửa ngay?
+1. Is the exact version in use genuinely affected?
+2. Does the application reach the exploitable code path?
+3. Is a safe patch or mitigation available?
+4. Which artifact is released and who is impacted?
+5. Who has authority to decide residual risk?
+6. When is re-evaluation scheduled if it cannot be fixed immediately?
 
-Không nên bỏ qua cảnh báo chỉ vì “chưa từng bị tấn công”, nhưng cũng không nên chặn vô hạn mọi thay đổi mà không đánh giá phạm vi áp dụng.
+Do not ignore warnings merely because "we haven't been attacked yet," yet avoid blindly blocking all changes without evaluating applicability.
 
-### 11.3. Bảo vệ chính CI
+### 11.3. Securing CI Itself
 
-- Cấp **quyền tối thiểu** cho token CI.
-- Không truyền secret production vào job chạy mã PR không tin cậy từ bên ngoài.
-- Tách job kiểm chứng PR khỏi job deploy có quyền nhạy cảm.
-- Kiểm soát phiên bản action/plugin; hệ thống quan trọng có thể pin theo commit SHA đã xác minh.
-- Không in secret, dữ liệu thật hoặc token trong test report.
-- Bảo vệ nhánh và môi trường phát hành phù hợp rủi ro.
-- Truy vết artifact và nguồn gốc dependency.
+- Grant **least privilege** to CI tokens.
+- Never pass production secrets to jobs executing untrusted external PR code.
+- Separate PR verification jobs from privileged deployment jobs.
+- Control action/plugin versions; critical systems may pin verified commit SHAs.
+- Never print secrets, real data, or tokens in test reports.
+- Protect branches and release environments proportionally to risk.
+- Trace artifacts and dependency provenance.
 
-**Một pipeline có quét bảo mật nhưng làm lộ credential triển khai vẫn là một pipeline thiếu an toàn.**
+**A pipeline that runs security scans yet leaks deployment credentials remains an insecure pipeline.**
 
-## 12. Quality gate: điều kiện để được đi tiếp
+## 12. Quality Gates: Conditions to Proceed
 
-**Quality gate** là bộ điều kiện cần đạt trước một hành động như merge, tạo artifact hoặc phát hành.
+A **quality gate** is the set of criteria required before an action such as merging, producing an artifact, or releasing.
 
-| Điều kiện ở PR | Bằng chứng | Phản ứng nếu không đạt |
+| PR Gate Condition | Evidence | Reaction on Failure |
 | --- | --- | --- |
-| Build thành công | Compiler và task build | Sửa mã hoặc điều tra hạ tầng |
-| Bộ test bắt buộc đạt | Báo cáo pass/fail | Không merge khi chưa xử lý theo chính sách |
-| Formatting/static checks phù hợp đạt | Báo cáo tool | Sửa hoặc xét ngoại lệ có lý do |
-| Không lộ credential | Secret scanner | Xử lý secret, thu hồi nếu đã bị lộ |
-| Phát hiện bảo mật mức không chấp nhận được đã được xử lý | Kết quả phân tích/risk acceptance | Sửa hoặc xin quyết định đúng thẩm quyền |
-| Review có người đủ thẩm quyền/kỹ năng | Xác nhận review | Bổ sung xem xét kỹ thuật hoặc nghiệp vụ |
-| Hạng mục dữ liệu có kiểm chứng phù hợp | Test/plan migration | Bổ sung bằng chứng, rollback khi cần |
+| Build succeeds | Compiler and build tasks | Fix code or investigate infra |
+| Mandatory tests pass | Pass/fail reports | Block merge until resolved per policy |
+| Appropriate formatting/static checks pass | Tool reports | Fix or document justified exception |
+| No leaked credentials | Secret scanner | Remediate secret, revoke if exposed |
+| Unacceptable security findings handled | Analysis / risk acceptance | Fix or obtain authorized decision |
+| Qualified/skilled reviewer approval | Review sign-off | Add technical or business review |
+| Data items have suitable checks | Migration tests/plans | Add evidence, rollback plans as needed |
 
-Không phải mọi kiểm tra nặng đều cần chạy trong từng PR. Một dự án có thể có gate **PR**, gate **artifact** và gate **release** với phạm vi khác nhau. Chính sách phải nói rõ **mốc nào cần bằng chứng nào**.
+Not every heavy check must run on every PR. A project can separate **PR**, **artifact**, and **release** gates with distinct scopes. Policy must specify **which milestone needs which evidence**.
 
-### 12.1. Không biến coverage thành chứng chỉ chất lượng
+### 12.1. Do Not Turn Coverage into a Quality Certificate
 
-Một module có 95% line coverage vẫn có thể thiếu assert quan trọng, bỏ sót concurrency hoặc kiểm thử sai yêu cầu. Coverage cho biết mã đã được thực thi trong test; nó **không đo đầy đủ tính đúng đắn**.
+A module with 95% line coverage can still miss key assertions, skip concurrency, or test the wrong requirement. Coverage shows code executed during tests; it **does not fully measure correctness**.
 
-Coverage có thể giúp:
+Coverage can help:
 
-- Tìm phần mã mới chưa được kiểm chứng.
-- Chỉ ra nhánh xử lý lỗi bị bỏ sót.
-- Kết hợp mutation testing hoặc review chất lượng test khi phù hợp.
-- Quan sát thay đổi theo thời gian với cùng phương pháp đo.
+- Spot newly added code lacking verification.
+- Reveal skipped error-handling branches.
+- Pair with mutation testing or test-quality reviews where helpful.
+- Track trends over time under consistent measurement.
 
-Nhưng không nên dùng số phần trăm làm KPI cá nhân hoặc thay cho đánh giá rủi ro.
+Never use raw percentages as individual KPIs or substitutes for risk assessment.
 
-### 12.2. Gate cần có quy tắc ngoại lệ
+### 12.2. Gates Need Exception Rules
 
-Một gate đáng tin trả lời:
+A trustworthy gate answers:
 
-- Nó bảo vệ rủi ro gì?
-- Khi đỏ, ai có thể điều tra?
-- Nếu lỗi từ hạ tầng, xử lý thế nào?
-- Ai chấp nhận ngoại lệ, bằng chứng gì, trong bao lâu?
-- Cách phục hồi kiểm chứng đã bị tạm bỏ là gì?
-- Khi nào xem lại rule vì cảnh báo quá nhiều hoặc bỏ sót lỗi?
+- Which risk does it protect?
+- When red, who can investigate?
+- If infra fails, how is it handled?
+- Who approves exceptions, with what evidence, and for how long?
+- How are temporarily bypassed checks restored?
+- When do we revisit rules that over-alert or miss defects?
 
-**Ngoại lệ có kiểm soát khác với việc tắt check cho tiện.**
+**Controlled exceptions differ from turning off checks for convenience.**
 
-## 13. Tối ưu thứ tự check để phản hồi sớm
+## 13. Ordering Checks for Early Feedback
 
-Nếu formatter mất vài giây nhưng được chạy sau một bộ test 40 phút, nhóm sẽ biết lỗi trình bày quá muộn. Một cách bố trí hợp lý:
+If a formatter takes seconds yet runs after a 40-minute test suite, the team hears about formatting errors far too late. A sensible ordering:
 
-| Thời điểm | Kiểm tra thường phù hợp | Mục đích |
+| Timing | Typically Appropriate Checks | Purpose |
 | --- | --- | --- |
-| **Máy cục bộ** | Formatter, lint nhanh, unit tests liên quan | Sửa khi thay đổi còn mới |
-| **Pull request** | Compile, test nhanh, static checks, security checks thích hợp | Chặn lỗi thường gặp trước merge |
-| **Nhánh chung/artifact** | Test tích hợp rộng hơn, xác minh artifact | Đảm bảo khả năng giao |
-| **Theo lịch hoặc trước phát hành** | End-to-end nặng, performance, đánh giá bảo mật sâu | Xem rủi ro cần môi trường/chi phí lớn |
-| **Sau triển khai** | Smoke test, health checks, giám sát | Phát hiện khác biệt môi trường và ảnh hưởng thật |
+| **Local machine** | Formatter, fast lint, related unit tests | Fix while edits are fresh |
+| **Pull request** | Compile, fast tests, static checks, suitable security checks | Catch common bugs before merge |
+| **Shared branch/artifact** | Broader integration tests, artifact verification | Ensure deliverability |
+| **Scheduled or pre-release** | Heavy end-to-end, performance, deep security reviews | Examine expensive/environment-heavy risks |
+| **Post-deployment** | Smoke tests, health checks, monitoring | Catch environment drift and real impacts |
 
-### 13.1. Chạy song song phải đi kèm cách ly
+### 13.1. Parallel Execution Requires Isolation
 
-Các check độc lập có thể chạy song song để giảm thời gian, nhưng cần:
+Independent checks can run in parallel to save time, provided:
 
-- Không dùng chung dữ liệu khiến test ảnh hưởng nhau.
-- Kiểm soát giới hạn runner và dependency ngoài.
-- Biết artifact nào được tạo và check nào đã kiểm chứng nó.
-- Tổng hợp **mọi check bắt buộc**, không chỉ job hoàn thành đầu tiên.
-- Không dùng cache hỏng hoặc không đáng tin để che sai lệch.
+- Shared data does not cause cross-test interference.
+- Runner limits and external dependencies are managed.
+- Team knows which artifact was built and which checks verified it.
+- **All mandatory checks** are aggregated, not just the first finishing job.
+- Corrupt or unreliable caches do not hide discrepancies.
 
-## 14. Ví dụ GitHub Actions với Java/Gradle
+## 14. GitHub Actions Example with Java/Gradle
 
-Ví dụ minh họa workflow chạy khi có pull request và push vào nhánh chính:
+Illustrative workflow running on pull requests and pushes to the main branch:
 
 ~~~yaml
 name: java-ci
@@ -446,362 +446,362 @@ jobs:
         run: ./gradlew --no-daemon clean build
 ~~~
 
-**Giả định:** Repository có Gradle Wrapper, dùng JDK phù hợp và đã đăng ký những task build/test cần thiết. Trong dự án Java thông thường, task build bao gồm các bước assemble/check và test theo task graph; **integration test, linter hay security scanner tùy chỉnh không tự chạy nếu chưa gắn vào quy trình**.
+**Assumptions:** The repository has Gradle Wrapper, uses an appropriate JDK, and has registered necessary build/test tasks. In standard Java projects, the build task runs assemble/check and test per the task graph; **integration tests, linters, or custom security scanners do not run automatically unless wired in**.
 
-Đối với dự án thật:
+For real projects:
 
-1. Kiểm tra phiên bản action còn được hỗ trợ và chính sách pin theo SHA khi cần.
-2. Thay JDK minh họa bằng phiên bản thực tế được dùng.
-3. Xác nhận wrapper và quyền chạy file.
-4. Bổ sung báo cáo test/lint mà không làm lộ secret.
-5. Xác nhận các suite quan trọng có nằm trong đường kiểm chứng hay chưa.
-6. Tách triển khai production sang workflow có quyền và phê duyệt tương ứng.
+1. Verify action versions remain supported and apply SHA-pinning policy where needed.
+2. Replace the illustrative JDK with the project's actual version.
+3. Verify wrapper presence and executable permissions.
+4. Add test/lint reporting without leaking secrets.
+5. Confirm critical suites are included in the verification path.
+6. Separate production deployment into workflows with appropriate permissions and approvals.
 
-**Không nên sao chép ví dụ rồi kết luận dự án đã có kiểm thử bảo mật, kiểm thử đồng thời hoặc kiểm thử hiệu năng.** Chỉ những task được cấu hình thực sự mới tạo bằng chứng.
+**Do not copy an example and assume the project now has security, concurrency, or performance tests.** Only actually configured tasks yield evidence.
 
-### 14.1. Build đỏ trên nhánh chung
+### 14.1. Red Builds on the Shared Branch
 
-Nhánh chung bị đỏ kéo dài gây khó cho cả nhóm. Chính sách thường phù hợp là:
+A shared branch staying red hurts the whole team. A sound policy typically includes:
 
-- Xác định thay đổi hoặc hạ tầng gây lỗi.
-- Ưu tiên sửa hoặc hoàn tác phạm vi thay đổi bị lỗi.
-- Không tích lũy thêm nhiều thay đổi chưa kiểm chứng.
-- Chạy lại các check cần thiết.
-- Phân tích vì sao vấn đề vượt qua gate ban đầu.
+- Identify the offending change or infrastructure issue.
+- Prioritize fixing or reverting the faulty change scope.
+- Avoid piling on more unverified changes.
+- Rerun necessary checks.
+- Analyze why the issue slipped past the initial gate.
 
-Mục tiêu là khôi phục **khả năng tích hợp đáng tin**, không phải tìm người chịu phạt vì một lần test đỏ.
+The goal is restoring **reliable integration capability**, not finding someone to blame for a red test.
 
-## 15. CI khác Continuous Delivery và Continuous Deployment
+## 15. CI Differs from Continuous Delivery and Continuous Deployment
 
-| Khái niệm | Trọng tâm | Ví dụ |
+| Concept | Focus | Example |
 | --- | --- | --- |
-| **Continuous Integration** | Thay đổi nhỏ được tích hợp và kiểm chứng thường xuyên | PR hoặc commit kích hoạt build/test |
-| **Continuous Delivery** | Giữ artifact ở trạng thái có thể phát hành theo chính sách | Artifact đã kiểm chứng, có quy trình phê duyệt phát hành |
-| **Continuous Deployment** | Thay đổi đạt điều kiện được tự động triển khai tới production | Deploy và kiểm tra sau triển khai không cần nút bấm phát hành thủ công |
+| **Continuous Integration** | Small changes integrated and verified frequently | PR or commit triggers build/test |
+| **Continuous Delivery** | Keeping artifacts releasable per policy | Verified artifact with release-approval process |
+| **Continuous Deployment** | Qualified changes automatically deployed to production | Deployment and post-deploy checks without manual release trigger |
 
-**CI không tự động đồng nghĩa deploy**; Continuous Delivery không có nghĩa bỏ điều kiện bảo mật/vận hành.
+**CI does not automatically equal deploy**; Continuous Delivery does not mean dropping security/operational conditions.
 
-### 15.1. Artifact cần truy vết về đúng commit
+### 15.1. Artifacts Must Trace to Exact Commits
 
-Giả sử pipeline đã kiểm chứng artifact cho commit A. Nếu sau đó có commit B, **kết quả kiểm chứng của A không tự áp dụng cho B**. Khi phát hành, nhóm cần biết:
+Suppose the pipeline verified an artifact for commit A. If commit B follows, **verification results from A do not automatically apply to B**. When releasing, the team must know:
 
-- Mã nguồn và phiên bản dependency nào đã tạo artifact?
-- Check nào được chạy trên mã hoặc artifact tương ứng?
-- Có thay đổi cấu hình nào khi triển khai?
-- Có cách xác minh tính toàn vẹn artifact và quay lại phiên bản trước không?
+- Which source commit and dependency versions produced the artifact?
+- Which checks ran against that code or artifact?
+- Did any configuration change during deployment?
+- Can artifact integrity be verified and rolled back to a prior version?
 
-Nguyên tắc thực dụng là **không vô tình deploy một bản khác với bản đã được kiểm chứng**, đồng thời chấp nhận những bước đóng gói theo môi trường cần thiết nếu có kiểm soát rõ.
+A pragmatic rule is **never accidentally deploy a different build from what was verified**, while allowing controlled environment-specific packaging steps when properly governed.
 
-## 16. Tự động hóa hỗ trợ Definition of Done
+## 16. Automation Supports the Definition of Done
 
-Trong Scrum, **Definition of Done (DoD)** mô tả trạng thái chất lượng mà Increment phải đáp ứng. Tự động hóa tạo ra bằng chứng cho nhiều điều kiện; Developers và Scrum Team vẫn phải xem xét những phần cần phán đoán hoặc kiểm chứng bổ sung.
+In Scrum, the **Definition of Done (DoD)** describes the quality state an Increment must satisfy. Automation supplies evidence for many conditions; Developers and the Scrum Team must still address areas requiring human judgment or extra verification.
 
-| Điều kiện hoàn tất | Bằng chứng tự động | Bổ sung có thể cần |
+| Completion Condition | Automated Evidence | Possible Supplement Needed |
 | --- | --- | --- |
-| Biên dịch/đóng gói | Build thành công | Xác minh artifact được phát hành |
-| Logic nghiệp vụ đúng | Unit/component tests | Làm rõ yêu cầu với Product Owner |
-| Giao tiếp dữ liệu đúng | Integration/contract tests | Review thiết kế, kiểm thử di trú |
-| Phân quyền và bảo mật | Security test/SAST phù hợp | Đánh giá chuyên môn, threat modeling |
-| Chất lượng mã | Format/lint/static analysis | Code review kiến trúc |
-| Vận hành phù hợp | Smoke test, health checks | Diễn tập khôi phục, kiểm tra quy trình |
-| Trải nghiệm có ích | Một số test giao diện | Thử với người dùng và accessibility review |
+| Compilation/packaging | Build succeeds | Verify released artifact |
+| Accurate business logic | Unit/component tests | Clarify requirements with Product Owner |
+| Accurate data communication | Integration/contract tests | Design review, migration testing |
+| Permissions and security | Appropriate security tests/SAST | Expert evaluation, threat modeling |
+| Code quality | Format/lint/static analysis | Architectural code review |
+| Operational readiness | Smoke tests, health checks | Recovery drills, runbook verification |
+| Useful experience | Selected UI tests | User trials and accessibility reviews |
 
-**Pipeline xanh không tự làm một PBI thành Done** nếu có điều kiện DoD chưa được kiểm chứng. Ngược lại, test bị đỏ vì hạ tầng không rõ cần được xử lý bằng chính sách minh bạch; không được giả định mọi lỗi đều vô hại.
+**A green pipeline does not automatically mark a PBI Done** if unverified DoD conditions remain. Conversely, builds turning red due to unclear infra issues must follow transparent policies rather than assuming failures are harmless.
 
-## 17. Scrum, Kanban và XP tận dụng tự động hóa thế nào?
+## 17. How Do Scrum, Kanban, and XP Leverage Automation?
 
-| Cách tiếp cận | Tự động hóa mang lại giá trị gì? | Thực hành |
+| Approach | What Value Does Automation Bring? | Practice |
 | --- | --- | --- |
-| **Scrum** | Tạo Increment đạt DoD trong từng Sprint và có bằng chứng tại Sprint Review | Build/test liên tục, không dồn QA cuối Sprint |
-| **Kanban** | Giảm thời gian chờ kiểm chứng, minh bạch nơi công việc bị chặn | Theo dõi work item age và queue time của review/test |
-| **XP** | Hiện thực hóa Feedback, Simplicity, Courage qua TDD/CI/refactoring | Test nhỏ, tích hợp thường xuyên, sửa thiết kế có bảo vệ |
-| **Product Backlog** | Cung cấp thông tin rủi ro và độ khả thi cho ưu tiên | Spike API và kiểm thử sớm trước khi cam kết phạm vi lớn |
+| **Scrum** | Creates DoD-compliant Increments within each Sprint and supplies Sprint Review evidence | Continuous build/test, no end-of-Sprint QA pileup |
+| **Kanban** | Cuts verification wait times, highlights where work is blocked | Track work item age and review/test queue times |
+| **XP** | Realizes Feedback, Simplicity, and Courage via TDD/CI/refactoring | Small tests, frequent integration, protected design edits |
+| **Product Backlog** | Supplies risk and feasibility evidence for prioritization | API spikes and early tests before large scope commitments |
 
-### Daily Scrum và pipeline đỏ
+### Daily Scrum and Red Pipelines
 
-Thay vì chỉ hỏi từng người “hôm qua viết bao nhiêu code”, Developers có thể nhìn Sprint Goal và hỏi:
+Instead of asking everyone "how much code did you write yesterday?", Developers can inspect the Sprint Goal and ask:
 
-> “Có Increment nào đang bị chặn vì kiểm thử hoặc build? Hạng mục nào gần đạt DoD nhất? Chúng ta cần phối hợp thế nào hôm nay để hoàn tất thay vì bắt đầu thêm?”
+> "Is any Increment blocked by tests or builds? Which item is closest to DoD? How should we coordinate today to finish instead of starting more?"
 
-Đây là một cách dùng dữ liệu Kanban và CI để **kiểm tra, thích ứng trong Scrum**, không phải công thức bắt buộc cho Daily Scrum.
+This uses Kanban and CI data for **empiricism and adaptation in Scrum**, not as a mandatory script for Daily Scrum.
 
-## 18. Đo cả độ nhanh lẫn độ tin cậy của pipeline
+## 18. Measuring Both Pipeline Speed and Reliability
 
-| Chỉ số | Ý nghĩa | Điều cần tránh |
+| Metric | Meaning | What to Avoid |
 | --- | --- | --- |
-| **Thời gian pipeline** | Từ lúc job bắt đầu đến kết quả | Giảm bằng cách bỏ test quan trọng |
-| **Thời gian chờ runner** | Công việc chờ tài nguyên CI bao lâu | Nhầm chờ với thời gian test thực |
-| **Tỷ lệ lỗi theo nguyên nhân** | Lỗi code, test, dependency, hạ tầng | Chỉ báo phần trăm fail mà không phân loại |
-| **Tỷ lệ flaky** | Kết quả test thiếu ổn định | Ẩn fail khi retry thành công |
-| **Thời gian khôi phục build** | Từ lúc nhánh chung đỏ tới khi ổn | Đổ lỗi cá nhân thay cải thiện cơ chế |
-| **Work item age/cycle time** | Hạng mục bị chờ bao lâu trong luồng | Coi số thẻ hoàn tất là giá trị |
-| **Lỗi sau phát hành** | Lỗi lọt qua các check đã có | Bỏ qua loại lỗi nghiêm trọng chỉ vì số ít |
-| **Kết quả người dùng** | Increment có giải quyết nhu cầu thật? | Coi CI xanh là bằng chứng đã tạo giá trị |
+| **Pipeline duration** | Time from job start to result | Speeding up by dropping critical tests |
+| **Runner wait time** | How long work queues for CI resources | Confusing queue wait with actual test time |
+| **Failure rate by cause** | Code, test, dependency, infra failures | Reporting raw fail % without classification |
+| **Flaky rate** | Unstable test results | Hiding failures when retries pass |
+| **Build recovery time** | Time from red mainline to restored stability | Blaming individuals instead of fixing mechanisms |
+| **Work item age / cycle time** | How long items wait in flow | Treating closed card counts as value |
+| **Post-release defects** | Bugs escaping existing checks | Dismissing severe bugs because counts are small |
+| **User outcomes** | Did the Increment solve a real need? | Treating green CI as proof of value created |
 
-### 18.1. Ví dụ tối ưu sai mục tiêu
+### 18.1. Example of Optimizing the Wrong Target
 
-Pipeline từ 24 phút giảm còn 8 phút vì bỏ toàn bộ integration test. Nhóm báo thành công, nhưng lỗi giao dịch đăng ký trùng xuất hiện khi có nhiều học viên cùng đăng ký. Đây là **tối ưu một chỉ số và làm xấu mục tiêu sản phẩm**.
+A pipeline drops from 24 minutes to 8 minutes by removing all integration tests. The team celebrates, yet duplicate-enrollment transaction bugs surface under concurrent learner sign-ups. This is **optimizing one metric while harming the product goal**.
 
-Cách cải thiện tốt hơn có thể là:
+Better improvements include:
 
-1. Chạy check nhanh trước.
-2. Tách suite độc lập và chạy song song khi có cách ly.
-3. Giảm test trùng lặp đã được chứng minh.
-4. Cải thiện dependency cache/runner nhưng vẫn kiểm soát nguồn.
-5. Giữ các test rủi ro cao tại điểm quyết định phù hợp.
-6. Xem thời gian phản hồi cùng lỗi lọt, WIP và chất lượng Increment.
+1. Run fast checks first.
+2. Split independent suites and run in parallel with isolation.
+3. Trim proven-redundant tests.
+4. Improve dependency caches/runners while guarding source integrity.
+5. Keep high-risk tests at appropriate decision gates.
+6. Read feedback time alongside escaped defects, WIP, and Increment quality.
 
-## 19. Tình huống xuyên suốt: phát triển luồng đăng ký workshop
+## 19. End-to-End Scenario: Developing the Workshop Registration Flow
 
-Một Scrum Team có Sprint Goal: **“Học viên đủ điều kiện đăng ký được workshop còn chỗ và nhận trạng thái đáng tin.”**
+A Scrum Team has the Sprint Goal: **"Eligible learners can register for open workshops and receive reliable status."**
 
-Nhóm sử dụng Java/Gradle, quản lý PR và có bảng Kanban để quan sát công việc.
+The team uses Java/Gradle, manages PRs, and uses a Kanban board to visualize work.
 
-### 19.1. Hiện trạng
+### 19.1. Current State
 
-- Các Developers dùng phiên bản JDK khác nhau; build cục bộ và CI đôi khi khác.
-- Test unit nhiều nhưng đa số mock repository, không kiểm chứng giao dịch đồng thời.
-- PR lớn chờ review hai đến ba ngày.
-- Một test chập chờn nên thường được rerun tới khi xanh.
-- Kiểm thử end-to-end bị dồn cuối Sprint.
-- Story được chuyển sang Done dù vẫn còn lỗi phân quyền chưa kiểm tra.
+- Developers run different JDK versions; local and CI builds occasionally diverge.
+- Many unit tests exist, mostly mocking repositories without testing concurrent transactions.
+- Large PRs wait two to three days for review.
+- One flaky test is routinely rerun until green.
+- End-to-end testing piles up at Sprint end.
+- Stories move to Done even with unverified authorization bugs.
 
-### 19.2. Bước chẩn đoán
+### 19.2. Diagnosis Step
 
-| Dấu hiệu | Giả thuyết | Bằng chứng cần thu |
+| Symptom | Hypothesis | Evidence to Collect |
 | --- | --- | --- |
-| Build khác nhau | Toolchain hoặc dependency không đồng nhất | Phiên bản JDK, Gradle, plugin, môi trường |
-| Lỗi đồng thời lọt qua | Thiếu test đúng tầng | Kiểm thử giao dịch và ràng buộc trên DB thật |
-| PR chờ lâu | Quá nhiều WIP hoặc review thiếu năng lực | Queue time, work item age, kích thước PR |
-| Flaky bị bỏ qua | Hạ tầng/test hoặc sản phẩm thiếu ổn định | Lịch sử pass/fail, log, điều kiện tái hiện |
-| Done không phản ánh chất lượng | DoD chưa rõ hoặc gate chưa gắn đúng | Quy tắc hoàn tất và bằng chứng cho từng PBI |
+| Divergent builds | Inconsistent toolchain or dependencies | JDK, Gradle, plugin, and environment versions |
+| Concurrency bugs escape | Missing tests at right layer | Transaction and constraint tests on real DB |
+| Long PR waits | Excessive WIP or low review capacity | Queue time, work item age, PR size |
+| Flakiness ignored | Unstable infra/test or product | Pass/fail history, logs, reproduction conditions |
+| Done misrepresents quality | Unclear DoD or miswired gates | Completion rules and evidence per PBI |
 
-### 19.3. Thử nghiệm cải tiến trong hai Sprint
+### 19.3. Two-Sprint Improvement Experiment
 
-**Sprint thứ nhất:**
+**First Sprint:**
 
-1. Thống nhất JDK và wrapper; tạo cách build có thể tái lập.
-2. Chạy build và unit test trên PR.
-3. Viết integration test cho chỗ cuối và phân quyền với dữ liệu thử cách ly.
-4. Thống nhất gate bắt buộc trước merge.
-5. Không đưa PBI chưa đáp ứng DoD sang trạng thái Done.
-6. Đo queue time, WIP và lỗi có thể phát hiện sớm.
+1. Standardize JDK and wrapper; establish repeatable builds.
+2. Run build and unit tests on PRs.
+3. Add integration tests for last-seat contention and permissions with isolated test data.
+4. Agree on mandatory pre-merge gates.
+5. Stop moving PBIs failing DoD to Done.
+6. Measure queue time, WIP, and early-detected defects.
 
-**Sprint thứ hai:**
+**Second Sprint:**
 
-1. Sửa flaky test theo nguyên nhân.
-2. Bổ sung static/dependency/security checks hữu ích.
-3. Thử tối ưu cache hoặc runner theo chính sách tin cậy.
-4. Chia PR nhỏ hơn và review sớm.
-5. Quan sát lỗi sau phát hành, phản hồi người dùng và thời gian từ code tới Increment.
+1. Fix flaky tests at their root cause.
+2. Add useful static/dependency/security checks.
+3. Trial cache or runner optimizations under trust policies.
+4. Split PRs smaller and review early.
+5. Observe post-release bugs, user feedback, and time from code to Increment.
 
-### 19.4. Đánh giá minh họa
+### 19.4. Illustrative Evaluation
 
-| Chỉ báo | Trước | Sau | Cách hiểu |
+| Indicator | Before | After | How to Interpret |
 | --- | ---: | ---: | --- |
-| Kết quả CI cơ bản | 25 phút | 12 phút | Nhanh hơn nếu check vẫn đủ phù hợp |
-| Hạng mục chờ review/test | 6 | 3 | Có thể giảm điểm chờ; cần xem qua nhiều chu kỳ |
-| Test flaky lặp lại | 4 | 1 | Tín hiệu đáng tin hơn, vẫn còn việc phải sửa |
-| Lỗi đăng ký trùng lọt tới cuối Sprint | 3 | 0 trong mẫu quan sát | Đáng khích lệ, chưa chứng minh loại bỏ mọi lỗi |
-| Item đạt DoD | 3 | 5 | Có thể tốt hơn; cần xét độ lớn và chất lượng item |
+| Basic CI duration | 25 min | 12 min | Faster if checks remain sufficiently thorough |
+| Items waiting on review/test | 6 | 3 | May show reduced queues; observe across cycles |
+| Recurring flaky tests | 4 | 1 | More trustworthy signal, still work to finish |
+| Duplicate-enrollment bugs escaping to Sprint end | 3 | 0 in observed sample | Encouraging, not proof all bugs eliminated |
+| Items reaching DoD | 3 | 5 | Potentially better; consider item size and quality |
 
-**Tất cả con số là tình huống giả định để học phân tích**, không phải cam kết CI sẽ tạo mức cải thiện tương ứng ở mọi nhóm.
+**All numbers are hypothetical for analysis practice**, not guarantees CI produces matching gains in every team.
 
-## 20. Các tình huống khó và ranh giới quyết định
+## 20. Tough Scenarios and Decision Boundaries
 
-### 20.1. Check đỏ vì hạ tầng, trong khi PR là bản sửa lỗi khẩn
+### 20.1. Checks Red Due to Infra While PR Is an Urgent Bugfix
 
-Không nên tự động merge khi chưa có bằng chứng, nhưng cũng không nên chờ vô hạn. Nhóm cần xác định nguyên nhân, mức rủi ro, kiểm chứng thay thế và thẩm quyền ngoại lệ. **Mọi phần kiểm chứng bị bỏ qua phải được nêu rõ**, cùng kế hoạch bổ sung sau đó.
+Never auto-merge without evidence, yet do not wait indefinitely either. Identify root cause, risk level, compensating verification, and exception authority. **Any skipped check must be explicitly recorded**, with a follow-up completion plan.
 
-### 20.2. Secret đã được commit rồi xóa ở commit tiếp theo
+### 20.2. Secret Committed and Then Deleted in the Next Commit
 
-Xóa khỏi file hiện tại **không đảm bảo secret đã an toàn**: nó có thể còn trong lịch sử và đã bị sao chép. Theo quy trình bảo mật, nhóm cần **thu hồi/luân chuyển credential, đánh giá phạm vi ảnh hưởng** và xử lý lịch sử hoặc artifact nếu cần.
+Removing it from current files **does not make the secret safe**: it likely remains in history and may have been copied. Per security procedures, **revoke/rotate credentials, assess blast radius**, and clean history or artifacts if required.
 
-### 20.3. Scanner báo dependency có CVE nhưng chưa có bản vá
+### 20.3. Scanner Flags Dependency CVE with No Patch Available
 
-Phải phân tích đường khai thác, mức ảnh hưởng, biện pháp giảm thiểu, người chịu trách nhiệm và thời điểm xem lại. Không tắt scanner vô thời hạn; cũng không dùng số CVE thô làm quyết định máy móc thiếu bối cảnh.
+Analyze exploitability, impact, mitigations, owner, and review date. Do not disable the scanner permanently; nor make mechanical decisions from raw CVE scores without context.
 
-### 20.4. Bộ test nặng khiến PR luôn chờ hàng giờ
+### 20.4. Heavy Test Suite Causes Hours-Long PR Waits
 
-Có thể phân tầng check, cải thiện cách ly/parallelism, chạy theo lịch hoặc trước release những bài test phù hợp; **không bỏ test cần thiết để kiểm chứng rủi ro lớn**. Nếu phần bắt buộc không thể đáp ứng, nhóm phải nói rõ giới hạn thay vì giả vờ Done.
+Tier checks, improve isolation/parallelism, and schedule or run pre-release checks suitably; **do not drop tests protecting major risks**. If mandatory standards cannot be met, state limitations openly instead of pretending Done.
 
-### 20.5. Tool mới tạo quá nhiều cảnh báo di sản
+### 20.5. New Tool Floods Legacy Warnings
 
-Ưu tiên lỗ hổng rủi ro cao hoặc mã mới, lập backlog xử lý phần cũ và thống nhất ngoại lệ. Đừng bật chặn mọi thứ rồi vô hiệu hóa cả công cụ vì không ai xử lý nổi.
+Prioritize high-risk vulnerabilities or new code, create a backlog for legacy debt, and align on exceptions. Never enable blocking on everything only to disable the whole tool because nobody can clear the backlog.
 
-## 21. Lộ trình áp dụng từng bước
+## 21. Step-by-Step Adoption Roadmap
 
-### Bước 1 — Định nghĩa hành vi và rủi ro cốt lõi
+### Step 1 — Define Core Behavior and Risks
 
-Chọn một lát cắt thực sự có giá trị. Ví dụ “không đăng ký vượt sức chứa”, với điều kiện chấp nhận và chất lượng rõ.
+Pick one truly valuable slice—e.g., "prevent over-capacity enrollment"—with clear acceptance and quality criteria.
 
-### Bước 2 — Chuẩn hóa build
+### Step 2 — Standardize the Build
 
-Dùng wrapper, phiên bản công cụ và dependency có chính sách. Có một lệnh build sạch dễ chạy trên máy mới.
+Use wrappers, governed tool versions, and dependency policies. Provide one clean build command easy to run on a fresh machine.
 
-### Bước 3 — Tự động hóa check nhanh
+### Step 3 — Automate Fast Checks
 
-Biên dịch, unit test và lint/format phù hợp; kết quả có log rõ, người chịu trách nhiệm khi đỏ.
+Compile, unit tests, and appropriate lint/format; results feature clear logs and owners when red.
 
-### Bước 4 — Gắn kiểm chứng với pull request
+### Step 4 — Bind Verification to Pull Requests
 
-Mỗi thay đổi được kiểm tra trên đúng commit, có chính sách merge và quyền workflow phù hợp.
+Every change checks on the exact commit, with clear merge policy and workflow permissions.
 
-### Bước 5 — Bổ sung test theo rủi ro
+### Step 5 — Add Risk-Based Tests
 
-Với dữ liệu, phân quyền và API, xây integration/security test ở tầng cần thiết, cùng fixture độc lập.
+For data, permissions, and APIs, build integration/security tests at required layers using independent fixtures.
 
-### Bước 6 — Thêm quality/security checks
+### Step 6 — Add Quality/Security Checks
 
-Chọn tool tạo thông tin có ích, xác định cách phân loại kết quả và quy tắc ngoại lệ.
+Pick tools producing actionable signals, define triage rules and exception policies.
 
-### Bước 7 — Đo độ trễ phản hồi
+### Step 7 — Measure Feedback Latency
 
-Xem pipeline time, runner queue, flaky, review wait, lỗi lọt và sự ổn định của Increment.
+Track pipeline duration, runner queues, flakiness, review waits, escaped bugs, and Increment stability.
 
-### Bước 8 — Cải tiến theo thực nghiệm
+### Step 8 — Improve Empirically
 
-Thử thay đổi nhỏ, xem kết quả trước/sau với cùng cách đo, điều chỉnh DoD và rule khi rủi ro thay đổi.
+Try small changes, compare before/after under consistent measurement, and adjust DoD and rules as risks evolve.
 
 ~~~mermaid
 flowchart TD
-    A["Chọn rủi ro và hành vi quan trọng"] --> B["Thiết kế test/check"]
-    B --> C["Tự động chạy trong luồng tích hợp"]
-    C --> D["Phân tích tín hiệu và sai lệch"]
-    D --> E["Sửa mã, test, môi trường hoặc chính sách"]
-    E --> F["Kiểm chứng Increment và phản hồi người dùng"]
-    F --> G["Xem lại chất lượng và thời gian phản hồi"]
+    A["Select key risks and behaviors"] --> B["Design tests/checks"]
+    B --> C["Automate inside integration flow"]
+    C --> D["Analyze signals and deviations"]
+    D --> E["Fix code, tests, environment, or policy"]
+    E --> F["Verify Increment and user feedback"]
+    F --> G["Review quality and feedback latency"]
     G --> A
 ~~~
 
-## 22. Checklist thiết kế pipeline
+## 22. Pipeline Design Checklist
 
-Đây là **mẫu học tập** chứ không phải artifact bắt buộc của Scrum, Kanban hay XP.
+This is a **learning template**, not a mandatory artifact of Scrum, Kanban, or XP.
 
 ~~~text
-MUC TIEU CUA PIPELINE:
-HANH VI / RUI RO SAN PHAM CAN BAO VE:
-LOAI COMMIT / PR / BRANCH DUOC KIEM TRA:
+PIPELINE GOAL:
+PRODUCT BEHAVIORS / RISKS TO PROTECT:
+COMMIT / PR / BRANCH TYPES CHECKED:
 
 BUILD:
-[ ] Toolchain va dependency duoc quan ly
-[ ] Build co the tai lap, artifact truy vet commit
-[ ] Secrets tach khoi ma nguon va log
+[ ] Toolchain and dependencies governed
+[ ] Repeatable build, artifacts traced to commits
+[ ] Secrets kept out of source and logs
 
 TEST:
-[ ] Unit tests cho logic quan trong
-[ ] Integration/contract tests cho dependency thuc
-[ ] Test du lieu, phan quyen va loi quan trong
-[ ] Ke hoach end-to-end/performance theo rui ro
-[ ] Test failure co bao cao de dieu tra
-[ ] Flaky test co owner va thoi han xu ly
+[ ] Unit tests for critical logic
+[ ] Integration/contract tests for real dependencies
+[ ] Data, authorization, and critical error tests
+[ ] Risk-based end-to-end/performance plans
+[ ] Test failures emit actionable diagnostic reports
+[ ] Flaky tests have owners and remediation deadlines
 
 QUALITY/SECURITY:
-[ ] Formatter/lint va static checks phu hop
-[ ] Dependency/security checks theo rui ro
-[ ] Coverage khong duoc coi la chung nhan chat luong
-[ ] Canh bao va ngoai le co ly do/nguoi chiu trach nhiem
-[ ] CI co quyen toi thieu, khong lo secret
+[ ] Appropriate formatter/lint and static checks
+[ ] Risk-based dependency/security checks
+[ ] Coverage not treated as quality certification
+[ ] Warnings and exceptions have rationale/owners
+[ ] CI uses least privilege, no secret leaks
 
 GATE/RELEASE:
-[ ] Check bat buoc gan dung commit
-[ ] Co quy tac khi build do va can phe duyet ngoai le
-[ ] Artifact phat hanh tuong ung ban da kiem chung
-[ ] Co kiem soat deploy, theo doi va khoi phuc khi can
-[ ] Done khong chi dua tren bieu tuong xanh
+[ ] Mandatory checks bound to exact commit
+[ ] Rules exist for red builds and exception approvals
+[ ] Released artifact matches verified build
+[ ] Controlled deployment, monitoring, and recovery readiness
+[ ] Done not judged solely by green icon
 
-CAI TIEN:
-- Diem cho lon nhat:
-- Rui ro chua co test:
-- Loi sau phat hanh:
-- Gia thuyet cai tien tiep theo:
-- Thoi diem xem lai:
+IMPROVEMENT:
+- Largest wait point:
+- Untested risk:
+- Post-release defect:
+- Next improvement hypothesis:
+- Next review date:
 ~~~
 
-Không cần bắt mọi thành viên ký mọi dòng cho từng PR nhỏ. Hãy **tự động hóa phần lặp lại và chọn kiểm soát tương xứng rủi ro**.
+Do not force every team member to sign off every line on every tiny PR. **Automate repetitive checks and choose controls proportional to risk**.
 
-## 23. Bài tập tình huống: cải thiện CI trước ngày ra mắt
+## 23. Case Study Exercise: Improving CI Before Launch
 
-Nhóm có ba tuần để giao tính năng workshop. Dữ liệu minh họa:
+A team has three weeks to deliver a workshop feature. Illustrative data:
 
-| Hiện tượng | Tình trạng |
+| Observation | Status |
 | --- | --- |
-| Thời gian CI | 28 phút; 14 phút chờ runner và tải dependency |
-| Unit tests | 140 test, phần lớn mock repository |
-| Integration tests | Chưa chạy tự động; cần mở database thủ công |
-| Security | Phát hiện một secret hard-code trong file cấu hình thử nghiệm |
-| Code quality | Formatter và analyzer chạy không nhất quán |
-| Test flaky | 3 test thường pass sau retry |
-| Review | PR lớn, chờ 2–3 ngày |
-| Sản phẩm | Lỗi tranh chỗ cuối mới được phát hiện trong kiểm thử muộn |
+| CI duration | 28 minutes; 14 minutes waiting on runners and downloading dependencies |
+| Unit tests | 140 tests, mostly mocking repositories |
+| Integration tests | Not automated; require starting database manually |
+| Security | One hardcoded secret found in a test config file |
+| Code quality | Formatter and analyzer run inconsistently |
+| Flaky tests | 3 tests usually pass after retry |
+| Review | Large PRs, waiting 2–3 days |
+| Product | Last-seat contention bug only surfaced during late testing |
 
-**Ràng buộc:** Không được bỏ kiểm soát phân quyền hoặc tính đúng đắn chỗ. Ngân sách runner có giới hạn.
+**Constraints:** Cannot waive authorization controls or seat accuracy. Runner budget is limited.
 
-### Câu hỏi
+### Questions
 
-1. Phần nào cho thấy **pipeline chậm**, phần nào cho thấy **pipeline thiếu bằng chứng quan trọng**?
-2. Vì sao 140 unit tests và build xanh chưa chứng minh giao dịch đồng thời an toàn?
-3. Đề xuất ba ưu tiên đầu cho Sprint tiếp theo và giải thích thứ tự.
-4. Vì sao xóa secret khỏi file hiện tại chưa xử lý xong sự cố?
-5. Cần tạo môi trường database test thế nào để các test có thể lặp lại và không ảnh hưởng nhau?
-6. Có thể giảm thời gian chờ dependency/runner mà không bỏ kiểm soát nguồn bằng cách nào?
-7. Khi một test phân quyền flaky, có được xóa nó để kịp phát hành không?
-8. Gate nào nên dùng cho PR và gate nào cần thêm trước phát hành?
-9. PR chờ review liên quan thế nào tới WIP, work item age và cycle time?
-10. Nếu thời gian CI giảm nhưng số lỗi sản phẩm tăng, nhóm nên kiểm tra điều gì?
-11. Sprint Goal và Definition of Done giúp ưu tiên tự động hóa ra sao?
-12. Đề xuất ba chỉ báo để đánh giá cải tiến sau hai Sprint.
+1. Which items show a **slow pipeline**, and which show **missing critical evidence**?
+2. Why did 140 passing unit tests and a green build not prove safe concurrent transactions?
+3. Propose the top three priorities for the next Sprint and justify their order.
+4. Why does deleting the secret from current files not finish resolving the incident?
+5. How must the test database environment be set up so tests stay repeatable and isolated?
+6. How can dependency/runner wait time be reduced without dropping source verification?
+7. If an authorization test is flaky, may it be deleted to meet the release date?
+8. Which gates belong on PRs, and which belong pre-release?
+9. How do PRs waiting for review relate to WIP, work item age, and cycle time?
+10. If CI duration drops yet product bugs climb, what should the team examine?
+11. How do Sprint Goal and Definition of Done help prioritize automation?
+12. Propose three indicators to evaluate improvement after two Sprints.
 
-### Gợi ý hướng giải
+### Suggested Solution Direction
 
-**Thứ nhất, bảo vệ rủi ro người dùng:** Thu hồi hoặc luân chuyển secret theo quy trình, phân tích phạm vi ảnh hưởng, bổ sung integration test cho giao dịch giữ chỗ và phân quyền. **Thứ hai, tạo vòng CI đáng tin:** Chuẩn hóa toolchain, môi trường database thử và check bắt buộc; xử lý flaky theo nguyên nhân. **Thứ ba, giảm thời gian phản hồi:** Cache có kiểm soát, runner hợp lý, PR nhỏ, review sớm và test song song khi cách ly được.
+**First, protect user risks:** Revoke or rotate the secret per procedure, assess blast radius, and add integration tests for seat-booking transactions and permissions. **Second, build a reliable CI loop:** Standardize toolchain, test DB environment, and mandatory checks; fix flakiness at root causes. **Third, cut feedback latency:** Controlled caching, sensible runners, smaller PRs, early reviews, and parallel isolated tests.
 
-Gate của PR cần build, test quan trọng, check chất lượng và review phù hợp; trước phát hành có thể thêm kiểm thử rộng hơn, kiểm soát vận hành và xác nhận rủi ro còn mở. **Không dùng một lần retry xanh để xóa nghĩa vụ kiểm chứng lỗi dữ liệu hoặc bảo mật**.
+PR gates need builds, critical tests, quality checks, and proper reviews; pre-release can add broader testing, operational controls, and open-risk sign-off. **Never use one green retry to erase the obligation to verify data or security bugs**.
 
-## 24. Các sai lầm thường gặp
+## 24. Common Mistakes
 
-| Sai lầm | Rủi ro | Cách xử lý |
+| Mistake | Risk | Handling |
 | --- | --- | --- |
-| “Build xanh là nghiệp vụ đúng” | Thiếu test hành vi hoặc dữ liệu | Kiểm tra tập check và DoD |
-| “Coverage cao là đủ an toàn” | Không đo chất lượng assert và rủi ro chưa kiểm | Kết hợp test theo rủi ro |
-| “Mọi test phải chạy trên mọi commit” | Phản hồi quá chậm, chi phí lớn | Phân tầng kiểm chứng đúng điểm |
-| “Test chậm thì bỏ” | Lỗi lọt qua gate | Tối ưu hoặc chạy ở mốc phù hợp |
-| “Flaky retry tới xanh” | Che lỗi thật | Phân loại và sửa nguyên nhân |
-| “Có workflow YAML là có CI tốt” | Tích hợp vẫn dồn lô lớn | Thay đổi nhỏ và phản ứng với fail |
-| “CI thay thế review” | Thiếu phân tích thiết kế/giá trị | Kết hợp máy và người |
-| “Static warning chắc chắn là bug” | Xử lý false positive sai | Triaging có bằng chứng |
-| “SAST tìm được mọi lỗ hổng” | Bỏ sót runtime và nghiệp vụ | Nhiều lớp kiểm soát |
-| “Check của commit A bảo đảm commit B” | Phát hành mã chưa được kiểm | Truy vết check/artifact |
-| “PR test cần secret production” | Lộ thông tin nhạy cảm | Quyền tối thiểu, cách ly |
-| “Tăng tốc bằng bỏ security scan” | Gia tăng rủi ro supply chain | Tối ưu nhưng giữ bảo vệ |
-| “Kiểm thử chỉ thuộc QA” | Dồn kiểm chứng cuối Sprint | Developers cùng tạo Increment đạt DoD |
-| “Build đỏ có thể để sang Sprint sau” | Nhánh chung không tin cậy | Ưu tiên khôi phục và học |
-| “Mọi warning cũ phải chặn từ hôm nay” | Gate không khả thi | Lộ trình new code và rủi ro cao |
-| “CI/CD miễn trừ phê duyệt production” | Bỏ nghĩa vụ vận hành/pháp lý | Quyền quyết định rõ |
-| “Càng nhiều tool càng Agile” | Hệ thống rườm rà, không có owner | Chọn tool theo giá trị |
-| “Pipeline nhanh hơn luôn tốt” | Có thể bỏ kiểm chứng thiết yếu | Đo cùng chất lượng và outcome |
+| "Green build means business logic is right" | Missing behavior or data tests | Inspect check coverage and DoD |
+| "High coverage is safe enough" | Ignores assertion quality and untested risks | Combine tests by risk |
+| "Every test must run on every commit" | Feedback too slow, high cost | Tier checks at right milestones |
+| "Slow test? Drop it" | Bugs slip past gates | Optimize or run at suitable points |
+| "Retry flaky until green" | Hides real bugs | Triage and fix root causes |
+| "Having workflow YAML means good CI" | Still batching large merges | Small changes and fail response |
+| "CI replaces reviews" | Lacks design/value critique | Combine automation and people |
+| "Static warning is always a bug" | Mishandling false positives | Evidence-based triage |
+| "SAST finds every vulnerability" | Misses runtime and business flaws | Multi-layered controls |
+| "Checks on commit A cover commit B" | Releasing unverified code | Trace checks/artifacts |
+| "PR tests need production secrets" | Exposes sensitive data | Least privilege, isolation |
+| "Speed up by dropping security scans" | Raises supply-chain risk | Optimize while retaining protection |
+| "Testing belongs only to QA" | End-of-Sprint verification pileup | Developers jointly build DoD-compliant Increments |
+| "Red build can wait until next Sprint" | Shared branch becomes untrustworthy | Prioritize recovery and learning |
+| "Every legacy warning must block today" | Unworkable gate | New-code and high-risk roadmap |
+| "CI/CD exempts production approvals" | Drops ops/legal duties | Clear decision authorities |
+| "More tools equals more Agile" | Bloated, ownerless system | Pick tools by value |
+| "Faster pipeline is always better" | May drop essential checks | Measure alongside quality and outcomes |
 
-## 25. Ghi nhớ và tự kiểm tra
+## 25. Takeaways and Self-Check
 
-**Tự động hóa xây dựng, kiểm thử và kiểm tra chất lượng biến phản hồi kỹ thuật thành một phần thường xuyên của phát triển Agile.** Build lặp lại được giúp nhóm tích hợp; kiểm thử nhiều tầng giúp phát hiện sai lệch hành vi; static/security checks tìm thêm rủi ro; quality gate bảo vệ các quyết định merge và phát hành. **Không một biểu tượng xanh nào thay thế được hiểu biết nghiệp vụ, review chuyên môn, chất lượng Increment và phản hồi người dùng.**
+**Automating builds, tests, and quality checks turns technical feedback into a regular part of Agile development.** Repeatable builds help teams integrate; multi-layer tests catch behavioral deviations; static/security checks uncover added risks; quality gates protect merge and release decisions. **No green icon replaces business understanding, expert review, Increment quality, and user feedback.**
 
-Tự kiểm tra:
+Self-check:
 
-1. Build automation khác test automation và CI như thế nào?
-2. Vì sao phải kiểm soát công cụ, dependency và đầu vào để build đáng tin?
-3. Trong Gradle, task build, check và test liên hệ nhau thế nào?
-4. Unit test, integration test và end-to-end test giải quyết những rủi ro khác nhau ra sao?
-5. Vì sao mock repository chưa chứng minh không đăng ký vượt sức chứa khi đồng thời?
-6. TDD Red – Green – Refactor giúp nhóm thay đổi mã an toàn hơn thế nào?
-7. Flaky test nguy hiểm ở điểm nào? Vì sao retry không phải cách sửa?
-8. Vì sao line coverage không được dùng như chứng chỉ chất lượng?
-9. Quality gate của PR khác điều kiện phát hành ở đâu?
-10. Secret trong commit đã xóa ở commit tiếp theo còn nguy hiểm gì?
-11. Làm sao xử lý CVE ở dependency khi chưa có bản vá?
-12. Vì sao CI cần quyền tối thiểu và tách khỏi workflow deploy?
-13. Artifact được kiểm chứng cần truy vết về commit thế nào?
-14. Pipeline xanh và Definition of Done khác nhau ra sao?
-15. Những chỉ số nào cho biết tự động hóa vừa nhanh hơn vừa đáng tin hơn?
-16. Scrum, Kanban và XP có thể sử dụng phản hồi tự động ra sao?
+1. How does build automation differ from test automation and CI?
+2. Why must tools, dependencies, and inputs be controlled for trustworthy builds?
+3. In Gradle, how do build, check, and test tasks relate?
+4. How do unit, integration, and end-to-end tests address different risks?
+5. Why does mocking repositories fail to prove concurrent registrations won't exceed capacity?
+6. How does TDD Red – Green – Refactor help teams modify code more safely?
+7. What makes flaky tests dangerous? Why is retrying not a fix?
+8. Why should line coverage never serve as a quality certificate?
+9. How do PR quality gates differ from release conditions?
+10. What risks remain when a secret in a commit is deleted in the next commit?
+11. How do you handle a dependency CVE when no patch exists yet?
+12. Why does CI need least privilege and separation from deployment workflows?
+13. How must verified artifacts trace back to commits?
+14. How do green pipelines and Definition of Done differ?
+15. Which metrics indicate automation became both faster and more trustworthy?
+16. How can Scrum, Kanban, and XP leverage automated feedback?
 
-Trước khi thêm một tool hoặc bước kiểm chứng, hãy hỏi: **“Rủi ro nào cần được nhận biết sớm, tín hiệu có đủ tin để quyết định không, ai sẽ hành động khi nó thất bại và liệu cách làm này giúp nhóm giao Increment có giá trị nhanh hơn mà không đánh đổi chất lượng?”** Trả lời được những câu hỏi ấy giúp tự động hóa trở thành thực hành kỹ thuật phục vụ **phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục** trong Agile.
+Before adding a tool or verification step, ask: **"Which risk needs early visibility, is the signal trustworthy enough to act on, who responds when it fails, and does this help the team deliver valuable Increments faster without trading off quality?"** Answering those questions turns automation into an engineering practice serving **early feedback, incremental delivery, and continuous improvement** in Agile.

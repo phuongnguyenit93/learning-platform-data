@@ -1,36 +1,36 @@
-# Mô hình miền dữ liệu và trạng thái hợp lệ
+# Domain Modeling and Valid States
 
-Một chương trình có thể vượt qua kiểm tra kiểu của Java nhưng vẫn giữ những đối tượng vô nghĩa đối với nghiệp vụ: đơn hàng đã giao nhưng chưa thanh toán, khoảng ngày có ngày kết thúc trước ngày bắt đầu, số lượng sản phẩm âm, hay yêu cầu đặt phòng được xác nhận mà không có mã xác nhận. Những đối tượng như vậy thường là nguồn gốc của lỗi xuất hiện muộn, ở một thành phần cách xa nơi dữ liệu được tạo.
+A program can pass Java's type checks and still hold objects that make no sense in the business domain: an order marked shipped yet unpaid, a date range whose end date precedes its start date, a negative product quantity, or a confirmed booking lacking a confirmation code. Such objects are often the source of bugs that surface late, in a component far removed from where the data was created.
 
-Trong chương **Tính đúng đắn** của **CODE_QUALITY_FUNDAMENTALS**, việc mô hình hóa miền dữ liệu giúp biến yêu cầu nghiệp vụ thành những điều kiện có thể kiểm tra và duy trì. Đây là một phần của mục tiêu chung: hiểu các thuộc tính quyết định mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi** đến mức nào. Khi kiểu dữ liệu và các phép chuyển trạng thái phản ánh đúng nghiệp vụ, mã đọc dễ hơn, lỗi bị phát hiện sớm hơn và thay đổi có chỗ để kiểm soát.
+In the **Correctness** chapter of **CODE_QUALITY_FUNDAMENTALS**, domain modeling helps turn business requirements into verifiable and maintainable constraints. This is part of the broader goal: understanding the properties that determine how **reliable, understandable, and easy to change** source code is. When data types and state transitions accurately reflect the domain, code becomes easier to read, bugs are caught earlier, and changes have clear points of control.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt một giá trị **hợp lệ về kiểu Java** với một giá trị **hợp lệ trong miền nghiệp vụ**.
-2. Nêu được các **bất biến** (*invariants*) và quy tắc **chuyển trạng thái** của một đối tượng.
-3. Sử dụng kiểu giá trị, constructor kiểm tra điều kiện và kiểu biểu diễn trạng thái để hạn chế trạng thái không hợp lệ.
-4. Phân biệt các ràng buộc kiểm tra được trong một đối tượng với các ràng buộc cần cơ sở dữ liệu hoặc giao dịch.
-5. Thiết kế các kiểm thử có khả năng chứng minh hành vi nghiệp vụ, nhất là tại ranh giới.
+1. Distinguish a value that is **valid in Java's type system** from one that is **valid in the business domain**.
+2. State an object's **invariants** and **state-transition** rules.
+3. Use value objects, validating constructors, and state-representing types to restrict invalid states.
+4. Distinguish constraints enforceable inside a single object from constraints requiring a database or transaction.
+5. Design tests capable of proving domain behavior, especially at boundaries.
 
-## 1. Miền dữ liệu là gì?
+## 1. What Is a Domain?
 
-**Miền dữ liệu** (*domain*) là tập hợp các khái niệm, quy tắc và mối quan hệ mà phần mềm phải xử lý trong một lĩnh vực cụ thể: đặt phòng, bán hàng, kho vận, kế toán hoặc quản lý lớp học.
+A **domain** is the set of concepts, rules, and relationships that software must handle in a specific area: room booking, retail, warehousing, accounting, or classroom management.
 
-Ví dụ, trong hệ thống đặt phòng, miền nghiệp vụ có các khái niệm như:
+For example, in a booking system, the business domain includes concepts such as:
 
-- **Kỳ lưu trú:** ngày nhận phòng và ngày trả phòng.
-- **Số khách:** số người sử dụng phòng, chịu giới hạn theo chính sách.
-- **Đặt phòng:** một yêu cầu gắn với kỳ lưu trú và số khách.
-- **Trạng thái đặt phòng:** bản nháp, đã xác nhận, đã hủy.
-- **Chuyển trạng thái:** xác nhận bản nháp hoặc hủy đặt phòng đã xác nhận, theo chính sách của ví dụ.
+- **Stay:** check-in date and check-out date.
+- **Guest count:** number of guests occupying the room, subject to policy limits.
+- **Booking:** a request associated with a stay and a guest count.
+- **Booking state:** draft, confirmed, cancelled.
+- **State transitions:** confirming a draft or cancelling a confirmed booking, per the example's policy.
 
-Mô hình miền dữ liệu (*domain model*) là cách chương trình biểu diễn những khái niệm và quy tắc đó bằng dữ liệu, kiểu, thao tác và ràng buộc. Mô hình có thể nằm trong các lớp Java, kiểu giá trị, dịch vụ miền và ràng buộc lưu trữ; không nhất thiết phải sử dụng một framework hay một kiến trúc phức tạp.
+A domain model is how the program represents those concepts and rules through data, types, operations, and constraints. The model may live in Java classes, value objects, domain services, and persistence constraints; it does not necessarily require a complex framework or architecture.
 
-### Đúng kiểu chưa chắc đúng nghiệp vụ
+### Type-Safe Does Not Mean Domain-Valid
 
-Xét một lớp dữ liệu đơn giản:
+Consider a simple data class:
 
 ```java
 record Booking(
@@ -43,7 +43,7 @@ record Booking(
 ) {}
 ```
 
-Giả sử đã import `java.time.LocalDate`. Các đối tượng sau đều có thể được tạo với constructor mặc định của record, dù trái với quy tắc nghiệp vụ thường gặp:
+Assume `java.time.LocalDate` is imported. Both objects below can be constructed with the record's default constructor, even though they violate common business rules:
 
 ```java
 new Booking("B-01", LocalDate.of(2026, 12, 10),
@@ -53,44 +53,44 @@ new Booking("B-02", LocalDate.of(2026, 12, 10),
         LocalDate.of(2026, 12, 12), 2, false, "CONF-999");
 ```
 
-Ở đối tượng thứ nhất, ngày trả phòng đứng trước ngày nhận phòng, số khách âm và đặt phòng được đánh dấu xác nhận nhưng không có mã xác nhận. Ở đối tượng thứ hai, cờ `confirmed` là `false` nhưng lại có mã xác nhận. Java vẫn chấp nhận vì `int`, `boolean`, `String` và `LocalDate` chỉ mô tả **kiểu kỹ thuật**, chưa chứa đầy đủ **ý nghĩa nghiệp vụ**.
+In the first object, the check-out date precedes the check-in date, the guest count is negative, and the booking is marked confirmed without a confirmation code. In the second object, `confirmed` is `false` yet a confirmation code is present. Java accepts both because `int`, `boolean`, `String`, and `LocalDate` only describe **technical types**, not full **domain semantics**.
 
-Một mô hình tốt cần trả lời thêm: **Có những trạng thái hợp lệ nào, điều kiện gì tạo ra chúng và thao tác nào được phép chuyển giữa các trạng thái đó?**
+A good model must also answer: **What valid states exist, what conditions produce them, and which operations are allowed to transition between them?**
 
-## 2. Xác định trạng thái hợp lệ bằng bất biến
+## 2. Defining Valid States with Invariants
 
-**Bất biến** (*invariant*) là một điều kiện phải đúng tại những thời điểm đối tượng hoặc hệ thống được coi là ở trạng thái hợp lệ. Với đối tượng bất biến (*immutable object*), điều kiện thường được bảo đảm lúc khởi tạo và duy trì vì các trường không thể bị thay đổi sau đó.
+An **invariant** is a condition that must hold whenever an object or system is considered to be in a valid state. For an immutable object, conditions are typically enforced at initialization and preserved thereafter because fields cannot be mutated.
 
-Trong ví dụ đặt phòng, ta thống nhất một số quy tắc **minh họa**:
+In the booking example, we agree on several **illustrative** rules:
 
-| Mã quy tắc | Bất biến hoặc điều kiện | Phạm vi kiểm chứng |
+| Rule ID | Invariant or Condition | Verification Scope |
 | --- | --- | --- |
-| I1 | Ngày trả phòng phải **sau** ngày nhận phòng. | Một kỳ lưu trú. |
-| I2 | Số khách phải trong khoảng **1 đến 8**, kể cả hai đầu. | Một giá trị số khách. |
-| I3 | Mã định danh đặt phòng phải có nội dung. | Một đặt phòng. |
-| I4 | Đặt phòng **đã xác nhận** phải có mã xác nhận khác rỗng. | Một trạng thái đã xác nhận. |
-| I5 | Đặt phòng **đã hủy** phải có lý do hủy khác rỗng. | Một trạng thái đã hủy. |
-| I6 | Hai đặt phòng đã xác nhận không được giữ cùng một phòng trong những khoảng thời gian chồng lấn. | Tập hợp đặt phòng, phòng và dữ liệu lưu trữ. |
+| I1 | Check-out date must be **after** check-in date. | A single stay. |
+| I2 | Guest count must be between **1 and 8**, inclusive. | A single guest-count value. |
+| I3 | Booking identifier must be non-blank. | A single booking. |
+| I4 | A **confirmed** booking must have a non-blank confirmation code. | A confirmed state. |
+| I5 | A **cancelled** booking must have a non-blank cancellation reason. | A cancelled state. |
+| I6 | Two confirmed bookings must not hold the same room for overlapping date ranges. | Collection of bookings, rooms, and persisted data. |
 
-I1–I5 có thể được bảo vệ khi tạo các đối tượng liên quan. I6 cần quan sát **nhiều đối tượng và trạng thái hệ thống**, nên không thể bảo đảm chỉ bằng constructor của một record.
+I1–I5 can be protected when creating the relevant objects. I6 requires observing **multiple objects and system state**, so it cannot be guaranteed solely by a single record's constructor.
 
-> Các giới hạn `1..8`, yêu cầu mã xác nhận và quy tắc hủy ở đây là hợp đồng được **giả định để học**. Hệ thống thực tế phải xác nhận chúng với người phụ trách nghiệp vụ, thay vì coi đó là quy tắc phổ quát của mọi khách sạn.
+> The `1..8` limit, confirmation code requirement, and cancellation rule here are **assumed contracts for learning**. Real systems must confirm these with business stakeholders rather than treating them as universal hotel rules.
 
-### Các nhóm ràng buộc thường gặp
+### Common Categories of Constraints
 
-| Nhóm | Ví dụ | Cách biểu diễn thường dùng |
+| Category | Example | Typical Representation |
 | --- | --- | --- |
-| Giá trị đơn lẻ | Số lượng dương, email không rỗng. | Kiểu giá trị (*value object*), kiểm tra trong constructor. |
-| Quan hệ giữa các trường | Ngày kết thúc sau ngày bắt đầu. | Constructor/factory kiểm tra đồng thời nhiều trường. |
-| Tổ hợp trường theo trạng thái | Đã xác nhận thì có mã xác nhận. | Các kiểu trạng thái riêng, hoặc ràng buộc có điều kiện. |
-| Vòng đời | Chỉ xác nhận bản nháp; không xác nhận lại bản đã hủy. | Phép chuyển trạng thái rõ ràng. |
-| Toàn hệ thống | Không bán vượt tồn kho, không đặt trùng phòng. | Giao dịch, kiểm soát đồng thời, ràng buộc lưu trữ. |
+| Single value | Positive quantity, non-empty email. | Value object, validated in constructor. |
+| Relationship between fields | End date after start date. | Constructor/factory validating multiple fields together. |
+| State-dependent field combinations | Confirmed requires a confirmation code. | Distinct state types, or conditional constraints. |
+| Lifecycle | Only confirm drafts; do not re-confirm cancelled bookings. | Explicit state-transition methods. |
+| System-wide | No overselling stock, no double-booking rooms. | Transactions, concurrency control, storage constraints. |
 
-Việc chia nhóm giúp đặt quy tắc vào đúng nơi. Kiểm tra ngày trong một kiểu `Stay` sẽ hữu ích cho mọi nơi tái sử dụng kỳ lưu trú. Kiểm tra một phòng còn trống lại cần thông tin từ kho dữ liệu và có thể thay đổi theo thời gian.
+Categorizing constraints helps place each rule in the right spot. Validating dates in a `Stay` type benefits every place that reuses a stay. Checking room availability requires data-store state and can change over time.
 
-## 3. Làm cho dữ liệu sai khó được tạo ra
+## 3. Making Invalid Data Hard to Represent
 
-Mỗi khi nhận một cặp `LocalDate` độc lập, lập trình viên có thể quên kiểm tra thứ tự ngày. Thay vì lặp điều kiện ở mọi hàm, ta tạo một kiểu đại diện cho **kỳ lưu trú hợp lệ**.
+Whenever a method accepts an independent pair of `LocalDate` values, developers can forget to check date order. Instead of repeating the check in every function, create a type representing a **valid stay**.
 
 ```java
 import java.time.LocalDate;
@@ -108,9 +108,9 @@ record Stay(LocalDate checkIn, LocalDate checkOut) {
 }
 ```
 
-Khi code bên ngoài nhận một `Stay` đã được khởi tạo thông qua constructor này, nó có thể dựa vào điều kiện `checkOut.isAfter(checkIn)` mà không cần kiểm tra lại trong từng phương thức.
+When external code receives a `Stay` constructed via this constructor, it can rely on `checkOut.isAfter(checkIn)` without re-checking it in every method.
 
-Tương tự, biểu diễn số khách bằng kiểu có ý nghĩa:
+Similarly, represent guest count with a meaningful type:
 
 ```java
 record GuestCount(int value) {
@@ -123,38 +123,38 @@ record GuestCount(int value) {
 }
 ```
 
-Điều này mạnh hơn một tham số `int` tên `guests`: trình biên dịch giúp phân biệt `GuestCount` với số tiền, số đêm hay số phòng, còn constructor kiểm tra **miền giá trị hợp lệ**. Tuy nhiên, kiểu dữ liệu không tự xác nhận chính sách 8 khách có còn đúng hay không; đó vẫn là trách nhiệm của yêu cầu nghiệp vụ.
+This is stronger than an `int` parameter named `guests`: the compiler distinguishes `GuestCount` from money, nights, or room counts, and the constructor enforces the **valid range**. However, the data type does not validate whether the 8-guest policy is still current; that remains the responsibility of the business requirements.
 
-### Value object và entity
+### Value Objects vs. Entities
 
-Đừng nhầm hai vai trò thường xuất hiện trong mô hình:
+Do not confuse two common roles in a model:
 
-- **Value object (đối tượng giá trị):** được hiểu qua giá trị, ví dụ `Stay(10/12, 12/12)` hoặc `GuestCount(2)`. Java `record` phù hợp cho nhiều kiểu giá trị bất biến.
-- **Entity (thực thể):** có danh tính tiếp diễn qua thời gian, ví dụ đặt phòng `B-123` vẫn là cùng một đặt phòng khi từ bản nháp chuyển sang đã xác nhận. Hai phiên bản dữ liệu của cùng định danh không nhất thiết là hai thực thể khác nhau.
+- **Value object:** defined by its value, such as `Stay(10/12, 12/12)` or `GuestCount(2)`. Java `record` works well for many immutable value types.
+- **Entity:** has continuous identity over time—for example, booking `B-123` remains the same booking when transitioning from draft to confirmed. Two data snapshots of the same identifier are not two different entities.
 
-Khi chọn `record` cho trạng thái của một entity, hãy nhớ **`equals` của record so sánh các thành phần**, chứ không mặc nhiên thể hiện quy tắc nhận diện entity theo ID. Mô hình cần phân biệt danh tính nghiệp vụ và tính bằng nhau của bản ghi dữ liệu.
+When choosing a `record` to represent an entity's state, remember that **a record's `equals` compares all components**, rather than automatically expressing entity identity by ID. The model must distinguish business identity from data-record equality.
 
-## 4. Biểu diễn trạng thái bằng các kiểu riêng
+## 4. Representing States with Distinct Types
 
-Mô hình ban đầu dùng `boolean confirmed` và `String confirmationCode`. Điều đó tạo ra nhiều tổ hợp có thể biểu diễn nhưng vô nghĩa. Chẳng hạn:
+The initial model used `boolean confirmed` and `String confirmationCode`. That allows several representable yet meaningless combinations. For example:
 
-| `confirmed` | `confirmationCode` | Ý nghĩa |
+| `confirmed` | `confirmationCode` | Meaning |
 | --- | --- | --- |
-| `false` | `null` | Bản nháp hợp lệ theo ví dụ. |
-| `true` | `"CONF-123"` | Đã xác nhận hợp lệ. |
-| `true` | `null` | Không hợp lệ: thiếu mã xác nhận. |
-| `false` | `"CONF-123"` | Không hợp lệ: trạng thái và dữ liệu mâu thuẫn. |
+| `false` | `null` | Valid draft per example. |
+| `true` | `"CONF-123"` | Valid confirmed booking. |
+| `true` | `null` | Invalid: missing confirmation code. |
+| `false` | `"CONF-123"` | Invalid: contradictory state and data. |
 
-Nếu thêm `cancelled` và `cancelReason`, số tổ hợp cờ/trường tiếp tục tăng. Có hai hướng phổ biến:
+Adding `cancelled` and `cancelReason` multiplies the flag/field combinations further. Two common approaches exist:
 
-1. Giữ một đối tượng với `enum Status` và kiểm tra **tất cả tổ hợp trường** theo status trong constructor và mỗi thao tác cập nhật.
-2. Dùng **kiểu dữ liệu riêng cho mỗi trạng thái** để mỗi biến thể chỉ chứa những trường có nghĩa đối với trạng thái đó.
+1. Keep a single object with an `enum Status` and validate **all field combinations** against status in the constructor and every update operation.
+2. Use **distinct data types per state** so each variant holds only fields meaningful for that state.
 
-Hướng thứ nhất vẫn hợp lý cho miền nhỏ, ít trường điều kiện. Khi trạng thái có bộ dữ liệu khác nhau, hướng thứ hai giúp người đọc thấy rõ quy tắc và hạn chế nhiều trạng thái vô nghĩa ngay ở cấu trúc chương trình.
+The first approach remains reasonable for small domains with few conditional fields. When states carry different datasets, the second approach makes rules immediately visible to readers and restricts many nonsensical states directly in program structure.
 
-### Một mô hình Java 17 có kiểm soát dữ liệu
+### A Java 17 Data-Guarded Model
 
-Ví dụ dưới đây dùng `record` và `sealed interface` của Java 17. Chính sách minh họa là: chỉ **bản nháp** được xác nhận và chỉ **đặt phòng đã xác nhận** được hủy. Mỗi biến thể chỉ lưu phần dữ liệu thực sự có ý nghĩa đối với nó.
+The example below uses Java 17 `record` and `sealed interface`. The illustrative policy is: only a **draft** can be confirmed, and only a **confirmed booking** can be cancelled. Each variant stores only data truly meaningful to it.
 
 ```java
 import java.time.LocalDate;
@@ -231,7 +231,7 @@ record Cancelled(
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 BookingDetails details = new BookingDetails(
@@ -242,22 +242,22 @@ BookingDetails details = new BookingDetails(
 
 Draft draft = new Draft(details);
 Confirmed confirmed = draft.confirm("CONF-123");
-Cancelled cancelled = confirmed.cancel("Khách đổi kế hoạch");
+Cancelled cancelled = confirmed.cancel("Guest changed plans");
 ```
 
-Các record trong ví dụ là **bất biến theo các thành phần được khai báo**; `Stay`, `GuestCount`, `BookingDetails` cũng là các kiểu bất biến, nên dữ liệu cấu thành không thể bị đổi qua phương thức setter. Nếu thành phần là một collection hoặc đối tượng có thể thay đổi, cần sao chép phòng vệ như `List.copyOf(...)` và kiểm tra phần tử để bảo vệ tính bất biến thực sự.
+The records in this example are **immutable with respect to their declared components**; `Stay`, `GuestCount`, and `BookingDetails` are also immutable types, so constituent data cannot be altered via setters. If a component is a collection or mutable object, defensive copying such as `List.copyOf(...)` and element validation are needed to protect true immutability.
 
-Với cách mô hình này:
+With this modeling approach:
 
-- `Draft` không mang một `confirmationCode` có thể gây mâu thuẫn.
-- `Confirmed` luôn có mã xác nhận khác rỗng khi được tạo qua constructor thông thường.
-- `Cancelled` luôn mang lý do hủy khác rỗng.
-- Phương thức `confirm` được công bố trên `Draft`, còn `cancel` được công bố trên `Confirmed`. Người dùng API nhìn thấy các phép chuyển trạng thái có chủ đích.
-- `sealed interface` giới hạn tập kiểu triển khai được phép, giúp người đọc và trình biên dịch biết những biến thể trạng thái có thể xuất hiện.
+- `Draft` cannot carry a conflicting `confirmationCode`.
+- `Confirmed` always has a non-blank confirmation code when constructed normally.
+- `Cancelled` always carries a non-blank cancellation reason.
+- `confirm` is exposed on `Draft`, while `cancel` is exposed on `Confirmed`. API callers see the intended state transitions.
+- `sealed interface` restricts the permitted implementing types, helping readers and the compiler know which state variants can appear.
 
-**Giới hạn cần hiểu đúng:** các constructor của `Confirmed` và `Cancelled` trong ví dụ vẫn có thể được gọi trực tiếp từ mã có quyền truy cập. Vì vậy, mô hình trên **bảo vệ cấu trúc dữ liệu của từng trạng thái**, nhưng **chưa bảo đảm mọi đối tượng đã đi qua đúng lịch sử chuyển trạng thái**. Nếu lịch sử và quyền chuyển trạng thái là quy tắc bắt buộc, hãy đóng gói cách tạo trạng thái trong một **aggregate** hoặc domain service, giới hạn quyền truy cập constructor/factory và kiểm tra quyền, phiên bản dữ liệu cùng lịch sử trong giao dịch lưu trữ.
+**Limitation to understand accurately:** the constructors of `Confirmed` and `Cancelled` in the example can still be called directly from code with access. Therefore, this model **protects the data structure of each state**, but **does not yet guarantee that every object passed through the proper transition history**. If transition history and authorization are mandatory rules, encapsulate state creation within an **aggregate** or domain service, restrict constructor/factory visibility, and verify permissions, data version, and history inside a persistence transaction.
 
-### Sơ đồ chuyển trạng thái minh họa
+### Illustrative State-Transition Diagram
 
 ```mermaid
 stateDiagram-v2
@@ -266,63 +266,63 @@ stateDiagram-v2
     Confirmed --> Cancelled: cancel(reason)
 ```
 
-Sơ đồ là **hợp đồng vòng đời**, không phải danh sách mọi chuyển trạng thái mà hệ thống thật chắc chắn phải có. Nếu nghiệp vụ cho phép hủy bản nháp, xác nhận lại hay hoàn tiền sau hủy, phải sửa sơ đồ, các kiểu/hành vi liên quan và kiểm thử cùng lúc.
+The diagram is a **lifecycle contract**, not an exhaustive list of transitions a real system must necessarily have. If the business allows cancelling a draft, re-confirming, or refunding after cancellation, the diagram, related types/behaviors, and tests must all be updated together.
 
-## 5. Ranh giới tạo đối tượng: kiểm tra ở đâu?
+## 5. Object Creation Boundaries: Where to Validate?
 
-Đầu vào từ JSON, form, message queue hoặc cơ sở dữ liệu là **dữ liệu thô**. Một quy trình xử lý có thể có các bước:
+Input from JSON, forms, message queues, or databases is **raw data**. A processing pipeline may include these steps:
 
 ```text
 JSON / Request DTO / Message
             |
             v
-Kiểm tra định dạng và chuyển kiểu
+Format validation and type conversion
             |
             v
-Tạo Stay, GuestCount, BookingDetails
-   (xác lập bất biến cục bộ)
+Create Stay, GuestCount, BookingDetails
+   (establish local invariants)
             |
             v
-Thực hiện thao tác miền: confirm, cancel
-   (kiểm tra quy tắc vòng đời)
+Execute domain operations: confirm, cancel
+   (check lifecycle rules)
             |
             v
-Giao dịch với kho dữ liệu và hệ thống ngoài
-   (kiểm tra ràng buộc liên đối tượng)
+Transaction with data store and external systems
+   (check cross-object constraints)
 ```
 
-Các lớp trách nhiệm có thể phối hợp:
+Responsibility layers can coordinate as follows:
 
-| Lớp / ranh giới | Nên chịu trách nhiệm |
+| Layer / Boundary | Should Be Responsible For |
 | --- | --- |
-| Adapter/DTO đầu vào | Đọc dữ liệu, kiểm tra định dạng, chuyển ngày/giờ, cung cấp thông báo lỗi phù hợp cho API. |
-| Constructor/factory miền | Ngăn tạo giá trị vô nghĩa: khoảng ngày đảo, số khách ngoài miền, trạng thái thiếu dữ liệu bắt buộc. |
-| Phương thức miền / application service | Quyết định thao tác nào được thực hiện với trạng thái hiện tại và quyền của người gọi. |
-| Repository/giao dịch/DB | Bảo vệ điều kiện cần dữ liệu hiện tại của nhiều đối tượng và cập nhật nguyên tử. |
+| Input Adapter / DTO | Parsing input, checking formats, converting dates/times, providing API-appropriate error messages. |
+| Domain Constructor / Factory | Preventing nonsensical values: inverted date ranges, out-of-bounds guest counts, states missing required data. |
+| Domain Method / Application Service | Deciding which operation is permitted given current state and caller permissions. |
+| Repository / Transaction / DB | Enforcing rules requiring current state across multiple objects and atomic updates. |
 
-Những lớp bảo vệ này có thể cố ý kiểm tra lặp một số điều, nhưng **nguồn định nghĩa quy tắc** nên rõ ràng. Chẳng hạn, một adapter kiểm tra lỗi ngày để trả thông điệp dễ hiểu, còn constructor `Stay` vẫn bảo vệ bất biến cho mọi nơi tạo `Stay`, kể cả khi dữ liệu không đi qua HTTP.
+These defensive layers may intentionally repeat certain checks, yet the **source of rule definition** should be clear. For instance, an adapter checks date errors to return user-friendly messages, while the `Stay` constructor still protects the invariant everywhere a `Stay` is created, even when data does not arrive over HTTP.
 
-Với `Objects.requireNonNull`, Java ném `NullPointerException`; với các điều kiện miền trong ví dụ, chương trình ném `IllegalArgumentException`. Hợp đồng API có thể ánh xạ cả hai thành lỗi đầu vào với mã và nội dung ổn định. Không nên để loại ngoại lệ nội bộ tự động trở thành định dạng giao tiếp công khai ngoài ý muốn.
+With `Objects.requireNonNull`, Java throws `NullPointerException`; for the domain conditions in the example, the program throws `IllegalArgumentException`. An API contract can map both into an input error with a stable code and message. Internal exception types should not accidentally leak as a public communication format.
 
-## 6. Trạng thái hợp lệ toàn hệ thống: bài toán đặt trùng phòng
+## 6. System-Wide Valid State: The Double-Booking Problem
 
-Giả sử hai yêu cầu cùng muốn đặt phòng **P-101** cho khoảng `[10/12, 12/12)`. Dấu ngoặc `[` và `)` biểu diễn khoảng **gồm ngày nhận phòng và không gồm ngày trả phòng**. Cách biểu diễn này cho phép một khách trả phòng ngày 12/12 và khách khác nhận phòng cùng ngày, nếu nghiệp vụ cho phép.
+Suppose two requests simultaneously try to book room **P-101** for the interval `[10/12, 12/12)`. The brackets `[` and `)` represent an interval **inclusive of check-in and exclusive of check-out**. This representation allows one guest to check out on 12/12 and another guest to check in on the same day, if business rules permit.
 
-Hai yêu cầu có thể cùng đọc “P-101 còn trống”, sau đó cùng xác nhận. Mỗi đối tượng `Confirmed` đều thỏa I1–I5, nhưng tổng thể vi phạm I6: **một phòng bị giữ bởi hai lượt lưu trú chồng lấn**.
+Both requests may read “P-101 is available,” and then both confirm. Each `Confirmed` object satisfies I1–I5, yet together they violate I6: **one room is held by two overlapping stays**.
 
-Hai khoảng `[aStart, aEnd)` và `[bStart, bEnd)` chồng lấn khi:
+Two intervals `[aStart, aEnd)` and `[bStart, bEnd)` overlap when:
 
 ```text
 aStart < bEnd  AND  bStart < aEnd
 ```
 
-Điều kiện này cần được đánh giá với các khoảng và phòng liên quan trong **cùng một cơ chế bảo vệ tính nhất quán**. Những lựa chọn triển khai có thể gồm khóa trong giao dịch, mức cô lập phù hợp, cơ chế phiên bản/đồng thời lạc quan với retry an toàn, hoặc ràng buộc không chồng lấn do cơ sở dữ liệu hỗ trợ. Chọn giải pháp theo loại cơ sở dữ liệu, mô hình lưu trữ và mức bảo đảm cần thiết.
+This condition must be evaluated against the relevant intervals and room within **a single consistency-preserving mechanism**. Implementation options include transactional locking, appropriate isolation levels, optimistic versioning/concurrency with safe retry, or database-enforced non-overlapping exclusion constraints. Choose the solution based on database engine, storage model, and required guarantees.
 
-Điểm cần nhớ: quy trình **đọc xem còn trống rồi ghi đặt phòng** nếu thiếu cơ chế bảo vệ đồng thời sẽ tạo điều kiện tranh chấp (*race condition*), dù các hàm kiểm tra thời gian đều đúng. Ngoài ra, nếu lệnh xác nhận cần gọi dịch vụ thanh toán hoặc gửi thông báo, cần hợp đồng riêng cho retry và chống xử lý trùng lặp.
+Key point: a **check availability then insert booking** flow without concurrency control creates a *race condition*, even when all date comparison functions are correct. Additionally, if confirming calls a payment service or sends notifications, separate contracts are needed for retries and deduplication.
 
-## 7. Kiểm thử theo bất biến và chuyển trạng thái
+## 7. Testing Against Invariants and State Transitions
 
-Kiểm thử nên lấy kỳ vọng từ những điều kiện đã được xác nhận trong mô hình. Ví dụ JUnit 5 dưới đây tập trung vào các tình huống **đúng ranh giới**, **sai ràng buộc** và **chuyển trạng thái**.
+Tests should derive expectations from the conditions confirmed in the model. The JUnit 5 example below focuses on **boundary**, **constraint-violation**, and **state-transition** scenarios.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -381,86 +381,86 @@ class BookingModelTest {
         assertThrows(IllegalArgumentException.class,
                 () -> confirmed.cancel(""));
 
-        Cancelled cancelled = confirmed.cancel("Khách đổi kế hoạch");
+        Cancelled cancelled = confirmed.cancel("Guest changed plans");
         assertEquals(details, cancelled.details());
     }
 }
 ```
 
-Các bài kiểm thử trên giúp kiểm tra I1–I5 và đường chuyển trạng thái thông thường. Riêng I6 **không thể được chứng minh chỉ bằng unit test các record**; cần kiểm thử tích hợp với lưu trữ, bao gồm hai yêu cầu đặt cùng phòng đồng thời.
+These tests verify I1–I5 and normal state transitions. I6 alone **cannot be proven solely with unit tests on records**; it requires integration tests with persistence, including two concurrent booking requests for the same room.
 
-### Ma trận giá trị biên
+### Boundary Value Matrix
 
-| Quy tắc | Hợp lệ | Không hợp lệ |
+| Rule | Valid | Invalid |
 | --- | --- | --- |
-| Kỳ lưu trú | 10/12 → 11/12 | 10/12 → 10/12; 12/12 → 10/12 |
-| Số khách `1..8` | 1 và 8 | 0 và 9 |
-| Mã đặt phòng | `"B-123"` | `null`, `""`, `"  "` |
-| Xác nhận | `Draft.confirm("C-123")` | `Draft.confirm("  ")` |
-| Hủy | `Confirmed.cancel("Đổi kế hoạch")` | `Confirmed.cancel("")` |
-| Giữ phòng | Hai kỳ liền kề, không giao nhau | Hai kỳ chồng lấn trên cùng phòng |
+| Stay | 10/12 → 11/12 | 10/12 → 10/12; 12/12 → 10/12 |
+| Guest count `1..8` | 1 and 8 | 0 and 9 |
+| Booking ID | `"B-123"` | `null`, `""`, `"  "` |
+| Confirmation | `Draft.confirm("C-123")` | `Draft.confirm("  ")` |
+| Cancellation | `Confirmed.cancel("Changed plans")` | `Confirmed.cancel("")` |
+| Room hold | Two adjacent, non-overlapping stays | Two overlapping stays on the same room |
 
-Với bất biến áp dụng cho nhiều giá trị, có thể bổ sung **property-based testing**. Ví dụ, với mọi cặp ngày `start`, `end` mà `end.isAfter(start)`, tạo `Stay(start, end)` phải thành công; với mọi cặp còn lại, constructor phải từ chối. Kiểm thử dựa trên tính chất tăng độ rộng dữ liệu thử nhưng vẫn phụ thuộc vào việc đặc tả đúng bất biến.
+For invariants spanning many values, **property-based testing** can be added. For instance, for every date pair `start`, `end` where `end.isAfter(start)`, creating `Stay(start, end)` must succeed; for all other pairs, the constructor must reject. Property-based testing broadens test data coverage, though it still depends on specifying the invariant accurately.
 
-## 8. Các sai lầm thiết kế thường gặp
+## 8. Common Design Pitfalls
 
-### Chỉ dùng kiểu nguyên thủy cho mọi ý nghĩa
+### Using Primitives for Every Meaning
 
-Các tham số `int count`, `int guests`, `int days` có thể bị truyền nhầm lẫn mà trình biên dịch vẫn chấp nhận. Một kiểu như `GuestCount` làm rõ ý nghĩa và gom quy tắc kiểm tra. Không cần tạo kiểu riêng cho mọi biến; chỉ làm khi miền dữ liệu có ý nghĩa và bất biến đáng bảo vệ.
+Parameters `int count`, `int guests`, `int days` can be accidentally swapped while still compiling cleanly. A type like `GuestCount` clarifies meaning and centralizes validation rules. You do not need a custom type for every variable; create one when a domain concept has clear semantics and invariants worth protecting.
 
-### Dùng nhiều cờ boolean phụ thuộc nhau
+### Using Multiple Interdependent Boolean Flags
 
-Cờ `paid`, `shipped`, `cancelled` dễ tạo tổ hợp như “đã giao và đã hủy nhưng chưa trả tiền” mà nghiệp vụ không cho phép. Cân nhắc `enum`, các kiểu trạng thái riêng và phương thức chuyển trạng thái rõ ràng theo độ phức tạp của miền.
+Flags like `paid`, `shipped`, `cancelled` easily permit combinations such as “shipped and cancelled yet unpaid” that the business forbids. Consider `enum`, distinct state types, and explicit transition methods appropriate to domain complexity.
 
-### Chỉ kiểm tra ở giao diện hoặc controller
+### Validating Only at the UI or Controller
 
-Dữ liệu có thể đến từ job, batch import, queue, test hoặc thành phần khác. Nếu bất biến chỉ được kiểm tra ở một tuyến HTTP, các đường đi khác vẫn có thể tạo đối tượng sai. Đặt bất biến cục bộ tại điểm tạo đối tượng và dùng các lớp biên để cung cấp trải nghiệm lỗi phù hợp.
+Data can arrive from jobs, batch imports, queues, tests, or other components. If an invariant is checked only on one HTTP route, other paths can still construct invalid objects. Enforce local invariants at object construction and use boundary layers to provide suitable error experiences.
 
-### Biến đối tượng có thể thay đổi mà không giữ bất biến
+### Making Objects Mutable Without Preserving Invariants
 
-Một lớp cho phép `setCheckOut(...)` riêng lẻ có thể làm kỳ lưu trú sai khi ngày kết thúc được chỉnh về trước ngày bắt đầu. Hãy ưu tiên thao tác thay đổi **nguyên tử theo ý nghĩa miền** như `reschedule(newStay)` và chỉ công bố kết quả khi mọi điều kiện đã đạt.
+A class exposing `setCheckOut(...)` independently can leave a stay invalid when the end date is moved before the start date. Prefer **domain-atomic** mutation operations such as `reschedule(newStay)` and expose the result only once all conditions pass.
 
-### Coi mọi ràng buộc là kiểm tra constructor
+### Treating Every Constraint as a Constructor Check
 
-Một constructor không biết người khác đang giữ cùng phòng trong cùng thời điểm, hoặc dữ liệu đã bị cập nhật sau lần đọc trước. Các quy tắc liên đối tượng, liên giao dịch cần cơ chế nhất quán thích hợp ở cấp hệ thống.
+A constructor does not know whether someone else is holding the same room simultaneously, or whether data changed since the last read. Cross-object, cross-transaction rules require appropriate system-level consistency mechanisms.
 
-### Tin rằng cấu trúc kiểu bảo đảm toàn bộ quy trình nghiệp vụ
+### Assuming Type Structure Guarantees the Entire Business Process
 
-`sealed interface` giúp giới hạn tập biến thể; constructor giúp chặn dữ liệu thiếu hoặc mâu thuẫn trong biến thể. Quyền chuyển trạng thái, lịch sử, xác thực, giới hạn số phòng và sự kiện bên ngoài vẫn cần được bảo vệ ở những lớp phù hợp.
+A `sealed interface` restricts the set of variants; constructors block missing or conflicting data within a variant. Transition authorization, history, authentication, room limits, and external events must still be protected in the appropriate layers.
 
-## 9. Quy trình thiết kế mô hình cho một yêu cầu mới
+## 9. Workflow for Modeling a New Requirement
 
-1. **Đọc yêu cầu theo ngôn ngữ nghiệp vụ.** Liệt kê thực thể, giá trị, trạng thái, thao tác và từ ngữ dễ gây hiểu lầm. Ví dụ: “đã xác nhận” nghĩa là đã giữ phòng, đã thanh toán hay cả hai?
-2. **Viết các bất biến có thể kiểm tra.** Nêu rõ phạm vi, đơn vị, giới hạn bao gồm hay loại trừ và hành vi đối với đầu vào sai.
-3. **Tách điều kiện cục bộ và điều kiện hệ thống.** Những giá trị bất biến độc lập nên được bảo vệ trong kiểu dữ liệu; những điều kiện cần trạng thái chung phải có cơ chế giao dịch.
-4. **Chọn dạng biểu diễn.** Dùng `record`, lớp, `enum`, `sealed interface` và factory theo nhu cầu; mục tiêu là làm quy tắc dễ thấy và khó bị bỏ qua.
-5. **Thiết kế thao tác theo trạng thái.** Mỗi thao tác cần chỉ rõ trạng thái đầu vào, trạng thái đích, lỗi có thể xảy ra và tác dụng phụ.
-6. **Viết kiểm thử từ hợp đồng.** Có ca thành công, ca sai, đúng ranh giới và ca đồng thời đối với ràng buộc liên đối tượng.
-7. **Khi nghiệp vụ thay đổi, đổi mô hình cùng kiểm thử.** Một quy tắc mới như “tối đa 6 khách” ảnh hưởng constructor `GuestCount`, ca biên và tài liệu API. Một trạng thái mới như “đã hoàn tiền” ảnh hưởng sơ đồ chuyển trạng thái và nhiều nhánh xử lý.
+1. **Read the requirement in business language.** List entities, values, states, operations, and ambiguous terms. For example: does “confirmed” mean room held, paid, or both?
+2. **Write testable invariants.** Specify scope, units, inclusive or exclusive bounds, and behavior for invalid inputs.
+3. **Separate local conditions from system-wide conditions.** Independent immutable values should be guarded in data types; conditions needing shared state must have transactional mechanisms.
+4. **Choose the representation.** Use `record`, class, `enum`, `sealed interface`, and factories as appropriate; the goal is to make rules obvious and hard to bypass.
+5. **Design state-specific operations.** Each operation must state input state, target state, possible errors, and side effects.
+6. **Write tests from the contract.** Include happy paths, invalid cases, exact boundaries, and concurrency cases for cross-object constraints.
+7. **When business rules change, update the model and tests together.** A new rule like “maximum 6 guests” affects the `GuestCount` constructor, boundary tests, and API docs. A new state like “refunded” affects the state-transition diagram and multiple handling branches.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1.** Vì sao `record Booking(int guests)` vẫn có thể chứa trạng thái không hợp lệ dù `guests` có kiểu `int`?
+**Question 1.** Why can `record Booking(int guests)` still hold an invalid state even though `guests` has type `int`?
 
-*Gợi ý:* `int` chỉ ràng buộc giá trị trong miền số nguyên 32 bit; nó không thể tự biểu diễn quy tắc nghiệp vụ “1 đến 8 khách”. Cần kiểm tra miền giá trị trong constructor hoặc factory.
+*Hint:* `int` only constrains values to 32-bit integers; it cannot itself express the business rule “1 to 8 guests.” Range validation is needed in a constructor or factory.
 
-**Câu 2.** `sealed interface BookingState` có ngăn việc tạo `Confirmed` trực tiếp mà không qua `Draft.confirm` không?
+**Question 2.** Does `sealed interface BookingState` prevent creating `Confirmed` directly without going through `Draft.confirm`?
 
-*Gợi ý:* Không. `sealed` chỉ hạn chế những kiểu được phép triển khai interface. Muốn bắt buộc luồng chuyển trạng thái, phải kiểm soát điểm tạo trạng thái và lịch sử/phiên bản trong miền hoặc giao dịch.
+*Hint:* No. `sealed` only restricts which types may implement the interface. To enforce a transition flow, you must control state creation points and history/versioning in the domain or transaction.
 
-**Câu 3.** Hai lượt đặt cùng phòng có từng đối tượng hợp lệ, nhưng ngày lưu trú chồng lấn. Bất biến nào đã bị vi phạm và nên bảo vệ ở đâu?
+**Question 3.** Two bookings for the same room have individually valid objects, yet their stay dates overlap. Which invariant was violated and where should it be protected?
 
-*Gợi ý:* Vi phạm điều kiện liên đối tượng I6. Cần bảo vệ ở cấp lưu trữ/giao dịch với cơ chế kiểm soát đồng thời, bên cạnh kiểm tra các giá trị kỳ lưu trú.
+*Hint:* Cross-object condition I6 was violated. It must be protected at the persistence/transaction layer with concurrency control, alongside validating stay values.
 
-**Câu 4.** Khi đổi giới hạn khách từ 8 thành 6, tại sao chỉ sửa thông báo lỗi ở controller là chưa đủ?
+**Question 4.** When changing the guest limit from 8 to 6, why is updating only the error message in the controller insufficient?
 
-*Gợi ý:* Quy tắc là bất biến của `GuestCount`, áp dụng cho mọi đường vào và mọi trường hợp khởi tạo. Phải cập nhật nguồn kiểm tra miền dữ liệu, kiểm thử ranh giới, hợp đồng API và các quy tắc liên quan.
+*Hint:* The rule is an invariant of `GuestCount`, applying to every entry path and every instantiation. You must update the domain validation source, boundary tests, API contract, and related rules.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Hợp lệ về kiểu Java** chưa đồng nghĩa **hợp lệ về nghiệp vụ**. Một mô hình đúng phải phản ánh các điều kiện và mối quan hệ của miền dữ liệu.
-- **Bất biến cục bộ** nên được kiểm tra khi tạo hoặc thay đổi giá trị; **bất biến toàn hệ thống** cần cơ chế giao dịch và bảo vệ đồng thời phù hợp.
-- **Value object**, constructor có kiểm tra điều kiện, `record`, `enum` và `sealed interface` là công cụ để biểu diễn ý nghĩa và giới hạn trạng thái. Chúng hỗ trợ tính đúng đắn nhưng không tự thay thế việc xác nhận yêu cầu.
-- Mô hình tốt chỉ công bố những thao tác có ý nghĩa với trạng thái hiện tại, có quy tắc lỗi rõ ràng và có kiểm thử đối chiếu với yêu cầu.
+- **Valid in Java's type system** does not mean **valid in the business domain**. A proper model must reflect the domain's constraints and relationships.
+- **Local invariants** should be checked on value creation or mutation; **system-wide invariants** require transactions and appropriate concurrency protection.
+- **Value objects**, validating constructors, `record`, `enum`, and `sealed interface` are tools for expressing meaning and restricting states. They support correctness but do not replace confirming requirements.
+- A good model exposes only operations meaningful to the current state, has clear error rules, and includes tests verified against requirements.
 
-**Câu hỏi thiết kế quan trọng:** “Có thể tạo một đối tượng mà chương trình chấp nhận nhưng nghiệp vụ coi là vô nghĩa không?” Nếu câu trả lời là có, hãy xem có nên đưa điều kiện còn thiếu vào kiểu dữ liệu, constructor, phép chuyển trạng thái hoặc giao dịch hay không.
+**Key design question:** “Is it possible to construct an object that the program accepts, yet the business considers meaningless?” If the answer is yes, consider whether the missing constraint belongs in a data type, constructor, state transition, or transaction.

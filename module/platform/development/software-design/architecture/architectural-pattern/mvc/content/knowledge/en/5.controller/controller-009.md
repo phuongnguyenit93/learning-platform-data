@@ -1,109 +1,109 @@
-# Xử lý yêu cầu không hợp lệ hoặc hành động không được hỗ trợ
+# Handling Invalid Requests or Unsupported Actions
 
-## 1. Vai trò của Controller khi xử lý lỗi
+## 1. Role of the Controller in Error Handling
 
-Trong kiến trúc Model–View–Controller, **Controller** tiếp nhận HTTP request, phối hợp với tầng nghiệp vụ và chọn response phù hợp. Một request không phải lúc nào cũng hợp lệ hoặc có thể thực hiện. Dữ liệu có thể sai định dạng, tài nguyên có thể không tồn tại, người dùng có thể thiếu quyền, HTTP method có thể không được endpoint hỗ trợ, hoặc hành động nghiệp vụ có thể không hợp lệ với trạng thái hiện tại.
+In the Model–View–Controller architecture, the **Controller** receives HTTP requests, coordinates with the business layer, and chooses appropriate responses. A request is not always valid or executable. Data may be malformed, a resource may not exist, the user may lack permissions, the HTTP method may be unsupported by the endpoint, or the business action may be invalid in the current state.
 
-Controller cần chuyển những tình huống đó thành phản hồi nhất quán để người dùng hoặc client hiểu điều gì đã xảy ra. Việc xử lý lỗi tốt có ba mục tiêu:
+The Controller must turn those situations into consistent responses so users or clients understand what happened. Good error handling has three goals:
 
-- **Đúng ngữ nghĩa:** mã HTTP và nội dung phản hồi mô tả chính xác loại vấn đề.
-- **Có thể khắc phục:** người dùng biết dữ liệu nào cần sửa, quyền nào còn thiếu hoặc thao tác nào không thể thực hiện.
-- **An toàn:** phản hồi không làm lộ stack trace, câu truy vấn, thông tin xác thực hoặc chi tiết nội bộ.
+- **Semantic accuracy:** the HTTP status code and response payload accurately describe the kind of problem.
+- **Actionability:** users know which data to fix, which permission is missing, or which operation cannot be performed.
+- **Safety:** responses never expose stack traces, SQL queries, credentials, or internal details.
 
-Controller không nên tự chứa toàn bộ quy tắc phát hiện lỗi. Router, lớp bảo mật, binding/validation, Model, Service và cơ sở dữ liệu đều có thể phát hiện những loại lỗi khác nhau. Controller hoặc cơ chế xử lý ngoại lệ chung có nhiệm vụ ánh xạ chúng thành response phù hợp.
+The Controller should not house all error-detection rules itself. The router, security layer, binding/validation, Model, Service, and database each detect different kinds of errors. The Controller or a shared exception-handling mechanism is responsible for mapping them into appropriate responses.
 
-## 2. Nhận diện lỗi theo từng giai đoạn của request
+## 2. Identifying Errors at Each Stage of a Request
 
-Một request web đi qua nhiều bước. Vị trí phát hiện lỗi giúp xác định thành phần chịu trách nhiệm:
+A web request passes through multiple steps. Where an error is detected helps identify the responsible component:
 
 ~~~mermaid
 flowchart TD
     A[HTTP request] --> B[Routing]
-    B -->|Không có route phù hợp| E1[404 Not Found]
-    B -->|Route có nhưng method không hỗ trợ| E2[405 Method Not Allowed]
+    B -->|No matching route| E1[404 Not Found]
+    B -->|Route exists but method unsupported| E2[405 Method Not Allowed]
     B --> C[Security filter]
-    C -->|Chưa xác thực / thiếu quyền| E3[401 hoặc 403]
-    C --> D[Binding và validation]
-    D -->|Body sai cú pháp / kiểu dữ liệu| E4[400 Bad Request]
-    D -->|Dữ liệu không đạt ràng buộc| E5[400 hoặc 422]
+    C -->|Unauthenticated / insufficient permissions| E3[401 or 403]
+    C --> D[Binding and validation]
+    D -->|Malformed body / wrong data type| E4[400 Bad Request]
+    D -->|Data fails constraints| E5[400 or 422]
     D --> F[Controller]
     F --> G[Service / Model]
-    G -->|Không tìm thấy tài nguyên| E6[404 Not Found]
-    G -->|Xung đột trạng thái nghiệp vụ| E7[409 Conflict]
+    G -->|Resource not found| E6[404 Not Found]
+    G -->|Business state conflict| E7[409 Conflict]
     G --> H[Repository / Database]
-    H -->|Lỗi bất ngờ| E8[500 Internal Server Error]
-    H --> I[Response thành công]
+    H -->|Unexpected error| E8[500 Internal Server Error]
+    H --> I[Success response]
 ~~~
 
-Sơ đồ thể hiện luồng khái niệm. Thứ tự và thành phần thực tế phụ thuộc framework. Ví dụ, trong Spring Security, một số lỗi xác thực hoặc CSRF được xử lý ở security filter chain trước khi request đến Controller; `@ControllerAdvice` của Spring MVC không tự động bắt mọi lỗi phát sinh ở lớp đó.
+The diagram illustrates the conceptual flow. Actual ordering and components depend on the framework. For example, in Spring Security, certain authentication or CSRF errors are handled in the security filter chain before the request reaches the Controller; Spring MVC's `@ControllerAdvice` does not automatically catch every error raised in that layer.
 
-### Các nhóm lỗi thường gặp
+### Common error categories
 
-1. **Lỗi định tuyến:** URL không khớp endpoint hoặc HTTP method không được hỗ trợ.
-2. **Lỗi xác thực và phân quyền:** danh tính không hợp lệ hoặc người dùng không được phép thực hiện thao tác.
-3. **Lỗi binding và validation:** dữ liệu không thể chuyển đổi hoặc không đáp ứng ràng buộc đầu vào.
-4. **Lỗi nghiệp vụ:** thao tác mâu thuẫn với quy tắc hoặc trạng thái hiện tại của miền.
-5. **Lỗi lưu trữ và hạ tầng:** cơ sở dữ liệu, dịch vụ phụ thuộc hoặc hệ thống gặp sự cố.
+1. **Routing errors:** URL matches no endpoint or HTTP method is unsupported.
+2. **Authentication and authorization errors:** identity is invalid or user lacks permission to act.
+3. **Binding and validation errors:** data cannot be converted or fails input constraints.
+4. **Business errors:** operation conflicts with domain rules or current state.
+5. **Storage and infrastructure errors:** database, dependent services, or system failures.
 
-Phân loại đúng giúp tránh việc trả cùng một mã `400` cho mọi lỗi hoặc biến lỗi hệ thống thành một thông báo “không tìm thấy dữ liệu”.
+Proper classification prevents returning `400` for every failure or turning system errors into "data not found" messages.
 
-## 3. Chọn mã HTTP phù hợp
+## 3. Choosing Appropriate HTTP Status Codes
 
-HTTP status code là một phần của hợp đồng giữa server và client. Client có thể dựa vào mã này để quyết định hiển thị lỗi, yêu cầu đăng nhập, thử lại hay thay đổi request.
+HTTP status codes are part of the contract between server and client. Clients rely on them to decide whether to show an error, prompt for login, retry, or modify the request.
 
-| Mã | Tên | Khi nào sử dụng |
+| Code | Name | When to use |
 |---|---|---|
-| `400` | Bad Request | Request sai cú pháp, không thể binding hoặc dữ liệu đầu vào không hợp lệ theo hợp đồng API |
-| `401` | Unauthorized | Request cần xác thực nhưng thông tin xác thực bị thiếu hoặc không hợp lệ; thường đi cùng `WWW-Authenticate` khi phù hợp |
-| `403` | Forbidden | Đã xác định được người gọi nhưng họ không có quyền thực hiện hành động |
-| `404` | Not Found | Route hoặc tài nguyên được yêu cầu không tồn tại; đôi khi dùng để che giấu sự tồn tại của tài nguyên theo chính sách bảo mật |
-| `405` | Method Not Allowed | Tài nguyên có endpoint nhưng HTTP method được gửi không được hỗ trợ; response cần có header `Allow` |
-| `406` | Not Acceptable | Server không thể tạo representation phù hợp với header `Accept` của client |
-| `409` | Conflict | Request hợp lệ về cú pháp nhưng xung đột với trạng thái hiện tại, ví dụ ISBN đã được dùng hoặc sách không thể được mượn ở trạng thái hiện tại |
-| `412` | Precondition Failed | Điều kiện trong request header như `If-Match` không được đáp ứng |
-| `415` | Unsupported Media Type | Server không hỗ trợ định dạng được gửi qua `Content-Type` |
-| `422` | Unprocessable Content | Nội dung có cú pháp và media type được hiểu nhưng chỉ dẫn bên trong không thể xử lý theo ngữ nghĩa |
-| `429` | Too Many Requests | Client gửi quá nhiều request trong khoảng thời gian được giới hạn |
-| `500` | Internal Server Error | Lỗi không dự kiến xảy ra ở phía server và không có ánh xạ lỗi cụ thể an toàn hơn |
-| `501` | Not Implemented | Server chưa hỗ trợ chức năng cần thiết để đáp ứng request; không dùng thay cho lỗi một route không hỗ trợ method |
+| `400` | Bad Request | Malformed request syntax, binding failure, or invalid input data per API contract |
+| `401` | Unauthorized | Request requires authentication, but credentials are missing or invalid; typically paired with `WWW-Authenticate` when appropriate |
+| `403` | Forbidden | Caller is identified, yet lacks permission to perform the action |
+| `404` | Not Found | Requested route or resource does not exist; sometimes used to hide resource existence per security policy |
+| `405` | Method Not Allowed | Endpoint exists for the resource, but the submitted HTTP method is unsupported; response should include an `Allow` header |
+| `406` | Not Acceptable | Server cannot produce a representation matching the client's `Accept` header |
+| `409` | Conflict | Request is syntactically valid but conflicts with current state, e.g., ISBN already taken or book cannot be loaned in its current state |
+| `412` | Precondition Failed | Conditions in request headers such as `If-Match` are not met |
+| `415` | Unsupported Media Type | Server does not support the format sent via `Content-Type` |
+| `422` | Unprocessable Content | Content syntax and media type are understood, yet contained instructions cannot be processed semantically |
+| `429` | Too Many Requests | Client sent too many requests within a rate-limited window |
+| `500` | Internal Server Error | Unexpected error occurred on the server with no safer specific error mapping |
+| `501` | Not Implemented | Server lacks support for functionality needed to fulfill the request; do not use instead of a route not supporting a method |
 
-### Phân biệt những mã dễ nhầm
+### Distinguishing commonly confused codes
 
-**400 và 422:** `400` thường được dùng khi request sai cú pháp, binding thất bại hoặc validation đầu vào không đạt. `422` mô tả nội dung đã được phân tích nhưng không thể xử lý theo ngữ nghĩa. Với lỗi kiểm tra trường, nhiều API chọn `400`; một số API chọn `422`. Điều quan trọng là tài liệu API phải quy định nhất quán và client không phải đoán.
+**400 vs. 422:** `400` is commonly used when requests have bad syntax, binding failures, or failing input validation. `422` describes payloads that parsed cleanly but cannot be processed semantically. For field validation errors, many APIs choose `400`; some choose `422`. What matters is consistent API documentation so clients do not have to guess.
 
-**405 và 409:** `405` nói rằng endpoint không chấp nhận HTTP method được gửi. `409` nói rằng hành động hoặc cập nhật xung đột với trạng thái hiện tại của tài nguyên. Ví dụ, `DELETE /books/123` không được route hỗ trợ có thể trả `405`; còn `POST /loans/123/return` khi phiếu mượn đã được trả có thể trả `409` nếu nghiệp vụ không cho phép trả lần nữa.
+**405 vs. 409:** `405` states that the endpoint does not accept the submitted HTTP method. `409` states that the action or update conflicts with the resource's current state. For example, an unsupported `DELETE /books/123` route can return `405`; whereas `POST /loans/123/return` on an already-returned loan can return `409` if business rules disallow returning twice.
 
-**403 và 409:** `403` là vấn đề quyền của người gọi. `409` là vấn đề trạng thái nghiệp vụ. Không nên trả `409` chỉ vì người dùng thiếu quyền, hoặc trả `403` cho một trạng thái nghiệp vụ không cho phép.
+**403 vs. 409:** `403` is a caller permission issue. `409` is a business state issue. Do not return `409` merely because a user lacks permission, or return `403` for a disallowed business state.
 
-**404 và danh sách rỗng:** trang danh sách không có kết quả tìm kiếm vẫn là response thành công với collection rỗng. Trang chi tiết cho một ID không tồn tại thường là `404`. Không dùng `404` cho mọi danh sách rỗng.
+**404 vs. empty list:** a list page with no search results is still a successful response with an empty collection. A detail page for a nonexistent ID is typically `404`. Never return `404` for every empty list.
 
-## 4. Kiểm tra dữ liệu đầu vào
+## 4. Validating Input Data
 
-Dữ liệu request đến từ bên ngoài hệ thống và cần được xem là không đáng tin cậy. Kiểm tra đầu vào thường có nhiều lớp:
+Request data comes from outside the system and must be treated as untrusted. Input checking usually has multiple layers:
 
-- **Binding và chuyển đổi kiểu:** kiểm tra dữ liệu có thể chuyển thành kiểu mong đợi hay không, ví dụ UUID, ngày tháng hoặc số nguyên.
-- **Validation cấu trúc:** kiểm tra trường bắt buộc, độ dài, định dạng, giới hạn số và quan hệ giữa các trường.
-- **Validation nghiệp vụ:** kiểm tra điều kiện phụ thuộc vào Model hoặc dữ liệu hiện có, ví dụ ngày kết thúc phải sau ngày bắt đầu.
+- **Binding and type conversion:** verify data can convert into expected types such as UUID, date, or integer.
+- **Structural validation:** verify required fields, length, format, numeric limits, and relationships between fields.
+- **Business validation:** verify conditions depending on the Model or existing data, such as end date after start date.
 
-Validation ở biểu mẫu giúp phản hồi sớm và thân thiện. Quy tắc nghiệp vụ quan trọng vẫn cần được bảo vệ ở tầng Model/Service để những luồng khác như API hoặc tác vụ nền không thể bỏ qua.
+Form validation provides early, friendly feedback. Important business rules must still be guarded in the Model/Service so other channels like APIs or background jobs cannot bypass them.
 
-### Ví dụ Form DTO với Bean Validation
+### Form DTO example with Bean Validation
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 public record CreateBookForm(
-        @NotBlank(message = "Tiêu đề không được để trống")
-        @Size(max = 200, message = "Tiêu đề tối đa 200 ký tự")
+        @NotBlank(message = "Title must not be blank")
+        @Size(max = 200, message = "Title must be at most 200 characters")
         String title,
 
-        @NotBlank(message = "ISBN không được để trống")
+        @NotBlank(message = "ISBN must not be blank")
         String isbn
 ) {}
 ~~~
 
-Controller Spring MVC có thể nhận form như sau:
+A Spring MVC Controller can receive the form as follows:
 
 ~~~java
 @PostMapping("/books")
@@ -112,7 +112,7 @@ public String createBook(
         BindingResult bindingResult,
         Model model) {
     if (bindingResult.hasErrors()) {
-        model.addAttribute("pageTitle", "Thêm sách");
+        model.addAttribute("pageTitle", "Add Book");
         return "books/new";
     }
 
@@ -121,49 +121,49 @@ public String createBook(
 }
 ~~~
 
-`BindingResult` phải đứng ngay sau tham số được kiểm tra để Spring đưa lỗi binding/validation vào đó. Khi có lỗi, Controller trả lại View biểu mẫu cùng các lỗi trường; không gọi Service để tạo sách. Nếu dùng `@RequestBody @Valid` cho API và không khai báo `BindingResult` để tự xử lý, Spring thường phát sinh `MethodArgumentNotValidException`, có thể được xử lý tập trung.
+`BindingResult` must immediately follow the validated parameter so Spring places binding/validation errors into it. When errors exist, the Controller returns the form View with field errors; it does not call the Service to create the book. When using `@RequestBody @Valid` in an API without declaring `BindingResult` to handle errors inline, Spring typically throws `MethodArgumentNotValidException`, which can be handled centrally.
 
-Không nên chỉ dựa vào `@NotBlank` để bảo vệ quy tắc nghiệp vụ. `Book` hoặc Value Object `Isbn` vẫn phải bảo đảm những điều kiện miền quan trọng, vì đối tượng có thể được tạo từ nhiều nguồn khác nhau.
+Do not rely solely on `@NotBlank` to protect business rules. `Book` or an `Isbn` Value Object must still enforce critical domain conditions, since objects can be constructed from multiple sources.
 
-## 5. Xử lý hành động không được hỗ trợ
+## 5. Handling Unsupported Actions
 
-Cụm từ “hành động không được hỗ trợ” có thể chỉ nhiều tình huống khác nhau. Hãy xác định hành động bị từ chối ở tầng nào:
+The phrase "unsupported action" can refer to several distinct scenarios. Identify which layer rejects the action:
 
-### HTTP method không được endpoint hỗ trợ
+### HTTP method unsupported by endpoint
 
-Giả sử ứng dụng chỉ định nghĩa `GET /books/{id}` và `PUT /books/{id}`. Nếu client gửi `DELETE /books/{id}`, server nên trả `405 Method Not Allowed` và cho biết các method được hỗ trợ bằng header `Allow`, ví dụ `Allow: GET, PUT`.
+Suppose the application only defines `GET /books/{id}` and `PUT /books/{id}`. If a client sends `DELETE /books/{id}`, the server should return `405 Method Not Allowed` and advertise supported methods via the `Allow` header, e.g., `Allow: GET, PUT`.
 
-Trong Spring MVC, lỗi method không được hỗ trợ thường được framework nhận diện thông qua `HttpRequestMethodNotSupportedException` và xử lý thành `405`. Nếu tùy biến response, cần giữ đúng status và header `Allow` để client biết các method hợp lệ.
+In Spring MVC, unsupported methods are normally detected via `HttpRequestMethodNotSupportedException` and mapped to `405`. When customizing responses, preserve the status code and `Allow` header so clients know which methods are valid.
 
-### Hành động nghiệp vụ không phù hợp với trạng thái hiện tại
+### Business action incompatible with current state
 
-Một endpoint có thể tồn tại nhưng hành động không hợp lệ với đối tượng. Ví dụ:
+An endpoint may exist while the action is invalid for the target object. Examples:
 
-- Không thể mượn sách đang được người khác mượn.
-- Không thể trả một phiếu mượn đã được đóng.
-- Không thể hủy đơn hàng đã giao.
-- Không thể xuất bản bài viết đang bị khóa kiểm duyệt.
+- Cannot borrow a book currently loaned to someone else.
+- Cannot return a loan that is already closed.
+- Cannot cancel an order that has already been delivered.
+- Cannot publish an article locked for moderation.
 
-Đây là lỗi nghiệp vụ. Service hoặc Model phát hiện và ném lỗi miền có ý nghĩa, sau đó lớp xử lý ngoại lệ ánh xạ thành `409 Conflict` hoặc `422 Unprocessable Content` tùy ngữ nghĩa và hợp đồng API.
+These are business errors. The Service or Model detects them and throws a meaningful domain exception, which the exception-handling layer maps to `409 Conflict` or `422 Unprocessable Content` per semantics and API contract.
 
-### Hành động bị từ chối do quyền truy cập
+### Action denied due to access permissions
 
-Nếu người dùng không được phép xóa sách, server phải từ chối thao tác ngay cả khi giao diện không hiển thị nút xóa. Đây là vấn đề phân quyền, thường trả `403 Forbidden` hoặc `404` nếu chính sách bảo mật cố ý không tiết lộ tài nguyên.
+If a user is not permitted to delete books, the server must reject the operation even if the UI hides the delete button. This is an authorization issue, typically returning `403 Forbidden` or `404` if security policy intentionally avoids disclosing resource existence.
 
-### Route hoặc tài nguyên không tồn tại
+### Route or resource does not exist
 
-Nếu URL không có route tương ứng hoặc ID không đại diện cho tài nguyên hiện có, response thường là `404 Not Found`. Không tạo một action giả hoặc trả `200 OK` với nội dung lỗi để che giấu việc định tuyến thất bại.
+If the URL has no matching route or the ID does not represent an existing resource, the response is typically `404 Not Found`. Do not create dummy actions or return `200 OK` with an error payload to hide routing failures.
 
-## 6. Tổ chức xử lý ngoại lệ trong MVC
+## 6. Organizing Exception Handling in MVC
 
-Controller nên giữ vai trò điều phối. Nếu mỗi action tự bắt nhiều loại ngoại lệ, mã sẽ lặp lại và dễ tạo response không nhất quán. Framework MVC thường cung cấp hai cơ chế:
+The Controller should preserve its orchestration role. If each action catches multiple exception types itself, code duplicates and responses drift into inconsistency. MVC frameworks usually offer two mechanisms:
 
-- **Xử lý cục bộ:** action hoặc Controller khai báo cách xử lý cho một lỗi đặc thù chỉ liên quan đến chức năng đó.
-- **Xử lý tập trung:** một thành phần như `@ControllerAdvice` hoặc `@RestControllerAdvice` ánh xạ các lỗi phổ biến thành response dùng chung.
+- **Local handling:** an action or Controller declares handling for a specific error relevant only to that feature.
+- **Centralized handling:** a component such as `@ControllerAdvice` or `@RestControllerAdvice` maps common errors into shared responses.
 
-### Ví dụ xử lý lỗi API bằng Spring
+### API error handling example with Spring
 
-Spring Framework 6 hỗ trợ `ProblemDetail` để tạo response theo định dạng Problem Details cho HTTP APIs (RFC 9457). Một `@RestControllerAdvice` có thể chuyển các ngoại lệ nghiệp vụ và validation thành response có cấu trúc:
+Spring Framework 6 supports `ProblemDetail` to produce responses formatted per Problem Details for HTTP APIs (RFC 9457). A `@RestControllerAdvice` can convert business and validation exceptions into structured responses:
 
 ~~~java
 import java.util.Map;
@@ -182,8 +182,8 @@ public class ApiExceptionHandler {
     public ResponseEntity<ProblemDetail> handleNotFound(
             BookNotFoundException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-                HttpStatus.NOT_FOUND, "Không tìm thấy sách.");
-        problem.setTitle("Không tìm thấy tài nguyên");
+                HttpStatus.NOT_FOUND, "Book not found.");
+        problem.setTitle("Resource not found");
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem);
     }
 
@@ -192,8 +192,8 @@ public class ApiExceptionHandler {
             InvalidBookStateException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.CONFLICT,
-                "Không thể thực hiện thao tác với trạng thái hiện tại.");
-        problem.setTitle("Xung đột trạng thái nghiệp vụ");
+                "Cannot perform operation in current state.");
+        problem.setTitle("Business state conflict");
         return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
     }
 
@@ -204,42 +204,42 @@ public class ApiExceptionHandler {
                 .map(error -> Map.of(
                         "field", error.getField(),
                         "message", Objects.requireNonNullElse(
-                                error.getDefaultMessage(), "Giá trị không hợp lệ")))
+                                error.getDefaultMessage(), "Invalid value")))
                 .toList();
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST,
-                "Một hoặc nhiều trường dữ liệu cần được kiểm tra.");
-        problem.setTitle("Dữ liệu không hợp lệ");
+                "One or more fields need attention.");
+        problem.setTitle("Invalid data");
         problem.setProperty("errors", errors);
         return ResponseEntity.badRequest().body(problem);
     }
 }
 ~~~
 
-Ví dụ giả định các ngoại lệ nghiệp vụ đã được định nghĩa. Trong ứng dụng thực tế, cần bổ sung import cho các kiểu miền tương ứng và có thể bổ sung handler cho lỗi binding, `404`, `405`, `415` hoặc lỗi đặc thù khác. Spring MVC đã có các cơ chế mặc định cho nhiều lỗi HTTP; chỉ tùy biến khi cần định dạng phản hồi thống nhất, đồng thời phải bảo toàn status và header giao thức quan trọng.
+This example assumes the business exceptions are already defined. In a real app, add imports for the domain types and consider adding handlers for binding errors, `404`, `405`, `415`, or other specific errors. Spring MVC already provides defaults for many HTTP errors; customize only when a unified response format is needed, while preserving critical protocol statuses and headers.
 
-Response validation có thể có dạng:
+A validation response might look like:
 
 ~~~json
 {
   "type": "https://api.example.test/problems/validation-error",
-  "title": "Dữ liệu không hợp lệ",
+  "title": "Invalid data",
   "status": 400,
-  "detail": "Một hoặc nhiều trường dữ liệu cần được kiểm tra.",
+  "detail": "One or more fields need attention.",
   "instance": "/api/books",
   "errors": [
-    { "field": "title", "message": "Tiêu đề không được để trống" },
-    { "field": "isbn", "message": "ISBN không hợp lệ" }
+    { "field": "title", "message": "Title must not be blank" },
+    { "field": "isbn", "message": "Invalid ISBN" }
   ]
 }
 ~~~
 
-Client có thể dựa vào `status` để phân loại lỗi và dựa vào `errors` để gắn thông báo với trường tương ứng. Không nên đưa giá trị nhạy cảm người dùng đã gửi vào response lỗi hoặc phản chiếu nguyên văn nội dung độc hại.
+Clients can rely on `status` to classify the error and `errors` to attach messages to the right fields. Never echo sensitive user-submitted values in error responses or reflect raw malicious payloads verbatim.
 
-### Trả View lỗi cho ứng dụng HTML
+### Returning error Views for HTML applications
 
-Với ứng dụng render HTML phía máy chủ, lỗi validation thường được trả lại chính biểu mẫu để người dùng sửa. Lỗi không tìm thấy hoặc lỗi hệ thống có thể dùng trang lỗi riêng. Một `@ControllerAdvice` có thể trả `ModelAndView` và đặt status phù hợp:
+In server-rendered HTML apps, validation errors typically return the form itself so the user can edit. Not-found or system errors can use dedicated error pages. A `@ControllerAdvice` can return `ModelAndView` and set the appropriate status:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -254,7 +254,7 @@ public class PageExceptionHandler {
     public ModelAndView handleBookNotFound(BookNotFoundException exception) {
         ModelAndView view = new ModelAndView("errors/404");
         view.setStatus(HttpStatus.NOT_FOUND);
-        view.addObject("message", "Sách bạn yêu cầu không tồn tại.");
+        view.addObject("message", "The requested book does not exist.");
         return view;
     }
 
@@ -263,81 +263,81 @@ public class PageExceptionHandler {
         ModelAndView view = new ModelAndView("errors/409");
         view.setStatus(HttpStatus.CONFLICT);
         view.addObject("message",
-                "Không thể thực hiện thao tác với trạng thái hiện tại.");
+                "Cannot perform operation in current state.");
         return view;
     }
 }
 ~~~
 
-Trong ứng dụng dùng đồng thời HTML và JSON, cần tránh một handler toàn cục luôn trả HTML cho API hoặc luôn trả JSON cho trình duyệt. Có thể tách advice theo package/controller, dùng content negotiation hoặc cấu hình handler theo loại endpoint.
+In apps serving both HTML and JSON, avoid a global handler that always returns HTML to APIs or always returns JSON to browsers. Scope advices by package/controller, use content negotiation, or configure handlers per endpoint type.
 
-## 7. Giữ hợp đồng lỗi nhất quán
+## 7. Keeping Error Contracts Consistent
 
-Một hợp đồng lỗi tốt nên cho client biết:
+A good error contract tells the client:
 
-- Mã HTTP và mã lỗi nghiệp vụ ổn định nếu cần phân biệt các trường hợp.
-- Tiêu đề hoặc thông điệp ngắn, có thể hiển thị cho người dùng.
-- Trường nào không hợp lệ và lý do ở mức an toàn.
-- Request hoặc correlation ID để hỗ trợ tra cứu log khi cần.
-- Hướng khắc phục hoặc hành động tiếp theo nếu xác định được.
+- HTTP status code and a stable business error code when distinguishing scenarios.
+- A short title or message suitable for display to users.
+- Which fields are invalid and why, at a safe level of detail.
+- A request or correlation ID to assist log lookup when needed.
+- Recovery guidance or next action when determinable.
 
-Thông điệp dành cho người dùng không nên là tên class ngoại lệ hoặc câu SQL. Ví dụ, `DuplicateIsbnException` là tên hữu ích trong mã nguồn; thông điệp có thể hiển thị là “ISBN này đã được sử dụng cho một cuốn sách khác”.
+User-facing messages should not be exception class names or SQL queries. For example, `DuplicateIsbnException` is a helpful name in source code; the displayed message could be "This ISBN is already used by another book."
 
-Với API, nên giữ cấu trúc JSON ổn định và dùng `application/problem+json` cho Problem Details. Không trả status `200 OK` cho một request thất bại chỉ để client đọc một trường `success: false`; điều đó làm mất ý nghĩa của HTTP và gây khó khăn cho proxy, cache, monitoring và client chuẩn.
+For APIs, keep the JSON schema stable and use `application/problem+json` for Problem Details. Never return `200 OK` for a failed request just so the client can inspect a `success: false` field; that breaks HTTP semantics and disrupts proxies, caches, monitoring, and standard clients.
 
-Với biểu mẫu HTML, nên giữ các giá trị an toàn mà người dùng đã nhập để tránh nhập lại từ đầu. Không phản hồi lại mật khẩu, token, dữ liệu thanh toán hoặc trường nhạy cảm. Sau khi POST thành công, mô hình Post/Redirect/Get (PRG) giúp tránh gửi lại thao tác khi người dùng tải lại trang.
+For HTML forms, preserve safe user-entered values so users do not have to retype everything. Never echo back passwords, tokens, payment info, or sensitive fields. After a successful POST, the Post/Redirect/Get (PRG) pattern prevents re-sending the operation when refreshing the page.
 
-## 8. Bảo mật trong xử lý lỗi
+## 8. Security in Error Handling
 
-Thông tin lỗi có thể giúp kẻ tấn công hiểu cấu trúc hệ thống nếu được trả quá chi tiết. Hãy áp dụng các nguyên tắc sau:
+Error details can help attackers map system internals if exposed too verbosely. Apply these principles:
 
-**Không trả stack trace cho client.** Stack trace, tên package, đường dẫn file, câu SQL và thông tin cấu hình chỉ nên nằm trong log nội bộ có kiểm soát.
+**Never return stack traces to clients.** Stack traces, package names, file paths, SQL statements, and configuration info belong strictly in controlled internal logs.
 
-**Không tin dữ liệu đầu vào khi ghi log.** Giới hạn độ dài, làm sạch ký tự điều khiển và tránh log mật khẩu, access token, session ID hoặc dữ liệu cá nhân không cần thiết.
+**Do not trust input data when logging.** Limit length, sanitize control characters, and avoid logging passwords, access tokens, session IDs, or unnecessary personal data.
 
-**Không dùng exception để thay thế kiểm soát quyền.** Một endpoint phải kiểm tra quyền trên tài nguyên ở phía server mỗi lần được gọi. Ẩn nút trên View không phải biện pháp phân quyền.
+**Never use exceptions as a substitute for access control.** An endpoint must verify resource permissions on the server on every call. Hiding a button in the View is not authorization.
 
-**Giữ thông báo đủ rõ nhưng không tiết lộ dữ liệu.** Với tài nguyên nhạy cảm, chính sách có thể trả `404` thay vì xác nhận tài nguyên tồn tại nhưng người dùng không có quyền xem. Quyết định này cần nhất quán để không tạo kênh dò tìm tài nguyên.
+**Keep messages clear without leaking data.** For sensitive resources, policy may return `404` instead of confirming that the resource exists while the user lacks view permission. Apply this decision consistently so it does not create a resource enumeration channel.
 
-**Xử lý lỗi CSRF và xác thực đúng tầng.** Trong Spring Security, lỗi bị chặn ở filter chain cần được xử lý bằng `AuthenticationEntryPoint` hoặc `AccessDeniedHandler` phù hợp; không giả định mọi request đều đến ControllerAdvice.
+**Handle CSRF and authentication errors in the right layer.** In Spring Security, errors blocked at the filter chain must be handled via an appropriate `AuthenticationEntryPoint` or `AccessDeniedHandler`; never assume every request reaches `ControllerAdvice`.
 
-**Không nuốt lỗi bất ngờ.** Bắt `Exception` chung rồi trả danh sách rỗng hoặc trang thành công sẽ che giấu sự cố. Hãy ghi log có correlation ID, trả `500` an toàn và cho phép hệ thống giám sát phát hiện lỗi.
+**Do not swallow unexpected errors.** Catching broad `Exception` and returning an empty list or success page hides incidents. Log with a correlation ID, return a safe `500`, and allow monitoring systems to detect failures.
 
-## 9. Kiểm thử xử lý lỗi
+## 9. Testing Error Handling
 
-Kiểm thử nên bao phủ cả mã HTTP, nội dung response, header và việc không thực hiện tác động nghiệp vụ khi request không hợp lệ.
+Tests should cover HTTP status codes, response payloads, headers, and verifying no business side effects run when a request is invalid.
 
-| Tình huống | Kết quả cần xác minh |
+| Situation | Outcome to verify |
 |---|---|
-| Thiếu trường bắt buộc | Trả lỗi validation; Service không được gọi |
-| UUID hoặc ngày sai định dạng | Binding thất bại và response phù hợp, thường là `400` |
-| JSON sai cú pháp | Trả `400`, không lộ parser stack trace |
-| `Content-Type` không hỗ trợ | Trả `415` |
-| HTTP method không được hỗ trợ | Trả `405` và có header `Allow` |
-| Không đăng nhập | Trả `401` theo cơ chế xác thực |
-| Không đủ quyền | Trả `403` hoặc `404` theo chính sách bảo mật |
-| ID không tồn tại | Trả `404` |
-| Hành động xung đột trạng thái | Trả `409` hoặc `422` theo hợp đồng |
-| Lỗi ngoài dự kiến | Trả `500` an toàn; log nội bộ có thông tin tương quan |
+| Missing required field | Returns validation error; Service is not invoked |
+| Malformed UUID or date | Binding fails and returns proper response, typically `400` |
+| Malformed JSON | Returns `400`, no parser stack trace exposed |
+| Unsupported `Content-Type` | Returns `415` |
+| Unsupported HTTP method | Returns `405` with `Allow` header |
+| Unauthenticated | Returns `401` per authentication scheme |
+| Insufficient permissions | Returns `403` or `404` per security policy |
+| Nonexistent ID | Returns `404` |
+| Action conflicts with state | Returns `409` or `422` per contract |
+| Unexpected error | Returns safe `500`; internal log contains correlation info |
 
-**Unit test cho Model/Service** kiểm tra quy tắc nghiệp vụ và ngoại lệ được ném ra. **Test Controller** kiểm tra status, view hoặc body, header và việc gọi Service. **Integration test** kiểm tra route, filter bảo mật, binding, exception handler và cơ sở dữ liệu trong một luồng gần với thực tế.
+**Unit tests for Model/Service** verify business rules and thrown exceptions. **Controller tests** verify status codes, Views or bodies, headers, and Service calls. **Integration tests** verify routing, security filters, binding, exception handlers, and the database in a realistic end-to-end flow.
 
-Với lỗi do ràng buộc dữ liệu ở cơ sở dữ liệu, nên có kiểm thử tích hợp cho trường hợp xung đột đồng thời hoặc unique constraint. Chỉ kiểm tra một lần gọi `existsBy...` không chứng minh hệ thống tránh được hai request cùng ghi một giá trị.
+For errors from database constraints, write integration tests covering concurrent conflicts or unique constraints. Simply testing a single `existsBy...` call does not prove the system prevents two concurrent requests from writing duplicate values.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Pitfalls
 
-- **Trả `200 OK` cho mọi tình huống:** client không phân biệt được thành công và thất bại bằng giao thức.
-- **Dùng `400` cho mọi lỗi:** lỗi quyền, tài nguyên, method và xung đột nghiệp vụ có ngữ nghĩa khác nhau.
-- **Nhầm `405` với hành động nghiệp vụ bị từ chối:** một bên là HTTP method, bên kia là trạng thái miền.
-- **Để Controller bắt và xử lý mọi ngoại lệ:** logic lặp lại và response không nhất quán.
-- **Chỉ validate ở giao diện:** API hoặc tác vụ nền có thể gửi dữ liệu bỏ qua giao diện.
-- **Trả nguyên văn exception hoặc stack trace:** làm lộ thông tin nội bộ và đôi khi dữ liệu nhạy cảm.
-- **Nuốt lỗi rồi trả collection rỗng:** khiến người dùng hiểu sai trạng thái dữ liệu và làm mất dấu sự cố.
-- **Chỉ ẩn nút thao tác:** request trực tiếp vẫn có thể đến server nếu endpoint không kiểm tra quyền.
-- **Không kiểm thử header và status:** ví dụ response `405` thiếu `Allow` hoặc lỗi validation lại trả status thành công.
+- **Returning `200 OK` for every situation:** clients cannot distinguish success from failure at the protocol level.
+- **Using `400` for every error:** permission, resource, method, and business-conflict errors carry distinct semantics.
+- **Confusing `405` with a rejected business action:** one concerns the HTTP method, the other concerns domain state.
+- **Having Controllers catch and format every exception:** duplicates logic and produces inconsistent responses.
+- **Validating only in the UI:** APIs or background tasks can submit data bypassing the UI.
+- **Returning raw exceptions or stack traces:** exposes internal structure and sometimes sensitive data.
+- **Swallowing errors and returning an empty collection:** misleads users about data state and hides failures.
+- **Only hiding action buttons:** direct requests still reach the server if the endpoint skips permission checks.
+- **Not testing headers and status codes:** e.g., a `405` response missing `Allow`, or validation errors returning a success status.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Controller là điểm điều phối request và response, nhưng lỗi có thể được phát hiện ở nhiều tầng của ứng dụng. Hãy phân biệt lỗi cú pháp và validation, lỗi xác thực/phân quyền, lỗi định tuyến hoặc HTTP method, lỗi không tìm thấy tài nguyên, xung đột nghiệp vụ và lỗi hệ thống. Mỗi loại cần mã HTTP, thông điệp và cơ chế xử lý phù hợp.
+The Controller is the coordination point for requests and responses, while errors may be detected across many application layers. Distinguish syntax and validation errors, authentication/authorization errors, routing or HTTP method errors, resource-not-found errors, business conflicts, and system failures. Each category requires an appropriate HTTP code, message, and handling mechanism.
 
-Khi thiết kế luồng lỗi MVC, hãy xác định thành phần nào có đủ thông tin để phát hiện vấn đề, nơi nào chịu trách nhiệm chuyển lỗi thành response, dữ liệu nào được phép tiết lộ và cách client có thể khắc phục. Một hợp đồng lỗi nhất quán giúp giao diện dễ sử dụng, API dễ tích hợp và hệ thống dễ vận hành.
+When designing an MVC error flow, identify which component has enough context to detect the problem, where errors are converted into responses, what information may be disclosed, and how clients can recover. A consistent error contract makes UIs easier to use, APIs easier to integrate, and systems easier to operate.

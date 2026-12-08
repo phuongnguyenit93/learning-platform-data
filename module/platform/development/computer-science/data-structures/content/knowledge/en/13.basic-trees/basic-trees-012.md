@@ -1,20 +1,20 @@
-# Phân biệt cây biểu diễn dữ liệu với cây tìm kiếm và heap
+# Distinguishing Data-Representation Trees from Search Trees and Heaps
 
-Một cây thư mục, cây biểu thức, cây tìm kiếm nhị phân và heap đều có thể được vẽ bằng các nút nối với nhau. Nhưng **cùng có hình dạng cây không có nghĩa chúng hỗ trợ cùng thao tác hoặc có cùng bất biến**. Cây thư mục chủ yếu biểu diễn quan hệ cha–con; cây tìm kiếm nhị phân (*binary search tree – BST*) sắp xếp khóa theo vị trí trái/phải để tìm kiếm; heap tổ chức phần tử theo **ưu tiên giữa cha và con** để lấy phần tử nhỏ nhất hoặc lớn nhất nhanh.
+A directory tree, an expression tree, a binary search tree, and a heap can all be drawn as connected nodes. However, **sharing a tree shape does not mean they support the same operations or enforce the same invariants**. A directory tree mainly represents parent–child relationships; a binary search tree (*BST*) orders keys by left/right position for lookup; a heap organizes elements by **parent–child priority** for fast minimum or maximum extraction.
 
-Bài thuộc chương **Cây cơ bản** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, chú trọng **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Mục tiêu của bài là nhìn ra ba lớp khác nhau: **cấu trúc phân cấp để biểu diễn dữ liệu**, **cấu trúc thứ tự để tìm kiếm theo khóa**, và **cấu trúc ưu tiên để truy xuất cực trị**; từ đó chọn đúng cấu trúc cho từng bài toán.
+This lesson belongs to the **Basic Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, emphasizing **invariants, operations, and time/space complexity**. The goal of this lesson is to distinguish three different classes: **hierarchical structures for data representation**, **ordered structures for key lookup**, and **priority structures for extremum access**, and thereby select the right structure for each problem.
 
-## 1. “Cây” là hình thức tổ chức, chưa phải lời hứa về thao tác
+## 1. "Tree" Is an Organization Form, Not a Promise of Operations
 
-Trong mô hình cây có gốc, ta có:
+In the rooted tree model, we have:
 
-- **Nút** (*node*) chứa dữ liệu hoặc tham chiếu tới dữ liệu.
-- **Gốc** (*root*) không có cha.
-- **Con** (*child*) là nút nối trực tiếp bên dưới một nút.
-- **Lá** (*leaf*) là nút không có con.
-- **Cây con** (*subtree*) gồm một nút và toàn bộ hậu duệ của nó.
+- **Node** holding data or references to data.
+- **Root** with no parent.
+- **Child** connected directly below a node.
+- **Leaf** with no children.
+- **Subtree** consisting of a node and all of its descendants.
 
-Ví dụ cây biểu diễn các thư mục:
+Example tree representing directories:
 
 ~~~text
 /
@@ -28,24 +28,24 @@ Ví dụ cây biểu diễn các thư mục:
     └── config
 ~~~
 
-Để biểu diễn quan hệ này, cấu trúc dữ liệu cần biết **nút nào là cha của nút nào**, và mỗi nút nằm trong nhánh nào. Ta có thể cần:
+To represent this relationship, the data structure needs to know **which node is the parent of which node**, and which branch each node resides in. We may need to:
 
-- Lấy cha trực tiếp hoặc liệt kê các con.
-- Duyệt toàn bộ cây theo thứ tự trước/sau/theo mức.
-- Tính độ sâu, chiều cao, kích thước cây con.
-- Thêm, chuyển hoặc xóa một cây con theo quy tắc nghiệp vụ.
+- Get the direct parent or list direct children.
+- Traverse the entire tree in preorder, postorder, or level order.
+- Compute depth, height, and subtree size.
+- Add, move, or delete a subtree per domain rules.
 
-Không có yêu cầu nào ở đây bắt buộc các giá trị ở nhánh trái phải nhỏ hơn giá trị ở nhánh phải. **Vị trí con là quan hệ cấu trúc**, không tự mang nghĩa so sánh khóa.
+Nothing here requires values in a left branch to be smaller than values in a right branch. **Child position is a structural relationship**, carrying no automatic key-comparison semantics.
 
-### 1.1. Cây tổng quát, cây có thứ tự và cây nhị phân
+### 1.1. General Trees, Ordered Trees, and Binary Trees
 
-Các loại cây biểu diễn dữ liệu có thể có hình dạng khác nhau:
+Data-representation trees can take different shapes:
 
-- **Cây tổng quát** (*general tree*): một nút có thể có số con tùy ý.
-- **Cây có thứ tự** (*ordered tree*): thứ tự các con có ý nghĩa; đổi vị trí hai con có thể làm thay đổi dữ liệu được biểu diễn.
-- **Cây nhị phân** (*binary tree*): mỗi nút có tối đa hai vị trí con, thường gọi là trái và phải.
+- **General tree**: a node can have an arbitrary number of children.
+- **Ordered tree**: the order of children matters; swapping two children can change the data being represented.
+- **Binary tree**: each node has at most two child slots, commonly called left and right.
 
-Một cây nhị phân **không mặc nhiên là BST**. Ví dụ:
+A binary tree is **not automatically a BST**. For example:
 
 ~~~text
         10
@@ -53,40 +53,40 @@ Một cây nhị phân **không mặc nhiên là BST**. Ví dụ:
       90   2
 ~~~
 
-Đây là một cây nhị phân hợp lệ về hình dạng, nhưng **không phải BST** theo quy ước khóa trái nhỏ hơn nút và khóa phải lớn hơn nút.
+This is a structurally valid binary tree, yet **not a BST** under the convention that left keys are smaller than the node and right keys are larger.
 
-### 1.2. Hình dạng cây và ý nghĩa dữ liệu là hai quyết định riêng
+### 1.2. Tree Shape and Data Semantics Are Two Separate Decisions
 
-Ta cần phân biệt:
+We must distinguish:
 
-1. **Topology / shape:** nút nào nối với nút nào, có bao nhiêu con, cây cân bằng hay lệch.
-2. **Semantics / invariant:** dữ liệu trong nút có quy tắc gì, thứ tự con có ý nghĩa gì, thao tác nào được bảo đảm hiệu quả.
+1. **Topology / shape:** which node connects to which, how many children, balanced or skewed.
+2. **Semantics / invariant:** what rules govern node data, what child order means, and which operations are guaranteed fast.
 
-Một cây nhị phân có thể là cây biểu thức, BST hoặc heap. Cả ba có tối đa hai con, nhưng **bất biến và cách đọc dữ liệu hoàn toàn khác nhau**.
+A binary tree can be an expression tree, a BST, or a heap. All three have at most two children, yet their **invariants and data interpretations are completely different**.
 
-## 2. Cây biểu diễn dữ liệu: bảo toàn quan hệ phân cấp
+## 2. Data-Representation Trees: Preserving Hierarchy
 
-Một cây biểu diễn dữ liệu thông thường đặt trọng tâm vào **ý nghĩa của các quan hệ cha–con**. Nó không cần duy trì thứ tự khóa toàn cục hay thứ tự ưu tiên.
+A standard data-representation tree focuses on the **meaning of parent–child relationships**. It need not maintain global key order or priority order.
 
-### 2.1. Cây thư mục và cây tổ chức
+### 2.1. Directory Trees and Organization Trees
 
-Trong cây thư mục, **home** là cha của **learner**, **learner** là cha của **notes.txt** và **projects**. Nếu ứng dụng yêu cầu mỗi mục có đúng một thư mục cha trong quan hệ chứa trực tiếp, mỗi nút khác gốc có một cha.
+In a directory tree, **home** is the parent of **learner**, and **learner** is the parent of **notes.txt** and **projects**. If an application requires every item to have one parent folder in direct containment, every non-root node has one parent.
 
-Các thao tác thường gặp:
+Common operations:
 
-| Thao tác | Ý nghĩa | Chi phí điển hình |
+| Operation | Meaning | Typical cost |
 | --- | --- | --- |
-| **children(node)** | Liệt kê con trực tiếp | **O(d)**, với **d** là số con |
-| **parent(node)** | Lấy cha trực tiếp | **O(1)** nếu lưu con trỏ cha |
-| **traverse(root)** | Duyệt toàn bộ | **O(n)** |
-| **subtree_size(node)** | Đếm nút trong cây con | **O(s)** nếu phải duyệt **s** nút |
-| **find_by_name(name)** | Tìm theo tên trong cây tổng quát | **O(n)** nếu không có chỉ mục phụ |
+| **children(node)** | List direct children | **O(d)**, where **d** is child count |
+| **parent(node)** | Get direct parent | **O(1)** if parent pointer is stored |
+| **traverse(root)** | Visit entire tree | **O(n)** |
+| **subtree_size(node)** | Count nodes in subtree | **O(s)** if traversing **s** nodes |
+| **find_by_name(name)** | Search by name in a general tree | **O(n)** without a secondary index |
 
-Một cây thư mục có thể lưu hai file cùng tên trong hai thư mục khác nhau. Tên file **không nhất thiết duy nhất trên toàn cây**; tính duy nhất có thể chỉ áp dụng trong phạm vi từng thư mục. Đây là quy tắc nghiệp vụ của mô hình, không phải quy tắc BST.
+A directory tree can hold two files with the same name in two different folders. File names **need not be globally unique across the tree**; uniqueness may apply only within each folder. That is a domain rule of the model, not a BST rule.
 
-### 2.2. Cây biểu thức
+### 2.2. Expression Trees
 
-Một biểu thức số học có thể được biểu diễn bằng cây nhị phân:
+An arithmetic expression can be represented by a binary tree:
 
 ~~~text
           (+)
@@ -96,29 +96,29 @@ Một biểu thức số học có thể được biểu diễn bằng cây nh�
      2     3
 ~~~
 
-Nút toán tử là cha, các toán hạng là con. **Thứ tự trái/phải có ý nghĩa**: **2 - 3** khác **3 - 2**. Việc duyệt cây tạo ra các dạng biểu diễn:
+Operator nodes are parents; operands are children. **Left/right order matters**: **2 - 3** differs from **3 - 2**. Traversing the tree produces notations:
 
-- Preorder: **+ * 2 3 5** (tiền tố).
-- Inorder: **2 * 3 + 5** (cần ngoặc khi muốn bảo toàn ưu tiên trong mọi trường hợp).
-- Postorder: **2 3 * 5 +** (hậu tố).
+- Preorder: **+ * 2 3 5** (prefix).
+- Inorder: **2 * 3 + 5** (parentheses needed in general to preserve precedence).
+- Postorder: **2 3 * 5 +** (postfix).
 
-Các vị trí con được quyết định bởi cú pháp biểu thức, **không phải bằng cách so sánh giá trị số**.
+Child positions are dictated by expression syntax, **not by comparing numeric values**.
 
-### 2.3. Bất biến chính của cây biểu diễn dữ liệu
+### 2.3. Main Invariants of Data-Representation Trees
 
-Tùy bài toán, các bất biến có thể gồm:
+Depending on the problem, invariants may include:
 
-- Có một gốc xác định; mọi nút hợp lệ đều tới được từ gốc.
-- Mỗi nút khác gốc có đúng một cha nếu mô hình là cây phân cấp đơn.
-- Không có chu trình cha–con.
-- Danh sách con và con trỏ cha nhất quán nếu lưu cả hai.
-- Nếu cây có thứ tự, vị trí trái/phải hoặc thứ tự danh sách con phải được bảo toàn.
+- A designated root; every valid node is reachable from the root.
+- Every non-root node has one parent if the model is a single-parent hierarchy.
+- No parent–child cycles.
+- Children lists and parent pointers stay consistent if both are stored.
+- For ordered trees, left/right positions or children list order are preserved.
 
-**Không có bất biến “khóa trái < khóa cha < khóa phải”**, trừ khi ta đang nói tới BST. Vì vậy, tìm một giá trị bất kỳ trong cây tổng quát thường cần duyệt nhiều nút.
+**There is no "left key < parent key < right key" invariant**, unless we are specifically talking about a BST. Hence, searching for an arbitrary value in a general tree typically requires inspecting many nodes.
 
-## 3. Cây tìm kiếm nhị phân: vị trí mã hóa thứ tự khóa
+## 3. Binary Search Trees: Position Encodes Key Order
 
-BST là một loại **cây nhị phân có bất biến thứ tự**. Với khóa phân biệt và quy ước nhỏ hơn sang trái, lớn hơn sang phải:
+A BST is a **binary tree with an ordering invariant**. With distinct keys and the convention smaller-left, larger-right:
 
 \[
 \forall x\in left(v): key(x)<key(v),
@@ -127,9 +127,9 @@ BST là một loại **cây nhị phân có bất biến thứ tự**. Với kh�
 \forall y\in right(v): key(y)>key(v).
 \]
 
-Hai điều kiện áp dụng cho **toàn bộ cây con trái/phải**, không chỉ hai nút con trực tiếp.
+Both conditions apply to the **entire left/right subtrees**, not just the two direct children.
 
-Ví dụ:
+Example:
 
 ~~~text
                  40
@@ -139,43 +139,43 @@ Ví dụ:
           10   30  50   70
 ~~~
 
-Tìm khóa **50**:
+Searching for key **50**:
 
-1. So với **40**: **50 > 40**, đi phải.
-2. So với **60**: **50 < 60**, đi trái.
-3. Gặp **50**, thành công.
+1. Compare with **40**: **50 > 40**, go right.
+2. Compare with **60**: **50 < 60**, go left.
+3. Encounter **50**, found.
 
-Mỗi bước loại bỏ một nhánh không thể chứa khóa cần tìm nhờ **bất biến thứ tự**.
+Each step eliminates a branch that cannot contain the target key thanks to the **ordering invariant**.
 
-### 3.1. Inorder của BST cho khóa tăng dần
+### 3.1. Inorder of a BST Yields Ascending Keys
 
-Duyệt theo thứ tự **trái → nút → phải** (*inorder*) trên BST sẽ xuất khóa tăng dần:
+Traversing **left → node → right** (*inorder*) on a BST outputs keys in ascending order:
 
 ~~~text
 10, 20, 30, 40, 50, 60, 70
 ~~~
 
-Tính chất này không đúng với mọi cây nhị phân. Nếu cây chỉ là cây biểu diễn dữ liệu, inorder có thể có ý nghĩa riêng hoặc không có ý nghĩa so sánh nào.
+This property does not hold for all binary trees. If the tree is merely a data-representation tree, inorder can have domain-specific meaning or no sorting meaning at all.
 
-### 3.2. Khóa trùng cần chính sách rõ ràng
+### 3.2. Duplicate Keys Require an Explicit Policy
 
-BST phải định nghĩa cách xử lý khóa bằng nhau:
+A BST must define how equal keys are handled:
 
-- Từ chối khóa trùng, mỗi khóa chỉ có một nút.
-- Lưu một danh sách/bộ đếm các giá trị trùng tại nút khóa.
-- Dùng comparator có tie-breaker để tạo khóa tổng hợp, chẳng hạn **(score, id)**.
-- Quy định khóa bằng nhau luôn đi một phía, nhưng phải giữ nhất quán trong cả tìm, chèn và xóa.
+- Reject duplicate keys, keeping one node per key.
+- Store a list/count of duplicate values at the key's node.
+- Use a tie-breaking comparator forming a composite key, e.g., **(score, id)**.
+- Route equal keys consistently to one side across search, insert, and delete.
 
-Không có một quy ước duy nhất cho mọi BST. Các ví dụ sau đây dùng **khóa duy nhất** để làm rõ bất biến.
+There is no single universal convention for all BSTs. The examples below use **unique keys** to keep invariants clear.
 
-## 4. Heap: hình dạng gần đầy đủ và thứ tự ưu tiên cục bộ
+## 4. Heaps: Nearly Complete Shape and Local Priority Order
 
-Heap nhị phân (*binary heap*) cũng là một cây nhị phân, nhưng nó không sắp tất cả khóa theo quan hệ trái/phải. Heap có hai bất biến:
+A **binary heap** is also a binary tree, yet does not sort all keys by left/right relationships. A heap has two invariants:
 
-1. **Bất biến hình dạng:** cây là **complete binary tree** (cây nhị phân hoàn chỉnh theo mức): mọi mức trước mức cuối đều đầy; các nút ở mức cuối được lấp từ trái sang phải.
-2. **Bất biến heap-order:** trong **min-heap**, khóa cha nhỏ hơn hoặc bằng khóa của từng con; trong **max-heap**, khóa cha lớn hơn hoặc bằng khóa của từng con.
+1. **Shape invariant:** the tree is a **complete binary tree**: every level before the last is full; nodes on the last level are filled from left to right.
+2. **Heap-order invariant:** in a **min-heap**, parent key ≤ each child's key; in a **max-heap**, parent key ≥ each child's key.
 
-Min-heap ví dụ:
+Example min-heap:
 
 ~~~text
              4
@@ -185,17 +185,17 @@ Min-heap ví dụ:
         15  10 9
 ~~~
 
-Ta có:
+We have:
 
-- **4 <= 8** và **4 <= 6**.
+- **4 <= 8** and **4 <= 6**.
 - **8 <= 15**, **8 <= 10**.
 - **6 <= 9**.
 
-Vì thế **gốc là phần tử nhỏ nhất**. Nhưng hai nhánh không được sắp theo thứ tự toàn cục: **8** lớn hơn **6** dù nằm bên trái; **15** có thể lớn hơn các nút ở nhánh khác.
+Hence the **root is the minimum element**. Yet the two branches are not globally sorted: **8** is larger than **6** even though it sits on the left; **15** can be larger than nodes in the other branch.
 
-### 4.1. Heap không phải BST
+### 4.1. A Heap Is Not a BST
 
-Xét min-heap:
+Consider the min-heap:
 
 ~~~text
           2
@@ -205,47 +205,47 @@ Xét min-heap:
      9   8
 ~~~
 
-Heap hợp lệ vì mỗi cha không lớn hơn con. Nhưng nó **không phải BST**: con phải của **2** là **4**, còn cây con trái chứa **7, 9, 8**, đều lớn hơn **2**; quan hệ BST không được thỏa trên cây con trái.
+The heap is valid because each parent is no larger than its children. Yet it is **not a BST**: **2**'s right child is **4**, while the left subtree holds **7, 9, 8**, all larger than **2**; the BST condition fails on the left subtree.
 
-Nếu tìm **8** trong heap, ta không thể dùng quy tắc BST “nhỏ hơn đi trái, lớn hơn đi phải”. Một phép tìm tùy ý có thể phải xét **O(n) nút**.
+When searching for **8** in the heap, we cannot apply the BST rule "smaller goes left, larger goes right". An arbitrary search may have to inspect **O(n) nodes**.
 
-### 4.2. Heap chỉ bảo đảm phần tử ưu tiên nhất ở gốc
+### 4.2. A Heap Guarantees Only the Highest-Priority Element at the Root
 
-- Min-heap: **peek_min** lấy gốc trong **O(1)**.
-- Max-heap: **peek_max** lấy gốc trong **O(1)**.
-- Thêm phần tử (*push*) và lấy gốc (*pop*): **O(log n)** nhờ chiều cao complete tree là **O(log n)**.
-- Tìm một khóa bất kỳ: **O(n)** trong trường hợp tổng quát.
+- Min-heap: **peek_min** reads root in **O(1)**.
+- Max-heap: **peek_max** reads root in **O(1)**.
+- **Push** and **pop** root: **O(log n)** because complete tree height is **O(log n)**.
+- Finding an arbitrary key: **O(n)** in general.
 
-Nếu cần mọi khóa tăng dần, có thể liên tục lấy phần tử nhỏ nhất từ min-heap; tổng thời gian **O(n log n)** và heap bị tiêu thụ nếu thao tác trực tiếp. Heap **không cung cấp sorted traversal miễn phí**.
+If all keys are needed in ascending order, you can repeatedly pop the minimum from a min-heap; total time is **O(n log n)** and the heap is consumed if operated on directly. A heap **does not provide a free sorted traversal**.
 
-## 5. So sánh ba loại bất biến
+## 5. Comparing the Three Kinds of Invariants
 
-Đây là điểm cốt lõi của bài:
+This is the core takeaway of the lesson:
 
-| Loại cây | Bất biến hình dạng / cấu trúc | Bất biến giá trị | Thao tác được ưu tiên |
+| Tree type | Shape / structural invariant | Value invariant | Prioritized operations |
 | --- | --- | --- | --- |
-| **Cây biểu diễn dữ liệu** | Quan hệ cha–con, có thể tổng quát hoặc nhị phân | Theo ngữ nghĩa dữ liệu; không bắt buộc thứ tự khóa | Duyệt phân cấp, liệt kê con, thao tác cây con |
-| **BST** | Cây nhị phân; hình dạng không nhất thiết complete | Mọi khóa cây con trái nhỏ hơn nút; cây con phải lớn hơn nút (theo comparator) | Tìm, chèn, xóa và truy vấn theo thứ tự |
-| **Min-heap / Max-heap** | Complete binary tree | Cha ưu tiên hơn hoặc bằng các con | Lấy min/max nhanh, quản lý ưu tiên |
+| **Data-representation tree** | Parent–child relationships, general or binary | Domain semantics; no key ordering required | Hierarchical traversal, listing children, subtree operations |
+| **BST** | Binary tree; shape need not be complete | All left subtree keys smaller than node; right subtree keys larger (per comparator) | Search, insert, delete, and ordered queries |
+| **Min-heap / Max-heap** | Complete binary tree | Parent has higher or equal priority than children | Fast min/max access, priority management |
 
-**Không thể thay thế một loại bằng loại khác chỉ vì chúng đều có nút và cạnh.** Nếu thay đổi cách tổ chức mà không bảo toàn bất biến, thao tác được kỳ vọng có thể trả sai.
+**You cannot substitute one type for another just because all three have nodes and edges.** Switching organization without preserving invariants causes expected operations to return wrong answers.
 
-### 5.1. Hình dạng và thứ tự có thể độc lập
+### 5.1. Shape and Ordering Can Be Independent
 
-- Một cây biểu diễn dữ liệu có thể cân bằng hoặc lệch mà vẫn biểu diễn đúng phân cấp.
-- Một BST có thể rất lệch nhưng vẫn giữ bất biến thứ tự.
-- Một heap phải complete theo mức, nhưng không cần giữ thứ tự BST.
+- A data-representation tree can be balanced or skewed while accurately representing a hierarchy.
+- A BST can be very skewed while still preserving the ordering invariant.
+- A heap must be complete level-by-level, yet need not preserve BST order.
 
-Vì vậy:
+Therefore:
 
-- **Complete** là điều kiện hình dạng, không đồng nghĩa cân bằng theo mọi tiêu chí.
-- **Balanced BST** có thêm điều kiện về chiều cao để bảo đảm tìm kiếm logarit.
-- **Heap-order** chỉ so sánh cha với con, không so sánh mọi cặp nút.
-- **BST-order** so sánh toàn bộ khóa ở cây con trái/phải.
+- **Complete** is a shape condition, not synonymous with balanced by every criterion.
+- A **balanced BST** adds a height condition to guarantee logarithmic search.
+- **Heap-order** compares only parent with children, not every pair of nodes.
+- **BST-order** compares all keys across left/right subtrees.
 
-## 6. Biểu diễn trong bộ nhớ: con trỏ và mảng
+## 6. Memory Representations: Pointers and Arrays
 
-### 6.1. Cây tổng quát bằng danh sách con
+### 6.1. General Tree with Children Lists
 
 ~~~python
 class GeneralNode:
@@ -259,9 +259,9 @@ system = GeneralNode("system")
 root.children = [home, system]
 ~~~
 
-Mỗi nút giữ danh sách con. Chi phí bộ nhớ cho **n** nút và tổng **n-1** liên kết là **O(n)** (chưa tính dung lượng giá trị và capacity của các list).
+Each node holds a list of children. Memory cost for **n** nodes and **n-1** total links is **O(n)** (excluding payload sizes and list capacities).
 
-### 6.2. BST bằng nút có hai liên kết
+### 6.2. BST with Two-Link Nodes
 
 ~~~python
 class BSTNode:
@@ -272,11 +272,11 @@ class BSTNode:
         self.right = None
 ~~~
 
-Các trường **left**, **right** thể hiện hai vị trí con; một nút có thể thiếu một hoặc cả hai con. Để duy trì BST, code chèn/tìm phải dùng cùng comparator.
+Fields **left** and **right** represent two child positions; a node may lack one or both children. To maintain BST invariants, insert and search code must use the same comparator.
 
-### 6.3. Heap bằng mảng
+### 6.3. Heap in an Array
 
-Nhờ tính chất complete binary tree, heap nhị phân thường được lưu hiệu quả bằng **mảng không cần con trỏ con/cha**. Với chỉ số 0-based:
+Thanks to the complete binary tree property, binary heaps are commonly stored efficiently in an **array without child/parent pointers**. With 0-based indexing:
 
 \[
 parent(i)=\left\lfloor\frac{i-1}{2}\right\rfloor\quad(i>0),
@@ -285,7 +285,7 @@ parent(i)=\left\lfloor\frac{i-1}{2}\right\rfloor\quad(i>0),
 left(i)=2i+1,\qquad right(i)=2i+2.
 \]
 
-Mảng:
+Array:
 
 ~~~text
 Index:  0  1  2   3   4  5
@@ -298,31 +298,31 @@ Value: [4, 8, 6, 15, 10, 9]
           15 (3) 10 (4) 9 (5)
 ~~~
 
-Mảng biểu diễn các mức từ trái sang phải, không có ô trống ở giữa do complete-tree invariant. Điều này giúp lấy cha/con bằng phép tính chỉ số **O(1)**.
+The array represents levels left to right, with no interior gaps due to the complete-tree invariant. That allows computing parent/child positions in **O(1)** arithmetic.
 
-**Cây tổng quát hoặc BST không complete** không thể tự động dùng công thức mảng heap như vậy nếu không có quy ước lưu trữ riêng; có thể phải dành nhiều ô trống hoặc dùng con trỏ.
+**General trees or non-complete BSTs** cannot automatically use heap array formulas without a dedicated storage convention; they may require empty placeholders or pointers.
 
-## 7. Cùng một dữ liệu, ba cách tổ chức khác nhau
+## 7. Same Data, Three Different Organizations
 
-Giả sử có các số **[40, 20, 60, 10, 30, 50, 70]**.
+Suppose we have the numbers **[40, 20, 60, 10, 30, 50, 70]**.
 
-### 7.1. Cây biểu diễn dữ liệu
+### 7.1. Data-Representation Tree
 
-Nếu đây là các bước của một quy trình, ta có thể tổ chức:
+If these represent steps of a workflow, we can organize them as:
 
 ~~~text
-       "Khởi tạo"
-       /      \
-   "Đọc"     "Ghi"
-    /          \
- "Kiểm tra"   "Lưu"
+        "Init"
+        /    \
+    "Read"  "Write"
+     /          \
+  "Check"     "Save"
 ~~~
 
-Giá trị nút là nhãn bước. Không có yêu cầu rằng nhánh trái nhỏ hơn nhánh phải theo alphabet hoặc theo số.
+Node values are step labels. There is no requirement that the left branch is alphabetically or numerically smaller than the right branch.
 
 ### 7.2. BST
 
-Nếu dùng các số làm khóa, ta có thể xây BST:
+Using the numbers as keys, we can build a BST:
 
 ~~~text
                  40
@@ -332,11 +332,11 @@ Nếu dùng các số làm khóa, ta có thể xây BST:
           10   30  50   70
 ~~~
 
-Inorder trả **10, 20, 30, 40, 50, 60, 70**.
+Inorder outputs **10, 20, 30, 40, 50, 60, 70**.
 
-### 7.3. Min-heap
+### 7.3. Min-Heap
 
-Với cùng số liệu, một min-heap hợp lệ có thể là:
+With the exact same numbers, a valid min-heap can be:
 
 ~~~text
                  10
@@ -346,42 +346,42 @@ Với cùng số liệu, một min-heap hợp lệ có thể là:
           40   30  60   70
 ~~~
 
-Chỉ cần cha không lớn hơn con. **Không có bảo đảm** rằng nhánh trái chứa toàn số nhỏ hơn nhánh phải hoặc inorder trả dãy tăng.
+Only parent ≤ children is required. **There is no guarantee** that the left branch holds smaller values than the right branch or that inorder yields an ascending sequence.
 
-Ba hình đều là cây nhị phân trong ví dụ, nhưng:
+All three figures are binary trees in these examples, yet:
 
-- Cây biểu diễn dữ liệu bảo toàn ý nghĩa quan hệ.
-- BST bảo toàn thứ tự khóa.
-- Heap bảo toàn thứ tự ưu tiên cục bộ và hình dạng complete.
+- The data-representation tree preserves relational meaning.
+- The BST preserves key ordering.
+- The heap preserves local priority order and complete shape.
 
-## 8. Độ phức tạp: phải nêu rõ loại cây và chiều cao
+## 8. Complexity: Specify the Tree Type and Height
 
-Gọi **n** là số nút và **h** là chiều cao tính theo cạnh. Với cây tổng quát, nhiều thao tác duyệt tốn **O(n)**. Với BST không cân bằng, tìm kiếm phụ thuộc **h**. Với heap complete, chiều cao luôn **O(log n)**.
+Let **n** be node count and **h** be height in edges. For general trees, many traversal operations cost **O(n)**. For unbalanced BSTs, search depends on **h**. For complete heaps, height is always **O(log n)**.
 
-| Thao tác | Cây biểu diễn tổng quát | BST thường | BST cân bằng | Binary heap |
+| Operation | General representation tree | Standard BST | Balanced BST | Binary heap |
 | --- | --- | --- | --- | --- |
-| Duyệt toàn bộ | **O(n)** | **O(n)** | **O(n)** | **O(n)** |
-| Tìm khóa bất kỳ | **O(n)** nếu không có index | **O(h)**, xấu nhất **O(n)** | **O(log n)** | **O(n)** |
-| Thêm một nút | **O(1)** nếu đã biết cha và thêm cuối danh sách con | **O(h)** để tìm vị trí | **O(log n)** | **O(log n)** |
-| Xóa nút | Phụ thuộc quy tắc xóa cây con/nối lại | **O(h)** | **O(log n)** | Lấy gốc **O(log n)**; xóa tùy ý cần định vị |
-| Lấy khóa nhỏ nhất | Có thể **O(n)** | **O(h)** đi nhánh trái | **O(log n)** hoặc **O(1)** nếu lưu con trỏ biên hợp lệ | **O(1)** với min-heap |
-| Lấy khóa lớn nhất | Có thể **O(n)** | **O(h)** đi nhánh phải | **O(log n)** hoặc **O(1)** nếu lưu con trỏ biên hợp lệ | **O(1)** với max-heap |
-| Range query | Thường **O(n)** | **O(h+k)** với traversal có cắt tỉa | **O(log n+k)** | Thường **O(n)** để lọc tùy điều kiện |
+| Full traversal | **O(n)** | **O(n)** | **O(n)** | **O(n)** |
+| Find arbitrary key | **O(n)** without index | **O(h)**, worst **O(n)** | **O(log n)** | **O(n)** |
+| Insert a node | **O(1)** given parent & end append | **O(h)** to find slot | **O(log n)** | **O(log n)** |
+| Delete a node | Depends on subtree/relink policy | **O(h)** | **O(log n)** | Pop root **O(log n)**; arbitrary delete requires locating |
+| Get minimum key | Potentially **O(n)** | **O(h)** down left branch | **O(log n)** or **O(1)** with valid boundary pointer | **O(1)** for min-heap |
+| Get maximum key | Potentially **O(n)** | **O(h)** down right branch | **O(log n)** or **O(1)** with valid boundary pointer | **O(1)** for max-heap |
+| Range query | Typically **O(n)** | **O(h+k)** with pruned traversal | **O(log n+k)** | Typically **O(n)** to filter |
 
-**Chú ý:** BST thường có **O(h)**; nếu cây lệch, **h=n-1**, nên **O(n)**. Chỉ **balanced BST** có bảo đảm **h=O(log n)**. Heap tìm phần tử tùy ý thường **O(n)**, dù chiều cao logarit, bởi heap-order không cho phép bỏ qua cả nhánh theo giá trị truy vấn.
+**Note:** Standard BSTs are **O(h)**; if skewed, **h=n-1**, giving **O(n)**. Only **balanced BSTs** guarantee **h=O(log n)**. Arbitrary-key lookup in a heap is typically **O(n)** despite logarithmic height, because heap-order does not allow pruning whole branches by query value.
 
-### 8.1. Chi phí bộ nhớ
+### 8.1. Space Cost
 
-- Cây nút với danh sách con hoặc BST dùng **O(n)** bộ nhớ cho nút và liên kết.
-- Heap mảng dùng **O(n)** ô dữ liệu; capacity có thể lớn hơn size do mảng động.
-- BFS có thể cần queue tới **O(w)**, với **w** là số nút rộng nhất của một mức.
-- DFS đệ quy cần call stack tới **O(h)**; DFS lặp có bộ nhớ tùy cách lưu nút chờ, có thể tới **O(n)**.
+- Linked-node trees with children lists or BSTs use **O(n)** space for nodes and links.
+- Array heaps use **O(n)** data slots; capacity may exceed size due to dynamic arrays.
+- BFS may need a queue up to **O(w)**, where **w** is maximum width of a level.
+- Recursive DFS needs call stack up to **O(h)**; explicit-stack iterative DFS depends on how pending nodes are pushed and can reach **O(n)**.
 
-Không được chỉ so sánh bộ nhớ của payload: con trỏ trái/phải, danh sách con, metadata cân bằng, hoặc vùng trống trong mảng đều có chi phí.
+Do not compare only payload memory: left/right pointers, children lists, balance metadata, or spare array capacity all carry cost.
 
-## 9. BST: thao tác và bất biến thứ tự
+## 9. BST: Operations and Ordering Invariant
 
-### 9.1. Tìm khóa
+### 9.1. Key Lookup
 
 ~~~text
 search(node, key):
@@ -395,7 +395,7 @@ search(node, key):
     return NOT_FOUND
 ~~~
 
-Mỗi bước đi xuống một cấp, nên thời gian **O(h)**. Nếu BST cân bằng thì **O(log n)**; nếu tạo từ dãy tăng **10, 20, 30, 40** mà không tự cân bằng, nó có thể thành:
+Each step descends one level, so time is **O(h)**. If the BST is balanced, **O(log n)**; if built from ascending sequence **10, 20, 30, 40** without self-balancing, it can become:
 
 ~~~text
 10
@@ -407,67 +407,67 @@ Mỗi bước đi xuống một cấp, nên thời gian **O(h)**. Nếu BST cân
          40
 ~~~
 
-Lúc đó tìm **40** cần đi qua gần mọi nút, **O(n)**.
+Searching for **40** then traverses nearly every node, **O(n)**.
 
-### 9.2. Chèn
+### 9.2. Insertion
 
-Chèn khóa mới đi theo so sánh từ gốc tới vị trí null đầu tiên, rồi gắn nút vào đó. Thao tác giữ bất biến nếu comparator nhất quán và khóa trùng được xử lý theo chính sách.
+Inserting a new key follows comparisons from the root to the first null slot, attaching the new node there. The operation preserves the invariant if the comparator is consistent and duplicates follow the chosen policy.
 
-### 9.3. Xóa
+### 9.3. Deletion
 
-Xóa một nút BST có ba trường hợp:
+Deleting a BST node has three cases:
 
-1. **Không có con:** tháo nút khỏi cha.
-2. **Một con:** nối cha trực tiếp với con duy nhất.
-3. **Hai con:** thay khóa/value bằng **inorder successor** (nhỏ nhất trong cây con phải) hoặc **inorder predecessor** (lớn nhất trong cây con trái), rồi xóa nút thay thế ở vị trí cũ.
+1. **No children:** unlink the node from its parent.
+2. **One child:** link the parent directly to the single child.
+3. **Two children:** replace the key/value with its **inorder successor** (minimum in right subtree) or **inorder predecessor** (maximum in left subtree), then delete the replacement node from its old spot.
 
-Đối với BST cân bằng, các bước tìm và sửa cần giữ điều kiện cân bằng; AVL/red-black tree có các quy tắc xoay/đổi màu riêng.
+For balanced BSTs, search and edit steps must maintain balance conditions; AVL/red-black trees have their own rotation/recoloring rules.
 
-### 9.4. Vì sao BST không tự động là cây cân bằng?
+### 9.4. Why Is a BST Not Automatically Balanced?
 
-Bất biến thứ tự không kiểm soát độ cao. Chèn lần lượt **1, 2, 3, 4, 5** vào BST không tự cân bằng có thể tạo một đường thẳng. **Cân bằng là một bất biến bổ sung**, không suy ra từ tính chất BST.
+The ordering invariant does not constrain height. Inserting **1, 2, 3, 4, 5** sequentially into a non-self-balancing BST creates a straight line. **Balance is an additional invariant**, not implied by the BST property.
 
-## 10. Heap: thao tác và bất biến ưu tiên
+## 10. Heap: Operations and Priority Invariant
 
-### 10.1. Push (sift-up)
+### 10.1. Push (Sift-Up)
 
-Thêm phần tử mới vào **vị trí trống cuối cùng** để giữ complete shape, rồi so sánh với cha. Nếu vi phạm heap-order, đổi chỗ lên trên cho tới khi đúng:
+Place the new element at the **last open position** to preserve complete shape, then compare with its parent. If heap-order is violated, swap upward until satisfied:
 
 ~~~text
 push(x):
-    đặt x vào cuối mảng
-    while x vi phạm thứ tự với parent:
+    place x at end of array
+    while x violates order with parent:
         swap(x, parent)
-        tiếp tục tại vị trí parent
+        continue at parent position
 ~~~
 
-Độ cao complete tree là **O(log n)**, nên push mất **O(log n)**.
+Complete tree height is **O(log n)**, so push takes **O(log n)**.
 
-### 10.2. Pop root (sift-down)
+### 10.2. Pop Root (Sift-Down)
 
-Lấy phần tử ở gốc, đưa phần tử cuối lên gốc, rồi đổi xuống với con ưu tiên hơn cho tới khi heap-order được khôi phục:
+Extract the root element, move the last element to the root, then swap downward with the higher-priority child until heap-order is restored:
 
 ~~~text
 pop_root():
-    lưu root để trả về
-    đưa phần tử cuối lên root
-    loại ô cuối
-    while root vi phạm với các con:
-        đổi với con có ưu tiên hơn
-    return giá trị root cũ
+    save root to return
+    move last element to root
+    remove last slot
+    while root violates order with children:
+        swap with higher-priority child
+    return saved old root value
 ~~~
 
-Thời gian **O(log n)** do đi qua tối đa chiều cao cây.
+Time is **O(log n)** as it traverses at most tree height.
 
-### 10.3. Build heap
+### 10.3. Build Heap
 
-Có thể biến một mảng bất kỳ thành heap bằng **sift-down từ các nút trong cuối cùng về gốc**. Thuật toán bottom-up có chi phí **O(n)**, không phải **O(n log n)** như cách chèn từng phần tử một. Lý do: phần lớn nút nằm gần lá, nên chúng có ít tầng để sift-down.
+Any array can be turned into a heap by **sifting down from the last internal node back to the root**. This bottom-up algorithm runs in **O(n)**, not **O(n log n)** as repeated individual insertions do. Reason: most nodes lie near the leaves, so they have very few levels to sift down.
 
-### 10.4. Heap không hỗ trợ tìm khóa tùy ý nhanh
+### 10.4. Heaps Do Not Support Fast Arbitrary Key Lookup
 
-Trong min-heap, nếu cần tìm **x**, có thể cắt tỉa một nút **v** khi **v.key > x** chỉ khi đang tìm một khóa có thể so sánh theo điều kiện phù hợp và tất cả hậu duệ đều không nhỏ hơn **v**; tuy vậy nếu **v.key < x**, cả hai nhánh vẫn có thể chứa **x**. Trường hợp tổng quát phải xem **O(n)** nút.
+In a min-heap, searching for **x** can prune a node **v** when **v.key > x** only if searching by a matching comparable key and all descendants are no smaller than **v**; even then, if **v.key < x**, both branches can still contain **x**. The general case must inspect **O(n)** nodes.
 
-Ví dụ min-heap:
+Example min-heap:
 
 ~~~text
         1
@@ -477,13 +477,13 @@ Ví dụ min-heap:
     7   5
 ~~~
 
-Tìm **5**: không thể biết ngay đi trái hay phải chỉ bằng so sánh **5** với gốc **1**, vì cả hai nhánh đều có thể chứa một giá trị lớn hơn **1**.
+Searching for **5**: you cannot immediately pick left or right just by comparing **5** against root **1**, because both branches can contain values greater than **1**.
 
-## 11. Ví dụ Python: cây phân cấp, BST và heap
+## 11. Python Examples: Hierarchical Tree, BST, and Heap
 
-Các ví dụ dưới đây minh họa **ba API khác nhau**. Chúng không cố gắng dùng một lớp chung cho cả ba vì mỗi cấu trúc có hợp đồng riêng.
+The examples below illustrate **three distinct APIs**. They do not attempt to share a single class across all three because each structure has its own contract.
 
-### 11.1. Cây tổng quát: duyệt quan hệ cha–con
+### 11.1. General Tree: Traversing Parent–Child Relationships
 
 ~~~python
 class TreeNode:
@@ -513,9 +513,9 @@ b.children = [d, e]
 assert preorder(root) == ["A", "B", "D", "E", "C"]
 ~~~
 
-Hàm preorder duyệt mọi nút một lần, nên thời gian **O(n)**; call stack đệ quy tới **O(h)**. Cây tổng quát không tìm **"D"** trong **O(log n)** nếu không có chỉ mục phụ.
+`preorder` visits every node once, taking **O(n)** time; recursive call stack is up to **O(h)**. A general tree cannot find **"D"** in **O(log n)** without a secondary index.
 
-### 11.2. BST: tìm theo khóa
+### 11.2. BST: Searching by Key
 
 ~~~python
 class BSTNode:
@@ -550,11 +550,11 @@ assert bst_find(root, 50).key == 50
 assert bst_find(root, 99) is None
 ~~~
 
-Đây là BST cân đối trong ví dụ, nhưng hàm tìm vẫn có độ phức tạp **O(h)**, không tự bảo đảm **O(log n)** cho mọi cây BST. Hàm trả **None** khi không tìm thấy; nếu value của nút cũng có thể là **None**, caller cần kiểm tra **node có tồn tại** chứ không chỉ đọc **node.value**.
+This is an evenly shaped BST in the example, yet search complexity remains **O(h)**—not guaranteed **O(log n)** for every BST. The function returns **None** when missing; if a node's value can also be **None**, callers must check **node existence** rather than reading **node.value** alone.
 
-### 11.3. Heap: lấy phần tử ưu tiên nhất
+### 11.3. Heap: Extracting the Highest-Priority Element
 
-Python **heapq** triển khai **min-heap** trên list:
+Python's **heapq** implements a **min-heap** on lists:
 
 ~~~python
 import heapq
@@ -562,7 +562,7 @@ import heapq
 tasks = [(30, "job-C"), (10, "job-A"), (20, "job-B")]
 heapq.heapify(tasks)  # O(n)
 
-assert tasks[0] == (10, "job-A")  # min ở gốc
+assert tasks[0] == (10, "job-A")  # min at root
 
 heapq.heappush(tasks, (5, "urgent"))
 priority, task = heapq.heappop(tasks)
@@ -570,113 +570,113 @@ priority, task = heapq.heappop(tasks)
 assert (priority, task) == (5, "urgent")
 ~~~
 
-Nếu tuple có hai trường, Python so sánh theo thứ tự từ trường đầu; nếu ưu tiên trùng, trường thứ hai có thể được dùng để tie-break. Nếu trường thứ hai là đối tượng không so sánh được, nên thêm một **counter tăng đơn điệu** làm khóa phụ. Với dữ liệu ưu tiên thay đổi, **heapq** không tự cập nhật vị trí của entry; thường dùng lazy deletion/version hoặc cấu trúc có handle/index nếu cần cập nhật trực tiếp.
+With two-field tuples, Python compares starting from the first field; on priority ties, the second field may be used as tie-breaker. If the second field is not comparable, include a **monotonically increasing counter** as a secondary key. When priorities mutate, **heapq** does not automatically reposition entries; lazy deletion/versioning or an indexed handle heap is typically used if direct updates are required.
 
-### 11.4. So sánh mục tiêu của ba ví dụ
+### 11.4. Comparing Goals of the Three Examples
 
-| API | Câu hỏi được tối ưu | Không được giả định |
+| API | Optimized question | Must not be assumed |
 | --- | --- | --- |
-| **TreeNode.children** | Nút nào là con của nút này? | Tìm giá trị tùy ý logarit |
-| **bst_find** | Khóa có nằm trong BST không? | Cây luôn cân bằng |
-| **heapq** | Phần tử ưu tiên nhỏ nhất hiện tại là gì? | Duyệt toàn bộ theo thứ tự đã sắp |
+| **TreeNode.children** | Which nodes are children of this node? | Logarithmic arbitrary value search |
+| **bst_find** | Is this key present in the BST? | Tree is always balanced |
+| **heapq** | What is the current smallest-priority item? | Full sorted traversal |
 
-## 12. Ứng dụng và lựa chọn cấu trúc
+## 12. Applications and Structure Selection
 
-| Bài toán | Cấu trúc phù hợp | Lý do |
+| Problem | Suitable structure | Reason |
 | --- | --- | --- |
-| Thư mục, DOM, sơ đồ tổ chức một-cha | **Cây biểu diễn dữ liệu** | Quan hệ phân cấp là dữ liệu cốt lõi |
-| Phân tích cú pháp, biểu thức | **Cây cú pháp/AST** | Vị trí nút thể hiện cấu trúc cú pháp |
-| Từ điển cần tìm khóa và range theo khóa | **Balanced BST / ordered map** | Bất biến thứ tự hỗ trợ lower_bound/range |
-| Lấy công việc có deadline sớm nhất liên tục | **Min-heap** | Gốc luôn là ưu tiên nhỏ nhất |
-| Lấy điểm cao nhất liên tục | **Max-heap** | Gốc luôn là điểm cao nhất |
-| Tìm ID chính xác với tần suất cao | **Hash map** | Lookup kỳ vọng **O(1)** |
-| Vừa tra ID vừa liệt kê theo điểm | **Hash map + ordered index** | Hai cấu trúc phục vụ hai kiểu truy vấn |
-| Duyệt các đỉnh theo khoảng cách từ gốc | **Cây + BFS/queue** | Xử lý theo từng mức |
+| Folders, DOM, single-parent org chart | **Data-representation tree** | Hierarchical relationships are the core data |
+| Parsing, expressions | **Syntax tree / AST** | Node positions express syntactic structure |
+| Dictionary needing key lookup and key ranges | **Balanced BST / ordered map** | Ordering invariant supports lower_bound/range |
+| Repeatedly picking earliest-deadline job | **Min-heap** | Root always holds smallest priority |
+| Repeatedly picking highest score | **Max-heap** | Root always holds highest score |
+| High-frequency exact ID lookup | **Hash map** | **O(1)** expected lookup |
+| Both ID lookup and score-ordered listing | **Hash map + ordered index** | Two structures serve two query patterns |
+| Visiting vertices by distance from root | **Tree + BFS/queue** | Level-by-level processing |
 
-### 12.1. Ví dụ chọn cấu trúc cho hệ thống bài tập
+### 12.1. Example: Choosing Structures for a Learning Exercise System
 
-Một nền tảng học tập cần:
+A learning platform needs to:
 
-1. Xem bài nộp theo **submissionId**.
-2. Lấy bài cần chấm có ưu tiên cao nhất.
-3. Liệt kê cấu trúc chương–bài–chủ đề.
+1. View submissions by **submissionId**.
+2. Fetch the highest-priority submission to grade.
+3. List the module–chapter–lesson–topic hierarchy.
 
-Có thể dùng:
+We can use:
 
-- **Hash map** **submissionId → submission** cho truy cập chính xác.
-- **Heap** cho hàng đợi ưu tiên chấm bài.
-- **Cây phân cấp** cho module/chương/bài/chủ đề.
+- **Hash map** **submissionId → submission** for exact lookup.
+- **Heap** for the grading priority queue.
+- **Hierarchical tree** for module/chapter/lesson/topic structure.
 
-Không nên dùng một heap để biểu diễn module/chương vì heap-order không bảo toàn quan hệ cha–con theo nội dung. Cũng không nên dùng cây phân cấp để tìm ID chính xác nhanh nếu cây không có bất biến thứ tự hay chỉ mục phụ.
+Do not use a heap to represent modules/chapters because heap-order does not preserve content parent–child relationships. Nor should you use a hierarchical tree for fast exact ID lookup if it lacks ordering invariants or a secondary index.
 
-Nếu ưu tiên của bài nộp thay đổi, heap và hash map cần đồng bộ. Nếu chương chuyển bài sang nhánh khác, cây nội dung cần bảo toàn không chu trình và cha duy nhất. **Cùng một ứng dụng có thể cần nhiều cấu trúc khác nhau**, mỗi cấu trúc giữ một tập bất biến riêng.
+If a submission's priority changes, heap and hash map must stay synced. If a chapter moves a lesson to another branch, the content tree must preserve acyclicity and unique parents. **A single application can need multiple structures**, each maintaining its own set of invariants.
 
-## 13. Các lỗi thường gặp khi gọi mọi cấu trúc là “cây”
+## 13. Common Mistakes When Calling Every Structure a "Tree"
 
-1. **Nghĩ cây nhị phân đồng nghĩa BST.** Cây nhị phân chỉ giới hạn tối đa hai con; chưa có bất biến khóa.
-2. **Nghĩ heap là BST.** Heap chỉ so sánh cha với con; không có thứ tự toàn cục trái/phải.
-3. **Nghĩ complete tree là balanced BST.** Complete là hình dạng; BST-order và cân bằng là các bất biến khác.
-4. **Nghĩ cây biểu diễn dữ liệu tự tìm kiếm logarit.** Không có chỉ mục thứ tự thì tìm một giá trị bất kỳ thường **O(n)**.
-5. **Dùng inorder trên cây tổng quát rồi mong khóa tăng dần.** Chỉ BST với quy tắc phù hợp mới có tính chất ấy.
-6. **Lấy gốc heap làm đại diện cho mọi phần tử ưu tiên tiếp theo.** Gốc là cực trị; muốn phần tử kế tiếp phải pop và khôi phục heap.
-7. **Cho rằng chiều cao cây luôn logarit.** Cây tổng quát hoặc BST lệch có thể cao **O(n)**.
-8. **Dùng heap để range query.** Heap không duy trì thứ tự đủ mạnh để bỏ qua nhánh theo khoảng.
-9. **Cập nhật dữ liệu mà không duy trì bất biến.** Đổi khóa trong BST hoặc đổi ưu tiên trong heap mà không tái cấu trúc sẽ làm truy vấn sai.
-10. **Dùng một cấu trúc cho nhiều nhu cầu mà không xét chi phí đồng bộ.** Hash + heap hoặc hash + ordered index phải cập nhật nhất quán.
-11. **Không phân biệt value null với node không tồn tại.** API tìm kiếm nên biểu diễn riêng trạng thái found/missing khi giá trị rỗng hợp lệ.
-12. **Bỏ qua chính sách khóa trùng.** BST và heap cần tie-break hoặc semantics rõ nếu ưu tiên/khóa bằng nhau.
+1. **Thinking binary tree means BST.** A binary tree only bounds children to at most two; it adds no key invariant.
+2. **Thinking heap is a BST.** A heap compares only parent with children; there is no global left/right ordering.
+3. **Thinking complete tree is a balanced BST.** Complete is a shape; BST-order and balance are separate invariants.
+4. **Thinking a data-representation tree searches logarithmically.** Without an ordering index, finding an arbitrary value is typically **O(n)**.
+5. **Running inorder on a general tree expecting sorted keys.** Only BSTs with proper rules guarantee that.
+6. **Treating the heap root as representative of all next-priority items.** The root is only the extremum; getting the next element requires popping and restoring the heap.
+7. **Assuming tree height is always logarithmic.** General trees or skewed BSTs can reach height **O(n)**.
+8. **Using a heap for range queries.** Heaps do not enforce strong enough ordering to prune branches by range.
+9. **Mutating data without preserving invariants.** Modifying a key in a BST or priority in a heap without restructuring breaks queries.
+10. **Using one structure for multiple needs without synchronization cost.** Hash + heap or hash + ordered index must stay consistent.
+11. **Failing to distinguish a null value from a missing node.** Search APIs should distinguish found/missing status when null values are valid.
+12. **Ignoring duplicate-key policies.** BSTs and heaps need tie-breakers or clear semantics when keys/priorities collide.
 
-## 14. Kiểm thử bất biến theo từng loại
+## 14. Testing Invariants by Type
 
-Không thể dùng một bộ kiểm thử chung chỉ kiểm tra “đã có root và mọi node nối được”. Cần kiểm tra đúng bất biến của cấu trúc.
+You cannot use one generic test checking only "a root exists and all nodes are reachable". Validate the exact invariants of each structure.
 
-### 14.1. Cây biểu diễn dữ liệu
+### 14.1. Data-Representation Tree
 
-- Gốc không có cha.
-- Mỗi nút khác gốc có đúng một cha trong mô hình cây phân cấp đơn.
-- Mọi nút tới được từ gốc.
-- Không có chu trình.
-- Nếu lưu **parent** và **children**, mỗi liên kết phải đối xứng.
-- Với cây có thứ tự, vị trí các con phải khớp quy tắc nghiệp vụ.
+- Root has no parent.
+- Every non-root node has one parent in a single-parent hierarchy.
+- All nodes reachable from the root.
+- No cycles.
+- If storing **parent** and **children**, links must be symmetric.
+- For ordered trees, child positions match domain rules.
 
 ### 14.2. BST
 
-- Mọi khóa cây con trái phải nhỏ hơn khóa nút.
-- Mọi khóa cây con phải phải lớn hơn khóa nút theo chính sách khóa trùng.
-- Không có một nút bị nối sai vị trí hoặc tạo chu trình.
-- Inorder phải tạo dãy khóa tăng nghiêm ngặt nếu khóa duy nhất.
-- Nếu là balanced BST, kiểm tra thêm bất biến cân bằng/metadata của loại cây cụ thể.
+- Every key in the left subtree must be smaller than the node's key.
+- Every key in the right subtree must be larger than the node's key per duplicate policy.
+- No node misplaced or creating a cycle.
+- Inorder must yield strictly ascending keys if keys are distinct.
+- If balanced BST, also verify balance/metadata invariants of the specific tree type.
 
-**Chỉ kiểm tra con trái nhỏ hơn nút và con phải lớn hơn nút ở mức trực tiếp là chưa đủ.** Ví dụ nút **25** nằm trong cây con trái của **40** nhưng lớn hơn nút cha trực tiếp **20** có thể vi phạm BST dù các so sánh cục bộ khác trông hợp lệ. Validator nên truyền **giới hạn min/max** xuống từng cây con hoặc kiểm tra inorder.
+**Checking only direct left child < node and direct right child > node is not enough.** For example, node **25** inside **40**'s left subtree yet larger than direct parent **20** violates BST order even though local comparisons look fine. Validators should pass **min/max bounds** down each subtree or verify inorder.
 
 ### 14.3. Heap
 
-- Mảng biểu diễn complete tree: không có lỗ trống giữa các vị trí logic đang dùng.
-- Min-heap: với mọi **i>0**, **a[parent(i)] <= a[i]**.
-- Max-heap: với mọi **i>0**, **a[parent(i)] >= a[i]**.
-- Số phần tử logic khớp với length/size.
-- Nếu heap lưu handle/index phụ, các vị trí phải được cập nhật sau mỗi swap.
+- Array represents a complete tree: no gaps among active logical slots.
+- Min-heap: for every **i>0**, **a[parent(i)] <= a[i]**.
+- Max-heap: for every **i>0**, **a[parent(i)] >= a[i]**.
+- Logical element count matches length/size.
+- If the heap tracks auxiliary handles/indices, positions must update on every swap.
 
-Heap validator không cần kiểm tra mảng tăng dần; đó **không phải** bất biến heap.
+A heap validator should not check that the array is sorted ascending; that is **not** a heap invariant.
 
-## 15. Kiểm thử ví dụ nhỏ
+## 15. Small Example Tests
 
-Các ví dụ sau là các điều kiện kiểm tra có thể áp dụng cho code tương ứng:
+The examples below illustrate checks applicable to the corresponding code:
 
 ~~~python
-# Cây biểu diễn dữ liệu: preorder theo quan hệ con
+# Data-representation tree: preorder by child relationships
 root = TreeNode("root")
 root.children = [TreeNode("left"), TreeNode("right")]
 assert preorder(root) == ["root", "left", "right"]
 
-# BST: tìm được khóa và không tìm thấy khóa
+# BST: key found and key missing
 bst = BSTNode(10)
 bst.left = BSTNode(5)
 bst.right = BSTNode(15)
 assert bst_find(bst, 5).key == 5
 assert bst_find(bst, 99) is None
 
-# Min-heap: phần tử gốc là nhỏ nhất
+# Min-heap: root is the minimum element
 h = [9, 12, 10, 20, 15]
 heapq.heapify(h)
 assert h[0] == 9
@@ -684,63 +684,63 @@ assert heapq.heappop(h) == 9
 assert h[0] == 10
 ~~~
 
-Khi kiểm thử đầy đủ:
+For thorough testing:
 
-- Với **cây biểu diễn**, thử thêm/xóa/chuyển cây con và kiểm tra cha duy nhất, không chu trình, duyệt đúng.
-- Với **BST**, thử chèn tăng dần, giảm dần, ngẫu nhiên, khóa trùng và xóa nút có 0/1/2 con; xác minh inorder.
-- Với **heap**, thử phần tử trùng ưu tiên, push/pop xen kẽ, heapify mảng không sắp xếp; sau mỗi thao tác kiểm tra cha–con.
+- For **representation trees**, test adding/deleting/moving subtrees and check unique parents, acyclicity, and traversals.
+- For **BSTs**, test ascending, descending, random insertions, duplicate keys, and deleting nodes with 0/1/2 children; verify inorder.
+- For **heaps**, test duplicate priorities, interleaved push/pop, heapifying unsorted arrays; check parent–child order after each operation.
 
-## 16. Bài tập tự luyện và gợi ý
+## 16. Practice Exercises and Hints
 
-**Bài 1.** Một cây nhị phân có nút gốc **10**, con trái **90**, con phải **2**. Nó có phải BST không? Có thể là cây biểu diễn dữ liệu hợp lệ không?
+**Exercise 1.** A binary tree has root **10**, left child **90**, right child **2**. Is it a BST? Can it be a valid data-representation tree?
 
-*Gợi ý:* Không phải BST theo quy tắc trái nhỏ hơn/phải lớn hơn. Nhưng nó có thể là cây biểu diễn dữ liệu nếu vị trí hai con mang ý nghĩa riêng.
+*Hint:* Not a BST under left-smaller/right-larger rules. Yet it can be a valid data-representation tree if the two positions have domain meaning.
 
-**Bài 2.** Một min-heap có gốc **3**, hai con **8** và **5**. Có thể kết luận cây con trái chứa mọi giá trị nhỏ hơn cây con phải không?
+**Exercise 2.** A min-heap has root **3** and two children **8** and **5**. Can you conclude the left subtree holds smaller values than the right subtree?
 
-*Gợi ý:* Không. Heap chỉ yêu cầu **3 <= 8** và **3 <= 5**; không quy định quan hệ giữa **8** và **5** hay các hậu duệ ở hai nhánh.
+*Hint:* No. A heap only requires **3 <= 8** and **3 <= 5**; it imposes no relation between **8** and **5** or descendants in the two branches.
 
-**Bài 3.** Vì sao tìm một khóa bất kỳ trong heap có thể là **O(n)** dù chiều cao heap là **O(log n)**?
+**Exercise 3.** Why can searching for an arbitrary key in a heap take **O(n)** even though heap height is **O(log n)**?
 
-*Gợi ý:* Heap-order không cho phép chọn duy nhất nhánh trái/phải theo khóa cần tìm. Nhiều nhánh vẫn có thể chứa khóa đó.
+*Hint:* Heap-order does not let you pick uniquely between left or right branches for a target key. Multiple branches can still hold that key.
 
-**Bài 4.** Chèn lần lượt **1, 2, 3, 4, 5** vào BST không tự cân bằng. Hình dạng có thể ra sao và tìm **5** tốn bao nhiêu bước?
+**Exercise 4.** Insert **1, 2, 3, 4, 5** sequentially into a non-self-balancing BST. What shape can result and how many steps does searching for **5** take?
 
-*Gợi ý:* Có thể thành một chuỗi lệch phải; tìm **5** đi qua **O(n)** nút, cụ thể gần 5 phép so sánh trong ví dụ.
+*Hint:* It can form a right-skewed chain; finding **5** traverses **O(n)** nodes, specifically about 5 comparisons in this example.
 
-**Bài 5.** Một heap lưu deadline và ID tác vụ. Hai tác vụ có cùng deadline. Vì sao nên có tie-breaker như **(deadline, sequence)**?
+**Exercise 5.** A heap stores task deadlines and IDs. Two tasks share the same deadline. Why include a tie-breaker such as **(deadline, sequence)**?
 
-*Gợi ý:* Tạo thứ tự so sánh xác định; nếu payload không so sánh được, heap vẫn có cách phân biệt hai phần tử ưu tiên bằng nhau.
+*Hint:* Provides deterministic comparison order; if payloads are incomparable, the heap still distinguishes equal-priority items cleanly.
 
-**Bài 6.** Một cây thư mục cho phép tìm file theo tên. Nếu không có chỉ mục phụ, tìm file có thể tốn bao nhiêu? Nếu thêm hash map **name → node**, cần chú ý điều gì khi hai thư mục có file trùng tên?
+**Exercise 6.** A directory tree allows searching files by name. Without a secondary index, how costly can searching be? If adding a **name → node** hash map, what must you watch out for when two folders contain files with the same name?
 
-*Gợi ý:* Duyệt cây **O(n)**; khóa chỉ mục nên có phạm vi thư mục, ví dụ **(parentId, name)**, hoặc mỗi thư mục có map con riêng.
+*Hint:* Tree traversal **O(n)**; index keys should be folder-scoped, e.g., **(parentId, name)**, or each folder can keep its own child map.
 
-**Bài 7.** Một ứng dụng cần lấy điểm cao nhất liên tục và tra hồ sơ theo ID. Nên dùng một cấu trúc nào hay kết hợp cấu trúc nào?
+**Exercise 7.** An app must continually retrieve the highest score and look up profiles by ID. Should it use one structure or combine structures?
 
-*Gợi ý:* Hash map cho ID và max-heap cho điểm cao nhất; phải duy trì đồng bộ khi cập nhật/xóa điểm.
+*Hint:* Hash map for IDs and max-heap for top score; keep both synced when scores are updated or deleted.
 
-**Bài 8.** Một BST có inorder là **[2, 4, 6, 8]**. Có thể kết luận BST cân bằng không?
+**Exercise 8.** A BST has inorder **[2, 4, 6, 8]**. Can you conclude the BST is balanced?
 
-*Gợi ý:* Không. Inorder chỉ xác minh thứ tự khóa; một cây lệch cũng có thể có cùng dãy inorder.
+*Hint:* No. Inorder verifies only key order; a skewed chain tree can yield the exact same inorder sequence.
 
-**Bài 9.** Một mảng heap min là **[1, 3, 2, 8, 5, 4]**. Hãy tính chỉ số cha của phần tử tại index **5** (0-based) và kiểm tra heap-order tại vị trí đó.
+**Exercise 9.** A min-heap array is **[1, 3, 2, 8, 5, 4]**. Compute the parent index of the element at index **5** (0-based) and check heap-order at that spot.
 
-*Gợi ý:* **parent(5)=floor((5-1)/2)=2**; **a[2]=2 <= a[5]=4**, hợp lệ.
+*Hint:* **parent(5)=floor((5-1)/2)=2**; **a[2]=2 <= a[5]=4**, valid.
 
-**Bài 10.** Vì sao cây biểu thức **2 - 3** phải giữ đúng con trái **2**, con phải **3**, còn min-heap có thể đổi vị trí các nút con nếu vẫn thỏa heap-order?
+**Exercise 10.** Why must expression tree **2 - 3** keep left child **2** and right child **3**, whereas a min-heap can swap child positions as long as heap-order holds?
 
-*Gợi ý:* Cây biểu thức mã hóa cú pháp có thứ tự; heap chỉ mã hóa quan hệ ưu tiên cha–con, không gắn ý nghĩa phép toán trái/phải.
+*Hint:* Expression trees encode ordered syntax; heaps encode only parent–child priority, attaching no operator semantics to left vs. right.
 
-## 17. Ghi nhớ trọng tâm
+## 17. Key Takeaways
 
-- **Cây biểu diễn dữ liệu** bảo toàn quan hệ phân cấp hoặc cấu trúc nội dung; không mặc nhiên có thứ tự khóa hay ưu tiên.
-- **BST** bổ sung bất biến thứ tự: mọi khóa trong cây con trái nhỏ hơn nút, mọi khóa trong cây con phải lớn hơn nút (theo comparator và chính sách khóa trùng).
-- **Heap** bổ sung hai bất biến khác: cây nhị phân complete và quan hệ ưu tiên cha–con; gốc là min/max, nhưng các nhánh không được sắp toàn cục.
-- **Cây nhị phân**, **BST**, **balanced BST**, **min/max-heap** là những khái niệm khác nhau. Hình dạng giống nhau không có nghĩa hành vi giống nhau.
-- Tìm kiếm trong cây tổng quát thường **O(n)**; BST là **O(h)** và chỉ có bảo đảm **O(log n)** khi được cân bằng; heap tìm khóa tùy ý thường **O(n)**.
-- Heap hỗ trợ **peek** cực trị **O(1)**, **push/pop** **O(log n)**; BST/ordered tree phù hợp hơn cho predecessor, successor và range query.
-- Biểu diễn heap bằng mảng hiệu quả nhờ complete-tree shape; cây tổng quát/BST thường dùng liên kết nút hoặc một biểu diễn riêng.
-- Khi chọn cấu trúc, hãy xuất phát từ **truy vấn cần tối ưu và bất biến phải duy trì**, không chỉ từ hình vẽ có dạng cây.
+- **Data-representation trees** preserve hierarchical relationships or content structure; they do not implicitly enforce key ordering or priority.
+- **BSTs** add an ordering invariant: all keys in the left subtree are smaller than the node, and all keys in the right subtree are larger (per comparator and duplicate-key policy).
+- **Heaps** add two different invariants: complete binary tree shape and parent–child priority; the root holds min/max, yet branches are not globally sorted.
+- **Binary trees**, **BSTs**, **balanced BSTs**, and **min/max-heaps** are distinct concepts. Identical shapes do not imply identical behavior.
+- Searching in general trees is usually **O(n)**; BSTs are **O(h)** and guarantee **O(log n)** only when balanced; arbitrary-key search in heaps is typically **O(n)**.
+- Heaps support **O(1)** extremum **peek** and **O(log n)** **push/pop**; BSTs/ordered trees suit predecessor, successor, and range queries better.
+- Array heap storage works efficiently thanks to complete-tree shape; general trees/BSTs typically use linked nodes or dedicated representations.
+- When choosing a structure, start from the **queries to optimize and invariants to preserve**, rather than merely from a tree-like diagram.
 
-Khi gặp một cấu trúc có nút và cạnh, hãy hỏi ba câu: **các cạnh biểu diễn quan hệ gì, giá trị trong nút phải tuân theo bất biến nào, và thao tác nào cần được nhanh?** Nếu câu trả lời là “cha–con”, chọn cây biểu diễn dữ liệu; nếu là “tìm theo thứ tự khóa”, cân nhắc BST cân bằng; nếu là “lấy ưu tiên cao nhất/thấp nhất”, cân nhắc heap. Đó là cách chọn cấu trúc dựa trên hợp đồng thực tế thay vì đánh đồng mọi loại cây.
+Whenever you encounter a node-and-edge structure, ask three questions: **what relationship do the edges express, what invariant must node values satisfy, and which operations must be fast?** If the answer is "parent–child", pick a data-representation tree; if "ordered key lookup", consider a balanced BST; if "extract highest/lowest priority", consider a heap. That is how to choose structures based on real contracts rather than lumping every tree together.

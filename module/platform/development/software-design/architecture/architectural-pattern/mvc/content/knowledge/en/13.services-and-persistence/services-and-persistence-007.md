@@ -1,58 +1,58 @@
-# Đọc dữ liệu theo nhu cầu hiển thị và tránh truy vấn dư thừa
+# Reading Data for Display Needs and Avoiding Redundant Queries
 
-Trong ứng dụng web theo kiến trúc **MODEL_VIEW_CONTROLLER (MVC)**, một request đọc thường bắt đầu ở Controller, đi qua tầng ứng dụng hoặc query service, truy cập repository và cơ sở dữ liệu, sau đó dữ liệu được chuyển thành ViewModel để View trình bày. Cách tổ chức này giúp phân tách nghiệp vụ, giao tiếp và giao diện. Tuy nhiên, nếu mỗi màn hình tải toàn bộ entity cùng mọi quan hệ của nó, ứng dụng có thể thực hiện nhiều truy vấn không cần thiết, lấy quá nhiều cột hoặc tạo ra lượng dữ liệu lớn hơn nhu cầu hiển thị.
+In a web application following the **MODEL_VIEW_CONTROLLER (MVC)** architecture, a read request typically starts at the Controller, passes through the application layer or a query service, accesses a repository and database, and then maps the data into a ViewModel for the View to render. This structure separates business logic, delivery, and UI. However, if every screen loads full entities along with all of their relationships, the application may execute many unnecessary queries, fetch too many columns, or allocate far more data than needed for display.
 
-**Đọc dữ liệu theo nhu cầu hiển thị** nghĩa là xác định rõ một màn hình hoặc use case cần những dữ liệu nào, rồi thiết kế truy vấn và projection để lấy đúng phần cần thiết. Mục tiêu không phải giảm số truy vấn bằng mọi giá. Mục tiêu là giảm tổng chi phí đọc: số round trip, lượng dữ liệu truyền, công việc ORM, bộ nhớ, CPU và thời gian dựng View, đồng thời vẫn giữ đúng ngữ nghĩa và tính nhất quán của ứng dụng.
+**Reading data for display needs** means identifying exactly what data a screen or use case requires, then designing queries and projections to fetch only that portion. The goal is not to reduce query counts at all costs. The goal is to minimize total read cost: number of round trips, bytes transferred, ORM hydration work, memory, CPU, and View rendering time, while preserving application semantics and consistency.
 
-Bài học này trình bày cách thiết kế query theo use case MVC, dùng projection/DTO, nhận biết lỗi N+1, chọn fetch plan phù hợp, phân trang an toàn, kiểm soát lazy loading và đo lường truy vấn dư thừa. Ví dụ dùng Java và Spring Data JPA/Hibernate để minh họa; các nguyên tắc cũng áp dụng cho ORM và repository khác.
+This lesson covers designing queries per MVC use case, using projections/DTOs, recognizing N+1 issues, choosing suitable fetch plans, safe pagination, controlling lazy loading, and measuring redundant queries. Examples use Java and Spring Data JPA/Hibernate for illustration; the principles apply equally to other ORMs and repositories.
 
-## 1. Bắt đầu từ nhu cầu của màn hình
+## 1. Start from the Screen's Needs
 
-Trước khi viết repository query, hãy xác định View cần hiển thị gì và người dùng có thể làm gì với dữ liệu đó.
+Before writing repository queries, identify what the View must display and what users can do with that data.
 
-Ví dụ, trang danh sách đơn hàng có thể chỉ cần:
+For example, an order list page may only need:
 
-- Mã đơn hàng.
-- Tên khách hàng.
-- Ngày tạo.
-- Trạng thái.
-- Tổng tiền và đơn vị tiền tệ.
-- Một số hành động được phép hiển thị.
+- Order number.
+- Customer name.
+- Creation date.
+- Status.
+- Total amount and currency.
+- Allowed visible actions.
 
-Trang chi tiết đơn hàng lại cần địa chỉ giao hàng, các dòng hàng, sản phẩm, số lượng và lịch sử. Trang báo cáo doanh thu có thể cần tổng hợp theo ngày hoặc tháng, không cần tải từng entity đơn hàng.
+An order details page, by contrast, needs the shipping address, order lines, products, quantities, and history. A revenue report page may need daily or monthly aggregates without loading individual order entities.
 
-Ba màn hình này dùng cùng dữ liệu nghiệp vụ nhưng có hình dạng đọc khác nhau. Nếu repository luôn trả về toàn bộ `Order` cùng `Customer`, `OrderLine`, `Product`, `Payment` và `AuditLog`, danh sách đơn hàng có thể đọc rất nhiều dữ liệu không bao giờ được hiển thị.
+These three screens use the same underlying business data but have different read shapes. If repositories always return the full `Order` along with `Customer`, `OrderLine`, `Product`, `Payment`, and `AuditLog`, the order list ends up reading a great deal of data that is never displayed.
 
-### Xác định hợp đồng đọc
+### Define the Read Contract
 
-Hãy viết ra các trường cần thiết cho từng use case:
+List the required fields for each use case:
 
-| Use case | Dữ liệu cần đọc | Dữ liệu thường không cần tải |
+| Use Case | Data Needed | Data Usually Not Needed |
 |---|---|---|
-| Danh sách đơn hàng | Mã, ngày tạo, khách hàng, trạng thái, tổng tiền | Toàn bộ dòng hàng, lịch sử thanh toán, audit log |
-| Chi tiết đơn hàng | Thông tin đơn, địa chỉ, dòng hàng, tên sản phẩm | Danh sách đơn hàng khác của khách hàng |
-| Badge số đơn đang chờ | Một giá trị đếm | Entity đơn hàng đầy đủ |
-| Báo cáo doanh thu theo tháng | Tháng, số đơn, tổng doanh thu | Mỗi entity đơn và mọi quan hệ con |
-| Form chọn khách hàng | ID và tên hiển thị của khách hàng phù hợp | Địa chỉ, lịch sử giao dịch, thông tin riêng tư khác |
+| Order list | Number, creation date, customer, status, total | Full order lines, payment history, audit logs |
+| Order details | Order info, address, order lines, product names | Other orders belonging to the customer |
+| Pending orders badge | A single count value | Full order entities |
+| Monthly revenue report | Month, order count, total revenue | Individual order entities and all child associations |
+| Customer picker form | ID and display name of eligible customers | Addresses, transaction history, other private details |
 
-Hợp đồng đọc có thể là một DTO hoặc ViewModel. Nó làm rõ dữ liệu cần thiết trước khi quyết định truy vấn.
+The read contract can be a DTO or ViewModel. It clarifies data needs before deciding on queries.
 
-## 2. Đọc entity hay đọc projection?
+## 2. Reading Entities or Reading Projections?
 
-Có hai cách tiếp cận thường gặp:
+There are two common approaches:
 
-1. **Đọc entity:** ORM tải một hoặc nhiều entity, sau đó ứng dụng sử dụng các thuộc tính và quan hệ cần thiết.
-2. **Đọc projection:** truy vấn chỉ chọn những cột hoặc giá trị cần cho use case và trả về một cấu trúc dữ liệu chuyên biệt.
+1. **Reading entities:** the ORM loads one or more entities, and the application uses the required attributes and associations.
+2. **Reading projections:** the query selects only the columns or values needed for the use case and returns a dedicated data structure.
 
-Không có cách nào luôn đúng. Entity phù hợp khi use case cần hành vi miền hoặc cần thay đổi đối tượng. Projection phù hợp với trang đọc, danh sách, báo cáo và các truy vấn chỉ cần dữ liệu trình bày.
+Neither approach is universally right. Entities fit use cases that need domain behavior or object mutations. Projections fit read pages, lists, reports, and queries needing only presentation data.
 
-### Entity phù hợp với thao tác nghiệp vụ
+### Entities Fit Business Operations
 
-Ví dụ, khi xác nhận đơn hàng, application service có thể tải entity `Order` để gọi hành vi `confirm()` và bảo vệ bất biến. Trong trường hợp này, entity cùng những dữ liệu cần thiết cho quy tắc nghiệp vụ là phù hợp.
+For example, when confirming an order, the application service can load the `Order` entity to invoke `confirm()` and enforce invariants. In this case, loading the entity and data needed for business rules is appropriate.
 
-### Projection phù hợp với màn hình chỉ đọc
+### Projections Fit Read-Only Screens
 
-Với danh sách đơn hàng, View chỉ cần một vài trường. Thay vì tải entity rồi chuyển đổi, có thể dùng projection:
+For the order list, the View only needs a few fields. Rather than loading entities and converting them, you can use a projection:
 
 ```java
 public record OrderListItemView(
@@ -65,11 +65,11 @@ public record OrderListItemView(
 ) {}
 ```
 
-Projection không phải Domain Object. Nó là kết quả đọc được thiết kế cho nhu cầu cụ thể. Có thể tạo projection bằng JPQL constructor expression, interface projection, native query hoặc cơ chế truy vấn khác.
+A projection is not a Domain Object. It is a read result tailored to a specific need. Projections can be built using JPQL constructor expressions, interface projections, native queries, or other query mechanisms.
 
-## 3. Query theo use case thay vì tải mọi thứ
+## 3. Query by Use Case Instead of Loading Everything
 
-Một repository có thể cung cấp các phương thức đọc chuyên biệt:
+A repository can provide specialized read methods:
 
 ```java
 public interface OrderRepository extends JpaRepository<Order, OrderId> {
@@ -84,13 +84,13 @@ public interface OrderRepository extends JpaRepository<Order, OrderId> {
 }
 ```
 
-Tên và chữ ký trên minh họa hợp đồng; các query cụ thể sẽ được triển khai bằng `@Query`, projection hoặc custom repository. Điều quan trọng là mỗi phương thức thể hiện một nhu cầu đọc có giới hạn.
+These names and signatures illustrate the contract; concrete queries are implemented using `@Query`, projections, or custom repositories. What matters is that each method represents a bounded read need.
 
-Tránh một phương thức kiểu `findAllWithEverything()` rồi để từng View tự chọn trường. Cách đó dễ khiến mọi màn hình phải trả chi phí tải dữ liệu lớn, đồng thời làm khó kiểm soát fetch plan.
+Avoid a method like `findAllWithEverything()` and letting each View pick fields itself. That pattern easily forces every screen to pay the cost of loading large datasets while making fetch plans hard to control.
 
-### Query service cho màn hình
+### Query Services for Screens
 
-Trong ứng dụng có nhiều màn hình đọc phức tạp, có thể tổ chức query service riêng:
+In applications with many complex read screens, a dedicated query service can be organized:
 
 ```java
 @Service
@@ -115,13 +115,13 @@ class OrderQueryService {
 }
 ```
 
-Query service điều phối truy vấn đọc và chuyển kết quả thành hợp đồng cho View. Nó có thể gọi một repository hoặc kết hợp nhiều nguồn dữ liệu. Không cần tạo query service riêng cho mọi CRUD nhỏ; hãy dùng khi nó làm rõ use case và giúp quản lý truy vấn.
+The query service coordinates read queries and delivers results shaped to the View contract. It can call one repository or combine multiple data sources. Do not create a separate query service for every trivial CRUD screen; use it when it clarifies the use case and helps manage queries.
 
-## 4. Chỉ chọn các cột cần thiết
+## 4. Select Only Needed Columns
 
-Nếu một bảng có 40 cột nhưng màn hình chỉ cần 6 cột, truy vấn `SELECT *` thường lấy dữ liệu dư thừa. Điều này làm tăng lượng dữ liệu từ database, chi phí chuyển đổi ORM và bộ nhớ đối tượng.
+If a table has 40 columns but a screen only needs 6, querying `SELECT *` fetches excess data. This increases network transfer from the database, ORM conversion overhead, and object memory usage.
 
-Ví dụ JPQL constructor projection:
+Example JPQL constructor projection:
 
 ```java
 public record OrderListItemView(
@@ -154,11 +154,11 @@ Page<OrderListItemView> findListItems(
         Pageable pageable);
 ```
 
-Đây là ví dụ minh họa; constructor expression cần tên lớp đầy đủ và kiểu tham số khớp với projection. Cách viết điều kiện optional filter trong JPQL cũng cần cân nhắc hiệu năng và khả năng tối ưu của database; với bộ lọc phức tạp, custom query builder hoặc Specification có thể phù hợp hơn.
+This is an illustrative example; constructor expressions require the fully qualified class name and parameter types matching the projection. Writing optional filters in JPQL also calls for evaluating performance and database query planning; for complex filters, a custom query builder or `Specification` may be better.
 
-### Interface projection
+### Interface Projections
 
-Spring Data JPA hỗ trợ interface projection cho một số dạng truy vấn:
+Spring Data JPA supports interface projections for certain query styles:
 
 ```java
 public interface OrderSummaryProjection {
@@ -183,23 +183,23 @@ List<OrderSummaryProjection> findSummaries(
         @Param("status") OrderStatus status);
 ```
 
-Alias trong query cần khớp với tên property getter. Projection lồng nhau hoặc projection mở có thể khiến ORM truy cập thêm thuộc tính; hãy kiểm tra SQL thực tế thay vì giả định rằng mọi interface projection đều chỉ lấy đúng các cột mong muốn.
+Aliases in the query must match property getter names. Nested or open projections can cause the ORM to access additional attributes; inspect actual generated SQL rather than assuming every interface projection selects only the expected columns.
 
-### Khi nào không nên projection?
+### When Should You Avoid Projections?
 
-Nếu use case cần thay đổi entity, áp dụng nhiều hành vi miền hoặc cần đồng bộ một aggregate trong transaction, hãy cân nhắc tải entity phù hợp. Projection chỉ đọc không nên được dùng làm đối tượng ghi chỉ vì nó nhẹ hơn.
+If a use case needs to mutate entities, apply multiple domain behaviors, or synchronize an aggregate within a transaction, load the appropriate entity instead. Read-only projections should not be repurposed as write objects solely because they are lighter.
 
-## 5. N+1 query là gì?
+## 5. What Is an N+1 Query?
 
-Lỗi **N+1 query** xảy ra khi ứng dụng chạy một truy vấn để lấy danh sách N đối tượng, sau đó lại chạy thêm truy vấn riêng cho từng đối tượng để lấy một quan hệ hoặc dữ liệu liên quan.
+The **N+1 query** problem occurs when an application executes one query to fetch a list of N objects, and then executes a separate query for each object to fetch a related association or data.
 
-Ví dụ, lấy 100 đơn hàng rồi đọc tên khách hàng của từng đơn. Nếu ORM tải khách hàng theo kiểu lazy và mỗi đơn có một customer chưa được nạp, có thể phát sinh:
+For example, fetching 100 orders and reading each order's customer name. If the ORM lazily loads customers and each order points to an unloaded customer, this can trigger:
 
-- 1 query lấy 100 đơn hàng.
-- N query lấy khách hàng tương ứng.
-- Tổng cộng N+1 query, trong trường hợp này là 101.
+- 1 query fetching 100 orders.
+- N queries fetching corresponding customers.
+- Totaling N+1 queries—101 in this case.
 
-Mã có thể trông đơn giản:
+The code can look deceptively simple:
 
 ```java
 List<Order> orders = orderRepository.findAll();
@@ -209,29 +209,29 @@ for (Order order : orders) {
 }
 ```
 
-Nhưng nếu `customer` được lazy load và chưa có trong persistence context, mỗi lần gọi `getCustomer().getName()` có thể phát sinh truy vấn riêng. Kết quả thực tế còn phụ thuộc cache cấp một, cache cấp hai, fetch mode, batch size và dữ liệu đã được nạp trước.
+If `customer` is lazy-loaded and not yet in the persistence context, each call to `getCustomer().getName()` can trigger a separate query. Actual behavior also depends on first-level cache, second-level cache, fetch mode, batch size, and previously loaded data.
 
-### Nhận biết qua SQL log
+### Spotting It in SQL Logs
 
-Trong log SQL, dấu hiệu phổ biến là một câu query lấy danh sách, sau đó lặp đi lặp lại câu query lấy quan hệ với tham số ID khác nhau:
+In SQL logs, the classic symptom is one query loading a list, followed repeatedly by the same association query with different ID parameters:
 
 ```sql
 select ... from orders where ...;
 select ... from customers where id = ?;
 select ... from customers where id = ?;
 select ... from customers where id = ?;
--- lặp lại cho nhiều order
+-- repeated for many orders
 ```
 
-Không phải cứ nhiều query là N+1. N+1 là một mẫu truy vấn lặp phát sinh do cách truy cập quan hệ theo từng phần tử. Cần kiểm tra SQL và số lượng round trip trong use case thực tế.
+Not every multi-query sequence is N+1. N+1 is a repetitive query pattern caused by accessing associations element by element. Inspect SQL and round trips in actual use cases.
 
-## 6. Cách xử lý N+1
+## 6. How to Resolve N+1
 
-Không có một cách sửa phù hợp với mọi trường hợp. Hãy chọn chiến lược theo hình dạng dữ liệu và nhu cầu của màn hình.
+No single fix fits every situation. Choose a strategy based on data shape and screen needs.
 
-### Cách 1: DTO projection với JOIN
+### Approach 1: DTO Projection with JOIN
 
-Nếu danh sách chỉ cần tên khách hàng, chọn trực tiếp tên khách hàng trong query:
+If the list only needs the customer name, select the customer name directly in the query:
 
 ```java
 @Query("""
@@ -251,11 +251,11 @@ List<OrderListItemView> findListItems(
         @Param("status") OrderStatus status);
 ```
 
-Một query trả về đúng dữ liệu danh sách, không cần nạp entity customer cho từng hàng. Đây thường là lựa chọn gọn cho màn hình đọc.
+A single query returns the exact list data without hydrating customer entities per row. This is often the cleanest choice for read screens.
 
-### Cách 2: Fetch join
+### Approach 2: Fetch Join
 
-Nếu cần entity cùng quan hệ `customer`, JPQL fetch join có thể nạp quan hệ trong cùng query:
+If you need entities along with the `customer` association, a JPQL fetch join loads the association in the same query:
 
 ```java
 @Query("""
@@ -268,11 +268,11 @@ List<Order> findWithCustomer(
         @Param("status") OrderStatus status);
 ```
 
-`join fetch` yêu cầu ORM nạp quan hệ trong query này. Nó phù hợp với quan hệ to-one như `ManyToOne` hoặc `OneToOne` trong nhiều trường hợp. Với collection `OneToMany` hoặc `ManyToMany`, fetch join có thể nhân bản hàng kết quả ở SQL và gây vấn đề với phân trang.
+`join fetch` instructs the ORM to load the association in this query. It works well for to-one associations such as `ManyToOne` or `OneToOne` in many cases. For `OneToMany` or `ManyToMany` collections, fetch joins can multiply SQL result rows and cause issues with pagination.
 
-### Cách 3: EntityGraph
+### Approach 3: EntityGraph
 
-Spring Data JPA cho phép khai báo fetch graph theo phương thức repository:
+Spring Data JPA allows declaring fetch graphs per repository method:
 
 ```java
 @EntityGraph(attributePaths = {"customer"})
@@ -281,39 +281,39 @@ List<Order> findWithCustomerGraph(
         @Param("status") OrderStatus status);
 ```
 
-EntityGraph giúp mô tả quan hệ cần nạp cho use case mà không cần viết `join fetch` trực tiếp trong JPQL. SQL thực tế do provider quyết định; hãy kiểm tra để chắc rằng fetch plan đáp ứng nhu cầu và không nạp thêm quan hệ không cần thiết.
+`EntityGraph` describes which associations to load for a use case without writing `join fetch` directly in JPQL. The exact SQL is decided by the provider; inspect it to confirm the fetch plan meets needs without pulling extra unneeded associations.
 
-### Cách 4: Batch fetching
+### Approach 4: Batch Fetching
 
-Batch fetching cho phép ORM gom nhiều khóa cần tải vào một query thay vì chạy một query cho từng đối tượng. Hibernate có thể cấu hình batch size ở cấp mapping hoặc cấu hình session.
+Batch fetching lets the ORM group multiple missing keys into fewer queries instead of running one query per object. Hibernate supports configuring batch size at the mapping or session level.
 
-Ví dụ đặt annotation Hibernate trên entity được tải theo lô:
+Example placing Hibernate's annotation on a batch-loaded entity:
 
 ```java
 @Entity
 @BatchSize(size = 50)
 class Customer {
-    // Các thuộc tính của Customer.
+    // Customer properties.
 }
 ```
 
-Khi cần nạp nhiều proxy `Customer`, Hibernate có thể gom các khóa cần tải vào query dạng `where id in (...)` theo từng lô. Với collection, `@BatchSize` cũng có thể được đặt trên mapping collection phù hợp. Batch fetching làm giảm số round trip nhưng vẫn có thể tải entity/quan hệ không cần thiết. Nó là công cụ tối ưu fetch, không thay thế việc xác định đúng dữ liệu màn hình cần.
+When multiple `Customer` proxies need initialization, Hibernate can batch keys into queries of the form `where id in (...)`. For collections, `@BatchSize` can also be placed on the collection mapping. Batch fetching reduces round trips, though it may still load unneeded entities/associations. It is a fetch optimization tool, not a substitute for defining what data a screen actually needs.
 
-## 7. Fetch type không phải chiến lược query cho mọi màn hình
+## 7. Fetch Type Is Not a Universal Query Strategy
 
-JPA có `FetchType.LAZY` và `FetchType.EAGER`. Chọn EAGER toàn cục để tránh N+1 thường dẫn đến over-fetching: một màn hình không cần quan hệ vẫn phải tải chúng. Chọn LAZY giúp trì hoãn tải, nhưng nếu View truy cập quan hệ trong vòng lặp, N+1 có thể xuất hiện.
+JPA provides `FetchType.LAZY` and `FetchType.EAGER`. Setting `EAGER` globally to avoid N+1 typically causes over-fetching: screens that do not need an association still load it. Choosing `LAZY` defers loading, but if a View accesses associations in a loop, N+1 can occur.
 
-Một nguyên tắc hữu ích:
+A helpful rule of thumb:
 
-- Mapping entity mô tả quan hệ và mặc định fetch phù hợp với mô hình.
-- Query/use case xác định dữ liệu cần nạp cho một lần đọc cụ thể.
-- ViewModel/projection xác định dữ liệu thực sự cần trình bày.
+- Entity mappings describe relationships and model-appropriate default fetching.
+- Queries/use cases determine what data must be loaded for a specific read.
+- ViewModels/projections determine what data actually needs to be presented.
 
-Không nên đổi mọi quan hệ thành EAGER chỉ để sửa một màn hình. Hãy thiết kế fetch plan theo use case bằng projection, fetch join, EntityGraph hoặc batch fetching khi phù hợp.
+Do not switch all relationships to `EAGER` just to fix one screen. Design per-use-case fetch plans using projections, fetch joins, `EntityGraph`, or batch fetching as appropriate.
 
-## 8. Tránh lazy loading trong View
+## 8. Avoid Lazy Loading Inside the View
 
-Một vấn đề thường gặp trong ứng dụng MVC server-rendered là template truy cập entity và vô tình kích hoạt truy vấn:
+A common issue in server-rendered MVC apps is templates accessing entities and inadvertently triggering queries:
 
 ```html
 <span th:text="${order.customer.name}"></span>
@@ -322,9 +322,9 @@ Một vấn đề thường gặp trong ứng dụng MVC server-rendered là tem
 </li>
 ```
 
-Nếu Controller truyền entity trực tiếp vào View, việc render template có thể kích hoạt lazy loading. Khi danh sách có nhiều đơn hàng, mỗi lần truy cập quan hệ có thể tạo thêm query; hoặc nếu persistence context đã đóng, ứng dụng có thể gặp `LazyInitializationException`.
+If the Controller passes entities directly into the View, template rendering can trigger lazy loading. When the list has many orders, every association access may fire extra queries; or if the persistence context has closed, the application can throw `LazyInitializationException`.
 
-Hãy chuẩn bị ViewModel trong tầng query/application trước khi render:
+Prepare a ViewModel in the query/application layer before rendering:
 
 ```java
 public record OrderListItemViewModel(
@@ -335,45 +335,45 @@ public record OrderListItemViewModel(
 ) {}
 ```
 
-Controller đưa ViewModel vào Model của MVC. View chỉ đọc các trường đã có, không gọi getter entity để kích hoạt truy vấn.
+The Controller puts the ViewModel into the MVC `Model`. The View only reads pre-populated fields and never calls entity getters that trigger queries.
 
 ### Open Session in View
 
-Một số ứng dụng Spring Boot bật Open Session in View (OSIV), giữ persistence context mở trong suốt quá trình render View. Điều này có thể khiến lazy loading hoạt động trong template, nhưng cũng che giấu query phát sinh muộn và làm số truy vấn khó dự đoán.
+Some Spring Boot applications enable Open Session in View (OSIV), keeping the persistence context open throughout View rendering. This allows lazy loading inside templates, but hides late-firing queries and makes query counts unpredictable.
 
-OSIV không tự giải quyết N+1. Nếu template truy cập quan hệ trong vòng lặp, các truy vấn bổ sung vẫn có thể chạy. Hãy cân nhắc thiết kế query và ViewModel rõ ràng; nếu tắt OSIV, bảo đảm mọi dữ liệu cần thiết đã được tải hoặc projection trước khi transaction kết thúc.
+OSIV does not solve N+1. If a template accesses associations in a loop, extra queries still execute. Prefer explicit query and ViewModel design; if OSIV is disabled, ensure all needed data is loaded or projected before the transaction ends.
 
-## 9. Truy vấn collection và nguy cơ nhân bản hàng
+## 9. Querying Collections and the Risk of Row Multiplication
 
-Fetch join collection có thể tạo ra nhiều hàng SQL cho một entity cha. Ví dụ, một đơn có 4 dòng hàng thì query join có thể trả 4 hàng mang cùng dữ liệu đơn nhưng khác dòng hàng. ORM có thể hợp nhất entity theo identity, nhưng kết quả SQL và chi phí truyền dữ liệu vẫn lớn hơn số entity cha.
+Fetch-joining a collection can generate multiple SQL rows per parent entity. For instance, if an order has 4 lines, a join query returns 4 rows sharing the same order columns with different line columns. The ORM deduplicates parent entities by identity, yet SQL result sets and transfer sizes still exceed the number of parent entities.
 
-Nếu một đơn có nhiều collection như `lines`, `payments` và `events`, join đồng thời có thể tạo tích Descartes. Ví dụ 4 dòng hàng × 3 lần thanh toán × 5 sự kiện có thể tạo 60 hàng cho một đơn.
+If an order has multiple collections such as `lines`, `payments`, and `events`, joining them simultaneously produces a Cartesian product. For example, 4 lines × 3 payments × 5 events can produce 60 rows for a single order.
 
-Hãy cân nhắc:
+Consider:
 
-- Projection chỉ lấy các trường cần hiển thị.
-- Tách truy vấn cho các collection độc lập.
-- Dùng batch fetching để giảm số round trip.
-- Chỉ tải collection ở trang chi tiết khi người dùng thật sự cần.
-- Không fetch join nhiều bag collection cùng lúc nếu ORM/provider không hỗ trợ hoặc có nguy cơ nhân bản lớn.
+- Projections selecting only fields needed for display.
+- Splitting queries for independent collections.
+- Batch fetching to reduce round trips.
+- Loading collections only on detail pages when genuinely needed.
+- Avoiding fetch-joining multiple bag collections simultaneously when the ORM/provider does not support it or risks heavy row multiplication.
 
-Một query ít hơn chưa chắc nhanh hơn nếu nó trả về hàng nghìn hàng trùng dữ liệu. Hãy đo cả số query lẫn số hàng và lượng dữ liệu được truyền.
+Fewer queries is not automatically faster if a single query returns thousands of duplicate rows. Measure both query count and row/byte volume.
 
-## 10. Phân trang và fetch collection
+## 10. Pagination and Collection Fetching
 
-Phân trang giúp giới hạn lượng dữ liệu trả về cho danh sách lớn. Tuy nhiên, kết hợp `Pageable` với fetch join collection cần thận trọng.
+Pagination limits returned data for large lists. However, combining `Pageable` with collection fetch joins requires care.
 
-Nếu query fetch join `OneToMany` rồi phân trang ở SQL, database phân trang trên hàng đã join chứ không nhất thiết trên số entity cha. Một số ORM có thể phải tải toàn bộ kết quả rồi phân trang trong bộ nhớ hoặc phát cảnh báo; điều này làm mất lợi ích phân trang và có thể tốn bộ nhớ.
+If a query fetch-joins a `OneToMany` association and paginates in SQL, the database paginates joined rows rather than parent entities. Some ORMs must load the entire result set and paginate in memory while logging warnings, defeating pagination and consuming memory.
 
-### Chiến lược hai bước
+### Two-Step Strategy
 
-Một cách phổ biến cho trang danh sách có chi tiết con là:
+A common approach for list pages needing child details is:
 
-1. Truy vấn trang ID của entity cha, dùng điều kiện lọc và thứ tự ổn định.
-2. Truy vấn chi tiết/collection cho các ID trong trang đó.
-3. Ghép kết quả theo thứ tự ID ban đầu để giữ đúng thứ tự phân trang.
+1. Query a page of parent entity IDs using filters and a stable sort order.
+2. Query details/collections for the IDs on that page.
+3. Reassemble results in the original ID order to preserve pagination order.
 
-Ví dụ:
+Example:
 
 ```java
 @Query("""
@@ -395,7 +395,7 @@ Page<OrderId> findPageIds(
 List<Order> findWithLines(@Param("ids") Collection<OrderId> ids);
 ```
 
-Service lấy trang ID rồi truy vấn các đơn cùng dòng hàng. Vì `IN (:ids)` không bảo đảm giữ thứ tự input, service cần lập map theo ID và tái tạo danh sách theo thứ tự `page.getContent()`.
+The service fetches the page of IDs and then queries the orders with their lines. Because `IN (:ids)` does not guarantee input ordering, the service indexes loaded orders by ID and rebuilds the list in `idPage.getContent()` order.
 
 ```java
 Page<OrderId> idPage = repository.findPageIds(status, pageable);
@@ -410,11 +410,11 @@ List<Order> ordered = idPage.getContent().stream()
         .toList();
 ```
 
-Ví dụ cần điều chỉnh kiểu ID và xử lý trường hợp dữ liệu thay đổi giữa hai query. Nếu yêu cầu snapshot nhất quán, hãy đặt hai query trong transaction/isolation phù hợp. Một phương án khác là dùng DTO projection cho danh sách và query collection riêng khi người dùng mở chi tiết.
+Examples must adapt ID types and handle records modified between the two queries. If a consistent snapshot is required, wrap both queries in an appropriate transaction/isolation level. Another option is using DTO projections for lists and querying collections separately when opening details.
 
-### Count query
+### Count Queries
 
-Spring Data `Page<T>` thường cần thêm count query để tính tổng số trang. Với query join phức tạp, count tự suy diễn có thể sai hoặc tốn kém. Có thể khai báo `countQuery` riêng:
+Spring Data's `Page<T>` typically needs a count query to calculate total pages. With complex join queries, auto-derived count queries can be inaccurate or expensive. You can declare a separate `countQuery`:
 
 ```java
 @Query(
@@ -436,15 +436,15 @@ Page<OrderListItemView> searchPage(
         Pageable pageable);
 ```
 
-Đây là ví dụ giản lược; count query phải phản ánh đúng điều kiện lọc và quan hệ có thể làm thay đổi số bản ghi. Nếu join tạo nhiều hàng cho cùng một đơn, có thể cần `count(distinct o.id)`.
+This is a simplified example; the count query must accurately reflect filter predicates and any joins that alter row counts. If a join produces multiple rows per order, `count(distinct o.id)` may be required.
 
-Nếu giao diện chỉ cần nút “Xem thêm” và không cần tổng số trang, `Slice<T>` hoặc keyset pagination có thể tránh truy vấn count tổng, tùy framework và cách triển khai.
+If the UI only needs a "Load more" button without total page counts, `Slice<T>` or keyset pagination can avoid the total count query depending on framework and implementation.
 
-## 11. Offset pagination và keyset pagination
+## 11. Offset Pagination vs. Keyset Pagination
 
-### Offset pagination
+### Offset Pagination
 
-Offset pagination thường dùng `page` và `size`:
+Offset pagination typically uses `page` and `size`:
 
 ```sql
 select id, order_number, created_at
@@ -454,11 +454,11 @@ order by created_at desc, id desc
 limit 25 offset 5000;
 ```
 
-Ưu điểm là dễ hiểu, cho phép nhảy đến một trang bất kỳ và phù hợp với nhiều màn hình quản trị. Nhược điểm là offset lớn có thể khiến database phải duyệt/bỏ qua nhiều hàng; dữ liệu thêm/xóa trong lúc người dùng chuyển trang cũng có thể làm mục bị lặp hoặc bị bỏ qua.
+Its advantages are simplicity, jumping to any arbitrary page, and fitting many admin screens. Its drawbacks are that large offsets force the database to scan/skip many rows, and inserts/deletes while a user navigates pages can cause items to repeat or be skipped.
 
-### Keyset/seek pagination
+### Keyset/Seek Pagination
 
-Keyset pagination dùng giá trị của hàng cuối trang trước làm mốc cho trang kế tiếp. Với thứ tự `created_at DESC, id DESC`, query có thể là:
+Keyset pagination uses values from the last row of the previous page as a cursor for the next page. With ordering `created_at DESC, id DESC`, the query might be:
 
 ```sql
 select id, order_number, created_at
@@ -469,31 +469,31 @@ order by created_at desc, id desc
 limit 25;
 ```
 
-Cú pháp tuple comparison tùy database; có thể cần biểu diễn tương đương bằng điều kiện `created_at < ? OR (created_at = ? AND id < ?)`. Keyset phù hợp với danh sách lớn, cuộn liên tục hoặc “load more”, nhưng khó nhảy trực tiếp đến trang bất kỳ và cần khóa sắp xếp ổn định, có tie-breaker duy nhất.
+Tuple comparison syntax varies by database; an equivalent predicate like `created_at < ? OR (created_at = ? AND id < ?)` may be needed. Keyset suits large lists, infinite scrolling, or "load more," though it makes jumping to arbitrary page numbers difficult and requires a stable sort key with a unique tie-breaker.
 
-### Chọn theo trải nghiệm
+### Choosing Based on User Experience
 
-| Yêu cầu giao diện | Lựa chọn thường phù hợp |
+| UI Requirement | Typically Suitable Choice |
 |---|---|
-| Nhảy đến trang 1, 2, 3... và hiển thị tổng trang | Offset + Page |
-| Nút “Xem thêm” hoặc cuộn vô hạn | Keyset hoặc Slice |
-| Bảng quản trị nhỏ/vừa | Offset pagination thường đủ |
-| Dữ liệu rất lớn, truy cập tuần tự | Keyset pagination đáng cân nhắc |
+| Jump to pages 1, 2, 3... and show total pages | Offset + `Page` |
+| "Load more" button or infinite scroll | Keyset or `Slice` |
+| Small/medium admin tables | Offset pagination usually suffices |
+| Very large datasets, sequential traversal | Keyset pagination worth considering |
 
-Không nên dùng keyset chỉ vì nó nghe nhanh hơn; hãy đo truy vấn, xem index và kiểm tra yêu cầu điều hướng thực tế.
+Do not adopt keyset pagination simply because it sounds faster; measure queries, inspect indexes, and verify real navigation requirements.
 
-## 12. Tránh truy vấn dư thừa ở cấp dữ liệu tổng hợp
+## 12. Avoiding Redundant Queries for Aggregated Data
 
-Không phải màn hình nào cũng cần tải entity. Với số lượng, tổng tiền hoặc số liệu thống kê, hãy để database thực hiện phép tổng hợp thay vì tải tất cả bản ghi rồi cộng trong Java.
+Not every screen needs entities loaded. For counts, sums, or statistics, let the database perform the aggregation instead of loading all records and summing in Java.
 
-Ví dụ đếm đơn đang chờ:
+Example counting pending orders:
 
 ```java
 @Query("select count(o) from Order o where o.status = :status")
 long countByStatus(@Param("status") OrderStatus status);
 ```
 
-Ví dụ tổng doanh thu theo trạng thái:
+Example revenue summary by status:
 
 ```java
 @Query("""
@@ -505,173 +505,173 @@ Ví dụ tổng doanh thu theo trạng thái:
 RevenueSummary summarize(@Param("status") OrderStatus status);
 ```
 
-Aggregation giảm dữ liệu truyền về ứng dụng. Tuy nhiên, cần hiểu ngữ nghĩa của `NULL`, kiểu dữ liệu trả về, đơn vị tiền tệ và cách nhóm theo múi giờ. Không cộng các khoản tiền khác loại tiền tệ vào cùng một tổng nếu chưa quy đổi theo quy tắc rõ ràng.
+Aggregation reduces data transferred to the application. However, understand `NULL` semantics, return types, currencies, and timezone grouping. Never sum amounts in different currencies into a single total without explicit conversion rules.
 
-## 13. Tối ưu truy vấn mà vẫn giữ đúng ngữ nghĩa
+## 13. Optimizing Queries While Preserving Semantics
 
-Một query nhanh nhưng trả sai dữ liệu không phải tối ưu tốt. Khi thay đổi projection hoặc fetch plan, cần giữ các điều kiện lọc, quyền truy cập và quy tắc sắp xếp.
+A fast query returning wrong data is not a good optimization. When changing projections or fetch plans, preserve filters, authorization checks, and sort rules.
 
-### Authorization trong query đọc
+### Authorization in Read Queries
 
-Nếu người dùng chỉ được xem đơn thuộc tenant của họ, query cần áp dụng phạm vi đó. Không nên tải mọi đơn rồi lọc ở Java sau khi đã lấy dữ liệu khỏi database, vì cách này vừa tốn tài nguyên vừa có nguy cơ lộ dữ liệu qua log hoặc lỗi xử lý.
+If users may only view orders belonging to their tenant, the query must apply that scope. Never load all orders and filter in Java after retrieving rows from the database—this wastes resources and risks data leaks through logs or error paths.
 
-### Sort phải có thứ tự ổn định
+### Sorting Must Have a Stable Order
 
-Khi phân trang, thêm một tie-breaker duy nhất như `id` để hai hàng có cùng `createdAt` vẫn có thứ tự xác định. Nếu không, dữ liệu có thể nhảy giữa các trang.
+When paginating, add a unique tie-breaker such as `id` so two rows sharing the same `createdAt` keep a deterministic order. Otherwise, items can shift across pages.
 
-### Filter và JOIN
+### Filters and JOINs
 
-JOIN có thể cần thiết để lọc theo quan hệ, nhưng hãy kiểm tra cardinality và duplicate. Dùng `exists` có thể phù hợp hơn khi chỉ cần xác nhận quan hệ tồn tại.
+A `JOIN` may be required to filter on an association, but check cardinality and duplicates. Using `exists` can be cleaner when you only need to confirm an association exists.
 
-### Chọn index theo truy vấn thực tế
+### Choose Indexes Based on Actual Queries
 
-Index nên hỗ trợ các điều kiện lọc và thứ tự sắp xếp thường dùng. Không tạo index cho mọi cột; index làm tăng chi phí ghi và dung lượng lưu trữ. Hãy dùng execution plan của database để xác định bottleneck.
+Indexes should support frequent filter predicates and sort orders. Do not index every column; indexes add write overhead and storage cost. Use database execution plans to identify bottlenecks.
 
-## 14. Đo lường thay vì đoán
+## 14. Measure Instead of Guessing
 
-Không nên tối ưu chỉ dựa vào số dòng Java hoặc số lần gọi repository. Hãy quan sát SQL thực tế và thời gian của toàn bộ request.
+Do not optimize solely by counting Java lines or repository calls. Observe actual SQL and full request timing.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số câu SQL trên một request.
-- Số round trip đến database.
-- Thời gian từng query và tổng thời gian chờ database.
-- Số hàng trả về và lượng dữ liệu được truyền.
-- Số entity được ORM hydrate.
-- Số lần truy cập lazy relationship.
-- Thời gian mapping và render View.
-- Tỷ lệ cache hit/miss nếu có cache.
+- SQL statement count per request.
+- Round trips to the database.
+- Individual query latency and total database wait time.
+- Rows returned and bytes transferred.
+- Number of entities hydrated by the ORM.
+- Lazy relationship trigger counts.
+- Mapping and View rendering time.
+- Cache hit/miss ratio if caching is used.
 
-Với Hibernate, có thể bật SQL logging hoặc statistics trong môi trường phát triển/test. Tránh bật log SQL chi tiết ở production nếu nó làm lộ dữ liệu nhạy cảm hoặc gây overhead. Có thể dùng datasource proxy, APM hoặc tracing để quan sát query count theo request.
+With Hibernate, SQL logging or statistics can be enabled in dev/test environments. Avoid verbose SQL logging in production if it exposes sensitive data or adds overhead. Use a datasource proxy, APM, or tracing to observe per-request query counts.
 
-### Execution plan
+### Execution Plans
 
-Khi một query chậm, hãy kiểm tra execution plan bằng công cụ của database, ví dụ `EXPLAIN` hoặc `EXPLAIN ANALYZE` khi phù hợp. Xem database có dùng index, scan quá nhiều hàng, sort tốn kém hoặc join không hiệu quả không. Chỉ thêm index sau khi hiểu query pattern và chi phí ghi.
+When a query is slow, inspect its execution plan using database tools such as `EXPLAIN` or `EXPLAIN ANALYZE` where appropriate. Check whether the database uses indexes, scans excessive rows, performs expensive sorts, or executes inefficient joins. Add indexes only after understanding query patterns and write costs.
 
-### So sánh trước và sau
+### Before-and-After Comparisons
 
-Đo cùng một use case với dữ liệu có quy mô gần thực tế. Ghi lại query count, thời gian p50/p95, số hàng và bộ nhớ. Một thay đổi giảm từ 101 query xuống 2 query là đáng chú ý, nhưng vẫn cần kiểm tra hai query mới có tải hàng chục nghìn dòng hoặc tạo kết quả sai hay không.
+Measure the same use case against realistic data sizes. Record query count, p50/p95 latency, row count, and memory. Reducing 101 queries down to 2 queries is notable, but still verify the 2 new queries do not load tens of thousands of rows or return incorrect results.
 
-## 15. Cache không thay thế query tốt
+## 15. Caching Does Not Replace Good Queries
 
-Cache có thể giảm truy vấn lặp, nhưng không nên dùng cache để che một query thiết kế dư thừa.
+Caching can reduce repeated queries, but should not be used to paper over poorly designed, wasteful queries.
 
-Cache phù hợp khi:
+Caching fits when:
 
-- Dữ liệu được đọc nhiều và thay đổi ít.
-- Có thể xác định rõ key, phạm vi người dùng/tenant và thời hạn.
-- Có chính sách invalidation khi dữ liệu thay đổi.
-- Chấp nhận được độ trễ nhất định của dữ liệu hoặc có cơ chế đảm bảo nhất quán.
+- Data is read frequently and changes infrequently.
+- Keys, user/tenant scope, and TTLs are clearly defined.
+- An invalidation policy exists when data changes.
+- Some data staleness is acceptable or consistency mechanisms are in place.
 
-Cache có thể gây rò dữ liệu nếu key không bao gồm tenant hoặc quyền truy cập phù hợp. Cache một ViewModel có dữ liệu riêng tư mà không phân vùng theo người dùng là rủi ro. Với danh sách phân trang và filter nhiều chiều, số lượng cache key cũng có thể tăng nhanh.
+Caching can leak data if keys omit tenant or authorization scope. Caching a ViewModel containing private data without partitioning by user is a security risk. For paginated lists with multi-dimensional filters, cache key cardinality can also explode quickly.
 
-Hãy tối ưu projection, fetch plan và index trước; sau đó cân nhắc cache khi đo lường cho thấy truy vấn lặp là bottleneck thực sự.
+Optimize projections, fetch plans, and indexes first; then evaluate caching if measurements show repeated queries are a real bottleneck.
 
-## 16. Ví dụ luồng đọc hoàn chỉnh trong MVC
+## 16. Complete Read Flow Example in MVC
 
-Giả sử người dùng mở trang danh sách đơn hàng đã thanh toán. Controller nhận filter và phân trang, query service gọi repository projection, sau đó mapper bổ sung nhãn/định dạng cho ViewModel.
+Suppose a user opens the paid orders list page. The Controller receives filters and pagination, the query service calls a repository projection, and a mapper enriches labels/formatting for the ViewModel.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as OrderController
     participant Query as OrderQueryService
     participant Repository as OrderReadRepository
     participant DB as Database
     participant View as View
 
-    User->>Browser: Mở danh sách đơn đã thanh toán
+    User->>Browser: Open paid orders list
     Browser->>Controller: GET /orders?status=PAID&page=0
-    Controller->>Controller: Parse và kiểm tra query parameters
+    Controller->>Controller: Parse and validate query parameters
     Controller->>Query: search(criteria, currentUser)
-    Query->>Repository: Truy vấn projection + pageable
-    Repository->>DB: SELECT các cột cần thiết
-    DB-->>Repository: Một trang kết quả
+    Query->>Repository: Query projection + pageable
+    Repository->>DB: SELECT required columns
+    DB-->>Repository: One page of results
     Repository-->>Query: Projection page
-    Query->>Query: Map thành ViewModel
+    Query->>Query: Map to ViewModel
     Query-->>Controller: Page<OrderListItemViewModel>
-    Controller->>View: Đưa dữ liệu vào model
-    View-->>Browser: HTML danh sách
-    Browser-->>User: Hiển thị kết quả
+    Controller->>View: Populate model
+    View-->>Browser: List HTML
+    Browser-->>User: Display results
 ```
 
-Trong luồng này, View không truy cập entity lazy. Query chỉ lấy trường cần hiển thị, có giới hạn trang và điều kiện quyền. Nếu người dùng mở một đơn cụ thể, use case chi tiết có fetch plan riêng để tải dòng hàng và dữ liệu cần thiết.
+In this flow, the View accesses no lazy entities. Queries fetch only displayed fields, enforce page limits, and apply authorization filters. When the user opens a specific order, the details use case uses its own fetch plan to load order lines and needed data.
 
-## 17. Kiểm thử truy vấn và tránh N+1
+## 17. Testing Queries and Catching N+1
 
-Kiểm thử query không chỉ xác minh dữ liệu trả về đúng. Cần có cách phát hiện truy vấn dư thừa và hiệu năng suy giảm.
+Query testing should not only verify returned data is accurate. It needs ways to detect redundant queries and performance regressions.
 
-| Loại kiểm thử | Nội dung cần xác minh | Cách thực hiện |
+| Test Type | What to Verify | How to Execute |
 |---|---|---|
-| Repository test | Projection và filter trả đúng trường | Dùng database test và assertion kết quả |
-| Integration test | Fetch plan không gây lỗi lazy loading | Đọc dữ liệu trong transaction/use case thực tế |
-| Query count test | Số query không tăng tuyến tính theo số hàng | Đo SQL count với 1, 10 và 50 bản ghi |
-| Pagination test | Trang và count chính xác, thứ tự ổn định | Dữ liệu có nhiều hàng trùng timestamp |
-| Authorization test | Query chỉ trả dữ liệu trong phạm vi được phép | Nhiều tenant/user trong fixture |
-| Performance test | Thời gian và lượng dữ liệu phù hợp | Dataset có quy mô gần production |
+| Repository test | Projections and filters return expected fields | Use test database and assert results |
+| Integration test | Fetch plan causes no lazy loading failures | Read data within real transaction/use case |
+| Query count test | Query count does not grow linearly with row count | Measure SQL count with 1, 10, and 50 records |
+| Pagination test | Pages and counts are accurate, order is deterministic | Fixture containing rows with identical timestamps |
+| Authorization test | Queries return only authorized records | Multiple tenants/users in fixture |
+| Performance test | Latency and data volume stay within bounds | Near-production dataset scale |
 
-Một cách phát hiện N+1 là chạy cùng query với số entity khác nhau và so sánh số câu SQL. Nếu số query tăng gần bằng số entity, cần kiểm tra lazy relationship trong vòng lặp.
+One way to catch N+1 is running the same query with varying entity counts and comparing SQL statement counts. If SQL counts scale roughly linearly with entity count, inspect lazy associations accessed in loops.
 
-### Tránh test quá mong manh
+### Avoid Brittle Tests
 
-Không nên khóa cứng mọi test vào chính xác một câu SQL nếu ORM/provider có thể thay đổi cách triển khai mà không ảnh hưởng hợp đồng. Hãy kiểm tra query count hoặc số round trip trong những use case quan trọng, kết hợp kiểm tra dữ liệu, thời gian và execution plan. Nếu một giới hạn query count là yêu cầu hiệu năng, hãy giải thích lý do trong test.
+Do not hardcode every test to an exact SQL string when the ORM/provider may change query generation without breaking the contract. Assert query counts or round trips on critical use cases alongside data correctness, latency, and execution plans. When a query count cap is a performance requirement, document the reason in the test.
 
-## 18. Những lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-### Tải toàn bộ entity cho màn hình danh sách
+### Loading Full Entities for List Screens
 
-View chỉ cần vài trường nhưng repository tải mọi quan hệ. Hãy dùng projection hoặc fetch plan giới hạn theo use case.
+The View needs only a few fields, yet the repository loads all associations. Use projections or use-case-scoped fetch plans.
 
-### Đổi tất cả quan hệ thành EAGER
+### Switching All Relationships to EAGER
 
-Một màn hình hết lỗi lazy loading nhưng các màn hình khác bị over-fetch. Hãy chọn fetch plan riêng thay vì thay mapping toàn cục để chữa một query.
+One screen stops throwing lazy loading errors while other screens suffer over-fetching. Choose per-query fetch plans instead of altering global mappings to patch a single query.
 
-### Dùng LAZY rồi truy cập trong vòng lặp View
+### Using LAZY and Iterating in the View
 
-Template kích hoạt N+1 hoặc lỗi khi persistence context đã đóng. Hãy tạo ViewModel trước khi render.
+Templates trigger N+1 or fail once the persistence context closes. Build ViewModels before rendering.
 
-### Fetch join nhiều collection cùng lúc
+### Fetch-Joining Multiple Collections at Once
 
-Kết quả SQL có thể nhân bản rất lớn hoặc gây giới hạn của ORM. Hãy tách query, dùng projection hoặc batch fetching phù hợp.
+SQL results can multiply dramatically or hit ORM limits. Split queries, use projections, or apply batch fetching as appropriate.
 
-### Phân trang trực tiếp trên collection fetch join
+### Paginating Directly Over Collection Fetch Joins
 
-Database phân trang hàng join chứ không phải entity cha; ORM có thể phải phân trang trong bộ nhớ. Hãy dùng projection hoặc chiến lược hai bước.
+The database paginates joined rows rather than parent entities; the ORM may paginate in memory. Use projections or a two-step query strategy.
 
-### Lấy mọi dữ liệu rồi lọc ở Java
+### Fetching Everything and Filtering in Java
 
-Ứng dụng truyền và hydrate nhiều hàng không cần thiết. Đưa filter, sort và aggregation xuống database khi phù hợp, đồng thời giữ điều kiện authorization.
+The application transfers and hydrates unnecessary rows. Push filters, sorts, and aggregations down to the database where appropriate while preserving authorization conditions.
 
-### Chạy count query không cần thiết
+### Running Unnecessary Count Queries
 
-Giao diện chỉ cần “Xem thêm” nhưng query service luôn yêu cầu tổng số bản ghi. Cân nhắc `Slice`, cursor hoặc keyset pagination.
+The UI only needs a "Load more" button, yet the query service always requests a total record count. Consider `Slice`, cursor, or keyset pagination.
 
-### Tối ưu số query nhưng bỏ qua lượng dữ liệu
+### Optimizing Query Count While Ignoring Payload Size
 
-Một query join khổng lồ có thể tốn hơn nhiều query nhỏ được kiểm soát. Đo cả số query, số hàng, bytes và thời gian.
+One massive join query can be costlier than several controlled small queries. Measure query counts, row counts, bytes, and latency.
 
-### Dùng cache để che N+1
+### Using Caching to Mask N+1
 
-Cache có thể làm vấn đề khó tái hiện nhưng vẫn tồn tại khi cache miss hoặc dữ liệu thay đổi. Hãy sửa query/fetch plan trước rồi mới đánh giá cache.
+Caching can hide the issue during hits while leaving the problem intact on misses or data changes. Fix queries and fetch plans first before evaluating caching.
 
-## 19. Quy trình thiết kế một truy vấn đọc
+## 19. Workflow for Designing a Read Query
 
-Khi thêm màn hình hoặc use case đọc dữ liệu, hãy thực hiện theo trình tự:
+When adding a read screen or use case, follow these steps:
 
-1. **Liệt kê trường cần hiển thị:** xác định chính xác dữ liệu View cần, không bắt đầu bằng việc tải toàn entity.
-2. **Xác định ngữ cảnh quyền:** user/tenant nào được xem dữ liệu nào; đưa phạm vi đó vào query hoặc policy có thẩm quyền.
-3. **Chọn hợp đồng đọc:** entity, DTO projection, interface projection, aggregation hoặc ViewModel tùy mục đích.
-4. **Thiết kế fetch plan:** quan hệ nào cần nạp, dùng projection, join fetch, EntityGraph hay batch fetching?
-5. **Kiểm tra cardinality:** JOIN có nhân bản hàng không, có nhiều collection không, dữ liệu có vượt quá nhu cầu không?
-6. **Thiết kế phân trang:** Page, Slice, offset hay keyset; thứ tự có ổn định và có tie-breaker không?
-7. **Chuẩn bị ViewModel:** định dạng và tổng hợp dữ liệu trước khi render; tránh lazy loading trong View.
-8. **Đo SQL:** query count, round trip, số hàng, thời gian và execution plan.
-9. **Kiểm thử quy mô:** chạy với số bản ghi tăng dần để phát hiện N+1 và over-fetch.
-10. **Chỉ thêm cache khi cần:** xác định key, quyền, invalidation và mức nhất quán chấp nhận được.
+1. **List display fields:** identify the exact data the View needs rather than starting by loading full entities.
+2. **Identify permission context:** which users/tenants can see which data; push that scope into the query or authoritative policy.
+3. **Choose the read contract:** entity, DTO projection, interface projection, aggregation, or ViewModel depending on purpose.
+4. **Design the fetch plan:** which associations need loading; use projection, `join fetch`, `EntityGraph`, or batch fetching?
+5. **Check cardinality:** will JOINs multiply rows, are there multiple collections, does data exceed needs?
+6. **Design pagination:** `Page`, `Slice`, offset, or keyset; is ordering stable with a tie-breaker?
+7. **Prepare ViewModel:** format and assemble data before rendering; avoid lazy loading in the View.
+8. **Measure SQL:** query count, round trips, row count, latency, and execution plans.
+9. **Test at scale:** run with increasing row counts to spot N+1 and over-fetching.
+10. **Add caching only when needed:** define keys, authorization scope, invalidation, and acceptable staleness.
 
-## Kết luận
+## Conclusion
 
-Đọc dữ liệu theo nhu cầu hiển thị giúp mỗi use case MVC lấy đúng trường, đúng quan hệ và đúng lượng dữ liệu cần thiết. Projection/DTO phù hợp với màn hình đọc; entity phù hợp khi cần hành vi và thay đổi nghiệp vụ. N+1 cần được phát hiện qua SQL thực tế và xử lý bằng projection, fetch join, EntityGraph hoặc batch fetching tùy cấu trúc quan hệ.
+Reading data for display needs allows each MVC use case to retrieve the exact fields, relationships, and data volume required. Projections/DTOs fit read screens; entities fit business behavior and mutations. N+1 issues should be spotted via real SQL logs and solved with projections, fetch joins, `EntityGraph`, or batch fetching depending on relationship structure.
 
-Đặc biệt, cần thận trọng khi fetch collection kết hợp phân trang, tránh để View kích hoạt lazy loading và đo cả số truy vấn lẫn lượng dữ liệu được truyền. Query tốt phải giữ đúng quyền truy cập, thứ tự và ngữ nghĩa dữ liệu. Trong MVC, query service/repository chuẩn bị dữ liệu cho ViewModel trước khi render, giúp giao diện không phụ thuộc vào cấu trúc persistence và giúp hiệu năng có thể dự đoán, đo lường và kiểm thử.
+In particular, be cautious when combining collection fetching with pagination, prevent Views from triggering lazy loading, and measure both query counts and transferred data volume. Good queries preserve access control, ordering, and data semantics. In MVC, query services/repositories prepare data for ViewModels prior to rendering, keeping the UI decoupled from persistence structures and making performance predictable, measurable, and testable.

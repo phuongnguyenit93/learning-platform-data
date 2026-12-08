@@ -1,46 +1,46 @@
-# Lỗi xác thực, proxy, TLS và mirror chặn truy cập kho Maven
+# Authentication, Proxy, TLS, and Mirror Blocking Errors in Maven Repository Access
 
-## 1. Tại sao một lỗi “Could not transfer artifact” có nhiều nguyên nhân?
+## 1. Why Does a Single “Could not transfer artifact” Error Have Many Causes?
 
-Khi Maven tải dependencies, plugins hoặc metadata, thông báo `Could not resolve dependencies`, `Failed to read artifact descriptor`, `Plugin resolution failed` hay `Could not transfer artifact` thường chỉ là **lỗi cấp cao**. Muốn sửa đúng, phải đọc nguyên nhân ở sâu trong log: repository ID, URL, HTTP status hoặc exception của DNS/TCP/TLS/proxy.
+When Maven downloads dependencies, plugins, or metadata, messages like `Could not resolve dependencies`, `Failed to read artifact descriptor`, `Plugin resolution failed`, or `Could not transfer artifact` are usually only **high-level symptoms**. To fix them properly, read the root cause deeper in the log: repository ID, URL, HTTP status, or DNS/TCP/TLS/proxy exception.
 
-Các nhóm triệu chứng chính:
+Main symptom groups:
 
-| Triệu chứng trong log | Đối tượng cần xem trước | Không nên làm ngay |
+| Symptom in log | Target to inspect first | What not to do immediately |
 | --- | --- | --- |
-| `401 Unauthorized` | Repository/mirror credentials, token, server ID, origin binding | Tắt SSL |
-| `403 Forbidden` | Quyền, hosted repo policy, IP restriction, auth gateway | Xin quyền admin vô điều kiện |
-| `407 Proxy Authentication Required` | Corporate proxy, proxy username/password | Đổi token Maven Central |
-| `PKIX path building failed` | CA chain, truststore của JDK Maven đang chạy | Bật `ssl.insecure` |
-| `SSLHandshakeException` | TLS protocol/cert, proxy interception, mTLS | Đổi HTTPS thành HTTP |
-| `maven-default-http-blocker` | Maven 3.8.1+ chặn external HTTP | Xóa cơ chế chặn |
-| `UnknownHostException` | DNS, hostname, VPN/proxy | Xóa toàn bộ `~/.m2` |
-| `Connection refused/timed out` | Host, port, firewall, proxy, service | Thay Java source |
-| `404 Not Found` | GAV, version, classifier, URL, mirror/repo content | Tắt hostname validation |
-| `429` / `503` | Rate limit, repository manager health, retry policy | Retry vô hạn |
-| `Failure was cached` | Local negative cache sau lần tải thất bại | Reset cả máy |
+| `401 Unauthorized` | Repository/mirror credentials, token, server ID, origin binding | Disable SSL |
+| `403 Forbidden` | Permissions, hosted repo policy, IP restriction, auth gateway | Demand blanket admin rights |
+| `407 Proxy Authentication Required` | Corporate proxy, proxy username/password | Change Maven Central token |
+| `PKIX path building failed` | CA chain, truststore of the JDK running Maven | Enable `ssl.insecure` |
+| `SSLHandshakeException` | TLS protocol/cert, proxy interception, mTLS | Switch HTTPS to HTTP |
+| `maven-default-http-blocker` | Maven 3.8.1+ blocks external HTTP | Delete the blocker |
+| `UnknownHostException` | DNS, hostname, VPN/proxy | Delete all of `~/.m2` |
+| `Connection refused/timed out` | Host, port, firewall, proxy, service | Edit Java source |
+| `404 Not Found` | GAV, version, classifier, URL, mirror/repo content | Disable hostname validation |
+| `429` / `503` | Rate limit, repository manager health, retry policy | Retry infinitely |
+| `Failure was cached` | Local negative cache after prior failed download | Reset the whole machine |
 
-Một câu rất quan trọng: **repo không truy cập được không nhất thiết là Maven Central có sự cố.** Có thể Maven thực tế được định tuyến tới mirror nội bộ, proxy bắt xác thực, corporate CA chưa được JVM tin cậy hoặc HTTP bị Maven chặn có chủ đích.
+One crucial rule: **an unreachable repo does not necessarily mean Maven Central is down.** Maven might actually be routed to an internal mirror, a proxy requiring authentication, an untrusted corporate CA in the JVM, or HTTP intentionally blocked by Maven.
 
-Bài này hướng dẫn phân biệt lỗi **xác thực repository**, **xác thực proxy**, **TLS certificate/handshake** và **mirror policy**, sau đó kiểm chứng theo quy trình an toàn.
+This guide shows how to distinguish **repository authentication**, **proxy authentication**, **TLS certificate/handshake**, and **mirror policy** errors, then verify them via a safe workflow.
 
-### Mục tiêu
+### Objectives
 
-1. Hiểu luồng resolution Maven và các pha plugin/dependency/deploy.
-2. Đọc `settings.xml` với `servers`, `mirrors`, `proxies`.
-3. Phân biệt 401, 403, 407, PKIX, 404, 429, timeout và blocked mirror.
-4. Cấu hình mirror ID, `mirrorOf`, wildcard/exclusions và credentials đúng.
-5. Hiểu `maven-default-http-blocker` từ Maven 3.8.1.
-6. Sửa proxy/TLS qua cấu hình chính xác, không bỏ qua kiểm tra bảo mật.
-7. Hiểu Maven 3.9+ native Resolver HTTP transport và Maven 3.10+/4 origin-scoped credentials.
-8. Biết dùng `help:effective-settings`, `effective-pom`, `-U`, `-o`, `-Dmaven.repo.local` đúng mục đích.
-9. Thực hành Java 17/Maven/Commons Lang/JUnit với project biên dịch được.
-10. Chạy Java 17 checker chỉ xác nhận mirror/server IDs mà **không in mật khẩu**.
-11. Tạo triage checklist cho lỗi trên CI, laptop và repository manager.
+1. Understand the Maven resolution flow and plugin/dependency/deploy phases.
+2. Read `settings.xml` with `servers`, `mirrors`, and `proxies`.
+3. Distinguish 401, 403, 407, PKIX, 404, 429, timeouts, and blocked mirrors.
+4. Configure mirror ID, `mirrorOf`, wildcards/exclusions, and credentials accurately.
+5. Understand `maven-default-http-blocker` introduced in Maven 3.8.1.
+6. Fix proxy/TLS via proper configuration without bypassing security checks.
+7. Understand Maven 3.9+ native Resolver HTTP transport and Maven 3.10+/4 origin-scoped credentials.
+8. Use `help:effective-settings`, `effective-pom`, `-U`, `-o`, and `-Dmaven.repo.local` purposefully.
+9. Practice with a compilable Java 17/Maven/Commons Lang/JUnit project.
+10. Run a Java 17 checker that validates only mirror/server IDs **without printing passwords**.
+11. Build a triage checklist for CI, laptops, and repository managers.
 
-## 2. Maven chọn URL repository như thế nào?
+## 2. How Does Maven Select the Repository URL?
 
-Một project có POM và dependencies cần resolution theo các bước:
+A project with a POM and dependencies resolves artifacts in these steps:
 
 ~~~text
 pom.xml / parent / Super POM / active profiles
@@ -50,7 +50,7 @@ repositories / pluginRepositories
               |
               v
 settings.xml mirror selection
-(mirror có thể THAY repository ID và URL)
+(a mirror can REPLACE repository ID and URL)
               |
               v
 Maven Resolver transport / proxy rules
@@ -71,49 +71,49 @@ Maven local repository cache
 compile, test, package, install, deploy
 ~~~
 
-Một lỗi xảy ra trước `compile` không nên được chữa bằng sửa Java code. Nếu plugin `maven-compiler-plugin` chưa tải được, chưa có compiler để thực hiện build. Nếu artifact descriptor `.pom` bị 401, JAR có thể tồn tại nhưng Maven chưa xác định được transitive dependencies.
+An error occurring before `compile` should not be treated by editing Java code. If `maven-compiler-plugin` has not downloaded, there is no compiler to execute the build. If the `.pom` artifact descriptor returns 401, the JAR might exist, yet Maven cannot determine transitive dependencies.
 
-### 2.1. Ba đường repository khác nhau
+### 2.1. Three distinct repository paths
 
-| Nguồn cấu hình | Mục đích | Nhầm lẫn thường gặp |
+| Configuration source | Purpose | Common confusion |
 | --- | --- | --- |
-| `<repositories>` | Tải thư viện và transitive dependencies | Tưởng nó là nơi deploy project |
-| `<pluginRepositories>` | Tải Maven plugins/dependencies của plugins | Chỉ thêm thư viện vào dependencies để chữa plugin lỗi |
-| `<distributionManagement>` | Chọn URL ghi artifact khi `mvn deploy` | Tưởng `mvn install` cần upload credential |
+| `<repositories>` | Download libraries and transitive dependencies | Thinking it is where the project deploys |
+| `<pluginRepositories>` | Download Maven plugins/plugin dependencies | Adding a library to dependencies to fix a plugin error |
+| `<distributionManagement>` | Choose target URL when running `mvn deploy` | Thinking `mvn install` needs upload credentials |
 
-Một Nexus/Artifactory thường có **group/proxy repo** dành cho download và **hosted release/snapshot repo** dành cho upload. Cần kiểm **repo thực sự Maven dùng** sau mirror selection, chứ không chỉ đọc URL từ source POM.
+A Nexus/Artifactory server typically exposes a **group/proxy repo** for downloads and **hosted release/snapshot repos** for uploads. Inspect the **actual repo Maven uses** after mirror selection, not just the URL in the source POM.
 
-### 2.2. Mirror không có nghĩa thử nhiều URLs tuần tự
+### 2.2. Mirrors do not mean trying multiple URLs sequentially
 
-Maven chỉ chọn **một matching mirror cho mỗi repository**. Khi mirror `mirrorOf=*` thay Maven Central cùng các vendor repos, nó phải là repository manager có đủ upstream hoặc chứa mọi artifacts cần thiết. Nếu mirror thiếu một plugin, Maven không mặc nhiên quay về Maven Central để thử lần nữa.
+Maven selects **only one matching mirror per repository**. When a `mirrorOf=*` mirror replaces Maven Central and vendor repos, it must be a repository manager containing all required upstreams or artifacts. If a mirror lacks a plugin, Maven does not automatically fall back to Maven Central to retry.
 
-### 2.3. Plugin resolution và dependency resolution có thể dùng paths khác
+### 2.3. Plugin resolution and dependency resolution can follow different paths
 
-Nếu `mvn test` fail ngay khi tải Surefire Plugin, kiểm mirror và `pluginRepositories`. Nếu tới compile rồi `commons-lang3` fail, kiểm `repositories`, dependency GAV và effective mirror. Trạng thái network không thể kết luận chỉ dựa vào `BUILD FAILURE`.
+If `mvn test` fails while downloading the Surefire Plugin, check mirrors and `pluginRepositories`. If it reaches compile and `commons-lang3` fails, check `repositories`, dependency GAV, and effective mirror. Network health cannot be inferred from `BUILD FAILURE` alone.
 
-## 3. `settings.xml`: vị trí, ưu tiên và phần có thể chứa secret
+## 3. `settings.xml`: Locations, Precedence, and Secret-Bearing Sections
 
-Vị trí thường gặp:
+Common locations:
 
 ~~~text
 Global settings:  ${maven.home}/conf/settings.xml
 User settings:    ${user.home}/.m2/settings.xml
 ~~~
 
-Maven ghép global/user settings theo settings model; user settings thường có ưu tiên cao hơn ở cấu hình trùng. Trong CI, `HOME`, `JAVA_HOME` và settings path có thể hoàn toàn khác laptop.
+Maven merges global and user settings per the settings model; user settings generally take precedence on overlapping items. In CI, `HOME`, `JAVA_HOME`, and settings paths can differ completely from a laptop.
 
-Lệnh chọn tệp settings:
+Commands to select settings files:
 
 ~~~bash
 mvn -B -ntp -s /secure/path/settings.xml test
 mvn -B -ntp -gs /secure/path/global-settings.xml test
 ~~~
 
-Đường `/secure/path/...` chỉ là placeholder. Không sử dụng settings production thật trong lab mẫu có hostname `.invalid`.
+`/secure/path/...` is only a placeholder. Do not use real production settings in sample labs with `.invalid` hostnames.
 
-### 3.1. Một mẫu settings hoàn chỉnh nhưng không có secret thật
+### 3.1. Complete settings template with no real secrets
 
-Tạo `settings-corp-template.xml`:
+Create `settings-corp-template.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -151,57 +151,57 @@ Tạo `settings-corp-template.xml`:
 </settings>
 ~~~
 
-**Chú ý đặc biệt:** `example.invalid` và `proxy.example.invalid` là ví dụ **cố ý không kết nối được**. File chỉ để học cấu trúc và chạy checker offline ở mục 11. Nếu muốn tải dependencies qua kho công ty, phải thay hostname bằng endpoint HTTPS thật được quản trị viên xác nhận, cấp token qua secrets manager và bật proxy nếu chính sách mạng yêu cầu.
+**Special note:** `example.invalid` and `proxy.example.invalid` are **intentionally unconnectable** examples. The file is solely for learning structure and running the offline checker in section 11. To download dependencies via a corporate repository, replace hostnames with real HTTPS endpoints confirmed by administrators, supply tokens via a secrets manager, and activate the proxy if network policy requires it.
 
-- Mirror `id=company-mirror` là effective repository ID dùng cho các request thay thế `central`.
-- `mirrorOf=central` nghĩa là chỉ thay repository có ID `central`, không phải mọi private repo.
-- `servers/server/id=company-mirror` phải trùng **mirror ID**, không chỉ `central`.
-- `password=${env.REPO_READ_TOKEN}` là nội suy environment, không chứa literal token.
-- Proxy `active=false` khiến nó không được sử dụng trong mẫu này.
-- `nonProxyHosts` dùng **dấu gạch đứng `|`** làm separator, có hỗ trợ wildcard `*`.
+- Mirror `id=company-mirror` is the effective repository ID used for requests replacing `central`.
+- `mirrorOf=central` means it replaces only the repository with ID `central`, not every private repo.
+- `servers/server/id=company-mirror` must match the **mirror ID**, not just `central`.
+- `password=${env.REPO_READ_TOKEN}` is environment interpolation, containing no literal token.
+- Proxy `active=false` keeps it inactive in this template.
+- `nonProxyHosts` uses the **pipe `|` character** as separator and supports `*` wildcards.
 
-`servers` và `proxies` nằm trực tiếp dưới `settings`, không nhét vào một `profile`. Profiles có repositories và activation nhưng không định nghĩa server credential ở cấp ấy.
+`servers` and `proxies` sit directly under `settings`, not nested inside a `profile`. Profiles hold repositories and activations, not server credentials at that level.
 
-### 3.2. Vì sao server ID là chìa khóa?
+### 3.2. Why server ID is the key
 
-| Repository được Maven dùng | ID `server` thường cần |
+| Repository used by Maven | `server` ID usually needed |
 | --- | --- |
-| Private repo trực tiếp `private-release-read` | `private-release-read` |
-| Mirror `company-mirror` thay `central` | `company-mirror` |
-| Deploy release `distributionManagement.repository.id=company-release` | `company-release` |
-| Deploy staging với `altDeploymentRepository=stage::url` | `stage` |
-| Proxy cần username/password | Dùng `proxies/proxy`, **không phải servers** |
+| Direct private repo `private-release-read` | `private-release-read` |
+| Mirror `company-mirror` replacing `central` | `company-mirror` |
+| Release deploy `distributionManagement.repository.id=company-release` | `company-release` |
+| Staging deploy with `altDeploymentRepository=stage::url` | `stage` |
+| Proxy requiring username/password | Use `proxies/proxy`, **not servers** |
 
-Maven không dùng hostname để tự đoán credentials. Hai ID `Company-Mirror` và `company-mirror` không nên coi là tương đương. Trường hợp `server.id=central` nhưng Maven request ghi `from/to company-mirror` có thể dẫn tới 401 vì không tìm đúng credentials cho mirror.
+Maven does not guess credentials from hostnames. Two IDs `Company-Mirror` and `company-mirror` must not be treated as equivalent. Having `server.id=central` while Maven requests `from/to company-mirror` can cause a 401 because credentials are not matched to the mirror.
 
-### 3.3. Đặt token ở đâu?
+### 3.3. Where to put tokens
 
-- Lưu token trong CI secret store hoặc hệ thống quản lý secrets có quyền hạn phù hợp.
-- Trong `settings.xml` dùng env references khi được Maven version hỗ trợ.
-- Không đặt token vào POM, Maven command line, URL query string hoặc tài liệu public.
-- Dùng read-only token cho dependency/plugin download; write token riêng cho `mvn deploy`.
-- Với Maven 3, password encryption chỉ ở mức **obfuscation-grade** theo tài liệu chính thức; không thay thế secrets manager.
-- Maven 4 có `mvnenc` và encryption dispatchers mới, cách cấu hình khác Maven 3; không copy nguyên config encryption cũ.
+- Store tokens in a CI secret store or a properly permissioned secrets manager.
+- In `settings.xml`, use env references where supported by your Maven version.
+- Never place tokens in POMs, Maven command lines, URL query strings, or public docs.
+- Use read-only tokens for dependency/plugin downloads; separate write tokens for `mvn deploy`.
+- In Maven 3, password encryption is only **obfuscation-grade** per official docs; it does not replace a secrets manager.
+- Maven 4 introduces `mvnenc` and new encryption dispatchers, configured differently from Maven 3; do not blindly copy legacy encryption configs.
 
-## 4. Đọc `mirrorOf` và xác định mirror nào thực sự thắng
+## 4. Reading `mirrorOf` and Determining Which Mirror Actually Wins
 
-### 4.1. Các selector cần nhớ
+### 4.1. Selectors to remember
 
-| `mirrorOf` | Phạm vi |
+| `mirrorOf` | Scope |
 | --- | --- |
-| `central` | Repository ID `central` chính xác |
-| `*` | Tất cả repo IDs match selector |
-| `external:*` | Remote external repos, không gồm localhost/file repos |
-| `external:http:*` | External HTTP repositories, không gồm localhost |
-| `*,!internal-test` | Tất cả trừ ID `internal-test` |
-| `external:*,!vendor` | External trừ `vendor` |
-| `central,vendor` | Hai IDs được liệt kê |
+| `central` | Exact repository ID `central` |
+| `*` | All repo IDs match selector |
+| `external:*` | Remote external repos, excluding localhost/file repos |
+| `external:http:*` | External HTTP repositories, excluding localhost |
+| `*,!internal-test` | Everything except ID `internal-test` |
+| `external:*,!vendor` | External except `vendor` |
+| `central,vendor` | The two listed IDs |
 
-Một mirror `mirrorOf=central` không tương đương `mirrorOf=*`. Nếu tổ chức dùng mirror catch-all, nó phải thực sự proxy Central và các vendor repos được phép.
+A `mirrorOf=central` mirror is not equivalent to `mirrorOf=*`. If an organization uses a catch-all mirror, it must actually proxy Central and all authorized vendor repos.
 
 ### 4.2. Precedence
 
-Maven ưu tiên **exact repository ID match**, rồi chọn **mirror khai báo đầu tiên** trong những wildcard/selectors match. Ví dụ:
+Maven prioritizes an **exact repository ID match**, then chooses the **first declared mirror** among matching wildcards/selectors. Example:
 
 ~~~xml
 <mirrors>
@@ -219,21 +219,21 @@ Maven ưu tiên **exact repository ID match**, rồi chọn **mirror khai báo �
 </mirrors>
 ~~~
 
-Đây là fragment trong `settings.xml`. Khi Maven xử lý `central`, exact mirror `special-central` thắng. Repository `vendor` không có exact match có thể bị `all-repositories` thay. Maven **không tự thử mirror thứ hai** sau khi mirror được chọn đầu tiên trả 404/401.
+This is a fragment for `settings.xml`. When Maven processes `central`, the exact mirror `special-central` wins. A repository `vendor` with no exact match is replaced by `all-repositories`. Maven **does not automatically try a second mirror** if the first selected mirror returns 404/401.
 
-### 4.3. Whitespace và exclusions
+### 4.3. Whitespace and exclusions
 
-Trong danh sách selectors, dùng `*,!internal-test` thay vì `!internal-test, *` với khoảng trắng không chuẩn. Apache Maven cảnh báo whitespace có thể khiến mirror selector không match như kỳ vọng. Khi điều tra, đọc **literal** `mirrorOf` trong effective settings, không chỉ tên mirror.
+In selector lists, write `*,!internal-test` rather than `!internal-test, *` with non-standard whitespace. Apache Maven warns that whitespace can prevent mirror selectors from matching as expected. When investigating, read the **literal** `mirrorOf` in effective settings, not just the mirror name.
 
-### 4.4. Một mirror không tạo thành repository manager
+### 4.4. Multiple mirrors do not form a repository manager
 
-Nếu bạn cần Central, corporate hosted libs và vendor packages, hãy dùng **repository manager** (Nexus/Artifactory) để tạo group/virtual repository với upstreams/permissions hợp lệ. Khai nhiều mirrors cùng `mirrorOf=*` không làm Maven gộp chúng thành một danh sách fallback.
+If you need Central, corporate hosted libs, and vendor packages, use a **repository manager** (Nexus/Artifactory) to expose a group/virtual repository with valid upstreams/permissions. Declaring multiple mirrors with `mirrorOf=*` does not make Maven merge them into a fallback list.
 
-## 5. Maven 3.8.1: chặn external HTTP theo mặc định
+## 5. Maven 3.8.1: Blocking External HTTP by Default
 
-Từ Maven **3.8.1**, bản phân phối có cấu hình **maven-default-http-blocker** trong global settings, dùng `external:http:*` và `<blocked>true</blocked>` để chặn repositories HTTP bên ngoài. Đây là một biện pháp bảo vệ supply-chain.
+Since Maven **3.8.1**, distributions ship with **maven-default-http-blocker** in global settings, using `external:http:*` and `<blocked>true</blocked>` to block external plaintext HTTP repositories. This is a supply-chain safeguard.
 
-Ví dụ log rút gọn:
+Abbreviated log example:
 
 ~~~text
 Could not transfer artifact ...
@@ -242,33 +242,33 @@ Blocked mirror for repositories:
 [old-vendor (http://old.example.invalid/maven, default, releases)]
 ~~~
 
-`0.0.0.0` ở đây không phải host repo thật cần ping. Maven dùng blocked mirror để không cho lấy artifact qua HTTP plaintext.
+`0.0.0.0` here is not a real repo host to ping. Maven uses the blocked mirror to prevent fetching artifacts over plaintext HTTP.
 
-### 5.1. Repo HTTP có thể đến từ đâu?
+### 5.1. Where can the HTTP repo come from?
 
-- Project POM hiện tại.
+- Current project POM.
 - Parent POM.
-- Dependency POM đã được publish từ lâu và khai `repositories`.
-- Plugin metadata hoặc repository profile.
-- Settings/profile của tổ chức.
+- An old published dependency POM declaring `repositories`.
+- Plugin metadata or repository profile.
+- Organizational settings/profile.
 
-Không nhất thiết thấy `http://...` ngay trong `pom.xml` đang mở. Tìm repository ID/URL được liệt kê ở **nested error** và đọc source POM/effective settings liên quan.
+You may not see `http://...` in the currently open `pom.xml`. Find the repository ID/URL listed in the **nested error** and inspect the corresponding source POM/effective settings.
 
-### 5.2. Cách sửa đúng
+### 5.2. Proper fixes
 
-1. Nếu URL HTTP trong POM do bạn quản lý, đổi sang **HTTPS endpoint có thật** và được publisher hỗ trợ.
-2. Nếu nằm trong dependency POM cũ, ưu tiên cập nhật dependency version có metadata mới.
-3. Nếu chưa đổi upstream POM được, dùng HTTPS mirror ở repository manager được công ty tin cậy.
-4. Xác minh TLS CA, mirror coverage và permissions.
-5. Chạy lại Maven với clean/isolated cache khi cần, xác nhận không bị chặn nữa.
+1. If you control the HTTP URL in the POM, switch it to a **real HTTPS endpoint** supported by the publisher.
+2. If it comes from an old dependency POM, prefer upgrading to a dependency version with updated metadata.
+3. If the upstream POM cannot be changed yet, use an HTTPS mirror on an organization-trusted repository manager.
+4. Verify TLS CA, mirror coverage, and permissions.
+5. Rerun Maven with clean/isolated cache when needed to confirm it is no longer blocked.
 
-**Không** tắt `blocked` hoặc khai HTTP ngoại lệ chỉ vì muốn build xanh. Nếu kho cũ chỉ còn HTTP, cần kế hoạch migrate hoặc đưa vào repository manager được kiểm soát, không đưa toàn bộ dependency traffic về HTTP ngoài.
+**Do not** disable `blocked` or add HTTP exceptions just to turn a build green. If a legacy repo only offers HTTP, plan a migration or proxy it via a controlled repository manager instead of sending dependency traffic over external plaintext HTTP.
 
-## 6. Proxy: `407` là lỗi của proxy, không phải lỗi token Maven repository
+## 6. Proxy: `407` Is a Proxy Error, Not a Maven Repository Token Error
 
-Corporate proxy thường đứng giữa Maven và remote repositories. Browser có thể dùng PAC/SSO hoặc certificate store khác JVM, nên browser tải URL được **không chứng minh Maven tải được**.
+Corporate proxies often sit between Maven and remote repositories. Browsers may use PAC/SSO or a different certificate store than the JVM, so a browser downloading a URL **does not prove Maven can download it**.
 
-### 6.1. Proxy cấu hình đúng cấp
+### 6.1. Configuring proxy at the right level
 
 ~~~xml
 <proxies>
@@ -285,37 +285,37 @@ Corporate proxy thường đứng giữa Maven và remote repositories. Browser 
 </proxies>
 ~~~
 
-Đây là fragment trong settings; `.invalid` không kết nối được. Không chạy với hostname mẫu. `active=true` chỉ dùng khi proxy thực sự tồn tại và được cấp phép. Nếu proxy không cần authentication, bỏ `username`/`password` thay vì điền credentials bừa.
+This is a settings fragment; `.invalid` is unconnectable. Do not run with sample hostnames. Use `active=true` only when a real, authorized proxy exists. If the proxy requires no authentication, omit `username`/`password` rather than filling dummy credentials.
 
-`nonProxyHosts` dùng **`|`**, không phải dấu phẩy. Mẫu `*.corp.example` có thể được dùng để bypass proxy với internal hosts nếu route trực tiếp được phép; cấu hình sai sẽ gây timeout.
+`nonProxyHosts` uses **`|`**, not commas. Patterns like `*.corp.example` can bypass the proxy for internal hosts when direct routing is allowed; misconfiguration causes timeouts.
 
-### 6.2. Sự khác biệt giữa 401, 403 và 407
+### 6.2. Differences between 401, 403, and 407
 
-- `401` thường là repository/gateway authentication; kiểm `server.id` theo effective repo/mirror ID và token.
-- `407` thường là proxy authentication, có thể xảy ra khi proxy xử lý HTTP `CONNECT` tới HTTPS repo; kiểm `settings.proxies`.
-- `403` có thể là repository ACL hoặc proxy policy; cần xem response/correlation ID mà không lộ secret.
+- `401` is typically repository/gateway authentication; check `server.id` against the effective repo/mirror ID and token.
+- `407` is typically proxy authentication, often occurring when the proxy handles HTTP `CONNECT` to an HTTPS repo; check `settings.proxies`.
+- `403` may be a repository ACL or proxy policy; check response/correlation ID without exposing secrets.
 
-Không lấy `repo token` điền vào `proxy.password` để chữa 407. Hai hệ thống thường có identity và permissions khác nhau.
+Do not paste a `repo token` into `proxy.password` to fix a 407. The two systems normally have distinct identities and permissions.
 
 ### 6.3. Browser OK, Maven FAIL
 
-Các khác biệt phổ biến:
-- Browser dùng OS truststore; Maven dùng truststore của JDK.
-- Browser dùng SSO/PAC; Maven dùng `settings.xml` hoặc JVM transport settings.
-- Browser có cookies/session login; Maven Resolver không dùng browser cookies.
-- Browser và Maven dùng DNS/proxy/VPN route khác nhau.
+Common differences:
+- Browsers use the OS truststore; Maven uses the JDK truststore.
+- Browsers use SSO/PAC; Maven uses `settings.xml` or JVM transport settings.
+- Browsers hold login cookies/sessions; Maven Resolver does not use browser cookies.
+- Browsers and Maven may use different DNS/proxy/VPN routes.
 
-Do đó khi debug, dùng `mvn -version` và đúng runtime settings; không dựa vào screenshot browser.
+Therefore, debug using `mvn -version` and the actual runtime settings; do not rely on a browser screenshot.
 
-### 6.4. NTLM, Kerberos và proxy đặc biệt
+### 6.4. NTLM, Kerberos, and special proxies
 
-Maven proxy guide lưu ý hỗ trợ NTLM không đồng nhất theo transport. Một vài cấu hình Java/Wagon-specific có thể xử lý trường hợp riêng, nhưng không coi đó là “official universal fix”. Nếu hạ tầng bắt buộc integrated auth, phối hợp với IT/repository admin và dùng một route/proxy chính thức được hỗ trợ.
+The Maven proxy guide notes that NTLM support varies by transport. Certain Java/Wagon-specific configurations handle special cases, but should not be treated as an “official universal fix”. If infrastructure mandates integrated auth, coordinate with IT/repository admins and use an officially supported route/proxy.
 
-## 7. TLS và lỗi `PKIX path building failed`
+## 7. TLS and `PKIX path building failed`
 
-Maven tải artifact qua `https://` bằng Java TLS stack. JVM kiểm tra certificate chain tới CA được trust, hostname, thời hạn, TLS version/cipher và đôi khi client certificate.
+Maven downloads artifacts over `https://` using the Java TLS stack. The JVM validates the certificate chain to a trusted CA, hostname, validity period, TLS version/cipher, and sometimes client certificates.
 
-Một log điển hình:
+Typical log:
 
 ~~~text
 javax.net.ssl.SSLHandshakeException:
@@ -324,42 +324,42 @@ SunCertPathBuilderException:
   unable to find valid certification path to requested target
 ~~~
 
-### 7.1. Các nguyên nhân thực tế
+### 7.1. Real-world causes
 
-- Internal repository dùng corporate CA mà JDK CI chưa trust.
-- Corporate proxy chặn/giải mã TLS rồi phát hành cert theo internal CA.
-- Server thiếu intermediate certificate hoặc chain cấu hình sai.
-- Certificate hết hạn, hostname mismatch, đồng hồ máy sai.
-- JDK quá cũ thiếu CA/protocol cần thiết.
-- Server yêu cầu client certificate (mTLS) nhưng Maven không có keystore phù hợp.
-- Không tương thích TLS protocol/cipher do policy máy chủ.
+- Internal repository uses a corporate CA not yet trusted by the CI JDK.
+- Corporate proxy intercepts/decrypts TLS and re-signs certificates with an internal CA.
+- Server is missing an intermediate certificate or has a misconfigured chain.
+- Expired certificate, hostname mismatch, or wrong machine clock.
+- JDK is too old and lacks required CAs/protocols.
+- Server requires a client certificate (mTLS) while Maven lacks a matching keystore.
+- Incompatible TLS protocol/cipher due to server policy.
 
-### 7.2. Xác định đúng JDK đang chạy Maven
+### 7.2. Identify the exact JDK running Maven
 
 ~~~bash
 mvn -version
 java -version
 ~~~
 
-`mvn -version` cho thấy JVM dùng chạy Maven; IDE và CLI có thể trỏ JDK khác. Trong CI cần ghi JDK vendor/version, base image, `JAVA_HOME`, Maven Wrapper version và truststore path.
+`mvn -version` reveals the JVM running Maven; IDE and CLI may point to different JDKs. In CI, record JDK vendor/version, base image, `JAVA_HOME`, Maven Wrapper version, and truststore path.
 
-### 7.3. Cách sửa an toàn: chứng chỉ CA đã xác minh
+### 7.3. Safe fix: verified CA certificate
 
-Security/IT cần cung cấp CA certificate được xác minh fingerprint từ kênh tin cậy. Dùng `keytool` để xem:
+Security/IT must supply the CA certificate with a fingerprint verified over a trusted channel. Use `keytool` to inspect:
 
 ~~~bash
 keytool -printcert -file /secure/path/company-ca.crt
 ~~~
 
-Sau khi so certificate fingerprint với admin, có thể import vào **dedicated truststore**:
+After verifying the certificate fingerprint with admins, import it into a **dedicated truststore**:
 
 ~~~bash
 keytool -importcert -alias company-ca -file /secure/path/company-ca.crt -keystore /secure/path/maven-truststore.p12 -storetype PKCS12
 ~~~
 
-Lệnh là minh họa, đòi file CA và đường file thật; `keytool` có thể yêu cầu mật khẩu tương tác. Không đặt truststore password trong shell history hoặc tài liệu công khai.
+This command is illustrative and requires real CA and output paths; `keytool` may prompt interactively for a password. Never leave truststore passwords in shell history or public docs.
 
-Một JDK truststore được Maven dùng qua JSSE properties:
+A custom truststore is passed to Maven via JSSE properties:
 
 ~~~text
 javax.net.ssl.trustStore
@@ -367,14 +367,14 @@ javax.net.ssl.trustStoreType=PKCS12
 javax.net.ssl.trustStorePassword
 ~~~
 
-Có thể cấp qua `MAVEN_OPTS` hoặc cấu hình CI runner/secret store hợp lệ. Nếu thay truststore mặc định, phải đảm bảo các trusted roots cần cho **mọi** repository vẫn có sẵn. Không import một certificate lạ chỉ để “hết đỏ”.
+These can be supplied via `MAVEN_OPTS` or authorized CI runner/secret store configuration. If replacing the default truststore, ensure all trusted roots needed for **all** repositories remain present. Never import an unverified certificate just to “stop the red build”.
 
-### 7.4. Truststore khác keystore
+### 7.4. Truststore vs. keystore
 
-- `trustStore` chứa CAs mà JVM **tin** khi kiểm tra server.
-- `keyStore` có thể chứa **client private key/certificate** nếu remote repo dùng mutual TLS.
+- `trustStore` holds CAs that the JVM **trusts** when verifying servers.
+- `keyStore` holds **client private keys/certificates** if the remote repo enforces mutual TLS.
 
-mTLS có thể yêu cầu:
+mTLS may require:
 
 ~~~text
 javax.net.ssl.keyStore
@@ -382,47 +382,47 @@ javax.net.ssl.keyStoreType=PKCS12
 javax.net.ssl.keyStorePassword
 ~~~
 
-Đừng gửi private key cho người không có quyền và đừng đưa key material vào POM/Git. Không phải lỗi TLS nào cũng cần client certificate.
+Never send private keys to unauthorized individuals and never commit key material to POM/Git. Not every TLS error requires a client certificate.
 
-### 7.5. Các cờ không nên dùng làm cách chữa
+### 7.5. Flags you should not use as a fix
 
-Không khuyến nghị các cờ bypass như `maven.wagon.http.ssl.insecure=true`, `maven.wagon.http.ssl.allowall=true`, `trustAll` hoặc `curl -k` để làm release build. Chúng làm mất xác minh CA/hostname, tăng rủi ro nhận artifact giả mạo và có thể **không áp dụng** với Maven 3.9+ native Resolver HTTP transport.
+Bypass flags such as `maven.wagon.http.ssl.insecure=true`, `maven.wagon.http.ssl.allowall=true`, `trustAll`, or `curl -k` are not recommended for release builds. They disable CA/hostname verification, increase the risk of accepting spoofed artifacts, and may **not even apply** to Maven 3.9+ native Resolver HTTP transport.
 
-## 8. Maven 3.9+ native HTTP transport khác Wagon
+## 8. Maven 3.9+ Native HTTP Transport Differs from Wagon
 
-Apache Maven chuyển default transport từ **Wagon** sang **Maven Resolver native HTTP** kể từ **Maven 3.9.0**. Nhiều bài blog cũ chỉ nêu các option `maven.wagon.http.*` hoặc cấu hình `httpConfiguration` theo `GET/HEAD/PUT`, vốn có thể không còn tác dụng như mô tả với native transport.
+Apache Maven switched the default transport from **Wagon** to **Maven Resolver native HTTP** starting in **Maven 3.9.0**. Many older blog posts mention `maven.wagon.http.*` options or `httpConfiguration` for `GET/HEAD/PUT`, which may no longer take effect as described under the native transport.
 
-Tài liệu Maven có property:
+Maven documentation provides a property:
 
 ~~~bash
 mvn -B -ntp -Dmaven.resolver.transport=native test
 mvn -B -ntp -Dmaven.resolver.transport=wagon test
 ~~~
 
-Dùng để **so sánh behavior trong môi trường debug được phép**, không phải fix lâu dài cho token sai hoặc certificate chưa trust. `native` là default thông thường trên Maven 3.9+. Khi test hai transports, ghi rõ Maven release, config proxy/timeout, endpoint và kết quả; không tự coi `wagon` an toàn hơn.
+Use it to **compare behavior in an authorized debug environment**, not as a permanent fix for wrong tokens or untrusted certificates. `native` is the standard default in Maven 3.9+. When testing both transports, document the Maven release, proxy/timeout config, endpoint, and outcome; do not assume `wagon` is safer.
 
-Transport khác nhau có thể làm warning/logs/HTTP tuning khác nhau, nhưng:
-- `401` vẫn cần credentials hợp lệ.
-- `407` vẫn cần proxy authentication.
-- `PKIX` vẫn cần trusted CA và TLS đúng.
-- `maven-default-http-blocker` vẫn là security policy với external HTTP.
+Different transports may alter warnings/logs/HTTP tuning, yet:
+- `401` still requires valid credentials.
+- `407` still requires proxy authentication.
+- `PKIX` still requires a trusted CA and valid TLS.
+- `maven-default-http-blocker` remains the security policy for external HTTP.
 
-## 9. Maven 3.10+/Maven 4: repository origin binding
+## 9. Maven 3.10+/Maven 4: Repository Origin Binding
 
-Tài liệu Maven Settings hiện hành mô tả từ **Maven 3.10.0 và Maven 4.0.0** có bảo vệ **credential origin** theo scheme, host và port. Trước đây server ID là chìa khóa chính; điều đó tạo rủi ro một dependency POM không tin cậy khai cùng ID nhưng URL khác để khiến credentials bị gửi tới host lạ.
+Current Maven Settings documentation describes **credential origin** protection by scheme, host, and port starting in **Maven 3.10.0 and Maven 4.0.0**. Previously, server ID was the primary key; that created a risk where an untrusted dependency POM could declare the same ID with a different URL, tricking Maven into sending credentials to an unintended host.
 
-### 9.1. Khi `server.id` đã khớp nhưng token vẫn không được gửi
+### 9.1. When `server.id` matches yet tokens are still not sent
 
-Kiểm:
-1. Maven version và `maven.repository.credentialScope`.
+Check:
+1. Maven version and `maven.repository.credentialScope`.
 2. Effective repository/mirror ID.
-3. Trusted origin của `server.id` có khớp scheme://host:port không?
-4. Repository chỉ xuất hiện trong POM (Maven chưa biết khi khởi tạo settings) hay trong active settings profile/mirror?
-5. Đích được IT/security duyệt chưa?
+3. Does the trusted origin of `server.id` match `scheme://host:port`?
+4. Was the repository declared only in a POM (unknown to Maven when initializing settings) or in an active settings profile/mirror?
+5. Has the destination been approved by IT/security?
 
-### 9.2. `repositoryOrigins` với settings model 1.3.0
+### 9.2. `repositoryOrigins` with settings model 1.3.0
 
-Maven 3.10+/4 hỗ trợ khai trusted origins trong `settings.xml` phiên bản 1.3.0:
+Maven 3.10+/4 supports declaring trusted origins in `settings.xml` schema 1.3.0:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.3.0"
@@ -443,17 +443,17 @@ Maven 3.10+/4 hỗ trợ khai trusted origins trong `settings.xml` phiên bản 
 </settings>
 ~~~
 
-Đây là một **mẫu riêng cho Maven version hỗ trợ schema mới**. Không copy `repositoryOrigins` vào settings 1.2.0 của Maven cũ. Origin chỉ gồm `scheme://host[:port]`, không kèm path `/repository/maven-public/` hay query. URL `.invalid` vẫn là placeholder.
+This is an **example specifically for Maven versions supporting the new schema**. Do not copy `repositoryOrigins` into a settings 1.2.0 file for older Maven. An origin consists only of `scheme://host[:port]`, without paths like `/repository/maven-public/` or queries. `.invalid` URLs remain placeholders.
 
 ### 9.3. `credentialScope`
 
-Các giá trị theo Maven Settings Reference: `origin` (default cho cơ chế mới), `strict` và `id`. `strict` không cấp credentials khi trusted origin chưa được xác định; `id` quay về behavior dựa ID như bản cũ và giảm bảo vệ. **Không** bật `-Dmaven.repository.credentialScope=id` chỉ để chữa 401 mà chưa xác minh destination và bảo mật. Tốt hơn là làm rõ URL/origin, active settings profile và `repositoryOrigins` được phép.
+Values per Maven Settings Reference: `origin` (default for the new mechanism), `strict`, and `id`. `strict` suppresses credentials when a trusted origin is unspecified; `id` reverts to legacy ID-based behavior and weakens protection. **Do not** set `-Dmaven.repository.credentialScope=id` merely to silence a 401 without verifying the destination and security. It is better to clarify the URL/origin, active settings profile, and allowed `repositoryOrigins`.
 
-## 10. Lab Java 17: kiểm tra repository resolution qua Maven
+## 10. Java 17 Lab: Testing Repository Resolution via Maven
 
-Một project nhỏ đủ để xác nhận **compile dependency** Commons Lang và **test dependency** JUnit được Maven lấy qua repository/mirror đúng. Nó không yêu cầu Nexus/Artifactory hoặc token để chạy trên máy có thể truy cập Maven Central hợp lệ.
+A minimal project suffices to confirm that **compile dependency** Commons Lang and **test dependency** JUnit are fetched by Maven through the right repository/mirror. It requires no Nexus/Artifactory or token to run on any machine with valid Maven Central access.
 
-### 10.1. Cấu trúc project
+### 10.1. Project layout
 
 ~~~text
 maven-repository-lab/
@@ -466,9 +466,9 @@ maven-repository-lab/
     └── RepoRouteCheck.java
 ~~~
 
-Yêu cầu JDK 17+, Maven 3.9.x và khả năng tải artifacts/plugins từ Central hoặc mirror hợp lệ. **Không** dùng `-s settings-corp-template.xml` để chạy build khi còn `repo.example.invalid`; nó chỉ dùng cho checker offline ở mục 11.
+Requires JDK 17+, Maven 3.9.x, and ability to download artifacts/plugins from Central or a valid mirror. **Do not** pass `-s settings-corp-template.xml` to run the build while `repo.example.invalid` is present; it is only for the offline checker in section 11.
 
-### 10.2. `pom.xml` hoàn chỉnh
+### 10.2. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -524,7 +524,7 @@ Yêu cầu JDK 17+, Maven 3.9.x và khả năng tải artifacts/plugins từ Cen
 </project>
 ~~~
 
-Compiler Plugin sử dụng `--release 17`. `commons-lang3` là dependency cần cho Java main; `junit-jupiter` scope `test` dùng trong Surefire. Plugin versions được pin giúp debug lỗi download dễ truy GAV.
+Compiler Plugin uses `--release 17`. `commons-lang3` is needed by Java main; `junit-jupiter` with `test` scope is used in Surefire. Plugin versions are pinned to ease GAV lookup during download failures.
 
 ### 10.3. `RepoAccessMain.java`
 
@@ -548,7 +548,7 @@ public final class RepoAccessMain {
 }
 ~~~
 
-`StringUtils.capitalize` của Commons Lang trả `Maven` với input `maven`.
+Commons Lang's `StringUtils.capitalize` returns `Maven` for input `maven`.
 
 ### 10.4. `RepoAccessTest.java`
 
@@ -567,18 +567,18 @@ class RepoAccessTest {
 }
 ~~~
 
-Một JUnit test method, một assertion. Nếu Maven tải được các dependencies và build thành công, log thường chứa:
+One JUnit test method, one assertion. If Maven downloads the dependencies and builds cleanly, logs typically show:
 
 ~~~text
 Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Đây là **kết quả dự kiến**, không phải báo cáo đã thực thi trên môi trường người đọc.
+This is the **expected result**, not a report of execution in the reader's environment.
 
-### 10.5. Build và chạy main class
+### 10.5. Build and run main class
 
-Từ project root, dùng settings Maven đã có route tới Central hoặc mirror hoạt động:
+From the project root, using Maven settings with a working route to Central or mirror:
 
 ~~~bash
 java -version
@@ -587,21 +587,21 @@ mvn -B -ntp clean test
 mvn -B -ntp org.codehaus.mojo:exec-maven-plugin:3.6.4:java -Dexec.mainClass=dev.example.repo.RepoAccessMain
 ~~~
 
-`exec-maven-plugin` cũng phải được tải nếu chưa cached. Application stdout chính xác:
+`exec-maven-plugin` must also be downloaded if uncached. Exact application stdout:
 
 ~~~text
 REPOSITORY OK: Maven
 ~~~
 
-Ngoài ra Maven có INFO/BUILD SUCCESS logs. Nếu build fail từ bước tải plugin, điều đó là lỗi resolution/pluginRepository; không nên kết luận Java class sai.
+Maven will also print `[INFO]`/`BUILD SUCCESS` logs. If the build fails during plugin download, that is a resolution/pluginRepository error; do not conclude the Java class is broken.
 
-## 11. Java checker offline: ID mirror/server có khớp không?
+## 11. Offline Java Checker: Do Mirror/Server IDs Match?
 
-Tạo `tools/RepoRouteCheck.java` trong project. Chương trình chỉ đọc **một file settings XML**, tìm mirror literal `mirrorOf=central`, so với `servers.server.id` và báo trạng thái proxy. Nó **không đọc password/token values và không kết nối mạng**.
+Create `tools/RepoRouteCheck.java` inside the project. The program reads **one XML settings file**, looks for a literal `mirrorOf=central` mirror, matches it against `servers.server.id`, and prints proxy status. It **does not inspect password/token values and makes no network connections**.
 
-Đây là bài thực hành phân biệt một static configuration check với network authentication test: `Matching server ID: YES` không chứng minh token hợp lệ, TLS OK, proxy reachable hoặc quyền trên repository.
+This exercise distinguishes a static configuration check from a live network authentication test: `Matching server ID: YES` does not prove the token is valid, TLS is OK, the proxy is reachable, or repository permissions exist.
 
-### 11.1. Code Java 17 đầy đủ
+### 11.1. Complete Java 17 code
 
 ~~~java
 import java.io.File;
@@ -703,18 +703,18 @@ public final class RepoRouteCheck {
 }
 ~~~
 
-`DocumentBuilderFactory` có namespace awareness, secure processing, không cho DOCTYPE/external DTD/schema để tránh XML external entity access. Chỉ dùng `mirrorOf=central` literal; nó **không tái hiện** toàn bộ matching algorithm cho `*`, exclusions, profiles hoặc user/global merge. `value` chỉ đọc direct child theo local name, tránh nhầm IDs lồng nhau.
+`DocumentBuilderFactory` enables namespace awareness and secure processing while disallowing DOCTYPE/external DTDs/schemas to prevent XML external entity access. It checks only literal `mirrorOf=central`; it **does not reimplement** Maven's full matching algorithm for `*`, exclusions, profiles, or user/global merging. `value` reads only direct children by local name, avoiding confusion with nested IDs.
 
-### 11.2. Biên dịch và kiểm tra
+### 11.2. Compile and run check
 
-Từ `maven-repository-lab`, sau khi tạo `settings-corp-template.xml` đúng mẫu:
+From `maven-repository-lab`, after creating `settings-corp-template.xml` per the template:
 
 ~~~bash
 javac -d target/route-check tools/RepoRouteCheck.java
 java -cp target/route-check RepoRouteCheck settings-corp-template.xml
 ~~~
 
-Stdout **chính xác cho XML mẫu**:
+**Exact stdout for the sample XML**:
 
 ~~~text
 Configured mirror ID: company-mirror
@@ -724,110 +724,110 @@ Active proxy in template: NO
 Credential values inspected: NO
 ~~~
 
-Nếu sửa mirror `id` mà quên server, checker in `Matching server ID: NO` và exit code `3`. Nó không đọc secret values, cũng không thử network. Khi CI dùng settings từ nhiều sources/profiles, phải xem effective settings theo chính Maven runtime thay vì dùng checker để tuyên bố toàn bộ cấu hình đúng.
+If you edit the mirror `id` and forget the server, the checker prints `Matching server ID: NO` and exits with code `3`. It neither reads secret values nor attempts network connections. When CI merges settings from multiple sources/profiles, inspect effective settings using the Maven runtime itself rather than relying on the checker to declare the whole configuration valid.
 
-## 12. Workflow debug Maven không làm lộ credentials
+## 12. Maven Debugging Workflow Without Leaking Credentials
 
-### 12.1. Bước 1 — lấy GAV và nguyên nhân gốc
+### 12.1. Step 1 — capture GAV and root cause
 
-Ghi:
-- GAV của `.pom`, `.jar`, `maven-metadata.xml` hoặc plugin bị lỗi.
-- Effective repository ID/URL xuất hiện sau `from/to`.
-- HTTP code hoặc TLS exception nằm sâu trong `Caused by`.
-- Phase Maven đang chạy (`compile`, `test`, `deploy`...).
-- JDK/Maven version và runner/laptop gặp lỗi.
+Record:
+- GAV of the failing `.pom`, `.jar`, `maven-metadata.xml`, or plugin.
+- Effective repository ID/URL appearing after `from/to`.
+- HTTP status code or TLS exception buried in `Caused by`.
+- Maven phase running (`compile`, `test`, `deploy`...).
+- JDK/Maven versions and the failing runner/laptop.
 
-Chỉ có `Could not resolve` là chưa đủ để chọn cách sửa.
+`Could not resolve` alone is insufficient to pick a fix.
 
-### 12.2. Bước 2 — đọc đúng phiên bản runtime
+### 12.2. Step 2 — read exact runtime versions
 
 ~~~bash
 mvn -version
 java -version
 ~~~
 
-Maven có thể dùng `JAVA_HOME` khác lệnh `java` trong shell hoặc IDE. Đây là điều quan trọng nhất với `PKIX`/truststore.
+Maven may use a `JAVA_HOME` different from the shell or IDE `java` command. This is critical for `PKIX`/truststore issues.
 
-### 12.3. Bước 3 — xem settings được merge an toàn
+### 12.3. Step 3 — inspect merged settings safely
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-settings -DshowPasswords=false -Doutput=effective-settings.xml
 ~~~
 
-Maven Help Plugin mặc định `showPasswords=false`. File kết quả vẫn có URLs, proxy host, usernames và thông tin nội bộ; **không commit hoặc gửi public**. Lệnh cũng cần Help Plugin có thể resolve. Nếu mạng hỏng từ đầu và plugin chưa cached, có thể chính lệnh help thất bại; khi đó xem settings XML offline và log resolver, không hiểu nhầm đây là lỗi mới.
+Maven Help Plugin defaults to `showPasswords=false`. The output file still contains URLs, proxy hosts, usernames, and internal details; **do not commit or share publicly**. This command also requires the Help Plugin to resolve. If the network is broken from the start and the plugin is uncached, the help command itself may fail; inspect settings XML offline and resolver logs instead of mistaking this for a new bug.
 
-### 12.4. Bước 4 — xem effective POM và repository sources
+### 12.4. Step 4 — inspect effective POM and repository sources
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Tìm `repositories`, `pluginRepositories`, `distributionManagement`, parent POM, active profiles, plugin GAV. **Effective POM không tự phản ánh toàn bộ mirror substitution**; phải xét kết hợp settings và log thực tế.
+Check `repositories`, `pluginRepositories`, `distributionManagement`, parent POM, active profiles, and plugin GAVs. **Effective POM does not reflect mirror substitutions**; evaluate it alongside settings and real logs.
 
-### 12.5. Bước 5 — kiểm mirror và credentials
+### 12.5. Step 5 — verify mirrors and credentials
 
-Xác định chính xác `mirrorOf` match repository nào và ID mirror thắng. Với download private: `server.id` match effective repository/mirror ID. Với deploy: `server.id` match `distributionManagement.repository.id` hoặc alternate `repositoryId`. Với Maven mới: kiểm trusted origin.
+Identify exactly which repositories `mirrorOf` matches and which mirror ID wins. For private downloads: `server.id` matches the effective repository/mirror ID. For deploys: `server.id` matches `distributionManagement.repository.id` or an alternate `repositoryId`. For newer Maven: verify trusted origins.
 
-Không dùng token có quyền write để chữa read-only build nếu có thể tách scopes.
+Do not use a write-privileged token to fix a read-only build when scopes can be separated.
 
-### 12.6. Bước 6 — proxy, DNS và TLS
+### 12.6. Step 6 — proxy, DNS, and TLS
 
-Đối chiếu:
+Check:
 - Proxy host/port/protocol/active flag.
-- `nonProxyHosts` có trỏ request sai đường không.
-- Proxy 407 hay repository 401.
-- DNS/VPN/firewall từ runner.
+- Whether `nonProxyHosts` misroutes requests.
+- Proxy 407 vs. repository 401.
+- DNS/VPN/firewall from the runner.
 - JDK truststore, certificate chain, TLS interception, validity, hostname.
-- Transport Maven 3.9 native hay Wagon.
+- Maven 3.9 native transport vs. Wagon.
 
-Browser/curl thành công chỉ là tín hiệu network, không bảo đảm JVM Maven có truststore/auth tương tự. Không dùng `curl -k` để coi là TLS đã được sửa.
+Browser/`curl` success is only a network signal, not proof that Maven's JVM shares the same truststore/auth. Never use `curl -k` to pretend TLS is fixed.
 
-### 12.7. Bước 7 — thử lại sau khi sửa lỗi nền
+### 12.7. Step 7 — retry after fixing underlying issues
 
-Nếu Maven đã nhớ failed resolution:
+If Maven cached a failed resolution:
 
 ~~~bash
 mvn -B -ntp -U clean test
 ~~~
 
-`-U` yêu cầu cập nhật snapshot/missing artifacts theo chính sách Maven; nó **không** bỏ qua blocked mirror, credentials, proxy, CA hoặc hostname verification. Không retry vô hạn khi server trả `429`.
+`-U` forces updates for snapshots/missing artifacts per Maven policy; it **does not** bypass blocked mirrors, credentials, proxies, CAs, or hostname verification. Do not retry infinitely when the server returns `429`.
 
-### 12.8. Bước 8 — kiểm với local Maven cache độc lập
+### 12.8. Step 8 — verify with an isolated local Maven cache
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local=./.m2-diagnostic clean test
 ~~~
 
-`./.m2-diagnostic` là local repo riêng. Khi lần đầu dùng nó, Maven cần tải plugins/dependencies. Nó giúp phát hiện build local xanh vì cache cũ, nhưng không tự cấp quyền hoặc tạo ra URL repository mới.
+`./.m2-diagnostic` is an isolated local repo. On first run with it, Maven must download plugins/dependencies. It reveals when a local build passed due to stale cache, though it does not grant permissions or invent repository URLs.
 
-### 12.9. Bước 9 — kiểm dependency tree sau khi truy cập đã hoạt động
+### 12.9. Step 9 — inspect dependency tree once access works
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 mvn -B -ntp clean verify
 ~~~
 
-Nếu phase resolution đã qua nhưng runtime `NoClassDefFoundError`, đó có thể là lỗi scope/exclusions, không còn là 401/PKIX.
+If the resolution phase succeeds yet runtime throws `NoClassDefFoundError`, that points to scope/exclusions, no longer 401/PKIX.
 
-### 12.10. Bước 10 — tái hiện trên đúng CI runner
+### 12.10. Step 10 — reproduce on the actual CI runner
 
-Runner CI có user home, network policy, protected variables và truststore khác laptop. Không dựa vào “build của tôi xanh” để kết luận repository manager đang truy cập được từ CI.
+CI runners have different user homes, network policies, protected variables, and truststores than laptops. Do not rely on “my build is green” to conclude the repository manager is reachable from CI.
 
-## 13. Offline mode, negative cache và lỗi 404
+## 13. Offline Mode, Negative Cache, and 404 Errors
 
-`-o` / `--offline` bảo Maven chỉ dùng artifacts đã có:
+`-o` / `--offline` tells Maven to use only existing artifacts:
 
 ~~~bash
 mvn -B -ntp -o test
 ~~~
 
-Offline build `PASS` chỉ chứng minh cache đủ cho workflow đó, **không chứng minh remote repo đang hoạt động**.
+An offline build `PASS` only proves the cache suffices for that workflow; it **does not prove remote repos are healthy**.
 
-Maven có thể ghi `.lastUpdated` markers và nhớ một lần tải artifact/metadata thất bại. Sau khi sửa route, `-U` có thể yêu cầu cập nhật. Không xóa toàn bộ `~/.m2` như bước đầu vì tốn mạng, có thể mất artifact local chỉ được install, và làm CI dễ dính rate limit.
+Maven can write `.lastUpdated` markers remembering failed artifact/metadata downloads. After fixing the route, `-U` can request an update. Do not wipe all of `~/.m2` as a first step because it wastes bandwidth, can destroy locally installed-only artifacts, and pushes CI toward rate limits.
 
 ### 13.1. Maven repository layout
 
-Ví dụ:
+Example:
 
 ~~~text
 org.apache.commons:commons-lang3:3.17.0
@@ -837,134 +837,134 @@ org/apache/commons/commons-lang3/3.17.0/
     commons-lang3-3.17.0.jar
 ~~~
 
-`404` có thể do sai `groupId`, `artifactId`, `version`, `type`, `classifier` hoặc Maven đang dùng mirror không chứa artifact. Private repo cũng có thể trả 404 để che artifact trước request không có quyền. Vì vậy phải đối chiếu repository manager listing/policy và POM metadata, không kết luận chỉ từ HTTP code.
+`404` can be caused by a wrong `groupId`, `artifactId`, `version`, `type`, `classifier`, or Maven using a mirror lacking the artifact. Private repos may also return 404 to hide artifacts from unauthorized requests. Compare repository manager listings/policies and POM metadata rather than concluding solely from the HTTP code.
 
 ### 13.2. Repository policy
 
-- Hosted release repo có thể không cho SNAPSHOT.
-- Hosted snapshot repo có thể không chứa immutable release.
-- Group/virtual repo có thể chưa bao gồm hosted private repo.
-- Proxy repo có thể đang cache một 404/outage.
-- ACL có thể cho GET `.jar` nhưng chặn `.pom` hoặc `maven-metadata.xml` do cấu hình lỗi.
+- Hosted release repos may reject SNAPSHOTs.
+- Hosted snapshot repos do not hold immutable releases.
+- Group/virtual repos may omit a hosted private repo.
+- Proxy repos may be caching a 404/outage.
+- ACLs may allow GET `.jar` yet block `.pom` or `maven-metadata.xml` due to misconfiguration.
 
-Khi một `.pom` thiếu, Maven không có đầy đủ transitive dependency model; thay `scope` trong project POM không phải phương án sửa network mặc định.
+When a `.pom` is missing, Maven lacks the full transitive dependency model; changing `scope` in the project POM is not a standard network fix.
 
-## 14. Kịch bản lỗi và giải pháp
+## 14. Failure Scenarios and Fixes
 
-### A. `401` vì mirror ID khác server ID
+### A. `401` because mirror ID differs from server ID
 
-Settings khai `mirror.id=company-mirror`, `mirrorOf=central`, nhưng `servers.server.id=central`. Khi Maven thật sự request `company-mirror`, sửa server ID để khớp, kiểm đúng endpoint/credential scope và trusted origin.
+Settings declare `mirror.id=company-mirror`, `mirrorOf=central`, yet `servers.server.id=central`. When Maven actually requests `company-mirror`, align the server ID, check endpoint/credential scope, and verify trusted origin.
 
-### B. `407` trên CI nhưng laptop hoạt động
+### B. `407` on CI while laptop works
 
-CI có proxy/gateway khác; `settings.proxies` chưa khai auth hoặc token thiếu. Kiểm proxy, `nonProxyHosts` và permission của runner, không thay Central repository password.
+CI has a different proxy/gateway; `settings.proxies` lacks auth or the token is missing. Inspect proxy, `nonProxyHosts`, and runner permissions; do not change the Central repository password.
 
-### C. `PKIX` chỉ xảy ra khi đổi JDK
+### C. `PKIX` only happens after switching JDK
 
-JDK mới dùng truststore khác; corporate CA chưa được cài hoặc server chain thiếu. So CA fingerprint, sửa server chain/runner truststore theo policy.
+The new JDK uses a different truststore; the corporate CA is not installed or the server chain is incomplete. Compare CA fingerprints, fix server chain/runner truststore per policy.
 
-### D. `maven-default-http-blocker` sau nâng Maven
+### D. `maven-default-http-blocker` after upgrading Maven
 
-Một dependency POM cũ trỏ `http://old-vendor...`. Maven 3.8.1 chặn external HTTP. Nâng dependency/URL sang HTTPS hoặc dùng repository manager HTTPS được cấp quyền, không tắt `blocked`.
+An old dependency POM points to `http://old-vendor...`. Maven 3.8.1 blocks external HTTP. Upgrade the dependency/URL to HTTPS or use an authorized HTTPS repository manager; do not disable `blocked`.
 
-### E. Browser truy cập được nhưng Maven bị `SSLHandshakeException`
+### E. Browser accesses URL, yet Maven hits `SSLHandshakeException`
 
-Browser có thể dùng OS truststore/SSO/PAC, Maven là JVM TLS; cần kiểm runtime Java/mTLS và proxy interception.
+Browsers may use OS truststore/SSO/PAC while Maven uses JVM TLS; inspect Java runtime, mTLS, and proxy interception.
 
-### F. Plugin download 404 nhưng application dependency download OK
+### F. Plugin download 404 while application dependency download OK
 
-`pluginRepositories`, plugin GAV hoặc mirror rule có thể khác tuyến library; repository manager chưa proxy plugin version. Kiểm `from/to` và GAV plugin.
+`pluginRepositories`, plugin GAV, or mirror rules may follow a different route from libraries; the repository manager may not proxy that plugin version. Inspect `from/to` and the plugin GAV.
 
-### G. `mvn deploy` 403 nhưng `mvn test` PASS
+### G. `mvn deploy` 403 while `mvn test` PASSES
 
-Build có quyền đọc dependencies, nhưng chưa có quyền ghi hosted repository. Kiểm `distributionManagement` và `settings.server.id` của **write repo**, không dùng token download.
+The build has permission to read dependencies, yet lacks write permission on the hosted repository. Check `distributionManagement` and `settings.server.id` for the **write repo**, not the download token.
 
-### H. Dùng `mirrorOf=*` nhưng private vendor repo không thấy
+### H. Using `mirrorOf=*` but private vendor repo is invisible
 
-Mirror catch-all không chứa upstream vendor. Sửa repository manager group/virtual setup hoặc selector exclusions chính thức, không thêm HTTP công cộng ngoài policy.
+The catch-all mirror does not include the vendor upstream. Fix repository manager group/virtual setup or official selector exclusions; do not add unauthorized public HTTP repos.
 
-### I. Cache laptop che lỗi
+### I. Laptop cache masks the error
 
-Laptop đã tải JAR từ trước; CI clean cache phải truy cập lại repo và gặp 401. Dùng `-Dmaven.repo.local` trong môi trường debug, kiểm settings và role.
+Laptop downloaded the JAR earlier; clean CI cache has to fetch from the repo and hits 401. Test with `-Dmaven.repo.local` in debug mode, checking settings and roles.
 
-### J. Quá nhiều runner gây 429
+### J. Too many runners cause 429
 
-Giảm concurrent requests, dùng proxy repository/cache, backoff/jitter theo response headers và repository policy. Không blind retry trong vòng lặp tốc độ cao.
+Reduce concurrent requests, use a proxy repository/cache, apply backoff/jitter per response headers and repository policy. Do not blind-retry in a tight loop.
 
-### K. Maven 3.10 `strict` không gửi credentials
+### K. Maven 3.10 `strict` suppresses credentials
 
-Origin chưa được declared trusted dù ID khớp. Kiểm settings 1.3.0 `repositoryOrigins` và URL thật; không chuyển sang `credentialScope=id` để bypass mặc định.
+The origin is not declared trusted even though ID matches. Check settings 1.3.0 `repositoryOrigins` and actual URL; do not switch to `credentialScope=id` to bypass the default.
 
-### L. Native transport không dùng `maven.wagon.http.*` cũ
+### L. Native transport ignores legacy `maven.wagon.http.*`
 
-Đọc Resolver Transport Guide cho Maven 3.9+. Thử `-Dmaven.resolver.transport=wagon` chỉ là bước khoanh vùng; không coi nó thay thế sửa TLS hoặc auth.
+Read the Resolver Transport Guide for Maven 3.9+. Testing `-Dmaven.resolver.transport=wagon` is solely a diagnostic isolation step; do not treat it as a substitute for fixing TLS or auth.
 
-## 15. Checklist trước khi đóng ticket
+## 15. Checklist Before Closing the Ticket
 
-- [ ] Có GAV, filename, repo ID, URL và nested cause thật.
-- [ ] Biết lỗi nằm ở dependency, plugin hay deploy.
-- [ ] Đã kiểm Maven và JDK version từ chính runner.
-- [ ] Đã xác minh user/global/`-s` settings.
-- [ ] Có effective POM và effective settings được xem trong phạm vi bảo mật.
-- [ ] Đã xác định mirror thắng, `mirrorOf`, blocked/exclusions.
-- [ ] `servers.server.id` đúng effective ID, token scope đúng.
-- [ ] `407` được xử lý tại proxy, không trộn repo credentials.
-- [ ] `nonProxyHosts` có đúng cú pháp `|` và host rules.
-- [ ] `PKIX` được xử lý bằng CA/truststore hợp lệ của đúng JVM.
-- [ ] Không tắt TLS/certificate/hostname checks hoặc external HTTP blocker.
-- [ ] Maven 3.9+ native transport được nhận biết.
-- [ ] Maven 3.10+/4 origin-scoped credential policy được giữ.
-- [ ] `-U` được dùng có lý do, không thay auth/SSL policy.
-- [ ] Có isolated-cache test khi nghi local cache che lỗi.
-- [ ] 404 được kiểm về GAV, classifier, repository content và ACL.
-- [ ] 429/503 được xử lý theo backoff/service health, không brute force.
-- [ ] Không có raw token/password/truststore private key trong logs/Git.
-- [ ] Đã thử lại trên đúng CI runner và xác nhận failure biến mất.
+- [ ] Have GAV, filename, repo ID, URL, and actual nested cause.
+- [ ] Know whether the failure is in dependency, plugin, or deploy.
+- [ ] Checked Maven and JDK versions from the exact runner.
+- [ ] Verified user/global/`-s` settings.
+- [ ] Inspected effective POM and effective settings within security boundaries.
+- [ ] Identified the winning mirror, `mirrorOf`, and blocked/exclusions rules.
+- [ ] `servers.server.id` matches the effective ID, with right token scope.
+- [ ] `407` handled at the proxy, without mixing repo credentials.
+- [ ] `nonProxyHosts` has valid `|` syntax and host rules.
+- [ ] `PKIX` fixed with valid CA/truststore on the exact JVM.
+- [ ] Did not disable TLS/certificate/hostname checks or external HTTP blocker.
+- [ ] Accounted for Maven 3.9+ native transport.
+- [ ] Preserved Maven 3.10+/4 origin-scoped credential policy.
+- [ ] Used `-U` purposefully, not as a substitute for auth/SSL policy.
+- [ ] Tested with an isolated cache when suspecting local cache masked an issue.
+- [ ] Checked 404 for GAV, classifier, repository contents, and ACLs.
+- [ ] Handled 429/503 with backoff/service health, not brute force.
+- [ ] No raw tokens/passwords/truststore private keys in logs/Git.
+- [ ] Reran on the exact CI runner and confirmed the failure is gone.
 
-## 16. Câu hỏi ôn tập và đáp án
+## 16. Review Questions and Answers
 
-**1.** 401 ở `company-mirror` nhưng server ID chỉ là `central`, cần xem gì? — **Đáp án:** Credentials phải tra theo mirror ID thực sự, tức `company-mirror`.
+**1.** 401 on `company-mirror` when server ID is only `central`—what should you check? — **Answer:** Credentials are looked up by the actual mirror ID, i.e., `company-mirror`.
 
-**2.** 407 có thể sửa chỉ bằng tăng quyền repository token? — **Không:** 407 là proxy authentication.
+**2.** Can 407 be fixed merely by upgrading repository token permissions? — **No:** 407 is proxy authentication.
 
-**3.** Maven 3.8.1 báo `maven-default-http-blocker`; có phải server Maven Central chết? — **Không:** Maven đang chặn external HTTP đã biết không an toàn.
+**3.** Maven 3.8.1 reports `maven-default-http-blocker`; is the Maven Central server down? — **No:** Maven is blocking an external HTTP repository known to be insecure.
 
-**4.** `mirrorOf=*` có tự thử một mirror khác khi mirror đầu bị 404? — **Không:** Maven chọn một matching mirror, không aggregate/fallback tùy ý.
+**4.** Does `mirrorOf=*` automatically try another mirror if the first returns 404? — **No:** Maven selects one matching mirror, it does not aggregate or fall back arbitrarily.
 
-**5.** `nonProxyHosts` dùng dấu phân cách nào? — **`|`**, ví dụ `localhost|*.corp.example`.
+**5.** Which delimiter does `nonProxyHosts` use? — **`|`**, e.g., `localhost|*.corp.example`.
 
-**6.** Browser mở URL HTTPS được, Maven PKIX fail có mâu thuẫn không? — **Không:** JVM có truststore/proxy khác browser.
+**6.** A browser opens an HTTPS URL, yet Maven fails with PKIX—is that a contradiction? — **No:** the JVM has a different truststore/proxy from the browser.
 
-**7.** Có nên dùng `maven.wagon.http.ssl.insecure=true` để chữa PKIX? — **Không:** nó hạ bảo mật và có thể không phù hợp native transport.
+**7.** Should you use `maven.wagon.http.ssl.insecure=true` to fix PKIX? — **No:** it weakens security and may not apply to native transport.
 
-**8.** Maven 3.9+ thường dùng native hay Wagon? — **Native Maven Resolver HTTP** theo mặc định.
+**8.** Does Maven 3.9+ default to native or Wagon? — **Native Maven Resolver HTTP** by default.
 
-**9.** Maven 3.10+ strict credential scope không gửi token; đổi sang `id` ngay? — **Không:** xác minh trusted repository origin và permission trước.
+**9.** Maven 3.10+ strict credential scope does not send the token; switch to `id` immediately? — **No:** verify trusted repository origin and permissions first.
 
-**10.** `mvn -o test` PASS đã chứng minh internet/repository đang OK? — **Không:** chỉ chứng minh local Maven cache đủ.
+**10.** Does `mvn -o test` PASS prove the internet/repository is healthy? — **No:** it only proves the local Maven cache suffices.
 
-**11.** `mvn -U` có thể bỏ qua chặn HTTP/TLS không? — **Không:** chỉ ảnh hưởng update/resolution retry.
+**11.** Can `mvn -U` bypass HTTP/TLS blocking? — **No:** it only affects update/resolution retries.
 
-**12.** `RepoRouteCheck` báo Matching server ID YES chứng minh password đúng chưa? — **Chưa:** checker không đọc secret hoặc gửi HTTP request.
+**12.** `RepoRouteCheck` printing `Matching server ID: YES`—does that prove the password works? — **No:** the checker neither reads secrets nor sends HTTP requests.
 
-**13.** CI fail nhưng laptop PASS, nên kiểm yếu tố nào? — **Settings, proxy, env vars, JDK CA, local cache, runner identity và repository permissions.**
+**13.** CI fails while laptop PASSES—what factors should you compare? — **Settings, proxy, env vars, JDK CA, local cache, runner identity, and repository permissions.**
 
-**14.** Maven `help:effective-settings` mặc định giấu passwords có thể upload public output không? — **Không nên:** URLs, usernames và cấu trúc hạ tầng vẫn nhạy cảm.
+**14.** Maven `help:effective-settings` hides passwords by default—can you upload the output publicly? — **Better not:** URLs, usernames, and infrastructure layout remain sensitive.
 
-**15.** `mvn deploy` 403 trong khi `dependency:tree` PASS nói lên điều gì? — **Có thể** read repository hoạt động nhưng write endpoint/ACL không cho deploy.
+**15.** `mvn deploy` gets 403 while `dependency:tree` PASSES—what does that indicate? — **Likely** read repository access works, while the write endpoint/ACL rejects deploys.
 
-## 17. Tài liệu chính thức
+## 17. Official Documentation
 
 1. [Maven Settings Reference](https://maven.apache.org/settings.html) — servers, proxies, mirrors, settings profiles, repository origins.
-2. [Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings) — `mirrorOf` selectors, precedence và one-mirror selection.
+2. [Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings) — `mirrorOf` selectors, precedence, and one-mirror selection.
 3. [Configuring a Proxy](https://maven.apache.org/guides/mini/guide-proxies.html) — proxy authentication, `nonProxyHosts`, transport caveats.
-4. [Maven 3.8.1 Release Notes](https://maven.apache.org/docs/3.8.1/release-notes.html) — external HTTP blocker mặc định và migration.
-5. [Resolver Transport Guide](https://maven.apache.org/guides/mini/guide-resolver-transport.html) — Maven 3.9+ native transport và Wagon.
-6. [Advanced HTTP Wagon Configuration](https://maven.apache.org/guides/mini/guide-http-settings.html) — legacy HTTP settings và native transport caveats.
-7. [Repository Authenticated HTTPS](https://maven.apache.org/guides/mini/guide-repository-ssl.html) — TLS truststore, keystore và client certificates.
-8. [Help Plugin: effective-settings](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html) — mặc định `showPasswords=false`.
+4. [Maven 3.8.1 Release Notes](https://maven.apache.org/docs/3.8.1/release-notes.html) — default external HTTP blocker and migration.
+5. [Resolver Transport Guide](https://maven.apache.org/guides/mini/guide-resolver-transport.html) — Maven 3.9+ native transport and Wagon.
+6. [Advanced HTTP Wagon Configuration](https://maven.apache.org/guides/mini/guide-http-settings.html) — legacy HTTP settings and native transport caveats.
+7. [Repository Authenticated HTTPS](https://maven.apache.org/guides/mini/guide-repository-ssl.html) — TLS truststore, keystore, and client certificates.
+8. [Help Plugin: effective-settings](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html) — default `showPasswords=false`.
 9. [Help Plugin: effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html) — effective project/repository model.
-10. [Dependency Plugin: dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html) — dependencies graph.
-11. [Maven 3 Password Encryption](https://maven.apache.org/guides/mini/guide-encryption.html) — cảnh báo obfuscation-grade và secret storage.
-12. [Maven 4 Password Encryption](https://maven.apache.org/guides/mini/guide-encryption-4.html) — `mvnenc` và dispatchers.
-13. [Maven Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — các phase build/install/deploy.
+10. [Dependency Plugin: dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html) — dependency graph.
+11. [Maven 3 Password Encryption](https://maven.apache.org/guides/mini/guide-encryption.html) — obfuscation-grade warning and secret storage.
+12. [Maven 4 Password Encryption](https://maven.apache.org/guides/mini/guide-encryption-4.html) — `mvnenc` and dispatchers.
+13. [Maven Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — build/install/deploy phases.

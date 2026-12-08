@@ -1,12 +1,12 @@
-# unpackWARs và quản lý bản giải nén
+# unpackWARs and Managing Unpacked Directories
 
-Khi triển khai một ứng dụng Java web lên Apache Tomcat, ta thường đặt một file `shop.war` trong thư mục triển khai rồi thấy xuất hiện thêm thư mục `shop/`. Hai mục này liên quan trực tiếp nhưng có vai trò khác nhau: WAR là **gói ứng dụng được phát hành**, còn thư mục cùng tên thường là **bản Tomcat giải nén để phục vụ ứng dụng**. Nếu chỉnh sửa trực tiếp thư mục giải nén, xóa nhầm file hoặc thay WAR trong lúc Tomcat đang quét triển khai, hệ thống có thể chạy code không nhất quán, tự khởi động lại ứng dụng hoặc mất các thay đổi thủ công.
+When deploying a Java web application to Apache Tomcat, we often place a `shop.war` file in the deployment directory and then see a `shop/` directory appear alongside it. These two items are directly related, yet serve different roles: the WAR is the **released application package**, whereas the directory of the same name is usually the **unpacked copy Tomcat creates to serve the application**. If you edit the unpacked directory directly, delete the wrong file, or replace the WAR while Tomcat is scanning deployments, the system may run inconsistent code, restart the application unexpectedly, or lose manual edits.
 
-Thuộc tính `unpackWARs` của `Host` điều khiển liệu Tomcat có giải nén WAR thành thư mục trên đĩa khi triển khai hay không. Thuộc tính này tương tác với `appBase`, `deployOnStartup`, `autoDeploy`, Context descriptor và cơ chế theo dõi thay đổi. Nắm rõ các tương tác đó giúp vận hành WAR ổn định, quản lý bản giải nén như dữ liệu phát sinh, kiểm tra cấu trúc triển khai, thiết kế rollback và tránh gián đoạn không mong muốn trong production.
+The `unpackWARs` attribute of `Host` controls whether Tomcat unpacks a WAR into a directory on disk during deployment. This attribute interacts with `appBase`, `deployOnStartup`, `autoDeploy`, Context descriptors, and change-detection mechanisms. Understanding those interactions helps operate WARs reliably, treat unpacked copies as derived data, inspect deployment structure, design rollbacks, and avoid unwanted production disruptions.
 
-## 1. WAR, bản giải nén và Context
+## 1. WARs, unpacked copies, and Contexts
 
-Một WAR (Web Application Archive) là file ZIP theo quy ước của Servlet specification, chứa class, thư viện, cấu hình và tài nguyên web của ứng dụng. Ví dụ:
+A WAR (Web Application Archive) is a ZIP file following the Servlet specification layout, containing the application's classes, libraries, configuration, and web resources. Example:
 
 ~~~text
 shop.war
@@ -23,13 +23,13 @@ shop.war
         └── jackson-databind-2.x.jar
 ~~~
 
-Khi `unpackWARs="true"`, Tomcat có thể tạo một thư mục chứa các file được lấy ra từ WAR:
+When `unpackWARs="true"`, Tomcat can create a directory containing the files extracted from the WAR:
 
 ~~~text
 $CATALINA_BASE/
 └── webapps/
-    ├── shop.war               # Artifact triển khai
-    └── shop/                  # Bản đã giải nén
+    ├── shop.war               # Deployment artifact
+    └── shop/                  # Unpacked copy
         ├── META-INF/
         │   └── war-tracker
         ├── WEB-INF/
@@ -39,30 +39,30 @@ $CATALINA_BASE/
         └── assets/
 ~~~
 
-Trong Tomcat hiện đại, khi tự giải nén WAR, container thêm file `META-INF/war-tracker` để nhận biết sự thay đổi của WAR trong lúc Tomcat không chạy. File này là metadata do container quản lý, có thể không xuất hiện nếu thư mục là một ứng dụng exploded được triển khai độc lập thay vì do Tomcat giải nén từ WAR.
+In modern Tomcat versions, when automatically unpacking a WAR, the container adds a `META-INF/war-tracker` file to detect changes to the WAR while Tomcat was not running. This file is container-managed metadata and may not appear if the directory is a standalone exploded application deployed independently rather than unpacked from a WAR by Tomcat.
 
-**Context** là đối tượng đại diện cho một web application trong Catalina. Cùng một ứng dụng có thể được triển khai từ WAR nén hoặc từ thư mục exploded. Không nên hiểu “có thư mục giải nén” là “có hai ứng dụng đang chạy”; thông thường WAR và thư mục cùng tên là hai artifact liên quan đến **một** Context, nếu chúng tuân theo quy ước triển khai của Tomcat.
+A **Context** is the object representing a web application in Catalina. The same application can be deployed from a compressed WAR or from an exploded directory. Do not interpret "having an unpacked directory" as "having two running applications"; normally, a WAR and a directory of the same name are two artifacts associated with **one** Context, provided they follow Tomcat deployment conventions.
 
-### Luồng triển khai tổng quát
+### General deployment flow
 
 ~~~mermaid
 flowchart TD
-    A["WAR trong appBase"] --> B{"Host.unpackWARs?"}
-    B -->|"true"| C["Tomcat tạo bản giải nén"]
-    B -->|"false"| D["Tomcat sử dụng nội dung từ WAR"]
-    C --> E["Tạo và khởi động Context"]
+    A["WAR in appBase"] --> B{"Host.unpackWARs?"}
+    B -->|"true"| C["Tomcat creates unpacked copy"]
+    B -->|"false"| D["Tomcat serves content from WAR"]
+    C --> E["Create and start Context"]
     D --> E
-    E --> F["Servlet, Filter, JSP, tài nguyên web"]
-    G["Thay WAR khi autoDeploy bật"] --> H["Tomcat phát hiện thay đổi"]
-    H --> I["Cập nhật deployment theo loại artifact"]
+    E --> F["Servlets, Filters, JSPs, web resources"]
+    G["Replace WAR with autoDeploy on"] --> H["Tomcat detects change"]
+    H --> I["Update deployment by artifact type"]
     I --> B
 ~~~
 
-Sơ đồ là mô hình khái quát. Thứ tự và kết quả thực tế có thể khác nhau khi tồn tại Context XML, `docBase` bên ngoài `appBase`, bản exploded độc lập hoặc cấu hình riêng cho Context.
+This diagram is a high-level model. Actual sequence and outcomes may differ when Context XMLs, external `docBase`s outside `appBase`, standalone exploded apps, or Context-specific configurations exist.
 
-## 2. Cấu hình unpackWARs trong Host
+## 2. Configuring unpackWARs in Host
 
-`Host` nằm trong `CATALINA_BASE/conf/server.xml`, thường bên trong một `Engine`. Ví dụ cấu hình một Host phục vụ WAR từ thư mục `webapps`:
+`Host` resides in `CATALINA_BASE/conf/server.xml`, usually inside an `Engine`. Example configuration of a Host serving WARs from `webapps`:
 
 ~~~xml
 <Engine name="Catalina" defaultHost="localhost">
@@ -75,30 +75,30 @@ Sơ đồ là mô hình khái quát. Thứ tự và kết quả thực tế có 
 </Engine>
 ~~~
 
-Theo tài liệu Tomcat 11, `unpackWARs` mặc định là `true`. `appBase` mặc định là `webapps`, được phân giải tương đối với `CATALINA_BASE` nếu không chỉ định đường dẫn tuyệt đối. Các thuộc tính `autoDeploy` và `deployOnStartup` cũng mặc định là `true`, nhưng chúng quyết định **khi nào** Tomcat tự nhận biết và triển khai artifact, còn `unpackWARs` quyết định **có giải nén WAR hay không**.
+According to Tomcat 11 documentation, `unpackWARs` defaults to `true`. `appBase` defaults to `webapps`, resolved relative to `CATALINA_BASE` unless an absolute path is specified. `autoDeploy` and `deployOnStartup` also default to `true`, though they determine **when** Tomcat automatically discovers and deploys artifacts, whereas `unpackWARs` determines **whether to unpack the WAR**.
 
-| Thuộc tính Host | Mục đích | Mặc định trong Tomcat 11 |
+| Host attribute | Purpose | Default in Tomcat 11 |
 |---|---|---|
-| `appBase` | Thư mục chứa WAR hoặc ứng dụng exploded để tự triển khai | `webapps` |
-| `unpackWARs` | Cho phép giải nén WAR vào cấu trúc thư mục tương ứng | `true` |
-| `deployOnStartup` | Quét và triển khai ứng dụng từ `appBase` khi Tomcat khởi động | `true` |
-| `autoDeploy` | Theo dõi artifact mới/thay đổi khi Tomcat đang chạy | `true` |
-| `xmlBase` | Thư mục Context descriptor XML của Host | `conf/<engine>/<host>` |
-| `deployXML` | Cho phép dùng `META-INF/context.xml` nhúng trong ứng dụng | `true` |
-| `copyXML` | Cho phép sao chép Context XML nhúng ra `xmlBase` | `false` |
+| `appBase` | Directory containing WARs or exploded apps for auto-deployment | `webapps` |
+| `unpackWARs` | Allows unpacking WARs into corresponding directory structures | `true` |
+| `deployOnStartup` | Scans and deploys apps from `appBase` when Tomcat starts | `true` |
+| `autoDeploy` | Watches for new/modified artifacts while Tomcat is running | `true` |
+| `xmlBase` | Directory of Host Context descriptor XMLs | `conf/<engine>/<host>` |
+| `deployXML` | Allows using `META-INF/context.xml` embedded in apps | `true` |
+| `copyXML` | Allows copying embedded Context XMLs to `xmlBase` | `false` |
 
-Hai cờ deployment độc lập:
+The two deployment flags are independent:
 
-- `deployOnStartup=true`: xử lý artifact đã có lúc Tomcat khởi động.
-- `autoDeploy=true`: định kỳ quét thay đổi khi JVM vẫn đang chạy.
+- `deployOnStartup=true`: processes artifacts already present when Tomcat starts.
+- `autoDeploy=true`: periodically scans for changes while the JVM is running.
 
-Nếu cả hai là `false`, việc chép một WAR vào `appBase` không tự biến nó thành ứng dụng đang chạy. Khi đó phải có cơ chế deploy được quản lý riêng, chẳng hạn Context cấu hình tĩnh hoặc Tomcat Manager phù hợp với kiến trúc.
+If both are `false`, copying a WAR into `appBase` does not automatically turn it into a running application. In that case, a separately managed deployment mechanism must be used, such as a statically configured Context or Tomcat Manager appropriate to the architecture.
 
-## 3. Hai chế độ: giải nén và chạy từ WAR
+## 3. Two modes: unpacking and running from WAR
 
-### Chế độ unpackWARs=true
+### Mode unpackWARs=true
 
-Đây là chế độ mặc định. Khi một WAR mới được Tomcat nhận diện và deploy, Tomcat tạo thư mục cùng base name để truy cập nội dung ứng dụng theo cấu trúc file:
+This is the default mode. When a new WAR is recognized and deployed by Tomcat, Tomcat creates a directory with the same base name to access application contents via a file hierarchy:
 
 ~~~text
 webapps/
@@ -110,23 +110,23 @@ webapps/
         └── lib/
 ~~~
 
-Ưu điểm thường gặp:
+Common advantages:
 
-- Phần lớn tài nguyên ứng dụng được truy cập từ cấu trúc thư mục trên filesystem.
-- Thuận tiện quan sát nội dung đã triển khai và chẩn đoán lỗi thiếu file, class hoặc JAR.
-- Tránh một số chi phí đọc và quét tài nguyên trực tiếp từ archive.
-- Một số thư viện hoặc công cụ cũ vốn kỳ vọng tài nguyên là file trên đĩa có thể hoạt động thuận tiện hơn.
+- Most application resources are accessed from a filesystem directory structure.
+- Convenient for inspecting deployed contents and diagnosing missing files, classes, or JARs.
+- Avoids some overhead of reading and scanning resources directly from an archive.
+- Older libraries or tools expecting resources as files on disk may work more smoothly.
 
-Nhược điểm:
+Drawbacks:
 
-- Cần thêm dung lượng lưu trữ cho WAR **và** bản giải nén.
-- Quy trình giải nén tiêu tốn thời gian khởi động, I/O và inode.
-- Quyền ghi vào `appBase` và dung lượng đĩa trở thành điều kiện để deploy thành công.
-- Người vận hành có thể vô tình sửa thư mục phát sinh rồi mất thay đổi khi Tomcat cập nhật WAR.
+- Requires extra disk space for both the WAR **and** the unpacked copy.
+- Unpacking consumes startup time, I/O, and inodes.
+- Write access to `appBase` and sufficient disk space become prerequisites for successful deployment.
+- Operators might accidentally edit the generated directory and lose changes when Tomcat updates the WAR.
 
-### Chế độ unpackWARs=false
+### Mode unpackWARs=false
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Host name="localhost"
@@ -136,261 +136,261 @@ Ví dụ:
       deployOnStartup="true" />
 ~~~
 
-Với chế độ này, Tomcat có thể phục vụ web application trực tiếp từ archive WAR mà không tạo bản exploded tương ứng. Cấu trúc `WEB-INF/classes` và `WEB-INF/lib` vẫn là cấu trúc logic của ứng dụng bên trong WAR, chứ không biến mất.
+In this mode, Tomcat can serve the web application directly from the WAR archive without creating a corresponding exploded copy. The `WEB-INF/classes` and `WEB-INF/lib` layout remains the application's logical structure inside the WAR rather than disappearing.
 
-Điểm cần hiểu:
+Points to understand:
 
-- `unpackWARs=false` không có nghĩa là Tomcat tuyệt đối không bao giờ tạo file tạm; JSP compilation, temporary files và các thành phần khác vẫn có thể dùng `workDir`/`tempdir`.
-- Một thư mục exploded được triển khai **độc lập** vẫn là một dạng deployment hợp lệ; `unpackWARs` điều khiển việc mở rộng WAR, không cấm mọi deployment từ directory.
-- Chạy trực tiếp từ WAR có thể làm tăng chi phí đọc/quét tài nguyên. Tài liệu Tomcat cảnh báo ảnh hưởng hiệu năng, đặc biệt với quá trình quét class và cơ chế Servlet pluggability; có thể cân nhắc cấu hình scanner hoặc `ExtractingRoot` khi có bằng chứng hiệu năng.
-- Đừng đổi sang `false` chỉ nhằm tiết kiệm vài trăm MB rồi bỏ qua thời gian khởi động, yêu cầu framework và hành vi I/O thực tế.
+- `unpackWARs=false` does not mean Tomcat will never create temporary files; JSP compilation, temporary files, and other components can still use `workDir`/`tempdir`.
+- An **independently** deployed exploded directory remains a valid deployment format; `unpackWARs` controls WAR expansion, not prohibiting all directory deployments.
+- Running directly from a WAR can increase resource reading/scanning overhead. Tomcat documentation warns of performance impacts, especially for class scanning and Servlet pluggability; consider scanner settings or `ExtractingRoot` when supported by performance evidence.
+- Do not switch to `false` merely to save a few hundred MB while ignoring startup time, framework requirements, and actual I/O behavior.
 
-| Tiêu chí | unpackWARs=true | unpackWARs=false |
+| Criterion | unpackWARs=true | unpackWARs=false |
 |---|---|---|
-| WAR gốc | Giữ trong appBase | Giữ trong appBase |
-| Thư mục exploded do Tomcat tạo | Có | Không |
-| Dung lượng đĩa | WAR + nội dung giải nén | Chủ yếu WAR, cộng dữ liệu tạm khác |
-| Khả năng duyệt file đã giải nén | Dễ | Cần xem nội dung archive |
-| Class/resource scanning | Thường thuận tiện hơn | Có thể chịu chi phí lớn hơn |
-| Rủi ro sửa nhầm bản exploded | Có | Giảm, vì không tạo bản exploded |
-| Cơ chế tự phát hiện WAR mới | Do autoDeploy/deployOnStartup điều khiển | Do autoDeploy/deployOnStartup điều khiển |
+| Original WAR | Kept in `appBase` | Kept in `appBase` |
+| Exploded directory created by Tomcat | Yes | No |
+| Disk space | WAR + unpacked content | Mainly WAR, plus other temp data |
+| Inspecting unpacked files | Easy | Requires inspecting archive contents |
+| Class/resource scanning | Often more convenient | Can incur higher overhead |
+| Risk of accidentally editing exploded copy | Yes | Reduced, as no exploded copy is created |
+| Auto-discovery of new WARs | Controlled by `autoDeploy`/`deployOnStartup` | Controlled by `autoDeploy`/`deployOnStartup` |
 
-## 4. Có thể ghi đè unpackWARs cho một Context không?
+## 4. Can unpackWARs be overridden for a single Context?
 
-Tomcat 11 cung cấp thuộc tính `unpackWAR` trên `Context` (tên số ít). Nếu đặt `unpackWAR="false"`, Context đó không mở rộng WAR ngay cả khi Host cho phép giải nén. Nếu đặt `unpackWAR="true"` hoặc không khai báo, giá trị `unpackWARs` của Host tiếp tục quyết định.
+Tomcat 11 provides the `unpackWAR` attribute on `Context` (singular name). If `unpackWAR="false"` is set, that Context does not expand the WAR even when the Host permits unpacking. If `unpackWAR="true"` is set or omitted, the Host's `unpackWARs` value continues to govern.
 
-Ví dụ ở một Context descriptor do quản trị viên tạo:
+Example in an administrator-created Context descriptor:
 
 ~~~xml
 <Context unpackWAR="false" />
 ~~~
 
-Nếu Host mặc định `unpackWARs=true`, Context này sẽ dùng WAR nén. Với Host `unpackWARs=false`, việc đặt `unpackWAR=true` **không ép** Tomcat giải nén WAR vì quyết định của Host vẫn chi phối.
+If the Host defaults to `unpackWARs=true`, this Context will use the compressed WAR. With a Host set to `unpackWARs=false`, setting `unpackWAR=true` **does not force** Tomcat to unpack the WAR because the Host setting still takes precedence.
 
-Phân biệt chính xác tên thuộc tính:
+Distinguish exact attribute names:
 
-| Vị trí | Tên thuộc tính | Quy tắc |
+| Location | Attribute name | Rule |
 |---|---|---|
-| `<Host>` trong `server.xml` | `unpackWARs` | Chính sách chung của Host |
-| `<Context>` trong descriptor | `unpackWAR` | `false` có thể chặn giải nén cho Context |
+| `<Host>` in `server.xml` | `unpackWARs` | Host-wide policy |
+| `<Context>` in descriptor | `unpackWAR` | `false` can disable unpacking for the Context |
 
-Không thêm tùy tiện `<Context>` vào `server.xml`. Tomcat khuyến nghị dùng Context descriptor riêng, ví dụ `CATALINA_BASE/conf/Catalina/localhost/shop.xml`, để giảm rủi ro cấu hình trùng và thuận tiện quản lý. Cần tuân thủ các quy tắc `docBase` và `appBase` ở phần sau.
+Do not add `<Context>` to `server.xml` arbitrarily. Tomcat recommends using a separate Context descriptor, such as `CATALINA_BASE/conf/Catalina/localhost/shop.xml`, to reduce duplicate configuration risk and simplify management. Follow the `docBase` and `appBase` rules below.
 
-## 5. appBase, docBase và tên thư mục được giải nén
+## 5. appBase, docBase, and unpacked directory names
 
-Với Host mặc định, các ứng dụng tự triển khai được tìm trong:
+With the default Host, auto-deployed applications are discovered in:
 
 ~~~text
 $CATALINA_BASE/webapps/
 ~~~
 
-`appBase` là thư mục tìm artifact ở cấp Host. `docBase` là nguồn nội dung thực tế của một Context, có thể là WAR hoặc thư mục. Hai khái niệm này có liên hệ nhưng không đồng nghĩa.
+`appBase` is the Host-level directory for discovering artifacts. `docBase` is the actual content source of a Context, which can be a WAR or a directory. These two concepts are related but not synonymous.
 
-Ví dụ tên artifact:
+Artifact naming examples:
 
-| Artifact trong appBase | Context path | Thư mục giải nén nếu có |
+| Artifact in appBase | Context path | Unpacked directory if created |
 |---|---|---|
 | `ROOT.war` | `/` (root context) | `ROOT/` |
 | `shop.war` | `/shop` | `shop/` |
 | `shop#api.war` | `/shop/api` | `shop#api/` |
-| `shop##002.war` | `/shop` phiên bản `002` | `shop##002/` |
-| `ROOT##20261128.war` | `/` phiên bản `20261128` | `ROOT##20261128/` |
+| `shop##002.war` | `/shop` version `002` | `shop##002/` |
+| `ROOT##20261128.war` | `/` version `20261128` | `ROOT##20261128/` |
 
-Tomcat dùng tên file để xác định Context khi triển khai tự động. Quy tắc dùng dấu `#` thay cho dấu `/` ở context path lồng nhau, và `##` để biểu thị phiên bản cho parallel deployment.
+Tomcat uses the filename to determine the Context during automatic deployment. Rules use `#` to replace `/` in nested context paths, and `##` to denote versions for parallel deployment.
 
-### Khi dùng Context XML ở ngoài WAR
+### When using an external Context XML outside the WAR
 
-Một Context descriptor có thể đặt tại:
+A Context descriptor can be placed at:
 
 ~~~text
 $CATALINA_BASE/conf/Catalina/localhost/shop.xml
 ~~~
 
-Ví dụ tham chiếu một WAR nằm ngoài `appBase`:
+Example referencing a WAR located outside `appBase`:
 
 ~~~xml
 <Context docBase="/srv/releases/shop/shop-20261128.war" />
 ~~~
 
-Nếu muốn đặt `docBase` khác với tên chuẩn và vẫn bật tự triển khai, nên để nguồn WAR/directory **ngoài** `appBase`. Nếu vừa có Context descriptor trỏ tới nội dung bên trong `appBase` vừa để Tomcat tự phát hiện cùng nội dung như một artifact độc lập, có nguy cơ deploy hai lần hoặc gặp xung đột cấu hình.
+If you want `docBase` to have a non-standard name while automatic deployment remains enabled, place the source WAR/directory **outside** `appBase`. If you both have a Context descriptor pointing to content inside `appBase` and allow Tomcat to auto-discover the same content as an independent artifact, you risk duplicate deployments or configuration conflicts.
 
-Khi có nhiều artifact liên quan đến cùng ứng dụng, tên base của Context XML, WAR và exploded directory phải theo quy ước nhất quán. Tomcat ưu tiên nhận diện Context descriptor, tiếp đến WAR, rồi mới đến directory chưa được nhận diện.
+When multiple artifacts relate to the same application, the base names of the Context XML, WAR, and exploded directory must follow consistent conventions. Tomcat prioritizes recognizing Context descriptors first, then WARs, and finally unrecognized directories.
 
-## 6. Điều gì xảy ra khi Tomcat khởi động?
+## 6. What happens when Tomcat starts?
 
-Khi `deployOnStartup=true`, Tomcat thực hiện tự triển khai các ứng dụng đã có. Tài liệu deployment mô tả thứ tự tổng quát:
+When `deployOnStartup=true`, Tomcat automatically deploys existing applications. Deployment documentation describes the general order:
 
-1. Triển khai Context descriptor trước.
-2. Triển khai những exploded directory không được Context descriptor tham chiếu.
-3. Triển khai các WAR chưa được nhận diện trong các bước trên.
+1. Deploy Context descriptors first.
+2. Deploy exploded directories not referenced by a Context descriptor.
+3. Deploy WARs not yet recognized in the previous steps.
 
-Nếu một exploded directory có WAR cùng tên trong `appBase` và WAR mới hơn theo cơ chế theo dõi của Tomcat, container có thể xóa bản giải nén rồi triển khai lại từ WAR.
+If an exploded directory has a matching WAR in `appBase` and the WAR is newer according to Tomcat's tracking mechanism, the container may delete the unpacked copy and redeploy from the WAR.
 
-### Vai trò của META-INF/war-tracker
+### Role of META-INF/war-tracker
 
-Khi Tomcat tự giải nén WAR, nó ghi file `META-INF/war-tracker` vào thư mục exploded. Mục đích là nhận ra WAR đã thay đổi trong lúc Tomcat **không chạy**. Trong lần khởi động sau, Tomcat có thể nhận biết bản giải nén cũ và xóa nó để mở rộng WAR cập nhật.
+When Tomcat unpacks a WAR itself, it writes `META-INF/war-tracker` into the exploded directory. The purpose is to detect that the WAR changed while Tomcat was **not running**. On the next startup, Tomcat can identify the stale unpacked copy and delete it to expand the updated WAR.
 
-Ví dụ trạng thái trước cập nhật:
+Example state before updating:
 
 ~~~text
 webapps/
-├── shop.war                   # Bản phát hành A
+├── shop.war                   # Release A
 └── shop/
-    ├── META-INF/war-tracker   # Tomcat tạo
+    ├── META-INF/war-tracker   # Created by Tomcat
     └── WEB-INF/
 ~~~
 
-Người vận hành tắt Tomcat, thay `shop.war` bằng bản phát hành B, rồi khởi động lại. Tomcat phát hiện WAR đã đổi và tái tạo `shop/` từ bản B theo cơ chế deployment. Nếu có sửa tay `shop/WEB-INF/classes/config.properties` nhưng không đưa sửa đổi đó vào WAR, thay đổi có thể biến mất.
+An operator stops Tomcat, replaces `shop.war` with release B, and restarts. Tomcat detects the WAR changed and rebuilds `shop/` from release B according to deployment mechanics. If someone manually edited `shop/WEB-INF/classes/config.properties` without including that change in the WAR, the edit may vanish.
 
-**Không sửa, xóa hoặc tự tạo `war-tracker` để điều khiển deployment.** Đây là metadata nội bộ, không phải cờ công khai để ép Tomcat dùng một bản khác. Dùng quy trình phát hành artifact, Context/Host configuration và công cụ deploy chính thức.
+**Do not edit, delete, or manually create `war-tracker` to control deployment.** It is internal metadata, not a public flag to force Tomcat to use a different build. Use artifact release pipelines, Context/Host configuration, and official deployment tools.
 
-### Không đồng nhất mtime với phiên bản ứng dụng
+### Do not equate mtime with application version
 
-Tomcat có sử dụng thông tin thay đổi của tài nguyên để quyết định update/redeploy. Tuy nhiên, timestamp filesystem không thể thay cho version và checksum của artifact. Hai file cùng tên nhưng khác nội dung có thể gây khó chẩn đoán nếu công cụ copy giữ nguyên timestamp hoặc nếu deployment xảy ra trong lúc file còn đang được ghi. Quản trị viên nên lưu checksum/SHA-256 của WAR phát hành và sử dụng quy trình copy hoàn tất trước khi đưa vào `appBase`.
+Tomcat uses resource modification info to decide updates/redeploys. However, filesystem timestamps cannot replace artifact versions and checksums. Two files with the same name but different content can cause diagnostic confusion if a copy tool preserves timestamps or if deployment happens while the file is still being written. Administrators should record the SHA-256 checksum of released WARs and use a workflow that completes copying before placing files into `appBase`.
 
-## 7. Điều gì xảy ra khi Tomcat đang chạy?
+## 7. What happens while Tomcat is running?
 
-Nếu `autoDeploy=true` và background processing hoạt động, Tomcat định kỳ kiểm tra artifact mới, đổi hoặc xóa. Các tình huống chính:
+If `autoDeploy=true` and background processing is active, Tomcat periodically checks for new, modified, or deleted artifacts. Main scenarios:
 
-| Hành động trong appBase | Hành vi thường gặp khi autoDeploy bật |
+| Action in appBase | Typical behavior with autoDeploy enabled |
 |---|---|
-| Thêm `shop.war` mới | Tomcat nhận diện và deploy Context `/shop` |
-| Thêm exploded directory độc lập `shop/` | Tomcat có thể deploy directory như một ứng dụng |
-| Thay WAR đã triển khai | Tomcat xử lý cập nhật; bản exploded do WAR tạo có thể bị xóa và giải nén lại |
-| Đổi `WEB-INF/web.xml` hoặc `WatchedResource` của Context | Có thể kích hoạt reload |
-| Đổi Context descriptor | Có thể kích hoạt redeploy |
-| Xóa WAR hoặc directory được theo dõi | Có thể undeploy hoặc thay đổi nguồn đang dùng tùy artifact còn lại |
-| Thêm directory cùng tên khi WAR đã có và `unpackWARs=false` | Directory có thể bị bỏ qua và Tomcat ghi cảnh báo |
+| Add new `shop.war` | Tomcat detects and deploys Context `/shop` |
+| Add standalone exploded directory `shop/` | Tomcat can deploy the directory as an application |
+| Replace deployed WAR | Tomcat processes the update; WAR-created exploded copy may be deleted and re-unpacked |
+| Modify `WEB-INF/web.xml` or Context `WatchedResource` | May trigger reload |
+| Modify Context descriptor | May trigger redeploy |
+| Delete watched WAR or directory | May undeploy or switch active deployment source depending on remaining artifacts |
+| Add directory with same name when WAR exists and `unpackWARs=false` | Directory may be ignored and Tomcat logs a warning |
 
-Hành vi chính xác phụ thuộc tổ hợp các file Context XML, WAR, directory, cờ `deployXML`/`copyXML`/`unpackWARs` và vị trí `docBase`. Tomcat công bố một bảng use-case đầy đủ trong trang **Automatic Deployment**, nên không thể áp dụng cùng một công thức cho mọi trường hợp.
+Exact behavior depends on the combination of Context XML, WAR, directory files, `deployXML`/`copyXML`/`unpackWARs` flags, and `docBase` location. Tomcat publishes a complete use-case matrix on the **Automatic Deployment** page, so a single formula cannot cover every case.
 
-### Reload khác redeploy thế nào?
+### How does reload differ from redeploy?
 
-**Reload** dừng rồi khởi động lại Context hiện có, nạp lại cấu hình/web.xml và class. **Redeploy** hủy Context cũ rồi tạo Context mới. Cả hai đều có thể ảnh hưởng request đang xử lý và session; không nên coi chúng là zero-downtime deployment.
+**Reload** stops and restarts the existing Context, reloading configuration/`web.xml` and classes. **Redeploy** destroys the old Context and creates a new Context. Both can affect in-flight requests and sessions; neither should be treated as zero-downtime deployment.
 
-Trong một số đường đi, Tomcat có thể lưu/khôi phục session qua reload tùy Session Manager và thiết lập; tài liệu use-case cũng ghi các trường hợp session của Standard Manager không được lưu. Vì vậy, không khẳng định rằng session luôn tồn tại sau reload hoặc redeploy. Hãy thử nghiệm đúng cấu hình session của ứng dụng và lên kế hoạch drain request ở phía load balancer khi thay bản phát hành.
+In certain paths, Tomcat can save/restore sessions across reloads depending on the Session Manager and settings; the use-case documentation also notes cases where `StandardManager` sessions are not preserved. Therefore, never assert that sessions always survive reload or redeploy. Test your application's exact session configuration and plan request draining at the load balancer when changing releases.
 
-### Vì sao không sửa trực tiếp exploded directory?
+### Why not edit the exploded directory directly?
 
-Khi `shop/` là bản được Tomcat giải nén từ `shop.war`, thư mục này nên xem là **dữ liệu phát sinh**. Sửa file ở đó gây các rủi ro:
+When `shop/` is unpacked from `shop.war` by Tomcat, treat that directory as **derived data**. Editing files there introduces risks:
 
-- Một số class/resource có thể được cache; thay đổi trên đĩa không bảo đảm có hiệu lực ngay.
-- Tác động có thể khác giữa class, JSP, static file và file cấu hình.
-- Có thể kích hoạt reload hoặc gây trạng thái đọc file chưa hoàn tất.
-- Khi WAR được cập nhật hoặc Tomcat tạo lại directory, các thay đổi mất đi.
-- Bản WAR lưu trong release repository không còn đại diện cho đúng nội dung đang chạy.
+- Some classes/resources may be cached; disk changes are not guaranteed to take effect immediately.
+- Impact varies across classes, JSPs, static files, and configuration files.
+- It can trigger a reload or cause partial file reads.
+- When the WAR is updated or Tomcat recreates the directory, edits are lost.
+- The WAR stored in the release repository no longer represents what is actually running.
 
-Nếu cần cập nhật source hoặc dependency, sửa ở repository ứng dụng, build WAR mới, kiểm thử rồi triển khai artifact đó. Nếu muốn dùng exploded directory như nguồn deploy chính, hãy quản lý nó rõ ràng như artifact độc lập và tránh đặt WAR cùng tên.
+If source or dependencies need updating, change them in the application repository, build a new WAR, test, and deploy that artifact. If you want to use an exploded directory as the primary deployment source, manage it explicitly as an independent artifact and avoid placing a WAR of the same name alongside it.
 
-## 8. Thư mục exploded không phải workDir hoặc tempdir
+## 8. Exploded directory is not workDir or tempdir
 
-Tomcat có nhiều loại thư mục khác nhau:
+Tomcat has several distinct directory types:
 
-| Thư mục | Công dụng | Có phải source of truth? |
+| Directory | Purpose | Is it a source of truth? |
 |---|---|---|
-| `appBase/shop.war` | WAR được triển khai | Có, nếu phát hành bằng WAR |
-| `appBase/shop/` | Bản exploded từ WAR hoặc directory deploy độc lập | Không, nếu do Tomcat giải nén WAR |
-| `CATALINA_BASE/work/...` | Dữ liệu làm việc, ví dụ class JSP được biên dịch và cache | Không |
-| `CATALINA_BASE/temp` | Thư mục tạm của instance, tùy startup/runtime | Không |
-| `CATALINA_BASE/logs` | Log container và ứng dụng tùy cấu hình | Không |
-| `CATALINA_BASE/conf/.../*.xml` | Context descriptor do quản trị viên quản lý | Có, đối với cấu hình Context |
+| `appBase/shop.war` | Deployed WAR | Yes, if releasing via WAR |
+| `appBase/shop/` | Exploded copy from WAR or standalone directory deploy | No, if unpacked from WAR by Tomcat |
+| `CATALINA_BASE/work/...` | Working data, such as compiled JSP classes and caches | No |
+| `CATALINA_BASE/temp` | Instance temp directory, depending on startup/runtime | No |
+| `CATALINA_BASE/logs` | Container and application logs per config | No |
+| `CATALINA_BASE/conf/.../*.xml` | Administrator-managed Context descriptor | Yes, for Context configuration |
 
-Tomcat cung cấp `jakarta.servlet.context.tempdir` để ứng dụng truy cập thư mục tạm cho Context. Thuộc tính `workDir` của Context/Host điều khiển nơi cấp thư mục scratch tương ứng; không đồng nghĩa với thư mục WAR được giải nén.
+Tomcat provides `jakarta.servlet.context.tempdir` for applications to access a Context temporary directory. The `workDir` attribute on Context/Host controls where the corresponding scratch directory is provisioned; it is not synonymous with the unpacked WAR directory.
 
-**Không lưu ảnh upload, hóa đơn, dữ liệu người dùng hoặc session state bền vững bên trong directory exploded.** Dữ liệu đó có thể bị xóa trong lần redeploy. Hãy dùng object storage, database hoặc volume dữ liệu được quản lý bên ngoài artifact, với chính sách backup riêng.
+**Do not store uploaded images, invoices, user data, or persistent session state inside the exploded directory.** That data can be deleted during a redeploy. Use object storage, a database, or a data volume managed outside the artifact with its own backup policy.
 
-Ví dụ không nên làm:
+Example to avoid:
 
 ~~~text
 webapps/shop/uploads/customer-photo.png
 ~~~
 
-Ví dụ thiết kế hợp lý hơn:
+Better design example:
 
 ~~~text
 /srv/app-data/shop/uploads/customer-photo.png
 ~~~
 
-Nếu ứng dụng chạy trong container, dùng persistent volume hoặc dịch vụ lưu trữ bên ngoài tùy yêu cầu. Đường dẫn dữ liệu phải được cấu hình qua biến môi trường hoặc file cấu hình riêng, không hardcode gắn với thư mục exploded.
+If the application runs in containers, use a persistent volume or external storage service as required. Data paths should be configured via environment variables or external configuration files rather than hardcoded relative to the exploded directory.
 
-## 9. Context descriptor và copyXML: tác động đến bản giải nén
+## 9. Context descriptors and copyXML: impact on unpacked copies
 
-WAR có thể chứa `META-INF/context.xml`. Tomcat đọc hoặc sao chép descriptor này theo các cờ Host:
+A WAR can contain `META-INF/context.xml`. Tomcat reads or copies this descriptor according to Host flags:
 
-- `deployXML=true`: Tomcat có thể sử dụng Context XML được nhúng trong WAR.
-- `deployXML=false`: Tomcat không dùng descriptor nhúng; các trường hợp phụ thuộc cấu hình bảo mật trong đó có thể thất bại khi khởi động nếu không có external descriptor hợp lệ.
-- `copyXML=true` cùng `deployXML=true`: descriptor nhúng có thể được copy ra `xmlBase`.
-- Khi một Context XML đã được copy ra `xmlBase`, nó có thể được ưu tiên so với descriptor mới nằm trong WAR ở lần khởi động sau.
+- `deployXML=true`: Tomcat can use the Context XML embedded in the WAR.
+- `deployXML=false`: Tomcat ignores the embedded descriptor; cases relying on security configuration inside it may fail to start without a valid external descriptor.
+- `copyXML=true` with `deployXML=true`: the embedded descriptor can be copied out to `xmlBase`.
+- Once a Context XML has been copied to `xmlBase`, it may take precedence over a newer descriptor inside the WAR on subsequent startups.
 
-Đây là lý do thay WAR nhưng cấu hình Context cũ vẫn được dùng. Nếu cần thay đổi JNDI Resource, DataSource, security Valve hoặc Context attribute, xác định rõ **file XML nào đang có hiệu lực**, không chỉ nhìn `META-INF/context.xml` bên trong WAR mới.
+This is why replacing a WAR may still leave old Context settings in use. If you need to change a JNDI `Resource`, `DataSource`, security `Valve`, or Context attribute, verify **which XML file is actually effective**, rather than only looking at `META-INF/context.xml` inside the new WAR.
 
-Trong production, nên để đội vận hành sở hữu external Context descriptor nếu ứng dụng cần tài nguyên hoặc chính sách đặc thù môi trường. Đừng đưa secret của production vào WAR hoặc vào một file XML có khả năng bị sao chép, commit hoặc chia sẻ rộng.
+In production, operations should own external Context descriptors if the application needs environment-specific resources or policies. Never place production secrets inside a WAR or an XML file prone to being copied, committed, or broadly shared.
 
-## 10. Quy trình triển khai WAR có kiểm soát
+## 10. Controlled WAR deployment workflow
 
-Một quy trình khả thi cho hệ thống có cửa sổ bảo trì:
+A viable workflow for systems with maintenance windows:
 
-1. Build WAR trong CI bằng toolchain cố định, không lấy bản exploded đang chạy làm đầu vào.
-2. Kiểm tra artifact có đủ `WEB-INF/classes`, `WEB-INF/lib`, descriptor và tài nguyên cần thiết.
-3. Ghi lại version, checksum SHA-256 và Java/Tomcat target.
-4. Chuyển WAR đến vùng staging **ngoài `appBase`** để tránh Tomcat nhìn thấy file chưa sao chép xong.
-5. Sao lưu WAR đang chạy cùng cấu hình môi trường liên quan; giữ bản sao bất biến ở release repository.
-6. Đưa node khỏi load balancer hoặc ngừng nhận request theo kế hoạch; chờ các request quan trọng hoàn tất.
-7. Đưa artifact hoàn chỉnh vào vị trí triển khai theo cơ chế của môi trường: quản lý qua Tomcat Manager, đổi tên/di chuyển atomically trên cùng filesystem nếu hỗ trợ, hoặc triển khai khi Tomcat dừng.
-8. Theo dõi log Catalina/Host và xác minh Context mới khởi động thành công.
-9. Kiểm tra health endpoint, một request thật, JSP, tài nguyên static và tài nguyên JNDI nếu có.
-10. Đưa node trở lại load balancer rồi tiếp tục với node khác.
+1. Build the WAR in CI using a pinned toolchain—do not take a running exploded copy as input.
+2. Verify the artifact contains required `WEB-INF/classes`, `WEB-INF/lib`, descriptors, and resources.
+3. Record the version, SHA-256 checksum, and Java/Tomcat target.
+4. Transfer the WAR to a staging area **outside `appBase`** to prevent Tomcat from seeing an incomplete copy.
+5. Back up the running WAR and related environment configs; retain an immutable copy in the release repository.
+6. Remove the node from the load balancer or stop accepting requests as planned; wait for critical requests to complete.
+7. Move the complete artifact into the deployment location via the environment's mechanism: Tomcat Manager, atomic rename/move on the same filesystem if supported, or deployment while Tomcat is stopped.
+8. Monitor Catalina/Host logs and verify the new Context starts successfully.
+9. Test health endpoints, a real request, JSPs, static resources, and JNDI resources if applicable.
+10. Return the node to the load balancer, then proceed to the next node.
 
-Khi `autoDeploy=true`, hạn chế copy trực tiếp một WAR dung lượng lớn vào đúng tên final trong `appBase` khi Tomcat đang chạy. Nếu auto deployer quét trong lúc file đang được ghi, Tomcat có thể thấy file chưa hoàn chỉnh và báo lỗi mở archive.
+When `autoDeploy=true`, avoid copying a large WAR directly to its final filename in `appBase` while Tomcat is running. If the auto-deployer scans while the file is still being written, Tomcat may encounter an incomplete file and report archive errors.
 
-Không dùng một tên có đuôi `.war` làm file staging trong `appBase`, vì Tomcat có thể nhận diện nó như một ứng dụng khác. Việc đổi tên atomically chỉ được bảo đảm khi filesystem và quy trình copy/move thực sự hỗ trợ; phải kiểm tra môi trường cụ thể.
+Do not use a `.war` extension for a staging file inside `appBase`, because Tomcat may recognize it as another application. Atomic rename is guaranteed only when the filesystem and copy/move process genuinely support it; verify in your specific environment.
 
-### Kiểm tra WAR trước deploy
+### Checking the WAR before deployment
 
-Trên máy có JDK:
+On a machine with the JDK:
 
 ~~~bash
 jar tf shop.war
 ~~~
 
-Nếu dùng Linux/macOS, có thể tính checksum:
+On Linux/macOS, compute the checksum:
 
 ~~~bash
 sha256sum shop.war
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-FileHash -LiteralPath .\shop.war -Algorithm SHA256
 ~~~
 
-Checksum dùng để so sánh artifact nhận được với artifact CI phát hành, tránh deploy nhầm bản hoặc bản sao bị hỏng. Nó không thay thế cơ chế chữ ký/supply chain verification nếu tổ chức yêu cầu xác thực nguồn phát hành.
+Checksums verify that the received artifact matches the CI-released artifact, preventing deploying the wrong build or a corrupted copy. They do not replace signature/supply-chain verification if the organization requires verifying release provenance.
 
-### Khi tắt autoDeploy
+### When autoDeploy is disabled
 
-Nếu production chọn `autoDeploy=false`, những thay đổi file trong appBase sẽ không tự được Tomcat quét và triển khai khi đang chạy. Khi đó phải có quy trình được chọn rõ: khởi động lại để `deployOnStartup` chạy, dùng Manager deploy với quyền phù hợp, hoặc cơ chế orchestration quản lý vòng đời instance.
+If production sets `autoDeploy=false`, file changes in `appBase` will not be scanned and deployed automatically while running. You must establish an explicit procedure: restart so `deployOnStartup` runs, use Manager deploy with appropriate permissions, or use orchestration managing instance lifecycles.
 
-Không giả định việc đổi một file trên đĩa tương đương đã hoàn thành deploy. Luôn kiểm tra Context được Tomcat thực sự khởi động và trùng với checksum/version mong muốn.
+Do not assume changing a file on disk equals completing a deployment. Always verify the Context actually started by Tomcat matches the intended checksum/version.
 
-## 11. Rollback và phát hành nhiều phiên bản
+## 11. Rollback and multi-version releases
 
-### Rollback bản WAR truyền thống
+### Traditional WAR rollback
 
-Đối với `shop.war`, rollback là triển khai lại WAR đã được kiểm thử trước đó. Các bước vận hành tương tự triển khai bản mới:
+For `shop.war`, rollback means redeploying a previously tested WAR. Operational steps mirror deploying a new release:
 
-1. Xác định bản phát hành trước đang được giữ trong release repository.
-2. Kiểm tra checksum, dependency external và khả năng tương thích schema database.
-3. Drain request hoặc dừng instance theo kế hoạch.
-4. Triển khai lại WAR cũ qua cơ chế đã chọn.
-5. Để Tomcat xử lý bản exploded theo cơ chế deployment, tránh sửa tay directory cũ.
-6. Kiểm tra health, hành vi ứng dụng và log; khôi phục traffic.
+1. Identify the previous release stored in the release repository.
+2. Verify checksum, external dependencies, and database schema compatibility.
+3. Drain requests or stop the instance as planned.
+4. Redeploy the old WAR via the chosen mechanism.
+5. Let Tomcat handle the exploded copy through its deployment mechanism; avoid manually editing the old directory.
+6. Check health, application behavior, and logs; restore traffic.
 
-Rollback ứng dụng không tự rollback database migration, message đã phát hoặc trạng thái tích lũy. Nếu schema mới không tương thích ngược, cần thiết kế expand/contract migration hoặc kế hoạch rollback dữ liệu riêng.
+Rolling back an application does not automatically roll back database migrations, emitted messages, or accumulated state. If the new schema is not backward-compatible, design expand/contract migrations or a separate data rollback plan.
 
 ### Parallel deployment
 
-Tomcat hỗ trợ nhiều phiên bản của cùng Context path. Ví dụ:
+Tomcat supports multiple versions of the same Context path. Example:
 
 ~~~text
 webapps/
@@ -398,91 +398,91 @@ webapps/
 └── shop##20261128.war
 ~~~
 
-Cả hai thuộc context path `/shop` nhưng có version khác nhau. Khi request không có session tương ứng, Tomcat thường chọn version mới nhất; khi tìm được session trong một version cũ, request có thể tiếp tục đi đến version đó.
+Both share context path `/shop` but have different versions. When a request has no corresponding session, Tomcat usually picks the latest version; when a session is found in an older version, the request can continue going to that version.
 
-Tomcat so sánh version dưới dạng **chuỗi**, vì vậy tên `shop##11.war` và `shop##2.war` không được sắp xếp theo ý nghĩa số học. Nếu dùng version dạng số, cần zero-pad, ví dụ `shop##002.war` và `shop##011.war`.
+Tomcat compares versions as **strings**, so `shop##11.war` and `shop##2.war` will not sort numerically. If using numeric versions, zero-pad them, e.g., `shop##002.war` and `shop##011.war`.
 
-Host có thuộc tính `undeployOldVersions` để xem xét gỡ các version cũ không còn dùng khi `autoDeploy=true`. Giá trị mặc định là `false`. Không bật tự gỡ version cũ nếu yêu cầu rollback/session chưa được kiểm tra.
+Host has the `undeployOldVersions` attribute to consider removing unused old versions when `autoDeploy=true`. Its default is `false`. Do not enable automatic removal of old versions until rollback and session requirements are verified.
 
-Parallel deployment hỗ trợ chuyển phiên bản có kiểm soát nhưng không tự bảo đảm zero downtime: request có session, background task, JDBC transaction, bộ nhớ và tương thích dữ liệu giữa các version vẫn cần được thiết kế.
+Parallel deployment supports controlled version transitions without automatically guaranteeing zero downtime: active-session requests, background tasks, JDBC transactions, memory, and cross-version data compatibility must still be engineered.
 
-## 12. Dung lượng, hiệu năng và quyền file
+## 12. Disk space, performance, and file permissions
 
-### Dung lượng đĩa
+### Disk space
 
-Nếu WAR nặng 120 MB và sau giải nén cần 260 MB, một instance có thể cần ít nhất 380 MB chỉ cho hai artifact đó, chưa kể `work`, `temp`, log, cache, phiên bản cũ và không gian cho lần cập nhật tiếp theo. Trong quá trình deploy, dung lượng cần thiết có thể tăng tạm thời.
+If a WAR is 120 MB and requires 260 MB once unpacked, one instance may need at least 380 MB just for those two artifacts, excluding `work`, `temp`, logs, caches, old versions, and space for the next update. During deployment, space usage can spike temporarily.
 
-Do đó, capacity planning phải tính cả:
+Therefore, capacity planning must account for:
 
-- tổng dung lượng WAR và các directory exploded;
-- nhiều Context và nhiều phiên bản được giữ lại;
-- file tạm của quá trình giải nén/cập nhật;
-- lượng file nhỏ, inode và metadata;
-- nội dung sinh ra trong `work` và log;
-- vùng backup hoặc staging.
+- total size of WARs and exploded directories;
+- multiple Contexts and retained versions;
+- temporary files during unpacking/updating;
+- small file counts, inodes, and metadata;
+- generated content in `work` and logs;
+- backup or staging areas.
 
-### Hiệu năng
+### Performance
 
-Không có quy tắc rằng `unpackWARs=false` luôn nhanh hơn vì bỏ qua bước giải nén. Tomcat cảnh báo chế độ chạy trực tiếp từ WAR có thể chịu penalty đáng kể trong một số workload, nhất là class scanning lúc startup. Đo các chỉ số:
+There is no rule that `unpackWARs=false` is always faster by skipping extraction. Tomcat warns that running directly from a WAR can incur significant penalties in some workloads, particularly class scanning at startup. Measure these metrics:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Thời gian startup/deploy | Thấy chi phí giải nén và khởi tạo context |
-| Số JAR, kích thước WAR | Ước tính khối lượng resource scanning |
-| File I/O và CPU | Phát hiện bottleneck đọc archive hoặc đĩa |
-| Số file/inode | Phát hiện filesystem hết inode |
-| Latency request đầu tiên | Phát hiện lazy initialization, JSP compilation |
-| Lỗi giải nén/read resource | Xác định archive hỏng, thiếu quyền hoặc hết dung lượng |
+| Startup/deploy time | Shows extraction and context initialization cost |
+| JAR count, WAR size | Estimates resource scanning workload |
+| File I/O and CPU | Detects archive reading or disk bottlenecks |
+| File/inode count | Detects filesystems running out of inodes |
+| First-request latency | Detects lazy initialization, JSP compilation |
+| Extraction/resource read errors | Identifies corrupted archives, missing permissions, or disk full |
 
-Nếu thực sự cần chạy từ WAR nén, có thể nghiên cứu `ExtractingRoot` resource implementation và tối ưu JarScanner theo tài liệu Tomcat đúng nhánh. Chỉ tắt scanning khi hiểu chính xác ứng dụng có dùng Servlet annotations, web-fragment, SCI, TLD hoặc cơ chế pluggability nào.
+If running from compressed WARs is genuinely required, investigate the `ExtractingRoot` resource implementation and `JarScanner` tuning in the documentation for your exact Tomcat branch. Only disable scanning when you know precisely which Servlet annotations, `web-fragment`s, SCIs, TLDs, or pluggability features the application uses.
 
-### Quyền file
+### File permissions
 
-Tài khoản service chạy Tomcat cần đủ quyền đọc WAR và, nếu `unpackWARs=true`, quyền tạo/ghi directory exploded tại vị trí được cấu hình. Không nên cấp quyền ghi không cần thiết cho tài khoản người dùng thông thường hoặc mở rộng quyền hệ thống chỉ để giải quyết lỗi deploy.
+The service account running Tomcat needs read permissions on WARs and, if `unpackWARs=true`, permissions to create/write the exploded directory at the configured location. Do not grant unnecessary write permissions to regular user accounts or broaden system permissions just to fix deployment errors.
 
-Một quy trình production an toàn thường tách:
+A secure production workflow typically separates:
 
-- người/process build và ký artifact;
-- người/process chịu trách nhiệm đưa artifact vào nơi triển khai;
-- tài khoản chạy Tomcat với quyền tối thiểu;
-- vùng dữ liệu ghi lâu dài tách khỏi thư mục ứng dụng.
+- the person/process building and signing artifacts;
+- the person/process delivering artifacts to the deployment location;
+- the least-privilege account running Tomcat;
+- persistent data storage areas separate from application directories.
 
-Đừng cho phép upload của người dùng ghi trực tiếp vào `WEB-INF/classes`, `WEB-INF/lib`, JSP hoặc bất kỳ đường dẫn code có thể thực thi trong web application.
+Do not allow user uploads to write directly into `WEB-INF/classes`, `WEB-INF/lib`, JSPs, or any executable code path in the web application.
 
-## 13. Những lỗi thường gặp
+## 13. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra và xử lý |
+| Symptom | Possible cause | Check and resolution |
 |---|---|---|
-| Có `shop.war` nhưng không có `shop/` | `unpackWARs=false` hoặc Context `unpackWAR=false`; cũng có thể deployment chưa thành công | Xem Host/Context configuration và startup log |
-| Có `shop/` nhưng WAR mới chưa chạy | Tomcat chưa nhận thay đổi, `autoDeploy=false`, Context XML ưu tiên nguồn khác | Kiểm tra log deployment, `docBase` và checksum |
-| Thư mục exploded bị xóa sau restart | Tomcat nhận WAR thay đổi và tạo lại directory | Kiểm tra WAR, `war-tracker`, thời điểm cập nhật |
-| Đã sửa file trong `shop/` nhưng lần deploy sau mất | Directory là bản phát sinh từ WAR | Đưa sửa đổi vào source/build rồi deploy WAR mới |
-| Ứng dụng không deploy khi copy WAR lúc runtime | `autoDeploy=false` hoặc background processing không hoạt động | Kiểm tra Host flags và phương thức deployment |
-| WAR chưa copy xong đã bị Tomcat đọc | Copy trực tiếp vào final path trong appBase | Staging ngoài appBase, đưa artifact hoàn chỉnh vào |
-| Có hai Context hoặc tên path sai | Context XML/docBase xung đột với artifact trong appBase | Kiểm tra quy ước tên và nguồn deployment |
-| Deploy báo ZIP/JAR lỗi | WAR hỏng, copy thiếu hoặc thiếu quyền đọc | Kiểm tra checksum, `jar tf` và log |
-| Giải nén thất bại | Hết dung lượng/inode, permission, filesystem read-only | Kiểm tra `appBase`, quota, OS logs |
-| JSP lỗi sau cập nhật | Class JSP/cache cũ, deploy chưa hoàn chỉnh hoặc dependency mismatch | Xem log Jasper, `workDir` và artifact |
-| WAR hoạt động ở dev nhưng lỗi production | Thư viện provided thiếu, quyền file hoặc cấu hình môi trường khác | Kiểm tra `WEB-INF/lib`, classloader, JNDI và config |
-| Session bị mất sau redeploy | Context được thay thế, Session Manager không khôi phục dữ liệu | Xem chính sách session và chiến lược deploy |
-| Thay `META-INF/context.xml` nhưng không có hiệu lực | Descriptor đã copy ra `xmlBase` được dùng ưu tiên | Kiểm tra `copyXML`, external XML và log |
-| Còn thư mục cũ sau khi bật unpackWARs=false | Có directory tồn tại độc lập hoặc artifact để lại từ deployment trước | Xác định nguồn deploy thực tế; không xóa khi Tomcat còn dùng |
+| `shop.war` exists but no `shop/` | `unpackWARs=false` or Context `unpackWAR=false`; or deployment failed | Check Host/Context configuration and startup logs |
+| `shop/` exists but new WAR is not running | Tomcat missed change, `autoDeploy=false`, or Context XML prioritizes another source | Check deployment logs, `docBase`, and checksum |
+| Exploded directory deleted after restart | Tomcat detected WAR change and recreated directory | Check WAR, `war-tracker`, and update timestamp |
+| Edited files in `shop/` lost on next deploy | Directory is derived from WAR | Put edits into source/build and deploy a new WAR |
+| App not deployed when copying WAR at runtime | `autoDeploy=false` or background processing inactive | Check Host flags and deployment method |
+| Partially copied WAR read by Tomcat | Direct copy to final path in `appBase` | Stage outside `appBase`, promote complete artifact |
+| Duplicate Context or wrong path name | Context XML/`docBase` conflicts with artifact in `appBase` | Check naming conventions and deployment sources |
+| Deploy reports ZIP/JAR error | Corrupted WAR, incomplete copy, or missing read permission | Check checksum, `jar tf`, and logs |
+| Unpack fails | Out of disk space/inodes, permissions, read-only filesystem | Check `appBase`, quotas, OS logs |
+| JSP errors after update | Stale JSP class/cache, incomplete deploy, or dependency mismatch | Check Jasper logs, `workDir`, and artifact |
+| WAR works in dev but fails in production | Missing provided libraries, file permissions, or different env config | Check `WEB-INF/lib`, classloader, JNDI, and config |
+| Sessions lost after redeploy | Context replaced, Session Manager did not restore data | Review session policy and deployment strategy |
+| Changed `META-INF/context.xml` has no effect | Descriptor copied to `xmlBase` takes precedence | Check `copyXML`, external XML, and logs |
+| Old directory remains after setting `unpackWARs=false` | Standalone directory exists or artifact left over from prior deployment | Identify actual deployment source; do not delete while Tomcat uses it |
 
-Khi điều tra, ưu tiên log có timestamp và đường dẫn Context thực tế, thay vì nhìn mỗi tên thư mục. Nếu Tomcat chạy nhiều Host, mỗi Host có thể có `appBase` và `xmlBase` khác nhau.
+When investigating, prioritize logs with timestamps and actual Context paths rather than just looking at directory names. If Tomcat runs multiple Hosts, each Host may have a different `appBase` and `xmlBase`.
 
-## 14. Thực hành: quan sát vòng đời bản giải nén
+## 14. Practice: observing the unpacked directory lifecycle
 
-Thực hành trên một Tomcat thử nghiệm độc lập, với WAR `demo.war` đơn giản. Không thử trực tiếp trên production.
+Practice on an isolated test Tomcat instance with a simple `demo.war`. Do not test directly on production.
 
-### Phần A: chế độ giải nén
+### Part A: unpacked mode
 
-1. Kiểm tra `CATALINA_BASE` và xác nhận Host dùng `appBase="webapps"`, `unpackWARs="true"`.
-2. Đặt `demo.war` hoàn chỉnh vào `webapps` khi Tomcat đang dừng.
-3. Khởi động Tomcat, xem log triển khai và truy cập URL `/demo/`.
-4. Quan sát `webapps/demo/`, `WEB-INF/classes`, `WEB-INF/lib` và `META-INF/war-tracker` nếu bản giải nén do Tomcat tạo.
-5. Ghi lại checksum WAR và thời điểm deploy.
+1. Check `CATALINA_BASE` and confirm the Host uses `appBase="webapps"`, `unpackWARs="true"`.
+2. Place a complete `demo.war` in `webapps` while Tomcat is stopped.
+3. Start Tomcat, inspect deployment logs, and access URL `/demo/`.
+4. Inspect `webapps/demo/`, `WEB-INF/classes`, `WEB-INF/lib`, and `META-INF/war-tracker` if unpacked by Tomcat.
+5. Record the WAR checksum and deployment timestamp.
 
-Ví dụ kiểm tra bằng PowerShell:
+Example inspection using PowerShell:
 
 ~~~powershell
 Get-ChildItem -LiteralPath .\webapps -Name
@@ -490,56 +490,56 @@ Get-ChildItem -LiteralPath .\webapps\demo -Name
 Get-FileHash -LiteralPath .\webapps\demo.war -Algorithm SHA256
 ~~~
 
-### Phần B: cập nhật WAR
+### Part B: updating the WAR
 
-1. Tạo WAR phiên bản B có dấu hiệu nhận biết như endpoint `/version` trả một build ID mới.
-2. Dừng Tomcat.
-3. Lưu bản WAR A vào nơi backup ngoài `appBase`.
-4. Thay `demo.war` bằng WAR B đã kiểm tra checksum.
-5. Khởi động Tomcat và quan sát log; xác minh ứng dụng trả build ID B.
-6. Kiểm tra nội dung exploded directory có khớp bản B hay không.
+1. Build WAR version B with an identifiable marker such as a `/version` endpoint returning a new build ID.
+2. Stop Tomcat.
+3. Back up WAR A outside `appBase`.
+4. Replace `demo.war` with checksum-verified WAR B.
+5. Start Tomcat and monitor logs; verify the app returns build ID B.
+6. Check whether the exploded directory contents match build B.
 
-Không chỉnh sửa trực tiếp `webapps/demo/` rồi kết luận nó sẽ tồn tại lâu dài.
+Do not edit `webapps/demo/` directly and assume it will persist long-term.
 
-### Phần C: chạy từ WAR nén
+### Part C: running from compressed WAR
 
-1. Dừng Tomcat và dùng một instance thử nghiệm mới hoặc dọn artifact theo quy trình có kiểm soát.
-2. Cấu hình `unpackWARs="false"`.
-3. Deploy WAR hoàn chỉnh; xác minh URL và log.
-4. Quan sát Tomcat không tạo bản exploded từ WAR trong điều kiện kiểm thử phù hợp.
-5. So sánh startup time, số file, filesystem I/O với phần A.
+1. Stop Tomcat and use a fresh test instance or clean up artifacts through a controlled process.
+2. Configure `unpackWARs="false"`.
+3. Deploy the complete WAR; verify the URL and logs.
+4. Observe that Tomcat does not create an exploded copy from the WAR under proper test conditions.
+5. Compare startup time, file count, and filesystem I/O with Part A.
 
-Nếu đổi cờ trên instance đã có directory exploded cũ, cần xác định rõ nó đang là deployment resource nào trước khi diễn giải kết quả. Một directory để lại từ lần deploy trước không chứng minh Tomcat vừa giải nén WAR khi `unpackWARs=false`.
+If changing the flag on an instance that already has an old exploded directory, determine which deployment resource it represents before interpreting results. A leftover directory from a previous deployment does not prove Tomcat just unpacked the WAR when `unpackWARs=false`.
 
-## 15. Checklist quản lý bản giải nén
+## 15. Unpacked directory management checklist
 
-- [ ] Đã xác định đúng `CATALINA_BASE`, Host và `appBase` của instance.
-- [ ] Đã chọn `unpackWARs` dựa trên yêu cầu vận hành, filesystem và hiệu năng.
-- [ ] Đã kiểm tra có Context nào đặt `unpackWAR=false` hay không.
-- [ ] Đã xác định cơ chế triển khai: startup, autoDeploy, Manager hoặc orchestration.
-- [ ] Đã dùng một nguồn artifact rõ ràng cho mỗi Context và tránh cấu hình `docBase` trùng với `appBase`.
-- [ ] Đã thống nhất quy tắc tên `ROOT`, `#` và `##version`.
-- [ ] Đã giữ WAR gốc bất biến, có version và checksum được lưu.
-- [ ] Đã tách dữ liệu ứng dụng cần lưu lâu dài khỏi `webapps`, `work` và `temp`.
-- [ ] Đã xác minh quyền đọc/ghi và dung lượng/inode đủ cho việc giải nén.
-- [ ] Đã tránh copy file WAR chưa hoàn tất trực tiếp vào final path khi autoDeploy bật.
-- [ ] Đã xác minh Context thực sự nạp artifact mong muốn bằng log, health check và build ID.
-- [ ] Đã có kế hoạch xử lý request/session trong reload/redeploy.
-- [ ] Đã có bản WAR trước và kế hoạch rollback cả phần dữ liệu/schema liên quan.
-- [ ] Đã kiểm tra vị trí Context XML hiệu lực nếu dùng `deployXML` hoặc `copyXML`.
-- [ ] Đã ghi nhận chính sách cleanup phiên bản cũ, backup và retention.
-- [ ] Đã không sửa hoặc xóa thủ công bản exploded đang được Tomcat quản lý.
+- [ ] Identified the instance's exact `CATALINA_BASE`, Host, and `appBase`.
+- [ ] Chosen `unpackWARs` based on operational, filesystem, and performance requirements.
+- [ ] Checked whether any Context sets `unpackWAR=false`.
+- [ ] Identified deployment mechanism: startup, `autoDeploy`, Manager, or orchestration.
+- [ ] Used a single clear artifact source per Context and avoided configuring `docBase` overlapping `appBase`.
+- [ ] Standardized `ROOT`, `#`, and `##version` naming rules.
+- [ ] Kept original WAR immutable with stored version and checksum.
+- [ ] Separated persistent application data from `webapps`, `work`, and `temp`.
+- [ ] Verified read/write permissions and sufficient disk space/inodes for unpacking.
+- [ ] Avoided copying incomplete WARs directly to the final path while `autoDeploy` is enabled.
+- [ ] Verified the Context actually loaded the desired artifact via logs, health checks, and build ID.
+- [ ] Planned handling of requests/sessions during reload/redeploy.
+- [ ] Maintained previous WAR and rollback plan including related data/schema changes.
+- [ ] Verified the effective Context XML location if using `deployXML` or `copyXML`.
+- [ ] Documented old version cleanup, backup, and retention policies.
+- [ ] Avoided manually editing or deleting Tomcat-managed exploded directories.
 
-## Kết luận
+## Conclusion
 
-`unpackWARs` quyết định Tomcat có mở rộng WAR thành thư mục ứng dụng trên đĩa hay không. Khi bằng `true`, thư mục giải nén do Tomcat tạo là dữ liệu phát sinh có thể được xóa và dựng lại từ WAR; file `META-INF/war-tracker` hỗ trợ phát hiện WAR thay đổi khi Tomcat không chạy. Khi bằng `false`, Tomcat có thể phục vụ trực tiếp từ WAR nhưng vẫn dùng vùng làm việc tạm và có thể phát sinh chi phí đọc/quét archive.
+`unpackWARs` determines whether Tomcat expands a WAR into an application directory on disk. When `true`, the unpacked directory created by Tomcat is derived data that can be deleted and rebuilt from the WAR; `META-INF/war-tracker` helps detect WAR changes while Tomcat was not running. When `false`, Tomcat can serve directly from the WAR, though it still uses temporary working areas and may incur archive reading/scanning costs.
 
-Để triển khai ổn định, hãy coi WAR đã kiểm tra và version hóa là artifact phát hành, không sửa trực tiếp bản giải nén, hiểu rõ `autoDeploy`/`deployOnStartup` cùng Context XML, và luôn xác minh bản đang chạy bằng log, checksum và health check. Bảo vệ dữ liệu cần lưu bền vững ở vị trí tách khỏi vòng đời triển khai ứng dụng.
+For reliable deployments, treat tested, versioned WARs as release artifacts, never edit unpacked copies directly, understand `autoDeploy`/`deployOnStartup` alongside Context XMLs, and always verify what is running via logs, checksums, and health checks. Protect persistent data in a location separate from the application deployment lifecycle.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 11 — The Host Container: unpackWARs và Automatic Application Deployment](https://tomcat.apache.org/tomcat-11.0-doc/config/host.html)
+- [Apache Tomcat 11 — The Host Container: unpackWARs and Automatic Application Deployment](https://tomcat.apache.org/tomcat-11.0-doc/config/host.html)
 - [Apache Tomcat 11 — Tomcat Web Application Deployment](https://tomcat.apache.org/tomcat-11.0-doc/deployer-howto.html)
 - [Apache Tomcat 11 — Automatic Deployment: Use cases](https://tomcat.apache.org/tomcat-11.0-doc/config/automatic-deployment.html)
-- [Apache Tomcat 11 — The Context Container: unpackWAR và docBase](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html)
+- [Apache Tomcat 11 — The Context Container: unpackWAR and docBase](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html)
 - [Apache Tomcat 11 — Manager App How-To](https://tomcat.apache.org/tomcat-11.0-doc/manager-howto.html)

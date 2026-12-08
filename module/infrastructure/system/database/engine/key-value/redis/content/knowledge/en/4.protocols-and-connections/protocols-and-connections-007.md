@@ -1,185 +1,185 @@
-# Thời gian chờ kết nối, thời gian chờ lệnh và hủy yêu cầu trong Redis
+# Connect Timeouts, Command Timeouts, and Request Cancellation in Redis
 
-Trong hệ thống dùng Redis làm cache, lưu trạng thái phiên, bộ đếm, hàng đợi hoặc xử lý Streams, ứng dụng cần biết **mất bao lâu để kết nối**, **được chờ bao lâu để nhận kết quả một lệnh** và **điều gì xảy ra khi ứng dụng ngừng chờ**. Ba câu hỏi này liên quan với nhau nhưng không có cùng đáp án.
+In systems using Redis as a cache, session store, counter, queue, or Streams processor, an application must know **how long connecting takes**, **how long it waits for a command result**, and **what happens when the application stops waiting**. These three questions are related, yet they do not share the same answer.
 
-Một lỗi rất dễ gây mất dữ liệu hoặc thực hiện thao tác hai lần là hiểu **command timeout** theo nghĩa “Redis đã hủy lệnh”. Thực tế, timeout thường cho biết **client không nhận được kết quả trong thời hạn của nó**. Redis có thể chưa thấy lệnh, đang thực thi lệnh, hoặc đã thực thi xong nhưng phản hồi chưa về tới ứng dụng. Bài học thuộc chương **Giao thức và kết nối** của module Redis, đi từ giao thức RESP và kết nối TCP đến cách đặt timeout cho Java client, thao tác hủy phù hợp và chiến lược xử lý kết quả chưa chắc chắn.
+A mistake that easily causes data loss or double execution is interpreting a **command timeout** as "Redis cancelled the command." In reality, a timeout typically indicates that **the client did not receive a result within its deadline**. Redis may not have seen the command yet, may be executing it, or may have finished executing it while the reply has not reached the application. This lesson belongs to the **Protocols and Connections** chapter of the Redis module, moving from the RESP protocol and TCP connections to Java client timeout configuration, proper cancellation handling, and strategies for uncertain outcomes.
 
-## 1. Vòng đời một yêu cầu Redis
+## 1. Lifecycle of a Redis request
 
-Thông thường, một Redis client trao đổi lệnh và phản hồi qua kết nối TCP theo giao thức **RESP** (Redis Serialization Protocol). Khi dùng TLS, dữ liệu RESP được truyền bên trong kênh TLS. Ứng dụng có thể dùng một kết nối chia sẻ, connection pool hoặc nhiều kết nối riêng cho các kiểu công việc khác nhau.
+Typically, a Redis client exchanges commands and replies over a TCP connection using the **RESP** (Redis Serialization Protocol) protocol. When TLS is enabled, RESP data travels inside the TLS channel. Applications can use a shared connection, a connection pool, or separate connections for different workload types.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant Client as Redis client / pool
-    participant Net as TCP / TLS / mạng
+    participant Net as TCP / TLS / network
     participant Redis as Redis server
-    App->>Client: Mượn kết nối hoặc gửi lệnh
-    opt Chưa có kết nối sẵn
-        Client->>Net: DNS, TCP connect, TLS nếu bật
-        Net->>Redis: Thiết lập phiên TCP/TLS
-        Redis-->>Client: Phiên sẵn sàng; AUTH/HELLO khi cần
+    App->>Client: Borrow connection or submit command
+    opt No connection ready yet
+        Client->>Net: DNS, TCP connect, TLS if enabled
+        Net->>Redis: Establish TCP/TLS session
+        Redis-->>Client: Session ready; AUTH/HELLO when needed
     end
-    Client->>Net: Gửi yêu cầu RESP
-    Net->>Redis: Chuyển lệnh
-    Redis->>Redis: Xếp lịch, thực thi, tạo phản hồi
-    Redis-->>Net: Phản hồi RESP
-    Net-->>Client: Dữ liệu nhận được
-    Client-->>App: Kết quả hoặc lỗi
+    Client->>Net: Send RESP request
+    Net->>Redis: Deliver command
+    Redis->>Redis: Schedule, execute, build reply
+    Redis-->>Net: RESP reply
+    Net-->>Client: Bytes received
+    Client-->>App: Result or error
 ~~~
 
-Trong một yêu cầu điển hình, ứng dụng có thể chờ ở nhiều công đoạn:
+During a typical request, the application may wait across several stages:
 
-1. **Đợi lấy kết nối** từ pool khi mọi kết nối đang bận.
-2. **Phân giải tên máy và thiết lập TCP** nếu cần mở kết nối mới.
-3. **Bắt tay TLS, xác thực và khởi tạo phiên** như AUTH/HELLO, tùy cách cấu hình.
-4. **Đưa lệnh vào hàng đợi phía client**, ghi dữ liệu lên socket và chờ Redis xử lý.
-5. **Đọc phản hồi** từ Redis và hoàn thành tác vụ ứng dụng.
+1. **Waiting to acquire a connection** from the pool when all connections are busy.
+2. **Resolving the hostname and establishing TCP** if a new connection must be opened.
+3. **TLS handshake, authentication, and session initialization** such as AUTH/HELLO, depending on configuration.
+4. **Enqueuing the command on the client side**, writing bytes onto the socket, and waiting for Redis to process it.
+5. **Reading the reply** from Redis and completing the application task.
 
-Không nên giả định chỉ một tham số timeout có thể kiểm soát chính xác tất cả các bước trên. Phạm vi tính thời gian của từng tham số phụ thuộc thư viện Java, phiên bản và cấu hình kết nối.
+Do not assume a single timeout parameter precisely controls all of these steps. The scope of each timeout parameter depends on the Java library, version, and connection configuration.
 
-| Loại giới hạn thời gian | Đơn vị thường gặp | Nơi cấu hình | Khi hết hạn |
+| Timeout type | Common units | Where configured | When it expires |
 | --- | --- | --- | --- |
-| **Pool acquisition timeout** | ms, s | Pool phía ứng dụng | Không mượn được kết nối trong thời hạn; chưa nhất thiết gửi lệnh Redis. |
-| **Connect timeout** | ms, s | TCP socket / Redis client | Nỗ lực thiết lập TCP tới địa chỉ đích vượt thời hạn. |
-| **TLS / handshake timeout** | ms, s | Client hoặc thư viện TLS | Không hoàn thành các bước thiết lập phiên đúng hạn. |
-| **Command timeout** | ms, s | Redis client | Client không nhận đủ kết quả lệnh theo deadline; trạng thái thực thi phía Redis có thể chưa rõ. |
-| **Read / socket timeout** | ms, s | Thư viện mạng, nếu có | Không đọc được dữ liệu theo chính sách socket; cần xem cách thư viện ánh xạ thành lỗi lệnh. |
-| **Redis server timeout** | s | Tham số **timeout** của Redis | Redis có thể đóng client thông thường đã nhàn rỗi quá lâu; không phải deadline cho một lệnh. |
-| **Thời gian chờ của lệnh blocking** | ms hoặc s tùy lệnh | Tham số của chính lệnh Redis | Redis ngừng chờ điều kiện và trả kết quả timeout của lệnh blocking. |
+| **Pool acquisition timeout** | ms, s | Application-side pool | Failed to borrow a connection within the deadline; Redis command may not have been sent yet. |
+| **Connect timeout** | ms, s | TCP socket / Redis client | TCP establishment attempt to the target address exceeded the deadline. |
+| **TLS / handshake timeout** | ms, s | Client or TLS library | Session setup steps failed to complete in time. |
+| **Command timeout** | ms, s | Redis client | Client did not receive a complete command result by the deadline; server-side execution status may be unknown. |
+| **Read / socket timeout** | ms, s | Network library, if present | Failed to read data per socket policy; check how the library maps this to command errors. |
+| **Redis server timeout** | s | Redis **timeout** parameter | Redis may close normal clients idle for too long; not a deadline for a single command. |
+| **Blocking command wait duration** | ms or s depending on command | Parameter of the Redis command itself | Redis stops waiting for the condition and returns a blocking command timeout result. |
 
-Cần phân biệt **deadline cho toàn bộ thao tác nghiệp vụ** với từng timeout kỹ thuật. Chẳng hạn HTTP request có deadline 800 ms, trong khi connect timeout là 2 giây và command timeout là 3 giây. Nếu không phối hợp các hạn mức, một yêu cầu ở tầng dưới có thể tiếp tục chạy sau khi HTTP request đã hết thời gian.
+Distinguish the **deadline for the overall business operation** from individual technical timeouts. For example, an HTTP request might have an 800 ms deadline, while connect timeout is 2 seconds and command timeout is 3 seconds. Without coordinating budgets, a lower-layer request can keep running after the HTTP request has already timed out.
 
-## 2. Connect timeout: giới hạn thời gian thiết lập kết nối
+## 2. Connect timeout: bounding connection establishment
 
-### 2.1. Điều gì được tính là kết nối thành công?
+### 2.1. What counts as a successful connection?
 
-Để gửi lệnh, client cần có một đường giao tiếp có thể sử dụng. Đối với Redis trên TCP, quá trình có thể gồm:
+To send commands, the client needs a usable communication channel. For Redis over TCP, this process can involve:
 
-- Phân giải DNS của hostname thành địa chỉ IP.
-- Thử thiết lập kết nối TCP tới Redis hoặc địa chỉ proxy/load balancer.
-- Thực hiện bắt tay TLS nếu Redis yêu cầu TLS.
-- Gửi các lệnh khởi tạo cần thiết như AUTH, HELLO, SELECT; trong Redis Cluster, client còn có thể cần thông tin topology.
+- Resolving DNS from hostname to IP address.
+- Attempting a TCP connection to Redis or a proxy/load balancer address.
+- Performing a TLS handshake if Redis requires TLS.
+- Sending required initialization commands such as AUTH, HELLO, and SELECT; in Redis Cluster, the client may also need topology metadata.
 
-**Connect timeout** thường giới hạn công đoạn **TCP connect**. Không mặc định xem nó là ngân sách thời gian chung cho DNS, TLS, xác thực, khám phá cluster và lệnh đầu tiên. Một số client có chính sách deadline riêng cho những bước này.
+**Connect timeout** normally bounds the **TCP connect** phase. Do not assume it acts as a combined time budget for DNS, TLS, authentication, cluster discovery, and the first command. Some clients have separate deadline policies for those steps.
 
-Ví dụ:
+Example:
 
-- TCP connect được phép chờ tối đa **2 giây**.
-- Sau khi TCP hoàn thành, client còn phải bắt tay TLS và xác thực.
-- Lệnh GET đầu tiên tiếp tục chịu **command timeout**.
+- TCP connect is allowed to wait up to **2 seconds**.
+- After TCP completes, the client still must perform the TLS handshake and authenticate.
+- The first GET command is then subject to **command timeout**.
 
-Vì thế, “connect timeout 2 giây” không có nghĩa toàn bộ quá trình từ lúc khởi tạo Redis client đến khi ứng dụng nhận được GET chắc chắn xong trong 2 giây.
+Therefore, a "2-second connect timeout" does not mean the entire path from creating a Redis client to receiving GET in the application is guaranteed to finish within 2 seconds.
 
-### 2.2. Các nguyên nhân connect timeout
+### 2.2. Causes of connect timeouts
 
-| Nguyên nhân | Biểu hiện | Cần kiểm tra |
+| Cause | Symptom | What to check |
 | --- | --- | --- |
-| Sai địa chỉ, cổng hoặc DNS | Không thể tới máy chủ, lỗi phân giải hostname | Host/port, bản ghi DNS, cấu hình service discovery. |
-| Mạng không thông hoặc firewall chặn | TCP connect treo rồi hết hạn, hoặc connection refused | Đường đi, security group, firewall, route, proxy. |
-| Redis hoặc proxy quá tải khi nhiều client kết nối cùng lúc | Tăng lỗi tạo kết nối trong giờ cao điểm | Số client, giới hạn **maxclients**, backlog, connection churn. |
-| Dịch vụ dùng TLS nhưng client cấu hình sai | TCP có thể kết nối, sau đó handshake thất bại | TLS endpoint, chứng chỉ, SNI, giao thức được bật. |
-| Redis Cluster đổi topology hoặc failover | Kết nối tới node cũ lỗi, topology cập nhật chậm | Cluster-aware client, seed node và cơ chế reconnect. |
+| Wrong host, port, or DNS | Cannot reach server; hostname resolution errors | Host/port, DNS records, service discovery configuration. |
+| Unreachable network or blocked by firewall | TCP connect hangs until timeout, or connection refused | Network path, security groups, firewalls, routes, proxies. |
+| Redis or proxy overloaded by concurrent connects | Spike in connection creation errors at peak load | Client count, **maxclients** limit, backlog, connection churn. |
+| Service uses TLS but client is misconfigured | TCP may connect, then handshake fails | TLS endpoint, certificates, SNI, enabled protocol versions. |
+| Redis Cluster topology change or failover | Connecting to old node fails; slow topology refresh | Cluster-aware client, seed nodes, and reconnect mechanism. |
 
-Trong lỗi **connection refused**, hệ điều hành có thể báo lỗi ngay thay vì đợi hết connect timeout; còn khi gói TCP bị drop im lặng, connect timeout có khả năng là giới hạn quyết định. Các lỗi như **NOAUTH** hoặc **WRONGPASS** là lỗi xác thực; tăng connect timeout thường không giải quyết được.
+With **connection refused**, the OS may error immediately rather than waiting out the full connect timeout; when TCP packets are silently dropped, connect timeout is likely the deciding limit. Errors like **NOAUTH** or **WRONGPASS** are authentication errors; increasing connect timeout will not solve them.
 
-### 2.3. Nguyên tắc thiết kế
+### 2.3. Design principles
 
-Đặt connect timeout **hữu hạn** và phù hợp với độ trễ giữa ứng dụng và Redis. Với Redis cùng vùng mạng, một mức cỡ vài giây có thể là điểm bắt đầu để thử nghiệm, nhưng không có giá trị cố định đúng cho mọi hệ thống. Kết hợp retry có **giới hạn số lần**, **exponential backoff** và **jitter** để tránh nhiều replica cùng tạo bão kết nối sau sự cố.
+Set a **finite** connect timeout tuned to the network latency between the application and Redis. For Redis in the same network region, a few seconds can be a starting point for testing, though no fixed number fits every system. Combine retries with a **max attempt cap**, **exponential backoff**, and **jitter** to prevent multiple replicas from causing a connection storm after an outage.
 
-Không nên khởi tạo và đóng một Redis client mới cho mỗi HTTP request. Phần lớn Java client như Lettuce quản lý kết nối lâu dài và tự reconnect. Phần cấu hình pool, nếu sử dụng, cần cân đối với số pod và giới hạn kết nối thực tế của Redis.
+Do not create and close a new Redis client on every HTTP request. Most Java clients like Lettuce manage long-lived connections and auto-reconnect. Pool sizing, if pooling is used, must be balanced against pod count and Redis's actual connection limit.
 
-## 3. Command timeout: thời gian ứng dụng chờ kết quả lệnh
+## 3. Command timeout: how long the application waits for a command result
 
-### 3.1. Timeout không đồng nghĩa lệnh bị rollback
+### 3.1. Timeout does not mean the command was rolled back
 
-**Command timeout** là thời hạn mà client áp dụng cho việc đợi kết quả. Trong thời gian đó có thể xảy ra các công đoạn:
+**Command timeout** is the deadline the client enforces while waiting for a result. During that window, several stages occur:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng gửi lệnh"] --> B["Hàng đợi client"]
-    B --> C["Gửi qua TCP"]
-    C --> D["Redis nhận và thực thi"]
-    D --> E["Gửi phản hồi"]
-    E --> F["Client nhận kết quả"]
-    T["Deadline lệnh hết hạn"] -.-> B
+    A["Application sends command"] --> B["Client queue"]
+    B --> C["Send over TCP"]
+    C --> D["Redis receives and executes"]
+    D --> E["Send reply"]
+    E --> F["Client receives result"]
+    T["Command deadline expires"] -.-> B
     T -.-> C
     T -.-> D
     T -.-> E
 ~~~
 
-Phạm vi đo timeout có thể bao gồm cả thời gian chờ lệnh trong hàng đợi, thời gian truyền mạng và thời gian nhận phản hồi. Chi tiết thời điểm bắt đầu đếm và cách xử lý lệnh đã timeout phụ thuộc client. Redis server thường không biết deadline của ứng dụng đối với các lệnh thông thường.
+Timeout measurement can include time spent waiting in the client queue, network transit time, and reply reception time. Exact details of when the timer starts and how timed-out commands are handled depend on the client. The Redis server generally does not know the application's deadline for regular commands.
 
-Giả sử ứng dụng gửi:
+Suppose an application sends:
 
 ~~~redis
 INCR stats:page-views
 ~~~
 
-Sau 3 giây, Java client báo **TimeoutException**. Có ít nhất ba khả năng:
+After 3 seconds, the Java client throws a **TimeoutException**. There are at least three possibilities:
 
-1. Lệnh chưa được gửi tới Redis, do đang xếp hàng ở client hoặc kết nối bị lỗi.
-2. Redis đã nhận và đang xử lý, hoặc đang chờ điều kiện của một lệnh blocking.
-3. Redis đã tăng bộ đếm thành công nhưng phản hồi đến muộn hoặc bị mất trên đường về.
+1. The command never reached Redis because it stayed queued on the client or the connection failed.
+2. Redis received it and is processing it, or is waiting on a blocking command condition.
+3. Redis incremented the counter successfully, yet the reply arrived late or was lost on the way back.
 
-Nếu tự động gửi lại **INCR** sau timeout mà lần đầu thực tế đã thành công, bộ đếm có thể tăng **hai lần**. Redis không tự tạo giao dịch phân tán giữa ứng dụng và mạng để khôi phục trạng thái “chắc chắn chưa chạy”.
+If you automatically resend **INCR** after a timeout when the first attempt actually succeeded, the counter may increment **twice**. Redis does not provide distributed transactions across application and network to restore an "assuredly unexecuted" state.
 
-### 3.2. Ví dụ về deadline
+### 3.2. Deadline timeline example
 
-| Mốc | Sự kiện |
+| Timestamp | Event |
 | --- | --- |
-| 0 ms | Ứng dụng gửi **INCR orders:processed**. |
-| 15 ms | Lệnh tới Redis và được thực thi; bộ đếm tăng một đơn vị. |
-| 25 ms | Redis đưa phản hồi vào kênh TCP. |
-| 3000 ms | Client vẫn chưa nhận được phản hồi hợp lệ; command timeout 3 giây hết hạn. |
-| Sau 3000 ms | Ứng dụng thấy lỗi timeout dù thay đổi dữ liệu có thể đã xảy ra. |
+| 0 ms | Application sends **INCR orders:processed**. |
+| 15 ms | Command reaches Redis and executes; counter increments by one. |
+| 25 ms | Redis places the reply onto the TCP stream. |
+| 3000 ms | Client still has not received a valid reply; the 3-second command timeout expires. |
+| After 3000 ms | Application sees a timeout error even though the data mutation may have occurred. |
 
-Đây là một tình huống minh họa, không khẳng định TCP luôn có thể mất phản hồi theo trình tự đó. Mục đích là nhấn mạnh việc **thiếu phản hồi không chứng minh thiếu tác dụng phụ**.
+This is an illustrative scenario, not a claim that TCP drops replies in that exact manner. The goal is to emphasize that **lack of a reply does not prove lack of side effects**.
 
-### 3.3. Lý do một lệnh GET cũng có thể timeout
+### 3.3. Why a GET command can still time out
 
-GET thường có thời gian thực thi phía Redis ngắn, nhưng vẫn có thể mất nhiều thời gian từ góc nhìn ứng dụng khi:
+GET normally has a very short execution time on Redis, yet can still take a long time from the application's perspective when:
 
-- Ứng dụng xếp nhiều lệnh vào cùng kết nối đang bận hoặc đang chờ lệnh trước.
-- Có nhiều lượt kết nối lại, thay đổi topology, hoặc phát sinh độ trễ mạng.
-- Redis gặp tải lớn, lệnh dài đang chiếm event loop hoặc máy chủ thiếu tài nguyên.
-- TLS/proxy, client event loop hoặc thread ứng dụng bị nghẽn.
-- Pool bão hòa khiến thời gian đợi kết nối chiếm hết ngân sách nghiệp vụ.
+- The application queues many commands behind a busy connection or a prior slow command.
+- Reconnect storms, topology changes, or network latency spikes occur.
+- Redis experiences heavy load, a slow command occupies the event loop, or the host lacks resources.
+- TLS/proxy layers, the client event loop, or application threads stall.
+- Pool saturation causes connection-wait time to eat the entire business budget.
 
-**SLOWLOG** chỉ ghi nhận các lệnh vượt ngưỡng thời gian thực thi trên server, và không phản ánh toàn bộ thời gian truyền mạng hay xếp hàng phía client. Không thấy lệnh trong SLOWLOG chưa đủ để kết luận Redis request end-to-end không chậm.
+**SLOWLOG** only records commands exceeding the server-side execution threshold and does not reflect total network transit or client-side queuing time. Not seeing a command in SLOWLOG is insufficient to conclude end-to-end Redis requests are fast.
 
-### 3.4. Cách chọn command timeout
+### 3.4. How to choose a command timeout
 
-Chọn theo **độ trễ đo được**, độ ưu tiên nghiệp vụ và kiểu lệnh:
+Choose based on **measured latency**, business priority, and command type:
 
-- GET/SET cache thường có deadline ngắn hơn một tác vụ nền dùng lệnh blocking.
-- Truy vấn có dữ liệu lớn, pipeline lớn hoặc quá trình failover cần chính sách phù hợp thay vì sao chép cùng một giá trị mọi nơi.
-- Đặt timeout ứng dụng trong mối quan hệ với deadline HTTP, số lần retry và giới hạn retry tổng.
-- Với tải tăng cao, đo latency trung vị, p95/p99 và tỷ lệ lỗi timeout trước khi tăng hạn mức; timeout quá dài có thể khiến request bị treo lâu và chiếm tài nguyên.
+- Cache GET/SET calls generally have shorter deadlines than background jobs running blocking commands.
+- Queries returning large payloads, large pipelines, or failover periods require tailored policies instead of copying a single value everywhere.
+- Align application timeouts with the HTTP deadline, retry count, and total retry budget.
+- Under rising load, measure median, p95/p99 latency, and timeout rates before raising limits; overly long timeouts leave requests hanging and tying up resources.
 
-Một command timeout lớn có thể làm lỗi bị phát hiện chậm, nhưng timeout quá nhỏ lại tạo ra nhiều kết quả chưa rõ và retry dư thừa. **Không dùng tăng timeout để thay cho việc điều tra bottleneck.**
+A large command timeout delays error detection, while an overly small timeout produces many ambiguous outcomes and redundant retries. **Never use increasing timeouts as a substitute for investigating the bottleneck.**
 
-## 4. Hủy yêu cầu: hủy ở tầng nào và tác dụng tới đâu?
+## 4. Request cancellation: at which layer and how far does it reach?
 
-Ứng dụng có thể chủ động ngừng chờ do người dùng đóng trang, HTTP request bị hủy, Java Future bị cancel hoặc deadline vượt quá giới hạn. Tuy nhiên **hủy công việc phía ứng dụng** và **hủy việc Redis đã nhận lệnh** là hai việc khác nhau.
+An application may actively stop waiting because a user closed a page, an HTTP request was cancelled, a Java Future was cancelled, or a deadline passed. However, **cancelling work on the application side** and **cancelling a command Redis already received** are two different things.
 
-### 4.1. Theo giai đoạn thực thi
+### 4.1. By execution stage
 
-| Lệnh đang ở đâu? | Điều ứng dụng có thể làm | Có đảm bảo Redis chưa thực thi? |
+| Where is the command? | What the application can do | Guaranteed Redis hasn't run it? |
 | --- | --- | --- |
-| Chưa đưa vào client hoặc chưa mượn được kết nối | Ngừng tạo tác vụ, hủy chờ pool | Có thể biết chưa gửi nếu ứng dụng kiểm soát chắc chắn giai đoạn này. |
-| Trong hàng đợi phía client, chưa gửi qua socket | Một số thư viện hỗ trợ loại lệnh khỏi hàng đợi hoặc hủy Future | **Phụ thuộc thư viện và thời điểm**; có race khi lệnh vừa được dispatch. |
-| Đã ghi lên socket | Hủy Future/callback, đóng kết nối nếu cần | **Không**. Lệnh có thể đã tới Redis. |
-| Redis đang thực thi lệnh thông thường | Không có lệnh RESP chung kiểu “CANCEL request-id” để hoàn tác mọi lệnh | **Không**. |
-| Redis đã thực thi và đang trả phản hồi | Client có thể ngừng nhận/hiển thị kết quả | **Không**. Tác dụng phụ đã xảy ra. |
+| Not yet submitted to client or waiting to borrow a connection | Stop creating the task; cancel pool wait | Can know it wasn't sent if the app strictly controls this stage. |
+| In client-side queue, not yet written to socket | Some libraries support removing commands from the queue or cancelling the Future | **Depends on library and timing**; race exists if the command was just dispatched. |
+| Already written to socket | Cancel Future/callback; close connection if needed | **No**. Command may have reached Redis. |
+| Redis is executing a normal command | No generic RESP "CANCEL request-id" command exists to undo arbitrary commands | **No**. |
+| Redis executed and is sending the reply | Client can stop reading/displaying the result | **No**. Side effects already occurred. |
 
-Đối với các lệnh Redis thông thường, không tồn tại cơ chế “lệnh nào cũng có thể được hủy và rollback chỉ bằng việc đóng socket”. Một lệnh ghi đã thực thi vẫn có thể còn trong dữ liệu, AOF hoặc được replication theo cơ chế tương ứng.
+For regular Redis commands, there is no mechanism where "any command can be cancelled and rolled back simply by closing the socket." A write command that executed can remain in memory, AOF, or replicated state accordingly.
 
-Ngoài ra, nhiều Redis client cho phép **pipelining**: gửi nhiều lệnh liên tiếp mà chưa đọc phản hồi. Với một kết nối TCP, các phản hồi tuân theo thứ tự yêu cầu phù hợp với giao thức. Nếu một lệnh bị timeout nhưng kết nối còn được dùng lại, thư viện phải giữ việc ghép yêu cầu và phản hồi chính xác. Vì vậy, **không tự đọc/đẩy bỏ byte từ socket RESP để “bỏ qua” một phản hồi chậm**; sử dụng API đã được client hỗ trợ.
+Additionally, many Redis clients allow **pipelining**: sending multiple commands back-to-back before reading replies. On a single TCP connection, replies follow the request order per the protocol. If one command times out while the connection remains reused, the library must preserve accurate request-to-reply matching. Therefore, **do not manually read/discard bytes off a RESP socket to "skip" a slow reply**; use the API provided by the client.
 
-### 4.2. Java Future và việc ngừng chờ
+### 4.2. Java Futures and stopping waiting
 
-Ví dụ dưới đây minh họa cơ chế chờ kết quả có thời hạn khi dùng **Lettuce**:
+The example below illustrates timed waiting with **Lettuce**:
 
 ~~~java
 import io.lettuce.core.RedisFuture;
@@ -196,114 +196,114 @@ public class RedisTimeoutExample {
         RedisFuture<Long> pending =
                 connection.async().incr("counter:page-views");
 
-        // Deadline của phía gọi: chờ tối đa 3 giây.
-        // Nó không chứng minh Redis dừng thực thi sau 3 giây.
+        // Caller-side deadline: wait at most 3 seconds.
+        // This does not prove Redis stopped executing after 3 seconds.
         return pending.get(3, TimeUnit.SECONDS);
     }
 }
 ~~~
 
-Nếu **get(3, TimeUnit.SECONDS)** ném **TimeoutException**, Java thread không còn chờ trong lời gọi đó, nhưng Future hoặc yêu cầu có thể vẫn đang xử lý. **Future.get với timeout không tự động cancel Future**. Ngay cả khi mã gọi **pending.cancel(...)**, không thể mặc định kết luận lệnh **INCR** đã được thu hồi khỏi Redis.
+If **get(3, TimeUnit.SECONDS)** throws **TimeoutException**, the Java thread stops blocking on that call, yet the Future or request may still be in progress. **Calling Future.get with a timeout does not automatically cancel the Future**. Even if code calls **pending.cancel(...)**, you cannot assume the **INCR** command was retracted from Redis.
 
-Trong ứng dụng thực, cần quản lý vòng đời client/connection và đặt chính sách xử lý riêng cho kết quả chưa rõ. Đừng thêm một lệnh **INCR** nữa chỉ vì lời gọi trước timeout.
+In real applications, manage client/connection lifecycles and define an explicit policy for uncertain outcomes. Do not fire another **INCR** merely because the prior call timed out.
 
-### 4.3. Đóng kết nối không phải rollback
+### 4.3. Closing a connection is not a rollback
 
-Khi ứng dụng đóng socket:
+When an application closes a socket:
 
-- Các lệnh **chưa tới server** có thể không được thực thi.
-- Các lệnh **đã được Redis thực thi** vẫn có tác dụng.
-- Một số lệnh **đang block chờ dữ liệu** có thể được Redis giải phóng khi phát hiện kết nối đã đóng.
-- Một thao tác script/function đã chạy có thể không lập tức dừng theo việc đóng kết nối từ client.
+- Commands **that have not reached the server** may not execute.
+- Commands **already executed by Redis** retain their effects.
+- Some commands **blocked waiting for data** may be released by Redis once it detects the connection closed.
+- A running script/function may not stop immediately just because the client closed its connection.
 
-Thời gian Redis phát hiện socket đứt còn phụ thuộc TCP và mạng trung gian. Đây là lý do cần phân biệt sự cố **mất kết nối**, **timeout lệnh**, **hủy Future** và **hủy tác vụ ở server**.
+How quickly Redis detects a broken socket depends on TCP and intermediate networks. That is why you must separate **connection loss**, **command timeout**, **Future cancellation**, and **server-side task cancellation**.
 
-## 5. Các lệnh blocking và cơ chế hủy có chủ đích
+## 5. Blocking commands and intentional unblocking mechanisms
 
-Redis có những lệnh chờ điều kiện thay vì trả phản hồi ngay, như **BLPOP**, **BRPOP**, **BZPOPMIN**, **XREAD BLOCK** và **XREADGROUP BLOCK**. Thời gian chờ của lệnh là một tham số riêng, không phải command timeout của Java client.
+Redis provides commands that wait for a condition instead of replying immediately, such as **BLPOP**, **BRPOP**, **BZPOPMIN**, **XREAD BLOCK**, and **XREADGROUP BLOCK**. The command's wait timeout is its own argument, distinct from the Java client's command timeout.
 
-### 5.1. Tạo thứ tự timeout hợp lý
+### 5.1. Choosing sensible timeout ordering
 
-Ví dụ một worker đợi phần tử trong List tối đa 5 giây:
+Suppose a worker waits for a List element for up to 5 seconds:
 
 ~~~redis
 BLPOP queue:demo 5
 ~~~
 
-Nếu Java client đặt command timeout **2 giây**, ứng dụng có thể báo timeout trước khi **BLPOP** hết thời gian chờ phía Redis. Trong lúc client đã ngừng chờ, kết nối/server có thể vẫn mang trạng thái chờ tùy cơ chế thư viện và thời điểm đóng kết nối. Với **BLPOP**, phần tử đã lấy ra sẽ bị xóa khỏi List; retry mù có thể làm ứng dụng mất kiểm soát phần tử đã lấy hoặc đợi một phần tử khác.
+If the Java client sets a **2-second** command timeout, the application can throw a timeout before **BLPOP** finishes waiting on Redis. While the client stops waiting, the connection/server may still hold the waiting state depending on library behavior and connection closure timing. With **BLPOP**, a popped element is removed from the List; blind retries can cause the application to lose track of popped items or grab a different item.
 
-Một nguyên tắc hữu ích là: **command timeout của lời gọi blocking nên lớn hơn thời gian BLOCK của Redis cộng phần dự phòng cho mạng và xử lý phản hồi**, trừ khi ứng dụng cố ý thiết kế cơ chế hủy độc lập. Đối với lệnh có BLOCK bằng 0 (đợi vô hạn), nên có một chiến lược riêng cho dừng worker, reconnect và khôi phục trạng thái.
+A helpful rule of thumb is: **a blocking call's command timeout should exceed the Redis BLOCK duration plus headroom for network and reply handling**, unless the application deliberately implements an independent cancellation mechanism. For commands with BLOCK set to 0 (wait indefinitely), design a dedicated strategy for worker shutdown, reconnection, and state recovery.
 
-Ví dụ chờ Stream tối đa 5.000 mili giây:
+Example waiting on a Stream for up to 5,000 milliseconds:
 
 ~~~redis
 XREAD COUNT 10 BLOCK 5000 STREAMS events:orders $
 ~~~
 
-Tham số **BLOCK** của XREAD là **mili giây**, còn tham số thời gian chờ của **BLPOP** là **giây** (cú pháp còn phụ thuộc phiên bản Redis). Không đổi đơn vị tùy tiện giữa các lệnh.
+The **BLOCK** parameter of XREAD is in **milliseconds**, whereas **BLPOP**'s timeout argument is in **seconds** (exact syntax also depends on Redis version). Do not confuse units across commands.
 
 ### 5.2. CLIENT UNBLOCK
 
-Redis có lệnh quản trị **CLIENT UNBLOCK** dành cho **client đang block bởi lệnh blocking**. Quy trình minh họa trên môi trường thử nghiệm:
+Redis provides the administrative command **CLIENT UNBLOCK** for **a client currently blocked on a blocking command**. Illustrative workflow in a test environment:
 
-Kết nối A:
+Connection A:
 
 ~~~redis
 CLIENT ID
 ~~~
 
-Giả sử kết quả là **123**. Tiếp theo trên chính kết nối A:
+Suppose the result is **123**. Next, on the same Connection A:
 
 ~~~redis
 BLPOP queue:demo 0
 ~~~
 
-Từ kết nối quản trị B, có đủ quyền ACL:
+From administrative Connection B, with sufficient ACL permissions:
 
 ~~~redis
 CLIENT UNBLOCK 123 ERROR
 ~~~
 
-Redis sẽ chủ động bỏ trạng thái block của client 123 và trả lỗi theo chế độ **ERROR**. Có thể dùng **TIMEOUT** để tạo phản hồi tương tự trường hợp lệnh blocking hết thời gian chờ. Phản hồi của **CLIENT UNBLOCK** cho biết số client đã được unblocking, không phải trạng thái rollback của bất kỳ lệnh ghi nào.
+Redis actively releases client 123's blocked state and returns an error per **ERROR** mode. You can use **TIMEOUT** to produce a reply equivalent to the blocking command timing out. The reply from **CLIENT UNBLOCK** indicates how many clients were unblocked, not a rollback status of any write command.
 
-**CLIENT UNBLOCK chỉ áp dụng cho client đang bị block**, không phải cơ chế hủy chung cho GET, SET, INCR, Lua script hoặc mọi request bất kỳ. Đừng sử dụng một client ID cũ mà không kiểm tra vì kết nối có thể đã thay đổi.
+**CLIENT UNBLOCK only applies to blocked clients**, not as a general cancellation mechanism for GET, SET, INCR, Lua scripts, or arbitrary requests. Do not reuse a stale client ID without checking because the connection may have changed.
 
-### 5.3. Các cơ chế đặc biệt khác
+### 5.3. Other special mechanisms
 
-- **CLIENT KILL** đóng kết nối client được chỉ định. Nó có thể giải phóng các kết nối bị treo, nhưng **không đảo ngược lệnh đã thực thi**. Cần quyền quản trị tương ứng và thận trọng khi lựa chọn client ID.
-- **SCRIPT KILL** có thể chấm dứt một Lua script đang chạy **khi script chưa thực hiện thao tác ghi**; nếu đã ghi, Redis không cho dừng theo cơ chế thông thường vì cần giữ tính nguyên tử. Các phiên bản có Redis Functions cũng có cơ chế **FUNCTION KILL** với điều kiện tương tự. Đây là công cụ xử lý tình huống đặc biệt, không phải API hủy giao dịch ứng dụng.
-- **UNSUBSCRIBE** hoặc **PUNSUBSCRIBE** dừng đăng ký kênh Pub/Sub; đây là quản lý subscription, không hoàn tác thông điệp đã gửi.
+- **CLIENT KILL** closes the specified client connection. It can free hung connections, yet **it does not undo executed commands**. It requires appropriate administrative privileges and care when picking client IDs.
+- **SCRIPT KILL** can terminate a running Lua script **only when the script has not performed any writes**; once it has written, Redis refuses normal termination to preserve atomicity. Versions with Redis Functions also offer **FUNCTION KILL** under similar rules. These are emergency operational tools, not application transaction-abort APIs.
+- **UNSUBSCRIBE** or **PUNSUBSCRIBE** stops Pub/Sub channel subscriptions; this manages subscriptions and does not retract already-sent messages.
 
-Đối với các quy trình xử lý công việc có yêu cầu khôi phục, **Redis Streams consumer groups** có cơ chế **XACK** và pending entries để theo dõi việc xác nhận xử lý. Cơ chế này thường phù hợp hơn việc dựa hoàn toàn vào **BLPOP** và giả định timeout đồng nghĩa công việc chưa được nhận.
+For work queues requiring reliable recovery, **Redis Streams consumer groups** provide **XACK** and pending entries to track completion acknowledgments. This mechanism is generally far better suited than relying solely on **BLPOP** and assuming a timeout means work was never received.
 
-## 6. Timeout trên Redis server và timeout ở tầng mạng
+## 6. Redis server timeouts vs. network-layer timeouts
 
-Một số tham số dễ bị đặt nhầm khi thiết kế deadline:
+Several parameters are easily misconfigured when designing deadlines:
 
 ~~~conf
-# Redis server: 0 nghĩa là không tự đóng client thông thường do idle.
+# Redis server: 0 means normal idle clients are not automatically closed.
 timeout 0
 
-# TCP keepalive dùng để thăm dò đường kết nối ở tầng TCP.
+# TCP keepalive probes the connection path at the TCP layer.
 tcp-keepalive 300
 
-# Số client kết nối đồng thời tối đa (ví dụ).
+# Maximum concurrent client connections (example).
 maxclients 10000
 ~~~
 
-| Tham số | Điều nó kiểm soát | Điều nó không đảm bảo |
+| Parameter | What it controls | What it does not guarantee |
 | --- | --- | --- |
-| **timeout** trong redis.conf | Chính sách đóng kết nối client thông thường không tương tác trong một khoảng thời gian | Không phải deadline cho GET/SET/INCR đang chạy; không phải connect timeout của Java. |
-| **tcp-keepalive** | Các thăm dò TCP do hệ điều hành triển khai; hỗ trợ phát hiện peer không còn hoạt động | Không bảo đảm một lệnh Redis hoàn thành đúng hạn; không phải lệnh PING tầng Redis. |
-| **maxclients** | Số lượng client Redis được nhận đồng thời, phụ thuộc giới hạn OS | Không phải ngưỡng số lệnh/giây hay thời gian chờ khi pool ứng dụng bị đầy. |
+| **timeout** in redis.conf | Policy for closing normal client connections idle beyond a set duration | Not a deadline for a running GET/SET/INCR; not Java's connect timeout. |
+| **tcp-keepalive** | OS-implemented TCP probes; helps detect unresponsive peers | Does not guarantee a Redis command finishes in time; not a Redis-layer PING command. |
+| **maxclients** | Maximum concurrent client connections Redis accepts, bounded by OS limits | Not a commands/second cap or wait limit when an application pool is full. |
 
-Với connection pool, Redis có thể giữ socket lâu trong trạng thái idle. Nếu **timeout** trên Redis server là số dương, Redis có thể đóng kết nối đó trước lần sử dụng tiếp theo. Nếu NAT, firewall hay load balancer có **idle timeout** ngắn hơn, chúng có thể làm kết nối không sử dụng được ngay cả khi Redis có **timeout 0**.
+With a connection pool, Redis may hold sockets idle for long periods. If server **timeout** is positive, Redis may close that connection before its next use. If a NAT, firewall, or load balancer enforces a shorter **idle timeout**, it can break the connection even when Redis has **timeout 0**.
 
-TCP keepalive chỉ giúp quản lý trạng thái kết nối mạng; gói keepalive **không tương đương lệnh Redis và không làm mới TTL của key**. Timeout của pool, keepalive và reconnect phía Java phải được thiết kế tương thích với đường truyền thực tế.
+TCP keepalive only helps manage network connection state; keepalive packets **are not equivalent to Redis commands and do not extend key TTLs**. Pool timeouts, keepalive, and Java reconnect behavior must be tuned to match your real network path.
 
-## 7. Cấu hình phía Java với Spring Boot và Lettuce
+## 7. Java configuration with Spring Boot and Lettuce
 
-Đối với ứng dụng dùng **Spring Boot 3.x**, **Spring Data Redis** và client **Lettuce**, có thể tham khảo cấu hình sau:
+For applications using **Spring Boot 3.x**, **Spring Data Redis**, and the **Lettuce** client, refer to the following configuration:
 
 ~~~yaml
 spring:
@@ -312,10 +312,10 @@ spring:
       host: redis.internal.example
       port: 6379
 
-      # Thời gian chờ thiết lập TCP trong phạm vi hỗ trợ của client.
+      # TCP establishment wait timeout within client-supported scope.
       connect-timeout: 2s
 
-      # Thời gian chờ thực thi / nhận kết quả lệnh Redis phía ứng dụng.
+      # Application-side timeout waiting for Redis command execution/reply.
       timeout: 3s
 
       lettuce:
@@ -326,58 +326,58 @@ spring:
           max-wait: 1s
 ~~~
 
-Đây là ví dụ **phía ứng dụng**, không thay thế cấu hình Redis server. Cấu hình pool có hiệu lực khi dự án sử dụng cơ chế pool của Lettuce với dependency phù hợp, thường có **commons-pool2**. Lettuce cũng hỗ trợ chia sẻ kết nối an toàn cho nhiều tác vụ thông thường; không nhất thiết phải tạo nhiều pool nếu chưa có nhu cầu.
+This is an **application-side** example and does not replace Redis server configuration. Pool settings take effect when the project uses Lettuce pooling with the appropriate dependency, typically **commons-pool2**. Lettuce also supports safely sharing a single connection across many normal tasks; you do not necessarily need pooling unless warranted.
 
-Một bảng đối chiếu nhanh:
+Quick reference table:
 
-| Thuộc tính minh họa | Ý nghĩa |
+| Illustrative property | Meaning |
 | --- | --- |
-| **spring.data.redis.connect-timeout: 2s** | Ngân sách thiết lập kết nối của client. |
-| **spring.data.redis.timeout: 3s** | Timeout cho thao tác lệnh Redis theo cấu hình Spring Data/Lettuce tương ứng. |
-| **spring.data.redis.lettuce.pool.max-wait: 1s** | Thời gian tối đa đợi mượn kết nối khi pool được dùng và đã hết suất. |
-| **spring.data.redis.lettuce.pool.max-active: 12** | Số kết nối tối đa hoạt động trong pool cấu hình. |
+| **spring.data.redis.connect-timeout: 2s** | Client connection establishment time budget. |
+| **spring.data.redis.timeout: 3s** | Timeout for Redis command operations per Spring Data/Lettuce configuration. |
+| **spring.data.redis.lettuce.pool.max-wait: 1s** | Maximum wait time to borrow a connection when pooling is enabled and exhausted. |
+| **spring.data.redis.lettuce.pool.max-active: 12** | Maximum active connections in the configured pool. |
 
-Các tên thuộc tính trên tương ứng dòng Spring Boot 3.x; trong Spring Boot 2.x có thể dùng tiền tố **spring.redis**. Phải kiểm tra cấu hình thực tế của phiên bản ứng dụng trước khi sao chép.
+The property names above correspond to Spring Boot 3.x; Spring Boot 2.x may use the **spring.redis** prefix. Verify your actual framework version's properties before copying.
 
-### 7.1. Kịch bản timeout phía Java
+### 7.1. Java timeout scenario
 
-Giả sử một API HTTP có deadline 1.500 ms, nhưng Redis command timeout được đặt 3 giây. API có thể trả 504 sau 1.500 ms trong khi Redis client chưa báo command timeout. Điều đó có thể đúng nếu ứng dụng chủ ý để tác vụ nền tiếp tục, nhưng rất nguy hiểm với thao tác ghi nếu HTTP layer tự động retry và không gắn mã yêu cầu.
+Suppose an HTTP API has a 1,500 ms deadline, yet the Redis command timeout is set to 3 seconds. The API can return 504 after 1,500 ms before the Redis client even reports a command timeout. That might be acceptable if background work is intentionally allowed to finish, yet it is very dangerous for writes if the HTTP layer retries automatically without a request identifier.
 
-Để tránh sự mơ hồ:
+To eliminate ambiguity:
 
-1. Xác định **deadline của request nghiệp vụ** ở tầng HTTP / worker.
-2. Dành ngân sách cho pool wait, connect, lệnh Redis và xử lý phía ứng dụng.
-3. Giới hạn số lần thử lại theo deadline tổng, thay vì để mỗi lần retry có trọn command timeout.
-4. Với thao tác ghi có tác dụng phụ, định nghĩa kết quả **unknown outcome** khi timeout và cơ chế đối soát/deduplicate phù hợp.
+1. Define the **business request deadline** at the HTTP / worker layer.
+2. Allocate budget across pool wait, connect, Redis command, and application processing.
+3. Cap retries within the total deadline rather than letting every retry take a full command timeout.
+4. For side-effecting writes, define an **unknown outcome** result on timeout along with reconciliation/deduplication logic.
 
-### 7.2. Lưu ý với async, reactive và reconnect
+### 7.2. Notes on async, reactive, and reconnect
 
-Khi Java client sử dụng CompletableFuture, Reactor hoặc các API bất đồng bộ, hủy subscriber hay cancel Future có thể chỉ ngừng chuyển kết quả lên tầng ứng dụng. Hành vi cụ thể đối với hàng đợi client, lệnh chưa gửi, kết nối đang reconnect và lệnh đã gửi phụ thuộc phiên bản thư viện.
+When a Java client uses CompletableFuture, Reactor, or async APIs, cancelling a subscriber or cancelling a Future may only stop forwarding results to the application layer. Exact behavior for client queues, unsent commands, reconnecting sockets, and already-sent commands depends on library version.
 
-Nếu client tự reconnect rồi phát lại lệnh, cần biết chính sách **auto-replay** và các trường hợp thư viện không chắc lệnh cũ đã được Redis thực thi hay chưa. Không coi reconnect tự động là cơ chế đạt exactly-once cho lệnh ghi.
+If the client auto-reconnects and replays commands, check its **auto-replay** policy and cases where the library cannot tell whether the old command executed on Redis. Never treat automatic reconnect as a mechanism for exactly-once writes.
 
-Với **Redis Cluster**, lệnh có thể cần theo redirect **MOVED** hoặc **ASK**, phát hiện node mới và thử lại theo logic client. Tổng deadline cần tính cả hành trình này, nhất là khi failover hoặc resharding.
+With **Redis Cluster**, a command may need to follow **MOVED** or **ASK** redirects, discover new nodes, and retry per client logic. Your overall deadline must budget for this traversal, especially during failovers or resharding.
 
-## 8. Retry sau timeout: phân loại theo tác dụng phụ
+## 8. Retrying after a timeout: classify by side effects
 
-Khi nhận **timeout**, hãy phân loại lệnh trước khi quyết định thử lại.
+When encountering a **timeout**, classify the command before deciding to retry.
 
-| Thao tác | Nếu gửi lại sau timeout | Hướng xử lý |
+| Operation | If resent after timeout | Handling guidance |
 | --- | --- | --- |
-| **GET**, **EXISTS** | Thường không tạo tác dụng phụ ghi dữ liệu; kết quả lần sau có thể khác nếu dữ liệu thay đổi | Có thể retry có giới hạn, tùy deadline và mức nhất quán cần thiết. |
-| **SET key value** cùng một giá trị | Giá trị cuối có thể như nhau; nhưng TTL, thứ tự cập nhật hoặc điều kiện NX/XX có thể làm khác ngữ nghĩa | Chỉ coi retry là an toàn khi định nghĩa nghiệp vụ thật sự idempotent. |
-| **INCR**, **DECR**, **LPUSH**, **XADD** | Có nguy cơ tăng thêm, thêm phần tử hoặc ghi trùng sự kiện | Tránh retry mù; gắn mã yêu cầu và dùng logic deduplicate khi cần. |
-| **LPOP**, **BLPOP** | Có thể tiêu thụ phần tử ở lần đầu dù client chưa nhận phản hồi | Cân nhắc mô hình xử lý có xác nhận/khôi phục như Streams consumer group. |
-| **MULTI/EXEC**, Lua script, Redis Function | Nếu đã thực thi thành công, gửi lại có thể lặp tác dụng phụ của cả nhóm | Thiết kế mã yêu cầu, tính nguyên tử và cơ chế kiểm tra kết quả. |
+| **GET**, **EXISTS** | Usually causes no write side effects; subsequent result may differ if data changed | Bounded retries are generally acceptable, subject to deadline and consistency needs. |
+| **SET key value** with the same value | Final value may match; yet TTL, update ordering, or NX/XX conditions can alter semantics | Treat retry as safe only when business semantics are genuinely idempotent. |
+| **INCR**, **DECR**, **LPUSH**, **XADD** | Risks double incrementing, extra list items, or duplicate stream events | Avoid blind retries; attach a request ID and use deduplication logic when needed. |
+| **LPOP**, **BLPOP** | May have consumed an element on the first attempt even though the client missed the reply | Consider ack/recovery models like Streams consumer groups. |
+| **MULTI/EXEC**, Lua script, Redis Function | If already executed, resending can repeat the entire group's side effects | Design request IDs, atomicity, and outcome inspection mechanisms. |
 
-### 8.1. Ví dụ thiết kế thao tác ghi có thể gửi lại
+### 8.1. Example: designing a retryable write operation
 
-Một bài toán cần tăng bộ đếm **một lần cho mỗi request ID**. Có thể giữ dấu đã xử lý kèm kết quả bằng một script nguyên tử trên Redis:
+Suppose a use case needs to increment a counter **once per request ID**. You can track processed markers alongside results using an atomic Redis script:
 
 ~~~lua
--- KEYS[1]: dedup marker của request
+-- KEYS[1]: request dedup marker
 -- KEYS[2]: counter
--- ARGV[1]: TTL của marker theo giây, ví dụ 86400
+-- ARGV[1]: marker TTL in seconds, e.g., 86400
 
 local previous = redis.call('GET', KEYS[1])
 if previous then
@@ -389,93 +389,93 @@ redis.call('SET', KEYS[1], updated, 'EX', tonumber(ARGV[1]))
 return updated
 ~~~
 
-Gọi script với hai key, ví dụ:
+Call the script with two keys, for example:
 
 - **dedup:{orders}:req-abc123**
 - **counter:{orders}**
 
-Hai key dùng cùng hash tag **{orders}** để tương thích yêu cầu cùng hash slot khi thực thi script trên Redis Cluster. Nếu response của lần gọi đầu bị mất, một lần gọi lại **với cùng request ID**, trong khi marker còn tồn tại, sẽ trả về kết quả đã ghi thay vì tăng bộ đếm lần nữa.
+Both keys share the **{orders}** hash tag so they satisfy the same-slot requirement when running scripts on Redis Cluster. If the first call's reply is lost, a retry **with the same request ID** while the marker still exists returns the previously recorded result instead of incrementing again.
 
-**Giới hạn của ví dụ:** marker có TTL nên chỉ bảo vệ trong cửa sổ thời gian đó; có thể bị eviction nếu chính sách bộ nhớ cho phép; failover và độ bền dữ liệu cũng ảnh hưởng đến việc đảm bảo kết quả. Script không thay thế thiết kế giao dịch bền vững nếu nghiệp vụ cần bảo đảm cao. Cần kiểm tra hành vi chạy script trên phiên bản Redis đang triển khai và lựa chọn thời gian giữ marker dựa trên yêu cầu nghiệp vụ.
+**Limitations of this example:** the marker has a TTL so it only protects within that time window; it can be evicted if memory policy permits; failover and persistence settings also affect durability guarantees. The script does not replace durable transactional storage when strong business guarantees are required. Test script execution behavior on your target Redis version and choose marker retention based on business requirements.
 
-### 8.2. Retry nên được kiểm soát như thế nào?
+### 8.2. How should retries be controlled?
 
-- Đặt **số lần thử tối đa** và **deadline tổng**.
-- Sử dụng backoff và jitter khi nhiều instance cùng khôi phục.
-- Phân biệt lỗi có thể thử lại (mạng gián đoạn, failover tạm thời) với lỗi không giúp ích khi retry (sai mật khẩu, lệnh sai cú pháp, ACL từ chối).
-- Dùng idempotency key hoặc trạng thái xử lý nghiệp vụ khi lệnh có tác dụng phụ.
-- Ghi lại request ID, key liên quan và loại kết quả **success / failed / unknown**, tránh log giá trị nhạy cảm.
+- Enforce a **maximum attempt count** and **total deadline**.
+- Use backoff with jitter when multiple instances recover simultaneously.
+- Distinguish retryable errors (transient network drops, brief failovers) from non-retryable errors (wrong password, syntax error, ACL denial).
+- Use idempotency keys or business-state checks when commands have side effects.
+- Log the request ID, affected key, and outcome category **success / failed / unknown**, avoiding logging sensitive values.
 
-## 9. Theo dõi và phân tích sự cố
+## 9. Monitoring and incident analysis
 
-Các lệnh sau có thể dùng trong môi trường cho phép kiểm tra:
+The following commands can be used in environments permitting inspection:
 
 ~~~bash
-# Kết nối, xác thực và gửi PING thông qua redis-cli.
+# Connect, authenticate, and send PING via redis-cli.
 redis-cli -h 127.0.0.1 -p 6379 PING
 
-# Xem cấu hình server có thể ảnh hưởng vòng đời kết nối.
+# Inspect server settings affecting connection lifecycles.
 redis-cli CONFIG GET timeout
 redis-cli CONFIG GET tcp-keepalive
 redis-cli CONFIG GET maxclients
 
-# Quan sát client và thống kê kết nối.
+# Observe clients and connection statistics.
 redis-cli INFO clients
 redis-cli INFO stats
 redis-cli CLIENT LIST
 
-# Phân tích độ trễ phía Redis.
+# Analyze Redis-side latency.
 redis-cli SLOWLOG GET 10
 redis-cli LATENCY LATEST
 redis-cli INFO commandstats
 ~~~
 
-Lệnh **CONFIG GET** hoặc **CLIENT LIST** có thể cần quyền ACL phù hợp; môi trường managed Redis có thể giới hạn các lệnh quản trị. Nếu dùng TLS hoặc authentication, cấu hình redis-cli tương ứng và tránh để mật khẩu hiện trực tiếp trong lịch sử shell.
+Commands like **CONFIG GET** or **CLIENT LIST** may require appropriate ACL permissions; managed Redis services may restrict administrative commands. If using TLS or authentication, configure `redis-cli` accordingly and avoid exposing passwords directly in shell history.
 
-| Dấu hiệu | Khả năng cần kiểm tra | Bước tiếp theo |
+| Symptom | Possibilities to check | Next steps |
 | --- | --- | --- |
-| Connect timeout khi mới khởi động | DNS, TCP route, firewall, proxy, Redis không tiếp nhận kết nối | Kiểm tra khả năng kết nối tại đúng địa chỉ và cổng, số lần kết nối bị từ chối. |
-| Không tạo được kết nối khi scale nhiều pod | Pool mở quá nhiều kết nối, **maxclients**, file descriptor hoặc backlog | Đo **connected_clients**, **rejected_connections** và tổng pool trên từng node. |
-| Command timeout chỉ xảy ra khi tải tăng | Queue client, event loop, mạng, lệnh server chậm, pipeline lớn | Đo end-to-end p95/p99, SLOWLOG, tài nguyên máy chủ và hàng đợi client. |
-| Request timeout nhưng **INCR** vẫn làm tăng bộ đếm | Client hết deadline sau khi lệnh đã tới Redis | Xem kết quả là **unknown**, thiết kế request ID và cơ chế đối soát. |
-| Lệnh blocking trả timeout phía client trước khi Redis hết thời gian BLOCK | Command timeout đặt ngắn hơn thời gian server được phép block | Điều chỉnh ngân sách timeout hoặc chọn chiến lược hủy block có chủ đích. |
-| Lỗi chỉ xuất hiện sau thời gian không sử dụng | Redis idle timeout, NAT/proxy idle timeout, socket pool cũ | Kiểm tra **timeout**, TCP keepalive, pool validation và reconnect. |
-| Thời gian chờ tăng khi Redis Cluster failover | Redirect, mất node, cập nhật topology và reconnect | Theo dõi topology, số retry, deadline tổng và kết quả thao tác ghi chưa rõ. |
+| Connect timeout on startup | DNS, TCP route, firewall, proxy, Redis not accepting connections | Test reachability at exact host and port, and check rejected connection counts. |
+| Cannot open connections when scaling pods | Pool opening too many connections, **maxclients**, file descriptors, or backlog | Check **connected_clients**, **rejected_connections**, and total pool capacity per node. |
+| Command timeout only under rising load | Client queue, event loop, network, slow server commands, oversized pipelines | Measure end-to-end p95/p99, SLOWLOG, host resources, and client queues. |
+| Request times out yet **INCR** still advances counter | Client deadline expired after command reached Redis | Treat outcome as **unknown**; design request IDs and reconciliation. |
+| Blocking command times out on client before Redis BLOCK expires | Command timeout set shorter than server BLOCK duration | Adjust timeout budgets or adopt an intentional unblocking strategy. |
+| Errors appear only after idle periods | Redis idle timeout, NAT/proxy idle timeout, stale pool sockets | Check **timeout**, TCP keepalive, pool validation, and reconnect behavior. |
+| Latency spikes during Redis Cluster failover | Redirects, node loss, topology refresh, and reconnect | Monitor topology, retry counts, total deadlines, and ambiguous write outcomes. |
 
-### 9.1. Metric nên đưa lên dashboard
+### 9.1. Metrics to put on dashboards
 
-Ở **ứng dụng**: số lần connect timeout, command timeout, pool wait timeout, thời gian thực hiện lệnh end-to-end, số lần retry/reconnect, queue depth (nếu thư viện cung cấp), số lệnh đang chờ và trạng thái circuit breaker nếu hệ thống dùng.
+On the **application**: connect timeouts, command timeouts, pool wait timeouts, end-to-end command duration, retry/reconnect rates, queue depth (if exposed by the library), pending commands, and circuit breaker state if used.
 
-Ở **Redis**: **connected_clients** từ INFO clients, **rejected_connections** từ INFO stats, số kết nối đến, thời gian thực thi lệnh từ SLOWLOG, thông tin độ trễ từ LATENCY và tải máy chủ.
+On **Redis**: **connected_clients** from INFO clients, **rejected_connections** from INFO stats, incoming connections, command execution times from SLOWLOG, latency info from LATENCY, and host load.
 
-Đo **mức tăng** của các bộ đếm tích lũy theo cửa sổ thời gian, không chỉ nhìn giá trị tuyệt đối. Ghép các metric với thời điểm deploy, auto-scaling, thay đổi routing và failover sẽ giúp nhận diện nguyên nhân tốt hơn.
+Measure **rates of increase** on cumulative counters over time windows, not just absolute totals. Correlating metrics with deploys, auto-scaling, routing changes, and failovers makes root-cause identification far clearer.
 
-### 9.2. Log để điều tra nhưng không làm lộ dữ liệu
+### 9.2. Logging for investigation without leaking data
 
-Nên log **operation**, **request ID/correlation ID**, node đích, thời điểm bắt đầu, deadline còn lại, thời gian đã chờ, kết quả (success/error/unknown) và số lần retry. Tránh log mật khẩu Redis, token phiên, khóa chứa định danh nhạy cảm hoặc toàn bộ payload người dùng.
+Log the **operation**, **request ID/correlation ID**, target node, start timestamp, remaining deadline, elapsed wait time, outcome (success/error/unknown), and retry count. Avoid logging Redis passwords, session tokens, keys containing sensitive identifiers, or full user payloads.
 
-## 10. Bài thực hành trên Redis local hoặc staging
+## 10. Hands-on lab on local or staging Redis
 
-Thực hành trên một Redis dành riêng cho phát triển để không ảnh hưởng công việc khác.
+Run this lab on a dedicated development Redis so it does not affect other work.
 
-**Bước 1 — Tách thời gian chờ.** Tạo một ứng dụng Java hoặc cấu hình Spring Boot với **connect-timeout: 2s** và **timeout: 3s**. Truy vấn PING/GET trong điều kiện mạng bình thường. Thử dùng sai cổng đến một dịch vụ không lắng nghe để quan sát lỗi kết nối; không kết luận mọi lỗi sai cổng đều đợi đủ 2 giây.
+**Step 1 — Separate timeouts.** Create a Java app or Spring Boot configuration with **connect-timeout: 2s** and **timeout: 3s**. Run PING/GET under normal network conditions. Test pointing to an unused port where nothing listens to observe connection errors; do not assume every wrong-port failure waits the full 2 seconds.
 
-**Bước 2 — Quan sát lệnh blocking.** Tạo một kết nối cho lệnh **BLPOP queue:demo 5**. Nếu client đặt command timeout 2 giây, kiểm tra sự khác nhau giữa thời hạn phía client và 5 giây chờ ở Redis. Dùng khóa bài thực hành riêng để không tiêu thụ dữ liệu của ứng dụng khác.
+**Step 2 — Observe blocking commands.** Open a connection running **BLPOP queue:demo 5**. If the client configures a 2-second command timeout, inspect the difference between the client-side deadline and Redis's 5-second wait. Use a dedicated practice key so you do not consume data from other apps.
 
-**Bước 3 — Thử CLIENT UNBLOCK.** Trên kết nối A gọi **CLIENT ID**, sau đó thực hiện **BLPOP queue:demo 0**. Từ kết nối B gửi **CLIENT UNBLOCK <id> ERROR** (thay **<id>** bằng ID thực tế). Kiểm tra kết quả trả về của cả hai kết nối. Trong thử nghiệm thực tế, nhập số ID, không nhập dấu ngoặc nhọn.
+**Step 3 — Try CLIENT UNBLOCK.** On Connection A call **CLIENT ID**, then run **BLPOP queue:demo 0**. From Connection B send **CLIENT UNBLOCK <id> ERROR** (replacing **<id>** with the actual ID). Inspect the returned output on both connections. In the live test, enter the numeric ID without angle brackets.
 
-**Bước 4 — Quan sát Redis idle timeout.** Kiểm tra **CONFIG GET timeout**; nếu được phép, thử thay đổi giá trị trên môi trường riêng và để một client bình thường idle. Phân biệt Redis đóng kết nối với command timeout trên Java. Sau đó khôi phục giá trị cấu hình ban đầu.
+**Step 4 — Observe Redis idle timeout.** Run **CONFIG GET timeout**; if permitted, adjust it in a private test environment and leave a normal client idle. Distinguish Redis closing the connection from a Java command timeout. Restore the original configuration value afterward.
 
-**Bước 5 — Phân tích kết quả chưa rõ.** Giả định lệnh **INCR counter:demo** đã gửi nhưng client hết command timeout. Viết ra hai kịch bản “chưa chạy” và “đã chạy nhưng mất phản hồi”, rồi thiết kế cách có request ID để giảm rủi ro gửi hai lần. Không cần tạo sự cố mạng thật để hiểu bất định này.
+**Step 5 — Analyze an ambiguous outcome.** Suppose **INCR counter:demo** was sent and the client hit command timeout. Write down two scenarios—"did not run" and "ran yet reply was lost"—and design a request ID flow to reduce double-increment risk. You do not need to inject real network faults to understand this ambiguity.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Một Redis client có **connect timeout 2 giây** và **command timeout 3 giây**. Vì sao thời gian từ khi ứng dụng khởi tạo client đến khi GET xong vẫn có thể lớn hơn 5 giây?
-2. Phân biệt ba hành động **Future.cancel**, **CLIENT UNBLOCK** và **CLIENT KILL**. Hành động nào có thể làm rollback một INCR đã thực thi?
-3. Tại sao **BLPOP queue 10** thường không phù hợp với command timeout 2 giây nếu không có chính sách hủy riêng?
-4. Khi **SLOWLOG** không ghi nhận lệnh chậm nhưng ứng dụng vẫn báo command timeout, cần kiểm tra thêm các lớp nào?
-5. Khi nào retry GET tương đối an toàn, còn retry INCR cần request ID và logic chống lặp?
-6. Nếu HTTP request đã trả lỗi vì deadline, điều gì có thể xảy ra với lệnh Redis đang trong hàng đợi hoặc đã gửi qua TCP?
-7. Vì sao **timeout 0** trong redis.conf không thể dùng để bảo đảm mọi lệnh Redis đều chạy không giới hạn và không bị timeout phía Java?
+1. A Redis client has a **2-second connect timeout** and **3-second command timeout**. Why can total time from client initialization to completing GET exceed 5 seconds?
+2. Distinguish **Future.cancel**, **CLIENT UNBLOCK**, and **CLIENT KILL**. Which one can roll back an already-executed INCR?
+3. Why is **BLPOP queue 10** generally incompatible with a 2-second command timeout unless a dedicated cancellation policy exists?
+4. When **SLOWLOG** shows no slow commands yet the application reports command timeouts, which other layers must be checked?
+5. Why is retrying GET relatively safe, whereas retrying INCR requires a request ID and deduplication logic?
+6. If an HTTP request already returned an error due to its deadline, what can happen to Redis commands still queued or already sent over TCP?
+7. Why cannot **timeout 0** in redis.conf guarantee every Redis command runs unboundedly without timing out in Java?
 
-Khi thiết kế timeout cho Redis, hãy định nghĩa rõ **ngân sách chờ của ứng dụng**, **giai đoạn nào đã gửi lệnh**, và **chính sách đối với kết quả chưa chắc chắn**. Chính sự phân biệt này giúp triển khai cache, bộ đếm, hàng đợi, giao dịch và consumer Streams ổn định khi mạng chập chờn hoặc khi hệ thống phải reconnect, scale và failover.
+When designing timeouts for Redis, explicitly define the **application wait budget**, **the point at which a command is sent**, and **the policy for uncertain outcomes**. Making these distinctions enables building stable caches, counters, queues, transactions, and Streams consumers during flaky networks, reconnects, scaling, and failovers.

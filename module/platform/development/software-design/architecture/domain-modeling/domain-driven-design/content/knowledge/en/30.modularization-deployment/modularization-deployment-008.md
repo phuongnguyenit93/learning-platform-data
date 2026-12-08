@@ -1,74 +1,74 @@
-# Rà soát quyền sở hữu của nhóm cùng ranh giới triển khai
+# Reviewing Team Ownership Alongside Deployment Boundaries
 
-Trong Domain-Driven Design (DDD), Bounded Context xác định phạm vi mà một mô hình và ngôn ngữ nghiệp vụ có ý nghĩa nhất quán. Nhưng một ranh giới domain chỉ có tác dụng lâu dài khi tổ chức cũng biết ai chịu trách nhiệm phát triển, thay đổi và vận hành phần mềm nằm trong ranh giới đó. Nếu một context có nhiều nhóm cùng sửa nhưng không có owner rõ, hoặc một nhóm phải xin nhiều nhóm khác mỗi lần phát hành, boundary kỹ thuật có thể tồn tại trên sơ đồ nhưng không hoạt động trong thực tế.
+In Domain-Driven Design (DDD), a Bounded Context defines the scope within which a business model and language have consistent meaning. Yet a domain boundary only delivers lasting value when the organization also knows who is responsible for developing, changing, and operating the software inside that boundary. If multiple teams edit the same context without a clear owner, or one team must ask several other teams for permission on every release, technical boundaries may exist on diagrams without working in practice.
 
-Rà soát quyền sở hữu của nhóm cùng ranh giới triển khai là việc kiểm tra sự phù hợp giữa bốn yếu tố: **trách nhiệm nghiệp vụ, quyền sở hữu mô hình và code, quyền quyết định thay đổi, và trách nhiệm vận hành khi phần mềm chạy**. Mục tiêu không phải ép mỗi nhóm sở hữu đúng một microservice. Mục tiêu là để một nhóm có thể chịu trách nhiệm rõ ràng cho một phần domain, thay đổi phần đó qua contract có kiểm soát và phát hành theo nhịp phù hợp với nhu cầu của nó.
+Reviewing team ownership alongside deployment boundaries means checking alignment among four elements: **business responsibility, model and code ownership, change decision authority, and operational accountability when the software runs**. The goal is not to force every team to own exactly one microservice. The goal is for one team to carry clear accountability for a part of the domain, evolve it through controlled contracts, and release at a cadence matching its needs.
 
-Một Bounded Context có thể được triển khai trong modular monolith hoặc thành một service riêng. Một team có thể sở hữu một hoặc nhiều context có liên quan. Quyết định tách deployment cần dựa trên nhu cầu về phát hành độc lập, tải, độ tin cậy, bảo mật và vận hành, đồng thời tính đến chi phí phân tán mà nó tạo ra.
+A Bounded Context can be deployed inside a modular monolith or as a separate service. One team can own one or more related contexts. The decision to split deployment should rest on needs around independent releases, load, reliability, security, and operations, while accounting for the distributed costs it creates.
 
-## 1. Bốn loại ranh giới cần phân biệt
+## 1. Four types of boundaries to distinguish
 
-Khi thảo luận ownership và deployment, nhóm thường dùng lẫn các từ module, context, team và service. Chúng liên quan nhưng không đồng nghĩa.
+When discussing ownership and deployment, teams often conflate module, context, team, and service. They are related yet not synonymous.
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question it answers | Example |
 |---|---|---|
-| Bounded Context | Mô hình và ngôn ngữ nào có hiệu lực trong phạm vi này? | Sales, Inventory, Shipping |
-| Code module | Code và dependency được tổ chức, giới hạn thế nào? | `sales`, `inventory`, `shipping` trong một repository |
-| Team ownership boundary | Nhóm nào chịu trách nhiệm về roadmap, code, thay đổi và vận hành? | Commerce team sở hữu Sales context |
-| Deployment boundary | Thành phần nào được build, phát hành, scale và rollback như một đơn vị? | `sales-service`, `inventory-service` |
+| Bounded Context | Which model and language apply within this scope? | Sales, Inventory, Shipping |
+| Code module | How are code and dependencies organized and restricted? | `sales`, `inventory`, `shipping` in one repository |
+| Team ownership boundary | Which team is responsible for roadmap, code, changes, and operations? | Commerce team owns the Sales context |
+| Deployment boundary | Which components are built, released, scaled, and rolled back as one unit? | `sales-service`, `inventory-service` |
 
-Các ranh giới có thể trùng nhau nhưng không bắt buộc. Một team có thể sở hữu hai context liên quan; hai team có thể cùng đóng góp vào một modular monolith nhưng mỗi team sở hữu module riêng; một context có thể được triển khai thành nhiều process vì nhu cầu scale hoặc isolation.
+Boundaries can coincide, though they do not have to. One team can own two related contexts; two teams can contribute to one modular monolith while each owns its own module; one context can be deployed as multiple processes for scaling or isolation needs.
 
-### 1.1. Bounded Context không tự động là microservice
+### 1.1. A Bounded Context is not automatically a microservice
 
-Bounded Context là ranh giới mô hình nghiệp vụ. Microservice là một lựa chọn triển khai phân tán. Nếu một context được triển khai thành service riêng, điều đó không tự động chứng minh model của nó tốt. Ngược lại, một context nằm trong modular monolith vẫn có thể có model, API nội bộ và ownership rõ.
+A Bounded Context is a business model boundary. A microservice is a distributed deployment choice. Deploying a context as a separate service does not automatically prove its model is sound. Conversely, a context inside a modular monolith can still have a clear model, internal API, and ownership.
 
-Đừng tách process chỉ vì sơ đồ Context Map có một đường nối. Trước hết, xác định trách nhiệm và contract. Sau đó mới quyết định có cần process, database hoặc lịch phát hành riêng hay không.
+Do not split processes just because a Context Map diagram has a connecting line. First define responsibilities and contracts. Only afterward decide whether separate processes, databases, or release schedules are needed.
 
-### 1.2. Team boundary không phải package boundary
+### 1.2. A team boundary is not a package boundary
 
-Package có thể giới hạn quyền truy cập trong compiler, nhưng không nói ai được quyết định thay đổi ưu tiên, ai trực khi production lỗi hoặc ai chịu trách nhiệm với domain expert. Một team boundary cần được thể hiện qua quyền quyết định, backlog, ownership tài liệu, review và vận hành.
+Packages can restrict compiler access, yet they do not tell who prioritizes changes, who goes on call when production breaks, or who works with domain experts. A team boundary must be reflected in decision authority, backlog, documentation ownership, reviews, and operations.
 
-### 1.3. Deployment boundary không phải ownership boundary
+### 1.3. A deployment boundary is not an ownership boundary
 
-Một service có thể được deploy độc lập nhưng vẫn phụ thuộc vào nhóm khác để sửa schema, thay contract hoặc xử lý sự cố. Khi đó deployment boundary có vẻ độc lập về kỹ thuật nhưng chưa độc lập về tổ chức.
+A service can be deployed independently while still relying on another team to alter schemas, update contracts, or handle incidents. In that case, the deployment boundary looks technically independent without being organizationally independent.
 
-## 2. Quyền sở hữu trong DDD có nghĩa là gì?
+## 2. What does ownership mean in DDD?
 
-Quyền sở hữu một context hoặc module không chỉ là quyền commit vào thư mục. Nó là trách nhiệm duy trì sự đúng đắn của mô hình và khả năng sử dụng phần mềm trong suốt vòng đời.
+Owning a context or module is not merely having commit rights to a directory. It is accountability for keeping the model accurate and the software usable throughout its lifecycle.
 
-Một team owner cần biết:
+An owning team should know:
 
-- Domain expert và stakeholder nào giúp xác nhận quy tắc.
-- Thuật ngữ và mô hình nào team chịu trách nhiệm duy trì.
-- Aggregate, policy và invariant nào thuộc context.
-- API, event và data contract nào team công bố.
-- Consumer nào đang phụ thuộc vào contract đó.
-- Ai quyết định thay đổi, version và thời điểm ngừng hỗ trợ contract cũ.
-- Ai xây dựng, kiểm thử, triển khai, theo dõi và xử lý sự cố.
-- Team có quyền thay đổi hệ thống cần thiết mà không phải chờ một nhóm khác cho những việc thuộc phạm vi của mình hay không.
+- Which domain experts and stakeholders validate the rules.
+- Which terminology and models the team is responsible for maintaining.
+- Which Aggregates, policies, and invariants belong to the context.
+- Which APIs, events, and data contracts the team publishes.
+- Which consumers depend on those contracts.
+- Who decides on changes, versions, and when old contracts are retired.
+- Who builds, tests, deploys, monitors, and handles incidents.
+- Whether the team has authority to make necessary changes without waiting on another team for work within its scope.
 
-### 2.1. Ownership bao gồm trách nhiệm từ đầu đến cuối
+### 2.1. Ownership includes end-to-end accountability
 
-Một mô hình ownership hữu ích là team chịu trách nhiệm từ khi hiểu nhu cầu đến khi thay đổi chạy an toàn trong production:
+A useful ownership model has the team accountable from understanding needs to running changes safely in production:
 
-1. Làm rõ yêu cầu với domain expert.
-2. Quyết định thay đổi có thuộc context của mình không.
-3. Cập nhật model, code, test và contract.
-4. Phát hành và quan sát hành vi sau deploy.
-5. Sửa lỗi, xử lý incident và cập nhật tài liệu.
+1. Clarify requirements with domain experts.
+2. Decide whether a change belongs to its context.
+3. Update models, code, tests, and contracts.
+4. Release and observe post-deployment behavior.
+5. Fix bugs, handle incidents, and update documentation.
 
-Nếu team chỉ viết code rồi chuyển cho một nhóm vận hành không có đủ ngữ cảnh domain, feedback về thiết kế và production behavior có thể bị chậm. Tuy vậy, trách nhiệm vận hành có thể được hỗ trợ bởi platform/SRE team; điều quan trọng là ownership sản phẩm và đường phối hợp phải rõ.
+If a team only writes code and hands it off to an operations group lacking domain context, feedback on design and production behavior slows down. Operational duties can still be supported by a platform/SRE team; what matters is clear product ownership and coordination paths.
 
-### 2.2. Ownership không có nghĩa độc quyền mọi quyết định
+### 2.2. Ownership does not mean unilateral authority over every decision
 
-Một team owner vẫn cần phối hợp với Security, Data, Platform, Compliance hoặc các context upstream/downstream. Owner có quyền quyết định trong phạm vi đã thống nhất và chịu trách nhiệm công bố ảnh hưởng ra ngoài. Các quyết định có tác động liên tổ chức cần có cơ chế review rõ, không phải quyền phủ quyết mơ hồ.
+An owning team still coordinates with Security, Data, Platform, Compliance, or upstream/downstream contexts. The owner holds decision authority within an agreed scope and is responsible for communicating external impacts. Decisions with cross-organizational impact need explicit review mechanisms rather than vague veto power.
 
-## 3. Context Map là đầu vào để rà soát team ownership
+## 3. Context Maps as input for reviewing team ownership
 
-Context Map mô tả quan hệ giữa các Bounded Context, chẳng hạn Customer-Supplier, Conformist, Anti-Corruption Layer hoặc Published Language. Khi rà soát ownership, hãy thêm câu hỏi về người chịu trách nhiệm cho từng đầu mối.
+A Context Map describes relationships between Bounded Contexts, such as Customer-Supplier, Conformist, Anti-Corruption Layer, or Published Language. When reviewing ownership, add questions about who is accountable at each junction.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -82,122 +82,122 @@ flowchart LR
     SALES -->|OrderConfirmed event| SHIPPING
 ```
 
-Sơ đồ cần làm rõ thêm:
+The diagram should further clarify:
 
-- Team nào sở hữu contract ở phía producer?
-- Team nào chịu trách nhiệm adapter/ACL ở phía consumer?
-- Ai phối hợp khi schema hoặc semantics thay đổi?
-- Ai theo dõi lỗi tích hợp và ai xử lý retry/DLQ?
-- Khi một quy trình thất bại giữa các context, ai sở hữu workflow tổng thể?
+- Which team owns the contract on the producer side?
+- Which team owns the adapter/ACL on the consumer side?
+- Who coordinates when schemas or semantics change?
+- Who monitors integration failures and handles retries/DLQs?
+- When a cross-context workflow fails, who owns the end-to-end workflow?
 
-### 3.1. Một dependency cần có owner ở cả hai đầu
+### 3.1. A dependency needs owners on both ends
 
-Producer sở hữu semantics và khả năng được công bố. Consumer sở hữu cách diễn giải contract vào model của mình. Ví dụ Inventory công bố `ReserveStock`; Sales quyết định khi nào gọi và xử lý kết quả trong quy trình checkout. Inventory không nên tự quyết định trạng thái Order, còn Sales không nên tự cập nhật tồn kho.
+The producer owns published semantics and capabilities. The consumer owns how the contract is translated into its own model. For instance, Inventory publishes `ReserveStock`; Sales decides when to call it and how to handle the outcome in checkout. Inventory should not decide Order status, and Sales should not update stock directly.
 
-### 3.2. Contract ownership phải rõ
+### 3.2. Contract ownership must be explicit
 
-Với mỗi API hoặc integration event, ghi rõ:
+For every API or integration event, specify:
 
-- Producer và consumer.
-- Owner của schema và semantics.
-- Quy tắc tương thích và versioning.
-- Thời hạn hỗ trợ version cũ.
-- Cách thông báo breaking change.
-- Cách test contract và xử lý lỗi production.
+- Producer and consumers.
+- Owner of schema and semantics.
+- Compatibility and versioning rules.
+- Support window for old versions.
+- How breaking changes are communicated.
+- How contracts are tested and production errors handled.
 
-Không nên để một event schema trở thành “của chung” mà không có người quyết định. Nếu nhiều team cùng quản lý contract, cần chỉ định vai trò contract owner hoặc cơ chế ra quyết định chung có thời hạn.
+Avoid leaving an event schema as "shared property" with no decision maker. If multiple teams co-manage a contract, designate a contract owner or a time-bounded joint decision process.
 
-## 4. Team boundary nên theo luồng giá trị và domain ownership
+## 4. Team boundaries should align with value streams and domain ownership
 
-Một cách tổ chức hữu ích là nhóm có trách nhiệm rõ với một luồng giá trị hoặc một phần domain mà họ có thể phát triển liên tục. Trong Team Topologies, các loại team thường được thảo luận gồm:
+A helpful way to organize is giving teams clear accountability over a value stream or a slice of the domain they can evolve continuously. In Team Topologies, commonly discussed team types include:
 
-- **Stream-aligned team:** tập trung vào một luồng giá trị hoặc một nhóm nhu cầu người dùng, sở hữu khả năng đưa thay đổi đến production.
-- **Platform team:** cung cấp nền tảng nội bộ như CI/CD, observability, runtime hoặc developer tooling dưới dạng dịch vụ cho các team khác.
-- **Complicated-subsystem team:** sở hữu một subsystem cần chuyên môn sâu, chẳng hạn tối ưu thuật toán hoặc xử lý kỹ thuật đặc thù.
-- **Enabling team:** giúp các team khác tiếp cận kỹ năng hoặc phương pháp mới, thường qua hỗ trợ có mục tiêu và chuyển giao năng lực.
+- **Stream-aligned team:** focused on a value stream or set of user needs, owning the ability to deliver changes to production.
+- **Platform team:** provides internal platforms such as CI/CD, observability, runtimes, or developer tooling as services to other teams.
+- **Complicated-subsystem team:** owns a subsystem requiring deep specialist expertise, such as algorithmic optimization or specialized technical processing.
+- **Enabling team:** helps other teams adopt new skills or practices, usually through targeted support and capability transfer.
 
-Các kiểu team này là gợi ý để thiết kế tương tác, không phải nhãn bắt buộc cho mọi tổ chức. Một nhóm có thể đảm nhiệm nhiều vai trò khi quy mô nhỏ.
+These team types are guidelines for designing interactions, not mandatory labels for every organization. One team may cover multiple roles when small.
 
-### 4.1. Stream-aligned team và Bounded Context
+### 4.1. Stream-aligned teams and Bounded Contexts
 
-Một stream-aligned team có thể sở hữu một Bounded Context hoặc một nhóm context có liên quan chặt. Điều này thường thuận lợi khi team có đủ domain knowledge và quyền quyết định để xử lý phần lớn thay đổi trong luồng giá trị.
+A stream-aligned team can own one Bounded Context or a tightly related group of contexts. This works well when the team has enough domain knowledge and decision authority to handle most changes along the value stream.
 
-Ví dụ Commerce team sở hữu Sales context, bao gồm checkout, order lifecycle và chính sách bán hàng. Khi cần tồn kho, team gọi Inventory API. Team không cần quyền sửa trực tiếp Inventory aggregate.
+For example, the Commerce team owns the Sales context, including checkout, order lifecycle, and sales policies. When stock is needed, the team calls the Inventory API. The team does not need permission to edit Inventory aggregates directly.
 
-### 4.2. Một team sở hữu nhiều context có thể hợp lý
+### 4.2. One team owning multiple contexts can make sense
 
-Ở giai đoạn đầu, một team nhỏ có thể sở hữu Sales và Checkout context nếu hai phần này có cùng roadmap và chưa cần tách năng lực. Điều đó không có nghĩa hai context phải hợp nhất model. Giữ module boundary rõ sẽ giúp tổ chức tách ownership sau này nếu tải, chuyên môn hoặc tốc độ thay đổi khác nhau.
+Early on, a small team may own both Sales and Checkout contexts if they share a roadmap and do not yet need separate capacity. That does not mean the two contexts must merge their models. Keeping clean module boundaries allows the organization to split ownership later if load, specialization, or rates of change diverge.
 
-### 4.3. Một context có nhiều team là tín hiệu cần xem xét
+### 4.3. Multiple teams in one context is a signal to review
 
-Nhiều team cùng sửa một context có thể cần thiết trong giai đoạn chuyển đổi hoặc khi domain lớn. Nhưng nếu việc này kéo dài, cần xác định:
+Multiple teams editing one context may be necessary during transitions or when a domain is large. Yet if this persists, investigate:
 
-- Context có thực sự chứa nhiều subdomain hoặc capability khác nhau không?
-- Có thể chia ownership theo module/use case mà không phá invariant không?
-- Có một team owner chịu trách nhiệm về mô hình và contract tổng thể không?
-- Các team có phải chờ nhau thường xuyên để thay đổi hoặc deploy không?
-- Có duplicate decision hoặc rule được triển khai ở nhiều nơi không?
+- Does the context actually contain multiple distinct subdomains or capabilities?
+- Can ownership be divided by module/use case without breaking invariants?
+- Is there one owning team responsible for the overall model and contracts?
+- Do teams frequently wait on each other to make changes or deploy?
+- Are duplicate decisions or rules implemented in multiple places?
 
-Không chia context chỉ để làm đẹp sơ đồ team. Chỉ tách khi có ranh giới ngôn ngữ, quy tắc, data ownership và lifecycle đủ rõ.
+Do not split a context just to make the team chart look tidy. Split only when language, rules, data ownership, and lifecycle boundaries are sufficiently clear.
 
-## 5. Conway's Law và sự phù hợp giữa tổ chức với kiến trúc
+## 5. Conway's Law and alignment between organization and architecture
 
-Conway's Law quan sát rằng cấu trúc giao tiếp của tổ chức có xu hướng phản ánh vào cấu trúc hệ thống mà tổ chức tạo ra. Nếu ba team phải phối hợp chặt để hoàn thành mọi thay đổi, kiến trúc thường xuất hiện nhiều dependency giữa ba phần đó.
+Conway's Law observes that organizational communication structures tend to be reflected in the system architectures those organizations produce. If three teams must coordinate tightly to complete every change, the architecture typically develops heavy dependencies among those three parts.
 
-Điều này không có nghĩa cứ đổi sơ đồ tổ chức là kiến trúc tự động tốt lên. Nhưng khi một nhóm phải liên tục xin thay đổi từ nhóm khác, cần xem liệu boundary domain, API hoặc quyền quyết định có đang không phù hợp.
+This does not mean changing an org chart automatically improves the architecture. Still, when one team must constantly ask another team for changes, inspect whether domain boundaries, APIs, or decision authority are misaligned.
 
-### 5.1. Ví dụ lệch giữa team và kiến trúc
+### 5.1. Example mismatch between teams and architecture
 
-Giả sử:
+Suppose:
 
-- Team A chỉ viết controller.
-- Team B sở hữu toàn bộ domain logic.
-- Team C sở hữu database schema.
-- Team D triển khai production.
+- Team A only writes controllers.
+- Team B owns all domain logic.
+- Team C owns the database schema.
+- Team D handles production deployments.
 
-Một thay đổi nhỏ như thêm trạng thái đơn có thể cần bốn team. Không team nào có thể đưa thay đổi hoàn chỉnh đến production. Đây là mô hình tổ chức theo layer kỹ thuật, thường tạo handoff và queue.
+A minor change like adding an order status may require four teams. No single team can deliver a complete change to production. This is a technical-layer team organization, which tends to create handoffs and queues.
 
-Một hướng khác là team theo capability hoặc luồng giá trị, sở hữu vertical slice từ API đến domain và persistence trong boundary của mình. Platform team cung cấp CI/CD và hạ tầng dùng chung theo self-service.
+An alternative is organizing teams around capabilities or value streams, owning vertical slices from API through domain and persistence within their boundaries. A platform team provides self-service CI/CD and shared infrastructure.
 
-### 5.2. Không phải mọi dependency liên nhóm đều xấu
+### 5.2. Not every cross-team dependency is bad
 
-Payment có thể cần phối hợp Security hoặc Finance vì có ràng buộc pháp lý. Một complicated subsystem có thể cần chuyên gia riêng. Vấn đề là tần suất và tính chất phối hợp: phụ thuộc có được thể hiện bằng contract và quy trình rõ, hay mọi thay đổi đều cần một cuộc họp và chờ phê duyệt không xác định?
+Payment may need to coordinate with Security or Finance due to regulatory constraints. A complicated subsystem may require dedicated specialists. The issue is frequency and nature of coordination: are dependencies expressed via explicit contracts and processes, or does every change require a meeting and open-ended approval?
 
-## 6. Ranh giới triển khai nên được quyết định bằng tiêu chí nào?
+## 6. Which criteria should decide deployment boundaries?
 
-Deployment boundary xác định đơn vị build, release, scale và rollback. Một module nên được tách thành process riêng khi lợi ích về độc lập hoặc isolation lớn hơn chi phí phân tán.
+A deployment boundary defines the unit of build, release, scale, and rollback. A module should be split into a separate process when independence or isolation benefits exceed distributed costs.
 
-Các tiêu chí chính:
+Key criteria:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Questions to answer |
 |---|---|
-| Tốc độ thay đổi | Phần này có cần phát hành thường xuyên theo nhịp khác phần còn lại không? |
-| Quyền tự chủ | Team owner có thể build, test, deploy và rollback mà không chờ team khác không? |
-| Scale | Tải có khác biệt đủ lớn để scale riêng không? |
-| Reliability | Có cần cô lập lỗi hoặc SLO khác nhau không? |
-| Security/compliance | Có yêu cầu cách ly dữ liệu, network hoặc quyền vận hành riêng không? |
-| Công nghệ | Có nhu cầu runtime hoặc công nghệ riêng thực sự cần thiết không? |
-| Data ownership | Có thể quản lý dữ liệu và transaction trong boundary riêng không? |
-| Integration cost | Contract, network failure, retry và observability có thể được vận hành không? |
-| Team capacity | Team có đủ năng lực on-call và vận hành service mới không? |
+| Rate of change | Does this part need frequent releases on a different cadence from the rest? |
+| Autonomy | Can the owning team build, test, deploy, and roll back without waiting on other teams? |
+| Scale | Is the load distinct enough to justify independent scaling? |
+| Reliability | Does it need separate fault isolation or distinct SLOs? |
+| Security/compliance | Are there separate data, network, or operational isolation requirements? |
+| Technology | Is there a genuine need for a distinct runtime or technology stack? |
+| Data ownership | Can data and transactions be managed inside a dedicated boundary? |
+| Integration cost | Can contracts, network failures, retries, and observability be operated effectively? |
+| Team capacity | Does the team have capacity for on-call and operating a new service? |
 
-Không nên tách service chỉ vì module có nhiều class hoặc vì muốn dùng một công nghệ mới. Số lượng class không phải tiêu chí deployment.
+Do not split a service simply because a module has many classes or because someone wants to use a new technology. Class count is not a deployment criterion.
 
-### 6.1. Tách khi cần phát hành độc lập
+### 6.1. Split when independent releases are needed
 
-Nếu Shipping thay đổi quy tắc phân công hãng vận chuyển thường xuyên nhưng Sales ít thay đổi, deployment riêng có thể giảm phối hợp. Tuy nhiên, Shipping cần contract ổn định với Sales và phải tương thích với producer/consumer trong thời gian rollout.
+If Shipping changes carrier assignment rules frequently while Sales changes infrequently, separate deployment can reduce coordination. However, Shipping needs stable contracts with Sales and must stay compatible with producers/consumers during rollouts.
 
-### 6.2. Tách khi cần scale hoặc isolation riêng
+### 6.2. Split when separate scaling or isolation is needed
 
-Inventory có thể có tải đọc lớn và yêu cầu latency khác Sales. Tách process có thể giúp scale hoặc giới hạn sự cố. Nhưng nó cũng tạo network call, timeout, retry, cache và consistency concern. Hãy so sánh với read replica, projection hoặc module optimization trước khi tách.
+Inventory may have heavy read loads and latency requirements different from Sales. Splitting processes can help scale or contain incidents. Yet it also introduces network calls, timeouts, retries, caching, and consistency concerns. Compare against read replicas, projections, or module optimizations before splitting.
 
-### 6.3. Chưa nên tách nếu transaction và thay đổi vẫn gắn chặt
+### 6.3. Do not split yet if transactions and changes remain tightly coupled
 
-Nếu hai phần luôn phải cập nhật cùng nhau trong một transaction và cùng một nhịp phát hành, việc tách service có thể làm workflow phức tạp hơn mà không đem lại quyền tự chủ. Giữ chung deployment nhưng duy trì module boundary có thể là lựa chọn tốt hơn.
+If two parts always update together in one transaction and release on the same cadence, extracting a service can complicate workflows without delivering autonomy. Keeping a shared deployment while preserving module boundaries can be the better option.
 
-## 7. Modular monolith là một lựa chọn triển khai nghiêm túc
+## 7. A modular monolith is a serious deployment choice
 
-Modular monolith giữ nhiều module trong một process/deployment nhưng kiểm soát dependency và ownership. Đây không phải kiến trúc tạm bợ nếu boundary được thiết kế và kiểm tra tốt.
+A modular monolith keeps multiple modules inside one process/deployment while controlling dependencies and ownership. This is not a stopgap architecture if boundaries are well designed and enforced.
 
 ```text
 Application deployment
@@ -218,335 +218,335 @@ Application deployment
     └── infrastructure
 ```
 
-Mỗi module có thể có team owner, API nội bộ và schema ownership rõ dù cùng được phát hành trong một artifact. Nếu một module cần deploy riêng sau này, nhóm có thể tách adapter và runtime boundary khi có lý do.
+Each module can have an owning team, internal API, and clear schema ownership even when released in one artifact. If a module later needs separate deployment, the team can extract adapters and runtime boundaries when justified.
 
-### 7.1. Cần tránh shared database access không kiểm soát
+### 7.1. Avoid uncontrolled shared database access
 
-Các module có thể dùng cùng một database server nhưng nên giữ quyền sở hữu schema/table. Sales không nên cập nhật bảng Inventory trực tiếp. Nếu query liên module cần thiết, dùng API, projection hoặc read model có owner và freshness contract rõ.
+Modules can use the same database server while preserving schema/table ownership. Sales should not update Inventory tables directly. When cross-module queries are needed, use APIs, projections, or read models with clear owners and freshness contracts.
 
-### 7.2. Build chung không có nghĩa dependency tự do
+### 7.2. A shared build does not mean unrestricted dependencies
 
-Một build artifact duy nhất vẫn có thể kiểm tra dependency graph. Có thể dùng Java Module System, Gradle subprojects hoặc architecture tests để ngăn module import package nội bộ của nhau.
+A single build artifact can still enforce its dependency graph. You can use the Java Module System, Gradle subprojects, or architecture tests to block modules from importing each other's internal packages.
 
-### 7.3. Deploy chung cần có trách nhiệm release chung
+### 7.3. Shared deployment requires shared release responsibility
 
-Nếu mọi module phát hành cùng một artifact, một team có thể chịu trách nhiệm release pipeline. Tuy nhiên, team owner vẫn phải xác nhận thay đổi của module mình và giữ tương thích với module khác. Một release chung không nên xóa mờ ownership.
+If all modules release in one artifact, one team may own the release pipeline. Still, each owning team must validate its module's changes and preserve compatibility with other modules. A shared release must not blur ownership.
 
-## 8. Microservice làm thay đổi trách nhiệm của team
+## 8. Microservices change a team's responsibilities
 
-Khi module được tách thành service, team owner phải xử lý thêm những vấn đề mà direct method call trước đây không có:
+When a module is extracted into a service, the owning team must handle concerns that direct method calls previously lacked:
 
-- Network latency, timeout và connection failure.
-- Authentication giữa service và authorization ở API boundary.
-- Retry, idempotency và duplicate message.
-- Versioning, backward/forward compatibility.
-- Observability xuyên service.
-- Data migration và backup/restore riêng.
-- Deployment, rollback, capacity và incident response.
-- Chi phí cloud, secrets, certificate và network policy.
+- Network latency, timeouts, and connection failures.
+- Service-to-service authentication and authorization at API boundaries.
+- Retries, idempotency, and duplicate messages.
+- Versioning and backward/forward compatibility.
+- Cross-service observability.
+- Dedicated data migrations and backup/restore.
+- Deployment, rollback, capacity, and incident response.
+- Cloud costs, secrets, certificates, and network policies.
 
-Một service mới không chỉ là thêm một repository. Nó là thêm một đơn vị cần được vận hành.
+A new service is not just another repository. It is another unit that must be operated.
 
-### 8.1. Service ownership phải bao gồm production readiness
+### 8.1. Service ownership must include production readiness
 
-Trước khi tách service, xác định:
+Before extracting a service, determine:
 
-- Team nào trực khi service lỗi?
-- SLO và alert nào áp dụng?
-- Ai có quyền deploy và rollback?
-- Ai chịu trách nhiệm database backup và restore drill?
-- Log, metric, trace và correlation ID được chuẩn hóa thế nào?
-- Ai xử lý security patch và dependency update?
-- Chi phí hạ tầng được theo dõi ở đâu?
+- Which team is on-call when the service fails?
+- Which SLOs and alerts apply?
+- Who has permission to deploy and roll back?
+- Who is responsible for database backups and restore drills?
+- How are logs, metrics, traces, and correlation IDs standardized?
+- Who handles security patches and dependency updates?
+- Where are infrastructure costs tracked?
 
-Nếu không có câu trả lời, service chưa có ownership vận hành đầy đủ.
+If answers are missing, the service does not yet have complete operational ownership.
 
-### 8.2. Platform team nên cung cấp đường đi chuẩn
+### 8.2. Platform teams should provide paved paths
 
-Platform team có thể cung cấp template service, pipeline, logging, metrics, tracing, secret management và deployment platform. Nhờ đó, stream-aligned team có thể sở hữu service mà không phải tự xây lại toàn bộ hạ tầng.
+A platform team can provide service templates, pipelines, logging, metrics, tracing, secret management, and a deployment platform. This lets stream-aligned teams own services without rebuilding the entire infrastructure from scratch.
 
-Platform không nên trở thành đội phải làm mọi lần deploy thay cho các team sản phẩm. Mục tiêu là cung cấp khả năng self-service có guardrail và hỗ trợ khi cần.
+Platform should not become a team that performs every deploy manually on behalf of product teams. The goal is providing self-service capabilities with guardrails and support when needed.
 
-## 9. Data ownership là một phần của deployment boundary
+## 9. Data ownership is part of the deployment boundary
 
-Một service được deploy độc lập nhưng nhiều service cùng ghi vào một bảng sẽ khó tiến hóa độc lập. Thay đổi schema có thể buộc các team phối hợp đồng bộ.
+A service deployed independently while multiple services write to the same table will struggle to evolve independently. Schema changes may force teams into synchronized coordination.
 
-### 9.1. Một nguồn có thẩm quyền cho dữ liệu domain
+### 9.1. One authoritative source for domain data
 
-Ví dụ:
+Example:
 
-| Dữ liệu | Owner | Consumer có thể giữ |
+| Data | Owner | What consumers may keep |
 |---|---|---|
 | Order lifecycle | Sales | Order summary/projection |
-| Available stock và reservation | Inventory | Availability view có thời điểm cập nhật |
+| Available stock and reservations | Inventory | Availability view with update timestamp |
 | Payment authorization/capture/refund | Payment | Payment status projection |
-| Shipment và delivery progress | Shipping | Delivery status projection |
+| Shipment and delivery progress | Shipping | Delivery status projection |
 
-Consumer có thể lưu bản sao để đọc nhanh, nhưng không được xem bản sao đó là nơi sửa nguồn dữ liệu. Thay đổi phải quay về owner qua command hoặc contract được công bố.
+Consumers can store copies for fast reads, yet they must not treat those copies as the place to modify source data. Changes must go back to the owner via published commands or contracts.
 
-### 9.2. Shared database tạo coupling ngầm
+### 9.2. Shared databases create hidden coupling
 
-Nếu Sales query trực tiếp bảng `inventory.reservation`, một thay đổi cột hoặc constraint của Inventory có thể phá Sales mà không có API contract nào báo trước. Khi dùng chung database trong modular monolith, vẫn nên giới hạn schema ownership và kiểm tra query cross-schema.
+If Sales queries the `inventory.reservation` table directly, a column or constraint change in Inventory can break Sales with no API contract warning. Even when sharing a database in a modular monolith, enforce schema ownership and inspect cross-schema queries.
 
-### 9.3. Tách database cần migration có kế hoạch
+### 9.3. Splitting databases requires planned migration
 
-Khi chuyển từ shared database sang database riêng, cần xem:
+When moving from a shared database to separate databases, examine:
 
-- Dữ liệu nào thuộc owner nào?
-- Consumer nào đang đọc trực tiếp bảng?
-- Có dữ liệu trùng lặp và nguồn sự thật không rõ không?
-- Cách đồng bộ dữ liệu trong giai đoạn chuyển tiếp?
-- Cách xử lý write cũ và write mới?
-- Khi nào có thể ngừng truy cập schema cũ?
+- Which data belongs to which owner?
+- Which consumers are reading tables directly?
+- Is there duplicated data with unclear sources of truth?
+- How will data stay synchronized during the transition?
+- How will old and new writes be handled?
+- When can access to the old schema be retired?
 
-Không nên tách database trước khi biết chính xác các luồng đọc/ghi và quyền sở hữu.
+Do not split databases before knowing exact read/write flows and ownership.
 
-## 10. Team API và các cách phối hợp
+## 10. Team APIs and modes of collaboration
 
-Team boundary cần có cách thức giao tiếp phù hợp. Có thể dùng ba kiểu tương tác thường gặp:
+Team boundaries need suitable modes of interaction. Three common interaction modes can be used:
 
-- **Collaboration:** hai team làm việc sát nhau trong một khoảng thời gian để khám phá hoặc thay đổi boundary chưa ổn định.
-- **X-as-a-Service:** một team cung cấp API, platform hoặc capability để team khác tự sử dụng với mức phối hợp thấp.
-- **Facilitating:** một team hỗ trợ team khác học kỹ năng hoặc áp dụng công nghệ, sau đó giảm dần sự phụ thuộc.
+- **Collaboration:** two teams work closely for a period to explore or adjust an unstable boundary.
+- **X-as-a-Service:** one team provides an API, platform, or capability for other teams to consume with low coordination.
+- **Facilitating:** one team helps another team learn skills or adopt technology, then tapers off dependency.
 
-Không nên để mọi quan hệ thành collaboration liên tục. Nếu hai team phải họp và đồng bộ từng thay đổi nhỏ, hãy xem có thể ổn định contract và chuyển sang X-as-a-Service không.
+Do not let every relationship turn into continuous collaboration. If two teams must meet and synchronize every minor change, check whether contracts can stabilize and shift to X-as-a-Service.
 
-### 10.1. Team API cần công bố điều gì?
+### 10.1. What should a Team API publish?
 
-Team API không chỉ là Swagger hoặc danh sách endpoint. Nó có thể gồm:
+A Team API is more than Swagger or an endpoint list. It can include:
 
-- Capability và use case được hỗ trợ.
-- Contract, schema và semantics.
-- SLO, giới hạn tải và availability.
-- Cách xác thực và quyền sử dụng.
-- Chính sách versioning/deprecation.
-- Kênh hỗ trợ và incident escalation.
-- Tài liệu ví dụ và môi trường thử nghiệm.
-- Roadmap hoặc thông báo thay đổi có ảnh hưởng consumer.
+- Supported capabilities and use cases.
+- Contracts, schemas, and semantics.
+- SLOs, load limits, and availability.
+- Authentication methods and usage permissions.
+- Versioning/deprecation policies.
+- Support channels and incident escalation paths.
+- Example documentation and test environments.
+- Roadmaps or change notices affecting consumers.
 
-### 10.2. Không biến mọi yêu cầu thành ticket chờ provider
+### 10.2. Do not turn every request into a ticket waiting on the provider
 
-Nếu consumer cần một trường hoặc hành vi mới, provider nên có quy trình tiếp nhận và ưu tiên minh bạch. Với nhu cầu nhỏ, có thể cung cấp extension point hoặc contract linh hoạt. Với thay đổi thuộc domain provider, provider vẫn chịu trách nhiệm quyết định semantics.
+If a consumer needs a new field or behavior, the provider should have a transparent intake and prioritization process. For minor needs, extension points or flexible contracts can help. For changes within the provider's domain, the provider retains responsibility for semantics.
 
-Consumer không nên fork hoặc truy cập database nội bộ để né quy trình; provider cũng không nên trở thành bottleneck cho mọi thay đổi không thuộc ownership của mình.
+Consumers should not fork code or access internal databases to bypass process; providers should not become bottlenecks for changes outside their ownership.
 
-## 11. Ma trận trách nhiệm và quyền quyết định
+## 11. Responsibility and decision authority matrices
 
-RACI hoặc một ma trận trách nhiệm đơn giản giúp tránh tình trạng “mọi người cùng chịu trách nhiệm nên không ai chịu trách nhiệm”.
+RACI or a simple responsibility matrix helps avoid the situation where "everyone is responsible so nobody is accountable".
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Công việc | Context owner team | Consumer team | Platform team | Security/Compliance |
+| Activity | Context owner team | Consumer team | Platform team | Security/Compliance |
 |---|---|---|---|---|
-| Định nghĩa domain rule | Responsible/Accountable | Consulted | Informed | Consulted khi cần |
-| Thiết kế public contract | Accountable | Consulted | Informed | Consulted khi cần |
-| Adapter ở consumer | Consulted | Responsible/Accountable | Informed | Informed |
+| Define domain rules | Responsible/Accountable | Consulted | Informed | Consulted as needed |
+| Design public contract | Accountable | Consulted | Informed | Consulted as needed |
+| Consumer-side adapter | Consulted | Responsible/Accountable | Informed | Informed |
 | Runtime platform | Consulted | Consulted | Responsible/Accountable | Consulted |
-| Service SLO và alert | Responsible/Accountable | Informed | Consulted | Informed |
-| Security control | Responsible theo service | Responsible theo consumer | Consulted | Policy owner/Consulted |
-| Breaking change | Accountable producer | Responsible cập nhật consumer | Informed | Consulted nếu có ràng buộc |
+| Service SLOs and alerts | Responsible/Accountable | Informed | Consulted | Informed |
+| Security controls | Responsible per service | Responsible per consumer | Consulted | Policy owner/Consulted |
+| Breaking changes | Accountable producer | Responsible updating consumer | Informed | Consulted if constrained |
 
-RACI chỉ là công cụ trao đổi. Cần điều chỉnh theo cấu trúc tổ chức; không nên dùng bảng để tạo thêm tầng phê duyệt cho mọi commit.
+RACI is merely a discussion tool. Adapt it to your organizational structure; never use the table to add approval layers to every commit.
 
-## 12. Rà soát quyền sở hữu qua một ví dụ
+## 12. Reviewing ownership through an example
 
-Giả sử nền tảng bán hàng có bốn context: Sales, Inventory, Payment và Shipping. Tổ chức hiện có ba team:
+Suppose a commerce platform has four contexts: Sales, Inventory, Payment, and Shipping. The organization currently has three teams:
 
-- Commerce team: checkout và order.
-- Operations team: inventory và fulfillment.
-- Finance team: payment và refund.
+- Commerce team: checkout and order.
+- Operations team: inventory and fulfillment.
+- Finance team: payment and refunds.
 
-### 12.1. Vấn đề hiện tại
+### 12.1. Current issues
 
-Commerce team phải gửi ticket cho Operations để sửa điều kiện giữ hàng. Operations lại cần Finance thay đổi payment status mapping. Mỗi lần release, một release coordinator phải chờ cả ba nhóm. Các nhóm cũng đọc chung một số bảng dữ liệu để giảm số API.
+The Commerce team must file tickets for Operations to change reservation rules. Operations needs Finance to update payment status mappings. On every release, a release coordinator must wait on all three teams. Teams also read shared tables to minimize API count.
 
-Các dấu hiệu:
+Signs:
 
-- Ownership của reservation và shipment chưa tách rõ.
-- Payment status được diễn giải ở nhiều nơi.
-- Shared database làm thay đổi schema có ảnh hưởng ngầm.
-- Release phụ thuộc vào lịch của nhiều team.
-- Không rõ ai xử lý khi order đã được xác nhận nhưng shipment chưa tạo.
+- Ownership of reservations and shipments is not cleanly separated.
+- Payment status is interpreted in multiple places.
+- Shared database causes schema changes to have hidden impacts.
+- Releases depend on multiple teams' schedules.
+- It is unclear who acts when an order is confirmed but no shipment was created.
 
-### 12.2. Rà soát theo domain
+### 12.2. Reviewing by domain
 
-Nhóm làm rõ:
+The group clarifies:
 
-- Sales sở hữu trạng thái và cam kết của Order.
-- Inventory sở hữu stock và reservation.
-- Payment sở hữu authorization, capture và refund.
-- Shipping sở hữu shipment và delivery progress.
+- Sales owns Order status and commitments.
+- Inventory owns stock and reservations.
+- Payment owns authorization, capture, and refunds.
+- Shipping owns shipments and delivery progress.
 
-Operations team có thể tiếp tục sở hữu Inventory và Shipping nếu hai phần có cùng luồng giá trị và năng lực vận hành. Tuy nhiên, chúng vẫn là hai context với model và contract riêng. Nếu quy tắc, tải hoặc roadmap khác biệt đáng kể, có thể cân nhắc chia ownership sau khi có bằng chứng.
+The Operations team may continue owning Inventory and Shipping if both share a value stream and operational capacity. Nevertheless, they remain two contexts with distinct models and contracts. If rules, load, or roadmaps diverge significantly, splitting ownership can be considered once evidence warrants it.
 
-### 12.3. Rà soát theo deployment
+### 12.3. Reviewing by deployment
 
-Nếu các module còn dùng cùng transaction và cùng release cadence, giữ modular monolith có thể phù hợp. Nhóm vẫn áp dụng schema ownership và API nội bộ.
+If modules still share transactions and release cadence, keeping a modular monolith may fit well. The team still enforces schema ownership and internal APIs.
 
-Nếu Payment cần isolation bảo mật, SLO và release riêng, có thể tách Payment thành service. Khi đó cần API/event contract, idempotency, timeout handling, database ownership và on-call rõ.
+If Payment needs security isolation, separate SLOs, and independent releases, Payment can be extracted as a service. That requires API/event contracts, idempotency, timeout handling, database ownership, and clear on-call.
 
-Shipping chỉ nên tách riêng khi cần scale, release hoặc reliability độc lập; không tách chỉ vì tên context khác Inventory.
+Shipping should only be extracted when it needs independent scaling, releases, or reliability; do not split simply because the context name differs from Inventory.
 
-### 12.4. Ownership của quy trình xuyên context
+### 12.4. Ownership of cross-context workflows
 
-Order fulfillment là workflow xuyên Sales, Inventory, Payment và Shipping. Không một context nào sở hữu toàn bộ dữ liệu của các context khác. Sales có thể sở hữu trải nghiệm checkout và process manager của đơn, nhưng mỗi context vẫn xác nhận kết quả của dữ liệu mình.
+Order fulfillment is a workflow spanning Sales, Inventory, Payment, and Shipping. No single context owns all data of the others. Sales may own the checkout experience and order process manager, while each context still confirms results for its own data.
 
-Khi quy trình thất bại, process owner điều phối retry/compensation; từng context owner chịu trách nhiệm thực thi command và bảo vệ invariant của mình. Trách nhiệm workflow và ownership dữ liệu cần được phân biệt.
+When the workflow fails, the process owner coordinates retries/compensation; each context owner executes commands and protects its own invariants. Workflow responsibility and data ownership must be distinguished.
 
-## 13. Rà soát quyền sở hữu khi tổ chức thay đổi
+## 13. Reviewing ownership when the organization changes
 
-Team có thể đổi tên, hợp nhất, chia tách hoặc thay đổi ưu tiên. Khi đó, ownership phải được chuyển giao có chủ đích.
+Teams can rename, merge, split, or shift priorities. When that happens, ownership must be handed over deliberately.
 
-Một handover cần bao gồm:
+A handover should cover:
 
-- Domain glossary và các quyết định mô hình quan trọng.
-- Context Map, dependency và contract consumer.
-- Module/package ownership và build/deploy pipeline.
-- Data ownership, migration, backup và retention.
-- SLO, dashboard, alert, runbook và incident history.
-- Known risks, backlog kỹ thuật và các thay đổi đang triển khai.
-- Quyền truy cập production, secrets và quy trình phê duyệt.
-- Người liên hệ domain expert và stakeholder.
+- Domain glossary and key modeling decisions.
+- Context Map, dependencies, and contract consumers.
+- Module/package ownership and build/deploy pipelines.
+- Data ownership, migrations, backups, and retention.
+- SLOs, dashboards, alerts, runbooks, and incident history.
+- Known risks, technical backlog, and in-flight changes.
+- Production access, secrets, and approval workflows.
+- Contacts for domain experts and stakeholders.
 
-Không nên chỉ chuyển repository hoặc đổi CODEOWNERS rồi coi như ownership đã hoàn tất. Team mới cần đủ ngữ cảnh và quyền để thực sự chịu trách nhiệm.
+Do not just transfer repository access or edit CODEOWNERS and treat ownership as complete. The new team needs sufficient context and authority to actually be accountable.
 
-### 13.1. Tránh ownership mơ hồ sau khi chia team
+### 13.1. Avoid ambiguous ownership after splitting a team
 
-Khi tách một team thành hai, hãy quyết định ai sở hữu model, contract, dữ liệu và incident cho từng phần. Nếu một module vẫn cần hai team cùng quyết định mọi thay đổi, việc chia team có thể chưa tạo ra boundary có ích.
+When splitting one team into two, decide who owns models, contracts, data, and incidents for each part. If a module still requires both teams to decide every change together, the split may not have produced useful boundaries.
 
-### 13.2. Tránh “shared ownership” không có cơ chế
+### 13.2. Avoid "shared ownership" without governance
 
-Shared ownership có thể cần thiết cho shared kernel hoặc nền tảng chung, nhưng phải có quy trình thay đổi, người điều phối và nguyên tắc tương thích. Nếu không, shared ownership dễ biến thành tranh chấp hoặc trì hoãn.
+Shared ownership may be necessary for a shared kernel or common platform, yet it requires a change process, a coordinator, and compatibility principles. Without those, shared ownership easily turns into disputes or delays.
 
-## 14. Chỉ số phát hiện boundary không phù hợp
+## 14. Signals that boundaries are misaligned
 
-Không có một metric duy nhất để kết luận team boundary tốt hay xấu. Có thể theo dõi một tập tín hiệu:
+No single metric proves a team boundary is good or bad. Monitor a set of signals:
 
-| Tín hiệu | Có thể cho thấy | Câu hỏi cần điều tra |
+| Signal | What it may indicate | Question to investigate |
 |---|---|---|
-| Nhiều team cùng sửa một module | Ownership hoặc domain boundary chưa rõ | Có thể phân chia capability nào? |
-| Một thay đổi nhỏ cần nhiều team | Coupling hoặc quyền quyết định phân tán | Contract có ổn định và đủ capability không? |
-| Release phải chờ nhiều nhóm | Deployment boundary không khớp ownership | Có thể deploy module độc lập hoặc giảm release coupling không? |
-| Incident thường xuyên chuyển team | Service ownership và runbook chưa rõ | Ai chịu trách nhiệm end-to-end? |
-| Consumer truy cập database provider | API chưa đáp ứng nhu cầu hoặc boundary bị bypass | Có query contract/projection phù hợp không? |
-| Nhiều breaking change | Contract evolution thiếu quy trình | Có version/deprecation policy không? |
-| Một team sở hữu quá nhiều service | Cognitive load hoặc on-call quá lớn | Có thể giảm service count hoặc phân chia ownership không? |
-| Platform team làm deploy thủ công cho mọi team | Platform thiếu self-service | Cần template/automation/guardrail nào? |
+| Multiple teams edit one module | Unclear ownership or domain boundary | Which capabilities can be separated? |
+| Small change requires many teams | Coupling or fragmented decision authority | Are contracts stable and capable enough? |
+| Releases wait on multiple groups | Deployment boundary mismatches ownership | Can modules deploy independently or reduce release coupling? |
+| Incidents bounce between teams | Unclear service ownership and runbooks | Who owns end-to-end accountability? |
+| Consumers access provider DB | API fails to meet needs or boundary bypassed | Are proper query contracts/projections available? |
+| Frequent breaking changes | Contract evolution lacks process | Are versioning/deprecation policies in place? |
+| One team owns too many services | Excessive cognitive load or on-call burden | Can service count be reduced or ownership split? |
+| Platform team deploys manually for all | Platform lacks self-service | Which templates/automation/guardrails are needed? |
 
-Các chỉ số như lead time, deployment frequency, change failure rate và time to restore có thể cung cấp thêm góc nhìn, nhưng cần xem cùng bối cảnh sản phẩm, độ rủi ro và loại thay đổi. Không dùng metric để xếp hạng team mà bỏ qua nguyên nhân hệ thống.
+Metrics such as lead time, deployment frequency, change failure rate, and time to restore offer extra perspective, though they must be read alongside product context, risk, and change type. Never use metrics to rank teams while ignoring systemic causes.
 
-## 15. Khi nào nên điều chỉnh team boundary?
+## 15. When should team boundaries be adjusted?
 
-### 15.1. Có thể cần điều chỉnh khi
+### 15.1. Adjustment may be needed when
 
-- Một team không có quyền thay đổi phần lớn thành phần cần thiết cho capability mình sở hữu.
-- Nhiều team liên tục sửa cùng một model hoặc database schema.
-- Một team phải duy trì nhiều context không liên quan và cognitive load vượt khả năng.
-- Contract giữa các context không có owner hoặc quy trình thay đổi.
-- Incident không có người chịu trách nhiệm rõ.
-- Release coupling khiến thay đổi nhỏ phải chờ nhiều nhóm.
-- Team được giao service nhưng không có năng lực hoặc quyền vận hành.
+- A team lacks authority to change most components required for its owned capability.
+- Multiple teams continually edit the same model or database schema.
+- One team maintains many unrelated contexts and cognitive load exceeds capacity.
+- Cross-context contracts lack owners or change processes.
+- Incidents lack clear accountability.
+- Release coupling forces small changes to wait on many teams.
+- A team is handed a service without operational capability or authority.
 
-### 15.2. Chưa nên điều chỉnh chỉ vì
+### 15.2. Do not adjust solely because
 
-- Sơ đồ tổ chức không trùng một-một với sơ đồ Bounded Context.
-- Một module có nhiều package hoặc class.
-- Một context chưa được tách thành microservice.
-- Có một vài thay đổi cần phối hợp liên nhóm nhưng contract và quy trình vẫn hiệu quả.
-- Một pattern tổ chức đang phổ biến ở công ty khác.
+- The org chart does not map one-to-one with the Bounded Context diagram.
+- A module has many packages or classes.
+- A context has not yet been split into a microservice.
+- Occasional changes need cross-team coordination while contracts and processes remain effective.
+- An organizational pattern is trending at another company.
 
-Ranh giới tốt phục vụ luồng giá trị và khả năng thay đổi. Không cần tối ưu cho sự đối xứng của sơ đồ.
+Good boundaries serve value flow and adaptability. Do not optimize for diagram symmetry.
 
-## 16. Quy trình review ownership và deployment boundary
+## 16. Process for reviewing ownership and deployment boundaries
 
-Một buổi review có thể tiến hành theo trình tự:
+A review session can proceed in order:
 
-1. **Xác định capability và Bounded Context.** Ghi mục tiêu, ngôn ngữ, model và invariant chính.
-2. **Xác định owner hiện tại.** Ai quản lý roadmap, code, contract, dữ liệu và production?
-3. **Vẽ Context Map.** Thêm producer, consumer, ACL và contract owner.
-4. **Vẽ dependency/deployment map.** Xác định module, process, database, release unit và runtime dependency.
-5. **Lần theo thay đổi thực tế.** Chọn một thay đổi gần đây và xem cần bao nhiêu team/module để hoàn thành.
-6. **Lần theo incident.** Kiểm tra ai phát hiện, ai chẩn đoán, ai quyết định và ai khôi phục.
-7. **Đánh giá team capacity.** Xem cognitive load, domain knowledge, on-call và quyền tự chủ.
-8. **Tìm mismatch.** So sánh domain ownership với code, data, contract và deployment ownership.
-9. **Đề xuất điều chỉnh nhỏ nhất.** Có thể sửa API, chuyển ownership, tách module hoặc tách deployment; không mặc định chọn microservice.
-10. **Ghi quyết định và thời điểm review lại.** Đặt tiêu chí thành công có thể quan sát.
+1. **Identify capabilities and Bounded Contexts.** Record goals, language, models, and key invariants.
+2. **Identify current owners.** Who manages roadmap, code, contracts, data, and production?
+3. **Draw the Context Map.** Add producers, consumers, ACLs, and contract owners.
+4. **Draw the dependency/deployment map.** Identify modules, processes, databases, release units, and runtime dependencies.
+5. **Trace a real change.** Pick a recent change and count how many teams/modules were needed to complete it.
+6. **Trace an incident.** Check who detected, diagnosed, decided, and recovered.
+7. **Assess team capacity.** Examine cognitive load, domain knowledge, on-call, and autonomy.
+8. **Spot mismatches.** Compare domain ownership against code, data, contract, and deployment ownership.
+9. **Propose the smallest adjustment.** Fix an API, transfer ownership, split a module, or split deployment; do not default to microservices.
+10. **Record decisions and review dates.** Set observable success criteria.
 
-## 17. Ví dụ bản đồ ownership và deployment
+## 17. Example ownership and deployment map
 
-Một bảng tổng hợp có thể như sau:
+A summary table might look like:
 
-| Context | Team owner | Module | Deployment | Data owner | Contract chính |
+| Context | Owning team | Module | Deployment | Data owner | Key contracts |
 |---|---|---|---|---|---|
 | Sales | Commerce | `sales` | Modular monolith | Order schema | `PlaceOrder`, `OrderPlaced` |
 | Inventory | Supply | `inventory` | Modular monolith | Stock/reservation schema | `ReserveStock`, `StockReserved` |
-| Payment | Money Movement | `payment` | Service riêng | Payment database | `AuthorizePayment`, `PaymentAuthorized` |
+| Payment | Money Movement | `payment` | Separate service | Payment database | `AuthorizePayment`, `PaymentAuthorized` |
 | Shipping | Fulfillment | `shipping` | Modular monolith | Shipment schema | `CreateShipment`, `ShipmentCreated` |
 
-Ví dụ này cho thấy deployment không cần đồng nhất với context. Payment có thể được tách vì isolation và compliance; các context còn lại có thể ở cùng deployment nhưng vẫn có owner và contract riêng.
+This example shows deployment does not need to match contexts identically. Payment can be split for isolation and compliance; the remaining contexts can share a deployment while preserving distinct owners and contracts.
 
-## 18. Những sai lầm thường gặp
+## 18. Common mistakes
 
-**Đồng nhất Bounded Context với microservice.** Boundary mô hình không bắt buộc phải là process riêng. Tách service khi có lý do triển khai hoặc vận hành.
+**Equating Bounded Context with microservice.** Model boundaries do not have to be separate processes. Split services when deployment or operational reasons exist.
 
-**Đồng nhất team với một service.** Một team có thể sở hữu nhiều service hoặc một modular monolith; số service không phải cách đo ownership.
+**Equating a team with a single service.** One team can own multiple services or a modular monolith; service count is not a measure of ownership.
 
-**Sở hữu code nhưng không sở hữu production.** Team không có dashboard, quyền deploy hoặc trách nhiệm incident sẽ khó chịu trách nhiệm end-to-end.
+**Owning code without owning production.** A team without dashboards, deployment rights, or incident accountability struggles to take end-to-end responsibility.
 
-**Tách team theo layer kỹ thuật.** Các team controller, database và UI thường tạo handoff cho một thay đổi dọc theo use case.
+**Splitting teams by technical layers.** Controller, database, and UI teams create handoffs for vertical use-case changes.
 
-**Chia context chỉ để cân bằng số lượng service.** Context cần dựa trên ngôn ngữ, quy tắc và ownership dữ liệu, không phải sơ đồ tổ chức.
+**Splitting contexts just to balance service counts.** Contexts must rest on language, rules, and data ownership, not org charts.
 
-**Cho phép shared database access để tăng tốc ngắn hạn.** Điều này tạo dependency ngầm và làm data owner khó thay đổi schema.
+**Allowing shared database access for short-term speed.** This creates hidden dependencies and makes schema evolution difficult for the data owner.
 
-**Không có owner cho contract.** Producer và consumer có thể đổ lỗi cho nhau khi semantics thay đổi. Cần owner và compatibility policy.
+**Having no owner for contracts.** Producers and consumers can blame one another when semantics shift. Assign owners and compatibility policies.
 
-**Tách service nhưng không có on-call hoặc SLO.** Một deployment unit mới tạo thêm trách nhiệm vận hành; cần năng lực thực tế để duy trì.
+**Extracting services without on-call or SLOs.** A new deployment unit adds operational duties; ensure real capacity exists to maintain it.
 
-**Platform team trở thành ticket queue.** Nếu mọi deploy và thay đổi hạ tầng đều cần platform thực hiện thủ công, platform chưa cung cấp đủ self-service.
+**Letting the platform team become a ticket queue.** If every deployment and infrastructure change requires manual platform execution, the platform lacks sufficient self-service.
 
-**Dùng RACI để thêm tầng phê duyệt.** Ma trận trách nhiệm phải làm rõ quyền quyết định, không biến mọi thay đổi thành chuỗi xin phép.
+**Using RACI to add approval layers.** Responsibility matrices should clarify decision authority, not turn every change into an approval chain.
 
-**Không handover ngữ cảnh domain.** Chuyển repository mà không chuyển glossary, decision record và incident knowledge làm team mới sở hữu trên giấy.
+**Failing to hand over domain context.** Transferring a repository without glossaries, decision records, and incident knowledge leaves the new team owning it on paper only.
 
-**Đo team bằng số commit hoặc số service.** Những chỉ số đó không phản ánh giá trị, độ phức tạp hay khả năng phục hồi.
+**Measuring teams by commit or service count.** Those numbers do not reflect value, complexity, or resilience.
 
-## 19. Checklist đánh giá
+## 19. Evaluation checklist
 
-Trước khi xác nhận team ownership và deployment boundary, hãy kiểm tra:
+Before confirming team ownership and deployment boundaries, check:
 
-- Bounded Context và trách nhiệm nghiệp vụ có được mô tả rõ không?
-- Team owner có domain knowledge và quyền quyết định phù hợp không?
-- Ownership có bao gồm code, contract, data, release và production không?
-- Consumer và producer của mỗi contract có được xác định không?
-- Ai chịu trách nhiệm cho ACL và mapping ở phía consumer?
-- Module dependency có phản ánh ownership hay đang vượt boundary?
-- Data/schema có một owner có thẩm quyền không?
-- Có truy cập trực tiếp database của module khác không?
-- Deployment boundary có lý do về release, scale, reliability, security hoặc technology không?
-- Service mới có SLO, dashboard, alert, backup, runbook và on-call không?
-- Team có đủ cognitive capacity để sở hữu các thành phần được giao không?
-- Platform có self-service và guardrail phù hợp không?
-- Cross-team collaboration có mục tiêu và thời hạn rõ không?
-- Incident và workflow xuyên context có người điều phối cùng owner dữ liệu rõ không?
-- Việc chia hoặc gộp team có dựa trên evidence từ thay đổi và vận hành không?
-- Handover có glossary, contract, decision record và production knowledge không?
+- Are Bounded Contexts and business responsibilities clearly described?
+- Does the owning team have appropriate domain knowledge and decision authority?
+- Does ownership cover code, contracts, data, releases, and production?
+- Are consumers and producers identified for every contract?
+- Who is responsible for ACLs and mappings on the consumer side?
+- Do module dependencies reflect ownership or bypass boundaries?
+- Does data/schema have one authoritative owner?
+- Is there any direct access to another module's database?
+- Do deployment boundaries have release, scale, reliability, security, or technology reasons?
+- Does a new service have SLOs, dashboards, alerts, backups, runbooks, and on-call?
+- Does the team have enough cognitive capacity to own its assigned components?
+- Does the platform offer appropriate self-service and guardrails?
+- Does cross-team collaboration have clear goals and time bounds?
+- Do cross-context incidents and workflows have clear coordinators alongside data owners?
+- Are team splits or merges grounded in evidence from changes and operations?
+- Do handovers include glossaries, contracts, decision records, and production knowledge?
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. Phân biệt Bounded Context, code module, team ownership boundary và deployment boundary.
-2. Vì sao Bounded Context không tự động phải trở thành microservice?
-3. Ownership end-to-end bao gồm những trách nhiệm nào?
-4. Context Map giúp rà soát team ownership và contract ownership ra sao?
-5. Conway's Law gợi ý điều gì khi nhiều team phải phối hợp cho một thay đổi nhỏ?
-6. Những tiêu chí nào có thể biện minh cho việc tách deployment?
-7. Vì sao modular monolith vẫn có thể hỗ trợ ownership độc lập?
-8. Data ownership và deployment boundary liên quan với nhau như thế nào?
-9. Phân biệt collaboration, X-as-a-Service và facilitating trong tương tác giữa team.
-10. Khi một quy trình xuyên nhiều context thất bại, process owner và data owner chịu trách nhiệm khác nhau ra sao?
-11. Những tín hiệu nào cho thấy một team có cognitive load hoặc on-call burden quá lớn?
-12. Cần chuyển giao những thông tin gì khi ownership đổi team?
+1. Distinguish Bounded Context, code module, team ownership boundary, and deployment boundary.
+2. Why does a Bounded Context not automatically need to become a microservice?
+3. Which responsibilities are included in end-to-end ownership?
+4. How does a Context Map help review team ownership and contract ownership?
+5. What does Conway's Law suggest when many teams must coordinate for a small change?
+6. Which criteria can justify splitting deployment?
+7. Why can a modular monolith still support independent ownership?
+8. How are data ownership and deployment boundaries related?
+9. Distinguish collaboration, X-as-a-Service, and facilitating in team interactions.
+10. When a workflow spanning multiple contexts fails, how do the process owner's and data owner's responsibilities differ?
+11. What signals indicate a team has excessive cognitive load or on-call burden?
+12. What information must be transferred when ownership shifts between teams?
 
-## Kết luận
+## Conclusion
 
-Rà soát quyền sở hữu của nhóm cùng ranh giới triển khai là kiểm tra xem trách nhiệm nghiệp vụ, model, code, contract, dữ liệu và production có nằm trong những boundary rõ ràng hay không. Bounded Context giúp xác định nơi một ngôn ngữ và quy tắc có hiệu lực; team ownership xác định ai duy trì và thay đổi mô hình; deployment boundary xác định đơn vị phát hành và vận hành. Ba ranh giới này nên hỗ trợ nhau nhưng không cần trùng khít một-một. Modular monolith có thể giữ ownership tốt nếu dependency và data access được kiểm soát; microservice chỉ có ích khi team đủ quyền tự chủ và năng lực vận hành. Hãy dùng Context Map, lịch sử thay đổi, incident và chi phí phối hợp làm bằng chứng để điều chỉnh boundary, rồi ghi rõ owner, contract và trách nhiệm production cho từng phần.
+Reviewing team ownership alongside deployment boundaries means checking whether business responsibilities, models, code, contracts, data, and production sit inside clear boundaries. Bounded Contexts define where a language and set of rules hold; team ownership identifies who maintains and evolves the model; deployment boundaries define the unit of release and operations. These three boundaries should support each other without needing a rigid one-to-one match. A modular monolith can sustain strong ownership if dependencies and data access are controlled; microservices only pay off when teams have adequate autonomy and operational capacity. Use Context Maps, change histories, incidents, and coordination costs as evidence to adjust boundaries, and explicitly document owners, contracts, and production accountability for every part.

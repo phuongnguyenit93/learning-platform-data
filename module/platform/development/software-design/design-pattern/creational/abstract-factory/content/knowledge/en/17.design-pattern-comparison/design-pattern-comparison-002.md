@@ -1,29 +1,29 @@
-# Abstract Factory và Simple Factory khi cần chọn một lớp từ một nhóm
+# Abstract Factory vs. Simple Factory When Selecting One Class from a Group
 
-Khi một chương trình có nhiều lớp triển khai cùng một interface, chúng ta thường cần **chọn một lớp phù hợp ở thời điểm chạy**. Ví dụ, một hệ thống thanh toán có `AcmeChargeProcessor` và `NovaChargeProcessor`, nhưng phần xử lý đơn hàng chỉ muốn làm việc với `ChargeProcessor`. Tình huống này thường được giải quyết gọn bằng **Simple Factory**.
+When a program has multiple classes implementing the same interface, we often need to **choose an appropriate class at runtime**. For example, a payment system has `AcmeChargeProcessor` and `NovaChargeProcessor`, while order processing only wants to work with `ChargeProcessor`. This situation is usually handled cleanly by **Simple Factory**.
 
-**Abstract Factory** cũng cho phép thay thế các lớp triển khai, nhưng nhắm đến bài toán khác: chọn **một họ gồm nhiều loại sản phẩm có liên quan** và tạo các đối tượng thuộc cùng họ đó. Nếu hệ thống còn cần `RefundProcessor` của đúng nhà cung cấp đã dùng để thu tiền, ta bắt đầu có lý do để dùng Abstract Factory.
+**Abstract Factory** also allows swapping implementation classes, but targets a different problem: selecting **a family of multiple related product types** and creating objects belonging to that same family. If the system also needs a `RefundProcessor` from the exact provider used to charge the payment, we start having a reason to use Abstract Factory.
 
-Bài học thuộc phần **So sánh mẫu thiết kế** của module Abstract Factory: mục tiêu là nhận biết khi nào việc “chọn một lớp trong một nhóm” chỉ cần Simple Factory, và khi nào yêu cầu chọn **cả một bộ lớp tương thích** khiến Abstract Factory phù hợp hơn.
+This lesson belongs to the **Design Pattern Comparison** chapter of the Abstract Factory module: the goal is to recognize when "selecting one class from a group" only needs Simple Factory, and when the requirement to select **an entire suite of compatible classes** makes Abstract Factory a better fit.
 
-## 1. Khác biệt bắt đầu từ đơn vị được lựa chọn
+## 1. The Difference Starts with the Unit of Selection
 
-| Tiêu chí | Simple Factory | Abstract Factory |
+| Criterion | Simple Factory | Abstract Factory |
 | --- | --- | --- |
-| Câu hỏi chính | **Tạo đối tượng triển khai nào cho một vai trò?** | **Tạo cả bộ sản phẩm nào cho một họ?** |
-| Đầu vào điển hình | Mã loại, cấu hình, tham số lựa chọn | Một concrete factory đã được chọn cho một họ |
-| Đầu ra theo hợp đồng | Thường là **một loại sản phẩm** qua interface/abstract class chung | **Nhiều loại sản phẩm** qua các interface tương ứng |
-| Cấu trúc thường thấy | Một lớp/hàm tạo dùng `if`, `switch` hoặc registry để chọn lớp | Interface factory và các concrete factory triển khai nhiều phương thức tạo |
-| Mối quan hệ cần bảo đảm | Lớp được chọn đáp ứng hợp đồng của **một** interface | Các sản phẩm cùng factory phải **tương thích khi phối hợp** |
-| Thêm biến thể mới | Thêm lớp triển khai và cập nhật điểm chọn hoặc registry | Thêm một concrete factory cung cấp đủ các loại sản phẩm |
-| Thêm loại sản phẩm mới | Có thể dùng một factory riêng nếu vai trò độc lập | Thường phải thêm phương thức vào abstract factory và cập nhật **mọi** concrete factory |
-| Độ phức tạp | Thường thấp, ít lớp | Cao hơn, hữu ích khi quản lý quan hệ giữa nhiều sản phẩm |
+| Primary question | **Which implementation object should be created for one role?** | **Which entire product suite should be created for a family?** |
+| Typical input | Type code, configuration, selection parameter | A concrete factory already selected for a family |
+| Contract output | Usually **one product type** via a shared interface/abstract class | **Multiple product types** via their respective interfaces |
+| Common structure | A creation class/function using `if`, `switch`, or a registry to pick a class | A factory interface and concrete factories implementing multiple creation methods |
+| Relationship to guarantee | The chosen class satisfies the contract of **one** interface | Products from the same factory must be **compatible when working together** |
+| Adding a new variant | Add an implementation class and update the selection point or registry | Add a concrete factory providing all required product types |
+| Adding a new product type | Can use a separate factory if the role is independent | Usually requires adding a method to the abstract factory and updating **every** concrete factory |
+| Complexity | Typically low, fewer classes | Higher, useful when managing relationships among multiple products |
 
-**Lưu ý thuật ngữ:** *Simple Factory* là tên gọi phổ biến cho một kỹ thuật tập trung logic khởi tạo, không phải một trong 23 mẫu thiết kế GoF chính thức. *Factory Method* là mẫu GoF khác, khai thác khả năng ghi đè phương thức tạo của lớp con. Không nên đồng nhất ba khái niệm này chỉ vì chúng cùng chứa từ “Factory”.
+**Terminology note:** *Simple Factory* is a common name for a technique that centralizes instantiation logic, not one of the 23 official GoF design patterns. *Factory Method* is a separate GoF pattern that leverages subclass overriding of a creation method. Do not conflate these three concepts just because they all contain the word "Factory".
 
-## 2. Trường hợp chỉ chọn một lớp: Simple Factory là đủ
+## 2. When Selecting Only One Class: Simple Factory Is Enough
 
-Giả sử ứng dụng nhận cấu hình `ACME` hoặc `NOVA`, rồi cần một đối tượng thu tiền. Các bộ xử lý có cùng interface:
+Suppose an application reads configuration `ACME` or `NOVA` and needs a charge-processing object. The processors share an interface:
 
 ```java
 interface ChargeProcessor {
@@ -31,62 +31,62 @@ interface ChargeProcessor {
 }
 ```
 
-Ở thời điểm này, **client chỉ yêu cầu `ChargeProcessor`**. Một factory đơn giản nhận mã nhà cung cấp và trả về triển khai phù hợp:
+At this point, **the client only asks for `ChargeProcessor`**. A simple factory takes the provider code and returns the appropriate implementation:
 
 ```java
 final class SimpleChargeFactory {
     static ChargeProcessor create(Provider provider) {
         if (provider == null) {
-            throw new IllegalArgumentException("Thiếu nhà cung cấp");
+            throw new IllegalArgumentException("Missing provider");
         }
         switch (provider) {
             case ACME: return new AcmeChargeProcessor();
             case NOVA: return new NovaChargeProcessor();
-            default: throw new IllegalArgumentException("Không hỗ trợ: " + provider);
+            default: throw new IllegalArgumentException("Unsupported: " + provider);
         }
     }
 }
 ```
 
-Phần xử lý đơn hàng dùng `ChargeProcessor`, không cần biết `AcmeChargeProcessor` hay `NovaChargeProcessor` đã được tạo:
+Order processing uses `ChargeProcessor` without needing to know whether `AcmeChargeProcessor` or `NovaChargeProcessor` was created:
 
 ```java
 ChargeProcessor processor = SimpleChargeFactory.create(Provider.ACME);
 PaymentReference reference = processor.charge(100);
 ```
 
-<small>Đây là các đoạn trích minh họa cấu trúc; phần 4 có chương trình Java hoàn chỉnh với các kiểu `Provider`, `PaymentReference` và lớp triển khai.</small>
+<small>These are structural excerpts; section 4 provides a complete Java program with `Provider`, `PaymentReference`, and implementation classes.</small>
 
-Simple Factory đem lại ba lợi ích thiết thực:
+Simple Factory brings three practical benefits:
 
-1. **Tập trung quyết định lựa chọn** thay vì để nhiều client tự viết `if`/`switch` tạo lớp cụ thể.
-2. **Ẩn tên lớp triển khai** đằng sau một interface ổn định; client dùng hợp đồng chung.
-3. **Giữ chi phí thiết kế vừa đủ** khi yêu cầu chỉ là tạo một kiểu đối tượng có nhiều biến thể.
+1. **Centralizes selection decisions** instead of letting many clients write their own `if`/`switch` statements to instantiate concrete classes.
+2. **Hides concrete implementation class names** behind a stable interface; clients use the shared contract.
+3. **Keeps design overhead proportional** when the requirement is simply to create one object kind with multiple variants.
 
-Ở đây, dù có **hai lớp cụ thể**, vẫn chỉ có **một loại sản phẩm trừu tượng** là `ChargeProcessor`. Việc tạo một interface `PaymentFactory` chứa duy nhất `createChargeProcessor()` rồi thêm nhiều concrete factory có thể tạo thêm tầng cấu trúc mà chưa mang lại lợi ích tương xứng.
+Here, even though there are **two concrete classes**, there is still only **one abstract product type**, `ChargeProcessor`. Creating a `PaymentFactory` interface containing only `createChargeProcessor()` and adding multiple concrete factories could introduce extra structural layers without commensurate benefit.
 
-## 3. Khi một lựa chọn chi phối nhiều sản phẩm: chuyển sang Abstract Factory
+## 3. When One Choice Governs Multiple Products: Switch to Abstract Factory
 
-Giả sử hệ thống bổ sung nghiệp vụ hoàn tiền. Mỗi nhà cung cấp có cách xử lý thu tiền và hoàn tiền riêng. Việc hoàn tiền phải dùng đúng hệ thống đã tạo giao dịch thu tiền.
+Suppose the system adds refund handling. Each provider has its own way of handling charges and refunds. A refund must go through the exact same system that created the charge transaction.
 
-Ma trận các loại sản phẩm và họ như sau:
+The matrix of product types and families looks like this:
 
-| Loại sản phẩm ↓ / Họ → | ACME | NOVA |
+| Product type ↓ / Family → | ACME | NOVA |
 | --- | --- | --- |
 | `ChargeProcessor` | `AcmeChargeProcessor` | `NovaChargeProcessor` |
 | `RefundProcessor` | `AcmeRefundProcessor` | `NovaRefundProcessor` |
 
-Khác biệt quan trọng nằm ở **cột**: client cần chọn **ACME như một bộ**, không phải đưa ra hai quyết định độc lập cho `ChargeProcessor` và `RefundProcessor`.
+The key difference lies in the **columns**: the client needs to select **ACME as a bundle**, rather than making two independent choices for `ChargeProcessor` and `RefundProcessor`.
 
-Nếu dùng hai lời gọi Simple Factory một cách rời rạc, lập trình viên có thể vô tình viết:
+If two separate Simple Factory calls are used independently, a developer could accidentally write:
 
 ```java
 ChargeProcessor charge = SimpleChargeFactory.create(Provider.ACME);
 RefundProcessor refund = SimpleRefundFactory.create(Provider.NOVA);
-// Thu tiền và hoàn tiền đã thuộc hai nhà cung cấp khác nhau.
+// Charge and refund now belong to two different providers.
 ```
 
-Hai đối tượng có thể đều hợp lệ theo interface riêng của chúng, nhưng **không tương thích với nhau trong cùng một giao dịch**. Abstract Factory tạo ra một ranh giới rõ ràng:
+Both objects may be valid according to their individual interfaces, yet **incompatible with each other within the same transaction**. Abstract Factory establishes a clear boundary:
 
 ```java
 interface PaymentFactory {
@@ -95,7 +95,7 @@ interface PaymentFactory {
 }
 ```
 
-Mỗi concrete factory phụ trách cả một cột:
+Each concrete factory is responsible for an entire column:
 
 ```java
 final class AcmePaymentFactory implements PaymentFactory {
@@ -109,30 +109,30 @@ final class AcmePaymentFactory implements PaymentFactory {
 }
 ```
 
-Client chỉ nhận **một** `PaymentFactory` và tạo cả hai loại sản phẩm qua factory đó. Điều này đưa quyết định chọn nhà cung cấp về một điểm cấu hình, giúp giảm nguy cơ trộn các sản phẩm thuộc hai họ.
+The client receives only **one** `PaymentFactory` and creates both product types through that factory. This consolidates the provider selection decision into a single configuration point, reducing the risk of mixing products from two families.
 
 ```mermaid
 flowchart TB
-    A[Đọc cấu hình nhà cung cấp] --> B{Provider?}
+    A[Read provider configuration] --> B{Provider?}
     B -->|ACME| C[AcmePaymentFactory]
     B -->|NOVA| D[NovaPaymentFactory]
     C --> E[AcmeChargeProcessor]
     C --> F[AcmeRefundProcessor]
     D --> G[NovaChargeProcessor]
     D --> H[NovaRefundProcessor]
-    E --> I[Luồng thanh toán ACME]
+    E --> I[ACME payment flow]
     F --> I
-    G --> J[Luồng thanh toán NOVA]
+    G --> J[NOVA payment flow]
     H --> J
 ```
 
-Abstract Factory không tự cấm mọi tình huống trộn họ ở mức compiler. Client vẫn có thể cố ý lấy sản phẩm từ hai factory khác nhau. Lợi ích của mẫu là cung cấp một **giao thức tạo bộ sản phẩm có chủ đích**; tính đúng đắn còn phụ thuộc vào concrete factory, phạm vi sử dụng và kiểm thử hợp đồng.
+Abstract Factory does not automatically forbid every cross-family mix at the compiler level. A client could still deliberately obtain products from two different factories. The pattern's benefit is providing an **intentional protocol for creating a product suite**; correctness also depends on concrete factories, usage scope, and contract testing.
 
-## 4. Ví dụ Java đầy đủ: cùng một bài toán, hai cách dùng factory
+## 4. Complete Java Example: One Problem, Two Ways to Use Factories
 
-Ví dụ sau gộp hai tình huống trong một tệp `FactoryComparisonDemo.java`. Phần Simple Factory chỉ tạo bộ xử lý **thu tiền**; phần Abstract Factory cấp một **bộ thu tiền và hoàn tiền** theo cùng nhà cung cấp.
+The following example combines both scenarios in a single file `FactoryComparisonDemo.java`. The Simple Factory part creates only a **charge** processor; the Abstract Factory part supplies a **charge and refund suite** from the same provider.
 
-`PaymentReference` mang mã nhà cung cấp để minh họa điều kiện tương thích lúc hoàn tiền. Đây là ví dụ trên bộ nhớ, **không kết nối API thanh toán thực**; mã giao dịch được tạo đơn giản để dễ quan sát và không đại diện cho quy tắc định danh của hệ thống sản xuất.
+`PaymentReference` carries the provider code to illustrate the compatibility requirement during refunds. This is an in-memory example and **does not connect to a real payment API**; transaction IDs are kept simple for easy observation and do not represent production-system identification rules.
 
 ```java
 public class FactoryComparisonDemo {
@@ -148,7 +148,7 @@ public class FactoryComparisonDemo {
         }
     }
 
-    // Abstract products: hai loại sản phẩm khác nhau.
+    // Abstract products: two different product types.
     interface ChargeProcessor {
         PaymentReference charge(int amount);
     }
@@ -159,14 +159,14 @@ public class FactoryComparisonDemo {
 
     static final class AcmeChargeProcessor implements ChargeProcessor {
         public PaymentReference charge(int amount) {
-            System.out.println("ACME thu " + amount);
+            System.out.println("ACME charges " + amount);
             return new PaymentReference(Provider.ACME, "ACME-DEMO-1");
         }
     }
 
     static final class NovaChargeProcessor implements ChargeProcessor {
         public PaymentReference charge(int amount) {
-            System.out.println("NOVA thu " + amount);
+            System.out.println("NOVA charges " + amount);
             return new PaymentReference(Provider.NOVA, "NOVA-DEMO-1");
         }
     }
@@ -174,14 +174,14 @@ public class FactoryComparisonDemo {
     static final class AcmeRefundProcessor implements RefundProcessor {
         public void refund(PaymentReference reference) {
             requireProvider(reference, Provider.ACME);
-            System.out.println("ACME hoàn " + reference.id);
+            System.out.println("ACME refunds " + reference.id);
         }
     }
 
     static final class NovaRefundProcessor implements RefundProcessor {
         public void refund(PaymentReference reference) {
             requireProvider(reference, Provider.NOVA);
-            System.out.println("NOVA hoàn " + reference.id);
+            System.out.println("NOVA refunds " + reference.id);
         }
     }
 
@@ -189,25 +189,25 @@ public class FactoryComparisonDemo {
             PaymentReference reference, Provider expected) {
         if (reference == null || reference.provider != expected) {
             throw new IllegalArgumentException(
-                "Giao dịch không thuộc nhà cung cấp " + expected);
+                "Transaction does not belong to provider " + expected);
         }
     }
 
-    // Simple Factory: chọn MỘT implementation của ChargeProcessor.
+    // Simple Factory: selects ONE implementation of ChargeProcessor.
     static final class SimpleChargeFactory {
         static ChargeProcessor create(Provider provider) {
             if (provider == null) {
-                throw new IllegalArgumentException("Thiếu nhà cung cấp");
+                throw new IllegalArgumentException("Missing provider");
             }
             switch (provider) {
                 case ACME: return new AcmeChargeProcessor();
                 case NOVA: return new NovaChargeProcessor();
-                default: throw new IllegalArgumentException("Không hỗ trợ: " + provider);
+                default: throw new IllegalArgumentException("Unsupported: " + provider);
             }
         }
     }
 
-    // Abstract Factory: tạo nhiều loại sản phẩm của CÙNG MỘT HỌ.
+    // Abstract Factory: creates multiple product types of the SAME FAMILY.
     interface PaymentFactory {
         ChargeProcessor createChargeProcessor();
         RefundProcessor createRefundProcessor();
@@ -233,21 +233,21 @@ public class FactoryComparisonDemo {
         }
     }
 
-    // Một Simple Factory cũng có thể chọn CONCRETE ABSTRACT FACTORY.
+    // A Simple Factory can also select the CONCRETE ABSTRACT FACTORY.
     static final class PaymentFactorySelector {
         static PaymentFactory select(Provider provider) {
             if (provider == null) {
-                throw new IllegalArgumentException("Thiếu nhà cung cấp");
+                throw new IllegalArgumentException("Missing provider");
             }
             switch (provider) {
                 case ACME: return new AcmePaymentFactory();
                 case NOVA: return new NovaPaymentFactory();
-                default: throw new IllegalArgumentException("Không hỗ trợ: " + provider);
+                default: throw new IllegalArgumentException("Unsupported: " + provider);
             }
         }
     }
 
-    // Client sử dụng trọn bộ sản phẩm từ một PaymentFactory.
+    // Client uses the full product suite from a single PaymentFactory.
     static final class CheckoutService {
         private final PaymentFactory factory;
 
@@ -269,141 +269,141 @@ public class FactoryComparisonDemo {
             ? Provider.ACME
             : Provider.valueOf(args[0].toUpperCase(java.util.Locale.ROOT));
 
-        System.out.println("=== Chỉ thu tiền: Simple Factory ===");
+        System.out.println("=== Charge only: Simple Factory ===");
         ChargeProcessor charge = SimpleChargeFactory.create(provider);
         PaymentReference reference = charge.charge(100);
-        System.out.println("Mã tham chiếu: " + reference.id);
+        System.out.println("Reference ID: " + reference.id);
 
-        System.out.println("=== Thu và hoàn tiền: Abstract Factory ===");
+        System.out.println("=== Charge and refund: Abstract Factory ===");
         PaymentFactory family = PaymentFactorySelector.select(provider);
         new CheckoutService(family).simulatePaymentAndRefund(200);
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK:
+Compile and run with the JDK:
 
 ```bash
 javac -encoding UTF-8 FactoryComparisonDemo.java
 java FactoryComparisonDemo ACME
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```text
-=== Chỉ thu tiền: Simple Factory ===
-ACME thu 100
-Mã tham chiếu: ACME-DEMO-1
-=== Thu và hoàn tiền: Abstract Factory ===
-ACME thu 200
-ACME hoàn ACME-DEMO-1
+=== Charge only: Simple Factory ===
+ACME charges 100
+Reference ID: ACME-DEMO-1
+=== Charge and refund: Abstract Factory ===
+ACME charges 200
+ACME refunds ACME-DEMO-1
 ```
 
-Với `java FactoryComparisonDemo NOVA`, các đối tượng được chọn sẽ thuộc NOVA.
+With `java FactoryComparisonDemo NOVA`, the selected objects will belong to NOVA.
 
-**Điểm cần quan sát:** `PaymentFactorySelector.select(provider)` bản thân nó vẫn dùng logic kiểu Simple Factory để **chọn một concrete factory**. Hai kỹ thuật có thể kết hợp: Simple Factory chọn *factory của họ*; Abstract Factory sau đó tạo *các sản phẩm trong họ*. Việc sử dụng Abstract Factory không có nghĩa là tuyệt đối không được dùng `switch` ở điểm cấu hình.
+**Key observation:** `PaymentFactorySelector.select(provider)` itself still uses Simple Factory-style logic to **select a concrete factory**. The two techniques can work together: Simple Factory picks the *family's factory*; Abstract Factory then creates the *products within that family*. Using Abstract Factory does not mean `switch` is strictly forbidden at the configuration point.
 
-## 5. Khi nào nên chọn cách nào?
+## 5. When Should You Choose Which?
 
-Hãy quyết định dựa trên **số loại sản phẩm phải được lựa chọn nhất quán**, không dựa đơn thuần trên số lớp đang tồn tại:
+Base your decision on **the number of product types that must be selected consistently together**, not merely on how many classes exist:
 
-| Nhu cầu | Hướng chọn | Lý do |
+| Need | Recommended choice | Reason |
 | --- | --- | --- |
-| Chọn `JsonParser` hoặc `XmlParser` cho cùng interface `Parser` | Simple Factory | Chỉ có một vai trò đối tượng cần tạo |
-| Chọn `EmailSender` hoặc `SmsSender` cho interface `Notifier` | Simple Factory | Các biến thể thay thế nhau, không tạo thành bộ đa sản phẩm |
-| Chọn bộ `Button` + `Dialog` cùng chủ đề Light/Dark | Abstract Factory | Cần tạo đồng bộ hai loại sản phẩm thuộc cùng họ |
-| Chọn `ChargeProcessor` + `RefundProcessor` theo nhà cung cấp | Abstract Factory | Hai loại sản phẩm phải phù hợp với cùng một hệ thanh toán |
-| Chỉ cần inject sẵn một đối tượng đã được cấu hình | Có thể chưa cần factory | Client không có nhu cầu lựa chọn hay tạo thêm đối tượng |
-| Nhiều lớp nhưng mỗi lớp chỉ hỗ trợ một nghiệp vụ không liên quan | Các factory nhỏ hoặc inject riêng | Không có một họ sản phẩm chung cần thay thế |
+| Select `JsonParser` or `XmlParser` for the same `Parser` interface | Simple Factory | Only one object role needs to be created |
+| Select `EmailSender` or `SmsSender` for the `Notifier` interface | Simple Factory | Variants substitute for one another without forming a multi-product suite |
+| Select a `Button` + `Dialog` pair for the same Light/Dark theme | Abstract Factory | Two product types from the same family must be created consistently |
+| Select `ChargeProcessor` + `RefundProcessor` by provider | Abstract Factory | Both product types must match the same payment system |
+| Only need a single pre-configured object injected | A factory may not be needed yet | Client has no need to select or create additional objects |
+| Multiple classes each supporting an unrelated business task | Small factories or separate injection | There is no shared product family to swap |
 
-Một cách đặt câu hỏi ngắn gọn là: **“Khi thay biến thể A bằng B, client phải thay một đối tượng hay cả một tập đối tượng liên quan?”** Nếu chỉ một đối tượng qua một interface, Simple Factory thường đủ. Nếu phải thay một bộ các loại sản phẩm có quan hệ, Abstract Factory trở thành lựa chọn đáng cân nhắc.
+A concise question to ask is: **"When replacing variant A with B, must the client swap one object or an entire set of related objects?"** If it is just one object behind one interface, Simple Factory is usually enough. If an entire suite of related product types must be swapped, Abstract Factory becomes a strong candidate.
 
 ```mermaid
 flowchart TD
-    A[Cần chọn implementation khi tạo đối tượng] --> B{Có nhiều loại sản phẩm cần tạo cùng một họ?}
-    B -->|Không| C{Chỉ cần một đối tượng đã cấu hình sẵn?}
-    C -->|Có| D[Inject đối tượng trực tiếp]
-    C -->|Không| E[Simple Factory]
-    B -->|Có| F{Các loại phải phối hợp nhất quán?}
-    F -->|Có| G[Abstract Factory]
-    F -->|Không| H[Factory độc lập theo từng vai trò]
+    A[Need to choose an implementation when creating objects] --> B{Multiple product types to create in the same family?}
+    B -->|No| C{Only need one pre-configured object?}
+    C -->|Yes| D[Inject the object directly]
+    C -->|No| E[Simple Factory]
+    B -->|Yes| F{Must the types coordinate consistently?}
+    F -->|Yes| G[Abstract Factory]
+    F -->|No| H[Independent factories per role]
 ```
 
-Sơ đồ này là **gợi ý lựa chọn theo yêu cầu thường gặp**, không phải một quy tắc cứng. Còn cần cân nhắc vòng đời đối tượng, trạng thái cấu hình, cách quản lý dependency và khả năng mở rộng của hệ thống.
+This diagram is a **selection guide for common requirements**, not a rigid rule. You also need to consider object lifecycle, configuration state, dependency management, and system extensibility.
 
-## 6. Chi phí thay đổi khi hệ thống phát triển
+## 6. Cost of Change as the System Evolves
 
-Hai kỹ thuật tối ưu hai hướng thay đổi khác nhau:
+The two techniques optimize for different directions of change:
 
-### Thêm biến thể mới
+### Adding a New Variant
 
-Giả sử thêm nhà cung cấp `ORBIT`:
+Suppose we add provider `ORBIT`:
 
-- Với **Simple Factory**, tạo `OrbitChargeProcessor` rồi thêm logic ánh xạ `ORBIT` sang lớp này, hoặc đăng ký trong registry.
-- Với **Abstract Factory**, cần tạo `OrbitPaymentFactory` và toàn bộ sản phẩm cần thiết: `OrbitChargeProcessor`, `OrbitRefundProcessor`. Sau đó thêm hoặc đăng ký lựa chọn factory mới tại điểm cấu hình.
+- With **Simple Factory**, create `OrbitChargeProcessor` and add mapping logic from `ORBIT` to this class, or register it in a registry.
+- With **Abstract Factory**, create `OrbitPaymentFactory` and all required products: `OrbitChargeProcessor`, `OrbitRefundProcessor`. Then add or register the new factory choice at the configuration point.
 
-Abstract Factory giúp client không đổi khi nhận một factory khác, nhưng **không tự miễn trừ** việc cập nhật điểm chọn factory hoặc cơ chế đăng ký các biến thể.
+Abstract Factory keeps the client unchanged when receiving a different factory, but **does not eliminate** updating the factory-selection point or variant registration mechanism.
 
-### Thêm loại sản phẩm mới
+### Adding a New Product Type
 
-Giả sử hệ thống cần `WebhookVerifier` để xác thực sự kiện do nhà cung cấp gửi:
+Suppose the system needs a `WebhookVerifier` to validate events sent by the provider:
 
-- Nếu chức năng này **độc lập** với luồng thanh toán đang xét, có thể xây một abstraction riêng.
-- Nếu `WebhookVerifier` phải cùng bộ với `ChargeProcessor` và `RefundProcessor`, thêm `createWebhookVerifier()` vào `PaymentFactory`; khi đó **mọi** concrete factory phải triển khai loại sản phẩm mới.
+- If this capability is **independent** of the payment flow under consideration, you can build a separate abstraction.
+- If `WebhookVerifier` must belong to the same bundle as `ChargeProcessor` and `RefundProcessor`, add `createWebhookVerifier()` to `PaymentFactory`; **every** concrete factory must then implement the new product type.
 
-Đây là đánh đổi nổi bật của Abstract Factory: **thêm một họ mới** khá tự nhiên khi các loại sản phẩm đã ổn định; **thêm loại sản phẩm mới vào hợp đồng chung** thường ảnh hưởng đồng loạt các concrete factory và client liên quan. Không nên mở rộng factory theo kiểu “mọi dịch vụ liên quan đến thanh toán đều cho vào đây”; cần giữ ranh giới dựa trên các sản phẩm phải thay thế như một bộ.
+This is the prominent trade-off of Abstract Factory: **adding a new family** is quite natural when product types are stable; **adding a new product type to the shared contract** typically impacts all concrete factories and related clients at once. Avoid expanding the factory under the mindset of "every payment-related service goes in here"; keep the boundary aligned with products that must be swapped as a suite.
 
-## 7. Các nhầm lẫn dễ gặp
+## 7. Common Confusions
 
-### “Có nhiều lớp cụ thể thì phải dùng Abstract Factory”
+### "Having many concrete classes means you must use Abstract Factory"
 
-Sai. Mười lớp cùng triển khai `Parser` vẫn có thể là mười lựa chọn cho **một loại sản phẩm**. Simple Factory (hoặc dependency injection) có thể giải quyết hoàn toàn bài toán.
+False. Ten classes implementing `Parser` can still be ten choices for **one product type**. Simple Factory (or dependency injection) can solve that problem completely.
 
-### “Simple Factory luôn tệ vì dùng `switch`”
+### "Simple Factory is always bad because it uses `switch`"
 
-Không nhất thiết. Một `switch` tập trung tại điểm tạo đối tượng thường rõ ràng và dễ kiểm soát. Vấn đề xuất hiện khi logic lựa chọn bị sao chép khắp client, khi factory gánh quá nhiều trách nhiệm, hoặc khi yêu cầu đã chuyển sang quản lý cả một họ sản phẩm.
+Not necessarily. A `switch` centralized at the object-creation point is often clear and easy to control. Problems arise when selection logic is duplicated across clients, when a factory takes on too many responsibilities, or when requirements have shifted to managing an entire product family.
 
-### “Abstract Factory luôn cần sinh toàn bộ đối tượng ngay lúc khởi tạo”
+### "Abstract Factory always needs to instantiate all objects up front"
 
-Không. Concrete factory có thể tạo từng sản phẩm **khi client gọi phương thức**. Yêu cầu cốt lõi là các phương thức trong cùng factory cung cấp những biến thể thuộc cùng họ; không có nghĩa các sản phẩm phải được tạo cùng lúc hoặc factory phải lưu sẵn tất cả instance.
+No. A concrete factory can create each product **when the client calls the method**. The core requirement is that methods in the same factory supply variants of the same family; it does not mean products must be created simultaneously or that the factory must pre-store all instances.
 
-### “Đưa hai phương thức tạo vào một interface là đã có bảo đảm tương thích”
+### "Putting two creation methods in one interface guarantees compatibility"
 
-Chưa đủ. Một factory lỗi vẫn có thể trả về `AcmeChargeProcessor` cùng `NovaRefundProcessor`. Interface chỉ quy định kiểu trả về, không tự kiểm tra quy ước nhà cung cấp. Cần định nghĩa hợp đồng về cấu hình, phiên xử lý hoặc mã tham chiếu và kiểm tra bằng các tình huống cộng tác thực tế.
+Not enough. A buggy factory can still return `AcmeChargeProcessor` alongside `NovaRefundProcessor`. The interface only specifies return types; it does not enforce provider conventions. You must define contracts around configuration, processing sessions, or reference IDs and verify them with realistic collaboration scenarios.
 
-### “Tách các bộ xử lý thành factory là luôn giải quyết được mọi ngữ cảnh”
+### "Splitting processors into factories always solves every context"
 
-Chưa chắc. Cùng nhà cung cấp nhưng khác merchant account hoặc môi trường sandbox/production vẫn có thể không tương thích. Trong hệ thống thật, factory cần giữ hoặc nhận **ngữ cảnh cấu hình phù hợp với phạm vi giao dịch**, tránh trộn sản phẩm từ các phiên khác nhau.
+Not necessarily. The same provider with different merchant accounts or sandbox/production environments can still be incompatible. In real systems, a factory must hold or receive **configuration context matching the transaction scope** to avoid mixing products across sessions.
 
-## 8. Kiểm chứng lựa chọn thiết kế
+## 8. Verifying the Design Choice
 
-Đối với **Simple Factory**, các kiểm thử quan trọng gồm:
+For **Simple Factory**, key tests include:
 
-1. Mỗi đầu vào hợp lệ trả về đúng **loại triển khai** đáp ứng interface chung.
-2. Đầu vào không được hỗ trợ tạo lỗi rõ ràng hoặc kết quả được định nghĩa trong hợp đồng.
-3. Client có thể hoạt động qua interface, không cần ép kiểu sang lớp cụ thể.
+1. Every valid input returns the right **implementation type** satisfying the shared interface.
+2. Unsupported inputs produce a clear error or contract-defined outcome.
+3. Clients work through the interface without casting to concrete classes.
 
-Đối với **Abstract Factory**, ngoài việc kiểm tra đúng triển khai, cần xác nhận:
+For **Abstract Factory**, in addition to checking the right implementations, verify that:
 
-1. Mỗi concrete factory cung cấp **đủ các loại sản phẩm** theo hợp đồng.
-2. Các sản phẩm tạo từ **cùng một factory** cộng tác thành công trong cùng ngữ cảnh.
-3. Các ràng buộc như nhà cung cấp, merchant account, môi trường, giao thức và phiên bản được giữ nhất quán.
-4. Khi thay một concrete factory bằng factory khác, logic client vẫn sử dụng được các interface chung và giữ đúng hành vi được cam kết.
+1. Each concrete factory supplies **all product types** required by the contract.
+2. Products created from the **same factory** collaborate successfully in the same context.
+3. Constraints such as provider, merchant account, environment, protocol, and version remain consistent.
+4. When replacing one concrete factory with another, client logic still operates via the shared interfaces and preserves promised behavior.
 
-Ví dụ, trong mã ở phần 4, thử tạo `PaymentReference` thuộc `ACME` rồi truyền vào `NovaRefundProcessor.refund(...)` sẽ phát sinh `IllegalArgumentException`. Đây chỉ là một phép kiểm tra đơn giản để minh họa việc phát hiện trộn họ; kiểm thử nghiệp vụ thực phải bao phủ cả giao thức và dữ liệu giao dịch.
+For example, in the code in section 4, creating a `PaymentReference` belonging to `ACME` and passing it to `NovaRefundProcessor.refund(...)` throws `IllegalArgumentException`. This is just a simple check to illustrate detecting mixed families; real business tests must cover both protocol and transaction data.
 
-## 9. Bài tập phân loại
+## 9. Classification Exercise
 
-Xét ba yêu cầu:
+Consider three requirements:
 
-1. Ứng dụng đọc file `.csv`, `.json` và `.xml`, mỗi lần chọn **một** `DataReader` theo phần mở rộng.
-2. Ứng dụng hỗ trợ giao diện Light/Dark; mỗi màn hình cần đồng bộ `Button`, `Dialog` và `Menu`.
-3. Ứng dụng chỉ nhận một `Logger` đã được hệ thống dependency injection khởi tạo từ trước.
+1. An application reads `.csv`, `.json`, and `.xml` files, selecting **one** `DataReader` per extension each time.
+2. An application supports Light/Dark themes; each screen needs a consistent `Button`, `Dialog`, and `Menu`.
+3. An application simply receives a `Logger` pre-instantiated by the dependency injection system.
 
-**Gợi ý đáp án:** (1) ưu tiên Simple Factory nếu cần tự tạo đối tượng theo phần mở rộng; (2) Abstract Factory vì lựa chọn chủ đề chi phối **nhiều loại sản phẩm cần cùng họ**; (3) có thể inject trực tiếp `Logger`, chưa cần thêm factory. Nếu yêu cầu thay đổi, cách thiết kế cũng có thể thay đổi theo.
+**Suggested answers:** (1) prefer Simple Factory if you need to create objects yourself by extension; (2) Abstract Factory because the theme choice governs **multiple product types that must belong to the same family**; (3) inject `Logger` directly without adding a factory yet. As requirements evolve, the design can evolve accordingly.
 
-## Tổng kết
+## Summary
 
-Khi cần **chọn một lớp từ một nhóm lớp cùng vai trò**, hãy bắt đầu với **Simple Factory** nếu việc tạo một sản phẩm là đủ. Khi một lựa chọn đồng thời quyết định **nhiều loại sản phẩm phải phối hợp tương thích**, dùng **Abstract Factory** để mô hình hóa mỗi lựa chọn thành một họ và để client lấy cả bộ từ cùng concrete factory.
+When you need to **select one class from a group of classes serving the same role**, start with **Simple Factory** if creating a single product suffices. When one choice simultaneously determines **multiple product types that must work together compatibly**, use **Abstract Factory** to model each choice as a family and let the client obtain the entire suite from the same concrete factory.
 
-Hai kỹ thuật không loại trừ nhau: một Simple Factory có thể chọn concrete abstract factory, còn Abstract Factory xử lý việc tạo các sản phẩm của họ đã chọn. Chìa khóa của quyết định là **quan hệ giữa các sản phẩm và phạm vi cần giữ nhất quán**, không đơn thuần là đếm số lớp triển khai.
+The two techniques are not mutually exclusive: a Simple Factory can select the concrete abstract factory, while Abstract Factory handles creating the products of the chosen family. The key to the decision is **the relationship among products and the scope that must stay consistent**, not simply counting implementation classes.

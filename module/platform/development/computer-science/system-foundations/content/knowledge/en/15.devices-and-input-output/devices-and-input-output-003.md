@@ -1,317 +1,316 @@
-# Thăm dò, ngắt và lựa chọn cơ chế nhận biết hoàn tất I/O
+# Polling, Interrupts, and Choosing an I/O Completion Mechanism
 
-## 1. Vì sao CPU cần biết khi nào thiết bị hoàn tất I/O?
+## 1. Why Does the CPU Need to Know When a Device Finishes I/O?
 
-CPU và thiết bị vào ra có tốc độ, cách hoạt động và cơ chế điều khiển khác nhau. Khi ứng dụng yêu cầu đọc dữ liệu từ ổ lưu trữ, nhận gói mạng hoặc gửi dữ liệu tới thiết bị, thao tác có thể hoàn tất sau một khoảng thời gian. Trong lúc đó, CPU có thể tiếp tục xử lý công việc khác.
+The CPU and I/O devices differ in speed, operation, and control mechanisms. When an application requests reading data from storage, receiving a network packet, or sending data to a device, the operation may complete after some delay. Meanwhile, the CPU can continue working on other tasks.
 
-Hệ điều hành và trình điều khiển thiết bị cần biết khi nào yêu cầu I/O đã hoàn tất, thất bại hoặc cần được xử lý tiếp. Có hai cách cơ bản để nhận biết sự kiện:
+The operating system and device driver need to know when an I/O request has completed, failed, or needs further processing. There are two basic ways to detect events:
 
-- **Thăm dò (polling):** CPU hoặc trình điều khiển chủ động kiểm tra trạng thái thiết bị hay hàng đợi để xem công việc đã hoàn tất chưa.
-- **Ngắt (interrupt):** thiết bị hoặc bộ điều khiển báo cho CPU biết có sự kiện cần xử lý; CPU tạm dừng luồng phù hợp và chuyển tới trình xử lý ngắt.
+- **Polling:** the CPU or driver actively checks device or queue status to see if the work is done.
+- **Interrupt:** the device or controller notifies the CPU that an event needs handling; the CPU pauses the appropriate thread and transfers to an interrupt handler.
 
-Nhiều hệ thống kết hợp cả hai cách, chẳng hạn thăm dò trong một khoảng thời gian ngắn rồi chuyển sang chờ ngắt, hoặc dùng ngắt để báo có việc rồi thăm dò hàng đợi để lấy nhiều kết quả cùng lúc.
+Many systems combine both approaches, such as polling briefly before falling back to waiting for an interrupt, or using an interrupt to signal work and then polling a queue to harvest multiple results at once.
 
-Không có cơ chế nào tốt nhất trong mọi tình huống. Lựa chọn phụ thuộc vào số lượng sự kiện, tần suất I/O, độ trễ cần đạt, chi phí CPU, đặc điểm thiết bị và khả năng hỗ trợ của hệ điều hành.
+No single mechanism is best in every scenario. The choice depends on event count, I/O frequency, target latency, CPU cost, device characteristics, and OS support.
 
-## 2. Trạng thái và hoàn tất của một yêu cầu I/O
+## 2. States and Completion of an I/O Request
 
-### 2.1. Một yêu cầu I/O thường đi qua những trạng thái nào?
+### 2.1. What States Does an I/O Request Typically Go Through?
 
-Một yêu cầu I/O thường được gửi tới trình điều khiển, đưa vào hàng đợi của thiết bị hoặc bộ điều khiển, được thực hiện rồi trả về kết quả. Có thể mô hình hóa bằng các trạng thái:
+An I/O request is typically submitted to a driver, placed into a device or controller queue, executed, and returned with a result. It can be modeled with the following states:
 
-1. **Submitted:** yêu cầu đã được ứng dụng hoặc hệ điều hành gửi đi.
-2. **Queued:** yêu cầu đang chờ thiết bị hoặc bộ điều khiển xử lý.
-3. **In progress:** thiết bị đang thực hiện thao tác.
-4. **Completed:** thao tác hoàn tất thành công.
-5. **Failed / canceled:** thao tác kết thúc với lỗi hoặc bị hủy.
+1. **Submitted:** the request has been issued by the application or OS.
+2. **Queued:** the request is waiting to be processed by the device or controller.
+3. **In progress:** the device is executing the operation.
+4. **Completed:** the operation finished successfully.
+5. **Failed / canceled:** the operation ended with an error or was canceled.
 
-Trạng thái cụ thể do giao diện I/O và driver quy định. Một yêu cầu cũng có thể hoàn tất một phần, chẳng hạn chỉ đọc được một số byte trước khi gặp EOF hoặc lỗi.
+Specific states are defined by the I/O interface and driver. A request may also complete partially, such as reading fewer bytes before hitting EOF or an error.
 
-### 2.2. Hoàn tất thiết bị khác với hoàn tất ứng dụng
+### 2.2. Device Completion Differs from Application Completion
 
-Thiết bị báo đã hoàn thành một thao tác không nhất thiết đồng nghĩa ứng dụng đã nhận và xử lý dữ liệu. Ví dụ, card mạng có thể báo một gói đã được đưa vào bộ đệm nhận; driver còn phải xử lý mô tả gói, cập nhật ngăn xếp mạng và đánh thức tiến trình đang chờ. Tương tự, thiết bị lưu trữ có thể báo DMA hoàn tất; driver và hệ thống tệp vẫn cần xác nhận trạng thái, kiểm tra lỗi và đưa dữ liệu tới nơi tiêu thụ.
+A device reporting that it completed an operation does not necessarily mean the application has received and processed the data. For example, a network card may report that a packet has been placed into a receive buffer; the driver still has to process the packet descriptor, update the network stack, and wake up the waiting process. Similarly, a storage device may report DMA completion; the driver and filesystem still need to verify status, check errors, and deliver the data to the consumer.
 
-Vì vậy, cần xác định rõ “hoàn tất” ở tầng nào:
+Therefore, specify clearly at which layer "completion" occurs:
 
-- Thiết bị hoàn tất truyền hoặc nhận dữ liệu.
-- Bộ điều khiển hoàn tất lệnh và cập nhật trạng thái.
-- Driver đã xử lý sự kiện và cập nhật cấu trúc kernel.
-- Yêu cầu I/O của hệ điều hành được đánh dấu hoàn tất.
-- Ứng dụng được thông báo và có thể lấy kết quả.
+- The device completes transmitting or receiving data.
+- The controller completes the command and updates status.
+- The driver processes the event and updates kernel structures.
+- The OS I/O request is marked completed.
+- The application is notified and can retrieve the result.
 
-### 2.3. Thanh ghi trạng thái và hàng đợi hoàn tất
+### 2.3. Status Registers and Completion Queues
 
-Thiết bị thường cung cấp thanh ghi trạng thái (status register) hoặc cấu trúc mô tả (descriptor) để phần mềm biết trạng thái hiện tại. Driver có thể đọc thanh ghi qua giao diện I/O port hoặc memory-mapped I/O (MMIO), tùy kiến trúc.
+Devices typically provide a status register or descriptor structure so software can determine the current state. The driver can read registers via an I/O port or memory-mapped I/O (MMIO) interface, depending on architecture.
 
-Thiết bị hiện đại thường hỗ trợ hàng đợi lệnh và hàng đợi hoàn tất. Driver gửi một hoặc nhiều lệnh; thiết bị xử lý; sau đó ghi kết quả vào completion queue hoặc cập nhật descriptor. CPU cần biết có mục hoàn tất mới để thu hồi tài nguyên, xác nhận kết quả và đánh thức thành phần đang chờ.
+Modern devices commonly support command queues and completion queues. The driver submits one or more commands; the device processes them; then it writes results into a completion queue or updates descriptors. The CPU needs to know when new completion entries arrive so it can reclaim resources, confirm results, and wake waiting components.
 
-## 3. Thăm dò (Polling)
+## 3. Polling
 
-### 3.1. Cách hoạt động
+### 3.1. How It Works
 
-Với polling, CPU đọc trạng thái theo một vòng lặp hoặc theo lịch định kỳ cho đến khi điều kiện hoàn tất được thỏa mãn.
+With polling, the CPU reads status in a loop or on a periodic schedule until the completion condition is satisfied.
 
-Ví dụ giả mã đơn giản:
+Simple pseudocode example:
 
 ```c
 submit_io(request);
 
 while (!device_done(request)) {
-    // tiếp tục kiểm tra trạng thái
+    // keep checking status
 }
 
 handle_result(request);
 ```
 
-Trong ví dụ này, CPU liên tục kiểm tra trạng thái. Đây là **busy polling** (thăm dò bận): lõi CPU dành thời gian thực thi vòng lặp thay vì chuyển sang công việc khác.
+In this example, the CPU checks status continuously. This is **busy polling**: the CPU core spends time executing the loop instead of switching to other work.
 
-Một dạng khác là thăm dò theo chu kỳ: driver hoặc tiến trình kiểm tra sau một khoảng thời gian, rồi làm việc khác giữa các lần kiểm tra. Cách này giảm thời gian CPU bị chiếm liên tục nhưng có thể tăng độ trễ phát hiện hoàn tất.
+Another form is periodic polling: the driver or process checks after an interval and does other work between checks. This reduces continuous CPU occupancy but can increase completion-detection latency.
 
-### 3.2. Ưu điểm
+### 3.2. Advantages
 
-- **Độ trễ phát hiện thấp:** khi kiểm tra liên tục, phần mềm có thể nhận ra trạng thái mới gần như ngay sau khi thiết bị cập nhật.
-- **Luồng điều khiển đơn giản:** không cần thiết lập hoặc xử lý một lần chuyển ngắt cho mỗi sự kiện.
-- **Có thể hiệu quả khi sự kiện rất thường xuyên:** nếu thiết bị liên tục có kết quả, một lần polling có thể thu thập nhiều kết quả trong một lượt.
-- **Giảm chi phí ngắt trong tải cao:** polling theo lô có thể tránh việc CPU liên tục vào và ra trình xử lý ngắt.
+- **Low detection latency:** when checking continuously, software can notice new status almost immediately after the device updates it.
+- **Simple control flow:** no need to set up or handle an interrupt transition for every event.
+- **Effective when events are very frequent:** if the device continuously produces results, one polling pass can collect multiple results in a single sweep.
+- **Reduced interrupt overhead under heavy load:** batch polling avoids repeatedly entering and exiting interrupt handlers.
 
-### 3.3. Nhược điểm
+### 3.3. Disadvantages
 
-- **Tiêu thụ CPU:** busy polling lặp lại việc đọc trạng thái ngay cả khi chưa có dữ liệu mới.
-- **Lãng phí khi sự kiện thưa:** CPU có thể kiểm tra hàng nghìn lần trước khi một yêu cầu hoàn tất.
-- **Tốn năng lượng:** lõi CPU hoạt động liên tục có thể làm tăng công suất và nhiệt.
-- **Cạnh tranh tài nguyên:** polling quá nhiều có thể chiếm thời gian CPU của ứng dụng hoặc luồng khác.
-- **Thăm dò định kỳ có độ trễ:** nếu chỉ kiểm tra mỗi 1 ms, sự kiện có thể phải chờ gần một chu kỳ mới được phát hiện.
+- **CPU consumption:** busy polling repeats status reads even when no new data is available.
+- **Wasteful for sparse events:** the CPU might check thousands of times before one request finishes.
+- **Power cost:** keeping a CPU core continuously active increases power draw and heat.
+- **Resource contention:** excessive polling can steal CPU time from applications or other threads.
+- **Periodic polling adds latency:** checking only once every 1 ms means an event might wait nearly a full period before being detected.
 
-### 3.4. Chu kỳ polling và đánh đổi độ trễ
+### 3.4. Polling Interval and Latency Trade-Off
 
-Giả sử driver kiểm tra trạng thái mỗi T mili giây và thời điểm hoàn tất phân bố đều trong chu kỳ. Nếu bỏ qua thời gian xử lý, độ trễ chờ phát hiện trung bình xấp xỉ T/2, còn trường hợp xấu nhất gần T.
+Suppose a driver checks status every T milliseconds and completion times are uniformly distributed within the period. Ignoring processing time, average detection wait latency is roughly T/2, while the worst case is close to T.
 
-Giảm T giúp phát hiện nhanh hơn nhưng tăng số lần kiểm tra. Tăng T giảm chi phí polling nhưng làm sự kiện phải chờ lâu hơn. Trong thực tế, độ trễ còn phụ thuộc lịch CPU, hàng đợi, chi phí đọc thanh ghi và cơ chế đồng bộ.
+Decreasing T speeds up detection but increases check frequency. Increasing T reduces polling cost but makes events wait longer. In practice, latency also depends on CPU scheduling, queues, register read cost, and synchronization.
 
-### 3.5. Khi polling phù hợp?
+### 3.5. When Is Polling Suitable?
 
-Polling thường phù hợp khi:
+Polling is typically suitable when:
 
-- Yêu cầu độ trễ cực thấp và có thể dành riêng một lõi CPU.
-- Tần suất sự kiện cao, có nhiều kết quả để thu thập theo lô.
-- Thiết bị hoặc giao thức cung cấp hàng đợi mà driver có thể đọc hiệu quả.
-- Thời gian chờ rất ngắn và chi phí chuyển ngắt lớn hơn chi phí polling.
-- Môi trường nhúng hoặc hệ thống thời gian thực cần thời gian phản hồi có thể kiểm soát.
+- Extremely low latency is required and a CPU core can be dedicated.
+- Event frequency is high, with many results to harvest in batches.
+- The device or protocol provides queues the driver can read efficiently.
+- Wait times are very short and interrupt transition cost exceeds polling cost.
+- Embedded or real-time environments need predictable response times.
 
-Polling bận không nên được dùng mặc định cho mọi thao tác I/O kéo dài. Nếu yêu cầu có thể chờ hàng mili giây hoặc lâu hơn và CPU cần phục vụ tác vụ khác, cơ chế chờ hoặc ngắt thường tiết kiệm tài nguyên hơn.
+Busy polling should not be used by default for all long-running I/O operations. If a request may wait milliseconds or longer and the CPU needs to serve other tasks, waiting or interrupt-driven mechanisms are usually more resource-efficient.
 
-## 4. Ngắt (Interrupt-driven I/O)
+## 4. Interrupt-Driven I/O
 
-### 4.1. Cách hoạt động
+### 4.1. How It Works
 
-Với I/O dựa trên ngắt, CPU gửi yêu cầu rồi tiếp tục thực thi công việc khác hoặc đưa luồng yêu cầu vào trạng thái chờ. Khi thiết bị có sự kiện cần xử lý, nó phát tín hiệu ngắt thông qua bộ điều khiển ngắt. CPU nhận ngắt, lưu trạng thái cần thiết và chuyển tới trình xử lý ngắt tương ứng.
+With interrupt-driven I/O, the CPU submits a request and then continues executing other work or puts the requesting thread into a waiting state. When the device has an event requiring attention, it raises an interrupt signal through the interrupt controller. The CPU receives the interrupt, saves necessary state, and jumps to the corresponding interrupt handler.
 
-Luồng khái quát:
+General flow:
 
-    CPU / driver                         Thiết bị
+    CPU / driver                          Device
         |                                   |
-        |---- gửi yêu cầu I/O ------------>|
+        |---- submit I/O request ---------->|
         |                                   |
-        | tiếp tục công việc khác           |
-        |                                   | xử lý I/O
+        | continue other work               |
+        |                                   | process I/O
         |                                   |
-        |<--- tín hiệu interrupt -----------|
+        |<--- interrupt signal -------------|
         |                                   |
         v                                   |
-    Trình xử lý ngắt                         |
+    Interrupt handler                       |
         |                                   |
-        | xác nhận / ghi nhận trạng thái    |
-        | lên lịch xử lý tiếp                |
+        | acknowledge / record status       |
+        | schedule further processing       |
         v                                   |
-    Đánh thức luồng chờ / hoàn tất yêu cầu
+    Wake waiting thread / complete request
 
-Ngắt giúp CPU không phải liên tục đọc trạng thái thiết bị trong lúc chờ. Tuy nhiên, xử lý ngắt cũng có chi phí: lưu và khôi phục trạng thái, chuyển điều khiển, cập nhật cấu trúc dữ liệu, đồng bộ và có thể đánh thức luồng.
+Interrupts free the CPU from continuously reading device status while waiting. However, interrupt handling has costs: saving and restoring state, control transfer, updating data structures, synchronization, and potentially waking threads.
 
-### 4.2. Trình xử lý ngắt (ISR)
+### 4.2. Interrupt Service Routine (ISR)
 
-**Interrupt Service Routine (ISR)** là đoạn mã được gọi để xử lý một ngắt. ISR thường cần thực hiện nhanh các công việc thiết yếu:
+An **Interrupt Service Routine (ISR)** is the code invoked to handle an interrupt. An ISR generally needs to perform essential tasks quickly:
 
-- Xác định nguồn ngắt hoặc sự kiện liên quan.
-- Đọc trạng thái cần thiết và xác nhận ngắt theo giao thức thiết bị.
-- Ghi nhận sự kiện hoặc lấy thông tin tối thiểu.
-- Lên lịch phần xử lý tiếp theo nếu công việc cần nhiều thời gian.
-- Kết thúc để CPU có thể tiếp tục xử lý luồng bị gián đoạn hoặc sự kiện khác.
+- Identify the interrupt source or associated event.
+- Read necessary status and acknowledge the interrupt per device protocol.
+- Record the event or extract minimal information.
+- Schedule follow-up processing if the work requires significant time.
+- Exit so the CPU can resume the interrupted thread or handle other events.
 
-Không nên thực hiện toàn bộ công việc nặng trong ISR nếu có thể trì hoãn. Một ISR kéo dài làm tăng thời gian các ngắt khác phải chờ và ảnh hưởng độ phản hồi của hệ thống.
+Heavy work should not be performed inside an ISR if it can be deferred. A long-running ISR increases the time other interrupts must wait and degrades system responsiveness.
 
-### 4.3. Deferred work: xử lý phần việc còn lại
+### 4.3. Deferred Work: Handling Remaining Processing
 
-Nhiều hệ điều hành chia xử lý ngắt thành phần trên (top half) và phần dưới (bottom half), hoặc các cơ chế tương đương như softirq, tasklet, work queue hay deferred procedure call. Tên và ngữ nghĩa khác nhau theo hệ điều hành.
+Many operating systems split interrupt handling into a top half and a bottom half, or equivalent mechanisms such as softirqs, tasklets, work queues, or deferred procedure calls. Names and semantics vary by OS.
 
-Phần xử lý nhanh ghi nhận sự kiện và lên lịch công việc. Phần xử lý trì hoãn có thể chạy sau đó trong ngữ cảnh cho phép thực hiện nhiều thao tác hơn, chẳng hạn xử lý gói mạng, hoàn tất I/O hoặc đánh thức tiến trình.
+The fast handler records the event and schedules work. The deferred handler can run later in a context allowing more operations, such as processing network packets, completing I/O, or waking processes.
 
-Việc trì hoãn giúp ISR ngắn và giảm thời gian giữ CPU ở ngữ cảnh ngắt. Tuy nhiên, nó cũng tạo thêm một bước lập lịch nên kết quả không nhất thiết được chuyển tới ứng dụng ngay trong ISR.
+Deferral keeps ISRs short and reduces CPU time spent in interrupt context. However, it adds a scheduling step, so results are not necessarily delivered to the application inside the ISR itself.
 
-### 4.4. Interrupt controller và chia sẻ ngắt
+### 4.4. Interrupt Controllers and Interrupt Sharing
 
-Bộ điều khiển ngắt nhận tín hiệu từ thiết bị, quản lý ưu tiên và chuyển ngắt tới CPU phù hợp. Hệ thống đa lõi có thể phân phối ngắt tới các CPU khác nhau để cân bằng tải hoặc giữ tính cục bộ cache.
+The interrupt controller receives signals from devices, manages priorities, and routes interrupts to appropriate CPUs. Multicore systems can distribute interrupts across different CPUs to balance load or preserve cache locality.
 
-Một số thiết bị có thể chia sẻ đường ngắt. Khi đó, ISR phải xác định thiết bị nào thực sự tạo sự kiện bằng cách kiểm tra trạng thái. Các kiến trúc hiện đại còn hỗ trợ MSI/MSI-X, trong đó thiết bị gửi thông điệp ngắt thay vì dùng một đường tín hiệu vật lý cố định; nhiều vector cho phép phân phối sự kiện linh hoạt hơn.
+Some devices may share an interrupt line. In that case, ISRs must determine which device actually generated the event by checking status. Modern architectures also support MSI/MSI-X, where devices send interrupt messages instead of using a fixed physical signal line; multiple vectors allow more flexible event distribution.
 
-### 4.5. Ưu điểm và nhược điểm
+### 4.5. Advantages and Disadvantages
 
-| Khía cạnh | Ưu điểm của ngắt | Chi phí / giới hạn |
+| Aspect | Advantages of interrupts | Costs / limitations |
 |---|---|---|
-| CPU khi chờ | CPU có thể chạy tác vụ khác | Phải xử lý chuyển ngắt và đồng bộ |
-| Sự kiện thưa | Không cần liên tục kiểm tra trạng thái | Độ trễ phụ thuộc thời gian nhận và xử lý ngắt |
-| Tiêu thụ năng lượng | CPU có thể giảm hoạt động hoặc ngủ chờ | Ngắt thường xuyên làm CPU thức dậy nhiều |
-| Tải cao | Có thể gom sự kiện bằng interrupt moderation | Quá nhiều ngắt có thể gây interrupt storm hoặc quá tải CPU |
-| Độ phức tạp | Cơ chế báo sự kiện rõ ràng | Cần quản lý ISR, deferred work, race condition và trạng thái |
+| CPU while waiting | CPU can run other tasks | Must handle interrupt transitions and synchronization |
+| Sparse events | No need to continuously check status | Latency depends on interrupt delivery and handling time |
+| Power consumption | CPU can throttle down or sleep while waiting | Frequent interrupts wake the CPU often |
+| High load | Can coalesce events via interrupt moderation | Too many interrupts can cause interrupt storms or CPU overload |
+| Complexity | Clear event notification mechanism | Must manage ISRs, deferred work, race conditions, and state |
 
-## 5. DMA và cách báo hoàn tất truyền dữ liệu
+## 5. DMA and Data Transfer Completion Reporting
 
-### 5.1. DMA là gì?
+### 5.1. What Is DMA?
 
-**Direct Memory Access (DMA)** cho phép thiết bị hoặc bộ điều khiển DMA truyền dữ liệu giữa thiết bị và bộ nhớ mà CPU không phải tự sao chép từng byte hoặc từng từ dữ liệu. CPU vẫn tham gia thiết lập yêu cầu, vùng đệm, hướng truyền và xử lý kết quả; DMA đảm nhiệm phần truyền dữ liệu theo cấu hình.
+**Direct Memory Access (DMA)** enables a device or DMA controller to transfer data between the device and memory without the CPU copying every byte or word itself. The CPU still participates in setting up the request, buffers, transfer direction, and result handling; DMA handles the data movement per configuration.
 
-Ví dụ khi đọc một khối từ thiết bị lưu trữ:
+Example when reading a block from a storage device:
 
-1. Driver chuẩn bị buffer trong bộ nhớ và thông tin DMA phù hợp.
-2. Driver cấu hình descriptor hoặc thanh ghi điều khiển.
-3. Driver gửi lệnh cho thiết bị.
-4. Thiết bị hoặc DMA engine truyền dữ liệu vào RAM.
-5. Khi hoàn tất hoặc gặp lỗi, thiết bị cập nhật trạng thái và có thể phát ngắt.
-6. Driver xử lý kết quả, đồng bộ bộ nhớ nếu nền tảng yêu cầu và đánh thức luồng chờ.
+1. The driver prepares a buffer in memory and appropriate DMA information.
+2. The driver configures descriptors or control registers.
+3. The driver issues the command to the device.
+4. The device or DMA engine transfers data into RAM.
+5. On completion or error, the device updates status and may raise an interrupt.
+6. The driver processes the result, synchronizes memory if required by the platform, and wakes the waiting thread.
 
-DMA giảm công việc sao chép trực tiếp của CPU nhưng không làm mất nhu cầu đồng bộ và thông báo hoàn tất. Hệ điều hành cần bảo đảm vùng nhớ được ghim hoặc ánh xạ DMA đúng cách, địa chỉ thiết bị có thể sử dụng và cache coherency được xử lý phù hợp.
+DMA reduces direct CPU copying work, but does not eliminate the need for synchronization and completion notification. The OS must ensure memory regions are properly pinned or DMA-mapped, addresses are usable by the device, and cache coherency is handled appropriately.
 
-### 5.2. DMA không đồng nghĩa với I/O không đồng bộ
+### 5.2. DMA Does Not Mean Asynchronous I/O
 
-DMA mô tả cơ chế truyền dữ liệu giữa thiết bị và bộ nhớ. I/O không đồng bộ mô tả cách ứng dụng hoặc hệ điều hành quản lý thời gian chờ và thông báo kết quả. Một yêu cầu DMA có thể hoàn tất bằng ngắt, polling hoặc một cơ chế hàng đợi hoàn tất; ngược lại, không phải mọi I/O bất đồng bộ đều dùng DMA.
+DMA describes the data transfer mechanism between a device and memory. Asynchronous I/O describes how an application or OS manages waiting and result notification. A DMA request can complete via an interrupt, polling, or a completion queue mechanism; conversely, not all asynchronous I/O uses DMA.
 
-## 6. Các cách nhận biết hoàn tất trong hệ thống hiện đại
+## 6. Completion Detection in Modern Systems
 
-Ngoài polling thuần và ngắt thuần, thiết bị và hệ điều hành hiện đại thường dùng hàng đợi và cơ chế lai.
+Beyond pure polling and pure interrupts, modern devices and operating systems commonly use queues and hybrid mechanisms.
 
-### 6.1. Polling hàng đợi hoàn tất
+### 6.1. Polling the Completion Queue
 
-Driver có thể đọc completion queue để tìm các mục đã hoàn tất. Một mục thường chứa định danh yêu cầu, trạng thái, số byte truyền hoặc mã lỗi. Driver xử lý mục đó, thu hồi tài nguyên và cập nhật trạng thái yêu cầu.
+The driver can read a completion queue to find finished entries. An entry typically contains a request identifier, status, bytes transferred, or error code. The driver processes the entry, reclaims resources, and updates request state.
 
-Polling hàng đợi cho phép xử lý nhiều completion trong một lượt, giảm chi phí vào ngắt cho từng yêu cầu. Tuy nhiên, nếu hàng đợi trống mà CPU vẫn liên tục kiểm tra, chi phí polling có thể cao.
+Queue polling allows handling multiple completions in a single pass, reducing per-request interrupt entry overhead. However, if the queue is empty while the CPU keeps checking, polling cost can be high.
 
-### 6.2. Ngắt báo có completion
+### 6.2. Interrupts Signaling Available Completions
 
-Một lựa chọn là thiết bị phát ngắt khi có một hoặc nhiều mục mới trong completion queue. ISR hoặc phần xử lý trì hoãn đọc hàng đợi, xử lý các mục đang chờ rồi cập nhật vị trí tiêu thụ.
+An alternative is having the device raise an interrupt when one or more new entries appear in the completion queue. The ISR or deferred handler reads the queue, processes pending entries, and updates the consumer position.
 
-Ngắt có thể được **coalescing** hoặc **moderation**: thiết bị trì hoãn hoặc gộp nhiều sự kiện để phát ít ngắt hơn. Cách này giảm overhead khi tải cao, nhưng có thể tăng độ trễ cho completion đầu tiên trong nhóm.
+Interrupts can use **coalescing** or **moderation**: the device delays or batches multiple events to emit fewer interrupts. This reduces overhead at high load, though it can increase latency for the first completion in a batch.
 
-### 6.3. Adaptive polling và cơ chế lai
+### 6.3. Adaptive Polling and Hybrid Mechanisms
 
-Một số hệ thống dùng polling khi tải cao và chuyển sang ngắt khi tải thấp. Khi hàng đợi có nhiều sự kiện, polling có thể thu thập nhiều completion với chi phí thấp hơn xử lý từng ngắt. Khi hàng đợi rỗng lâu, hệ thống cho CPU làm việc khác hoặc chờ ngắt.
+Some systems use polling under high load and switch to interrupts under low load. When queues hold many events, polling can collect multiple completions at lower cost than handling individual interrupts. When queues stay empty for a while, the system lets the CPU do other work or wait for interrupts.
 
-Cách thích nghi có thể dựa vào độ sâu hàng đợi, số completion mỗi vòng, thời gian polling hoặc mức tải CPU. Mục tiêu là giữ độ trễ thấp khi có nhiều sự kiện mà không lãng phí CPU khi ít việc.
+Adaptation can be based on queue depth, completions per cycle, polling duration, or CPU load. The goal is keeping latency low when events are plentiful without wasting CPU when work is scarce.
 
-Ví dụ trong mạng, Linux NAPI kết hợp ngắt và polling: driver dùng ngắt để nhận biết có dữ liệu, sau đó tạm giảm ngắt và xử lý một lượng gói theo ngân sách polling. Khi xử lý hết backlog, cơ chế ngắt được bật lại. Đây là một ví dụ thực tế của cách lai để tránh quá nhiều ngắt khi lưu lượng cao.
+For example, in networking, Linux NAPI combines interrupts and polling: the driver uses an interrupt to detect arriving data, then temporarily suppresses interrupts and processes a budget of packets via polling. Once the backlog is drained, interrupts are re-enabled. This is a practical hybrid approach to avoid excessive interrupts under high traffic.
 
-### 6.4. Completion notification ở tầng ứng dụng
+### 6.4. Application-Layer Completion Notification
 
-Ứng dụng có thể nhận thông báo hoàn tất qua nhiều API:
+Applications can receive completion notifications through several APIs:
 
-- **Blocking I/O:** lời gọi đọc/ghi có thể chặn luồng cho đến khi có kết quả hoặc điều kiện phù hợp.
-- **Non-blocking I/O:** lời gọi trả về ngay nếu chưa thể hoàn tất; ứng dụng kiểm tra hoặc chờ sự kiện tiếp theo.
-- **Readiness notification:** hệ thống báo một socket hoặc đối tượng I/O sẵn sàng để thao tác; ứng dụng vẫn thực hiện lời gọi đọc/ghi để lấy dữ liệu.
-- **Completion notification:** hệ thống báo một yêu cầu I/O cụ thể đã hoàn tất và cung cấp kết quả.
-- **Callback hoặc event loop:** runtime nhận sự kiện và gọi hàm xử lý tương ứng.
+- **Blocking I/O:** read/write calls may block the thread until a result or suitable condition occurs.
+- **Non-blocking I/O:** calls return immediately if unable to complete yet; the application checks or waits for the next event.
+- **Readiness notification:** the system reports that a socket or I/O object is ready for an operation; the application still issues read/write to transfer data.
+- **Completion notification:** the system reports that a specific I/O request has completed and provides the result.
+- **Callbacks or event loops:** a runtime receives events and invokes corresponding handlers.
 
-Readiness và completion khác nhau. Readiness nói rằng thao tác có thể tiến hành mà không bị chặn theo điều kiện hiện tại; completion nói rằng một yêu cầu đã gửi trước đó đã kết thúc. Ví dụ, epoll thường thông báo readiness cho socket; IOCP trên Windows là mô hình completion port; io_uring trên Linux cung cấp hàng đợi submission và completion. Chi tiết API và ngữ nghĩa phụ thuộc nền tảng.
+Readiness and completion differ. Readiness states that an operation can proceed without blocking under current conditions; completion states that a previously submitted request has finished. For instance, epoll typically notifies readiness for sockets; IOCP on Windows is a completion port model; io_uring on Linux provides submission and completion queues. API details and semantics depend on the platform.
 
-## 7. So sánh và lựa chọn cơ chế
+## 7. Comparing and Choosing a Mechanism
 
-| Tiêu chí | Polling | Interrupt-driven | Lai / adaptive |
+| Criterion | Polling | Interrupt-driven | Hybrid / adaptive |
 |---|---|---|---|
-| Cách phát hiện | Chủ động kiểm tra trạng thái hoặc hàng đợi | Thiết bị báo sự kiện | Kết hợp kiểm tra chủ động và báo sự kiện |
-| Độ trễ khi tải cao | Có thể rất thấp nếu CPU luôn kiểm tra | Có thể tăng do nhiều ngắt và xử lý ngắt | Có thể duy trì độ trễ thấp bằng polling theo lô |
-| Chi phí CPU khi tải thấp | Có thể lãng phí nếu busy poll | Thường thấp hơn vì CPU làm việc khác | Có thể chuyển sang chờ ngắt |
-| Chi phí điều khiển | Vòng lặp kiểm tra đơn giản | Cần ISR, deferred work và đồng bộ | Phức tạp hơn vì phải chuyển chế độ |
-| Phù hợp | Tải dày, yêu cầu độ trễ cực thấp, có CPU dành riêng | Sự kiện thưa hoặc không đều | Tải thay đổi mạnh theo thời gian |
+| Detection method | Actively check status or queue | Device signals event | Combines active checking and event signaling |
+| High-load latency | Can be very low if CPU checks constantly | May rise due to many interrupts and handler overhead | Can maintain low latency via batch polling |
+| Low-load CPU cost | Can be wasteful if busy-polling | Generally lower since CPU does other work | Can switch to waiting for interrupts |
+| Control complexity | Simple checking loop | Requires ISR, deferred work, and synchronization | More complex due to mode switching |
+| Best suited for | Dense load, ultra-low latency requirements, dedicated CPU | Sparse or irregular events | Load that varies heavily over time |
 
-Có thể dùng các câu hỏi sau để lựa chọn:
+You can use these questions to choose:
 
-1. Sự kiện xảy ra thường xuyên hay thưa?
-2. Độ trễ tối đa và phân vị p99 yêu cầu là bao nhiêu?
-3. Có thể dành riêng một lõi CPU cho polling không?
-4. Chi phí xử lý ngắt có đáng kể khi thiết bị phát nhiều sự kiện không?
-5. Thiết bị hỗ trợ hàng đợi completion, MSI-X, interrupt moderation hay không?
-6. Hệ điều hành và driver có API polling hoặc cơ chế lai phù hợp không?
-7. Hệ thống ưu tiên thông lượng, độ trễ, công suất hay tính công bằng CPU?
+1. Do events occur frequently or sparsely?
+2. What are the required maximum and p99 latency bounds?
+3. Can a CPU core be dedicated to polling?
+4. Is interrupt handling overhead significant when the device emits many events?
+5. Does the device support completion queues, MSI-X, or interrupt moderation?
+6. Do the OS and driver provide suitable polling APIs or hybrid mechanisms?
+7. Does the system prioritize throughput, latency, power, or CPU fairness?
 
-Một máy chủ mạng tải rất cao có thể ưu tiên xử lý theo lô và polling có kiểm soát; máy tính cá nhân với thiết bị ít hoạt động thường hưởng lợi từ ngắt; thiết bị lưu trữ hoặc mạng có tải biến động có thể dùng cơ chế thích nghi.
+A very high-load network server may prioritize batching and controlled polling; a personal computer with lightly loaded peripherals usually benefits from interrupts; storage or network devices with fluctuating loads can use adaptive mechanisms.
 
-## 8. Race condition và những lỗi thường gặp khi chờ I/O
+## 8. Race Conditions and Common Pitfalls When Waiting for I/O
 
-### 8.1. Mất tín hiệu đánh thức (lost wakeup)
+### 8.1. Lost Wakeup
 
-Một lỗi kinh điển xảy ra khi luồng kiểm tra trạng thái chưa hoàn tất rồi chuẩn bị ngủ, trong khi thiết bị hoàn tất và gửi thông báo ngay trước khi luồng thực sự được đưa vào hàng đợi chờ. Nếu việc kiểm tra trạng thái và đăng ký chờ không được phối hợp nguyên tử, luồng có thể ngủ mãi dù yêu cầu đã hoàn tất.
+A classic bug occurs when a thread checks that status is not yet complete and prepares to sleep, while the device finishes and sends a notification right before the thread is actually placed onto the wait queue. If checking status and registering to wait are not coordinated atomically, the thread may sleep forever even though the request already completed.
 
-Một mẫu đúng thường là:
+A correct pattern typically looks like:
 
-1. Đăng ký trạng thái chờ hoặc đưa luồng vào hàng đợi chờ theo cơ chế đồng bộ của kernel.
-2. Kiểm tra lại điều kiện hoàn tất trong khi bảo vệ trạng thái cần thiết.
-3. Nếu chưa hoàn tất, cho phép luồng ngủ.
-4. Khi sự kiện xảy ra, handler cập nhật trạng thái và đánh thức luồng.
-5. Luồng thức dậy kiểm tra lại điều kiện trước khi tiếp tục.
+1. Register wait state or add the thread to a wait queue using the kernel's synchronization mechanism.
+2. Recheck the completion condition while protecting the necessary state.
+3. If still incomplete, allow the thread to sleep.
+4. When the event occurs, the handler updates state and wakes the thread.
+5. The awakened thread rechecks the condition before proceeding.
 
-Điều kiện cần được kiểm tra trong vòng lặp vì luồng có thể thức dậy giả (spurious wakeup), bị đánh thức bởi sự kiện khác hoặc trạng thái đã thay đổi trước khi nó chạy lại.
+The condition must be checked in a loop because a thread can experience a spurious wakeup, be awakened by another event, or find that state changed before it ran again.
 
-### 8.2. Ngắt đến trước khi luồng chờ
+### 8.2. Interrupt Arriving Before the Thread Waits
 
-Một yêu cầu có thể hoàn tất rất nhanh, thậm chí trước khi ứng dụng bắt đầu chờ. API và driver phải lưu trạng thái completion để lần kiểm tra sau nhìn thấy kết quả. Không nên dựa vào giả định “gửi yêu cầu xong thì ứng dụng chắc chắn chờ trước khi thiết bị hoàn tất”.
+A request can complete very quickly, even before the application starts waiting. APIs and drivers must record completion state so a subsequent check observes the result. Never rely on the assumption "after submitting a request, the application will definitely be waiting before the device finishes."
 
-### 8.3. Đọc trạng thái và memory ordering
+### 8.3. Reading Status and Memory Ordering
 
-CPU, thiết bị và driver có thể quan sát dữ liệu theo thứ tự khác nhau nếu thiếu cơ chế đồng bộ phù hợp. Khi thiết bị DMA ghi dữ liệu rồi cập nhật cờ hoàn tất, driver cần bảo đảm đọc cờ và dữ liệu theo đúng thứ tự mà nền tảng yêu cầu. Một số kiến trúc cần memory barrier hoặc thao tác đồng bộ DMA/cache cụ thể.
+The CPU, device, and driver can observe data in different orders without proper synchronization. When a DMA device writes data and then updates a completion flag, the driver must ensure the flag and data are read in the order required by the platform. Some architectures require specific memory barriers or DMA/cache synchronization operations.
 
-Từ khóa volatile trong ngôn ngữ lập trình không tự thay thế mọi memory barrier, cache maintenance hoặc quy tắc truy cập MMIO. Driver phải dùng API và primitive đồng bộ được hệ điều hành, kiến trúc và bus thiết bị quy định.
+The volatile keyword in programming languages does not replace all memory barriers, cache maintenance, or MMIO access rules. Drivers must use the synchronization APIs and primitives specified by the OS, architecture, and device bus.
 
-### 8.4. Xử lý ngắt quá nhiều
+### 8.4. Excessive Interrupt Processing
 
-Nếu thiết bị phát ngắt liên tục trong khi CPU không xử lý kịp, hệ thống có thể rơi vào tình trạng **interrupt storm**. CPU dành phần lớn thời gian xử lý ngắt, khiến ứng dụng ít có cơ hội chạy. Cơ chế coalescing, giới hạn ngân sách xử lý, polling theo lô và kiểm soát nguồn phát ngắt giúp giảm nguy cơ này.
+If a device raises interrupts continuously faster than the CPU can handle them, the system can enter an **interrupt storm**. The CPU spends most of its time handling interrupts, starving applications. Coalescing, processing budget limits, batch polling, and controlling interrupt generation help mitigate this risk.
 
-## 9. Ví dụ tổng hợp: đọc dữ liệu từ ổ NVMe
+## 9. Synthesis Example: Reading Data from an NVMe Drive
 
-Ổ NVMe dùng hàng đợi lệnh để trao đổi yêu cầu giữa driver và thiết bị. Một đường đi khái quát:
+An NVMe drive uses command queues to exchange requests between driver and device. A high-level flow:
 
-1. Driver tạo command descriptor trong submission queue.
-2. Driver cập nhật vị trí hàng đợi và thông báo cho thiết bị bằng cơ chế doorbell.
-3. Bộ điều khiển NVMe lấy lệnh, truy cập vùng dữ liệu qua DMA và thực hiện thao tác lưu trữ.
-4. Khi lệnh hoàn tất, bộ điều khiển ghi completion entry vào completion queue.
-5. Thiết bị có thể phát MSI-X để báo CPU có completion mới; tùy cấu hình, driver cũng có thể polling completion queue.
-6. Driver kiểm tra trạng thái completion, cập nhật yêu cầu, giải phóng tài nguyên và đánh thức tiến trình hoặc thông báo cho API bất đồng bộ.
+1. The driver creates a command descriptor in a submission queue.
+2. The driver updates the queue index and notifies the device via a doorbell mechanism.
+3. The NVMe controller fetches the command, accesses the data region via DMA, and performs the storage operation.
+4. When the command finishes, the controller writes a completion entry into a completion queue.
+5. The device may raise MSI-X to inform the CPU of new completions; depending on configuration, the driver can also poll the completion queue.
+6. The driver inspects completion status, updates the request, releases resources, and wakes the process or notifies an asynchronous API.
 
-Nếu tải I/O thấp, ngắt có thể giúp CPU ngủ hoặc chạy tác vụ khác trong lúc chờ. Nếu có nhiều lệnh hoàn tất liên tục, polling theo lô có thể giảm chi phí xử lý ngắt. Một số cấu hình NVMe hỗ trợ interrupt coalescing hoặc nhiều queue gắn với các CPU khác nhau để tăng khả năng mở rộng.
+If I/O load is low, interrupts allow the CPU to sleep or run other tasks while waiting. If many commands complete continuously, batch polling can cut interrupt overhead. Some NVMe setups support interrupt coalescing or multiple queues bound to separate CPUs to improve scalability.
 
-Đây là mô tả khái quát; chi tiết như số queue, ánh xạ CPU, DMA mapping và cơ chế báo hoàn tất phụ thuộc driver, hệ điều hành và cấu hình thiết bị.
+This is a high-level description; details such as queue count, CPU mapping, DMA mapping, and completion reporting depend on the driver, OS, and device configuration.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Confusions
 
-**“Polling luôn chậm hơn ngắt.”** Polling bận có thể phát hiện sự kiện rất nhanh khi CPU liên tục kiểm tra; ngắt có chi phí chuyển điều khiển. Đổi lại, polling có thể lãng phí CPU khi sự kiện thưa.
+**"Polling is always slower than interrupts."** Busy polling can detect events very rapidly when the CPU checks continuously; interrupts incur control-transfer overhead. In return, polling can waste CPU when events are sparse.
 
-**“Dùng ngắt thì CPU không phải làm gì khi chờ.”** CPU có thể chạy tác vụ khác hoặc ngủ, nhưng vẫn cần xử lý ISR, deferred work và hoàn tất yêu cầu.
+**"With interrupts, the CPU does nothing while waiting."** The CPU can run other tasks or sleep, but it still has to run ISRs, deferred work, and request completion.
 
-**“DMA tự thông báo cho ứng dụng khi hoàn tất.”** DMA chỉ mô tả truyền dữ liệu. Driver vẫn cần phát hiện trạng thái hoàn tất bằng ngắt, polling hoặc cơ chế khác rồi cập nhật yêu cầu.
+**"DMA notifies the application automatically upon completion."** DMA only describes data transfer. The driver still needs to detect completion status via interrupts, polling, or another mechanism and then update the request.
 
-**“Một interrupt tương ứng với đúng một yêu cầu I/O.”** Thiết bị có thể gộp nhiều completion trước khi phát một ngắt; ISR có thể xử lý nhiều mục trong hàng đợi.
+**"One interrupt corresponds to exactly one I/O request."** A device can coalesce multiple completions before raising one interrupt; an ISR can process multiple queue entries.
 
-**“Readiness notification có nghĩa yêu cầu đọc đã hoàn tất.”** Readiness chỉ báo thao tác có thể tiến hành; completion notification báo yêu cầu đã kết thúc.
+**"Readiness notification means the read request has completed."** Readiness only indicates the operation can proceed; completion notification indicates the request has finished.
 
-**“Mỗi lần chuyển vào ISR đều phải chuyển sang tiến trình khác.”** Xử lý ngắt có thể kết thúc rồi quay lại cùng luồng; chuyển ngữ cảnh chỉ xảy ra khi bộ lập lịch chọn luồng khác.
+**"Every entry into an ISR must switch to a different process."** Interrupt handling can finish and return to the same thread; a context switch occurs only if the scheduler picks another thread.
 
-## 11. Kết nối với nền tảng hệ thống máy tính
+## 11. Connections to Computer System Foundations
 
-Polling và interrupt-driven I/O liên kết nhiều cơ chế phần cứng và phần mềm:
+Polling and interrupt-driven I/O connect many hardware and software mechanisms:
 
-- **CPU và chế độ đặc quyền:** CPU nhận ngắt, chuyển tới handler và thực thi mã driver trong ngữ cảnh đặc quyền.
-- **Mạch số và bộ điều khiển:** thiết bị cập nhật bit trạng thái, descriptor và tín hiệu ngắt theo giao thức phần cứng.
-- **Bộ nhớ:** DMA ghi dữ liệu vào RAM; cache coherency và memory barrier bảo đảm CPU nhìn thấy dữ liệu đúng thứ tự.
-- **Hệ điều hành:** driver, scheduler, wait queue, ISR và deferred work phối hợp hoàn tất yêu cầu.
-- **Mạng:** driver mạng có thể dùng interrupt moderation và polling theo lô để xử lý packet ở tải cao.
-- **Lưu trữ:** NVMe và các thiết bị hiện đại dùng submission/completion queue để quản lý nhiều I/O đồng thời.
-- **Hiệu năng và năng lượng:** polling giảm độ trễ trong một số trường hợp nhưng tiêu tốn CPU; ngắt tiết kiệm CPU khi tải thấp nhưng có overhead khi sự kiện dày.
+- **CPU and privilege modes:** the CPU receives interrupts, jumps to handlers, and executes driver code in privileged context.
+- **Digital circuits and controllers:** devices update status bits, descriptors, and interrupt signals according to hardware protocols.
+- **Memory:** DMA writes data to RAM; cache coherency and memory barriers ensure the CPU sees data in the right order.
+- **Operating system:** drivers, scheduler, wait queues, ISRs, and deferred work coordinate to complete requests.
+- **Networking:** network drivers can use interrupt moderation and batch polling to handle packets under high load.
+- **Storage:** NVMe and modern devices use submission/completion queues to manage many concurrent I/Os.
+- **Performance and energy:** polling reduces latency in some cases at the cost of CPU; interrupts save CPU at low load but add overhead at high event rates.
 
-Khi thiết kế hoặc phân tích đường đi I/O, hãy xác định ai phát hiện sự kiện hoàn tất, trạng thái được lưu ở đâu, dữ liệu đã sẵn sàng ở tầng nào, và thành phần nào đánh thức ứng dụng. Từ đó có thể chọn polling, ngắt hoặc cơ chế lai phù hợp với yêu cầu độ trễ, thông lượng và tài nguyên của hệ thống.
-
+When designing or analyzing an I/O path, identify who detects completion, where state is stored, at which layer data is ready, and which component wakes the application. From there, you can choose polling, interrupts, or a hybrid mechanism suited to the system's latency, throughput, and resource requirements.

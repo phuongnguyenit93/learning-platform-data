@@ -1,378 +1,378 @@
-# Chuyển yêu cầu mơ hồ thành hợp đồng và trường hợp kiểm tra
+# Turning Ambiguous Requirements into Contracts and Test Cases
 
-Một yêu cầu như **“Khách VIP được giảm 10% khi đơn hàng đủ điều kiện”** nghe có vẻ rõ ràng. Nhưng trước khi viết code, nhóm phát triển vẫn cần trả lời: “đơn hàng” được tính trước hay sau phí giao hàng? “Đủ điều kiện” bắt đầu từ đúng ngưỡng hay phải lớn hơn ngưỡng? Giảm giá có áp dụng cho thuế không? Nếu số tiền lẻ theo đơn vị tiền tệ thì làm tròn thế nào? Ai xác nhận khách là VIP? Có cộng dồn coupon không?
+A requirement such as **"VIP customers receive a 10% discount on eligible orders"** sounds clear at first. Yet before writing code, the development team still needs answers: is "order" calculated before or after shipping fees? Does "eligible" start at the threshold or strictly above it? Does the discount apply to tax? If the amount has fractional currency units, how is it rounded? Who confirms the customer is a VIP? Does it stack with coupons?
 
-Nếu mỗi người tự hiểu một cách, implementation có thể biên dịch, test vẫn xanh, nhưng các thành phần trong hệ thống lại cho ra kết quả khác nhau. Khi lỗi xuất hiện, nhóm khó biết đó là lỗi code hay do yêu cầu chưa từng được thống nhất.
+If everyone interprets it their own way, the implementation may compile and tests may pass, while different components in the system produce conflicting results. When a defect appears, the team struggles to tell whether it is a coding bug or a requirement that was never agreed upon.
 
-Trong chương **Thực hành** của module **CODE_QUALITY_FUNDAMENTALS**, bài này hướng dẫn một quy trình biến câu chữ mơ hồ thành **hợp đồng có thể kiểm chứng**, sau đó suy ra các **trường hợp kiểm tra** và hiện thực bằng Java. Mục tiêu là luyện cách đặt câu hỏi, ghi nhận quyết định, xác định oracle và viết test có ý nghĩa để mã nguồn trở nên **đáng tin cậy, dễ hiểu và dễ thay đổi**.
+In the **Practice** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, this lesson walks through a process for turning ambiguous prose into a **verifiable contract**, then deriving **test cases** and implementing them in Java. The goal is to practice asking clarifying questions, recording decisions, defining test oracles, and writing meaningful tests so source code becomes **reliable, understandable, and changeable**.
 
-> Đừng bắt đầu bằng cách đoán ý nghĩa của một câu yêu cầu. Hãy tách những từ chưa rõ thành câu hỏi, xác nhận quyết định, rồi mới viết điều kiện và test.
+> Do not start by guessing what a requirement statement means. Split unclear wording into questions, confirm decisions, and only then write conditions and tests.
 
-## 1. Bài thực hành: một yêu cầu chưa đủ rõ
+## 1. Practice Exercise: An Underspecified Requirement
 
-Giả sử nhóm sản phẩm gửi yêu cầu:
+Suppose the product team submits this requirement:
 
-> Khách hàng VIP được giảm 10% cho đơn hàng đủ điều kiện. Không áp dụng ưu đãi cho đơn không hợp lệ. Hệ thống phải tính chính xác số tiền cuối cùng và không được để khách hàng bị tính sai khi đặt lại yêu cầu.
+> VIP customers receive a 10% discount on eligible orders. Do not apply the discount to invalid orders. The system must calculate the final amount accurately and must not overcharge the customer when a request is retried.
 
-Đây là **đầu vào ban đầu**, chưa phải hợp đồng để triển khai. Câu chữ chứa nhiều khái niệm cần làm rõ:
+This is an **initial input**, not a contract ready for implementation. The wording contains several terms that need clarification:
 
-- **VIP:** ai xác định trạng thái và tại thời điểm nào?
-- **10%:** tính trên cơ sở tiền nào?
-- **Đủ điều kiện:** có ngưỡng tối thiểu, giới hạn tối đa hoặc loại hàng bị loại trừ không?
-- **Đơn không hợp lệ:** không hợp lệ ở bước nào, trả lỗi gì, có tạo dữ liệu không?
-- **Số tiền cuối cùng:** gồm thuế, vận chuyển, phụ phí và coupon hay không?
-- **Đặt lại yêu cầu:** retry do timeout, double-click hay gửi cùng một request ID?
+- **VIP:** who determines this status and at what point in time?
+- **10%:** calculated on what base amount?
+- **Eligible:** is there a minimum threshold, maximum cap, or excluded item categories?
+- **Invalid orders:** invalid at which step, returning which error, and should any data be created?
+- **Final amount:** does it include tax, shipping, surcharges, and coupons?
+- **Retried request:** retry due to timeout, double-click, or resending the same request ID?
 
-Nếu bỏ qua những điểm này, code có thể phải chứa các giả định không được ai phê duyệt.
+Skipping these points forces the code to embed unapproved assumptions.
 
-### 1.1. Vì sao câu chữ tự nhiên chưa phải hợp đồng?
+### 1.1. Why Natural Language Is Not Yet a Contract
 
-Ngôn ngữ tự nhiên phù hợp để truyền đạt mục tiêu, nhưng một số từ có thể mang nhiều nghĩa:
+Natural language works well to convey intent, but certain phrases can carry multiple meanings:
 
-| Cụm từ | Những cách hiểu có thể khác nhau |
+| Phrase | Possible Different Interpretations |
 | --- | --- |
-| **Từ 200.000 đồng** | >= 200.000 hay > 200.000? |
-| **Đơn hàng** | Tổng hàng hóa, tổng sau giảm giá hay số tiền phải thanh toán? |
-| **Khách VIP** | Trạng thái hiện tại, trạng thái lúc tạo đơn hay trạng thái lúc thanh toán? |
-| **Giảm 10%** | Làm tròn xuống, làm tròn gần nhất hay giữ phần lẻ? |
-| **Không áp dụng** | Trả mức giảm bằng 0, từ chối đơn hay báo lỗi? |
-| **Đặt lại yêu cầu** | Có tạo đơn mới, trả lại kết quả cũ hay gửi lại tác dụng phụ? |
-| **Chính xác** | Đúng theo công thức nào, đơn vị nào và mức sai số nào? |
+| **From 200,000 VND** | >= 200,000 or > 200,000? |
+| **Order** | Merchandise subtotal, post-discount subtotal, or total payable? |
+| **VIP customer** | Current status, status at order creation, or status at payment? |
+| **10% off** | Round down, round to nearest, or keep fractions? |
+| **Do not apply** | Return 0 discount, reject the order, or throw an error? |
+| **Retried request** | Create a new order, return the previous result, or re-trigger side effects? |
+| **Accurately** | According to which formula, which unit, and what tolerance? |
 
-Một yêu cầu chỉ trở nên đủ rõ khi người thực hiện và người xác nhận cùng hiểu **đầu vào, điều kiện, kết quả, lỗi, trạng thái và giới hạn** theo cùng một cách.
+A requirement becomes clear only when the implementer and the stakeholder understand **inputs, conditions, outputs, errors, state, and boundaries** in the exact same way.
 
-## 2. Bước đầu tiên: bóc tách điều đã biết và điều chưa biết
+## 2. First Step: Separate Knowns from Unknowns
 
-Đọc yêu cầu một lượt và phân loại từng phát biểu:
+Read the requirement once and classify each statement:
 
-1. **Thông tin đã xác định:** nội dung được nêu rõ, có thể trích dẫn.
-2. **Thông tin thiếu:** yêu cầu chưa nói tới.
-3. **Thông tin mơ hồ:** có nhiều cách diễn giải.
-4. **Giả định tạm thời:** điều nhóm đang dùng để tiếp tục phân tích, chưa được phê duyệt.
-5. **Quyết định đã xác nhận:** cách hiểu đã được người có thẩm quyền thống nhất.
+1. **Confirmed facts:** explicitly stated content that can be quoted.
+2. **Missing information:** aspects the requirement does not mention.
+3. **Ambiguous information:** phrasing with multiple interpretations.
+4. **Temporary assumptions:** working assumptions the team uses to continue analysis, not yet approved.
+5. **Confirmed decisions:** interpretations agreed upon by an authorized stakeholder.
 
-Không nên biến giả định thành sự thật bằng cách đưa nó thẳng vào tên biến hoặc comment.
+Do not turn an assumption into a fact by baking it straight into variable names or comments.
 
-### 2.1. Lập bảng câu hỏi làm rõ
+### 2.1. Building a Clarification Table
 
-Với yêu cầu giảm giá VIP, bảng đầu tiên có thể như sau:
+For the VIP discount requirement, an initial table might look like this:
 
-| Chủ đề | Câu hỏi cần làm rõ | Vì sao quan trọng |
+| Topic | Question to Clarify | Why It Matters |
 | --- | --- | --- |
-| Đối tượng | VIP được xác định từ nguồn nào? | Tránh client tự gửi vip=true |
-| Thời điểm | Trạng thái VIP được chụp lúc tạo báo giá hay lúc thanh toán? | Tránh cùng đơn có kết quả thay đổi giữa các bước |
-| Cơ sở tính | 10% tính trên tiền hàng, tiền sau coupon hay tổng thanh toán? | Tránh các module tính khác nhau |
-| Ngưỡng | “Đủ điều kiện” có ngưỡng tối thiểu không? Biên có bao gồm không? | Xác định điều kiện so sánh |
-| Phạm vi | Thuế, phí giao hàng, phụ phí có được giảm không? | Xác định số tiền chịu giảm |
-| Coupon | Có được cộng dồn không? Nếu có thì thứ tự ra sao? | Thứ tự giảm có thể làm đổi kết quả |
-| Làm tròn | Phần lẻ của VND xử lý thế nào? | Tránh sai khác giữa dịch vụ |
-| Đầu vào lỗi | Số tiền âm, null hoặc thiếu dữ liệu được xử lý thế nào? | Ngăn kết quả vô nghĩa |
-| Vòng đời | Đơn hủy hoặc hết hạn xử lý ưu đãi thế nào? | Tránh giữ trạng thái hoặc thu tiền sai |
-| Retry | Gửi lại cùng yêu cầu có tạo đơn hoặc tính ưu đãi lần nữa không? | Bảo vệ tính idempotent |
+| Subject | From what source is VIP status determined? | Prevents clients from sending `vip=true` themselves |
+| Timing | Is VIP status snapshotted when creating a quote or at payment? | Avoids results changing mid-flow for the same order |
+| Base amount | Is 10% calculated on merchandise subtotal, post-coupon subtotal, or total payable? | Prevents different modules from using different bases |
+| Threshold | Does "eligible" have a minimum threshold? Is the boundary inclusive? | Defines the comparison condition |
+| Scope | Are tax, shipping fees, and surcharges discounted? | Defines the discountable amount |
+| Coupons | Can coupons stack? If so, in what order? | Discount ordering can change the final result |
+| Rounding | How are fractional VND amounts handled? | Prevents discrepancies across services |
+| Bad input | How are negative amounts, nulls, or missing fields handled? | Prevents nonsensical results |
+| Lifecycle | How do cancelled or expired orders handle discounts? | Prevents stale state or incorrect charges |
+| Retry | Does resending the same request create another order or re-apply side effects? | Protects idempotency |
 
-### 2.2. Xếp câu hỏi theo mức độ ảnh hưởng
+### 2.2. Ordering Questions by Impact
 
-Không phải mọi câu hỏi đều cần giải quyết cùng lúc. Ưu tiên câu hỏi có thể làm đổi:
+Not every question needs an immediate answer. Prioritize questions that can change:
 
-- Số tiền khách phải trả.
-- Quyền được hưởng ưu đãi.
-- Trạng thái hoặc tác dụng phụ của đơn hàng.
-- Tính tương thích với client và dữ liệu hiện tại.
-- Cách hệ thống xử lý retry hoặc phục hồi lỗi.
+- The amount the customer pays.
+- Eligibility for the discount.
+- Order state or side effects.
+- Compatibility with existing clients and data.
+- How the system handles retries or error recovery.
 
-Những điểm như tên hiển thị trong giao diện có thể được xác nhận ở giai đoạn khác nếu không ảnh hưởng hợp đồng tính tiền.
+Details like UI display labels can be confirmed separately if they do not affect the pricing contract.
 
-### 2.3. Ghi câu hỏi sao cho người trả lời có thể quyết định
+### 2.3. Writing Questions So Stakeholders Can Decide
 
-Một câu hỏi tốt nêu rõ các lựa chọn và hệ quả:
+A good question states the options and their consequences:
 
-> Ngưỡng tối thiểu được áp dụng trên tổng tiền hàng trước giảm giá, chưa gồm vận chuyển và thuế, hay trên số tiền sau các khoản này? Nếu dùng tổng sau giảm giá, coupon có thể làm một đơn vượt ngưỡng trở thành không đủ điều kiện.
+> Does the minimum threshold apply to the pre-discount merchandise subtotal (excluding shipping and tax), or to the post-discount total? If we use the post-discount total, a coupon could push a qualifying order back below the threshold.
 
-Câu hỏi như “Ngưỡng tính thế nào?” quá chung. Người trả lời có thể không nhận ra hệ quả của các lựa chọn.
+A question like "How is the threshold calculated?" is too broad. The respondent may not realize the consequences of each choice.
 
-Không nên gửi một danh sách dài những câu hỏi kỹ thuật mà không liên hệ tới hành vi sản phẩm. Hãy diễn đạt bằng tình huống cụ thể và yêu cầu người chịu trách nhiệm xác nhận.
+Avoid sending a long list of technical questions disconnected from product behavior. Phrase them as concrete scenarios and ask the responsible owner to confirm.
 
-## 3. Từ câu hỏi sang quyết định có thể truy vết
+## 3. From Questions to Traceable Decisions
 
-Trong bài thực hành, ta giả định nhóm sản phẩm và nghiệp vụ đã xác nhận các quyết định sau. Đây là **hợp đồng giả định dùng để học**, không phải chính sách thật của một cửa hàng.
+For this exercise, assume the product and business teams confirmed the following decisions. This is a **hypothetical learning contract**, not a real store's policy.
 
-### 3.1. Bảng quyết định
+### 3.1. Decision Log
 
-| Mã | Quyết định đã xác nhận | Lý do |
+| ID | Confirmed Decision | Rationale |
 | --- | --- | --- |
-| D1 | VIP được xác định từ dữ liệu membership do server tin cậy cung cấp | Không cho client tự nâng quyền |
-| D2 | Trạng thái VIP được chụp tại thời điểm tạo báo giá | Một báo giá có kết quả ổn định |
-| D3 | Ngưỡng tối thiểu là **200.000 VND**, tính trên tổng tiền hàng trước giảm giá | Không tính phí giao hàng và thuế vào ngưỡng |
-| D4 | Ngưỡng bao gồm điểm bằng: subtotal >= 200.000 | “Đạt ít nhất” có nghĩa bao gồm biên |
-| D5 | Giảm 10% trên tổng tiền hàng nếu khách VIP và đạt ngưỡng | Phạm vi giảm được xác định rõ |
-| D6 | Không giảm phí giao hàng hoặc thuế | Hai khoản được tính riêng |
-| D7 | Coupon không cộng dồn với ưu đãi VIP trong phiên bản này | Tránh thứ tự áp dụng chưa được xác định |
-| D8 | Tiền là số nguyên VND; phần lẻ sau phép tính được làm tròn xuống tới VND nguyên | Cùng một quy tắc ở mọi module |
-| D9 | Subtotal âm là đầu vào không hợp lệ; subtotal bằng 0 được chấp nhận và không có giảm giá | Quy tắc đầu vào rõ ràng |
-| D10 | Nếu không lấy được trạng thái membership đáng tin cậy, không tự coi khách là VIP hoặc thường; báo lỗi để xử lý | Tránh cấp sai ưu đãi do lỗi hạ tầng |
-| D11 | Việc tính ưu đãi là phép tính thuần, không tạo đơn và không thu tiền | Tách chính sách khỏi điều phối |
-| D12 | Khi đơn được tạo, báo giá và trạng thái VIP dùng để tính được lưu cùng đơn; retry cùng idempotency key không tạo đơn hoặc tác dụng phụ trùng | Kết quả có thể truy vết và gọi lại an toàn |
+| D1 | VIP is determined from membership data provided by a trusted server source | Prevents clients from elevating their own privileges |
+| D2 | VIP status is snapshotted at quote creation time | A quote produces stable results |
+| D3 | Minimum threshold is **200,000 VND**, calculated on pre-discount merchandise subtotal | Excludes shipping and tax from the threshold |
+| D4 | Threshold is inclusive: `subtotal >= 200,000` | "At least" includes the boundary |
+| D5 | 10% discount on merchandise subtotal if VIP and threshold met | Discount scope is clearly bounded |
+| D6 | No discount on shipping fees or tax | Those two amounts are calculated separately |
+| D7 | Coupons do not stack with the VIP discount in this version | Avoids undefined application order |
+| D8 | Money is integer VND; fractions after calculation are rounded down to whole VND | Consistent rule across all modules |
+| D9 | Negative subtotal is invalid input; subtotal of 0 is accepted with zero discount | Clear input rule |
+| D10 | If trusted membership status cannot be retrieved, do not default to VIP or non-VIP; return an error for handling | Prevents granting wrong discounts due to infrastructure failure |
+| D11 | Discount calculation is a pure function; it does not create orders or capture payment | Separates policy from orchestration |
+| D12 | When an order is created, the quote and VIP status used are saved with the order; retries with the same idempotency key do not create duplicate orders or side effects | Results are traceable and retries are safe |
 
-### 3.2. Phân biệt quyết định nghiệp vụ và quyết định kỹ thuật
+### 3.2. Distinguishing Business Decisions from Technical Decisions
 
-| Loại | Ví dụ | Ai cần xác nhận? |
+| Type | Example | Who Must Confirm? |
 | --- | --- | --- |
-| Nghiệp vụ | Ngưỡng 200.000 VND có bao gồm điểm bằng? | Product owner/người phụ trách chính sách |
-| Nghiệp vụ | Có cộng dồn coupon không? | Chủ sở hữu chương trình ưu đãi |
-| Dữ liệu | VIP được snapshot tại thời điểm nào? | Nghiệp vụ và kiến trúc dữ liệu |
-| Kỹ thuật | Dùng long để biểu diễn VND nguyên | Nhóm phát triển, theo hợp đồng tiền tệ |
-| Kỹ thuật | Ném exception nào cho subtotal âm? | Thiết kế API và quy ước dự án |
-| Vận hành | Membership service timeout thì trả lỗi hay dùng snapshot gần nhất? | Product, platform và vận hành |
+| Business | Does the 200,000 VND threshold include the boundary? | Product owner / policy owner |
+| Business | Can coupons stack? | Promotion program owner |
+| Data | When is VIP status snapshotted? | Business and data architecture |
+| Technical | Use `long` to represent whole VND | Development team, per currency contract |
+| Technical | Which exception to throw for negative subtotal? | API design and project conventions |
+| Operational | If membership service times out, fail or use latest snapshot? | Product, platform, and operations |
 
-Không nên để quyết định kỹ thuật tự thay đổi chính sách sản phẩm. Ví dụ, chọn >= hay > không phải sở thích lập trình viên nếu nó làm thay đổi quyền lợi khách hàng.
+Technical choices must not silently alter product policy. For example, choosing `>=` versus `>` is not a developer preference if it changes customer benefits.
 
-### 3.3. Ghi nhận nguồn xác nhận và phiên bản
+### 3.3. Recording Confirmation Source and Version
 
-Trong dự án thật, quyết định nên gắn với:
+In a real project, each decision should link to:
 
-- Mã yêu cầu, ticket hoặc tài liệu được phê duyệt.
-- Người hoặc vai trò xác nhận.
-- Ngày có hiệu lực và phiên bản chính sách.
-- Phạm vi module/API áp dụng.
-- Quyết định thay thế nếu chính sách thay đổi.
+- Requirement ID, ticket, or approved specification.
+- Approving person or role.
+- Effective date and policy version.
+- Applicable module/API scope.
+- Superseding decision if the policy changes later.
 
-Đặc biệt với đơn hàng lịch sử, không nên tính lại bằng chính sách hiện tại nếu hợp đồng yêu cầu giữ chính sách tại thời điểm mua. Lưu **policy version** hoặc dữ liệu báo giá đã chốt giúp giải thích kết quả sau này.
+Especially for historical orders, do not recalculate them using the current policy if the contract requires preserving the policy at purchase time. Storing **policy version** or the locked quote data helps explain results later.
 
-## 4. Viết hợp đồng trước khi viết code
+## 4. Write the Contract Before Writing Code
 
-Hợp đồng mô tả rõ một thành phần nhận gì, cần điều kiện nào, trả gì và bảo đảm điều gì sau khi thực hiện.
+A contract explicitly states what a component receives, what it requires, what it returns, and what it guarantees after execution.
 
-### 4.1. Hợp đồng của phép tính ưu đãi
+### 4.1. Contract of the Discount Calculation
 
-**Tên thành phần:** VipDiscountPolicy.
+**Component name:** `VipDiscountPolicy`.
 
-**Mục đích:** tính số tiền giảm VIP trên tổng tiền hàng trước giảm giá.
+**Purpose:** calculate the VIP discount amount on pre-discount merchandise subtotal.
 
-**Đầu vào:**
+**Inputs:**
 
-- merchandiseSubtotalVnd: tổng tiền hàng, số nguyên VND, không âm.
-- vip: trạng thái VIP đáng tin cậy đã được xác định và snapshot ở tầng gọi.
+- `merchandiseSubtotalVnd`: merchandise subtotal, non-negative integer VND.
+- `vip`: trusted VIP status already resolved and snapshotted by the caller.
 
-**Tiền điều kiện:**
+**Preconditions:**
 
-- Subtotal không âm.
-- Trạng thái VIP đã có kết quả đáng tin cậy; tầng gọi không được tự mặc định khi membership service lỗi.
+- Subtotal is non-negative.
+- VIP status has a reliable result; the caller must not default it when the membership service fails.
 
-**Hậu điều kiện:**
+**Postconditions:**
 
-- Nếu không VIP hoặc subtotal nhỏ hơn 200.000 VND, discount bằng 0.
-- Nếu VIP và subtotal từ 200.000 VND trở lên, discount bằng floor(subtotal * 10 / 100).
-- Discount không âm và không vượt subtotal.
-- Kết quả tính bằng VND nguyên.
+- If not VIP or subtotal is less than 200,000 VND, discount equals 0.
+- If VIP and subtotal is 200,000 VND or more, discount equals `floor(subtotal * 10 / 100)`.
+- Discount is non-negative and does not exceed subtotal.
+- Result is in whole VND.
 
-**Tác dụng phụ:**
+**Side effects:**
 
-- Không truy cập DB, network, cache hoặc clock.
-- Không thay đổi dữ liệu đầu vào.
-- Không lưu trạng thái giữa các lần gọi.
+- No DB, network, cache, or clock access.
+- Does not mutate input data.
+- Retains no state between calls.
 
-**Lỗi:**
+**Errors:**
 
-- Subtotal âm gây IllegalArgumentException.
-- Phép tính không được âm thầm tràn số.
-- Lỗi lấy membership được xử lý ở tầng cung cấp dữ liệu, không được biến thành một kết quả VIP tùy tiện.
+- Negative subtotal throws `IllegalArgumentException`.
+- Calculation must not silently overflow.
+- Membership retrieval errors are handled in the data-fetching layer, never converted into an arbitrary VIP boolean.
 
-### 4.2. Công thức
+### 4.2. Formula
 
-Gọi:
+Let:
 
-- \(S\): tổng tiền hàng trước giảm giá, đơn vị VND.
-- \(V\): trạng thái VIP (true hoặc false).
-- \(T = 200.000\): ngưỡng tối thiểu.
-- \(D\): số tiền giảm.
+- \(S\): pre-discount merchandise subtotal in VND.
+- \(V\): VIP status (`true` or `false`).
+- \(T = 200.000\): minimum threshold.
+- \(D\): discount amount.
 
-Khi đầu vào hợp lệ:
+For valid inputs:
 
 \[
 D(S,V)=
 \begin{cases}
-0 & \text{nếu } V = false\\
-0 & \text{nếu } S < T\\
-\lfloor S/10 \rfloor & \text{nếu } V = true \land S \ge T
+0 & \text{if } V = false\\
+0 & \text{if } S < T\\
+\lfloor S/10 \rfloor & \text{if } V = true \land S \ge T
 \end{cases}
 \]
 
-Phép chia cho 10 tương đương 10% và làm tròn xuống vì số tiền được biểu diễn bằng VND nguyên, subtotal không âm. Ví dụ, 200.019 VND giảm 20.001 VND; phần 0,9 VND bị bỏ theo quyết định D8.
+Dividing by 10 equals 10% rounded down because amounts are represented in whole VND and subtotal is non-negative. For example, 200,019 VND gives a 20,001 VND discount; the 0.9 VND fraction is dropped per decision D8.
 
-### 4.3. Bất biến và điều không thuộc hợp đồng
+### 4.3. Invariants and Out-of-Scope Items
 
-**Bất biến:**
+**Invariants:**
 
-- 0 <= discountVnd <= merchandiseSubtotalVnd.
-- Cùng đầu vào và cùng phiên bản chính sách luôn cho cùng kết quả.
-- Tính toán không phụ thuộc thứ tự gọi trước đó.
+- `0 <= discountVnd <= merchandiseSubtotalVnd`.
+- Same input and same policy version always produce the same output.
+- Calculation does not depend on prior call order.
 
-**Ngoài phạm vi của thành phần này:**
+**Out of scope for this component:**
 
-- Xác thực người dùng có quyền đặt đơn hay không.
-- Tra cứu trạng thái VIP từ dịch vụ membership.
-- Tính thuế, phí giao hàng và coupon.
-- Tạo đơn, thu tiền, hoàn tiền hoặc gửi thông báo.
-- Xử lý retry/idempotency của workflow tạo đơn.
+- Authenticating whether the user can place an order.
+- Looking up VIP status from the membership service.
+- Calculating tax, shipping fees, and coupons.
+- Creating orders, charging payment, refunding, or sending notifications.
+- Handling order-creation workflow retries/idempotency.
 
-Việc ghi rõ ngoài phạm vi giúp tránh một hàm tính giảm giá bị biến thành nơi điều phối toàn bộ checkout.
+Explicitly documenting what is out of scope prevents a discount function from turning into the orchestrator for the entire checkout flow.
 
-## 5. Chuyển hợp đồng thành bảng quyết định
+## 5. Turn the Contract into a Decision Table
 
-Trước khi viết test, hãy biểu diễn các điều kiện bằng một bảng. Bảng giúp nhìn thấy mọi tổ hợp quan trọng và làm rõ nhánh nào được áp dụng.
+Before writing tests, lay out the conditions in a table. The table exposes all important combinations and clarifies which branch applies.
 
-### 5.1. Bảng quyết định cho ưu đãi VIP
+### 5.1. Decision Table for the VIP Discount
 
-| VIP? | Subtotal tiền hàng | Kết quả |
+| VIP? | Merchandise Subtotal | Result |
 | --- | --- | --- |
-| Không | Bất kỳ giá trị hợp lệ nào | Giảm 0 VND |
-| Có | Nhỏ hơn 200.000 VND | Giảm 0 VND |
-| Có | Bằng hoặc lớn hơn 200.000 VND | Giảm 10%, làm tròn xuống VND nguyên |
-| Bất kỳ | Subtotal âm | Từ chối đầu vào |
-| Chưa xác định do membership lỗi | Không tính | Báo lỗi phụ thuộc, không tự gán trạng thái VIP |
+| No | Any valid value | 0 VND discount |
+| Yes | Less than 200,000 VND | 0 VND discount |
+| Yes | Equal to or greater than 200,000 VND | 10% discount, rounded down to whole VND |
+| Any | Negative subtotal | Reject input |
+| Unknown due to membership error | Not calculated | Report dependency error, do not assign VIP status |
 
-Bảng này cũng chỉ ra một điểm thiết kế: hàm tính ưu đãi chỉ nhận **trạng thái VIP đã xác định**. Nó không nên tự gọi membership service rồi tự quyết định cách xử lý timeout.
+This table also reveals a design point: the discount calculation function receives only an **already resolved VIP status**. It should not call the membership service itself or decide how to handle timeouts.
 
-### 5.2. Decision table dạng điều kiện
+### 5.2. Condition-Style Decision Table
 
-| Điều kiện | R1 | R2 | R3 | R4 |
+| Condition | R1 | R2 | R3 | R4 |
 | --- | --- | --- | --- | --- |
-| Subtotal hợp lệ? | Có | Có | Có | Không |
-| VIP? | Không | Có | Có | Không cần xét |
-| Subtotal >= 200.000? | Không cần xét | Không | Có | Không cần xét |
-| Hành động | Giảm 0 | Giảm 0 | Giảm 10% | Báo lỗi input |
+| Valid subtotal? | Yes | Yes | Yes | No |
+| VIP? | No | Yes | Yes | Don't care |
+| Subtotal >= 200,000? | Don't care | No | Yes | Don't care |
+| Action | 0 discount | 0 discount | 10% discount | Report input error |
 
-Khi một điều kiện không ảnh hưởng kết quả của rule hiện tại, có thể ghi **không cần xét**. Ví dụ, khách không VIP thì subtotal có đạt ngưỡng hay không cũng không làm thay đổi mức giảm VIP. Điều này giúp tránh tạo quá nhiều trường hợp lặp.
+When a condition does not affect the outcome of the current rule, mark it **Don't care**. For instance, if the customer is not VIP, whether subtotal meets the threshold does not change the VIP discount. This avoids redundant test cases.
 
-### 5.3. Tách điều kiện hợp lệ khỏi điều kiện hưởng ưu đãi
+### 5.3. Separate Input Validity from Discount Eligibility
 
-Hai câu hỏi này khác nhau:
+These two questions are different:
 
-- **Đầu vào có hợp lệ không?** Subtotal âm là không hợp lệ.
-- **Đầu vào hợp lệ có được giảm giá không?** Khách không VIP hoặc chưa đạt ngưỡng vẫn có thể đặt đơn, chỉ không được giảm VIP.
+- **Is the input valid?** A negative subtotal is invalid.
+- **Does a valid input qualify for a discount?** A non-VIP customer or an order below the threshold can still be placed—it just receives no VIP discount.
 
-Nếu trộn hai khái niệm, implementation có thể từ chối một đơn bình thường chỉ vì khách không đủ điều kiện ưu đãi. Đây là lỗi ngữ nghĩa thường gặp khi yêu cầu viết “không áp dụng ưu đãi cho đơn không đủ điều kiện”.
+Conflating these two concepts can cause an implementation to reject a normal order simply because the customer does not qualify for the promotion. This is a common semantic mistake when requirements say "do not apply the discount to ineligible orders."
 
-## 6. Từ bảng quyết định sang phân hoạch và giá trị biên
+## 6. From Decision Table to Equivalence Partitions and Boundary Values
 
-Mỗi hàng trong decision table gợi ý một nhóm đầu vào. Sau đó chọn đại diện và các điểm sát ranh giới để kiểm tra.
+Each row in the decision table suggests an input group. Next, pick representative values and boundary-adjacent points to test.
 
-### 6.1. Các lớp tương đương
+### 6.1. Equivalence Classes
 
-| Thuộc tính | Lớp | Giá trị đại diện |
+| Attribute | Class | Representative Value |
 | --- | --- | ---: |
-| Trạng thái VIP | Không VIP | false |
-| Trạng thái VIP | VIP | true |
-| Subtotal | Âm, không hợp lệ | -1 |
-| Subtotal | Bằng 0 | 0 |
-| Subtotal | Dưới ngưỡng | 199.999 |
-| Subtotal | Đúng ngưỡng | 200.000 |
-| Subtotal | Trên ngưỡng | 200.001 |
-| Phần lẻ sau 10% | Chia hết cho 10 | 200.010 |
-| Phần lẻ sau 10% | Có phần dư | 200.019 |
-| Giới hạn kiểu | Giá trị lớn nhất của long | Long.MAX_VALUE |
+| VIP status | Non-VIP | `false` |
+| VIP status | VIP | `true` |
+| Subtotal | Negative, invalid | `-1` |
+| Subtotal | Zero | `0` |
+| Subtotal | Below threshold | `199,999` |
+| Subtotal | At threshold | `200,000` |
+| Subtotal | Above threshold | `200,001` |
+| Fraction after 10% | Divisible by 10 | `200,010` |
+| Fraction after 10% | Has remainder | `200,019` |
+| Type limit | Maximum `long` value | `Long.MAX_VALUE` |
 
-Không cần kiểm tra mọi số trong miền. Cần chọn các đại diện có thể làm đổi nhánh, đổi kết quả hoặc bộc lộ lỗi số học.
+You do not need to test every number in the domain. Pick representatives capable of flipping branches, changing outputs, or exposing arithmetic bugs.
 
-### 6.2. Giá trị ngay dưới, bằng và ngay trên ngưỡng
+### 6.2. Values Just Below, At, and Just Above the Threshold
 
 ~~~text
-199.999 VND       200.000 VND       200.001 VND
+199,999 VND       200,000 VND       200,001 VND
      |                  |                  |
      v                  v                  v
- Không giảm         Bắt đầu giảm        Có giảm
+ No discount     Discount starts     Discounted
 ~~~
 
-Giá trị 200.000 là điểm quyết định giữa hai nhánh. Nếu implementation vô tình dùng **>** thay vì **>=**, chỉ test 250.000 và 100.000 có thể vẫn xanh; test đúng biên mới làm lộ lỗi.
+`200,000` is the decision point between two branches. If an implementation accidentally uses **>** instead of **>=**, testing only `250,000` and `100,000` will stay green; testing right at the boundary catches the bug.
 
-### 6.3. Kiểm tra làm tròn
+### 6.3. Testing Rounding
 
-Vì hợp đồng chọn làm tròn xuống VND nguyên, cần có ít nhất:
+Because the contract specifies rounding down to whole VND, include at least:
 
-| Subtotal | 10% chính xác | Discount VND |
+| Subtotal | Exact 10% | Discount VND |
 | ---: | ---: | ---: |
-| 200.000 | 20.000 | 20.000 |
-| 200.010 | 20.001 | 20.001 |
-| 200.019 | 20.001,9 | 20.001 |
-| 200.099 | 20.009,9 | 20.009 |
+| 200,000 | 20,000 | 20,000 |
+| 200,010 | 20,001 | 20,001 |
+| 200,019 | 20,001.9 | 20,001 |
+| 200,099 | 20,009.9 | 20,009 |
 
-Các ví dụ có phần lẻ giúp xác minh implementation không dùng cách làm tròn gần nhất ngoài hợp đồng.
+Examples with remainders verify the implementation does not use round-to-nearest outside the contract.
 
-### 6.4. Kiểm tra miền số và phép toán
+### 6.4. Checking Numeric Ranges and Operations
 
-Trong Java, phép nhân số nguyên có thể tràn mà không tự ném exception. Nếu viết:
+In Java, integer multiplication can overflow silently without throwing an exception. Writing:
 
 ~~~java
 long discount = subtotal * 10 / 100;
 ~~~
 
-giá trị trung gian có thể tràn trước khi chia. Với chính sách 10% trên subtotal không âm, dùng **subtotal / 10** cho kết quả làm tròn xuống và tránh phép nhân trung gian.
+can cause the intermediate value to overflow before division. For a 10% policy on a non-negative subtotal, **subtotal / 10** rounds down and avoids intermediate multiplication overflow.
 
-Đây là một lựa chọn dựa trên công thức cụ thể. Nếu tỷ lệ thay đổi hoặc có phần trăm khác, cần xem lại cách tính, dùng **Math.multiplyExact** hoặc **BigDecimal** theo hợp đồng và kiểm thử phù hợp. Không nên thay kiểu số chỉ vì nghĩ rằng BigDecimal luôn cần thiết.
+This choice relies on the specific formula. If the rate changes or other percentages are needed, revisit the calculation using **Math.multiplyExact** or **BigDecimal** per the contract and test accordingly. Do not switch numeric types simply out of a belief that `BigDecimal` is always required.
 
-## 7. Lập danh sách trường hợp kiểm tra
+## 7. Building the Test Case List
 
-Một test case tốt ghi rõ **đầu vào, điều kiện, kết quả mong đợi và mục đích**. Không nên chỉ ghi “test VIP” vì người thực hiện không biết cần xác minh điều gì.
+A good test case specifies **input, conditions, expected result, and purpose**. Never write just "test VIP," because the executor will not know what to verify.
 
-### 7.1. Test case cho hàm tính ưu đãi
+### 7.1. Test Cases for the Discount Function
 
-| ID | VIP | Subtotal VND | Kết quả mong đợi | Mục đích |
+| ID | VIP | Subtotal VND | Expected Result | Purpose |
 | --- | --- | ---: | ---: | --- |
-| TC01 | false | 200.000 | 0 | Khách thường không được giảm VIP |
-| TC02 | true | 0 | 0 | Subtotal 0 không đạt ngưỡng |
-| TC03 | true | 199.999 | 0 | Ngay dưới ngưỡng |
-| TC04 | true | 200.000 | 20.000 | Đúng ngưỡng, bao gồm biên |
-| TC05 | true | 200.001 | 20.000 | Ngay trên ngưỡng, làm tròn xuống |
-| TC06 | true | 200.010 | 20.001 | Tỷ lệ 10% chia hết |
-| TC07 | true | 200.019 | 20.001 | Có phần lẻ, làm tròn xuống |
-| TC08 | true | -1 | IllegalArgumentException | Subtotal âm bị từ chối |
-| TC09 | false | Long.MAX_VALUE | 0 | Không VIP, giá trị lớn không gây phép nhân |
-| TC10 | true | Long.MAX_VALUE | Long.MAX_VALUE / 10 | Không tràn phép tính 10% |
+| TC01 | `false` | 200,000 | 0 | Non-VIP receives no VIP discount |
+| TC02 | `true` | 0 | 0 | Subtotal 0 is below threshold |
+| TC03 | `true` | 199,999 | 0 | Just below threshold |
+| TC04 | `true` | 200,000 | 20,000 | Exact threshold, inclusive boundary |
+| TC05 | `true` | 200,001 | 20,000 | Just above threshold, rounded down |
+| TC06 | `true` | 200,010 | 20,001 | 10% divides evenly |
+| TC07 | `true` | 200,019 | 20,001 | Remainder present, rounded down |
+| TC08 | `true` | -1 | `IllegalArgumentException` | Negative subtotal rejected |
+| TC09 | `false` | `Long.MAX_VALUE` | 0 | Non-VIP large value does not trigger multiplication |
+| TC10 | `true` | `Long.MAX_VALUE` | `Long.MAX_VALUE / 10` | No overflow when computing 10% |
 
-### 7.2. Test case cho tầng lấy trạng thái VIP
+### 7.2. Test Cases for the VIP Status Lookup Layer
 
-Hàm thuần không kiểm tra nguồn membership. Một thành phần điều phối cần có test riêng:
+The pure function does not verify the membership source. An orchestration component needs its own tests:
 
-| ID | Membership service | Kết quả mong đợi |
+| ID | Membership Service | Expected Result |
 | --- | --- | --- |
-| TC11 | Trả về VIP | Dùng trạng thái VIP snapshot để tính |
-| TC12 | Trả về không VIP | Không áp dụng giảm VIP |
-| TC13 | Timeout | Báo lỗi phụ thuộc theo hợp đồng, không tự mặc định |
-| TC14 | Trả về dữ liệu không hợp lệ | Từ chối hoặc xử lý lỗi theo hợp đồng dữ liệu |
-| TC15 | Trạng thái VIP đổi sau khi báo giá được tạo | Báo giá đã snapshot không tự đổi nếu hợp đồng yêu cầu cố định |
+| TC11 | Returns VIP | Uses snapshotted VIP status in calculation |
+| TC12 | Returns non-VIP | Does not apply VIP discount |
+| TC13 | Timeout | Reports dependency error per contract, does not default |
+| TC14 | Returns invalid data | Rejects or handles error per data contract |
+| TC15 | VIP status changes after quote creation | Snapshotted quote does not auto-change if contract requires immutability |
 
-### 7.3. Test case cho workflow tạo đơn và retry
+### 7.3. Test Cases for Order Creation and Retry Workflow
 
-| ID | Tình huống | Điều cần xác minh |
+| ID | Scenario | What to Verify |
 | --- | --- | --- |
-| TC16 | Đơn hợp lệ, lần gọi đầu | Lưu một báo giá và tạo một đơn |
-| TC17 | Đơn invalid | Không tạo đơn hoặc thu tiền |
-| TC18 | Retry cùng idempotency key, cùng payload | Trả kết quả đã có theo hợp đồng, không tạo side effect trùng |
-| TC19 | Cùng key nhưng payload khác | Từ chối xung đột hoặc xử lý theo chính sách đã công bố |
-| TC20 | Đơn bị hủy trước khi thanh toán | Không capture tiền |
-| TC21 | Timeout khi thanh toán, kết quả chưa rõ | Chuyển trạng thái phù hợp và tra cứu/đối soát, không tự kết luận thất bại |
+| TC16 | Valid order, first call | Saves one quote and creates one order |
+| TC17 | Invalid order | Creates no order and captures no payment |
+| TC18 | Retry with same idempotency key and payload | Returns existing result per contract, no duplicate side effects |
+| TC19 | Same key with different payload | Rejects conflict or handles per published policy |
+| TC20 | Order cancelled before payment | Does not capture payment |
+| TC21 | Payment timeout, unknown outcome | Transitions to appropriate state and queries/reconciles instead of assuming failure |
 
-Những test case này không thuộc riêng hàm tính 10%. Chúng xác minh **workflow** và cần được đặt ở đúng tầng test.
+These test cases do not belong to the 10% calculation function alone. They verify the **workflow** and must live at the right test layer.
 
-### 7.4. Xác định mức kiểm thử
+### 7.4. Determining Test Levels
 
-| Phạm vi | Loại test phù hợp | Ví dụ |
+| Scope | Appropriate Test Type | Examples |
 | --- | --- | --- |
-| Công thức giảm giá | Unit test | TC01–TC10 |
-| Tra cứu membership | Unit test với fake hoặc contract test | TC11–TC15 |
-| Tạo đơn, lưu báo giá | Integration/service test | TC16–TC17 |
-| Idempotency và retry | Integration test, test đồng thời có điều phối | TC18–TC19 |
-| Thanh toán và hủy | Contract/integration test với gateway sandbox hoặc fake phù hợp | TC20–TC21 |
+| Discount formula | Unit test | TC01–TC10 |
+| Membership lookup | Unit test with fake or contract test | TC11–TC15 |
+| Order creation, quote persistence | Integration/service test | TC16–TC17 |
+| Idempotency and retry | Integration test, coordinated concurrency test | TC18–TC19 |
+| Payment and cancellation | Contract/integration test with gateway sandbox or suitable fake | TC20–TC21 |
 
-Đặt test ở đúng tầng giúp test nhanh và có ý nghĩa. Không cần khởi động toàn bộ ứng dụng Spring chỉ để kiểm tra một phép chia cho 10.
+Placing tests at the right level keeps them fast and meaningful. There is no need to boot the entire Spring application just to test division by 10.
 
-## 8. Hiện thực hợp đồng bằng Java
+## 8. Implementing the Contract in Java
 
-Khi hợp đồng và test case đã rõ, code có thể ngắn hơn phần phân tích. Đây là điều bình thường: **độ khó nằm ở việc xác định hành vi đúng**, không phải ở số dòng implementation.
+Once the contract and test cases are clear, the code can be shorter than the analysis. That is normal: **the hard part is defining the right behavior**, not the line count of the implementation.
 
-### 8.1. Cài đặt chính sách thuần
+### 8.1. Implementing the Pure Policy
 
-Tệp **VipDiscountPolicy.java**, dùng Java 17 hoặc mới hơn:
+File **VipDiscountPolicy.java**, using Java 17 or newer:
 
 ~~~java
 public final class VipDiscountPolicy {
@@ -407,17 +407,17 @@ public final class VipDiscountPolicy {
 }
 ~~~
 
-Implementation giữ các quyết định đã ghi:
+The implementation preserves the recorded decisions:
 
-- Subtotal âm bị từ chối.
-- Khách không VIP hoặc dưới ngưỡng nhận mức giảm 0.
-- Đúng ngưỡng được áp dụng vì điều kiện kiểm tra là **subtotal < MIN_SUBTOTAL_VND** để trả về 0.
-- Chia nguyên cho 10 thực hiện quy tắc làm tròn xuống.
-- Phương thức không gọi DB hoặc membership service, không giữ trạng thái và không tạo side effect.
+- Negative subtotals are rejected.
+- Non-VIP or below-threshold orders receive 0 discount.
+- Exact threshold qualifies because the check returning 0 is **subtotal < MIN_SUBTOTAL_VND**.
+- Integer division by 10 implements the round-down rule.
+- The method does not call DB or membership service, holds no state, and creates no side effects.
 
-### 8.2. Tại sao không nhận VIP từ request client?
+### 8.2. Why Not Accept VIP From the Client Request?
 
-Nếu endpoint nhận JSON như:
+If an endpoint accepts JSON like:
 
 ~~~json
 {
@@ -426,9 +426,9 @@ Nếu endpoint nhận JSON như:
 }
 ~~~
 
-thì người dùng có thể tự sửa trường **vip** và yêu cầu mức giảm không thuộc quyền của họ. API công khai nên nhận dữ liệu người dùng được phép cung cấp, còn trạng thái membership phải được xác định từ nguồn server tin cậy.
+users can edit the **vip** field themselves and claim a discount they are not entitled to. Public APIs should accept only user-supplied inputs they are permitted to provide, while membership status must come from a trusted server source.
 
-Ví dụ tầng điều phối:
+Example orchestration layer:
 
 ~~~java
 public final class QuoteService {
@@ -448,27 +448,27 @@ public final class QuoteService {
 }
 ~~~
 
-**MembershipService** và **CustomerId** là kiểu giả định của ví dụ. Nếu membership service timeout, lời gọi ném lỗi và không có kết quả tính; tầng này không được tự đổi lỗi thành **false** nếu chưa có quyết định cho phép fallback. Trong hệ thống thật, trạng thái VIP có thể cần snapshot và lưu cùng báo giá để lần đọc sau không phụ thuộc trạng thái membership hiện tại.
+**MembershipService** and **CustomerId** are illustrative types for this example. If the membership service times out, the call throws an error and produces no calculation; this layer must not silently convert the error into **false** unless an approved fallback decision exists. In a real system, VIP status may need to be snapshotted and stored with the quote so subsequent reads do not depend on current membership status.
 
-### 8.3. Tách phép tính khỏi vòng đời đơn hàng
+### 8.3. Separating Calculation from Order Lifecycle
 
-Hàm **discountVnd** chỉ trả số tiền giảm. Nó không quyết định:
+The **discountVnd** function only returns the discount amount. It does not decide:
 
-- Khi nào tạo đơn.
-- Có lưu báo giá hay không.
-- Khi nào capture payment.
-- Đơn hủy thì hoàn tiền ra sao.
-- Retry có trả lại kết quả cũ hay tạo đơn mới.
+- When to create an order.
+- Whether to persist the quote.
+- When to capture payment.
+- How cancelled orders are refunded.
+- Whether retries return the prior result or create a new order.
 
-Những quyết định này thuộc hợp đồng của workflow. Giữ ranh giới rõ giúp test chính sách độc lập và tránh một hàm nhỏ trở thành nơi chứa toàn bộ trạng thái checkout.
+Those decisions belong to the workflow contract. Keeping boundaries clear makes policy testing independent and stops a small function from accumulating the entire checkout state machine.
 
-## 9. Viết JUnit 5 từ test case
+## 9. Writing JUnit 5 Tests From Test Cases
 
-Test cần kiểm tra **kết quả theo hợp đồng**, không chỉ kiểm tra phương thức chạy qua mà không ném lỗi.
+Tests must verify **results against the contract**, not merely verify that a method executes without throwing an exception.
 
-### 9.1. Test các lớp đầu vào và ngưỡng
+### 9.1. Testing Input Partitions and Thresholds
 
-Tệp **VipDiscountPolicyTest.java**:
+File **VipDiscountPolicyTest.java**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -516,11 +516,11 @@ class VipDiscountPolicyTest {
 }
 ~~~
 
-JUnit Jupiter và Jupiter Params cần được khai báo trong dependency kiểm thử của dự án; chúng không nằm trong JDK. Test parameterized giúp kiểm tra nhiều lớp dữ liệu với cùng một oracle mà không sao chép phần assertion.
+JUnit Jupiter and Jupiter Params must be declared in the project's test dependencies; they are not included in the JDK. Parameterized tests check multiple data partitions against the same oracle without duplicating assertions.
 
-### 9.2. Kiểm tra bất biến
+### 9.2. Testing Invariants
 
-Ngoài các giá trị ví dụ, có thể kiểm tra các tính chất phải đúng với nhiều đầu vào:
+Beyond specific example values, you can check properties that must hold across many inputs:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -558,171 +558,171 @@ class VipDiscountPolicyInvariantTest {
 }
 ~~~
 
-Các test tính chất không thay thế test biên cụ thể. Chúng giúp kiểm tra thêm những bất biến tổng quát, trong khi test ngưỡng xác nhận chính sách tại điểm dễ nhầm.
+Property checks do not replace specific boundary tests. They verify general invariants, while threshold tests validate policy right where off-by-one mistakes occur.
 
-## 10. Mở rộng hợp đồng sang workflow tạo đơn
+## 10. Extending the Contract to the Order Creation Workflow
 
-Một chính sách giảm giá thuần chỉ trả một con số. Khi gắn vào quy trình tạo đơn, cần xác định thêm **ai được đặt đơn, báo giá được lưu thế nào, retry có an toàn không và khi nào phát sinh thanh toán**.
+A pure discount policy only returns a number. When wired into order creation, you must also define **who can place orders, how quotes are stored, whether retries are safe, and when payment occurs**.
 
-### 10.1. Hợp đồng của thao tác tạo đơn
+### 10.1. Contract of the Order Creation Operation
 
-Ví dụ hợp đồng ở mức nghiệp vụ:
+Illustrative business-level contract:
 
-**Đầu vào:**
+**Inputs:**
 
-- Khách hàng đã được xác thực.
-- Danh sách dòng hàng hợp lệ.
-- Idempotency key duy nhất trong phạm vi khách hàng hoặc phạm vi được công bố.
+- Authenticated customer.
+- Valid list of line items.
+- Idempotency key unique within the customer scope or published scope.
 
-**Xử lý:**
+**Processing:**
 
-1. Kiểm tra quyền và dữ liệu đơn hàng.
-2. Lấy trạng thái VIP từ nguồn server tin cậy.
-3. Tạo báo giá theo phiên bản chính sách có hiệu lực.
-4. Lưu báo giá, trạng thái VIP snapshot và policy version cùng đơn.
-5. Dùng idempotency key để bảo đảm retry không tạo đơn trùng.
-6. Chỉ thực hiện thanh toán theo trạng thái và hợp đồng thanh toán riêng.
+1. Check permissions and order data.
+2. Fetch VIP status from a trusted server source.
+3. Generate a quote under the effective policy version.
+4. Persist the quote, VIP snapshot, and policy version with the order.
+5. Use the idempotency key to ensure retries do not create duplicate orders.
+6. Execute payment only according to the separate payment contract and state.
 
-**Hậu điều kiện khi thành công:**
+**Postconditions on success:**
 
-- Có một định danh đơn hàng ổn định.
-- Báo giá đã lưu có thể giải thích được từ dữ liệu và phiên bản chính sách.
-- Kết quả trả cho caller phù hợp với đơn đã tạo.
+- A stable order identifier exists.
+- The saved quote is explainable from the stored data and policy version.
+- The response returned to the caller matches the created order.
 
-**Hành vi khi lỗi:**
+**Failure behavior:**
 
-- Dữ liệu không hợp lệ không tạo đơn hoặc thu tiền.
-- Membership service lỗi không bị hiểu nhầm thành trạng thái VIP mặc định.
-- Retry cùng key và cùng payload trả lại kết quả đã có theo hợp đồng.
-- Cùng key nhưng payload khác được phát hiện và xử lý rõ ràng.
-- Timeout thanh toán không bị coi là bằng chứng chắc chắn rằng chưa thu tiền.
+- Invalid data creates no order and captures no payment.
+- Membership service failure is not misinterpreted as a default VIP status.
+- Retries with the same key and payload return the prior result per contract.
+- Same key with a different payload is detected and handled explicitly.
+- Payment timeout is not treated as conclusive proof that no charge occurred.
 
-Đây là một hợp đồng minh họa. Hệ thống thực có thể lưu đơn nháp trước khi thanh toán hoặc dùng quy trình bất đồng bộ. Điều quan trọng là **trạng thái và side effect phải được mô tả**, không suy đoán từ tên phương thức.
+This is an illustrative contract. Real systems may save a draft order before payment or use asynchronous flows. What matters is that **states and side effects are explicitly described**, not guessed from method names.
 
-### 10.2. Idempotency không chỉ là kiểm tra key có tồn tại
+### 10.2. Idempotency Is More Than Checking Key Existence
 
-Một hợp đồng idempotency cần trả lời:
+An idempotency contract must answer:
 
-- Key duy nhất trong phạm vi nào: khách hàng, endpoint hay toàn hệ thống?
-- Key được giữ trong bao lâu?
-- Cùng key nhưng payload khác thì sao?
-- Nếu request đầu đang xử lý, request thứ hai chờ, nhận trạng thái pending hay lỗi xung đột?
-- Nếu lần đầu timeout sau khi DB đã commit, retry lấy lại kết quả nào?
-- Có cần chống hai request cùng key chạy đồng thời không?
+- Over what scope is the key unique: per customer, per endpoint, or system-wide?
+- How long is the key retained?
+- What happens with the same key and a different payload?
+- If the first request is still processing, does the second request wait, receive a pending state, or receive a conflict error?
+- If the first request times out after DB commit, what result does the retry return?
+- How are two concurrent requests with the same key prevented from racing?
 
-Một bảng quyết định đơn giản:
+A simple decision table:
 
-| Key | Payload | Trạng thái lần trước | Hành vi mong đợi |
+| Key | Payload | Prior Status | Expected Behavior |
 | --- | --- | --- | --- |
-| Mới | Hợp lệ | Chưa có | Tiếp nhận và tạo một đơn |
-| Đã có | Giống | Đã hoàn tất | Trả lại kết quả đã lưu |
-| Đã có | Giống | Đang xử lý | Trả trạng thái đang xử lý hoặc chờ theo hợp đồng |
-| Đã có | Khác | Bất kỳ | Từ chối xung đột |
-| Mới | Không hợp lệ | Chưa có | Từ chối, không tạo side effect |
+| New | Valid | None | Accept and create one order |
+| Existing | Identical | Completed | Return stored result |
+| Existing | Identical | In progress | Return in-progress status or wait per contract |
+| Existing | Different | Any | Reject conflict |
+| New | Invalid | None | Reject, create no side effects |
 
-Chỉ lưu key ở bộ nhớ của một instance không đủ cho hệ thống nhiều node hoặc restart. Tính duy nhất cần được bảo vệ tại nơi lưu trữ dùng chung, thường bằng unique constraint hoặc cơ chế tương đương, cùng với transaction và xử lý race phù hợp.
+Storing keys only in one instance's memory is insufficient for multi-node deployments or restarts. Uniqueness must be enforced in shared storage—typically via a unique constraint or equivalent mechanism—alongside proper transactions and race handling.
 
-### 10.3. Membership timeout là một loại lỗi khác với “không VIP”
+### 10.3. Membership Timeout Is Different From "Not VIP"
 
-Ba trạng thái cần phân biệt:
+Three states must be distinguished:
 
-1. **VIP:** dịch vụ trả về trạng thái VIP.
-2. **Không VIP:** dịch vụ trả về kết quả hợp lệ cho biết khách không phải VIP.
-3. **Không xác định:** dịch vụ timeout, lỗi xác thực hoặc dữ liệu không hợp lệ.
+1. **VIP:** service returns VIP status.
+2. **Not VIP:** service returns a valid result indicating the customer is not VIP.
+3. **Unknown:** service times out, fails authentication, or returns invalid data.
 
-Không được gộp trạng thái thứ ba vào thứ hai chỉ để tiếp tục tính toán. Nếu sản phẩm chọn fail closed, cần báo lỗi phù hợp và cho phép retry an toàn; nếu sản phẩm cho phép dùng snapshot gần nhất, phải có quy tắc về độ mới, nguồn và thời hạn.
+Never collapse the third state into the second merely to keep calculating. If the product chooses fail-closed, return an appropriate error and allow safe retries; if the product allows using the latest snapshot, define rules for freshness, source, and expiration.
 
-### 10.4. Bài kiểm tra cho workflow
+### 10.4. Workflow Test Cases
 
-| Tình huống | Điều kiện kiểm tra |
+| Scenario | Check Condition |
 | --- | --- |
-| Membership trả VIP | Chính sách nhận snapshot VIP và tính giảm đúng |
-| Membership trả non-VIP | Không áp dụng ưu đãi VIP |
-| Membership timeout | Không gọi writer hoặc payment bằng trạng thái mặc định |
-| Validation lỗi | Không lưu đơn, không capture |
-| Lưu đơn thành công | Snapshot báo giá và policy version được lưu |
-| Retry cùng key/payload | Không tạo đơn hoặc thanh toán trùng |
-| Cùng key, payload khác | Trả lỗi xung đột theo hợp đồng |
-| Payment timeout | Trạng thái thể hiện kết quả chưa xác định và có đường tra cứu |
-| Đơn bị hủy | Không capture nếu chưa thanh toán; nếu đã thu tiền thì xử lý hoàn tiền theo hợp đồng riêng |
+| Membership returns VIP | Policy receives VIP snapshot and computes discount correctly |
+| Membership returns non-VIP | VIP discount not applied |
+| Membership timeout | Does not invoke writer or payment with a default status |
+| Validation fails | Does not persist order, does not capture payment |
+| Order saved successfully | Quote snapshot and policy version persisted |
+| Retry same key/payload | Does not create duplicate order or charge |
+| Same key, different payload | Returns conflict error per contract |
+| Payment timeout | State reflects unknown outcome with a lookup/reconciliation path |
+| Order cancelled | Does not capture if unpaid; if captured, handles refund per separate contract |
 
-## 11. Tạo ma trận truy vết từ yêu cầu đến bằng chứng
+## 11. Building a Traceability Matrix From Requirements to Evidence
 
-Sau khi có quyết định và test case, nối chúng lại để biết mỗi lời hứa được kiểm tra ở đâu. Ma trận này giúp reviewer phát hiện **yêu cầu chưa có test** và **test không có yêu cầu làm căn cứ**.
+Once decisions and test cases exist, link them so everyone knows where each promise is verified. This matrix helps reviewers spot **untested requirements** and **tests lacking requirement backing**.
 
-### 11.1. Traceability matrix
+### 11.1. Traceability Matrix
 
-| Quyết định | Hợp đồng | Test case | Tầng kiểm tra |
+| Decision | Contract | Test Cases | Test Layer |
 | --- | --- | --- | --- |
-| D1 – VIP từ server tin cậy | Client không tự quyết định trạng thái VIP | TC11–TC14 | Service/contract test |
-| D2 – Snapshot tại lúc tạo quote | Quote dùng một trạng thái cố định | TC15 | Service/integration test |
-| D3–D4 – Ngưỡng 200.000, bao gồm biên | Subtotal >= 200.000 mới đủ điều kiện | TC03–TC05 | Unit test |
-| D5 – Giảm 10% tiền hàng | Discount = floor(subtotal / 10) | TC04–TC07 | Unit test |
-| D6 – Không giảm shipping/tax | Thành phần giảm chỉ là merchandise subtotal | Test tích hợp tính breakdown | Pricing integration test |
-| D7 – Không cộng dồn coupon | Coupon không tham gia phép tính VIP trong phiên bản này | Test policy phối hợp | Unit/contract test |
-| D8 – VND nguyên, làm tròn xuống | Không trả phần lẻ VND | TC06–TC07 | Unit test |
-| D9 – Subtotal âm bị từ chối | IllegalArgumentException | TC08 | Unit test |
-| D10 – Membership lỗi không mặc định | Lỗi phụ thuộc được truyền/ánh xạ rõ | TC13 | Service test |
-| D11 – Policy thuần | Không I/O, không side effect | Kiểm tra thiết kế và unit test cô lập | Review/unit test |
-| D12 – Retry idempotent | Cùng key/payload không tạo side effect trùng | TC18–TC19 | Integration/concurrency test |
+| D1 – VIP from trusted server | Client cannot dictate VIP status | TC11–TC14 | Service/contract test |
+| D2 – Snapshot at quote creation | Quote uses a fixed status | TC15 | Service/integration test |
+| D3–D4 – 200,000 threshold, inclusive | Eligible only when `subtotal >= 200,000` | TC03–TC05 | Unit test |
+| D5 – 10% merchandise discount | `Discount = floor(subtotal / 10)` | TC04–TC07 | Unit test |
+| D6 – No discount on shipping/tax | Discountable base is merchandise subtotal only | Breakdown integration test | Pricing integration test |
+| D7 – No coupon stacking | Coupons excluded from VIP calculation in this version | Combined policy test | Unit/contract test |
+| D8 – Whole VND, rounded down | No fractional VND returned | TC06–TC07 | Unit test |
+| D9 – Negative subtotal rejected | `IllegalArgumentException` | TC08 | Unit test |
+| D10 – Membership errors don't default | Dependency error propagated/mapped clearly | TC13 | Service test |
+| D11 – Pure policy | No I/O, no side effects | Design inspection & isolated unit test | Review/unit test |
+| D12 – Idempotent retry | Same key/payload creates no duplicate side effects | TC18–TC19 | Integration/concurrency test |
 
-### 11.2. Phát hiện khoảng trống
+### 11.2. Spotting Gaps
 
-Đọc ma trận theo hai hướng:
+Read the matrix in both directions:
 
-- **Từ yêu cầu tới test:** mỗi quyết định quan trọng có bằng chứng nào? Nếu không có, cần bổ sung test hoặc giải thích vì sao không thể tự động kiểm tra.
-- **Từ test tới yêu cầu:** expected value đến từ đâu? Nếu test chỉ kiểm tra một chi tiết implementation hoặc một giả định chưa xác nhận, cần xem lại.
+- **Requirement to test:** what evidence exists for every critical decision? If none, add tests or explain why automated verification is not possible.
+- **Test to requirement:** where did the expected value come from? If a test only asserts an implementation detail or an unconfirmed assumption, revisit it.
 
-Một test có thể phục vụ nhiều quyết định, và một quyết định có thể cần nhiều test. Không cần ép quan hệ một-một; mục tiêu là **không có lời hứa quan trọng nào bị bỏ quên**.
+One test may cover multiple decisions, and one decision may require multiple tests. Do not force a strict one-to-one mapping; the goal is **ensuring no critical promise is forgotten**.
 
-### 11.3. Không nhầm số lượng test với độ bao phủ hợp đồng
+### 11.3. Do Not Confuse Test Count With Contract Coverage
 
-Một trăm test đều chạy khách VIP ở mức 1.000.000 VND không thay thế test ở 199.999 và 200.000. Ngược lại, một test parameterized có nhiều dòng dữ liệu có thể kiểm tra nhiều lớp tương đương rất tốt.
+A hundred tests all running a VIP customer at 1,000,000 VND do not replace testing 199,999 and 200,000. Conversely, a single parameterized test with well-chosen rows can cover multiple equivalence classes thoroughly.
 
-Hãy đánh giá:
+Evaluate whether:
 
-- Có test cho từng nhánh điều kiện?
-- Có test ngay sát ngưỡng?
-- Có test cho invalid input và lỗi phụ thuộc?
-- Có test cho bất biến và side effect?
-- Có test cho trạng thái hoặc tương tác giữa các thành phần?
-- Expected value có độc lập với implementation?
+- Every conditional branch has a test.
+- Values immediately adjacent to thresholds are tested.
+- Invalid inputs and dependency failures are tested.
+- Invariants and side effects are tested.
+- Component interactions and state transitions are tested.
+- Expected values are independent of the implementation.
 
-## 12. Review implementation bằng cách quay lại hợp đồng
+## 12. Reviewing the Implementation Against the Contract
 
-Khi code đã viết, review không nên chỉ xác nhận nó “trông giống” công thức. Hãy kiểm tra từng quyết định:
+Once the code is written, review should not merely confirm it "looks like" the formula. Check every decision:
 
-| Câu hỏi | Bằng chứng trong code |
+| Question | Evidence in Code |
 | --- | --- |
-| Subtotal âm bị từ chối? | Validation xảy ra trước nhánh tính |
-| Ngưỡng có bao gồm điểm bằng? | Điều kiện **< MIN** trả về 0, nên điểm bằng đi vào nhánh giảm |
-| VIP lấy từ nguồn tin cậy? | Caller nhận membership snapshot từ server |
-| Không cộng dồn coupon? | Policy không nhận coupon; workflow không tự cộng thêm |
-| Làm tròn xuống? | Phép chia nguyên trên số không âm |
-| Không tràn số? | Không nhân subtotal với 10 trong implementation này |
-| Không có side effect? | Không gọi repository, gateway hoặc clock |
-| Retry có an toàn? | Được bảo vệ ở workflow/storage, không nằm trong hàm thuần |
+| Negative subtotal rejected? | Validation executes before calculation branch |
+| Threshold inclusive? | Condition **< MIN** returns 0, so exact threshold enters discount branch |
+| VIP from trusted source? | Caller receives membership snapshot from server |
+| No coupon stacking? | Policy accepts no coupon; workflow does not combine them |
+| Rounded down? | Integer division on non-negative value |
+| No overflow? | Does not multiply subtotal by 10 in this implementation |
+| No side effects? | Calls no repository, gateway, or clock |
+| Retry safe? | Protected in workflow/storage, not inside the pure function |
 
-### 12.1. Tên và chữ ký phải phản ánh hợp đồng
+### 12.1. Names and Signatures Must Reflect the Contract
 
-Tên **discountVnd** cho biết kết quả là số tiền giảm theo VND. Tên **calculate** chung chung có thể không thể hiện đơn vị hoặc phạm vi. Tham số **merchandiseSubtotalVnd** dài hơn **amount**, nhưng tránh nhầm với tổng thanh toán đã bao gồm phí và thuế.
+The name **discountVnd** tells readers the result is a discount amount in VND. A generic **calculate** name might obscure unit or scope. The parameter **merchandiseSubtotalVnd** is longer than **amount**, yet prevents confusion with a grand total that includes fees and tax.
 
-Chữ ký cũng cho thấy giới hạn: boolean **vip** chỉ biểu diễn hai trạng thái. Trạng thái “không xác định” không nằm trong hàm; do đó lỗi membership phải được giải quyết ở tầng gọi. Nếu nghiệp vụ yêu cầu policy xử lý trạng thái thứ ba, cần một kiểu dữ liệu rõ như enum hoặc kết quả có trạng thái, thay vì nhồi thêm quy ước vào boolean.
+The signature also shows boundaries: a boolean **vip** represents only two states. An "unknown" state cannot fit in a boolean; hence membership failures must be resolved in the calling layer. If business rules ever require the policy to handle a third state, introduce an explicit type such as an enum or stateful result instead of overloading a boolean.
 
-### 12.2. Comment không thay thế hợp đồng thực thi
+### 12.2. Comments Do Not Replace an Executable Contract
 
-Comment nói “làm tròn xuống” nhưng code dùng **Math.round** thì implementation vẫn sai. Ngược lại, code có thể đúng hôm nay nhưng không rõ tại sao ngưỡng là 200.000. Hãy kết hợp:
+If a comment says "round down" while the code calls **Math.round**, the implementation is still wrong. Conversely, code can be right today without explaining why the threshold is 200,000. Combine:
 
-- Tên hằng số và tham số có đơn vị.
-- Javadoc mô tả input, output và exception.
-- Test tại biên và trường hợp làm tròn.
-- Tài liệu hoặc quyết định nghiệp vụ có nguồn xác nhận.
+- Constant and parameter names containing units.
+- Javadoc describing inputs, outputs, and exceptions.
+- Boundary and rounding tests.
+- Specification or business decisions with a confirmed source.
 
-Không cần lặp nguyên công thức ở quá nhiều nơi. Nên có **một nguồn chính** và liên kết test/tài liệu với nó.
+Do not duplicate the full formula in too many places. Maintain **one authoritative source** and link tests/docs to it.
 
-### 12.3. Kiểm tra mutation ở điểm dễ nhầm
+### 12.3. Checking Mutations at Error-Prone Spots
 
-Một cách đánh giá test có bắt được lỗi so sánh là thử thay:
+One way to check whether tests catch comparison bugs is to temporarily mutate:
 
 ~~~java
 if (!vip || merchandiseSubtotalVnd <= MIN_SUBTOTAL_VND) {
@@ -730,61 +730,61 @@ if (!vip || merchandiseSubtotalVnd <= MIN_SUBTOTAL_VND) {
 }
 ~~~
 
-Nếu đổi **<** thành **<=** mà toàn bộ test vẫn xanh, bộ test chưa chứng minh điểm biên 200.000 được bao gồm. Đây là ý tưởng của **mutation testing**: tạo biến đổi nhỏ có chủ đích để xem test có phát hiện hành vi sai hay không.
+If changing **<** to **<=** leaves all tests green, the suite has not proven that the 200,000 boundary is included. This is the core idea behind **mutation testing**: introducing deliberate small changes to verify whether tests catch wrong behavior.
 
-Không cần chạy mutation tool cho mọi bài tập. Với một ngưỡng quan trọng, chỉ cần tự hỏi **nếu dấu so sánh bị đổi, test nào sẽ đỏ?** Nếu không có câu trả lời, cần thêm test.
+You do not need a mutation tool for every exercise. For any critical threshold, simply ask: **if the comparison operator flipped, which test would fail?** If there is no answer, add a test.
 
-## 13. Bài tập mở rộng: yêu cầu giữ hàng trong 15 phút
+## 13. Extension Exercise: 15-Minute Inventory Reservation Requirement
 
-Hãy áp dụng quy trình vừa học vào một miền khác. Nhóm sản phẩm gửi yêu cầu:
+Apply this workflow to a different domain. The product team submits a requirement:
 
-> Khi khách đặt hàng, hệ thống giữ số lượng sản phẩm trong kho trong 15 phút. Nếu khách không thanh toán đúng hạn, hệ thống tự giải phóng số lượng để người khác mua. Không được bán vượt số hàng đang có.
+> When a customer places an order, the system holds the product quantity in inventory for 15 minutes. If the customer does not pay on time, the system automatically releases the quantity for others to buy. Never oversell available stock.
 
-Đừng viết code ngay. Câu yêu cầu có nhiều điểm chưa rõ về thời gian, trạng thái, đồng thời và kết quả thanh toán.
+Do not write code yet. The prompt has many ambiguities regarding time, state, concurrency, and payment outcomes.
 
-### 13.1. Tự lập danh sách câu hỏi
+### 13.1. Build Your Own Question List
 
-Hãy xác định ít nhất một câu hỏi cho từng nhóm:
+Identify at least one question for each area:
 
-1. **Thời điểm bắt đầu:** 15 phút tính từ lúc nhận request, lúc kiểm tra tồn kho hay lúc reservation được commit?
-2. **Điểm hết hạn:** đúng tại thời điểm hết 15 phút có còn giữ hàng không?
-3. **Đồng hồ:** dùng múi giờ nào? Có phụ thuộc đồng hồ máy chủ hay nguồn thời gian chung?
-4. **Số lượng:** số lượng 0 hoặc âm được xử lý ra sao?
-5. **Tồn kho:** hai khách đặt cùng sản phẩm cùng lúc thì làm sao tránh bán vượt?
-6. **Thanh toán:** nếu gateway timeout nhưng có thể đã thu tiền, có giải phóng hàng ngay không?
-7. **Retry:** gửi lại cùng request có tạo reservation mới không?
-8. **Hủy đơn:** khách hủy trước hạn thì khi nào giải phóng?
-9. **Nhiều sản phẩm:** nếu một dòng đủ hàng nhưng dòng khác hết hàng, có giữ một phần hay từ chối toàn bộ?
-10. **Lịch sử:** trạng thái reservation đã hết hạn có được phục hồi hay tạo mới?
+1. **Start time:** do the 15 minutes begin when receiving the request, checking stock, or committing the reservation?
+2. **Expiration point:** at exactly 15 minutes, is the stock still held?
+3. **Clock:** which timezone? Does it rely on individual host clocks or a shared time source?
+4. **Quantity:** how are zero or negative quantities handled?
+5. **Inventory:** when two customers order the same item simultaneously, how is overselling prevented?
+6. **Payment:** if the gateway times out and might have charged the customer, is stock released immediately?
+7. **Retry:** does resending the same request create a new reservation?
+8. **Cancellation:** if the customer cancels early, when is stock released?
+9. **Multiple items:** if one line item has stock and another does not, do we partially hold or reject everything?
+10. **History:** can an expired reservation be reactivated or must a new one be created?
 
-### 13.2. Ví dụ các quyết định cần được xác nhận
+### 13.2. Example Decisions Needing Confirmation
 
-Một hợp đồng giả định có thể chọn:
+A hypothetical contract might choose:
 
-- Thời hạn bắt đầu từ lúc reservation được lưu thành công.
-- Dùng thời điểm tuyệt đối kiểu Instant theo UTC.
-- Reservation hết hạn khi **now >= expiresAt**.
-- Số lượng phải lớn hơn 0.
-- Kiểm tra và trừ lượng khả dụng được thực hiện nguyên tử ở tầng lưu trữ.
-- Nếu thanh toán đang có kết quả chưa xác định, không tự giải phóng hàng cho tới khi tra cứu/đối soát theo chính sách.
-- Cùng idempotency key và payload trả lại cùng reservation.
-- Nếu bất kỳ dòng nào không đủ hàng, toàn bộ reservation thất bại; không giữ một phần.
+- The timer starts once the reservation is successfully persisted.
+- Use absolute `Instant` timestamps in UTC.
+- A reservation expires when **now >= expiresAt**.
+- Quantity must be greater than 0.
+- Checking and decrementing available stock happen atomically in the storage layer.
+- When payment outcome is indeterminate, do not auto-release stock until queried/reconciled per policy.
+- Same idempotency key and payload return the existing reservation.
+- If any line item lacks stock, the entire reservation fails; no partial holds.
 
-Đây chỉ là **một phương án để luyện tập**. Product owner và người thiết kế hệ thống phải xác nhận thời gian, trải nghiệm khách hàng, khả năng oversell và cách phục hồi thanh toán.
+This is only **one practice option**. The product owner and system designer must confirm timing, customer experience, oversell tolerance, and payment recovery.
 
-### 13.3. Suy ra trường hợp biên về thời gian
+### 13.3. Deriving Time Boundary Cases
 
-Giả sử reservation được tạo tại **T** và hết hạn tại **T + 15 phút**. Nếu hợp đồng dùng điều kiện **now >= expiresAt**, các ca:
+Suppose a reservation is created at **T** and expires at **T + 15 minutes**. If the contract uses **now >= expiresAt**, the cases are:
 
-| Thời điểm kiểm tra | Kết quả |
+| Check Time | Result |
 | --- | --- |
-| T + 14 phút 59 giây | Còn hiệu lực |
-| T + 15 phút đúng | Hết hạn |
-| T + 15 phút 1 giây | Hết hạn |
+| T + 14 minutes 59 seconds | Active |
+| Exactly T + 15 minutes | Expired |
+| T + 15 minutes 1 second | Expired |
 
-Để test ổn định, nên truyền **Clock** hoặc **Instant now** vào logic kiểm tra thay vì đọc đồng hồ hệ thống ở nhiều vị trí. Test không nên dùng sleep để đợi 15 phút.
+For stable tests, pass **Clock** or **Instant now** into the check logic rather than reading the system clock in multiple places. Tests must never use `sleep` to wait 15 minutes.
 
-Ví dụ hàm kiểm tra thuần:
+Example pure check function:
 
 ~~~java
 import java.time.Instant;
@@ -803,7 +803,7 @@ public final class ReservationExpiry {
 }
 ~~~
 
-Test ở đúng điểm biên:
+Boundary tests:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -838,94 +838,94 @@ class ReservationExpiryTest {
 }
 ~~~
 
-Đoạn code này chỉ kiểm tra **điều kiện thời gian**. Nó không giải phóng tồn kho, không đổi trạng thái DB và không xử lý race giữa payment và expiry worker. Những hành động đó cần hợp đồng workflow và transaction riêng.
+This snippet checks only the **time condition**. It does not release inventory, update DB rows, or handle races between payment and the expiry worker. Those actions require dedicated workflow and transaction contracts.
 
-### 13.4. Bài làm cần nộp
+### 13.4. Deliverables
 
-Hãy tạo bốn đầu ra:
+Produce four artifacts:
 
-1. **Bảng câu hỏi:** ít nhất 10 điểm mơ hồ, có nêu hệ quả của từng lựa chọn.
-2. **Hợp đồng:** actor, đầu vào, tiền điều kiện, hậu điều kiện, trạng thái, lỗi, thời gian và side effect.
-3. **Decision table:** tồn kho đủ/thiếu, thời gian trước/đúng/sau hạn, thanh toán thành công/từ chối/timeout, retry cùng/khác payload.
-4. **Test plan:** test unit cho hàm thời gian, test tích hợp cho giữ kho nguyên tử, test đồng thời chống oversell và test phục hồi khi payment timeout.
+1. **Question table:** at least 10 ambiguities, stating the consequences of each option.
+2. **Contract:** actor, inputs, preconditions, postconditions, states, errors, timing, and side effects.
+3. **Decision table:** sufficient/insufficient stock, before/at/after deadline, payment succeeded/declined/timeout, retry with same/different payload.
+4. **Test plan:** unit tests for time logic, integration tests for atomic inventory hold, concurrency tests against overselling, and recovery tests for payment timeouts.
 
-Không cần viết toàn bộ hệ thống reservation. Bài tập nhằm chứng minh bạn có thể biến một câu yêu cầu thành **quy tắc và bằng chứng có thể kiểm tra**.
+You do not need to build the entire reservation system. The exercise proves you can turn a requirement sentence into **testable rules and evidence**.
 
-## 14. Đánh giá chất lượng một bộ hợp đồng và test
+## 14. Evaluating Contract and Test Quality
 
-Sau khi hoàn thành bài tập, tự chấm theo rubric:
+After completing the exercise, self-assess against this rubric:
 
-| Tiêu chí | Đạt | Cần cải thiện |
+| Criterion | Passing | Needs Improvement |
 | --- | --- | --- |
-| Nhận diện mơ hồ | Chỉ ra các từ có nhiều nghĩa và hỏi câu cụ thể | Chỉ ghi “cần làm rõ” mà không nêu lựa chọn |
-| Quyết định | Có người/nguồn xác nhận và ghi lại | Tự chọn giả định rồi coi như yêu cầu |
-| Hợp đồng | Có input, output, lỗi, side effect, bất biến và giới hạn | Chỉ viết lại yêu cầu bằng từ khác |
-| Trường hợp biên | Có dưới/bằng/trên ngưỡng và dữ liệu lỗi | Chỉ có happy path |
-| Oracle | Expected value độc lập với implementation | Gọi chính hàm đang test để tạo expected |
-| Phân tầng test | Unit, integration và contract test đặt đúng nơi | Đưa mọi thứ vào một bài end-to-end chậm |
-| Lỗi và retry | Xác định trạng thái sau lỗi và tác dụng phụ | Chỉ assert exception hoặc retry vô hạn |
-| Truy vết | Mỗi quyết định quan trọng liên kết với test/bằng chứng | Test không rõ yêu cầu nào bảo vệ |
-| Phạm vi kết luận | Nêu rõ test chứng minh điều gì và chưa chứng minh gì | Kết luận “hệ thống an toàn” từ một unit test |
+| Ambiguity identification | Pinpoints multi-meaning terms and asks specific questions | Only writes "needs clarification" without options |
+| Decisions | Has confirmed approver/source and records them | Picks assumptions unilaterally and treats them as requirements |
+| Contract | Covers inputs, outputs, errors, side effects, invariants, and boundaries | Merely paraphrases the requirement |
+| Boundary cases | Covers below/at/above thresholds and invalid inputs | Only happy paths |
+| Oracle | Expected values independent of the implementation | Calls the function under test to generate expected values |
+| Test layering | Unit, integration, and contract tests placed properly | Puts everything into one slow end-to-end test |
+| Errors and retries | Defines post-error state and side effects | Only asserts exceptions or retries infinitely |
+| Traceability | Every key decision links to tests/evidence | Unclear which requirement each test protects |
+| Conclusion scope | States what tests prove and what they do not | Claims "system is safe" from a single unit test |
 
-### 14.1. Dấu hiệu bài làm đã đủ tốt để triển khai
+### 14.1. Signs Your Deliverable Is Ready for Implementation
 
-- Người nghiệp vụ có thể đọc hợp đồng và xác nhận nó phản ánh ý định.
-- Lập trình viên khác có thể triển khai mà không phải tự đoán các quy tắc chính.
-- Reviewer có thể chọn một trường hợp và chỉ ra test tương ứng.
-- Expected value có thể giải thích bằng quyết định đã được xác nhận.
-- Các lỗi quan trọng có hành vi được mô tả.
-- Những điều nằm ngoài phạm vi được ghi rõ.
+- Business stakeholders can read the contract and confirm it reflects their intent.
+- Another developer can implement it without guessing core rules.
+- A reviewer can pick any scenario and point to its corresponding test.
+- Expected values can be explained from confirmed decisions.
+- Critical failure modes have documented behavior.
+- Out-of-scope items are explicitly noted.
 
-Không phải mọi yêu cầu đều có thể làm rõ hoàn toàn trước khi bắt đầu. Khi còn điểm chưa biết, hãy ghi **giả định, người chịu trách nhiệm xác nhận, rủi ro và điều kiện không được phát hành**. Không nên âm thầm lấp khoảng trống.
+Not every requirement can be 100% clarified upfront. Where unknowns remain, document **assumptions, the confirming owner, risks, and release blockers**. Never quietly paper over gaps.
 
-## 15. Những lỗi thường gặp khi chuyển yêu cầu thành test
+## 15. Common Mistakes When Translating Requirements into Tests
 
-**Viết test ngay khi đọc câu yêu cầu đầu tiên.** Có thể đang kiểm thử một cách hiểu chưa được xác nhận. Hãy lập câu hỏi và bảng quyết định trước.
+**Writing tests immediately after reading the first sentence.** You may be testing an unconfirmed interpretation. Build the question list and decision table first.
 
-**Chọn một giả định vì code dễ viết hơn.** Dễ hiện thực không chứng minh đó là chính sách đúng. Những quyết định về quyền lợi, tiền và trạng thái cần người có thẩm quyền xác nhận.
+**Choosing an assumption because the code is easier to write.** Implementation convenience does not prove a policy is right. Decisions affecting entitlements, money, and state require authorized approval.
 
-**Dùng implementation làm oracle.** Nếu expected được tính bằng cùng công thức đang test, lỗi có thể lặp lại ở cả hai phía và test vẫn xanh.
+**Using the implementation as the oracle.** If expected values are computed using the same formula under test, bugs repeat on both sides and tests stay green.
 
-**Chỉ test dưới và trên ngưỡng.** Thiếu đúng điểm bằng khiến nhầm lẫn giữa **>** và **>=** không bị phát hiện.
+**Testing only below and above a threshold.** Missing the exact boundary lets **>** versus **>=** mistakes go undetected.
 
-**Không kiểm tra làm tròn.** Hai module có thể cùng áp dụng 10% nhưng một nơi làm tròn xuống, nơi khác làm tròn gần nhất.
+**Skipping rounding checks.** Two modules might both apply 10%, yet one rounds down while the other rounds to nearest.
 
-**Gộp invalid input với không đủ điều kiện.** Đơn hợp lệ nhưng không được giảm vẫn có thể được đặt hàng.
+**Conflating invalid input with ineligibility.** A valid order that does not qualify for a discount can still be placed.
 
-**Để client tự quyết định quyền.** Trường VIP hoặc vai trò gửi từ request không phải nguồn xác thực đáng tin.
+**Letting clients decide permissions.** A `vip` flag or role sent in the request is not a trustworthy source of truth.
 
-**Gộp timeout với thất bại chắc chắn.** Một hệ thống ngoài có thể đã thực hiện tác dụng phụ dù phản hồi bị mất.
+**Treating timeouts as definite failures.** An external system may have executed the side effect even if the response was lost.
 
-**Chỉ kiểm tra số lần gọi fake rồi kết luận DB không ghi trùng.** Fake xác minh tương tác tại một tầng, không chứng minh transaction hoặc tính duy nhất ở storage thật.
+**Checking only fake call counts and concluding the DB avoids duplicates.** Fakes verify interactions at one layer; they do not prove transactions or uniqueness in real storage.
 
-**Viết test quá lớn cho một quy tắc nhỏ.** Dùng unit test cho phép tính thuần; dành integration test cho tương tác thực sự cần xác minh.
+**Writing oversized tests for small rules.** Use unit tests for pure calculations; reserve integration tests for interactions that actually require verification.
 
-**Không lưu phiên bản chính sách.** Kết quả lịch sử có thể không giải thích được sau khi ngưỡng hoặc tỷ lệ thay đổi.
+**Not storing the policy version.** Historical outcomes become unexplainable once thresholds or rates change.
 
-**Dùng checklist như thủ tục hình thức.** Một ô được đánh dấu không phải bằng chứng. Phải biết test chạy ở đâu và kết luận được điều gì.
+**Treating checklists as rubber stamps.** A checked box is not evidence. Know where each test runs and what it proves.
 
-## 16. Mẫu có thể tái sử dụng cho yêu cầu tiếp theo
+## 16. Reusable Template for the Next Requirement
 
-Khi nhận một yêu cầu mới, có thể sao chép khung sau vào ticket hoặc tài liệu thiết kế:
+When receiving a new requirement, copy this template into a ticket or design doc:
 
 ~~~text
-Tên yêu cầu:
-Mục tiêu người dùng:
-Nguồn xác nhận:
-Phiên bản / ngày hiệu lực:
+Requirement name:
+User goal:
+Confirmed source:
+Version / effective date:
 
-1. Từ ngữ hoặc điều kiện chưa rõ
-   - Câu hỏi:
-   - Các lựa chọn:
-   - Hệ quả của từng lựa chọn:
-   - Người xác nhận:
+1. Unclear terms or conditions
+   - Question:
+   - Options:
+   - Consequences of each option:
+   - Confirmer:
 
-2. Quyết định đã thống nhất
+2. Agreed decisions
    - D1:
    - D2:
    - D3:
 
-3. Hợp đồng
+3. Contract
    - Actor:
    - Input:
    - Preconditions:
@@ -938,9 +938,9 @@ Phiên bản / ngày hiệu lực:
    - Out of scope:
 
 4. Decision table
-   - Điều kiện:
-   - Tổ hợp:
-   - Hành động:
+   - Conditions:
+   - Combinations:
+   - Actions:
 
 5. Test cases
    - ID:
@@ -949,183 +949,183 @@ Phiên bản / ngày hiệu lực:
    - Oracle:
    - Test level:
 
-6. Rủi ro chưa giải quyết
-   - Rủi ro:
+6. Unresolved risks
+   - Risk:
    - Owner:
    - Mitigation:
    - Release condition:
 ~~~
 
-Khung này không bắt buộc mọi dự án phải tạo tài liệu dài. Với một hàm nhỏ, có thể ghi hợp đồng trong Javadoc và test. Với workflow thanh toán, phân quyền hoặc migration dữ liệu, cần nhiều bằng chứng hơn.
+This template does not require lengthy documents for every project. For a small function, contracts can live in Javadoc and tests. For payment workflows, authorization, or data migrations, deeper evidence is required.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Yêu cầu tự nhiên là điểm bắt đầu; hãy tách **điều đã biết, điều thiếu, điều mơ hồ, giả định và quyết định đã xác nhận**.
-- Hỏi câu làm rõ bằng các lựa chọn và hệ quả cụ thể; đừng để lập trình viên tự quyết định chính sách nghiệp vụ.
-- Viết hợp đồng với **đầu vào, tiền điều kiện, hậu điều kiện, bất biến, lỗi, side effect và phạm vi** trước khi hiện thực.
-- Dùng decision table, phân hoạch tương đương và giá trị **ngay dưới/bằng/ngay trên** để suy ra trường hợp kiểm tra.
-- Expected value phải dựa trên **oracle độc lập**; test cần kiểm tra cả kết quả đúng và điều không được xảy ra.
-- Đặt test ở đúng tầng: unit cho quy tắc thuần, integration/contract cho dependency và workflow, concurrency test cho race/idempotency khi cần.
-- Ghi nhận quyết định và phiên bản chính sách để kết quả có thể truy vết và giải thích về sau.
+- Natural-language requirements are a starting point; separate **knowns, missing details, ambiguities, assumptions, and confirmed decisions**.
+- Ask clarifying questions with concrete options and consequences; never let developers unilaterally decide business policy.
+- Write the contract with **inputs, preconditions, postconditions, invariants, errors, side effects, and scope** before implementing.
+- Use decision tables, equivalence partitioning, and **just below / exact / just above** boundary values to derive test cases.
+- Expected values must come from an **independent oracle**; tests should verify both expected outcomes and what must not happen.
+- Place tests at the proper layer: unit for pure rules, integration/contract for dependencies and workflows, concurrency tests for races/idempotency where needed.
+- Record decisions and policy versions so results stay traceable and explainable later.
 
-Một hợp đồng tốt giúp người viết code biết phải làm gì, reviewer biết cần kiểm tra điều gì và người vận hành biết hệ thống hứa điều gì khi thành công hoặc thất bại. Đó là nền tảng để mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**.
+A solid contract tells developers what to build, reviewers what to check, and operators what the system promises on success or failure. That is the foundation for making code **reliable, understandable, and changeable**.
 
-## 5. Chuyển hợp đồng thành bảng quyết định
+## 5. Turn the Contract into a Decision Table
 
-Trước khi viết test, hãy biểu diễn các điều kiện bằng một bảng. Bảng giúp nhìn thấy mọi tổ hợp quan trọng và làm rõ nhánh nào được áp dụng.
+Before writing tests, lay out the conditions in a table. The table exposes all important combinations and clarifies which branch applies.
 
-### 5.1. Bảng quyết định cho ưu đãi VIP
+### 5.1. Decision Table for the VIP Discount
 
-| VIP? | Subtotal tiền hàng | Kết quả |
+| VIP? | Merchandise Subtotal | Result |
 | --- | --- | --- |
-| Không | Bất kỳ giá trị hợp lệ nào | Giảm 0 VND |
-| Có | Nhỏ hơn 200.000 VND | Giảm 0 VND |
-| Có | Bằng hoặc lớn hơn 200.000 VND | Giảm 10%, làm tròn xuống VND nguyên |
-| Bất kỳ | Subtotal âm | Từ chối đầu vào |
-| Chưa xác định do membership lỗi | Không tính | Báo lỗi phụ thuộc, không tự gán trạng thái VIP |
+| No | Any valid value | 0 VND discount |
+| Yes | Less than 200,000 VND | 0 VND discount |
+| Yes | Equal to or greater than 200,000 VND | 10% discount, rounded down to whole VND |
+| Any | Negative subtotal | Reject input |
+| Unknown due to membership error | Not calculated | Report dependency error, do not assign VIP status |
 
-Bảng này cũng chỉ ra một điểm thiết kế: hàm tính ưu đãi chỉ nhận **trạng thái VIP đã xác định**. Nó không nên tự gọi membership service rồi tự quyết định cách xử lý timeout.
+This table also reveals a design point: the discount calculation function receives only an **already resolved VIP status**. It should not call the membership service itself or decide how to handle timeouts.
 
-### 5.2. Decision table dạng điều kiện
+### 5.2. Condition-Style Decision Table
 
-| Điều kiện | R1 | R2 | R3 | R4 |
+| Condition | R1 | R2 | R3 | R4 |
 | --- | --- | --- | --- | --- |
-| Subtotal hợp lệ? | Có | Có | Có | Không |
-| VIP? | Không | Có | Có | Không cần xét |
-| Subtotal >= 200.000? | Không cần xét | Không | Có | Không cần xét |
-| Hành động | Giảm 0 | Giảm 0 | Giảm 10% | Báo lỗi input |
+| Valid subtotal? | Yes | Yes | Yes | No |
+| VIP? | No | Yes | Yes | Don't care |
+| Subtotal >= 200,000? | Don't care | No | Yes | Don't care |
+| Action | 0 discount | 0 discount | 10% discount | Report input error |
 
-Khi một điều kiện không ảnh hưởng kết quả của rule hiện tại, có thể ghi **không cần xét**. Ví dụ, khách không VIP thì subtotal có đạt ngưỡng hay không cũng không làm thay đổi mức giảm VIP. Điều này giúp tránh tạo quá nhiều trường hợp lặp.
+When a condition does not affect the outcome of the current rule, mark it **Don't care**. For instance, if the customer is not VIP, whether subtotal meets the threshold does not change the VIP discount. This avoids redundant test cases.
 
-### 5.3. Tách điều kiện hợp lệ khỏi điều kiện hưởng ưu đãi
+### 5.3. Separate Input Validity from Discount Eligibility
 
-Hai câu hỏi này khác nhau:
+These two questions are different:
 
-- **Đầu vào có hợp lệ không?** Subtotal âm là không hợp lệ.
-- **Đầu vào hợp lệ có được giảm giá không?** Khách không VIP hoặc chưa đạt ngưỡng vẫn có thể đặt đơn, chỉ không được giảm VIP.
+- **Is the input valid?** A negative subtotal is invalid.
+- **Does a valid input qualify for a discount?** A non-VIP customer or an order below the threshold can still be placed—it just receives no VIP discount.
 
-Nếu trộn hai khái niệm, implementation có thể từ chối một đơn bình thường chỉ vì khách không đủ điều kiện ưu đãi. Đây là lỗi ngữ nghĩa thường gặp khi yêu cầu viết “không áp dụng ưu đãi cho đơn không đủ điều kiện”.
+Conflating these two concepts can cause an implementation to reject a normal order simply because the customer does not qualify for the promotion. This is a common semantic mistake when requirements say "do not apply the discount to ineligible orders."
 
-## 6. Từ bảng quyết định sang phân hoạch và giá trị biên
+## 6. From Decision Table to Equivalence Partitions and Boundary Values
 
-Mỗi hàng trong decision table gợi ý một nhóm đầu vào. Sau đó chọn đại diện và các điểm sát ranh giới để kiểm tra.
+Each row in the decision table suggests an input group. Next, pick representative values and boundary-adjacent points to test.
 
-### 6.1. Các lớp tương đương
+### 6.1. Equivalence Classes
 
-| Thuộc tính | Lớp | Giá trị đại diện |
+| Attribute | Class | Representative Value |
 | --- | --- | ---: |
-| Trạng thái VIP | Không VIP | false |
-| Trạng thái VIP | VIP | true |
-| Subtotal | Âm, không hợp lệ | -1 |
-| Subtotal | Bằng 0 | 0 |
-| Subtotal | Dưới ngưỡng | 199.999 |
-| Subtotal | Đúng ngưỡng | 200.000 |
-| Subtotal | Trên ngưỡng | 200.001 |
-| Phần lẻ sau 10% | Chia hết cho 10 | 200.010 |
-| Phần lẻ sau 10% | Có phần dư | 200.019 |
-| Giới hạn kiểu | Giá trị lớn nhất của long | Long.MAX_VALUE |
+| VIP status | Non-VIP | `false` |
+| VIP status | VIP | `true` |
+| Subtotal | Negative, invalid | `-1` |
+| Subtotal | Zero | `0` |
+| Subtotal | Below threshold | `199,999` |
+| Subtotal | At threshold | `200,000` |
+| Subtotal | Above threshold | `200,001` |
+| Fraction after 10% | Divisible by 10 | `200,010` |
+| Fraction after 10% | Has remainder | `200,019` |
+| Type limit | Maximum `long` value | `Long.MAX_VALUE` |
 
-Không cần kiểm tra mọi số trong miền. Cần chọn các đại diện có thể làm đổi nhánh, đổi kết quả hoặc bộc lộ lỗi số học.
+You do not need to test every number in the domain. Pick representatives capable of flipping branches, changing outputs, or exposing arithmetic bugs.
 
-### 6.2. Giá trị ngay dưới, bằng và ngay trên ngưỡng
+### 6.2. Values Just Below, At, and Just Above the Threshold
 
 ~~~text
-199.999 VND       200.000 VND       200.001 VND
+199,999 VND       200,000 VND       200,001 VND
      |                  |                  |
      v                  v                  v
- Không giảm         Bắt đầu giảm        Có giảm
+ No discount     Discount starts     Discounted
 ~~~
 
-Giá trị 200.000 là điểm quyết định giữa hai nhánh. Nếu implementation vô tình dùng **>** thay vì **>=**, chỉ test 250.000 và 100.000 có thể vẫn xanh; test đúng biên mới làm lộ lỗi.
+`200,000` is the decision point between two branches. If an implementation accidentally uses **>** instead of **>=**, testing only `250,000` and `100,000` will stay green; testing right at the boundary catches the bug.
 
-### 6.3. Kiểm tra làm tròn
+### 6.3. Testing Rounding
 
-Vì hợp đồng chọn làm tròn xuống VND nguyên, cần có ít nhất:
+Because the contract specifies rounding down to whole VND, include at least:
 
-| Subtotal | 10% chính xác | Discount VND |
+| Subtotal | Exact 10% | Discount VND |
 | ---: | ---: | ---: |
-| 200.000 | 20.000 | 20.000 |
-| 200.010 | 20.001 | 20.001 |
-| 200.019 | 20.001,9 | 20.001 |
-| 200.099 | 20.009,9 | 20.009 |
+| 200,000 | 20,000 | 20,000 |
+| 200,010 | 20,001 | 20,001 |
+| 200,019 | 20,001.9 | 20,001 |
+| 200,099 | 20,009.9 | 20,009 |
 
-Các ví dụ có phần lẻ giúp xác minh implementation không dùng cách làm tròn gần nhất ngoài hợp đồng.
+Examples with remainders verify the implementation does not use round-to-nearest outside the contract.
 
-### 6.4. Kiểm tra miền số và phép toán
+### 6.4. Checking Numeric Ranges and Operations
 
-Trong Java, phép nhân số nguyên có thể tràn mà không tự ném exception. Nếu viết:
+In Java, integer multiplication can overflow silently without throwing an exception. Writing:
 
 ~~~java
 long discount = subtotal * 10 / 100;
 ~~~
 
-giá trị trung gian có thể tràn trước khi chia. Với chính sách 10% trên subtotal không âm, dùng **subtotal / 10** cho kết quả làm tròn xuống và tránh phép nhân trung gian.
+can cause the intermediate value to overflow before division. For a 10% policy on a non-negative subtotal, **subtotal / 10** rounds down and avoids intermediate multiplication overflow.
 
-Đây là một lựa chọn dựa trên công thức cụ thể. Nếu tỷ lệ thay đổi hoặc có phần trăm khác, cần xem lại cách tính, dùng **Math.multiplyExact** hoặc **BigDecimal** theo hợp đồng và kiểm thử phù hợp. Không nên thay kiểu số chỉ vì nghĩ rằng BigDecimal luôn cần thiết.
+This choice relies on the specific formula. If the rate changes or other percentages are needed, revisit the calculation using **Math.multiplyExact** or **BigDecimal** per the contract and test accordingly. Do not switch numeric types simply out of a belief that `BigDecimal` is always required.
 
-## 7. Lập danh sách trường hợp kiểm tra
+## 7. Building the Test Case List
 
-Một test case tốt ghi rõ **đầu vào, điều kiện, kết quả mong đợi và mục đích**. Không nên chỉ ghi “test VIP” vì người thực hiện không biết cần xác minh điều gì.
+A good test case specifies **input, conditions, expected result, and purpose**. Never write just "test VIP," because the executor will not know what to verify.
 
-### 7.1. Test case cho hàm tính ưu đãi
+### 7.1. Test Cases for the Discount Function
 
-| ID | VIP | Subtotal VND | Kết quả mong đợi | Mục đích |
+| ID | VIP | Subtotal VND | Expected Result | Purpose |
 | --- | --- | ---: | ---: | --- |
-| TC01 | false | 200.000 | 0 | Khách thường không được giảm VIP |
-| TC02 | true | 0 | 0 | Subtotal 0 không đạt ngưỡng |
-| TC03 | true | 199.999 | 0 | Ngay dưới ngưỡng |
-| TC04 | true | 200.000 | 20.000 | Đúng ngưỡng, bao gồm biên |
-| TC05 | true | 200.001 | 20.000 | Ngay trên ngưỡng, làm tròn xuống |
-| TC06 | true | 200.010 | 20.001 | Tỷ lệ 10% chia hết |
-| TC07 | true | 200.019 | 20.001 | Có phần lẻ, làm tròn xuống |
-| TC08 | true | -1 | IllegalArgumentException | Subtotal âm bị từ chối |
-| TC09 | false | Long.MAX_VALUE | 0 | Không VIP, giá trị lớn không gây phép nhân |
-| TC10 | true | Long.MAX_VALUE | Long.MAX_VALUE / 10 | Không tràn phép tính 10% |
+| TC01 | `false` | 200,000 | 0 | Non-VIP receives no VIP discount |
+| TC02 | `true` | 0 | 0 | Subtotal 0 is below threshold |
+| TC03 | `true` | 199,999 | 0 | Just below threshold |
+| TC04 | `true` | 200,000 | 20,000 | Exact threshold, inclusive boundary |
+| TC05 | `true` | 200,001 | 20,000 | Just above threshold, rounded down |
+| TC06 | `true` | 200,010 | 20,001 | 10% divides evenly |
+| TC07 | `true` | 200,019 | 20,001 | Remainder present, rounded down |
+| TC08 | `true` | -1 | `IllegalArgumentException` | Negative subtotal rejected |
+| TC09 | `false` | `Long.MAX_VALUE` | 0 | Non-VIP large value does not trigger multiplication |
+| TC10 | `true` | `Long.MAX_VALUE` | `Long.MAX_VALUE / 10` | No overflow when computing 10% |
 
-### 7.2. Test case cho tầng lấy trạng thái VIP
+### 7.2. Test Cases for the VIP Status Lookup Layer
 
-Hàm thuần không kiểm tra nguồn membership. Một thành phần điều phối cần có test riêng:
+The pure function does not verify the membership source. An orchestration component needs its own tests:
 
-| ID | Membership service | Kết quả mong đợi |
+| ID | Membership Service | Expected Result |
 | --- | --- | --- |
-| TC11 | Trả về VIP | Dùng trạng thái VIP snapshot để tính |
-| TC12 | Trả về không VIP | Không áp dụng giảm VIP |
-| TC13 | Timeout | Báo lỗi phụ thuộc theo hợp đồng, không tự mặc định |
-| TC14 | Trả về dữ liệu không hợp lệ | Từ chối hoặc xử lý lỗi theo hợp đồng dữ liệu |
-| TC15 | Trạng thái VIP đổi sau khi báo giá được tạo | Báo giá đã snapshot không tự đổi nếu hợp đồng yêu cầu cố định |
+| TC11 | Returns VIP | Uses snapshotted VIP status in calculation |
+| TC12 | Returns non-VIP | Does not apply VIP discount |
+| TC13 | Timeout | Reports dependency error per contract, does not default |
+| TC14 | Returns invalid data | Rejects or handles error per data contract |
+| TC15 | VIP status changes after quote creation | Snapshotted quote does not auto-change if contract requires immutability |
 
-### 7.3. Test case cho workflow tạo đơn và retry
+### 7.3. Test Cases for Order Creation and Retry Workflow
 
-| ID | Tình huống | Điều cần xác minh |
+| ID | Scenario | What to Verify |
 | --- | --- | --- |
-| TC16 | Đơn hợp lệ, lần gọi đầu | Lưu một báo giá và tạo một đơn |
-| TC17 | Đơn invalid | Không tạo đơn hoặc thu tiền |
-| TC18 | Retry cùng idempotency key, cùng payload | Trả kết quả đã có theo hợp đồng, không tạo side effect trùng |
-| TC19 | Cùng key nhưng payload khác | Từ chối xung đột hoặc xử lý theo chính sách đã công bố |
-| TC20 | Đơn bị hủy trước khi thanh toán | Không capture tiền |
-| TC21 | Timeout khi thanh toán, kết quả chưa rõ | Chuyển trạng thái phù hợp và tra cứu/đối soát, không tự kết luận thất bại |
+| TC16 | Valid order, first call | Saves one quote and creates one order |
+| TC17 | Invalid order | Creates no order and captures no payment |
+| TC18 | Retry with same idempotency key and payload | Returns existing result per contract, no duplicate side effects |
+| TC19 | Same key with different payload | Rejects conflict or handles per published policy |
+| TC20 | Order cancelled before payment | Does not capture payment |
+| TC21 | Payment timeout, unknown outcome | Transitions to appropriate state and queries/reconciles instead of assuming failure |
 
-Những test case này không thuộc riêng hàm tính 10%. Chúng xác minh **workflow** và cần được đặt ở đúng tầng test.
+These test cases do not belong to the 10% calculation function alone. They verify the **workflow** and must live at the right test layer.
 
-### 7.4. Xác định mức kiểm thử
+### 7.4. Determining Test Levels
 
-| Phạm vi | Loại test phù hợp | Ví dụ |
+| Scope | Appropriate Test Type | Examples |
 | --- | --- | --- |
-| Công thức giảm giá | Unit test | TC01–TC10 |
-| Tra cứu membership | Unit test với fake hoặc contract test | TC11–TC15 |
-| Tạo đơn, lưu báo giá | Integration/service test | TC16–TC17 |
-| Idempotency và retry | Integration test, test đồng thời có điều phối | TC18–TC19 |
-| Thanh toán và hủy | Contract/integration test với gateway sandbox hoặc fake phù hợp | TC20–TC21 |
+| Discount formula | Unit test | TC01–TC10 |
+| Membership lookup | Unit test with fake or contract test | TC11–TC15 |
+| Order creation, quote persistence | Integration/service test | TC16–TC17 |
+| Idempotency and retry | Integration test, coordinated concurrency test | TC18–TC19 |
+| Payment and cancellation | Contract/integration test with gateway sandbox or suitable fake | TC20–TC21 |
 
-Đặt test ở đúng tầng giúp test nhanh và có ý nghĩa. Không cần khởi động toàn bộ ứng dụng Spring chỉ để kiểm tra một phép chia cho 10.
+Placing tests at the right level keeps them fast and meaningful. There is no need to boot the entire Spring application just to test division by 10.
 
-## 8. Hiện thực hợp đồng bằng Java
+## 8. Implementing the Contract in Java
 
-Khi hợp đồng và test case đã rõ, code có thể ngắn hơn phần phân tích. Đây là điều bình thường: **độ khó nằm ở việc xác định hành vi đúng**, không phải ở số dòng implementation.
+Once the contract and test cases are clear, the code can be shorter than the analysis. That is normal: **the hard part is defining the right behavior**, not the line count of the implementation.
 
-### 8.1. Cài đặt chính sách thuần
+### 8.1. Implementing the Pure Policy
 
-Tệp **VipDiscountPolicy.java**, dùng Java 17 hoặc mới hơn:
+File **VipDiscountPolicy.java**, using Java 17 or newer:
 
 ~~~java
 public final class VipDiscountPolicy {
@@ -1160,17 +1160,17 @@ public final class VipDiscountPolicy {
 }
 ~~~
 
-Implementation giữ các quyết định đã ghi:
+The implementation preserves the recorded decisions:
 
-- Subtotal âm bị từ chối.
-- Khách không VIP hoặc dưới ngưỡng nhận mức giảm 0.
-- Đúng ngưỡng được áp dụng vì điều kiện kiểm tra là **subtotal < MIN_SUBTOTAL_VND** để trả về 0.
-- Chia nguyên cho 10 thực hiện quy tắc làm tròn xuống.
-- Phương thức không gọi DB hoặc membership service, không giữ trạng thái và không tạo side effect.
+- Negative subtotals are rejected.
+- Non-VIP or below-threshold orders receive 0 discount.
+- Exact threshold qualifies because the check returning 0 is **subtotal < MIN_SUBTOTAL_VND**.
+- Integer division by 10 implements the round-down rule.
+- The method does not call DB or membership service, holds no state, and creates no side effects.
 
-### 8.2. Tại sao không nhận VIP từ request client?
+### 8.2. Why Not Accept VIP From the Client Request?
 
-Nếu endpoint nhận JSON như:
+If an endpoint accepts JSON like:
 
 ~~~json
 {
@@ -1179,9 +1179,9 @@ Nếu endpoint nhận JSON như:
 }
 ~~~
 
-thì người dùng có thể tự sửa trường **vip** và yêu cầu mức giảm không thuộc quyền của họ. API công khai nên nhận dữ liệu người dùng được phép cung cấp, còn trạng thái membership phải được xác định từ nguồn server tin cậy.
+users can edit the **vip** field themselves and claim a discount they are not entitled to. Public APIs should accept only user-supplied inputs they are permitted to provide, while membership status must come from a trusted server source.
 
-Ví dụ tầng điều phối:
+Example orchestration layer:
 
 ~~~java
 public final class QuoteService {
@@ -1201,27 +1201,27 @@ public final class QuoteService {
 }
 ~~~
 
-**MembershipService** và **CustomerId** là kiểu giả định của ví dụ. Nếu membership service timeout, lời gọi ném lỗi và không có kết quả tính; tầng này không được tự đổi lỗi thành **false** nếu chưa có quyết định cho phép fallback. Trong hệ thống thật, trạng thái VIP có thể cần snapshot và lưu cùng báo giá để lần đọc sau không phụ thuộc trạng thái membership hiện tại.
+**MembershipService** and **CustomerId** are illustrative types for this example. If the membership service times out, the call throws an error and produces no calculation; this layer must not silently convert the error into **false** unless an approved fallback decision exists. In a real system, VIP status may need to be snapshotted and stored with the quote so subsequent reads do not depend on current membership status.
 
-### 8.3. Tách phép tính khỏi vòng đời đơn hàng
+### 8.3. Separating Calculation from Order Lifecycle
 
-Hàm **discountVnd** chỉ trả số tiền giảm. Nó không quyết định:
+The **discountVnd** function only returns the discount amount. It does not decide:
 
-- Khi nào tạo đơn.
-- Có lưu báo giá hay không.
-- Khi nào capture payment.
-- Đơn hủy thì hoàn tiền ra sao.
-- Retry có trả lại kết quả cũ hay tạo đơn mới.
+- When to create an order.
+- Whether to persist the quote.
+- When to capture payment.
+- How cancelled orders are refunded.
+- Whether retries return the prior result or create a new order.
 
-Những quyết định này thuộc hợp đồng của workflow. Giữ ranh giới rõ giúp test chính sách độc lập và tránh một hàm nhỏ trở thành nơi chứa toàn bộ trạng thái checkout.
+Those decisions belong to the workflow contract. Keeping boundaries clear makes policy testing independent and stops a small function from accumulating the entire checkout state machine.
 
-## 9. Viết JUnit 5 từ test case
+## 9. Writing JUnit 5 Tests From Test Cases
 
-Test cần kiểm tra **kết quả theo hợp đồng**, không chỉ kiểm tra phương thức chạy qua mà không ném lỗi.
+Tests must verify **results against the contract**, not merely verify that a method executes without throwing an exception.
 
-### 9.1. Test các lớp đầu vào và ngưỡng
+### 9.1. Testing Input Partitions and Thresholds
 
-Tệp **VipDiscountPolicyTest.java**:
+File **VipDiscountPolicyTest.java**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1269,11 +1269,11 @@ class VipDiscountPolicyTest {
 }
 ~~~
 
-JUnit Jupiter và Jupiter Params cần được khai báo trong dependency kiểm thử của dự án; chúng không nằm trong JDK. Test parameterized giúp kiểm tra nhiều lớp dữ liệu với cùng một oracle mà không sao chép phần assertion.
+JUnit Jupiter and Jupiter Params must be declared in the project's test dependencies; they are not included in the JDK. Parameterized tests check multiple data partitions against the same oracle without duplicating assertions.
 
-### 9.2. Kiểm tra bất biến
+### 9.2. Testing Invariants
 
-Ngoài các giá trị ví dụ, có thể kiểm tra các tính chất phải đúng với nhiều đầu vào:
+Beyond specific example values, you can check properties that must hold across many inputs:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1311,4 +1311,4 @@ class VipDiscountPolicyInvariantTest {
 }
 ~~~
 
-Các test tính chất không thay thế test biên cụ thể. Chúng giúp kiểm tra thêm những bất biến tổng quát, trong khi test ngưỡng xác nhận chính sách tại điểm dễ nhầm.
+Property checks do not replace specific boundary tests. They verify general invariants, while threshold tests validate policy right where off-by-one mistakes occur.

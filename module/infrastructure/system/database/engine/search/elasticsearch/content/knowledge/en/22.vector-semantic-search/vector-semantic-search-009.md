@@ -1,125 +1,125 @@
-# Reciprocal Rank Fusion và kiểm tra điều kiện phiên bản hoặc giấy phép
+# Reciprocal Rank Fusion and Version or License Prerequisites
 
-## 1. Bài toán hợp nhất nhiều cách tìm kiếm
+## 1. The Problem of Merging Multiple Search Approaches
 
-Một ứng dụng tìm kiếm sản phẩm thường có hai nguồn kết quả:
+A product search application often has two result sources:
 
-- Tìm kiếm từ khóa dùng BM25, phù hợp với tên sản phẩm, mã hàng và cụm từ người dùng nhập.
-- Tìm kiếm vector dùng embedding, phù hợp với truy vấn diễn đạt tự nhiên hoặc nội dung có ý nghĩa gần nhau dù không trùng từ.
+- Keyword search using BM25, suited for product names, SKUs, and user-entered phrases.
+- Vector search using embeddings, suited for natural language queries or content close in meaning even without overlapping words.
 
-Hai cách tìm kiếm có thể trả về những document khác nhau và sử dụng thang điểm khác nhau. BM25 có thể cho điểm 12.7, trong khi cosine similarity có thể nằm trong khoảng 0 đến 1. Cộng trực tiếp hai điểm này không tạo ra thứ hạng đáng tin cậy vì chúng không cùng thang đo.
+The two search approaches can return different documents and use different score scales. BM25 might return a score of 12.7, while cosine similarity may lie between 0 and 1. Directly adding these two scores does not produce reliable rankings because they do not share a scale.
 
-**Reciprocal Rank Fusion (RRF)** giải quyết việc hợp nhất bằng vị trí xếp hạng của document trong từng danh sách. RRF không cần so sánh trực tiếp điểm BM25 với điểm vector. Elasticsearch cung cấp RRF retriever để chạy nhiều retriever con rồi hợp nhất kết quả trong một request tìm kiếm.
+**Reciprocal Rank Fusion (RRF)** solves merging using each document's rank position in each list. RRF does not need to compare BM25 scores directly with vector scores. Elasticsearch provides the RRF retriever to execute multiple child retrievers and merge results within a single search request.
 
-Bài học thuộc chương **Vector và ngữ nghĩa** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục và tìm kiếm toàn văn trên document, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Bài này tập trung vào RRF và hai điều kiện cần xác minh trước khi dùng: phiên bản Elasticsearch và quyền sử dụng tính năng theo license/subscription.
+This lesson belongs to the **Vector and Semantic Search** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing and full-text search on documents, mapping, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backup, and Java or Spring Data Elasticsearch integration. This lesson focuses on RRF and two prerequisites to verify before use: Elasticsearch version and feature entitlement by license/subscription.
 
-Sau bài học, bạn có thể giải thích công thức RRF, viết hybrid query kết hợp BM25 với kNN, điều chỉnh `rank_constant` và `rank_window_size`, kiểm tra phiên bản/giấy phép, và xử lý trường hợp cluster chưa đủ điều kiện.
+After this lesson, you can explain the RRF formula, write hybrid queries combining BM25 with kNN, tune `rank_constant` and `rank_window_size`, verify version/license, and handle cases where the cluster does not yet meet prerequisites.
 
-## 2. RRF là gì?
+## 2. What Is RRF?
 
-RRF là thuật toán xếp hạng hợp nhất nhiều danh sách kết quả. Mỗi retriever con tạo ra một danh sách document đã được sắp xếp theo cách đánh giá riêng. RRF lấy thứ hạng của document trong mỗi danh sách và cộng phần đóng góp tương ứng.
+RRF is a ranking algorithm that merges multiple result lists. Each child retriever produces a list of documents sorted by its own evaluation method. RRF takes the document's rank in each list and sums the corresponding contributions.
 
-Ví dụ:
+For example:
 
-- Retriever A là lexical search, xếp hạng theo BM25.
-- Retriever B là vector search, xếp hạng theo độ tương tự embedding.
-- Document xuất hiện cao trong cả hai danh sách sẽ nhận đóng góp từ cả hai nguồn.
-- Document chỉ xuất hiện trong một danh sách vẫn có thể được trả về, nhưng chỉ nhận đóng góp từ danh sách đó.
+- Retriever A is lexical search, ranked by BM25.
+- Retriever B is vector search, ranked by embedding similarity.
+- A document appearing high in both lists receives contributions from both sources.
+- A document appearing in only one list can still be returned, yet receives contribution only from that list.
 
-RRF phù hợp khi các retriever có chỉ số relevance khác nhau hoặc không dễ chuẩn hóa về cùng một thang điểm. Nó thường được dùng cho hybrid search, ví dụ kết hợp full-text search với dense kNN hoặc sparse semantic retrieval.
+RRF fits when retrievers have differing relevance metrics or cannot easily be normalized onto a common scale. It is commonly used for hybrid search, such as combining full-text search with dense kNN or sparse semantic retrieval.
 
-RRF không tạo embedding, không thay thế BM25 và cũng không thay đổi cách từng retriever tìm candidate. Nó thực hiện bước hợp nhất thứ hạng sau khi các retriever con tạo kết quả.
+RRF does not generate embeddings, does not replace BM25, and does not alter how each retriever finds candidates. It performs the rank fusion step after child retrievers produce their results.
 
-## 3. Công thức RRF
+## 3. The RRF Formula
 
-Với document `d`, điểm RRF được tính bằng tổng nghịch đảo của hằng số xếp hạng cộng với vị trí của document trong từng danh sách:
+For document `d`, the RRF score is computed as the sum of reciprocals of the rank constant plus the document's position in each list:
 
 ```text
 RRF(d) = sum over retrievers r of 1 / (k + rank_r(d))
 ```
 
-Trong đó:
+Where:
 
-- `d`: document đang được tính điểm.
-- `r`: một retriever con.
-- `rank_r(d)`: vị trí của document trong danh sách do retriever `r` trả về, bắt đầu từ 1.
-- `k`: `rank_constant`, hằng số điều chỉnh mức ảnh hưởng của thứ hạng.
+- `d`: the document being scored.
+- `r`: a child retriever.
+- `rank_r(d)`: the position of the document in the list returned by retriever `r`, starting from 1.
+- `k`: `rank_constant`, a constant tuning the influence of rank.
 
-Nếu document không xuất hiện trong danh sách của một retriever, retriever đó không đóng góp điểm cho document.
+If a document does not appear in a retriever's list, that retriever contributes zero points to the document.
 
-### 3.1. Ví dụ tính điểm
+### 3.1. Scoring Example
 
-Giả sử hai retriever trả về các thứ hạng:
+Suppose two retrievers return the following ranks:
 
 | Document | BM25 rank | Vector rank |
 |---|---:|---:|
-| A | 1 | Không xuất hiện |
+| A | 1 | Absent |
 | B | 2 | 1 |
 | C | 3 | 2 |
-| D | Không xuất hiện | 3 |
+| D | Absent | 3 |
 
-Chọn `rank_constant = 60`:
+Choose `rank_constant = 60`:
 
-| Document | Phép tính | Điểm RRF xấp xỉ |
+| Document | Calculation | Approximate RRF score |
 |---|---|---:|
 | A | 1 / (60 + 1) | 0.01639 |
 | B | 1 / (60 + 2) + 1 / (60 + 1) | 0.03252 |
 | C | 1 / (60 + 3) + 1 / (60 + 2) | 0.03200 |
 | D | 1 / (60 + 3) | 0.01587 |
 
-Thứ hạng hợp nhất là B, C, A, D. Document B đứng thứ hai ở BM25 và đứng đầu ở vector search nên nhận đóng góp từ cả hai danh sách.
+The merged ranking is B, C, A, D. Document B ranked second in BM25 and first in vector search, so it received contributions from both lists.
 
-Điểm RRF là điểm của bước hợp nhất. Không nên diễn giải nó như BM25 score hoặc cosine similarity, và không nên so sánh trực tiếp nó với điểm từ một truy vấn độc lập.
+An RRF score is a fusion-step score. It should not be interpreted as a BM25 score or cosine similarity, and should not be compared directly against scores from standalone queries.
 
-## 4. Retriever trong Elasticsearch
+## 4. Retrievers in Elasticsearch
 
-Retriever là abstraction mô tả cách lấy tập document đầu bảng trong Search API. Retriever có thể được lồng vào nhau để tạo pipeline truy xuất nhiều giai đoạn.
+A retriever is an abstraction describing how to fetch a top set of documents in the Search API. Retrievers can be nested to build multi-stage retrieval pipelines.
 
-Các loại thường dùng trong hybrid search:
+Common types in hybrid search:
 
-| Retriever | Vai trò |
+| Retriever | Role |
 |---|---|
-| `standard` | Chạy Query DSL thông thường, ví dụ `match`, `multi_match`, `bool`. |
-| `knn` | Trả về document gần vector truy vấn. |
-| `rrf` | Hợp nhất thứ hạng từ hai hoặc nhiều retriever con. |
+| `standard` | Runs regular Query DSL, such as `match`, `multi_match`, `bool`. |
+| `knn` | Returns documents closest to a query vector. |
+| `rrf` | Merges ranks from two or more child retrievers. |
 
-RRF retriever cần tối thiểu hai retriever con. Các retriever con chạy độc lập để tạo candidate list; sau đó RRF hợp nhất thứ hạng và trả danh sách cuối cùng.
+The RRF retriever requires at least two child retrievers. Child retrievers execute independently to produce candidate lists; RRF then merges rankings and returns the final list.
 
-Với RRF retriever, cấu trúc request dùng thuộc tính `retriever`. Không đặt đồng thời `query` hoặc `knn` ở cấp cao nhất như một search request thông thường; hãy khai báo các truy vấn con bên trong cây retriever.
+With the RRF retriever, the request structure uses the `retriever` property. Do not place top-level `query` or `knn` simultaneously as in a standard search request; declare child queries inside the retriever tree.
 
-## 5. Điều kiện phiên bản: từ preview đến GA
+## 5. Version Prerequisites: From Preview to GA
 
-Cần phân biệt thời điểm xuất hiện của retriever API với thời điểm tính năng đạt trạng thái General Availability (GA).
+Distinguish when the retriever API first appeared from when the feature reached General Availability (GA).
 
-| Phiên bản Elasticsearch | Mốc của retriever API | Cách áp dụng |
+| Elasticsearch version | Retriever API milestone | How to apply |
 |---|---|---|
-| Trước 8.14.0 | Chưa có retriever abstraction theo cú pháp mới | Không dùng `retriever.rrf` theo bài này. |
-| 8.14.0 | Retriever abstraction được giới thiệu | Có thể gặp trạng thái preview; kiểm tra release note và chính sách preview của phiên bản cụ thể. |
-| 8.15.x | Retriever tiếp tục ở giai đoạn trước GA | Không coi là mốc GA cho production. |
-| 8.16.0 trở lên | Retriever abstraction đạt GA | Đây là mốc nền tảng nên chọn cho triển khai production theo API retriever. |
-| 9.2.0 trở lên | Tài liệu hiện hành đánh dấu hỗ trợ weight cho retriever con trong RRF là GA | Chỉ dùng cú pháp weighted RRF nếu cluster thực sự hỗ trợ phiên bản này. |
+| Before 8.14.0 | No retriever abstraction in the new syntax | Do not use `retriever.rrf` as shown in this lesson. |
+| 8.14.0 | Retriever abstraction introduced | May be in preview status; check release notes and version-specific preview policy. |
+| 8.15.x | Retriever remains pre-GA | Do not treat as a GA milestone for production. |
+| 8.16.0 and later | Retriever abstraction reaches GA | This is the baseline milestone to choose for production deployments using the retriever API. |
+| 9.2.0 and later | Current docs mark weight support for child retrievers in RRF as GA | Use weighted RRF syntax only if the cluster genuinely supports this version. |
 
-Các mốc trên nói về retriever API và cú pháp tương ứng. Chúng không tự xác nhận rằng một license bất kỳ được phép dùng hybrid ranking bằng RRF.
+These milestones describe the retriever API and corresponding syntax. They do not automatically confirm that a given license is permitted to use RRF hybrid ranking.
 
-Từ 8.16.0, cách RRF cũ dùng `sub_searches` cùng `rank.rrf` được đánh dấu deprecated. Với triển khai mới, ưu tiên `retriever.rrf` và kiểm tra tài liệu của đúng phiên bản cluster.
+From 8.16.0, the older RRF style using `sub_searches` with `rank.rrf` is marked deprecated. For new implementations, prefer `retriever.rrf` and check documentation for your exact cluster version.
 
-Không chỉ nhìn phiên bản của client Java hoặc thư viện ứng dụng. Server Elasticsearch mới là nơi thực thi Search API. Client cần tương thích với server, nhưng cập nhật client không thể bổ sung tính năng còn thiếu ở cluster.
+Do not look solely at the version of your Java client or application library. The Elasticsearch server executes the Search API. The client must be compatible with the server, yet upgrading the client cannot add features missing from the cluster.
 
-## 6. Kiểm tra phiên bản cluster
+## 6. Checking Cluster Version
 
-Dùng Cluster Info API:
+Use the Cluster Info API:
 
 ```http
 GET /
 ```
 
-Trong response, xem các trường:
+In the response, inspect the fields:
 
-- `version.number`: phiên bản Elasticsearch được báo cáo.
-- `version.build_flavor`: loại build, ví dụ `default` hoặc `serverless`.
-- `version.build_hash`: định danh build để hỗ trợ điều tra khi cần.
+- `version.number`: reported Elasticsearch version.
+- `version.build_flavor`: build flavor, such as `default` or `serverless`.
+- `version.build_hash`: build identifier to aid investigation if needed.
 
-Ví dụ response rút gọn của một cluster tự quản lý:
+Shortened example response from a self-managed cluster:
 
 ```json
 {
@@ -134,53 +134,53 @@ Ví dụ response rút gọn của một cluster tự quản lý:
 }
 ```
 
-Giá trị trên chỉ minh họa cấu trúc response, không phải phiên bản bắt buộc cho mọi môi trường.
+Values above only illustrate response structure, not a mandatory version for every environment.
 
-### 6.1. Lưu ý với Elastic Cloud Serverless
+### 6.1. Note on Elastic Cloud Serverless
 
-Serverless không theo mô hình phát hành phiên bản cố định như self-managed hoặc Elastic Cloud Hosted. Theo tài liệu Cluster Info API, `version.number` trong Serverless có thể phản ánh phiên bản Elasticsearch mục tiêu kế tiếp tại thời điểm request, không phải số phiên bản triển khai thực tế để quyết định tính năng.
+Serverless does not follow a fixed version release model like self-managed or Elastic Cloud Hosted. According to Cluster Info API documentation, `version.number` in Serverless may reflect the next target Elasticsearch version at request time rather than an actual deployed version number determining feature availability.
 
-Nếu response có `version.build_flavor: "serverless"`, hãy kiểm tra feature tier và add-on của project trong Cloud Console cùng tài liệu Serverless. Không dùng riêng `version.number` để kết luận một tính năng đã sẵn sàng.
+If the response has `version.build_flavor: "serverless"`, check your project's feature tier and add-ons in Cloud Console along with Serverless docs. Do not use `version.number` alone to conclude a feature is available.
 
-### 6.2. Kiểm tra toàn bộ cluster khi nâng cấp
+### 6.2. Checking the Entire Cluster During Upgrades
 
-Trong một đợt rolling upgrade, các node có thể tạm thời chạy những phiên bản khác nhau. Hãy hoàn tất quy trình nâng cấp theo hướng dẫn của Elastic, xác nhận cluster ổn định rồi mới đưa query phụ thuộc vào API mới vào production.
+During a rolling upgrade, nodes may temporarily run different versions. Complete the upgrade procedure per Elastic guidelines, confirm cluster stability, and only then promote queries relying on new APIs to production.
 
-Đặc biệt, nếu đang chuyển từ phiên bản trước 8.16 sang phiên bản GA retriever, hãy chạy kiểm thử tích hợp sau khi nâng cấp hoàn tất. Không lấy kết quả từ một node đơn lẻ làm bằng chứng rằng mọi node trong cluster đều đã sẵn sàng.
+In particular, when moving from pre-8.16 to a GA retriever version, run integration tests after the upgrade completes. Do not treat a single node's response as proof that every node in the cluster is ready.
 
-## 7. Kiểm tra license hoặc subscription
+## 7. Checking License or Subscription
 
-Phiên bản đủ mới vẫn chưa bảo đảm tài khoản được quyền dùng tính năng. Elastic phân biệt tính năng nền tảng, tính năng theo subscription và tính năng theo feature tier của từng deployment.
+A sufficiently new version still does not guarantee account entitlement to use the feature. Elastic distinguishes foundational features, subscription-based features, and per-deployment feature tiers.
 
-Theo Pricing FAQ hiện hành của Elastic, **hybrid ranking kết hợp các phương pháp truy xuất bằng RRF thuộc bộ đầy đủ Elasticsearch Relevance Engine (ESRE), được liệt kê cho Platinum hoặc Enterprise**. FAQ cũng liệt kê một tập con ở Standard, trong đó có lưu trữ và tìm kiếm dense vector cùng embedding do bên thứ ba tạo. Vì vậy, không thể suy ra rằng có quyền dùng dense vector thì mặc nhiên có quyền dùng built-in RRF hybrid ranking.
+According to Elastic's current Pricing FAQ, **hybrid ranking combining retrieval methods via RRF belongs to the full Elasticsearch Relevance Engine (ESRE) suite, listed for Platinum or Enterprise**. The FAQ also lists a subset under Standard, including storing and searching dense vectors with third-party generated embeddings. Therefore, having access to dense vectors does not imply default access to built-in RRF hybrid ranking.
 
-Tên gói phụ thuộc loại deployment:
+Tier names depend on deployment type:
 
-| Loại môi trường | Cách kiểm tra |
+| Environment type | How to check |
 |---|---|
-| Self-managed | License áp dụng ở cấp cluster. Xem loại license và feature matrix tương ứng. |
-| Elastic Cloud Hosted | Kiểm tra subscription level của deployment và feature matrix Cloud. |
-| Elastic Cloud Serverless | Tính năng project phụ thuộc feature tier và add-on; subscription của tổ chức chủ yếu quyết định mức hỗ trợ. |
-| Trial | Kiểm tra trạng thái và ngày hết hạn; quyền dùng tính năng có thể thay đổi khi trial kết thúc. |
+| Self-managed | License applies at cluster level. Check license type and corresponding feature matrix. |
+| Elastic Cloud Hosted | Check deployment subscription level and Cloud feature matrix. |
+| Elastic Cloud Serverless | Project features depend on feature tier and add-ons; organization subscription primarily determines support level. |
+| Trial | Check status and expiry date; feature entitlements may change when the trial ends. |
 
-Trang subscription self-managed hiện hiển thị Basic, Platinum (chỉ dành cho khách hàng hiện hữu) và Enterprise. Tên gói ở Cloud có thể khác, ví dụ Standard. Hãy đối chiếu đúng deployment và hợp đồng đang dùng thay vì quy đổi tên gói giữa các sản phẩm.
+The self-managed subscriptions page currently shows Basic, Platinum (for existing customers only), and Enterprise. Cloud tier names can differ, such as Standard. Cross-check against your exact deployment and active contract instead of translating tier names across products.
 
-## 8. Đọc license bằng API
+## 8. Reading the License via API
 
-Với self-managed hoặc deployment có license API, gửi:
+On self-managed or deployments supporting the license API, send:
 
 ```http
 GET /_license
 ```
 
-API yêu cầu quyền cluster `monitor`. Response có các trường quan trọng:
+This API requires the `monitor` cluster privilege. Key fields in the response:
 
-- `license.type`: loại license, ví dụ `basic`, `standard`, `platinum`, `enterprise` hoặc `trial`.
-- `license.status`: trạng thái như `active`, `valid`, `invalid` hoặc `expired`.
-- `license.expiry_date`: thời điểm hết hạn nếu có.
-- `license.issued_to` và `license.issuer`: thông tin đơn vị nhận/cấp license.
+- `license.type`: license type, such as `basic`, `standard`, `platinum`, `enterprise`, or `trial`.
+- `license.status`: status such as `active`, `valid`, `invalid`, or `expired`.
+- `license.expiry_date`: expiration timestamp if applicable.
+- `license.issued_to` and `license.issuer`: licensee and issuer details.
 
-Ví dụ response rút gọn:
+Shortened example response:
 
 ```json
 {
@@ -194,31 +194,31 @@ Ví dụ response rút gọn:
 }
 ```
 
-Đây là dữ liệu giả lập để minh họa. Khi kiểm tra cluster thật, không chia sẻ `uid`, thông tin tổ chức hoặc response license đầy đủ ra nơi công khai.
+This is mock data for illustration. When checking a real cluster, do not share `uid`, organization details, or full license responses publicly.
 
-Một license có `status: active` chỉ cho biết license đang có hiệu lực. Cần đọc cả `type` và đối chiếu feature matrix để xác định quyền sử dụng RRF. API không phải một phép kiểm tra duy nhất trả về “RRF được bật” cho mọi loại deployment.
+A license with `status: active` only indicates the license is currently valid. You must also read `type` and check the feature matrix to determine RRF entitlement. The API is not a single check returning “RRF is enabled” across all deployment types.
 
-### 8.1. License hết hạn
+### 8.1. Expired Licenses
 
-Với self-managed cluster, khi license trả phí hết hạn, cluster quay về Basic và các tính năng Platinum hoặc Enterprise không còn khả dụng. Vì vậy, một truy vấn RRF chạy được trong thời gian trial có thể ngừng hoạt động sau khi trial kết thúc.
+On a self-managed cluster, when a paid license expires, the cluster reverts to Basic and Platinum or Enterprise features become unavailable. Consequently, an RRF query working during a trial may stop working after the trial ends.
 
-Hãy theo dõi `expiry_date`, lịch gia hạn và quy trình thay license. Đừng đợi đến khi request production bắt đầu lỗi mới kiểm tra subscription.
+Track `expiry_date`, renewal schedules, and license replacement procedures. Do not wait until production requests start failing to check subscriptions.
 
-### 8.2. Phân biệt basic status với feature entitlement
+### 8.2. Distinguishing Basic Status From Feature Entitlement
 
-`GET /_license/basic_status` chỉ trả lời cluster có đủ điều kiện bắt đầu Basic license hay không. Nó không xác nhận quyền dùng RRF.
+`GET /_license/basic_status` only answers whether the cluster is eligible to start a Basic license. It does not confirm permission to use RRF.
 
-Tương tự, việc nhìn thấy API trong tài liệu hoặc Kibana Dev Tools không chứng minh license hiện tại đã cho phép sử dụng tính năng đó.
+Similarly, seeing an API in documentation or Kibana Dev Tools does not prove your current license permits using that feature.
 
-## 9. Ví dụ hybrid search bằng RRF retriever
+## 9. Hybrid Search Example with the RRF Retriever
 
-Giả sử index `products` có:
+Suppose the `products` index has:
 
-- `title` và `description` là field văn bản.
-- `embedding` là field `dense_vector` đã được index.
-- `status` và `tenant_id` là field keyword.
+- `title` and `description` as text fields.
+- `embedding` as an indexed `dense_vector` field.
+- `status` and `tenant_id` as keyword fields.
 
-Ví dụ query kết hợp BM25 và vector search:
+Example query combining BM25 and vector search:
 
 ```http
 POST /products/_search
@@ -280,62 +280,62 @@ POST /products/_search
 }
 ```
 
-Vector bốn chiều chỉ là giá trị minh họa cú pháp. Trong ứng dụng thật, `query_vector` phải có đúng số chiều và cùng không gian embedding với field `embedding`.
+The four-dimensional vector is merely a syntax placeholder. In real applications, `query_vector` must have the exact dimensions and share the same embedding space as the `embedding` field.
 
-### 9.1. Đọc query
+### 9.1. Reading the Query
 
-- `size: 10`: số hit cuối cùng trả về.
-- `retriever.rrf`: bật bước hợp nhất thứ hạng.
-- `standard`: nhánh tìm kiếm từ khóa, dùng `multi_match`.
-- `knn`: nhánh tìm vector gần nhất.
-- `k: 50`: số kết quả kNN mục tiêu.
-- `num_candidates: 100`: số candidate được xem xét ở mỗi shard cho kNN.
-- `rank_constant: 60`: hằng số RRF.
-- `rank_window_size: 50`: số kết quả đầu bảng mỗi nhánh được đưa vào hợp nhất.
+- `size: 10`: final number of hits returned.
+- `retriever.rrf`: enables the rank fusion step.
+- `standard`: keyword search branch using `multi_match`.
+- `knn`: nearest-vector search branch.
+- `k: 50`: target kNN result count.
+- `num_candidates: 100`: candidates evaluated per shard for kNN.
+- `rank_constant: 60`: RRF constant.
+- `rank_window_size: 50`: top results from each branch entering fusion.
 
-Hai nhánh đều có filter `status` và `tenant_id`. Khi thêm retriever mới, phải xem xét áp dụng cùng điều kiện phân quyền và nghiệp vụ cho nhánh đó. Một nhánh thiếu filter có thể đưa document ngoài phạm vi vào kết quả hợp nhất.
+Both branches carry `status` and `tenant_id` filters. When adding a new retriever, review and apply the exact same authorization and business conditions to that branch. A branch missing a filter can inject out-of-scope documents into the merged results.
 
-## 10. rank_constant ảnh hưởng thế nào?
+## 10. How Does rank_constant Affect Results?
 
-`rank_constant` điều chỉnh mức phạt theo vị trí trong từng danh sách:
+`rank_constant` adjusts positional penalty within each list:
 
-- Giá trị nhỏ làm chênh lệch giữa các vị trí đầu bảng rõ hơn.
-- Giá trị lớn làm đóng góp của các vị trí thấp giảm chậm hơn, nên document ở sâu hơn trong danh sách có ảnh hưởng tương đối nhiều hơn.
-- Giá trị phải lớn hơn hoặc bằng 1; mặc định là 60.
+- Smaller values sharpen differences among top positions.
+- Larger values slow the decay of lower positions, letting deeper documents in the list carry relatively more weight.
+- Value must be greater than or equal to 1; default is 60.
 
-Không có một giá trị tối ưu cho mọi corpus. Hãy bắt đầu bằng mặc định, sau đó đo trên tập query có nhãn relevance. Nếu thay đổi `rank_constant`, so sánh nDCG@k, MRR và các trường hợp document quan trọng bị tụt hạng.
+There is no single optimal value for all corpora. Start from the default, then measure on a query set with relevance labels. When changing `rank_constant`, compare nDCG@k, MRR, and cases where important documents drop in rank.
 
-Không nên tăng `rank_constant` chỉ để điểm `_score` trông đẹp hơn. Mục tiêu là cải thiện thứ hạng người dùng nhìn thấy.
+Do not raise `rank_constant` just to make `_score` look nicer. The goal is improving the ranking users actually see.
 
-## 11. rank_window_size và số candidate
+## 11. rank_window_size and Candidate Counts
 
-`rank_window_size` quyết định số document đầu bảng mà mỗi retriever con cung cấp cho bước hợp nhất. Cửa sổ lớn hơn có thể đưa thêm document liên quan vào RRF, nhưng làm tăng chi phí xử lý.
+`rank_window_size` determines how many top documents each child retriever supplies to the fusion step. Larger windows can bring more relevant documents into RRF, yet increase processing cost.
 
-Các quy tắc quan trọng:
+Key rules:
 
-- `rank_window_size` phải lớn hơn hoặc bằng `size`.
-- Giá trị phải ít nhất là 1.
-- Nếu không khai báo, mặc định `rank_window_size` theo `size` của request.
-- Nếu `k` của kNN lớn hơn `rank_window_size`, danh sách kNN bị cắt ở cửa sổ RRF.
-- Nếu `k` nhỏ hơn `rank_window_size`, nhánh kNN chỉ có tối đa `k` document để hợp nhất.
-- `num_candidates` của kNN là tham số tìm candidate bên trong nhánh vector; nó không thay thế `rank_window_size`.
+- `rank_window_size` must be greater than or equal to `size`.
+- Value must be at least 1.
+- If omitted, `rank_window_size` defaults to the request's `size`.
+- If kNN's `k` exceeds `rank_window_size`, the kNN list is truncated at the RRF window.
+- If `k` is smaller than `rank_window_size`, the kNN branch supplies at most `k` documents for fusion.
+- kNN's `num_candidates` is an internal candidate parameter within the vector branch; it does not replace `rank_window_size`.
 
-Ví dụ, `size=10`, `rank_window_size=50`, `k=50` cho phép RRF hợp nhất tối đa 50 document đầu bảng từ mỗi nhánh rồi cắt danh sách cuối còn 10 hit.
+For example, `size=10`, `rank_window_size=50`, `k=50` allows RRF to fuse up to 50 top documents from each branch and then slice the final list to 10 hits.
 
-Hãy đo latency và relevance khi tăng cửa sổ. Cửa sổ quá lớn có thể tốn CPU, bộ nhớ và thời gian phối hợp giữa shard mà không cải thiện chất lượng đáng kể.
+Measure latency and relevance when increasing the window. Overly large windows can consume CPU, memory, and inter-shard coordination time without meaningful quality gains.
 
-## 12. Kết hợp nhiều retriever hơn hai
+## 12. Combining More Than Two Retrievers
 
-RRF không giới hạn ở một nhánh lexical và một nhánh vector. Có thể hợp nhất nhiều nguồn nếu chúng có vai trò rõ ràng, ví dụ:
+RRF is not limited to one lexical branch and one vector branch. You can merge multiple sources if they serve distinct roles, such as:
 
-- BM25 trên title và description.
-- Sparse semantic retrieval bằng ELSER.
-- Dense kNN trên embedding do mô hình bên ngoài tạo.
-- Một truy vấn lexical chuyên cho mã sản phẩm hoặc thuộc tính.
+- BM25 on title and description.
+- Sparse semantic retrieval via ELSER.
+- Dense kNN on embeddings generated by an external model.
+- A specialized lexical query for product codes or attributes.
 
-Mỗi nhánh nên bổ sung tín hiệu khác nhau. Nếu hai retriever gần như trùng cấu hình và cùng trả một tập kết quả, thêm chúng có thể tăng chi phí mà ít cải thiện relevance.
+Each branch should add distinct signals. If two retrievers have nearly identical configurations and return the same result set, adding both can raise cost with little relevance improvement.
 
-Ví dụ khung RRF ba nhánh:
+Example three-branch RRF skeleton:
 
 ```json
 {
@@ -379,15 +379,15 @@ Ví dụ khung RRF ba nhánh:
 }
 ```
 
-Đây là khung minh họa. Nhánh sparse cần field và inference endpoint đã được cấu hình phù hợp. Việc dùng ELSER và các thành phần ESRE cũng cần kiểm tra subscription riêng.
+This is an illustrative skeleton. The sparse branch requires an appropriately configured field and inference endpoint. Using ELSER and ESRE components also requires separate subscription checks.
 
-## 13. Weighted RRF và điều kiện phiên bản
+## 13. Weighted RRF and Version Prerequisites
 
-RRF cơ bản dùng trọng số ngang nhau cho các retriever con. Một số phiên bản mới hỗ trợ gán weight để tăng ảnh hưởng của một retriever.
+Basic RRF weights child retrievers equally. Some newer versions support assigning weights to increase a specific retriever's influence.
 
-Tài liệu API hiện hành đánh dấu hỗ trợ weight cho retriever con trong RRF là GA từ Elasticsearch 9.2.0. Với phiên bản cũ hơn, không mặc định rằng cú pháp weighted đã khả dụng.
+Current API documentation marks weight support for child retrievers in RRF as GA starting in Elasticsearch 9.2.0. On older versions, do not assume weighted syntax is available.
 
-Ví dụ minh họa cú pháp weighted ở phiên bản hỗ trợ:
+Illustrative weighted syntax example on supported versions:
 
 ```json
 {
@@ -423,165 +423,164 @@ Ví dụ minh họa cú pháp weighted ở phiên bản hỗ trợ:
 }
 ```
 
-Weight lớn hơn làm retriever đó có ảnh hưởng lớn hơn trong điểm RRF cuối. Chỉ dùng cú pháp này sau khi xác minh phiên bản hỗ trợ và quyền sử dụng feature. Ví dụ này không phải cấu hình tương thích ngược cho toàn bộ dòng 8.x.
+A larger weight gives that retriever greater influence in the final RRF score. Only use this syntax after verifying version support and feature entitlement. This example is not a backward-compatible configuration across the entire 8.x line.
 
-Không nên thay weight bằng cách nhân raw BM25 hoặc cosine score rồi cộng trực tiếp. Đó là một phương pháp kết hợp điểm khác và cần chuẩn hóa/đánh giá riêng.
+Do not substitute weights by multiplying raw BM25 or cosine scores and adding them directly. That is a different score-combination approach requiring separate normalization and evaluation.
 
-## 14. Những giới hạn cần biết của RRF retriever
+## 14. Known Limitations of the RRF Retriever
 
-RRF retriever hỗ trợ một số khả năng của Search API như aggregations, `from`, suggesters, highlighting, collapse và profiling. Tài liệu hiện hành cũng liệt kê một số giới hạn:
+The RRF retriever supports several Search API capabilities such as aggregations, `from`, suggesters, highlighting, collapse, and profiling. Current documentation also lists several limitations:
 
-- Không hỗ trợ `scroll`.
-- Không hỗ trợ `sort` ở cấp search request.
-- Không hỗ trợ `rescore` theo cách truyền thống; cần xem retriever phù hợp nếu muốn xây pipeline rerank.
-- Compound retriever không hỗ trợ `search_after`.
-- Nên tránh truyền point-in-time (PIT) riêng trong request vì RRF tự tạo một PIT được chia sẻ cho các retriever con.
+- Does not support `scroll`.
+- Does not support `sort` at the search request level.
+- Does not support traditional `rescore`; review appropriate retrievers when building a rerank pipeline.
+- Compound retrievers do not support `search_after`.
+- Avoid passing a separate point-in-time (PIT) in the request because RRF creates a shared PIT for its child retrievers automatically.
 
-Nếu ứng dụng cần sắp xếp theo giá hoặc ngày, hãy phân biệt thứ hạng relevance với sort nghiệp vụ. Việc đặt `sort` có thể làm request RRF không hợp lệ; cân nhắc cách tổ chức truy xuất và xếp hạng phù hợp với yêu cầu.
+If the application needs sorting by price or date, distinguish relevance ranking from business sorting. Adding `sort` may invalidate the RRF request; design retrieval and ranking organization to fit requirements.
 
-Nếu cần rerank kết quả sau RRF bằng mô hình cross-encoder, hãy kiểm tra `text_similarity_reranker` retriever, phiên bản và license. Không giả định rằng tham số `rescore` truyền thống có thể dùng trực tiếp cùng RRF retriever.
+If reranking results after RRF using a cross-encoder model is needed, check the `text_similarity_reranker` retriever, version, and license. Do not assume the traditional `rescore` parameter works directly alongside the RRF retriever.
 
-## 15. RRF không phải phép cộng điểm và không phải reranker ngữ nghĩa
+## 15. RRF Is Neither Score Addition Nor a Semantic Reranker
 
-RRF dùng vị trí trong danh sách kết quả, không dùng raw score của từng nhánh. Vì vậy, nó phù hợp khi score giữa các retriever không cùng thang đo.
+RRF uses list rank positions, not raw branch scores. Thus, it fits when scores across retrievers are on incomparable scales.
 
-| Kỹ thuật | Dữ liệu dùng để xếp hạng | Vai trò |
+| Technique | Data used for ranking | Role |
 |---|---|---|
-| BM25 | Token, tần suất term và độ dài document | Xếp hạng lexical search. |
-| Vector similarity | Khoảng cách/độ tương tự vector | Xếp hạng vector retrieval. |
-| RRF | Vị trí document trong nhiều danh sách | Hợp nhất các retriever. |
-| Cross-encoder reranker | Mức liên quan giữa query và nội dung document được model đánh giá chung | Xếp lại một tập candidate nhỏ theo ngữ nghĩa. |
+| BM25 | Tokens, term frequency, and document length | Ranks lexical search. |
+| Vector similarity | Vector distance/similarity | Ranks vector retrieval. |
+| RRF | Document rank across multiple lists | Merges retrievers. |
+| Cross-encoder reranker | Relevance between query and document text evaluated jointly by a model | Reranks a small candidate set semantically. |
 
-RRF có thể cải thiện hybrid retrieval mà không cần inference model ở bước hợp nhất. Tuy nhiên, RRF không hiểu lại nội dung document. Nếu cả hai retriever đều bỏ sót một document quan trọng, RRF không thể tự tìm ra document đó.
+RRF can improve hybrid retrieval without running an inference model during the fusion step. However, RRF does not re-read document content. If both retrievers miss an important document, RRF cannot discover that document on its own.
 
-## 16. Quy trình kiểm tra trước khi bật RRF
+## 16. Pre-Flight Checklist Before Enabling RRF
 
-Thực hiện theo thứ tự sau trong môi trường phát triển hoặc staging:
+Execute in order in development or staging environments:
 
-1. **Xác minh deployment**: self-managed, Elastic Cloud Hosted hay Serverless.
-2. **Đọc phiên bản/build**: gọi `GET /`, kiểm tra `version.number` và `build_flavor`.
-3. **Đối chiếu mốc API**: với retriever RRF, chọn Elasticsearch 8.16.0+ làm baseline GA; kiểm tra thêm tính năng mới như weighted RRF theo phiên bản.
-4. **Đọc license**: gọi `GET /_license` nếu deployment hỗ trợ API này và tài khoản có quyền `monitor`.
-5. **Đối chiếu feature matrix**: xác nhận gói thực tế có quyền hybrid ranking/RRF. Với Serverless, kiểm tra project feature tier và add-on.
-6. **Kiểm tra dữ liệu**: field vector tồn tại, được index, đúng số chiều; field văn bản được mapping và analyzer phù hợp.
-7. **Chạy từng nhánh độc lập**: xác nhận lexical và vector đều trả kết quả có chất lượng.
-8. **Chạy RRF**: bắt đầu với hai retriever, cửa sổ nhỏ vừa đủ và filter giống nhau.
-9. **Đánh giá**: so sánh BM25-only, vector-only và hybrid trên cùng bộ query.
-10. **Triển khai**: chỉ đưa vào production khi phiên bản, license, quyền truy cập và chất lượng đều được xác nhận.
+1. **Verify deployment:** self-managed, Elastic Cloud Hosted, or Serverless.
+2. **Read version/build:** call `GET /`, inspect `version.number` and `build_flavor`.
+3. **Check API milestone:** for the RRF retriever, use Elasticsearch 8.16.0+ as the GA baseline; check additional features such as weighted RRF per version.
+4. **Read license:** call `GET /_license` if the deployment supports it and the account has `monitor` privilege.
+5. **Check feature matrix:** confirm your actual tier covers hybrid ranking/RRF. For Serverless, check project feature tier and add-ons.
+6. **Verify data:** vector fields exist, are indexed, and have exact dimensions; text fields have suitable mappings and analyzers.
+7. **Run each branch independently:** confirm lexical and vector both return quality results.
+8. **Run RRF:** start with two retrievers, a moderately sized window, and identical filters.
+9. **Evaluate:** compare BM25-only, vector-only, and hybrid on the same query set.
+10. **Deploy:** promote to production only once version, license, permissions, and quality are all verified.
 
-Không dùng một request thành công trong trial làm bằng chứng rằng license production hiện tại cũng có quyền tương tự.
+Do not treat a successful request during a trial as proof that the current production license holds the same entitlement.
 
-## 17. Cách đọc lỗi và xác định nguyên nhân
+## 17. Reading Errors and Identifying Root Causes
 
-| Hiện tượng | Khả năng cần kiểm tra | Hành động |
+| Symptom | What to check | Action |
 |---|---|---|
-| Elasticsearch báo không nhận biết `retriever` | Phiên bản server quá cũ hoặc cú pháp không đúng API version. | Gọi `GET /`, đối chiếu mốc retriever và tài liệu phiên bản. |
-| Request RRF bị từ chối do feature/subscription | License hoặc project tier không có quyền sử dụng tính năng. | Gọi `GET /_license`, kiểm tra feature matrix và hợp đồng. |
-| API license trả 403 | Thiếu cluster privilege `monitor` hoặc quyền bị giới hạn. | Cấp đúng quyền cho người vận hành hoặc nhờ quản trị viên kiểm tra. |
-| RRF request trả lỗi do child retriever | Cấu trúc con sai hoặc một retriever không hợp lệ. | Chạy riêng từng retriever rồi ghép lại. |
-| Chỉ có một retriever con | RRF yêu cầu tối thiểu hai retriever. | Thêm retriever thứ hai có mục tiêu khác biệt. |
-| `rank_window_size` nhỏ hơn `size` | Cửa sổ không hợp lệ. | Đặt `rank_window_size >= size`. |
-| kNN không trả kết quả | Vector sai chiều, field không được index hoặc filter loại hết document. | Kiểm tra mapping, query vector và filter. |
-| Kết quả mất document liên quan | Cửa sổ quá nhỏ hoặc retriever con recall thấp. | Tăng window/candidate có kiểm soát và đo lại. |
-| Query lỗi khi thêm sort, scroll hoặc rescore | Tính năng đó không được RRF retriever hỗ trợ theo cách request hiện tại. | Thiết kế lại pipeline theo giới hạn retriever. |
-| Trial hết hạn, query trước đây không chạy | Cluster quay về Basic hoặc quyền feature thay đổi. | Kiểm tra `status`, `type`, `expiry_date` và subscription hiện hành. |
+| Elasticsearch reports unrecognized `retriever` | Server version too old or syntax mismatches API version. | Call `GET /`, cross-check retriever milestones and version docs. |
+| RRF request rejected due to feature/subscription | License or project tier lacks entitlement for the feature. | Call `GET /_license`, check feature matrix and contract. |
+| License API returns 403 | Missing `monitor` cluster privilege or restricted permissions. | Grant appropriate role to operator or ask administrator to check. |
+| RRF request returns child retriever error | Invalid child structure or invalid retriever. | Run each retriever separately then reassemble. |
+| Only one child retriever | RRF requires at least two retrievers. | Add a second retriever with a distinct objective. |
+| `rank_window_size` smaller than `size` | Invalid window. | Set `rank_window_size >= size`. |
+| kNN returns no results | Wrong vector dimensions, unindexed field, or filter excludes all docs. | Check mapping, query vector, and filters. |
+| Results drop relevant documents | Window too small or child retriever has low recall. | Increase window/candidates carefully and re-measure. |
+| Query errors when adding sort, scroll, or rescore | Feature unsupported by RRF retriever in current request form. | Redesign pipeline within retriever constraints. |
+| Trial expired, previously working query fails | Cluster reverted to Basic or feature entitlement changed. | Check `status`, `type`, `expiry_date`, and active subscription. |
 
-Không phải mọi lỗi 403 đều là lỗi license. Hãy phân biệt quyền API, quyền đọc index, quyền gọi inference và entitlement của subscription. Luôn đọc phần error response cụ thể trước khi thay đổi license hoặc cấu hình.
+Not every 403 error is a license error. Distinguish API permissions, index read permissions, inference invocation permissions, and subscription entitlements. Always read the full error response before changing licenses or configurations.
 
-## 18. Khi không có quyền sử dụng built-in RRF
+## 18. When Built-In RRF Is Not Entitled
 
-Nếu phiên bản hoặc subscription chưa đáp ứng yêu cầu, đừng cố gửi request built-in RRF và coi lỗi là vấn đề cú pháp.
+If your version or subscription does not meet requirements, do not keep sending built-in RRF requests treating the error as a syntax issue.
 
-Các hướng xử lý hợp lệ gồm:
+Valid paths include:
 
-- Nâng cấp Elasticsearch lên phiên bản có retriever RRF GA theo chính sách nâng cấp của tổ chức.
-- Chọn subscription/project feature tier có quyền sử dụng hybrid ranking bằng RRF nếu tính năng này là yêu cầu sản phẩm.
-- Thiết kế một pipeline tìm kiếm khác bằng các tính năng đang được license cho phép.
-- Nếu cân nhắc chạy các truy vấn độc lập rồi hợp nhất kết quả trong ứng dụng, hãy đánh giá chi phí, tính nhất quán, phân trang, bảo mật và điều khoản sử dụng của deployment trước khi chọn kiến trúc đó.
+- Upgrade Elasticsearch to a version with GA RRF retriever per organizational upgrade policies.
+- Select a subscription/project feature tier covering hybrid ranking with RRF if required by the product.
+- Design an alternative search pipeline using features permitted by your current license.
+- If considering running independent queries and merging results in the application, evaluate cost, consistency, pagination, security, and deployment terms of use before choosing that architecture.
 
-Không xem việc tự ghép kết quả ở client là một cách tự động thay thế tương đương built-in RRF. Ứng dụng phải tự chịu trách nhiệm về cách lấy candidate, hợp nhất rank, lọc quyền, xử lý trùng lặp và phân trang.
+Do not view client-side result merging as an automatic drop-in equivalent to built-in RRF. The application becomes responsible for candidate fetching, rank fusion, permission filtering, deduplication, and pagination.
 
-## 19. Đánh giá chất lượng hybrid ranking
+## 19. Evaluating Hybrid Ranking Quality
 
-RRF không bảo đảm kết quả tốt hơn trong mọi trường hợp. Chất lượng phụ thuộc vào candidate recall và mức bổ sung tín hiệu giữa các retriever.
+RRF does not guarantee better results in every case. Quality depends on candidate recall and signal complementarity across retrievers.
 
-Hãy chuẩn bị một tập query đại diện gồm:
+Prepare a representative query set containing:
 
-- Từ khóa chính xác và mã định danh.
-- Câu hỏi tự nhiên có cách diễn đạt khác với document.
-- Truy vấn ngắn, truy vấn dài và truy vấn đa ngôn ngữ.
-- Truy vấn có filter tenant, trạng thái, danh mục hoặc quyền truy cập.
-- Truy vấn không có document phù hợp.
+- Exact keywords and identifiers.
+- Natural questions phrased differently from documents.
+- Short queries, long queries, and multilingual queries.
+- Queries with tenant, status, category, or access permission filters.
+- Queries with no matching documents.
 
-Đánh giá ba cấu hình trên cùng dữ liệu:
+Evaluate three configurations on the same data:
 
-1. Lexical search đơn lẻ.
-2. Vector search đơn lẻ.
-3. Hybrid search với RRF.
+1. Lexical search alone.
+2. Vector search alone.
+3. Hybrid search with RRF.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-- **Recall@k**: candidate liên quan có được tìm thấy không.
-- **Precision@k**: tỷ lệ kết quả liên quan trong top k.
-- **MRR**: vị trí của kết quả liên quan đầu tiên.
-- **nDCG@k**: chất lượng thứ hạng khi relevance có nhiều mức.
-- **Latency p50/p95/p99**: độ trễ ở các phân vị.
-- **Tỷ lệ lỗi** và chi phí CPU/heap khi tăng candidate hoặc rank window.
+- **Recall@k**: whether relevant candidates are found.
+- **Precision@k**: proportion of relevant results in top k.
+- **MRR**: position of the first relevant result.
+- **nDCG@k**: ranking quality with graded relevance.
+- **Latency p50/p95/p99**: response times at percentiles.
+- **Error rate** and CPU/heap cost when increasing candidates or rank window.
 
-Thay đổi từng tham số một. Bắt đầu từ mặc định, sau đó điều chỉnh `rank_constant`, `rank_window_size`, `k` và `num_candidates`. Lưu lại bộ query, nhãn relevance và cấu hình để có thể so sánh giữa các lần nâng cấp.
+Change one parameter at a time. Start from defaults, then adjust `rank_constant`, `rank_window_size`, `k`, and `num_candidates`. Archive the query set, relevance labels, and configurations to enable comparisons across upgrades.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Bài 1 — Mục tiêu.** Vì sao RRF hữu ích khi kết hợp BM25 với vector similarity?
+**Exercise 1 — Objective.** Why is RRF useful when combining BM25 with vector similarity?
 
-*Đáp án:* Hai hệ thống có thể dùng score khác thang đo. RRF hợp nhất dựa trên thứ hạng, không cần cộng trực tiếp raw score.
+*Answer:* The two systems can produce scores on different scales. RRF merges based on rank, avoiding directly adding raw scores.
 
-**Bài 2 — Công thức.** Document đứng hạng 1 trong hai retriever và `rank_constant=60`. Điểm RRF là bao nhiêu?
+**Exercise 2 — Formula.** A document ranks 1st in two retrievers and `rank_constant=60`. What is its RRF score?
 
-*Đáp án:* (1/(60+1) + 1/(60+1)), xấp xỉ 0.03279.
+*Answer:* (1/(60+1) + 1/(60+1)), approximately 0.03279.
 
-**Bài 3 — Số retriever.** Một request chỉ có một child retriever trong `rrf.retrievers`. Điều gì xảy ra?
+**Exercise 3 — Retriever count.** A request has only one child retriever inside `rrf.retrievers`. What happens?
 
-*Đáp án:* Request không hợp lệ vì RRF cần tối thiểu hai retriever con.
+*Answer:* The request is invalid because RRF requires at least two child retrievers.
 
-**Bài 4 — Phiên bản.** Retriever abstraction được giới thiệu ở phiên bản nào và đạt GA ở phiên bản nào?
+**Exercise 4 — Versions.** In which version was the retriever abstraction introduced and in which did it reach GA?
 
-*Đáp án:* Được giới thiệu từ 8.14.0 và đạt GA ở 8.16.0.
+*Answer:* Introduced in 8.14.0 and reached GA in 8.16.0.
 
-**Bài 5 — Cú pháp cũ.** Cách dùng `sub_searches` cùng `rank.rrf` nên được xử lý thế nào trong code mới?
+**Exercise 5 — Legacy syntax.** How should `sub_searches` with `rank.rrf` be handled in new code?
 
-*Đáp án:* Đây là cách cũ được đánh dấu deprecated từ 8.16.0; ưu tiên `retriever.rrf`.
+*Answer:* This is legacy syntax marked deprecated as of 8.16.0; prefer `retriever.rrf`.
 
-**Bài 6 — License.** Cluster đang có dense vector search. Có thể kết luận built-in RRF hybrid ranking được phép dùng không?
+**Exercise 6 — License.** A cluster already runs dense vector search. Can you conclude built-in RRF hybrid ranking is entitled?
 
-*Đáp án:* Không. Phải đối chiếu entitlement của RRF với subscription/project tier. Elastic liệt kê RRF hybrid ranking trong full ESRE, Platinum hoặc Enterprise theo Pricing FAQ hiện hành.
+*Answer:* No. You must check RRF entitlement against your subscription/project tier. Elastic lists RRF hybrid ranking in full ESRE, Platinum, or Enterprise per current Pricing FAQ.
 
-**Bài 7 — Kiểm tra API.** Lệnh nào trả về loại license và trạng thái license của self-managed cluster?
+**Exercise 7 — Checking via API.** Which command returns the license type and status of a self-managed cluster?
 
-*Đáp án:* `GET /_license`, với điều kiện tài khoản có cluster privilege `monitor`.
+*Answer:* `GET /_license`, provided the account has the `monitor` cluster privilege.
 
-**Bài 8 — Serverless.** Vì sao không dùng riêng `version.number` của `GET /` để xác định feature availability trong Serverless?
+**Exercise 8 — Serverless.** Why should `version.number` from `GET /` not be used alone to determine feature availability in Serverless?
 
-*Đáp án:* Serverless có thể trả phiên bản mục tiêu kế tiếp thay vì phiên bản triển khai thực. Cần nhận diện `build_flavor: serverless` và kiểm tra project feature tier/add-on.
+*Answer:* Serverless may return the next target version rather than the actual deployed version. Identify `build_flavor: serverless` and check project feature tier/add-ons.
 
-**Bài 9 — Window.** Request có `size=20`, `rank_window_size=10`. Cần sửa thế nào?
+**Exercise 9 — Window.** A request has `size=20` and `rank_window_size=10`. How must it be fixed?
 
-*Đáp án:* Tăng `rank_window_size` lên ít nhất 20.
+*Answer:* Increase `rank_window_size` to at least 20.
 
-**Bài 10 — Đánh giá.** Hybrid RRF có latency cao hơn lexical search. Có nên bỏ RRF ngay không?
+**Exercise 10 — Evaluation.** Hybrid RRF has higher latency than lexical search. Should RRF be dropped immediately?
 
-*Đáp án:* Chưa. So sánh chất lượng và latency trên bộ query có nhãn; điều chỉnh candidate/window, kiểm tra số retriever và xác định lợi ích relevance có đáng với chi phí hay không.
+*Answer:* Not yet. Compare quality and latency on a labeled query set; tune candidates/windows, check retriever count, and decide whether relevance gains justify the cost.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [Elastic — Reciprocal rank fusion](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reciprocal-rank-fusion): công thức RRF, tham số, ví dụ và giới hạn.
-- [Elastic — Retrievers overview](https://www.elastic.co/docs/solutions/search/retrievers-overview): mốc giới thiệu 8.14.0, GA 8.16.0 và các loại retriever.
-- [Elastic — RRF retriever](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrievers/rrf-retriever): cú pháp, retriever con, rank window và weight theo phiên bản.
-- [Elastic — Elastic pricing FAQ](https://www.elastic.co/pricing/faq): điều kiện subscription của bộ Elasticsearch Relevance Engine và hybrid ranking RRF.
-- [Elastic — Self-managed subscriptions](https://www.elastic.co/subscriptions): ma trận tính năng theo subscription cho self-managed.
-- [Elastic — Get license information API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-license-get): đọc type, status và thời hạn license.
-- [Elastic — Get cluster info API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-info): đọc thông tin build và version; lưu ý riêng cho Serverless.
-- [Elastic — Manage your license in a self-managed cluster](https://www.elastic.co/docs/deploy-manage/license/manage-your-license-in-self-managed-cluster): license hết hạn và cách quản lý license.
+- [Elastic — Reciprocal rank fusion](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reciprocal-rank-fusion): RRF formula, parameters, examples, and limitations.
+- [Elastic — Retrievers overview](https://www.elastic.co/docs/solutions/search/retrievers-overview): 8.14.0 introduction, 8.16.0 GA milestone, and retriever types.
+- [Elastic — RRF retriever](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrievers/rrf-retriever): syntax, child retrievers, rank windows, and version-specific weights.
+- [Elastic — Elastic pricing FAQ](https://www.elastic.co/pricing/faq): subscription conditions for the Elasticsearch Relevance Engine suite and RRF hybrid ranking.
+- [Elastic — Self-managed subscriptions](https://www.elastic.co/subscriptions): feature matrix by subscription for self-managed.
+- [Elastic — Get license information API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-license-get): reading license type, status, and expiration.
+- [Elastic — Get cluster info API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-info): reading build and version info; specific notes for Serverless.
+- [Elastic — Manage your license in a self-managed cluster](https://www.elastic.co/docs/deploy-manage/license/manage-your-license-in-self-managed-cluster): expired licenses and license management.
 
-**Ghi nhớ:** RRF hợp nhất kết quả theo thứ hạng, không cộng trực tiếp BM25 với cosine similarity. Với built-in RRF retriever, dùng retriever API từ mốc GA 8.16.0 trở lên và xác minh riêng subscription/feature tier. `GET /` giúp kiểm tra build/version; `GET /_license` giúp đọc license trên cluster hỗ trợ API. Chỉ bật RRF trong production sau khi cả phiên bản, quyền sử dụng, filter bảo mật và chất lượng truy xuất đều đã được xác nhận.
-
+**Key takeaway:** RRF merges results by rank rather than adding BM25 directly to cosine similarity. For the built-in RRF retriever, use the retriever API from the 8.16.0 GA milestone onward and verify subscription/feature tier entitlement separately. `GET /` checks build/version; `GET /_license` reads licenses on clusters supporting the API. Enable RRF in production only after version, entitlement, security filters, and retrieval quality have all been confirmed.

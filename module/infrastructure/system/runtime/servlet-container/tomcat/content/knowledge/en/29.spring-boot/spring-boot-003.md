@@ -1,38 +1,38 @@
-# Quá trình Spring Boot tạo và khởi động web server
+# How Spring Boot Creates and Starts the Web Server
 
-## 1. Mục tiêu: Spring Boot tạo Tomcat ra sao?
+## 1. Goal: How Does Spring Boot Create Tomcat?
 
-Khi chạy `java -jar app.jar` với một ứng dụng Spring Boot dùng Spring MVC, người học thường thấy log “Tomcat initialized with port 8080” rồi gọi được một endpoint HTTP. Đằng sau một dòng log là nhiều bước: đọc cấu hình, chọn loại ứng dụng, tạo Spring `ApplicationContext`, kích hoạt auto-configuration, tạo Tomcat embedded, đăng ký Servlet và Filter, khởi chạy các thành phần rồi xác nhận readiness.
+When running `java -jar app.jar` for a Spring Boot application using Spring MVC, learners often see the log "Tomcat initialized with port 8080" and can then call an HTTP endpoint. Behind that single log line lie many steps: reading configuration, selecting the application type, creating the Spring `ApplicationContext`, triggering auto-configuration, creating embedded Tomcat, registering Servlets and Filters, starting components, and confirming readiness.
 
-Hiểu chuỗi này giúp xử lý những lỗi thường gặp: Controller đã có nhưng cổng không mở, cấu hình `server.port` không có hiệu lực, port đã bind nhưng ứng dụng vẫn NOT_READY, server startup chậm vì database migration, hoặc WAR chạy trên Tomcat độc lập lại tạo thêm web server ngoài ý muốn.
+Understanding this sequence helps resolve common failures: Controllers exist yet the port does not open, `server.port` configuration has no effect, the port binds yet the app stays NOT_READY, server startup is slow due to database migrations, or a WAR running on standalone Tomcat unexpectedly creates an extra web server.
 
-Bài trong chương **Spring Boot** của module Apache Tomcat tập trung vào vòng đời của **web server sử dụng Servlet API**. Sau bài, người học có thể:
+This lesson in the **Spring Boot** chapter of the Apache Tomcat module focuses on the lifecycle of **a web server using the Servlet API**. After the lesson, learners can:
 
-1. Lần theo tiến trình từ `SpringApplication.run` đến HTTP Connector phục vụ request.
-2. Phân biệt `ServletWebServerApplicationContext`, `ServletWebServerFactory`, `TomcatServletWebServerFactory`, `TomcatWebServer` và `DispatcherServlet`.
-3. Hiểu cách Spring Boot đăng ký Servlet/Filter và Controller.
-4. Phân biệt các mốc server initialized, context refreshed, started và ready.
-5. Cấu hình, đo kiểm, xử lý sự cố và dừng server nhúng an toàn.
+1. Trace the process from `SpringApplication.run` to the HTTP Connector serving requests.
+2. Distinguish `ServletWebServerApplicationContext`, `ServletWebServerFactory`, `TomcatServletWebServerFactory`, `TomcatWebServer`, and `DispatcherServlet`.
+3. Understand how Spring Boot registers Servlets/Filters and Controllers.
+4. Distinguish the milestones server initialized, context refreshed, started, and ready.
+5. Configure, test, troubleshoot, and safely stop the embedded server.
 
-**Lưu ý:** Spring Boot không đồng nghĩa Tomcat. Boot có thể dùng server khác hoặc không chạy web server; phải kiểm tra classpath, loại ứng dụng và cấu hình thực tế.
+**Note:** Spring Boot does not equal Tomcat. Boot can use another server or run no web server; check the actual classpath, application type, and configuration.
 
-## 2. Ranh giới trách nhiệm giữa các lớp
+## 2. Responsibility Boundaries Across Layers
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
 | Spring Boot | Bootstrap, configuration binding, auto-configuration, lifecycle |
-| Spring Framework `ApplicationContext` | Quản lý bean definitions, dependency injection, lifecycle |
-| `ServletWebServerApplicationContext` | Spring context phục vụ ứng dụng Servlet có embedded server |
-| `ServletWebServerFactory` | Hợp đồng tạo một Servlet web server |
-| `TomcatServletWebServerFactory` | Tạo/configure Tomcat theo các options của Spring Boot |
-| `TomcatWebServer` | Đối tượng Spring Boot điều phối vòng đời Tomcat |
+| Spring Framework `ApplicationContext` | Manages bean definitions, dependency injection, lifecycle |
+| `ServletWebServerApplicationContext` | Spring context serving a Servlet application with an embedded server |
+| `ServletWebServerFactory` | Contract for creating a Servlet web server |
+| `TomcatServletWebServerFactory` | Creates/configures Tomcat according to Spring Boot options |
+| `TomcatWebServer` | Spring Boot object coordinating Tomcat's lifecycle |
 | Apache Tomcat | TCP/TLS Connector, Engine/Host/Context, Servlet container, worker threads |
-| `DispatcherServlet` | Spring MVC front controller, tìm handler và gọi Controller |
-| `@RestController` | Xử lý nghiệp vụ và xây HTTP response qua Spring MVC |
+| `DispatcherServlet` | Spring MVC front controller, locates handlers and invokes Controllers |
+| `@RestController` | Executes business logic and builds HTTP responses via Spring MVC |
 
-Một Controller không tự tạo TCP listener. Ngược lại, Tomcat có thể đã mở socket mà chưa có Controller mapping đúng. Khi tìm nguyên nhân HTTP 404, cần biết lỗi nằm ở Tomcat Context path, Servlet mapping, Spring MVC route hay Security Filter.
+A Controller does not create a TCP listener by itself. Conversely, Tomcat may already have a socket open without a valid Controller mapping. When investigating HTTP 404, determine whether the issue lies in the Tomcat Context path, Servlet mapping, Spring MVC route, or Security Filter.
 
-## 3. Chuỗi khởi động tổng quan
+## 3. Overall Startup Sequence
 
 ~~~text
 java -jar orders.jar
@@ -82,11 +82,11 @@ Client -> Tomcat Connector -> Servlet Filter Chain
        -> DispatcherServlet -> @RestController -> response
 ~~~
 
-Sơ đồ là thứ tự **khái niệm**, không khẳng định mọi bean hoàn tất trước khi Tomcat Context được tạo. Spring Boot có các điểm initialize/start riêng cho Tomcat và connectors trong quá trình refresh. Readiness là mốc ứng dụng đủ khả năng phục vụ, **không đồng nghĩa** việc socket vừa bind.
+This diagram shows a **conceptual order**, not a claim that every bean finishes before the Tomcat Context is created. Spring Boot has distinct initialize/start points for Tomcat and connectors during refresh. Readiness is the milestone when the application is capable of serving, **not identical** to the moment the socket binds.
 
-## 4. Ứng dụng Spring Boot MVC tối thiểu
+## 4. Minimal Spring Boot MVC Application
 
-Ví dụ một file `src/main/java/com/example/orders/OrdersApplication.java`:
+Example file `src/main/java/com/example/orders/OrdersApplication.java`:
 
 ~~~java
 package com.example.orders;
@@ -112,25 +112,25 @@ class HelloController {
 }
 ~~~
 
-Để chạy trong một dự án có Maven Wrapper:
+To run in a project with Maven Wrapper:
 
 ~~~bash
 ./mvnw spring-boot:run
 ~~~
 
-Khi Spring MVC/Tomcat đã khởi động trên địa chỉ/cổng phù hợp:
+Once Spring MVC/Tomcat has started on the appropriate address/port:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/hello
 ~~~
 
-Kết quả kỳ vọng là HTTP 200 với body từ Controller. Nếu port/context path đã đổi, ứng dụng nằm sau reverse proxy hoặc Spring Security yêu cầu authentication, URL/kết quả sẽ khác.
+The expected result is HTTP 200 with the body from the Controller. If the port/context path changed, the app sits behind a reverse proxy, or Spring Security requires authentication, the URL/result will differ.
 
-Ví dụ dùng Spring Boot 3.x và Java 17. Với Boot 3/Tomcat 10.1, Servlet APIs dùng `jakarta.servlet.*`. Một ứng dụng Spring Boot 2/Tomcat 9 thường dùng `javax.servlet.*`; không trộn hai namespace khi nâng cấp.
+The example uses Spring Boot 3.x and Java 17. With Boot 3/Tomcat 10.1, Servlet APIs use `jakarta.servlet.*`. A Spring Boot 2/Tomcat 9 app typically uses `javax.servlet.*`; do not mix the two namespaces when upgrading.
 
-## 5. spring-boot-starter-web đưa Tomcat vào classpath
+## 5. `spring-boot-starter-web` Puts Tomcat on the Classpath
 
-Một `pom.xml` minh họa cấu trúc dependency của Spring Boot 3.x:
+An illustrative `pom.xml` dependency structure for Spring Boot 3.x:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -167,13 +167,13 @@ Một `pom.xml` minh họa cấu trúc dependency của Spring Boot 3.x:
 </project>
 ~~~
 
-Trong Spring Boot 3.x phổ biến, `spring-boot-starter-web` có Spring MVC và transitively kéo theo `spring-boot-starter-tomcat`. Các module `tomcat-embed-*` sẽ có mặt ở runtime. Spring Boot dependency management/BOM giữ các phiên bản server và Spring libraries tương thích.
+In common Spring Boot 3.x setups, `spring-boot-starter-web` includes Spring MVC and transitively pulls in `spring-boot-starter-tomcat`. The `tomcat-embed-*` modules will be present at runtime. Spring Boot dependency management/BOM keeps the server and Spring library versions compatible.
 
-**Version 3.4.0 là một ví dụ cũ để học cấu trúc**, không phải lời khuyên sử dụng release mới nhất/an toàn cho production. Cần cập nhật patch được hỗ trợ theo chính sách bảo mật và tài liệu version thực của dự án. Spring Boot 4.x hoặc bản mới có thể có tên starter/package và internals khác.
+**Version 3.4.0 is an older example for learning structure**, not a recommendation for the latest/safest production release. Update to a supported patch according to your security policy and your project's actual version documentation. Spring Boot 4.x or newer versions may have different starter/package names and internals.
 
-## 6. Đóng gói executable JAR
+## 6. Executable JAR Packaging
 
-Sau khi sử dụng Spring Boot Maven/Gradle plugin, cấu trúc thường gặp trong executable JAR kiểu Spring Boot 3.x là:
+After using the Spring Boot Maven/Gradle plugin, a typical executable JAR structure in Spring Boot 3.x style is:
 
 ~~~text
 orders.jar
@@ -190,81 +190,81 @@ orders.jar
       ...
 ~~~
 
-Đây là sơ đồ minh họa; layout/launcher cụ thể có thể thay đổi theo version/build plugin. Khác với Tomcat cài độc lập tại `CATALINA_HOME`, phiên bản embedded Tomcat được đóng gói cùng artifact ứng dụng.
+This is an illustrative diagram; exact layout/launcher details can change across versions/build plugins. Unlike standalone Tomcat installed at `CATALINA_HOME`, the embedded Tomcat version is packaged alongside the application artifact.
 
-Chạy `mvn spring-boot:run` là chạy bằng build tool/classpath; để chạy `java -jar` cần executable JAR được đóng gói hợp lệ. Một JAR có Tomcat nhúng vẫn phải được quản lý dependency vulnerabilities, JDK/container limits, writable temp, secrets, TLS và network policy.
+Running `mvn spring-boot:run` runs via the build tool/classpath; running `java -jar` requires a properly packaged executable JAR. A JAR with embedded Tomcat must still have its dependency vulnerabilities, JDK/container limits, writable temp, secrets, TLS, and network policy managed.
 
-## 7. SpringApplication làm những việc gì?
+## 7. What Does `SpringApplication` Do?
 
-Dòng:
+The line:
 
 ~~~java
 SpringApplication.run(OrdersApplication.class, args);
 ~~~
 
-điều phối:
+coordinates:
 
-1. Chuẩn bị `Environment`, command-line options, profile/config data.
-2. Xác định `WebApplicationType` theo classpath và overrides.
-3. Tạo kiểu `ApplicationContext` tương ứng.
-4. Chuẩn bị configuration classes, component scan và auto-configurations.
-5. Gọi `refresh()`, khiến Servlet web server được tạo trong ứng dụng Servlet.
-6. Hoàn tất context lifecycle, gọi application/command-line runners.
-7. Phát các lifecycle events về started/ready hoặc failure.
+1. Preparing `Environment`, command-line options, and profile/config data.
+2. Determining `WebApplicationType` from the classpath and overrides.
+3. Creating the corresponding `ApplicationContext` type.
+4. Preparing configuration classes, component scanning, and auto-configurations.
+5. Calling `refresh()`, which creates the Servlet web server in a Servlet app.
+6. Completing the context lifecycle and invoking application/command-line runners.
+7. Publishing lifecycle events for started/ready or failure.
 
-Một lỗi bean creation, Connector bind hoặc ApplicationRunner có thể làm startup thất bại. Spring Boot không được coi là READY chỉ vì `main()` đã bắt đầu.
+A bean creation error, Connector bind error, or `ApplicationRunner` failure can cause startup to fail. Spring Boot is not considered READY merely because `main()` started.
 
-`SpringApplication.run` trả về `ConfigurableApplicationContext` nếu thành công. Dù hàm `main()` kết thúc, server threads vẫn có thể giữ JVM sống; không cần tự viết vòng lặp `while(true)` để duy trì embedded Tomcat khi framework quản lý vòng đời.
+`SpringApplication.run` returns a `ConfigurableApplicationContext` on success. Even after `main()` returns, server threads can keep the JVM alive; there is no need to write a `while(true)` loop to keep embedded Tomcat running when the framework manages the lifecycle.
 
-## 8. WebApplicationType: SERVLET, REACTIVE và NONE
+## 8. `WebApplicationType`: `SERVLET`, `REACTIVE`, and `NONE`
 
-| Loại | Context điển hình | Server |
+| Type | Typical Context | Server |
 |---|---|---|
-| `SERVLET` | `ServletWebServerApplicationContext` | Tomcat/Jetty/Undertow theo runtime |
-| `REACTIVE` | `ReactiveWebServerApplicationContext` | Reactor Netty hoặc reactive server tương ứng |
-| `NONE` | Non-web context | Không dựng HTTP web server |
+| `SERVLET` | `ServletWebServerApplicationContext` | Tomcat/Jetty/Undertow per runtime |
+| `REACTIVE` | `ReactiveWebServerApplicationContext` | Reactor Netty or corresponding reactive server |
+| `NONE` | Non-web context | Does not build an HTTP web server |
 
-Ví dụ ép ứng dụng chạy ở chế độ không có web server:
+Example forcing the application to run without a web server:
 
 ~~~properties
 spring.main.web-application-type=none
 ~~~
 
-Nếu có Spring MVC và Servlet stack, Boot thường suy ra `SERVLET`. Nếu chỉ dùng WebFlux, Boot có thể sử dụng reactive server. Trong cấu hình Boot phổ biến có cả MVC và WebFlux, Servlet/MVC thường được ưu tiên trừ khi chỉ định khác.
+If Spring MVC and the Servlet stack are present, Boot usually infers `SERVLET`. If only WebFlux is used, Boot may use a reactive server. In common Boot configurations with both MVC and WebFlux, Servlet/MVC is usually preferred unless specified otherwise.
 
-Không suy ra chỉ từ việc trong JAR có `tomcat-embed-core` rằng một Connector chắc chắn sẽ được mở. Khi thiếu HTTP listener, hãy kiểm tra application type, context class, auto-configuration conditions và active profiles.
+Do not conclude solely from `tomcat-embed-core` being inside the JAR that a Connector will definitely open. When an HTTP listener is missing, inspect application type, context class, auto-configuration conditions, and active profiles.
 
-## 9. ServletWebServerApplicationContext là cầu nối
+## 9. `ServletWebServerApplicationContext` Is the Bridge
 
-`ServletWebServerApplicationContext` là Spring ApplicationContext chuyên biệt cho ứng dụng Servlet có embedded web server. Nó quản lý Spring beans đồng thời tổ chức việc tạo Servlet container.
+`ServletWebServerApplicationContext` is a specialized Spring `ApplicationContext` for Servlet applications with an embedded web server. It manages Spring beans while orchestrating Servlet container creation.
 
-Các trách nhiệm:
+Responsibilities:
 
-- Sở hữu lifecycle Spring context và tham chiếu đến `WebServer`.
-- Sử dụng một `ServletWebServerFactory` để tạo server.
-- Chuẩn bị `ServletContext` khi Tomcat tạo webapp Context.
-- Áp dụng các `ServletContextInitializer` để đăng ký Servlet, Filter và Listener.
-- Start/stop web server theo lifecycle của Spring context.
-- Cho phép lấy port thực của web server sau khi server khởi động.
+- Owning the Spring context lifecycle and holding a reference to the `WebServer`.
+- Using a `ServletWebServerFactory` to create the server.
+- Preparing `ServletContext` when Tomcat creates the webapp Context.
+- Applying `ServletContextInitializer` instances to register Servlets, Filters, and Listeners.
+- Starting/stopping the web server in sync with the Spring context lifecycle.
+- Allowing retrieval of the actual web server port after the server starts.
 
-Ba đối tượng dễ nhầm:
+Three easily confused objects:
 
-| Đối tượng | Thuộc hệ sinh thái | Mục đích |
+| Object | Ecosystem | Purpose |
 |---|---|---|
-| `ApplicationContext` | Spring | DI, cấu hình beans, lifecycle |
-| `ServletContext` | Jakarta Servlet | API môi trường webapp và servlet registration |
-| `org.apache.catalina.Context` | Tomcat | Container object cho web application |
+| `ApplicationContext` | Spring | DI, bean configuration, lifecycle |
+| `ServletContext` | Jakarta Servlet | Webapp environment API and servlet registration |
+| `org.apache.catalina.Context` | Tomcat | Container object for the web application |
 
-Không tự gọi `new Tomcat()` thêm trong `main()` nếu Boot đã tạo embedded server; có thể vô tình mở hai HTTP servers, hai lifecycle và tài nguyên không được dừng cùng nhau.
+Do not manually call `new Tomcat()` again in `main()` if Boot is already creating an embedded server; you could accidentally open two HTTP servers with two lifecycles and resources that do not shut down together.
 
-## 10. Auto-configuration tìm ServletWebServerFactory
+## 10. Auto-Configuration Locates `ServletWebServerFactory`
 
-Spring Boot dùng auto-configuration liên quan `ServletWebServerFactoryAutoConfiguration` cho Servlet web application. Cơ chế điều kiện thường kiểm tra:
+Spring Boot uses auto-configuration related to `ServletWebServerFactoryAutoConfiguration` for Servlet web applications. The conditional mechanism typically checks:
 
-- Có đúng Servlet web application type không?
-- Có classpath runtime server implementation phù hợp không?
-- Đã có một `ServletWebServerFactory` bean khác do ứng dụng định nghĩa chưa?
-- Có các dependency và configuration conditions mà implementation yêu cầu không?
+- Is the web application type Servlet?
+- Is there a compatible runtime server implementation on the classpath?
+- Is there already another user-defined `ServletWebServerFactory` bean?
+- Are the dependencies and configuration conditions required by that implementation met?
 
 ~~~text
 Servlet application?
@@ -284,13 +284,13 @@ use custom bean    auto-configure factory
                  TomcatServletWebServerFactory
 ~~~
 
-Trong dự án dùng starter-web và Tomcat, một `TomcatServletWebServerFactory` thường được tạo tự động. Nếu thay Tomcat bằng Jetty hoặc Undertow và loại bỏ các dependencies cũ đúng cách, Boot sẽ chọn factory tương ứng.
+In a project using `starter-web` and Tomcat, a `TomcatServletWebServerFactory` is normally created automatically. If Tomcat is swapped for Jetty or Undertow and old dependencies are cleanly removed, Boot will choose the corresponding factory.
 
-Không giả định auto-configuration luôn tạo cùng một tập beans. Có thể dùng condition evaluation report (`--debug` trong lab hoặc Actuator conditions endpoint đã bảo vệ) để biết bean nào có/không có và lý do.
+Do not assume auto-configuration always creates the exact same set of beans. Use the condition evaluation report (`--debug` in a lab or a protected Actuator conditions endpoint) to see which beans match/do not match and why.
 
-## 11. TomcatServletWebServerFactory dựng server
+## 11. `TomcatServletWebServerFactory` Builds the Server
 
-Factory nhận cấu hình đã bind từ `server.*` cùng các customizers rồi dùng API của Tomcat để tạo container nhúng.
+The factory takes bound configuration from `server.*` along with customizers and uses Tomcat's API to build the embedded container.
 
 ~~~text
 ServletWebServerApplicationContext
@@ -312,13 +312,13 @@ TomcatServletWebServerFactory
 TomcatWebServer
 ~~~
 
-`TomcatServletWebServerFactory` có trách nhiệm **dựng server**, không trực tiếp định tuyến các `@GetMapping` tới Controller. Việc định tuyến do Servlet registration và Spring MVC `DispatcherServlet` thực hiện sau đó.
+`TomcatServletWebServerFactory` is responsible for **building the server**, not directly routing `@GetMapping` annotations to Controllers. Routing is performed subsequently by Servlet registration and Spring MVC's `DispatcherServlet`.
 
-Nếu chỉ thay `server.port`, Spring Boot thường binding giá trị vào factory/Connector; không phải Java code trong `main()` gọi một `ServerSocket` thủ công.
+If you only change `server.port`, Spring Boot typically binds the value into the factory/Connector; it is not Java code in `main()` manually opening a `ServerSocket`.
 
-## 12. onRefresh, server initialization và finishRefresh
+## 12. `onRefresh`, Server Initialization, and `finishRefresh`
 
-Với Servlet embedded context, server thường được tạo trong tiến trình `ApplicationContext.refresh()`. Một số phương thức quan trọng trong luồng Spring Boot 3.x là `ServletWebServerApplicationContext.onRefresh()`, `createWebServer()` và `ServletWebServerFactory.getWebServer(...)`.
+With an embedded Servlet context, the server is typically created during `ApplicationContext.refresh()`. Some key methods in the Spring Boot 3.x flow are `ServletWebServerApplicationContext.onRefresh()`, `createWebServer()`, and `ServletWebServerFactory.getWebServer(...)`.
 
 ~~~text
 SpringApplication.run
@@ -344,13 +344,13 @@ ApplicationRunner / CommandLineRunner
 ApplicationReadyEvent
 ~~~
 
-Chi tiết nội bộ có thể khác theo Boot version: việc Tomcat **khởi tạo các đối tượng và ServletContext** không nhất thiết là thời điểm Connector **bắt đầu nhận traffic**. Trong các bản Boot 3.x, còn có thành phần quản lý start/stop web server gắn với context lifecycle.
+Internal details can differ by Boot version: Tomcat **initializing objects and the ServletContext** is not necessarily the moment the Connector **starts accepting traffic**. In Boot 3.x releases, there is also a lifecycle component managing web server start/stop tied to the context lifecycle.
 
-Vì vậy, một log “Tomcat initialized” chỉ cho biết một mốc của quá trình. Không dùng nó thay cho readiness, không kết luận mọi singleton và startup runners đã hoàn thành ở mốc đó.
+Therefore, a "Tomcat initialized" log line only marks one milestone of the process. Do not treat it as readiness, and do not conclude all singletons and startup runners have finished at that point.
 
-## 13. ServletContextInitializer đăng ký các thành phần web
+## 13. `ServletContextInitializer` Registers Web Components
 
-Spring Boot dùng các đối tượng `ServletContextInitializer` và registration beans để cấu hình Servlet container khi Tomcat webapp Context đang khởi tạo.
+Spring Boot uses `ServletContextInitializer` objects and registration beans to configure the Servlet container while the Tomcat webapp Context is initializing.
 
 ~~~text
 Tomcat Context / ServletContext created
@@ -368,13 +368,13 @@ ServletContextInitializerBeans
 Tomcat Servlet wrappers / filter chains
 ~~~
 
-Các registration beans tích hợp Spring DI và ordering với ServletContext. Một bean có thể được tạo theo nhu cầu trong quá trình initializer chạy; không giả định mọi singleton đã dựng hoàn tất trước khi Tomcat webapp initialization bắt đầu.
+Registration beans integrate Spring DI and ordering with `ServletContext`. A bean may be instantiated on demand while initializers run; do not assume every singleton has finished constructing before Tomcat webapp initialization starts.
 
-Một cấu hình đăng ký Filter sai URL pattern có thể khiến filter không chạy; một Servlet registration trùng URL mapping có thể gây lỗi startup hoặc hành vi không như dự định.
+Registering a Filter with the wrong URL pattern can prevent the filter from running; registering a Servlet with a colliding URL mapping can cause startup failures or unintended behavior.
 
-## 14. DispatcherServlet là front controller
+## 14. `DispatcherServlet` Is the Front Controller
 
-Với Spring MVC, auto-configuration thường liên quan `DispatcherServletAutoConfiguration`, tạo `DispatcherServlet` và đăng ký nó vào ServletContext bằng registration bean khi cần.
+For Spring MVC, auto-configuration usually involves `DispatcherServletAutoConfiguration`, which creates `DispatcherServlet` and registers it with the `ServletContext` via a registration bean when needed.
 
 ~~~text
 Client TCP/TLS
@@ -385,7 +385,7 @@ Tomcat Host + Context
    |
 Jakarta Servlet Filter Chain
    |
-DispatcherServlet (thường mapping "/")
+DispatcherServlet (typically mapped to "/")
    |
 HandlerMapping -> HandlerAdapter
    |
@@ -396,30 +396,30 @@ HttpMessageConverter / view rendering
 Tomcat HTTP response
 ~~~
 
-Tomcat quản lý TCP, HTTP parsing và worker threads; DispatcherServlet định tuyến HTTP request đã vào Servlet API. Spring Security thường là filter layer trước DispatcherServlet, nên HTTP 401/403 có thể xuất hiện dù Controller mapping chính xác.
+Tomcat manages TCP, HTTP parsing, and worker threads; `DispatcherServlet` routes HTTP requests once they enter the Servlet API. Spring Security typically sits as a filter layer before `DispatcherServlet`, so HTTP 401/403 can occur even when Controller mappings are correct.
 
-Không hiểu nhầm `@RestController` là một Tomcat `Servlet` độc lập: đó thường là Spring bean được DispatcherServlet gọi thông qua Spring MVC HandlerMapping/HandlerAdapter.
+Do not mistakenly think of `@RestController` as a standalone Tomcat `Servlet`: it is usually a Spring bean invoked by `DispatcherServlet` via Spring MVC's `HandlerMapping`/`HandlerAdapter`.
 
-## 15. Lifecycle events của SpringApplication
+## 15. `SpringApplication` Lifecycle Events
 
-Những sự kiện quan trọng:
+Important events:
 
-| Sự kiện | Mốc |
+| Event | Milestone |
 |---|---|
-| `ApplicationStartingEvent` | SpringApplication bắt đầu bootstrap |
-| `ApplicationEnvironmentPreparedEvent` | Environment đã được chuẩn bị |
-| `ApplicationPreparedEvent` | Context sắp refresh |
-| `ApplicationStartedEvent` | Context refresh hoàn tất; trước startup runners |
-| `ApplicationReadyEvent` | Startup runners hoàn tất; ứng dụng sẵn sàng theo lifecycle Boot |
-| `ApplicationFailedEvent` | Startup thất bại |
+| `ApplicationStartingEvent` | `SpringApplication` begins bootstrap |
+| `ApplicationEnvironmentPreparedEvent` | `Environment` has been prepared |
+| `ApplicationPreparedEvent` | Context is about to refresh |
+| `ApplicationStartedEvent` | Context refresh completed; before startup runners |
+| `ApplicationReadyEvent` | Startup runners completed; application is ready per Boot lifecycle |
+| `ApplicationFailedEvent` | Startup failed |
 
-Spring Boot có thêm một số events/callbacks giữa các mốc trên; số lượng và timing có thể khác theo phiên bản. Không coi mỗi event như một chính sách health check tự động cho mọi dependency.
+Spring Boot has additional events/callbacks between these milestones; exact counts and timing can vary by version. Do not treat each event as an automatic health-check policy for every dependency.
 
-Ví dụ có `ApplicationRunner` chạy quá lâu sau context refresh: server có thể đã được tạo, nhưng Boot chưa phát ApplicationReadyEvent. Nếu proxy chỉ thử cổng TCP và bắt đầu gửi traffic ngay, request có thể đi vào khi nghiệp vụ chưa hoàn tất bootstrap.
+For example, if an `ApplicationRunner` runs for a long time after context refresh: the server may already be created, yet Boot has not published `ApplicationReadyEvent`. If a proxy only probes the TCP port and starts sending traffic right away, requests may arrive before business bootstrap finishes.
 
-## 16. Startup runners có thể trì hoãn readiness
+## 16. Startup Runners Can Delay Readiness
 
-Ví dụ `ApplicationRunner`:
+Example `ApplicationRunner`:
 
 ~~~java
 package com.example.orders;
@@ -433,20 +433,20 @@ class StartupTasks {
     @Bean
     ApplicationRunner checkConfiguration() {
         return args -> {
-            // Kiểm tra config bắt buộc hoặc warm-up hữu hạn.
-            // Không thực thi công việc kéo dài vô hạn.
+            // Validate required config or bounded warm-up.
+            // Do not run indefinitely long work.
         };
     }
 }
 ~~~
 
-Các runners được Spring Boot gọi sau khi ApplicationContext refresh và trước khi công bố ready. Nếu runner ném exception, startup có thể thất bại dù Tomcat từng initialize và thậm chí đã bind port.
+Runners are invoked by Spring Boot after `ApplicationContext` refresh and before declaring ready. If a runner throws an exception, startup can fail even though Tomcat initialized and even bound its port.
 
-Không đặt batch job kéo dài hàng giờ trong startup runner của API service. Một tác vụ lâu nên được quản lý bởi worker/scheduler/queue riêng, có timeout và graceful shutdown, thay vì chặn readiness.
+Do not place multi-hour batch jobs inside an API service's startup runner. Long-running work should be managed by a separate worker/scheduler/queue with timeouts and graceful shutdown instead of blocking readiness.
 
-## 17. Kiểm chứng bằng application logs và request
+## 17. Verifying via Application Logs and Requests
 
-Trong một startup thành công, các log có thể cho thấy những mốc tương tự:
+In a successful startup, logs may show milestones similar to:
 
 ~~~text
 Starting OrdersApplication ...
@@ -457,21 +457,21 @@ Tomcat started on port 8080 (http) with context path ''
 Started OrdersApplication in ... seconds
 ~~~
 
-Đây là **mẫu minh họa**, không phải output bảo đảm giống mọi phiên bản, logging level hay cấu hình. Hai dòng “initialized” và “started” có ý nghĩa khác nhau; application readiness sau runners cũng có thể là mốc riêng.
+This is an **illustrative sample**, not guaranteed identical output across every version, logging level, or configuration. The two lines "initialized" and "started" mean different things; application readiness after runners can also be a separate milestone.
 
-Kiểm chứng thực tế bằng cả:
+Verify in practice using all of:
 
-1. Startup process exit code / exception / structured logs.
-2. Cổng/bind address đang lắng nghe trên đúng PID.
-3. HTTP request vào Controller hoặc endpoint health.
-4. Actuator readiness (nếu có) thay vì chỉ TCP connect.
-5. Version, profile và externalized config thực đang áp dụng.
+1. Startup process exit code / exceptions / structured logs.
+2. Listening port/bind address on the exact PID.
+3. HTTP request to a Controller or health endpoint.
+4. Actuator readiness (if present) rather than only a TCP connect check.
+5. Actual active version, profile, and externalized config.
 
-Không mở debug log chứa toàn bộ Environment/JVM system properties ra môi trường tập trung không được phép; dữ liệu có thể chứa secret.
+Do not open debug logs printing the entire `Environment`/JVM system properties to unauthorized centralized log sinks; that data may contain secrets.
 
-## 18. Cấu hình HTTP server bằng application.properties
+## 18. Configuring the HTTP Server with `application.properties`
 
-Thay vì tự viết `new Tomcat()`, Spring Boot thường cho phép cấu hình thông qua những thuộc tính ngoại vi, ví dụ:
+Instead of manually writing `new Tomcat()`, Spring Boot typically lets you configure via external properties, for example:
 
 ~~~properties
 server.port=8080
@@ -482,55 +482,55 @@ server.tomcat.max-connections=5000
 server.tomcat.accept-count=200
 ~~~
 
-Các giá trị chỉ là **ví dụ** để diễn giải cơ chế; không phải gợi ý tuning mặc định cho mọi service. Các tên property được minh họa theo Spring Boot 3.x; khi dùng Boot 4.x hoặc một nhánh khác, phải kiểm tra configuration metadata của phiên bản thực tế.
+These values are only **examples** to explain the mechanism; they are not default tuning suggestions for every service. Property names are illustrated for Spring Boot 3.x; when using Boot 4.x or another branch, check the configuration metadata for the actual version.
 
-Ý nghĩa:
+Meaning:
 
-- `server.port`: cổng lắng nghe của embedded server.
-- `server.address`: network address để bind (ở ví dụ chỉ loopback).
-- `server.servlet.context-path`: Context path của Servlet application.
-- `server.tomcat.threads.max`: giới hạn worker threads liên quan Tomcat pool phù hợp.
-- `server.tomcat.max-connections`: giới hạn connections theo Connector.
-- `server.tomcat.accept-count`: yêu cầu TCP listen backlog (không phải Java Executor queue).
+- `server.port`: listening port of the embedded server.
+- `server.address`: network address to bind (loopback only in the example).
+- `server.servlet.context-path`: Context path of the Servlet application.
+- `server.tomcat.threads.max`: worker thread limit for the corresponding Tomcat pool.
+- `server.tomcat.max-connections`: connection limit per Connector.
+- `server.tomcat.accept-count`: TCP listen backlog request setting (not a Java Executor queue).
 
-Nếu có `server.servlet.context-path=/orders`, Controller mapping `/hello` được truy cập qua `/orders/hello`. Đừng đưa `/orders` thêm một lần vào `@GetMapping` nếu không có chủ ý.
+If `server.servlet.context-path=/orders` is set, a Controller mapped to `/hello` is accessed at `/orders/hello`. Do not add `/orders` a second time inside `@GetMapping` unless intentional.
 
-**Lưu ý:** `server.address=127.0.0.1` phù hợp lab, nhưng trong Docker/Kubernetes, client hoặc Service ở namespace mạng khác có thể không kết nối được. Production cần bind theo topology, dùng firewall/network policy/ingress bảo vệ, không đơn giản mở tất cả ports ra Internet.
+**Note:** `server.address=127.0.0.1` suits a lab, but in Docker/Kubernetes, clients or Services in another network namespace may fail to connect. Production must bind according to topology and use firewalls/network policies/ingress for protection rather than simply opening all ports to the Internet.
 
-## 19. Externalized configuration và thứ tự ưu tiên
+## 19. Externalized Configuration and Precedence Order
 
-Spring Boot có nhiều nguồn cấu hình: file `application.properties`/`application.yaml`, profile-specific config, biến môi trường, system properties, command-line arguments, configuration data được import, và cơ chế tùy chỉnh của tổ chức.
+Spring Boot supports many configuration sources: `application.properties`/`application.yaml` files, profile-specific config, environment variables, system properties, command-line arguments, imported configuration data, and organization-specific mechanisms.
 
-Ví dụ một deployment có thể dùng:
+For example, a deployment may run:
 
 ~~~bash
 java -jar orders.jar --server.port=9090
 ~~~
 
-Hoặc cấu hình qua biến môi trường:
+Or configure via environment variables:
 
 ~~~bash
 SERVER_PORT=9090 java -jar orders.jar
 ~~~
 
-Trong mô hình Boot phổ biến, command-line property có độ ưu tiên cao hơn nhiều nguồn cấu hình như file `application.properties`. Tuy nhiên toàn bộ thứ tự precedence có thể phức tạp khi dùng imported config, test properties và các nguồn đặc biệt; không kết luận chỉ dựa trên một ví dụ.
+In the common Boot model, a command-line property has higher precedence than many config sources such as `application.properties`. However, full precedence ordering can be complex when using imported config, test properties, and special sources; do not conclude solely from a single example.
 
-Để xác minh cấu hình **đã áp dụng**, cần kiểm tra:
+To verify the **applied** configuration, inspect:
 
-1. Artifact/image và deployment revision thực.
-2. Active profiles trên process.
-3. Environment, command-line và cấu hình runtime (không in secrets).
-4. Port thực đang listen và URL HTTP nhận được response.
-5. Factory/Connector đang có hiệu lực nếu dùng customizer.
+1. Actual artifact/image and deployment revision.
+2. Active profiles on the process.
+3. Environment, command-line, and runtime config (without printing secrets).
+4. Actual listening port and HTTP URL returning responses.
+5. Effective Factory/Connector if using customizers.
 
-Không đưa database password, API keys hoặc token qua command line rồi ghi nguyên vào application logs. Cấu hình cần được quản lý như runtime data có phân quyền, không gắn cứng vào JAR.
+Do not pass database passwords, API keys, or tokens on the command line and then log them verbatim into application logs. Configuration must be managed as access-controlled runtime data, not baked into the JAR.
 
-## 20. Profile và việc cùng JAR chạy nhiều môi trường
+## 20. Profiles and Running the Same JAR Across Multiple Environments
 
-Một artifact có thể dùng nhiều profile:
+One artifact can use multiple profiles:
 
 ~~~properties
-# application.properties (cấu hình chung)
+# application.properties (shared config)
 server.port=8080
 ~~~
 
@@ -544,21 +544,21 @@ server.tomcat.threads.max=100
 server.tomcat.threads.max=200
 ~~~
 
-Chọn profile khi triển khai qua cơ chế được phê duyệt:
+Select the profile at deployment through an approved mechanism:
 
 ~~~bash
 java -jar orders.jar --spring.profiles.active=staging
 ~~~
 
-Ví dụ chỉ để giải thích cách profile ảnh hưởng đến cấu hình, không nên giữ mật khẩu production trong profile file đóng gói cùng JAR.
+The example only illustrates how profiles affect configuration; you should not keep production passwords in a profile file packaged inside the JAR.
 
-Một lỗi khó phát hiện: build artifact đã đổi nhưng Pod vẫn chạy profile khác với dự kiến. Hãy ghi nhận active profile và effective web server properties trong deployment metadata an toàn; không chỉ nhìn vào repository source.
+A subtle bug: the build artifact changed yet the Pod still runs a different profile than expected. Record active profiles and effective web server properties in secure deployment metadata rather than looking only at repository source.
 
-Các profile không thay thế secrets management. URL DB, credential, certificate và trust material có lifecycle khác application code; cần mount hoặc secret source an toàn và có kế hoạch rotation.
+Profiles do not replace secrets management. DB URLs, credentials, certificates, and trust material have a different lifecycle from application code; use mounts or a secure secret source with a rotation plan.
 
-## 21. Dùng WebServerFactoryCustomizer thay vì tạo Tomcat thứ hai
+## 21. Using `WebServerFactoryCustomizer` Instead of Creating a Second Tomcat
 
-Khi cần tinh chỉnh Tomcat ngoài các `server.*` properties có sẵn, Spring Boot hỗ trợ `WebServerFactoryCustomizer`. Ví dụ cho Spring Boot 3.x:
+When you need to fine-tune Tomcat beyond built-in `server.*` properties, Spring Boot supports `WebServerFactoryCustomizer`. Example for Spring Boot 3.x:
 
 ~~~java
 package com.example.orders;
@@ -581,15 +581,15 @@ class TomcatConfiguration {
 }
 ~~~
 
-Đây là ví dụ tùy chỉnh một property của Tomcat Connector, **không phải baseline performance** và không đảm bảo mọi Connector implementation hỗ trợ cùng thuộc tính. Phải kiểm tra API và property semantics của Tomcat/Boot version thực tế.
+This is an example customizing a Tomcat Connector property, **not a performance baseline**, and there is no guarantee every Connector implementation supports the same property. Check the API and property semantics of the actual Tomcat/Boot version.
 
-Cơ chế customizer cho phép Boot tiếp tục quản lý factory, lifecycle và port, tránh việc lập trình viên tự khởi tạo thêm một embedded Tomcat bằng `new Tomcat()` song song với server mà Spring Boot đang vận hành.
+The customizer mechanism lets Boot keep managing the factory, lifecycle, and port, avoiding developers instantiating a second embedded Tomcat via `new Tomcat()` in parallel with the server Spring Boot operates.
 
-Nên ưu tiên property chính thức như `server.tomcat.*` khi nó đã giải quyết nhu cầu. Chỉ viết customizer khi cần cấu hình ở tầng API và đã có test kiểm chứng hiệu lực. Đừng dùng customizer để âm thầm override những cấu hình production mà vận hành không biết.
+Prefer official properties like `server.tomcat.*` when they already meet the need. Write a customizer only when API-level configuration is required and tests verify its effect. Do not use a customizer to silently override production settings without operations knowing.
 
-## 22. Định nghĩa ServletWebServerFactory bean riêng
+## 22. Defining a Custom `ServletWebServerFactory` Bean
 
-Spring Boot có thể lùi auto-configuration nếu người dùng tự cung cấp `ServletWebServerFactory` bean. Ví dụ một ứng dụng muốn tạo factory tùy biến:
+Spring Boot can back off auto-configuration if the user provides a `ServletWebServerFactory` bean. Example of an app wanting a customized factory:
 
 ~~~java
 package com.example.orders;
@@ -611,15 +611,15 @@ class ExplicitWebServerFactoryConfig {
 }
 ~~~
 
-Đây là lựa chọn có tác động lớn hơn customizer. Với một factory bean do người dùng khai báo, phải hiểu Boot vẫn áp dụng các customizers nào và thứ tự hiệu lực; đồng thời phải tránh có nhiều bean factory xung đột hoặc khiến auto-configuration không match như dự kiến.
+This option has broader impact than a customizer. With a user-declared factory bean, you must understand which customizers Boot still applies and their precedence order, while avoiding conflicting factory beans or preventing auto-configuration from matching as expected.
 
-Không tạo factory tùy biến chỉ để đổi port. Hãy dùng `server.port` trừ khi cần một cấu trúc server đặc biệt mà property chính thức không diễn đạt được.
+Do not create a custom factory just to change the port. Use `server.port` unless you need a special server setup that official properties cannot express.
 
-Nếu ứng dụng đang ở Spring Boot 4 hoặc đã đổi các package APIs, ví dụ import của Boot 3 có thể khác. Kiểm tra version trước khi copy code.
+If the application is on Spring Boot 4 or has changed package APIs, Boot 3 import examples may differ. Check your version before copying code.
 
-## 23. Đăng ký Servlet riêng qua ServletRegistrationBean
+## 23. Registering a Custom Servlet via `ServletRegistrationBean`
 
-Ngoài `DispatcherServlet` của Spring MVC, một ứng dụng có thể cần Servlet trực tiếp. Spring Boot cung cấp `ServletRegistrationBean`:
+Besides Spring MVC's `DispatcherServlet`, an application may need a direct Servlet. Spring Boot provides `ServletRegistrationBean`:
 
 ~~~java
 package com.example.orders;
@@ -652,13 +652,13 @@ class ExtraServletConfig {
 }
 ~~~
 
-Chỉ dùng Servlet diagnostics trong mạng nội bộ được bảo vệ; ví dụ cố ý không trả environment, credentials hay thread dump. Nếu cần một endpoint đơn giản cho ứng dụng MVC, nhiều trường hợp chỉ cần `@RestController`.
+Only use a diagnostics Servlet on a protected internal network; the example intentionally avoids returning environment, credentials, or thread dumps. If an MVC app just needs a simple endpoint, `@RestController` suffices in many cases.
 
-Một Servlet đăng ký trực tiếp có URL mapping riêng; nó không bắt buộc đi qua `DispatcherServlet`. Tuy nhiên Servlet Filters mapping `/*` có thể vẫn chạy, tùy registration. Hãy kiểm tra chính sách Spring Security với endpoint này, đừng nghĩ một Servlet nằm ngoài DispatcherServlet sẽ tự được bảo vệ.
+A directly registered Servlet has its own URL mapping; it does not necessarily pass through `DispatcherServlet`. However, Servlet Filters mapped to `/*` may still run depending on registration. Check Spring Security policy for this endpoint—never assume a Servlet outside `DispatcherServlet` is automatically secured.
 
-## 24. Đăng ký Filter qua FilterRegistrationBean
+## 24. Registering a Filter via `FilterRegistrationBean`
 
-Các Filter của Jakarta Servlet là một phần trong Tomcat FilterChain trước khi tới Servlet mục tiêu. Ví dụ cách đăng ký:
+Jakarta Servlet Filters form part of the Tomcat `FilterChain` before reaching the target Servlet. Example registration:
 
 ~~~java
 package com.example.orders;
@@ -697,15 +697,15 @@ class FilterConfiguration {
 }
 ~~~
 
-Đây là Filter pass-through để minh họa registration và ordering; nó không ghi log hoặc thêm request attribute. Các Filters thực tế có thể xử lý authentication, security headers, request correlation và metrics.
+This is a pass-through Filter illustrating registration and ordering; it does not log or add request attributes. Real Filters may handle authentication, security headers, request correlation, and metrics.
 
-**Tránh double registration:** nếu cùng Filter đã được đăng ký thông qua `FilterRegistrationBean` và một cơ chế Servlet component scan khác, nó có thể chạy hai lần hoặc gây conflicts. Cần xác định một nguồn registration có thẩm quyền.
+**Avoid double registration:** if the same Filter is registered via both `FilterRegistrationBean` and another Servlet component scan mechanism, it can run twice or cause conflicts. Establish one authoritative registration source.
 
-Không đặt logic chặn authentication tự chế trong một Filter đơn lẻ mà bỏ qua security chain của framework; việc phối hợp Spring Security, dispatcher types, async/error dispatch và exception handling cần được thiết kế/kiểm thử theo threat model.
+Do not place homemade authentication-blocking logic in a standalone Filter bypassing the framework's security chain; coordination across Spring Security, dispatcher types, async/error dispatch, and exception handling must be designed and tested against your threat model.
 
-## 25. @ServletComponentScan và servlet annotations
+## 25. `@ServletComponentScan` and Servlet Annotations
 
-Spring Boot có thể hỗ trợ Servlet component annotations như `@WebServlet`, `@WebFilter`, `@WebListener` trong ứng dụng embedded khi sử dụng `@ServletComponentScan` đúng cách:
+Spring Boot can support Servlet component annotations such as `@WebServlet`, `@WebFilter`, and `@WebListener` in embedded applications when `@ServletComponentScan` is used properly:
 
 ~~~java
 package com.example.orders;
@@ -723,13 +723,13 @@ public class OrdersApplication {
 }
 ~~~
 
-Không đồng nhất `@ServletComponentScan` với Spring `@ComponentScan`. Một annotation dành cho Servlet container không nhất thiết trở thành Spring bean với cùng quy tắc injection.
+Do not equate `@ServletComponentScan` with Spring's `@ComponentScan`. An annotation meant for the Servlet container does not necessarily become a Spring bean under the exact same injection rules.
 
-Trong executable JAR và external WAR, cách discovery/Servlet annotations có thể khác nhau; với executable JAR, `@ServletComponentScan` là cơ chế thường dùng khi cần quét Servlet components. Khi porting WAR cũ, phải test Servlet/Filter/Listener mappings, load-on-startup, lifecycle và classloader compatibility.
+Between executable JAR and external WAR, discovery/Servlet annotation behavior can differ; for executable JARs, `@ServletComponentScan` is the mechanism normally used when scanning Servlet components. When porting an old WAR, test Servlet/Filter/Listener mappings, load-on-startup, lifecycle, and classloader compatibility.
 
-## 26. Đường đi thực của một request và context path
+## 26. Actual Path of a Request and Context Path
 
-Giả sử:
+Suppose:
 
 ~~~properties
 server.port=9090
@@ -754,30 +754,30 @@ http://127.0.0.1:9090/orders/catalog
                      context  MVC mapping
 ~~~
 
-Nếu thêm một Servlet registration `/internal/diag`, URL bên ngoài sẽ là `/orders/internal/diag`. Tomcat chọn Context theo context path trước; Filter chain và DispatcherServlet mapping sau đó mới chọn Servlet/Controller.
+If you add a Servlet registration `/internal/diag`, the external URL will be `/orders/internal/diag`. Tomcat selects the Context by context path first; the Filter chain and `DispatcherServlet` mapping then select the Servlet/Controller.
 
-Khi bị HTTP 404, kiểm tra đúng thứ tự: upstream proxy path rewrite, `server.servlet.context-path`, servlet mapping, Spring MVC `@RequestMapping`/`@GetMapping`, HTTP method và security. Không sửa Controller khi lỗi thực ra do proxy strip/duplicate path.
+When encountering HTTP 404, check in order: upstream proxy path rewrite, `server.servlet.context-path`, servlet mapping, Spring MVC `@RequestMapping`/`@GetMapping`, HTTP method, and security. Do not edit the Controller when the fault is actually proxy prefix stripping or duplication.
 
-## 27. Bind address và server.port=0
+## 27. Bind Address and `server.port=0`
 
-Spring Boot cho phép chọn cổng động để giảm xung đột trong integration tests:
+Spring Boot allows selecting a dynamic port to reduce collisions in integration tests:
 
 ~~~properties
 server.port=0
 server.address=127.0.0.1
 ~~~
 
-Khi chọn cổng 0, OS cấp một cổng khả dụng và cổng hiệu dụng chỉ biết sau khi web server bind thành công.
+When choosing port 0, the OS assigns an available port, and the effective port is only known after the web server binds successfully.
 
-Một bean có thể quan sát web server đã được khởi tạo bằng các APIs sự kiện phù hợp, ví dụ `WebServerInitializedEvent`, nhưng đừng đọc cổng từ một property tĩnh quá sớm trong constructor trước khi server khởi chạy.
+A bean can observe the initialized web server using appropriate event APIs such as `WebServerInitializedEvent`, but do not read the port from a static property too early in a constructor before the server starts.
 
-Trong test Boot 3.x, `@LocalServerPort` thường được dùng với `@SpringBootTest(webEnvironment=RANDOM_PORT)` để inject cổng HTTP thực. Không mở cổng 0 trên production rồi mong load balancer tự tìm ra port nếu không có cơ chế service discovery.
+In Boot 3.x tests, `@LocalServerPort` is commonly used with `@SpringBootTest(webEnvironment=RANDOM_PORT)` to inject the actual HTTP port. Do not open port 0 in production expecting the load balancer to magically discover the port without a service discovery mechanism.
 
-## 28. WebServerInitializedEvent cho biết server thực đã có
+## 28. `WebServerInitializedEvent` Signals the Actual Server Exists
 
-Spring Boot phát sự kiện liên quan đến `WebServerInitializedEvent` khi một WebServer đã được initialize/start theo lifecycle. Có thể dùng nó để ghi lại port thực được cấp trong test hoặc khi `server.port=0`.
+Spring Boot publishes events related to `WebServerInitializedEvent` once a `WebServer` has been initialized/started in the lifecycle. You can use it to record the actual allocated port in tests or when `server.port=0`.
 
-Ví dụ trong Spring Boot 3.x:
+Example in Spring Boot 3.x:
 
 ~~~java
 package com.example.orders;
@@ -797,19 +797,19 @@ class WebServerPortLogger {
 }
 ~~~
 
-Ở production, dùng logging framework thay vì `System.out` và không xuất lộ các thông tin nhạy cảm. Chú ý tên event/package khác nhau theo Spring Boot version.
+In production, use a logging framework instead of `System.out` and do not expose sensitive data. Note that event/package names differ by Spring Boot version.
 
-Một deployment có management web server riêng có thể có **nhiều web server initialization events**; muốn ghi đúng cổng ứng dụng cần phân biệt context tương ứng. Sự kiện server initialized không có nghĩa tất cả `ApplicationRunner` đã hoàn tất hoặc readiness đã chuyển sang ACCEPTING_TRAFFIC.
+A deployment with a separate management web server can emit **multiple web server initialization events**; to record the right application port, distinguish the corresponding context. The server initialized event does not mean all `ApplicationRunner`s have completed or readiness has switched to `ACCEPTING_TRAFFIC`.
 
-## 29. Readiness và ApplicationAvailability
+## 29. Readiness and `ApplicationAvailability`
 
-Spring Boot có khái niệm application availability. Về nguyên tắc:
+Spring Boot has the concept of application availability. In principle:
 
-- **Liveness:** ứng dụng có đang ở trạng thái có khả năng tiếp tục xử lý công việc nội tại?
-- **Readiness:** ứng dụng có thể nhận traffic theo hợp đồng dịch vụ hay chưa?
-- **Startup completion:** context refresh và các runners đã hoàn thành theo lifecycle Boot.
+- **Liveness:** is the application in a state capable of continuing internal work?
+- **Readiness:** can the application receive traffic under the service contract yet?
+- **Startup completion:** context refresh and runners have completed per Boot lifecycle.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Application starting
@@ -834,13 +834,13 @@ ReadinessState.REFUSING_TRAFFIC
 Web server shutdown
 ~~~
 
-Các availability state và thời điểm chuyển có thể chịu sự chi phối bởi lifecycle/phiên bản Boot; không dùng một biểu đồ khái niệm để suy rằng mọi biến đã được đặt ngay khi JVM bắt đầu.
+Availability states and transition timing can be governed by Boot lifecycle/version; do not use a conceptual diagram to deduce that every variable is already set the instant the JVM starts.
 
-Một lệnh `curl http://localhost:8080/hello` trả 200 có thể xảy ra trước khi toàn bộ startup logic đã hoàn tất. Trên Kubernetes/Ingress, cần readiness probe dựa vào tín hiệu có ý nghĩa, thay vì dùng TCP socket check như bảo đảm nghiệp vụ.
+A `curl http://localhost:8080/hello` returning 200 can happen before all startup logic has finished. On Kubernetes/Ingress, configure readiness probes based on meaningful signals rather than using a TCP socket check as a business guarantee.
 
-## 30. Actuator health probes trong Servlet app
+## 30. Actuator Health Probes in a Servlet App
 
-Khi cần readiness/liveness endpoints, thêm Actuator starter:
+When readiness/liveness endpoints are needed, add the Actuator starter:
 
 ~~~xml
 <dependency>
@@ -849,32 +849,32 @@ Khi cần readiness/liveness endpoints, thêm Actuator starter:
 </dependency>
 ~~~
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
 ~~~properties
 management.endpoint.health.probes.enabled=true
 management.endpoints.web.exposure.include=health,info
 ~~~
 
-Trong cấu hình Boot 3.x phù hợp, có thể gọi:
+In a compatible Boot 3.x setup, you can call:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/actuator/health/liveness
 curl -i http://127.0.0.1:8080/actuator/health/readiness
 ~~~
 
-Đường dẫn thực còn phụ thuộc Actuator base path, context path, security config, management context và version. Không mặc định hai URL trên tồn tại nếu Actuator chưa được bật hoặc nằm tại một management port khác.
+Actual paths still depend on Actuator base path, context path, security config, management context, and version. Do not assume these two URLs exist if Actuator is not enabled or is on a different management port.
 
-Quan trọng:
+Important:
 
-- Liveness không nên luôn gọi database: DB outage có thể khiến tất cả Pod restart tạo thác lỗi.
-- Readiness có thể phản ánh dependency thiết yếu, nhưng kiểm tra phải nhẹ, có timeout và tránh làm DB quá tải.
-- Health endpoint không nên trả datasource URL, secrets, stack trace hoặc cấu hình nhạy cảm.
-- Endpoint health/readiness không cần expose public; ingress/orchestrator có thể truy cập qua mạng nội bộ.
+- Liveness should not routinely query the database: a DB outage could restart every Pod and create a failure cascade.
+- Readiness can reflect critical dependencies, yet checks must be lightweight, have timeouts, and avoid overloading the DB.
+- Health endpoints must not return datasource URLs, secrets, stack traces, or sensitive configuration.
+- Health/readiness endpoints do not need public exposure; ingress/orchestrators can access them over the internal network.
 
-## 31. Management port riêng là một web server riêng
+## 31. A Separate Management Port Is a Separate Web Server
 
-Spring Boot có thể tách management endpoints sang một port khác, ví dụ:
+Spring Boot can isolate management endpoints onto a different port, for example:
 
 ~~~properties
 server.port=8080
@@ -882,37 +882,37 @@ management.server.port=9090
 management.endpoints.web.exposure.include=health,info
 ~~~
 
-Trong mô hình hỗ trợ, điều này có thể dẫn đến một management web context/server riêng, với connector và lifecycle tương ứng. Nó hữu ích để tách traffic quản trị khỏi public API, nhưng phải quan sát đúng hai đường đi.
+In supported models, this can result in a separate management web context/server with its own connector and lifecycle. It is useful for separating admin traffic from the public API, yet you must observe both paths carefully.
 
-Một rủi ro: quản trị port 9090 vẫn trả health 200 khi server chính trên 8080 không phục vụ traffic như mong đợi, vì chúng có thể dùng network/connector resources khác nhau. Do đó:
+A risk: management port 9090 may still return health 200 when the main server on 8080 is failing to serve traffic as expected, because they may use different network/connector resources. Therefore:
 
-- Nếu chính sách yêu cầu probe trên đường chính, cấu hình additional health probe paths ở main port khi version hỗ trợ.
-- Kiểm tra bằng request thực vào cổng ứng dụng bên cạnh Actuator probe.
-- Bảo vệ management port bằng mạng/identity.
-- Đừng nhầm management connector metrics với Tomcat HTTP connector của nghiệp vụ.
+- If policy requires probes on the main path, configure additional health probe paths on the main port when supported by the version.
+- Verify with real requests on the application port alongside Actuator probes.
+- Protect the management port via network/identity controls.
+- Do not confuse management connector metrics with the business Tomcat HTTP connector.
 
-`management.server.port` khác với `server.port` nhưng không thay đổi mặc định Servlet mapping hay Controller path của ứng dụng chính.
+`management.server.port` differs from `server.port` and does not change the default Servlet mapping or Controller paths of the main application.
 
-## 32. Startup failure: lỗi có thể xảy ra ở giai đoạn nào?
+## 32. Startup Failure: At Which Stage Can Errors Occur?
 
-| Giai đoạn | Lỗi điển hình | Dấu hiệu |
+| Stage | Typical Error | Symptom |
 |---|---|---|
-| Đọc config/profiles | File thiếu, property invalid, secret source lỗi | Không tạo được Environment/bean config |
-| Web type/auto-config | Thiếu server factory, dependency xung đột | Servlet web server factory not found |
-| Bean creation | Constructor/`@PostConstruct` ném exception | BeanCreationException/circular dependency |
-| Tomcat Connector | Port đang bị process khác dùng, address không hợp lệ | BindException / PortInUseException |
-| Tomcat Context | Servlet/filter registration hoặc classloader lỗi | Context startup failure |
-| Database migration | Flyway/Liquibase hoặc DataSource lỗi | Startup phụ thuộc DB thất bại |
-| ApplicationRunner | Runner ném exception hoặc treo | Context có thể đã refresh nhưng chưa READY |
-| Readiness/routing | App chạy nhưng gateway gửi traffic quá sớm | 502/503/timeout từ edge |
+| Reading config/profiles | Missing file, invalid property, broken secret source | Fails to build `Environment`/bean config |
+| Web type/auto-config | Missing server factory, conflicting dependencies | Servlet web server factory not found |
+| Bean creation | Constructor/`@PostConstruct` throws exception | `BeanCreationException`/circular dependency |
+| Tomcat Connector | Port already used by another process, invalid address | `BindException` / `PortInUseException` |
+| Tomcat Context | Servlet/filter registration or classloader error | Context startup failure |
+| Database migration | Flyway/Liquibase or DataSource error | DB-dependent startup failure |
+| `ApplicationRunner` | Runner throws exception or hangs | Context may have refreshed yet is not READY |
+| Readiness/routing | App starts yet gateway sends traffic too early | 502/503/timeouts from edge |
 
-Khi không thấy Connector bind, đừng tìm lỗi `@GetMapping` trước. Khi đã có HTTP 404, đừng mặc định Connector chưa start; có thể sai context path hoặc MVC mapping.
+When the Connector has not bound, do not look for `@GetMapping` bugs first. When you already receive HTTP 404, do not assume the Connector failed to start; it may be a wrong context path or MVC mapping.
 
-Một số server failure có thể bị framework log theo thứ tự nhiều exceptions. Hãy đọc root cause và context do Spring Boot failure analyzer cung cấp, không chỉ dòng cuối của stack trace.
+Some server failures may be logged by the framework as a chain of multiple exceptions. Read the root cause and context provided by Spring Boot's failure analyzer, not only the last line of the stack trace.
 
-## 33. PortInUseException và lỗi bind cổng
+## 33. `PortInUseException` and Port Bind Errors
 
-Một trong những lỗi phổ biến là có process khác lắng nghe trên cổng đã cấu hình:
+One of the most common errors is another process listening on the configured port:
 
 ~~~text
 Configured:
@@ -926,29 +926,29 @@ Result:
   Application startup fails
 ~~~
 
-Trên Linux, các lệnh chỉ đọc tham khảo:
+On Linux, read-only reference commands:
 
 ~~~bash
 ss -ltnp '( sport = :8080 )'
 ps -eo pid,comm,args
 ~~~
 
-Trên Windows có thể dùng công cụ quản trị socket/process tương ứng theo quyền. Không tự kill mọi process chiếm 8080 khi chưa xác minh owner, service hoặc hệ thống khác đang dùng cổng.
+On Windows, use the appropriate socket/process administration tools with proper permissions. Do not blindly kill any process holding 8080 before verifying its owner, service, or another system using the port.
 
-Cách xử lý:
+How to handle:
 
-1. Xác minh cổng hiệu dụng: có property/env/CLI override không?
-2. Xác định PID/service đang listen cổng đó.
-3. Nếu do replica/instance thừa, giải quyết lifecycle/deployment.
-4. Nếu chỉ là integration test, dùng random port.
-5. Nếu thay port, đồng bộ với proxy/Service/health probes.
-6. Restart có kiểm soát và kiểm chứng server thật sự bắt đầu nhận HTTP.
+1. Verify the effective port: is there a property/env/CLI override?
+2. Identify the PID/service listening on that port.
+3. If caused by a stray replica/instance, resolve lifecycle/deployment.
+4. If it is only an integration test, use a random port.
+5. If changing the port, synchronize with proxies/Services/health probes.
+6. Perform a controlled restart and verify the server actually begins accepting HTTP.
 
-Đừng coi việc app startup fail là tín hiệu nên tự động chuyển sang cổng tùy ý ở production, vì gateway/service discovery có thể vẫn trỏ tới cổng cũ.
+Do not treat startup failure as a cue to automatically fall back to an arbitrary port in production, as gateways/service discovery may still point to the old port.
 
-## 34. Startup chậm: bean initialization hay Tomcat?
+## 34. Slow Startup: Bean Initialization or Tomcat?
 
-Tổng startup time có thể bao gồm rất nhiều việc ngoài tạo Connector:
+Total startup time can include many tasks outside creating the Connector:
 
 ~~~text
 JVM process start
@@ -968,22 +968,22 @@ ApplicationRunner / warm-up
 ApplicationReadyEvent
 ~~~
 
-Thời gian kéo dài có thể do:
+Delays can be caused by:
 
-- Dependency resolution/config server hoặc secret manager chậm.
-- Classpath lớn, reflection/scanning nhiều, jar resources.
-- Bean khởi tạo trong constructor hoặc `@PostConstruct` gọi remote API.
-- DataSource tạo connection hoặc migration DB chậm.
-- Cache warm-up quá dài.
-- Tomcat JSP/TLD scan trong ứng dụng có JSP.
-- CPU throttling/GC/IO ở Pod.
-- ApplicationRunner chạy synchronous workload.
+- Slow dependency resolution/config server or secret manager.
+- Large classpath, heavy reflection/scanning, JAR resources.
+- Beans initializing in constructors or `@PostConstruct` calling remote APIs.
+- Slow DataSource connection creation or DB migrations.
+- Overly long cache warm-ups.
+- Tomcat JSP/TLD scanning in apps using JSP.
+- Pod CPU throttling/GC/I/O contention.
+- `ApplicationRunner` running synchronous workloads.
 
-Không kết luận “Tomcat khởi động chậm” chỉ vì dòng “Started application in 40 seconds”. Phải chia mốc Environment, context refresh, Tomcat init, bean init và runners để tìm đoạn thời gian tốn nhất.
+Do not conclude "Tomcat starts slowly" simply from "Started application in 40 seconds." Break down Environment, context refresh, Tomcat init, bean init, and runners to locate the costliest stage.
 
-## 35. Spring ApplicationStartup và startup instrumentation
+## 35. Spring `ApplicationStartup` and Startup Instrumentation
 
-Spring Framework có `ApplicationStartup` để giúp thu thông tin về các startup steps. Trong một cấu hình Boot 3.x phù hợp, có thể dùng `BufferingApplicationStartup`:
+Spring Framework has `ApplicationStartup` to collect information on startup steps. In a compatible Boot 3.x configuration, `BufferingApplicationStartup` can be used:
 
 ~~~java
 package com.example.orders;
@@ -1002,15 +1002,15 @@ public class OrdersApplication {
 }
 ~~~
 
-**Đây là biến thể entry point thay cho `main()` ban đầu, không tạo thêm file/class `OrdersApplication` cùng tên trong project thật.** Cần giữ `@SpringBootApplication` trên class entry point chính như ví dụ gốc.
+**This is an entry-point variant replacing the original `main()`, not a second `OrdersApplication` file/class in a real project.** Keep `@SpringBootApplication` on the main entry-point class as in the original example.
 
-Với Actuator và cấu hình thích hợp, startup data có thể được thu/truy xuất qua kênh quản trị phù hợp; không có nghĩa `/actuator/startup` tự xuất hiện công khai khi chỉ thêm dòng code trên.
+With Actuator and proper configuration, startup data can be collected/retrieved via an appropriate administrative channel; adding that code alone does not automatically expose `/actuator/startup` publicly.
 
-Buffer có giới hạn; quan sát startup có overhead, dữ liệu có thể tiết lộ internal bean names/config. Không bật các diagnostic endpoints công khai và không coi startup instrumentation là benchmark throughput HTTP.
+The buffer is bounded; observing startup adds overhead, and data can expose internal bean names/config. Do not enable diagnostic endpoints publicly, and do not treat startup instrumentation as an HTTP throughput benchmark.
 
-## 36. Bean initialization và lỗi “server đã start nhưng ứng dụng chưa READY”
+## 36. Bean Initialization and "Server Started Yet App Not READY"
 
-Một tình huống minh họa:
+An illustrative scenario:
 
 ~~~text
 12:00:00 SpringApplication.run begins
@@ -1022,32 +1022,32 @@ Một tình huống minh họa:
 12:00:35 ApplicationReadyEvent
 ~~~
 
-Nếu proxy chỉ chờ port 8080 mở, nó có thể gửi request trước 12:00:35, trong lúc một dependency hoặc cache chưa sẵn sàng.
+If a proxy only waits for port 8080 to open, it may send requests before 12:00:35 while a dependency or cache is not yet ready.
 
-Các hướng giải quyết:
+Solutions:
 
-- Không đưa network traffic đến node trước readiness ACCEPTING_TRAFFIC.
-- Giữ runner hữu hạn, có timeout và failure policy.
-- Với warm-up kéo dài, cân nhắc chạy nền có readiness gate riêng.
-- Chỉ đánh dấu ready khi các dependencies thiết yếu đã được xác minh.
-- Đối chiếu proxy log và Spring startup events để giải thích các lỗi 503 đầu deployment.
+- Do not route network traffic to a node before readiness `ACCEPTING_TRAFFIC`.
+- Keep runners bounded, with timeouts and a failure policy.
+- For lengthy warm-ups, consider background execution with a dedicated readiness gate.
+- Mark ready only once essential dependencies are verified.
+- Correlate proxy logs and Spring startup events to explain initial deployment 503s.
 
-Dữ liệu timeline là ví dụ học tập, không thể dùng như timing mặc định của Spring Boot.
+Timeline numbers are a learning example and cannot be treated as default Spring Boot timings.
 
-## 37. Graceful shutdown: Spring Boot dừng Tomcat như thế nào?
+## 37. Graceful Shutdown: How Does Spring Boot Stop Tomcat?
 
-Lúc ứng dụng nhận tín hiệu dừng, cần phân biệt **đóng Spring context**, **dừng cấp request mới**, **đợi request đang chạy** và **giải phóng Tomcat resources**. Spring Boot có cơ chế graceful shutdown trên các embedded web servers được hỗ trợ.
+When the application receives a stop signal, distinguish **closing the Spring context**, **stopping new request admission**, **waiting for in-flight requests**, and **releasing Tomcat resources**. Spring Boot supports graceful shutdown on supported embedded web servers.
 
-Ví dụ cấu hình rõ ràng:
+Explicit example configuration:
 
 ~~~properties
 server.shutdown=graceful
 spring.lifecycle.timeout-per-shutdown-phase=30s
 ~~~
 
-Đây là cấu hình minh họa với Spring Boot 3.x. Kiểm tra thuộc tính/default/behavior của bản Boot đang chạy; không giả định mọi phiên bản có cùng default graceful shutdown.
+This is an illustrative configuration with Spring Boot 3.x. Verify properties/defaults/behavior of the Boot version you run; do not assume every version has the same graceful shutdown default.
 
-Chuỗi mong muốn:
+Desired sequence:
 
 ~~~text
 SIGTERM / application context close
@@ -1070,13 +1070,13 @@ Tomcat stop/destroy and resource cleanup
 JVM/process exits
 ~~~
 
-Hành vi nhận request mới/keep-alive trong graceful shutdown có thể khác giữa các server implementations. Spring lifecycle timeout là giới hạn một pha dừng, không bảo đảm mọi HTTP client được phản hồi thành công nếu Pod bị `SIGKILL` hoặc upstream timeout ngắn hơn.
+New-request/keep-alive handling during graceful shutdown can differ across server implementations. The Spring lifecycle timeout limits a single shutdown phase; it does not guarantee every HTTP client receives a successful response if the Pod receives `SIGKILL` or the upstream timeout is shorter.
 
-Một transaction DB đang chạy có thể bị gián đoạn nếu process chết; idempotency/retry correctness vẫn phải được thiết kế ở tầng nghiệp vụ. Graceful shutdown giúp giảm gián đoạn, **không thay thế** persistent storage hay distributed transactions.
+An active DB transaction can still be interrupted if the process dies; idempotency/retry correctness must still be designed at the business layer. Graceful shutdown reduces disruption; it **does not replace** persistent storage or distributed transactions.
 
-## 38. Kubernetes và hệ thống điều phối phải phối hợp readiness/drain
+## 38. Kubernetes and Orchestrators Must Coordinate Readiness/Drain
 
-Một rolling deployment điển hình:
+A typical rolling deployment:
 
 ~~~text
 New Pod starts
@@ -1094,40 +1094,40 @@ Old Pod receives termination
    -> process terminated
 ~~~
 
-Các tình huống cần xét:
+Scenarios to consider:
 
-- Readiness update có propagation delay qua Kubernetes Service/Ingress/LB.
-- Proxy có thể còn giữ upstream keep-alive connections tới Pod cũ.
-- Một WebSocket hoặc long-running HTTP stream có thể sống lâu hơn shutdown grace period.
-- Container termination grace period có thể hết trước khi Spring Boot graceful shutdown hoàn tất.
-- Nếu tất cả Pod rollout cùng lúc, backend có thể tạm hết năng lực xử lý.
-- Nếu readiness phụ thuộc DB chung đang down, tất cả Pod có thể cùng bị đánh NOT_READY.
+- Readiness updates have propagation delays through Kubernetes Service/Ingress/LB.
+- Proxies may still hold upstream keep-alive connections to the old Pod.
+- A WebSocket or long-running HTTP stream may outlive the shutdown grace period.
+- The container termination grace period can expire before Spring Boot graceful shutdown finishes.
+- If all Pods roll out at once, the backend may temporarily run out of capacity.
+- If readiness depends on a shared DB that goes down, all Pods may be marked NOT_READY simultaneously.
 
-Không chỉ đặt `server.shutdown=graceful` rồi tuyên bố zero-downtime deployment. Phải kiểm thử request đang chạy, client retry, persistent session/connection behavior và điều kiện load balancer dừng gửi traffic.
+Do not just set `server.shutdown=graceful` and declare zero-downtime deployment. Test in-flight requests, client retries, persistent session/connection behavior, and conditions under which the load balancer stops sending traffic.
 
-## 39. Tomcat Connector/Executor vẫn quyết định khả năng phục vụ
+## 39. Tomcat Connector/Executor Still Dictates Serving Capacity
 
-Khi Spring Boot tạo embedded Tomcat, giới hạn tài nguyên không biến mất:
+When Spring Boot creates embedded Tomcat, resource limits do not disappear:
 
-| Tầng | Cấu hình/metric cần kiểm tra |
+| Layer | Configuration/Metrics to Check |
 |---|---|
-| Connector | Port, address, maxConnections, acceptCount |
+| Connector | Port, address, `maxConnections`, `acceptCount` |
 | Worker pool/Executor | Busy threads, max threads, queue semantics |
 | Servlet processing | Sync/async, long requests, FilterChain |
-| JVM | CPU, heap, GC pause, native buffers và FD |
+| JVM | CPU, heap, GC pauses, native buffers, and FDs |
 | JDBC pool | Active/idle/waiters, max pool size, timeout |
 | Reverse proxy | Pending requests, upstream connections, retries |
 | HTTP/2/WebSocket | Streams, long-lived connections, memory |
 
-`server.tomcat.threads.max` không tăng database throughput khi worker đang chờ JDBC connection. `server.tomcat.accept-count` liên quan TCP accept backlog, không phải số HTTP requests xếp hàng trong Java.
+`server.tomcat.threads.max` does not increase database throughput when workers are waiting on JDBC connections. `server.tomcat.accept-count` relates to the TCP accept backlog, not the number of HTTP requests queued in Java.
 
-Một request có thể chờ tại proxy trước khi Tomcat nhận nó. Vì vậy, khi p99 tăng, cần đặt edge latency, Tomcat busy threads và dependency waits trên cùng timeline.
+A request may wait at the proxy before Tomcat ever receives it. Therefore, when p99 rises, align edge latency, Tomcat busy threads, and dependency waits on the same timeline.
 
-## 40. Spring Boot executable JAR khác WAR trên external Tomcat
+## 40. Spring Boot Executable JAR Differs from WAR on External Tomcat
 
-Trong mô hình executable JAR, Spring Boot tạo embedded Tomcat từ `ServletWebServerFactory`. Với mô hình WAR chạy trên **Tomcat độc lập**, server đã tồn tại và do container quản lý.
+In the executable JAR model, Spring Boot creates embedded Tomcat from `ServletWebServerFactory`. In the WAR model running on **standalone Tomcat**, the server already exists and is managed by the container.
 
-Một cấu trúc cho WAR theo các phiên bản Boot hỗ trợ có thể dùng `SpringBootServletInitializer`:
+A WAR structure in supported Boot versions can use `SpringBootServletInitializer`:
 
 ~~~java
 package com.example.orders;
@@ -1152,15 +1152,15 @@ public class OrdersApplication extends SpringBootServletInitializer {
 }
 ~~~
 
-Đây là pattern minh họa của Spring Boot 3.x. Build phải chọn WAR packaging, xử lý Tomcat starter scope phù hợp (ví dụ provided trong cấu hình truyền thống) và tương thích Servlet API/JDK của **external Tomcat**.
+This is an illustrative pattern for Spring Boot 3.x. The build must choose WAR packaging, handle the Tomcat starter scope appropriately (such as `provided` in traditional configs), and match the Servlet API/JDK of the **external Tomcat**.
 
-Trong tình huống Servlet container đã tồn tại, Spring web application context được khởi tạo/đính kèm theo cơ chế do container điều phối. Không mặc định mỗi WAR sẽ gọi `new Tomcat()` hay mở một Connector thứ hai.
+When the Servlet container already exists, the Spring web application context is initialized/attached via container-coordinated mechanisms. Do not assume each WAR calls `new Tomcat()` or opens a second Connector.
 
-Khi chuyển từ JAR sang WAR, phải kiểm tra context path, classloader và `WEB-INF/lib`. Một dependency Tomcat implementation bị đóng vào WAR sai cách có thể xung đột với container của server.
+When migrating from JAR to WAR, check context path, classloader, and `WEB-INF/lib`. A Tomcat implementation dependency packaged improperly inside the WAR can conflict with the server's container.
 
-## 41. Spring WebFlux có thể không tạo Tomcat
+## 41. Spring WebFlux May Not Create Tomcat
 
-Nếu dự án dùng `spring-boot-starter-webflux` với Reactor Netty, cơ chế startup khác với Servlet MVC:
+If a project uses `spring-boot-starter-webflux` with Reactor Netty, the startup mechanism differs from Servlet MVC:
 
 ~~~text
 SpringApplication.run
@@ -1174,15 +1174,15 @@ SpringApplication.run
  HttpHandler / WebFlux handler chain
 ~~~
 
-Trong mô hình WebFlux reactive thuần, không có `DispatcherServlet` làm front controller của Spring MVC và cũng không nhất thiết có Servlet Context/`TomcatServletWebServerFactory`.
+In a pure reactive WebFlux model, there is no `DispatcherServlet` acting as Spring MVC's front controller, nor necessarily a Servlet Context/`TomcatServletWebServerFactory`.
 
-Một số hệ thống WebFlux có thể triển khai lên Servlet container tương thích, nhưng không nên áp sơ đồ Reactor Netty cho mọi app chỉ vì project có dependency `spring-webflux`.
+Some WebFlux systems can deploy to a compatible Servlet container, so do not apply the Reactor Netty diagram to every app solely because the project has a `spring-webflux` dependency.
 
-Nếu cả MVC và WebFlux nằm trên classpath, việc Spring Boot chọn web application type cần được xác minh. Đừng chẩn đoán Reactor Netty request thread model bằng các thuộc tính `server.tomcat.*` khi app không hề chạy Tomcat.
+If both MVC and WebFlux are on the classpath, verify which web application type Spring Boot selects. Do not diagnose Reactor Netty's request thread model using `server.tomcat.*` properties when the app is not even running Tomcat.
 
-## 42. Integration test RANDOM_PORT: kiểm tra cả Tomcat thật
+## 42. `RANDOM_PORT` Integration Tests: Testing Real Tomcat Too
 
-Một `@WebMvcTest` thường kiểm tra Spring MVC slice với mock environment; nó không thay thế bài test Connector/embedded Tomcat startup. Để tạo **server thực** trong Spring Boot 3.x integration test, dùng:
+A `@WebMvcTest` usually tests a Spring MVC slice with a mock environment; it does not replace testing Connector/embedded Tomcat startup. To spin up a **real server** in a Spring Boot 3.x integration test, use:
 
 ~~~java
 package com.example.orders;
@@ -1224,167 +1224,167 @@ class HttpStartupTest {
 }
 ~~~
 
-Cần thêm `spring-boot-starter-test` ở test scope và giữ ứng dụng minh họa `HelloController` như mục 4. Nếu test profile có context path `/orders` hoặc Spring Security, phải sửa URL/auth/assertions theo hợp đồng. Không coi một đoạn test không khớp cấu hình runtime là lỗi Tomcat.
+You must include `spring-boot-starter-test` in test scope and retain the illustrative `HelloController` application from section 4. If the test profile has context path `/orders` or Spring Security, update the URL/auth/assertions to match the contract. Do not blame Tomcat for a test snippet mismatched with runtime configuration.
 
-`RANDOM_PORT` dùng server trên cổng do OS chọn để tránh xung đột trong các bài test chạy song song. `@LocalServerPort` ở Boot 3.x inject cổng hiệu dụng; package annotation có thể khác với các bản Boot cũ/mới.
+`RANDOM_PORT` starts the server on an OS-assigned port to prevent collisions in parallel tests. `@LocalServerPort` in Boot 3.x injects the effective port; the annotation package may differ across older/newer Boot versions.
 
-## 43. MOCK, DEFINED_PORT và NONE trong SpringBootTest
+## 43. `MOCK`, `DEFINED_PORT`, and `NONE` in `SpringBootTest`
 
-`@SpringBootTest` hỗ trợ nhiều kiểu môi trường test, trong đó:
+`@SpringBootTest` supports multiple test environment modes, including:
 
-| WebEnvironment | Ý nghĩa |
+| `WebEnvironment` | Meaning |
 |---|---|
-| `MOCK` | Web ApplicationContext theo kiểu mock nếu stack hỗ trợ, không nhất thiết chạy embedded HTTP listener |
-| `RANDOM_PORT` | Khởi động server thật trên cổng ngẫu nhiên |
-| `DEFINED_PORT` | Khởi động server thật theo `server.port` đã cấu hình |
-| `NONE` | ApplicationContext không có web server |
+| `MOCK` | Mocked web `ApplicationContext` if the stack supports it; does not necessarily run an embedded HTTP listener |
+| `RANDOM_PORT` | Starts a real server on a random port |
+| `DEFINED_PORT` | Starts a real server on the configured `server.port` |
+| `NONE` | `ApplicationContext` without a web server |
 
-Với `MOCK`, có thể test MVC bằng MockMvc mà không mở TCP socket. Điều đó tốt cho unit/slice testing, nhưng không chứng minh Tomcat Connector bind, TLS, servlet container startup hay request scheduling hoạt động.
+With `MOCK`, you can test MVC via MockMvc without opening a TCP socket. That is great for unit/slice testing, yet it does not prove Tomcat Connector binding, TLS, servlet container startup, or request scheduling work.
 
-Với `DEFINED_PORT`, các test song song có thể xung đột cổng hoặc vô tình gọi sang một instance khác. Với `RANDOM_PORT`, phải lấy cổng runtime thay vì hardcode 8080.
+With `DEFINED_PORT`, parallel tests can collide on ports or accidentally hit another instance. With `RANDOM_PORT`, retrieve the runtime port instead of hardcoding 8080.
 
-Một bộ test chất lượng nên có cả test nghiệp vụ nhanh và ít nhất một bài test end-to-end đi qua HTTP server thật cho các ranh giới quan trọng: filter registration, context path, security, encoding và xử lý error response.
+A solid test suite should include both fast business tests and at least one end-to-end test over a real HTTP server for critical boundaries: filter registration, context path, security, encoding, and error response handling.
 
-## 44. Quan sát startup và request ở production
+## 44. Observing Startup and Requests in Production
 
-Một dashboard vận hành nên ghi:
+An operations dashboard should record:
 
-- Application start duration và lần restart.
-- Spring profile/deployment revision (không chứa secret).
-- WebServerInitializedEvent hoặc port/bind hiệu dụng khi phù hợp.
-- Readiness/liveness/health state theo timeline.
+- Application start duration and restart counts.
+- Spring profile/deployment revision (containing no secrets).
+- `WebServerInitializedEvent` or effective port/bind when appropriate.
+- Readiness/liveness/health state timeline.
 - Tomcat request count, error rate, HTTP p95/p99.
-- Connector connections, thread utilization, queue khi có metric.
-- JVM heap/native memory, CPU, GC pauses và container limits.
-- JDBC/remote dependency latency, migration/warm-up thời gian.
-- Proxy pending/upstream errors, TLS termination và route.
-- Số requests đang chạy trong giai đoạn shutdown/draining.
+- Connector connections, thread utilization, and queues when metered.
+- JVM heap/native memory, CPU, GC pauses, and container limits.
+- JDBC/remote dependency latency, migration/warm-up duration.
+- Proxy pending/upstream errors, TLS termination, and routes.
+- In-flight request count during shutdown/draining.
 
-Không suy rằng chỉ có một Tomcat Connector khi `management.server.port` khác application port. JMX/Actuator metric names có thể thay đổi theo Boot/Tomcat/exporter version; cần xác minh trên runtime thực và phân biệt counter/gauge.
+Do not assume there is only one Tomcat Connector when `management.server.port` differs from the application port. JMX/Actuator metric names can change by Boot/Tomcat/exporter version; verify on actual runtime and distinguish counters from gauges.
 
-Không mở Actuator toàn bộ bằng `management.endpoints.web.exposure.include=*` trên Internet. Health/metrics có thể chứa thông tin nội bộ và một số endpoints mang khả năng quản trị. Dùng security, network policy và permission phù hợp.
+Do not expose all Actuator endpoints with `management.endpoints.web.exposure.include=*` on the Internet. Health/metrics can reveal internal details and certain endpoints carry administrative capabilities. Apply appropriate security, network policies, and permissions.
 
-## 45. Bảng chẩn đoán sự cố startup
+## 45. Startup Troubleshooting Matrix
 
-| Triệu chứng | Khả năng chính | Kiểm tra |
+| Symptom | Primary Hypothesis | Check |
 |---|---|---|
-| Controller bean tồn tại nhưng không có port | `WebApplicationType.NONE`/REACTIVE hoặc không có factory | web type, classpath, conditions |
-| Không tìm được `ServletWebServerFactory` | Thiếu dependency hoặc custom factory config sai | dependency tree, auto-config report |
-| Port 8080 đang bị dùng | Process khác listen | OS socket/PID, `server.port` effective |
-| Tomcat initialized nhưng request chưa chạy | Đang refresh/runners hoặc readiness chưa đạt | startup events, probe, logs |
-| App started nhưng `/hello` 404 | Context path, MVC mapping hoặc proxy rewrite sai | `server.servlet.context-path`, route |
-| HTTP 401/403 | Security Filter xử lý | filter chain, auth/authorization |
-| Actuator health OK, main API timeout | Management port/connector riêng hoặc dependency path khác | test main port, proxy, threads |
-| `@WebServlet` không nhận request | Thiếu component scanning/registration | `@ServletComponentScan`, registration bean |
-| Filter chạy hai lần | Double registration | Filter bean/registration/annotations |
-| Startup rất chậm | Bean initialization, DB migration, runner | startup steps, DB logs, profiles |
-| Tomcat bind thất bại sau upgrade | Connector/config/JDK incompatibility | root cause, supported versions |
-| Không graceful drain | Immediate shutdown, timeouts hoặc LB chưa drain | `server.shutdown`, phase timeout, ingress |
-| Khởi chạy có hai servers | Custom `new Tomcat()` và Boot auto factory cùng tồn tại | main, beans, listening ports |
-| Đã sửa YAML nhưng Pod vẫn dùng port cũ | Config precedence/revision chưa rollout | env/CLI, actual process, Pod revision |
+| Controller bean exists yet no port opens | `WebApplicationType.NONE`/REACTIVE or missing factory | web type, classpath, conditions |
+| `ServletWebServerFactory` not found | Missing dependency or misconfigured custom factory | dependency tree, auto-config report |
+| Port 8080 already in use | Another process listening | OS sockets/PID, effective `server.port` |
+| Tomcat initialized yet requests fail | Refresh/runners running or readiness not yet reached | startup events, probes, logs |
+| App started yet `/hello` returns 404 | Wrong context path, MVC mapping, or proxy rewrite | `server.servlet.context-path`, routes |
+| HTTP 401/403 | Handled by Security Filter | filter chain, auth/authorization |
+| Actuator health OK, main API times out | Separate management port/connector or different dependency path | test main port, proxy, threads |
+| `@WebServlet` receives no requests | Missing component scanning/registration | `@ServletComponentScan`, registration bean |
+| Filter executes twice | Double registration | Filter bean/registration/annotations |
+| Very slow startup | Bean initialization, DB migrations, runners | startup steps, DB logs, profiles |
+| Tomcat bind fails after upgrade | Connector/config/JDK incompatibility | root cause, supported versions |
+| No graceful drain | Immediate shutdown, timeouts, or LB not drained | `server.shutdown`, phase timeout, ingress |
+| Two servers start up | Custom `new Tomcat()` and Boot auto factory both exist | main, beans, listening ports |
+| Edited YAML yet Pod still uses old port | Config precedence/unrolled revision | env/CLI, actual process, Pod revision |
 
-Trình tự chẩn đoán: **classpath và WebApplicationType → SpringApplication/Environment → ApplicationContext → WebServerFactory → Tomcat Connector/Context → Servlet registrations → MVC routes → readiness/proxy → dependencies**.
+Diagnostic order: **classpath and `WebApplicationType` → `SpringApplication`/`Environment` → `ApplicationContext` → `WebServerFactory` → Tomcat Connector/Context → Servlet registrations → MVC routes → readiness/proxy → dependencies**.
 
-Không vội sửa `@GetMapping` khi server chưa listen, và không tăng maxThreads khi nguyên nhân là database migration chưa hoàn tất.
+Do not rush to edit `@GetMapping` before the server is listening, and do not raise `maxThreads` when the root cause is unfinished database migrations.
 
-## 46. Bài thực hành: quan sát các mốc khởi động
+## 46. Hands-On Exercise: Observing Startup Milestones
 
-**Mục tiêu:** tự tạo một Spring Boot MVC application nhỏ, phân biệt thời điểm server khởi tạo với thời điểm application ready.
+**Goal:** build a small Spring Boot MVC application and distinguish when the server initializes versus when the application becomes ready.
 
-### Chuẩn bị
+### Preparation
 
-1. Tạo project Spring Boot 3.x/JDK 17 có `spring-boot-starter-web`.
-2. Sử dụng `OrdersApplication`/`HelloController` của mục 4.
-3. Thêm Actuator để có health/readiness theo cấu hình phù hợp.
-4. Bật log startup có mức đủ dùng nhưng không lộ secret.
-5. Chạy trong môi trường local/staging được phép, không cần truy cập database production.
+1. Create a Spring Boot 3.x/JDK 17 project with `spring-boot-starter-web`.
+2. Use `OrdersApplication`/`HelloController` from section 4.
+3. Add Actuator for health/readiness per appropriate configuration.
+4. Enable sufficient startup logging without leaking secrets.
+5. Run in an authorized local/staging environment without touching production databases.
 
-### Kịch bản A — Startup bình thường
+### Scenario A — Normal Startup
 
 ~~~bash
 ./mvnw spring-boot:run
 curl -i http://127.0.0.1:8080/hello
 ~~~
 
-Ghi thời điểm log Tomcat initialized, Tomcat started, Started OrdersApplication, ApplicationReadyEvent (nếu instrumented) và response của HTTP request.
+Record timestamps for Tomcat initialized, Tomcat started, Started OrdersApplication, `ApplicationReadyEvent` (if instrumented), and the HTTP response.
 
-### Kịch bản B — Đổi port/context path
+### Scenario B — Changing Port/Context Path
 
 ~~~properties
 server.port=9090
 server.servlet.context-path=/orders
 ~~~
 
-Kiểm tra `/orders/hello` trên 9090 trả 200; `/hello` trên 9090 không còn là đường đúng theo ví dụ. Không nhầm lỗi mapping với app chưa khởi động.
+Verify `/orders/hello` on 9090 returns 200; `/hello` on 9090 is no longer the right path in this example. Do not confuse mapping errors with the app failing to start.
 
-### Kịch bản C — Startup runner hữu hạn
+### Scenario C — Bounded Startup Runner
 
-Tạo runner có delay ngắn **chỉ trong lab** và đo chênh lệch giữa Tomcat initialization, `ApplicationStartedEvent` và `ApplicationReadyEvent`. Không thêm artificial delay vào production.
+Create a runner with a short delay **only in the lab** and measure the delta between Tomcat initialization, `ApplicationStartedEvent`, and `ApplicationReadyEvent`. Do not add artificial delays in production.
 
-### Kịch bản D — Port bị chiếm
+### Scenario D — Port Already Occupied
 
-Khởi động một process test chiếm cổng 9090 (trong môi trường được phép), sau đó khởi động lại ứng dụng. Xem root cause và exit status; không cho app báo READY giả.
+Start a test process occupying port 9090 (in an authorized environment), then restart the application. Inspect the root cause and exit status; never let the app falsely report READY.
 
-### Kịch bản E — RANDOM_PORT test
+### Scenario E — `RANDOM_PORT` Test
 
-Chạy `HttpStartupTest` của mục 42, kiểm tra test thực sự dùng cổng runtime và HTTP request tới server thật. So sánh với `@WebMvcTest` để hiểu hai loại kiểm thử.
+Run `HttpStartupTest` from section 42, verifying the test actually uses a runtime port and sends an HTTP request to a real server. Compare with `@WebMvcTest` to understand both test types.
 
-Kết quả mong đợi là một **timeline kiểm chứng** thay vì chỉ ảnh chụp màn hình endpoint 200.
+The expected deliverable is a **verified timeline** rather than just a screenshot of a 200 endpoint.
 
-## 47. Checklist rollout Spring Boot trên Tomcat embedded
+## 47. Rollout Checklist for Spring Boot on Embedded Tomcat
 
-**Xây dựng và cấu hình**
+**Build and Configuration**
 
-- Chọn Spring Boot/JDK/Tomcat versions tương thích, còn được hỗ trợ và đã vá.
-- Không trộn `javax.servlet.*` và `jakarta.servlet.*` sai thế hệ.
-- Xác nhận `spring-boot-starter-web` và web type đúng với kiến trúc.
-- Chỉ có một nguồn ServletWebServerFactory có thẩm quyền.
-- Dùng `server.*` properties cho cấu hình chuẩn, customizer cho nhu cầu đặc biệt.
-- Đối chiếu actual port/context path/bind address sau rollout.
-- Không nhúng credential, keystore secrets hoặc token trong artifact.
+- Select compatible, supported, and patched Spring Boot/JDK/Tomcat versions.
+- Do not mix `javax.servlet.*` and `jakarta.servlet.*` across mismatched generations.
+- Verify `spring-boot-starter-web` and web type match the architecture.
+- Maintain a single authoritative `ServletWebServerFactory` source.
+- Use `server.*` properties for standard config, customizers for special needs.
+- Verify actual port/context path/bind address after rollout.
+- Never embed credentials, keystore secrets, or tokens in artifacts.
 
-**Lifecycle và availability**
+**Lifecycle and Availability**
 
-- Phân biệt context refreshed, Tomcat initialized, started và ready.
-- Runners có timeout/giới hạn, không thực hiện batch job kéo dài vô hạn.
-- Readiness bảo đảm traffic chỉ đến khi app sẵn sàng.
-- Liveness không tạo restart storm khi DB chung down.
-- Graceful shutdown và termination grace period đủ cho in-flight work.
-- Có client retry/idempotency policy cho yêu cầu có side effects.
+- Distinguish context refreshed, Tomcat initialized, started, and ready.
+- Keep runners bounded/timed out; avoid unbounded batch jobs.
+- Readiness ensures traffic arrives only when the app is ready.
+- Liveness does not trigger restart storms when a shared DB goes down.
+- Graceful shutdown and termination grace periods accommodate in-flight work.
+- Client retry/idempotency policies exist for operations with side effects.
 
-**Observability và bảo mật**
+**Observability and Security**
 
-- Có startup/GC/JVM/Tomcat metrics và proxy end-to-end latency.
-- Theo dõi port chính và management port riêng khi có.
-- Không public JMX hoặc toàn bộ Actuator endpoints.
-- Có security filters, TLS/forwarded header trust, body/header limits.
-- Kiểm tra session/JNDI/data source và dependency capacity khi scale.
-- Có canary/rollback và test HTTP thật trên artifact/container runtime.
+- Collect startup/GC/JVM/Tomcat metrics and proxy end-to-end latency.
+- Monitor both the main port and any separate management port.
+- Never expose JMX or all Actuator endpoints publicly.
+- Configure security filters, TLS/forwarded header trust, and body/header limits.
+- Verify sessions/JNDI/data sources and dependency capacity when scaling.
+- Maintain canary/rollback and real HTTP tests on the packaged artifact/container runtime.
 
-## 48. Những hiểu lầm cần tránh
+## 48. Misconceptions to Avoid
 
-**“Spring Boot luôn sử dụng Tomcat.”** Sai. Web type và dependencies quyết định server, hoặc không có server.
+**"Spring Boot always uses Tomcat."** False. Web type and dependencies determine the server, or there is no server.
 
-**“Có @RestController thì tự mở port HTTP.”** Sai. Controller cần Servlet/DispatcherServlet và web server hoạt động.
+**"Having `@RestController` automatically opens an HTTP port."** False. Controllers require Servlet/`DispatcherServlet` and a running web server.
 
-**“Tomcat initialized nghĩa là application ready.”** Sai. Refresh và startup runners/readiness còn có mốc riêng.
+**"Tomcat initialized means application ready."** False. Refresh, startup runners, and readiness have separate milestones.
 
-**“Một bean Servlet tự động đi qua DispatcherServlet.”** Không nhất thiết. ServletRegistrationBean có mapping riêng.
+**"A Servlet bean automatically goes through `DispatcherServlet`."** Not necessarily. `ServletRegistrationBean` has its own mapping.
 
-**“Cứ dùng @ServletComponentScan là mọi @Component được quét giống nhau.”** Sai. Servlet component scanning và Spring component scanning có vai trò khác nhau.
+**"Using `@ServletComponentScan` scans every `@Component` the same way."** False. Servlet component scanning and Spring component scanning serve different roles.
 
-**“server.port=0 là cổng 0 mà client sẽ gọi.”** Sai. OS chọn cổng thực tại runtime.
+**"`server.port=0` means clients connect to port 0."** False. The OS selects the actual runtime port.
 
-**“Actuator management health trả 200 chứng minh public API trên cổng chính ổn.”** Không luôn đúng khi management web server riêng hoặc đường mạng khác.
+**"Actuator management health returning 200 proves the public API on the main port is fine."** Not always true when using a separate management web server or different network path.
 
-**“Đổi server.tomcat.threads.max chữa mọi timeout.”** Không. CPU, DB pool, proxy và queues có thể mới là bottleneck.
+**"Changing `server.tomcat.threads.max` fixes every timeout."** False. CPU, DB pools, proxies, and queues may be the actual bottleneck.
 
-**“Có graceful shutdown là không mất request trong mọi tình huống.”** Không. Deadline, client timeout, process kill và nghiệp vụ cần được thiết kế riêng.
+**"Graceful shutdown guarantees zero lost requests in every scenario."** False. Deadlines, client timeouts, process kills, and business semantics require separate design.
 
-**“Boot JAR và WAR external Tomcat có cùng cơ chế tạo server.”** Sai. Embedded server factory khác container-managed WAR initialization.
+**"Boot JARs and external Tomcat WARs build the server the same way."** False. Embedded server factories differ from container-managed WAR initialization.
 
-## 49. Kết luận
+## 49. Conclusion
 
-**Spring Boot tạo và khởi động web server bằng cách kết nối vòng đời ApplicationContext với một WebServerFactory phù hợp.** Trong ứng dụng Spring MVC dùng Tomcat embedded, luồng thường đi từ `SpringApplication.run` tới `ServletWebServerApplicationContext`, auto-configure `TomcatServletWebServerFactory`, dựng các cấu trúc Tomcat/ServletContext và đăng ký `DispatcherServlet` cùng các Filters để tiếp nhận request.
+**Spring Boot creates and starts the web server by connecting the `ApplicationContext` lifecycle to an appropriate `WebServerFactory`.** In a Spring MVC application using embedded Tomcat, the flow normally goes from `SpringApplication.run` to `ServletWebServerApplicationContext`, auto-configures `TomcatServletWebServerFactory`, constructs Tomcat/ServletContext structures, and registers `DispatcherServlet` alongside Filters to accept requests.
 
-Nhưng khởi tạo Tomcat không phải toàn bộ startup. Spring beans, Servlet lifecycle, startup runners, readiness và graceful shutdown vẫn có mốc riêng. Khi vận hành production, cần **xác minh server type, effective port/config, HTTP endpoint và health state**, đồng thời đo startup duration, worker/connection limits và dependencies. Hiểu đúng các mốc này giúp triển khai Spring Boot trên Tomcat an toàn, chẩn đoán chính xác các lỗi khởi động và giảm gián đoạn khi rolling release.
+Yet initializing Tomcat is not the whole startup. Spring beans, Servlet lifecycle, startup runners, readiness, and graceful shutdown still have distinct milestones. In production operations, **verify server type, effective port/config, HTTP endpoints, and health state**, while measuring startup duration, worker/connection limits, and dependencies. Understanding these milestones lets you deploy Spring Boot on Tomcat safely, diagnose startup failures accurately, and reduce disruption during rolling releases.

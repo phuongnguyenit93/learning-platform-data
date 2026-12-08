@@ -1,109 +1,109 @@
-# Resource Group, tag và quy ước phân loại tài nguyên trên Alibaba Cloud
+# Resource Groups, Tags, and Resource Classification Conventions on Alibaba Cloud
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân biệt **Resource Directory**, **Resource Group** và **tag** trong quản trị tài nguyên Alibaba Cloud.
-2. Thiết kế nhóm tài nguyên, tên và bộ tag cho ứng dụng nhiều môi trường, có cả tài nguyên dùng chung.
-3. Mô tả quy trình tạo nhóm, gắn tag, tra cứu, chuyển nhóm và kiểm tra quyền RAM.
-4. Sử dụng phân loại tài nguyên để giám sát, phân bổ chi phí, kiểm tra tuân thủ và quản lý vòng đời.
-5. Phát hiện và xử lý trường hợp thiếu tag, nhóm không phù hợp, owner không rõ hoặc dữ liệu chi phí không được phân bổ.
+1. Distinguish **Resource Directory**, **Resource Group**, and **tag** in Alibaba Cloud resource governance.
+2. Design resource groups, naming conventions, and tag sets for multi-environment applications, including shared resources.
+3. Describe workflows for creating groups, tagging, searching, transferring groups, and checking RAM permissions.
+4. Use resource classification for monitoring, cost allocation, compliance checks, and lifecycle management.
+5. Detect and remediate missing tags, improper grouping, unclear ownership, or unallocated cost data.
 
-## 1. Vì sao cần quản trị và phân loại tài nguyên?
+## 1. Why Are Resource Governance and Classification Needed?
 
-Một ứng dụng Alibaba Cloud có thể dùng VPC, ECS, OSS, ApsaraDB RDS, ACK, Function Compute và các dịch vụ giám sát. Khi hệ thống có nhiều dự án hoặc môi trường, danh sách tài nguyên nhanh chóng vượt khỏi khả năng theo dõi thủ công. Người vận hành phải trả lời:
+An Alibaba Cloud application may use VPC, ECS, OSS, ApsaraDB RDS, ACK, Function Compute, and monitoring services. When a system spans multiple projects or environments, the resource list quickly outgrows manual tracking. Operators must be able to answer:
 
-- ECS này thuộc dự án nào, đang ở development hay production?
-- Ai nhận cảnh báo và xử lý sự cố của bucket, database hoặc hàm?
-- Đội phát triển có được phép sửa tài nguyên production không?
-- Chi phí của ứng dụng shop, analytics và hạ tầng dùng chung được tính thế nào?
-- Tài nguyên nào là thử nghiệm và cần được xem xét thu hồi?
-- Khi phát hiện dữ liệu nhạy cảm, đội nào chịu trách nhiệm bảo vệ và khôi phục?
+- Which project does this ECS belong to, and is it in development or production?
+- Who receives alerts and handles incidents for a bucket, database, or function?
+- Is the development team allowed to modify production resources?
+- How are the costs of the shop application, analytics, and shared infrastructure calculated?
+- Which resources are temporary experiments and need to be reviewed for decommissioning?
+- When sensitive data is detected, which team is responsible for protecting and recovering it?
 
-**Resource governance** là tập hợp cách tổ chức, phân quyền, ghi nhận chủ sở hữu và kiểm tra tài nguyên xuyên suốt vòng đời. Alibaba Cloud cung cấp các công cụ giúp biến yêu cầu này thành quy trình có thể vận hành, nhưng doanh nghiệp vẫn cần định nghĩa **quy ước phân loại** của riêng mình.
+**Resource governance** is the set of practices for organizing, authorizing, recording ownership, and auditing resources across their lifecycle. Alibaba Cloud provides tools that turn these requirements into operational workflows, but each enterprise still needs to define its own **classification conventions**.
 
-### 1.1. Ba cơ chế bổ sung cho nhau
+### 1.1. Three Complementary Mechanisms
 
-| Cơ chế | Quản lý đối tượng nào? | Phạm vi và ý nghĩa | Trường hợp sử dụng |
+| Mechanism | What does it manage? | Scope and meaning | Use cases |
 | --- | --- | --- | --- |
-| **Resource Directory** | Các tài khoản Alibaba Cloud | Tổ chức nhiều tài khoản theo cấu trúc doanh nghiệp | Tách tài khoản sản xuất, thử nghiệm hoặc đơn vị kinh doanh |
-| **Resource Group** | Các tài nguyên trong **một tài khoản** | Mỗi tài nguyên **có hỗ trợ Resource Group** thuộc đúng **một nhóm** tại một thời điểm | Quản lý ownership, cấp quyền RAM theo nhóm, theo dõi chi phí theo nhóm |
-| **Tag** | Metadata dạng **key:value** gắn trên tài nguyên | Một tài nguyên có thể có nhiều tag theo nhiều chiều | Lọc theo project, environment, owner, costcenter, thời hạn sử dụng |
+| **Resource Directory** | Alibaba Cloud accounts | Organizes multiple accounts into an enterprise hierarchy | Separating production, test, or business unit accounts |
+| **Resource Group** | Resources within **a single account** | Each resource **that supports Resource Groups** belongs to exactly **one group** at a time | Managing ownership, granting group-level RAM permissions, tracking costs by group |
+| **Tag** | **key:value** metadata attached to resources | A resource can hold multiple tags across multiple dimensions | Filtering by project, environment, owner, costcenter, expiration |
 
-Ví dụ: doanh nghiệp có tài khoản production và sandbox. Trong mỗi tài khoản tạo Resource Group cho dự án. Từng ECS, OSS bucket và RDS gắn tag về project, môi trường, đội vận hành, trung tâm chi phí.
+For example, an enterprise has production and sandbox accounts. Within each account, it creates Resource Groups for projects. Individual ECS instances, OSS buckets, and RDS instances carry tags for project, environment, operations team, and cost center.
 
 ~~~mermaid
 flowchart TD
-    RD["Resource Directory: tổ chức nhiều tài khoản"]
-    RD --> A["Tài khoản production"]
-    RD --> B["Tài khoản sandbox"]
+    RD["Resource Directory: organizes multiple accounts"]
+    RD --> A["Production account"]
+    RD --> B["Sandbox account"]
     A --> G1["Resource Group: rg-shop-prod"]
     A --> G2["Resource Group: rg-platform-shared"]
     B --> G3["Resource Group: rg-shop-dev"]
-    G1 --> ECS["ECS: ứng dụng API"]
-    G1 --> RDS["RDS: đơn hàng"]
-    G2 --> VPC["VPC: mạng dùng chung"]
-    G3 --> TEST["ECS: môi trường thử nghiệm"]
+    G1 --> ECS["ECS: API application"]
+    G1 --> RDS["RDS: orders"]
+    G2 --> VPC["VPC: shared network"]
+    G3 --> TEST["ECS: test environment"]
     ECS -. "project=shop, environment=prod" .-> META["Tag metadata"]
     RDS -. "owner=team-commerce" .-> META
     VPC -. "owner=team-platform" .-> META
 ~~~
 
-Đây là **sơ đồ phân loại**, không phải sơ đồ định tuyến mạng. Resource Group không tự thiết lập bảo mật VPC hoặc kết nối ECS với RDS; các lớp đó vẫn cần cấu hình tương ứng.
+This is a **classification diagram**, not a network routing diagram. Resource Groups do not automatically establish VPC security or connect ECS to RDS; those layers still require dedicated configuration.
 
-## 2. Resource Group: nhóm quản trị chính của tài nguyên
+## 2. Resource Group: Primary Governance Grouping for Resources
 
-Resource Group tập hợp các loại tài nguyên được hỗ trợ trong cùng tài khoản, kể cả ở nhiều Region. Nhóm có thể giúp tìm tài nguyên, phân quyền RAM và phân tích chi phí. Theo tài liệu Alibaba Cloud, các tài nguyên hỗ trợ grouping có các tính chất cần lưu ý:
+A Resource Group brings together supported resource types within the same account, even across multiple Regions. Groups can assist with locating resources, assigning RAM permissions, and analyzing costs. According to Alibaba Cloud documentation, resources that support grouping have key properties to note:
 
-1. **Một tài nguyên thuộc một nhóm.** Không thể để cùng một ECS vừa thuộc nhóm shop vừa thuộc nhóm analytics. Các chiều phân loại bổ sung phải được biểu diễn bằng tag.
-2. **Chỉ chứa tài nguyên trong một tài khoản.** Resource Group của tài khoản A không chứa tài nguyên của tài khoản B. Resource Directory hỗ trợ quản trị ở cấp nhiều tài khoản.
-3. **Có default resource group.** Tài nguyên hỗ trợ nhóm nhưng không được chỉ định nhóm có thể rơi vào nhóm mặc định. Nhóm này không nên là nơi tồn đọng tài nguyên chưa được phân loại.
-4. **Không phải mọi dịch vụ hoặc loại tài nguyên đều hỗ trợ giống nhau.** Cần kiểm tra danh mục sản phẩm hỗ trợ và khả năng tạo, chuyển hoặc tìm theo nhóm.
-5. **Nhóm không tạo ranh giới mạng.** VPC, security group, OSS policy và cơ chế xác thực vẫn phải cấu hình riêng.
+1. **One resource belongs to one group.** You cannot place the same ECS instance in both the shop group and the analytics group simultaneously. Additional classification dimensions must be expressed via tags.
+2. **Contains resources within one account only.** A Resource Group in account A cannot contain resources from account B. Resource Directory supports governance across multiple accounts.
+3. **There is a default resource group.** Resources that support grouping but are not assigned to a group may fall into the default group. This group should not become a dumping ground for unclassified resources.
+4. **Not all services or resource types support grouping identically.** Check the supported product list and capabilities for creating, transferring, or searching by group.
+5. **Groups do not create network boundaries.** VPCs, security groups, OSS policies, and authentication mechanisms still require separate configuration.
 
-### 2.1. Chọn tiêu chí nhóm
+### 2.1. Choosing the Grouping Criterion
 
-Khi lựa chọn chiều nhóm, hãy trả lời: **“Ai có trách nhiệm chính và ai cần được cấp quyền vận hành?”** Có thể nhóm theo dự án, môi trường, phòng ban hoặc đơn vị sở hữu; điều quan trọng là tránh các định nghĩa chồng lấn.
+When choosing a grouping dimension, answer: **"Who holds primary responsibility and who needs operational permissions?"** You can group by project, environment, department, or owning unit; what matters is avoiding overlapping definitions.
 
-Ví dụ tổ chức có hai dự án shop và analytics:
+Example for an organization with two projects, shop and analytics:
 
-| Resource Group | Phạm vi sở hữu | Người quản trị chính | Quy tắc |
+| Resource Group | Ownership scope | Primary administrator | Rules |
 | --- | --- | --- | --- |
-| **rg-shop-dev** | Workload shop môi trường phát triển | team-commerce | Chỉ cấp quyền phát triển trong dev |
-| **rg-shop-prod** | Workload shop production | team-commerce-ops | Quyền thay đổi production được kiểm soát |
-| **rg-analytics-prod** | Workload phân tích production | team-data | Phân quyền độc lập với shop |
-| **rg-platform-shared** | Mạng, giám sát, bảo mật hoặc thành phần dùng chung | team-platform | Không giao toàn quyền cho một đội ứng dụng |
-| **rg-sandbox** | Tài nguyên thử nghiệm có thời hạn | team-platform hoặc đội lab | Phải có owner và ngày rà soát |
+| **rg-shop-dev** | Shop workloads in development | team-commerce | Grant development permissions only in dev |
+| **rg-shop-prod** | Shop production workloads | team-commerce-ops | Production modification permissions are controlled |
+| **rg-analytics-prod** | Analytics production workloads | team-data | Authorization independent of shop |
+| **rg-platform-shared** | Networking, monitoring, security, or shared components | team-platform | Do not grant full permissions to a single app team |
+| **rg-sandbox** | Time-bound experimental resources | team-platform or lab team | Must have an owner and review date |
 
-Không nên vừa tạo nhóm **rg-shop**, **rg-shop-prod** và **rg-prod** để phân loại cùng một tập tài nguyên theo các chiều cạnh tranh. Nên chọn một logic nhất quán, ví dụ **project + environment**, sau đó diễn đạt các chiều khác bằng tag.
+Avoid creating **rg-shop**, **rg-shop-prod**, and **rg-prod** simultaneously to classify the same set of resources along competing dimensions. Choose one consistent logic, such as **project + environment**, and express other dimensions with tags.
 
-### 2.2. Tài nguyên dùng chung
+### 2.2. Shared Resources
 
-Một VPC, NAT Gateway hoặc hệ thống logging có thể phục vụ cả shop và analytics. Vì tài nguyên chỉ thuộc một Resource Group:
+A VPC, NAT Gateway, or logging system may serve both shop and analytics. Because a resource belongs to only one Resource Group:
 
-- Chọn nhóm shared với đội platform là chủ sở hữu vận hành.
-- Dùng tag owner và costcenter để xác định đầu mối chịu trách nhiệm.
-- Ghi lại các ứng dụng sử dụng tài nguyên trong bảng phụ thuộc hoặc hệ thống quản trị.
-- Nếu cần chia chi phí, xây dựng quy tắc tài chính riêng; không gán tài nguyên vào nhóm của dự án có mức sử dụng cao nhất chỉ để đơn giản hóa báo cáo.
+- Place it in a shared group with the platform team as the operational owner.
+- Use owner and costcenter tags to identify accountability contacts.
+- Document consuming applications in a dependency table or governance system.
+- If costs must be split, establish separate financial rules; do not assign the resource to the group of whichever project uses it most just to simplify reporting.
 
-**Ownership về vận hành** và **đích phân bổ chi phí** có thể khác nhau. Một đội platform sở hữu hạ tầng mạng không có nghĩa mọi chi phí mạng đều phải hạch toán cho đội đó.
+**Operational ownership** and **cost allocation target** can differ. The fact that a platform team owns the network infrastructure does not mean all network costs must be billed to that team's budget.
 
-### 2.3. Tác động của việc chuyển nhóm
+### 2.3. Impact of Transferring Groups
 
-Alibaba Cloud hỗ trợ chuyển tài nguyên giữa các Resource Group trong cùng tài khoản đối với loại tài nguyên và Region phù hợp. Tài liệu chính thức nêu rằng chuyển nhóm không tự khởi động lại tài nguyên hoặc thay đổi cấu hình mạng, nhưng **quyền RAM được cấp theo Resource Group có thể thay đổi**.
+Alibaba Cloud supports transferring resources between Resource Groups within the same account for supported resource types and Regions. Official documentation notes that transferring groups does not automatically restart resources or change network configurations, but **RAM permissions granted by Resource Group may change**.
 
-Ví dụ:
+For example:
 
-1. RAM user của đội dev được cấp quyền vận hành ECS trong **rg-shop-dev**.
-2. Người quản trị chuyển ECS sang **rg-shop-prod**.
-3. Quyền theo nhóm dev có thể không còn áp dụng với ECS này; quyền theo nhóm prod có thể bắt đầu áp dụng.
+1. A dev team's RAM user is granted permission to operate ECS instances in **rg-shop-dev**.
+2. An administrator transfers an ECS instance to **rg-shop-prod**.
+3. Permissions scoped to the dev group may no longer apply to this ECS; permissions scoped to the prod group may begin to apply.
 
-Trước chuyển nhóm phải kiểm tra loại tài nguyên được hỗ trợ, tài nguyên liên quan (disk, network interface, IP, snapshot), chính sách RAM, vai trò tự động hóa và báo cáo chi phí. **Chuyển Resource Group không đồng nghĩa chuyển tài khoản, Region, VPC hoặc quyền sở hữu tài khoản.**
+Before transferring groups, verify supported resource types, associated resources (disks, network interfaces, IPs, snapshots), RAM policies, automation roles, and cost reports. **Transferring a Resource Group does not transfer the account, Region, VPC, or account ownership.**
 
-## 3. Tag: phân loại theo nhiều chiều
+## 3. Tags: Multi-Dimensional Classification
 
-Tag là cặp **key:value** gắn trên một tài nguyên. Một ví dụ:
+A tag is a **key:value** pair attached to a resource. Example:
 
 ~~~text
 project=shop
@@ -115,72 +115,72 @@ managed-by=terraform
 data-classification=confidential
 ~~~
 
-- **project** là key, **shop** là value.
-- Một tài nguyên có nhiều key, nhưng mỗi key nên có một ý nghĩa rõ ràng.
-- Nên thống nhất chữ thường, cách viết và các giá trị hợp lệ, tránh vừa dùng **prod**, **Prod**, **production**.
-- Tag giúp tìm kiếm, phân nhóm và là đầu vào cho một số chính sách/automation; **tag không tự chặn kết nối mạng hoặc tạo ranh giới bảo mật**.
-- Không ghi token, AccessKey, mật khẩu, thông tin cá nhân hoặc bí mật nghiệp vụ vào tag.
+- **project** is the key; **shop** is the value.
+- A resource can have multiple keys, each with one clear meaning.
+- Standardize lowercase spelling and allowed values; avoid mixing **prod**, **Prod**, and **production**.
+- Tags support search, grouping, and input for certain policies/automation; **tags do not block network connections or establish security boundaries**.
+- Never store tokens, AccessKeys, passwords, personal data, or business secrets in tags.
 
-Alibaba Cloud có **predefined tags** để giúp thống nhất từ điển giá trị. Việc định nghĩa trước không có nghĩa tag tự gắn vào mọi tài nguyên. Hỗ trợ gắn tag, số lượng tag và giới hạn key/value tùy loại sản phẩm; cần tham khảo danh sách dịch vụ hỗ trợ tag khi triển khai.
+Alibaba Cloud provides **predefined tags** to standardize value dictionaries. Predefining tags does not automatically attach them to every resource. Tagging support, tag limits, and key/value constraints vary by product; consult the list of tag-supported services during implementation.
 
-### 3.1. Bộ tag mẫu cho một tổ chức
+### 3.1. Sample Organizational Tag Set
 
-Bảng dưới là **quy ước đề xuất**, không phải các key bắt buộc của Alibaba Cloud.
+The table below is a **recommended convention**, not mandatory Alibaba Cloud keys.
 
-| Key | Giá trị mẫu | Mục đích | Khi nào bắt buộc? |
+| Key | Sample values | Purpose | When required? |
 | --- | --- | --- | --- |
-| **project** | shop, analytics, platform | Dự án hay hệ thống nhận lợi ích | Tất cả tài nguyên hỗ trợ |
-| **environment** | dev, stg, prod, sandbox, shared | Phân biệt môi trường | Tất cả tài nguyên hỗ trợ |
-| **owner** | team-commerce, team-data, team-platform | Đội nhận cảnh báo và chịu trách nhiệm | Tất cả tài nguyên hỗ trợ |
-| **costcenter** | cc-010, cc-042, cc-099 | Phân bổ ngân sách | Tài nguyên cần theo dõi chi phí |
-| **service** | checkout-api, catalog, event-processor | Phân loại thành phần ứng dụng | Workload của ứng dụng |
-| **managed-by** | terraform, ros, console | Phương thức quản lý cấu hình | Khuyến nghị |
-| **data-classification** | public, internal, confidential | Mức phân loại dữ liệu | Tài nguyên chứa dữ liệu nghiệp vụ |
-| **criticality** | tier1, tier2, tier3 | Mức độ quan trọng để ưu tiên phục hồi | Production |
-| **lifecycle** | permanent, temporary | Tài nguyên dài hạn hay thử nghiệm | Khuyến nghị |
-| **expires-on** | 2026-12-15 | Ngày phải rà soát/thu hồi | Khi lifecycle=temporary |
+| **project** | shop, analytics, platform | Project or system receiving benefit | All supported resources |
+| **environment** | dev, stg, prod, sandbox, shared | Distinguish environments | All supported resources |
+| **owner** | team-commerce, team-data, team-platform | Team receiving alerts and holding accountability | All supported resources |
+| **costcenter** | cc-010, cc-042, cc-099 | Budget allocation | Resources requiring cost tracking |
+| **service** | checkout-api, catalog, event-processor | Classify application component | Application workloads |
+| **managed-by** | terraform, ros, console | Configuration management method | Recommended |
+| **data-classification** | public, internal, confidential | Data classification level | Resources storing business data |
+| **criticality** | tier1, tier2, tier3 | Priority level for recovery | Production |
+| **lifecycle** | permanent, temporary | Long-lived or experimental resource | Recommended |
+| **expires-on** | 2026-12-15 | Date to review/decommission | When lifecycle=temporary |
 
-Đây là bộ tag vừa đủ để trả lời “của ai, làm gì, ở môi trường nào, tính cho ngân sách nào, giữ đến khi nào”. Không nên đưa mọi thuộc tính dịch vụ thành tag. **Region ID**, **resource ID** và **resource type** đã có trong metadata của nền tảng; chỉ lặp lại nếu công cụ quản trị cần.
+This tag set is sufficient to answer "whose is it, what does it do, which environment is it in, which budget pays for it, and how long is it kept?" Avoid turning every service attribute into a tag. **Region ID**, **resource ID**, and **resource type** already exist in platform metadata; duplicate them only if governance tools require it.
 
-Để tránh tag nhanh lỗi thời, dùng **mã đội ổn định** làm owner thay vì họ tên hoặc email cá nhân. Định nghĩa cách bàn giao owner khi tổ chức thay đổi.
+To keep tags from going stale quickly, use **stable team codes** for the owner instead of individual names or personal emails. Define how ownership is handed over when teams reorganize.
 
-### 3.2. Quy ước key và value
+### 3.2. Key and Value Conventions
 
-| Trường hợp | Không nhất quán | Quy ước chuẩn được chọn |
+| Case | Inconsistent | Chosen standard convention |
 | --- | --- | --- |
-| Môi trường | PROD, production, Live | **environment=prod** |
-| Dự án | Eshop, ShopApp, online-shop | **project=shop** |
-| Đội vận hành | DevTeam, A-Team, tên cá nhân | **owner=team-commerce** |
-| Mã chi phí | Finance, HCM-marketing, CC42 | **costcenter=cc-042** |
-| Thời hạn lab | Mô tả tự do trong tên instance | **lifecycle=temporary**, **expires-on=YYYY-MM-DD** |
-| Dữ liệu nhạy cảm | Có nơi ghi private, nơi ghi secret | Dùng danh mục chuẩn như **data-classification=confidential** |
+| Environment | PROD, production, Live | **environment=prod** |
+| Project | Eshop, ShopApp, online-shop | **project=shop** |
+| Operations team | DevTeam, A-Team, individual name | **owner=team-commerce** |
+| Cost code | Finance, HCM-marketing, CC42 | **costcenter=cc-042** |
+| Lab expiration | Free-text note in instance name | **lifecycle=temporary**, **expires-on=YYYY-MM-DD** |
+| Sensitive data | Some say private, others say secret | Use standard list like **data-classification=confidential** |
 
-Nên chọn key chữ thường, dấu gạch nối (kebab-case), value dạng slug ngắn và danh mục cho phép. Đây là **quy ước nội bộ**, phải kiểm tra các hạn chế ký tự, từ khóa dành riêng và giới hạn theo từng dịch vụ Alibaba Cloud trước khi áp dụng.
+Prefer lowercase keys, hyphens (kebab-case), short slug values, and controlled vocabularies. These are **internal conventions**; check character restrictions, reserved words, and per-service limits in Alibaba Cloud before applying them.
 
-### 3.3. Tag tài chính khác tag thông thường
+### 3.3. Cost Allocation Tags Differ from Regular Tags
 
-**Cost allocation tag** là key được enable để sử dụng trong các màn hình và dữ liệu phân bổ chi phí của **Expenses and Costs**. Một tag gắn vào ECS có thể giúp tìm ECS ngay nhưng chưa được dùng để chia hóa đơn nếu key đó chưa được bật cho mục đích tài chính.
+A **cost allocation tag** is a key enabled for use in the cost allocation screens and data of **Expenses and Costs**. A tag attached to an ECS instance helps locate that ECS immediately, but is not used to split bills until that key is enabled for financial allocation.
 
-Cần phân biệt:
+Distinguish among:
 
-1. **Tag đã gắn vào tài nguyên:** metadata phục vụ tìm kiếm/quản trị.
-2. **Cost allocation tag đã enable:** key được ghi nhận để lọc/phân bổ chi phí trên báo cáo có hỗ trợ.
-3. **Thời điểm dữ liệu tài chính xuất hiện:** tag và dữ liệu hóa đơn có thể cần thời gian đồng bộ; áp dụng cho hóa đơn tạo **sau khi enable**, không phân bổ hồi tố hóa đơn đã phát hành.
+1. **Tag attached to a resource:** Metadata for search/governance.
+2. **Cost allocation tag enabled:** Key recognized for filtering/allocating costs in supported reports.
+3. **Timing of financial data appearance:** Tags and billing data may take time to sync; applies to bills generated **after enabling**, and does not retroactively split previously issued bills.
 
-Nếu đội tài chính cần báo cáo theo project và costcenter, hãy thống nhất và enable hai key đó **trước** kỳ báo cáo mong muốn.
+If the finance team needs reports by project and costcenter, agree on and enable both keys **before** the desired reporting period.
 
-## 4. Đặt tên Resource Group và tài nguyên
+## 4. Naming Resource Groups and Resources
 
-Tag giúp truy vấn có cấu trúc; tên hiển thị giúp con người nhận biết tài nguyên khi đọc console, log và ticket. Không nên dựa vào tên để định danh tuyệt đối vì một số dịch vụ cho phép trùng tên; khi tự động hóa hãy dùng **resource ID**.
+Tags enable structured queries; display names help humans recognize resources in consoles, logs, and tickets. Do not rely on names as unique identifiers because some services allow duplicate names; in automation, always use the **resource ID**.
 
-### 4.1. Quy ước đặt tên nhóm
+### 4.1. Group Naming Convention
 
-Một mẫu dễ áp dụng:
+An easy-to-adopt pattern:
 
 ~~~text
 rg-{project}-{environment}
 
-Ví dụ:
+Examples:
 rg-shop-prod
 rg-shop-dev
 rg-analytics-prod
@@ -188,11 +188,11 @@ rg-platform-shared
 rg-sandbox
 ~~~
 
-Nếu một account có nhiều ứng dụng và cần phân quyền theo cả project lẫn environment, đây là một lựa chọn hợp lý. Nếu doanh nghiệp phân quyền chủ yếu theo đơn vị kinh doanh, có thể chọn chiều khác; phải giữ một nguyên tắc thống nhất và có người phê duyệt thay đổi.
+If an account hosts multiple applications and needs permission isolation by both project and environment, this is a sensible choice. If an enterprise authorizes primarily by business unit, another dimension may be chosen; maintain one consistent principle and designate an approver for changes.
 
-### 4.2. Quy ước tên tài nguyên hiển thị
+### 4.2. Display Name Convention for Resources
 
-Mẫu tham khảo:
+Reference pattern:
 
 ~~~text
 {app}-{env}-{role}-{region-short}-{ordinal}
@@ -203,13 +203,13 @@ shop-dev-db-sg-01
 platform-prod-logs-sg-01
 ~~~
 
-Trong đó **sg** là mã ngắn do tổ chức tự quy định, không thay cho Region ID chính thức khi gọi API Alibaba Cloud. Các loại dịch vụ có **quy tắc đặt tên khác nhau**; chẳng hạn tên OSS bucket không thể luôn dùng cùng bộ ký tự/độ dài với tên ECS hoặc tên Resource Group.
+Here, **sg** is an organization-defined shorthand, not a replacement for the official Region ID in Alibaba Cloud API calls. Different service types have **different naming rules**; for example, OSS bucket names cannot always use the same character set or length as ECS or Resource Group names.
 
-Một quy ước tốt cần tên dễ hiểu, từ điển viết tắt, giới hạn ký tự tương thích sản phẩm, không chứa dữ liệu nhạy cảm, và tránh đổi tên liên tục khi đội ngũ thay đổi. Tên chỉ là công cụ hỗ trợ nhận diện; quyền kiểm soát vẫn do RAM và cấu hình dịch vụ quyết định.
+A good convention produces readable names, uses an abbreviation dictionary, respects product character limits, avoids sensitive data, and avoids constant renaming when teams shift. Names are merely an identification aid; access control is still governed by RAM and service settings.
 
-### 4.3. Từ điển tag có thể dùng làm hợp đồng triển khai
+### 4.3. Tag Dictionary as a Deployment Contract
 
-Ví dụ YAML sau là **đặc tả quy ước nội bộ**, không phải cú pháp mà Alibaba Cloud Resource Management tự động thực thi:
+The YAML below is an **internal convention specification**, not syntax automatically enforced by Alibaba Cloud Resource Management:
 
 ~~~yaml
 resource-governance:
@@ -229,165 +229,165 @@ resource-governance:
     owner: "team-platform"
 ~~~
 
-Người quản trị có thể dùng danh mục này khi review tài nguyên hoặc đưa vào hệ thống kiểm tra nội bộ. Phải cập nhật danh sách project, owner và costcenter theo quy trình của tổ chức.
+Administrators can use this catalog during resource reviews or feed it into internal validation checks. Update the lists of projects, owners, and cost centers according to organizational workflows.
 
-## 5. Ví dụ phân loại kiến trúc ứng dụng bán hàng
+## 5. Classification Example for an E-Commerce Architecture
 
-Giả sử dự án **shop** có API, RDS lưu đơn hàng, OSS lưu ảnh, Function Compute xử lý sự kiện, cùng một mạng VPC và nền tảng logging dùng chung với dự án analytics.
+Suppose the **shop** project has APIs, RDS storing orders, OSS storing images, Function Compute handling events, plus a VPC network and logging platform shared with the analytics project.
 
-| Tài nguyên | Resource Group đề xuất | Tag chính | Giải thích |
+| Resource | Recommended Resource Group | Key tags | Explanation |
 | --- | --- | --- | --- |
-| ECS chạy API shop | **rg-shop-prod** | project=shop, environment=prod, owner=team-commerce | Dịch vụ thuộc shop |
-| ApsaraDB RDS shop | **rg-shop-prod** | project=shop, data-classification=confidential | Dữ liệu đơn hàng cần phân loại |
-| OSS bucket ảnh shop | **rg-shop-prod** | project=shop, service=product-catalog | Chi phí lưu ảnh gắn dự án |
-| Workload ACK shop | **rg-shop-prod**, tùy loại tài nguyên hỗ trợ | project=shop, owner=team-commerce | Kiểm tra phạm vi hỗ trợ Resource Group/tag của từng loại ACK resource |
-| Function Compute xử lý ảnh | **rg-shop-prod** nếu loại tài nguyên hỗ trợ | project=shop, service=image-resizer | Hàm phục vụ trực tiếp shop |
-| VPC/NAT Gateway dùng chung | **rg-platform-shared** nếu được hỗ trợ | project=platform, environment=shared, owner=team-platform | Phân quyền và trách nhiệm thuộc platform |
-| Hệ thống log dùng chung | **rg-platform-shared** nếu được hỗ trợ | project=platform, costcenter=cc-010 | Theo dõi chi phí nền tảng |
-| ECS chạy load test | **rg-sandbox** | project=shop, lifecycle=temporary, expires-on=2026-12-15 | Có thời hạn xem xét thu hồi |
+| ECS running shop API | **rg-shop-prod** | project=shop, environment=prod, owner=team-commerce | Service belongs to shop |
+| ApsaraDB RDS shop | **rg-shop-prod** | project=shop, data-classification=confidential | Order data requires classification |
+| OSS bucket for shop images | **rg-shop-prod** | project=shop, service=product-catalog | Image storage costs tied to project |
+| ACK workloads for shop | **rg-shop-prod**, depending on supported resource types | project=shop, owner=team-commerce | Verify Resource Group/tag support scope per ACK resource type |
+| Function Compute image processing | **rg-shop-prod** if resource type is supported | project=shop, service=image-resizer | Function directly serves shop |
+| Shared VPC/NAT Gateway | **rg-platform-shared** if supported | project=platform, environment=shared, owner=team-platform | Permissions and accountability belong to platform |
+| Shared logging system | **rg-platform-shared** if supported | project=platform, costcenter=cc-010 | Track platform costs |
+| Load-test ECS | **rg-sandbox** | project=shop, lifecycle=temporary, expires-on=2026-12-15 | Scheduled for decommissioning review |
 
-**Quan trọng:** Bảng thể hiện quyết định quản trị dự kiến. Không giả định mọi tài nguyên trong ECS/OSS/ACK/Function Compute đều hỗ trợ cùng loại thao tác nhóm và tag. Kiểm tra tài liệu **Services that work with Resource Group** và **Cloud services that support tags** cho sản phẩm/Region trước khi áp dụng.
+**Important:** This table shows intended governance decisions. Do not assume all resources inside ECS/OSS/ACK/Function Compute support identical grouping and tagging operations. Check **Services that work with Resource Group** and **Cloud services that support tags** for your product/Region before implementing.
 
-### 5.1. Quy tắc cho shared resources
+### 5.1. Rules for Shared Resources
 
-Với VPC hoặc hệ thống log dùng chung, phân quyền sửa/xóa cho đội platform; các dự án tiêu thụ chỉ nhận quyền thật sự cần thiết. Chi phí shared có thể:
+For a shared VPC or logging system, grant modify/delete rights to the platform team; consuming projects receive only the permissions they truly need. Shared costs can be:
 
-- Giao cho costcenter của platform nếu được tài chính chấp thuận.
-- Phân bổ theo quy tắc cố định, lưu lượng sử dụng hoặc một tiêu chí khác.
-- Được tổng hợp bằng **Financial Units/Cost Centers** và rule phù hợp với khả năng nền tảng.
+- Assigned to the platform costcenter if approved by finance.
+- Split according to fixed rules, traffic volume, or another metric.
+- Aggregated using **Financial Units/Cost Centers** and rules matching platform capabilities.
 
-Không cố đặt resource vào hai Resource Group; cũng không gắn một giá trị project không đúng để làm “đẹp” báo cáo. Nếu thông tin người dùng của tài nguyên đa chiều, nên duy trì bản đồ phụ thuộc hoặc dữ liệu phân bổ ở lớp tài chính.
+Do not try to place a resource into two Resource Groups; likewise, do not attach an inaccurate project tag just to make reports look "tidy." If resource consumers are multi-dimensional, maintain a dependency map or allocation data at the financial layer.
 
-## 6. Quy trình triển khai và vận hành
+## 6. Implementation and Operations Workflow
 
-### Bước 1 – Lập danh mục tài nguyên
+### Step 1 – Build a Resource Inventory
 
-Tạo inventory gồm: account, Region, product, resource ID, tên hiển thị, Resource Group, project, environment, owner, costcenter và trạng thái vòng đời. Lọc tài nguyên còn ở default Resource Group hoặc thiếu owner. Xác định các loại tài nguyên không hỗ trợ grouping/tagging để có phương án bổ sung metadata thay thế.
+Create an inventory containing: account, Region, product, resource ID, display name, Resource Group, project, environment, owner, costcenter, and lifecycle status. Filter for resources still in the default Resource Group or missing an owner. Identify resource types that do not support grouping/tagging so alternative metadata tracking can be arranged.
 
-### Bước 2 – Tạo Resource Group
+### Step 2 – Create Resource Groups
 
-Trong **Resource Management console**, mở chức năng Resource Group, tạo các nhóm theo quy ước và ghi rõ mục đích. Khi tạo mới ECS hoặc tài nguyên khác, chọn Resource Group trong biểu mẫu nếu dịch vụ hỗ trợ; trong API hoặc Infrastructure as Code, dùng tham số resource group tương ứng của sản phẩm (chẳng hạn **ResourceGroupId** khi API hỗ trợ).
+In the **Resource Management console**, open Resource Groups, create groups per the convention, and state their purpose. When creating new ECS or other resources, select the Resource Group in the form if supported by the service; in APIs or Infrastructure as Code, pass the product's corresponding resource group parameter (such as **ResourceGroupId** when supported by the API).
 
-### Bước 3 – Tạo và gắn tag
+### Step 3 – Create and Attach Tags
 
-1. Xác nhận key, danh mục giá trị hợp lệ và owner cho từng project.
-2. Tạo predefined tags nếu cần danh sách lựa chọn nhất quán.
-3. Gắn tag qua console sản phẩm, Tag console, API hoặc công cụ triển khai đối với loại tài nguyên hỗ trợ.
-4. Đọc lại tag để kiểm tra đúng key, value và chính tả.
-5. Đưa tagging vào template triển khai để tài nguyên mới có đủ metadata từ đầu.
+1. Confirm keys, allowed value lists, and owners for each project.
+2. Create predefined tags if a consistent selection list is needed.
+3. Attach tags via the product console, Tag console, API, or deployment tools for supported resource types.
+4. Read back tags to verify exact keys, values, and spelling.
+5. Embed tagging in deployment templates so new resources start with complete metadata.
 
-Đừng gán owner hàng loạt khi chưa xác minh chủ sở hữu thật; tag sai có thể làm cảnh báo hoặc chi phí đến nhầm đội.
+Do not bulk-assign owners without verifying actual accountability; wrong tags can send alerts or costs to the wrong team.
 
-### Bước 4 – Xử lý tài nguyên hiện có
+### Step 4 – Handle Existing Resources
 
-Đối với tài nguyên chưa phân loại:
+For unclassified resources:
 
-1. Xác nhận resource ID, account, owner và các phụ thuộc.
-2. Lập đề xuất Resource Group và tag mới.
-3. Kiểm tra RAM policy, đặc biệt quyền cấp theo nhóm nguồn/đích.
-4. Chuyển nhóm theo đợt nhỏ bằng Resource Group/Resource Search hoặc API phù hợp.
-5. Đọc lại trạng thái nhóm, tag, quyền truy cập, tài nguyên liên quan và số liệu chi phí.
+1. Confirm resource ID, account, owner, and dependencies.
+2. Propose the new Resource Group and tags.
+3. Check RAM policies, especially permissions granted by source/target group.
+4. Transfer groups in small batches using Resource Group / Resource Search or appropriate APIs.
+5. Re-read group status, tags, access permissions, related resources, and cost figures.
 
-Alibaba Cloud có tính năng **Automatic Resource Transfer** theo điều kiện và cơ chế xử lý một số tài nguyên liên quan. Cần kiểm tra phạm vi loại tài nguyên hỗ trợ, điều kiện rule, tác động RAM trước khi bật automation; không giả định mọi disk, network interface, IP hoặc snapshot tự đi cùng ECS.
+Alibaba Cloud provides **Automatic Resource Transfer** based on rules and mechanisms handling certain associated resources. Verify supported resource types, rule conditions, and RAM impact before enabling automation; do not assume every disk, network interface, IP, or snapshot moves automatically with ECS.
 
-### Bước 5 – Tra cứu bằng Resource Center
+### Step 5 – Search Using Resource Center
 
-**Resource Center** cung cấp cái nhìn hợp nhất để tìm tài nguyên theo account, Region, sản phẩm, loại tài nguyên, ID, tên hoặc tag tùy phạm vi quyền. Một số bài kiểm tra hữu ích:
+**Resource Center** provides a unified view to search resources by account, Region, product, resource type, ID, name, or tag depending on permission scope. Useful checks include:
 
-- Tìm mọi tài nguyên **project=shop** và so sánh với danh sách mong đợi.
-- Tìm nhóm **rg-shop-prod** và đối chiếu các tài nguyên thành viên.
-- Lọc **environment=prod** để kiểm tra ownership và dữ liệu nhạy cảm.
-- Xác định tài nguyên thiếu tag chuẩn bằng công cụ inventory, detection hoặc bằng đối chiếu bảng xuất ra.
-- Kiểm tra từng console sản phẩm nếu tài nguyên không hỗ trợ đầy đủ việc tra cứu ở Resource Center.
+- Search all **project=shop** resources and compare against the expected inventory.
+- Search group **rg-shop-prod** and verify member resources.
+- Filter **environment=prod** to check ownership and sensitive data.
+- Identify resources missing standard tags using inventory, detection tools, or exported spreadsheet comparisons.
+- Check individual product consoles if a resource does not fully support Resource Center lookup.
 
-Resource Center giúp **tìm và điều hướng** đến tài nguyên; việc xóa hoặc release tài nguyên tính phí thường phải thực hiện ở console/API của dịch vụ tương ứng.
+Resource Center helps **locate and navigate** to resources; deleting or releasing billable resources usually must be performed in the respective service's console/API.
 
-## 7. Resource Group, tag và phân quyền RAM
+## 7. Resource Groups, Tags, and RAM Authorization
 
-RAM cho phép cấp quyền ở phạm vi account hoặc Resource Group trong những tình huống được hỗ trợ. Một thiết kế có thể:
+RAM allows granting permissions at the account or Resource Group scope in supported scenarios. A possible design:
 
-| Danh tính/đội | Phạm vi quyền | Nhu cầu |
+| Identity/team | Permission scope | Need |
 | --- | --- | --- |
-| Developer shop | **rg-shop-dev** | Thay đổi tài nguyên phát triển |
-| Đội vận hành shop | **rg-shop-prod** | Vận hành production theo quy trình |
-| Team platform | **rg-platform-shared** | Quản trị mạng và hạ tầng chung |
-| Đội tài chính | Quyền xem báo cáo chi phí phù hợp | Phân tích theo Resource Group và cost allocation tag |
-| CI/CD pipeline | Role/phạm vi được thiết kế riêng | Triển khai ứng dụng mà không cần toàn quyền account |
+| Shop developers | **rg-shop-dev** | Modify development resources |
+| Shop operations team | **rg-shop-prod** | Operate production per workflow |
+| Platform team | **rg-platform-shared** | Administer shared networking and infrastructure |
+| Finance team | Appropriate cost report viewing rights | Analyze by Resource Group and cost allocation tags |
+| CI/CD pipeline | Dedicated role/scope | Deploy applications without full account permissions |
 
-Các lưu ý khi gắn mô hình phân loại với quyền:
+Points to note when tying classification to permissions:
 
-1. **Không phải mọi API/loại tài nguyên hỗ trợ cùng phạm vi group-level.** Cần xác định hành động RAM cụ thể theo dịch vụ.
-2. **Service role có hạn chế riêng.** Theo tài liệu Alibaba Cloud, RAM role với trusted entity là một dịch vụ Alibaba Cloud không được cấp quyền bằng cách group-level giống các RAM identity thông thường; cần thiết kế chính sách/condition tương ứng.
-3. **Chuyển Resource Group có thể làm đổi quyền.** Kiểm tra cả người bị mất quyền và người có thêm quyền sau chuyển.
-4. **Quyền sửa tag cũng nhạy cảm.** Nếu dùng tag-based authorization, một người có khả năng thay tag ngoài kiểm soát có thể tác động đến điều kiện xác thực. Cần giới hạn hành động sửa tag, theo dõi log và policy.
-5. **Tag và nhóm không thay thế bảo vệ mạng/dữ liệu.** ECS, VPC, RDS và OSS vẫn cần security group, mạng riêng, bucket/RAM policy, mã hóa và kiểm toán.
+1. **Not all APIs/resource types support the same group-level scope.** Verify specific RAM actions per service.
+2. **Service roles have specific limitations.** According to Alibaba Cloud documentation, a RAM role whose trusted entity is an Alibaba Cloud service cannot be granted group-level permissions the same way as standard RAM identities; design corresponding policies/conditions instead.
+3. **Transferring Resource Groups can alter permissions.** Check both who loses access and who gains access after a transfer.
+4. **Tag-editing permissions are also sensitive.** If using tag-based authorization, someone able to alter tags without oversight could affect authorization conditions. Restrict tag modification actions and monitor logs and policies.
+5. **Tags and groups do not replace network/data protection.** ECS, VPC, RDS, and OSS still need security groups, private networking, bucket/RAM policies, encryption, and auditing.
 
-**Tình huống:** Người dùng RAM có quyền trên rg-shop-dev đột nhiên không sửa được ECS. Hãy xem ECS vừa bị chuyển sang nhóm khác không, policy có scope gì và pipeline có dùng service role đặc biệt không; không mở quyền account-wide chỉ để xử lý nhanh.
+**Scenario:** A RAM user with permissions on rg-shop-dev suddenly cannot modify an ECS instance. Check whether the ECS was moved to another group, what scope the policy uses, and whether the pipeline uses a special service role; do not open account-wide permissions just as a quick fix.
 
-## 8. Phân bổ và kiểm soát chi phí
+## 8. Cost Allocation and Control
 
-### 8.1. Báo cáo theo nhóm và theo tag
+### 8.1. Group-Based and Tag-Based Reporting
 
-Resource Group thường phù hợp khi một nhóm có chủ sở hữu và trách nhiệm tài chính rõ ràng. Tag giúp phân tích theo nhiều chiều, chẳng hạn cùng lúc **project** và **costcenter**.
+Resource Groups generally fit well when a group has clear ownership and financial accountability. Tags enable multi-dimensional analysis—for example, across both **project** and **costcenter** at once.
 
-Quy trình quản trị chi phí:
+Cost governance workflow:
 
-1. Gắn đầy đủ tag **project**, **costcenter** và **owner** cho tài nguyên hỗ trợ.
-2. Trong **Expenses and Costs → Cost Allocation → Cost Allocation Tags**, enable các tag key cần dùng; đường dẫn menu có thể khác theo phiên bản console.
-3. Chờ dữ liệu đồng bộ và kiểm tra trên Bill details, Split bill details hoặc Cost Analysis phù hợp.
-4. Xử lý phần không có tag, không nhận diện được owner hoặc chi phí shared.
-5. Đặt budget/cảnh báo theo dự án hoặc financial unit; kiểm tra định kỳ tài nguyên không còn cần thiết.
+1. Attach complete **project**, **costcenter**, and **owner** tags to supported resources.
+2. In **Expenses and Costs → Cost Allocation → Cost Allocation Tags**, enable the required tag keys; menu paths may differ by console version.
+3. Wait for data synchronization and inspect the appropriate Bill details, Split bill details, or Cost Analysis views.
+4. Address untagged items, unidentified owners, or shared costs.
+5. Set budgets/alerts by project or financial unit; periodically check for resources no longer needed.
 
-Theo Alibaba Cloud, tag key chưa enable **không được dùng để phân bổ trong những báo cáo chi phí tương ứng**. Tag vừa enable **không làm các hóa đơn cũ được chia lại**; báo cáo cũng có độ trễ. Điều này phải được phản ánh trong kế hoạch chốt báo cáo tài chính.
+According to Alibaba Cloud, unenabled tag keys **are not used for allocation in corresponding cost reports**. Newly enabled tags **do not retroactively split past bills**, and reporting also has latency. This must be factored into financial closing schedules.
 
-### 8.2. Ví dụ phân bổ chi phí shared
+### 8.2. Shared Cost Allocation Example
 
-Giả sử báo cáo một tháng có các khoản sau (số USD **giả định**, chỉ để thực hành):
+Suppose a monthly report shows the following items (using **hypothetical** USD figures for practice only):
 
-| Khoản mục | Chi phí | Phân loại ban đầu |
+| Line item | Cost | Initial classification |
 | --- | ---: | --- |
 | Shop production | 460 USD | shop |
 | Analytics production | 300 USD | analytics |
-| Network/logging dùng chung | 240 USD | platform-shared |
-| **Tổng** | **1.000 USD** | Cần phân bổ đủ, không đếm trùng |
+| Shared network/logging | 240 USD | platform-shared |
+| **Total** | **1,000 USD** | Must be fully allocated without double-counting |
 
-Nếu quy tắc tài chính phân bổ chi phí dùng chung cho shop **60%** và analytics **40%** thì:
+If the financial rule allocates shared costs **60%** to shop and **40%** to analytics, then:
 
-- Shop nhận thêm **144 USD**, tổng là **604 USD**.
-- Analytics nhận thêm **96 USD**, tổng là **396 USD**.
-- Tổng vẫn bằng **1.000 USD**.
+- Shop receives an additional **144 USD**, totaling **604 USD**.
+- Analytics receives an additional **96 USD**, totaling **396 USD**.
+- The sum remains **1,000 USD**.
 
-Để thực hiện ngoài thực tế, có thể dùng **Financial Units/Cost Centers** và rule theo account, nhóm, tag hoặc loại sản phẩm trong phạm vi công cụ hỗ trợ. Phải đối chiếu tài nguyên shared, thời gian ghi nhận và khoản phí sản phẩm không gán tag trực tiếp được.
+In practice, you can use **Financial Units/Cost Centers** and rules by account, group, tag, or product type within tool capabilities. Reconcile shared resources, recognition timing, and product charges that cannot be tagged directly.
 
-### 8.3. Tài nguyên tạm và ngăn lãng phí
+### 8.3. Temporary Resources and Waste Prevention
 
-Gắn **lifecycle=temporary** và **expires-on=YYYY-MM-DD** cho tài nguyên lab. Khi đến hạn, người phụ trách cần:
+Attach **lifecycle=temporary** and **expires-on=YYYY-MM-DD** to lab resources. Upon expiration, the custodian must:
 
-- Xác nhận có cần gia hạn không và ai chấp thuận.
-- Kiểm tra dữ liệu, bản sao lưu, tài nguyên phụ thuộc.
-- Thu hồi theo console/API của dịch vụ nếu đã hết nhu cầu.
-- Xác minh disk, snapshot, IP, lưu lượng, log retention và các khoản phí liên quan không tiếp tục phát sinh ngoài dự kiến.
+- Confirm whether an extension is needed and who approves it.
+- Check data, backups, and dependent resources.
+- Decommission via the service console/API if no longer needed.
+- Verify that disks, snapshots, IPs, traffic, log retention, and related charges do not continue incurring unexpected costs.
 
-Tag có thể giúp tìm tài nguyên hết hạn; **tag không tự động xóa hoặc dừng tài nguyên** nếu không có automation được triển khai rõ ràng.
+Tags help locate expired resources; **tags do not automatically delete or stop resources** unless explicit automation is deployed.
 
-## 9. Tag Policy, Cloud Config và kiểm tra sai lệch
+## 9. Tag Policy, Cloud Config, and Drift Detection
 
-Một danh mục tag chỉ có giá trị khi được áp dụng ổn định. Alibaba Cloud hỗ trợ **Tag Policy** để chuẩn hóa tag và, trên phạm vi sản phẩm được hỗ trợ, có thể phát hiện vi phạm, tự khắc phục hoặc chặn một số thao tác không hợp lệ trước khi hoàn tất. **Cloud Config** có thể giúp kiểm tra cấu hình và tuân thủ tài nguyên.
+A tag catalog is only valuable when applied consistently. Alibaba Cloud supports **Tag Policy** to standardize tags and, across supported products, can detect violations, auto-remediate, or block certain invalid operations before completion. **Cloud Config** can help evaluate resource configurations and compliance.
 
-### 9.1. Bốn mức quản trị
+### 9.1. Four Governance Levels
 
-| Mức | Cách thực hiện | Cần chú ý |
+| Level | Implementation | Things to watch |
 | --- | --- | --- |
-| **Hướng dẫn** | Quy chuẩn tên/tag, mẫu IaC, checklist review | Dễ triển khai, vẫn có thể quên tag |
-| **Phát hiện** | Resource Center/inventory, Tag Policy hoặc Cloud Config | Kiểm tra đúng loại tài nguyên hỗ trợ và phạm vi |
-| **Khắc phục** | Sửa theo ticket hoặc automatic remediation được hỗ trợ | Tránh sửa sai owner và làm thay đổi quyền |
-| **Chặn trước** | Pre-event interception của Tag Policy ở nơi hỗ trợ | Cần test pipeline trước vì lệnh tạo tài nguyên có thể bị từ chối |
+| **Guidance** | Naming/tag standards, IaC templates, review checklists | Easy to roll out, still easy to forget tags |
+| **Detection** | Resource Center/inventory, Tag Policy, or Cloud Config | Check exact supported resource types and scope |
+| **Remediation** | Fix via tickets or supported automatic remediation | Avoid assigning the wrong owner and altering permissions |
+| **Prevention** | Tag Policy pre-event interception where supported | Test pipelines first because resource creation commands may be rejected |
 
-**Tag inheritance:** Alibaba Cloud hỗ trợ một số tình huống cho tài nguyên **kế thừa tag của Resource Group thông qua Tag Policy**. Không nên coi tag trên nhóm **tự truyền mặc định** sang tất cả tài nguyên. Cần cấu hình policy, scope, key và xác minh kết quả theo loại tài nguyên.
+**Tag inheritance:** Alibaba Cloud supports certain scenarios where resources **inherit Resource Group tags through Tag Policy**. Do not assume tags on a group **automatically propagate by default** to all resources. Configure the policy, scope, and keys, and verify results per resource type.
 
-### 9.2. Luật kiểm tra gợi ý
+### 9.2. Suggested Validation Rules
 
-Đoạn sau là **giả mã mô tả quy tắc nội bộ**, không phải câu lệnh CLI/API của Alibaba Cloud:
+The following is **pseudocode describing internal rules**, not Alibaba Cloud CLI/API commands:
 
 ~~~text
 For each resource in supported tagging scope:
@@ -400,147 +400,147 @@ For each resource in supported tagging scope:
     Export violations with resource ID, account, region, owner.
 ~~~
 
-### 9.3. Chỉ số theo dõi
+### 9.3. Tracking Metrics
 
-| Chỉ số | Công thức / cách quan sát | Ý nghĩa |
+| Metric | Formula / observation method | Meaning |
 | --- | --- | --- |
-| **Tag coverage** | Tài nguyên có đủ tag / tài nguyên thuộc phạm vi bắt buộc và hỗ trợ tag | Độ bao phủ taxonomy |
-| **Default group backlog** | Tài nguyên hỗ trợ grouping đang ở default group | Quy trình tạo tài nguyên bỏ qua phân loại |
-| **Valid owner** | Tài nguyên có owner trong danh mục đội đang hoạt động | Chất lượng thông tin trách nhiệm |
-| **Group-tag consistency** | Tài nguyên có project/environment phù hợp quy ước nhóm | Phát hiện phân loại mâu thuẫn |
-| **Unattributed cost** | Chi phí chưa gán được costcenter / tổng chi phí trong phạm vi | Vấn đề quản trị tài chính |
-| **Expired sandbox resources** | Tài nguyên tạm có ngày hết hạn quá khứ nhưng chưa rà soát | Rủi ro tài nguyên bỏ quên |
+| **Tag coverage** | Compliant tagged resources / resources in mandatory & tag-supported scope | Taxonomy adoption |
+| **Default group backlog** | Group-supported resources still in the default group | Resource creation workflows bypassing classification |
+| **Valid owner** | Resources whose owner is in the active team directory | Quality of accountability metadata |
+| **Group-tag consistency** | Resources whose project/environment aligns with group conventions | Detects conflicting classifications |
+| **Unattributed cost** | Costs not assigned to a costcenter / total costs in scope | Financial governance issue |
+| **Expired sandbox resources** | Temporary resources with past expiration dates not yet reviewed | Risk of abandoned resources |
 
-Không tính tài nguyên **không hỗ trợ tagging** vào mẫu số bắt buộc của tag coverage nếu quy tắc không có khả năng áp dụng; nên ghi ngoại lệ và theo dõi bằng inventory riêng.
+Do not include resources **that do not support tagging** in the mandatory denominator of tag coverage if the rule cannot apply; log exceptions and track them in a separate inventory.
 
-## 10. Quản trị tài nguyên theo vòng đời
+## 10. Lifecycle Resource Governance
 
 ~~~mermaid
 flowchart LR
-    A["Yêu cầu tài nguyên"] --> B["Chọn owner, project, costcenter"]
-    B --> C["Chọn Resource Group và tag"]
-    C --> D["Tạo tài nguyên / IaC"]
-    D --> E["Kiểm tra RAM, inventory, chi phí"]
-    E --> F{"Còn cần tài nguyên?"}
-    F -- "Có" --> G["Rà soát owner, tag và hạn dùng"]
+    A["Resource request"] --> B["Select owner, project, costcenter"]
+    B --> C["Select Resource Group and tags"]
+    C --> D["Create resource / IaC"]
+    D --> E["Verify RAM, inventory, costs"]
+    E --> F{"Resource still needed?"}
+    F -- "Yes" --> G["Review owner, tags, and expiration"]
     G --> E
-    F -- "Không" --> H["Bàn giao / backup / thu hồi"]
-    H --> I["Kiểm tra tài nguyên phụ và hóa đơn"]
+    F -- "No" --> H["Hand over / backup / decommission"]
+    H --> I["Check ancillary resources and billing"]
 ~~~
 
-Vòng đời áp dụng cho ECS, OSS, RDS, container và tài nguyên serverless, nhưng cách thu hồi khác nhau:
+The lifecycle applies to ECS, OSS, RDS, containers, and serverless resources, though decommissioning steps vary:
 
-- **Khởi tạo:** Người yêu cầu cung cấp project, environment, owner, costcenter, mục đích và thời hạn.
-- **Triển khai:** Chọn nhóm/tag khi tạo tài nguyên, cấp quyền tối thiểu, xác nhận cấu hình bảo mật và giám sát.
-- **Vận hành:** Owner xử lý cảnh báo, sao lưu, chi phí, thay đổi quyền và kiểm tra tính tuân thủ.
-- **Thay đổi:** Khi chuyển dự án hoặc owner, cập nhật tag, Resource Group nếu cần, RAM và quy tắc phân bổ.
-- **Kết thúc:** Kiểm tra dữ liệu và phụ thuộc trước thu hồi; đối chiếu chi phí phát sinh sau thao tác.
+- **Initiation:** The requester provides project, environment, owner, costcenter, purpose, and duration.
+- **Deployment:** Assign groups/tags at creation time, grant least privilege, confirm security and monitoring configurations.
+- **Operations:** The owner handles alerts, backups, costs, permission changes, and compliance checks.
+- **Change:** When transferring projects or owners, update tags, Resource Group if needed, RAM, and allocation rules.
+- **Retirement:** Check data and dependencies before decommissioning; reconcile post-action charges.
 
-## 11. Bài thực hành: chuẩn hóa tài nguyên cho hai dự án
+## 11. Practice Lab: Standardizing Resources for Two Projects
 
-**Bối cảnh:** Trong một tài khoản thử nghiệm có ECS API shop, RDS thử nghiệm, OSS bucket chứa ảnh, một VPC dùng chung và một ECS load test đã dùng hơn một tháng. Hiện tại RDS ở default resource group, một số resource thiếu owner và tag môi trường được viết lẫn **Prod** với **prod**.
+**Scenario:** In a test account, there are a shop API ECS, a test RDS, an OSS bucket holding images, a shared VPC, and a load-test ECS running for over a month. Currently, RDS is in the default resource group, several resources lack owners, and environment tags mix **Prod** with **prod**.
 
-### Phần A – Thiết kế quy ước
+### Part A – Convention Design
 
-Thiết kế:
+Design:
 
-1. Danh sách Resource Group cho **shop-dev**, **shop-prod**, **analytics-prod** và **shared**.
-2. Bảng tag chuẩn có project, environment, owner, costcenter, lifecycle và expires-on.
-3. Quy tắc xử lý tài nguyên shared, tài nguyên chứa dữ liệu nhạy cảm và resource không hỗ trợ grouping/tagging.
-4. Ma trận quyền RAM: developer được thao tác dev, đội production được quyền riêng, platform vận hành mạng chung.
+1. A list of Resource Groups for **shop-dev**, **shop-prod**, **analytics-prod**, and **shared**.
+2. A standard tag table with project, environment, owner, costcenter, lifecycle, and expires-on.
+3. Rules for handling shared resources, resources storing sensitive data, and resources that do not support grouping/tagging.
+4. A RAM permission matrix: developers operate dev, the production team has dedicated rights, and platform operates the shared network.
 
-**Kết quả mong đợi:** Sơ đồ nhóm, danh mục key:value, người chịu trách nhiệm, hai luật kiểm tra sai lệch và một quy tắc phân bổ chi phí dùng chung.
+**Expected deliverables:** Group diagram, key:value catalog, accountable owners, two drift-check rules, and one shared-cost allocation rule.
 
-### Phần B – Thao tác trong môi trường lab được phép
+### Part B – Actions in an Authorized Lab Environment
 
-1. Tạo Resource Group **rg-shop-dev** và **rg-sandbox**, ghi mô tả.
-2. Chọn một ECS thử nghiệm do mình quản lý; kiểm tra chức năng grouping của sản phẩm/Region.
-3. Gắn ECS vào nhóm **rg-shop-dev** cùng tag **project=shop**, **environment=dev**, **owner=team-commerce**, **costcenter=cc-042**.
-4. Tìm lại ECS bằng Resource Center theo resource ID, Resource Group và tag; ghi kết quả.
-5. Đánh giá quyền RAM trước khi thử chuyển ECS sang **rg-sandbox**. Chỉ chuyển khi quyền và tài nguyên lab cho phép; kiểm tra sau chuyển.
-6. Mở **Cost Allocation Tags**, xác định các bước enable **project** và **costcenter**. Không cần phát sinh chi phí thực để hoàn thành phần mô tả.
-7. Thu hồi đúng những tài nguyên lab được tạo cho bài tập; rà soát tài nguyên liên quan có thể phát sinh phí.
+1. Create Resource Groups **rg-shop-dev** and **rg-sandbox**, with descriptions.
+2. Select a test ECS you manage; check grouping capabilities for the product/Region.
+3. Place the ECS in **rg-shop-dev** with tags **project=shop**, **environment=dev**, **owner=team-commerce**, **costcenter=cc-042**.
+4. Locate the ECS in Resource Center by resource ID, Resource Group, and tag; record results.
+5. Evaluate RAM permissions before attempting to transfer the ECS to **rg-sandbox**. Transfer only if permissions and lab resources allow; verify post-transfer.
+6. Open **Cost Allocation Tags** and identify the steps to enable **project** and **costcenter**. No actual charges need to be incurred to complete the description.
+7. Release only the lab resources created for the exercise; check related resources that might incur charges.
 
-### Phần C – Xử lý sự cố quản trị
+### Part C – Governance Troubleshooting
 
-| Tình huống | Điều cần điều tra | Kết quả mong đợi |
+| Situation | What to investigate | Expected outcome |
 | --- | --- | --- |
-| Group là rg-shop-prod nhưng tag environment=dev | Group hay tag sai? Ai có quyền sửa? | Xác minh owner, nguồn cấu hình và thay đổi được phê duyệt |
-| Developer không thao tác được ECS sau chuyển nhóm | Quyền group-level có thay đổi? | Kiểm tra policy, scope và role, không mở quyền account-wide tùy tiện |
-| Có tag costcenter nhưng không thấy trong báo cáo | Cost allocation tag đã được enable chưa? | Kiểm tra ngày hiệu lực, độ trễ dữ liệu và loại hóa đơn |
-| VPC dùng chung gắn project=shop | Ai thực sự quản trị, chi phí nên chia cho ai? | Đưa về ownership của platform, ghi quy tắc phân bổ |
-| Pipeline tạo ECS bị từ chối khi bật Tag Policy | Thiếu key hoặc value nào? | Cập nhật template theo taxonomy, thử lại trên phạm vi được hỗ trợ |
+| Group is rg-shop-prod but tag says environment=dev | Is the group or tag wrong? Who may edit it? | Verify owner, configuration source, and approved change |
+| Developer cannot operate ECS after group transfer | Did group-level permissions change? | Check policy, scope, and role without loosely opening account-wide access |
+| Costcenter tag exists but is missing in reports | Is the cost allocation tag enabled? | Check effective date, data latency, and bill type |
+| Shared VPC is tagged project=shop | Who actually administers it, and who should pay? | Move to platform ownership and document allocation rules |
+| ECS creation pipeline rejected when Tag Policy enabled | Which key or value is missing? | Update template per taxonomy and retry within supported scope |
 
-### Tiêu chí đạt
+### Passing Criteria
 
-Một bài thực hành đạt yêu cầu nếu có tài liệu phân loại, xác minh được Resource Group/tag trên tài nguyên hỗ trợ, giải thích tác động RAM, biết cách enable cost allocation tag và có quy trình xử lý tài nguyên shared/temporary.
+A lab submission passes if it includes classification documentation, verifies Resource Groups/tags on supported resources, explains RAM impact, shows how to enable cost allocation tags, and defines a workflow for shared/temporary resources.
 
-## 12. Sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi Resource Group như tập chứa nhiều nhãn tùy ý | Không thể đặt một tài nguyên vào nhiều nhóm | Chọn một chiều ownership chính và dùng tag bổ sung |
-| Dồn production vào default resource group | Thiếu phân chia quyền và owner rõ ràng | Tạo nhóm theo quy ước, kiểm tra và chuyển có kiểm soát |
-| Dùng nhiều tên cho cùng một môi trường | Lọc/báo cáo thiếu tài nguyên | Chuẩn hóa value, tạo policy/checklist |
-| Cho rằng tag tạo bảo vệ mạng | Lộ quyền hoặc kết nối ngoài mong muốn | Dùng RAM, security group, VPC, policy và mã hóa phù hợp |
-| Chuyển nhóm mà không rà soát RAM | Mất quyền hợp lệ hoặc phát sinh quyền ngoài ý muốn | Review quyền trước/sau khi chuyển |
-| Nghĩ tag nhóm tự kế thừa vào mọi thành viên | Tài nguyên mới vẫn thiếu tag | Thiết lập Tag Policy hỗ trợ và kiểm chứng |
-| Cho rằng gắn tag sẽ chia lại hóa đơn cũ | Báo cáo tài chính thiếu hoặc sai kỳ | Enable cost allocation tag sớm và ghi nhận thời điểm hiệu lực |
-| Không quản lý tài nguyên dùng chung | Owner không rõ, chi phí bị gán nhầm | Có group shared và quy tắc phân bổ tài chính |
-| Dùng tên thay resource ID trong automation | Có thể thao tác nhầm khi trùng/đổi tên | Dùng ID làm khóa tham chiếu |
-| Ghi secret vào tag | Metadata bị lộ ở công cụ vận hành/báo cáo | Dùng cơ chế quản lý secret riêng |
-| KPI coverage tính cả sản phẩm không hỗ trợ tag | Kết luận sai về tuân thủ | Phân phạm vi theo loại sản phẩm được hỗ trợ |
+| Treating Resource Group as a bag of arbitrary labels | Cannot put one resource in multiple groups | Pick one primary ownership dimension and use tags for the rest |
+| Dumping production into the default resource group | Lack of clear permission boundaries and ownership | Create groups per convention, audit, and transfer carefully |
+| Using multiple names for the same environment | Incomplete filtering/reporting | Standardize values, create policies/checklists |
+| Assuming tags provide network protection | Unintended access or connections | Use RAM, security groups, VPCs, policies, and encryption |
+| Transferring groups without reviewing RAM | Loss of legitimate access or unintended privilege grants | Review permissions before and after transfer |
+| Assuming group tags automatically inherit to all members | New resources still lack tags | Configure supported Tag Policies and verify |
+| Assuming adding tags splits historical bills | Financial reports incomplete or inaccurate for past periods | Enable cost allocation tags early and record effective date |
+| Not managing shared resources | Unclear owner, misallocated costs | Use a shared group and financial allocation rules |
+| Using names instead of resource IDs in automation | Wrong resource targeted when names duplicate or change | Use IDs as reference keys |
+| Storing secrets in tags | Metadata exposed in operational tools/reports | Use dedicated secret management mechanisms |
+| Including tag-unsupported products in coverage KPIs | Skewed compliance conclusions | Scope KPIs by supported product types |
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge Self-Check
 
-**1. Một ECS của shop vừa ở production vừa thuộc nhóm vận hành team-commerce. Có cần ba Resource Group không?**
+**1. A shop ECS is both in production and operated by team-commerce. Does it need three Resource Groups?**
 
-Không. Resource Group là nhóm ownership chính; dùng tag để biểu diễn project, môi trường và owner. Một ECS thuộc đúng một Resource Group tại một thời điểm.
+No. Resource Group represents primary ownership; use tags to express project, environment, and owner. An ECS belongs to exactly one Resource Group at a time.
 
-**2. Resource Directory giải quyết vấn đề gì mà Resource Group không giải quyết?**
+**2. What problem does Resource Directory solve that Resource Group does not?**
 
-Tổ chức và quản trị **nhiều tài khoản**; Resource Group chỉ chứa tài nguyên trong **một tài khoản**.
+Organizing and governing **multiple accounts**; Resource Group holds resources within **a single account** only.
 
-**3. Vì sao đổi Resource Group có thể khiến CI/CD hoặc developer không được phép sửa ECS?**
+**3. Why might changing a Resource Group stop CI/CD or developers from modifying an ECS?**
 
-Quyền RAM có thể gắn với phạm vi nhóm. Khi ECS chuyển nhóm, phạm vi quyền nguồn không còn áp dụng như cũ; cần đánh giá service role và chính sách cụ thể.
+RAM permissions can be scoped to a group. When the ECS transfers groups, the source group permissions no longer apply as before; inspect service roles and specific policies.
 
-**4. Vì sao tag costcenter xuất hiện trên ECS nhưng chưa thấy trong Cost Analysis?**
+**4. Why might a costcenter tag appear on an ECS yet not show up in Cost Analysis?**
 
-Cần kiểm tra key đã được enable làm cost allocation tag, thời điểm phát hành hóa đơn, độ trễ dữ liệu và phạm vi loại chi phí.
+Check whether the key has been enabled as a cost allocation tag, invoice issuance timing, data latency, and cost-type scope.
 
-**5. Hai dự án dùng chung NAT Gateway thì phân loại ra sao?**
+**5. How should a NAT Gateway shared by two projects be classified?**
 
-Tài nguyên thuộc nhóm do platform quản trị nếu được hỗ trợ, gắn owner rõ ràng; dùng quy tắc phân bổ chi phí cho các dự án hưởng lợi.
+Place it in a platform-managed group if supported with a clear owner; apply cost allocation rules across the benefiting projects.
 
-**6. Có nên đưa mật khẩu hoặc token vào tag để dễ quản trị?**
+**6. Should passwords or tokens be put in tags for easier administration?**
 
-Không. Tag chỉ lưu metadata quản trị không nhạy cảm; secret cần được quản lý bằng cơ chế bảo mật phù hợp.
+No. Tags store only non-sensitive governance metadata; secrets must be handled by appropriate security mechanisms.
 
-**7. Tại sao không thể yêu cầu KPI tag coverage 100% trên toàn bộ tài nguyên mà không lọc loại sản phẩm?**
+**7. Why can't you require 100% tag coverage KPI across all resources without filtering by product type?**
 
-Vì một số loại tài nguyên không hỗ trợ tagging; cần đo trên phạm vi hỗ trợ và ghi nhận ngoại lệ.
+Because some resource types do not support tagging; measure within the supported scope and record exceptions.
 
-## 14. Thuật ngữ
+## 14. Glossary
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Resource Directory** | Tổ chức nhiều tài khoản Alibaba Cloud thành cấu trúc doanh nghiệp |
-| **Resource Group** | Nhóm logic gom tài nguyên trong một tài khoản để quản trị |
-| **Tag** | Cặp key:value giúp phân loại tài nguyên theo nhiều chiều |
-| **Predefined tag** | Định nghĩa tag có sẵn để dùng thống nhất |
-| **Tag Policy** | Cơ chế áp dụng quy chuẩn, kiểm tra và một số cách thực thi tag theo phạm vi hỗ trợ |
-| **Resource Center** | Công cụ xem/tìm kiếm tài nguyên theo account, Region, sản phẩm, ID, tên và tag |
-| **RAM** | Resource Access Management, quản lý danh tính và quyền |
-| **Cost allocation tag** | Key được bật để sử dụng trong phân bổ chi phí |
-| **Financial Unit / Cost Center** | Nhóm hoặc quy tắc gắn chi phí theo nhu cầu tài chính |
-| **Taxonomy** | Quy tắc thống nhất về chiều phân loại, tên, key và value |
-| **Drift** | Sai lệch giữa cấu hình thực tế và quy ước đã phê duyệt |
-| **Least privilege** | Chỉ cấp quyền tối thiểu cần thiết |
+| **Resource Directory** | Organizes multiple Alibaba Cloud accounts into an enterprise hierarchy |
+| **Resource Group** | Logical group aggregating resources inside a single account for governance |
+| **Tag** | Key:value pair classifying resources across multiple dimensions |
+| **Predefined tag** | Pre-configured tag definition for consistent usage |
+| **Tag Policy** | Mechanism to standardize, audit, and enforce tags within supported scope |
+| **Resource Center** | Tool to view/search resources by account, Region, product, ID, name, and tags |
+| **RAM** | Resource Access Management, managing identities and permissions |
+| **Cost allocation tag** | Key enabled for use in cost allocation |
+| **Financial Unit / Cost Center** | Group or rule assigning costs to meet financial needs |
+| **Taxonomy** | Unified rules for classification dimensions, names, keys, and values |
+| **Drift** | Discrepancy between actual configuration and approved conventions |
+| **Least privilege** | Granting only the minimum permissions necessary |
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-Các liên kết sau giúp đối chiếu khả năng hỗ trợ, giới hạn và các bước thực hiện khi dịch vụ thay đổi:
+The links below help verify service support, limits, and procedures as services evolve:
 
 1. [What is Resource Group? – Alibaba Cloud](https://www.alibabacloud.com/help/en/resource-management/resource-group/product-overview/resource-group-overview).
 2. [Best practices for designing resource groups](https://www.alibabacloud.com/help/en/resource-management/resource-group/use-cases/best-practices-for-designing-resource-groups).
@@ -555,4 +555,4 @@ Các liên kết sau giúp đối chiếu khả năng hỗ trợ, giới hạn v
 11. [Cost allocation tags – Expenses and Costs](https://www.alibabacloud.com/help/en/user-center/cost-label).
 12. [Cost allocation management – Expenses and Costs](https://www.alibabacloud.com/help/en/user-center/revenue-management/).
 
-**Ghi nhớ:** Resource Group trả lời **“tài nguyên thuộc trách nhiệm quản trị của nhóm nào?”**, tag mô tả **“tài nguyên có những thuộc tính phân loại nào?”**; chỉ khi kết hợp RAM, inventory, kiểm tra tuân thủ và báo cáo chi phí, việc phân loại mới trở thành quy trình quản trị có thể kiểm chứng.
+**Key takeaway:** Resource Groups answer **"which team holds governance responsibility for this resource?"**, while tags describe **"what classification attributes does this resource have?"** Only when combined with RAM, inventory, compliance checks, and cost reporting does classification become an auditable governance process.

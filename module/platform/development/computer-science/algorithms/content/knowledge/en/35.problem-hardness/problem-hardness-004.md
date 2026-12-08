@@ -1,220 +1,220 @@
-# Bài toán quyết định, chứng chỉ và kiểm tra lời giải
+# Decision Problems, Certificates, and Solution Verification
 
-> **Chủ đề:** Computer Science Algorithms → **Độ khó bài toán**.  
-> **Mục tiêu:** Phân biệt bài toán **quyết định** (YES/NO), bài toán tìm kiếm và tối ưu; nắm định nghĩa **chứng chỉ** (*certificate/witness*) và **bộ kiểm tra lời giải** (*verifier*) chạy trong thời gian đa thức; hiểu chính xác mối quan hệ giữa **P, NP, coNP, NP-hard, NP-complete**; phân biệt *tự tìm nghiệm* với *kiểm một nghiệm được cung cấp*. Bài có **5 chương trình Java 17 độc lập** kiểm chứng chứng chỉ cho CNF-SAT, CLIQUE, SUBSET SUM, HAMILTONIAN CYCLE và GRAPH COLORING, các ví dụ hợp lệ/giả mạo, chứng minh đúng, phân tích theo kích thước đầu vào nhị phân và bài tập có đáp án.
+> **Topic:** Computer Science Algorithms → **Problem Hardness**.  
+> **Goal:** Distinguish **decision** problems (YES/NO) from search and optimization problems; grasp the definition of a **certificate/witness** and a polynomial-time **verifier**; accurately understand the relationships among **P, NP, coNP, NP-hard, NP-complete**; distinguish *finding a solution yourself* from *verifying a provided solution*. The lesson includes **5 standalone Java 17 programs** verifying certificates for CNF-SAT, CLIQUE, SUBSET SUM, HAMILTONIAN CYCLE, and GRAPH COLORING, valid/forged examples, correctness proofs, analysis in binary input size, and exercises with answers.
 
-## 1. Bài toán quyết định trả lời câu hỏi gì?
+## 1. What question does a decision problem answer?
 
-Một **bài toán quyết định** nhận một **thể hiện** (*instance*) x và trả về đúng một trong hai kết quả:
+A **decision problem** takes an **instance** x and returns exactly one of two outcomes:
 
-- **YES:** thể hiện có tính chất cần hỏi.
-- **NO:** thể hiện không có tính chất đó.
+- **YES:** the instance has the requested property.
+- **NO:** the instance does not have that property.
 
-Ví dụ:
+Examples:
 
-- “Đồ thị G có **clique kích thước ít nhất k** không?”
-- “Có thể chọn một số phần tử của dãy sao cho tổng **đúng bằng T** không?”
-- “Công thức Boolean F có **một phép gán làm F đúng** không?”
-- “Đồ thị có chu trình đi qua **mỗi đỉnh đúng một lần** rồi về đầu không?”
-- “Có thể tô đồ thị bằng **không quá k màu** mà hai đầu mọi cạnh khác màu không?”
+- “Does graph G have a **clique of size at least k**?”
+- “Can some elements of the sequence be chosen to sum to **exactly T**?”
+- “Does Boolean formula F have **an assignment making F true**?”
+- “Does the graph have a cycle visiting **every vertex exactly once** and returning to the start?”
+- “Can the graph be colored using **at most k colors** so that the endpoints of every edge have different colors?”
 
-Câu trả lời YES/NO thường ngắn hơn nhiều so với việc **tìm** một nghiệm cụ thể.
+A YES/NO answer is usually much shorter than **finding** a concrete solution.
 
-### 1.1. Quyết định, tìm kiếm và tối ưu
+### 1.1. Decision, search, and optimization
 
-Ba dạng câu hỏi có liên quan nhưng không đồng nhất:
+Three related yet distinct types of questions:
 
-| Dạng | Ví dụ CLIQUE | Đầu ra |
+| Type | CLIQUE example | Output |
 |---|---|---|
-| **Quyết định** | Có clique ≥k không? | YES/NO |
-| **Tìm kiếm** | Hãy chỉ ra một clique ≥k, nếu có | Tập đỉnh hoặc thông báo không tồn tại |
-| **Tối ưu** | Clique lớn nhất có bao nhiêu đỉnh? | Giá trị tối ưu ω(G), có thể kèm đỉnh |
+| **Decision** | Is there a clique ≥k? | YES/NO |
+| **Search** | Exhibit a clique ≥k, if one exists | Vertex set or notice of non-existence |
+| **Optimization** | How many vertices are in the largest clique? | Optimal value ω(G), possibly with vertices |
 
-Tương tự, TSP tối ưu hỏi độ dài tour nhỏ nhất, còn **TSP quyết định** hỏi “Có tour có tổng chi phí ≤B không?”.
+Similarly, optimization TSP asks for the shortest tour length, whereas **decision TSP** asks “Is there a tour with total cost ≤B?”.
 
-Đối với nhiều bài toán, có thể chuyển từ **tối ưu** sang nhiều truy vấn **quyết định** bằng tìm nhị phân trên giá trị mục tiêu khi có các giới hạn và biểu diễn thích hợp. Tuy nhiên phải tính cả số bit của ngưỡng, và một oracle YES/NO không tự động đưa ra **chứng chỉ đường đi** nếu không có cơ chế khôi phục.
+For many problems, one can reduce **optimization** to multiple **decision** queries via binary search on the objective value given suitable bounds and representations. However, one must account for the bit-length of the threshold, and a YES/NO oracle does not automatically output a **path certificate** without a recovery mechanism.
 
-### 1.2. Một bài toán quyết định là một tập ngôn ngữ
+### 1.2. A decision problem is a language
 
-Trong lý thuyết độ phức tạp, ta chọn một cách mã hóa hợp lệ thể hiện x thành chuỗi nhị phân:
+In complexity theory, we fix a valid encoding of instance x into a binary string:
 
 `enc(x)∈{0,1}*`.
 
-Bài toán tương ứng với **ngôn ngữ YES**:
+The problem corresponds to its **YES language**:
 
-`L = { enc(x) | câu trả lời cho x là YES }`.
+`L = { enc(x) | the answer for x is YES }`.
 
-Một thuật toán giải bài toán quyết định phải phân biệt thành viên và không thành viên của L.
+An algorithm solving a decision problem must distinguish members from non-members of L.
 
-Đầu vào sai cú pháp theo quy ước thường được **từ chối**, nhưng việc validate định dạng **khác** với kết luận rằng một thể hiện hợp lệ là NO. Các demo trong bài dùng một quy ước rõ: nếu dữ liệu instance/certificate không đúng định dạng, `verify` trả `false`.
+Syntactically malformed inputs are conventionally **rejected**, yet format validation **differs** from concluding that a valid instance is NO. The demos in this lesson use a clear convention: if instance/certificate data is malformed, `verify` returns `false`.
 
-### 1.3. “Có thể kiểm nhanh” không có nghĩa “có thể tìm nhanh”
+### 1.3. “Can verify quickly” does not mean “can find quickly”
 
-Một Sudoku đã điền đầy đủ thường dễ kiểm so với việc tự điền. Một tour TSP đã cho dễ cộng chi phí so với việc tìm tour ngắn nhất. Điều này là **trực giác hữu ích** để hiểu NP, nhưng cần định nghĩa chính thức theo **độ dài mã hóa** và giới hạn thời gian đa thức.
+A completed Sudoku is usually easy to check compared to filling it in yourself. A given TSP tour is easy to sum up compared to finding the shortest tour. This is **useful intuition** for understanding NP, yet formal definitions must rely on **encoding length** and polynomial time bounds.
 
-## 2. Kích thước đầu vào là số bit, không chỉ số đối tượng
+## 2. Input size is bit count, not just object count
 
-Độ phức tạp đa thức tính theo **độ dài chuỗi mã hóa input**, ký hiệu `N=|enc(x)|`, chứ không nhất thiết theo giá trị của các số trong input.
+Polynomial complexity is measured in **the length of the input encoding string**, denoted `N=|enc(x)|`, not necessarily the numeric values in the input.
 
-Ví dụ số nguyên T được mã hóa nhị phân cần `Θ(log2(T+1))` bit khi T≥0. Một thuật toán có thời gian O(nT) có thể chạy rất lâu khi T lớn, và **không phải** đa thức theo `n+log T` nói chung.
+For example, an integer T encoded in binary requires `Θ(log2(T+1))` bits when T≥0. An algorithm taking O(nT) time can run very long when T is large, and **is not** polynomial in `n+log T` in general.
 
-### 2.1. Cấu trúc đồ thị
+### 2.1. Graph structures
 
-Một đồ thị n đỉnh:
+An n-vertex graph:
 
-- Ma trận kề `boolean[n][n]` chiếm Θ(n²) ô; kiểm định dạng/đối xứng có thể tốn O(n²).
-- Danh sách cạnh có m cạnh chiếm khoảng O(m log n) bit cộng thông tin n và overhead mã hóa.
-- Một tập k đỉnh bằng ID trong `[0,n)` cần O(k log n) bit, không phải O(k) bit trong mô hình bit chuẩn.
+- An adjacency matrix `boolean[n][n]` occupies Θ(n²) entries; validating format/symmetry can take O(n²).
+- An edge list with m edges occupies roughly O(m log n) bits plus information on n and encoding overhead.
+- A set of k vertex IDs in `[0,n)` requires O(k log n) bits, not O(k) bits in the standard bit model.
 
-Nếu thuật toán phân tích bằng phép toán trên chỉ số Java `int` có giới hạn hữu hạn, ta có thể nói O(n²) **word operations**; để khẳng định đa thức lý thuyết cần tính thêm kích thước biểu diễn của các số liên quan.
+If an algorithm is analyzed in operations on bounded Java `int` indices, one can state O(n²) **word operations**; to claim theoretical polynomiality, representation sizes of all numbers involved must be accounted for.
 
-### 2.2. Dữ liệu số lớn
+### 2.2. Large numeric data
 
-SUBSET SUM có n số a_i và mục tiêu T. Kích thước input liên quan tới **tổng số bit các số**, không phải chỉ n. Một chứng chỉ chỉ gồm **các vị trí chọn**, nên có độ dài đa thức dù tổng có thể vượt `long`.
+SUBSET SUM has n numbers a_i and target T. Input size relates to the **total bit count of the numbers**, not just n. A certificate consists only of **the selected positions**, so it has polynomial length even if the sum exceeds `long`.
 
-### 2.3. Cách mã hóa không được giấu thông tin siêu lớn
+### 2.3. Encodings must not hide giant information
 
-Định nghĩa của lớp độ phức tạp dùng các mã hóa “hợp lý” có thể chuyển đổi trong thời gian đa thức. Nếu tùy ý cho một trường chứa một số khổng lồ dưới dạng một ký tự đặc biệt, tuyên bố thời gian “đa thức” có thể đánh lừa. Khi phân tích thuật toán, hãy công bố cách mã hóa **nhị phân/unary** và loại dữ liệu.
+Complexity-class definitions use “reasonable” encodings convertible in polynomial time. Arbitrarily allowing a field to store a giant number as a single special symbol makes “polynomial” time claims misleading. When analyzing algorithms, declare the **binary/unary** encoding and data types.
 
-## 3. Chứng chỉ (certificate/witness) là gì?
+## 3. What is a certificate (witness)?
 
-**Chứng chỉ YES** là thông tin bổ sung w, thường là một cấu trúc nghiệm cụ thể, giúp kiểm tra nhanh rằng instance x thực sự thuộc L.
+A **YES certificate** is additional information w, usually a concrete solution structure, enabling fast verification that instance x truly belongs to L.
 
-Ví dụ:
+Examples:
 
-| Bài toán | Chứng chỉ YES có thể là |
+| Problem | Possible YES certificate |
 |---|---|
-| SAT | Các giá trị true/false của biến |
-| CLIQUE | Danh sách k đỉnh đôi một kề nhau |
-| SUBSET SUM | Danh sách vị trí các số được chọn |
-| HAMILTONIAN CYCLE | Hoán vị các đỉnh theo thứ tự đi tour |
-| k-COLORING | Nhãn màu của từng đỉnh |
-| TSP quyết định | Thứ tự tour có chi phí ≤B |
-| VERTEX COVER | Danh sách đỉnh phủ mọi cạnh |
-| INDEPENDENT SET | Danh sách đỉnh không có cạnh nối từng cặp |
+| SAT | True/false values of the variables |
+| CLIQUE | List of k pairwise adjacent vertices |
+| SUBSET SUM | List of indices of chosen numbers |
+| HAMILTONIAN CYCLE | Permutation of vertices in tour order |
+| k-COLORING | Color label for each vertex |
+| Decision TSP | Tour order with cost ≤B |
+| VERTEX COVER | List of vertices covering every edge |
+| INDEPENDENT SET | List of vertices with no edge between any pair |
 
-Một chứng chỉ phải **gắn với thể hiện cụ thể**. Không thể dùng assignment của công thức F1 để khẳng định F2 thỏa mãn trừ khi kiểm lại trên F2.
+A certificate must be **tied to a specific instance**. One cannot use an assignment for formula F1 to assert F2 is satisfiable without checking it on F2.
 
-### 3.1. Hai điều kiện logic bắt buộc
+### 3.1. Two mandatory logical conditions
 
-Một bộ kiểm tra `V(x,w)` phải phân biệt:
+A verifier `V(x,w)` must satisfy:
 
-- **Tính đầy đủ (*completeness*):** Nếu x là YES, tồn tại **ít nhất một** w hợp lệ khiến `V(x,w)=true`.
-- **Tính đúng đắn (*soundness*):** Nếu `V(x,w)=true` thì x **thực sự là YES**; chứng chỉ giả không được lọt qua.
+- **Completeness:** If x is YES, there exists **at least one** valid w such that `V(x,w)=true`.
+- **Soundness:** If `V(x,w)=true`, then x **truly is YES**; forged certificates must not pass.
 
-Cả hai đều thiết yếu. Một hàm `verify` **luôn trả false** có soundness một cách rỗng nhưng không có completeness. Một hàm **luôn trả true** có completeness nhưng soundness sai.
+Both are essential. A `verify` function that **always returns false** has soundness vacuously yet lacks completeness. One that **always returns true** has completeness yet fails soundness.
 
-### 3.2. Không chấp nhận chưa đủ để nói NO
+### 3.2. Rejection is insufficient to claim NO
 
-Nếu `V(x,w)=false`, kết luận đúng là:
+If `V(x,w)=false`, the valid conclusion is:
 
-> “Chứng chỉ **w này** không xác nhận YES cho x.”
+> “**This certificate w** does not confirm YES for x.”
 
-Nó **không** đồng nghĩa:
+It **does not** mean:
 
-> “Không tồn tại chứng chỉ nào khác, nên x chắc chắn là NO.”
+> “No other certificate exists, so x is definitely NO.”
 
-Ví dụ một tập 3 đỉnh không tạo clique không ngăn cản đồ thị có **một tập 3 đỉnh khác** tạo clique.
+For example, a set of 3 vertices failing to form a clique does not prevent the graph from having **a different set of 3 vertices** forming a clique.
 
-### 3.3. Chứng chỉ không phải lời giải do verifier tạo
+### 3.3. A certificate is not generated by the verifier
 
-Verifier nhận w từ bên ngoài và chỉ kiểm. Nó không cần chọn biến SAT, tìm clique, tìm tour, hay duyệt hết các tập con. Chính việc **tìm w** có thể là phần khó.
+The verifier receives w from outside and merely checks it. It does not need to pick SAT variables, search for cliques, search for tours, or enumerate subsets. **Finding w** itself may be the hard part.
 
-## 4. Định nghĩa NP bằng bộ kiểm tra đa thức
+## 4. Defining NP via polynomial-time verifiers
 
-Ngôn ngữ L thuộc NP nếu tồn tại:
+A language L belongs to NP if there exist:
 
-- Một đa thức p(N).
-- Một thuật toán **xác định** V chạy trong thời gian đa thức theo N (khi w có độ dài bị chặn bởi p(N)).
+- A polynomial p(N).
+- A **deterministic** algorithm V running in polynomial time in N (when w has length bounded by p(N)).
 
-Sao cho với mọi x hợp lệ:
+Such that for every valid x:
 
-`x ∈ L ⇔ tồn tại w, |w|≤p(|x|) và V(x,w)=1`.
+`x ∈ L ⇔ there exists w, |w|≤p(|x|) and V(x,w)=1`.
 
-Định nghĩa có hai yếu tố độc lập:
+The definition has two independent components:
 
-1. **Độ dài chứng chỉ** được chặn bởi một đa thức theo kích thước input.
-2. **Chi phí kiểm chứng** chứng chỉ không vượt thời gian đa thức.
+1. **Certificate length** is bounded by a polynomial in input size.
+2. **Verification cost** of the certificate does not exceed polynomial time.
 
-Chỉ nói “đã có đáp án nên kiểm nhanh” mà không nêu cách kiểm và độ dài chứng chỉ là chưa chứng minh thuộc NP.
+Merely saying “once given the answer, checking is fast” without specifying the check procedure and certificate length does not prove NP membership.
 
-### 4.1. Vì sao “nondeterministic” xuất hiện trong tên NP?
+### 4.1. Why does “nondeterministic” appear in the name NP?
 
-NP là viết tắt của *nondeterministic polynomial time*. Trong mô hình máy Turing không đơn định, máy có thể “đoán” w theo nhánh không đơn định rồi kiểm trong thời gian đa thức.
+NP stands for *nondeterministic polynomial time*. In the nondeterministic Turing machine model, a machine can “guess” w along a nondeterministic branch and verify it in polynomial time.
 
-Định nghĩa bằng chứng chỉ ở trên **tương đương** mô hình này về lớp ngôn ngữ. Không nên diễn giải “máy tính chạy ngẫu nhiên vài lần là đoán đúng” — không đơn định là **một mô hình toán học**, không phải một thuật toán randomized hiệu quả thực tế.
+The certificate definition above is **equivalent** to this model at the language-class level. One should not interpret it as “a computer running randomly a few times guesses right” — nondeterminism is **a mathematical model**, not a practical efficient randomized algorithm.
 
-### 4.2. Không cần chứng chỉ ngắn cho mọi NO theo định nghĩa NP
+### 4.2. Short certificates are not required for NO by NP's definition
 
-NP mô tả **chứng chỉ YES**. Một instance NO có thể không có chứng chỉ NO ngắn dễ kiểm bằng cơ chế tương tự.
+NP characterizes **YES certificates**. A NO instance might not have a short NO certificate easily verifiable by the same mechanism.
 
-Lớp **coNP** chứa những ngôn ngữ có **phần bù nằm trong NP**. Ví dụ UNSAT (công thức không thỏa mãn) nằm trong coNP, vì phần bù của nó là SAT thuộc NP. Không được khẳng định từ đây rằng đã có chứng chỉ NO đa thức cho mọi công thức SAT.
+The class **coNP** contains languages whose **complements lie in NP**. For example, UNSAT (unsatisfiable formulas) is in coNP because its complement SAT is in NP. One must not conclude from this that polynomial-size NO certificates exist for every SAT formula.
 
-### 4.3. Trường hợp P
+### 4.3. The case of P
 
-P là lớp bài toán quyết định giải được trong thời gian đa thức **bằng thuật toán xác định**. Ta có:
+P is the class of decision problems solvable in polynomial time **by a deterministic algorithm**. We have:
 
 `P ⊆ NP`.
 
-Nếu biết một thuật toán quyết định đa thức, ta có thể làm verifier **bỏ qua w** và tự chạy thuật toán; cũng có thể coi chứng chỉ là chuỗi rỗng.
+Given a polynomial-time decision algorithm, a verifier can **ignore w** and run the algorithm itself; equivalently, the certificate can be the empty string.
 
-Mọi bài toán trong P cũng có ngôn ngữ phần bù trong P, do đổi YES/NO; vì thế:
+Every problem in P also has its complement language in P, by flipping YES/NO; thus:
 
 `P ⊆ NP ∩ coNP`.
 
-Điều đó không khẳng định `NP=coNP`.
+This does not establish `NP=coNP`.
 
-## 5. NP, NP-hard và NP-complete không giống nhau
+## 5. NP, NP-hard, and NP-complete are not the same
 
-| Khái niệm | Định nghĩa cốt lõi | Hệ quả |
+| Concept | Core definition | Consequence |
 |---|---|---|
-| **P** | Quyết định trong thời gian đa thức xác định | Có thuật toán quyết định nhanh theo lý thuyết |
-| **NP** | Có chứng chỉ YES dài đa thức và kiểm đa thức | **Không nhất thiết** đã biết cách tìm w nhanh |
-| **coNP** | Phần bù ngôn ngữ ở NP | Quan tâm chứng cứ về NO của bài toán gốc |
-| **NP-hard** | Mọi bài trong NP quy giảm đa thức đến bài này | Ít nhất khó như mọi bài NP theo phép giảm được chọn |
-| **NP-complete** | **Vừa ở NP vừa NP-hard** | Đại diện khó nhất bên trong NP |
+| **P** | Decidable in deterministic polynomial time | Has a theoretically fast decision algorithm |
+| **NP** | Has polynomial-length YES certificate and polynomial verifier | **Not necessarily** known how to find w quickly |
+| **coNP** | Complement language is in NP | Concerns witnesses for NO of the original problem |
+| **NP-hard** | Every problem in NP polynomial-time reduces to this problem | At least as hard as every NP problem under the chosen reduction |
+| **NP-complete** | **Both in NP and NP-hard** | Hardest representatives inside NP |
 
-**Kiểm nhanh chứng chỉ YES chỉ chứng minh tính thuộc NP**, **không** chứng minh NP-hard hay NP-complete.
+**Fast verification of YES certificates only proves membership in NP**, **not** NP-hardness or NP-completeness.
 
-### 5.1. Có thể NP-hard mà không nằm trong NP
+### 5.1. Can be NP-hard without being in NP
 
-Một bài toán tối ưu hoặc một bài toán ngôn ngữ ngoài NP vẫn có thể NP-hard. Do đó “NP-hard” không tự cho biết nó có chứng chỉ YES đa thức, thậm chí không nhất thiết là bài toán quyết định.
+An optimization problem or a language outside NP can still be NP-hard. Thus “NP-hard” does not automatically tell you it has a polynomial YES certificate, nor must it even be a decision problem.
 
-### 5.2. Những ví dụ kinh điển
+### 5.2. Classic examples
 
-- SAT và 3-SAT: NP-complete.
+- SAT and 3-SAT: NP-complete.
 - CLIQUE decision: NP-complete.
 - VERTEX COVER decision: NP-complete.
-- HAMILTONIAN CYCLE decision (đồ thị tổng quát): NP-complete.
-- SUBSET SUM decision với số nguyên dương mã hóa nhị phân: NP-complete.
-- 3-COLORING: NP-complete; **2-COLORING** giải được đa thức bằng kiểm lưỡng phân.
-- TSP decision trong dạng chuẩn tổng quát phù hợp: NP-complete; **TSP optimization** thường gọi NP-hard, không gọi bản tối ưu là một ngôn ngữ NP-complete nếu chưa chuyển về dạng quyết định.
+- HAMILTONIAN CYCLE decision (general graphs): NP-complete.
+- SUBSET SUM decision with binary-encoded positive integers: NP-complete.
+- 3-COLORING: NP-complete; **2-COLORING** is solvable in polynomial time via bipartiteness check.
+- TSP decision in an appropriate general standard form: NP-complete; **TSP optimization** is commonly called NP-hard, and an optimization variant is not called an NP-complete language without converting it to decision form.
 
-### 5.3. P so với NP
+### 5.3. P versus NP
 
-Câu hỏi `P=?NP` **chưa có lời giải được chấp nhận**. Việc một verifier chạy nhanh không trả lời câu hỏi này.
+The question `P=?NP` **has no accepted solution**. A verifier running fast does not answer this question.
 
-Không được viết “NP là các bài toán không giải được nhanh” hoặc “NP nghĩa là non-polynomial”. Những phát biểu đó sai: P là **tập con của NP**.
+Do not write “NP are problems that cannot be solved quickly” or “NP means non-polynomial.” Those statements are false: P is a **subset of NP**.
 
-## 6. Cấu trúc một verifier an toàn
+## 6. Structure of a safe verifier
 
-Một verifier nhận:
+A verifier receives:
 
-`Instance x` và `Certificate w`.
+`Instance x` and `Certificate w`.
 
-Nó phải:
+It must:
 
-1. **Kiểm định dạng** instance: kích thước, dữ liệu, quy ước đồ thị, giá trị mục tiêu.
-2. **Kiểm định dạng** certificate: độ dài, loại giá trị, miền chỉ số.
-3. **Kiểm không có dữ liệu giả**: ID vượt range, phần tử trùng không hợp lệ, cạnh không tồn tại, giá trị tổng bị tràn.
-4. **Kiểm trực tiếp tính chất** đề bài yêu cầu.
-5. Chỉ trả true khi **mọi điều kiện đều đúng**.
+1. **Validate the format** of the instance: dimensions, data, graph conventions, target value.
+2. **Validate the format** of the certificate: length, value types, index ranges.
+3. **Check for forged data**: out-of-range IDs, invalid duplicate elements, non-existent edges, sum overflow.
+4. **Directly check the property** requested by the problem.
+5. Return true only when **all conditions hold**.
 
-Không được dùng một kết quả kiểm từng phần để chấp nhận sớm trước khi đã xác nhận toàn bộ cấu trúc đầu vào hợp lệ.
+Do not use a partial check to accept early before confirming that the entire input structure is valid.
 
-### 6.1. Verifier không phải chương trình tìm kiếm
+### 6.1. A verifier is not a search program
 
-Sai thiết kế:
+Bad design:
 
 ```text
 verify(graph, certificate):
@@ -223,71 +223,71 @@ verify(graph, certificate):
     return success
 ```
 
-Đây đã biến **kiểm tra** thành **tự giải**. Muốn chứng minh NP membership, verifier nên dùng trực tiếp witness, không thử lại vô số witness khác.
+This turns **verification** into **solving**. To prove NP membership, the verifier must use the supplied witness directly, without trying countless other witnesses.
 
-### 6.2. Độ dài của w
+### 6.2. Length of w
 
-Nếu w ngắn nhưng câu lệnh “kiểm w” thực chất chạy một hàm thời gian mũ, ta vẫn **chưa chứng minh thuộc NP**.
+If w is short yet the “check w” routine actually runs an exponential-time function, **NP membership is still not proven**.
 
-Ngược lại, việc thử **tất cả** w có thể tốn thời gian mũ, nhưng điều đó không ảnh hưởng đến việc **mỗi lần kiểm một w** chỉ tốn đa thức.
+Conversely, trying **all** w can take exponential time, yet that does not affect **each verification of a single w** taking polynomial time.
 
-### 6.3. Dữ liệu không đáng tin
+### 6.3. Untrusted data
 
-Trong Java, certificate có thể đến từ file/API không đáng tin. Kiểm null, ID âm, ID vượt mảng, phần tử trùng, matrix không đối xứng, cạnh tự nối hoặc dữ liệu số tràn. Một exception thay vì false có thể là lỗi chất lượng API; nhưng cả hai đều **không phải** chứng nhận YES.
+In Java, a certificate may come from an untrusted file/API. Check for null, negative IDs, out-of-bounds IDs, duplicate elements, asymmetric matrices, self-loops, or integer overflow. An exception instead of false may be an API quality bug; either way, neither is a YES confirmation.
 
-## 7. CNF-SAT: chứng chỉ là phép gán Boolean
+## 7. CNF-SAT: certificate is a Boolean assignment
 
-Một công thức Boolean dạng chuẩn hội (*conjunctive normal form*, CNF) là phép **AND** của các mệnh đề (*clauses*), mỗi clause là **OR** của các literal. Literal là biến x_i hoặc phủ định ¬x_i.
+A Boolean formula in conjunctive normal form (CNF) is an **AND** of **clauses**, where each clause is an **OR** of literals. A literal is a variable x_i or its negation ¬x_i.
 
-Ví dụ:
+Example:
 
 `F = (x1 ∨ ¬x2 ∨ x3) ∧ (¬x1 ∨ x2) ∧ (x2 ∨ ¬x3)`.
 
-Hỏi: Có phép gán `(x1,x2,x3)` làm F đúng không?
+Question: Is there an assignment `(x1,x2,x3)` making F true?
 
-### 7.1. Chứng chỉ
+### 7.1. Certificate
 
-Một mảng `boolean[n]` mô tả giá trị của n biến; độ dài O(n) bit trong mô hình toán học. Một verifier duyệt từng clause và kiểm có **ít nhất một literal đúng**.
+An array `boolean[n]` describing values for n variables; length O(n) bits in the mathematical model. A verifier scans each clause and checks that **at least one literal is true**.
 
-Với:
+With:
 
 `x1=true, x2=true, x3=false`,
 
-cả ba clause đều đúng. Do đó F là YES và mảng này là một chứng chỉ hợp lệ.
+all three clauses evaluate to true. Thus F is YES and this array is a valid certificate.
 
-Với:
+With:
 
 `x1=false, x2=true, x3=false`,
 
-clause đầu `(x1 ∨ ¬x2 ∨ x3)` là false. Chứng chỉ này **không hợp lệ**, dù F vẫn có phép gán khác thỏa mãn.
+the first clause `(x1 ∨ ¬x2 ∨ x3)` is false. This certificate is **invalid**, even though F still has another satisfying assignment.
 
-### 7.2. Mã hóa signed-literal trong Java
+### 7.2. Signed-literal encoding in Java
 
-Quy ước literal nguyên:
+Integer literal convention:
 
-- `+i` đại diện x_i.
-- `-i` đại diện ¬x_i.
-- i trong `[1,n]`.
-- `0` không phải literal hợp lệ.
-- `Integer.MIN_VALUE` phải được xử lý không tràn khi lấy trị tuyệt đối; chuyển sang `long` **trước khi gọi Math.abs**.
+- `+i` represents x_i.
+- `-i` represents ¬x_i.
+- i in `[1,n]`.
+- `0` is not a valid literal.
+- `Integer.MIN_VALUE` must be handled without overflow when taking absolute value; cast to `long` **before calling Math.abs**.
 
-Thành phần `int[][]` chứa mảng các clause. Verifier kiểm **tất cả literal** thuộc miền trước khi đánh giá, tránh một clause đúng sớm che mất dữ liệu malformed phía sau.
+The `int[][]` component holds the array of clauses. The verifier checks **all literals** are in range before evaluating, preventing an early satisfied clause from masking malformed data later on.
 
-### 7.3. Trường hợp rỗng quan trọng
+### 7.3. Important empty cases
 
-- **CNF không có clause**: một AND rỗng được quy ước là true, **mọi phép gán** thỏa.
-- **Một clause rỗng**: OR rỗng là false, **không phép gán nào** thỏa.
-- Biến không xuất hiện trong F: có thể nhận bất kỳ giá trị nào; verifier vẫn kiểm mảng có đúng n biến theo schema.
+- **CNF with no clauses**: an empty AND is true by convention; **every assignment** satisfies it.
+- **An empty clause**: an empty OR is false; **no assignment** satisfies it.
+- Variables not appearing in F: can take any value; the verifier still checks the array has exactly n variables per schema.
 
-### 7.4. Độ phức tạp
+### 7.4. Complexity
 
-Đặt `L` là tổng số literal xuất hiện. Kiểm chứng cần O(n+L) lần truy cập/đánh giá logic khi input đã được biểu diễn phù hợp; nếu tính bit complexity, cần cộng chi phí đọc/giải mã literal và chỉ số. Chứng chỉ n bit là đa thức theo input đã mã hóa n biến và formula.
+Let `L` be the total number of literal occurrences. Verification takes O(n+L) accesses/evaluations when the input is suitably represented; for bit complexity, include the cost of reading/decoding literals and indices. An n-bit certificate is polynomial in the input encoding n variables and the formula.
 
-Không gian có thể O(1) bổ sung ngoài input/certificate cho cách cài đặt hai vòng, nếu chỉ dùng biến đếm.
+Auxiliary space can be O(1) beyond input/certificate for a two-loop implementation using only counter variables.
 
-## 8. Java 17 — verifier CNF-SAT không tự giải SAT
+## 8. Java 17 — CNF-SAT verifier without solving SAT
 
-Lưu **SatCertificateDemo.java**:
+Save **SatCertificateDemo.java**:
 
 ```java
 public class SatCertificateDemo {
@@ -358,7 +358,7 @@ public class SatCertificateDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 SatCertificateDemo.java
@@ -378,45 +378,45 @@ out-of-range literal: false
 zero literal: false
 ```
 
-**Diễn giải:** Dòng `invalid assignment: false` **không** chứng minh F là UNSAT; các dòng true đã cho thấy ít nhất một assignment làm F đúng. Việc xác nhận một assignment không đồng nghĩa một thuật toán đã **tìm ra** assignment ấy.
+**Interpretation:** The line `invalid assignment: false` **does not** prove F is UNSAT; the true lines show at least one assignment makes F true. Confirming an assignment does not mean an algorithm **found** that assignment.
 
-## 9. CLIQUE: kiểm một tập đỉnh đôi một kề nhau
+## 9. CLIQUE: checking a set of pairwise adjacent vertices
 
-Cho đồ thị vô hướng đơn G=(V,E) và số nguyên k≥0.
+Given a simple undirected graph G=(V,E) and an integer k≥0.
 
-Bài toán quyết định:
+Decision problem:
 
-> Có tập S⊆V với `|S|≥k` mà mọi cặp hai đỉnh khác nhau trong S được nối bởi cạnh không?
+> Does there exist a set S⊆V with `|S|≥k` such that every pair of distinct vertices in S is connected by an edge?
 
-Ta chỉ cần đưa một chứng chỉ có **đúng k đỉnh**, vì nếu có clique lớn hơn k thì chọn bất kỳ k đỉnh của nó cũng tạo clique.
+We only need to supply a certificate with **exactly k vertices**, because if a clique larger than k exists, picking any k vertices from it also forms a clique.
 
-### 9.1. Chứng chỉ
+### 9.1. Certificate
 
-Danh sách `S=[v1,...,vk]` với:
+A list `S=[v1,...,vk]` with:
 
-1. Đúng k phần tử.
-2. Từng ID thuộc `[0,n)`.
-3. Các đỉnh **phân biệt**.
-4. Với mọi i<j, cạnh `(vi,vj)` tồn tại.
+1. Exactly k elements.
+2. Each ID in `[0,n)`.
+3. **Distinct** vertices.
+4. For every i<j, edge `(vi,vj)` exists.
 
-Ví dụ đồ thị có tam giác `(0,1),(1,2),(0,2)`, tập `[0,1,2]` là chứng chỉ YES cho k=3.
+For example, if the graph has triangle `(0,1),(1,2),(0,2)`, the set `[0,1,2]` is a YES certificate for k=3.
 
-Tập `[0,1,4]` có thể thất bại nhưng **không chứng minh** đồ thị không có clique3.
+The set `[0,1,4]` may fail, yet that **does not prove** the graph has no 3-clique.
 
-### 9.2. Độ phức tạp và tính đúng
+### 9.2. Complexity and correctness
 
-Sau kiểm tra dữ liệu đồ thị là đơn/vô hướng, verifier kiểm O(k²) cặp đỉnh. Nếu dùng matrix `boolean[n][n]` và validate toàn đồ thị, tổng O(n²+k²)=O(n²) vì k≤n.
+After checking that the graph data is simple/undirected, the verifier checks O(k²) pairs of vertices. If using matrix `boolean[n][n]` and validating the full graph, total is O(n²+k²)=O(n²) since k≤n.
 
-- Nếu trả true, mọi cặp trong S kề nhau ⇒ S là clique k ⇒ instance YES (**soundness**).
-- Nếu G có clique ít nhất k, lấy k đỉnh của clique đó làm chứng chỉ ⇒ verifier trả true (**completeness**).
+- If returning true, all pairs in S are adjacent ⇒ S is a k-clique ⇒ YES instance (**soundness**).
+- If G has a clique of size at least k, pick k vertices from that clique as the certificate ⇒ verifier returns true (**completeness**).
 
-### 9.3. k=0 và trường hợp đặc biệt
+### 9.3. k=0 and special cases
 
-Tập rỗng được coi là clique kích thước0. Do đó **mọi đồ thị hợp lệ** trả YES với k=0. Nếu k>n thì chắc chắn NO. Những quy ước này giúp API xử lý biên một cách nhất quán.
+The empty set is considered a clique of size 0. Hence **every valid graph** returns YES for k=0. If k>n, the answer is definitely NO. These conventions keep API edge handling consistent.
 
-## 10. Java 17 — verifier CLIQUE
+## 10. Java 17 — CLIQUE verifier
 
-Lưu **CliqueCertificateDemo.java**:
+Save **CliqueCertificateDemo.java**:
 
 ```java
 public class CliqueCertificateDemo {
@@ -490,7 +490,7 @@ public class CliqueCertificateDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 CliqueCertificateDemo.java
@@ -509,104 +509,102 @@ four-vertex certificate: false
 malformed graph: false
 ```
 
-**Điểm dễ nhầm:** `missing edge: false` hoặc `four-vertex certificate: false` chỉ nói danh sách hiện tại không chứng minh YES. Muốn kết luận G không có clique4 phải có thuật toán quyết định/chứng minh bổ sung, không được suy từ việc một danh sách bị từ chối.
+**Common point of confusion:** `missing edge: false` or `four-vertex certificate: false` only states that the current list does not prove YES. Concluding that G has no 4-clique requires a decision algorithm or additional proof, and cannot be deduced from a single rejected list.
 
-## 11. VERTEX COVER và INDEPENDENT SET: hai chứng chỉ đồ thị khác
+## 11. VERTEX COVER and INDEPENDENT SET: two other graph certificates
 
 ### 11.1. Independent Set
 
-Một tập độc lập S có **không cặp đỉnh nào** của S nối bằng cạnh.
+An independent set S has **no pair of vertices** in S connected by an edge.
 
-Bài toán quyết định: Có independent set kích thước **ít nhất k** không?
+Decision problem: Is there an independent set of size **at least k**?
 
-Chứng chỉ: k ID đỉnh phân biệt và không cạnh nối giữa bất kỳ hai ID ấy. Verifier tương tự CLIQUE nhưng điều kiện cạnh đảo lại.
+Certificate: k distinct vertex IDs with no edge connecting any two of those IDs. The verifier resembles CLIQUE with the edge condition inverted.
 
 ### 11.2. Vertex Cover
 
-Một tập C⊆V là **vertex cover** nếu mỗi cạnh có **ít nhất một đầu mút** thuộc C.
+A set C⊆V is a **vertex cover** if every edge has **at least one endpoint** in C.
 
-Bài toán quyết định: Có vertex cover kích thước **không quá k** không?
+Decision problem: Is there a vertex cover of size **at most k**?
 
-Chứng chỉ: danh sách đỉnh C, có thể ngắn hơn k, và kiểm **mọi cạnh** đều được phủ. Nếu dữ liệu dùng danh sách cạnh có m cạnh, kiểm O(n+m+|C|) thao tác trên chỉ số trong cách cài đặt phù hợp. Kích thước chứng chỉ tối đa n ID.
+Certificate: vertex list C, possibly shorter than k, checking that **every edge** is covered. If using an edge list with m edges, checks take O(n+m+|C|) index operations in a suitable implementation. Maximum certificate size is n IDs.
 
-### 11.3. Quan hệ phần bù cực kỳ hữu ích
+### 11.3. An extremely useful complement relation
 
-Với cùng đồ thị G:
+For the same graph G:
 
-`C là vertex cover ⇔ V\C là independent set`.
+`C is a vertex cover ⇔ V\C is an independent set`.
 
-Chứng minh:
+Proof:
 
-- Nếu phần bù V\C chứa một cạnh có cả hai đầu mút nằm ngoài C, cạnh đó **không được phủ**, mâu thuẫn.
-- Nếu V\C độc lập, không cạnh nào có hai đầu ở ngoài C, nên **mọi cạnh** có ít nhất một đầu trong C.
+- If the complement V\C contains an edge with both endpoints outside C, that edge is **uncovered**, a contradiction.
+- If V\C is independent, no edge has both endpoints outside C, so **every edge** has at least one endpoint in C.
 
-Do đó:
+Therefore:
 
-`G có independent set kích thước ≥k ⇔ G có vertex cover kích thước ≤n−k`.
+`G has an independent set of size ≥k ⇔ G has a vertex cover of size ≤n−k`.
 
-Với đồ thị bù \u0305G (các cạnh giữa hai đỉnh khác nhau là những cặp **không có cạnh** trong G):
+With the complement graph \u0305G (edges between distinct vertices are those pairs **without an edge** in G):
 
-`G có clique kích thước ≥k ⇔ \u0305G có independent set kích thước ≥k`.
+`G has a clique of size ≥k ⇔ \u0305G has an independent set of size ≥k`.
 
-Kết hợp:
+Combining:
 
-`G có clique ≥k ⇔ \u0305G có vertex cover ≤n−k`.
+`G has a clique ≥k ⇔ \u0305G has a vertex cover ≤n−k`.
 
-Đây là cơ sở của một **phép giảm đa thức**, không phải chỉ là sự giống nhau ngẫu nhiên của code verifier.
+This is the basis of a **polynomial-time reduction**, not merely a coincidental similarity in verifier code.
 
-## 12. SUBSET SUM: kiểm tập chỉ số và tránh overflow
+## 12. SUBSET SUM: checking index sets and avoiding overflow
 
 Input:
 
-- Dãy số nguyên `a0,a1,...,a(n−1)`.
-- Mục tiêu T.
+- Sequence of integers `a0,a1,...,a(n−1)`.
+- Target T.
 
-Hỏi có tập chỉ số S⊆{0,...,n−1} sao cho:
+Ask: Does there exist an index set S⊆{0,...,n−1} such that:
 
-`Σ(i∈S) a_i = T`
+`Σ(i∈S) a_i = T`?
 
-không?
+### 12.1. Why is the certificate positions, not just values?
 
-### 12.1. Vì sao chứng chỉ là vị trí, không chỉ giá trị?
+If the sequence has two elements with **equal values** at two different positions, we are still allowed to pick them separately. Giving **indices** clearly defines that each element is used at most once in the 0/1 SUBSET SUM variant.
 
-Nếu dãy có hai phần tử **bằng giá trị** ở hai vị trí khác nhau, ta vẫn có quyền chọn chúng riêng biệt. Đưa **chỉ số** giúp định nghĩa rõ mỗi phần tử được dùng tối đa một lần trong phiên bản SUBSET SUM 0/1.
+The certificate is a list of distinct indices. The verifier:
 
-Chứng chỉ là danh sách chỉ số phân biệt. Verifier:
+1. Confirms every index lies in `[0,n)`.
+2. Ensures no duplicate indices.
+3. Sums the corresponding values accurately.
+4. Compares the sum with T.
 
-1. Xác nhận mọi chỉ số thuộc `[0,n)`.
-2. Không có chỉ số trùng.
-3. Cộng đúng các giá trị tương ứng.
-4. So tổng với T.
+### 12.2. Using BigInteger when accuracy is needed
 
-### 12.2. Dùng BigInteger khi cần chính xác
+In Java, the sum of `long` values can **overflow long** even when every number is valid. If overflow happens first and `BigInteger.valueOf(sum)` is called afterward, the true result cannot be recovered.
 
-Trong Java, tổng các `long` có thể **tràn long** dù mỗi số hợp lệ. Nếu đã tràn rồi mới gọi `BigInteger.valueOf(sum)`, không thể khôi phục kết quả.
-
-Cách đúng là chuyển từng phần tử sang BigInteger **trước phép cộng**:
+The right approach is converting each element to BigInteger **before addition**:
 
 `sum=sum.add(BigInteger.valueOf(a[index]))`.
 
-Ví dụ:
+For example:
 
 `Long.MAX_VALUE+Long.MAX_VALUE=18446744073709551614`
 
-trong số học nguyên chính xác, vượt giới hạn long.
+in exact integer arithmetic, exceeding the `long` limit.
 
-### 12.3. Độ phức tạp
+### 12.3. Complexity
 
-Chứng chỉ tối đa n chỉ số, mỗi chỉ số có O(log n) bit. Với các số có độ dài tối đa B bit và tổng s phần tử, cộng bằng BigInteger đòi O(s·(B+log n)) bit operations theo mô hình cộng tuyến tính thông thường, cộng chi phí kiểm chỉ số O(n+s). Toàn bộ vẫn **đa thức theo độ dài input**.
+The certificate has at most n indices, each taking O(log n) bits. With numbers of bit length at most B and s selected elements, summing with BigInteger takes O(s·(B+log n)) bit operations under standard linear addition, plus O(n+s) index checking. Total time remains **polynomial in input length**.
 
-Không được nói “cộng n số là O(n) thời gian bit” nếu các số có độ dài tùy ý. Trong mô hình word-RAM với long cố định, thời gian mỗi phép cộng là O(1) nhưng rủi ro overflow phải được quản lý.
+Do not say “summing n numbers takes O(n) bit time” when numbers can have arbitrary length. In word-RAM with fixed `long`, each addition is O(1), yet overflow risk must be managed.
 
-### 12.4. Pseudo-polynomial khác polynomial
+### 12.4. Pseudo-polynomial differs from polynomial
 
-Với SUBSET SUM có số không âm và T≥0, một giải thuật quy hoạch động thường có thời gian O(nT). Điều đó gọi **giả đa thức** (*pseudo-polynomial*): T có thể lớn theo hàm mũ của số bit `log T` trong input.
+For SUBSET SUM with nonnegative numbers and T≥0, a dynamic programming algorithm typically takes O(nT) time. That is called **pseudo-polynomial**: T can be exponential in the number of input bits `log T`.
 
-Việc tồn tại DP này không mâu thuẫn với SUBSET SUM mã hóa nhị phân là NP-complete. Phiên bản có số âm cần sửa mô hình DP/phạm vi giá trị; demo verifier chấp nhận cả số âm để nhấn mạnh việc kiểm tổng vẫn dễ.
+The existence of this DP does not contradict binary-encoded SUBSET SUM being NP-complete. The variant with negative numbers requires adjusting the DP model/value range; the verifier demo accepts negative numbers as well to highlight that checking a sum remains easy.
 
-## 13. Java 17 — SUBSET SUM verifier bằng BigInteger
+## 13. Java 17 — SUBSET SUM verifier using BigInteger
 
-Lưu **SubsetSumCertificateDemo.java**:
+Save **SubsetSumCertificateDemo.java**:
 
 ```java
 import java.math.BigInteger;
@@ -661,7 +659,7 @@ public class SubsetSumCertificateDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 SubsetSumCertificateDemo.java
@@ -681,43 +679,43 @@ beyond long verified: true
 signed subset: true
 ```
 
-**Quan trọng:** Chứng chỉ sai `wrong sum` không phủ định việc tồn tại tập `{10,21}` đạt31. Verifier chỉ kiểm **chứng chỉ đã được cung cấp**, không tự tìm tập mới.
+**Important:** The wrong certificate `wrong sum` does not deny the existence of subset `{10,21}` summing to 31. The verifier only checks **the provided certificate**, without searching for a new subset.
 
-## 14. HAMILTONIAN CYCLE: chứng chỉ là một hoán vị đỉnh
+## 14. HAMILTONIAN CYCLE: certificate is a vertex permutation
 
-Một **chu trình Hamilton** đi qua **mỗi đỉnh đúng một lần** và quay lại đỉnh đầu bằng một cạnh. Với đồ thị vô hướng đơn và quy ước chu trình có ít nhất **3 đỉnh**, instance YES nếu có một chu trình như vậy.
+A **Hamiltonian cycle** visits **each vertex exactly once** and returns to the starting vertex via an edge. For a simple undirected graph under the convention that a cycle has at least **3 vertices**, the instance is YES if such a cycle exists.
 
-### 14.1. Chứng chỉ
+### 14.1. Certificate
 
-Mảng `order` gồm n ID đỉnh, mô tả:
+An array `order` of n vertex IDs, describing:
 
 `order[0] → order[1] → ... → order[n−1] → order[0]`.
 
-Verifier kiểm:
+The verifier checks:
 
-1. Đúng **n** ID.
-2. Tất cả trong `[0,n)` và **không trùng**.
-3. Mỗi cạnh liên tiếp tồn tại.
-4. Cạnh **cuối về đầu** tồn tại.
-5. Đồ thị đáp ứng quy ước simple, undirected.
+1. Exactly **n** IDs.
+2. All in `[0,n)` with **no duplicates**.
+3. Every consecutive edge exists.
+4. The **closing edge from last to first** exists.
+5. The graph satisfies the simple, undirected convention.
 6. `n≥3`.
 
-Nếu bỏ bước4, code chỉ đang kiểm **đường đi Hamilton**, không phải **chu trình Hamilton**.
+If step 4 is omitted, the code is only checking a **Hamiltonian path**, not a **Hamiltonian cycle**.
 
-### 14.2. Phân biệt Hamilton và Euler
+### 14.2. Distinguishing Hamilton and Euler
 
-- **Hamilton:** đi qua mỗi **đỉnh** đúng một lần trong chu trình.
-- **Euler:** đi qua mỗi **cạnh** đúng một lần trong một đường đi/chu trình.
+- **Hamilton:** visits each **vertex** exactly once in the cycle.
+- **Euler:** traverses each **edge** exactly once in a path/cycle.
 
-Kiểm một tour Hamilton rất đơn giản khi thứ tự đỉnh đã được cho, nhưng việc tìm nó trong đồ thị tổng quát là một bài NP-complete ở dạng quyết định. Trái lại, có thuật toán đa thức quyết định tồn tại chu trình Euler trong đồ thị vô hướng bằng bậc đỉnh và liên thông thích hợp.
+Verifying a Hamiltonian tour is straightforward once the vertex order is given, yet finding one in general graphs is NP-complete in decision form. Conversely, there is a polynomial-time algorithm deciding Eulerian cycle existence in undirected graphs via vertex degrees and appropriate connectivity.
 
-### 14.3. Chi phí kiểm
+### 14.3. Verification cost
 
-Với adjacency matrix, kiểm tính hợp lệ đồ thị O(n²), chứng chỉ O(n), kiểm mỗi cạnh O(n). Tổng O(n²) thao tác trên ma trận; độ dài chứng chỉ O(n log n) bit.
+With an adjacency matrix, checking graph validity is O(n²), checking the certificate is O(n), and checking every edge is O(n). Total is O(n²) matrix operations; certificate length is O(n log n) bits.
 
-## 15. Java 17 — verifier HAMILTONIAN CYCLE
+## 15. Java 17 — HAMILTONIAN CYCLE verifier
 
-Lưu **HamiltonianCycleCertificateDemo.java**:
+Save **HamiltonianCycleCertificateDemo.java**:
 
 ```java
 public class HamiltonianCycleCertificateDemo {
@@ -798,7 +796,7 @@ public class HamiltonianCycleCertificateDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 HamiltonianCycleCertificateDemo.java
@@ -817,44 +815,44 @@ two-vertex convention: false
 malformed graph: false
 ```
 
-Dòng `two-vertex convention` minh họa quy ước **đồ thị vô hướng đơn**: một cặp đỉnh không tạo chu trình đơn dài2. Với multigraph hoặc đồ thị có hướng, cần công bố định nghĩa khác nếu muốn nhận chu trình dài2.
+The `two-vertex convention` line illustrates the **simple undirected graph** convention: a pair of vertices does not form a simple cycle of length 2. For multigraphs or directed graphs, a different definition must be declared if length-2 cycles are to be accepted.
 
-## 16. GRAPH COLORING: chứng chỉ là màu cho từng đỉnh
+## 16. GRAPH COLORING: certificate is a color for each vertex
 
-Bài toán k-COLORING quyết định:
+The k-COLORING decision problem:
 
-> Có thể gán cho mỗi đỉnh một trong k màu sao cho hai đầu mỗi cạnh có màu khác nhau không?
+> Can each vertex be assigned one of k colors so that the two endpoints of every edge have different colors?
 
-Một chứng chỉ là mảng `colors[v]` gồm n nhãn màu thuộc `[0,k)`.
+A certificate is an array `colors[v]` of n color labels in `[0,k)`.
 
 Verifier:
 
-1. Kiểm đồ thị hợp lệ theo quy ước simple, undirected.
-2. Kiểm đúng n nhãn màu.
-3. Kiểm `0≤colors[v]<k`.
-4. Với mọi cạnh `(u,v)`, kiểm `colors[u] != colors[v]`.
+1. Check that the graph is valid under the simple, undirected convention.
+2. Check there are exactly n color labels.
+3. Check `0≤colors[v]<k`.
+4. For every edge `(u,v)`, check `colors[u] != colors[v]`.
 
-### 16.1. Không dùng màu thừa cũng hợp lệ
+### 16.1. Using fewer colors is also valid
 
-“Dùng không quá k màu” cho phép một chứng chỉ chỉ sử dụng 2 màu dù k=3; không bắt buộc xuất hiện đủ cả k nhãn.
+“Using at most k colors” allows a certificate to use only 2 colors even when k=3; all k labels do not have to appear.
 
-### 16.2. Một đồ thị có thể 3-colorable nhưng không 2-colorable
+### 16.2. A graph can be 3-colorable yet not 2-colorable
 
-Tam giác gồm ba cạnh giữa ba đỉnh. Phải dùng ba màu khác nhau, nên có chứng chỉ 3 màu; không có phép tô chỉ2 màu.
+A triangle has three edges among three vertices. Three distinct colors must be used, so a 3-coloring certificate exists; no 2-coloring exists.
 
-Nhưng nếu một **chứng chỉ 2 màu cụ thể** bị từ chối, điều đó tự nó **chưa chứng minh** tam giác không thể tô bằng2 màu. Sự bất khả thi ở đây được suy ra từ lập luận về **chu trình lẻ**; tổng quát, 2-COLORING có thuật toán BFS/DFS kiểm bipartite chạy đa thức.
+Yet if a **specific 2-coloring certificate** is rejected, that by itself **does not prove** the triangle cannot be 2-colored. Impossibility here follows from an **odd-cycle** argument; in general, 2-COLORING has a polynomial-time BFS/DFS bipartiteness check.
 
-### 16.3. Độ phức tạp
+### 16.3. Complexity
 
-Với ma trận kề n×n, kiểm format và mọi cạnh O(n²); độ dài chứng chỉ khoảng O(n log(k+1)) bit theo mã hóa nhãn cố định. Dùng k là số nguyên nhị phân vẫn đa thức theo input nếu verifier kiểm dữ liệu đúng.
+With an n×n adjacency matrix, checking format and all edges is O(n²); certificate length is roughly O(n log(k+1)) bits under fixed label encoding. Using binary integer k remains polynomial in the input if the verifier validates the data properly.
 
-### 16.4. Trường hợp rỗng
+### 16.4. Empty case
 
-Trong demo, đồ thị không có đỉnh với k=0 được nhận là tô màu hợp lệ một cách rỗng. Với n>0 và k=0, không có nhãn màu hợp lệ nên trả false. Một bài toán chính thức khác có thể quy định chỉ k≥1; hãy nêu domain trong đề.
+In the demo, a graph with no vertices and k=0 is accepted as vacuously validly colored. With n>0 and k=0, there are no valid color labels so it returns false. Another formal problem statement may restrict to k≥1; state the domain in the problem specification.
 
-## 17. Java 17 — verifier GRAPH COLORING
+## 17. Java 17 — GRAPH COLORING verifier
 
-Lưu **GraphColoringCertificateDemo.java**:
+Save **GraphColoringCertificateDemo.java**:
 
 ```java
 public class GraphColoringCertificateDemo {
@@ -927,7 +925,7 @@ public class GraphColoringCertificateDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 GraphColoringCertificateDemo.java
@@ -946,551 +944,551 @@ triangle one-coloring: false
 malformed loop graph: false
 ```
 
-## 18. TSP quyết định và các chứng chỉ hữu ích khác
+## 18. Decision TSP and other useful certificates
 
-**Travelling Salesperson Problem** ở dạng quyết định:
+**Travelling Salesperson Problem** in decision form:
 
-- Input: n thành phố, ma trận chi phí/tập cạnh, ngân sách B.
-- Hỏi: Có tour qua mỗi thành phố một lần, quay về điểm xuất phát, có **tổng chi phí ≤B** không?
+- Input: n cities, cost matrix/edge set, budget B.
+- Question: Is there a tour visiting each city once, returning to the start, with **total cost ≤B**?
 
-Chứng chỉ YES là một **hoán vị n thành phố**. Verifier kiểm:
+A YES certificate is a **permutation of n cities**. The verifier checks:
 
-1. Mỗi ID hợp lệ, không trùng.
-2. Mọi chặng giữa hai đỉnh liên tiếp và chặng cuối→đầu hợp lệ.
-3. Cộng chi phí **kể cả chặng đóng tour**.
-4. Tổng ≤B.
+1. Every ID is valid, with no duplicates.
+2. Every leg between consecutive vertices and from last→first is valid.
+3. Sum the costs **including the closing leg**.
+4. Total ≤B.
 
-Với chi phí nguyên có độ dài bit hữu hạn, tổng bằng số học chính xác như BigInteger để không bị tràn; kiểm chi phí trong thời gian đa thức theo độ dài input.
+With integer costs of finite bit length, sum using exact arithmetic such as BigInteger to prevent overflow; checking cost takes polynomial time in input length.
 
-Ví dụ một tour có chi phí11 và B=12 là chứng chỉ YES. Với B=10, **chính tour ấy** thất bại nhưng chưa chứng minh không có tour khác giá≤10.
+For example, a tour with cost 11 and B=12 is a YES certificate. With B=10, **that same tour** fails, yet that does not prove no other tour of cost ≤10 exists.
 
-### 18.1. Giá trị tối ưu khác witness YES
+### 18.1. Optimal value differs from a YES witness
 
-Để chứng minh một tour là **tối ưu**, không đủ chỉ kiểm nó là một tour hợp lệ. Muốn kết luận không tồn tại tour tốt hơn, phải có lập luận/chứng cứ cho mệnh đề kiểu NO ở ngưỡng thấp hơn, hoặc một **lower bound** khớp với chi phí tour.
+To prove a tour is **optimal**, checking that it is a valid tour is not enough. To conclude no better tour exists, one needs an argument/evidence for a NO statement at a lower threshold, or a **lower bound** matching the tour's cost.
 
-Tương tự, một clique k đỉnh chỉ chứng minh tồn tại clique≥k, **không chứng minh k là kích thước lớn nhất**.
+Similarly, a k-vertex clique only proves existence of a clique ≥k, **not that k is the maximum size**.
 
-### 18.2. Các bài khác
+### 18.2. Other problems
 
-- **PATH ≤k:** Đường đi s→t có không quá k cạnh; chứng chỉ là danh sách đỉnh; kiểm cạnh nối và hai đầu. Nhiều biến thể đường đi ngắn nhất giải được đa thức và **không** NP-complete chỉ vì có witness.
-- **PARTITION:** Chứng chỉ chia tập thành hai phần có tổng bằng nhau, nếu phiên bản input quy định như vậy.
-- **MAX-CUT decision:** Chứng chỉ mỗi đỉnh thuộc một trong hai phía; cộng trọng số cạnh cắt và so với ngưỡng.
-- **VERTEX COVER:** Danh sách đỉnh; quét mọi cạnh kiểm có đầu thuộc tập.
-- **INDEPENDENT SET:** Danh sách đỉnh phân biệt không có cặp kề nhau.
+- **PATH ≤k:** An s→t path with at most k edges; certificate is a vertex list; check connecting edges and both endpoints. Many shortest-path variants are solvable in polynomial time and are **not** NP-complete merely for having a witness.
+- **PARTITION:** Certificate splits the set into two parts with equal sums, if the input variant is defined that way.
+- **MAX-CUT decision:** Certificate assigns each vertex to one of two sides; sum cut-edge weights and compare against threshold.
+- **VERTEX COVER:** Vertex list; scan every edge to verify an endpoint is in the set.
+- **INDEPENDENT SET:** List of distinct vertices with no adjacent pair.
 
-Điểm chung là **kiểm một cấu trúc được cung cấp** khác với **tự sinh cấu trúc ấy**.
+The common thread is that **verifying a supplied structure** differs from **generating that structure yourself**.
 
-## 19. Chứng minh verifier đúng: đừng chỉ đưa code
+## 19. Proving a verifier correct: do not just show code
 
-Một chứng minh thuộc NP thường có ba phần:
+An NP membership proof typically has three parts:
 
-1. **Định nghĩa chứng chỉ:** ví dụ SAT có assignment n biến; CLIQUE có k ID; HAMILTON có hoán vị n ID.
-2. **Phân tích kích thước:** assignment O(n), danh sách ID O(k log n), hoán vị O(n log n); số bit đều đa thức theo instance.
-3. **Thuật toán kiểm và soundness/completeness:** kiểm toàn bộ điều kiện định nghĩa trong thời gian đa thức.
+1. **Certificate definition:** e.g., SAT has an n-variable assignment; CLIQUE has k IDs; HAMILTON has a permutation of n IDs.
+2. **Size analysis:** assignment O(n), ID list O(k log n), permutation O(n log n); bit counts are all polynomial in the instance.
+3. **Verification algorithm and soundness/completeness:** checks all defining conditions in polynomial time.
 
 ### 19.1. CNF-SAT
 
-Nếu verifier nhận, mọi clause có literal đúng ⇒ toàn CNF đúng ⇒ YES. Nếu CNF thỏa được, đưa assignment thỏa làm w ⇒ verifier nhận.
+If the verifier accepts, every clause has a true literal ⇒ entire CNF is true ⇒ YES. If CNF is satisfiable, supply the satisfying assignment as w ⇒ verifier accepts.
 
 ### 19.2. CLIQUE
 
-Nếu verifier nhận, k ID phân biệt và mọi cặp có cạnh ⇒ S là clique k. Nếu clique≥k tồn tại, lấy k đỉnh của nó ⇒ verifier nhận.
+If the verifier accepts, k distinct IDs and every pair has an edge ⇒ S is a k-clique. If a clique ≥k exists, take k of its vertices ⇒ verifier accepts.
 
 ### 19.3. SUBSET SUM
 
-Nếu verifier nhận, các chỉ số hợp lệ/phân biệt và tổng chính xác T ⇒ một tập con đạt T. Nếu có tập con đạt T, liệt kê các chỉ số được chọn ⇒ verifier nhận.
+If the verifier accepts, valid/distinct indices and exact sum T ⇒ a subset reaches T. If a subset reaches T, list the selected indices ⇒ verifier accepts.
 
 ### 19.4. HAMILTONIAN CYCLE
 
-Nếu verifier nhận, hoán vị liệt kê mọi đỉnh đúng một lần và mọi cạnh kể cả chặng đóng tồn tại ⇒ một chu trình Hamilton. Nếu có chu trình, ghi các đỉnh theo thứ tự đi ⇒ verifier nhận.
+If the verifier accepts, the permutation lists every vertex once and all edges including the closing leg exist ⇒ a Hamiltonian cycle. If a cycle exists, list the vertices in traversal order ⇒ verifier accepts.
 
 ### 19.5. k-COLORING
 
-Nếu verifier nhận, mỗi nhãn thuộc `[0,k)`, mọi cạnh nối hai màu khác nhau ⇒ tô màu hợp lệ. Nếu tồn tại phép tô như thế, cung cấp nhãn màu của từng đỉnh ⇒ verifier nhận.
+If the verifier accepts, every label is in `[0,k)` and every edge connects two different colors ⇒ a valid coloring. If such a coloring exists, provide each vertex's color label ⇒ verifier accepts.
 
-**Kết luận đúng:** cả năm bài quyết định có verifier chứng chỉ đa thức nên thuộc **NP**. Kết luận ấy **không tự chứng minh** một bài là NP-hard; cần bước phép giảm.
+**Valid conclusion:** all five decision problems have polynomial-time certificate verifiers and therefore belong to **NP**. That conclusion **does not by itself prove** any problem is NP-hard; the reduction step is needed.
 
-## 20. Phép giảm đa thức: chứng minh bài toán khó
+## 20. Polynomial-time reductions: proving a problem hard
 
-Một **phép giảm Karp đa thức** từ A tới B, viết:
+A **polynomial-time Karp reduction** from A to B, written:
 
 `A ≤p B`,
 
-là phép biến đổi tính được trong thời gian đa thức `f` từ instance x của A sang instance f(x) của B sao cho:
+is a polynomial-time computable transformation `f` from instance x of A to instance f(x) of B such that:
 
-`x là YES của A ⇔ f(x) là YES của B`.
+`x is YES for A ⇔ f(x) is YES for B`.
 
-Nếu đã có solver đa thức cho B, ta có solver đa thức cho A: tính f(x), chạy solver B.
+If a polynomial-time solver for B already exists, we obtain a polynomial-time solver for A: compute f(x), then run B's solver.
 
-### 20.1. Chiều giảm rất quan trọng
+### 20.1. Reduction direction is crucial
 
-Để chứng minh **B NP-hard**, chọn một bài **A đã biết NP-hard/NP-complete**, xây dựng:
+To prove **B is NP-hard**, pick a problem **A already known to be NP-hard/NP-complete** and construct:
 
 `A ≤p B`.
 
-Nếu chỉ xây được `B ≤p A`, ta **không** chứng minh B khó bằng A. Đây là lỗi suy luận phổ biến.
+If you only construct `B ≤p A`, you have **not** proven B is as hard as A. This is a common reasoning error.
 
-### 20.2. Muốn chứng minh B NP-complete
+### 20.2. To prove B is NP-complete
 
-Hai nghĩa vụ độc lập:
+Two independent obligations:
 
-1. **B ∈ NP:** đưa chứng chỉ, verifier, bound độ dài/thời gian.
-2. **B NP-hard:** đưa phép giảm đa thức từ một bài đã biết NP-hard và chứng minh **hai chiều YES tương đương**.
+1. **B ∈ NP:** supply certificate, verifier, length/time bounds.
+2. **B is NP-hard:** give a polynomial-time reduction from a known NP-hard problem and prove **both directions of YES equivalence**.
 
-Không bỏ qua chứng minh độ dài output của phép giảm là đa thức theo input.
+Do not skip proving that the reduction's output length is polynomial in the input.
 
-## 21. Ví dụ giảm CNF-SAT → CLIQUE
+## 21. Reduction example: CNF-SAT → CLIQUE
 
-Giả sử CNF có m clause `C1, C2, ..., Cm`, mỗi clause là một OR của các literal.
+Suppose a CNF has m clauses `C1, C2, ..., Cm`, each an OR of literals.
 
-Xây dựng đồ thị H:
+Construct graph H:
 
-1. Tạo **một đỉnh cho mỗi lần xuất hiện literal** trong một clause. Một biến xuất hiện nhiều lần tạo **các đỉnh khác nhau theo occurrence**.
-2. **Không nối** hai đỉnh cùng clause.
-3. Với hai đỉnh ở **hai clause khác nhau**, nối cạnh nếu hai literal **không đối nghịch nhau** (không phải x_i và ¬x_i của cùng một biến).
-4. Đặt tham số CLIQUE `k=m`.
+1. Create **one vertex per literal occurrence** in a clause. A variable appearing multiple times creates **distinct vertices per occurrence**.
+2. **Do not connect** two vertices from the same clause.
+3. For two vertices in **two different clauses**, add an edge if the two literals are **not complementary** (not x_i and ¬x_i of the same variable).
+4. Set the CLIQUE parameter `k=m`.
 
-Phép tạo có số đỉnh bằng tổng số occurrences L, số cạnh tối đa O(L²). Có thể xây trong thời gian đa thức theo kích thước CNF.
+The construction has vertices equal to total literal occurrences L, and at most O(L²) edges. It can be built in time polynomial in the CNF size.
 
-### 21.1. Nếu CNF thỏa được ⇒ H có clique m
+### 21.1. If CNF is satisfiable ⇒ H has an m-clique
 
-Cho một assignment thỏa mãn công thức. Trong mỗi clause chọn **một literal đang true**. Vì cùng một assignment, không thể có cả x_i và ¬x_i đều true, nên các literal được chọn ở những clause khác nhau **không đối nghịch**.
+Take a satisfying assignment for the formula. In each clause pick **one true literal**. Under the same assignment, both x_i and ¬x_i cannot be true, so chosen literals from different clauses are **not complementary**.
 
-Đồ thị có cạnh giữa mọi cặp đỉnh được chọn; lấy đúng một từ mỗi clause tạo **clique m**.
+The graph has edges between all pairs of selected vertices; picking one from each clause forms an **m-clique**.
 
-### 21.2. Nếu H có clique m ⇒ CNF thỏa được
+### 21.2. If H has an m-clique ⇒ CNF is satisfiable
 
-Do không có cạnh giữa hai đỉnh cùng clause, clique m bắt buộc chọn **đúng một đỉnh ở mỗi trong m clause**.
+Since there are no edges between vertices in the same clause, an m-clique must select **exactly one vertex from each of the m clauses**.
 
-Các literal được chọn đôi một không đối nghịch, nên có thể gán biến để **tất cả literal đã chọn đều true**. Các biến chưa bị ràng buộc gán tùy ý. Mỗi clause có một literal đúng ⇒ cả CNF đúng.
+The selected literals are pairwise non-complementary, so variables can be assigned to make **all selected literals true**. Unconstrained variables can be assigned arbitrarily. Every clause has one true literal ⇒ the entire CNF is true.
 
-### 21.3. Trường hợp biên
+### 21.3. Edge cases
 
-- Nếu một clause rỗng, nó không tạo đỉnh, nên không thể có clique m khi m>0; CNF cũng UNSAT.
-- Nếu công thức không có clause (m=0), CNF true; một tập đỉnh rỗng là clique kích thước0, phù hợp quy ước.
-- Hai occurrences cùng biến **cùng dấu** ở các clause khác nhau không mâu thuẫn và có thể nối cạnh.
-- Hai literal x_i và ¬x_i ở hai clause khác nhau **không nối**, vì không thể cùng true dưới một assignment.
+- If a clause is empty, it produces no vertices, so no m-clique can exist when m>0; the CNF is also UNSAT.
+- If the formula has no clauses (m=0), CNF is true; an empty vertex set is a 0-clique, matching the convention.
+- Two occurrences of the same variable **with the same sign** in different clauses do not conflict and may have an edge.
+- Two literals x_i and ¬x_i in different clauses **are not connected**, since they cannot both be true under one assignment.
 
-Từ SAT thuộc NP-complete và phép giảm trên, CLIQUE là NP-hard. Kết hợp với verifier CLIQUE ở phần9 ⇒ **CLIQUE NP-complete**.
+Since SAT is NP-complete and the reduction above holds, CLIQUE is NP-hard. Combined with the CLIQUE verifier in section 9 ⇒ **CLIQUE is NP-complete**.
 
-### 21.4. Giảm CLIQUE → VERTEX COVER
+### 21.4. Reduction CLIQUE → VERTEX COVER
 
-Dùng đồ thị bù \u0305G với cùng tập đỉnh:
+Use the complement graph \u0305G on the same vertex set:
 
-`G có clique ≥k`
-`⇔ \u0305G có independent set ≥k`
-`⇔ \u0305G có vertex cover ≤n−k`.
+`G has a clique ≥k`
+`⇔ \u0305G has an independent set ≥k`
+`⇔ \u0305G has a vertex cover ≤n−k`.
 
-Biến đổi đồ thị bù và đổi ngưỡng n−k thực hiện trong thời gian đa thức. Đây là cách suy ra VERTEX COVER NP-hard từ CLIQUE; để gọi NP-complete phải thêm verifier vertex cover đa thức.
+Constructing the complement graph and changing the threshold to n−k runs in polynomial time. This is how VERTEX COVER is deduced to be NP-hard from CLIQUE; to call it NP-complete, add a polynomial-time vertex cover verifier.
 
-## 22. Sai lầm trong chứng minh NP membership
+## 22. Mistakes in NP membership proofs
 
-### Lỗi 1 — Bỏ qua định nghĩa của một instance hợp lệ
+### Mistake 1 — Omitting the definition of a valid instance
 
-Đồ thị có hướng hay vô hướng? Có cạnh tự nối không? Nghiệm HAMILTON yêu cầu chu trình dài ít nhất3 không? Một verifier và một định nghĩa khác nhau sẽ kiểm sai bài.
+Is the graph directed or undirected? Are self-loops allowed? Does HAMILTON require cycles of length at least 3? A verifier and a definition that differ will validate the wrong problem.
 
-### Lỗi 2 — Nhầm “tìm nhanh” với “kiểm nhanh”
+### Mistake 2 — Confusing “finding quickly” with “verifying quickly”
 
-Verifier SAT chỉ kiểm assignment; nó không chứng minh có thuật toán tìm assignment đa thức.
+A SAT verifier only checks an assignment; it does not prove a polynomial-time algorithm exists to find one.
 
-### Lỗi 3 — Coi một chứng chỉ false là chứng minh NO
+### Mistake 3 — Treating a false certificate as a NO proof
 
-Một clique candidate thiếu cạnh không loại trừ clique khác.
+A clique candidate missing an edge does not rule out another clique.
 
-### Lỗi 4 — Bỏ sót chứng minh kích thước witness
+### Mistake 4 — Omitting the witness size proof
 
-Một chứng chỉ dài theo giá trị số T, dù kiểm từng phần dễ, có thể **không** dài đa thức theo số bit input.
+A certificate whose length scales with numeric value T, even if easy to check piece by piece, may **not** be polynomial in input bit count.
 
-### Lỗi 5 — Dùng tìm kiếm mũ bên trong verifier
+### Mistake 5 — Using exponential search inside a verifier
 
-Nếu verifier chạy brute force mọi assignment khi w sai, đó không còn là kiểm một chứng chỉ đa thức.
+If the verifier brute-forces all assignments when w is wrong, it is no longer checking a polynomial-size certificate.
 
-### Lỗi 6 — Gọi mọi bài trong NP là NP-complete
+### Mistake 6 — Calling every problem in NP NP-complete
 
-Membership chỉ là nửa yêu cầu; phải chứng minh NP-hard.
+Membership is only half the requirement; NP-hardness must be proven.
 
-### Lỗi 7 — Giảm sai hướng
+### Mistake 7 — Reducing in the wrong direction
 
-Muốn B khó, cần A đã biết khó **giảm tới B**, không chỉ B giảm tới A.
+To show B is hard, a known hard A must **reduce to B**, not merely B reduce to A.
 
-### Lỗi 8 — Chỉ chứng minh một chiều của phép giảm
+### Mistake 8 — Proving only one direction of the reduction
 
-Cần `YES(A) ⇔ YES(B)` để quyết định được bảo toàn; chỉ `⇒` có thể tạo false positive.
+`YES(A) ⇔ YES(B)` is needed to preserve the decision; only `⇒` can produce false positives.
 
-### Lỗi 9 — Không xét thời gian biến đổi
+### Mistake 9 — Ignoring transformation time
 
-Một phép tạo đồ thị có số đỉnh theo hàm mũ của input không phải reduction đa thức.
+A graph construction with exponentially many vertices in the input is not a polynomial-time reduction.
 
-### Lỗi 10 — Nhầm NP với “non-polynomial”
+### Mistake 10 — Confusing NP with “non-polynomial”
 
-NP là nondeterministic polynomial time; P⊆NP.
+NP is nondeterministic polynomial time; P⊆NP.
 
-### Lỗi 11 — Khẳng định P≠NP như đã chứng minh
+### Mistake 11 — Asserting P≠NP as already proven
 
-Câu hỏi này chưa được giải quyết bằng chứng minh được công nhận.
+This question has not been settled with an accepted proof.
 
-### Lỗi 12 — Nói mọi NO đều không có chứng chỉ ngắn
+### Mistake 12 — Saying no NO instance has a short certificate
 
-Định nghĩa NP **không yêu cầu** chứng chỉ NO, nhưng một số bài toán/instance vẫn có thể có chứng cứ NO dễ kiểm; phải phân biệt NP với coNP.
+The NP definition **does not require** NO certificates, yet some problems/instances can still have easily checkable NO evidence; NP must be distinguished from coNP.
 
-### Lỗi 13 — Gọi tối ưu trực tiếp là NP-complete
+### Mistake 13 — Calling an optimization problem directly NP-complete
 
-NP-complete gắn với **ngôn ngữ quyết định**; dạng tối ưu thường gọi NP-hard.
+NP-complete applies to **decision languages**; optimization forms are normally called NP-hard.
 
-### Lỗi 14 — Không phân biệt 2-COLORING và 3-COLORING
+### Mistake 14 — Failing to distinguish 2-COLORING and 3-COLORING
 
-2-COLORING giải được đa thức, 3-COLORING tổng quát NP-complete.
+2-COLORING is polynomial-time solvable, whereas general 3-COLORING is NP-complete.
 
-### Lỗi 15 — Quên k=0 trong CLIQUE
+### Mistake 15 — Forgetting k=0 in CLIQUE
 
-Tập rỗng là clique0; nếu input hợp lệ, đây là YES.
+The empty set is a 0-clique; if the input is valid, this is YES.
 
-### Lỗi 16 — Cho phép ID đỉnh trùng
+### Mistake 16 — Allowing duplicate vertex IDs
 
-Danh sách [0,1,1] không là tập ba đỉnh.
+The list [0,1,1] is not a set of three vertices.
 
-### Lỗi 17 — Không kiểm mọi cặp CLIQUE
+### Mistake 17 — Not checking all pairs in CLIQUE
 
-Chỉ kiểm các đỉnh nối theo một đường đi không đủ; clique cần **mọi cặp**.
+Checking only that vertices connect along a path is insufficient; a clique requires **all pairs**.
 
-### Lỗi 18 — Không kiểm cạnh cuối→đầu trong HAMILTONIAN CYCLE
+### Mistake 18 — Not checking the closing edge in HAMILTONIAN CYCLE
 
-Khi đó chỉ là Hamiltonian path.
+That only checks a Hamiltonian path.
 
-### Lỗi 19 — Nhầm HAMILTON và EULER
+### Mistake 19 — Confusing HAMILTON and EULER
 
-Một bài kiểm đỉnh, một bài kiểm cạnh; độ khó quyết định khác nhau.
+One checks vertices, the other checks edges; their decision complexities differ.
 
-### Lỗi 20 — Kiểm tô màu nhưng bỏ sót range màu
+### Mistake 20 — Checking coloring while forgetting color range
 
-Một nhãn `-1` hoặc `k` không thuộc bảng màu `[0,k)`.
+A label `-1` or `k` does not belong to palette `[0,k)`.
 
-### Lỗi 21 — Từ chối tô màu vì không dùng đủ k màu
+### Mistake 21 — Rejecting a coloring for not using all k colors
 
-k-COLORING là “**không quá** k màu”; dùng ít màu hơn vẫn hợp lệ.
+k-COLORING is “**at most** k colors”; using fewer colors is still valid.
 
-### Lỗi 22 — SUBSET SUM dùng lại một index
+### Mistake 22 — Reusing an index in SUBSET SUM
 
-Dãy 0/1 cho phép chọn mỗi **vị trí** tối đa một lần.
+A 0/1 sequence allows choosing each **position** at most once.
 
-### Lỗi 23 — Tràn long khi cộng tổng
+### Mistake 23 — Overflowing long while summing
 
-Cần BigInteger nếu tổng có thể vượt long; chuyển từng phần tử trước phép cộng.
+BigInteger is needed if sums can exceed `long`; convert each element before addition.
 
-### Lỗi 24 — Coi O(nT) là luôn polynomial
+### Mistake 24 — Treating O(nT) as always polynomial
 
-T mã hóa nhị phân có số bit O(log T); O(nT) có thể mũ theo kích thước input.
+Binary-encoded T has O(log T) bits; O(nT) can be exponential in input size.
 
-### Lỗi 25 — Bỏ qua malformed literal
+### Mistake 25 — Ignoring malformed literals
 
-Lấy `Math.abs(Integer.MIN_VALUE)` dưới dạng int có thể vẫn âm; cần long trước khi abs và kiểm phạm vi.
+Taking `Math.abs(Integer.MIN_VALUE)` as `int` can stay negative; cast to `long` before `abs` and check range.
 
-### Lỗi 26 — Kiểm SAT dừng sớm trước validate toàn formula
+### Mistake 26 — Stopping SAT checks early before validating the whole formula
 
-Có thể bỏ lọt literal malformed trong clause sau. Nên validate instance trước khi chấp nhận certificate.
+Can miss malformed literals in later clauses. Validate the instance before accepting a certificate.
 
-### Lỗi 27 — Nhầm AND rỗng với OR rỗng
+### Mistake 27 — Confusing empty AND with empty OR
 
-CNF không clause là true; một clause rỗng là false.
+A CNF with no clauses is true; an empty clause is false.
 
-### Lỗi 28 — TSP quên chặng cuối về đầu
+### Mistake 28 — Forgetting the closing leg in TSP
 
-Tổng tour không hợp lệ nếu bỏ chi phí đóng chu trình.
+The tour sum is invalid if the cycle-closing cost is omitted.
 
-### Lỗi 29 — TSP cộng cost kiểu int/long rồi overflow
+### Mistake 29 — Summing TSP costs in int/long and overflowing
 
-Kiểm tổng số lớn bằng số học chính xác theo số bit input.
+Check large sums using exact arithmetic proportional to input bit length.
 
-### Lỗi 30 — Chứng chỉ tối ưu chỉ cần một lời giải khả thi
+### Mistake 30 — Treating a single feasible tour as an optimality certificate
 
-Một tour khả thi không chứng minh là tour ngắn nhất.
+A feasible tour does not prove it is the shortest tour.
 
-### Lỗi 31 — Không kiểm đồ thị vô hướng đối xứng
+### Mistake 31 — Not checking undirected graph symmetry
 
-Ma trận chỉ có g[u][v] mà thiếu g[v][u] là một instance khác theo định nghĩa.
+A matrix with g[u][v] but lacking g[v][u] is a different instance by definition.
 
-### Lỗi 32 — Mặc nhiên coi Java int là số nguyên toán học vô hạn
+### Mistake 32 — Assuming Java int is an unbounded mathematical integer
 
-Phân tích bit complexity và kiểm overflow khi nhận dữ liệu ngoài.
+Analyze bit complexity and check overflow when accepting external data.
 
-### Lỗi 33 — Nhầm 0-based và 1-based
+### Mistake 33 — Confusing 0-based and 1-based indexing
 
-SAT signed literal thường dùng 1-based, graph vertices thường 0-based. Phải công bố quy ước.
+SAT signed literals typically use 1-based, while graph vertices typically use 0-based. Conventions must be stated.
 
-### Lỗi 34 — “Không tìm được” ⇒ “không tồn tại”
+### Mistake 34 — “Not found” ⇒ “does not exist”
 
-Hết thời gian, thử vài witness hoặc một heuristic thất bại **không** chứng minh NO.
+Timing out, trying a few witnesses, or a failed heuristic **does not** prove NO.
 
-### Lỗi 35 — Chỉ kiểm ví dụ thành công
+### Mistake 35 — Testing only successful examples
 
-Cần test chứng chỉ giả, trùng, ngoài range, thiếu cạnh, tổng sai, input rỗng và instance malformed.
+One must test forged certificates, duplicates, out-of-range values, missing edges, wrong sums, empty inputs, and malformed instances.
 
-### Lỗi 36 — Bỏ qua soundness/completeness
+### Mistake 36 — Ignoring soundness/completeness
 
-Verifier chỉ true-when-correct chưa đủ nếu luôn từ chối tất cả YES.
+A verifier that is merely true-when-correct is broken if it also rejects valid YES cases or accepts invalid ones.
 
-## 23. Bảng tổng hợp chứng chỉ và thời gian kiểm
+## 23. Summary table of certificates and verification times
 
-| Bài toán YES | Chứng chỉ | Kiểm chính | Thời gian demo |
+| YES Problem | Certificate | Main check | Demo time |
 |---|---|---|---|
-| CNF-SAT | n giá trị Boolean | Mỗi clause có literal true | O(n+L) truy cập |
-| CLIQUE ≥k | k ID đỉnh phân biệt | Mọi cặp kề nhau | O(n²+k²) |
-| SUBSET SUM=T | Vị trí các phần tử | Không trùng, tổng đúng bằng T | Đa thức theo tổng bit input |
-| HAMILTONIAN CYCLE | Hoán vị n đỉnh | Mọi cạnh và chặng cuối→đầu | O(n²) |
-| k-COLORING | n màu | Range màu, hai đầu cạnh khác màu | O(n²) |
-| TSP tour≤B | Hoán vị thành phố | Tổng tour và chặng đóng ≤B | Đa thức theo input bits |
-| VERTEX COVER≤k | Tập đỉnh | Mọi cạnh có đầu được chọn | O(n+m) với danh sách cạnh |
-| INDEPENDENT SET≥k | Tập đỉnh | Không có cạnh trong tập | O(n²) nếu matrix |
+| CNF-SAT | n Boolean values | Every clause has a true literal | O(n+L) accesses |
+| CLIQUE ≥k | k distinct vertex IDs | All pairs adjacent | O(n²+k²) |
+| SUBSET SUM=T | Positions of elements | No duplicates, sum equals T | Polynomial in total input bits |
+| HAMILTONIAN CYCLE | Permutation of n vertices | All edges and closing leg | O(n²) |
+| k-COLORING | n colors | Color range, edge endpoints differ | O(n²) |
+| TSP tour≤B | Permutation of cities | Tour sum including closing leg ≤B | Polynomial in input bits |
+| VERTEX COVER≤k | Vertex set | Every edge has a chosen endpoint | O(n+m) with edge list |
+| INDEPENDENT SET≥k | Vertex set | No edges inside the set | O(n²) if matrix |
 
-**Điều kiện chung:** Các chi phí trong bảng giả định input đã được mã hóa/tổ chức phù hợp và **không dùng brute-force tìm chứng chỉ**. Với ma trận kề, O(n²) bao gồm validate đồ thị. Với các số lớn, bit operations khác word operations.
+**General condition:** Costs in the table assume the input is suitably encoded/structured and **no brute-force certificate search is performed**. With an adjacency matrix, O(n²) includes graph validation. For large numbers, bit operations differ from word operations.
 
-## 24. Bài tập có đáp án
+## 24. Exercises with answers
 
-### Bài 1 — Quyết định và tìm kiếm
+### Exercise 1 — Decision vs search
 
-“Đồ thị có clique size≥4 không?” khác gì “Hãy liệt kê clique4”?
+How does “Does the graph have a clique of size ≥4?” differ from “List a 4-clique”?
 
-**Đáp án:** câu đầu trả YES/NO; câu sau phải xuất một tập đỉnh (hoặc cho biết không tồn tại).
+**Answer:** the first returns YES/NO; the second must output a set of vertices (or state none exists).
 
-### Bài 2 — Tối ưu
+### Exercise 2 — Optimization
 
-“Clique lớn nhất có bao nhiêu đỉnh?” có phải trực tiếp là một bài toán YES/NO không?
+Is “How many vertices are in the largest clique?” directly a YES/NO problem?
 
-**Đáp án:** không; nó yêu cầu giá trị tối ưu.
+**Answer:** no; it asks for an optimal numeric value.
 
-### Bài 3 — Định nghĩa NP
+### Exercise 3 — Definition of NP
 
-Cần những gì cho chứng chỉ YES?
+What is required for a YES certificate?
 
-**Đáp án:** chứng chỉ độ dài đa thức theo input bits và verifier xác định chạy đa thức, thỏa soundness/completeness.
+**Answer:** a certificate of length polynomial in input bits and a deterministic polynomial-time verifier satisfying soundness/completeness.
 
-### Bài 4 — Từ chối chứng chỉ
+### Exercise 4 — Rejecting a certificate
 
-`verify(F,w)=false` có chứng minh F là UNSAT không?
+Does `verify(F,w)=false` prove F is UNSAT?
 
-**Đáp án:** không; có thể tồn tại w khác.
+**Answer:** no; another w may exist.
 
-### Bài 5 — Chứng chỉ SAT
+### Exercise 5 — SAT certificate
 
-Với F=(x1∨x2)∧(¬x1∨x2), assignment x1=false,x2=true có hợp lệ không?
+For F=(x1∨x2)∧(¬x1∨x2), is assignment x1=false, x2=true valid?
 
-**Đáp án:** có; mỗi clause có x2=true.
+**Answer:** yes; every clause has x2=true.
 
-### Bài 6 — Một clause rỗng
+### Exercise 6 — An empty clause
 
-CNF chứa clause `()` có thỏa được không?
+Is a CNF containing clause `()` satisfiable?
 
-**Đáp án:** không; OR rỗng là false.
+**Answer:** no; an empty OR is false.
 
-### Bài 7 — Không có clause
+### Exercise 7 — No clauses
 
-CNF với không clause có thỏa được không?
+Is a CNF with zero clauses satisfiable?
 
-**Đáp án:** có, bằng mọi assignment hợp lệ; AND rỗng là true.
+**Answer:** yes, by any valid assignment; an empty AND is true.
 
-### Bài 8 — Clique đơn giản
+### Exercise 8 — Simple clique
 
-G có tam giác 0,1,2; w=[0,1,2] với k3?
+G has triangle 0,1,2; is w=[0,1,2] valid for k=3?
 
-**Đáp án:** hợp lệ.
+**Answer:** valid.
 
-### Bài 9 — Clique giả
+### Exercise 9 — Forged clique
 
-w=[0,1,1] với k3 có phải clique size3 không?
+Is w=[0,1,1] for k=3 a clique of size 3?
 
-**Đáp án:** không; chỉ hai đỉnh phân biệt.
+**Answer:** no; only two distinct vertices.
 
-### Bài 10 — Clique k0
+### Exercise 10 — Clique k=0
 
-Một đồ thị hợp lệ có clique size0 không?
+Does a valid graph have a clique of size 0?
 
-**Đáp án:** có, tập rỗng.
+**Answer:** yes, the empty set.
 
-### Bài 11 — Independent set và cover
+### Exercise 11 — Independent set and cover
 
-C là vertex cover khi và chỉ khi tập nào độc lập?
+C is a vertex cover if and only if which set is independent?
 
-**Đáp án:** V\C.
+**Answer:** V\C.
 
-### Bài 12 — Complement graph
+### Exercise 12 — Complement graph
 
-G có clique size≥k tương đương đồ thị bù có gì?
+G having a clique of size ≥k is equivalent to the complement graph having what?
 
-**Đáp án:** independent set size≥k, hoặc vertex cover size≤n−k.
+**Answer:** an independent set of size ≥k, or a vertex cover of size ≤n−k.
 
-### Bài 13 — Subset sum
+### Exercise 13 — Subset sum
 
-Dãy [6,10,15,21], T=31, chứng chỉ vị trí nào?
+Sequence [6,10,15,21], T=31, what is the position certificate?
 
-**Đáp án:** [1,3] (0-based), vì 10+21=31.
+**Answer:** [1,3] (0-based), since 10+21=31.
 
-### Bài 14 — Index duplicate
+### Exercise 14 — Duplicate index
 
-Chứng chỉ [1,1] cho dãy trên có hợp lệ không?
+Is certificate [1,1] valid for the sequence above?
 
-**Đáp án:** không, chọn cùng vị trí hai lần.
+**Answer:** no, it picks the same position twice.
 
-### Bài 15 — Overflow
+### Exercise 15 — Overflow
 
-Hai số Long.MAX_VALUE có tổng toán học bao nhiêu?
+What is the mathematical sum of two Long.MAX_VALUE values?
 
-**Đáp án:** 18446744073709551614; vượt long.
+**Answer:** 18446744073709551614; exceeds `long`.
 
-### Bài 16 — Pseudo-polynomial
+### Exercise 16 — Pseudo-polynomial
 
-Vì sao O(nT) chưa chắc đa thức theo kích thước input?
+Why is O(nT) not necessarily polynomial in input size?
 
-**Đáp án:** T mã hóa nhị phân chỉ cần Θ(log T) bit.
+**Answer:** Binary-encoded T only requires Θ(log T) bits.
 
-### Bài 17 — Hamilton cycle
+### Exercise 17 — Hamiltonian cycle
 
-Order [0,1,2,3] có đủ chưa nếu đồ thị chỉ có cạnh 0-1,1-2,2-3?
+Is order [0,1,2,3] sufficient if the graph only has edges 0-1, 1-2, 2-3?
 
-**Đáp án:** không; thiếu cạnh3-0.
+**Answer:** no; edge 3-0 is missing.
 
-### Bài 18 — Hamilton vs Euler
+### Exercise 18 — Hamilton vs Euler
 
-Hamilton ràng buộc đỉnh hay cạnh?
+Does Hamilton constrain vertices or edges?
 
-**Đáp án:** mỗi đỉnh đúng một lần; Euler ràng buộc mỗi cạnh đúng một lần.
+**Answer:** every vertex exactly once; Euler constrains every edge exactly once.
 
-### Bài 19 — Graph coloring
+### Exercise 19 — Graph coloring
 
-Tam giác có tô bằng2 màu được không?
+Can a triangle be colored with 2 colors?
 
-**Đáp án:** không; chu trình lẻ, ba đỉnh đôi một kề nhau cần ba màu khác nhau.
+**Answer:** no; odd cycle, three pairwise adjacent vertices need three distinct colors.
 
-### Bài 20 — Màu thừa
+### Exercise 20 — Unused colors
 
-Input k=4, chứng chỉ chỉ dùng màu0,1,2 có hợp lệ không nếu mọi cạnh khác màu?
+Input k=4, is a certificate using only colors 0,1,2 valid if all edges connect different colors?
 
-**Đáp án:** có; “không quá k màu”.
+**Answer:** yes; “at most k colors.”
 
-### Bài 21 — TSP tour
+### Exercise 21 — TSP tour
 
-Verifier cần kiểm cạnh cuối về đầu không?
+Must a verifier check the edge from last back to first?
 
-**Đáp án:** có, nếu đó là tour đóng.
+**Answer:** yes, if it is a closed tour.
 
-### Bài 22 — TSP tối ưu
+### Exercise 22 — TSP optimality
 
-Một tour chi phí10 với budget12 chứng minh tối ưu10 không?
+Does a tour of cost 10 with budget 12 prove the optimum is 10?
 
-**Đáp án:** không; chỉ chứng minh có tour≤12.
+**Answer:** no; it only proves there is a tour ≤12.
 
-### Bài 23 — NP-complete
+### Exercise 23 — NP-complete
 
-Một bài có verifier đa thức, vậy nó NP-complete chưa?
+A problem has a polynomial-time verifier; is it NP-complete yet?
 
-**Đáp án:** chưa; mới chứng minh thuộc NP, cần NP-hard.
+**Answer:** not yet; only NP membership is proved, NP-hardness is still needed.
 
-### Bài 24 — Reduction direction
+### Exercise 24 — Reduction direction
 
-Để chứng minh B NP-hard từ A đã NP-complete, giảm theo chiều nào?
+To prove B is NP-hard from A already NP-complete, which direction do we reduce?
 
-**Đáp án:** A≤pB.
+**Answer:** A≤pB.
 
-### Bài 25 — Độ dài chứng chỉ Hamilton
+### Exercise 25 — Hamilton certificate length
 
-N đỉnh, liệt kê các ID có độ dài bit khoảng bao nhiêu?
+With n vertices, roughly what is the bit length of listing the IDs?
 
-**Đáp án:** O(n log n), dưới mã hóa ID nhị phân phù hợp.
+**Answer:** O(n log n), under standard binary ID encoding.
 
-### Bài 26 — SAT→CLIQUE
+### Exercise 26 — SAT→CLIQUE
 
-CNF có m clause, graph reduction cần clique size bao nhiêu?
+A CNF has m clauses; what clique size does the graph reduction require?
 
-**Đáp án:** m.
+**Answer:** m.
 
-### Bài 27 — SAT→CLIQUE soundness
+### Exercise 27 — SAT→CLIQUE soundness
 
-Vì sao clique m không chứa hai literal đối nghịch?
+Why can an m-clique not contain two complementary literals?
 
-**Đáp án:** construction không nối cạnh giữa những occurrences đối nghịch.
+**Answer:** the construction puts no edge between complementary occurrences.
 
-### Bài 28 — SAT→CLIQUE completeness
+### Exercise 28 — SAT→CLIQUE completeness
 
-Vì sao assignment thỏa CNF tạo được clique m?
+Why does an assignment satisfying the CNF yield an m-clique?
 
-**Đáp án:** chọn một literal đúng mỗi clause; các literal đều cùng true nên không đối nghịch.
+**Answer:** pick one true literal per clause; all chosen literals are true so none are complementary.
 
-### Bài 29 — P nằm trong NP
+### Exercise 29 — P inside NP
 
-Tại sao P⊆NP?
+Why is P⊆NP?
 
-**Đáp án:** verifier có thể bỏ qua certificate và chạy thuật toán quyết định đa thức.
+**Answer:** a verifier can ignore the certificate and run the polynomial decision algorithm.
 
-### Bài 30 — coNP
+### Exercise 30 — coNP
 
-UNSAT nằm trong lớp nào theo định nghĩa phần bù SAT?
+In which class does UNSAT lie by the complement definition of SAT?
 
-**Đáp án:** coNP.
+**Answer:** coNP.
 
-### Bài 31 — Kết luận NO
+### Exercise 31 — Concluding NO
 
-Một thuật toán thử1000 witness mà không tìm được cái đúng có chứng minh NO?
+Does an algorithm trying 1000 witnesses without finding a valid one prove NO?
 
-**Đáp án:** không, trừ khi đã chứng minh phạm vi thử bao phủ toàn bộ và quyết định được instance.
+**Answer:** no, unless the search range is proven exhaustive and decides the instance.
 
-### Bài 32 — Khi nào kiểm một chứng chỉ dễ mà tìm có thể khó?
+### Exercise 32 — When verifying a certificate is easy while finding can be hard
 
-**Đáp án:** SAT, CLIQUE, SUBSET SUM, HAMILTONIAN CYCLE trong phiên bản tổng quát là ví dụ kinh điển; verifier polynomial không cho biết có cách tìm polynomial.
+**Answer:** SAT, CLIQUE, SUBSET SUM, HAMILTONIAN CYCLE in general form are classic examples; a polynomial verifier does not imply a polynomial finder exists.
 
-### Bài 33 — 2-coloring
+### Exercise 33 — 2-coloring
 
-Có cần xem 2-COLORING tổng quát là NP-complete không?
+Should general 2-COLORING be regarded as NP-complete?
 
-**Đáp án:** không; kiểm bipartite bằng BFS/DFS đa thức.
+**Answer:** no; bipartiteness check via BFS/DFS is polynomial-time.
 
-### Bài 34 — Validations
+### Exercise 34 — Validations
 
-Nếu ma trận vô hướng bị bất đối xứng, verifier của demo xử lý thế nào?
+If an undirected matrix is asymmetric, how do the demo verifiers handle it?
 
-**Đáp án:** từ chối instance theo quy ước đồ thị đơn vô hướng.
+**Answer:** reject the instance per the simple undirected graph convention.
 
-### Bài 35 — Một witness sai vẫn có YES
+### Exercise 35 — One invalid witness yet still YES
 
-SAT demo có `invalid assignment=false` và `valid assignment=true`. Kết luận instance?
+The SAT demo has `invalid assignment=false` and `valid assignment=true`. What is the instance's answer?
 
-**Đáp án:** YES, vì **tồn tại** một assignment hợp lệ; witness sai khác không thay đổi sự tồn tại đó.
+**Answer:** YES, because there **exists** a valid assignment; another invalid witness does not alter that existence.
 
-## 25. Checklist xây dựng một chứng minh NP membership
+## 25. Checklist for building an NP membership proof
 
-1. Đề bài đã được viết thành **câu hỏi quyết định YES/NO**?
-2. Có công bố mã hóa input và kích thước bit?
-3. Có phân biệt bài toán tìm kiếm và tối ưu?
-4. Có quy định chính xác thế nào là instance hợp lệ?
-5. Có nêu chứng chỉ YES là cấu trúc gì?
-6. Có chặn **độ dài bit chứng chỉ** bằng đa thức theo input?
-7. Verifier có nhận **cả x và w**?
-8. Verifier có kiểm dữ liệu không hợp lệ trước khi chấp nhận?
-9. Có kiểm đủ mọi điều kiện của định nghĩa nghiệm?
-10. Có loại ID out-of-range, duplicate, null?
-11. Có xét graph directed/undirected, loop, cạnh trùng?
-12. Có kiểm ID biến SAT 1-based và vertex 0-based?
-13. Có tránh overflow tổng/giá trị ngưỡng?
-14. Có kiểm trường hợp đầu vào/chứng chỉ rỗng?
-15. Có chứng minh **soundness**?
-16. Có chứng minh **completeness**?
-17. Có phân tích thời gian kiểm theo input bit length?
-18. Verifier có tránh **tự tìm w bằng brute force**?
-19. Có phân biệt `verify=false` với “instance NO”?
-20. Có tránh nhầm NP với NP-hard/NP-complete?
-21. Nếu nói NP-complete, có chứng minh B∈NP?
-22. Nếu nói NP-hard, có phép giảm đúng hướng từ A đã khó?
-23. Phép giảm có thời gian và kích thước output đa thức?
-24. Phép giảm có chứng minh **YES iff YES** cả hai chiều?
-25. Có kiểm k=0, k>n và trường hợp graph rỗng?
-26. Có kiểm clause rỗng và CNF rỗng?
-27. Có kiểm SUBSET SUM index trùng?
-28. Có kiểm Hamilton **cạnh cuối→đầu**?
-29. Có kiểm màu trong `[0,k)` và trên mọi cạnh?
-30. Có kiểm TSP **tổng tour đầy đủ** kể cả cạnh đóng?
-31. Có phân biệt O(nT) giả đa thức với đa thức theo input bits?
-32. Có hiểu P⊆NP, coNP và P=?NP chưa được giải quyết?
-33. Có test witness đúng **và** witness sai trên cùng instance YES?
-34. Có test malformed input/certificate mà không crash?
-35. Có thể trình bày ít nhất một ví dụ reduction và lý do đúng?
-36. Có kiểm bài toán đang thuộc đúng phiên bản chuẩn trước khi viện dẫn NP-complete?
+1. Has the problem been stated as a **YES/NO decision question**?
+2. Are the input encoding and bit size declared?
+3. Are search and optimization distinguished?
+4. Is what constitutes a valid instance precisely specified?
+5. Is the structure of a YES certificate stated?
+6. Is the **certificate bit length** bounded by a polynomial in the input?
+7. Does the verifier accept **both x and w**?
+8. Does the verifier reject invalid data before accepting?
+9. Are all defining conditions of a solution checked?
+10. Are out-of-range IDs, duplicates, and nulls rejected?
+11. Are directed/undirected, self-loops, and parallel edges considered?
+12. Are 1-based SAT variable IDs and 0-based vertex IDs checked?
+13. Is overflow in sums/thresholds prevented?
+14. Are empty input/certificate cases checked?
+15. Is **soundness** proven?
+16. Is **completeness** proven?
+17. Is verification runtime analyzed in input bit length?
+18. Does the verifier avoid **finding w via brute force**?
+19. Is `verify=false` distinguished from “NO instance”?
+20. Is NP distinguished from NP-hard/NP-complete?
+21. If claiming NP-complete, is B∈NP proven?
+22. If claiming NP-hard, is there a right-direction reduction from a known hard A?
+23. Are the reduction's runtime and output size polynomial?
+24. Does the reduction prove **YES iff YES** in both directions?
+25. Are k=0, k>n, and empty graph checked?
+26. Are empty clauses and empty CNF checked?
+27. Are duplicate indices checked in SUBSET SUM?
+28. Is the **closing edge** checked in Hamilton?
+29. Are colors in `[0,k)` and all edges checked?
+30. Is the **full tour sum** including the closing edge checked in TSP?
+31. Is pseudo-polynomial O(nT) distinguished from polynomial in input bits?
+32. Are P⊆NP, coNP, and open P=?NP understood?
+33. Are both valid **and** invalid witnesses tested on the same YES instance?
+34. Are malformed inputs/certificates tested without crashing?
+35. Can at least one reduction example and its proof be explained?
+36. Is the problem confirmed to match the exact standard version before citing NP-completeness?
 
-**Tổng kết:** Bài toán quyết định hỏi **có/không**, còn chứng chỉ cung cấp một **ví dụ YES cụ thể**. Bản chất NP là có **chứng chỉ YES dài đa thức** và **verifier xác định chạy đa thức**. Kiểm một lời giải được cho **không đồng nghĩa tự tìm được lời giải**, và việc một witness bị từ chối **không chứng minh NO**. Từ verifier chỉ suy ra **thuộc NP**; muốn kết luận **NP-complete** phải thêm một **phép giảm đa thức đúng chiều với hai phía tương đương**. Dù cài đặt Java dùng mảng/long/BigInteger, phân tích lý thuyết phải bám theo **số bit mã hóa input và certificate**.
+**Summary:** A decision problem asks **yes/no**, while a certificate provides a **concrete YES example**. The essence of NP is having **polynomial-length YES certificates** and a **deterministic polynomial-time verifier**. Verifying a provided solution **does not mean being able to find one**, and rejecting one witness **does not prove NO**. A verifier alone only yields **membership in NP**; concluding **NP-completeness** requires adding a **right-direction polynomial-time reduction with two-way equivalence**. Even when Java implementations use arrays/`long`/`BigInteger`, theoretical analysis must adhere to **input and certificate encoding bit counts**.

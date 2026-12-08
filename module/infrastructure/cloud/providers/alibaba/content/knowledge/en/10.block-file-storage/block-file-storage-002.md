@@ -1,372 +1,372 @@
-# Cloud disk và các tiêu chí lựa chọn hiệu năng
+# Cloud Disks and Performance Selection Criteria
 
-## 1. Vì sao chọn cloud disk không chỉ là chọn số GiB?
+## 1. Why Is Choosing a Cloud Disk Not Just Choosing the Number of GiB?
 
-Một máy chủ ECS có thể đủ CPU và RAM nhưng ứng dụng vẫn chậm: truy vấn cơ sở dữ liệu tăng độ trễ, tiến trình xử lý log bị nghẽn, sao lưu kéo dài hoặc các request phải đợi đọc/ghi ổ đĩa. Thêm dung lượng không giải quyết được mọi trường hợp, vì hiệu năng storage còn phụ thuộc **IOPS, throughput, latency, kích thước thao tác I/O, mức song song, loại đĩa và giới hạn của ECS**.
+An ECS server may have sufficient CPU and RAM while the application remains slow: database queries experience rising latency, log processing stalls, backups drag on, or requests wait on disk reads and writes. Adding capacity does not solve every case, because storage performance also depends on **IOPS, throughput, latency, I/O operation size, concurrency, disk category, and ECS limits**.
 
-**Alibaba Cloud Elastic Block Storage (EBS)** cung cấp các **cloud disk** dạng lưu trữ khối cho ECS. Máy nhìn thấy một thiết bị block, sau đó có thể phân vùng, tạo file system, mount và cho ứng dụng đọc/ghi. Các dòng disk được thiết kế cho nhu cầu từ đĩa hệ thống giá hợp lý đến workload database và phân tích dữ liệu có lưu lượng I/O cao. Nếu dùng sai loại, có thể gặp độ trễ lớn hoặc phải trả phí cho hiệu năng mà workload không bao giờ sử dụng.
+**Alibaba Cloud Elastic Block Storage (EBS)** provides **cloud disks** as block storage for ECS. The machine sees a block device, which can then be partitioned, formatted with a file system, mounted, and read/written by applications. Disk categories are designed for needs ranging from cost-effective system disks to high-I/O databases and data analytics workloads. Choosing the wrong category can lead to high latency or paying for performance that the workload never uses.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học tìm hiểu việc xây dựng và vận hành ứng dụng Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu tới container, serverless, tích hợp sự kiện, giám sát và tối ưu chi phí. Bài thuộc chương **Lưu trữ khối và tệp** này tập trung vào **Cloud disk và các tiêu chí lựa chọn hiệu năng**, với ví dụ thực hành cho ECS chạy Java/Spring Boot, cơ sở dữ liệu và tác vụ xử lý file.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners explore building and operating Alibaba Cloud applications from accounts, RAM, VPC, ECS, OSS, and databases to containers, serverless, event integration, monitoring, and cost optimization. This lesson in the **Block and File Storage** chapter focuses on **Cloud disks and performance selection criteria**, with practical examples for ECS running Java/Spring Boot, databases, and file-processing tasks.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **block storage**, **file storage**, **object storage** và local disk; quyết định khi nào nên dùng cloud disk.
-- Giải thích IOPS, throughput, latency, p95/p99, I/O size, read/write ratio, queue depth và dữ liệu burst.
-- Nhận biết các loại **ESSD PL0/PL1/PL2/PL3**, **ESSD AutoPL**, **ESSD Entry** và những lựa chọn kế thừa.
-- Ước lượng hiệu năng của ESSD theo dung lượng, đồng thời kiểm tra giới hạn I/O của ECS.
-- Đề xuất disk phù hợp workload thực tế, quan sát và benchmark bằng fio trên **đĩa thử nghiệm**, không làm hỏng dữ liệu.
-- Chuẩn bị gắn/mount, mở rộng dung lượng, snapshots, backup, độ sẵn sàng, mã hóa và ngân sách.
+- Distinguish **block storage**, **file storage**, **object storage**, and local disks; decide when to use a cloud disk.
+- Explain IOPS, throughput, latency, p95/p99, I/O size, read/write ratio, queue depth, and burst performance.
+- Identify **ESSD PL0/PL1/PL2/PL3**, **ESSD AutoPL**, **ESSD Entry**, and legacy options.
+- Estimate ESSD performance based on capacity while also checking ECS I/O limits.
+- Recommend a disk suited to a real workload, observe metrics, and benchmark with `fio` on a **test disk** without corrupting data.
+- Prepare attachment/mounting, capacity expansion, snapshots, backups, availability, encryption, and budgeting.
 
-## 2. Cloud disk là lưu trữ khối, không phải OSS hay NAS
+## 2. A Cloud Disk Is Block Storage, Not OSS or NAS
 
-| Loại lưu trữ | Ứng dụng thấy gì? | Truy cập thường gặp | Trường hợp sử dụng |
+| Storage Type | What Does the Application See? | Common Access Method | Use Cases |
 |---|---|---|---|
-**Cloud disk (EBS)** | Block device gắn ECS, ví dụ `/dev/vdb` hoặc NVMe device | I/O block qua hệ điều hành; file system do OS quản lý | OS disk, database tự vận hành trên ECS, thư mục làm việc, journal |
-**File Storage NAS** | File system mạng, đường dẫn mount chia sẻ | Giao thức tệp được sản phẩm hỗ trợ | Nhiều máy cần đọc/ghi cây thư mục dùng chung, ứng dụng shared files |
-**Object Storage Service (OSS)** | Object trong bucket và key | API HTTP/SDK, upload/download object | Ảnh/video, tài liệu, backup artifact, dữ liệu tĩnh, data lake |
-**Local disk / instance store** | Đĩa lưu trữ gắn với phần cứng ECS tương ứng | Local I/O, hiệu năng phụ thuộc instance | Scratch, cache, dữ liệu có khả năng tái tạo; cần kế hoạch mất instance |
+**Cloud disk (EBS)** | Block device attached to ECS, e.g. `/dev/vdb` or an NVMe device | Block I/O through OS; file system managed by OS | OS disk, self-managed database on ECS, working directory, journals |
+**File Storage NAS** | Network file system, shared mount path | File protocols supported by the product | Multiple machines needing to read/write a shared directory tree, shared-file apps |
+**Object Storage Service (OSS)** | Objects in buckets and keys | HTTP/SDK APIs, object upload/download | Images/videos, documents, backup artifacts, static data, data lakes |
+**Local disk / instance store** | Disk storage tied to the corresponding ECS hardware | Local I/O, performance depends on instance | Scratch, cache, regenerable data; must plan for instance loss |
 
-**Cloud disk không mặc định cho phép nhiều ECS gắn cùng một filesystem để ghi đồng thời.** Hầu hết disk được gắn một ECS ở một thời điểm; một số ESSD hỗ trợ **multi-attach** nhưng cần điều kiện instance/zone và cluster file system hoặc application điều phối ghi phù hợp. Nếu dùng ext4/XFS thông thường ở chế độ đọc-ghi đồng thời trên nhiều máy có thể hỏng metadata và dữ liệu.
+**Cloud disks do not by default allow multiple ECS instances to mount the same filesystem for concurrent writes.** Most disks attach to one ECS instance at a time; some ESSDs support **multi-attach**, but require specific instance/zone conditions and a cluster file system or application write coordination. Using standard ext4/XFS in concurrent read-write mode across multiple machines can corrupt metadata and data.
 
-**Cloud disk cũng không phải object storage.** Một ECS có thể mount XFS trên ESSD và mở các file như `/var/lib/mysql`; một ứng dụng upload ảnh lên OSS bằng SDK thì không cần format hay mount cloud disk cho ảnh. Nếu nhiều pod hoặc nhiều ECS cần cùng một cây thư mục, hãy đánh giá NAS hoặc kiến trúc ứng dụng thay vì cố giải quyết bằng một data disk duy nhất.
+**A cloud disk is also not object storage.** An ECS instance can mount XFS on an ESSD and open files like `/var/lib/mysql`; an application uploading images to OSS via SDK does not need to format or mount a cloud disk for those images. If multiple pods or ECS instances need the same directory tree, evaluate NAS or application architecture instead of trying to force it onto a single data disk.
 
-## 3. Cloud disk nằm ở đâu trong đường I/O của ECS?
+## 3. Where Does the Cloud Disk Sit in the ECS I/O Path?
 
 ```mermaid
 flowchart TB
     USER["Client / job / request"]
-    APP["Ứng dụng: Spring Boot, DB, worker"]
+    APP["Application: Spring Boot, DB, worker"]
     OS["OS: page cache, filesystem, block I/O scheduler"]
-    EC["Giới hạn storage I/O của ECS instance"]
+    EC["ECS instance storage I/O limit"]
     DISK["Alibaba Cloud ESSD / AutoPL"]
     SNAP["Snapshot / backup policy"]
     USER --> APP --> OS --> EC --> DISK
-    DISK -. "Bản sao điểm thời gian được lên lịch" .-> SNAP
+    DISK -. "Scheduled point-in-time copies" .-> SNAP
 ```
 
-Một request có thể được phục vụ từ **RAM/page cache** mà không chạm cloud disk. Khi phải đọc/ghi đĩa, Linux file system, bộ lập lịch I/O, queue và driver sẽ phát lệnh xuống thiết bị. Lệnh tới EBS phải tuân theo **giới hạn disk** và **giới hạn storage I/O của instance type**. Một disk quảng cáo mức tối đa cao không bảo đảm ECS nhỏ đạt được mức đó.
+A request may be served from **RAM/page cache** without touching the cloud disk. When disk reads/writes are required, the Linux file system, I/O scheduler, queues, and drivers issue commands down to the device. Commands reaching EBS must obey both the **disk limit** and the **instance type's storage I/O limit**. A disk advertising a high maximum does not guarantee a small ECS instance can achieve it.
 
-Nút nghẽn có thể xuất hiện ở:
+Bottlenecks can occur at:
 
-1. Ứng dụng: lock, query SQL, transaction, đồng bộ ghi `fsync`.
-2. Filesystem/OS: journal, cache miss, I/O scheduler, quá nhiều thao tác nhỏ.
-3. ECS host: giới hạn IOPS/throughput của instance family hoặc số đĩa gắn.
-4. Cloud disk: mức IOPS/throughput/latency của loại đĩa và dung lượng.
-5. Workload: queue depth thấp, truy cập ngẫu nhiên, burst hoặc nhiều tác vụ cùng dùng disk.
+1. Application: locks, SQL queries, transactions, synchronous `fsync` writes.
+2. Filesystem/OS: journaling, cache misses, I/O scheduler, too many small operations.
+3. ECS host: IOPS/throughput limits of the instance family or number of attached disks.
+4. Cloud disk: IOPS/throughput/latency limits of the disk category and capacity.
+5. Workload: low queue depth, random access, bursts, or multiple tasks sharing the disk.
 
-Vì vậy, trước khi nâng PL, hãy tìm xem **disk đang nghẽn thật hay chỉ đang chờ ứng dụng/database**.
+Therefore, before upgrading PL, find out whether **the disk is truly bottlenecked or simply waiting on the application/database**.
 
-## 4. Bộ chỉ số hiệu năng phải xem cùng nhau
+## 4. Performance Metrics That Must Be Viewed Together
 
-| Chỉ số | Đơn vị | Ý nghĩa | Dễ hiểu nhầm |
+| Metric | Unit | Meaning | Common Misconception |
 |---|---|---|---|
-**IOPS** | Operations/second | Số lệnh đọc/ghi hoàn thành mỗi giây | Không nói mỗi lệnh bao nhiêu byte hoặc có bao nhiêu request chậm |
-**Throughput** | MiB/s hoặc MB/s | Tổng dữ liệu chuyển mỗi giây | Cao không nhất thiết đồng nghĩa IOPS cao |
-**Latency** | ms hoặc μs / I/O | Thời gian hoàn tất một thao tác | Average đẹp vẫn có thể có p99 rất xấu |
-**I/O block size** | 4 KiB, 16 KiB, 128 KiB, 1 MiB… | Kích thước mỗi lệnh | IOPS tối đa ở 4 KiB không dự đoán throughput tuần tự lớn |
-**Read/write ratio** | %, ví dụ 70/30 | Tỷ lệ lệnh đọc và ghi | Hai workload cùng IOPS có áp lực khác nhau |
-**Random/sequential** | Kiểu truy cập | Rải khắp block hay liên tục trên disk | Benchmark tuần tự không đại diện OLTP |
-**Queue depth / concurrency** | Số lệnh đang chờ | Số I/O có thể được pipeline song song | Đẩy queue quá cao có thể làm tail latency tăng |
-**p95/p99 latency** | ms | 95%/99% I/O thấp hơn ngưỡng đo | Một số ít I/O chậm có thể kéo dài request end-to-end |
-**Utilization/await** | %, ms | Tín hiệu OS về hoạt động và chờ I/O | Cần giải thích theo driver, kernel và parallel queue |
+**IOPS** | Operations/second | Number of read/write commands completed per second | Does not tell how many bytes each command carries or how many requests are slow |
+**Throughput** | MiB/s or MB/s | Total data transferred per second | High throughput does not necessarily imply high IOPS |
+**Latency** | ms or μs / I/O | Time to complete one operation | A good average can still hide a terrible p99 |
+**I/O block size** | 4 KiB, 16 KiB, 128 KiB, 1 MiB… | Size of each I/O command | Max IOPS at 4 KiB does not predict large sequential throughput |
+**Read/write ratio** | %, e.g. 70/30 | Ratio of read to write commands | Two workloads with the same IOPS exert different pressure |
+**Random/sequential** | Access pattern | Scattered across blocks or contiguous on disk | Sequential benchmarks do not represent OLTP |
+**Queue depth / concurrency** | Number of queued commands | Number of I/Os that can be pipelined concurrently | Pushing queue depth too high can inflate tail latency |
+**p95/p99 latency** | ms | 95%/99% of I/Os fall below this threshold | A small number of slow I/Os can stall end-to-end requests |
+**Utilization/await** | %, ms | OS signals for device activity and I/O wait | Must be interpreted with driver, kernel, and parallel queues in mind |
 
-### 4.1. Mối quan hệ IOPS, block size và throughput
+### 4.1. Relationship between IOPS, block size, and throughput
 
-Trong tình huống lý tưởng, với block size ổn định:
+In an ideal scenario with a steady block size:
 
 ```text
 Throughput (MiB/s) ≈ IOPS × I/O_size (KiB) / 1024
 
-Ví dụ với 4 KiB:
-  10.000 IOPS × 4 KiB / 1024 ≈ 39,1 MiB/s
+Example with 4 KiB:
+  10,000 IOPS × 4 KiB / 1024 ≈ 39.1 MiB/s
 
-Ví dụ với 128 KiB:
-  10.000 IOPS × 128 KiB / 1024 ≈ 1.250 MiB/s
-  Nhưng kết quả thực tế vẫn bị giới hạn bởi throughput cap của disk/ECS.
+Example with 128 KiB:
+  10,000 IOPS × 128 KiB / 1024 ≈ 1,250 MiB/s
+  However, actual results are still bounded by the disk/ECS throughput cap.
 ```
 
-Nếu một ESSD có IOPS cap 10.000 và throughput cap 180 MB/s, phép tính 1.250 MiB/s **không có nghĩa** đạt 1.250 MiB/s. Giới hạn throughput sẽ chặn trước. Ngược lại, truy cập 4 KiB ngẫu nhiên có thể chạm IOPS limit khi lượng MB/s còn thấp.
+If an ESSD has an IOPS cap of 10,000 and a throughput cap of 180 MB/s, calculating 1,250 MiB/s **does not mean** you will reach 1,250 MiB/s. The throughput cap blocks it first. Conversely, random 4 KiB accesses may hit the IOPS limit while MB/s remains low.
 
-**Phân biệt MB và MiB:** 1 MiB = 1.048.576 byte; 1 MB theo hệ thập phân = 1.000.000 byte. Bảng sản phẩm có thể ghi MB/s hoặc GB/s; khi so với `fio`/`iostat` cần đổi đơn vị đúng.
+**Distinguish MB and MiB:** 1 MiB = 1,048,576 bytes; 1 decimal MB = 1,000,000 bytes. Product tables may list MB/s or GB/s; convert units accurately when comparing with `fio`/`iostat`.
 
-### 4.2. Queue depth và latency
+### 4.2. Queue depth and latency
 
-Một cách ước lượng trong hệ thống ổn định dựa trên Little's Law:
+An estimate in a steady-state system based on Little's Law:
 
 ```text
-Số I/O đang xử lý trung bình ≈ IOPS × latency trung bình (giây)
+Average in-flight I/Os ≈ IOPS × average latency (seconds)
 
-Ví dụ:
-  20.000 IOPS × 0,001 giây ≈ 20 I/O đồng thời
+Example:
+  20,000 IOPS × 0.001 seconds ≈ 20 concurrent I/Os
 ```
 
-Đây là **mô hình tư duy**, không phải công thức đạt IOPS theo cấu hình một chiều. Nếu workload chỉ cho phép một I/O đang chờ, có thể không đạt IOPS tối đa của disk. Tăng `iodepth` hoặc `numjobs` giúp dùng hết năng lực trong benchmark nhưng cũng có thể đẩy p99 lên cao. Với database cần đọc/ghi đồng bộ, **p95/p99** thường quan trọng không kém thông lượng trung bình.
+This is a **mental model**, not a one-way formula that configuring concurrency yields IOPS. If a workload only allows one outstanding I/O, it may not reach the disk's max IOPS. Increasing `iodepth` or `numjobs` helps utilize full capacity in benchmarks, but can also push p99 upward. For databases requiring synchronous reads/writes, **p95/p99** is often just as critical as average throughput.
 
-## 5. Những loại cloud disk hiện có
+## 5. Available Cloud Disk Categories
 
-Tài liệu ECS tháng 8–9/2026 phân biệt nhóm ESSD mới và một số dòng trước đây. Các mức dưới đây là **giới hạn tối đa theo sản phẩm**, không phải cam kết cho mỗi disk có dung lượng bất kỳ:
+ECS documentation from August–September 2026 distinguishes the newer ESSD family and several legacy series. The levels below are **product maximum limits**, not guarantees for every disk of any capacity:
 
-| Loại | Dung lượng tham khảo mỗi disk | Max IOPS/disk | Max throughput/disk | Hướng chọn |
+| Category | Reference Capacity per Disk | Max IOPS/disk | Max Throughput/disk | Selection Guidance |
 |---|---|---|---|---|
-**ESSD Entry** | 10–32.768 GiB | 6.000 | 150 MB/s | ECS phổ thông/giá hợp lý được hỗ trợ; workload nhẹ |
-**ESSD PL0** | 1–65.536 GiB | 10.000 | 180 MB/s | Disk hệ thống và ứng dụng vừa/nhẹ |
-**ESSD PL1** | 20–65.536 GiB | 50.000 | 350 MB/s | Database/ứng dụng SMB, workload ổn định |
-**ESSD PL2** | 461–65.536 GiB | 100.000 | 750 MB/s | Database/log processing tải cao hơn |
-**ESSD PL3** | 1.261–65.536 GiB | 1.000.000 | 4.000 MB/s | Workload I/O rất cao và ECS đủ năng lực |
-**ESSD AutoPL** | 1–65.536 GiB | Tới 1.000.000 với burst phù hợp | Tới khoảng 4 GB/s với burst | Cần tách dung lượng và hiệu năng, tải biến thiên |
-**ESSD zone-redundant (Regional ESSD)** | 10–65.536 GiB theo hỗ trợ | 50.000 | 350 MB/s | Bảo vệ dữ liệu trước lỗi một zone khi dùng vùng hỗ trợ |
-**Standard SSD, Ultra, Basic** | Theo giới hạn sản phẩm cũ | Phụ thuộc loại | Phụ thuộc loại | Dòng thế hệ trước, cân nhắc nâng/đổi theo quy trình |
+**ESSD Entry** | 10–32,768 GiB | 6,000 | 150 MB/s | Supported general-purpose/cost-effective ECS; light workloads |
+**ESSD PL0** | 1–65,536 GiB | 10,000 | 180 MB/s | System disks and light/moderate applications |
+**ESSD PL1** | 20–65,536 GiB | 50,000 | 350 MB/s | SMB databases/applications, steady workloads |
+**ESSD PL2** | 461–65,536 GiB | 100,000 | 750 MB/s | Higher-load databases/log processing |
+**ESSD PL3** | 1,261–65,536 GiB | 1,000,000 | 4,000 MB/s | Very high I/O workloads with capable ECS instances |
+**ESSD AutoPL** | 1–65,536 GiB | Up to 1,000,000 with eligible burst | Up to ~4 GB/s with burst | Need to decouple capacity and performance, variable loads |
+**ESSD zone-redundant (Regional ESSD)** | 10–65,536 GiB per support | 50,000 | 350 MB/s | Protect data against single-zone failure in supported regions |
+**Standard SSD, Ultra, Basic** | Per legacy product limits | Depends on type | Depends on type | Previous-generation series; consider upgrading/migrating per procedure |
 
-**Lưu ý khác biệt:** ESSD Entry không hỗ trợ mọi instance family; thường dành cho instance kinh tế hoặc nhóm được phép. ESSD Regional/zone-redundant có phạm vi region, zone, loại disk và điều kiện attach khác ESSD một zone. Các giới hạn trên cần xem lại khi mua vì khả năng có thể thay đổi theo region, instance và thời điểm.
+**Note the differences:** ESSD Entry is not supported on all instance families; it is typically meant for economy or eligible instance families. Regional/zone-redundant ESSD differs from single-zone ESSD in supported regions, zones, disk categories, and attachment conditions. Always re-verify limits at purchase time because capabilities vary by region, instance, and date.
 
-### 5.1. ESSD PL0–PL3: dung lượng và hiệu năng gắn nhau
+### 5.1. ESSD PL0–PL3: capacity and performance are coupled
 
-Với ESSD truyền thống, IOPS và throughput tính theo dung lượng `C` (GiB), có giới hạn theo PL:
+For traditional ESSDs, IOPS and throughput scale with capacity `C` (GiB), capped by PL:
 
-| Mức | IOPS tối đa theo `C` | Throughput tối đa theo `C` (MB/s) |
+| Level | Max IOPS by `C` | Max Throughput by `C` (MB/s) |
 |---|---|---|
-PL0 | `min(1800 + 12 × C, 10000)` | `min(100 + 0,25 × C, 180)` |
-PL1 | `min(1800 + 50 × C, 50000)` | `min(120 + 0,5 × C, 350)` |
-PL2 | `min(1800 + 50 × C, 100000)` | `min(120 + 0,5 × C, 750)` |
-PL3 | `min(1800 + 50 × C, 1000000)` | `min(120 + 0,5 × C, 4000)` |
+PL0 | `min(1800 + 12 × C, 10000)` | `min(100 + 0.25 × C, 180)` |
+PL1 | `min(1800 + 50 × C, 50000)` | `min(120 + 0.5 × C, 350)` |
+PL2 | `min(1800 + 50 × C, 100000)` | `min(120 + 0.5 × C, 750)` |
+PL3 | `min(1800 + 50 × C, 1000000)` | `min(120 + 0.5 × C, 4000)` |
 
-Đây là công thức của **trần hiệu năng disk**, chưa xét giới hạn ECS, độ trễ mục tiêu, QD hoặc đặc điểm đọc/ghi. PL2/PL3 còn có **dung lượng tối thiểu tương ứng**, nên không thể chỉ chọn “PL3 40 GiB” vì muốn 1 triệu IOPS.
+These formulas represent the **disk performance ceiling**, before factoring in ECS limits, target latency, QD, or read/write characteristics. PL2/PL3 also have **corresponding minimum capacities**, so you cannot simply pick a "40 GiB PL3" expecting 1 million IOPS.
 
-Ví dụ **PL0 200 GiB**:
+Example **200 GiB PL0**:
 
 ```text
-IOPS cap       = min(1.800 + 12 × 200, 10.000)
-               = 4.200 IOPS
-Throughput cap = min(100 + 0,25 × 200, 180)
+IOPS cap       = min(1,800 + 12 × 200, 10,000)
+               = 4,200 IOPS
+Throughput cap = min(100 + 0.25 × 200, 180)
                = 150 MB/s
 ```
 
-Ví dụ **PL1 500 GiB**:
+Example **500 GiB PL1**:
 
 ```text
-IOPS cap       = min(1.800 + 50 × 500, 50.000)
-               = 26.800 IOPS
-Throughput cap = min(120 + 0,5 × 500, 350)
+IOPS cap       = min(1,800 + 50 × 500, 50,000)
+               = 26,800 IOPS
+Throughput cap = min(120 + 0.5 × 500, 350)
                = 350 MB/s
 ```
 
-Các con số phải được đọc cùng nhu cầu: nếu Spring Boot đọc 700 IOPS và p99 thấp, trả tiền nâng PL1 → PL2 chưa chắc cải thiện trải nghiệm. Nếu một database cần 20.000 random write IOPS, PL0 200 GiB rõ ràng không đủ về trần disk và phải chọn phương án khác.
+Numbers must be read alongside requirements: if Spring Boot reads 700 IOPS with low p99, paying to upgrade PL1 → PL2 may not improve user experience. If a database needs 20,000 random write IOPS, a 200 GiB PL0 is clearly insufficient at the disk ceiling and another option is required.
 
-### 5.2. ESSD AutoPL: tách hiệu năng và dung lượng
+### 5.2. ESSD AutoPL: decoupling performance from capacity
 
-ESSD AutoPL có ba thành phần:
+ESSD AutoPL has three components:
 
-1. **Baseline performance:** gồm trong mức dung lượng đã mua, tăng theo GiB tới giới hạn.
-2. **Provisioned performance:** mua thêm IOPS mà không cần tăng dung lượng; có giới hạn của loại disk.
-3. **Performance burst:** tăng hiệu năng tạm thời khi tải tăng, có thể phát sinh khoản phí tùy cách dùng.
+1. **Baseline performance:** included in the purchased capacity, scaling per GiB up to a limit.
+2. **Provisioned performance:** purchase extra IOPS without increasing capacity, subject to disk type limits.
+3. **Performance burst:** temporary performance increase during load spikes, which may incur usage-based fees.
 
-Theo tài liệu tháng 8/2026, baseline AutoPL có:
+According to August 2026 documentation, AutoPL baseline provides:
 
 ```text
 Baseline IOPS
-  = max(min(1.800 + 50 × C, 50.000), 3.000)
+  = max(min(1,800 + 50 × C, 50,000), 3,000)
 
 Baseline throughput (MB/s)
-  = max(min(120 + 0,5 × C, 350), 125)
+  = max(min(120 + 0.5 × C, 350), 125)
 
-Với C = 200 GiB:
-  baseline IOPS       = 11.800
+With C = 200 GiB:
+  baseline IOPS       = 11,800
   baseline throughput = 220 MB/s
 ```
 
-**Provisioned IOPS** tăng khả năng đáp ứng ổn định khi capacity tương đối nhỏ, còn **burst** có thể đáp ứng spike ngắn nhưng cần quan sát mức tiêu thụ và hóa đơn. Tài liệu mô tả với từng 1 IOPS provisioned có lượng throughput tương đương 16 KiB; không suy ra mọi workload 128 KiB đều có thể duy trì max IOPS. Các giới hạn provisioned/burst, mật độ IOPS/GiB và phí theo thời gian/khối lượng sử dụng phải kiểm tra theo instance/disk thực.
+**Provisioned IOPS** increases steady responsiveness when capacity is relatively small, while **burst** handles short spikes—but consumption and billing must be monitored. Documentation notes each 1 provisioned IOPS provides throughput equivalent to 16 KiB; do not infer that every 128 KiB workload can sustain max IOPS. Limits on provisioning/bursting, IOPS/GiB density, and duration/volume fees must be checked on the actual instance/disk.
 
-Điểm đáng giá của AutoPL là **không phải tăng capacity vô ích chỉ để có IOPS cao hơn**. Điểm cần trả giá là khả năng có thêm các dòng phí provisioned performance và burst, nên đặt budget và theo dõi peak.
+The key advantage of AutoPL is **not having to over-provision capacity wastefully just to get higher IOPS**. The trade-off is potential extra line items for provisioned performance and burst, so set budgets and monitor peaks.
 
-## 6. Giới hạn của ECS có thể thấp hơn trần disk
+## 6. ECS Limits Can Be Lower Than the Disk Ceiling
 
-Một cloud disk đạt mức quảng cáo chỉ khi:
+A cloud disk achieves its advertised cap only when:
 
-- ECS instance family đủ **storage IOPS/bandwidth**, có protocol và quota tương thích.
-- Workload tạo đủ concurrent I/O, I/O size phù hợp và không bị bottleneck ở app/OS.
-- Disk type, capacity, provisioned level/burst đúng mục tiêu.
-- Các disk khác cùng trên ECS không tranh nhau tài nguyên I/O instance.
+- The ECS instance family has enough **storage IOPS/bandwidth**, compatible protocols, and quotas.
+- The workload generates sufficient concurrent I/O with appropriate I/O sizes and no app/OS bottlenecks.
+- Disk category, capacity, provisioned level/burst match the target.
+- Other disks on the same ECS instance are not contending for instance I/O resources.
 
 ```mermaid
 flowchart LR
-    W["Workload I/O: size, concurrency, read/write"]
+    W["I/O Workload: size, concurrency, read/write"]
     FS["Filesystem, cache, block driver"]
     EC["ECS storage IOPS / bandwidth limit"]
     D["Disk IOPS / throughput limit"]
-    REAL["Hiệu năng quan sát được"]
+    REAL["Observed performance"]
     W --> FS --> EC --> D --> REAL
-    NOTE["Giới hạn thực tế: disk, ECS và workload - yếu tố nào chạm trước"]
+    NOTE["Effective limit: disk, ECS, and workload - whichever hits first"]
     EC -.-> NOTE
     D -.-> NOTE
 ```
 
-Ví dụ: một disk có throughput cap 750 MB/s nhưng ECS instance chỉ hỗ trợ **400 MB/s storage I/O** thì việc chuyển lên disk có cap 4.000 MB/s **không làm** tăng throughput thực tới 4.000. Ngược lại, nếu instance đủ lớn nhưng workload I/O 4 KiB QD1, thông lượng cũng thấp do độ trễ/queue depth.
+For example: a disk has a 750 MB/s throughput cap, but the ECS instance only supports **400 MB/s storage I/O**—moving to a disk with a 4,000 MB/s cap **will not** raise actual throughput to 4,000. Conversely, if the instance is large enough but the workload issues 4 KiB QD1 I/O, throughput will still be low due to latency/queue depth.
 
-Trước khi chọn PL2/PL3, xác minh ở **ECS instance family specification**: max IOPS, storage bandwidth, số disk cho phép, NVMe support và các giới hạn được cấu hình theo instance size. Không dùng thông số “max của cả dòng sản phẩm” thay cho thông số của máy thực.
+Before choosing PL2/PL3, verify in the **ECS instance family specification**: max IOPS, storage bandwidth, allowed disk count, NVMe support, and limits configured by instance size. Do not use the "maximum across an entire family" in place of the specific instance size's specs.
 
-## 7. Chọn disk theo đặc tính workload
+## 7. Selecting a Disk by Workload Characteristics
 
-| Workload | I/O profile cần đo | Ưu tiên | Gợi ý khởi đầu có điều kiện |
+| Workload | I/O Profile to Measure | Priority | Conditional Starting Suggestion |
 |---|---|---|---|
-OS disk cho API nhỏ | Boot, thư viện, log nhẹ, đọc tuần tự nhỏ | Giá/capacity, độ ổn định | ESSD PL0 hoặc Entry nếu instance hỗ trợ |
-Spring Boot đọc config và ghi log | Nhiều I/O nhỏ, đọc code từ page cache | Latency, log burst | PL0/PL1; ưu tiên log rotation/đẩy log đi |
-MySQL/PostgreSQL tự quản lý trên ECS | Random reads/writes, fsync, WAL, p99 | IOPS và tail latency, dữ liệu an toàn | PL1/AutoPL; PL2/PL3 sau đo tải |
-Redis/cache trong memory có AOF | Chủ yếu RAM, flush/snapshot có spike | Write latency theo chu kỳ | PL0/PL1 hoặc AutoPL tùy persistence |
-Elasticsearch, index/search | Random I/O, ghi tuần tự segment, compaction | IOPS, throughput, disk capacity | PL1/PL2/AutoPL với ECS đủ mạnh |
-Batch ETL/đọc file lớn | Sequential I/O 128 KiB–1 MiB | Throughput MB/s và CPU | Disk có throughput đủ; xem AutoPL nếu spike |
-Media transcoding / scratch | Đọc/ghi file lớn, có thể tái tạo | Throughput, capacity, cost | Cloud disk hoặc local disk theo yêu cầu mất dữ liệu |
-Shared files giữa nhiều ECS | File operation, locking, nhiều writer | File semantics, concurrency | Ưu tiên NAS, không gắn ext4 RW nhiều host |
-Ảnh sản phẩm/tài liệu công khai | Object, HTTP GET, nhiều client | Distribution/CDN và storage cost | OSS thay vì tăng cloud disk cho ECS |
+OS disk for small API | Boot, libraries, light logs, small sequential reads | Cost/capacity, stability | ESSD PL0 or Entry if instance supports |
+Spring Boot reading configs and writing logs | Many small I/Os, reading code from page cache | Latency, log bursts | PL0/PL1; prefer log rotation/shipping logs off-node |
+Self-managed MySQL/PostgreSQL on ECS | Random reads/writes, fsync, WAL, p99 | IOPS and tail latency, data safety | PL1/AutoPL; PL2/PL3 after load testing |
+In-memory Redis/cache with AOF | Mostly RAM, periodic flush/snapshot spikes | Periodic write latency | PL0/PL1 or AutoPL depending on persistence |
+Elasticsearch, indexing/search | Random I/O, sequential segment writes, compaction | IOPS, throughput, disk capacity | PL1/PL2/AutoPL with sufficiently capable ECS |
+Batch ETL / reading large files | Sequential I/O 128 KiB–1 MiB | Throughput MB/s and CPU | Disk with sufficient throughput; consider AutoPL for spikes |
+Media transcoding / scratch | Large file reads/writes, regenerable | Throughput, capacity, cost | Cloud disk or local disk depending on data-loss tolerance |
+Shared files across multiple ECS | File operations, locking, multiple writers | File semantics, concurrency | Prefer NAS; do not mount ext4 RW across multiple hosts |
+Product images / public documents | Objects, HTTP GET, many clients | Distribution/CDN and storage cost | OSS instead of expanding ECS cloud disks |
 
-**Tách workload khi cần:** database, log, temporary file và backup chung một disk có thể gây cạnh tranh I/O. Một cách thiết kế là đặt data/WAL/log trên data disk riêng hoặc dùng dịch vụ database quản lý. Tuy nhiên, nhiều disk **không tự giúp** nếu ECS đã chạm giới hạn storage I/O tổng.
+**Separate workloads when needed:** sharing one disk among database, logs, temporary files, and backups can cause I/O contention. One design approach places data/WAL/logs on separate data disks or uses a managed database service. However, multiple disks **do not automatically help** if ECS has already hit its aggregate storage I/O limit.
 
-Không nhầm ESSD dùng cho **ECS tự cài MySQL** với cấu hình storage của **ApsaraDB RDS**: dịch vụ managed database có cơ chế, giới hạn và bảng giá riêng; không tạo một ECS data disk rồi gắn trực tiếp vào RDS managed service.
+Do not confuse ESSD used for **self-installed MySQL on ECS** with storage configuration in **ApsaraDB RDS**: managed database services have their own mechanisms, limits, and pricing; you do not create an ECS data disk and attach it directly to an RDS managed service.
 
-## 8. Quy trình sizing có thể giải thích và đo được
+## 8. An Explainable, Measurable Sizing Process
 
-### 8.1. Thu thập dữ liệu trước khi mua
+### 8.1. Gather data before purchasing
 
-Ghi tối thiểu trong giờ thường và cao điểm:
+Record at minimum during normal and peak hours:
 
-- Dung lượng đã dùng và tăng trưởng dữ liệu theo tháng, retention/snapshot.
-- Read/write IOPS, throughput, p50/p95/p99 latency, QD và percentiles load.
-- I/O size distribution: 4–16 KiB random hay 128 KiB–1 MiB tuần tự.
-- Peak kéo dài bao lâu, có theo đợt campaign/sale hay ổn định 24/7.
-- Các disk đang chia cùng ECS instance, CPU, RAM/page cache và network utilization.
-- Mục tiêu nghiệp vụ: p99 checkout, thời gian backup/restore, RTO/RPO, ngân sách.
+- Current used capacity and monthly data growth, retention/snapshots.
+- Read/write IOPS, throughput, p50/p95/p99 latency, QD, and load percentiles.
+- I/O size distribution: 4–16 KiB random vs. 128 KiB–1 MiB sequential.
+- How long peaks last—whether campaign/sale-driven or steady 24/7.
+- Other disks sharing the same ECS instance, CPU, RAM/page cache, and network utilization.
+- Business targets: checkout p99, backup/restore duration, RTO/RPO, budget.
 
-### 8.2. Ví dụ sizing database nhỏ
+### 8.2. Small database sizing example
 
-Giả định một database được chạy **trên ECS** (không phải RDS managed):
+Assume a database running **on ECS** (not managed RDS):
 
 ```text
-Dung lượng dữ liệu hôm nay:                280 GiB
-Tăng trưởng dự kiến 12 tháng:               100 GiB
-Dung lượng tạm/maintenance cần dự phòng:    80 GiB
-Kích thước disk đề xuất ban đầu:           500 GiB (làm tròn)
+Current data size:                       280 GiB
+Projected 12-month growth:               100 GiB
+Reserved temp/maintenance space:          80 GiB
+Initial recommended disk size:           500 GiB (rounded)
 
-Tải đo thực tế:
-  peak random IOPS:                       15.000
-  peak throughput:                        200 MB/s
-  p99 latency mục tiêu:                   do nhóm SRE/DBA đặt theo SLO
+Measured load:
+  peak random IOPS:                      15,000
+  peak throughput:                       200 MB/s
+  target p99 latency:                    set by SRE/DBA team per SLO
 ```
 
-Với **PL1 500 GiB**, giới hạn tính được là khoảng 26.800 IOPS và 350 MB/s, **về mặt trần disk** đủ so với peak nêu trên. Nhưng vẫn cần chọn ECS có giới hạn tương ứng và thử p99 ở workload đọc/ghi thật. ESSD AutoPL 500 GiB cũng là ứng viên nếu tải có spike hoặc cần provisioned performance; không mặc định nó rẻ hơn PL1.
+With **500 GiB PL1**, the calculated limits are roughly 26,800 IOPS and 350 MB/s, which **at the disk ceiling** is enough for the peak above. However, you still need an ECS instance with matching limits and must test p99 under real read/write workloads. A 500 GiB ESSD AutoPL is also a candidate if load has spikes or needs provisioned performance; do not assume it is cheaper than PL1 by default.
 
-Ngược lại, một database có 15.000 IOPS nhưng thường chỉ cần 5.000 IOPS, peak 2 phút mỗi giờ có thể cân nhắc AutoPL burst theo chi phí/độ ổn định đo được. Nếu peak giữ 12 giờ/ngày, trả phí burst liên tục có thể không phải phương án tốt; xem provisioned performance hoặc loại disk có baseline đủ.
+Conversely, a database requiring 15,000 IOPS during a 2-minute spike every hour while normally needing only 5,000 IOPS might consider AutoPL burst based on measured cost and stability. If the peak holds for 12 hours/day, paying continuous burst fees may not be optimal; look at provisioned performance or a disk type with sufficient baseline.
 
-### 8.3. Capacity planning không đồng nghĩa chỉ cộng file size
+### 8.3. Capacity planning is not just adding file sizes
 
-Khi tính dung lượng cần xét index, transaction log, WAL/binlog, compaction, temp sort, backup tạm, replication, dữ liệu bị xóa chưa reclaim và headroom. Disk 99% đầy có thể làm file system/database lỗi dù IOPS vẫn còn dư. Xác định ngưỡng cảnh báo **used% và tốc độ tăng**; việc tăng cloud disk capacity có thể cần thao tác mở rộng partition/filesystem sau đó.
+When calculating capacity, account for indexes, transaction logs, WAL/binlogs, compaction, temp sorts, temporary backups, replication, deleted data not yet reclaimed, and headroom. A disk at 99% full can break the file system or database even when plenty of IOPS remain. Define alert thresholds on **used% and growth rate**; expanding cloud disk capacity may subsequently require partition/filesystem expansion steps.
 
-## 9. System disk, data disk và vòng đời tài nguyên
+## 9. System Disk, Data Disk, and Resource Lifecycle
 
-### 9.1. Vai trò và liên kết tới ECS
+### 9.1. Roles and ECS association
 
-| Thuộc tính | System disk | Data disk |
+| Attribute | System Disk | Data Disk |
 |---|---|---|
-Vai trò | Hệ điều hành, boot, thư viện và config hệ thống | Database, file ứng dụng, log, dữ liệu |
-Cách tạo | Gắn với ECS/image khi tạo máy | Tạo cùng ECS hoặc tạo riêng rồi attach |
-Khởi tạo | Thường đã được cấu hình từ image | Disk trống cần khởi tạo; disk từ snapshot thường đã có dữ liệu |
-Thay đổi | Có thể liên quan reboot/OS, yêu cầu cẩn trọng | Thường tách được khỏi ECS trong điều kiện cho phép |
-Xóa ECS | Chính sách release system disk gắn với vòng đời ECS | Data disk có lựa chọn release with instance cần kiểm tra |
-Snapshot | Có thể snapshot; restore ảnh hưởng OS | Snapshot/restore dữ liệu, phải xét consistency ứng dụng |
+Role | Operating system, boot, libraries, and system config | Databases, application files, logs, data |
+Creation | Attached with ECS/image at instance creation | Created with ECS or created separately then attached |
+Initialization | Usually pre-configured from image | Empty disk needs initialization; disk from snapshot already has data |
+Changes | May involve reboot/OS, requires care | Usually detachable from ECS under allowed conditions |
+ECS deletion | System disk release policy tied to ECS lifecycle | Data disk has a release-with-instance option that must be checked |
+Snapshot | Can be snapshotted; restore affects OS | Data snapshot/restore; must consider application consistency |
 
-**Một data disk không đồng nghĩa một database có HA.** Nếu chạy MySQL trên đúng một ECS và một data disk, lỗi ECS, lỗi ứng dụng hoặc sai thao tác vẫn có thể làm gián đoạn. Disk durability và khả năng khôi phục là các đặc tính khác nhau.
+**One data disk does not mean an HA database.** Running MySQL on a single ECS instance and a single data disk still exposes you to downtime from ECS failure, application bugs, or operator error. Disk durability and service recoverability are different properties.
 
-### 9.2. Availability Zone và điều kiện attach
+### 9.2. Availability Zone and attachment conditions
 
-Cloud disk ESSD thông thường có dữ liệu dự phòng **bên trong một Availability Zone** (locally redundant); disk có thể chỉ attach vào ECS đáp ứng cùng zone và điều kiện instance type. **Regional ESSD / zone-redundant ESSD** là loại riêng có lưu dữ liệu đa zone trong phạm vi hỗ trợ, không thể suy ra mọi ESSD thông thường đều phục hồi một zone bị mất mà không cần replication.
+Standard ESSD cloud disks have redundant data **within a single Availability Zone** (locally redundant); a disk can generally only attach to an ECS instance meeting same-zone and instance-type requirements. **Regional ESSD / zone-redundant ESSD** is a separate type storing data across multiple zones within supported scopes; do not assume every standard ESSD recovers from a zone outage without replication.
 
-Nếu muốn một dịch vụ thật sự chịu được mất zone, cần thiết kế cả:
+To make a service truly survive a zone loss, design all of the following:
 
-- Compute ở nhiều zone; triển khai ứng dụng theo mô hình HA.
-- Dữ liệu có replication/failover hoặc storage loại zone-redundant được hỗ trợ.
-- Network, DNS/load balancer, authentication, secrets và routing phù hợp.
-- Kiểm thử failover và xác nhận RTO/RPO thay vì chỉ đọc SLA của disk.
+- Compute across multiple zones; deploy the application in an HA architecture.
+- Data replication/failover or supported zone-redundant storage.
+- Proper networking, DNS/load balancers, authentication, secrets, and routing.
+- Failover testing and RTO/RPO verification rather than merely reading disk SLAs.
 
-### 9.3. Multi-attach không dành cho mọi filesystem
+### 9.3. Multi-attach is not for every filesystem
 
-Theo tài liệu ECS, multi-attach là khả năng riêng của những ESSD/instance/NVMe được hỗ trợ. **Gắn được cùng một block device lên nhiều ECS không cung cấp distributed locking hoặc coherent filesystem**. Nếu hai ECS mount ext4/XFS đọc-ghi độc lập, có thể gây hỏng dữ liệu. Chỉ triển khai multi-attach khi ứng dụng/file system đã được thiết kế để phối hợp ghi, có cơ chế fencing và failover. Nếu nhu cầu chỉ là chia sẻ file thông thường giữa ECS, NAS thường rõ ràng hơn.
+Per ECS documentation, multi-attach is a specific capability of supported ESSD/instance/NVMe combinations. **Attaching the same block device to multiple ECS instances does not provide distributed locking or a coherent filesystem.** Mounting ext4/XFS independently read-write on two ECS instances can corrupt data. Only deploy multi-attach when the application or filesystem is designed to coordinate writes with fencing and failover mechanisms. If the need is ordinary file sharing among ECS instances, NAS is usually clearer.
 
-## 10. Đo hiệu năng đúng cách trước khi nâng cấp
+## 10. Measuring Performance Properly Before Upgrading
 
-### 10.1. Ba tầng quan sát
+### 10.1. Three observability layers
 
-**Tầng sản phẩm cloud disk:** quan sát IOPS, throughput, latency, queue hoặc các metric được ECS/EBS/CloudMonitor hỗ trợ. Gắn đúng disk ID, instance ID, zone và loại disk vào dashboard. Alibaba Cloud mô tả khả năng xem IOPS/throughput/latency ở ECS console, EBS console hoặc CloudMonitor.
+**Cloud disk product layer:** observe IOPS, throughput, latency, queues, or metrics supported by ECS/EBS/CloudMonitor. Pin the exact disk ID, instance ID, zone, and disk category on dashboards. Alibaba Cloud documents viewing IOPS/throughput/latency in the ECS console, EBS console, or CloudMonitor.
 
-**Tầng OS/filesystem:** `iostat`, `lsblk`, `df`, `pidstat`, metrics của Prometheus/node exporter khi có. Chỉ số `await` cao có thể phản ánh cả queueing và thời gian phục vụ; không so nó 1:1 với một latency metric cloud không cùng cách đo.
+**OS/filesystem layer:** `iostat`, `lsblk`, `df`, `pidstat`, and Prometheus/node exporter metrics where available. High `await` reflects both queueing and service time; do not compare it 1:1 with a cloud latency metric measured differently.
 
-**Tầng ứng dụng:** MySQL slow query/WAL fsync, Elasticsearch search/index latency, Spring Boot request p95/p99, log backlog và thời gian batch. Đây mới là lớp xác định **ảnh hưởng người dùng**.
+**Application layer:** MySQL slow queries/WAL fsync, Elasticsearch search/index latency, Spring Boot request p95/p99, log backlogs, and batch runtimes. This is the layer that determines **user impact**.
 
-| Tình huống | Dấu hiệu | Việc nên kiểm tra |
+| Situation | Symptom | What to Check |
 |---|---|---|
-Disk chạm IOPS cap | IOPS gần giới hạn, throughput còn thấp, latency tăng | Random I/O size nhỏ, QD, loại disk/PL |
-Disk chạm throughput cap | MB/s gần trần, IOPS chưa cao | Sequential I/O lớn, giới hạn MB/s |
-ECS chạm host bandwidth | Nhiều disk đều chậm, tổng throughput gần giới hạn instance | ECS family, storage bandwidth, contention |
-Ứng dụng QD thấp | Disk metric chưa tới cap, response chậm | Synchronous I/O, blocking thread, query path |
-Cache làm sai số đo | Lần 2 nhanh do page cache, disk IOPS gần 0 | Direct I/O, file size, cache behavior |
-Disk gần đầy | Write errors, app log về ENOSPC, compaction/backup thất bại | Filesystem capacity, inode, temp space |
-Tải burst không lường trước | Spike IOPS khi campaign/backup, thời điểm khác bình thường | AutoPL burst, billing, cron/backup scheduling |
+Disk hits IOPS cap | IOPS near limit, throughput still low, latency rises | Small random I/O size, QD, disk category/PL |
+Disk hits throughput cap | MB/s near ceiling, IOPS not high | Large sequential I/O, MB/s limit |
+ECS hits host bandwidth | Multiple disks slow down, total throughput near instance limit | ECS family, storage bandwidth, contention |
+Application low QD | Disk metrics below cap, slow responses | Synchronous I/O, blocking threads, query paths |
+Cache skews measurements | Second run is fast from page cache, disk IOPS near 0 | Direct I/O, file size, cache behavior |
+Disk nearly full | Write errors, ENOSPC app logs, compaction/backup failures | Filesystem capacity, inodes, temp space |
+Unanticipated burst load | IOPS spikes during campaigns/backups, normal otherwise | AutoPL burst, billing, cron/backup scheduling |
 
-### 10.2. Benchmark phải đại diện workload
+### 10.2. Benchmarks must represent the workload
 
-Một kết quả như “disk đạt 50.000 IOPS” chỉ có nghĩa trong điều kiện test rõ:
+A claim like "the disk achieved 50,000 IOPS" is meaningful only with clear test conditions:
 
-| Tham số | Ví dụ profile OLTP | Ví dụ profile batch |
+| Parameter | Example OLTP Profile | Example Batch Profile |
 |---|---|---|
-Read/write | 70% read / 30% write | 100% sequential read hoặc write |
-Block size | 4 KiB hoặc 16 KiB | 128 KiB – 1 MiB |
+Read/write | 70% read / 30% write | 100% sequential read or write |
+Block size | 4 KiB or 16 KiB | 128 KiB – 1 MiB |
 Access pattern | Random | Sequential |
-Concurrency | Nhiều job/queue depth vừa phải | Một hoặc nhiều luồng stream |
-Test size | Lớn hơn vùng RAM cache nếu đo I/O thật | Đủ lớn để duy trì tải |
-Metrics | IOPS, p95/p99 latency, write stall | MiB/s, CPU, thời gian hoàn thành |
-Điều kiện đo | Disk và host đã ổn định, không có tải lạ | Theo thời gian batch thực tế |
+Concurrency | Multiple jobs / moderate queue depth | One or more streaming threads |
+Test size | Larger than RAM cache if measuring real I/O | Large enough to sustain load |
+Metrics | IOPS, p95/p99 latency, write stalls | MiB/s, CPU, completion time |
+Test conditions | Disk and host steady, no extraneous load | Matching actual batch duration |
 
-Không chọn loại disk chỉ từ một bài benchmark 4K random read khi workload chính là stream file lớn. Và không đánh giá p99 write latency bằng một phép đo chỉ có read.
+Do not choose a disk category based solely on a 4K random read benchmark when the main workload streams large files. And do not evaluate p99 write latency using a read-only test.
 
-## 11. Dùng fio an toàn trong môi trường thử nghiệm
+## 11. Using `fio` Safely in Test Environments
 
-**fio (Flexible I/O Tester)** là công cụ phổ biến để mô phỏng random/sequential I/O. Alibaba Cloud có hướng dẫn đo ESSD bằng fio trên raw disk để ít bị tác động bởi file system. Tuy nhiên, **fio có thể ghi đè hoặc phá hủy dữ liệu**, nhất là khi dùng `--filename=/dev/...` với `rw=write/randwrite`.
+**fio (Flexible I/O Tester)** is a popular tool for simulating random/sequential I/O. Alibaba Cloud provides guides for measuring ESSD with `fio` on raw disks to minimize filesystem overhead. However, **`fio` can overwrite or destroy data**, especially when using `--filename=/dev/...` with `rw=write/randwrite`.
 
-Trong bài học, để giảm rủi ro, chỉ benchmark trên **ECS test với một data disk trống riêng** và **file được tạo riêng cho phép thử**, không dùng production, không dùng block device đang chứa dữ liệu. Nếu cần đo raw-disk performance, thực hiện theo runbook nhà cung cấp trên thiết bị hoàn toàn trống với xác nhận disk ID/serial; không tự chạy mẫu raw write trong môi trường dùng chung.
+In this lesson, to reduce risk, only benchmark on a **test ECS instance with a separate empty data disk** and a **dedicated file created specifically for testing**—never in production and never on a block device containing live data. If raw-disk performance measurement is necessary, follow the provider's runbook on a completely empty device after confirming disk ID/serial; never run raw write examples in a shared environment.
 
-### 11.1. Kiểm tra nhận diện disk trước khi thử
+### 11.1. Verify disk identification before testing
 
 ```bash
-# Chỉ đọc thông tin; không thay đổi dữ liệu.
+# Read-only information check; makes no data changes.
 lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINT,MODEL,SERIAL
 blkid
 findmnt
 df -hT
 
-# Nếu có sysstat, xem I/O thiết bị trong thời gian ngắn.
+# If sysstat is installed, inspect short-term device I/O.
 iostat -x 1 5
 ```
 
-**Không giả định** disk mới luôn là `/dev/vdb`: tên có thể là `/dev/vd*`, `/dev/xvd*` hoặc `/dev/nvme*n*` tùy instance/driver. Đối chiếu **disk ID trên console, serial, kích thước và cấu trúc file system**. Không format hoặc tạo filesystem mới trên disk đã chứa backup, snapshot hay ứng dụng thật.
+**Never assume** a new disk is always `/dev/vdb`: names can be `/dev/vd*`, `/dev/xvd*`, or `/dev/nvme*n*` depending on instance/driver. Cross-check **disk ID in the console, serial, size, and file system layout**. Never format or create a new filesystem on a disk containing backups, snapshots, or real applications.
 
-### 11.2. Benchmark trên file riêng
+### 11.2. Benchmarking on a dedicated file
 
-Giả định:
+Assumptions:
 
-- ECS test có disk đã được initialize và mount riêng tại `/mnt/bench-disk`.
-- Thư mục mount này **không chứa dữ liệu cần giữ**, không nằm chung disk production.
-- Còn ít nhất vài GiB dung lượng trống; test ảnh hưởng latency của mọi process dùng cùng disk.
-- `fio` đã được cài từ nguồn tin cậy.
+- Test ECS has an initialized disk mounted separately at `/mnt/bench-disk`.
+- This mount directory **contains no data worth keeping** and is not shared with a production disk.
+- At least several GiB of free space remain; testing affects latency for all processes using the same disk.
+- `fio` is installed from a trusted source.
 
 ```bash
-# Chạy trên ECS test đã xác minh mount riêng.
+# Run on a test ECS with verified separate mount.
 mkdir -p /mnt/bench-disk/benchmark-only
 
-# 1) Tạo file THỬ NGHIỆM 2 GiB; lệnh này GHI dữ liệu vào file test.
+# 1) Create a 2 GiB TEST file; this command WRITES data to the test file.
 fio --name=prepare-file \
   --filename=/mnt/bench-disk/benchmark-only/fio-test.dat \
   --rw=write --bs=1m --size=2G \
   --ioengine=libaio --direct=1 \
   --group_reporting=1
 
-# 2) Đo random read 4 KiB trên chính file test.
+# 2) Measure 4 KiB random read on the same test file.
 fio --name=randread-4k \
   --filename=/mnt/bench-disk/benchmark-only/fio-test.dat \
   --rw=randread --bs=4k --size=2G \
@@ -375,7 +375,7 @@ fio --name=randread-4k \
   --time_based=1 --runtime=60 \
   --group_reporting=1
 
-# 3) Đo sequential read 1 MiB.
+# 3) Measure 1 MiB sequential read.
 fio --name=seqread-1m \
   --filename=/mnt/bench-disk/benchmark-only/fio-test.dat \
   --rw=read --bs=1m --size=2G \
@@ -385,137 +385,137 @@ fio --name=seqread-1m \
   --group_reporting=1
 ```
 
-Các kết quả phụ thuộc loại disk, instance size, driver, filesystem và test size. Vì file 2 GiB có thể nhỏ hơn dung lượng cache của hệ thống, `direct=1` giúp hạn chế ảnh hưởng OS page cache, nhưng vẫn phải đọc điều kiện test đầy đủ. Không đưa số IOPS quan sát được thành SLA cho mọi workload.
+Results depend on disk category, instance size, driver, filesystem, and test size. Since a 2 GiB file may be smaller than system cache memory, `direct=1` helps limit OS page cache effects, though full test conditions must still be documented. Do not treat observed IOPS numbers as an SLA for all workloads.
 
-### 11.3. Đọc fio output
+### 11.3. Reading `fio` output
 
-- `read: IOPS=...` hoặc `write: IOPS=...`: số thao tác I/O mỗi giây.
-- `BW=...MiB/s`: lượng byte truyền mỗi giây.
-- `clat`, percentiles: độ trễ hoàn tất I/O, cần xem p95/p99 bên cạnh average.
-- `IO depths`: mức concurrency thực tế mà fio đã duy trì.
-- `Disk stats`: hoạt động block device và thông số gần kề.
+- `read: IOPS=...` or `write: IOPS=...`: I/O operations per second.
+- `BW=...MiB/s`: bytes transferred per second.
+- `clat`, percentiles: I/O completion latency; inspect p95/p99 alongside average.
+- `IO depths`: actual concurrency maintained by `fio`.
+- `Disk stats`: block device activity and related counters.
 
-Nếu đạt IOPS cao nhưng p99 tăng mạnh, benchmark chưa chắc đại diện ứng dụng có SLO chặt. Nếu tăng `iodepth` liên tục cho đến khi số IOPS đẹp hơn nhưng response time xấu hơn, không nên coi đó là tối ưu.
+If high IOPS comes with sharply rising p99, the benchmark may not represent an application with strict SLOs. Continuously raising `iodepth` until IOPS looks impressive while response times degrade should not be considered optimization.
 
-**Sau thử nghiệm:** xóa **đúng file và thư mục test** khi chắc chắn không cần kết quả; không dùng lệnh dọn rộng như `rm -rf /mnt` hay format lại disk gắn nhầm. Ghi loại disk, dung lượng, ECS instance type, zone, kernel, command, phiên bản fio và thời gian đo vào báo cáo.
+**After testing:** delete **only the specific test file and directory** once results are no longer needed; never run broad cleanup commands like `rm -rf /mnt` or reformat a wrongly attached disk. Record disk category, capacity, ECS instance type, zone, kernel, command, `fio` version, and test timestamp in the report.
 
-## 12. Gắn disk mới, filesystem và mount trên Linux
+## 12. Attaching a New Disk, Filesystem, and Mounting on Linux
 
-Sau khi tạo data disk và attach ECS, một **disk trống** phải được khởi tạo trước khi dùng làm file system. Disk tạo từ snapshot đã có dữ liệu **không cần và không được** format lại nếu muốn giữ dữ liệu. Disk dùng trực tiếp bởi database/raw I/O cũng có thể không cần file system.
+After creating and attaching a data disk to ECS, an **empty disk** must be initialized before use as a file system. A disk created from a snapshot already containing data **does not need and must not be** reformatted if you want to keep the data. Disks used directly by databases/raw I/O may also not need a file system.
 
-### 12.1. Quy trình an toàn
+### 12.1. Safe procedure
 
-1. Kiểm tra disk ID/serial/size trên console và `lsblk`; xác nhận device **thật sự trống**.
-2. Chọn layout: một file system trực tiếp trên raw device hoặc phân vùng GPT; với disk lớn hơn 2 TiB, tài liệu ECS khuyến nghị **GPT** khi phân vùng.
-3. Tạo XFS hoặc ext4 theo nhu cầu, chỉ trên device/partition được xác minh trống.
-4. Mount vào thư mục ứng dụng, kiểm tra ownership/permission, không mount chồng lên thư mục đang có dữ liệu quan trọng.
-5. Dùng **UUID** trong `/etc/fstab` thay vì chỉ gõ tên `/dev/vdb` hoặc `/dev/nvme...`, vì tên thiết bị có thể đổi sau detach/attach.
-6. Kiểm tra `mount -a`, `findmnt`, reboot trong lab và alarm cho filesystem.
+1. Check disk ID/serial/size in the console and `lsblk`; confirm the device is **truly empty**.
+2. Choose layout: a file system directly on the raw device or a GPT partition; for disks larger than 2 TiB, ECS documentation recommends **GPT** when partitioning.
+3. Create XFS or ext4 as needed, strictly on a verified empty device/partition.
+4. Mount to the application directory, check ownership/permissions, and avoid mounting over a directory holding important existing data.
+5. Use **UUID** in `/etc/fstab` instead of hardcoding `/dev/vdb` or `/dev/nvme...`, because device names can change across detach/attach cycles.
+6. Verify with `mount -a`, `findmnt`, a lab reboot test, and filesystem alerts.
 
-Ví dụ **khung lệnh, KHÔNG chạy nguyên xi nếu chưa kiểm tra disk**:
+Example **command template—DO NOT run verbatim without verifying the disk first**:
 
 ```bash
-# Các lệnh an toàn để kiểm tra trước khi format:
+# Safe read-only commands to inspect before formatting:
 lsblk -f
 lsblk -o NAME,TYPE,SIZE,MOUNTPOINT,UUID,SERIAL
 blkid
 
-# Các thao tác ghi dữ liệu sau đây là ví dụ CÓ THỂ PHÁ HỦY.
-# Chỉ thực hiện khi <verified-empty-device> là thiết bị mới, trống, đã
-# đối chiếu disk ID/serial và được phép khởi tạo:
+# The following write operations are POTENTIALLY DESTRUCTIVE examples.
+# Only execute when <verified-empty-device> is a new, empty device whose
+# disk ID/serial has been verified and initialization is authorized:
 #
 #   sudo mkfs.xfs /dev/<verified-empty-device>
 #   sudo mkdir -p /srv/data
 #   sudo mount /dev/<verified-empty-device> /srv/data
 #   sudo blkid /dev/<verified-empty-device>
 #
-# Sau đó đưa UUID thực vào /etc/fstab và kiểm tra:
+# Then put the real UUID into /etc/fstab and test:
 #   UUID=<verified-uuid>  /srv/data  xfs  defaults,nofail  0  2
 ```
 
-Không lấy lệnh `mkfs` từ một tutorial rồi chạy trên device chỉ vì thấy kích thước giống. Nếu disk từ snapshot mang dữ liệu, bước chuẩn là **đọc nhận diện filesystem và mount**, không khởi tạo lại.
+Do not grab a `mkfs` command from a tutorial and run it on a device just because the size looks right. If a disk from a snapshot carries data, the proper step is **detecting the filesystem and mounting it**, not re-initializing it.
 
-### 12.2. NVMe, UUID và tính ổn định tên device
+### 12.2. NVMe, UUID, and device name stability
 
-Một số instance/disk gắn qua giao thức **NVMe**, thiết bị có thể mang tên `/dev/nvme1n1` thay vì `/dev/vdb`. Tên có thể thay đổi giữa các đợt boot/attach. Dùng serial/ID, `/dev/disk/by-id` hoặc UUID theo hướng dẫn OS. Nhiều mục `/etc/fstab` sai có thể làm boot treo hoặc mất mount dữ liệu; luôn thử lại sau thay đổi.
+Some instances/disks attach via the **NVMe** protocol, where devices may be named `/dev/nvme1n1` instead of `/dev/vdb`. Names can change across boots or attachments. Use serial/ID, `/dev/disk/by-id`, or UUID per OS guidance. Incorrect `/etc/fstab` entries can hang boot or lose data mounts; always test after changes.
 
-## 13. Mở rộng dung lượng và nâng loại disk
+## 13. Expanding Capacity and Changing Disk Category
 
-### 13.1. Mở rộng capacity có hai lớp
+### 13.1. Capacity expansion has two layers
 
-Sau khi mua thêm dung lượng cloud disk:
+After purchasing additional cloud disk capacity:
 
 ```text
 Cloud control plane:
-  ResizeDisk / ECS console -> block device lớn hơn
+  ResizeDisk / ECS console -> larger block device
 
 Guest OS:
-  nhận kích thước mới -> mở rộng partition nếu có
-  -> mở rộng filesystem -> ứng dụng dùng được dung lượng mới
+  detects new size -> extend partition if present
+  -> extend filesystem -> application can use new space
 ```
 
-Việc tăng cloud capacity **không tự động** mở rộng XFS/ext4/NTFS trong mọi tình huống. Theo tài liệu ECS, cloud disk không được thu nhỏ trực tiếp; chọn dung lượng và kế hoạch quản trị hợp lý. Trước resize, tạo snapshot và xác nhận khả năng khôi phục. Một số kernel/filesystem/instance cũ có ràng buộc online resize, vì vậy không áp cách làm Linux mới cho mọi image.
+Increasing cloud capacity **does not automatically** expand XFS/ext4/NTFS in all cases. Per ECS documentation, cloud disks cannot be shrunk directly; choose sizes and governance plans carefully. Before resizing, take a snapshot and confirm recoverability. Older kernels/filesystems/instances may have online resize constraints, so do not blindly apply modern Linux steps to every image.
 
-| Tình huống | Điều cần xác minh | Hướng xử lý |
+| Scenario | What to Verify | Action |
 |---|---|---|
-Disk đã tăng nhưng `df -h` giữ nguyên | Partition/file system chưa mở rộng | Mở rộng đúng partition và filesystem |
-XFS đã mount | Lệnh phát triển XFS trên mountpoint | Xác minh device, dùng công cụ tương ứng |
-ext4 | Partition và `resize2fs`; hỗ trợ online/offline | Xác minh kernel/file system trước |
-Disk có MBR > 2 TiB | Giới hạn partition layout | Lên kế hoạch GPT theo tài liệu |
-Disk gắn từ snapshot | Dữ liệu/filesystem đã tồn tại | Không format lại; mount/migrate hợp lệ |
-Muốn giảm dung lượng | Cloud disk không shrink trực tiếp | Tạo disk mới/migrate dữ liệu theo runbook |
+Disk increased but `df -h` unchanged | Partition/file system not yet extended | Extend the right partition and filesystem |
+Mounted XFS | Command to grow XFS on mountpoint | Verify device, run appropriate tool |
+ext4 | Partition and `resize2fs`; online/offline support | Verify kernel/file system first |
+MBR disk > 2 TiB | Partition layout limit | Plan GPT per documentation |
+Disk attached from snapshot | Data/filesystem already exists | Do not reformat; mount/migrate properly |
+Need to shrink capacity | Cloud disks cannot shrink directly | Create new disk / migrate data per runbook |
 
-**Không chạy các lệnh `growpart`/`xfs_growfs`/`resize2fs` trên volume production nếu chưa biết chắc partition, mountpoint và bản sao lưu.** Với nhiều volume, snapshot theo consistency group nếu cần bảo đảm write ordering.
+**Never run `growpart`/`xfs_growfs`/`resize2fs` on production volumes without being certain of the partition, mountpoint, and backup.** With multiple volumes, snapshot using a consistency group if write ordering must be preserved.
 
-### 13.2. Đổi disk category/PL không phải lúc nào cũng tùy ý
+### 13.2. Changing disk category/PL is not always arbitrary
 
-Alibaba Cloud có hỗ trợ đổi loại disk hoặc nâng PL trực tiếp trong các điều kiện nhất định, nhưng khác nhau theo **subscription/pay-as-you-go**, disk cũ/mới, zone, dung lượng tối thiểu và trạng thái gắn. Một số chuyển đổi thế hệ cũ cần snapshot rồi tạo disk mới. Việc thay đổi loại có thể gây ảnh hưởng I/O trong quá trình chuyển đổi; thử nghiệm tại giờ ít tải và có snapshot/rollback.
+Alibaba Cloud supports changing disk category or upgrading PL directly under certain conditions, which differ by **subscription/pay-as-you-go**, legacy/new disk types, zone, minimum capacity, and attachment state. Some older-generation transitions require snapshotting and creating a new disk. Category changes can affect I/O during conversion; test during low-traffic windows with snapshots/rollback plans.
 
-Ví dụ:
+Examples:
 
-- Muốn chuyển từ PL1 sang PL2 nhưng disk chỉ 100 GiB: **PL2 yêu cầu tối thiểu 461 GiB** trong bảng thông số hiện hành; phải xét cả tăng capacity và ngân sách.
-- Muốn nâng AutoPL provisioned IOPS: có thể điều chỉnh riêng performance trong phạm vi sản phẩm mà không đổi dung lượng, nhưng có quy tắc tần suất thay đổi và phí.
-- Muốn zone redundancy: xem điều kiện **Regional ESSD** và các bước chuyển đổi, không xem đây là thay đổi label đơn giản.
+- Moving from PL1 to PL2 with only a 100 GiB disk: **PL2 requires at least 461 GiB** in the current specification table; factor in both capacity increase and budget.
+- Increasing AutoPL provisioned IOPS: performance can be adjusted independently within product limits without changing capacity, subject to change-frequency rules and fees.
+- Adding zone redundancy: check **Regional ESSD** conditions and conversion steps; do not treat it as a simple label change.
 
-**Hiệu năng sau nâng loại vẫn bị giới hạn bởi ECS.** Nâng disk có thể không mang lại kết quả nếu instance chạm host I/O cap; khi đó xem tăng instance type hoặc tách workload.
+**Performance after upgrading is still bounded by ECS.** Upgrading the disk may yield no benefit if the instance has hit its host I/O cap; in that case consider upgrading the instance type or splitting workloads.
 
-## 14. Snapshot, backup và tính nhất quán dữ liệu
+## 14. Snapshots, Backups, and Data Consistency
 
-Cloud disk có độ bền dữ liệu cao theo thiết kế storage, nhưng không ngăn **xóa nhầm file, mã độc mã hóa dữ liệu, lỗi script, ứng dụng ghi sai hoặc sự cố logic**. ECS không tự bảo đảm mọi disk được backup chỉ vì có cloud disk. Cần có chiến lược snapshots, lưu giữ và diễn tập khôi phục.
+Cloud disks have high storage durability by design, but that does not prevent **accidental file deletion, ransomware encryption, script bugs, faulty app writes, or logical corruption**. ECS does not automatically back up every disk simply because it is a cloud disk. You need a strategy for snapshots, retention, and recovery drills.
 
-### 14.1. Crash-consistent khác application-consistent
+### 14.1. Crash-consistent vs. application-consistent
 
-| Kiểu | Bảo đảm chính | Khi nào phù hợp |
+| Type | Main Guarantee | When Appropriate |
 |---|---|---|
-**Crash-consistent snapshot** | Dữ liệu block đã ghi tới disk tại thời điểm snapshot; tương tự máy bị mất điện | Workload có khả năng crash recovery, đã kiểm thử |
-**Application-consistent snapshot** | Phối hợp flush/quiesce ứng dụng/file system để tăng tính nhất quán | Database, nhiều file/WAL cần bảo toàn quan hệ |
-**Snapshot consistency group** | Đồng bộ snapshot nhiều disk theo cơ chế hỗ trợ | Volume chứa dữ liệu và log tách riêng, RAID/LVM |
-**Application-level backup** | Backup logical/physical DB có quy trình phục hồi | Khôi phục từng database/table, bảo đảm điểm nhất quán |
+**Crash-consistent snapshot** | Block data written to disk at snapshot time; similar to sudden power loss | Workloads capable of crash recovery, already tested |
+**Application-consistent snapshot** | Coordinates app/file system flush/quiesce to improve consistency | Databases, multiple files/WAL needing cross-file consistency |
+**Snapshot consistency group** | Synchronizes snapshots across multiple disks via supported mechanism | Separate data and log volumes, RAID/LVM |
+**Application-level backup** | Logical/physical DB backup with recovery workflow | Point-in-time recovery, per-DB/table restore, guaranteed consistency |
 
-Theo tài liệu ECS cập nhật 10/2026, snapshot disk thông thường mặc định là **crash-consistent** và không bao gồm dữ liệu vẫn đang nằm trong RAM. Nếu transaction DB đã ghi vào memory nhưng chưa fsync, snapshot có thể không chứa nó. Với MySQL/PostgreSQL, cần xem công cụ backup/flush và chiến lược WAL/binlog tương ứng.
+Per ECS documentation updated 10/2026, standard disk snapshots are **crash-consistent** by default and exclude data still residing in RAM. If a DB transaction was written to memory without `fsync`, the snapshot may miss it. For MySQL/PostgreSQL, review appropriate backup/flush tools and WAL/binlog strategies.
 
-### 14.2. Chiến lược khả dụng thực tế
+### 14.2. Practical availability strategy
 
-1. Đặt **RPO** (chấp nhận mất dữ liệu tối đa) và **RTO** (thời gian khôi phục) với chủ nghiệp vụ.
-2. Chọn tự động snapshot theo lịch và retention phù hợp; xác minh chính sách có áp lên **đúng disk**.
-3. Với nhiều disk dữ liệu, dùng consistency group hoặc backup ứng dụng khi cần.
-4. Bảo vệ quyền xóa snapshot và disk; tách trách nhiệm quản trị backup khi có yêu cầu.
-5. Diễn tập restore sang ECS test, xác minh database/file content và đo thời gian.
-6. Theo dõi phí snapshot, số bản và quota; không giữ vô hạn nếu không có retention policy.
+1. Define **RPO** (maximum acceptable data loss) and **RTO** (recovery time) with business owners.
+2. Configure scheduled automatic snapshots with appropriate retention; verify the policy is applied to the **right disks**.
+3. For multiple data disks, use a consistency group or application backup as needed.
+4. Protect delete permissions on snapshots and disks; separate backup governance duties where required.
+5. Drill restores onto a test ECS instance, verify database/file contents, and measure duration.
+6. Monitor snapshot fees, counts, and quotas; do not retain indefinitely without a retention policy.
 
-**Snapshot không thay thế replication/failover.** Có snapshot nhưng chưa có máy dự phòng/restore drill vẫn có thể mất hàng giờ để phục hồi ứng dụng. Nếu cần RPO rất thấp, cân nhắc transaction log shipping, database replication hoặc managed database HA.
+**Snapshots do not replace replication/failover.** Having snapshots without standby machines or restore drills can still mean hours of downtime to recover an application. If very low RPO is required, consider transaction log shipping, database replication, or managed HA databases.
 
-## 15. Độ bền, tính sẵn sàng và giới hạn cloud disk
+## 15. Durability, Availability, and Cloud Disk Limits
 
-Trên các dòng ESSD, Alibaba Cloud công bố mức độ bền dữ liệu cao, nhưng **durability** là xác suất bảo toàn dữ liệu, còn **availability** là khả năng dịch vụ đọc/ghi được đúng lúc. Một disk có nhiều bản sao nội bộ vẫn không tự khiến ứng dụng multi-zone; nó cũng không bảo vệ trước lỗi logic dữ liệu do ứng dụng.
+Across ESSD tiers, Alibaba Cloud publishes high data durability, yet **durability** is the probability of preserving data over time, while **availability** is the service's ability to read/write when needed. A disk with internal redundancy does not automatically make an application multi-zone, nor does it protect against application-level logical data errors.
 
 ```mermaid
 flowchart TB
-    USER["Người dùng"]
+    USER["Users"]
     LB["ALB/NLB"]
     A["ECS Zone A + Cloud disk A"]
     B["ECS Zone B + Cloud disk B"]
-    DATA["Replica/backup hoặc managed DB có HA"]
+    DATA["Replica/backup or managed DB with HA"]
     USER --> LB
     LB --> A
     LB --> B
@@ -523,255 +523,255 @@ flowchart TB
     B --> DATA
 ```
 
-Sơ đồ mô tả hai instance phục vụ ứng dụng, không có nghĩa hai disk tự chia sẻ dữ liệu. Nếu ứng dụng cần persistence chung, phải thiết kế lớp database/replication hoặc NAS/OSS phù hợp. Khi sử dụng Regional ESSD cho khả năng zone redundancy, vẫn kiểm tra những ràng buộc về attach, filesystem, ECS và failover; đừng giả định một máy có thể đọc tiếp từ zone khác mà không có kịch bản vận hành.
+The diagram shows two instances serving the application—it does not mean the two disks automatically share data. If the application requires shared persistence, design an appropriate database/replication layer or NAS/OSS. When using Regional ESSD for zone redundancy, still verify constraints on attach, filesystems, ECS, and failover; do not assume a machine can immediately keep reading from another zone without an operational failover plan.
 
-Đối với disk gắn một ECS, giới hạn phần cứng, zone và điều kiện gắn khiến khôi phục ở một zone khác có thể cần **snapshot/replication/data migration** và tạo tài nguyên mới. Kịch bản DR cần được kiểm thử ở cấp ứng dụng, không chỉ cấp storage.
+For a disk attached to a single ECS instance, hardware, zone, and attachment constraints mean recovering in another zone may require **snapshots/replication/data migration** and provisioning new resources. DR scenarios must be tested at the application level, not just the storage level.
 
-## 16. Mã hóa và phân quyền: hiệu năng không đánh đổi an toàn
+## 16. Encryption and Authorization: Never Trade Safety for Performance
 
-Cloud disk thường lưu database, token hoặc dữ liệu người dùng. Chọn loại ESSD không thay thế thiết kế **mã hóa khi lưu, phân quyền RAM, kiểm soát truy cập hệ điều hành và backup**.
+Cloud disks often store databases, tokens, or user data. Choosing an ESSD category does not replace designing **encryption at rest, RAM authorization, OS access control, and backups**.
 
-| Lớp | Biện pháp | Lưu ý |
+| Layer | Measure | Note |
 |---|---|---|
-Data-at-rest | Bật encryption của cloud disk được hỗ trợ | Kiểm tra thời điểm bật, KMS key và điều kiện tạo disk/snapshot |
-Key management | Sử dụng KMS/khóa do tổ chức quản trị theo nhu cầu | Rủi ro mất quyền khóa có thể khiến dữ liệu không đọc được |
-In-transit | TLS tới dịch vụ/database, cơ chế bảo vệ của sản phẩm | Mã hóa disk không tự mã hóa mọi kết nối ứng dụng |
-RAM/IAM | Chỉ role cụ thể được tạo/attach/resize/delete disk và snapshot | Người vận hành app không cần quyền xóa snapshot |
-OS/file permissions | User riêng cho database, filesystem permissions | Quyền cloud không thay thế quyền OS |
-Audit | ActionTrail và log thay đổi disk, KMS, backup | Phát hiện thao tác ngoài change window |
-Backup | Snapshot/app-level backup có retention và restore test | Encryption/durability không bảo vệ lỗi xóa nhầm |
+Data-at-rest | Enable supported cloud disk encryption | Check when it can be enabled, KMS keys, and disk/snapshot creation rules |
+Key management | Use KMS / organization-managed keys as needed | Losing key access can render data unreadable |
+In-transit | TLS to services/databases, product protection mechanisms | Disk encryption does not encrypt application network connections |
+RAM/IAM | Only specific roles can create/attach/resize/delete disks and snapshots | App operators do not need permission to delete snapshots |
+OS/file permissions | Dedicated database user, filesystem permissions | Cloud permissions do not replace OS permissions |
+Audit | ActionTrail and logs of disk, KMS, and backup changes | Detect changes outside maintenance windows |
+Backup | Snapshots/app-level backups with retention and restore tests | Encryption/durability does not protect against accidental deletion |
 
-Với dữ liệu nhạy cảm, cần phân biệt quyền **đọc thông qua ECS đã mount** và quyền **tạo snapshot/clone disk**. Một principal không có quyền đọc file bằng SSH vẫn có thể làm lộ dữ liệu nếu được quyền tạo snapshot rồi gắn bản sao vào ECS khác. Cấu hình RAM và chính sách snapshots phải xét đường truy cập vòng này.
+For sensitive data, distinguish permission to **read via a mounted ECS** from permission to **create a snapshot/clone a disk**. A principal without SSH read access could still exfiltrate data if allowed to snapshot a disk and attach the clone to another ECS instance. RAM configurations and snapshot policies must close this indirect path.
 
-### 16.1. Kiểm soát trên ECS
+### 16.1. Controls on ECS
 
-- Không cho tất cả ứng dụng dùng chung user `root` hay cùng filesystem khi không cần.
-- Với MySQL/PostgreSQL tự quản lý, chọn user và mount option theo tài liệu database/OS; tránh chạy I/O benchmark ghi ngẫu nhiên trên volume của DB.
-- Khi backup hoặc xuất dump, dùng đường được mã hóa, giữ secret trong secret manager, không đưa password vào lệnh shell có thể bị log.
-- Nếu disk không còn dùng, xác nhận chính sách xóa/retain và yêu cầu xử lý dữ liệu. Không coi thao tác `umount` là xóa dữ liệu.
-- Trên container/ACK, **PersistentVolume (PV)** gắn cloud disk có lifecycle, access mode và zone affinity riêng; không để workload test gắn nhầm disk production.
+- Do not let all applications share the `root` user or the same filesystem unnecessarily.
+- For self-managed MySQL/PostgreSQL, follow database/OS guidelines for users and mount options; avoid running random-write I/O benchmarks on live DB volumes.
+- When backing up or exporting dumps, use encrypted channels, store secrets in a secret manager, and never pass passwords on shell command lines that can be logged.
+- When a disk is retired, confirm deletion/retention policies and data sanitization requirements. Do not treat `umount` as data erasure.
+- On containers/ACK, a **PersistentVolume (PV)** backed by a cloud disk has its own lifecycle, access mode, and zone affinity; never let test workloads bind production disks by mistake.
 
-### 16.2. Data disk và nguy cơ xóa theo instance
+### 16.2. Data disks and risk of deletion with instance
 
-Khi tạo data disk cùng ECS, kiểm tra lựa chọn **Release with Instance**. Nếu bật, việc xóa ECS có thể làm giải phóng cả disk; nếu tắt, disk có thể còn lại và tiếp tục tính phí. Với cả hai hướng, cần lifecycle policy, tag owner, snapshot/retention và xác minh trước khi release. Không dựa vào tên mountpoint hay Kubernetes PVC name để suy chắc disk được giữ lại.
+When creating a data disk alongside an ECS instance, check the **Release with Instance** option. If enabled, deleting the ECS instance can release the disk too; if disabled, the disk may remain and keep incurring charges. Either way, enforce lifecycle policies, owner tags, snapshots/retention, and pre-release verification. Do not rely on a mountpoint name or Kubernetes PVC name to assume a disk will be retained.
 
-## 17. Quan sát hiệu năng và cảnh báo production
+## 17. Production Performance Observability and Alerting
 
-Trên Alibaba Cloud, có thể theo dõi storage IOPS, throughput và latency bằng ECS/EBS console hoặc **CloudMonitor** trong phạm vi metric được hỗ trợ. Tại OS, dùng `iostat`/node exporter; tại ứng dụng dùng APM, DB metrics và tracing. Đọc số liệu **cùng khung thời gian**, tránh ghép “IOPS trung bình 5 phút” với “p99 latency 1 giây” không cùng workload.
+On Alibaba Cloud, you can monitor storage IOPS, throughput, and latency via the ECS/EBS console or **CloudMonitor** within supported metrics. At the OS layer, use `iostat`/node exporter; at the application layer, use APM, DB metrics, and tracing. Read metrics over the **same time window**; avoid matching a "5-minute average IOPS" with a "1-second p99 latency" from different workloads.
 
-### 17.1. Dashboard gợi ý
+### 17.1. Suggested dashboard
 
-| Chỉ số | Nguồn | Hành động khi bất thường |
+| Metric | Source | Action When Abnormal |
 |---|---|---|
-Read/write IOPS và tỷ lệ read/write | ECS/EBS/CloudMonitor | Xác định random workload hoặc ghi đột biến |
-Read/write throughput | Cloud disk + OS | Kiểm tra trần MB/s của disk hoặc instance |
-p95/p99 disk latency | OS/fio/app và metric cloud phù hợp | Liên hệ với SLO request, transaction |
-Queue depth, `await`, utilization | `iostat -x` / metrics OS | Phát hiện queueing, throttling hoặc sync writes |
-Filesystem used%, free bytes, inode | `df -h`, `df -i` | Ngăn ENOSPC, đặt ngưỡng cảnh báo tăng trưởng |
-Snapshot success, age, retention | ECS snapshot policy/CloudMonitor nếu hỗ trợ | Backup thất bại hoặc bản mới nhất quá cũ |
-STS/RAM và disk configuration changes | ActionTrail | Thay disk category, resize, detach/delete ngoài kế hoạch |
-AutoPL provisioned/burst usage | EBS/CloudLens for EBS nếu hỗ trợ | Burst liên tục, phí vượt dự kiến |
-ECS storage utilization | ECS instance spec + host metric | Xác định bottleneck host chứ không phải disk |
-DB query/WAL/fsync p99 | Database/APM | Phân biệt lỗi I/O và lỗi query/application |
+Read/write IOPS and read/write ratio | ECS/EBS/CloudMonitor | Identify random workloads or write spikes |
+Read/write throughput | Cloud disk + OS | Check disk or instance MB/s ceiling |
+p95/p99 disk latency | OS/fio/app and relevant cloud metrics | Correlate with request/transaction SLOs |
+Queue depth, `await`, utilization | `iostat -x` / OS metrics | Detect queueing, throttling, or sync writes |
+Filesystem used%, free bytes, inodes | `df -h`, `df -i` | Prevent ENOSPC, alert on growth thresholds |
+Snapshot success, age, retention | ECS snapshot policy/CloudMonitor if supported | Backup failed or latest snapshot too old |
+STS/RAM and disk configuration changes | ActionTrail | Unplanned disk category change, resize, detach/delete |
+AutoPL provisioned/burst usage | EBS/CloudLens for EBS if supported | Continuous bursting, unexpected charges |
+ECS storage utilization | ECS instance spec + host metrics | Identify host bottleneck vs. disk bottleneck |
+DB query/WAL/fsync p99 | Database/APM | Separate I/O issues from query/application issues |
 
-### 17.2. Cảnh báo theo hành vi, không chỉ theo một ngưỡng
+### 17.2. Behavior-based alerting, not single-threshold alerts
 
-Ví dụ minh họa, cần hiệu chỉnh bằng dữ liệu baseline:
+Illustrative examples to calibrate against baseline data:
 
-- **Disk free dưới 15%** và tốc độ tăng khiến disk đầy trong 72 giờ: ưu tiên mở rộng hoặc dọn dữ liệu có kiểm soát.
-- **Disk latency p99 tăng cùng DB transaction p99** nhưng IOPS gần cap: xem loại disk/PL và queueing.
-- **Burst IOPS chiếm phần lớn tải liên tục** trong nhiều ngày: rà soát AutoPL provisioned performance và ngân sách.
-- **Snapshot mới nhất quá tuổi RPO** hoặc restore drill thất bại: cảnh báo backup dù ứng dụng vẫn đang phục vụ.
-- **ECS storage cap gần ngưỡng** trên nhiều disk: cân nhắc nâng ECS instance thay vì nâng từng disk.
+- **Disk free below 15%** and growth rate projects full disk within 72 hours: prioritize expansion or controlled cleanup.
+- **Disk p99 latency rises alongside DB transaction p99** while IOPS nears cap: review disk category/PL and queueing.
+- **Burst IOPS accounts for most sustained load** over multiple days: review AutoPL provisioned performance and budget.
+- **Latest snapshot older than RPO** or restore drill fails: alert on backup even while the app is still serving.
+- **ECS storage cap near threshold** across multiple disks: consider upgrading ECS instance instead of individual disks.
 
-Một số hệ đo cloud chỉ cung cấp latency trung bình hoặc độ phân giải theo phút; để có p99 thực tế cần bổ sung benchmark/workload telemetry hoặc theo dõi tại ứng dụng. Không tự suy p99 từ số trung bình.
+Some cloud monitoring systems only provide average latency or minute-level granularity; to obtain real p99, add benchmark/workload telemetry or application-side tracking. Never infer p99 from an average.
 
-## 18. Chi phí: tổng sở hữu quan trọng hơn giá/GiB
+## 18. Cost: Total Cost of Ownership Matters More Than Price/GiB
 
-Chi phí cloud disk không chỉ là dung lượng × đơn giá. ESSD AutoPL có thể thêm provisioned performance và burst, snapshots có phí theo dữ liệu lưu, ECS mạnh hơn để khai thác disk cũng có phí, đồng thời backup, log và dữ liệu dự phòng có chi phí riêng.
+Cloud disk cost is not merely capacity × unit price. ESSD AutoPL can add provisioned performance and burst charges, snapshots bill for stored data, larger ECS instances to utilize disk performance cost more, and backups, logs, and standby data have separate fees.
 
-| Thành phần | Yếu tố chi phí | Hướng kiểm soát |
+| Component | Cost Driver | Control Measure |
 |---|---|---|
-Disk capacity | GiB, loại disk, billing method, thời gian tồn tại | Sizing theo tăng trưởng thật, không mua PL cao không dùng |
-PL0/1/2/3 | Chênh lệch giá theo performance level | Đo trước khi nâng, tránh PL2/3 chỉ vì muốn số IOPS lớn |
-AutoPL provisioned IOPS | Số IOPS mua thêm và thời gian duy trì | Đặt baseline/provisioned đủ cho tải ổn định |
-AutoPL burst | Lượng hiệu năng bùng nổ và cách tính phí theo sản phẩm | Theo dõi burst cost, test campaign |
-Snapshots | Dung lượng snapshot thực và thời gian lưu | Retention policy, không giữ bản thừa |
-ECS instance | CPU/RAM, storage bandwidth/IOPS, NVMe support | Chọn máy đủ khai thác disk nhưng không overprovision |
-Replication/HA | Disk thứ hai, zone khác, DB replication, failover | Đối chiếu RTO/RPO và giá trị nghiệp vụ |
-Operations | Monitoring, fio lab, restore test, thay đổi cấu hình | Tự động hóa có kiểm soát và gắn owner |
+Disk capacity | GiB, disk category, billing method, lifetime | Size for real growth; do not buy unused high PL |
+PL0/1/2/3 | Price difference by performance level | Measure before upgrading; avoid PL2/3 just for headline IOPS |
+AutoPL provisioned IOPS | Extra IOPS purchased and duration | Set baseline/provisioned for steady load |
+AutoPL burst | Burst consumption and product billing rules | Track burst costs, test campaigns |
+Snapshots | Actual snapshot data size and retention time | Retention policies, do not keep redundant snapshots |
+ECS instance | CPU/RAM, storage bandwidth/IOPS, NVMe support | Choose an instance capable of driving the disk without overprovisioning |
+Replication/HA | Second disk, other zone, DB replication, failover | Balance against RTO/RPO and business value |
+Operations | Monitoring, fio labs, restore tests, config changes | Controlled automation and assigned owners |
 
-### 18.1. So sánh hai phương án bằng TCO
+### 18.1. Comparing two options using TCO
 
-Giả định hai phương án cho một workload data 200 GiB:
+Assume two options for a 200 GiB data workload:
 
 ```text
-Phương án A: ESSD PL1 với capacity đủ nhu cầu
-  = capacity fee theo disk type và billing period
+Option A: ESSD PL1 with capacity meeting needs
+  = capacity fee per disk type and billing period
 
-Phương án B: ESSD AutoPL 200 GiB
+Option B: ESSD AutoPL 200 GiB
   = capacity fee
-  + provisioned performance fee (nếu bật)
-  + performance burst fee (theo mức sử dụng/quy định)
+  + provisioned performance fee (if enabled)
+  + performance burst fee (per usage/rules)
 
-Tổng TCO phải cộng:
-  ECS + disk + snapshots + observability + HA/DR + chi phí vận hành
+Total TCO must include:
+  ECS + disk + snapshots + observability + HA/DR + operational cost
 ```
 
-**Không thể kết luận B rẻ hơn A** chỉ vì AutoPL cho tách dung lượng và hiệu năng. Với tải cao liên tục, tổng phí provisioned/burst có thể khác hẳn tải spike ngắn. Dùng billing/pricing calculator và dữ liệu quan sát thực tế theo **region, thời điểm, billing method, instance và quota**.
+**Do not conclude Option B is cheaper than Option A** just because AutoPL decouples capacity and performance. Under sustained high load, combined provisioned/burst fees can differ sharply from short spikes. Use the billing/pricing calculator and real observations tailored to **region, timeframe, billing method, instance, and quotas**.
 
-### 18.2. Những cách lãng phí thường thấy
+### 18.2. Common sources of waste
 
-- Disk lớn nhưng chỉ dùng 10%, không có kế hoạch thu hồi.
-- Mua PL3 khi ECS nhỏ không thể khai thác trần I/O.
-- Bật AutoPL burst cho workload liên tục cao mà không theo dõi hóa đơn.
-- Snapshot không có retention, giữ các bản không còn giá trị.
-- Data disk tách khỏi ECS nhưng không được gắn owner, tiếp tục tính phí.
-- Chuyển tất cả ảnh/sản phẩm vào ECS disk và phục vụ trực tiếp thay vì cân nhắc OSS + CDN.
-- Dùng nhiều disk để tăng tổng IOPS trong khi host ECS đã chạm giới hạn.
+- Large disks at only 10% utilization with no reclamation plan.
+- Buying PL3 when a small ECS instance cannot exploit the I/O ceiling.
+- Leaving AutoPL burst on a continuously high workload without monitoring the bill.
+- Snapshots with no retention policy, keeping valueless copies.
+- Data disks detached from ECS with no owner assigned, continuously accruing charges.
+- Putting all product images onto ECS disks and serving them directly instead of considering OSS + CDN.
+- Attaching multiple disks to boost total IOPS when the ECS host has already hit its limit.
 
-## 19. Runbook chẩn đoán và điều chỉnh
+## 19. Diagnosis and Tuning Runbook
 
-| Triệu chứng | Kiểm tra | Hướng xử lý |
+| Symptom | Check | Action |
 |---|---|---|
-`df -h` không tăng sau resize | Disk device và partition đã lớn chưa? | Extend partition/filesystem đúng loại |
-`lsblk` có disk mới nhưng chưa mount | Disk trống hay tạo từ snapshot? | Chỉ initialize disk thật sự trống; disk snapshot mount lại |
-Database p99 tăng | SQL query, DB lock, fsync, disk latency, IOPS cap | Tách bottleneck trước khi nâng PL |
-Random IOPS thấp hơn thông số | Disk capacity nhỏ, QD thấp, ECS cap | Tính trần theo capacity, test QD, instance specs |
-Throughput thấp ở file lớn | Block size, sequential pattern, host bandwidth | Kiểm tra MB/s cap, concurrent streams |
-`iostat await` cao khi backup | Backup tranh I/O với ứng dụng | Chuyển lịch, giới hạn IO hoặc tách disk |
-AutoPL burst nhiều nhưng app vẫn chậm | Host cap, query bottleneck, tail latency | Theo dõi ba tầng cloud/OS/app |
-Thay loại disk xong không thấy cải thiện | ECS cap, restart/reattach requirement, workload | Đối chiếu hướng dẫn thay loại và đo lại |
-Mất mount sau reboot | `fstab` dùng device name thay UUID, sai mount option | Khôi phục mount và sửa entry đúng |
-Snapshot có nhưng restore lỗi | Snapshot crash-consistent, thiếu WAL hoặc phụ thuộc ngoài disk | Dùng application-consistent/DB backup, restore drill |
-Hai ECS cùng mount ext4 gây lỗi | Multi-attach không có clustered filesystem | Dừng ghi, phục hồi từ backup, thiết kế NAS/cluster FS |
-Disk detach/delete nhầm | Quyền IAM và release policy quá rộng | Incident response, snapshot/backup và least privilege |
+`df -h` does not increase after resize | Have disk device and partition grown? | Extend partition/filesystem of the right type |
+`lsblk` shows new disk not mounted | Is disk empty or created from snapshot? | Only initialize truly empty disks; mount snapshot disks directly |
+Database p99 increases | SQL queries, DB locks, fsync, disk latency, IOPS cap | Isolate bottleneck before upgrading PL |
+Random IOPS lower than spec | Small disk capacity, low QD, ECS cap | Calculate capacity ceiling, test QD, check instance specs |
+Low throughput on large files | Block size, sequential pattern, host bandwidth | Check MB/s cap, concurrent streams |
+High `iostat await` during backups | Backups contending for I/O with app | Reschedule, throttle I/O, or separate disks |
+Heavy AutoPL burst yet app still slow | Host cap, query bottleneck, tail latency | Track all three layers: cloud/OS/app |
+Changing disk category shows no gain | ECS cap, restart/reattach requirement, workload | Check conversion guide and re-measure |
+Lost mount after reboot | `fstab` used device name instead of UUID, wrong mount options | Restore mount and fix entry properly |
+Snapshot exists but restore fails | Crash-consistent snapshot missing WAL or external dependencies | Use application-consistent/DB backups, run restore drills |
+Two ECS mounting ext4 causes errors | Multi-attach without a clustered filesystem | Stop writes, recover from backup, design NAS/cluster FS |
+Disk accidentally detached/deleted | Overly broad IAM permissions and release policies | Incident response, snapshot/backup, and least privilege |
 
-### 19.1. Thứ tự điều tra khi ứng dụng chậm
+### 19.1. Investigation order when the application is slow
 
 ```mermaid
 flowchart TD
-    START["p95/p99 ứng dụng tăng"]
-    APP{"CPU, lock, query hoặc network đang nghẽn?"}
-    IO["Đọc CloudMonitor/EBS + iostat"]
-    CAP{"Chạm disk IOPS/throughput cap?"}
-    HOST{"Chạm ECS storage I/O cap?"}
-    WORK["Xem block size, queue depth, read/write"]
-    DISK["Tăng loại disk / AutoPL có đo lường"]
-    EC["Nâng ECS hoặc tách workload"]
-    TUNE["Tối ưu SQL, filesystem, lịch I/O"]
+    START["Application p95/p99 increases"]
+    APP{"Is CPU, lock, query, or network bottlenecked?"}
+    IO["Inspect CloudMonitor/EBS + iostat"]
+    CAP{"Hitting disk IOPS/throughput cap?"}
+    HOST{"Hitting ECS storage I/O cap?"}
+    WORK["Check block size, queue depth, read/write"]
+    DISK["Upgrade disk type / AutoPL with measurement"]
+    EC["Upgrade ECS or split workload"]
+    TUNE["Tune SQL, filesystem, I/O schedule"]
     START --> APP
-    APP -- "Có" --> TUNE
-    APP -- "Chưa rõ / Không" --> IO --> CAP
-    CAP -- "Có" --> HOST
-    CAP -- "Không" --> WORK --> TUNE
-    HOST -- "Có" --> EC
-    HOST -- "Không" --> DISK
+    APP -- "Yes" --> TUNE
+    APP -- "Unclear / No" --> IO --> CAP
+    CAP -- "Yes" --> HOST
+    CAP -- "No" --> WORK --> TUNE
+    HOST -- "Yes" --> EC
+    HOST -- "No" --> DISK
 ```
 
-Điều chỉnh một biến mỗi lần trong môi trường kiểm soát: loại disk, provisioned IOPS, ECS family, layout file system hoặc concurrency ứng dụng. Ghi trước/sau với **cùng workload** để tránh ghi nhận cải thiện giả do mức tải hoặc page cache thay đổi.
+Change one variable at a time in a controlled environment: disk category, provisioned IOPS, ECS family, file system layout, or application concurrency. Record before/after metrics under the **same workload** to avoid mistaking load changes or page cache warmth for real improvements.
 
-## 20. Bài thực hành: chọn cloud disk cho ba workload ECS
+## 20. Practical Exercise: Choosing Cloud Disks for Three ECS Workloads
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Một đội triển khai nền tảng bán hàng trên Alibaba Cloud gồm:
+A team is deploying an e-commerce platform on Alibaba Cloud consisting of:
 
-1. **API Spring Boot:** 2 ECS, chủ yếu đọc code/config từ RAM cache, ghi log ở mức vừa.
-2. **MySQL tự quản lý cho môi trường test:** dữ liệu dự kiến 300–500 GiB, peak giả lập khoảng 15.000 random IOPS và 200 MB/s.
-3. **Job xử lý file ban đêm:** đọc/ghi tuần tự file lớn, throughput quan trọng hơn số thao tác 4 KiB.
+1. **Spring Boot API:** 2 ECS instances, primarily reading code/configs from RAM cache, moderate logging.
+2. **Self-managed MySQL for test environment:** projected 300–500 GiB of data, simulated peak around 15,000 random IOPS and 200 MB/s.
+3. **Nightly file-processing job:** sequential reads/writes of large files; throughput matters more than 4 KiB operation count.
 
-Đây là môi trường **test/lab**. Với production, cần xem xét managed RDS/PolarDB, HA, dữ liệu thật, backup, chính sách truy cập và vận hành trước khi chọn tự quản trị DB trên ECS.
+This is a **test/lab** environment. For production, evaluate managed RDS/PolarDB, HA, real data, backups, access policies, and operations before choosing to self-manage a DB on ECS.
 
-### 20.2. Thiết kế sơ bộ
+### 20.2. Preliminary design
 
-| Thành phần | Disk và lý do đề xuất | Điều kiện bắt buộc |
+| Component | Recommended Disk and Rationale | Mandatory Conditions |
 |---|---|---|
-API Spring Boot system disk | PL0 hoặc ESSD Entry nếu ECS hỗ trợ, capacity theo image/log | Kiểm tra log volume, metrics và snapshots |
-MySQL test data disk 500 GiB | ESSD PL1 là ứng viên từ công thức 26.800 IOPS/350 MB/s; AutoPL là phương án so sánh | ECS đủ storage I/O; test p99 random write/fsync |
-Batch file processing | ESSD có throughput phù hợp hoặc AutoPL nếu burst | Đo sequential MB/s, duration, ECS cap và TCO |
-Ảnh sản phẩm/tài liệu | OSS thay vì disk ECS | Chính sách bucket, CDN, lifecycle |
-Nhiều ECS chia tệp | File Storage NAS | Locking, latency và quyền truy cập |
+Spring Boot API system disk | PL0 or ESSD Entry if ECS supports, capacity sized for image/logs | Check log volume, metrics, and snapshots |
+Test MySQL 500 GiB data disk | ESSD PL1 candidate via formula 26,800 IOPS/350 MB/s; AutoPL as comparison option | ECS has sufficient storage I/O; test random write/fsync p99 |
+Batch file processing | ESSD with adequate throughput or AutoPL for bursts | Measure sequential MB/s, duration, ECS cap, and TCO |
+Product images/documents | OSS instead of ECS disks | Bucket policies, CDN, lifecycle |
+Files shared across multiple ECS | File Storage NAS | Locking, latency, and access permissions |
 
-### 20.3. Bài toán tính toán
+### 20.3. Calculation exercises
 
-**Bài 1:** Tính hiệu năng tối đa theo công thức sản phẩm của PL0 200 GiB và PL1 500 GiB; giải thích tại sao con số không bằng tốc độ thực tế của mọi ECS.
+**Exercise 1:** Calculate the formula-based maximum performance for a 200 GiB PL0 and a 500 GiB PL1; explain why those numbers do not equal actual speed on every ECS instance.
 
-**Bài 2:** Workload ghi file 256 KiB tuần tự, cần 250 MB/s. Một PL0 200 GiB có throughput cap 150 MB/s; cần đề xuất disk loại khác và đánh giá host bandwidth.
+**Exercise 2:** A sequential 256 KiB file-write workload needs 250 MB/s. A 200 GiB PL0 has a 150 MB/s throughput cap; propose a different disk option and evaluate host bandwidth.
 
-**Bài 3:** ESSD AutoPL 200 GiB có baseline 11.800 IOPS và 220 MB/s theo công thức. Khi spike cần 20.000 IOPS trong 3 phút, hãy giải thích lợi ích và rủi ro chi phí của burst so với provisioned performance.
+**Exercise 3:** A 200 GiB ESSD AutoPL has a formula baseline of 11,800 IOPS and 220 MB/s. When a 3-minute spike requires 20,000 IOPS, explain the cost benefits and risks of burst versus provisioned performance.
 
-**Bài 4:** Database có data disk 500 GiB, snapshot tự động mỗi ngày nhưng nhóm yêu cầu RPO 15 phút. Giải thích vì sao snapshot ngày **không đáp ứng RPO** nếu không có WAL/binlog shipping/replication hoặc giải pháp tương ứng.
+**Exercise 4:** A database has a 500 GiB data disk with daily automatic snapshots, yet the team requires a 15-minute RPO. Explain why daily snapshots **do not meet the RPO** without WAL/binlog shipping/replication or an equivalent solution.
 
-### 20.4. Các bước lab
+### 20.4. Lab steps
 
-1. Chọn ECS test có instance type cho phép quan sát rõ storage I/O, tạo **data disk trống riêng** theo region/zone và ghi lại disk ID/serial.
-2. Tạo nhóm ECS/disk với tag `environment=test`, `owner=learning-team` và budget phù hợp.
-3. Khởi tạo/mount data disk trống qua console hoặc lệnh có kiểm tra chéo; không dùng disk từ snapshot làm đĩa benchmark ghi.
-4. Chạy `fio` trên file test với random read 4 KiB và sequential read 1 MiB như phần 11. Ghi IOPS, throughput, p95/p99 latency, cấu hình workload.
-5. Xem ECS/EBS/CloudMonitor và `iostat` cùng thời gian test. Tách disk cap và instance cap trong phần nhận xét.
-6. Dùng công thức ước lượng PL0/PL1/AutoPL để dự đoán trước, rồi so sánh với kết quả đo thực tế.
-7. Tạo snapshot thử nghiệm, dùng nó khôi phục thành một disk test khác; kiểm tra file và checksum của dữ liệu thử. Không restore đè lên dữ liệu production.
-8. Mô phỏng tình huống capacity tăng: mô tả bước cloud resize và OS filesystem extension; chỉ thực hiện trên lab disk được phép.
-9. Lập bảng TCO giả định cho một tháng theo giá ở region đang dùng, gồm disk/instance/snapshot/HA.
-10. Dọn **đúng tài nguyên lab** sau khi đã lưu kết quả; kiểm tra disk không còn gắn vẫn bị tính phí hay không.
+1. Select a test ECS instance whose instance type clearly reveals storage I/O limits, create a **separate empty data disk** in the appropriate region/zone, and record its disk ID/serial.
+2. Tag the ECS/disk group with `environment=test`, `owner=learning-team`, and set an appropriate budget.
+3. Initialize/mount the empty data disk via console or cross-checked commands; never use a disk restored from a snapshot as a write benchmark target.
+4. Run `fio` on a test file with 4 KiB random read and 1 MiB sequential read as in Section 11. Record IOPS, throughput, p95/p99 latency, and workload parameters.
+5. View ECS/EBS/CloudMonitor and `iostat` during the same test window. Separate disk cap from instance cap in your notes.
+6. Use the PL0/PL1/AutoPL estimation formulas to predict limits beforehand, then compare against measured results.
+7. Create a test snapshot and restore it into another test disk; verify test files and checksums. Never restore over production data.
+8. Simulate capacity expansion: document cloud resize and OS filesystem extension steps; perform only on an authorized lab disk.
+9. Build a hypothetical one-month TCO table using your region's pricing, including disk/instance/snapshot/HA.
+10. Clean up **only the lab resources** after saving results; verify whether unattached disks continue to accrue charges.
 
-### 20.5. Bảng chấm kết quả
+### 20.5. Grading rubric
 
-| Tiêu chí | Đạt khi |
+| Criterion | Pass When |
 |---|---|
-Phân biệt storage | Chọn đúng ESSD/NAS/OSS/local disk cho từng workload |
-Hiểu thông số | Tính được IOPS và MB/s cap theo dung lượng, không nhầm cap với SLA |
-Host limit | Có kiểm chứng instance family, không chỉ thông số disk |
-Benchmark | Dùng disk và file test riêng, không ghi lên thiết bị chứa dữ liệu |
-Quan sát | Có metric disk, OS và ứng dụng cùng khoảng thời gian |
-An toàn dữ liệu | Biết snapshot crash-consistency, backup/restore và RPO/RTO |
-Vận hành | Mount ổn định qua UUID, biết mở rộng partition/filesystem |
-Chi phí | Có TCO và đánh giá provisioned/burst, không chỉ giá/GiB |
-Kết luận | Lý giải lựa chọn bằng số đo và mục tiêu nghiệp vụ |
+Storage distinction | Correctly chooses ESSD/NAS/OSS/local disk per workload |
+Parameter understanding | Calculates capacity-based IOPS and MB/s caps without mistaking caps for SLAs |
+Host limits | Verifies instance family specifications rather than disk specs alone |
+Benchmarking | Uses a dedicated test disk and file, never writing to devices with existing data |
+Observability | Collects disk, OS, and application metrics from the same time window |
+Data safety | Understands snapshot crash-consistency, backup/restore, and RPO/RTO |
+Operations | Persists mounts via UUID, knows how to expand partitions/filesystems |
+Cost | Provides TCO and evaluates provisioned/burst vs. price/GiB alone |
+Conclusion | Justifies choices with measurements and business goals |
 
-## 21. Những sai lầm phổ biến
+## 21. Common Mistakes
 
-| Nhận định vội vàng | Điều đúng |
+| Hasty Claim | Truth |
 |---|---|
-“Đĩa PL3 chắc chắn nhanh hơn PL1 trong mọi ECS.” | Host storage I/O cap và workload có thể chặn trước. |
-“Mua 1.000.000 IOPS là được đúng mức này trên disk nhỏ.” | PL3 có dung lượng tối thiểu; công thức theo capacity và host cap. |
-“IOPS cao đồng nghĩa throughput cao.” | Phụ thuộc I/O size và cap MB/s. |
-“Average latency thấp là mọi request đều nhanh.” | Cần p95/p99 và ảnh hưởng tới nghiệp vụ. |
-“Tăng queue depth luôn làm ứng dụng nhanh hơn.” | QD lớn tăng concurrency nhưng có thể làm tail latency xấu. |
-“AutoPL burst miễn phí và đủ dùng liên tục.” | Có thể phát sinh phí, có hạn mức burst; cần theo dõi sustained load. |
-“Disk thêm dung lượng là filesystem tự tăng.” | Phải kiểm tra partition/filesystem extension. |
-“Cloud disk giống OSS bucket nên mount được trực tiếp từ mọi ECS.” | Block storage và object storage có giao diện khác nhau. |
-“Gắn một ESSD lên hai ECS rồi dùng ext4 cùng lúc là HA.” | Multi-attach cần clustered filesystem hoặc điều phối ghi; có rủi ro hỏng dữ liệu. |
-“Cloud disk có độ bền cao nên khỏi backup.” | Không bảo vệ xóa nhầm/lỗi logic; cần snapshots và restore drill. |
-“Snapshot mặc định bảo đảm transaction database nhất quán.” | Mặc định crash-consistent; phải xét application-consistent/WAL. |
-“Snapshot một lần là DR multi-zone.” | Cần compute, network, replication/restore và kiểm thử RTO. |
-“Đổi tên device trong fstab không ảnh hưởng.” | NVMe/virtio name có thể đổi; dùng UUID/ID ổn định. |
-“Bài fio raw write là cách test an toàn nhất.” | Có thể xóa dữ liệu; chỉ chạy trên disk hoàn toàn trống đã xác minh. |
-“Không mount data disk thì không tốn phí.” | Disk đã mua và chưa release có thể vẫn tính phí. |
+"A PL3 disk is definitely faster than PL1 on every ECS." | Host storage I/O caps and workload shape may block earlier. |
+"Buying 1,000,000 IOPS gives that rate on a small disk." | PL3 has a minimum capacity; formulas scale with capacity and host caps. |
+"High IOPS means high throughput." | Depends on I/O size and MB/s caps. |
+"Low average latency means every request is fast." | Must inspect p95/p99 and business impact. |
+"Increasing queue depth always speeds up the app." | High QD increases concurrency but can worsen tail latency. |
+"AutoPL burst is free and unlimited for continuous use." | May incur fees and has burst limits; monitor sustained load. |
+"Expanding a disk automatically grows the filesystem." | Must check partition/filesystem expansion. |
+"A cloud disk is like an OSS bucket so any ECS can mount it directly." | Block storage and object storage have different interfaces. |
+"Attaching one ESSD to two ECS instances with ext4 concurrently gives HA." | Multi-attach requires a clustered filesystem or write coordination; risks corruption. |
+"Cloud disks have high durability so backups aren't needed." | Does not protect against accidental deletion/logic bugs; snapshots and restore drills are needed. |
+"Snapshots guarantee consistent database transactions by default." | Crash-consistent by default; must consider application-consistency/WAL. |
+"One snapshot equals multi-zone DR." | Requires compute, network, replication/restore, and RTO testing. |
+"Device names in fstab never matter." | NVMe/virtio names can shift; use stable UUIDs/IDs. |
+"fio raw write is the safest test." | Can wipe data; run only on verified completely empty disks. |
+"Unmounted data disks cost nothing." | Purchased, unreleased disks may still be billed. |
 
-## 22. Câu hỏi ôn tập
+## 22. Review Questions
 
-1. Cloud disk khác File Storage NAS và OSS ở giao diện truy cập, khả năng chia sẻ và use case như thế nào?
-2. Vì sao không nên chọn disk chỉ theo dung lượng hoặc số IOPS tối đa công bố?
-3. Với PL0 200 GiB, cách tính IOPS cap và throughput cap là gì?
-4. Một ECS có storage bandwidth thấp hơn disk cap: nâng disk hay ECS là bước hợp lý hơn?
-5. Trong trường hợp nào AutoPL provisioned performance đáng giá hơn chỉ bật burst?
-6. Vì sao random 4 KiB IOPS và sequential 1 MiB throughput phải được benchmark riêng?
-7. Queue depth có tác động thế nào đến throughput và p99 latency?
-8. Có thể coi `fio` chạy trên file test và `fio` chạy trên raw disk đang dùng là hai phép thử tương đương không?
-9. Làm sao xác minh một disk đã attach là trống trước khi tạo filesystem?
-10. Tại sao dùng UUID trong `/etc/fstab` an toàn hơn ghi trực tiếp `/dev/vdb`?
-11. Sau khi mua thêm 200 GiB cloud disk, tại sao `df -h` có thể chưa thay đổi?
-12. Crash-consistent snapshot khác application-consistent snapshot ra sao đối với MySQL/PostgreSQL?
-13. Một disk có 9 số 9 về durability có tự bảo đảm application HA trên hai zone không?
-14. Tại sao multi-attach không cho phép mount ext4 đọc-ghi đồng thời một cách tùy ý?
-15. Với workload có peak lớn 5 phút mỗi giờ, cần đo và so sánh phí AutoPL burst/provisioned như thế nào?
-16. Dashboard nào giúp phân biệt bottleneck ở ECS host, disk hay database?
+1. How do cloud disks differ from File Storage NAS and OSS in access interface, sharing capability, and use cases?
+2. Why should you not choose a disk based solely on capacity or advertised maximum IOPS?
+3. For a 200 GiB PL0, how do you calculate the IOPS cap and throughput cap?
+4. An ECS instance has lower storage bandwidth than the disk cap: is upgrading the disk or the ECS instance the more logical step?
+5. When is AutoPL provisioned performance worth more than relying on burst alone?
+6. Why must 4 KiB random IOPS and 1 MiB sequential throughput be benchmarked separately?
+7. How does queue depth affect throughput and p99 latency?
+8. Can `fio` run on a test file and `fio` run on a raw disk in use be considered equivalent tests?
+9. How do you verify an attached disk is empty before creating a filesystem?
+10. Why is using UUID in `/etc/fstab` safer than writing `/dev/vdb` directly?
+11. After adding 200 GiB to a cloud disk, why might `df -h` remain unchanged?
+12. How does a crash-consistent snapshot differ from an application-consistent snapshot for MySQL/PostgreSQL?
+13. Does a disk with nine 9s of durability automatically guarantee application HA across two zones?
+14. Why does multi-attach not allow arbitrary concurrent read-write ext4 mounting?
+15. For a workload with a major 5-minute peak every hour, how should you measure and compare AutoPL burst vs. provisioned costs?
+16. Which dashboards help distinguish bottlenecks at the ECS host, disk, or database layer?
 
-## 23. Tài liệu tham khảo chính thức
+## 23. Official References
 
-Các tài liệu dưới đây hỗ trợ đối chiếu cấu hình, năng lực, quy tắc vận hành và giới hạn **theo region, ECS instance family, disk type và thời điểm**:
+The references below help verify configurations, capabilities, operational rules, and limits **by region, ECS instance family, disk category, and timeframe**:
 
 - [Alibaba Cloud ECS — Block Storage performance metrics](https://www.alibabacloud.com/help/en/ecs/user-guide/block-storage-performance)
 - [Alibaba Cloud ECS — ESSDs PL0/PL1/PL2/PL3](https://www.alibabacloud.com/help/en/ecs/user-guide/essds)
@@ -789,6 +789,6 @@ Các tài liệu dưới đây hỗ trợ đối chiếu cấu hình, năng lự
 - [Alibaba Cloud ECS — Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview)
 - [Alibaba Cloud ECS — Disk attachment and mount FAQ](https://www.alibabacloud.com/help/en/ecs/disk-attachment-initialization-and-release-faqs)
 
-**Thời điểm đối chiếu:** tháng 11/2026. Các bảng hiệu năng nêu giới hạn theo tài liệu, không phải cam kết đạt được trong mọi máy. Trước triển khai production phải xác minh lại giá, quota, kiểu ECS, thông số disk cụ thể, OS/kernel và điều kiện chuyển đổi loại disk.
+**Reference date:** November 2026. Performance tables state documented limits, not guaranteed rates on every machine. Before production deployment, always verify pricing, quotas, ECS instance types, specific disk parameters, OS/kernel behavior, and disk category conversion rules.
 
-**Thông điệp thực hành:** chọn cloud disk đúng là chọn một **tập điều kiện** phù hợp với workload chứ không phải chọn con số IOPS lớn nhất. Hãy đo dữ liệu thật và p99, ước lượng IOPS/throughput theo capacity, kiểm tra trần ECS, thử an toàn, bảo vệ backup, rồi tối ưu tổng chi phí. Với dữ liệu ứng dụng quan trọng, **disk performance, data protection và khả năng phục hồi** phải được thiết kế cùng nhau.
+**Practical takeaway:** choosing the right cloud disk means selecting a **set of conditions** that fit the workload rather than picking the highest IOPS headline number. Measure real data and p99, estimate capacity-linked IOPS/throughput, check ECS ceilings, test safely, secure backups, and then optimize total cost. For critical application data, **disk performance, data protection, and recoverability** must be designed together.

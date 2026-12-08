@@ -1,423 +1,423 @@
-# Đo hiệu quả qua khả năng hiểu mô hình và chi phí thay đổi nghiệp vụ
+# Measuring Effectiveness Through Model Understandability and Cost of Business Change
 
-Một hệ thống được tổ chức theo Domain-Driven Design (DDD) không thành công chỉ vì có nhiều bounded context, Aggregate, Value Object hay Domain Event. Những cấu trúc đó chỉ có giá trị khi giúp đội phát triển hiểu đúng nghiệp vụ, tìm được nơi sở hữu quy tắc và thực hiện thay đổi với ít công sức phối hợp, ít lỗi và thời gian hợp lý hơn.
+A system organized with Domain-Driven Design (DDD) is not successful merely because it has many bounded contexts, Aggregates, Value Objects, or Domain Events. Those structures only create value when they help the development team understand the business accurately, locate where rules live, and deliver changes with less coordination effort, fewer defects, and reasonable turnaround time.
 
-Khi đánh giá một chương trình chuyển đổi hệ thống hoặc tái cấu trúc theo DDD, cần đo hai kết quả quan trọng: **khả năng hiểu mô hình nghiệp vụ** và **chi phí thay đổi nghiệp vụ**. Khả năng hiểu mô hình cho biết người phát triển có thể giải thích ngôn ngữ, quy tắc, ownership và luồng nghiệp vụ đến đâu. Chi phí thay đổi cho biết cần bao nhiêu thời gian, công sức, phối hợp và sửa lỗi để đưa một yêu cầu nghiệp vụ từ lúc được hiểu đến khi vận hành an toàn.
+When evaluating a system migration program or DDD refactoring effort, measure two critical outcomes: **domain model understandability** and **cost of business change**. Model understandability shows how well developers can explain business language, rules, ownership, and workflows. Cost of change shows how much time, effort, coordination, and bug-fixing is required to take a business requirement from being understood to operating safely in production.
 
-Không có một chỉ số đơn lẻ đại diện đầy đủ cho hai kết quả này. Số bounded context, số class, độ phủ test hay số dòng code có thể mô tả một phần cấu trúc nhưng không chứng minh hệ thống dễ hiểu hoặc dễ thay đổi. Bài học này trình bày cách thiết lập baseline, chọn chỉ số định lượng và định tính, đánh giá bằng nhiệm vụ thực tế, theo dõi chi phí thay đổi theo vòng đời và dùng kết quả để điều chỉnh chiến lược DDD.
+No single metric fully captures these two outcomes. Bounded context counts, class counts, test coverage, or lines of code describe parts of structure, yet they do not prove the system is easy to understand or easy to change. This lesson presents how to establish baselines, select quantitative and qualitative metrics, assess using practical tasks, track cost of change across the lifecycle, and use findings to refine DDD strategy.
 
-## 1. Đo kết quả thay vì đếm cấu trúc
+## 1. Measure Outcomes Instead of Counting Structures
 
-DDD cung cấp các công cụ để xây dựng mô hình và ranh giới: ubiquitous language, subdomain, bounded context, Context Map, Entity, Value Object, Aggregate, Repository và Domain Event. Việc áp dụng một pattern không tự động tạo ra kết quả tốt.
+DDD provides tools for building models and boundaries: ubiquitous language, subdomains, bounded contexts, Context Maps, Entities, Value Objects, Aggregates, Repositories, and Domain Events. Applying a pattern does not automatically produce good outcomes.
 
-Ví dụ:
+For example:
 
-- Tách một ứng dụng thành 12 service không chứng minh ownership đã rõ.
-- Tạo 40 Aggregate không chứng minh invariant được bảo vệ đúng.
-- Có event cho mọi thao tác CRUD không chứng minh các context giao tiếp theo ngôn ngữ nghiệp vụ.
-- Độ phủ unit test cao không chứng minh một thay đổi liên context có thể được thực hiện an toàn.
-- Một module có ít dependency không có nghĩa người mới hiểu được quy tắc của nó.
+- Splitting an application into 12 services does not prove ownership is clear.
+- Creating 40 Aggregates does not prove invariants are properly protected.
+- Having events for every CRUD operation does not prove contexts communicate in business language.
+- High unit test coverage does not prove a cross-context change can be made safely.
+- A module with few dependencies does not mean newcomers can understand its rules.
 
-Vì vậy, hãy đặt câu hỏi về kết quả quan sát được:
+Therefore, ask questions about observable outcomes:
 
-- Một developer mới có giải thích đúng quy trình nghiệp vụ mà không cần hỏi quá nhiều người không?
-- Họ có tìm được context sở hữu quy tắc cần thay đổi không?
-- Một yêu cầu có phạm vi rõ cần chạm vào bao nhiêu module và team?
-- Từ lúc yêu cầu đủ rõ đến khi thay đổi được phát hành mất bao lâu?
-- Bao nhiêu công sức dành cho điều tra, phối hợp, sửa lại và xử lý lỗi sau phát hành?
-- Sau thay đổi, hệ thống có giữ được invariant và contract giữa các context không?
+- Can a new developer accurately explain the business workflow without asking too many people?
+- Can they locate the context owning the rule that needs changing?
+- How many modules and teams does a well-scoped requirement touch?
+- How long does it take from when a requirement is clear until the change is released?
+- How much effort goes into investigation, coordination, rework, and post-release incident handling?
+- After changes, does the system preserve invariants and inter-context contracts?
 
-Đó là những câu hỏi gắn trực tiếp với mục tiêu của thiết kế dễ hiểu và dễ tiến hóa.
+These questions tie directly to the goal of understandable and evolvable design.
 
-## 2. Hai nhóm kết quả cần đo
+## 2. Two Outcome Groups to Measure
 
-### 2.1. Khả năng hiểu mô hình nghiệp vụ
+### 2.1. Domain Model Understandability
 
-Khả năng hiểu mô hình là mức độ một người có thể đọc, giải thích và sử dụng mô hình để đưa ra quyết định kỹ thuật đúng. Nó gồm nhiều năng lực:
+Model understandability is the degree to which someone can read, explain, and use the model to make sound technical decisions. It encompasses several abilities:
 
-- Hiểu thuật ngữ trong ubiquitous language và dùng chúng nhất quán.
-- Phân biệt các khái niệm giống tên nhưng khác nghĩa giữa các bounded context.
-- Xác định context sở hữu dữ liệu và quy tắc.
-- Giải thích invariant của Aggregate và vì sao hành vi được đặt tại đó.
-- Lần theo command, event và luồng xử lý xuyên context.
-- Dự đoán tác động của một thay đổi nghiệp vụ.
-- Tìm được tài liệu, code và người chịu trách nhiệm khi cần làm rõ.
+- Understanding terms in the ubiquitous language and using them consistently.
+- Distinguishing homonyms that carry different meanings across bounded contexts.
+- Identifying which context owns specific data and rules.
+- Explaining an Aggregate's invariants and why behaviors live there.
+- Tracing commands, events, and processing flows across contexts.
+- Predicting the impact of a business change.
+- Finding documentation, code, and accountable owners when clarification is needed.
 
-### 2.2. Chi phí thay đổi nghiệp vụ
+### 2.2. Cost of Business Change
 
-Chi phí thay đổi không chỉ là thời gian sửa code. Nó gồm toàn bộ nỗ lực cần để biến một yêu cầu thành kết quả được phát hành và vận hành ổn định:
+Cost of change is not just time spent editing code. It includes the full effort required to turn a requirement into a released, stable operational result:
 
-- Làm rõ yêu cầu và khám phá mô hình.
-- Tìm vị trí sở hữu quy tắc.
-- Thiết kế và thực hiện thay đổi.
-- Cập nhật contract, migration hoặc dữ liệu.
-- Phối hợp giữa developer, team và chuyên gia nghiệp vụ.
-- Viết/chạy test, review và xử lý CI.
-- Triển khai, theo dõi, khắc phục và làm lại khi có lỗi.
+- Clarifying requirements and discovering the model.
+- Locating where rules are owned.
+- Designing and implementing changes.
+- Updating contracts, migrations, or data.
+- Coordinating across developers, teams, and domain experts.
+- Writing/running tests, code reviews, and CI handling.
+- Deploying, monitoring, fixing, and reworking defects.
 
-Hai nhóm kết quả liên quan nhưng không đồng nhất. Mô hình dễ hiểu có thể giúp giảm chi phí điều tra, nhưng chi phí thay đổi còn phụ thuộc kiến trúc triển khai, quy trình release, dữ liệu và hệ thống bên ngoài.
+The two outcome groups are related yet distinct. An understandable model can reduce investigation cost, while cost of change also depends on deployment architecture, release processes, data, and external systems.
 
-## 3. Thiết lập baseline trước khi chuyển đổi
+## 3. Establish a Baseline Before Transformation
 
-Không thể kết luận một chương trình DDD cải thiện hệ thống nếu không biết trạng thái ban đầu. Trước khi tái cấu trúc, hãy thu thập baseline từ một giai đoạn đủ đại diện.
+You cannot conclude a DDD program improved a system without knowing the initial state. Before refactoring, collect a baseline across a representative period.
 
-Baseline nên bao gồm:
+A baseline should include:
 
-- Một tập yêu cầu nghiệp vụ đã hoàn thành gần đây, có mức độ phức tạp tương đối rõ.
-- Thời gian từ lúc yêu cầu sẵn sàng đến production.
-- Effort theo hoạt động: phân tích, tìm hiểu, code, test, review, phối hợp, sửa lỗi.
-- Số module/service/team bị ảnh hưởng.
-- Số lần phải sửa lại vì hiểu sai nghiệp vụ hoặc bỏ sót dependency.
-- Defect và incident có liên quan đến thay đổi.
-- Kết quả một số bài đánh giá khả năng hiểu mô hình.
-- Mức độ đầy đủ của glossary, context map, invariant và ownership documentation.
+- A set of recently completed business requirements with reasonably clear complexity levels.
+- Time from requirement readiness to production.
+- Effort broken down by activity: analysis, discovery, coding, testing, review, coordination, defect fixing.
+- Number of modules/services/teams affected.
+- Rework count caused by misunderstanding business rules or missing dependencies.
+- Defects and incidents associated with changes.
+- Results from several model comprehension tasks.
+- Completeness of glossaries, context maps, invariants, and ownership documentation.
 
-Không cần đo mọi thứ trong toàn bộ codebase ngay từ đầu. Chọn một vài luồng nghiệp vụ quan trọng và một tập thay đổi đủ đa dạng để có thể so sánh về sau.
+You do not need to measure everything across the entire codebase from the start. Pick a few important business flows and a sufficiently varied set of changes for later comparison.
 
-### 3.1. Chọn giai đoạn baseline hợp lý
+### 3.1. Choose a Reasonable Baseline Window
 
-Một tuần có thể quá ngắn nếu hệ thống phát hành theo chu kỳ tháng; một năm có thể quá dài và chứa nhiều thay đổi tổ chức. Chọn khoảng thời gian phản ánh nhịp làm việc thực tế, ví dụ vài chu kỳ release hoặc một quý, tùy quy mô.
+One week may be too short if the system releases monthly; one year may be too long and include many organizational changes. Choose a window reflecting real work cadence, such as several release cycles or one quarter, depending on scale.
 
-Ghi lại những yếu tố có thể làm sai lệch kết quả: thay đổi nhân sự, nâng cấp nền tảng, thay quy trình review, giảm tải công việc, mùa cao điểm hoặc thay đổi mức độ phức tạp của yêu cầu.
+Record confounding factors that could skew results: staffing changes, platform upgrades, review process changes, workload drops, peak seasons, or shifts in requirement complexity.
 
-### 3.2. Không so sánh các yêu cầu khác độ khó
+### 3.2. Do Not Compare Requirements of Different Difficulty
 
-Một thay đổi sửa nhãn giao diện không thể so sánh trực tiếp với thay đổi chính sách hoàn tiền xuyên Payment, Sales và Fulfillment. Phân loại yêu cầu theo độ phức tạp, phạm vi, mức độ rủi ro và số context liên quan trước khi so sánh.
+A UI label fix cannot be compared directly to a refund policy change spanning Payment, Sales, and Fulfillment. Categorize requirements by complexity, scope, risk level, and number of involved contexts before comparing.
 
-## 4. Đo khả năng hiểu mô hình bằng nhiệm vụ thực tế
+## 4. Measure Model Understandability Through Practical Tasks
 
-Khảo sát “bạn thấy code có dễ hiểu không?” có thể cung cấp cảm nhận nhưng thường không đủ để đánh giá năng lực hiểu mô hình. Một cách đáng tin cậy hơn là giao các nhiệm vụ có đáp án hoặc rubric rõ.
+Surveys asking "do you find the code easy to understand?" capture sentiment but are usually insufficient to evaluate comprehension ability. A more reliable method is assigning tasks with clear answers or rubrics.
 
-Ví dụ nhiệm vụ:
+Example tasks:
 
-1. Giải thích khi nào một Order được xác nhận và ai có quyền quyết định.
-2. Xác định context sở hữu lượng hàng khả dụng và reservation.
-3. Tìm invariant ngăn một đơn đặt vượt số lượng có thể giữ.
-4. Vẽ luồng từ `ReserveStock` đến `StockReserved` và nơi cập nhật trạng thái đơn.
-5. Chỉ ra nơi cần thay đổi khi chính sách hủy đơn thay đổi.
-6. Giải thích khác biệt giữa `Customer` trong Sales và Customer Support nếu hai context có mô hình riêng.
+1. Explain when an `Order` becomes confirmed and who holds authority for that decision.
+2. Identify the context owning available inventory and reservations.
+3. Locate the invariant preventing an order from exceeding reservable stock.
+4. Trace the flow from `ReserveStock` to `StockReserved` and where order status is updated.
+5. Point out where changes are needed when the order cancellation policy changes.
+6. Explain differences between `Customer` in Sales and Customer Support if the two contexts have separate models.
 
-Ghi lại thời gian hoàn thành, độ chính xác, số lần cần trợ giúp và số lần phải đọc lại code/tài liệu. Không chỉ đo tốc độ; một câu trả lời nhanh nhưng sai ownership là kết quả xấu.
+Record completion time, accuracy, number of times help was needed, and number of times code/docs had to be re-read. Do not measure speed alone; a fast answer with the wrong ownership is a poor result.
 
-### 4.1. Rubric chấm khả năng hiểu
+### 4.1. Comprehension Scoring Rubric
 
-Có thể dùng thang điểm 0–4 cho từng nhiệm vụ:
+A 0–4 scale can be used for each task:
 
-| Điểm | Mô tả |
+| Score | Description |
 |---|---|
-| 0 | Không xác định được khái niệm hoặc đưa ra giải thích sai cơ bản |
-| 1 | Nhận ra một số thuật ngữ nhưng nhầm ownership hoặc quy tắc chính |
-| 2 | Giải thích được luồng cơ bản nhưng bỏ sót điều kiện hoặc ngoại lệ quan trọng |
-| 3 | Giải thích đúng thuật ngữ, ownership, invariant và luồng chính |
-| 4 | Ngoài mức 3, còn dự đoán được tác động của thay đổi và chỉ ra các rủi ro/ngoại lệ liên quan |
+| 0 | Cannot identify concepts or gives a fundamentally wrong explanation |
+| 1 | Recognizes some terms but confuses ownership or primary rules |
+| 2 | Explains basic flow but misses key conditions or exceptions |
+| 3 | Accurately explains terminology, ownership, invariants, and main flow |
+| 4 | Beyond level 3, accurately predicts impact of changes and points out related risks/exceptions |
 
-Rubric phải được điều chỉnh theo nhiệm vụ. Ví dụ, bài kiểm tra Aggregate không nên yêu cầu người làm nhớ tên package; nó cần kiểm tra họ hiểu invariant và trách nhiệm nghiệp vụ.
+Rubrics must fit the task. For example, an Aggregate exercise should not require memorizing package names; it should test understanding of invariants and business responsibilities.
 
-### 4.2. Dùng cả người mới và người có kinh nghiệm
+### 4.2. Include Both Newcomers and Experienced Engineers
 
-Người đã làm dự án nhiều năm có thể trả lời tốt nhờ kiến thức tích lũy dù mô hình khó hiểu. Hãy phân biệt:
+Someone who has worked on a project for years may answer well through accumulated knowledge even if the model is hard to understand. Distinguish:
 
-- Người mới với module hoặc bounded context.
-- Người đã làm việc lâu trong vùng đó.
-- Người đến từ context khác nhưng cần tích hợp.
+- People new to the module or bounded context.
+- People who have worked long-term in that area.
+- People coming from another context who need to integrate.
 
-Thời gian onboarding và mức độ phụ thuộc vào người nắm kiến thức độc quyền là tín hiệu quan trọng. Tuy nhiên, không dùng kết quả để xếp hạng cá nhân; mục tiêu là tìm chỗ mô hình và tài liệu chưa đủ rõ.
+Onboarding time and dependency on people holding exclusive knowledge are critical signals. However, never use results to rank individuals; the goal is finding where the model and documentation are still unclear.
 
-## 5. Chỉ số định lượng cho khả năng hiểu mô hình
+## 5. Quantitative Metrics for Model Understandability
 
-Một số chỉ số có thể thu thập:
+Metrics you can collect:
 
-| Chỉ số | Cách đo | Ý nghĩa |
+| Metric | How to measure | Meaning |
 |---|---|---|
-| Task comprehension score | Điểm rubric trên nhiệm vụ nghiệp vụ | Mức chính xác khi giải thích mô hình |
-| Time to locate rule | Thời gian tìm đúng nơi sở hữu quy tắc | Khả năng định vị ownership |
-| Onboarding time | Thời gian để người mới hoàn thành một nhiệm vụ có phạm vi | Khả năng tiếp cận mô hình |
-| Clarification count | Số lần phải hỏi người khác để hoàn thành nhiệm vụ | Mức phụ thuộc vào tri thức ngầm |
-| Wrong-owner rate | Tỷ lệ nhiệm vụ ban đầu xác định sai context/module owner | Độ rõ của ranh giới |
-| Rework due to misunderstanding | Effort sửa lại do hiểu sai domain | Chất lượng hiểu biết ban đầu |
+| Task comprehension score | Rubric score on business tasks | Accuracy in explaining the model |
+| Time to locate rule | Time to find the right owner of a rule | Ability to locate ownership |
+| Onboarding time | Time for a newcomer to complete a scoped task | Model approachability |
+| Clarification count | Number of questions asked to finish a task | Dependence on tacit knowledge |
+| Wrong-owner rate | Rate of tasks initially identifying the wrong context/module owner | Boundary clarity |
+| Rework due to misunderstanding | Effort spent reworking due to domain misunderstandings | Quality of initial understanding |
 
-Các chỉ số nên được xem theo nhóm và xu hướng, không dùng một lần đo để kết luận. Một yêu cầu mới hoặc người thực hiện chưa quen công nghệ có thể làm thời gian tăng dù mô hình không thay đổi.
+Metrics should be examined as sets and trends rather than drawing conclusions from a single measurement. A novel requirement or unfamiliar technology can increase duration even if the model did not change.
 
-## 6. Đo chi phí thay đổi nghiệp vụ
+## 6. Measuring Cost of Business Change
 
-Để hiểu chi phí thay đổi, hãy đo cả elapsed time và effort. Hai khái niệm này trả lời câu hỏi khác nhau.
+To understand cost of change, measure both elapsed time and effort. These two concepts answer different questions.
 
-- **Elapsed time:** thời gian lịch từ mốc bắt đầu đến mốc hoàn thành.
-- **Effort:** tổng thời gian con người thực sự làm việc cho thay đổi.
+- **Elapsed time:** calendar time from start milestone to completion milestone.
+- **Effort:** total human time actually spent working on the change.
 
-Một thay đổi có thể mất 10 ngày lịch nhưng chỉ 2 ngày công vì phải chờ phê duyệt hoặc lịch release. Một thay đổi khác mất 3 ngày lịch và gần 3 ngày công vì implementation phức tạp. Nếu chỉ đo lead time, không biết chi phí đến từ chờ đợi hay công việc thực tế.
+A change may take 10 calendar days yet only 2 person-days of work because it waited on approvals or release schedules. Another change takes 3 calendar days and nearly 3 person-days of effort due to complex implementation. Measuring lead time alone hides whether cost comes from waiting or actual engineering work.
 
-### 6.1. Các thành phần effort
+### 6.1. Effort Components
 
-Ghi effort theo nhóm:
+Record effort by category:
 
-- Discovery và làm rõ nghiệp vụ.
-- Tìm hiểu code và dependency.
-- Thiết kế domain model và contract.
+- Discovery and business clarification.
+- Investigating code and dependencies.
+- Designing domain models and contracts.
 - Implementation.
-- Unit, integration, contract và acceptance testing.
-- Review, sửa review và CI.
-- Phối hợp team hoặc nhà cung cấp.
-- Migration, rollout và theo dõi.
-- Rework và xử lý defect sau phát hành.
+- Unit, integration, contract, and acceptance testing.
+- Code review, addressing review feedback, and CI.
+- Coordinating with teams or vendors.
+- Migration, rollout, and monitoring.
+- Rework and post-release defect fixing.
 
-Không nhất thiết phải tracking đến từng phút. Một phân loại nhất quán theo giờ hoặc ngày công thường hữu ích hơn một hệ thống timesheet quá chi tiết nhưng thiếu tin cậy.
+Tracking down to the minute is unnecessary. Consistent categorization by hours or person-days is usually far more useful than an overly granular yet unreliable timesheet system.
 
-### 6.2. Change lead time
+### 6.2. Change Lead Time
 
-Chọn mốc bắt đầu và kết thúc nhất quán. Ví dụ:
+Choose consistent start and end milestones. For example:
 
 \[
 LeadTime = ProductionAt - ReadyForDevelopmentAt
 \]
 
-Trong đó `ReadyForDevelopmentAt` là lúc yêu cầu đã đủ thông tin để bắt đầu thực hiện, còn `ProductionAt` là thời điểm thay đổi sẵn sàng cho người dùng production. Nếu tổ chức muốn đo từ lúc yêu cầu được đề xuất, hãy ghi thêm một chỉ số khác; không trộn hai định nghĩa.
+Here `ReadyForDevelopmentAt` is when the requirement has enough detail to begin work, and `ProductionAt` is when the change is live for production users. If the organization wants to measure from when a request was first proposed, track that as a separate metric; do not mix definitions.
 
-### 6.3. Change effort
+### 6.3. Change Effort
 
 \[
 TotalEffort = Discovery + Design + Implementation + Verification + Release + Rework
 \]
 
-Các thành phần phải tránh tính trùng. Nếu nhiều người làm song song, tổng effort có thể lớn hơn elapsed time. Cần lưu cả hai khi muốn hiểu chi phí phối hợp.
+Avoid double-counting components. When multiple people work in parallel, total effort can exceed elapsed time. Record both when trying to understand coordination cost.
 
-## 7. Đo phạm vi ảnh hưởng của thay đổi
+## 7. Measuring Change Impact Scope
 
-Một thiết kế có ranh giới tốt thường giúp thay đổi tập trung ở nơi sở hữu quy tắc. Có thể theo dõi:
+A design with good boundaries usually keeps changes concentrated where rules are owned. You can track:
 
-- Số bounded context/module cần sửa.
-- Số service/repository/schema bị chạm tới.
-- Số contract phải thay đổi.
-- Số team cần phối hợp.
-- Số deployment hoặc release phải đồng bộ.
-- Số consumer bị ảnh hưởng.
-- Số bước migration dữ liệu cần thực hiện.
+- Number of bounded contexts/modules modified.
+- Number of services/repositories/schemas touched.
+- Number of contracts requiring updates.
+- Number of teams needing coordination.
+- Number of deployments or releases requiring synchronization.
+- Number of affected consumers.
+- Number of data migration steps required.
 
-Có thể gọi tập hợp này là *change impact radius*. Đây là chỉ số mô tả phạm vi, không phải kết luận rằng thay đổi càng ít module luôn càng tốt. Một yêu cầu thực sự xuyên nhiều context thì việc chạm nhiều context là đúng. Điều cần quan sát là các thay đổi lan rộng không cần thiết vì consumer phụ thuộc vào chi tiết nội bộ.
+This set can be called *change impact radius*. It describes scope, not a rule that touching fewer modules is always better. A requirement that genuinely spans multiple contexts properly touches multiple contexts. What to watch for is unnecessary sprawl because consumers depend on internal details.
 
-### 7.1. Ví dụ
+### 7.1. Example
 
-Thay đổi quy tắc tính phí giao hàng có thể hợp lý khi tập trung ở Shipping/Pricing context và contract kết quả được Sales sử dụng. Nếu phải sửa trực tiếp Entity của Sales, Inventory và Payment chỉ vì các module dùng chung một `OrderEntity`, đây là dấu hiệu ownership và shared model cần xem lại.
+Changing a shipping-fee calculation rule may appropriately center on the Shipping/Pricing context, with the resulting contract used by Sales. Having to edit Entities in Sales, Inventory, and Payment directly simply because modules share one `OrderEntity` signals that ownership and shared models need review.
 
-### 7.2. Phân biệt phạm vi cần thiết và phạm vi do coupling
+### 7.2. Distinguish Necessary Scope from Coupling-Driven Scope
 
-Trong review sau thay đổi, ghi rõ module nào bị tác động vì yêu cầu nghiệp vụ thật sự, module nào bị tác động vì dependency kỹ thuật. Chỉ số impact radius cần đi kèm phân tích nguyên nhân, nếu không nó có thể khuyến khích gom mọi thứ vào một module để giảm số lượng thay đổi bề ngoài.
+In post-change reviews, note which modules were touched due to genuine business requirements and which due to technical dependencies. Impact radius must pair with root-cause analysis; otherwise, it can incentivize lumping everything into one module just to lower surface change counts.
 
-## 8. Đo chất lượng thay đổi sau khi phát hành
+## 8. Measuring Post-Release Change Quality
 
-Một thay đổi ít effort nhưng tạo nhiều defect không phải là thay đổi rẻ. Chi phí cần được đánh giá đến khi thay đổi ổn định.
+A low-effort change that creates many defects is not a cheap change. Cost must be evaluated until the change stabilizes.
 
-Các chỉ số liên quan:
+Relevant metrics:
 
-- **Change failure rate:** tỷ lệ thay đổi dẫn đến rollback, hotfix hoặc incident theo định nghĩa thống nhất.
-- **Escaped defects:** lỗi được phát hiện sau khi qua các tầng kiểm thử trước production.
-- **Regression count:** số lỗi làm hỏng hành vi vốn đã hoạt động.
-- **Rework effort:** công sức sửa lại sau review, test hoặc production.
-- **Recovery time:** thời gian khôi phục khi thay đổi gây sự cố.
-- **Support/operation cost:** công sức hỗ trợ vận hành phát sinh do thay đổi.
+- **Change failure rate:** share of changes leading to rollbacks, hotfixes, or incidents under a consistent definition.
+- **Escaped defects:** bugs found after passing pre-production test layers.
+- **Regression count:** bugs breaking previously working behavior.
+- **Rework effort:** effort spent fixing issues after review, QA, or production.
+- **Recovery time:** time to recover when a change causes an incident.
+- **Support/operation cost:** operational support effort generated by the change.
 
-Không quy mọi incident cho DDD hoặc kiến trúc. Phân loại nguyên nhân: hiểu sai nghiệp vụ, thiếu invariant, contract không tương thích, dữ liệu migration, lỗi triển khai, cấu hình hoặc phụ thuộc ngoài.
+Do not blame DDD or architecture for every incident. Classify root causes: business misunderstanding, missing invariant, incompatible contract, migration data, deployment mistake, configuration, or external dependency.
 
-## 9. Chỉ số từ DDD: hữu ích nhưng không phải mục tiêu tự thân
+## 9. DDD Structural Metrics: Useful but Not Goals in Themselves
 
-Một số đặc điểm cấu trúc có thể hỗ trợ giải thích kết quả:
+Structural characteristics can help explain outcomes:
 
-| Đặc điểm | Có thể quan sát | Cần tránh kết luận vội |
+| Characteristic | Observable aspects | Hasty conclusions to avoid |
 |---|---|---|
-| Bounded Context | Ownership, glossary, contract, dependency | Nhiều context không có nghĩa mô hình tốt hơn |
-| Aggregate | Invariant, transaction boundary, hành vi công khai | Nhiều Aggregate không chứng minh invariant đúng |
-| Ubiquitous Language | Mức nhất quán thuật ngữ giữa tài liệu, code và trao đổi | Tên class tiếng Anh không chứng minh có ngôn ngữ chung |
-| Context Map | Quan hệ, upstream/downstream, ACL, integration contract | Sơ đồ đẹp không chứng minh contract đang được tuân thủ |
-| Domain Event | Event có ngữ nghĩa, consumer và lifecycle | Số event nhiều không đồng nghĩa coupling thấp |
-| Module cohesion | Tập trung trách nhiệm, lý do thay đổi | Ít package hoặc class không tự chứng minh cohesion cao |
-| Dependency graph | Cycle, dependency direction, public surface | Chỉ số static không phản ánh hết semantic coupling |
+| Bounded Context | Ownership, glossary, contracts, dependencies | More contexts does not mean a better model |
+| Aggregate | Invariants, transaction boundaries, public behaviors | More Aggregates does not prove invariants are right |
+| Ubiquitous Language | Term consistency across docs, code, and speech | English class names do not prove shared language |
+| Context Map | Relationships, upstream/downstream, ACL, integration contracts | Pretty diagrams do not prove contracts are obeyed |
+| Domain Event | Semantic events, consumers, and lifecycles | High event count does not equal low coupling |
+| Module cohesion | Focused responsibility, reasons to change | Fewer packages or classes does not prove high cohesion |
+| Dependency graph | Cycles, dependency direction, public surface | Static metrics do not reflect all semantic coupling |
 
-Các chỉ số cấu trúc là leading indicators hoặc bằng chứng giải thích. Kết quả quan trọng vẫn là người phát triển hiểu mô hình và thực hiện thay đổi nghiệp vụ tốt hơn.
+Structural metrics are leading indicators or explanatory evidence. The primary outcome remains whether developers understand the model and deliver business changes better.
 
-## 10. Xây dựng bộ đo cân bằng
+## 10. Building a Balanced Scorecard
 
-Không nên dùng một KPI duy nhất. Có thể tạo một bảng đo gồm bốn góc nhìn:
+Do not rely on a single KPI. Build a scorecard across four perspectives:
 
-1. **Understanding:** người phát triển hiểu domain model và ownership.
-2. **Change flow:** thay đổi được thực hiện nhanh và ít phối hợp hơn.
-3. **Quality:** thay đổi giữ invariant và ít tạo lỗi.
-4. **Sustainability:** mô hình, tài liệu và kiến thức có thể được duy trì qua thay đổi nhân sự.
+1. **Understanding:** developers understand the domain model and ownership.
+2. **Change flow:** changes happen faster with less coordination.
+3. **Quality:** changes preserve invariants and cause fewer defects.
+4. **Sustainability:** models, docs, and knowledge survive staff turnover.
 
-Ví dụ bộ chỉ số:
+Example metric set:
 
-| Góc nhìn | Chỉ số chính | Chỉ số bổ trợ |
+| Perspective | Primary metrics | Supporting metrics |
 |---|---|---|
 | Understanding | Task comprehension score | Time to locate rule, onboarding time |
 | Change flow | Median lead time, total effort | Impact radius, coordination effort |
 | Quality | Change failure rate | Escaped defects, rework effort |
 | Sustainability | Wrong-owner rate, knowledge concentration | Documentation freshness, bus factor signals |
 
-Không cần đo tất cả cùng lúc. Chọn 1–3 chỉ số chính cho mỗi giai đoạn và giữ định nghĩa ổn định đủ lâu để so sánh.
+You do not need to measure everything at once. Pick 1–3 primary metrics per stage and keep definitions stable long enough to compare.
 
-## 11. Đánh giá trước và sau chuyển đổi
+## 11. Before-and-After Transformation Evaluation
 
-Một cách thực tế là chọn các luồng nghiệp vụ có mức độ quan trọng cao, đo baseline, thực hiện chuyển đổi theo từng phần rồi đo lại trên các loại thay đổi tương đương.
+A practical approach is selecting high-priority business flows, measuring a baseline, migrating incrementally, and then re-measuring across comparable types of changes.
 
-Quy trình:
+Process:
 
-1. Chọn một capability hoặc bounded context có pain point rõ.
-2. Thu thập 5–10 thay đổi gần đây nếu dữ liệu sẵn có; phân loại theo độ phức tạp.
-3. Đo task comprehension trên cùng một bộ nhiệm vụ hoặc bộ tương đương.
-4. Ghi elapsed time, effort, impact radius, rework và defect.
-5. Làm rõ mục tiêu của thay đổi kiến trúc, ví dụ ownership tồn kho hoặc chính sách refund.
-6. Chuyển đổi theo từng bước, giữ lại các định nghĩa đo lường.
-7. Sau khi mô hình và quy trình ổn định, đo trên các thay đổi mới có độ phức tạp tương đương.
-8. Phân tích chênh lệch và nguyên nhân, không chỉ so sánh số trung bình.
+1. Pick a capability or bounded context with clear pain points.
+2. Collect 5–10 recent changes if data exists; classify by complexity.
+3. Measure task comprehension on the same or an equivalent task set.
+4. Record elapsed time, effort, impact radius, rework, and defects.
+5. Clarify goals of the architectural change, e.g., inventory ownership or refund policies.
+6. Migrate incrementally while keeping measurement definitions constant.
+7. Once the model and workflows stabilize, measure new changes of comparable complexity.
+8. Analyze differences and root causes, not just averages.
 
-Nếu có thể, dùng một capability tương tự chưa chuyển đổi làm nhóm so sánh tạm thời. Tuy nhiên, hai capability có thể khác nhau về team, dữ liệu và độ phức tạp; cần ghi nhận các khác biệt thay vì tuyên bố quan hệ nhân quả chắc chắn.
+Where possible, use a similar unmigrated capability as a temporary comparison group. Keep in mind two capabilities may differ in team, data, and complexity; note those differences rather than claiming strict causality.
 
-## 12. Ví dụ: đo thay đổi chính sách hủy đơn
+## 12. Example: Measuring an Order Cancellation Policy Change
 
-Giả sử hệ thống cũ có logic hủy đơn nằm rải rác trong Order Service, Inventory Service và Payment Service. Một thay đổi chính sách mới yêu cầu:
+Suppose the legacy system has order cancellation logic scattered across Order Service, Inventory Service, and Payment Service. A new policy change requires:
 
-- Đơn chưa thanh toán có thể hủy và giải phóng hàng.
-- Đơn đã authorize nhưng chưa capture phải void authorization.
-- Đơn đã capture cần refund theo điều kiện thời hạn.
-- Shipment đã bàn giao cho carrier cần chuyển sang quy trình return.
+- Unpaid orders can be cancelled and release stock.
+- Authorized but uncaptured orders must void authorization.
+- Captured orders require refunds under time-window conditions.
+- Shipments already handed over to carriers must transition to a return workflow.
 
-Trước chuyển đổi, đội phát triển mất thời gian tìm logic ở nhiều nơi, gọi các owner để xác nhận trạng thái và thường bỏ sót nhánh refund hoặc shipment.
+Before transformation, the team spent hours searching logic across places, calling owners to confirm states, and frequently missing refund or shipment branches.
 
-Sau khi làm rõ bounded context:
+After clarifying bounded contexts:
 
-- Sales sở hữu trạng thái và chính sách vòng đời Order.
-- Inventory sở hữu Reservation và hành vi release.
-- Payment sở hữu authorization, capture và refund.
-- Fulfillment sở hữu Shipment và return.
-- Một process manager điều phối các bước khi cần.
+- Sales owns `Order` lifecycle status and policy.
+- Inventory owns `Reservation` and release behavior.
+- Payment owns authorization, capture, and refund.
+- Fulfillment owns `Shipment` and returns.
+- A process manager coordinates steps when needed.
 
-Đội có thể đo:
+The team can measure:
 
-| Chỉ số | Trước | Sau | Cách diễn giải |
+| Metric | Before | After | Interpretation |
 |---|---:|---:|---|
-| Thời gian tìm nơi sở hữu quy tắc | 3 giờ | 45 phút | Ownership rõ hơn nếu nhiệm vụ tương đương |
-| Số module bị sửa | 7 | 4 | Giảm tác động kỹ thuật ngoài phạm vi; vẫn cần xem các context thực sự liên quan |
-| Effort làm rõ nghiệp vụ | 10 giờ | 5 giờ | Glossary và trạng thái rõ hơn có thể giảm hỏi lại |
-| Rework do bỏ sót nhánh | 8 giờ | 2 giờ | Cần theo dõi qua nhiều thay đổi để xác nhận xu hướng |
-| Lead time | 12 ngày | 8 ngày | Chỉ so sánh khi độ phức tạp và release process tương đương |
+| Time to locate rule owner | 3 hours | 45 minutes | Clearer ownership if tasks are comparable |
+| Number of modules modified | 7 | 4 | Reduced out-of-scope technical impact; still review genuinely involved contexts |
+| Business clarification effort | 10 hours | 5 hours | Clearer glossary and states can reduce back-and-forth |
+| Rework from missed branches | 8 hours | 2 hours | Track across multiple changes to confirm trend |
+| Lead time | 12 days | 8 days | Compare only when complexity and release processes are comparable |
 
-Các số liệu trên chỉ là ví dụ minh họa, không phải chuẩn benchmark. Kết luận cần dựa trên dữ liệu thật của tổ chức và được điều chỉnh theo thay đổi về team, quy trình, công nghệ hoặc mức độ yêu cầu.
+These figures are illustrative examples, not benchmarks. Conclusions must rest on your organization's real data and adjust for changes in teams, processes, technology, or requirement scope.
 
-## 13. Đo chi phí phối hợp giữa các team
+## 13. Measuring Inter-Team Coordination Cost
 
-DDD có thể làm rõ ranh giới và trách nhiệm, nhưng nếu Context Map hoặc contract không tốt, các team vẫn phải phối hợp quá nhiều.
+DDD can clarify boundaries and responsibilities, yet if Context Maps or contracts are poor, teams still have to coordinate excessively.
 
-Có thể đo:
+You can measure:
 
-- Số team tham gia một thay đổi.
-- Số lần chờ quyết định hoặc chờ review từ team khác.
-- Thời gian chờ contract hoặc schema được cập nhật.
-- Số lần phải tổ chức họp để xác định owner.
-- Số thay đổi yêu cầu release đồng bộ.
-- Effort xử lý dependency breaking.
+- Number of teams involved in one change.
+- Number of waits for decisions or reviews from other teams.
+- Wait time for contracts or schemas to be updated.
+- Number of meetings held just to determine ownership.
+- Number of changes requiring synchronized releases.
+- Effort spent handling breaking dependencies.
 
-Một thay đổi xuyên nhiều context không phải lúc nào cũng là dấu hiệu thiết kế kém. Điều cần giảm là chi phí phối hợp không tạo giá trị: chờ người biết code, tranh luận ownership không có tài liệu, hoặc phải sửa consumer vì provider thay đổi implementation nội bộ.
+A change spanning multiple contexts is not always a sign of bad design. What must be reduced is non-value-adding coordination overhead: waiting on someone who knows the code, debating undocumented ownership, or fixing consumers because a provider altered internal implementation.
 
-### 13.1. Liên hệ với Conway's Law
+### 13.1. Connection to Conway's Law
 
-Ranh giới phần mềm và cách tổ chức team thường ảnh hưởng lẫn nhau. Nếu một capability cần quyết định từ nhiều nhóm nhưng không có owner rõ, chi phí phối hợp có thể cao dù code được chia thành module. Đo lường nên xem cả cấu trúc kỹ thuật lẫn luồng giao tiếp và quyền quyết định của tổ chức.
+Software boundaries and team structures influence each other. If a capability requires decisions from multiple groups without a clear owner, coordination cost can stay high even when code is modularized. Measurement should consider both technical structure and organizational communication and decision rights.
 
-## 14. Đo mức độ phụ thuộc vào tri thức cá nhân
+## 14. Measuring Reliance on Individual Knowledge
 
-Một hệ thống khó hiểu thường có một số người nắm phần lớn tri thức không được ghi lại. Có thể quan sát:
+A hard-to-understand system often has a few individuals holding most undocumented knowledge. You can observe:
 
-- Tỷ lệ nhiệm vụ cần một hoặc vài cá nhân cụ thể trợ giúp.
-- Số module không có owner hoặc backup owner rõ.
-- Tỷ lệ quy tắc quan trọng không có glossary/specification.
-- Thời gian người khác cần để hoàn thành nhiệm vụ mà không có tác giả ban đầu.
-- Số lần thay đổi bị chặn vì người hiểu hệ thống không sẵn sàng.
+- Share of tasks requiring help from one or a few specific individuals.
+- Number of modules lacking a clear owner or backup owner.
+- Share of critical rules without a glossary/specification.
+- Time others need to complete a task without the original author.
+- Number of changes blocked because the person who knows the system is unavailable.
 
-Không dùng các chỉ số này để đổ lỗi cho cá nhân hoặc ép mọi người viết tài liệu hình thức. Chúng chỉ ra rủi ro tri thức tập trung và nơi cần cải thiện mô hình, pairing, documentation hoặc ownership.
+Never use these metrics to blame individuals or force people to write bureaucratic documents. They highlight knowledge-concentration risk and where to improve models, pairing, documentation, or ownership.
 
-## 15. Đo chất lượng ubiquitous language và tài liệu mô hình
+## 15. Measuring Ubiquitous Language and Model Documentation Quality
 
-Ubiquitous Language có giá trị khi cùng một thuật ngữ được dùng nhất quán trong trao đổi, tài liệu và code, đồng thời có nghĩa rõ trong một bounded context.
+Ubiquitous Language creates value when the same terms are used consistently in conversation, documentation, and code, with clear meaning inside a bounded context.
 
-Có thể kiểm tra:
+You can check:
 
-- Một thuật ngữ có định nghĩa và ví dụ nghiệp vụ không?
-- Code dùng tên phản ánh thuật ngữ đó hay dùng tên kỹ thuật chung chung?
-- Các team có đang dùng cùng một từ cho các khái niệm khác nhau không?
-- Người mới có phân biệt được các nghĩa theo context không?
-- Khi thuật ngữ thay đổi, tài liệu và code có được cập nhật cùng nhau không?
+- Do terms have business definitions and examples?
+- Does code use names reflecting those terms rather than generic technical names?
+- Are teams using the same word for different concepts?
+- Can newcomers distinguish meanings by context?
+- When terms change, are docs and code updated together?
 
-Một glossary tốt không cần dài. Nó cần giúp người đọc phân biệt khái niệm dễ nhầm và tìm đúng nơi có thẩm quyền. Tài liệu nên được đặt gần code hoặc có liên kết đến module sở hữu để tránh lỗi thời.
+A good glossary does not need to be long. It must help readers distinguish easily confused concepts and locate the authoritative source. Documentation should live close to code or link directly to owning modules to avoid staleness.
 
-### 15.1. Freshness của tài liệu
+### 15.1. Documentation Freshness
 
-Có thể đo tỷ lệ tài liệu quan trọng đã được review sau thay đổi mô hình, nhưng không nên chỉ đo số trang. Một trang ngắn có sơ đồ và invariant chính xác có thể hữu ích hơn một tài liệu dài nhưng không được cập nhật.
+You can measure the share of critical docs reviewed after model changes, rather than counting pages. A short page with accurate diagrams and invariants can be far more useful than a long outdated manual.
 
-## 16. Phân tích phân phối, không chỉ số trung bình
+## 16. Analyze Distributions, Not Just Averages
 
-Lead time và effort thường có phân phối lệch: phần lớn thay đổi nhỏ hoàn thành nhanh, nhưng một số thay đổi lớn kéo dài nhiều tuần. Số trung bình có thể bị một vài ngoại lệ chi phối.
+Lead time and effort usually have skewed distributions: most small changes finish fast, while some complex changes stretch across weeks. Averages can be dominated by a few outliers.
 
-Nên xem:
+Look at:
 
-- Median (trung vị).
-- Percentile 75 hoặc 90.
-- Phân bố theo loại yêu cầu và độ phức tạp.
-- Xu hướng theo tháng/quý.
-- Outlier và nguyên nhân cụ thể.
+- Median.
+- 75th or 90th percentile.
+- Breakdown by request type and complexity.
+- Monthly/quarterly trends.
+- Outliers and their specific causes.
 
-Ví dụ median lead time giảm nhưng p90 tăng có thể cho thấy thay đổi nhỏ dễ hơn, còn thay đổi phức tạp vẫn bị mắc ở dependency hoặc migration. Chỉ nhìn median sẽ bỏ lỡ vấn đề đó.
+For instance, median lead time falling while p90 rises may indicate small changes got easier, while complex changes remain stuck on dependencies or migrations. Looking only at the median misses that problem.
 
-## 17. Tránh gaming và các chỉ số gây hiểu lầm
+## 17. Avoid Gaming and Misleading Metrics
 
-Khi một chỉ số trở thành mục tiêu cứng, đội có thể tối ưu con số thay vì kết quả thực.
+When a metric becomes a rigid target, teams may optimize the number instead of real outcomes.
 
-Các ví dụ cần tránh:
+Examples to avoid:
 
-- Giảm số module bị sửa bằng cách gom mọi logic vào một module lớn.
-- Giảm lead time bằng cách chia yêu cầu thành nhiều ticket nhỏ nhưng bỏ qua phần tích hợp cuối.
-- Tăng điểm comprehension bằng câu hỏi kiểm tra thuật ngữ mà không kiểm tra khả năng áp dụng.
-- Tăng coverage bằng test ít assertion hoặc test lặp lại implementation.
-- Giảm số defect được ghi nhận bằng cách phân loại lại incident.
-- Giảm số lần phối hợp bằng cách bỏ qua owner và tự sửa dữ liệu context khác.
+- Reducing modified module counts by cramming all logic into one huge module.
+- Reducing lead time by splitting one requirement into small tickets while deferring final integration.
+- Raising comprehension scores with terminology trivia questions that do not test practical application.
+- Increasing coverage with assertion-light tests or tests mirroring implementation.
+- Lowering recorded defect counts by reclassifying incidents.
+- Reducing coordination counts by bypassing owners and directly modifying another context's data.
 
-Biện pháp:
+Safeguards:
 
-- Kết hợp chỉ số định lượng với review định tính.
-- Dùng nhiều chỉ số cân bằng, không thưởng theo một con số đơn lẻ.
-- Giữ định nghĩa đo lường ổn định và minh bạch.
-- Kiểm tra chất lượng kết quả sau phát hành.
-- Xem xét các ngoại lệ và yêu cầu phức tạp riêng.
-- Dùng dữ liệu để cải thiện hệ thống, không xếp hạng cá nhân.
+- Combine quantitative metrics with qualitative reviews.
+- Use a balanced set of metrics; never reward a single number.
+- Keep measurement definitions stable and transparent.
+- Inspect post-release outcome quality.
+- Review outliers and complex requirements separately.
+- Use data to improve the system, not to rank individuals.
 
-## 18. Xác định mục tiêu cải thiện có thể kiểm chứng
+## 18. Define Verifiable Improvement Goals
 
-Mục tiêu nên mô tả kết quả và khoảng thời gian đánh giá, không yêu cầu một kiến trúc cụ thể chỉ để đạt con số.
+Goals should describe outcomes and evaluation windows rather than demanding a specific architecture solely to hit a number.
 
-Ví dụ mục tiêu:
+Example goals:
 
-- Người mới có thể xác định đúng context sở hữu ba quy tắc cốt lõi trong vòng 30 phút với rubric đạt ít nhất mức 3.
-- Giảm median thời gian tìm vị trí quy tắc từ 90 phút xuống dưới 45 phút trên nhóm nhiệm vụ tương đương.
-- Giảm effort rework do hiểu sai policy trong hai quý liên tiếp.
-- Tăng tỷ lệ thay đổi chỉ cần sửa các module thực sự sở hữu hành vi.
-- Giảm số release đồng bộ không cần thiết giữa các context.
-- Không làm tăng change failure rate trong khi giảm lead time.
+- Newcomers can accurately identify the contexts owning three core rules within 30 minutes, scoring at least level 3 on the rubric.
+- Reduce median time to locate rule ownership from 90 minutes to under 45 minutes across comparable tasks.
+- Reduce rework effort from policy misunderstandings for two consecutive quarters.
+- Increase the share of changes that only modify modules truly owning the behavior.
+- Reduce unnecessary synchronized releases across contexts.
+- Keep change failure rate from rising while reducing lead time.
 
-Các ngưỡng số cần được đặt sau baseline. Nếu không có baseline, hãy dùng giai đoạn đầu để đo và xác định mục tiêu thực tế.
+Numeric thresholds should be set after capturing a baseline. Without a baseline, use the first phase to measure and set realistic targets.
 
-## 19. Kế hoạch đo lường theo giai đoạn chuyển đổi
+## 19. Measurement Plan Across Migration Phases
 
-| Giai đoạn | Câu hỏi | Bằng chứng cần thu thập |
+| Phase | Question | Evidence to collect |
 |---|---|---|
-| Khám phá | Đội có hiểu đúng domain và pain point không? | Glossary, context map, task comprehension baseline |
-| Thiết kế | Ownership và invariant có rõ không? | Aggregate rules, decision records, contract boundaries |
-| Thử nghiệm | Một thay đổi có được khoanh vùng tốt hơn không? | Impact radius, effort, lead time, rework |
-| Mở rộng | Kết quả có lặp lại ở nhiều capability không? | Xu hướng theo nhóm thay đổi, team và context |
-| Vận hành | Hệ thống có dễ duy trì sau release không? | Change failure, incident, recovery, onboarding |
-| Tối ưu | Ranh giới nào cần điều chỉnh? | Outlier, dependency graph, wrong-owner rate, feedback |
+| Discovery | Does the team accurately understand the domain and pain points? | Glossary, context map, task comprehension baseline |
+| Design | Are ownership and invariants clear? | Aggregate rules, decision records, contract boundaries |
+| Pilot | Is a change better localized? | Impact radius, effort, lead time, rework |
+| Scaling | Do results repeat across capabilities? | Trends by change group, team, and context |
+| Operations | Is the system easy to maintain post-release? | Change failure, incidents, recovery, onboarding |
+| Optimization | Which boundaries need adjustment? | Outliers, dependency graph, wrong-owner rate, feedback |
 
-Không nên chờ đến khi toàn bộ hệ thống chuyển đổi xong mới đo. Đo theo từng capability giúp phát hiện sớm một ranh giới không phù hợp và điều chỉnh trước khi nhân rộng.
+Do not wait until the entire system finishes migrating to start measuring. Measuring per capability catches poorly placed boundaries early so you can adjust before scaling.
 
-## 20. Ví dụ dashboard đo lường
+## 20. Example Measurement Dashboard
 
-Một dashboard có thể gồm các nhóm sau:
+A dashboard might contain these groups:
 
 ```text
 UNDERSTANDING
@@ -442,44 +442,44 @@ SUSTAINABILITY
   Tasks blocked by knowledge gap:  3 / quarter
 ```
 
-Các giá trị là dữ liệu giả định để minh họa bố cục. Dashboard thực tế cần ghi rõ kỳ đo, mẫu số, nguồn dữ liệu và định nghĩa từng chỉ số. Không nên hiển thị một tỷ lệ mà không cho biết có bao nhiêu thay đổi được tính.
+These values are hypothetical data illustrating layout. A real dashboard must state the measurement period, denominators, data sources, and definitions for every metric. Never show a percentage without showing how many changes were counted.
 
-## 21. Những sai lầm khi đánh giá hiệu quả DDD
+## 21. Common Mistakes When Evaluating DDD Effectiveness
 
-| Sai lầm | Vì sao gây hiểu lầm | Cách làm tốt hơn |
+| Mistake | Why it misleads | Better approach |
 |---|---|---|
-| Đếm số bounded context | Số lượng không thể hiện chất lượng ownership | Đo khả năng xác định owner và hiểu contract |
-| Đếm Aggregate/Domain Event | Khuyến khích tạo cấu trúc quá mức | Đo invariant và hành vi được bảo vệ |
-| Dùng số dòng code làm chi phí | Không phản ánh điều tra, phối hợp và rủi ro | Đo effort theo hoạt động và elapsed time |
-| Chỉ đo lead time | Không phân biệt chờ đợi với effort | Đo cả elapsed time và person-effort |
-| Chỉ hỏi cảm nhận developer | Cảm nhận không luôn phản ánh độ chính xác | Dùng task thực tế và rubric |
-| So sánh yêu cầu khác độ khó | Kết quả bị nhiễu | Phân loại và so sánh nhóm tương đương |
-| Dùng coverage làm đại diện chất lượng | Test có thể không bảo vệ đúng invariant | Đo defect, contract và kết quả nghiệp vụ |
-| Gắn mọi cải thiện cho DDD | Có thể do team/process/tool thay đổi | Ghi yếu tố gây nhiễu và dùng nhóm so sánh khi phù hợp |
-| Dùng KPI để xếp hạng cá nhân | Làm sai lệch hành vi và giảm chia sẻ kiến thức | Dùng số liệu để cải thiện hệ thống và teamwork |
+| Counting bounded contexts | Quantity does not show ownership quality | Measure ability to locate owners and understand contracts |
+| Counting Aggregates/Domain Events | Encourages over-engineering structures | Measure protected invariants and behaviors |
+| Using lines of code as cost | Ignores discovery, coordination, and risk | Measure effort by activity and elapsed time |
+| Measuring only lead time | Fails to separate waiting from effort | Measure both elapsed time and person-effort |
+| Asking only developer sentiment | Perception does not always reflect accuracy | Use practical tasks and rubrics |
+| Comparing different-difficulty requests | Results become noisy | Categorize and compare equivalent groups |
+| Using coverage as quality proxy | Tests may fail to protect real invariants | Measure defects, contracts, and business outcomes |
+| Attributing all gains to DDD | May come from team/process/tool changes | Note confounders and use comparison groups when appropriate |
+| Using KPIs to rank individuals | Distorts behavior and reduces knowledge sharing | Use metrics to improve systems and teamwork |
 
-## 22. Checklist đo hiệu quả chuyển đổi
+## 22. Migration Effectiveness Measurement Checklist
 
-- [ ] Mục tiêu đo gắn với khả năng hiểu mô hình và chi phí thay đổi.
-- [ ] Có baseline trước khi thay đổi.
-- [ ] Yêu cầu được phân nhóm theo độ phức tạp và phạm vi.
-- [ ] Nhiệm vụ đánh giá hiểu mô hình có đáp án/rubric rõ.
-- [ ] Đo cả thời gian tìm quy tắc và độ chính xác ownership.
-- [ ] Đo elapsed time và effort riêng biệt.
-- [ ] Ghi impact radius và phân biệt tác động cần thiết với coupling không cần thiết.
-- [ ] Theo dõi rework, defect, change failure và recovery.
-- [ ] Có góc nhìn về onboarding và phụ thuộc vào tri thức cá nhân.
-- [ ] Chỉ số DDD cấu trúc được dùng làm bằng chứng hỗ trợ, không làm mục tiêu tự thân.
-- [ ] Dữ liệu có kỳ đo, mẫu số, nguồn và định nghĩa nhất quán.
-- [ ] Phân tích median, percentile và outlier thay vì chỉ dùng average.
-- [ ] Xem xét yếu tố gây nhiễu như thay đổi team, công nghệ và release process.
-- [ ] Không dùng KPI để thưởng/phạt cá nhân hoặc khuyến khích gaming.
-- [ ] Có chu kỳ review để điều chỉnh ranh giới và cách làm.
+- [ ] Measurement goals tie directly to model understandability and cost of change.
+- [ ] Baseline exists before making changes.
+- [ ] Requirements are grouped by complexity and scope.
+- [ ] Comprehension tasks have clear answers/rubrics.
+- [ ] Both rule-finding time and ownership accuracy are measured.
+- [ ] Elapsed time and effort are measured separately.
+- [ ] Impact radius is recorded, distinguishing necessary scope from unnecessary coupling.
+- [ ] Rework, defects, change failures, and recovery are tracked.
+- [ ] Perspectives cover onboarding and reliance on individual knowledge.
+- [ ] Structural DDD metrics serve as supporting evidence, not goals in themselves.
+- [ ] Data specifies period, denominator, source, and consistent definitions.
+- [ ] Medians, percentiles, and outliers are analyzed instead of averages alone.
+- [ ] Confounders such as team, technology, and release process changes are considered.
+- [ ] KPIs are never used to reward/penalize individuals or incentivize gaming.
+- [ ] Regular review cadence exists to adjust boundaries and practices.
 
-## 23. Kết nối với các khái niệm DDD khác
+## 23. Connecting to Other DDD Concepts
 
-Khả năng hiểu mô hình phụ thuộc vào ubiquitous language, bounded context, Context Map và cách các invariant được thể hiện trong Aggregate/Value Object. Chi phí thay đổi phụ thuộc vào ownership, cohesion, coupling, public contract, Domain Event, ACL và cách các context phối hợp qua use case hoặc Saga.
+Model understandability depends on ubiquitous language, bounded contexts, Context Maps, and how invariants are expressed in Aggregates/Value Objects. Cost of change depends on ownership, cohesion, coupling, public contracts, Domain Events, ACLs, and how contexts coordinate via use cases or Sagas.
 
-Đo lường không thay thế việc khám phá domain cùng chuyên gia. Nó cung cấp bằng chứng để biết mô hình đang giúp đội phát triển hay đang tạo thêm ceremony. Khi người phát triển xác định đúng nơi sở hữu quy tắc, giải thích được luồng nghiệp vụ và thực hiện thay đổi với ít effort/rework hơn mà chất lượng vẫn ổn định, đó là dấu hiệu thực tế cho thấy thiết kế đang hỗ trợ khả năng tiến hóa.
+Measurement does not replace domain discovery with experts. It provides evidence showing whether the model is helping the team or merely adding ceremony. When developers accurately identify where rules belong, explain business workflows, and deliver changes with less effort/rework while quality holds steady, that is practical evidence the design supports evolvability.
 
-Một chương trình DDD tốt không cần chứng minh thành công bằng số lượng pattern đã triển khai. Nó cần chứng minh bằng khả năng hiểu đúng nghiệp vụ, thay đổi đúng nơi, kiểm soát tác động và duy trì chất lượng qua nhiều lần phát hành. Hãy đo các kết quả đó theo thời gian, xem cả dữ liệu định lượng lẫn bằng chứng định tính, rồi điều chỉnh ranh giới dựa trên điều đội ngũ thực sự học được.
+A good DDD program does not prove success by counting implemented patterns. It proves success through accurate business understanding, localized changes, controlled impact, and sustained quality across releases. Track those outcomes over time, review both quantitative data and qualitative evidence, and adjust boundaries based on what the team genuinely learns.

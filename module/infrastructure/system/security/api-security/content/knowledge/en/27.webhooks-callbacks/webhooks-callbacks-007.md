@@ -1,59 +1,59 @@
-# Audit event hợp lệ, lỗi và bị từ chối
+# Auditing Valid, Failed, and Rejected Events
 
-Webhook giúp một hệ thống gửi sự kiện đến endpoint của hệ thống khác khi có thay đổi nghiệp vụ. Ví dụ, payment provider gửi thông báo thanh toán thành công, nền tảng thương mại điện tử gửi sự kiện đơn hàng đã giao hoặc dịch vụ định danh gửi callback khi người dùng hoàn tất xác minh. Vì webhook đi qua ranh giới tin cậy giữa các hệ thống, receiver cần ghi lại được sự kiện nào đã đến, nguồn gửi có hợp lệ không, chữ ký và timestamp có được xác minh không, request được chấp nhận hay từ chối, và lỗi xảy ra ở bước nào.
+Webhooks enable one system to push events to another system's endpoint when business changes occur. For instance, a payment provider notifies of a completed payment, an e-commerce platform sends an order-shipped event, or an identity service invokes a callback when a user finishes verification. Because webhooks cross trust boundaries between systems, the receiver must record which events arrived, whether the origin was valid, whether signatures and timestamps verified, whether the request was accepted or rejected, and at which step any failure occurred.
 
-**Audit event hợp lệ, lỗi và bị từ chối** là cách ghi nhận có cấu trúc toàn bộ kết quả xử lý webhook/callback để hỗ trợ điều tra, đối soát và giám sát. Audit phải phân biệt được một delivery hợp lệ đã được nhận, một delivery lỗi do hạ tầng hoặc xử lý nghiệp vụ, và một request bị từ chối vì không đáp ứng kiểm soát bảo mật. Một HTTP status đơn lẻ không đủ mô tả toàn bộ kết quả.
+**Auditing valid, failed, and rejected events** is the structured recording of all webhook/callback processing outcomes to support investigation, reconciliation, and monitoring. Audits must distinguish a valid accepted delivery, a delivery that failed due to infrastructure or business logic errors, and a request rejected for failing security controls. A single HTTP status code cannot describe the full outcome.
 
-Trong API Security, audit webhook cần bảo đảm tính toàn vẹn, khả năng truy vết và tính tối thiểu của dữ liệu. Ghi lại bằng chứng cần thiết như event ID, delivery ID, endpoint, key ID, kết quả xác minh, reason code và correlation ID; không ghi raw secret, access token, chữ ký đầy đủ hoặc payload nhạy cảm nguyên vẹn. Audit log cũng phải được bảo vệ như một tài sản bảo mật vì nó có thể tiết lộ hoạt động và dữ liệu nghiệp vụ.
+In API Security, webhook auditing must preserve integrity, traceability, and data minimization. Record essential evidence such as event ID, delivery ID, endpoint, key ID, verification results, reason codes, and correlation IDs; never log raw secrets, access tokens, full signatures, or intact sensitive payloads. Audit logs themselves must be protected as security assets because they reveal operational activity and business data.
 
-## 1. Vì sao webhook cần audit riêng?
+## 1. Why do webhooks need dedicated auditing?
 
-Một request webhook có thể đi qua nhiều bước trước khi tạo ra kết quả nghiệp vụ:
+A webhook request traverses several stages before producing a business outcome:
 
-1. Request đến đúng endpoint và được giới hạn kích thước.
-2. Receiver đọc raw body và các header cần thiết.
-3. Receiver xác minh chữ ký, key ID và timestamp.
-4. Receiver kiểm tra event ID, loại event, tenant và cấu trúc payload.
-5. Receiver kiểm tra idempotency để chống xử lý lặp.
-6. Receiver ghi nhận event vào kho bền vững hoặc inbox.
-7. Worker xử lý nghiệp vụ và cập nhật trạng thái.
-8. Receiver hoặc worker ghi kết quả cuối cùng và phát event downstream nếu cần.
+1. Request hits the right endpoint and passes size limits.
+2. Receiver reads the raw body and required headers.
+3. Receiver verifies signature, key ID, and timestamp.
+4. Receiver checks event ID, event type, tenant, and payload structure.
+5. Receiver checks idempotency to prevent duplicate processing.
+6. Receiver persists the event to durable storage or an inbox.
+7. Worker executes business logic and updates state.
+8. Receiver or worker records the final outcome and emits downstream events if needed.
 
-Lỗi ở từng bước có ý nghĩa khác nhau. Chữ ký sai là request bị từ chối vì không xác thực được nguồn gửi. Database tạm thời không sẵn sàng sau khi chữ ký hợp lệ là lỗi xử lý có thể retry. Event hợp lệ nhưng đơn hàng đã bị hủy có thể là kết quả nghiệp vụ bị từ chối hoặc đưa vào trạng thái cần đối soát. Nếu chỉ ghi `webhook failed`, đội vận hành khó biết cần rotate secret, sửa payload, khôi phục database hay điều tra replay.
+Failures at each stage carry different meanings. An invalid signature means the request was rejected because sender origin could not be authenticated. A temporarily unavailable database after a valid signature is a retryable processing failure. A valid event for an already-cancelled order may be a business rejection or require reconciliation. Logging only `webhook failed` leaves operations unable to tell whether to rotate secrets, fix payloads, restore databases, or investigate replays.
 
-Audit giúp:
+Auditing helps:
 
-- Truy vết một event từ lần gửi đầu tiên qua nhiều delivery attempt.
-- Phân biệt lỗi xác thực, lỗi schema, lỗi nghiệp vụ và lỗi hạ tầng.
-- Chứng minh request nào đã được chấp nhận, từ chối hoặc xử lý lặp.
-- Đối soát sự kiện với trạng thái đơn hàng, thanh toán, subscription hoặc tài nguyên liên quan.
-- Phát hiện replay, chữ ký sai hàng loạt, key rotation lỗi hoặc endpoint bị dò quét.
-- Hỗ trợ incident response mà không phải lưu toàn bộ payload nhạy cảm.
+- Trace an event from initial transmission across multiple delivery attempts.
+- Distinguish authentication failures, schema errors, business rejections, and infrastructure failures.
+- Prove which requests were accepted, rejected, or handled as duplicates.
+- Reconcile events against order, payment, subscription, or resource states.
+- Detect replays, waves of invalid signatures, broken key rotations, or endpoint probing.
+- Support incident response without storing full sensitive payloads.
 
-## 2. Phân biệt event, delivery attempt và business processing
+## 2. Distinguishing event, delivery attempt, and business processing
 
-Một event nghiệp vụ có thể được gửi nhiều lần. Sender có thể retry vì timeout, network failure hoặc response không nhận được. Receiver có thể nhận cùng event ở nhiều delivery attempt nhưng chỉ được áp dụng side effect một lần.
+A single business event can be transmitted multiple times. Senders retry on timeouts, network errors, or lost responses. Receivers may accept the same event across multiple delivery attempts while applying side effects only once.
 
-Ba khái niệm cần tách:
+Three concepts must be separated:
 
-| Khái niệm | Ý nghĩa | Định danh nên có |
+| Concept | Meaning | Recommended identifier |
 | --- | --- | --- |
-| Event | Sự kiện nghiệp vụ logic, ví dụ `payment.succeeded` | `event_id` ổn định qua các lần gửi lại. |
-| Delivery attempt | Một lần sender gửi event đến một endpoint | `delivery_id` hoặc `attempt_id`, số lần thử và thời điểm gửi. |
-| Business processing | Công việc receiver thực hiện sau khi nhận event | `processing_id`, resource ID và trạng thái xử lý. |
+| Event | Logical business event, e.g., `payment.succeeded` | Stable `event_id` across redeliveries. |
+| Delivery attempt | A single transmission of an event to an endpoint | `delivery_id` or `attempt_id`, attempt count, and send timestamp. |
+| Business processing | Work performed by the receiver after accepting an event | `processing_id`, resource ID, and processing state. |
 
-Ví dụ event `evt_123` có thể có ba lần delivery: lần 1 timeout, lần 2 nhận `503`, lần 3 được chấp nhận. Cả ba lần cần có audit record riêng để thể hiện lịch sử delivery, nhưng receiver chỉ nên tạo một payment transaction cho event logic đó.
+For example, event `evt_123` may experience three deliveries: attempt 1 times out, attempt 2 receives `503`, and attempt 3 succeeds. All three require separate audit records showing delivery history, while the receiver must create only one payment transaction for that logical event.
 
 ```mermaid
 flowchart TD
-    A[Sender tạo event evt_123] --> B[Delivery attempt 1]
+    A[Sender creates event evt_123] --> B[Delivery attempt 1]
     B --> C{Receiver response?}
     C -->|Timeout| D[Audit: DELIVERY_TIMEOUT]
-    D --> E[Sender retry]
+    D --> E[Sender retries]
     E --> F[Delivery attempt 2]
     F --> G{Receiver response?}
     G -->|503| H[Audit: DELIVERY_TRANSIENT_ERROR]
-    H --> I[Sender retry theo policy]
+    H --> I[Sender retries per policy]
     I --> J[Delivery attempt 3]
     J --> K[Verify + persist inbox]
     K --> L[Audit: EVENT_ACCEPTED]
@@ -61,64 +61,64 @@ flowchart TD
     M --> N[Audit: PROCESSING_SUCCEEDED]
 ```
 
-Không dùng `event_id` và `delivery_id` thay thế cho nhau. `event_id` giúp chống xử lý nghiệp vụ lặp; `delivery_id` giúp điều tra từng lần truyền tải và retry.
+Never use `event_id` and `delivery_id` interchangeably. `event_id` prevents duplicate business processing; `delivery_id` supports investigating individual transmissions and retries.
 
-## 3. Thiết kế taxonomy cho kết quả audit
+## 3. Designing a taxonomy for audit outcomes
 
-Nên định nghĩa tập outcome và reason code ổn định. Outcome mô tả kết quả tổng quát; reason code giải thích vì sao có kết quả đó. Không dùng message tự do làm khóa phân tích chính vì nội dung message dễ thay đổi theo ngôn ngữ hoặc phiên bản ứng dụng.
+Define a stable set of outcomes and reason codes. Outcomes describe the high-level result; reason codes explain why that result occurred. Avoid relying on free-form text messages as primary analytics keys because wording changes across languages and application versions.
 
-### 3.1. Nhóm outcome chính
+### 3.1. Primary outcome categories
 
-| Outcome | Ý nghĩa | Ví dụ |
+| Outcome | Meaning | Example |
 | --- | --- | --- |
-| `RECEIVED` | Request đã đến endpoint và vượt kiểm tra transport cơ bản | Request có method/path hợp lệ, body chưa vượt giới hạn. |
-| `AUTHENTICATED` | Chữ ký và nguồn gửi đã được xác minh | HMAC hợp lệ, key ID thuộc sender đã đăng ký, timestamp trong cửa sổ cho phép. |
-| `ACCEPTED` | Event được receiver chấp nhận và ghi nhận bền vững | Inbox record được commit; receiver có thể trả 2xx. |
-| `DUPLICATE` | Event đã được nhận trước đó và không tạo side effect mới | Cùng `event_id` được gửi lại sau timeout. |
-| `REJECTED` | Request/event bị từ chối do policy hoặc dữ liệu không hợp lệ | Chữ ký sai, timestamp quá cũ, event type không được phép, schema invalid. |
-| `PROCESSING` | Event đã được nhận và đang xử lý bất đồng bộ | Inbox worker đang xử lý. |
-| `PROCESSED` | Xử lý nghiệp vụ hoàn tất | Payment state được cập nhật và audit đã ghi kết quả. |
-| `PROCESSING_FAILED` | Event đã được nhận nhưng xử lý nghiệp vụ thất bại | Database/downstream lỗi hoặc invariant nghiệp vụ không thỏa. |
-| `DELIVERY_FAILED` | Không thể hoàn tất bước nhận hoặc truyền tải | Timeout, connection reset, queue unavailable. |
-| `QUARANTINED` | Event được giữ lại để kiểm tra thủ công hoặc tự động | Sender hợp lệ nhưng event bất thường hoặc không thể đối soát. |
+| `RECEIVED` | Request reached the endpoint and passed basic transport checks | Request has valid method/path and body within size limits. |
+| `AUTHENTICATED` | Signature and sender origin verified | Valid HMAC, key ID belongs to registered sender, timestamp within window. |
+| `ACCEPTED` | Event accepted and durably recorded by receiver | Inbox record committed; receiver may return `2xx`. |
+| `DUPLICATE` | Event was previously received and caused no new side effect | Same `event_id` redelivered after a timeout. |
+| `REJECTED` | Request/event rejected due to policy or invalid data | Invalid signature, stale timestamp, disallowed event type, invalid schema. |
+| `PROCESSING` | Event received and currently undergoing asynchronous processing | Inbox worker actively processing. |
+| `PROCESSED` | Business processing completed | Payment state updated and audit outcome recorded. |
+| `PROCESSING_FAILED` | Event accepted but business processing failed | Database/downstream error or unsatisfied business invariant. |
+| `DELIVERY_FAILED` | Failed to complete receipt or transmission step | Timeout, connection reset, queue unavailable. |
+| `QUARANTINED` | Event held for manual or automated inspection | Valid sender, yet anomalous or unreconcilable event. |
 
-`AUTHENTICATED` là một mốc xác minh, không nhất thiết là kết quả cuối cùng. `ACCEPTED` nên có nghĩa event đã được lưu bền vững theo hợp đồng endpoint; không nên trả thành công chỉ vì request đã vào memory. `PROCESSED` là kết quả nghiệp vụ có thể xảy ra sau đó.
+`AUTHENTICATED` is a verification milestone, not necessarily the final outcome. `ACCEPTED` should mean the event was durably persisted per the endpoint contract; never return success merely because the request entered memory. `PROCESSED` is the business outcome that may follow later.
 
-### 3.2. Nhóm reason code
+### 3.2. Reason code categories
 
-| Nhóm | Reason code ví dụ | Ý nghĩa |
+| Category | Example reason codes | Meaning |
 | --- | --- | --- |
-| Transport | `METHOD_NOT_ALLOWED`, `BODY_TOO_LARGE`, `CONTENT_TYPE_UNSUPPORTED` | Request sai method, vượt giới hạn hoặc media type không hỗ trợ. |
-| Source/authentication | `UNKNOWN_SENDER`, `UNKNOWN_KEY_ID`, `SIGNATURE_MISSING`, `SIGNATURE_INVALID`, `TIMESTAMP_OUT_OF_WINDOW` | Không xác minh được nguồn gửi hoặc bằng chứng chữ ký. |
-| Replay/idempotency | `REPLAY_DETECTED`, `DUPLICATE_EVENT`, `IDEMPOTENCY_CONFLICT` | Event bị phát lại, đã xử lý hoặc cùng key nhưng payload khác. |
-| Schema/policy | `EVENT_TYPE_NOT_ALLOWED`, `SCHEMA_INVALID`, `TENANT_MISMATCH`, `ENDPOINT_DISABLED` | Event không thuộc contract hoặc phạm vi được phép. |
-| Business | `RESOURCE_NOT_FOUND`, `STATE_TRANSITION_INVALID`, `AMOUNT_MISMATCH`, `EVENT_NOT_APPLICABLE` | Event hợp lệ về nguồn nhưng không thỏa điều kiện nghiệp vụ. |
-| Infrastructure | `INBOX_UNAVAILABLE`, `DATABASE_TIMEOUT`, `DOWNSTREAM_UNAVAILABLE`, `QUEUE_PUBLISH_FAILED` | Lỗi kỹ thuật cần retry hoặc xử lý sự cố. |
-| Configuration | `SECRET_VERSION_MISMATCH`, `KEY_ROTATION_INCOMPLETE`, `CLOCK_SKEW_EXCEEDED` | Cấu hình receiver/sender hoặc đồng hồ không đồng bộ. |
+| Transport | `METHOD_NOT_ALLOWED`, `BODY_TOO_LARGE`, `CONTENT_TYPE_UNSUPPORTED` | Wrong HTTP method, oversized body, or unsupported media type. |
+| Source/authentication | `UNKNOWN_SENDER`, `UNKNOWN_KEY_ID`, `SIGNATURE_MISSING`, `SIGNATURE_INVALID`, `TIMESTAMP_OUT_OF_WINDOW` | Sender origin or signature proof could not be verified. |
+| Replay/idempotency | `REPLAY_DETECTED`, `DUPLICATE_EVENT`, `IDEMPOTENCY_CONFLICT` | Replayed event, already processed, or same key with differing payload. |
+| Schema/policy | `EVENT_TYPE_NOT_ALLOWED`, `SCHEMA_INVALID`, `TENANT_MISMATCH`, `ENDPOINT_DISABLED` | Event violates contract or allowed scope. |
+| Business | `RESOURCE_NOT_FOUND`, `STATE_TRANSITION_INVALID`, `AMOUNT_MISMATCH`, `EVENT_NOT_APPLICABLE` | Authentic sender, yet business rules disallow processing. |
+| Infrastructure | `INBOX_UNAVAILABLE`, `DATABASE_TIMEOUT`, `DOWNSTREAM_UNAVAILABLE`, `QUEUE_PUBLISH_FAILED` | Technical failure requiring retries or incident response. |
+| Configuration | `SECRET_VERSION_MISMATCH`, `KEY_ROTATION_INCOMPLETE`, `CLOCK_SKEW_EXCEEDED` | Receiver/sender configuration or clock synchronization mismatch. |
 
-Reason code phải đủ chi tiết để vận hành nhưng không tiết lộ cho caller các quy tắc phát hiện gian lận hoặc thông tin nội bộ nhạy cảm. Có thể trả một error code tổng quát trong HTTP response và lưu reason code chi tiết trong audit nội bộ.
+Reason codes must be detailed enough for operations without leaking fraud-detection rules or sensitive internals to callers. Return a generic error code in the HTTP response while storing detailed reason codes in internal audits.
 
-## 4. Những thời điểm cần ghi audit
+## 4. When to record audit events
 
-Không chỉ ghi event khi xử lý thành công. Các request bị từ chối cũng có giá trị bảo mật vì chúng thể hiện hành vi dò tìm, replay hoặc lỗi tích hợp. Tuy nhiên, cần tránh ghi một record quá chi tiết cho mọi request rác có thể tạo log flood.
+Do not log only successful events. Rejected requests hold security value by exposing probing, replays, or integration bugs. However, avoid logging overly verbose records for every junk request to prevent log flooding.
 
-Các điểm audit quan trọng:
+Critical audit points:
 
-1. **Ingress:** request đến endpoint nào, method, sender/client đã nhận diện được hay chưa, kích thước body và thời điểm nhận.
-2. **Authentication:** key ID được chọn, thuật toán, kết quả chữ ký, timestamp và sender identity đã xác minh.
-3. **Replay/idempotency:** event ID đã tồn tại hay chưa, payload fingerprint có khớp không, event được xử lý lặp hay bị conflict.
-4. **Contract validation:** event type/version, schema, tenant và các trường bắt buộc.
-5. **Authorization/policy:** sender có quyền gửi event type đó đến endpoint/tenant này hay không.
-6. **Durable acceptance:** inbox/event record đã commit hay chưa; transaction hoặc message reference.
-7. **Business processing:** trạng thái trước/sau, quyết định nghiệp vụ, resource reference và side effect.
-8. **Delivery response:** HTTP status, latency, response category và retry guidance nếu có.
-9. **Operational recovery:** retry, dead-letter, replay thủ công, quarantine, reprocess hoặc reconciliation.
+1. **Ingress:** target endpoint, method, whether sender/client is identified, body size, and receipt time.
+2. **Authentication:** selected key ID, algorithm, signature outcome, timestamp, and verified sender identity.
+3. **Replay/idempotency:** whether event ID exists, whether payload fingerprint matches, and whether the event was deduplicated or conflicted.
+4. **Contract validation:** event type/version, schema, tenant, and required fields.
+5. **Authorization/policy:** whether the sender is permitted to emit that event type for this endpoint/tenant.
+6. **Durable acceptance:** whether inbox/event record committed; transaction or message reference.
+7. **Business processing:** before/after states, business decisions, resource references, and side effects.
+8. **Delivery response:** HTTP status, latency, response category, and retry guidance if applicable.
+9. **Operational recovery:** retries, dead-lettering, manual replays, quarantine, reprocessing, or reconciliation.
 
-Mỗi record cần có timestamp đáng tin cậy từ server. Nếu hệ thống phân tán, ghi cả `occurred_at` (nếu có từ event và đã được xem là metadata không tin cậy cho tới khi xác minh) và `received_at`/`recorded_at` do receiver tạo. Không dùng timestamp do sender gửi làm thời gian audit duy nhất.
+Every record needs a reliable server-side timestamp. In distributed systems, record both `occurred_at` (if provided by the event and treated as untrusted metadata until verified) and `received_at`/`recorded_at` generated by the receiver. Never rely solely on sender-supplied timestamps for audit timing.
 
-## 5. Schema audit event
+## 5. Audit event schema
 
-Audit record nên có schema version để có thể mở rộng theo thời gian. Ví dụ JSON rút gọn:
+Audit records should be schema-versioned to evolve cleanly over time. Condensed JSON example:
 
 ```json
 {
@@ -145,110 +145,110 @@ Audit record nên có schema version để có thể mở rộng theo thời gia
 }
 ```
 
-Các trường có thể điều chỉnh theo hệ thống:
+Fields can be adapted per system:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `audit_id` | ID duy nhất của audit record. |
-| `schema_version` | Phiên bản schema audit. |
-| `recorded_at` | Thời điểm receiver ghi record. |
-| `service` / `endpoint_ref` | Service và webhook endpoint được xử lý. |
-| `sender_ref` | Sender đã xác minh hoặc giá trị `UNKNOWN`. |
-| `event_id` / `delivery_id` / `attempt` | Liên kết event logic với từng lần gửi. |
-| `event_type` / `event_version` | Phân loại contract và schema event. |
-| `key_id` | Key ID đã dùng để xác minh, không phải secret. |
-| `signature_result` / `timestamp_result` | Kết quả kiểm tra xác thực và freshness. |
-| `payload_fingerprint` | Fingerprint an toàn để đối chiếu payload mà không lưu raw body. |
-| `outcome` / `reason_code` | Kết quả và nguyên nhân chuẩn hóa. |
-| `http_status` / `latency_ms` | Kết quả transport và thời gian xử lý. |
-| `correlation_id` | Liên kết log, trace, inbox và downstream processing. |
+| `audit_id` | Unique identifier of the audit record. |
+| `schema_version` | Audit schema version. |
+| `recorded_at` | Timestamp when the receiver recorded the entry. |
+| `service` / `endpoint_ref` | Service and webhook endpoint handling the request. |
+| `sender_ref` | Verified sender or `UNKNOWN`. |
+| `event_id` / `delivery_id` / `attempt` | Links the logical event to each transmission attempt. |
+| `event_type` / `event_version` | Classifies the event contract and schema. |
+| `key_id` | Key ID used for verification, never the secret. |
+| `signature_result` / `timestamp_result` | Outcomes of authentication and freshness checks. |
+| `payload_fingerprint` | Safe fingerprint for matching payloads without storing raw bodies. |
+| `outcome` / `reason_code` | Standardized outcome and cause. |
+| `http_status` / `latency_ms` | Transport response and processing duration. |
+| `correlation_id` | Links logs, traces, inbox entries, and downstream processing. |
 
-Không phải trường nào cũng có ở mọi giai đoạn. Ví dụ request có chữ ký sai có thể chưa xác định được `sender_ref` hoặc `event_type` đáng tin cậy. Ghi `UNKNOWN`/null theo schema thay vì lấy claim chưa xác minh làm danh tính. `delivery_id` lấy từ header cũng là dữ liệu do caller cung cấp trừ khi header đó được bao phủ trong chữ ký theo contract; có thể lưu dưới dạng `claimed_delivery_id` chưa xác minh và tạo `audit_id`/`attempt_id` nội bộ để truy vết chắc chắn.
+Not every field is populated at every stage. For instance, a request with an invalid signature may lack a reliable `sender_ref` or `event_type`. Record `UNKNOWN`/null per schema instead of treating unverified claims as identity. A `delivery_id` read from a header is also caller-supplied unless covered by the signature per contract; it can be stored as an unverified `claimed_delivery_id` alongside a server-generated `audit_id`/`attempt_id` for reliable tracing.
 
 ### 5.1. Payload fingerprint
 
-Nếu cần chứng minh hai delivery có cùng nội dung, có thể lưu digest của raw body. Tuy nhiên, hash thường có thể bị dò offline nếu payload có entropy thấp hoặc chứa tập giá trị dễ đoán. Với payload nhạy cảm hoặc có cấu trúc dễ đoán, cân nhắc HMAC fingerprint bằng audit key riêng, tách biệt signing secret của webhook.
+If you need to prove two deliveries carried identical content, you can store a digest of the raw body. However, plain hashes can be brute-forced offline if payloads have low entropy or predictable values. For sensitive or predictable payloads, consider an HMAC fingerprint using a dedicated audit key separate from webhook signing secrets.
 
-Fingerprint phải được tạo trên đúng raw bytes đã dùng để xác minh chữ ký, không parse JSON rồi serialize lại trước khi tính vì thứ tự field, whitespace hoặc encoding có thể thay đổi. Không lưu signing secret, CSRF secret hoặc toàn bộ signature trong audit record.
+Compute fingerprints over the exact raw bytes used for signature verification; never parse JSON and re-serialize beforehand because field ordering, whitespace, or encoding can shift. Never store signing secrets, CSRF secrets, or full signatures inside audit records.
 
-## 6. Audit chữ ký và timestamp
+## 6. Auditing signatures and timestamps
 
-Webhook thường dùng HMAC hoặc asymmetric signature để receiver xác minh nguồn gửi và tính toàn vẹn payload. Audit cần ghi kết quả xác minh, key ID và thuật toán đã được cấu hình, nhưng không ghi bí mật ký.
+Webhooks commonly use HMAC or asymmetric signatures so receivers can verify origin and payload integrity. Audits must capture verification outcomes, key IDs, and configured algorithms, never signing secrets.
 
-Với HMAC:
+For HMAC:
 
-1. Đọc raw request body đúng một lần hoặc dùng cơ chế cache an toàn của framework.
-2. Lấy timestamp, signature và key ID từ header theo contract của sender.
-3. Chọn secret từ registry đã cấu hình cho sender/endpoint; không lấy secret từ request.
-4. Tính MAC trên đúng message format đã thỏa thuận, thường gồm timestamp và raw body.
-5. So sánh bằng constant-time comparison.
-6. Kiểm tra timestamp trong cửa sổ freshness cho phép.
-7. Chỉ sau khi xác minh mới tin event metadata và tiếp tục schema/policy validation.
+1. Read the raw request body once or via a safe framework caching mechanism.
+2. Extract timestamp, signature, and key ID headers per the sender's contract.
+3. Select the secret from configured registries for that sender/endpoint; never take secrets from the request.
+4. Compute the MAC over the agreed message format, typically including timestamp and raw body.
+5. Compare using constant-time comparison.
+6. Verify the timestamp falls within the allowed freshness window.
+7. Only after verification passes should event metadata be trusted for schema/policy validation.
 
-Audit nên ghi `signature_result=VALID/INVALID/MISSING`, `key_id`, thuật toán cấu hình và reason code. Không ghi header chữ ký đầy đủ vì nó có thể được dùng lại trong cửa sổ replay hoặc hỗ trợ tấn công offline tùy thiết kế.
+Audits should record `signature_result=VALID/INVALID/MISSING`, `key_id`, configured algorithm, and reason code. Never log the full signature header since it might be reused within a replay window or assist offline attacks depending on design.
 
-### 6.1. Không ghi dữ liệu chưa xác minh như sự thật
+### 6.1. Never record unverified data as fact
 
-Trước khi chữ ký hợp lệ, `event_id`, `event_type`, `tenant_id` và `sender` trong body đều là dữ liệu do request cung cấp. Có thể ghi một giá trị đã chuẩn hóa để hỗ trợ điều tra, nhưng cần gắn trạng thái `unverified` hoặc không dùng làm danh tính có thẩm quyền. Không cho phép một payload chưa xác minh tạo audit entry giả mạo sender khác.
+Before signature verification passes, `event_id`, `event_type`, `tenant_id`, and `sender` inside the body are merely caller-supplied claims. Normalized values may be logged to aid debugging, but must be tagged `unverified` and never treated as authoritative identities. Never let an unverified payload generate an audit entry impersonating another sender.
 
-Sau khi chữ ký hợp lệ, các claim trong payload vẫn cần validation schema và authorization. Chữ ký chỉ chứng minh payload được ký bởi key tương ứng và không bị thay đổi; nó không tự chứng minh sender được phép thực hiện mọi hành động hoặc tenant/resource trong payload là hợp lệ.
+Even after signature verification passes, payload claims still require schema validation and authorization. A signature proves only that the payload was signed by the corresponding key and was not altered; it does not prove the sender is authorized for arbitrary actions or that the tenant/resource inside the payload is valid.
 
-## 7. Phân biệt REJECTED với FAILED
+## 7. Distinguishing REJECTED from FAILED
 
-Đây là điểm quan trọng khi vận hành webhook:
+This distinction is vital in webhook operations:
 
-- **REJECTED:** receiver chủ động từ chối request/event vì vi phạm kiểm soát hoặc contract. Ví dụ signature invalid, timestamp quá cũ, event type không được phép hoặc tenant không khớp.
-- **FAILED:** receiver muốn xử lý nhưng gặp lỗi kỹ thuật hoặc lỗi tạm thời. Ví dụ database timeout, queue unavailable hoặc dependency không phản hồi.
-- **BUSINESS_REJECTED:** nguồn gửi hợp lệ và event được xác thực, nhưng nghiệp vụ không chấp nhận thay đổi. Ví dụ payment amount không khớp order, state transition không hợp lệ hoặc resource đã đóng.
-- **DUPLICATE:** event đã được nhận/hoàn tất trước đó. Đây thường là kết quả idempotent chứ không phải lỗi bảo mật.
+- **REJECTED:** the receiver intentionally refused the request/event due to a control or contract violation (e.g., invalid signature, stale timestamp, disallowed event type, or tenant mismatch).
+- **FAILED:** the receiver intended to process the event yet hit a technical or transient error (e.g., database timeout, queue unavailable, or unresponsive dependency).
+- **BUSINESS_REJECTED:** the sender is authentic and the event verified, yet business rules reject the mutation (e.g., payment amount mismatches order, invalid state transition, or closed resource).
+- **DUPLICATE:** the event was already accepted/completed previously. This is normally an expected idempotent outcome rather than a security error.
 
-Không nên gộp tất cả thành `400` hoặc `500`. Phân loại đúng giúp sender quyết định retry và đội vận hành biết ai cần hành động.
+Do not lump everything into `400` or `500`. Proper classification guides sender retry behavior and tells operations who needs to act.
 
-### 7.1. HTTP response và retry
+### 7.1. HTTP responses and retries
 
-HTTP response cần phù hợp với hợp đồng retry của sender. Một quy ước thường gặp:
+HTTP responses must align with the sender's retry contract. A common convention:
 
-| Response | Ý nghĩa thường gặp | Hành vi sender thường mong đợi |
+| Response | Typical meaning | Typical expected sender behavior |
 | --- | --- | --- |
-| `2xx` | Receiver đã nhận và lưu event theo contract | Không retry delivery đó. |
-| `400` hoặc `422` | Payload/schema không hợp lệ hoặc request không thể xử lý | Thường không retry cùng payload; cần sửa integration. |
-| `401` hoặc `403` | Chữ ký, sender identity hoặc quyền không hợp lệ | Không retry vô hạn; cần sửa credential/policy. |
-| `409` | Conflict, ví dụ idempotency key gắn payload khác | Điều tra conflict; không tạo event mới để né kiểm tra. |
-| `429` | Vượt rate limit hoặc receiver yêu cầu giảm tốc | Retry theo `Retry-After` nếu sender hỗ trợ. |
-| `5xx` | Lỗi tạm thời ở receiver hoặc dependency | Sender thường retry với exponential backoff và jitter. |
+| `2xx` | Receiver accepted and persisted the event per contract | Do not retry this delivery. |
+| `400` or `422` | Invalid payload/schema or unprocessable request | Usually do not retry identical payload; integration fix needed. |
+| `401` or `403` | Invalid signature, sender identity, or permissions | Do not retry infinitely; fix credentials/policies. |
+| `409` | Conflict, e.g., idempotency key paired with a different payload | Investigate conflict; do not mint a new event ID to bypass checks. |
+| `429` | Rate limit exceeded or receiver requested throttling | Retry per `Retry-After` if supported by sender. |
+| `5xx` | Transient error at receiver or downstream dependency | Sender typically retries with exponential backoff and jitter. |
 
-Đây là quy ước phổ biến, không phải hợp đồng bắt buộc cho mọi provider. Phải đọc retry semantics của sender cụ thể. Một số sender retry với mọi response ngoài `2xx`; số khác phân biệt `4xx` và `5xx`. Không trả `500` cho chữ ký sai nếu điều đó khiến sender retry vô hạn; không trả `2xx` trước khi event được ghi bền vững nếu receiver chưa có cơ chế phục hồi tương ứng.
+This is a common convention, not a binding rule across all providers. Always inspect the specific sender's retry semantics. Some senders retry on every non-`2xx` status; others distinguish `4xx` from `5xx`. Never return `500` for invalid signatures if that triggers infinite retries; never return `2xx` before durable persistence unless equivalent recovery exists.
 
-### 7.2. Chấp nhận bất đồng bộ
+### 7.2. Asynchronous acceptance
 
-Nếu receiver chỉ xác minh và ghi event vào inbox/queue bền vững, có thể trả `202 Accepted` hoặc `200 OK` theo contract. Sau đó worker xử lý nghiệp vụ. Nếu worker thất bại, audit ghi `PROCESSING_FAILED`, retry nội bộ hoặc đưa vào dead-letter/quarantine; không yêu cầu sender gửi lại nếu receiver đã xác nhận nhận event và có trách nhiệm xử lý tiếp.
+If the receiver only verifies and writes the event to a durable inbox/queue, returning `202 Accepted` or `200 OK` per contract is appropriate. Workers then handle business logic. If a worker fails, audit `PROCESSING_FAILED`, retry internally, or route to dead-letter/quarantine; do not force the sender to resend once the receiver has confirmed receipt and assumed processing responsibility.
 
-Điều kiện quan trọng là việc lưu inbox và audit acceptance phải bền vững. Nếu trả `2xx` rồi process chết trước khi lưu event, sender sẽ không retry và event có thể bị mất.
+The critical precondition is that inbox and acceptance audit writes must be durable. Returning `2xx` and crashing before persisting the event prevents retries and drops the event.
 
-## 8. Idempotency và audit duplicate/replay
+## 8. Idempotency and auditing duplicates/replays
 
-Sender có thể gửi lại event hợp lệ vì timeout hoặc không nhận được response. Receiver cần phân biệt duplicate delivery hợp lệ với replay đáng ngờ.
+Senders may redeliver valid events due to timeouts or missed responses. Receivers must separate legitimate duplicate deliveries from suspicious replays.
 
-### 8.1. Duplicate event hợp lệ
+### 8.1. Legitimate duplicate events
 
-Nếu cùng `event_id` và payload fingerprint giống nhau đã được nhận, receiver có thể trả response thành công theo contract mà không lặp side effect. Audit thêm record `DUPLICATE_EVENT` hoặc `DUPLICATE_DELIVERY`, liên kết với lần xử lý đầu tiên.
+If the same `event_id` and matching payload fingerprint were previously received, the receiver can return a contract-compliant success response without repeating side effects. Record an audit entry such as `DUPLICATE_EVENT` or `DUPLICATE_DELIVERY` linked to the initial processing run.
 
-### 8.2. Idempotency conflict
+### 8.2. Idempotency conflicts
 
-Nếu cùng `event_id` nhưng payload fingerprint khác nhau, đây không còn là retry bình thường. Có thể là lỗi sender, event ID bị tái sử dụng hoặc hành vi giả mạo. Từ chối theo policy, ghi `IDEMPOTENCY_CONFLICT`, giữ bằng chứng an toàn và cảnh báo nếu xảy ra lặp lại.
+If the same `event_id` arrives with a differing payload fingerprint, it is no longer a normal retry. It could stem from a sender bug, reused event IDs, or spoofing. Reject per policy, record `IDEMPOTENCY_CONFLICT`, retain safe evidence, and alert if it recurs.
 
-### 8.3. Replay cùng chữ ký
+### 8.3. Replay with the same signature
 
-Timestamp trong chữ ký giới hạn cửa sổ sử dụng; event ID/inbox unique constraint ngăn cùng event tạo side effect nhiều lần. Hai cơ chế bổ sung cho nhau:
+Signed timestamps bound the usable window; event IDs / inbox unique constraints stop the same event from generating multiple side effects. Both mechanisms reinforce one another:
 
-- Freshness window giảm khả năng dùng lại request cũ sau một khoảng thời gian.
-- Idempotency bảo đảm event đã nhận không bị xử lý lặp trong thời gian lưu deduplication.
+- Freshness windows reduce reuse of captured old requests over time.
+- Idempotency guarantees accepted events never re-execute during the deduplication retention window.
 
-Không chỉ dựa vào timestamp vì attacker có thể replay trong cửa sổ hợp lệ. Không chỉ dựa vào event ID nếu event ID chưa được ràng buộc với sender và payload đã xác minh.
+Do not rely solely on timestamps because attackers can replay within the active window. Do not rely solely on event IDs unless bound to the verified sender and payload.
 
-## 9. Ví dụ Java ghi audit theo kết quả xác minh
+## 9. Java example auditing verification outcomes
 
-Nên tạo một audit service dùng schema và reason code tập trung. Ví dụ dưới đây minh họa luồng ghi nhận kết quả; phần verify HMAC và persistence cần được triển khai bằng thư viện và repository của hệ thống.
+Implement a centralized audit service using consistent schemas and reason codes. The example below illustrates outcome recording; HMAC verification and persistence should use your system's cryptographic libraries and repositories.
 
 ```java
 public enum WebhookOutcome {
@@ -312,9 +312,9 @@ public class WebhookAuditService {
 }
 ```
 
-Trong production, `repository.append` nên ghi vào kho có durability và kiểm soát integrity phù hợp. Với acceptance, cần phối hợp inbox record và audit record trong cùng transaction database nếu chúng cùng datastore; nếu dùng event stream, cân nhắc transactional outbox để không có event được nhận nhưng audit bị mất hoặc ngược lại.
+In production, `repository.append` should write to a store with suitable durability and integrity controls. At acceptance, coordinate inbox and audit writes inside the same database transaction if they share a datastore; if using an event stream, consider a transactional outbox so neither accepted events nor audit records are silently lost independently.
 
-### 9.1. Ví dụ handler có phân loại kết quả
+### 9.1. Handler example classifying outcomes
 
 ```java
 @PostMapping("/webhooks/provider")
@@ -356,132 +356,132 @@ ResponseEntity<Void> receive(
 }
 ```
 
-Đây là pseudo-code minh họa, không phải controller có thể sao chép nguyên trạng. Cần đọc raw body đúng cách để chữ ký được tính trên byte gốc; trong Spring MVC, `@RequestBody byte[]` có thể phù hợp nếu message converter và giới hạn body được cấu hình. Header chữ ký/timestamp/key ID cần được kiểm tra bắt buộc theo contract bên trong verifier; để `required = false` ở binding giúp handler có thể ghi audit cho trường hợp thiếu header thay vì bị framework trả lỗi trước khi audit. Parser chỉ tạo `VerifiedWebhookEvent` sau khi xác minh chữ ký và schema. `deliveryId` ở ví dụ vẫn là giá trị claim cho tới khi được xác minh theo contract; không dùng nó làm identity đáng tin cậy hoặc làm khóa duy nhất của audit. `InboxResult` phải dựa trên unique constraint và transaction để chống race condition. Lỗi parse, database hoặc audit persistence phải được xử lý riêng, không để exception vô tình trả `2xx`.
+This is illustrative pseudo-code, not a copy-paste production controller. Read raw bytes properly so signatures compute over original bytes; in Spring MVC, `@RequestBody byte[]` works when message converters and body limits are properly configured. Signature/timestamp/key ID headers must still be required inside the verifier per contract; setting `required = false` on parameter bindings lets the handler audit missing-header rejections instead of letting the framework fail before auditing. The parser constructs `VerifiedWebhookEvent` only after signature and schema checks pass. `deliveryId` in this snippet remains an unverified claim until verified per contract; never treat it as a trusted identity or unique audit key. `InboxResult` must rely on unique constraints and transactions to prevent race conditions. Handle parsing, database, and audit persistence failures explicitly so exceptions never accidentally yield `2xx`.
 
-Ngoài ra, không nên trả `401` hay `403` theo một quy tắc cứng cho mọi provider; hãy dùng status và retry semantics đã thỏa thuận. Một số provider coi `401` là lỗi cấu hình và dừng delivery; số khác có thể retry. Reason code chi tiết vẫn được lưu nội bộ.
+Additionally, do not hardcode `401` or `403` across all providers; follow agreed status codes and retry semantics. Some providers treat `401` as a configuration error and halt deliveries, while others retry. Detailed reason codes remain internal.
 
-## 10. Audit tính toàn vẹn và lưu trữ
+## 10. Audit integrity and storage
 
-Audit log có thể được dùng làm bằng chứng trong incident response, vì vậy cần bảo vệ khỏi sửa hoặc xóa trái phép.
+Audit logs serve as forensic evidence during incident response and must be protected against unauthorized alteration or deletion.
 
-Các biện pháp:
+Measures:
 
-- Ghi append-only hoặc dùng datastore hỗ trợ immutable/WORM retention khi yêu cầu.
-- Tách quyền ghi audit khỏi quyền đọc và quyền quản trị; service thường không được xóa lịch sử của chính nó.
-- Dùng transaction/outbox để giảm nguy cơ business event đã commit nhưng audit không có.
-- Gắn timestamp từ server, event ID duy nhất và sequence/version nếu cần phát hiện thiếu record.
-- Đồng bộ thời gian hệ thống bằng nguồn tin cậy và theo dõi clock drift.
-- Bảo vệ dữ liệu at rest và in transit; phân quyền truy cập theo vai trò điều tra/vận hành.
-- Audit mọi lần truy cập, export, thay đổi retention hoặc thao tác reprocess thủ công.
-- Sao lưu và kiểm tra khả năng khôi phục theo chính sách.
-- Có retention rõ ràng; không lưu vô thời hạn nếu không có căn cứ nghiệp vụ/pháp lý.
+- Write append-only or use datastores supporting immutable/WORM retention where required.
+- Separate write privileges from read and administrative privileges; services generally must not be permitted to delete their own history.
+- Use transactions/outboxes to prevent committing business events without audits.
+- Attach server-side timestamps, unique event IDs, and sequences/versions when missing-record detection is required.
+- Synchronize system clocks with trusted sources and monitor clock drift.
+- Encrypt data at rest and in transit; apply role-based access controls for investigators and operators.
+- Audit all log access, exports, retention changes, and manual reprocessing actions.
+- Back up logs and test restoration per policy.
+- Enforce clear retention policies; avoid indefinite retention without business or legal justification.
 
-Nếu cần chống sửa đổi ở mức cao, có thể dùng hash chaining hoặc chữ ký/MAC cho batch audit. Ví dụ mỗi record/batch chứa hash của phần trước; tuy nhiên cần quản lý key, checkpoint và quy trình xác minh độc lập. Hash chain không tự bảo vệ nếu attacker có quyền viết lại toàn bộ dữ liệu và checkpoint.
+For strong tamper-evidence, use hash chaining or batch signatures/MACs where each record/batch chains the previous digest; however, key management, checkpoints, and independent verification procedures are necessary. Hash chaining alone does not defend against an attacker with full write access to both log data and checkpoints.
 
-## 11. Bảo vệ dữ liệu nhạy cảm trong audit
+## 11. Protecting sensitive data in audits
 
-Webhook payload thường chứa email, địa chỉ, thông tin đơn hàng, mã giao dịch hoặc dữ liệu thanh toán. Ghi toàn bộ body vào log làm tăng nguy cơ rò rỉ và kéo dài phạm vi ảnh hưởng nếu log store bị xâm nhập.
+Webhook payloads often contain emails, addresses, order details, transaction IDs, or payment data. Writing entire bodies to logs increases leakage risk and widens blast radius if log stores are compromised.
 
-Nên áp dụng:
+Apply these practices:
 
-- Chỉ lưu metadata cần thiết để truy vết: event ID, event type, sender, resource reference và kết quả xử lý.
-- Không lưu raw signature, shared secret, API key, bearer token, cookie hoặc private key.
-- Không ghi số thẻ đầy đủ, CVV, mật khẩu, OTP, refresh token hoặc dữ liệu xác thực.
-- Mask/pseudonymize email, phone, account reference khi định danh trực tiếp không cần thiết.
-- Dùng payload fingerprint bằng HMAC nếu cần đối chiếu nội dung; giữ HMAC key riêng với signing key webhook.
-- Nếu cần giữ payload để reprocess, lưu trong encrypted inbox/object store có quyền truy cập hạn chế và retention riêng; audit log chỉ tham chiếu ID.
-- Không đưa payload vào exception message, tracing span hoặc dead-letter dashboard không được bảo vệ.
+- Store only tracing metadata: event ID, event type, sender, resource references, and processing outcomes.
+- Never store raw signatures, shared secrets, API keys, bearer tokens, cookies, or private keys.
+- Never log full card numbers, CVVs, passwords, OTPs, refresh tokens, or authentication credentials.
+- Mask/pseudonymize emails, phone numbers, and account references when direct identifiers are unnecessary.
+- Use HMAC payload fingerprints for content comparison, keeping the fingerprint HMAC key distinct from webhook signing keys.
+- If payloads must be kept for reprocessing, store them in an encrypted inbox/object store with strict access controls and dedicated retention; audit logs hold only reference IDs.
+- Keep payloads out of exception messages, tracing spans, and unprotected dead-letter dashboards.
 
-Không dùng raw payload làm label metric hoặc alert title. Dữ liệu audit chi tiết nên nằm trong kho có phân quyền; metrics chỉ dùng dimension có cardinality và độ nhạy phù hợp.
+Never place raw payloads in metric labels or alert titles. Detailed audit data belongs in access-controlled stores; metrics should use dimensions with bounded cardinality and low sensitivity.
 
-## 12. Audit retry, dead-letter và replay thủ công
+## 12. Auditing retries, dead-letters, and manual replays
 
-Retry có thể xảy ra ở sender, receiver hoặc worker nội bộ. Mỗi lần retry cần giữ liên kết với event gốc và ghi rõ ai khởi tạo, lý do và kết quả.
+Retries can occur at the sender, receiver, or internal workers. Every retry must stay linked to the original event and record who initiated it, why, and the result.
 
-Các sự kiện vận hành cần audit:
+Operational events to audit:
 
-- `RETRY_SCHEDULED`: retry được lên lịch, kèm attempt và thời điểm dự kiến.
-- `RETRY_STARTED`: một attempt bắt đầu.
-- `RETRY_SUCCEEDED` / `RETRY_FAILED`: kết quả attempt.
-- `DEAD_LETTERED`: event chuyển sang dead-letter sau khi hết retry hoặc lỗi không thể phục hồi.
-- `QUARANTINED`: event bị giữ để review.
-- `MANUAL_REPLAY_REQUESTED`: operator yêu cầu replay, có actor, ticket/reason và phạm vi.
-- `MANUAL_REPLAY_COMPLETED` / `MANUAL_REPLAY_REJECTED`: kết quả replay.
-- `RECONCILIATION_COMPLETED`: đối soát event với trạng thái nghiệp vụ.
+- `RETRY_SCHEDULED`: retry scheduled, with attempt number and target time.
+- `RETRY_STARTED`: attempt began.
+- `RETRY_SUCCEEDED` / `RETRY_FAILED`: attempt result.
+- `DEAD_LETTERED`: event moved to dead-letter after retry exhaustion or unrecoverable error.
+- `QUARANTINED`: event held for review.
+- `MANUAL_REPLAY_REQUESTED`: operator requested replay, with actor, ticket/reason, and scope.
+- `MANUAL_REPLAY_COMPLETED` / `MANUAL_REPLAY_REJECTED`: replay outcome.
+- `RECONCILIATION_COMPLETED`: event reconciled against business state.
 
-Manual replay có thể tạo side effect tài chính hoặc gửi thông báo lặp. Chỉ operator có quyền riêng mới được replay; yêu cầu phải ghi lý do, event ID, payload fingerprint, môi trường và người phê duyệt nếu cần dual control. Replay phải đi qua cùng xác minh schema, authorization và idempotency như luồng bình thường. Không sửa trực tiếp audit record để “làm sạch” trạng thái.
+Manual replays can cause financial side effects or duplicate notifications. Restrict replays to specially authorized operators; require documenting reason, event ID, payload fingerprint, environment, and an approver when dual control applies. Replays must pass through the same schema, authorization, and idempotency checks as regular traffic. Never edit audit records directly to "clean up" state.
 
-## 13. Giám sát và phát hiện bất thường từ audit
+## 13. Monitoring and anomaly detection from audits
 
-Audit event là nguồn dữ liệu cho security monitoring. Các metric và cảnh báo có thể gồm:
+Audit events feed security monitoring. Metrics and alerts may include:
 
-- Tỷ lệ signature invalid/missing theo sender, endpoint và key ID.
-- Tỷ lệ timestamp ngoài cửa sổ hoặc clock skew tăng bất thường.
-- Số `UNKNOWN_KEY_ID`, key rotation mismatch hoặc unknown sender.
-- Số duplicate event, replay detected và idempotency conflict.
-- Tỷ lệ event accepted, rejected, quarantined và processing failed.
-- Số lượng `4xx`, `5xx`, timeout và delivery retry theo sender/endpoint.
-- Độ trễ từ `received_at` đến `processed_at`.
-- Số event nằm trong inbox/dead-letter quá lâu.
-- Số manual replay và các thao tác audit/export bất thường.
+- Invalid/missing signature rates by sender, endpoint, and key ID.
+- Out-of-window timestamp rates or sudden increases in clock skew.
+- Counts of `UNKNOWN_KEY_ID`, key rotation mismatches, or unknown senders.
+- Counts of duplicate events, detected replays, and idempotency conflicts.
+- Rates of accepted, rejected, quarantined, and processing-failed events.
+- Counts of `4xx`, `5xx`, timeouts, and delivery retries per sender/endpoint.
+- Latency from `received_at` to `processed_at`.
+- Counts of events lingering in inbox/dead-letter queues.
+- Counts of manual replays and unusual audit access/export activity.
 
-Ví dụ:
+Examples:
 
-| Tín hiệu | Điều tra có thể cần |
+| Signal | Potential investigation |
 | --- | --- |
-| Signature invalid tăng đột ngột sau khi rotate secret | Sender và receiver có cùng secret version chưa; có request giả mạo không? |
-| Unknown key ID liên tục | Sender đang dùng key mới chưa được đăng ký hay attacker đang dò key ID? |
-| Duplicate event tăng cao | Sender retry do response timeout, receiver chậm hay có replay? |
-| `ACCEPTED` tăng nhưng `PROCESSED` giảm | Worker, queue hoặc downstream đang lỗi; inbox backlog có tăng không? |
-| `BUSINESS_REJECTED` tăng | Sender gửi dữ liệu không còn phù hợp với trạng thái nghiệp vụ hay contract đã đổi? |
-| Manual replay tăng bất thường | Có incident, quy trình vận hành lỗi hoặc lạm dụng quyền operator không? |
+| Sudden spike in invalid signatures after secret rotation | Are sender and receiver aligned on secret version, or are forged requests arriving? |
+| Persistent unknown key IDs | Is the sender using an unregistered new key or is an attacker probing key IDs? |
+| High duplicate event rate | Is the sender retrying due to response timeouts, slow receiver responses, or replays? |
+| `ACCEPTED` rises while `PROCESSED` drops | Are workers, queues, or downstream dependencies failing; is inbox backlog growing? |
+| `BUSINESS_REJECTED` spikes | Is the sender emitting stale state events or did a contract change? |
+| Abnormal manual replay volume | Is there an active incident, broken operational runbook, or operator privilege abuse? |
 
-Không kết luận tấn công chỉ từ một metric. Kết hợp sender identity, event type, delivery attempt, reason code, lịch triển khai và trạng thái dependency để phân biệt lỗi tích hợp với hành vi độc hại.
+Do not declare an attack from a single metric alone. Correlate sender identity, event type, delivery attempts, reason codes, deployment schedules, and dependency health to separate integration bugs from malicious activity.
 
-## 14. Kiểm thử audit event
+## 14. Testing event auditing
 
-Kiểm thử phải xác minh cả event record và side effect. Một test chỉ kiểm tra response `401` không chứng minh audit đã ghi đúng reason code hoặc không làm lộ dữ liệu.
+Tests must verify both audit records and side effects. Checking only for a `401` response does not prove the audit logged the correct reason code or avoided leaking secrets.
 
-| Kịch bản | Audit mong đợi | Side effect mong đợi |
+| Scenario | Expected audit | Expected side effect |
 | --- | --- | --- |
-| Chữ ký hợp lệ, event mới | `AUTHENTICATED`, sau đó `ACCEPTED` | Inbox được commit đúng một lần. |
-| Chữ ký thiếu/sai | `REJECTED` với `SIGNATURE_MISSING/INVALID` | Không tạo inbox hoặc thay đổi nghiệp vụ. |
-| Timestamp quá cũ | `REJECTED` với `TIMESTAMP_OUT_OF_WINDOW` | Không xử lý event. |
-| Key ID không biết | `REJECTED` với `UNKNOWN_KEY_ID` | Không tự tải secret hoặc chấp nhận token. |
-| Payload schema sai | `REJECTED` với `SCHEMA_INVALID` sau khi xác minh nguồn | Không tạo side effect nghiệp vụ. |
-| Event trùng cùng payload | `DUPLICATE` liên kết event trước | Không lặp side effect. |
-| Event ID trùng, payload khác | `REJECTED` với `IDEMPOTENCY_CONFLICT` | Không ghi đè event gốc. |
-| Inbox/database tạm thời lỗi | `DELIVERY_FAILED` hoặc `FAILED` với reason kỹ thuật | Không trả thành công nếu chưa nhận bền vững. |
-| Worker downstream lỗi | `PROCESSING_FAILED` | Event vẫn được giữ để retry/quarantine. |
-| Event nghiệp vụ không hợp lệ | `BUSINESS_REJECTED` với reason code | Không thực hiện transition không hợp lệ. |
-| Audit store không sẵn sàng | Có hành vi fail/queue theo policy đã định nghĩa | Không âm thầm mất audit quan trọng. |
-| Manual replay | Có actor, reason, approval và kết quả | Idempotency ngăn lặp side effect. |
-| Payload chứa secret/PII | Audit chỉ chứa metadata/fingerprint an toàn | Không có dữ liệu nhạy cảm trong log/trace. |
+| Valid signature, new event | `AUTHENTICATED`, then `ACCEPTED` | Inbox committed exactly once. |
+| Missing/invalid signature | `REJECTED` with `SIGNATURE_MISSING/INVALID` | No inbox record or business change created. |
+| Stale timestamp | `REJECTED` with `TIMESTAMP_OUT_OF_WINDOW` | Event not processed. |
+| Unknown key ID | `REJECTED` with `UNKNOWN_KEY_ID` | Does not dynamically fetch secrets or accept tokens. |
+| Invalid payload schema | `REJECTED` with `SCHEMA_INVALID` after origin check | No business side effects created. |
+| Duplicate event, same payload | `DUPLICATE` linked to prior event | No repeated side effects. |
+| Duplicate event ID, different payload | `REJECTED` with `IDEMPOTENCY_CONFLICT` | Original event not overwritten. |
+| Inbox/database temporary outage | `DELIVERY_FAILED` or `FAILED` with technical reason | Success not returned without durable receipt. |
+| Downstream worker failure | `PROCESSING_FAILED` | Event retained for retry/quarantine. |
+| Business-invalid event | `BUSINESS_REJECTED` with reason code | No invalid state transition performed. |
+| Audit store unavailable | Fails/queues per defined policy | Critical audit records not silently dropped. |
+| Manual replay | Records actor, reason, approval, and outcome | Idempotency prevents duplicate side effects. |
+| Payload contains secret/PII | Audit holds only safe metadata/fingerprints | No sensitive data in logs/traces. |
 
-### 14.1. Kiểm thử tính nhất quán giữa inbox và audit
+### 14.1. Testing inbox and audit consistency
 
-Nếu inbox và audit cùng database, kiểm tra transaction bảo đảm cả hai cùng commit hoặc cùng rollback. Nếu audit được gửi qua event stream, kiểm tra transactional outbox và khả năng consumer xử lý lặp. Mô phỏng process crash ở các điểm: sau xác minh chữ ký, sau ghi inbox, sau ghi audit và trước khi trả response. Sau khi phục hồi, phải xác định event đang ở trạng thái nào và không được tạo side effect trùng.
+If inbox and audit share a database, test that transactions commit or roll back atomically. If audits flow via an event stream, test the transactional outbox and consumer duplicate tolerance. Simulate process crashes after signature verification, after inbox write, after audit write, and before returning the response. After recovery, event state must be determinable without duplicate side effects.
 
-### 14.2. Kiểm thử log không rò rỉ dữ liệu
+### 14.2. Testing for log data leakage
 
-Dùng payload fixture có marker giả lập secret như `TEST_SECRET_123`, email và account number giả. Gửi request thành công, chữ ký sai, schema lỗi và exception downstream; sau đó tìm marker trong application log, audit store, tracing và dead-letter view. Marker bí mật không được xuất hiện nguyên vẹn ở nơi không được phép.
+Create payload fixtures containing synthetic secret markers like `TEST_SECRET_123`, fake emails, and fake account numbers. Send valid requests, invalid signatures, schema errors, and downstream exceptions; then search application logs, audit stores, traces, and dead-letter views for the markers. Secret markers must never appear intact anywhere disallowed.
 
-## 15. Checklist audit webhook/callback
+## 15. Webhook/callback auditing checklist
 
-- [ ] Có schema audit versioned và taxonomy outcome/reason code ổn định.
-- [ ] Phân biệt event ID, delivery ID, attempt ID và processing ID.
-- [ ] Ghi nhận ingress, authentication, replay, schema, authorization, durable acceptance và business processing.
-- [ ] Dữ liệu từ payload chưa xác minh được đánh dấu untrusted; không dùng làm identity có thẩm quyền.
-- [ ] Audit ghi key ID và kết quả chữ ký nhưng không ghi secret hoặc signature đầy đủ.
-- [ ] Ghi timestamp server-side; phân biệt event time, received time và processed time.
-- [ ] Phân biệt `REJECTED`, `FAILED`, `BUSINESS_REJECTED` và `DUPLICATE`.
-- [ ] HTTP response và retry semantics phù hợp với sender contract.
-- [ ] Inbox/idempotency dùng unique constraint hoặc cơ chế nguyên tử để ngăn race condition.
-- [ ] Acceptance chỉ được xác nhận sau khi event được lưu bền vững.
-- [ ] Audit store có access control, integrity protection, retention và backup.
-- [ ] Payload fingerprint không làm lộ dữ liệu; HMAC key cho fingerprint tách khỏi webhook secret.
-- [ ] Retry, dead-letter, quarantine và manual replay đều có audit riêng.
-- [ ] Dashboard theo dõi signature failure, replay, duplicate, backlog và processing latency.
-- [ ] Test bao gồm crash/retry, side effect, transaction consistency và log leakage.
+- [ ] Versioned audit schema and stable outcome/reason code taxonomy defined.
+- [ ] Event ID, delivery ID, attempt ID, and processing ID kept distinct.
+- [ ] Ingress, authentication, replay, schema, authorization, durable acceptance, and business processing are logged.
+- [ ] Unverified payload fields are tagged untrusted and never used as authoritative identities.
+- [ ] Audits record key IDs and signature outcomes without secrets or full signatures.
+- [ ] Server-side timestamps recorded; event time, received time, and processed time distinguished.
+- [ ] `REJECTED`, `FAILED`, `BUSINESS_REJECTED`, and `DUPLICATE` clearly separated.
+- [ ] HTTP responses and retry semantics match the sender's contract.
+- [ ] Inbox/idempotency uses unique constraints or atomic mechanisms to block race conditions.
+- [ ] Acceptance acknowledged only after durable persistence.
+- [ ] Audit store enforces access controls, integrity protection, retention, and backups.
+- [ ] Payload fingerprints avoid data leakage; fingerprint HMAC key is separate from webhook secrets.
+- [ ] Retries, dead-letters, quarantine, and manual replays have dedicated audits.
+- [ ] Dashboards monitor signature failures, replays, duplicates, backlogs, and processing latency.
+- [ ] Tests cover crashes/retries, side effects, transaction consistency, and log leakage.
 
-Audit webhook cần phản ánh chính xác từng giai đoạn từ request đến, xác minh nguồn, chấp nhận event cho tới xử lý nghiệp vụ. Khi outcome và reason code được chuẩn hóa, event/delivery/processing được định danh riêng, audit được ghi bền vững và dữ liệu nhạy cảm được giảm thiểu, đội phát triển có thể điều tra lỗi tích hợp, phát hiện replay và chứng minh hành động đã xảy ra mà không biến log thành một nguồn rò rỉ mới.
+Webhook auditing must accurately reflect every stage from request arrival, origin verification, and event acceptance through business processing. When outcomes and reason codes are standardized, events/deliveries/processing are distinctly identified, audits are durably persisted, and sensitive data is minimized, development teams can troubleshoot integration issues, detect replays, and prove executed actions without turning logs into a new leakage vector.

@@ -1,119 +1,119 @@
-# VPC Flow Log và phân tích luồng kết nối
+# VPC Flow Logs and Connection Flow Analysis
 
-Trong Alibaba Cloud, một ứng dụng chạy trên **Elastic Compute Service (ECS)** có thể gặp lỗi kết nối đến cơ sở dữ liệu, service phía sau, Internet hoặc hệ thống tại trung tâm dữ liệu. Khi lệnh gọi bị timeout, chỉ xem cấu hình VPC, route table và security group thường chưa đủ để biết **lưu lượng thật sự có đi đến mạng của máy đích hay không, được cho phép hay bị từ chối, và phát sinh ở thời điểm nào**. **VPC Flow Log** giúp quan sát metadata của lưu lượng mạng vào/ra **Elastic Network Interface (ENI)**, từ đó phân tích các luồng giao tiếp theo IP, cổng, giao thức, chiều lưu lượng và trạng thái xử lý bởi chính sách mạng.
+In Alibaba Cloud, an application running on **Elastic Compute Service (ECS)** can encounter connection failures to a database, downstream service, the Internet, or a data center system. When calls time out, simply inspecting VPC settings, route tables, and security groups is often not enough to tell **whether traffic actually reached the target host's network, whether it was allowed or rejected, and when it occurred**. **VPC Flow Log** captures metadata of network traffic entering and leaving **Elastic Network Interfaces (ENIs)**, enabling flow analysis by IP, port, protocol, traffic direction, and network policy action.
 
-Bài học thuộc chương **Nền tảng mạng VPC** của module **CLOUD_PROVIDERS_ALIBABA**. Người học đang xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản/RAM, VPC/ECS/OSS và cơ sở dữ liệu đến container, serverless, giám sát và kiểm soát chi phí. Bài tập xuyên suốt là điều tra một backend ECS không kết nối được đến dịch vụ nội bộ. Trong quá trình này, người học sẽ thiết kế phạm vi thu thập hợp lý, đưa log về **Simple Log Service (SLS)**, đọc bản ghi và kiểm tra giả thuyết mạng bằng chứng cứ.
+This lesson belongs to the **VPC Networking Fundamentals** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Learners are building and operating applications on Alibaba Cloud—from accounts/RAM, VPC/ECS/OSS, and databases to containers, serverless, monitoring, and cost control. The running exercise investigates a backend ECS unable to connect to an internal service. Along the way, learners design an appropriate capture scope, deliver logs to **Simple Log Service (SLS)**, read records, and test network hypotheses with evidence.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích VPC Flow Log hoạt động ở cấp ENI và **khác với packet capture, log ứng dụng, Access Log, ActionTrail và CloudMonitor**.
-2. Chọn phạm vi thu thập ở cấp **ENI, vSwitch hoặc VPC**, thời gian gộp bản ghi, loại traffic và đích SLS.
-3. Đọc các trường của một flow record: **5-tuple**, `direction`, `action`, `packets`, `bytes`, `start/end`, `log-status` và `tcp-flags`.
-4. Viết truy vấn SLS để tìm luồng bị từ chối, tìm IP nguồn, cổng đích và nhóm kết nối nhiều lưu lượng.
-5. Sử dụng flow log cùng route table, security group, network ACL, NAT, DNS và log ứng dụng để điều tra timeout.
-6. Nhận diện giới hạn về **độ trễ, aggregation, lưu lượng không được ghi, tính đầy đủ và chi phí**; thiết kế kiểm soát bảo mật/retention phù hợp.
+1. Explain that VPC Flow Log operates at the ENI level and **differs from packet capture, application logs, Access Logs, ActionTrail, and CloudMonitor**.
+2. Choose collection scopes at the **ENI, vSwitch, or VPC** level, aggregation intervals, traffic types, and SLS destinations.
+3. Read the fields of a flow record: **5-tuple**, `direction`, `action`, `packets`, `bytes`, `start/end`, `log-status`, and `tcp-flags`.
+4. Write SLS queries to find rejected flows, source IPs, destination ports, and high-traffic connections.
+5. Use flow logs alongside route tables, security groups, network ACLs, NAT, DNS, and application logs to investigate timeouts.
+6. Recognize limits regarding **latency, aggregation, unrecorded traffic, completeness, and cost**, and design appropriate security/retention controls.
 
-## 2. Quan sát mạng VPC từ đúng điểm
+## 2. Observing the VPC Network from the Right Point
 
-### 2.1. ENI là điểm gốc của Flow Log
+### 2.1. ENI Is the Anchor of Flow Logs
 
-Trong Alibaba Cloud, VPC là mạng logic cô lập trong một region. **vSwitch** chia mạng VPC thành các subnet gắn với zone; **ENI** gắn kết tài nguyên tính toán với mạng. ECS có thể có một hoặc nhiều ENI, mỗi ENI có địa chỉ riêng và các cấu hình mạng liên quan.
+In Alibaba Cloud, a VPC is a region-isolated logical network. **vSwitches** partition the VPC into zone-bound subnets; **ENIs** attach compute resources to the network. An ECS may have one or more ENIs, each with its own private addresses and network settings.
 
-**VPC Flow Log ghi nhận metadata của traffic đi vào và đi ra ENI** trong phạm vi được cấu hình. Nó không tạo một bản ghi cho mỗi packet; thay vào đó, hệ thống **gộp các packet cùng luồng** trong một khoảng thời gian thu thập (*aggregation/capture window*).
+**VPC Flow Log records metadata of traffic entering and leaving ENIs** within the configured scope. It does not generate one record per packet; instead, the system **aggregates packets belonging to the same flow** within a collection window (*aggregation/capture window*).
 
-Cùng một API nghiệp vụ có thể tạo ra nhiều luồng ở lớp mạng: truy vấn DNS, bắt tay TCP/TLS, gọi service, truy vấn database, phản hồi, retry và kết nối đến các dịch vụ ngoài VPC. Vì vậy không thể coi **một dòng flow log** tương đương với **một yêu cầu HTTP**.
+A single business API call can generate multiple network-layer flows: DNS queries, TCP/TLS handshakes, service calls, database queries, replies, retries, and calls to services outside the VPC. Therefore, **one flow log record** cannot be treated as equivalent to **one HTTP request**.
 
 ~~~mermaid
 flowchart LR
-    U["Client / hệ thống ngoài"] --> GW["Internet / VPN / CEN / NAT"]
+    U["Client / External system"] --> GW["Internet / VPN / CEN / NAT"]
     subgraph VPC["VPC: 10.20.0.0/16"]
       direction LR
       VS["vSwitch: 10.20.1.0/24"]
-      ENI["ENI của ECS"]
-      APP["Ứng dụng ECS"]
-      DB["Dịch vụ dữ liệu / backend khác"]
+      ENI["ECS ENI"]
+      APP["ECS Application"]
+      DB["Data service / another backend"]
       VS --> ENI --> APP --> DB
     end
     GW --> VS
-    ENI -. "metadata luồng: 5-tuple, action, bytes..." .-> FLOW["VPC Flow Log"]
+    ENI -. "flow metadata: 5-tuple, action, bytes..." .-> FLOW["VPC Flow Log"]
     FLOW --> SLS["SLS Project / Logstore"]
-    SLS --> Q["Truy vấn, dashboard, cảnh báo"]
+    SLS --> Q["Queries, dashboards, alerts"]
 ~~~
 
-*Sơ đồ khái niệm:* đường đi thực tế tùy route, NAT, EIP, load balancer và loại dịch vụ. Một flow log ở ENI không tự vẽ đầy đủ topology mạng; cần đối chiếu resource ID và cấu hình mạng để xác định đường truyền.
+*Conceptual diagram:* actual paths depend on routes, NAT, EIPs, load balancers, and service types. A single ENI flow log does not automatically draw the full network topology; cross-reference resource IDs and network configs to determine paths.
 
-### 2.2. Phạm vi ENI, vSwitch và VPC
+### 2.2. ENI, vSwitch, and VPC Scopes
 
-| Resource type được chọn | Phạm vi thu thập | Ưu điểm | Lưu ý |
+| Selected Resource Type | Collection Scope | Pros | Notes |
 |---|---|---|---|
-| **ENI** | Traffic vào/ra một ENI cụ thể | Tập trung điều tra một ECS/service, hạn chế khối lượng log | Có thể bỏ sót ENI khác và các workload mới |
-| **vSwitch** | Các ENI thuộc vSwitch đã chọn, gồm ENI tạo sau | Quan sát một subnet/nhóm workload | Phải kiểm tra vSwitch thuộc đúng zone và VPC |
-| **VPC** | Các ENI thuộc VPC, kể cả ENI được tạo sau | Toàn cảnh tương tác trong mạng VPC | Nhiều bản ghi, cần chọn lọc và dự toán phí |
+| **ENI** | Traffic into/out of one specific ENI | Focuses investigation on one ECS/service; limits log volume | May miss other ENIs and newly created workloads |
+| **vSwitch** | ENIs in the selected vSwitch, including future ENIs | Observes a subnet / workload group | Verify the vSwitch belongs to the right zone and VPC |
+| **VPC** | All ENIs in the VPC, including future ENIs | Full view of interactions inside the VPC | High record volume; requires filtering and cost estimation |
 
-Ví dụ, một ECS bị timeout khi gọi backend khác qua IP riêng. Trước tiên nên lấy **ENI ID của ECS nguồn và ENI/địa chỉ đích**, chọn phạm vi ENI để điều tra; nếu lỗi liên quan nhiều máy cùng vSwitch hoặc không biết máy nào gây ra, có thể mở rộng phạm vi.
+For example, an ECS times out calling another backend over private IP. First fetch the **source ECS's ENI ID and destination ENI/address**, and pick the ENI scope to investigate; if the issue involves multiple hosts in a vSwitch or the culprit host is unknown, widen the scope.
 
-**Không nhầm resource type với loại traffic.** Thu thập cả VPC nhưng chỉ chọn **Rejected** vẫn không thể thấy các luồng `ACCEPT`. Ngược lại, thu cả `Accepted` và `Rejected` ở một ENI vẫn chỉ quan sát traffic nằm trong phạm vi ENI đó.
+**Do not confuse resource type with traffic type.** Capturing the whole VPC while choosing **Rejected** only still will not show `ACCEPT` flows. Conversely, capturing both `Accepted` and `Rejected` on one ENI still observes only traffic touching that ENI.
 
-## 3. Flow Log ghi gì, và không ghi gì?
+## 3. What Does Flow Log Record, and What Does It Miss?
 
-Mỗi record biểu diễn một **luồng mạng 5-tuple** trong một khoảng thu thập, gắn với ENI. Năm thành phần chuẩn của luồng gồm:
+Each record represents one **5-tuple network flow** within a capture window, tied to an ENI. The five standard flow components are:
 
-| Thành phần | Field trong log | Ví dụ |
+| Component | Log Field | Example |
 |---|---|---|
-| IP nguồn | `srcaddr` | `10.20.1.12` |
-| Cổng nguồn | `srcport` | `53420` |
-| IP đích | `dstaddr` | `10.20.2.25` |
-| Cổng đích | `dstport` | `5432` |
-| Giao thức IP | `protocol` | `6` = TCP; `17` = UDP; `1` = ICMP |
+| Source IP | `srcaddr` | `10.20.1.12` |
+| Source port | `srcport` | `53420` |
+| Destination IP | `dstaddr` | `10.20.2.25` |
+| Destination port | `dstport` | `5432` |
+| IP protocol | `protocol` | `6` = TCP; `17` = UDP; `1` = ICMP |
 
-Các field đi kèm cung cấp ngữ cảnh của luồng:
+Accompanying fields provide flow context:
 
-| Field | Diễn giải khi phân tích |
+| Field | Interpretation During Analysis |
 |---|---|
-| `eni-id` | ENI có traffic được ghi; liên kết với ECS/container network khi có |
-| `vm-id` | ECS instance gắn ENI nếu có |
-| `vpc-id`, `vswitch-id` | VPC/vSwitch chứa ENI |
-| `account-id` | Account sở hữu tài nguyên |
-| `region` | Region của nguồn log khi field này có trong định dạng thu thập |
-| `direction` | `in`: traffic vào ENI; `out`: traffic ra ENI |
-| `action` | `ACCEPT`: được security group/network ACL cho phép; `REJECT`: bị các cơ chế này từ chối |
-| `packets`, `bytes` | Tổng packet và byte trong luồng được gộp |
-| `start`, `end` | Mốc Unix timestamp cho đầu và cuối luồng/cửa sổ ghi nhận |
-| `tcp-flags` | Giá trị tổng hợp bitwise OR của một số cờ TCP hỗ trợ |
-| `log-status` | `OK`, `NODATA` hoặc `SKIPDATA` |
-| `traffic_path` | Mã nhận diện kịch bản/đường đi lưu lượng nếu được ghi |
+| `eni-id` | ENI whose traffic is logged; maps to ECS/container networking when present |
+| `vm-id` | ECS instance attached to the ENI, if applicable |
+| `vpc-id`, `vswitch-id` | VPC/vSwitch containing the ENI |
+| `account-id` | Account owning the resource |
+| `region` | Region of the log source when included in the capture format |
+| `direction` | `in`: traffic entering the ENI; `out`: traffic leaving the ENI |
+| `action` | `ACCEPT`: permitted by security groups/network ACLs; `REJECT`: denied by those mechanisms |
+| `packets`, `bytes` | Total packets and bytes aggregated in the flow |
+| `start`, `end` | Unix timestamps for the start and end of the flow/capture window |
+| `tcp-flags` | Bitwise OR aggregate of supported TCP flags |
+| `log-status` | `OK`, `NODATA`, or `SKIPDATA` |
+| `traffic_path` | Scenario/traffic path identifier code if recorded |
 
-**Quan trọng:** `action: ACCEPT` không chứng minh ứng dụng đã thiết lập được TCP connection hoặc đã nhận HTTP 200. Nó chỉ nói rằng phần traffic được ghi đã **được phép qua cơ chế security group/network ACL trong ngữ cảnh quan sát**. Kết nối vẫn có thể lỗi do không có service đang lắng nghe, route chiều về, DNS, MTU, TLS, firewall trong hệ điều hành, lỗi app hoặc timeout.
+**Important:** `action: ACCEPT` does not prove the application established a TCP connection or received HTTP 200. It only states that the recorded traffic **passed security group/network ACL checks in the observed context**. The connection can still fail due to no listening service, missing return routes, DNS, MTU, TLS, OS firewalls, app errors, or timeouts.
 
-Tương tự, `action: REJECT` không cho biết **chính xác quy tắc security group hay network ACL nào** đã từ chối. Muốn biết nguyên nhân cụ thể phải đối chiếu các policy/rule đang áp dụng ở thời điểm sự kiện, cùng cấu hình lịch sử nếu có.
+Likewise, `action: REJECT` does not tell you **exactly which security group rule or network ACL rule** blocked it. To find the exact cause, inspect the policies/rules active at the time of the event along with configuration history if available.
 
-### 3.1. Khoảng thời gian thu thập (aggregation interval)
+### 3.1. Aggregation Interval
 
-Alibaba Cloud hỗ trợ cấu hình khoảng gộp **1, 5 hoặc 10 phút**; **10 phút là mặc định** theo tài liệu VPC Flow Log cập nhật ngày 26/10/2026. Cùng một kết nối kéo dài một giờ có thể sinh khoảng 60 record với cửa sổ 1 phút hoặc khoảng 6 record với cửa sổ 10 phút, nếu luồng và việc thu thập không thay đổi.
+Alibaba Cloud supports configurable aggregation windows of **1, 5, or 10 minutes**; **10 minutes is the default** per VPC Flow Log documentation updated October 26, 2026. A single one-hour connection may produce roughly 60 records with a 1-minute window or roughly 6 records with a 10-minute window, assuming flow and capture remain unchanged.
 
-| Khoảng gộp | Phù hợp | Đánh đổi |
+| Aggregation Window | Best Suited For | Trade-off |
 |---|---|---|
-| **1 phút** | Điều tra thời điểm sự cố ngắn, muốn nhìn xu hướng chi tiết | Có thể tạo nhiều record hơn, tăng dữ liệu và chi phí |
-| **5 phút** | Quan sát vận hành trung gian | Độ chi tiết và khối lượng trung bình |
-| **10 phút** | Theo dõi dài hạn, lưu lượng ổn định | Khó xác định chính xác biến động ngắn, phản hồi chậm hơn |
+| **1 minute** | Investigating brief incidents, viewing granular trends | Generates more records, raising log volume and cost |
+| **5 minutes** | Balanced operational monitoring | Moderate granularity and volume |
+| **10 minutes** | Long-term tracking, steady traffic | Harder to pinpoint short spikes; slower feedback |
 
-`start` thường là lúc thấy packet đầu tiên trong khoảng; `end` là cuối cửa sổ đối với kết nối dài hoặc lúc kết thúc kết nối ngắn. **Không lấy `end-start` của mỗi record để suy ra chính xác thời gian xử lý của HTTP request**.
+`start` is typically when the first packet is seen in the window; `end` is the window end for long-lived connections or when a short connection ends. **Do not use `end-start` of a record to deduce exact HTTP request processing latency.**
 
-**Độ trễ:** ngoài cửa sổ gộp còn có thời gian xử lý và chuyển log về SLS. Với ENI mới, lần thu thập đầu tiên có thể bị trễ (tài liệu nêu thường dưới 10 phút). Do đó một kết quả tìm kiếm rỗng ngay sau thử nghiệm chưa thể kết luận không có lưu lượng.
+**Delivery latency:** beyond the aggregation window, there is processing and delivery time into SLS. For a newly created ENI, initial collection can experience delay (docs note typically under 10 minutes). Therefore, an empty search result immediately after a test does not prove zero traffic occurred.
 
-### 3.2. Metadata, không phải payload
+### 3.2. Metadata, Not Payload
 
-Flow log **không chứa nội dung HTTP request/response, SQL query, TLS certificate hay body của gói tin**. Nó cũng không phải ảnh chụp packet đầy đủ theo từng bước bắt tay TCP. Muốn xem nội dung ứng dụng, cần log ứng dụng/gateway; muốn phân tích packet, cần công cụ packet capture hoặc **Traffic Mirroring** nếu môi trường cho phép.
+Flow logs **do not contain HTTP request/response bodies, SQL queries, TLS certificates, or packet payloads**. Nor are they full packet captures showing every TCP handshake step. To inspect application payloads, use application/gateway logs; to analyze packets, use packet capture tools or **Traffic Mirroring** if allowed in your environment.
 
-Flow log không ghi multicast traffic theo giới hạn hiện hành. Một số đường truyền hoặc loại tài nguyên có giới hạn thu thập riêng; ví dụ tài liệu nêu không hỗ trợ capture traffic từ **Internet-facing Classic Load Balancer (CLB) ra Internet**. Khi thiết kế quan sát, cần kiểm tra hỗ trợ theo resource, region và đường đi.
+Flow logs do not capture multicast traffic under current limits. Certain paths or resource types also have capture restrictions; for example, docs note lack of capture support for traffic from an **Internet-facing Classic Load Balancer (CLB) to the Internet**. Check support by resource, region, and path when designing observability.
 
-## 4. Đọc bản ghi Flow Log
+## 4. Reading Flow Log Records
 
-### 4.1. Ví dụ traffic được phép
+### 4.1. Example of Permitted Traffic
 
-Một client trên `10.20.1.12` gọi PostgreSQL trên `10.20.2.25:5432` qua TCP. Flow log *minh họa đã rút gọn* sau đây ghi ở ENI của máy database (các ID giả định):
+A client at `10.20.1.12` calls PostgreSQL at `10.20.2.25:5432` over TCP. The *abbreviated illustrative* flow log below is recorded at the database host's ENI (hypothetical IDs):
 
 ~~~json
 {
@@ -137,11 +137,11 @@ Một client trên `10.20.1.12` gọi PostgreSQL trên `10.20.2.25:5432` qua TCP
 }
 ~~~
 
-Đọc record này theo trình tự: **ENI nào**, **hướng vào hay ra**, **ai gọi ai**, **cổng/giao thức gì**, **có được cho phép không**, **bao nhiêu packet/byte**, **khoảng thời gian nào**. Nếu ứng dụng vẫn timeout, dữ liệu trên chưa thể kết luận lỗi tại SQL; cần so sánh chiều trả về và log database.
+Read this record in sequence: **which ENI**, **inbound or outbound**, **who called whom**, **which port/protocol**, **was it allowed**, **how many packets/bytes**, and **during which window**. If the app still times out, the data above does not yet prove an SQL issue; compare the return direction and database logs.
 
-### 4.2. Ví dụ traffic bị từ chối
+### 4.2. Example of Rejected Traffic
 
-Giả sử client `10.20.1.12` gọi database `10.20.2.25:5432` nhưng cấu hình security group/network ACL không cho phép. Record rút gọn:
+Suppose client `10.20.1.12` calls database `10.20.2.25:5432`, yet security group/network ACL rules disallow it. Abbreviated record:
 
 ~~~json
 {
@@ -159,90 +159,90 @@ Giả sử client `10.20.1.12` gọi database `10.20.2.25:5432` nhưng cấu hì
 }
 ~~~
 
-Đây là **bằng chứng của việc từ chối traffic** tại ENI được quan sát. Để sửa, kiểm tra từng lớp: rule security group gắn với ENI/máy đích, network ACL gắn vSwitch, địa chỉ nguồn sau NAT nếu có, route và yêu cầu ứng dụng. Không nên mở cổng `5432` cho toàn Internet chỉ để làm cho câu lệnh chạy được.
+This is **evidence of traffic rejection** at the observed ENI. To fix it, inspect layer by layer: security group rules bound to the target ENI/host, network ACLs bound to the vSwitch, post-NAT source IP if applicable, routes, and application requirements. Never open port `5432` to the entire Internet just to make a command succeed.
 
-### 4.3. Các trạng thái ghi nhận phải phân biệt
+### 4.3. Recording Statuses to Distinguish
 
-| `log-status` | Ý nghĩa | Diễn giải đúng |
+| `log-status` | Meaning | Accurate Interpretation |
 |---|---|---|
-| **OK** | Flow record được ghi bình thường | Có thể phân tích `action`, 5-tuple, byte/packet theo trường có mặt |
-| **NODATA** | Không có traffic đi qua ENI trong cửa sổ thu thập | Có thể do môi trường ít truy cập hoặc không gửi traffic; không tự đồng nghĩa bị firewall chặn |
-| **SKIPDATA** | Một phần record bị bỏ qua | Số liệu có thể thiếu, đặc biệt khi lưu lượng cao; không dùng làm bản đếm hoàn chỉnh |
+| **OK** | Flow record captured normally | Safe to analyze `action`, 5-tuple, bytes/packets per present fields |
+| **NODATA** | No traffic traversed the ENI in the capture window | Could be idle environment or no traffic sent; does not automatically imply a firewall block |
+| **SKIPDATA** | Some records were skipped | Counts may be incomplete, especially under high traffic; do not treat as exact totals |
 
-Field không áp dụng có thể mang giá trị `-`. Vì vậy cần lọc `log-status:OK` và kiểm tra kiểu dữ liệu trước khi cộng byte/packet; nếu không, kết quả tổng hợp có thể sai hoặc lỗi khi ép kiểu.
+Inapplicable fields may hold `-`. Always filter `log-status:OK` and validate data types before summing bytes/packets; otherwise aggregations can be skewed or fail type casting.
 
-### 4.4. Direction không đồng nghĩa ứng dụng là client/server
+### 4.4. Direction Does Not Mean Application Client/Server Role
 
-- `in` nghĩa là packet **đi vào ENI đang được ghi**.
-- `out` nghĩa là packet **đi ra ENI đang được ghi**.
+- `in` means packets **entered the logged ENI**.
+- `out` means packets **left the logged ENI**.
 
-Một request client → server có thể xuất hiện dưới dạng **`out` ở ENI client** và **`in` ở ENI server**, rồi chiều phản hồi có hướng ngược lại. Số record không nhất thiết khớp 1:1 vì phạm vi, aggregation, địa chỉ dịch NAT, mất bản ghi và các cơ chế nền tảng.
+A client → server request may appear as **`out` on the client ENI** and **`in` on the server ENI**, with the reply reversing directions. Record counts do not necessarily match 1:1 due to capture scope, aggregation, NAT translation, skipped logs, and platform behavior.
 
-### 4.5. TCP flags là dữ liệu tổng hợp
+### 4.5. TCP Flags Are Aggregated Data
 
-`tcp-flags` có thể chứa các bit của SYN (`2`), FIN (`1`), RST (`4`), SYN-ACK (`18`) và các cờ được định dạng log hỗ trợ. Trong một cửa sổ, giá trị được **OR** từ nhiều packet. Ví dụ xuất hiện số `18` không có nghĩa đây là *duy nhất* một gói SYN-ACK; nó có thể là kết quả tổng hợp. Không dùng flow log thay thế packet capture khi cần xác nhận thứ tự packet hoặc phân tích chi tiết bắt tay TCP.
+`tcp-flags` can combine bits for SYN (`2`), FIN (`1`), RST (`4`), SYN-ACK (`18`), and other supported log flags. Within a window, values are **OR'd** across multiple packets. For example, seeing `18` does not mean there was *only* a single SYN-ACK packet; it can be an aggregated bitwise result. Never use flow logs in place of packet capture when packet ordering or detailed TCP handshake analysis is required.
 
-## 5. Tạo VPC Flow Log và gửi về SLS
+## 5. Creating a VPC Flow Log and Delivering to SLS
 
-### 5.1. Chuẩn bị tài nguyên và quyền truy cập
+### 5.1. Preparing Resources and Access Permissions
 
-Trước khi bật thu thập:
+Before enabling capture:
 
-1. Xác định **account**, **region**, VPC/vSwitch/ENI cần quan sát; ghi rõ resource ID.
-2. Quyết định mục tiêu: điều tra lỗi hiện tại hay quan sát dài hạn. Từ mục tiêu xác định phạm vi, loại traffic và khoảng gộp.
-3. Kiểm tra chi phí, quyền quản trị VPC/SLS, retention và quy trình phê duyệt của tổ chức.
-4. **Kích hoạt VPC Flow Log** nếu chưa kích hoạt. Trong lần đầu có thể cần nhấn **Activate Now**.
-5. **Authorize Now** để cho phép VPC ghi log về SLS; Alibaba Cloud dùng RAM role mặc định tên **`AliyunVPCLogArchiveRole`** và policy **`AliyunVPCLogArchiveRolePolicy`**.
-6. Kích hoạt **Simple Log Service**, chuẩn bị SLS Project và Logstore thuộc môi trường/region phù hợp.
+1. Identify **account**, **region**, and target VPC/vSwitch/ENI; record exact resource IDs.
+2. Decide the goal: active incident investigation vs. long-term monitoring. Derive scope, traffic type, and aggregation interval from that goal.
+3. Verify costs, VPC/SLS admin permissions, retention, and organizational approval steps.
+4. **Activate VPC Flow Log** if not yet activated. On first use, you may need to click **Activate Now**.
+5. Click **Authorize Now** to let VPC write logs to SLS; Alibaba Cloud uses the default RAM role **`AliyunVPCLogArchiveRole`** and policy **`AliyunVPCLogArchiveRolePolicy`**.
+6. Activate **Simple Log Service**, and prepare an SLS Project and Logstore in the matching environment/region.
 
-Role để **dịch vụ VPC gửi log đến SLS** khác role của ứng dụng ECS/ACK. Chỉ cấp quyền cần thiết cho operator tạo, xem hoặc quản lý flow log; tránh dùng tài khoản đặc quyền cao cho thao tác đọc hàng ngày.
+The role allowing **VPC to deliver logs to SLS** is distinct from roles used by ECS/ACK applications. Grant operators only necessary permissions to create, view, or manage flow logs; avoid high-privilege accounts for routine log reading.
 
-### 5.2. Cấu hình trong Console
+### 5.2. Configuring in the Console
 
-Tại **VPC Console → Flow Logs / Flow Log → Create a flow log** (nhãn menu có thể thay đổi), cấu hình:
+Under **VPC Console → Flow Logs / Flow Log → Create a flow log** (menu labels may vary), configure:
 
-| Trường lựa chọn | Ví dụ lab | Lý do |
+| Field | Lab Example | Rationale |
 |---|---|---|
-| Region | Singapore (`ap-southeast-1`) nếu tài nguyên ở đó | Đúng vùng của ENI/VPC |
-| Resource Type | `ENI` | Tập trung vào một máy đang gặp lỗi |
-| Resource Instance | `eni-db-example` | Gắn log với ENI đích |
-| Data Transfer Type | **All Traffic** | Có cả `ACCEPT` và `REJECT` |
-| IP Version | **IPv4** hoặc **Dual-stack** nếu region hỗ trợ | Khớp traffic cần điều tra |
-| Sampling/Aggregation interval | **1 phút** trong thời gian điều tra | Dễ khoanh mốc lỗi ngắn |
-| Sampling/Traffic Path | **All Scenarios** hoặc đường đi đã xác minh | Tránh bỏ sót khi chưa biết mạng đi đâu |
-| Flow Log Record Format | Default hoặc Custom có đủ field | Tránh thiếu field quan trọng |
-| Delivery | **Simple Log Service → Project/Logstore** | Tìm kiếm, tổng hợp, dashboard |
-| Retention | Theo chính sách và ngân sách lab | Tránh log phình to hoặc mất sớm |
+| Region | Singapore (`ap-southeast-1`) if resources reside there | Matches the ENI/VPC region |
+| Resource Type | `ENI` | Focuses on one failing host |
+| Resource Instance | `eni-db-example` | Binds log to target ENI |
+| Data Transfer Type | **All Traffic** | Captures both `ACCEPT` and `REJECT` |
+| IP Version | **IPv4** or **Dual-stack** if supported in region | Matches investigated traffic |
+| Sampling/Aggregation interval | **1 minute** during active investigation | Easier to isolate brief error windows |
+| Sampling/Traffic Path | **All Scenarios** or verified path | Avoids missing packets before knowing exact path |
+| Flow Log Record Format | Default or Custom with all key fields | Avoids missing critical fields |
+| Delivery | **Simple Log Service → Project/Logstore** | Enables search, aggregation, dashboards |
+| Retention | Per policy and lab budget | Prevents unbounded storage or premature deletion |
 
-Ở chế độ **Custom Format**, tối thiểu cho bài lab nên giữ các field: `eni-id`, `vpc-id`, `vswitch-id`, `srcaddr`, `srcport`, `dstaddr`, `dstport`, `protocol`, `direction`, `action`, `packets`, `bytes`, `start`, `end` và `log-status`. Khi dùng custom, phải chọn lại **tất cả** field cần giữ nếu sửa cấu hình; việc đổi format có thể ghi đè bộ field đang chọn.
+In **Custom Format**, at minimum keep `eni-id`, `vpc-id`, `vswitch-id`, `srcaddr`, `srcport`, `dstaddr`, `dstport`, `protocol`, `direction`, `action`, `packets`, `bytes`, `start`, `end`, and `log-status`. When editing custom formats, re-select **every** field you want to keep; switching format modes can overwrite existing field selections.
 
-Các lựa chọn **traffic path** (NAT gateway, VPN gateway, Transit Router, gateway endpoint, IPv4 gateway, kết nối Express Connect...) cho phép giới hạn luồng thu thập theo kịch bản và giảm khối lượng. **Chỉ dùng lọc path sau khi đã xác nhận traffic cần điều tra đi qua đúng đường đó**. Nếu chưa biết, lọc path quá sớm dễ gây kết luận sai rằng không có packet.
+**Traffic path** filters (NAT gateway, VPN gateway, Transit Router, gateway endpoint, IPv4 gateway, Express Connect, etc.) scope capture to specific scenarios and reduce volume. **Use path filters only after confirming the investigated traffic traverses that exact path.** Filtering paths prematurely easily causes false conclusions that no packets exist.
 
-Một số region hỗ trợ **IPv4 + IPv6 dual-stack**, nhưng không phải mọi region đều có cùng tính năng. Phải đối chiếu bảng hỗ trợ ở thời điểm thực hành.
+Some regions support **IPv4 + IPv6 dual-stack**, though not every region shares identical features. Check the support matrix at practice time.
 
-### 5.3. Đích và vòng đời dữ liệu
+### 5.3. Destination and Data Lifecycle
 
-**Simple Log Service (SLS)** nhận record, tổ chức trong **Project → Logstore**, tạo index và cho phép truy vấn. Khi tạo flow log, Console có thể hỗ trợ tùy chọn **Enable Log Analysis Report** để có dashboard/report, nhưng tùy chọn này có thể làm phát sinh tài nguyên/chỉ mục và phí SLS.
+**Simple Log Service (SLS)** ingests records, organizes them under **Project → Logstore**, indexes fields, and runs queries. When creating a flow log, the Console may offer **Enable Log Analysis Report** for built-in dashboards/reports, though that option can provision additional SLS resources/indexes and incur charges.
 
-Flow Log Center cung cấp các dạng quan sát như Overview, Policy Statistics, ENI Traffic, Inter-ECS Traffic và truy vấn riêng. Có thể bật **inter-domain analysis** để xem traffic giữa các CIDR, nhưng hệ thống có thể tạo job biến đổi dữ liệu có phí. Khả năng chuyển dữ liệu đến **NIS Traffic Analyzer** tùy thời điểm/region và trạng thái tính năng.
+Flow Log Center offers views such as Overview, Policy Statistics, ENI Traffic, Inter-ECS Traffic, and custom queries. You can enable **inter-domain analysis** to inspect traffic between CIDRs, though the system may create billable data transformation jobs. Forwarding data to **NIS Traffic Analyzer** depends on timing, region, and feature status.
 
-**Chú ý vòng đời:** việc **Stop** hoặc **Delete** flow log ngừng phát sinh phí tạo record mới, nhưng dữ liệu đã nằm trong SLS vẫn được tính phí theo chính sách lưu trữ/chỉ mục cho đến khi hết retention hoặc bạn chủ động quản lý Logstore. Không kết luận “không còn phí” chỉ vì đã xóa cấu hình Flow Log.
+**Lifecycle note:** **Stopping** or **Deleting** a flow log stops generating new records, yet data already stored in SLS continues accruing storage/index charges until retention expires or you explicitly manage the Logstore. Never assume "zero ongoing cost" solely because the Flow Log config was deleted.
 
-## 6. Truy vấn và phân tích Flow Log trong SLS
+## 6. Querying and Analyzing Flow Logs in SLS
 
-Đi đến VPC Flow Log, bấm vào liên kết **Logstore** để mở giao diện SLS. Chọn khoảng thời gian phù hợp rồi xem **Raw Logs** trước khi viết query. Kiểm tra record thật có các field/index mà truy vấn sử dụng. Mẫu truy vấn dưới đây giả định dùng tên field mặc định của VPC Flow Log và index SLS cho các field đó; cần hiệu chỉnh nếu chọn **Custom Format** hoặc cấu hình index khác.
+Navigate to VPC Flow Log and click the **Logstore** link to open the SLS console. Select an appropriate time range and inspect **Raw Logs** before writing queries. Confirm real records contain the fields/indexes your query references. Sample queries below assume default VPC Flow Log field names and SLS indexing on those fields; adjust if using a **Custom Format** or custom indexes.
 
-### 6.1. Tìm luồng vào cổng PostgreSQL bị từ chối
+### 6.1. Finding Rejected Connections to the PostgreSQL Port
 
-**Mục tiêu:** xác định nguồn cố kết nối `10.20.2.25:5432` khi ứng dụng báo timeout.
+**Objective:** identify sources attempting to connect to `10.20.2.25:5432` when the app reports timeouts.
 
 ~~~sql
 dstaddr:10.20.2.25 AND dstport:5432 AND action:REJECT
 ~~~
 
-Đây là **phần tìm kiếm SLS**, trả về các record phù hợp trong time range đã chọn. Nếu không thấy kết quả, thử bỏ `action:REJECT` để xem có traffic `ACCEPT` hay không; sau đó kiểm tra đúng Logstore, ENI, region, time range và thời gian đưa log đến SLS.
+This is an **SLS search query**, returning matching records within the selected time range. If nothing returns, try dropping `action:REJECT` to check whether `ACCEPT` traffic appears; then verify Logstore, ENI, region, time range, and delivery latency.
 
-### 6.2. Đếm số record được phép và bị từ chối theo IP nguồn
+### 6.2. Counting Accepted vs. Rejected Records by Source IP
 
 ~~~sql
 dstaddr:10.20.2.25 AND dstport:5432
@@ -255,9 +255,9 @@ dstaddr:10.20.2.25 AND dstport:5432
   LIMIT 50
 ~~~
 
-**`accept_records`/`reject_records` là số *flow records*, không phải số packet, số connection TCP độc lập hay số HTTP requests.** Với cửa sổ 1 phút, một kết nối kéo dài có thể tạo nhiều record hơn cùng kết nối đó khi dùng cửa sổ 10 phút.
+**`accept_records`/`reject_records` count *flow records*, not individual packets, distinct TCP connections, or HTTP requests.** With a 1-minute window, a long-lived connection produces more records than the same connection with a 10-minute window.
 
-### 6.3. Tìm IP đích nhận nhiều byte nhất
+### 6.3. Finding Destination IPs Receiving the Most Bytes
 
 ~~~sql
 action:ACCEPT AND log-status:OK
@@ -269,17 +269,17 @@ action:ACCEPT AND log-status:OK
   LIMIT 20
 ~~~
 
-Sử dụng `try_cast(bytes AS bigint)` vì nhiều field log được lưu dưới dạng chuỗi; bản ghi `-` hoặc không hợp lệ cần được xử lý. Kết quả chỉ thể hiện **byte nằm trong flow records đã thu thập**, không mặc nhiên bằng băng thông thực hoặc hóa đơn lưu lượng Internet: có thể thiếu data, có nhiều ENI quan sát cùng một luồng và traffic được tính phí theo tuyến/loại tài nguyên.
+Use `try_cast(bytes AS bigint)` because many log fields are stored as strings; `-` or malformed values must be handled safely. Results reflect only **bytes within captured flow records**, not necessarily actual bandwidth or Internet billing volume: data may be skipped, multiple ENIs can observe the same flow, and billing varies by path and resource type.
 
-### 6.4. Phân tích traffic trên một ENI
+### 6.4. Analyzing Traffic on One ENI
 
-Nếu muốn lọc bằng field có dấu gạch nối như `eni-id`, sử dụng cú pháp search field khi có index:
+To filter by a hyphenated field such as `eni-id`, use field search syntax when indexed:
 
 ~~~sql
 "eni-id":eni-db-example AND action:REJECT
 ~~~
 
-Đối với SQL stage, tên field chứa dấu gạch nối cần được đặt trong dấu nháy đôi của cú pháp SQL:
+In the SQL stage, hyphenated field names must be enclosed in double quotes per SQL syntax:
 
 ~~~sql
 *
@@ -292,183 +292,183 @@ Nếu muốn lọc bằng field có dấu gạch nối như `eni-id`, sử dụn
   LIMIT 50
 ~~~
 
-Để biết **thời điểm** traffic tăng bất thường, kết hợp truy vấn nhóm với bộ lọc time range, biểu đồ Logstore hoặc các hàm xử lý time của SLS. Cần phân biệt `start`/`end` theo Unix epoch với trường `__time__` do nền tảng SLS gắn cho sự kiện; chúng có thể khác nhau do thời gian gộp/giao nhận.
+To pinpoint **when** traffic spiked abnormally, combine grouped queries with time-range filters, Logstore histograms, or SLS time functions. Distinguish record Unix epoch `start`/`end` from the SLS-assigned event timestamp `__time__`; they can differ due to aggregation and delivery lag.
 
-### 6.5. Kiểm tra dữ liệu bị thiếu
+### 6.5. Checking for Missing Data
 
 ~~~sql
 log-status:SKIPDATA
 ~~~
 
-Nếu có `SKIPDATA`, phải ghi nhận rằng log không đầy đủ, đặc biệt với workload lưu lượng cao. Nếu thấy `NODATA` trong cửa sổ cần điều tra, kiểm tra xem có thật sự phát sinh traffic đến ENI, cấu hình thu thập có đúng scope/path/type không và đã đủ thời gian log được chuyển về chưa.
+If `SKIPDATA` appears, note that logs are incomplete, especially under heavy workloads. If `NODATA` appears in the investigated window, check whether traffic was actually sent to the ENI, whether scope/path/type filters match, and whether enough time elapsed for log delivery.
 
-**Mẹo thao tác:** kiểm tra Raw Logs của một record trước, ghi đúng tên/index field, rồi mới chạy query tổng hợp. Khi query trả rỗng hoặc cú pháp lỗi, thử truy vấn đơn giản `*` để phân biệt lỗi **dữ liệu** với lỗi **cú pháp/index**.
+**Operational tip:** inspect a raw record in Raw Logs first, note exact field/index names, and only then run aggregate queries. When a query returns empty or throws a syntax error, test `*` first to separate **missing data** from **syntax/index errors**.
 
-## 7. Quy trình tìm nguyên nhân timeout bằng Flow Log
+## 7. Workflow to Diagnose Timeouts with Flow Logs
 
-### 7.1. Tình huống: ECS ứng dụng không truy cập được ECS database
+### 7.1. Scenario: App ECS Cannot Reach Database ECS
 
-Giả định:
+Assumptions:
 
-- `web-ecs`: `10.20.1.12` trong vSwitch `10.20.1.0/24`, region Singapore.
-- `db-ecs`: `10.20.2.25` trong vSwitch `10.20.2.0/24` cùng VPC.
-- Dịch vụ database dự kiến lắng nghe TCP port `5432`.
-- Ứng dụng ghi `connection timeout` khi kết nối đến `10.20.2.25:5432`.
+- `web-ecs`: `10.20.1.12` in vSwitch `10.20.1.0/24`, Singapore region.
+- `db-ecs`: `10.20.2.25` in vSwitch `10.20.2.0/24`, same VPC.
+- Database service expected to listen on TCP port `5432`.
+- Application logs `connection timeout` connecting to `10.20.2.25:5432`.
 
-**Bước 1 — Xác định thông tin đầu vào.** Ghi VPC ID, hai vSwitch, ENI ID nguồn/đích, security group, network ACL, route table và thời gian lỗi theo UTC. Kiểm tra hai IP có thuộc cùng mạng như dự kiến không và cấu hình ứng dụng thực sự gọi đúng IP/port.
+**Step 1 — Gather input details.** Record VPC ID, both vSwitches, source/destination ENI IDs, security groups, network ACLs, route tables, and incident time in UTC. Verify both IPs belong to the expected networks and the app actually targets the right IP/port.
 
-**Bước 2 — Bật flow log đúng phạm vi.** Nếu đã có flow log VPC, dùng dữ liệu hiện có. Nếu cần tạo mới, ưu tiên ENI đích hoặc cả hai ENI qua scope phù hợp, chọn **All Traffic**, khoảng gộp 1 phút trong thời gian điều tra, gửi về Logstore có retention giới hạn.
+**Step 2 — Enable flow log at the right scope.** If VPC flow logs already exist, use existing data. If creating a new one, target the destination ENI or both ENIs via appropriate scope, select **All Traffic**, 1-minute aggregation during investigation, and deliver to a Logstore with bounded retention.
 
-**Bước 3 — Tạo traffic kiểm chứng an toàn.** Trên `web-ecs`, chạy khi được phép từ máy lab:
+**Step 3 — Generate safe test traffic.** On `web-ecs`, run when authorized from the lab host:
 
 ~~~bash
-# Trên Linux có sẵn bash; kiểm tra bắt tay TCP tới endpoint do lab quản lý
+# On Linux with bash; tests TCP handshake to a lab-managed endpoint
 timeout 5 bash -c 'cat < /dev/null > /dev/tcp/10.20.2.25/5432'
 echo $?
 ~~~
 
-Đoạn lệnh chỉ thử mở kết nối TCP, không truy vấn dữ liệu hoặc thay đổi security group. Nếu môi trường không có bash hoặc không hỗ trợ `/dev/tcp`, có thể dùng `nc -vz` nếu được cài sẵn. Không mở cổng production, tạo traffic lớn hoặc thay đổi rule để làm bài.
+This command only attempts a TCP handshake without querying data or altering security groups. If bash or `/dev/tcp` is unavailable, use `nc -vz` if pre-installed. Never open production ports, generate heavy load, or alter rules just for an exercise.
 
-**Bước 4 — Chờ cửa sổ log và truy vấn.** Chọn khoảng thời gian bao quanh mốc thử nghiệm (cộng thêm thời gian gộp/chuyển log), truy vấn `srcaddr`, `dstaddr`, `dstport`, `action` và `direction`. Ghi lại ENI thực được gắn.
+**Step 4 — Wait for the log window and query.** Set a time range covering the test timestamp (plus aggregation/delivery lag) and query `srcaddr`, `dstaddr`, `dstport`, `action`, and `direction`. Record the actual attached ENI.
 
-**Bước 5 — Đọc kết quả theo nhánh:**
+**Step 5 — Interpret results by branch:**
 
-| Kết quả quan sát | Giả thuyết được củng cố | Bước kiểm tra tiếp |
+| Observed Result | Strengthened Hypothesis | Next Verification Step |
 |---|---|---|
-| `REJECT` ở ENI đích, `direction=in` | Traffic bị security group/network ACL chặn trong phạm vi đích | Kiểm tra inbound rule, network ACL, IP nguồn thực và lịch sử thay đổi |
-| `ACCEPT` ở ENI đích, nhưng TCP vẫn timeout | Traffic vào được lớp policy, lỗi có thể ở lớp khác | Xem service đang listen, firewall OS, route chiều về, response flow và log database |
-| `out ACCEPT` ở nguồn nhưng không có bản ghi đích | Có thể sai đường đi, log scope, data gap hoặc route | Kiểm tra đích/NAT/route/VPC, time window, Logstore, SKIPDATA |
-| Không thấy flow record | Chưa đủ bằng chứng kết luận | Kiểm tra kích hoạt, đúng ENI/region, loại traffic, path filter, độ trễ, NODATA |
-| Có `SKIPDATA` trong khoảng lỗi | Log không đủ để đo số lần/kích thước chính xác | Mở rộng bằng metric, log ứng dụng và điều tra đường truyền |
-| `ACCEPT` cả hai chiều, ứng dụng báo lỗi | Luồng mạng có thể đã được phép, cần thêm ngữ cảnh | Kiểm tra TLS, DNS, DB auth, pool, timeout ở client/server |
+| `REJECT` on target ENI, `direction=in` | Traffic blocked by security group/network ACL at target scope | Check inbound rules, network ACLs, actual source IP, and change history |
+| `ACCEPT` on target ENI, yet TCP still times out | Traffic passed network policy; fault likely elsewhere | Check listening service, OS firewall, return route, reply flow, and DB logs |
+| `out ACCEPT` on source yet no target record | Possible wrong path, log scope, data gap, or route | Check destination/NAT/route/VPC, time window, Logstore, `SKIPDATA` |
+| No flow records visible | Insufficient evidence to conclude | Check activation, exact ENI/region, traffic type, path filter, lag, `NODATA` |
+| `SKIPDATA` in error window | Logs insufficient for exact counts/bytes | Supplement with metrics, app logs, and path checks |
+| `ACCEPT` both ways, app reports error | Network flow likely permitted; need more context | Check TLS, DNS, DB auth, pools, client/server timeouts |
 
-**Bước 6 — Chứng minh nguyên nhân và khắc phục.** Nếu do security group, xác định **chính xác nguồn hợp lệ** (CIDR hoặc security group được phép), chỉ mở port cần thiết, có thời hạn review. Trước/sau thay đổi, ghi cùng một bộ thử kết nối, đối chiếu `REJECT` → `ACCEPT` và xác nhận ứng dụng kết nối thành công. Log flow một mình chưa đủ để tuyên bố lỗi ứng dụng đã được giải quyết.
+**Step 6 — Prove root cause and remediate.** If a security group caused it, identify the **exact legitimate source** (permitted CIDR or security group), open only the needed port, and set a review expiration. Run the exact same connectivity test before and after, confirm `REJECT` → `ACCEPT`, and verify the app connects successfully. Flow logs alone are not enough to declare an app issue resolved.
 
-### 7.2. Câu hỏi “không thấy REJECT thì chắc policy ổn?”
+### 7.2. Question: "If No REJECT Appears, Is Policy Definitely Fine?"
 
-Không. Thiếu record `REJECT` không chứng minh mọi gói đều được cho phép. Có thể request chưa rời client, DNS trả IP sai, cấu hình chọn `Accepted traffic`, giới hạn scope không bao phủ ENI đích, aggregation chưa kết thúc, đường đi không được hỗ trợ hoặc log bị thiếu `SKIPDATA`.
+No. Absence of `REJECT` records does not prove every packet was allowed. Requests may never have left the client, DNS may have returned the wrong IP, capture may have selected `Accepted traffic` only, scope may exclude the target ENI, aggregation may not have flushed yet, the path may be unsupported, or records may have been dropped as `SKIPDATA`.
 
-Mặt khác, **REJECT** chưa chắc tương ứng với timeout mà người dùng báo; nó có thể là lưu lượng nền, port scan hoặc health check không liên quan. Cần ghép **thời gian, IP, cổng, protocol, ENI và context của ứng dụng**.
+Conversely, seeing `REJECT` does not automatically match the user-reported timeout; it could be background noise, port scans, or unrelated health checks. Always correlate **timestamp, IP, port, protocol, ENI, and application context**.
 
-## 8. Phân tích các đường đi mạng phổ biến
+## 8. Analyzing Common Network Paths
 
-### 8.1. ECS → Internet qua SNAT
+### 8.1. ECS → Internet via SNAT
 
-Ứng dụng ECS ở private subnet cần gọi API công khai. Nếu VPC sử dụng **NAT Gateway + SNAT**, IP nguồn được dịch khi đi ra Internet. Flow log ở ENI ECS có thể cho thấy địa chỉ riêng `10.x.x.x` làm nguồn; tại các điểm khác trong đường đi, IP nguồn có thể đã là EIP/NAT public IP. Khi phân tích địa chỉ, phải xác định **điểm quan sát trước hay sau dịch NAT**.
+An ECS app in a private subnet needs to call a public API. If the VPC uses **NAT Gateway + SNAT**, source IPs are translated going out to the Internet. Flow logs on the ECS ENI show the private `10.x.x.x` address as source; at downstream points, the source IP becomes the NAT EIP/public IP. When analyzing addresses, always clarify **whether the observation point is before or after NAT translation**.
 
-Quy trình kiểm tra: flow log tại ENI ECS → route table và Next Hop → cấu hình SNAT/NAT Gateway → chỉ số NAT/đường truyền → kết quả API đầu xa. `ACCEPT` tại ENI ECS không chứng minh NAT đang hoạt động hay đối tác Internet trả lời.
+Inspection order: ECS ENI flow log → route table and Next Hop → SNAT/NAT Gateway settings → NAT/link metrics → remote API results. `ACCEPT` on the ECS ENI does not prove NAT works or that the Internet partner replied.
 
-### 8.2. Client Internet → Load Balancer → ECS
+### 8.2. Internet Client → Load Balancer → ECS
 
-Một ứng dụng trước ALB/CLB/NLB có thể có nhiều địa chỉ nguồn/đích tùy listener, backend protocol và cách chuyển tiếp. **Flow log ở ECS ENI thể hiện traffic theo điểm quan sát của ENI**, không mặc nhiên chứa IP client Internet ban đầu ở mọi loại load balancer.
+An app behind ALB/CLB/NLB may involve different source/destination IPs depending on listener type, backend protocol, and forwarding mode. **ECS ENI flow logs reflect traffic from the ENI's viewpoint**, and do not necessarily contain the original Internet client IP across all load balancer types.
 
-Muốn điều tra HTTP 502, lỗi TLS hoặc URL, cần kết hợp **access log của load balancer**, health check, ECS ENI Flow Log và log ứng dụng. Flow log có thể chứng minh backend bị `REJECT`, nhưng không chỉ ra chính xác HTTP response code nếu traffic đã được mạng cho phép.
+To investigate HTTP 502, TLS failures, or URL issues, combine **load balancer access logs**, health checks, ECS ENI Flow Logs, and application logs. Flow logs can prove backends suffered `REJECT`, but cannot show exact HTTP response codes once network policy permits traffic.
 
-### 8.3. ECS → ApsaraDB RDS hoặc dịch vụ quản lý
+### 8.3. ECS → ApsaraDB RDS or Managed Services
 
-Với cơ sở dữ liệu quản lý, địa chỉ kết nối có thể là endpoint DNS và network path do dịch vụ quản lý cung cấp. Không giả định bạn có quyền tạo Flow Log trực tiếp trên ENI nội bộ do dịch vụ RDS sở hữu. Bắt đầu từ **ENI của ECS client**, đối chiếu IP DNS thực tế, VPC whitelist/security group của dịch vụ, port và log kết nối database.
+For managed databases, target addresses are DNS endpoints and service-managed network paths. Do not assume you have permission to attach Flow Logs directly to internal ENIs owned by RDS. Start from the **client ECS ENI**, cross-checking resolved DNS IPs, RDS VPC whitelist/security groups, ports, and database connection logs.
 
-Một lỗi `AccessDenied` của ứng dụng đến OSS lại có thể là lỗi **RAM/bucket policy**, không phải chặn network. Nếu `ACCEPT` đến endpoint OSS nhưng API trả 403, điều tra phân quyền IAM và request ID của OSS.
+Meanwhile, an app `AccessDenied` error against OSS can be a **RAM/bucket policy** error, not a network block. If Flow Logs show `ACCEPT` to the OSS endpoint yet the API returns 403, investigate IAM permissions and the OSS request ID.
 
-### 8.4. ACK Pod → mạng VPC
+### 8.4. ACK Pod → VPC Network
 
-Với **Container Service for Kubernetes (ACK)**, cách Pod sử dụng mạng phụ thuộc CNI/plugin và kiểu cấp IP/ENI. Một Pod có IP thuộc VPC hoặc sử dụng Pod ENI có thể gắn với ENI quan sát cụ thể; mô hình overlay/NAT có thể khiến log nhìn thấy IP node thay cho IP Pod. Do đó luôn kiểm tra **mô hình mạng ACK và ENI thực tế**, không mặc định `srcaddr` trong Flow Log là Pod IP.
+With **Container Service for Kubernetes (ACK)**, how Pods use networking depends on the CNI/plugin and IP/ENI allocation mode. A Pod with a VPC IP or Pod ENI may map to an observable ENI; overlay/NAT modes may cause logs to show the node IP instead of the Pod IP. Always verify the **ACK network mode and actual ENIs** instead of assuming `srcaddr` in Flow Logs equals Pod IP.
 
-Khi điều tra Pod timeout, kết hợp Pod name/namespace, node, CNI, CoreDNS, NetworkPolicy, security group, log ingress/egress và Flow Log ENI liên quan. Cần xác định liệu traffic phát sinh từ node, Pod ENI hay cổng ra NAT trước khi suy luận.
+When diagnosing Pod timeouts, combine Pod name/namespace, node, CNI, CoreDNS, NetworkPolicy, security groups, ingress/egress logs, and relevant ENI Flow Logs. Clarify whether traffic exits from a node, a Pod ENI, or a NAT gateway before drawing conclusions.
 
-### 8.5. VPC khác, on-premises, VPN và CEN
+### 8.5. Other VPCs, On-Premises, VPN, and CEN
 
-Traffic qua VPC Peering, Cloud Enterprise Network (CEN), Transit Router, VPN Gateway, VBR hoặc Express Connect có nhiều chặng. ENI Flow Log chỉ thấy **lưu lượng tại điểm ENI**, và `traffic_path` (nếu có) bổ sung gợi ý về chặng đi. Kết luận phải dựa vào route table hai phía, CIDR có chồng lấp không, ACL/firewall on-prem và giám sát thiết bị mạng.
+Traffic over VPC Peering, Cloud Enterprise Network (CEN), Transit Router, VPN Gateway, VBR, or Express Connect crosses multiple hops. ENI Flow Logs see **only traffic at the ENI point**, with `traffic_path` (when present) offering path hints. Final conclusions require checking route tables on both ends, CIDR overlaps, on-prem ACLs/firewalls, and network device telemetry.
 
-Với sự cố liên vùng, phải kiểm tra **đúng region của ENI**; không tìm toàn bộ flow log vùng khác trong một Logstore rồi kết luận “không hề có kết nối”.
+For cross-region issues, inspect **the exact region of each ENI**; do not search one region's Logstore and conclude "no connection exists anywhere."
 
-## 9. Flow Log, ActionTrail, CloudMonitor và Traffic Mirroring
+## 9. Flow Log, ActionTrail, CloudMonitor, and Traffic Mirroring
 
-Để điều tra hiệu quả, cần chọn đúng công cụ:
+To investigate efficiently, pick the right tool:
 
-| Công cụ | Trả lời tốt | Không đủ để trả lời |
+| Tool | Answers Well | Cannot Answer Alone |
 |---|---|---|
-| **VPC Flow Log** | IP/port/protocol, ENI, direction, ACCEPT/REJECT, byte/packet theo cửa sổ | Payload HTTP/SQL, rule cụ thể từ chối, thứ tự từng packet |
-| **ActionTrail** | Ai tạo/sửa/xóa VPC, security group, route hoặc cấu hình Flow Log và vào lúc nào | Mỗi luồng mạng dữ liệu đi qua ENI |
-| **CloudMonitor** | Chỉ số băng thông, packet, lỗi, độ trễ của resource được hỗ trợ | Từng 5-tuple chi tiết và chính sách mạng đã cho phép/từ chối |
-| **SLS access/application log** | HTTP status, endpoint, user context, stack trace, thời gian xử lý | Traffic bị chặn trước khi tới ứng dụng |
-| **Traffic Mirroring / packet capture** | Gói tin thực tế cho phân tích protocol và chi tiết sự cố | Lịch sử lâu dài nếu chưa bật capture từ trước |
-| **NIS Traffic Analyzer** | Phân tích luồng/đường mạng theo tính năng hiện hỗ trợ | Thay thế tuyệt đối cho cấu hình route/policy/log ứng dụng |
+| **VPC Flow Log** | IP/port/protocol, ENI, direction, ACCEPT/REJECT, windowed bytes/packets | HTTP/SQL payloads, exact denying rule, per-packet ordering |
+| **ActionTrail** | Who created/modified/deleted VPC, SG, route, or Flow Log configs and when | Individual data flows traversing an ENI |
+| **CloudMonitor** | Bandwidth, packet rates, errors, latency metrics for supported resources | Per-5-tuple flows and allow/deny policy verdicts |
+| **SLS access/application logs** | HTTP status, endpoints, user context, stack traces, handler latency | Traffic dropped before reaching the application |
+| **Traffic Mirroring / packet capture** | Actual packet bytes for protocol analysis and deep debugging | Long-term history if capture was not enabled beforehand |
+| **NIS Traffic Analyzer** | Flow/path analysis per supported features | Complete substitute for route/policy configs or app logs |
 
-Ví dụ khi lỗi xuất hiện ngay sau một thay đổi security group: **ActionTrail** xác định ai gọi API đổi rule; **Flow Log** cho thấy từ thời điểm nào `REJECT` tăng; **CloudMonitor** và log ứng dụng chỉ ra tác động lên dịch vụ. Việc ghép dữ liệu theo **UTC, region và resource ID** quan trọng hơn việc xem một dashboard riêng lẻ.
+For example, when errors start right after a security group edit: **ActionTrail** identifies who called the rule-change API; **Flow Log** shows when `REJECT` spiked; **CloudMonitor** and app logs show service impact. Correlating signals by **UTC time, region, and resource ID** matters far more than staring at one dashboard in isolation.
 
-## 10. Cảnh báo và vận hành Flow Log dài hạn
+## 10. Alerting and Long-Term Flow Log Operations
 
-Flow Log trong production có thể giúp phát hiện xu hướng kết nối thất bại, workload gửi traffic tới đích lạ hoặc egress tăng đột biến. Một dashboard tối thiểu nên có:
+In production, Flow Logs help spot rising connection failures, workloads contacting unfamiliar targets, or sudden egress spikes. A minimal dashboard should track:
 
-- Tổng `ACCEPT` và `REJECT` theo thời gian cho các ENI quan trọng.
-- Top IP/cổng nguồn của `REJECT` và IP đích bị truy cập bất thường.
-- Tổng `bytes` theo ENI/VPC/destination, với ghi chú **đây là bytes đã ghi nhận**.
-- Tỷ lệ `SKIPDATA`/`NODATA` và độ trễ giữa thời gian sự kiện/ingest.
-- Trạng thái Flow Log đang **Running/Stopped**, Logstore retention và dung lượng/ngày.
+- Total `ACCEPT` and `REJECT` counts over time for critical ENIs.
+- Top source IPs/ports of `REJECT` and unusual destination IPs.
+- Total `bytes` by ENI/VPC/destination, noting **these are recorded bytes**.
+- `SKIPDATA`/`NODATA` ratios and event-to-ingest lag.
+- Flow Log status (**Running/Stopped**), Logstore retention, and daily GB volume.
 
-### 10.1. Cảnh báo cần có ngữ cảnh
+### 10.1. Alerts Need Context
 
-Ví dụ “nhiều `REJECT` tới port 22 trong 5 phút” không mặc nhiên là một cuộc tấn công; có thể là scan Internet bị chặn đúng như kỳ vọng. Cảnh báo hữu ích hơn khi lọc theo **ENI quan trọng + nguồn bất thường + khác baseline + khoảng thời gian liên quan sự cố**.
+For example, "many `REJECT`s on port 22 within 5 minutes" does not automatically signify a breach; it may simply be routine Internet scans properly blocked as expected. Alerts become actionable when filtered by **critical ENI + unexpected source + baseline deviation + incident timeframe**.
 
-Khi tạo alert cho luồng thiếu dữ liệu, phân biệt **không có traffic** (có thể hợp lệ) với **không có bản ghi do dừng collection hoặc delivery lỗi**. Cần giám sát cả pipeline thu thập chứ không chỉ trường `action`.
+When alerting on missing log data, distinguish **zero traffic** (potentially legitimate) from **zero records due to stopped collection or delivery failure**. Monitor the collection pipeline itself, not just the `action` field.
 
-### 10.2. Bảo vệ dữ liệu audit mạng
+### 10.2. Protecting Network Audit Data
 
-Dù không chứa payload, flow log có thể tiết lộ IP nội bộ, sơ đồ dịch vụ, cổng quản trị, tương tác giữa các hệ thống và thói quen truy cập. Thiết kế:
+Even without payloads, flow logs expose internal IPs, service topologies, admin ports, system interactions, and access patterns. Design controls:
 
-1. RAM role riêng cho bên ghi và nhóm phân tích đọc SLS; không cấp quyền xóa Logstore cho tất cả operator.
-2. SLS Project/Logstore theo môi trường; cân nhắc log tập trung nhưng phải rõ account/region/source.
-3. Retention theo yêu cầu kiểm toán, quyền riêng tư và ngân sách; kiểm soát việc xuất/raw log.
-4. Không công khai Logstore, URL/credentials truy vấn hoặc dashboard chứa IP nội bộ.
-5. Theo dõi thay đổi cấu hình Flow Log và quyền SLS qua cơ chế audit quản trị phù hợp.
+1. Separate RAM roles for log writers and SLS analysts; do not grant Logstore deletion rights to all operators.
+2. Organize SLS Projects/Logstores by environment; if centralizing logs, clearly tag account/region/source.
+3. Set retention per audit, privacy, and budget policies; control raw log exports.
+4. Never expose Logstores, query URLs/credentials, or dashboards containing internal IPs publicly.
+5. Track edits to Flow Log settings and SLS permissions via administrative audit mechanisms.
 
-## 11. Kiểm soát chi phí theo đúng lượng log
+## 11. Controlling Costs by Actual Log Volume
 
-Theo tài liệu billing của Alibaba Cloud, **VPC Flow Log có phí tạo log theo dung lượng**, bên cạnh chi phí **SLS ingest/lưu trữ/chỉ mục** và **NIS Traffic Analyzer** nếu sử dụng. Tại thời điểm tài liệu billing được xem xét năm 2026, bảng giá nêu **mức miễn phí 5 GB/tháng cho mỗi account trong mỗi region** đối với thành phần tạo log; định mức và đơn giá có thể thay đổi, nên phải xác minh trực tiếp ở thời điểm mở lab/production.
+Per Alibaba Cloud billing docs, **VPC Flow Log incurs log-generation fees by volume**, alongside **SLS ingestion/storage/indexing fees** and **NIS Traffic Analyzer** if used. As of billing documentation reviewed in 2026, pricing lists a **free tier of 5 GB/month per account per region** for the log generation component; free quotas and unit prices can change, so verify directly when starting a lab or production deployment.
 
-**Ước lượng cơ bản** (minh họa, chưa phải hóa đơn):
+**Basic estimate** (illustrative, not an invoice):
 
 \[
-\text{Dung lượng log/tháng} \approx
-\text{GB log/ngày} \times \text{số ngày hoạt động}
+\text{Monthly log volume} \approx
+\text{GB of logs/day} \times \text{active days}
 \]
 
-Nếu thử nghiệm tạo **0,8 GB flow records/ngày** trong 30 ngày, lượng log xấp xỉ **24 GB/tháng**. Phí cuối cùng còn phụ thuộc giá hiện hành theo region, quota miễn phí, mô hình tính tiền SLS, retention và khối lượng truy vấn. Không nhầm **GB flow log** với **GB traffic ứng dụng**: số byte trong trường `bytes` và dung lượng record lưu trữ là hai đại lượng khác nhau.
+If testing produces **0.8 GB of flow records/day** over 30 days, monthly volume is roughly **24 GB/month**. Final billing also depends on current regional rates, free quotas, SLS pricing models, retention, and query volume. Do not confuse **GB of flow logs** with **GB of application traffic**: summed values in the `bytes` field and stored log record size are two different quantities.
 
-Các cách giảm chi phí có căn cứ:
+Well-grounded cost-reduction levers:
 
-| Thay đổi | Tác động | Điều kiện áp dụng |
+| Adjustment | Impact | Applicability Condition |
 |---|---|---|
-| Chọn ENI hoặc vSwitch thay vì toàn VPC | Ít traffic được ghi | Đã biết phạm vi cần quan sát |
-| Chỉ ghi `Rejected` khi điều tra policy | Bớt các luồng `ACCEPT` | Không cần phân tích throughput/traffic được phép |
-| Tăng aggregation interval từ 1 lên 5/10 phút | Giảm số record cho các kết nối dài | Chấp nhận độ chi tiết thời gian thấp hơn |
-| Chọn Custom Format vừa đủ field | Bớt dữ liệu mỗi record | Không bỏ field cần điều tra |
-| Giới hạn traffic path đã xác minh | Giảm log ngoài đường đi mục tiêu | Biết chính xác network topology |
-| Giảm retention/index không cần thiết trong SLS | Giảm lưu trữ/chi phí liên quan | Đáp ứng yêu cầu audit và truy vấn |
-| Dừng hoặc xóa flow log sau lab | Ngừng ghi record mới | Vẫn phải quản lý phí của dữ liệu SLS cũ |
+| Choose ENI or vSwitch instead of entire VPC | Fewer flows logged | Already know target scope to observe |
+| Capture `Rejected` only when auditing blocks | Excludes `ACCEPT` flows | Do not need throughput or permitted-flow analysis |
+| Raise aggregation interval from 1 to 5/10 min | Fewer records for long-lived connections | Lower time granularity is acceptable |
+| Use Custom Format with only needed fields | Smaller record size | Do not drop fields needed for investigation |
+| Restrict to verified traffic paths | Cuts logs outside target path | Know exact network topology |
+| Trim unnecessary SLS retention/indexes | Lowers storage and related fees | Still meets audit and query needs |
+| Stop or delete flow logs after lab | Stops generating new records | Still manage costs of existing SLS data |
 
-**Không tối ưu chi phí bằng cách tắt toàn bộ Flow Log của hệ thống quan trọng mà không có cơ chế quan sát thay thế.** Mục tiêu là chọn đúng dữ liệu, thời gian và mức độ chi tiết để đáp ứng vận hành.
+**Never optimize cost by disabling all Flow Logs on critical systems without alternative observability.** The goal is picking the right data, timeframe, and detail level for operations.
 
-## 12. Bài thực hành: từ `REJECT` đến giả thuyết về policy
+## 12. Hands-On Lab: From `REJECT` to a Policy Hypothesis
 
-**Bối cảnh:** một backend trên ECS `10.20.1.12` không kết nối được tới dịch vụ lab `10.20.2.25:5432`. Đội cần chứng minh sự cố mạng có liên quan đến cơ chế allow/deny hay không.
+**Context:** a backend on ECS `10.20.1.12` cannot reach lab service `10.20.2.25:5432`. The team needs to prove whether the network outage stems from allow/deny controls.
 
-**Điều kiện:** sử dụng tài nguyên lab đã tồn tại, đúng tài khoản/region và được cấp quyền xem VPC Flow Log/SLS. Nếu chưa được phép tạo Flow Log hay chịu phí, có thể thực hiện **phân tích JSON giả lập và viết truy vấn** mà không bật thu thập trên cloud.
+**Prerequisites:** existing lab resources in the right account/region with permission to view VPC Flow Logs/SLS. If creating Flow Logs or incurring charges is not permitted, complete the **mock JSON analysis and query writing** without enabling cloud capture.
 
-### Phần A — Xác định phạm vi
+### Part A — Define Scope
 
-Ghi lại `VPC ID`, hai `vSwitch ID`, hai `ENI ID`, security group, network ACL và thời điểm lỗi. Chọn ENI đích để theo dõi traffic vào port 5432. Xác nhận địa chỉ đích chính xác trước khi mở SLS.
+Record `VPC ID`, both `vSwitch ID`s, both `ENI ID`s, security groups, network ACLs, and incident timestamp. Choose the target ENI to observe traffic hitting port 5432. Confirm the exact destination IP before opening SLS.
 
-### Phần B — Thu thập hoặc sử dụng dữ liệu có sẵn
+### Part B — Collect or Use Existing Data
 
-Nếu đã có Logstore: mở đúng Logstore, kiểm tra trường `eni-id`, `dstport` và retention, đặt khoảng thời gian quanh mốc lỗi. Nếu chưa có và được phê duyệt lab: tạo Flow Log ENI với **All Traffic**, khoảng gộp **1 phút**, gửi SLS và đặt retention phù hợp; không tạo tài nguyên dịch vụ ứng dụng mới.
+If a Logstore already exists: open it, check `eni-id`, `dstport`, and retention, and set the time range around the fault. If none exists and lab creation is approved: create an ENI Flow Log with **All Traffic**, **1-minute** aggregation, deliver to SLS with bounded retention; do not spin up extra application resources.
 
-Phát sinh một kết nối thử **được phép trong lab** như ví dụ ở mục 7, sau đó chờ aggregation/delivery. Không dùng kết quả chưa kịp xuất hiện để khẳng định mạng không có traffic.
+Trigger an **authorized lab test connection** as in Section 7, then wait for aggregation/delivery. Do not use missing immediate results to claim zero traffic exists.
 
-### Phần C — Phân tích ba record mẫu
+### Part C — Analyze Three Sample Records
 
-Giả lập có các record rút gọn:
+Assume these abbreviated records are returned:
 
 ~~~json
 [
@@ -508,68 +508,68 @@ Giả lập có các record rút gọn:
 ]
 ~~~
 
-Trả lời:
+Answer:
 
-1. Record nào là bằng chứng traffic từ `10.20.1.12` đã bị từ chối?
-2. Có thể kết luận `10.20.1.18` đã kết nối ứng dụng thành công không? Vì sao?
-3. Khi có `SKIPDATA`, việc đếm tổng packet/byte còn đáng tin ở mức nào?
-4. Muốn biết rule nào chặn `10.20.1.12`, cần kiểm tra tài nguyên/configuration nào?
-5. Nếu record bị từ chối chỉ xuất hiện lúc 10:20 UTC+7, cần kiểm tra mốc thời gian `start/end` của log và time range thế nào?
+1. Which record proves traffic from `10.20.1.12` was denied?
+2. Can we conclude `10.20.1.18` completed a successful application connection? Why or why not?
+3. When `SKIPDATA` is present, how reliable are total packet/byte counts?
+4. To identify which exact rule blocked `10.20.1.12`, which resources/configurations must be inspected?
+5. If rejected records appear only around 10:20 UTC+7, how must you check log `start/end` timestamps and the SLS time range?
 
-### Phần D — Ghi kết quả điều tra
+### Part D — Document Investigation Results
 
-| Hạng mục | Giá trị điền từ lab |
+| Item | Value Filled from Lab |
 |---|---|
 | Account / Region | … |
 | VPC / vSwitch / ENI ID | … |
-| Cặp IP và cổng | `10.20.1.12 → 10.20.2.25:5432` |
-| Giao thức | `6` / TCP |
-| Time range, múi giờ | … |
+| IP pair and port | `10.20.1.12 → 10.20.2.25:5432` |
+| Protocol | `6` / TCP |
+| Time range, timezone | … |
 | `action` / `direction` | … |
 | `log-status` | … |
-| Cấu hình policy được đối chiếu | … |
-| Giả thuyết và bằng chứng bổ sung | … |
-| Kết luận có thể kiểm chứng | … |
+| Cross-checked policy configurations | … |
+| Hypothesis and supporting evidence | … |
+| Verifiable conclusion | … |
 
-**Tiêu chí hoàn thành:** người học nêu rõ được VPC Flow Log cung cấp **bằng chứng về traffic trong phạm vi thu thập**; phân tích `ACCEPT`/`REJECT` đúng ranh giới, viết được một truy vấn SLS phù hợp, lập được giả thuyết về network policy và xác định bước kiểm chứng tiếp theo.
+**Completion criteria:** learner clearly explains that VPC Flow Logs provide **evidence of traffic within the capture scope**; interprets `ACCEPT`/`REJECT` within their exact bounds, writes a valid SLS query, formulates a network-policy hypothesis, and specifies the next verification step.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Một flow record chính là một TCP connection.” | Một flow có thể sinh nhiều record qua nhiều cửa sổ; bản ghi là dữ liệu gộp của traffic 5-tuple. |
-| “`ACCEPT` nghĩa là API HTTP đã thành công.” | `ACCEPT` chỉ cho biết cơ chế mạng đã cho traffic đi qua tại điểm quan sát. |
-| “`REJECT` cho biết chính xác rule security group chặn.” | Cần đối chiếu security group, network ACL và cấu hình thời điểm xảy ra sự kiện. |
-| “Không thấy record nghĩa là không có packet.” | Kiểm tra scope, time range, độ trễ, path filter, status và giới hạn hỗ trợ. |
-| “`NODATA` và `SKIPDATA` giống nhau.” | NODATA là không có traffic ghi nhận trong cửa sổ; SKIPDATA là có bản ghi bị bỏ sót. |
-| “`bytes` trong Flow Log là hóa đơn traffic Internet.” | Byte tổng hợp của flow record không đồng nhất với lượng dữ liệu bị tính phí. |
-| “Flow Log lưu nội dung SQL/HTTP để debug.” | Flow log chứa metadata mạng; dùng access/application log hoặc packet tool cho lớp tương ứng. |
-| “Bật Flow Log toàn VPC sẽ miễn phí vì VPC là mạng ảo.” | Có phí tạo log và phí dịch vụ lưu/phân tích; cần ước lượng và quản lý retention. |
-| “`direction: out` chắc chắn là đi Internet.” | `out` là chiều rời ENI; đích có thể nằm cùng VPC hoặc đi đường khác. |
+| "One flow record equals one TCP connection." | One flow can emit multiple records across windows; records aggregate 5-tuple traffic. |
+| "`ACCEPT` means the HTTP API succeeded." | `ACCEPT` only shows network policy allowed traffic at the observation point. |
+| "`REJECT` identifies the exact blocking security group rule." | You must inspect security groups, network ACLs, and configs active at the event time. |
+| "No records means zero packets." | Check scope, time range, latency, path filters, status, and support limits. |
+| "`NODATA` and `SKIPDATA` mean the same thing." | `NODATA` means no traffic observed in the window; `SKIPDATA` means records were dropped. |
+| "`bytes` in Flow Logs equals the Internet traffic bill." | Aggregated bytes in flow records are not identical to billable transfer volume. |
+| "Flow Logs store SQL/HTTP payloads for debugging." | Flow logs contain network metadata; use access/app logs or packet tools for higher layers. |
+| "Enabling VPC-wide Flow Logs is free because VPC is virtual." | Log generation and SLS storage/analysis incur fees; estimate volume and manage retention. |
+| "`direction: out` always means going to the Internet." | `out` simply means leaving the ENI; destinations may be inside the same VPC or elsewhere. |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Phân biệt một **flow 5-tuple** với một HTTP request và một packet capture.
-2. Nếu chỉ cần điều tra một ECS, tại sao chọn scope ENI có thể hợp lý hơn scope VPC?
-3. Một record `action=ACCEPT`, `direction=in` trên ENI database nói điều gì? Điều gì nó **không** chứng minh?
-4. Vì sao tìm kiếm trên SLS nên bắt đầu từ đúng Logstore, ENI và time range trước khi kết luận?
-5. `SKIPDATA` ảnh hưởng như thế nào đến thống kê băng thông/byte?
-6. Nếu chọn 1 phút thay vì 10 phút, độ chi tiết và chi phí của các kết nối dài thay đổi thế nào?
-7. Trong hệ thống có NAT Gateway, vì sao IP nguồn trên log ENI không nhất thiết bằng IP công khai mà đối tác nhìn thấy?
-8. Khi một Pod ACK timeout, vì sao phải xác định loại CNI và mapping Pod–ENI trước khi phân tích VPC Flow Log?
-9. Khi lỗi API OSS trả 403 sau khi kết nối mạng được phép, những lớp xác thực/quyền nào cần kiểm tra?
-10. Vì sao việc dừng Flow Log không làm dữ liệu SLS đã lưu hết chi phí ngay lập tức?
+1. Distinguish a **5-tuple flow** from an HTTP request and a packet capture.
+2. If investigating only one ECS, why can choosing ENI scope be more sensible than VPC scope?
+3. What does a record with `action=ACCEPT`, `direction=in` on a database ENI tell us? What does it **not** prove?
+4. Why should SLS searches start by verifying the exact Logstore, ENI, and time range before drawing conclusions?
+5. How does `SKIPDATA` affect bandwidth/byte statistics?
+6. When choosing 1 minute instead of 10 minutes, how do granularity and cost change for long-lived connections?
+7. In a setup with a NAT Gateway, why does the source IP in an ENI log not necessarily match the public IP a partner sees?
+8. When an ACK Pod times out, why must you determine the CNI mode and Pod–ENI mapping before analyzing VPC Flow Logs?
+9. When an OSS API call returns 403 after network connectivity is permitted, which auth/permission layers must be checked?
+10. Why does stopping a Flow Log not immediately eliminate charges for data already stored in SLS?
 
-## 15. Tài liệu tham khảo và kết nối với phần tiếp theo
+## 15. References and Connection to Next Sections
 
-**Tài liệu Alibaba Cloud chính thức:**
+**Official Alibaba Cloud documentation:**
 
-- [Virtual Private Cloud – VPC flow log](https://www.alibabacloud.com/help/en/vpc/vpc-flow-logs): kiến trúc thu thập ENI/vSwitch/VPC, cách tạo flow log, cấu hình 1/5/10 phút, fields, `ACCEPT`/`REJECT`, SLS, giới hạn và ví dụ truy vấn.
-- [Simple Log Service – VPC flow log fields](https://www.alibabacloud.com/help/en/sls/vpc): danh sách field, `NODATA`/`SKIPDATA`, `tcp-flags` và ngữ nghĩa thời gian.
-- [ECS – Log and analyze VPC traffic](https://www.alibabacloud.com/help/en/ecs/user-guide/log-and-analyze-vpc-traffic): quy trình quan sát network traffic từ ECS.
-- [VPC billing](https://www.alibabacloud.com/help/en/vpc/vpc-product-billing): thành phần chi phí tạo log, SLS và các lựa chọn xử lý traffic.
-- [VPC monitoring and logging](https://www.alibabacloud.com/help/en/vpc/monitoring-and-logging): so sánh Flow Log, ActionTrail, Cloud Config, CloudMonitor và Traffic Mirroring.
+- [Virtual Private Cloud – VPC flow log](https://www.alibabacloud.com/help/en/vpc/vpc-flow-logs): ENI/vSwitch/VPC capture architecture, creating flow logs, 1/5/10-minute intervals, fields, `ACCEPT`/`REJECT`, SLS, limits, and query examples.
+- [Simple Log Service – VPC flow log fields](https://www.alibabacloud.com/help/en/sls/vpc): field reference, `NODATA`/`SKIPDATA`, `tcp-flags`, and timestamp semantics.
+- [ECS – Log and analyze VPC traffic](https://www.alibabacloud.com/help/en/ecs/user-guide/log-and-analyze-vpc-traffic): workflow to observe network traffic from ECS.
+- [VPC billing](https://www.alibabacloud.com/help/en/vpc/vpc-product-billing): log generation fee components, SLS, and traffic-processing options.
+- [VPC monitoring and logging](https://www.alibabacloud.com/help/en/vpc/monitoring-and-logging): comparing Flow Log, ActionTrail, Cloud Config, CloudMonitor, and Traffic Mirroring.
 
-Trong hệ thống ứng dụng Alibaba Cloud, **VPC Flow Log** giúp nhìn thấy luồng giao tiếp ở lớp mạng, bổ sung cho cấu hình **route table, security group và network ACL**. Khi mở rộng sang **ECS, OSS, RDS, ACK, serverless, NAT, CEN và giám sát**, hãy duy trì nguyên tắc: **xác định điểm quan sát → chọn phạm vi thu thập → kiểm tra record thật → so sánh nhiều lớp bằng chứng → điều chỉnh cấu hình có kiểm soát → đo lại kết quả và chi phí**.
+In Alibaba Cloud application architectures, **VPC Flow Log** provides visibility into network-layer flows, complementing **route tables, security groups, and network ACLs**. When scaling across **ECS, OSS, RDS, ACK, serverless, NAT, CEN, and monitoring**, maintain the workflow: **identify observation point → select capture scope → inspect raw records → correlate multiple evidence layers → adjust configs safely → re-measure outcomes and cost**.
 
-Các ví dụ JSON, IP, ENI và tên tài nguyên trong bài đều là dữ liệu minh họa. Tài liệu sản phẩm có thể thay đổi theo thời điểm, region và loại tài nguyên; trước khi triển khai production phải kiểm tra tính năng, giới hạn, quota, giá và quyền trên Alibaba Cloud Console/tài liệu hiện hành.
+All JSON samples, IPs, ENIs, and resource names in this lesson are illustrative data. Product documentation may change by time, region, and resource type; before production deployment, verify features, limits, quotas, pricing, and permissions in the Alibaba Cloud Console and current documentation.

@@ -1,139 +1,139 @@
-# Thử lại sau xung đột bằng cách nạp lại và đánh giá lại nghiệp vụ
+# Retrying After Conflict by Reloading and Re-Evaluating Business Rules
 
-Trong một hệ thống Domain-Driven Design, xung đột đồng thời là tín hiệu cho biết quyết định nghiệp vụ được tạo trên một trạng thái đã cũ. Khi một thao tác ghi bị từ chối vì phiên bản của Aggregate đã thay đổi, cách xử lý an toàn là nạp lại Aggregate mới nhất rồi đánh giá lại cùng yêu cầu nghiệp vụ trên trạng thái mới.
+In a Domain-Driven Design system, a concurrency conflict signals that a business decision was made against stale state. When a write operation is rejected because the Aggregate's version has changed, the safe way to handle it is to reload the latest Aggregate and re-evaluate the same business request against the fresh state.
 
-Điểm quan trọng nằm ở cụm từ **đánh giá lại nghiệp vụ**. Retry không có nghĩa là lấy Aggregate cũ và gửi lại câu lệnh ghi. Aggregate cũ chứa các giả định đã hết hiệu lực. Nếu trạng thái mới vẫn thỏa invariant thì thao tác có thể được thực hiện lại; nếu invariant không còn đúng, lần thử lại phải kết thúc bằng một kết quả nghiệp vụ phù hợp.
+The key lies in the phrase **re-evaluating business rules**. Retrying does not mean taking the old Aggregate and resending the write statement. The old Aggregate holds invalidated assumptions. If the fresh state still satisfies all invariants, the operation can be performed again; if the invariants no longer hold, the retry must conclude with an appropriate business outcome.
 
-Bài học này thuộc phạm vi Domain-Driven Design, nơi Aggregate là ranh giới nhất quán cho các quy tắc cần được bảo vệ cùng nhau. Cơ chế đồng thời giúp phát hiện việc trạng thái đã thay đổi; chính mô hình domain quyết định sau đó thao tác có còn hợp lệ hay không.
+This lesson sits within Domain-Driven Design, where the Aggregate is the consistency boundary for rules that must be protected together. Concurrency control detects that state has changed; the domain model itself decides whether the operation remains valid afterward.
 
-## 1. Xung đột đồng thời xuất hiện ở đâu?
+## 1. Where Do Concurrency Conflicts Appear?
 
-Hãy xét một Aggregate quản lý tồn kho.
+Consider an inventory management Aggregate.
 
-Tại phiên bản 12, kho còn 10 sản phẩm. Hai yêu cầu đồng thời cùng đọc Aggregate:
+At version 12, the warehouse has 10 items remaining. Two concurrent requests read the Aggregate together:
 
-    Kho phiên bản 12
+    Warehouse version 12
     available = 10
 
-    Yêu cầu A đọc phiên bản 12
-    Yêu cầu B đọc phiên bản 12
+    Request A reads version 12
+    Request B reads version 12
 
-A muốn giữ 7 sản phẩm. B cũng muốn giữ 7 sản phẩm.
+A wants to reserve 7 items. B also wants to reserve 7 items.
 
-Nếu cả hai chỉ kiểm tra trạng thái đã đọc mà không có cơ chế kiểm soát ghi, cả hai đều thấy 10 >= 7 và có thể cùng ghi kết quả. Khi đó số tồn cuối cùng có thể trở thành 3 trong khi hệ thống đã hứa 7 sản phẩm cho mỗi yêu cầu. Invariant về tồn kho đã bị phá vỡ.
+If both only check the state they read without write control, both see 10 >= 7 and both can write their results. The final stock could end up at 3 while the system promised 7 items to each request. The inventory invariant has been broken.
 
-Optimistic concurrency control giải quyết phần phát hiện xung đột bằng một version. Khi A ghi thành công, phiên bản tăng từ 12 lên 13. B vẫn đang giữ phiên bản 12 nên phép ghi với điều kiện "phiên bản hiện tại phải là 12" thất bại.
+Optimistic concurrency control solves conflict detection with a version. When A writes successfully, the version increments from 12 to 13. B still holds version 12, so its write requiring "current version must be 12" fails.
 
     A:
-      đọc v12 -> reserve(7) -> ghi nếu version = 12 -> thành công -> v13
+      read v12 -> reserve(7) -> write if version = 12 -> succeeds -> v13
 
     B:
-      đọc v12 -> reserve(7) -> ghi nếu version = 12 -> xung đột
+      read v12 -> reserve(7) -> write if version = 12 -> conflict
 
-Xung đột ở đây không phải là kết quả nghiệp vụ cuối cùng. Nó chỉ nói rằng trạng thái mà B dùng để ra quyết định không còn là trạng thái hiện tại.
+The conflict here is not the final business outcome. It only indicates that the state B used to make its decision is no longer current.
 
-## 2. Vì sao phải nạp lại trước khi thử lại?
+## 2. Why Must You Reload Before Retrying?
 
-Một Aggregate đã được đọc ở phiên bản cũ có thể chứa nhiều dữ kiện mà lần thử đầu tiên đã dùng:
+An Aggregate read at an old version can hold many facts used during the first attempt:
 
-- số lượng hiện tại;
-- trạng thái vòng đời;
-- các giới hạn đã tiêu thụ;
-- quyền hoặc điều kiện áp dụng tại thời điểm đọc;
-- các lựa chọn đã được thực hiện dựa trên dữ liệu cũ;
-- các bất biến mà Aggregate phải bảo vệ.
+- current quantities;
+- lifecycle status;
+- consumed limits;
+- permissions or conditions applicable at read time;
+- choices already made based on old data;
+- invariants the Aggregate must protect.
 
-Sau khi một transaction khác commit, bất kỳ dữ kiện nào trong số đó cũng có thể thay đổi.
+Once another transaction commits, any of those facts may have changed.
 
-Nếu B giữ nguyên object đã đọc ở phiên bản 12 rồi chỉ đổi version thành 13 và ghi lại, B đang che giấu xung đột thay vì giải quyết nó. Nếu B gọi lại phương thức trên cùng object cũ, B vẫn đang kiểm tra invariant dựa trên state cũ.
+If B keeps the object read at version 12, merely changes its version to 13, and writes it back, B is masking the conflict rather than resolving it. If B calls the method again on the same old object, B is still checking invariants against stale state.
 
-Retry đúng phải tạo một chu kỳ quyết định mới:
+A proper retry must create a new decision cycle:
 
-    nạp Aggregate mới nhất
+    load latest Aggregate
         ↓
-    đánh giá command trên state mới
+    evaluate command on fresh state
         ↓
-    nếu hợp lệ → thay đổi state
+    if valid → mutate state
         ↓
-    lưu với expected version mới
+    save with new expected version
         ↓
-    nếu lại xung đột → bắt đầu chu kỳ mới
+    if conflict again → start a new cycle
 
-Vì vậy, retry sau optimistic concurrency conflict là một phần của quy trình ra quyết định nghiệp vụ, không chỉ là một vòng lặp ở tầng persistence.
+Therefore, retrying after an optimistic concurrency conflict is part of the business decision workflow, not merely a persistence-layer loop.
 
-## 3. Ví dụ tồn kho: cùng một command có thể cho kết quả khác
+## 3. Inventory Example: The Same Command Can Yield Different Outcomes
 
-Giả sử command là:
+Suppose the command is:
 
     ReserveStock(productId, quantity = 7)
 
-Ở lần đầu, B nhìn thấy:
+On the first attempt, B sees:
 
     version = 12
     available = 10
 
-Domain method cho phép reserve 7 vì invariant:
+The domain method allows reserving 7 because of the invariant:
 
     available >= quantity
 
-B giảm tồn từ 10 xuống 3. Nhưng khi ghi, B phát hiện A đã ghi trước.
+B decrements stock from 10 to 3. On save, however, B discovers that A wrote first.
 
-B phải bỏ kết quả tính toán trên Aggregate cũ và nạp lại:
+B must discard the computation made on the old Aggregate and reload:
 
     version = 13
     available = 3
 
-Sau đó B đánh giá lại chính yêu cầu ReserveStock(7).
+Then B re-evaluates the exact same request `ReserveStock(7)`.
 
-Lần này:
+This time:
 
     available = 3
     quantity = 7
     3 >= 7 → false
 
-Kết quả đúng là lỗi nghiệp vụ "không đủ tồn", chứ không phải tiếp tục retry cho đến khi ghi được.
+The correct outcome is a business error ("insufficient stock"), not retrying endlessly until a write succeeds.
 
-Nếu command của B là ReserveStock(2), kết quả lại khác:
+If B's command were `ReserveStock(2)`, the outcome differs:
 
     available = 3
     quantity = 2
     3 >= 2 → true
 
-B có thể thực hiện reserve trên Aggregate phiên bản 13 và lưu thành phiên bản 14.
+B can perform the reservation on Aggregate version 13 and save it as version 14.
 
-Cùng một cơ chế concurrency nhưng kết quả sau retry phụ thuộc vào trạng thái nghiệp vụ mới. Đó là lý do không được xem conflict như một lỗi kỹ thuật có thể tự động lặp vô hạn.
+With the exact same concurrency mechanism, the outcome after retry depends on the new business state. That is why a conflict must never be treated as a technical error to loop over infinitely.
 
-## 4. Invariant mới là nơi quyết định retry có được tiếp tục hay không
+## 4. Invariants Decide Whether the Retry Can Proceed
 
-Concurrency control trả lời câu hỏi:
+Concurrency control answers the question:
 
-> "Dữ liệu tôi đọc còn là phiên bản mà tôi được phép ghi không?"
+> "Is the data I read still the version I am allowed to overwrite?"
 
-Domain model trả lời câu hỏi:
+The domain model answers the question:
 
-> "Với trạng thái hiện tại, hành động này còn hợp lệ không?"
+> "Given the current state, is this action still valid?"
 
-Hai câu hỏi phải được giữ riêng.
+These two questions must be kept separate.
 
-Ví dụ Aggregate tồn kho có các invariant:
+For example, the inventory Aggregate has these invariants:
 
-| Invariant | Ý nghĩa |
+| Invariant | Meaning |
 |---|---|
-| Số lượng yêu cầu phải lớn hơn 0 | Không tạo reservation vô nghĩa |
-| Số lượng khả dụng không âm | Không được bán vượt tồn |
-| Reservation chỉ được tạo khi SKU đang bán | Trạng thái vòng đời ảnh hưởng hành vi |
-| Mỗi request có idempotency key duy nhất | Retry không tạo reservation trùng |
-| Reservation không vượt giới hạn của chính request | Bảo vệ quy tắc nghiệp vụ |
+| Requested quantity must be greater than 0 | Do not create meaningless reservations |
+| Available quantity must not be negative | Do not sell beyond stock on hand |
+| Reservations allowed only while SKU is active | Lifecycle status affects behavior |
+| Each request has a unique idempotency key | Retries do not create duplicate reservations |
+| Reservation does not exceed request's own limits | Protects business rules |
 
-Một conflict có thể xảy ra sau khi một transaction khác làm thay đổi bất kỳ dữ kiện nào liên quan đến các invariant đó. Vì vậy lần retry phải chạy lại toàn bộ logic domain cần thiết.
+A conflict can occur after another transaction altered any fact relevant to those invariants. Thus, the retry must re-run all necessary domain logic.
 
-Không nên chỉ kiểm tra version rồi "replay" phần delta đã tính trên state cũ.
+Never simply verify the version and "replay" a delta computed from stale state.
 
-## 5. Mô hình Aggregate nên đặt quy tắc ở đâu?
+## 5. Where Should the Aggregate Model Place Rules?
 
-Aggregate Root nên là nơi kiểm soát các thay đổi có thể phá vỡ invariant bên trong boundary của nó.
+The Aggregate Root should be the place controlling changes capable of breaking invariants inside its boundary.
 
-Ví dụ Java:
+Java example:
 
     public final class InventoryItem {
         private final InventoryItemId id;
@@ -174,23 +174,23 @@ Ví dụ Java:
         }
     }
 
-Phương thức reserve không nhận một "availableQuantity mới" từ application service. Nó nhận ý định nghiệp vụ là reserve một số lượng và tự kiểm tra invariant trên state hiện tại của Aggregate.
+The `reserve` method does not accept a "new availableQuantity" from the application service. It receives the business intent to reserve a quantity and checks invariants against the Aggregate's current state.
 
-Điều này rất quan trọng khi retry. Sau khi nạp lại Aggregate, application service gọi lại cùng hành vi domain:
+This matters greatly during retries. After reloading the Aggregate, the application service invokes the same domain behavior:
 
     inventory.reserve(command.quantity());
 
-Lần đánh giá thứ hai vì vậy dùng dữ liệu mới.
+The second evaluation therefore uses fresh data.
 
-Nếu application service tự tính:
+If the application service instead computed:
 
     newAvailable = oldAvailable - quantity
 
-rồi gửi giá trị đó xuống repository, logic retry dễ bị gắn với state cũ. Boundary của Aggregate cũng trở nên yếu hơn vì quy tắc nghiệp vụ bị kéo ra ngoài.
+and passed that value to the repository, retry logic easily remains tied to stale state. The Aggregate's boundary also weakens because business rules leak outside.
 
-## 6. Version là bằng chứng của state mà quyết định dựa vào
+## 6. Version Is Proof of the State on Which a Decision Relied
 
-Repository có thể biểu diễn version như một phần của Aggregate snapshot:
+The repository can represent the version as part of the Aggregate snapshot:
 
     public record InventorySnapshot(
             InventoryItemId id,
@@ -198,7 +198,7 @@ Repository có thể biểu diễn version như một phần của Aggregate sna
             long version
     ) {}
 
-Khi lưu, repository phải yêu cầu expected version:
+When saving, the repository must require the expected version:
 
     public interface InventoryItemRepository {
 
@@ -210,7 +210,7 @@ Khi lưu, repository phải yêu cầu expected version:
         );
     }
 
-Ở tầng persistence, thao tác cập nhật có ý nghĩa tương đương:
+At the persistence layer, the update operation means:
 
     UPDATE inventory
     SET available_quantity = ?,
@@ -218,13 +218,13 @@ Khi lưu, repository phải yêu cầu expected version:
     WHERE id = ?
       AND version = ?
 
-Nếu số dòng bị cập nhật là 0, expected version không còn khớp. Repository chuyển tình huống này thành một lỗi kỹ thuật có ngữ nghĩa rõ ràng, chẳng hạn OptimisticConcurrencyConflict.
+If the updated row count is 0, the expected version no longer matches. The repository translates this situation into an explicit technical error, such as `OptimisticConcurrencyConflict`.
 
-Version không phải là một quy tắc nghiệp vụ như "không được bán quá tồn". Nó là bằng chứng để persistence biết rằng state được dùng để quyết định đã bị thay đổi trước khi ghi.
+Version is not a business rule like "do not oversell stock." It is proof enabling persistence to verify whether the state used to make a decision changed before writing.
 
-## 7. Luồng retry đầy đủ
+## 7. Complete Retry Flow
 
-Một application service có thể điều phối chu kỳ như sau:
+An application service can coordinate the cycle as follows:
 
     public ReservationResult reserve(
             ReserveStock command
@@ -259,9 +259,9 @@ Một application service có thể điều phối chu kỳ như sau:
         );
     }
 
-Điểm quan trọng của vòng lặp nằm ở vị trí load. Mỗi lần lặp phải nạp Aggregate mới.
+The crucial point in the loop is where `load` sits. Each iteration must load a fresh Aggregate.
 
-Luồng thực tế là:
+The actual flow is:
 
     attempt 1
       load v12
@@ -274,35 +274,35 @@ Luồng thực tế là:
       evaluate command again
       save expected v13
       success
-      hoặc business rule rejects
+      or business rule rejects
 
-Nếu attempt 2 gặp InsufficientStock, exception này không nên được coi là OptimisticConcurrencyConflict. Đây là kết quả của domain logic và phải được chuyển thành kết quả nghiệp vụ thích hợp.
+If attempt 2 hits `InsufficientStock`, that exception must not be treated as `OptimisticConcurrencyConflict`. It is a domain logic result and must be translated into the appropriate business outcome.
 
-## 8. Không bắt mọi exception để retry
+## 8. Do Not Catch Every Exception to Retry
 
-Retry chỉ có ý nghĩa khi nguyên nhân thất bại có khả năng thay đổi sau khi nạp lại state.
+Retrying makes sense only when the cause of failure could change after reloading state.
 
-| Loại thất bại | Có nên retry theo vòng nạp lại Aggregate? | Lý do |
+| Failure type | Retry via Aggregate reload loop? | Reason |
 |---|---|---|
-| Optimistic concurrency conflict | Có | State đã thay đổi, cần đánh giá lại |
-| Aggregate không tồn tại | Không | Không có state để đánh giá |
-| Vi phạm invariant | Không | State hiện tại đã bác bỏ command |
-| Command không hợp lệ | Không | Retry không làm input hợp lệ hơn |
-| Authorization thất bại | Thường không | Quyền không được tự thay đổi bởi việc ghi lại |
-| Database connection timeout | Không cùng loại retry | Đây là transient infrastructure failure |
-| Deadlock | Có thể có retry riêng | Cần policy kỹ thuật và transaction mới |
-| Duplicate idempotency key | Không tạo thêm tác động | Phải trả lại kết quả đã biết hoặc xử lý theo policy |
-| Validation lỗi dữ liệu | Không | Cần sửa input |
+| Optimistic concurrency conflict | Yes | State changed; needs re-evaluation |
+| Aggregate does not exist | No | No state to evaluate |
+| Invariant violation | No | Current state already rejected the command |
+| Invalid command | No | Retrying will not make invalid input valid |
+| Authorization failure | Usually no | Permissions do not change just by re-writing |
+| Database connection timeout | Not the same kind of retry | This is a transient infrastructure failure |
+| Deadlock | May have separate retry | Requires technical policy and a new transaction |
+| Duplicate idempotency key | Do not apply extra effects | Must return recorded outcome or follow policy |
+| Data validation error | No | Input must be corrected |
 
-Có thể có nhiều lớp retry khác nhau, nhưng chúng không nên bị trộn thành một vòng lặp duy nhất.
+Multiple retry layers can exist, yet they must not be mixed into one single loop.
 
-Ví dụ database timeout có thể cần retry transaction ở infrastructure layer. Optimistic conflict cần reload Aggregate và chạy lại domain behavior. Hai tình huống có cùng chữ "retry" nhưng mục tiêu khác nhau.
+For example, a database timeout may need a transaction retry at the infrastructure layer. An optimistic conflict needs reloading the Aggregate and re-running domain behavior. Both situations share the word "retry," yet serve different purposes.
 
-## 9. Conflict retry phải tạo transaction mới
+## 9. Conflict Retries Must Create a New Transaction
 
-Sau khi transaction phát hiện optimistic conflict, transaction cũ không còn là nơi phù hợp để tiếp tục làm việc.
+Once a transaction detects an optimistic conflict, the old transaction is no longer suitable for continuing work.
 
-Một vòng retry nên có ranh giới transaction riêng:
+A retry loop should give each attempt its own transaction boundary:
 
     transaction 1
         load
@@ -317,13 +317,13 @@ Một vòng retry nên có ranh giới transaction riêng:
         conditional write
         commit
 
-Làm như vậy giúp lần retry nhìn thấy trạng thái mới và không giữ snapshot, session hoặc transaction cũ lâu hơn cần thiết.
+Doing so ensures the retry sees fresh state and does not hold stale snapshots, sessions, or transactions open longer than necessary.
 
-Nếu framework ORM đang quản lý persistence context, cần đặc biệt cẩn thận với entity đã trở thành stale. Việc "refresh" một object có thể có ngữ nghĩa khác nhau tùy framework; một thiết kế rõ ràng hơn thường là kết thúc unit of work hiện tại rồi bắt đầu unit of work mới và nạp lại Aggregate.
+If an ORM framework manages a persistence context, take special care with entities that have become stale. "Refreshing" an object can have varying semantics across frameworks; a cleaner design usually ends the current unit of work, starts a new unit of work, and reloads the Aggregate.
 
-## 10. Không dùng Aggregate cũ để merge mù quáng
+## 10. Do Not Blindly Merge Using the Old Aggregate
 
-Một kiểu xử lý nguy hiểm là:
+A dangerous handling pattern is:
 
     oldAggregate = load(v12)
     oldAggregate.reserve(7)
@@ -336,9 +336,9 @@ Một kiểu xử lý nguy hiểm là:
         oldAggregate.getAvailableQuantity()
     )
 
-Cách này đang coi state đã tính trên v12 là một bản patch có thể áp thẳng lên v13. Nó có thể xóa mất thay đổi hợp lệ của transaction khác.
+This approach treats state calculated on v12 as a patch to slap directly onto v13. It can erase valid modifications made by another transaction.
 
-Cách đúng là giữ lại **ý định nghiệp vụ** và bỏ lại **kết quả tính toán trên state cũ**:
+The right approach preserves **business intent** and discards **calculations made on stale state**:
 
     command = ReserveStock(productId, 7)
 
@@ -349,25 +349,25 @@ Cách đúng là giữ lại **ý định nghiệp vụ** và bỏ lại **kết
     latest = load(v13)
     latest.reserve(7)
 
-Command là ý định. Aggregate là state dùng để đánh giá ý định. Sau conflict, state phải được thay mới trước khi đánh giá lại.
+The command is the intent. The Aggregate is the state against which intent is evaluated. After a conflict, the state must be refreshed before re-evaluating.
 
-## 11. Phân biệt command với delta
+## 11. Distinguishing Command from Delta
 
-Sự phân biệt này giúp thiết kế retry dễ hơn.
+This distinction makes retry design clearer.
 
-Một command mô tả điều người dùng hoặc process muốn làm:
+A command describes what a user or process wants to do:
 
     ReserveStock(productId, quantity = 7)
 
-Một delta mô tả kết quả tính toán trên state cụ thể:
+A delta describes a computed result on a specific state:
 
     availableQuantity: 10 -> 3
 
-Delta thứ hai phụ thuộc vào phiên bản 12. Nếu state đã chuyển sang phiên bản 13, delta đó có thể không còn hợp lệ.
+The delta depends on version 12. Once state moves to version 13, that delta may no longer be valid.
 
-Vì vậy, application service nên giữ command hoặc một use case request bất biến xuyên suốt retry, còn Aggregate mới được tạo lại ở mỗi attempt.
+Therefore, the application service should keep the command or an immutable use-case request across retries, while instantiating a fresh Aggregate on each attempt.
 
-Có thể hình dung:
+You can picture it as:
 
     Command
        |
@@ -380,21 +380,21 @@ Có thể hình dung:
        v
     Conflict
        |
-       +---- bỏ kết quả state v12
+       +---- discard v12 state results
        |
        v
     Aggregate v13
        |
        v
-    Domain decision lần nữa
+    Domain decision again
 
-Retry như vậy bảo toàn ý định của người gọi nhưng không bảo toàn giả định về state.
+Retrying this way preserves the caller's intent without preserving stale state assumptions.
 
-## 12. Cẩn thận với các quyết định phụ thuộc thời gian
+## 12. Be Careful with Time-Dependent Decisions
 
-Re-evaluate không phải lúc nào cũng có nghĩa là chạy lại từng dòng code giống hệt nhau. Nếu domain decision phụ thuộc thời gian, thời gian cần được xác định theo đúng ngữ nghĩa của command.
+Re-evaluating does not always mean executing identical lines blindly. If a domain decision depends on time, time must be determined according to the command's exact semantics.
 
-Ví dụ:
+Example:
 
     ReserveStock(
         productId,
@@ -402,102 +402,102 @@ Ví dụ:
         expiresAt
     )
 
-Nếu command có một hạn sử dụng cụ thể, retry nên tiếp tục dùng expiresAt đã được xác định bởi nghiệp vụ.
+If the command specifies a fixed expiration timestamp, retries should continue using the business-determined `expiresAt`.
 
-Ngược lại, nếu rule nói "chỉ cho phép reservation trong giờ mở cửa hiện tại", lần đánh giá lại phải kiểm tra thời gian hiện tại theo clock của domain/application. Một retry sau vài giây có thể cho kết quả khác.
+Conversely, if a rule states "reservations are allowed only during current opening hours," re-evaluation must check the current time via the domain/application clock. A retry a few seconds later could yield a different outcome.
 
-Để kiểm thử được, không nên gọi trực tiếp system clock bên trong Aggregate. Có thể truyền một Clock hoặc một giá trị thời gian đã được xác định ở application boundary, tùy ngữ nghĩa của domain.
+To keep code testable, avoid calling the system clock directly inside the Aggregate. Pass a `Clock` or a timestamp resolved at the application boundary, depending on domain semantics.
 
-## 13. Cẩn thận với external side effects
+## 13. Be Careful with External Side Effects
 
-Retry Aggregate an toàn hơn khi phần thay đổi state được giới hạn trong transaction của Aggregate. Tình hình trở nên khó hơn nếu command vừa sửa Aggregate vừa gọi hệ thống bên ngoài.
+Retrying an Aggregate is straightforward when state changes remain scoped within the Aggregate's transaction. Things become harder if a command both mutates an Aggregate and calls external systems.
 
-Ví dụ:
+Example:
 
     reserve inventory
     charge payment
     publish message
 
-Nếu conflict xảy ra sau một side effect bên ngoài, việc chạy lại toàn bộ command có thể tạo duplicate charge hoặc duplicate request.
+If a conflict occurs after an external side effect, re-running the entire command can cause a duplicate charge or duplicate request.
 
-Vì vậy cần tách hai vấn đề:
+Therefore, separate two concerns:
 
-1. Retry việc đánh giá và ghi Aggregate.
-2. Retry các side effect bên ngoài.
+1. Retrying Aggregate evaluation and persistence.
+2. Retrying external side effects.
 
-Các side effect cần cơ chế phù hợp như idempotency key, outbox hoặc workflow/process manager tùy bài toán. Không nên giả định rằng một HTTP call hoặc payment request sẽ tự nhiên an toàn khi gọi lại.
+Side effects require suitable mechanisms such as idempotency keys, outbox, or workflows/process managers depending on the problem. Never assume an HTTP call or payment request is naturally safe to call again.
 
-Nếu payment đã được chấp nhận nhưng response bị mất, việc gửi lại request có thể tạo giao dịch thứ hai nếu bên nhận không nhận diện được request cũ. Đây là bài toán idempotency, khác với optimistic concurrency của Aggregate.
+If a payment was accepted yet the response was lost, resending the request can create a second transaction unless the receiver recognizes the earlier request. That is an idempotency problem, distinct from Aggregate optimistic concurrency.
 
-## 14. Domain Event phải được tạo từ kết quả commit hợp lệ
+## 14. Domain Events Must Originate from Valid Committed Outcomes
 
-Giả sử Aggregate tạo event:
+Suppose an Aggregate emits an event:
 
     StockReserved
 
-Khi lần đầu gọi reserve trên Aggregate v12, domain có thể tạo event trong bộ nhớ. Nếu save gặp concurrency conflict, event đó không được phát như thể reservation đã thành công.
+When `reserve` is first called on Aggregate v12, the domain may produce the event in memory. If saving encounters a concurrency conflict, that event must never be published as though the reservation succeeded.
 
-Luồng an toàn là:
+The safe flow is:
 
     load v12
        ↓
     reserve(7)
        ↓
-    tạo event trong unit of work
+    produce event in unit of work
        ↓
     save -> conflict
        ↓
-    bỏ unit of work và event chưa commit
+    discard unit of work and uncommitted event
        ↓
     load v13
        ↓
     reserve(7)
        ↓
-    save -> thành công
+    save -> succeeds
        ↓
-    commit event của lần thành công
+    commit event of the successful attempt
 
-Nếu sử dụng outbox, bản ghi outbox cũng phải thuộc cùng transaction với Aggregate update. Một event chỉ nên được đưa vào outbox khi lần ghi Aggregate tương ứng đã commit thành công.
+If using an outbox, the outbox record must also belong to the same transaction as the Aggregate update. An event should enter the outbox only when the corresponding Aggregate write commits successfully.
 
-Điều này ngăn event của một attempt thất bại đi ra ngoài hệ thống.
+This prevents events from a failed attempt from leaking to external systems.
 
-## 15. Idempotency vẫn cần thiết
+## 15. Idempotency Is Still Required
 
-Optimistic concurrency không tự giải quyết duplicate command.
+Optimistic concurrency does not automatically resolve duplicate commands.
 
-Giả sử người dùng bấm nút "Đặt hàng" hai lần. Hai request có thể có cùng ý định nghiệp vụ nhưng khác transaction. Nếu command được xử lý hai lần tuần tự, mỗi lần đều có thể hợp lệ.
+Suppose a user clicks "Place Order" twice. The two requests express the same business intent yet run in separate transactions. If processed sequentially twice, each execution might appear valid individually.
 
-Một idempotency key giúp domain/application phân biệt:
+An idempotency key helps the domain/application distinguish:
 
     reservationRequestId = R-123
 
-Request đầu tiên với R-123 thành công. Request thứ hai với cùng R-123 không nên tạo reservation thứ hai chỉ vì application service đang retry hoặc client gửi lại.
+The first request with `R-123` succeeds. A second request with the same `R-123` must not create a second reservation simply because the application service retried or the client resent it.
 
-Có thể lưu mapping:
+You can persist a mapping:
 
     idempotencyKey -> outcome
 
-Khi request đến lại:
+When a request arrives again:
 
-- nếu key đã hoàn tất, trả lại outcome đã lưu;
-- nếu key đang được xử lý, áp dụng cơ chế đồng bộ phù hợp;
-- nếu key chưa từng thấy, bắt đầu xử lý.
+- if the key already completed, return the stored outcome;
+- if the key is currently in flight, apply an appropriate synchronization mechanism;
+- if the key has never been seen, begin processing.
 
-Idempotency và optimistic concurrency bổ sung cho nhau:
+Idempotency and optimistic concurrency complement each other:
 
-| Cơ chế | Bảo vệ điều gì? |
+| Mechanism | What it protects |
 |---|---|
-| Version / optimistic concurrency | Không ghi đè state đã thay đổi bởi transaction khác |
-| Domain invariant | Không cho state rơi vào trạng thái nghiệp vụ không hợp lệ |
-| Idempotency key | Không xử lý cùng một ý định nhiều lần |
-| Transaction | Giữ các thay đổi trong một unit of work nguyên tử |
-| Outbox | Giữ việc phát integration event nhất quán với commit |
+| Version / optimistic concurrency | Prevents overwriting state modified by another transaction |
+| Domain invariant | Prevents state from entering a business-invalid condition |
+| Idempotency key | Prevents processing the same intent multiple times |
+| Transaction | Keeps changes within an atomic unit of work |
+| Outbox | Keeps integration event emission consistent with commit |
 
-## 16. Giới hạn số lần retry
+## 16. Limit the Number of Retries
 
-Conflict có thể liên tục xảy ra khi một Aggregate có mức cạnh tranh cao.
+Conflicts can occur continuously on a high-contention Aggregate.
 
-Ví dụ một SKU rất phổ biến:
+For example, a very popular SKU:
 
     A -> conflict
     B -> conflict
@@ -505,64 +505,64 @@ Ví dụ một SKU rất phổ biến:
     D -> conflict
     ...
 
-Nếu không có giới hạn, một request có thể giữ tài nguyên rất lâu.
+Without a limit, a single request can tie up resources for a long time.
 
-Thường nên có một retry budget rõ ràng:
+There should usually be an explicit retry budget:
 
     MAX_ATTEMPTS = 3
 
-Sau khi hết số lần thử, trả về một kết quả kỹ thuật như ConcurrentModification hoặc để tầng ứng dụng quyết định phản hồi phù hợp.
+Once attempts are exhausted, return a technical outcome such as `ConcurrentModification` or let the application layer decide the appropriate response.
 
-Số lần retry không nên được chọn chỉ vì "nhiều hơn sẽ an toàn hơn". Mỗi lần retry đều phải nạp lại dữ liệu, chạy domain logic và thực hiện persistence. Trong hệ thống có contention cao, retry quá nhiều có thể làm tăng contention thay vì giảm nó.
+The retry count should not be chosen simply on the assumption that "more is safer." Every retry reloads data, runs domain logic, and hits persistence. Under high contention, excessive retries can amplify contention rather than reduce it.
 
-## 17. Backoff chỉ giải quyết một phần bài toán
+## 17. Backoff Only Solves Part of the Problem
 
-Nếu nhiều request cùng xung đột, tất cả cùng retry ngay lập tức có thể tạo thêm một đợt cạnh tranh mới.
+If multiple requests collide simultaneously, having all of them retry immediately can trigger another wave of contention.
 
-Một policy kỹ thuật có thể dùng backoff và jitter giữa các attempt. Tuy nhiên backoff không thay thế việc reload và re-evaluate.
+A technical policy can use backoff and jitter between attempts. However, backoff does not replace reloading and re-evaluating.
 
-Trình tự vẫn phải là:
+The sequence must still be:
 
     conflict
        ↓
-    kết thúc transaction hiện tại
+    end current transaction
        ↓
-    chờ theo retry policy nếu cần
+    wait per retry policy if needed
        ↓
-    load state mới
+    load fresh state
        ↓
     evaluate domain command
        ↓
     conditional save
 
-Backoff thuộc infrastructure/application policy. Quy tắc "có được reserve hay không" vẫn thuộc domain.
+Backoff belongs to infrastructure/application policy. The rule "whether reserving is allowed" still belongs to the domain.
 
-## 18. Khi nào không nên retry?
+## 18. When Should You NOT Retry?
 
-Không phải mọi conflict đều đáng retry tự động.
+Not every conflict deserves an automatic retry.
 
-Có thể không retry hoặc yêu cầu người dùng xác nhận lại nếu:
+You may choose not to retry or to ask the user to re-confirm if:
 
-- command phụ thuộc vào một lựa chọn mà người dùng đã xem trên UI và lựa chọn đó không còn đúng;
-- thay đổi mới làm giá, hạn mức hoặc điều kiện hợp đồng thay đổi;
-- hành động có side effect không thể đảo ngược;
-- domain yêu cầu người dùng đưa ra quyết định mới khi dữ liệu thay đổi;
-- Aggregate có contention quá cao;
-- command đã hết hạn;
-- số lần retry vượt budget.
+- the command depended on a choice the user viewed on the UI and that choice no longer holds;
+- new changes altered pricing, limits, or contract terms;
+- the action carries irreversible side effects;
+- the domain requires the user to make a fresh decision when data changes;
+- the Aggregate experiences excessively high contention;
+- the command has expired;
+- attempts exceed the retry budget.
 
-Ví dụ người dùng xác nhận mua sản phẩm với giá 100.000 đồng. Trong lúc request chờ xử lý, giá thay đổi thành 120.000 đồng. Nạp lại Aggregate rồi tự động mua ở giá mới có thể đúng về mặt kỹ thuật nhưng sai về mặt nghiệp vụ. Retry lúc này phải dừng và yêu cầu một quyết định mới.
+For example, a user confirms buying an item at 100,000 VND. While the request waits, the price changes to 120,000 VND. Reloading the Aggregate and automatically buying at the new price may be technically valid yet business-wrong. Here retrying must stop and ask for a new decision.
 
-Điều này cho thấy "re-evaluate" không đồng nghĩa với "luôn làm lại". Nó có thể dẫn đến:
+This shows that "re-evaluate" does not mean "always redo it." It can lead to:
 
     ACCEPT
     REJECT
     REQUIRE_NEW_DECISION
     RETRY
 
-## 19. Một thiết kế rõ ràng cho kết quả re-evaluate
+## 19. An Explicit Design for Re-Evaluation Outcomes
 
-Thay vì dùng exception cho mọi trường hợp, application layer có thể biểu diễn kết quả domain một cách rõ ràng:
+Instead of using exceptions for every case, the application layer can model domain outcomes explicitly:
 
     public sealed interface ReservationDecision
             permits ReservationApproved,
@@ -585,13 +585,13 @@ Thay vì dùng exception cho mọi trường hợp, application layer có thể 
     ) implements ReservationDecision {
     }
 
-Sau khi reload, Aggregate hoặc domain service có thể trả về quyết định phù hợp.
+After reloading, the Aggregate or domain service can return the appropriate decision.
 
-Optimistic conflict chỉ làm application service quay lại bước load. Nó không quyết định kết quả domain.
+An optimistic conflict merely sends the application service back to the load step. It does not decide the domain outcome.
 
-## 20. Một phiên bản application service hoàn chỉnh hơn
+## 20. A More Complete Application Service Version
 
-Có thể tách việc thực hiện một attempt thành một unit of work:
+Each attempt's execution can be extracted into a unit of work:
 
     public ReservationResult reserve(
             ReserveStock command
@@ -634,124 +634,124 @@ Có thể tách việc thực hiện một attempt thành một unit of work:
         );
     }
 
-Điểm thiết kế quan trọng là transaction bao quanh cả load, domain decision và conditional save của một attempt.
+The key design point is that the transaction wraps loading, the domain decision, and the conditional save of a single attempt.
 
-Khi conflict xảy ra, transaction kết thúc. Attempt tiếp theo bắt đầu với repository load mới.
+When a conflict occurs, the transaction finishes. The next attempt starts with a fresh repository load.
 
-## 21. Test đúng bản chất của retry
+## 21. Testing the True Nature of Retries
 
-Một unit test hữu ích không chỉ kiểm tra rằng exception được bắt. Nó phải chứng minh rằng Aggregate được nạp lại và invariant được đánh giá trên state mới.
+A useful unit test does more than verify that an exception was caught. It must prove that the Aggregate was reloaded and invariants were evaluated against the fresh state.
 
-Có thể mô phỏng:
+You can simulate:
 
-    lần load 1:
+    load 1:
         version = 12
         available = 10
 
-    save lần 1:
+    save 1:
         OptimisticConcurrencyConflict
 
-    lần load 2:
+    load 2:
         version = 13
         available = 3
 
     domain:
         reserve(7)
 
-    kết quả:
+    result:
         InsufficientStock
 
-Test này bảo vệ một hành vi quan trọng: retry không được sử dụng state cũ.
+This test guards a vital behavior: retries must never use stale state.
 
-Một test khác kiểm tra trường hợp retry thành công:
+Another test verifies the successful retry case:
 
-    lần load 1:
+    load 1:
         version = 12
         available = 10
 
-    save lần 1:
+    save 1:
         conflict
 
-    lần load 2:
+    load 2:
         version = 13
         available = 10
 
     reserve(7)
 
-    save lần 2:
+    save 2:
         success
 
-    kết quả:
-        reservation thành công
+    result:
+        reservation succeeded
 
-Cũng nên kiểm tra rằng save lần hai sử dụng expected version của lần load thứ hai, không phải version của lần đầu.
+You should also assert that the second save uses the expected version from the second load, not the version from the first load.
 
-## 22. Test tránh lỗi "replay stale state"
+## 22. Tests That Catch "Replaying Stale State" Bugs
 
-Có một lỗi rất dễ lọt qua nếu test chỉ kiểm tra số lần gọi repository.
+A bug easily slips through if a test only asserts repository call counts.
 
-Giả sử developer viết:
+Suppose a developer writes:
 
     load v12
     reserve(7)
     conflict
     load v13
-    copy kết quả từ v12 sang v13
+    copy result from v12 into v13
     save v13
 
-Test có thể vẫn thấy "load hai lần" và "save hai lần", nhưng behavior vẫn sai.
+A test might still observe "two loads" and "two saves," yet the behavior is wrong.
 
-Một test tốt phải thay đổi state giữa hai lần load:
+A strong test must alter the state between the two loads:
 
-    lần 1: available = 10
-    lần 2: available = 3
+    attempt 1: available = 10
+    attempt 2: available = 3
 
-Sau đó yêu cầu reserve 7 phải thất bại với InsufficientStock.
+Then reserving 7 must fail with `InsufficientStock`.
 
-Nếu code vẫn thành công, test đã phát hiện việc retry đang replay stale calculation.
+If the code still succeeds, the test has exposed a retry that replays a stale calculation.
 
-## 23. Aggregate boundary ảnh hưởng trực tiếp đến conflict
+## 23. Aggregate Boundaries Directly Affect Conflicts
 
-Aggregate càng lớn, càng nhiều thay đổi không liên quan có thể làm tăng conflict cho cùng một write.
+The larger an Aggregate, the more unrelated updates can raise conflicts for a single write.
 
-Ví dụ nếu toàn bộ Order, CustomerProfile, PaymentPreferences và ShippingHistory nằm trong một Aggregate, một thay đổi nhỏ ở ShippingHistory có thể làm version của toàn bộ Aggregate tăng. Một thao tác khác đang cập nhật OrderLine vì vậy có thể bị conflict dù hai thay đổi nghiệp vụ không thực sự cần nhất quán cùng nhau.
+For example, if `Order`, `CustomerProfile`, `PaymentPreferences`, and `ShippingHistory` all sit inside one Aggregate, a small change to `ShippingHistory` increments the version of the whole Aggregate. Another operation updating an `OrderLine` can hit a conflict even though the two business changes do not actually need to be consistent together.
 
-Thiết kế Aggregate cần xác định đúng invariant cần bảo vệ cùng nhau.
+Aggregate design must pinpoint which invariants genuinely need protection together.
 
-Có thể tự hỏi:
+Ask:
 
-- Những dữ liệu nào phải nhất quán trong cùng một transaction?
-- Command này cần đọc những state nào để quyết định?
-- Nếu một phần state thay đổi, quyết định có phải được tính lại không?
-- Những thay đổi nào có thể tách thành Aggregate khác?
-- Conflict trên Aggregate này có đang xảy ra quá thường xuyên không?
+- Which data must be consistent within the same transaction?
+- Which state does this command need to read to make its decision?
+- If one part of the state changes, must the decision be recomputed?
+- Which changes can be separated into another Aggregate?
+- Are conflicts on this Aggregate happening too frequently?
 
-Nếu conflict quá nhiều, đừng chỉ tăng số lần retry. Có thể vấn đề nằm ở Aggregate boundary.
+If conflicts are too frequent, do not simply increase the retry count. The issue may lie in the Aggregate boundary.
 
-## 24. Retry và consistency giữa nhiều Aggregate
+## 24. Retries and Consistency Across Multiple Aggregates
 
-Một transaction có thể cần nhiều Aggregate. Khi đó việc retry phức tạp hơn vì có thể có nhiều version.
+A transaction may involve multiple Aggregates. Retrying becomes more complex because multiple versions are involved.
 
-Ví dụ:
+Example:
 
     Order v8
     Inventory v12
 
-Command đặt hàng cần cập nhật cả hai.
+An order-placement command needs to update both.
 
-Nếu hệ thống cần thay đổi cả hai trong một transaction nguyên tử, application service phải bảo đảm consistency theo thiết kế transaction của hệ thống. Nếu một Aggregate conflict, không nên tự ý commit phần còn lại rồi retry riêng mà không có mô hình bù trừ hoặc quy trình phù hợp.
+If the system must mutate both in one atomic transaction, the application service must enforce consistency according to the system's transaction design. If one Aggregate conflicts, never commit the remaining part and retry the other separately without a compensating model or suitable workflow.
 
-DDD khuyến khích giữ Aggregate nhỏ và bảo vệ invariant trong boundary của từng Aggregate. Khi business process cần phối hợp nhiều Aggregate, có thể dùng domain service, application service, process manager hoặc saga tùy yêu cầu consistency.
+DDD encourages keeping Aggregates small and protecting invariants inside each Aggregate's boundary. When a business process coordinates multiple Aggregates, use a domain service, application service, process manager, or saga depending on consistency needs.
 
-Điểm cốt lõi vẫn giữ nguyên: mỗi Aggregate được nạp lại trước khi đánh giá lại những quy tắc mà nó sở hữu.
+The core principle remains unchanged: each Aggregate is reloaded before re-evaluating the rules it owns.
 
-## 25. Eventual consistency không làm mất nhu cầu re-evaluate
+## 25. Eventual Consistency Does Not Remove the Need to Re-Evaluate
 
-Trong hệ thống phân tán, một read model có thể chưa phản ánh ngay state mới. Nếu command dùng dữ liệu stale từ read model để quyết định một invariant quan trọng, chỉ retry dựa trên read model đó có thể không đủ.
+In distributed systems, a read model may not reflect new state immediately. If a command uses stale data from a read model to decide a critical invariant, retrying solely against that read model is not enough.
 
-Invariant cần bảo vệ phải được kiểm tra tại nơi có authority cho state đó.
+An invariant that must be protected has to be verified where authority over that state resides.
 
-Ví dụ:
+Example:
 
     UI read model:
         available = 10
@@ -762,28 +762,28 @@ Ví dụ:
     write-side Aggregate:
         available = 3
 
-Nếu write-side Aggregate là nguồn có thẩm quyền, nó mới có thể quyết định reserve 7 còn hợp lệ hay không.
+If the write-side Aggregate is the authoritative source, only it can decide whether reserving 7 is still valid.
 
-Read model có thể dùng để hiển thị hoặc hỗ trợ quyết định, nhưng không nên được coi là bằng chứng cuối cùng cho invariant mà write side chịu trách nhiệm bảo vệ.
+Read models can display data or support decisions, yet should never be treated as the final proof for invariants owned by the write side.
 
-## 26. Quan sát retry để tìm contention thật
+## 26. Observing Retries to Uncover Real Contention
 
-Concurrency conflict là một tín hiệu vận hành hữu ích.
+Concurrency conflicts are a useful operational signal.
 
-Có thể ghi nhận:
+You can track:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| conflict count | Có bao nhiêu attempt thất bại vì version |
-| retry success rate | Bao nhiêu conflict cuối cùng retry thành công |
-| retry exhaustion | Bao nhiêu request hết retry budget |
-| conflicts per Aggregate type | Aggregate nào chịu contention cao |
-| attempts per successful command | Một command trung bình cần bao nhiêu attempt |
-| business rejection after conflict | Conflict thường dẫn đến reject hay vẫn thành công |
+| conflict count | How many attempts failed due to version mismatch |
+| retry success rate | How many conflicts eventually succeeded on retry |
+| retry exhaustion | How many requests exhausted the retry budget |
+| conflicts per Aggregate type | Which Aggregates experience high contention |
+| attempts per successful command | Average attempts needed per successful command |
+| business rejection after conflict | Whether conflicts usually lead to rejection or eventual success |
 
-Nếu một Aggregate thường xuyên cần 3 hoặc 4 attempt, vấn đề có thể nằm ở tải, partitioning hoặc Aggregate boundary.
+If an Aggregate regularly requires 3 or 4 attempts, the root issue may lie in load, partitioning, or Aggregate boundaries.
 
-Log cũng nên ghi correlation id và aggregate id, nhưng tránh ghi dữ liệu nhạy cảm không cần thiết. Một log hữu ích có thể cho biết:
+Logs should also record correlation IDs and aggregate IDs while avoiding unnecessary sensitive data. A useful log entry might indicate:
 
     aggregateType = InventoryItem
     aggregateId = SKU-42
@@ -791,112 +791,112 @@ Log cũng nên ghi correlation id và aggregate id, nhưng tránh ghi dữ liệ
     expectedVersion = 13
     outcome = INSUFFICIENT_STOCK_AFTER_CONFLICT
 
-Thông tin này giúp phân biệt "retry thất bại vì contention" với "retry thất bại vì business rule".
+This information helps distinguish "retry failed due to contention" from "retry failed due to business rules."
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-### Sai lầm 1: Retry trên cùng object
+### Mistake 1: Retrying on the same object
 
     catch (OptimisticConcurrencyConflict e) {
         repository.save(aggregate, aggregate.version());
     }
 
-Object vẫn chứa state cũ. Đây không phải re-evaluate.
+The object still contains stale state. This is not re-evaluation.
 
-### Sai lầm 2: Chỉ reload version
+### Mistake 2: Reloading only the version
 
     aggregate.setVersion(latestVersion);
 
-Đổi version không làm state bên trong Aggregate trở thành state mới.
+Changing the version does not turn the Aggregate's internal state into fresh state.
 
-### Sai lầm 3: Copy delta cũ vào Aggregate mới
+### Mistake 3: Copying an old delta onto the new Aggregate
 
-Delta được tính từ state cũ có thể không còn hợp lệ.
+A delta calculated from stale state may no longer be valid.
 
-### Sai lầm 4: Retry cả business exception
+### Mistake 4: Retrying business exceptions
 
-Nếu Aggregate nói "không đủ tồn", retry ngay lập tức không làm tồn kho tăng.
+If the Aggregate reports "insufficient stock," retrying immediately will not increase inventory.
 
-### Sai lầm 5: Retry vô hạn
+### Mistake 5: Infinite retries
 
-Contention có thể kéo dài và làm hệ thống tự tạo thêm tải.
+Contention can persist and cause the system to generate self-inflicted load.
 
-### Sai lầm 6: Phát domain event trước commit
+### Mistake 6: Publishing domain events before commit
 
-Attempt bị conflict nhưng event vẫn có thể bị gửi ra ngoài.
+An attempt may conflict while its event still leaks externally.
 
-### Sai lầm 7: Trộn database retry với domain retry
+### Mistake 7: Mixing database retries with domain retries
 
-Database timeout, deadlock và optimistic conflict có nguyên nhân khác nhau. Chúng cần policy riêng.
+Database timeouts, deadlocks, and optimistic conflicts have distinct causes. They require distinct policies.
 
-### Sai lầm 8: Bỏ qua idempotency
+### Mistake 8: Ignoring idempotency
 
-Retry có thể khiến cùng một request tạo side effect nhiều lần nếu side effect không được nhận diện bằng idempotency key.
+Retries can cause the same request to produce side effects multiple times if side effects are not identified by an idempotency key.
 
-### Sai lầm 9: Aggregate quá lớn
+### Mistake 9: Overly large Aggregates
 
-Conflict cao có thể là triệu chứng của boundary sai.
+High conflict rates can be a symptom of poor boundaries.
 
-### Sai lầm 10: Tự động chấp nhận state mới
+### Mistake 10: Automatically accepting new state
 
-Một số nghiệp vụ yêu cầu người dùng xác nhận lại khi giá, quyền hoặc điều kiện đã thay đổi. Không phải command nào cũng có thể tự động tiếp tục.
+Some business operations require the user to re-confirm when prices, permissions, or conditions have changed. Not every command can automatically continue.
 
-## 28. Công thức thiết kế có thể nhớ
+## 28. A Memorable Design Formula
 
-Một retry an toàn sau optimistic concurrency conflict có thể được mô tả ngắn gọn:
+A safe retry after an optimistic concurrency conflict can be summarized concisely:
 
     intent + fresh state + domain rules = new decision
 
-Trong đó:
+Where:
 
-- **intent** là command hoặc ý định nghiệp vụ ban đầu;
-- **fresh state** là Aggregate được nạp lại sau conflict;
-- **domain rules** là invariant và behavior của domain;
-- **new decision** là kết quả mới: thành công, từ chối, yêu cầu quyết định mới hoặc một conflict khác.
+- **intent** is the original command or business intention;
+- **fresh state** is the Aggregate reloaded after the conflict;
+- **domain rules** are the domain's invariants and behaviors;
+- **new decision** is the fresh outcome: success, rejection, requiring a new decision, or another conflict.
 
-Không nên dùng:
+Avoid:
 
     old state + old decision + new version = retry
 
-Công thức thứ hai chỉ làm thay đổi metadata của một quyết định đã cũ.
+The second formula merely alters metadata on a stale decision.
 
-## 29. Checklist triển khai
+## 29. Implementation Checklist
 
-Trước khi triển khai retry sau optimistic conflict, có thể kiểm tra:
+Before implementing retries after optimistic conflicts, check:
 
-- Aggregate có version hoặc cơ chế phát hiện concurrent modification không?
-- Persistence có conditional write theo expected version không?
-- Conflict có được phân biệt với business exception không?
-- Sau conflict, transaction hiện tại có kết thúc không?
-- Attempt mới có nạp Aggregate mới không?
-- Command gốc có được giữ bất biến không?
-- Domain method có chạy lại trên state mới không?
-- Invariant có được kiểm tra lại đầy đủ không?
-- Save lần retry có dùng version mới không?
-- Có retry budget không?
-- Có backoff khi contention cao không?
-- Domain event chỉ được commit cùng state thành công không?
-- Side effect bên ngoài có idempotency không?
-- Aggregate có quá lớn khiến conflict tăng không?
-- Test có thay đổi state giữa lần load thứ nhất và thứ hai không?
-- Có metric để quan sát conflict và retry không?
-- Có nghiệp vụ nào cần yêu cầu người dùng quyết định lại khi state thay đổi không?
+- Does the Aggregate have a version or concurrent modification detection mechanism?
+- Does persistence perform a conditional write checking the expected version?
+- Are conflicts distinguished from business exceptions?
+- After a conflict, does the current transaction terminate?
+- Does the new attempt load a fresh Aggregate?
+- Is the original command preserved unchanged?
+- Does the domain method re-run on the fresh state?
+- Are invariants fully re-checked?
+- Does the retry save use the new version?
+- Is there a retry budget?
+- Is there backoff under high contention?
+- Are domain events committed only alongside successful state writes?
+- Do external side effects have idempotency?
+- Is the Aggregate overly large, inflating conflicts?
+- Do tests change state between the first and second loads?
+- Are metrics tracking conflicts and retries?
+- Are there business cases requiring a fresh user decision when state changes?
 
-## 30. Kết luận
+## 30. Conclusion
 
-Thử lại sau xung đột đồng thời là một vòng ra quyết định mới. Version giúp hệ thống phát hiện rằng quyết định cũ được tạo trên state đã lỗi thời; Aggregate và domain behavior quyết định liệu ý định ban đầu còn hợp lệ trên state mới.
+Retrying after a concurrency conflict is a fresh decision cycle. The version lets the system detect that a previous decision was made on stale state; the Aggregate and domain behavior decide whether the original intent remains valid on the fresh state.
 
-Một thiết kế tốt giữ ba thứ tách biệt:
+A sound design keeps three things separate:
 
     Command
-      = người dùng muốn làm gì
+      = what the user wants to do
 
     Aggregate state
-      = hiện tại domain đang ở đâu
+      = where the domain currently stands
 
     Domain behavior
-      = với state hiện tại, việc đó có được phép không
+      = given the current state, is that permitted
 
-Khi conflict xảy ra, giữ lại command, bỏ kết quả tính toán trên state cũ, nạp lại Aggregate và chạy lại domain behavior. Nếu invariant còn đúng, commit phiên bản mới. Nếu invariant không còn đúng, trả kết quả nghiệp vụ tương ứng. Nếu thay đổi đã làm quyết định mất ý nghĩa, yêu cầu một quyết định mới.
+When a conflict happens, keep the command, discard calculations from stale state, reload the Aggregate, and re-run domain behavior. If invariants still hold, commit the new version. If invariants no longer hold, return the corresponding business outcome. If changes rendered the decision meaningless, ask for a new decision.
 
-Đó là cách optimistic concurrency trở thành một phần rõ ràng của mô hình nghiệp vụ thay vì một vòng lặp ghi dữ liệu ở tầng persistence.
+That is how optimistic concurrency becomes an explicit part of the business model rather than a persistence-layer write loop.

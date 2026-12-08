@@ -1,40 +1,40 @@
-# Đánh đổi hiệu năng với độ rõ ràng và khả năng kiểm chứng
+# Trading Off Performance Against Clarity and Verifiability
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Bối cảnh và đánh đổi** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta xem xét một tình huống thường gặp: làm thế nào để mã chạy đủ nhanh mà người khác vẫn hiểu được, kiểm thử được và thay đổi an toàn? Đây là một phần của mục tiêu chung: **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**.
+In the **Context and Trade-Offs** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we examine a common situation: how can code run fast enough while still remaining understandable, testable, and safe to change? This is part of the broader goal: **understanding the properties that determine whether source code is reliable, understandable, and changeable**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao cải thiện thời gian chạy hoặc mức sử dụng bộ nhớ đôi khi làm tăng độ phức tạp của mã.
-- Phân biệt vấn đề hiệu năng đã được đo với giả định rằng một cách viết “có vẻ nhanh hơn”.
-- So sánh hai cách triển khai Java theo **hành vi, chi phí thời gian, bộ nhớ và khả năng kiểm chứng**.
-- Đưa ra quyết định tối ưu hóa dựa trên yêu cầu thực tế, bằng chứng và mức độ rủi ro chấp nhận được.
+- Explain why improving runtime or memory usage sometimes increases code complexity.
+- Distinguish measured performance issues from assumptions that one style “looks faster”.
+- Compare two Java implementations by **behavior, time cost, memory cost, and verifiability**.
+- Make optimization decisions based on real requirements, evidence, and acceptable risk levels.
 
-## 2. Hiệu năng, độ rõ ràng và khả năng kiểm chứng là gì?
+## 2. What Are Performance, Clarity, and Verifiability?
 
-**Hiệu năng (performance)** phản ánh mức đáp ứng của hệ thống đối với các yêu cầu về tài nguyên và thời gian. Tùy bài toán, nhóm có thể quan tâm đến độ trễ của một yêu cầu, số yêu cầu xử lý trong một giây, thời gian hoàn tất tác vụ theo lô, mức dùng CPU, bộ nhớ hoặc áp lực thu gom rác (GC).
+**Performance** reflects how well a system meets resource and time requirements. Depending on the problem, a team may care about single-request latency, requests processed per second, batch job completion time, CPU usage, memory usage, or garbage collection (GC) pressure.
 
-**Độ rõ ràng (clarity)** là khả năng người đọc hiểu đoạn mã đang thực hiện quy tắc nào, dữ liệu đi qua các bước ra sao, điều kiện nào tạo ra kết quả và những giả định nào đang được sử dụng. Tên tốt, luồng điều khiển dễ theo dõi và trách nhiệm được chia hợp lý thường giúp cải thiện độ rõ ràng.
+**Clarity** is how easily a reader understands which rule the code executes, how data flows through steps, which conditions produce results, and which assumptions apply. Good names, followable control flow, and well-scoped responsibilities typically improve clarity.
 
-**Khả năng kiểm chứng (verifiability)** là khả năng tạo được bằng chứng đáng tin rằng hành vi thỏa mãn yêu cầu: có thể viết kiểm thử xác định được kết quả, tái hiện trường hợp biên, kiểm tra các bất biến (invariant), đo hiệu năng trong điều kiện phù hợp và quan sát sự cố. Kiểm thử tự động là một công cụ quan trọng nhưng không phải nguồn bằng chứng duy nhất.
+**Verifiability** is the ability to produce credible evidence that behavior meets requirements: writing deterministic tests, reproducing edge cases, checking invariants, measuring performance under suitable conditions, and observing incidents. Automated testing is an important tool, though not the only source of evidence.
 
-Ba thuộc tính này không luôn đối lập. Chọn thuật toán tốt hơn đôi khi **vừa nhanh hơn vừa dễ hiểu hơn**. Sự đánh đổi xuất hiện khi một tối ưu hóa đưa vào cấu trúc dữ liệu bổ sung, bộ nhớ đệm, trạng thái dùng chung, xử lý song song hoặc các nhánh đặc biệt. Những cơ chế đó có thể giảm thời gian chạy nhưng làm tăng số điều kiện cần hiểu và kiểm tra.
+These three attributes are not always in conflict. Picking a better algorithm is sometimes **both faster and easier to understand**. Trade-offs emerge when an optimization introduces extra data structures, caches, shared state, parallel execution, or special-case branches. Those mechanisms can cut runtime yet increase the number of conditions to understand and test.
 
-> **Nguyên tắc:** Chỉ chấp nhận độ phức tạp bổ sung khi lợi ích hiệu năng có liên quan đến yêu cầu của hệ thống và có bằng chứng đủ tin cậy. Mục tiêu là đáp ứng ràng buộc hiệu năng với mức phức tạp thấp nhất hợp lý, không phải tối đa hóa một chỉ số bằng mọi giá.
+> **Principle:** Accept additional complexity only when the performance gain relates to a system requirement and has credible evidence. The goal is meeting performance constraints with the lowest reasonable complexity, not maximizing one metric at any cost.
 
-## 3. Ví dụ Java: tra cứu giá theo mã sản phẩm
+## 3. Java Example: Price Lookup by Product SKU
 
-Giả sử dịch vụ nhận danh sách quy tắc giá theo `sku` và cần tra giá trong quá trình xử lý đơn hàng. Để tập trung vào phép tra cứu, ta quy định:
+Suppose a service receives a list of pricing rules by `sku` and must look up prices during order processing. To focus on the lookup operation, we specify:
 
-- Mỗi quy tắc có `sku` không `null` và giá nguyên theo VND, không âm.
-- Nếu có nhiều quy tắc trùng `sku`, **quy tắc xuất hiện đầu tiên trong danh sách** được ưu tiên.
-- Nếu không tìm thấy `sku`, kết quả là `OptionalLong.empty()`.
-- Danh sách dùng cho một lượt xử lý được xem như **ảnh chụp dữ liệu (snapshot)**; cập nhật giá cần tạo dữ liệu và chỉ mục mới.
+- Each rule has a non-`null` `sku` and a non-negative integer price in VND.
+- If multiple rules share the same `sku`, **the rule appearing first in the list** takes precedence.
+- If the `sku` is not found, the result is `OptionalLong.empty()`.
+- The list used for one processing pass is treated as a **data snapshot**; price updates must build new data and a new index.
 
-Ví dụ sử dụng **Java 17** để tận dụng `record`.
+The examples use **Java 17** to take advantage of `record`.
 
-### Cách A: duyệt danh sách, dễ theo dõi
+### Approach A: List Scan, Easy to Follow
 
 ```java
 import java.util.List;
@@ -65,13 +65,13 @@ public final class LinearPriceLookup {
 }
 ```
 
-Ưu điểm của cách này là ý định rất trực tiếp: duyệt lần lượt, tìm phần tử đầu tiên khớp mã, trả giá tương ứng. Không cần trạng thái hay bước chuẩn bị. Trình tự duyệt cũng thể hiện rõ quy tắc ưu tiên phần tử đầu tiên.
+The advantage here is direct intent: scan sequentially, find the first matching code, return its price. No state or preparation step is needed. Traversal order also directly expresses the first-element precedence rule.
 
-Nhược điểm là trong trường hợp xấu nhất, mỗi lần tra cứu phải xem hết `n` phần tử, tức thời gian **O(n)**. Nếu cùng một danh sách lớn được tra hàng chục nghìn lần, công việc lặp có thể đáng kể.
+The drawback is that in the worst case, each lookup inspects all `n` elements—**O(n)** time. If the same large list is queried tens of thousands of times, repeated work can become significant.
 
-### Cách B: tạo chỉ mục trước khi tra cứu nhiều lần
+### Approach B: Build an Index Before Repeated Lookups
 
-Thay vì duyệt danh sách ở mỗi lần tra cứu, ta có thể tạo một `Map` từ `sku` sang giá. Cách này thêm chi phí xây dựng chỉ mục và dùng bộ nhớ, đổi lại tra cứu trung bình nhanh hơn.
+Instead of scanning the list on every lookup, we can build a `Map` from `sku` to price. This adds index-building cost and memory usage in exchange for faster average lookups.
 
 ```java
 import java.util.HashMap;
@@ -94,10 +94,10 @@ public final class IndexedPriceLookup {
         Objects.requireNonNull(rules, "rules");
         Map<String, Long> result = new HashMap<>();
         for (PriceRule rule : rules) {
-            // Giữ giá của phần tử xuất hiện đầu tiên khi SKU trùng.
+            // Keep the price of the first occurrence when SKUs duplicate.
             result.putIfAbsent(rule.sku(), rule.priceVnd());
         }
-        return Map.copyOf(result); // Ảnh chụp chỉ đọc.
+        return Map.copyOf(result); // Read-only snapshot.
     }
 
     public static OptionalLong findPrice(Map<String, Long> index, String sku) {
@@ -109,39 +109,39 @@ public final class IndexedPriceLookup {
 }
 ```
 
-Các trách nhiệm được tách rõ: `buildIndex` xây dựng chỉ mục, `findPrice` chỉ tra cứu. `putIfAbsent` giữ đúng quy tắc **SKU trùng thì lấy phần tử đầu tiên**; nếu dùng `put`, kết quả sẽ ngầm đổi thành lấy phần tử cuối cùng. `Map.copyOf` tạo một bản ánh xạ không thể sửa qua API trả về, giúp người gọi không vô tình thay đổi chỉ mục giữa chừng.
+Responsibilities are clearly separated: `buildIndex` constructs the index, `findPrice` performs only lookup. `putIfAbsent` preserves the **duplicate SKU takes first occurrence** rule; using `put` would silently flip it to take the last occurrence. `Map.copyOf` produces an unmodifiable map through the returned API, preventing callers from mutating the index mid-flight.
 
-Lợi ích của cách B đi kèm những điều phải chú ý:
+Approach B's benefits come with things to watch closely:
 
-- Cần quyết định **khi nào tạo và thay thế chỉ mục**; chỉ mục cũ không tự cập nhật khi bảng giá thay đổi.
-- Cần thêm bộ nhớ cho bảng băm và chi phí chuẩn bị trước khi tra cứu.
-- Cần bảo đảm quy tắc trùng SKU và quy tắc dữ liệu đầu vào không bị đổi khi chuyển cách cài đặt.
-- Cần kiểm tra rằng một lượt xử lý luôn tra cứu trên **cùng phiên bản dữ liệu**, nhất là khi có cập nhật đồng thời.
+- Must decide **when to build and swap the index**; an old index does not auto-update when price tables change.
+- Requires extra memory for the hash table and preparation cost before lookups begin.
+- Must guarantee duplicate-SKU and input-validation rules stay unchanged across implementations.
+- Must verify that one processing pass queries **the same data version**, especially under concurrent updates.
 
-Đây là một đánh đổi thực tế: thuật toán hiệu quả hơn cho nhiều lần tra cứu, nhưng mô hình dữ liệu và vòng đời chỉ mục đòi hỏi thêm suy nghĩ, tài liệu và kiểm thử.
+This is a real trade-off: a more efficient algorithm for repeated lookups, yet data modeling and index lifecycles demand extra thought, documentation, and testing.
 
-## 4. Đánh giá chi phí: không chỉ nhìn một lần tra cứu
+## 4. Cost Evaluation: Look Beyond a Single Lookup
 
-Giả sử danh sách có `n` quy tắc và cần thực hiện `m` lần tra cứu. Với cách lập chỉ mục bằng bảng băm thông thường, có thể ước lượng:
+Suppose the list has `n` rules and `m` lookups are needed. With standard hash-table indexing, we can estimate:
 
-| Tiêu chí | Duyệt danh sách (A) | Tạo chỉ mục (B) |
+| Criterion | List scan (A) | Build index (B) |
 | --- | --- | --- |
-| Chuẩn bị | Không cần chỉ mục: **O(1)** phụ trội | Duyệt và lập chỉ mục: **O(n)** trung bình |
-| Một lần tra cứu | **O(n)** trong trường hợp xấu nhất | **O(1)** trung bình khi băm phân bố phù hợp |
-| `m` lần tra cứu | Tối đa **O(m × n)** | **O(n + m)** trung bình, gồm cả xây dựng chỉ mục |
-| Bộ nhớ phụ trội | **O(1)** cho thao tác tra cứu | **O(n)** cho chỉ mục |
-| Khi dữ liệu thay đổi | Tra trên danh sách mới theo cách gọi hiện tại | Cần xây lại hoặc cập nhật chỉ mục đúng cách |
-| Độ rõ ràng của quy tắc | Thể hiện trực tiếp thứ tự duyệt | Cần giải thích vòng đời và quy tắc xử lý SKU trùng |
+| Preparation | No index needed: **O(1)** overhead | Traverse and index: **O(n)** average |
+| Single lookup | **O(n)** worst case | **O(1)** average with suitable hash distribution |
+| `m` lookups | Up to **O(m × n)** | **O(n + m)** average, including index build |
+| Extra memory | **O(1)** for lookup operation | **O(n)** for the index |
+| When data changes | Query on new list per current call | Must rebuild or update index properly |
+| Rule clarity | Traversal order shown directly | Must explain lifecycle and duplicate-SKU handling |
 
-Độ phức tạp ở trên là mô hình để so sánh, **không phải kết quả đo thời gian thực tế**. Thời gian còn phụ thuộc kích thước dữ liệu, vị trí phần tử được tìm, chi phí tính mã băm và so sánh chuỗi, tải bộ nhớ, JVM, GC và mẫu truy cập. Với một danh sách rất ngắn hoặc chỉ tra một lần, chi phí tạo `Map` có thể khiến cách B chậm hơn. Khi cùng một snapshot được tra nhiều lần, chi phí xây dựng chỉ mục có cơ hội được bù lại.
+The complexities above are a comparative model, **not actual runtime measurements**. Execution time also depends on data size, target position, hashing and string-comparison cost, memory load, JVM, GC, and access patterns. For a very short list or a single lookup, building a `Map` can make Approach B slower. When the same snapshot is queried many times, index build cost has a chance to pay off.
 
-Như vậy, trước khi tối ưu hãy hỏi: một danh sách được tra **bao nhiêu lần**, dữ liệu **lớn đến đâu**, thay đổi **thường xuyên không**, mục tiêu **độ trễ hay thông lượng**, và **bộ nhớ còn bao nhiêu**?
+Thus, before optimizing ask: **how many times** is a list queried, **how large** is the data, **how frequently** does it change, is the goal **latency or throughput**, and **how much memory** is available?
 
-## 5. Khả năng kiểm chứng phải đi cùng tối ưu hóa
+## 5. Verifiability Must Accompany Optimization
 
-Khi thay cách triển khai, đích đầu tiên là **giữ nguyên hành vi theo hợp đồng**. Với ví dụ trên, những bất biến cần bảo vệ gồm: giá không âm, ưu tiên SKU xuất hiện đầu tiên, không tìm thấy thì trả về rỗng, dữ liệu đầu vào không hợp lệ được xử lý theo quy định, và chỉ mục thể hiện đúng snapshot đã chọn.
+When changing implementations, the first goal is **preserving contract behavior**. In the example above, invariants to protect include: non-negative prices, first-match precedence for duplicate SKUs, empty return when not found, invalid inputs handled per spec, and the index accurately reflecting the chosen snapshot.
 
-Một số ca kiểm thử JUnit 5 có thể viết như sau. Vì hai lớp chứa hai `record` riêng, mỗi cách dùng danh sách cùng nội dung tương ứng với kiểu của nó:
+Some JUnit 5 test cases can be written as follows. Because the two classes declare two separate `record` types, each approach uses a list of its matching type with identical contents:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -191,80 +191,80 @@ class PriceLookupTest {
 }
 ```
 
-Các kiểm thử này xác nhận **một số trường hợp quan trọng**, chứ chưa chứng minh hai cách luôn tương đương. Để tăng độ tin cậy, có thể tạo nhiều tập dữ liệu hợp lệ khác nhau và đối chiếu kết quả hai thuật toán với cùng `sku` (kiểm thử đối chiếu/differential testing), đặc biệt với danh sách rỗng, SKU trùng, giá bằng `0`, mã không tồn tại và danh sách lớn.
+These tests confirm **several important cases**, though they do not prove equivalence in every scenario. To raise confidence, generate varied valid datasets and compare results from both algorithms for the same `sku` (differential testing), especially with empty lists, duplicate SKUs, zero prices, missing codes, and large lists.
 
-Với hệ thống có nhiều luồng hoặc thay đổi dữ liệu theo thời gian, còn phải kiểm tra hành vi khi **snapshot được thay thế**. Chẳng hạn, cách thiết kế giữ `Map` bất biến theo phiên bản và chuyển cả tham chiếu sang bản mới sẽ dễ lý giải hơn so với việc nhiều luồng cùng sửa một `HashMap` dùng chung. Bất biến của `Map` không tự bảo đảm toàn bộ cơ chế xuất bản và chuyển phiên bản đều đúng; cần thiết kế và kiểm chứng cả vòng đời cập nhật.
+For multi-threaded systems or data changing over time, you must also test behavior when the **snapshot is swapped**. For example, keeping a versioned immutable `Map` and swapping the reference atomically is easier to reason about than having multiple threads mutate a shared `HashMap`. Map immutability alone does not guarantee the entire publishing and version-switching mechanism is right; the full update lifecycle must be designed and verified.
 
-## 6. Đo hiệu năng sao cho đáng tin
+## 6. Measuring Performance Reliably
 
-Chỉ nhìn vào mã hoặc đo một lần bằng `System.nanoTime()` thường không đủ để kết luận một phương án nhanh hơn. JVM có cơ chế biên dịch JIT, tối ưu tại thời gian chạy và GC; số đo còn chịu ảnh hưởng của môi trường, đầu vào và cách xây phép thử.
+Merely reading code or measuring once with `System.nanoTime()` is rarely enough to conclude one approach is faster. The JVM performs JIT compilation, runtime optimizations, and GC; measurements also depend on environment, inputs, and test design.
 
-Một quy trình phù hợp gồm:
+A sound process includes:
 
-1. **Đặt mục tiêu có đơn vị:** ví dụ p95 độ trễ tra cứu cần đáp ứng một giới hạn đã xác định, hoặc toàn bộ đợt xử lý phải hoàn tất trong ngân sách thời gian và bộ nhớ. Chọn ngưỡng từ yêu cầu thực tế, không tự đặt sau khi nhìn số đo.
-2. **Tìm điểm nghẽn trước:** thu thập số liệu từ profiler, metrics hoặc tracing ở môi trường đại diện để biết chi phí nằm ở truy vấn dữ liệu, tính toán, cấp phát bộ nhớ hay I/O. Tối ưu sai vị trí thường không cải thiện trải nghiệm.
-3. **Thiết kế phép đo đại diện:** sử dụng kích thước danh sách, số lần tra, tỷ lệ tìm thấy/không tìm thấy và tần suất cập nhật tương tự môi trường mục tiêu. Đo cả lúc xây chỉ mục nếu ứng dụng thực sự phải trả chi phí đó.
-4. **So sánh trong điều kiện tương đương:** sử dụng cùng JDK, cấu hình JVM, phần cứng và dữ liệu; chạy nhiều lượt. Với microbenchmark Java, có thể dùng **JMH** để kiểm soát warm-up, fork và cách sử dụng kết quả, tránh nhiều sai lệch thường gặp.
-5. **Kiểm tra tác động toàn hệ thống:** theo dõi thông lượng, các phân vị độ trễ (p95/p99 khi thích hợp), bộ nhớ, cấp phát và GC. Một tối ưu hóa nhỏ ở hàm có thể không cải thiện độ trễ đầu cuối, thậm chí làm tăng áp lực bộ nhớ.
-6. **Kiểm chứng hành vi sau thay đổi:** chạy kiểm thử hồi quy, kiểm tra các bất biến và so sánh kết quả trước khi chấp nhận phương án mới.
+1. **Set goals with units:** e.g., p95 lookup latency must meet a defined bound, or an entire batch must finish within time and memory budgets. Pick thresholds from real requirements, not after seeing measurements.
+2. **Find bottlenecks first:** gather profiler, metrics, or tracing data in a representative environment to see whether cost sits in data queries, computation, memory allocation, or I/O. Optimizing the wrong spot rarely improves user experience.
+3. **Design representative benchmarks:** use list sizes, lookup counts, hit/miss ratios, and update frequencies resembling the target environment. Measure index build time as well if the app actually pays that cost.
+4. **Compare under equivalent conditions:** use the same JDK, JVM flags, hardware, and data; run multiple iterations. For Java microbenchmarks, **JMH** can control warm-up, forking, and result consumption to avoid common measurement biases.
+5. **Check system-wide impact:** monitor throughput, latency percentiles (p95/p99 as appropriate), memory, allocations, and GC. A micro-optimization in one method may not improve end-to-end latency and might even increase memory pressure.
+6. **Verify behavior after changes:** run regression tests, check invariants, and compare outputs before accepting the new approach.
 
-Ví dụ, nếu một đợt xử lý có 100.000 quy tắc nhưng chỉ tra đúng **một** SKU, việc tạo chỉ mục cho cả danh sách có thể không hợp lý. Nếu cùng dữ liệu được tra **rất nhiều lần**, cách lập chỉ mục đáng thử nghiệm. Hai tình huống chỉ giúp xác định **giả thuyết**; kết luận cuối cùng cần dựa trên số đo.
+For instance, if a batch has 100,000 rules yet looks up only **one** SKU, indexing the whole list is likely unwarranted. If the same data is queried **very many times**, indexing is worth testing. Those two scenarios only establish **hypotheses**; final conclusions rest on measurements.
 
-### Phân biệt ba loại bằng chứng
+### Distinguishing Three Types of Evidence
 
-| Bằng chứng | Câu hỏi trả lời | Điều không thể kết luận chỉ từ đó |
+| Evidence | Question answered | What cannot be concluded from it alone |
 | --- | --- | --- |
-| Kiểm thử chức năng | Kết quả có đúng theo các trường hợp được kiểm tra không? | Phương án có đạt mục tiêu hiệu năng không? |
-| Benchmark/profiling | Chi phí thực thi ở điều kiện đo cụ thể ra sao? | Mọi trường hợp nghiệp vụ đều đúng không? |
-| Metrics vận hành | Hệ thống thật có đáp ứng mục tiêu dưới tải thực tế không? | Một nhánh thuật toán có đúng với mọi đầu vào không? |
+| Functional tests | Are outputs right for the tested cases? | Does the approach meet performance goals? |
+| Benchmarks / profiling | What is the execution cost under specific test conditions? | Are all business cases correct? |
+| Operational metrics | Does the live system meet goals under real load? | Is an algorithm branch right for every input? |
 
-Một thay đổi hiệu năng đáng tin cần được nhìn từ **cả tính đúng đắn lẫn số liệu đo được**, phù hợp với mục tiêu của dịch vụ.
+A reliable performance change needs evaluation from **both correctness and measured metrics**, aligned with service goals.
 
-## 7. Những kiểu tối ưu hóa dễ phát sinh đánh đổi
+## 7. Optimization Types That Readily Create Trade-Offs
 
-Không phải mọi kỹ thuật tăng tốc đều có cùng chi phí duy trì:
+Not all speed-up techniques carry the same maintenance cost:
 
-| Kỹ thuật | Lợi ích có thể đạt | Rủi ro đối với độ rõ ràng và kiểm chứng | Cách giảm rủi ro |
+| Technique | Potential benefit | Risks to clarity and verifiability | Risk mitigation |
 | --- | --- | --- | --- |
-| Dùng chỉ mục/bảng băm | Giảm chi phí tra cứu lặp | Thêm bộ nhớ, bước xây chỉ mục, quy tắc trùng khóa | Tách hàm xây và tra; xác định vòng đời snapshot; kiểm thử trùng khóa |
-| Cache kết quả | Tránh tính toán hoặc I/O lặp | Dữ liệu cũ, vô hiệu hóa cache, khó tái hiện lỗi theo thời gian | Xác định thời hạn/điều kiện vô hiệu hóa, quan sát hit/miss, kiểm thử dữ liệu hết hạn |
-| Xử lý song song | Tăng thông lượng nếu tác vụ đủ độc lập | Race condition, thứ tự kết quả khó dự đoán, kiểm thử không ổn định | Hạn chế trạng thái dùng chung; quy định tính độc lập và thứ tự; kiểm thử đồng thời |
-| Gom lô/batch | Giảm chi phí từng thao tác I/O | Tăng độ trễ chờ, lỗi một phần và cơ chế retry phức tạp | Quy định kích thước lô, tính idempotent, xử lý lỗi từng mục |
-| Tối ưu vi mô (micro-optimization) | Giảm một lượng chi phí nhỏ trong đoạn rất nóng | Biểu thức khó đọc, phụ thuộc chi tiết JVM, lợi ích dễ mất sau nâng cấp | Chỉ dùng khi profiler chỉ rõ điểm nóng; benchmark và ghi rõ lý do |
+| Indexes / hash tables | Cuts repeated lookup cost | Extra memory, index build step, key-collision/duplicate rules | Separate build and lookup; define snapshot lifecycle; test duplicate keys |
+| Result caching | Avoids repeated compute or I/O | Stale data, cache invalidation, time-dependent bugs hard to reproduce | Define TTL/invalidation rules, monitor hit/miss, test expired data |
+| Parallel processing | Boosts throughput if tasks are independent | Race conditions, unpredictable result order, flaky tests | Limit shared state; specify independence and ordering; concurrency tests |
+| Batching | Reduces per-operation I/O overhead | Higher wait latency, partial failures, complex retry logic | Define batch sizes, idempotency, per-item error handling |
+| Micro-optimization | Cuts small overhead in very hot code | Hard-to-read expressions, JVM-detail coupling, gains lost on upgrades | Use only when profiler pinpoints hot spot; benchmark and document rationale |
 
-Điều đáng cân nhắc không chỉ là *“Có nhanh hơn không?”* mà còn là *“Khi phát hiện sai lệch hoặc yêu cầu thay đổi, nhóm có thể tìm nguyên nhân và sửa an toàn không?”*. Một bộ nhớ đệm có tỷ lệ hit cao nhưng trả dữ liệu lỗi thời ở bước thanh toán có thể gây hậu quả nghiêm trọng hơn việc chậm thêm một chút.
+What matters is not only *“Is it faster?”* but also *“When a discrepancy is spotted or requirements change, can the team find the root cause and fix it safely?”*. A cache with a high hit rate that returns stale data during checkout can cause far worse damage than being slightly slower.
 
-## 8. Cách ra quyết định trong dự án
+## 8. Making Decisions in a Project
 
-Có thể dùng các câu hỏi dưới đây trong code review hoặc cuộc thảo luận thiết kế:
+The questions below can guide code reviews or design discussions:
 
-1. **Yêu cầu hiệu năng cụ thể là gì?** Cần thời gian phản hồi, thông lượng hay giới hạn bộ nhớ nào; mức vi phạm hiện tại ra sao?
-2. **Điểm nghẽn đã được xác định chưa?** Phần mã dự định tối ưu có thực sự ảnh hưởng đáng kể đến chỉ số đầu cuối không?
-3. **Phương án đơn giản nhất đáp ứng yêu cầu là gì?** Có thể giảm số lần gọi, tránh công việc thừa hoặc thay cấu trúc dữ liệu trước khi thêm trạng thái phức tạp không?
-4. **Hành vi nào cần được giữ nguyên?** Đặc biệt là thứ tự, trường hợp rỗng, dữ liệu trùng, lỗi đầu vào và ngữ nghĩa cập nhật.
-5. **Chi phí mới là gì?** Bộ nhớ, khởi tạo, độ trễ khi cập nhật, khó quan sát, khó kiểm thử và công bảo trì.
-6. **Có thể cô lập tối ưu hóa không?** Một API rõ ràng và các hàm thuần sẽ giúp kiểm thử và thay thế phương án dễ hơn.
-7. **Bằng chứng có đủ chưa?** Có kiểm thử hồi quy, benchmark đại diện và số liệu vận hành để xác nhận hiệu quả không?
+1. **What is the concrete performance requirement?** Which response time, throughput, or memory limit is needed, and how badly is it violated today?
+2. **Has the bottleneck been identified?** Does the code slated for optimization meaningfully affect end-to-end metrics?
+3. **What is the simplest approach meeting requirements?** Can we reduce calls, skip redundant work, or change data structures before adding complex state?
+4. **Which behaviors must stay unchanged?** Especially ordering, empty cases, duplicates, invalid-input errors, and update semantics.
+5. **What are the new costs?** Memory, startup, update delay, reduced observability, harder testing, and maintenance effort.
+6. **Can the optimization be isolated?** Clean APIs and pure functions make testing and swapping implementations easier.
+7. **Is the evidence sufficient?** Are regression tests, representative benchmarks, and operational metrics confirming effectiveness?
 
-### Ba lựa chọn hợp lý trong ba bối cảnh
+### Three Reasonable Choices in Three Contexts
 
-| Bối cảnh | Quyết định nên cân nhắc | Lý do |
+| Context | Decision to consider | Rationale |
 | --- | --- | --- |
-| Danh sách nhỏ, tra một vài lần, chưa có vấn đề độ trễ | Giữ duyệt tuần tự | Cách đọc đơn giản, tránh chi phí xây dựng và duy trì chỉ mục. |
-| Danh sách lớn, tra rất nhiều lần trên cùng snapshot | Thử dùng chỉ mục bất biến, đo toàn bộ chi phí | Có khả năng giảm thời gian lặp lại, trong khi snapshot giúp dễ kiểm chứng hơn. |
-| Dữ liệu cập nhật liên tục và yêu cầu luôn thấy giá mới nhất | Làm rõ mô hình nhất quán trước khi cache hoặc lập chỉ mục | Có thể phải ưu tiên tính đúng đắn và cơ chế cập nhật hơn tốc độ tra cứu đơn lẻ. |
+| Small list, queried a few times, no latency issue | Keep linear scan | Simple to read, avoids index construction and maintenance cost. |
+| Large list, queried very many times on same snapshot | Try immutable index, measure total cost | Likely reduces repeated scan time, while snapshots ease verification. |
+| Continuously updated data requiring latest prices | Clarify consistency model before caching or indexing | Correctness and update mechanics may outweigh single-lookup speed. |
 
-Quyết định có thể thay đổi khi quy mô, tải hoặc yêu cầu đổi khác. Ghi lại **lý do lựa chọn**, điều kiện áp dụng và kết quả đo quan trọng giúp người đến sau biết khi nào cần đánh giá lại.
+Decisions can change when scale, load, or requirements shift. Recording **choice rationale**, applicability conditions, and key measurements helps future maintainers know when to re-evaluate.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. Vì sao `Map` tra cứu trung bình O(1) không có nghĩa toàn bộ bài toán dùng `Map` luôn nhanh hơn duyệt danh sách?
-2. Nếu thay `putIfAbsent` thành `put` trong ví dụ, hành vi nào sẽ thay đổi khi có SKU trùng? Tại sao đây là lỗi về tính đúng đắn, dù kết quả benchmark có thể tốt?
-3. Một cache làm giảm p95 độ trễ nhưng đôi lúc trả giá cũ. Bạn cần biết thêm điều gì trước khi chấp nhận?
-4. Độ bao phủ kiểm thử 100% có đủ chứng minh tối ưu hóa giữ nguyên hành vi và đạt mục tiêu hiệu năng không?
+1. Why does an average O(1) `Map` lookup not mean using `Map` is always faster overall than scanning a list?
+2. If `putIfAbsent` is replaced with `put` in the example, what behavior changes with duplicate SKUs? Why is this a correctness bug even if benchmark numbers look great?
+3. A cache cuts p95 latency yet occasionally returns stale prices. What else do you need to know before accepting it?
+4. Is 100% test coverage enough to prove an optimization preserves behavior and meets performance goals?
 
-**Gợi ý:** (1) Phải tính cả chi phí tạo chỉ mục, bộ nhớ, số lần tra và cập nhật dữ liệu. (2) `put` ghi đè giá trước, làm quy tắc ưu tiên phần tử đầu tiên thành phần tử cuối; nhanh không bù được sai đặc tả. (3) Yêu cầu nhất quán dữ liệu, tác động sai giá, cơ chế vô hiệu hóa và kết quả đo trong tải thực. (4) Không; cần ca kiểm thử đúng rủi ro, đối chiếu hành vi và phép đo hiệu năng đại diện.
+**Hints:** (1) You must include index creation cost, memory, lookup count, and data updates. (2) `put` overwrites earlier prices, flipping first-match precedence to last-match; speed does not compensate for violating the specification. (3) Data consistency requirements, impact of wrong prices, invalidation mechanism, and measurements under real load. (4) No; you need risk-targeted test cases, behavioral differential checks, and representative performance measurements.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-**Hiệu năng là một thuộc tính chất lượng, nhưng không đứng riêng khỏi tính đúng đắn, độ rõ ràng và khả năng kiểm chứng.** Hãy ưu tiên giải pháp rõ ràng đáp ứng yêu cầu; khi có điểm nghẽn đã đo được, chọn tối ưu hóa có lợi ích đáng kể, giữ hợp đồng hành vi và cô lập phần phức tạp để dễ kiểm thử. Một hệ thống chỉ thật sự dễ phát triển lâu dài khi nhóm vừa có thể **tin vào kết quả**, vừa có thể **hiểu và thay đổi mã** một cách an toàn.
+**Performance is a quality attribute, yet it does not stand apart from correctness, clarity, and verifiability.** Prefer clear solutions that meet requirements; when a measured bottleneck exists, pick optimizations with substantial gains, preserve behavioral contracts, and isolate complexity for testability. A system remains sustainable long-term only when the team can both **trust the results** and **understand and change the code** safely.

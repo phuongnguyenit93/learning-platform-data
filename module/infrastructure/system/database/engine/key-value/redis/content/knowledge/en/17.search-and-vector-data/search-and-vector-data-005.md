@@ -1,62 +1,62 @@
-# FT.SEARCH, bộ lọc, sắp xếp và phân trang
+# FT.SEARCH, Filtering, Sorting, and Pagination
 
-## 1. Bài toán: truy vấn nhiều điều kiện trên dữ liệu Redis
+## 1. The Problem: Multi-Condition Queries on Redis Data
 
-Redis là nền tảng dữ liệu khóa–giá trị với String, Hash, Set, Sorted Set, Streams, TTL và các khả năng vận hành như persistence, replication, clustering. Các lệnh truyền thống như GET, HGET, SMEMBERS hoặc ZRANGE đặc biệt hiệu quả khi **đã biết key** hoặc cấu trúc truy cập. Nhưng một ứng dụng bán hàng có thể cần trả lời:
+Redis is a key-value data platform with Strings, Hashes, Sets, Sorted Sets, Streams, TTL, and operational capabilities such as persistence, replication, and clustering. Traditional commands like GET, HGET, SMEMBERS, or ZRANGE are especially efficient when **the key or access structure is already known**. Yet an e-commerce application might need to answer:
 
-> Tìm sản phẩm có tên chứa “mouse”, thuộc danh mục electronics, giá từ 100 đến 800, còn hàng; sắp xếp theo giá tăng dần và hiển thị 20 kết quả mỗi trang.
+> Find products whose name contains "mouse", belong to category electronics, cost between 100 and 800, and are in stock; sort by ascending price and display 20 results per page.
 
-Nếu chỉ dùng các lệnh Hash thông thường, ứng dụng có thể phải duy trì nhiều chỉ mục thủ công, hoặc quét rất nhiều key rồi lọc ở phía Java. **Redis Search** cung cấp khả năng tạo chỉ mục tìm kiếm trên dữ liệu Redis và truy vấn bằng **FT.SEARCH**: kết hợp từ khóa, bộ lọc field, sắp xếp và phân trang ngay tại lớp tìm kiếm.
+Using plain Hash commands alone, the application might have to maintain numerous manual indexes or scan many keys and filter in Java. **Redis Search** provides secondary search indexing over Redis data and querying via **FT.SEARCH**: combining keywords, field filters, sorting, and pagination right at the search layer.
 
 ~~~mermaid
 flowchart LR
-    A["Hash/JSON dữ liệu sản phẩm"] --> B["Search index: idx:catalog"]
-    C["Ứng dụng Java"] --> D["FT.SEARCH: query + filter + sort + limit"]
+    A["Product Hash/JSON data"] --> B["Search index: idx:catalog"]
+    C["Java application"] --> D["FT.SEARCH: query + filter + sort + limit"]
     D --> B
-    B --> E["ID bản ghi + field được yêu cầu"]
+    B --> E["Record IDs + requested fields"]
     E --> C
 ~~~
 
-**Phân biệt quan trọng:** FT.SEARCH **không phải** lệnh bắt buộc có trên mọi Redis server cũ hoặc bản Redis chỉ cung cấp lệnh dữ liệu lõi. Nó thuộc khả năng **Redis Search/RediSearch**: có thể được cung cấp qua Redis Stack, module Search hoặc các phiên bản/phân phối Redis tích hợp chức năng tìm kiếm. Tên lệnh, khả năng indexing, vector và phiên bản DIALECT phải được kiểm chứng trên **chính server triển khai**. Đừng giả định một Redis instance chỉ chạy SET/GET sẽ nhận FT.SEARCH.
+**Important distinction:** FT.SEARCH **is not** a command guaranteed on every legacy Redis server or core-only Redis build. It belongs to **Redis Search/RediSearch** capabilities: provided via Redis Stack, a Search module, or Redis versions/distributions with integrated search features. Command availability, indexing, vector capabilities, and DIALECT versions must be verified on the **actual target server**. Never assume a Redis instance running SET/GET accepts FT.SEARCH.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tạo index nhỏ với **FT.CREATE** trên Redis Hash và hiểu quan hệ giữa dữ liệu gốc và trường được lập chỉ mục.
-2. Viết truy vấn **FT.SEARCH** kết hợp TEXT, TAG và NUMERIC, hiểu toán tử AND/OR/NOT và xử lý trường thiếu.
-3. Dùng **SORTBY**, **RETURN**, **WITHSCORES** và **LIMIT** để nhận đúng dữ liệu cần hiển thị.
-4. Thiết kế phân trang ổn định tương đối, nhận biết giới hạn của **offset pagination** khi dữ liệu liên tục thay đổi.
-5. Hạn chế đầu vào không an toàn, sử dụng **PARAMS/DIALECT** và allowlist cho field/sort.
-6. Quan sát kế hoạch truy vấn, thử lệnh từ redis-cli, gọi từ Java và hiểu phần mở rộng sang tìm kiếm vector.
+1. Create a small index with **FT.CREATE** on Redis Hashes and understand the relationship between source data and indexed fields.
+2. Write **FT.SEARCH** queries combining TEXT, TAG, and NUMERIC, understand AND/OR/NOT operators, and handle missing fields.
+3. Use **SORTBY**, **RETURN**, **WITHSCORES**, and **LIMIT** to retrieve exactly the data needed for display.
+4. Design reasonably stable pagination and recognize the limits of **offset pagination** under concurrent data changes.
+5. Restrict unsafe input using **PARAMS/DIALECT** and allowlists for fields/sorting.
+6. Inspect query plans, test commands from redis-cli, invoke from Java, and understand extensions into vector search.
 
-## 2. Trước khi FT.SEARCH: cần có index tìm kiếm
+## 2. Before FT.SEARCH: You Need a Search Index
 
-### 2.1. FT.SEARCH tìm trong index, không tự quét mọi Redis key
+### 2.1. FT.SEARCH Queries an Index, Not Every Redis Key Automatically
 
-Mô hình logic gồm hai phần:
+The logical model has two parts:
 
-- **Dữ liệu nguồn:** Hash hoặc JSON được ứng dụng ghi bằng các lệnh tương ứng, ví dụ **HSET lab:catalog:p1001 ...**.
-- **Chỉ mục Search:** định nghĩa tập key cần lập chỉ mục và cách diễn giải các field là **TEXT**, **TAG**, **NUMERIC**, **GEO**, **VECTOR**... Các query FT.SEARCH dùng index này để tìm tài liệu phù hợp.
+- **Source data:** Hashes or JSON documents written by the application using corresponding commands, e.g., **HSET lab:catalog:p1001 ...**.
+- **Search index:** defines which keys to index and how to interpret fields as **TEXT**, **TAG**, **NUMERIC**, **GEO**, **VECTOR**, etc. FT.SEARCH queries use this index to locate matching documents.
 
-Nếu đã tạo Hash nhưng không có index bao phủ key hoặc field cần tìm, FT.SEARCH không tự động biết phải tìm ở đâu. Nếu trường không được khai báo trong schema chỉ mục, truy vấn lọc theo trường đó thường không thể thực hiện như mong muốn.
+If Hashes exist without an index covering the target keys or fields, FT.SEARCH does not automatically know where to look. If a field is not declared in the index schema, filtering by that field typically will not work as desired.
 
-Các field có nhiều vai trò:
+Fields serve different roles:
 
-| Khai báo | Đặc tính | Ví dụ |
+| Declaration | Characteristics | Examples |
 | --- | --- | --- |
-| **TEXT** | Phân tích văn bản thành token để tìm từ khóa; có thể áp dụng trọng số/relevance | title, description |
-| **TAG** | Lọc giá trị phân loại/tập nhãn, phù hợp ID/danh mục/brand chuẩn hóa | category, brand |
-| **NUMERIC** | Truy vấn khoảng số và so sánh | price, rating, stock |
-| **GEO** | Lọc theo khoảng cách địa lý | location |
-| **VECTOR** | Truy vấn tương đồng trên embedding | embedding |
-| **SORTABLE** | Chuẩn bị field để dùng SORTBY hiệu quả và đúng cấu hình | price, created_at |
+| **TEXT** | Tokenizes text for keyword search; can apply weights/relevance | title, description |
+| **TAG** | Filters categorical/label values, ideal for normalized IDs/categories/brands | category, brand |
+| **NUMERIC** | Numeric range queries and comparisons | price, rating, stock |
+| **GEO** | Geographic distance filtering | location |
+| **VECTOR** | Similarity queries over embeddings | embedding |
+| **SORTABLE** | Prepares fields for efficient and properly configured SORTBY | price, created_at |
 
-**SORTABLE không thay thế kiểu trường.** Ví dụ **price NUMERIC SORTABLE** vừa hỗ trợ lọc số vừa hỗ trợ sắp xếp; **category TAG** chỉ giúp lọc TAG và nếu cần sắp xếp theo category thì phải xem khả năng/cấu hình SORTABLE của trường đó.
+**SORTABLE does not replace a field type.** For instance, **price NUMERIC SORTABLE** supports both numeric filtering and sorting; **category TAG** only enables TAG filtering, and if sorting by category is needed, check that field's SORTABLE support/configuration.
 
-### 2.2. Bộ dữ liệu lab nhất quán cho cả bài
+### 2.2. Consistent Lab Dataset for the Lesson
 
-Chỉ chạy trên môi trường Redis Search dành cho học tập. Tên key và index được đặt dưới tiền tố **lab:** để tránh trùng với dữ liệu vận hành.
+Run only on a learning Redis Search environment. Key and index names use the **lab:** prefix to avoid colliding with operational data.
 
 ~~~bash
 redis-cli -p 6379 HSET lab:catalog:p1001 title "Wireless Mouse" description "Compact wireless mouse" category electronics brand alfa price 299 rating 4.6 stock 12 created_at 1764300001
@@ -69,52 +69,52 @@ redis-cli -p 6379 HSET lab:catalog:p1007 title "Budget Mouse" description "Basic
 redis-cli -p 6379 HSET lab:catalog:p1008 title "Portable Monitor" description "Lightweight external display" category electronics brand beta price 2499 rating 4.7 stock 4 created_at 1764300008
 ~~~
 
-Các trường số được lưu trong Hash dưới dạng chuỗi biểu diễn số nhưng được Search phân tích theo **NUMERIC**. Trong thực tế, chuẩn hóa đơn vị tiền, score, timestamp, tên field và kiểu dữ liệu ngay khi ghi để tránh lỗi indexing/truy vấn.
+Numeric fields are stored in Hashes as numeric strings yet parsed by Search as **NUMERIC**. In practice, standardize currency units, scores, timestamps, field names, and data types at write time to avoid indexing/query errors.
 
-### 2.3. Tạo index với FT.CREATE
+### 2.3. Creating the Index with FT.CREATE
 
 ~~~bash
 redis-cli -p 6379 FT.CREATE idx:lab:catalog ON HASH PREFIX 1 "lab:catalog:" SCHEMA title TEXT WEIGHT 2.0 description TEXT category TAG brand TAG price NUMERIC SORTABLE rating NUMERIC SORTABLE stock NUMERIC SORTABLE created_at NUMERIC SORTABLE
 ~~~
 
-Diễn giải:
+Explanation:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| **idx:lab:catalog** | Tên logic của index; **không** phải một Hash key sản phẩm |
-| **ON HASH** | Lập chỉ mục từ các Redis Hash |
-| **PREFIX 1 "lab:catalog:"** | Chỉ theo dõi các key phù hợp tiền tố chỉ định |
-| **SCHEMA title TEXT ...** | Khai báo các field và cách Search đánh chỉ mục |
-| **WEIGHT 2.0** | Tăng trọng số của title khi tính mức liên quan của kết quả text |
-| **price NUMERIC SORTABLE** | Cho phép truy vấn khoảng giá và SORTBY price |
+| **idx:lab:catalog** | Logical index name; **not** a product Hash key |
+| **ON HASH** | Indexes Redis Hashes |
+| **PREFIX 1 "lab:catalog:"** | Monitors only keys matching the specified prefix |
+| **SCHEMA title TEXT ...** | Declares fields and how Search indexes them |
+| **WEIGHT 2.0** | Increases title weight when computing text relevance |
+| **price NUMERIC SORTABLE** | Enables price range queries and SORTBY price |
 
-Nếu đã tạo index từ trước, FT.CREATE cùng tên có thể báo lỗi index tồn tại; **không được FT.DROPINDEX tùy tiện trong production**. Trong môi trường lab, nếu muốn tái lập từ đầu phải chủ động dọn đúng index/key của lab và hiểu tác động của lựa chọn xóa index riêng hay xóa kèm tài liệu.
+If an index with the same name already exists, FT.CREATE returns an index-exists error; **never run FT.DROPINDEX casually in production**. In a lab environment, if resetting from scratch, deliberately clean up only lab indexes/keys and understand the impact of dropping an index alone versus dropping documents with it.
 
-### 2.4. Kiểm tra index đã sẵn sàng
+### 2.4. Verifying Index Readiness
 
 ~~~bash
 redis-cli -p 6379 FT.INFO idx:lab:catalog
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "*" LIMIT 0 10
 ~~~
 
-FT.INFO có thể hiển thị số tài liệu, schema và thống kê indexing. Khi tạo index trên các Hash đã tồn tại, quá trình lập chỉ mục ban đầu có thể cần thời gian; **đừng kết luận dữ liệu bị mất chỉ vì vừa tạo xong index và chưa thấy đủ kết quả**. Xem tiến độ indexing/field lỗi trên đúng phiên bản server; ngoài ra kiểm tra tiền tố, tên field, kiểu key và schema.
+FT.INFO shows document counts, schema, and indexing statistics. When creating an index over pre-existing Hashes, initial indexing may take time; **do not conclude data was lost just because fewer results appear immediately after index creation**. Check indexing progress/error fields for your exact server version; also verify prefixes, field names, key types, and schemas.
 
-Nếu dataset đã được lập chỉ mục đầy đủ và không có dữ liệu lab khác cùng tiền tố, truy vấn **"*"** có **8 tài liệu**. Ký tự sao ở đây là truy vấn match-all trong cú pháp Search, **không phải** glob Redis SCAN hay cách thay thế cho KEYs.
+Once the dataset is fully indexed and no other lab data shares the prefix, the **"*"** query returns **8 documents**. The asterisk here is a match-all query in Search syntax, **not** a Redis SCAN glob or replacement for KEYS.
 
-### 2.5. Dữ liệu Hash và Redis JSON
+### 2.5. Hash Data and Redis JSON
 
-Ví dụ trên chọn **ON HASH** để tập trung vào cú pháp FT.SEARCH. Với tài liệu Redis JSON, một index có thể dùng **ON JSON**, khai báo JSONPath và alias:
+The example above chooses **ON HASH** to focus on FT.SEARCH syntax. For Redis JSON documents, an index can use **ON JSON**, declaring JSONPaths and aliases:
 
 ~~~text
 FT.CREATE idx:json:catalog ON JSON PREFIX 1 "json:catalog:"
   SCHEMA $.title AS title TEXT $.price AS price NUMERIC SORTABLE
 ~~~
 
-Đây là **mẫu sơ đồ cú pháp**, không phải lệnh nhiều dòng paste trực tiếp vào redis-cli. JSONPath và cách trả trường có thể khác ví dụ Hash, nhưng các ý tưởng query TEXT/TAG/NUMERIC/SORTBY/LIMIT vẫn áp dụng tương ứng. Yêu cầu server hỗ trợ Search và JSON.
+This is a **syntax diagram template**, not a multiline command to paste directly into redis-cli. JSONPaths and field return formats may differ from Hash examples, but TEXT/TAG/NUMERIC/SORTBY/LIMIT concepts still apply analogously. Requires a server supporting Search and JSON.
 
-## 3. FT.SEARCH: cấu trúc câu lệnh và kết quả trả về
+## 3. FT.SEARCH: Command Structure and Return Format
 
-### 3.1. Cú pháp rút gọn
+### 3.1. Abbreviated Syntax
 
 ~~~text
 FT.SEARCH index query
@@ -127,25 +127,25 @@ FT.SEARCH index query
   [DIALECT dialect]
 ~~~
 
-FT.SEARCH còn nhiều tùy chọn khác như FILTER, GEOFILTER, HIGHLIGHT, SUMMARIZE, VERBATIM, SCORER và TIMEOUT. Bài này tập trung vào **lọc, sắp xếp và phân trang**, sẽ giới thiệu những tùy chọn cần thiết rồi mở rộng ở phần vận hành/vector.
+FT.SEARCH has many more options such as FILTER, GEOFILTER, HIGHLIGHT, SUMMARIZE, VERBATIM, SCORER, and TIMEOUT. This lesson focuses on **filtering, sorting, and pagination**, introducing necessary options before expanding into operations/vectors.
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "mouse" RETURN 3 title category price LIMIT 0 10
 ~~~
 
-Ở dữ liệu lab, truy vấn tìm các sản phẩm có TEXT chứa token **mouse** (ví dụ Wireless Mouse, Budget Mouse). **RETURN 3** yêu cầu trả chỉ ba field title/category/price, thay vì toàn bộ field của mỗi kết quả.
+On the lab dataset, this finds products whose TEXT fields contain token **mouse** (Wireless Mouse, Budget Mouse). **RETURN 3** requests returning only three fields—title/category/price—rather than every field of each result.
 
-### 3.2. Đọc cấu trúc kết quả thay vì dựa vào vị trí hiển thị
+### 3.2. Inspecting Result Structure Instead of Relying on Display Order
 
-Phản hồi phụ thuộc **RESP2/RESP3**, client và các tùy chọn:
+Responses depend on **RESP2/RESP3**, client library, and options:
 
-- **Số lượng kết quả phù hợp** ở phần metadata đầu câu trả lời (total hits trong cách biểu diễn phổ biến).
-- Danh sách **document ID / Redis key** của các kết quả trong trang đang lấy.
-- Các field/value theo RETURN hoặc nội dung mặc định; nếu WITHSCORES thì có thể thêm thông tin score.
+- **Total matching count** in the response header metadata (total hits in common representations).
+- List of **document IDs / Redis keys** for results in the requested page.
+- Fields/values per RETURN or default payload; if WITHSCORES is given, score information may also be included.
 
-Ví dụ về ý nghĩa:
+Conceptual illustration:
 
 ~~~text
 total_matches: 2
@@ -156,124 +156,124 @@ results:
     fields: {title: Budget Mouse, category: electronics, price: 149}
 ~~~
 
-Đây là **dạng diễn giải**, không phải JSON nguyên bản bắt buộc của Redis. **Total matches khác số kết quả trả trong trang**: LIMIT 0 1 có thể chỉ trả một tài liệu dù total là hai. Các cơ chế tối ưu/phiên bản nhất định có thể làm cách đếm total và chi phí tính total khác nhau; nếu nghiệp vụ phụ thuộc vào số chính xác cho mọi chế độ truy vấn, kiểm chứng với phiên bản và tùy chọn thực tế.
+This is an **illustrative representation**, not mandatory literal Redis JSON output. **Total matches differs from the page result count**: LIMIT 0 1 returns only one document even though total is two. Certain optimizations/versions can alter how totals are counted and their computation cost; if business logic relies on exact counts across all query modes, verify against your actual version and options.
 
 ### 3.3. RETURN, NOCONTENT, WITHSCORES
 
-| Tùy chọn | Ý nghĩa | Ví dụ |
+| Option | Meaning | Example |
 | --- | --- | --- |
-| **RETURN n field...** | Chỉ trả các field cần dùng | **RETURN 3 title price category** |
-| **NOCONTENT** | Trả ID kết quả, bỏ payload field | **FT.SEARCH idx "*" NOCONTENT** |
-| **WITHSCORES** | Kèm điểm mức liên quan của kết quả tìm kiếm | Dùng khi hiển thị/đánh giá thứ hạng text |
-| **INKEYS n key...** | Giới hạn truy vấn trong các document key được nêu | Hữu ích cho truy vấn tập key giới hạn |
-| **INFIELDS n field...** | Giới hạn phạm vi khớp toàn văn vào các field được nêu | Không phải một filter TAG/NUMERIC |
+| **RETURN n field...** | Return only needed fields | **RETURN 3 title price category** |
+| **NOCONTENT** | Return result IDs, omit field payloads | **FT.SEARCH idx "*" NOCONTENT** |
+| **WITHSCORES** | Include search relevance scores | Used when displaying/evaluating text rank |
+| **INKEYS n key...** | Restrict query to listed document keys | Useful for querying a bounded key subset |
+| **INFIELDS n field...** | Restrict full-text matching to listed fields | Not a TAG/NUMERIC filter |
 
-**NOCONTENT** hữu ích khi chỉ cần danh sách key rồi quyết định truy xuất dữ liệu theo cách khác, nhưng việc đọc lại nhiều key sau đó có thể tạo thêm round trip và không tạo snapshot đồng bộ với lần tìm kiếm. **RETURN** thường giảm payload mà vẫn giữ một lời gọi.
+**NOCONTENT** is useful when you only need keys and plan to fetch data separately, though reading many keys afterward adds round trips and is not an atomic snapshot with the search call. **RETURN** typically cuts payload size in a single call.
 
-### 3.4. Chế độ match-all và query trống
+### 3.4. Match-All Mode and Empty Queries
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "*" LIMIT 0 3
 ~~~
 
-Truy vấn **"*"** tìm mọi tài liệu trong index, sau đó áp dụng SORTBY/LIMIT/RETURN nếu có. Đừng đưa một chuỗi trống hoặc khoảng trắng chưa kiểm soát vào FT.SEARCH rồi cho rằng nó luôn có ngữ nghĩa match-all như **"*"**. Khi người dùng không nhập từ khóa, ứng dụng nên có quy tắc rõ ràng: dùng **"*"** nếu cho phép duyệt danh mục, hoặc từ chối tìm kiếm rỗng nếu đó là chính sách sản phẩm.
+The **"*"** query matches all documents in the index, then applies SORTBY/LIMIT/RETURN if specified. Do not pass an uncontrolled empty string or whitespace to FT.SEARCH assuming it always means match-all like **"*"**. When a user enters no keyword, the application should enforce explicit policy: use **"*"** if catalog browsing is permitted, or reject empty searches per product rules.
 
-## 4. Lọc văn bản (TEXT), nhãn (TAG) và khoảng số (NUMERIC)
+## 4. Filtering Text (TEXT), Labels (TAG), and Numeric Ranges (NUMERIC)
 
-Một tìm kiếm thực tế thường gồm nhiều điều kiện khác kiểu. **Không nên dùng cùng một cú pháp cho mọi field**: TEXT có khái niệm token và relevance, TAG dùng so khớp nhãn, NUMERIC cho phép lọc khoảng theo số.
+Real searches often combine conditions of different types. **Do not apply the same syntax to every field**: TEXT involves tokens and relevance, TAG handles label matching, and NUMERIC handles numeric range filtering.
 
-### 4.1. TEXT: tìm theo từ khóa và field cụ thể
+### 4.1. TEXT: Keyword and Field-Specific Search
 
 ~~~bash
-# Tìm token "mouse" trong những trường TEXT được lập chỉ mục.
+# Search token "mouse" across indexed TEXT fields.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "mouse" RETURN 2 title price
 
-# Chỉ tìm token "wireless" ở trường title.
+# Search token "wireless" only in the title field.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "@title:wireless" RETURN 2 title price
 
-# Tìm theo cụm từ trong trường title.
+# Phrase search inside the title field.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@title:"wireless mouse"' RETURN 2 title price
 ~~~
 
-**TEXT không đồng nghĩa so sánh chuỗi chính xác từng byte.** Search có thể token hóa, chuẩn hóa chữ hoa/chữ thường, loại stopword, stemming hoặc áp dụng các tùy chọn khác tùy cấu hình/ngôn ngữ. Với tên sản phẩm, tìm text có thể giúp bắt được các biến thể từ ngữ; với mã định danh chính xác (SKU), thường nên dùng TAG được chuẩn hóa thay vì dùng TEXT.
+**TEXT does not equal exact byte-for-byte string comparison.** Search may tokenize, lowercase, remove stopwords, stem, or apply other options per configuration/language. For product names, text search catches word variations; for exact identifiers (SKUs), normalized TAG fields are generally preferable to TEXT.
 
-Truy vấn **@title:wireless** giới hạn tìm từ khóa trong trường title. Truy vấn cụm từ trong dấu nháy có ngữ nghĩa vị trí/cụm từ; không nên giả định mọi cách cấu hình TEXT đều cho kết quả tương đương một phép so khớp substring.
+The query **@title:wireless** restricts keyword matching to title. Quoted phrase queries enforce positional/phrase semantics; do not assume all TEXT configurations act like substring matching.
 
-### 4.2. TAG: lọc theo danh mục/nhãn
+### 4.2. TAG: Filtering by Category/Label
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics}' RETURN 3 title category price
 
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@brand:{alfa}' RETURN 3 title brand price
 
-# Một trong hai danh mục.
+# Either of two categories.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{furniture|home}' RETURN 3 title category price
 ~~~
 
-Ở dữ liệu lab, **@category:{electronics}** phù hợp sáu sản phẩm; **@category:{furniture|home}** phù hợp hai sản phẩm (chair và lamp). Dấu **|** biểu diễn OR giữa các TAG value trong một field.
+In the lab dataset, **@category:{electronics}** matches six products; **@category:{furniture|home}** matches two products (chair and lamp). The **|** symbol represents OR among TAG values within a field.
 
-**TAG là lựa chọn thích hợp cho nhãn phân loại**, nhưng không tự giải quyết mọi dữ liệu phức tạp:
+**TAG is suited for classification labels**, yet does not handle all messy data automatically:
 
-- Các TAG có thể được phân tách theo dấu phân cách cấu hình. Với Hash, mặc định phổ biến là dấu phẩy; giá trị chứa dấu phân cách có thể tạo thành nhiều tag nếu không thiết kế escaping/SEPARATOR rõ ràng.
-- Dấu cách, dấu ngoặc, dấu nháy và các ký tự có ý nghĩa trong cú pháp query có thể cần escape theo DIALECT; tránh tự nối trực tiếp chuỗi người dùng vào biểu thức **@field:{...}**.
-- Chữ hoa/chữ thường trong TAG có hành vi phụ thuộc cấu hình/phân phối; hãy chuẩn hóa value trong dữ liệu và test trên phiên bản Search thực tế, không coi TAG luôn giống TEXT.
-- Nếu lưu danh mục dạng **home decor** hoặc SKU chứa ký tự đặc biệt, thiết kế slug/ID ổn định như **home_decor** có thể giảm nhập nhằng cú pháp.
+- TAGs can be split by a configured delimiter. For Hashes, comma is a common default; values containing the delimiter can split into multiple tags unless escaping/SEPARATOR is explicitly designed.
+- Spaces, brackets, quotes, and query-syntax characters may need escaping per DIALECT; avoid concatenating raw user strings into **@field:{...}**.
+- Case handling in TAG depends on configuration/distribution; normalize values in data and test on the actual Search version rather than assuming TAG always acts like TEXT.
+- If storing categories like **home decor** or SKUs with special characters, designing stable slugs/IDs like **home_decor** reduces syntax ambiguity.
 
-Một field TAG giúp lọc nhãn, **không tạo full-text matching**. Truy vấn **@category:{elect}** không có nghĩa là tìm mọi TAG bắt đầu bằng chuỗi elect trừ khi bạn cố ý sử dụng cú pháp truy vấn prefix được phiên bản hỗ trợ.
+A TAG field filters labels; it **does not provide full-text matching**. Querying **@category:{elect}** does not match tags starting with elect unless you deliberately use version-supported prefix query syntax.
 
-### 4.3. NUMERIC: lọc khoảng, biên đóng và biên mở
+### 4.3. NUMERIC: Range Filtering, Closed Bounds, and Open Bounds
 
 ~~~bash
-# Giá từ 100 tới 800, bao gồm hai đầu.
+# Price from 100 to 800, inclusive on both ends.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@price:[100 800]' RETURN 2 title price
 
-# Giá lớn hơn 100 (không tính 100), tới 800 (có tính 800).
+# Price strictly greater than 100 (excluding 100), up to 800 (inclusive).
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@price:[(100 800]' RETURN 2 title price
 
-# Còn ít nhất một sản phẩm trong kho.
+# At least one item in stock.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@stock:[1 +inf]' RETURN 2 title stock
 
-# Không cần giới hạn dưới.
+# No lower bound.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@price:[-inf 800]' RETURN 2 title price
 ~~~
 
-Trong biểu thức NUMERIC:
+In NUMERIC expressions:
 
-| Thành phần | Diễn giải |
+| Expression | Interpretation |
 | --- | --- |
 | **@price:[100 800]** | 100 ≤ price ≤ 800 |
 | **@price:[(100 800]** | 100 < price ≤ 800 |
 | **@price:[100 (800]** | 100 ≤ price < 800 |
-| **@price:[-inf +inf]** | Trường NUMERIC có giá trị số hợp lệ, không đặt giới hạn số |
-| **@stock:[1 +inf]** | stock ≥ 1; thường dùng lọc còn hàng |
+| **@price:[-inf +inf]** | NUMERIC field has a valid number, unbounded |
+| **@stock:[1 +inf]** | stock ≥ 1; commonly used to filter in-stock items |
 
-**Không nhầm khoảng NUMERIC với khoảng từ điển**. Nếu trường price bị khai báo TEXT/TAG hoặc dữ liệu không parse thành số, lọc theo NUMERIC sẽ không có ngữ nghĩa mong muốn. Giá tiền nên dùng đơn vị nhất quán, ví dụ số nguyên **đồng** hoặc **cent** theo hợp đồng để tránh sai số số thực trong các phép so sánh tiền tệ.
+**Do not confuse NUMERIC ranges with lexicographical ranges.** If price is declared TEXT/TAG or holds unparseable values, numeric filtering will not behave as intended. Prices should use consistent integer units, e.g. **VND** or **cents** per contract, avoiding floating-point errors in currency comparisons.
 
-### 4.4. Trường không tồn tại, giá trị rỗng và NULL
+### 4.4. Missing Fields, Empty Values, and NULL
 
-Truy vấn **@price:[100 800]** chỉ khớp tài liệu được index với trường price số phù hợp. Một Hash thiếu trường price không tự được xem là price=0. Giá trị TEXT rỗng, TAG rỗng hay trường bị thiếu cũng có thể có hành vi index khác nhau tùy schema và phiên bản.
+Querying **@price:[100 800]** matches only documents indexed with valid numeric price values. A Hash missing the price field is not treated as price=0. Empty TEXT values, empty TAG values, or missing fields can also behave differently depending on schema and version.
 
-Không dùng:
+Do not use:
 
 ~~~text
 @stock:[0 0]
 ~~~
 
-để kết luận “field stock không tồn tại”: biểu thức này tìm **stock bằng 0**, khác với missing. Nếu ứng dụng cần lọc tài liệu **thiếu field**, hãy xác định chính sách dữ liệu và khả năng truy vấn missing/null của đúng phiên bản Redis Search. Một số phiên bản hỗ trợ tùy chọn lập chỉ mục missing field hoặc các truy vấn tồn tại/không tồn tại; không giả định mọi server đều có cú pháp giống nhau.
+to conclude "the stock field does not exist": that expression finds **stock equal to 0**, which differs from missing. If the application needs to filter documents **missing a field**, establish data policies and check missing/null query capabilities for your exact Redis Search version. Some versions support indexing missing fields or existence/non-existence queries; never assume identical syntax across all servers.
 
-Khi cần hành vi nhất quán giữa các phiên bản, đôi khi nên ghi một trường trạng thái có ý nghĩa rõ (ví dụ **has_price TAG**) hoặc sửa schema dữ liệu để các record có field bắt buộc, thay vì suy luận từ một giá trị mặc định mơ hồ.
+For consistent behavior across versions, writing an explicit status field (e.g., **has_price TAG**) or enforcing required fields in record schemas is often cleaner than inferring from ambiguous defaults.
 
-## 5. Kết hợp bộ lọc bằng AND, OR, NOT và tùy chọn riêng
+## 5. Combining Filters with AND, OR, NOT, and Dedicated Options
 
-### 5.1. AND: nhiều điều kiện phải cùng thỏa
+### 5.1. AND: Multiple Conditions Must All Hold
 
-Ví dụ tìm **sản phẩm electronics có giá trong [100,800] và còn hàng**:
+Example finding **electronics products priced in [100,800] and in stock**:
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics} @price:[100 800] @stock:[1 +inf]' RETURN 4 title category price stock SORTBY price ASC LIMIT 0 10
 ~~~
 
-Các biểu thức đặt cạnh nhau thường mang nghĩa **AND** (tùy query dialect); kết quả lab là:
+Adjacent clauses normally mean **AND** (depending on query dialect); lab results are:
 
 | Key | title | price | stock |
 | --- | --- | ---: | ---: |
@@ -281,62 +281,62 @@ Các biểu thức đặt cạnh nhau thường mang nghĩa **AND** (tùy query 
 | **lab:catalog:p1001** | Wireless Mouse | 299 | 12 |
 | **lab:catalog:p1006** | Wireless Headphones | 799 | 8 |
 
-**USB-C Hub** có price 459 nhưng stock=0 nên bị loại; Mechanical Keyboard 899 và Portable Monitor 2499 vượt ngưỡng giá.
+**USB-C Hub** has price 459 yet stock=0 so it is excluded; Mechanical Keyboard (899) and Portable Monitor (2499) exceed the price ceiling.
 
-### 5.2. OR: chấp nhận nhiều nhánh
+### 5.2. OR: Accepting Multiple Branches
 
 ~~~bash
-# Nhãn category là furniture HOẶC home.
+# Category tag is furniture OR home.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{furniture|home}' RETURN 3 title category price
 
-# Hai nhánh query, nhóm bằng ngoặc.
+# Two query branches grouped with parentheses.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '(@category:{home}|@category:{furniture})' RETURN 3 title category price
 ~~~
 
-Khi kết hợp OR với những điều kiện khác, **đặt dấu ngoặc rõ ràng**:
+When combining OR with other conditions, **use explicit parentheses**:
 
 ~~~text
 (@category:{electronics}|@category:{home}) @price:[100 800]
 ~~~
 
-Biểu thức trên yêu cầu thuộc một trong hai danh mục **và** nằm trong khoảng giá. Không nên dựa vào suy đoán thứ tự ưu tiên của AND/OR khi điều kiện được ghép động; hãy dùng query builder hoặc sinh biểu thức với nhóm ngoặc được kiểm thử.
+This requires belonging to either category **and** falling in the price range. Never rely on guessing AND/OR precedence when assembling dynamic clauses; use a query builder or generate explicitly parenthesized expressions covered by tests.
 
-### 5.3. NOT: loại một tập
+### 5.3. NOT: Excluding a Set
 
 ~~~bash
-# Tất cả document, ngoại trừ category furniture.
+# All documents except category furniture.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '* -@category:{furniture}' RETURN 3 title category price
 ~~~
 
-**Lưu ý phiên bản/dialect:** cú pháp toán tử phủ định và cách query parser xử lý những biểu thức chỉ gồm NOT hoặc match-all có thể khác nhau. Chọn DIALECT đã được ứng dụng kiểm thử, dùng nhóm điều kiện rõ ràng và kiểm tra trên dataset chứa field thiếu. NOT trên field TAG **không** tự có nghĩa tài liệu phải có field; record thiếu category có thể được xem khác với record mang giá trị furniture tùy biểu thức.
+**Version/dialect note:** negation syntax and how query parsers handle pure-NOT or match-all expressions can vary. Pick a tested DIALECT, group conditions explicitly, and test against datasets containing missing fields. NOT on a TAG field **does not** imply the document must possess the field; records missing category may be treated differently from records with value furniture depending on expression.
 
-### 5.4. FILTER và GEOFILTER: cú pháp tùy chọn ngoài query
+### 5.4. FILTER and GEOFILTER: Options Outside the Query String
 
-Ngoài biểu thức NUMERIC trong query, FT.SEARCH còn có dạng lọc số:
+Besides NUMERIC clauses inside the query, FT.SEARCH offers numeric filtering options:
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "*" FILTER price 100 800 SORTBY price ASC LIMIT 0 10
 ~~~
 
-**FILTER** là tùy chọn lọc theo **field NUMERIC**, không phải cách tổng quát để lọc TAG hoặc TEXT. Với mã mới, viết trực tiếp **@price:[100 800]** trong query thường dễ ghép với các điều kiện khác hơn. Nếu có dữ liệu tọa độ và schema **GEO**, Search cũng hỗ trợ lọc địa lý bằng biểu thức hoặc **GEOFILTER**, với longitude/latitude/radius/unit được xác định rõ.
+**FILTER** filters by **NUMERIC fields**, and is not a general filter for TAG or TEXT. For new code, writing **@price:[100 800]** directly inside the query is often easier to compose with other conditions. If coordinates and a **GEO** schema exist, Search also supports geographic filtering via query expressions or **GEOFILTER** with explicit longitude/latitude/radius/unit.
 
-Đừng tạo **GEOFILTER location ...** trên index lab ở bài này vì chưa có field location GEO; lỗi “field không tồn tại/không đúng kiểu” khi đó là bình thường.
+Do not run **GEOFILTER location ...** on this lesson's lab index because it has no GEO location field; a missing-field/type-mismatch error is expected there.
 
-### 5.5. INKEYS, INFIELDS và phân biệt phạm vi
+### 5.5. INKEYS, INFIELDS, and Scope Distinctions
 
 ~~~bash
-# Chỉ xét hai Redis document key đã biết.
+# Restrict evaluation to two known Redis document keys.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "*" INKEYS 2 lab:catalog:p1001 lab:catalog:p1007 RETURN 2 title price
 
-# Chỉ tìm token mouse trong title, không tìm trong description.
+# Search token mouse only in title, not in description.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "mouse" INFIELDS 1 title RETURN 2 title price
 ~~~
 
-**INKEYS** giới hạn tập document key được xét; **INFIELDS** giới hạn trường dùng cho tìm kiếm TEXT. Chúng không thay thế ACL/kiểm tra quyền theo tenant và không phải cơ chế phân trang. Với hệ multi-tenant, chỉ được truy vấn dữ liệu mà caller có quyền nhìn thấy; một filter tenant do client tùy ý gửi không phải cơ chế ủy quyền đáng tin cậy.
+**INKEYS** restricts which document keys are evaluated; **INFIELDS** restricts which fields are searched for TEXT matching. They do not replace ACLs/tenant permission checks and are not pagination mechanisms. In multi-tenant systems, query only data the caller is authorized to see; a client-supplied tenant filter is never a trustworthy authorization boundary.
 
-## 6. Sắp xếp với SORTBY và mức liên quan tìm kiếm
+## 6. Sorting with SORTBY and Search Relevance
 
-### 6.1. SORTBY dùng field đã được thiết kế cho việc sắp xếp
+### 6.1. SORTBY Uses Fields Designed for Sorting
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics}' SORTBY price ASC RETURN 2 title price LIMIT 0 10
@@ -344,135 +344,135 @@ redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics}' SORTBY pri
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "*" SORTBY created_at DESC RETURN 2 title created_at LIMIT 0 10
 ~~~
 
-Ở index lab, **price** và **created_at** được khai báo **NUMERIC SORTABLE**. Nếu muốn SORTBY một field mới, thường cần sửa/recreate schema index theo phương án phù hợp; **không** thể dựa vào HSET trường đó rồi mặc định nó đã SORTABLE.
+In the lab index, **price** and **created_at** are declared **NUMERIC SORTABLE**. To SORTBY a new field, you generally must alter/recreate the index schema appropriately; you **cannot** simply HSET that field and assume it is automatically SORTABLE.
 
-| Cú pháp | Thứ tự |
+| Syntax | Order |
 | --- | --- |
-| **SORTBY price ASC** | Giá thấp đến cao |
-| **SORTBY price DESC** | Giá cao đến thấp |
-| **SORTBY rating DESC** | Điểm đánh giá cao đến thấp |
-| **SORTBY created_at DESC** | Mới nhất trước (khi timestamp tăng theo thời gian) |
+| **SORTBY price ASC** | Lowest price to highest |
+| **SORTBY price DESC** | Highest price to lowest |
+| **SORTBY rating DESC** | Highest rating to lowest |
+| **SORTBY created_at DESC** | Newest first (when timestamps increase over time) |
 
-Sắp xếp trên trường TEXT/TAG cũng cần kiểm tra schema **SORTABLE** và ngữ nghĩa đối chiếu chữ; nếu cần thứ tự ngôn ngữ tự nhiên tiếng Việt, đừng suy ra Redis tự dùng locale/collation như database SQL. Có thể cần một **sort_key** chuẩn hóa hoặc thực hiện ở hệ thống có hỗ trợ collation phù hợp.
+Sorting on TEXT/TAG fields also requires checking **SORTABLE** schema support and string collation semantics; if natural Vietnamese alphabetical sorting is needed, do not assume Redis uses SQL-like locale collation. You may need a normalized **sort_key** or sorting in a system with proper collation support.
 
-### 6.2. Khi không dùng SORTBY, kết quả có thứ tự nào?
+### 6.2. Without SORTBY, What Order Are Results In?
 
-Với tìm kiếm TEXT, Search có thể dùng **mức liên quan (relevance)** dựa trên score, trọng số trường, và thuật toán chấm điểm. Ví dụ:
+For TEXT searches, Search can rank by **relevance** based on scores, field weights, and scoring algorithms. Example:
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "wireless" WITHSCORES RETURN 2 title price LIMIT 0 10
 ~~~
 
-**WITHSCORES** cho phép quan sát điểm liên quan, nhưng điểm đó **không phải** trường **rating** của sản phẩm và cũng không phải **score Sorted Set**. Giá trị/phương pháp tính score có thể thay đổi khi thay schema, WEIGHT, SCORER, dữ liệu và phiên bản engine.
+**WITHSCORES** lets you inspect relevance scores, which are **not** the product's **rating** field and **not** a **Sorted Set score**. Score values/formulas can change when modifying schemas, WEIGHT, SCORER, data, or engine versions.
 
-Với truy vấn **"*"** hoặc lọc thuần TAG/NUMERIC, không nên phụ thuộc thứ tự “tình cờ” khi thiếu SORTBY. Nếu giao diện có nút “sắp xếp giá”, hãy truyền SORTBY rõ ràng và kiểm thử thứ tự trong dữ liệu lab.
+For **"*"** queries or pure TAG/NUMERIC filters, never rely on accidental ordering when SORTBY is omitted. If the UI has a "sort by price" option, pass SORTBY explicitly and test ordering against lab data.
 
-### 6.3. SORTBY thay đổi ưu tiên relevance
+### 6.3. SORTBY Overrides Relevance Priority
 
-Một truy vấn tìm **mouse** có thể muốn kết quả liên quan nhất đứng đầu. Nhưng:
+A query for **mouse** might intend the most relevant results first. Yet:
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "mouse" SORTBY price ASC RETURN 2 title price LIMIT 0 10
 ~~~
 
-lại ưu tiên **giá tăng dần**, không bảo đảm thứ tự relevance mặc định. Ứng dụng cần xác định chế độ:
+prioritizes **ascending price**, not default relevance order. Applications should define explicit modes:
 
-- **Best match:** dựa trên mức liên quan của query TEXT.
+- **Best match:** based on TEXT query relevance.
 - **Cheapest:** SORTBY price ASC.
 - **Newest:** SORTBY created_at DESC.
 
-Không tự ghép nhiều SORTBY liên tiếp và giả định engine hỗ trợ sort nhiều field như một mệnh đề SQL ORDER BY nhiều cột. Nếu cần nhiều tiêu chí tie-break, phải xác nhận khả năng của phiên bản Search hoặc thiết kế một trường **khóa sắp xếp tổng hợp** phù hợp.
+Do not chain multiple SORTBY clauses assuming multi-column SQL ORDER BY semantics. If tie-breaking on multiple criteria is needed, verify Search version support or design an appropriate **composite sort key** field.
 
-### 6.4. Trường thiếu và score bằng nhau
+### 6.4. Missing Fields and Tied Scores
 
-Hai sản phẩm có cùng **price** có thể được trả theo thứ tự phụ thuộc nội bộ nếu chỉ SORTBY price; không nên xem đó là thứ tự ổn định theo ID. Tương tự, tài liệu thiếu price có thể được xếp khác nhau tùy cấu hình. Nếu UI yêu cầu phân trang nhất quán, cần quy ước xử lý:
+Two products with identical **price** may be returned in an internal order when sorting solely by price; do not treat that as stable ID order. Likewise, documents missing price may sort differently depending on configuration. If UI pagination must remain consistent, establish rules:
 
-1. Dữ liệu được truy vấn phải có trường sắp xếp cần thiết (hoặc lọc loại những record thiếu).
-2. Khóa sắp xếp nên có ý nghĩa và phân biệt đủ tốt trong phạm vi sản phẩm.
-3. Với nhiều kết quả cùng giá trị, cần tie-break ổn định ở mô hình dữ liệu hoặc cách truy vấn được engine hỗ trợ.
-4. Dữ liệu thay đổi trong lúc người dùng chuyển trang vẫn là một vấn đề khác, không được giải quyết chỉ bằng SORTBY.
+1. Queried documents must possess the sort field (or filter out missing ones).
+2. The sort key should be meaningful and sufficiently distinct across products.
+3. For tied values, establish a stable tie-breaker in the data model or via engine-supported query options.
+4. Data changes while users flip pages remain a separate issue, not solved by SORTBY alone.
 
-## 7. Phân trang với LIMIT: offset, kích thước trang và tổng kết quả
+## 7. Pagination with LIMIT: Offset, Page Size, and Total Hits
 
-### 7.1. Cú pháp LIMIT và giá trị mặc định
+### 7.1. LIMIT Syntax and Defaults
 
 ~~~text
 FT.SEARCH index query [SORTBY field ASC|DESC] LIMIT offset num
 ~~~
 
-- **offset:** số kết quả đầu tiên bỏ qua, đánh từ 0.
-- **num:** số kết quả tối đa muốn trả sau offset.
-- Nếu không truyền LIMIT, FT.SEARCH thông thường có mặc định **LIMIT 0 10**.
-- **LIMIT 0 0** thường được dùng để lấy phần thông tin tổng số kết quả mà không trả danh sách tài liệu.
+- **offset:** number of leading results to skip, 0-indexed.
+- **num:** maximum results to return after the offset.
+- If LIMIT is omitted, FT.SEARCH normally defaults to **LIMIT 0 10**.
+- **LIMIT 0 0** is commonly used to inspect total matching count without returning documents.
 
-Ví dụ cùng filter và cùng SORTBY:
+Example using the same filter and SORTBY:
 
 ~~~bash
-# Trang đầu: 2 kết quả.
+# Page 1: 2 results.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics} @price:[100 800] @stock:[1 +inf]' SORTBY price ASC RETURN 2 title price LIMIT 0 2
 
-# Trang kế tiếp: bỏ qua 2 kết quả đầu, nhận tối đa 2.
+# Next page: skip first 2 results, fetch up to 2.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics} @price:[100 800] @stock:[1 +inf]' SORTBY price ASC RETURN 2 title price LIMIT 2 2
 ~~~
 
-Với dữ liệu lab không đổi, có **3** tài liệu phù hợp: trang đầu gồm Budget Mouse (149), Wireless Mouse (299); trang sau gồm Wireless Headphones (799). Trong mỗi kết quả, total matches là 3 nhưng số record hiển thị trang có thể chỉ là 2 hoặc 1.
+With unchanged lab data, **3** documents match: page 1 returns Budget Mouse (149) and Wireless Mouse (299); page 2 returns Wireless Headphones (799). Both responses report total matches as 3 even though page item counts are 2 and 1.
 
-### 7.2. Tính offset từ số trang
+### 7.2. Computing Offset from Page Number
 
-Với trang đánh số bắt đầu từ **1**:
+With 1-based page numbers:
 
 \[
 \text{offset} = (\text{page} - 1)\times\text{pageSize}
 \]
 
-Ví dụ:
+Examples:
 
-| page | pageSize | offset | Cú pháp LIMIT |
+| page | pageSize | offset | LIMIT Syntax |
 | ---: | ---: | ---: | --- |
 | 1 | 10 | 0 | **LIMIT 0 10** |
 | 2 | 10 | 10 | **LIMIT 10 10** |
 | 3 | 20 | 40 | **LIMIT 40 20** |
 | 5 | 25 | 100 | **LIMIT 100 25** |
 
-Ở API Java, kiểm tra **page ≥ 1**, **pageSize > 0**, giới hạn pageSize theo chính sách và dùng phép tính chống tràn số khi tính offset. Không nhận pageSize hàng triệu từ người dùng rồi truyền thẳng vào Redis.
+In Java APIs, enforce **page ≥ 1**, **pageSize > 0**, cap pageSize by policy, and use overflow-safe arithmetic when calculating offset. Never accept pageSize of millions from users and pass it straight to Redis.
 
-### 7.3. Offset pagination không tạo snapshot
+### 7.3. Offset Pagination Does Not Create a Snapshot
 
-Giả sử trang 1 của danh sách SORTBY price ASC được lấy tại T1. Trước khi người dùng lấy trang 2 ở T2, một sản phẩm mới rẻ hơn được thêm hoặc một sản phẩm hiện có bị đổi giá:
+Suppose page 1 of a SORTBY price ASC list is fetched at T1. Before the user requests page 2 at T2, a cheaper product is added or an existing product's price drops:
 
 ~~~text
-T1: [A(100), B(200), C(300), D(400)]   -> trang 1 LIMIT 0 2 = A,B
+T1: [A(100), B(200), C(300), D(400)]   -> page 1 LIMIT 0 2 = A,B
 T2: [X(50),  A(100), B(200), C(300), D(400)]
-    -> trang 2 LIMIT 2 2 = B,C
+    -> page 2 LIMIT 2 2 = B,C
 ~~~
 
-**B xuất hiện ở cả hai trang.** Nếu một tài liệu bị xóa trước trang 2, người dùng cũng có thể **bỏ sót** một tài liệu. Đây là hệ quả chung của offset pagination khi tập tìm kiếm thay đổi; không phải Redis tự bảo đảm snapshot nhất quán giữa hai câu lệnh FT.SEARCH riêng.
+**B appears on both pages.** Conversely, if a document is deleted before page 2, a document can be **skipped**. This is an inherent property of offset pagination over changing datasets; Redis does not maintain a consistent snapshot across two separate FT.SEARCH calls.
 
-Giải pháp tùy yêu cầu:
+Options depending on requirements:
 
-- Nếu chỉ là **catalog UI** và chấp nhận dữ liệu chuyển động: dùng LIMIT nhưng nói rõ phân trang mang tính thời điểm.
-- Nếu cần **xuất toàn bộ tập kết quả không lặp/không sót**: cần thiết kế checkpoint/snapshot hoặc quy trình duyệt được hỗ trợ; xem xét **FT.AGGREGATE WITHCURSOR** cho một số workload, nhưng không suy ra cursor đó tạo snapshot bất biến tuyệt đối.
-- Nếu dùng **seek/keyset pagination**: cần trường sắp xếp và điều kiện “sau item cuối” đủ chặt cùng tie-break duy nhất, và engine/query phải hỗ trợ biểu diễn điều kiện ấy. Không coi offset lớn có thể thay bằng một keyset đơn giản trong mọi truy vấn TEXT/relevance.
+- For a **catalog UI** tolerating live updates: use LIMIT while acknowledging point-in-time drift.
+- To **export the entire result set without duplicates/skips**: design checkpoints/snapshots or a supported scan workflow; consider **FT.AGGREGATE WITHCURSOR** for certain workloads, without assuming cursors create an immutable snapshot.
+- For **seek/keyset pagination**: require a monotonic sort field and strict "after last item" filter with a unique tie-breaker, plus query engine support for expressing it. Do not assume deep offsets can be trivially replaced by keyset filters on arbitrary TEXT/relevance queries.
 
-### 7.4. Offset sâu và chi phí truy vấn
+### 7.4. Deep Offsets and Query Cost
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "*" SORTBY price ASC LIMIT 100000 20
 ~~~
 
-Lệnh trên chỉ yêu cầu 20 record, nhưng engine vẫn có thể phải tìm và xử lý nhiều ứng viên để bỏ qua 100.000 kết quả trước đó. Chi phí thường tăng đáng kể với **offset lớn**, đặc biệt khi filter rộng và SORTBY cần xét nhiều tài liệu.
+This requests only 20 records, yet the engine may still have to evaluate and process many candidates to skip the preceding 100,000 results. Cost grows substantially with **large offsets**, especially under broad filters and SORTBY across large datasets.
 
-**Không** dùng LIMIT offset rất lớn như một giải pháp tổng quát để export hàng triệu document. Thay vào đó, đánh giá pipeline xuất dữ liệu, cursor/aggregation có kiểm soát, hoặc nguồn dữ liệu phù hợp cho scan. Luôn đo trên dataset gần production và cấu hình server cụ thể.
+**Do not** use huge LIMIT offsets as a general export mechanism for millions of documents. Instead evaluate export pipelines, controlled cursors/aggregations, or an appropriate scan-capable data source. Always benchmark on production-like datasets and server configurations.
 
-### 7.5. Số kết quả và LIMIT 0 0
+### 7.5. Result Counts and LIMIT 0 0
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics}' LIMIT 0 0
 ~~~
 
-Yêu cầu trên thường trả phần tổng số kết quả phù hợp mà không trả tài liệu. Có thể sử dụng để kiểm tra lượng kết quả cần trình bày, nhưng việc đếm có chi phí và có thể bị ảnh hưởng bởi timeout/các tối ưu của phiên bản. Khi chạy các truy vấn được tối ưu theo SORTBY/LIMIT trên Redis Search mới, hãy xem khả năng **WITHCOUNT** nếu cần ép tính số kết quả đầy đủ theo tài liệu của đúng DIALECT/server; không giả định đây là một lựa chọn miễn phí.
+This typically returns total matching counts without document payloads. It helps check total matches to display, though counting has cost and can be impacted by timeouts or version-specific optimizations. When running SORTBY/LIMIT-optimized queries on newer Redis Search versions, check **WITHCOUNT** if exact total counts are required by your DIALECT/server; do not assume counting is free.
 
-Một API có thể trả:
+An API response might return:
 
 ~~~json
 {
@@ -486,65 +486,65 @@ Một API có thể trả:
 }
 ~~~
 
-Đây là **response API minh họa**, không phải output gốc của FT.SEARCH. Không cần gọi thêm FT.SEARCH LIMIT 0 0 nếu response tìm kiếm hiện tại đã có total cần thiết; truy vấn đếm riêng có thể làm tăng tải và trả số khác tại thời điểm khác khi dữ liệu đang được cập nhật.
+This is an **illustrative API response**, not raw FT.SEARCH output. Avoid making a second FT.SEARCH LIMIT 0 0 call if the primary search response already provides the total; separate count calls add load and can return differing numbers during concurrent updates.
 
-## 8. DIALECT, PARAMS và cách dựng truy vấn an toàn
+## 8. DIALECT, PARAMS, and Safe Query Construction
 
-### 8.1. Vì sao phải biết query DIALECT?
+### 8.1. Why Know Your Query DIALECT?
 
-Redis Search hỗ trợ **DIALECT** để chọn quy tắc phân tích truy vấn và một số khả năng của engine. Qua các phiên bản, cú pháp và hành vi của query parser, vector search, wildcard, matching và tối ưu truy vấn có thể thay đổi. Ứng dụng nên:
+Redis Search supports **DIALECT** to select query parsing rules and certain engine behaviors. Across versions, query parser behavior, vector search, wildcards, matching, and query optimizations can change. Applications should:
 
-- Xác định rõ phiên bản Redis/Redis Search được triển khai.
-- Chọn **DIALECT** phù hợp với các tính năng dùng; khi cần có thể truyền **DIALECT 2** hoặc dialect khác đã kiểm chứng.
-- Không suy ra “client và server mới nhất” có chung mặc định. Nhiều cài đặt có cấu hình default dialect riêng.
-- Kiểm thử cùng một corpus và các query phức tạp khi nâng phiên bản Redis hoặc module.
+- Know the exact deployed Redis/Redis Search version.
+- Choose a **DIALECT** suited to used features; explicitly pass **DIALECT 2** or another tested dialect when needed.
+- Never assume "latest client and server" share the same default. Many deployments have separate default dialect settings.
+- Re-test the same corpus and complex queries when upgrading Redis or Search modules.
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics} @price:[100 800]' RETURN 2 title price SORTBY price ASC LIMIT 0 10 DIALECT 2
 ~~~
 
-Trên một số phiên bản mới, **DIALECT 4** có tối ưu quan trọng cho SORTBY/LIMIT, đặc biệt lọc NUMERIC. Nhưng không nên thay dialect chỉ với mục tiêu giảm latency khi chưa kiểm tra kết quả, total count và chính sách timeout tương thích với API.
+On some newer versions, **DIALECT 4** introduces notable SORTBY/LIMIT optimizations, especially for NUMERIC filters. Still, never switch dialects purely to reduce latency without verifying result correctness, total counts, and timeout compatibility with your API.
 
-### 8.2. PARAMS giúp tách giá trị khỏi cú pháp query
+### 8.2. PARAMS Separates Values from Query Syntax
 
-Ví dụ truyền biên khoảng giá bằng **PARAMS**:
+Example passing price range bounds via **PARAMS**:
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics} @price:[$min $max]' SORTBY price ASC RETURN 2 title price LIMIT 0 5 PARAMS 4 min 100 max 800 DIALECT 2
 ~~~
 
-**PARAMS 4** nghĩa là có bốn đối số **name value name value**, tức hai cặp biến **min=100** và **max=800**. Khi engine hỗ trợ trong DIALECT này, query dùng **$min** và **$max** để tham chiếu giá trị, thay vì ứng dụng ghép chuỗi số trực tiếp vào biểu thức tìm kiếm.
+**PARAMS 4** means four arguments—**name value name value**—representing two variable pairs **min=100** and **max=800**. When supported by the engine under this DIALECT, the query references **$min** and **$max** instead of concatenating numbers directly into the search expression.
 
-PARAMS cũng đặc biệt quan trọng với query vector, vì giá trị embedding là **binary blob**, không thể an toàn/đúng định dạng bằng cách coi nó là một chuỗi người dùng.
+PARAMS is also essential for vector queries, because embeddings are **binary blobs** that cannot be safely/validly represented as raw user text strings.
 
-**Giới hạn cần nhớ:** PARAMS không thay thế việc kiểm tra quyền, không tự sửa mọi lỗi escaping ở mọi vị trí query, và không nhất thiết cho phép thay thế tên trường hay tên SORTBY tùy ý. Cần phân biệt rõ **value được phép truyền như tham số** với **cú pháp/field/schema** phải được kiểm soát ở phía server ứng dụng.
+**Limitations to remember:** PARAMS does not replace authorization checks, does not automatically fix escaping in all query positions, and does not substitute arbitrary field names or SORTBY targets. Distinguish clearly between **parameterizable values** and **syntax/fields/schemas** that must stay controlled by the application server.
 
-### 8.3. Chống query injection và lọc đầu vào
+### 8.3. Preventing Query Injection and Filtering Input
 
-Không dựng query kiểu:
+Never construct queries like:
 
 ~~~text
 query = "@category:{" + rawUserInput + "} @price:[100 800]"
 ~~~
 
-khi rawUserInput do bên ngoài kiểm soát. Một TAG value chứa **}**, **|**, dấu ngoặc hoặc toán tử có thể làm sai cú pháp hoặc thay đổi nghĩa logic; văn bản tìm kiếm chứa ký tự đặc biệt cũng có thể được parser diễn giải thành toán tử.
+when rawUserInput is externally controlled. A TAG value containing **}**, **|**, parentheses, or operators can break syntax or alter logic; free-text inputs with special characters can likewise be interpreted as operators by the parser.
 
-Một cách triển khai an toàn hơn:
+Safer implementation approach:
 
-1. **Allowlist** tên field cho phép lọc, ví dụ category, brand, price, stock; không cho client gửi nguyên biểu thức **@arbitraryField:**.
-2. Chuẩn hóa category/brand thành **ID hoặc slug** được xác thực, chẳng hạn chỉ chữ cái, số và dấu gạch dưới. Nếu cho phép giá trị tự do, sử dụng hàm escape tương thích với đúng DIALECT/cách mã hóa.
-3. Kiểm tra biên min/max là số hợp lệ và min ≤ max; không chấp nhận NaN hoặc vô cực nếu API không định nghĩa.
-4. Allowlist sort: priceAsc, priceDesc, newest, relevance; ánh xạ sang các field SORTABLE và chiều sắp xếp cố định.
-5. Giới hạn LIMIT/page/offset, time budget và số field RETURN để ngăn truy vấn quá rộng.
-6. Áp dụng **authorization** theo tenant/quyền truy cập ở tầng ứng dụng và nguồn dữ liệu; chỉ gửi filter tenant không phải biện pháp bảo mật nếu caller có thể vượt qua nó.
+1. **Allowlist** filterable field names such as category, brand, price, stock; never let clients pass arbitrary **@arbitraryField:** expressions.
+2. Normalize category/brand into validated **IDs or slugs**, e.g. alphanumeric and underscores only. If free-form values are allowed, use an escaping function tested for your exact DIALECT/encoding.
+3. Validate min/max bounds as finite numbers with min ≤ max; reject NaN or infinity unless explicitly defined by API.
+4. Allowlist sort modes: priceAsc, priceDesc, newest, relevance; map them to fixed SORTABLE fields and directions.
+5. Cap LIMIT/page/offset, time budgets, and RETURN fields to prevent overly expensive queries.
+6. Enforce tenant/access **authorization** at the application and source data layers; passing a tenant filter is no security boundary if callers can bypass it.
 
-Ví dụ, client gửi **sort=priceAsc** thay vì gửi nguyên chuỗi **SORTBY price ASC**. Server ánh xạ giá trị enum này sang cú pháp đã kiểm chứng. Tương tự, client không được chọn tên index tùy ý để tìm dữ liệu ngoài phạm vi của mình.
+For example, clients send **sort=priceAsc** rather than raw **SORTBY price ASC**. The server maps that enum to verified syntax. Likewise, clients must never pick arbitrary index names to query outside their authorized scope.
 
-### 8.4. Tìm kiếm từ khóa không nên bị nhầm với điều khiển cú pháp
+### 8.4. Keyword Search Must Not Be Confused with Syntax Control
 
-Người dùng có thể nhập:
+Users may type:
 
 ~~~text
 USB-C hub
@@ -552,132 +552,132 @@ mouse (wireless)
 summer sale: 2026
 ~~~
 
-Dấu gạch nối, ngoặc và dấu hai chấm có ý nghĩa trong cú pháp Search. Nếu định truyền chúng như **text literal**, phải escape/quote theo dialect hoặc dùng API query builder có hỗ trợ, thay vì ghép trực tiếp vào query như mã nguồn.
+Hyphens, parentheses, and colons have syntactic meaning in Search. If intending to pass them as **literal text**, escape/quote them per dialect or use a supporting query builder rather than interpolating them raw as query code.
 
-Ngay cả khi escape cú pháp hoàn hảo, tokenization, stemming và stopwords vẫn ảnh hưởng nghĩa tìm kiếm. Bài toán “tìm substring chính xác từ khóa trong mọi ngôn ngữ” không tương đương với full-text search; hãy chọn TEXT/TAG/cấu hình analyzer theo dữ liệu thực.
+Even with perfect syntax escaping, tokenization, stemming, and stopwords still affect search behavior. "Exact substring match across all languages" is not equivalent to full-text search; select TEXT/TAG/analyzer configurations based on real data.
 
-## 9. Hiệu năng: index, filter, sort và số kết quả
+## 9. Performance: Indexes, Filters, Sorting, and Result Counts
 
-### 9.1. Query rộng rồi lọc ở Java thường không hiệu quả
+### 9.1. Broad Queries Filtered in Java Are Usually Inefficient
 
-Một cách làm thiếu hiệu quả:
+An inefficient pattern:
 
 ~~~text
 FT.SEARCH idx "*"
-  -> trả hàng nghìn sản phẩm
-  -> Java lọc category/price/stock
-  -> Java sắp xếp
-  -> Java lấy 20 record đầu
+  -> returns thousands of products
+  -> Java filters category/price/stock
+  -> Java sorts
+  -> Java takes first 20 records
 ~~~
 
-Nhược điểm là:
+Drawbacks:
 
-- Redis phải gửi nhiều dữ liệu qua mạng không cần thiết.
-- Java dùng RAM/CPU để xử lý kết quả, dù Search đã có index.
-- Nếu FT.SEARCH mặc định chỉ trả một trang (ví dụ 10 record), phía Java thậm chí **lọc trên một tập không đầy đủ**, làm kết quả sai.
-- Khó biết tổng số match thật khi việc lọc/sắp xếp được tách giữa server và client.
+- Redis sends unnecessary data over the network.
+- Java wastes RAM/CPU processing results despite Search already maintaining indexes.
+- If FT.SEARCH defaults to one page (e.g., 10 records), Java even **filters over an incomplete subset**, producing wrong results.
+- Accurate total match counts become difficult when filtering/sorting is split between server and client.
 
-Thay bằng query có điều kiện và LIMIT:
+Replace with indexed conditions and LIMIT:
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics} @price:[100 800] @stock:[1 +inf]' SORTBY price ASC RETURN 3 title price stock LIMIT 0 20
 ~~~
 
-Đây là cách đưa **các điều kiện index có thể xử lý** xuống server. Tuy nhiên, không phải mọi phép tính Java/SQL đều có thể được diễn đạt bằng query Search; với các điều kiện phức tạp cần aggregation, JOIN hoặc transaction, hãy đánh giá hệ dữ liệu phù hợp.
+This pushes **indexable predicates** down to the server. However, not every Java/SQL calculation can be expressed in a Search query; for complex aggregations, JOINs, or transactions, evaluate an appropriate data engine.
 
-### 9.2. Index không miễn phí
+### 9.2. Indexes Are Not Free
 
-Khi tạo index với các field TEXT/TAG/NUMERIC/SORTABLE, Redis Search phải lưu cấu trúc phục vụ truy vấn. Điều đó tiêu thụ bộ nhớ và tăng công việc khi dữ liệu được cập nhật.
+Creating an index with TEXT/TAG/NUMERIC/SORTABLE fields requires Redis Search to maintain query structures. That consumes memory and adds work when data updates.
 
-| Thiết kế | Lợi ích | Chi phí/đánh đổi |
+| Design | Benefit | Cost/Trade-off |
 | --- | --- | --- |
-| TEXT cho title/description | Tìm từ khóa, xếp hạng relevance | Token index, chi phí cập nhật văn bản |
-| TAG cho category/brand | Lọc nhanh theo nhãn | Chuẩn hóa/escaping, index TAG |
-| NUMERIC cho price/stock | Lọc khoảng, thống kê | Tốn bộ nhớ index, cần kiểu số hợp lệ |
-| SORTABLE cho price/created_at | SORTBY đúng chức năng, có thể tối ưu truy vấn | Metadata/index thêm; chi phí khi cập nhật field |
-| RETURN vài field | Giảm dữ liệu trả về | Cần hợp đồng API rõ các field phải có |
-| LIMIT nhỏ | Giảm payload/tránh đọc quá nhiều record | Offset sâu vẫn có thể tốn CPU |
-| Index bao phủ mọi Hash trong Redis | Dễ query toàn hệ thống | Rủi ro tốn RAM và vô tình index dữ liệu ngoài mục tiêu |
+| TEXT on title/description | Keyword search, relevance ranking | Token index, text update overhead |
+| TAG on category/brand | Fast label filtering | Normalization/escaping, TAG index |
+| NUMERIC on price/stock | Range filtering, statistics | Index memory, valid numeric input required |
+| SORTABLE on price/created_at | Proper SORTBY, possible query optimizations | Extra metadata/index; update cost on changes |
+| RETURN few fields | Reduces returned payload | Clear API contract for required fields |
+| Small LIMIT | Cuts payload / avoids reading excess records | Deep offsets still consume CPU |
+| Index covering all Redis Hashes | Easy system-wide queries | RAM risk and accidental indexing of out-of-scope data |
 
-Thiết kế **PREFIX** theo loại tài liệu/tenant hợp lý thay vì index mọi key bằng một prefix quá rộng. Mỗi field thêm vào schema nên phục vụ một nhóm truy vấn cụ thể, không mặc định cần lập chỉ mục mọi giá trị đang có.
+Design **PREFIX** narrowly per document type/tenant instead of indexing every key with an overly broad prefix. Every field added to the schema should serve concrete queries rather than indexing every existing value by default.
 
-### 9.3. FT.INFO, FT.EXPLAIN và FT.PROFILE
+### 9.3. FT.INFO, FT.EXPLAIN, and FT.PROFILE
 
-Những lệnh hữu ích để chẩn đoán trên server có Redis Search:
+Useful diagnostic commands on Search-enabled servers:
 
 ~~~bash
-# Kiểm tra metadata, số tài liệu và lỗi lập chỉ mục.
+# Check metadata, document count, and indexing errors.
 redis-cli -p 6379 FT.INFO idx:lab:catalog
 
-# Xem parser hiểu biểu thức query ra sao.
+# Inspect how the parser interprets the query expression.
 redis-cli -p 6379 FT.EXPLAIN idx:lab:catalog '@category:{electronics} @price:[100 800]' DIALECT 2
 
-# Kiểm tra hồ sơ thực thi truy vấn (cú pháp phù hợp Redis Search hỗ trợ).
+# Inspect query execution profile (syntax per Redis Search support).
 redis-cli -p 6379 FT.PROFILE idx:lab:catalog SEARCH QUERY '@category:{electronics} @price:[100 800]' SORTBY price ASC LIMIT 0 10
 ~~~
 
-**FT.EXPLAIN** hữu ích khi AND/OR, nhóm ngoặc hoặc wildcard không cho kết quả như dự đoán. **FT.PROFILE** giúp quan sát các bước và thời gian thực thi query; dùng trên môi trường phù hợp và tránh chạy phân tích nặng không kiểm soát trong giờ cao điểm.
+**FT.EXPLAIN** helps when AND/OR, parentheses, or wildcards produce unexpected results. **FT.PROFILE** reveals execution steps and timings; run in appropriate environments and avoid uncontrolled heavy profiling during peak traffic.
 
-Cần kiểm tra trường **indexing status**, số tài liệu và các lỗi indexing/field trên đúng phiên bản FT.INFO, vì tên/định dạng metric có thể thay đổi. Index vừa tạo từ nhiều key có thể đang được xây dựng; một kết quả tìm kiếm thiếu lúc đầu không nhất thiết là bug trong query.
+Always check **indexing status**, document counts, and indexing/field errors in your exact FT.INFO version, as metric names/formats vary across releases. A newly created index over many keys may still be building; missing initial results are not necessarily a query bug.
 
-### 9.4. Bộ lọc selectivity và kế hoạch thực thi
+### 9.4. Filter Selectivity and Execution Plans
 
-Ví dụ hai filter:
+Compare two filters:
 
 ~~~text
-@category:{electronics}    -> trả 60% sản phẩm
-@price:[100 200]           -> trả 2% sản phẩm
+@category:{electronics}    -> matches 60% of products
+@price:[100 200]           -> matches 2% of products
 ~~~
 
-**Selectivity** là khả năng thu hẹp số tài liệu của một điều kiện. Engine Search có thể tối ưu giao các iterator/filter theo dữ liệu và kiểu index; người lập trình không nên nghĩ rằng thứ tự viết token trong query luôn quyết định thứ tự xử lý vật lý.
+**Selectivity** measures how tightly a condition narrows the document set. The Search engine can optimize iterator/filter intersections based on data and index types; developers should not assume query token order dictates physical execution order.
 
-Để cải thiện hiệu năng:
+To improve performance:
 
-- Dùng những field và điều kiện có index thích hợp thay vì lọc trễ ở Java.
-- Chỉ RETURN field cần dùng.
-- Chọn SORTABLE cho trường sắp xếp quan trọng.
-- Giới hạn pageSize, độ sâu offset và chiều rộng query.
-- Đo trên dữ liệu thực: tỷ lệ match, phân phối giá, tỷ lệ thiếu field và số record mỗi tenant.
-- Khi query phức tạp, dùng profiling trước khi tạo thêm index hoặc đổi schema.
+- Use properly indexed fields and predicates instead of late filtering in Java.
+- RETURN only needed fields.
+- Enable SORTABLE for critical sort fields.
+- Cap pageSize, offset depth, and query breadth.
+- Measure on real data: match ratios, price distributions, missing-field rates, and records per tenant.
+- For complex queries, profile before blindly adding indexes or altering schemas.
 
-### 9.5. Timeout và kết quả không đầy đủ
+### 9.5. Timeouts and Partial Results
 
-FT.SEARCH có các cơ chế timeout và chính sách xử lý timeout phụ thuộc phiên bản/cấu hình. Một server có thể trả lỗi khi query vượt thời gian, hoặc có chính sách trả kết quả một phần trong tình huống giới hạn thời gian.
+FT.SEARCH has timeout mechanisms and policies depending on version/configuration. A server may return an error when a query exceeds its time budget, or have a policy returning partial results under time limits.
 
-Ứng dụng nên phân biệt:
+Applications should distinguish:
 
-- **Kết quả hợp lệ có 0 match:** query thực sự không khớp tài liệu nào.
-- **Lỗi cú pháp/field/index:** cần sửa query hoặc cấu hình, không retry mù.
-- **Timeout phía Redis hoặc phía client:** chưa chắc query đã hoàn tất; không khẳng định total hoặc phân trang đầy đủ.
-- **Kết quả một phần (nếu cấu hình cho phép):** không trình bày như danh sách hoàn chỉnh không có điều kiện.
+- **Valid result with 0 matches:** the query genuinely matched no documents.
+- **Syntax/field/index error:** fix query or configuration; do not blindly retry.
+- **Redis-side or client-side timeout:** the query may not have completed; do not assert exact totals or complete pagination.
+- **Partial results (if permitted by config):** never present as an unconditional complete list.
 
-Nếu yêu cầu kết quả chính xác để tính phí hoặc ra quyết định ràng buộc, phải chọn thiết kế dữ liệu/kiểm soát query phù hợp hơn, thay vì tin mọi phản hồi của search đều là snapshot hoàn chỉnh.
+If exact results are required for billing or binding decisions, choose a more suitable data design/query control rather than trusting every search response as a complete snapshot.
 
-## 10. FT.SEARCH kết hợp tìm kiếm vector: vị trí của filter và LIMIT
+## 10. FT.SEARCH Combined with Vector Search: Filter Placement and LIMIT
 
-Trong hệ thống đề xuất sản phẩm hoặc tìm kiếm ngữ nghĩa, Redis Search có thể lập chỉ mục **VECTOR** và dùng **FT.SEARCH** để kết hợp:
+In product recommendation or semantic search systems, Redis Search can index **VECTOR** fields and use **FT.SEARCH** to combine:
 
-1. **Bộ lọc metadata:** category, tenant, price, trạng thái sản phẩm.
-2. **Độ tương đồng embedding:** truy vấn các vector gần vector đại diện cho câu hỏi của người dùng.
-3. **Sắp xếp theo khoảng cách vector** hoặc lựa chọn thứ hạng khác.
-4. **LIMIT** để lấy số ứng viên cần hiển thị.
+1. **Metadata filters:** category, tenant, price, product status.
+2. **Embedding similarity:** querying vectors near the user's question vector.
+3. **Sorting by vector distance** or another ranking choice.
+4. **LIMIT** to retrieve the candidate count to display.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart LR
-    A["Câu hỏi người dùng"] --> B["Embedding model"]
-    B --> C["Vector truy vấn (binary)"]
-    D["Filter category/price/tenant"] --> E["FT.SEARCH hybrid KNN"]
+    A["User question"] --> B["Embedding model"]
+    B --> C["Query vector (binary)"]
+    D["Category/price/tenant filter"] --> E["FT.SEARCH hybrid KNN"]
     C --> E
-    E --> F["Top-K ứng viên"]
-    F --> G["Sắp xếp, RETURN, LIMIT"]
-    G --> H["Kết quả cho Java/UI"]
+    E --> F["Top-K candidates"]
+    F --> G["Sort, RETURN, LIMIT"]
+    G --> H["Results for Java/UI"]
 ~~~
 
-### 10.1. Cú pháp minh họa, không phải lệnh chạy độc lập
+### 10.1. Illustrative Syntax, Not a Standalone Runnable Command
 
-Một **mẫu logic** của truy vấn KNN kết hợp metadata filter:
+A **logical pattern** for KNN queries with metadata filters:
 
 ~~~text
 FT.SEARCH idx:semantic
@@ -688,25 +688,25 @@ FT.SEARCH idx:semantic
   DIALECT 2
 ~~~
 
-Mẫu này **không chạy trực tiếp** trên dataset catalog Hash của bài: index lab **chưa** có field VECTOR embedding, giá trị **binary-blob** là chỗ mô tả cần thay bằng mảng bytes được đóng gói đúng kiểu/dimension/endianness/distance metric của schema index. Với các phiên bản Search có hỗ trợ vector KNN, DIALECT phù hợp là điều kiện thiết yếu.
+This template **does not run directly** on this lesson's Hash catalog dataset: the lab index does **not yet** have an embedding VECTOR field, and **binary-blob** represents packed bytes matching the schema's type/dimension/endianness/distance metric. For Search versions supporting vector KNN, an appropriate DIALECT is essential.
 
-**KNN 20** là phạm vi ứng viên gần nhất theo ngữ nghĩa vector (sau điều kiện filter theo quy tắc của engine), còn **LIMIT 0 10** là số kết quả tối đa trả về trang hiện tại. Nếu muốn phân trang sâu trong tập KNN, việc chỉ tăng offset mà giữ K=20 có thể không đem lại kết quả kỳ vọng sau 20 ứng viên; phải cân nhắc K, filter selectivity và chi phí truy vấn.
+**KNN 20** selects the top 20 nearest semantic candidates (within filtered scope per engine rules), while **LIMIT 0 10** caps the current page's returned items. To paginate deeply into KNN results, increasing offset while keeping K=20 will not yield items beyond 20 candidates; account for K, filter selectivity, and query cost.
 
-### 10.2. Filter có thể thay đổi chất lượng và chi phí tìm kiếm vector
+### 10.2. Filters Change Vector Search Quality and Cost
 
-Nếu query vector tìm sản phẩm gần một embedding, nhưng filter category rất hẹp, số ứng viên khả dụng giảm. Tùy engine/index algorithm và selectivity, chiến lược pre-filter/post-filter hoặc hybrid iterator có thể ảnh hưởng đáng kể đến latency và recall. Đừng suy ra một cú pháp filter luôn có cùng chi phí với tìm kiếm TEXT/NUMERIC.
+If a vector query searches near an embedding under a very narrow category filter, available candidates shrink. Depending on engine/index algorithm and selectivity, pre-filter, post-filter, or hybrid iterator strategies can heavily affect latency and recall. Never assume filter syntax carries identical cost to TEXT/NUMERIC searches.
 
-Với kết quả vector, khoảng cách nhỏ thường có nghĩa gần hơn ở nhiều metric như L2/COSINE, nhưng **đơn vị và chiều so sánh** phụ thuộc cấu hình metric; không coi vector distance là điểm relevance text hay rating sản phẩm.
+With vector results, smaller distance usually means closer under metrics like L2/COSINE, yet **units and comparison direction** depend on metric settings; do not confuse vector distance with text relevance scores or product ratings.
 
-Khi đưa tìm kiếm vector vào API, phải test đồng thời **recall@K, latency p95/p99, giới hạn tenant, độ chính xác filter và thứ tự sort**, không chỉ xem câu lệnh có chạy thành công hay không.
+When adding vector search to an API, test **recall@K, p95/p99 latency, tenant boundaries, filter accuracy, and sort order** together—not merely whether the command succeeds.
 
-## 11. Java client: gọi FT.SEARCH và xây API phân trang
+## 11. Java Client: Calling FT.SEARCH and Building Paginated APIs
 
-Ví dụ dưới đây dùng **Jedis** với API Redis Search, vì nó cung cấp lớp **Query** và **SearchResult** khá trực quan cho bài toán lọc/sort/page. Đây là một lựa chọn Java client, không phủ nhận Lettuce: với Lettuce, hãy dùng API Search tương thích phiên bản (nếu có) hoặc đường gửi lệnh module được client hỗ trợ, không giả định FT.SEARCH thuộc Redis core trong mọi API.
+The example below uses **Jedis** with Redis Search APIs, as it provides clear **Query** and **SearchResult** classes for filtering/sorting/paging. This is one Java client choice, not a rejection of Lettuce: with Lettuce, use a version-compatible Search API (if available) or client-supported module command paths, never assuming FT.SEARCH is part of core Redis across every API.
 
-### 11.1. Dữ liệu đầu vào nên là cấu trúc, không phải raw query
+### 11.1. Inputs Should Be Structured, Not Raw Queries
 
-Thay vì để frontend gửi một chuỗi FT.SEARCH hoàn chỉnh, một API có thể nhận:
+Instead of letting the frontend submit a full FT.SEARCH string, an API can accept:
 
 ~~~json
 {
@@ -720,11 +720,11 @@ Thay vì để frontend gửi một chuỗi FT.SEARCH hoàn chỉnh, một API c
 }
 ~~~
 
-Backend có trách nhiệm xác thực kiểu/miền dữ liệu, kiểm tra quyền, ánh xạ sort vào field được cho phép, rồi tạo **Query** tương ứng. Với hệ multi-tenant cần lấy tenant từ phiên đăng nhập/phân quyền đáng tin cậy thay vì tin rằng client có thể tự khai báo tenant tùy ý.
+The backend validates types/ranges, verifies permissions, maps sort options to allowed fields, and constructs the **Query**. In multi-tenant systems, extract tenant from the trusted authenticated session/token rather than letting clients supply an arbitrary tenant.
 
-### 11.2. Ví dụ đầy đủ với Jedis
+### 11.2. Complete Example with Jedis
 
-Ví dụ minh họa API Jedis phổ biến (các package/overload có thể khác giữa major version; khóa phiên bản dependency và đối chiếu JavaDoc):
+Illustrative example using common Jedis APIs (packages/overloads may vary across major versions; pin dependency versions and check JavaDocs):
 
 ~~~java
 import redis.clients.jedis.JedisPooled;
@@ -743,7 +743,7 @@ public final class ProductSearchExample {
     static Query buildQuery(
             String category, long minPrice, long maxPrice,
             int page, int pageSize) {
-        // Allowlist giúp category không biến thành cú pháp TAG do user nhập.
+        // Allowlist prevents user-supplied category from becoming TAG syntax.
         if (!CATEGORIES.contains(category)) {
             throw new IllegalArgumentException("Unknown category");
         }
@@ -785,44 +785,44 @@ public final class ProductSearchExample {
 }
 ~~~
 
-Với dataset lab đã index đủ, **getTotalResults()** tương ứng ba sản phẩm thỏa filter, còn **getDocuments()** chỉ chứa tối đa hai document của trang 1. Không dựa vào thứ tự duyệt của Map các field; giao diện nên ánh xạ field theo tên, kiểm tra null/kiểu rồi tạo DTO ổn định.
+With the lab dataset fully indexed, **getTotalResults()** reflects three matching products, while **getDocuments()** contains at most two documents for page 1. Do not depend on iteration order of the field Map; map fields by name, check nulls/types, and construct a stable DTO.
 
-Đoạn code cố ý chỉ allowlist category có ba lựa chọn và chỉ sử dụng **priceAsc** cố định. Nếu API hỗ trợ nhiều lựa chọn sort, dùng enum/whitelist ánh xạ sang:
+The code deliberately restricts category via an allowlist and fixes **priceAsc**. If the API supports multiple sort modes, map an enum/allowlist to:
 
 ~~~text
 priceAsc   -> SORTBY price ASC
 priceDesc  -> SORTBY price DESC
 newest     -> SORTBY created_at DESC
-relevance  -> không SORTBY khi dùng truy vấn TEXT
+relevance  -> no SORTBY when running a TEXT query
 ~~~
 
-Không để frontend truyền tên SORTBY tùy ý hoặc toàn bộ chuỗi truy vấn Redis. Nếu category trong domain không phải slug an toàn, phải dùng PARAMS/escape tương thích hoặc cấu trúc mã định danh được chuẩn hóa.
+Never allow the frontend to pass arbitrary SORTBY field names or entire Redis query strings. If categories in your domain are not safe slugs, use PARAMS/compatible escaping or normalized identifiers.
 
-### 11.3. Những trường hợp Java cần xử lý riêng
+### 11.3. Edge Cases Java Must Handle Explicitly
 
-| Trường hợp | Tín hiệu | Hướng xử lý |
+| Case | Signal | Handling |
 | --- | --- | --- |
-| Không có match | Total=0, danh sách rỗng | Trả trang rỗng hợp lệ |
-| Trang vượt số match | Total có thể >0 nhưng items rỗng | Không coi là Redis lỗi; quyết định UI |
-| Field price không có | Document thiếu field trả về | DTO nullable hoặc coi dữ liệu không hợp lệ theo schema |
-| Index chưa tồn tại | Redis Error reply | Kiểm tra cấu hình tạo index/triển khai |
-| Filter sai cú pháp | Redis Error reply | Sửa query builder; tránh retry nguyên câu sai |
-| Timeout/network | Exception hoặc không có kết quả chắc chắn | Chính sách retry có giới hạn, metric, circuit breaker |
-| Thay đổi schema index | Query cũ có thể lỗi/sai kết quả | Kiểm thử tương thích và triển khai có migration |
+| No matches | Total=0, empty list | Return valid empty page |
+| Page beyond total matches | Total >0 while items empty | Not a Redis error; UI handles state |
+| Missing price field | Document lacks returned field | Nullable DTO or treat data as schema-invalid |
+| Index does not exist | Redis Error reply | Check index creation/deployment config |
+| Malformed filter syntax | Redis Error reply | Fix query builder; avoid retrying invalid query |
+| Timeout/network | Exception or uncertain outcome | Bounded retry policy, metrics, circuit breaker |
+| Index schema changed | Old queries may error/misbehave | Compatibility testing and versioned migration |
 
-Trong môi trường **Redis Cluster**, không dùng một client single-node thiếu khả năng cluster routing chỉ vì một seed endpoint đang hoạt động. Cần client/cấu hình tương thích Redis Search trong Cluster, cùng cơ chế topology, MOVED/ASK và quyền truy cập phù hợp.
+In **Redis Cluster** environments, do not use a single-node client lacking cluster routing just because one seed endpoint works. Use a client/config compatible with Redis Search in Cluster along with proper topology handling, MOVED/ASK support, and access controls.
 
-### 11.4. Bài toán N+1 khi chỉ lấy ID
+### 11.4. The N+1 Problem When Fetching IDs Only
 
-Nếu FT.SEARCH trả 20 ID và Java gọi HGETALL một lần trên từng ID, sẽ có thể phát sinh **20 round trip** (hoặc pipeline nếu được tổ chức đúng). Đôi khi vẫn cần đọc nguồn gốc để kiểm tra trạng thái mới nhất, nhưng phải tính đến chi phí mạng và nguy cơ dữ liệu thay đổi giữa search và fetch.
+If FT.SEARCH returns 20 IDs and Java calls HGETALL once per ID, it can trigger **20 round trips** (or a pipeline if properly structured). Reading the authoritative source is sometimes needed to verify latest state, yet you must account for network cost and data drift between search and fetch.
 
-Với trang danh mục, **RETURN những field có thể hiển thị ngay** thường hợp lý hơn. Với dữ liệu nhạy cảm/quyền thay đổi liên tục, có thể vẫn cần kiểm tra lại ở nguồn có thẩm quyền; index Search không thay thế authorization.
+For catalog listings, **RETURNing displayable fields directly** is usually better. For sensitive data/rapidly changing permissions, re-verify against the authoritative source; a Search index does not replace authorization.
 
-## 12. Thực hành end-to-end: filter, sort, page trên 8 sản phẩm
+## 12. End-to-End Lab: Filtering, Sorting, and Paging Across 8 Products
 
-Lab này dựa trên 8 Hash **lab:catalog:p1001...p1008** và index **idx:lab:catalog** được khởi tạo ở mục 2. Chỉ sử dụng Redis Search lab và dữ liệu do bạn kiểm soát. Nếu chưa có index, thực hiện các bước HSET/FT.CREATE đã hướng dẫn; sau đó kiểm tra FT.INFO cho đến khi tài liệu đã được lập chỉ mục đầy đủ trước khi so sánh số lượng.
+This lab builds on the 8 Hashes **lab:catalog:p1001...p1008** and index **idx:lab:catalog** initialized in Section 2. Use only a lab Redis Search instance and data you control. If the index does not yet exist, run the HSET/FT.CREATE steps shown earlier, then inspect FT.INFO until documents are fully indexed before comparing counts.
 
-### Bước 1 — Kiểm tra tình trạng index
+### Step 1 — Check Index Status
 
 ~~~bash
 redis-cli -p 6379 FT.INFO idx:lab:catalog
@@ -830,9 +830,9 @@ redis-cli -p 6379 FT.SEARCH idx:lab:catalog "*" LIMIT 0 0
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "*" RETURN 2 title price SORTBY price ASC LIMIT 0 10
 ~~~
 
-Kỳ vọng, nếu chỉ có tám Hash trong lab, total là **8**. Thứ tự giá tăng:
+Expected, assuming only the eight lab Hashes exist: total is **8**. Ascending price order:
 
-| Vị trí | Mã | Sản phẩm | Giá |
+| Rank | Code | Product | Price |
 | ---: | --- | --- | ---: |
 | 1 | p1007 | Budget Mouse | 149 |
 | 2 | p1001 | Wireless Mouse | 299 |
@@ -843,31 +843,31 @@ Kỳ vọng, nếu chỉ có tám Hash trong lab, total là **8**. Thứ tự gi
 | 7 | p1004 | Office Chair | 1290 |
 | 8 | p1008 | Portable Monitor | 2499 |
 
-Nếu không khớp, kiểm tra có key khác vô tình dùng tiền tố **lab:catalog:** hay không, index tạo trước/sau khi dữ liệu được ghi, hoặc trạng thái quá trình indexing.
+If counts differ, verify no other keys share the **lab:catalog:** prefix, whether the index was created before or after writes, and the indexing state.
 
-### Bước 2 — Lọc một TAG
+### Step 2 — Filter by a TAG
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics}' RETURN 3 title category price LIMIT 0 10
 ~~~
 
-Kỳ vọng **6** tài liệu electronics. Chúng không được bảo đảm theo thứ tự giá nếu thiếu SORTBY. Tiếp tục so sánh:
+Expect **6** electronics documents. They are not guaranteed in price order without SORTBY. Next compare:
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{furniture|home}' RETURN 3 title category price LIMIT 0 10
 ~~~
 
-Kỳ vọng hai tài liệu: **Office Chair** và **Desk Lamp**. Dấu OR nằm bên trong giá trị TAG của cùng field.
+Expect two documents: **Office Chair** and **Desk Lamp**. The OR operator sits inside the TAG values of the same field.
 
-### Bước 3 — Thêm khoảng giá và điều kiện còn hàng
+### Step 3 — Add Price Range and In-Stock Filter
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics} @price:[100 800] @stock:[1 +inf]' RETURN 4 title category price stock SORTBY price ASC LIMIT 0 10
 ~~~
 
-Kỳ vọng **3** tài liệu: p1007 (149), p1001 (299), p1006 (799). Lưu ý **USB-C Hub** có giá trong khoảng nhưng **stock=0**, nên không được trả về.
+Expect **3** documents: p1007 (149), p1001 (299), p1006 (799). Note **USB-C Hub** falls in the price range yet has **stock=0**, so it is excluded.
 
-### Bước 4 — Thực hành hai trang
+### Step 4 — Practice Two Pages
 
 ~~~bash
 # Page 1: offset 0, pageSize 2.
@@ -877,65 +877,65 @@ redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics} @price:[100
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics} @price:[100 800] @stock:[1 +inf]' RETURN 2 title price SORTBY price ASC LIMIT 2 2
 ~~~
 
-Kỳ vọng trang 1 có **Budget Mouse**, **Wireless Mouse**, trang 2 có **Wireless Headphones**. Tổng số phù hợp vẫn là 3 trong snapshot dữ liệu lab chưa đổi.
+Expect page 1 to return **Budget Mouse** and **Wireless Mouse**, and page 2 to return **Wireless Headphones**. Total matches remain 3 in an unchanged lab snapshot.
 
-### Bước 5 — So sánh TEXT và TAG
+### Step 5 — Compare TEXT and TAG
 
 ~~~bash
-# Tìm token mouse trong các trường TEXT.
+# Search token mouse in TEXT fields.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "mouse" WITHSCORES RETURN 2 title price LIMIT 0 10
 
-# Tìm nhãn electronics theo TAG.
+# Filter electronics label via TAG.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics}' RETURN 2 title category LIMIT 0 10
 
-# Truy vấn TEXT chỉ trong title.
+# TEXT query restricted to title.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "mouse" INFIELDS 1 title RETURN 2 title price LIMIT 0 10
 ~~~
 
-Truy vấn mouse thường khớp hai sản phẩm có **mouse** trong title/description. TAG electronics khớp theo danh mục chứ không dựa vào chữ trong title. WITHSCORES cho biết điểm liên quan của text, **không** phải giá hay rating.
+The mouse query matches the two products containing **mouse** in title/description. TAG electronics matches by category rather than title words. WITHSCORES shows text relevance scores, **not** price or rating.
 
-### Bước 6 — Sắp xếp giá cao xuống thấp và mới nhất
+### Step 6 — Sort Highest Price First and Newest
 
 ~~~bash
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics}' RETURN 2 title price SORTBY price DESC LIMIT 0 3
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog "*" RETURN 2 title created_at SORTBY created_at DESC LIMIT 0 2
 ~~~
 
-Kỳ vọng electronics giá cao nhất là **Portable Monitor**, **Mechanical Keyboard**, **Wireless Headphones**. Theo created_at DESC trên toàn dataset, hai bản ghi mới nhất theo giá trị đã ghi là **Portable Monitor** và **Budget Mouse**.
+Expect the priciest electronics to be **Portable Monitor**, **Mechanical Keyboard**, and **Wireless Headphones**. By created_at DESC across the dataset, the two newest records by recorded value are **Portable Monitor** and **Budget Mouse**.
 
-### Bước 7 — Đổi dữ liệu giữa hai trang để nhìn thấy bất ổn
+### Step 7 — Mutate Data Between Pages to Observe Instability
 
-Để thấy phân trang offset phụ thuộc dữ liệu tại thời điểm truy vấn, thử:
+To see how offset pagination depends on live data at query time, try:
 
 ~~~bash
-# Trước khi thay đổi: lấy trang đầu.
+# Before mutation: fetch page 1.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics}' RETURN 2 title price SORTBY price ASC LIMIT 0 2
 
-# Đổi giá một sản phẩm electronics để nó chuyển lên đầu.
+# Lower one electronics product's price so it moves to the front.
 redis-cli -p 6379 HSET lab:catalog:p1008 price 99
 
-# Sau khi index đã phản ánh cập nhật, lấy trang thứ hai.
+# After the index reflects the update, fetch page 2.
 redis-cli -p 6379 FT.SEARCH idx:lab:catalog '@category:{electronics}' RETURN 2 title price SORTBY price ASC LIMIT 2 2
 ~~~
 
-Ban đầu nhóm electronics có các giá lần lượt 149, 299, 459, 799, 899, 2499. Sau khi p1008 đổi giá xuống 99, thứ tự chuyển thành 99,149,299,459,799,899. Nếu trang 1 cũ gồm p1007,p1001, trang 2 mới có thể lại chứa **p1001**, minh họa tài liệu bị lặp giữa hai trang. Khôi phục dữ liệu để các bước sau có kết quả cố định:
+Initially electronics prices were 149, 299, 459, 799, 899, 2499. Once p1008 drops to 99, the order shifts to 99, 149, 299, 459, 799, 899. While old page 1 returned p1007 and p1001, new page 2 can return **p1001** again—demonstrating duplicate results across pages. Restore data so subsequent steps remain deterministic:
 
 ~~~bash
 redis-cli -p 6379 HSET lab:catalog:p1008 price 2499
 ~~~
 
-### Bước 8 — Xem metadata và giải thích truy vấn
+### Step 8 — Inspect Metadata and Explain Query
 
 ~~~bash
 redis-cli -p 6379 FT.EXPLAIN idx:lab:catalog '@category:{electronics} @price:[100 800]' DIALECT 2
 redis-cli -p 6379 FT.INFO idx:lab:catalog
 ~~~
 
-So sánh cách query được phân tích với dự đoán AND/TAG/NUMERIC. Không cần cố gắng đọc toàn bộ output FT.INFO bằng mắt trên một cluster lớn; tập trung schema, số document và lỗi indexing liên quan.
+Compare the parsed query plan against your expected AND/TAG/NUMERIC structure. Do not try to visually read all FT.INFO output on a large cluster; focus on schema, document count, and relevant indexing errors.
 
-### Bước 9 — Dọn đúng phạm vi lab
+### Step 9 — Clean Up Only Lab Scope
 
-**Chỉ chạy sau khi đã hoàn thành bài và chắc chắn index/key thuộc quyền của bạn.** Lệnh FT.DROPINDEX mặc định bỏ index, **không phải thao tác xóa dữ liệu Hash**, trừ khi dùng tùy chọn xóa document phù hợp:
+**Run only after completing the lesson and confirming ownership of the index/keys.** FT.DROPINDEX drops the index by default, **not the Hash data**, unless paired with the document-deletion option:
 
 ~~~bash
 redis-cli -p 6379 FT.DROPINDEX idx:lab:catalog
@@ -943,162 +943,162 @@ redis-cli -p 6379 DEL lab:catalog:p1001 lab:catalog:p1002 lab:catalog:p1003 lab:
 redis-cli -p 6379 DEL lab:catalog:p1005 lab:catalog:p1006 lab:catalog:p1007 lab:catalog:p1008
 ~~~
 
-Không dùng **FT.DROPINDEX ... DD** hoặc **FLUSHDB/FLUSHALL** khi không có chủ đích xóa dữ liệu; đặc biệt không chạy trên index dùng chung.
+Never run **FT.DROPINDEX ... DD** or **FLUSHDB/FLUSHALL** without intending data deletion; especially never on shared instances.
 
-## 13. Lỗi thường gặp và cách chẩn đoán theo từng lớp
+## 13. Common Errors and Layer-by-Layer Diagnostics
 
-### 13.1. Tách lỗi kết nối, lỗi index, lỗi query và lỗi dữ liệu
+### 13.1. Separating Connection, Index, Query, and Data Errors
 
-Một màn hình hiển thị “không tìm thấy sản phẩm” có thể do rất nhiều nguyên nhân khác nhau. Không nên đồng nhất mọi ngoại lệ hoặc danh sách rỗng với tình trạng “không có sản phẩm”.
+A screen showing "no products found" can stem from many distinct causes. Never equate every exception or empty list with "no matching products exist."
 
-| Tình huống | Nguyên nhân thường gặp | Cách kiểm tra |
+| Situation | Common Cause | How to Check |
 | --- | --- | --- |
-| **Unknown command FT.SEARCH** | Server không cung cấp Redis Search hoặc feature chưa bật | Kiểm tra phiên bản/phân phối Redis và khả năng Search trên endpoint đó |
-| **Unknown index name / index not found** | Chưa FT.CREATE, sai tên index, kết nối sai database/cluster | FT.INFO index, kiểm tra cấu hình index và endpoint |
-| **Index có 0 document dù Hash đang tồn tại** | PREFIX không khớp, index chưa hoàn tất, trường/kiểu dữ liệu không phù hợp | TYPE/HGETALL một key lab, FT.INFO indexing status |
-| **Syntax error** | Dấu ngoặc, dấu nháy, dấu ngoặc nhọn, toán tử hoặc DIALECT sai | FT.EXPLAIN, test biểu thức tối giản rồi thêm điều kiện |
-| **Không lọc được category** | Field không có kiểu TAG, dữ liệu TAG khác chuẩn hoặc escaping sai | FT.INFO schema, kiểm tra value của key và query TAG |
-| **Numeric filter trả thiếu kết quả** | Field chưa NUMERIC, value không parse được, đơn vị sai | Kiểm tra schema, HGET price, error indexing |
-| **SORTBY lỗi hoặc không hoạt động** | Field chưa SORTABLE, sai field name/alias hoặc kiểu không hỗ trợ | Kiểm tra FT.INFO và schema FT.CREATE |
-| **Trang sau có record lặp/thiếu** | Offset pagination trên dữ liệu đã thay đổi, tie sort không ổn định | Giữ filter/sort giống nhau, dùng trường sắp xếp nhất quán |
-| **Trang luôn chỉ có 10 record** | Quên LIMIT, đang dùng giới hạn mặc định | Truyền LIMIT rõ ràng với pageSize kiểm soát |
-| **Total khác số items** | Total là số match, items là trang sau LIMIT | Không coi đó là lỗi; đọc đúng cấu trúc phản hồi |
-| **Query chậm ở trang sâu** | OFFSET lớn, nhiều match, SORTBY tốn CPU | FT.PROFILE, giới hạn độ sâu và đánh giá cách duyệt khác |
-| **Query vector lỗi** | Chưa có VECTOR index, blob sai dimension/encoding, dialect không hỗ trợ | Kiểm tra VECTOR schema và client packing |
-| **Timeout** | Query quá rộng, tải cao, network/client timeout | Đo latency, profile, giới hạn query và timeout thích hợp |
-| **NOAUTH / NOPERM** | Thiếu xác thực/ACL | Sửa quyền theo lệnh và key/index ở môi trường thật |
-| **OOM** | Index/dữ liệu hoặc workload vượt cấu hình bộ nhớ | INFO memory, số index/field, retention, chính sách capacity |
+| **Unknown command FT.SEARCH** | Server lacks Redis Search or feature is disabled | Check Redis version/distribution and Search capability on endpoint |
+| **Unknown index name / index not found** | FT.CREATE not run, wrong index name, connected to wrong DB/cluster | FT.INFO index, verify index config and endpoint |
+| **Index has 0 docs despite existing Hashes** | PREFIX mismatch, indexing incomplete, incompatible field/data type | TYPE/HGETALL a lab key, FT.INFO indexing status |
+| **Syntax error** | Mismatched parens, quotes, braces, operators, or wrong DIALECT | FT.EXPLAIN, test minimal expression then add conditions |
+| **Cannot filter category** | Field is not TAG, non-canonical TAG values, or wrong escaping | FT.INFO schema, inspect key values and TAG query |
+| **Numeric filter misses results** | Field not NUMERIC, unparseable value, wrong unit | Check schema, HGET price, indexing errors |
+| **SORTBY errors or fails** | Field lacks SORTABLE, wrong field/alias name, unsupported type | Inspect FT.INFO and FT.CREATE schema |
+| **Next page has duplicates/skips** | Offset pagination over mutated data, unstable sort ties | Keep filter/sort identical, use consistent sort key |
+| **Page always returns only 10 items** | Forgot LIMIT, using default limit | Pass explicit LIMIT with controlled pageSize |
+| **Total differs from item count** | Total is match count, items are bounded by LIMIT | Not a bug; read response structure properly |
+| **Slow query on deep pages** | Large OFFSET, many matches, CPU-heavy SORTBY | FT.PROFILE, limit depth and evaluate scan alternatives |
+| **Vector query fails** | Missing VECTOR index, wrong blob dim/encoding, unsupported dialect | Check VECTOR schema and client packing |
+| **Timeout** | Overly broad query, high load, network/client timeout | Measure latency, profile, cap query and timeouts |
+| **NOAUTH / NOPERM** | Missing authentication/ACLs | Fix command and key/index permissions in target env |
+| **OOM** | Index/data or workload exceeds memory limit | INFO memory, index/field counts, retention, capacity policy |
 
-### 13.2. Quy trình tìm nguyên nhân khi filter trả 0
+### 13.2. Step-by-Step Check When a Filter Returns 0
 
-Ví dụ người dùng thấy kết quả rỗng với:
+Suppose users get empty results for:
 
 ~~~text
 @category:{electronics} @price:[100 800] @stock:[1 +inf]
 ~~~
 
-Đừng lập tức sửa business code. Kiểm tra tuần tự:
+Do not rush to change business logic. Check sequentially:
 
-1. **FT.INFO** cho thấy index tồn tại và có document không?
-2. Truy vấn **"*"** có tìm được dataset không?
-3. Chỉ **@category:{electronics}** có kết quả không?
-4. Chỉ **@price:[100 800]** có kết quả không?
-5. Chỉ **@stock:[1 +inf]** có kết quả không?
-6. Kết hợp lần lượt hai điều kiện rồi ba điều kiện, so sánh tập document.
-7. Đọc **HGETALL** một vài key mong đợi để xác nhận giá trị price/stock thực tế.
-8. Kiểm tra query DIALECT, escaping và khả năng update/indexing phản ánh các ghi gần nhất.
+1. Does **FT.INFO** confirm the index exists and contains documents?
+2. Does query **"*"** find the dataset?
+3. Does **@category:{electronics}** alone return results?
+4. Does **@price:[100 800]** alone return results?
+5. Does **@stock:[1 +inf]** alone return results?
+6. Combine two conditions, then three, comparing document sets.
+7. Run **HGETALL** on expected keys to inspect actual price/stock values.
+8. Check query DIALECT, escaping, and whether indexing reflects recent writes.
 
-Nếu từng điều kiện riêng có kết quả nhưng giao bằng AND rỗng, đó có thể đơn giản là **không có một tài liệu nào thỏa cả ba**; không nhất thiết Search bị hỏng. Sử dụng FT.EXPLAIN để xác nhận parser đã hiểu đúng nhóm điều kiện.
+If each condition succeeds individually yet their AND intersection is empty, there may simply be **no single document satisfying all three**; Search is not necessarily broken. Use FT.EXPLAIN to verify the parser interpreted the condition group properly.
 
-### 13.3. Không sửa index production bằng thao tác phá hủy tùy tiện
+### 13.3. Do Not Fix Production Indexes with Reckless Destructive Commands
 
-Khi muốn thêm field SORTABLE hoặc đổi TEXT thành TAG, có thể phải tạo index mới, thay schema hoặc xây lại chỉ mục theo khả năng của phiên bản Search. Quy trình an toàn cần đánh giá:
+Adding SORTABLE or switching TEXT to TAG may require creating a new index, altering schema, or rebuilding indexes depending on Search version capabilities. A safe process evaluates:
 
-- Bộ nhớ tăng trong thời gian tồn tại đồng thời index cũ và mới.
-- Thời gian indexing ban đầu, độ trễ ghi và mức độ ảnh hưởng tới traffic.
-- Khả năng **dual-query/so sánh** kết quả từ index cũ và mới.
-- Điểm chuyển API sang tên index mới và phương án rollback.
-- Hành vi khi tài liệu được cập nhật/xóa trong quá trình chuyển đổi.
-- Thao tác FT.DROPINDEX có hay không kèm xóa document (**DD**), tránh xóa dữ liệu nguồn ngoài ý muốn.
+- Peak memory increase while old and new indexes coexist.
+- Initial indexing time, write latency, and traffic impact.
+- **Dual-querying/comparing** results between old and new indexes.
+- API cutover point to the new index name and rollback plan.
+- Behavior when documents update/delete during transition.
+- Whether FT.DROPINDEX includes document deletion (**DD**), avoiding accidental loss of source data.
 
-**Không coi Search index là database có quyền cập nhật dữ liệu nguồn độc lập.** Tùy sơ đồ, Hash/JSON là dữ liệu gốc, index phục vụ truy xuất. Nếu cần tính đúng đắn giao dịch, quyền truy cập hoặc tính bền vững ở cấp nghiệp vụ, vẫn phải thiết kế ở các tầng có thẩm quyền tương ứng.
+**Do not treat the Search index as an authoritative database independently modifying source data.** Depending on design, Hash/JSON holds source data while the index serves lookups. Transactional correctness, authorization, and business durability must still be anchored in authoritative layers.
 
-## 14. Chọn FT.SEARCH hay công cụ Redis khác?
+## 14. Choosing FT.SEARCH vs. Other Redis Tools
 
-### 14.1. Ma trận lựa chọn
+### 14.1. Selection Matrix
 
-| Nhu cầu | Công cụ phù hợp | Lý do |
+| Need | Suitable Tool | Reason |
 | --- | --- | --- |
-| Biết chính xác Redis key và muốn đọc một field | **HGET/HMGET/GET** | Không cần tìm kiếm |
-| Cần danh sách theo score đã xây thủ công | **Sorted Set + ZRANGE** | Rank/range khi biết sẵn tập và cách tính score |
-| Lọc TEXT/TAG/NUMERIC trên nhiều document | **FT.SEARCH** | Có index field và query parser |
-| Sắp xếp theo field và phân trang kết quả tìm kiếm | **FT.SEARCH SORTBY LIMIT** | Truy vấn trên tập match có thứ tự rõ |
-| Thống kê nhóm/aggregation trên các document Search | **FT.AGGREGATE** | Hỗ trợ các pipeline/group/reduce thích hợp |
-| Duyệt key để làm migration/bảo trì | **SCAN** | Không phải bộ máy tìm kiếm theo nội dung field |
-| KNN trên embedding kèm bộ lọc metadata | **Search VECTOR + FT.SEARCH** | Kết hợp truy vấn tương đồng và các field index |
-| SQL JOIN, giao dịch nhiều bảng, snapshot/report nghiêm ngặt | **Database phân tích/quan hệ phù hợp** | Không ép FT.SEARCH làm thay mọi khả năng SQL |
+| Exact Redis key known, read one field | **HGET/HMGET/GET** | No search required |
+| Pre-built score-ordered list | **Sorted Set + ZRANGE** | Rank/range when set and score formula are fixed |
+| Filter TEXT/TAG/NUMERIC across many docs | **FT.SEARCH** | Field indexes and query parser |
+| Sort by field and paginate search results | **FT.SEARCH SORTBY LIMIT** | Ordered queries over match sets |
+| Group/aggregation stats over Search docs | **FT.AGGREGATE** | Supports group/reduce pipelines |
+| Iterate keys for migration/maintenance | **SCAN** | Not a content-based search engine |
+| KNN over embeddings plus metadata filters | **Search VECTOR + FT.SEARCH** | Combines similarity search and indexed fields |
+| SQL JOINs, multi-table transactions, strict snapshots/reports | **Appropriate analytical/relational DB** | Do not force FT.SEARCH to mimic all SQL features |
 
-**SCAN** không thay thế FT.SEARCH trong một API tìm sản phẩm có filter/sort/page: SCAN chỉ duyệt key theo từng bước và không tự lọc TEXT/NUMERIC theo schema, không bảo đảm thứ tự kết quả hay snapshot nhất quán khi key thay đổi. Tương tự, **FT.AGGREGATE** cung cấp công cụ mạnh hơn cho pipeline phân tích nhưng không phải lúc nào cũng là lựa chọn cần thiết khi chỉ muốn danh sách sản phẩm.
+**SCAN** cannot replace FT.SEARCH in a product search API with filters/sorting/paging: SCAN iterates keys incrementally without schema-based TEXT/NUMERIC filtering, ordered results, or consistent snapshots across changing keys. Similarly, **FT.AGGREGATE** offers powerful analytical pipelines but is unnecessary when merely listing products.
 
-### 14.2. Bảng quyết định thiết kế một endpoint tìm kiếm
+### 14.2. Decision Table for Designing a Search Endpoint
 
-| Câu hỏi | Quyết định nên ghi rõ |
+| Question | Decision to Document |
 | --- | --- |
-| Những document nào cần tìm? | Index name, ON HASH/JSON, PREFIX và phạm vi quyền |
-| Dữ liệu nào dùng làm từ khóa? | TEXT field, analyzer, LANGUAGE, WEIGHT |
-| Dữ liệu nào là nhãn phân loại? | TAG field, chuẩn hóa ID/escaping |
-| Dữ liệu nào dùng làm khoảng số? | NUMERIC field, đơn vị và miền số |
-| Người dùng chọn sort gì? | Allowlist mode và các field SORTABLE |
-| Có cần relevance không? | Khi không dùng SORTBY hoặc có chiến lược xếp hạng riêng |
-| Bao nhiêu kết quả mỗi trang? | pageSize tối đa, offset tối đa và cách trả total |
-| Dữ liệu thay đổi giữa các trang? | Chấp nhận danh sách động hay cần snapshot/cursor/seek |
-| Có filter theo tenant/quyền? | Authorization ở ứng dụng, index phù hợp, không tin raw filter từ client |
-| Có cần vector? | VECTOR schema, embedding dimension, KNN K và metric |
-| Vận hành phiên bản nào? | Redis Search availability, DIALECT, client compatibility |
-| Query nặng sẽ xử lý ra sao? | Timeout, profiling, quota, caching, backpressure |
+| Which documents are searchable? | Index name, ON HASH/JSON, PREFIX, and permission scope |
+| Which data serves keyword search? | TEXT fields, analyzer, LANGUAGE, WEIGHT |
+| Which data is categorical labels? | TAG fields, ID normalization/escaping |
+| Which data is numeric ranges? | NUMERIC fields, units, and valid ranges |
+| What sort options can users choose? | Mode allowlist and SORTABLE fields |
+| Is relevance scoring needed? | When omitting SORTBY or using custom ranking |
+| How many results per page? | Max pageSize, max offset, and total reporting |
+| Data changing between pages? | Accept live list or require snapshot/cursor/seek |
+| Tenant/permission filters? | Application authorization, proper index, never trust raw client filters |
+| Vectors needed? | VECTOR schema, embedding dimension, KNN K, and metric |
+| Which target versions? | Redis Search availability, DIALECT, client compatibility |
+| How are heavy queries handled? | Timeouts, profiling, quotas, caching, backpressure |
 
-### 14.3. Những khẳng định dễ gây lỗi
+### 14.3. Error-Prone Assumptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Redis nào cũng có FT.SEARCH.” | Cần Redis Search/RediSearch hoặc bản Redis tích hợp Search. |
-| “HSET field mới là tìm được ngay bằng FT.SEARCH.” | Field/key phải được index bao phủ; index có thể đang backfill hoặc gặp lỗi schema. |
-| “TEXT và TAG giống nhau vì đều là chuỗi.” | TEXT được token hóa cho full-text, TAG phù hợp nhãn/giá trị phân loại. |
-| “Có field price là SORTBY được ngay.” | Field thường cần khai báo SORTABLE trong schema. |
-| “SORTBY price vẫn ưu tiên relevance text trước.” | Sắp xếp theo price là thứ tự ưu tiên chính đã yêu cầu. |
-| “Thiếu SORTBY thì thứ tự luôn ổn định.” | Không được dựa vào thứ tự ngầm khi phân trang. |
-| “LIMIT 20 10 nghĩa là trang 20.” | offset=20, num=10, tức bỏ qua 20 record đầu. |
-| “Total trả về bằng số items trong trang.” | Total là metadata match, items bị giới hạn bởi LIMIT. |
-| “LIMIT 0 0 nghĩa là truy vấn không chạy.” | Có thể vẫn thực hiện query để tính tổng match; chỉ không trả record. |
-| “Offset page luôn không lặp/không sót.” | Dữ liệu/sort có thể đổi giữa hai lời gọi. |
-| “PARAMS cho phép bỏ qua mọi validation/escaping.” | Phải kiểm soát field, kiểu, quyền, phạm vi và cú pháp query. |
-| “Vector KNN K=10 thì có thể LIMIT 100 10 để lấy trang 11.” | Chỉ có K ứng viên trong tập top-K đã yêu cầu; phải thiết kế lại pagination/K. |
-| “FT.DROPINDEX luôn xóa tất cả document.” | Mặc định drop index; tùy chọn DD có thể xóa cả document, cần đặc biệt thận trọng. |
+| "Every Redis has FT.SEARCH." | Requires Redis Search/RediSearch or integrated Search build. |
+| "HSET a new field and FT.SEARCH finds it instantly." | Field/key must be covered by index; index might still backfill or hit schema errors. |
+| "TEXT and TAG are the same because both are strings." | TEXT is tokenized for full-text; TAG fits labels/categories. |
+| "Having field price lets you SORTBY immediately." | Fields usually need SORTABLE declared in schema. |
+| "SORTBY price still ranks by text relevance first." | Sorting by price becomes the requested primary order. |
+| "Without SORTBY, order is always stable." | Never depend on implicit order for pagination. |
+| "LIMIT 20 10 means page 20." | offset=20, num=10 skips the first 20 records. |
+| "Returned total equals items on the page." | Total is match metadata; items are bounded by LIMIT. |
+| "LIMIT 0 0 means the query does not execute." | Still executes query work to count matches; only skips returning records. |
+| "Offset pages never repeat or skip." | Data/sort values can shift between calls. |
+| "PARAMS skips all validation/escaping." | Still validate fields, types, permissions, bounds, and syntax. |
+| "Vector KNN K=10 allows LIMIT 100 10 for page 11." | Only K candidates exist in top-K; redesign pagination/K. |
+| "FT.DROPINDEX always deletes all documents." | Drops index by default; DD deletes documents—use extreme caution. |
 
-## 15. Câu hỏi tự kiểm tra và bài tập thiết kế
+## 15. Self-Check Questions and Design Exercises
 
-### 15.1. Câu hỏi
+### 15.1. Questions
 
-1. Vì sao một Redis Hash đang tồn tại nhưng **FT.SEARCH** vẫn có thể không trả về nó?
-2. Trong **FT.CREATE**, sự khác biệt giữa **price NUMERIC** và **price NUMERIC SORTABLE** là gì?
-3. Truy vấn **@title:mouse** khác **@category:{electronics}** ở khía cạnh lập chỉ mục và so khớp như thế nào?
-4. **@price:[100 800]** có bao gồm hai biên không? Viết cách loại giá đúng bằng 100.
-5. Với dataset lab, có bao nhiêu sản phẩm thỏa **electronics + price [100,800] + stock ≥ 1**?
-6. Khi trang đầu **LIMIT 0 2** và trang hai **LIMIT 2 2** trên tập ba kết quả, mỗi trang có bao nhiêu item?
-7. Tại sao hai lần FT.SEARCH trên trang 1 và 2 có thể trả trùng sản phẩm dù dùng cùng SORTBY?
-8. Khi chỉ cần title và price, vì sao nên RETURN hai trường thay vì trả toàn bộ nội dung?
-9. Với TEXT search, **WITHSCORES** có trả rating của sản phẩm không?
-10. Có nên cho client truyền tự do tên SORTBY, tên index và toàn bộ query Redis không? Vì sao?
-11. Vì sao FT.SEARCH **"*"** khác với SCAN keyspace?
-12. **FT.SEARCH LIMIT 0 0** phù hợp mục tiêu gì và tại sao nó vẫn có thể tiêu thụ tài nguyên?
-13. Khi nào nên cân nhắc **FT.AGGREGATE WITHCURSOR** hoặc cơ chế xuất riêng thay vì offset rất sâu?
-14. KNN 20 kèm LIMIT 0 10 khác gì KNN 10 kèm LIMIT 0 10?
-15. Nếu server báo unknown command FT.SEARCH, bước đầu nên kiểm tra những gì?
+1. Why might an existing Redis Hash still fail to appear in **FT.SEARCH** results?
+2. In **FT.CREATE**, what is the difference between **price NUMERIC** and **price NUMERIC SORTABLE**?
+3. How does **@title:mouse** differ from **@category:{electronics}** in indexing and matching?
+4. Does **@price:[100 800]** include both endpoints? Write the syntax excluding exact price 100.
+5. In the lab dataset, how many products satisfy **electronics + price [100,800] + stock ≥ 1**?
+6. With page 1 **LIMIT 0 2** and page 2 **LIMIT 2 2** over three matches, how many items appear on each page?
+7. Why can two consecutive FT.SEARCH calls for page 1 and page 2 return duplicate products despite identical SORTBY?
+8. When only title and price are needed, why RETURN two fields instead of full documents?
+9. In TEXT search, does **WITHSCORES** return the product's rating?
+10. Should clients pass arbitrary SORTBY names, index names, and full Redis queries? Why?
+11. Why does FT.SEARCH **"*"** differ from keyspace SCAN?
+12. What is **FT.SEARCH LIMIT 0 0** good for and why can it still consume resources?
+13. When should **FT.AGGREGATE WITHCURSOR** or a dedicated export mechanism be considered instead of very deep offsets?
+14. How does KNN 20 with LIMIT 0 10 differ from KNN 10 with LIMIT 0 10?
+15. If a server returns unknown command FT.SEARCH, what should you inspect first?
 
-### 15.2. Gợi ý trả lời
+### 15.2. Suggested Answers
 
-1. Index chưa có, tiền tố/schema không bao phủ, indexing chưa hoàn tất hoặc dữ liệu không đúng kiểu.
-2. NUMERIC cho truy vấn khoảng; SORTABLE bổ sung khả năng sắp xếp theo field theo thiết kế Search.
-3. TEXT được token hóa/tính relevance; TAG truy vấn giá trị phân loại theo biểu thức nhãn.
-4. Có; dùng **@price:[(100 800]** để loại đúng 100.
+1. Index missing, prefix/schema mismatch, incomplete indexing, or invalid field data types.
+2. NUMERIC enables range queries; SORTABLE adds field sorting support per Search design.
+3. TEXT is tokenized/scored for relevance; TAG queries discrete labels via tag syntax.
+4. Yes; use **@price:[(100 800]** to exclude 100.
 5. **3**: p1007, p1001, p1006.
-6. Trang đầu 2, trang hai 1, nếu dữ liệu và thứ tự không thay đổi.
-7. Có sản phẩm mới/giá mới hoặc tie sort làm thứ tự thay đổi giữa hai lượt đọc.
-8. Giảm payload mạng, chi phí giải mã và nguy cơ gửi field ngoài nhu cầu.
-9. Không; đó là điểm relevance của engine tìm kiếm.
-10. Không; cần allowlist, validation, escaping và authorization.
-11. FT.SEARCH dựa trên chỉ mục dữ liệu/field; SCAN duyệt các key theo cursor, không có lọc/sort nội dung tương đương.
-12. Lấy thông tin tổng số match mà không trả document, nhưng vẫn cần thực hiện công việc truy vấn/đếm.
-13. Khi cần duyệt lượng kết quả rất lớn hoặc xuất dữ liệu, tránh chi phí và bất ổn của offset sâu.
-14. KNN 20 có thể xem xét tối đa tập 20 ứng viên gần nhất trước khi LIMIT trả 10; KNN 10 chỉ chọn tập 10, còn hành vi filter/sort phụ thuộc query và engine.
-15. Kiểm tra endpoint Redis, bản phân phối/module Search, quyền/cấu hình và khả năng lệnh trên server; không chỉ sửa câu query.
+6. Page 1 has 2, page 2 has 1, assuming unchanged data and order.
+7. New products, price changes, or sort ties shifted positions between reads.
+8. Reduces network payload, decoding cost, and risk of exposing unneeded fields.
+9. No; it returns the search engine's relevance score.
+10. No; enforce allowlists, validation, escaping, and authorization.
+11. FT.SEARCH operates on field/data indexes; SCAN iterates keys via cursor without equivalent content filtering/sorting.
+12. Retrieves total match counts without returning documents, while still executing search/counting work.
+13. When iterating or exporting very large result sets, avoiding deep offset cost and instability.
+14. KNN 20 considers up to the top 20 nearest candidates before LIMIT returns 10; KNN 10 picks only 10, with filter/sort interactions governed by query and engine.
+15. Check Redis endpoint, distribution/Search module, permissions/config, and command availability on the server—not just query syntax.
 
-### 15.3. Bài tập thực tế
+### 15.3. Practical Exercise
 
-Thiết kế endpoint **GET /products/search** có bộ lọc **q**, **category**, **minPrice**, **maxPrice**, **inStock**, **sort**, **page**, **pageSize**. Nêu hợp đồng API cho các đầu vào bị bỏ trống, trường hợp không có kết quả, thứ tự tie-break, điều kiện phân trang sâu và sai lệch do cập nhật đồng thời. Sau đó viết ít nhất ba bộ kiểm thử:
+Design a **GET /products/search** endpoint supporting filters **q**, **category**, **minPrice**, **maxPrice**, **inStock**, **sort**, **page**, **pageSize**. Define the API contract for blank inputs, zero-result cases, tie-breaking order, deep pagination limits, and concurrent update drift. Then write at least three test suites:
 
-- **Filter đúng:** tập ba sản phẩm electronics còn hàng có giá 100–800 trả đúng key và đúng thứ tự.
-- **Validation:** category chứa toán tử query hoặc pageSize vượt giới hạn bị từ chối trước khi gửi Redis.
-- **Tính nhất quán:** thay đổi price giữa hai lần lấy trang để chứng minh và giải thích khả năng trùng/bỏ sót do offset.
+- **Correct filtering:** three in-stock electronics products priced 100–800 return exact keys in exact order.
+- **Validation:** category containing query operators or excessive pageSize is rejected before hitting Redis.
+- **Consistency:** mutate price between fetching two pages to demonstrate and explain offset duplicates/skips.
 
-**Kết luận:** **FT.SEARCH** giúp truy vấn dữ liệu Redis đã được lập chỉ mục bằng Search theo **điều kiện TEXT/TAG/NUMERIC**, phối hợp **SORTBY** để xác định thứ tự và **LIMIT** để phân trang. Thiết kế đúng không chỉ là ghép một câu query chạy được: cần khai báo schema/index phù hợp, chuẩn hóa dữ liệu, giới hạn đầu vào, phân biệt total với số item trong trang, hiểu tính biến động của offset và theo dõi hiệu năng. Khi kết hợp vector, phải tiếp tục đánh giá embedding, KNN, filter selectivity và độ tương thích DIALECT. Với ứng dụng Java, hãy ưu tiên một query builder có validation/authorization rõ ràng và kiểm chứng kết quả trên phiên bản Redis Search thực tế.
+**Conclusion:** **FT.SEARCH** queries Redis data indexed by Search using **TEXT/TAG/NUMERIC conditions**, paired with **SORTBY** for ordering and **LIMIT** for pagination. Good design goes beyond assembling a runnable query string: define proper schemas/indexes, normalize data, restrict inputs, distinguish total matches from page items, account for offset drift, and monitor performance. When combining vectors, also evaluate embeddings, KNN, filter selectivity, and DIALECT compatibility. In Java applications, prefer a query builder with explicit validation/authorization and verify behavior against your actual Redis Search version.

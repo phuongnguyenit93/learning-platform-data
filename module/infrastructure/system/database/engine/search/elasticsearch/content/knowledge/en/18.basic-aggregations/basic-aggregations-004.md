@@ -1,94 +1,94 @@
-# Percentiles, percentile_ranks và diễn giải phân bố
+# Percentiles, percentile_ranks, and Interpreting Distributions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Aggregation cơ bản** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, những số liệu như trung bình và tổng có thể che khuất hành vi ở phần đuôi của phân bố. Với hệ thống tìm kiếm, API hoặc pipeline xử lý dữ liệu, người vận hành thường cần biết 50%, 90%, 95% hoặc 99% request hoàn thành trong bao lâu, hay một ngưỡng latency cụ thể đang tốt hơn bao nhiêu phần trăm quan sát.
+In the **Basic Aggregations** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, metrics such as average and sum can hide behavior in the tail of a distribution. For search systems, APIs, or data processing pipelines, operators often need to know how fast 50%, 90%, 95%, or 99% of requests complete, or what percentage of observations fall below a specific latency threshold.
 
-Elasticsearch cung cấp hai metric aggregation bổ sung cho nhau:
+Elasticsearch provides two complementary metric aggregations:
 
-- **`percentiles`** nhận một danh sách percentile và trả về giá trị tương ứng trong phân bố.
-- **`percentile_ranks`** nhận một danh sách giá trị ngưỡng và trả về percentile rank của từng ngưỡng.
+- **`percentiles`** takes a list of percentiles and returns the corresponding values in the distribution.
+- **`percentile_ranks`** takes a list of threshold values and returns the percentile rank of each threshold.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích percentile, percentile rank, median, p90, p95 và p99 bằng ngôn ngữ nghiệp vụ.
-2. Dùng `percentiles` để ước lượng ngưỡng giá trị tại các percentile cần theo dõi.
-3. Dùng `percentile_ranks` để ước lượng tỷ lệ quan sát nằm dưới hoặc bằng một ngưỡng.
-4. Phân biệt hai hướng truy vấn: percentile → giá trị và giá trị → percentile rank.
-5. Hiểu tính gần đúng của kết quả, vai trò của T-Digest và HDR Histogram.
-6. Điều chỉnh `percents`, `values`, `keyed`, `tdigest.compression` và `hdr.number_of_significant_value_digits`.
-7. Kết hợp percentile aggregation với query filter và bucket aggregation để phân tích từng nhóm.
-8. Xử lý field thiếu, field đa trị, dữ liệu ngoại lai và các trường hợp phân bố lệch.
-9. Diễn giải đúng kết quả trong dashboard, SLO và ứng dụng Java/Spring Data Elasticsearch.
+1. Explain percentile, percentile rank, median, p90, p95, and p99 in business terms.
+2. Use `percentiles` to estimate value thresholds at the percentiles being monitored.
+3. Use `percentile_ranks` to estimate the proportion of observations at or below a threshold.
+4. Distinguish the two query directions: percentile → value and value → percentile rank.
+5. Understand the approximate nature of the results and the roles of T-Digest and HDR Histogram.
+6. Tune `percents`, `values`, `keyed`, `tdigest.compression`, and `hdr.number_of_significant_value_digits`.
+7. Combine percentile aggregations with query filters and bucket aggregations for per-group analysis.
+8. Handle missing fields, multi-valued fields, outliers, and skewed distributions.
+9. Properly interpret results in dashboards, SLOs, and Java/Spring Data Elasticsearch applications.
 
-Các ví dụ sử dụng Elasticsearch REST API trong Kibana Dev Tools. Kết quả percentile là ước lượng; độ chính xác phụ thuộc thuật toán, cấu hình, số lượng dữ liệu và cách dữ liệu được phân phối trên shard.
+Examples use the Elasticsearch REST API in Kibana Dev Tools. Percentile results are estimates; accuracy depends on the algorithm, configuration, data volume, and how data is distributed across shards.
 
-## 1. Vì sao cần nhìn vào phân bố?
+## 1. Why Look at Distributions?
 
-Giả sử một API xử lý 1.000 request. Thời gian phản hồi phần lớn nằm trong khoảng 80–200 ms, nhưng một số request chậm tới vài giây. Trung bình có thể tăng, nhưng nó không cho biết người dùng ở phần lớn trường hợp đang trải nghiệm thế nào và phần đuôi chậm nghiêm trọng đến đâu.
+Suppose an API handles 1,000 requests. Most response times fall between 80–200 ms, while a few requests take several seconds. The average may increase, but it fails to show what most users experience and how severe the slow tail is.
 
-Ví dụ hai tập latency:
+Consider two latency sets:
 
-| Tập | Các giá trị minh họa (ms) | Trung bình | Đặc điểm |
+| Set | Illustrative values (ms) | Mean | Characteristics |
 |---|---|---:|---|
-| A | 90, 100, 110, 120, 130 | 110 | Các request khá đồng đều |
-| B | 20, 30, 40, 100, 360 | 110 | Phần lớn nhanh nhưng có một request rất chậm |
+| A | 90, 100, 110, 120, 130 | 110 | Requests are fairly uniform |
+| B | 20, 30, 40, 100, 360 | 110 | Most are fast, with one very slow request |
 
-Hai tập có cùng trung bình 110 ms nhưng phân bố rất khác. Khi vận hành, ta có thể muốn biết:
+Both sets share a mean of 110 ms, yet their distributions differ sharply. In operations, we may want to know:
 
-- 50% request hoàn thành trước bao lâu?
-- 95% request hoàn thành trước bao lâu?
-- Bao nhiêu phần trăm request có latency không quá 200 ms?
-- Có bao nhiêu request vượt ngưỡng 1.000 ms?
+- How fast do 50% of requests finish?
+- How fast do 95% of requests finish?
+- What percentage of requests have latency no greater than 200 ms?
+- How many requests exceed 1,000 ms?
 
-Percentile và percentile rank trả lời hai hướng câu hỏi đó.
+Percentiles and percentile ranks answer those two directions of inquiry.
 
-### 1.1. Percentile là gì?
+### 1.1. What Is a Percentile?
 
-Percentile thứ `p` là một giá trị ước lượng sao cho khoảng `p%` quan sát nằm ở hoặc dưới giá trị đó, theo định nghĩa percentile và cách nội suy của thuật toán.
+The `p`-th percentile is an estimated value such that roughly `p%` of observations lie at or below that value, according to the percentile definition and the algorithm's interpolation method.
 
-Ví dụ:
+For example:
 
-- **P50** là median theo cách hiểu thông dụng: mốc giữa phân bố.
-- **P90** là mốc mà khoảng 90% quan sát nằm ở hoặc dưới.
-- **P95** là mốc mà khoảng 95% quan sát nằm ở hoặc dưới.
-- **P99** là mốc mà khoảng 99% quan sát nằm ở hoặc dưới.
+- **P50** is the median in common usage: the midpoint of the distribution.
+- **P90** is the point at or below which roughly 90% of observations lie.
+- **P95** is the point at or below which roughly 95% of observations lie.
+- **P99** is the point at or below which roughly 99% of observations lie.
 
-Nếu P95 latency là 420 ms, có thể diễn giải: khoảng 95% request trong tập dữ liệu có latency không vượt quá mốc 420 ms; khoảng 5% nằm cao hơn mốc đó. Đây là diễn giải theo giá trị ước lượng, không phải khẳng định mọi cửa sổ đo đều có đúng tỷ lệ đó.
+If P95 latency is 420 ms, you can interpret it as: roughly 95% of requests in the dataset have latency not exceeding 420 ms, while roughly 5% are higher. This is an interpretation of an estimated value, not a guarantee that every measurement window has that exact proportion.
 
-### 1.2. Percentile rank là gì?
+### 1.2. What Is a Percentile Rank?
 
-Percentile rank trả lời câu hỏi ngược: với một ngưỡng cụ thể, có khoảng bao nhiêu phần trăm quan sát nằm ở hoặc dưới ngưỡng đó?
+Percentile rank answers the inverse question: for a given threshold, roughly what percentage of observations fall at or below that threshold?
 
-Ví dụ:
+For example:
 
-- 200 ms có percentile rank 70: khoảng 70% request có latency không quá 200 ms.
-- 500 ms có percentile rank 95: khoảng 95% request có latency không quá 500 ms.
+- 200 ms has a percentile rank of 70: roughly 70% of requests have latency no greater than 200 ms.
+- 500 ms has a percentile rank of 95: roughly 95% of requests have latency no greater than 500 ms.
 
-Cách đọc rất quan trọng:
+Reading the distinction carefully is essential:
 
-| Loại | Đầu vào | Đầu ra | Câu hỏi |
+| Type | Input | Output | Question |
 |---|---|---|---|
-| Percentile | Tỷ lệ như 50, 90, 95, 99 | Giá trị trong đơn vị field | P95 latency là bao nhiêu ms? |
-| Percentile rank | Giá trị như 200, 500, 1000 | Tỷ lệ phần trăm | Bao nhiêu % request có latency ≤ 500 ms? |
+| Percentile | Percentages like 50, 90, 95, 99 | Value in the field's unit | What is the P95 latency in ms? |
+| Percentile rank | Values like 200, 500, 1000 | Percentage | What % of requests have latency ≤ 500 ms? |
 
-### 1.3. Minh họa hai chiều
+### 1.3. Visualizing Both Directions
 
 ```text
 Percentile:
 P95  ───────────────────────►  420 ms
 
 Percentile rank:
-500 ms ─────────────────────►  khoảng 95%
+500 ms ─────────────────────►  approx. 95%
 ```
 
-Một percentile không phải là số lượng document. P95 = 420 ms không có nghĩa có 95 document, cũng không có nghĩa 95% document có giá trị đúng bằng 420 ms. Nó là một ngưỡng trong phân bố.
+A percentile is not a document count. P95 = 420 ms does not mean there are 95 documents, nor that 95% of documents equal exactly 420 ms. It is a threshold in the distribution.
 
 ## 2. Percentiles Aggregation
 
-### 2.1. Cú pháp cơ bản
+### 2.1. Basic Syntax
 
-`percentiles` là metric aggregation nhận field số và danh sách percentile cần tính:
+`percentiles` is a metric aggregation taking a numeric field and a list of percentiles to compute:
 
 ```http
 GET /api-metrics/_search
@@ -105,14 +105,14 @@ GET /api-metrics/_search
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `size: 0`: không trả danh sách hit, chỉ cần aggregation.
-- `field`: field số dùng để tính phân bố.
-- `percents`: danh sách percentile muốn lấy.
-- `latency_percentiles`: tên aggregation do người viết request đặt.
+- `size: 0`: do not return a hits list, only aggregations.
+- `field`: numeric field used to compute the distribution.
+- `percents`: list of percentiles to retrieve.
+- `latency_percentiles`: aggregation name chosen by the request author.
 
-Response có thể có dạng:
+The response may look like:
 
 ```json
 {
@@ -129,28 +129,28 @@ Response có thể có dạng:
 }
 ```
 
-Các số trên chỉ minh họa cấu trúc response, không phải kết quả được bảo đảm cho mọi tập dữ liệu. Trong thực tế, Elasticsearch ước lượng các giá trị theo thuật toán percentile đã chọn.
+The numbers above illustrate the response structure only, not guaranteed results for every dataset. In practice, Elasticsearch estimates the values using the chosen percentile algorithm.
 
-### 2.2. Chọn percentile cần theo dõi
+### 2.2. Choosing Which Percentiles to Track
 
-Một tập percentile thường dùng:
+A commonly used set of percentiles:
 
-| Percentile | Ý nghĩa vận hành thường gặp |
+| Percentile | Common operational meaning |
 |---|---|
-| P50 | Trải nghiệm ở giữa phân bố |
-| P75 | Mốc của nhóm 25% chậm hơn |
-| P90 | Quan sát phần đuôi bắt đầu rõ hơn |
-| P95 | Chỉ báo tail latency phổ biến |
-| P99 | Phần đuôi chậm của hệ thống |
-| P99.9 | Phần đuôi rất nhỏ; cần nhiều dữ liệu và kiểm soát độ chính xác |
+| P50 | Midpoint experience of the distribution |
+| P75 | Boundary of the slower 25% group |
+| P90 | Where the tail starts becoming clearer |
+| P95 | Popular tail latency indicator |
+| P99 | Slow tail of the system |
+| P99.9 | Very far tail; requires lots of data and accuracy control |
 
-Không nhất thiết phải yêu cầu tất cả percentile cho mọi dashboard. Chọn theo mục tiêu: P50/P95 cho dashboard dịch vụ, P99 khi cần theo dõi tail latency, hoặc các percentile khác nếu SLO yêu cầu.
+You do not need to request all percentiles on every dashboard. Choose based on goals: P50/P95 for service dashboards, P99 when tracking tail latency, or other percentiles if an SLO requires them.
 
-P99.9 trên một tập rất nhỏ thường không ổn định về mặt thống kê. Cần đủ số quan sát và cửa sổ thời gian có ý nghĩa trước khi diễn giải.
+P99.9 on a very small set is statistically unstable. Ensure enough observations and a meaningful time window before interpreting it.
 
-### 2.3. Thay đổi danh sách percents
+### 2.3. Customizing the percents List
 
-Có thể chọn các mốc riêng:
+You can specify custom marks:
 
 ```http
 GET /api-metrics/_search
@@ -167,11 +167,11 @@ GET /api-metrics/_search
 }
 ```
 
-Danh sách percentile có thể gồm số thập phân. Tên key trong response thường được biểu diễn dưới dạng chuỗi số, ví dụ `"99.9"` khi response ở dạng keyed.
+The percentile list can include decimals. Key names in a keyed response are typically formatted as numeric strings, such as `"99.9"`.
 
-### 2.4. Keyed và non-keyed response
+### 2.4. Keyed and Non-Keyed Responses
 
-Mặc định, percentile response thường ở dạng object keyed theo percentile:
+By default, percentile responses are typically returned as an object keyed by percentile:
 
 ```json
 {
@@ -182,7 +182,7 @@ Mặc định, percentile response thường ở dạng object keyed theo percen
 }
 ```
 
-Nếu muốn response dạng mảng, đặt `keyed: false`:
+If you prefer an array response, set `keyed: false`:
 
 ```http
 GET /api-metrics/_search
@@ -200,7 +200,7 @@ GET /api-metrics/_search
 }
 ```
 
-Response dạng mảng có cấu trúc gần như:
+The array response has a structure like:
 
 ```json
 {
@@ -211,13 +211,13 @@ Response dạng mảng có cấu trúc gần như:
 }
 ```
 
-`keyed: false` hữu ích khi client muốn xử lý danh sách có key/value thay vì đọc tên thuộc tính động. Dù dùng dạng nào, cần xử lý trường hợp giá trị không có dữ liệu hợp lệ; không giả định mọi value luôn là số.
+`keyed: false` is helpful when a client wants to iterate over a key/value list rather than reading dynamic property names. Regardless of format, handle cases where there is no valid data; do not assume every `value` is always a number.
 
 ## 3. Percentile Ranks Aggregation
 
-### 3.1. Cú pháp cơ bản
+### 3.1. Basic Syntax
 
-`percentile_ranks` nhận các giá trị ngưỡng và trả về percentile rank tương ứng:
+`percentile_ranks` takes threshold values and returns the corresponding percentile ranks:
 
 ```http
 GET /api-metrics/_search
@@ -234,7 +234,7 @@ GET /api-metrics/_search
 }
 ```
 
-Ví dụ response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -251,18 +251,18 @@ Ví dụ response minh họa:
 }
 ```
 
-Diễn giải:
+Interpretation:
 
-- Khoảng 8% quan sát có latency không quá 100 ms.
-- Khoảng 52% quan sát có latency không quá 200 ms.
-- Khoảng 91% quan sát có latency không quá 500 ms.
-- Khoảng 98% quan sát có latency không quá 1.000 ms.
+- Roughly 8% of observations have latency no greater than 100 ms.
+- Roughly 52% of observations have latency no greater than 200 ms.
+- Roughly 91% of observations have latency no greater than 500 ms.
+- Roughly 98% of observations have latency no greater than 1,000 ms.
 
-Các tỷ lệ trong ví dụ chỉ minh họa cách đọc. Giá trị thực tế được ước lượng và phụ thuộc dữ liệu, thuật toán.
+Percentages in the example only illustrate how to read the output. Actual values are estimated and depend on the data and algorithm.
 
-### 3.2. Chọn ngưỡng theo SLA/SLO
+### 3.2. Choosing Thresholds Based on SLA/SLO
 
-Nếu mục tiêu dịch vụ là 95% request hoàn thành trong 500 ms, percentile rank có thể giúp trả lời trực tiếp:
+If a service objective requires 95% of requests to complete within 500 ms, percentile rank can answer directly:
 
 ```http
 GET /api-metrics/_search
@@ -279,11 +279,11 @@ GET /api-metrics/_search
 }
 ```
 
-Nếu kết quả khoảng 93, mục tiêu 95% chưa đạt trong tập dữ liệu được đo. Nếu khoảng 97, tập dữ liệu có vẻ vượt ngưỡng mục tiêu. Cần diễn giải theo cùng cửa sổ thời gian, bộ lọc, định nghĩa request thành công và phạm vi dịch vụ mà SLO sử dụng.
+If the result is around 93, the 95% objective is not met in the measured dataset. If around 97, the dataset appears above target. Interpret using the same time window, filters, successful-request definition, and service scope used by the SLO.
 
-### 3.3. Non-keyed response
+### 3.3. Non-Keyed Response
 
-Tương tự `percentiles`, có thể đặt `keyed: false`:
+Just like `percentiles`, you can set `keyed: false`:
 
 ```http
 GET /api-metrics/_search
@@ -301,31 +301,31 @@ GET /api-metrics/_search
 }
 ```
 
-Response dạng mảng giúp ứng dụng duyệt từng ngưỡng và tỷ lệ tương ứng. Đừng nhầm `values` trong percentile_ranks với `percents` trong percentiles:
+The array response helps applications iterate through each threshold and its corresponding percentage. Do not confuse `values` in `percentile_ranks` with `percents` in `percentiles`:
 
-- `percents` là các tỷ lệ phần trăm cần lấy giá trị.
-- `values` là các giá trị ngưỡng cần lấy tỷ lệ.
+- `percents` specifies the percentages for which to retrieve values.
+- `values` specifies the threshold values for which to retrieve percentages.
 
-## 4. T-Digest và độ chính xác gần đúng
+## 4. T-Digest and Approximate Accuracy
 
-### 4.1. Vì sao percentile là ước lượng?
+### 4.1. Why Are Percentiles Estimated?
 
-Trong hệ thống phân tán, dữ liệu có thể nằm trên nhiều shard. Tính percentile chính xác bằng cách thu thập và sắp xếp toàn bộ giá trị có thể tốn nhiều bộ nhớ và chi phí. Elasticsearch dùng cấu trúc dữ liệu tóm tắt để ước lượng phân bố, sau đó kết hợp thông tin từ các shard.
+In a distributed system, data may reside across multiple shards. Computing exact percentiles by collecting and sorting every value can consume excessive memory and resources. Elasticsearch uses summary data structures to estimate distributions and then merges information from the shards.
 
-Thuật toán mặc định thường dùng là **T-Digest**. Nó gom các quan sát thành các centroid để mô tả phân bố và hỗ trợ ước lượng percentile với bộ nhớ thấp hơn so với giữ toàn bộ giá trị đã sắp xếp.
+The default algorithm commonly used is **T-Digest**. It groups observations into centroids to describe the distribution and supports percentile estimation with lower memory than retaining all sorted values.
 
-Hệ quả:
+Consequences:
 
-- Kết quả không nhất thiết bằng percentile tính chính xác trên toàn bộ dữ liệu.
-- Sai số phụ thuộc số lượng dữ liệu, phân bố, shard và cấu hình.
-- Phần đuôi rất cao như P99.9 có thể nhạy hơn với độ chính xác.
-- Hai lần chạy trên các tập dữ liệu khác nhau hoặc cấu trúc shard khác nhau có thể có sai khác nhỏ.
+- Results do not necessarily equal exact percentiles computed over the full dataset.
+- Error depends on data volume, distribution, shard count, and configuration.
+- Extreme tails such as P99.9 can be more sensitive to precision.
+- Two runs on different datasets or shard layouts may exhibit small differences.
 
-Đối với dashboard và theo dõi xu hướng, ước lượng thường hữu ích. Với quyết định cần số liệu chính xác tuyệt đối, cần chọn phương pháp kiểm chứng phù hợp thay vì coi percentile aggregation là phép sắp xếp toàn bộ dữ liệu chính xác.
+For dashboards and trend monitoring, approximations are generally useful. For decisions requiring exact numbers, choose a suitable verification method rather than treating the percentile aggregation as an exact full-dataset sort.
 
 ### 4.2. Compression
 
-T-Digest có tham số `compression`:
+T-Digest provides a `compression` parameter:
 
 ```http
 GET /api-metrics/_search
@@ -345,25 +345,25 @@ GET /api-metrics/_search
 }
 ```
 
-`compression` điều chỉnh mức độ chi tiết của digest:
+`compression` controls the granularity of the digest:
 
-- Tăng compression thường cải thiện độ chính xác ước lượng.
-- Đổi lại, digest có thể sử dụng nhiều bộ nhớ hơn và tăng chi phí xử lý.
-- Giảm compression tiết kiệm tài nguyên hơn nhưng có thể làm sai số tăng.
+- Increasing compression generally improves estimation accuracy.
+- In return, the digest may use more memory and increase processing overhead.
+- Lowering compression saves resources but can increase error.
 
-Không chọn compression lớn nhất chỉ để “chắc chắn”. Hãy so sánh kết quả với một bộ dữ liệu kiểm chứng, đo tài nguyên và chọn mức đáp ứng yêu cầu.
+Do not pick the maximum compression "just to be safe." Compare results against a reference dataset, measure resource usage, and select a level that meets requirements.
 
-### 4.3. Compression không phải số percentile
+### 4.3. Compression Is Not a Percentile Count
 
-`compression: 200` không có nghĩa là 200 percentile, 200 document hay độ chính xác 200%. Nó là tham số kiểm soát kích thước/độ chi tiết của digest.
+`compression: 200` does not mean 200 percentiles, 200 documents, or 200% accuracy. It is a parameter controlling the size/granularity of the digest.
 
-Cũng không nên hiểu rằng tăng compression gấp đôi sẽ làm sai số giảm đúng một nửa. Mối quan hệ giữa compression và sai số phụ thuộc phân bố và vị trí percentile.
+Nor should you assume that doubling compression cuts error exactly in half. The relationship between compression and error depends on the distribution and percentile position.
 
 ## 5. HDR Histogram
 
-### 5.1. Chế độ HDR
+### 5.1. HDR Mode
 
-Ngoài T-Digest, percentile aggregation có thể dùng HDR Histogram:
+In addition to T-Digest, percentile aggregations can use HDR Histogram:
 
 ```http
 GET /api-metrics/_search
@@ -383,65 +383,65 @@ GET /api-metrics/_search
 }
 ```
 
-`number_of_significant_value_digits` điều khiển độ chính xác đáng kể của histogram. Giá trị cao hơn giữ độ chính xác chi tiết hơn nhưng làm tăng bộ nhớ cần thiết.
+`number_of_significant_value_digits` controls the significant precision of the histogram. Higher values preserve finer accuracy at the cost of increased memory.
 
-HDR Histogram phù hợp với một số workload đo lường có miền giá trị và yêu cầu độ chính xác rõ ràng, đặc biệt các phép đo không âm như latency. Cần đánh giá giới hạn miền giá trị và chi phí bộ nhớ trước khi chọn.
+HDR Histogram fits measurement workloads with well-defined value ranges and precision needs, particularly non-negative measurements like latency. Evaluate value range limits and memory overhead before choosing it.
 
-### 5.2. So sánh T-Digest và HDR
+### 5.2. Comparing T-Digest and HDR
 
-| Tiêu chí | T-Digest | HDR Histogram |
+| Criterion | T-Digest | HDR Histogram |
 |---|---|---|
-| Mặc định | Thường là lựa chọn mặc định | Phải chọn rõ |
-| Điều chỉnh | `compression` | `number_of_significant_value_digits` |
-| Đặc điểm | Digest thích ứng theo phân bố | Histogram với độ chính xác đáng kể cấu hình được |
-| Bộ nhớ | Tăng theo compression và số digest/shard | Phụ thuộc miền giá trị và độ chính xác cấu hình |
-| Phù hợp | Phân bố tổng quát, nhiều loại dữ liệu số | Workload đo lường có miền giá trị phù hợp, thường không âm |
-| Cần kiểm chứng | Sai số tại các percentile quan trọng | Miền giá trị, độ chính xác và bộ nhớ |
+| Default | Usually the default choice | Must be selected explicitly |
+| Tuning | `compression` | `number_of_significant_value_digits` |
+| Characteristics | Distribution-adaptive digest | Histogram with configurable significant precision |
+| Memory | Scales with compression and digests/shards | Depends on value range and configured precision |
+| Best suited for | General distributions, diverse numeric data | Measurement workloads with suitable value range, typically non-negative |
+| Must verify | Error at key percentiles | Value range, precision, and memory |
 
-Không có thuật toán tốt nhất cho mọi trường hợp. Nếu dữ liệu có số âm hoặc miền giá trị không phù hợp với HDR, hãy chọn T-Digest hoặc một phương pháp khác phù hợp với dữ liệu. Đừng đổi thuật toán chỉ vì một dashboard có một percentile nhìn khác mong đợi; trước tiên hãy kiểm tra fixture và định nghĩa percentile.
+There is no single best algorithm for all cases. If data includes negative numbers or a range unsuitable for HDR, choose T-Digest or another appropriate method. Do not switch algorithms just because a percentile on a dashboard looks unexpected; check your fixture and percentile definition first.
 
-### 5.3. Không cấu hình hai phương pháp cùng lúc
+### 5.3. Do Not Configure Both Methods Simultaneously
 
-Trong một aggregation, chọn cấu hình phù hợp cho thuật toán đang dùng. Không gửi đồng thời `tdigest` và `hdr` với kỳ vọng Elasticsearch tự kết hợp hai phương pháp thành một digest lai. Nếu cần so sánh, chạy hai request riêng trên cùng dữ liệu và so sánh sai khác.
+Within one aggregation, configure only the algorithm you are using. Do not send both `tdigest` and `hdr` expecting Elasticsearch to blend them into a hybrid digest. To compare them, run two separate requests on the same data and compare differences.
 
-## 6. Diễn giải P50, P90, P95 và P99
+## 6. Interpreting P50, P90, P95, and P99
 
-### 6.1. P50 — mốc giữa phân bố
+### 6.1. P50 — Midpoint of the Distribution
 
-P50 thường gần median. Một nửa quan sát nằm ở hoặc dưới giá trị này, một nửa nằm ở hoặc trên theo cách diễn giải phân vị. Với số lượng quan sát chẵn, median tính chính xác có thể là trung bình của hai giá trị giữa; percentile aggregation ước lượng có thể dùng cách nội suy/thuật toán khác.
+P50 is typically close to the median. Half of observations lie at or below this value and half lie at or above it under quantile interpretation. With an even number of observations, an exact median may average the two middle values; an approximate percentile aggregation may use different interpolation or algorithmic behavior.
 
-P50 hữu ích để theo dõi trải nghiệm điển hình nhưng không phản ánh phần đuôi chậm.
+P50 is useful for tracking typical experience, though it does not reflect the slow tail.
 
-### 6.2. P90/P95 — phần đuôi đáng quan tâm
+### 6.2. P90/P95 — Tail Worth Watching
 
-P90 và P95 thường dùng để theo dõi chất lượng dịch vụ. Nếu P95 tăng đột ngột nhưng P50 ổn định, có thể hệ thống chỉ gặp vấn đề ở một nhóm nhỏ request: truy vấn nặng, cache miss, queue, downstream chậm hoặc tài nguyên tranh chấp.
+P90 and P95 are commonly used to monitor service quality. If P95 spikes while P50 remains stable, the system may have issues affecting a small subset of requests: heavy queries, cache misses, queueing, slow downstream services, or resource contention.
 
-Đừng diễn giải P95 là “95% người dùng hài lòng”. Nó chỉ mô tả phân bố metric trong tập request được đưa vào aggregation.
+Do not interpret P95 as "95% of users are satisfied." It only describes the metric distribution within the request set fed into the aggregation.
 
-### 6.3. P99/P99.9 — tail latency
+### 6.3. P99/P99.9 — Tail Latency
 
-P99 giúp nhìn sâu hơn vào nhóm request chậm nhất. P99.9 có thể hữu ích với hệ thống có lượng request lớn, nhưng trên tập nhỏ nó dễ dao động mạnh.
+P99 provides deeper visibility into the slowest requests. P99.9 can be valuable for high-volume systems, but on small datasets it fluctuates sharply.
 
-Ví dụ, nếu chỉ có 1.000 request, P99 tương ứng vùng gần 10 request cuối. P99.9 tương ứng vùng gần một request cuối. Một vài outlier hoặc thay đổi traffic có thể làm percentile thay đổi rõ rệt.
+For example, with only 1,000 requests, P99 corresponds roughly to the slowest 10 requests. P99.9 corresponds roughly to the single slowest request. A few outliers or traffic shifts can move these percentiles noticeably.
 
-### 6.4. Đừng so sánh percentile khác cửa sổ
+### 6.4. Do Not Compare Percentiles Across Different Windows
 
-P95 của 5 phút không thể so sánh trực tiếp với P95 của 24 giờ nếu traffic, giờ cao điểm, loại request và tỷ lệ lỗi khác nhau. Dashboard nên cố định:
+A 5-minute P95 cannot be directly compared to a 24-hour P95 if traffic, peak hours, request types, and error rates differ. Dashboards should fix:
 
-- Cửa sổ thời gian.
-- Filter environment/region/service.
-- Định nghĩa một observation là gì.
-- Đơn vị đo.
-- Cách loại request lỗi hoặc timeout.
-- Thuật toán và cấu hình percentile.
+- Time window.
+- Environment/region/service filters.
+- Definition of an observation.
+- Measurement unit.
+- How failed or timed-out requests are excluded.
+- Percentile algorithm and configuration.
 
-Nếu thay đổi cách ingest hoặc filter, hãy đánh dấu thay đổi trên dashboard để tránh hiểu nhầm xu hướng.
+If ingestion or filtering changes, annotate the change on the dashboard to prevent misreading trends.
 
-## 7. Percentile trong Bucket Aggregation
+## 7. Percentiles Inside Bucket Aggregations
 
-### 7.1. Percentile theo từng service
+### 7.1. Percentiles per Service
 
-Có thể đặt percentile metric bên trong terms bucket để so sánh phân bố của từng dịch vụ:
+You can place a percentile metric inside a `terms` bucket to compare distributions across services:
 
 ```http
 GET /api-metrics/_search
@@ -471,11 +471,11 @@ GET /api-metrics/_search
 }
 ```
 
-Mỗi bucket service có bộ P50/P95/P99 riêng. Query filter giới hạn dữ liệu trước khi aggregation; terms bucket chia dữ liệu còn lại theo service.
+Each service bucket gets its own P50/P95/P99. The query filter restricts the data prior to aggregation; the `terms` bucket splits the remaining data by service.
 
-### 7.2. Percentile rank theo từng nhóm
+### 7.2. Percentile Ranks per Group
 
-Tương tự, có thể tính tỷ lệ request nằm trong ngưỡng theo từng service:
+Similarly, you can compute the proportion of requests within thresholds per service:
 
 ```http
 GET /api-metrics/_search
@@ -505,11 +505,11 @@ GET /api-metrics/_search
 }
 ```
 
-Kết quả giúp trả lời service nào có tỷ lệ request trong ngân sách latency tốt hơn. Khi so sánh, cần kiểm tra số lượng quan sát của mỗi bucket; một service có rất ít request có thể có percentile dao động mạnh.
+The result helps answer which service has a higher share of requests within the latency budget. When comparing, inspect the observation count in each bucket; a service with very few requests can show volatile percentiles.
 
-### 7.3. Filter Aggregation và nhiều cửa sổ điều kiện
+### 7.3. Filter Aggregations and Multiple Condition Windows
 
-Nếu cần so sánh nhiều nhóm cố định trong cùng request, có thể dùng `filters` aggregation:
+To compare several fixed groups in the same request, use the `filters` aggregation:
 
 ```http
 GET /api-metrics/_search
@@ -544,11 +544,11 @@ GET /api-metrics/_search
 }
 ```
 
-Mỗi filter bucket có percentile riêng. Cách này hữu ích khi dashboard cần so sánh một số nhóm đã biết thay vì tạo terms bucket động.
+Each filter bucket gets its own percentile. This is useful when a dashboard needs to compare known groups rather than generating dynamic `terms` buckets.
 
-### 7.4. Percentile theo thời gian
+### 7.4. Percentiles Over Time
 
-Có thể kết hợp date histogram với percentile sub-aggregation để theo dõi tail latency theo từng khoảng thời gian:
+You can combine a `date_histogram` with a `percentiles` sub-aggregation to monitor tail latency across time intervals:
 
 ```http
 GET /api-metrics/_search
@@ -573,15 +573,15 @@ GET /api-metrics/_search
 }
 ```
 
-Mỗi bucket phút là một phân bố riêng. Nếu một phút chỉ có vài request, P99 có thể không ổn định. Có thể tăng interval hoặc bổ sung số lượng quan sát để người đọc biết mức độ tin cậy của từng bucket.
+Each minute bucket forms its own distribution. If a minute has only a few requests, P99 can be unstable. You can increase the interval or add observation counts so readers know the reliability of each bucket.
 
-## 8. Field thiếu, đa trị và dữ liệu bất thường
+## 8. Missing Fields, Multi-Valued Fields, and Anomalous Data
 
-### 8.1. Field thiếu
+### 8.1. Missing Fields
 
-Document không có giá trị cho field percentile thường không đóng góp quan sát vào phép tính. Ví dụ một event không có `latency_ms` sẽ không được xem như latency bằng 0.
+Documents without a value for the percentile field normally contribute no observation to the calculation. For example, an event lacking `latency_ms` is not treated as 0 latency.
 
-Có thể chỉ định `missing` nếu nghiệp vụ thực sự muốn thay thế giá trị thiếu bằng một số:
+You can specify `missing` if the business genuinely wants to substitute a number for missing values:
 
 ```http
 GET /api-metrics/_search
@@ -599,13 +599,13 @@ GET /api-metrics/_search
 }
 ```
 
-Trong ví dụ, document thiếu latency được xem như có latency 0 cho aggregation. Điều này chỉ đúng nếu giá trị thiếu thực sự mang ý nghĩa 0. Với latency chưa đo được, thay bằng 0 thường làm số liệu đẹp giả tạo và sai nghiệp vụ.
+In this example, documents missing latency are treated as having 0 latency for the aggregation. This is only valid if a missing value truly means 0. For unmeasured latencies, substituting 0 artificially improves metrics and distorts business reality.
 
-Nếu muốn phân biệt missing với giá trị hợp lệ, hãy tính thêm missing count bằng filter/exists aggregation hoặc một bucket riêng.
+To distinguish missing values from valid ones, also compute a missing count via a `filter`/`exists` aggregation or a separate bucket.
 
-### 8.2. Field đa trị
+### 8.2. Multi-Valued Fields
 
-Nếu một document có field số dạng mảng, ví dụ:
+If a document contains an array numeric field, such as:
 
 ```json
 {
@@ -613,33 +613,33 @@ Nếu một document có field số dạng mảng, ví dụ:
 }
 ```
 
-Các giá trị số được lập chỉ mục cho field có thể tham gia aggregation như các quan sát riêng. Vì vậy, percentile trên field đa trị có thể có trọng số theo số phần tử, không phải mỗi document chỉ đóng góp đúng một observation.
+Indexed numeric values for the field can enter the aggregation as separate observations. Consequently, percentiles on a multi-valued field may be weighted by element count rather than each document contributing exactly one observation.
 
-Nếu mục tiêu là mỗi request/event là một quan sát, hãy lưu một giá trị latency cho mỗi document. Nếu mục tiêu là phân tích các lần đo nằm trong một document, hãy hiểu rõ rằng mỗi giá trị trong mảng đóng góp vào phân bố.
+If the goal is one observation per request/event, store one latency value per document. If the goal is analyzing multiple measurements embedded in one document, remember that every element in the array contributes to the distribution.
 
-### 8.3. Giá trị ngoại lai
+### 8.3. Outliers
 
-Một latency 60.000 ms có thể là sự cố thật, dữ liệu sai đơn vị hoặc một request timeout. Percentile giúp nhìn phần đuôi, nhưng không tự quyết định giá trị đó có hợp lệ hay không.
+A latency of 60,000 ms could be a real outage, wrong units, or a timed-out request. Percentiles help reveal the tail, but they do not automatically determine whether a value is valid.
 
-Trước khi loại outlier:
+Before filtering out outliers:
 
-- Xác minh đơn vị (ms, µs hay ns).
-- Xác minh timeout được ghi là giá trị đo hay trạng thái riêng.
-- Kiểm tra lỗi ingest và parse.
-- So sánh percentile trước/sau filter một cách minh bạch.
-- Không xóa outlier chỉ vì nó làm dashboard xấu.
+- Verify units (ms, µs, or ns).
+- Verify whether timeouts are recorded as measured values or as a separate status.
+- Check for ingestion and parsing bugs.
+- Transparently compare percentiles before and after filtering.
+- Do not delete outliers just because they make a dashboard look bad.
 
-Một giá trị cực lớn có thể không làm P50 thay đổi nhiều nhưng ảnh hưởng P99/P99.9. Đây thường chính là tín hiệu cần điều tra.
+An extreme value may barely move P50 yet heavily impact P99/P99.9. That is often the exact signal needing investigation.
 
-### 8.4. Giá trị âm và HDR
+### 8.4. Negative Values and HDR
 
-Một số metric có thể âm, ví dụ nhiệt độ, độ lệch hoặc thay đổi ròng. Không nên mặc định dùng HDR Histogram cho mọi field numeric; hãy xác minh miền giá trị và yêu cầu thuật toán. T-Digest thường phù hợp hơn khi phân bố có số âm hoặc dữ liệu không đáp ứng điều kiện HDR.
+Some metrics can be negative, such as temperature, offset, or net change. Do not default to HDR Histogram for every numeric field; check the value range and algorithm requirements. T-Digest is typically more appropriate when distributions include negative numbers or do not meet HDR constraints.
 
-### 8.5. Field type và đơn vị
+### 8.5. Field Types and Units
 
-Percentile aggregation cần field numeric phù hợp. Nếu latency được lưu dưới dạng `keyword` như `"250ms"`, aggregation sẽ không xử lý như một phép tính số. Nên lưu số và quản lý đơn vị riêng hoặc chuẩn hóa về một đơn vị thống nhất.
+Percentile aggregations require compatible numeric fields. If latency is stored as a `keyword` string like `"250ms"`, the aggregation will not treat it as a numeric calculation. Store numbers and manage units separately or normalize to a single consistent unit.
 
-Ví dụ mapping:
+Example mapping:
 
 ```json
 {
@@ -663,19 +663,19 @@ Ví dụ mapping:
 }
 ```
 
-Trước khi tính percentile, xác minh mapping bằng `_mapping` và kiểm tra dữ liệu mẫu bằng Search API.
+Before computing percentiles, verify the mapping with `_mapping` and inspect sample data with the Search API.
 
-## 9. Thực hành: phân tích latency bằng Percentiles và Percentile Ranks
+## 9. Practice: Analyzing Latency with Percentiles and Percentile Ranks
 
-Bài lab dùng Kibana Dev Tools Console. Index riêng là `es-lab-percentiles-004`. Kiểm tra trước khi tạo:
+This lab uses the Kibana Dev Tools Console. The dedicated index is `es-lab-percentiles-004`. Check before creating:
 
 ```http
 HEAD /es-lab-percentiles-004
 ```
 
-Nếu index đã tồn tại, chọn tên mới và thay nhất quán trong tất cả request. Không xóa hoặc ghi đè index chứa dữ liệu khác.
+If the index already exists, pick a new name and replace it consistently across all requests. Do not delete or overwrite indices holding other data.
 
-### 9.1. Tạo mapping
+### 9.1. Create the Mapping
 
 ```http
 PUT /es-lab-percentiles-004
@@ -706,17 +706,17 @@ PUT /es-lab-percentiles-004
 }
 ```
 
-Field `latency_ms` dùng `long` vì đơn vị là mili giây nguyên. `payload_kb` dùng `double` để có thể chứa giá trị thập phân. `service` và `environment` dùng keyword để lọc và nhóm.
+`latency_ms` uses `long` because the unit is whole milliseconds. `payload_kb` uses `double` to allow decimal values. `service` and `environment` use `keyword` for filtering and grouping.
 
-Kiểm tra mapping:
+Verify the mapping:
 
 ```http
 GET /es-lab-percentiles-004/_mapping
 ```
 
-### 9.2. Nạp dữ liệu đối chứng
+### 9.2. Load Reference Data
 
-Dataset có 12 quan sát latency production, một document thiếu latency và một document staging có latency rất cao để minh họa tác động của filter:
+The dataset has 12 production latency observations, one document missing latency, and one staging document with a very high latency to illustrate filter impact:
 
 ```http
 POST /es-lab-percentiles-004/_bulk
@@ -751,21 +751,21 @@ POST /es-lab-percentiles-004/_bulk
 
 ```
 
-`_bulk` nhận NDJSON: mỗi dòng action đi kèm một dòng document và payload kết thúc bằng newline. Kiểm tra `errors: false` và từng `items[].index`; HTTP 200 không đảm bảo mọi item thành công.
+`_bulk` accepts NDJSON: each action line is paired with a document line and the payload ends with a trailing newline. Check `errors: false` and each `items[].index`; HTTP 200 does not guarantee every item succeeded.
 
-Refresh và đếm:
+Refresh and count:
 
 ```http
 POST /es-lab-percentiles-004/_refresh
 GET /es-lab-percentiles-004/_count
 ```
 
-Kỳ vọng tổng count là **14 document**. Trong đó:
-- 12 document production có `latency_ms`.
-- `s07` production thiếu `latency_ms`.
-- `st01` là staging có latency 9999 ms.
+Expected total count is **14 documents**, of which:
+- 12 production documents have `latency_ms`.
+- Production document `s07` is missing `latency_ms`.
+- `st01` is staging with latency 9999 ms.
 
-### 9.3. Tính P50, P90, P95 và P99 cho production
+### 9.3. Compute P50, P90, P95, and P99 for Production
 
 ```http
 POST /es-lab-percentiles-004/_search
@@ -787,15 +787,15 @@ POST /es-lab-percentiles-004/_search
 }
 ```
 
-Có 13 document production, nhưng chỉ 12 document có latency hợp lệ đóng góp vào percentile. Kết quả kỳ vọng có thứ tự tăng dần:
+There are 13 production documents, but only 12 have valid latencies contributing to percentiles. The expected result follows non-decreasing order:
 
 ```text
 P50 <= P90 <= P95 <= P99
 ```
 
-Với fixture nhỏ này, không dùng một giá trị percentile thập phân cố định làm assertion vì thuật toán là ước lượng. Hãy quan sát giá trị và kiểm tra chúng nằm trong phạm vi dữ liệu, tăng dần theo percentile và phản ánh việc phần đuôi có các giá trị 500/1200 ms.
+With this small fixture, do not assert a fixed decimal percentile value because the algorithm is approximate. Observe the values and verify they lie within the data range, increase monotonically across percentiles, and reflect the tail values of 500/1200 ms.
 
-### 9.4. Tính percentile ranks tại các ngưỡng
+### 9.4. Compute Percentile Ranks at Thresholds
 
 ```http
 POST /es-lab-percentiles-004/_search
@@ -817,18 +817,18 @@ POST /es-lab-percentiles-004/_search
 }
 ```
 
-Với 12 giá trị production hợp lệ, các tỷ lệ thực nghiệm chính xác theo cách đếm `<= threshold` là:
+With 12 valid production values, the exact empirical proportions counted using `<= threshold` are:
 
-| Ngưỡng | Số quan sát ≤ ngưỡng | Tỷ lệ thực nghiệm |
+| Threshold | Observations ≤ threshold | Empirical proportion |
 |---:|---:|---:|
-| 100 ms | 2/12 | 16,7% |
-| 200 ms | 8/12 | 66,7% |
-| 500 ms | 11/12 | 91,7% |
-| 1.000 ms | 11/12 | 91,7% |
+| 100 ms | 2/12 | 16.7% |
+| 200 ms | 8/12 | 66.7% |
+| 500 ms | 11/12 | 91.7% |
+| 1,000 ms | 11/12 | 91.7% |
 
-Percentile ranks trả kết quả ước lượng nên có thể chênh nhẹ so với tỷ lệ đếm trực tiếp, nhất là với fixture nhỏ. Bảng trên là mốc kiểm chứng logic để diễn giải, không phải cam kết response sẽ khớp từng chữ số thập phân.
+`percentile_ranks` returns estimated results, so values may differ slightly from direct count ratios, especially on a small fixture. The table above is a logical sanity check for interpretation, not a guarantee that the response will match every decimal digit.
 
-### 9.5. So sánh hai service bằng percentile sub-aggregation
+### 9.5. Compare Two Services Using Percentile Sub-Aggregations
 
 ```http
 POST /es-lab-percentiles-004/_search
@@ -864,14 +864,14 @@ POST /es-lab-percentiles-004/_search
 }
 ```
 
-Kỳ vọng có hai bucket:
+Expect two buckets:
 
-- `catalog`: sáu latency là 80, 100, 120, 150, 180, 200 ms. Tất cả sáu giá trị không quá 200 ms.
-- `search`: sáu latency là 120, 180, 250, 300, 500, 1200 ms; năm trong sáu không quá 500 ms và năm trong sáu không quá 1000 ms.
+- `catalog`: six latencies of 80, 100, 120, 150, 180, 200 ms. All six values are at most 200 ms.
+- `search`: six latencies of 120, 180, 250, 300, 500, 1200 ms; five out of six are at most 500 ms and five out of six are at most 1000 ms.
 
-Document `s07` thiếu latency nên không đóng góp vào metric; `st01` bị loại bởi filter environment prod.
+Document `s07` is missing latency and does not contribute to the metrics; `st01` is excluded by the `prod` environment filter.
 
-### 9.6. So sánh production và staging
+### 9.6. Compare Production and Staging
 
 ```http
 POST /es-lab-percentiles-004/_search
@@ -901,11 +901,11 @@ POST /es-lab-percentiles-004/_search
 }
 ```
 
-Aggregation này cho thấy staging có một quan sát 9999 ms. Bucket `staging` chỉ có một giá trị nên các percentile không đại diện cho một phân bố ổn định. Đừng kết luận staging chậm hơn production chỉ từ một document; cần đủ số lượng quan sát và cùng định nghĩa traffic.
+This aggregation shows staging has a single 9999 ms observation. The `staging` bucket only has one value, so its percentiles do not represent a stable distribution. Do not conclude staging is slower than production from a single document; ensure sufficient observations and consistent traffic definitions.
 
-### 9.7. Minh họa missing value
+### 9.7. Demonstrating Missing Values
 
-Chạy lại percentile và thay giá trị thiếu bằng 0:
+Re-run percentiles substituting 0 for missing values:
 
 ```http
 POST /es-lab-percentiles-004/_search
@@ -928,9 +928,9 @@ POST /es-lab-percentiles-004/_search
 }
 ```
 
-Bây giờ `s07` được xem như một quan sát latency 0 ms. P50 và các percentile khác có thể giảm so với request trước. Đây là minh họa kỹ thuật; với latency chưa đo được, không nên thay bằng 0 trong báo cáo vận hành vì sẽ làm sai chất lượng thực tế.
+Now `s07` is treated as a 0 ms latency observation. P50 and other percentiles may drop compared to the previous request. This is a technical demonstration; for unmeasured latencies, do not substitute 0 in operational reports because doing so distorts actual service quality.
 
-### 9.8. Thử T-Digest compression
+### 9.8. Testing T-Digest Compression
 
 ```http
 POST /es-lab-percentiles-004/_search
@@ -955,9 +955,9 @@ POST /es-lab-percentiles-004/_search
 }
 ```
 
-So sánh với T-Digest mặc định. Với 12 giá trị, khác biệt có thể không đáng kể hoặc không rõ ràng. Muốn đánh giá compression, cần dataset lớn và phân bố có cả phần giữa lẫn tail đủ rộng.
+Compare with default T-Digest. With 12 values, differences may be negligible or unclear. Evaluating `compression` requires a large dataset whose distribution has both a substantial body and tail.
 
-### 9.9. Thử HDR Histogram trên dữ liệu không âm
+### 9.9. Testing HDR Histogram on Non-Negative Data
 
 ```http
 POST /es-lab-percentiles-004/_search
@@ -982,9 +982,9 @@ POST /es-lab-percentiles-004/_search
 }
 ```
 
-So sánh kết quả với T-Digest trên cùng fixture. Với dataset nhỏ, đây chỉ là bài kiểm tra cấu hình và cấu trúc response; không đủ để kết luận thuật toán nào tốt hơn về hiệu năng hoặc độ chính xác.
+Compare results with T-Digest on the same fixture. With a small dataset, this only tests configuration and response structure; it is insufficient to conclude which algorithm performs better or is more accurate.
 
-### 9.10. T10 — Percentile theo từng phút
+### 9.10. T10 — Per-Minute Percentiles
 
 ```http
 POST /es-lab-percentiles-004/_search
@@ -1019,73 +1019,73 @@ POST /es-lab-percentiles-004/_search
 }
 ```
 
-Mỗi phút trong fixture chỉ có một document, nên percentile mỗi bucket tương ứng với một giá trị hoặc không có giá trị nếu field thiếu. Đây là ví dụ về cấu trúc date histogram, không phải cách đặt interval khuyến nghị cho production. Hãy chọn khoảng thời gian đủ lớn để có số quan sát có ý nghĩa.
+Each minute in the fixture has only one document, so each bucket's percentiles reflect a single value or none if the field is missing. This illustrates the `date_histogram` structure, not a recommended production interval. Choose a time interval large enough to gather a meaningful observation count.
 
-## 10. Đọc kết quả và tránh diễn giải sai
+## 10. Reading Results and Avoiding Misinterpretation
 
-### 10.1. Percentile không phải average
+### 10.1. Percentile Is Not Average
 
-P95 latency 500 ms không có nghĩa thời gian trung bình là 500 ms. Trung bình có thể là 220 ms, trong khi phần đuôi vẫn có request chậm hơn nhiều.
+P95 latency of 500 ms does not mean the average latency is 500 ms. The average could be 220 ms while the tail contains much slower requests.
 
-Dùng percentile khi muốn hiểu ngưỡng của phân bố. Dùng avg khi muốn hiểu trung bình số học. Hai số bổ sung cho nhau.
+Use percentiles to understand distribution thresholds. Use `avg` to understand the arithmetic mean. Both metrics complement each other.
 
-### 10.2. P95 giảm không luôn có nghĩa hệ thống tốt hơn
+### 10.2. A Lower P95 Does Not Always Mean a Better System
 
-P95 có thể giảm vì:
+P95 can drop because:
 
-- Hệ thống thực sự nhanh hơn.
-- Request chậm bị timeout và không được ghi vào metric.
-- Traffic thay đổi, request nặng ít đi.
-- Filter hoặc ingest pipeline loại nhầm dữ liệu.
-- Cửa sổ thời gian có ít quan sát hơn.
+- The system genuinely got faster.
+- Slow requests timed out and were not recorded in the metric.
+- Traffic shifted and heavy requests became rarer.
+- A filter or ingest pipeline accidentally dropped data.
+- The time window had fewer observations.
 
-Luôn theo dõi số lượng mẫu, tỷ lệ lỗi, timeout và định nghĩa event cùng percentile.
+Always monitor sample count, error rate, timeouts, and event definitions alongside percentiles.
 
-### 10.3. Percentile rank không phải percentile của document
+### 10.3. Percentile Rank Is Not a Document's Rank
 
-Nếu `percentile_ranks` trả 90 cho ngưỡng 500 ms, nghĩa là khoảng 90% giá trị quan sát nằm ở hoặc dưới 500 ms. Nó không nói document đang ở rank thứ 90, cũng không nói 90% document có giá trị đúng bằng 500.
+If `percentile_ranks` returns 90 for the 500 ms threshold, it means roughly 90% of observed values are at or below 500 ms. It does not mean a document is ranked 90th, nor that 90% of documents have a value equal to 500.
 
-### 10.4. Tỷ lệ phần trăm không phải số lượng
+### 10.4. Percentage Is Not Count
 
-Nếu percentile rank là 95 và có 10.000 request, có thể ước lượng khoảng 9.500 request không vượt ngưỡng trong điều kiện dữ liệu tương ứng. Nhưng percentile rank là tỷ lệ ước lượng, không thay thế count chính xác khi cần số lượng tuyệt đối.
+If the percentile rank is 95 and there are 10,000 requests, you can estimate roughly 9,500 requests did not exceed the threshold under those data conditions. However, percentile rank is an estimated ratio and does not replace exact counts when absolute numbers are needed.
 
-Muốn biết số lượng request thỏa điều kiện, dùng filter + count hoặc bucket/filter aggregation phù hợp. Dùng percentile rank để hiểu tỷ lệ trong phân bố.
+To find the exact number of requests meeting a condition, use a filter + count or an appropriate bucket/filter aggregation. Use percentile rank to understand proportions in a distribution.
 
-### 10.5. Không so sánh hai percentile khác tập dữ liệu
+### 10.5. Do Not Compare Percentiles Across Different Datasets
 
-P95 của service A và service B chỉ so sánh có ý nghĩa khi cùng:
-- Cửa sổ thời gian.
-- Môi trường và khu vực.
-- Định nghĩa event.
-- Đơn vị và cách ingest.
-- Chính sách loại bỏ timeout/error.
-- Điều kiện lọc và chất lượng dữ liệu.
+P95 of service A and service B are only meaningfully comparable when they share the same:
+- Time window.
+- Environment and region.
+- Event definition.
+- Units and ingestion method.
+- Timeout/error exclusion policy.
+- Filter conditions and data quality.
 
-Nếu một service có 100 request và service kia có 10 triệu request, hãy thể hiện sample count và cân nhắc độ ổn định của percentile.
+If one service has 100 requests and another has 10 million requests, display the sample count and consider percentile stability.
 
-## 11. Hiệu năng và vận hành
+## 11. Performance and Operations
 
-### 11.1. Số lượng bucket làm tăng chi phí
+### 11.1. Bucket Count Increases Cost
 
-Percentile metric trong một bucket cần duy trì cấu trúc tóm tắt. Khi kết hợp nhiều bucket (terms, date_histogram, filters), số digest/histogram có thể tăng đáng kể.
+A percentile metric inside a bucket must maintain a summary structure. When combined with many buckets (`terms`, `date_histogram`, `filters`), the number of digests/histograms can grow substantially.
 
-Ví dụ date histogram theo từng giây trong 30 ngày tạo rất nhiều bucket; mỗi bucket lại có percentile. Hãy chọn interval hợp lý, giới hạn số bucket và kiểm tra giới hạn bucket aggregation của cluster.
+For example, a per-second date histogram over 30 days creates a huge number of buckets, each holding its own percentiles. Choose sensible intervals, bound bucket counts, and check the cluster's bucket aggregation limits.
 
-### 11.2. Nhiều percentile trong một aggregation
+### 11.2. Multiple Percentiles in One Aggregation
 
-Yêu cầu P50, P90, P95, P99 trong cùng một `percentiles` aggregation thường hợp lý hơn việc gửi bốn aggregation riêng trên cùng field chỉ để lấy bốn mốc. Elasticsearch có thể dùng chung cấu trúc tóm tắt cho danh sách percentile đó.
+Requesting P50, P90, P95, and P99 in a single `percentiles` aggregation is generally better than sending four separate aggregations on the same field just to obtain four marks. Elasticsearch can share the summary structure across that percentile list.
 
-Đừng tạo nhiều aggregation trùng lặp nếu một aggregation có thể trả đủ mốc cần thiết.
+Do not create duplicate aggregations when one aggregation can return all required marks.
 
-### 11.3. Tăng compression và tăng số shard
+### 11.3. Raising Compression and Shard Count
 
-T-Digest được xây dựng trong quá trình aggregation trên shard và được kết hợp ở giai đoạn reduce. Cấu hình compression cao có thể tăng chi phí bộ nhớ. Nhiều shard/bucket cũng làm tăng số cấu trúc cần tổng hợp.
+T-Digest is built during aggregation on shards and merged during the reduce phase. High `compression` settings can increase memory cost. More shards/buckets also increase the number of structures to aggregate.
 
-Khi percentile thay đổi sau khi reindex hoặc đổi số shard, hãy xem đó có phải sai số gần đúng và khác biệt reduce hay không. Không diễn giải sai khác nhỏ như biến động thực của hệ thống khi tập dữ liệu và thuật toán không thay đổi.
+When percentiles shift slightly after reindexing or changing shard counts, check whether that is due to approximation error and reduce differences. Do not interpret minor differences as real system changes when the dataset and algorithm remain unchanged.
 
-### 11.4. Theo dõi sample count
+### 11.4. Tracking Sample Count
 
-Dashboard percentile nên có số quan sát tương ứng. Có thể thêm `value_count`:
+Percentile dashboards should include the corresponding observation count. You can add `value_count`:
 
 ```http
 GET /api-metrics/_search
@@ -1107,132 +1107,132 @@ GET /api-metrics/_search
 }
 ```
 
-`value_count` đếm số giá trị được lập chỉ mục của field. Với field đa trị, count có thể đếm số giá trị chứ không nhất thiết là số document. Nếu cần số document, dùng `doc_count` của bucket hoặc một cách đếm phù hợp.
+`value_count` counts indexed values of the field. For multi-valued fields, it counts values rather than necessarily documents. If you need document count, use a bucket's `doc_count` or an appropriate counting method.
 
-### 11.5. Khi cần percentile chính xác
+### 11.5. When Exact Percentiles Are Required
 
-Nếu bài toán đòi hỏi giá trị percentile chính xác theo một định nghĩa thống kê cụ thể, hãy cân nhắc:
+If a problem requires exact percentile values under a specific statistical definition, consider:
 
-- Xuất tập dữ liệu phù hợp và tính toán bằng công cụ thống kê chuyên dụng.
-- Dùng một quy trình batch có thể sắp xếp/đếm toàn bộ giá trị.
-- So sánh Elasticsearch approximation với kết quả chuẩn trên một tập mẫu.
-- Ghi rõ định nghĩa percentile/interpolation dùng làm chuẩn.
+- Exporting the relevant dataset and computing with a dedicated statistical tool.
+- Using a batch process capable of sorting/counting all values.
+- Comparing Elasticsearch's approximation against the exact reference on a sample set.
+- Documenting the reference percentile/interpolation definition.
 
-Không dùng một con số percentile gần đúng như số liệu pháp lý/kế toán/chốt thanh toán nếu yêu cầu nghiệp vụ đòi hỏi tính chính xác tuyệt đối.
+Do not use an approximate percentile figure as a legal, accounting, or billing settlement number if the business requires absolute precision.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common Issues and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Percentile trả null | Không có giá trị numeric hợp lệ trong phạm vi bucket | Kiểm tra mapping, filter và missing data |
-| P95 thấp bất thường | Field thiếu, timeout không được ingest, sai đơn vị hoặc filter quá rộng | So sánh count, error rate, mapping và fixture |
-| P99 dao động mạnh | Sample count thấp hoặc tail thay đổi | Tăng cửa sổ thời gian, hiển thị count và theo dõi nhiều cửa sổ |
-| Percentile rank không giống tỷ lệ đếm | Thuật toán ước lượng, dữ liệu nhỏ hoặc có ties | So sánh với fixture và count chính xác; hiểu sai số |
-| P50 cao hơn P95 | Đọc nhầm key hoặc response | Xác minh percentile key và thứ tự |
-| T-Digest giữa hai môi trường khác nhẹ | Compression, shard topology, phân bố dữ liệu khác | Chuẩn hóa cấu hình và so sánh trên cùng dataset |
-| HDR không phù hợp | Dữ liệu có giá trị âm hoặc miền giá trị không phù hợp | Chọn T-Digest hoặc kiểm tra giới hạn HDR |
-| Aggregation tốn bộ nhớ | Quá nhiều bucket và percentile digest | Giảm bucket, tăng interval, giảm percentile không cần thiết |
-| Missing làm percentile thấp | Dùng `missing: 0` không đúng nghĩa | Bỏ missing override hoặc tách missing bucket |
-| Giá trị đa trị làm count cao hơn document count | Mỗi giá trị trong mảng tham gia metric | Xác định đơn vị quan sát và schema đúng |
-| Kết quả staging/prod khó so sánh | Traffic, sample count hoặc filter khác | Chuẩn hóa cửa sổ, môi trường và điều kiện query |
-| Percentile bị sai đơn vị | Lẫn ms, µs, ns hoặc dữ liệu chuỗi | Chuẩn hóa ingest và dùng numeric field thống nhất |
+| Percentile returns `null` | No valid numeric values in the bucket scope | Check mapping, filters, and missing data |
+| P95 abnormally low | Missing field, timeouts not ingested, wrong unit, or overly broad filter | Compare count, error rate, mapping, and fixture |
+| P99 fluctuates wildly | Low sample count or shifting tail | Widen time window, display count, and monitor multiple windows |
+| Percentile rank differs from count ratio | Approximate algorithm, small data, or ties | Compare with fixture and exact count; understand error |
+| P50 higher than P95 | Misread key or response | Verify percentile keys and ordering |
+| T-Digest differs slightly across environments | Different compression, shard topology, or data distribution | Standardize config and compare on the same dataset |
+| HDR unsuitable | Data has negative values or incompatible range | Choose T-Digest or inspect HDR limits |
+| High aggregation memory | Too many buckets and percentile digests | Reduce buckets, increase interval, drop unnecessary percentiles |
+| `missing` lowers percentiles | Improper use of `missing: 0` | Remove missing override or separate missing bucket |
+| Multi-valued values push count above document count | Each array element enters the metric | Define observation unit and proper schema |
+| Staging/prod results hard to compare | Different traffic, sample count, or filters | Standardize window, environment, and query conditions |
+| Percentile has wrong units | Mixed ms, µs, ns, or string data | Normalize at ingest and use consistent numeric fields |
 
-### Checklist trước khi công bố percentile
+### Pre-Publish Percentile Checklist
 
 ```text
-[ ] Field percentile có numeric mapping đúng?
-[ ] Đơn vị và cách ingest đã thống nhất?
-[ ] Cửa sổ thời gian và query filter đã được xác định?
-[ ] Có sample count đi cùng percentile?
-[ ] Missing value được xử lý đúng nghiệp vụ?
-[ ] Field đa trị có đúng là nhiều observations không?
-[ ] P50/P90/P95/P99 được diễn giải đúng?
-[ ] Đã hiểu percentile aggregation là gần đúng?
-[ ] Compression hoặc HDR precision đã được chọn có căn cứ?
-[ ] Đã kiểm tra ảnh hưởng của outlier và tail?
-[ ] Bucket count và bộ nhớ aggregation nằm trong giới hạn?
-[ ] Dashboard không so sánh các nhóm khác điều kiện?
+[ ] Does the percentile field have the right numeric mapping?
+[ ] Are units and ingestion methods consistent?
+[ ] Are time window and query filters defined?
+[ ] Is sample count shown alongside percentiles?
+[ ] Are missing values handled properly for the business?
+[ ] Are multi-valued fields intentionally multiple observations?
+[ ] Are P50/P90/P95/P99 interpreted correctly?
+[ ] Is it understood that percentile aggregations are approximate?
+[ ] Is compression or HDR precision chosen with justification?
+[ ] Have outlier and tail impacts been checked?
+[ ] Are bucket counts and aggregation memory within limits?
+[ ] Does the dashboard avoid comparing groups under different conditions?
 ```
 
-## 13. Tích hợp Java / Spring Data Elasticsearch
+## 13. Java / Spring Data Elasticsearch Integration
 
-Trong ứng dụng Java, percentile và percentile rank thường được thực hiện như metric sub-aggregation trong Search request. Elasticsearch Java API Client và Spring Data Elasticsearch có cách biểu diễn request/response khác nhau theo phiên bản, nhưng semantics của aggregation vẫn giống REST API.
+In Java applications, `percentiles` and `percentile_ranks` are typically implemented as metric sub-aggregations in a Search request. The Elasticsearch Java API Client and Spring Data Elasticsearch represent requests/responses differently depending on version, though aggregation semantics match the REST API.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng `percentiles` khi cần P50/P95/P99 theo field số.
-- Dùng `percentile_ranks` khi có ngưỡng SLA và cần tỷ lệ quan sát nằm trong ngưỡng.
-- Luôn đặt query filter đúng phạm vi dữ liệu trước khi so sánh.
-- Có thể lồng percentile vào terms/date_histogram để phân tích theo service, region hoặc thời gian.
-- Đọc response aggregation riêng với hits; `size: 0` phù hợp khi không cần danh sách document.
-- Hiển thị sample count cạnh percentile để người dùng hiểu độ ổn định của số liệu.
-- Xử lý giá trị null/empty và kiểu số khi deserialize response.
-- Ghi nhận cấu hình thuật toán/compression cùng dashboard hoặc phiên bản query để có thể tái hiện kết quả.
-- Viết integration test với dataset cố định và so sánh kết quả ước lượng trong tolerance phù hợp, không hard-code một số thập phân mong manh.
+- Use `percentiles` when you need P50/P95/P99 over a numeric field.
+- Use `percentile_ranks` when you have SLA thresholds and need the proportion within them.
+- Always apply query filters to match the intended data scope before comparing.
+- Nest percentiles inside `terms`/`date_histogram` to analyze by service, region, or time.
+- Read aggregation responses separately from hits; `size: 0` is appropriate when document lists are not needed.
+- Display sample counts next to percentiles so users understand metric stability.
+- Handle `null`/empty values and numeric types when deserializing responses.
+- Record algorithm/compression settings alongside dashboards or query versions for reproducibility.
+- Write integration tests with a fixed dataset and assert estimated results within an appropriate tolerance rather than hard-coding brittle decimals.
 
-Nếu framework abstraction không biểu diễn đủ `tdigest`, `hdr` hoặc `keyed`, có thể dùng native aggregation/query builder của Elasticsearch Java API Client theo phiên bản đang sử dụng. Kiểm tra mapping và response thật trên cluster tương thích.
+If framework abstractions cannot express `tdigest`, `hdr`, or `keyed`, use the native aggregation/query builders from the Elasticsearch Java API Client for your version. Verify mappings and real responses on a compatible cluster.
 
-### 13.1. DTO kết quả nên giữ cả percentile và sample count
+### 13.1. Result DTOs Should Keep Both Percentiles and Sample Count
 
-Một response DTO cho dashboard có thể chứa:
+A dashboard response DTO might contain:
 
-- Service/region hoặc bucket key.
-- Số document có latency hợp lệ.
+- Service/region or bucket key.
+- Count of documents with valid latency.
 - P50, P95, P99.
-- Percentile rank tại các ngưỡng SLA.
-- Cửa sổ thời gian và đơn vị.
-- Cấu hình/phiên bản metric.
+- Percentile ranks at SLA thresholds.
+- Time window and unit.
+- Metric configuration/version.
 
-Không nên chỉ lưu một trường `p95` mà bỏ mất đơn vị và sample count. P95 = 500 có ý nghĩa rất khác nếu đơn vị là ms hay µs.
+Do not store only a bare `p95` field while losing the unit and sample count. `P95 = 500` means very different things depending on whether the unit is ms or µs.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Percentile trả lời câu hỏi gì? Percentile rank trả lời câu hỏi gì?
-2. P50, P90, P95 và P99 khác nhau thế nào?
-3. Vì sao P95 = 500 ms không có nghĩa trung bình latency là 500 ms?
-4. Nếu percentile rank của 500 ms là 95, có thể diễn giải thế nào?
-5. `percents` và `values` khác nhau thế nào trong hai aggregation?
-6. Vì sao Elasticsearch percentile aggregation là gần đúng?
-7. T-Digest sử dụng `compression` để điều khiển điều gì?
-8. Tăng compression có đánh đổi gì?
-9. HDR Histogram dùng `number_of_significant_value_digits` để điều khiển điều gì?
-10. Khi nào cần thận trọng với HDR Histogram?
-11. Vì sao P99.9 không ổn định trên tập dữ liệu nhỏ?
-12. Có thể lồng percentiles vào terms/date_histogram không?
-13. Document thiếu latency có mặc định được xem như latency 0 không?
-14. `missing: 0` thay đổi cách tính như thế nào và khi nào nguy hiểm?
-15. Field latency dạng mảng ảnh hưởng percentile ra sao?
-16. Vì sao cần hiển thị sample count cùng P95/P99?
-17. Percentile rank có thay thế count chính xác không?
-18. Nếu P95 giảm nhưng error rate tăng, có thể kết luận hệ thống tốt hơn không?
-19. Khi nào cần tính percentile chính xác bằng công cụ thống kê khác?
-20. Trong Java/Spring Data Elasticsearch, cần kiểm thử những trường hợp nào?
+1. What question does a percentile answer? What question does a percentile rank answer?
+2. How do P50, P90, P95, and P99 differ?
+3. Why does P95 = 500 ms not mean average latency is 500 ms?
+4. If the percentile rank of 500 ms is 95, how should it be interpreted?
+5. How do `percents` and `values` differ between the two aggregations?
+6. Why are Elasticsearch percentile aggregations approximate?
+7. What does `compression` control in T-Digest?
+8. What is the trade-off of increasing `compression`?
+9. What does `number_of_significant_value_digits` control in HDR Histogram?
+10. When should you be cautious with HDR Histogram?
+11. Why is P99.9 unstable on small datasets?
+12. Can you nest `percentiles` inside `terms` or `date_histogram`?
+13. Are documents missing latency treated as 0 latency by default?
+14. How does `missing: 0` alter the calculation, and when is it dangerous?
+15. How do array latency fields affect percentiles?
+16. Why should sample counts be shown alongside P95/P99?
+17. Does percentile rank replace exact counts?
+18. If P95 drops while error rate rises, can you conclude the system improved?
+19. When should you compute exact percentiles using another statistical tool?
+20. In Java/Spring Data Elasticsearch, which cases should you test?
 
-**Đáp án định hướng:**
+**Guided answers:**
 
-1. Percentile: tỷ lệ → giá trị; percentile rank: giá trị ngưỡng → tỷ lệ.
-2. Chúng là các mốc khác nhau trong phân bố; percentile càng cao càng nhìn sâu vào phần đuôi.
-3. Percentile là ngưỡng phân bố, không phải trung bình số học.
-4. Khoảng 95% quan sát nằm ở hoặc dưới 500 ms.
-5. `percents` là tỷ lệ cần lấy giá trị; `values` là ngưỡng cần lấy tỷ lệ.
-6. Vì thuật toán dùng digest/histogram tóm tắt thay vì sắp xếp toàn bộ giá trị chính xác.
-7. Mức độ chi tiết/kích thước digest.
-8. Độ chính xác có thể tăng nhưng bộ nhớ và chi phí xử lý cũng tăng.
-9. Độ chính xác đáng kể của histogram.
-10. Khi dữ liệu có số âm hoặc miền giá trị không phù hợp.
-11. Vì phần đuôi chỉ đại diện cho rất ít quan sát.
-12. Có; dùng metric aggregation làm sub-aggregation.
-13. Không; mặc định document thiếu field không đóng góp giá trị.
-14. Nó xem field thiếu như giá trị 0; nguy hiểm nếu missing có nghĩa chưa đo được.
-15. Mỗi giá trị trong mảng có thể đóng góp như một observation.
-16. Để hiểu độ ổn định và quy mô dữ liệu tạo ra percentile.
-17. Không; dùng count/filter aggregation nếu cần số lượng chính xác.
-18. Không; phải xem error rate, timeout, sample count và định nghĩa dữ liệu.
-19. Khi nghiệp vụ yêu cầu một định nghĩa percentile chính xác tuyệt đối.
-20. Numeric mapping, missing, outlier, field đa trị, bucket, response null, thuật toán và tolerance.
+1. Percentile: percentage → value; percentile rank: threshold value → percentage.
+2. They are different points in the distribution; higher percentiles look further into the tail.
+3. Percentile is a distribution threshold, not an arithmetic mean.
+4. Roughly 95% of observations fall at or below 500 ms.
+5. `percents` are percentages to resolve into values; `values` are thresholds to resolve into percentages.
+6. Because the algorithms use summary digests/histograms rather than sorting all values exactly.
+7. The granularity/size of the digest.
+8. Accuracy may improve, while memory and processing costs increase.
+9. The significant-digit precision of the histogram.
+10. When data contains negative values or an incompatible value range.
+11. Because the extreme tail represents very few observations.
+12. Yes; use metric aggregations as sub-aggregations.
+13. No; by default, documents missing the field contribute no value.
+14. It treats missing fields as 0; dangerous when missing means unmeasured.
+15. Each element in the array can contribute as an observation.
+16. To convey stability and data volume behind the percentile.
+17. No; use count/filter aggregations when exact quantities are required.
+18. No; inspect error rates, timeouts, sample counts, and data definitions.
+19. When the business requires a strictly exact percentile definition.
+20. Numeric mappings, missing values, outliers, multi-valued fields, buckets, null responses, algorithms, and tolerances.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Percentiles đi từ tỷ lệ đến giá trị; percentile ranks đi từ giá trị ngưỡng đến tỷ lệ.** P50 mô tả mốc giữa, P95/P99 giúp quan sát phần đuôi, còn percentile rank trả lời trực tiếp tỷ lệ dữ liệu nằm trong một ngân sách như 200 hoặc 500 ms.
+**Percentiles go from percentage to value; percentile ranks go from threshold value to percentage.** P50 describes the midpoint, P95/P99 illuminate the tail, and percentile ranks directly answer what share of data stays within a budget such as 200 or 500 ms.
 
-Elasticsearch ước lượng percentile bằng T-Digest hoặc HDR Histogram; compression và độ chính xác histogram là các đánh đổi tài nguyên. Khi dùng trong dashboard, hãy cố định filter và cửa sổ thời gian, hiển thị sample count, xử lý missing đúng nghiệp vụ, và không diễn giải percentile như average hoặc count. Trong ứng dụng Java/Spring Data Elasticsearch, kiểm thử trên fixture có phân bố đã biết và giữ đơn vị/configuration cùng kết quả giúp các chỉ số P95/P99 trở thành tín hiệu vận hành đáng tin cậy thay vì một con số khó giải thích.
+Elasticsearch estimates percentiles using T-Digest or HDR Histogram; compression and histogram precision represent resource trade-offs. When building dashboards, fix filters and time windows, display sample counts, handle missing values per business semantics, and avoid reading percentiles as averages or counts. In Java/Spring Data Elasticsearch applications, testing against fixtures with known distributions and preserving units/configurations alongside results turns P95/P99 metrics into reliable operational signals rather than hard-to-explain numbers.

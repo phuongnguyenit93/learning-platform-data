@@ -1,66 +1,66 @@
-# Lan truyền lười (lazy propagation) cho cập nhật đoạn
+# Lazy Propagation for Range Updates
 
-Một mảng có thể cần hỗ trợ hai thao tác rất thường gặp: **cộng một giá trị vào mọi phần tử trong một đoạn** và **tính tổng của một đoạn bất kỳ**. Nếu cập nhật trực tiếp từng phần tử, một lần cập nhật có thể tốn thời gian tỷ lệ với độ dài đoạn. Nếu dùng prefix sum tĩnh, truy vấn tổng rất nhanh nhưng một cập nhật lại làm nhiều prefix phía sau thay đổi. **Segment tree kết hợp lazy propagation** giải quyết cả hai yêu cầu trong `O(log n)` cho mỗi thao tác.
+An array often needs to support two common operations: **adding a value to every element in a range** and **computing the sum of any range**. Updating each element directly can take time proportional to the range length. Using static prefix sums gives fast queries, yet one update invalidates all subsequent prefixes. A **segment tree with lazy propagation** solves both requirements in `O(log n)` per operation.
 
-Ý tưởng của lazy propagation là trì hoãn việc đẩy cập nhật xuống các nút con. Khi một cập nhật phủ trọn đoạn mà một node quản lý, ta cập nhật ngay thông tin tổng ở node đó và ghi lại một **lazy tag**. Chỉ khi một thao tác sau này cần đi sâu vào một phần của đoạn, tag mới được truyền xuống các con. Nhờ vậy, ta không cần chạm tới từng lá cho mỗi cập nhật đoạn.
+The idea behind lazy propagation is deferring updates down to child nodes. When an update covers the entire range managed by a node, we immediately update the sum stored at that node and record a **lazy tag**. Only when a later operation needs to descend into part of that range is the tag propagated down to its children. That way, we avoid touching every leaf on each range update.
 
-Bài thuộc chương **Truy vấn đoạn** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **lazy propagation cho cập nhật đoạn**, với ví dụ chính là range add và range sum, sau đó mở rộng sang range assignment và cách kết hợp nhiều loại tag.
+This lesson belongs to the **Range Queries** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds data structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while teaching invariants, operations, and time/space complexity to select appropriate structures. This lesson focuses on **lazy propagation for range updates**, with range add and range sum as the primary example, then extending to range assignment and how to compose multiple tag types.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao segment tree thông thường cần lazy propagation khi cập nhật cả một đoạn.
-2. Mô tả bất biến của node: tổng tại node đã phản ánh các cập nhật áp dụng lên toàn đoạn, dù con có thể chưa nhận tag.
-3. Phân biệt `apply`, `push` và `pull`.
-4. Cài đặt range add và range sum trên đoạn nửa mở `[l, r)`.
-5. Giải thích vì sao cập nhật và truy vấn đều có độ phức tạp `O(log n)` với segment tree chuẩn.
-6. Kết hợp range assignment và range addition bằng cách soạn thảo (compose) lazy tags đúng thứ tự.
-7. Nhận diện các phép cập nhật có thể áp dụng lazy tag đơn giản và các phép cần cấu trúc nâng cao hơn.
-8. Xử lý đoạn rỗng, mảng rỗng, số âm và biên chỉ số.
-9. So sánh lazy segment tree với prefix sum, difference array và Fenwick tree.
-10. Phát hiện các lỗi thường gặp khi đẩy tag, cập nhật tổng hoặc hợp nhất kết quả con.
+1. Explain why a standard segment tree needs lazy propagation for whole-range updates.
+2. Describe the node invariant: the node's sum already reflects updates applied to its entire range, even if its children have not yet received the tag.
+3. Distinguish `apply`, `push`, and `pull`.
+4. Implement range add and range sum on half-open ranges `[l, r)`.
+5. Explain why both updates and queries have `O(log n)` complexity in a standard segment tree.
+6. Combine range assignment and range addition by composing lazy tags in the right order.
+7. Identify updates that admit simple lazy tags versus those requiring more advanced structures.
+8. Handle empty ranges, empty arrays, negative numbers, and index boundaries.
+9. Compare lazy segment trees with prefix sums, difference arrays, and Fenwick trees.
+10. Spot common bugs when pushing tags, updating sums, or merging child results.
 
-## 2. Bài toán: cập nhật và truy vấn tổng đoạn
+## 2. Problem: Range Updates and Range Sum Queries
 
-Cho mảng:
+Given an array:
 
 ```text
 A = [2, 1, 3, 4, 5]
 ```
 
-Ứng dụng cần hỗ trợ:
+The application needs to support:
 
-- `range_add(1, 4, 10)`: cộng `10` vào các phần tử có chỉ số `1`, `2`, `3`.
-- `range_sum(0, 5)`: lấy tổng toàn mảng.
-- `range_add(2, 5, -2)`: trừ `2` khỏi các phần tử ở đoạn cuối.
-- `range_sum(1, 4)`: lấy tổng một đoạn bất kỳ.
+- `range_add(1, 4, 10)`: add `10` to elements at indices `1`, `2`, `3`.
+- `range_sum(0, 5)`: get the sum of the entire array.
+- `range_add(2, 5, -2)`: subtract `2` from elements in the trailing range.
+- `range_sum(1, 4)`: get the sum of any range.
 
-Nếu cập nhật trực tiếp:
+If updating directly:
 
 ```text
 for i in range(left, right):
     A[i] += delta
 ```
 
-thì một cập nhật đoạn dài `k` tốn `O(k)`, tối đa `O(n)`. Segment tree thường giải quyết truy vấn tổng đoạn trong `O(log n)`, nhưng nếu mỗi lần range update vẫn đi tới từng lá thì lợi thế đó mất đi. Lazy propagation cho phép lưu cập nhật ở các node đại diện cho đoạn lớn.
+then a range update of length `k` takes `O(k)`, up to `O(n)`. A segment tree normally answers range sum queries in `O(log n)`, but if each range update still visits every leaf, that advantage is lost. Lazy propagation allows storing updates at nodes representing large ranges.
 
-## 3. Segment tree quản lý những đoạn nào?
+## 3. Which Ranges Does a Segment Tree Manage?
 
-Segment tree là cây nhị phân mà mỗi node quản lý một đoạn liên tiếp của mảng. Bài này dùng quy ước nửa mở:
+A segment tree is a binary tree in which each node manages a contiguous range of the array. This lesson uses the half-open convention:
 
 \[
 [l,r)=\{l,l+1,\ldots,r-1\}.
 \]
 
-Node quản lý đoạn `[l,r)`:
+A node managing `[l,r)`:
 
-- Nếu `r-l=1`, node là lá, đại diện cho `A[l]`.
-- Nếu `r-l>1`, chia tại `mid=(l+r)//2`.
-- Con trái quản lý `[l,mid)`.
-- Con phải quản lý `[mid,r)`.
+- If `r-l=1`, the node is a leaf, representing `A[l]`.
+- If `r-l>1`, split at `mid=(l+r)//2`.
+- The left child manages `[l,mid)`.
+- The right child manages `[mid,r)`.
 
-Ví dụ với `n=5`:
+Example with `n=5`:
 
 ```text
                          [0,5)
@@ -72,100 +72,100 @@ Ví dụ với `n=5`:
                                   [3,4) [4,5)
 ```
 
-Mỗi node lưu tổng các phần tử trong đoạn nó quản lý. Không nhất thiết cây phải có số lá là lũy thừa của hai; cách chia đoạn đệ quy vẫn xử lý được mọi `n`.
+Each node stores the sum of elements in the range it manages. The number of leaves does not have to be a power of two; recursive range splitting handles every `n`.
 
-## 4. Vì sao cập nhật đoạn cần lazy propagation?
+## 4. Why Do Range Updates Need Lazy Propagation?
 
-Giả sử node quản lý `[0,8)` và ta muốn cộng `5` vào toàn bộ đoạn đó. Nếu cập nhật từng lá, phải chạm tám phần tử. Nhưng node cha đã lưu tổng của cả đoạn, nên tổng mới chỉ cần:
+Suppose a node manages `[0,8)` and we want to add `5` across that whole range. Updating every leaf would touch eight elements. However, the parent node already stores the sum of the entire range, so the new sum simply needs:
 
 \[
 \operatorname{sum}'=\operatorname{sum}+5\cdot 8.
 \]
 
-Ta có thể cập nhật tổng ở node cha ngay lập tức, rồi ghi lại rằng mỗi phần tử trong đoạn còn phải nhận thêm `5` khi có thao tác đi xuống các con.
+We can update the parent node's sum immediately, then record that every element in the range still needs to receive `+5` whenever an operation descends into its children.
 
-Đó chính là lazy tag:
+That is a lazy tag:
 
 ```text
 Node [0,8):
-    sum  = sum cũ + 5 * 8
+    sum  = old sum + 5 * 8
     lazy = 5
 
-Các node con chưa cần cập nhật ngay.
+Child nodes do not need updating immediately.
 ```
 
-Khi một truy vấn hoặc cập nhật sau này chỉ chạm `[0,3)`, ta phải đẩy tag `5` xuống hai con trước khi xử lý riêng một nhánh. Nếu không, dữ liệu con sẽ cũ và kết quả có thể sai.
+When a later query or update touches only `[0,3)`, we must push the tag `5` down to both children before handling a single branch separately. Otherwise, the child data would be stale and produce wrong results.
 
-## 5. Bất biến cốt lõi của lazy segment tree
+## 5. Core Invariant of a Lazy Segment Tree
 
-Với bài toán range add/range sum, mỗi node `v` quản lý đoạn `[l,r)` và lưu:
+For the range add/range sum problem, each node `v` managing `[l,r)` stores:
 
-- `sum[v]`: tổng **đúng hiện tại** của mọi phần tử trong `[l,r)`, đã bao gồm tất cả cập nhật được áp dụng lên node.
-- `lazy[v]`: lượng cộng đã được phản ánh trong `sum[v]` nhưng chưa được truyền xuống các node con.
+- `sum[v]`: the **current true sum** of all elements in `[l,r)`, already including every update applied to the node.
+- `lazy[v]`: the addition amount already reflected in `sum[v]` that has not yet been propagated down to its child nodes.
 
-Bất biến quan trọng:
+Key invariant:
 
-**`sum[v]` luôn đúng cho toàn bộ đoạn node quản lý. Tag `lazy[v]` chỉ biểu thị công việc còn chờ truyền xuống con; nó không có nghĩa tổng tại node chưa được cập nhật.**
+**`sum[v]` is always up to date for the entire range managed by the node. Tag `lazy[v]` only indicates pending work to propagate to children; it does not mean the node's own sum is outdated.**
 
-Nếu node là lá, không có con để truyền tiếp. Nếu node có hai con và chưa có tag chờ, tổng node bằng tổng hai con:
+If the node is a leaf, there are no children to push to. If the node has two children and no pending tag, the node's sum equals the sum of its two children:
 
 \[
 sum[v]=sum[left(v)]+sum[right(v)].
 \]
 
-Nếu `lazy[v]` khác `0`, tổng node đã bao gồm phần cộng chờ đó, trong khi tổng hai con có thể chưa bao gồm. Sau khi `push`, các con được cập nhật và tag ở cha được xóa; tổng cha vẫn đúng.
+If `lazy[v]` is non-zero, the node's sum already includes that pending addition, whereas the two child sums may not yet include it. After `push`, the children are updated and the parent's tag is cleared; the parent's sum remains accurate.
 
-Phân biệt rõ điều này giúp tránh lỗi phổ biến: cập nhật tag nhưng quên cập nhật `sum`, hoặc cập nhật `sum` hai lần khi đẩy tag.
+Understanding this distinction clearly prevents common bugs: updating the tag while forgetting to update `sum`, or updating `sum` twice when pushing the tag.
 
-## 6. Ba thao tác nội bộ: apply, push và pull
+## 6. Three Internal Operations: apply, push, and pull
 
-Lazy propagation thường xoay quanh ba thao tác:
+Lazy propagation typically revolves around three operations:
 
-| Thao tác | Vai trò |
+| Operation | Role |
 |---|---|
-| `apply(node, segment, delta)` | Áp dụng cập nhật lên toàn bộ đoạn node quản lý |
-| `push(node, segment)` | Truyền tag đang chờ từ node xuống các con |
-| `pull(node)` | Tính lại thông tin node từ các con sau khi chúng đã được cập nhật |
+| `apply(node, segment, delta)` | Apply an update to the entire range managed by a node |
+| `push(node, segment)` | Propagate pending tags from a node down to its children |
+| `pull(node)` | Recompute a node's info from its children after they have been updated |
 
 ### 6.1. Apply
 
-Nếu cộng `delta` cho mọi phần tử trong đoạn dài `len=r-l`, tổng tăng `delta*len`:
+Adding `delta` to every element in a range of length `len=r-l` increases the sum by `delta*len`:
 
 \[
 \boxed{sum[v]\mathrel{+}=delta\cdot(r-l)}
 \]
 
-Đồng thời:
+At the same time:
 
 \[
 \boxed{lazy[v]\mathrel{+}=delta.}
 \]
 
-Không cần duyệt từng phần tử hoặc từng con.
+No need to iterate over elements or children.
 
 ### 6.2. Push
 
-Nếu node có tag `lazy[v]=d` và có hai con:
+If a node has tag `lazy[v]=d` and has two children:
 
-- Gọi `apply` cho con trái với độ dài đoạn trái.
-- Gọi `apply` cho con phải với độ dài đoạn phải.
-- Đặt `lazy[v]=0`.
+- Call `apply` on the left child with the left range length.
+- Call `apply` on the right child with the right range length.
+- Reset `lazy[v]=0`.
 
-Tag được truyền đúng một lần xuống mỗi con. Tổng của node cha không cần thay đổi vì tổng hai con sau khi nhận tag vẫn bằng tổng đã lưu ở cha.
+The tag is pushed down once to each child. The parent's sum does not change because the sum of the two children after receiving the tag still equals the sum stored at the parent.
 
 ### 6.3. Pull
 
-Sau khi đệ quy cập nhật một hoặc cả hai con, tính lại:
+After recursively updating one or both children, recompute:
 
 \[
 \boxed{sum[v]=sum[left(v)]+sum[right(v)].}
 \]
 
-Chỉ gọi `pull` sau khi các con đã phản ánh đầy đủ cập nhật liên quan. Nếu node vẫn còn tag chưa push, không được tùy tiện ghi đè tổng cha bằng tổng con cũ.
+Call `pull` only after the children reflect all relevant updates. If a node still holds an unpushed tag, never overwrite the parent sum with stale child sums.
 
-## 7. Mã giả cho apply, push và pull
+## 7. Pseudocode for apply, push, and pull
 
-Với node quản lý `[l,r)`:
+For a node managing `[l,r)`:
 
 ```text
 APPLY(v, l, r, delta):
@@ -191,21 +191,21 @@ PULL(v):
     sum[v] = sum[left(v)] + sum[right(v)]
 ```
 
-Độ dài đoạn của từng con được truyền riêng vào `APPLY`, vì khi `n` không phải lũy thừa của hai, hai đoạn con có thể có độ dài khác nhau.
+Each child's segment bounds are passed separately to `APPLY`, because when `n` is not a power of two, the two child segments may have different lengths.
 
-## 8. Cập nhật đoạn: range add
+## 8. Range Update: range add
 
-Ta muốn cộng `delta` vào mọi phần tử trong đoạn truy vấn `[ql,qr)`.
+We want to add `delta` to every element in the query range `[ql,qr)`.
 
-Tại node quản lý `[l,r)`:
+At a node managing `[l,r)`:
 
-1. Nếu hai đoạn không giao nhau, không làm gì.
-2. Nếu `[l,r)` nằm hoàn toàn trong `[ql,qr)`, gọi `apply` rồi dừng ở node này.
-3. Nếu chỉ giao một phần, gọi `push` để đồng bộ các con.
-4. Đệ quy cập nhật hai con.
-5. Gọi `pull` để tính lại tổng node cha.
+1. If the two ranges are disjoint, do nothing.
+2. If `[l,r)` lies completely inside `[ql,qr)`, call `apply` and stop at this node.
+3. If partially overlapping, call `push` to synchronize the children.
+4. Recursively update both children.
+5. Call `pull` to recompute the parent's sum.
 
-Mã giả:
+Pseudocode:
 
 ```text
 RANGE-ADD(v, l, r, ql, qr, delta):
@@ -225,17 +225,17 @@ RANGE-ADD(v, l, r, ql, qr, delta):
     PULL(v)
 ```
 
-Điểm quyết định hiệu quả: khi một node được phủ hoàn toàn, thuật toán dừng ngay tại node đó thay vì tiếp tục xuống từng lá.
+The key to efficiency: when a node is fully covered, the algorithm stops right at that node instead of descending to every leaf.
 
-## 9. Truy vấn tổng đoạn: range sum
+## 9. Range Sum Query: range sum
 
-Truy vấn tổng đoạn `[ql,qr)` cũng có ba trường hợp:
+A range sum query `[ql,qr)` also has three cases:
 
-1. Không giao: trả `0`, phần tử trung hòa của phép cộng.
-2. Được phủ hoàn toàn: trả `sum[v]`.
-3. Giao một phần: `push` trước, sau đó cộng kết quả hai con.
+1. Disjoint: return `0`, the additive identity.
+2. Fully covered: return `sum[v]`.
+3. Partially overlapping: `push` first, then sum the results from both children.
 
-Mã giả:
+Pseudocode:
 
 ```text
 RANGE-SUM(v, l, r, ql, qr):
@@ -254,44 +254,44 @@ RANGE-SUM(v, l, r, ql, qr):
     return left_sum + right_sum
 ```
 
-Vì `push` đã truyền tag xuống con và xóa tag ở cha nhưng không làm thay đổi tổng cha, không cần `pull` chỉ để trả lời truy vấn. Với tổng đoạn, `push` bảo toàn tổng node.
+Because `push` propagates the tag to the children and clears the parent's tag without changing the parent's sum, `pull` is not needed solely for answering a query. For range sums, `push` preserves the parent node's sum.
 
-## 10. Ví dụ từng bước
+## 10. Step-by-Step Example
 
-Cho:
+Given:
 
 ```text
 A = [2, 1, 3, 4, 5]
 ```
 
-Thực hiện `range_add(1, 4, 10)`, tức cộng `10` vào `[1,4)`:
+Perform `range_add(1, 4, 10)`, adding `10` to `[1,4)`:
 
 ```text
-A mới = [2, 11, 13, 14, 5]
-Tổng toàn mảng = 45
+new A = [2, 11, 13, 14, 5]
+Total array sum = 45
 ```
 
-Segment tree không nhất thiết cập nhật ngay từng lá. Một số node con đại diện cho đoạn con được phủ hoàn toàn sẽ nhận tag `+10`; các node con sâu hơn có thể chưa đổi.
+The segment tree does not necessarily update every leaf right away. Nodes representing fully covered subranges receive tag `+10`; deeper child nodes may remain unchanged.
 
-Tiếp theo, truy vấn `range_sum(0, 3)`. Nếu node đang giữ tag bao phủ một đoạn lớn hơn, thuật toán phải `push` trước khi đi xuống nhánh giao một phần. Sau khi nhận tag, các tổng con phản ánh giá trị mới và truy vấn trả:
+Next, query `range_sum(0, 3)`. If a node holding a tag covers a larger range, the algorithm must `push` before descending into the partially overlapping branch. After receiving the tag, the child sums reflect the new values and the query returns:
 
 \[
 2+11+13=\boxed{26}.
 \]
 
-Cuối cùng, `range_add(2, 5, -2)` tạo:
+Finally, `range_add(2, 5, -2)` produces:
 
 ```text
-A cuối = [2, 11, 11, 12, 3]
-Tổng toàn mảng = 39
+final A = [2, 11, 11, 12, 3]
+Total array sum = 39
 sum(1,4) = 11 + 11 + 12 = 34
 ```
 
-Các kết quả không phụ thuộc việc tag đã được đẩy xuống hết hay chưa. Chúng phụ thuộc vào bất biến: tổng node luôn đúng cho đoạn mà nó quản lý.
+Results do not depend on whether tags have been pushed all the way down. They depend on the invariant: a node's sum is always accurate for the range it manages.
 
-## 11. Cài đặt Python: range add và range sum
+## 11. Python Implementation: range add and range sum
 
-Đoạn code sau dùng cây đệ quy với đoạn nửa mở `[left,right)`. Mỗi node lưu tổng và một lượng cộng còn chờ:
+The code below uses a recursive tree with half-open ranges `[left,right)`. Each node stores a sum and a pending addition:
 
 ```python
 class LazyRangeSum:
@@ -381,9 +381,9 @@ class LazyRangeSum:
         return 0 if self.n == 0 else self.tree[1]
 ```
 
-Các phương thức công khai kiểm tra biên trước khi gọi đệ quy. Mảng rỗng vẫn hỗ trợ truy vấn `[0,0)` trả `0`; cập nhật trên đoạn rỗng là no-op.
+Public methods validate bounds before making recursive calls. An empty array still supports querying `[0,0)` returning `0`; updating an empty range is a no-op.
 
-## 12. Sử dụng và kiểm tra bằng ví dụ
+## 12. Usage and Verification with Examples
 
 ```python
 values = [2, 1, 3, 4, 5]
@@ -401,7 +401,7 @@ print(st.range_sum(1, 4))  # 34
 print(st.range_sum(2, 2))  # 0
 ```
 
-Khi kiểm tra cài đặt, nên so sánh với một mảng thường được cập nhật trực tiếp trên các test nhỏ:
+When verifying an implementation, compare it against a plain array updated directly on small tests:
 
 ```python
 values = [2, 1, 3, 4, 5]
@@ -424,79 +424,79 @@ for kind, left, right, delta in operations:
             assert st.range_sum(ql, qr) == sum(plain[ql:qr])
 ```
 
-Đây là cách kiểm tra đối chiếu (differential testing): dùng một mảng làm oracle cho cấu trúc tối ưu trên dữ liệu nhỏ.
+This is differential testing: using a plain array as an oracle for the optimized structure on small datasets.
 
-## 13. Độ phức tạp của lazy propagation
+## 13. Complexity of Lazy Propagation
 
-Với segment tree nhị phân cân bằng trên `n` phần tử:
+For a balanced binary segment tree over `n` elements:
 
-| Thao tác | Độ phức tạp |
+| Operation | Complexity |
 |---|---:|
 | Build | `O(n)` |
 | Range add | `O(log n)` |
 | Range sum | `O(log n)` |
-| Bộ nhớ | `O(n)` |
+| Memory | `O(n)` |
 
-Vì sao range update/query là `O(log n)`?
+Why are range updates and queries `O(log n)`?
 
-- Một đoạn liên tiếp có thể được phân rã thành `O(log n)` node chuẩn (canonical segments) trong segment tree.
-- Chỉ một số đường biên phải đi sâu qua các mức; mỗi mức có số node biên hằng số.
-- Khi node được phủ hoàn toàn, lazy tag cho phép dừng ở đó thay vì đi xuống các lá.
-- `apply`, `push` và `pull` đều tốn `O(1)` cho mỗi node.
+- Any contiguous interval decomposes into `O(log n)` canonical nodes in the segment tree.
+- Only a few boundary paths must descend across levels; each level has a constant number of boundary nodes.
+- When a node is fully covered, the lazy tag lets us stop there instead of descending to leaves.
+- `apply`, `push`, and `pull` each take `O(1)` per node.
 
-Nếu bỏ lazy propagation và cập nhật từng lá, range update có thể tốn `O(n)` trong trường hợp xấu.
+Without lazy propagation, updating every leaf would take `O(n)` in the worst case for a range update.
 
-## 14. Vì sao push trước khi đi xuống một phần?
+## 14. Why Push Before Descending into a Partial Range?
 
-Giả sử node cha quản lý `[0,8)` có `lazy=5`. Tổng cha đã tăng `5*8`, nhưng hai node con chưa nhận phần cộng:
+Suppose a parent node managing `[0,8)` has `lazy=5`. The parent sum increased by `5*8`, while its two children have not received the addition yet:
 
 ```text
                 [0,8)
-              sum đã đúng
-              lazy = +5
-              /       \
-         [0,4)         [4,8)
-       sum cũ          sum cũ
+            sum is up to date
+               lazy = +5
+              /         \
+         [0,4)           [4,8)
+        old sum         old sum
 ```
 
-Nếu truy vấn riêng `[0,2)` mà không push, thuật toán sẽ đọc tổng con cũ và trả kết quả thiếu `5` cho mỗi phần tử của đoạn. Do đó phải push trước khi xử lý một phần của node.
+If we query only `[0,2)` without pushing, the algorithm reads the stale child sum and returns a result short by `5` for every element in that range. Thus we must push before processing a partial segment of a node.
 
-Ngược lại, nếu truy vấn lấy toàn bộ `[0,8)`, có thể trả `sum` ở cha ngay mà không push. Tổng cha đã đúng; truyền tag xuống không cần thiết cho truy vấn đó.
+Conversely, if a query takes all of `[0,8)`, we can return `sum` at the parent immediately without pushing. The parent sum is already accurate; propagating the tag down is unnecessary for that query.
 
-Quy tắc ngắn gọn:
+Concise rule:
 
-- **Full cover:** dùng thông tin ở node hiện tại.
-- **Partial cover:** push trước khi đi sâu.
-- **Sau khi cập nhật con:** pull để cập nhật cha.
+- **Full cover:** use information at the current node.
+- **Partial cover:** push before descending.
+- **After updating children:** pull to update the parent.
 
-## 15. Mở rộng: range assignment và range addition
+## 15. Extension: Range Assignment and Range Addition
 
-Ngoài cộng một giá trị, ứng dụng có thể cần gán tất cả phần tử trong một đoạn thành `x`:
+Besides adding a value, an application may need to set every element in a range to `x`:
 
 - `range_add(l,r,d)`: `A[i] ← A[i]+d`.
 - `range_assign(l,r,x)`: `A[i] ← x`.
 
-Cả hai đều có thể hỗ trợ bằng lazy propagation cho truy vấn tổng. Nhưng tag không còn là một số cộng đơn lẻ; ta cần biểu diễn và **soạn thảo thứ tự cập nhật**.
+Both can be supported with lazy propagation for sum queries. However, the tag is no longer a single addition value; we must represent and **compose update order**.
 
-Một cách lưu tag:
+One way to store the tag:
 
 ```text
-has_set[v]   // có một phép gán đang chờ hay không
-set_value[v] // giá trị cần gán
-add_value[v] // lượng cộng đang chờ
+has_set[v]   // whether an assignment is pending
+set_value[v] // value to assign
+add_value[v] // pending addition amount
 ```
 
-Ta dùng quy ước: nếu `has_set[v]` là true, `set_value[v]` đã bao gồm mọi phép cộng đến sau phép gán; khi đó `add_value[v]` được giữ bằng `0`.
+We use the convention: if `has_set[v]` is true, `set_value[v]` already incorporates every addition arriving after the assignment; `add_value[v]` is then kept at `0`.
 
-### Áp dụng phép gán
+### Applying Assignment
 
-Với đoạn dài `len`:
+For a segment of length `len`:
 
 \[
 sum[v]=x\cdot len.
 \]
 
-Đặt:
+Set:
 
 ```text
 has_set[v] = true
@@ -504,17 +504,17 @@ set_value[v] = x
 add_value[v] = 0
 ```
 
-Phép gán mới ghi đè mọi tag cũ vì tất cả giá trị trong đoạn sẽ trở thành `x`.
+A new assignment overwrites all older tags because every value in the range will become `x`.
 
-### Áp dụng phép cộng
+### Applying Addition
 
-Với lượng cộng `d`:
+For addition `d`:
 
 \[
 sum[v]\mathrel{+}=d\cdot len.
 \]
 
-Nếu node đang có phép gán chờ, cộng trực tiếp vào giá trị gán:
+If the node already has a pending assignment, add directly to the assigned value:
 
 ```text
 if has_set[v]:
@@ -523,30 +523,30 @@ else:
     add_value[v] += d
 ```
 
-Như vậy, `set(5)` rồi `add(3)` tương đương `set(8)`.
+Thus, `set(5)` followed by `add(3)` equals `set(8)`.
 
-## 16. Thứ tự soạn thảo lazy tags
+## 16. Composition Order of Lazy Tags
 
-Các cập nhật không giao hoán; đổi thứ tự có thể đổi kết quả:
+Updates are non-commutative; swapping order changes the outcome:
 
-| Cập nhật theo thứ tự | Kết quả cuối trên mỗi phần tử |
+| Updates in order | Final result on each element |
 |---|---|
-| `add(3)` rồi `add(2)` | Cộng tổng cộng `5` |
-| `set(5)` rồi `add(2)` | Gán thành `7` |
-| `add(2)` rồi `set(5)` | Gán thành `5` |
-| `set(5)` rồi `set(9)` | Gán thành `9` |
+| `add(3)` then `add(2)` | Total addition of `5` |
+| `set(5)` then `add(2)` | Assigned to `7` |
+| `add(2)` then `set(5)` | Assigned to `5` |
+| `set(5)` then `set(9)` | Assigned to `9` |
 
-Với cách lưu `has_set`, `set_value`, `add_value` ở trên:
+With the `has_set`, `set_value`, `add_value` representation above:
 
-- `apply_set(x)` thay thế tag trước đó: bật `has_set`, đặt `set_value=x`, xóa `add_value`.
-- `apply_add(d)` tăng `set_value` nếu đã có set; nếu không thì cộng vào `add_value`.
-- Khi push, truyền phép set xuống con trước (nếu có), rồi truyền phép add (nếu có), sau đó xóa tag ở cha.
+- `apply_set(x)` replaces prior tags: enable `has_set`, set `set_value=x`, clear `add_value`.
+- `apply_add(d)` increments `set_value` if a set is active; otherwise add to `add_value`.
+- When pushing, propagate the set to children first (if any), then propagate the add (if any), then clear the parent's tags.
 
-Do quy ước đã gộp phép cộng vào `set_value` khi `has_set=true`, hai loại tag không cần cùng tồn tại ở một node trong cách cài đặt này. Nếu dùng một biểu diễn khác cho phép cả hai tag cùng chờ, thứ tự push phải giữ nguyên thứ tự hàm hợp thành.
+Because the convention folds additions into `set_value` whenever `has_set=true`, both tag types do not coexist at a node in this implementation. If using an alternative representation allowing both tags to remain pending together, push order must preserve the exact function composition order.
 
-## 17. Cài đặt tag cho range assign + range add + range sum
+## 17. Tag Implementation for Range Assign + Range Add + Range Sum
 
-Phần mở rộng dưới đây cho thấy cách quản lý tag; cấu trúc cây và quy tắc chia đoạn giống ví dụ trước:
+The extension below shows tag management; tree structure and range-splitting rules match the earlier example:
 
 ```text
 APPLY-SET(v, l, r, x):
@@ -580,207 +580,207 @@ PUSH(v, l, r):
         add_value[v] = 0
 ```
 
-`range_assign` có cấu trúc đệ quy giống `range_add`: nếu full cover thì gọi `APPLY-SET`; nếu partial cover thì `PUSH`, đệ quy hai con và `PULL`. Truy vấn tổng cũng push khi cần đi xuống một phần.
+`range_assign` has the same recursive structure as `range_add`: if fully covered, call `APPLY-SET`; if partially covered, `PUSH`, recurse on both children, and `PULL`. Sum queries also push when descending partially.
 
-## 18. Nhìn lazy tag như một phép biến đổi
+## 18. Viewing a Lazy Tag as a Transformation
 
-Một cách tư duy tổng quát là xem cập nhật trên từng phần tử như hàm:
+A general way to think about it is treating each per-element update as a function:
 
 \[
 f(x)=a x+b.
 \]
 
-Với tổng của đoạn dài `len`:
+For the sum of a range of length `len`:
 
 \[
 \boxed{sum'=a\cdot sum+b\cdot len.}
 \]
 
-Các thao tác:
+Operations:
 
-- Cộng `d`: `a=1`, `b=d`.
-- Gán `x`: `a=0`, `b=x`.
-- Nhân với `c`: `a=c`, `b=0`.
+- Add `d`: `a=1`, `b=d`.
+- Assign `x`: `a=0`, `b=x`.
+- Multiply by `c`: `a=c`, `b=0`.
 
-Nếu tag cũ là `f(x)=a_f x+b_f` và tag mới được áp dụng sau là `g(x)=a_g x+b_g`, tag hợp thành là:
+If the existing tag is `f(x)=a_f x+b_f` and a new tag applied afterward is `g(x)=a_g x+b_g`, the composed tag is:
 
 \[
 g(f(x))=(a_g a_f)x+(a_g b_f+b_g).
 \]
 
-Thứ tự hợp thành rất quan trọng: tag mới được áp dụng sau phải nằm bên ngoài hàm cũ. Đây là cách tổng quát để thiết kế lazy propagation cho các phép cập nhật affine khi kiểu dữ liệu và phép gộp cho phép.
+Composition order is critical: the newly applied tag wraps outside the older function. This is the general way to design lazy propagation for affine updates when data types and combine operations allow.
 
-Không phải mọi phép cập nhật đều có thể biểu diễn bằng một tag hằng kích thước. Cần xác định đủ thông tin để cập nhật aggregate ở node và hợp thành tag một cách chính xác.
+Not every update can be represented by a constant-size tag. You must ensure enough information is maintained to update node aggregates and compose tags accurately.
 
-## 19. Những truy vấn khác: range minimum và range maximum
+## 19. Other Queries: Range Minimum and Range Maximum
 
-Lazy propagation không chỉ dành cho tổng. Với node lưu minimum:
+Lazy propagation is not limited to sums. For nodes storing minimums:
 
-- Cộng `d` cho mọi phần tử trong đoạn làm `min` tăng đúng `d`.
-- Tag cộng vẫn có thể được lưu và đẩy xuống theo cách tương tự.
+- Adding `d` to every element in a range increases `min` by exact `d`.
+- An additive tag can still be stored and pushed down in the same way.
 
-Với node lưu maximum, phép cộng đoạn cũng làm `max` tăng `d`.
+For nodes storing maximums, range addition also increases `max` by `d`.
 
-Tuy nhiên, phải chọn aggregate và công thức `apply` tương ứng:
+However, choose the aggregate and `apply` formula accordingly:
 
-| Aggregate | Range add tác động thế nào? |
+| Aggregate | How does range add affect it? |
 |---|---|
 | Sum | `sum += d * len` |
 | Minimum | `min += d` |
 | Maximum | `max += d` |
 
-Nếu node lưu nhiều thông tin (ví dụ cả sum, min, max), `apply` phải cập nhật tất cả trường theo đúng công thức.
+If a node stores multiple fields (e.g., sum, min, and max), `apply` must update every field using its respective formula.
 
-## 20. Không phải mọi range update đều dùng lazy tag đơn giản
+## 20. Not Every Range Update Has a Simple Lazy Tag
 
-Ví dụ, muốn **chặn trên** mọi phần tử trong đoạn:
+For example, suppose we want to **cap above** all elements in a range:
 
 \[
 A[i]\leftarrow\min(A[i],x)
 \]
 
-nếu node chỉ lưu tổng và độ dài, ta không thể tính tổng mới chỉ từ `sum`, `len` và `x`. Hai đoạn có cùng tổng nhưng phân bố giá trị khác nhau có thể cho tổng sau `chmin` khác nhau.
+If nodes only store sum and length, we cannot compute the new sum solely from `sum`, `len`, and `x`. Two ranges with identical sums can have different value distributions and thus yield different sums after `chmin`.
 
-Một kỹ thuật nâng cao như **Segment Tree Beats** cần lưu thêm thông tin (chẳng hạn maximum, second maximum và số lần xuất hiện maximum) cùng điều kiện để áp dụng cập nhật nhanh ở node. Khi điều kiện không đủ, thuật toán phải đi sâu hơn.
+An advanced technique like **Segment Tree Beats** stores extra info (such as maximum, second maximum, and count of maximum) along with conditions to apply updates quickly at a node. When those conditions fail, the algorithm must descend further.
 
-Trước khi thiết kế lazy tag, hãy hỏi:
+Before designing a lazy tag, ask:
 
-1. Có thể tính aggregate mới từ aggregate cũ, độ dài đoạn và tag không?
-2. Có thể hợp thành hai tag thành một tag có kích thước hằng số không?
-3. Khi push, có thể truyền tag xuống mỗi con mà giữ đúng ý nghĩa không?
+1. Can the new aggregate be computed from the old aggregate, range length, and tag?
+2. Can two tags be composed into a single constant-size tag?
+3. On push, can the tag be passed to each child while preserving its exact meaning?
 
-Nếu câu trả lời là không, cần thêm metadata hoặc chọn cấu trúc khác.
+If the answer is no, extra metadata or a different structure is required.
 
-## 21. Đoạn nửa mở, biên và mảng rỗng
+## 21. Half-Open Ranges, Boundaries, and Empty Arrays
 
-Bài dùng đoạn `[l,r)` và yêu cầu:
+This lesson uses `[l,r)` and requires:
 
 \[
 0\le l\le r\le n.
 \]
 
-Các trường hợp:
+Cases:
 
-- `[0,n)`: toàn mảng.
-- `[i,i+1)`: một phần tử.
-- `[i,i)`: đoạn rỗng.
-- `[0,0)`: đoạn rỗng ở đầu.
-- `[n,n)`: đoạn rỗng ở cuối.
+- `[0,n)`: full array.
+- `[i,i+1)`: single element.
+- `[i,i)`: empty range.
+- `[0,0)`: empty range at the start.
+- `[n,n)`: empty range at the end.
 
-Với đoạn rỗng:
+For empty ranges:
 
-- `range_add(l,l,d)` không thay đổi dữ liệu.
-- `range_sum(l,l)` trả `0`.
+- `range_add(l,l,d)` leaves data unchanged.
+- `range_sum(l,l)` returns `0`.
 
-Mảng rỗng có `n=0`, không xây node gốc có ý nghĩa; API có thể định nghĩa `sum(0,0)=0` và update `[0,0)` là no-op. Không gọi hàm đệ quy trên một đoạn không có độ dài.
+An empty array has `n=0` and builds no meaningful root node; the API can define `sum(0,0)=0` and update `[0,0)` as a no-op. Do not invoke recursive helpers on a zero-length segment.
 
-Nếu đề bài dùng chỉ số 1-based hoặc đoạn đóng, hãy chuyển đổi ở biên API. Ví dụ đoạn đóng `[L,R]` tương ứng đoạn nửa mở `[L,R+1)` sau khi chuyển về 0-based.
+If a problem uses 1-based indexing or closed ranges, convert at the API boundary. For example, closed range `[L,R]` corresponds to half-open `[L,R+1)` after converting to 0-based.
 
-## 22. So sánh với prefix sum, difference array và Fenwick tree
+## 22. Comparison with Prefix Sums, Difference Arrays, and Fenwick Trees
 
-| Cấu trúc | Truy vấn tổng đoạn | Cập nhật cộng đoạn | Mô hình phù hợp |
+| Structure | Range sum query | Range-add update | Best-fit model |
 |---|---:|---:|---|
-| Prefix sum tĩnh | `O(1)` | `O(n)` để sửa chỉ mục trong trường hợp xấu | Dữ liệu không đổi |
-| Difference array | Không phải truy vấn động trực tiếp | `O(1)` cho mỗi cập nhật đoạn nếu chỉ cần dựng mảng cuối cùng | Nhiều cập nhật offline, đọc kết quả sau cùng |
-| Fenwick tree đơn | `O(log n)` cho prefix/range sum | Hỗ trợ cập nhật điểm `O(log n)` | Tổng prefix và cập nhật điểm |
-| Hai Fenwick tree | `O(log n)` | `O(log n)` cho range add + range sum | Cập nhật cộng đoạn, truy vấn tổng |
-| Lazy segment tree | `O(log n)` | `O(log n)` cho nhiều phép cập nhật đoạn có tag phù hợp | Truy vấn và cập nhật đoạn linh hoạt |
+| Static prefix sum | `O(1)` | `O(n)` to fix index in worst case | Immutable data |
+| Difference array | Not a direct dynamic query | `O(1)` per range update if only final array is needed | Many offline updates, read results at the end |
+| Single Fenwick tree | `O(log n)` for prefix/range sum | Supports `O(log n)` point updates | Prefix sums and point updates |
+| Two Fenwick trees | `O(log n)` | `O(log n)` for range add + range sum | Range addition updates, sum queries |
+| Lazy segment tree | `O(log n)` | `O(log n)` for many range updates with valid tags | Flexible range queries and updates |
 
-Nếu chỉ có cập nhật đoạn offline và cuối cùng mới cần mảng kết quả, difference array thường đơn giản hơn. Nếu cần cả range add và range sum trực tuyến, hai Fenwick tree hoặc lazy segment tree đều có thể phù hợp. Lazy segment tree linh hoạt hơn khi aggregate và tag phức tạp.
+If updates are offline and only the final array is needed at the end, a difference array is usually simpler. If both range add and range sum are needed online, either two Fenwick trees or a lazy segment tree can fit. A lazy segment tree is more flexible when aggregates and tags are complex.
 
-## 23. Những lỗi thường gặp
+## 23. Common Mistakes
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Ghi tag nhưng không cập nhật sum | Node cha trả tổng cũ | `apply` phải cập nhật aggregate ngay |
-| Cập nhật sum nhưng quên lưu tag | Lần đi xuống sau làm mất cập nhật ở con | Lưu lượng cập nhật chưa truyền |
-| Partial update không push | Con dùng dữ liệu cũ | Push trước khi đệ quy |
-| Partial query không push | Truy vấn đọc aggregate con cũ | Push trước khi đọc một phần |
-| Full cover vẫn đi xuống từng lá | Mất hiệu quả `O(log n)` | Apply tag tại node phủ trọn |
-| Quên pull sau khi cập nhật con | Tổng cha không khớp các con | Pull sau các nhánh update |
-| Dùng độ dài đoạn sai | Tổng tăng sai khi apply | Nhân delta với `r-l` |
-| Push cùng tag hai lần | Cập nhật bị nhân đôi | Xóa tag ở cha sau khi truyền |
-| Pull khi tag cha chưa được push | Ghi đè tổng đúng bằng tổng con cũ | Push trước khi xử lý partial |
-| Không xử lý đoạn rỗng | Gọi đệ quy với đoạn độ dài 0 | Trả no-op hoặc 0 ở API |
-| Trộn inclusive và half-open | Lệch một phần tử ở biên | Chọn một quy ước xuyên suốt |
-| Range set ghi đè sai thứ tự add | Kết quả phụ thuộc sai thứ tự cập nhật | Soạn thảo tag theo thứ tự thời gian |
-| Dùng một lazy integer cho cả set và add | Không biểu diễn được phép gán | Dùng tag có trạng thái set hoặc phép biến đổi tổng quát |
-| Nghĩ mọi update đều có lazy tag O(1) | Có thể thiếu thông tin để cập nhật aggregate | Kiểm tra khả năng map và compose |
+| Recording tag without updating sum | Parent returns stale sum | `apply` must update aggregate immediately |
+| Updating sum without saving tag | Later descent loses updates at children | Store unpropagated update amount |
+| Partial update without push | Children use stale data | Push before recursing |
+| Partial query without push | Query reads stale child aggregate | Push before reading a partial range |
+| Full cover still descending to leaves | Loses `O(log n)` efficiency | Apply tag at fully covered node |
+| Forgetting pull after updating children | Parent sum mismatches children | Pull after update branches |
+| Using wrong range length | Sum increases by wrong amount on apply | Multiply delta by `r-l` |
+| Pushing the same tag twice | Update is doubled | Clear parent tag after propagating |
+| Pulling when parent tag is unpushed | Overwrites accurate sum with stale child sums | Push before handling partial overlap |
+| Not handling empty ranges | Recurses on zero-length segment | Return no-op or 0 at API |
+| Mixing inclusive and half-open | Off-by-one at boundary | Stick to one convention throughout |
+| Range set overwriting add in wrong order | Result depends on wrong update order | Compose tags chronologically |
+| Using a single lazy integer for both set and add | Cannot represent assignments | Use set state tag or general transformation |
+| Assuming every update has an O(1) lazy tag | May lack info to update aggregate | Check map and compose feasibility |
 
-## 24. Bài tập vận dụng
+## 24. Practice Exercises
 
-**Bài 1 — Apply.** Node quản lý 6 phần tử có tổng `20`. Cộng `4` cho toàn đoạn. Tổng mới và lazy tag là gì?
+**Exercise 1 — Apply.** A node managing 6 elements has sum `20`. Add `4` to the entire range. What are the new sum and lazy tag?
 
-**Gợi ý:** Tổng mới `20+4·6=44`; tag cộng chờ là `4`.
+**Hint:** New sum `20+4·6=44`; pending add tag is `4`.
 
-**Bài 2 — Query.** Vì sao truy vấn lấy toàn bộ đoạn của một node không cần push tag?
+**Exercise 2 — Query.** Why doesn't a query covering a node's entire range need to push tags?
 
-**Gợi ý:** Aggregate ở node đã phản ánh cập nhật trên toàn đoạn; push chỉ cần khi phải đi xuống một phần.
+**Hint:** The node's aggregate already reflects updates over the whole range; pushing is only needed when descending partially.
 
-**Bài 3 — Partial query.** Cha có `lazy=3`, con chưa nhận tag. Truy vấn một nửa đoạn con phải làm gì trước?
+**Exercise 3 — Partial query.** A parent has `lazy=3`, and children have not received the tag. What must a query for half of a child range do first?
 
-**Gợi ý:** Push tag xuống cả hai con rồi mới truy vấn nhánh liên quan.
+**Hint:** Push the tag down to both children before querying the relevant branch.
 
-**Bài 4 — Pull.** Sau khi cập nhật con trái và con phải, tổng node cha được tính thế nào?
+**Exercise 4 — Pull.** After updating left and right children, how is the parent node's sum computed?
 
-**Gợi ý:** `sum[parent]=sum[left]+sum[right]`.
+**Hint:** `sum[parent]=sum[left]+sum[right]`.
 
-**Bài 5 — Độ dài.** Vì sao apply range add phải nhân `delta` với `r-l`?
+**Exercise 5 — Length.** Why must applying range add multiply `delta` by `r-l`?
 
-**Gợi ý:** Có `r-l` phần tử, mỗi phần tử tăng `delta`.
+**Hint:** There are `r-l` elements, and each element increases by `delta`.
 
-**Bài 6 — Tag order.** `set(5)` rồi `add(2)` tương đương phép nào? Còn `add(2)` rồi `set(5)`?
+**Exercise 6 — Tag order.** `set(5)` then `add(2)` is equivalent to what operation? What about `add(2)` then `set(5)`?
 
-**Gợi ý:** Lần lượt là `set(7)` và `set(5)`.
+**Hint:** `set(7)` and `set(5)`, respectively.
 
-**Bài 7 — Mảng tĩnh.** Nếu chỉ có truy vấn tổng và không cập nhật, có nên dùng lazy segment tree?
+**Exercise 7 — Static array.** If there are only sum queries and no updates, should a lazy segment tree be used?
 
-**Gợi ý:** Thường không; prefix sum đơn giản hơn và trả lời `O(1)`.
+**Hint:** Usually no; prefix sums are simpler and answer in `O(1)`.
 
-**Bài 8 — Offline.** Nếu có nhiều range add nhưng chỉ cần mảng cuối cùng, cấu trúc nào có thể phù hợp?
+**Exercise 8 — Offline.** If there are many range adds and only the final array is needed, which structure may fit?
 
-**Gợi ý:** Difference array.
+**Hint:** Difference array.
 
-**Bài 9 — Range minimum.** Khi cộng `d` cho toàn đoạn, minimum thay đổi ra sao?
+**Exercise 9 — Range minimum.** When adding `d` to an entire range, how does the minimum change?
 
-**Gợi ý:** `min += d`.
+**Hint:** `min += d`.
 
-**Bài 10 — Chmin.** Vì sao chỉ lưu sum và length không đủ để cập nhật `A[i]=min(A[i],x)`?
+**Exercise 10 — Chmin.** Why are storing only sum and length insufficient for updating `A[i]=min(A[i],x)`?
 
-**Gợi ý:** Cần biết phân bố giá trị; hai đoạn cùng sum/length có thể cho tổng sau chặn trên khác nhau.
+**Hint:** The value distribution is needed; two ranges with identical sum/length can yield different sums after capping above.
 
-**Bài 11 — Bất biến.** Nêu ý nghĩa của `lazy[v]` trong range add/range sum.
+**Exercise 11 — Invariant.** State the meaning of `lazy[v]` in range add/range sum.
 
-**Gợi ý:** Cập nhật đã phản ánh trong `sum[v]`, nhưng chưa được truyền xuống các node con.
+**Hint:** An update already reflected in `sum[v]`, but not yet propagated down to child nodes.
 
-**Bài 12 — Kiểm thử.** Hãy tạo test nhỏ gồm add chồng lấn, add âm, query đoạn rỗng và query toàn mảng; so sánh với mảng thường.
+**Exercise 12 — Testing.** Build a small test with overlapping adds, negative adds, empty queries, and full-array queries; compare against a plain array.
 
-**Gợi ý:** Dùng một mảng làm oracle và kiểm tra mọi `[l,r)` hợp lệ sau từng cập nhật.
+**Hint:** Use an array as an oracle and check every valid `[l,r)` after each update.
 
-## 25. Checklist thiết kế lazy propagation
+## 25. Lazy Propagation Design Checklist
 
-Trước khi triển khai, hãy xác định:
+Before implementing, verify:
 
-1. **Aggregate:** node lưu sum, min, max hay thông tin nào?
-2. **Interval:** dùng `[l,r)` nhất quán?
-3. **Apply:** cập nhật aggregate từ tag và độ dài đoạn bằng công thức nào?
-4. **Tag meaning:** tag là cập nhật chưa phản ánh ở node hay đã phản ánh ở node nhưng chưa xuống con?
-5. **Push:** thứ tự truyền tag xuống con có đúng?
-6. **Compose:** hai cập nhật liên tiếp được hợp thành ra sao?
-7. **Pull:** khi nào cần tính lại node cha?
-8. **Full cover:** có dừng tại node và lưu tag?
-9. **Partial cover:** có push trước khi đi sâu?
-10. **Query:** aggregate tại node đã phản ánh mọi cập nhật trên đoạn chưa?
-11. **Empty range:** update là no-op và sum trả phần tử trung hòa?
-12. **Data type:** tổng và tích `delta × length` có thể tràn không?
-13. **Workload:** prefix sum, difference array, Fenwick tree hay lazy segment tree phù hợp?
-14. **Update family:** phép cập nhật có thể map aggregate và compose tag trong thời gian hằng số?
-15. **Validation:** có đối chiếu với mảng thường trên test nhỏ và nhiều cập nhật chồng lấn?
+1. **Aggregate:** Does each node store sum, min, max, or other info?
+2. **Interval:** Is `[l,r)` used consistently?
+3. **Apply:** Which formula updates the aggregate from tag and range length?
+4. **Tag meaning:** Does the tag represent updates not yet reflected at the node, or already reflected at the node but not yet at children?
+5. **Push:** Is the order of pushing tags to children correct?
+6. **Compose:** How do two consecutive updates compose?
+7. **Pull:** When must parent nodes be recomputed?
+8. **Full cover:** Does it stop at the node and save the tag?
+9. **Partial cover:** Does it push before descending?
+10. **Query:** Does a node's aggregate reflect every update on its range?
+11. **Empty range:** Are updates no-ops and sums returning the identity?
+12. **Data type:** Could sums and `delta × length` overflow?
+13. **Workload:** Are prefix sums, difference arrays, Fenwick trees, or lazy segment trees best suited?
+14. **Update family:** Can the update map aggregates and compose tags in constant time?
+15. **Validation:** Is it cross-checked against a plain array on small tests and overlapping updates?
 
-## 26. Tổng kết
+## 26. Summary
 
-**Lazy propagation giúp segment tree xử lý cập nhật đoạn mà không phải đi tới từng phần tử.** Khi một node được phủ hoàn toàn, ta cập nhật aggregate của node và lưu lazy tag; khi một thao tác cần đi xuống một phần của node, ta push tag xuống con. Sau khi cập nhật con, ta pull để khôi phục aggregate của cha.
+**Lazy propagation enables segment trees to handle range updates without descending to every element.** When a node is fully covered, we update the node's aggregate and save a lazy tag; when an operation needs to descend into part of a node, we push the tag down to its children. After updating children, we pull to restore the parent's aggregate.
 
-Với range add và range sum, node lưu tổng `sum` và lượng cộng chờ `lazy`. Khi cộng `d` cho đoạn dài `len`, tổng tăng `d·len`; tag tăng `d`. Nhờ phân rã đoạn chuẩn của segment tree, build tốn `O(n)`, mỗi range add và range sum tốn `O(log n)`, bộ nhớ `O(n)`.
+For range add and range sum, each node stores total `sum` and pending addition `lazy`. Adding `d` to a range of length `len` increases sum by `d·len` and increases tag by `d`. Thanks to the segment tree's canonical range decomposition, build takes `O(n)`, each range add and range sum takes `O(log n)`, and space is `O(n)`.
 
-Khi hỗ trợ cả range assignment và range addition, phải biểu diễn trạng thái tag và hợp thành cập nhật theo đúng thứ tự thời gian: phép gán mới ghi đè trạng thái trước, còn phép cộng sau gán làm tăng giá trị được gán. Với những phép cập nhật phức tạp hơn, cần kiểm tra xem aggregate có thể cập nhật từ thông tin node hiện có hay không. **Bất biến của node, công thức apply và thứ tự push tag** là ba điểm quyết định tính đúng đắn của lazy propagation.
+When supporting both range assignment and range addition, represent tag state and compose updates chronologically: a new assignment overwrites previous state, whereas an addition after an assignment increases the assigned value. For more complex updates, verify whether aggregates can be updated from existing node info. **Node invariants, the apply formula, and tag push order** are the three pillars determining lazy propagation correctness.

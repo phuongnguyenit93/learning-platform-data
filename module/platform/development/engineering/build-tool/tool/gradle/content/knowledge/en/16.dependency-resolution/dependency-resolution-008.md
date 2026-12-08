@@ -1,31 +1,31 @@
-# BOM, căn chỉnh phiên bản và phát hiện tổ hợp thư viện không tương thích trong Gradle
+# BOMs, Version Alignment, and Detecting Incompatible Library Combinations in Gradle
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong dự án Java, một ứng dụng có thể sử dụng hàng trăm **dependency trực tiếp và bắc cầu (transitive dependencies)**. Chẳng hạn bạn khai báo `jackson-databind`, một framework web lại mang theo `jackson-core`, còn thư viện khác yêu cầu `jackson-annotations` từ phiên bản khác. Dự án vẫn có thể compile, nhưng khi chạy gặp `NoSuchMethodError`, `NoClassDefFoundError` hoặc lỗi xử lý dữ liệu bất thường.
+In a Java project, an application can pull in hundreds of **direct and transitive dependencies**. For instance, you might declare `jackson-databind`, a web framework might bring along `jackson-core`, while another library requests `jackson-annotations` at a different version. The project might still compile, yet fail at runtime with `NoSuchMethodError`, `NoClassDefFoundError`, or erratic data handling errors.
 
-**BOM (Bill of Materials)** và **dependency version alignment** giúp quản lý một tập module có quan hệ phiên bản, còn các công cụ **dependency graph / dependencyInsight / constraints / capabilities / tests** giúp phát hiện và xử lý tổ hợp dependency không phù hợp.
+**BOM (Bill of Materials)** and **dependency version alignment** help manage a family of version-related modules, while tools like **dependency graph / dependencyInsight / constraints / capabilities / tests** help detect and resolve unsuitable dependency combinations.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-1. Phân biệt **dependency declaration**, **resolved version**, **transitive dependency**, **platform**, **Maven BOM**, **version catalog**, **dependency constraint**.
-2. Import một BOM bằng `platform(...)` của Gradle Kotlin DSL/Groovy DSL và dùng dependency không ghi version riêng.
-3. Hiểu ranh giới giữa `platform(...)` (constraints) và `enforcedPlatform(...)` (strong enforcement), đặc biệt khi xuất bản library.
-4. Tạo một **Java Platform project** dùng plugin `java-platform` và chia sẻ constraints cho nhiều module.
-5. Căn chỉnh các module cùng release train với published BOM hoặc **virtual platform** khi không có BOM.
-6. Đọc các ký hiệu `->`, `(c)`, `(*)` trong output `dependencies` và dùng `dependencyInsight` để truy ngược vì sao Gradle chọn version.
-7. Dùng `strictly`, `prefer`, `reject`, `because` và cảnh báo `failOnVersionConflict()` đúng mục đích.
-8. Phân biệt **version conflict**, **capability conflict**, **metadata incompatibility**, **binary/runtime incompatibility**.
-9. Kết hợp dependency locking, verification, CI và regression tests để tránh lỗi chỉ xuất hiện sau khi triển khai.
-10. Không dùng `force`, exclusions hoặc `enforcedPlatform` tùy tiện để che sai lệch giữa các thư viện.
+1. Distinguish **dependency declaration**, **resolved version**, **transitive dependency**, **platform**, **Maven BOM**, **version catalog**, and **dependency constraint**.
+2. Import a BOM via Gradle Kotlin DSL/Groovy DSL `platform(...)` and declare dependencies without individual versions.
+3. Understand the boundary between `platform(...)` (constraints) and `enforcedPlatform(...)` (strong enforcement), especially when publishing libraries.
+4. Create a **Java Platform project** using the `java-platform` plugin and share constraints across modules.
+5. Align modules from the same release train using a published BOM or a **virtual platform** when no BOM exists.
+6. Read notations `->`, `(c)`, and `(*)` in `dependencies` output and use `dependencyInsight` to trace why Gradle chose a version.
+7. Use `strictly`, `prefer`, `reject`, `because`, and `failOnVersionConflict()` warnings for their proper purposes.
+8. Distinguish **version conflict**, **capability conflict**, **metadata incompatibility**, and **binary/runtime incompatibility**.
+9. Combine dependency locking, verification, CI, and regression tests to avoid bugs surfacing only after deployment.
+10. Avoid casually using `force`, exclusions, or `enforcedPlatform` to mask mismatches between libraries.
 
-Bài thuộc nhóm **Phân giải dependency** của Build Tool Gradle. Ví dụ ưu tiên **Gradle Kotlin DSL** (`build.gradle.kts`) trên Gradle 8.x/9.x và Java 17; phiên bản thư viện minh họa là các bản đã biết, không phải khuyến nghị dùng bản mới nhất cho mọi dự án.
+This lesson belongs to Gradle's **Dependency Resolution** group. Examples prioritize **Gradle Kotlin DSL** (`build.gradle.kts`) on Gradle 8.x/9.x and Java 17; library versions shown are known illustrative releases, not recommendations to use those exact versions in every project.
 
-## 2. Hiểu cách Gradle phân giải dependency
+## 2. Understanding How Gradle Resolves Dependencies
 
-Đầu tiên cần phân biệt **requested version** với **selected version**.
+First distinguish **requested version** from **selected version**.
 
-Giả sử graph có:
+Suppose the graph has:
 
 ~~~text
 application
@@ -34,43 +34,43 @@ application
   |
   +-- library-B:2.0 ----> common-lib:1.8
   |
-  +-- common-lib:1.5 (khai báo trực tiếp)
+  +-- common-lib:1.5 (declared directly)
 ~~~
 
-Gradle xử lý conflict của **cùng module** (`group:name` giống nhau) trên một resolvable configuration. Với yêu cầu phiên bản thông thường, nó thường chọn **phiên bản cao nhất phù hợp** trong graph; ở ví dụ đó có thể là `1.8`.
+Gradle handles conflicts for the **same module** (identical `group:name`) per resolvable configuration. With ordinary version requests, it typically selects the **highest compatible version** in the graph; in the example above, that may be `1.8`.
 
-Chọn `common-lib:1.8` **không bảo đảm** `library-A:1.0` được viết để tương thích với 1.8. Nó chỉ là quyết định dependency resolution dựa trên metadata và rules, không phải chạy test kiểm tra binary compatibility.
+Selecting `common-lib:1.8` **does not guarantee** `library-A:1.0` was written to be compatible with 1.8. It is strictly a dependency resolution decision based on metadata and rules, not a binary-compatibility test suite.
 
-Một vài khái niệm:
+Key concepts:
 
-- **Direct dependency:** khai báo trong `dependencies { ... }` của project.
-- **Transitive dependency:** dependency do các module khác kéo vào.
-- **Resolvable configuration:** tập dependency thực sự được Gradle resolve, ví dụ `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`.
-- **Selected component/variant:** module version và variant cuối cùng được Gradle chọn theo metadata, attributes, capabilities và resolution rules.
-- **Conflict resolution:** chọn kết quả khi graph có nhiều yêu cầu khác nhau cho một module hoặc nhiều component cung cấp cùng capability.
-- **Version alignment:** đưa các module liên quan vào một tập version tương thích, đôi khi yêu cầu **cùng version**, đôi khi chỉ cần một bộ version được BOM xác nhận.
+- **Direct dependency:** declared inside `dependencies { ... }` of the project.
+- **Transitive dependency:** dependency pulled in by other modules.
+- **Resolvable configuration:** dependency set actually resolved by Gradle, e.g., `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`.
+- **Selected component/variant:** final module version and variant chosen by Gradle based on metadata, attributes, capabilities, and resolution rules.
+- **Conflict resolution:** choosing an outcome when the graph has differing requests for one module or multiple components providing the same capability.
+- **Version alignment:** bringing related modules onto a compatible set of versions—sometimes requiring the **exact same version**, sometimes a BOM-verified version set.
 
-### 2.1. Compile classpath và runtime classpath có thể khác
+### 2.1. Compile Classpath and Runtime Classpath Can Differ
 
-`compileClasspath` phục vụ biên dịch mã chính; `runtimeClasspath` có cả dependency cần khi chạy. Test dùng những configuration riêng như `testCompileClasspath`, `testRuntimeClasspath`.
+`compileClasspath` serves compiling main code; `runtimeClasspath` also includes dependencies needed at runtime. Tests use separate configurations such as `testCompileClasspath` and `testRuntimeClasspath`.
 
-Một graph biên dịch đúng không có nghĩa graph chạy đúng. Ví dụ code compile với API mới nhưng runtime được cấu hình để dùng implementation cũ có thể làm phát sinh `NoSuchMethodError`.
+A valid compile graph does not imply a valid runtime graph. For example, code compiling against a newer API while runtime resolves an older implementation can trigger `NoSuchMethodError`.
 
-Vì thế khi điều tra lỗi runtime, **kiểm tra `runtimeClasspath` trước**, không chỉ dừng ở `compileClasspath`.
+Therefore, when investigating runtime errors, **inspect `runtimeClasspath` first** rather than stopping at `compileClasspath`.
 
-### 2.2. Một module có một version trong một graph, nhưng không nhất thiết đồng bộ các module khác
+### 2.2. One Version per Module in a Graph Does Not Automatically Align Other Modules
 
-Nếu `com.example:core:2.0` và `com.example:util:1.7` có **tên module khác nhau**, Gradle không tự suy luận chúng bắt buộc cùng version chỉ vì cùng group. Cơ chế version conflict thông thường chỉ xử lý **các yêu cầu đến cùng module**.
+If `com.example:core:2.0` and `com.example:util:1.7` have **different module names**, Gradle does not automatically infer they must share a version just because they share a group. Standard version conflict resolution only reconciles **requests for the same module**.
 
-Để căn chỉnh *nhiều module khác nhau*, cần metadata/platform/BOM hoặc một quy tắc alignment được thiết kế đúng.
+To align *different modules*, you need metadata/platforms/BOMs or a properly designed alignment rule.
 
-## 3. Maven BOM là gì?
+## 3. What Is a Maven BOM?
 
-**BOM (Bill of Materials)** trong hệ sinh thái Maven thường là một POM có `packaging=pom` và khối `dependencyManagement` khai báo những module/version được quản lý cùng nhau.
+A **BOM (Bill of Materials)** in the Maven ecosystem is usually a POM with `packaging=pom` and a `dependencyManagement` section listing modules/versions managed together.
 
-BOM **không phải file JAR** và không nhất thiết thêm tất cả module trong BOM vào classpath của ứng dụng.
+A BOM is **not a JAR file** and does not automatically add every module listed in the BOM to your application's classpath.
 
-Ví dụ POM minh họa:
+Illustrative POM example:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -96,31 +96,31 @@ Ví dụ POM minh họa:
 </project>
 ~~~
 
-BOM trên đưa ra phiên bản quản lý cho hai module. Một project chỉ phụ thuộc `example-core` sẽ **không tự có `example-util`** chỉ vì BOM nhắc đến nó.
+The BOM above supplies managed versions for two modules. A project depending only on `example-core` will **not automatically get `example-util`** merely because the BOM mentions it.
 
-Gradle có thể import Maven BOM thành **platform dependency**. Khi đó những entry trong `dependencyManagement` được diễn giải thành **dependency constraints** tham gia quá trình chọn version.
+Gradle can import a Maven BOM as a **platform dependency**. Entries in `dependencyManagement` are then interpreted as **dependency constraints** participating in version selection.
 
-### 3.1. Không nhầm BOM với version catalog
+### 3.1. Do Not Confuse a BOM with a Version Catalog
 
-| Khía cạnh | BOM / `platform(...)` | Version catalog / `libs.versions.toml` |
+| Aspect | BOM / `platform(...)` | Version catalog / `libs.versions.toml` |
 | --- | --- | --- |
-| Nguồn | Module platform/BOM (hoặc Java Platform project) | Alias + version định nghĩa trong TOML/Settings |
-| Vai trò chính | Tham gia **resolution** bằng constraints trên dependency graph | Tập trung khai báo dependency coordinates, version và type-safe accessor |
-| Ảnh hưởng transitive graph | Có, constraints áp dụng khi platform được đưa vào configuration | Không tự áp version catalog vào transitive graph |
-| Có tự thêm mọi module? | Không, BOM chỉ đặt constraints trừ khi có dependency thực | Không, alias chỉ được dùng khi bạn khai báo dependency |
-| Có thể chia sẻ qua Maven metadata? | Có, platform được publish đúng cách | TOML local không tự trở thành BOM cho consumer |
+| Source | Platform/BOM module (or Java Platform project) | Aliases + versions defined in TOML/Settings |
+| Primary role | Participates in **resolution** via constraints on the dependency graph | Centralizes declared dependency coordinates, versions, and type-safe accessors |
+| Affects transitive graph | Yes, constraints apply when the platform enters the configuration | Does not automatically apply version catalog entries to the transitive graph |
+| Adds all modules automatically? | No, a BOM only places constraints unless real dependencies exist | No, aliases are only used where you declare dependencies |
+| Shareable via Maven metadata? | Yes, a properly published platform | Local TOML does not automatically become a BOM for consumers |
 
-Version catalog và BOM **có thể dùng cùng nhau**: catalog khai báo alias cho BOM, còn `platform(libs.some.bom)` mới làm BOM tham gia resolution.
+Version catalogs and BOMs **work great together**: the catalog defines an alias for the BOM, while `platform(libs.some.bom)` brings the BOM into resolution.
 
-### 3.2. BOM không đồng nghĩa mọi module có cùng số version
+### 3.2. A BOM Does Not Mean Every Module Shares the Same Version Number
 
-Một BOM có thể quản lý `junit-jupiter` phiên bản **5.x** và `junit-platform` phiên bản **1.x**. Đây là **bộ version được thiết kế tương thích**, không phải cùng chuỗi version.
+A BOM might manage `junit-jupiter` at version **5.x** alongside `junit-platform` at version **1.x**. That is a **compatible version set designed together**, not identical version strings.
 
-Tương tự, một số bộ thư viện có module nằm ở các dòng phiên bản riêng. Không dùng thuật toán “ép toàn bộ artifact trong một group về cùng version” nếu nhà sản xuất BOM **không định nghĩa** quan hệ như vậy.
+Similarly, some library suites have modules on separate versioning lines. Never write an algorithm “forcing every artifact in a group to the same version” if the BOM publisher **does not define** such a relationship.
 
-## 4. `platform(...)`: cách nhập BOM trong Gradle Kotlin DSL
+## 4. `platform(...)`: How to Import a BOM in Gradle Kotlin DSL
 
-Giả sử project Java cần JUnit 5 cho unit test.
+Suppose a Java project needs JUnit 5 for unit tests.
 
 **settings.gradle.kts**
 
@@ -140,10 +140,10 @@ repositories {
 }
 
 dependencies {
-    // Chỉ đưa BOM vào graph của các cấu hình test phù hợp.
+    // Only bring the BOM into the graph of appropriate test configurations.
     testImplementation(platform("org.junit:junit-bom:5.10.2"))
 
-    // Không ghi version ở các module được BOM quản lý.
+    // Omit versions on modules managed by the BOM.
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
@@ -153,21 +153,21 @@ tasks.test {
 }
 ~~~
 
-Điểm cần hiểu:
+Key points:
 
-1. `platform("org.junit:junit-bom:5.10.2")` yêu cầu Gradle tiêu thụ BOM dưới dạng platform.
-2. BOM cung cấp constraints về các phiên bản JUnit liên quan; `junit-jupiter` và `junit-platform-launcher` có thể khai báo **không kèm version**.
-3. `testImplementation` được đưa vào các classpath test thích hợp; `testRuntimeOnly` phục vụ runtime test.
-4. `useJUnitPlatform()` yêu cầu Gradle Test chạy JUnit Platform.
-5. Phải có `repositories { mavenCentral() }` hoặc repository mirror được phép để tải BOM và dependency thực.
+1. `platform("org.junit:junit-bom:5.10.2")` tells Gradle to consume the BOM as a platform.
+2. The BOM provides constraints on related JUnit versions; `junit-jupiter` and `junit-platform-launcher` can be declared **without versions**.
+3. `testImplementation` feeds into the appropriate test classpaths; `testRuntimeOnly` serves test runtime.
+4. `useJUnitPlatform()` instructs Gradle Test to execute on JUnit Platform.
+5. `repositories { mavenCentral() }` or an approved mirror is required to fetch the BOM and actual dependencies.
 
-**Không cần plugin quản lý BOM riêng** chỉ để dùng `platform(...)`: đây là native Gradle functionality.
+**No separate BOM-management plugin is needed** to use `platform(...)`: this is native Gradle functionality.
 
-### 4.1. Vì sao platform đặt trong testImplementation?
+### 4.1. Why Put the Platform in testImplementation?
 
-Nếu bạn dùng JUnit chỉ để test, BOM và các module của nó nên nằm trong scope test thay vì kéo vào classpath production. Nếu muốn quản lý library production, đưa platform vào `implementation` hoặc `api` tùy tính chất của thư viện.
+If you use JUnit only for tests, the BOM and its modules should stay in the test scope instead of leaking into the production classpath. To manage production libraries, put the platform in `implementation` or `api` depending on the library's nature.
 
-Ví dụ với Jackson (đoạn bổ sung khi project có nhu cầu JSON):
+Jackson example (additional snippet when a project needs JSON):
 
 ~~~kotlin
 dependencies {
@@ -181,11 +181,11 @@ dependencies {
 }
 ~~~
 
-Đây là **mẫu khai báo dependency**, không phải file build.gradle.kts độc lập; cần Java plugin và repository. Nếu một dependency khác đưa vào một version Jackson cao hơn, BOM regular có thể không bắt các module ở version cũ như bạn tưởng — xem phần `platform` vs `enforcedPlatform` và phần version alignment.
+This is a **dependency declaration sample**, not a standalone `build.gradle.kts`; it requires the Java plugin and repositories. If another dependency introduces a higher Jackson version, a regular BOM may not hold modules back to the older version as you might assume—see `platform` vs. `enforcedPlatform` and version alignment below.
 
-### 4.2. Kiểm tra BOM thực sự tham gia resolution
+### 4.2. Checking That the BOM Actually Participates in Resolution
 
-Trên macOS/Linux:
+On macOS/Linux:
 
 ~~~bash
 ./gradlew dependencies \
@@ -199,15 +199,15 @@ Windows PowerShell:
 .\gradlew.bat dependencies --configuration testRuntimeClasspath --console=plain
 ~~~
 
-Bạn sẽ thấy graph gồm `org.junit:junit-bom:5.10.2`, các module JUnit, và các dấu `(c)` cho **constraints** ở vị trí thích hợp. Cấu trúc/indent/output chính xác thay đổi giữa các bản Gradle, vì vậy đừng so sánh nguyên văn với một ảnh chụp từ tài liệu phiên bản khác.
+You will see a graph including `org.junit:junit-bom:5.10.2`, the JUnit modules, and `(c)` markers for **constraints** in the relevant places. Exact structure/indentation/output varies across Gradle versions, so do not compare verbatim against a screenshot from another version's docs.
 
-`platform()` không có tác dụng nếu bạn chỉ gõ tọa độ BOM vào `implementation("org.junit:junit-bom:5.10.2")` như một JAR thường; Gradle cần biết bạn muốn **platform variant**, không phải artifact runtime thông thường.
+`platform()` has no effect if you just paste the BOM coordinates into `implementation("org.junit:junit-bom:5.10.2")` like an ordinary JAR; Gradle needs to know you want the **platform variant**, not a regular runtime artifact.
 
-## 5. Ví dụ Java 17 hoàn chỉnh: dùng JUnit BOM và chạy test
+## 5. Complete Java 17 Example: Using the JUnit BOM and Running Tests
 
-Để xác minh phần thực hành ở mục 4, tạo thêm hai file Java vào project `bom-junit-demo`.
+To verify Section 4 hands-on, add two Java files to the `bom-junit-demo` project.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 bom-junit-demo/
@@ -251,7 +251,7 @@ class CalculatorTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew clean test --console=plain
@@ -263,13 +263,13 @@ PowerShell:
 .\gradlew.bat clean test --console=plain
 ~~~
 
-**Kết quả mong đợi:** Gradle resolve BOM và các module JUnit, compile code Java, phát hiện 1 test `addsTwoNumbers()` và test thành công. `CalculatorTest` **không tự in ra console**, nên không khẳng định một chuỗi stdout riêng; Gradle in danh sách task/`BUILD SUCCESSFUL` theo phiên bản, còn báo cáo HTML thường ở:
+**Expected outcome:** Gradle resolves the BOM and JUnit modules, compiles the Java code, discovers 1 test `addsTwoNumbers()`, and passes. `CalculatorTest` **does not print to console itself**, so do not expect a specific stdout string; Gradle prints task status/`BUILD SUCCESSFUL` per version, while the HTML report normally lives at:
 
 ~~~text
 build/reports/tests/test/index.html
 ~~~
 
-Lệnh trực tiếp kiểm tra version được chọn:
+Command to inspect the selected version directly:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -278,42 +278,42 @@ Lệnh trực tiếp kiểm tra version được chọn:
   --console=plain
 ~~~
 
-Từ kết quả có thể biết **module/version được chọn** và đường đi dẫn đến module. Việc JUnit test pass là minh chứng có test thực thi trên graph hiện tại, nhưng **không chứng minh mọi thư viện sản xuất của cả ứng dụng đều tương thích**.
+From the output you can verify the **selected module/version** and the paths leading to it. Passing JUnit tests proves tests executed on the current graph, yet it **does not prove all production libraries across the entire application are compatible**.
 
-### 5.1. Không cần `junit-jupiter` và `junit-jupiter-api` cùng lúc
+### 5.1. No Need for Both `junit-jupiter` and `junit-jupiter-api`
 
-`org.junit.jupiter:junit-jupiter` là aggregator dependency thông dụng mang API và engine liên quan. Nếu bạn dùng cách khai báo tách `junit-jupiter-api` và `junit-jupiter-engine`, cần chắc chắn engine nằm trên test runtime classpath. Đừng vô tình khai báo cả aggregator và các module con nhiều lần chỉ để “chữa” lỗi version; giải thích graph trước khi thêm dependencies.
+`org.junit.jupiter:junit-jupiter` is the standard aggregator dependency bringing in the API and related engine. If you declare `junit-jupiter-api` and `junit-jupiter-engine` separately, make sure the engine is on the test runtime classpath. Do not accidentally declare both the aggregator and sub-modules repeatedly just to “fix” version issues; inspect the graph before adding dependencies.
 
-### 5.2. Kiểm tra JUnit Platform Launcher
+### 5.2. Checking JUnit Platform Launcher
 
-Trong Gradle 8/9 hiện đại, khai báo rõ `testRuntimeOnly("org.junit.platform:junit-platform-launcher")` giúp tránh phụ thuộc vào việc Gradle tự suy luận phiên bản launcher. BOM quản lý phiên bản launcher phù hợp dòng JUnit. Nếu IDE, Gradle Test runner hoặc plugin riêng có yêu cầu launcher khác, phân tích `testRuntimeClasspath` thay vì đổi version ngẫu nhiên.
+In modern Gradle 8/9, explicitly declaring `testRuntimeOnly("org.junit.platform:junit-platform-launcher")` avoids relying on Gradle inferring the launcher version implicitly. The BOM manages the launcher version compatible with the JUnit line. If an IDE, Gradle Test runner, or custom plugin requests a different launcher, analyze `testRuntimeClasspath` instead of randomly changing versions.
 
-## 6. `platform` và `enforcedPlatform` khác nhau như thế nào?
+## 6. How Do `platform` and `enforcedPlatform` Differ?
 
-Đây là khác biệt có hậu quả lớn.
+This distinction has major consequences.
 
-| Cách import | Ý nghĩa | Hệ quả điển hình |
+| Import Form | Meaning | Typical Consequence |
 | --- | --- | --- |
-| `platform("g:bom:v")` | Các version của BOM trở thành **constraints/recommendations**; vẫn chịu dependency resolution | Dependency khác có thể yêu cầu version cao hơn và được chọn |
-| `enforcedPlatform("g:bom:v")` | Ràng buộc version theo BOM mạnh hơn, về bản chất biến constraints thành strict/enforced | Version ngoài BOM bị chặn hoặc có thể gây resolution failure |
-| `constraints { ... }` | Ràng buộc theo từng module | Có thể chỉ định đúng module cần điều chỉnh |
-| `strictly("...")` cho module | Giới hạn version chấp nhận của một module | Đụng constraint không tương thích có thể làm resolution fail |
+| `platform("g:bom:v")` | BOM versions become **constraints/recommendations**; still subject to dependency resolution | Another dependency can request a higher version and be selected |
+| `enforcedPlatform("g:bom:v")` | Enforces BOM versions more strongly, effectively making constraints strict/enforced | Versions outside the BOM are blocked or can cause resolution failure |
+| `constraints { ... }` | Per-module constraints | Can target only the specific modules needing adjustment |
+| `strictly("...")` on a module | Restricts accepted versions of one module | Incompatible constraints can fail resolution |
 
-Ví dụ Regular Platform:
+Regular Platform example:
 
 ~~~kotlin
 dependencies {
     implementation(platform("com.fasterxml.jackson:jackson-bom:2.17.2"))
     implementation("com.fasterxml.jackson.core:jackson-databind")
 
-    // Một dependency khác có thể yêu cầu Jackson mới hơn.
-    // Version thực tế phải xem dependencyInsight.
+    // Another dependency may request a newer Jackson.
+    // Check dependencyInsight for the actual version.
 }
 ~~~
 
-`platform` **không phải lệnh đóng đinh vĩnh viễn mọi module** ở version hiển thị trong BOM. Nếu graph có một yêu cầu phiên bản cao hơn hợp lệ, Gradle có thể nâng version.
+`platform` **does not permanently nail every module** to the version listed in the BOM. If the graph has a valid higher version request, Gradle can upgrade the version.
 
-Một ví dụ ràng buộc mạnh hơn:
+Stronger constraint example:
 
 ~~~kotlin
 dependencies {
@@ -324,29 +324,29 @@ dependencies {
 }
 ~~~
 
-Đoạn này là **mẫu phân biệt cơ chế**, không phải khuyến nghị mặc định. Nó có thể gây conflict với thư viện đòi API mới hơn, hoặc khiến ứng dụng buộc dùng một tổ hợp không thích hợp.
+This snippet illustrates **the difference in mechanism**, not a default recommendation. It can conflict with libraries requiring newer APIs, or force an application onto an unsuitable combination.
 
-### 6.1. Vì sao tránh enforcedPlatform trong library publish cho bên khác?
+### 6.1. Why Avoid enforcedPlatform in Published Libraries?
 
-Khi bạn publish một library phụ thuộc **enforced platform**, ràng buộc mạnh có thể **truyền sang consumer**, ép phiên bản của những dependency mà consumer cũng sử dụng. Điều này làm các dự án sử dụng thư viện của bạn khó nâng cấp hoặc gặp resolution failure.
+When you publish a library depending on an **enforced platform**, the strong constraints can **propagate to consumers**, forcing versions of dependencies consumers also use. That makes it difficult for projects consuming your library to upgrade or causes resolution failures.
 
-Thông thường:
+Typically:
 
-- Với **ứng dụng** cần kiểm soát một stack đã được test, `enforcedPlatform` có thể được cân nhắc sau khi đánh giá ảnh hưởng.
-- Với **library dùng chung**, ưu tiên `platform`, constraints có lý do rõ ràng, hoặc `strictly` theo **range tương thích** ở những module thực sự cần giới hạn.
-- Khi có BOM mới, ưu tiên **nâng BOM và test lại stack** thay vì duy trì nhiều `strictly` trái nhau.
+- For an **application** needing strict control over a tested stack, `enforcedPlatform` can be considered after assessing impact.
+- For a **shared library**, prefer `platform`, well-justified constraints, or `strictly` over a **compatible range** on modules that truly require bounds.
+- When a new BOM arrives, prefer **upgrading the BOM and re-testing the stack** instead of maintaining conflicting `strictly` rules.
 
-### 6.2. `enforcedPlatform` không phải bài thuốc cho lỗi runtime
+### 6.2. `enforcedPlatform` Is Not a Cure for Runtime Errors
 
-Nếu thư viện A chỉ tương thích với API B >= 2.0 nhưng BOM ép B = 1.5, build có thể resolution được nhưng runtime lỗi. **Một version cưỡng chế không chứng minh API compatibility**.
+If library A requires API B >= 2.0 while a BOM forces B = 1.5, the build might resolve yet crash at runtime. **A forced version does not prove API compatibility.**
 
-Để giải quyết nguyên nhân, xem yêu cầu của từng component, upgrade các thư viện liên quan, kiểm tra release notes và chạy integration tests trên resolved graph thực tế.
+To fix the root cause, inspect each component's requirements, upgrade related libraries, check release notes, and run integration tests against the actual resolved graph.
 
-## 7. Version alignment: nhiều module cần nhất quán
+## 7. Version Alignment: Multiple Modules Must Stay Consistent
 
-Cơ chế **version conflict** chỉ xử lý các request vào *cùng module*. **Version alignment** xử lý một tập *nhiều module* cùng cần tương thích.
+**Version conflict** resolution only handles requests for the *same module*. **Version alignment** coordinates a set of *different modules* that must stay compatible together.
 
-Ví dụ nhóm Jackson:
+Jackson group example:
 
 ~~~text
 jackson-databind
@@ -354,17 +354,17 @@ jackson-core
 jackson-annotations
 ~~~
 
-Một thư viện web có thể kéo `jackson-core` cao hơn, trong khi một dependency cũ mang `jackson-annotations` thấp hơn. Gradle không luôn tự biết bộ version nào tương thích nếu metadata thiếu quan hệ giữa các module.
+A web library might pull in a newer `jackson-core`, while an older dependency brings an older `jackson-annotations`. Gradle does not automatically know which version tuples are compatible if metadata lacks cross-module relationships.
 
-Các lựa chọn theo thứ tự:
+Options in order of preference:
 
-1. **BOM chính thức của nhà phát hành** nếu có.
-2. **Gradle platform** của tổ chức khi quản lý bộ module tùy chỉnh.
-3. **Virtual platform** qua component metadata rule nếu module cùng release train nhưng publisher không có BOM/metadata phù hợp.
-4. Constraints/rich versions cho một vài module riêng lẻ.
-5. Resolution rules mạnh/force chỉ khi thực sự cần, có lý do và test minh chứng.
+1. **Vendor's official BOM** if available.
+2. **Organization's Gradle platform** when managing custom module sets.
+3. **Virtual platform** via a component metadata rule if modules share a release train yet the publisher lacks a suitable BOM/metadata.
+4. Constraints/rich versions for one or two individual modules.
+5. Strong resolution rules/force only when genuinely necessary, with rationale and test proof.
 
-### 7.1. Import Jackson BOM
+### 7.1. Importing the Jackson BOM
 
 ~~~kotlin
 dependencies {
@@ -377,17 +377,17 @@ dependencies {
 }
 ~~~
 
-Khi ba module cùng có version được BOM quản lý, Gradle có thông tin constraints để chọn bộ version. Nhưng **BOM regular vẫn tham gia resolution với các yêu cầu bắc cầu khác**; đừng kết luận graph cuối cùng giống 100% phiên bản trong POM chỉ dựa vào khai báo.
+When all three modules have BOM-managed versions, Gradle has constraint info to pick a coordinated set. Still, a **regular BOM participates in resolution alongside other transitive requests**; never conclude the final graph matches the POM 100% purely from declarations.
 
-### 7.2. Khi các module không cùng số version
+### 7.2. When Modules Do Not Share Identical Version Numbers
 
-Không phải mọi BOM đều đặt version giống nhau cho mọi artifact. JUnit 5 là ví dụ: JUnit Jupiter/Platform có hệ thống version riêng được BOM phối hợp. Alignment nên theo **bộ tương thích do nhà sản xuất xác nhận**, không ép tất cả thành một số version máy móc.
+Not every BOM assigns the same version string to every artifact. JUnit 5 is an example: JUnit Jupiter and JUnit Platform have separate versioning schemes coordinated by the BOM. Alignment should follow **vendor-verified compatible sets**, not mechanically forcing every module to one number.
 
-### 7.3. Khi nào cần một virtual platform?
+### 7.3. When Is a Virtual Platform Needed?
 
-Nếu một tập module cùng release train **không có BOM chính thức** hoặc không công bố thông tin alignment đầy đủ, Gradle cho phép thêm **component metadata rule** để gán những module đó vào **cùng virtual platform**.
+If a set of modules sharing a release train **lacks an official BOM** or complete alignment metadata, Gradle lets you add a **component metadata rule** assigning those modules to the **same virtual platform**.
 
-Một ví dụ từ cơ chế Gradle, chỉ dùng khi bạn xác nhận các module thực sự versioned together:
+An example from Gradle's mechanism, to use only once you verify the modules are genuinely versioned together:
 
 ~~~kotlin
 import org.gradle.api.artifacts.ComponentMetadataContext
@@ -413,17 +413,17 @@ dependencies {
 }
 ~~~
 
-Đây là **ví dụ nâng cao minh họa một build.gradle.kts có Java plugin và repository**; thêm class và block vào script phù hợp. Virtual platform có coordinate ảo nhằm đưa các module Jackson liên quan vào một tập alignment. Gradle có thể chọn cùng release version khi có xung đột bắc cầu.
+This is an **advanced example illustrating a `build.gradle.kts` with the Java plugin and repositories**; place the class and block in the appropriate script. The virtual platform uses a virtual coordinate to group related Jackson modules into an alignment set. Gradle can then align them to the same release version when transitive conflicts occur.
 
-**Cảnh báo:** rule `startsWith("com.fasterxml.jackson")` là ví dụ mô tả kỹ thuật trong tài liệu Gradle, có thể quá rộng đối với bộ thư viện hoặc version hiện tại. Không copy nguyên điều kiện vào production khi chưa xác minh modules nào thực sự versioned together. Nếu nhà phát hành có BOM, **ưu tiên BOM** vì nó phản ánh chính sách tương thích cụ thể hơn.
+**Warning:** the `startsWith("com.fasterxml.jackson")` rule is a technical example from Gradle documentation that can be overly broad for current library suites or versions. Do not copy that condition straight into production without verifying which modules are actually versioned together. If the publisher provides a BOM, **prefer the BOM**, as it reflects exact compatibility policy.
 
-Một virtual platform **không tự thêm JAR**, và không biết API nhị phân có tương thích hay không; nó chỉ thêm quan hệ phiên bản để dependency resolver sử dụng.
+A virtual platform **does not add JARs on its own** and does not know whether binary APIs are compatible; it only supplies version relationships for the dependency resolver.
 
-## 8. Tạo Java Platform nội bộ cho một multi-project build
+## 8. Creating an Internal Java Platform for a Multi-Project Build
 
-Khi nhiều module trong tổ chức cần thống nhất những version dependency, có thể tạo một subproject chuyên quản lý constraints bằng plugin `java-platform`.
+When multiple modules in an organization need unified dependency versions, you can create a dedicated subproject managing constraints with the `java-platform` plugin.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 multi-project-platform/
@@ -453,7 +453,7 @@ plugins {
 
 dependencies {
     constraints {
-        // Những version mà nhóm đã chọn và kiểm thử.
+        // Versions selected and tested by the team.
         api("org.apache.commons:commons-lang3:3.14.0")
         api("com.google.guava:guava:33.3.1-jre")
         api("org.slf4j:slf4j-api:2.0.16")
@@ -475,13 +475,13 @@ repositories {
 dependencies {
     implementation(platform(project(":platform")))
 
-    // Các version đến từ platform nội bộ.
+    // Versions come from the internal platform.
     implementation("org.apache.commons:commons-lang3")
     implementation("com.google.guava:guava")
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :app:dependencies \
@@ -495,36 +495,36 @@ PowerShell:
 .\gradlew.bat :app:dependencies --configuration runtimeClasspath --console=plain
 ~~~
 
-Nếu repository truy cập được, Gradle đưa constraints từ `:platform` vào graph của `:app`. `platform` nội bộ **không tự tải** `slf4j-api` khi app không có dependency trực tiếp hoặc bắc cầu cần nó; constraint chỉ có tác dụng khi module đó được yêu cầu.
+If repositories are reachable, Gradle brings constraints from `:platform` into `:app`'s graph. The internal `platform` **does not download `slf4j-api` on its own** when app has no direct or transitive dependency needing it; constraints apply only when a module is requested.
 
-**Lưu ý:** ví dụ trên chọn các thư viện thuộc **những dự án khác nhau**, nên `java-platform` chỉ quản lý version của từng module. Nó **không** khẳng định ba dependency có chung một số version hoặc cùng release train. Khi tổ chức sở hữu một bộ module phải cùng release version, cần khai báo constraints/metadata có phản ánh quan hệ ấy.
+**Note:** the example above uses libraries from **unrelated projects**, so `java-platform` simply manages each module's individual version. It **does not** assert that the three dependencies share a single version number or release train. When an organization owns a suite that must share a release version, declare constraints/metadata reflecting that relationship.
 
-### 8.1. Vì sao platform project không phải java-library?
+### 8.1. Why Is a Platform Project Not a java-library?
 
-`java-platform` dành để công bố constraints/BOM, không để compile source Java như một JAR thông thường. Nếu cố gắng áp dụng đồng thời `java-platform` và `java` trong cùng project, mô hình có thể không phù hợp/Gradle từ chối; nên tách project platform riêng như ví dụ.
+`java-platform` exists to expose constraints/BOMs, not to compile Java sources into an ordinary JAR. Trying to apply both `java-platform` and `java` to the same project does not fit the model and Gradle will reject it; keep the platform in a separate project as shown.
 
-### 8.2. `api` constraints và khả năng publish
+### 8.2. `api` Constraints and Publishing
 
-Các `api(...)` constraints của Java Platform được dùng bởi consumer. Khi xuất bản platform qua `maven-publish` đúng cấu hình, nó có thể cung cấp Gradle Module Metadata và Maven BOM/POM cho những consumer thích hợp.
+`api(...)` constraints in a Java Platform are consumed by consumers. When publishing the platform with `maven-publish` configured properly, it can provide Gradle Module Metadata and a Maven BOM/POM to consumers.
 
-Đừng nhầm việc chỉ có subproject `:platform` với việc đã publish lên Maven repository. Publishing là một bước độc lập, cần plugin/configuration/credentials phù hợp.
+Do not confuse merely having a `:platform` subproject with having published it to a Maven repository. Publishing is a separate step requiring appropriate plugins, configuration, and credentials.
 
-## 9. Import BOM khác với tạo BOM riêng
+## 9. Importing a BOM vs. Creating Your Own BOM
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 | --- | --- |
-| Thư viện có BOM do vendor công bố | `implementation(platform("group:bom:version"))` |
-| Ứng dụng cần dùng chính xác BOM trong scope đã kiểm thử | Cân nhắc `enforcedPlatform(...)` sau khi xác minh tác động |
-| Tổ chức cần công bố tập constraints giữa nhiều module | Plugin `java-platform`, dependencies constraints, publishing nếu cần |
-| Chỉ muốn một alias version thống nhất trong source | Version catalog |
-| Không có BOM, các module được versioned together | Component metadata rule + virtual platform, sau khi xác minh quan hệ |
-| Một hoặc hai module cần giới hạn compatibility cụ thể | Dependency constraint với rich version |
+| Library has a vendor-published BOM | `implementation(platform("group:bom:version"))` |
+| Application needs exact BOM enforcement within a tested scope | Consider `enforcedPlatform(...)` after verifying impact |
+| Organization needs to share a constraint set across modules | `java-platform` plugin, dependency constraints, plus publishing if needed |
+| Just want a single version alias in build sources | Version catalog |
+| No BOM exists, modules are versioned together | Component metadata rule + virtual platform, after verifying relationship |
+| One or two modules need specific compatibility bounds | Dependency constraints with rich versions |
 
-Không nên tạo một platform nội bộ để lặp nguyên tất cả BOM vendor **mà không có lý do quản trị**. Nếu vendor đã công bố BOM, có thể dùng BOM trực tiếp; platform nội bộ chỉ cần bổ sung các lựa chọn/constraints đặc thù của tổ chức.
+Do not create an internal platform duplicating an entire vendor BOM **without a governance reason**. If the vendor publishes a BOM, import it directly; an internal platform only needs to add organization-specific choices/constraints.
 
-### 9.1. Version catalog dùng cùng BOM
+### 9.1. Using a Version Catalog Together with a BOM
 
-Ví dụ **gradle/libs.versions.toml**:
+Example **gradle/libs.versions.toml**:
 
 ~~~toml
 [versions]
@@ -535,7 +535,7 @@ junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 ~~~
 
-Trong build.gradle.kts có Java plugin:
+In a `build.gradle.kts` with the Java plugin:
 
 ~~~kotlin
 dependencies {
@@ -544,13 +544,13 @@ dependencies {
 }
 ~~~
 
-Ở đây `libs.junit.bom` chỉ cung cấp **tọa độ BOM** từ catalog. Chính lời gọi `platform(...)` khiến BOM trở thành dependency platform có tác dụng ở resolution. `libs.junit.jupiter` không có version riêng nên phụ thuộc vào BOM/constraints trong graph để chọn version.
+Here `libs.junit.bom` only supplies the **BOM coordinates** from the catalog. Calling `platform(...)` is what turns the BOM into a platform dependency active during resolution. `libs.junit.jupiter` has no version of its own, so it relies on the BOM/constraints in the graph to pick a version.
 
-## 10. Dependency constraints và rich version declarations
+## 10. Dependency Constraints and Rich Version Declarations
 
-Đôi khi BOM không quản lý một module cụ thể hoặc bạn cần thể hiện phiên bản tối thiểu/tập phiên bản an toàn.
+Sometimes a BOM does not manage a specific module, or you need to specify a safe minimum/set of versions.
 
-### 10.1. Một constraint thông thường
+### 10.1. An Ordinary Constraint
 
 ~~~kotlin
 dependencies {
@@ -558,19 +558,19 @@ dependencies {
 
     constraints {
         implementation("org.apache.commons:commons-lang3:3.14.0") {
-            because("Cùng version được kiểm thử trong ứng dụng")
+            because("Same version tested in the application")
         }
     }
 }
 ~~~
 
-Constraint giúp Gradle chọn version khi module xuất hiện trong graph. Nhưng nó **không phải hard pin trong mọi trường hợp**: yêu cầu version cao hơn phù hợp từ nơi khác có thể được chọn.
+The constraint helps Gradle pick a version when the module appears in the graph. Yet it is **not a hard pin in every case**: a valid higher version request elsewhere can still be chosen.
 
-`because(...)` giúp người duy trì hiểu **lý do** của constraint, và có thể xuất hiện trong báo cáo dependency insight.
+`because(...)` helps maintainers understand the **rationale** behind the constraint and can appear in dependency insight reports.
 
 ### 10.2. `strictly`, `prefer`, `reject`
 
-Một rich version requirement:
+A rich version requirement:
 
 ~~~kotlin
 dependencies {
@@ -582,34 +582,34 @@ dependencies {
                 reject("3.15.0")
             }
             because(
-                "Chỉ chấp nhận nhánh API 3.x đã đánh giá; " +
-                "phiên bản 3.15.0 bị từ chối theo chính sách ví dụ"
+                "Only accept evaluated 3.x API line; " +
+                "3.15.0 rejected per example policy"
             )
         }
     }
 }
 ~~~
 
-Đây là **mẫu cú pháp minh họa**; việc reject một version chỉ nên làm sau khi xác minh lỗi hoặc chính sách thật, không xem `3.15.0` là phiên bản có lỗi thực tế từ ví dụ.
+This is an **illustrative syntax pattern**; rejecting a version should only follow verified bugs or real policy—do not treat `3.15.0` as actually buggy based on this example.
 
-Ý nghĩa:
+Meaning:
 
-- `strictly("[3.14, 4.0[")`: chỉ chấp nhận phiên bản nằm trong khoảng được quy định, không chấp nhận ngoài khoảng.
-- `prefer("3.14.0")`: ưu tiên version đó khi các yêu cầu khác cho phép; **không phải ràng buộc bắt buộc**.
-- `reject("3.15.0")`: từ chối candidate cụ thể nếu có.
-- `because`: giải thích nguồn của chính sách.
+- `strictly("[3.14, 4.0[")`: accept only versions inside the specified interval, rejecting anything outside.
+- `prefer("3.14.0")`: prefer that version when other requirements allow it; **not a mandatory constraint**.
+- `reject("3.15.0")`: exclude that specific candidate if encountered.
+- `because`: documents the policy source.
 
-Nếu không có version nào đồng thời thỏa các constraints, Gradle báo lỗi resolution. Đó là **tín hiệu cần xử lý**, không phải lý do tự động bỏ mọi constraint.
+If no version satisfies all constraints simultaneously, Gradle fails resolution. That is a **signal to address**, not a reason to delete all constraints automatically.
 
-### 10.3. Không dùng strictly exact một cách tùy tiện
+### 10.3. Do Not Overuse Exact strictly
 
-Nếu một library publish với `strictly("1.0.0")` cho dependency phổ biến, nó có thể khiến consumer không thể dùng version 1.1 dù API tương thích. Với thư viện tái sử dụng, cân nhắc **range compatible** và test thực tế; với ứng dụng cuối có thể ràng buộc chặt hơn theo bộ version đã kiểm thử.
+If a library publishes `strictly("1.0.0")` on a common dependency, it can block consumers from using version 1.1 even when API-compatible. For reusable libraries, prefer **compatible ranges** and real testing; in final applications, tighter pinning to a tested version set may be appropriate.
 
-**Strictly** là tuyên bố về **điều kiện chấp nhận**; dùng nó khi có bằng chứng, không phải khi chỉ muốn “build ổn định”.
+**Strictly** states **acceptance criteria**; use it when you have evidence, not just when wanting a “stable build.”
 
-## 11. Phát hiện conflict bằng dependency graph
+## 11. Detecting Conflicts with the Dependency Graph
 
-Lệnh cơ bản khi dự án áp dụng Java plugin:
+Basic command when a project applies the Java plugin:
 
 ~~~bash
 ./gradlew dependencies \
@@ -617,7 +617,7 @@ Lệnh cơ bản khi dự án áp dụng Java plugin:
   --console=plain
 ~~~
 
-Nếu cần graph của test:
+For the test graph:
 
 ~~~bash
 ./gradlew dependencies \
@@ -632,7 +632,7 @@ Windows PowerShell:
 .\gradlew.bat dependencies --configuration testRuntimeClasspath --console=plain
 ~~~
 
-Một đoạn output **minh họa** về hình thức:
+An **illustrative** snippet showing output formatting:
 
 ~~~text
 runtimeClasspath - Runtime classpath of source set 'main'.
@@ -643,25 +643,25 @@ runtimeClasspath - Runtime classpath of source set 'main'.
 \--- example:common:1.5 -> 1.8
 ~~~
 
-Không giả định các module `example:*` tồn tại. Đây là sơ đồ chữ để giải thích ký hiệu:
+Do not assume `example:*` modules exist. This text diagram explains the notation:
 
-- `1.4 -> 1.8`: Gradle đã chọn version `1.8` thay cho yêu cầu `1.4`.
-- `(c)`: node xuất phát từ **constraint**, không phải một dependency jar được thêm trực tiếp.
-- `(*)`: một subtree đã xuất hiện ở nhánh trước nên output không lặp lại toàn bộ.
-- `(n)`: một dependency hoặc configuration chưa được resolve/không thể resolve trong ngữ cảnh tương ứng; cần xem phiên bản Gradle cụ thể.
-- `FAILED`: không resolve được module/variant; cần tìm nguyên nhân thật, không chỉ nhìn mũi tên.
+- `1.4 -> 1.8`: Gradle selected version `1.8` over the request for `1.4`.
+- `(c)`: node originating from a **constraint**, not a directly added JAR dependency.
+- `(*)`: a subtree already printed in an earlier branch so output avoids repeating the whole tree.
+- `(n)`: a dependency or configuration not resolved/not resolvable in that context; check your specific Gradle version.
+- `FAILED`: failed to resolve the module/variant; find the root cause rather than looking only at arrows.
 
-**Đừng nhìn duy nhất version ở dòng đầu**. Một module có thể bị kéo bởi hàng chục đường bắc cầu; node đã được viết tắt `(c)`/`(*)` dễ khiến người đọc bỏ sót nguồn conflict.
+**Do not look only at the version on the first line.** A module can be pulled in along dozens of transitive paths; abbreviated `(c)`/`(*)` nodes make it easy to miss conflict sources.
 
-### 11.1. Đọc graph không thay thế unit test
+### 11.1. Reading the Graph Does Not Replace Unit Tests
 
-Nếu hai module có version giống nhau, chúng vẫn có thể không tương thích với những thư viện khác, API chuyển đổi, JVM version hoặc hệ thống plugin ở runtime. Graph là **bằng chứng về dependency selection**, không phải bằng chứng tất cả code tương tác chính xác.
+Even if two modules match in version, they can still be incompatible with other libraries, changed APIs, JVM versions, or runtime plugin systems. The graph is **evidence of dependency selection**, not proof that all code interacts properly.
 
-## 12. `dependencyInsight`: ai đã chọn version này và vì sao?
+## 12. `dependencyInsight`: Who Selected This Version and Why?
 
-`dependencyInsight` là công cụ nên dùng sớm nhất khi gặp một dependency lạ trên classpath.
+`dependencyInsight` is the first tool to reach for when you spot an unexpected dependency on the classpath.
 
-Ví dụ:
+Examples:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -670,7 +670,7 @@ Ví dụ:
   --console=plain
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -685,103 +685,103 @@ PowerShell:
 .\gradlew.bat dependencyInsight --dependency jackson-core --configuration runtimeClasspath --console=plain
 ~~~
 
-Báo cáo cho biết:
+The report reveals:
 
-1. Version nào được **selected**.
-2. Những version nào đã được **requested**.
-3. Đường đi **ngược từ module tới những dependency yêu cầu nó** (đường “required by”).
-4. Lý do như **By conflict resolution**, **By constraint**, **By ancestor**, **Forced**, **Selected by rule**, **Rejection** (tùy trường hợp).
-5. Attributes/variants liên quan nếu có.
+1. Which version was **selected**.
+2. Which versions were **requested**.
+3. Paths **back from the module to the dependencies requesting it** (“required by” paths).
+4. Reasons such as **By conflict resolution**, **By constraint**, **By ancestor**, **Forced**, **Selected by rule**, **Rejection** (depending on case).
+5. Related attributes/variants if applicable.
 
-Khi thấy một BOM xuất hiện ở graph nhưng version thực tế vẫn không như dự kiến, báo cáo này giúp tìm **ràng buộc cạnh tranh** nào đã tác động đến kết quả.
+When a BOM appears in the graph yet the actual version isn't what you expected, this report uncovers which **competing constraint** shaped the outcome.
 
-### 12.1. Một quy trình phân tích cụ thể
+### 12.1. A Concrete Investigation Workflow
 
-Giả sử một ứng dụng lỗi `NoSuchMethodError` tại method của Jackson:
+Suppose an app throws `NoSuchMethodError` in a Jackson method:
 
-1. Xác định class và module sở hữu API ở stack trace.
-2. Chạy `dependencyInsight --dependency jackson-databind --configuration runtimeClasspath`.
-3. Chạy thêm cho `jackson-core` và `jackson-annotations`.
-4. Ghi lại version **selected** của từng module và đường đi yêu cầu chúng.
-5. Tìm BOM/platform/strict constraint/force nào ảnh hưởng selection.
-6. So sánh với release train mà vendor công bố, sau đó nâng BOM hoặc module phù hợp.
-7. Chạy lại unit/integration tests trên **runtimeClasspath thực tế**.
+1. Identify the class and owning module from the stack trace.
+2. Run `dependencyInsight --dependency jackson-databind --configuration runtimeClasspath`.
+3. Also run it for `jackson-core` and `jackson-annotations`.
+4. Record the **selected** version of each module and the paths requesting them.
+5. Check which BOM/platform/strict constraint/force affected selection.
+6. Compare against the vendor's published release train, then upgrade the BOM or appropriate modules.
+7. Re-run unit/integration tests on the **actual runtimeClasspath**.
 
-Nếu lỗi chỉ xảy ra trong test, kiểm tra `testRuntimeClasspath` thay vì `runtimeClasspath`. Nếu plugin Gradle bị lỗi khi áp dụng, cần kiểm tra **plugin classpath**, không mặc định đó là classpath Java của ứng dụng.
+If the bug occurs only in tests, inspect `testRuntimeClasspath` instead of `runtimeClasspath`. If a Gradle plugin fails when applied, inspect the **plugin classpath**, rather than assuming it is the application's Java classpath.
 
-### 12.2. Build scan/Develocity
+### 12.2. Build Scan / Develocity
 
-Một Build Scan có thể hiển thị dependency graph và nguồn version selection theo cách trực quan, nhưng phải xem chính sách chia sẻ của tổ chức trước khi tạo/gửi scan, vì scan có thể tiết lộ tên dependency nội bộ, repository hoặc cấu hình build.
+A Build Scan can visualize dependency graphs and version selection sources interactively, though check your organization's sharing policies before creating/uploading a scan, since scans can disclose internal dependency names, repositories, or build configs.
 
-Lệnh CLI `dependencies` và `dependencyInsight` thường đủ cho một cuộc điều tra ban đầu và không cần dữ liệu gửi tới dịch vụ bên ngoài.
+The CLI commands `dependencies` and `dependencyInsight` are usually sufficient for an initial investigation without sending data to an external service.
 
-## 13. Cách phát hiện và xử lý các loại không tương thích
+## 13. Detecting and Handling Different Types of Incompatibility
 
-Không phải mọi vấn đề đều là một “version conflict”.
+Not every issue is a “version conflict.”
 
-| Loại vấn đề | Dấu hiệu | Gradle có thể làm gì? | Cần làm gì thêm? |
+| Issue Type | Symptom | What Can Gradle Do? | What Else Must You Do? |
 | --- | --- | --- | --- |
-| Cùng module, nhiều requested versions | Graph có `1.0 -> 1.4` | Chọn version theo rules/constraints | Kiểm tra API và test |
-| Các module liên quan bị lệch release train | `core 2.0`, `annotations 1.8` | BOM/platform/virtual alignment | Theo BOM vendor, chạy tests |
-| Hai implementation cùng cung cấp một chức năng | Hai logging providers hoặc implementation thay thế | **Capabilities** nếu metadata có khai báo | Chọn một provider đúng |
-| Missing class | `NoClassDefFoundError` | Graph giúp xác định thiếu module/variant | Kiểm tra runtime dependency, shading, exclusions |
-| Method không tồn tại | `NoSuchMethodError` | Không tự chứng minh binary compatibility | Kiểm tra compile/runtime graph, API version |
-| Linkage error | `AbstractMethodError`, `LinkageError` | Không luôn detect được qua version number | Kiểm tra ABI, classloaders, plugins |
-| Test engine không được tải | Không chạy test hoặc thiếu engine/launcher | BOM và graph giúp chọn version | Kiểm tra JUnit Platform runtime |
-| Same class từ hai JAR khác module | Classpath duplicate | Không luôn bắt được nếu metadata thiếu | Kiểm tra capabilities, classpath scan, packaging |
-| JPMS/module-path conflict | Module name trùng hoặc split package | Java module system có thể phát hiện lúc chạy | Xem module path, module descriptors |
+| Same module, multiple requested versions | Graph shows `1.0 -> 1.4` | Picks version via rules/constraints | Check APIs and run tests |
+| Related modules drifted off release train | `core 2.0`, `annotations 1.8` | BOM/platform/virtual alignment | Follow vendor BOM and run tests |
+| Two implementations providing the same feature | Two logging providers or alternative implementations | **Capabilities** if metadata declares them | Choose one proper provider |
+| Missing class | `NoClassDefFoundError` | Graph helps pinpoint missing module/variant | Check runtime dependencies, shading, exclusions |
+| Missing method | `NoSuchMethodError` | Does not verify binary compatibility automatically | Inspect compile/runtime graphs and API versions |
+| Linkage error | `AbstractMethodError`, `LinkageError` | Cannot always detect via version numbers | Inspect ABI, classloaders, plugins |
+| Test engine fails to load | Tests don't run or missing engine/launcher | BOM and graph help choose versions | Check JUnit Platform runtime |
+| Same class in two JARs of different modules | Classpath duplicate | Cannot always catch if metadata lacks info | Check capabilities, classpath scanning, packaging |
+| JPMS/module-path conflict | Duplicate module name or split package | Java module system can catch at runtime | Inspect module path and module descriptors |
 
-**Quan trọng:** BOM giảm rủi ro tổ hợp sai, nhưng không đảm bảo **tương thích nhị phân, hành vi hoặc logic nghiệp vụ**. Cần test thực tế.
+**Important:** a BOM reduces the risk of mismatched combinations, yet it does not guarantee **binary, behavioral, or business-logic compatibility**. Real tests are required.
 
-### 13.1. NoSuchMethodError là dấu hiệu nào?
+### 13.1. What Does NoSuchMethodError Indicate?
 
-Ví dụ khi code compile trên API mới, nhưng runtime lấy JAR cũ không chứa method đó, JVM có thể ném `NoSuchMethodError`. Hãy kiểm tra version/classpath **lúc chạy**. Tránh lập tức thêm version constraint mới mà chưa biết class thật được tải từ JAR nào.
+For example, when code compiles against a newer API while runtime loads an older JAR missing that method, the JVM can throw `NoSuchMethodError`. Inspect the versions/classpath **at runtime**. Avoid immediately adding a new version constraint before knowing which JAR actually loaded the class.
 
-Trong môi trường plugin, IDE, application server hoặc Java module system, có thể còn classloader khác. `runtimeClasspath` của Gradle là một nguồn dữ liệu quan trọng, nhưng không nhất thiết mô tả mọi classloader của runtime ngoài.
+In plugin environments, IDEs, application servers, or the Java module system, additional classloaders may exist. Gradle's `runtimeClasspath` is vital evidence, though it does not necessarily describe every external runtime classloader.
 
-### 13.2. NoClassDefFoundError không luôn là thiếu dependency trực tiếp
+### 13.2. NoClassDefFoundError Is Not Always a Missing Direct Dependency
 
-Lỗi này có thể do module không có trên runtime classpath, dependency bị `exclude`, classifier/variant sai, class không tương thích hoặc lỗi trong static initialization của class. Xem **nguyên nhân gốc** trong stack trace, rồi đối chiếu graph.
+This error can come from a module missing on the runtime classpath, an `exclude`d dependency, wrong classifier/variant, incompatible class, or a failure during class static initialization. Read the **root cause** in the stack trace, then cross-check the graph.
 
-Nếu chỉ có một `ClassNotFoundException` trong ứng dụng nhưng module có thật, cần xem nơi classloader tìm lớp, không giả định BOM là lời giải.
+If an app throws `ClassNotFoundException` even though the module is present, inspect where the classloader looks rather than assuming a BOM is the fix.
 
-## 14. Capability conflicts: khác version conflicts
+## 14. Capability Conflicts vs. Version Conflicts
 
-Một **capability** mô tả chức năng mà một component/variant cung cấp. Hai module **khác tên** có thể cung cấp cùng capability, chẳng hạn hai implementation logging thay thế.
+A **capability** describes a function provided by a component/variant. Two **differently named** modules can provide the same capability, such as two alternative logging implementations.
 
-Trong khi version conflict xử lý `same group:name, different version`, capability conflict có thể xảy ra ở **different group:name, same capability**.
+Whereas version conflicts handle `same group:name, different version`, capability conflicts happen with **different group:name, same capability**.
 
-Nếu hai variant cùng khai báo capability không thể đồng thời tồn tại, Gradle có thể **fail resolution** để người dùng chọn một implementation. Điều này thường tốt hơn việc lặng lẽ đặt hai provider trên classpath.
+If two variants declaring the same capability cannot coexist, Gradle can **fail resolution** so the user chooses one implementation. That is usually far better than silently putting two providers on the classpath.
 
-Ví dụ **mẫu xử lý khi metadata thực sự có capability**:
+Example **pattern when metadata actually declares capabilities**:
 
 ~~~kotlin
 configurations.configureEach {
     resolutionStrategy.capabilitiesResolution.withCapability(
         "com.example:logging"
     ) {
-        // Chỉ minh họa API. Không tự chọn cao nhất
-        // nếu các implementation không thể so version.
+        // API illustration only. Do not blindly select highest
+        // if implementations cannot be version-compared.
         selectHighestVersion()
     }
 }
 ~~~
 
-**Cảnh báo:** `com.example:logging` là capability minh họa, không phải tên chuẩn của mọi logging provider. `selectHighestVersion()` giữa hai implementation khác nhau có thể dẫn đến lựa chọn không mong muốn. Khi làm thật, ưu tiên **chọn đúng provider theo kiến trúc**, loại bỏ provider dư hoặc khai báo `select(...)` theo hướng dẫn của plugin/Gradle API.
+**Warning:** `com.example:logging` is an illustrative capability, not a universal standard name for every logging provider. `selectHighestVersion()` between two distinct implementations can produce an unintended choice. In real projects, prefer **choosing the right provider architecturally**, removing the extra provider, or calling `select(...)` per plugin/Gradle API docs.
 
-### 14.1. Nếu metadata không khai báo capability thì sao?
+### 14.1. What If Metadata Does Not Declare Capabilities?
 
-Gradle **không tự biết** hai JAR có cùng chức năng hoặc cùng class. Nếu module metadata thiếu capability, có thể phải thêm **component metadata rule** để khai báo quan hệ, hoặc đưa dependency/exclusion đúng vào build. Chỉ thêm `failOnVersionConflict()` sẽ không xử lý xung đột giữa **hai module khác group:name**.
+Gradle **does not automatically know** whether two JARs share functionality or classes. If module metadata lacks capabilities, you may need a **component metadata rule** to declare the relationship, or place proper dependencies/exclusions in the build. Adding `failOnVersionConflict()` alone will not catch conflicts between **two modules with different group:name**.
 
-### 14.2. Ví dụ SLF4J
+### 14.2. SLF4J Example
 
-Với ứng dụng dùng SLF4J, classpath có nhiều SLF4J provider có thể gây cảnh báo hoặc behavior không như mong đợi. BOM chọn version cho API không tự bảo đảm chỉ có **một logging implementation**. Cần xem runtime graph, loại bỏ provider không mong muốn và chạy smoke test khởi động ứng dụng.
+In an app using SLF4J, having multiple SLF4J providers on the classpath can emit warnings or cause unexpected behavior. A BOM selecting the API version does not by itself guarantee **only one logging implementation** is present. Inspect the runtime graph, remove unwanted providers, and run an application startup smoke test.
 
-Không dựa vào module name hoặc BOM để khẳng định một provider nào luôn tương thích với tất cả API version; đối chiếu tài liệu chính thức của logging framework/version cụ thể.
+Do not rely on module names or a BOM to claim a provider is compatible with every API version; check official documentation for that specific logging framework/version.
 
-## 15. `failOnVersionConflict()` — bật khi điều tra, không phải thay BOM
+## 15. `failOnVersionConflict()` — Enable When Investigating, Not to Replace a BOM
 
-Gradle cho phép làm resolution thất bại nếu trong graph có nhiều requested versions của cùng module, thay vì tự nâng version theo quy tắc bình thường.
+Gradle allows failing resolution whenever the graph has multiple requested versions for the same module, instead of silently upgrading per normal rules.
 
 ~~~kotlin
 configurations.configureEach {
@@ -791,21 +791,21 @@ configurations.configureEach {
 }
 ~~~
 
-Đây là **mẫu cấu hình bổ sung** đặt ở `build.gradle.kts` của project. Khi bật, một graph vốn được Gradle tự giải quyết bằng cách chọn phiên bản cao có thể trở thành **build failure**.
+This is an **optional configuration pattern** for a project's `build.gradle.kts`. When enabled, a graph Gradle previously solved by picking the higher version becomes a **build failure**.
 
-Sử dụng hữu ích khi:
+Useful when:
 
-- Audit một dự án mới, muốn thấy nơi module version không thống nhất.
-- Tạo job CI chẩn đoán dependency drift.
-- Có policy rõ rằng mọi yêu cầu phiên bản phải phù hợp tuyệt đối.
+- Auditing a new project to spot inconsistent module versions.
+- Running a CI job diagnosing dependency drift.
+- Enforcing an explicit policy that all version requests must strictly match.
 
-Nhưng không phải lúc nào cũng nên bật trong mọi project: nhiều hệ sinh thái có transitive requests khác nhau **một cách hợp lệ** và BOM/constraints được dùng chính để giải quyết chúng. Một build có BOM vẫn có thể chứa những requested versions khác nhau do thư viện bắc cầu; `failOnVersionConflict` có thể báo lỗi ngay cả khi resolved graph đã được căn chỉnh theo chính sách.
+However, it shouldn't always be enabled in every project: many ecosystems have **legitimately differing** transitive requests where BOMs/constraints exist specifically to reconcile them. A build with a BOM can still contain differing requested versions from transitive libraries; `failOnVersionConflict` can fail even when the resolved graph is already aligned by policy.
 
-**Không nhầm công cụ cảnh báo với chứng minh incompatibility.** Version conflict có thể là điều Gradle xử lý bình thường; binary incompatibility có thể xảy ra ngay cả khi không có version conflict nào.
+**Do not confuse a warning tool with proof of incompatibility.** Version conflicts can be normal things Gradle resolves; binary incompatibility can happen even with zero version conflicts.
 
-### 15.1. Một số rule fail khác
+### 15.1. Other Failure Rules
 
-Gradle có những API như:
+Gradle provides APIs such as:
 
 ~~~kotlin
 configurations.configureEach {
@@ -816,11 +816,11 @@ configurations.configureEach {
 }
 ~~~
 
-Mẫu này làm build fail khi dependency graph dùng dynamic versions (`1.+`) hoặc changing versions (`-SNAPSHOT` và metadata liên quan) theo quy tắc được hỗ trợ. Có thể dùng để tăng tính ổn định trong CI release. Nó **không trực tiếp kiểm tra phiên bản API có tương thích**; chỉ kiểm tra tính tái lập và chính sách version.
+This pattern fails the build if the dependency graph uses dynamic versions (`1.+`) or changing versions (`-SNAPSHOT` and related metadata) per supported rules. Useful for improving release CI stability. It **does not directly verify API compatibility**; it checks reproducibility and version policy.
 
-### 15.2. Tránh `resolutionStrategy.force()` làm giải pháp đầu tiên
+### 15.2. Avoid `resolutionStrategy.force()` as a First Resort
 
-Ví dụ can thiệp mạnh:
+Strong intervention example:
 
 ~~~kotlin
 configurations.configureEach {
@@ -828,13 +828,13 @@ configurations.configureEach {
 }
 ~~~
 
-Đây là **mảnh minh họa** cho một module giả. `force` có thể che việc dependency khác cần version 1.3 hoặc cao hơn. Trước khi dùng, tìm hiểu vì sao graph chọn version đó; thường có giải pháp rõ hơn qua BOM upgrade/constraints hoặc sửa dependency khai báo sai.
+This is an **illustrative snippet** for a hypothetical module. `force` can mask the fact that another dependency requires 1.3 or higher. Before using it, find out why the graph picked that version; cleaner solutions usually exist via BOM upgrades, constraints, or fixing misdeclared dependencies.
 
-## 16. Dependency locking: cố định graph đã được chọn
+## 16. Dependency Locking: Fixing the Selected Graph
 
-Ngay cả với BOM, graph vẫn có thể đổi nếu có dynamic version, changing metadata hoặc repository cập nhật. **Dependency locking** giúp lưu những resolved versions của các configuration, tránh việc hai lần build tự chọn phiên bản khác nhau mà không được review.
+Even with a BOM, a graph can still drift if dynamic versions, changing metadata, or repository updates occur. **Dependency locking** records resolved versions per configuration, preventing two builds from silently picking different versions unreviewed.
 
-Một mẫu cho dự án Java:
+Pattern for a Java project:
 
 ~~~kotlin
 dependencyLocking {
@@ -842,13 +842,13 @@ dependencyLocking {
 }
 ~~~
 
-Chạy trên project có dependency và các resolvable configurations phù hợp:
+Run on a project with dependencies and appropriate resolvable configurations:
 
 ~~~bash
 ./gradlew dependencies --write-locks
 ~~~
 
-Để chỉ tập trung một classpath:
+To target only one classpath:
 
 ~~~bash
 ./gradlew dependencies \
@@ -856,91 +856,91 @@ Chạy trên project có dependency và các resolvable configurations phù hợ
   --write-locks
 ~~~
 
-Lệnh có thể tạo **gradle.lockfile** trong project; file này nên được **commit vào Git** cùng cấu hình build để mọi môi trường sử dụng cùng resolved versions. Với multi-project, phải chạy các task/configurations cần resolve ở đúng project để sinh lock state tương ứng.
+This generates **`gradle.lockfile`** in the project; commit this file to Git alongside build files so every environment resolves the same versions. In multi-project builds, run tasks/configurations needing resolution in each project to generate their lock state.
 
-### 16.1. Lock file khác BOM như thế nào?
+### 16.1. How Does a Lockfile Differ from a BOM?
 
-- **BOM:** nêu version constraints/recommendations cho một tập dependency.
-- **Lock file:** ghi **resolved versions cuối cùng** của các module trên những configuration được lock.
-- **Version catalog:** giúp source dùng tên/coordinates nhất quán.
-- **Dependency verification:** kiểm tra integrity của artifact qua hash/signature, không chọn version.
+- **BOM:** states version constraints/recommendations for a set of libraries.
+- **Lockfile:** records the **final resolved versions** of modules in locked configurations.
+- **Version catalog:** keeps coordinate/version names consistent in build scripts.
+- **Dependency verification:** checks artifact integrity via hashes/signatures; does not choose versions.
 
-Các cơ chế bổ sung cho nhau.
+These mechanisms complement one another.
 
-### 16.2. Đổi BOM nhưng quên cập nhật locks
+### 16.2. Updating a BOM While Forgetting to Update Locks
 
-Nếu nâng BOM từ bản X lên Y làm resolved versions thay đổi, lock state cũ có thể làm resolution fail hoặc tiếp tục ghim những version không còn phù hợp. Khi chủ động nâng cấp:
+If upgrading a BOM from X to Y changes resolved versions, stale lock state can fail resolution or keep pinning outdated versions. When upgrading intentionally:
 
-1. Sửa version BOM/constraints trong source.
-2. Chạy lệnh resolve với `--write-locks` theo đúng phạm vi.
-3. Review `gradle.lockfile` diff.
-4. Chạy unit, integration, smoke tests.
-5. Commit cùng một thay đổi gồm BOM và lockfile.
+1. Update the BOM/constraints version in build files.
+2. Run resolution with `--write-locks` across the right scope.
+3. Review the `gradle.lockfile` diff.
+4. Run unit, integration, and smoke tests.
+5. Commit the BOM change and lockfile together.
 
-Không sửa lockfile bằng tay để né lỗi, trừ trường hợp quản trị đã hiểu chính xác format và lý do.
+Do not hand-edit the lockfile to silence errors unless a maintainer knows the exact format and reason.
 
-### 16.3. Những trường hợp lock chưa đủ
+### 16.3. Cases Where Locking Alone Is Not Enough
 
-Lock file ghi phiên bản module, nhưng artifact dạng changing dependency có thể đổi nội dung với **cùng tọa độ version**. Vì vậy Gradle không khuyến nghị locking để coi `-SNAPSHOT` như nguồn byte hoàn toàn ổn định. Kết hợp fixed release versions và dependency verification khi cần độ tin cậy cao.
+A lockfile records module versions, yet a changing dependency artifact can alter contents under the **same version coordinate**. Thus Gradle does not recommend relying on locking to treat `-SNAPSHOT` as completely immutable bytes. Combine fixed release versions with dependency verification when high assurance is needed.
 
-## 17. Dependency verification và an ninh chuỗi cung ứng
+## 17. Dependency Verification and Supply-Chain Security
 
-Version alignment giải quyết **version compatibility policy**; nó không chứng minh JAR được tải đúng byte từ nguồn đáng tin.
+Version alignment addresses **version compatibility policy**; it does not prove the downloaded JAR has the exact bytes from a trusted source.
 
-Gradle hỗ trợ **dependency verification** qua metadata checksum/signature. Đây là kiểm tra **integrity**, không giống BOM và locking.
+Gradle supports **dependency verification** via checksum/signature metadata. This checks **integrity**, unlike BOMs and locking.
 
-Một cách nhìn:
+Mental model:
 
 ~~~text
-BOM/platform       -> chọn bộ version mong muốn
-Conflict resolution-> chọn module variant/version trong graph
-Dependency locking -> giữ resolved graph ổn định
-Verification       -> kiểm tra artifact/metadata tải về
-Tests               -> kiểm tra behavior tương tác lúc chạy
+BOM/platform        -> choose desired version set
+Conflict resolution -> pick module variant/version in graph
+Dependency locking  -> keep resolved graph stable
+Verification        -> verify downloaded artifacts/metadata
+Tests               -> verify runtime interaction behavior
 ~~~
 
-Nếu một artifact trong repository bị thay thế nhưng vẫn giữ version cũ, BOM và lockfile có thể không phát hiện thay đổi byte; verification có thể bổ sung khả năng phát hiện. Ngược lại, checksum hợp lệ không chứng minh API tương thích — test vẫn cần thiết.
+If an artifact in a repository is replaced while keeping the old version string, BOMs and lockfiles may miss the byte change; verification helps detect it. Conversely, a valid checksum does not prove API compatibility—tests remain essential.
 
-Với kho nội bộ hoặc public registry, áp dụng repository filters và TLS, khóa quyền publish và cập nhật BOM sau khi kiểm thử.
+For internal or public registries, apply repository filters and TLS, restrict publishing permissions, and update BOMs after testing.
 
-## 18. Gradle Module Metadata, Maven POM và sự tương thích
+## 18. Gradle Module Metadata, Maven POMs, and Compatibility
 
-Gradle có thể nhận dữ liệu từ **Gradle Module Metadata (.module)** hoặc Maven POM. Metadata có thể thể hiện các ý nghĩa khác nhau:
+Gradle reads data from **Gradle Module Metadata (.module)** or Maven POMs. Metadata can express different kinds of information:
 
-- Dependency trực tiếp/bắc cầu và yêu cầu version.
-- Dependency constraints và platforms.
-- Attributes để chọn variant như API/runtime, target JVM, capabilities.
-- Những ràng buộc mà Maven POM không biểu đạt đầy đủ.
+- Direct/transitive dependencies and version requirements.
+- Dependency constraints and platforms.
+- Attributes for variant selection such as API/runtime, target JVM, and capabilities.
+- Constraints that Maven POMs cannot fully express.
 
-Một thư viện publish metadata tốt giúp Gradle chọn graph phù hợp hơn; nếu nhà phát hành chỉ có POM cũ hoặc metadata thiếu, Gradle có thể không biết một tổ hợp version bất tương thích.
+A library publishing good metadata helps Gradle pick a more accurate graph; if a publisher only provides an old POM or incomplete metadata, Gradle may not know an incompatible version combination exists.
 
-### 18.1. Hệ quả thực tế
+### 18.1. Practical Consequences
 
-- Khi dùng Gradle BOM có metadata platform, xem `dependencyInsight` để xác định constraints thực tế.
-- Khi project library publish sang Maven consumer, cân nhắc những thông tin được giữ/mất ở POM so với `.module`.
-- Không suy luận rằng dependency phù hợp với Java 17 chỉ vì BOM đã align version: các variant có thể yêu cầu JVM cao hơn.
-- Khi có lỗi “No matching variant”, xem attributes và target JVM, không chỉ thay BOM.
+- When using a Gradle BOM with platform metadata, inspect `dependencyInsight` to see the real constraints.
+- When publishing a library project to Maven consumers, consider what information is kept vs. lost in a POM compared to `.module`.
+- Do not infer that a dependency works on Java 17 solely because a BOM aligned its version: variants may require a higher JVM.
+- When seeing “No matching variant”, check attributes and target JVM rather than just changing the BOM.
 
-## 19. Quy trình điều tra một lỗi runtime do dependency
+## 19. Investigation Workflow for a Dependency-Related Runtime Error
 
-Giả sử ứng dụng Java 17 gặp:
+Suppose a Java 17 app hits:
 
 ~~~text
 java.lang.NoSuchMethodError: ...
 ~~~
 
-Một quy trình kiểm tra gồm:
+An investigation workflow:
 
-**Bước 1 — Xác định nơi lỗi xảy ra.** Đọc stack trace, class/method, môi trường chạy (local, test, app server, container). Không tự kết luận thư viện nào sai chỉ từ tên exception.
+**Step 1 — Pinpoint where the error occurred.** Read the stack trace, class/method, and execution environment (local, test, app server, container). Never jump to conclusions about which library is at fault from the exception name alone.
 
-**Bước 2 — Chọn configuration tương ứng.**
+**Step 2 — Select the matching configuration.**
 
-- Ứng dụng chạy: `runtimeClasspath`.
-- Unit/integration test: `testRuntimeClasspath` hoặc configuration của test suite tương ứng.
-- Java annotation processor: `annotationProcessor` hoặc `testAnnotationProcessor`.
-- Gradle plugin: plugin/buildscript classpath, không phải runtimeClasspath của app.
+- Running app: `runtimeClasspath`.
+- Unit/integration tests: `testRuntimeClasspath` or the corresponding test suite configuration.
+- Java annotation processor: `annotationProcessor` or `testAnnotationProcessor`.
+- Gradle plugin: plugin/buildscript classpath, not the app's `runtimeClasspath`.
 
-**Bước 3 — Xem graph và candidate.**
+**Step 3 — Inspect the graph and candidates.**
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath --console=plain
@@ -948,28 +948,28 @@ Một quy trình kiểm tra gồm:
 ./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath --console=plain
 ~~~
 
-**Bước 4 — Đối chiếu BOM và ràng buộc mạnh.** Tìm `platform`, `enforcedPlatform`, `strictly`, `force` hoặc custom resolution rules. Nếu graph chọn version cao hơn BOM, tìm request gây upgrade thay vì tin rằng BOM luôn pin.
+**Step 4 — Check BOMs and strong constraints.** Look for `platform`, `enforcedPlatform`, `strictly`, `force`, or custom resolution rules. If the graph chose a version higher than the BOM, locate the upgrading request rather than assuming BOMs always pin.
 
-**Bước 5 — Xem runtime packaging.** Với WAR, fat JAR, Spring Boot executable archive, application server và container, classloader/runtime classpath có thể khác với output `runtimeClasspath`. Kiểm tra file thực sự được đóng gói và version của chúng.
+**Step 5 — Inspect runtime packaging.** For WARs, fat JARs, Spring Boot executable archives, application servers, and containers, the runtime classloader/classpath can differ from `runtimeClasspath` output. Inspect the files actually packaged and their versions.
 
-**Bước 6 — Sửa nguyên nhân.** Ưu tiên nâng BOM cùng các module vendor; hoặc thêm constraint có căn cứ để giới hạn một module bị lỗi. Tránh `exclude` bừa làm mất class.
+**Step 6 — Fix the root cause.** Prefer upgrading the BOM together with vendor modules, or adding a justified constraint to bound a problematic module. Avoid blind `exclude`s that remove needed classes.
 
-**Bước 7 — Kiểm chứng.** Chạy `./gradlew clean test`, integration tests, smoke test khởi động app và kiểm tra dependency graph/lockfile ở CI. Nếu sự cố chỉ xảy ra ở production, cần tái tạo đúng môi trường/classpath.
+**Step 7 — Verify.** Run `./gradlew clean test`, integration tests, an app startup smoke test, and verify the dependency graph/lockfile in CI. If the bug only happens in production, reproduce that exact environment/classpath.
 
-## 20. Ví dụ một kịch bản conflict và cách đọc
+## 20. Example Conflict Scenario and How to Read It
 
-Một app khai báo:
+An app declares:
 
 ~~~kotlin
 dependencies {
     implementation("org.apache.commons:commons-lang3:3.14.0")
-    // Một dependency khác có thể kéo cùng module ở version cũ hơn.
+    // Another dependency might pull in the same module at an older version.
 }
 ~~~
 
-Nếu một dependency bắc cầu yêu cầu `commons-lang3:3.12.0`, graph sẽ có nhiều requests cho cùng module. Gradle có thể chọn 3.14.0 vì là version cao hơn được yêu cầu. Điều này không nhất thiết là build lỗi.
+If a transitive dependency requests `commons-lang3:3.12.0`, the graph has multiple requests for the same module. Gradle may select 3.14.0 because it is the higher requested version. This is not necessarily a broken build.
 
-Đoạn output **minh họa**:
+**Illustrative** output snippet:
 
 ~~~text
 +--- org.apache.commons:commons-lang3:3.14.0
@@ -977,72 +977,72 @@ Nếu một dependency bắc cầu yêu cầu `commons-lang3:3.12.0`, graph sẽ
      \--- org.apache.commons:commons-lang3:3.12.0 -> 3.14.0
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `legacy-lib` yêu cầu 3.12.0.
-2. App yêu cầu 3.14.0.
-3. Gradle chọn 3.14.0 cho graph đang xét.
-4. Cần test để biết `legacy-lib` có hoạt động với 3.14.0 không; **mũi tên `->` chỉ cho thấy lựa chọn**, không phải xác nhận tương thích.
+1. `legacy-lib` requested 3.12.0.
+2. App requested 3.14.0.
+3. Gradle selected 3.14.0 for the inspected graph.
+4. Tests are needed to confirm `legacy-lib` works with 3.14.0; **the `->` arrow only shows selection**, not compatibility verification.
 
-Nếu các dependencies này có thêm một BOM/constraint cạnh tranh, kết quả có thể khác. Luôn đọc `dependencyInsight` khi có bất ngờ.
+If these dependencies also meet a competing BOM/constraint, the outcome can differ. Always read `dependencyInsight` when surprised.
 
-## 21. Tránh các sai lầm phổ biến
+## 21. Avoiding Common Pitfalls
 
-| Sai lầm | Tại sao có vấn đề | Cách xử lý |
+| Mistake | Why It Is Problematic | Fix |
 | --- | --- | --- |
-| Tưởng BOM kéo tất cả JAR vào classpath | BOM chỉ cung cấp constraints/version policy | Khai báo module thực sự cần dùng |
-| Dùng dependency BOM như JAR thường | Không chọn platform variant | Dùng `platform("g:bom:v")` |
-| Nhầm BOM với version catalog | Catalog không tự điều khiển transitive graph | Dùng `platform(libs.bom)` trong dependencies |
-| Cho rằng `platform` pin cứng mọi version | Regular platform cho phép upgrade theo graph | Đọc dependencyInsight; dùng enforcement chỉ khi có lý do |
-| `enforcedPlatform` trong library publish chung | Ràng buộc mạnh có thể truyền sang consumer | Ưu tiên platform/constraints hoặc compatible strict range |
-| Ép mọi module cùng group về một số version | Vendor có thể dùng nhiều version scheme | Theo BOM/metadata của vendor |
-| Chỉ xem `compileClasspath` khi runtime lỗi | Runtime graph có thể khác | Kiểm tra `runtimeClasspath` và artifact đóng gói |
-| Chọn `force` ngay khi gặp conflict | Có thể che API requirement của dependency | Tìm nguồn request và sửa BOM/constraints |
-| `exclude` thư viện lạ không kiểm tra | Có thể làm class runtime biến mất | Dùng dependencyInsight, xem module thực sự cần |
-| Bật failOnVersionConflict ở mọi project mà không đánh giá | Conflict được giải quyết hợp lệ cũng có thể làm build fail | Dùng có mục đích, hiểu BOM/constraints |
-| Chỉ so version số học để đánh giá compatibility | Major/minor không luôn phản ánh ABI | Đọc compatibility matrix, chạy integration tests |
-| Tưởng mọi provider conflict đều là version conflict | Hai implementation khác module có thể gây capability conflict | Dùng capabilities và chọn provider |
-| Chỉ dùng lockfile, bỏ verification | Lock không chứng minh artifact byte không đổi | Dùng dependency verification khi cần |
-| Dùng dynamic version trong release | Graph có thể trôi theo thời gian | Pin version và/hoặc dependency locking |
-| Đổi BOM nhưng quên lockfile | Lock cũ xung đột với graph mới | Regenerate và review lockfile |
-| Dùng `--offline` để kiểm tra BOM mới chưa cache | Không có metadata/artifact mới | Cho phép online resolve từ repo đáng tin |
-| Báo version mới nhất dựa vào tài liệu cũ | Dependency versions đổi theo thời gian | Xác nhận version phù hợp với Wrapper/vendor docs |
+| Assuming a BOM pulls every JAR onto the classpath | A BOM only provides constraints/version policy | Declare the modules actually needed |
+| Using a BOM coordinate like a normal JAR dependency | Does not select the platform variant | Use `platform("g:bom:v")` |
+| Confusing a BOM with a version catalog | Catalogs do not control transitive graphs on their own | Use `platform(libs.bom)` in dependencies |
+| Thinking `platform` hard-pins every version | Regular platforms allow upgrades via the graph | Read dependencyInsight; use enforcement only with justification |
+| `enforcedPlatform` in a shared published library | Strong constraints can propagate to consumers | Prefer regular platforms/constraints or compatible strict ranges |
+| Forcing all modules in a group to one version number | Vendors may use multiple versioning schemes | Follow the vendor's BOM/metadata |
+| Looking only at `compileClasspath` for runtime errors | Runtime graph can differ | Inspect `runtimeClasspath` and packaged artifacts |
+| Reaching for `force` immediately on conflict | Can hide API requirements of other dependencies | Find the request source and fix BOM/constraints |
+| Blindly `exclude`-ing unfamiliar libraries | Can make runtime classes vanish | Use dependencyInsight and verify whether the module is needed |
+| Turning on `failOnVersionConflict` across all projects without review | Legitimately resolved conflicts can fail the build | Use purposefully with an understanding of BOMs/constraints |
+| Judging compatibility purely by arithmetic version numbers | Major/minor does not always reflect ABI | Read compatibility matrices and run integration tests |
+| Assuming every provider conflict is a version conflict | Two differently named implementations cause capability conflicts | Use capabilities and select a single provider |
+| Using only lockfiles and skipping verification | Locks do not prove artifact bytes are unchanged | Use dependency verification when needed |
+| Using dynamic versions in releases | Graphs can drift over time | Pin versions and/or use dependency locking |
+| Updating BOM while forgetting lockfile | Stale locks conflict with the new graph | Regenerate and review lockfile |
+| Using `--offline` to test a new uncached BOM | Lacks new metadata/artifacts | Resolve online from trusted repos first |
+| Citing “latest version” from outdated docs | Dependency versions change over time | Verify versions against the Wrapper/vendor docs |
 
-## 22. Checklist triển khai trong CI
+## 22. CI Implementation Checklist
 
-Một CI build đáng tin có thể thực hiện theo thứ tự:
+A reliable CI build can follow this order:
 
-1. Chạy với **Gradle Wrapper** được commit và JDK/toolchain mà dự án xác định.
-2. Resolve dependencies từ repositories được phép (ưu tiên HTTPS; lọc internal groups).
-3. Import BOM hoặc platform do tổ chức đã chọn.
-4. Có `gradle.lockfile` nếu sử dụng dependency locking, và bắt buộc review thay đổi.
-5. Dùng `dependencyInsight` khi phát hiện version drift hoặc runtime failure.
-6. Chạy compile/test/integration tests trên resolved graph thật.
-7. Có smoke test khởi động Java app để bắt API/linkage/classloading errors.
-8. Kiểm tra classpath của artifact phân phối nếu dùng fat JAR/WAR/container.
-9. Dùng dependency verification nếu policy yêu cầu checksum/signature.
-10. Chỉ nâng BOM sau khi đánh giá release notes, policy an ninh và compatibility matrix.
-11. Không tự thêm `force` hay `enforcedPlatform` để vượt qua một CI failure mà chưa phân tích.
-12. Lưu báo cáo graph/CI theo quy định bảo mật nếu tên module nội bộ nhạy cảm.
+1. Run with the committed **Gradle Wrapper** and the project-specified JDK/toolchain.
+2. Resolve dependencies from authorized repositories (prefer HTTPS; filter internal groups).
+3. Import the organization-selected BOM or platform.
+4. Maintain `gradle.lockfile` if using dependency locking, and require diff review on changes.
+5. Use `dependencyInsight` when spotting version drift or runtime failures.
+6. Run compile/test/integration tests against the real resolved graph.
+7. Include an app startup smoke test to catch API/linkage/classloading errors.
+8. Inspect the packaged classpath if shipping fat JARs/WARs/containers.
+9. Use dependency verification if policy requires checksums/signatures.
+10. Upgrade BOMs only after reviewing release notes, security policies, and compatibility matrices.
+11. Do not add `force` or `enforcedPlatform` just to push past a CI failure without analysis.
+12. Store graph/CI reports per security policy if internal module names are sensitive.
 
-### 22.1. Các lệnh tóm tắt
+### 22.1. Summary Commands
 
 ~~~bash
-# Xem runtime graph:
+# View runtime graph:
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Truy ngược một module:
+# Trace a single module:
 ./gradlew dependencyInsight \
   --dependency jackson-core \
   --configuration runtimeClasspath
 
-# Xem test graph:
+# View test graph:
 ./gradlew dependencies --configuration testRuntimeClasspath
 
-# Chạy unit tests:
+# Run unit tests:
 ./gradlew clean test
 
-# Tạo/cập nhật dependency locks khi đã bật locking:
+# Create/update dependency locks when locking is enabled:
 ./gradlew dependencies --write-locks
 ~~~
 
@@ -1056,81 +1056,81 @@ PowerShell:
 .\gradlew.bat dependencies --write-locks
 ~~~
 
-Nếu một project không áp dụng Java plugin, configuration `runtimeClasspath` có thể không tồn tại; cần chọn configuration thực tế từ `./gradlew resolvableConfigurations` hoặc báo cáo dependencies theo Gradle Wrapper đang dùng.
+If a project does not apply the Java plugin, `runtimeClasspath` may not exist; select an actual configuration from `./gradlew resolvableConfigurations` or dependency reports per your Gradle Wrapper.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**Câu 1:** `implementation(platform("g:bom:v"))` có thêm tất cả các thư viện trong BOM vào classpath không?
+**Question 1:** Does `implementation(platform("g:bom:v"))` add all libraries listed in the BOM to the classpath?
 
-**Trả lời:** Không. BOM thêm constraints; các module chỉ xuất hiện khi được khai báo trực tiếp hoặc bắc cầu.
+**Answer:** No. A BOM adds constraints; modules appear only when requested directly or transitively.
 
-**Câu 2:** BOM JUnit cùng quản lý Jupiter và Platform, có bắt buộc mọi module dùng cùng số `5.10.2` không?
+**Question 2:** The JUnit BOM manages both Jupiter and Platform—must all modules use the exact number `5.10.2`?
 
-**Trả lời:** Không. JUnit Platform có version scheme riêng; BOM định nghĩa các version tương thích, không bắt mọi artifact cùng số.
+**Answer:** No. JUnit Platform has its own versioning scheme; the BOM defines compatible versions, not identical numbers across every artifact.
 
-**Câu 3:** Vì sao imported regular platform vẫn có thể chọn version cao hơn BOM?
+**Question 3:** Why can an imported regular platform still pick a version higher than the BOM?
 
-**Trả lời:** Vì các version thông thường từ BOM là constraints/recommendations tham gia Gradle conflict resolution, không phải enforced pin trong mọi tình huống.
+**Answer:** Because ordinary BOM versions act as constraints/recommendations participating in Gradle conflict resolution, not enforced pins in all scenarios.
 
-**Câu 4:** Khi nào cân nhắc enforcedPlatform?
+**Question 4:** When is `enforcedPlatform` worth considering?
 
-**Trả lời:** Khi cần enforce toàn bộ BOM ở một ứng dụng đã được thử nghiệm và hiểu rõ tác động; tránh mặc định áp dụng cho library được consumer khác sử dụng.
+**Answer:** When needing to enforce an entire BOM in a tested application while understanding the consequences; avoid applying it by default to libraries consumed by others.
 
-**Câu 5:** Version catalog chứa alias `libs.jackson.bom` có tự quản lý runtime Jackson versions không?
+**Question 5:** Does a version catalog containing alias `libs.jackson.bom` automatically manage runtime Jackson versions?
 
-**Trả lời:** Không. Cần khai báo `platform(libs.jackson.bom)` trong configuration phù hợp.
+**Answer:** No. You must declare `platform(libs.jackson.bom)` in the appropriate configuration.
 
-**Câu 6:** `dependencyInsight` hữu ích hơn `dependencies` ở điểm gì?
+**Question 6:** How is `dependencyInsight` more useful than `dependencies`?
 
-**Trả lời:** Nó giải thích **vì sao một selected module version được chọn**, những request nguồn và các ràng buộc tham gia.
+**Answer:** It explains **why a selected module version was chosen**, along with source requests and participating constraints.
 
-**Câu 7:** `failOnVersionConflict()` có bắt mọi trường hợp binary incompatibility không?
+**Question 7:** Does `failOnVersionConflict()` catch every case of binary incompatibility?
 
-**Trả lời:** Không. Nó chỉ bắt version conflicts theo cơ chế resolution. Binary incompatibility có thể tồn tại dù chỉ có một version cho mỗi module.
+**Answer:** No. It only catches version conflicts during resolution. Binary incompatibility can exist even when every module has only one version.
 
-**Câu 8:** Hai logging implementations khác module cùng classpath, version conflict có tự loại một bên không?
+**Question 8:** Two logging implementations from different modules sit on the same classpath—will version conflict resolution automatically remove one?
 
-**Trả lời:** Không nhất thiết. Đây có thể là **capability/implementation conflict**, Gradle chỉ phát hiện nếu metadata/rules mô tả sự trùng chức năng.
+**Answer:** Not necessarily. This may be a **capability/implementation conflict**, which Gradle only detects if metadata/rules describe the overlapping functionality.
 
-**Câu 9:** Lockfile và BOM khác nhau thế nào?
+**Question 9:** How do a lockfile and a BOM differ?
 
-**Trả lời:** BOM quy định constraints cho một tập library; lockfile ghi **resolved versions cuối cùng** cho các configurations được lock, nhằm cố định graph giữa các lần build.
+**Answer:** A BOM specifies constraints for a family of libraries; a lockfile records the **final resolved versions** for locked configurations to freeze the graph across builds.
 
-**Câu 10:** `NoSuchMethodError` ở production trong khi test local pass thì cần xem gì?
+**Question 10:** `NoSuchMethodError` occurs in production while local tests pass—what should you inspect?
 
-**Trả lời:** So sánh runtimeClasspath thực sự, file được đóng gói, classloaders, JDK, BOM version và transitive graph của môi trường production; tái hiện bằng integration/smoke test.
+**Answer:** Compare actual `runtimeClasspath`, packaged archives, classloaders, JDK, BOM version, and transitive graph in production; reproduce with integration/smoke tests.
 
-**Câu 11:** Khi không có published BOM nhưng module cùng release train cần alignment, Gradle có cách nào?
+**Question 11:** When there is no published BOM yet modules on the same release train need alignment, what does Gradle offer?
 
-**Trả lời:** Dùng component metadata rules và virtual platform (`belongsTo(...)`), nhưng phải giới hạn chính xác module có chính sách version chung.
+**Answer:** Component metadata rules with a virtual platform (`belongsTo(...)`), strictly scoped to modules sharing a versioning policy.
 
-**Câu 12:** Dùng `strictly("[2.0,3.0[")` có nghĩa Gradle sẽ luôn chọn version 2.0?
+**Question 12:** Does using `strictly("[2.0,3.0[")` mean Gradle will always select version 2.0?
 
-**Trả lời:** Không. Nó đặt khoảng version chấp nhận; Gradle còn xét các yêu cầu khác, candidates có sẵn và `prefer` nếu được khai báo.
+**Answer:** No. It sets an accepted version range; Gradle still evaluates other requests, available candidates, and `prefer` if declared.
 
-## 24. Tóm tắt quyết định
+## 24. Decision Summary
 
 ~~~text
-Có BOM chính thức?
+Official BOM exists?
    |
-   +-- Có --> import platform(BOM), không hard-code từng version
-   |           |
-   |           +-- Kiểm tra selected versions bằng dependencyInsight
-   |           +-- Nâng BOM cùng test khi graph không phù hợp
+   +-- Yes --> import platform(BOM), don't hard-code individual versions
+   |            |
+   |            +-- Inspect selected versions with dependencyInsight
+   |            +-- Upgrade BOM + run tests if graph is mismatched
    |
-   +-- Không --> Java Platform của tổ chức / constraints cụ thể
-               |
-               +-- Các module cùng release train?
-                   -> cân nhắc virtual platform nếu có metadata đầy đủ
+   +-- No  --> Organization Java Platform / specific constraints
+                |
+                +-- Modules share a release train?
+                    -> consider virtual platform if metadata is complete
 
-Nếu có vấn đề:
+If an issue occurs:
    dependencies -> dependencyInsight -> BOM/constraints/variants
        -> runtime compatibility tests -> lockfile + verification
 ~~~
 
-**Điều cần nhớ nhất:** BOM/platform giải quyết **quản trị phiên bản**; Gradle dependency resolution chọn **module và variant**; `dependencyInsight` giải thích kết quả; còn **tương thích thực tế** phải được xác minh bằng metadata chính xác, constraints có căn cứ và tests trên classpath thực sự. Không có một checkbox Gradle nào chứng minh toàn bộ tổ hợp thư viện luôn tương thích.
+**Most important takeaway:** BOMs/platforms handle **version governance**; Gradle dependency resolution picks **modules and variants**; `dependencyInsight` explains the outcome; and **real compatibility** must be verified through accurate metadata, justified constraints, and tests on the actual classpath. No single Gradle setting proves an entire combination of libraries is always compatible.
 
-## 25. Tài liệu chính thức
+## 25. Official Documentation
 
 1. Gradle — Platforms & Maven BOMs: https://docs.gradle.org/current/userguide/platforms.html
 2. Gradle — How to Align Dependency Versions: https://docs.gradle.org/current/userguide/how_to_align_dependency_versions.html
@@ -1144,4 +1144,4 @@ Nếu có vấn đề:
 10. Gradle — Java Platform Plugin: https://docs.gradle.org/current/userguide/java_platform_plugin.html
 11. Gradle — Version Catalogs: https://docs.gradle.org/current/userguide/version_catalogs.html
 
-Tài liệu `current` phản ánh phiên bản Gradle mới nhất tại thời điểm truy cập, không phải mặc nhiên bản của mọi repository. Khi áp dụng thật, đối chiếu **phiên bản Gradle Wrapper**, version BOM/vendor compatibility matrix và metadata thực tế; các version trong bài chỉ là ví dụ kỹ thuật, không phải thông báo chúng là phiên bản mới nhất.
+`current` docs reflect the latest Gradle version at access time, not automatically the version of every repository. In real adoption, cross-check your **Gradle Wrapper version**, BOM/vendor compatibility matrix versions, and actual metadata; versions in this article are technical examples, not claims that they are the newest releases.

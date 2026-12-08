@@ -1,8 +1,8 @@
-# Dọn yêu cầu đang chờ khi Channel bị đóng
+# Cleaning Up Pending Requests When a Channel Closes
 
-## 1. Tại sao đóng TCP Channel chưa đủ để kết thúc request?
+## 1. Why Is Closing the TCP Channel Not Enough to End Requests?
 
-Một TCP client Netty có thể gửi nhiều request trên cùng một kết nối rồi nhận response bất đồng bộ. Để trả kết quả cho đúng caller, nó thường giữ một bảng các yêu cầu đang chờ (*pending requests*):
+A Netty TCP client can send multiple requests over a single connection and receive responses asynchronously. To return outcomes to the right callers, it typically maintains a table of waiting requests (*pending requests*):
 
 ~~~text
 TCP client Channel
@@ -16,27 +16,27 @@ TCP client Channel
     +-- EventLoop
 ~~~
 
-Giả sử server đã phản hồi request 101, sau đó TCP connection bị reset khi 102 và 103 vẫn chờ. Nếu code chỉ đóng socket:
+Suppose the server replied to request 101, and then the TCP connection resets while 102 and 103 are still waiting. If code merely closes the socket:
 
-- Hai Promise còn lại có thể chờ mãi, dù không còn cách nhận response từ kết nối cũ.
-- Map giữ callback, timer, request metadata và có thể cả retained `ByteBuf`.
-- Timer và write callback đến muộn có thể cố kết thúc một request đã hủy.
-- Client reconnect nhưng vô tình dùng lại request ID, làm callback của phiên cũ ảnh hưởng phiên mới.
-- Direct memory hoặc số pending requests có thể tăng dần qua nhiều lần disconnect.
+- The two remaining Promises can hang forever, even though no reply can ever arrive on the dead connection.
+- The map keeps holding callbacks, timers, request metadata, and potentially retained `ByteBuf`s.
+- Late timers and write callbacks may attempt to terminate an already-abandoned request.
+- The client might reconnect and accidentally reuse request IDs, letting callbacks from the old session disrupt the new session.
+- Direct memory or pending request counts can climb across repeated disconnects.
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, chủ đề này nằm ở chương **TCP client**, kết nối các kiến thức `Bootstrap`, `Channel`, `EventLoop`, pipeline, codec/framing, `Future`/`Promise`, reference counting, backpressure và TLS.
+In module **RUNTIME_NETWORK_ENGINE_NETTY**, this topic sits in the **TCP client** chapter, linking `Bootstrap`, `Channel`, `EventLoop`, pipelines, codecs/framing, `Future`/`Promise`, reference counting, backpressure, and TLS.
 
-**Nguyên tắc chính:** khi Channel đóng hoặc không còn khả năng nhận response, tất cả yêu cầu đang chờ gắn với Channel đó phải được kết thúc có kiểm soát. Code sở hữu registry phải xóa entry, hủy timer, hoàn tất Promise và giải phóng đúng tài nguyên thuộc sở hữu ứng dụng.
+**Core principle:** when a Channel closes or can no longer receive responses, every pending request tied to that Channel must be terminated in a controlled manner. The code owning the registry must remove entries, cancel timers, complete Promises, and release application-owned resources cleanly.
 
-Điều này khác với việc Netty tự hoàn tất `ChannelFuture` của một lần write. `Promise<Reply>` do ứng dụng tạo để **chờ server phản hồi** không tự thất bại chỉ vì socket đã đóng.
+This differs from Netty automatically completing a write's `ChannelFuture`. An application-created `Promise<Reply>` **awaiting a server reply** does not automatically fail simply because the socket closed.
 
-## 2. Ba Future khác nhau thường bị nhầm
+## 2. Three Commonly Confused Futures
 
-| Future | Đại diện cho | Khi nào hoàn tất? |
+| Future | Represents | When Does It Complete? |
 | --- | --- | --- |
-| `connectFuture` | Kết quả thiết lập TCP connection | Connect thành công hoặc thất bại |
-| `writeFuture` | Kết quả thao tác outbound write | Netty xử lý write thành công hoặc thất bại |
-| `requestPromise` | Kết quả nghiệp vụ ứng với request ID | Nhận reply, timeout, caller cancel hoặc lỗi như channel close |
+| `connectFuture` | TCP connection establishment result | Connect succeeds or fails |
+| `writeFuture` | Outbound write operation result | Netty write succeeds or fails |
+| `requestPromise` | Business outcome for a request ID | Reply received, timeout, caller cancel, or error like channel close |
 
 ~~~text
 connect()
@@ -46,10 +46,10 @@ connect()
              v
          write(request #7)
              |
-             +--> writeFuture SUCCESS  (chưa phải reply)
+             +--> writeFuture SUCCESS  (not the reply yet)
                          |
                          v
-              chờ reply có requestId=7
+              await reply with requestId=7
                          |
                    +-----+------+
                    |            |
@@ -59,20 +59,20 @@ connect()
              Promise success  Promise failure
 ~~~
 
-Write thành công không chứng minh server đã thực hiện nghiệp vụ. Ngược lại, write thất bại hoặc channel đóng cũng **không nhất thiết** chứng minh server chưa thực hiện side effect: kết nối có thể mất sau khi server xử lý nhưng trước khi client nhận được response.
+Write success does not prove the server executed business logic. Conversely, write failure or channel close **does not necessarily** prove the server skipped side effects: the connection may have dropped right after the server processed the request and before the client received the reply.
 
-### Một số tín hiệu lifecycle quan trọng
+### Important Lifecycle Signals
 
-- `channelActive()`: transport channel được kích hoạt.
-- `channelInactive()`: channel không còn active; thường là điểm chính để dọn pending per-channel.
-- `handlerRemoved()`: handler bị tháo trong khi có thể còn pending.
-- `exceptionCaught()`: lỗi pipeline, có thể khởi phát đóng và fail request.
-- `channel.closeFuture()`: thành phần ngoài pipeline theo dõi khi channel đóng.
-- `SslHandler.handshakeFuture()`: kết quả TLS handshake, không đồng nghĩa reply nghiệp vụ.
+- `channelActive()`: transport channel activated.
+- `channelInactive()`: channel is no longer active; usually the primary trigger to clean up per-channel pending requests.
+- `handlerRemoved()`: handler removed from pipeline while pending entries may exist.
+- `exceptionCaught()`: pipeline error, which may trigger closing and failing requests.
+- `channel.closeFuture()`: external observers watching when the channel closes.
+- `SslHandler.handshakeFuture()`: TLS handshake result, not a business reply.
 
-Không xây nhiều đường cleanup độc lập và không phối hợp tại cả `exceptionCaught()`, `channelInactive()` và `closeFuture()`. Các event này có thể cùng xuất hiện cho một sự cố.
+Do not build multiple uncoordinated cleanup paths across `exceptionCaught()`, `channelInactive()`, and `closeFuture()`. All three events can fire for a single failure.
 
-## 3. Mô hình vòng đời của một Pending request
+## 3. Lifecycle Model of a Pending Request
 
 ~~~text
 NEW
@@ -87,88 +87,88 @@ REGISTERED --> SENT/WAITING ---------> SUCCEEDED
    |
    +-- cannot write/register -------> FAILED
 
-Mỗi trạng thái kết thúc phải:
-  remove đúng pending entry
-  cancel timeout
-  release reference do entry sở hữu (nếu có)
-  complete Promise hoặc giữ trạng thái canceled của caller
+Every terminal state must:
+  remove the right pending entry
+  cancel the timeout
+  release references owned by the entry (if any)
+  complete Promise or preserve caller cancellation
 ~~~
 
-Một Pending thường chứa:
+A Pending record typically contains:
 
-| Trường | Vai trò | Cleanup |
+| Field | Role | Cleanup |
 | --- | --- | --- |
-| `requestId` | Ghép reply với caller | Xóa key khỏi registry |
-| `Promise<Reply>` | Kết quả cuối cho caller | Success, failure hoặc cancel |
-| Scheduled timeout | Giới hạn thời gian chờ | `cancel(false)` |
-| Metadata | Operation, deadline, trace | Bỏ tham chiếu khi kết thúc |
-| Retained `ByteBuf` (nếu có) | Payload riêng để retry hoặc xử lý | `release()` một lần cho reference do Pending sở hữu |
-| Token/generation | Chống callback cũ làm ảnh hưởng request mới | Kiểm tra identity trước cleanup |
+| `requestId` | Pairs reply with caller | Remove key from registry |
+| `Promise<Reply>` | Final outcome for caller | Succeed, fail, or stay cancelled |
+| Scheduled timeout | Bounds wait duration | `cancel(false)` |
+| Metadata | Operation, deadline, trace | Drop references on finish |
+| Retained `ByteBuf` (if any) | Private payload for retry/processing | `release()` once for Pending's owned reference |
+| Token/generation | Guards against stale callbacks hitting new requests | Verify identity before cleanup |
 
-### Sáu bất biến cần giữ
+### Six Invariants to Uphold
 
-1. Mỗi request ID chỉ có **một Pending hiện hành** trong scope của một connection.
-2. **Chỉ một nhánh hoàn tất thắng**: reply, timeout, cancellation, write failure hoặc close.
-3. Xóa Pending khỏi map **trước** khi kích hoạt các listener của Promise.
-4. Hủy timer khi kết thúc để không giữ request và tránh callback không cần thiết.
-5. Mỗi retained reference của Pending phải được release **đúng một lần**, không release thay reference của outbound pipeline hoặc worker.
-6. Sau khi client bắt đầu đóng, không tiếp nhận request mới vào registry thuộc Channel cũ.
+1. Each request ID has **at most one active Pending** within a connection's scope.
+2. **Only one completion branch wins**: reply, timeout, cancellation, write failure, or close.
+3. Remove Pending from the map **before** triggering Promise listeners.
+4. Cancel timers upon termination so requests aren't retained and unnecessary callbacks don't run.
+5. Every retained reference owned by Pending must be released **exactly once**, never releasing references owned by the outbound pipeline or workers.
+6. Once the client begins closing, stop accepting new requests into the old Channel's registry.
 
-Nếu handler nhận reply sau timeout, `pending.get(requestId)` đã không còn entry; reply phải được bỏ hoặc ghi metric, không thể hoàn tất một Promise khác.
+If the handler receives a reply after timeout, `pending.get(requestId)` returns nothing; drop or count the reply—never complete a different Promise.
 
-## 4. Per-channel registry và EventLoop confinement
+## 4. Per-Channel Registry and EventLoop Confinement
 
-Mô hình đơn giản và dễ chứng minh là mỗi TCP client Channel có một Pending handler riêng và mọi thay đổi map diễn ra trên **EventLoop sở hữu Channel đó**:
+A clean, provable model gives each TCP client Channel its own Pending handler and runs all map mutations on **that Channel's owning EventLoop**:
 
 ~~~java
 private final Map<Long, Pending> pending = new HashMap<>();
 ~~~
 
-Khi caller ở thread khác muốn gửi request, nó schedule một task về `channel.eventLoop()` hoặc `ctx.executor()`. Tương tự, timeout task, write failure listener và response handler đều thay đổi map theo thứ tự của executor đó.
+When a caller on another thread wants to send a request, it schedules a task onto `channel.eventLoop()` or `ctx.executor()`. Similarly, timeout tasks, write failure listeners, and response handlers all update the map serially on that executor.
 
-Điều này tránh việc phối hợp một tập các thao tác phức tạp trên `ConcurrentHashMap`. Một map thread-safe không tự bảo đảm cả chuỗi “tìm entry → xóa → cancel timer → release → complete Promise” là nguyên tử.
+This avoids coordinating multi-step operations over a `ConcurrentHashMap`. A thread-safe map alone does not make the combined sequence "lookup entry → remove → cancel timer → release → complete Promise" atomic.
 
-### Vì sao so sánh cả identity của Pending?
+### Why Compare Pending Object Identity Too?
 
-Chỉ tra theo ID có thể không đủ nếu ID được tái sử dụng hoặc callback giữ lại ID từ lần trước:
+Looking up solely by ID can be risky if IDs are ever reused or a callback captures an older ID:
 
 ~~~text
-Old request id=5 ---- timeout callback còn xếp hàng
+Old request id=5 ---- timeout callback still queued
             |
-            +-- old request complete, remove
+            +-- old request completes, removed
             |
-New request id=5 ---- add vào map
+New request id=5 ---- inserted into map
             |
-Old timeout chạy ---- nếu chỉ remove(5): xóa nhầm NEW request!
+Old timeout fires ---- if it just calls remove(5): deletes NEW request!
 ~~~
 
-Một cách phòng vệ:
+A defensive guard:
 
 ~~~java
 if (pending.get(operation.id) != operation) {
-    return; // Đây không còn là request hiện hành.
+    return; // This is no longer the active request.
 }
 pending.remove(operation.id);
 ~~~
 
-Ví dụ chính sẽ không tái dùng ID trong cùng một connection; identity guard vẫn làm các nhánh đua nhau hoàn tất dễ kiểm soát hơn. Khi reconnect, tạo registry/handler mới và coi connection generation là một phần định danh logic.
+Our main example never reuses IDs within the same connection; adding the identity guard still makes racing completion branches easier to reason about. On reconnect, instantiate a fresh registry/handler and treat connection generation as part of logical identity.
 
-## 5. Pipeline TCP client: frame, reply DTO và handler Pending
+## 5. TCP Client Pipeline: Framing, Reply DTO, and Pending Handler
 
-Giả sử giao thức demo dùng:
+Suppose the demo protocol uses:
 
 ~~~text
 +----------------------+----------------------+----------------+
 | length: 4 bytes      | requestId: 8 bytes   | UTF-8 body     |
 +----------------------+----------------------+----------------+
 
-length = 8 + số byte UTF-8
+length = 8 + UTF-8 byte count
 byte order = big-endian
-body tối đa 4096 bytes
-frame tối đa 4108 bytes
+max body = 4096 bytes
+max frame = 4108 bytes
 ~~~
 
-Dữ liệu TCP có thể phân mảnh hoặc gộp nhiều frame, nên phải decode framing trước khi ghép response vào Pending map.
+TCP data can arrive fragmented or coalesced, so framing must decode before correlating responses in the Pending map.
 
 ~~~text
 TCP inbound
@@ -181,9 +181,9 @@ TCP outbound
   <- PendingTcpClientHandler.send()
 ~~~
 
-Đừng dùng một lần `channelRead()` tương đương một reply; TCP chỉ cung cấp byte stream. `LengthFieldBasedFrameDecoder` đảm bảo handler sau nhận frame hoàn chỉnh.
+Never equate one `channelRead()` with one reply; TCP delivers a raw byte stream. `LengthFieldBasedFrameDecoder` ensures the downstream handler receives complete frames.
 
-### Hai DTO bất biến đơn giản
+### Two Simple Immutable DTOs
 
 ~~~java
 final class RequestPacket {
@@ -207,11 +207,11 @@ final class ReplyPacket {
 }
 ~~~
 
-Đây là DTO Java thường, không reference-counted. Việc copy dữ liệu vào String giúp Future phía caller không cần giữ pooled ByteBuf của decoder.
+These are plain Java DTOs, not reference-counted. Copying data into Strings avoids forcing caller Futures to retain pooled decoder ByteBufs.
 
-## 6. Codec ví dụ cho Netty 4.x
+## 6. Sample Codecs for Netty 4.x
 
-### RequestEncoder: ghi length, ID rồi payload
+### RequestEncoder: Write Length, ID, Then Payload
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -239,7 +239,7 @@ final class RequestEncoder extends MessageToByteEncoder<RequestPacket> {
 }
 ~~~
 
-### ReplyDecoder: chuyển một ByteBuf frame thành ReplyPacket
+### ReplyDecoder: Convert One ByteBuf Frame into ReplyPacket
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -268,18 +268,18 @@ final class ReplyDecoder extends MessageToMessageDecoder<ByteBuf> {
             frame.readerIndex(), frame.readableBytes(),
             StandardCharsets.UTF_8);
         out.add(new ReplyPacket(id, body));
-        // MessageToMessageDecoder auto-release input ByteBuf.
+        // MessageToMessageDecoder auto-releases input ByteBuf.
     }
 }
 ~~~
 
-`ReplyDecoder` copy dữ liệu sang String, nhờ vậy không chuyển ownership ByteBuf sang tầng caller. Nếu một decoder phát `ByteBufHolder` hoặc retained slice thay vì DTO, Pending handler phải có hợp đồng rõ để release khi response không còn người nhận.
+`ReplyDecoder` copies into a String so ByteBuf ownership does not leak to callers. If a decoder instead emits a `ByteBufHolder` or retained slice, the Pending handler must define explicit release rules whenever responses have no recipient.
 
-**Phạm vi ví dụ:** đây là protocol học tập, không bao gồm authentication, checksum, message type, version negotiation hay retry. Những yếu tố đó phải được thêm theo giao thức ứng dụng thực tế.
+**Example scope:** this is an educational protocol omitting authentication, checksums, message types, version negotiation, and retries. Add those per real application protocol specs.
 
-## 7. PendingTcpClientHandler: triển khai một registry per-channel
+## 7. PendingTcpClientHandler: Implementing a Per-Channel Registry
 
-Đây là đoạn code trung tâm của bài. Handler nhận `ReplyPacket` đã decode, đăng ký mỗi outbound request vào Map, theo dõi timeout và fail tất cả khi Channel không còn active. API `send()` có thể được caller gọi từ thread ngoài EventLoop: code sẽ schedule thao tác thay đổi map và write về executor của Channel.
+This is the core code of the lesson. The handler accepts decoded `ReplyPacket`s, registers each outbound request in the Map, tracks timeouts, and fails all entries when the Channel becomes inactive. Callers can invoke `send()` from outside the EventLoop: the code schedules map mutations and writes onto the Channel's executor.
 
 ~~~java
 import io.netty.channel.ChannelFuture;
@@ -323,7 +323,7 @@ public final class PendingTcpClientHandler
     private final int maxInflight;
     private volatile ChannelHandlerContext context;
 
-    // Chỉ các task trên channel EventLoop được sửa các field này.
+    // Only tasks on the channel's EventLoop may mutate these fields.
     private long nextId;
     private boolean stopped;
 
@@ -340,8 +340,8 @@ public final class PendingTcpClientHandler
     }
 
     /**
-     * Trả Netty Future của response, KHÔNG trả ChannelFuture của write.
-     * Caller không được sync()/await() trên I/O EventLoop.
+     * Returns the response Netty Future, NOT the write ChannelFuture.
+     * Callers must never call sync()/await() on the I/O EventLoop.
      */
     public Future<ReplyPacket> send(String body, long timeoutMillis) {
         ChannelHandlerContext ctx = context;
@@ -365,7 +365,7 @@ public final class PendingTcpClientHandler
             try {
                 ctx.executor().execute(task);
             } catch (RejectedExecutionException stoppedExecutor) {
-                // Chưa register Pending và chưa tạo outbound ByteBuf.
+                // Pending not registered yet and no outbound ByteBuf created.
                 completion.tryFailure(stoppedExecutor);
             }
         }
@@ -379,7 +379,7 @@ public final class PendingTcpClientHandler
             long timeoutMillis,
             Promise<ReplyPacket> completion) {
 
-        // Caller có thể cancel khi task còn nằm trong EventLoop queue.
+        // Caller may have cancelled while task sat in EventLoop queue.
         if (completion.isDone()) {
             return;
         }
@@ -415,7 +415,7 @@ public final class PendingTcpClientHandler
             return;
         }
 
-        // Caller hủy Promise: dọn entry/timer trong cùng EventLoop.
+        // Caller cancels Promise: clean entry/timer on same EventLoop.
         completion.addListener(future -> {
             if (!future.isCancelled()) {
                 return;
@@ -428,13 +428,13 @@ public final class PendingTcpClientHandler
                     ctx.executor().execute(
                         () -> removeIfCurrent(operation));
                 } catch (RejectedExecutionException ignored) {
-                    // Close/handlerRemoved là fallback cleanup;
-                    // khi shutdown hãy close Channel trước executor.
+                    // Close/handlerRemoved provides fallback cleanup;
+                    // during shutdown, close Channel before executor.
                 }
             }
         });
 
-        // Cancel có thể xảy ra giữa registration và thao tác write.
+        // Cancellation could occur between registration and write.
         if (completion.isDone()) {
             removeIfCurrent(operation);
             return;
@@ -446,7 +446,7 @@ public final class PendingTcpClientHandler
 
             writeFuture.addListener(future -> {
                 if (future.isSuccess()) {
-                    return; // Write OK nhưng vẫn đang chờ reply.
+                    return; // Write OK, still awaiting reply.
                 }
 
                 Throwable cause = future.cause();
@@ -462,17 +462,17 @@ public final class PendingTcpClientHandler
                         ctx.executor().execute(
                             () -> failIfCurrent(operation, failure));
                     } catch (RejectedExecutionException ignored) {
-                        // Shutdown/close path sẽ dọn registry.
+                        // Shutdown/close path cleans up registry.
                     }
                 }
             });
         } catch (RuntimeException writeError) {
-            // RequestPacket là DTO thường, không giữ ByteBuf riêng.
+            // RequestPacket is a plain DTO holding no separate ByteBuf.
             failIfCurrent(operation, writeError);
         }
     }
 
-    // Chỉ chạy trên EventLoop.
+    // Runs only on EventLoop.
     private void removeIfCurrent(Pending operation) {
         if (pending.get(operation.id) != operation) {
             return;
@@ -482,7 +482,7 @@ public final class PendingTcpClientHandler
         operation.cancelTimer();
     }
 
-    // Chỉ chạy trên EventLoop.
+    // Runs only on EventLoop.
     private void failIfCurrent(Pending operation, Throwable cause) {
         if (pending.get(operation.id) != operation) {
             return;
@@ -498,8 +498,8 @@ public final class PendingTcpClientHandler
 
         Pending operation = pending.remove(reply.id);
         if (operation == null) {
-            // Reply muộn, trùng, không có request chờ hay ID sai.
-            // Ghi metric và bỏ qua, không kết thúc Promise khác.
+            // Late, duplicate, unsolicited, or mismatched ID reply.
+            // Count metric and drop; never complete another Promise.
             return;
         }
 
@@ -510,7 +510,7 @@ public final class PendingTcpClientHandler
     private void failAll(Throwable cause) {
         stopped = true;
 
-        // Clear trước khi kích hoạt listener của bất kỳ Promise nào.
+        // Clear before triggering any Promise listeners.
         List<Pending> snapshot = new ArrayList<>(pending.values());
         pending.clear();
 
@@ -542,44 +542,44 @@ public final class PendingTcpClientHandler
         ctx.close();
     }
 
-    // Chỉ gọi trên EventLoop, hoặc từ test không có I/O chạy song song.
+    // Call only on EventLoop, or in tests without concurrent I/O.
     public int pendingCount() {
         return pending.size();
     }
 }
 ~~~
 
-### Đọc logic của handler
+### Reading the Handler's Logic
 
-| Method | Đường đi | Tác dụng |
+| Method | Path | Effect |
 | --- | --- | --- |
-| `send()` | API của caller | Tạo Promise và đưa việc register sang EventLoop |
-| `registerAndWrite()` | EventLoop | Kiểm tra quota/active, cấp ID, đăng ký, timer rồi write |
-| `channelRead0()` | Response inbound | Xóa Pending, hủy timer, complete success |
-| `failIfCurrent()` | Timeout hoặc write failure | Kết thúc đúng entry nếu còn hiện hành |
-| `removeIfCurrent()` | Caller cancellation | Xóa entry và timer, không ghi đè trạng thái canceled |
-| `failAll()` | Channel close, fatal error, handler removal | Clear registry; fail mọi request chưa hoàn tất |
-| `channelInactive()` | TCP Channel không active | Fail-all, rồi forward lifecycle |
-| `handlerRemoved()` | Pipeline thay/gỡ handler | Dọn Pending dù Channel chưa đóng |
+| `send()` | Caller API | Creates Promise and dispatches registration onto EventLoop |
+| `registerAndWrite()` | EventLoop | Checks quota/active, allocates ID, registers, schedules timer, writes |
+| `channelRead0()` | Inbound response | Removes Pending, cancels timer, completes success |
+| `failIfCurrent()` | Timeout or write failure | Terminates entry only if still current |
+| `removeIfCurrent()` | Caller cancellation | Removes entry and timer without overwriting cancelled state |
+| `failAll()` | Channel close, fatal error, handler removal | Clears registry; fails all unfinished requests |
+| `channelInactive()` | TCP Channel inactive | Fail-all, then forwards lifecycle |
+| `handlerRemoved()` | Handler swapped/removed from pipeline | Cleans Pending even while Channel remains open |
 
-**Phạm vi thread:** các method thay đổi map phải chạy trên executor của Channel. `context` được khai báo volatile để API của caller từ thread khác có thể nhìn thấy context đã được gắn; nó **không** biến Map thành cấu trúc concurrent.
+**Thread scope:** methods mutating the map must run on the Channel's executor. `context` is declared `volatile` so external caller threads see the installed context; that does **not** make the Map concurrent.
 
-**Phạm vi ownership:** code dùng `RequestPacket` và `ReplyPacket` là DTO bất biến theo quy ước nên không cần release trong Pending. Nếu sửa API để giữ `ByteBuf`/holder, phải thêm cleanup reference riêng vào mỗi đường kết thúc.
+**Ownership scope:** code uses `RequestPacket` and `ReplyPacket` as immutable DTOs by convention, so Pending needs no buffer release. If modified to store `ByteBuf`/holders, add reference cleanup to every terminal path.
 
-## 8. Tại sao clear map trước khi fail Promise?
+## 8. Why Clear the Map Before Failing Promises?
 
-Một đoạn cleanup sai thứ tự có thể gây reentrancy:
+Wrong cleanup ordering introduces reentrancy bugs:
 
 ~~~java
-// Không nên: Promise listener có thể truy cập registry
-// khi entry cũ vẫn còn trong map.
+// Avoid: Promise listener may inspect registry while
+// stale entries are still sitting in the map.
 for (Pending operation : pending.values()) {
     operation.result.tryFailure(new ClosedChannelException());
 }
 pending.clear();
 ~~~
 
-Mẫu an toàn hơn:
+Safer pattern:
 
 ~~~java
 List<Pending> snapshot = new ArrayList<>(pending.values());
@@ -591,11 +591,11 @@ for (Pending operation : snapshot) {
 }
 ~~~
 
-Giả sử listener của Promise A chạy ngay và query `pendingCount()`, nó sẽ thấy map đã rỗng. Nếu listener cố gửi request mới trên Channel đã đóng, `stopped` hoặc `isActive()` ngăn đăng ký.
+If Promise A's listener runs inline and queries `pendingCount()`, it sees an empty map. If that listener tries sending a new request on the closed Channel, `stopped` or `isActive()` rejects registration.
 
-### Dọn lặp phải an toàn
+### Repeated Cleanup Must Be Safe
 
-Một lỗi có thể tạo chuỗi:
+A single error can trigger a chain:
 
 ~~~text
 exceptionCaught()
@@ -607,13 +607,13 @@ exceptionCaught()
    -> failAll(ClosedChannelException)
 ~~~
 
-Nhờ snapshot và `pending.clear()` ngay từ lần đầu, những lần sau không còn Pending để fail lại. `tryFailure()` cũng tránh ném exception nếu Promise đã completed/canceled. Nhưng nó không thay thế việc dọn timer và reference đúng owner.
+Because of snapshotting and `pending.clear()` on the first call, subsequent calls find zero Pending entries left to fail again. `tryFailure()` also avoids throwing if a Promise is already completed/cancelled. Still, that does not replace cancelling timers and releasing owned references properly.
 
-Nếu mỗi Pending có retained ByteBuf, hãy tập trung cleanup trong một method được gọi **chỉ khi entry đã bị xóa khỏi registry**. Đừng release buffer trực tiếp ở cả `exceptionCaught()` và `channelInactive()` theo hai đường không phối hợp.
+If each Pending holds a retained ByteBuf, centralize cleanup in one helper invoked **only after removing the entry from the registry**. Never release buffers directly in both `exceptionCaught()` and `channelInactive()` across two uncoordinated paths.
 
-## 9. Race: response, timeout, cancel và close cùng đến
+## 9. Race: Response, Timeout, Cancel, and Close Arriving Together
 
-Vì các thay đổi Pending được serialize trên EventLoop, hành vi sẽ phụ thuộc task nào được xử lý trước.
+Because Pending mutations serialize on the EventLoop, behavior depends on which task executes first.
 
 ~~~text
 EventLoop queue: [reply #17] [channelInactive] [timeout #17]
@@ -621,12 +621,12 @@ EventLoop queue: [reply #17] [channelInactive] [timeout #17]
 Reply #17:
   pending.remove(17) -> promise.trySuccess(reply)
 channelInactive:
-  failAll() -> chỉ fail các entry còn lại
+  failAll() -> fails only remaining entries
 Timeout #17:
-  pending.get(17) == null -> bỏ qua
+  pending.get(17) == null -> ignored
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 EventLoop queue: [channelInactive] [reply #17] [timeout #17]
@@ -634,27 +634,27 @@ EventLoop queue: [channelInactive] [reply #17] [timeout #17]
 channelInactive:
   pending.clear(); promise.tryFailure(ClosedChannelException)
 Reply #17:
-  không có pending -> bỏ qua
+  no pending -> ignored
 Timeout #17:
-  identity guard không khớp -> bỏ qua
+  identity guard mismatch -> ignored
 ~~~
 
-Lưu ý `Promise.cancel(false)` có thể được gọi từ thread khác và khiến Future hoàn tất ở thời điểm bất kỳ. Listener cancellation chỉ schedule dọn map lên EventLoop; mọi nhánh còn lại phải dùng `trySuccess()`/`tryFailure()` và chấp nhận có thể trả false nếu caller đã cancel.
+Note `Promise.cancel(false)` can be called from another thread and complete the Future at any instant. The cancellation listener only schedules map removal onto the EventLoop; every other branch must use `trySuccess()`/`tryFailure()` and tolerate returning `false` if the caller already cancelled.
 
-### Cancellation không có nghĩa server đã hủy
+### Cancellation Does Not Mean the Server Cancelled
 
 ~~~java
 Future<ReplyPacket> result = clientHandler.send("charge", 5000);
 result.cancel(false);
 ~~~
 
-Local Future trở thành canceled. Nếu request đã ra socket, server vẫn có thể xử lý lệnh `charge`. Muốn yêu cầu server dừng, protocol cần message riêng như `CANCEL(requestId)`; ngay cả vậy, cancellation vẫn có thể đến sau khi server hoàn thành.
+The local Future becomes cancelled. If the request already hit the socket, the server can still process the `charge` command. To ask the server to stop, the protocol needs an explicit message like `CANCEL(requestId)`; even then, cancellation may arrive after the server finishes.
 
-Do đó đừng tự suy ra rằng request chưa gây side effect chỉ vì client đã cancel hoặc kết nối đã ngắt.
+Never assume a request had no side effects just because the client cancelled or disconnected.
 
-## 10. Write failure không phải response failure của toàn bộ connection
+## 10. Write Failure Is Not a Connection-Wide Response Failure
 
-Nếu outbound write không thực hiện được, Netty hoàn tất `ChannelFuture` của thao tác ghi đó với lỗi. Pending handler phải fail **đúng** request tương ứng:
+If an outbound write fails, Netty fails that write's `ChannelFuture`. The Pending handler must fail **that specific request**:
 
 ~~~java
 ChannelFuture write = ctx.writeAndFlush(
@@ -667,19 +667,19 @@ write.addListener(f -> {
 });
 ~~~
 
-Trong ví dụ toàn diện, listener đưa việc cập nhật registry về EventLoop khi cần. Lỗi write có thể do encoder từ chối payload, Channel đã đóng, transport lỗi hoặc một outbound handler từ chối message.
+In the full example, the listener dispatches registry updates back to the EventLoop when needed. Write errors can stem from encoder rejection, a closed Channel, transport errors, or an outbound handler rejecting the message.
 
-**Write thành công không được complete request Promise success.** Client vẫn phải chờ response ứng dụng hoặc deadline. Nếu chỉ `ChannelFuture.isSuccess()` đã được coi là request success thì một packet được chấp nhận để ghi nhưng server chưa hề trả lời cũng được báo thành công sai.
+**Write success must never mark the request Promise successful.** The client must still wait for the application response or deadline. Treating `ChannelFuture.isSuccess()` as request success falsely succeeds even when the server never answers.
 
-### Một write fail có luôn đồng nghĩa server chưa làm việc?
+### Does a Failed Write Always Mean the Server Did Nothing?
 
-Không. TCP không cung cấp một cơ chế xác nhận rằng server đã **thực hiện side effect nghiệp vụ**. Một packet có thể được server nhận và xử lý trước khi client phát hiện connection reset.
+No. TCP provides no confirmation of whether the server **executed business side effects**. A packet may reach and be processed by the server right before the client sees a connection reset.
 
-Vì thế, lỗi `ClosedChannelException` hay `IOException` **không tự cho phép retry không giới hạn**. Với các operation không idempotent (tạo đơn, trừ tiền, ghi audit), cần idempotency key và policy chống thực hiện trùng ở server.
+Hence `ClosedChannelException` or `IOException` **does not automatically make unlimited retries safe**. Non-idempotent operations (creating orders, charging accounts, writing audit logs) need idempotency keys and server-side deduplication policies.
 
-### Nếu outbound handler tự drop message
+### If an Outbound Handler Drops a Message Itself
 
-Một `ChannelOutboundHandlerAdapter.write(...)` khi quyết định bỏ message phải hoàn tất `ChannelPromise` bằng failure và release message nếu message reference-counted mà handler đã nhận ownership:
+A `ChannelOutboundHandlerAdapter.write(...)` deciding to drop a message must fail the `ChannelPromise` and release the message if it is reference-counted and the handler took ownership:
 
 ~~~java
 @Override
@@ -696,28 +696,28 @@ public void write(
 }
 ~~~
 
-Các thành phần `overloaded()` và admission policy do ứng dụng định nghĩa. Nếu drop mà không fail promise, pending handler có thể không biết write thất bại.
+`overloaded()` and the admission policy are application-defined. Dropping without failing the promise leaves the Pending handler unaware the write failed.
 
-## 11. Pending giữ ByteBuf: phải dọn đúng reference mình sở hữu
+## 11. Pending Retaining ByteBufs: Release Only Your Own Reference
 
-Trong ví dụ chính, Pending chỉ giữ Promise, ID và timer. Với binary protocol, registry có thể giữ payload để retry hoặc tái mã hóa. Khi đó cần tách hai quyền sở hữu:
+In the main example, Pending holds only the Promise, ID, and timer. For binary protocols, the registry might hold payloads for retries or re-encoding. Separate the two ownerships:
 
 ~~~text
-              request ByteBuf được tạo
+              request ByteBuf allocated
                       |
             +---------+---------+
             |                   |
   outbound pipeline        pending registry
-   sở hữu ref ghi         sở hữu ref được retain/copy
+   owns write ref           owns retained/copied ref
             |                   |
- Netty/handler release   response / failure / timeout / cancel / close
+ Netty/handler releases    response / failure / timeout / cancel / close
                                 |
                            release owned ref
 ~~~
 
-**Tuyệt đối không release lại ByteBuf gốc đã bàn giao cho `ctx.writeAndFlush()`** chỉ vì request Promise thất bại. Pipeline quản lý outbound message đã nhận. Nếu Pending muốn giữ dữ liệu riêng, phải acquire reference riêng trước khi chuyển quyền outbound.
+**Never re-release the original ByteBuf handed to `ctx.writeAndFlush()`** just because the request Promise failed. The pipeline manages received outbound messages. If Pending needs its own copy, acquire a separate reference before handing off outbound.
 
-### Ví dụ class Pending có retained snapshot
+### Example Pending Class with a Retained Snapshot
 
 ~~~java
 final class PendingBinary {
@@ -727,7 +727,7 @@ final class PendingBinary {
 
     PendingBinary(Promise<ReplyPacket> result, ByteBuf original) {
         this.result = result;
-        // Tạo thêm một reference cho registry.
+        // Acquire an extra reference for the registry.
         this.savedPayload = original.retainedDuplicate();
     }
 
@@ -741,30 +741,30 @@ final class PendingBinary {
 }
 ~~~
 
-Đây là **khung ownership**, không phải replacement trực tiếp cho ví dụ handler. Chỉ gọi `cleanupOwnedResources()` đúng một lần sau khi entry đã bị lấy khỏi map. `retainedDuplicate()` chia sẻ backing storage với original; không sửa dữ liệu dùng chung sau khi chuyển sang outbound pipeline. Nếu có race đọc/ghi ở nhiều thread, cân nhắc copy thành DTO bất biến.
+This is an **ownership skeleton**, not a drop-in replacement for the handler example. Call `cleanupOwnedResources()` once and only once after removing the entry from the map. `retainedDuplicate()` shares backing storage with `original`; never mutate shared data after passing to outbound. If multiple threads might read/write concurrently, copy into an immutable DTO instead.
 
-### Nếu Future trả trực tiếp ByteBuf
+### If a Future Directly Returns a ByteBuf
 
-Giả sử inbound decoder phát retained `ByteBuf` cho `SimpleChannelInboundHandler<ByteBuf>`. Lớp này mặc định auto-release input sau callback. Không được làm:
+Suppose an inbound decoder emits a retained `ByteBuf` into `SimpleChannelInboundHandler<ByteBuf>`. By default, this class auto-releases the input after the callback. Never do this:
 
 ~~~java
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, ByteBuf response) {
-    operation.result.trySuccess(response); // SAI nếu không retain/copy.
-    // Callback kết thúc, framework auto-release response.
+    operation.result.trySuccess(response); // WRONG without retain/copy.
+    // Callback returns, framework auto-releases response.
 }
 ~~~
 
-Nếu caller cần dùng response sau callback, nó phải nhận reference hợp lệ riêng hoặc bản copy; sau đó API phải quy định **caller chịu trách nhiệm release**. Với payload nhỏ, chuyển thành DTO/String độc lập như `ReplyPacket` thường giúp tránh lỗi.
+If the caller needs the response after the callback, pass a dedicated retained reference or copy, and document **caller responsibility for release**. For small payloads, converting to an independent DTO/String like `ReplyPacket` prevents bugs.
 
-### Worker đã sở hữu reference riêng
+### Workers Owning Separate References
 
-Nếu dữ liệu được `retain()` cho worker xử lý bất đồng bộ, việc Channel đóng không tự dừng worker. Worker phải release reference của chính nó trong `finally`. Handler cleanup không được release **reference cuối mà worker đang dùng** nếu chưa có hợp đồng ownership/đồng bộ phù hợp.
+If data is `retain()`ed for an async worker, closing the Channel does not stop the worker. The worker must release its own reference in `finally`. Handler cleanup must never release the **final reference held by an active worker** without explicit ownership/synchronization contracts.
 
-## 12. Timeout và callback đến muộn
+## 12. Timeouts and Late Callbacks
 
-Per-request timeout xử lý tình huống server im lặng nhưng TCP socket vẫn active. Một deadline cần được đặt ngay sau khi Pending đăng ký.
+Per-request timeouts handle silent servers while the TCP socket stays active. Schedule a deadline right after registering Pending:
 
 ~~~java
 operation.timer = ctx.executor().schedule(
@@ -775,27 +775,27 @@ operation.timer = ctx.executor().schedule(
     TimeUnit.MILLISECONDS);
 ~~~
 
-Nếu response đến trước deadline, Pending bị xóa và timer bị cancel. Nếu timeout đến trước response, Promise fail, registry xóa entry, và response đến muộn bị bỏ qua.
+If the response arrives before deadline, Pending is removed and the timer is cancelled. If the timeout fires first, the Promise fails, the registry drops the entry, and any late response is ignored.
 
-Không giữ operation trong `Map` đến hết hạn timeout nếu caller đã cancel; như vậy các Future canceled vẫn chiếm quota và giữ tài nguyên. Listener cancellation phải remove entry ngay khi EventLoop xử lý sự kiện hủy.
+Do not leave cancelled operations sitting in the `Map` until timeout expires; doing so lets cancelled Futures consume quota and retain resources. Cancellation listeners must remove entries as soon as the EventLoop processes cancellation.
 
-### Vì sao timer.cancel(false) không giải quyết mọi race?
+### Why Doesn't timer.cancel(false) Eliminate Every Race?
 
-`cancel(false)` yêu cầu hủy timer nếu nó còn có thể bị hủy. Một timeout callback có thể đã được xếp hàng hoặc đang chạy. Vì vậy callback **vẫn cần identity guard**; không dùng cancel timer làm bằng chứng duy nhất rằng cleanup sẽ không xảy ra lần nữa.
+`cancel(false)` requests cancellation if the timer has not yet fired. A timeout callback might already be queued or running. Hence the callback **still needs the identity guard**; never treat timer cancellation as sole proof that cleanup won't run again.
 
-### Per-request deadline khác reader idle timeout
+### Per-Request Deadline vs. Reader Idle Timeout
 
-- **Request deadline:** yêu cầu cụ thể chưa có response trong thời gian cho phép.
-- **Reader idle:** channel không có inbound bytes trong khoảng cấu hình.
-- **Connect timeout:** chưa kết nối được đến server.
-- **TLS handshake timeout:** TLS chưa hoàn thành.
-- **Application session timeout:** phiên đã mở nhưng không còn hợp lệ.
+- **Request deadline:** a specific request received no response within its allowed duration.
+- **Reader idle:** no inbound bytes arrived on the channel within a configured window.
+- **Connect timeout:** failed to establish TCP connection.
+- **TLS handshake timeout:** TLS did not finish.
+- **Application session timeout:** an open session is no longer valid.
 
-Một channel vẫn nhận heartbeat đều đặn nhưng request nghiệp vụ vẫn có thể chờ quá deadline. Do đó không nên thay request timeout bằng `IdleStateHandler`.
+A channel continuously receiving heartbeats can still have business requests waiting past their deadlines. Never replace per-request timeouts with `IdleStateHandler`.
 
-## 13. Reconnect: không chuyển Pending của Channel cũ sang Channel mới
+## 13. Reconnect: Never Migrate an Old Channel's Pending Entries to a New Channel
 
-Khi TCP connection mất, connection manager có thể mở Channel mới. Mỗi Channel mới phải có Pending registry và handler riêng:
+When a TCP connection drops, a connection manager may open a new Channel. Each new Channel must get its own Pending registry and handler:
 
 ~~~text
 Generation 1
@@ -807,51 +807,51 @@ Generation 1
         v
 Generation 2
   Channel B
-  pending {id=1, id=2,...}  // registry MỚI
+  pending {id=1, id=2,...}  // NEW registry
 ~~~
 
-Việc trùng request ID giữa hai Channel không nhất thiết sai khi ID có scope per-connection. Điều nguy hiểm là giữ callback cũ của Channel A rồi dùng nó để tra map của Channel B.
+Reusing request ID numbers between two Channels isn't inherently broken when IDs are scoped per connection. What's dangerous is letting an old callback from Channel A look up or mutate Channel B's map.
 
-### Phân biệt ba loại định danh
+### Distinguish Three Types of Identifiers
 
-| Định danh | Dùng để |
+| Identifier | Used To |
 | --- | --- |
-| `requestId` | Ghép một response với request trong một protocol session |
-| Connection generation/epoch | Phân biệt vòng đời của các Channel |
-| Idempotency key | Giảm rủi ro thực hiện side effect hai lần qua retry/reconnect |
+| `requestId` | Match a response to a request within one protocol session |
+| Connection generation/epoch | Distinguish lifecycles across Channels |
+| Idempotency key | Mitigate duplicate side effects across retries/reconnects |
 
-Tầng retry có thể tạo request mới trên Channel B, nhưng phải làm theo quyết định nghiệp vụ: có được retry không, retry bao nhiêu lần, deadline tổng bao lâu, và server có hỗ trợ deduplication không.
+The retry layer may issue new requests on Channel B, governed by business rules: is retry allowed, how many attempts, overall deadline, and server deduplication support?
 
-**Không tự retry mọi Pending vừa fail vì closed channel.** Nếu server đã thực hiện operation nhưng reply mất trên mạng, retry không có idempotency key có thể tạo side effect trùng.
+**Never automatically retry every Pending failed due to closed channel.** If the server executed the operation and the reply was lost in transit, retrying without an idempotency key causes duplicate side effects.
 
-### Callback từ phiên cũ
+### Callbacks From Old Sessions
 
-Một tác vụ backend, timer hoặc write listener của Channel A có thể trả về sau khi B đã active. Nó chỉ được thao tác với owner/token của A và không được publish kết quả vào pending registry của B trừ khi tầng retry đã thiết lập một quan hệ mới có kiểm soát.
+A backend task, timer, or write listener from Channel A may fire after B becomes active. It must touch only A's owner/token and never publish results into B's pending registry unless the retry layer established a controlled new mapping.
 
-Nếu dùng global map thay vì per-channel handler, key ít nhất phải phân biệt connection generation và request ID, đồng thời dọn entry của generation cũ khi close.
+If using a global map instead of per-channel handlers, keys must distinguish connection generation plus request ID, and all entries for an old generation must be purged on close.
 
-## 14. Backpressure: dọn khi close không thay cho giới hạn khi đang mở
+## 14. Backpressure: Cleanup on Close Does Not Replace Limits While Open
 
-Ngay cả khi tất cả Pending đều được cleanup đúng lúc, server chậm có thể làm số yêu cầu chờ tăng quá lớn:
+Even when every Pending cleans up properly on close, a slow server can cause waiting requests to swell enormously:
 
 ~~~text
-1000 requests/giây
-  x 10 giây backend không phản hồi
-  = khoảng 10.000 Pending đang tồn tại
+1000 requests/second
+  x 10 seconds unresponsive backend
+  = ~10,000 live Pending entries
 ~~~
 
-Mỗi Pending có Promise, timer, metadata và có thể payload. Bộ nhớ có thể tăng mạnh dù không có leak sau khi close.
+Each Pending holds a Promise, timer, metadata, and possibly payloads. Memory can spike dramatically even with zero post-close leaks.
 
-Cần đặt **ít nhất hai loại giới hạn**:
+Enforce **at least two types of bounds**:
 
-| Giới hạn | Bảo vệ |
+| Limit | Protects |
 | --- | --- |
-| `maxInflight` | Số request đang chờ response và Promise/timer/metadata |
-| `Channel.isWritable()`, write watermarks | Lượng dữ liệu outbound đang chờ ghi trên Channel |
+| `maxInflight` | Count of requests awaiting replies plus Promises/timers/metadata |
+| `Channel.isWritable()`, write watermarks | Outbound byte volume queued on the Channel |
 
-`isWritable()` là tín hiệu về outbound buffer, không phản ánh đầy đủ số request backend chưa hoàn tất. Có thể outbound queue rỗng nhưng pending map vẫn đầy vì server đã nhận toàn bộ request và đang xử lý chậm.
+`isWritable()` reflects outbound buffer pressure, not all unfinished backend requests. Outbound queues can be empty while the pending map is packed because the server accepted all requests and is processing slowly.
 
-Một policy fail-fast:
+A fail-fast policy:
 
 ~~~java
 if (pending.size() >= maxInflight) {
@@ -867,34 +867,34 @@ if (!ctx.channel().isWritable()) {
 }
 ~~~
 
-Thêm kiểm tra `isWritable()` trước điểm register/write nếu ứng dụng muốn áp dụng fail-fast; code ví dụ chính minh họa giới hạn pending, còn kiểm tra writability là một policy mở rộng.
+Add the `isWritable()` check before registering/writing if your app enforces fail-fast; the main code sample demonstrates the pending count cap, while writability checks are an extension policy.
 
-### Queue đang chờ connect nằm ở đâu?
+### Where Does the Pre-Connect Waiting Queue Live?
 
-Nếu caller có thể gửi request khi chưa READY, connection manager có thể giữ một bounded queue chờ connect. Queue này **không nằm trong pending map của handler**, vì chưa có Channel để gửi.
+If callers can submit requests before READY, the connection manager may hold a bounded pre-connect queue. That queue **does not live inside the handler's pending map**, since no Channel exists to write to yet.
 
-Khi connect fail, shutdown hoặc client bị vô hiệu hóa, connection manager cũng phải fail/cancel mọi Future trong waiting queue, hủy timer và release payload mà queue sở hữu.
+On connect failure, shutdown, or client disablement, the connection manager must also fail/cancel all Futures in that waiting queue, cancel timers, and release queue-owned payloads.
 
-Không có một callback `channelInactive()` nào có thể tự khám phá mọi queue do các tầng khác tạo ra.
+No `channelInactive()` callback can automatically discover queues owned by external layers.
 
-## 15. Không chặn EventLoop trong cleanup
+## 15. Never Block the EventLoop During Cleanup
 
-Những cách làm sau là sai khi chạy trên I/O EventLoop:
+Doing this on an I/O EventLoop is wrong:
 
 ~~~java
 @Override
 public void channelInactive(ChannelHandlerContext ctx)
         throws Exception {
     for (Pending p : pending.values()) {
-        p.result.awaitUninterruptibly(); // SAI: chờ kết quả không thể tới.
+        p.result.awaitUninterruptibly(); // WRONG: waits for replies that can never arrive.
     }
     super.channelInactive(ctx);
 }
 ~~~
 
-Kết nối đã đóng, nên chờ reply trong chính callback đóng Channel có thể khiến EventLoop treo. Nhiều connection khác được EventLoop đó quản lý cũng sẽ bị ảnh hưởng.
+The connection is closed, so waiting for replies inside the close callback hangs the EventLoop—disrupting every other connection managed by that EventLoop.
 
-Cách đúng là **complete failure** nhanh:
+The right approach is fast **failure completion**:
 
 ~~~java
 List<Pending> snapshot = new ArrayList<>(pending.values());
@@ -906,33 +906,33 @@ for (Pending p : snapshot) {
 }
 ~~~
 
-Một listener của Future cũng không nên làm JDBC, HTTP blocking, file I/O hoặc xử lý CPU nặng ngay trên EventLoop. Hãy chuyển phần việc nặng sang bounded worker executor; khi executor từ chối task, phải dọn resource do caller còn sở hữu.
+Future listeners must likewise never run JDBC, blocking HTTP, file I/O, or heavy CPU work on the EventLoop. Offload heavy work to a bounded worker executor, and when that executor rejects tasks, release any caller-owned resources.
 
-### Cleanup hàng loạt có thể tốn thời gian
+### Bulk Cleanup Can Still Take Time
 
-Nếu một Channel có hàng trăm nghìn Pending, việc tạo snapshot và fail tất cả trên EventLoop vẫn gây lag. Đó là thêm một lý do để có `maxInflight` hữu hạn, hạn mức payload và deadline. Nếu cần thiết kế batching cleanup, phải bảo đảm Channel đã stopped, không cho register mới và có owner rõ cho phần Pending chưa được fail.
+If a Channel holds hundreds of thousands of Pending entries, copying a snapshot and failing all of them on the EventLoop causes lag. That is another reason to enforce bounded `maxInflight`, payload caps, and deadlines. If designing batched cleanup, ensure the Channel is stopped, reject new registrations, and maintain clear ownership over not-yet-failed entries.
 
-## 16. Half-close, TLS và lỗi transport không phát hiện tức thì
+## 16. Half-Close, TLS, and Non-Immediate Transport Failures
 
-### TCP half-close
+### TCP Half-Close
 
-TCP có thể đóng riêng chiều gửi hoặc chiều nhận. Nếu cấu hình cho phép half-closure, việc peer đóng chiều gửi có thể khiến client không thể nhận reply mới dù Channel chưa hoàn toàn inactive.
+TCP can close input and output independently. If half-closure is enabled, the peer closing its write side prevents the client from receiving new replies even before the Channel becomes fully inactive.
 
-Tùy giao thức, client có thể xử lý `ChannelInputShutdownEvent` để fail các Pending ngay khi chiều đọc bị đóng, thay vì đợi `channelInactive()`. Nếu giao thức có semantics đặc biệt cho half-close, phải định nghĩa rõ request nào vẫn có thể hoàn tất.
+Depending on the protocol, clients can handle `ChannelInputShutdownEvent` to fail Pending entries immediately when the read side closes, instead of waiting for `channelInactive()`. If the protocol assigns special semantics to half-close, specify clearly which requests may still complete.
 
 ### TLS
 
-Với TLS, `SslHandler.handshakeFuture()` cần hoàn tất và xác minh peer trước khi client gửi message nhạy cảm. TCP `channelActive()` chưa đồng nghĩa TLS và application protocol sẵn sàng.
+With TLS, `SslHandler.handshakeFuture()` must complete and verify the peer before sending confidential messages. TCP `channelActive()` does not mean TLS and application protocols are ready.
 
-Nếu handshake fail, đóng Channel và dọn cả pending map lẫn waiting queue ngoài handler. Khi TLS bị đóng trong lúc đang chờ response, `SslHandler` không tự fail Promise của application; owner của pending registry vẫn chịu trách nhiệm.
+If handshake fails, close the Channel and clean up both the pending map and any external waiting queues. When TLS closes while awaiting responses, `SslHandler` does not fail application Promises automatically; the pending registry's owner remains responsible.
 
-### Mất mạng im lặng
+### Silent Network Drops
 
-Peer mất điện hoặc mạng mất đường truyền có thể không kích hoạt `channelInactive()` ngay. Vì vậy request deadline vẫn bắt buộc nếu không muốn Future chờ vô hạn. Heartbeat/reader idle và TCP keepalive có thể giúp phát hiện connection chết, nhưng không thay per-request timeout.
+Peer power loss or severed paths may not trigger `channelInactive()` right away. Thus per-request deadlines remain mandatory to avoid hanging Futures forever. Heartbeats, reader idle handlers, and TCP keepalive help detect dead connections, yet never replace per-request timeouts.
 
-## 17. Bootstrap: chỉ tạo request sau khi kết nối sẵn sàng
+## 17. Bootstrap: Create Requests Only When Connection Is Ready
 
-Một TCP client tạo kết nối bằng `Bootstrap`:
+A TCP client connects via `Bootstrap`:
 
 ~~~java
 import io.netty.bootstrap.Bootstrap;
@@ -961,17 +961,17 @@ Bootstrap bootstrap = new Bootstrap()
 
 bootstrap.connect(host, port).addListener(future -> {
     if (!future.isSuccess()) {
-        // Connection manager xử lý connect failure và backoff.
+        // Connection manager handles connect failure and backoff.
         recordConnectFailure(future.cause());
     }
 });
 ~~~
 
-`clientEventLoopGroup`, `host`, `port` và `recordConnectFailure()` do ứng dụng cung cấp. Giá trị 4108 là **header length 4 + requestId 8 + payload tối đa 4096**. Decoder strip 4 byte length trước khi đưa phần còn lại tới `ReplyDecoder`.
+`clientEventLoopGroup`, `host`, `port`, and `recordConnectFailure()` are application-provided. The limit `4108` equals **4-byte length header + 8-byte requestId + 4096-byte max payload**. The decoder strips the 4-byte length before passing the remainder to `ReplyDecoder`.
 
-Thứ tự handler outbound cũng quan trọng: `ctx.writeAndFlush(RequestPacket)` từ Pending handler đi ngược qua RequestEncoder ở phía HEAD, nơi RequestPacket được encode thành ByteBuf.
+Outbound handler ordering matters too: `ctx.writeAndFlush(RequestPacket)` from the Pending handler flows backward toward HEAD through `RequestEncoder`, which encodes `RequestPacket` into a `ByteBuf`.
 
-Connection manager có thể có state:
+A connection manager may track states:
 
 ~~~text
 DISCONNECTED -> CONNECTING -> TLS_HANDSHAKING -> READY -> CLOSING
@@ -979,33 +979,33 @@ DISCONNECTED -> CONNECTING -> TLS_HANDSHAKING -> READY -> CLOSING
       +-------------------------------------------------+
 ~~~
 
-Chỉ khi READY mới cho send mới vào Pending. Nếu muốn queue trước READY, đó là bounded waiting queue với owner cleanup và deadline riêng.
+Allow new sends into Pending only when `READY`. If queueing before `READY`, use a separate bounded waiting queue with its own owner cleanup and deadlines.
 
-**Connect future lỗi chưa chắc có một pending request đã được đăng ký.** Khi connect fail, manager phải fail những Future nằm trong waiting queue; khi Channel đã active rồi sau đó đóng, Pending handler dọn các request đã gửi.
+**A failed connect future does not necessarily imply any Pending entries were registered.** When connect fails, the manager fails Futures sitting in the waiting queue; once a Channel is active and later closes, the Pending handler cleans up already-submitted requests.
 
-### Graceful shutdown
+### Graceful Shutdown
 
-Trình tự khuyến nghị:
+Recommended sequence:
 
-1. Ngừng admission request mới.
-2. Nếu có drain policy, chờ request đang chạy trong deadline hữu hạn.
-3. Đóng TCP Channel, để `channelInactive()` fail Pending còn lại.
-4. Dọn queue chờ connect/retry thuộc connection manager.
-5. Shutdown `EventLoopGroup` và worker executors theo thứ tự phù hợp.
+1. Stop admitting new requests.
+2. If draining, await in-flight requests up to a bounded deadline.
+3. Close the TCP Channel so `channelInactive()` fails remaining Pending entries.
+4. Clean up connect/retry waiting queues owned by the connection manager.
+5. Shut down `EventLoopGroup` and worker executors in proper order.
 
 ~~~java
-// Chạy từ thread lifecycle, KHÔNG block trên I/O EventLoop.
+// Run from lifecycle thread; NEVER block on an I/O EventLoop.
 channel.close().syncUninterruptibly();
 clientEventLoopGroup.shutdownGracefully().syncUninterruptibly();
 ~~~
 
-Đừng shutdown EventLoopGroup trước khi close Channel rồi hy vọng mọi callback cleanup đều có thể schedule thành công.
+Never shut down `EventLoopGroup` before closing Channels and expect cleanup callbacks to keep scheduling successfully.
 
-## 18. EmbeddedChannel: kiểm tra fail-all khi Channel đóng
+## 18. EmbeddedChannel: Testing Fail-All on Channel Close
 
-`EmbeddedChannel` mô phỏng pipeline trong bộ nhớ. Ta có thể đưa trực tiếp `ReplyPacket` vào handler và đọc các `RequestPacket` outbound mà không cần server/socket thật.
+`EmbeddedChannel` simulates the pipeline in memory. We can inject `ReplyPacket`s directly into the handler and read outbound `RequestPacket`s without a real server or socket.
 
-Bộ test sau dùng các lớp DTO và `PendingTcpClientHandler` đã trình bày. Đây là một test dạng chương trình Java; trong dự án có thể chuyển thành JUnit tương ứng.
+The test suite below uses the DTOs and `PendingTcpClientHandler` presented earlier. It is a standalone Java program; in a project, convert it into JUnit tests.
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -1054,7 +1054,7 @@ public final class PendingClientCloseCheck {
             check(second.cause() instanceof ClosedChannelException,
                 "Wrong failure type for second");
 
-            // Dọn lặp không tạo Double completion hoặc resource leak.
+            // Repeated cleanup causes no double completion or leak.
             channel.close();
             channel.runPendingTasks();
             check(handler.pendingCount() == 0,
@@ -1073,7 +1073,7 @@ public final class PendingClientCloseCheck {
             Future<ReplyPacket> second = handler.send("two", 10000);
 
             RequestPacket requestOne = takeRequest(channel);
-            takeRequest(channel); // Request thứ hai vẫn chờ reply.
+            takeRequest(channel); // Second request still awaits reply.
 
             channel.writeInbound(new ReplyPacket(requestOne.id, "OK"));
             channel.runPendingTasks();
@@ -1109,7 +1109,7 @@ public final class PendingClientCloseCheck {
             check(handler.pendingCount() == 0,
                 "Canceled request still in map");
 
-            // Chỉ mô phỏng callback reply muộn khi Channel còn active.
+            // Simulate late reply callback while Channel is still active.
             channel.writeInbound(new ReplyPacket(request.id, "TOO_LATE"));
             channel.runPendingTasks();
 
@@ -1131,23 +1131,23 @@ public final class PendingClientCloseCheck {
 }
 ~~~
 
-### Các bất biến đã kiểm tra
+### Verified Invariants
 
-| Trường hợp | Kết quả |
+| Case | Outcome |
 | --- | --- |
-| Hai request pending rồi close | Cả hai failed, map rỗng |
-| Một response success trước close | Success được giữ, request còn chờ bị fail |
-| Cancel rồi response đến muộn | Future vẫn canceled, Pending không được tái tạo |
-| Close gọi hai lần | Cleanup idempotent |
-| Hai request liên tiếp | Có ID riêng, không hoàn tất nhầm |
+| Two requests pending then close | Both fail, map empty |
+| One response succeeds before close | Success preserved, remaining waiting request fails |
+| Cancel followed by late response | Future stays cancelled, Pending not recreated |
+| Close called twice | Cleanup is idempotent |
+| Two consecutive requests | Distinct IDs, never cross-completed |
 
-Test dùng `RequestPacket` và `ReplyPacket` là DTO thường, nên không phải release những object đó. Nếu thay bằng `ByteBuf` trong test, `EmbeddedChannel.readOutbound()` hoặc `readInbound()` chuyển quyền sở hữu cho test; test phải release buffer đã đọc.
+The test uses plain DTOs `RequestPacket` and `ReplyPacket`, requiring no buffer releases. If replaced by `ByteBuf`s in tests, `EmbeddedChannel.readOutbound()` or `readInbound()` transfers ownership to the test, which must release read buffers.
 
-**Giới hạn:** EmbeddedChannel không mô phỏng đầy đủ TCP FIN/RST, điều kiện kernel send buffer, TLS handshake hay mất kết nối không được phát hiện. Cần thêm integration test trên loopback và fault injection.
+**Limitations:** `EmbeddedChannel` does not fully simulate TCP FIN/RST, kernel send buffers, TLS handshakes, or silent disconnects. Supplement with loopback integration and fault-injection tests.
 
-## 19. Kiểm thử write failure, timeout và handler removal
+## 19. Testing Write Failure, Timeout, and Handler Removal
 
-Một outbound handler giả lập lỗi write có thể được đặt **về phía HEAD** của Pending handler:
+A mock outbound handler failing writes can be placed **toward HEAD** relative to the Pending handler:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -1162,127 +1162,124 @@ final class FailingWriter extends ChannelOutboundHandlerAdapter {
             ChannelHandlerContext ctx, Object msg,
             ChannelPromise promise) {
 
-        // Không forward message: outbound handler tự chịu trách nhiệm.
+        // Not forwarding message: outbound handler owns release.
         ReferenceCountUtil.release(msg);
         promise.tryFailure(new IOException("synthetic write failure"));
     }
 }
 ~~~
 
-Với pipeline `new EmbeddedChannel(new FailingWriter(), handler)`, yêu cầu đi từ Pending handler ngược qua FailingWriter. Kiểm tra rằng request Future failed và registry không còn entry, thay vì chờ timeout.
+With `new EmbeddedChannel(new FailingWriter(), handler)`, requests travel backward from Pending handler through `FailingWriter`. Verify the request Future fails immediately and the registry drops the entry instead of waiting for timeout.
 
-### Các đường bất thường cần phủ
+### Abnormal Paths to Cover
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to Prove |
 | --- | --- |
-| Write failure trước response | Chỉ Pending tương ứng fail, timer được cancel |
-| Close trước response | Tất cả Pending chưa xong fail |
-| Response trước close | Success không bị ghi đè |
-| Timeout trước response | Late reply bị bỏ qua |
-| Timeout task chạy sau close | Identity guard ngăn double cleanup |
-| Caller cancel trước task register | Không có Pending được thêm sau cancel |
-| Caller cancel sau write | Pending bị xóa, không giả định server ngừng xử lý |
-| Handler bị remove | Fail-all ngay cả khi Channel còn active |
-| exceptionCaught rồi channelInactive | Không fail/release hai lần |
-| Reconnect sau close | Registry mới độc lập |
-| Worker callback trả về trễ | Không dùng lại Channel cũ |
-| Pipeline decoder trả ByteBufHolder | Đảm bảo auto-release hoặc retained view hợp lệ |
-| Pending giữ ByteBuf riêng | Release reference của Pending trên mọi nhánh |
-| Channel TLS handshake fail | Dọn pending/queue theo owner |
-| Quota maxInflight | Fail-fast/queue hữu hạn, không có tăng vô hạn |
+| Write failure before response | Only matching Pending fails, timer cancelled |
+| Close before response | All unfinished Pending fail |
+| Response before close | Success not overwritten |
+| Timeout before response | Late reply ignored |
+| Timeout task runs after close | Identity guard prevents double cleanup |
+| Caller cancels before register task runs | No Pending added after cancel |
+| Caller cancels after write | Pending removed, do not assume server stopped |
+| Handler removed | Fail-all even if Channel remains active |
+| `exceptionCaught` then `channelInactive` | Never fail/release twice |
+| Reconnect after close | Independent fresh registry |
+| Late worker callback | Never reuses old Channel |
+| Pipeline decoder returns `ByteBufHolder` | Auto-release or valid retained view ensured |
+| Pending holds private ByteBuf | Pending's reference released on all paths |
+| Channel TLS handshake fails | Pending/queues cleaned by owner |
+| `maxInflight` quota | Fail-fast/bounded queue, zero unbounded growth |
 
-Đối với timeout test, nên dùng scheduler/virtual clock hoặc cơ chế chạy scheduled tasks của `EmbeddedChannel` phù hợp phiên bản Netty. Tránh `Thread.sleep()` trong handler hoặc EventLoop để “đợi timeout”. Có thể bổ sung socket integration test gửi nhiều request rồi chủ động đóng peer sau một số response.
+For timeout tests, use a test scheduler/virtual clock or `EmbeddedChannel`'s scheduled-task API matching your Netty version. Avoid `Thread.sleep()` inside handlers or EventLoops to "wait for timeouts". Add socket integration tests sending multiple requests and closing the peer midway after partial responses.
 
-## 20. Quan sát và tìm lỗi trong production
+## 20. Production Observability and Troubleshooting
 
-Nếu Pending registry không trở về 0 sau mỗi disconnect, cần có số liệu thay vì chỉ nhìn vào memory heap.
+When the Pending registry fails to return to 0 after disconnects, rely on metrics rather than inspecting heap dumps alone.
 
-| Metric | Điều muốn biết |
+| Metric | Question Answered |
 | --- | --- |
-| `pending_requests` theo Channel | Có request nào còn sót sau close? |
-| `pending_age_ms` | Có entry tồn tại quá deadline? |
-| Success/failure/timeout/cancel count | Tỉ lệ kết thúc theo nguyên nhân |
-| `failed_on_close_total` | Mỗi lần close dọn bao nhiêu request? |
-| Late/unknown response count | Có reply đến sau timeout/cancel? |
-| Connect failure/reconnect count | Client có flap liên tục? |
-| Write failure/encoder error | Outbound lỗi hay transport lỗi? |
-| Outbound pending bytes, `isWritable()` | Có backpressure không? |
-| EventLoop lag | Có listener/blocking work làm chậm cleanup? |
-| Direct memory, leak detector | Có retained buffer nào không được release? |
+| `pending_requests` per Channel | Are any entries lingering after close? |
+| `pending_age_ms` | Do entries outlive their deadlines? |
+| Success/failure/timeout/cancel counts | Breakdown of terminal outcomes |
+| `failed_on_close_total` | How many requests are cleaned up per close? |
+| Late/unknown response count | Are replies arriving after timeout/cancel? |
+| Connect failure / reconnect count | Is the client flapping nonstop? |
+| Write failure / encoder errors | Outbound bugs or transport errors? |
+| Outbound pending bytes, `isWritable()` | Is backpressure occurring? |
+| EventLoop lag | Are listeners/blocking work delaying cleanup? |
+| Direct memory, leak detector | Are retained buffers going unreleased? |
 
-Không đưa từng request ID, token hoặc payload riêng tư vào metric label có cardinality cao; sử dụng correlation ID có kiểm soát trong trace/log.
+Never place individual request IDs, tokens, or private payloads into high-cardinality metric labels; keep controlled correlation IDs in traces/logs.
 
-### Một quy trình chẩn đoán
+### A Diagnostic Procedure
 
-1. Bắt đầu từ request Promise nào vẫn chưa hoàn tất sau khi `channelInactive()`.
-2. Xác định Pending đó nằm trong map của handler hay queue của connection manager.
-3. Tìm mọi chỗ `retain()`, tạo timer, đăng ký callback và điểm bàn giao ownership.
-4. Kiểm tra đã cancel timer và xóa map **trước** khi complete Promise chưa.
-5. Tìm sự kiện close/exception/handler removal nào đã xảy ra và có cleanup trùng không.
-6. Đối chiếu write future, response correlation ID, timeout và connection generation.
-7. Dùng `EmbeddedChannel` gây close đúng lúc nhiều Pending đang chờ; thêm test socket thật.
-8. Phân biệt direct memory nằm trong pooled allocator để tái sử dụng với reference bị leak.
+1. Start from a request Promise that remained unfinished after `channelInactive()`.
+2. Determine whether that Pending lived in the handler map or the connection manager's waiting queue.
+3. Audit every `retain()`, timer creation, callback registration, and ownership transfer.
+4. Confirm timers are cancelled and map entries removed **before** completing Promises.
+5. Identify which close/exception/handler-removal events fired and whether duplicate cleanup occurred.
+6. Correlate write futures, response correlation IDs, timeouts, and connection generations.
+7. Use `EmbeddedChannel` to trigger close while multiple Pending entries wait; add real socket tests.
+8. Distinguish pooled direct memory kept by the allocator for reuse from genuinely leaked references.
 
-## 21. Những sai lầm phổ biến
+## 21. Common Mistakes
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ close Channel, bỏ quên Promise ứng dụng | Caller treo vô hạn | Fail-all Pending trong lifecycle handler |
-| Chỉ fail request gần nhất | Các request khác vẫn tồn tại | Snapshot/clear toàn bộ registry |
-| Complete request khi writeFuture success | Báo success trước response | Tách write future và reply future |
-| Xóa map sau khi gọi Promise listener | Reentrancy thấy state lỗi thời | Clear map trước completion |
-| Cleanup ở closeFuture và channelInactive độc lập | Double release hoặc double completion | Một owner cleanup có guard |
-| Dùng shared map qua reconnect | Callback cũ làm hỏng request mới | Per-channel handler/generation |
-| Timeout chỉ remove theo requestId | Callback cũ xóa entry mới | So sánh Pending identity/token |
-| Caller cancel nhưng map vẫn giữ entry | Memory/timer leak | Cancellation listener dọn trên EventLoop |
-| Dùng ConcurrentHashMap nhưng không có state machine | Race giữa nhiều bước cleanup | EventLoop confinement hoặc atomic transition thực sự |
-| Release lại ByteBuf outbound trong fail-all | Double release/use-after-release | Chỉ release reference do Pending sở hữu |
-| Future trả ByteBuf từ autoRelease callback | Caller đọc buffer đã giải phóng | Copy/retain đúng ownership |
-| Shutdown EventLoop trước khi close | Task cleanup có thể bị từ chối | Close Channel trước, shutdown sau |
-| Nghĩ lỗi disconnect nghĩa server chưa làm việc | Retry side effect trùng | Idempotency key/server deduplication |
-| Không đặt timeout | Mất mạng im lặng giữ Promise vô hạn | Deadline cho từng request |
-| Không có maxInflight | OOM dù cleanup sau close đúng | Limit request, queue, outbound bytes |
-| Chặn EventLoop để await Promise | Deadlock/lag trên nhiều Channel | Async listeners và nonblocking cleanup |
+| Closing Channel while forgetting app Promises | Callers hang forever | Fail-all Pending in lifecycle handler |
+| Failing only the most recent request | Other requests stay stuck | Snapshot and clear entire registry |
+| Completing request on `writeFuture` success | False success before reply | Separate write future from reply future |
+| Clearing map after calling Promise listeners | Reentrancy sees stale state | Clear map before completion |
+| Independent cleanup in `closeFuture` and `channelInactive` | Double release or double completion | Single cleanup owner with guard |
+| Sharing map across reconnects | Old callbacks corrupt new requests | Per-channel handler / generation |
+| Timeout removing solely by `requestId` | Stale callback deletes newer entry | Compare Pending identity/token |
+| Caller cancels yet map keeps entry | Memory/timer leak | Cancellation listener cleans up on EventLoop |
+| Using `ConcurrentHashMap` with no state machine | Races across multi-step cleanup | EventLoop confinement or true atomic transitions |
+| Re-releasing outbound ByteBuf inside fail-all | Double release / use-after-release | Release only references owned by Pending |
+| Returning auto-released ByteBuf via Future | Caller reads freed buffer | Copy or retain with clear ownership |
+| Shutting down EventLoop before closing Channel | Cleanup tasks get rejected | Close Channels first, shut down after |
+| Assuming disconnect means server didn't run it | Retries duplicate side effects | Idempotency keys / server dedup |
+| No timeout | Silent network drops hang Promises forever | Per-request deadlines |
+| No `maxInflight` | OOM despite clean close handling | Cap requests, queues, outbound bytes |
+| Blocking EventLoop awaiting Promises | Deadlock/lag across all Channels | Async listeners and non-blocking cleanup |
 
-## 22. Bài tập vận dụng
+## 22. Applied Exercises
 
-**Tình huống:** TCP client Netty gửi 2.000 request mỗi giây, mỗi request có Promise và deadline 3 giây. Server phản hồi chậm; kết nối bị reset khi còn 800 Pending. Connection manager reconnect và có thể retry một số yêu cầu.
+**Scenario:** A Netty TCP client sends 2,000 requests/s, each with a Promise and 3-second deadline. The server slows down; the connection resets with 800 Pending remaining. The connection manager reconnects and may retry certain requests.
 
-1. **Channel reset có tự fail 800 Promise nghiệp vụ không?** Không. Handler phải fail mọi Pending còn thuộc Channel vừa đóng.
-2. **Vì sao pending.clear() cần chạy trước tryFailure()?** Listener của Future có thể truy cập registry hoặc khởi tạo thao tác tiếp theo; cleanup state phải là bước trước.
-3. **Một request đã success trước close có bị chuyển sang failed không?** Không. Entry đã rời map và Promise đã hoàn tất.
-4. **Timeout đến sau close phải làm gì?** Kiểm tra identity; nếu entry không còn hiện hành, bỏ qua.
-5. **Caller cancel từ thread khác có được sửa HashMap trực tiếp không?** Không trong mô hình EventLoop confinement; schedule removal lên EventLoop.
-6. **Sau reconnect có nên dùng lại Pending map cũ không?** Không. Tạo registry mới; retry ở tầng trên có policy riêng.
-7. **Vì sao không retry mọi request do ClosedChannelException?** Server có thể đã thực hiện side effect nhưng response bị mất.
-8. **Write future success có đủ để complete Promise request không?** Không. Phải đợi reply đúng correlation ID.
-9. **Pending giữ một retained ByteBuf có phải release lúc close không?** Có, với reference do Pending sở hữu; không release thay pipeline hoặc worker.
-10. **Nếu TCP vẫn active nhưng server không trả reply?** Per-request timeout phải kết thúc Pending, không chờ channelInactive.
-11. **Nếu outbound buffer rỗng nhưng pending map đầy thì sao?** Server có thể xử lý rất chậm; cần maxInflight riêng.
-12. **Reply đến sau khi caller cancel?** Không hoàn tất lại Promise; bỏ và dọn dữ liệu response nếu có reference counting.
+1. **Does a Channel reset automatically fail the 800 business Promises?** No. The handler must fail all Pending entries tied to the closed Channel.
+2. **Why must `pending.clear()` run before `tryFailure()`?** Future listeners can inspect the registry or start follow-up operations; state cleanup must come first.
+3. **Does a request that already succeeded before close get flipped to failed?** No. Its entry already left the map and its Promise already completed.
+4. **What must a timeout arriving after close do?** Check identity; if the entry is no longer current, ignore it.
+5. **Can a caller cancelling from another thread mutate the HashMap directly?** Not under EventLoop confinement; schedule removal onto the EventLoop.
+6. **After reconnecting, should you reuse the old Pending map?** No. Create a fresh registry; higher-level retries follow their own policy.
+7. **Why not retry every request failed with `ClosedChannelException`?** The server may have already executed side effects with the reply lost in transit.
+8. **Is write future success enough to complete the request Promise?** No. Wait for a reply with a matching correlation ID.
+9. **If Pending holds a retained ByteBuf, must it release it on close?** Yes, for the reference Pending owns—never releasing the pipeline's or worker's reference.
+10. **What if TCP stays active while the server stops replying?** Per-request timeouts must terminate Pending entries without waiting for `channelInactive`.
+11. **What if the outbound buffer is empty yet the pending map is full?** The server may be processing very slowly; a separate `maxInflight` limit is required.
+12. **What if a reply arrives after caller cancellation?** Do not re-complete the Promise; drop it and release response data if reference-counted.
 
-### Checklist trước khi dùng TCP client trong production
+### Pre-Production TCP Client Checklist
 
-- [ ] Mỗi Channel/connection generation có Pending registry riêng.
-- [ ] Request ID unique trong scope, có deadline và correlation rõ.
-- [ ] Đăng ký Pending trước khi write để không bỏ lỡ reply nhanh.
-- [ ] Mọi thay đổi Map chạy trên EventLoop hoặc atomic state machine được chứng minh.
-- [ ] Write failure fail đúng Pending; write success không phải reply success.
-- [ ] Response xóa entry và hủy timer trước khi complete Promise.
-- [ ] Caller cancel cũng remove entry và hủy deadline.
-- [ ] `channelInactive()` fail-all, clear map và dọn owned buffers.
-- [ ] `handlerRemoved()` cũng cleanup nếu handler bị gỡ giữa chừng.
-- [ ] Cleanup idempotent khi exception, close và handler removal cùng xảy ra.
-- [ ] Timer/callback muộn dùng identity token để không đụng entry mới.
-- [ ] ByteBuf outbound và buffer Pending có owner/reference riêng.
-- [ ] Connection manager dọn cả queue chờ connect/retry nằm ngoài handler.
-- [ ] Có giới hạn in-flight, bounded queue và outbound backpressure.
-- [ ] Không blocking I/O EventLoop trong listener hoặc cleanup.
-- [ ] Graceful shutdown đóng Channel trước khi dừng EventLoopGroup.
-- [ ] Retry có idempotency key và deadline tổng khi nghiệp vụ yêu cầu.
-- [ ] Kiểm thử bằng EmbeddedChannel, fault injection và socket/TLS thực.
+- [ ] Each Channel/connection generation has its own Pending registry.
+- [ ] Request IDs are unique in scope with clear deadlines and correlation.
+- [ ] Pending is registered before writing so fast replies are never missed.
+- [ ] All Map mutations run on the EventLoop or a proven atomic state machine.
+- [ ] Write failures fail the matching Pending; write success is not reply success.
+- [ ] Matching responses remove the entry and cancel timers before completing Promises.
+- [ ] Caller cancellation also removes entries and cancels deadlines.
+- [ ] `channelInactive()` fails all, clears map, and releases owned buffers.
+- [ ] `handlerRemoved()` also cleans up if a handler is removed mid-session.
+- [ ] Cleanup is idempotent when exceptions, closes, and handler removals overlap.
+- [ ] Late timers/callbacks verify identity tokens so new entries are untouched.
+- [ ] Outbound ByteBufs and Pending buffers maintain separate owners/references.
+- [ ] Connection manager cleans up pre-connect/retry queues outside handlers.
+- [ ] In-flight limits, bounded queues, and outbound backpressure are enforced.
+- [ ] No blocking on I/O EventLoops inside listeners or cleanup.
+- [ ] Graceful shutdown closes Channels before stopping `EventLoopGroup`.
+- [ ] Retries enforce idempotency keys and overall deadlines where business logic requires.
+- [ ] Tested via `EmbeddedChannel`, fault injection, and real socket/TLS tests.
 
-**Ghi nhớ:** khi **Channel bị đóng**, request đang chờ cần một kết quả cuối, thông thường là `ClosedChannelException` hoặc một lỗi shutdown có ý nghĩa tương đương. Quản lý Pending theo từng TCP Channel, xóa registry và hủy timer trước khi hoàn tất Promise, release đúng reference do ứng dụng nắm giữ và bỏ qua callback đến muộn. Đó là nền tảng để TCP client Netty bất đồng bộ không treo Future, không rò rỉ tài nguyên và không làm nghẽn EventLoop.
-
-
-
+**Key takeaway:** when a **Channel closes**, waiting requests must reach a terminal outcome—typically `ClosedChannelException` or an equivalent shutdown error. Scope Pending registries per TCP Channel, clear registries and cancel timers before completing Promises, release only application-owned references, and discard late callbacks. This ensures an asynchronous Netty TCP client never hangs Futures, leaks resources, or stalls the EventLoop.

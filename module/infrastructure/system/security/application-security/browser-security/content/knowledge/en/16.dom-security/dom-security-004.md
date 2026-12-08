@@ -1,99 +1,99 @@
-# outerHTML và ranh giới an toàn của DOM
+# outerHTML and DOM Security Boundaries
 
-`outerHTML` là thuộc tính của phần tử DOM dùng để đọc hoặc thay thế toàn bộ phần tử bằng một đoạn HTML. Nó rất tiện khi cần dựng lại một vùng giao diện, nhưng cũng là một điểm đưa dữ liệu vào bộ phân tích HTML của trình duyệt. Nếu chuỗi được gán có chứa dữ liệu do người dùng hoặc hệ thống bên ngoài kiểm soát, ứng dụng có thể tạo ra DOM ngoài dự kiến và mở đường cho DOM-based XSS.
+`outerHTML` is a DOM element property used to read or replace an entire element with an HTML fragment. It is convenient when rebuilding a UI region, but it is also an entry point that feeds data into the browser's HTML parser. If the assigned string contains data controlled by a user or external system, the application can generate unintended DOM nodes and open a path for DOM-based XSS.
 
-Bài học này tập trung vào cách `outerHTML` hoạt động, vì sao setter của nó là một HTML injection sink, cách chọn API an toàn hơn, và cách kết hợp bộ làm sạch HTML với Trusted Types và Content Security Policy (CSP).
+This lesson focuses on how `outerHTML` works, why its setter is an HTML injection sink, how to choose safer APIs, and how to combine HTML sanitizers with Trusted Types and Content Security Policy (CSP).
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt hành vi đọc và ghi của `outerHTML`.
-- Giải thích vì sao gán chuỗi không tin cậy vào `outerHTML` có thể dẫn đến DOM XSS.
-- Nhận diện luồng dữ liệu từ nguồn không tin cậy đến HTML sink trong mã trình duyệt.
-- Chọn `textContent`, các API tạo node hoặc bộ làm sạch HTML phù hợp với nhu cầu.
-- Dùng Trusted Types để kiểm soát những vị trí được phép nhận HTML.
-- Kiểm thử và rà soát các luồng sử dụng `outerHTML` trong ứng dụng.
+- Distinguish between the read and write behavior of `outerHTML`.
+- Explain why assigning untrusted strings to `outerHTML` can lead to DOM XSS.
+- Identify data flows from untrusted sources to HTML sinks in browser code.
+- Choose `textContent`, node-creating APIs, or an HTML sanitizer suited to your needs.
+- Use Trusted Types to control which locations are allowed to receive HTML.
+- Test and review flows that use `outerHTML` in an application.
 
-## 1. `outerHTML` làm gì?
+## 1. What Does `outerHTML` Do?
 
-`outerHTML` có hai hành vi khác nhau tùy cách sử dụng.
+`outerHTML` behaves differently depending on how it is used.
 
-| Cách sử dụng | Hành vi |
+| Usage | Behavior |
 |---|---|
-| Đọc `element.outerHTML` | Trả về chuỗi HTML tuần tự hóa của chính phần tử đó, gồm biểu diễn thẻ của phần tử và markup con (nếu có). |
-| Gán `element.outerHTML = value` | Phân tích `value` như một đoạn HTML trong ngữ cảnh phù hợp, sau đó thay thế phần tử đích bằng các node được tạo ra. |
+| Reading `element.outerHTML` | Returns the serialized HTML string of the element itself, including its tag representation and child markup (if any). |
+| Assigning `element.outerHTML = value` | Parses `value` as an HTML fragment in the appropriate context, then replaces the target element with the created nodes. |
 
-Ví dụ đọc HTML:
+Example reading HTML:
 
 ~~~js
 const card = document.querySelector("#profile-card");
 
 console.log(card.outerHTML);
-// Ví dụ: <article id="profile-card"><h2>An</h2></article>
+// Example: <article id="profile-card"><h2>An</h2></article>
 ~~~
 
-Ví dụ thay thế phần tử:
+Example replacing an element:
 
 ~~~js
 const card = document.querySelector("#profile-card");
 
 card.outerHTML =
-  '<article id="profile-card"><h2>Hồ sơ mới</h2></article>';
+  '<article id="profile-card"><h2>New profile</h2></article>';
 ~~~
 
-Sau phép gán, phần tử cũ được thay bằng phần tử mới. Biến `card` vẫn tham chiếu đến node cũ đã bị tách khỏi cây DOM. Nếu những dòng tiếp theo tiếp tục sửa `card`, thay đổi đó có thể không xuất hiện trên trang.
+After the assignment, the old element is replaced by the new element. The `card` variable still references the old node that has been detached from the DOM tree. If subsequent lines continue modifying `card`, those changes may not appear on the page.
 
 ~~~js
 const oldCard = document.querySelector("#profile-card");
 
 oldCard.outerHTML =
-  '<article id="profile-card"><h2>Hồ sơ mới</h2></article>';
+  '<article id="profile-card"><h2>New profile</h2></article>';
 
-// oldCard vẫn là node cũ, không phải article mới vừa được chèn.
+// oldCard is still the old node, not the newly inserted article.
 console.log(oldCard.isConnected); // false
 ~~~
 
-Điểm khác biệt này quan trọng khi sửa DOM trong ứng dụng có nhiều thành phần phụ thuộc vào cùng một node. Nó cũng có thể làm mất các event listener được gắn trực tiếp lên phần tử cũ, trạng thái JavaScript gắn trên node và những tham chiếu mà mã khác đang giữ. Event delegation trên một phần tử cha còn tồn tại có thể tiếp tục hoạt động, nhưng listener gắn trên node bị thay thế thì không tự chuyển sang node mới.
+This distinction matters when modifying the DOM in applications where multiple components depend on the same node. It can also lose event listeners attached directly to the old element, JavaScript state stored on the node, and references held by other code. Event delegation on a surviving parent element may continue working, but listeners attached to the replaced node do not automatically transfer to the new node.
 
-Setter của `outerHTML` phân tích HTML theo ngữ cảnh của phần tử cha. Vì vậy, cùng một chuỗi có thể tạo ra cây node khác nhau trong các ngữ cảnh như bảng HTML hoặc danh sách. Đừng xem thao tác này như phép thay thế chuỗi thuần túy: trình duyệt đang chạy bộ phân tích HTML và cập nhật cây DOM.
+The `outerHTML` setter parses HTML in the context of the parent element. Therefore, the same string can produce different node trees in contexts such as HTML tables or lists. Do not treat this operation as a pure string replacement: the browser is running its HTML parser and updating the DOM tree.
 
-## 2. Vì sao setter là một điểm nhạy cảm về bảo mật?
+## 2. Why Is the Setter Security-Sensitive?
 
-Ứng dụng thường nhận dữ liệu từ nhiều nguồn:
+Applications often receive data from many sources:
 
-- Trường nhập liệu, nội dung bình luận, tên hiển thị hoặc mô tả hồ sơ.
-- Tham số URL, fragment sau dấu `#`, dữ liệu từ `postMessage`.
-- Phản hồi API, dữ liệu nhập từ CSV hoặc nội dung do dịch vụ bên thứ ba cung cấp.
-- `localStorage`, `sessionStorage`, IndexedDB và dữ liệu được lưu từ phiên trước.
-- Thuộc tính `data-*` hoặc nội dung được máy chủ đưa vào trang.
+- Input fields, comment contents, display names, or profile descriptions.
+- URL parameters, fragments after `#`, data from `postMessage`.
+- API responses, CSV imports, or content provided by third-party services.
+- `localStorage`, `sessionStorage`, IndexedDB, and data stored from previous sessions.
+- `data-*` attributes or content injected into the page by the server.
 
-Các nguồn này không tự trở nên đáng tin chỉ vì dữ liệu đã đi qua máy chủ, đã được lưu trong cơ sở dữ liệu hoặc được đọc từ cùng origin. Dữ liệu có thể do người dùng khác tạo, bị sửa đổi trước khi lưu, hoặc đến từ một dịch vụ mà ứng dụng không kiểm soát.
+These sources do not automatically become trustworthy just because the data passed through a server, was stored in a database, or was read from the same origin. Data can be created by another user, modified before storage, or come from a service the application does not control.
 
-Một luồng DOM XSS thường có dạng:
+A DOM XSS flow typically looks like:
 
 ~~~text
-Nguồn dữ liệu không tin cậy
+Untrusted data source
         |
         v
-Đọc dữ liệu trong JavaScript
+Read data in JavaScript
         |
         v
-Ghép chuỗi HTML hoặc xử lý không phù hợp
+HTML string concatenation or improper handling
         |
         v
-Gán vào outerHTML
+Assign to outerHTML
         |
         v
-Trình duyệt phân tích và chèn node
+Browser parses and inserts nodes
         |
         v
-Nội dung chủ động có thể thực thi trong origin của ứng dụng
+Active content may execute in the application's origin
 ~~~
 
-`outerHTML` setter là một HTML injection sink vì chuỗi đầu vào được diễn giải thành cấu trúc HTML. Khi dữ liệu không tin cậy có thể điều khiển cấu trúc được tạo ra, kẻ tấn công có thể đưa thuộc tính sự kiện, URL nguy hiểm hoặc phần tử HTML có hành vi chủ động vào trang.
+The `outerHTML` setter is an HTML injection sink because the input string is interpreted as HTML structure. When untrusted data can control the generated structure, an attacker can introduce event attributes, dangerous URLs, or HTML elements with active behavior into the page.
 
-Ví dụ sau minh họa lỗi. Không đưa đoạn thử nghiệm này lên trang thật có người dùng; chỉ chạy trong trang lab cục bộ:
+The following example illustrates the flaw. Never deploy this test snippet to a real page with users; run it only in a local lab page:
 
 ~~~js
 const target = document.querySelector("#preview");
@@ -103,20 +103,20 @@ const untrustedMarkup =
 target.outerHTML = untrustedMarkup;
 ~~~
 
-Nếu trình duyệt tải ảnh thất bại và chính sách trang cho phép inline event handler, handler `onerror` có thể chạy trong ngữ cảnh trang. Một trang có CSP nghiêm ngặt có thể chặn một số cách thực thi này, nhưng CSP không biến việc chèn HTML không tin cậy thành thao tác an toàn.
+If the browser fails to load the image and page policy allows inline event handlers, the `onerror` handler can run in the page's context. A page with a strict CSP may block some of these execution paths, but CSP does not turn inserting untrusted HTML into a safe operation.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Thẻ `<script>` được tạo qua các thao tác phân tích HTML dạng fragment như `innerHTML` hoặc `outerHTML` thường không được thực thi như một script vừa tải trực tiếp từ tài liệu. Đây không phải lý do để tin chuỗi HTML: thuộc tính sự kiện, URL có sơ đồ nguy hiểm, phần tử nhúng và các cấu trúc khác vẫn có thể tạo hành vi không mong muốn.
-- Mức độ nguy hiểm phụ thuộc vào loại node, thuộc tính, trình duyệt, ngữ cảnh phân tích và chính sách bảo mật đang áp dụng.
-- Nội dung được chèn có thể kích hoạt tải tài nguyên, tạo biểu mẫu hoặc liên kết giả, thay đổi giao diện để lừa người dùng, hoặc chạy mã khi một sự kiện xảy ra.
-- Khi mã chạy trong origin của ứng dụng, nó có thể thao tác DOM và thực hiện các hành động mà người dùng hiện tại được phép thực hiện. Cookie có cờ HttpOnly không thể bị đọc trực tiếp bằng JavaScript, nhưng điều đó không loại bỏ các tác động khác của XSS.
+- `<script>` tags created through fragment HTML parsing operations such as `innerHTML` or `outerHTML` usually do not execute like scripts loaded directly from the document. This is no reason to trust the HTML string: event attributes, URLs with dangerous schemes, embedded elements, and other constructs can still create unwanted behavior.
+- The severity depends on node type, attributes, browser, parsing context, and active security policies.
+- Inserted content can trigger resource loads, create fake forms or links, alter the UI to deceive users, or run code when an event occurs.
+- When code runs in the application's origin, it can manipulate the DOM and perform actions permitted to the current user. Cookies with the HttpOnly flag cannot be read directly via JavaScript, yet that does not eliminate the other impacts of XSS.
 
-Vì vậy, cần đánh giá toàn bộ luồng dữ liệu thay vì chỉ tìm một chuỗi có vẻ nguy hiểm.
+Therefore, evaluate the entire data flow rather than merely searching for a string that looks dangerous.
 
-## 3. Mẫu lỗi thường gặp
+## 3. Common Vulnerability Patterns
 
-### 3.1 Nội suy dữ liệu vào chuỗi HTML
+### 3.1 Interpolating Data into HTML Strings
 
 ~~~js
 function renderProfile(user) {
@@ -130,54 +130,54 @@ function renderProfile(user) {
 }
 ~~~
 
-`displayName` và `biography` có thể chứa ký tự tạo thành thẻ hoặc thuộc tính HTML. Việc nối chuỗi không tự mã hóa dữ liệu. Nếu một trường chứa markup do người dùng kiểm soát, trình duyệt sẽ phân tích markup đó khi setter chạy.
+`displayName` and `biography` may contain characters that form HTML tags or attributes. String concatenation does not automatically encode data. If a field contains user-controlled markup, the browser parses that markup when the setter runs.
 
-Lỗi tương tự xuất hiện khi:
+Similar flaws appear when:
 
-- Dùng template literal để tạo một đoạn HTML từ dữ liệu API.
-- Đọc nội dung trong query string rồi ghép vào markup.
-- Tin rằng dữ liệu lấy từ `localStorage` luôn an toàn.
-- Chỉ lọc một vài chuỗi như `<script>` hoặc `javascript:`.
-- Mã hóa HTML bằng một hàm không phù hợp rồi đưa kết quả vào một ngữ cảnh HTML khác.
+- Using template literals to build an HTML snippet from API data.
+- Reading query string content and concatenating it into markup.
+- Trusting that data retrieved from `localStorage` is always safe.
+- Filtering only a few strings like `<script>` or `javascript:`.
+- HTML-encoding with an unsuitable function and then placing the result into a different HTML context.
 
-### 3.2 Chỉ loại bỏ thẻ script
+### 3.2 Stripping Only Script Tags
 
-Loại bỏ chuỗi `<script>` bằng biểu thức chính quy không phải biện pháp làm sạch HTML đáng tin cậy. HTML có nhiều cách biểu diễn node và thuộc tính; parser còn chuẩn hóa markup trong quá trình phân tích. Những cấu trúc như event handler, URL, SVG hoặc phần tử nhúng không được xử lý đầy đủ bằng cách xóa một mẫu văn bản.
+Removing `<script>` strings with regular expressions is not a reliable HTML sanitization method. HTML has many ways to represent nodes and attributes; moreover, the parser normalizes markup during parsing. Constructs such as event handlers, URLs, SVG, or embedded elements are not adequately handled by deleting a single text pattern.
 
-### 3.3 Tin rằng dữ liệu đã được mã hóa ở một nơi khác
+### 3.3 Trusting That Data Was Encoded Elsewhere
 
-Mã hóa đầu ra phải phù hợp với ngữ cảnh cuối cùng. Chuỗi an toàn để hiển thị như văn bản có thể không an toàn khi được diễn giải thành HTML, thuộc tính, URL hoặc JavaScript. Nếu dữ liệu đã được mã hóa cho một ngữ cảnh rồi lại được giải mã, nối chuỗi hoặc đưa vào ngữ cảnh khác, lớp bảo vệ có thể mất tác dụng.
+Output encoding must match the final context. A string safe to display as text may be unsafe when interpreted as HTML, an attribute, a URL, or JavaScript. If data was encoded for one context and then decoded, concatenated, or placed into another context, the protection can break down.
 
-Với `outerHTML`, câu hỏi cần trả lời là: dữ liệu có được phép trở thành markup không? Nếu không, hãy giữ nó ở dạng văn bản hoặc node DOM.
+With `outerHTML`, the question to answer is: is the data allowed to become markup? If not, keep it as text or DOM nodes.
 
-## 4. Đọc `outerHTML` cũng cần có chủ đích
+## 4. Reading `outerHTML` Also Requires Intention
 
-Đọc `outerHTML` không tự phân tích lại chuỗi và không tự tạo ra XSS. Tuy nhiên, kết quả là một chuỗi HTML có thể trở thành nguồn dữ liệu cho một sink khác nếu được lưu, gửi đi hoặc chèn lại ở nơi khác.
+Reading `outerHTML` does not re-parse the string and does not create XSS by itself. However, the result is an HTML string that can become a data source for another sink if stored, transmitted, or re-inserted elsewhere.
 
-Không nên coi kết quả đọc là dữ liệu đã được làm sạch:
+Do not treat the read result as sanitized data:
 
 ~~~js
 const serialized = document.querySelector("#comment").outerHTML;
 
-// Không an toàn nếu serialized hoặc một phần của nó được chèn lại
-// vào một HTML sink mà không có bước xử lý phù hợp.
+// Unsafe if serialized or part of it is re-inserted
+// into an HTML sink without appropriate processing.
 someOtherElement.outerHTML = serialized;
 ~~~
 
-Một số giới hạn của việc tuần tự hóa:
+Limitations of serialization:
 
-- Kết quả là biểu diễn HTML của cây DOM tại thời điểm đọc, không phải bản sao nguyên văn của HTML nguồn ban đầu.
-- Các thay đổi trong thuộc tính hoặc cấu trúc DOM có thể được phản ánh trong chuỗi; trạng thái runtime như event listener đã đăng ký bằng JavaScript không được tuần tự hóa thành markup.
-- Không nên dựa vào `outerHTML` để sao chép trạng thái đầy đủ của một thành phần giao diện.
-- Nếu markup chứa dữ liệu nhạy cảm, ghi toàn bộ chuỗi vào log hoặc gửi đến hệ thống theo dõi có thể làm lộ dữ liệu.
+- The result is an HTML representation of the DOM tree at the time of reading, not a verbatim copy of the original source HTML.
+- Changes to attributes or DOM structure may be reflected in the string; runtime state such as JavaScript-registered event listeners is not serialized into markup.
+- Do not rely on `outerHTML` to clone the complete state of a UI component.
+- If markup contains sensitive data, logging the entire string or sending it to monitoring systems can leak data.
 
-Nếu mục đích là lấy nội dung chữ, dùng `textContent`. Nếu cần quan sát cấu trúc DOM để gỡ lỗi, hãy giới hạn dữ liệu được ghi và tránh đưa chuỗi đó trở lại một HTML sink.
+If the goal is to get text content, use `textContent`. If you need to inspect DOM structure for debugging, limit what is logged and avoid feeding that string back into an HTML sink.
 
-## 5. Chọn API an toàn theo mục đích
+## 5. Choosing Safe APIs Based on Intent
 
-Cách xử lý tốt nhất thường là không tạo HTML từ chuỗi. Hãy chọn API thể hiện đúng ý định của ứng dụng.
+The best approach is usually not to construct HTML from strings at all. Choose APIs that express the application's exact intent.
 
-### 5.1 Chỉ cần hiển thị văn bản: dùng `textContent`
+### 5.1 Displaying Text Only: Use `textContent`
 
 ~~~js
 const heading = document.createElement("h2");
@@ -193,11 +193,11 @@ profile.append(heading, description);
 document.querySelector("#profile").replaceWith(profile);
 ~~~
 
-`textContent` tạo nội dung văn bản. Các ký tự như dấu ngoặc nhọn hoặc chuỗi giống thẻ HTML được hiển thị như chữ, không được parser diễn giải thành node. Đây là lựa chọn phù hợp cho tên, tiêu đề, mô tả thuần văn bản, thông báo lỗi và nội dung người dùng không cần định dạng HTML.
+`textContent` creates text content. Characters such as angle brackets or HTML-tag-like strings are displayed as text, not interpreted as nodes by the parser. This is the right choice for names, titles, plain-text descriptions, error messages, and user content that does not need HTML formatting.
 
-Có thể dùng `insertAdjacentText` hoặc `replaceChildren` với node và chuỗi văn bản tùy cấu trúc cần tạo. Khi truyền chuỗi vào các API nhận `Node` hoặc chuỗi văn bản như `append` và `replaceChildren`, chuỗi được chuyển thành text node thay vì HTML.
+You can use `insertAdjacentText` or `replaceChildren` with nodes and text strings depending on the structure you need to build. When passing strings to APIs that accept a `Node` or text strings such as `append` and `replaceChildren`, strings are converted to text nodes rather than HTML.
 
-### 5.2 Cần cấu trúc giao diện: tạo node và gán thuộc tính riêng
+### 5.2 Needing UI Structure: Create Nodes and Set Attributes Separately
 
 ~~~js
 function buildProfile(user) {
@@ -218,11 +218,11 @@ const oldProfile = document.querySelector("#profile");
 oldProfile.replaceWith(buildProfile(user));
 ~~~
 
-Cách này tách cấu trúc khỏi dữ liệu. Dữ liệu văn bản được gán qua `textContent`; thuộc tính được đặt qua các API DOM tương ứng. Hãy dùng danh sách thuộc tính cho phép thay vì nhận tên thuộc tính tùy ý từ dữ liệu đầu vào.
+This separates structure from data. Text data is assigned via `textContent`; attributes are set through the corresponding DOM APIs. Use an allowlist of permitted attributes instead of accepting arbitrary attribute names from input data.
 
-### 5.3 Cần tạo liên kết: kiểm tra URL theo chính sách ứng dụng
+### 5.3 Needing Links: Validate URLs per Application Policy
 
-Không gán URL không tin cậy vào `href` hoặc `src` mà không kiểm tra. Việc kiểm tra phải xét giao thức và đích đến theo nhu cầu sản phẩm. Ví dụ sau chỉ chấp nhận liên kết HTTPS đến cùng origin:
+Do not assign untrusted URLs to `href` or `src` without validation. Validation must inspect protocol and destination according to product needs. The following example accepts only HTTPS links to the same origin:
 
 ~~~js
 function buildProfileLink(label, rawHref) {
@@ -239,18 +239,18 @@ function buildProfileLink(label, rawHref) {
       link.href = url.href;
     }
   } catch {
-    // URL không hợp lệ: giữ nội dung dưới dạng văn bản, không tạo href.
+    // Invalid URL: keep content as text, do not create href.
   }
 
   return link;
 }
 ~~~
 
-Nếu sản phẩm cần liên kết đến các domain bên ngoài, hãy xác định allowlist hostname rõ ràng, chỉ chấp nhận các giao thức cần thiết và cân nhắc chính sách cho liên kết mở tab mới. Không dùng kiểm tra chuỗi sơ sài để quyết định một URL có an toàn hay không.
+If the product needs links to external domains, define an explicit hostname allowlist, accept only required protocols, and consider policies for links opening in new tabs. Do not use superficial string checks to decide whether a URL is safe.
 
-### 5.4 Cần thay thế phần tử: dùng node với `replaceWith`
+### 5.4 Needing to Replace an Element: Use Nodes with `replaceWith`
 
-`replaceWith` nhận các node hoặc chuỗi văn bản. Khi cần thay toàn bộ phần tử, có thể tạo node mới rồi thay phần tử cũ. Điều này giữ cho dữ liệu không tin cậy ở dạng văn bản và tránh đưa chuỗi vào HTML parser.
+`replaceWith` accepts nodes or text strings. When you need to replace an entire element, you can create a new node and replace the old element. This keeps untrusted data as text and avoids feeding strings into the HTML parser.
 
 ~~~js
 const oldElement = document.querySelector("#status");
@@ -263,13 +263,13 @@ message.textContent = serverMessage;
 oldElement.replaceWith(message);
 ~~~
 
-## 6. Khi sản phẩm thật sự cần HTML do người dùng cung cấp
+## 6. When a Product Genuinely Needs User-Supplied HTML
 
-Một số tính năng cần định dạng phong phú, chẳng hạn trình soạn thảo bài viết, bình luận có danh sách hoặc nội dung mô tả hỗ trợ liên kết. Khi đó, ứng dụng phải quyết định rõ HTML nào được phép tồn tại và dùng một bộ làm sạch HTML đã được duy trì, có hiểu biết về parser.
+Some features require rich formatting, such as an article editor, comments with lists, or descriptions supporting links. In that case, the application must explicitly decide which HTML is permitted to exist and use a maintained, parser-aware HTML sanitizer.
 
-DOMPurify là một lựa chọn phổ biến để làm sạch HTML trong trình duyệt. Cấu hình phải phù hợp với tính năng, và nên giới hạn tag cùng thuộc tính ở mức tối thiểu.
+DOMPurify is a popular option for sanitizing HTML in the browser. Configuration must match the feature, and tags and attributes should be kept to a minimum.
 
-Ví dụ một tính năng chỉ cho phép đoạn văn, nhấn mạnh, danh sách và liên kết:
+Example of a feature allowing only paragraphs, emphasis, lists, and links:
 
 ~~~js
 const cleanHtml = DOMPurify.sanitize(untrustedHtml, {
@@ -282,26 +282,26 @@ const cleanHtml = DOMPurify.sanitize(untrustedHtml, {
 target.outerHTML = cleanHtml;
 ~~~
 
-Ví dụ trên minh họa việc làm sạch trước khi gán. Trong ứng dụng có bật Trusted Types enforcement, setter yêu cầu một giá trị `TrustedHTML`; chuỗi `cleanHtml` thông thường sẽ bị từ chối. Phần tiếp theo trình bày cách kết hợp hai cơ chế.
+The example above illustrates sanitizing before assignment. In an application with Trusted Types enforcement enabled, the setter requires a `TrustedHTML` value; an ordinary `cleanHtml` string will be rejected. The next section covers combining the two mechanisms.
 
-Khi dùng bộ làm sạch HTML, cần giữ các nguyên tắc sau:
+When using an HTML sanitizer, keep these principles in mind:
 
-1. Dùng thư viện có parser, được cập nhật thường xuyên và có quy trình theo dõi lỗ hổng.
-2. Xác định rõ tập tag, thuộc tính và giao thức được phép cho tính năng. Đừng bật toàn bộ HTML nếu sản phẩm chỉ cần một tập nhỏ.
-3. Làm sạch ở ranh giới trước khi đưa dữ liệu vào HTML sink. Không nối thêm chuỗi hoặc thay đổi markup sau bước làm sạch theo cách có thể đưa nội dung nguy hiểm trở lại.
-4. Không dùng bộ làm sạch HTML để thay thế kiểm tra URL, kiểm tra quyền hoặc xác thực dữ liệu nghiệp vụ.
-5. Không tái sử dụng kết quả đã làm sạch trong ngữ cảnh khác như JavaScript, CSS hoặc thuộc tính HTML tùy ý. Mỗi ngữ cảnh cần cách xử lý phù hợp.
-6. Kiểm thử cấu hình với các trường hợp tag, thuộc tính, URL và markup lồng nhau mà tính năng thực tế có thể nhận.
+1. Use a parser-based library that is regularly updated and has a vulnerability tracking process.
+2. Explicitly define the allowed tags, attributes, and protocols for the feature. Do not enable all of HTML if the product only needs a small subset.
+3. Sanitize at the boundary right before passing data into the HTML sink. Do not append strings or alter markup after the sanitization step in ways that could reintroduce dangerous content.
+4. Do not use an HTML sanitizer to replace URL checks, permission checks, or business data validation.
+5. Do not reuse sanitized output in different contexts such as JavaScript, CSS, or arbitrary HTML attributes. Each context needs appropriate handling.
+6. Test the configuration with nested tags, attributes, URLs, and markup cases that the actual feature may receive.
 
-Bộ làm sạch không nên được viết bằng cách tự xóa các chuỗi đáng ngờ bằng regex. HTML là một ngôn ngữ có quy tắc phân tích phức tạp; một bộ làm sạch cần hiểu cấu trúc mà trình duyệt sẽ tạo ra.
+A sanitizer should never be written by manually deleting suspicious strings with regex. HTML is a language with complex parsing rules; a sanitizer must understand the structure the browser will produce.
 
-## 7. Dùng Trusted Types để kiểm soát HTML sink
+## 7. Using Trusted Types to Control HTML Sinks
 
-Trusted Types là cơ chế của trình duyệt giúp ứng dụng kiểm soát những API nhạy cảm có thể nhận chuỗi và tạo DOM. Khi được bật bằng CSP, các sink thuộc nhóm được bảo vệ sẽ yêu cầu giá trị có kiểu tin cậy như `TrustedHTML`, thay vì chấp nhận chuỗi thông thường.
+Trusted Types is a browser mechanism that helps applications control sensitive APIs capable of accepting strings and creating DOM. When enabled via CSP, protected sinks require a trusted typed value such as `TrustedHTML`, rather than accepting ordinary strings.
 
-Trusted Types không tự làm sạch dữ liệu. Ứng dụng phải tạo policy có trách nhiệm, và policy phải áp dụng bộ làm sạch phù hợp. Một policy chỉ trả lại nguyên đầu vào sẽ vô hiệu hóa mục đích bảo vệ.
+Trusted Types does not sanitize data itself. The application must create responsible policies, and policies must apply an appropriate sanitizer. A policy that merely returns the input unchanged defeats the purpose of the protection.
 
-Ví dụ kết hợp DOMPurify với policy:
+Example combining DOMPurify with a policy:
 
 ~~~js
 const htmlPolicy = trustedTypes.createPolicy("app-html", {
@@ -320,57 +320,57 @@ const trustedMarkup = htmlPolicy.createHTML(untrustedHtml);
 target.outerHTML = trustedMarkup;
 ~~~
 
-Trong callback `createHTML`, DOMPurify trả về chuỗi đã làm sạch bằng `RETURN_TRUSTED_TYPE: false`. Chính policy bọc kết quả đó thành `TrustedHTML`. Cách dùng cụ thể cần khớp với phiên bản DOMPurify và môi trường triển khai của ứng dụng.
+In the `createHTML` callback, DOMPurify returns a sanitized string via `RETURN_TRUSTED_TYPE: false`. The policy itself wraps that result into `TrustedHTML`. Specific usage must match your DOMPurify version and application deployment environment.
 
-Có thể yêu cầu trình duyệt thực thi Trusted Types bằng CSP:
+You can instruct the browser to enforce Trusted Types via CSP:
 
 ~~~http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html
 ~~~
 
-Khi chính sách này được hỗ trợ và thực thi, các sink được bảo vệ sẽ từ chối chuỗi thông thường. Chỉ policy có tên được cho phép mới được tạo. Tùy trình duyệt và môi trường, mức hỗ trợ có thể khác nhau; cần kiểm tra ma trận trình duyệt của sản phẩm và theo dõi lỗi enforcement trong console.
+When this policy is supported and enforced, protected sinks reject ordinary strings. Only policies with allowed names can be created. Depending on browser and environment, support levels can vary; check the product's browser matrix and monitor enforcement errors in the console.
 
-Một số nguyên tắc khi thiết kế policy:
+Principles for designing policies:
 
-- Tạo policy ở một nơi có kiểm soát, không tạo policy tùy tiện tại từng thành phần.
-- Đặt tên policy theo chức năng và giới hạn tên được phép trong CSP.
-- Dùng bộ làm sạch đã được kiểm thử trong callback.
-- Không cung cấp policy kiểu pass-through nhận chuỗi rồi trả nguyên chuỗi.
-- Không biến mọi chuỗi thành `TrustedHTML` chỉ để làm lỗi biến mất.
-- Theo dõi các sink còn nhận chuỗi và xử lý chúng theo từng luồng dữ liệu.
+- Create policies in a controlled central location, not arbitrarily inside individual components.
+- Name policies after their purpose and restrict allowed names in CSP.
+- Use a proven sanitizer inside the callback.
+- Do not provide pass-through policies that accept a string and return the string unchanged.
+- Do not turn every string into `TrustedHTML` just to make errors disappear.
+- Track remaining sinks that still accept strings and address them per data flow.
 
-Nếu ứng dụng cần một default policy để hỗ trợ giai đoạn chuyển đổi, policy đó phải có logic làm sạch thực sự và được giám sát. Không dùng default policy như cách bỏ qua lỗi ở mọi nơi.
+If an application needs a default policy to support a migration phase, that policy must contain real sanitization logic and be monitored. Never use a default policy as a way to ignore errors everywhere.
 
-## 8. CSP là lớp phòng vệ bổ sung
+## 8. CSP Is a Supplementary Defense Layer
 
-Content Security Policy giới hạn những nguồn và loại nội dung mà trình duyệt được phép tải hoặc thực thi. CSP có thể giảm tác động của một số lỗi chèn HTML, ví dụ bằng cách hạn chế inline script và nguồn script. Kết hợp `require-trusted-types-for 'script'` có thể giúp chặn chuỗi đi vào các HTML sink được Trusted Types bảo vệ.
+Content Security Policy restricts the sources and content types the browser is allowed to load or execute. CSP can reduce the impact of some HTML injection bugs, for instance by restricting inline scripts and script sources. Combining `require-trusted-types-for 'script'` can help block strings from entering HTML sinks protected by Trusted Types.
 
-CSP vẫn là lớp phòng vệ bổ sung:
+CSP remains a supplementary defense layer:
 
-- CSP không chứng minh chuỗi HTML đầu vào đã an toàn.
-- CSP không thay thế việc dùng `textContent`, DOM API hoặc bộ làm sạch phù hợp.
-- Một chính sách quá rộng có thể làm giảm hiệu quả bảo vệ.
-- Cần triển khai, kiểm thử và theo dõi chính sách trong bối cảnh ứng dụng thực tế.
+- CSP does not prove an input HTML string is safe.
+- CSP does not replace using `textContent`, DOM APIs, or an appropriate sanitizer.
+- An overly broad policy can reduce defensive effectiveness.
+- Policies must be deployed, tested, and monitored in real application contexts.
 
-Hãy bắt đầu từ chính sách phù hợp với ứng dụng, dùng chế độ báo cáo nếu quy trình triển khai yêu cầu quan sát trước, rồi mới thực thi sau khi đã xử lý các vi phạm hợp lệ. Không thêm ngoại lệ rộng chỉ để một sink không an toàn tiếp tục hoạt động.
+Start from a policy suited to your application, use report-only mode if your deployment process requires observation first, and then enforce once legitimate violations have been resolved. Never add broad exceptions just to keep an unsafe sink working.
 
-## 9. Framework và mã DOM trực tiếp
+## 9. Frameworks and Direct DOM Code
 
-Các framework giao diện thường cung cấp cơ chế escape dữ liệu khi render văn bản. Nhưng cơ chế đó chỉ áp dụng trong phạm vi API mà framework quản lý.
+UI frameworks usually provide automatic escaping mechanisms when rendering text. However, those mechanisms apply only within the APIs managed by the framework.
 
-Ví dụ, React có `dangerouslySetInnerHTML`, Vue có `v-html`, và các framework khác cũng có API tương tự để chèn HTML. Những API này cần được xem như HTML sink và chỉ nhận nội dung đã được xử lý theo chính sách của ứng dụng.
+For example, React has `dangerouslySetInnerHTML`, Vue has `v-html`, and other frameworks have similar APIs to insert HTML. These APIs must be treated as HTML sinks and should only receive content processed according to application policy.
 
-Gọi `outerHTML` trực tiếp trên node do framework quản lý có thể phá vỡ giả định về quyền sở hữu DOM của framework. Virtual DOM hoặc hệ thống cập nhật của framework có thể tiếp tục nghĩ rằng node cũ vẫn tồn tại, dẫn đến giao diện không nhất quán hoặc lỗi ở lần render tiếp theo.
+Calling `outerHTML` directly on a framework-managed node can break the framework's DOM ownership assumptions. The virtual DOM or framework update system may continue assuming the old node still exists, leading to inconsistent UI or errors on subsequent renders.
 
-Nên để framework quản lý vòng đời node của nó. Nếu cần tích hợp thư viện thao tác DOM, hãy dùng điểm tích hợp chính thức như ref hoặc lifecycle hook, và giới hạn vùng DOM mà thư viện được phép quản lý. Dù dùng framework nào, dữ liệu không tin cậy vẫn phải được xử lý đúng trước khi đi vào HTML sink.
+Let the framework manage the lifecycle of its nodes. If you must integrate a DOM-manipulation library, use official integration points such as refs or lifecycle hooks, and isolate the DOM region the library is permitted to manage. Regardless of the framework used, untrusted data must still be handled properly before entering an HTML sink.
 
-## 10. Kiểm thử việc sử dụng `outerHTML`
+## 10. Testing `outerHTML` Usage
 
-Kiểm thử cần xác nhận cả hành vi mong muốn và việc dữ liệu không thể biến thành markup ngoài dự kiến.
+Testing must verify both intended behavior and that data cannot turn into unintended markup.
 
-### 10.1 Kiểm tra hiển thị văn bản
+### 10.1 Testing Text Display
 
-Dùng một chuỗi thử nghiệm có ký tự đặc biệt:
+Use a test string containing special characters:
 
 ~~~js
 const sample = '<img src=x onerror="alert(1)">';
@@ -381,35 +381,35 @@ output.textContent = sample;
 document.querySelector("#result").replaceChildren(output);
 ~~~
 
-Kết quả mong đợi: trang hiển thị nguyên chuỗi như văn bản; không tạo phần tử ảnh và không có event handler mới trong DOM.
+Expected result: the page displays the exact string as text; no image element is created and no new event handler exists in the DOM.
 
-### 10.2 Kiểm tra HTML được làm sạch
+### 10.2 Testing Sanitized HTML
 
-Với tính năng rich text, tạo bộ ca kiểm thử gồm:
+For rich-text features, create a test suite covering:
 
-- Tag hợp lệ mà tính năng cho phép.
-- Tag không nằm trong allowlist.
-- Thuộc tính sự kiện như `onerror` và `onclick`.
-- URL có giao thức không được phép.
-- HTML lồng nhau, markup sai cấu trúc và thuộc tính trùng.
-- Các trường hợp có SVG hoặc phần tử nhúng nếu ứng dụng có xử lý những loại nội dung đó.
+- Valid tags permitted by the feature.
+- Tags outside the allowlist.
+- Event attributes such as `onerror` and `onclick`.
+- URLs with disallowed protocols.
+- Nested HTML, malformed markup, and duplicate attributes.
+- Cases with SVG or embedded elements if the application handles those content types.
 
-Kết quả mong đợi phải được định nghĩa theo cấu hình sản phẩm. Không chỉ kiểm tra rằng chuỗi đầu ra khác chuỗi đầu vào; hãy kiểm tra cây DOM cuối cùng và hành vi của nó.
+Expected results must be defined per product configuration. Do not just check that the output string differs from the input string; inspect the final DOM tree and its behavior.
 
-### 10.3 Kiểm tra Trusted Types
+### 10.3 Testing Trusted Types
 
-Trong trình duyệt hỗ trợ enforcement, bật CSP thử nghiệm và xác nhận:
+In a browser supporting enforcement, enable a test CSP and confirm:
 
-- Gán một chuỗi thông thường vào `outerHTML` bị từ chối.
-- Giá trị do policy đã được phê duyệt tạo ra được chấp nhận.
-- Policy không làm sạch hoặc policy không được cho phép không thể được tạo.
-- Console và báo cáo CSP ghi nhận đúng sink còn vi phạm.
+- Assigning an ordinary string to `outerHTML` is rejected.
+- Values produced by an approved policy are accepted.
+- Unsanitizing policies or disallowed policy names cannot be created.
+- The console and CSP reports accurately record remaining violating sinks.
 
-Khi kiểm thử tự động, có thể kiểm tra node cuối cùng, thuộc tính và trạng thái kết nối của node. Tránh dựa vào việc gọi `alert` làm tín hiệu duy nhất; hành vi này phụ thuộc CSP, môi trường kiểm thử và cách trình duyệt xử lý sự kiện.
+In automated tests, inspect final nodes, attributes, and node connection state. Avoid relying on `alert` calls as the sole signal; that behavior depends on CSP, the test environment, and how the browser processes events.
 
-### 10.4 Rà soát mã nguồn
+### 10.4 Source Code Review
 
-Tìm các điểm có khả năng phân tích HTML, sau đó lần ngược nguồn dữ liệu:
+Locate points capable of parsing HTML, then trace back to the data source:
 
 ~~~text
 outerHTML
@@ -420,95 +420,95 @@ Range.createContextualFragment
 DOMParser.parseFromString
 ~~~
 
-Với mỗi điểm tìm thấy, ghi nhận:
+For each location found, document:
 
-1. Dữ liệu đến từ đâu?
-2. Ai có thể kiểm soát dữ liệu đó?
-3. Dữ liệu có được dùng như văn bản hay markup?
-4. Có bộ làm sạch hoặc Trusted Types policy nào đứng trước sink?
-5. Có thao tác nào sửa chuỗi sau khi làm sạch?
-6. Node được tạo có nằm trong vùng DOM do framework quản lý không?
-7. Có kiểm thử hồi quy cho trường hợp dữ liệu độc hại không?
+1. Where does the data come from?
+2. Who can control that data?
+3. Should the data be used as text or markup?
+4. Is there a sanitizer or Trusted Types policy in front of the sink?
+5. Does any operation modify the string after sanitization?
+6. Are created nodes inside a DOM region managed by a framework?
+7. Are there regression tests for malicious data cases?
 
-Không phải mọi lần dùng `outerHTML` đều là lỗ hổng. Markup tĩnh do ứng dụng kiểm soát và không chứa dữ liệu không tin cậy có thể là trường hợp hợp lệ. Tuy nhiên, vẫn cần hiểu rõ sink, nguồn dữ liệu và cách bảo trì đoạn mã đó.
+Not every use of `outerHTML` is a vulnerability. Static markup controlled by the application and free of untrusted data can be a legitimate case. Still, you must clearly understand the sink, data source, and how that code is maintained.
 
-## 11. Bài thực hành
+## 11. Practice Exercises
 
-Thực hiện trong một trang lab cục bộ, không dùng dữ liệu thật hoặc tài khoản thật.
+Perform these in a local lab page without real data or real accounts.
 
-### Bài 1: Quan sát getter và setter
+### Exercise 1: Observing the Getter and Setter
 
-Tạo một phần tử có id `demo` và một nút bấm. Khi bấm nút, đọc `outerHTML` rồi hiển thị kết quả bằng `textContent` trong một vùng log.
+Create an element with id `demo` and a button. When the button is clicked, read `outerHTML` and display the result using `textContent` in a log area.
 
-Sau đó thay phần tử `demo` bằng một node mới. Kiểm tra `isConnected` của tham chiếu cũ và tìm node mới bằng `document.querySelector`. Ghi lại sự khác nhau giữa tham chiếu JavaScript và cây DOM đang hiển thị.
+Then replace the `demo` element with a new node. Check `isConnected` on the old reference and find the new node using `document.querySelector`. Note the difference between the JavaScript reference and the rendered DOM tree.
 
-### Bài 2: So sánh HTML sink và text API
+### Exercise 2: Comparing an HTML Sink and a Text API
 
-Lấy cùng một chuỗi thử nghiệm có dấu ngoặc nhọn và một thuộc tính sự kiện. Đưa chuỗi vào một phần tử bằng `textContent`; trong một vùng lab riêng, thử gán nó qua `outerHTML`.
+Take the same test string containing angle brackets and an event attribute. Insert the string into an element using `textContent`; in a separate lab area, try assigning it via `outerHTML`.
 
-Quan sát cây DOM trong DevTools. Ghi nhận chuỗi nào tạo text node, chuỗi nào được parser diễn giải thành element hoặc attribute. Chỉ sử dụng payload vô hại trong môi trường lab.
+Inspect the DOM tree in DevTools. Record which string creates a text node and which is interpreted by the parser into elements or attributes. Only use harmless payloads in the lab environment.
 
-### Bài 3: Tạo thành phần hồ sơ an toàn
+### Exercise 3: Building a Safe Profile Component
 
-Viết hàm dựng hồ sơ gồm tiêu đề, mô tả và liên kết. Dùng `createElement`, `textContent` và kiểm tra URL theo allowlist. Không nối dữ liệu người dùng vào chuỗi HTML.
+Write a function that constructs a profile containing a title, description, and link. Use `createElement`, `textContent`, and allowlist-based URL validation. Do not concatenate user data into HTML strings.
 
-Kiểm thử với tên có dấu ngoặc nhọn, mô tả có chuỗi giống thẻ HTML, URL sai định dạng và URL có giao thức không được phép. Xác nhận nội dung vẫn hiển thị như dự kiến và không tạo node ngoài ý muốn.
+Test with names containing angle brackets, descriptions with HTML-tag-like strings, malformed URLs, and URLs with disallowed protocols. Confirm content displays as expected and no unintended nodes are created.
 
-### Bài 4: Thêm hỗ trợ rich text
+### Exercise 4: Adding Rich-Text Support
 
-Nếu lab có nhu cầu hiển thị rich text, tích hợp DOMPurify với allowlist nhỏ. Tạo các ca kiểm thử cho tag, thuộc tính và URL không được phép. Sau đó bật Trusted Types enforcement trên trình duyệt hỗ trợ và sửa từng sink để chỉ nhận `TrustedHTML` do policy đã phê duyệt tạo ra.
+If the lab requires displaying rich text, integrate DOMPurify with a small allowlist. Create test cases for disallowed tags, attributes, and URLs. Then enable Trusted Types enforcement on a supporting browser and update each sink to accept only `TrustedHTML` created by an approved policy.
 
-Ghi lại lỗi console trước và sau khi xử lý. Giải thích vì sao Trusted Types không thay thế bộ làm sạch HTML.
+Record console errors before and after fixing. Explain why Trusted Types does not replace an HTML sanitizer.
 
-## 12. Checklist khi review mã
+## 12. Code Review Checklist
 
-Trước khi chấp nhận một thay đổi có dùng `outerHTML`, hãy xác nhận:
+Before approving a change that uses `outerHTML`, confirm:
 
-- [ ] Có lý do rõ ràng để tạo HTML thay vì tạo node DOM hoặc văn bản.
-- [ ] Mọi dữ liệu đưa vào markup đều có nguồn gốc và mức độ tin cậy đã được xác định.
-- [ ] Dữ liệu thuần văn bản được đưa qua `textContent` hoặc API text tương ứng.
-- [ ] HTML rich text được làm sạch bằng thư viện phù hợp và cấu hình allowlist cụ thể.
-- [ ] URL và thuộc tính nhạy cảm được kiểm tra theo chính sách riêng.
-- [ ] Không có thao tác nối chuỗi hoặc chỉnh sửa nguy hiểm sau bước làm sạch.
-- [ ] Trusted Types được bật khi môi trường hỗ trợ, với policy có trách nhiệm.
-- [ ] CSP được cấu hình như một lớp phòng vệ bổ sung.
-- [ ] Việc thay node không làm hỏng listener, tham chiếu hoặc vòng đời của framework.
-- [ ] Có kiểm thử xác nhận cây DOM cuối cùng và hành vi mong muốn.
+- [ ] There is a clear reason to create HTML instead of DOM nodes or text.
+- [ ] Every piece of data entering markup has an identified origin and trust level.
+- [ ] Plain-text data goes through `textContent` or an equivalent text API.
+- [ ] Rich-text HTML is sanitized using an appropriate library and explicit allowlist configuration.
+- [ ] URLs and sensitive attributes are validated against dedicated policies.
+- [ ] No string concatenation or risky edits occur after sanitization.
+- [ ] Trusted Types is enabled where supported by the environment, with responsible policies.
+- [ ] CSP is configured as a supplementary defense layer.
+- [ ] Node replacement does not break listeners, references, or framework lifecycles.
+- [ ] Tests verify the final DOM tree and intended behavior.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**1. Đọc `outerHTML` và gán `outerHTML` khác nhau thế nào?**
+**1. How do reading `outerHTML` and assigning `outerHTML` differ?**
 
-Đọc thuộc tính trả về chuỗi tuần tự hóa của phần tử. Gán thuộc tính yêu cầu trình duyệt phân tích chuỗi HTML và thay thế phần tử đích bằng các node được tạo ra.
+Reading the property returns the serialized string of the element. Assigning the property instructs the browser to parse an HTML string and replace the target element with the created nodes.
 
-**2. Vì sao `outerHTML` setter được gọi là HTML injection sink?**
+**2. Why is the `outerHTML` setter called an HTML injection sink?**
 
-Vì chuỗi đầu vào được diễn giải thành markup. Nếu dữ liệu không tin cậy điều khiển chuỗi đó, nó có thể tạo node hoặc thuộc tính ngoài dự kiến và dẫn đến DOM XSS.
+Because the input string is interpreted as markup. If untrusted data controls that string, it can create unexpected nodes or attributes and lead to DOM XSS.
 
-**3. Vì sao xóa thẻ `<script>` không đủ để làm sạch HTML?**
+**3. Why is stripping `<script>` tags insufficient to sanitize HTML?**
 
-HTML có nhiều cấu trúc chủ động khác, chẳng hạn thuộc tính sự kiện, URL nguy hiểm và phần tử nhúng. Cách xóa chuỗi không hiểu đầy đủ cách parser tạo DOM.
+HTML has many other active constructs, such as event attributes, dangerous URLs, and embedded elements. String deletion does not fully understand how the parser builds the DOM.
 
-**4. Khi chỉ cần hiển thị bình luận dạng chữ, nên dùng API nào?**
+**4. When you only need to display a plain-text comment, which API should you use?**
 
-Dùng `textContent` hoặc API tạo text node. Không cần đưa nội dung qua HTML parser.
+Use `textContent` or a text-node creation API. There is no need to pass content through the HTML parser.
 
-**5. DOMPurify và Trusted Types giải quyết hai việc gì?**
+**5. What two things do DOMPurify and Trusted Types solve?**
 
-DOMPurify làm sạch cấu trúc HTML theo chính sách được cấu hình. Trusted Types kiểm soát việc dữ liệu đi vào các sink được bảo vệ và yêu cầu giá trị được tạo qua policy được tin cậy.
+DOMPurify sanitizes HTML structure according to a configured policy. Trusted Types controls data entering protected sinks and requires values created by trusted policies.
 
-**6. Vì sao policy Trusted Types kiểu pass-through nguy hiểm?**
+**6. Why is a pass-through Trusted Types policy dangerous?**
 
-Vì nó đánh dấu mọi chuỗi là đáng tin mà không kiểm tra hay làm sạch. Điều này loại bỏ hàng rào mà Trusted Types được bật để cung cấp.
+Because it marks every string as trusted without validating or sanitizing it. This removes the guardrail Trusted Types was enabled to provide.
 
-**7. Điều gì xảy ra với biến đang tham chiếu đến phần tử sau khi gán `outerHTML`?**
+**7. What happens to a variable referencing an element after assigning `outerHTML`?**
 
-Biến vẫn trỏ đến node cũ đã bị thay khỏi cây DOM. Muốn thao tác node mới, cần lấy lại tham chiếu từ DOM hoặc giữ tham chiếu đến node được tạo.
+The variable still points to the old node that was replaced out of the DOM tree. To manipulate the new node, re-query it from the DOM or keep a reference to the created node.
 
-**8. CSP có thay thế việc làm sạch HTML không?**
+**8. Does CSP replace HTML sanitization?**
 
-Không. CSP có thể giảm khả năng thực thi một số nội dung và Trusted Types có thể chặn chuỗi tại sink được bảo vệ, nhưng ứng dụng vẫn phải chọn API phù hợp và làm sạch HTML khi tính năng thực sự cần markup.
+No. CSP can reduce the execution capability of certain content and Trusted Types can block strings at protected sinks, yet applications must still pick appropriate APIs and sanitize HTML when features genuinely require markup.
 
-## Ghi nhớ
+## Key Takeaways
 
-`outerHTML` là API thao tác DOM hữu ích nhưng setter của nó đưa chuỗi vào bộ phân tích HTML. Hãy ưu tiên văn bản và node DOM được tạo rõ ràng. Chỉ nhận HTML khi sản phẩm thực sự cần định dạng phong phú, và khi đó phải có bộ làm sạch phù hợp, policy Trusted Types có trách nhiệm và kiểm thử trên cây DOM cuối cùng.
+`outerHTML` is a useful DOM manipulation API, yet its setter feeds strings into the HTML parser. Prefer plain text and explicitly constructed DOM nodes. Accept HTML only when the product genuinely needs rich formatting, and when it does, enforce an appropriate sanitizer, responsible Trusted Types policies, and testing against the final DOM tree.

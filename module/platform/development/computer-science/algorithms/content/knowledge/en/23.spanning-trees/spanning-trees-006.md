@@ -1,83 +1,83 @@
-# Thuật toán Borůvka và hợp nhất theo thành phần
+# Borůvka's Algorithm and Component-Wise Merging
 
-**Borůvka** (cũng viết *Boruvka*) là thuật toán tìm **cây khung nhỏ nhất — Minimum Spanning Tree, MST** trên **đồ thị vô hướng, có trọng số, liên thông**. Nếu đồ thị có nhiều thành phần liên thông, cùng thuật toán tự nhiên trả về **rừng khung nhỏ nhất — Minimum Spanning Forest, MSF**, gồm một cây khung nhỏ nhất cho mỗi thành phần. Đặc điểm nổi bật của Borůvka là **không phát triển từ một đỉnh duy nhất**: nó giữ **nhiều thành phần rời nhau**, cho mỗi thành phần chọn **cạnh nhẹ nhất đi ra bên ngoài**, rồi **hợp nhất các thành phần bằng DSU/Union-Find**. Cứ sau một vòng, các cụm lớn hơn tiếp tục tìm cạnh nhẹ nhất để nối sang cụm khác.
+**Borůvka** (also spelled *Boruvka*) is an algorithm for finding a **minimum spanning tree (MST)** on a **connected, weighted, undirected graph**. If the graph has multiple connected components, the exact same algorithm naturally returns a **minimum spanning forest (MSF)**, containing one minimum spanning tree per component. Borůvka's defining trait is that it **does not grow from a single vertex**: it maintains **multiple disjoint components**, selects for each component its **lightest outgoing edge**, and **merges components via DSU/Union-Find**. After each round, the larger clusters again find their lightest outgoing edges to merge into other clusters.
 
-Thuật toán là một ví dụ rõ ràng về **lựa chọn tham lam an toàn nhờ tính chất lát cắt (cut property)**. Khi mỗi thành phần đã là một cây con của rừng đang xây, cạnh rẻ nhất băng qua lát cắt phân biệt thành phần ấy với phần còn lại là lựa chọn có thể xuất hiện trong một MST. Hợp nhất bằng **Disjoint Set Union (DSU)** giúp tránh thêm cạnh tạo chu trình và truy vấn nhanh hai đầu cạnh có thuộc cùng thành phần hay không.
+The algorithm is a clear example of **safe greedy choices justified by the cut property**. Since each component is already a subtree of the forest being built, the cheapest edge crossing the cut separating that component from the rest is a choice that can appear in an MST. Merging with **Disjoint Set Union (DSU)** prevents adding cycle-forming edges and quickly queries whether both endpoints already lie in the same component.
 
-Bài học thuộc nhóm **Cây khung** của Computer Science Algorithms, tập trung vào ý nghĩa “hợp nhất theo thành phần”, cách hoạt động theo vòng, điều kiện an toàn, độ phức tạp, đồ thị rời rạc, cạnh âm/bằng nhau/song song/khuyên, so sánh với Kruskal và Prim, và chương trình **Java 17+** chạy độc lập có đối chiếu với Kruskal trên **300 đồ thị kiểm thử**.
+This lesson belongs to the **Spanning Trees** group in Computer Science Algorithms, focusing on "component-wise merging," round-by-round operation, safety conditions, complexity, disconnected graphs, negative/equal/parallel/loop edges, comparisons with Kruskal and Prim, and a standalone **Java 17+** program cross-checked against Kruskal across **300 test graphs**.
 
-## 1. Phát biểu và phân biệt cây khung với rừng khung
+## 1. Problem Statement and Distinguishing Spanning Trees from Spanning Forests
 
-Cho đồ thị vô hướng `G=(V,E,w)`; mỗi cạnh `e={u,v}` nối hai đỉnh và có trọng số `w(e)`. Trọng số có thể dương, bằng 0 hoặc âm, trừ khi đề quy định khác.
+Given an undirected graph `G=(V,E,w)`; each edge `e={u,v}` connects two vertices and has weight `w(e)`. Weights can be positive, zero, or negative unless restricted by the problem.
 
-**Cây khung** của một đồ thị liên thông là tập cạnh thỏa:
+A **spanning tree** of a connected graph is an edge set satisfying:
 
-1. Chứa **tất cả đỉnh** của đồ thị (kể cả các đỉnh chỉ có một cạnh).
-2. **Liên thông**: có đường giữa mọi cặp đỉnh.
-3. **Không có chu trình**.
-4. Với V đỉnh và V≥1, nó có đúng **V−1 cạnh**.
+1. Contains **all vertices** of the graph (even degree-1 vertices).
+2. **Connected**: a path exists between every pair of vertices.
+3. **Acyclic**.
+4. With `V` vertices and `V≥1`, it has exactly **`V−1` edges**.
 
-**Cây khung nhỏ nhất (MST)** là cây khung có tổng trọng số `Σ w(e)` nhỏ nhất. “Nhỏ nhất” ở đây là **tổng trọng số cạnh**, không phải số đỉnh hay số cạnh: mọi cây khung của cùng một đồ thị liên thông đều có V−1 cạnh.
+A **minimum spanning tree (MST)** is a spanning tree with minimum total weight `Σ w(e)`. Here "minimum" refers to **total edge weight**, not vertex count or edge count: every spanning tree of the same connected graph has `V−1` edges.
 
-Nếu đồ thị có **k thành phần liên thông**, sẽ không có **một cây** nối mọi đỉnh mà chỉ dùng cạnh có sẵn. Khi đó ta tìm **rừng khung nhỏ nhất (MSF)**: mỗi thành phần liên thông của đồ thị gốc nhận một cây khung nhỏ nhất. Với n đỉnh và k thành phần liên thông ban đầu, rừng gồm đúng `n−k` cạnh.
+If the graph has **`k` connected components**, there is no **single tree** connecting all vertices using only available edges. Instead, we find a **minimum spanning forest (MSF)**: each connected component of the original graph receives one minimum spanning tree. With `n` vertices and `k` initial connected components, the forest has exactly `n−k` edges.
 
-**Quy ước biên:**
+**Boundary conventions:**
 
-- Đồ thị **một đỉnh, không cạnh** có MST tầm thường, tổng trọng số 0.
-- Đồ thị **không có đỉnh (n=0)** trả rừng rỗng tổng trọng số 0; chương trình không gọi đó là “một cây” theo quy ước báo cáo.
-- **Đỉnh cô lập** là thành phần gồm một đỉnh và không cần cạnh nào để tạo cây khung của thành phần ấy.
-- **Khuyên tự nối** `u−u` không thể giúp nối hai thành phần khác nhau, và đưa nó vào rừng sẽ tạo chu trình, nên bỏ qua dù trọng số âm.
-- **Cạnh song song** giữa cùng cặp đỉnh được phép: mỗi cạnh có ID riêng và thuật toán có thể chọn cạnh rẻ hơn.
-- Thuật toán này dành cho **vô hướng**. Một đồ thị có hướng cần khái niệm khác như cây có hướng gốc (arborescence) và thuật toán thích hợp, không áp dụng Borůvka nguyên xi.
+- A **single-vertex, edgeless** graph has a trivial MST of total weight 0.
+- An **empty graph (`n=0`)** returns an empty forest of total weight 0; by reporting convention, the program does not call this "a tree."
+- An **isolated vertex** is a single-vertex component needing zero edges for its component spanning tree.
+- A **self-loop** `u−u` cannot connect two distinct components, and adding it to the forest would create a cycle, so it is skipped regardless of negative weight.
+- **Parallel edges** between the same vertex pair are allowed: each edge has its own ID, and the algorithm can pick the cheaper one.
+- This algorithm is for **undirected** graphs. Directed graphs require different concepts like rooted directed trees (arborescences) and dedicated algorithms rather than unmodified Borůvka.
 
-### Đừng nhầm MST với shortest path
+### Do Not Confuse MST with Shortest Path
 
-Cây khung nhỏ nhất tối thiểu hóa **tổng trọng số của tất cả cạnh trong cây**, không tối thiểu hóa khoảng cách từ một nguồn đến từng đỉnh. Một đường đi giữa hai đỉnh trong MST **không nhất thiết là đường đi ngắn nhất** của đồ thị gốc. Nếu bài hỏi đường đi ngắn nhất, dùng thuật toán như BFS, Dijkstra hoặc thuật toán khác theo trọng số; nếu hỏi **kết nối tất cả đỉnh với chi phí tổng nhỏ nhất**, cân nhắc MST.
+A minimum spanning tree minimizes the **total weight of all edges in the tree**, not the distance from a source to each vertex. A path between two vertices in an MST is **not necessarily a shortest path** in the original graph. If a problem asks for shortest paths, use BFS, Dijkstra, or another path algorithm depending on weights; if it asks to **connect all vertices with minimum total cost**, consider MST.
 
-## 2. Tư tưởng chính: mỗi thành phần chọn cạnh đi ra nhẹ nhất
+## 2. Core Idea: Each Component Picks Its Lightest Outgoing Edge
 
-Ban đầu, chưa chọn cạnh nào; mỗi đỉnh là một **thành phần riêng**. Đó là một rừng gồm n cây một đỉnh. Một vòng Borůvka làm bốn việc:
+Initially, no edges are chosen; each vertex is its own **separate component**. That is a forest of `n` single-vertex trees. One Borůvka round performs four steps:
 
-1. **Xác định thành phần hiện tại:** mỗi đỉnh thuộc một cụm được biểu diễn bằng một **gốc DSU**.
-2. **Quét toàn bộ cạnh:** với cạnh `e=(u,v,w)`, tìm `ru=find(u)` và `rv=find(v)`. Nếu `ru==rv`, cạnh nằm bên trong cùng cụm và không giúp nối cụm, bỏ qua. Nếu khác nhau, xét e làm ứng viên **nhẹ nhất đi ra** cho **cả hai** cụm ru và rv.
-3. **Thu thập các ứng viên của vòng:** mỗi cụm có tối đa một cạnh rẻ nhất băng sang cụm khác. Một cạnh có thể được hai cụm chọn cùng lúc, nên **loại trùng theo ID cạnh**.
-4. **Hợp nhất:** lần lượt thử `union(u,v)` đối với các cạnh ứng viên. Nếu hai đầu đang ở hai cụm khác nhau, thêm cạnh vào rừng, cộng trọng số và hợp nhất. Nếu chúng đã cùng cụm vì các cạnh trước đó của **cùng vòng** đã hợp nhất chúng, không thêm nữa để tránh chu trình.
+1. **Identify current components:** each vertex belongs to a cluster represented by a **DSU root**.
+2. **Scan all edges:** for edge `e=(u,v,w)`, compute `ru=find(u)` and `rv=find(v)`. If `ru==rv`, the edge is internal to the cluster and does not connect clusters, so skip it. Otherwise, consider `e` as a **lightest outgoing** candidate for **both** clusters `ru` and `rv`.
+3. **Collect the round's candidates:** each cluster has at most one cheapest edge crossing to another cluster. One edge may be picked by both clusters simultaneously, so **deduplicate by edge ID**.
+4. **Merge:** iterate through the candidate edges and call `union(u,v)`. If the two endpoints lie in different clusters, add the edge to the forest, add its weight, and merge. If they are already in the same cluster because earlier edges in **the same round** merged them, skip adding it to avoid cycles.
 
-Sau vòng đó, các cụm đã hợp nhất thành những cây lớn hơn. Ta **làm mới danh sách cạnh rẻ nhất**, quét lại cạnh cho những cụm mới và tiếp tục.
+After the round, clusters have merged into larger trees. We **reset the cheapest-edge array**, rescan edges for the new clusters, and continue.
 
-Thuật toán dừng khi **không có hợp nhất nào** trong một vòng. Nếu ban đầu liên thông và chỉ còn một cụm, có thể dừng ngay với MST. Nếu đồ thị rời rạc, khi mỗi cụm cuối cùng chính là một thành phần liên thông gốc và không có cạnh nối giữa các cụm, thuật toán dừng với MSF.
+The algorithm stops when **no merges occur** in a round. If originally connected and only one cluster remains, it can stop immediately with an MST. If the graph is disconnected, once each final cluster equals an original connected component and no edges bridge between clusters, the algorithm terminates with an MSF.
 
-### Vẽ theo cụm
+### Visualizing by Clusters
 
 ~~~text
-Ban đầu, 6 đỉnh:
+Initially, 6 vertices:
 {0}  {1}  {2}       {3}  {4}  {5}
 
-Các cạnh nội bộ của hai nhóm có trọng số nhỏ:
+Internal edges of the two groups have small weights:
 {0}--1--{1}--1--{2}       {3}--1--{4}--1--{5}
                  \                         /
-                   --10---- nối hai nhóm
+                   --10---- connects both groups
 
-Vòng 1 chọn các cạnh nội bộ rẻ:
+Round 1 picks the cheap internal edges:
 {0,1,2}                 {3,4,5}
 
-Vòng 2 chọn cạnh nối hai cụm:
+Round 2 picks the edge connecting the two clusters:
 {0,1,2,3,4,5}
 ~~~
 
-Đặc điểm cần nhớ: Borůvka chọn **một cạnh cho từng thành phần**, không phải chọn **một cạnh rẻ nhất toàn đồ thị** trong mỗi vòng. Rất nhiều cạnh có thể được thêm trong **cùng một vòng**, miễn tất cả được kiểm tra bằng DSU để giữ tính không chu trình.
+Key takeaway: Borůvka selects **one edge per component**, not just **the single cheapest edge in the whole graph** per round. Many edges can be added in **the same round**, provided all pass DSU checks to maintain acyclicity.
 
-## 3. DSU / Union-Find: công cụ hợp nhất theo thành phần
+## 3. DSU / Union-Find: The Tool for Component Merging
 
-**Disjoint Set Union** duy trì một tập hợp các nhóm đỉnh **không giao nhau**. Nó hỗ trợ hai phép cơ bản:
+**Disjoint Set Union** maintains a collection of **disjoint** vertex groups. It supports two basic operations:
 
-- `find(x)`: trả về ID **đại diện (root)** của nhóm chứa x.
-- `union(x,y)`: nếu x và y thuộc **hai nhóm khác nhau**, gộp chúng và trả `true`; nếu đã cùng nhóm, **không gộp**, trả `false`.
+- `find(x)`: returns the **representative (root)** ID of the group containing `x`.
+- `union(x,y)`: if `x` and `y` belong to **two different groups**, merges them and returns `true`; if already in the same group, **does not merge** and returns `false`.
 
-Ví dụ:
+Example:
 
 ~~~text
-Khởi đầu:
+Start:
 0 | 1 | 2 | 3 | 4 | 5
 
 union(0,1):
@@ -90,34 +90,34 @@ find(0)==find(2)   -> true
 find(0)==find(3)   -> false
 ~~~
 
-Trong Borůvka, **một thành phần DSU chính là một cây** của rừng đang được xây. Khi `union(u,v)` thành công, cạnh (u,v) nối **hai cây khác nhau**, do đó thêm cạnh ấy **không thể tạo chu trình**. Sau đó hai cây trở thành một cây lớn hơn.
+In Borůvka, **each DSU component is one tree** of the forest being built. When `union(u,v)` succeeds, edge `(u,v)` connects **two distinct trees**, so adding it **cannot create a cycle**. The two trees then become one larger tree.
 
-### Cấu trúc triển khai nhanh
+### Fast Implementation Structure
 
-DSU thường có:
+DSU typically stores:
 
-- `parent[x]`: cha trong cấu trúc đại diện.
-- `size[root]`: số đỉnh của nhóm có gốc root.
-- `components`: số nhóm còn lại, giảm một mỗi lần union thành công.
+- `parent[x]`: parent in the representative structure.
+- `size[root]`: number of vertices in the group rooted at `root`.
+- `components`: remaining number of groups, decremented by one on each successful union.
 
-**Path compression (nén đường đi):** khi gọi `find(x)`, cập nhật các cha trên đường tới gốc để những truy vấn sau nhanh hơn.
+**Path compression:** during `find(x)`, update parents along the path directly to the root so subsequent queries run faster.
 
-**Union by size (hợp theo kích thước):** luôn gắn gốc của nhóm nhỏ vào gốc của nhóm lớn. Nếu bằng kích thước, có thể chọn gốc ID nhỏ hơn để đầu ra và việc xử lý dễ tái lập.
+**Union by size:** always attach the root of the smaller group under the root of the larger group. When sizes tie, you can prefer the smaller root ID so output and processing stay reproducible.
 
-Khi kết hợp hai kỹ thuật, mỗi thao tác DSU có thời gian **O(α(V)) amortized**, với α là **hàm Ackermann ngược** tăng cực chậm; trong thực tế thường gần hằng số.
+Combining both techniques yields **amortized `O(α(V))`** time per DSU operation, where `α` is the extremely slowly growing **inverse Ackermann function** — virtually constant in practice.
 
-**Đừng nhầm ID gốc với đỉnh quan trọng của đồ thị.** Gốc DSU chỉ là nhãn đại diện tạm thời. Sau union, gốc của một cụm có thể đổi; thuật toán không được xem một gốc cũ như danh tính vĩnh viễn của thành phần.
+**Do not confuse a root ID with a special graph vertex.** A DSU root is just a temporary representative label. After a union, a cluster's root may change; the algorithm must never treat an old root as the permanent identity of a component.
 
-## 4. Cách chọn cạnh nhẹ nhất cho từng cụm
+## 4. Choosing the Lightest Edge for Each Cluster
 
-Cho danh sách cạnh `edges`. Trong mỗi vòng, tạo mảng `cheapest[root]`, ban đầu null. Quét từng cạnh:
+Given edge list `edges`. In each round, allocate `cheapest[root]`, initially null. Scan every edge:
 
 ~~~text
 a = find(edge.u)
 b = find(edge.v)
 
 if a == b:
-    skip                 // Cạnh nội bộ không nối cụm.
+    skip                 // Internal edge does not connect clusters.
 
 if edge is better than cheapest[a]:
     cheapest[a] = edge
@@ -126,89 +126,89 @@ if edge is better than cheapest[b]:
     cheapest[b] = edge
 ~~~
 
-Điều này đồng thời kiểm tra cạnh theo cả **hai phía của lát cắt**. Một cạnh nối cụm A và cụm B là ứng viên rời A lẫn ứng viên rời B. Nếu chỉ cập nhật một phía, có thể bỏ lỡ cạnh rẻ nhất cho phía còn lại.
+This simultaneously evaluates the edge from **both sides of the cut**. An edge joining cluster `A` and cluster `B` is both a candidate leaving `A` and a candidate leaving `B`. Updating only one side could miss the cheapest edge for the other side.
 
-### Quy tắc hòa trọng số
+### Tie-Breaking Rule
 
-Nếu hai cạnh đi ra một cụm có cùng trọng số, chọn **ID cạnh nhỏ hơn**. Định nghĩa khóa so sánh:
+If two edges leaving a cluster share the same weight, pick the **smaller edge ID**. Define the comparison key:
 
 `key(edge) = (weight, edgeId)`
 
-So sánh **theo từ điển tăng**: nhẹ hơn trước; nếu bằng trọng số, ID nhỏ hơn trước. Mỗi cạnh đầu vào có ID duy nhất nên quy tắc này tạo thứ tự toàn phần xác định.
+Compare **lexicographically ascending**: smaller weight first; on tie, smaller ID first. Each input edge has a unique ID, so this defines a deterministic total order.
 
-**Vì sao cần quy tắc?** MST có thể không duy nhất khi trọng số bằng nhau. Cùng một đầu vào nhưng thứ tự duyệt hoặc cách xử lý tie khác nhau vẫn có thể trả **những cây khác nhau với tổng trọng số như nhau**. Quy tắc `(weight,edgeId)` giúp chương trình cho đầu ra nhất quán và hỗ trợ lập luận về một thứ tự trọng số phân biệt.
+**Why need a rule?** An MST may not be unique when weights tie. On the same input, different traversal orders or tie-breaking can return **different trees with the same total weight**. The `(weight,edgeId)` rule keeps program output consistent and supports reasoning as if edge keys were distinct.
 
-**Không được** lấy ID cạnh làm tiêu chí chính rồi chỉ xét trọng số phụ. Một cạnh ID nhỏ nhưng nặng hơn không phải cạnh nhẹ nhất qua lát cắt.
+**Never** make edge ID the primary criterion and weight secondary. An edge with a small ID yet heavier weight is not a lightest crossing edge.
 
-### Vì sao thu thập ứng viên trước khi union?
+### Why Collect Candidates Before Unioning?
 
-Trong một vòng, `cheapest` phải được tính theo **ảnh chụp thành phần tại đầu vòng**. Nếu vừa quét cạnh vừa union ngay, thành phần đổi giữa lúc quét; một vài cụm đã dùng quy tắc “nhẹ nhất” theo trạng thái cũ, vài cụm theo trạng thái mới, dễ mất ý nghĩa của một vòng Borůvka.
+Within a round, `cheapest` must be computed against a **snapshot of components at the start of the round**. If you union immediately while scanning edges, components change mid-scan; some clusters would evaluate "lightest" against the old state while others evaluate against the new state, blurring the round semantics of Borůvka.
 
-Cách rõ ràng:
+Clear procedure:
 
-1. Quét hết danh sách cạnh để tính `cheapest`.
-2. Lấy các ứng viên cho **từng root trước hợp nhất**; loại cạnh trùng ID.
-3. Sau đó mới duyệt danh sách ứng viên và gọi `union`.
+1. Scan the full edge list to populate `cheapest`.
+2. Gather candidates for **each pre-merge root**; deduplicate by edge ID.
+3. Only then iterate over candidates and call `union`.
 
-Dù đã loại cạnh trùng ID, vẫn phải kiểm tra `union` trước khi thêm vào đáp án: **nhiều cạnh ứng viên khác nhau** có thể kết nối thành một chu trình nếu không kiểm tra lại thành phần sau những lần union trước. Với quy tắc tổng thứ tự (weight,ID) nhất quán, các ứng viên nhẹ nhất có cấu trúc đặc biệt an toàn, nhưng kiểm tra DSU vẫn là rào chắn chính xác và đơn giản trong triển khai.
+Even after deduplicating edge IDs, you must still check `union` before adding to the answer: **distinct candidate edges** could form a cycle if components are not rechecked after earlier unions in the same round. Under a consistent `(weight,ID)` total order, lightest candidates possess structural cycle-free properties, yet checking DSU remains a clean and exact safeguard in implementation.
 
-## 5. Ví dụ chi tiết: hai vòng hợp nhất và đỉnh cô lập
+## 5. Detailed Example: Two Merge Rounds and an Isolated Vertex
 
-Xét đồ thị **7 đỉnh (0..6)**, gồm hai tam giác nối bằng một cạnh nặng hơn, một cạnh song song và một khuyên:
+Consider a **7-vertex graph (`0..6`)**, consisting of two triangles linked by a heavier edge, one parallel edge, and one self-loop:
 
-| ID cạnh | Hai đầu | Trọng số | Vai trò |
+| Edge ID | Endpoints | Weight | Role |
 | ---: | --- | ---: | --- |
-| 0 | 0–1 | 1 | Cạnh rẻ trong nhóm trái |
-| 1 | 1–2 | 1 | Cạnh rẻ trong nhóm trái |
-| 2 | 0–2 | 3 | Cạnh thứ ba của tam giác trái |
-| 3 | 3–4 | 1 | Cạnh rẻ trong nhóm phải |
-| 4 | 4–5 | 1 | Cạnh rẻ trong nhóm phải |
-| 5 | 3–5 | 3 | Cạnh thứ ba của tam giác phải |
-| 6 | 2–3 | 10 | Cạnh nối hai nhóm |
-| 7 | 0–1 | 2 | Song song với ID 0, đắt hơn |
-| 8 | 5–5 | -100 | Khuyên, không được chọn |
+| 0 | 0–1 | 1 | Cheap edge in left group |
+| 1 | 1–2 | 1 | Cheap edge in left group |
+| 2 | 0–2 | 3 | Third edge of left triangle |
+| 3 | 3–4 | 1 | Cheap edge in right group |
+| 4 | 4–5 | 1 | Cheap edge in right group |
+| 5 | 3–5 | 3 | Third edge of right triangle |
+| 6 | 2–3 | 10 | Edge connecting both groups |
+| 7 | 0–1 | 2 | Parallel to ID 0, costlier |
+| 8 | 5–5 | -100 | Self-loop, never selected |
 
-**Đỉnh 6 không có cạnh**, nên đồ thị rời rạc: không tồn tại một MST phủ cả 7 đỉnh; kết quả đúng là **MSF**.
+**Vertex 6 has no edges**, so the graph is disconnected: no single MST covers all 7 vertices; the correct result is an **MSF**.
 
-### Vòng 1: từ 7 thành phần còn 3
+### Round 1: From 7 Components Down to 3
 
-Ban đầu `components=7` và mỗi đỉnh là một root.
+Initially `components=7` and each vertex is its own root.
 
-- Cụm {0} thấy cạnh ID 0 trọng số 1 là tốt nhất; cụm {1} cũng có thể chọn ID 0.
-- Cụm {2} chọn ID 1 trọng số 1.
-- Cụm {3} và {4} chọn ID 3; cụm {5} chọn ID 4.
-- Cụm {6} không có cạnh đi ra.
-- Cạnh ID 8 là khuyên, hai đầu đã thuộc cùng cụm ngay từ đầu, bỏ qua dù trọng số -100.
+- Cluster `{0}` sees edge ID 0 of weight 1 as best; cluster `{1}` may also pick ID 0.
+- Cluster `{2}` picks ID 1 of weight 1.
+- Clusters `{3}` and `{4}` pick ID 3; cluster `{5}` picks ID 4.
+- Cluster `{6}` has no outgoing edges.
+- Edge ID 8 is a self-loop; both endpoints start in the same cluster, skipped despite weight -100.
 
-Loại trùng các lựa chọn từ hai đầu, ta có các ứng viên theo thứ tự root tăng trong chương trình: `[0,1,3,4]`. Cả bốn đều nối hai thành phần khác nhau, nên được nhận.
+Deduplicating choices from both ends gives candidates in ascending root order in the program: `[0,1,3,4]`. All four join distinct components and are accepted.
 
 ~~~text
-Sau vòng 1:
+After round 1:
 
-Cụm trái: {0,1,2}   -- chọn ID 0,1
-Cụm phải: {3,4,5}   -- chọn ID 3,4
-Cụm cô lập: {6}
+Left cluster: {0,1,2}   -- selected IDs 0,1
+Right cluster: {3,4,5}  -- selected IDs 3,4
+Isolated cluster: {6}
 
 components = 3
 totalWeight = 1+1+1+1 = 4
 ~~~
 
-### Vòng 2: từ 3 thành phần còn 2
+### Round 2: From 3 Components Down to 2
 
-Giữa hai cụm lớn có cạnh ID 6 `(2,3,10)`. Cả hai cùng nhận đây là cạnh nhẹ nhất đi ra của mình; sau khử trùng ID chỉ còn một ứng viên. `union(2,3)` thành công:
+Between the two large clusters lies edge ID 6 `(2,3,10)`. Both recognize it as their lightest outgoing edge; after ID deduplication, one candidate remains. `union(2,3)` succeeds:
 
 ~~~text
-Cụm lớn: {0,1,2,3,4,5}
-Cụm cô lập: {6}
+Large cluster: {0,1,2,3,4,5}
+Isolated cluster: {6}
 
 components = 2
 totalWeight = 4+10 = 14
 selectedIds = [0,1,3,4,6]
 ~~~
 
-### Dừng
+### Termination
 
-Vòng kiểm tra tiếp theo không có cạnh nối hai cụm còn lại vì đỉnh 6 cô lập. Không có union mới, thuật toán dừng. Theo định nghĩa chương trình, **chỉ đếm vòng có ít nhất một lần hợp nhất**, nên kết quả là:
+The next check round finds no edges connecting the two remaining clusters because vertex 6 is isolated. No new unions occur, so the algorithm stops. Per the program's definition, **only rounds with at least one merge are counted**, giving:
 
 ~~~text
 weight=14
@@ -218,11 +218,11 @@ afterRounds=[3,2]
 selected=[0,1,3,4,6]
 ~~~
 
-Có đúng `7−2=5` cạnh được nhận. Nếu bỏ đỉnh cô lập 6 và xét đồ thị chỉ gồm 6 đỉnh 0..5 với cùng danh sách cạnh, kết quả là **MST** với `components=1`, `weight=14`, `afterRounds=[2,1]` và vẫn có hai vòng hợp nhất.
+Exactly `7−2=5` edges are accepted. If isolated vertex 6 is removed and we consider only the 6 vertices `0..5` with the same edge list, the result is an **MST** with `components=1`, `weight=14`, `afterRounds=[2,1]`, still taking two merge rounds.
 
-**Trọng số -100 của khuyên không được cộng.** MST/MSF chỉ nhận cạnh giúp **nối hai đỉnh thuộc các thành phần khác nhau**, vì khuyên luôn tạo chu trình và không tăng khả năng liên thông.
+**The self-loop weight of -100 is never added.** An MST/MSF accepts only edges that **connect two vertices in different components**, since loops always create cycles and add no connectivity.
 
-## 6. Giả mã chuẩn Borůvka
+## 6. Standard Borůvka Pseudocode
 
 ~~~text
 ALGORITHM BORUVKA(n, edges)
@@ -237,7 +237,7 @@ ALGORITHM BORUVKA(n, edges)
     REPEAT
         cheapest[0..n-1] <- null
 
-        // A. Tìm cạnh rẻ nhất băng qua từng thành phần.
+        // A. Find the cheapest edge crossing each component.
         FOR EACH edge e=(u,v,w,id) IN edges DO
             a <- dsu.find(u)
             b <- dsu.find(v)
@@ -254,7 +254,7 @@ ALGORITHM BORUVKA(n, edges)
             END IF
         END FOR
 
-        // B. Thu thập theo root tại đầu giai đoạn.
+        // B. Collect by pre-merge root at the start of the phase.
         candidates <- empty list
         seenEdgeId[0..E-1] <- false
         FOR vertex FROM 0 TO n-1 DO
@@ -268,7 +268,7 @@ ALGORITHM BORUVKA(n, edges)
             END IF
         END FOR
 
-        // C. Union để giữ rừng không có chu trình.
+        // C. Union to keep the forest acyclic.
         merged <- 0
         FOR EACH e IN candidates DO
             IF dsu.union(e.u,e.v) THEN
@@ -289,110 +289,110 @@ ALGORITHM BORUVKA(n, edges)
 END ALGORITHM
 ~~~
 
-Lưu ý:
+Notes:
 
-- `cheapest` **phải đặt lại** ở đầu **mỗi vòng**. Sau union, root và miền thành phần đã thay đổi.
-- `seenEdgeId` khử **cùng một cạnh** được hai cụm chọn, không loại mọi cạnh song song vì chúng có ID khác nhau.
-- `union` chính là bộ lọc không chu trình. Chỉ khi trả true mới **cộng trọng số** và thêm ID vào đáp án.
-- Không có yêu cầu **sắp xếp toàn bộ cạnh** trong Borůvka; chỉ quét E cạnh mỗi vòng và giữ ứng viên nhẹ nhất.
-- Nếu không có cạnh băng qua cụm còn lại, `merged=0` và thuật toán đã hoàn tất MSF, kể cả khi `componentCount>1`.
+- `cheapest` **must be reset** at the start of **each round**. After unions, roots and component boundaries have changed.
+- `seenEdgeId` deduplicates **the exact same edge** picked by two clusters, without suppressing parallel edges since those have distinct IDs.
+- `union` acts as the cycle filter. Only when it returns true do we **add weight** and append the ID to the answer.
+- Borůvka has no requirement to **sort all edges**; it simply scans `E` edges each round and keeps the lightest candidate.
+- When no cross-cluster edges remain, `merged=0` and the algorithm has completed the MSF, even if `componentCount>1`.
 
-## 7. Vì sao thuật toán đúng? Tính chất lát cắt
+## 7. Why Is the Algorithm Correct? The Cut Property
 
-### Lát cắt và cạnh nhẹ
+### Cuts and Light Edges
 
-Một **lát cắt (cut)** của đồ thị chia các đỉnh thành hai tập không rỗng `S` và `V\S`. Một cạnh **băng qua lát cắt** nếu một đầu trong S và đầu kia ngoài S.
+A **cut** of a graph partitions vertices into two non-empty sets `S` and `V\S`. An edge **crosses the cut** if one endpoint is in `S` and the other is outside `S`.
 
-**Tính chất lát cắt (cut property):** với một phân hoạch S và phần còn lại, nếu chọn một cạnh có trọng số nhỏ nhất trong các cạnh băng qua lát cắt, cạnh đó **an toàn** để bổ sung vào một rừng cạnh đã được chọn phù hợp với lát cắt. Khi có nhiều cạnh cùng trọng số, có thể lựa chọn nhất quán theo một thứ tự phụ để lập luận rõ ràng.
+**Cut property:** given a partition into `S` and the rest, choosing a minimum-weight edge among those crossing the cut is **safe** to add to an already-chosen forest compatible with the cut. When weights tie, consistent tie-breaking can be assumed for clean reasoning.
 
-#### Chứng minh hoán đổi (exchange argument)
+#### Exchange Argument
 
-Giả sử F là rừng cạnh đã chọn và có một MST T chứa F. Xét thành phần S của F. Vì S là thành phần của F, **không có cạnh của F băng qua lát cắt (S,V\S)**.
+Suppose `F` is the already-selected forest and an MST `T` exists containing `F`. Consider a component `S` of `F`. Since `S` is a component of `F`, **no edge of `F` crosses the cut `(S,V\S)`**.
 
-Lấy e là **cạnh nhẹ nhất** nối từ S sang ngoài S. Nếu T đã chứa e, không cần thay đổi gì. Nếu T không chứa e, thêm e vào T sẽ tạo **một chu trình**. Chu trình ấy phải có một cạnh f khác băng qua cùng lát cắt S vì e vừa đi từ trong S ra ngoài và để quay lại chu trình phải qua lát cắt lần nữa. Cạnh f không thuộc F, vì F không có cạnh vượt lát cắt. Do e là cạnh nhẹ nhất, `w(e)<=w(f)`. Bỏ f, giữ e được một cây khung có trọng số không lớn hơn T, nên vẫn tối ưu và vẫn chứa F cùng e.
+Let `e` be a **lightest edge** connecting `S` to outside `S`. If `T` already contains `e`, nothing needs to be changed. If `T` does not contain `e`, adding `e` to `T` creates **one cycle**. That cycle must contain another edge `f` crossing the same cut `S`, since `e` leaves `S` and to close the cycle it must cross back. Edge `f` is not in `F`, because `F` has no edges crossing the cut. Because `e` is lightest, `w(e)<=w(f)`. Dropping `f` and keeping `e` produces a spanning tree weighing no more than `T`, hence still optimal and still containing `F` plus `e`.
 
-Lập luận cho thấy chọn e là an toàn. Để chọn nhiều cạnh cùng vòng và tránh vấn đề hòa trọng số, chương trình dùng **khóa duy nhất `(weight,id)`**. Có thể xem đây là thứ tự ưu tiên phụ rất nhỏ, không thay đổi mục tiêu tổng trọng số chính: với mỗi lát cắt, cạnh nhẹ nhất theo khóa là **duy nhất**. Theo tính chất lát cắt, nó thuộc cây khung nhỏ nhất xác định bởi thứ tự khóa ấy. Mọi cạnh được các thành phần chọn trong vòng đều tương thích với cùng một cây/rừng tối ưu theo khóa; DSU vẫn kiểm tra để không bao giờ thêm chu trình.
+This shows selecting `e` is safe. To pick multiple edges in the same round without ambiguity from ties, the program uses the **unique key `(weight,id)`**. Think of this as an infinitesimal secondary tie-breaker that never alters the primary total-weight objective: for every cut, the lightest edge by key is **unique**. By the cut property, it belongs to the minimum spanning tree determined by that key order. Every edge selected by components in the round is compatible with that same key-optimal tree/forest; DSU still checks so cycles are never added.
 
-**Không nhầm:** nếu dùng cách phá hòa khác nhưng vẫn luôn chọn cạnh có trọng số nhỏ nhất qua lát cắt, một cây khung có **tổng trọng số tối ưu** vẫn có thể được tìm. ID chỉ làm cho lựa chọn xác định, không biến ID thành trọng số của bài toán.
+**No misconception:** using another tie-breaking rule while still always picking a minimum-weight crossing edge still finds a spanning tree of **optimal total weight**. IDs only make the choice deterministic, rather than turning IDs into the problem's weights.
 
-### Bất biến của rừng đang xây
+### Invariant of the Forest Being Built
 
-Sau mỗi lần union thành công:
+After every successful union:
 
-1. Các cạnh đã chọn tạo thành **rừng**, không có chu trình.
-2. Mỗi cây của rừng là **một thành phần DSU**.
-3. Rừng đã chọn có thể được mở rộng thành một MSF tối ưu của đồ thị gốc.
+1. Selected edges form a **forest** with no cycles.
+2. Each tree of the forest is **one DSU component**.
+3. The selected forest can be extended to an optimal MSF of the original graph.
 
-**Cơ sở:** rừng rỗng gồm n đỉnh, chưa có chu trình và là tập con của một MSF.
+**Base case:** the empty forest has `n` vertices, no cycles, and is a subset of any MSF.
 
-**Duy trì:** các ứng viên được chọn từ cạnh nhẹ nhất băng qua lát cắt của từng thành phần đầu vòng. Theo tính chất lát cắt và quy tắc phá hòa nhất quán, các lựa chọn an toàn cho rừng tối ưu; `union` chỉ nhận cạnh nối hai thành phần khác nhau. Vì thế rừng mới vẫn không có chu trình và còn có thể mở rộng thành một MSF tối ưu.
+**Maintenance:** candidates are picked from lightest crossing edges of each start-of-round component. By the cut property and consistent tie-breaking, those choices are safe for an optimal forest; `union` accepts only edges joining distinct components. Hence the new forest remains acyclic and extensible to an optimal MSF.
 
-**Kết thúc:** nếu không có cạnh nối hai thành phần DSU khác nhau, mỗi thành phần DSU đã là một **thành phần liên thông của đồ thị gốc**. Rừng đang xây đã nối mọi đỉnh **trong** từng thành phần ấy. Vì rừng là tập con của một MSF tối ưu và đã chứa đủ `n−k` cạnh để phủ k thành phần, nó **chính là MSF tối ưu**.
+**Termination:** once no edge connects two different DSU components, each DSU component equals a **connected component of the original graph**. The built forest connects all vertices **inside** each such component. Since the forest is a subset of an optimal MSF and already contains `n−k` edges spanning `k` components, it **is the optimal MSF**.
 
-### Vì sao có thể chọn nhiều cạnh trong một vòng?
+### Why Can Multiple Edges Be Selected in One Round?
 
-Có thể nhìn Borůvka như chạy đồng thời nhiều phép chọn cạnh an toàn trên **các lát cắt thành phần**. Thứ tự thứ cấp theo ID loại mơ hồ ở trường hợp bằng trọng số; `union` kiểm tra lần cuối rằng một cạnh không làm phát sinh chu trình. Đây là khác biệt quan trọng với “cứ cộng tất cả cạnh rẻ nhất được các đỉnh đề xuất”: cách cộng thẳng không dùng DSU có thể đếm một cạnh nhiều lần hoặc tạo chu trình trong những cách xử lý hòa thiếu nhất quán.
+Borůvka can be viewed as executing multiple safe-edge selections concurrently across **component cuts**. Secondary ordering by ID removes ambiguity under ties; `union` acts as the final check preventing cycles. This is a crucial difference from "blindly adding all cheapest edges proposed by vertices": summing proposals without DSU could double-count an edge or create cycles under inconsistent tie handling.
 
-## 8. Vì sao số vòng tăng rất chậm?
+## 8. Why Does the Number of Rounds Grow So Slowly?
 
-Xét một thành phần liên thông ban đầu có k đỉnh, k≥2. Đầu một vòng, mỗi thành phần DSU **chưa phải cả thành phần liên thông gốc** đều có ít nhất **một cạnh đi ra** tới một thành phần DSU khác; Borůvka chọn một cạnh như thế.
+Consider an initial connected component with `k` vertices, `k≥2`. At the start of a round, every DSU component that is **not yet the entire original component** has at least **one outgoing edge** to another DSU component; Borůvka selects one such edge.
 
-Xét đồ thị tạm trong vòng với mỗi thành phần DSU là một “siêu đỉnh” và mỗi cạnh ứng viên là một cạnh nối hai siêu đỉnh. Mọi siêu đỉnh còn cần hợp nhất đều tham gia ít nhất một cạnh ứng viên. Sau các phép union, mỗi thành phần mới chứa ít nhất **hai siêu đỉnh cũ**. Vì vậy số cụm còn hoạt động trong thành phần liên thông gốc giảm **ít nhất một nửa** sau mỗi vòng chưa hoàn thành.
+View the temporary graph for the round with each DSU component as a "super-vertex" and each candidate edge as an edge joining two super-vertices. Every super-vertex still needing merges participates in at least one candidate edge. After all unions, each new component contains at least **two old super-vertices**. Hence the number of active clusters inside an unfinished original component drops by **at least half** after every non-final round.
 
 ~~~text
-k cụm -> nhiều nhất ceil(k/2)
-      -> nhiều nhất ceil(k/4)
-      -> ...
-      -> 1 cụm
+k clusters -> at most ceil(k/2)
+           -> at most ceil(k/4)
+           -> ...
+           -> 1 cluster
 ~~~
 
-Suy ra cần **O(log V) vòng hợp nhất**. Đây là lý do Borůvka có ít vòng dù một vòng có thể thêm nhiều cạnh.
+Thus at most **`O(log V)` merge rounds** are needed. That is why Borůvka takes very few rounds even though many edges can be added per round.
 
-**Chú ý đồ thị không liên thông:** các thành phần gốc khác nhau và đỉnh cô lập **không thể hợp nhất với nhau**. Không đúng nếu khẳng định “tổng số component của toàn đồ thị luôn giảm một nửa mỗi vòng” khi có nhiều đỉnh cô lập. Lập luận chia đôi đúng **bên trong từng thành phần liên thông gốc còn chưa được nối xong**, và tổng số vòng vẫn bị chặn O(log V) nhờ xét thành phần lớn nhất.
+**Note on disconnected graphs:** distinct original components and isolated vertices **never merge with each other**. It is wrong to claim "the total component count of the whole graph always halves every round" when isolated vertices exist. The halving argument applies **within each unfinished original connected component**, and the total round count remains bounded by `O(log V)` via the largest component.
 
-## 9. Độ phức tạp và tài nguyên
+## 9. Complexity and Resources
 
-Gọi `V=n` là số đỉnh, `E=m` là số cạnh.
+Let `V=n` be the vertex count and `E=m` be the edge count.
 
-**Trong một vòng:**
+**Per round:**
 
-- Khởi tạo `cheapest` độ dài V: O(V).
-- Quét mọi cạnh và gọi `find` hai đầu: O(E·α(V)) amortized.
-- Lấy ứng viên theo root và loại trùng: O(V·α(V)) cho kiểm tra gốc cộng O(E) để khởi tạo `seenEdgeId`.
-- Hợp nhất tối đa O(V) ứng viên bằng DSU: O(V·α(V)).
-- Không cần sort cạnh toàn bộ.
+- Initialize `cheapest` of length `V`: `O(V)`.
+- Scan all edges and call `find` at both endpoints: `O(E·α(V))` amortized.
+- Gather candidates by root and deduplicate: `O(V·α(V))` for root checks plus `O(E)` to initialize `seenEdgeId`.
+- Merge up to `O(V)` candidates via DSU: `O(V·α(V))`.
+- No full edge sort is needed.
 
-**Qua O(log V) vòng:** một chặn chính xác cho cài đặt DSU nén đường đi + union-by-size là
+**Across `O(log V)` rounds:** an exact bound for DSU with path compression + union by size is:
 
 `O((V+E)·α(V)·log V)`
 
-với V≥2 (với V=0 hoặc 1, xem riêng trường hợp biên). Vì α(V) cực nhỏ, trong mô tả thuật toán thường nói **O((V+E) log V)** hoặc **O(E log V)** cho đồ thị liên thông có E≥V−1, khi coi phép DSU gần O(1).
+for `V≥2` (handle `V=0` or `1` as boundary cases). Because `α(V)` is tiny, algorithm descriptions often write **`O((V+E) log V)`** or **`O(E log V)`** for connected graphs with `E≥V−1`, treating DSU operations as near `O(1)`.
 
-**Bộ nhớ:**
+**Memory:**
 
-- Cạnh đầu vào: O(E).
-- DSU parent/size, mảng cheapest: O(V).
-- `seenEdgeId`: O(E).
-- Danh sách ứng viên và cạnh nhận: O(V).
-- Lịch sử số thành phần theo vòng: O(log V).
+- Input edges: `O(E)`.
+- DSU `parent`/`size`, `cheapest` array: `O(V)`.
+- `seenEdgeId`: `O(E)`.
+- Candidate list and selected edges: `O(V)`.
+- Round-by-round component history: `O(log V)`.
 
-Tổng bộ nhớ **O(V+E)**. Chương trình Java dùng `Math.addExact` khi cộng tổng trọng số dạng `long` để phát hiện tràn thay vì âm thầm trả kết quả sai.
+Total memory **`O(V+E)`**. The Java program uses `Math.addExact` when summing `long` weights to detect overflow instead of silently returning wrong sums.
 
-**Không phải thuật toán đa thức theo tổng số MST có thể tồn tại:** Borůvka chỉ tìm **một** MST/MSF, không liệt kê mọi cây khung nhỏ nhất. Nếu có nhiều MST cùng trọng số, chúng có thể rất nhiều; tìm một cây bằng tham lam vẫn hiệu quả.
+**Not polynomial in the total number of possible MSTs:** Borůvka finds **one** MST/MSF, rather than enumerating all minimum spanning trees. When many equal-weight MSTs exist, there can be exponentially many; finding one greedily remains fast.
 
-## 10. Java 17+ — Borůvka và đối chiếu Kruskal
+## 10. Java 17+ — Borůvka Cross-Checked Against Kruskal
 
-Chương trình sau có đủ các phần:
+The program below includes:
 
-- `Graph`: kiểm tra đỉnh và cạnh, gán **ID theo vị trí trong input**, cho phép cạnh song song, khuyên và trọng số âm.
-- `DSU`: `find` nén đường đi; `union` theo kích thước, hòa kích thước chọn gốc ID nhỏ hơn.
-- `boruvka`: mỗi vòng tìm cạnh rẻ nhất theo khóa `(weight,id)` của từng root, **lấy ứng viên trước khi union**, loại ID trùng và chỉ cộng cạnh khi union thành công.
-- `kruskalReference`: giải độc lập bằng sort cạnh rồi DSU, dùng làm oracle so tổng trọng số và số thành phần.
-- `verifyForest`: xác minh ID hợp lệ, không chọn một cạnh hai lần, không chu trình, tổng trọng số đúng, số cạnh `n−components` và kết nối đúng bằng các thành phần liên thông của đồ thị gốc.
-- `randomCrossCheck`: tạo **300 đồ thị** nhỏ bằng seed cố định, gồm đồ thị không liên thông, cạnh trùng, khuyên, trọng số bằng nhau, 0 và âm; đối chiếu hai cách.
-- `Result`: xuất tổng trọng số, số thành phần, ID cạnh được chọn, lịch sử số cụm sau những vòng có union, và kiểm tra liệu kết quả là một cây hay rừng.
+- `Graph`: validates vertices and edges, assigns **IDs by input position**, allows parallel edges, self-loops, and negative weights.
+- `DSU`: `find` with path compression; `union` by size, breaking size ties toward the smaller root ID.
+- `boruvka`: each round finds each root's cheapest edge by `(weight,id)`, **collects candidates before unioning**, deduplicates IDs, and adds an edge only when union succeeds.
+- `kruskalReference`: independent solver sorting edges then running DSU, acting as an oracle for total weight and component count.
+- `verifyForest`: verifies valid IDs, no duplicate edge IDs, no cycles, accurate total weight, `n−components` edge count, and connectivity matching the original graph's connected components.
+- `randomCrossCheck`: generates **300 small graphs** with a fixed seed, covering disconnected graphs, parallel edges, loops, equal weights, 0, and negative weights; cross-checks both methods.
+- `Result`: outputs total weight, component count, selected edge IDs, cluster-count history after merge rounds, and checks whether the result is a tree or forest.
 
-**Tệp:** `BoruvkaComponentsDemo.java`
+**File:** `BoruvkaComponentsDemo.java`
 
 ~~~java
 import java.util.ArrayList;
@@ -506,8 +506,8 @@ public class BoruvkaComponentsDemo {
         }
     }
 
-    // Một cạnh nhẹ hơn nếu trọng số nhỏ hơn,
-    // hoặc trọng số bằng mà ID nhỏ hơn.
+    // An edge is better if its weight is smaller,
+    // or weights tie and its ID is smaller.
     private static Edge pickBetter(Edge old, Edge candidate) {
         if (old == null || BY_WEIGHT_ID.compare(candidate, old) < 0) {
             return candidate;
@@ -525,7 +525,7 @@ public class BoruvkaComponentsDemo {
         while (true) {
             Edge[] cheapest = new Edge[g.n];
 
-            // A. Chọn cạnh nhẹ nhất đi ra mỗi component.
+            // A. Pick lightest outgoing edge for each component.
             for (Edge e : g.edges) {
                 int a = dsu.find(e.u());
                 int b = dsu.find(e.v());
@@ -537,7 +537,7 @@ public class BoruvkaComponentsDemo {
                 cheapest[b] = pickBetter(cheapest[b], e);
             }
 
-            // B. Chụp các ứng viên của cả vòng TRƯỚC union.
+            // B. Snapshot round candidates BEFORE unioning.
             boolean[] seenId = new boolean[g.edges.size()];
             List<Edge> candidates = new ArrayList<>();
 
@@ -552,7 +552,7 @@ public class BoruvkaComponentsDemo {
                 }
             }
 
-            // C. Hợp nhất, bảo đảm rừng không có chu trình.
+            // C. Merge, keeping the forest acyclic.
             int merged = 0;
             for (Edge e : candidates) {
                 if (dsu.union(e.u(), e.v())) {
@@ -578,7 +578,7 @@ public class BoruvkaComponentsDemo {
                 List.copyOf(afterRounds));
     }
 
-    // Oracle: Kruskal trên cùng đồ thị, sắp cạnh theo weight/ID.
+    // Oracle: Kruskal on the same graph, sorted by weight/ID.
     public static Result kruskalReference(Graph g) {
         DSU dsu = new DSU(g.n);
         List<Edge> sorted = new ArrayList<>(g.edges);
@@ -598,9 +598,9 @@ public class BoruvkaComponentsDemo {
                 List.copyOf(chosen), List.of());
     }
 
-    // Test oracle: rừng được chọn phải không chu trình,
-    // đủ liên thông trong từng thành phần gốc,
-    // không chứa cạnh trùng ID và có trọng số khớp.
+    // Test oracle: chosen forest must be acyclic,
+    // span each original component, have no duplicate IDs,
+    // and match the reported total weight.
     private static void verifyForest(Graph g, Result r) {
         boolean[] selected = new boolean[g.edges.size()];
         DSU forest = new DSU(g.n);
@@ -737,14 +737,14 @@ public class BoruvkaComponentsDemo {
 }
 ~~~
 
-**Chạy bằng JDK 17 trở lên:**
+**Run with JDK 17 or higher:**
 
 ~~~bash
 javac BoruvkaComponentsDemo.java
 java BoruvkaComponentsDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 main weight=14 components=2 rounds=2 selected=[0, 1, 3, 4, 6] after=[3, 2] tree=false
@@ -758,252 +758,252 @@ noEdges weight=0 components=3 rounds=0 selected=[] after=[] tree=false
 randomCrossCheck=PASS (300 graphs)
 ~~~
 
-### Cách hiểu kết quả
+### How to Interpret the Output
 
-**main:** có 7 đỉnh nhưng đỉnh 6 cô lập, nên trả **rừng** gồm 2 thành phần và 5 cạnh, tổng trọng số 14. `after=[3,2]` là số cụm **sau từng vòng có hợp nhất**, không gồm vòng kiểm tra cuối cùng không có union.
+**`main`:** 7 vertices with vertex 6 isolated, returning a **forest** with 2 components and 5 edges, total weight 14. `after=[3,2]` records cluster counts **after each round with merges**, excluding the final check round that performs no unions.
 
-**connected:** cùng cạnh nhưng n=6; sau hai vòng còn 1 thành phần và đúng 5 cạnh, nên có MST. `tree=true`.
+**`connected`:** same edges with `n=6`; after two rounds 1 component remains with 5 edges, giving an MST (`tree=true`).
 
-**ties:** chu trình bốn đỉnh có bốn cạnh trọng số 1; thuật toán chọn một bộ 3 cạnh tạo cây tổng 3, với cách phá hòa theo ID chọn `[0,1,2]`. Một bộ ba cạnh khác cũng có thể là MST nếu dùng cách phá hòa khác.
+**`ties`:** 4-vertex cycle with four weight-1 edges; the algorithm picks a 3-edge tree summing to 3, choosing `[0,1,2]` by ID tie-breaking. Another triple of edges could also be an MST under a different tie-breaker.
 
-**negative:** cạnh trọng số -5 được nhận, những cạnh còn lại tối ưu tạo tổng -4. Thuật toán không đòi trọng số dương; tính chất lát cắt vẫn đúng với trọng số âm.
+**`negative`:** weight `-5` is accepted, and remaining optimal edges produce sum `-4`. The algorithm does not require positive weights; the cut property still holds with negative weights.
 
-**parallel:** hai cạnh nối 0–1 có trọng số 8 và -3, chọn ID 1 trọng số -3. Khuyên trọng số -100 bỏ qua dù còn nhỏ hơn -3 vì nó **không kết nối hai thành phần khác nhau**.
+**`parallel`:** two edges joining `0–1` have weights 8 and -3; ID 1 of weight -3 is chosen. Self-loop of weight -100 is skipped even though smaller than -3 because it **does not join two distinct components**.
 
-**single:** một đỉnh không có cạnh là cây khung tầm thường, nên `tree=true` theo quy ước chương trình.
+**`single`:** one vertex with no edges is a trivial spanning tree, so `tree=true` per program convention.
 
-**empty:** n=0 có rừng rỗng nhưng không coi đó là “một cây”. **noEdges:** n=3, không cạnh, nên mỗi đỉnh là một thành phần riêng; kết quả là rừng ba cây đơn đỉnh.
+**`empty`:** `n=0` has an empty forest without being considered "a tree." **`noEdges`:** `n=3`, no edges, so each vertex is its own component; the result is a forest of three single-vertex trees.
 
-**randomCrossCheck:** 300 đồ thị nhỏ có thể trùng ID đầu mút, cạnh song song, trọng số âm hoặc bằng nhau; mã so tổng trọng số Borůvka với **Kruskal** và xác minh rừng được chọn không chu trình, phủ đúng từng thành phần, có `n−k` cạnh. Nếu phát hiện sai, chương trình ném `AssertionError` trước khi in PASS.
+**`randomCrossCheck`:** 300 small graphs allowing duplicate endpoint pairs, parallel edges, negative weights, or tied weights; the code compares Borůvka's total weight against **Kruskal** and verifies the chosen forest is acyclic, spans each component properly, and has `n−k` edges. Any discrepancy throws `AssertionError` before printing PASS.
 
-**Lưu ý thứ tự ID được in:** `selected` là **thứ tự union thành công theo các ứng viên ở từng vòng**, không phải cam kết đã sắp toàn cục theo trọng số. Bản tham chiếu Kruskal duyệt cạnh theo weight/ID, còn Borůvka không cần sort tất cả cạnh để làm việc.
+**Note on printed ID order:** `selected` is **the order of successful unions over each round's candidates**, not guaranteed globally sorted by weight. Reference Kruskal inspects edges by weight/ID, whereas Borůvka works without sorting all edges.
 
-## 11. Borůvka, Kruskal và Prim khác nhau ở đâu?
+## 11. How Do Borůvka, Kruskal, and Prim Differ?
 
-| Tính chất | Borůvka | Kruskal | Prim |
+| Property | Borůvka | Kruskal | Prim |
 | --- | --- | --- | --- |
-| Tư tưởng tham lam | Mỗi **thành phần hiện có** chọn cạnh nhẹ nhất đi ra | Xét cạnh theo trọng số tăng, nhận nếu nối hai thành phần | Phát triển một cây từ một đỉnh, chọn cạnh nhẹ nhất ra ngoài cây |
-| Trạng thái | Nhiều cây/cụm cùng tăng | Rừng các cây dần hợp nhất | Một cây đang phát triển |
-| Công cụ chủ đạo | DSU + quét cạnh từng vòng | Sắp xếp cạnh + DSU | Min-heap hoặc mảng khóa theo đỉnh |
-| Có cần sort cạnh toàn bộ? | Không | Có trong bản tiêu chuẩn | Không |
-| Phức tạp điển hình | O(E log V), ẩn chi phí DSU | O(E log E) với sort | O(E log V) bằng heap, tùy cấu trúc |
-| Đồ thị rời rạc | Tự tạo MSF | Tự tạo MSF | Cần chạy lại từ từng đỉnh chưa bao phủ nếu muốn MSF |
-| Khả năng xử lý song song | Chọn cạnh cho nhiều cụm theo vòng | Sort/union có phụ thuộc thứ tự | Một cây tiến dần từ một ranh giới |
+| Greedy idea | Each **existing component** picks its lightest outgoing edge | Inspect edges ascending by weight, accept if joining two components | Grow one tree from a vertex, pick lightest edge leaving the tree |
+| State | Multiple trees/clusters growing concurrently | Forest of trees gradually merging | One growing tree |
+| Primary tools | DSU + per-round edge scan | Edge sort + DSU | Min-heap or vertex-key array |
+| Requires full edge sort? | No | Yes in standard version | No |
+| Typical complexity | `O(E log V)`, hiding DSU factor | `O(E log E)` from sort | `O(E log V)` via heap, structure-dependent |
+| Disconnected graphs | Naturally produces MSF | Naturally produces MSF | Must restart from uncovered vertices for MSF |
+| Parallelizability | Picks edges for many clusters per round | Sort/union have ordering dependencies | One tree advances from a single frontier |
 
-**Cùng một mục tiêu:** nếu đồ thị liên thông, cả ba có thể tìm MST; nếu rời rạc, Borůvka và Kruskal tự nhiên tìm MSF. Khi trọng số hòa, tập cạnh trả về có thể khác nhau giữa các cài đặt, nhưng **tổng trọng số tối ưu phải giống nhau**.
+**Same goal:** when connected, all three find an MST; when disconnected, Borůvka and Kruskal naturally find an MSF. Under weight ties, returned edge sets may differ across implementations, yet **the optimal total weight must match**.
 
-### Khi nào Borůvka đáng cân nhắc?
+### When Is Borůvka Worth Considering?
 
-- Khi muốn **gom cụm đồng thời** bằng các cạnh rẻ nhất đi ra từng cụm.
-- Khi làm việc với **đồ thị lớn** và xử lý theo nhiều vòng có thể được song song hóa.
-- Khi muốn kết hợp **Borůvka vài vòng đầu** để giảm số siêu đỉnh, sau đó chuyển sang Kruskal hoặc Prim trên đồ thị co cụm.
-- Khi cần hiểu bản chất **cut property, DSU, lựa chọn cạnh an toàn** và cách một rừng dần trở thành cây.
+- When you want to **merge clusters simultaneously** using each cluster's cheapest outgoing edge.
+- When working with **large graphs** where multi-round edge scanning can be parallelized.
+- When combining **a few initial Borůvka rounds** to shrink the number of super-vertices, then switching to Kruskal or Prim on the contracted graph.
+- When learning the essence of **cut property, DSU, safe-edge selection**, and how a forest gradually becomes a tree.
 
-Không phải lúc nào Borůvka cũng nhanh hơn Kruskal hay Prim trên một máy. Nó **quét lại tất cả cạnh ở nhiều vòng**. Tính thực tế phụ thuộc đồ thị, số vòng, overhead DSU, cấu trúc lưu dữ liệu và khả năng song song hóa.
+Borůvka is not always faster than Kruskal or Prim on a single machine. It **rescans all edges over multiple rounds**. Practical performance depends on graph shape, round count, DSU overhead, memory layout, and parallelism.
 
-### Khác biệt với thuật toán đường đi ngắn nhất
+### Difference from Shortest-Path Algorithms
 
-Prim và Borůvka đều tìm cách **kết nối toàn bộ đỉnh với chi phí tổng nhỏ nhất**, còn Dijkstra giải đường đi ngắn nhất **từ một nguồn**. Việc hai thuật toán đều “chọn cạnh rẻ” không có nghĩa chúng cho kết quả thay thế nhau.
+Prim and Borůvka both aim to **connect all vertices with minimum total cost**, whereas Dijkstra solves shortest paths **from one source**. The fact that both algorithms "pick cheap edges" does not make their outputs interchangeable.
 
-## 12. Trường hợp khó và biến thể
+## 12. Tricky Cases and Variants
 
-### 12.1. Đồ thị không liên thông
+### 12.1. Disconnected Graphs
 
-Nếu có k thành phần liên thông gốc, không có cách hợp nhất qua các thành phần ấy vì không có cạnh. Borůvka dừng khi mọi cụm cuối cùng đã phủ một thành phần gốc. Trả `components=k` và `selectedEdges=n-k`. Không tự ý báo “MST” cho cả đồ thị nếu k>1.
+With `k` original connected components, there is no way to merge across them because no cross-edges exist. Borůvka stops once every cluster covers an original component, returning `components=k` and `selectedEdges=n-k`. Never report an "MST" for the whole graph if `k>1`.
 
-Đối với bài bắt buộc **một mạng kết nối toàn bộ đỉnh**, kết quả k>1 có thể phải báo “không tồn tại cây khung” thay vì in rừng; điều đó tùy hợp đồng đầu ra. Thuật toán vẫn trả MSF để người dùng thấy phần có thể nối.
+For problems requiring **one network connecting all vertices**, `k>1` may require reporting "no spanning tree exists" instead of printing a forest, depending on the output contract. The algorithm still returns the MSF so callers see what can be connected.
 
-### 12.2. Trọng số âm hoặc bằng không
+### 12.2. Negative or Zero Weights
 
-MST không yêu cầu trọng số dương. Cạnh âm nối hai thành phần có thể được ưu tiên và làm tổng trọng số âm. Không cần biến đổi tất cả trọng số thành số dương. Cạnh khuyên âm vẫn bị bỏ vì không hữu ích cho cây khung.
+MST does not require positive weights. A negative edge joining two components can be preferred and make the total weight negative. There is no need to shift all weights to be positive. Negative self-loops are still skipped because they do not help spanning.
 
-### 12.3. Nhiều cạnh bằng trọng số
+### 12.3. Multiple Equal-Weight Edges
 
-Với các cạnh bằng nhau, có thể có nhiều MST khác nhau. So sánh `(weight,id)` khiến lựa chọn xác định trong chương trình, nhưng nếu đổi cách đánh ID hoặc input, tập cạnh được chọn có thể đổi. Tổng trọng số tối ưu không được đổi.
+With tied edges, multiple MSTs may exist. Comparing `(weight,id)` makes choices deterministic in code, yet changing IDs or input order can change which edges get selected. Optimal total weight never changes.
 
-Khi kiểm thử hai thuật toán khác nhau, **so tổng trọng số, số thành phần và tính hợp lệ của rừng**, không mặc định danh sách ID cạnh phải y hệt, trừ khi đã chứng minh cả hai dùng cùng quy tắc phá hòa cho đúng cùng thứ tự toàn phần.
+When testing two algorithms, **compare total weight, component count, and forest validity**, without assuming edge-ID lists must match unless both follow the exact same tie-breaking total order.
 
-### 12.4. Cạnh song song
+### 12.4. Parallel Edges
 
-Mỗi cạnh song song có ID riêng. Mảng `seenId` chỉ loại **cùng ID được hai cụm đề xuất**, không xóa mọi cạnh nối cùng cặp đầu mút. Trong ví dụ `(0,1,8)` và `(0,1,-3)`, phải chọn cạnh -3 nếu nối hai thành phần. Trọng số âm không làm thay đổi tiêu chí hợp nhất.
+Each parallel edge has its own ID. The `seenId` array only suppresses **the same ID proposed by two clusters**, rather than erasing other edges sharing endpoints. In the example `(0,1,8)` and `(0,1,-3)`, `-3` must be chosen when connecting the two components. Negative weights do not change the merging rule.
 
-### 12.5. Khuyên và cạnh nội bộ
+### 12.5. Self-Loops and Internal Edges
 
-Ngay khi `find(u)==find(v)`, bỏ cạnh đó. Điều này gồm cả **khuyên** từ đầu và các cạnh đã nằm trong cùng cụm sau nhiều vòng. Dù chúng có trọng số rất thấp, thêm vào rừng sẽ tạo chu trình hoặc không nối thêm đỉnh nào.
+Whenever `find(u)==find(v)`, skip that edge. That covers both **self-loops** from the start and edges that become internal within a cluster after earlier rounds. No matter how small their weight, adding them creates a cycle or adds no new vertices.
 
-### 12.6. Nhiều vòng và lựa chọn phát sinh chu trình
+### 12.6. Multiple Rounds and Cycle-Producing Proposals
 
-Trong một vòng, một cạnh có thể là lựa chọn của cả hai cụm; lưu nó **một lần**. Các lựa chọn khác nhau cũng phải được kiểm tra bằng union sau những hợp nhất trước. Không bao giờ tăng bộ đếm cạnh hoặc cộng trọng số trước khi biết union có thành công không.
+Within one round, an edge may be proposed by both endpoints' clusters; store it **once**. Distinct proposals must also be checked with `union` after earlier merges in the round. Never increment the edge counter or add weight before knowing whether `union` succeeded.
 
-### 12.7. Cần kết quả có thứ tự hoặc trọng số rất lớn
+### 12.7. Requiring Ordered Output or Huge Weights
 
-Chương trình lưu tổng trọng số `long` và dùng `Math.addExact`. Đầu vào mỗi trọng số là `int`. Nếu cần trọng số `long` cho từng cạnh, đổi kiểu record và comparator sang `Long.compare`, đồng thời kiểm soát tràn tổng. Nếu đề cần liệt kê cạnh theo thứ tự tăng toàn cục, **sắp danh sách đầu ra sau khi tính**; việc đó không làm đổi MST nhưng thêm chi phí O(V log V).
+The program stores total weight in `long` using `Math.addExact`. Each input weight is `int`. If `long` edge weights are needed, switch record fields and comparators to `Long.compare` and guard against sum overflow. If a problem asks for edges listed in globally ascending order, **sort the output list afterward**; that does not change the MST and adds `O(V log V)` work.
 
-### 12.8. Đồ thị rất lớn hoặc phân tán
+### 12.8. Very Large or Distributed Graphs
 
-Borůvka chọn cạnh rẻ nhất **theo từng component**; các cạnh có thể được quét song song để tìm local minimum rồi tổng hợp theo component. Tuy nhiên, hợp nhất phải được **đồng bộ**: các worker không được tùy tiện nhận cạnh khiến cùng một chu trình được cộng nhiều lần. Trong hệ thống phân tán còn cần quản lý ID gốc qua các vòng, đồng bộ trạng thái component và khử trùng cạnh.
+Borůvka chooses the cheapest edge **per component**; edges can be scanned in parallel to find local minima and aggregate per component. However, merges must be **synchronized**: workers must not accept edges independently in ways that close cycles and count edges twice. Distributed implementations must also manage root IDs across rounds, sync component state, and deduplicate edges.
 
-Một vài vòng Borůvka đầu có thể giảm mạnh số siêu đỉnh. Sau đó có thể **co cụm đồ thị**: xem mỗi thành phần DSU là một siêu đỉnh, giữ cạnh băng qua với trọng số gốc, rồi giải tiếp bằng thuật toán MST phù hợp. Các cạnh nội bộ phải bị loại.
+A few initial Borůvka rounds can dramatically reduce super-vertex count. Afterward, you can **contract the graph**: treat each DSU component as a super-vertex, keep crossing edges with their original weights, and finish with an appropriate MST algorithm. Internal edges must be discarded.
 
-## 13. Phản ví dụ của những cách làm sai
+## 13. Counterexamples of Wrong Approaches
 
-### Chọn cạnh nhẹ nhất đi ra mỗi **đỉnh** một lần là chưa đủ
+### Picking the Lightest Edge Out of Each **Vertex** Once Is Not Enough
 
-Lựa chọn cạnh theo từng đỉnh ở **vòng đầu** có thể tạo ra vài cụm tách biệt. Nếu dừng luôn, chưa có MST. Trong ví dụ hai tam giác nối cạnh 10, vòng đầu chỉ chọn các cạnh 1 tạo hai cụm, phải có **vòng thứ hai** để lấy cạnh 10.
+Choosing edges per vertex in **the first round** can form several separate clusters. Stopping there does not yield an MST. In the two-triangle example joined by edge 10, round 1 picks only weight-1 edges forming two clusters; a **second round** is required to pick edge 10.
 
-Borůvka khác với “mỗi đỉnh chọn một hàng xóm gần nhất rồi kết thúc”: sau các union, phải tính lại **cạnh rẻ nhất đi ra mỗi cụm đã hợp nhất**.
+Borůvka differs from "each vertex picks its nearest neighbor and stops": after unions, you must recompute **the cheapest edge leaving each merged cluster**.
 
-### Chọn cạnh rẻ nhất mà không kiểm tra DSU gây chu trình
+### Picking Cheapest Edges Without DSU Checks Creates Cycles
 
-Một tam giác có các cạnh trọng số 1,1,1. Nếu tùy ý chấp nhận cả ba cạnh “rẻ” để nối ba đỉnh, kết quả tạo chu trình và có 3 cạnh thay vì `V−1=2`. Kiểm tra `union` chỉ nhận cạnh nối hai cụm khác nhau, bảo đảm không chu trình.
+A triangle with edge weights `1,1,1`. Blindly accepting all three "cheap" edges for the three vertices creates a cycle and 3 edges instead of `V−1=2`. Checking `union` accepts only edges joining distinct clusters, preserving acyclicity.
 
-### Không reset cheapest sau union
+### Failing to Reset `cheapest` After Unions
 
-Ở vòng 1, cạnh 0–1 có thể là tốt nhất của cụm {0}, nhưng ở vòng 2 khi 0 và 1 đã cùng cụm, nó là **cạnh nội bộ**, không còn là ứng viên nối cụm. Nếu dùng lại `cheapest` cũ, thuật toán có thể dừng sớm, lặp vô ích hoặc bỏ qua cạnh cần thiết. Mỗi vòng phải xây cheapest từ trạng thái DSU **mới nhất**.
+In round 1, edge `0–1` may be best for cluster `{0}`, yet in round 2 once `0` and `1` share a cluster, it is an **internal edge**, no longer a cross-cluster candidate. Reusing stale `cheapest` entries can cause premature termination, infinite loops, or missed required edges. Each round must rebuild `cheapest` from the **latest** DSU state.
 
-### Nhầm tổng MST với tổng cạnh được đề xuất
+### Confusing MST Sum with Sum of Proposed Edges
 
-Một cạnh có thể được **hai component chọn**. Nếu cứ cộng mỗi đề xuất, cạnh ấy bị tính hai lần. Tổng đúng chỉ được cộng ở những lần `union` thành công. Tương tự, nếu union trả false vì hai đầu đã cùng cụm, không cộng nữa.
+One edge can be **chosen by two components**. Summing every proposal double-counts that edge. The true sum adds weight only on successful `union` calls. Likewise, if `union` returns false because both endpoints already share a cluster, do not add it.
 
-### Thử thuật toán trên đồ thị có hướng
+### Running the Algorithm on Directed Graphs
 
-Borůvka như trình bày dùng cut property của **cây khung vô hướng**. Nếu đề có hướng cạnh, một cung chỉ đi một chiều và bài toán tối ưu cấu trúc phân nhánh có hướng khác về định nghĩa; không thể chỉ bỏ mũi tên hoặc thêm cạnh ngược rồi khẳng định đã giải bài gốc.
+Borůvka as presented uses the cut property of **undirected spanning trees**. If edges are directed, an arc travels one way and optimizing a directed branching structure has a different definition; you cannot simply erase arrowheads or add reverse arcs and claim to solve the original problem.
 
-## 14. Kiểm thử và cách đánh giá
+## 14. Testing and Evaluation
 
-Các test nên phủ **cả tính tối ưu và tính hợp lệ của rừng**:
+Tests should cover **both optimality and forest validity**:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Đồ thị liên thông 6 đỉnh, hai tam giác nối cạnh 10 | MST có 5 cạnh, tổng 14, hai vòng hợp nhất. |
-| Đồ thị tương tự với đỉnh thứ 7 cô lập | MSF có 2 thành phần, 5 cạnh, tổng 14. |
-| Chu trình 4 đỉnh, bốn cạnh trọng số 1 | Chọn 3 cạnh, tổng 3; không nhận cạnh thứ tư tạo chu trình. |
-| Có cạnh trọng số âm | Cạnh âm nối hai cụm có thể được nhận, tổng có thể âm. |
-| Cạnh song song | Ưu tiên cạnh nhẹ hơn nếu băng qua lát cắt. |
-| Khuyên trọng số rất âm | Không bao giờ xuất hiện trong MST/MSF. |
-| Một đỉnh, không cạnh | Một cây tầm thường, tổng 0, số vòng 0. |
-| Không có đỉnh | Rừng rỗng, số thành phần 0. |
-| Vài đỉnh không có cạnh | Rừng gồm các đỉnh đơn lẻ, số vòng 0. |
-| Nhiều cạnh cùng trọng số | Tổng tối ưu giữ nguyên, đầu ra có thể phụ thuộc tie-break. |
-| Đồ thị rời rạc nhiều cụm | Số cạnh được nhận đúng n−k. |
-| 300 đồ thị sinh ngẫu nhiên | Borůvka khớp tổng trọng số và số component của Kruskal. |
+| Connected 6-vertex graph, two triangles joined by edge 10 | MST has 5 edges, total 14, two merge rounds. |
+| Same graph with isolated 7th vertex | MSF has 2 components, 5 edges, total 14. |
+| 4-vertex cycle, four weight-1 edges | Picks 3 edges, total 3; rejects 4th cycle edge. |
+| Negative-weight edges present | Negative edge joining two clusters can be accepted, total can be negative. |
+| Parallel edges | Prefers lighter edge when crossing a cut. |
+| Very negative self-loop | Never appears in MST/MSF. |
+| One vertex, no edges | Trivial tree, total 0, 0 rounds. |
+| No vertices | Empty forest, 0 components. |
+| Several vertices with no edges | Forest of singleton vertices, 0 rounds. |
+| Many equal-weight edges | Optimal total preserved, edge list may depend on tie-breaking. |
+| Disconnected graph with many clusters | Accepted edge count equals `n−k`. |
+| 300 randomly generated graphs | Borůvka matches Kruskal on total weight and component count. |
 
-**Chỉ so tổng trọng số là chưa đủ để kết luận một kết quả đúng.** Một chương trình có thể chọn cạnh lặp hoặc không nối đủ các đỉnh mà tình cờ tính được cùng tổng. Do đó `verifyForest` còn kiểm tra:
+**Comparing total weight alone is not enough to declare a result correct.** A buggy program could pick duplicate edges or fail to connect all vertices while coincidentally getting the right sum. Hence `verifyForest` also checks:
 
-1. Mỗi ID hợp lệ và xuất hiện **không quá một lần**.
-2. Mỗi cạnh được chọn nối hai thành phần khác nhau tại thời điểm đưa vào rừng (**không chu trình**).
-3. Tổng trọng số tính lại từ cạnh đã chọn khớp kết quả báo cáo.
-4. Số cạnh là `n−k` với k là số thành phần cuối.
-5. Tính liên thông giữa mọi cặp đỉnh trong rừng được chọn **giống hệt** tính liên thông của đồ thị gốc.
+1. Every edge ID is valid and appears **at most once**.
+2. Every selected edge joined two distinct components when added to the forest (**acyclic**).
+3. Recomputing total weight from chosen edges matches the reported total.
+4. Edge count equals `n−k`, where `k` is the final component count.
+5. Pairwise connectivity in the chosen forest **matches** pairwise connectivity in the original graph.
 
-Với đồ thị lớn, kiểm tra mọi cặp đỉnh là O(V²) nên chỉ nên dùng cho **đồ thị nhỏ trong unit test**. Cách kiểm thử độc lập bằng Kruskal cần sắp xếp cạnh, khác trực tiếp với chiến lược chọn theo component của Borůvka, giúp bắt sai sót về cut/union.
+For large graphs, checking all vertex pairs is `O(V²)` and should only be used on **small graphs in unit tests**. Cross-checking against Kruskal uses edge sorting, completely distinct from Borůvka's component-wise strategy, helping expose cut/union bugs.
 
-## 15. Lỗi thường gặp khi cài đặt
+## 15. Common Implementation Mistakes
 
-1. **Dùng một cạnh rẻ nhất toàn đồ thị cho mỗi vòng** rồi gọi đó là Borůvka; đúng ra phải tìm cạnh rẻ nhất **của từng component**.
-2. **Dùng nhãn component cũ sau union**, dẫn đến truy cập cheapest sai; luôn gọi `find` theo DSU hiện tại.
-3. **Không reset `cheapest` ở đầu vòng**, khiến cạnh từng tốt giờ là cạnh nội bộ.
-4. **Quên cập nhật cạnh ứng viên cho cả hai root** của một cạnh băng qua.
-5. **Không bỏ cạnh nội bộ `find(u)==find(v)`**, tạo chu trình hoặc xét khuyên vô ích.
-6. **Không khử ID trùng** khi hai component cùng đề xuất một cạnh.
-7. **Cộng trọng số dù union thất bại**, tính một cạnh hai lần.
-8. **Không kiểm tra union**, có thể chọn chu trình.
-9. **Hợp nhất ngay khi đang tìm cheapest**, làm pha quét không dựa trên ảnh chụp component đầu vòng.
-10. **Dừng khi còn nhiều component mà không kiểm tra có cạnh nối ra ngoài**, bỏ dở một đồ thị liên thông.
-11. **Không dừng khi không có hợp nhất**, làm chương trình lặp vô hạn trên đồ thị rời rạc.
-12. **Cho rằng MSF là một MST của toàn đồ thị rời rạc**, trong khi không có cây nối toàn bộ đỉnh.
-13. **Nhầm số cạnh của MST bằng V**; đúng là V−1 cho V≥1.
-14. **Nhầm số cạnh của MSF bằng V−1** dù có k>1; đúng là V−k.
-15. **Bỏ đỉnh cô lập khỏi số component**, làm kết quả rừng không đầy đủ.
-16. **Từ chối mọi trọng số âm**, dù MST vẫn xử lý được cạnh âm.
-17. **Chọn khuyên âm** vì thấy nó có trọng số nhỏ nhất; khuyên không giúp nối cụm.
-18. **Gộp cạnh song song thành một cạnh tùy ý**, có thể làm mất cạnh rẻ nhất.
-19. **So sánh trọng số bằng phép trừ int** có thể tràn số; dùng `Integer.compare` hoặc comparator an toàn.
-20. **Dùng ID làm tiêu chí đầu tiên** khi phá hòa, thay vì trọng số.
-21. **Cho rằng mọi MST có cùng tập cạnh**, không đúng khi có cạnh bằng trọng số.
-22. **Cho rằng Borůvka luôn cần sắp E cạnh**, trong khi mỗi vòng chỉ cần quét.
-23. **Tuyên bố số component toàn đồ thị luôn giảm một nửa** dù có đỉnh cô lập; lập luận chia đôi theo từng thành phần gốc còn hoạt động.
-24. **Bỏ qua chi phí DSU, chi phí quét lại E cạnh**, rồi hứa hẹn O(E) cho toàn bộ thuật toán.
-25. **Nhầm cây khung nhỏ nhất với đường đi ngắn nhất từ nguồn**.
-26. **Áp dụng thẳng cho đồ thị có hướng**, bỏ qua khác biệt về arborescence.
-27. **Đánh dấu cạnh đã chọn theo cặp đầu mút** thay vì ID, gây lỗi khi có cạnh song song.
-28. **Không giữ thứ tự phá hòa ổn định**, khiến kết quả khó tái lập/debug dù tổng vẫn đúng.
-29. **Chỉ kiểm tra tổng trọng số** mà không chứng minh rừng phủ đúng thành phần và không chu trình.
-30. **Sử dụng DFS đệ quy không cần thiết cho DSU**, có thể gây stack sâu; phiên bản `find` lặp dễ kiểm soát.
+1. **Taking one globally cheapest edge per round** and calling it Borůvka; you must find the cheapest edge **per component**.
+2. **Using stale component labels after union**, indexing `cheapest` wrongly; always call `find` on current DSU.
+3. **Not resetting `cheapest` at the start of each round**, leaving formerly good edges that are now internal.
+4. **Forgetting to update candidate edges for both roots** of a crossing edge.
+5. **Not skipping internal edges `find(u)==find(v)`**, creating cycles or processing loops fruitlessly.
+6. **Not deduplicating IDs** when two components propose the same edge.
+7. **Adding weight even when `union` fails**, double-counting an edge.
+8. **Not checking `union`**, allowing cycles to be selected.
+9. **Merging immediately while searching for `cheapest`**, breaking the round's start-of-phase snapshot.
+10. **Stopping when multiple components remain without checking for outgoing edges**, abandoning a connected graph prematurely.
+11. **Not stopping when zero merges occur**, causing an infinite loop on disconnected graphs.
+12. **Treating an MSF as a graph-wide MST on disconnected graphs**, when no single tree spans all vertices.
+13. **Confusing MST edge count with `V`**; it is `V−1` for `V≥1`.
+14. **Confusing MSF edge count with `V−1`** when `k>1`; it is `V−k`.
+15. **Omitting isolated vertices from component count**, leaving the forest incomplete.
+16. **Rejecting all negative weights**, even though MST handles negative edges properly.
+17. **Selecting a negative self-loop** because its weight is smallest; loops do not join clusters.
+18. **Collapsing parallel edges arbitrarily**, potentially discarding the cheapest edge.
+19. **Comparing weights via `int` subtraction** which can overflow; use `Integer.compare` or a safe comparator.
+20. **Using ID as the primary tie-breaking key** instead of weight.
+21. **Assuming every MST shares the same edge set**, false under equal weights.
+22. **Assuming Borůvka always needs to sort `E` edges**, whereas each round only scans.
+23. **Claiming the total graph component count always halves**, ignoring isolated vertices; halving applies per active original component.
+24. **Ignoring DSU and `O(E)` rescan costs** and falsely promising `O(E)` total time.
+25. **Confusing minimum spanning tree with shortest-path tree from a source**.
+26. **Applying directly to directed graphs**, overlooking arborescence differences.
+27. **Tracking chosen edges by endpoint pair** instead of ID, breaking parallel edges.
+28. **Not keeping deterministic tie-breaking**, making results hard to reproduce/debug even when totals match.
+29. **Checking only total weight** without verifying proper component spanning and acyclicity.
+30. **Using unnecessary recursive DFS in DSU `find`**, risking deep stacks; iterative `find` is easier to control.
 
-## 16. Bài tập tự luyện có lời giải
+## 16. Self-Study Exercises with Answers
 
-**Bài 1.** Borůvka tối ưu đại lượng gì? **Đáp án:** tổng trọng số cạnh của cây khung cho đồ thị liên thông; với đồ thị rời rạc là tổng của các cây khung nhỏ nhất từng thành phần.
+**Exercise 1.** What quantity does Borůvka optimize? **Answer:** total edge weight of a spanning tree for connected graphs; for disconnected graphs, the sum of minimum spanning trees across all components.
 
-**Bài 2.** Ban đầu có n đỉnh và chưa chọn cạnh. Có bao nhiêu component DSU? **Đáp án:** n, mỗi đỉnh là một singleton.
+**Exercise 2.** Initially there are `n` vertices and no chosen edges. How many DSU components exist? **Answer:** `n`, each vertex is a singleton.
 
-**Bài 3.** Một component C nên chọn cạnh nào? **Đáp án:** cạnh có trọng số nhỏ nhất **băng từ C sang component khác**; hòa trọng số có thể chọn ID nhỏ hơn.
+**Exercise 3.** Which edge should a component `C` pick? **Answer:** a minimum-weight edge **crossing from `C` to another component**; ties can break by smaller ID.
 
-**Bài 4.** Vì sao không chọn cạnh `(u,v)` khi `find(u)==find(v)`? **Đáp án:** nó không nối thêm component và thêm vào rừng sẽ tạo chu trình.
+**Exercise 4.** Why skip edge `(u,v)` when `find(u)==find(v)`? **Answer:** it connects no new component and adding it to the forest would create a cycle.
 
-**Bài 5.** Hai component cùng chọn cạnh e. Cộng trọng số e mấy lần? **Đáp án:** một lần khi union hai đầu e thành công; không cộng theo số lần đề xuất.
+**Exercise 5.** Two components both pick edge `e`. How many times is `e`'s weight added? **Answer:** once when unioning `e`'s endpoints succeeds; never add per proposal.
 
-**Bài 6.** Trong ví dụ 7 đỉnh, các cạnh ID nào được nhận? **Đáp án:** `[0,1,3,4,6]` theo thứ tự chương trình, tổng trọng số 14.
+**Exercise 6.** In the 7-vertex example, which edge IDs are accepted? **Answer:** `[0,1,3,4,6]` in program order, total weight 14.
 
-**Bài 7.** Vì sao ví dụ 7 đỉnh chỉ có MSF mà không có MST toàn đồ thị? **Đáp án:** đỉnh 6 cô lập, không có cạnh nối nó với phần còn lại.
+**Exercise 7.** Why does the 7-vertex example have only an MSF and no graph-wide MST? **Answer:** vertex 6 is isolated, with no edges connecting it to the rest.
 
-**Bài 8.** Với n=7 và k=2 thành phần gốc, MSF có bao nhiêu cạnh? **Đáp án:** `n−k=5`.
+**Exercise 8.** With `n=7` and `k=2` original components, how many edges does the MSF have? **Answer:** `n−k=5`.
 
-**Bài 9.** Nếu cùng ví dụ chỉ có 6 đỉnh 0..5, MST gồm bao nhiêu cạnh và tổng bằng bao nhiêu? **Đáp án:** 5 cạnh, tổng 14.
+**Exercise 9.** If the same example has only the 6 vertices `0..5`, how many edges and what total weight does the MST have? **Answer:** 5 edges, total 14.
 
-**Bài 10.** Cạnh cầu nối hai nhóm có trọng số 10 có thể cần chọn dù nhiều cạnh nội bộ chỉ có trọng số 1? **Đáp án:** có. Để nối hai nhóm không có cạnh thay thế rẻ hơn, phải trả chi phí 10.
+**Exercise 10.** Can a bridge of weight 10 between two groups need to be selected even when many internal edges have weight 1? **Answer:** yes. With no cheaper alternative connecting the two groups, cost 10 must be paid.
 
-**Bài 11.** Một cạnh tự nối đỉnh 5 có trọng số -100. Có nên lấy? **Đáp án:** không, vì khuyên không nối hai đỉnh khác nhau và tạo chu trình.
+**Exercise 11.** A self-loop at vertex 5 has weight -100. Should it be taken? **Answer:** no, because loops do not connect distinct vertices and create cycles.
 
-**Bài 12.** Hai cạnh song song nối 0–1 có trọng số 8 và -3. Cạnh nào ưu tiên khi hai đỉnh chưa cùng cụm? **Đáp án:** cạnh trọng số -3.
+**Exercise 12.** Two parallel edges join `0–1` with weights 8 and -3. Which is preferred when the two vertices are not yet in the same cluster? **Answer:** the weight `-3` edge.
 
-**Bài 13.** Với chu trình bốn đỉnh, cả bốn cạnh trọng số 1, MST có tổng bằng bao nhiêu? **Đáp án:** 3, dùng đúng 3 cạnh tạo một cây, bỏ một cạnh để không có chu trình.
+**Exercise 13.** For a 4-vertex cycle with all four edges weight 1, what is the MST total? **Answer:** 3, using 3 edges to form a tree and skipping one edge to avoid a cycle.
 
-**Bài 14.** Tại sao `union` nên trả Boolean? **Đáp án:** để biết cạnh mới có thật sự hợp nhất hai cụm hay không; chỉ khi true mới thêm cạnh và cộng trọng số.
+**Exercise 14.** Why should `union` return a Boolean? **Answer:** to tell whether the edge genuinely merged two clusters; only when true do we add the edge and its weight.
 
-**Bài 15.** Nếu có nhiều MST cùng tổng, Borůvka có sai không khi kết quả khác Prim? **Đáp án:** không, nếu cả hai tạo rừng/cây hợp lệ với tổng trọng số tối ưu.
+**Exercise 15.** If multiple MSTs share the same sum, is Borůvka wrong when its output differs from Prim? **Answer:** no, provided both produce valid trees/forests with optimal total weight.
 
-**Bài 16.** Vì sao điều kiện “cạnh nhẹ nhất đi ra một cụm” là an toàn? **Đáp án:** theo cut property; có thể thay cạnh nặng hơn băng qua cùng lát cắt trong một MST mà không tăng tổng.
+**Exercise 16.** Why is the rule "lightest edge leaving a cluster" safe? **Answer:** by the cut property; a heavier crossing edge in an MST can be replaced without increasing the total.
 
-**Bài 17.** Vì sao phải làm mới `cheapest` sau một vòng? **Đáp án:** cụm đã thay đổi sau union; cạnh cũ có thể trở thành nội bộ hoặc không còn là cạnh đi ra tốt nhất.
+**Exercise 17.** Why must `cheapest` be refreshed after each round? **Answer:** clusters have changed after unions; old edges may now be internal or no longer the best outgoing edge.
 
-**Bài 18.** Trong một thành phần liên thông đang có k supercomponents, sau một vòng Borůvka còn tối đa khoảng bao nhiêu? **Đáp án:** nhiều nhất `ceil(k/2)` nếu k>1 và mỗi supercomponent có một cạnh đi ra được chọn.
+**Exercise 18.** Inside a connected component currently having `k` supercomponents, at most roughly how many remain after one Borůvka round? **Answer:** at most `ceil(k/2)` when `k>1` and every supercomponent has an outgoing edge selected.
 
-**Bài 19.** Cần tối đa bao nhiêu vòng theo cấp bậc độ lớn? **Đáp án:** O(log V) vòng hợp nhất, xét trong từng thành phần liên thông ban đầu còn hoạt động.
+**Exercise 19.** What is the asymptotic bound on the number of rounds? **Answer:** `O(log V)` merge rounds, considered within active initial connected components.
 
-**Bài 20.** Độ phức tạp cốt lõi của Borůvka với DSU gần O(1) trên đồ thị liên thông? **Đáp án:** thường viết O(E log V); chi tiết hơn cho DSU là O((V+E)α(V)log V).
+**Exercise 20.** What is Borůvka's core complexity with near-`O(1)` DSU on connected graphs? **Answer:** often written `O(E log V)`; more precisely with DSU factor, `O((V+E)α(V)log V)`.
 
-**Bài 21.** Kruskal chọn cạnh khác gì Borůvka? **Đáp án:** Kruskal sắp toàn bộ cạnh tăng theo trọng số rồi xét tuần tự; Borůvka mỗi vòng chọn cạnh rẻ nhất **của từng component**.
+**Exercise 21.** How does Kruskal's edge selection differ from Borůvka's? **Answer:** Kruskal sorts all edges ascending by weight and inspects them sequentially; Borůvka picks the cheapest edge **per component** each round.
 
-**Bài 22.** Prim khác Borůvka ở điểm nào? **Đáp án:** Prim phát triển một cây từ nguồn, Borůvka phát triển **nhiều cây đồng thời** rồi hợp nhất.
+**Exercise 22.** How does Prim differ from Borůvka? **Answer:** Prim grows one tree from a source, whereas Borůvka grows **multiple trees concurrently** and merges them.
 
-**Bài 23.** Nếu đề là đồ thị có hướng, có áp dụng Borůvka này trực tiếp không? **Đáp án:** không; cần xác định bài cây có hướng và thuật toán tương ứng.
+**Exercise 23.** If a problem has a directed graph, can this Borůvka algorithm be applied directly? **Answer:** no; identify the directed spanning tree problem and its corresponding algorithm.
 
-**Bài 24.** Nếu muốn kiểm tra kết quả ngoài việc so tổng trọng số, còn điều kiện nào? **Đáp án:** ID cạnh hợp lệ không lặp, không chu trình, phủ đúng từng thành phần liên thông và chọn đúng n−k cạnh.
+**Exercise 24.** Besides comparing total weight, what else verifies a result? **Answer:** valid non-duplicate edge IDs, acyclicity, full spanning of each connected component, and exact `n−k` edge count.
 
-**Bài 25.** Có 5 đỉnh không có bất kỳ cạnh nào, kết quả là gì? **Đáp án:** 5 thành phần singleton, 0 cạnh, tổng trọng số 0, không có MST nối tất cả.
+**Exercise 25.** With 5 vertices and zero edges, what is the result? **Answer:** 5 singleton components, 0 edges, total weight 0, no MST connecting all vertices.
 
-**Bài 26.** Nếu `best edge` của một cụm có trọng số bằng nhau ở hai lựa chọn, có thể chọn cạnh ID thấp hơn không? **Đáp án:** có; đó là quy tắc phá hòa ổn định, vẫn chọn cạnh nhẹ nhất theo trọng số.
+**Exercise 26.** If two outgoing edges of a cluster tie for best weight, can the smaller-ID edge be picked? **Answer:** yes; that is a stable tie-breaking rule and still chooses a minimum-weight edge.
 
-## 17. Checklist triển khai Borůvka và hợp nhất thành phần
+## 17. Checklist for Implementing Borůvka and Component-Wise Merging
 
-1. **Đồ thị vô hướng có trọng số?** Nếu có hướng, kiểm tra lại định nghĩa bài toán.
-2. **Đề yêu cầu MST hay MSF?** Với đồ thị rời rạc cần báo không có MST toàn cục hoặc trả MSF theo hợp đồng.
-3. **Các cạnh có ID duy nhất không?** Cạnh song song không nên bị gộp nhầm.
-4. **Mỗi đỉnh khởi tạo thành singleton DSU?** `components=n`.
-5. **`find` có nén đường đi và `union` theo size/rank?** Có giảm component khi union thành công?
-6. **Đầu mỗi vòng đã reset `cheapest[root]` chưa?**
-7. **Mỗi cạnh có kiểm tra cả hai root và bỏ `rootU==rootV` không?**
-8. **Ứng viên có được chọn theo trọng số nhỏ nhất, tie-break rõ ràng không?**
-9. **Đã thu thập ứng viên theo component cũ trước khi hợp nhất chưa?**
-10. **Có khử cùng một ID được hai cụm đề xuất không?**
-11. **Mỗi cạnh chỉ được thêm và cộng trọng số nếu `union` trả true?**
-12. **Có dừng đúng khi không còn hợp nhất hoặc chỉ còn một component?**
-13. **Có phân biệt tổng trọng số tối ưu với shortest path không?**
-14. **Có xử lý trọng số âm, cạnh song song, khuyên, đỉnh cô lập và n=0/1 không?**
-15. **Có kiểm tra rừng không chu trình, phủ đúng từng component và đủ `n−k` cạnh không?**
-16. **Có đối chiếu tổng với Kruskal/Prim trên input nhỏ, nhiều tie và rời rạc không?**
-17. **Có báo rõ độ phức tạp O(log V) vòng và O((V+E)α(V)log V) cài đặt DSU không?**
-18. **Có cân nhắc giới hạn bộ nhớ O(V+E), tổng trọng số long và tràn số khi dữ liệu lớn không?**
+1. **Is the graph weighted and undirected?** If directed, re-verify the problem definition.
+2. **Does the problem require an MST or an MSF?** For disconnected graphs, report no global MST or return MSF per contract.
+3. **Do edges have unique IDs?** Parallel edges must not be accidentally collapsed.
+4. **Is each vertex initialized as a DSU singleton?** `components=n`.
+5. **Does `find` use path compression and `union` use size/rank?** Does `components` decrement on successful merges?
+6. **Is `cheapest[root]` reset at the start of every round?**
+7. **Does each edge check both roots and skip `rootU==rootV`?**
+8. **Are candidates selected by minimum weight with clear tie-breaking?**
+9. **Are candidates collected against pre-merge components before merging?**
+10. **Are duplicate IDs proposed by two clusters deduplicated?**
+11. **Is each edge added and summed only when `union` returns true?**
+12. **Does termination occur cleanly when no merges happen or 1 component remains?**
+13. **Are total optimal weight and shortest paths kept distinct?**
+14. **Are negative weights, parallel edges, self-loops, isolated vertices, and `n=0/1` handled?**
+15. **Is the forest verified acyclic, spanning each component, with `n−k` edges?**
+16. **Has the total been cross-checked against Kruskal/Prim on small, tied, and disconnected inputs?**
+17. **Are `O(log V)` rounds and `O((V+E)α(V)log V)` DSU complexity stated accurately?**
+18. **Are `O(V+E)` memory bounds, `long` totals, and overflow risks accounted for?**
 
-**Ghi nhớ:** Borůvka thực hiện nhiều lựa chọn tham lam **theo component** ở mỗi vòng: quét cạnh, chọn cạnh nhẹ nhất đi ra, kiểm tra bằng DSU, hợp nhất và lặp lại trên những cụm lớn hơn. **Cut property** bảo đảm lựa chọn an toàn; **union-find** bảo đảm không chu trình; **số cụm giảm nhanh** giúp chỉ cần O(log V) vòng. Trên đồ thị liên thông ta nhận MST; trên đồ thị rời rạc ta nhận MSF, không cố nối các đỉnh vốn không có đường đi giữa chúng.
+**Takeaway:** Borůvka executes multiple greedy selections **per component** in each round: scan edges, pick each cluster's lightest outgoing edge, check with DSU, merge, and repeat on larger clusters. The **cut property** ensures safe choices; **union-find** ensures acyclicity; **rapid cluster halving** bounds rounds to `O(log V)`. On connected graphs we obtain an MST; on disconnected graphs we obtain an MSF, never forcing connections between vertices with no paths between them.

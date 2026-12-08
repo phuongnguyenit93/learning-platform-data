@@ -1,313 +1,313 @@
-# WAF cho ứng dụng web và API trên Alibaba Cloud
+# WAF for Web Applications and APIs on Alibaba Cloud
 
-## 1. WAF giải quyết vấn đề gì?
+## 1. What Problems Does WAF Solve?
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud qua VPC, ECS, OSS, cơ sở dữ liệu, container, serverless và các dịch vụ tích hợp. Khi đưa ứng dụng web hoặc API ra Internet, chỉ bảo vệ máy chủ và giới hạn cổng mạng là chưa đủ: lưu lượng HTTP/HTTPS có thể chứa payload độc hại, request tự động với tần suất cao, hành vi dò tìm lỗ hổng hoặc cố ý vượt qua quy trình nghiệp vụ.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud across VPC, ECS, OSS, databases, containers, serverless, and integrated services. When publishing a web application or API to the Internet, protecting servers and restricting network ports is not enough: HTTP/HTTPS traffic can carry malicious payloads, high-frequency automated requests, vulnerability probing, or attempts to abuse business workflows.
 
-**Web Application Firewall (WAF)** là lớp kiểm tra và áp dụng chính sách bảo vệ ở **tầng ứng dụng HTTP/HTTPS (Layer 7)**. WAF có thể nhận diện và ngăn chặn các kiểu tấn công web phổ biến, giới hạn lưu lượng bất thường, nhận biết bot hoặc áp dụng quy tắc tùy chỉnh. Trên Alibaba Cloud, WAF có thể được đặt phía trước ứng dụng và tích hợp với những cách công bố dịch vụ được hỗ trợ. Khả năng cụ thể, tên tính năng, phiên bản sản phẩm, hình thức tích hợp và giới hạn phụ thuộc region, gói dịch vụ và loại tài nguyên.
+**Web Application Firewall (WAF)** is a security inspection and policy-enforcement layer operating at **the HTTP/HTTPS application layer (Layer 7)**. WAF can detect and block common web attacks, throttle abnormal traffic, identify bots, or enforce custom rules. On Alibaba Cloud, WAF can be placed in front of applications and integrated via supported publishing methods. Specific capabilities, feature names, product editions, integration models, and limits depend on region, service plan, and resource type.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-1. Phân biệt WAF với bảo vệ DDoS tầng mạng, security group, Cloud Firewall, xác thực API và kiểm tra phân quyền của ứng dụng.
-2. Thiết kế đường đi traffic để request công khai đến web/API được kiểm tra trước khi tới origin.
-3. Xây dựng chính sách bảo vệ có kiểm soát: managed rule, custom rule, rate limiting, bot protection và exception.
-4. Triển khai theo các bước quan sát, thử nghiệm, chặn có chọn lọc, đánh giá sai lệch và rollback.
-5. Giám sát sự kiện, chẩn đoán request bị chặn nhầm, đánh giá chi phí và thực hành cấu hình an toàn.
+1. Distinguish WAF from network-layer DDoS protection, security groups, Cloud Firewall, API authentication, and application-level authorization.
+2. Design traffic routing so public web/API requests are inspected before reaching the origin.
+3. Build controlled protection policies: managed rules, custom rules, rate limiting, bot protection, and exceptions.
+4. Roll out safely through observation, testing, selective blocking, false-positive evaluation, and rollback.
+5. Monitor events, diagnose falsely blocked requests, evaluate costs, and practice secure configuration.
 
-### 1.1. Ví dụ xuyên suốt
+### 1.1. Running Example
 
-Giả sử hệ thống thương mại điện tử có:
+Suppose an e-commerce system consists of:
 
-- Website **shop.example.com** phục vụ giao diện mua hàng.
-- API **api.example.com** cung cấp danh mục sản phẩm, giỏ hàng, tạo đơn và tra cứu đơn.
-- Backend chạy trên ECS hoặc ACK, nhận traffic qua Application Load Balancer (ALB) hoặc một điểm vào được hỗ trợ.
-- Các dịch vụ nội bộ như database/cache nằm trong VPC; không được truy cập trực tiếp từ Internet.
+- Website **shop.example.com** serving the storefront UI.
+- API **api.example.com** providing product catalog, cart, order creation, and order lookup.
+- Backend running on ECS or ACK, receiving traffic through Application Load Balancer (ALB) or another supported entry point.
+- Internal services such as database/cache residing in a VPC with no direct Internet access.
 
-Địa chỉ example.com chỉ là ví dụ. Trong hệ thống thật, phải có quyền quản lý domain, DNS, chứng chỉ TLS và cấu hình origin trước khi chuyển lưu lượng qua WAF.
+`example.com` is illustrative only. In real deployments, verify domain ownership, DNS control, TLS certificates, and origin configuration before routing traffic through WAF.
 
-Điều kiện thành công không chỉ là thấy WAF báo nhiều request bị chặn. Hệ thống còn phải **cho phép giao dịch hợp lệ**, duy trì độ trễ trong mục tiêu, ngăn truy cập vòng qua WAF và lưu lại bằng chứng để xử lý sự cố.
+Success does not merely mean seeing WAF report many blocked requests. The system must also **permit legitimate transactions**, meet latency targets, prevent bypassing WAF to the origin, and preserve evidence for incident handling.
 
-## 2. WAF nằm ở đâu trong kiến trúc?
+## 2. Where Does WAF Sit in the Architecture?
 
-### 2.1. Đường đi của một request
+### 2.1. Request Path
 
-Một kiến trúc khái niệm:
+A conceptual architecture:
 
 ~~~mermaid
 flowchart LR
-    U["Trình duyệt / API client"] --> D["DNS / điểm vào công khai"]
+    U["Browser / API client"] --> D["DNS / public entry point"]
     D --> W["Alibaba Cloud WAF"]
-    W -->|"Request được cho phép"| L["ALB / endpoint origin"]
-    L --> A["Ứng dụng ECS / ACK"]
-    A --> DB["Dịch vụ nội bộ trong VPC"]
-    W -->|"Request bị chặn"| X["Phản hồi block / challenge"]
-    W -.-> O["Log, metric, cảnh báo"]
+    W -->|"Allowed request"| L["ALB / origin endpoint"]
+    L --> A["ECS / ACK application"]
+    A --> DB["Internal services in VPC"]
+    W -->|"Blocked request"| X["Block / challenge response"]
+    W -.-> O["Logs, metrics, alerts"]
     L -.-> O
     A -.-> O
 ~~~
 
-WAF thường kiểm tra những thuộc tính như địa chỉ IP nguồn được xác định qua chuỗi proxy tin cậy, HTTP method, URL path, query, headers và phần thân request trong **giới hạn kiểm tra** của sản phẩm. Tùy rule, WAF có thể cho qua, ghi nhận, áp dụng challenge hoặc chặn. Cơ chế phản hồi cụ thể tùy tính năng và loại client.
+WAF typically inspects attributes such as client source IP determined via trusted proxy chains, HTTP method, URL path, query parameters, headers, and request body within the product's **inspection limits**. Depending on rules, WAF can allow, log, challenge, or block. Exact responses vary by feature and client type.
 
-Sau khi request qua WAF, **ứng dụng vẫn phải xác thực và phân quyền**; WAF không mặc nhiên biết người gọi có quyền xem đơn hàng của tài khoản khác hay không.
+After a request passes WAF, **the application must still authenticate and authorize**; WAF does not inherently know whether a caller is permitted to view another account's order.
 
-### 2.2. Phân biệt các lớp bảo vệ
+### 2.2. Distinguishing Protection Layers
 
-| Thành phần | Phạm vi điển hình | Giải quyết vấn đề | Không thay thế được |
+| Component | Typical Scope | Problems Solved | Does Not Replace |
 | --- | --- | --- | --- |
-| Security Group / Network ACL | Luồng mạng theo IP, cổng, giao thức | Giới hạn máy và cổng nào được kết nối | Phân tích SQL injection trong JSON |
-| Bảo vệ chống DDoS | Chủ yếu bảo vệ tính sẵn sàng trước lưu lượng tấn công quy mô lớn | Hấp thụ/giảm tấn công làm cạn đường truyền hoặc hạ tầng, theo gói | Kiểm tra logic nghiệp vụ của API |
-| Cloud Firewall | Kiểm soát và quan sát lưu lượng theo chính sách mạng, tùy triển khai | Phân đoạn và lọc traffic mạng | Bảo vệ chuyên sâu từng request web |
-| **WAF** | HTTP/HTTPS Layer 7 | Managed rule, custom rule, rate limit, bot/abuse detection theo khả năng | Xác thực, phân quyền đối tượng và sửa lỗi ứng dụng |
-| API Gateway / quản lý API | Điểm vào API, route, xác thực, quota, governance theo sản phẩm | Quản lý vòng đời, truy cập và giới hạn API | Toàn bộ bộ quy tắc chống tấn công web của WAF |
-| Ứng dụng | Nghiệp vụ và dữ liệu | Kiểm tra đầu vào, quyền của người dùng, chống lạm dụng nghiệp vụ | Chặn sớm các request bất thường trước origin |
+| Security Group / Network ACL | Network flows by IP, port, protocol | Restrict which hosts and ports can connect | Inspecting SQL injection inside JSON |
+| DDoS Protection | Primarily availability against high-volume attack traffic | Absorbs/mitigates floods saturating links or infra per plan | Checking API business logic |
+| Cloud Firewall | Network policy traffic control and visibility depending on deployment | Network segmentation and filtering | Deep inspection of individual web requests |
+| **WAF** | HTTP/HTTPS Layer 7 | Managed rules, custom rules, rate limits, bot/abuse detection by capability | Authentication, object authorization, and fixing app bugs |
+| API Gateway / API Management | API entry point, routing, auth, quotas, governance per product | Managing API lifecycle, access, and limits | WAF's full web attack rule suite |
+| Application | Business logic and data | Input validation, user permissions, business abuse prevention | Blocking malformed traffic before the origin |
 
-Ví dụ: WAF có thể phát hiện nhiều mẫu SQL injection phổ biến, nhưng code backend vẫn phải dùng **prepared statement/parameterized query**, validation và quyền database tối thiểu. Chỉ cần một API thiếu kiểm tra quyền sở hữu tài nguyên, request hợp lệ về mặt HTTP vẫn có thể gây **Broken Object Level Authorization (BOLA)** mà rule WAF chung không phát hiện được.
+Example: WAF can catch many common SQL injection patterns, yet backend code must still use **prepared statements / parameterized queries**, input validation, and least-privilege DB accounts. If an API lacks resource ownership checks, a syntactically valid HTTP request can still exploit **Broken Object Level Authorization (BOLA)** undetected by generic WAF rules.
 
-### 2.3. Hai nhóm phương thức đưa traffic qua WAF
+### 2.3. Two Traffic Routing Methods Through WAF
 
-Tùy phiên bản/gói của Alibaba Cloud WAF và tài nguyên origin được hỗ trợ, việc kết nối có thể thuộc các mô hình sau:
+Depending on Alibaba Cloud WAF edition/plan and supported origin resources, integration follows one of two patterns:
 
-| Nhóm tích hợp | Nguyên lý | Điều cần xác minh |
+| Integration Group | Principle | What to Verify |
 | --- | --- | --- |
-| **Proxy/DNS (ví dụ CNAME)** | Domain công khai trỏ tới điểm vào WAF, WAF chuyển request tới origin đã khai báo | DNS, TLS client tới WAF, WAF tới origin, host header, port, health check, địa chỉ IP thực |
-| **Cloud-native / tích hợp với tài nguyên cloud được hỗ trợ** | Traffic tới dịch vụ cloud liên kết sẽ đi qua cơ chế kiểm tra WAF theo thiết kế tích hợp | Loại tài nguyên/region được hỗ trợ, cách bật bảo vệ, phạm vi route/domain, điều kiện bật/tắt |
+| **Proxy/DNS (e.g., CNAME)** | Public domain points to WAF endpoint; WAF forwards requests to declared origin | DNS, client-to-WAF TLS, WAF-to-origin TLS, Host header, port, health checks, real client IP |
+| **Cloud-native / integrated with supported cloud resources** | Traffic to linked cloud services passes through WAF inspection per native integration | Supported resource types/regions, how protection is enabled, route/domain scope, toggle conditions |
 
-Không giả định toàn bộ tài nguyên ECS, ACK, ALB, CLB hoặc Function Compute luôn có cùng cách tích hợp. Trước khi vận hành, đối chiếu tài liệu và giao diện cấu hình WAF đang dùng để chọn đúng hình thức.
+Never assume ECS, ACK, ALB, CLB, and Function Compute share identical integration mechanics. Before operating, check documentation and the active WAF console to select the right mode.
 
-## 3. Những nhóm rủi ro WAF có thể giảm thiểu
+## 3. Risk Categories WAF Helps Mitigate
 
-### 3.1. Các kiểu tấn công web phổ biến
+### 3.1. Common Web Attack Types
 
-| Rủi ro | Ví dụ hành vi | Vai trò của WAF | Kiểm soát cần có trong ứng dụng |
+| Risk | Behavior Example | Role of WAF | Required Application Controls |
 | --- | --- | --- | --- |
-| SQL injection | Đưa cú pháp truy vấn vào tham số thay vì dữ liệu | Phân tích request, phát hiện/chặn mẫu đáng ngờ theo rule | Parameterized query, quyền DB tối thiểu |
-| Cross-site scripting (XSS) | Đưa nội dung script vào dữ liệu được hiển thị | Phát hiện payload ở điểm vào trong phạm vi quan sát | Encode theo ngữ cảnh xuất, CSP phù hợp |
-| Path traversal | Dùng đường dẫn bất thường nhằm đọc tài nguyên ngoài phạm vi | Nhận diện mẫu request đáng ngờ | Chuẩn hóa đường dẫn, allowlist và quyền file |
-| Command injection | Cố gắng đưa lệnh hệ điều hành qua tham số | Chặn nhiều mẫu khai thác thường gặp | Không ghép lệnh shell từ input, tách quyền tiến trình |
-| HTTP flood / abuse | Gửi request dày đặc tới endpoint tốn tài nguyên | Rate limiting và các cơ chế chống lạm dụng nếu được hỗ trợ | Quota nghiệp vụ, queue, backpressure |
-| Bot scraping | Thu thập dữ liệu tự động hoặc thử nhiều phiên đăng nhập | Bot detection, challenge, luật truy cập nếu gói hỗ trợ | Giới hạn tải, bảo vệ tài khoản, giám sát |
-| Khai thác lỗ hổng đã biết | Gửi mẫu request tương ứng lỗ hổng phổ biến | Managed rule/virtual patch có thể giảm phơi nhiễm | Vá thư viện, kiểm tra ứng dụng, giảm quyền |
+| SQL injection | Injecting query syntax into parameters instead of data | Inspects requests and detects/blocks suspicious patterns per rules | Parameterized queries, least-privilege DB |
+| Cross-site scripting (XSS) | Injecting scripts into rendered data | Detects payloads at inputs within inspection scope | Context-aware output encoding, strong CSP |
+| Path traversal | Using abnormal paths to read out-of-scope files | Recognizes suspicious path patterns | Path canonicalization, allowlists, file permissions |
+| Command injection | Injecting OS commands via parameters | Blocks common exploit patterns | Avoid shell concatenation from input, process isolation |
+| HTTP flood / abuse | Sending high-rate requests to expensive endpoints | Rate limiting and anti-abuse mechanisms if supported | Business quotas, queues, backpressure |
+| Bot scraping | Automated scraping or credential stuffing | Bot detection, challenges, access rules per plan | Load limits, account protection, monitoring |
+| Exploiting known flaws | Sending exploit payloads targeting common vulnerabilities | Managed rules / virtual patches reduce exposure | Library patching, app testing, privilege reduction |
 
-Một request có thể hợp lệ về cú pháp nhưng vẫn là hành vi gian lận. WAF không thể thay thế kiểm tra **ai được phép làm gì** trong backend.
+A request can be syntactically valid yet fraudulent. WAF cannot replace backend checks on **who is authorized to perform which action**.
 
-### 3.2. Các giới hạn phải hiểu đúng
+### 3.2. Limitations You Must Understand
 
-WAF thường quan sát request HTTP/HTTPS trong giới hạn được cấu hình; các yếu tố sau cần kiểm tra kỹ:
+WAF inspects HTTP/HTTPS requests within configured bounds; carefully verify these factors:
 
-- **Dữ liệu được mã hóa:** WAF phải nằm tại vị trí có khả năng kiểm tra nội dung sau khi giải mã TLS hoặc sử dụng cơ chế tích hợp tương ứng. HTTPS có tồn tại không đồng nghĩa WAF luôn xem được payload.
-- **Protocol đặc biệt:** hỗ trợ WebSocket, HTTP/2, HTTP/3, gRPC, upload lớn, streaming, GraphQL và các content-type đặc thù phụ thuộc hình thức kết nối và phiên bản dịch vụ. Không tự suy diễn rằng mọi luồng đều được kiểm tra nội dung như HTTP/1.1 JSON thông thường.
-- **Request body lớn:** có thể bị giới hạn kích thước và phạm vi nội dung được kiểm tra. Phải xác nhận hành vi khi vượt giới hạn: pass, block, skip hoặc xử lý khác tùy sản phẩm/cấu hình.
-- **Mã hóa trong payload hoặc nhiều lớp định dạng:** có thể làm giảm khả năng phát hiện nếu WAF không parse/normalize đầy đủ.
-- **Tấn công vào logic nghiệp vụ:** chuyển giá trị đơn hàng, lợi dụng voucher, BOLA và kiểm soát quyền cần được xử lý ở tầng ứng dụng.
+- **Encrypted data:** WAF must sit where it can inspect decrypted traffic or use native integration. Using HTTPS does not automatically mean WAF sees payloads.
+- **Special protocols:** support for WebSocket, HTTP/2, HTTP/3, gRPC, large uploads, streaming, GraphQL, and custom content-types depends on integration mode and edition. Do not assume all streams are inspected like plain HTTP/1.1 JSON.
+- **Large request bodies:** may hit size caps and inspection truncation limits. Confirm overflow behavior: pass, block, skip, or other product-specific handling.
+- **Nested encoding or multi-layer formats:** can evade detection if WAF does not fully parse or normalize them.
+- **Business-logic attacks:** price tampering, voucher abuse, BOLA, and authorization flaws must be mitigated in the application layer.
 
-Đoạn cấu hình tốt nhất của WAF cũng không loại bỏ yêu cầu cập nhật bản vá, kiểm tra bảo mật ứng dụng, quản lý bí mật và giám sát dữ liệu.
+Even the finest WAF configuration does not eliminate patching, application security testing, secret management, and data monitoring.
 
-## 4. Thiết kế triển khai WAF trên Alibaba Cloud
+## 4. Designing WAF Deployment on Alibaba Cloud
 
-### 4.1. Khảo sát ứng dụng trước khi bật
+### 4.1. Application Survey Before Enabling
 
-Lập danh sách hostname, route và API đang công bố:
+Inventory exposed hostnames, routes, and APIs:
 
-| Nhóm endpoint | Ví dụ | Đặc điểm yêu cầu | Rủi ro khi áp dụng rule rộng |
+| Endpoint Group | Example | Traffic Characteristics | Risk of Broad Rules |
 | --- | --- | --- | --- |
-| Website công khai | GET /products, GET /search | Nhiều request đọc, có query | Chặn nhầm từ khóa tìm kiếm |
-| Đăng nhập | POST /auth/login | Tần suất thấp, cần chống credential abuse | Challenge làm hỏng mobile API client |
-| API tạo đơn | POST /orders | JSON có dữ liệu nghiệp vụ | WAF chặn nhầm nội dung JSON hợp lệ |
-| Webhook đối tác | POST /webhooks/payment | Hệ thống gọi máy tới máy, chữ ký | Rate limit hoặc challenge làm webhook lỗi |
-| Upload | POST /files | Multipart, body lớn | Bị giới hạn inspection/body size |
-| Health check | GET /health | Probe từ hệ thống cân bằng tải | Bị chặn làm replica bị đánh dấu unhealthy |
+| Public website | `GET /products`, `GET /search` | High read volume, query strings | Blocking legitimate search keywords |
+| Login | `POST /auth/login` | Lower rate, needs credential-abuse defense | Challenges break mobile API clients |
+| Order creation API | `POST /orders` | Business JSON payloads | WAF falsely blocks valid JSON content |
+| Partner webhooks | `POST /webhooks/payment` | Machine-to-machine calls, signatures | Rate limits or browser challenges break webhooks |
+| File uploads | `POST /files` | Multipart, large bodies | Hits inspection/body-size limits |
+| Health checks | `GET /health` | Probes from load balancers | Blocking marks replicas unhealthy |
 
-Ghi rõ chủ sở hữu endpoint, loại client (browser, mobile app, partner, service), yêu cầu xác thực, lưu lượng bình thường và cách nhận biết request đúng. Dùng số liệu thực tế từ ALB/CDN/API Gateway và ứng dụng (nếu đã bật logging/metrics) để định ra baseline.
+Record endpoint owners, client types (browser, mobile app, partner, service), auth requirements, normal traffic volume, and how valid requests look. Use actual baseline data from ALB/CDN/API Gateway and application logs/metrics if already enabled.
 
-### 4.2. Xây dựng đường đi công khai
+### 4.2. Building the Public Path
 
-Với mô hình proxy qua DNS/CNAME, quy trình khái quát:
+For DNS/CNAME proxy mode, high-level workflow:
 
-1. Xác minh quyền sở hữu domain và quyền chỉnh DNS; chuẩn bị bản ghi, TTL và thời điểm chuyển traffic.
-2. Khai báo domain cần bảo vệ trong WAF, cấu hình origin đúng địa chỉ, host, port và HTTPS tương ứng.
-3. Cấu hình chứng chỉ/TLS tại nơi kết thúc kết nối với client; cấu hình bảo mật và xác minh chứng chỉ phía kết nối WAF → origin theo khả năng hỗ trợ.
-4. Kiểm tra định tuyến, Host header, SNI, forwarding header và hành vi health check.
-5. Chạy kiểm thử với hostname và request thực tế được phép trước khi chuyển lượng traffic lớn.
-6. Chuyển DNS hoặc bật tích hợp cloud-native theo quy trình thay đổi; giám sát tỷ lệ lỗi, độ trễ, log WAF và khả năng rollback.
+1. Verify domain ownership and DNS permissions; prepare records, TTL, and cutover timing.
+2. Declare the protected domain in WAF and configure exact origin address, Host, port, and HTTPS settings.
+3. Configure client-facing certificates/TLS; configure WAF → origin TLS security and certificate verification per supported options.
+4. Test routing, Host header, SNI, forwarding headers, and health-check behavior.
+5. Run authorized tests against the real hostname before shifting large traffic volumes.
+6. Switch DNS or enable cloud-native integration under change control; monitor error rates, latency, WAF logs, and rollback readiness.
 
-Với tích hợp cloud-native, các bước DNS/proxy trực tiếp có thể khác. Không tự thêm bản ghi CNAME khi hình thức bảo vệ đang dùng không yêu cầu.
+For cloud-native integration, direct DNS/proxy steps differ. Never add CNAME records manually when the chosen protection mode does not require them.
 
-### 4.3. Chặn đường vòng qua WAF tới origin
+### 4.3. Blocking Direct Origin Bypass Around WAF
 
-Nếu kẻ tấn công có thể gọi trực tiếp IP/hostname origin mà không qua WAF, chính sách ở WAF sẽ bị bỏ qua. Đây là lỗi kiến trúc phổ biến.
+If attackers can call the origin IP/hostname directly without passing through WAF, WAF policies are bypassed—a common architectural flaw.
 
-Các cách phòng vệ, lựa chọn theo mô hình triển khai:
+Defensive options depending on deployment mode:
 
-- Dùng security group, ACL hoặc kiểm soát ingress để **chỉ cho nguồn traffic được phép** đi tới origin. Với proxy WAF, có thể cần danh sách địa chỉ egress WAF hợp lệ do nhà cung cấp công bố và cập nhật theo thay đổi.
-- Đối với origin trong ACK, phân biệt kiểm soát ở ALB/Ingress, security group và Kubernetes NetworkPolicy. NetworkPolicy trong cluster không tự bảo vệ một public ALB khỏi truy cập trực tiếp.
-- Không xuất bản thêm listener/domain phụ đi thẳng tới cùng backend nếu đường đó không được áp dụng bảo vệ tương đương.
-- Kiểm tra Host header, TLS, xác thực giữa các thành phần và health check để chặn vòng qua WAF nhưng không làm mất khả năng vận hành.
-- Trong mô hình có CDN, ALB, WAF nhiều lớp, xác định **điểm vào tin cậy duy nhất** và thứ tự các lớp. Tránh dựa vào IP source do client tự khai trong header.
+- Use security groups, ACLs, or ingress controls so **only approved traffic sources** reach the origin. With proxy WAF, allowlist the vendor's published WAF egress IP ranges and keep them updated.
+- For origins in ACK, distinguish controls at ALB/Ingress, security groups, and Kubernetes NetworkPolicies. In-cluster NetworkPolicies do not stop direct Internet access to a public ALB.
+- Do not publish secondary listeners or subdomains pointing to the same backend without equivalent protection.
+- Verify Host headers, TLS, inter-component auth, and health checks so blocking bypasses does not break operations.
+- In multi-layer setups (CDN, ALB, WAF), define a **single trusted entry point** and layer order; never trust client-supplied source IP headers.
 
-Không áp dụng allowlist IP một cách máy móc khi chưa xác minh danh sách IP egress, khả năng thay đổi hoặc yêu cầu riêng của WAF/cloud-native; làm sai có thể cắt toàn bộ lưu lượng hợp lệ.
+Never apply IP allowlists blindly without verifying egress IP lists, rotation frequency, and WAF/cloud-native requirements; mistakes can cut off all legitimate traffic.
 
-### 4.4. IP thực của client và chuỗi proxy
+### 4.4. Real Client IP and Proxy Chains
 
-Khi qua WAF và load balancer, backend thường thấy IP của proxy gần nhất. Header như **X-Forwarded-For** có thể giúp truy dấu IP client, nhưng cũng có thể do client gửi giả nếu không kiểm soát chuỗi proxy.
+Behind WAF and load balancers, the backend usually sees the nearest proxy's IP. Headers like **X-Forwarded-For** help trace client IPs, yet can be spoofed by clients if the proxy chain is uncontrolled.
 
-Quy tắc triển khai:
+Implementation rules:
 
-1. Ghi lại đường đi các lớp proxy từ client tới WAF, CDN/ALB và ứng dụng.
-2. Định nghĩa proxy nào **được tin cậy** và cách xử lý header forwarded.
-3. Tại backend, chỉ trích xuất IP client dựa trên các proxy tin cậy hoặc tính năng của hạ tầng đã cấu hình.
-4. Kiểm tra bằng request thử từ các mạng khác nhau và xác nhận IP trong WAF log, ALB log và application log nhất quán.
-5. Không dùng giá trị X-Forwarded-For từ request công khai làm cơ sở duy nhất cho phân quyền hoặc security rule.
+1. Document every proxy hop from client to WAF, CDN/ALB, and application.
+2. Define which proxies are **trusted** and how forwarded headers are processed.
+3. In the backend, extract client IP strictly from trusted proxies or configured infrastructure features.
+4. Test with requests from distinct networks and verify IPs match across WAF logs, ALB logs, and application logs.
+5. Never rely on unverified `X-Forwarded-For` values from public requests as the sole basis for authorization or security rules.
 
-Nhận diện IP sai có thể khiến nhiều người dùng chung NAT bị khóa hoặc cho phép client vượt qua giới hạn tốc độ.
+Incorrect IP extraction can lock out many users sharing a NAT or let attackers evade rate limits.
 
-## 5. Xây chính sách bảo vệ theo mức rủi ro
+## 5. Building Risk-Based Protection Policies
 
-### 5.1. Managed rules
+### 5.1. Managed Rules
 
-Managed rules là nhóm quy tắc chống tấn công web phổ biến được nhà cung cấp quản lý theo tập luật và cập nhật. Chúng có thể giúp giảm công sức tự viết signature cho những họ tấn công thường gặp, nhưng vẫn có **false positive** (chặn nhầm) và **false negative** (bỏ lọt).
+Managed rules are provider-maintained rule sets targeting common web attacks. They reduce manual signature authoring, yet still produce **false positives** and **false negatives**.
 
-Nên áp dụng theo tiến trình:
+Roll them out progressively:
 
-1. Bắt đầu với chính sách tham chiếu hoặc chế độ quan sát/chỉ ghi log nếu môi trường và tính năng hỗ trợ.
-2. Tạo baseline về request hợp lệ theo URI/method/client/Content-Type.
-3. Kiểm tra top rule match và các request có nguy cơ bị chặn nhầm.
-4. Tăng mức xử lý cho rule có tín hiệu tốt, ưu tiên route có rủi ro cao.
-5. Theo dõi và đánh giá lại sau mỗi lần cập nhật rule, đổi phiên bản ứng dụng hoặc thay đổi cách mã hóa payload.
+1. Start with a baseline policy or observe/log-only mode if supported by your plan.
+2. Baseline legitimate requests by URI, method, client, and `Content-Type`.
+3. Inspect top matched rules and legitimate requests at risk of false blocks.
+4. Promote high-signal rules to blocking, prioritizing high-risk routes.
+5. Monitor and re-evaluate after rule updates, app releases, or payload encoding changes.
 
-Chế độ quan sát không bảo đảm mọi kiểu tấn công đều được chặn. Khi phát hiện rủi ro rõ ràng, kết hợp thay đổi ứng dụng, cô lập endpoint và chính sách chặn có kiểm soát.
+Observe mode does not block attacks. When clear risks appear, combine app fixes, endpoint isolation, and controlled blocking policies.
 
-### 5.2. Custom rules
+### 5.2. Custom Rules
 
-Custom rules phù hợp với yêu cầu đặc thù: giới hạn phương thức, bảo vệ admin path, chặn request không đúng host hoặc phát hiện mẫu bất thường của đối tác. Khả năng kết hợp điều kiện, matcher và action phụ thuộc phiên bản WAF.
+Custom rules address app-specific needs: method restrictions, admin path protection, Host validation, or partner anomalies. Available matchers, conditions, and actions depend on WAF edition.
 
-Ví dụ **bảng chính sách thiết kế** sau không phải cấu hình YAML có thể import trực tiếp:
+The **policy design table** below is conceptual and not directly importable YAML:
 
-| Quy tắc | Điều kiện khái niệm | Hành động dự kiến | Kiểm thử bắt buộc |
+| Rule | Conceptual Condition | Intended Action | Mandatory Testing |
 | --- | --- | --- | --- |
-| Bảo vệ admin | Path /admin chỉ được phép từ mạng vận hành xác định | Chặn yêu cầu không hợp lệ | Kiểm tra VPN/SSO, địa chỉ IP được phép và đường truy cập dự phòng |
-| Giới hạn login | Nhiều POST tới /auth/login trong khoảng thời gian ngắn | Rate limit/challenge nếu client hỗ trợ | NAT, mobile, người dùng nhập sai mật khẩu hợp lệ |
-| Kiểm soát method | /orders chỉ nhận method đã công bố | Chặn method khác | OPTIONS preflight, HEAD và integration tests |
-| Bảo vệ webhook | Path /webhooks/payment | Quy tắc riêng phù hợp traffic máy tới máy | Retry của đối tác, body có chữ ký, không áp dụng challenge browser |
-| Giám sát search | Request GET /search tăng bất thường | Theo dõi rồi giới hạn dựa trên baseline | Người dùng tìm kiếm hợp lệ, crawler hợp pháp |
+| Protect admin | Path `/admin` allowed only from defined ops network | Block unauthorized requests | Verify VPN/SSO, allowed IPs, and fallback access |
+| Throttle login | High `POST /auth/login` bursts in short window | Rate limit / challenge if client supports | NAT users, mobile apps, legitimate mistyped passwords |
+| Enforce methods | `/orders` accepts only published methods | Block other methods | `OPTIONS` preflight, `HEAD`, and integration tests |
+| Protect webhooks | Path `/webhooks/payment` | Dedicated rules suited for M2M traffic | Partner retries, signed bodies, no browser challenge |
+| Monitor search | Unusual surge in `GET /search` | Observe then rate-limit from baseline | Valid search users, legitimate crawlers |
 
-Rule càng rộng càng dễ ảnh hưởng endpoint khác. Chỉ nên thêm exception ở **phạm vi hẹp nhất**: hostname, URI, method, tham số hoặc rule ID cụ thể. Không vô hiệu toàn bộ WAF cho cả domain vì một request hợp lệ bị chặn nhầm.
+Broader rules risk impacting other endpoints. Add exceptions at the **narrowest scope**: specific hostname, URI, method, parameter, or rule ID. Never disable WAF across an entire domain because one valid request hit a false positive.
 
-### 5.3. Các hành động thường gặp và tác động
+### 5.3. Common Actions and Their Impact
 
-| Hành động | Ý nghĩa khái quát | Lưu ý |
+| Action | High-Level Meaning | Notes |
 | --- | --- | --- |
-| Observe / log | Ghi nhận match để phân tích | Không giảm thiểu tấn công ngay lập tức |
-| Block | Ngăn request tới origin | Có thể gây lỗi giao dịch nếu rule sai |
-| Challenge | Yêu cầu xác nhận trước khi tiếp tục theo cơ chế hỗ trợ | Browser có thể xử lý được nhưng CLI, SDK, webhook không tương thích |
-| Allow / exception | Bỏ qua một số kiểm tra hoặc cho phép trong phạm vi rule | Phải xác định rõ thứ tự ưu tiên và mức bỏ qua |
-| Rate limit | Hạn chế request theo khóa và cửa sổ quy tắc | Dễ ảnh hưởng người dùng chung IP; chưa thay quota nghiệp vụ |
+| Observe / log | Record matches for analysis | Does not immediately mitigate attacks |
+| Block | Stop request from reaching origin | Can break transactions if rule is flawed |
+| Challenge | Require verification per supported challenge mechanism | Browsers handle it; CLIs, SDKs, and webhooks break |
+| Allow / exception | Skip certain checks or permit within rule scope | Must verify priority order and bypass scope |
+| Rate limit | Throttle requests by key and time window | Can affect users sharing an IP; does not replace business quotas |
 
-Thứ tự đánh giá, độ ưu tiên và ý nghĩa allow/exception không đồng nhất giữa phiên bản sản phẩm. Phải xác minh trên chính console WAF hiện tại trước khi dựa vào một quy tắc cho bảo mật.
+Evaluation order, priorities, and allow/exception semantics vary across product versions. Verify exact behavior in your active WAF console before relying on any rule for security.
 
-## 6. Bảo vệ API: những khác biệt so với website
+## 6. Protecting APIs: How They Differ from Websites
 
-### 6.1. API thường là client máy tới máy
+### 6.1. APIs Are Often Machine-to-Machine Clients
 
-Website dành cho trình duyệt thường có thể đáp ứng một số thử thách tương tác; còn mobile app, webhook hoặc service-to-service thường không có trình duyệt. Nếu áp dụng challenge như với website, API có thể trả lỗi dù request hoàn toàn hợp lệ.
+Browser websites can complete interactive challenges; mobile apps, webhooks, and service-to-service clients usually cannot. Applying browser challenges to APIs breaks valid requests.
 
-Với API, ưu tiên:
+For APIs, prioritize:
 
-- Rule theo hostname, URI, method và Content-Type phù hợp giao thức đang dùng.
-- Rate limiting dựa trên dữ liệu hành vi, theo đường dẫn nhạy cảm.
-- Chính sách exception cho webhook/đối tác có xác thực riêng và luồng retry chuẩn.
-- Giám sát định dạng payload, tỷ lệ request bị chặn và mã lỗi sau khi đi qua WAF.
-- Tách API công khai với API nội bộ; API nội bộ không nên phơi Internet chỉ để tiện phát triển.
+- Rules scoped by hostname, URI, method, and `Content-Type` matching the protocol.
+- Behavioral rate limiting on sensitive paths.
+- Exceptions for authenticated webhooks/partners with standard retry flows.
+- Monitoring payload formats, block rates, and post-WAF error codes.
+- Separating public APIs from internal APIs; never expose internal APIs to the Internet for dev convenience.
 
-### 6.2. Vì sao WAF không thay API authorization?
+### 6.2. Why WAF Does Not Replace API Authorization
 
-Giả sử:
+Consider:
 
 ~~~http
 GET /api/orders/1001 HTTP/1.1
 Host: api.example.com
-Authorization: Bearer <token-hop-le>
+Authorization: Bearer <valid-token>
 ~~~
 
-Request này có thể sạch với các signature WAF. Nhưng ứng dụng vẫn phải kiểm tra người dùng gắn với token có quyền xem **order 1001** hay không. Đây là kiểm soát tài nguyên ở tầng nghiệp vụ; WAF không tự biết quyền sở hữu đơn hàng.
+This request looks clean to WAF signatures, yet the application must verify whether the token's user owns **order 1001**. That is business-layer resource control; WAF has no knowledge of order ownership.
 
-Các lớp bảo vệ phải phối hợp:
+Protection layers must work together:
 
-| Vấn đề | Nơi kiểm soát chính |
+| Concern | Primary Enforcement Point |
 | --- | --- |
-| Token hoặc session không hợp lệ | Authentication layer/API Gateway/ứng dụng |
-| Người dùng xem tài nguyên của người khác | Authorization tại ứng dụng |
-| JSON thiếu trường hoặc vượt giới hạn nghiệp vụ | Validation theo API schema/logic ứng dụng |
-| Request chứa mẫu tấn công web phổ biến | WAF kết hợp validation trong ứng dụng |
-| Một tài khoản gọi API quá nhiều | Quota theo account/API key tại API Gateway hoặc ứng dụng; WAF có thể hỗ trợ lọc bổ sung |
-| Request lặp gây tạo đơn nhiều lần | Idempotency key và transactional logic |
-| Lưu lượng thô khiến đường mạng nghẽn | Bảo vệ DDoS và giới hạn hạ tầng thích hợp |
+| Invalid token or session | Authentication layer / API Gateway / application |
+| User reading another user's resource | Authorization inside the application |
+| JSON missing fields or violating business bounds | API schema validation / application logic |
+| Request carrying common web attack payloads | WAF combined with application validation |
+| One account abusing API call volume | Per-account/API-key quotas at API Gateway or app; WAF can supplement filtering |
+| Duplicate requests creating duplicate orders | Idempotency keys and transactional logic |
+| Raw volumetric flood saturating links | DDoS protection and infrastructure capacity |
 
-### 6.3. Rate limiting phải chọn đúng khóa
+### 6.3. Rate Limiting Must Choose the Right Key
 
-Giới hạn theo **client IP** dễ triển khai nhưng nhiều người dùng có thể chia sẻ IP NAT, proxy hoặc mạng di động. Một người bị tấn công hoặc spam có thể khiến những người khác bị giới hạn.
+Limiting by **client IP** is easy to configure, but many users share NAT, proxies, or mobile carrier IPs. One attacker or spammer can trigger blocks for everyone behind that IP.
 
-Với API có xác thực, quota theo **tenant/user/API key đã xác minh** thường phản ánh công bằng hơn, nhưng đó là việc thích hợp cho API Gateway hoặc ứng dụng nếu WAF không có khả năng xác thực khóa tin cậy. Không dựa vào một header **X-Tenant-Id** do client tự điền để cấp quyền hoặc phân bổ quota.
+For authenticated APIs, quotas keyed by **verified tenant/user/API key** are fairer—best enforced in API Gateway or the application if WAF cannot validate trusted keys. Never trust a client-supplied **`X-Tenant-Id`** header for authorization or quota attribution.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Endpoint | Baseline minh họa | Quyết định ban đầu | Cần lưu ý |
+| Endpoint | Illustrative Baseline | Initial Decision | Caveats |
 | --- | --- | --- | --- |
-| GET /products | Hàng trăm request/phút theo nhiều client | Quan sát tải và hành vi scraping | Traffic hợp pháp có thể tăng mạnh khi chạy chiến dịch |
-| POST /auth/login | Ít request/phút cho mỗi tài khoản | Throttling nhiều tầng và bảo vệ đăng nhập | Không khóa người dùng hợp lệ chỉ vì IP NAT |
-| POST /orders | Tần suất vừa phải, giao dịch quan trọng | Quota ở tầng ứng dụng, idempotency, cảnh báo bất thường | Không để retry hợp lệ tạo đơn trùng |
-| POST /webhooks/payment | Đối tác có burst và retry khi timeout | Quy tắc riêng và chữ ký webhook | Không dùng browser challenge |
+| `GET /products` | Hundreds of requests/min across clients | Monitor load and scraping patterns | Legitimate traffic spikes during campaigns |
+| `POST /auth/login` | Few requests/min per account | Multi-layer throttling and login defense | Avoid locking valid users sharing NAT IPs |
+| `POST /orders` | Moderate rate, critical transaction | App-tier quotas, idempotency, anomaly alerts | Do not reject valid retries as duplicates |
+| `POST /webhooks/payment` | Partner bursts and timeout retries | Dedicated rules and webhook signatures | Never apply browser challenges |
 
-Không sao chép một ngưỡng tĩnh cho mọi domain. Dựa vào phân phối traffic p95/p99, mùa cao điểm và các đợt tăng đột biến hợp pháp, sau đó thử nghiệm chính sách trên lưu lượng thực tế.
+Never copy a static threshold across domains. Base thresholds on p95/p99 traffic distributions, peak seasons, and valid spikes, then test against realistic traffic.
 
-### 6.4. JSON, GraphQL, upload và phương thức HTTP
+### 6.4. JSON, GraphQL, Uploads, and HTTP Methods
 
-Với REST API, nên xem payload mẫu gồm JSON hợp lệ, chuỗi Unicode, ký tự đặc biệt trong tên sản phẩm, query có nhiều điều kiện và request lỗi định dạng. Đối với GraphQL hoặc upload, cần kiểm tra khả năng inspection thực tế của phiên bản WAF đang dùng, đặc biệt độ lớn body, giới hạn parse và độ sâu cấu trúc. WAF không thay validator kiểm tra schema/độ sâu truy vấn/giới hạn file ở backend.
+For REST APIs, test representative samples: valid JSON, Unicode strings, special characters in product names, multi-filter queries, and malformed requests. For GraphQL or uploads, check your WAF edition's actual inspection limits—especially max body size, parse limits, and nesting depth. WAF does not replace backend schema/depth/file validators.
 
-Để không chặn nhầm trình duyệt gọi API cross-origin, nhớ kiểm thử **OPTIONS preflight** và cấu hình CORS của API. Với PUT/PATCH/DELETE, cần xác nhận endpoint được công bố đúng method; tránh chặn tất cả method ngoại trừ GET/POST khi ứng dụng thực sự dùng các method khác.
+To avoid breaking cross-origin browser calls, test **`OPTIONS` preflight** and CORS behavior. For `PUT`/`PATCH`/`DELETE`, verify published endpoints permit the intended methods rather than blocking everything except `GET`/`POST`.
 
-### 6.5. Bot management và chống abuse
+### 6.5. Bot Management and Anti-Abuse
 
-Bot không đồng nghĩa tấn công: công cụ tìm kiếm, đối tác tích hợp và công cụ giám sát có thể tạo request tự động hợp pháp. Khi bật bot protection hoặc challenge, cần phân biệt bot được phép và hành vi lạm dụng, đồng thời kiểm tra các tín hiệu do sản phẩm cung cấp.
+Not all bots are malicious: search engines, partner integrations, and synthetic monitors generate valid automated traffic. When enabling bot protection or challenges, distinguish permitted bots from abuse and inspect product-provided signals.
 
-Không đánh giá bot chỉ từ User-Agent vì có thể giả mạo. Dựa vào tổ hợp tín hiệu: request rate, pattern route, chu kỳ, tỷ lệ lỗi, kết quả challenge, hành vi phiên và dữ liệu nghiệp vụ đã được cho phép sử dụng.
+Never judge bots solely by `User-Agent`, which is trivially spoofed. Combine signals: request rate, route patterns, periodicity, error rates, challenge outcomes, session behavior, and authorized business telemetry.
 
-## 7. Quy trình đưa WAF vào sản xuất an toàn
+## 7. Safely Bringing WAF into Production
 
-### 7.1. Chuẩn bị baseline
+### 7.1. Preparing a Baseline
 
-Trước khi bật block diện rộng, ghi lại ít nhất:
+Before enabling broad blocking, record at least:
 
-- Lưu lượng theo hostname, URI, method, quốc gia/khu vực nếu được phép, loại client và khung giờ.
-- Các route nhạy cảm: login, tạo đơn, thanh toán, webhook, upload, API quản trị.
-- HTTP status 2xx/4xx/5xx, tỷ lệ timeout, p50/p95/p99 latency từ client hoặc edge và origin.
-- Những đợt traffic hợp pháp đã biết: chiến dịch bán hàng, batch job, đối tác gọi API.
-- Danh sách owner, kênh xử lý sự cố, cách rollback/chuyển traffic khi rule gây lỗi.
+- Traffic by hostname, URI, method, region/country if allowed, client type, and time of day.
+- Sensitive routes: login, checkout, payment, webhooks, uploads, admin APIs.
+- HTTP 2xx/4xx/5xx rates, timeout rates, and client/edge/origin p50/p95/p99 latency.
+- Known legitimate bursts: sales campaigns, batch jobs, partner API calls.
+- Owners, incident channels, and rollback/bypass procedures if a rule malfunctions.
 
-Lưu cấu hình rule theo mã thay đổi hoặc hồ sơ quản trị có thể đối chiếu. Tách các thay đổi DNS/TLS/origin khỏi đợt bật rule block khi có thể để dễ khoanh vùng nguyên nhân.
+Track rule configurations under change IDs or auditable records. Separate DNS/TLS/origin cutovers from enabling blocking rules whenever possible to isolate root causes.
 
-### 7.2. Triển khai theo pha
+### 7.2. Phased Rollout
 
-| Pha | Mục đích | Việc làm | Điều kiện chuyển pha |
+| Phase | Purpose | Actions | Exit Criteria |
 | --- | --- | --- | --- |
-| 1. Kiểm tra đường đi | Đảm bảo website/API hoạt động qua WAF | DNS/origin/TLS/Host, health check, log request | Không tăng lỗi hoặc sai route |
-| 2. Quan sát | Đo tần suất rule match | Bật log/observe nếu có; rà request hợp lệ bị flag | Đã hiểu top rule và ngoại lệ cần thiết |
-| 3. Chặn có chọn lọc | Giảm các mẫu rủi ro rõ ràng | Bật một nhóm rule/route, theo dõi lỗi và block | False positive trong ngưỡng chấp nhận |
-| 4. Mở rộng dần | Bảo vệ thêm route và client | Tăng phạm vi theo các đợt nhỏ | Chất lượng dịch vụ giữ ổn định |
-| 5. Vận hành thường xuyên | Duy trì hiệu quả khi app thay đổi | Review rule, báo cáo, cảnh báo và kiểm thử regression | Có owner và lịch đánh giá |
+| 1. Path check | Ensure site/API works through WAF | DNS/origin/TLS/Host, health checks, request logs | No error spike or misrouting |
+| 2. Observe | Measure rule match frequency | Enable log/observe mode if supported; review flagged valid requests | Top rules and required exceptions understood |
+| 3. Selective block | Mitigate clear risk patterns | Enable a subset of rules/routes; monitor errors and blocks | False positives within acceptable bounds |
+| 4. Gradual expansion | Protect additional routes and clients | Expand in small batches | Service quality stays stable |
+| 5. Ongoing ops | Keep rules effective as app evolves | Rule reviews, reports, alerts, regression tests | Assigned owner and review cadence |
 
-Nếu gói WAF không có đúng tên chế độ observe, dùng cơ chế kiểm thử/ghi nhận tương đương được hỗ trợ. Đừng tự giả định một action không được sản phẩm cung cấp.
+If your WAF plan lacks an explicit observe action name, use its equivalent test/logging mode. Never assume an unsupported action exists.
 
-### 7.3. Phân biệt false positive với chặn đúng
+### 7.3. Distinguishing False Positives from True Blocks
 
-Một event WAF được ghi nhận không đủ để xác nhận tấn công. Cần liên kết:
+A logged WAF event alone does not confirm an attack. Correlate:
 
-1. **Request ID / thời điểm / hostname / URI / method** và action được áp dụng.
-2. **Rule ID, rule category hoặc lý do match** khi sản phẩm cung cấp.
-3. **Mẫu nghiệp vụ hợp lệ** tương ứng: request có chứng thực, thanh toán, webhook, mobile app.
-4. **Kết quả phía ứng dụng** nếu request tới origin: status, trace, log và thời gian xử lý.
-5. **Dữ liệu nhạy cảm:** chỉ dùng thông tin đã được kiểm soát quyền; không copy token, thông tin cá nhân hoặc payload đầy đủ vào ticket.
+1. **Request ID / timestamp / hostname / URI / method** and action taken.
+2. **Rule ID, rule category, or match reason** if provided.
+3. **Matching valid business traffic**: authenticated requests, payments, webhooks, mobile app traffic.
+4. **Application-side outcome** if the request reached origin: status, trace, logs, and latency.
+5. **Sensitive data hygiene:** use access-controlled data only; never paste tokens, PII, or full payloads into tickets.
 
-Một số cách đo:
+Useful metrics:
 
 ~~~text
 block_rate = blocked_requests / total_requests_seen_by_waf
@@ -319,211 +319,211 @@ origin_error_rate =
     origin_5xx_requests / requests_reaching_origin
 ~~~
 
-Chỉ số thứ hai đòi hỏi tập request hợp lệ được xác minh; không thể suy ra chính xác từ block_rate một mình. Request bị chặn tại WAF thường không đi tới origin, nên mẫu số trong log origin và log WAF khác nhau.
+The second metric requires a verified sample of valid requests; it cannot be derived from `block_rate` alone. Blocked requests usually never reach the origin, so denominators in origin logs and WAF logs differ.
 
-### 7.4. Kịch bản kiểm thử chấp nhận
+### 7.4. Acceptance Test Scenarios
 
-Không cần dùng payload tấn công thực tế ngoài phạm vi thử nghiệm để xác minh kết nối và policy. Có thể dùng các request lành tính/được phê duyệt trong môi trường lab:
+Use benign/approved requests in a lab rather than unauthorized live attack payloads to verify connectivity and policy behavior:
 
 ~~~bash
-# Kiểm tra website
+# Check website
 curl -i https://shop.example.com/
 
-# API đọc dữ liệu
+# API read endpoint
 curl -i https://api.example.com/api/products
 
-# CORS preflight mẫu, nếu API hỗ trợ
+# Sample CORS preflight if supported by API
 curl -i -X OPTIONS https://api.example.com/api/orders \
   -H "Origin: https://shop.example.com" \
   -H "Access-Control-Request-Method: POST"
 
-# Kiểm tra health endpoint ở nơi được phép
+# Check health endpoint where permitted
 curl -i https://api.example.com/health
 ~~~
 
-Các tên miền và đường dẫn trên chỉ là mẫu; các câu lệnh không thay thế test bảo mật chuyên sâu. Với request tạo đơn, chỉ gọi khi đã chuẩn bị tài khoản/test data và cơ chế rollback giao dịch. Khi thử rate limit, phát traffic trong môi trường và mức tải được cho phép, để tránh gây ảnh hưởng người dùng khác.
+Domains and paths above are examples and do not replace thorough security testing. For order-creation tests, ensure dedicated test accounts/data and rollback mechanisms exist. When testing rate limits, run within authorized environments and volumes so other users are unaffected.
 
-## 8. Quan sát, cảnh báo và xử lý sự cố WAF
+## 8. Observability, Alerting, and WAF Incident Handling
 
-### 8.1. Trường dữ liệu cần ghi nhận
+### 8.1. Fields to Capture
 
-Một event WAF thường hữu ích khi có:
+A WAF event log is most actionable when it includes:
 
-| Trường khái niệm | Ý nghĩa |
+| Conceptual Field | Meaning |
 | --- | --- |
-| timestamp và request_id | Ghép dòng thời gian giữa các hệ thống |
-| hostname, URI chuẩn hóa, method | Biết request tới endpoint nào |
-| client_ip hoặc vùng nguồn theo chính sách | Phân tích nguồn traffic, hỗ trợ điều tra |
-| action | Cho qua, ghi nhận, challenge hay block |
-| rule_id, rule_type, lý do | Giải thích quyết định WAF |
-| HTTP status tại WAF/origin nếu có | Phân biệt block với lỗi backend |
-| latency/bytes | Đánh giá tác động hiệu năng |
-| origin, backend service, trace_id nếu có | Điều tra service và request cụ thể |
+| `timestamp` and `request_id` | Align timelines across systems |
+| `hostname`, normalized URI, `method` | Identify target endpoint |
+| `client_ip` or source region per policy | Analyze traffic origin and support investigation |
+| `action` | Allow, log, challenge, or block |
+| `rule_id`, `rule_type`, reason | Explain WAF decision |
+| HTTP status at WAF/origin if present | Separate WAF blocks from backend errors |
+| `latency` / bytes | Assess performance impact |
+| `origin`, backend service, `trace_id` if present | Trace specific service and request |
 
-Trên Alibaba Cloud, khả năng xuất hoặc truy vấn access log WAF, tích hợp với **Simple Log Service (SLS)**, cảnh báo hay các hệ thống quan sát khác phụ thuộc gói/tính năng đang dùng. Kiểm tra trường log thực tế và phí lưu trữ/truy vấn trước khi thiết kế dashboard.
+On Alibaba Cloud, exporting/querying WAF access logs, integrating with **Simple Log Service (SLS)**, and alerting depend on your plan/features. Verify actual log fields and storage/query costs before designing dashboards.
 
-Không log raw Authorization header, cookie phiên, token, mật khẩu hoặc thông tin thanh toán. Với IP và đường dẫn, áp dụng hạn chế truy cập và lưu giữ theo chính sách dữ liệu; cân nhắc che/mã hóa các trường nhạy cảm.
+Never log raw `Authorization` headers, session cookies, tokens, passwords, or payment details. Apply access controls and retention policies to IPs and paths; mask or encrypt sensitive fields.
 
-### 8.2. Dashboard mẫu
+### 8.2. Sample Dashboard
 
-Dashboard WAF cho shop và API có thể gồm:
+A WAF dashboard for the shop and API might track:
 
-- Tổng request theo phút, phần trăm allow/challenge/block.
-- Top rule match theo hostname, route, hành động.
-- Tỷ lệ lỗi do WAF trả về và tỷ lệ lỗi 5xx từ origin.
-- p50/p95 latency tại lớp edge và tại backend, so sánh trước/sau thay đổi.
-- Request rate theo nhóm API (login, search, orders, webhook).
-- Các đợt bất thường về client source/traffic mix, với giới hạn lưu trữ dữ liệu.
-- Số lượng exception mới, ngày thay đổi và người chịu trách nhiệm.
+- Total requests per minute and allow/challenge/block percentages.
+- Top matched rules by hostname, route, and action.
+- Error rate returned by WAF vs. 5xx error rate from origin.
+- p50/p95 latency at edge and backend, comparing before/after changes.
+- Request rates per API group (login, search, orders, webhooks).
+- Anomalies in client sources/traffic mix within data-retention rules.
+- Newly added exceptions, change dates, and accountable owners.
 
-Ví dụ: sau khi bật rule, tỷ lệ block tăng từ 1% lên 8% nhưng conversion của web giảm mạnh. Đó có thể là cuộc tấn công bị chặn đúng, cũng có thể là **false positive**. Phải xem route, rule và mẫu giao dịch được xác minh trước khi kết luận.
+Example: after enabling a rule, block rate jumps from 1% to 8% while web conversion drops sharply. That could be a blocked attack or a **false positive**. Inspect the affected route, rule, and verified transaction samples before concluding.
 
-### 8.3. Cảnh báo nên gắn với trải nghiệm người dùng
+### 8.3. Tie Alerts to User Experience
 
-| Tín hiệu | Rủi ro | Bước phản ứng |
+| Signal | Risk | Initial Response |
 | --- | --- | --- |
-| Block/challenge tăng đột biến trên một route | Attack hoặc false positive do thay đổi rule | Kiểm tra rule, mẫu request và thời điểm deploy |
-| Origin 5xx hoặc timeout tăng khi WAF cho qua | Backend quá tải hoặc dependency lỗi | Kiểm tra ALB, ECS/ACK, database, trace |
-| WAF trả 4xx tăng sau bật rule | Lỗi chính sách hoặc lưu lượng bị chặn đúng | Rà top action và request hợp lệ |
-| p95 tăng sau đổi đường đi traffic | Thêm hop, TLS/origin hoặc WAF inspection overhead | Đo latency ở client, WAF và origin |
-| Dữ liệu WAF log biến mất | Pipeline log lỗi, traffic chuyển đường hoặc dịch vụ đổi cấu hình | Kiểm tra health logging, DNS và đường đi request |
-| Request tới origin tăng nhưng WAF không ghi nhận | Có thể tồn tại bypass hoặc nguồn traffic nội bộ hợp lệ | So sánh entrypoint, source và chính sách ingress |
+| Sudden spike in blocks/challenges on a route | Attack or false positive from rule change | Check rule, request samples, and deploy timeline |
+| Origin 5xx or timeouts rise while WAF allows | Backend overload or dependency failure | Check ALB, ECS/ACK, database, and traces |
+| WAF 4xx rises after enabling rules | Misconfigured policy or valid attack blocking | Review top actions and legitimate requests |
+| p95 rises after traffic reroute | Extra hop, TLS/origin overhead, or WAF inspection | Measure latency separately at client, WAF, and origin |
+| WAF logs disappear | Log pipeline broken, traffic rerouted, or config changed | Check logging health, DNS, and request path |
+| Origin traffic rises without WAF logs | Possible bypass or valid internal traffic | Compare entry points, sources, and ingress policies |
 
-Ngưỡng phải dựa trên baseline và SLO của ứng dụng. Đừng chỉ giám sát số request bị WAF chặn như một thước đo thành công.
+Set thresholds from application baselines and SLOs. Never treat raw blocked-request counts as a measure of success.
 
-## 9. Runbook xử lý sự cố thường gặp
+## 9. Common Troubleshooting Runbooks
 
-### 9.1. Người dùng hợp lệ bị WAF chặn
+### 9.1. Legitimate Users Blocked by WAF
 
-1. Thu thập request ID, thời điểm, hostname, URI và phản hồi **đã che dữ liệu nhạy cảm**.
-2. Tìm event tương ứng trên WAF, xác định rule/action và phiên bản chính sách.
-3. Xác minh request là hợp lệ bằng test case nghiệp vụ và trạng thái phía ứng dụng; không cho phép chỉ vì client tự tuyên bố hợp lệ.
-4. Thử đổi action của **rule có vấn đề** sang ghi nhận (nếu tính năng hỗ trợ) hoặc exception hẹp cho route/điều kiện đó.
-5. Kiểm tra lại request hợp lệ lẫn các kiểm thử an toàn liên quan, sau đó theo dõi tỷ lệ lỗi.
-6. Lưu quyết định và người sở hữu exception; đặt lịch rà soát để tránh duy trì ngoại lệ mãi mãi.
+1. Collect request ID, timestamp, hostname, URI, and **redacted** response.
+2. Locate the corresponding WAF event, rule/action, and policy version.
+3. Verify the request is legitimate via business test cases and app state; never allowlist solely because a client claims legitimacy.
+4. Switch the **specific offending rule** to log-only (if supported) or add a narrow exception for that route/condition.
+5. Re-test both valid requests and related security checks, then monitor error rates.
+6. Document the decision and exception owner; schedule a review so exceptions do not become permanent.
 
-Nếu impact lớn và bắt đầu đúng thời điểm đổi rule, ưu tiên rollback **thay đổi rule mới nhất** theo quy trình vận hành. Không lập tức tắt WAF toàn domain khi chưa xác định phạm vi.
+If impact is severe and started right after a rule change, roll back the **most recent rule change** per operations workflow. Avoid immediately disabling WAF across the whole domain before isolating scope.
 
-### 9.2. WAF hoạt động nhưng backend trả lỗi
+### 9.2. WAF Passes Traffic Yet Backend Returns Errors
 
-Phân biệt:
+Distinguish:
 
-- **Lỗi TLS/DNS/origin route:** request có thể không đến đúng backend; kiểm tra cert, SNI, Host header, endpoint và health check.
-- **Lỗi ingress/ALB:** target không healthy, không có Pod ready, security group hoặc network policy chặn.
-- **Lỗi ứng dụng:** exception, DB timeout, resource exhaustion; điều tra log, trace và metric ở ECS/ACK.
-- **Lỗi do chính sách WAF:** xem action, status và rule match; không quy mọi HTTP 403/5xx cho backend.
+- **TLS/DNS/origin routing errors:** requests fail to reach the right backend; check certs, SNI, Host header, endpoints, and health checks.
+- **Ingress/ALB errors:** unhealthy targets, no Ready Pods, security group or network policy drops.
+- **Application errors:** exceptions, DB timeouts, resource exhaustion; inspect ECS/ACK logs, traces, and metrics.
+- **WAF policy errors:** inspect action, status, and rule match; do not blame the backend for every HTTP 403/5xx.
 
-Khi cần so sánh direct-origin với traffic qua WAF, chỉ thực hiện kiểm thử có quyền trong môi trường kiểm soát. Không công bố đường đi origin chưa bảo vệ cho người dùng công khai.
+When comparing direct-origin vs. WAF-proxied behavior, run only authorized tests in controlled environments. Never expose unprotected origin paths to public users.
 
-### 9.3. Traffic vẫn đi thẳng vào origin
+### 9.3. Traffic Reaches the Origin Directly
 
-Kiểm tra DNS public và hostnames phụ; xác định có ALB/ECS public endpoint nào vượt qua WAF. Rà listener, security group, Ingress và route. Sau đó đặt allowlist hoặc cơ chế giới hạn origin phù hợp với kiến trúc thật. Kiểm tra lại bằng số liệu origin access log và WAF log tương quan, lưu ý vẫn có thể có traffic quản trị hoặc health check được phép đi ngoài luồng WAF.
+Audit public DNS and secondary hostnames to find any ALB/ECS public endpoints bypassing WAF. Inspect listeners, security groups, Ingresses, and routes. Then enforce origin allowlists or access restrictions matching your architecture. Re-verify by correlating origin access logs with WAF logs, accounting for authorized admin or health-check traffic outside WAF.
 
-### 9.4. WAF giảm tốc độ API
+### 9.4. WAF Appears to Slow Down the API
 
-Đo tách thời gian client→edge, xử lý WAF và WAF→origin nếu các chỉ số có sẵn. Kiểm tra:
+Measure client → edge, WAF processing, and WAF → origin latencies separately if metrics exist. Check:
 
-- Sự thay đổi region/đường truyền, DNS, kết nối mới và TLS handshake.
-- Khả năng keep-alive, connection reuse, timeout và trạng thái origin.
-- Request body lớn, upload, đường đi có nhiều proxy hoặc không tương thích protocol.
-- Thời gian processing phía backend, database và dependency.
+- Region/network path changes, DNS, new connections, and TLS handshakes.
+- Keep-alive, connection reuse, timeouts, and origin health.
+- Large request bodies, uploads, multi-proxy hops, or protocol mismatches.
+- Backend processing time, database queries, and downstream dependencies.
 
-Độ trễ tăng sau khi bật WAF không chứng minh mọi thời gian tăng là do bộ quy tắc WAF; phải phân rã trước khi chỉnh policy.
+Higher latency after enabling WAF does not prove WAF rules caused all the delay; decompose segments before altering policies.
 
-## 10. Chi phí, năng lực chịu tải và governance
+## 10. Cost, Capacity, and Governance
 
-Chi phí WAF có thể gồm gói dịch vụ, năng lực xử lý, lưu lượng/request, số domain hoặc các tùy chọn/tính năng bổ sung tùy hình thức tính phí. Ngoài ra còn có thể phát sinh chi phí liên quan **ALB/CDN**, đường truyền, TLS/certificate, SLS lưu log, query và hạ tầng origin. Các yếu tố này không phải lúc nào cũng nằm trong một hóa đơn WAF.
+WAF costs may include base plan fees, processing capacity, traffic/request volume, domain counts, or add-on features depending on billing model. Additional costs can arise from **ALB/CDN**, bandwidth, TLS/certificates, SLS log ingest/queries, and origin capacity—not always consolidated on one WAF line item.
 
-Trước khi triển khai, lập bảng dự toán:
+Before deployment, build a sizing estimate:
 
-| Biến số | Cách thu thập | Tác động |
+| Variable | How to Gather | Impact |
 | --- | --- | --- |
-| Request/giây trung bình và cao điểm | ALB/CDN/API log hoặc đo hiệu năng | Chọn cấu hình đáp ứng tải |
-| Traffic/byte và body size | Hạ tầng edge và API | Ảnh hưởng băng thông, khả năng inspection |
-| Hostname/domain cần bảo vệ | Inventory ứng dụng | Phạm vi gói/tài nguyên |
-| Tỷ lệ bot/challenge và rule đặc thù | Thử nghiệm chính sách | Cần tính năng bổ sung hoặc nguồn lực xử lý |
-| Log volume và retention | Lưu lượng mẫu và chính sách lưu giữ | Chi phí quan sát và compliance |
-| Peak season và burst | Lịch chiến dịch, lịch batch | Dự phòng năng lực và rủi ro false positive |
+| Average and peak RPS | ALB/CDN/API logs or load benchmarks | Capacity tier selection |
+| Traffic bytes and body sizes | Edge and API metrics | Bandwidth and inspection coverage |
+| Protected hostnames/domains | Application inventory | Plan/resource scope |
+| Bot/challenge rate and custom rules | Policy testing | Add-ons or compute overhead |
+| Log volume and retention | Sample traffic and retention policy | Observability and compliance cost |
+| Peak seasons and bursts | Campaign and batch schedules | Headroom and false-positive risk |
 
-Không dùng con số giá giả định như bảng giá thực tế. Đối chiếu bảng giá, quota, khả năng xử lý và cấu hình được phép của **Alibaba Cloud WAF tại region và ngày triển khai**. Kiểm tra cùng lúc chi phí vận hành exception, hỗ trợ khách hàng khi chặn nhầm và công sức quản lý rule.
+Never treat hypothetical numbers as actual pricing. Check current **Alibaba Cloud WAF pricing, quotas, throughput limits, and supported configs for your Region and deployment date**. Also factor in operational overhead for handling exceptions, customer support on false positives, and rule maintenance.
 
-Về governance, mỗi rule nên có:
+For governance, every rule should record:
 
-- Mục đích bảo vệ và owner chịu trách nhiệm.
-- Domain, URI, method, client và nhóm tài nguyên được áp dụng.
-- Action và mức độ ưu tiên; tác động mong đợi.
-- Ticket/đợt thay đổi, thời điểm kích hoạt, hướng rollback.
-- Bằng chứng kiểm thử request đúng và request cần bị chặn.
-- Ngày kiểm tra lại hoặc thời hạn exception.
+- Protection goal and accountable owner.
+- Target domains, URIs, methods, clients, and resource groups.
+- Action, priority, and expected impact.
+- Change ticket, activation timestamp, and rollback steps.
+- Test evidence for both allowed and blocked requests.
+- Review date or exception expiration.
 
-Quy tắc cũ có thể trở nên quá rộng sau khi API thay đổi, nhất là khi thêm route, tích hợp webhook hoặc API version mới.
+Old rules become overly broad as APIs evolve—especially when adding routes, webhooks, or new API versions.
 
-## 11. Bài thực hành: bảo vệ web và API trên môi trường lab
+## 11. Hands-On Lab: Protecting Web and API in a Lab Environment
 
-### 11.1. Kiến trúc bài lab
+### 11.1. Lab Architecture
 
-Chuẩn bị một ứng dụng mẫu với:
+Prepare a sample application with:
 
-- Frontend công khai: **shop.example.com**.
-- API: **api.example.com**, có các endpoint /api/products, /api/orders, /auth/login và /health.
-- Origin chạy trên ECS/ACK hoặc ALB trong tài khoản được phép.
-- Dịch vụ WAF trong cùng bối cảnh region/gói phù hợp; quyền cấu hình DNS, HTTPS và luật kiểm tra.
-- Quyền xem log WAF, log ứng dụng và metric lỗi/latency để xác minh.
+- Public frontend: **shop.example.com**.
+- API: **api.example.com** with `/api/products`, `/api/orders`, `/auth/login`, and `/health`.
+- Origin on ECS/ACK or ALB inside an authorized account.
+- WAF in the appropriate region/plan with permissions to configure DNS, HTTPS, and inspection rules.
+- Read access to WAF logs, application logs, and error/latency metrics for verification.
 
-Không cần triển khai đủ hệ thống thanh toán thật: API orders có thể xử lý dữ liệu giả trong lab. Không phát traffic thử tải quá mức vào tài nguyên production hoặc bên thứ ba.
+No real payment gateway is needed: `/api/orders` can use mock lab data. Never generate excessive load-test traffic against production or third-party systems.
 
-### 11.2. Kịch bản tiến hành
+### 11.2. Lab Steps
 
-**Bước 1 — Đo baseline:** Khi chưa bật luật block mới, chạy một tập request hợp lệ gồm GET sản phẩm, search có tiếng Việt/ký tự đặc biệt, đăng nhập test, tạo đơn mẫu, OPTIONS CORS và webhook giả lập. Ghi status, latency và log.
+**Step 1 — Baseline:** before enabling new blocking rules, send valid requests covering product GETs, search with Vietnamese/special characters, test login, sample order creation, `OPTIONS` CORS, and simulated webhooks. Record status codes, latency, and logs.
 
-**Bước 2 — Kết nối WAF:** Dùng hình thức tích hợp mà tài khoản hỗ trợ. Xác minh DNS/TLS/origin, request đi qua WAF và tới đúng backend. Kiểm tra source IP/forwarded headers theo chuỗi proxy tin cậy.
+**Step 2 — Connect WAF:** use the integration supported by your account. Verify DNS/TLS/origin so requests traverse WAF to the backend. Confirm source IP / forwarded headers across the trusted proxy chain.
 
-**Bước 3 — Bật managed rule ở mức quan sát:** Xem các rule match trên request hợp lệ và các test case bảo mật đã được phê duyệt. Ghi lại những ngoại lệ cần thiết, kèm bằng chứng.
+**Step 3 — Enable managed rules in observe mode:** inspect rule matches on valid requests and approved security test cases. Document required exceptions with evidence.
 
-**Bước 4 — Thêm custom rule hẹp:** Ví dụ giới hạn route quản trị theo nguồn vận hành được xác minh hoặc áp dụng cảnh báo/rate limit mức thấp ở endpoint thử nghiệm. Không áp dụng một số lượng request/phút cố định cho mọi client.
+**Step 4 — Add a narrow custom rule:** e.g., restrict admin routes to verified ops sources or apply low-level rate-limit alerting on a test endpoint. Avoid applying a single fixed requests/min limit across all clients.
 
-**Bước 5 — Kiểm thử regression:** Chạy lại toàn bộ request hợp lệ; so sánh HTTP status, p95 latency, tỷ lệ block và tỷ lệ thành công của giao dịch. Kiểm tra webhook/client máy tới máy có bị challenge ngoài ý muốn hay không.
+**Step 5 — Regression test:** replay all valid requests; compare HTTP status, p95 latency, block rate, and transaction success rate. Verify webhooks and M2M clients are not hit by unintended challenges.
 
-**Bước 6 — Kiểm tra bypass:** Bằng phương pháp kiểm tra có quyền, xác minh các điểm vào công khai không bảo vệ đã được loại bỏ hoặc giới hạn; xác nhận origin chỉ chấp nhận những nguồn cần thiết.
+**Step 6 — Bypass check:** using authorized verification methods, confirm unprotected public endpoints are removed or locked down; confirm the origin accepts only authorized sources.
 
-**Bước 7 — Tạo dashboard và runbook:** Tạo báo cáo block-rate, top rule, 4xx/5xx, latency, lỗi origin. Viết cách tìm rule từ request ID và cách rollback rule khi có false positive.
+**Step 7 — Dashboard and runbook:** build views for block rate, top rules, 4xx/5xx, latency, and origin errors. Document how to look up a rule by request ID and how to roll back a rule on false positives.
 
-### 11.3. Kết quả cần bàn giao
+### 11.3. Deliverables
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 | --- | --- |
-| Kiến trúc | Sơ đồ request từ client qua WAF đến origin |
-| Phạm vi | Danh sách domain/route/client được bảo vệ |
-| Kết nối | DNS/TLS/origin đúng; request hợp lệ phục vụ được |
-| Rule | Danh sách rule đang dùng, action, mục tiêu, owner |
-| Kiểm thử | Kết quả request hợp lệ trước/sau thay đổi |
-| Bảo vệ origin | Xác minh không có đường public bypass ngoài chủ đích |
-| Quan sát | Log với request ID/rule ID, dashboard, alert |
-| Rủi ro | Các false positive đã thấy, exception hẹp, rollback |
-| Chi phí | Ước lượng lưu lượng, log và các thành phần liên quan |
+| Architecture | Request flow diagram from client through WAF to origin |
+| Scope | List of protected domains/routes/clients |
+| Connectivity | Valid DNS/TLS/origin; legitimate requests succeed |
+| Rules | Active rules, actions, targets, owners |
+| Testing | Before/after valid request outcomes |
+| Origin protection | Proof no unintended public bypass exists |
+| Observability | Logs with request ID/rule ID, dashboard, alerts |
+| Risk | Observed false positives, narrow exceptions, rollback steps |
+| Cost | Estimated traffic, log volume, and related components |
 
-### 11.4. Câu hỏi tự kiểm tra
+### 11.4. Self-Check Questions
 
-1. Vì sao đã bật WAF nhưng origin vẫn có thể bị gọi trực tiếp?
-2. Tại sao WAF cho phép request GET /orders/1001 không chứng minh người dùng có quyền xem đơn hàng?
-3. Vì sao một rule chống bot dùng browser challenge có thể phá luồng webhook?
-4. Khác biệt giữa security group, WAF, API Gateway và bảo vệ DDoS là gì?
-5. Khi block-rate tăng mạnh, bằng chứng nào giúp phân biệt tấn công thật và false positive?
-6. Lợi ích và rủi ro của việc allowlist IP source khi client đi qua nhiều lớp proxy?
+1. Why can an origin still be called directly even after WAF is enabled?
+2. Why does WAF allowing `GET /orders/1001` not prove the user is authorized to view that order?
+3. Why can a bot-protection rule using browser challenges break a webhook integration?
+4. What are the differences among security groups, WAF, API Gateway, and DDoS protection?
+5. When block rate spikes sharply, what evidence distinguishes a real attack from a false positive?
+6. What are the benefits and risks of allowlisting source IPs when clients traverse multiple proxies?
 
-## 12. Checklist vận hành WAF cho web và API
+## 12. WAF Operations Checklist for Web and API
 
-- [ ] Đã kiểm kê domain, route, phương thức HTTP, loại client và các endpoint nhạy cảm.
-- [ ] Chọn đúng hình thức kết nối WAF hỗ trợ trong region/gói đang dùng.
-- [ ] Kiểm tra DNS, chứng chỉ TLS, Host header, SNI và định tuyến WAF→origin.
-- [ ] Đã hạn chế truy cập trực tiếp tới origin để giảm bypass, vẫn giữ được health check và luồng vận hành hợp lệ.
-- [ ] Định nghĩa chuỗi proxy tin cậy và cách lấy IP thực của client.
-- [ ] Managed rules và custom rules có owner, bằng chứng kiểm thử, quy trình review/rollback.
-- [ ] Rate limiting phân biệt website, mobile, webhook và người dùng chung NAT.
-- [ ] Xác thực, phân quyền, input validation, CSRF/CORS, idempotency và quota nghiệp vụ vẫn thực hiện tại tầng thích hợp.
-- [ ] Dashboard có block-rate, top rule, lỗi 4xx/5xx, p95 latency và nguồn lỗi WAF/origin.
-- [ ] Log được bảo vệ, che thông tin nhạy cảm và có retention phù hợp.
-- [ ] Có runbook cho false positive, lỗi TLS/origin, đường bypass và tấn công lưu lượng lớn.
-- [ ] Đã rà giới hạn protocol/body inspection, quota và chi phí WAF cùng các dịch vụ phụ trợ.
+- [ ] Domains, routes, HTTP methods, client types, and sensitive endpoints inventoried.
+- [ ] WAF integration mode chosen matching Region and plan support.
+- [ ] DNS, TLS certificates, Host header, SNI, and WAF → origin routing verified.
+- [ ] Direct origin access restricted to prevent bypass while preserving health checks and valid admin access.
+- [ ] Trusted proxy chain and real client IP extraction defined.
+- [ ] Managed and custom rules have owners, test evidence, and review/rollback processes.
+- [ ] Rate limiting distinguishes websites, mobile apps, webhooks, and NAT-shared users.
+- [ ] Authentication, authorization, input validation, CSRF/CORS, idempotency, and business quotas remain enforced at proper tiers.
+- [ ] Dashboards track block rate, top rules, 4xx/5xx, p95 latency, and WAF vs. origin error sources.
+- [ ] Logs are protected, sensitive fields redacted, and retention configured.
+- [ ] Runbooks exist for false positives, TLS/origin errors, bypass paths, and volumetric attacks.
+- [ ] Protocol/body inspection limits, quotas, and costs across WAF and supporting services reviewed.
 
-WAF là một lớp bảo vệ quan trọng khi công bố ứng dụng web và API trên Alibaba Cloud, nhưng hiệu quả thực tế đến từ **kiến trúc không có đường vòng**, **chính sách phù hợp với từng loại client**, **kiểm thử chống chặn nhầm** và **khả năng quan sát sau triển khai**. Kết hợp WAF với thiết kế VPC, phân quyền, bảo mật ứng dụng, giám sát và xử lý sự cố giúp bảo vệ hệ thống mà vẫn duy trì trải nghiệm người dùng.
+WAF is a vital defensive layer for public web applications and APIs on Alibaba Cloud, yet real effectiveness comes from **architectures without bypasses**, **client-appropriate policies**, **false-positive testing**, and **post-deploy observability**. Combining WAF with VPC design, access control, application security, monitoring, and incident response protects systems while preserving user experience.

@@ -1,89 +1,89 @@
-# Truyền tín hiệu dừng từ dịch vụ hoặc container tới ứng dụng
+# Propagating Stop Signals from a Service or Container to the Application
 
-Một tiến trình Netty thường chạy bên trong một dịch vụ hệ điều hành hoặc container. Khi người vận hành triển khai phiên bản mới, xóa container hay dừng dịch vụ, nền tảng gửi tín hiệu yêu cầu tiến trình kết thúc. Ứng dụng cần nhận tín hiệu đó, ngừng nhận công việc mới, hoàn tất những yêu cầu đang xử lý trong một khoảng thời gian giới hạn, đóng các kết nối và giải phóng tài nguyên Netty.
+A Netty process usually runs inside an OS service or container. When an operator deploys a new version, deletes a container, or stops a service, the platform sends a signal requesting the process to terminate. The application must catch that signal, stop accepting new work, finish in-flight requests within a bounded time, close connections, and release Netty resources.
 
-Quá trình này được gọi là *graceful shutdown*. Nếu chỉ kết thúc JVM ngay khi nhận tín hiệu, các phản hồi đang ghi có thể bị mất, giao dịch có thể dở dang và những tài nguyên như `EventLoopGroup` hoặc kết nối tới dịch vụ khác có thể không được đóng đúng cách. Ngược lại, nếu chờ vô hạn một yêu cầu bị treo, container có thể bị buộc kết thúc và toàn bộ thời gian chờ trở nên vô ích.
+This process is called *graceful shutdown*. Simply terminating the JVM as soon as a signal arrives can drop responses mid-write, leave transactions incomplete, and fail to close resources such as `EventLoopGroup` or connections to other services properly. Conversely, waiting indefinitely on a hung request can cause the container to be force-killed, wasting the entire wait window.
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, cần hiểu đầy đủ đường đi từ tín hiệu của hệ điều hành hoặc container tới vòng đời ứng dụng, sau đó phối hợp vòng đời đó với `Channel`, các kết nối đang hoạt động và `EventLoopGroup`.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, you must understand the full path from OS or container signals to the application lifecycle, and then coordinate that lifecycle with `Channel`, active connections, and `EventLoopGroup`.
 
-## 1. Tín hiệu dừng đi vào tiến trình như thế nào?
+## 1. How Do Stop Signals Enter the Process?
 
-Trên Linux, trình quản lý dịch vụ hoặc container runtime thường gửi `SIGTERM` tới tiến trình chính để yêu cầu tiến trình dừng. Khi người dùng nhấn Ctrl+C trong terminal, tiến trình thường nhận `SIGINT`. Với JVM, hai tín hiệu này khởi động quy trình shutdown của Java và làm các shutdown hook đã đăng ký được chạy.
+On Linux, service managers or container runtimes typically send `SIGTERM` to the main process to request termination. When a user presses Ctrl+C in a terminal, the process normally receives `SIGINT`. In the JVM, these two signals initiate Java's shutdown sequence and invoke registered shutdown hooks.
 
-Một shutdown hook là một thread được đăng ký bằng `Runtime.getRuntime().addShutdownHook(...)`. JVM bắt đầu chạy các hook khi quá trình kết thúc bình thường được khởi tạo, chẳng hạn do `SIGTERM`, `SIGINT` hoặc `System.exit(...)`. Các hook có thể chạy đồng thời; thứ tự giữa nhiều hook không được bảo đảm. Vì vậy, ứng dụng nên có một bộ điều phối shutdown duy nhất để kiểm soát thứ tự đóng tài nguyên.
+A shutdown hook is a thread registered via `Runtime.getRuntime().addShutdownHook(...)`. The JVM starts running hooks when normal termination begins, such as from `SIGTERM`, `SIGINT`, or `System.exit(...)`. Hooks can run concurrently; execution order among multiple hooks is not guaranteed. Therefore, the application should use a single shutdown coordinator to control resource-closing order.
 
-`SIGKILL` có hành vi khác. Hệ điều hành kết thúc tiến trình ngay lập tức và JVM không có cơ hội chạy shutdown hook. Lỗi máy, việc bị hệ điều hành OOM killer kết thúc hoặc gọi `Runtime.halt(...)` cũng có thể khiến quy trình dọn dẹp không chạy. Do đó, shutdown hook giúp kết thúc có trật tự trong trường hợp bình thường; nó không thay thế cơ chế lưu trạng thái bền vững, xác nhận giao dịch hoặc xử lý lại công việc sau sự cố.
+`SIGKILL` behaves differently. The OS terminates the process immediately and the JVM gets no chance to run shutdown hooks. Hardware failures, being killed by the OS OOM killer, or calling `Runtime.halt(...)` can also prevent cleanup from running. Hence, shutdown hooks enable orderly exit in normal cases; they do not replace durable state persistence, transaction confirmation, or post-crash job recovery mechanisms.
 
-### Tín hiệu thường gặp
+### Common Signals
 
-| Sự kiện | Ý nghĩa với ứng dụng | Có thể chạy shutdown hook? |
+| Event | Meaning to the Application | Can Shutdown Hooks Run? |
 |---|---|---|
-| `SIGTERM` | Nền tảng yêu cầu tiến trình kết thúc có trật tự | Có |
-| `SIGINT` | Người dùng yêu cầu dừng, thường qua Ctrl+C | Có |
-| `SIGKILL` | Hệ điều hành buộc kết thúc tiến trình | Không |
-| Hết thời gian graceful termination của container | Runtime buộc kết thúc tiến trình còn chạy | Không, nếu bước cuối là `SIGKILL` |
+| `SIGTERM` | Platform requests orderly process termination | Yes |
+| `SIGINT` | User requests stop, usually via Ctrl+C | Yes |
+| `SIGKILL` | OS force-terminates the process | No |
+| Container graceful termination timeout expires | Runtime force-terminates still-running process | No, if the final step is `SIGKILL` |
 
-### Vai trò của PID 1 trong container
+### Role of PID 1 in Containers
 
-Trong container, tín hiệu dừng thường được gửi tới tiến trình PID 1. Nếu Java là tiến trình chính, JVM nhận tín hiệu trực tiếp. Nếu một shell script hoặc shell form của lệnh khởi chạy đứng ở PID 1 và chạy Java như tiến trình con, shell có thể không chuyển tiếp tín hiệu như ứng dụng mong đợi. Khi đó container runtime đã gửi `SIGTERM`, nhưng JVM có thể không nhận được tín hiệu để chạy shutdown hook.
+In containers, stop signals are typically sent to PID 1. If Java is the main process, the JVM receives the signal directly. If a shell script or shell-form launch command occupies PID 1 and spawns Java as a child process, the shell may not forward signals as the application expects. The container runtime has then sent `SIGTERM`, yet the JVM may never receive it to run shutdown hooks.
 
-Ưu tiên dùng exec form trong Dockerfile:
+Prefer exec form in Dockerfiles:
 
 ~~~dockerfile
 ENTRYPOINT ["java", "-jar", "app.jar"]
 ~~~
 
-Nếu cần script khởi chạy, dùng `exec` để thay thế shell bằng JVM:
+If a launch script is required, use `exec` to replace the shell with the JVM:
 
 ~~~sh
 #!/bin/sh
 exec java -jar app.jar
 ~~~
 
-Khi container có nhiều tiến trình con cần quản lý, một init process nhỏ như `tini` có thể đảm nhiệm việc chuyển tiếp tín hiệu và thu gom tiến trình con. Dù dùng cách nào, cần xác minh PID 1 thực tế và kiểm tra rằng JVM nhận được `SIGTERM`.
+When a container manages multiple child processes, a tiny init process such as `tini` can handle signal forwarding and child reaping. Regardless of the approach, verify the actual PID 1 and test that the JVM receives `SIGTERM`.
 
-### Thời hạn kết thúc của container
+### Container Termination Grace Period
 
-Các nền tảng điều phối container thường cấp một khoảng thời gian graceful termination. Trong thời gian đó ứng dụng được phép dừng có trật tự. Khi hết thời hạn, runtime có thể gửi `SIGKILL`. Với Kubernetes, `terminationGracePeriodSeconds` xác định thời gian cho quá trình kết thúc Pod; hook `preStop`, nếu được cấu hình, cũng tiêu thụ thời gian trong khoảng này. Ứng dụng phải hoàn tất drain và đóng tài nguyên trước khi thời hạn kết thúc.
+Container orchestration platforms typically grant a graceful termination window. Within that period, the application is allowed to stop cleanly. When the deadline expires, the runtime can send `SIGKILL`. In Kubernetes, `terminationGracePeriodSeconds` bounds Pod termination; a `preStop` hook, if configured, also consumes time out of this budget. The application must complete draining and close resources before the deadline expires.
 
-Khi Pod bị xóa, trạng thái endpoint và readiness cũng được cập nhật để bộ cân bằng tải ngừng đưa lưu lượng mới tới Pod. Việc cập nhật này cần thời gian lan truyền. Ứng dụng vẫn nên chủ động chuyển readiness sang trạng thái không sẵn sàng ngay khi bắt đầu shutdown, thay vì giả định mọi bộ cân bằng tải sẽ ngừng gửi lưu lượng tức thì.
+When a Pod is deleted, endpoint and readiness status are also updated so load balancers stop routing new traffic to the Pod. This update takes time to propagate. The application should still actively flip readiness to not-ready as soon as shutdown starts, rather than assuming every load balancer stops sending traffic instantaneously.
 
-## 2. Mô hình vòng đời shutdown trong ứng dụng Netty
+## 2. Shutdown Lifecycle Model in a Netty Application
 
-Một luồng shutdown dễ kiểm soát có thể mô hình hóa bằng bốn trạng thái:
+A controllable shutdown flow can be modeled with four states:
 
 ~~~text
 RUNNING -> DRAINING -> STOPPING -> TERMINATED
 ~~~
 
-- **RUNNING:** nhận kết nối và xử lý yêu cầu bình thường.
-- **DRAINING:** readiness chuyển sang không sẵn sàng; ứng dụng ngừng nhận công việc mới và chờ công việc đã nhận hoàn tất.
-- **STOPPING:** đóng các channel còn lại, dừng executor và giải phóng tài nguyên.
-- **TERMINATED:** các tài nguyên do ứng dụng quản lý đã được đóng hoặc đã hết thời hạn chờ.
+- **RUNNING:** accepts connections and processes requests normally.
+- **DRAINING:** readiness switches to not ready; the application stops accepting new work and waits for accepted work to finish.
+- **STOPPING:** closes remaining channels, stops executors, and releases resources.
+- **TERMINATED:** application-managed resources have closed or wait deadlines have expired.
 
-Chuyển trạng thái phải có tính idempotent. Một ứng dụng có thể nhận yêu cầu dừng từ shutdown hook, framework lifecycle callback hoặc endpoint quản trị. Nếu các nguồn này cùng gọi một quy trình đóng tài nguyên, ứng dụng không được đóng cùng một nhóm tài nguyên nhiều lần theo các luồng độc lập. Dùng một bộ điều phối chung và một cờ trạng thái nguyên tử để chỉ khởi động quy trình một lần. Nếu nhiều caller cần chờ cùng kết quả, bộ điều phối nên chia sẻ một completion future cho tất cả caller.
+State transitions must be idempotent. An application may receive stop requests from a shutdown hook, a framework lifecycle callback, or an admin endpoint. If these sources invoke the same resource-closing routine, the application must never close the same set of resources multiple times across independent threads. Use a shared coordinator and an atomic state flag so the sequence starts only once. If multiple callers need to await the same result, the coordinator should share one completion future across all callers.
 
-Một trình tự phù hợp với máy chủ Netty gồm các bước sau:
+A suitable sequence for a Netty server consists of:
 
-1. Chuyển ứng dụng sang `DRAINING` và đánh dấu readiness là không sẵn sàng.
-2. Dừng scheduler, producer hoặc consumer có thể tạo thêm công việc mới.
-3. Đóng server listening channel để ngừng nhận kết nối TCP mới.
-4. Từ chối yêu cầu mới trên các kết nối đã tồn tại, đồng thời chờ yêu cầu đang chạy hoàn tất trong giới hạn thời gian.
-5. Đóng các child channel và các client channel do ứng dụng quản lý.
-6. Gọi `shutdownGracefully(...)` cho các `EventLoopGroup` và chờ future kết thúc.
-7. Đóng các executor, timer, pool và exporter còn lại theo thứ tự phụ thuộc của ứng dụng.
+1. Transition the application to `DRAINING` and mark readiness not ready.
+2. Stop schedulers, producers, or consumers that could generate new work.
+3. Close the server listening channel to stop accepting new TCP connections.
+4. Reject new requests on existing connections while waiting for running requests to finish within a time limit.
+5. Close child channels and application-managed client channels.
+6. Call `shutdownGracefully(...)` on `EventLoopGroup`s and await termination futures.
+7. Close remaining executors, timers, pools, and exporters in application dependency order.
 
-Các bước có thể được điều chỉnh theo kiến trúc cụ thể, nhưng phải giữ được nguyên tắc: ngừng tạo công việc mới, hoàn tất hoặc giới hạn công việc đang chạy, đóng channel, rồi mới dừng event loop phục vụ các channel đó.
+Steps can be adjusted for specific architectures, while preserving the principle: stop creating new work, finish or bound running work, close channels, and only then stop event loops serving those channels.
 
-## 3. Ngừng nhận công việc mới và drain yêu cầu đang chạy
+## 3. Stopping New Work and Draining Running Requests
 
-Đóng listening channel chỉ ngăn kết nối mới tới server socket. Nó không tự động kết thúc mọi kết nối con đã được chấp nhận. Một kết nối HTTP keep-alive có thể tiếp tục gửi request; một kết nối HTTP/2 có thể mở thêm stream; một kết nối WebSocket hoặc giao thức riêng có thể tiếp tục trao đổi dữ liệu. Vì vậy, ứng dụng cần thêm một cơ chế admission control ở tầng xử lý yêu cầu.
+Closing the listening channel only prevents new connections to the server socket. It does not automatically terminate all already-accepted child connections. An HTTP keep-alive connection can keep sending requests; an HTTP/2 connection can open new streams; a WebSocket or custom-protocol connection can continue exchanging data. Thus, the application needs an admission control mechanism at the request-handling layer.
 
-Khi chuyển sang `DRAINING`, handler nên từ chối yêu cầu mới theo đúng giao thức. Với HTTP/1.1, ứng dụng có thể trả lỗi dịch vụ tạm thời và yêu cầu đóng kết nối sau phản hồi. Với HTTP/2, có thể gửi GOAWAY để báo peer không mở stream mới. Với WebSocket hoặc giao thức riêng, dùng thông điệp đóng hoặc trạng thái từ chối phù hợp. Những yêu cầu đã được nhận trước thời điểm chuyển trạng thái vẫn được phép hoàn tất trong thời hạn drain.
+Upon transitioning to `DRAINING`, handlers should reject new requests according to protocol rules. With HTTP/1.1, the application can return a temporary service-unavailable error and request connection closure after the response. With HTTP/2, send GOAWAY to tell the peer not to open new streams. With WebSocket or custom protocols, use an appropriate close message or rejection status. Requests already accepted prior to the state transition are allowed to complete within the drain deadline.
 
-Để drain chính xác, cần đếm số yêu cầu đã được nhận nhưng chưa hoàn tất. Việc kiểm tra trạng thái và tăng bộ đếm phải là một thao tác nguyên tử về mặt logic. Nếu handler kiểm tra `accepting == true`, sau đó shutdown đổi trạng thái sang false, rồi handler mới tăng bộ đếm, luồng shutdown có thể nhìn thấy bộ đếm bằng không và đóng tài nguyên quá sớm. Một khóa ngắn bảo vệ cả bước kiểm tra lẫn tăng bộ đếm là cách đơn giản để tránh race condition.
+To drain accurately, count requests accepted but not yet finished. Checking state and incrementing the counter must be logically atomic. If a handler checks `accepting == true`, then shutdown flips state to false, and then the handler increments the counter, the shutdown thread may see zero and close resources prematurely. A brief lock guarding both the check and increment is a simple way to avoid this race condition.
 
-Ví dụ về cổng nhận yêu cầu:
+Example of a request admission gate:
 
 ~~~java
 final class RequestGate {
@@ -135,21 +135,21 @@ final class RequestGate {
 }
 ~~~
 
-Handler gọi `tryEnter()` trước khi bắt đầu xử lý. Nếu kết quả là false, handler trả phản hồi từ chối theo giao thức. Nếu kết quả là true, handler phải gọi `leave()` đúng một lần khi công việc kết thúc. Với xử lý bất đồng bộ, thời điểm hoàn tất nên bao gồm cả kết quả ghi phản hồi ra channel: gắn listener vào `ChannelFuture` trả về từ `writeAndFlush(...)` rồi giảm bộ đếm khi thao tác ghi hoàn thành. Mọi nhánh lỗi, timeout hoặc hủy request cũng phải giải phóng lượt đã nhận; nếu không, drain có thể chờ mãi tới timeout.
+Handlers call `tryEnter()` before beginning processing. If it returns false, the handler sends a protocol-appropriate rejection response. If it returns true, the handler must call `leave()` exactly once when work ends. For asynchronous processing, completion should include writing the response to the channel: attach a listener to the `ChannelFuture` returned by `writeAndFlush(...)` and decrement the counter once the write finishes. Every error, timeout, or cancellation branch must also release the acquired slot; otherwise, drain can wait all the way until timeout.
 
-Không chờ drain bằng `Thread.sleep` lặp liên tục. Cơ chế monitor, condition hoặc future giúp thread điều phối được đánh thức khi bộ đếm thay đổi. Việc chờ này phải diễn ra trên shutdown thread hoặc lifecycle executor riêng, tuyệt đối không chặn Netty EventLoop.
+Never wait for drain by polling with repeated `Thread.sleep` calls. Monitors, conditions, or futures let the coordinating thread wake up when the counter changes. This wait must execute on a shutdown thread or dedicated lifecycle executor, never blocking a Netty EventLoop.
 
-## 4. Đóng channel và dừng EventLoopGroup
+## 4. Closing Channels and Stopping EventLoopGroups
 
-Netty phân biệt server channel và các child channel. Server channel đại diện cho socket lắng nghe; mỗi kết nối TCP được chấp nhận tạo ra một child channel. Gọi `serverChannel.close()` dừng nhận kết nối mới nhưng không đồng nghĩa mọi child channel đã đóng. Muốn theo dõi và đóng kết nối đang hoạt động, ứng dụng có thể quản lý chúng bằng `ChannelGroup`.
+Netty distinguishes the server channel from child channels. The server channel represents the listening socket; each accepted TCP connection creates a child channel. Calling `serverChannel.close()` stops accepting new connections, which does not mean all child channels have closed. To track and close active connections, manage them with a `ChannelGroup`.
 
-Ví dụ, thêm mỗi socket được chấp nhận vào một nhóm khi khởi tạo pipeline:
+For example, add every accepted socket to a group during pipeline initialization:
 
 ~~~java
 private final ChannelGroup childChannels =
         new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
 
-// Trong ChannelInitializer của server:
+// Inside the server's ChannelInitializer:
 @Override
 protected void initChannel(SocketChannel channel) {
     childChannels.add(channel);
@@ -157,11 +157,11 @@ protected void initChannel(SocketChannel channel) {
 }
 ~~~
 
-`ChannelGroup` cũng hữu ích để đóng các kết nối client đi ra nếu ứng dụng quản lý chúng trong một nhóm riêng. Khi drain hoàn tất hoặc hết thời hạn, gọi `childChannels.close()` và chờ `ChannelGroupFuture`. Các phản hồi đã xử lý nên được ghi xong trước khi đóng channel; nếu hết thời hạn, ứng dụng cần ghi nhận số yêu cầu bị buộc kết thúc để có thể điều tra.
+`ChannelGroup` is also useful for closing outbound client connections if managed in a dedicated group. Once drain finishes or the deadline expires, call `childChannels.close()` and await the `ChannelGroupFuture`. Processed responses should finish writing before closing channels; if the deadline expires, record how many requests were force-terminated so they can be investigated.
 
-Sau khi các channel đã được đóng, dừng những `EventLoopGroup` sở hữu chúng. `shutdownGracefully(quietPeriod, timeout, unit)` khởi tạo quá trình shutdown bất đồng bộ và trả về một future. Trong khoảng `quietPeriod`, Netty chờ không có task mới được đưa vào; nếu có task mới, thời gian yên lặng có thể được tính lại. `timeout` giới hạn thời gian shutdown. Hãy chọn các giá trị này theo ngân sách thời gian còn lại của container.
+After channels are closed, stop the `EventLoopGroup`s owning them. `shutdownGracefully(quietPeriod, timeout, unit)` initiates asynchronous shutdown and returns a future. Within `quietPeriod`, Netty waits for no new tasks to be submitted; if new tasks arrive, the quiet window can reset. `timeout` caps the shutdown duration. Choose these values based on the container's remaining time budget.
 
-Ví dụ dưới đây minh họa thứ tự đóng tài nguyên trong một coordinator chạy trên thread riêng. Các trường `bossGroup`, `workerGroup`, `serverChannel`, `childChannels`, `requestGate` được khởi tạo trong server; phần khởi tạo pipeline được rút gọn để tập trung vào lifecycle:
+The example below illustrates resource-closing order in a coordinator running on its own thread. Fields `bossGroup`, `workerGroup`, `serverChannel`, `childChannels`, and `requestGate` are initialized by the server; pipeline setup is omitted to focus on lifecycle:
 
 ~~~java
 enum State {
@@ -203,13 +203,13 @@ void shutdown(Duration drainLimit) throws InterruptedException {
 }
 ~~~
 
-Đoạn mã là khung điều phối; ứng dụng cần bổ sung cách ghi log, đóng client channel, dừng producer và xử lý lỗi phù hợp. `drainLimit`, quiet period và timeout của event loop phải được cấu hình theo ngân sách thực tế. `finally` bảo đảm các bước đóng channel và event loop vẫn được thực hiện nếu thread chờ drain bị interrupt. Cần gọi phương thức này từ shutdown hook hoặc lifecycle thread, không gọi từ một handler đang chạy trên EventLoop.
+This snippet is a coordination skeleton; applications must add appropriate logging, closing of client channels, stopping of producers, and error handling. `drainLimit`, quiet period, and event loop timeout must be configured to fit actual budgets. `finally` guarantees channel and event loop closing steps still execute if the thread waiting on drain is interrupted. Call this method from a shutdown hook or lifecycle thread, never from a handler running on an EventLoop.
 
-Không gọi `sync()`, `await()` hoặc chờ `CountDownLatch` trên EventLoop đang cần thực hiện các callback để hoàn tất thao tác đóng. Nếu EventLoop tự chờ một future mà chỉ chính EventLoop đó mới có thể hoàn tất, ứng dụng có thể deadlock hoặc gặp `BlockingOperationException`. Hãy để thread điều phối bên ngoài EventLoop chờ future.
+Never call `sync()`, `await()`, or wait on a `CountDownLatch` on the EventLoop that needs to run callbacks to complete the close operation. If an EventLoop blocks waiting on a future that only that EventLoop itself can complete, the application can deadlock or encounter `BlockingOperationException`. Let a coordinating thread outside the EventLoop await the future.
 
-## 5. Kết nối shutdown hook với lifecycle của ứng dụng
+## 5. Wiring the Shutdown Hook to Application Lifecycle
 
-Với một ứng dụng Netty độc lập, có thể đăng ký shutdown hook sau khi tạo server:
+For a standalone Netty application, register a shutdown hook after creating the server:
 
 ~~~java
 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -221,65 +221,65 @@ Runtime.getRuntime().addShutdownHook(new Thread(() -> {
 }, "netty-shutdown"));
 ~~~
 
-Hook chỉ nên điều phối quy trình dừng đã được ứng dụng định nghĩa. Tránh đặt toàn bộ logic nghiệp vụ vào hook hoặc đăng ký nhiều hook độc lập cùng đóng một tài nguyên. Nếu ứng dụng dùng Spring Boot hoặc framework có lifecycle callback riêng, hãy tích hợp vào cơ chế dừng của framework và để shutdown hook của JVM là điểm kích hoạt cuối cùng theo vòng đời framework. Dù dùng cơ chế nào, logic dừng nên idempotent và có giới hạn thời gian.
+The hook should only coordinate the stop procedure defined by the application. Avoid placing full business logic inside the hook or registering multiple independent hooks closing the same resource. If the application uses Spring Boot or a framework with its own lifecycle callbacks, integrate into the framework's stop mechanism and let the JVM shutdown hook serve as the final trigger per framework lifecycle. Regardless of mechanism, stop logic should be idempotent and time-bounded.
 
-Không gọi `System.exit(...)` bên trong shutdown hook để ép JVM thoát; JVM đang thực hiện shutdown và việc khởi động một lần shutdown khác có thể gây hành vi khó kiểm soát. Cũng không nên dựa vào thứ tự chạy giữa nhiều hook để bảo đảm một pool còn sống cho hook khác. Hãy đặt các bước cần thứ tự trong cùng một coordinator.
+Never call `System.exit(...)` inside a shutdown hook to force JVM exit; the JVM is already shutting down and starting another exit can cause unpredictable behavior. Nor should you rely on execution order between multiple hooks to keep a pool alive for another hook. Place ordered steps inside one coordinator.
 
-Với ứng dụng có nhiều tài nguyên, thứ tự đóng cần phản ánh quan hệ phụ thuộc. Ví dụ, dừng scheduler và producer trước để không tạo thêm công việc; chờ request và job đang chạy; đóng channel Netty; dừng executor xử lý nghiệp vụ; cuối cùng flush telemetry và đóng exporter trong thời gian giới hạn. Không đóng executor mà callback hoàn tất request còn cần dùng trước khi drain xong.
+In applications with many resources, closing order must reflect dependencies. For example, stop schedulers and producers first so no more work is generated; wait for running requests and jobs; close Netty channels; stop business executors; finally flush telemetry and close exporters within bounded time. Never close an executor still needed by request-completion callbacks before drain finishes.
 
-## 6. Ngân sách thời gian và hành vi khi hết hạn
+## 6. Time Budgets and Behavior on Expiration
 
-Graceful shutdown chỉ có ích nếu thời gian chờ của ứng dụng nằm trong thời hạn mà nền tảng cấp. Có thể chia ngân sách tổng thành:
+Graceful shutdown only helps if the application's wait times fit within the grace period granted by the platform. Total budget can be broken down as:
 
 ~~~text
-Thời hạn container
-  >= thời gian preStop (nếu có)
-   + thời gian lan truyền readiness / ngừng định tuyến
-   + thời gian drain request và job
-   + thời gian đóng channel và EventLoopGroup
-   + thời gian đóng tài nguyên còn lại
-   + khoảng dự phòng
+Container grace period
+  >= preStop time (if any)
+   + readiness propagation / routing removal time
+   + request and job drain time
+   + channel and EventLoopGroup close time
+   + remaining resource close time
+   + safety margin
 ~~~
 
-Các khoảng này có thể chồng lấp tùy nền tảng và kiến trúc, nhưng tổng thời gian thực tế vẫn phải nhỏ hơn termination grace period. Ví dụ, nếu container chỉ có 30 giây trước khi bị buộc kết thúc, không thể đặt drain timeout 30 giây rồi mới bắt đầu đóng event loop. Phải chừa thời gian cho đóng channel, shutdown group và các bước cuối cùng.
+These intervals may overlap depending on platform and architecture, yet actual total duration must remain less than the termination grace period. For instance, if a container only gets 30 seconds before forced kill, you cannot set a 30-second drain timeout before starting to close event loops. Reserve time for closing channels, shutting down groups, and final steps.
 
-Khi hết drain timeout, ứng dụng nên chuyển sang pha đóng cưỡng bức có kiểm soát: ghi log số request còn lại, đóng channel liên quan, dừng event loop và để tiến trình kết thúc trước deadline của container. Không chờ vô hạn một backend hoặc một client không phản hồi. Nếu công việc cần bảo toàn qua lần khởi động sau, hãy dựa vào queue bền vững, acknowledgment, checkpoint hoặc cơ chế retry có tính idempotent; không dựa vào việc shutdown hook chắc chắn hoàn thành.
+When the drain timeout expires, the application should enter a controlled forced-close phase: log remaining request count, close associated channels, stop event loops, and let the process exit before the container deadline. Never wait forever on an unresponsive backend or client. If work must survive across restarts, rely on durable queues, acknowledgements, checkpoints, or idempotent retry mechanisms; never assume a shutdown hook is guaranteed to complete.
 
-Trong Kubernetes, `preStop` chỉ nên dùng khi cần một hành động trước khi tiến trình nhận `SIGTERM`, chẳng hạn gọi endpoint quản trị để chuyển trạng thái drain. Thời gian thực thi hook này vẫn nằm trong termination grace period. Tránh thêm một khoảng sleep tùy tiện nếu readiness và quy trình drain của ứng dụng đã xử lý được việc ngừng nhận traffic.
+In Kubernetes, `preStop` should only be used when an action is needed prior to the process receiving `SIGTERM`, such as calling an admin endpoint to switch to draining state. This hook's execution time still counts against the termination grace period. Avoid adding an arbitrary sleep if readiness and the application's drain flow already handle stopping incoming traffic.
 
-Readiness và liveness cũng có mục đích khác nhau. Khi bắt đầu drain, readiness nên báo không sẵn sàng để ngừng nhận traffic mới. Liveness thường vẫn nên khỏe trong lúc ứng dụng đang hoàn tất công việc; làm liveness thất bại quá sớm có thể khiến nền tảng khởi động lại tiến trình giữa lúc drain. Nếu endpoint health dùng chung server listener, hãy tính tới việc đóng listener sẽ khiến endpoint đó không còn truy cập được.
+Readiness and liveness also serve distinct purposes. When draining starts, readiness should report not ready to stop new traffic. Liveness should generally stay healthy while the application completes in-flight work; failing liveness too early can cause the platform to restart the process mid-drain. If health endpoints share the server listener, keep in mind that closing the listener renders that endpoint unreachable.
 
-## 7. Kiểm thử đường đi của tín hiệu dừng
+## 7. Testing the Stop-Signal Path
 
-Kiểm thử handler bằng `EmbeddedChannel` có thể xác minh logic từ chối request mới, xử lý response và đóng channel. Tuy nhiên, `EmbeddedChannel` không mô phỏng tín hiệu hệ điều hành, PID 1 hoặc hành vi của container runtime. Cần kết hợp kiểm thử đơn vị với một bài kiểm thử tích hợp chạy JVM trong container.
+Testing handlers with `EmbeddedChannel` can verify rejecting new requests, handling responses, and closing channels. However, `EmbeddedChannel` does not simulate OS signals, PID 1, or container runtime behavior. Combine unit tests with an integration test running the JVM inside a container.
 
-Các trường hợp nên kiểm tra:
+Scenarios to verify:
 
-| Trường hợp | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 |---|---|
-| Dừng khi không có request | Listener đóng, channel group rỗng và event loop kết thúc |
-| Dừng khi request đang chạy | Request được phép hoàn tất trong drain deadline |
-| Request mới đến trên keep-alive channel | Handler từ chối theo giao thức sau khi chuyển sang `DRAINING` |
-| Nhiều request hoàn tất đồng thời | Bộ đếm in-flight về đúng 0, không âm và không bị kẹt |
-| Backend phản hồi chậm | Drain kết thúc theo timeout và ghi nhận request còn lại |
-| Gọi shutdown nhiều lần | Tài nguyên chỉ được điều phối đóng một lần |
-| Gửi `SIGTERM` vào container | JVM nhận tín hiệu, chạy lifecycle coordinator và thoát trước grace period |
-| Shell hoặc wrapper làm PID 1 | Xác minh tín hiệu được chuyển tiếp tới JVM |
-| Hết grace period | Container bị kết thúc; ứng dụng không giả định hook vẫn có thể chạy |
+| Stop with no requests | Listener closes, channel group is empty, and event loops terminate |
+| Stop with in-flight requests | Requests are allowed to complete within the drain deadline |
+| New request arrives on keep-alive channel | Handler rejects per protocol after entering `DRAINING` |
+| Many requests finish concurrently | In-flight counter returns cleanly to 0, never negative or stuck |
+| Slow backend response | Drain finishes at timeout and logs remaining requests |
+| Shutdown called multiple times | Resources are coordinated to close only once |
+| Send `SIGTERM` to container | JVM receives signal, runs lifecycle coordinator, and exits before grace period |
+| Shell or wrapper as PID 1 | Verify signals are forwarded to the JVM |
+| Grace period expires | Container is terminated; application does not assume hooks can still run |
 
-Trong kiểm thử tích hợp, có thể chạy một request có thời gian xử lý xác định, gửi `SIGTERM` trong lúc request đó đang chạy, rồi quan sát log chuyển trạng thái. Xác minh server ngừng nhận kết nối mới, request đang chạy được hoàn tất nếu còn trong deadline, tiến trình thoát với trạng thái phù hợp và không còn thread Netty do ứng dụng sở hữu. Lặp lại với một request cố tình bị treo để kiểm tra timeout.
+In integration tests, run a request with deterministic processing duration, send `SIGTERM` while that request is running, and inspect state-transition logs. Verify the server stops accepting new connections, the running request completes if within deadline, the process exits with the expected status, and no application-owned Netty threads remain. Repeat with an intentionally hung request to verify timeout behavior.
 
-Nên ghi nhận các mốc `shutdown.started`, `readiness.disabled`, `listener.closed`, `drain.completed`, `channels.closed`, `eventloops.terminated` cùng thời lượng từng pha. Các số liệu như số request còn in-flight, số channel bị đóng khi hết hạn và tổng shutdown duration giúp phân biệt lỗi do tín hiệu không tới JVM, drain bị kẹt hay executor không kết thúc.
+Record milestones `shutdown.started`, `readiness.disabled`, `listener.closed`, `drain.completed`, `channels.closed`, and `eventloops.terminated` along with per-phase durations. Metrics like remaining in-flight requests, channels closed on expiration, and total shutdown duration distinguish bugs caused by signals not reaching the JVM, stuck drains, or non-terminating executors.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-- **Java không nhận được tín hiệu:** kiểm tra PID 1, exec form của Dockerfile và cách shell script khởi chạy JVM.
-- **Đóng listener nhưng request cũ vẫn tiếp tục:** đây là hành vi bình thường vì child channel đã được chấp nhận vẫn tồn tại; cần gate ở tầng request và quản lý child channel.
-- **Đóng EventLoopGroup quá sớm:** callback ghi response hoặc thao tác đóng channel có thể chưa hoàn tất; hãy chờ drain và đóng channel trước.
-- **Chờ future trên EventLoop:** có thể chặn chính thread cần hoàn tất future; chuyển việc chờ sang shutdown coordinator.
-- **Bộ đếm in-flight không về 0:** kiểm tra mọi nhánh thành công, lỗi, timeout và hủy request có gọi `leave()` đúng một lần hay không.
-- **Shutdown hook chờ vô hạn:** đặt deadline cho drain và từng pha đóng tài nguyên; deadline ứng dụng phải nằm trong grace period của nền tảng.
-- **Nhiều hook đóng cùng tài nguyên:** gom logic vào một coordinator idempotent và chia sẻ trạng thái hoàn tất.
-- **Dùng hook để lưu dữ liệu quan trọng duy nhất:** `SIGKILL` và sự cố tiến trình có thể bỏ qua hook; dữ liệu quan trọng cần được ghi bền vững trong lúc xử lý bình thường.
+- **Java never receives the signal:** check PID 1, Dockerfile exec form, and how launch scripts invoke the JVM.
+- **Closing listener yet old requests continue:** this is expected because accepted child channels still exist; enforce a request-layer gate and manage child channels.
+- **Closing EventLoopGroup too early:** response-write callbacks or channel-close operations may not have finished; wait for drain and close channels first.
+- **Awaiting futures on the EventLoop:** can block the very thread needed to complete the future; move waiting to the shutdown coordinator.
+- **In-flight counter never returns to 0:** check whether every success, error, timeout, and cancellation branch calls `leave()` exactly once.
+- **Shutdown hook waits forever:** enforce deadlines for drain and every resource-closing phase; application deadlines must fit inside the platform grace period.
+- **Multiple hooks closing the same resources:** consolidate logic into one idempotent coordinator and share completion state.
+- **Using hooks as the sole persistence path for critical data:** `SIGKILL` and process crashes skip hooks; persist critical data during normal processing.
 
-Khi triển khai Netty trong dịch vụ hoặc container, hãy kiểm tra toàn bộ chuỗi: nền tảng gửi tín hiệu tới đúng tiến trình, JVM kích hoạt lifecycle callback, ứng dụng chuyển readiness và admission gate, server ngừng nhận kết nối mới, request đang chạy được drain có giới hạn, channel được đóng và `EventLoopGroup` kết thúc trước deadline. Chuỗi này giúp tiến trình dừng có trật tự và làm cho việc triển khai, scale hoặc thay thế container ít gây gián đoạn kết nối hơn.
+When deploying Netty in services or containers, test the entire chain: the platform delivers the signal to the right process, the JVM invokes lifecycle callbacks, the application flips readiness and the admission gate, the server stops accepting new connections, in-flight requests drain within bounds, channels close, and `EventLoopGroup` terminates before the deadline. This chain ensures orderly process exit and makes deployments, scaling, or container replacements far less disruptive to connections.

@@ -1,60 +1,60 @@
-# Đăng ký tường minh so với khám phá tự động
+# Explicit Registration vs. Automatic Discovery
 
-Trong Java, **Dependency Injection (DI)** giúp một đối tượng nhận các cộng tác viên cần dùng từ bên ngoài, thay vì tự tạo hoặc tìm kiếm chúng. Khi ứng dụng mở rộng, việc viết tất cả các lệnh `new` và truyền tham số tại **composition root** trở nên dài hơn. **DI container** giúp dựng và quản lý một phần đồ thị đối tượng dựa trên cấu hình. Hai cách thường gặp để đưa thành phần vào container là **đăng ký tường minh** (*explicit registration*) và **khám phá tự động** (*automatic discovery*).
+In Java, **Dependency Injection (DI)** lets an object receive the collaborators it needs from outside, rather than creating or looking them up itself. As an application grows, writing every `new` call and passing arguments at the **composition root** becomes lengthy. A **DI container** helps build and manage part of the object graph based on configuration. Two common ways to bring components into a container are **explicit registration** and **automatic discovery**.
 
-Điểm khác biệt quan trọng là: **container biết những implementation nào có thể dùng và phải chọn implementation nào bằng cách nào?** Cùng một `OrderService` nhận `ReceiptSender` qua constructor, nhưng cấu hình container có thể tạo ra những đồ thị khác nhau, hoặc thất bại khi khởi động nếu có nhiều implementation phù hợp.
+The key difference is: **how does the container know which implementations are available and which implementation it must select?** The same `OrderService` receives `ReceiptSender` through its constructor, yet container configuration can produce different graphs, or fail at startup if multiple matching implementations exist.
 
-Bài học thuộc chương **Bộ chứa DI** của module **DEPENDENCY_INJECTION**. Ta sẽ đi từ Java thuần, mô phỏng cách đăng ký và khám phá component, sau đó liên hệ với DI container thực tế. Trọng tâm vẫn là **constructor injection**, **composition root**, hợp đồng dependency, scope, vòng đời và kiểm thử trước khi phụ thuộc vào framework.
+This lesson is part of the **DI Containers** chapter of the **DEPENDENCY_INJECTION** module. We will move from plain Java, simulate component registration and discovery, and then relate to real DI containers. The focus remains on **constructor injection**, **composition root**, dependency contracts, scopes, lifecycles, and testing before relying on a framework.
 
-## 1. Container hỗ trợ việc gì?
+## 1. What Does a Container Assist With?
 
-Một DI container thường thực hiện một số công việc sau, tùy framework và cấu hình:
+A DI container typically handles several of the following tasks, depending on the framework and configuration:
 
-1. **Biết các thành phần có thể cung cấp**: một interface hoặc lớp được nối với một implementation, factory hay instance.
-2. **Giải quyết dependency**: tìm thành phần phù hợp với yêu cầu của constructor hoặc factory method.
-3. **Dựng đồ thị đối tượng**: tạo dependency trước rồi truyền vào consumer, kể cả khi có nhiều cấp.
-4. **Quản lý scope**: xác định một instance dùng chung trong phạm vi nào, hoặc tạo mới mỗi khi được yêu cầu.
-5. **Quản lý vòng đời**: thực hiện khởi tạo và dọn tài nguyên theo cơ chế/hợp đồng của container.
-6. **Phát hiện lỗi cấu hình**: thiếu binding, nhiều ứng viên mơ hồ, vòng phụ thuộc hoặc lỗi khởi tạo; thời điểm phát hiện phụ thuộc container và chính sách tạo eager/lazy.
+1. **Knowing available components**: an interface or class is bound to an implementation, factory, or instance.
+2. **Resolving dependencies**: finding the component that matches a constructor or factory method requirement.
+3. **Assembling the object graph**: creating dependencies first and passing them into consumers, even across multiple levels.
+4. **Managing scopes**: determining within what boundary an instance is shared, or creating a new one each time it is requested.
+5. **Managing lifecycles**: performing initialization and resource cleanup according to the container's mechanism/contract.
+6. **Detecting configuration errors**: missing bindings, ambiguous multiple candidates, circular dependencies, or initialization failures; detection timing depends on the container and eager/lazy creation policies.
 
-Không phải container nào cũng hỗ trợ đầy đủ sáu việc này hoặc thực hiện chúng giống nhau. **DI không đòi container**: đoạn Java thuần dưới đây đã là constructor injection:
+Not every container supports all six tasks or performs them in the same way. **DI does not require a container**: the plain Java snippet below is already constructor injection:
 
 ```java
 ReceiptSender sender = new ConsoleReceiptSender();
 OrderService service = new OrderService(sender);
 ```
 
-Khi sử dụng container, hai quyết định vẫn tồn tại: **chọn `ConsoleReceiptSender`** và **cấp nó vào `OrderService`**. Container chỉ thực hiện các quyết định đó từ khai báo, metadata hoặc quy tắc đã được cấu hình.
+When using a container, the two decisions still exist: **choosing `ConsoleReceiptSender`** and **supplying it to `OrderService`**. The container merely executes those decisions from declarations, metadata, or configured rules.
 
-### 1.1. Hai đồ thị cần phân biệt
+### 1.1. Two Graphs to Distinguish
 
 ```mermaid
 flowchart LR
-    Order["OrderService<br/>kiểu nghiệp vụ"]
+    Order["OrderService<br/>business type"]
     Port["ReceiptSender<br/>interface"]
     Console["ConsoleReceiptSender<br/>implementation"]
     Email["SimulatedEmailReceiptSender<br/>implementation"]
 
-    Order -->|"constructor yêu cầu"| Port
+    Order -->|"constructor requires"| Port
     Console -.->|"implements"| Port
     Email -.->|"implements"| Port
 ```
 
-Sơ đồ trên chỉ cho biết những **quan hệ giữa kiểu**. Nó chưa trả lời:
+The diagram above only shows **type relationships**. It does not answer:
 
-- Ứng dụng chọn `ConsoleReceiptSender` hay `SimulatedEmailReceiptSender`?
-- Có tạo một instance dùng chung hay tạo mới theo mỗi lần yêu cầu?
-- Nếu cả hai được khám phá, constructor nhận implementation nào?
-- Instance nào sở hữu tài nguyên và ai sẽ đóng nó?
+- Does the application choose `ConsoleReceiptSender` or `SimulatedEmailReceiptSender`?
+- Is one shared instance created or a new one per request?
+- If both are discovered, which implementation does the constructor receive?
+- Which instance owns resources and who will close them?
 
-Đó là việc của **cấu hình và quá trình lắp ghép đồ thị đối tượng**.
+That is the responsibility of **configuration and the object graph assembly process**.
 
-## 2. Đăng ký tường minh là gì?
+## 2. What Is Explicit Registration?
 
-**Đăng ký tường minh** là khi mã bootstrap hoặc cấu hình container khai báo trực tiếp một binding, chẳng hạn:
+**Explicit registration** is when bootstrap code or container configuration directly declares a binding, for example:
 
 ```java
-// Mô tả ý tưởng một registry đơn giản:
+// Illustrating the idea of a simple registry:
 container.register(
     ReceiptSender.class,
     "primary",
@@ -62,104 +62,104 @@ container.register(
 );
 ```
 
-Ý nghĩa: khi bên lắp ghép yêu cầu `ReceiptSender` với tên `primary`, hãy dùng nhà cung cấp `ConsoleReceiptSender::new`. Cấu hình chỉ rõ cả **hợp đồng**, **tên định danh** và **cách tạo implementation**.
+Meaning: when the wiring layer requests `ReceiptSender` with the name `primary`, use the provider `ConsoleReceiptSender::new`. The configuration explicitly specifies the **contract**, the **identifier name**, and **how to create the implementation**.
 
-Các hình thức đăng ký tường minh thường gặp gồm:
+Common forms of explicit registration include:
 
-- Viết `new` và constructor injection trực tiếp tại composition root, nếu chưa dùng container.
-- Gọi API đăng ký của container, ví dụ `register` hoặc `bind`.
-- Khai báo factory method tạo object bằng mã cấu hình.
-- Đưa mapping interface → implementation vào file cấu hình của container.
+- Writing `new` and constructor injection directly at the composition root when not using a container.
+- Calling the container's registration API, such as `register` or `bind`.
+- Declaring factory methods that construct objects in configuration code.
+- Placing interface → implementation mappings in a container configuration file.
 
-Không phải “tường minh” đồng nghĩa bắt buộc có một tập tin duy nhất. Ý chính là **quyết định binding được người thiết kế khai báo một cách rõ ràng và có chủ đích**.
+"Explicit" does not mean there must be a single file. The main idea is that **binding decisions are declared clearly and intentionally by the designer**.
 
-### Điểm mạnh
+### Strengths
 
-- Có thể tìm trực tiếp nơi hệ thống quyết định chọn implementation.
-- Dễ review các thay đổi quan trọng như đổi cổng thanh toán, cơ sở dữ liệu hoặc client hạ tầng.
-- Có thể dựng các object cần tham số đặc biệt, factory phức tạp, secret/config hoặc resource cần đóng.
-- Những thành phần có side effect lúc khởi tạo được kiểm soát tại bootstrap.
-- Không phụ thuộc vào việc package có nằm trong phạm vi scan hay annotation có được giữ lại lúc chạy.
+- You can locate directly where the system decides which implementation to choose.
+- Important changes such as swapping a payment gateway, database, or infrastructure client are easy to review.
+- You can construct objects requiring special parameters, complex factories, secrets/configuration, or resources that must be closed.
+- Components with initialization side effects are controlled at bootstrap.
+- Does not depend on whether a package lies within a scan scope or whether annotations are retained at runtime.
 
-### Điểm cần cân nhắc
+### Considerations
 
-- Nhiều dependency và binding có thể làm bootstrap dài.
-- Khi thêm thành phần mới, phải nhớ đăng ký nó.
-- Nếu logic cấu hình bị rải rác hoặc bị che bởi nhiều helper, độ tường minh suy giảm.
+- Many dependencies and bindings can make bootstrap lengthy.
+- When adding a new component, you must remember to register it.
+- If configuration logic becomes scattered or hidden behind many helpers, explicitness diminishes.
 
-## 3. Khám phá tự động là gì?
+## 3. What Is Automatic Discovery?
 
-**Khám phá tự động** là khi framework tìm các ứng viên dựa trên một quy ước hoặc metadata, rồi đưa chúng vào registry. Chẳng hạn, một framework có thể quét package để tìm lớp được đánh dấu bằng annotation:
+**Automatic discovery** is when a framework finds candidates based on a convention or metadata and places them into the registry. For instance, a framework may scan packages for classes marked with an annotation:
 
 ```java
-// Ký hiệu mô phỏng một annotation của framework:
+// Notation simulating a framework annotation:
 @Component
 class ConsoleReceiptSender implements ReceiptSender {
     // ...
 }
 ```
 
-*`@Component` trong đoạn minh họa là khái niệm thường gặp ở framework có component scanning. Đây không phải annotation chuẩn của Java SE và đoạn mã này không chạy độc lập.*
+*`@Component` in the illustrative snippet is a common concept in frameworks with component scanning. It is not a standard Java SE annotation and this snippet does not run standalone.*
 
-Một hệ thống có thể khám phá thông qua:
+A system may perform discovery via:
 
-- **Classpath/package scanning** kết hợp annotation.
-- **Chỉ mục metadata** được tạo tại build time.
-- **Code generation** hoặc xử lý annotation lúc biên dịch.
-- **Cơ chế provider discovery** dựa trên tệp cấu hình dịch vụ, chẳng hạn `ServiceLoader` trong Java.
-- Một **danh sách ứng viên** do bên khác chuẩn bị rồi container xét metadata.
+- **Classpath/package scanning** combined with annotations.
+- **Metadata indexes** generated at build time.
+- **Code generation** or compile-time annotation processing.
+- **Provider discovery mechanisms** based on service configuration files, such as `ServiceLoader` in Java.
+- A **list of candidates** prepared externally whose metadata the container then inspects.
 
-Các cách này không giống nhau về chi phí, thời điểm thực hiện, khả năng phản ánh bằng reflection hay cách xử lý module Java. Không nên mặc định mọi framework “tự quét toàn bộ classpath lúc runtime”.
+These approaches differ in cost, execution phase, reflection usage, and how they handle Java modules. Do not assume every framework "scans the entire classpath at runtime."
 
-**Khám phá được ứng viên không đồng nghĩa đã chọn được duy nhất một dependency.** Nếu có hai bean cùng triển khai `ReceiptSender`, container còn cần chính sách chọn: qualifier, tên, ưu tiên, cấu hình điều kiện, hoặc báo lỗi mơ hồ.
+**Discovering candidates does not mean uniquely selecting a single dependency.** If two beans both implement `ReceiptSender`, the container still needs a selection policy: qualifiers, names, priority, conditional configuration, or reporting an ambiguity error.
 
-### Quy trình khái quát
+### General Flow
 
 ```mermaid
 flowchart TD
-    Classes["Lớp / metadata có thể khám phá"]
-    Scan["Quét, đọc chỉ mục hoặc metadata"]
-    Candidates["Tập ứng viên"]
-    Validate["Kiểm tra hợp lệ và xung đột binding"]
-    Registry["Registry của container"]
-    Need["Constructor cần ReceiptSender"]
-    Choice["Giải quyết theo kiểu + qualifier + scope"]
-    Instance["Instance được tạo/cấp"]
+    Classes["Discoverable classes / metadata"]
+    Scan["Scan, read index, or inspect metadata"]
+    Candidates["Candidate set"]
+    Validate["Check validity and binding conflicts"]
+    Registry["Container registry"]
+    Need["Constructor needs ReceiptSender"]
+    Choice["Resolve by type + qualifier + scope"]
+    Instance["Created/provided instance"]
 
     Classes --> Scan --> Candidates --> Validate --> Registry
     Need --> Choice
     Registry --> Choice --> Instance
 ```
 
-Nếu một lớp không được quét, annotation bị bỏ qua hoặc chỉ mục không chứa nó, lớp ấy có thể **không được đăng ký**, dù chương trình có mã triển khai interface hợp lệ.
+If a class is not scanned, an annotation is ignored, or an index omits it, that class may **not be registered**, even though the program contains valid interface implementation code.
 
-## 4. So sánh trực tiếp hai cách đăng ký
+## 4. Direct Comparison of the Two Registration Approaches
 
-| Tiêu chí | Đăng ký tường minh | Khám phá tự động |
+| Criterion | Explicit Registration | Automatic Discovery |
 | --- | --- | --- |
-| **Nguồn quyết định** | Mã/cấu hình binding được khai báo rõ | Quy ước, annotation, chỉ mục hoặc metadata của ứng viên |
-| **Thêm component** | Thường cần thêm dòng đăng ký | Có thể chỉ cần đặt component đúng vị trí và metadata |
-| **Chọn implementation** | Dễ thấy ở nơi binding | Có thể phải kiểm tra qualifier, ưu tiên và các điều kiện |
-| **Nguy cơ thiếu component** | Quên đăng ký | Nằm ngoài vùng scan, thiếu annotation/chỉ mục, bị loại bởi điều kiện |
-| **Nguy cơ xung đột** | Trùng đăng ký key | Nhiều ứng viên cho cùng yêu cầu |
-| **Khả năng review** | Dễ lần theo từ composition root | Cần hiểu quy tắc tìm và chọn bean |
-| **Dựng đối tượng đặc biệt** | Thuận tiện khi cần factory hoặc cấu hình cụ thể | Có thể cần khai báo bổ sung/factory |
-| **Tác động khi thêm thư viện** | Chỉ được đăng ký nếu khai báo | Một số hệ thống có thể tự phát hiện thêm component |
-| **Kiểm soát scope và lifecycle** | Do binding/owner được khai báo | Do metadata và quy tắc container |
-| **Thời điểm phát hiện lỗi** | Có thể kiểm tra ở bootstrap | Có thể ở scan, bootstrap hoặc lần dùng đầu tiên, tùy container |
+| **Source of decision** | Explicitly declared binding code/configuration | Conventions, annotations, indexes, or candidate metadata |
+| **Adding a component** | Usually requires adding a registration line | May only require placing the component in the right location with metadata |
+| **Choosing an implementation** | Easily visible at the binding site | May require checking qualifiers, priorities, and conditions |
+| **Risk of missing component** | Forgetting to register | Outside scan scope, missing annotation/index, excluded by condition |
+| **Risk of conflict** | Duplicate key registration | Multiple candidates for the same requirement |
+| **Reviewability** | Easy to trace from the composition root | Requires understanding bean lookup and selection rules |
+| **Building special objects** | Convenient when a factory or specific configuration is needed | May require supplemental declarations/factories |
+| **Impact when adding libraries** | Registered only if declared | Some systems may automatically detect additional components |
+| **Scope and lifecycle control** | Defined by declared binding/owner | Defined by metadata and container rules |
+| **Error detection timing** | Can be checked at bootstrap | May occur at scan, bootstrap, or first use, depending on container |
 
-Hai cách **không loại trừ nhau**. Một ứng dụng có thể quét các service đơn giản và vẫn đăng ký tường minh các adapter hạ tầng cần cấu hình, instance bên ngoài container hoặc bean có nhiều implementation.
+The two approaches **are not mutually exclusive**. An application can scan simple services while still explicitly registering infrastructure adapters needing configuration, instances created outside the container, or beans with multiple implementations.
 
-## 5. Ví dụ Java thuần: một registry nhỏ và cơ chế khám phá theo metadata
+## 5. Plain Java Example: A Small Registry and Metadata-Based Discovery
 
-Ví dụ sau mô phỏng hai bước của DI container: **đăng ký binding** và **tìm ứng viên qua annotation**. Nó chỉ có một port là `ReceiptSender`; cố ý không xây dựng một framework hoàn chỉnh.
+The following example simulates two steps of a DI container: **registering bindings** and **finding candidates via annotations**. It has only one port, `ReceiptSender`; it intentionally avoids building a complete framework.
 
-Ta sẽ chạy hai cấu hình:
+We will run two configurations:
 
-1. **EXPLICIT:** composition root đăng ký `ReceiptSender → ConsoleReceiptSender` với qualifier `main`.
-2. **DISCOVERED:** danh sách lớp được đưa cho bộ khám phá; annotation chỉ ra `console` và `email` là hai binding riêng, sau đó composition root yêu cầu `email`.
+1. **EXPLICIT:** the composition root registers `ReceiptSender → ConsoleReceiptSender` with qualifier `main`.
+2. **DISCOVERED:** a list of classes is passed to the discoverer; annotations indicate `console` and `email` as two distinct bindings, and then the composition root requests `email`.
 
-Ví dụ dùng JDK 11 trở lên, không cần thư viện ngoài. Tạo file `DiContainerRegistrationDemo.java`:
+The example uses JDK 11 or higher, with no external libraries. Create the file `DiContainerRegistrationDemo.java`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -173,12 +173,12 @@ import java.util.function.Supplier;
 
 public class DiContainerRegistrationDemo {
 
-    // Hợp đồng mà nghiệp vụ cần.
+    // Contract required by business logic.
     interface ReceiptSender {
         String send(String orderId);
     }
 
-    // Metadata giả lập dành riêng cho bài học.
+    // Simulated metadata specifically for this lesson.
     @Retention(RetentionPolicy.RUNTIME)
     @Target(ElementType.TYPE)
     @interface ComponentBinding {
@@ -201,7 +201,7 @@ public class DiContainerRegistrationDemo {
         }
     }
 
-    // Adapter mô phỏng; không kết nối email thật.
+    // Simulated adapter; does not connect to real email.
     @ComponentBinding(
             port = ReceiptSender.class,
             qualifier = "email")
@@ -232,7 +232,7 @@ public class DiContainerRegistrationDemo {
         }
     }
 
-    // Định danh binding gồm cả kiểu và qualifier.
+    // Binding identifier containing both type and qualifier.
     static final class Key {
         final Class<?> port;
         final String qualifier;
@@ -259,7 +259,7 @@ public class DiContainerRegistrationDemo {
         }
     }
 
-    // Registry tối giản: mỗi resolve() gọi supplier một lần.
+    // Minimal registry: each resolve() calls supplier once.
     static final class MiniContainer {
         private final Map<Key, Supplier<?>> bindings = new HashMap<>();
 
@@ -293,8 +293,8 @@ public class DiContainerRegistrationDemo {
         }
     }
 
-    // Giới hạn của ví dụ: xét đúng các lớp được truyền vào,
-    // chưa thực hiện classpath scanning.
+    // Example limitation: inspects only the passed classes,
+    // does not perform classpath scanning.
     static void discover(
             MiniContainer container, Class<?>... candidates) {
 
@@ -312,7 +312,7 @@ public class DiContainerRegistrationDemo {
                         "Invalid port binding: " + candidate.getName());
             }
 
-            // Chương trình mẫu chỉ hỗ trợ constructor public không tham số.
+            // Sample program only supports a public no-arg constructor.
             try {
                 candidate.getConstructor();
             } catch (NoSuchMethodException error) {
@@ -340,7 +340,7 @@ public class DiContainerRegistrationDemo {
     }
 
     public static void main(String[] args) {
-        // A. Đăng ký tường minh tại composition root.
+        // A. Explicit registration at the composition root.
         MiniContainer explicit = new MiniContainer();
         explicit.register(
                 ReceiptSender.class,
@@ -351,7 +351,7 @@ public class DiContainerRegistrationDemo {
                 explicit.resolve(ReceiptSender.class, "main"));
         System.out.println("EXPLICIT: " + first.confirm("O-101"));
 
-        // B. Khám phá bằng annotation từ danh sách ứng viên được cấp.
+        // B. Discovery via annotation from a provided list of candidates.
         MiniContainer discovered = new MiniContainer();
         discover(
                 discovered,
@@ -365,23 +365,23 @@ public class DiContainerRegistrationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac DiContainerRegistrationDemo.java
 java DiContainerRegistrationDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 EXPLICIT: CONSOLE:O-101
 DISCOVERED: SIMULATED_EMAIL:O-102
 ```
 
-### 5.1. Container tự động hóa phần nào?
+### 5.1. Which Part Does the Container Automate?
 
-Trong **EXPLICIT**, người viết root chủ động khai báo:
+In **EXPLICIT**, the root author actively declares:
 
 ```java
 explicit.register(
@@ -390,7 +390,7 @@ explicit.register(
         ConsoleReceiptSender::new);
 ```
 
-Trong **DISCOVERED**, root chỉ cung cấp danh sách lớp ứng viên:
+In **DISCOVERED**, the root only supplies the candidate class list:
 
 ```java
 discover(
@@ -399,25 +399,25 @@ discover(
         SimulatedEmailReceiptSender.class);
 ```
 
-Bộ khám phá đọc `@ComponentBinding` và đăng ký hai binding theo qualifier. Vì có `qualifier = "email"`, yêu cầu `resolve(ReceiptSender.class, "email")` chọn được implementation email mô phỏng.
+The discoverer reads `@ComponentBinding` and registers two bindings by qualifier. Because `qualifier = "email"` exists, the call `resolve(ReceiptSender.class, "email")` selects the simulated email implementation.
 
-**Đây là mô hình discovery có giới hạn**, chưa phải classpath scanning. Các lớp ứng viên được cung cấp tường minh nên chính ví dụ này không tự tìm tất cả lớp trong package. Framework thực có thể tự xây dựng danh sách ứng viên từ vùng scan, chỉ mục, module hoặc mã sinh ra lúc build.
+**This is a constrained discovery model**, not classpath scanning. Candidate classes are supplied explicitly, so this example itself does not automatically search all classes in a package. Real frameworks can build candidate lists from scan regions, indexes, modules, or build-time generated code.
 
-### 5.2. Constructor injection vẫn giống nhau
+### 5.2. Constructor Injection Remains the Same
 
-Hai lần dựng service đều dùng:
+Both constructions of the service use:
 
 ```java
 new OrderService(sender)
 ```
 
-`OrderService` không đọc annotation, không gọi registry, không kiểm tra qualifier và không biết `ConsoleReceiptSender` hoặc `SimulatedEmailReceiptSender`. **Quyết định chọn implementation vẫn nằm ngoài service**. Sự thay đổi nằm ở cách thành phần lắp ghép tìm ra instance `sender`.
+`OrderService` does not read annotations, call the registry, check qualifiers, or know about `ConsoleReceiptSender` or `SimulatedEmailReceiptSender`. **The decision of which implementation to pick stays outside the service.** What changed is how the wiring component finds the `sender` instance.
 
-Chú ý: `MiniContainer` ở ví dụ chỉ lưu **supplier** và thực thi `resolve`; nó **không tự tìm constructor của `OrderService`**, không dựng toàn bộ graph, không quản lý scope hay dọn tài nguyên. Đây là phạm vi cố ý để minh họa sự khác biệt trong đăng ký.
+Note: `MiniContainer` in the example only stores **suppliers** and executes `resolve`; it **does not inspect `OrderService`'s constructor itself**, does not assemble the whole graph, and does not manage scopes or clean up resources. This scope is intentional to illustrate the difference in registration.
 
-### 5.3. Mỗi `resolve()` có tạo cùng một instance không?
+### 5.3. Does Every `resolve()` Create the Same Instance?
 
-Trong `MiniContainer`, mỗi `resolve` gọi `supplier.get()`. Với binding:
+In `MiniContainer`, each `resolve` calls `supplier.get()`. With the binding:
 
 ```java
 explicit.register(
@@ -426,7 +426,7 @@ explicit.register(
         ConsoleReceiptSender::new);
 ```
 
-mỗi `resolve` thành công tạo một `ConsoleReceiptSender` mới. Nhưng có thể đăng ký một instance sẵn có:
+each successful `resolve` creates a new `ConsoleReceiptSender`. However, you can register an existing instance:
 
 ```java
 ReceiptSender shared = new ConsoleReceiptSender();
@@ -437,11 +437,11 @@ explicit.register(
         () -> shared);
 ```
 
-Bây giờ nhiều lần `resolve(..., "shared")` trả **cùng một đối tượng**. **Cách đăng ký** (tường minh hay khám phá) không tự quyết định **scope**. Scope thuộc về hợp đồng provider/binding và chính sách container.
+Now multiple calls to `resolve(..., "shared")` return **the same object**. **How a component is registered** (explicitly or via discovery) does not itself determine **scope**. Scope belongs to the provider/binding contract and container policy.
 
-## 6. Kiểm thử binding bằng Java thuần
+## 6. Testing Bindings in Plain Java
 
-Nếu chỉ chạy ứng dụng ở nhánh thành công, ta có thể bỏ sót những lỗi như khai báo thiếu, trùng key, annotation sai kiểu hay binding tạo object không đúng. Tạo file `DiContainerRegistrationTest.java` cùng thư mục với ví dụ chính:
+If you only run the application's happy path, you may miss errors such as missing declarations, duplicate keys, mistyped annotations, or bindings creating the wrong objects. Create `DiContainerRegistrationTest.java` in the same directory as the main example:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -459,12 +459,12 @@ public class DiContainerRegistrationTest {
             operation.run();
             throw new AssertionError("Expected configuration error");
         } catch (IllegalStateException expected) {
-            // Registry đã phát hiện binding thiếu hoặc trùng.
+            // Registry detected missing or duplicate binding.
         }
     }
 
     public static void main(String[] args) {
-        // 1. Binding tường minh: lazy, số lần tạo và danh tính.
+        // 1. Explicit binding: lazy, creation count, and identity.
         var counter = new AtomicInteger();
         var explicit = new DiContainerRegistrationDemo.MiniContainer();
 
@@ -488,7 +488,7 @@ public class DiContainerRegistrationTest {
         check(counter.get() == 2, "Expected two creations");
         check(first != second, "Supplier should create new instances");
 
-        // 2. Hai lần resolve có thể trả cùng một instance nếu đăng ký như vậy.
+        // 2. Two resolutions can return the same instance if registered that way.
         var shared = new DiContainerRegistrationDemo.ConsoleReceiptSender();
         explicit.register(
                 DiContainerRegistrationDemo.ReceiptSender.class,
@@ -503,7 +503,7 @@ public class DiContainerRegistrationTest {
                         "shared"),
                 "Expected same shared instance");
 
-        // 3. Discovery từ hai lớp có metadata và qualifier khác nhau.
+        // 3. Discovery from two classes with different metadata and qualifiers.
         var discovered = new DiContainerRegistrationDemo.MiniContainer();
         DiContainerRegistrationDemo.discover(
                 discovered,
@@ -517,12 +517,12 @@ public class DiContainerRegistrationTest {
         check("SIMULATED_EMAIL:O-777".equals(service.confirm("O-777")),
                 "Wrong implementation selected");
 
-        // 4. Thiếu binding phải thất bại rõ ràng.
+        // 4. Missing binding must fail clearly.
         expectConfigurationError(() -> discovered.resolve(
                 DiContainerRegistrationDemo.ReceiptSender.class,
                 "unknown"));
 
-        // 5. Trùng một binding key phải thất bại, thay vì âm thầm ghi đè.
+        // 5. Duplicate binding key must fail instead of silently overwriting.
         var duplicate = new DiContainerRegistrationDemo.MiniContainer();
         expectConfigurationError(() ->
                 DiContainerRegistrationDemo.discover(
@@ -535,62 +535,62 @@ public class DiContainerRegistrationTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac DiContainerRegistrationDemo.java DiContainerRegistrationTest.java
 java DiContainerRegistrationTest
 ```
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Test này tách rõ bốn điều: **binding được đăng ký**, **implementation được chọn**, **instance có được tái sử dụng**, và **lỗi cấu hình có được phát hiện**. Trong hệ thống thật, nên bổ sung test khởi động với cấu hình ứng dụng thực và test hợp đồng cho những adapter quan trọng.
+This test cleanly separates four things: **a binding is registered**, **an implementation is chosen**, **whether an instance is reused**, and **configuration errors are detected**. In a real system, add startup tests with the actual application configuration and contract tests for critical adapters.
 
-## 7. Các lỗi thường gặp khi khám phá tự động
+## 7. Common Pitfalls with Automatic Discovery
 
-### 7.1. Không có ứng viên
+### 7.1. No Candidates Found
 
-Ví dụ `OrderService` cần `ReceiptSender` nhưng lớp implementation nằm ngoài package quét, thiếu annotation hoặc bị loại bởi cấu hình điều kiện.
+For example, `OrderService` needs `ReceiptSender`, yet the implementation class sits outside the scanned package, lacks the annotation, or was excluded by conditional configuration.
 
-Kết quả tùy container: có thể báo lỗi khi dựng graph, lúc bootstrap, hoặc chỉ khi lần đầu giải quyết dependency do tạo lazy. **Không có bean** không có nghĩa là **không có lớp triển khai trong mã nguồn**; nó có nghĩa container hiện tại không có binding phù hợp trong cấu hình và scope đang xét.
+The outcome depends on the container: it may fail while building the graph, at bootstrap, or only upon first dependency resolution due to lazy creation. **No bean found** does not mean **no implementation class exists in the source code**; it means the current container has no matching binding in the active configuration and scope.
 
-Cách xử lý là kiểm tra danh sách ứng viên đã đăng ký, phạm vi scanning, điều kiện cấu hình và qualifier yêu cầu, sau đó xác minh bootstrap.
+To fix this, inspect the list of registered candidates, scanning scope, configuration conditions, and required qualifiers, then verify bootstrap.
 
-### 7.2. Có nhiều ứng viên cùng phù hợp
+### 7.2. Multiple Matching Candidates
 
-Nếu hai adapter đều được đăng ký cùng kiểu `ReceiptSender` mà một constructor chỉ yêu cầu `ReceiptSender`, container cần quy tắc chọn. Một số container báo mơ hồ; một số hỗ trợ default/primary, tên hoặc qualifier.
+If both adapters are registered under `ReceiptSender` while a constructor only asks for `ReceiptSender`, the container needs a selection rule. Some containers report ambiguity; some support default/primary, bean names, or qualifiers.
 
-Trong ví dụ, qualifier tách hai binding:
+In our example, qualifiers separate the two bindings:
 
 ```text
 ReceiptSender / console -> ConsoleReceiptSender
 ReceiptSender / email   -> SimulatedEmailReceiptSender
 ```
 
-Nếu một container tự chọn một “ứng viên đầu tiên” không theo hợp đồng rõ ràng, hành vi có thể thay đổi khi thứ tự quét hoặc classpath đổi. Hãy khai báo cơ chế chọn tường minh với những dependency mà sai implementation gây hậu quả đáng kể.
+If a container picks a "first candidate" without an explicit contract, behavior can change when scan order or classpath changes. Declare an explicit selection mechanism for dependencies where the wrong implementation carries significant consequences.
 
-### 7.3. Trùng binding
+### 7.3. Duplicate Bindings
 
-Nếu hai ứng viên đăng ký cùng key, một container có thể từ chối, cho phép override hoặc áp dụng quy tắc ưu tiên tùy cấu hình. `MiniContainer` của bài này **chủ động từ chối trùng**, để phát hiện sai sót sớm. Đây là lựa chọn của ví dụ, không phải quy tắc chung của mọi framework.
+If two candidates register under the same key, a container may reject it, allow overriding, or apply precedence rules depending on configuration. This lesson's `MiniContainer` **intentionally rejects duplicates** to catch mistakes early. That is a choice made by the example, not a universal rule across all frameworks.
 
-### 7.4. Metadata đúng nhưng không thể tạo instance
+### 7.4. Valid Metadata but Unable to Instantiate
 
-Một component có thể được phát hiện nhưng thiếu constructor phù hợp, có dependency chưa đăng ký hoặc khởi tạo ném ngoại lệ. Khám phá type mới chỉ là bước đầu; container vẫn phải **dựng instance** và cung cấp đầy đủ cộng tác viên.
+A component may be discovered yet lack a suitable constructor, have an unregistered dependency, or throw an exception during construction. Discovering a type is only the first step; the container still has to **construct the instance** and supply all collaborators.
 
-Trong ví dụ, bộ khám phá chỉ hỗ trợ constructor `public` không tham số; vì vậy nó từ chối component không đáp ứng điều kiện này. Container thực thường hỗ trợ **constructor injection nhiều tham số**, factory method hoặc provider. Khả năng hỗ trợ chính xác tùy framework.
+In the example, the discoverer only supports a `public` no-arg constructor; therefore it rejects components that fail that check. Real containers typically support **multi-parameter constructor injection**, factory methods, or providers. Exact support depends on the framework.
 
-### 7.5. Thay đổi classpath gây thay đổi kết quả scan
+### 7.5. Classpath Changes Alter Scan Results
 
-Khi thêm thư viện, đổi package hoặc cập nhật chỉ mục, tập ứng viên được khám phá có thể thay đổi mà không có chỉnh sửa trực tiếp trong composition root. Hãy kiểm tra cấu hình bootstrap trong pipeline kiểm thử, đặc biệt khi có nhiều profile hoặc môi trường.
+When adding libraries, renaming packages, or updating indexes, the set of discovered candidates can change without any direct edit to the composition root. Test bootstrap configuration in the test pipeline, especially when multiple profiles or environments exist.
 
-## 8. Cấu hình và điều kiện chọn implementation
+## 8. Configuration and Conditional Implementation Selection
 
-Một ứng dụng thực thường có các môi trường như local, test và production. Chẳng hạn, local dùng adapter mô phỏng gửi thông báo, production dùng adapter tích hợp với hệ thống thật.
+A real application typically has environments like local, test, and production. For instance, local uses a simulated notification adapter, while production uses an adapter integrated with the live system.
 
-Với **đăng ký tường minh**, root có thể lựa chọn từ cấu hình:
+With **explicit registration**, the root can select from configuration:
 
 ```java
-// Mã minh họa: AppConfig và RealEmailSender chưa được định nghĩa.
+// Illustrative code: AppConfig and RealEmailSender are not defined.
 ReceiptSender sender;
 
 if (config.isLocal()) {
@@ -602,124 +602,124 @@ if (config.isLocal()) {
 OrderService service = new OrderService(sender);
 ```
 
-Với **khám phá tự động**, framework có thể hỗ trợ đăng ký có điều kiện theo profile, cấu hình hoặc môi trường. Tuy nhiên, phải hiểu rõ điều kiện nào kích hoạt từng component và cách giải quyết nếu nhiều điều kiện cùng đúng.
+With **automatic discovery**, a framework may support conditional registration by profile, configuration, or environment. However, you must understand clearly what condition activates each component and how conflicts are resolved if multiple conditions hold simultaneously.
 
-Không nên để `OrderService` tự đọc profile và gọi `new RealEmailSender(...)`. Khi ấy phần nghiệp vụ lại chứa quyết định chọn hạ tầng, làm mất lợi ích tách việc **sử dụng** khỏi **tạo/lắp ghép**.
+Do not let `OrderService` read profiles itself and call `new RealEmailSender(...)`. That puts infrastructure selection decisions inside business logic, losing the benefit of separating **use** from **creation/wiring**.
 
-### 8.1. Kết hợp cả hai cách
+### 8.1. Combining Both Approaches
 
-Một chiến lược phù hợp là:
+A practical strategy is:
 
-- Khám phá các service ứng dụng và adapter đơn giản, dễ khởi tạo theo quy ước.
-- Đăng ký tường minh các binding quan trọng có nhiều implementation, cấu hình phức tạp, tài nguyên cần ownership rõ hoặc không thuộc quyền container tạo.
-- Giữ một nơi quy định lựa chọn theo môi trường và kiểm chứng cấu hình trước khi phục vụ request.
+- Discover application services and simple adapters that instantiate cleanly by convention.
+- Explicitly register critical bindings with multiple implementations, complex configuration, resources requiring clear ownership, or objects outside container construction.
+- Keep environment-based selection in one place and verify configuration before serving requests.
 
-Khi dùng framework, cụ thể cách phối hợp quét và đăng ký phải theo tài liệu của framework đó. Có những framework thiên về khai báo tường minh, có framework thiên về metadata hoặc cơ chế sinh mã khi build.
+When using a framework, follow that framework's documentation on how to combine scanning and explicit registration. Some frameworks lean toward explicit declarations, while others lean toward metadata or build-time code generation.
 
-## 9. Scope và vòng đời độc lập với cách khám phá
+## 9. Scope and Lifecycle Are Independent of Discovery Mode
 
-Đăng ký tường minh hay khám phá tự động trả lời **component được biết đến bằng cách nào**. Scope và lifecycle trả lời **mỗi khi yêu cầu dependency, container cung cấp object nào và đóng lúc nào**.
+Explicit registration or automatic discovery answers **how a component becomes known**. Scope and lifecycle answer **which object the container provides whenever a dependency is requested, and when it is closed**.
 
-| Vấn đề | Câu hỏi cần xác minh |
+| Concern | Question to Verify |
 | --- | --- |
-| **Singleton/application scope** | Những consumer trong cùng scope có nhận cùng instance không? Instance có thread-safe khi được dùng chung không? |
-| **Request scope** | Hai dependency trong cùng request có chia sẻ đúng instance; request khác có object tách biệt không? |
-| **Transient/prototype** | Mỗi lần yêu cầu mới có tạo instance riêng? Với resource có `close()`, ai sở hữu? |
-| **Lazy/eager** | Bean được tạo khi khởi động hay ở lần dùng đầu tiên? Lỗi cấu hình xuất hiện ở thời điểm nào? |
-| **Shutdown** | Resource nào do container quản lý; resource nào được tạo ngoài container; thứ tự đóng ra sao? |
+| **Singleton/application scope** | Do consumers in the same scope receive the same instance? Is the instance thread-safe when shared? |
+| **Request scope** | Do two dependencies within the same request share the exact instance; do different requests get separate objects? |
+| **Transient/prototype** | Does each new request create a distinct instance? For resources with `close()`, who owns them? |
+| **Lazy/eager** | Is the bean created at startup or on first use? When do configuration errors surface? |
+| **Shutdown** | Which resources are managed by the container; which were created outside; what is the closing order? |
 
-Tên scope và chính sách dọn tài nguyên khác nhau giữa các container. Không nên suy rằng “được component scanning tìm thấy” thì **tự động thành singleton**, hoặc “đăng ký bằng factory” thì **luôn transient**.
+Scope names and resource-cleanup policies differ across containers. Do not infer that "found by component scanning" **automatically makes it a singleton**, or "registered by factory" **is always transient**.
 
-### 9.1. Ví dụ về ownership trong Java thuần
+### 9.1. Plain Java Example of Ownership
 
-Giả sử một adapter dùng chung có `close()`. Composition root tự tạo và truyền nó cho hai service:
+Suppose a shared adapter has `close()`. The composition root creates it and passes it to two services:
 
 ```java
-// Giả sử AuditClient triển khai AutoCloseable và được mở bởi openAudit().
+// Suppose AuditClient implements AutoCloseable and is opened by openAudit().
 try (AuditClient client = openAudit()) {
     OrderService orders = createOrderService(client);
     ReportService reports = createReportService(client);
 
     orders.run();
     reports.run();
-} // Root đóng client sau khi cả hai service ngừng dùng.
+} // The root closes the client after both services stop using it.
 ```
 
-*Đoạn trên mô tả mô hình ownership; các lớp/hàm `AuditClient`, `openAudit`, `createOrderService`, `createReportService` là ký hiệu minh họa, không thuộc chương trình chạy ở mục 5.*
+*The snippet above illustrates the ownership model; `AuditClient`, `openAudit`, `createOrderService`, and `createReportService` are illustrative symbols not belonging to the runnable program in section 5.*
 
-Nếu root đưa một instance có sẵn vào container, container **không nhất thiết tự nhận quyền sở hữu để đóng**; điều đó phải theo API đăng ký và hợp đồng lifecycle của framework. Tương tự, nếu container tạo resource cho một scope sống ngắn, không được inject trực tiếp resource đó vào singleton sống dài mà không hiểu proxy/provider và cơ chế scope.
+If the root passes an existing instance into a container, the container **does not necessarily take ownership to close it**; that follows the framework's registration API and lifecycle contract. Similarly, if the container creates a resource for a short-lived scope, do not inject that resource directly into a long-lived singleton without understanding proxies/providers and scope mechanisms.
 
-### 9.2. Đừng để discovery che giấu dependency có vòng đời ngắn
+### 9.2. Do Not Let Discovery Hide Short-Lived Dependencies
 
-Ví dụ một request-scoped context được tìm và cấp tự động cho service singleton. Nếu framework dùng proxy, tham chiếu của singleton có thể là proxy ổn định nhưng target thật thay đổi theo request. Nếu framework không hỗ trợ cơ chế scope phù hợp, lỗi có thể xuất hiện lúc dựng graph hoặc lúc dùng.
+For example, a request-scoped context is discovered and automatically supplied to a singleton service. If the framework uses a proxy, the singleton's reference may be a stable proxy while the real target changes per request. If the framework does not support an appropriate scoping mechanism, errors may surface when building the graph or during use.
 
-Vì vậy, ngoài việc xác nhận **đăng ký đúng bean**, còn phải xác nhận **vòng đời đúng**: đối tượng được tạo và đóng ở phạm vi nào, có dùng lại sau khi đóng không, và có rò rỉ state giữa request hay không.
+Therefore, beyond verifying **the right bean is registered**, also verify **the right lifecycle**: in what boundary the object is created and closed, whether it can be used after closing, and whether state leaks across requests.
 
-## 10. Khả năng quan sát và xác minh cấu hình container
+## 10. Observability and Verifying Container Configuration
 
-Để biết ứng dụng thật sự chạy với binding nào, cần kiểm chứng từ **cấu hình hiệu lực**, không chỉ đọc annotation hoặc lệnh đăng ký rời rạc.
+To know which bindings an application actually runs with, verify against the **effective configuration**, rather than just reading scattered annotations or registration calls.
 
-Một quy trình hữu ích:
+A useful checklist:
 
-1. **Liệt kê các dependency bắt buộc** của entry point và service quan trọng.
-2. **Xác định nguồn binding**: mã đăng ký, annotation, index hay module provider.
-3. **Xem tập ứng viên hiệu lực** dưới đúng profile/cấu hình đang chạy.
-4. **Kiểm tra lựa chọn cuối**: interface, qualifier, implementation, scope và factory cụ thể.
-5. **Khởi tạo graph trong test hoặc bootstrap** để phát hiện sớm thiếu/trùng binding, vòng phụ thuộc và lỗi constructor.
-6. **Kiểm tra identity và hành vi** bằng fake/spy hoặc integration test, nhất là khi có nhiều implementation.
-7. **Kiểm tra shutdown và vòng đời** với adapter `AutoCloseable` hoặc resource được container quản lý.
+1. **List required dependencies** of entry points and key services.
+2. **Identify binding sources**: registration code, annotations, indexes, or provider modules.
+3. **Inspect the effective candidate set** under the exact active profile/configuration.
+4. **Check the final selection**: specific interface, qualifier, implementation, scope, and factory.
+5. **Boot the graph in tests or bootstrap** to catch missing/duplicate bindings, dependency cycles, and constructor errors early.
+6. **Verify identity and behavior** using fakes/spies or integration tests, especially when multiple implementations exist.
+7. **Verify shutdown and lifecycle** for `AutoCloseable` adapters or container-managed resources.
 
-Một container có thể có API diagnostic để liệt kê binding, nhưng không có chuẩn chung của Java SE bắt mọi container phải hỗ trợ cách xem giống nhau. Khi log cấu hình, tránh để lộ secret, token hoặc thông tin kết nối nhạy cảm; thường chỉ cần tên implementation và định danh cấu hình không nhạy cảm.
+A container may provide diagnostic APIs to list bindings, though no Java SE standard forces all containers to expose the same inspection mechanism. When logging configuration, avoid exposing secrets, tokens, or sensitive connection details; usually implementation names and non-sensitive configuration identifiers suffice.
 
-## 11. Khi nào nên chọn cách nào?
+## 11. When to Choose Which Approach?
 
-Không có quy tắc một chiều “càng tự động càng tốt” hoặc “mọi thứ đều phải đăng ký tường minh”. Quyết định nên dựa trên độ quan trọng của việc chọn implementation, số lượng component và khả năng kiểm chứng.
+There is no one-way rule like "the more automatic the better" or "everything must be explicitly registered." The decision should depend on how critical implementation selection is, component count, and verifiability.
 
-**Đăng ký tường minh thường phù hợp** khi:
+**Explicit registration is often suitable** when:
 
-- Ứng dụng nhỏ hoặc vừa, graph đơn giản và số binding có thể quản lý được.
-- Một interface có nhiều implementation quan trọng, cần chọn rõ theo cấu hình.
-- Adapter cần credential, đường dẫn, connection pool, factory hoặc ownership phức tạp.
-- Hệ thống cần bootstrap dễ review, dễ tái hiện trong test.
+- The application is small or medium, the graph is simple, and the number of bindings is manageable.
+- An interface has multiple critical implementations that must be selected clearly by configuration.
+- Adapters require credentials, paths, connection pools, factories, or complex ownership.
+- The system needs a bootstrap that is easy to review and reproduce in tests.
 
-**Khám phá tự động thường phù hợp** khi:
+**Automatic discovery is often suitable** when:
 
-- Có nhiều component đồng nhất theo quy ước, ít cần cấu hình tạo riêng.
-- Framework đã hỗ trợ tốt scanning/indexing và validation.
-- Nhóm có quy ước rõ về annotation, qualifier, package và điều kiện đăng ký.
-- Có test kiểm tra graph thực tế để tránh phụ thuộc vào giả định về scan.
+- There are many uniform components following conventions, requiring little custom construction configuration.
+- The framework provides strong scanning/indexing and validation support.
+- The team has clear conventions for annotations, qualifiers, packages, and registration conditions.
+- Tests verify the actual graph to avoid relying on assumptions about scanning.
 
-Hai kiểu đăng ký đều có thể cho ra **cùng một đồ thị đối tượng** nếu cùng lựa chọn implementation, scope và cách lắp ghép. Ngược lại, cùng một cách đăng ký có thể cho graph khác nhau nếu profile, qualifier hoặc scope thay đổi.
+Both registration styles can yield **the exact same object graph** if they make the same choices of implementations, scopes, and wiring. Conversely, the same registration style can produce different graphs if profiles, qualifiers, or scopes change.
 
-## 12. Chuyển từ DI thủ công sang container theo từng bước
+## 12. Moving from Manual DI to a Container Step by Step
 
-Không cần chuyển một ứng dụng Java thuần sang auto discovery ngay lập tức. Một lộ trình thực hành:
+You do not need to convert a plain Java application to auto discovery all at once. A practical roadmap:
 
-1. **Giữ nguyên constructor injection** của `OrderService` và các port. Bảo đảm service hoạt động khi được tạo bằng `new`.
-2. **Xác định composition root hiện tại**: tìm các lệnh tạo adapter, decorator, service và entry point.
-3. **Chuyển các lựa chọn rõ ràng thành binding tường minh** trong container. Xác minh cùng các instance cần dùng chung và cùng hành vi nghiệp vụ.
-4. **Chỉ đưa một phần component sang discovery** khi có lợi ích thật. Kiểm tra vùng scan, qualifier và điều kiện cấu hình.
-5. **Giữ các ràng buộc quan trọng ở test**: chọn adapter đúng, không có binding thiếu/trùng, scope hợp lệ, resource được đóng đúng lúc.
-6. **Không sửa business service để phụ thuộc vào API container** nếu service chỉ cần interface được inject. Nếu consumer liên tục gọi `container.get(...)`, dependency có nguy cơ bị ẩn theo kiểu service locator.
+1. **Keep constructor injection intact** for `OrderService` and its ports. Ensure the service works when instantiated with `new`.
+2. **Identify the current composition root**: locate where adapters, decorators, services, and entry points are created.
+3. **Turn clear choices into explicit bindings** in the container. Verify the same shared instances and business behavior.
+4. **Move only a subset of components to discovery** when there is real benefit. Verify scan regions, qualifiers, and configuration conditions.
+5. **Keep critical invariants in tests**: right adapter chosen, no missing/duplicate bindings, valid scopes, resources closed on time.
+6. **Do not modify business services to depend on container APIs** if the service only needs injected interfaces. If consumers keep calling `container.get(...)`, dependencies risk becoming hidden as a service locator.
 
-Ý nghĩa của **Inversion of Control** vẫn giữ: service không quyết định cách tạo và chọn adapter; quyền đó chuyển tới composition root/container. **Constructor injection** vẫn là nơi công bố nhu cầu thật của service.
+The meaning of **Inversion of Control** remains intact: services do not decide how adapters are created and selected; that authority stays in the composition root/container. **Constructor injection** remains where a service advertises its true needs.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài 1 — Phát hiện thiếu binding.** Xóa dòng `explicit.register(...)` trong `main`. Chạy lại chương trình và xác định lý do `resolve` thất bại. Có phải do không tồn tại class `ConsoleReceiptSender` không? Giải thích sự khác nhau giữa *có class* và *đã đăng ký binding*.
+**Exercise 1 — Detecting a missing binding.** Remove the `explicit.register(...)` line in `main`. Re-run the program and identify why `resolve` fails. Is it because the `ConsoleReceiptSender` class does not exist? Explain the difference between *a class existing* and *a binding being registered*.
 
-**Bài 2 — Hai implementation.** Trong cấu hình DISCOVERED, thử yêu cầu `"console"` thay cho `"email"`. Kết quả khác như thế nào? Sau đó tạo một annotation mới cùng qualifier `"console"` cho một adapter khác và quan sát xử lý trùng key.
+**Exercise 2 — Two implementations.** In the DISCOVERED configuration, try requesting `"console"` instead of `"email"`. How does the output differ? Next, create a new annotation with the same qualifier `"console"` on another adapter and observe duplicate-key handling.
 
-**Bài 3 — Scope.** Đăng ký `ReceiptSender` bằng constructor reference và so sánh danh tính của hai lần `resolve`. Sau đó đăng ký một instance dùng chung và kiểm tra `==`. Kết luận vì sao source của binding không quyết định scope.
+**Exercise 3 — Scope.** Register `ReceiptSender` using a constructor reference and compare the identity of two `resolve` calls. Then register a shared instance and check with `==`. Conclude why the source of a binding does not dictate its scope.
 
-**Bài 4 — Ranh giới khám phá.** Bỏ `SimulatedEmailReceiptSender.class` khỏi danh sách `discover(...)` nhưng vẫn giữ `@ComponentBinding` trên lớp. Vì sao `resolve(..., "email")` không tìm thấy? Liên hệ với trường hợp class nằm ngoài package scan trong framework thật.
+**Exercise 4 — Discovery boundaries.** Remove `SimulatedEmailReceiptSender.class` from the `discover(...)` list while keeping `@ComponentBinding` on the class. Why does `resolve(..., "email")` fail to find it? Relate this to classes sitting outside a scan package in a real framework.
 
-**Bài 5 — Chọn cách lắp ghép.** Một adapter thanh toán thật cần nhiều tham số cấu hình, timeout, credential và client có `close()`. Hãy quyết định phần nào nên đăng ký tường minh, phần nào có thể khám phá theo quy ước, và ai sở hữu tài nguyên.
+**Exercise 5 — Choosing a wiring style.** A real payment adapter needs multiple configuration parameters, timeouts, credentials, and a client with `close()`. Decide which parts should be explicitly registered, which can be discovered by convention, and who owns the resource.
 
-**Bài 6 — Kiểm chứng trước production.** Viết bảng về `OrderService` gồm port yêu cầu, qualifier, implementation ở từng môi trường, scope và điểm đóng. Đề xuất một test khởi động để phát hiện sự khác biệt bất ngờ giữa local và production.
+**Exercise 6 — Pre-production verification.** Write a table for `OrderService` listing required ports, qualifiers, implementations per environment, scopes, and closing points. Propose a startup test to detect unexpected differences between local and production.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-**Đăng ký tường minh** cho biết trực tiếp *interface nào được nối với implementation/factory nào*. **Khám phá tự động** tìm các ứng viên theo metadata hoặc quy ước rồi để container áp dụng quy tắc chọn binding. Hai cách có thể kết hợp, nhưng đều cần kiểm chứng **thiếu/trùng binding, qualifier, scope, vòng đời và hành vi thật**.
+**Explicit registration** states directly *which interface is bound to which implementation/factory*. **Automatic discovery** finds candidates via metadata or conventions and lets the container apply binding-selection rules. Both can be combined, yet both require verifying **missing/duplicate bindings, qualifiers, scopes, lifecycles, and actual behavior**.
 
-DI container giúp tự động hóa việc tạo và lắp ghép; nó không thay thế thiết kế hợp đồng phụ thuộc. Với **Java thuần**, constructor injection và một composition root rõ ràng đã đủ để thực hành IoC và kiểm thử dependency. Khi mở rộng sang container, hãy giữ các quyết định chọn implementation ở ranh giới lắp ghép và giữ service nghiệp vụ chỉ phụ thuộc vào các interface mà nó cần.
+A DI container automates object creation and wiring; it does not replace designing dependency contracts. With **plain Java**, constructor injection and an explicit composition root are already enough to practice IoC and test dependencies. When scaling up to a container, keep implementation-selection decisions at the wiring boundary and keep business services depending only on the interfaces they require.

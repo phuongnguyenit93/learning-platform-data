@@ -1,77 +1,77 @@
-# Spring Session và chia sẻ phiên giữa nhiều ứng dụng
+# Spring Session and Sharing Sessions Across Multiple Applications
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Spring Data Redis**, bài này trình bày cách dùng Redis làm nơi lưu phiên HTTP với Spring Session, sau đó đánh giá những điều kiện cần để phiên được sử dụng qua nhiều instance hoặc nhiều ứng dụng Java.
+Within the **Spring Data Redis** chapter, this lesson covers using Redis as an HTTP session store with Spring Session, and evaluates the conditions required for sessions to work across multiple instances or multiple Java applications.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đường đi từ cookie trình duyệt tới session repository trong Redis.
-- Cấu hình một ứng dụng Servlet để các instance đọc chung phiên.
-- Phân biệt chia sẻ kho session, chia sẻ cookie và chia sẻ đăng nhập.
-- Thiết kế namespace, hợp đồng attribute và serializer tương thích.
-- Giải thích timeout, TTL, save mode, flush mode và race giữa các request.
-- Kiểm chứng logout, triển khai cuốn chiếu và lỗi Redis bằng một kế hoạch thử cụ thể.
+- Trace the path from a browser cookie to the session repository in Redis.
+- Configure a Servlet application so instances share sessions cleanly.
+- Distinguish sharing a session store, sharing cookies, and sharing login state.
+- Design namespaces, attribute contracts, and compatible serializers.
+- Explain timeouts, TTLs, save modes, flush modes, and concurrent request races.
+- Verify logout, rolling deployments, and Redis failures with a concrete test plan.
 
-Ví dụ lấy **Spring Boot 3.5.x, Spring Session 3.5.x, Spring Data Redis 3.5.x và Java 17 trở lên** làm mốc API. Đây là phạm vi minh họa, không phải khẳng định về phiên bản mới nhất. Phần code dùng ứng dụng Servlet với `HttpSession`; ứng dụng WebFlux dùng `WebSession` và repository reactive tương ứng, không sao chép nguyên cấu hình Servlet sang đó.
+Examples use **Spring Boot 3.5.x, Spring Session 3.5.x, Spring Data Redis 3.5.x, and Java 17 or later** as the API baseline. This defines an illustrative scope rather than a claim about the latest releases. Code examples target Servlet applications with `HttpSession`; WebFlux applications use `WebSession` and reactive repositories—do not copy Servlet configuration directly onto WebFlux.
 
-## 1. Session không còn gắn với bộ nhớ một JVM
+## 1. Sessions Are No Longer Bound to One JVM's Memory
 
-### 1.1. Vấn đề khi lưu phiên cục bộ
+### 1.1. The Problem with Local Session Storage
 
-Giả sử người dùng đi qua load balancer tới hai instance A và B:
+Suppose requests pass through a load balancer across two instances, A and B:
 
 ```text
-request 1 -> A: tạo session, lưu theme=dark trong RAM A
-request 2 -> B: có cookie nhưng RAM B không có phiên đó
+request 1 -> A: creates session, stores theme=dark in A's RAM
+request 2 -> B: presents cookie, but B's RAM lacks that session
 ```
 
-Sticky session có thể giảm việc đổi instance trong điều kiện bình thường. Nó không tự sao chép dữ liệu sang B khi A dừng, cũng không giải quyết việc chuyển traffic trong triển khai hoặc lỗi node.
+Sticky sessions reduce instance hopping under normal conditions. However, they do not replicate data to B when A stops, nor do they preserve sessions during traffic shifts, deployments, or node failures.
 
-Với Spring Session, repository là nơi giữ phiên bên ngoài JVM. Trong cấu hình Redis, filter của Spring Session thay implementation `HttpSession` mà mã ứng dụng tương tác, thay vì yêu cầu mỗi service tự viết GET/SET session. Xem [Spring Session với Spring Boot](https://docs.spring.io/spring-session/reference/3.5/guides/boot-redis.html).
+With Spring Session, a repository stores session state outside the JVM. In a Redis setup, Spring Session's filter replaces the `HttpSession` implementation seen by application code, avoiding manual `GET`/`SET` session boilerplate in every service. See [Spring Session with Spring Boot](https://docs.spring.io/spring-session/reference/3.5/guides/boot-redis.html).
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
+    participant Browser as Browser
     participant A as Instance A
     participant R as Redis session repository
     participant B as Instance B
-    Browser->>A: Request chưa có session cookie
-    A->>R: Lưu session và attribute
-    A-->>Browser: Set-Cookie chứa định danh phiên
-    Browser->>B: Request có cùng cookie
-    B->>R: Tìm session theo định danh
-    R-->>B: Dữ liệu phiên
-    B-->>Browser: Response sử dụng cùng trạng thái phiên
+    Browser->>A: Request without session cookie
+    A->>R: Save session and attributes
+    A-->>Browser: Set-Cookie containing session identifier
+    Browser->>B: Request carrying the same cookie
+    B->>R: Look up session by identifier
+    R-->>B: Session data
+    B-->>Browser: Response using the shared session state
 ```
 
-Cookie thường mang định danh phiên, không chứa toàn bộ object Java. Base64 hoặc cách biểu diễn cookie không phải mã hóa bảo mật. Redis giữ dữ liệu phiên theo repository; việc trình duyệt gửi đúng cookie và ứng dụng đọc đúng kho là hai điều kiện riêng.
+Cookies typically carry a session identifier, not serialized Java objects. Base64 or cookie formatting is not encryption. Redis holds session data via the repository; getting the browser to send the right cookie and having the application read the right store are two separate requirements.
 
-### 1.2. Spring Session không tự xác thực người dùng
+### 1.2. Spring Session Does Not Authenticate Users by Itself
 
-Lưu `theme=dark` là lưu một preference, không chứng minh người dùng đã đăng nhập. Spring Security có cơ chế authentication và security context riêng; Spring Session có thể cung cấp nơi lưu phiên cho luồng đó.
+Storing `theme=dark` stores a preference; it does not prove a user is authenticated. Spring Security manages authentication and the `SecurityContext` separately; Spring Session can supply the backing store for that flow.
 
-Nếu tự viết filter/controller đăng nhập, phải tuân theo cơ chế lưu `SecurityContext` và các chiến lược session tương ứng. Chỉ ghi một attribute `userId` rồi mặc định mọi ứng dụng tin nó là một thiết kế xác thực khác, cần được đánh giá đầy đủ. Xem [Spring Security session management 6.5](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/session-management.html).
+If writing custom login filters or controllers, follow proper `SecurityContext` persistence and session strategies. Simply setting a `userId` attribute and trusting it across applications is a separate authentication design that must be thoroughly vetted. See [Spring Security session management 6.5](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/session-management.html).
 
-## 2. Ba phạm vi chia sẻ cần tách rõ
+## 2. Three Sharing Scopes to Separate Clearly
 
-| Phạm vi | Đặc điểm | Độ gắn kết cần quản lý |
+| Scope | Characteristics | Coupling to Manage |
 |---|---|---|
-| Nhiều instance cùng ứng dụng | Cùng chức năng, thường cùng schema/phiên bản tương thích | Routing, kho chung, rollout và đồng thời |
-| Nhiều ứng dụng cùng chia một session | Cùng đọc/ghi một tập attribute và có thể cùng tin trạng thái đăng nhập | Cookie, serializer, class, namespace, timeout và ranh giới tin cậy |
-| Đăng nhập một lần giữa các ứng dụng | Người dùng xác thực qua một hệ thống danh tính chung | Giao thức xác thực, phiên riêng của từng ứng dụng, logout và quyền |
+| Multiple instances of one app | Same functionality, usually compatible schemas/versions | Routing, shared store, rollouts, and concurrency |
+| Multiple apps sharing one session | Read/write a shared attribute set and possibly share auth state | Cookies, serializers, classes, namespace, timeouts, trust boundaries |
+| Single sign-on across apps | Users authenticate through a common identity provider | Auth protocols, per-app sessions, logout, and authorization |
 
-Trường hợp đầu là mục tiêu phổ biến của distributed session. Trường hợp thứ hai cần hợp đồng chặt hơn: một ứng dụng có thể thay đổi dữ liệu mà ứng dụng khác dùng để ra quyết định.
+The first case is the standard use case for distributed sessions. The second demands tighter contracts: one application can mutate state that another application relies on for decisions.
 
-Nếu yêu cầu thực là SSO giữa các ứng dụng độc lập, có thể đánh giá cơ chế danh tính như OpenID Connect thay vì bắt chúng chia toàn bộ object session. Mỗi ứng dụng có thể duy trì phiên riêng mà người dùng vẫn đi qua một hệ thống đăng nhập chung. Đây là một hướng kiến trúc, không phải tính năng được tự bật chỉ bằng Redis; xem [Spring Security OAuth 2.0 Login](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/login/core.html).
+If the actual requirement is SSO across independent applications, evaluate identity protocols such as OpenID Connect rather than forcing apps to share raw session objects. Each application can keep its own session while users authenticate via a central identity provider. This is an architectural choice—not a feature unlocked merely by adding Redis; see [Spring Security OAuth 2.0 Login](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/login/core.html).
 
-Không chia session qua các môi trường dev, staging và production chỉ vì chúng đều truy cập được cùng cụm Redis. Namespace và credentials cần phản ánh phạm vi dữ liệu được phép dùng chung.
+Never share sessions across `dev`, `staging`, and `production` simply because they can reach the same Redis cluster. Namespaces and credentials must reflect strict sharing boundaries.
 
-## 3. Khởi đầu bằng Spring Boot
+## 3. Starting with Spring Boot
 
 ### 3.1. Dependencies
 
-Trong dự án đã có parent/BOM Boot 3.5.x:
+In a project using the Boot 3.5.x parent or BOM:
 
 ```xml
 <dependencies>
@@ -90,11 +90,11 @@ Trong dự án đã có parent/BOM Boot 3.5.x:
 </dependencies>
 ```
 
-Giữ các phiên bản theo bộ dependency của Boot. Không tự ghép các phiên bản Spring Session, Spring Data và driver từ những ví dụ thuộc các thế hệ khác nhau.
+Keep versions aligned via Boot's BOM. Do not mix Spring Session, Spring Data, and driver versions from mismatched generations.
 
-Boot có auto-configuration cho Spring Session. Trong một ứng dụng Servlet phù hợp, không cần thêm `@EnableRedisHttpSession` chỉ để lặp lại cấu hình tự động. Nếu chủ động dùng annotation cấu hình thủ công, auto-configuration tương ứng có thể lùi lại; khi đó phải hiểu nguồn cấu hình nào có hiệu lực. Xem [Spring Boot Spring Session 3.5](https://docs.spring.io/spring-boot/3.5/reference/web/spring-session.html).
+Boot includes auto-configuration for Spring Session. In a matching Servlet app, you do not need `@EnableRedisHttpSession` just to duplicate auto-configuration. If you intentionally use manual configuration annotations, auto-configuration may back off; make sure you know which configuration takes effect. See [Spring Boot Spring Session 3.5](https://docs.spring.io/spring-boot/3.5/reference/web/spring-session.html).
 
-### 3.2. Cấu hình local cho hai instance
+### 3.2. Local Configuration for Two Instances
 
 ```yaml
 spring:
@@ -122,15 +122,15 @@ app:
   instance: ${APP_INSTANCE:A}
 ```
 
-Hai instance dùng cùng endpoint/database, namespace và hợp đồng session; chỉ port và nhãn instance khác nhau. Các giá trị timeout kết nối/lệnh chỉ minh họa, không phải giới hạn phù hợp cho mọi môi trường.
+Both instances share the same endpoint/database, namespace, and session contract; only ports and instance labels differ. Connection and command timeouts here are illustrative, not universal production limits.
 
-`spring.session.timeout` là cấu hình thời gian phiên trong Boot. Nếu không đặt, cấu hình Servlet có cơ chế fallback sang `server.servlet.session.timeout` theo tài liệu. Không để mỗi ứng dụng vô tình áp dụng một policy khác nhau cho cùng phiên. Các lựa chọn repository, namespace, flush/save được liệt kê tại [Boot properties 3.5](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
+`spring.session.timeout` sets the session duration in Boot. If omitted, Servlet setups fall back to `server.servlet.session.timeout` as documented. Avoid letting applications silently apply differing policies to the same shared session. Repository, namespace, flush, and save properties are listed in [Boot properties 3.5](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
 
-Cấu hình Redis thật cần TLS, ACL, credentials và topology tương ứng. Một session store là thành phần phục vụ request, nên phải có ngân sách tài nguyên và mục tiêu phục hồi rõ ràng.
+Production Redis setups require TLS, ACLs, credentials, and proper topology. Because a session store sits on the request critical path, define clear resource budgets and recovery objectives.
 
-## 4. Ví dụ chia một preference giữa A và B
+## 4. Example Sharing a Preference Between A and B
 
-Ví dụ chỉ giữ một chuỗi theme. Nó không triển khai login hoặc phân quyền và không trả session ID ra response.
+This example stores only a theme string. It implements neither login nor authorization and never exposes the session ID in the response body.
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -192,38 +192,38 @@ public class SessionDemoController {
 }
 ```
 
-`getSession(false)` tránh tạo phiên mới chỉ vì một request đọc hoặc thao tác invalidate không có phiên. Tránh lấy `HttpSession` theo cách luôn tạo mới trong endpoint health/public nếu không cần, vì có thể sinh nhiều session và cookie không có ích.
+`getSession(false)` avoids creating a new session during a read or invalidation request when none exists. Avoid eagerly creating `HttpSession`s on health or public endpoints unless needed, as that floods Redis with useless sessions and cookies.
 
-Nếu ứng dụng đã dùng Spring Security, các POST cần tuân theo cấu hình xác thực và CSRF của ứng dụng. Không tắt CSRF chỉ để ví dụ chạy qua được; xem [CSRF protection 6.5](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html).
+When Spring Security is active, POST endpoints must follow configured authentication and CSRF rules. Never disable CSRF just to make a demo work; see [CSRF protection 6.5](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html).
 
-### Kiểm tra theo trình tự
+### Sequential Verification Steps
 
-1. Khởi động A trên 8080, B trên 8081 với cùng Redis/namespace và nhãn instance khác nhau.
-2. Dùng một browser profile hoặc cùng cookie jar, POST theme `dark` tới A, chờ response hoàn tất.
-3. Gửi GET tới B. Kỳ vọng response ghi `instance=B`, `present=true`, `theme=dark`.
-4. Dừng A rồi đọc lại ở B. Kết quả vẫn có thể dùng phiên đã lưu nếu Redis còn dữ liệu và phiên còn hiệu lực.
-5. Invalidate ở B, sau đó đọc ở A khi A được khởi động lại. Không có request đang bay hoặc race khác, phiên cũ không còn được sử dụng.
+1. Start A on port 8080 and B on port 8081 with the same Redis/namespace and distinct instance labels.
+2. Using one browser profile or shared cookie jar, POST theme `dark` to A and wait for the response.
+3. Send GET to B. Expect `instance=B`, `present=true`, `theme=dark`.
+4. Stop A and read again from B. The saved session should still work as long as Redis retains valid data.
+5. Invalidate at B, then read from A once A restarts. Assuming no concurrent in-flight requests, the old session is gone.
 
-Các bước dùng cùng browser identity. Một cửa sổ ẩn danh mới không có cookie cũ nên không phải phép thử “B có đọc được session của A không”.
+These steps use the same browser identity. Opening a fresh incognito window lacks the existing cookie and therefore does not test whether B can read A's session.
 
-Cookie không được phân vùng theo port như server socket. Trong thử nghiệm localhost, hai ứng dụng khác port có thể cùng nhận một cookie phù hợp host/path; phải tránh vô tình xung đột các demo khác. Quy tắc cookie domain/path và giới hạn port được nêu tại [RFC 6265](https://www.rfc-editor.org/rfc/rfc6265.html).
+Cookies are not isolated by port the way server sockets are. During localhost testing, two apps on different ports can receive the same host/path cookie; avoid accidental collisions with other local demos. Cookie domain, path, and port rules are defined in [RFC 6265](https://www.rfc-editor.org/rfc/rfc6265.html).
 
-## 5. Cookie và namespace là hai cổng độc lập
+## 5. Cookies and Namespaces Are Two Independent Gates
 
-### 5.1. Ma trận thường gặp
+### 5.1. Common Matrix
 
-| Cookie được gửi tới B? | B dùng cùng kho/namespace? | Kết quả có thể xảy ra |
+| Cookie Sent to B? | B Uses Same Store/Namespace? | Possible Outcome |
 |---|---|---|
-| Không | Có | B không biết định danh phiên cũ; có thể tạo phiên mới |
-| Có | Không | B nhận ID nhưng không tìm được ở kho của mình |
-| Có | Có | Có cơ hội dùng chung, còn cần tương thích dữ liệu/quyền |
-| Trùng cookie ngoài ý muốn | Namespace khác | Các ứng dụng có thể liên tục ghi đè cookie của nhau và làm người dùng mất phiên |
+| No | Yes | B lacks the old session ID; may create a new session |
+| Yes | No | B receives the ID but cannot find it in its store |
+| Yes | Yes | Sharing can succeed, subject to data and permission compatibility |
+| Unintended cookie name collision | Different namespaces | Apps continuously overwrite each other's cookies, dropping user sessions |
 
-Cùng Redis instance không tự làm các ứng dụng chia session. Cùng cookie name cũng không đủ. Các lớp này phải được cấu hình nhất quán với ý định chia sẻ hoặc cách ly.
+Sharing a Redis instance does not make apps share sessions automatically. Sharing a cookie name is not enough either. Both layers must be configured consistently with your sharing or isolation intent.
 
-### 5.2. Tùy chỉnh cookie khi cần
+### 5.2. Customizing Cookies When Needed
 
-Nếu hai ứng dụng nằm ở các context path khác nhau trên cùng host và có chủ đích chia phiên, có thể cần cookie path chung:
+If two apps sit under different context paths on the same host and intentionally share sessions, a shared cookie path may be required:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -245,23 +245,23 @@ public class SessionCookieConfig {
 }
 ```
 
-Ví dụ không đặt Domain nên giữ phạm vi host theo hành vi tương ứng. Trên HTTPS thật, cấu hình Secure phù hợp và bảo đảm ứng dụng nhận biết scheme qua reverse proxy đáng tin cậy. Nếu thêm `CookieSerializer` bean riêng, phải kiểm tra các tùy chọn thực tế từ bean đó; đừng mặc định mọi property cookie khác vẫn tự ghi đè nó.
+Omitting `Domain` keeps the cookie host-scoped. Over real HTTPS, enable `Secure` properly and ensure the app detects HTTPS via trusted reverse-proxy headers. When defining a custom `CookieSerializer` bean, verify the effective options directly on that bean rather than assuming Boot properties still override it.
 
-Spring Session hỗ trợ tùy chỉnh bằng `CookieSerializer`, với default cookie name `SESSION` và path theo context khi chưa tùy chỉnh. Xem [Custom Cookie guide](https://docs.spring.io/spring-session/reference/3.5/guides/java-custom-cookie.html) và [DefaultCookieSerializer API](https://docs.spring.io/spring-session/docs/3.5.0/api/org/springframework/session/web/http/DefaultCookieSerializer.html).
+Spring Session supports customization via `CookieSerializer`, defaulting to cookie name `SESSION` and the context path. See [Custom Cookie guide](https://docs.spring.io/spring-session/reference/3.5/guides/java-custom-cookie.html) and [DefaultCookieSerializer API](https://docs.spring.io/spring-session/docs/3.5.0/api/org/springframework/session/web/http/DefaultCookieSerializer.html).
 
-### 5.3. Chia giữa các subdomain không phải chia mọi domain
+### 5.3. Sharing Across Subdomains Is Not Sharing Across All Domains
 
-Nếu A và B ở hai subdomain cùng vùng tin cậy, có thể chọn Domain chung theo chính sách được kiểm soát. Không đặt một domain quá rộng chỉ để “dễ dùng”, vì các ứng dụng trong phạm vi cookie sẽ tham gia ranh giới bảo mật lớn hơn.
+If A and B reside on subdomains within the same trust boundary, a shared parent `Domain` can be configured deliberately. Never set an overly broad domain merely for convenience, because every app under that cookie scope joins a wider security boundary.
 
-Không thể dùng một cookie Domain tùy ý để bao phủ hai domain độc lập không có quan hệ hợp lệ. CORS cũng không mở rộng phạm vi Domain của cookie. Với request cross-origin, còn phải xem quy tắc credentials, SameSite, Secure và chính sách browser; “có Redis chung” không sửa được một cookie không được gửi.
+You cannot use a cookie `Domain` to span two unrelated domains. CORS likewise does not expand cookie domain rules. For cross-origin requests, check credential flags, `SameSite`, `Secure`, and browser policies; "having a shared Redis" cannot fix a cookie the browser refuses to send.
 
-Không log hoặc hiển thị session ID đầy đủ để chẩn đoán routing. Nếu cần correlation, dùng định danh truy vết riêng hoặc giá trị đã được xử lý theo policy, không biến log thành nơi chứa credential phiên.
+Never log or expose full session IDs to debug routing. If correlation is needed, use a dedicated trace ID or policy-approved masked/hashed value—never turn logs into a store of live session credentials.
 
-## 6. Namespace và hợp đồng attribute giữa các ứng dụng
+## 6. Namespaces and Attribute Contracts Across Applications
 
-### 6.1. Cách ly mặc định, chia sẻ có chủ đích
+### 6.1. Isolate by Default, Share Intentionally
 
-Có thể đặt namespace riêng:
+Set explicit namespaces:
 
 ```text
 prod:shop:session:v1
@@ -269,234 +269,234 @@ prod:admin:session:v1
 staging:shop:session:v1
 ```
 
-Nếu thật sự chia một session giữa shop và portal, chúng cần cùng namespace dự kiến, cùng repository tương thích và cùng Redis logical data set. Namespace chỉ là cơ chế đặt tên, không phải ACL tự động. Cần phân quyền truy cập Redis tương ứng với dữ liệu mà mỗi ứng dụng được phép đọc/ghi.
+If `shop` and `portal` truly share a session, they need the same target namespace, compatible repositories, and the same logical Redis data set. Namespaces are only a naming convention, not automatic ACLs. Enforce Redis permissions matching what each app may read or write.
 
-Một ứng dụng tham gia cùng session store có thể ảnh hưởng phiên của ứng dụng khác. Không cho một ứng dụng ít tin cậy quyền ghi vào vùng authentication/session của ứng dụng có yêu cầu bảo mật cao hơn chỉ vì chúng cùng thuộc một tổ chức.
+Any app accessing a shared session store can alter sessions read by peer apps. Never allow a lower-trust app to write into the authentication/session space of a higher-security app solely because they belong to the same organization.
 
-### 6.2. Quy định tên, kiểu và ownership
+### 6.2. Define Names, Types, and Ownership
 
-Một hợp đồng tối thiểu có thể là:
+A minimal attribute contract might look like:
 
-| Attribute | Kiểu | Ai cập nhật? | Quy tắc |
+| Attribute | Type | Who Updates? | Rules |
 |---|---|---|---|
-| `common.ui.locale` | String | Các ứng dụng được phép | Giá trị nằm trong tập locale được hỗ trợ |
-| `common.ui.theme` | String | Các ứng dụng được phép | `light` hoặc `dark` |
-| `shop.flow.checkoutId` | String | Shop | Chỉ giữ ID, trạng thái chính nằm ở kho nghiệp vụ |
-| `portal.navigation.lastPage` | String | Portal | Không dùng làm căn cứ phân quyền |
+| `common.ui.locale` | String | Authorized apps | Value must belong to supported locales |
+| `common.ui.theme` | String | Authorized apps | `light` or `dark` |
+| `shop.flow.checkoutId` | String | Shop | Holds ID only; primary state lives in business store |
+| `portal.navigation.lastPage` | String | Portal | Never used for authorization decisions |
 
-Đây là ví dụ thiết kế, không phải các attribute Spring tự tạo. Chọn prefix giúp tránh hai ứng dụng cùng dùng `user` hoặc `state` nhưng hiểu khác nghĩa.
+These are design examples, not attributes generated by Spring. Prefixing prevents two apps from both writing `user` or `state` with conflicting meanings.
 
-Giữ session nhỏ: ID, preference và trạng thái điều hướng cần thiết. Không đặt entity JPA còn quan hệ lazy, connection, request object, file lớn hoặc cả giỏ hàng như bản duy nhất của dữ liệu nghiệp vụ. Object lớn tăng chi phí serialize, truyền mạng, lưu trữ và rollout.
+Keep sessions small: IDs, preferences, and essential navigation state. Never store JPA entities with lazy associations, connections, request objects, large files, or an entire shopping cart as the sole source of business data. Large session objects inflate serialization, network, memory, and rollout costs.
 
-### 6.3. Timeout cần cùng ý nghĩa nghiệp vụ
+### 6.3. Timeouts Must Share Business Meaning
 
-Một phiên dùng chung có thể được truy cập từ cả A và B. Nếu hoạt động ở một ứng dụng làm mới idle timeout của cùng phiên, người dùng hoạt động ở B có thể tiếp tục giữ phiên mà A dùng.
+A shared session can be touched by both A and B. Activity on B refreshes the idle timeout for the shared session, keeping A's session alive as well.
 
-Nếu hai ứng dụng có yêu cầu thời gian bất hoạt khác nhau, cần thống nhất policy hoặc tách session. Ngoài idle timeout, yêu cầu giới hạn thời gian tuyệt đối từ lúc đăng nhập có thể cần một cơ chế riêng. Không coi “30 phút không hoạt động” là “luôn hết hạn sau 30 phút kể từ login”.
+If two apps require different inactivity limits, align on one policy or separate their sessions. Beyond idle timeout, an absolute maximum session lifetime since login requires its own enforcement mechanism. Never confuse "30 minutes of inactivity" with "always expires 30 minutes after login."
 
-## 7. Serialization và triển khai cuốn chiếu
+## 7. Serialization and Rolling Deployments
 
-### 7.1. Bộ nhớ chung trở thành hợp đồng nhị phân
+### 7.1. Shared Storage Becomes a Binary Contract
 
-Spring Session Redis mặc định dùng Java serialization cho attribute. Khi nhiều ứng dụng dùng class cùng tên nhưng khác phiên bản, hoặc một ứng dụng thiếu class, việc đọc phiên có thể thất bại. Xem [Session serialization configuration](https://docs.spring.io/spring-session/reference/3.5/configuration/redis.html).
+Spring Session Redis defaults to Java serialization for attributes. When multiple apps share class names with differing versions, or one app lacks a class, reading the session can fail. See [Session serialization configuration](https://docs.spring.io/spring-session/reference/3.5/configuration/redis.html).
 
-`Serializable` không tự làm object tương thích qua mọi lần đổi schema. `serialVersionUID` cố định cũng không chứng minh các field mới/cũ có cùng ý nghĩa. Tình huống cần xét gồm:
+Implementing `Serializable` does not guarantee cross-version compatibility across schema changes. A fixed `serialVersionUID` also does not ensure old and new fields preserve identical semantics. Test bidirectional compatibility:
 
 ```text
-A phiên bản cũ ghi session
-B phiên bản mới đọc và cập nhật
-A phiên bản cũ lại đọc dữ liệu B vừa ghi
+old version A writes session
+new version B reads and updates session
+old version A reads data just written by B
 ```
 
-Phải kiểm tra cả hai chiều trong thời gian rollout chồng lấn, không chỉ “version mới đọc được session do chính nó tạo”.
+Verify both directions during rolling rollout overlap, not merely "the new version can read sessions it created itself."
 
-### 7.2. Đổi sang JSON là một migration
+### 7.2. Switching to JSON Is a Migration
 
-Spring Session cho phép cung cấp bean `RedisSerializer<Object>` với tên chính xác `springSessionDefaultRedisSerializer`. Serializer của một `RedisTemplate` nghiệp vụ tùy ý không tự trở thành serializer session.
+Spring Session allows supplying a `RedisSerializer<Object>` bean named exactly `springSessionDefaultRedisSerializer`. A serializer on an unrelated business `RedisTemplate` does not govern Spring Session automatically.
 
-JSON có thể giúp quan sát và hợp đồng dữ liệu rõ hơn, nhưng vẫn cần quyết định kiểu object, version schema và cách deserialize an toàn. Không bật chấp nhận mọi subtype tùy ý từ dữ liệu không tin cậy để giải quyết nhanh lỗi polymorphism.
+JSON improves observability and explicit contracts, yet still requires deciding object types, schema versioning, and safe deserialization. Never enable unrestricted polymorphic subtype deserialization from untrusted data as a shortcut past polymorphism errors.
 
-Nếu lưu Spring Security context hoặc principal tùy biến, cần các module/mixin và kiểu dữ liệu tương thích theo bộ phiên bản bảo mật đang dùng. Một JSON serializer cho preference String không tự đủ để đọc mọi object authentication.
+If persisting Spring Security contexts or custom principals, include compatible Jackson modules/mixins matching your Security library version. A plain JSON serializer for String preferences will not automatically handle every authentication object.
 
-### 7.3. Các lựa chọn migration
+### 7.3. Migration Options
 
-| Phương án | Điều phải đánh đổi |
+| Option | Trade-offs |
 |---|---|
-| Giữ định dạng, chỉ thay đổi tương thích | Cần hợp đồng class/schema và test hai chiều |
-| Đọc cả cũ và mới, ghi định dạng đã chốt | Phức tạp hơn, phải phân biệt chính xác định dạng và thời gian chuyển tiếp |
-| Chuyển namespace/cookie có kế hoạch | Có thể buộc người dùng tạo phiên hoặc đăng nhập lại |
-| Tách session giữa các ứng dụng | Giảm gắn kết object, cần giải pháp danh tính phù hợp nếu muốn SSO |
+| Keep format, make only compatible changes | Requires strict class/schema contracts and bidirectional tests |
+| Read both old and new, write target format | Higher complexity; must distinguish formats accurately during transition |
+| Planned namespace/cookie cutover | Can force users to start new sessions or re-authenticate |
+| Split sessions across apps | Reduces object coupling; requires an identity mechanism if SSO is needed |
 
-Không chỉ thay serializer trong production rồi coi các session hiện có sẽ tự chuyển đổi. Cần policy cho phiên cũ, rollback và thông báo hành vi người dùng nếu có đăng nhập lại.
+Never swap serializers in production expecting existing sessions to convert themselves. Define policies for active sessions, rollback safety, and user impact if re-login occurs.
 
-## 8. Chọn repository default hay indexed
+## 8. Choosing Default vs. Indexed Repositories
 
-### 8.1. Hai repository phục vụ nhu cầu khác nhau
+### 8.1. Two Repositories Serve Different Needs
 
-| Repository | Nhu cầu chính |
+| Repository | Primary Purpose |
 |---|---|
-| `RedisSessionRepository` | Lưu và tìm phiên theo ID; không hỗ trợ publish session events theo API này |
-| `RedisIndexedSessionRepository` | Thêm khả năng tìm phiên theo index/principal và các session lifecycle events tương ứng |
+| `RedisSessionRepository` | Stores and looks up sessions by ID; does not publish session events in this API |
+| `RedisIndexedSessionRepository` | Adds lookup by index/principal and corresponding session lifecycle events |
 
-API tham chiếu: [RedisSessionRepository](https://docs.spring.io/spring-session/docs/3.5.0/api/org/springframework/session/data/redis/RedisSessionRepository.html) và [RedisIndexedSessionRepository](https://docs.spring.io/spring-session/docs/3.5.0/api/org/springframework/session/data/redis/RedisIndexedSessionRepository.html).
+API references: [RedisSessionRepository](https://docs.spring.io/spring-session/docs/3.5.0/api/org/springframework/session/data/redis/RedisSessionRepository.html) and [RedisIndexedSessionRepository](https://docs.spring.io/spring-session/docs/3.5.0/api/org/springframework/session/data/redis/RedisIndexedSessionRepository.html).
 
-Trong Boot 3.5, có thể chọn `spring.session.redis.repository-type=indexed` khi tính năng yêu cầu repository đó. Không bật indexed chỉ vì tên nghe đầy đủ hơn: nó thêm cấu trúc và công việc quản lý.
+In Boot 3.5, select `spring.session.redis.repository-type=indexed` when features require it. Do not enable `indexed` just because it sounds more complete: it adds extra data structures and management overhead.
 
-Nếu một tính năng quản lý các phiên của principal cần index, hãy xác minh repository thật đang được tạo và cách tên principal được trích xuất. Không suy từ việc có một `HttpSession` trong Redis rằng đã có chức năng “liệt kê và đăng xuất tất cả phiên người dùng”.
+If a feature needs to list or revoke sessions by principal, verify which repository bean is actually created and how principal names are extracted. Never assume having `HttpSession` in Redis automatically provides "list and log out all user sessions."
 
-### 8.2. Expiration event không phải hàng đợi nghiệp vụ bền
+### 8.2. Expiration Events Are Not Durable Business Queues
 
-Indexed repository sử dụng cơ chế expiration/event tương ứng. Keyspace notifications của Redis có semantics Pub/Sub và thời điểm phát expired event không phải một đồng hồ chính xác cho job nghiệp vụ. Xem [Redis keyspace notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/).
+Indexed repositories rely on expiration/event mechanisms. Redis keyspace notifications follow Pub/Sub semantics, and expiration event timing is not a precise business job scheduler. See [Redis keyspace notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/).
 
-Không dùng “nghe session hết hạn” như bằng chứng duy nhất để hoàn tiền, hủy đơn hoặc thu hồi tài nguyên cần bảo đảm bền. Những tác vụ đó nên có nguồn trạng thái và cơ chế phục hồi nghiệp vụ riêng.
+Never use "session expired event" as the sole trigger for refunds, order cancellations, or durable resource reclamation. Those workflows require authoritative state and dedicated recovery paths.
 
-Trong môi trường managed Redis, khả năng chạy CONFIG và cấu hình notifications có thể bị giới hạn. Cần đối chiếu yêu cầu của repository với cấu hình hạ tầng; không bỏ qua lỗi khởi tạo rồi mặc định event vẫn hoạt động.
+In managed Redis environments, `CONFIG` commands and notification settings may be restricted. Align repository requirements with infrastructure capabilities; never ignore startup configuration errors assuming events still fire.
 
-### 8.3. Cluster cần kiểm tra index/event theo phiên bản
+### 8.3. Verify Indexes and Events Under Redis Cluster per Version
 
-Tài liệu Spring Session 3.5 lưu ý giới hạn khi indexed repository dùng Redis Cluster: subscription event trên một node có thể không nhận sự kiện trên node khác, dẫn tới một số index không được dọn đúng như mong muốn.
+Spring Session 3.5 documentation notes a limitation when using the indexed repository with Redis Cluster: event subscriptions on one node may not receive notifications from other nodes, leaving some index cleanup incomplete.
 
-Vì vậy, cần kiểm chứng chức năng tìm phiên, cleanup và event với topology thật. Giới hạn được nêu trong [Redis repository configuration 3.5](https://docs.spring.io/spring-session/reference/3.5/configuration/redis.html).
+Verify session lookup, cleanup, and events against your real topology. Limitations are documented in [Redis repository configuration 3.5](https://docs.spring.io/spring-session/reference/3.5/configuration/redis.html).
 
-## 9. TTL vật lý khác thời hạn hợp lệ của phiên
+## 9. Physical Key TTL Differs from Logical Session Validity
 
-### 9.1. Idle timeout là một điều kiện ứng dụng
+### 9.1. Idle Timeout Is an Application-Level Check
 
-Session có creation time, last accessed time và max inactive interval. Repository dùng dữ liệu này cùng cơ chế Redis để xác định phiên còn hiệu lực.
+A session tracks creation time, last accessed time, and max inactive interval. The repository uses these alongside Redis TTLs to determine whether a session remains valid.
 
-Với indexed repository, một số key dữ liệu có thể sống lâu hơn thời hạn hợp lệ để phục vụ xử lý expiration. Thấy hash còn tồn tại trong Redis không tự chứng minh phiên vẫn được `findById` trả về là hợp lệ. Chi tiết cấu trúc/TTL phụ thuộc repository và phiên bản; xem [Spring Session API về expiration](https://docs.spring.io/spring-session/reference/3.5/api.html).
+With the indexed repository, certain backing keys may outlive the logical expiration window to support expiration event processing. Seeing a hash key still present in Redis does not prove `findById` treats the session as valid. Structure and TTL details depend on repository type and version; see [Spring Session expiration API](https://docs.spring.io/spring-session/reference/3.5/api.html).
 
-Không viết code nghiệp vụ dựa trên giả định “mọi key session phải có TTL đúng bằng 1.800 giây”. Không tự chỉnh TTL hoặc xóa một phần key nội bộ để kéo dài/rút ngắn phiên; dùng API/session policy phù hợp để repository quản lý các cấu trúc liên quan.
+Never write business logic assuming "every session key must have a TTL of exactly 1,800 seconds." Never manually edit TTLs or delete partial internal keys to extend or shorten sessions; let repository APIs and session policies manage internal keys.
 
-### 9.2. Cookie sống và session sống không phải một đồng hồ
+### 9.2. Cookie Lifetime and Session Lifetime Are Not One Clock
 
-Một cookie còn được trình duyệt giữ nhưng session server đã hết hạn thì ID đó không khôi phục lại dữ liệu cũ. Ngược lại, cookie bị xóa ở một browser không bảo đảm dữ liệu phiên server đã được xóa ngay.
+If a browser still sends a cookie after the server session expired, that ID cannot revive old data. Conversely, deleting a cookie in one browser does not immediately purge server-side session data if other copies or in-flight requests exist.
 
-Idle timeout server, cookie Max-Age và policy đăng nhập có mục tiêu riêng. Cần thiết kế chúng cùng nhau, đặc biệt khi có yêu cầu nhớ đăng nhập hoặc phiên giới hạn tuyệt đối.
+Server idle timeout, cookie `Max-Age`, and login policies have distinct goals. Design them together, especially for "remember me" or hard absolute session limits.
 
-### 9.3. Eviction và lỗi lưu bền
+### 9.3. Eviction and Persistence Failures
 
-Redis thiếu bộ nhớ có thể loại key theo chính sách eviction; session mất vì eviction khác session hết hạn đúng nghiệp vụ. Với `noeviction`, thao tác ghi có thể bị từ chối khi tài nguyên không đủ. Xem [Redis eviction](https://redis.io/docs/latest/develop/reference/eviction/).
+When Redis runs low on memory, eviction policies can drop keys; losing a session to eviction differs from normal business expiration. Under `noeviction`, writes can be rejected when memory fills. See [Redis eviction](https://redis.io/docs/latest/develop/reference/eviction/).
 
-Lựa chọn lưu bền và replication quyết định điều gì xảy ra khi Redis restart hoặc failover. Một yêu cầu “người dùng không phải đăng nhập lại khi một app instance chết” khác với “không mất phiên khi toàn bộ Redis mất dữ liệu”. Phải thử theo từng mô hình lỗi được cam kết.
+Persistence and replication settings determine what happens on Redis restart or failover. Requiring "users stay logged in if one app instance dies" differs from "no sessions lost if the entire Redis store loses data." Test against each committed failure model.
 
-## 10. Flush mode, save mode và cập nhật đồng thời
+## 10. Flush Mode, Save Mode, and Concurrent Updates
 
-### 10.1. Hai tham số trả lời hai câu khác nhau
+### 10.1. Two Settings Answer Two Different Questions
 
-| Tham số | Câu hỏi |
+| Setting | Question |
 |---|---|
-| Flush mode | Khi nào thay đổi được ghi xuống repository? |
-| Save mode | Attribute nào được theo dõi để ghi? |
+| Flush mode | When are changes written to the repository? |
+| Save mode | Which attributes are tracked for persistence? |
 
-`ON_SAVE` ghi khi gọi save theo cơ chế repository/filter; `IMMEDIATE` ghi thay đổi sớm nhất theo hỗ trợ tương ứng. Đó không phải một cờ tạo transaction cho toàn request. Xem [FlushMode](https://docs.spring.io/spring-session/docs/3.5.0/api/org/springframework/session/FlushMode.html).
+`ON_SAVE` writes when save runs via repository/filter lifecycle; `IMMEDIATE` writes changes as early as supported. Neither acts as a request-wide transaction flag. See [FlushMode](https://docs.spring.io/spring-session/docs/3.5.0/api/org/springframework/session/FlushMode.html).
 
-`ON_SET_ATTRIBUTE` theo dõi thay đổi qua các thao tác như setAttribute; `ON_GET_ATTRIBUTE` còn ghi các attribute đã đọc; `ALWAYS` ghi tất cả theo semantics save mode. Xem [SaveMode](https://docs.spring.io/spring-session/docs/3.5.0/api/org/springframework/session/SaveMode.html).
+`ON_SET_ATTRIBUTE` tracks changes made through calls like `setAttribute`; `ON_GET_ATTRIBUTE` also saves attributes that were read; `ALWAYS` writes all attributes per save-mode semantics. See [SaveMode](https://docs.spring.io/spring-session/docs/3.5.0/api/org/springframework/session/SaveMode.html).
 
-### 10.2. Object mutable cần được cập nhật rõ ràng
+### 10.2. Mutable Objects Must Be Updated Explicitly
 
-Cách dễ gây hiểu nhầm:
+A common trap:
 
 ```java
 Preferences preferences = session.getAttribute("common.preferences");
 preferences.setTheme("dark");
-// Không gọi session.setAttribute(...).
+// Forgot to call session.setAttribute(...).
 ```
 
-Với policy theo set attribute, đừng giả định mọi thay đổi sâu trong object sẽ tự được phát hiện như dirty checking của JPA. Dùng object nhỏ/immutable hoặc set lại attribute theo hợp đồng save mode:
+Under attribute-set tracking, never assume deep mutations inside mutable objects are detected automatically like JPA dirty checking. Store small immutable objects or explicitly call `setAttribute` per save-mode contract:
 
 ```java
 session.setAttribute("common.ui.theme", "dark");
 ```
 
-Chọn ALWAYS có thể ghi nhiều hơn, nhưng không phải phương án tự động chống mọi lost update.
+Switching to `ALWAYS` writes more frequently, yet still does not prevent lost updates across concurrent requests.
 
-### 10.3. Chia session không khóa các request cùng người dùng
+### 10.3. Sharing Sessions Does Not Lock Concurrent Requests from the Same User
 
 ```text
-A đọc counter trong session = 5
-B đọc counter trong session = 5
-A lưu counter = 6
-B lưu counter = 6
+A reads session counter = 5
+B reads session counter = 5
+A saves counter = 6
+B saves counter = 6
 ```
 
-Hai lượt tăng chỉ để lại kết quả 6. `synchronized(session)` trong một JVM không phối hợp được với JVM khác. Flush immediate cũng không biến phép đọc–tính–ghi đó thành nguyên tử.
+Two increments yield 6. `synchronized(session)` inside one JVM cannot coordinate across separate JVMs. Immediate flushing does not make read–compute–write atomic either.
 
-Không đặt số dư, tồn kho, bộ đếm giao dịch hoặc bất biến quan trọng dưới dạng object session rồi kỳ vọng distributed session sẽ bảo vệ chúng. Đưa dữ liệu nghiệp vụ vào kho có kiểm tra version, thao tác nguyên tử hoặc transaction phù hợp; session chỉ giữ định danh cần thiết.
+Never store balances, inventory, transaction counters, or critical invariants as session objects expecting distributed sessions to protect them. Keep business state in stores with version checks, atomic operations, or proper transactions; store only required identifiers in sessions.
 
-### 10.4. Logout và request đang bay
+### 10.4. Logout vs. In-Flight Requests
 
-Một request có thể đã tải session trước khi request khác invalidate. Phần xử lý đã bắt đầu không tự bị hủy chỉ vì session bị xóa ở repository. Ngoài vấn đề ghi lại dữ liệu theo repository, còn có tác động ngoài Redis đã được request cũ thực hiện.
+One request may load a session right before another request invalidates it. Work already started does not automatically abort simply because the session disappeared from the repository. Beyond repository overwrites, earlier requests may already have triggered external side effects.
 
-Nếu hành động nhạy cảm yêu cầu thu hồi có hiệu lực chặt, cần cơ chế kiểm tra quyền/trạng thái tại thời điểm chấp nhận tác động, chẳng hạn auth version hoặc trạng thái tài khoản từ nguồn có thẩm quyền. Không chỉ dựa vào việc xóa cookie hoặc nhận một event logout để dừng mọi request đồng thời.
+When sensitive actions require strict revocation, validate authorization/state at the moment of execution—such as checking an auth version or account status from an authoritative store. Never rely solely on deleting cookies or firing a logout event to halt concurrent requests.
 
-## 11. Chia sẻ đăng nhập cần hợp đồng bảo mật chung
+## 11. Sharing Logins Requires a Shared Security Contract
 
-Nếu hai ứng dụng cùng khôi phục một security context, chúng cần tương thích về principal, authority, serializer và policy xác thực. Đồng thời, mỗi ứng dụng vẫn phải thực hiện phân quyền cho tài nguyên của nó.
+If two applications reconstruct the same security context, they must stay compatible across principal types, authorities, serializers, and authentication policies. Each application must still enforce authorization for its own resources.
 
-Các quyết định cần chốt gồm:
+Decisions to lock down include:
 
-- Ai được tạo và thay đổi thông tin authentication dùng chung?
-- Đổi mật khẩu hoặc thu hồi quyền làm các phiên đang sống thay đổi thế nào?
-- Session ID được đổi khi authentication thay đổi theo strategy nào?
-- Logout ở một ứng dụng có ý nghĩa logout toàn phạm vi hay chỉ ứng dụng đó?
-- Các ứng dụng xử lý CSRF và các attribute bảo mật chung ra sao?
-- Khi một ứng dụng cũ không deserialize được session mới, policy có buộc đăng nhập lại không?
+- Who is allowed to create or modify shared authentication state?
+- How do password changes or permission revocations affect active sessions?
+- What session fixation strategy rotates session IDs upon authentication changes?
+- Does logout in one app end the global session or only that app's local state?
+- How do apps handle CSRF tokens and shared security attributes?
+- When an older app cannot deserialize a newer session, does policy force re-login?
 
-Spring Security có các chiến lược chống session fixation và quản lý security context; cần dùng đúng luồng của phiên bản đang triển khai. Không tự đặt session ID theo user ID hoặc một giá trị có thể đoán để “dễ chia sẻ”. Xem [Spring Security Session Management](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/session-management.html).
+Spring Security provides built-in session fixation protection and security context persistence; follow the flows for your deployed version. Never assign predictable session IDs derived from user IDs just "to make sharing easy." See [Spring Security Session Management](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/session-management.html).
 
-Một ứng dụng có quyền đọc session của ứng dụng khác không tự được phép tin mọi attribute tùy biến làm quyền truy cập. Chia sẻ trạng thái cũng là chia sẻ một ranh giới tin cậy; cần đánh giá kiến trúc đó trước khi triển khai.
+Permission to read another app's session does not mean an app can blindly trust arbitrary custom attributes for access control. Sharing state means sharing a trust boundary; review that architecture before shipping.
 
-## 12. Vận hành và kiểm chứng
+## 12. Operations and Verification
 
-### 12.1. Các tín hiệu cần quan sát
+### 12.1. Signals to Monitor
 
-| Tín hiệu | Vấn đề có thể phát hiện |
+| Signal | Potential Issue Detected |
 |---|---|
-| Tốc độ tạo phiên và số phiên sống | Endpoint vô tình tạo session hoặc lưu lượng bot |
-| Kích thước attribute/session | Object lớn, tăng chi phí serialize và RAM |
-| Latency đọc/save session | Redis/network hoặc ứng dụng quá tải |
-| Lỗi deserialize | Rollout không tương thích, class thiếu hoặc dữ liệu hỏng |
-| Session miss và đăng nhập lại bất thường | Cookie, namespace, expiration, eviction hoặc failover |
-| Lỗi/index/event cleanup | Repository/topology/notifications không phù hợp |
-| Queue và connection client | Thiếu tài nguyên hoặc phụ thuộc Redis gián đoạn |
+| Session creation rate and active session count | Endpoints accidentally creating sessions or bot traffic |
+| Attribute/session payload size | Oversized objects inflating serialization and RAM |
+| Session read/save latency | Redis, network, or application overload |
+| Deserialization errors | Incompatible rollout, missing classes, or corrupted payloads |
+| Session misses and unexpected re-logins | Cookie, namespace, expiration, eviction, or failover issues |
+| Index/event cleanup errors | Misconfigured repository, topology, or notifications |
+| Client queues and connection usage | Resource exhaustion or Redis disruptions |
 
-Dùng số liệu tổng hợp, không gắn session ID đầy đủ thành label metric có cardinality cao. Một label mỗi session vừa tốn tài nguyên vừa có thể đưa định danh nhạy cảm vào hệ quan sát.
+Use aggregated metrics rather than attaching full session IDs as high-cardinality metric labels. Per-session labels explode metric cardinality and leak sensitive session identifiers into observability systems.
 
-Redis không sẵn sàng cần một policy rõ. Không âm thầm chuyển mỗi instance sang session RAM cục bộ nếu ứng dụng vẫn cam kết chia phiên; điều đó tạo nhiều trạng thái không còn nhất quán. Với request cần authentication, phân biệt phụ thuộc không sẵn sàng với bằng chứng người dùng không có quyền.
+Define an explicit policy when Redis is unavailable. Never silently fall back to local JVM RAM sessions if the system promises shared sessions, as that fragments user state inconsistently. For authenticated requests, distinguish dependency unavailability from proof that a user lacks authorization.
 
-### 12.2. Ma trận thử nghiệm
+### 12.2. Verification Matrix
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Confirm |
 |---|---|
-| A tạo phiên, B đọc sau response | Cùng dữ liệu với đúng cookie/kho/namespace |
-| B dùng namespace khác | Không vô tình nhận dữ liệu A, cookie không bị ghi đè gây vòng mất phiên |
-| Cookie path/domain không phù hợp | Chẩn đoán ở browser trước khi sửa Redis |
-| Dừng A | B tiếp tục dùng dữ liệu đã được lưu |
-| Hai request cập nhật cùng attribute | Hành vi xung đột đúng với hợp đồng, không giả định transaction |
-| Phiên hết idle timeout | API không trả phiên hết hạn chỉ vì key vật lý còn |
-| Invalidate và request đồng thời | Hiểu phạm vi logout, bảo vệ tác động nhạy cảm |
-| A cũ/B mới cùng hoạt động | Tương thích deserialize và ý nghĩa attribute hai chiều |
-| Redis failover hoặc mất dữ liệu thử nghiệm | Hành vi phù hợp mục tiêu phục hồi và đăng nhập lại |
-| Đổi serializer/namespace | Có migration và rollback được kiểm chứng |
+| A creates session, B reads after response | Identical data when cookie, store, and namespace align |
+| B uses a different namespace | Does not read A's data; cookies do not overwrite into a session-loss loop |
+| Mismatched cookie path/domain | Diagnose in browser tools before blaming Redis |
+| Stop instance A | Instance B continues using persisted session state |
+| Two concurrent requests update the same attribute | Conflict behavior matches contract without assuming transactions |
+| Session passes idle timeout | API rejects expired sessions even if physical keys linger temporarily |
+| Invalidate alongside concurrent requests | Logout scope understood; sensitive actions remain protected |
+| Old A / new B running together | Bidirectional deserialization and attribute semantics hold |
+| Redis failover or simulated data loss | Behavior meets recovery and re-login objectives |
+| Serializer/namespace change | Tested migration and rollback path |
 
-Các thử lỗi hạ tầng chỉ thực hiện ở môi trường được phép. Không xóa key session hoặc đổi CONFIG trên Redis thật để tạo một phép thử nhanh.
+Perform infrastructure fault tests only in authorized environments. Never delete session keys or modify `CONFIG` on production Redis just for a quick check.
 
-### 12.3. Bài thực hành thiết kế
+### 12.3. Design Exercise
 
-Dùng ví dụ A/B, sau đó lập một hợp đồng cho hai ứng dụng giả định shop và portal:
+Using the A/B example, draft a sharing contract for two hypothetical apps, `shop` and `portal`:
 
 ```text
-Mục tiêu: chia preference, chia authentication hay SSO với phiên riêng?
+Goal: sharing preferences, sharing authentication, or SSO with separate sessions?
 Cookie: name, host/domain, path, Secure, HttpOnly, SameSite.
-Redis: factory/topology, namespace, credentials và quyền.
-Repository: default hay indexed, cần index/event nào?
-Dữ liệu: attribute, kiểu, schema, owner và giới hạn kích thước.
-Thời hạn: idle timeout, cookie lifetime và giới hạn tuyệt đối nếu có.
-Concurrency: attribute nào cho phép ghi đè, dữ liệu nào phải chuyển ra kho nghiệp vụ?
-Rollout: phiên bản cũ/mới và serializer tương thích thế nào?
-Logout: phạm vi, request đang bay và thu hồi quyền.
-Sự cố: Redis unavailable, failover, eviction và cách khôi phục.
+Redis: factory/topology, namespace, credentials, and ACLs.
+Repository: default or indexed, and which indexes/events are needed?
+Data: attributes, types, schemas, owners, and size caps.
+Lifetimes: idle timeout, cookie lifetime, and absolute max if any.
+Concurrency: which attributes tolerate overwrites, and what moves to business stores?
+Rollout: how old/new versions and serializers stay compatible?
+Logout: scope, in-flight requests, and permission revocation.
+Failures: Redis unavailable, failover, eviction, and recovery path.
 ```
 
-Đầu ra cần chứng minh rằng request tới instance khác vẫn dùng được phiên theo đúng policy, đồng thời các ứng dụng chỉ chia sẻ phần trạng thái mà chúng có khả năng cùng quản lý. Redis cung cấp kho chung; cookie, schema, vòng đời và ranh giới tin cậy quyết định việc chia sẻ đó có hoạt động đúng hay không.
+The output should prove that requests routed to another instance use sessions strictly according to policy, while apps share only the state they can safely co-manage. Redis supplies the shared backing store; cookies, schemas, lifecycles, and trust boundaries determine whether sharing actually works reliably.

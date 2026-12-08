@@ -1,34 +1,34 @@
-# Dependency convergence, phiên bản bị cấm và phụ thuộc trùng trong Maven
+# Dependency Convergence, Banned Versions, and Duplicate Dependencies in Maven
 
-## 1. Mục tiêu: biến rủi ro dependency thành cổng chất lượng
+## 1. Objective: Turning Dependency Risks into a Quality Gate
 
-Maven tự giải quyết các dependency trực tiếp và bắc cầu để tạo classpath khi biên dịch, kiểm thử và chạy ứng dụng. Việc build thành công **không có nghĩa** dependency graph của project đã tuân thủ chính sách phiên bản, bảo mật hoặc không có class trùng.
+Maven automatically resolves direct and transitive dependencies to assemble the classpath for compiling, testing, and running an application. A successful build **does not mean** the project's dependency graph complies with version policies, security rules, or is free of duplicate classes.
 
-Ba vấn đề phải phân biệt:
+Three distinct problems must be separated:
 
-1. **Dependency convergence**: các đường dẫn dependency khác nhau cùng yêu cầu một artifact nhưng ở **những version khác nhau**. Maven có thể chọn một version duy nhất bằng dependency mediation, nhưng sự bất đồng trong graph vẫn tồn tại.
-2. **Phiên bản/artifact bị cấm**: một dependency (trực tiếp hoặc bắc cầu) khớp quy tắc không được phép sử dụng, ví dụ bản `org.slf4j:slf4j-simple:2.0.12` bị cấm **theo chính sách minh họa** của dự án.
-3. **Phụ thuộc trùng** có ít nhất hai nghĩa:
-   - **Duplicate POM declaration**: cùng `groupId:artifactId:type:classifier` được khai báo nhiều lần trong `<dependencies>` của một POM.
-   - **Duplicate classes**: hai JAR **khác nhau** chứa cùng một tên class, ví dụ cùng có entry `org/apache/commons/logging/Log.class`.
+1. **Dependency convergence**: different dependency paths request the same artifact at **different versions**. Maven can pick a single version via dependency mediation, yet disagreement within the graph still exists.
+2. **Banned versions/artifacts**: a dependency (direct or transitive) matches a disallowed rule, for example `org.slf4j:slf4j-simple:2.0.12` banned **by the project's illustrative policy**.
+3. **Duplicate dependencies** have at least two meanings:
+   - **Duplicate POM declaration**: the same `groupId:artifactId:type:classifier` is declared multiple times inside a POM's `<dependencies>`.
+   - **Duplicate classes**: two **different** JARs contain the same class name, for example both containing `org/apache/commons/logging/Log.class`.
 
-Các hiện tượng này **không đồng nghĩa**, không do cùng một Enforcer rule phát hiện, và có cách sửa khác nhau.
+These phenomena **are not synonymous**, are not caught by the same Enforcer rule, and have different fixes.
 
-Bài học tập trung vào **Maven Enforcer Plugin** như một quality gate tự động, với các rules:
+This lesson focuses on the **Maven Enforcer Plugin** as an automated quality gate, using these rules:
 
 - `dependencyConvergence`.
 - `bannedDependencies`.
 - `banDuplicatePomDependencyVersions`.
-- `banDuplicateClasses` từ **MojoHaus Extra Enforcer Rules** (không phải rule built-in).
-- Quy tắc bổ sung khi cần: `requireUpperBoundDeps` và `banDynamicVersions`.
+- `banDuplicateClasses` from **MojoHaus Extra Enforcer Rules** (not a built-in rule).
+- Supplemental rules when needed: `requireUpperBoundDeps` and `banDynamicVersions`.
 
-Sau bài này, bạn có thể thiết kế cổng chất lượng ở phase `validate`, đọc lỗi Enforcer, phân tích bằng `dependency:tree`, sửa bằng version alignment, BOM, exclusions hoặc loại dependency khai báo sai, rồi tích hợp kiểm tra vào CI.
+After this lesson, you will be able to design a quality gate at the `validate` phase, read Enforcer errors, inspect with `dependency:tree`, fix issues via version alignment, BOMs, exclusions, or removing invalid declarations, and integrate checks into CI.
 
-Ví dụ dùng **Java 17+**, Maven 3.9.x, Apache Maven Enforcer Plugin **3.6.3** và MojoHaus Extra Enforcer Rules **1.12.1**. Các version được ghim để bài có thể tái lập; không hiểu chúng là lời khẳng định về mọi phiên bản mới nhất ở tương lai.
+Examples use **Java 17+**, Maven 3.9.x, Apache Maven Enforcer Plugin **3.6.3**, and MojoHaus Extra Enforcer Rules **1.12.1**. Versions are pinned for reproducibility; do not interpret them as claims about all future latest releases.
 
-## 2. Vì sao BUILD SUCCESS chưa chắc đủ?
+## 2. Why Is `BUILD SUCCESS` Not Always Enough?
 
-Một ví dụ dependency graph:
+An example dependency graph:
 
 ~~~text
 my-app
@@ -38,62 +38,62 @@ my-app
     └── shared-api:2.0
 ~~~
 
-Maven không đơn giản đưa cả hai version của cùng một artifact vào classpath. Cơ chế **dependency mediation** xác định version được chọn dựa trên quy tắc độ gần:
+Maven does not simply put both versions of the same artifact on the classpath. **Dependency mediation** determines the winning version by proximity rules:
 
-- Version ở dependency path **gần root project hơn** thường thắng (nearest definition).
-- Nếu cùng khoảng cách, **khai báo xuất hiện trước** thường thắng.
-- Khai báo dependency trực tiếp và `dependencyManagement` có thể điều khiển kết quả theo quy tắc Maven.
+- The version on the dependency path **closer to the root project** usually wins (nearest definition).
+- At equal depth, the **first declaration** usually wins.
+- Direct dependency declarations and `dependencyManagement` can steer the outcome according to Maven rules.
 
-Do đó, ứng dụng có thể compile với `shared-api:1.0` trong khi một thư viện được biên dịch dựa trên `shared-api:2.0`. Không phải mọi mismatch đều lập tức thất bại; một số chỉ phát sinh khi chạy tới code path có binary incompatibility, ví dụ `NoSuchMethodError`, `NoClassDefFoundError` hoặc lỗi resource/service provider.
+Consequently, the app may compile against `shared-api:1.0` while one library was compiled against `shared-api:2.0`. Not every mismatch fails immediately; some surface only at runtime when executing a code path with binary incompatibility, such as `NoSuchMethodError`, `NoClassDefFoundError`, or resource/service provider failures.
 
-**Enforcer không thay thế Maven Resolver.** Nó không tự sửa dependency graph hay tự tăng version. Nó **đánh giá graph/chính sách** và làm build thất bại để developer phải quyết định cách xử lý.
+**Enforcer does not replace the Maven Resolver.** It does not rewrite the dependency graph or upgrade versions automatically. It **evaluates the graph/policy** and fails the build so developers must decide how to resolve it.
 
-## 3. Bốn loại vi phạm: bảng phân biệt
+## 3. Four Violation Types: Comparison Table
 
-| Vấn đề | Tình huống | Rule phù hợp | Phạm vi kiểm tra |
+| Issue | Scenario | Appropriate Rule | Inspection Scope |
 | --- | --- | --- | --- |
-| Version không hội tụ | A → C:1.0 và B → C:2.0 | `dependencyConvergence` | Đường dẫn/version trong dependency tree |
-| Artifact hoặc version bị cấm | `legacy-lib:1.5` không được dùng | `bannedDependencies` | Dependencies theo include/exclude pattern, trực tiếp/bắc cầu |
-| Khai báo dependency lặp | Hai khai báo cùng GA/type/classifier trong POM | `banDuplicatePomDependencyVersions` | Khai báo trong POM project |
-| Class trùng giữa các JAR | JAR X và Y đều chứa `p/q/Service.class` | `banDuplicateClasses` (extra rule) | Nội dung class entries của dependency JARs |
+| Non-convergent versions | A -> C:1.0 and B -> C:2.0 | `dependencyConvergence` | Paths/versions in the dependency tree |
+| Banned artifact or version | `legacy-lib:1.5` is disallowed | `bannedDependencies` | Dependencies matching include/exclude patterns, direct/transitive |
+| Duplicate dependency declaration | Two entries with same GA/type/classifier in POM | `banDuplicatePomDependencyVersions` | Declarations in the project POM |
+| Duplicate classes across JARs | JAR X and Y both contain `p/q/Service.class` | `banDuplicateClasses` (extra rule) | Class entries inside dependency JARs |
 
-Một dependency tree **hội tụ hoàn toàn** vẫn có thể chứa **hai JAR khác coordinates nhưng cùng class**. Ngược lại, một POM không có dependency declaration trùng vẫn có thể có version conflict ở transitive dependencies.
+A **fully converged** dependency tree can still contain **two JARs with different coordinates carrying the same class**. Conversely, a POM with no duplicate declarations can still have version conflicts in transitive dependencies.
 
-Không dùng một rule để thay thế tất cả những kiểm tra còn lại.
+Never use one rule as a substitute for all the other checks.
 
-## 4. Cơ chế Maven Enforcer Plugin
+## 4. How the Maven Enforcer Plugin Works
 
-Maven Enforcer Plugin chạy những **rules** do bạn cấu hình. Goal chính là:
+The Maven Enforcer Plugin runs the **rules** you configure. Its main goal is:
 
 ~~~text
 org.apache.maven.plugins:maven-enforcer-plugin:enforce
 ~~~
 
-Goal `enforce` được thiết kế để gắn vào Maven lifecycle; **phase mặc định là `validate`** theo metadata của plugin. Khi plugin được khai báo với execution/goal phù hợp, lệnh:
+The `enforce` goal is designed to bind to the Maven lifecycle; its **default phase is `validate`** per plugin metadata. When the plugin is declared with an execution and goal, the command:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-thường thực hiện Enforcer rất sớm, **trước compile/test/package**.
+typically runs Enforcer very early, **before compile/test/package**.
 
-Nếu một rule báo vi phạm và `fail=true`, Maven kết thúc với mã thoát lỗi; CI nên xem đây là một **quality gate failure**.
+If a rule reports a violation and `fail=true`, Maven terminates with a nonzero exit code; CI should treat this as a **quality gate failure**.
 
-Các tùy chọn quan trọng:
+Key options:
 
-- `<fail>true</fail>`: build fail khi rule không đạt; đây là giá trị mặc định.
-- `<failFast>false</failFast>`: cho phép tiếp tục đánh giá nhiều rules để thu thập lỗi thay vì dừng ngay tại lỗi đầu tiên; mặc định false ở goal.
-- `<skip>true</skip>` hoặc CLI `-Denforcer.skip=true`: **bỏ qua cổng chất lượng**, chỉ dùng trong tình huống có kiểm soát để chẩn đoán, không dùng trong CI chính thức.
-- `<rules>...</rules>`: tập rule có hiệu lực.
-- Plugin có thể chạy **một lần trên mỗi module** trong reactor, không phải một kiểm tra duy nhất cho toàn repository.
+- `<fail>true</fail>`: fails the build on rule failure; this is the default.
+- `<failFast>false</failFast>`: continues evaluating remaining rules to collect multiple errors instead of stopping at the first failure; defaults to `false` on the goal.
+- `<skip>true</skip>` or CLI `-Denforcer.skip=true`: **bypasses the quality gate**; use only under controlled diagnostic conditions, never in official CI.
+- `<rules>...</rules>`: the active set of rules.
+- The plugin can execute **once per module** in a reactor rather than as a single repository-wide check.
 
-**Quan trọng với parent POM:** chỉ đặt plugin trong `<pluginManagement>` chủ yếu cung cấp version/configuration **khi plugin được dùng**. Muốn thực sự chạy execution, khai báo plugin trong `<build><plugins>` của parent hoặc module, với inheritance theo chính sách của repo.
+**Important for parent POMs:** placing a plugin only in `<pluginManagement>` mainly supplies version/configuration **when the plugin is used**. To actually run the execution, declare the plugin in `<build><plugins>` of the parent or modules, with inheritance aligned to repository policy.
 
-## 5. Dependency convergence hoạt động ra sao?
+## 5. How Does Dependency Convergence Work?
 
-Rule `dependencyConvergence` yêu cầu những đường dẫn dẫn tới cùng một dependency artifact thống nhất version. Nó xem **graph đã khai báo/resolved paths**, chứ không chỉ hỏi Maven cuối cùng chọn version nào cho classpath.
+The `dependencyConvergence` rule requires paths leading to the same dependency artifact to agree on a single version. It inspects the **declared/resolved paths in the graph**, not just which version Maven ultimately places on the classpath.
 
-Ví dụ:
+Example:
 
 ~~~text
 policy-demo:1.0.0
@@ -102,23 +102,23 @@ policy-demo:1.0.0
     └── org.slf4j:slf4j-api:2.0.12    (transitive)
 ~~~
 
-Theo nguyên tắc nearest definition, Maven thường chọn `slf4j-api:2.0.13` vì nó là dependency trực tiếp. Nhưng hai đường dẫn vẫn **yêu cầu** 2.0.13 và 2.0.12. Enforcer `dependencyConvergence` sẽ phát hiện xung đột, ngay cả khi Maven đã loại version 2.0.12 khỏi classpath hiệu dụng bằng mediation.
+By nearest definition, Maven typically chooses `slf4j-api:2.0.13` because it is a direct dependency. Yet the two paths still **request** 2.0.13 and 2.0.12. Enforcer `dependencyConvergence` detects this conflict even though Maven excluded version 2.0.12 from the effective classpath via mediation.
 
-Đây là điểm cốt lõi của **convergence**: không chỉ ép runtime có đúng một JAR, mà còn yêu cầu **mọi đường dẫn dependency liên quan nhất quán**.
+That is the core idea of **convergence**: not merely forcing a single JAR at runtime, but requiring **all relevant dependency paths to align**.
 
-### Mismatch không luôn gây lỗi runtime ngay lập tức
+### Mismatches Do Not Always Cause Immediate Runtime Failures
 
-Với hai phiên bản gần nhau của SLF4J, một ứng dụng đơn giản có thể chạy được mặc dù Enforcer thất bại. Việc có thể chạy một code path **không chứng minh** các thư viện hoàn toàn tương thích hoặc policy được đáp ứng.
+With two nearby SLF4J versions, a simple app may still run even though Enforcer fails. Successfully executing one code path **does not prove** the libraries are completely compatible or that policy is met.
 
-Đừng đưa ra dự đoán “chắc chắn NoSuchMethodError” nếu chưa có bằng chứng. Enforcer là kiểm tra tính nhất quán của graph; runtime error phụ thuộc những API thực sự được dùng.
+Do not predict "this will definitely throw `NoSuchMethodError`" without evidence. Enforcer checks graph consistency; runtime errors depend on which APIs are actually invoked.
 
-### Cú pháp cấu hình cơ bản
+### Basic Configuration Syntax
 
 ~~~xml
 <dependencyConvergence/>
 ~~~
 
-Hoặc khi cần tùy chỉnh:
+Or when customization is needed:
 
 ~~~xml
 <dependencyConvergence>
@@ -126,13 +126,13 @@ Hoặc khi cần tùy chỉnh:
 </dependencyConvergence>
 ~~~
 
-`uniqueVersions=false` là hành vi mặc định: với SNAPSHOT, so sánh logical SNAPSHOT versions thay vì các timestamped build identifiers. Chỉ đặt true khi chính sách muốn phân biệt timestamped SNAPSHOT artifacts.
+`uniqueVersions=false` is the default: for SNAPSHOTs, logical SNAPSHOT versions are compared rather than timestamped build identifiers. Set to `true` only when policy requires distinguishing timestamped SNAPSHOT artifacts.
 
-### Các scope mặc định
+### Default Scopes
 
-Theo tài liệu rule, `dependencyConvergence` **mặc định loại `provided` và `test` khỏi phạm vi tính lỗi** qua `excludedScopes`. Nếu dự án cần chặn conflict cả ở test classpath, cân nhắc cấu hình scope theo tài liệu tương ứng thay vì mặc định cho rằng mọi test-only mismatch đều bị chặn.
+According to rule documentation, `dependencyConvergence` **excludes `provided` and `test` from error calculations by default** via `excludedScopes`. If a project needs to block conflicts on the test classpath as well, configure scopes per documentation rather than assuming all test-only mismatches are caught.
 
-Ví dụ chỉ quan tâm một số nhóm:
+Example focusing on specific groups:
 
 ~~~xml
 <dependencyConvergence>
@@ -143,13 +143,13 @@ Ví dụ chỉ quan tâm một số nhóm:
 </dependencyConvergence>
 ~~~
 
-Đây là **đoạn rule configuration**, không phải một POM đầy đủ. `includes` giới hạn artifacts cần check; `excludes` tạo ngoại lệ. Đừng tạo ngoại lệ quá rộng chỉ để pipeline xanh: bạn có thể che một conflict thật.
+This is a **rule configuration snippet**, not a full POM. `includes` narrows the artifacts checked; `excludes` creates exceptions. Do not create overly broad exceptions just to make the pipeline green: you may hide a real conflict.
 
-## 6. Phiên bản bị cấm: bannedDependencies
+## 6. Banned Versions: `bannedDependencies`
 
-Rule built-in `bannedDependencies` làm build fail nếu một dependency khớp danh sách `<excludes>`, trừ những ngoại lệ xác định trong `<includes>`.
+The built-in `bannedDependencies` rule fails the build if a dependency matches `<excludes>`, minus exceptions defined in `<includes>`.
 
-Ví dụ policy **minh họa, không phải advisory bảo mật**:
+**Illustrative policy example (not a security advisory):**
 
 ~~~xml
 <bannedDependencies>
@@ -162,50 +162,50 @@ Ví dụ policy **minh họa, không phải advisory bảo mật**:
 </bannedDependencies>
 ~~~
 
-Ý nghĩa: không được có dependency có coordinates `org.slf4j:slf4j-simple` ở **chính xác version 2.0.12** trong graph theo scope mà rule kiểm tra.
+Meaning: no dependency with coordinates `org.slf4j:slf4j-simple` at **exact version 2.0.12** may appear in the graph scopes inspected by the rule.
 
-**Không khẳng định version 2.0.12 có CVE.** Ở đây nó chỉ là phiên bản bị **chính sách bài lab** từ chối. Trong dự án thật, danh sách banned versions cần dựa trên quyết định kỹ thuật, bảo mật, license, tổ chức hoặc compatibility có căn cứ.
+**This does not assert version 2.0.12 has a CVE.** Here it is simply a version disallowed by **the lab's policy**. In real projects, banned version lists should rest on documented technical, security, licensing, organizational, or compatibility decisions.
 
-### searchTransitive
+### `searchTransitive`
 
-Mặc định:
+Default:
 
 ~~~xml
 <searchTransitive>true</searchTransitive>
 ~~~
 
-Có nghĩa cả dependencies trực tiếp **và bắc cầu** có thể bị kiểm tra. Nếu chỉ muốn kiểm tra direct dependencies:
+Meaning both direct **and transitive** dependencies are checked. To check direct dependencies only:
 
 ~~~xml
 <searchTransitive>false</searchTransitive>
 ~~~
 
-Đừng tắt kiểm tra transitive nếu policy là “không cho artifact này xuất hiện trên runtime classpath”, vì artifact có thể lọt vào qua một third-party library.
+Do not disable transitive checking if your policy is "keep this artifact off the runtime classpath," because a third-party library could bring it in.
 
-### Banned coordinates có định dạng gì?
+### Banned Coordinate Format
 
-Tài liệu Maven Enforcer mô tả:
+Maven Enforcer documentation specifies:
 
 ~~~text
 groupId[:artifactId][:version][:type][:scope][:classifier]
 ~~~
 
-Các trường sau `groupId` là tùy chọn. Có thể dùng wildcard `*` để khớp một phần hoặc toàn bộ segment.
+Segments after `groupId` are optional. Wildcards `*` can match partial or full segments.
 
-Ví dụ:
+Examples:
 
-| Pattern | Ý nghĩa chính |
+| Pattern | Primary Meaning |
 | --- | --- |
-| `org.legacy` | Cấm mọi artifact trong groupId cụ thể |
-| `org.legacy:old-api` | Cấm artifactId cụ thể bất kể version |
-| `org.slf4j:slf4j-simple:[2.0.12]` | Cấm đúng version 2.0.12 |
-| `org.example:lib:[1.0,2.0)` | Cấm các version ≥1.0 và dưới 2.0 |
-| `org.example:*:*:jar:test` | Cấm JAR artifacts của group ở test scope |
-| `org.example:*:[3.0,)` | Cấm version 3.0 trở lên, nếu đó thực sự là policy |
+| `org.legacy` | Ban every artifact in a specific `groupId` |
+| `org.legacy:old-api` | Ban a specific `artifactId` regardless of version |
+| `org.slf4j:slf4j-simple:[2.0.12]` | Ban exact version 2.0.12 |
+| `org.example:lib:[1.0,2.0)` | Ban versions >= 1.0 and below 2.0 |
+| `org.example:*:*:jar:test` | Ban JAR artifacts from the group in `test` scope |
+| `org.example:*:[3.0,)` | Ban versions 3.0 and above, if that is the actual policy |
 
-**Lưu ý Maven/Enforcer version range:** một version viết trần như `2.0.12` ở pattern không nên mặc định được hiểu là “chỉ đúng 2.0.12”. Tài liệu `bannedDependencies` giải thích version trần có thể mang ý nghĩa **ngưỡng tối thiểu**; muốn chặn đúng một version, viết **`[2.0.12]`**.
+**Maven/Enforcer version range note:** a bare version like `2.0.12` in a pattern should not be assumed to mean "only exact 2.0.12." The `bannedDependencies` documentation explains that a bare version can mean **a minimum threshold**; to ban a single exact version, write **`[2.0.12]`**.
 
-### includes là ngoại lệ, không phải allowlist độc lập
+### `includes` Is an Exception List, Not a Standalone Allowlist
 
 ~~~xml
 <bannedDependencies>
@@ -218,13 +218,13 @@ Ví dụ:
 </bannedDependencies>
 ~~~
 
-Ở đây `includes` loại một artifact khỏi tập đã bị `excludes` match. Nếu không có `excludes`, chỉ có `includes` **không** tạo ra chính sách “chỉ cho phép đúng danh sách này”.
+Here `includes` exempts an artifact from the set matched by `excludes`. Without `excludes`, `includes` alone **does not** create an "allow only this exact list" policy.
 
-Để xây allowlist nghiêm ngặt, phải thiết kế pattern/ngoại lệ chính xác và kiểm tra trên actual resolved graph.
+To build a strict allowlist, design patterns/exceptions carefully and test against the actual resolved graph.
 
-## 7. Phụ thuộc trùng loại 1: duplicate POM declarations
+## 7. Duplicate Dependency Type 1: Duplicate POM Declarations
 
-Trong cùng một POM:
+In the same POM:
 
 ~~~xml
 <dependencies>
@@ -241,27 +241,27 @@ Trong cùng một POM:
 </dependencies>
 ~~~
 
-Đây là **hai khai báo cùng GA/type/classifier**. Chúng không trở thành “hai dependency khác nhau” chỉ vì version khác nhau.
+These are **two declarations with the same GA/type/classifier**. They do not become "two distinct dependencies" merely because their versions differ.
 
-Maven model yêu cầu dependency declarations trong một danh sách phải có unique key dựa trên:
+The Maven model expects dependency declarations within a list to have a unique key based on:
 
 ~~~text
 groupId : artifactId : type : classifier
 ~~~
 
-`banDuplicatePomDependencyVersions` phát hiện dạng khai báo trùng này và làm build fail theo cấu hình. Maven 3 có thể cảnh báo ngay ở bước đọc model, nhưng **không nên dựa vào warning** làm quality gate. Maven version khác có thể xử lý invalid model nghiêm hơn.
+`banDuplicatePomDependencyVersions` detects this duplicate declaration pattern and fails the build as configured. Maven 3 may emit a warning while reading the model, but **you should not rely on warnings** as a quality gate. Other Maven versions may handle invalid models more strictly.
 
-**Điểm dễ hiểu nhầm:** tên rule chứa chữ “Versions”, nhưng vấn đề là **khai báo trùng key**, kể cả hai khai báo dùng cùng một version. Rule này không phải công cụ quét những class trùng giữa nhiều JAR.
+**Common pitfall:** the rule name contains the word "Versions," yet the issue is **duplicate key declarations**, even when both declarations specify the exact same version. This rule is not a scanner for duplicate classes across JARs.
 
-Cách sửa:
+How to fix:
 
-- Giữ **một khai báo duy nhất** trong `<dependencies>`.
-- Nếu chỉ muốn gom version dùng chung, đặt version trong `<dependencyManagement>` của parent/BOM phù hợp.
-- Không thêm cùng dependency nhiều lần vì một lần cho compile và một lần cho test; đó thường là lỗi modeling.
+- Keep **a single declaration** inside `<dependencies>`.
+- To centralize shared version management, declare the version in `<dependencyManagement>` of the appropriate parent/BOM.
+- Never add the same dependency twice (once for compile and once for test); that is usually a modeling mistake.
 
-## 8. Phụ thuộc trùng loại 2: duplicate classes giữa các JAR
+## 8. Duplicate Dependency Type 2: Duplicate Classes Across JARs
 
-Hai artifact có thể có coordinates khác nhau nhưng lại chứa cùng tên fully qualified class:
+Two artifacts can have different coordinates yet contain the exact same fully qualified class name:
 
 ~~~text
 library-a.jar
@@ -271,17 +271,17 @@ library-b.jar
   └── org/apache/commons/logging/Log.class
 ~~~
 
-Java class loading có thể chọn implementation theo thứ tự classpath/module loader, làm behavior khó dự đoán; class bytecode khác nhau có thể gây `LinkageError`, `NoSuchMethodError` hoặc runtime behavior không tương thích.
+Java class loading may select an implementation based on classpath or module loader order, making behavior unpredictable; differing class bytecode can trigger `LinkageError`, `NoSuchMethodError`, or incompatible runtime behavior.
 
-**Maven dependency mediation không giải quyết hết vấn đề này**, vì hai JAR có **GA khác nhau**. Cơ chế chọn một version cho cùng GA không tự phát hiện trùng class với artifact tên khác.
+**Maven dependency mediation does not solve this completely**, because the two JARs have **different GAs**. Picking one version for the same GA does not detect class collisions with a differently named artifact.
 
-Rule phù hợp:
+Appropriate rule:
 
 ~~~xml
 <banDuplicateClasses/>
 ~~~
 
-Nhưng nó **không phải Enforcer built-in rule**. Phải thêm plugin dependency:
+However, it is **not a built-in Enforcer rule**. You must add a plugin dependency:
 
 ~~~xml
 <dependencies>
@@ -293,9 +293,9 @@ Nhưng nó **không phải Enforcer built-in rule**. Phải thêm plugin depende
 </dependencies>
 ~~~
 
-Đoạn này đặt **bên trong chính `<plugin>maven-enforcer-plugin</plugin>`**, không đặt vào project `<dependencies>`. Đây là hai classpaths khác nhau: Enforcer plugin cần nạp class của extra rule, nhưng ứng dụng Java không cần lấy extra-enforcer-rules làm runtime dependency.
+Place this block **inside `<plugin>maven-enforcer-plugin</plugin>` itself**, not inside project `<dependencies>`. These are two separate classpaths: the Enforcer plugin needs to load the extra rule class, whereas your Java application does not need `extra-enforcer-rules` as a runtime dependency.
 
-### Cách kiểm soát rule
+### Controlling the Rule
 
 ~~~xml
 <banDuplicateClasses>
@@ -304,36 +304,36 @@ Nhưng nó **không phải Enforcer built-in rule**. Phải thêm plugin depende
 </banDuplicateClasses>
 ~~~
 
-- `findAllDuplicates=true`: báo nhiều duplicate classes thay vì dừng khi thấy lỗi đầu.
-- `ignoreWhenIdentical=false`: kể cả hai class files giống byte-for-byte cũng bị coi là trùng. Đây là hành vi nghiêm ngặt và là mặc định.
-- `ignoreWhenIdentical=true`: cho phép trùng nếu bytecode giống hệt; chỉ bật khi có lý do và đánh giá runtime/classloader.
-- `ignoreClasses`: danh sách exceptions theo class name/wildcard.
-- `scopes`/`ignoredScopes`: điều khiển scopes được quét.
-- `searchTransitive`: theo cấu hình/rule docs, có thể kiểm tra transitive dependencies.
+- `findAllDuplicates=true`: reports multiple duplicate classes instead of stopping at the first error.
+- `ignoreWhenIdentical=false`: treats even byte-for-byte identical class files as duplicates. This is strict and the default behavior.
+- `ignoreWhenIdentical=true`: permits duplicates if bytecode is identical; enable only with clear justification and runtime/classloader review.
+- `ignoreClasses`: exception list by class name/wildcard.
+- `scopes`/`ignoredScopes`: controls which scopes are scanned.
+- `searchTransitive`: per rule configuration/docs, controls scanning transitive dependencies.
 
-Rule này xem **các class entries trong dependency artifacts**; không nên coi nó là một phép chứng minh tổng quát rằng application JAR/uber JAR cuối hoặc classpath của container hoàn toàn không có duplicate classes. Khi dùng shading, repackage hoặc framework loader riêng, cần bổ sung artifact/runtime checks.
+This rule inspects **class entries inside dependency artifacts**; do not treat it as a general proof that a final application JAR/uber JAR or container classpath is completely free of duplicate classes. When shading, repackaging, or using custom framework loaders, add artifact/runtime checks.
 
-## 9. Phân biệt duplicate declaration và duplicate class
+## 9. Distinguishing Duplicate Declarations from Duplicate Classes
 
-| Tiêu chí | Duplicate POM dependency | Duplicate class |
+| Criterion | Duplicate POM Dependency | Duplicate Class |
 | --- | --- | --- |
-| Đối tượng | Khai báo dependency trong POM | Class files trong dependency JARs |
-| Có nhất thiết cùng GA? | Có, theo dependency uniqueness key | Không |
-| Có cần hai version khác nhau? | Không | Không |
-| Maven model có thể cảnh báo? | Có | Không nhất thiết |
-| Built-in Enforcer rule? | Có | Không, cần extra-enforcer-rules |
-| Cách sửa | Bỏ khai báo lặp | Loại/exclude JAR trùng, đổi bridge, chỉnh packaging |
-| Có bị dependencyConvergence chặn? | Không phải mục đích của rule đó | Không phải mục đích của rule đó |
+| Target | Dependency declarations in POM | Class files inside dependency JARs |
+| Must share same GA? | Yes, by dependency uniqueness key | No |
+| Requires two different versions? | No | No |
+| May Maven model warn? | Yes | Not necessarily |
+| Built-in Enforcer rule? | Yes | No, requires `extra-enforcer-rules` |
+| Fix | Remove duplicate declaration | Remove/exclude colliding JAR, swap bridge, adjust packaging |
+| Caught by `dependencyConvergence`? | Not that rule's purpose | Not that rule's purpose |
 
-**Một ca điển hình:** `commons-logging:commons-logging` và `org.springframework:spring-jcl` có thể cùng cung cấp những class thuộc namespace `org.apache.commons.logging`. Đây là **hai artifacts khác nhau** và có thể trigger duplicate-class policy nếu cả hai có mặt trong dependency set được quét.
+**A classic case:** `commons-logging:commons-logging` and `org.springframework:spring-jcl` can both provide classes in the `org.apache.commons.logging` namespace. These are **two distinct artifacts** and can trigger a duplicate-class policy if both exist in the scanned dependency set.
 
-Đừng chữa một duplicate-class violation bằng cách chỉ đặt `dependencyManagement` cho một trong hai GA: version management không làm hai JAR khác tên biến thành cùng một dependency.
+Do not try to fix a duplicate-class violation by putting only one of the two GAs in `dependencyManagement`: version management does not merge two differently named JARs into a single dependency.
 
-## 10. Một POM Java 17 chạy được để thử Enforcer
+## 10. A Runnable Java 17 POM to Test Enforcer
 
-Ta tạo một project duy nhất để minh họa rõ ràng **dependencyConvergence + bannedDependencies** rồi sửa cho build PASS. Sau đó bổ sung các phép thử độc lập để thấy duplicate POM declarations và duplicate classes.
+We will create a single project that clearly demonstrates **`dependencyConvergence` + `bannedDependencies`** and then fix it to make the build PASS. Afterward, we will add standalone tests to observe duplicate POM declarations and duplicate classes.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 dependency-policy-lab/
@@ -343,15 +343,15 @@ dependency-policy-lab/
     └── test/java/dev/example/policy/AppTest.java
 ~~~
 
-Demo cố ý chọn:
+The demo intentionally selects:
 
 - Direct `slf4j-api:2.0.13`.
-- Direct `slf4j-simple:2.0.12`, bản này cần `slf4j-api:2.0.12` qua transitive dependency.
-- Chính sách bài lab cấm `slf4j-simple:2.0.12`.
+- Direct `slf4j-simple:2.0.12`, which transitively requires `slf4j-api:2.0.12`.
+- The lab policy bans `slf4j-simple:2.0.12`.
 
-Do vậy **trạng thái đầu** có hai lỗi độc lập: version conflict và banned version. Sau đó đổi simple lên 2.0.13 để hai lỗi được giải quyết.
+Thus **the initial state** contains two independent errors: a version conflict and a banned version. Upgrading `slf4j-simple` to 2.0.13 resolves both errors.
 
-### 10.1. pom.xml — phiên bản cố ý FAIL tại validate
+### 10.1. `pom.xml` — Version Intentionally Failing at `validate`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -459,22 +459,22 @@ Do vậy **trạng thái đầu** có hai lỗi độc lập: version conflict v
 </project>
 ~~~
 
-**Giải thích POM:**
+**POM explanation:**
 
-- `maven-enforcer-plugin` nằm trong project `build/plugins`, nên execution được bind và **thực sự chạy**.
-- `<phase>validate</phase>` làm quality gate fail sớm.
-- `dependencyConvergence` so các versions theo graph.
-- `bannedDependencies` cấm **chính xác** simple 2.0.12; đây là policy minh họa.
-- `banDuplicatePomDependencyVersions` từ chối dependency declarations lặp trong cùng POM.
-- `banDuplicateClasses` kiểm tra overlapping class files giữa dependency JARs.
-- `extra-enforcer-rules` được khai báo **là dependency của Enforcer plugin**, không phải dependency của ứng dụng.
-- `slf4j-simple` dùng runtime scope; `slf4j-api` dùng compile scope. Việc simple có scope runtime **không làm mất đường dẫn transitive tới slf4j-api** trong dependency-resolution graph được kiểm tra; vẫn cần version alignment.
-- JUnit scope test phục vụ unit test, không tự đi vào main JAR.
-- Đây là **POM cố ý FAIL**, nên không nên kỳ vọng `mvn clean verify` tạo app JAR trong trạng thái ban đầu.
+- `maven-enforcer-plugin` is in the project's `build/plugins`, so the execution is bound and **actually runs**.
+- `<phase>validate</phase>` makes the quality gate fail early.
+- `dependencyConvergence` compares versions across paths in the graph.
+- `bannedDependencies` bans **exact** `slf4j-simple` 2.0.12; this is an illustrative policy.
+- `banDuplicatePomDependencyVersions` rejects duplicate dependency declarations in the same POM.
+- `banDuplicateClasses` checks overlapping class files across dependency JARs.
+- `extra-enforcer-rules` is declared **as a dependency of the Enforcer plugin**, not as an application dependency.
+- `slf4j-simple` uses `runtime` scope; `slf4j-api` uses `compile` scope. Having `slf4j-simple` in `runtime` scope **does not remove its transitive path to `slf4j-api`** in the dependency-resolution graph inspected; version alignment is still required.
+- JUnit in `test` scope serves unit testing and is not packaged into the main JAR.
+- This is an **intentionally FAILing POM**, so do not expect `mvn clean verify` to produce the app JAR in its initial state.
 
-### 10.2. App.java
+### 10.2. `App.java`
 
-Đường dẫn: `src/main/java/dev/example/policy/App.java`.
+Path: `src/main/java/dev/example/policy/App.java`.
 
 ~~~java
 package dev.example.policy;
@@ -499,19 +499,19 @@ public final class App {
 }
 ~~~
 
-Đoạn Java 17 dùng SLF4J API, có method `main` hợp lệ. `LOG.debug` có thể không in do default log level, nên khi nói “stdout của chương trình” ta chỉ xét dòng `System.out.println`.
+This Java 17 snippet uses the SLF4J API and has a valid `main` method. `LOG.debug` may not print under the default log level, so when referring to "the program's stdout" we look only at the `System.out.println` line.
 
-**Stdout của App.main:**
+**Stdout of `App.main`:**
 
 ~~~text
 Hello, Maven
 ~~~
 
-Nếu chạy qua Maven plugin, Maven còn có thể ghi các log khác; đoạn trên chỉ là **dòng do Java application in**.
+When executed via a Maven plugin, Maven may print additional logs; the line above is strictly **what the Java application prints**.
 
-### 10.3. AppTest.java
+### 10.3. `AppTest.java`
 
-Đường dẫn: `src/test/java/dev/example/policy/AppTest.java`.
+Path: `src/test/java/dev/example/policy/AppTest.java`.
 
 ~~~java
 package dev.example.policy;
@@ -528,18 +528,18 @@ class AppTest {
 }
 ~~~
 
-Test độc lập với stdout, kiểm tra giá trị trả về; không cần chạy application main hay tạo Spring context.
+The test is independent of stdout and asserts the return value; it does not need to run `main` or build a Spring context.
 
-### 10.4. Lệnh tái hiện FAIL
+### 10.4. Command to Reproduce the Failure
 
-Từ thư mục `dependency-policy-lab`:
+From the `dependency-policy-lab` directory:
 
 ~~~bash
 mvn -version
 mvn -B -ntp clean verify
 ~~~
 
-Kỳ vọng Maven kết thúc **BUILD FAILURE ở validate**. Nội dung lỗi cụ thể thay đổi theo plugin version/logging, nhưng các ý cần nhìn thấy là:
+Expect Maven to finish with **BUILD FAILURE at validate**. Exact error formatting varies by plugin version and logging, but the key elements to look for are:
 
 ~~~text
 Rule ... DependencyConvergence failed ...
@@ -550,27 +550,27 @@ Rule ... BannedDependencies failed ...
 BUILD FAILURE
 ~~~
 
-Đây là **sơ đồ nội dung lỗi**, không phải log stdout được sao chép nguyên văn từ một lần chạy cụ thể.
+This is an **error content outline**, not verbatim stdout copied from a specific run.
 
-Nếu plugin fail tại validate, Maven chưa thực hiện compiler/test lifecycle goals; vì vậy chưa thể đánh giá `AppTest`. **Content QA của dependency policy** và **unit test QA** là hai cổng khác nhau.
+Because the plugin fails at `validate`, Maven has not run compiler/test lifecycle goals yet; therefore `AppTest` cannot be evaluated yet. **Dependency policy QA** and **unit test QA** are separate gates.
 
-## 11. Xác nhận nguyên nhân bằng dependency:tree
+## 11. Confirming the Root Cause with `dependency:tree`
 
-Dùng Maven Dependency Plugin với version được ghim:
+Use the Maven Dependency Plugin with a pinned version:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dverbose
 ~~~
 
-Một phiên bản chỉ xem SLF4J:
+A filtered version looking only at SLF4J:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dverbose -Dincludes=org.slf4j
 ~~~
 
-Flag `-Dverbose` của goal `dependency:tree` yêu cầu hiển thị cả các dependency nodes bị omitted do conflicts/duplicates theo khả năng của plugin.
+The `-Dverbose` flag on `dependency:tree` requests displaying dependency nodes omitted due to conflicts or duplicates, subject to plugin capabilities.
 
-Đoạn output dự kiến có dạng:
+Expected output shape:
 
 ~~~text
 dev.example:dependency-policy-lab:jar:1.0.0
@@ -580,28 +580,28 @@ dev.example:dependency-policy-lab:jar:1.0.0
 \- org.junit.jupiter:junit-jupiter:jar:5.11.4:test
 ~~~
 
-Sơ đồ đã rút gọn nhánh JUnit để tập trung vào conflict; không phải cam kết output `dependency:tree` đúng từng dấu cách và thứ tự trên mọi Maven version.
+The diagram abbreviates the JUnit subtree to focus on the conflict; it does not guarantee exact spacing and ordering across every Maven version.
 
-**Đọc graph đúng:**
+**Reading the graph accurately:**
 
-- `slf4j-api:2.0.13` direct là version được dùng theo mediation.
-- `slf4j-api:2.0.12` là requirement xuất hiện qua simple 2.0.12.
-- Dòng `omitted for conflict` không có nghĩa requirement này biến mất khỏi lý do rule convergence báo lỗi.
-- `bannedDependencies` là kiểm tra độc lập: chính artifact `slf4j-simple:2.0.12` đang hiện diện và bị policy cấm.
+- Direct `slf4j-api:2.0.13` is the version chosen by mediation.
+- `slf4j-api:2.0.12` is a requirement introduced via `slf4j-simple:2.0.12`.
+- The `omitted for conflict` line does not eliminate this requirement from causing the convergence rule to fail.
+- `bannedDependencies` is an independent check: the `slf4j-simple:2.0.12` artifact itself is present and disallowed by policy.
 
-Nếu muốn xuất tree ra file:
+To write the tree to a file:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dverbose -DoutputFile=target/dependency-tree.txt
 ~~~
 
-Một số plugin goals được gọi trực tiếp có thể không chạy `validate` của project trước. Đừng dùng việc dependency:tree thành công để suy luận Enforcer quality gate PASS; hai goals phục vụ mục đích khác nhau.
+Some plugin goals invoked directly may not run the project's `validate` phase beforehand. Do not infer that the Enforcer quality gate PASSes just because `dependency:tree` succeeded; the two goals serve different purposes.
 
-## 12. Sửa để convergence và bannedDependencies cùng PASS
+## 12. Fixing Both Convergence and `bannedDependencies` to PASS
 
-Trong POM lab, chỉ thay dependency:
+In the lab POM, change only the dependency:
 
-**Trước:**
+**Before:**
 
 ~~~xml
 <dependency>
@@ -612,7 +612,7 @@ Trong POM lab, chỉ thay dependency:
 </dependency>
 ~~~
 
-**Sau:**
+**After:**
 
 ~~~xml
 <dependency>
@@ -623,39 +623,39 @@ Trong POM lab, chỉ thay dependency:
 </dependency>
 ~~~
 
-Giữ `slf4j-api:2.0.13` direct. Bây giờ hai requirement routes về API thống nhất ở version 2.0.13. Đồng thời không còn `slf4j-simple:2.0.12` nằm trong phạm vi cấm.
+Keep direct `slf4j-api:2.0.13`. Now both paths requesting the API converge on version 2.0.13. At the same time, `slf4j-simple:2.0.12` is no longer present in the banned range.
 
-Chạy lại:
+Re-run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Khi project/repositories hợp lệ:
+When the project and repositories are valid:
 
 - Enforcer rules PASS.
-- Main classes được compile bằng Java 17.
-- `AppTest` PASS.
-- Main JAR được tạo trong `target/dependency-policy-lab-1.0.0.jar`.
-- Maven kết thúc `BUILD SUCCESS`.
+- Main classes compile with Java 17.
+- `AppTest` PASSes.
+- Main JAR is created at `target/dependency-policy-lab-1.0.0.jar`.
+- Maven finishes with `BUILD SUCCESS`.
 
-**Chạy class ứng dụng qua Maven Exec Plugin** sau khi package:
+**Run the application class via Maven Exec Plugin** after packaging:
 
 ~~~bash
 mvn -B -ntp -q org.codehaus.mojo:exec-maven-plugin:3.5.0:java -Dexec.mainClass=dev.example.policy.App
 ~~~
 
-Dòng ứng dụng in:
+The application prints:
 
 ~~~text
 Hello, Maven
 ~~~
 
-Đây là mã chạy trực tiếp từ Maven project classpath thông qua exec goal, **không chứng minh main JAR là fat/executable JAR**. Nếu muốn phân phối một CLI độc lập, cần thêm manifest và runtime dependency distribution; đó là vấn đề packaging riêng.
+This runs code directly from the Maven project classpath via the `exec` goal; **it does not prove the main JAR is a fat/executable JAR**. Distributing a standalone CLI requires manifest configuration and runtime dependency packaging, which is a separate concern.
 
-### Một cách điều phối version tốt hơn
+### A Better Way to Coordinate Versions
 
-Trong dự án nhiều modules, dùng property:
+In multi-module projects, use a property:
 
 ~~~xml
 <properties>
@@ -663,19 +663,19 @@ Trong dự án nhiều modules, dùng property:
 </properties>
 ~~~
 
-rồi tham chiếu:
+and reference:
 
 ~~~xml
 <version>${slf4j.version}</version>
 ~~~
 
-cho các SLF4J artifacts direct. Cách này hữu ích với một nhóm thư viện có yêu cầu align version; nhưng khi có BOM/parent dependency management phù hợp, hãy ưu tiên chiến lược chung để tránh nhiều nguồn version truth.
+for direct SLF4J artifacts. This works well for a small group of libraries needing version alignment; when an appropriate BOM or parent `dependencyManagement` exists, prefer a unified strategy to avoid multiple sources of version truth.
 
-## 13. Fix bằng dependencyManagement hoặc BOM
+## 13. Fixing via `dependencyManagement` or a BOM
 
-Nếu dependency graph lớn, một conflict có thể tới từ các thư viện bạn không kiểm soát. Maven cho phép project quản lý version được chọn cho transitive dependencies bằng `dependencyManagement`.
+In large dependency graphs, conflicts can come from libraries you do not control. Maven allows a project to control the resolved version for transitive dependencies via `dependencyManagement`.
 
-Ví dụ đoạn POM minh họa:
+Illustrative POM snippet:
 
 ~~~xml
 <dependencyManagement>
@@ -689,11 +689,11 @@ Ví dụ đoạn POM minh họa:
 </dependencyManagement>
 ~~~
 
-Ý nghĩa: khi dependency `slf4j-api` xuất hiện trong resolved project graph, version 2.0.13 được quản lý theo Maven rules.
+Meaning: whenever `slf4j-api` appears in the resolved project graph, version 2.0.13 is managed according to Maven rules.
 
-**Nhưng:** chỉ pin API không tự khiến một provider/adapter/library cũ trở nên binary-compatible hoặc được phép bởi policy. Nếu `slf4j-simple:2.0.12` là artifact bị cấm, phải **loại hoặc nâng chính artifact đó**, không chỉ pin API version.
+**However:** pinning the API alone does not automatically make an older provider/adapter/library binary-compatible or permitted by policy. If `slf4j-simple:2.0.12` is a banned artifact, you must **remove or upgrade that artifact itself**, not just pin the API version.
 
-Với **BOM**:
+With a **BOM**:
 
 ~~~xml
 <dependencyManagement>
@@ -709,19 +709,19 @@ Với **BOM**:
 </dependencyManagement>
 ~~~
 
-Đây là **ví dụ về cấu trúc import BOM**, không phải một BOM được phát hành thật tại `org.example:platform-bom:1.0.0`. Dùng coordinates BOM có thật của framework/platform, ghim version và xem effective POM để chắc chắn rule management đã áp dụng.
+This is an **example of BOM import structure**, not an assertion that `org.example:platform-bom:1.0.0` is published. Use real BOM coordinates from your framework/platform, pin the version, and inspect the effective POM to confirm management took effect.
 
-**Các nguyên tắc:**
+**Key principles:**
 
-- BOM giúp quản lý các versions tương thích theo một tập có chủ đích.
-- `dependencyManagement` **không tự thêm dependency** vào project; nó quản lý version khi dependency được khai báo/được đưa vào graph.
-- BOM và parent management không điều khiển dependency của Maven plugins giống như project dependencies.
-- Nếu nhiều BOM quản lý cùng artifact, cần hiểu ưu tiên declaration/inheritance/import order và kiểm tra effective POM.
-- Nếu rule convergence vẫn FAIL sau BOM import, xem các paths thật; đừng vội thêm broad excludes vào Enforcer.
+- A BOM manages compatible versions as an intentional set.
+- `dependencyManagement` **does not add dependencies** to a project; it manages versions when dependencies are declared or pulled into the graph.
+- BOM and parent management do not govern Maven plugin dependencies the same way they govern project dependencies.
+- When multiple BOMs manage the same artifact, understand declaration/inheritance/import precedence and inspect the effective POM.
+- If the convergence rule still FAILs after importing a BOM, inspect the real paths rather than rushing to add broad excludes to Enforcer.
 
-## 14. Fix bằng exclusions khi dependency bắc cầu không cần thiết
+## 14. Fixing via `exclusions` When a Transitive Dependency Is Unneeded
 
-Giả sử library A kéo theo artifact `legacy-logging` mà ứng dụng đã thay thế bằng một logging implementation khác. Bạn có thể loại transitive dependency này khỏi đúng path:
+Suppose `library-a` pulls in `legacy-logging` while the application has already switched to another logging implementation. You can exclude that transitive dependency along that specific path:
 
 ~~~xml
 <dependency>
@@ -737,17 +737,17 @@ Giả sử library A kéo theo artifact `legacy-logging` mà ứng dụng đã t
 </dependency>
 ~~~
 
-Đây là **POM fragment minh họa**, không phải tọa độ chắc chắn tồn tại trên Maven Central.
+This is an **illustrative POM fragment**, not coordinates guaranteed to exist on Maven Central.
 
-Exclusion xử lý **một đường dẫn dependency**. Nếu một library khác vẫn kéo `legacy-logging` vào graph, artifact có thể tiếp tục xuất hiện; cần kiểm tra các paths khác.
+An exclusion affects **a single dependency path**. If another library also brings `legacy-logging` into the graph, the artifact can still appear; check all other paths.
 
-**Cảnh báo:** Exclude bừa có thể tạo runtime `ClassNotFoundException`, `NoClassDefFoundError` hoặc lỗi service provider vì thư viện thực sự cần artifact ấy. Luôn xem dependency tree, chạy tests và bảo đảm một replacement tương thích khi cần.
+**Warning:** Indiscriminate exclusions can trigger runtime `ClassNotFoundException`, `NoClassDefFoundError`, or service provider errors if the library truly depends on that artifact. Always check the dependency tree, run tests, and provide a compatible replacement when needed.
 
-Exclusion cũng không sửa được vi phạm **duplicate declaration** do cùng dependency được ghi hai lần trong POM. Khi ấy phải sửa chính các khai báo.
+Exclusions also cannot fix a **duplicate declaration** violation caused by listing the same dependency twice in the POM. In that case, fix the declarations themselves.
 
-## 15. Thử lỗi duplicate POM declarations
+## 15. Testing Duplicate POM Declarations
 
-Sau khi **đã sửa lab sang slf4j-simple 2.0.13** và `mvn clean verify` PASS, thử bổ sung **tạm thời** một khai báo thứ hai cho `slf4j-api` trong cùng `<dependencies>`:
+After **fixing the lab to `slf4j-simple` 2.0.13** and confirming `mvn clean verify` PASSes, **temporarily** add a second declaration of `slf4j-api` inside the same `<dependencies>`:
 
 ~~~xml
 <dependency>
@@ -757,23 +757,23 @@ Sau khi **đã sửa lab sang slf4j-simple 2.0.13** và `mvn clean verify` PASS,
 </dependency>
 ~~~
 
-Đây là **khai báo thêm thứ hai**, không phải yêu cầu thay bản đã có.
+This is a **second extra declaration**, not a replacement for the existing one.
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp validate
 ~~~
 
-Maven 3 có thể in warning về dependency uniqueness và Enforcer rule `banDuplicatePomDependencyVersions` làm build fail. Cách hiển thị lỗi phụ thuộc Maven version, nhưng bạn cần đọc thấy duplicate key `org.slf4j:slf4j-api:jar` trong ngữ cảnh project.
+Maven 3 may print a warning about dependency uniqueness, and the Enforcer `banDuplicatePomDependencyVersions` rule fails the build. Exact error formatting depends on the Maven version, but you should see the duplicate key `org.slf4j:slf4j-api:jar` in the project context.
 
-**Sửa:** xóa khai báo thêm, giữ đúng một dependency entry. Không cố “sửa” bằng cách đổi version ở khai báo thứ hai: **hai khai báo cùng key vẫn trùng**.
+**Fix:** remove the extra declaration, keeping exactly one dependency entry. Never try to "fix" it by changing the version on the second declaration: **two declarations with the same key are still duplicates**.
 
-Sau thử nghiệm, chạy lại `mvn clean verify` để xác nhận POM đã trở về trạng thái sạch.
+After testing, re-run `mvn clean verify` to confirm the POM is back in a clean state.
 
-## 16. Thử lỗi duplicate classes từ hai artifact khác GA
+## 16. Testing Duplicate Classes from Two Artifacts with Different GAs
 
-Một ví dụ thường gặp liên quan logging:
+A common logging-related example:
 
 ~~~xml
 <dependency>
@@ -789,38 +789,38 @@ Một ví dụ thường gặp liên quan logging:
 </dependency>
 ~~~
 
-Đây là **hai khai báo thêm có chủ đích**, dùng cho một phép thử độc lập **sau khi lab cơ sở đã PASS**.
+These are **two intentional extra declarations** used for a standalone test **after the baseline lab PASSes**.
 
-Hai thư viện có chức năng quanh Commons Logging API; bản JAR cụ thể có thể chứa overlapping classes trong namespace `org.apache.commons.logging`. Khi cả hai có mặt trong dependencies được `banDuplicateClasses` quét, rule có thể báo class files trùng. Không nhầm lỗi này với hai version của cùng `groupId:artifactId`: ở đây **GA khác nhau**, nên version mediation không tự chọn bỏ một trong hai.
+Both libraries serve the Commons Logging API space; their specific JARs can contain overlapping classes in the `org.apache.commons.logging` namespace. When both are present in dependencies scanned by `banDuplicateClasses`, the rule can report duplicate class files. Do not confuse this error with two versions of the same `groupId:artifactId`: here **the GAs differ**, so version mediation does not automatically drop one of them.
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp validate
 ~~~
 
-Nếu rule in duplicate-class names, đọc hai artifact paths trong thông báo. Bạn có thể kiểm tra file bytes/entry names trước khi kết luận:
+If the rule prints duplicate class names, read both artifact paths in the message. You can inspect file bytes/entry names before drawing conclusions:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dincludes=commons-logging,org.springframework:spring-jcl
 ~~~
 
-Lệnh tree giúp xác nhận hai artifacts có mặt, nhưng **không chứng minh tên class trùng**. Muốn kiểm tra chính archive, dùng `jar tf` trên đúng JAR files đã resolve:
+The tree command confirms both artifacts are present, though **it does not prove class names collide**. To inspect the archives themselves, run `jar tf` on the exact resolved JAR files:
 
 ~~~bash
 jar tf path/to/commons-logging-1.2.jar
 jar tf path/to/spring-jcl-6.1.13.jar
 ~~~
 
-Đường dẫn ở ví dụ chỉ là **ký hiệu**: thay bằng file thực từ local Maven repository, không chạy nguyên dòng rồi trông chờ tồn tại file `path/to/...`.
+The paths in the example are **placeholders**: substitute the real files from your local Maven repository rather than running the command literally expecting `path/to/...` to exist.
 
-**Sửa:** nếu project dùng Spring, thông thường chọn bridge/implementation logging phù hợp theo dependency policy của stack; loại `commons-logging` thừa khỏi direct dependencies hoặc exclusion trên đúng transitive path. Đừng xóa `spring-jcl` bừa nếu Spring Framework cần nó.
+**Fix:** if a project uses Spring, normally pick the appropriate logging bridge/implementation per your stack's dependency policy; remove redundant `commons-logging` from direct dependencies or exclude it on the specific transitive path. Do not blindly remove `spring-jcl` if Spring Framework requires it.
 
-Sau phép thử, bỏ hai khai báo vừa thêm hoặc giữ đúng dependency thật cần thiết, rồi chạy full `clean verify`.
+After the test, remove the two temporary declarations or keep only what is genuinely required, then run a full `clean verify`.
 
-## 17. Ignore duplicate class: dùng rất hạn chế
+## 17. Ignoring Duplicate Classes: Use Very Sparingly
 
-Nếu có trường hợp đặc biệt đã được phân tích, rule cho phép:
+If an exceptional case has been thoroughly analyzed, the rule supports:
 
 ~~~xml
 <banDuplicateClasses>
@@ -832,112 +832,112 @@ Nếu có trường hợp đặc biệt đã được phân tích, rule cho phé
 </banDuplicateClasses>
 ~~~
 
-Đây là đoạn cấu hình con của Enforcer rule.
+This is a rule sub-configuration snippet.
 
-**Không dùng**:
+**Never use**:
 
 ~~~xml
 <ignoreClass>*</ignoreClass>
 ~~~
 
-để qua cửa kiểm tra, vì điều đó làm rule gần như mất giá trị.
+just to get past the check, as that renders the rule nearly useless.
 
-Và:
+And:
 
 ~~~xml
 <ignoreWhenIdentical>true</ignoreWhenIdentical>
 ~~~
 
-không có nghĩa “hai JAR là như nhau”. Nó chỉ cho phép những class files có bytes giống hệt nhau vượt qua **một loại kiểm tra**. Các resources, services, signatures, provenance, license hay toàn bộ dependency versions vẫn có thể khác.
+does not mean "the two JARs are identical." It only lets class files with identical bytes pass **one kind of check**. Resources, services, signatures, provenance, licenses, or overall dependency versions can still differ.
 
-### Ignore theo dependency
+### Ignoring per Dependency
 
-MojoHaus còn hỗ trợ chỉ định dependency-specific ignore classes, nhưng configuration phức tạp hơn và nên dựa vào chính xác JAR/GA đang gây conflict. Trong multi-module parent-child, muốn child **append** ignore entries thay vì ghi đè danh sách của parent, tài liệu mô tả dùng `combine.children="append"` trên các collection elements như `ignoreClasses`.
+MojoHaus also supports specifying dependency-specific ignored classes, though configuration is more complex and should reference the exact conflicting JAR/GA. In multi-module parent-child builds, when a child wants to **append** ignore entries rather than overwriting the parent's list, the docs describe using `combine.children="append"` on collection elements such as `ignoreClasses`.
 
-**Chính sách thực tế:** ưu tiên sửa dependency graph. Exceptions chỉ dùng khi có lý do ghi lại, phạm vi hẹp và kiểm thử runtime bổ sung.
+**Practical policy:** prefer fixing the dependency graph. Exceptions should only be used with documented rationale, narrow scope, and extra runtime testing.
 
-## 18. requireUpperBoundDeps khác dependencyConvergence
+## 18. `requireUpperBoundDeps` Differs from `dependencyConvergence`
 
-Hai rule nghe gần giống nhưng điều kiện khác:
+These two rules sound similar, but enforce different conditions:
 
-**dependencyConvergence** yêu cầu mọi paths dẫn tới cùng dependency version thống nhất.
+**`dependencyConvergence`** requires every path leading to the same dependency to agree on the exact same version.
 
-**requireUpperBoundDeps** yêu cầu version được chọn **không thấp hơn version cao nhất gặp trên các transitive paths** theo logic rule. Nó không đòi tất cả path versions phải giống nhau.
+**`requireUpperBoundDeps`** requires the selected version to be **no lower than the highest version encountered across transitive paths** per rule logic. It does not require all path versions to match.
 
-Ví dụ:
+Example:
 
 ~~~text
 app
-├── api:2.0.13  (direct, được chọn)
+├── api:2.0.13  (direct, selected)
 └── helper:1.0
     └── api:2.0.12  (transitive requirement)
 ~~~
 
-Trong điều kiện này:
+Under these conditions:
 
-- `dependencyConvergence` **FAIL**, vì 2.0.12 khác 2.0.13.
-- `requireUpperBoundDeps` có thể **PASS** nếu 2.0.13 là upper bound cao nhất được chọn và không có yêu cầu cao hơn.
+- `dependencyConvergence` **FAILs**, because 2.0.12 differs from 2.0.13.
+- `requireUpperBoundDeps` can **PASS** if 2.0.13 is the highest upper bound selected and no higher version is requested.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 app
-├── api:2.0.12  (direct, được chọn)
+├── api:2.0.12  (direct, selected)
 └── helper:1.0
     └── api:2.0.13  (transitive requirement)
 ~~~
 
-thì version được chọn thấp hơn requirement 2.0.13. `requireUpperBoundDeps` có thể FAIL, và `dependencyConvergence` cũng FAIL.
+Here the selected version is lower than the 2.0.13 requirement. `requireUpperBoundDeps` can FAIL, and `dependencyConvergence` also FAILs.
 
-### Cấu hình tùy chọn
+### Optional Configuration
 
 ~~~xml
 <requireUpperBoundDeps/>
 ~~~
 
-Rule này hữu ích như một **hàng rào tránh downgrade transitive dependencies**, nhưng không thay thế policy convergence nghiêm ngặt. Chọn rule nào phụ thuộc khả năng tương thích, nhu cầu reproducibility và mức noise chấp nhận.
+This rule serves well as a **guardrail against downgrading transitive dependencies**, though it does not replace a strict convergence policy. Which rule to choose depends on compatibility guarantees, reproducibility needs, and acceptable noise levels.
 
-## 19. banDynamicVersions và các version khó tái lập
+## 19. `banDynamicVersions` and Hard-to-Reproduce Versions
 
-Ngoài danh sách banned artifacts cụ thể, Maven Enforcer còn có `banDynamicVersions`. Rule này có thể chặn các cách khai báo version làm build thay đổi theo repository metadata, ví dụ:
+Beyond banning specific artifact lists, Maven Enforcer also provides `banDynamicVersions`. This rule can block version declarations that cause builds to shift with repository metadata, such as:
 
-- Version ranges như `[1.0,2.0)` khi được dùng như **dependency version declaration**.
-- Special placeholders `LATEST` hoặc `RELEASE`.
-- `-SNAPSHOT` theo cấu hình mặc định của rule.
+- Version ranges like `[1.0,2.0)` used as a **dependency version declaration**.
+- Special placeholders `LATEST` or `RELEASE`.
+- `-SNAPSHOT` under the rule's default configuration.
 
-Cấu hình ví dụ:
+Example configuration:
 
 ~~~xml
 <banDynamicVersions/>
 ~~~
 
-**Đừng nhầm:** version range ở một **`bannedDependencies` rule pattern** mô tả tập phiên bản **bị cấm**; version range trong project `<dependency><version>...</version>` mô tả **cách chọn dependency**. Hai vị trí có mục đích và hiệu lực khác nhau.
+**Do not confuse:** a version range inside a **`bannedDependencies` rule pattern** describes the set of **banned** versions; a version range inside a project `<dependency><version>...</version>` describes **how to select a dependency**. The two positions have different purposes and effects.
 
-Nếu dự án đang phát triển cần SNAPSHOT nội bộ, `banDynamicVersions` có những options như `allowSnapshots`; điều chỉnh minh bạch theo policy thay vì bỏ toàn bộ quality gate.
+If an active project needs internal SNAPSHOTs, `banDynamicVersions` offers options like `allowSnapshots`; configure exceptions transparently per policy instead of dropping the whole quality gate.
 
-## 20. Chính sách với scope, optional và transitive dependencies
+## 20. Policy Regarding Scopes, Optional, and Transitive Dependencies
 
-Maven dependency scope ảnh hưởng classpath và tập dependency có liên quan:
+Maven dependency scope affects classpaths and the set of relevant dependencies:
 
-- `compile`: classpath compile/runtime theo Maven rules.
-- `runtime`: cần ở runtime nhưng không nhất thiết cần để compile.
-- `provided`: cần khi compile nhưng dự kiến được môi trường cung cấp ở runtime.
-- `test`: chỉ dành cho test compilation/execution.
-- `optional`: ảnh hưởng tính lan truyền dependency tới project tiêu thụ, không tự nghĩa là dependency vô hại.
+- `compile`: compile and runtime classpaths per Maven rules.
+- `runtime`: needed at runtime, not necessarily for compilation.
+- `provided`: needed at compile time, expected to be supplied by the runtime environment.
+- `test`: used only for test compilation and execution.
+- `optional`: affects transitive propagation to consuming projects; does not mean the dependency is harmless.
 
-Các rule có **default scope semantics riêng**:
+Each rule has **its own default scope semantics**:
 
-- `dependencyConvergence` theo docs mặc định loại provided/test khỏi convergence errors.
-- `bannedDependencies` mặc định `searchTransitive=true`, còn pattern có thể chỉ định scope.
-- `banDuplicateClasses` có `scopes`, `ignoredScopes`, `ignoreOptionals` và `searchTransitive`.
+- `dependencyConvergence` excludes `provided` and `test` from convergence errors by default per docs.
+- `bannedDependencies` defaults to `searchTransitive=true`, and patterns can specify scope.
+- `banDuplicateClasses` provides `scopes`, `ignoredScopes`, `ignoreOptionals`, and `searchTransitive`.
 
-**Đừng suy từ một rule sang rule khác**. Nếu CI muốn kiểm tra cả test dependency graph, cấu hình cụ thể và xác minh bằng một test fixture tạo vi phạm ở test scope.
+**Never extrapolate defaults from one rule to another.** If CI wants to check the test dependency graph too, configure it explicitly and verify with a test fixture introducing a `test`-scope violation.
 
-Với ứng dụng chạy trong servlet container, một dependency provided có thể quan trọng nhưng nằm ngoài deploy artifact. Có thể cần quality gate riêng cho platform/runtime classpath.
+For applications deployed into a servlet container, a `provided` dependency may be critical yet absent from the deployable artifact. A separate quality gate for the platform/runtime classpath may be needed.
 
-## 21. Một lưu ý về dependencyManagement và plugin dependencies
+## 21. A Note on `dependencyManagement` and Plugin Dependencies
 
-Một parent POM có:
+A parent POM containing:
 
 ~~~xml
 <dependencyManagement>
@@ -947,9 +947,9 @@ Một parent POM có:
 </dependencyManagement>
 ~~~
 
-quản lý **project dependencies**, không tự áp version tương ứng lên các thư viện mà **Maven plugins** sử dụng.
+manages **project dependencies**, and does not automatically apply those versions to libraries used by **Maven plugins**.
 
-Ví dụ `extra-enforcer-rules` nằm trong:
+For example, `extra-enforcer-rules` belongs inside:
 
 ~~~xml
 <plugin>
@@ -964,13 +964,13 @@ Ví dụ `extra-enforcer-rules` nằm trong:
 </plugin>
 ~~~
 
-Đó là một **plugin dependency** để Maven tải custom rule implementation. Không khai báo nó trong application dependencies rồi kỳ vọng Enforcer có thể tự tìm extra rule từ app classpath.
+That is a **plugin dependency** so Maven loads the custom rule implementation. Do not declare it in application dependencies expecting Enforcer to pick up the extra rule from the app classpath.
 
-Nếu cần kiểm soát plugin security và versions, dùng `pluginManagement`, versions explicit và các rules/plugins phù hợp dành riêng cho plugins.
+To control plugin security and versions, use `pluginManagement`, explicit versions, and rules/plugins tailored specifically to plugins.
 
-## 22. Multi-module Reactor: đặt quality gate ở đâu?
+## 22. Multi-Module Reactor: Where to Place the Quality Gate?
 
-Một repository có root parent/aggregator và nhiều child modules:
+A repository with a root parent/aggregator and multiple child modules:
 
 ~~~text
 platform/
@@ -981,21 +981,21 @@ platform/
     └── pom.xml              (packaging jar)
 ~~~
 
-Nếu muốn mọi module thực thi rule, có thể khai báo Enforcer trong **root `<build><plugins>`** để các module con kế thừa execution, hoặc thiết kế plugin configuration ở từng module theo nhu cầu.
+To ensure every module executes the rules, you can declare Enforcer in **root `<build><plugins>`** so child modules inherit the execution, or design per-module plugin configurations as needed.
 
-Lưu ý:
+Notes:
 
-1. Root packaging `pom` vẫn có thể chạy Enforcer tại validate. Nếu root không có project dependencies, dependency rules của root có thể ít việc phải làm.
-2. Parent `<pluginManagement>` **không đủ** để bảo đảm execution ở child nếu child/parent không khai báo plugin để sử dụng.
-3. Goal `enforce` chạy **một lần trên mỗi module** theo chính plugin docs; không phải một rule toàn cục quét gộp mọi classpath giữa các modules.
-4. Một module có graph PASS không chứng minh module khác PASS.
-5. `mvn -N validate` từ root aggregator **chỉ check root project**, không tự thực thi Enforcer của từng child.
-6. Cần full reactor build trong CI, hoặc một lựa chọn `-pl ... -am` đủ bao phủ modules bắt buộc.
-7. Nếu child override rule configuration, cần kiểm tra Maven plugin inheritance/merge và effective POM. Đừng vô tình xóa `bannedDependencies` khi muốn thêm một exception cho `banDuplicateClasses`.
+1. A root `pom`-packaging module still runs Enforcer at `validate`. If root has no project dependencies, root dependency rules may have little to inspect.
+2. Parent `<pluginManagement>` **is not enough** to ensure child executions if neither child nor parent declares the plugin as active.
+3. The `enforce` goal runs **once per module** per plugin docs; it is not a global cross-module rule scanning combined classpaths across all modules at once.
+4. One module's graph PASSing does not prove another module PASSes.
+5. `mvn -N validate` from the aggregator root **checks only the root project**, skipping Enforcer on each child module.
+6. CI needs a full reactor build, or a `-pl ... -am` selection covering all required modules.
+7. If a child overrides rule configuration, check Maven plugin inheritance/merging and the effective POM. Do not accidentally wipe out `bannedDependencies` when trying to add an exception for `banDuplicateClasses`.
 
-### Mẫu parent POM — phần plugin
+### Parent POM Template — Plugin Section
 
-Đoạn sau được đặt trong root `<build><plugins>`, không phải một POM độc lập:
+The snippet below goes inside root `<build><plugins>`, not as a standalone POM:
 
 ~~~xml
 <plugin>
@@ -1025,17 +1025,17 @@ Lưu ý:
 </plugin>
 ~~~
 
-Ở đây `org.legacy:old-library` là **tọa độ minh họa** cho policy, không phải artifact được khẳng định đang tồn tại. Nếu thêm extra rule banDuplicateClasses, phải thêm plugin dependency phù hợp vào cùng Enforcer plugin.
+Here `org.legacy:old-library` is **an illustrative coordinate** for policy, not a claim that such an artifact exists. If adding `banDuplicateClasses`, include the corresponding plugin dependency inside the same Enforcer plugin declaration.
 
-## 23. Tích hợp thành CI quality gate
+## 23. Integrating as a CI Quality Gate
 
-Một pipeline mức ý tưởng:
+A conceptual pipeline:
 
 ~~~text
 Checkout source
        |
        v
-Pin JDK 17 + Maven version (wrapper nếu có)
+Pin JDK 17 + Maven version (wrapper if present)
        |
        v
 mvn -B -ntp clean verify
@@ -1047,28 +1047,28 @@ mvn -B -ntp clean verify
        |         ├-- banDuplicatePomDependencyVersions
        |         └-- banDuplicateClasses
        |
-       +-- compile/test/package nếu validate PASS
+       +-- compile/test/package if validate PASSes
        |
        v
-Publish artifact chỉ nếu toàn bộ quality gates PASS
+Publish artifact only if all quality gates PASS
 ~~~
 
-### Điều phải bảo đảm
+### What Must Be Guaranteed
 
-- CI thật sự chạy `enforcer:enforce`; đọc log plugin goal/execution.
-- `fail=true` trong môi trường release.
-- Không chèn `-Denforcer.skip=true` trong lệnh build chính thức.
-- Không dùng Maven offline/local cache như bằng chứng duy nhất về dependency health; artifacts đã được resolve có thể cũ.
-- Maven Wrapper và JDK được pin khi cần reproducibility.
-- Luôn chạy tests và packaging checks sau khi policy PASS.
-- Nếu pipeline chỉ chạy `mvn -N validate` ở root, phải có job riêng check tất cả modules.
-- Rule exceptions phải được review, có reason, có owner và được rà soát định kỳ.
+- CI actually runs `enforcer:enforce`; inspect the plugin goal/execution logs.
+- `fail=true` in release environments.
+- Never inject `-Denforcer.skip=true` into official build commands.
+- Do not rely on Maven offline/local cache as sole proof of dependency health; previously resolved artifacts may be stale.
+- Pin Maven Wrapper and JDK when reproducibility is required.
+- Always run tests and packaging checks after policy PASSes.
+- If a pipeline runs only `mvn -N validate` at root, run separate jobs checking all modules.
+- Rule exceptions must be reviewed, justified, assigned an owner, and periodically audited.
 
-**Cổng chất lượng dependency không thay thế vulnerability scanning, SBOM, license audits hoặc runtime integration testing.** Enforcer so version/coordinates/classes theo rules; CVE và licensing cần công cụ/quy trình dữ liệu riêng.
+**A dependency quality gate does not replace vulnerability scanning, SBOMs, license audits, or runtime integration testing.** Enforcer compares versions, coordinates, and classes against rules; CVEs and licensing require dedicated data feeds and processes.
 
-## 24. Cách đọc và phân loại một lỗi Enforcer
+## 24. How to Read and Classify an Enforcer Error
 
-Một dòng Maven thường chứa tên rule:
+A Maven log line typically names the rule:
 
 ~~~text
 Rule ... DependencyConvergence failed
@@ -1077,36 +1077,36 @@ Rule ... BanDuplicatePomDependencyVersions failed
 Rule ... BanDuplicateClasses failed
 ~~~
 
-Đây là **dạng thông điệp rút gọn**, không phải stdout nguyên văn của một lần chạy thật.
+These are **abbreviated message patterns**, not verbatim stdout from a real run.
 
-Thứ tự xử lý nên là:
+Recommended triage order:
 
-1. Đọc đầy đủ **rule name**, module và error details.
-2. Nếu convergence: ghi lại tất cả dependency paths, versions và nơi version được quản lý.
-3. Nếu banned dependency: ghi lại pattern match, dependency direct/transitive và scope.
-4. Nếu duplicate POM: tìm khai báo lặp trong POM của module đang fail.
-5. Nếu duplicate class: tìm **hai hoặc nhiều JAR** cung cấp class bị trùng, sau đó quyết định library nào được phép.
-6. Kiểm tra effective POM, BOM/parent, active profiles và managed versions.
-7. Sửa nguyên nhân tại đúng POM/dependency path.
-8. Chạy `dependency:tree` để kiểm chứng graph.
-9. Chạy lại `mvn clean verify` trên toàn module scope liên quan.
-10. Với thay đổi quan trọng, chạy application/integration tests để xác nhận runtime behavior.
+1. Read the full **rule name**, module name, and error details.
+2. For convergence: list all dependency paths, versions, and where versions are managed.
+3. For banned dependencies: note the matched pattern, whether direct/transitive, and its scope.
+4. For duplicate POMs: find the repeated declarations inside the failing module's POM.
+5. For duplicate classes: identify the **two or more JARs** supplying the colliding class, then decide which library belongs.
+6. Inspect the effective POM, BOM/parent, active profiles, and managed versions.
+7. Fix the root cause in the right POM or dependency path.
+8. Run `dependency:tree` to verify the updated graph.
+9. Re-run `mvn clean verify` across the relevant module scope.
+10. For significant changes, run application/integration tests to verify runtime behavior.
 
-Đừng chỉ chụp dòng cuối `BUILD FAILURE`. Thông tin chính thường nằm ở vài chục dòng phía trên, đặc biệt các paths được Enforcer liệt kê.
+Do not screenshot only the final `BUILD FAILURE` line. The critical information lies in the few dozen lines above it, especially the paths listed by Enforcer.
 
-## 25. Khi dependency:tree chưa đủ
+## 25. When `dependency:tree` Is Not Enough
 
-`dependency:tree` giúp nhìn dependencies/version mediation; nó **không đọc nội dung mọi class file** bên trong JAR. Vì thế:
+`dependency:tree` shows dependencies and version mediation; it **does not read every class file** inside JARs. Therefore:
 
-- Convergence/banned artifacts: tree rất hữu ích.
-- Duplicate declarations: cần xem raw/effective POM và model warning.
-- Duplicate classes: cần đọc Enforcer duplicate-class output và có thể dùng `jar tf`/bytecode inspection.
-- Runtime classpath khác test/compile: cần xem packaging, `java -cp`/`java -jar`, Boot loader hoặc container distribution.
-- Maven plugins dùng classloader riêng: project dependency tree không phản ánh đầy đủ plugin dependencies.
+- Convergence / banned artifacts: the tree is very helpful.
+- Duplicate declarations: inspect the raw/effective POM and model warnings.
+- Duplicate classes: read Enforcer duplicate-class output and optionally use `jar tf` or bytecode inspection.
+- Runtime classpath differing from test/compile: inspect packaging, `java -cp`/`java -jar`, Boot loaders, or container distributions.
+- Maven plugins using isolated classloaders: the project dependency tree does not fully reflect plugin dependencies.
 
-Với build reproducibility, ghi lại actual dependency report và Maven versions để tránh tranh luận trên một tree được in từ profile/build environment khác.
+For build reproducibility, capture the actual dependency report and Maven versions rather than debating a tree printed under a different profile or environment.
 
-### Lệnh chẩn đoán hữu ích
+### Useful Diagnostic Commands
 
 ~~~bash
 mvn -version
@@ -1120,181 +1120,181 @@ mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dinclud
 mvn -B -ntp clean verify
 ~~~
 
-Đọc output theo module, nếu project multi-module. Không lấy dependency tree của parent packaging `pom` rồi cho rằng đó là tree của mọi child module.
+Read the output per module in multi-module projects. Do not take the dependency tree of a `pom`-packaging parent and assume it represents every child module's tree.
 
-## 26. Các cách “chữa lỗi” sai thường gặp
+## 26. Common Wrong "Fixes"
 
-| Cách xử lý sai | Vì sao nguy hiểm | Thay bằng |
+| Wrong Fix | Why It Is Dangerous | Better Alternative |
 | --- | --- | --- |
-| Đặt `-Denforcer.skip=true` vĩnh viễn | Bỏ quality gate | Sửa dependency graph và bật lại Enforcer |
-| Đặt `<fail>false</fail>` trong CI | Error chỉ thành warning | Cho build fail có kiểm soát |
-| Exclude mọi artifact ở dependencyConvergence | Che conflicts thật | Align versions hoặc exception rất hẹp |
-| Chỉ pin slf4j-api nhưng để banned simple cũ | Banned artifact vẫn tồn tại | Upgrade/remove provider bị cấm |
-| Chỉ đổi version của declaration lặp | Duplicate POM key vẫn trùng | Xóa một declaration |
-| Chỉ sửa dependencyManagement khi 2 GA khác nhau chứa class trùng | Không loại hai JAR khác coordinates | Exclude/replace một dependency |
-| `ignoreWhenIdentical=true` không có lý do | Che duplicate class policy | Giữ strict mặc định hoặc ghi exception có kiểm soát |
-| Dùng exclusion để xóa dependency cần thiết | Có thể lỗi runtime | Xác nhận replacement/compatibility |
-| Giả định compile success nghĩa convergence PASS | Maven mediation có thể che xung đột | Chạy Enforcer validate |
-| Giả định Enforcer là CVE scanner | Rule không tự biết mọi advisory mới | SBOM/vulnerability scan riêng |
-| Chỉ check root POM trong multi-module repo | Children có graph khác nhau | Full reactor verify |
-| Đọc tree của profile sai | Resolved graph khác production | Chạy đúng profiles/settings |
-| Dùng version range trong banned rule nhưng hiểu sai ý nghĩa | Cấm nhiều/hẹp hơn dự kiến | Dùng `[exact]` hay range syntax chính xác |
-| Exclude tràn lan thư viện bridge | Lỗi logging/service provider | Chọn logging stack thống nhất |
-| Đưa extra-enforcer-rules vào project dependencies | Enforcer plugin không nhất thiết nạp được rule | Đặt dưới Maven Enforcer plugin dependencies |
+| Setting `-Denforcer.skip=true` permanently | Disables the quality gate | Fix the dependency graph and re-enable Enforcer |
+| Setting `<fail>false</fail>` in CI | Turns errors into mere warnings | Let the build fail under controlled rules |
+| Excluding every artifact in `dependencyConvergence` | Hides real conflicts | Align versions or add very narrow exceptions |
+| Pinning `slf4j-api` while keeping old banned `slf4j-simple` | The banned artifact remains present | Upgrade/remove the banned provider |
+| Changing version on duplicate POM declaration | Duplicate POM key remains duplicate | Delete one declaration |
+| Editing `dependencyManagement` when 2 different GAs share a class | Does not remove one of the two distinct JARs | Exclude or replace one dependency |
+| Setting `ignoreWhenIdentical=true` without rationale | Masks duplicate-class policy | Keep strict default or document controlled exception |
+| Using exclusion to remove a needed dependency | Can cause runtime errors | Verify replacement/compatibility |
+| Assuming compile success means convergence PASSes | Maven mediation can mask conflicts | Run Enforcer `validate` |
+| Assuming Enforcer is a CVE scanner | Rules do not track new advisories | Run dedicated SBOM/vulnerability scans |
+| Checking only root POM in multi-module repo | Children have different graphs | Run full reactor `verify` |
+| Inspecting tree with wrong profile | Resolved graph differs from production | Run with exact profiles/settings |
+| Misreading version range in a banned rule | Bans broader/narrower range than intended | Use `[exact]` or explicit range syntax |
+| Blanket-excluding logging bridge libraries | Breaks logging/service providers | Choose a consistent logging stack |
+| Putting `extra-enforcer-rules` in project dependencies | Enforcer plugin may fail to load the rule | Place under Maven Enforcer plugin dependencies |
 
-## 27. Thực hành kiểm chứng policy theo từng bước
+## 27. Step-by-Step Policy Verification Practice
 
-Để tránh nhiều lỗi chồng nhau làm khó học, chạy theo trình tự:
+To prevent overlapping errors from obscuring the learning path, follow this sequence:
 
-1. Tạo POM/Java/test đúng mục 10, với simple **2.0.12**.
-2. Chạy `mvn clean verify`. Xác nhận **BUILD FAILURE tại validate**, đọc convergence và bannedDependencies.
-3. Chạy `dependency:tree -Dverbose` bằng goal đã pin version để quan sát hai đường dẫn slf4j-api.
-4. Sửa simple thành **2.0.13**. Chạy `mvn clean verify` và xác nhận PASS.
-5. Chạy ứng dụng bằng Exec Plugin và nhìn dòng `Hello, Maven`.
-6. Thêm một duplicate declaration `slf4j-api` (mục 15), chạy `mvn validate`, quan sát duplicate POM rule. Xóa declaration thừa.
-7. Thêm `commons-logging` và `spring-jcl` (mục 16), chạy `mvn validate`, kiểm tra duplicate-class error; xác minh JAR entries và bỏ dependency thừa.
-8. Sau mỗi phép thử âm, khôi phục POM sạch; cuối cùng `mvn clean verify` phải PASS.
-9. Nếu muốn xem khác biệt `requireUpperBoundDeps`, thêm rule này tạm thời trong một branch riêng rồi so version path scenarios, không pha lẫn với bản baseline.
-10. Tích hợp các rules thành CI gate và giữ ngoại lệ hẹp.
+1. Create the POM/Java/test files per Section 10, with `slf4j-simple` **2.0.12**.
+2. Run `mvn clean verify`. Confirm **BUILD FAILURE at validate**, reading convergence and `bannedDependencies` messages.
+3. Run `dependency:tree -Dverbose` using the pinned plugin version to observe both `slf4j-api` paths.
+4. Update `slf4j-simple` to **2.0.13**. Run `mvn clean verify` and confirm PASS.
+5. Run the application with Exec Plugin and verify `Hello, Maven`.
+6. Add a duplicate `slf4j-api` declaration (Section 15), run `mvn validate`, and observe the duplicate POM rule. Remove the extra declaration.
+7. Add `commons-logging` and `spring-jcl` (Section 16), run `mvn validate`, inspect the duplicate-class error; verify JAR entries and remove the extra dependencies.
+8. After each negative test, restore a clean POM; finally `mvn clean verify` must PASS.
+9. To observe how `requireUpperBoundDeps` differs, add it temporarily on a separate branch and compare version-path scenarios without mixing them into the baseline.
+10. Integrate the rules into a CI gate and keep exceptions narrow.
 
-**Lưu ý:** Bài lab dùng artifact/version thật trên Maven Central để minh họa. Nội dung log cụ thể phụ thuộc Maven/plugin version, repository mirror, active profiles, platform và cache. Không nên hard-code toàn bộ error text vào test mà nên xác minh **rule + coordinates + cause**.
+**Note:** This lab uses real artifacts/versions on Maven Central for illustration. Exact log text depends on Maven/plugin versions, repository mirrors, active profiles, platforms, and caches. Avoid hard-coding full error strings in tests; verify **rule + coordinates + cause**.
 
-## 28. Bài tập có đáp án
+## 28. Exercises with Answers
 
-1. **dependencyConvergence khác Maven mediation ở đâu?**  
-   **Đáp án:** Mediation chọn version dùng; convergence yêu cầu paths nhất quán version.
+1. **How does `dependencyConvergence` differ from Maven mediation?**  
+   **Answer:** Mediation picks a version to use; convergence requires all paths to agree on the version.
 
-2. **Nearest definition nghĩa là gì?**  
-   **Đáp án:** Version có dependency path gần root hơn thường thắng.
+2. **What does "nearest definition" mean?**  
+   **Answer:** The version whose dependency path is closer to the root usually wins.
 
-3. **Hai đường dẫn cùng độ sâu, version nào thắng trong mediation?**  
-   **Đáp án:** Theo nguyên tắc first declaration, dependency khai báo trước thường thắng.
+3. **When two paths have equal depth, which version wins in mediation?**  
+   **Answer:** By the first-declaration rule, the dependency declared first usually wins.
 
-4. **slf4j-api direct 2.0.13 và transitive 2.0.12 có thể compile không?**  
-   **Đáp án:** Có thể, nhưng dependencyConvergence vẫn FAIL.
+4. **Can direct `slf4j-api` 2.0.13 and transitive 2.0.12 compile?**  
+   **Answer:** Yes, though `dependencyConvergence` will still FAIL.
 
-5. **Cấm đúng version 2.0.12 bằng pattern gì?**  
-   **Đáp án:** Dùng `org.slf4j:slf4j-simple:[2.0.12]`.
+5. **What pattern bans exact version 2.0.12?**  
+   **Answer:** Use `org.slf4j:slf4j-simple:[2.0.12]`.
 
-6. **Pattern version trần `2.0.12` có nên hiểu là exact version?**  
-   **Đáp án:** Không; dùng bracket syntax để tránh ý nghĩa range/ngưỡng ngoài dự kiến.
+6. **Should bare pattern version `2.0.12` be assumed to mean an exact version?**  
+   **Answer:** No; use bracket syntax to avoid unintended range/minimum thresholds.
 
-7. **bannedDependencies có kiểm tra transitive deps theo mặc định không?**  
-   **Đáp án:** Có, `searchTransitive=true`.
+7. **Does `bannedDependencies` check transitive deps by default?**  
+   **Answer:** Yes, `searchTransitive=true`.
 
-8. **includes khi không có excludes có thành allowlist không?**  
-   **Đáp án:** Không; includes là ngoại lệ cho phần excludes.
+8. **Does `includes` without `excludes` form an allowlist?**  
+   **Answer:** No; `includes` carves exceptions out of `excludes`.
 
-9. **Rule nào chặn hai lần khai báo cùng GA/type/classifier?**  
-   **Đáp án:** `banDuplicatePomDependencyVersions`.
+9. **Which rule blocks declaring the same GA/type/classifier twice?**  
+   **Answer:** `banDuplicatePomDependencyVersions`.
 
-10. **Nếu hai declarations có cùng version, có còn trùng không?**  
-    **Đáp án:** Có, khi cùng dependency uniqueness key.
+10. **If two declarations have the same version, are they still duplicates?**  
+    **Answer:** Yes, whenever they share the same dependency uniqueness key.
 
-11. **Rule nào kiểm tra hai JAR chứa cùng class?**  
-    **Đáp án:** `banDuplicateClasses` từ MojoHaus Extra Enforcer Rules.
+11. **Which rule checks whether two JARs contain the same class?**  
+    **Answer:** `banDuplicateClasses` from MojoHaus Extra Enforcer Rules.
 
-12. **banDuplicateClasses có thuộc built-in Enforcer không?**  
-    **Đáp án:** Không, phải thêm plugin dependency `extra-enforcer-rules`.
+12. **Is `banDuplicateClasses` a built-in Enforcer rule?**  
+    **Answer:** No, you must add the `extra-enforcer-rules` plugin dependency.
 
-13. **Đặt extra-enforcer-rules ở dependencies nào?**  
-    **Đáp án:** Dưới `maven-enforcer-plugin/<dependencies>`, không dưới application dependencies.
+13. **Where should `extra-enforcer-rules` be placed in dependencies?**  
+    **Answer:** Under `maven-enforcer-plugin/<dependencies>`, not under application dependencies.
 
-14. **banDuplicateClasses có thể chỉ phát hiện vi phạm trên cùng GA không?**  
-    **Đáp án:** Không, class trùng có thể đến từ JAR khác group/artifact.
+14. **Can `banDuplicateClasses` only detect collisions within the same GA?**  
+    **Answer:** No, duplicate classes can come from JARs with different groups/artifacts.
 
-15. **ignoreWhenIdentical=true nghĩa là gì?**  
-    **Đáp án:** Cho qua duplicate class nếu bytes class giống hệt; không chứng minh JARs hoàn toàn giống.
+15. **What does `ignoreWhenIdentical=true` mean?**  
+    **Answer:** Allows duplicate classes if class bytes match identically; it does not prove the JARs are completely identical.
 
-16. **Vì sao pin slf4j-api không tự sửa banned slf4j-simple?**  
-    **Đáp án:** Banned rule match chính simple artifact/version.
+16. **Why doesn't pinning `slf4j-api` fix a banned `slf4j-simple`?**  
+    **Answer:** The banned rule matches the `slf4j-simple` artifact/version itself.
 
-17. **dependencyManagement có tự thêm thư viện vào project không?**  
-    **Đáp án:** Không, nó quản lý version khi dependency tham gia graph.
+17. **Does `dependencyManagement` automatically add libraries to a project?**  
+    **Answer:** No, it manages versions when dependencies participate in the graph.
 
-18. **BOM import thường cần type và scope nào?**  
-    **Đáp án:** `<type>pom</type>` và `<scope>import</scope>` trong dependencyManagement.
+18. **What `type` and `scope` does a BOM import typically require?**  
+    **Answer:** `<type>pom</type>` and `<scope>import</scope>` inside `dependencyManagement`.
 
-19. **Exclusion loại dependency ở đâu?**  
-    **Đáp án:** Ở path của dependency khai báo exclusion; paths khác có thể vẫn đưa artifact vào.
+19. **Where does an exclusion remove a dependency?**  
+    **Answer:** Along the path of the dependency declaring the exclusion; other paths can still introduce the artifact.
 
-20. **requireUpperBoundDeps khác convergence ra sao?**  
-    **Đáp án:** UpperBound yêu cầu resolved version không thấp hơn requirement cao nhất, còn convergence muốn các paths có cùng version.
+20. **How does `requireUpperBoundDeps` differ from convergence?**  
+    **Answer:** Upper-bound requires the resolved version not to be lower than the highest requirement, whereas convergence wants paths to share the exact same version.
 
-21. **Rule nào chặn ranges/SNAPSHOT dynamic theo policy?**  
-    **Đáp án:** `banDynamicVersions`, với options nếu cần cho phép exceptions.
+21. **Which rule blocks dynamic ranges/SNAPSHOTs per policy?**  
+    **Answer:** `banDynamicVersions`, with options to allow exceptions when needed.
 
-22. **Phase phù hợp để enforce fail sớm?**  
-    **Đáp án:** `validate`.
+22. **Which phase is appropriate for early enforcement failure?**  
+    **Answer:** `validate`.
 
-23. **Đặt plugin chỉ trong pluginManagement có chắc goal chạy không?**  
-    **Đáp án:** Không, cần plugin được dùng/bind execution.
+23. **Does placing a plugin only in `pluginManagement` guarantee the goal runs?**  
+    **Answer:** No, the plugin must be used/bound in an execution.
 
-24. **Root Maven multi-module PASS có chắc mọi child dependency graph đã check?**  
-    **Đáp án:** Chỉ khi Enforcer thật sự được bind/chạy trên children theo reactor selection.
+24. **Does a root multi-module PASS guarantee every child dependency graph was checked?**  
+    **Answer:** Only if Enforcer is actually bound and executed on the children per reactor selection.
 
-25. **Lệnh nào hiển thị omitted dependency conflict nodes?**  
-    **Đáp án:** `dependency:tree -Dverbose` với Maven Dependency Plugin hỗ trợ.
+25. **Which command displays omitted dependency conflict nodes?**  
+    **Answer:** `dependency:tree -Dverbose` with a supporting Maven Dependency Plugin.
 
-26. **Maven Enforcer có tự vá CVE không?**  
-    **Đáp án:** Không; rules tuân thủ policy, không thay thế scanner và remediation.
+26. **Does Maven Enforcer automatically patch CVEs?**  
+    **Answer:** No; rules enforce policy, not replacing scanners and remediation.
 
-27. **Vì sao test classpath và runtime classpath có thể khác?**  
-    **Đáp án:** Maven scopes, packaging, optional/exclusions và environment quyết định tập dependency khác nhau.
+27. **Why can the test classpath and runtime classpath differ?**  
+    **Answer:** Maven scopes, packaging, optionals/exclusions, and environments yield different dependency sets.
 
-28. **Hai JAR có cùng class nhưng API version thống nhất thì convergence có bắt lỗi đó không?**  
-    **Đáp án:** Không nhất thiết; dùng duplicate-class detection.
+28. **If two JARs share a class while API versions converge, will convergence catch it?**  
+    **Answer:** Not necessarily; use duplicate-class detection.
 
-29. **Có nên để `-Denforcer.skip=true` trong CI chính thức?**  
-    **Đáp án:** Không, trừ quyết định ngoại lệ có kiểm soát; thông thường phải khôi phục gate.
+29. **Should `-Denforcer.skip=true` stay in official CI?**  
+    **Answer:** No, unless under a controlled exception decision; normally the gate must be restored.
 
-30. **Điều quan trọng nhất của dependency quality gate?**  
-    **Đáp án:** Nhìn đúng resolved graph, chặn sớm vi phạm, sửa nguyên nhân và chạy lại full build/tests.
+30. **What is the most important aspect of a dependency quality gate?**  
+    **Answer:** Inspecting the real resolved graph, catching violations early, fixing the root cause, and re-running the full build/tests.
 
-## 29. Checklist áp dụng vào dự án thật
+## 29. Real-Project Adoption Checklist
 
-- [ ] Ghìm Maven/JDK versions hoặc dùng Maven Wrapper phù hợp.
-- [ ] Xác định rõ dependency quality policy của tổ chức: convergence, banned, duplicate declarations, duplicate classes.
-- [ ] Đặt Enforcer Plugin vào `build/plugins` và bind goal vào `validate`.
-- [ ] Dùng một Enforcer version được kiểm chứng với Maven đang chạy.
-- [ ] Thêm `extra-enforcer-rules` làm plugin dependency nếu dùng banDuplicateClasses.
-- [ ] Ưu tiên `fail=true` và không skip trong CI release.
-- [ ] Chạy `dependency:tree -Dverbose` để chẩn đoán xung đột versions.
-- [ ] Dùng `dependencyManagement`/BOM khi cần căn chỉnh versions theo một chính sách.
-- [ ] Không dùng excludes bừa bãi để che các transitive dependencies bắt buộc.
-- [ ] Dùng brackets cho **exact version** ở bannedDependencies patterns.
-- [ ] Đặt `searchTransitive` phù hợp với mục tiêu policy.
-- [ ] Không nhầm duplicate POM declarations với duplicate classes.
-- [ ] Xác minh class collisions bằng artifact paths/entry names nếu rule báo lỗi.
-- [ ] Dùng `ignoreClasses` hoặc `ignoreWhenIdentical` chỉ khi có tài liệu đánh giá và exception hẹp.
-- [ ] Kiểm tra Scope/Optional/test/provided semantics riêng của từng rule.
-- [ ] Khi multi-module, Enforcer thực sự chạy ở mọi module cần kiểm tra.
-- [ ] Không để `-N` hoặc `-pl` chọn thiếu modules trong full CI quality job.
-- [ ] Theo dõi effective POM, BOM import order và active profiles.
-- [ ] Chạy unit/integration tests sau khi Enforcer PASS.
-- [ ] Kiểm tra artifact/runtime classpath khi dùng Shade, Spring Boot hoặc container packaging.
-- [ ] Dùng SBOM, vulnerability scanning và license checks bổ sung; Enforcer không thay thế chúng.
-- [ ] Đưa exceptions có owner, reason và ngày xem lại vào code review.
-- [ ] Không coi BUILD SUCCESS khi Enforcer bị skip là quality gate PASS.
-- [ ] Ghi lại violated coordinates, dependency paths và cách sửa trong PR.
-- [ ] Giữ phiên bản policy nhất quán giữa local, PR CI và release pipeline.
+- [ ] Pin Maven/JDK versions or use an appropriate Maven Wrapper.
+- [ ] Clearly define the organization's dependency quality policy: convergence, banned, duplicate declarations, duplicate classes.
+- [ ] Place Enforcer Plugin in `build/plugins` and bind the goal to `validate`.
+- [ ] Use an Enforcer version verified against the running Maven version.
+- [ ] Add `extra-enforcer-rules` as a plugin dependency if using `banDuplicateClasses`.
+- [ ] Prefer `fail=true` and disallow skipping in release CI.
+- [ ] Run `dependency:tree -Dverbose` to diagnose version conflicts.
+- [ ] Use `dependencyManagement`/BOMs when aligning versions under a unified policy.
+- [ ] Avoid arbitrary exclusions that strip required transitive dependencies.
+- [ ] Use brackets for **exact versions** in `bannedDependencies` patterns.
+- [ ] Set `searchTransitive` appropriately for the policy goal.
+- [ ] Do not confuse duplicate POM declarations with duplicate classes.
+- [ ] Verify class collisions via artifact paths/entry names when the rule fails.
+- [ ] Use `ignoreClasses` or `ignoreWhenIdentical` only with documented evaluation and narrow exceptions.
+- [ ] Check each rule's specific Scope/Optional/`test`/`provided` semantics.
+- [ ] In multi-module builds, ensure Enforcer actually runs in every module needing checks.
+- [ ] Prevent `-N` or `-pl` from omitting modules in full CI quality jobs.
+- [ ] Monitor effective POMs, BOM import order, and active profiles.
+- [ ] Run unit/integration tests after Enforcer PASSes.
+- [ ] Verify artifact/runtime classpaths when using Shade, Spring Boot, or container packaging.
+- [ ] Supplement with SBOMs, vulnerability scanning, and license checks; Enforcer does not replace them.
+- [ ] Require owner, rationale, and review date for exceptions during code review.
+- [ ] Never treat `BUILD SUCCESS` with Enforcer skipped as a passing quality gate.
+- [ ] Document violated coordinates, dependency paths, and fixes in the PR.
+- [ ] Keep policy versions consistent across local, PR CI, and release pipelines.
 
-## 30. Tài liệu tham khảo chính thức
+## 30. Official References
 
 - [Apache Maven — Dependency Convergence Rule](https://maven.apache.org/enforcer/enforcer-rules/dependencyConvergence.html): paths, version consistency, SNAPSHOT uniqueness, includes/excludes/scopes.
 - [Apache Maven — Banned Dependencies Rule](https://maven.apache.org/enforcer/enforcer-rules/bannedDependencies.html): excludes/includes, pattern matching, version ranges, transitive checks.
-- [Apache Maven — Ban Duplicate POM Dependency Versions](https://maven.apache.org/enforcer/enforcer-rules/banDuplicatePomDependencyVersions.html): duplicate declarations theo GA/type/classifier.
-- [Apache Maven — Require Upper Bound Dependencies](https://maven.apache.org/enforcer/enforcer-rules/requireUpperBoundDeps.html): constraint về version cao nhất.
-- [Apache Maven — Ban Dynamic Versions](https://maven.apache.org/enforcer/enforcer-rules/banDynamicVersions.html): tránh ranges/latest/release/SNAPSHOT theo policy.
-- [Apache Maven — Enforcer Plugin Usage](https://maven.apache.org/enforcer/maven-enforcer-plugin/usage.html): cách bind goals, fail/failFast/skip.
-- [Apache Maven — Enforcer Enforce Goal](https://maven.apache.org/enforcer/maven-enforcer-plugin/enforce-mojo.html): default phase validate và cấu hình goal.
-- [MojoHaus — Extra Enforcer Rules Usage](https://www.mojohaus.org/extra-enforcer-rules/usage.html): khai báo `extra-enforcer-rules` làm plugin dependency.
-- [MojoHaus — Ban Duplicate Classes](https://www.mojohaus.org/extra-enforcer-rules/banDuplicateClasses.html): detection, ignoreClasses, scopes, ignoreWhenIdentical, inheritance.
-- [Apache Maven — Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, nearest definition, dependencyManagement và BOM.
+- [Apache Maven — Ban Duplicate POM Dependency Versions](https://maven.apache.org/enforcer/enforcer-rules/banDuplicatePomDependencyVersions.html): duplicate declarations by GA/type/classifier.
+- [Apache Maven — Require Upper Bound Dependencies](https://maven.apache.org/enforcer/enforcer-rules/requireUpperBoundDeps.html): highest-version constraint.
+- [Apache Maven — Ban Dynamic Versions](https://maven.apache.org/enforcer/enforcer-rules/banDynamicVersions.html): avoiding ranges/latest/release/SNAPSHOT per policy.
+- [Apache Maven — Enforcer Plugin Usage](https://maven.apache.org/enforcer/maven-enforcer-plugin/usage.html): binding goals, fail/failFast/skip.
+- [Apache Maven — Enforcer Enforce Goal](https://maven.apache.org/enforcer/maven-enforcer-plugin/enforce-mojo.html): default `validate` phase and goal config.
+- [MojoHaus — Extra Enforcer Rules Usage](https://www.mojohaus.org/extra-enforcer-rules/usage.html): declaring `extra-enforcer-rules` as a plugin dependency.
+- [MojoHaus — Ban Duplicate Classes](https://www.mojohaus.org/extra-enforcer-rules/banDuplicateClasses.html): detection, `ignoreClasses`, scopes, `ignoreWhenIdentical`, inheritance.
+- [Apache Maven — Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, nearest definition, `dependencyManagement`, and BOMs.
 - [Apache Maven — Dependency Plugin: dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): tree, verbose, includes, output formats.
-- [Apache Maven — Introduction to POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): POM model, dependencies và inheritance.
-- [SLF4J FAQ](https://www.slf4j.org/faq.html): API/provider version compatibility và logging provider guidance.
-- [Maven Central — slf4j-simple 2.0.12](https://central.sonatype.com/artifact/org.slf4j/slf4j-simple/2.0.12): dependency POM của phiên bản dùng trong lab.
-- [Maven Central — slf4j-simple 2.0.13](https://central.sonatype.com/artifact/org.slf4j/slf4j-simple/2.0.13): POM sau khi căn chỉnh version.
+- [Apache Maven — Introduction to POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): POM model, dependencies, and inheritance.
+- [SLF4J FAQ](https://www.slf4j.org/faq.html): API/provider version compatibility and logging provider guidance.
+- [Maven Central — slf4j-simple 2.0.12](https://central.sonatype.com/artifact/org.slf4j/slf4j-simple/2.0.12): dependency POM of the version used in the lab.
+- [Maven Central — slf4j-simple 2.0.13](https://central.sonatype.com/artifact/org.slf4j/slf4j-simple/2.0.13): POM after version alignment.
 
-**Kết luận:** Cổng chất lượng dependency tốt phải xử lý **ba trục độc lập**: đồng nhất version trên mọi đường dẫn (`dependencyConvergence`), tuân thủ chính sách phiên bản/artifact (`bannedDependencies`), và tránh khai báo/class trùng (`banDuplicatePomDependencyVersions`, `banDuplicateClasses`). Maven Enforcer giúp **chặn lỗi sớm ở validate**, nhưng chỉ đạt chất lượng thật khi bạn đọc dependency graph, sửa nguyên nhân, giữ exceptions hẹp và kiểm chứng lại compile/test/runtime của artifact.
+**Conclusion:** An effective dependency quality gate addresses **three independent axes**: consistent versions across all paths (`dependencyConvergence`), compliance with version/artifact policies (`bannedDependencies`), and avoiding duplicate declarations/classes (`banDuplicatePomDependencyVersions`, `banDuplicateClasses`). Maven Enforcer **catches violations early at validate**, but genuine quality is achieved only when you inspect the dependency graph, fix root causes, keep exceptions narrow, and re-verify compilation, tests, and runtime behavior of the artifact.

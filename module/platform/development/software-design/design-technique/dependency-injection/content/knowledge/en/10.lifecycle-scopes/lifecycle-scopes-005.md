@@ -1,54 +1,54 @@
-# Phụ thuộc bị giữ sống lâu hơn dự kiến (captive dependency)
+# Captive Dependencies: Dependencies Kept Alive Longer Than Intended
 
-Một thành phần có thể được tạo thành công và được tiêm đúng kiểu nhưng vẫn hoạt động sai vì **giữ tham chiếu đến một phụ thuộc lâu hơn thời gian phụ thuộc ấy được phép sử dụng**. Ví dụ, một service dùng chung suốt thời gian ứng dụng chạy giữ đối tượng chứa thông tin của request đầu tiên. Request tiếp theo có thể nhìn thấy dữ liệu cũ, hoặc truy cập một session đã đóng.
+A component can be constructed successfully and injected with the right type yet still behave wrongly because it **holds a reference to a dependency longer than that dependency is permitted to be used**. For example, a service shared throughout the application's runtime retains an object holding information from the first request. Subsequent requests may see stale data, or access an already-closed session.
 
-Tình huống đó thường được gọi là **captive dependency**: một đối tượng có vòng đời dài hơn (*captive owner*, tức đối tượng giữ phụ thuộc) đã “giữ lại” một dependency lẽ ra có vòng đời ngắn hơn. Lỗi có thể đi qua nhiều lớp trung gian và không được giải quyết chỉ bằng việc thêm interface, `@Inject` hoặc dùng DI container.
+This situation is commonly called a **captive dependency**: an object with a longer lifetime (the *captive owner*, i.e., the object holding the dependency) has “captured” a dependency that was supposed to have a shorter lifetime. The bug can span multiple intermediate layers and is not solved merely by adding interfaces, `@Inject`, or a DI container.
 
-Bài thuộc chương **Vòng đời và phạm vi** của module **DEPENDENCY_INJECTION**. Mục tiêu là hiểu quan hệ giữa **scope, vòng đời, quyền sở hữu và khả năng sử dụng an toàn**; phát hiện captive dependency trong object graph; sửa bằng **constructor injection**, **composition root**, tham số phương thức hoặc factory; rồi kiểm tra bằng **Java thuần** trước khi học cơ chế scope của container.
+This lesson belongs to the **Lifecycle and Scopes** chapter of the **DEPENDENCY_INJECTION** module. The goal is to understand the relationship between **scope, lifecycle, ownership, and safe usage**; spot captive dependencies in an object graph; fix them with **constructor injection**, the **composition root**, method parameters, or factories; and verify them in **plain Java** before learning container scope mechanisms.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích được **captive dependency** và phân biệt thời gian một đối tượng **còn được tham chiếu** với thời gian nó **còn hợp lệ để sử dụng**.
-- Vẽ đường tham chiếu trực tiếp hoặc gián tiếp từ một đối tượng sống lâu đến phụ thuộc sống ngắn và xác định vì sao có rủi ro.
-- Phân biệt những lựa chọn thường gọi là **singleton/application scope**, **request scope**, **task scope** và **transient/prototype**, đồng thời hiểu các tên gọi có thể khác nhau theo DI container.
-- Phân tích các biểu hiện: dữ liệu request bị giữ lại, tài nguyên đã đóng vẫn được gọi, trạng thái mutable bị dùng chung và vòng đời bị kéo dài ngoài dự kiến.
-- Dùng Java thuần để sửa quan hệ lifetime, quản lý việc tạo/đóng tài nguyên bằng factory và `try-with-resources`.
-- Nhận ra giới hạn của việc sửa bằng proxy, provider hay thay đổi annotation scope nếu vẫn không hiểu hành vi của dependency.
+- Explain **captive dependency** and distinguish how long an object **remains referenced** from how long it **remains valid to use**.
+- Trace direct or indirect reference paths from a long-lived object to a short-lived dependency and identify why a risk exists.
+- Distinguish options commonly called **singleton/application scope**, **request scope**, **task scope**, and **transient/prototype**, while understanding that names may vary across DI containers.
+- Analyze symptoms: retained request data, closed resources still being invoked, shared mutable state, and unexpectedly extended lifetimes.
+- Use plain Java to fix lifetime relationships and manage resource creation/closing with factories and `try-with-resources`.
+- Recognize the limits of fixing via proxies, providers, or changing scope annotations if you still do not understand the dependency's behavior.
 
-## 2. Scope, lifetime và quyền sở hữu không phải một khái niệm
+## 2. Scope, Lifetime, and Ownership Are Not the Same Concept
 
-Trước khi xem lỗi captive, cần phân biệt ba câu hỏi:
+Before examining captive bugs, distinguish three questions:
 
-| Câu hỏi | Khái niệm | Ví dụ |
+| Question | Concept | Example |
 | --- | --- | --- |
-| **Khi nào và trong ngữ cảnh nào tạo/chia sẻ instance?** | **Scope** (phạm vi phân phối instance) | Dùng một instance cho toàn ứng dụng hoặc một instance cho mỗi request |
-| **Đến lúc nào instance còn được phép dùng?** | **Lifetime/vòng đời hợp lệ** | Một request session chỉ hợp lệ trước khi request kết thúc và session đóng |
-| **Ai có trách nhiệm kết thúc việc dùng và giải phóng?** | **Ownership/quyền sở hữu** | Handler tạo session theo request và đóng session khi xử lý xong |
+| **When and in what context is an instance created/shared?** | **Scope** (instance distribution boundary) | Use one instance for the entire application or one instance per request |
+| **Until when is the instance allowed to be used?** | **Lifetime / valid lifespan** | A request session is only valid before the request finishes and the session closes |
+| **Who is responsible for ending use and releasing it?** | **Ownership** | The handler creates a session per request and closes it when processing finishes |
 
-Trong Java, một object có thể **vẫn tồn tại trong heap** vì còn tham chiếu, dù tài nguyên mà nó đại diện đã hết hiệu lực. Một `Session` đã `close()` không tự biến mất khỏi bộ nhớ; phương thức của nó có thể ném lỗi hoặc trả dữ liệu không hợp lệ nếu tiếp tục bị gọi. Vì vậy, **còn sống về bộ nhớ** không đồng nghĩa **còn hợp lệ về nghiệp vụ hoặc tài nguyên**.
+In Java, an object can **still exist on the heap** because a reference remains, even though the resource it represents has expired. A `Session` whose `close()` has been called does not vanish from memory; its methods may throw errors or return invalid data if called afterward. Thus, **alive in memory** does not mean **valid in business logic or resource state**.
 
-Một số kiểu scope hay gặp:
+Common scope types:
 
-| Kiểu phạm vi | Cách sử dụng điển hình | Rủi ro cần xem |
+| Scope type | Typical usage | Risks to check |
 | --- | --- | --- |
-| **Application / singleton** | Một object được chia sẻ trong ứng dụng hoặc trong một container | Trạng thái dùng chung, an toàn đồng thời, vô tình giữ dữ liệu của request |
-| **Request** | Một object theo từng yêu cầu HTTP hoặc lượt xử lý tương đương | Không được truy cập sau khi request kết thúc |
-| **Session / conversation** | Một object gắn với phiên hoặc cuộc hội thoại | Không được giả định phiên có cùng lifetime với process |
-| **Task / unit of work** | Một object cho mỗi tác vụ, transaction hoặc công việc nền | Công việc phải kết thúc và tài nguyên phải được đóng đúng lúc |
-| **Transient / prototype** | Một instance mới khi được yêu cầu tạo hoặc resolve | Bên nhận phải biết ai sở hữu instance và nó có cần được hủy không |
+| **Application / singleton** | One object shared across the application or within a container | Shared state, concurrency safety, accidentally retaining request data |
+| **Request** | One object per HTTP request or equivalent processing turn | Must not be accessed after the request ends |
+| **Session / conversation** | One object tied to a user session or conversation | Must not assume the session shares the process's lifetime |
+| **Task / unit of work** | One object per task, transaction, or background job | Work must finish and resources must be closed on time |
+| **Transient / prototype** | A new instance when creation or resolution is requested | The receiver must know who owns the instance and whether it needs disposal |
 
-Các tên gọi này **không phải một đặc tả chung cho mọi framework**. Ví dụ, một container có thể định nghĩa “singleton” là *một instance trong mỗi container*; một container khác có thể có quy tắc khác về số lần tạo prototype, thời điểm giải phóng, proxy và scope hoạt động. Đừng suy từ tên annotation rằng mọi runtime có cách quản lý giống nhau.
+These names **are not a universal specification across all frameworks**. For instance, one container may define “singleton” as *one instance per container*; another container may have different rules for prototype creation counts, disposal timing, proxies, and active scopes. Do not infer from an annotation name that every runtime manages things identically.
 
-**Định nghĩa vận dụng:** một captive dependency xuất hiện khi một đối tượng sống lâu **giữ hoặc gián tiếp giữ** dependency chỉ được phép sử dụng trong một khoảng ngắn hơn, khiến việc sử dụng, thay đổi, tái sử dụng hay dọn dẹp dependency không còn đúng hợp đồng vòng đời.
+**Working definition:** a captive dependency occurs when a long-lived object **retains or indirectly retains** a dependency valid only over a shorter span, causing usage, mutation, reuse, or cleanup of the dependency to violate its lifecycle contract.
 
-## 3. Lỗi điển hình: singleton giữ dữ liệu request
+## 3. Classic Bug: A Singleton Retains Request Data
 
-Giả sử `ReportService` xử lý yêu cầu xuất báo cáo. Thông tin mỗi request được đặt trong `RequestContext`:
+Suppose `ReportService` handles report export requests. Per-request information is placed in `RequestContext`:
 
 ```java
-// Mã minh họa tình huống sai; các kiểu được giả định tồn tại.
+// Code illustrating an invalid scenario; types are assumed to exist.
 final class ReportService {
     private final RequestContext context;
     private final ReportStore store;
@@ -64,58 +64,58 @@ final class ReportService {
 }
 ```
 
-Nếu `ReportService` được cấu hình **dùng chung lâu dài**, nhưng `RequestContext` chỉ được phép sử dụng trong **một request**, ta có quan hệ:
+If `ReportService` is configured for **long-term sharing**, while `RequestContext` is valid only within **one request**, we have the relationship:
 
 ```mermaid
 flowchart TD
-    App["Application scope: ReportService<br/>được dùng cho nhiều request"]
-    Req["Request scope: RequestContext<br/>chỉ hợp lệ trong một request"]
-    End["Kết thúc request đầu tiên<br/>context hết hiệu lực"]
-    App -->|"giữ field reference"| Req
-    Req -.->|"hết phạm vi"| End
+    App["Application scope: ReportService<br/>used across many requests"]
+    Req["Request scope: RequestContext<br/>valid for one request only"]
+    End["First request ends<br/>context expires"]
+    App -->|"holds field reference"| Req
+    Req -.->|"out of scope"| End
 ```
 
-Diễn tiến dễ gây lỗi:
+Error-prone progression:
 
-1. **Request A** bắt đầu; hệ thống tạo `RequestContext(A)`.
-2. `ReportService` được tạo lần đầu, nhận `RequestContext(A)` trong constructor và được giữ lại để dùng cho các request khác.
-3. **Request A** kết thúc; ngữ cảnh và tài nguyên liên quan không còn được phép dùng.
-4. **Request B** gọi `ReportService.render()`. Service vẫn giữ **tham chiếu đến context A**, thay vì dữ liệu của B.
+1. **Request A** starts; the system creates `RequestContext(A)`.
+2. `ReportService` is created for the first time, receives `RequestContext(A)` in its constructor, and is kept around for other requests.
+3. **Request A** ends; its context and associated resources are no longer permitted to be used.
+4. **Request B** calls `ReportService.render()`. The service still holds **the reference to context A**, instead of B's data.
 
-Kết quả tùy thiết kế của `RequestContext`: có thể đọc nhầm tenant/user, ném exception vì session đóng, hoặc sử dụng một trạng thái đã lỗi thời. Với hệ thống đa người dùng, đây còn có thể là lỗi **cách ly dữ liệu giữa request**.
+The outcome depends on how `RequestContext` is designed: it might read the wrong tenant/user, throw an exception due to a closed session, or use stale state. In multi-tenant systems, this can even become a **cross-request data isolation breach**.
 
-Điểm đáng chú ý: lỗi phát sinh từ **hướng giữ tham chiếu và độ dài vòng đời**, không nhất thiết do hai lớp vi phạm kiểu dữ liệu. Constructor injection làm dependency **hiện rõ**, nhưng bản thân constructor injection **không tự kiểm tra scope**.
+Note: the bug stems from **the direction of retained references and relative lifetimes**, not necessarily a type mismatch between the two classes. Constructor injection makes dependencies **explicit**, yet constructor injection itself **does not automatically validate scope**.
 
-### 3.1. Trường hợp nào không phải captive dependency?
+### 3.1. When Is It Not a Captive Dependency?
 
-Việc một singleton nhận một instance được khai báo “transient” không tự động sai. Nếu đối tượng transient là **không trạng thái**, bất biến, được thiết kế để sử dụng lâu dài và không có lifetime bị giới hạn, giữ nó lâu hơn có thể hoàn toàn hợp lệ. Ngược lại, một đối tượng được đánh dấu singleton cũng có thể không an toàn nếu giữ dữ liệu mutable chung.
+A singleton receiving an instance declared “transient” is not automatically wrong. If the transient object is **stateless**, immutable, designed for long-term use, and has no bounded lifetime, holding it long-term can be completely valid. Conversely, an object marked singleton can still be unsafe if it holds shared mutable data.
 
-Tín hiệu cần đánh giá là:
+Signals to evaluate:
 
-- Dependency có **hết hiệu lực** khi request, transaction, task hoặc session kết thúc không?
-- Dependency có **trạng thái theo người dùng/lượt gọi**, không được phép chia sẻ không?
-- Dependency có yêu cầu `close/dispose` đúng lúc hoặc yêu cầu thread/transaction cụ thể không?
-- Owner có đang dùng một instance **thay cho instance riêng của lượt gọi mới** không?
+- Does the dependency **become invalid** when the request, transaction, task, or session ends?
+- Does the dependency hold **per-user/per-call state** that must not be shared?
+- Does the dependency require timely `close/dispose` or a specific thread/transaction?
+- Is the owner reusing one instance **instead of a separate instance for a new call**?
 
-Không nên kết luận chỉ bằng phép so sánh số lượng instance, cũng không nên coi đổi mọi thứ thành singleton là cách sửa.
+Do not draw conclusions merely by comparing instance counts, nor treat making everything a singleton as a fix.
 
-## 4. Đường giữ phụ thuộc có thể trực tiếp, gián tiếp hoặc bị che giấu
+## 4. Retention Paths Can Be Direct, Indirect, or Hidden
 
-### 4.1. Giữ trực tiếp trong trường
+### 4.1. Direct Retention in a Field
 
 ```java
 final class SharedHandler {
     private final RequestSession session;
 
     SharedHandler(RequestSession session) {
-        this.session = session; // Giữ session nếu handler sống lâu.
+        this.session = session; // Captures session if handler is long-lived.
     }
 }
 ```
 
-Nếu `SharedHandler` là application-scoped và `RequestSession` là request-scoped, đây là mối quan hệ cần kiểm tra ngay. Nhưng nếu cả handler và session cùng sống trong một request thì cách truyền này **không có vấn đề captive** theo định nghĩa ở trên.
+If `SharedHandler` is application-scoped and `RequestSession` is request-scoped, this relationship must be checked immediately. However, if both the handler and the session live for a single request, passing it this way **has no captive issue** under the definition above.
 
-### 4.2. Giữ gián tiếp qua nhiều lớp
+### 4.2. Indirect Retention Across Multiple Layers
 
 ```mermaid
 flowchart LR
@@ -125,38 +125,38 @@ flowchart LR
     D["Resource: Transaction / Connection"]
     A -->|"field"| B
     B -->|"field"| C
-    C -->|"sở hữu"| D
+    C -->|"owns"| D
 ```
 
-Trong graph này, `OrderController` không trực tiếp chứa `UnitOfWork` nhưng giữ một `OrderFacade` giữ nó. Việc review chỉ từng constructor riêng lẻ dễ bỏ sót **chuỗi tham chiếu dài**.
+In this graph, `OrderController` does not hold `UnitOfWork` directly, yet holds an `OrderFacade` that retains it. Reviewing constructors individually can easily miss **long reference chains**.
 
-### 4.3. Giữ qua callback, lambda và tác vụ bất đồng bộ
+### 4.3. Retention via Callbacks, Lambdas, and Asynchronous Tasks
 
 ```java
-// Phác họa lỗi lifetime, executor là đối tượng chạy task sau này.
+// Sketch of a lifetime bug; executor runs the task later.
 void handle(RequestSession session, java.util.concurrent.Executor executor) {
     executor.execute(() -> useSession(session));
 }
 ```
 
-Nếu `handle` trả về và request đóng session **trước khi callback chạy**, lambda vẫn giữ tham chiếu đến session đã hết hiệu lực. Ở đây owner “giữ lâu” có thể là **hàng đợi task** thay vì một singleton service.
+If `handle` returns and the request closes the session **before the callback runs**, the lambda still holds a reference to an expired session. Here, the “long-lived” owner can be the **task queue** rather than a singleton service.
 
-Khi chuyển công việc sang background, cần thiết kế **dữ liệu nào được phép tách khỏi request**, sao chép giá trị bất biến cần thiết và tạo resource riêng cho vòng đời task. Không nên “chữa” bằng cách kéo dài vô thời hạn một session đang chứa trạng thái request.
+When offloading work to the background, design **which data is safe to detach from the request**, copy the required immutable values, and create separate resources for the task's lifetime. Do not “fix” it by indefinitely extending a session carrying request state.
 
-### 4.4. Giữ qua cache hoặc static field
+### 4.4. Retention via Caches or Static Fields
 
-Một cache lưu `RequestContext` hoặc `EntityManager` theo request có thể duy trì tham chiếu sau khi đơn vị công việc đã đóng. `static` field cũng có thể giữ tài nguyên vượt quá vòng đời dự kiến. Cần kiểm tra cả những nơi **giữ tham chiếu ngoài DI container**: listener, registry, map, thread-local và callback.
+A cache storing per-request `RequestContext` or `EntityManager` instances can keep references alive after the unit of work has closed. `static` fields can also hold resources past their intended lifetime. Check places **retaining references outside the DI container** as well: listeners, registries, maps, thread-locals, and callbacks.
 
-## 5. Ví dụ Java thuần: tái hiện lỗi và sửa ở đúng ranh giới
+## 5. Plain Java Example: Reproducing the Bug and Fixing It at the Right Boundary
 
-Ví dụ bên dưới có một kho báo cáo dùng chung và một `RequestSession` giả lập, có trạng thái `closed`. Mỗi session mang một mã request để dễ quan sát. Đây là **mô hình vòng đời trong bộ nhớ**: không có HTTP, cơ sở dữ liệu thật, kết nối hay DI container; mã request không phải cơ chế xác thực.
+The example below has a shared report store and a simulated `RequestSession` with a `closed` state. Each session carries a request ID for easy observation. This is an **in-memory lifecycle model**: there is no HTTP, real database, network connection, or DI container; the request ID is not an authentication mechanism.
 
-Ta thử hai cách:
+We test two approaches:
 
-- **Sai:** `CaptiveReportService` giữ `RequestSession` của request đầu tiên như một dependency lâu dài.
-- **Đúng với bài toán này:** `ReportService` giữ duy nhất `ReportStore` có thể chia sẻ; mỗi lần xử lý nhận session của request đó. `RequestWorkflow` sở hữu factory và đóng session trong một `try-with-resources`.
+- **Wrong:** `CaptiveReportService` retains the first request's `RequestSession` as a long-lived dependency.
+- **Right for this problem:** `ReportService` holds only the shareable `ReportStore`; each invocation receives that request's session. `RequestWorkflow` owns the factory and closes the session inside `try-with-resources`.
 
-Lưu toàn bộ vào một tệp **`Main.java`**:
+Save everything in a single file **`Main.java`**:
 
 ```java
 import java.util.Objects;
@@ -166,7 +166,7 @@ public class Main {
         String loadSummary(String reportId);
     }
 
-    // Dependency có thể chia sẻ giữa các lượt gọi.
+    // Dependency safe to share across calls.
     static final class InMemoryReportStore implements ReportStore {
         @Override
         public String loadSummary(String reportId) {
@@ -178,7 +178,7 @@ public class Main {
         }
     }
 
-    // Mô phỏng tài nguyên chỉ hợp lệ trong một request.
+    // Simulates a resource valid only within a single request.
     static final class RequestSession implements AutoCloseable {
         private final String requestId;
         private boolean closed;
@@ -203,7 +203,7 @@ public class Main {
         }
     }
 
-    // SAI khi service được giữ sống lâu hơn RequestSession.
+    // WRONG when the service outlives RequestSession.
     static final class CaptiveReportService {
         private final ReportStore store;
         private final RequestSession session;
@@ -219,7 +219,7 @@ public class Main {
         }
     }
 
-    // Service dùng lâu dài, KHÔNG giữ session theo request.
+    // Long-lived service, does NOT retain per-request session.
     static final class ReportService {
         private final ReportStore store;
 
@@ -234,12 +234,12 @@ public class Main {
         }
     }
 
-    // Hợp đồng tạo session MỚI cho một lượt xử lý.
+    // Contract for creating a NEW session per invocation.
     interface RequestSessionFactory {
         RequestSession open(String requestId);
     }
 
-    // Dùng được lâu dài vì chỉ giữ service và factory phù hợp.
+    // Safe to keep long-term because it holds only an appropriate service and factory.
     static final class RequestWorkflow {
         private final ReportService reports;
         private final RequestSessionFactory sessions;
@@ -252,14 +252,14 @@ public class Main {
         }
 
         String handle(String requestId, String reportId) {
-            // Mỗi lượt xử lý có session riêng và chủ sở hữu rõ ràng.
+            // Each invocation has its own session and clear owner.
             try (RequestSession session = sessions.open(requestId)) {
                 return reports.render(reportId, session);
             }
         }
     }
 
-    // Composition root: chọn và lắp các dependency dùng lâu dài.
+    // Composition root: chooses and wires long-lived dependencies.
     static RequestWorkflow compose(ReportStore sharedStore) {
         ReportService reports = new ReportService(sharedStore);
         RequestSessionFactory factory = RequestSession::new;
@@ -269,7 +269,7 @@ public class Main {
     public static void main(String[] args) {
         ReportStore sharedStore = new InMemoryReportStore();
 
-        // Tái hiện captive dependency: service sống vượt request A.
+        // Reproduce captive dependency: service outlives request A.
         CaptiveReportService captive;
         try (RequestSession requestA = new RequestSession("REQ-1")) {
             captive = new CaptiveReportService(sharedStore, requestA);
@@ -278,7 +278,7 @@ public class Main {
                             + captive.render("R-7"));
         }
 
-        // Request A đã đóng, nhưng captive vẫn giữ tham chiếu.
+        // Request A is closed, yet captive still holds the reference.
         boolean detected = false;
         try {
             captive.render("R-7");
@@ -291,7 +291,7 @@ public class Main {
             throw new AssertionError("expected captive dependency failure");
         }
 
-        // Cách sửa: workflow dùng chung, session mới theo mỗi lượt gọi.
+        // Fix: shared workflow, fresh session per call.
         RequestWorkflow workflow = compose(sharedStore);
         String resultA = workflow.handle("REQ-A", "R-7");
         String resultB = workflow.handle("REQ-B", "R-7");
@@ -308,14 +308,14 @@ public class Main {
 }
 ```
 
-Chạy với JDK 11 trở lên:
+Run with JDK 11 or higher:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Captive during first request: summary(R-7) @ REQ-1
@@ -325,87 +325,87 @@ Safe request B: summary(R-7) @ REQ-B
 Plain Java verification: PASS
 ```
 
-### 5.1. Tại sao bản đầu có lỗi?
+### 5.1. Why Did the First Version Fail?
 
-Biến `captive` giữ `CaptiveReportService` ra ngoài khối request A. Bản thân service vẫn ở trong bộ nhớ, và trường `session` vẫn tham chiếu đến `RequestSession` của A. Khi hết khối `try-with-resources`, `close()` đã đánh dấu session không còn hợp lệ. Gọi lại `render` sau đó sẽ ném lỗi.
+The `captive` variable kept `CaptiveReportService` alive past request A's block. The service itself remained in memory, and its `session` field still referenced A's `RequestSession`. At the end of `try-with-resources`, `close()` marked the session invalid. Calling `render` again afterward throws an error.
 
-Nếu `RequestSession` **không tự phát hiện đóng**, cùng lỗi có thể biểu hiện âm thầm: service vẫn đọc được mã `REQ-1` cho lượt xử lý B. Đây là lý do quan trọng để kiểm tra **ngữ nghĩa và vòng đời**, không chỉ kiểm tra xem object có bị `null` hay không.
+If `RequestSession` **did not detect being closed**, the same bug could manifest silently: the service would keep reading `REQ-1` during request B. That is an important reason to verify **semantics and lifecycle**, not merely whether an object is `null`.
 
-### 5.2. Tại sao bản sau an toàn hơn?
+### 5.2. Why Is the Second Version Safer?
 
-`RequestWorkflow` được giữ lâu dài nhưng chỉ giữ `ReportService` và một `RequestSessionFactory`, cả hai được thiết kế để sử dụng ở phạm vi ứng dụng. Mỗi lần `handle` được gọi, factory mở **session mới** và `try-with-resources` đóng nó trước khi kết thúc lượt xử lý.
+`RequestWorkflow` is kept long-term, yet holds only `ReportService` and a `RequestSessionFactory`, both designed for application-wide use. Whenever `handle` is called, the factory opens a **new session**, and `try-with-resources` closes it before finishing the invocation.
 
-`ReportService` nhận session của lượt gọi qua **tham số phương thức** và sử dụng ngay trong lời gọi; nó không lưu session vào trường hay giữ trong callback chạy sau đó. Vì vậy, trạng thái request A không bị giữ lại để dùng cho B.
+`ReportService` receives the current turn's session via a **method parameter** and uses it immediately inside the call; it neither stores the session in a field nor retains it in a deferred callback. Thus, request A's state is not retained for B.
 
-Điểm cần nhấn mạnh: truyền dependency sống ngắn qua tham số phương thức **chỉ an toàn khi consumer không giữ lại nó vượt lifetime**. Nếu `render` lưu session vào cache, khởi chạy background task giữ session hoặc trả về closure sử dụng sau khi request đóng, lỗi captive vẫn quay lại.
+Point to emphasize: passing a short-lived dependency via a method parameter **is only safe when the consumer does not retain it past its lifetime**. If `render` stores the session in a cache, launches a background task holding the session, or returns a closure used after the request closes, the captive bug returns.
 
-### 5.3. Hai lớp dependency khác nhau trong cùng graph
+### 5.3. Two Different Dependency Layers in the Same Graph
 
 ```mermaid
 flowchart TD
     Root["Composition root"]
-    Workflow["RequestWorkflow<br/>dùng chung"]
-    Reports["ReportService<br/>dùng chung"]
-    Store["ReportStore<br/>dùng chung"]
-    Factory["RequestSessionFactory<br/>dùng chung"]
-    SessionA["RequestSession A<br/>một lượt handle"]
-    SessionB["RequestSession B<br/>một lượt handle khác"]
-    Root -->|"tạo"| Workflow
+    Workflow["RequestWorkflow<br/>shared"]
+    Reports["ReportService<br/>shared"]
+    Store["ReportStore<br/>shared"]
+    Factory["RequestSessionFactory<br/>shared"]
+    SessionA["RequestSession A<br/>one handle call"]
+    SessionB["RequestSession B<br/>another handle call"]
+    Root -->|"creates"| Workflow
     Workflow --> Reports
     Workflow --> Factory
     Reports --> Store
-    Factory -.->|"tạo mỗi lượt"| SessionA
-    Factory -.->|"tạo mỗi lượt"| SessionB
-    SessionA -.->|"được truyền vào phương thức, rồi đóng"| Reports
-    SessionB -.->|"được truyền vào phương thức, rồi đóng"| Reports
+    Factory -.->|"creates per call"| SessionA
+    Factory -.->|"creates per call"| SessionB
+    SessionA -.->|"passed to method, then closed"| Reports
+    SessionB -.->|"passed to method, then closed"| Reports
 ```
 
-Các mũi tên nét đứt mô tả **sự tham gia tạm thời khi chạy**, không có nghĩa `ReportService` giữ trường tham chiếu lâu dài đến cả hai session. Composition root quyết định kiến trúc chung; factory tạo phần có lifetime theo request tại thời điểm thực sự xử lý.
+Dashed arrows depict **temporary runtime participation**, not long-term field references kept by `ReportService` to both sessions. The composition root determines the overall architecture; the factory creates the request-lifetime part at actual processing time.
 
-### 5.4. Giới hạn của ví dụ
+### 5.4. Limitations of the Example
 
-`RequestSession` chỉ dùng biến `boolean closed` để mô phỏng lifetime; đây không phải session xác thực, transaction, JDBC connection hay cơ chế thread-safe. Ví dụ chạy tuần tự trên một thread. Trong ứng dụng thực tế, cần xác định chính xác lifetime của từng resource và cách xử lý request đồng thời, exception, cancellation và tác vụ bất đồng bộ. Ví dụ chứng minh **hướng quản lý lifetime**, không chứng minh một DI container đã tự chặn mọi captive dependency.
+`RequestSession` uses only a `boolean closed` flag to simulate lifetime; it is not an authentication session, transaction, JDBC connection, or thread-safe mechanism. The example runs sequentially on a single thread. In a real application, you must determine each resource's exact lifetime and how concurrent requests, exceptions, cancellations, and asynchronous tasks are handled. The example proves **a direction for lifecycle management**, not that a DI container automatically blocks every captive dependency.
 
-## 6. Các chiến lược sửa captive dependency
+## 6. Strategies for Fixing Captive Dependencies Based on the Short-Lived State's Role
 
-Không có một thao tác đổi annotation phù hợp cho mọi trường hợp. Chọn giải pháp theo **vì sao dependency cần sống ngắn** và **ai phải chịu trách nhiệm**.
+No single annotation change fits every case. Choose the solution based on **why the dependency must be short-lived** and **who must bear responsibility**.
 
-| Cách sửa | Phù hợp khi | Điều cần tránh |
+| Fix | Fits when | What to avoid |
 | --- | --- | --- |
-| **Truyền dữ liệu từng lượt qua tham số** | Service dùng chung cần ID, giá trị hoặc context chỉ trong một lời gọi đồng bộ | Lưu context vào trường/cache hoặc giữ trong task sau khi request kết thúc |
-| **Thu hẹp scope của consumer** | Consumer thực sự mang trạng thái riêng theo request/task | Dùng lại consumer đã kết thúc, hoặc phá chia sẻ được yêu cầu ở phần khác |
-| **Tiêm factory/provider, tạo đúng lúc** | Consumer sống lâu cần tạo resource ngắn hạn cho từng công việc | Tạo một lần rồi cache kết quả; quên close hoặc xử lý lỗi |
-| **Tiêm proxy theo scope** | Container hỗ trợ proxy giải quyết target đúng ngữ cảnh đang hoạt động | Giả định proxy sẽ chạy khi không có scope, hoặc giữ target thật sau khi resolve |
-| **Tách dữ liệu bất biến khỏi resource sống ngắn** | Background task chỉ cần một vài giá trị được phép tồn tại sau request | Sao chép cả đối tượng session/transaction hoặc thông tin bí mật không cần thiết |
-| **Đổi ownership và giao thức shutdown** | Resource có lifetime được quản lý bởi factory/host rõ ràng | Đóng tài nguyên khi consumer khác vẫn đang sử dụng |
+| **Pass per-turn data via parameters** | A shared service needs an ID, value, or context only during a synchronous call | Saving context in a field/cache or retaining it in a task after the request ends |
+| **Narrow the consumer's scope** | The consumer genuinely carries per-request/per-task private state | Reusing a finished consumer, or breaking sharing required elsewhere |
+| **Inject factory/provider, create on time** | A long-lived consumer needs to create short-lived resources per task | Creating once and caching the result; forgetting to close or handle errors |
+| **Inject a scoped proxy** | The container supports a proxy resolving the target for the active context | Assuming the proxy works outside a scope, or caching the real target after resolution |
+| **Extract immutable data from short-lived resource** | A background task needs only a few values permitted to outlive the request | Copying the whole session/transaction object or unnecessary secrets |
+| **Change ownership and shutdown protocol** | A resource has a lifetime managed by an explicit factory/host | Closing the resource while other consumers are still using it |
 
-### 6.1. Đưa dữ liệu request vào phương thức
+### 6.1. Passing Request Data into Methods
 
-Một service **stateless** sống lâu có thể nhận dữ liệu của từng request tại thời điểm xử lý:
+A long-lived **stateless** service can accept per-request data at processing time:
 
 ```java
 final class PriceService {
-    private final PriceCatalog catalog; // Có thể chia sẻ.
+    private final PriceCatalog catalog; // Safe to share.
 
     PriceService(PriceCatalog catalog) {
         this.catalog = catalog;
     }
 
     long quote(String customerId, String sku) {
-        // customerId thuộc lượt gọi, không lưu vào field của service.
+        // customerId belongs to the call, not saved in a service field.
         return catalog.priceFor(customerId, sku);
     }
 }
 ```
 
-Đoạn mã minh họa cấu trúc; `PriceCatalog` được giả định là hợp đồng do ứng dụng định nghĩa. Phù hợp nếu thao tác chỉ cần giá trị `customerId` trong lúc gọi. Không nên truyền một đối tượng resource đã đóng hoặc phát tán quyền truy cập dữ liệu nhạy cảm nếu không cần.
+This snippet illustrates structure; `PriceCatalog` is assumed to be an application-defined contract. It fits if the operation only needs `customerId` during the call. Do not pass a closed resource object or scatter access to sensitive data unnecessarily.
 
-### 6.2. Dùng factory hoặc provider có hợp đồng vòng đời rõ
+### 6.2. Using a Factory or Provider with a Clear Lifecycle Contract
 
-Khi cần một resource như `UnitOfWork`, `Transaction` hoặc kết nối, factory có thể tạo resource **cho mỗi tác vụ**. Consumer hoặc handler sở hữu tài nguyên đó trong phạm vi xác định:
+When a resource such as `UnitOfWork`, `Transaction`, or a connection is needed, a factory can create it **per task**. The consumer or handler owns that resource within a defined boundary:
 
 ```java
-// Mã phác họa: UnitOfWork và UnitOfWorkFactory là API ứng dụng.
+// Sketch: UnitOfWork and UnitOfWorkFactory are application APIs.
 void handle(Command command) {
     try (UnitOfWork unit = unitFactory.open()) {
         process(command, unit);
@@ -414,14 +414,14 @@ void handle(Command command) {
 }
 ```
 
-**Lưu ý giao dịch:** không phải mọi `UnitOfWork.close()` tự rollback; phải quy định `commit/rollback/close` theo contract cụ thể. Cũng không phải mọi provider đều trả object mới: có provider trả object đang thuộc scope hiện tại. Hãy đọc đúng ngữ nghĩa của provider, thay vì coi “tiêm provider” là tự động sửa lỗi.
+**Transaction note:** not every `UnitOfWork.close()` automatically rolls back; `commit/rollback/close` must be specified per the concrete contract. Nor does every provider return a new object: some providers return the object belonging to the current scope. Read the provider's exact semantics rather than treating “inject a provider” as an automatic fix.
 
-### 6.3. Thu hẹp scope của chính consumer
+### 6.3. Narrowing the Scope of the Consumer Itself
 
-Nếu `ReportService` thực sự cần giữ `RequestSession` trong toàn bộ quá trình xử lý, ta có thể tạo **một `ReportService` cho mỗi request** và bỏ nó khi request kết thúc:
+If `ReportService` truly needs to retain `RequestSession` throughout processing, we can create **one `ReportService` per request** and discard it when the request finishes:
 
 ```java
-// Phác họa wiring theo request, không phải tệp Java độc lập.
+// Sketch of per-request wiring, not a standalone Java file.
 try (RequestSession session = sessionFactory.open(requestId)) {
     ReportServiceForRequest service =
             new ReportServiceForRequest(reportStore, session);
@@ -429,169 +429,169 @@ try (RequestSession session = sessionFactory.open(requestId)) {
 }
 ```
 
-Khi đó, service và session có cùng phạm vi sử dụng. Nếu service có trạng thái được quản lý theo request, đây có thể là thiết kế hợp lý. Composition root chính của ứng dụng có thể cung cấp một **request handler factory** để tạo phần graph ngắn hạn mỗi lần có request.
+Then the service and session share the same usage boundary. If the service carries request-managed state, this can be a reasonable design. The application's main composition root can supply a **request handler factory** to construct the short-lived graph segment on each request.
 
-### 6.4. Dùng scoped proxy khi container hỗ trợ
+### 6.4. Using a Scoped Proxy When Supported by the Container
 
-Một số DI container cho phép tiêm **proxy sống lâu** vào service sống lâu; mỗi lần gọi proxy, container tìm target tương ứng với request/task hiện tại. Cách này có thể tránh giữ trực tiếp đối tượng request đầu tiên.
+Some DI containers allow injecting a **long-lived proxy** into a long-lived service; whenever the proxy is invoked, the container looks up the target matching the current request/task. This can avoid holding the first request's object directly.
 
-Tuy nhiên, cần hiểu rõ:
+However, understand clearly:
 
-- Proxy chỉ giải quyết đúng target khi có **scope đang hoạt động**; lời gọi ngoài request có thể thất bại.
-- Thread khác hoặc tác vụ bất đồng bộ có thể không tự mang theo context của request.
-- Nếu code lấy target thật rồi cache nó, quan hệ captive có thể xuất hiện lại.
-- Proxy không tự làm trạng thái mutable thread-safe, không thay thế việc close và không bảo đảm xử lý transaction đúng.
+- The proxy only resolves the right target when an **active scope** exists; calls outside a request can fail.
+- Another thread or asynchronous task may not automatically carry the request context.
+- If code unwraps the real target and caches it, the captive relationship can reappear.
+- Proxies do not automatically make mutable state thread-safe, do not replace closing, and do not guarantee proper transaction handling.
 
-Trước khi cấu hình proxy, hãy thử giải thích quan hệ lifetime bằng **factory hoặc tham số phương thức trong Java thuần**. Nếu không thể xác định owner và thời điểm sử dụng bằng cách đó, proxy có nguy cơ chỉ che giấu vấn đề.
+Before configuring a proxy, try explaining the lifetime relationship using **factories or method parameters in plain Java**. If you cannot identify the owner and usage window that way, a proxy risks merely hiding the issue.
 
-## 7. DI container có thể phát hiện lỗi đến đâu?
+## 7. How Far Can a DI Container Detect Errors?
 
-Các DI container có quy tắc khác nhau. Một số container từ chối ngay cấu hình trực tiếp “singleton phụ thuộc scoped service” nếu chưa có proxy hoặc factory thích hợp; một số tạo proxy để resolve theo request; số khác cho phép graph được tạo nhưng developer vẫn phải quản lý lifetime đúng.
+DI containers have differing rules. Some containers immediately reject direct “singleton depends on scoped service” configurations lacking an appropriate proxy or factory; some generate proxies to resolve per request; others allow the graph to be built while leaving proper lifetime management to the developer.
 
-Vì vậy, không có kết luận phổ quát rằng **container luôn chặn** hoặc **container không bao giờ chặn** captive dependency.
+Therefore, there is no universal rule that **containers always block** or **containers never block** captive dependencies.
 
-### 7.1. Trường hợp transient bị “đóng băng” khi tiêm
+### 7.1. Case of a Transient Being “Frozen” Upon Injection
 
-Một cơ chế phổ biến là tạo dependency ở thời điểm container tạo consumer:
-
-```text
-Container tạo Service dùng chung
-  -> resolve một Worker kiểu transient
-  -> truyền Worker vào constructor Service
-  -> Service giữ Worker trong field suốt đời của Service
-```
-
-Khi đó, `Worker` không được tạo lại ở **mỗi lần `Service` gọi phương thức** chỉ vì nó được đăng ký transient. Nếu nghiệp vụ cần worker mới cho mỗi công việc, phải dùng cơ chế factory/provider hoặc tạo graph theo tác vụ.
-
-Nhưng việc giữ instance transient một thời gian dài **không luôn là lỗi**: nếu worker bất biến, không chứa trạng thái task và không có yêu cầu giải phóng sớm, nó có thể được thiết kế để dùng lâu. Tên scope nói lên **cách tạo/cung cấp instance**, còn hợp đồng thực tế quyết định **thời gian sử dụng hợp lệ**.
-
-### 7.2. Vòng đời graph và scope của request
-
-Trong một request HTTP, container thường có cơ chế tạo và hủy các thành phần request-scoped. Ở Java thuần, quy trình tương đương là:
+A common mechanism creates dependencies when the container constructs the consumer:
 
 ```text
-App root tồn tại lâu
-  -> nhận request
-  -> tạo phần graph theo request
-  -> gọi use case
-  -> hoàn thành hoặc hủy request
-  -> đóng phần graph và tài nguyên theo request
-App root tiếp tục phục vụ request kế tiếp
+Container creates shared Service
+  -> resolves a transient Worker
+  -> passes Worker into Service constructor
+  -> Service holds Worker in a field for Service's lifetime
 ```
 
-Đường đi của dependency phải tôn trọng ranh giới này. Một ứng dụng có nhiều scope như session, job, transaction hoặc WebSocket còn cần mô hình cụ thể cho từng loại; không thể giả định tất cả đều bằng thời gian HTTP request.
+Here, `Worker` is not recreated on **every method call of `Service`** just because it was registered as transient. If business logic needs a fresh worker for each job, a factory/provider mechanism or per-task graph creation is needed.
 
-## 8. Rủi ro về dữ liệu, tính đồng thời và tài nguyên
+Yet holding a transient instance for a long time **is not always a bug**: if the worker is immutable, holds no task state, and has no early release requirement, it may be designed for long-term use. The scope name describes **how the instance is created/provided**, while the actual contract determines **the valid usage period**.
 
-### 8.1. Giữ nhầm dữ liệu của request đầu tiên
+### 7.2. Graph Lifecycle and Request Scope
 
-Singleton giữ `currentUserId` hoặc `tenantId` trong field được gán từ lần gọi đầu sẽ tạo hành vi sai khi phục vụ người khác. Một số lỗi kiểu này có thể trở thành **rò rỉ thông tin giữa tenant**. Nên lưu dữ liệu theo lượt gọi ở request object/context đúng scope, hoặc truyền giá trị cần thiết vào phương thức.
+In an HTTP request, containers typically have mechanisms to create and destroy request-scoped components. In plain Java, the equivalent flow is:
 
-### 8.2. Phụ thuộc bị đóng nhưng vẫn được gọi
+```text
+Long-lived App root
+  -> receives request
+  -> creates per-request graph segment
+  -> invokes use case
+  -> finishes or cancels request
+  -> closes per-request graph segment and resources
+App root continues serving the next request
+```
 
-Một `EntityManager`, transaction, stream, statement hoặc session có thể vẫn được tham chiếu sau khi owner đã đóng. Lỗi có thể là exception, hành vi không xác định hoặc giữ tài nguyên ngầm. Không nên “sửa” bằng cách bỏ lệnh close: điều đó có thể tạo rò rỉ tài nguyên và vi phạm ranh giới transaction.
+Dependency paths must respect this boundary. An application with multiple scopes such as session, job, transaction, or WebSocket also needs an explicit model for each; you cannot assume everything matches an HTTP request's duration.
 
-### 8.3. Dùng chung đối tượng vốn không thread-safe
+## 8. Data, Concurrency, and Resource Risks
 
-Một object sống lâu có thể được gọi đồng thời. Nếu nó giữ state mutable của một request, hai thread có thể ghi đè dữ liệu. Ngay cả khi không có captive dependency theo nghĩa resource hết hạn, vẫn cần kiểm tra **thread-safety** và tính cô lập của mỗi lượt xử lý.
+### 8.1. Accidentally Retaining the First Request's Data
 
-Đừng nhầm “singleton” với “thread-safe”. Singleton chỉ nói về phạm vi instance theo cơ chế cấp phát; tính an toàn đồng thời là một tính chất riêng của cách triển khai.
+A singleton holding `currentUserId` or `tenantId` in a field assigned during the first call will misbehave when serving others. Some bugs of this kind can become **cross-tenant information leaks**. Store per-call data in a properly scoped request object/context, or pass needed values into methods.
 
-### 8.4. Dọn dẹp sai thứ tự hoặc sai owner
+### 8.2. A Closed Dependency Still Being Invoked
 
-Nếu một factory tạo đối tượng ngắn hạn rồi đưa cho consumer khác giữ lâu dài, bên tạo có thể đóng quá sớm hoặc không ai đóng. Khi có nhiều tài nguyên lồng nhau, nên xác định rõ:
+An `EntityManager`, transaction, stream, statement, or session can remain referenced after its owner closes it. Failures can include exceptions, undefined behavior, or silent resource retention. Do not “fix” this by removing the close call: that can cause resource leaks and violate transaction boundaries.
 
-1. Ai **tạo** dependency?
-2. Ai được **sử dụng** và trong ngữ cảnh nào?
-3. Ai **sở hữu việc đóng**?
-4. Sau khi close, còn callback/task nào có thể truy cập dependency không?
-5. Nếu xử lý thất bại, tài nguyên nào cần rollback/hủy?
+### 8.3. Sharing Objects That Are Not Thread-Safe
 
-Việc tách construction và activation tại composition root giúp dễ quản lý vòng đời, nhưng không tự giải quyết **thời điểm kết thúc** của mỗi phần graph.
+A long-lived object can be called concurrently. If it holds a request's mutable state, two threads can overwrite each other's data. Even without a captive dependency in the sense of an expired resource, you must still check **thread safety** and isolation per execution turn.
 
-## 9. Cách đọc một object graph để phát hiện captive dependency
+Do not confuse “singleton” with “thread-safe.” Singleton describes only instance scope under an allocation mechanism; concurrency safety is a separate property of the implementation.
 
-Khi review cấu hình DI hoặc code constructor injection, hãy bắt đầu từ các đối tượng **sống lâu nhất**:
+### 8.4. Cleanup in the Wrong Order or by the Wrong Owner
 
-1. **Xác định owner lâu dài:** application service, singleton controller, scheduler, listener, cache hoặc task queue.
-2. **Liệt kê các field dependency:** xem từ owner đến dependency trực tiếp; tiếp tục lần theo dependency của từng dependency để tìm quan hệ gián tiếp.
-3. **Ghi scope/lifetime mong muốn:** application, request, session, task, transaction hoặc resource local. Với đối tượng không khai báo scope, cần xem cách nó được tạo thực tế.
-4. **Tìm chỗ dependency trở nên không hợp lệ:** kết thúc request, commit/rollback, close, timeout, cancellation hoặc shutdown.
-5. **Tìm lượt dùng sau ranh giới ấy:** callback bất đồng bộ, lịch chạy định kỳ, request thứ hai, cache hoặc singleton tái sử dụng.
-6. **Chọn nơi nhận dependency đúng thời điểm:** method argument, request-level factory, provider hoặc scoped proxy với điều kiện sử dụng rõ ràng.
-7. **Ghi owner chịu trách nhiệm đóng:** dùng `try-with-resources` khi có thể; với tài nguyên chạy lâu, cần shutdown có thứ tự.
-8. **Thử tình huống hai request và đóng giữa chừng:** kiểm tra state không lẫn, không sử dụng resource đã đóng và không giữ tham chiếu sau lifecycle.
+If a factory creates a short-lived object and hands it to another consumer that keeps it long-term, the creator might close it too early or nobody closes it at all. When multiple resources are nested, clearly determine:
 
-Đây là một quy trình review mang tính nguyên tắc. Hệ thống có nhiều luồng, transaction và lifecycle callback cần bổ sung kiểm thử tích hợp vì mọi lỗi không thể phát hiện bằng một unit test Java thuần.
+1. Who **creates** the dependency?
+2. Who is allowed to **use** it and in what context?
+3. Who **owns closing** it?
+4. After closing, can any callback/task still access the dependency?
+5. If processing fails, which resources must be rolled back/canceled?
 
-## 10. Phân biệt với các vấn đề lân cận
+Separating construction and activation at the composition root simplifies lifecycle management, yet does not automatically solve **when each part of the graph terminates**.
 
-| Dấu hiệu | Có nhất thiết là captive dependency không? | Cần xem |
+## 9. How to Read an Object Graph to Detect Captive Dependencies
+
+When reviewing DI configuration or constructor-injection code, start from the **longest-lived** objects:
+
+1. **Identify long-lived owners:** application services, singleton controllers, schedulers, listeners, caches, or task queues.
+2. **List dependency fields:** inspect from owners to direct dependencies; keep following each dependency's dependencies to uncover indirect relationships.
+3. **Note expected scope/lifetime:** application, request, session, task, transaction, or local resource. For objects without a declared scope, check how they are actually created.
+4. **Find where the dependency becomes invalid:** end of request, commit/rollback, close, timeout, cancellation, or shutdown.
+5. **Look for uses after that boundary:** asynchronous callbacks, scheduled runs, a second request, caches, or reused singletons.
+6. **Choose where to receive the dependency at the right moment:** method argument, request-level factory, provider, or scoped proxy with clear usage conditions.
+7. **Record the owner responsible for closing:** use `try-with-resources` where possible; for long-running resources, implement ordered shutdown.
+8. **Test two requests and mid-operation closing:** verify state does not mix, closed resources are not used, and references are not kept past the lifecycle.
+
+This is a principled review procedure. Systems with multiple threads, transactions, and lifecycle callbacks require integration tests as well, because not every bug can be caught by a plain Java unit test.
+
+## 10. Distinguishing From Neighboring Issues
+
+| Symptom | Is it necessarily a captive dependency? | What to check |
 | --- | --- | --- |
-| Singleton giữ một object immutable | **Không nhất thiết** | Object có lifetime hợp lệ xuyên suốt và không chứa dữ liệu scoped không? |
-| Singleton giữ request context | **Thường là dấu hiệu mạnh** | Context có được thay đúng theo mỗi request, có còn hợp lệ sau request đầu không? |
-| Service nhận transient trong constructor | **Không tự động** | Transient được định nghĩa cho mỗi lần resolve hay mỗi lần sử dụng? Có trạng thái hoặc cleanup riêng không? |
-| Resource bị quên `close()` dù không ai giữ lâu | Có thể là **resource leak** riêng | Ai sở hữu và đóng? |
-| Singleton có biến đếm mutable dùng đồng thời | Có thể là **race condition**, không cần captive | Đồng bộ, bất biến hoặc thiết kế state riêng theo request |
-| Request dùng singleton repository thread-safe | **Có thể hoàn toàn hợp lệ** | Repository có phù hợp để chia sẻ và có sở hữu tài nguyên đúng không? |
-| Callback giữ session sau khi request kết thúc | **Có thể là captive** | Callback sẽ chạy khi nào, ai sở hữu context và resource? |
-| Container báo không có request scope đang hoạt động | **Có thể do truy cập sai context** | Lời gọi diễn ra ngoài scope, thiếu proxy, hay do task không mang context? |
+| Singleton holds an immutable object | **Not necessarily** | Does the object have a valid lifetime throughout and contain no scoped data? |
+| Singleton holds a request context | **Usually a strong sign** | Is the context replaced per request, and is it still valid after the first request? |
+| Service takes a transient in its constructor | **Not automatically** | Is transient defined per resolution or per use? Does it have private state or cleanup? |
+| Resource forgotten to be `close()`d even though no one keeps it long | Might be a separate **resource leak** | Who owns and closes it? |
+| Singleton has a mutable counter accessed concurrently | Might be a **race condition**, not necessarily captive | Synchronization, immutability, or per-request state design |
+| Request uses a thread-safe singleton repository | **Can be completely valid** | Is the repository suitable for sharing and does it own resources properly? |
+| Callback retains a session after the request ends | **Likely captive** | When will the callback run, and who owns the context and resource? |
+| Container reports no active request scope | **Likely accessing outside context** | Does the call happen outside scope, lack a proxy, or did a task lose context? |
 
-Điều quan trọng là **tìm nguyên nhân cụ thể**. Một vấn đề liên quan đến scope có thể đồng thời là lỗi chia sẻ trạng thái hoặc cleanup; cũng có trường hợp chỉ là rò tài nguyên không phát sinh từ việc giữ dependency sống ngắn.
+What matters is **finding the concrete root cause**. A scope-related issue can simultaneously be a shared-state or cleanup bug; in other cases, it is purely a resource leak that does not stem from capturing a short-lived dependency.
 
-## 11. Bài thực hành thiết kế
+## 11. Design Exercise
 
-Giả sử một dịch vụ xử lý thanh toán có cấu trúc:
+Suppose a payment-processing service has the structure:
 
 ```text
-ApplicationPaymentFacade (dùng chung)
-  -> PaymentWorkflow (dùng chung)
-      -> TransactionSession (mỗi giao dịch)
-          -> DatabaseConnection (đóng khi giao dịch kết thúc)
+ApplicationPaymentFacade (shared)
+  -> PaymentWorkflow (shared)
+      -> TransactionSession (per transaction)
+          -> DatabaseConnection (closed when transaction ends)
 ```
 
-Trong triển khai hiện tại, `PaymentWorkflow` nhận `TransactionSession` qua constructor. Tác vụ đầu tiên xử lý thành công; tác vụ sau báo lỗi “transaction already closed”.
+In the current implementation, `PaymentWorkflow` receives `TransactionSession` via its constructor. The first task succeeds; the next task reports “transaction already closed.”
 
-Hãy thực hiện theo các bước:
+Follow these steps:
 
-1. Vẽ lại object graph và đánh dấu thành phần nào vượt lifetime của thành phần nào.
-2. Xác định liệu `PaymentWorkflow` có cần giữ session giữa các tác vụ hay không.
-3. Đề xuất một `TransactionSessionFactory` với phương thức `open()` và chỉ rõ ai gọi `close()`.
-4. Nêu cách truyền session vào bước xử lý **mà không giữ trong field lâu dài**; hoặc xem xét tạo workflow mới cho mỗi transaction nếu workflow thực sự có state theo transaction.
-5. Mô tả hai tình huống lỗi: transaction ném exception trong xử lý và callback thanh toán chạy sau khi transaction đã đóng.
-6. Nêu kiểm thử tối thiểu để chứng minh hai giao dịch liên tiếp không dùng lại session đã đóng.
+1. Redraw the object graph and mark which component outlives which.
+2. Determine whether `PaymentWorkflow` needs to retain the session across tasks.
+3. Propose a `TransactionSessionFactory` with an `open()` method and specify who calls `close()`.
+4. Describe how to pass the session into the processing step **without keeping it in a long-lived field**; or consider creating a new workflow per transaction if the workflow truly carries per-transaction state.
+5. Describe two failure scenarios: the transaction throws an exception mid-processing, and a payment callback runs after the transaction has closed.
+6. Specify a minimal test proving two consecutive transactions do not reuse a closed session.
 
-**Gợi ý thiết kế:** application facade có thể giữ một workflow **stateless** và factory sống lâu; mỗi lần thanh toán, workflow mở transaction riêng bằng factory trong khối có cleanup, truyền transaction cho các hàm cần nó. Nếu cần transaction gắn với cả một đối tượng workflow, nên tạo workflow mới trong transaction scope. Đừng kéo dài session vượt giao dịch chỉ để tránh thay đổi cấu trúc.
+**Design hint:** the application facade can hold a **stateless** workflow and a long-lived factory; on each payment, the workflow opens a separate transaction via the factory inside a cleanup block and passes the transaction to the functions needing it. If a transaction must be tied to a whole workflow object, create a new workflow inside the transaction scope. Do not extend the session beyond the transaction merely to avoid structural changes.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Tình huống A.** `NotificationService` được dùng chung trong ứng dụng. Constructor nhận `RequestContext` chứa locale và tenant của request đầu tiên. Request thứ hai cần locale khác. Vấn đề là gì?
+**Scenario A.** `NotificationService` is shared across the application. Its constructor receives `RequestContext` containing the first request's locale and tenant. The second request needs a different locale. What is the problem?
 
-**Gợi ý:** Service giữ context của request trước quá lâu; đây là captive dependency. Cần truyền locale/tenant của mỗi request đúng lúc hoặc tổ chức service theo request. Đừng giả định một instance request-scoped có thể trở thành nguồn dữ liệu đúng cho tất cả request.
+**Hint:** The service retains the previous request's context too long; this is a captive dependency. Pass each request's locale/tenant at the right time or scope the service per request. Do not assume one request-scoped instance can serve as the valid data source for all requests.
 
-**Tình huống B.** Một singleton có field kiểu `Formatter` được tạo bằng một factory transient, không giữ state, không cần close và được thiết kế để tái sử dụng. Có bắt buộc xem đây là lỗi captive?
+**Scenario B.** A singleton has a field of type `Formatter` created by a transient factory, holding no state, needing no close, and designed for reuse. Must this be treated as a captive bug?
 
-**Gợi ý:** Không. Cần kiểm tra hợp đồng lifetime và thread-safety của `Formatter`. Tên transient cho biết cách cấp phát, chưa đủ để khẳng định việc giữ instance lâu là sai.
+**Hint:** No. Check `Formatter`'s lifetime and thread-safety contracts. The name transient describes allocation mechanics and is not enough to declare long-term retention wrong.
 
-**Tình huống C.** Nhóm thay `RequestSession` bằng một provider tiêm vào singleton, nhưng constructor gọi `provider.get()` một lần rồi lưu kết quả trong field. Đã sửa lỗi chưa?
+**Scenario C.** A team replaces `RequestSession` with a provider injected into a singleton, yet the constructor calls `provider.get()` once and stores the result in a field. Is the bug fixed?
 
-**Gợi ý:** Chưa chắc, thường vẫn sai. Provider chỉ có ích nếu resolve được thực hiện **đúng lúc** trong scope hợp lệ và target không bị giữ sau lifetime. Cần dùng provider tại mỗi lượt xử lý hoặc tạo phần graph ngắn hạn có owner rõ.
+**Hint:** Unlikely; it is usually still wrong. A provider only helps if resolution happens **on time** within an active valid scope and the target is not retained past its lifetime. Use the provider on each processing turn or create a short-lived graph segment with a clear owner.
 
-**Tình huống D.** Một controller giữ singleton service; service chỉ nhận `userId` qua tham số và không lưu, không khởi chạy callback sử dụng về sau. Có vấn đề captive chỉ vì request truyền dữ liệu cho singleton không?
+**Scenario D.** A controller holds a singleton service; the service takes only `userId` as a parameter, stores nothing, and launches no deferred callbacks using it. Is there a captive issue simply because a request passes data to a singleton?
 
-**Gợi ý:** Không. Phụ thuộc không bị giữ quá lifetime; một lời gọi đồng bộ sử dụng giá trị request trong phạm vi hoạt động có thể hợp lệ. Cần xem thêm tính thread-safe của những dependency được chia sẻ.
+**Hint:** No. The dependency is not retained past its lifetime; a synchronous call using a request value within the active boundary can be valid. Check the thread safety of any shared dependencies as well.
 
-**Tình huống E.** Một task queue giữ lambda tham chiếu đến transaction của request. Request kết thúc trước khi task được thực thi. Đây là loại rủi ro nào và sửa sao?
+**Scenario E.** A task queue holds a lambda referencing a request's transaction. The request ends before the task executes. What risk is this and how do you fix it?
 
-**Gợi ý:** Queue kéo dài lifetime tham chiếu đến transaction; task có thể dùng resource đã đóng. Chỉ chuyển những giá trị cần thiết được phép tồn tại sang task và mở transaction mới theo lifetime của task nếu cần.
+**Hint:** The queue extends the reference lifetime to the transaction; the task may use a closed resource. Pass only the required values permitted to outlive the request into the task, and open a new transaction under the task's lifetime if needed.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Captive dependency** là khi đối tượng hoặc cơ chế sống lâu giữ lại dependency chỉ hợp lệ trong một phạm vi ngắn hơn; vấn đề có thể trực tiếp hoặc gián tiếp.
-- **Scope không đồng nhất với việc object còn trong bộ nhớ.** Một session đã đóng vẫn có thể còn tham chiếu nhưng không còn được phép sử dụng.
-- **Constructor injection** làm lộ quan hệ phụ thuộc nhưng không tự ngăn captive dependency; cần hiểu graph, các ranh giới request/task và quyền sở hữu tài nguyên.
-- **Singleton không tự động thread-safe; transient không tự động là ngắn hạn về mọi nghĩa.** Phải kiểm tra hành vi và cách container cấp phát instance.
-- **Truyền dữ liệu theo lượt gọi, tạo resource qua factory hoặc thu hẹp scope của consumer** là các hướng sửa thường gặp. Proxy/provider chỉ giúp khi resolve và cleanup đúng ngữ cảnh.
-- **Composition root quản lý graph dùng lâu; phần graph ngắn hạn cần nơi tạo và đóng rõ ràng.** Java thuần đủ để mô phỏng và kiểm tra trước khi chuyển sang DI container.
+- A **captive dependency** occurs when a long-lived object or mechanism retains a dependency valid only within a shorter scope; the problem can be direct or indirect.
+- **Scope is not the same as an object still being in memory.** A closed session may remain referenced yet no longer be valid to use.
+- **Constructor injection** reveals dependency relationships but does not prevent captive dependencies on its own; you must understand the graph, request/task boundaries, and resource ownership.
+- **Singleton is not automatically thread-safe; transient is not automatically short-lived in every sense.** Check actual behavior and how the container allocates instances.
+- **Passing data per call, creating resources via a factory, or narrowing the consumer's scope** are common fixes. Proxies/providers only help when resolution and cleanup happen in the right context.
+- **The composition root manages the long-lived graph; short-lived graph segments need clear creation and closing points.** Plain Java is enough to simulate and test this before moving to a DI container.
 
-Khi phân tích một dependency có scope ngắn, hãy hỏi: **“Ai đang giữ nó, sẽ giữ đến bao giờ, lúc nào nó hết hiệu lực và có đường thực thi nào còn gọi nó sau thời điểm ấy không?”** Trả lời được bốn câu hỏi đó sẽ giúp tìm đúng nguyên nhân của captive dependency thay vì chỉ đổi annotation hoặc thời điểm khởi tạo.
+When analyzing a short-scoped dependency, ask: **“Who is holding it, how long will they hold it, when does it expire, and can any execution path still call it after that point?”** Answering those four questions will lead you to the real cause of a captive dependency instead of merely swapping annotations or initialization timing.

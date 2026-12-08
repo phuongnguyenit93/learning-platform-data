@@ -1,63 +1,63 @@
-# Lịch sử hoàn tác và giới hạn của mô hình một ngăn xếp
+# Undo History and the Limits of a Single-Stack Model
 
-Trong trình soạn thảo, bạn gõ `A`, rồi `B`, sau đó bấm **Undo**: thao tác gần nhất bị hoàn tác trước. Đây chính là nguyên tắc **LIFO** (*Last In, First Out*) của **ngăn xếp — Stack**. Nhưng nếu bấm **Redo**, ứng dụng phải biết thao tác nào vừa được hoàn tác. Và nếu sau Undo bạn lại gõ một nội dung khác, chuyện gì xảy ra với nhánh lịch sử cũ?
+In a text editor, you type `A`, then `B`, and then press **Undo**: the most recent action is reverted first. That is the **LIFO** (*Last In, First Out*) principle of a **Stack**. Yet if you press **Redo**, the app must know which action was just undone. And if after Undo you type something else, what happens to the old history branch?
 
-Lịch sử hoàn tác là một ứng dụng tiêu biểu của Stack, đồng thời là ví dụ cho thấy **một cấu trúc dữ liệu có thể phù hợp với một phần yêu cầu nhưng chưa đủ cho toàn bộ nghiệp vụ**. Trong học phần cấu trúc dữ liệu, ta cần phân biệt *bất biến*, *cách biểu diễn*, *độ phức tạp thời gian* và *chi phí bộ nhớ* trước khi chọn một stack, hai stack, một danh sách có con trỏ lịch sử hay một cây phiên bản.
+Undo history is a classic stack application, and also an example showing how **one data structure may fit part of a requirement while falling short of the full business workflow**. In a data structures course, we must distinguish *invariants*, *representations*, *time complexity*, and *space cost* before choosing one stack, two stacks, a list with a history cursor, or a version tree.
 
-Sau bài học thuộc chương **Ngăn xếp**, bạn có thể:
+After this lesson in the **Stacks** chapter, you will be able to:
 
-- Giải thích vì sao Undo thường đi theo thứ tự LIFO, và phân biệt **trạng thái hiện tại** với **lịch sử thay đổi**.
-- Xây dựng lịch sử Undo cơ bản bằng **một stack**, nêu chính xác khả năng và giới hạn của mô hình này.
-- Cài đặt Undo/Redo tuyến tính bằng **hai stack**, duy trì các bất biến của chúng.
-- Nhận biết lý do **Redo bị vô hiệu hóa** khi có thao tác chỉnh sửa mới sau Undo.
-- So sánh **snapshot trạng thái** với **lệnh có thể đảo ngược**, tính thời gian và bộ nhớ thực tế.
-- Phân tích các trường hợp một lịch sử tuyến tính chưa đủ: nhánh phiên bản, nhóm thao tác, cập nhật đồng thời, tác dụng phụ bên ngoài và giới hạn lưu trữ.
+- Explain why Undo typically follows LIFO order, and distinguish **current state** from **change history**.
+- Build basic Undo history with **one stack**, stating the exact capabilities and limits of that model.
+- Implement linear Undo/Redo with **two stacks**, preserving their invariants.
+- Identify why **Redo is invalidated** when a new edit follows Undo.
+- Compare **state snapshots** with **reversible commands**, calculating practical time and space costs.
+- Analyze cases where a linear history falls short: version branching, grouped actions, concurrent edits, external side effects, and storage bounds.
 
-## 1. LIFO phù hợp với Undo như thế nào?
+## 1. How Does LIFO Fit Undo?
 
-Giả sử bắt đầu từ trạng thái văn bản rỗng, rồi thực hiện ba chỉnh sửa liên tiếp:
+Suppose we start from an empty document and make three consecutive edits:
 
 ```text
-S0: ""           (ban đầu)
+S0: ""           (initial)
  |
- | gõ A
+ | type A
  v
 S1: "A"
  |
- | gõ B
+ | type B
  v
 S2: "AB"
  |
- | gõ C
+ | type C
  v
-S3: "ABC"        (hiện tại)
+S3: "ABC"        (current)
 ```
 
-Khi người dùng yêu cầu hoàn tác một bước, ứng dụng thường quay từ `S3` về `S2`; hoàn tác tiếp thì từ `S2` về `S1`. Nói cách khác, **thay đổi mới nhất phải được hoàn tác trước** để tránh làm mất ngữ cảnh của những thay đổi sau nó.
+When the user requests one undo step, the app typically reverts from `S3` back to `S2`; another undo reverts from `S2` to `S1`. In other words, **the newest change must be undone first** to avoid invalidating the context of later changes.
 
-Stack hỗ trợ ba thao tác cơ bản:
+A stack supports three core operations:
 
-| Thao tác | Ý nghĩa đối với lịch sử | Thời gian điển hình |
+| Operation | Meaning for history | Typical time |
 |---|---|---|
-| `push(x)` | Lưu một bản ghi để có thể hoàn tác sau này. | O(1) khấu hao với mảng động, O(1) với danh sách liên kết có đầu. |
-| `pop()` | Lấy bản ghi mới nhất và bỏ nó khỏi stack. | O(1) đối với thao tác cuối mảng trong mô hình thông thường. |
-| `peek()` / `top()` | Đọc bản ghi mới nhất mà chưa bỏ. | O(1). |
+| `push(x)` | Save a record so it can be undone later. | O(1) amortized with dynamic array, O(1) with head-linked list. |
+| `pop()` | Retrieve the newest record and remove it from the stack. | O(1) for end-of-array removal under standard models. |
+| `peek()` / `top()` | Inspect the newest record without removing it. | O(1). |
 
-**Bất biến LIFO:** mỗi lần lấy phần tử từ stack là lấy bản ghi vừa được thêm gần nhất trong số các bản ghi chưa lấy. Đây là bất biến của **trật tự lịch sử**, không tự động chứng minh rằng trạng thái ứng dụng đã được phục hồi đúng.
+**LIFO invariant:** every removal from the stack retrieves the most recently added record among those not yet removed. This is an invariant of **history ordering**, which does not by itself prove that application state was restored accurately.
 
-Một lịch sử Undo cần trả lời thêm câu hỏi: **stack đang lưu gì?** Có ít nhất hai lựa chọn phổ biến:
+An Undo history must answer an additional question: **what does the stack store?** There are at least two common choices:
 
-1. **Ảnh chụp trạng thái (*snapshot*)** trước khi sửa. Undo khôi phục ảnh chụp cũ.
-2. **Bản ghi thao tác (*command/delta*)** và đủ thông tin để áp dụng thao tác ngược.
+1. **State snapshots** taken before editing. Undo restores an old snapshot.
+2. **Operation records (*commands/deltas*)** containing enough information to apply the inverse operation.
 
-Hai lựa chọn có cùng trật tự LIFO nhưng khác chi phí và điều kiện đúng đắn. Ta bắt đầu bằng snapshot vì dễ quan sát.
+Both choices share LIFO ordering yet differ in cost and correctness conditions. We start with snapshots because they are easy to trace.
 
-## 2. Một stack có thể Undo, nhưng không tự giữ Redo
+## 2. One Stack Supports Undo, But Cannot Retain Redo by Itself
 
-Một thiết kế tối giản lưu **trạng thái hiện tại** `current` và **stack các trạng thái cũ**:
+A minimalist design stores the **current state** `current` and a **stack of past states**:
 
 ```text
-undo_stack (đỉnh ở bên phải)
+undo_stack (top on the right)
 +---------------------------+
 | S0 | S1 | S2              |
 +---------------------------+
@@ -67,15 +67,15 @@ undo_stack (đỉnh ở bên phải)
 current = S3
 ```
 
-Khi người dùng chỉnh sửa từ `S3` sang `S4`:
+When the user edits from `S3` to `S4`:
 
-1. Đưa `S3` vào `undo_stack`.
-2. Đặt `current = S4`.
+1. Push `S3` onto `undo_stack`.
+2. Set `current = S4`.
 
-Khi người dùng Undo:
+When the user clicks Undo:
 
-1. Nếu stack rỗng, không còn gì để hoàn tác.
-2. Lấy trạng thái trên đỉnh stack làm `current` mới.
+1. If the stack is empty, nothing remains to undo.
+2. Pop the top state from the stack as the new `current`.
 
 ```python
 class UndoOnlyText:
@@ -106,61 +106,61 @@ assert doc.undo() and doc.current == ""
 assert not doc.undo()
 ```
 
-Trong ví dụ này, nội dung là `str` **bất biến** của Python: đưa tham chiếu chuỗi vào stack không làm snapshot bị sửa tại chỗ. Tuy nhiên, nếu trạng thái là một `list` hoặc `dict` mutable, chỉ ghi `_undo.append(current)` có thể giữ **cùng một đối tượng đang bị sửa**, khiến snapshot không còn là trạng thái cũ. Khi đó cần sao chép phù hợp, dùng cấu trúc bất biến hoặc ghi lại thao tác đảo ngược.
+In this example, the content is Python's **immutable** `str`: pushing a string reference onto the stack cannot cause the snapshot to be mutated in place. However, if the state is a mutable `list` or `dict`, simply running `_undo.append(current)` retains **the exact same object being mutated**, so the snapshot stops reflecting the old state. In that case, copy appropriately, use immutable structures, or record inverse operations.
 
-### Điểm giới hạn nằm ở thao tác pop
+### The Limit Lies in the Pop Operation
 
-Sau khi Undo từ `S3` về `S2`, phần tử `S2` vừa được lấy ra khỏi stack; còn **`S3` là trạng thái vừa bị rời bỏ**. Trong mã một stack trên, `S3` không được chuyển tới nơi lưu nào khác. Vì vậy, mô hình **“chỉ có current và một stack chứa quá khứ, pop xong bỏ trạng thái vừa rời”** không có đủ thông tin để Redo một cách tổng quát.
+After undoing from `S3` to `S2`, `S2` was popped from the stack, while **`S3` is the state just left behind**. In the single-stack code above, `S3` is not moved to any other storage. Thus, the model **"only `current` and one stack of past states, discarding the departed state on pop"** lacks the information needed for general Redo.
 
-Điều này **không** có nghĩa về mặt toán học không thể triển khai Redo chỉ với một cấu trúc lưu trữ. Ta có thể dùng mảng các phiên bản kèm **con trỏ vị trí hiện tại**, một log có khả năng phát lại hoặc một cấu trúc lịch sử khác. Giới hạn chính xác là: **mô hình một stack thuần LIFO, chỉ giữ các trạng thái trước đó và hủy thông tin sau khi pop, không tự bảo toàn tương lai để Redo**.
+This does **not** mean Redo is mathematically impossible with a single storage container. You can use an array of versions with a **current-position cursor**, a replayable log, or another history structure. The exact limitation is: **a pure LIFO single-stack model that holds only prior states and discards info on pop does not preserve the future for Redo**.
 
-## 3. Hai stack: một bên quá khứ, một bên tương lai có thể làm lại
+## 3. Two Stacks: One for the Past, One for the Redoable Future
 
-Giải pháp tuyến tính quen thuộc là:
+The familiar linear solution uses:
 
-- **`undo_stack`:** các trạng thái có thể khôi phục bằng Undo.
-- **`redo_stack`:** các trạng thái có thể khôi phục bằng Redo.
-- **`current`:** trạng thái đang được hiển thị.
+- **`undo_stack`:** states recoverable via Undo.
+- **`redo_stack`:** states recoverable via Redo.
+- **`current`:** the state currently displayed.
 
-Khi Undo, đẩy `current` vào `redo_stack` **trước khi** lấy trạng thái từ `undo_stack`. Khi Redo, làm điều ngược lại. Mỗi stack có đỉnh là **bước gần nhất có thể thực hiện theo hướng tương ứng**.
+On Undo, push `current` onto `redo_stack` **before** popping a state from `undo_stack`. On Redo, do the reverse. Each stack's top is the **closest step available in that direction**.
 
 ```text
-Trước Undo:
+Before Undo:
 undo_stack = [S0, S1]    current = S2    redo_stack = []
 
-Sau Undo:
+After Undo:
 undo_stack = [S0]        current = S1    redo_stack = [S2]
 
-Sau Redo:
+After Redo:
 undo_stack = [S0, S1]    current = S2    redo_stack = []
 ```
 
-### Bảng chuyển trạng thái
+### State Transition Table
 
-| Sự kiện | Undo stack | Current | Redo stack |
+| Event | Undo stack | Current | Redo stack |
 |---|---|---|---|
-| Bắt đầu | `[]` | `S0` | `[]` |
-| Chỉnh sửa thành S1 | `[S0]` | `S1` | `[]` |
-| Chỉnh sửa thành S2 | `[S0, S1]` | `S2` | `[]` |
+| Start | `[]` | `S0` | `[]` |
+| Edit to S1 | `[S0]` | `S1` | `[]` |
+| Edit to S2 | `[S0, S1]` | `S2` | `[]` |
 | Undo | `[S0]` | `S1` | `[S2]` |
 | Redo | `[S0, S1]` | `S2` | `[]` |
-| Undo lần nữa | `[S0]` | `S1` | `[S2]` |
-| Chỉnh sửa thành S3 | `[S0, S1]` | `S3` | **`[]`** |
+| Undo again | `[S0]` | `S1` | `[S2]` |
+| Edit to S3 | `[S0, S1]` | `S3` | **`[]`** |
 
-Trong bảng, **đỉnh stack nằm bên phải**. Dòng cuối quan trọng nhất: sau khi quay về S1, người dùng tạo một chỉnh sửa **mới** thành S3. Nhánh cũ đi tới S2 không còn là con đường Redo mặc định trong lịch sử tuyến tính, nên phải **xóa redo_stack**.
+In the table, **the stack top is on the right**. The last row is crucial: after returning to S1, the user makes a **new** edit to S3. The old path to S2 is no longer the default Redo path in linear history, so **`redo_stack` must be cleared**.
 
 ```mermaid
 flowchart LR
     S0["S0"] -->|"edit 1"| S1["S1"]
     S1 -->|"edit 2"| S2["S2"]
-    S1 -. "edit mới sau Undo" .-> S3["S3"]
+    S1 -. "new edit after Undo" .-> S3["S3"]
 ```
 
-Trong mô hình hai stack tuyến tính, đường S1 → S2 bị loại khỏi lịch sử redo sau khi chuyển sang S3. Nếu ứng dụng cần **giữ cả S2 và S3 để chọn nhánh**, phải dùng mô hình lịch sử phân nhánh khác, sẽ được phân tích ở mục 6.
+In the linear two-stack model, path S1 → S2 is dropped from redo history once execution moves to S3. If an app needs to **retain both S2 and S3 for branch selection**, a branching history model is required, analyzed in section 6.
 
-## 4. Cài đặt Undo/Redo tuyến tính bằng Python
+## 4. Linear Undo/Redo Implementation in Python
 
-Ta dùng trạng thái văn bản là `str` bất biến để phép giữ tham chiếu tới snapshot là an toàn. Mã cố tình phân biệt **sửa mới** (`edit`), **Undo** và **Redo**, đồng thời từ chối Undo/Redo khi không còn mục lịch sử.
+We use immutable `str` text state so retaining snapshot references is safe. The code explicitly distinguishes **new edits** (`edit`), **Undo**, and **Redo**, and rejects Undo/Redo when no history entry remains.
 
 ```python
 class UndoRedoText:
@@ -175,11 +175,11 @@ class UndoRedoText:
 
     def edit(self, new_text: str) -> bool:
         if new_text == self._text:
-            return False  # Không tạo mục lịch sử cho lần sửa không đổi nội dung.
+            return False  # Do not create a history entry for a no-op edit.
 
         self._undo.append(self._text)
         self._text = new_text
-        self._redo.clear()  # Thao tác mới tạo một nhánh tuyến tính mới.
+        self._redo.clear()  # A new action starts a new linear branch.
         return True
 
     def undo(self) -> bool:
@@ -215,55 +215,55 @@ assert doc.text == "A"
 
 assert doc.edit("AX")
 assert doc.text == "AX"
-assert not doc.redo()      # Nhánh đi tới "AB" đã bị xóa.
-assert not doc.edit("AX")  # No-op: không thêm lịch sử.
+assert not doc.redo()      # The branch to "AB" was cleared.
+assert not doc.edit("AX")  # No-op: adds no history.
 ```
 
-### Bất biến cần giữ
+### Invariants to Maintain
 
-1. **Thứ tự thời gian:** đỉnh `_undo` là trạng thái gần nhất có thể quay lại; đỉnh `_redo` là trạng thái gần nhất có thể làm lại.
-2. **Không mất current:** trước Undo phải ghi current vào redo; trước Redo phải ghi current vào undo.
-3. **Chỉnh sửa mới làm mất Redo tuyến tính:** sau một `edit` có thay đổi thật, `_redo` phải rỗng.
-4. **No-op không tạo bước Undo thừa:** nếu nghiệp vụ quy định không lưu thay đổi vô hiệu, phải nhận biết nó trước khi đẩy history.
-5. **Không sửa snapshot cũ:** hoặc sử dụng trạng thái bất biến, hoặc sao chép/ghi delta để tránh aliasing với dữ liệu mutable.
-6. **Trạng thái nhất quán:** việc sửa và ghi lịch sử phải được phối hợp; không để stack đã cập nhật mà tài liệu chưa được cập nhật khi xảy ra lỗi giữa chừng.
+1. **Chronological order:** top of `_undo` is the closest state to revert to; top of `_redo` is the closest state to reapply.
+2. **Never lose `current`:** before Undo, push `current` to redo; before Redo, push `current` to undo.
+3. **New edit clears linear Redo:** after an `edit` with real change, `_redo` must be empty.
+4. **No-ops create no extra Undo steps:** if business logic forbids empty history steps, detect them before pushing history.
+5. **Never mutate old snapshots:** either use immutable state, or copy/record deltas to avoid aliasing mutable data.
+6. **Consistent state:** edits and history updates must stay coordinated; never update the stacks if updating the document fails partway.
 
-### Thời gian thực tế có phải mọi thao tác đều O(1)?
+### Is Every Operation Actually O(1) in Practice?
 
-Nếu chỉ tính **push/pop tham chiếu** trên hai Python list, đó là O(1) khấu hao theo mô hình mảng động. Tuy nhiên, **đó chưa phải tổng chi phí của một lần chỉnh sửa tài liệu**:
+Counting only **reference push/pop** on two Python lists, that part is O(1) amortized under the dynamic-array model. However, **that is not the total cost of a document edit**:
 
-- So sánh `new_text == _text` có thể duyệt tới **O(L)** ký tự, với `L` là độ dài văn bản.
-- Tạo chuỗi văn bản mới ở nơi gọi `edit` có thể cần **O(L)** thời gian và bộ nhớ vì `str` bất biến.
-- `_redo.clear()` có thể phải giải phóng/giảm tham chiếu cho **r** mục redo; do đó thao tác này có thể tốn **O(r)**, không thể nói toàn bộ `edit` luôn O(1) trong mọi tình huống.
-- Giữ các snapshot chuỗi cũ làm tăng bộ nhớ theo tổng độ dài các phiên bản còn được giữ.
+- Checking `new_text == _text` can inspect up to **O(L)** characters, where `L` is text length.
+- Creating the new text string at the `edit` call site can take **O(L)** time and space because `str` is immutable.
+- `_redo.clear()` may have to release/decref **r** redo entries, costing **O(r)**; hence `edit` cannot be claimed O(1) in every scenario.
+- Retaining old string snapshots increases memory in proportion to total lengths of retained versions.
 
-**Kết luận chính xác:** **thao tác stack** O(1) khấu hao không tự bảo đảm **cả tính năng Undo/Redo** có chi phí O(1). Phải tính thêm chi phí tạo, áp dụng, khôi phục và dọn lịch sử của **dữ liệu nghiệp vụ**.
+**Accurate conclusion:** O(1) amortized **stack operations** do not automatically make the **entire Undo/Redo feature** O(1). You must also include the cost of creating, applying, restoring, and clearing **domain data**.
 
-## 5. Lưu toàn bộ trạng thái hay lưu lệnh đảo ngược?
+## 5. Store Full State or Inverse Commands?
 
-Có hai mô hình lịch sử lớn thường gặp.
+There are two broad history models.
 
-### 5.1. Snapshot: dễ hiểu, nhưng có thể tốn bộ nhớ
+### 5.1. Snapshots: Simple, Yet Potentially Memory-Heavy
 
-Mỗi lần sửa, lưu một ảnh chụp trạng thái cũ. Undo đặt lại trạng thái từ snapshot:
+On every edit, store a snapshot of the prior state. Undo restores state from the snapshot:
 
 ```text
 undo_stack = [snapshot S0, snapshot S1, snapshot S2]
 current = S3
 ```
 
-**Ưu điểm:** dễ hiểu, không phải viết hàm đảo ngược riêng cho mọi thao tác. Thích hợp với tài liệu nhỏ, trạng thái bất biến, hoặc ứng dụng có cơ chế chia sẻ cấu trúc.
+**Pros:** easy to understand, no need to write inverse functions for every operation. Suits small documents, immutable state, or apps with structural sharing.
 
-**Nhược điểm:** nếu mỗi snapshot phải sao chép một đối tượng gồm `L` phần tử, một lần lưu có thể tốn **Θ(L) thời gian và Θ(L) bộ nhớ**. Nếu lưu `m` trạng thái độc lập đều có kích thước Θ(L), tổng bộ nhớ lưu lịch sử có thể là **Θ(mL)**.
+**Cons:** if each snapshot copies an object of `L` elements, one save can take **Θ(L) time and Θ(L) space**. Storing `m` independent states of size Θ(L) each can cost **Θ(mL)** total memory.
 
-Nếu dùng **mảng hoặc dictionary mutable**, sao chép nông chưa chắc đủ:
+When using **mutable arrays or dictionaries**, a shallow copy may not suffice:
 
 ```python
 state = {"items": [{"name": "A", "done": False}]}
 wrong_snapshot = state.copy()
 
 state["items"][0]["done"] = True
-assert wrong_snapshot["items"][0]["done"] is True  # Snapshot đã bị ảnh hưởng.
+assert wrong_snapshot["items"][0]["done"] is True  # Snapshot was affected.
 
 from copy import deepcopy
 
@@ -274,32 +274,32 @@ state["items"][0]["done"] = True
 assert safe_snapshot["items"][0]["done"] is False
 ```
 
-Cũng không nên khẳng định `deepcopy` luôn phù hợp cho tài nguyên ngoài bộ nhớ, callback, socket hay đối tượng có quy tắc sao chép riêng. Nếu trạng thái gồm **cấu trúc bất biến có chia sẻ nút** (*structural sharing*), các phiên bản có thể tái sử dụng phần dữ liệu không đổi để giảm chi phí; mức tiết kiệm phụ thuộc cấu trúc và số nút thay đổi.
+Nor should you assume `deepcopy` suits external resources, callbacks, sockets, or objects with custom copy semantics. If state uses **immutable structures with structural sharing**, versions can reuse unchanged parts to lower cost; actual savings depend on the structure and how many nodes change.
 
-### 5.2. Command/delta: lưu điều đã thay đổi
+### 5.2. Command/Delta: Storing What Changed
 
-Thay vì snapshot toàn bộ, một bản ghi Undo có thể ghi:
+Instead of full snapshots, an Undo entry can record:
 
-- Loại thao tác: chèn, xóa, thay thế, di chuyển, đổi thuộc tính...
-- Vị trí hoặc định danh đối tượng chịu tác động.
-- Giá trị **trước** và **sau**, hoặc thông tin đủ để dựng lại trạng thái trước.
+- Operation kind: insert, delete, replace, move, set property, etc.
+- Target position or object identifier.
+- **Before** and **after** values, or enough info to reconstruct the prior state.
 
-Ví dụ thao tác thay đoạn văn bản:
+Example of replacing text:
 
 ```text
-Trước:  "con mèo"
-Lệnh:   thay "mèo" tại vị trí 4 bằng "chó"
-Sau:    "con chó"
+Before:   "con mèo"
+Command:  replace "mèo" at index 4 with "chó"
+After:    "con chó"
 
-Undo:   thay "chó" tại vị trí 4 bằng "mèo"
-Redo:   thay "mèo" tại vị trí 4 bằng "chó"
+Undo:     replace "chó" at index 4 with "mèo"
+Redo:     replace "mèo" at index 4 with "chó"
 ```
 
-Một bản ghi ngắn có thể dùng ít bộ nhớ hơn snapshot tài liệu dài. Nhưng lệnh **phải có thông tin đảo ngược đầy đủ**: chỉ lưu “xóa từ vị trí 4 đến 7” mà không lưu nội dung đã xóa thì không thể phục hồi chính xác đoạn cũ khi Undo.
+A short record can use far less memory than a snapshot of a long document. Yet the command **must carry complete inverse data**: recording only "delete from index 4 to 7" without saving the deleted text cannot restore the exact prior text on Undo.
 
-## 6. Ví dụ Python: lịch sử các lệnh thay thế có thể đảo ngược
+## 6. Python Example: History of Reversible Replacement Commands
 
-Bản cài đặt sau minh họa hai stack lưu **lệnh**, thay vì lưu mọi snapshot. Mỗi lệnh biết áp dụng tiến (`forward`) và hoàn tác (`backward`). Ta kiểm tra **điều kiện trước** để tránh âm thầm ghi đè dữ liệu không còn đúng ngữ cảnh.
+The implementation below uses two stacks storing **commands** instead of full snapshots. Each command knows how to apply forward (`forward`) and revert (`backward`). We check **preconditions** so we never silently overwrite data that no longer matches expectations.
 
 ```python
 from dataclasses import dataclass
@@ -318,7 +318,7 @@ class ReplaceEdit:
             or self.pos > len(text)
             or text[self.pos:end] != old
         ):
-            raise ValueError("Văn bản không khớp điều kiện của lệnh")
+            raise ValueError("Text does not match command precondition")
         return text[:self.pos] + new + text[end:]
 
     def forward(self, text: str) -> str:
@@ -339,7 +339,7 @@ class CommandHistory:
         return self._text
 
     def execute(self, edit: ReplaceEdit) -> None:
-        updated = edit.forward(self._text)  # Kiểm tra trước khi sửa history.
+        updated = edit.forward(self._text)  # Validate before mutating history.
         self._undo.append(edit)
         self._text = updated
         self._redo.clear()
@@ -379,49 +379,49 @@ assert history.text == "rats"
 assert not history.redo()
 ```
 
-**Bất biến của lệnh:** Undo phải khôi phục chính xác hiệu ứng mà Redo đã áp dụng; Redo phải tái tạo đúng kết quả với **trạng thái mà lệnh kỳ vọng**. Vì vậy, ví dụ kiểm tra chuỗi cũ ở vị trí đã lưu trước khi sửa. Nếu một thành phần khác sửa văn bản mà không đi qua `CommandHistory`, bản ghi vị trí có thể không còn đúng; hệ thống phải cấm sửa ngoài lịch sử, ánh xạ lại vị trí hoặc thiết kế cơ chế đồng bộ.
+**Command invariant:** Undo must reverse the exact effect Redo applied; Redo must reproduce the exact outcome given **the state the command expects**. That is why the example verifies the old substring at the saved offset before applying edits. If another component mutates the text outside `CommandHistory`, saved positions can become stale; the system must forbid out-of-band mutations, remap offsets, or design synchronization.
 
-### Chi phí command không tự là O(1)
+### Command Costs Are Not Automatically O(1)
 
-- `push/pop` bản ghi: O(1) khấu hao theo mô hình mảng động.
-- Lưu mỗi lệnh: O(`|before|+|after|`) dung lượng nội dung lệnh, thay vì sao chép toàn bộ văn bản; metadata có chi phí hằng.
-- `_replace` trên Python `str` phải tạo chuỗi mới bằng nối các lát cắt: **O(L + |new|)** thời gian và bộ nhớ kết quả trong trường hợp thông thường, với `L` là độ dài chuỗi đang sửa.
-- Nếu thay cấu trúc lưu văn bản bằng *gap buffer*, *rope* hoặc *piece table*, chi phí thực hiện lệnh có thể khác; vẫn cần xét việc tìm vị trí, cập nhật cân bằng hoặc di chuyển vùng đệm.
+- `push/pop` of command records: O(1) amortized under the dynamic-array model.
+- Storing each command: O(`|before|+|after|`) for command payload instead of copying the entire text; metadata has constant cost.
+- `_replace` on Python `str` builds a new string by concatenating slices: **O(L + |new|)** time and result space in typical cases, where `L` is current string length.
+- Replacing the text buffer with a *gap buffer*, *rope*, or *piece table* changes command execution cost; you still account for locating positions, rebalancing, or moving buffers.
 
-Vì vậy, **command history có thể tiết kiệm chi phí lưu lịch sử**, nhưng không thể tự biến mọi sửa đổi trên chuỗi bất biến thành O(1).
+Thus, **command history can save history storage space**, yet cannot automatically make every edit on an immutable string O(1).
 
-## 7. Giới hạn lớn của hai stack: lịch sử chỉ tuyến tính
+## 7. Major Limit of Two Stacks: History Is Strictly Linear
 
-Giả sử người dùng tạo:
+Suppose the user creates:
 
 ```text
 S0 -> S1 -> S2 -> S3
             ^
-            current sau khi Undo một lần
+            current after one Undo
 ```
 
-Nếu tại `S2` người dùng sửa thành `S4`, lịch sử không còn là một đường duy nhất:
+If at `S2` the user edits to `S4`, history is no longer a single line:
 
 ```text
             S3
            /
 S0 -> S1 -> S2
            \
-            S4 (trạng thái mới)
+            S4 (new state)
 ```
 
-**Hai stack tuyến tính** thường chọn một quy tắc đơn giản: làm mất các trạng thái trong redo khi có chỉnh sửa mới. Đây là lựa chọn hợp lý của nhiều trình soạn thảo, nhưng **không phải yêu cầu bắt buộc của khái niệm Undo**.
+**Linear two-stack** designs choose a simple policy: discard states on the redo stack upon a new edit. This is a reasonable choice for many editors, yet **it is not mandatory to the concept of Undo**.
 
-Nếu muốn giữ nhiều nhánh và cho người dùng quay lại `S3` hoặc `S4`, cần biểu diễn như:
+If you want to keep multiple branches and let the user revisit either `S3` or `S4`, you need representations such as:
 
-- **Cây lịch sử**: mỗi phiên bản trỏ đến phiên bản cha và có thể có nhiều phiên bản con.
-- **Đồ thị phiên bản/DAG** khi có thêm quan hệ hợp nhất (*merge*) hoặc chia sẻ lịch sử theo thiết kế.
-- **Cấu trúc dữ liệu bền vững (*persistent*)**: nhiều phiên bản bất biến cùng chia sẻ những nút chưa thay đổi.
-- **Nhật ký sự kiện** hoặc hệ thống phiên bản với snapshot định kỳ và khả năng phát lại các lệnh, nếu nghiệp vụ cần.
+- **History tree**: each version points to its parent and can have multiple children.
+- **Version graph / DAG** when merges or shared history exist by design.
+- **Persistent data structures**: multiple immutable versions share unchanged nodes.
+- **Event log** or versioning system with periodic snapshots and command replay when business requirements demand it.
 
-### Một mảng lịch sử và con trỏ cũng làm được Undo/Redo tuyến tính
+### A History Array and Cursor Can Also Implement Linear Undo/Redo
 
-Thay vì hai stack, ta có thể dùng:
+Instead of two stacks, you can use:
 
 ```text
 states = [S0, S1, S2, S3]
@@ -429,170 +429,170 @@ states = [S0, S1, S2, S3]
                  cursor=2
 ```
 
-Undo làm `cursor -= 1`; Redo làm `cursor += 1` nếu còn trạng thái. Khi sửa mới tại `cursor=2`, phải loại bỏ các trạng thái sau con trỏ trước khi thêm phiên bản mới, nếu vẫn muốn lịch sử tuyến tính.
+Undo does `cursor -= 1`; Redo does `cursor += 1` if states remain. When making a new edit at `cursor=2`, truncate states after the cursor before appending the new version if linear history is desired.
 
-Mô hình này dùng **một mảng và con trỏ**, không phải một stack thuần LIFO. Việc có hai stack hay mảng+cursor là **chi tiết cài đặt**; giới hạn quan trọng của cả hai khi giữ một đường duy nhất là **không lưu được nhiều nhánh độc lập** mà không thêm cấu trúc hoặc quy tắc mới.
+This model uses **an array and cursor**, not pure LIFO stacks. Using two stacks vs. array+cursor is an **implementation detail**; the key limitation shared by both when keeping a single path is **inability to preserve multiple independent branches** without adding new structures or rules.
 
-## 8. Độ hạt của Undo: một phím, một từ hay một giao dịch?
+## 8. Granularity of Undo: Keystroke, Word, or Transaction?
 
-Một lần **`push`** không nhất thiết tương ứng một lần nhấn phím. Người dùng thường kỳ vọng **Ctrl+Z hoàn tác một hành động có ý nghĩa**:
+One **`push`** does not necessarily correspond to one keystroke. Users usually expect **Ctrl+Z to revert one meaningful action**:
 
-- Gõ một từ liên tục có thể được gộp thành một bước.
-- Dán một đoạn lớn thường nên được hoàn tác bằng một bước.
-- Kéo một hình qua 100 tọa độ trong lúc giữ chuột có thể được gom thành một thao tác “di chuyển hình”.
-- Chỉnh sửa nhiều dòng qua một lệnh “replace all” có thể phải khôi phục như **một giao dịch**.
+- Typing a continuous word can be merged into one step.
+- Pasting a large block should usually undo in one step.
+- Dragging a shape across 100 coordinates while holding the mouse button can coalesce into one "move shape" action.
+- Multi-line edits from "replace all" may need to revert as **one transaction**.
 
-Cơ chế gom lệnh (*coalescing/grouping*) cần quy định **ranh giới của một bước Undo**. Có thể dựa vào loại sự kiện, vị trí con trỏ, ngắt giữa các thao tác, thời gian hoặc lệnh do ứng dụng phát sinh. Nếu gom quá nhiều, Undo gây bất ngờ; nếu gom quá ít, người dùng phải bấm nhiều lần.
+Command coalescing/grouping must define **the boundary of an Undo step**. Boundaries can rely on event type, cursor position, pauses between edits, timestamps, or explicit application commands. Grouping too aggressively makes Undo surprising; grouping too little forces repeated Undo clicks.
 
-### Thao tác gộp phải đảo ngược đúng thứ tự
+### Grouped Operations Must Reverse in Exact Order
 
-Giả sử một lệnh tổng hợp gồm ba thao tác con `A`, `B`, `C` thực hiện theo thứ tự đó. Khi Undo, phải hoàn tác theo thứ tự:
+Suppose a composite command consists of three sub-operations `A`, `B`, `C` executed in that order. On Undo, they must revert in order:
 
 ```text
-Thực hiện: A -> B -> C
-Hoàn tác:  undo(C) -> undo(B) -> undo(A)
+Execute: A -> B -> C
+Undo:    undo(C) -> undo(B) -> undo(A)
 ```
 
-Đây lại là LIFO, nhưng **ở bên trong một nhóm thao tác**, không chỉ trong lịch sử các nhóm.
+This is LIFO once more, **inside a single operation group**, not just across the outer history of groups.
 
-Khi một thao tác con thất bại, cần quyết định rõ **rollback** các thao tác đã thành công hay ghi nhận trạng thái một phần. Nếu nghiệp vụ yêu cầu nguyên tử, hãy thiết kế giao dịch/khả năng đảo ngược trước khi coi nhóm lệnh là một mục hoàn tác.
+When one sub-operation fails, explicitly decide whether to **rollback** already-succeeded sub-operations or record partial state. If business rules demand atomicity, design transactions/reversibility before treating a group as one undoable unit.
 
-## 9. Giới hạn bộ nhớ và vòng đời lịch sử
+## 9. Memory Limits and History Lifetime
 
-Nếu ứng dụng giữ lịch sử vô hạn, bộ nhớ có thể tăng mãi. Chi phí không chỉ là số phần tử của hai stack, mà là **dữ liệu mà từng bản ghi giữ lại**.
+If an app retains infinite history, memory can grow unboundedly. Cost is not just the entry count of the two stacks, but **all data kept alive by each record**.
 
-| Biểu diễn lịch sử | Bộ nhớ lưu một bước | Khi nào phù hợp? |
+| History representation | Memory per step | When appropriate? |
 |---|---|---|
-| Snapshot sâu toàn trạng thái kích thước `L` | Thường Θ(L) | Trạng thái nhỏ, dễ sao chép, cần khôi phục độc lập. |
-| Tham chiếu snapshot bất biến | O(1) cho tham chiếu, nhưng phiên bản được giữ lại vẫn chiếm bộ nhớ | Trạng thái bất biến; có thể chia sẻ vùng nhớ hoặc lưu từng phiên bản riêng. |
-| Lệnh chèn/xóa/thay thế | Theo kích thước delta và metadata, có thể nhỏ hơn L nhiều | Tập thao tác có ngữ nghĩa đảo ngược rõ ràng. |
-| Cấu trúc bất biến chia sẻ nhánh | Theo số nút mới/cập nhật, tùy biểu diễn | Cần nhiều phiên bản và muốn tránh sao chép toàn bộ. |
-| Log + snapshot định kỳ | Tổng log, snapshot và chi phí phát lại | Muốn cân bằng thời gian khôi phục với mức lưu trữ. |
+| Full deep snapshot of size `L` | Usually Θ(L) | Small state, easy to copy, independent restoration needed. |
+| Immutable snapshot reference | O(1) for the reference, though retained versions consume space | Immutable state; can share regions or store distinct versions. |
+| Insert/delete/replace command | Proportional to delta and metadata, often far smaller than L | Operation set has clear inverse semantics. |
+| Persistent branching structure | Proportional to newly created/updated nodes, per representation | Many versions needed without full copies. |
+| Log + periodic snapshots | Log total, snapshots, and replay cost | Balancing recovery time against storage budget. |
 
-Ví dụ: gõ thêm 1 ký tự vào cuối chuỗi `n` lần, mỗi lần tạo và giữ một snapshot chuỗi mới có độ dài lần lượt 1, 2, ..., n. Nếu các snapshot độc lập, tổng số ký tự được giữ là:
+Example: appending 1 character to a string `n` times, creating and retaining a new string snapshot of length 1, 2, ..., n each time. For independent snapshots, total retained characters are:
 
 \[
 1+2+\cdots+n=\frac{n(n+1)}2=\Theta(n^2).
 \]
 
-Đối với lịch sử chỉ lưu **delta một ký tự** cho mỗi lần gõ, tổng nội dung delta có thể chỉ Θ(n), chưa tính metadata. Tuy nhiên, nếu bản thân văn bản dùng `str` bất biến và mỗi lần nối tạo chuỗi mới, **chi phí tạo trạng thái** vẫn có thể tăng theo độ dài; tiết kiệm bộ nhớ log không đồng nghĩa mọi hoạt động đều O(1).
+For a history storing only **a one-character delta** per keystroke, total delta payload can be Θ(n), excluding metadata. However, if the document itself uses immutable `str` and builds a new string on every append, **state creation cost** still grows with length; saving log memory does not make every activity O(1).
 
-### Giới hạn lịch sử theo số bước hoặc dung lượng
+### Bounding History by Step Count or Storage Budget
 
-Một ứng dụng có thể:
+An application can:
 
-1. Chỉ giữ tối đa `M` bước Undo gần nhất.
-2. Giới hạn tổng byte của snapshot/delta, bỏ dần mục cũ để giữ trong ngân sách.
-3. Gom thao tác nhỏ để giảm số mục.
-4. Lưu snapshot định kỳ và chỉ giữ delta giữa các mốc.
-5. Chuyển dữ liệu lịch sử cũ ra đĩa nếu cần lâu dài.
+1. Retain at most the `M` most recent Undo steps.
+2. Cap total bytes of snapshots/deltas, evicting oldest entries to stay within budget.
+3. Coalesce small operations to reduce entry count.
+4. Save periodic snapshots and keep only deltas between checkpoints.
+5. Offload older history to disk if long-term retention is needed.
 
-Nếu dùng Python `list.pop(0)` để loại mục **cũ nhất**, thao tác phải dịch các phần tử còn lại, nên tốn O(M) cho danh sách `M` mục. `collections.deque` phù hợp hơn khi cần loại phía trái trong O(1); với `deque(maxlen=M)`, thêm vào khi đầy tự loại mục cũ nhất.
+If using Python `list.pop(0)` to drop the **oldest** entry, it shifts remaining elements and costs O(M) for an `M`-item list. `collections.deque` fits better when dropping from the left in O(1); `deque(maxlen=M)` automatically evicts the oldest entry when full.
 
-Mất mục cũ nhất đồng nghĩa **giới hạn tầm Undo**: sau khi đã quay lại trạng thái cũ nhất còn giữ, không thể Undo thêm nếu không còn thông tin. Hệ thống nên phản ánh giới hạn này rõ ràng trên giao diện.
+Dropping the oldest entry means **limiting Undo reach**: once reverted to the oldest retained state, further Undo is impossible without the lost info. The UI should reflect this limit clearly.
 
-## 10. Không phải hành động nào cũng đảo ngược được hoàn toàn
+## 10. Not Every Action Is Fully Reversible
 
-Một số thay đổi ở ngoài trạng thái trong RAM:
+Some changes occur outside in-memory state:
 
-- Gửi email, đăng bài, gửi thông báo.
-- Thanh toán hoặc thao tác với hệ thống bên thứ ba.
-- Ghi dữ liệu đã được hệ thống khác đọc và sử dụng.
-- Thay đổi thiết bị, file hoặc tài nguyên không được snapshot.
+- Sending emails, publishing posts, dispatching notifications.
+- Payments or calls to third-party services.
+- Writing data already read and acted upon by external systems.
+- Modifying devices, files, or un-snapshotted resources.
 
-**Đảo ngược trạng thái ứng dụng** không tự đảo ngược **tác dụng phụ bên ngoài**. Chẳng hạn, nếu Undo một thao tác “gửi email” bằng cách xóa mục “đã gửi” khỏi màn hình, email không biến mất khỏi hộp thư người nhận.
+**Reverting application state** does not revert **external side effects**. For instance, "undoing" a "send email" action by removing a "sent" badge from the screen does not pull the email out of the recipient's inbox.
 
-Với nghiệp vụ có tác dụng phụ, nhiều hệ thống cần một **thao tác bù trừ** (*compensating action*) như “hủy đơn hàng nếu còn cho phép”, “hoàn tiền” hoặc “gửi thông báo sửa đổi”. Hành động bù trừ có thể thất bại, có điều kiện, bị trễ hoặc không trả hệ thống về chính xác trạng thái cũ. Do đó, không nên mô tả mọi tác vụ là một cặp `do()/undo()` đảo ngược hoàn hảo.
+For workflows with side effects, systems often need a **compensating action** such as "cancel order if still permitted", "issue refund", or "send correction notice". Compensation can fail, have preconditions, incur delays, or fail to return the world to the exact prior state. Never treat every task as a perfectly reversible `do()/undo()` pair.
 
-**Quy tắc thiết kế:** phân biệt **khôi phục biểu diễn nội bộ**, **đảo ngược lệnh cục bộ** và **bù trừ nghiệp vụ**. Nếu hệ thống yêu cầu kiểm toán, không nên xóa dấu vết hành động đã thực hiện chỉ vì người dùng Undo.
+**Design rule:** separate **internal representation restoration**, **local command inversion**, and **business compensation**. If auditing is required, never erase the audit trail of executed actions just because a user clicked Undo.
 
-### Nhiều người cùng sửa một tài liệu
+### Concurrent Editing by Multiple Users
 
-Nếu người A chỉnh sửa, sau đó người B chỉnh sửa dựa trên kết quả của A, thao tác Undo của A có thể không còn áp dụng đúng ở cùng vị trí cũ. Trong tài liệu cộng tác, cách triển khai cần xét **xung đột, ánh xạ lại vị trí, thứ tự biến đổi**, hoặc các mô hình cộng tác như operational transformation / CRDT tùy ứng dụng.
+If user A edits, and user B then edits based on A's result, undoing A's action may no longer apply cleanly at the original offset. Collaborative documents must address **conflicts, position remapping, transformation order**, or collaboration models like operational transformation / CRDTs depending on the app.
 
-Hai stack cục bộ không tự giải quyết việc **ai được Undo thay đổi của ai**, hay cách bảo toàn sửa đổi của người khác. Đây là giới hạn về mô hình **thứ tự sự kiện và quyền sở hữu**, không phải một lỗi nhỏ của `push` hoặc `pop`.
+Two local stacks cannot decide **who may undo whose changes** or how to preserve others' edits. That is a limit of **event-ordering and ownership models**, not a minor flaw in `push` or `pop`.
 
-## 11. Bảng độ phức tạp và lựa chọn cấu trúc
+## 11. Complexity Table and Choosing a Structure
 
-Đặt `m` là số mục history, `L` là kích thước trạng thái hiện tại, `r` là số mục trên redo stack, và `d` là kích thước dữ liệu trong một delta. Các bậc sau chỉ mang ý nghĩa khi nêu rõ mô hình dữ liệu và thao tác.
+Let `m` be history entries, `L` be current state size, `r` be entries on the redo stack, and `d` be data size in one delta. The bounds below are meaningful only with explicit data and operation models.
 
-| Thao tác / thiết kế | Chi phí phần quản lý history | Chi phí ngoài stack cần cộng |
+| Operation / design | History-management cost | Additional non-stack cost to include |
 |---|---|---|
-| Undo bằng một stack snapshot | O(1) cho `pop` tham chiếu | Khôi phục snapshot có thể O(1) bằng đổi tham chiếu bất biến, hoặc O(L) nếu cần copy dữ liệu. |
-| Undo bằng hai stack | O(1) khấu hao cho push/pop | Phục hồi dữ liệu hoặc áp dụng lệnh đảo ngược có chi phí riêng. |
-| Redo bằng hai stack | O(1) khấu hao cho push/pop | Phát lại lệnh hoặc dựng lại trạng thái có chi phí riêng. |
-| Edit mới sau Undo | O(1) cho push, nhưng `clear` redo có thể O(r) | Tạo trạng thái mới, kiểm tra no-op và lưu snapshot/delta. |
-| Lưu snapshot sâu | Một lần đẩy tham chiếu O(1) | Tạo snapshot thường Θ(L) thời gian và bộ nhớ. |
-| Lưu lệnh delta | O(1) cho đẩy bản ghi | Lưu payload Θ(d); thực hiện/đảo ngược tùy cấu trúc dữ liệu. |
-| Tìm một mục history không nằm trên đỉnh | Không được stack thuần hỗ trợ truy cập trực tiếp | Có thể phải duyệt O(m) hoặc dùng cấu trúc có chỉ mục. |
-| Xóa mục cũ nhất khỏi `list` | O(m) do dời phần tử | Dùng deque nếu thường xuyên loại phía đầu. |
-| Giữ các nhánh phiên bản | Ngoài mô hình hai stack tuyến tính | Cần cây/DAG, định danh phiên bản và chính sách quản lý bộ nhớ. |
+| Undo via one snapshot stack | O(1) to `pop` reference | Restoring snapshot can be O(1) via immutable reference swap, or O(L) if copying data. |
+| Undo via two stacks | O(1) amortized for push/pop | Restoring state or applying inverse command has its own cost. |
+| Redo via two stacks | O(1) amortized for push/pop | Replaying command or rebuilding state has its own cost. |
+| New edit after Undo | O(1) for push, though `clear` redo can be O(r) | Building new state, no-op check, and saving snapshot/delta. |
+| Save deep snapshot | O(1) to push reference | Creating snapshot is usually Θ(L) time and space. |
+| Save delta command | O(1) to push record | Storing payload Θ(d); applying/reversing depends on data structure. |
+| Search a non-top history item | Not directly supported by a pure stack | May need O(m) scan or an indexed structure. |
+| Drop oldest item from `list` | O(m) due to shifting | Use deque if dropping from the front frequently. |
+| Retain version branches | Beyond linear two-stack model | Requires tree/DAG, version IDs, and memory management policy. |
 
-### Chọn mô hình theo yêu cầu
+### Choosing a Model by Requirement
 
-| Yêu cầu | Mô hình đáng cân nhắc |
+| Requirement | Model to consider |
 |---|---|
-| Chỉ cần Undo gần nhất, trạng thái nhỏ | Một stack snapshot, hoặc log lệnh đảo ngược. |
-| Cần Undo và Redo theo một đường lịch sử | Hai stack hoặc mảng phiên bản kèm cursor. |
-| Người dùng muốn quay lại nhiều nhánh lịch sử | Cây/đồ thị phiên bản; có thể kết hợp cấu trúc dữ liệu bền vững. |
-| Văn bản lớn, chỉnh sửa nhỏ thường xuyên | Command/delta kết hợp buffer văn bản thích hợp; tránh snapshot toàn bộ mỗi lần. |
-| Lịch sử có giới hạn bộ nhớ | Deque giới hạn bước, ngân sách theo byte hoặc log/snapshot theo mốc. |
-| Tác dụng phụ bên ngoài, cần kiểm toán | Command log, hành động bù trừ, quy tắc nghiệp vụ và ghi nhận bất biến sự kiện. |
-| Chỉnh sửa đồng thời bởi nhiều người | Mô hình cộng tác và xử lý xung đột, không chỉ LIFO cục bộ. |
+| Only nearest Undo needed, small state | Single snapshot stack, or inverse command log. |
+| Undo and Redo along a single timeline | Two stacks or version array with cursor. |
+| Users want to revisit multiple history branches | Version tree/graph; optionally combine with persistent data structures. |
+| Large document, frequent small edits | Command/delta paired with suitable text buffer; avoid full snapshots every edit. |
+| Memory-bounded history | Bounded-length deque, byte budget, or periodic checkpoints + log. |
+| External side effects, audit required | Command log, compensating actions, business rules, and immutable event logs. |
+| Concurrent multi-user editing | Collaboration and conflict-resolution models, not just local LIFO. |
 
-**Điểm mấu chốt:** Stack giải quyết **thứ tự lấy bản ghi** rất tốt. Nó không quyết định bản ghi chứa gì, lệnh có đảo ngược được không, phiên bản nào hợp lệ, chi phí lưu trữ bao nhiêu, hay điều gì xảy ra khi lịch sử phân nhánh.
+**Key takeaway:** Stacks solve **record retrieval ordering** cleanly. They do not decide what records contain, whether commands are invertible, which versions are valid, how much storage is used, or what happens when history branches.
 
-## 12. Những lỗi triển khai thường gặp
+## 12. Common Implementation Mistakes
 
-1. **Mất Redo:** chỉ pop snapshot cũ mà không lưu trạng thái vừa rời.
-2. **Redo sai sau một edit mới:** quên xóa redo stack nên phát lại một trạng thái không còn nằm trên nhánh hiện tại.
-3. **Aliasing với đối tượng mutable:** lưu tham chiếu vào cùng list/dict đang sửa rồi tưởng đó là snapshot độc lập.
-4. **Thiếu dữ liệu cho lệnh đảo ngược:** xóa nội dung nhưng không lưu nội dung đã xóa.
-5. **Không kiểm tra tiền điều kiện:** lệnh Undo/Redo ghi đè lên trạng thái đã khác ngữ cảnh, nhất là khi có sửa ngoài history.
-6. **Đánh đồng O(1) push/pop với O(1) toàn tính năng:** bỏ qua chi phí sao chép, dựng lại tài liệu và dọn redo.
-7. **Quên trường hợp history rỗng:** gọi pop trên stack rỗng và gây lỗi không được xử lý.
-8. **Tạo mục thừa cho no-op:** một lần bấm Undo không làm thay đổi gì, gây cảm giác hỏng.
-9. **Gom thao tác sai:** gõ liên tục bị chia thành quá nhiều bước, hoặc gộp nhiều thao tác độc lập thành một lần Undo khó dự đoán.
-10. **Bỏ qua giới hạn bộ nhớ:** giữ vô hạn snapshot lớn khiến ứng dụng tăng RAM liên tục.
-11. **Dùng một stack cho yêu cầu phân nhánh:** không có cách chọn lại phiên bản đã bị hủy khỏi redo tuyến tính.
-12. **Coi tác dụng phụ đã xảy ra có thể đảo ngược hoàn toàn:** hoàn tác UI không thể thu hồi email hoặc giao dịch từ hệ thống bên ngoài.
-13. **Để thao tác hỏng làm sai lịch sử:** chuyển bản ghi giữa các stack trước khi xác nhận việc phục hồi trạng thái có thể thực hiện được.
-14. **Không đồng bộ sửa đổi:** hai luồng cùng sửa state/history tạo bất biến sai hoặc bỏ sót thay đổi.
+1. **Losing Redo:** popping old snapshots without saving the departed state.
+2. **Wrong Redo after a new edit:** forgetting to clear redo stack, replaying a state no longer on the active branch.
+3. **Aliasing mutable objects:** pushing references to the same mutated list/dict and mistaking them for independent snapshots.
+4. **Incomplete inverse command data:** deleting text without storing the deleted content.
+5. **Skipping precondition checks:** Undo/Redo overwriting state whose context changed, especially with edits outside history.
+6. **Equating O(1) push/pop with O(1) for the whole feature:** ignoring copy, rebuild, and redo-clear costs.
+7. **Forgetting empty history:** calling pop on an empty stack and causing an unhandled error.
+8. **Creating entries for no-ops:** an Undo click changes nothing, making the app feel broken.
+9. **Bad action granularity:** splitting continuous typing into too many steps, or merging unrelated actions into one unpredictable Undo.
+10. **Ignoring memory bounds:** retaining infinite large snapshots until RAM grows without bound.
+11. **Using a linear stack for branching requirements:** unable to return to versions discarded from linear redo.
+12. **Treating executed side effects as fully reversible:** UI undo cannot unsend an email or recall an external transaction.
+13. **Corrupting history on failed operations:** moving entries between stacks before confirming state restoration succeeds.
+14. **Unsynchronized concurrent edits:** two threads mutating state/history cause invalid invariants or lost edits.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Câu 1.** Có chuỗi trạng thái `S0 → S1 → S2 → S3`. Nếu current là S3 và undo stack lưu `[S0,S1,S2]` (đỉnh bên phải), sau hai lần Undo hợp lệ thì current và undo stack là gì? Nếu chỉ dùng mô hình một stack như mục 2, thông tin nào đã không được lưu cho Redo?
+**Question 1.** Given states `S0 → S1 → S2 → S3`, if current is S3 and undo stack holds `[S0,S1,S2]` (top on the right), after two valid Undos what are current and undo stack? Under section 2's single-stack model, what information was not saved for Redo?
 
-**Câu 2.** Với hai stack, bắt đầu từ S0, lần lượt `edit(S1)`, `edit(S2)`, `undo()`, `edit(S3)`. Hãy cho biết current, undo và redo sau từng bước. Vì sao Redo không thể trở về S2 theo chính sách tuyến tính?
+**Question 2.** With two stacks starting from S0, execute `edit(S1)`, `edit(S2)`, `undo()`, `edit(S3)` in order. Give current, undo, and redo after each step. Why can't Redo return to S2 under the linear policy?
 
-**Câu 3.** Tại sao `history.append(state)` chưa đủ để tạo một snapshot an toàn nếu `state` là dictionary chứa các danh sách con mutable? Đề xuất hai hướng giải quyết.
+**Question 3.** Why isn't `history.append(state)` enough for a safe snapshot if `state` is a dictionary containing mutable nested lists? Suggest two solutions.
 
-**Câu 4.** Một biên tập viên lưu snapshot đầy đủ sau mỗi ký tự được thêm vào. Sau `n` lần thêm, độ dài văn bản tăng từ 1 đến n. Tổng số ký tự cần lưu trong các snapshot độc lập là bậc bao nhiêu? Nếu lưu một delta một ký tự cho mỗi lần thì bộ nhớ payload của history là bậc nào?
+**Question 4.** An editor saves a full snapshot after every appended character. After `n` appends, text length grows from 1 to n. What order is the total character count stored across independent snapshots? If saving a one-character delta each time, what order is the history payload memory?
 
-**Câu 5.** Đỉnh Undo stack là một lệnh “xóa 5 ký tự tại vị trí 10”, nhưng bản ghi không lưu những ký tự đã bị xóa. Vì sao lệnh này có thể không có phép Undo chính xác?
+**Question 5.** The top of the Undo stack is a command "delete 5 characters at position 10", yet the record does not store the deleted characters. Why can't this command have an exact Undo?
 
-**Câu 6.** Một người dùng Undo từ S3 về S2 rồi tạo S4; họ muốn sau này vẫn chọn được cả S3 và S4. Cấu trúc hai stack tuyến tính có đáp ứng trực tiếp không? Cần loại biểu diễn lịch sử nào?
+**Question 6.** A user undoes from S3 to S2 and creates S4; later they still want to pick either S3 or S4. Does the linear two-stack structure support this directly? What kind of history representation is needed?
 
-**Câu 7.** `list.pop(0)` trên Python được dùng để xóa bản ghi cũ nhất khi history đầy. Với `m` bản ghi, thao tác này có độ phức tạp gì và nên dùng cấu trúc nào khi thường xuyên loại đầu?
+**Question 7.** Python `list.pop(0)` is used to remove the oldest entry when history is full. With `m` entries, what is its complexity, and what structure should be used when removing from the front frequently?
 
-**Câu 8.** Một lệnh nghiệp vụ “đặt hàng” đã được gửi và xử lý ở dịch vụ bên ngoài. Vì sao một thao tác Undo thay đổi UI chưa đủ để coi việc đặt hàng chưa từng xảy ra?
+**Question 8.** A "place order" business command has been sent and processed by an external service. Why isn't a UI-state Undo enough to act as if the order never happened?
 
-**Câu 9.** Một command gồm ba hành động A, B, C thực hiện theo thứ tự đó. Khi Undo toàn bộ command, các hành động con cần được hoàn tác theo thứ tự nào, và điều gì xảy ra nếu một bước đảo ngược thất bại?
+**Question 9.** A command consists of three actions A, B, C run in that order. When undoing the whole command, in what order must the sub-actions be undone, and what happens if one inverse step fails?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. Sau hai Undo: **current = S1**, `undo_stack = [S0]`. Với mô hình chỉ pop và bỏ, trạng thái vừa rời `S3` và `S2` không được chuyển vào redo stack hay một kho tương đương, nên không có đường Redo đầy đủ.
-2. Bắt đầu: S0, `undo=[]`, `redo=[]`. Sau edit S1: S1, `undo=[S0]`. Sau edit S2: S2, `undo=[S0,S1]`. Sau Undo: S1, `undo=[S0]`, `redo=[S2]`. Sau edit S3: S3, `undo=[S0,S1]`, `redo=[]`. Theo chính sách tuyến tính, edit mới xóa nhánh redo cũ.
-3. Dictionary và các danh sách con còn được cùng tham chiếu nên thay đổi có thể lan vào snapshot. Có thể **deep copy đủ sâu** theo hợp đồng kiểu dữ liệu, hoặc sử dụng **cấu trúc bất biến/command delta** và kiểm soát các thay đổi.
-4. Tổng độ dài là `1+2+...+n = Θ(n²)`. Payload một delta một ký tự cho mỗi bước là **Θ(n)**, chưa tính metadata và cách biểu diễn văn bản.
-5. Để Undo một lần xóa, phải biết **chính xác nội dung đã bị xóa** (và vị trí/điều kiện hợp lệ) để chèn lại. Chỉ có chiều dài và vị trí không khôi phục được các ký tự cũ.
-6. **Không** theo mô hình hai stack tuyến tính xóa redo khi có edit mới. Cần **cây/đồ thị phiên bản** hoặc một lịch sử khác có thể lưu và chọn nhiều nhánh.
-7. `list.pop(0)` tốn **O(m)** vì phải dịch các mục còn lại. Dùng `collections.deque` với thao tác `popleft`, hoặc cơ chế giới hạn bước thích hợp.
-8. Đơn hàng đã được hệ thống bên ngoài xử lý; đổi màn hình không hủy hiệu ứng. Phải xem có hành động hủy/bù trừ hợp lệ, trạng thái đã xử lý và yêu cầu kiểm toán hay không.
-9. Undo theo thứ tự **C, B, A**. Nếu một bước đảo ngược thất bại, hệ thống phải có chính sách rollback, báo lỗi và bảo toàn tính nhất quán của trạng thái/history, thay vì giả định mọi lệnh đều đảo ngược được.
+1. After two Undos: **current = S1**, `undo_stack = [S0]`. In the pop-and-discard model, departed states `S3` and `S2` are not moved to a redo stack or equivalent store, so no full Redo path exists.
+2. Start: S0, `undo=[]`, `redo=[]`. After edit S1: S1, `undo=[S0]`. After edit S2: S2, `undo=[S0,S1]`. After Undo: S1, `undo=[S0]`, `redo=[S2]`. After edit S3: S3, `undo=[S0,S1]`, `redo=[]`. Under the linear policy, a new edit clears the old redo branch.
+3. The dictionary and nested lists remain shared by reference, so edits leak into snapshots. Use **deep copying suited to the data contract**, or **immutable structures / command deltas** with controlled mutation.
+4. Total length is `1+2+...+n = Θ(n²)`. Payload of a one-character delta per step is **Θ(n)**, excluding metadata and text buffer representation.
+5. To undo a deletion, you must know the **exact deleted text** (and valid position/preconditions) to reinsert it. Length and offset alone cannot recover the lost characters.
+6. **No** under the linear two-stack model that clears redo on new edits. A **version tree/graph** or another history capable of storing and selecting multiple branches is needed.
+7. `list.pop(0)` costs **O(m)** because remaining elements must shift. Use `collections.deque` with `popleft`, or an appropriate bounded-step mechanism.
+8. The order was already processed externally; changing the screen does not undo external effects. Check for valid cancellation/compensating actions, processing status, and audit requirements.
+9. Undo in order **C, B, A**. If one inverse step fails, the system needs a rollback, error-reporting, and state/history consistency policy rather than assuming every command is always invertible.
 
-## Ghi nhớ
+## Takeaways
 
-**Stack** phù hợp tự nhiên với Undo vì thay đổi mới nhất được hoàn tác trước (**LIFO**). Với mô hình đơn giản, **một stack chứa quá khứ** đủ để Undo nhưng **không tự giữ các trạng thái vừa rời để Redo**. **Hai stack** hoặc **mảng phiên bản kèm con trỏ** giải quyết Undo/Redo theo **một đường lịch sử**; khi xuất hiện chỉnh sửa mới sau Undo, chính sách tuyến tính thường xóa redo cũ.
+**Stacks** fit Undo naturally because the newest change is reverted first (**LIFO**). In simple models, **one stack of past states** supports Undo yet **does not retain departed states for Redo**. **Two stacks** or a **version array with cursor** handle Undo/Redo along **a single timeline**; when a new edit occurs after Undo, linear policies normally clear old redo history.
 
-Giới hạn không nằm riêng ở `push`/`pop`: lịch sử còn phải quản lý **snapshot hoặc delta, tính đảo ngược, độ hạt hành động, bộ nhớ, nhánh phiên bản và tác dụng phụ**. Khi chọn cấu trúc dữ liệu cho Undo, luôn tính **chi phí thực thi/khôi phục trạng thái** và xác định **bất biến nghiệp vụ**, không chỉ độ phức tạp của thao tác stack.
+Limits go beyond `push`/`pop`: history must also manage **snapshots vs. deltas, invertibility, action granularity, memory bounds, version branching, and external side effects**. When selecting a data structure for Undo, always account for **state execution/restoration costs** and define **business invariants**, not merely stack operation complexity.

@@ -1,45 +1,45 @@
-# Ranh giới aggregate
+# Aggregate Boundaries
 
-## 1. Aggregate trong mô hình miền
+## 1. Aggregates in a Domain Model
 
-Trong thiết kế hướng miền (*Domain-Driven Design — DDD*), **aggregate** là một cụm đối tượng miền được xem như một đơn vị nhất quán khi thay đổi dữ liệu. Cụm này có thể chứa một hoặc nhiều entity và value object. Mỗi aggregate có đúng một **aggregate root** (đối tượng gốc), là điểm truy cập công khai để phần còn lại của hệ thống yêu cầu thay đổi trạng thái bên trong cụm.
+In Domain-Driven Design (DDD), an **aggregate** is a cluster of domain objects treated as a single unit of consistency when modifying data. This cluster may contain one or more entities and value objects. Each aggregate has exactly one **aggregate root**, which serves as the public entry point for the rest of the system to request state changes inside the cluster.
 
-**Ranh giới aggregate** xác định những đối tượng nào thuộc cùng một đơn vị nhất quán, những quy tắc nghiệp vụ nào phải được bảo vệ cùng nhau và những thao tác nào phải đi qua aggregate root. Đây là quyết định mô hình miền quan trọng: nó ảnh hưởng đến tính đúng đắn của nghiệp vụ, cách tổ chức giao dịch, khả năng xử lý đồng thời và hiệu năng của ứng dụng.
+**Aggregate boundaries** define which objects belong to the same consistency unit, which business rules must be protected together, and which operations must go through the aggregate root. This is a crucial domain-modeling decision: it affects business correctness, transaction organization, concurrency handling, and application performance.
 
-Ví dụ trong hệ thống bán hàng:
+Examples in a sales system:
 
-- Một `Order` có thể là aggregate root.
-- Các `OrderLine` thuộc về đơn hàng và không được sửa độc lập từ bên ngoài.
-- `Money` có thể là value object được dùng trong đơn hàng và từng dòng hàng.
-- `Customer`, `Product` và `Inventory` có thể là các aggregate riêng, với root và vòng đời riêng.
+- An `Order` can be an aggregate root.
+- `OrderLine` instances belong to the order and cannot be modified independently from outside.
+- `Money` can be a value object used in the order and each order line.
+- `Customer`, `Product`, and `Inventory` can be separate aggregates, each with its own root and lifecycle.
 
-Không phải mọi đối tượng có liên hệ với nhau đều phải nằm trong cùng một aggregate. Ranh giới nên được đặt quanh những quy tắc cần được bảo đảm nhất quán ngay trong cùng một lần thay đổi.
+Not every object connected to another has to sit inside the same aggregate. Boundaries should be drawn around the rules that must be kept consistent immediately within the same change.
 
-## 2. Aggregate root và các đối tượng bên trong
+## 2. Aggregate Root and Internal Objects
 
-### 2.1. Aggregate root
+### 2.1. Aggregate Root
 
-Aggregate root là entity đại diện cho aggregate. Nó chịu trách nhiệm:
+The aggregate root is the entity representing the aggregate. It is responsible for:
 
-- Là cổng truy cập từ bên ngoài vào trạng thái của aggregate.
-- Kiểm tra và bảo vệ các invariant (bất biến nghiệp vụ) của aggregate.
-- Điều phối thay đổi trên các entity và value object bên trong.
-- Xác định những thao tác nghiệp vụ hợp lệ tại thời điểm hiện tại.
-- Là đối tượng được repository lưu và tải như một đơn vị miền.
+- Serving as the external access gateway to the aggregate's state.
+- Checking and protecting the aggregate's invariants (business invariants).
+- Coordinating changes across internal entities and value objects.
+- Determining which business operations are valid at the current moment.
+- Being the object persisted and loaded by a repository as a domain unit.
 
-Phần mã bên ngoài nên gọi hành vi của root thay vì lấy một đối tượng con rồi sửa trực tiếp. Ví dụ, thay vì cho phép controller thay đổi `orderLine.quantity`, hệ thống gọi `order.changeQuantity(lineId, newQuantity)`. Root có thể kiểm tra trạng thái đơn hàng, số lượng hợp lệ và ảnh hưởng đến tổng tiền trước khi chấp nhận thay đổi.
+External code should invoke methods on the root rather than retrieving a child object and modifying it directly. For example, instead of letting a controller modify `orderLine.quantity`, the system calls `order.changeQuantity(lineId, newQuantity)`. The root can validate order status, valid quantity, and impact on the total amount before accepting the change.
 
-### 2.2. Entity và value object bên trong aggregate
+### 2.2. Entities and Value Objects Inside an Aggregate
 
-Một aggregate có thể chứa nhiều loại đối tượng:
+An aggregate can contain multiple kinds of objects:
 
-- **Entity:** có danh tính ổn định và vòng đời. `OrderLine` có thể là entity nếu từng dòng hàng cần một định danh riêng để cập nhật hoặc theo dõi.
-- **Value object:** được xác định bởi các giá trị của nó, thường bất biến. `Money`, `Address` hoặc `Quantity` có thể là value object.
-- **Các đối tượng hỗ trợ:** cấu trúc hoặc quy tắc nội bộ chỉ có ý nghĩa trong aggregate đó.
+- **Entity:** has a stable identity and lifecycle. `OrderLine` can be an entity if each line item needs its own identifier for updating or tracking.
+- **Value object:** defined by its values and usually immutable. `Money`, `Address`, or `Quantity` can be value objects.
+- **Supporting objects:** internal structures or rules meaningful only within that aggregate.
 
-Đối tượng bên trong không có quyền tự tạo ra một đường truy cập công khai để hệ thống sửa nó ngoài sự kiểm soát của root. Điều này không có nghĩa mọi trường đều phải được đặt trực tiếp trong root; root có thể ủy quyền cho entity con thực hiện một phần hành vi, miễn là invariant chung vẫn được bảo vệ.
+Internal objects must not expose a public path allowing the system to mutate them outside the root's control. This does not mean every field has to live directly inside the root; the root may delegate part of the behavior to child entities as long as overall invariants remain protected.
 
-### 2.3. Minh họa cấu trúc
+### 2.3. Structural Illustration
 
 ```text
                  Order Aggregate
@@ -60,7 +60,7 @@ Một aggregate có thể chứa nhiều loại đối tượng:
         |   Money / Address / ...        |
         +--------------------------------+
                   ^
-                  | tham chiếu bằng ID
+                  | referenced by ID
                   |
         +--------------------+   +--------------------+
         | Customer Aggregate |   | Product Aggregate  |
@@ -68,96 +68,96 @@ Một aggregate có thể chứa nhiều loại đối tượng:
         +--------------------+   +--------------------+
 ```
 
-Sơ đồ chỉ là một mô hình minh họa. Một thiết kế khác có thể đặt địa chỉ giao hàng thành một value object trong `Order`, dù địa chỉ ban đầu được lấy từ `Customer`. Quyết định phụ thuộc vào quy tắc và vòng đời dữ liệu của miền.
+The diagram is merely an illustrative model. Another design might make the shipping address a value object in `Order`, even though the address was initially obtained from `Customer`. The decision depends on the domain's rules and data lifecycle.
 
-## 3. Ranh giới aggregate bảo vệ điều gì?
+## 3. What Do Aggregate Boundaries Protect?
 
-### 3.1. Invariant nghiệp vụ
+### 3.1. Business Invariants
 
-Invariant là điều kiện phải luôn đúng đối với mô hình miền tại những thời điểm được quy định. Ví dụ:
+An invariant is a condition that must always hold for the domain model at specified points in time. Examples:
 
-- Đơn hàng đã xác nhận phải có ít nhất một dòng hàng.
-- Số lượng trong mỗi dòng hàng phải lớn hơn 0.
-- Tổng tiền đơn hàng phải khớp với các dòng hàng và quy tắc tính giá đã áp dụng.
-- Đơn hàng đã giao không được chuyển ngược về trạng thái đang soạn.
-- Một tài khoản không được có số dư thấp hơn giới hạn cho phép.
+- A confirmed order must have at least one order line.
+- The quantity in each order line must be greater than 0.
+- The order total must match its order lines and applied pricing rules.
+- A delivered order cannot transition back to draft status.
+- An account cannot have a balance below its allowed limit.
 
-Nếu nhiều đối tượng phải thay đổi cùng nhau để giữ một invariant, đó là dấu hiệu chúng có thể thuộc cùng một aggregate. Root là nơi cung cấp các hành vi để cập nhật chúng theo một quy trình được kiểm soát.
+If multiple objects must change together to preserve an invariant, that is a sign they may belong to the same aggregate. The root is where behaviors are exposed to update them through a controlled process.
 
-Ví dụ, khi thêm một dòng hàng vào đơn, hệ thống phải cập nhật danh sách dòng hàng và tính lại tổng tiền. Nếu tổng tiền là dữ liệu được lưu trữ, root phải bảo đảm hai thay đổi này không tạo ra một trạng thái không hợp lệ sau khi giao dịch hoàn tất.
+For example, when adding a line item to an order, the system must update the line list and recalculate the total. If the total is stored data, the root must ensure these two changes cannot leave an invalid state once the transaction completes.
 
-### 3.2. Ranh giới nhất quán và giao dịch
+### 3.2. Consistency and Transaction Boundaries
 
-Aggregate thường được dùng làm ranh giới nhất quán giao dịch: một thao tác cập nhật phải đưa aggregate từ một trạng thái hợp lệ sang một trạng thái hợp lệ khác. Theo cách tiếp cận DDD phổ biến, nên thiết kế một giao dịch nghiệp vụ chỉ cập nhật một aggregate. Đây là nguyên tắc thiết kế nhằm giảm khóa, xung đột đồng thời và sự phụ thuộc giữa các cụm dữ liệu.
+Aggregates are commonly used as transactional consistency boundaries: an update operation must take the aggregate from one valid state to another valid state. Under a common DDD approach, a business transaction should be designed to update only a single aggregate. This is a design principle aimed at reducing locking, concurrency contention, and coupling between data clusters.
 
-Điều đó không có nghĩa mọi hệ thống đều bắt buộc chỉ được ghi một aggregate trong một giao dịch cơ sở dữ liệu. Có những yêu cầu cần tính nhất quán tức thời giữa nhiều dữ liệu; nhóm có thể chọn một giao dịch rộng hơn nếu hạ tầng hỗ trợ và đánh đổi là chấp nhận được. Tuy nhiên, khi làm như vậy, mô hình sẽ có thêm liên kết chặt chẽ và khó mở rộng hơn. Trong nhiều miền nghiệp vụ, có thể giữ invariant bên trong từng aggregate rồi điều phối thay đổi giữa các aggregate bằng sự kiện miền và quy trình nhất quán cuối cùng (*eventual consistency*).
+This does not mean every system is strictly forbidden from writing more than one aggregate in a database transaction. Some requirements demand immediate consistency across multiple pieces of data; a team may choose a wider transaction if infrastructure supports it and the trade-offs are acceptable. However, doing so introduces tighter coupling and makes scaling harder. In many business domains, invariants can be kept inside individual aggregates while changes across aggregates are coordinated via domain events and eventual consistency workflows.
 
-### 3.3. Không đồng nhất với ranh giới lưu trữ
+### 3.3. Do Not Equate with Storage Boundaries
 
-Aggregate là khái niệm mô hình miền, không phải một bảng cơ sở dữ liệu. Một aggregate có thể được lưu trong nhiều bảng, hoặc được lưu dưới dạng tài liệu trong một document database. Ngược lại, một bảng có thể chứa dữ liệu phục vụ nhiều mô hình truy vấn khác nhau.
+An aggregate is a domain-modeling concept, not a database table. One aggregate may be stored across multiple tables, or stored as a document in a document database. Conversely, a single table may hold data serving multiple query models.
 
-Việc một ORM cho phép điều hướng từ entity này sang entity khác cũng không quyết định ranh giới aggregate. Ranh giới phải xuất phát từ invariant và quy tắc nghiệp vụ, sau đó mới ánh xạ sang cấu trúc lưu trữ phù hợp.
+The fact that an ORM allows navigation from one entity to another also does not determine aggregate boundaries. Boundaries must derive from invariants and business rules, and only then be mapped to suitable storage structures.
 
-## 4. Nguyên tắc thiết kế ranh giới
+## 4. Principles for Designing Boundaries
 
-### 4.1. Đặt các invariant cần nhất quán cùng nhau vào một aggregate
+### 4.1. Place Invariants Needing Immediate Consistency Inside One Aggregate
 
-Hãy tìm những quy tắc mà hệ thống phải bảo đảm ngay khi một thao tác hoàn tất. Nếu một quy tắc liên quan đến nhiều đối tượng và mọi đối tượng phải được cập nhật nguyên tử để quy tắc không bị vi phạm, hãy cân nhắc đặt chúng trong cùng một aggregate.
+Look for rules the system must guarantee as soon as an operation finishes. If a rule spans multiple objects and all of them must be updated atomically so the rule is never violated, consider putting them in the same aggregate.
 
-Ví dụ, nếu `Order` phải luôn có tổng tiền phù hợp với danh sách `OrderLine`, hai phần này thường thuộc cùng aggregate. Root có thể thêm, xóa hoặc đổi số lượng dòng hàng và cập nhật tổng tiền trong cùng một giao dịch.
+For example, if `Order` must always have a total matching its `OrderLine` list, those two parts usually belong to the same aggregate. The root can add, remove, or change line quantities and update the total within the same transaction.
 
-### 4.2. Giữ aggregate nhỏ và tập trung
+### 4.2. Keep Aggregates Small and Focused
 
-Một aggregate lớn khiến mỗi thay đổi phải tải và có thể khóa nhiều dữ liệu. Nó làm tăng khả năng hai thao tác độc lập tranh chấp cùng một aggregate, đồng thời khiến invariant khó hiểu hơn. Hãy chỉ đưa vào những đối tượng cần thiết để bảo vệ quy tắc nhất quán của aggregate.
+A large aggregate forces every change to load and potentially lock a large amount of data. It increases the likelihood of two independent operations contending on the same aggregate, and makes invariants harder to understand. Include only the objects needed to protect the aggregate's consistency rules.
 
-Kích thước nhỏ không phải mục tiêu tuyệt đối. Nếu tách một đối tượng ra khiến invariant quan trọng không thể được bảo đảm đúng lúc, việc giữ nó trong aggregate có thể hợp lý hơn. Cần cân bằng tính đúng đắn với chi phí tải dữ liệu và xử lý đồng thời.
+Small size is not an absolute goal. If splitting an object out prevents an important invariant from being enforced on time, keeping it inside the aggregate may make more sense. Balance correctness against data-loading cost and concurrency.
 
-### 4.3. Tham chiếu aggregate khác bằng định danh
+### 4.3. Reference Other Aggregates by Identifier
 
-Khi một aggregate cần biết về aggregate khác, thường nên lưu định danh của root kia thay vì giữ tham chiếu đối tượng có thể điều hướng sâu vào toàn bộ đồ thị. Ví dụ, `OrderLine` lưu `productId`, còn `Order` lưu `customerId`.
+When one aggregate needs to know about another aggregate, it is usually better to store the other root's identifier rather than holding an object reference that allows deep traversal across the entire graph. For example, `OrderLine` stores `productId`, and `Order` stores `customerId`.
 
-Cách này giúp mỗi aggregate có vòng đời và quyền sở hữu dữ liệu rõ ràng. Khi cần thông tin sản phẩm để hiển thị, ứng dụng có thể truy vấn `Product` qua repository hoặc một read model. Nếu đơn hàng cần giữ giá tại thời điểm đặt hàng, nó nên lưu snapshot `unitPrice` đã chốt thay vì luôn đọc giá hiện tại từ `Product`.
+This approach gives each aggregate a clear lifecycle and data ownership. When product details are needed for display, the application can query `Product` through a repository or a read model. If an order must preserve the price at the time of ordering, it should store a locked-in `unitPrice` snapshot rather than always reading the current price from `Product`.
 
-### 4.4. Chỉ truy cập qua aggregate root
+### 4.4. Access Only Through the Aggregate Root
 
-Phần bên ngoài không nên sửa trực tiếp entity con hoặc lưu entity con độc lập như thể nó là root. Repository thường được định nghĩa cho aggregate root, ví dụ `OrderRepository`, chứ không tạo `OrderLineRepository` để các thành phần tùy ý cập nhật dòng hàng.
+External code should not directly mutate child entities or persist child entities independently as if they were roots. Repositories are typically defined for aggregate roots—for example, `OrderRepository`—rather than creating an `OrderLineRepository` so components can arbitrarily update line items.
 
-Điều này giữ cho các lệnh nghiệp vụ đi qua một điểm có thể kiểm tra invariant. Với các truy vấn đọc, ứng dụng có thể dùng projection hoặc read model riêng để lấy dữ liệu hiệu quả mà không phải tải toàn bộ aggregate.
+This keeps business commands flowing through one place where invariants can be checked. For read queries, the application can use projections or dedicated read models to retrieve data efficiently without loading the entire aggregate.
 
-### 4.5. Không kéo dữ liệu vào chỉ vì có quan hệ
+### 4.5. Do Not Pull Data In Just Because a Relationship Exists
 
-Một quan hệ trong sơ đồ lớp hoặc khóa ngoại trong cơ sở dữ liệu không tự động có nghĩa hai đối tượng phải cùng aggregate. Hãy đặt câu hỏi: chúng có cần thay đổi cùng nhau để bảo đảm một invariant tức thời không? Nếu câu trả lời là không, có thể chúng nên nằm trong hai aggregate.
+A relationship in a class diagram or a foreign key in a database does not automatically mean two objects belong in the same aggregate. Ask: do they need to change together to uphold an immediate invariant? If the answer is no, they probably belong in two separate aggregates.
 
-Ví dụ, một đơn hàng có thể tham chiếu khách hàng, nhưng việc khách hàng đổi số điện thoại không nhất thiết phải cập nhật hoặc khóa mọi đơn hàng trước đó. Dữ liệu liên hệ hiện tại có thể thuộc `Customer`; thông tin giao hàng đã chốt cho đơn hàng có thể là snapshot thuộc `Order`.
+For example, an order may reference a customer, yet changing a customer's phone number does not necessarily have to update or lock every past order. Current contact details can belong to `Customer`; finalized shipping details for an order can be a snapshot owned by `Order`.
 
-## 5. Ví dụ: thiết kế aggregate cho hệ thống bán hàng
+## 5. Example: Designing Aggregates for a Sales System
 
-### 5.1. Xác định các quy tắc
+### 5.1. Identify the Rules
 
-Giả sử hệ thống có các yêu cầu:
+Suppose the system has the following requirements:
 
-1. Đơn hàng phải có ít nhất một dòng hàng trước khi xác nhận.
-2. Mỗi dòng hàng có số lượng dương và đơn giá đã được chốt.
-3. Đơn hàng đã xác nhận không được tùy ý thêm hoặc xóa dòng hàng.
-4. Số lượng tồn kho không được giảm xuống dưới 0.
-5. Thông tin khách hàng có thể thay đổi độc lập với các đơn hàng cũ.
+1. An order must have at least one order line before confirmation.
+2. Each order line has a positive quantity and a locked-in unit price.
+3. A confirmed order cannot have lines arbitrarily added or removed.
+4. Inventory quantity cannot drop below 0.
+5. Customer details can change independently of past orders.
 
-Các quy tắc 1–3 liên quan chặt chẽ đến trạng thái và các dòng hàng của một đơn hàng, nên phù hợp với `Order` aggregate. Quy tắc 4 liên quan đến tồn kho của sản phẩm, có thể thuộc `Inventory` aggregate riêng. Quy tắc 5 cho thấy `Customer` có vòng đời riêng và không cần nằm trong `Order`.
+Rules 1–3 are closely tied to an order's status and line items, so they fit the `Order` aggregate. Rule 4 concerns product inventory, which can belong to a separate `Inventory` aggregate. Rule 5 indicates that `Customer` has its own lifecycle and does not belong inside `Order`.
 
-Một mô hình khái quát:
+An overview model:
 
-| Aggregate | Aggregate root | Dữ liệu chính và invariant |
+| Aggregate | Aggregate Root | Core Data and Invariants |
 |---|---|---|
-| Order | `Order` | Trạng thái đơn, các dòng hàng, tổng tiền; quy tắc xác nhận và sửa đơn |
-| Inventory | `InventoryItem` hoặc `Stock` | Số lượng khả dụng; không cho phép tồn kho âm |
-| Customer | `Customer` | Thông tin và trạng thái khách hàng |
-| Product | `Product` | Mô tả, mã hàng và thông tin sản phẩm |
+| Order | `Order` | Order status, order lines, total; confirmation and editing rules |
+| Inventory | `InventoryItem` or `Stock` | Available quantity; negative stock disallowed |
+| Customer | `Customer` | Customer details and status |
+| Product | `Product` | Description, SKU, and product details |
 
-Tên root cụ thể tùy ngôn ngữ miền. Trong một số hệ thống, tồn kho được mô hình hóa theo kho và sản phẩm, nên aggregate có thể mang tên `StockItem` hoặc `InventoryPosition`.
+Specific root names depend on the domain language. In some systems, inventory is modeled by warehouse and product, so the aggregate might be named `StockItem` or `InventoryPosition`.
 
-### 5.2. Cài đặt hành vi của Order root
+### 5.2. Implementing the Order Root Behavior
 
-Đoạn Java dưới đây minh họa cách root kiểm soát thay đổi. Đây là mã khung giản lược để giải thích mô hình; các constructor, kiểu ID và phần lưu trữ được rút gọn.
+The Java snippet below illustrates how the root controls changes. This is simplified skeletal code to explain the model; constructors, ID types, and persistence details are abbreviated.
 
 ```java
 public final class Order {
@@ -214,42 +214,42 @@ public final class Order {
 }
 ```
 
-Điểm quan trọng trong ví dụ là các thao tác `addItem`, `changeQuantity` và `confirm` thuộc về `Order`. Root kiểm tra trạng thái, xác thực số lượng và cập nhật tổng tiền. Nếu `OrderLine` có phương thức thay đổi số lượng, phương thức đó nên được giới hạn trong phạm vi mô hình để bên ngoài không gọi trực tiếp và bỏ qua kiểm tra của `Order`.
+The key point in this example is that `addItem`, `changeQuantity`, and `confirm` belong to `Order`. The root checks status, validates quantity, and updates the total. If `OrderLine` has a method to change quantity, that method should be restricted to the model package so outside code cannot call it directly and bypass `Order`'s checks.
 
-### 5.3. Điều phối giữa Order và Inventory
+### 5.3. Coordinating Between Order and Inventory
 
-Khi xác nhận đơn, hệ thống có thể cần giữ hoặc trừ tồn kho. Nếu `Order` và `Inventory` là hai aggregate, không nên để `Order` đi sâu vào đối tượng tồn kho rồi sửa trực tiếp. Một quy trình ứng dụng có thể:
+When confirming an order, the system may need to reserve or deduct inventory. If `Order` and `Inventory` are two aggregates, `Order` should not reach deep into the inventory object and modify it directly. An application workflow can:
 
-1. Gọi hành vi xác nhận hoặc tạo yêu cầu giữ hàng trên `Order`.
-2. Phát hành sự kiện miền như `OrderConfirmationRequested` hoặc một command giữ hàng.
-3. Một handler xử lý yêu cầu trên `Inventory` aggregate bằng hành vi `reserve(quantity)`.
-4. Nếu giữ hàng thành công, phát sự kiện `InventoryReserved`; quy trình tiếp tục hoàn tất đơn.
-5. Nếu không đủ hàng, quy trình có thể từ chối đơn hoặc chuyển đơn sang trạng thái cần xử lý, theo chính sách nghiệp vụ.
+1. Call the confirmation behavior or create a reservation request on `Order`.
+2. Publish a domain event such as `OrderConfirmationRequested` or a reservation command.
+3. Have a handler execute the request on the `Inventory` aggregate via `reserve(quantity)`.
+4. If reservation succeeds, emit an `InventoryReserved` event; the workflow proceeds to finalize the order.
+5. If stock is insufficient, the workflow can reject the order or move it to a state requiring handling, per business policy.
 
-Tên sự kiện và thứ tự chính xác tùy quy trình. Có thể dùng saga/process manager để điều phối nhiều bước, và transactional outbox để bảo đảm sự kiện được phát đi đáng tin cậy sau khi thay đổi dữ liệu đã commit.
+Exact event names and ordering depend on the workflow. A saga or process manager can coordinate multi-step flows, and a transactional outbox can ensure events are emitted reliably after data changes commit.
 
-Vì hai aggregate có thể được cập nhật ở những thời điểm khác nhau, hệ thống cần mô hình hóa các trạng thái trung gian như `PENDING_INVENTORY`, `CONFIRMED` hoặc `REJECTED` nếu nghiệp vụ cần. Đây là cách thể hiện rõ eventual consistency thay vì giả định toàn bộ quy trình luôn xảy ra trong một thao tác nguyên tử.
+Because the two aggregates may be updated at different times, the system needs to model intermediate states such as `PENDING_INVENTORY`, `CONFIRMED`, or `REJECTED` if the business requires them. This makes eventual consistency explicit rather than assuming the entire workflow always happens in a single atomic operation.
 
-## 6. Ranh giới aggregate và tính nhất quán cuối cùng
+## 6. Aggregate Boundaries and Eventual Consistency
 
-### 6.1. Khi invariant vượt qua nhiều aggregate
+### 6.1. When an Invariant Spans Multiple Aggregates
 
-Một số quy tắc nghiệp vụ liên quan đến nhiều aggregate. Ví dụ, khách hàng không được có quá ba đơn hàng đang xử lý. Nếu các đơn hàng thuộc những aggregate khác nhau, việc kiểm tra và tạo đơn đồng thời có thể khiến hai yêu cầu cùng đọc số lượng hiện tại rồi đều vượt qua giới hạn.
+Some business rules involve multiple aggregates. For example, a customer cannot have more than three active orders in progress. If orders are separate aggregates, concurrent checks and order creations can let two requests read the current count simultaneously and both slip past the limit.
 
-Đây là dấu hiệu cần xem xét lại mô hình:
+This is a sign to revisit the model:
 
-- Quy tắc có thật sự cần được bảo đảm tuyệt đối tại đúng thời điểm tạo đơn không?
-- Có thể chuyển dữ liệu đếm hoặc quyền quyết định vào một aggregate điều phối như `CustomerOrderQuota` không?
-- Có thể chấp nhận xử lý bất đồng bộ rồi bù trừ khi vượt giới hạn không?
-- Có cần một giao dịch cơ sở dữ liệu bao trùm nhiều aggregate, và hệ thống có chấp nhận sự phụ thuộc đó không?
+- Does the rule truly need to be strictly guaranteed at the exact moment of order creation?
+- Can the count or decision authority be moved into a coordinating aggregate such as `CustomerOrderQuota`?
+- Can asynchronous processing with compensation when limits are exceeded be accepted?
+- Is a database transaction spanning multiple aggregates necessary, and is that coupling acceptable to the system?
 
-Không có câu trả lời chung cho mọi miền. Điều quan trọng là không giả vờ một invariant liên aggregate đã được bảo đảm chỉ vì mỗi aggregate riêng lẻ có kiểm tra hợp lệ.
+There is no universal answer for every domain. What matters is not pretending an inter-aggregate invariant is guaranteed merely because each individual aggregate validates itself.
 
-### 6.2. Domain event và quy trình phối hợp
+### 6.2. Domain Events and Coordinating Workflows
 
-Khi một aggregate hoàn tất thay đổi, nó có thể ghi nhận domain event mô tả sự việc đã xảy ra, ví dụ `OrderPlaced`. Application layer hoặc event handler có thể dùng sự kiện để yêu cầu aggregate khác thực hiện hành vi tương ứng.
+When an aggregate completes a change, it can record a domain event describing what happened, such as `OrderPlaced`. The application layer or an event handler can use the event to instruct another aggregate to perform a corresponding behavior.
 
-Domain event thường biểu diễn một sự thật trong miền; command biểu diễn yêu cầu thực hiện hành động. Phân biệt hai khái niệm giúp quy trình rõ ràng:
+A domain event typically represents a fact in the domain; a command represents a request to perform an action. Distinguishing the two keeps the workflow clear:
 
 ```text
 Order.place()
@@ -269,19 +269,19 @@ Handler / Process Manager
                 +----> PaymentAuthorized / PaymentRejected
 ```
 
-Quy trình có thể có nhiều bước, thất bại từng phần, retry và bù trừ. Ví dụ nếu thanh toán thất bại sau khi giữ hàng, hệ thống cần phát lệnh giải phóng tồn kho. Vì vậy, thiết kế aggregate nên đi cùng thiết kế trạng thái quy trình và cách xử lý lỗi.
+Workflows can involve multiple steps, partial failures, retries, and compensations. For example, if payment fails after stock is reserved, the system must issue a command to release inventory. Therefore, aggregate design should go hand in hand with workflow state and error-handling design.
 
-### 6.3. Eventual consistency không có nghĩa là bỏ qua tính đúng đắn
+### 6.3. Eventual Consistency Does Not Mean Ignoring Correctness
 
-Nhất quán cuối cùng có nghĩa các aggregate có thể tạm thời phản ánh những thời điểm khác nhau, rồi hội tụ sau khi các sự kiện hoặc lệnh phối hợp được xử lý. Nó không cho phép bỏ qua invariant nội bộ. Mỗi aggregate vẫn phải bảo vệ những quy tắc thuộc phạm vi của chính nó.
+Eventual consistency means aggregates may temporarily reflect different points in time and converge after coordinating events or commands are processed. It does not permit ignoring internal invariants. Each aggregate must still protect the rules within its own scope.
 
-Nếu giao diện cần hiển thị trạng thái trong lúc chờ xử lý, hãy biểu diễn trạng thái đang chờ rõ ràng. Cần định nghĩa timeout, retry, xử lý sự kiện trùng lặp và hành động bù trừ để quy trình không mắc kẹt.
+If the UI needs to display status while processing is pending, represent the pending state explicitly. Define timeouts, retries, duplicate event handling, and compensating actions so workflows do not get stuck.
 
-## 7. Aggregate boundary và truy cập dữ liệu
+## 7. Aggregate Boundaries and Data Access
 
-### 7.1. Repository dành cho aggregate root
+### 7.1. Repositories Are for Aggregate Roots
 
-Repository cung cấp cách tải và lưu aggregate như một đơn vị miền. Ví dụ:
+A repository provides a way to load and save an aggregate as a domain unit. Example:
 
 ```java
 public interface OrderRepository {
@@ -290,7 +290,7 @@ public interface OrderRepository {
 }
 ```
 
-Application service điều phối use case, tải root, gọi hành vi miền rồi yêu cầu lưu:
+An application service orchestrates the use case, loads the root, invokes domain behavior, and requests saving:
 
 ```java
 public final class ConfirmOrderHandler {
@@ -306,73 +306,73 @@ public final class ConfirmOrderHandler {
 }
 ```
 
-Ví dụ lược bỏ transaction manager và xử lý domain event để tập trung vào ranh giới. Trong ứng dụng thực tế, tải root, thay đổi và lưu thường nằm trong một transaction do application layer hoặc framework quản lý.
+The example omits transaction management and domain event dispatching to focus on boundaries. In a real application, loading the root, mutating it, and saving typically run inside a transaction managed by the application layer or framework.
 
-### 7.2. Truy vấn không nhất thiết phải tải aggregate
+### 7.2. Queries Do Not Always Need to Load Aggregates
 
-Quy tắc truy cập qua root chủ yếu áp dụng cho việc thay đổi trạng thái. Các màn hình đọc thường cần dữ liệu tổng hợp từ nhiều aggregate. Có thể dùng query service, projection, view hoặc CQRS read model để trả dữ liệu phù hợp mà không phải tải toàn bộ đồ thị đối tượng miền.
+The rule of accessing through the root applies primarily to state modification. Read screens often need aggregated data from multiple aggregates. You can use a query service, projection, view, or CQRS read model to return suitable data without loading the entire domain object graph.
 
-Ví dụ, màn hình lịch sử đơn hàng có thể truy vấn trực tiếp mã đơn, ngày tạo, tên sản phẩm và tổng tiền từ một read model. Việc đọc này không đồng nghĩa được phép cập nhật `OrderLine` trực tiếp trong cơ sở dữ liệu.
+For example, an order history screen can query order ID, creation date, product names, and total amount directly from a read model. Reading this way does not grant permission to update `OrderLine` directly in the database.
 
-### 7.3. Ánh xạ sang cơ sở dữ liệu
+### 7.3. Mapping to a Database
 
-Một ORM có thể ánh xạ `Order` và `OrderLine` thành hai bảng có quan hệ khóa ngoại. Repository tải root cùng các đối tượng con cần thiết; khi lưu, ORM hoặc lớp persistence ghi các thay đổi tương ứng. Nếu aggregate quá lớn, tải toàn bộ dữ liệu mỗi lần sẽ gây chi phí đáng kể.
+An ORM can map `Order` and `OrderLine` to two tables with a foreign-key relationship. The repository loads the root along with required child objects; when saving, the ORM or persistence layer writes the corresponding changes. If an aggregate is too large, loading all its data every time incurs significant overhead.
 
-Một số lưu ý khi triển khai:
+Some implementation notes:
 
-- Chỉ tải các thành phần cần thiết để thực hiện hành vi của aggregate.
-- Dùng cascade persistence có chủ đích; không để thao tác lưu vô tình xóa hoặc sửa dữ liệu của aggregate khác.
-- Tránh để entity con được cập nhật qua nhiều repository độc lập.
-- Xem xét optimistic locking bằng version để phát hiện hai giao dịch cùng sửa một aggregate.
-- Với cập nhật đồng thời, xác định cách xử lý xung đột: báo người dùng thử lại, tải lại và áp dụng lại lệnh, hoặc dùng chiến lược khóa phù hợp.
+- Load only the components needed to execute the aggregate's behavior.
+- Use persistence cascading intentionally; avoid having a save operation accidentally delete or modify another aggregate's data.
+- Avoid allowing child entities to be updated via multiple independent repositories.
+- Consider optimistic locking with a version field to detect two transactions editing the same aggregate concurrently.
+- For concurrent updates, define conflict handling: prompt the user to retry, reload and reapply the command, or use an appropriate locking strategy.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Mistakes
 
-### 8.1. Gom mọi đối tượng liên quan vào một aggregate lớn
+### 8.1. Packing Every Related Object into One Large Aggregate
 
-Một `Order` chứa trực tiếp toàn bộ `Customer`, `Product`, `Inventory`, `Payment` và lịch sử giao hàng có vẻ thuận tiện vì có thể điều hướng đến mọi dữ liệu. Nhưng mỗi thay đổi có thể phải tải hoặc khóa quá nhiều đối tượng; những phần có vòng đời độc lập lại bị gắn chặt vào đơn hàng.
+An `Order` directly containing full `Customer`, `Product`, `Inventory`, `Payment`, and delivery history may look convenient because every piece of data can be traversed. However, every change may have to load or lock too many objects; parts with independent lifecycles become tightly coupled to the order.
 
-Hãy phân biệt dữ liệu cần snapshot trong đơn hàng với dữ liệu hiện hành thuộc aggregate khác. Ví dụ, lưu tên sản phẩm và đơn giá tại thời điểm mua nếu cần bảo toàn hóa đơn lịch sử; không nhất thiết nhúng toàn bộ `Product` aggregate vào `Order`.
+Distinguish data that needs to be snapshotted in the order from live data belonging to other aggregates. For example, store the product name and unit price at the time of purchase if historical invoices must be preserved; there is no need to embed the entire `Product` aggregate inside `Order`.
 
-### 8.2. Chia quá nhỏ, khiến invariant bị phân tán
+### 8.2. Splitting Too Finely, Scattering Invariants
 
-Nếu mỗi `OrderLine` là một aggregate độc lập nhưng quy tắc yêu cầu tổng tiền và trạng thái xác nhận của cả đơn phải luôn nhất quán, hệ thống phải điều phối nhiều aggregate cho một thao tác thường xuyên. Điều đó có thể làm tăng độ phức tạp và tạo ra trạng thái trung gian không mong muốn.
+If every `OrderLine` is an independent aggregate while rules require the whole order's total and confirmation state to stay consistent, the system must coordinate multiple aggregates for a routine operation. That can increase complexity and introduce unwanted intermediate states.
 
-Hãy giữ các đối tượng cùng tham gia một invariant tức thời trong một aggregate khi điều đó hợp lý.
+Keep objects participating in the same immediate invariant inside a single aggregate when sensible.
 
-### 8.3. Bỏ qua root và sửa entity con trực tiếp
+### 8.3. Bypassing the Root and Editing Child Entities Directly
 
-Nếu controller, repository hoặc một service bất kỳ được phép lấy `OrderLine` rồi cập nhật số lượng trực tiếp, nó có thể bỏ qua kiểm tra trạng thái đơn và việc tính lại tổng tiền. Hãy cung cấp hành vi ở root và giới hạn khả năng sửa trực tiếp của đối tượng con.
+If a controller, repository, or any service is allowed to fetch an `OrderLine` and update its quantity directly, it can bypass order status checks and total recalculation. Expose behavior on the root and restrict direct modification of child objects.
 
-### 8.4. Dùng quan hệ ORM để quyết định mô hình miền
+### 8.4. Using ORM Relationships to Dictate the Domain Model
 
-Việc hai entity có quan hệ `@OneToMany` hoặc `@ManyToOne` chỉ mô tả ánh xạ lưu trữ. Nó không chứng minh hai entity cần thuộc cùng aggregate. Nếu ranh giới được thiết kế chỉ theo sự thuận tiện của ORM, mô hình dễ bị chi phối bởi cấu trúc bảng thay vì nghiệp vụ.
+Two entities having a `@OneToMany` or `@ManyToOne` relationship only describes storage mapping. It does not prove the two entities belong to the same aggregate. If boundaries are designed solely for ORM convenience, the model easily becomes driven by table structure rather than business logic.
 
-### 8.5. Giả định eventual consistency tự giải quyết mọi xung đột
+### 8.5. Assuming Eventual Consistency Solves All Conflicts Automatically
 
-Tách aggregate giúp giảm phạm vi nhất quán tức thời, nhưng hệ thống vẫn phải xử lý yêu cầu trùng lặp, sự kiện đến sai thứ tự, timeout, retry và hành động bù trừ. Mỗi quy trình liên aggregate cần có trạng thái và chính sách lỗi rõ ràng.
+Splitting aggregates reduces the scope of immediate consistency, yet the system must still handle duplicate requests, out-of-order events, timeouts, retries, and compensating actions. Every inter-aggregate workflow needs clear states and failure policies.
 
-### 8.6. Đặt invariant ở application service thay vì miền
+### 8.6. Placing Invariants in Application Services Instead of the Domain
 
-Application service có thể điều phối use case, nhưng không nên trở thành nơi duy nhất bảo vệ invariant của aggregate. Nếu quy tắc chỉ nằm trong một handler, một đường gọi khác có thể bỏ qua nó. Hãy đặt hành vi và điều kiện hợp lệ cốt lõi trong root hoặc các đối tượng miền mà root kiểm soát.
+An application service can orchestrate use cases, but it should not become the sole protector of an aggregate's invariants. If a rule lives only inside one handler, another call path can bypass it. Place core behaviors and validity checks inside the root or domain objects controlled by the root.
 
-## 9. Quy trình xác định ranh giới aggregate
+## 9. Process for Defining Aggregate Boundaries
 
-Khi mô hình hóa một miền mới, có thể thực hiện theo các bước sau:
+When modeling a new domain, you can follow these steps:
 
-1. **Liệt kê quy tắc nghiệp vụ:** ghi lại điều kiện phải đúng trước và sau mỗi hành động quan trọng.
-2. **Xác định các thay đổi nguyên tử:** tìm dữ liệu phải được cập nhật cùng nhau để không vi phạm invariant.
-3. **Nhóm đối tượng theo tính nhất quán:** tạo các cụm ứng viên; chọn một entity đại diện làm root cho mỗi cụm.
-4. **Xác định API của root:** mô tả các hành vi nghiệp vụ hợp lệ, đầu vào, điều kiện và kết quả.
-5. **Tách tham chiếu đến aggregate khác:** ưu tiên định danh của root; xác định dữ liệu snapshot cần giữ tại thời điểm nghiệp vụ.
-6. **Xác định giao dịch và đồng thời:** quyết định phạm vi transaction, cơ chế khóa hoặc version, và cách xử lý xung đột.
-7. **Thiết kế quy trình liên aggregate:** dùng command, domain event, process manager hoặc saga khi cần phối hợp nhiều bước.
-8. **Kiểm tra với tình huống thực tế:** thử các ca thay đổi đồng thời, lỗi giữa chừng, hủy thao tác và dữ liệu lớn để xem ranh giới có phù hợp không.
+1. **List business rules:** record conditions that must hold before and after every major action.
+2. **Identify atomic changes:** find data that must be updated together so invariants are not violated.
+3. **Group objects by consistency:** form candidate clusters; pick a representative entity as each cluster's root.
+4. **Define the root's API:** describe valid business behaviors, inputs, preconditions, and outcomes.
+5. **Separate references to other aggregates:** prefer root identifiers; identify snapshot data to retain at the business moment.
+6. **Define transactions and concurrency:** decide transaction scope, locking or versioning mechanisms, and conflict handling.
+7. **Design inter-aggregate workflows:** use commands, domain events, process managers, or sagas when coordinating multiple steps.
+8. **Test with realistic scenarios:** try concurrent modifications, mid-process failures, cancellations, and large datasets to check whether boundaries fit.
 
-Ranh giới aggregate có thể được điều chỉnh khi hiểu biết về miền sâu hơn. Nếu thường xuyên phải tải nhiều aggregate chỉ để giữ một invariant, có thể ranh giới hiện tại chưa hợp lý. Nếu một aggregate có quá nhiều dữ liệu và xung đột cập nhật cao, có thể cần tách nó, đồng thời thiết kế lại quy tắc liên quan.
+Aggregate boundaries can be adjusted as domain understanding deepens. If you frequently have to load multiple aggregates just to uphold a single invariant, the current boundaries may not be suitable. If an aggregate carries too much data and experiences high update contention, it may need splitting alongside redesigning the related rules.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Ranh giới aggregate xác định phạm vi mà mô hình miền bảo vệ tính nhất quán khi thay đổi. Aggregate root là cổng truy cập và chịu trách nhiệm bảo vệ invariant của cụm đối tượng; các thành phần bên trong được thay đổi thông qua hành vi do root kiểm soát. Aggregate khác thường được tham chiếu bằng định danh và phối hợp qua command, domain event hoặc quy trình nghiệp vụ.
+Aggregate boundaries define the scope within which the domain model protects consistency during change. The aggregate root serves as the access gateway and is responsible for protecting the cluster's invariants; internal components are modified through root-controlled behaviors. Other aggregates are typically referenced by identifier and coordinated via commands, domain events, or business workflows.
 
-Khi thiết kế, hãy bắt đầu từ invariant và vòng đời nghiệp vụ. Giữ trong cùng aggregate những dữ liệu cần thay đổi nhất quán cùng nhau, đồng thời giữ các aggregate tập trung để giảm phụ thuộc và xung đột đồng thời. Ranh giới phù hợp giúp mô hình dễ hiểu, giao dịch rõ ràng và hệ thống có thể phát triển mà không làm suy yếu các quy tắc của miền.
+When designing, start from invariants and business lifecycles. Keep data that must change consistently together in the same aggregate, while keeping aggregates focused to reduce dependencies and concurrency conflicts. Well-chosen boundaries make the model easier to understand, transactions clearer, and the system able to evolve without weakening domain rules.

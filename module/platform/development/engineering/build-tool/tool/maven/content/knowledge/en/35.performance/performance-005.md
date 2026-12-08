@@ -1,60 +1,60 @@
-# Kiểm tra khả năng an toàn khi chạy plugin song song trong Maven
+# Checking Plugin Thread Safety for Parallel Builds in Maven
 
-## 1. Vì sao tối ưu hiệu năng phải đi cùng tính đúng đắn?
+## 1. Why Must Performance Optimization Go Hand in Hand with Correctness?
 
-Một dự án Java đa module dùng Maven có thể chạy tuần tự rất lâu. Để tận dụng CPU của máy phát triển hoặc CI runner, nhóm muốn chuyển:
+A multi-module Java project built with Maven can take a long time sequentially. To utilize CPU cores on developer workstations or CI runners, a team wants to switch from:
 
 ~~~bash
 mvn -B -ntp -T 1 clean verify
 ~~~
 
-sang:
+to:
 
 ~~~bash
 mvn -B -ntp -T 2 clean verify
 ~~~
 
-Maven 3 có **parallel reactor build**, cho phép các Maven modules không còn phụ thuộc nhau được xử lý trên nhiều worker threads. Nhưng đây không phải “chế độ tự động làm mọi plugin an toàn”. Cùng lúc chạy nhiều goals có thể làm lộ xung đột file, port, database, temporary directories, system properties, caches và shared mutable state.
+Maven 3 provides **parallel reactor builds**, letting independent Maven modules run on multiple worker threads. However, this is not a "mode that automatically makes every plugin safe." Running multiple goals concurrently can expose collisions over files, ports, databases, temporary directories, system properties, caches, and shared mutable state.
 
-Một plugin được đánh dấu `threadSafe=true` có thể vẫn được cấu hình **ghi chung một thư mục** ở hai modules, hoặc gọi test code không an toàn. Ngược lại, Maven phát cảnh báo “goal not marked thread-safe” không có nghĩa mọi lần chạy đều thất bại; đó là một tín hiệu cần đánh giá.
+A plugin marked `threadSafe=true` can still be configured to **write to the same shared directory** across two modules, or invoke unsafe test code. Conversely, Maven emitting a "goal not marked thread-safe" warning does not mean every run fails immediately; it is a signal that requires evaluation.
 
-**Mục tiêu của bài học thuộc nhóm Hiệu năng:**
+**Objectives of this lesson in the Performance track:**
 
-1. Phân biệt parallel module builds, test JVM forks và concurrent test methods.
-2. Đọc Reactor dependency graph để hiểu module nào được chạy cùng lúc.
-3. Hiểu thuộc tính `threadSafe` của **Mojo/goal**, không nhầm với tên plugin.
-4. Biết cách tra cứu đúng goal, đúng version, descriptor `META-INF/maven/plugin.xml` và cảnh báo Maven.
-5. Phát hiện nguy cơ concurrent access vào files, ports, database, caches, temp và singleton state.
-6. Thiết kế mục tiêu kiểm thử: baseline tuần tự, run song song, stress/repeat, so reports và outputs.
-7. Tạo project Java 17 đa module `core`, `east`, `west` có JUnit Jupiter test, chạy được với `-T 1` và `-T 2`.
-8. Hiểu tác động của Surefire/Failsafe `forkCount`, `reuseForks` và `${surefire.forkNumber}`.
-9. Thiết lập CI so sánh hai chế độ và giữ reports khi build fail.
-10. Ra quyết định có bằng chứng: nâng plugin, sửa isolation hoặc giữ build tuần tự khi chưa an toàn.
+1. Distinguish parallel module builds, test JVM forks, and concurrent test methods.
+2. Read the Reactor dependency graph to understand which modules can execute concurrently.
+3. Understand the `threadSafe` attribute on a **Mojo/goal**, without confusing it with the plugin as a whole.
+4. Know how to look up the exact goal, exact version, `META-INF/maven/plugin.xml` descriptor, and Maven warnings.
+5. Detect risks of concurrent access to files, ports, databases, caches, temp paths, and singleton state.
+6. Design test targets: sequential baseline, parallel runs, stress/repeat loops, and report/output comparison.
+7. Build a Java 17 multi-module project (`core`, `east`, `west`) with JUnit Jupiter tests runnable under both `-T 1` and `-T 2`.
+8. Understand the effects of Surefire/Failsafe `forkCount`, `reuseForks`, and `${surefire.forkNumber}`.
+9. Set up CI comparing both modes and preserving reports when a build fails.
+10. Make evidence-based decisions: upgrade plugins, fix isolation, or keep builds sequential when safety is not established.
 
-Phần thực hành dùng Maven 3.8+, Java 17, Maven Compiler Plugin 3.13.0, Surefire 3.5.4 và JUnit Jupiter 5.11.4. Đây là phiên bản ví dụ được ghim để dễ tái hiện, không phải lời khẳng định phiên bản mới nhất.
+The practical sections use Maven 3.8+, Java 17, Maven Compiler Plugin 3.13.0, Surefire 3.5.4, and JUnit Jupiter 5.11.4. These example versions are pinned for reproducibility, not as claims of being the latest releases.
 
-## 2. Bốn loại song song hóa cần phân biệt
+## 2. Four Kinds of Parallelism to Distinguish
 
-| Tầng | Điều khiển | Có thể chạy đồng thời |
+| Layer | Controller | What Can Run Concurrently |
 | --- | --- | --- |
-| Maven reactor | `mvn -T N` | Các Maven modules mà dependency graph cho phép. |
-| Maven Surefire/Failsafe | `forkCount`, `reuseForks` | Một hoặc nhiều **JVM processes** chạy tests ở từng module. |
-| Test framework | JUnit Jupiter parallel options hoặc TestNG/JUnit provider. | Methods/classes trên threads trong một test JVM. |
-| Plugin/external tool | Compiler, code generator, npm, Docker, DB process, shell. | Threads/processes được goal tự tạo. |
+| Maven reactor | `mvn -T N` | Maven modules permitted by the dependency graph. |
+| Maven Surefire/Failsafe | `forkCount`, `reuseForks` | One or more **JVM processes** running tests per module. |
+| Test framework | JUnit Jupiter parallel options or TestNG/JUnit provider | Methods/classes on threads inside one test JVM. |
+| Plugin/external tool | Compiler, code generator, npm, Docker, DB process, shell | Threads/processes spawned by the goal itself. |
 
-Ví dụ có 2 reactor workers và `forkCount=2` trên hai modules cùng bước test, có thể có tối đa **4 test JVM forks** đang thực thi (trong điều kiện đủ test workload); Maven process và threads khác vẫn tồn tại.
+For example, with 2 reactor workers and `forkCount=2` across two modules in the test phase simultaneously, up to **4 test JVM forks** can execute at once (given sufficient test workload), alongside the Maven process and other threads.
 
-Một số người thấy `-T 2` và hiểu là toàn build chỉ có hai threads. Điều đó không đúng: `-T` giới hạn **reactor scheduling concurrency**, không phải tổng số OS threads, JVMs hay network connections.
+Some people see `-T 2` and assume the entire build only uses two threads. That is incorrect: `-T` caps **reactor scheduling concurrency**, not total OS threads, JVMs, or network connections.
 
-### Plugin thread-safe chưa đủ bảo đảm tests thread-safe
+### Thread-Safe Plugins Are Not Enough to Guarantee Thread-Safe Tests
 
-Surefire goal có thể hỗ trợ parallel module build nhưng hai integration test suites dùng cùng port 8080 sẽ xung đột khi đồng thời khởi động server. Tương tự, Compiler Plugin hỗ trợ parallel builds nhưng cấu hình hai modules cùng ghi vào một output directory có thể làm mất file.
+Surefire's goal may support parallel module builds, yet two integration test suites binding port 8080 will collide when both start servers simultaneously. Similarly, the Compiler Plugin supports parallel builds, yet configuring two modules to write into the same output directory can lose class files.
 
-Cần xem **mỗi tầng** và **tài nguyên thực sự bị truy cập**, không chỉ cờ CLI.
+Inspect **every layer** and the **actual resources accessed**, not just CLI flags.
 
-## 3. Reactor graph quyết định concurrency thực tế
+## 3. The Reactor Graph Determines Actual Concurrency
 
-Project minh họa:
+Illustrative project:
 
 ~~~text
           parent (pom)
@@ -67,19 +67,19 @@ Project minh họa:
          jar        jar
 ~~~
 
-`east` và `west` phụ thuộc `core`, không phụ thuộc nhau.
+`east` and `west` depend on `core`, and do not depend on each other.
 
-Khi chạy:
+When running:
 
 ~~~bash
 mvn -B -ntp -T 2 clean verify
 ~~~
 
-Maven cần xử lý các project predecessors phù hợp dependency graph trước khi dependent module có thể dùng artifact của họ. Sau đó `east` và `west` có thể chạy song song.
+Maven must process predecessor projects per the dependency graph before dependent modules can consume their artifacts. Afterward, `east` and `west` can run in parallel.
 
-**Lưu ý:** không suy luận thời điểm bắt đầu/kết thúc chỉ từ thứ tự các dòng console. Logs của nhiều modules có thể xen kẽ. Reactor Summary và per-module reports đáng tin hơn để xác định modules đã PASS/FAIL.
+**Note:** do not infer start/end timestamps solely from the order of console lines. Logs from multiple modules can interleave. Reactor Summary and per-module reports are more reliable for determining which modules passed or failed.
 
-### Các chế độ `-T`
+### `-T` Modes
 
 ~~~bash
 mvn -T 1 clean verify
@@ -89,23 +89,23 @@ mvn -T 1C clean verify
 mvn -T 1.5C clean verify
 ~~~
 
-- `-T 1`: baseline tuần tự với một reactor worker.
-- `-T 2`: tối đa hai reactor workers.
-- `-T 4`: tối đa bốn, không bảo đảm có bốn modules runnable cùng lúc.
-- `-T 1C`: số threads theo hệ số CPU cores mà Maven phát hiện.
-- `-T 1.5C`: số threads theo 1,5 lần số cores, có thể dùng nhiều memory và I/O hơn.
+- `-T 1`: sequential baseline with one reactor worker.
+- `-T 2`: up to two reactor workers.
+- `-T 4`: up to four, with no guarantee four modules are runnable simultaneously.
+- `-T 1C`: threads scaled by the CPU core count Maven detects.
+- `-T 1.5C`: threads scaled to 1.5x detected cores, which may consume more memory and I/O.
 
-**Critical path:** nếu graph là chuỗi `A → B → C → D`, thêm threads không tạo ra các modules độc lập. Nếu chỉ có một module, `-T 4` gần như không giúp module ấy tự chạy bốn goals cùng lúc.
+**Critical path:** if the graph is a chain `A -> B -> C -> D`, adding threads creates no independent modules. With only one module, `-T 4` will not run four goals concurrently within that module.
 
-### Dependency graph không hiểu shared external resources
+### The Dependency Graph Does Not Know About Shared External Resources
 
-Maven thấy POM dependency `east → core`, nhưng không thấy cả `east` và `west` cùng dùng database schema `test`, port 5432, hoặc `../shared-output`. Đây là **hidden dependencies**. Chính chúng thường làm build song song flaky.
+Maven sees POM dependency `east -> core`, but does not see that both `east` and `west` share database schema `test`, port 5432, or `../shared-output`. These are **hidden dependencies**. They are usually what make parallel builds flaky.
 
-Một graph Maven đúng là điều kiện cần, nhưng chưa đủ để khẳng định run song song an toàn.
+A valid Maven graph is a necessary condition, not a sufficient condition to declare parallel runs safe.
 
-## 4. `@Mojo(threadSafe = true)` nghĩa chính xác là gì?
+## 4. What Does `@Mojo(threadSafe = true)` Exactly Mean?
 
-Maven Plugin Tools có annotation:
+Maven Plugin Tools provides the annotation:
 
 ~~~java
 @Mojo(name = "audit", threadSafe = true)
@@ -114,9 +114,9 @@ public class AuditMojo extends AbstractMojo {
 }
 ~~~
 
-Đây là **mảnh Java minh họa**, không phải custom plugin có thể biên dịch độc lập: còn cần imports, các dependencies của Maven Plugin API, method `execute()`, project packaging và descriptor generation.
+This is an **illustrative Java snippet**, not a standalone compilable custom plugin: it would still need imports, Maven Plugin API dependencies, an `execute()` method, project packaging, and descriptor generation.
 
-Một plugin descriptor có thể có đoạn:
+A plugin descriptor may contain:
 
 ~~~xml
 <mojo>
@@ -125,21 +125,21 @@ Một plugin descriptor có thể có đoạn:
 </mojo>
 ~~~
 
-Đây là fragment `META-INF/maven/plugin.xml`, không phải toàn bộ XML descriptor.
+This is a `META-INF/maven/plugin.xml` fragment, not a complete XML descriptor.
 
-Theo Maven Mojo API specification:
+According to the Maven Mojo API specification:
 
-- `threadSafe` là metadata thuộc **từng Mojo goal**.
-- Default khi không đánh dấu là `false`.
-- Nó thể hiện tuyên bố của tác giả goal về khả năng hỗ trợ concurrent module execution trong Maven 3.
-- Maven có thể **cảnh báo** khi parallel session chứa goals không được đánh dấu thread-safe.
-- Cảnh báo **không mặc định chặn** goal hoặc chuyển build thành failure.
+- `threadSafe` is metadata belonging to **each individual Mojo goal**.
+- The default when omitted is `false`.
+- It expresses the goal author's declaration that the goal supports concurrent module execution in Maven 3.
+- Maven may emit a **warning** when a parallel session includes goals not marked thread-safe.
+- That warning **does not block** the goal or fail the build by default.
 
-### Plugin-level với goal-level khác nhau
+### Plugin-Level vs. Goal-Level Distinction
 
-Một plugin có thể có nhiều goals: `plugin:check`, `plugin:report`, `plugin:generate`. Chỉ vì `report` thread-safe không có nghĩa `generate` cũng như vậy.
+One plugin can expose multiple goals: `plugin:check`, `plugin:report`, `plugin:generate`. Just because `report` is thread-safe does not mean `generate` is as well.
 
-Vì vậy khi audit, cần ghi **full GAV + goal + version**, ví dụ:
+Therefore, when auditing, record the **full GAV + goal + version**, for example:
 
 ~~~text
 groupId: org.apache.maven.plugins
@@ -147,110 +147,110 @@ artifactId: maven-compiler-plugin
 version: 3.13.0
 goal: compile
 phase: compile
-Mojo thread-safety: kiểm đúng descriptor/docs của version
+Mojo thread-safety: verify the exact version's descriptor/docs
 configuration: outputDirectory, compiler args, fork/toolchain...
 modules: core, east, west
 external resources: project build directories
 ~~~
 
-Chữ “thread-safe” ở trang docs mới hơn không tự chứng minh plugin version cũ cũng đã implement/đánh dấu thuộc tính đó.
+The words "thread-safe" on a newer documentation page do not automatically prove an older plugin version implemented or marked that attribute.
 
-### Metadata không thay thế kiểm tra configuration
+### Metadata Does Not Replace Configuration Checks
 
-`threadSafe=true` **không** kiểm rằng:
+`threadSafe=true` does **not** verify that:
 
-- Hai modules có output directories khác nhau.
-- Tests dùng ports/schemas khác nhau.
-- External scripts có locking hoặc file writes atomic.
-- Plugin dependency overrides không thay behavior.
-- Remote services cho phép concurrency ở mức đó.
-- Developer không vô tình dùng singleton không an toàn trong test runtime.
+- Two modules use distinct output directories.
+- Tests use distinct ports or schemas.
+- External scripts use locking or atomic file writes.
+- Plugin dependency overrides have not altered behavior.
+- Remote services tolerate that level of concurrency.
+- Developers did not accidentally use an unsafe singleton in test runtime.
 
-Do đó một build có tất cả goals marked threadSafe vẫn có thể FAIL do shared state **ngoài plugin implementation**.
+Thus, a build where every goal is marked `threadSafe` can still FAIL due to shared state **outside the plugin implementation**.
 
-## 5. Tra cứu an toàn song song của plugin/goal
+## 5. Looking Up Plugin/Goal Parallel Safety
 
-**Quy trình xác minh đề xuất:**
+**Recommended verification workflow:**
 
-1. Xác định plugin full GAV và goals thực sự được gọi.
-2. Tra trang goal documentation của **đúng version**.
-3. Tìm thông tin “The goal is thread-safe and supports parallel builds.”
-4. Nếu cần bằng chứng kỹ thuật, kiểm tra JAR descriptor `META-INF/maven/plugin.xml` của version đó.
-5. Đọc release notes/issues và plugin dependencies.
-6. Xem effective POM để xác nhận inherited configuration, executions/phases và active profiles **sau khi project đã được review và môi trường đủ an toàn**.
-7. Đánh giá output dirs, environment, files, ports và databases.
-8. Chạy baseline tuần tự, song song và stress run trên runner không secrets.
+1. Identify the plugin's full GAV and the goals actually invoked.
+2. Consult the goal documentation page for that **exact version**.
+3. Look for the notice "The goal is thread-safe and supports parallel builds."
+4. If technical proof is needed, inspect `META-INF/maven/plugin.xml` inside the JAR for that exact version.
+5. Read release notes/issues and plugin dependencies.
+6. Inspect the effective POM to confirm inherited configuration, executions/phases, and active profiles **after the project is reviewed and the environment is safe**.
+7. Audit output directories, environment variables, files, ports, and databases.
+8. Run a sequential baseline, parallel runs, and stress loops on a runner without secrets.
 
-Ví dụ URL chính thức:
+Example official URLs:
 
 - `compiler:compile`: https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html
 - `surefire:test`: https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html
 - Maven Plugin API — Mojo Descriptor: https://maven.apache.org/ref/3.9.9/maven-plugin-api/plugin.html
 
-Đọc **đúng tài liệu version** hoặc archived goal docs; trang “latest” có thể đã chuyển plugin version kể từ lúc bạn ghim POM.
+Read the **exact version's documentation** or archived goal docs; "latest" pages may have moved to a newer plugin version than what your POM pins.
 
-### Đọc binary descriptor
+### Inspecting the Binary Descriptor
 
-Với Maven Compiler Plugin JAR đã được tải từ repository được phép, trên Linux/macOS có thể dùng:
+With the Maven Compiler Plugin JAR already downloaded from an authorized repository, on Linux/macOS you can run:
 
 ~~~bash
 unzip -p "$HOME/.m2/repository/org/apache/maven/plugins/maven-compiler-plugin/3.13.0/maven-compiler-plugin-3.13.0.jar" META-INF/maven/plugin.xml
 ~~~
 
-Tìm phần tử `<mojo>` chứa `<goal>compile</goal>` rồi xem `<threadSafe>` **trong cùng phần tử đó**. Không lấy flag của goal khác. Lệnh chỉ đọc dữ liệu ZIP; nếu trên Windows không có unzip, dùng ZIP viewer/IDE tương đương.
+Locate the `<mojo>` element containing `<goal>compile</goal>` and inspect `<threadSafe>` **inside that exact element**. Do not borrow the flag from another goal. This command only reads ZIP contents; on Windows without `unzip`, use a ZIP viewer or IDE equivalent.
 
-### Vì sao không chỉ chạy `help:effective-pom`?
+### Why Not Just Run `help:effective-pom`?
 
-Lệnh:
+The command:
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-giúp xem parent inheritance, plugin/execution configuration và active model, nhưng **không tự hiển thị toàn bộ Mojo descriptor metadata**. Ngoài ra Maven có thể nạp core extensions hoặc resolve/execute Help Plugin khi chạy. Với repository chưa tin cậy, hãy static-review POM, `.mvn/extensions.xml`, wrapper và script trước khi gọi Maven.
+helps inspect parent inheritance, plugin/execution configurations, and the active model, but **does not automatically display full Mojo descriptor metadata**. Furthermore, Maven may load core extensions or resolve/execute the Help Plugin when run. For untrusted repositories, statically review POMs, `.mvn/extensions.xml`, wrappers, and scripts before invoking Maven.
 
-### Warning của Maven
+### Maven Warnings
 
-Trong parallel build, Maven có thể báo ý nghĩa tương đương:
+During a parallel build, Maven may print a message equivalent in meaning to:
 
 ~~~text
 Your build is requesting parallel execution, but this project contains
 plugins that have goals not marked as thread-safe.
 ~~~
 
-Thông điệp trên **rút gọn để minh họa**; nội dung thực có thể liệt kê plugin versions hoặc goals.
+The message above is **abbreviated for illustration**; actual output may list plugin versions or goals.
 
-- **Có warning**: chưa có guarantee thread-safety từ metadata, phải đánh giá/khắc phục.
-- **Không warning**: không chứng minh mọi cấu hình/test fixture an toàn.
-- **Build SUCCESS một lần**: không chứng minh không tồn tại race hiếm.
-- **Build FAILURE**: cần xác định goal/module/root cause, không đổ ngay cho Maven scheduler.
+- **Warning present:** there is no metadata thread-safety guarantee; evaluate and remediate.
+- **No warning:** does not prove every configuration or test fixture is safe.
+- **One passing build:** does not prove rare races do not exist.
+- **Build FAILURE:** identify the failing goal, module, and root cause rather than blaming Maven's scheduler immediately.
 
-Không được tự sửa `plugin.xml` để thay `threadSafe=false` thành true hoặc lọc warning khỏi logs: đó không thay đổi implementation.
+Never edit `plugin.xml` to change `threadSafe=false` to `true`, and never filter the warning out of logs: neither changes the actual implementation.
 
-## 6. Các nguồn xung đột trong parallel Maven builds
+## 6. Sources of Contention in Parallel Maven Builds
 
-| Thành phần | Anti-pattern | Hậu quả có thể xảy ra |
+| Component | Anti-Pattern | Potential Consequence |
 | --- | --- | --- |
-| Build output | Cả hai modules cùng `../shared-target`. | Ghi đè/xóa file nhau. |
-| Code generation | Generator dùng một root `generated-sources` chung. | Race khi xóa/tạo Java files. |
-| Report output | XML coverage/test reports ghi chung đường dẫn. | File hỏng/được overwrite. |
-| Temp files | Tên file cố định trong OS temp. | Đọc dữ liệu lẫn lộn. |
-| Port | Hai test servers cùng bind 8080. | `BindException`, test FAIL. |
-| Database | Hai modules reset cùng schema. | Migration/data race. |
-| System properties | Goal/test dùng `System.setProperty` toàn JVM. | Cấu hình thay đổi bất định. |
-| Static fields | Plugin giữ mutable static counters/maps. | Lost updates, cross-module state. |
-| Singleton components | Plexus/Sisu object chia sẻ mutable state. | Data corruption hoặc nondeterminism. |
-| Unsafe libraries | Shared `SimpleDateFormat` static. | Parse/format lỗi dưới contention. |
-| Docker/npm | Các scripts cùng build chung folder/image tag. | Race giữa subprocesses. |
-| Cache | Custom script chỉnh cùng file cache mà không lock. | Cache corruption. |
-| HTTP service | Nhiều module gọi endpoint bị rate limit. | 429, timeouts, tăng latency. |
-| Publishing | Hai jobs/deploy goals xuất cùng GAV/version. | Conflict/partial publication. |
+| Build output | Two modules share `../shared-target` | Overwriting or deleting each other's files |
+| Code generation | Generator uses one shared root `generated-sources` | Races while cleaning/creating Java files |
+| Report output | Coverage/test XML reports write to the same path | Corrupted or overwritten files |
+| Temp files | Fixed filenames in OS temp directory | Mixed/corrupted reads |
+| Ports | Two test servers both bind port 8080 | `BindException`, test FAIL |
+| Database | Two modules reset the same schema | Migration/data races |
+| System properties | Goal/test calls JVM-wide `System.setProperty` | Non-deterministic config changes |
+| Static fields | Plugin holds unsynchronized mutable static counters/maps | Lost updates, cross-module state |
+| Singleton components | Plexus/Sisu object shares mutable state | Data corruption or non-determinism |
+| Unsafe libraries | Shared static `SimpleDateFormat` | Parse/format errors under contention |
+| Docker/npm | Scripts share build folders or image tags | Races between subprocesses |
+| Cache | Custom script edits one cache file without locking | Cache corruption |
+| HTTP services | Multiple modules hit a rate-limited endpoint | HTTP 429, timeouts, higher latency |
+| Publishing | Two jobs/deploy goals publish the same GAV/version | Conflicts/partial publication |
 
-Các resources có thể được **đọc đồng thời** nếu dữ liệu immutable và implementation cho phép; rủi ro nằm ở shared mutable state, không phải mọi hành vi chia sẻ tài nguyên.
+Resources can be **read concurrently** if the data is immutable and the implementation allows it; risk lies in shared mutable state, not every form of sharing.
 
-### Nguyên tắc dùng output riêng cho từng module
+### Rule: Keep Outputs Separate per Module
 
-Maven mặc định có các thư mục:
+Maven's default directories are:
 
 ~~~text
 core/target/
@@ -258,15 +258,15 @@ east/target/
 west/target/
 ~~~
 
-Với plugin nhận output directory, ưu tiên cấu hình theo:
+For plugins taking an output directory, prefer configuring:
 
 ~~~xml
 <outputDirectory>${project.build.directory}/generated-safe</outputDirectory>
 ~~~
 
-Đây là **mảnh plugin parameter**; phải dùng tại plugin thật sự có `outputDirectory`, không copy bừa vào root POM. `${project.build.directory}` mặc định là `target` của module hiện tại.
+This is a **plugin parameter snippet**; place it inside a plugin that actually accepts `outputDirectory`, rather than pasting it blindly into the root POM. `${project.build.directory}` defaults to the current module's `target`.
 
-**Anti-pattern — KHÔNG áp dụng vào bài lab:**
+**Anti-pattern — DO NOT apply to the lab:**
 
 ~~~xml
 <build>
@@ -274,15 +274,15 @@ Với plugin nhận output directory, ưu tiên cấu hình theo:
 </build>
 ~~~
 
-Nếu cả `east` và `west` dùng đường dẫn tương đối này, chúng có thể tranh cùng thư mục. `mvn clean` còn có thể xóa output do module khác cần.
+If both `east` and `west` use that relative path, they collide in the same folder. `mvn clean` can even delete outputs needed by the other module.
 
-### Đừng quên cấu hình phụ
+### Do Not Overlook Secondary Configuration Paths
 
-Dù `build.directory` là riêng, plugin có thể có parameters khác: `workingDirectory`, `reportOutputDirectory`, `tempDirectory`, `cacheDirectory`, `outputFile` hoặc user properties. Review **tất cả đường dẫn và side effects thực tế**.
+Even when `build.directory` is isolated, a plugin may have other parameters: `workingDirectory`, `reportOutputDirectory`, `tempDirectory`, `cacheDirectory`, `outputFile`, or user properties. Review **every actual path and side effect**.
 
-## 7. Project Java 17 đa module để kiểm chứng
+## 7. Multi-Module Java 17 Project for Verification
 
-Ta tạo một project hoàn chỉnh:
+Let's create a complete project:
 
 ~~~text
 maven-parallel-safety-lab/
@@ -301,9 +301,9 @@ maven-parallel-safety-lab/
     └── src/test/java/demo/parallel/west/WestServiceTest.java
 ~~~
 
-**Quan hệ:** `core` cung cấp class `CoreText`; `east` và `west` cùng phụ thuộc `core` nhưng không phụ thuộc nhau. Trong Java code không có file/network/port/global mutable state, nhằm làm rõ Maven scheduling và báo cáo test, không tạo lỗi concurrency cố ý.
+**Relationships:** `core` provides `CoreText`; both `east` and `west` depend on `core` and have no dependency on each other. The Java code uses no files, network, ports, or global mutable state so it clearly highlights Maven scheduling and test reports without artificial concurrency bugs.
 
-### 7.1. Parent `pom.xml` hoàn chỉnh
+### 7.1. Complete Parent `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -368,18 +368,18 @@ maven-parallel-safety-lab/
 </project>
 ~~~
 
-**Giải thích cấu hình parent:**
+**Parent configuration explained:**
 
-- `packaging=pom`: root là parent/aggregator, không phải Java JAR module có Surefire tests.
-- `<modules>` cho Reactor biết ba subprojects.
-- `pluginManagement` ghim lifecycle plugin versions/config khi plugins được dùng; không tự kích hoạt mọi custom goal.
-- `maven.compiler.release=17` đặt Java bytecode/API target; Maven vẫn cần runtime JDK phù hợp.
-- `forkCount=1` làm mỗi module có tối đa một forked test JVM tại một thời điểm.
-- `reuseForks=true` có thể dùng lại fork giữa test classes **trong cùng module**.
-- `failIfNoTests=true` phù hợp các JAR modules của demo đều có tests; với POM-only module không bị Surefire default JAR lifecycle binding kích hoạt.
-- Demo **không bật parallel methods của JUnit**: đang kiểm Maven module parallelism.
+- `packaging=pom`: the root is a parent/aggregator, not a Java JAR module with Surefire tests.
+- `<modules>` tells the Reactor about the three subprojects.
+- `pluginManagement` pins lifecycle plugin versions/configuration when those plugins are used; it does not trigger custom goals automatically.
+- `maven.compiler.release=17` sets the Java bytecode/API target; Maven still needs a compatible runtime JDK.
+- `forkCount=1` limits each module to at most one forked test JVM at a time.
+- `reuseForks=true` reuses the fork across test classes **within the same module**.
+- `failIfNoTests=true` fits the demo's JAR modules, all of which have tests; the POM-only root is not triggered by the default JAR Surefire binding.
+- The demo **does not enable JUnit parallel test methods**: we are testing Maven module parallelism.
 
-### 7.2. `core/pom.xml` hoàn chỉnh
+### 7.2. Complete `core/pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -407,7 +407,7 @@ maven-parallel-safety-lab/
 </project>
 ~~~
 
-### 7.3. `east/pom.xml` hoàn chỉnh
+### 7.3. Complete `east/pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -440,7 +440,7 @@ maven-parallel-safety-lab/
 </project>
 ~~~
 
-### 7.4. `west/pom.xml` hoàn chỉnh
+### 7.4. Complete `west/pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -473,7 +473,7 @@ maven-parallel-safety-lab/
 </project>
 ~~~
 
-**Quan trọng:** root `<modules>` giúp Maven tìm modules; **`<dependency>core</dependency>`** trong east/west mới tạo edge để Maven biết module phụ thuộc core. Nếu code dùng `CoreText` nhưng POM thiếu dependency, compile có thể fail; không nên dựa vào thứ tự thư mục.
+**Important:** root `<modules>` lets Maven locate modules; **`<dependency>core</dependency>`** in `east` and `west` creates the actual graph edge telling Maven those modules depend on `core`. If code uses `CoreText` while the POM omits the dependency, compilation fails; never rely on directory order.
 
 ### 7.5. `core/src/main/java/demo/parallel/core/CoreText.java`
 
@@ -518,7 +518,7 @@ class CoreTextTest {
 }
 ~~~
 
-`core` có **2 JUnit tests**, không dùng shared files hoặc network.
+`core` has **2 JUnit tests** and uses no shared files or network.
 
 ### 7.7. `east/src/main/java/demo/parallel/east/EastService.java`
 
@@ -560,7 +560,7 @@ class EastServiceTest {
 }
 ~~~
 
-`east` có **1 JUnit test**.
+`east` has **1 JUnit test**.
 
 ### 7.9. `west/src/main/java/demo/parallel/west/WestService.java`
 
@@ -602,11 +602,11 @@ class WestServiceTest {
 }
 ~~~
 
-`west` có **1 JUnit test**. Tổng **4 JUnit tests** trên ba JAR modules.
+`west` has **1 JUnit test**. Total **4 JUnit tests** across the three JAR modules.
 
-## 8. Chạy tuần tự và song song; kiểm đầu ra
+## 8. Running Sequentially and in Parallel; Inspecting Outputs
 
-Từ thư mục `maven-parallel-safety-lab` trên JDK 17+ và Maven 3.8+:
+From the `maven-parallel-safety-lab` directory on JDK 17+ and Maven 3.8+:
 
 ~~~bash
 java -version
@@ -614,19 +614,19 @@ mvn --version
 mvn -B -ntp -T 1 clean verify
 ~~~
 
-**Kỳ vọng với môi trường đầy đủ:** Maven build root/core/east/west theo graph; core 2 tests, east 1, west 1; tất cả PASS; không có lỗi dependency; kết thúc `BUILD SUCCESS`.
+**Expected in a complete environment:** Maven builds `root`, `core`, `east`, and `west` following the graph; `core` runs 2 tests, `east` 1, `west` 1; all PASS with zero dependency errors, ending with `BUILD SUCCESS`.
 
-Tiếp theo:
+Next:
 
 ~~~bash
 mvn -B -ntp -T 2 clean verify
 ~~~
 
-**Kỳ vọng:** core sẵn sàng trước dependents; east và west có thể được build song song; các bài test vẫn PASS; output và reports giữ nguyên phạm vi module.
+**Expected:** `core` completes before its dependents; `east` and `west` can build in parallel; tests still PASS; outputs and reports stay scoped to their respective modules.
 
-Đây là **kỳ vọng dựa trên project mẫu**, không phải trích log thực tế đã chạy. Không đoán thứ tự các dòng ở console vì đa luồng có thể xen kẽ.
+These are **expectations based on the sample project**, not transcripts of an actual run. Do not guess console line ordering since multi-threading interleaves logs.
 
-### Kiểm report XML sau từng run
+### Checking XML Reports After Each Run
 
 ~~~text
 core/target/surefire-reports/TEST-demo.parallel.core.CoreTextTest.xml
@@ -640,41 +640,41 @@ west/target/surefire-reports/TEST-demo.parallel.west.WestServiceTest.xml
 | `east` | 1 | 0 | 0 | 0 |
 | `west` | 1 | 0 | 0 | 0 |
 
-Bảng là **tiêu chí mong đợi của demo**. Nếu xuất hiện 0 tests, mất XML, lỗi compilation hay warning, phải điều tra trước khi coi song song an toàn.
+This table shows the **expected criteria for the demo**. If 0 tests run, XML files are missing, compilation fails, or warnings appear, investigate before treating parallel mode as safe.
 
-### Chạy Java và stdout chính xác
+### Running Java and Exact Stdout
 
-Trên Linux/macOS, sau `clean verify` thành công:
+On Linux/macOS, after a successful `clean verify`:
 
 ~~~bash
 java -cp "core/target/classes:east/target/classes" demo.parallel.east.EastService
 java -cp "core/target/classes:west/target/classes" demo.parallel.west.WestService
 ~~~
 
-**Stdout ứng dụng east:**
+**`east` application stdout:**
 
 ~~~text
 Hello east from core | east module
 ~~~
 
-**Stdout ứng dụng west:**
+**`west` application stdout:**
 
 ~~~text
 Hello west from core | west module
 ~~~
 
-Trên Windows PowerShell, classpath separator là `;`:
+On Windows PowerShell, the classpath separator is `;`:
 
 ~~~powershell
 java -cp "core\target\classes;east\target\classes" demo.parallel.east.EastService
 java -cp "core\target\classes;west\target\classes" demo.parallel.west.WestService
 ~~~
 
-Không dùng `java -jar east/target/east-1.0.0-SNAPSHOT.jar` cho demo này: JAR manifest chưa cấu hình `Main-Class`, và main cũng cần class của `core` trên classpath.
+Do not use `java -jar east/target/east-1.0.0-SNAPSHOT.jar` for this demo: the JAR manifest does not define `Main-Class`, and `main` also needs `core` classes on the classpath.
 
-## 9. Đối chứng lặp và phát hiện race hiếm
+## 9. Repeated Control Runs and Detecting Rare Races
 
-Một build PASS **không phải chứng minh** không bao giờ race. Với test/CI được phép, dùng cùng commit/JDK/Maven/plugin versions và thử nhiều lần.
+A single passing build **does not prove** races can never occur. Under authorized test/CI environments, hold commit, JDK, Maven, and plugin versions fixed and run multiple iterations.
 
 ### Baseline
 
@@ -682,18 +682,18 @@ Một build PASS **không phải chứng minh** không bao giờ race. Với tes
 mvn -B -ntp -T 1 clean verify
 ~~~
 
-Nếu baseline còn flaky thì **chưa** nên đổ lỗi do song song. Sửa test nondeterministic, dependency resolution hoặc môi trường trước.
+If the baseline itself is flaky, **do not** blame parallelism yet. Fix non-deterministic tests, dependency resolution, or environment issues first.
 
-### Parallel nhỏ và lớn
+### Small and Larger Parallelism
 
 ~~~bash
 mvn -B -ntp -T 2 clean verify
 mvn -B -ntp -T 4 clean verify
 ~~~
 
-`-T 4` chỉ nên thử khi máy/CI đủ memory; với project demo có hai branches sau core nên mức tăng chưa chắc cải thiện tốc độ.
+Try `-T 4` only when the machine or CI runner has enough memory; with two branches after `core` in this demo, raising threads further may not speed up the build.
 
-### Stress loop trong lab (Linux/macOS)
+### Stress Loop in the Lab (Linux/macOS)
 
 ~~~bash
 for i in 1 2 3 4 5; do
@@ -702,7 +702,7 @@ for i in 1 2 3 4 5; do
 done
 ~~~
 
-### Stress loop PowerShell
+### Stress Loop in PowerShell
 
 ~~~powershell
 1..5 | ForEach-Object {
@@ -714,47 +714,47 @@ done
 }
 ~~~
 
-Mục đích là đo độ ổn định và giữ log ở lần FAIL. Không gọi lặp `deploy` hoặc các goals có side effects trên release repository. Không chạy stress trên database production hoặc service chung nếu chưa được phép.
+The goal is measuring stability and preserving logs on failure. Never loop `deploy` or goals with side effects on release repositories. Never run stress loops against a production database or shared service without authorization.
 
-### Các tiêu chí so sánh
+### Comparison Criteria
 
-- Maven exit status và first failing goal/module.
-- Số tests, failures, errors, skipped ở từng Surefire XML.
-- Artifact list và đường dẫn output.
+- Maven exit status and first failing goal/module.
+- Test counts, failures, errors, and skipped counts in every Surefire XML.
+- Artifact list and output paths.
 - Maven non-thread-safe warnings.
-- Shared file/port/db schema sử dụng.
-- Wall-clock time và peak memory.
-- Tần suất lỗi, ví dụ 1/20 trials (nếu có), thay vì nói “thỉnh thoảng” không có dữ liệu.
+- Shared file/port/DB schema usage.
+- Wall-clock time and peak memory.
+- Failure rate, e.g., 1/20 trials (when observed), instead of vague claims like "occasionally" without data.
 
-Nếu parallel-only failure lặp lại, đó là bằng chứng mạnh cần điều tra concurrency. **Nó chưa tự chứng minh lỗi nằm ở plugin implementation**; test fixture hoặc config dùng chung có thể là nguồn chính.
+If a parallel-only failure repeats, that is strong evidence requiring concurrency investigation. **It does not automatically prove the bug is inside the plugin implementation**; shared test fixtures or configuration are often the root cause.
 
-## 10. Surefire/Failsafe: tổng concurrency có thể lớn hơn `-T`
+## 10. Surefire/Failsafe: Total Concurrency Can Exceed `-T`
 
-Maven Surefire Plugin hỗ trợ:
+Maven Surefire Plugin supports:
 
-- `forkCount`: số forked JVMs cho một test execution.
-- `reuseForks`: tái sử dụng test JVMs.
-- Framework options cho parallel tests, tùy JUnit/TestNG/provider.
-- `${surefire.forkNumber}`: placeholder giúp phân biệt forks trong một Maven session/build.
+- `forkCount`: number of forked JVMs per test execution.
+- `reuseForks`: reusing test JVMs across test classes.
+- Framework options for parallel tests, depending on JUnit/TestNG/provider.
+- `${surefire.forkNumber}`: placeholder distinguishing forks within a Maven session/build.
 
-### Trong demo
+### In the Demo
 
 ~~~xml
 <forkCount>1</forkCount>
 <reuseForks>true</reuseForks>
 ~~~
 
-Khi Maven chạy hai modules song song, có thể có hai test forks cùng lúc — mỗi module một JVM. Nếu tăng `forkCount=2` và có đủ test classes, hai modules cùng ở test phase có thể tạo tới 4 forks.
+When Maven runs two modules concurrently, two test forks can run at once—one JVM per module. Raising `forkCount=2` with enough test classes across two concurrent modules can spawn up to 4 forks.
 
-### Tránh `forkCount=0` với Maven parallel builds
+### Avoid `forkCount=0` with Parallel Maven Builds
 
-Khi vô hiệu hóa forking, tests/plugin goals có thể chia sẻ JVM/process-wide properties. Tài liệu Surefire nhấn mạnh việc kết hợp Maven parallel module builds và `forkCount=0` không phải lựa chọn an toàn; system properties có thể bị các test executions thay đổi gây race.
+Disabling forking causes tests and plugin goals to share the Maven JVM and process-wide properties. Surefire documentation warns that combining parallel Maven module builds with `forkCount=0` is unsafe because concurrent test executions mutating system properties will race.
 
-Trước khi tăng parallel tests trong một module, nên làm ổn định **module-level parallelism với forked test JVMs**.
+Before enabling parallel tests inside one module, stabilize **module-level parallelism with forked test JVMs** first.
 
 ### `${surefire.forkNumber}`
 
-Có thể tạo tên schema/working directory riêng cho fork bằng placeholder, ví dụ mảnh config:
+You can give each fork a separate schema or working directory using the placeholder, e.g.:
 
 ~~~xml
 <systemPropertyVariables>
@@ -762,55 +762,55 @@ Có thể tạo tên schema/working directory riêng cho fork bằng placeholder
 </systemPropertyVariables>
 ~~~
 
-Đây không phải POM runnable đầy đủ: test code phải đọc `test.schema` và thật sự dùng DB/schema riêng. ForkNumber chỉ phân biệt trong phạm vi Maven session, không bảo đảm globally unique giữa hai CI jobs cùng chạy. Khi cần cô lập cross-job, đưa build/run identifier vào namespace.
+This is not a full runnable POM: test code must read `test.schema` and actually isolate its DB/schema. `forkNumber` only distinguishes forks within a single Maven session and is not globally unique across two concurrent CI jobs. For cross-job isolation, add a build/run identifier to the namespace.
 
-### JUnit 5 thread parallelism
+### JUnit 5 Thread Parallelism
 
-Nếu bật Jupiter parallel execution bằng `junit.jupiter.execution.parallel.enabled=true` và cấu hình modes, tests trong **một forked JVM** cũng có thể chạy đồng thời. Một test dùng static mutable state hoặc chung fixture có thể lỗi dù Maven chỉ chạy `-T 1`.
+If you enable Jupiter parallel execution via `junit.jupiter.execution.parallel.enabled=true` and execution modes, tests inside **one forked JVM** also run concurrently. Tests touching static mutable state or shared fixtures can fail even under `mvn -T 1`.
 
-Hãy xác định rõ bạn đang thử **Maven module concurrency**, **Surefire forks** hay **JUnit method concurrency**. Không thay nhiều tầng cùng lúc rồi không biết yếu tố nào gây lỗi.
+Be explicit whether you are testing **Maven module concurrency**, **Surefire forks**, or **JUnit method concurrency**. Never change multiple layers at once, or you will not know which layer broke.
 
-## 11. Plugin tự phát triển: checklist trước khi đánh dấu threadSafe
+## 11. Custom Plugins: Checklist Before Marking `threadSafe`
 
-Một custom Mojo được annotate `threadSafe=true` cần kiểm:
+A custom Mojo annotated with `threadSafe=true` should be audited for:
 
 **State:**
 
-- Mutable static fields hoặc maps không synchronization?
-- Singleton Plexus/Sisu components dùng chung?
-- `MavenSession`/`MavenProject` có bị sửa vượt phạm vi module?
-- System properties/env mutable được thay trên Maven process?
-- Third-party libraries có thread safety contract không?
+- Unsynchronized mutable static fields or maps?
+- Shared Plexus/Sisu singleton components?
+- `MavenSession`/`MavenProject` mutated beyond the current module's scope?
+- Mutable system properties or environment modified on the Maven process?
+- Third-party libraries lacking thread-safety contracts?
 
 **Filesystem:**
 
-- Mọi output file có đường dẫn unique theo project?
-- Temp files có bị dùng chung tên?
-- Code generator có dọn thư mục của module khác?
-- Concurrent writes có atomic rename/locking khi cần?
-- Có xử lý cleanup và interrupted operation không?
+- Does every output file use a project-unique path?
+- Are temporary file names shared?
+- Does a code generator wipe another module's directory?
+- Do concurrent writes use atomic renames or locking when needed?
+- Are cleanup and interrupted operations handled cleanly?
 
 **External tools:**
 
-- npm, Docker, database, shell command có chung workspace?
-- Cùng port hoặc database schema?
-- Remote service có quota/rate limit?
-- Tool có thực sự thread-safe và process-safe?
-- Các retries có idempotent không?
+- Do npm, Docker, database, or shell commands share a workspace?
+- Shared ports or database schemas?
+- Remote service quotas or rate limits?
+- Is the external tool truly thread-safe and process-safe?
+- Are retries idempotent?
 
 **Evidence:**
 
-- Có unit tests cho concurrency-sensitive logic?
-- Có multi-module integration test chạy tuần tự và parallel?
-- Có stress runs trên Linux/Windows hoặc OS mục tiêu?
-- Có xác định giới hạn resource và document chúng?
-- Có rollback khi parallel CI không ổn định?
+- Are there unit tests for concurrency-sensitive logic?
+- Are there multi-module integration tests run sequentially and in parallel?
+- Have stress runs been executed on Linux/Windows or the target OS?
+- Are resource limits identified and documented?
+- Is there a rollback plan if parallel CI proves unstable?
 
-### Java `synchronized` không giải quyết mọi loại xung đột
+### Java `synchronized` Does Not Resolve Cross-Process Conflicts
 
-`synchronized` đồng bộ những threads dùng **cùng lock object trong một JVM**. Hai Maven CLI processes riêng biệt không chia sẻ Java lock. DB/files/network cần locking/transaction/isolation ở tầng tài nguyên đó.
+`synchronized` coordinates threads sharing the **same lock object inside one JVM**. Two separate Maven CLI processes do not share Java locks. Databases, files, and network resources require locking, transactions, or isolation at the resource layer.
 
-### Static counter anti-pattern
+### Static Counter Anti-Pattern
 
 ~~~java
 private static int processedModules = 0;
@@ -819,11 +819,11 @@ private static int processedModules = 0;
 processedModules++;
 ~~~
 
-Đây là **mảnh code lỗi**, không phải plugin hoàn chỉnh; `++` không phải atomic operation giữa threads, nên số đếm có thể sai. Thường tốt hơn là tránh state dùng chung, xử lý module-local data hoặc dùng concurrency primitives sau khi xác định lifecycle.
+This is a **broken snippet**, not a complete plugin; `++` is not atomic across threads, so counts can be lost. Usually it is better to avoid shared state altogether, keep data module-local, or use proper concurrency primitives aligned with lifecycle scope.
 
-## 12. Lỗi cấu hình: plugin có metadata tốt nhưng output vẫn bị trộn
+## 12. Configuration Bug: Good Plugin Metadata, Mixed Outputs
 
-Giả sử hai module build cùng:
+Suppose two modules share:
 
 ~~~xml
 <build>
@@ -831,9 +831,9 @@ Giả sử hai module build cùng:
 </build>
 ~~~
 
-Đây là **anti-pattern để phân tích**, không thêm vào lab. `mvn clean` hoặc các plugin goals có thể xóa/ghi output lẫn nhau. Dù Compiler/JAR/Surefire goals hỗ trợ thread-safe, project-level path sai gây collision.
+This is an **anti-pattern for analysis**; do not add it to the lab. `mvn clean` or plugin goals can wipe or overwrite each other's outputs. Even though Compiler, JAR, and Surefire goals are thread-safe, an incorrect project-level path causes collisions.
 
-Cách sửa: để mỗi module giữ default `target`, hoặc dùng module-local expression:
+Fix: let each module keep the default `target`, or use a module-local expression:
 
 ~~~xml
 <build>
@@ -841,49 +841,49 @@ Cách sửa: để mỗi module giữ default `target`, hoặc dùng module-loca
 </build>
 ~~~
 
-Đoạn này minh họa cách quy về từng module; trong thực tế giữ default Maven `target` là đơn giản nhất. Với plugin có `outputDirectory` riêng, dùng `${project.build.directory}` thay vì một absolute/shared path.
+This illustrates scoping back to each module; in practice, keeping Maven's default `target` is simplest. For plugins with their own `outputDirectory`, use `${project.build.directory}` instead of a shared or hardcoded path.
 
-**Cảnh báo:** Một số tools như JaCoCo `report-aggregate` hoặc aggregator plugins có mục đích tạo output chung. Chúng cần cơ chế tổng hợp/phase phù hợp, không thể chỉ áp quy tắc "tất cả output phải riêng" mà không xem behavior. Điều quan trọng là **không có hai writers chưa phối hợp ghi cùng target**.
+**Warning:** Some tools like JaCoCo `report-aggregate` or aggregator plugins are designed to generate a combined output. They need an appropriate aggregation mechanism and phase rather than blindly forcing every output separate. The rule is **no two uncoordinated writers writing to the same target**.
 
-## 13. Nhiều module, aggregator goals và lifecycle order
+## 13. Multiple Modules, Aggregator Goals, and Lifecycle Order
 
-Một plugin goal có thể được đánh dấu `aggregator=true`, vì nó xử lý phạm vi project group. Những goal tổng hợp báo cáo/đóng gói có thể cần kết quả của tất cả modules.
+A plugin goal can be marked `aggregator=true` because it operates across a project group. Report-aggregating or packaging goals may require results from every module.
 
-Trước khi bật parallel:
+Before enabling parallel builds:
 
-1. Kiểm tra plugin goal có aggregator behavior không.
-2. Xem goal thực thi ở root, một module hoặc nhiều module.
-3. Kiểm những files nó đọc được tạo vào phase nào.
-4. Đảm bảo không có hai goals cùng xóa/ghi aggregated output.
-5. Kiểm parent inheritance và activation profile.
-6. Với các reports, xem target path có đúng build scope không.
+1. Check whether any plugin goal has aggregator behavior.
+2. Check whether it runs on the root, a single module, or all modules.
+3. Check in which phase the files it reads are produced.
+4. Ensure no two goals concurrently wipe or write the aggregated output.
+5. Inspect parent inheritance and profile activations.
+6. For reports, verify target paths match the build scope.
 
-Đừng nghĩ thứ tự `<module>east</module>`, `<module>west</module>` trong POM là cơ chế serialization. Dependency graph và plugin lifecycle mới là cơ sở lập lịch; hidden dependencies cần mô tả bằng POM/config hoặc phối hợp tài nguyên đúng cách.
+Do not treat `<module>east</module>`, `<module>west</module>` order in the POM as a serialization mechanism. The dependency graph and plugin lifecycle govern scheduling; hidden dependencies must be modeled in POM/config or properly isolated.
 
-### `pluginManagement` có làm plugin tự chạy không?
+### Does `pluginManagement` Run Plugins Automatically?
 
-Không tự tạo một custom execution chỉ vì khai báo plugin version trong `pluginManagement`. Với lifecycle-bound plugins như Compiler/Surefire, version/configuration managed vẫn có tác dụng khi JAR packaging gọi goals mặc định. Với một quality plugin riêng, còn cần declaration/execution thích hợp.
+Declaring a plugin version in `pluginManagement` does not automatically create a custom execution. For lifecycle-bound plugins like Compiler or Surefire, managed versions and configuration still take effect when JAR packaging invokes default goals. For standalone quality plugins, explicit declarations/executions are still required.
 
-Khi audit, xem cả parent POM, inherited `build/plugins`, active profiles và goals được gọi trực tiếp trong CI. Cảnh báo thread-safety có thể đến từ goal nằm trong parent, không nằm ngay trong POM con.
+When auditing, inspect the parent POM, inherited `build/plugins`, active profiles, and goals invoked directly by CI. A thread-safety warning can come from a goal inherited from the parent rather than declared in the child POM.
 
-## 14. Benchmark: tốc độ phải đi kèm reliability
+## 14. Benchmarking: Speed Must Come with Reliability
 
-Khi đo hiệu năng, so cùng source SHA, JDK/Maven versions, plugin versions, runner core/memory, cache state và external service load.
+When measuring performance, hold source SHA, JDK/Maven versions, plugin versions, runner cores/memory, cache state, and external service load constant.
 
-### Ví dụ bảng ghi nhận (số giả định)
+### Example Recording Table (Hypothetical Numbers)
 
-| Cấu hình | Wall time giả định | Tests | Failure rate giả định | Đánh giá |
+| Config | Hypothetical Wall Time | Tests | Hypothetical Failure Rate | Assessment |
 | --- | ---: | ---: | ---: | --- |
-| `-T 1` | 120 giây | 200 | 0/10 | Baseline. |
-| `-T 2` | 84 giây | 200 | 0/10 | Có thể phù hợp. |
-| `-T 4` | 72 giây | 200 | 2/10 | Chưa chấp nhận được. |
-| `-T 1C` | 88 giây | 200 | 0/10 | Phụ thuộc core count runner. |
+| `-T 1` | 120 s | 200 | 0/10 | Baseline |
+| `-T 2` | 84 s | 200 | 0/10 | Potentially viable |
+| `-T 4` | 72 s | 200 | 2/10 | Unacceptable |
+| `-T 1C` | 88 s | 200 | 0/10 | Depends on runner core count |
 
-Đây là **số minh họa, không phải benchmark đo được**. `-T 4` nhanh hơn khi PASS nhưng có intermittent failures thì không đủ điều kiện cho required CI gate.
+These are **illustrative figures, not measured benchmarks**. `-T 4` is faster when it passes, yet intermittent failures disqualify it from a required CI gate.
 
-### Đo trong lab
+### Measuring in the Lab
 
-Linux/macOS (nếu có `/usr/bin/time`):
+Linux/macOS (if `/usr/bin/time` is available):
 
 ~~~bash
 /usr/bin/time -p mvn -B -ntp -T 1 clean verify
@@ -897,15 +897,15 @@ Measure-Command { mvn -B -ntp -T 1 clean verify }
 Measure-Command { mvn -B -ntp -T 2 clean verify }
 ~~~
 
-Ngoài số thời gian, kiểm Maven exit status và test report counts. Run đầu có thể tải dependencies/plugins, run sau dùng warm cache; không so khập khiễng rồi kết luận speedup do threads.
+Alongside timings, verify Maven's exit status and test report counts. The first run may download dependencies/plugins while the second uses a warm cache; never compare mismatched runs and credit threads for the speedup.
 
-### Artifact checksum và reproducibility
+### Artifact Checksums and Reproducibility
 
-Nếu JAR hashes khác nhau giữa tuần tự và song song, phải điều tra nhưng không tự kết luận race: ZIP timestamps, build metadata hoặc nondeterministic plugin inputs có thể khiến files khác nhau. Muốn kiểm exact binary equality cần chuẩn hóa reproducible-build configuration và inputs. Test count/report integrity và class/API behavior là các bằng chứng bổ sung.
+If JAR hashes differ between sequential and parallel runs, investigate, though do not jump immediately to a race condition: ZIP timestamps, build metadata, or non-deterministic plugin inputs can also cause differences. Checking exact binary equality requires standardizing reproducible-build settings and inputs. Test counts, report integrity, and class/API behavior serve as additional verification.
 
-## 15. Mẫu GitHub Actions kiểm song song trước khi rollout
+## 15. Sample GitHub Actions Workflow Testing Parallel Safety Before Rollout
 
-Một CI job kiểm tra cả baseline và parallel theo matrix:
+A CI job testing both baseline and parallel modes in a matrix:
 
 ~~~yaml
 name: Maven Parallel Safety
@@ -962,196 +962,196 @@ jobs:
           retention-days: 7
 ~~~
 
-**Đây là workflow mẫu cho GitHub-hosted Ubuntu với action majors được tài liệu upstream công bố tại thời điểm soạn.** Nếu dùng self-hosted runner cũ hoặc GitHub Enterprise Server, kiểm yêu cầu Node/runner runtime và versions. Tổ chức muốn security hardening nên pin full trusted commit SHA của actions, không tự bịa SHA.
+**This is a sample workflow for GitHub-hosted Ubuntu using action major versions published upstream at the time of writing.** On older self-hosted runners or GitHub Enterprise Server, verify Node/runner runtime requirements and action versions. Security-hardened organizations should pin actions to vetted full commit SHAs rather than inventing SHAs.
 
-### Giải thích
+### Explanation
 
-- Hai legs `-T 1` và `-T 2` có workspace riêng trên hosted runners.
-- `fail-fast: false` giữ leg còn lại khi một leg fail.
-- Branch protection nên coi cả hai legs là required checks nếu muốn cho phép parallel CI.
-- `upload-artifact` với `always()` cố lưu XML khi Maven fail; nếu fail trước khi test chạy, có thể không có files và action chỉ warning.
-- Tên report unique theo thread mode/run attempt.
-- Không dùng `continue-on-error: true` hoặc `|| true` cho verify.
-- PR job không có publish token/signing key; `contents: read` tuân thủ least privilege.
-- Artifact upload **không tự parse tests**; muốn PR annotations cần reporter đã review.
+- Both `-T 1` and `-T 2` legs receive isolated workspaces on hosted runners.
+- `fail-fast: false` keeps the other leg running if one leg fails.
+- Branch protection should require both legs as required checks while validating parallel CI.
+- `upload-artifact` with `always()` preserves XML reports even if Maven fails; if Maven fails before tests run, no files exist and the action warns.
+- Artifact names are unique per thread mode, run ID, and run attempt.
+- Never use `continue-on-error: true` or `|| true` on verify.
+- PR jobs carry no publish tokens or signing keys; `contents: read` enforces least privilege.
+- Artifact upload **does not parse test results automatically**; PR annotations require a vetted test reporter.
 
-### Vì sao không chạy `deploy` để kiểm plugin thread-safety?
+### Why Not Run `deploy` to Test Plugin Thread Safety?
 
-`deploy` có side effects thật (ghi artifact repository) và không cần thiết cho test song song thông thường. Stress loops nên chạy `verify` trong môi trường cô lập; publishing/release stage có QA riêng sau khi tất cả checks PASS.
+`deploy` has real external side effects (uploading to artifact repositories) and is unnecessary for normal parallel safety testing. Stress loops should run `verify` in an isolated environment; publishing/release stages have their own QA after all checks pass.
 
-## 16. Cách xử lý khi một goal chưa an toàn
+## 16. Handling an Unsafe Goal
 
-Có những lựa chọn:
+Available options:
 
-| Vấn đề | Hướng sửa phù hợp |
+| Issue | Appropriate Remedy |
 | --- | --- |
-| Version cũ chưa hỗ trợ threadSafe. | Upgrade theo changelog rồi kiểm lại behavior. |
-| Plugin chưa marked threadSafe. | Không chỉ xóa warning; giữ serial hoặc nhận risk có review. |
-| Hai modules ghi chung temp/output. | Tách theo `project.build.directory`, module ID/build ID. |
-| Shared DB schema/port. | Cấp schema/port riêng hoặc serialize IT stage. |
-| Plugin custom dùng unsafe singleton. | Refactor state, locking/atomic operations và stress tests. |
-| External tool bị rate-limit. | Giảm concurrency và dùng retry/backoff có kiểm soát. |
-| CI memory không đủ. | Giảm `-T` hoặc forkCount, đo peak JVM memory. |
-| Aggregator goal cần báo cáo từ tất cả modules. | Đặt phase/execution phù hợp và tránh writers chạy trùng. |
-| Publication tạo partial releases. | Tách verify, dùng staging/release governance; không tăng concurrency mù. |
-| Không có evidence của safety. | Giữ `-T 1` đến khi đủ điều kiện. |
+| Old version lacks `threadSafe` support | Upgrade per changelog and re-verify behavior |
+| Plugin is not marked `threadSafe` | Do not merely silence warnings; keep serial or accept reviewed risk |
+| Two modules share temp/output paths | Scope to `project.build.directory`, module ID, or build ID |
+| Shared DB schema or port | Allocate distinct schemas/ports or serialize the IT stage |
+| Custom plugin uses unsafe singletons | Refactor state, add proper locking/atomics, and stress test |
+| External tool gets rate-limited | Lower concurrency and use controlled retries/backoff |
+| Insufficient CI memory | Lower `-T` or `forkCount`, measure peak JVM memory |
+| Aggregator goal needs reports from all modules | Bind to appropriate phase/execution and avoid overlapping writers |
+| Publication produces partial releases | Separate `verify`, use staging/release governance; never parallelize blindly |
+| No evidence of safety | Stay on `-T 1` until prerequisites are met |
 
-**Không phải mọi module đều cần bật song song.** Có thể thiết kế pipeline với pure Java compile/test song song, nhưng serial hóa một số stage integration/release nếu tài nguyên chúng cần không hỗ trợ concurrency.
+**Not every module needs to run in parallel.** You can parallelize pure Java compilation and unit tests while serializing integration or release stages whose external resources cannot safely run concurrently.
 
-## 17. Những câu hỏi chẩn đoán khi `-T 2` bị lỗi
+## 17. Diagnostic Questions When `-T 2` Fails
 
-1. Lỗi có lặp lại ở `-T 1` không?
-2. Maven báo plugin goal nào not marked thread-safe?
-3. Đúng plugin **version**/Mojo **goal** nào đang chạy?
-4. Goal nằm ở parent, module, profile hay direct CLI?
-5. Hai modules có ghi chung output/cache/report directory không?
-6. Tests có dùng chung port, schema, Docker resource, global system property không?
-7. Surefire `forkCount` và JUnit parallel options là gì?
-8. Maven runner có đủ memory khi nhiều test JVMs chạy không?
-9. Có giữ reports/XML và log module gây lỗi không?
-10. Plugin/tool có side effects ngoài workspace không?
-11. Sau khi giảm concurrency, lỗi có biến mất ổn định qua nhiều trials không?
-12. Có thay đổi cache state hoặc version giữa hai runs không?
+1. Does the failure reproduce under `-T 1`?
+2. Which plugin goals did Maven warn were not marked thread-safe?
+3. What exact plugin **version** and Mojo **goal** are executing?
+4. Is the goal configured in the parent, module, profile, or direct CLI?
+5. Do two modules write to a shared output, cache, or report directory?
+6. Do tests share ports, schemas, Docker resources, or global system properties?
+7. What are Surefire `forkCount` and JUnit parallel settings?
+8. Does the Maven runner have enough memory for multiple concurrent test JVMs?
+9. Were XML reports and logs preserved for the failing module?
+10. Does the plugin/tool cause side effects outside the workspace?
+11. When concurrency is lowered, does the error vanish consistently across multiple trials?
+12. Did cache state or versions change between runs?
 
-### Một số triệu chứng điển hình
+### Typical Symptoms
 
-| Hiện tượng | Hướng xem |
+| Symptom | Where to Look |
 | --- | --- |
-| `Address already in use` | Port cố định, test server lifecycle. |
-| `NoClassDefFoundError` trong service demo | Thiếu `core` trên classpath khi chạy Java thủ công, không vội quy cho -T. |
-| `No tests were executed` | Surefire naming, test dependencies, profiles, skip flags. |
-| XML report bị cắt giữa chừng | Cùng report directory hoặc job bị kill. |
-| Java OutOfMemoryError | `-T` × `forkCount` × heap/resource limits. |
-| Missing generated source | Plugin codegen output path hoặc dependency edge sai. |
-| Cache corruption | Shared write access hoặc incomplete download, cần kiểm nguồn và lock. |
-| Build song song chậm hơn | Critical path, I/O contention, cache warm/cold, test fork overhead. |
-| `-fae` tiếp tục modules nhưng một vài modules SKIPPED | Maven dependency constraints; không phải mọi module đều được test. |
-| `-fn` che failure exit code | Không dùng ở required CI checks. |
-| `BUILD SUCCESS` nhưng warning không thread-safe | Metadata risk chưa được giải quyết, cần review. |
+| `Address already in use` | Hardcoded port, test server lifecycle |
+| `NoClassDefFoundError` in demo service | Missing `core` on manual `java` classpath; do not blame `-T` prematurely |
+| `No tests were executed` | Surefire naming, test dependencies, profiles, skip flags |
+| Truncated XML report | Shared report directory or killed job |
+| Java `OutOfMemoryError` | `-T` x `forkCount` x heap/resource limits |
+| Missing generated source | Codegen output path or missing dependency edge |
+| Cache corruption | Concurrent writes or incomplete download; verify source and locking |
+| Parallel build is slower | Critical path, I/O contention, cold/warm cache, test fork overhead |
+| `-fae` continues modules yet marks some `SKIPPED` | Maven dependency constraints; not all modules ran tests |
+| `-fn` masks failure exit code | Never use on required CI checks |
+| `BUILD SUCCESS` with non-thread-safe warning | Unresolved metadata risk requiring review |
 
-**Phân biệt fail-fast, fail-at-end, fail-never:** `-fae` có thể tiếp tục các modules không phụ thuộc vào module lỗi để thu thêm thông tin, vẫn báo failure cuối. `-fn` có thể che failure và không thích hợp làm required gate. Mặc định fail-fast có thể dừng sớm khi gặp lỗi, nên các modules chưa chạy không thể được tính PASS.
+**Distinguish fail-fast, fail-at-end, and fail-never:** `-fae` can run unrelated modules to gather more diagnostics while still failing at the end. `-fn` can hide failures and is unsuitable as a required gate. Default fail-fast stops early on errors, so unexecuted modules cannot be counted as passing.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài A — Reactor graph
+### Exercise A — Reactor Graph
 
-Cho `parent → core → {east, west}`:
+Given `parent -> core -> {east, west}`:
 
-1. Module nào phải sẵn sàng trước `east`?
-2. `east` và `west` có thể chạy đồng thời không?
-3. `-T 8` có tự tạo tám modules runnable không?
-4. Nếu `east` và `west` cùng dùng `shared-target`, Maven graph có bảo vệ không?
-5. Vì sao tăng `-T` có lúc làm build chậm?
+1. Which module must finish before `east`?
+2. Can `east` and `west` run concurrently?
+3. Does `-T 8` automatically create eight runnable modules?
+4. If `east` and `west` both use `shared-target`, does the Maven graph protect them?
+5. Why can increasing `-T` sometimes slow down a build?
 
-**Đáp án:** core là prerequisite; east/west có thể overlap; `-T` không thay graph; shared output là hidden dependency; overhead, I/O, memory và contention có thể lấn át lợi ích.
+**Answers:** `core` is a prerequisite; `east`/`west` can overlap; `-T` does not alter the graph; shared output is a hidden dependency; overhead, I/O, memory, and contention can outweigh gains.
 
-### Bài B — chạy project Java 17
+### Exercise B — Running the Java 17 Project
 
-1. Tạo bốn POM và sáu Java files từ mục 7.
-2. Chạy `mvn --version` và `java -version`.
-3. Chạy `mvn -B -ntp -T 1 clean verify`.
-4. Chạy `mvn -B -ntp -T 2 clean verify`.
-5. Đọc Surefire reports: core 2 tests, east 1, west 1.
-6. Chạy `EastService` và `WestService` qua `java -cp`, xác minh stdout.
-7. Lặp song song năm lần trong lab, lưu số lần failure.
-8. So versions, timings và output files.
-9. Kết luận mức tin cậy, không tuyên bố an toàn tuyệt đối.
-10. Viết điều kiện cần để chuyển `-T 2` thành required CI.
+1. Create the four POMs and six Java files from section 7.
+2. Run `mvn --version` and `java -version`.
+3. Run `mvn -B -ntp -T 1 clean verify`.
+4. Run `mvn -B -ntp -T 2 clean verify`.
+5. Inspect Surefire reports: `core` 2 tests, `east` 1, `west` 1.
+6. Run `EastService` and `WestService` via `java -cp` and verify stdout.
+7. Repeat parallel runs five times in the lab and record failure counts.
+8. Compare versions, timings, and output files.
+9. State confidence level without claiming absolute safety.
+10. Document prerequisites for making `-T 2` a required CI check.
 
-### Bài C — metadata tốt, configuration sai
+### Exercise C — Valid Metadata, Broken Configuration
 
-Một plugin goal có `threadSafe=true`, nhưng POM hai modules cùng dùng `../shared-target/report.json`.
+A plugin goal has `threadSafe=true`, yet two modules' POMs both point to `../shared-target/report.json`.
 
-Hỏi:
+Questions:
 
-- ThreadSafe metadata có đủ bảo đảm không?
-- Nếu một goal truncate file trong lúc goal khác đang ghi, hậu quả gì?
-- Làm sao tách path?
-- Làm stress test để chứng minh fix?
-- Nếu các modules được build bởi **hai Maven processes khác nhau**, Java synchronized có đủ bảo vệ không?
+- Does `threadSafe` metadata guarantee safety?
+- If one goal truncates the file while the other writes, what happens?
+- How do you separate the paths?
+- How do you stress-test to prove the fix?
+- If the modules are built by **two separate Maven processes**, does Java `synchronized` protect them?
 
-**Đáp án:** Không; có race/overwrite; tách output theo module; so tuần tự/song song và reports/bytes; Java lock không giải quyết xung đột giữa processes độc lập.
+**Answers:** No; races/overwrites occur; isolate outputs per module; compare sequential vs. parallel reports and bytes; Java locks do not coordinate separate OS processes.
 
-### Bài D — Surefire forks và ports
+### Exercise D — Surefire Forks and Ports
 
-Dự án dùng `-T 3`, mỗi module `forkCount=2` và tests bind 8080.
+A project uses `-T 3`, each module has `forkCount=2`, and tests bind port 8080.
 
-1. Có thể có bao nhiêu forked JVMs cùng lúc nếu ba modules đều chạy test?
-2. Port cố định có tạo conflict không?
-3. `forkCount=0` giúp an toàn hơn không?
-4. Có thể dùng placeholder `surefire.forkNumber` để tạo schema suffix không?
-5. Vì sao phải có build ID thêm vào schema cho nhiều CI jobs?
-6. Mục tiêu verify có cần kiểm test counts/Failsafe reports không?
+1. How many forked JVMs can run simultaneously if three modules are testing at once?
+2. Does a fixed port cause conflicts?
+3. Is `forkCount=0` safer?
+4. Can `${surefire.forkNumber}` create schema suffixes?
+5. Why is a build ID also needed in schema names across multiple CI jobs?
+6. Should `verify` check test counts and Failsafe reports?
 
-**Định hướng:** tối đa lý thuyết 6 forks; shared port có conflict; forkCount 0 có nguy cơ shared properties; forkNumber hỗ trợ tên riêng trong session nhưng chưa globally unique.
+**Guidance:** theoretical maximum of 6 forks; fixed ports collide; `forkCount=0` risks shared property races; `forkNumber` isolates within a session but is not globally unique.
 
-### Bài E — review plugin upgrade
+### Exercise E — Reviewing a Plugin Upgrade
 
-Một PR:
+A PR:
 
-- Thay plugin version.
-- Thêm execution ở `generate-sources`.
-- Đổi output từ `${project.build.directory}/generated` sang `../shared-generated`.
-- Thêm `-T 4` vào CI.
+- Changes a plugin version.
+- Adds an execution in `generate-sources`.
+- Changes output from `${project.build.directory}/generated` to `../shared-generated`.
+- Adds `-T 4` to CI.
 
-Hãy:
+Tasks:
 
-1. Tra plugin GAV/goal/descriptor và changelog.
-2. So parent inheritance/active profiles.
-3. Kiểm shared path/cleanup.
-4. Chạy no-secret CI serial vs parallel và stress test.
-5. Kiểm số tests và artifact consistency.
-6. Đề xuất phương án rollback nếu warning/lỗi.
-7. Ghi điều kiện phê duyệt rõ ràng.
+1. Check the plugin GAV/goal/descriptor and changelog.
+2. Check parent inheritance and active profiles.
+3. Audit the shared path and cleanup behavior.
+4. Run serial vs. parallel and stress tests on secret-free CI.
+5. Verify test counts and artifact consistency.
+6. Propose a rollback plan if warnings or errors appear.
+7. Write explicit approval criteria.
 
-## 19. Checklist bật song song có kiểm soát
+## 19. Controlled Parallel Rollout Checklist
 
-**Maven và plugins**
+**Maven and plugins**
 
-- [ ] Xác định module graph, critical path và modules chạy đồng thời.
-- [ ] Ghim Maven/JDK/plugin versions và ghi trong CI logs.
-- [ ] Tra goal-level threadSafe metadata đúng plugin version.
-- [ ] Không còn non-thread-safe warning chưa được review.
-- [ ] Kiểm parent/profile/inherited executions và aggregator goals.
-- [ ] Không bỏ sót plugin dependencies hoặc extensions ảnh hưởng build.
+- [ ] Identified module graph, critical path, and concurrently running modules.
+- [ ] Pinned Maven/JDK/plugin versions and logged them in CI.
+- [ ] Verified goal-level `threadSafe` metadata for the exact plugin version.
+- [ ] No unreviewed non-thread-safe warnings remain.
+- [ ] Audited parent/profile/inherited executions and aggregator goals.
+- [ ] Did not overlook plugin dependencies or extensions affecting the build.
 
-**Tài nguyên**
+**Resources**
 
-- [ ] Output/generated/report/temp directories riêng từng module.
-- [ ] Test ports, database schemas và shared caches có isolation.
-- [ ] Plugin custom không dùng unsafe static/singleton state.
-- [ ] External tools/processes phù hợp concurrency.
-- [ ] Tổng forks/memory/CPU nằm trong giới hạn runner.
-- [ ] Không lặp side effects deploy/signing/release trong stress jobs.
+- [ ] Output, generated, report, and temp directories are isolated per module.
+- [ ] Test ports, DB schemas, and shared caches are isolated.
+- [ ] Custom plugins hold no unsafe static/singleton state.
+- [ ] External tools/processes tolerate the configured concurrency.
+- [ ] Total forks, memory, and CPU stay within runner limits.
+- [ ] Stress jobs never loop side effects like deploy, signing, or release.
 
-**Kiểm chứng**
+**Verification**
 
-- [ ] `-T 1 clean verify` PASS làm baseline.
-- [ ] `-T 2 clean verify` PASS với cùng input/toolchain.
-- [ ] Đã chạy lặp hoặc test load phù hợp để tìm flaky race.
-- [ ] Surefire/Failsafe reports và test counts không mất.
-- [ ] Không dùng `-fn`, `|| true` hoặc skip flags để che lỗi.
-- [ ] Có measurement wall time, memory và failure rate.
-- [ ] Có lựa chọn rollback về serial khi cần.
+- [ ] `-T 1 clean verify` passes as baseline.
+- [ ] `-T 2 clean verify` passes with identical inputs and toolchain.
+- [ ] Executed repeated/load runs to catch flaky races.
+- [ ] Surefire/Failsafe reports and test counts are intact.
+- [ ] Never used `-fn`, `|| true`, or skip flags to hide failures.
+- [ ] Measured wall time, memory, and failure rate.
+- [ ] Rollback path to sequential execution is ready if needed.
 
 **CI governance**
 
-- [ ] PR runner không có publish/signing/cloud production secrets.
-- [ ] Cache/action versions được kiểm soát.
-- [ ] Reports được lưu khi fail và tên artifact không collision.
-- [ ] Branch protection/required checks phù hợp matrix modes.
-- [ ] Release pipeline có kiểm chứng riêng với publish side effects.
-- [ ] Có owner xử lý plugin non-thread-safe hoặc flaky tests.
+- [ ] PR runners hold no publish, signing, or production cloud secrets.
+- [ ] Cache and action versions are controlled.
+- [ ] Reports are archived on failure with collision-free artifact names.
+- [ ] Branch protection/required checks cover the tested matrix modes.
+- [ ] Release pipelines validate publishing side effects separately.
+- [ ] Ownership is assigned for non-thread-safe plugins or flaky tests.
 
-## 20. Kết luận
+## 20. Conclusion
 
-**Plugin “thread-safe” và build “an toàn khi chạy song song” là hai câu hỏi liên quan nhưng khác nhau.** Maven `-T` lập lịch modules theo dependency graph; metadata `threadSafe` của từng Mojo cho biết tác giả plugin tuyên bố goal hỗ trợ concurrent execution. Nhưng output path, port, DB, test forks và external side effects có thể tạo race ngay cả khi goal được đánh dấu an toàn.
+**A "thread-safe" plugin and a "parallel-safe" build are related but distinct questions.** Maven `-T` schedules modules along the dependency graph; each Mojo's `threadSafe` metadata reflects the author's declaration that the goal supports concurrent execution. Even so, output paths, ports, databases, test forks, and external side effects can still introduce races when goals are marked safe.
 
 ~~~text
-Module dependency graph rõ
+Clear module dependency graph
               │
               ▼
-Kiểm goal-level threadSafe + plugin version
+Check goal-level threadSafe + plugin version
               │
               ▼
 Review output dirs / external resources
@@ -1163,23 +1163,23 @@ Baseline -T 1 clean verify
 Parallel -T 2 clean verify + repeat/stress
               │
               ▼
-Đối chiếu XML reports, side effects, time/failures
+Compare XML reports, side effects, time/failures
               │
               ▼
-Rollout CI có monitoring và rollback
+Roll out CI with monitoring and rollback
 ~~~
 
-Ghi nhớ:
+Key takeaways:
 
-- `-T 2` là mức reactor concurrency, không phải giới hạn tổng JVM threads.
-- `threadSafe=true` là metadata cho **goal**, không tự làm shared paths và test fixtures an toàn.
-- Maven warning non-thread-safe **không tự fail build**, nhưng cần có người xử lý.
-- `forkCount` và JUnit parallel settings là các tầng concurrency riêng.
-- Dùng Java 17 reactor độc lập với tests/module outputs tách biệt để học cơ chế.
-- **Một lần BUILD SUCCESS không loại bỏ race condition**: cần review, đối chứng, test lặp và đo reliability.
-- Khi chưa có bảo đảm phù hợp, giữ build tuần tự là lựa chọn kỹ thuật đúng.
+- `-T 2` sets reactor concurrency, not a cap on total JVM threads.
+- `threadSafe=true` is **goal-level** metadata and does not automatically make shared paths or test fixtures safe.
+- Maven's non-thread-safe warning **does not fail builds automatically**, but must be addressed.
+- `forkCount` and JUnit parallel settings are separate concurrency layers.
+- Use an independent Java 17 reactor with isolated module tests and outputs to study the mechanics.
+- **One `BUILD SUCCESS` does not rule out race conditions**: review, compare baselines, repeat runs, and measure reliability.
+- When safety cannot be established, keeping the build sequential is the right engineering decision.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - Apache Maven — Parallel Builds in Maven 3: https://cwiki.apache.org/confluence/display/MAVEN/Parallel+builds+in+Maven+3
 - Apache Maven — Working with Multiple Modules: https://maven.apache.org/guides/mini/guide-multiple-modules.html

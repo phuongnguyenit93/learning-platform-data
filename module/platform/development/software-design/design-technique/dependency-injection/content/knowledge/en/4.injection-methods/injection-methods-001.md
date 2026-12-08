@@ -1,14 +1,14 @@
-# Truyền phụ thuộc qua constructor (constructor injection)
+# Constructor Injection
 
-Trong ứng dụng Java, `BookingService` cần một nơi lưu thông tin đặt chỗ và một thành phần gửi thông báo. Nếu service tự tạo các đối tượng này bằng `new`, service vừa xử lý nghiệp vụ, vừa quyết định phải dùng cách lưu dữ liệu và cách thông báo nào. Khi thay đổi công nghệ lưu trữ hoặc kiểm thử, mã nghiệp vụ dễ bị kéo theo những thay đổi không liên quan.
+In a Java application, `BookingService` needs a place to store booking information and a component to send notifications. If the service creates these objects itself using `new`, the service both handles business logic and decides which data storage mechanism and notification method to use. When changing storage technology or testing, the business code is easily dragged into unrelated changes.
 
-**Constructor injection** giải quyết vấn đề bằng cách đưa các cộng tác viên mà một đối tượng cần dùng vào **tham số constructor**. Đối tượng nhận phụ thuộc đã được tạo và lắp ghép từ bên ngoài, thay vì tự khởi tạo các cộng tác viên đó. Đây là một cách áp dụng **Dependency Injection (DI)** để thực hiện **Inversion of Control (IoC)** ở khâu tạo và nối đối tượng. Trong Java thuần, ta có thể làm điều này mà không cần Spring hay bất kỳ DI container nào.
+**Constructor injection** solves this problem by passing the collaborators an object needs into **constructor parameters**. The object receives dependencies that have already been created and wired from the outside, instead of instantiating those collaborators itself. This is a way of applying **Dependency Injection (DI)** to achieve **Inversion of Control (IoC)** in object creation and wiring. In plain Java, we can do this without Spring or any DI container.
 
-Bài học thuộc chương **Các cách truyền phụ thuộc**, tập trung vào constructor injection: vì sao dùng, cách viết đúng, cách tạo đồ thị đối tượng tại **composition root**, cách nhận diện phạm vi/vòng đời và cách kiểm thử bằng Java thuần. Các cách truyền qua setter, field hoặc method được nhắc đến để đặt constructor injection vào bối cảnh, nhưng không phải trọng tâm.
+This lesson belongs to the **Injection Methods** chapter and focuses on constructor injection: why to use it, how to write it properly, how to construct the object graph at the **composition root**, how to identify scope/lifecycle, and how to test using plain Java. Setter, field, or method injection are mentioned to put constructor injection into context, rather than being the primary focus.
 
-## 1. Constructor injection hoạt động thế nào?
+## 1. How does constructor injection work?
 
-Một lớp cần `BookingRepository` và `BookingNotifier` khai báo nhu cầu đó ngay trong constructor:
+A class that needs `BookingRepository` and `BookingNotifier` declares those requirements directly in its constructor:
 
 ```java
 final class BookingService {
@@ -20,16 +20,16 @@ final class BookingService {
         this.notifier = java.util.Objects.requireNonNull(notifier, "notifier");
     }
 
-    // Các phương thức nghiệp vụ dùng repository và notifier.
+    // Business methods that use repository and notifier.
 }
 ```
 
-Constructor thể hiện hai điều:
+The constructor expresses two things:
 
-1. Một `BookingService` hợp lệ **cần cả hai cộng tác viên** trước khi có thể hoạt động.
-2. Ai tạo `BookingService` phải chịu trách nhiệm cung cấp những cộng tác viên đó.
+1. A valid `BookingService` **requires both collaborators** before it can operate.
+2. Whoever creates `BookingService` is responsible for providing those collaborators.
 
-Khi chạy chương trình, một nơi lắp ghép có thể chọn repository lưu trong bộ nhớ và notifier ghi ra console; môi trường khác có thể chọn adapter lưu database và notifier gửi email. Mã của service không cần biết **ai tạo các đối tượng**, cũng không phải tự quyết định **implementation cụ thể**.
+When running the program, one wiring location may choose an in-memory repository and a console notifier; another environment may choose a database storage adapter and an email notifier. The service's code does not need to know **who creates the objects**, nor does it have to decide on the **concrete implementation** itself.
 
 ```mermaid
 flowchart TD
@@ -38,10 +38,10 @@ flowchart TD
     Root --> Notifier["ConsoleBookingNotifier"]
     Repo --> Service["new BookingService(repository, notifier)"]
     Notifier --> Service
-    Service --> Controller["Ứng dụng gọi service.book(...)"]
+    Service --> Controller["Application calls service.book(...)"]
 ```
 
-Sơ đồ cho thấy **thứ tự lắp ghép**; còn sơ đồ phụ thuộc mã nguồn hướng từ `BookingService` đến các hợp đồng `BookingRepository` và `BookingNotifier` mà service sử dụng:
+The diagram shows the **wiring order**; whereas the source code dependency diagram points from `BookingService` to the `BookingRepository` and `BookingNotifier` contracts that the service uses:
 
 ```mermaid
 flowchart LR
@@ -51,11 +51,11 @@ flowchart LR
     CN["ConsoleBookingNotifier"] -. "implements" .-> N
 ```
 
-Đừng nhầm hai chiều nhìn: mũi tên trên đồ thị **phụ thuộc** đi từ người dùng đến phụ thuộc; ở quá trình **lắp ghép**, đối tượng phụ thuộc thường được tạo trước rồi truyền lên đối tượng sử dụng.
+Do not confuse the two perspectives: arrows on the **dependency** graph go from the consumer to the dependency; during **wiring**, dependency objects are usually created first and then passed up to the consuming object.
 
-## 2. Vấn đề khi lớp tự tạo cộng tác viên
+## 2. The problem when a class creates its own collaborators
 
-Giả sử một service viết như sau (các kiểu được định nghĩa ở ví dụ đầy đủ phía dưới):
+Suppose a service is written as follows (the types are defined in the complete example below):
 
 ```java
 final class TightlyCoupledBookingService {
@@ -73,15 +73,15 @@ final class TightlyCoupledBookingService {
 }
 ```
 
-Ở cách này, service tự chốt hai implementation. Muốn kiểm thử không ghi console hoặc dùng một kho dữ liệu khác, ta phải sửa service, tạo thêm nhánh điều kiện, hoặc dùng thủ thuật thay thế trạng thái. Ranh giới giữa **nghiệp vụ sử dụng cộng tác viên** và **cấu hình ứng dụng tạo cộng tác viên** bị trộn lẫn.
+With this approach, the service hardcodes both implementations. To test without writing to the console or to use a different data store, we would have to modify the service, add conditional branches, or use tricks to replace internal state. The boundary between **business logic using collaborators** and **application configuration creating collaborators** becomes mixed.
 
-Chú ý: constructor injection không có nghĩa là cấm mọi lệnh `new` trong service. Tạo một đối tượng dữ liệu nghiệp vụ mới như `new Booking(id, amount)` là bình thường nếu đối tượng đó thuộc trách nhiệm của service. Điều cần tránh là để service tự chọn và tự quản lý những **cộng tác viên bên ngoài** mà nó nên nhận từ nơi lắp ghép.
+Note: constructor injection does not mean forbidding every `new` statement in a service. Creating a new business data object such as `new Booking(id, amount)` is normal if that object falls under the service's responsibility. What should be avoided is letting the service choose and manage the **external collaborators** that it should receive from the wiring site.
 
-## 3. Ví dụ hoàn chỉnh bằng Java thuần
+## 3. Complete example in plain Java
 
-Ta xây dựng chức năng tạo booking. Service có hai phụ thuộc bắt buộc: repository để lưu và notifier để thông báo. Ví dụ dùng kho dữ liệu trong bộ nhớ và ghi thông báo ra console, nên chạy được mà không cần framework, cơ sở dữ liệu hay dịch vụ bên ngoài.
+We will build a booking creation feature. The service has two required dependencies: a repository for saving and a notifier for sending notifications. The example uses an in-memory data store and prints notifications to the console, so it can run without any framework, database, or external service.
 
-Tạo file `BookingApp.java` với toàn bộ nội dung sau:
+Create the file `BookingApp.java` with the following full content:
 
 ```java
 import java.util.HashMap;
@@ -160,13 +160,13 @@ final class ConsoleBookingNotifier implements BookingNotifier {
 
 public class BookingApp {
     public static void main(String[] args) {
-        // Composition root: chọn implementation, tạo và lắp các đối tượng.
+        // Composition root: choose implementations, create and wire objects.
         InMemoryBookingRepository repository = new InMemoryBookingRepository();
         BookingNotifier notifier = new ConsoleBookingNotifier();
 
         BookingService service = new BookingService(repository, notifier);
 
-        // Phần sử dụng chỉ gọi nghiệp vụ.
+        // The usage part only calls business operations.
         Booking result = service.book("BK-001", 200);
         System.out.println("Tong tien: " + result.amount());
         System.out.println("Da luu: " + repository.contains("BK-001"));
@@ -174,14 +174,14 @@ public class BookingApp {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac BookingApp.java
 java BookingApp
 ```
 
-Kết quả:
+Output:
 
 ```text
 Da tao booking BK-001
@@ -189,46 +189,46 @@ Tong tien: 200
 Da luu: true
 ```
 
-Đọc lần lượt các vai trò trong ví dụ:
+Let's examine each role in the example:
 
-| Thành phần | Trách nhiệm | Có tự tạo cộng tác viên không? |
+| Component | Responsibility | Does it create collaborators itself? |
 | --- | --- | --- |
-| `BookingService` | Kiểm tra yêu cầu, tạo booking, phối hợp lưu và thông báo | Không; nhận repository và notifier qua constructor |
-| `BookingRepository`, `BookingNotifier` | Hợp đồng mà nghiệp vụ cần | Không quyết định implementation |
-| `InMemoryBookingRepository` | Cài đặt lưu booking trong bộ nhớ | Tự tạo `HashMap` để quản lý trạng thái nội bộ của chính nó |
-| `ConsoleBookingNotifier` | Cài đặt thông báo trên console | Không cần phụ thuộc bên ngoài |
-| `BookingApp.main` | Chọn implementation và lắp các đối tượng | Có; đây là composition root minh họa |
+| `BookingService` | Validate requests, create bookings, coordinate saving and notification | No; receives repository and notifier via constructor |
+| `BookingRepository`, `BookingNotifier` | Contracts required by the business logic | Do not decide implementations |
+| `InMemoryBookingRepository` | In-memory booking storage implementation | Creates its own `HashMap` to manage its own internal state |
+| `ConsoleBookingNotifier` | Console notification implementation | Does not need external dependencies |
+| `BookingApp.main` | Choose implementations and wire objects | Yes; this serves as the illustrative composition root |
 
-Một class **không bắt buộc** phải phụ thuộc vào interface mới được gọi là constructor injection. Ta vẫn có thể truyền một class cụ thể vào constructor khi đó là hợp đồng phù hợp. Interface trở nên hữu ích khi có nhiều implementation hoặc cần thay thế tại ranh giới kiểm thử; không nên tạo interface cho mọi class một cách máy móc.
+A class **does not have** to depend on an interface for it to be called constructor injection. We can still pass a concrete class into the constructor when that is the appropriate contract. Interfaces become useful when there are multiple implementations or when substitution at test boundaries is needed; you should not mechanically create an interface for every class.
 
-## 4. Vì sao ưu tiên constructor injection cho phụ thuộc bắt buộc?
+## 4. Why prefer constructor injection for required dependencies?
 
-### 4.1. Đối tượng đủ điều kiện sử dụng ngay sau khi khởi tạo
+### 4.1. The object is ready for use immediately after instantiation
 
-Với constructor injection, đối tượng chỉ được tạo thành công khi caller đã truyền đủ các phụ thuộc bắt buộc. `Objects.requireNonNull` giúp phát hiện sớm việc truyền `null`, ngay tại nơi lắp ghép:
+With constructor injection, an object is only constructed successfully when the caller has passed all required dependencies. `Objects.requireNonNull` helps detect `null` early, right at the wiring site:
 
 ```java
 new BookingService(null, new ConsoleBookingNotifier());
-// Ném NullPointerException với thông tin "repository" ngay khi khởi tạo.
+// Throws NullPointerException with message "repository" right at instantiation.
 ```
 
-Phát hiện lỗi lúc khởi tạo dễ lần nguyên nhân hơn việc tạo được service nhưng đến một request sau đó mới gặp `NullPointerException`. Điều này không có nghĩa chỉ cần không-null là cấu hình hoàn toàn hợp lệ: ví dụ, adapter vẫn có thể nhận cấu hình sai hoặc kết nối tới tài nguyên chưa sẵn sàng. Constructor nên kiểm tra những bất biến cơ bản mà nó có thể kiểm tra một cách hợp lý.
+Detecting errors at initialization makes it easier to trace the root cause than creating the service and only encountering a `NullPointerException` on a later request. This does not mean being non-null guarantees the configuration is completely valid: for example, an adapter may still receive invalid configuration or connect to a resource that is not ready yet. The constructor should validate the basic invariants it can reasonably check.
 
-### 4.2. Phụ thuộc hiện rõ trong API
+### 4.2. Dependencies are explicit in the API
 
-Nhìn chữ ký `BookingService(BookingRepository, BookingNotifier)`, người đọc biết ngay class cần gì. Khi thêm một phụ thuộc bắt buộc mới, các nơi đang khởi tạo service sẽ phải cập nhật; compiler giúp chỉ ra những nơi cần xem lại. Đây thường là tín hiệu tốt để đánh giá xem trách nhiệm của service có đang tăng quá rộng không.
+By looking at the signature `BookingService(BookingRepository, BookingNotifier)`, the reader immediately knows what the class needs. When a new required dependency is added, all places instantiating the service must be updated; the compiler helps point out the places that need review. This is often a good signal to evaluate whether the service's responsibilities are growing too broad.
 
-### 4.3. Dễ giữ tham chiếu ổn định
+### 4.3. Easy to hold stable references
 
-Đặt các trường là `private final` giúp service không gán lại tham chiếu sang repository hay notifier khác sau khi đã khởi tạo. Tuy nhiên, **`final` không làm đối tượng được tham chiếu trở nên bất biến hoặc an toàn cho nhiều luồng**: `InMemoryBookingRepository` ở ví dụ dùng `HashMap` vẫn có trạng thái có thể thay đổi.
+Declaring fields as `private final` prevents the service from reassigning references to a different repository or notifier after initialization. However, **`final` does not make the referenced object immutable or thread-safe**: `InMemoryBookingRepository` in the example uses a `HashMap`, which still has mutable state.
 
-### 4.4. Tạo ranh giới kiểm thử rõ
+### 4.4. Creates clear testing boundaries
 
-Muốn kiểm thử service, ta truyền vào fake/stub/spy qua đúng hai tham số constructor đã công khai nhu cầu. Không cần chạy ứng dụng đầy đủ hay dùng reflection để thay trường private. Kiểm thử được cách phối hợp nghiệp vụ giữa các cộng tác viên mà không dính đến adapter thật.
+To test the service, we pass in a fake/stub/spy through the exact two constructor parameters that declare its needs. There is no need to start the full application or use reflection to replace private fields. We can test the business coordination between collaborators without involving real adapters.
 
-## 5. Kiểm thử không cần DI container
+## 5. Testing without a DI container
 
-Ví dụ tiếp theo ghi nhận những gì service gửi tới repository và notifier. Tạo file `BookingServiceTest.java` **cùng thư mục** với `BookingApp.java`:
+The following example records what the service sends to the repository and notifier. Create the file `BookingServiceTest.java` **in the same directory** as `BookingApp.java`:
 
 ```java
 public class BookingServiceTest {
@@ -272,28 +272,28 @@ public class BookingServiceTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac BookingApp.java BookingServiceTest.java
 java BookingServiceTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 BookingServiceTest PASSED
 ```
 
-Thử thay `RecordingRepository` bằng một fake ném lỗi khi `save` để kiểm tra hành vi ứng dụng khi lưu không thành công. Với thứ tự hiện tại (`save` trước `onCreated`), nếu `save` ném exception thì notifier không được gọi. Đây là một đặc tính có thể kiểm chứng ở cấp unit test; ví dụ chưa giải quyết các vấn đề nhất quán dữ liệu, retry hoặc giao dịch trong hệ thống thật.
+Try replacing `RecordingRepository` with a fake that throws an error during `save` to test application behavior when saving fails. With the current order (`save` before `onCreated`), if `save` throws an exception, the notifier is not called. This is a property verifiable at the unit test level; the example does not address data consistency, retries, or transactions in a real system.
 
-**Điểm cốt lõi:** chính constructor của `BookingService` cho phép cấp fake mà không sửa mã nghiệp vụ. Việc thay adapter không nhất thiết phải dùng thư viện mock hoặc DI container.
+**Key takeaway:** it is `BookingService`'s constructor itself that allows supplying fakes without modifying business code. Swapping adapters does not necessarily require a mocking library or a DI container.
 
-## 6. Composition root quyết định lắp ghép và vòng đời
+## 6. The composition root decides wiring and lifecycle
 
-Constructor injection chỉ nói **cách một đối tượng nhận phụ thuộc**. Nó không tự quyết định **ai tạo đối tượng, bao nhiêu instance được tạo, dùng lại trong bao lâu và ai giải phóng tài nguyên**. Những việc đó thuộc về composition root và cơ chế quản lý vòng đời của ứng dụng.
+Constructor injection only specifies **how an object receives its dependencies**. It does not decide **who creates the object, how many instances are created, how long they are reused, or who releases resources**. Those concerns belong to the composition root and the application's lifecycle management mechanism.
 
-Trong ví dụ, `BookingApp.main` là composition root đơn giản nhất. Nó khởi tạo các nút lá (repository, notifier), sau đó mới tạo `BookingService`, cuối cùng chuyển service vào luồng sử dụng:
+In the example, `BookingApp.main` is the simplest form of a composition root. It instantiates the leaf nodes (repository, notifier), then creates `BookingService`, and finally passes the service into the usage flow:
 
 ```mermaid
 flowchart LR
@@ -302,83 +302,83 @@ flowchart LR
     S --> U["service.book(...)"]
 ```
 
-Nếu ứng dụng có nhiều service dùng cùng repository, composition root có thể truyền **cùng một instance** cho nhiều service, hoặc tạo instance riêng nếu nghiệp vụ và ranh giới trạng thái yêu cầu. Đưa một object vào constructor không mặc định biến nó thành singleton; **scope là quyết định của nơi tạo và cung cấp object**.
+If an application has multiple services using the same repository, the composition root can pass **the same instance** to multiple services, or create separate instances if business logic and state boundaries require it. Passing an object into a constructor does not by default make it a singleton; **scope is a decision of the place that creates and provides the object**.
 
-Ví dụ về các phạm vi thường gặp:
+Examples of common scopes:
 
-| Phạm vi | Ý nghĩa minh họa | Điều phải kiểm tra |
+| Scope | Illustrative meaning | What to verify |
 | --- | --- | --- |
-| Theo ứng dụng | Một instance được tái sử dụng suốt lúc ứng dụng chạy | Có an toàn khi nhiều luồng cùng truy cập và có quản lý tài nguyên đúng không? |
-| Theo yêu cầu | Tạo các đối tượng cần thiết cho một request, bỏ sau request | Có vô tình giữ dữ liệu của request trong đối tượng sống lâu hơn không? |
-| Mỗi lần cần | Tạo đối tượng mới khi thành phần khác yêu cầu | Chi phí tạo và việc giải phóng tài nguyên ra sao? |
+| Application-scoped | One instance is reused throughout the application's lifetime | Is it safe under concurrent multi-threaded access, and are resources managed properly? |
+| Request-scoped | Objects needed for a single request are created and discarded after the request | Is request data accidentally retained in a longer-lived object? |
+| Transient (per-use) | A new object is created whenever another component requests it | What are the creation cost and resource disposal requirements? |
 
-**Cảnh báo về vòng đời:** Nếu một `BookingService` sống suốt ứng dụng mà lại nhận trực tiếp một `RequestContext` thuộc một request cụ thể và giữ trong trường `final`, service có thể giữ dữ liệu hết hạn hoặc của sai request. Giải pháp là thiết kế lại ranh giới scope, truyền dữ liệu request theo tham số của lời gọi khi thích hợp, hoặc dùng cơ chế cung cấp đối tượng theo đúng scope. Không nên chỉ bỏ `final` để đổi tham chiếu tùy tiện.
+**Lifecycle warning:** If an application-lived `BookingService` directly receives a `RequestContext` belonging to a specific request and stores it in a `final` field, the service may hold stale data or data from the wrong request. The solution is to redesign scope boundaries, pass request data as call parameters when appropriate, or use a mechanism that provides objects according to the proper scope. Do not simply remove `final` to swap references arbitrarily.
 
-Với phụ thuộc chứa tài nguyên như socket hay kết nối, phải xác định **ai sở hữu trách nhiệm đóng**. Đối tượng dùng phụ thuộc không nhất thiết là chủ sở hữu tài nguyên: ví dụ, một service nhận `DataSource` thường không tự đóng toàn bộ nguồn kết nối sau mỗi request. Trong ứng dụng thuần Java, composition root có thể quản lý tài nguyên của chính nó bằng `try-with-resources` nếu loại tài nguyên hỗ trợ `AutoCloseable` và scope phù hợp.
+For dependencies holding resources such as sockets or connections, you must determine **who owns the responsibility of closing them**. The object using the dependency is not necessarily the owner of the resource: for example, a service receiving a `DataSource` usually does not close the entire connection pool after each request. In a plain Java application, the composition root can manage its own resources with `try-with-resources` if the resource type supports `AutoCloseable` and the scope is appropriate.
 
-## 7. Constructor injection so với các hình thức cung cấp phụ thuộc khác
+## 7. Constructor injection compared to other ways of providing dependencies
 
-| Cách truyền | Cơ chế | Khi nào phù hợp | Điều cần cân nhắc |
+| Injection method | Mechanism | When it fits | Considerations |
 | --- | --- | --- | --- |
-| **Constructor injection** | Cấp phụ thuộc lúc tạo đối tượng | Phụ thuộc bắt buộc, dùng xuyên suốt vòng đời | Constructor dài có thể báo hiệu class quá nhiều trách nhiệm |
-| Setter injection | Gọi phương thức đặt phụ thuộc sau khi tạo | Cấu hình/khả năng thay đổi thực sự tùy chọn | Có thể tồn tại trạng thái chưa cấu hình đầy đủ |
-| Field injection | Framework hoặc reflection gán trực tiếp vào trường | Một số môi trường framework có hỗ trợ | Khó nhìn nhu cầu từ API, khó khởi tạo trực tiếp khi kiểm thử |
-| Method parameter | Truyền dữ liệu hoặc cộng tác viên cho từng lần gọi | Giá trị thay đổi theo thao tác/request | Không thay thế được nhu cầu dùng ổn định trong cả vòng đời |
+| **Constructor injection** | Supplies dependencies at object creation | Required dependencies used throughout the lifecycle | A long constructor may indicate the class has too many responsibilities |
+| Setter injection | Calls methods to set dependencies after creation | Configuration or mutability that is genuinely optional | Can leave the object in a partially configured state |
+| Field injection | Framework or reflection assigns directly to fields | Some framework environments that support it | Hard to see requirements from the API; hard to instantiate directly in tests |
+| Method parameter | Passes data or collaborators per invocation | Values that vary by operation/request | Cannot replace stable dependencies needed across the entire lifecycle |
 
-Không có quy tắc rằng mọi tham số đều phải đặt trong constructor. **Phụ thuộc ổn định, bắt buộc của đối tượng** thường phù hợp với constructor; **dữ liệu riêng của thao tác** như `bookingId` và `amount` nên đi vào `book(id, amount)`. Nếu mọi lần gọi đều truyền một cùng repository vào `book(...)` mà service luôn cần nó, đó có thể là dấu hiệu nên xem lại thiết kế.
+There is no rule that every parameter must be placed in the constructor. **Stable, required dependencies of an object** typically belong in the constructor; **operation-specific data** such as `bookingId` and `amount` should go into `book(id, amount)`. If every call passes the exact same repository into `book(...)` while the service always needs it, that may be a sign to reconsider the design.
 
-## 8. Các lỗi thường gặp và cách tránh
+## 8. Common mistakes and how to avoid them
 
-### 8.1. Truyền `null` để biểu diễn “không cần phụ thuộc”
+### 8.1. Passing `null` to represent "no dependency needed"
 
 ```java
 BookingService service = new BookingService(repository, null);
 ```
 
-Cách này làm một phụ thuộc bắt buộc trở nên mập mờ. Nếu thông báo thật sự tùy chọn, có thể cấp một implementation **không làm gì** (null object) khi hợp đồng cho phép, hoặc thiết kế lại vai trò dịch vụ để thể hiện rõ biến thể nghiệp vụ. Không nên để service rải rác `if (notifier != null)` nếu notifier là điều kiện cần của hợp đồng đã thiết kế.
+This makes a required dependency ambiguous. If notification is truly optional, you can supply a **no-op** implementation (null object) when the contract allows it, or redesign the service role to explicitly express the business variant. Avoid scattering `if (notifier != null)` throughout the service if the notifier is a required part of the designed contract.
 
-### 8.2. Constructor tự tạo phụ thuộc làm giá trị mặc định
+### 8.2. A constructor creating default dependencies itself
 
 ```java
-// Không nên dùng làm đường khởi tạo mặc định cho service cần DI.
+// Should not be used as a default initialization path for a service needing DI.
 BookingService() {
     this(new InMemoryBookingRepository(), new ConsoleBookingNotifier());
 }
 ```
 
-Constructor không tham số như trên đưa quyết định chọn implementation trở lại trong service. Nếu cần cấu hình tiện lợi cho một ứng dụng nhỏ, đặt factory hoặc mã khởi tạo tại composition root. Khi thật sự hỗ trợ nhiều constructor có ý nghĩa khác nhau, phải làm rõ bất biến và đường khởi tạo, tránh để một đường tạo đối tượng bỏ sót phụ thuộc bắt buộc.
+A no-argument constructor like this puts implementation selection decisions back inside the service. If convenient configuration is needed for a small application, place a factory or initialization code in the composition root. When genuinely supporting multiple constructors with distinct meanings, clarify invariants and initialization paths to avoid leaving a construction path that omits required dependencies.
 
-### 8.3. Constructor có quá nhiều phụ thuộc
+### 8.3. A constructor with too many dependencies
 
-Constructor nhận mười hoặc mười lăm cộng tác viên không phải lỗi cú pháp DI, nhưng thường là tín hiệu class đang xử lý quá nhiều trách nhiệm. Hãy xem nhóm thao tác nào có thể tách thành service riêng hoặc tạo một thành phần chuyên trách thực sự có ý nghĩa. Không nên gộp mọi phụ thuộc vào một “`DependencyBag`” chỉ để rút ngắn danh sách tham số: điều đó che giấu nhu cầu thực tế của class.
+A constructor accepting ten or fifteen collaborators is not a DI syntax error, but it is usually a signal that the class is handling too many responsibilities. Examine which groups of operations can be extracted into separate services or turned into a genuinely meaningful specialized component. Do not bundle all dependencies into a "`DependencyBag`" just to shorten the parameter list: doing so hides the class's real needs.
 
-### 8.4. Vòng phụ thuộc qua constructor
+### 8.4. Circular dependencies through constructors
 
 ```text
-ServiceA cần ServiceB
-ServiceB cần ServiceA
+ServiceA needs ServiceB
+ServiceB needs ServiceA
 ```
 
-Nếu cả hai constructor đều cần một instance hoàn chỉnh của đối phương, composition root không thể khởi tạo theo trình tự thông thường. Đây là dấu hiệu cần xem lại ranh giới trách nhiệm, hướng gọi hoặc tách một phần nhiệm vụ ra đối tượng thứ ba. Một số container có cơ chế tạo trễ, nhưng đó không mặc nhiên là cách sửa thiết kế.
+If both constructors require a complete instance of the other, the composition root cannot instantiate them in normal sequential order. This is a sign to review responsibility boundaries, call directions, or extract part of the task into a third object. Some containers have lazy creation mechanisms, but that is not inherently a design fix.
 
-### 8.5. Cho rằng constructor injection tự đảm bảo an toàn luồng
+### 8.5. Assuming constructor injection guarantees thread safety
 
-Các trường `final` ổn định tham chiếu, nhưng một repository có `HashMap` hoặc bộ đếm nội bộ vẫn có thể bị race condition khi nhiều request cùng dùng. Cần chọn implementation, cơ chế đồng bộ và scope phù hợp với mô hình thực thi; DI không thay thế thiết kế concurrency.
+`final` fields stabilize references, but a repository with a `HashMap` or internal counters can still suffer race conditions when accessed by multiple requests concurrently. You must choose implementations, synchronization mechanisms, and scopes appropriate to the execution model; DI does not replace concurrency design.
 
-### 8.6. Dùng service locator thay vì khai báo nhu cầu
+### 8.6. Using a service locator instead of declaring requirements
 
 ```java
-// Phác họa một anti-pattern: service tự tra cứu phụ thuộc ở kho toàn cục.
+// Sketch of an anti-pattern: the service looks up its own dependency from a global store.
 repository = GlobalContainer.get(BookingRepository.class);
 ```
 
-Với cách này, nhu cầu repository không xuất hiện trong chữ ký constructor; môi trường kiểm thử phải cấu hình kho toàn cục và lỗi thiếu phụ thuộc dễ xuất hiện muộn. Constructor injection làm đầu vào của service rõ ràng. Ví dụ trên chỉ minh họa anti-pattern, không phải mã có thể biên dịch độc lập.
+With this approach, the repository requirement does not appear in the constructor signature; the test environment must configure the global store, and missing-dependency errors tend to surface late. Constructor injection makes the service's inputs explicit. The snippet above only illustrates an anti-pattern, not standalone compilable code.
 
-## 9. Từ Java thuần đến DI container
+## 9. From plain Java to a DI container
 
-Khi ứng dụng tăng số thành phần, việc viết tay nhiều câu lệnh `new` có thể trở nên dài. Một DI container có thể đảm nhiệm việc tạo instance, ánh xạ interface đến implementation, quyết định scope và gọi constructor theo cấu hình.
+As an application grows in component count, manually writing many `new` statements can become verbose. A DI container can take over creating instances, mapping interfaces to implementations, managing scopes, and invoking constructors according to configuration.
 
-**Phần không đổi** là thiết kế của `BookingService`:
+**What stays unchanged** is the design of `BookingService`:
 
 ```java
 BookingService(BookingRepository repository, BookingNotifier notifier) {
@@ -387,25 +387,25 @@ BookingService(BookingRepository repository, BookingNotifier notifier) {
 }
 ```
 
-Trong ứng dụng Java thuần, `main` gọi constructor và truyền các object. Với DI container, container có thể gọi chính constructor đó sau khi tìm hoặc tạo các phụ thuộc tương ứng. Container giúp **tự động hóa composition**, nhưng không thay thế việc hiểu mỗi class thực sự cần gì, vì sao cần và instance sống bao lâu. Học cách ghép đối tượng thủ công trước giúp bạn dễ chẩn đoán lỗi thiếu binding, nhiều implementation cùng loại hoặc vòng phụ thuộc khi dùng container về sau.
+In a plain Java application, `main` calls the constructor and passes the objects. With a DI container, the container can invoke that exact constructor after locating or creating the corresponding dependencies. A container helps **automate composition**, but it does not replace understanding what each class actually needs, why it needs it, and how long instances live. Learning to wire objects manually first helps you diagnose missing bindings, multiple implementations of the same type, or circular dependencies when using a container later.
 
-## 10. Quy trình áp dụng trong một tính năng mới
+## 10. Workflow for applying it in a new feature
 
-1. **Xác định trách nhiệm** của lớp, ví dụ `BookingService` chỉ điều phối việc tạo booking.
-2. **Liệt kê các cộng tác viên bắt buộc** mà lớp phải dùng; phân biệt chúng với dữ liệu riêng của từng request.
-3. **Khai báo constructor** nhận đúng các cộng tác viên, lưu tham chiếu `private final` khi không cần thay đổi, và kiểm tra giá trị không hợp lệ sớm.
-4. **Chọn implementation ở composition root**, tạo các instance phù hợp và truyền chúng vào constructor theo đúng đồ thị.
-5. **Viết unit test bằng fake** cho các phụ thuộc ở ranh giới; dùng integration test để kiểm tra adapter thật và tài nguyên bên ngoài.
-6. **Kiểm tra scope/vòng đời** nếu phụ thuộc chứa trạng thái, dùng chung giữa luồng hoặc cần giải phóng tài nguyên.
+1. **Define the class's responsibility**, for example `BookingService` only coordinates booking creation.
+2. **List the required collaborators** the class must use; distinguish them from per-request data.
+3. **Declare the constructor** taking the exact collaborators, store `private final` references when reassignment is not needed, and validate invalid values early.
+4. **Select implementations in the composition root**, create appropriate instances, and pass them into constructors according to the object graph.
+5. **Write unit tests using fakes** for dependencies at the boundary; use integration tests to verify real adapters and external resources.
+6. **Verify scope/lifecycle** if a dependency holds state, is shared across threads, or requires resource disposal.
 
-## 11. Bài tập tự luyện
+## 11. Practice exercises
 
-**Bài 1.** `InvoiceService` tự tạo `new PdfExporter()` và `new EmailSender()` trong constructor. Hãy sửa để service nhận `InvoiceExporter` và `MessageSender` qua constructor; nơi khởi động ứng dụng quyết định dùng PDF và email hay các implementation thử nghiệm. *Gợi ý:* mỗi interface chỉ cần mô tả thao tác nghiệp vụ mà service thật sự sử dụng.
+**Exercise 1.** `InvoiceService` creates `new PdfExporter()` and `new EmailSender()` inside its constructor. Refactor it so the service receives `InvoiceExporter` and `MessageSender` via its constructor; the application startup code decides whether to use PDF and email or test implementations. *Hint:* each interface only needs to describe the business operation the service actually uses.
 
-**Bài 2.** Cho `BookingService` nhận thêm `String bookingId` vào constructor để mỗi service giữ một booking ID. Trong ứng dụng phục vụ nhiều request, thiết kế này có hợp lý không? *Gợi ý:* nếu một instance service được dùng lại, ID sẽ bị cố định theo lần tạo. Dữ liệu gắn với thao tác thường thuộc tham số `book(...)`, không phải phụ thuộc ổn định của service.
+**Exercise 2.** Suppose `BookingService` also takes `String bookingId` in its constructor so that each service holds a booking ID. In an application serving multiple requests, does this design make sense? *Hint:* if a service instance is reused, the ID becomes fixed at creation time. Operation-specific data normally belongs in the parameters of `book(...)`, not as a stable dependency of the service.
 
-**Bài 3.** Tại sao `new Booking(id, amount)` trong `book(...)` không vi phạm nguyên tắc constructor injection? *Đáp án định hướng:* `Booking` là dữ liệu nghiệp vụ mà service đang tạo; DI chủ yếu tách việc cung cấp các cộng tác viên và hạ tầng mà service sử dụng. Khi việc tạo dữ liệu trở nên phức tạp, có thể xem xét factory riêng dựa trên nhu cầu thực tế.
+**Exercise 3.** Why does `new Booking(id, amount)` inside `book(...)` not violate the constructor injection principle? *Guided answer:* `Booking` is business data that the service is creating; DI primarily separates the provision of collaborators and infrastructure that the service uses. When data creation becomes complex, a separate factory can be considered based on actual need.
 
-**Bài 4.** Hãy sửa `BookingServiceTest` để notifier ghi số lần được gọi. Kiểm tra rằng sau một lệnh `book(...)` thành công, `onCreated(...)` được gọi đúng một lần; sau một lời gọi với `amount = -1`, cả repository lẫn notifier đều không được gọi. Đó là cách kiểm chứng hành vi tại ranh giới phụ thuộc mà không dùng framework.
+**Exercise 4.** Modify `BookingServiceTest` so the notifier records the number of times it is called. Verify that after a successful `book(...)` call, `onCreated(...)` is called exactly once; after a call with `amount = -1`, neither the repository nor the notifier is called. That is how you verify behavior at dependency boundaries without using a framework.
 
-Khi nắm vững constructor injection, bạn có thể đọc chữ ký constructor để hiểu nhu cầu của một class, đặt việc chọn implementation tại composition root, kiểm thử độc lập bằng Java thuần và có cơ sở để quản lý scope, vòng đời trước khi chuyển sang DI container.
+Once you master constructor injection, you can read constructor signatures to understand a class's requirements, place implementation choices at the composition root, test independently in plain Java, and have a solid foundation for managing scope and lifecycle before moving to a DI container.

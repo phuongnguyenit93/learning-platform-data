@@ -1,54 +1,54 @@
 # Lookahead
 
-Trong phân tích cú pháp (parsing) của ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL), **lookahead** là kỹ thuật quan sát một hoặc nhiều token tiếp theo để quyết định parser nên xử lý cấu trúc hiện tại như thế nào. Parser thường cần biết token sắp tới trước khi chọn một quy tắc grammar, nhưng việc quan sát này không nhất thiết tiêu thụ token đó.
+In parsing a Domain-Specific Language (DSL), **lookahead** is the technique of inspecting one or more upcoming tokens to decide how the parser should handle the current construct. A parser often needs to know the upcoming token before choosing a grammar rule, yet inspecting it does not necessarily consume that token.
 
-Lookahead giúp parser phân biệt các lựa chọn có chung phần mở đầu, xây dựng parser dự đoán, xử lý cú pháp có điều kiện và đưa ra thông báo lỗi chính xác hơn. Đây là khái niệm quan trọng trong các parser LL, LR, parser đệ quy xuống (recursive descent) và một số hệ thống PEG.
+Lookahead helps a parser distinguish alternatives that share a common prefix, build predictive parsers, handle conditional syntax, and produce more accurate error messages. It is a key concept in LL parsers, LR parsers, recursive descent parsers, and some PEG systems.
 
-Ví dụ, một DSL có thể cho phép cả phép gán và lời gọi hành động bắt đầu bằng định danh:
+For example, a DSL might allow both an assignment and an action call to start with an identifier:
 
 ~~~text
 status = "PAID";
 status("PAID");
 ~~~
 
-Sau khi đọc token `status`, parser chưa thể biết câu lệnh là phép gán hay lời gọi. Nó cần nhìn token tiếp theo: `=` gợi ý phép gán, còn `(` gợi ý lời gọi. Token được nhìn trước chính là lookahead.
+After reading the token `status`, the parser cannot yet tell whether the statement is an assignment or a call. It needs to look at the next token: `=` indicates an assignment, whereas `(` indicates a call. The token inspected ahead is the lookahead.
 
-## 1. Lookahead là gì?
+## 1. What Is Lookahead?
 
-Lookahead là thông tin về token hoặc ký tự ở phía trước vị trí parser đang xử lý. Parser dùng thông tin đó để chọn một hành động, chẳng hạn:
+Lookahead is information about tokens or characters ahead of the parser's current position. The parser uses that information to choose an action, such as:
 
-- Chọn một production trong grammar.
-- Chọn giữa hai dạng câu lệnh có chung tiền tố.
-- Quyết định có đọc tiếp một cấu trúc hay kết thúc cấu trúc hiện tại.
-- Xác định token hiện tại có thể là dấu kết thúc của một biểu thức hay không.
-- Phát hiện sớm một cú pháp không hợp lệ.
+- Selecting a production in the grammar.
+- Choosing between two statement forms with a common prefix.
+- Deciding whether to continue reading a construct or end the current construct.
+- Determining whether the current token can mark the end of an expression.
+- Detecting invalid syntax early.
 
-Cần phân biệt hai thao tác:
+Two operations must be distinguished:
 
-- **Quan sát (peek):** đọc loại hoặc giá trị của token sắp tới mà không di chuyển vị trí đọc.
-- **Tiêu thụ (consume/advance):** lấy token đó làm một phần của cấu trúc đang phân tích và chuyển sang token kế tiếp.
+- **Peek:** reading the type or value of an upcoming token without advancing the read position.
+- **Consume/Advance:** taking that token as part of the construct being parsed and moving to the next token.
 
-Ví dụ, parser đang đứng trước token `=`. Nó có thể gọi hàm peek để kiểm tra token này có phải phép gán hay không. Nếu đúng, parser mới gọi hàm match hoặc expect để tiêu thụ token.
+For example, the parser is positioned before the `=` token. It can call peek to check whether this token is an assignment operator. Only if true does the parser call match or expect to consume the token.
 
-Một chuỗi token đơn giản:
+A simple token sequence:
 
 ~~~text
 IDENTIFIER("status")  EQUALS  STRING("PAID")  SEMICOLON  EOF
           ^
-     vị trí hiện tại
+     current position
 ~~~
 
-Sau khi tiêu thụ IDENTIFIER, parser có thể nhìn trước token EQUALS. Lookahead là EQUALS, nhưng token vẫn còn ở đầu vào cho đến khi parser tiêu thụ nó.
+After consuming IDENTIFIER, the parser can look ahead at the EQUALS token. The lookahead is EQUALS, yet the token remains in the input until the parser consumes it.
 
-Lookahead thường được nói đến ở cấp token sau khi lexer đã chuyển văn bản thành token. Tuy nhiên, lexer cũng có thể dùng lookahead ở cấp ký tự để quyết định ranh giới token. Hai trường hợp có liên quan nhưng thuộc hai giai đoạn khác nhau.
+Lookahead is usually discussed at the token level after the lexer has converted text into tokens. However, a lexer can also use lookahead at the character level to determine token boundaries. The two cases are related but belong to different stages.
 
-## 2. Vì sao parser cần lookahead?
+## 2. Why Do Parsers Need Lookahead?
 
-Grammar thường cho phép một vị trí có nhiều lựa chọn. Nếu các lựa chọn bắt đầu bằng những token khác nhau, parser có thể chọn ngay bằng token hiện tại. Nhưng nếu chúng có chung tiền tố, parser cần nhìn thêm.
+A grammar often allows multiple choices at one position. If choices start with different tokens, the parser can decide immediately from the current token. But if they share a common prefix, the parser needs to look further ahead.
 
-### 2.1. Phân biệt các câu lệnh có chung tiền tố
+### 2.1. Distinguishing Statements with a Common Prefix
 
-Xét DSL đơn giản có hai loại câu lệnh:
+Consider a simple DSL with two statement types:
 
 ~~~text
 Assignment  = Identifier, "=", Expression, ";" ;
@@ -56,268 +56,268 @@ ActionCall  = Identifier, "(", Arguments, ")", ";" ;
 Statement   = Assignment | ActionCall ;
 ~~~
 
-Hai production đều bắt đầu bằng Identifier. Khi parser gặp `status`, chỉ nhìn token hiện tại thì chưa thể chọn Assignment hay ActionCall.
+Both productions start with Identifier. When the parser encounters `status`, looking only at the current token is not enough to choose Assignment or ActionCall.
 
-Hai ví dụ:
+Two examples:
 
 ~~~text
 status = "PAID";
 status("PAID");
 ~~~
 
-Parser cần nhìn token tiếp theo:
+The parser needs to look at the next token:
 
-| Token sau Identifier | Cách diễn giải |
+| Token After Identifier | Interpretation |
 | --- | --- |
-| `=` | Bắt đầu một phép gán |
-| `(` | Bắt đầu một lời gọi hành động |
-| `;` hoặc token khác | Không khớp hai dạng câu lệnh trên; có thể báo lỗi |
+| `=` | Starts an assignment |
+| `(` | Starts an action call |
+| `;` or another token | Does not match either statement form; can report an error |
 
-Lookahead cung cấp thông tin cần thiết để đưa ra quyết định mà không phải thử thực thi cả hai nhánh.
+Lookahead supplies the information needed to make the decision without speculatively executing both branches.
 
-### 2.2. Xác định điểm kết thúc của cấu trúc
+### 2.2. Determining Where a Construct Ends
 
-Lookahead còn giúp parser biết khi nào một danh sách hoặc biểu thức đã kết thúc.
+Lookahead also helps the parser know when a list or expression has ended.
 
-Ví dụ:
+Example:
 
 ~~~text
 createOrder(customerId, quantity, "VND");
 ~~~
 
-Khi phân tích danh sách tham số, dấu phẩy cho biết còn một tham số tiếp theo; dấu ngoặc đóng cho biết danh sách đã kết thúc. Parser nhìn token tiếp theo để quyết định tiếp tục đọc biểu thức hay hoàn tất danh sách.
+When parsing the argument list, a comma indicates another argument follows; a closing parenthesis indicates the list has ended. The parser inspects the next token to decide whether to continue reading expressions or finish the list.
 
-Tương tự, trong:
+Similarly, in:
 
 ~~~text
 where active == true and country == "VN";
 ~~~
 
-Parser cần nhận biết các toán tử logic và dấu kết thúc câu lệnh để xây dựng biểu thức đúng theo grammar.
+The parser needs to recognize logical operators and the statement terminator to build the expression according to the grammar.
 
-### 2.3. Chọn cấu trúc mà không tiêu thụ nhầm token
+### 2.3. Selecting Constructs Without Misconsuming Tokens
 
-Lookahead cho phép parser kiểm tra trước một token rồi giữ nguyên token đó cho bước phân tích tiếp theo. Điều này rất quan trọng ở ranh giới giữa các production.
+Lookahead lets the parser inspect a token ahead while leaving that token intact for the next parsing step. This is critical at boundaries between productions.
 
-Ví dụ, sau khi phân tích một biểu thức, parser có thể nhìn thấy dấu `)` để biết biểu thức đã kết thúc. Dấu `)` thuộc cấu trúc gọi hàm hoặc biểu thức nhóm bên ngoài, nên parser biểu thức không nên tự tiêu thụ nó nếu grammar quy định phần gọi bên ngoài chịu trách nhiệm.
+For instance, after parsing an expression, the parser may see a `)` token indicating the expression has ended. The `)` belongs to the outer function call or grouped expression, so the expression parser should not consume it if the grammar specifies the outer caller is responsible for it.
 
-## 3. Lookahead ở cấp lexer và parser
+## 3. Lookahead at the Lexer and Parser Levels
 
-Từ lookahead có thể được dùng ở nhiều tầng. Cần phân biệt rõ để tránh nhầm lẫn.
+The term lookahead can be used at multiple layers. Distinguish them clearly to avoid confusion.
 
-### 3.1. Lookahead trong lexer
+### 3.1. Lookahead in the Lexer
 
-Lexer đọc ký tự và quyết định tạo token nào. Khi nhiều token có chung tiền tố, lexer có thể nhìn thêm ký tự.
+The lexer reads characters and decides which token to produce. When multiple tokens share a prefix, the lexer may inspect additional characters.
 
-Ví dụ, DSL hỗ trợ các toán tử:
+For example, a DSL supports the operators:
 
-- `=`: gán.
-- `==`: so sánh bằng.
-- `>`: lớn hơn.
-- `>=`: lớn hơn hoặc bằng.
+- `=`: assignment.
+- `==`: equality comparison.
+- `>`: greater than.
+- `>=`: greater than or equal to.
 
-Khi đọc ký tự `=`, lexer cần nhìn ký tự tiếp theo:
+When reading `=`, the lexer needs to inspect the next character:
 
-| Ký tự hiện tại | Ký tự tiếp theo | Token |
+| Current Character | Next Character | Token |
 | --- | --- | --- |
 | `=` | `=` | `==` |
-| `=` | Khác `=` hoặc hết đầu vào | `=` |
+| `=` | Other than `=` or end of input | `=` |
 | `>` | `=` | `>=` |
-| `>` | Khác `=` hoặc hết đầu vào | `>` |
+| `>` | Other than `=` or end of input | `>` |
 
-Lexer thường áp dụng quy tắc khớp dài nhất (maximal munch): chọn token hợp lệ dài nhất tại vị trí hiện tại. Vì vậy, `>=` phải được nhận diện thành một token thay vì `>` rồi `=`.
+Lexers typically apply the maximal munch rule: select the longest valid token at the current position. Thus, `>=` must be recognized as a single token rather than `>` followed by `=`.
 
-Đây là lookahead ở cấp ký tự. Lexer chưa biết cấu trúc câu lệnh; nó chỉ quyết định cách chia chuỗi ký tự thành token.
+This is character-level lookahead. The lexer does not yet know statement structure; it only decides how to split character streams into tokens.
 
-### 3.2. Lookahead trong parser
+### 3.2. Lookahead in the Parser
 
-Parser làm việc với chuỗi token do lexer tạo ra. Nó nhìn token kế tiếp để chọn production hoặc quyết định kết thúc một cấu trúc.
+The parser operates on the token stream produced by the lexer. It looks at upcoming tokens to select a production or decide the end of a construct.
 
-Ví dụ, lexer đã tạo:
+For example, the lexer has produced:
 
 ~~~text
 IDENTIFIER  LEFT_PAREN  STRING  RIGHT_PAREN  SEMICOLON
 ~~~
 
-Parser có thể nhìn token LEFT_PAREN sau định danh để xác định đây là lời gọi hàm hoặc hành động.
+The parser can look at LEFT_PAREN after the identifier to identify this as a function or action call.
 
-Đây là lookahead ở cấp token. Parser sử dụng grammar để hiểu quan hệ giữa các token và xây dựng cây cú pháp.
+This is token-level lookahead. The parser uses the grammar to understand relationships among tokens and build the syntax tree.
 
-### 3.3. Lookahead ngữ nghĩa
+### 3.3. Semantic Lookahead
 
-Một số DSL có cú pháp phụ thuộc vào thông tin đã khai báo trước đó. Khi đó, parser hoặc bước phân tích sau parser có thể cần tra cứu bảng ký hiệu (symbol table) để xác định ý nghĩa của một tên.
+Some DSLs have syntax that depends on previously declared information. In such cases, the parser or a post-parse step may need to consult a symbol table to determine the meaning of a name.
 
-Ví dụ, trong một DSL kiểu dữ liệu:
+For example, in a data-type DSL:
 
 ~~~text
 type Money
 value: Money
 ~~~
 
-Nếu cú pháp cho phép cùng một dạng tên xuất hiện ở nhiều vai trò, việc phân biệt có thể cần biết `Money` đã được khai báo là kiểu hay chưa.
+If the syntax allows the same form of name to appear in multiple roles, distinguishing them may require knowing whether `Money` has been declared as a type.
 
-Đây thường là kiểm tra ngữ nghĩa hoặc semantic predicate, không phải lookahead cú pháp thuần túy. Parser có thể dùng thông tin bảng ký hiệu để quyết định trong một số thiết kế, nhưng cách làm đó làm grammar phụ thuộc ngữ cảnh và cần được thiết kế rõ ràng.
+This is usually a semantic check or semantic predicate, not pure syntactic lookahead. A parser can use symbol-table information to decide in certain designs, though doing so makes the grammar context-sensitive and must be designed explicitly.
 
-## 4. Lookahead k và các chiến lược phân tích
+## 4. Lookahead k and Parsing Strategies
 
-Ký hiệu lookahead k (k-token lookahead) nói đến việc parser có thể xem trước tối đa k token để đưa ra quyết định. Giá trị k thể hiện lượng thông tin đầu vào được quan sát trước.
+The notation lookahead k (k-token lookahead) refers to a parser's ability to inspect up to k tokens ahead to make a decision. The value k indicates how much upcoming input is examined.
 
 ### 4.1. Lookahead 1 (LL(1))
 
-LL(1) là một dạng parser dự đoán từ trái sang phải:
+LL(1) is a left-to-right predictive parser form:
 
-- Chữ L thứ nhất: đọc đầu vào từ trái sang phải (Left-to-right).
-- Chữ L thứ hai: xây dựng dẫn xuất trái nhất (Leftmost derivation).
-- Số 1: dùng một token lookahead để chọn production.
+- First L: reads input Left-to-right.
+- Second L: builds a Leftmost derivation.
+- Number 1: uses one token of lookahead to select a production.
 
-Với LL(1), parser chọn production dựa trên nonterminal hiện tại và token lookahead kế tiếp. Nếu grammar được thiết kế phù hợp, parser không cần thử nhiều nhánh hoặc quay lui.
+With LL(1), the parser selects a production based on the current nonterminal and the next lookahead token. If the grammar is designed appropriately, the parser does not need to try multiple branches or backtrack.
 
-Ví dụ:
+Example:
 
 ~~~text
 Statement = "print", Expression, ";"
           | "delete", Identifier, ";" ;
 ~~~
 
-Nếu lookahead là `print`, parser chọn production thứ nhất. Nếu lookahead là `delete`, parser chọn production thứ hai. Hai tập token đầu tiên không giao nhau nên quyết định được bằng một token.
+If the lookahead is `print`, the parser selects the first production. If the lookahead is `delete`, the parser selects the second production. Their leading token sets are disjoint, so a decision can be made with one token.
 
-### 4.2. Lookahead k lớn hơn 1
+### 4.2. Lookahead k Greater Than 1
 
-Có những grammar mà một token không đủ để phân biệt các lựa chọn. Parser có thể cần nhìn trước nhiều token.
+There are grammars where one token is insufficient to distinguish alternatives. The parser may need to look multiple tokens ahead.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 Declaration = "type", Identifier, "{", ...
              | "type", Identifier, "=", TypeName, ";" ;
 ~~~
 
-Hai dạng đều bắt đầu bằng `type Identifier`. Sau token Identifier, parser cần nhìn tiếp:
+Both forms start with `type Identifier`. After the Identifier token, the parser must look further:
 
-- `{` cho biết khai báo dạng khối.
-- `=` cho biết khai báo bí danh kiểu.
+- `{` indicates a block-style declaration.
+- `=` indicates a type alias declaration.
 
-Một parser có thể đọc nhiều token để phân biệt. Tuy nhiên, không phải cứ tăng k là giải quyết được mọi vấn đề. Một số grammar không thể được phân tích dự đoán bằng bất kỳ k hữu hạn nào trong mô hình LL(k) tiêu chuẩn; khi đó cần biến đổi grammar hoặc dùng kỹ thuật parser khác.
+A parser can inspect multiple tokens to distinguish them. However, simply increasing k does not solve every problem. Some grammars cannot be parsed predictively with any finite k in the standard LL(k) model; in such cases, the grammar must be transformed or a different parsing technique used.
 
-### 4.3. Lookahead không đồng nghĩa với đọc trước toàn bộ chương trình
+### 4.3. Lookahead Does Not Mean Reading the Whole Program Ahead
 
-Lookahead k chỉ giới hạn số token cần quan sát để đưa ra một quyết định cụ thể. Parser vẫn xử lý đầu vào theo từng phần và có thể giữ một bộ đệm token nhỏ.
+Lookahead k only bounds the number of tokens inspected to make a specific decision. The parser still processes input incrementally and can maintain a small token buffer.
 
-Trong thực tế, lexer thường tạo token khi parser yêu cầu. Parser có thể yêu cầu thêm token để lấp bộ đệm lookahead, nhưng không cần nạp toàn bộ tệp DSL vào bộ nhớ nếu kiến trúc hỗ trợ streaming.
+In practice, the lexer usually produces tokens on demand when requested by the parser. The parser can request additional tokens to fill its lookahead buffer without loading the entire DSL file into memory if the architecture supports streaming.
 
-## 5. FIRST và FOLLOW trong parser LL(1)
+## 5. FIRST and FOLLOW in LL(1) Parsers
 
-FIRST và FOLLOW là hai tập hợp quan trọng để xác định parser LL(1) có thể dùng một token lookahead để chọn production hay không.
+FIRST and FOLLOW are two important sets used to determine whether an LL(1) parser can use one lookahead token to select a production.
 
-### 5.1. Tập FIRST
+### 5.1. The FIRST Set
 
-FIRST(X) là tập token có thể xuất hiện đầu tiên trong chuỗi được sinh ra từ ký hiệu X.
+FIRST(X) is the set of tokens that can appear first in any string derived from symbol X.
 
-Nếu X có thể sinh ra chuỗi rỗng (epsilon), thì epsilon cũng thuộc FIRST(X).
+If X can derive the empty string (epsilon), then epsilon also belongs to FIRST(X).
 
-Ví dụ:
+Example:
 
 ~~~text
 Expression = Number | Identifier ;
 ~~~
 
-Khi đó:
+Then:
 
 ~~~text
 FIRST(Expression) = { NUMBER, IDENTIFIER }
 ~~~
 
-Với:
+With:
 
 ~~~text
 OptionalSign = "+" | "-" | ε ;
 ~~~
 
-ta có:
+we have:
 
 ~~~text
 FIRST(OptionalSign) = { PLUS, MINUS, ε }
 ~~~
 
-Nếu production có dạng `A -> X Y`, cần xét FIRST(X); nếu X có thể sinh epsilon, tiếp tục xét FIRST(Y), và cứ tiếp tục cho đến khi gặp ký hiệu không thể rỗng hoặc hết production.
+If a production has the form `A -> X Y`, inspect FIRST(X); if X can derive epsilon, continue inspecting FIRST(Y), and so on until encountering a non-nullable symbol or reaching the end of the production.
 
-### 5.2. Tập FOLLOW
+### 5.2. The FOLLOW Set
 
-FOLLOW(A) là tập token có thể xuất hiện ngay sau nonterminal A trong một dẫn xuất hợp lệ. Ký hiệu kết thúc đầu vào EOF thường được đưa vào FOLLOW của ký hiệu bắt đầu.
+FOLLOW(A) is the set of tokens that can appear immediately after nonterminal A in a valid derivation. The end-of-input symbol EOF is normally included in FOLLOW of the start symbol.
 
-Ví dụ:
+Example:
 
 ~~~text
 Call = Identifier, "(", Arguments, ")" ;
 Statement = Call, ";" ;
 ~~~
 
-Dấu `;` có thể xuất hiện ngay sau Call, do đó SEMICOLON thuộc FOLLOW(Call).
+The `;` token can appear immediately after Call, so SEMICOLON belongs to FOLLOW(Call).
 
-FOLLOW đặc biệt hữu ích khi một nonterminal có thể sinh epsilon. Parser cần biết token nào cho phép bỏ qua phần tùy chọn và tiếp tục với cấu trúc phía sau.
+FOLLOW is especially useful when a nonterminal can derive epsilon. The parser needs to know which tokens allow skipping the optional part and continuing with the following construct.
 
-### 5.3. Quy tắc chọn production
+### 5.3. Production Selection Rules
 
-Với production:
+For a production:
 
 ~~~text
 A -> α
 ~~~
 
-Parser LL(1) có thể chọn production dựa trên các quy tắc:
+An LL(1) parser can select the production based on these rules:
 
-1. Với mỗi token thuộc FIRST(α) trừ epsilon, đưa production vào ô tương ứng trong bảng phân tích của A.
-2. Nếu epsilon thuộc FIRST(α), đưa production vào các ô ứng với token trong FOLLOW(A).
-3. Nếu hai production khác nhau cùng cần đặt vào một ô, grammar có xung đột LL(1) tại vị trí đó.
+1. For each token in FIRST(α) except epsilon, place the production in the corresponding entry of A's parsing table.
+2. If epsilon is in FIRST(α), place the production in the entries corresponding to each token in FOLLOW(A).
+3. If two different productions need to be placed in the same cell, the grammar has an LL(1) conflict at that position.
 
-Nói cách khác, các lựa chọn của cùng một nonterminal cần có tập dự đoán không giao nhau. Nếu không, một token lookahead chưa đủ để chọn duy nhất production.
+In other words, alternatives for the same nonterminal must have disjoint prediction sets. Otherwise, one lookahead token is insufficient to uniquely select a production.
 
-### 5.4. Ví dụ bảng dự đoán
+### 5.4. Predictive Table Example
 
-Xét grammar:
+Consider the grammar:
 
 ~~~text
 Statement -> "print" Expression ";"
            | "delete" Identifier ";"
 ~~~
 
-Các tập FIRST:
+The FIRST sets:
 
 ~~~text
 FIRST("print" Expression ";") = { PRINT }
 FIRST("delete" Identifier ";") = { DELETE }
 ~~~
 
-Bảng dự đoán rút gọn:
+Simplified predictive table:
 
 | Nonterminal | Lookahead PRINT | Lookahead DELETE |
 | --- | --- | --- |
-| Statement | Chọn production print | Chọn production delete |
+| Statement | Select print production | Select delete production |
 
-Vì PRINT và DELETE khác nhau, parser có thể quyết định bằng một token.
+Because PRINT and DELETE are distinct, the parser can decide with one token.
 
-Với một production có epsilon, bảng còn cần các cột tương ứng với FOLLOW của nonterminal. Nếu hai production xung đột ở cùng một ô, cần xem lại grammar hoặc chọn parser mạnh hơn.
+For a production with epsilon, the table also needs columns corresponding to FOLLOW of the nonterminal. If two productions conflict in the same cell, revisit the grammar or choose a stronger parser.
 
-## 6. Dùng lookahead để xử lý tiền tố chung
+## 6. Using Lookahead to Handle Common Prefixes
 
-Một vấn đề phổ biến là hai production có cùng tiền tố. Kỹ thuật **left factoring (tách nhân tử trái)** đưa phần tiền tố chung ra một production riêng để parser trì hoãn quyết định đến khi có đủ lookahead.
+A common issue is two productions sharing a prefix. **Left factoring** extracts the common prefix into a separate production so the parser defers the decision until sufficient lookahead is available.
 
-### 6.1. Grammar ban đầu
+### 6.1. Initial Grammar
 
-Xét DSL có phép gán và lời gọi hành động:
+Consider a DSL with assignments and action calls:
 
 ~~~text
 Statement -> Identifier "=" Expression ";"
            | Identifier "(" Arguments? ")" ";"
 ~~~
 
-Cả hai production bắt đầu bằng Identifier. Bảng LL(1) sẽ có xung đột vì FIRST của hai nhánh đều chứa IDENTIFIER.
+Both productions start with Identifier. The LL(1) table will have a conflict because FIRST of both branches contains IDENTIFIER.
 
-Parser không thể chọn nhánh ngay khi gặp định danh đầu tiên.
+The parser cannot select a branch immediately upon seeing the first identifier.
 
-### 6.2. Grammar sau khi left factoring
+### 6.2. Grammar After Left Factoring
 
-Đưa phần chung ra ngoài:
+Factor out the common part:
 
 ~~~text
 Statement -> Identifier StatementTail ;
@@ -326,19 +326,19 @@ StatementTail -> "=" Expression
                | "(" Arguments? ")" ;
 ~~~
 
-Sau khi tiêu thụ Identifier, parser nhìn token tiếp theo:
+After consuming Identifier, the parser inspects the next token:
 
-| Lookahead | Production được chọn |
+| Lookahead | Production Selected |
 | --- | --- |
-| `=` | Phân tích phần bên phải của phép gán |
-| `(` | Phân tích danh sách tham số của lời gọi |
-| Token khác | Báo lỗi cú pháp |
+| `=` | Parse the right-hand side of an assignment |
+| `(` | Parse the argument list of a call |
+| Other token | Report syntax error |
 
-Grammar mới cho phép parser trì hoãn quyết định đến vị trí mà hai lựa chọn khác nhau. Nếu các token phân biệt tiếp tục có chung tiền tố, có thể cần left factoring thêm hoặc tăng lượng lookahead.
+The new grammar allows the parser to defer the decision until the point where the two alternatives diverge. If the distinguishing branches still share a prefix, further left factoring or more lookahead may be required.
 
-### 6.3. Ví dụ mã parser đệ quy xuống
+### 6.3. Recursive Descent Parser Code Example
 
-Một parser đơn giản có thể dùng hàm peek để nhìn token hiện tại:
+A simple parser can use a peek helper to inspect the current token:
 
 ~~~java
 Statement parseStatement() {
@@ -363,21 +363,21 @@ Statement parseStatement() {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `expect(IDENTIFIER)` tiêu thụ định danh đầu tiên.
-- `check(EQUALS)` nhìn token hiện tại mà không tiêu thụ.
-- Nếu là phép gán, `advance()` mới tiêu thụ dấu bằng.
-- Nếu là lời gọi, parser tiêu thụ dấu ngoặc mở rồi phân tích tham số.
-- Nếu không khớp lựa chọn nào, parser báo lỗi tại token đang nhìn thấy.
+- `expect(IDENTIFIER)` consumes the leading identifier.
+- `check(EQUALS)` inspects the current token without consuming it.
+- If it is an assignment, `advance()` consumes the equals sign.
+- If it is a call, the parser consumes the opening parenthesis and parses the arguments.
+- If neither alternative matches, the parser reports an error at the currently inspected token.
 
-Đây là ví dụ minh họa cách tổ chức parser. Một parser thực tế cần định nghĩa rõ hành vi của check, advance, expect, cách lưu vị trí nguồn và kiểu lỗi.
+This is an illustrative example of parser organization. A production parser needs to clearly define the behavior of check, advance, expect, source-location tracking, and error types.
 
-## 7. Lookahead trong parser đệ quy xuống
+## 7. Lookahead in Recursive Descent Parsers
 
-Parser đệ quy xuống (recursive descent parser) thường được xây dựng bằng các hàm tương ứng với nonterminal hoặc cấu trúc cú pháp. Mỗi hàm đọc token và gọi các hàm khác để phân tích thành phần con.
+A recursive descent parser is usually built from functions corresponding to nonterminals or syntactic constructs. Each function reads tokens and calls other functions to parse subcomponents.
 
-Lookahead thường được triển khai bằng một hàm peek:
+Lookahead is typically implemented with a peek function:
 
 ~~~java
 Token peek() {
@@ -406,14 +406,14 @@ boolean match(TokenType... types) {
 }
 ~~~
 
-Trong cách triển khai này:
+In this implementation:
 
-- peek() trả về token ở vị trí hiện tại.
-- advance() tiêu thụ token hiện tại và chuyển vị trí.
-- check() chỉ kiểm tra loại token, không tiêu thụ.
-- match() kiểm tra một hoặc nhiều loại token và tiêu thụ nếu khớp.
+- peek() returns the token at the current position.
+- advance() consumes the current token and advances the position.
+- check() only checks the token type without consuming.
+- match() checks one or more token types and consumes if matched.
 
-Một parser có thể dùng match để lựa chọn giữa các câu lệnh:
+A parser can use match to select among statements:
 
 ~~~java
 Statement parseStatement() {
@@ -433,11 +433,11 @@ Statement parseStatement() {
 }
 ~~~
 
-Khi hai cấu trúc cùng bắt đầu bằng IDENTIFIER, hàm parseIdentifierStatement tiếp tục dùng lookahead để phân biệt. Điều này giúp giữ các hàm parser ngắn và tập trung vào từng cấu trúc.
+When two constructs both begin with IDENTIFIER, parseIdentifierStatement continues using lookahead to distinguish them. This keeps parser functions short and focused on individual constructs.
 
-### 7.1. Lookahead nhiều token
+### 7.1. Multi-Token Lookahead
 
-Nếu cần nhìn trước nhiều token, parser có thể cung cấp hàm peek(k):
+If looking multiple tokens ahead is needed, the parser can provide a peek(k) function:
 
 ~~~java
 Token peek(int distance) {
@@ -449,118 +449,118 @@ Token peek(int distance) {
 }
 ~~~
 
-Ở đây, peek(0) là token hiện tại, peek(1) là token tiếp theo. Parser có thể dùng nhiều token để nhận diện một mẫu cú pháp.
+Here, peek(0) is the current token and peek(1) is the next token. The parser can use multiple tokens to recognize a syntactic pattern.
 
-Tuy nhiên, cần giới hạn lookahead cần thiết và quản lý token EOF rõ ràng. Không nên để các hàm parser tự truy cập mảng token tùy ý vì dễ tạo lỗi vượt giới hạn hoặc không nhất quán trong cách xử lý cuối đầu vào.
+However, limit the required lookahead and manage the EOF token cleanly. Do not let parser functions access the token array arbitrarily, as that easily leads to out-of-bounds bugs or inconsistent end-of-input handling.
 
-## 8. Lookahead trong parser LR
+## 8. Lookahead in LR Parsers
 
-LL không phải chiến lược duy nhất dùng lookahead. Parser LR (Left-to-right, Rightmost derivation in reverse) cũng sử dụng lookahead, nhưng theo cách khác.
+LL is not the only strategy that uses lookahead. LR parsers (Left-to-right, Rightmost derivation in reverse) also use lookahead, though in a different way.
 
-Parser LR thường dùng một bảng ACTION/GOTO và trạng thái parser để quyết định:
+An LR parser typically uses an ACTION/GOTO table and parser states to decide:
 
-- **Shift:** đưa token hiện tại vào stack và đọc token tiếp theo.
-- **Reduce:** áp dụng một production để thay thế phần vế phải bằng nonterminal tương ứng.
-- **Accept:** chấp nhận đầu vào.
-- **Error:** báo lỗi.
+- **Shift:** push the current token onto the stack and read the next token.
+- **Reduce:** apply a production to replace the right-hand side with the corresponding nonterminal.
+- **Accept:** accept the input.
+- **Error:** report an error.
 
-Trong parser LR(1), một item có thể được viết:
+In an LR(1) parser, an item can be written as:
 
 ~~~text
 [A -> α ·, a]
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- A -> α là production.
-- Dấu chấm cho biết vị trí parser đã nhận diện trong production.
-- a là token đầu vào tiếp theo mà trong ngữ cảnh đó cho phép parser reduce bằng production A -> α.
+- A -> α is a production.
+- The dot marks how far the parser has recognized within the production.
+- a is the next input token that, in this context, permits the parser to reduce using production A -> α.
 
-Khi parser đã nhận diện phần vế phải của một production, lookahead giúp xác định liệu có được phép reduce ở token tiếp theo hay không. Điều này giúp LR xử lý được nhiều grammar mà parser LL(1) không xử lý trực tiếp, bao gồm nhiều grammar có đệ quy trái.
+When the parser has recognized the right-hand side of a production, lookahead helps decide whether reducing is allowed on the next token. This enables LR to handle many grammars that LL(1) parsers cannot handle directly, including many left-recursive grammars.
 
-Ví dụ, grammar biểu thức:
+For example, the expression grammar:
 
 ~~~text
 Expression -> Expression "+" Term
             | Term
 ~~~
 
-có đệ quy trái. Parser recursive descent trực tiếp có thể gọi lại Expression ngay khi đang phân tích Expression và dẫn đến đệ quy vô hạn. Parser LR có thể xử lý dạng đệ quy trái này bằng các thao tác shift/reduce phù hợp.
+has left recursion. A direct recursive descent parser might call Expression immediately while parsing Expression and enter infinite recursion. An LR parser can handle this form of left recursion with appropriate shift/reduce actions.
 
-LR có nhiều biến thể:
+LR has several variants:
 
-- **LR(0):** các item không gắn token lookahead; với một trạng thái có item hoàn tất, thao tác reduce không bị giới hạn bởi một token theo sau cụ thể.
-- **SLR(1):** dùng FOLLOW để hỗ trợ quyết định reduce.
-- **LALR(1):** gộp một số trạng thái LR có lõi tương ứng để giảm kích thước bảng.
-- **Canonical LR(1):** giữ thông tin lookahead chi tiết hơn cho từng item.
+- **LR(0):** items do not carry lookahead tokens; in a state with a completed item, the reduce action is not restricted by a specific following token.
+- **SLR(1):** uses FOLLOW to assist reduce decisions.
+- **LALR(1):** merges certain LR states with matching cores to shrink table size.
+- **Canonical LR(1):** retains finer-grained lookahead information per item.
 
-Các biến thể này có độ mạnh, kích thước bảng và độ phức tạp triển khai khác nhau. Khi xây dựng DSL, thường nên dùng công cụ parser generator phù hợp thay vì tự triển khai bảng LR nếu grammar có độ phức tạp đáng kể.
+These variants differ in power, table size, and implementation complexity. When building a DSL, it is usually best to use an appropriate parser generator rather than hand-coding LR tables if the grammar has significant complexity.
 
-## 9. Lookahead trong PEG và cú pháp dự đoán có điều kiện
+## 9. Lookahead in PEG and Conditional Predictive Syntax
 
-Parsing Expression Grammar (PEG) sử dụng lựa chọn có thứ tự (ordered choice). Khác với lựa chọn trong CFG thông thường, thứ tự các nhánh có ý nghĩa: parser thử nhánh đầu tiên; nếu thất bại, nó có thể thử nhánh tiếp theo theo quy tắc PEG.
+Parsing Expression Grammars (PEG) use ordered choice. Unlike standard CFG alternation, branch order matters: the parser tries the first branch; if it fails, it can try the next branch under PEG rules.
 
-PEG còn cung cấp các toán tử lookahead:
+PEG also provides lookahead operators:
 
-- **Positive lookahead (`&e`):** kiểm tra biểu thức e có khớp từ vị trí hiện tại hay không; không tiêu thụ đầu vào.
-- **Negative lookahead (`!e`):** kiểm tra biểu thức e không khớp; cũng không tiêu thụ đầu vào.
+- **Positive lookahead (`&e`):** checks whether expression e matches at the current position without consuming input.
+- **Negative lookahead (`!e`):** checks whether expression e does not match, also without consuming input.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Identifier <- !Keyword [A-Za-z_] [A-Za-z0-9_]*
 Keyword    <- "entity" / "field" / "relation"
 ~~~
 
-Quy tắc này kiểm tra tên không phải một từ khóa đã liệt kê trước khi nhận diện nó là Identifier. Đây là minh họa ý tưởng; grammar thực tế cần xử lý ranh giới từ để `entityName` không bị coi là từ khóa `entity` theo tiền tố.
+This rule checks that a name is not one of the listed keywords before recognizing it as an Identifier. This illustrates the idea; a practical grammar needs word-boundary handling so `entityName` is not treated as the keyword `entity` by prefix.
 
-Một ví dụ khác về positive lookahead:
+Another example of positive lookahead:
 
 ~~~text
 Assignment <- Identifier &"=" "=" Expression ";"
 ~~~
 
-Ở đây, `&"="` kiểm tra dấu bằng sắp tới mà không tiêu thụ nó; phần `"="` tiếp theo mới tiêu thụ dấu bằng. Cú pháp PEG cụ thể phụ thuộc công cụ, và ví dụ chỉ nhằm thể hiện ý nghĩa không tiêu thụ của lookahead.
+Here, `&"="` checks for an upcoming equals sign without consuming it; the subsequent `"="` consumes the equals sign. Specific PEG syntax depends on the tool, and the example is meant to show the non-consuming nature of lookahead.
 
-Lookahead trong PEG là toán tử của grammar. Nó khác với việc parser LL dùng token kế tiếp để chọn production, dù cả hai đều dựa trên việc quan sát đầu vào phía trước.
+Lookahead in PEG is a grammar operator. It differs from how an LL parser uses the next token to select a production, even though both rely on inspecting upcoming input.
 
-## 10. Lookahead và backtracking
+## 10. Lookahead and Backtracking
 
-Lookahead và backtracking (quay lui) có liên quan nhưng không đồng nghĩa.
+Lookahead and backtracking are related but not synonymous.
 
-- **Lookahead:** quan sát token hoặc ký tự tiếp theo để quyết định.
-- **Backtracking:** thử một nhánh phân tích; nếu nhánh đó thất bại, quay lại vị trí trước đó để thử nhánh khác.
+- **Lookahead:** inspecting upcoming tokens or characters to make a decision.
+- **Backtracking:** trying a parsing branch; if that branch fails, rewinding to an earlier position to try another branch.
 
-Một parser dự đoán LL(1) thường dùng lookahead để chọn nhánh mà không cần backtracking. Một số parser PEG hoặc parser combinator có thể thử nhánh và quay lui khi thất bại. Parser có thể dùng cả hai kỹ thuật.
+An LL(1) predictive parser usually uses lookahead to choose a branch without backtracking. Some PEG parsers or parser combinators try a branch and backtrack on failure. A parser can use both techniques.
 
-Ví dụ, một parser thử phân tích:
+For example, a parser tries to parse:
 
 ~~~text
 Identifier "(" Arguments ")"
 ~~~
 
-Nếu nhánh lời gọi thất bại sau khi đã tiêu thụ một số token, parser có thể quay về điểm bắt đầu để thử nhánh khác nếu framework hỗ trợ backtracking. Một parser dự đoán tốt có thể dùng lookahead để biết nhánh nào cần chọn ngay từ đầu, tránh việc thử rồi quay lại.
+If the call branch fails after consuming some tokens, the parser can rewind to the starting point to try another branch if the framework supports backtracking. A well-designed predictive parser can use lookahead to know which branch to pick upfront, avoiding trial and rewind.
 
-Backtracking có thể làm grammar dễ viết hơn trong một số trường hợp, nhưng nếu không kiểm soát có thể gây chi phí lớn vì parser thử lại cùng một đoạn đầu vào nhiều lần. Một số parser dùng memoization hoặc packrat parsing để tránh phân tích lặp lại.
+Backtracking can make grammars easier to write in some cases, yet if uncontrolled it can incur high cost as the parser re-parses the same input segment multiple times. Some parsers use memoization or packrat parsing to avoid repeated parsing.
 
-## 11. Lookahead và tính mơ hồ của grammar
+## 11. Lookahead and Grammar Ambiguity
 
-Lookahead có thể giải quyết việc chọn nhánh khi đủ thông tin phân biệt, nhưng không tự động làm cho một grammar mơ hồ trở nên không mơ hồ.
+Lookahead can resolve branch selection when enough distinguishing information exists, but it does not automatically make an ambiguous grammar unambiguous.
 
-Ví dụ, biểu thức:
+For example, the expression:
 
 ~~~text
 a + b * c
 ~~~
 
-Nếu grammar không quy định độ ưu tiên toán tử, biểu thức có thể được hiểu là:
+If the grammar does not specify operator precedence, the expression can be interpreted as:
 
 - (a + b) * c
 - a + (b * c)
 
-Parser cần grammar hoặc quy tắc ngữ nghĩa quy định `*` có độ ưu tiên cao hơn `+`. Chỉ nhìn thêm token không tự xác định ý nghĩa mà đặc tả chưa định nghĩa.
+The parser needs a grammar or semantic rule specifying that `*` has higher precedence than `+`. Simply looking at more tokens does not define meaning that the specification has left undefined.
 
-Có thể thiết kế grammar phân tầng:
+A stratified grammar can be designed:
 
 ~~~text
 Expression = Term, { ("+" | "-"), Term } ;
@@ -568,13 +568,13 @@ Term       = Factor, { ("*" | "/"), Factor } ;
 Factor     = Number | Identifier | "(", Expression, ")" ;
 ~~~
 
-Grammar này đặt phép nhân và chia ở mức Term, nằm bên trong Expression. Do đó, chúng được phân tích trước phép cộng và trừ.
+This grammar places multiplication and division at the Term level, nested inside Expression. Therefore, they are parsed before addition and subtraction.
 
-Lookahead giúp parser chọn giữa các production ở từng tầng, còn độ ưu tiên được mã hóa trong cấu trúc grammar.
+Lookahead helps the parser choose among productions at each level, while precedence is encoded in the grammar structure.
 
-### 11.1. Vấn đề dangling else
+### 11.1. The Dangling Else Problem
 
-Một ví dụ kinh điển về mơ hồ là câu lệnh if lồng nhau:
+A classic example of ambiguity is nested if statements:
 
 ~~~text
 if conditionA
@@ -584,9 +584,9 @@ if conditionA
     actionTwo
 ~~~
 
-Từ khóa `else` thuộc về if nào? Một quy tắc phổ biến là gắn else với if gần nhất chưa có else. Quy tắc này cần được thể hiện trong grammar hoặc quy tắc phân tích. Lookahead có thể hỗ trợ parser nhận diện `else`, nhưng ngữ nghĩa gắn kết phải được đặc tả.
+Which if does `else` belong to? A common rule attaches else to the nearest unmatched if. This rule must be reflected in the grammar or parsing rules. Lookahead can assist the parser in recognizing `else`, but the attachment semantics must be specified.
 
-Nếu DSL muốn tránh mơ hồ, có thể yêu cầu khối rõ ràng:
+If the DSL wants to avoid ambiguity, it can require explicit blocks:
 
 ~~~text
 if conditionA {
@@ -598,30 +598,30 @@ if conditionA {
 }
 ~~~
 
-Dấu ngoặc hoặc từ khóa kết thúc khối giúp parser và người đọc nhận biết ranh giới.
+Braces or block-ending keywords help both the parser and readers recognize boundaries.
 
-## 12. Lookahead trong DSL có từ khóa theo ngữ cảnh
+## 12. Lookahead in DSLs with Contextual Keywords
 
-Một DSL có thể cho phép một từ vừa là tên định danh vừa là từ khóa trong ngữ cảnh nhất định.
+A DSL may allow a word to act as both an identifier and a keyword in a specific context.
 
-Ví dụ, `where` có thể là từ khóa mở đầu điều kiện truy vấn, nhưng cũng có thể là tên thuộc tính trong một mô hình khác. Parser cần xác định ngữ cảnh để diễn giải đúng.
+For example, `where` could be a keyword introducing a query condition, yet also be a property name in another model. The parser needs to determine the context to interpret it properly.
 
-Có thể giải quyết theo một số cách:
+This can be addressed in several ways:
 
-1. **Từ khóa dành riêng:** cấm dùng tên đó làm định danh thông thường.
-2. **Từ khóa theo ngữ cảnh:** chỉ nhận diện là từ khóa ở vị trí grammar phù hợp.
-3. **Escape identifier:** cho phép viết tên đặc biệt bằng cú pháp trích dẫn.
-4. **Tra cứu ngữ nghĩa:** dùng bảng ký hiệu để xác định một tên đã khai báo thuộc loại nào.
+1. **Reserved keywords:** forbid using the word as an ordinary identifier.
+2. **Contextual keywords:** recognize it as a keyword only in suitable grammar positions.
+3. **Escaped identifiers:** allow writing special names with quoting syntax.
+4. **Semantic lookup:** use a symbol table to determine what kind of entity a declared name is.
 
-Lookahead thường giúp phân biệt vị trí cú pháp, nhưng không thay thế việc quản lý phạm vi và bảng ký hiệu. Nếu một từ khóa chỉ có ý nghĩa sau `query`, parser có thể dùng trạng thái grammar hoặc token phía trước để nhận diện. Nếu ý nghĩa phụ thuộc vào việc tên đã được khai báo là kiểu hay biến, cần kiểm tra ngữ nghĩa.
+Lookahead often helps distinguish syntactic positions, yet it does not replace scope and symbol-table management. If a keyword is meaningful only after `query`, the parser can use grammar state or preceding tokens to recognize it. If meaning depends on whether a name was declared as a type or a variable, semantic checks are required.
 
-Một thiết kế tốt nên ưu tiên quy tắc đơn giản, dễ dự đoán. Dùng quá nhiều contextual keyword và semantic predicate có thể khiến người dùng khó hiểu vì sao cùng một từ lại được phân tích khác nhau.
+A good design prioritizes simple, predictable rules. Overusing contextual keywords and semantic predicates can make it hard for users to understand why the same word is parsed differently.
 
-## 13. Xử lý lỗi và phục hồi bằng lookahead
+## 13. Error Handling and Recovery Using Lookahead
 
-Lookahead còn hữu ích khi parser phát hiện lỗi và cần tìm điểm tiếp tục phân tích.
+Lookahead is also useful when a parser detects an error and needs to find a point to resume parsing.
 
-Giả sử DSL dùng dấu chấm phẩy để kết thúc câu lệnh:
+Suppose a DSL uses semicolons to terminate statements:
 
 ~~~text
 set status = "PAID"
@@ -629,60 +629,60 @@ set total = 100
 print status
 ~~~
 
-Câu đầu thiếu dấu `;`. Parser có thể báo lỗi rồi tìm token đồng bộ (synchronization token), chẳng hạn dấu chấm phẩy hoặc từ khóa bắt đầu câu lệnh tiếp theo.
+The first statement is missing a `;`. The parser can report an error and then search for a synchronization token, such as a semicolon or a keyword starting the next statement.
 
-Một chiến lược phục hồi đơn giản:
+A simple recovery strategy:
 
-- Nếu gặp lỗi, bỏ qua token cho đến khi thấy `;`, `}` hoặc EOF.
-- Nếu thấy token có thể bắt đầu một câu lệnh mới, dừng bỏ qua để parser tiếp tục.
-- Giữ lại token đồng bộ nếu nó thuộc cấu trúc bên ngoài và chưa được tiêu thụ.
+- On error, skip tokens until seeing `;`, `}`, or EOF.
+- If a token that can start a new statement is seen, stop skipping so the parser can continue.
+- Leave the synchronization token unconsumed if it belongs to an outer construct.
 
-Ví dụ, các token bắt đầu câu lệnh có thể là `set`, `print`, `delete` hoặc `if`. Parser có thể nhìn trước token hiện tại để quyết định dừng đồng bộ.
+For example, statement-starting tokens might be `set`, `print`, `delete`, or `if`. The parser can peek at the current token to decide when to stop synchronizing.
 
-Lookahead giúp tránh bỏ qua quá nhiều đầu vào, nhưng phục hồi cần được thiết kế cẩn thận. Nếu dừng ở token không đúng ranh giới, parser có thể tạo thêm nhiều lỗi dây chuyền. Một parser tốt nên báo lỗi đầu tiên có ích, giữ vị trí nguồn và hạn chế các thông báo lỗi phát sinh do hậu quả của lỗi ban đầu.
+Lookahead helps avoid skipping too much input, though recovery must be designed carefully. Stopping at a token that is not a true boundary can cause cascading errors. A good parser should report the first helpful error, preserve source locations, and minimize follow-on error messages caused by the initial mistake.
 
-## 14. Chi phí và giới hạn của lookahead
+## 14. Costs and Limits of Lookahead
 
-Lookahead làm parser linh hoạt hơn, nhưng lượng lookahead lớn hoặc phụ thuộc ngữ cảnh có thể làm tăng độ phức tạp.
+Lookahead makes parsers more flexible, yet large lookahead distances or context dependence can increase complexity.
 
-### 14.1. Chi phí bộ nhớ và xử lý
+### 14.1. Memory and Processing Cost
 
-Parser nhìn trước k token có thể cần giữ một bộ đệm token. Với k nhỏ, chi phí thường không đáng kể. Với lookahead lớn hoặc đầu vào streaming, parser cần quản lý bộ đệm và vị trí đọc cẩn thận.
+A parser looking k tokens ahead may need to maintain a token buffer. For small k, the cost is usually negligible. For large lookahead or streaming inputs, the parser must manage the buffer and read position carefully.
 
-Một số parser có thể đọc trước bằng cách lưu token, một số dùng checkpoint và khôi phục vị trí. Nếu kết hợp backtracking, cùng một đoạn đầu vào có thể bị phân tích nhiều lần.
+Some parsers read ahead by buffering tokens, while others use checkpoints and position restoration. When combined with backtracking, the same input slice may be parsed multiple times.
 
-### 14.2. Grammar khó hiểu
+### 14.2. Hard-to-Understand Grammars
 
-Nếu người thiết kế dựa vào nhiều token lookahead để phân biệt các nhánh, người đọc grammar có thể khó hiểu vì sao một production được chọn. Left factoring, cấu trúc khối rõ ràng và từ khóa phân biệt thường làm grammar dễ đọc hơn.
+If designers rely on many lookahead tokens to distinguish branches, grammar readers may struggle to see why a production is selected. Left factoring, clear block structures, and distinct keywords usually make grammars easier to read.
 
-### 14.3. Lookahead hữu hạn không giải quyết mọi grammar
+### 14.3. Finite Lookahead Does Not Solve Every Grammar
 
-Tăng k không bảo đảm mọi grammar đều trở thành LL(k). Một số cấu trúc cần parser mạnh hơn, ngữ nghĩa bổ sung hoặc thay đổi thiết kế cú pháp.
+Increasing k does not guarantee that every grammar becomes LL(k). Some constructs require a stronger parser, additional semantics, or a syntax redesign.
 
-Nếu DSL thường xuyên cần nhìn xa hoặc dùng nhiều ngoại lệ, hãy cân nhắc:
+If a DSL frequently needs deep lookahead or many exceptions, consider:
 
-- Viết lại grammar để giảm tiền tố chung.
-- Chuyển cấu trúc sang cú pháp rõ ràng hơn.
-- Dùng parser LR hoặc parser generator phù hợp.
-- Dùng PEG nếu ordered choice và lookahead predicate phù hợp với yêu cầu.
-- Tách cú pháp khỏi kiểm tra ngữ nghĩa.
+- Rewriting the grammar to reduce common prefixes.
+- Moving constructs to clearer syntax.
+- Using an LR parser or suitable parser generator.
+- Using PEG if ordered choice and lookahead predicates fit the requirements.
+- Separating syntax from semantic checks.
 
-## 15. Cách thiết kế grammar để giảm nhu cầu lookahead
+## 15. Designing Grammars to Reduce Lookahead Needs
 
-Lookahead là công cụ hữu ích, nhưng một grammar tốt thường có thể giảm lượng thông tin cần nhìn trước.
+Lookahead is a useful tool, yet a well-designed grammar can often reduce how much needs to be inspected ahead.
 
-Một số nguyên tắc:
+Some principles:
 
-- Dùng từ khóa mở đầu khác nhau cho các loại khai báo.
-- Tránh để nhiều câu lệnh có cùng tiền tố dài nếu không cần thiết.
-- Dùng dấu phân cách và dấu kết thúc nhất quán.
-- Left factor các production có tiền tố chung.
-- Loại bỏ đệ quy trái nếu dùng parser LL đệ quy xuống.
-- Xác định rõ độ ưu tiên và tính kết hợp của toán tử.
-- Dùng dấu ngoặc hoặc khối để làm rõ phạm vi.
-- Hạn chế từ khóa theo ngữ cảnh nếu chúng tạo ra nhiều cách hiểu.
+- Use distinct leading keywords for different kinds of declarations.
+- Avoid making multiple statements share a long common prefix unnecessarily.
+- Use consistent separators and terminators.
+- Left-factor productions that share a common prefix.
+- Eliminate left recursion if using a recursive descent LL parser.
+- Clearly specify operator precedence and associativity.
+- Use delimiters or blocks to clarify scope.
+- Limit contextual keywords if they create multiple interpretations.
 
-Ví dụ, thay vì hai dạng khai báo đều bắt đầu bằng `define`, DSL có thể dùng từ khóa cụ thể:
+For example, instead of starting two declaration forms with `define`, a DSL can use specific keywords:
 
 ~~~text
 entity Customer { ... }
@@ -690,47 +690,47 @@ relation places { ... }
 constraint ActiveCustomer { ... }
 ~~~
 
-Cách này giúp parser quyết định nhanh và giúp người đọc nhận diện cấu trúc.
+This helps the parser decide quickly and helps readers recognize constructs.
 
-Nếu cú pháp cần ngắn gọn và các nhánh phải chia sẻ tiền tố, có thể giữ tiền tố chung rồi dùng lookahead hoặc left factoring. Quyết định nên cân bằng giữa tính dễ đọc, tính nhất quán và độ phức tạp của parser.
+If syntax must stay concise and branches must share a prefix, you can keep the common prefix and use lookahead or left factoring. Decisions should balance readability, consistency, and parser complexity.
 
-## 16. Quy trình lựa chọn lookahead khi thiết kế DSL
+## 16. Process for Choosing Lookahead When Designing a DSL
 
-Khi xây dựng parser, có thể tiến hành theo các bước:
+When building a parser, proceed through these steps:
 
-### Bước 1: Xác định các production có chung tiền tố
+### Step 1: Identify Productions Sharing a Prefix
 
-Liệt kê các loại câu lệnh và khai báo. Tìm những production có cùng FIRST token hoặc cùng chuỗi token mở đầu.
+List statement and declaration types. Find productions with the same FIRST token or identical leading token sequences.
 
-### Bước 2: Xác định token phân biệt sớm nhất
+### Step 2: Identify the Earliest Distinguishing Token
 
-Tìm vị trí đầu tiên mà các nhánh có token khác nhau. Nếu khác ngay ở token đầu tiên, lookahead 1 thường đủ. Nếu khác sau vài token, cần lookahead lớn hơn hoặc left factoring.
+Find the first position where branches have different tokens. If they differ at the very first token, lookahead 1 is usually sufficient. If they differ several tokens in, larger lookahead or left factoring is needed.
 
-### Bước 3: Tính FIRST và FOLLOW nếu dùng LL
+### Step 3: Compute FIRST and FOLLOW if Using LL
 
-Tính FIRST cho từng vế phải và FOLLOW cho nonterminal. Kiểm tra các tập dự đoán có giao nhau không. Nếu có, grammar chưa phù hợp với LL(1) ở vị trí đó.
+Compute FIRST for each right-hand side and FOLLOW for nonterminals. Check whether prediction sets overlap. If they do, the grammar is not LL(1)-ready at that spot.
 
-### Bước 4: Chọn cách xử lý
+### Step 4: Choose a Resolution
 
-Có thể:
+Options include:
 
-- Left factor grammar.
-- Dùng LL(k) nếu lượng lookahead nhỏ và có giới hạn rõ.
-- Dùng parser LR nếu grammar có cấu trúc phù hợp.
-- Dùng PEG nếu ordered choice và predicate là lựa chọn thích hợp.
-- Tách kiểm tra ngữ nghĩa ra khỏi parser.
+- Left-factor the grammar.
+- Use LL(k) if lookahead is small and clearly bounded.
+- Use an LR parser if the grammar structure fits.
+- Use PEG if ordered choice and predicates are appropriate.
+- Separate semantic checks out of the parser.
 
-### Bước 5: Kiểm thử trường hợp biên
+### Step 5: Test Edge Cases
 
-Tạo ví dụ cho từng nhánh, tiền tố chung, token kết thúc, đầu vào thiếu, token không hợp lệ và cấu trúc lồng nhau. Kiểm tra parser không tiêu thụ nhầm token lookahead.
+Create examples for each branch, common prefixes, terminating tokens, truncated inputs, invalid tokens, and nested constructs. Verify the parser does not misconsume lookahead tokens.
 
-### Bước 6: Đánh giá thông báo lỗi
+### Step 6: Evaluate Error Messages
 
-Khi lookahead không khớp lựa chọn nào, parser nên báo các token được mong đợi trong ngữ cảnh hiện tại. Tránh thông báo lỗi chỉ nêu token cuối cùng mà không chỉ ra vị trí và cấu trúc đang được phân tích.
+When lookahead matches no choice, the parser should report the expected tokens in the current context. Avoid error messages that only cite the last token without indicating location and the construct being parsed.
 
-## 17. Ví dụ tổng hợp: parser cho DSL quy trình
+## 17. Comprehensive Example: Parser for a Workflow DSL
 
-Giả sử DSL có các câu lệnh:
+Suppose a DSL has the statements:
 
 ~~~text
 workflow processOrder {
@@ -742,7 +742,7 @@ workflow processOrder {
 }
 ~~~
 
-Grammar giản lược:
+Simplified grammar:
 
 ~~~text
 Workflow   -> "workflow" Identifier "{" Statement* "}" ;
@@ -755,43 +755,42 @@ ActionCall -> "call" Identifier "(" Arguments? ")" ";" ;
 IfStatement -> "if" Expression "{" Statement* "}" ;
 ~~~
 
-Các câu lệnh được phân biệt ngay từ token đầu tiên:
+Statements are distinguished right from the first token:
 
-| Lookahead | Cấu trúc |
+| Lookahead | Construct |
 | --- | --- |
 | `set` | Assignment |
 | `call` | ActionCall |
 | `if` | IfStatement |
-| `}` | Kết thúc danh sách Statement trong khối |
-| EOF | Kết thúc đầu vào ở vị trí hợp lệ |
+| `}` | Ends the Statement list in the block |
+| EOF | Ends input at a valid position |
 
-Parser có thể chọn production Statement bằng một token lookahead. Trong ActionCall, sau `call` là Identifier rồi đến `(`; nếu grammar cho phép nhiều dạng action khác nhau có chung tiền tố, parser có thể cần nhìn thêm.
+The parser can choose the Statement production with one token of lookahead. In ActionCall, `call` is followed by Identifier and then `(`; if the grammar allows multiple action forms sharing a prefix, the parser may need to look further.
 
-Khi phân tích khối `{ ... }`, parser dùng `}` làm lookahead để biết danh sách Statement đã kết thúc. Token `}` được giữ lại cho hàm phân tích khối tiêu thụ, tránh để hàm phân tích Statement ăn mất dấu ngoặc đóng.
+When parsing a `{ ... }` block, the parser uses `}` as lookahead to know the Statement list has ended. The `}` token is left for the block-parsing function to consume, preventing the Statement parser from eating the closing brace.
 
-Ví dụ này cho thấy lookahead không chỉ chọn câu lệnh. Nó còn giúp quản lý ranh giới giữa các cấu trúc lồng nhau và đảm bảo token được tiêu thụ đúng nơi.
+This example shows that lookahead does more than select statements. It also helps manage boundaries between nested structures and ensures tokens are consumed in the right place.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-**“Lookahead là tiêu thụ token tiếp theo.”** Không đúng. Lookahead là quan sát token phía trước. Token chỉ được tiêu thụ khi parser thực hiện thao tác advance hoặc tương đương.
+**“Lookahead means consuming the next token.”** Incorrect. Lookahead is inspecting an upcoming token. A token is consumed only when the parser performs an advance or equivalent operation.
 
-**“Lookahead và backtracking là một.”** Không đúng. Lookahead quan sát trước để ra quyết định; backtracking quay về vị trí trước đó khi một nhánh phân tích thất bại. Một parser có thể dùng một trong hai hoặc cả hai.
+**“Lookahead and backtracking are the same thing.”** Incorrect. Lookahead inspects ahead to decide; backtracking rewinds to an earlier position when a parsing branch fails. A parser may use either or both.
 
-**“LL(1) nghĩa là grammar chỉ có một token.”** Không đúng. Số 1 nói rằng parser dùng một token lookahead để chọn production. Câu lệnh vẫn có thể dài tùy ý.
+**“LL(1) means the grammar only has one token.”** Incorrect. The 1 means the parser uses one lookahead token to choose a production. Statements can still be arbitrarily long.
 
-**“Tăng lookahead luôn giải quyết được xung đột.”** Không đúng. Một số grammar không thuộc LL(k) với bất kỳ k hữu hạn nào. Cần biến đổi grammar hoặc dùng parser khác.
+**“Increasing lookahead always resolves conflicts.”** Incorrect. Some grammars are not LL(k) for any finite k. The grammar must be transformed or a different parser used.
 
-**“Lookahead tự giải quyết sự mơ hồ.”** Không đúng. Lookahead chỉ cung cấp thông tin đầu vào. Ngữ nghĩa, độ ưu tiên và cách gắn kết cấu trúc phải được đặc tả.
+**“Lookahead resolves ambiguity by itself.”** Incorrect. Lookahead only provides input information. Semantics, precedence, and attachment rules must be specified.
 
-**“Lexer và parser dùng lookahead theo cùng cách.”** Không hoàn toàn. Lexer nhìn ký tự để tạo token; parser nhìn token để chọn cấu trúc grammar.
+**“Lexer and parser use lookahead in the exact same way.”** Not quite. The lexer looks at characters to form tokens; the parser looks at tokens to choose grammar constructs.
 
-**“Parser chỉ cần lookahead khi bắt đầu câu lệnh.”** Không đúng. Lookahead còn được dùng để xác định kết thúc danh sách, biểu thức, khối, tham số và phục hồi sau lỗi.
+**“A parser only needs lookahead at the start of a statement.”** Incorrect. Lookahead is also used to detect the end of lists, expressions, blocks, arguments, and for error recovery.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Lookahead là kỹ thuật quan sát token hoặc ký tự phía trước để parser đưa ra quyết định mà không tiêu thụ đầu vào ngay lập tức. Ở cấp lexer, lookahead giúp nhận diện token như `==` và `>=`; ở cấp parser, nó giúp chọn production, phân biệt câu lệnh có chung tiền tố và xác định ranh giới cấu trúc.
+Lookahead is the technique of inspecting upcoming tokens or characters so a parser can make decisions without immediately consuming input. At the lexer level, lookahead helps recognize tokens such as `==` and `>=`; at the parser level, it helps choose productions, distinguish statements with common prefixes, and detect construct boundaries.
 
-Trong LL(1), parser dùng một token lookahead cùng các tập FIRST và FOLLOW để chọn production. Khi các nhánh có tiền tố chung, left factoring có thể làm grammar phù hợp hơn với parser dự đoán. Parser LR dùng lookahead trong quyết định shift/reduce, còn PEG cung cấp các toán tử lookahead không tiêu thụ đầu vào.
+In LL(1), the parser uses one lookahead token along with FIRST and FOLLOW sets to select productions. When branches share a prefix, left factoring can make the grammar better suited for predictive parsers. LR parsers use lookahead in shift/reduce decisions, while PEG provides non-consuming lookahead operators.
 
-Khi thiết kế DSL, hãy dùng lookahead có chủ đích, giữ grammar dễ hiểu và xác định rõ quy tắc token, độ ưu tiên, ranh giới cấu trúc và xử lý lỗi. Nếu parser cần nhìn trước quá nhiều hoặc dựa vào nhiều ngoại lệ, hãy xem lại grammar hoặc chọn chiến lược parsing phù hợp hơn. Mục tiêu là để mỗi câu lệnh có cách diễn giải rõ ràng và parser có thể xử lý nó nhất quán.
-
+When designing a DSL, use lookahead deliberately, keep the grammar understandable, and clearly define token rules, precedence, construct boundaries, and error handling. If a parser needs to look too far ahead or rely on many exceptions, revisit the grammar or choose a more suitable parsing strategy. The goal is for every statement to have a clear interpretation and for the parser to handle it consistently.

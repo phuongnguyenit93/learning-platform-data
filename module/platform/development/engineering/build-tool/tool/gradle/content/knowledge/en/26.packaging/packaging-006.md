@@ -1,40 +1,40 @@
-# Application distribution, start scripts, installDist và distZip trong Gradle
+# Application Distribution, Start Scripts, `installDist`, and `distZip` in Gradle
 
-## 1. Vì sao một file JAR chưa chắc là một ứng dụng có thể giao cho người dùng?
+## 1. Why a Single JAR File Is Rarely a Ready-to-Deliver Application
 
-Một project Java có thể biên dịch thành công, chạy được qua Gradle và tạo một file `.jar`. Tuy nhiên, khi mang JAR đó sang máy khác, người dùng còn cần biết:
+A Java project may compile cleanly, run through Gradle, and emit a `.jar` file. Yet when handing that JAR to someone on another machine, users still need to know:
 
-- **Class `main`** nào phải được chạy và Java runtime nào cần có?
-- Những **JAR phụ thuộc ở runtime** nằm ở đâu, có tương thích không?
-- Classpath và các JVM options cần được thiết lập như thế nào?
-- Người dùng Linux/macOS và Windows có thể khởi chạy bằng lệnh nào?
-- Những file bổ sung (hướng dẫn, license, cấu hình mẫu) đi kèm bản phát hành ở đâu?
-- Có cách nào đóng gói thành **một archive ZIP/TAR có cấu trúc ổn định** để phân phối và kiểm tra trên CI không?
+- Which **`main` class** should run, and which Java runtime must be present?
+- Where are the **runtime dependency JARs**, and are they compatible?
+- How must the classpath and JVM options be configured?
+- Which commands launch the app on Linux/macOS versus Windows?
+- Where are supporting files (guides, licenses, sample configs) shipped with the release?
+- How do you package everything into a **ZIP/TAR archive with a predictable layout** for distribution and CI verification?
 
-Gradle **Application plugin** giải quyết một phần quan trọng của bài toán: tạo bản phân phối ứng dụng JVM bao gồm **launcher scripts, JAR của ứng dụng, các runtime dependencies và tài liệu/file bổ sung**. Những task then chốt là `run`, `startScripts`, `installDist`, `distZip`, `distTar` và `assembleDist`.
+Gradle's **Application plugin** solves a major part of this problem by producing a runnable JVM application distribution containing **launcher scripts, the application JAR, runtime dependencies, and extra documentation/files**. The key tasks are `run`, `startScripts`, `installDist`, `distZip`, `distTar`, and `assembleDist`.
 
-**Bản phân phối (application distribution)** không đồng nghĩa với việc đóng gói Java runtime vào ZIP và cũng không mặc định tạo native executable. Một bản phân phối tiêu chuẩn của Application plugin cần JVM phù hợp trên máy đích để chạy scripts.
+**An application distribution** does not mean bundling a Java runtime inside the ZIP, nor does it produce a native executable by default. A standard Application plugin distribution requires a compatible JVM on the target machine to execute the scripts.
 
-### 1.1. Phân biệt các khái niệm
+### 1.1. Distinguishing Key Concepts
 
-| Khái niệm | Kết quả chính | Dùng khi nào? |
+| Concept | Primary output | When to use |
 | --- | --- | --- |
-| `jar` | JAR chứa bytecode và resources của project | Thư viện hoặc thành phần ứng dụng |
-| `run` | Chạy ứng dụng ngay trong Gradle bằng `JavaExec` | Phát triển/kiểm tra nhanh |
-| `startScripts` | Sinh launcher cho Unix và Windows | Chuẩn bị cách chạy ứng dụng sau khi đóng gói |
-| `installDist` | Dựng thư mục phân phối chưa nén | Chạy thử bản đã lắp đặt, staging nội bộ |
-| `distZip` | Tạo archive ZIP chứa bản phân phối | Gửi artifact cho người dùng/CI/deploy |
-| `distTar` | Tạo archive TAR chứa bản phân phối | Các quy trình phân phối qua TAR |
-| `assembleDist` | Yêu cầu tạo cả ZIP và TAR của main distribution | Muốn hai định dạng trong một lệnh |
-| `assemble` | Lifecycle task tạo những artifact đã cấu hình, thường bao gồm archives của distribution | Đóng gói nhiều đầu ra |
-| `build` | Lifecycle task kết hợp đóng gói và kiểm tra theo plugins áp dụng | Build tổng hợp |
-| `check` | Lifecycle task tập trung verification | Chạy test/kiểm tra mà không chủ đích tạo mọi archive |
+| `jar` | JAR holding the project's bytecode and resources | Library or application component |
+| `run` | Runs the app immediately inside Gradle via `JavaExec` | Fast local development/testing |
+| `startScripts` | Generates Unix and Windows launchers | Preparing execution scripts prior to packaging |
+| `installDist` | Builds an unpacked distribution directory | Smoke-testing the installed layout, local staging |
+| `distZip` | Builds a ZIP archive containing the distribution | Delivering artifacts to users/CI/deployment |
+| `distTar` | Builds a TAR archive containing the distribution | TAR-based distribution workflows |
+| `assembleDist` | Requests both ZIP and TAR for the main distribution | Producing both formats in one command |
+| `assemble` | Lifecycle task building configured artifacts, typically including distribution archives | Assembling multiple outputs |
+| `build` | Lifecycle task combining packaging and verification per applied plugins | Full aggregate build |
+| `check` | Lifecycle task focused on verification | Running tests/checks without intentionally creating all archives |
 
-Một JAR có thể được dùng bởi cả `distZip` và `installDist`, nhưng **không phải mọi JAR đều tự chạy được bằng `java -jar`**. Việc có `Main-Class` trong manifest và toàn bộ runtime dependencies là vấn đề khác. Launcher scripts của Application plugin giúp thiết lập entry point và classpath cho bản phân phối.
+A JAR can be used by both `distZip` and `installDist`, yet **not every JAR can run on its own via `java -jar`**. Having `Main-Class` in the manifest and resolving all runtime dependencies are separate concerns. The Application plugin's launcher scripts set up both the entry point and the classpath for the distribution.
 
-## 2. Application plugin kết hợp với Java và Distribution plugin
+## 2. How the Application Plugin Combines the Java and Distribution Plugins
 
-Áp dụng Application plugin bằng Kotlin DSL:
+Applying the Application plugin in Kotlin DSL:
 
 ```kotlin
 plugins {
@@ -46,7 +46,7 @@ application {
 }
 ```
 
-Groovy DSL tương đương:
+Equivalent Groovy DSL:
 
 ```groovy
 plugins {
@@ -58,11 +58,11 @@ application {
 }
 ```
 
-Application plugin tự áp dụng **Java plugin** và **Distribution plugin**, vì vậy build có các source sets Java mặc định cùng những task đóng gói distribution.
+The Application plugin automatically applies the **Java plugin** and the **Distribution plugin**, giving the build standard Java source sets along with distribution packaging tasks.
 
-`mainClass` là cấu hình bắt buộc về entry point: tên lớp có phương thức `public static void main(String[] args)` (hoặc entry point được Java/Gradle hỗ trợ theo cấu hình tương ứng).
+`mainClass` is the required entry-point setting: the name of the class with `public static void main(String[] args)` (or an entry point supported by Java/Gradle per the configuration).
 
-Ví dụ class Java 17:
+Java 17 class example:
 
 ```java
 package demo;
@@ -77,24 +77,24 @@ public final class Main {
 }
 ```
 
-Lớp trong package `demo` phải ở file `src/main/java/demo/Main.java` với fully qualified class name `demo.Main`. Đặt `mainClass.set("Main")` cho source có `package demo;` có thể làm lỗi khởi chạy vì không tìm đúng class.
+A class in `package demo` must reside at `src/main/java/demo/Main.java` with fully qualified class name `demo.Main`. Setting `mainClass.set("Main")` when the source declares `package demo;` will fail at launch because the class cannot be found.
 
-### 2.1. Những phần Application plugin tự cấu hình
+### 2.1. What the Application Plugin Configures Automatically
 
-Với cách bố trí Java thông thường:
+Under a standard Java layout:
 
-- `src/main/java`: source Java của ứng dụng.
-- `src/main/resources`: resource nằm trên classpath của ứng dụng.
-- `src/test/java` và `src/test/resources`: source/resource cho test.
-- `src/dist`: file bổ sung được Application/Distribution plugin đưa vào **root của bản phân phối**.
-- `lib` bên trong distribution: application JAR và các runtime dependency JAR.
-- `bin` bên trong distribution: các start scripts Unix/Windows.
+- `src/main/java`: Java source files of the application.
+- `src/main/resources`: resources placed on the application's classpath.
+- `src/test/java` and `src/test/resources`: test sources and resources.
+- `src/dist`: extra files copied into the **root of the distribution** by the Application/Distribution plugins.
+- `lib` inside the distribution: the application JAR and runtime dependency JARs.
+- `bin` inside the distribution: Unix and Windows start scripts.
 
-Ứng dụng có thể sử dụng các source sets khác, Java Module System hoặc plugin khác; khi đó nội dung distribution và classpath/module path cần được xem theo cấu hình thực tế. Ở bài này dùng **classpath application truyền thống** để học cơ chế cốt lõi trước.
+An application may use custom source sets, the Java Module System, or additional plugins; in those cases, distribution contents and classpath/module path depend on the actual configuration. This lesson uses a **traditional classpath application** first to cover the core mechanics.
 
-## 3. Hình dáng một application distribution
+## 3. Anatomy of an Application Distribution
 
-Với project `distribution-demo`, version `1.0.0`, bản ZIP thường có cấu trúc tương đương:
+For a project named `distribution-demo` with version `1.0.0`, the ZIP usually has a layout like:
 
 ```text
 distribution-demo-1.0.0/
@@ -109,32 +109,32 @@ distribution-demo-1.0.0/
     └── example.properties
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `bin/distribution-demo`: script chạy trên hệ Unix-like (Linux/macOS).
-- `bin/distribution-demo.bat`: batch script dành cho Windows.
-- `lib/distribution-demo-1.0.0.jar`: JAR chứa classes/resources của ứng dụng.
-- `lib/commons-lang3-3.14.0.jar`: dependency bên ngoài cần ở runtime trong ví dụ.
-- `README.txt` và `conf/example.properties`: file tĩnh lấy từ `src/dist` của dự án.
+- `bin/distribution-demo`: launch script for Unix-like systems (Linux/macOS).
+- `bin/distribution-demo.bat`: batch launch script for Windows.
+- `lib/distribution-demo-1.0.0.jar`: JAR holding the application's classes and resources.
+- `lib/commons-lang3-3.14.0.jar`: external runtime dependency in this example.
+- `README.txt` and `conf/example.properties`: static files copied from the project's `src/dist`.
 
-Đây là **sơ đồ minh họa cho project sẽ xây ở mục 7**, không phải danh sách chính xác của mọi distribution. Khi có thêm runtime dependencies, `lib` có thể chứa nhiều JAR. Tên archive/scripts phụ thuộc `project.name`, `project.version`, `applicationName` và các tùy chỉnh distributions.
+This is an **illustrative diagram for the project built in section 7**, not an exhaustive listing for every distribution. When more runtime dependencies are added, `lib` will contain more JARs. Archive and script names depend on `project.name`, `project.version`, `applicationName`, and distribution customizations.
 
-### 3.1. Source resources và distribution files khác nhau
+### 3.1. Source Resources vs. Distribution Files
 
-| Nguồn | Đích thường gặp | Vai trò |
+| Source | Typical destination | Role |
 | --- | --- | --- |
-| `src/main/java` | Class trong application JAR | Mã thực thi |
-| `src/main/resources` | Resources trong application JAR | Dữ liệu lấy từ classpath Java |
-| `src/dist/README.txt` | `README.txt` ở root bản distribution | Hướng dẫn cài/chạy |
-| `src/dist/conf/example.properties` | `conf/example.properties` ở root distribution | Cấu hình mẫu nằm ngoài JAR |
-| `implementation(...)`/`runtimeOnly(...)` | Những JAR tương ứng trong `lib` nếu cần ở runtime | Thư viện khi chạy |
-| `src/test/java`/`testImplementation(...)` | Test outputs/classpath riêng | Không mặc định là nội dung chính của distribution |
+| `src/main/java` | Classes inside application JAR | Executable code |
+| `src/main/resources` | Resources inside application JAR | Data loaded from Java classpath |
+| `src/dist/README.txt` | `README.txt` at distribution root | Install/run instructions |
+| `src/dist/conf/example.properties` | `conf/example.properties` at distribution root | Sample config outside the JAR |
+| `implementation(...)`/`runtimeOnly(...)` | Matching JARs in `lib` when needed at runtime | Runtime libraries |
+| `src/test/java`/`testImplementation(...)` | Separate test outputs/classpath | Excluded from main distribution by default |
 
-Một file `src/dist/conf/example.properties` **không tự xuất hiện trên Java classpath**. Muốn chương trình đọc nó, cần thiết kế đường dẫn file hệ thống hoặc cơ chế chỉ định file cấu hình riêng. Trong ví dụ, đây là tài liệu cấu hình mẫu cho người vận hành, không được chương trình tự tải.
+A file at `src/dist/conf/example.properties` **does not automatically appear on the Java classpath**. For the program to read it, you must design explicit filesystem path handling or a config-file selection mechanism. In this example, it is a sample config file for operators and is not loaded automatically by the program.
 
-### 3.2. Distribution không bao gồm JRE/JDK theo mặc định
+### 3.2. Distributions Do Not Bundle a JRE/JDK by Default
 
-Dù project cấu hình:
+Even if a project configures:
 
 ```kotlin
 java {
@@ -142,27 +142,27 @@ java {
 }
 ```
 
-điều đó **chọn JDK phục vụ các task Java của build**, không có nghĩa ZIP đã mang theo một JVM 17. Người dùng cần runtime tương thích trên máy đích, hoặc dự án phải dùng giải pháp bổ sung như `jlink`/`jpackage`, container image hoặc công cụ tạo runtime image theo nhu cầu cụ thể.
+that **selects the JDK used by the build's Java tasks**; it does not bundle a JVM 17 inside the ZIP. Users still need a compatible runtime on the target machine, or the project must adopt an additional solution such as `jlink`/`jpackage`, a container image, or a runtime-image tool based on requirements.
 
-## 4. Các task quan trọng và quan hệ phụ thuộc
+## 4. Key Tasks and Task Dependencies
 
-Theo Application plugin, các task tiêu biểu:
+With the Application plugin, typical tasks include:
 
-| Task | Kiểu task | Phụ thuộc/ý định nổi bật | Đầu ra |
+| Task | Task type | Notable dependencies / intent | Output |
 | --- | --- | --- | --- |
-| `run` | `JavaExec` | Cần classes của main source set | Chạy một Java process |
-| `startScripts` | `CreateStartScripts` | Cần metadata/classpath ứng dụng, thường nối với `jar` | Sinh launcher Unix/Windows |
-| `installDist` | `Sync` | Cần application JAR và start scripts | Thư mục phân phối đã lắp đặt |
-| `distZip` | `Zip` | Cần application JAR và start scripts | ZIP của main distribution |
-| `distTar` | `Tar` | Cần application JAR và start scripts | TAR của main distribution |
-| `assembleDist` | Lifecycle task | Phụ thuộc `distZip` và `distTar` | Cả hai archive |
-| `assemble` | Lifecycle task | Bao gồm distribution archives do Distribution plugin nối | Các artifact được cấu hình |
-| `build` | Lifecycle task | Thường yêu cầu `assemble` và `check` | Build + verification |
+| `run` | `JavaExec` | Needs main source set classes | Runs a Java process |
+| `startScripts` | `CreateStartScripts` | Needs app metadata/classpath, usually wired to `jar` | Generates Unix/Windows launchers |
+| `installDist` | `Sync` | Needs application JAR and start scripts | Unpacked installed distribution directory |
+| `distZip` | `Zip` | Needs application JAR and start scripts | ZIP of the main distribution |
+| `distTar` | `Tar` | Needs application JAR and start scripts | TAR of the main distribution |
+| `assembleDist` | Lifecycle task | Depends on `distZip` and `distTar` | Both archives |
+| `assemble` | Lifecycle task | Includes distribution archives wired by Distribution plugin | Configured artifacts |
+| `build` | Lifecycle task | Typically requires `assemble` and `check` | Build + verification |
 
-Mô hình:
+Model:
 
 ```text
-                  source Java + resources
+                  Java source + resources
                              |
                              v
                    compileJava / classes
@@ -185,43 +185,43 @@ Mô hình:
                                                assembleDist
 ```
 
-Đây là sơ đồ **khái niệm**, không cố định trình tự mọi task: Gradle xác định dependencies từ plugin và có thể thực thi một số công việc độc lập song song. Nếu task `UP-TO-DATE` hoặc `FROM-CACHE`, Gradle có thể không chạy lại action, miễn là outputs hợp lệ.
+This is a **conceptual diagram**, not a rigid execution sequence for every build: Gradle derives dependencies from plugins and may execute independent branches in parallel. If a task is `UP-TO-DATE` or `FROM-CACHE`, Gradle skips re-running its actions as long as outputs remain valid.
 
-### 4.1. `run` không phải `installDist`
+### 4.1. `run` Is Not `installDist`
 
-`./gradlew run` là cách chạy nhanh từ Gradle, sử dụng các output/classes và runtime classpath do build quản lý. Nó **không buộc** phải tạo ZIP hoặc install distribution.
+`./gradlew run` is a fast way to run from Gradle using build-managed outputs/classes and runtime classpath. It **does not need** to create a ZIP or install a distribution.
 
-`./gradlew installDist` là cách xây dựng **một thư mục phân phối giống bản giao cho người dùng**, gồm scripts và JAR dependencies. Sau đó ta chạy **script trong thư mục install** để kiểm tra bản phân phối thực tế.
+`./gradlew installDist` builds **an unpacked distribution directory mirroring what users receive**, including scripts and dependency JARs. You then execute **the script inside the install directory** to verify the actual distribution.
 
-Vì vậy cần thử cả hai khi đóng gói ứng dụng: chạy được với `run` chưa chắc archive đúng (ví dụ thiếu runtime JAR hoặc extra file bị đặt sai path).
+Always test both when packaging an application: succeeding with `run` does not prove the archive is valid (for example, missing runtime JARs or misplaced extra files).
 
-### 4.2. `distZip` khác `distTar` ở định dạng đóng gói
+### 4.2. `distZip` Differs from `distTar` in Archive Format
 
-`distZip` tạo ZIP, tiện chia sẻ đa nền tảng. `distTar` tạo TAR, thường dùng trong môi trường Unix/tooling tương ứng. Cả hai lấy nội dung từ cùng main distribution specification, nên về ý tưởng có cùng scripts/libs/extra files, nhưng archive metadata, quyền file, quy tắc giải nén và công cụ xử lý có thể khác.
+`distZip` creates a ZIP, convenient for cross-platform sharing. `distTar` creates a TAR, commonly used in Unix tooling workflows. Both draw content from the same main distribution specification, so conceptually they carry the same scripts, libs, and extra files, though archive metadata, file permissions, extraction rules, and tooling can differ.
 
-Đừng nghĩ `distZip` và `distTar` tạo **một file với hai extension**; chúng là hai archive artifacts riêng với format/metadata khác.
+Do not assume `distZip` and `distTar` produce **the same file with two extensions**; they are two separate archive artifacts with distinct formats and metadata.
 
-### 4.3. `assembleDist` và `assemble`
+### 4.3. `assembleDist` and `assemble`
 
-`assembleDist` được Distribution plugin tạo để gom `distZip` cùng `distTar` của main distribution. `assemble` là lifecycle task của build, và Distribution plugin nối các archive tasks của distributions vào đó. Vì thế trên Java Application build thông thường, chạy:
+`assembleDist` is created by the Distribution plugin to group `distZip` and `distTar` for the main distribution. `assemble` is the build's lifecycle task, and the Distribution plugin wires distribution archive tasks into it. Consequently, on a typical Java Application build, running:
 
 ```bash
 ./gradlew assemble
 ```
 
-có thể tạo **cả ZIP và TAR**, không chỉ ứng dụng JAR. Nếu CI chỉ muốn một ZIP để upload, dùng `distZip` trực tiếp thay vì mặc định `assemble` rồi phải lọc artifact.
+can create **both ZIP and TAR**, not just the application JAR. If CI only wants a ZIP to upload, invoke `distZip` directly instead of running `assemble` and having to filter artifacts afterward.
 
-Ngược lại, `check` chạy verification tasks nhưng không chủ đích yêu cầu tạo mọi distribution archive; có thể tách job test và job package một cách rõ ràng.
+Conversely, `check` runs verification tasks without intentionally requiring all distribution archives to be built; you can cleanly separate test jobs from packaging jobs.
 
-## 5. Generated start scripts hoạt động ra sao?
+## 5. How Generated Start Scripts Work
 
-Task `startScripts` tạo hai launcher scripts cho ứng dụng. Chúng được thiết kế để tìm application home/distribution layout, dựng classpath từ JAR và thư viện trong `lib`, rồi gọi JVM với main class đã cấu hình.
+The `startScripts` task generates two launcher scripts for the application. They locate the application home / distribution layout, construct the classpath from the app JAR and libraries under `lib`, and invoke the JVM with the configured main class.
 
-Đây là lý do có thể chuyển **cả thư mục distribution** sang máy khác rồi chạy script mà không cần cài Gradle tại đó.
+This is why you can ship **the entire distribution directory** to another machine and run the script without installing Gradle there.
 
-### 5.1. Unix launcher và Windows launcher
+### 5.1. Unix Launcher and Windows Launcher
 
-Ví dụ đường chạy sau `installDist`:
+Example invocations after `installDist`:
 
 ```bash
 ./build/install/distribution-demo/bin/distribution-demo gradle
@@ -233,13 +233,13 @@ Windows PowerShell:
 .\build\install\distribution-demo\bin\distribution-demo.bat gradle
 ```
 
-Hai script được sinh theo môi trường hệ điều hành; không phải Java source code. Chúng có thể thiết lập classpath, JVM options, command-line args và đường dẫn `APP_HOME` tương đối.
+The two scripts are generated for their respective operating systems; they are not Java source code. They configure the classpath, JVM options, command-line arguments, and relative `APP_HOME` paths.
 
-Nếu chỉ copy riêng `bin/distribution-demo` mà bỏ thư mục `lib`, application có thể fail do không tìm được main class hoặc thư viện. **Giữ nguyên cấu trúc tương đối `bin` và `lib`** khi phân phối.
+If you copy only `bin/distribution-demo` while leaving behind the `lib` directory, the application will fail to find the main class or libraries. **Keep the relative `bin` and `lib` structure intact** when distributing.
 
-### 5.2. `applicationDefaultJvmArgs` và `JAVA_OPTS`
+### 5.2. `applicationDefaultJvmArgs` and `JAVA_OPTS`
 
-Cấu hình:
+Configuration:
 
 ```kotlin
 application {
@@ -248,62 +248,62 @@ application {
 }
 ```
 
-`applicationDefaultJvmArgs` cung cấp JVM options cho **`run` và generated start scripts**. Trong ví dụ, ứng dụng có thể đọc:
+`applicationDefaultJvmArgs` supplies JVM options to both **`run` and the generated start scripts**. In this example, the application can read:
 
 ```java
 String channel = System.getProperty("demo.channel", "unset");
 ```
 
-Các scripts còn hỗ trợ cách thêm JVM options ở runtime, ví dụ qua `JAVA_OPTS` hoặc biến environment mang tên ứng dụng. Những biến này phục vụ **JVM flags**, khác với **application arguments** truyền sau tên script.
+The scripts also support passing extra JVM options at runtime, such as via `JAVA_OPTS` or an application-named environment variable. Those variables supply **JVM flags**, distinct from **application arguments** passed after the script name.
 
-### 5.3. Biến môi trường dành riêng cho ứng dụng
+### 5.3. Application-Specific Environment Variable
 
-Application plugin hỗ trợ biến environment dạng **`<APPLICATION_NAME>_OPTS`** (chuyển tên ứng dụng thành chữ hoa, các ký tự không phải chữ/số thành `_`). Với application name `distribution-demo`, tên tương ứng là:
+The Application plugin supports an environment variable named **`<APPLICATION_NAME>_OPTS`** (application name uppercased, with non-alphanumeric characters replaced by `_`). For application name `distribution-demo`, the variable is:
 
 ```text
 DISTRIBUTION_DEMO_OPTS
 ```
 
-Ví dụ Linux/macOS:
+Linux/macOS example:
 
 ```bash
 export DISTRIBUTION_DEMO_OPTS="-Xmx512m"
 ./build/install/distribution-demo/bin/distribution-demo gradle
 ```
 
-Cấu hình bổ sung `-Xmx512m` ảnh hưởng giới hạn heap JVM, không phải tham số `args[0]` của `Main.main`. Các options này bổ sung vào options mặc định của scripts.
+Adding `-Xmx512m` adjusts the JVM heap limit rather than becoming `args[0]` in `Main.main`. These options append to the script's default options.
 
-**Bảo mật:** tránh đưa mật khẩu/token vào JVM `-Dsecret=...`, `JAVA_OPTS` hoặc command line nếu không cần; chúng có thể xuất hiện qua process listing, logs, crash dumps hay chính script cấu hình. Với secret, dùng cơ chế runtime injection/secret manager có kiểm soát.
+**Security:** avoid passing passwords or tokens via JVM `-Dsecret=...`, `JAVA_OPTS`, or the command line whenever unnecessary; they can leak through process listings, logs, crash dumps, or the generated script itself. For secrets, use controlled runtime injection or a secret manager.
 
-### 5.4. `--args` chỉ dành cho `run`
+### 5.4. `--args` Is Only for `run`
 
-Khi chạy bằng Gradle:
+When running via Gradle:
 
 ```bash
 ./gradlew run --args="gradle"
 ```
 
-`--args` là tùy chọn của task `run`/`JavaExec` để truyền **application arguments**.
+`--args` is an option on the `run`/`JavaExec` task for passing **application arguments**.
 
-Khi chạy script đã cài:
+When running the installed script:
 
 ```bash
 ./build/install/distribution-demo/bin/distribution-demo gradle
 ```
 
-ta truyền trực tiếp `gradle` cho launcher, **không** viết `--args="gradle"` trừ khi chính ứng dụng định nghĩa tùy chọn có tên đó.
+pass `gradle` directly to the launcher—**do not** write `--args="gradle"` unless the application itself defines an option with that name.
 
-### 5.5. Tùy chỉnh sâu templates cần kiểm tra hai hệ điều hành
+### 5.5. Deep Template Customization Requires Testing Both Operating Systems
 
-`CreateStartScripts` hỗ trợ tùy chỉnh scripts và script generators/templates. Đây là điểm mở rộng mạnh nhưng cũng dễ gây lỗi quoting, khoảng trắng trong đường dẫn, Windows batch escaping và cách lấy classpath.
+`CreateStartScripts` supports customizing scripts and script generators/templates. This is a powerful extension point, yet it is easy to introduce bugs with quoting, spaces in paths, Windows batch escaping, and classpath construction.
 
-Nên bắt đầu từ scripts mặc định và chỉ chỉnh khi có yêu cầu thực. Nếu override template, bắt buộc kiểm thử cả Unix và Windows, truyền args có dấu cách, thư mục install có khoảng trắng và JVM options trên máy đích.
+Start with the default scripts and customize only when genuinely needed. If overriding templates, always test on both Unix and Windows, including arguments with spaces, install directories containing spaces, and JVM options on target hosts.
 
-## 6. Nguồn file ngoài JAR: `src/dist` và `distributions { main { contents { ... } } }`
+## 6. Files Outside the JAR: `src/dist` and `distributions { main { contents { ... } } }`
 
-Application plugin tạo một distribution tên **`main`**. Các file trong `src/dist` được đưa vào **root của distribution**, không phải tự động đóng thành classpath resource.
+The Application plugin creates a distribution named **`main`**. Files in `src/dist` are placed at the **root of the distribution**, rather than automatically becoming classpath resources.
 
-Ví dụ:
+Example:
 
 ```text
 src/dist/
@@ -312,7 +312,7 @@ src/dist/
     └── example.properties
 ```
 
-Sau `installDist`:
+After `installDist`:
 
 ```text
 build/install/distribution-demo/
@@ -320,11 +320,11 @@ build/install/distribution-demo/
 └── conf/example.properties
 ```
 
-bên cạnh `bin` và `lib`.
+alongside `bin` and `lib`.
 
-### 6.1. Tùy chỉnh bằng CopySpec của main distribution
+### 6.1. Customizing via the Main Distribution's `CopySpec`
 
-Kotlin DSL minh họa:
+Kotlin DSL illustration:
 
 ```kotlin
 distributions {
@@ -338,9 +338,9 @@ distributions {
 }
 ```
 
-Khi project có thư mục `legal`, nội dung của thư mục đó được copy vào `legal` ở root distribution. Đoạn này có thể nằm trong `build.gradle.kts` của project đã áp dụng `application`.
+When a `legal` directory exists in the project, its contents are copied into `legal` at the distribution root. This block belongs inside `build.gradle.kts` of a project applying `application`.
 
-Groovy DSL tương ứng:
+Equivalent Groovy DSL:
 
 ```groovy
 distributions {
@@ -354,11 +354,11 @@ distributions {
 }
 ```
 
-Không cần dùng `from("src/dist")` để thêm lại toàn bộ nội dung nếu Application plugin đã cấu hình thư mục đó. Đừng thêm cùng một file hai lần rồi tìm cách “chữa” bằng `duplicatesStrategy = INCLUDE` một cách tùy tiện: ZIP có thể chứa các entries trùng, và consumer sẽ gặp hành vi khó dự đoán.
+You do not need `from("src/dist")` to re-add its contents when the Application plugin already configures that directory. Never add the same file twice and try to "patch" it with `duplicatesStrategy = INCLUDE` arbitrarily: ZIP archives can end up with duplicate entries, causing unpredictable behavior for consumers.
 
-### 6.2. Dữ liệu được tạo bởi task khác
+### 6.2. Data Produced by Another Task
 
-Có thể thêm tài liệu sinh tự động vào distribution nếu khai báo dependency/outputs đúng, ví dụ Kotlin DSL minh họa:
+You can add generated documentation to the distribution if task dependencies and outputs are modeled properly, e.g., in Kotlin DSL:
 
 ```kotlin
 val generateInfo = tasks.register("generateInfo") {
@@ -383,22 +383,22 @@ distributions {
 }
 ```
 
-Khi `from(taskProvider)` được dùng theo Gradle CopySpec với task có output files, Gradle có thể thiết lập dependency trên task tạo output để archive/install nhận dữ liệu đã sinh. Đối với build production, nên định nghĩa task type có input/output annotations phù hợp; đây chỉ là ví dụ ngắn cho quan hệ task producer → distribution content.
+When `from(taskProvider)` is passed to a Gradle `CopySpec` for a task with output files, Gradle automatically wires the dependency to the producer task so archiving/installing receives the generated data. In production builds, define a typed task with proper input/output annotations; this is just a brief example of the producer task → distribution content relationship.
 
-**Không** tạo file ngay trong `src/dist` bằng các action không khai báo đúng rồi kỳ vọng Gradle tự luôn biết nó thay đổi. Với nội dung sinh tự động, tốt hơn tạo dưới `build/` và kết nối output qua provider/task.
+**Never** write files directly into `src/dist` from undeclared actions expecting Gradle to always detect changes. For generated content, write under `build/` and connect outputs via providers/tasks.
 
-## 7. Ví dụ hoàn chỉnh Java 17: từ `run` đến ZIP có thể phân phối
+## 7. Complete Java 17 Example: From `run` to a Distributable ZIP
 
-Bây giờ tạo một ứng dụng có dependency ngoài thật (`commons-lang3`), JUnit 5 test, JVM option mặc định và hai file distribution extras. Mục tiêu:
+Now let us build an application with a real external dependency (`commons-lang3`), a JUnit 5 test, a default JVM option, and two extra distribution files. Goals:
 
-- `run` và scripts đều chạy cùng class `demo.Main`.
-- JAR ứng dụng và `commons-lang3` nằm trong thư mục `lib`.
-- `README.txt`/`conf/example.properties` có mặt ở root distribution.
-- `installDist` cho phép thử bản phân phối không nén.
-- `distZip` tạo archive có cấu trúc như sản phẩm giao cho người dùng.
-- `check` có test thực và có thể được CI chạy trước khi upload archive.
+- Both `run` and generated scripts execute `demo.Main`.
+- The application JAR and `commons-lang3` reside in `lib`.
+- `README.txt` and `conf/example.properties` appear at the distribution root.
+- `installDist` lets us test the unpacked distribution.
+- `distZip` produces an archive structured like a deliverable product.
+- `check` runs real tests so CI can gate artifact uploads.
 
-### 7.1. Cây thư mục
+### 7.1. Directory Tree
 
 ```text
 distribution-demo/
@@ -417,10 +417,10 @@ distribution-demo/
 │       ├── README.txt
 │       └── conf/
 │           └── example.properties
-└── gradle/wrapper/...  (được tạo nếu sử dụng Wrapper)
+└── gradle/wrapper/...  (generated if using the Wrapper)
 ```
 
-Không cần tạo thư mục `build/` từ đầu. Gradle sẽ sinh output khi tasks được chạy. Trong ví dụ này, tên project `distribution-demo` cũng chính là application name mặc định và distribution base name mặc định.
+Do not create `build/` manually upfront; Gradle creates outputs as tasks run. Here, project name `distribution-demo` also serves as the default application name and default distribution base name.
 
 ### 7.2. Settings
 
@@ -430,9 +430,9 @@ Không cần tạo thư mục `build/` từ đầu. Gradle sẽ sinh output khi 
 rootProject.name = "distribution-demo"
 ```
 
-Đặt tên cố định giúp dự đoán tên scripts và archive của ví dụ. Nếu tổ chức sử dụng một tên project khác, kiểm tra tên output thực tế thay vì sao chép đường dẫn một cách máy móc.
+Setting a fixed name makes script and archive names predictable in the example. If your organization uses another project name, inspect actual output names rather than copying paths mechanically.
 
-### 7.3. Build script
+### 7.3. Build Script
 
 **File `build.gradle.kts`:**
 
@@ -469,17 +469,17 @@ tasks.test {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `application` đồng thời áp dụng Java và Distribution plugins; không cần liệt kê lại `java` và `distribution`.
-- `version = "1.0.0"` giúp tạo artifact names ổn định cho bài thực hành.
-- `toolchain.languageVersion = 17` dùng compiler JDK 17 khi Gradle tìm được JDK phù hợp; **không** đóng gói JDK 17 vào ZIP.
-- `implementation("...commons-lang3...")` cần ở runtime và được đưa vào distribution `lib` cùng application JAR.
-- `testImplementation` và `testRuntimeOnly` chỉ phục vụ test classpath, không tự trở thành runtime dependencies của ứng dụng.
-- `applicationDefaultJvmArgs` được sử dụng khi `run` và scripts khởi chạy ứng dụng; tham số `demo.channel` là một giá trị minh họa không nhạy cảm.
-- `tasks.test { useJUnitPlatform() }` giúp `test` chạy JUnit Jupiter.
+- `application` applies both the Java and Distribution plugins; do not list `java` and `distribution` again.
+- `version = "1.0.0"` gives stable artifact names for the exercise.
+- `toolchain.languageVersion = 17` selects a JDK 17 compiler when Gradle finds one; it **does not** bundle JDK 17 into the ZIP.
+- `implementation("...commons-lang3...")` is required at runtime and placed in distribution `lib` beside the application JAR.
+- `testImplementation` and `testRuntimeOnly` apply only to the test classpath and never become application runtime dependencies.
+- `applicationDefaultJvmArgs` applies to `run` and the generated launch scripts; `demo.channel` is a non-sensitive illustrative property.
+- `tasks.test { useJUnitPlatform() }` configures `test` to execute JUnit Jupiter.
 
-### 7.4. Mã Java có thể chạy
+### 7.4. Runnable Java Code
 
 **File `src/main/java/demo/Main.java`:**
 
@@ -506,7 +506,7 @@ public final class Main {
 }
 ```
 
-Cách chạy mặc định không có argument sẽ chào `World`; nếu truyền argument `gradle`, `StringUtils.capitalize` đổi chữ đầu thành `Gradle`. Chương trình đọc JVM system property `demo.channel` do `applicationDefaultJvmArgs` thiết lập.
+Running with no arguments greets `World`; passing `gradle` causes `StringUtils.capitalize` to turn it into `Gradle`. The program reads JVM system property `demo.channel` set by `applicationDefaultJvmArgs`.
 
 **File `src/test/java/demo/MainTest.java`:**
 
@@ -526,9 +526,9 @@ final class MainTest {
 }
 ```
 
-Test kiểm tra logic tạo lời chào, không cần ghi đè `System.out`. Nó không kiểm chứng trực tiếp nội dung ZIP; phần đó sẽ được kiểm tra bằng `installDist`/`distZip`.
+The test verifies greeting logic without intercepting `System.out`. It does not verify ZIP contents directly; that is checked via `installDist`/`distZip`.
 
-### 7.5. Distribution extras
+### 7.5. Distribution Extras
 
 **File `src/dist/README.txt`:**
 
@@ -551,63 +551,63 @@ app.mode=example
 app.docs=https://example.org/docs
 ```
 
-`example.properties` chỉ là **mẫu cấu hình công khai**, không chứa secret. Ứng dụng ví dụ **không tự đọc file này**; nó sử dụng JVM property `demo.channel`. Nếu ứng dụng thật cần đọc file bên ngoài, phải viết cơ chế đọc đường dẫn rõ ràng và có hướng dẫn về working directory/permissions.
+`example.properties` is merely a **public sample configuration** with no secrets. The sample app **does not read this file**; it uses JVM property `demo.channel`. If a real app needs to read external files, implement explicit path resolution and document working directory/permission expectations.
 
-### 7.6. Chạy bản development
+### 7.6. Running During Development
 
-Nếu project đã có Gradle Wrapper, sử dụng Wrapper. Nếu chỉ mới tạo các file trên, cần có Gradle tương thích cài sẵn để tạo Wrapper một lần:
+If the project already has a Gradle Wrapper, use the Wrapper. If you just created the files above, use a compatible pre-installed Gradle to generate the Wrapper once:
 
 ```bash
 gradle wrapper
 ```
 
-Sau đó, trên Linux/macOS:
+Then on Linux/macOS:
 
 ```bash
 ./gradlew --version
 ./gradlew --quiet run --args="gradle"
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat --version
 .\gradlew.bat --quiet run --args="gradle"
 ```
 
-Khi dependency resolution, toolchain và compilation thành công, **stdout do `Main.main` in**:
+When dependency resolution, toolchain, and compilation succeed, **stdout printed by `Main.main`** is:
 
 ```text
 Hello, Gradle!
 Channel: demo
 ```
 
-Đây là stdout của chương trình, không phải cam kết log Gradle/Wrapper từ mọi máy chỉ có hai dòng. Lần đầu có thể cần mạng để tải Maven modules hoặc Gradle distribution, phụ thuộc cache.
+This is program stdout, not a promise that Gradle/Wrapper logs on every machine contain only two lines. The first run may need network access to download Maven modules or the Gradle distribution, depending on cache state.
 
-### 7.7. Chạy test và đối chiếu với `run`
+### 7.7. Running Tests and Contrasting with `run`
 
 ```bash
 ./gradlew test --console=plain
 ```
 
-Test `producesGreeting` cần thành công. JUnit reports thường nằm dưới:
+The `producesGreeting` test should pass. JUnit reports typically live under:
 
 ```text
 build/reports/tests/test/index.html
 build/test-results/test/
 ```
 
-Task `run` không phải một bài kiểm tra tự động toàn diện; một app có thể chạy với một input nhưng fail với các input khác. CI nên chạy `check`/`test` trước khi chấp nhận bản ZIP.
+The `run` task is not a comprehensive automated test suite; an app might succeed on one input and fail on others. CI should run `check`/`test` before accepting the ZIP.
 
-## 8. Task `startScripts`: sinh launcher trước khi install/archive
+## 8. The `startScripts` Task: Generating Launchers Before Install/Archive
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew startScripts --console=plain
 ```
 
-Trong layout Application plugin thông thường, task sinh scripts dưới `build/scripts`:
+Under the standard Application plugin layout, the task generates scripts under `build/scripts`:
 
 ```text
 build/scripts/
@@ -615,9 +615,9 @@ build/scripts/
 └── distribution-demo.bat
 ```
 
-Đây là **output trung gian của task `startScripts`**, chưa phải thư mục distribution hoàn chỉnh. Nó chưa chứa `lib` hoặc `README.txt` để người dùng cuối mang đi chạy.
+This is the **intermediate output of `startScripts`**, not yet a complete distribution directory. It does not yet contain `lib` or `README.txt` for an end user to take and run.
 
-Kiểm tra scripts theo hệ điều hành:
+Inspect the generated scripts per OS:
 
 ```bash
 ls build/scripts
@@ -629,11 +629,11 @@ PowerShell:
 Get-ChildItem build\scripts
 ```
 
-Có thể mở file bằng text editor để xem launcher thiết lập Java command/classpath từ application metadata. **Không sửa trực tiếp file trong `build/scripts` để tùy biến lâu dài**: Gradle có thể tạo lại và ghi đè output khi task chạy lần sau. Hãy sửa ở `build.gradle.kts`, Application extension hoặc cấu hình `CreateStartScripts` chính thức.
+You can open the files in a text editor to see how the launcher constructs the Java command and classpath from application metadata. **Never edit files inside `build/scripts` directly for persistent customization**: Gradle regenerates and overwrites outputs on subsequent runs. Make changes in `build.gradle.kts`, the `application` extension, or official `CreateStartScripts` configuration.
 
-### 8.1. Lỗi nếu main class sai
+### 8.1. Failure When `mainClass` Is Wrong
 
-Trong bản sao project, đổi:
+In a copy of the project, change:
 
 ```kotlin
 application {
@@ -641,23 +641,23 @@ application {
 }
 ```
 
-Task `startScripts` có thể **vẫn tạo ra scripts**: nó không nhất thiết load main class để kiểm tra tồn tại. Nhưng khi chạy script, Java sẽ báo không tìm thấy entry point class. Điều đó cho thấy **sinh launcher thành công chưa đồng nghĩa application chạy thành công**.
+The `startScripts` task **may still succeed**: it does not necessarily load the main class to verify it exists. Yet running the script makes Java fail with class-not-found for the entry point. This shows that **generating a launcher does not prove the application runs**.
 
-Khôi phục `mainClass.set("demo.Main")` rồi chạy `installDist` và chạy thực tế.
+Restore `mainClass.set("demo.Main")`, then run `installDist` and execute the script.
 
-### 8.2. Lỗi nếu chỉ copy scripts
+### 8.2. Failure When Copying Only the Scripts
 
-Dù script được sinh đúng, nó vẫn cần application JAR và dependency JAR phù hợp trong `lib`. Chỉ upload `build/scripts/distribution-demo` lên server thường không đủ. Hãy phân phối **cả distribution** thay vì một file script lẻ.
+Even when generated properly, a script still needs the application JAR and runtime dependency JARs inside `lib`. Uploading only `build/scripts/distribution-demo` to a server is rarely enough. Always distribute **the full distribution** rather than a lone script file.
 
-## 9. Task `installDist`: lắp đặt bản chưa nén để test như người dùng
+## 9. The `installDist` Task: Staging an Unpacked Build to Test Like an End User
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew installDist --console=plain
 ```
 
-Với tên project `distribution-demo` và cấu hình mặc định của ví dụ, Gradle dựng thư mục:
+With project name `distribution-demo` and default settings, Gradle creates:
 
 ```text
 build/install/distribution-demo/
@@ -672,9 +672,9 @@ build/install/distribution-demo/
     └── example.properties
 ```
 
-Đường dẫn install mặc định dựa trên tên main distribution/project; khi đã tùy chỉnh distributions, base name hoặc install task destination, cần dùng path thực tế.
+The default install path derives from the main distribution/project name; if you customize distributions, base names, or the install task destination, use the actual path.
 
-### 9.1. Chạy từ distribution đã được install
+### 9.1. Running from the Installed Distribution
 
 Linux/macOS:
 
@@ -688,22 +688,22 @@ Windows PowerShell:
 .\build\install\distribution-demo\bin\distribution-demo.bat gradle
 ```
 
-Stdout mong đợi:
+Expected stdout:
 
 ```text
 Hello, Gradle!
 Channel: demo
 ```
 
-Quan trọng: đây **không phải lệnh `./gradlew run`**. Nó thực sự khởi chạy generated script và classpath từ thư mục distribution, giúp phát hiện các lỗi đóng gói mà task `run` có thể không bộc lộ.
+Crucially, this **is not `./gradlew run`**. It actually executes the generated script and classpath from the distribution directory, surfacing packaging issues that `run` might hide.
 
-### 9.2. Vì sao `installDist` là `Sync`?
+### 9.2. Why Is `installDist` a `Sync` Task?
 
-Task install dùng cơ chế `Sync` để đưa các file distribution vào một thư mục đích đồng bộ. Những file cũ không còn trong nguồn có thể bị xóa khỏi destination khi sync.
+The install task uses `Sync` mechanics to mirror distribution files into a target directory. Existing files in the destination that are no longer in the source can be deleted during sync.
 
-**Hệ quả vận hành:** mặc định cài dưới `build/install` là phù hợp để dựng bản thử. Nếu tùy biến destination sang thư mục dùng chung hoặc một thư mục trên máy production, cần cực kỳ cẩn thận: một task `Sync` có thể xóa file không còn thuộc bản phân phối. Không trỏ tùy tiện `installDist` tới nơi chứa dữ liệu người dùng, log hoặc file cấu hình runtime cần giữ lại.
+**Operational consequence:** installing into `build/install` by default is safe for staging tests. If customizing the destination to a shared directory or production directory, be extremely careful: a `Sync` task can delete files not belonging to the distribution. Never point `installDist` at directories holding user data, logs, or runtime configs that must persist.
 
-### 9.3. Kiểm tra file bổ sung
+### 9.3. Verifying Extra Files
 
 Linux/macOS:
 
@@ -719,33 +719,33 @@ Get-Content build\install\distribution-demo\README.txt
 Get-Content build\install\distribution-demo\conf\example.properties
 ```
 
-Nếu không thấy file, kiểm tra `src/dist` có đúng tên/path, plugin `application` được áp dụng và không có rules `exclude` hoặc CopySpec thay đổi cấu trúc.
+If files are missing, verify `src/dist` naming/paths, confirm `application` is applied, and check that no `exclude` rules or `CopySpec` settings altered the layout.
 
-## 10. Task `distZip`: đóng gói bản phát hành
+## 10. The `distZip` Task: Packaging a Deliverable Release
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew distZip --console=plain
 ```
 
-Với project `distribution-demo` version `1.0.0` không sửa archive base name, file ZIP mặc định thường nằm ở:
+With project `distribution-demo` version `1.0.0` and unaltered archive base name, the default ZIP typically lands at:
 
 ```text
 build/distributions/distribution-demo-1.0.0.zip
 ```
 
-Bên trong ZIP là **thư mục root có tên/version của distribution**, chứa `bin`, `lib`, `README.txt` và `conf`.
+Inside the ZIP is a **root directory named with the distribution name and version**, containing `bin`, `lib`, `README.txt`, and `conf`.
 
-### 10.1. Xem ZIP mà không giải nén
+### 10.1. Inspecting the ZIP Without Extracting
 
-Vì đang dùng JDK 17, có thể dùng lệnh `jar tf` để liệt kê ZIP:
+Since we are using JDK 17, you can list the ZIP with `jar tf`:
 
 ```bash
 jar tf build/distributions/distribution-demo-1.0.0.zip
 ```
 
-Các đường dẫn quan trọng cần thấy trong output:
+Key paths to look for in the output:
 
 ```text
 distribution-demo-1.0.0/bin/distribution-demo
@@ -756,13 +756,13 @@ distribution-demo-1.0.0/README.txt
 distribution-demo-1.0.0/conf/example.properties
 ```
 
-Đây là **các entry cần kiểm chứng**, không phải toàn bộ output/entry ordering bắt buộc: ZIP có thể chứa các thư mục entries và metadata khác. Nếu plugin/Gradle đổi tên archive hoặc dùng thêm dependency, danh sách thực có thể dài hơn.
+These are **entries to verify**, not the entire output or required ordering: the ZIP may include directory entries and other metadata. If plugins/Gradle rename the archive or dependencies are added, the actual list may be longer.
 
-Nếu `jar` trên PATH là JDK khác nhưng vẫn hỗ trợ đọc ZIP, công cụ có thể liệt kê file; hãy kiểm tra `jar --help` và JDK cài trên máy khi cần.
+If `jar` on `PATH` belongs to another JDK that still reads ZIPs, it can list entries; check `jar --help` and installed JDKs if needed.
 
-### 10.2. Giải nén và chạy như người nhận
+### 10.2. Extracting and Running Like a Recipient
 
-Linux/macOS với `unzip` đã cài:
+Linux/macOS with `unzip` installed:
 
 ```bash
 mkdir -p staging
@@ -770,7 +770,7 @@ unzip -q build/distributions/distribution-demo-1.0.0.zip -d staging
 ./staging/distribution-demo-1.0.0/bin/distribution-demo gradle
 ```
 
-Stdout của app:
+App stdout:
 
 ```text
 Hello, Gradle!
@@ -784,62 +784,62 @@ Expand-Archive -Path build\distributions\distribution-demo-1.0.0.zip -Destinatio
 .\staging\distribution-demo-1.0.0\bin\distribution-demo.bat gradle
 ```
 
-Nếu chạy Unix script gặp lỗi permission sau khi giải nén bằng công cụ không bảo toàn executable flag, kiểm tra quyền và dùng `chmod +x` cho script đã xác nhận nguồn trước khi thực thi. Đừng dùng `chmod -R 777` hoặc tắt chính sách bảo vệ hệ thống chỉ để vượt lỗi permissions.
+If running the Unix script hits a permission error after extracting with a tool that drops execute bits, inspect permissions and run `chmod +x` on the verified script before executing. Never use `chmod -R 777` or disable system security protections just to bypass permission errors.
 
-### 10.3. ZIP không phải installer và không phải fat JAR
+### 10.3. A ZIP Is Neither an Installer Nor a Fat JAR
 
-Một ZIP distribution khác:
+A ZIP distribution differs from:
 
-- **Installer GUI/OS package:** có thể cần MSI, DEB, RPM hoặc công cụ riêng.
-- **Native executable:** cần cơ chế đóng gói runtime/launcher đặc thù.
-- **Fat/uber JAR:** gộp dependency classes vào một JAR; Distribution plugin mặc định dùng nhiều JAR trong `lib`.
-- **Container image:** chứa filesystem layers và runtime/container configuration, thường do Docker/OCI tooling tạo.
+- **GUI/OS installer packages:** may require MSI, DEB, RPM, or dedicated packagers.
+- **Native executables:** require specialized runtime/launcher packaging.
+- **Fat/uber JARs:** merge dependency classes into one JAR; the Distribution plugin defaults to separate JARs under `lib`.
+- **Container images:** package filesystem layers and container/runtime configuration, usually built via Docker/OCI tooling.
 
-Với ứng dụng JVM truyền thống, ZIP distribution cung cấp cách giao **một gói có cấu trúc chạy được**, mà không cần đóng tất cả dependencies vào một JAR. Nó vẫn cần Java runtime được hỗ trợ trên máy đích.
+For traditional JVM applications, a ZIP distribution provides a **structured, runnable bundle** without packing all dependencies into one JAR. It still requires a supported Java runtime on the target machine.
 
-## 11. Task `distTar` và `assembleDist`
+## 11. `distTar` and `assembleDist`
 
-`distTar` tạo TAR của main distribution:
+`distTar` creates a TAR of the main distribution:
 
 ```bash
 ./gradlew distTar --console=plain
 ```
 
-Một file tương ứng thường nằm dưới `build/distributions`, ví dụ:
+A corresponding file appears under `build/distributions`, for example:
 
 ```text
 build/distributions/distribution-demo-1.0.0.tar
 ```
 
-Có thể liệt kê với công cụ tar tương thích:
+List it with a compatible `tar` tool:
 
 ```bash
 tar -tf build/distributions/distribution-demo-1.0.0.tar
 ```
 
-`assembleDist` yêu cầu cả ZIP và TAR:
+`assembleDist` requests both ZIP and TAR:
 
 ```bash
 ./gradlew assembleDist --console=plain
 ```
 
-Khi chỉ cần ZIP, `distZip` thường tiết kiệm công việc đóng gói hơn. Khi cần cả hai format để phát hành, `assembleDist` hoặc `assemble` phù hợp hơn.
+When only a ZIP is needed, `distZip` saves packaging work. When both formats are needed for a release, `assembleDist` or `assemble` is a better fit.
 
-### 11.1. Khi chạy `assemble` và `build`
+### 11.1. Running `assemble` and `build`
 
-Application plugin kéo theo Distribution plugin và các archive tasks được nối vào lifecycle `assemble`. Vì vậy với project này, `./gradlew assemble` có thể tạo cả application JAR, ZIP và TAR; `./gradlew build` còn bao gồm verification tasks qua `check`.
+The Application plugin pulls in the Distribution plugin, wiring archive tasks into the `assemble` lifecycle task. Thus for this project, `./gradlew assemble` builds the application JAR, ZIP, and TAR; `./gradlew build` also runs verification tasks via `check`.
 
-Không suy ra `distZip` tự chạy `test`: `distZip` cần artifacts và launcher, nhưng **không mặc định là quality gate**. Một pipeline tốt nên chạy:
+Do not assume `distZip` automatically runs `test`: `distZip` needs artifacts and launchers, yet **is not a quality gate by default**. A solid pipeline runs:
 
 ```bash
 ./gradlew clean check distZip --console=plain
 ```
 
-Lệnh trên yêu cầu verification và tạo ZIP trong một invocation. CI phải dựa vào exit code để chặn upload nếu bước chất lượng thất bại, đồng thời có thể lưu test reports theo policy.
+This runs verification and creates the ZIP in one invocation. CI should check the exit code to block uploads if verification fails, and store test reports per policy.
 
-## 12. Đổi tên ứng dụng và thư mục scripts
+## 12. Renaming the Application and Scripts Directory
 
-Application plugin cung cấp các thuộc tính như `applicationName` và `executableDir`.
+The Application plugin provides properties such as `applicationName` and `executableDir`.
 
 ### 12.1. `applicationName`
 
@@ -861,9 +861,9 @@ application {
 }
 ```
 
-`applicationName` mặc định là `project.name`. Khi đổi, generated scripts thường có tên mới, ví dụ `greeter` và `greeter.bat`. Biến environment ứng dụng cũng đổi thành `GREETER_OPTS`.
+`applicationName` defaults to `project.name`. Changing it updates the generated script names—for example, `greeter` and `greeter.bat`. The application environment variable also changes to `GREETER_OPTS`.
 
-**Không áp dụng đoạn này vào project thực hành ở mục 7 nếu còn dùng đường dẫn cũ `bin/distribution-demo`.** Đây là một phương án tùy chỉnh riêng; sau khi đổi app name, phải kiểm tra output scripts và archive/distribution naming mà Gradle thực tạo.
+**Do not apply this snippet to the section 7 practice project if you still expect the old `bin/distribution-demo` path.** This is a separate customization option; after renaming the app, verify actual script names and archive/distribution naming generated by Gradle.
 
 ### 12.2. `executableDir`
 
@@ -875,14 +875,14 @@ application {
 }
 ```
 
-Khi cấu hình như vậy, launcher được đặt dưới `scripts` trong distribution thay vì `bin`. Tất cả hướng dẫn vận hành phải đổi tương ứng, ví dụ:
+With this setting, launchers are placed under `scripts` inside the distribution instead of `bin`. All operational instructions must be updated accordingly, for example:
 
 ```text
 .../scripts/distribution-demo
 .../scripts/distribution-demo.bat
 ```
 
-Không nhầm `executableDir` với `src/main/java` hoặc thư mục output của compiled classes. Nó là **đường dẫn launcher bên trong distribution**.
+Do not confuse `executableDir` with `src/main/java` or compiled classes output directories. It specifies the **launcher directory inside the distribution**.
 
 ### 12.3. `applicationDefaultJvmArgs`
 
@@ -897,11 +897,11 @@ application {
 }
 ```
 
-Đây là các JVM flags mặc định được đưa vào `run` và start scripts. Đừng đặt credential nhạy cảm trực tiếp trong `applicationDefaultJvmArgs` vì generated scripts có thể chứa cờ đó. Các giá trị nhạy cảm nên được cấp ở runtime qua cơ chế được quản lý.
+These are default JVM flags injected into `run` and start scripts. Never put sensitive credentials directly in `applicationDefaultJvmArgs`, because the generated scripts will embed those flags. Sensitive values must be supplied at runtime through managed mechanisms.
 
-## 13. Thêm một named distribution khác
+## 13. Adding Another Named Distribution
 
-Distribution plugin cho phép nhiều distributions. Ví dụ project đã áp dụng `application` và muốn có một gói riêng chứa tài liệu vận hành:
+The Distribution plugin supports multiple distributions. Suppose a project with `application` applied also wants a separate bundle containing operations documentation:
 
 ```kotlin
 distributions {
@@ -915,33 +915,33 @@ distributions {
 }
 ```
 
-Các task bổ sung có thể là:
+The additional tasks can include:
 
-- `opsDistZip`: ZIP của distribution `ops`.
-- `opsDistTar`: TAR của distribution `ops`.
-- `assembleOpsDist`: tạo cả ZIP và TAR.
-- `installOpsDist`: dựng thư mục install riêng.
+- `opsDistZip`: ZIP of the `ops` distribution.
+- `opsDistTar`: TAR of the `ops` distribution.
+- `assembleOpsDist`: builds both ZIP and TAR.
+- `installOpsDist`: builds its separate install directory.
 
-**Quan trọng:** một named distribution mới không tự được mặc định cấu hình giống hệt Application plugin `main` distribution. Nếu muốn gói `ops` cũng có application JAR/start scripts/runtime libraries, phải thêm/định nghĩa content một cách chủ đích. Đoạn trên chỉ minh họa một gói tài liệu, không phải một launcher đầy đủ thứ hai.
+**Important:** a new named distribution is not preconfigured like the Application plugin's `main` distribution. If you want `ops` to also contain the application JAR, start scripts, and runtime libraries, you must configure its contents explicitly. The snippet above illustrates a documentation bundle, not a second full launcher distribution.
 
-Tên archive của distribution phụ như `ops` thường chứa cả project name và distribution name, ví dụ `distribution-demo-ops-1.0.0.zip`. Khi đã custom distributionBaseName hoặc archive naming, cần dùng output thực tế.
+Archive names for secondary distributions like `ops` normally include both project name and distribution name, e.g., `distribution-demo-ops-1.0.0.zip`. If you customize `distributionBaseName` or archive naming, verify the actual output.
 
-### 13.1. Khi nào nên dùng distribution phụ?
+### 13.1. When Should You Use a Secondary Distribution?
 
-Ví dụ:
+Examples:
 
-- Gói tài liệu offline hoặc sample config riêng.
-- Gói scripts triển khai khác bản application.
-- Gói công cụ vận hành cho một nhóm người dùng khác.
-- Gói tài nguyên không nên đưa vào ZIP chạy ứng dụng.
+- A separate offline documentation or sample config bundle.
+- Deployment scripts distinct from the application package.
+- Operational tooling aimed at a different audience.
+- Assets that should not bloat the application runtime ZIP.
 
-Nếu chỉ cần thêm `README.txt` hoặc `conf/example.properties` vào main distribution, dùng `src/dist`/`distributions.main.contents` đơn giản hơn việc tạo distribution mới.
+If you only need to add `README.txt` or `conf/example.properties` to the main distribution, using `src/dist` or `distributions.main.contents` is simpler than creating a new distribution.
 
-## 14. Runtime dependencies được đưa vào `lib` như thế nào?
+## 14. How Runtime Dependencies Reach `lib`
 
-Khi sử dụng Application plugin, main distribution lấy **runtime dependencies** của application cùng JAR đã build để đưa vào `lib`.
+When using the Application plugin, the main distribution collects the application's **runtime dependencies** alongside the built JAR into `lib`.
 
-Ví dụ:
+Example:
 
 ```kotlin
 dependencies {
@@ -949,9 +949,9 @@ dependencies {
 }
 ```
 
-Thư viện này được cần cả lúc compile và chạy, nên hiện diện trong runtime classpath/distribution.
+This library is needed at both compile time and runtime, so it appears on the runtime classpath and in the distribution.
 
-Nếu một dependency chỉ cần khi chạy, có thể dùng:
+If a dependency is only needed at runtime, use:
 
 ```kotlin
 dependencies {
@@ -959,9 +959,9 @@ dependencies {
 }
 ```
 
-Đây là **tọa độ minh họa**, không xác nhận artifact giả đó tồn tại trong repository. `runtimeOnly` có nghĩa là dependency được thêm vào runtime classpath chứ không phải compile classpath. Để thực hành, giữ dependency `commons-lang3` thật trong ví dụ.
+This is an **illustrative coordinate**, not claiming such a dummy artifact exists in a repository. `runtimeOnly` adds the dependency to the runtime classpath without exposing it on the compile classpath. For the hands-on exercise, keep the real `commons-lang3` dependency.
 
-Ngược lại:
+Conversely:
 
 ```kotlin
 dependencies {
@@ -969,11 +969,11 @@ dependencies {
 }
 ```
 
-được dùng cho test, không mặc định sao chép vào main application distribution chỉ vì nó tồn tại trong build. Khi JUnit không phải runtime dependency của app, file JUnit không cần xuất hiện trong `lib` của bản phân phối.
+is for tests and is not copied into the main application distribution just because it exists in the build. Since JUnit is not an app runtime dependency, JUnit JARs do not belong in the distribution's `lib`.
 
-### 14.1. Project dependencies trong multi-project
+### 14.1. Project Dependencies in a Multi-Project Build
 
-Nếu ứng dụng `:app` phụ thuộc project thư viện nội bộ `:core`:
+If application `:app` depends on an internal library project `:core`:
 
 ```kotlin
 dependencies {
@@ -981,44 +981,44 @@ dependencies {
 }
 ```
 
-Gradle sử dụng variant/output phù hợp của `:core` để tạo runtime classpath. Distribution của `:app` cần mang theo những JAR/output phù hợp ở runtime, nếu Application plugin và các project được cấu hình đúng. Đừng copy thủ công vài class files từ `:core` vào `src/dist/lib` khi project dependencies đã biểu đạt quan hệ producer–consumer.
+Gradle uses the appropriate variant/output of `:core` to populate the runtime classpath. `:app`'s distribution carries the required runtime JARs/outputs when the Application plugin and projects are configured properly. Never manually copy `.class` files from `:core` into `src/dist/lib` when project dependencies already model the producer–consumer relationship.
 
-Ví dụ này là **mảnh cấu hình trong multi-project đã include `:core`**, không phải áp dụng vào project một module của mục 7.
+This example is a **configuration fragment for a multi-project build including `:core`**, not for the single-module project in section 7.
 
-### 14.2. Xung đột JAR names hoặc runtime versions
+### 14.2. Colliding JAR Names or Runtime Versions
 
-Nếu `lib` chứa các JAR có class trùng nhau, version không tương thích hoặc hai artifact cùng tên gây collision, launcher có thể chạy sai hoặc build distribution fail. Hãy kiểm tra `runtimeClasspath` bằng:
+If `lib` ends up with JARs holding duplicate classes, incompatible versions, or colliding filenames, the launcher can misbehave or distribution packaging can fail. Inspect `runtimeClasspath` with:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-Không nên giải quyết classpath conflict bằng cách đặt ngẫu nhiên các JAR vào `src/dist/lib`. Gradle dependency resolution, constraints/platform/locking và phiên bản được chọn mới là nơi cần xử lý quan hệ dependency.
+Never resolve classpath conflicts by dropping arbitrary JARs into `src/dist/lib`. Gradle dependency resolution, constraints/platforms/locking, and selected versions are where dependency relationships belong.
 
-### 14.3. Vì sao `java -jar` không đủ trong nhiều trường hợp?
+### 14.3. Why `java -jar` Is Insufficient in Many Cases
 
-`./gradlew jar` tạo application JAR. Nhưng:
+`./gradlew jar` builds the application JAR. However:
 
-- JAR thường không tự bao gồm các third-party runtime dependencies.
-- Manifest `Main-Class` không nhất thiết đã được cấu hình theo ý định chạy trực tiếp.
-- JVM cần classpath/module path đúng.
-- JVM options/args có thể cần cấu hình.
+- The JAR normally does not include third-party runtime dependencies.
+- Manifest `Main-Class` is not necessarily configured for direct execution.
+- The JVM needs the proper classpath/module path.
+- JVM options and arguments may need configuration.
 
-Vì vậy, `java -jar build/libs/distribution-demo-1.0.0.jar` **không phải phép thử tương đương** với generated start script. Với ví dụ có commons-lang3, ngay cả khi JAR có main manifest, chạy riêng JAR mà không cung cấp dependency có thể gặp `NoClassDefFoundError`. Hãy thử `installDist` hoặc ZIP đã giải nén để kiểm tra gói phân phối đúng nghĩa.
+Therefore, `java -jar build/libs/distribution-demo-1.0.0.jar` **is not an equivalent check** to running the generated start script. For the example using `commons-lang3`, even if the JAR defines `Main-Class`, running the JAR alone without supplying the dependency throws `NoClassDefFoundError`. Always test `installDist` or the extracted ZIP to verify the real distribution package.
 
-## 15. Kiểm tra sự tương thích Java trên máy đích
+## 15. Checking Java Compatibility on Target Machines
 
-Với ứng dụng Java 17 trong ví dụ:
+With the Java 17 application in this example:
 
-- Java toolchain 17 được dùng để compile.
-- Output classes có thể yêu cầu runtime Java 17, trừ khi cấu hình release target thấp hơn rõ ràng và code/dependencies tương thích.
-- ZIP chứa start scripts và JAR, **không chứa JVM** theo mặc định.
-- Generated script sẽ tìm JVM trên máy đích theo cấu hình/biến môi trường/`PATH` tùy script.
+- Java toolchain 17 is used to compile.
+- Output classes may require a Java 17 runtime unless a lower release target is explicitly configured and code/dependencies remain compatible.
+- The ZIP contains start scripts and JARs, **no JVM** by default.
+- The generated script locates a JVM on the target machine via configuration, environment variables, or `PATH`.
 
-Nếu người dùng có Java 11 nhưng application JAR biên dịch cho Java 17, có thể gặp `UnsupportedClassVersionError`. Không sửa lỗi đó bằng cách chỉ đổi `executableDir` hoặc chạy `distZip` lại: phải chọn đúng Java baseline/runtime hoặc biên dịch với target phù hợp.
+If a user has Java 11 while the application JAR was compiled for Java 17, they may hit `UnsupportedClassVersionError`. Do not try to fix that by changing `executableDir` or re-running `distZip`: either provide a compatible Java runtime or compile targeting a lower baseline.
 
-### 15.1. Kiểm tra JVM trước khi chạy distribution
+### 15.1. Checking the JVM Before Running a Distribution
 
 Linux/macOS:
 
@@ -1034,33 +1034,33 @@ java -version
 .\build\install\distribution-demo\bin\distribution-demo.bat gradle
 ```
 
-Nếu `java -version` ở terminal khác JVM script chọn qua `JAVA_HOME` hoặc script environment, hãy kiểm tra `JAVA_HOME` và việc script thực thi. Đừng suy ra “build bằng JDK 17” chứng minh máy deploy có Java 17.
+If `java -version` in the terminal differs from the JVM selected by the script via `JAVA_HOME` or script environment, inspect `JAVA_HOME` and script execution. Do not assume "built with JDK 17" guarantees the deployment machine has Java 17.
 
-### 15.2. Distribution và Docker image
+### 15.2. Distributions and Docker Images
 
-Khi tạo container image, có thể đưa distribution ZIP hoặc thư mục đã install vào image **có Java runtime phù hợp**. Nhưng Application plugin **không tự build Docker image**; đó là công việc Docker/OCI tooling hoặc plugin khác. Phải kiểm tra user permissions, executable flags, layer caching, secret injection và CVE của runtime image riêng.
+When building container images, you can copy the distribution ZIP or installed directory into an image **providing a compatible Java runtime**. However, the Application plugin **does not build Docker images**; that belongs to Docker/OCI tooling or another plugin. Check user permissions, execute bits, layer caching, secret injection, and base image CVEs separately.
 
 ### 15.3. Java Module System
 
-Nếu ứng dụng có `module-info.java` và dùng module path, Application plugin có hỗ trợ mô hình modular application với `mainModule` phù hợp. Đây là một nhánh triển khai khác với classpath demo. Không chép tùy tiện `mainModule` khi project chưa có module descriptor; cần kiểm tra tên module, exports/requires và quy tắc reflective access. Launcher Java modular có thể đòi runtime flags khác; kiểm thử distribution trên máy đích.
+If an application uses `module-info.java` and the module path, the Application plugin supports modular applications via `mainModule`. That is a distinct deployment path from the classpath demo. Never copy `mainModule` blindly into a project without a module descriptor; check module names, exports/requires, and reflective access rules. Modular Java launchers may also need extra runtime flags; test the distribution on target hosts.
 
-## 16. Reproducible archives và phân phối qua CI
+## 16. Reproducible Archives and CI Distribution
 
-Một mục tiêu quan trọng là cùng source/dependency/configuration tạo được distribution đáng tin và kiểm tra được.
+An important goal is ensuring identical sources, dependencies, and configuration yield reliable, verifiable distributions.
 
-### 16.1. Cố định version đầu ra
+### 16.1. Pinning Output Versions
 
-Trong ví dụ:
+In the example:
 
 ```kotlin
 version = "1.0.0"
 ```
 
-Version giúp tên artifact có thể dự đoán và phân biệt release. Đừng nhúng trực tiếp timestamp ngẫu nhiên hoặc đường dẫn cá nhân vào JAR/resources/scripts nếu muốn byte-for-byte reproducibility.
+Versioning makes artifact names predictable and distinguishes releases. Never embed random timestamps or personal machine paths into JARs, resources, or scripts if byte-for-byte reproducibility is required.
 
-### 16.2. Cấu hình reproducible archive metadata
+### 16.2. Configuring Reproducible Archive Metadata
 
-Mảnh Kotlin DSL thường dùng với archive tasks:
+Common Kotlin DSL fragment for archive tasks:
 
 ```kotlin
 tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>()
@@ -1070,13 +1070,13 @@ tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>()
     }
 ```
 
-Đây là **mảnh bổ sung tùy chọn** để kiểm soát timestamps và file ordering trong archives theo API của Gradle. Nó không tự đảm bảo mọi byte giống nhau nếu có metadata động, nội dung sinh không ổn định, nguồn dependency thay đổi hoặc plugin chèn timestamp khác.
+This is an **optional supplementary fragment** to control archive timestamps and file ordering using Gradle's API. It does not by itself guarantee identical bytes if dynamic metadata, unstable generated content, changing dependency sources, or timestamp-injecting plugins exist.
 
-Kiểm tra `SHA-256`/checksum trên CI khi cần bảo đảm artifact không bị thay đổi giữa các bước. Cũng cần kiểm soát dependency versions, repository, toolchain và Gradle Wrapper để tăng tính tái lập.
+Check `SHA-256` checksums in CI when verifying artifacts remain unaltered across stages. Also control dependency versions, repositories, toolchains, and the Gradle Wrapper for stronger reproducibility.
 
-### 16.3. Quy trình CI đề xuất
+### 16.3. Recommended CI Workflow
 
-Lệnh trên Linux/macOS:
+Commands on Linux/macOS:
 
 ```bash
 ./gradlew --version
@@ -1084,22 +1084,22 @@ Lệnh trên Linux/macOS:
 jar tf build/distributions/distribution-demo-1.0.0.zip
 ```
 
-Sau đó pipeline có thể:
+Next, the pipeline can:
 
-1. Xác minh task `test` và quality checks thực sự chạy/đạt.
-2. Kiểm tra ZIP chứa `bin`, `lib`, các tài liệu bắt buộc.
-3. Giải nén ZIP ở thư mục sạch và chạy launcher bằng Java runtime chuẩn.
-4. Kiểm tra stdout/exit code và log lỗi có ý nghĩa.
-5. Tạo SHA-256/checksum và lưu với artifact.
-6. Upload **ZIP đã kiểm tra** vào artifact repository hoặc release storage.
-7. Đảm bảo người deploy tải đúng artifact hash, không tự build lại từ môi trường khác.
-8. Không upload toàn bộ workspace nếu có file nhạy cảm hoặc dữ liệu test riêng.
+1. Confirm `test` and quality checks actually ran and passed.
+2. Verify the ZIP contains `bin`, `lib`, and required docs.
+3. Extract the ZIP into a clean directory and run the launcher with the standard Java runtime.
+4. Check stdout, exit code, and meaningful logs.
+5. Generate and store a SHA-256 checksum alongside the artifact.
+6. Upload **the verified ZIP** to an artifact repository or release storage.
+7. Ensure deployers download the exact verified artifact hash rather than rebuilding in another environment.
+8. Never upload the entire workspace if it holds sensitive files or private test data.
 
-**Bước `distZip` không tự kiểm chứng test.** CI nên yêu cầu `check` riêng hoặc chạy `build` khi phù hợp; nếu chỉ chạy `distZip`, một build có thể tạo archive dù unit tests chưa được yêu cầu chạy.
+**The `distZip` step does not verify tests automatically.** CI must request `check` explicitly or run `build` as appropriate; running only `distZip` can produce an archive even if unit tests never ran.
 
-### 16.4. Vì sao không nên build lại cho từng môi trường?
+### 16.4. Why You Should Not Rebuild per Environment
 
-Một chiến lược là **build once, deploy many**:
+One reliable strategy is **build once, deploy many**:
 
 ```text
 Source + reviewed dependencies
@@ -1119,11 +1119,11 @@ Source + reviewed dependencies
   config          config
 ```
 
-Cấu hình nhạy cảm (DB password, access tokens, private keys) nên được cấp ở **runtime**, không dùng `src/dist` hoặc `applicationDefaultJvmArgs` để đóng gói secret vào ZIP. Một archive có thể bị upload, cache, sao chép và truy cập bởi nhiều người hơn máy deploy.
+Sensitive configuration (DB passwords, access tokens, private keys) should be supplied at **runtime**, never packaged into the ZIP via `src/dist` or `applicationDefaultJvmArgs`. Archives are typically uploaded, cached, copied, and accessible to far more systems than the production host.
 
-## 17. Bảo mật distribution và quyền file
+## 17. Distribution Security and File Permissions
 
-Distribution artifacts thường có quyền đọc rộng hơn secret store. Những file không nên đưa vào `src/dist` hoặc distribution:
+Distribution artifacts generally have broader read access than a secret store. Files that must never go into `src/dist` or a distribution:
 
 ```text
 src/dist/.env
@@ -1133,57 +1133,57 @@ src/dist/conf/application-prod-with-password.properties
 src/dist/secret-token.txt
 ```
 
-Nếu có dữ liệu nhạy cảm trong ZIP, đổi tên file hoặc nén không làm nó an toàn. Người nhận có thể giải nén và đọc nội dung. Nên:
+If sensitive data is inside a ZIP, renaming or compressing the file does not make it secure. Anyone receiving it can extract and read its contents. Instead:
 
-- Chỉ đóng gói cấu hình mẫu **không chứa credential**.
-- Kiểm tra contents bằng `jar tf` và scan file đã render.
-- Đặt token ở runtime environment, secret manager hoặc volume được quản lý.
-- Không đưa secret vào `applicationDefaultJvmArgs` hoặc viết thẳng vào scripts.
-- Không upload test fixtures chứa credential thật.
-- Giới hạn artifact retention và quyền tải bản release.
-- Nếu đã lộ secret, cần rotate/revoke và xử lý các bản archive/log/cache đã phát hành; chỉ xóa bản local là chưa đủ.
+- Package only sample configurations **free of credentials**.
+- Inspect contents with `jar tf` and scan rendered files.
+- Supply tokens via runtime environment, a secret manager, or managed volumes.
+- Never put secrets in `applicationDefaultJvmArgs` or hardcode them into scripts.
+- Never ship test fixtures containing real credentials.
+- Restrict artifact retention and download permissions for releases.
+- If a secret has leaked, rotate/revoke it and purge published archives, logs, and caches; deleting only the local file is insufficient.
 
-### 17.1. Đường dẫn có dấu cách và tên file đặc biệt
+### 17.1. Paths with Spaces and Special Filenames
 
-Generated scripts thường xử lý các đường dẫn tương đối và các trường hợp đường dẫn có dấu cách tốt hơn script tùy viết vội. Tuy nhiên, mọi tùy chỉnh thủ công có thể làm hỏng quoting.
+Generated scripts generally handle relative paths and spaces in paths better than hastily handwritten scripts. Still, manual template customizations can break quoting.
 
-Trong CI, nên thử cài distribution vào đường dẫn có dấu cách trên Windows và Unix-like nếu sản phẩm phục vụ cả hai hệ điều hành. Không hardcode `/home/user/app/lib` hoặc `C:\app\lib` trong script được phân phối đa nền tảng.
+In CI, test installing the distribution into a path containing spaces on both Windows and Unix-like systems if both platforms are supported. Never hardcode `/home/user/app/lib` or `C:\app\lib` in cross-platform distributed scripts.
 
-### 17.2. Quyền executable trên Unix
+### 17.2. Execute Permissions on Unix
 
-Unix launcher cần quyền thực thi thích hợp sau khi giải nén/copy. Công cụ ZIP/TAR và hệ điều hành có thể xử lý permission metadata khác nhau. Nếu `Permission denied`, kiểm tra quyền thực thi và nguồn archive. Không đặt quyền quá rộng cho cả thư mục `lib` hoặc file config chỉ để chạy được một script.
+The Unix launcher needs appropriate execute permissions after extraction or copying. ZIP/TAR tools and operating systems handle permission metadata differently. If `Permission denied` occurs, inspect execute bits and the source archive. Never grant overly broad permissions across `lib` or config files just to get a script running.
 
-## 18. Lỗi phổ biến khi dùng Application distribution
+## 18. Common Errors When Using Application Distributions
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `Task 'run' not found` | Chưa áp dụng `application` ở đúng project | Kiểm tra `plugins` và project path |
-| `No main class specified` | `application.mainClass` thiếu hoặc rỗng | Cấu hình fully qualified class name |
-| `ClassNotFoundException: demo.Main` | Package/class name sai hoặc JAR thiếu class | Kiểm tra `src/main/java`, `jar tf` |
-| `NoClassDefFoundError: StringUtils` | Thiếu runtime JAR hoặc phân phối bị copy thiếu `lib` | Xem `runtimeClasspath` và distribution `lib` |
-| `run` chạy được nhưng installed script lỗi | Script/classpath/extras/working dir khác cách chạy Gradle | Kiểm tra `installDist` và launcher |
-| `startScripts` thành công nhưng ứng dụng không chạy | Generator không luôn xác minh main class có tồn tại | Chạy thật sau `installDist` |
-| Script báo `JAVA_HOME is set to an invalid directory` | Máy đích cấu hình `JAVA_HOME` sai | Sửa runtime environment/JDK path |
-| `UnsupportedClassVersionError` | JVM đích quá cũ so với bytecode | Cung cấp Java runtime phù hợp hoặc đổi Java baseline |
-| `Permission denied` khi chạy script Unix | Thiếu executable bit sau giải nén/copy | Kiểm tra chmod/permissions và tool archive |
-| `distZip` có JAR nhưng thiếu README | File không nằm `src/dist` hoặc CopySpec sai | Kiểm tra source/path và `jar tf ZIP` |
-| App không tự đọc `conf/example.properties` | File distribution extra không tự là resource trên classpath | Viết runtime config reader rõ ràng |
-| `installDist` xóa file có sẵn ở destination | `Sync` đồng bộ thư mục và loại file ngoài nguồn | Không trỏ destination tới thư mục dữ liệu |
-| `distZip` tạo thành công nhưng test fail khi chạy riêng | Packaging không tự là verification gate | CI chạy `check` trước publish |
-| Script có tên khác `distribution-demo` | `applicationName` hoặc project name đổi | Kiểm tra output `build/scripts`/`bin` |
-| Script nằm ngoài `bin` | `executableDir` đã được tùy chỉnh | Kiểm tra application extension |
-| `distZip` có hai bản cùng thư viện | Đưa JAR thủ công vào `src/dist/lib` và dependency runtime | Loại cách copy trùng, dùng dependency graph |
-| ZIP và TAR khác nội dung kỳ vọng | Customization/chế độ lọc/permissions khác | So sánh danh sách entries của hai archive |
-| `distZip` tạo sai tên archive so với CI | Project/version/archive base name đã đổi | Đọc `build/distributions` thay vì hardcode ngầm |
-| `check` không chạy khi chỉ gọi `distZip` | `distZip` thiên về packaging, không phải quality gate | Yêu cầu `check` trong pipeline |
-| Build quá chậm vì tạo cả ZIP/TAR | Gọi `assemble`/`build` khi chỉ cần một archive | Dùng `distZip` riêng sau `check` |
-| Windows script dùng đường dẫn sai | Quoting hoặc script template custom hỏng | Thử trên Windows, phục hồi default template |
-| Thư viện Java 21 nằm trong distribution Java 17 | Dependency JVM target không tương thích | Xem runtime graph/variant/Java baseline |
-| File cấu hình bí mật lộ trong ZIP | Vô tình đưa vào `src/dist` hay CopySpec | Rotate secret, thu hồi artifact và sửa pipeline |
+| `Task 'run' not found` | `application` not applied to the right project | Check `plugins` and project path |
+| `No main class specified` | `application.mainClass` missing or empty | Configure fully qualified class name |
+| `ClassNotFoundException: demo.Main` | Wrong package/class name or JAR missing class | Inspect `src/main/java` and `jar tf` |
+| `NoClassDefFoundError: StringUtils` | Missing runtime JAR or distribution copied without `lib` | Inspect `runtimeClasspath` and distribution `lib` |
+| `run` succeeds yet installed script fails | Scripts/classpath/extras/working dir differ from Gradle run | Test `installDist` and launcher |
+| `startScripts` succeeds yet app fails to launch | Generator does not always verify main class exists | Run actual script after `installDist` |
+| Script reports `JAVA_HOME is set to an invalid directory` | Target machine has invalid `JAVA_HOME` | Fix runtime environment / JDK path |
+| `UnsupportedClassVersionError` | Target JVM is older than bytecode | Supply compatible Java runtime or adjust Java baseline |
+| `Permission denied` running Unix script | Missing execute bit after extraction/copy | Check `chmod`/permissions and archive tooling |
+| `distZip` contains JAR yet misses README | File not in `src/dist` or wrong `CopySpec` | Check source/path and `jar tf ZIP` |
+| App does not read `conf/example.properties` automatically | Extra distribution files are not classpath resources | Implement explicit runtime config reader |
+| `installDist` deletes existing files at destination | `Sync` mirrors directory and removes unowned files | Never point destination at data directories |
+| `distZip` succeeds yet tests fail when run separately | Packaging is not automatically a verification gate | Run `check` in CI before publishing |
+| Script name differs from `distribution-demo` | `applicationName` or project name changed | Inspect `build/scripts`/`bin` outputs |
+| Scripts appear outside `bin` | `executableDir` customized | Inspect `application` extension |
+| `distZip` has two copies of the same library | Manually placed JAR in `src/dist/lib` alongside runtime dependency | Remove duplicate copy; rely on dependency graph |
+| ZIP and TAR differ from expected contents | Differing customizations/filters/permissions | Compare entry listings of both archives |
+| `distZip` produces different archive name than CI expects | Project/version/archive base name changed | Inspect `build/distributions` instead of hardcoding |
+| `check` does not run when invoking only `distZip` | `distZip` is packaging, not a quality gate | Require `check` in pipeline |
+| Build is slow creating both ZIP and TAR | Invoking `assemble`/`build` when only one archive is needed | Invoke `distZip` directly after `check` |
+| Windows script uses broken paths | Quoting or custom script template broken | Test on Windows; revert to default template |
+| Java 21 library ends up in Java 17 distribution | Incompatible dependency JVM target | Check runtime graph/variants/Java baseline |
+| Secret config file leaked in ZIP | Accidentally placed in `src/dist` or `CopySpec` | Rotate secret, retract artifact, fix pipeline |
 
-## 19. Quy trình debug theo từng bước
+## 19. Step-by-Step Debugging Workflow
 
-### 19.1. Xác nhận project và task names
+### 19.1. Confirm Project and Task Names
 
 ```bash
 ./gradlew tasks --all
@@ -1192,17 +1192,17 @@ Unix launcher cần quyền thực thi thích hợp sau khi giải nén/copy. C�
 ./gradlew help --task distZip
 ```
 
-Nếu là multi-project, dùng đường dẫn task đầy đủ như `:app:distZip`, `:app:installDist`. Không mặc định chạy root task mà project con chưa được áp dụng plugin.
+For multi-project builds, use fully qualified task paths such as `:app:distZip` and `:app:installDist`. Do not invoke root tasks assuming subprojects all share the plugin.
 
-### 19.2. Xem graph mà chưa thực thi
+### 19.2. Inspect the Task Graph Without Executing
 
 ```bash
 ./gradlew distZip --dry-run --console=plain
 ```
 
-`--dry-run` cho biết kế hoạch tasks, nhưng không tạo ZIP hoặc xác nhận launcher chạy đúng. Không dùng `--dry-run` như một cách kiểm thử sản phẩm đóng gói.
+`--dry-run` prints planned tasks without creating the ZIP or verifying launchers. Never treat `--dry-run` as a test of packaged deliverables.
 
-### 19.3. Thử bước nhỏ nhất gây lỗi
+### 19.3. Isolate the Smallest Failing Step
 
 ```bash
 ./gradlew compileJava --console=plain
@@ -1212,91 +1212,91 @@ Nếu là multi-project, dùng đường dẫn task đầy đủ như `:app:dist
 ./gradlew distZip --console=plain
 ```
 
-Nếu `compileJava` lỗi: kiểm tra JDK/toolchain/source. Nếu `startScripts` lỗi: kiểm tra `mainClass`, Application extension và metadata/task settings. Nếu `installDist` lỗi: kiểm tra CopySpec/destination/file collisions. Nếu `distZip` lỗi: kiểm tra file paths, duplicate entries/permissions/archive settings.
+If `compileJava` fails: check JDK/toolchain/sources. If `startScripts` fails: check `mainClass`, `application` extension, and metadata/task settings. If `installDist` fails: check `CopySpec`/destination/file collisions. If `distZip` fails: check file paths, duplicate entries, permissions, or archive settings.
 
-### 19.4. Kiểm tra runtime dependencies
+### 19.4. Inspect Runtime Dependencies
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-Lệnh này giúp biết version module thật sự được chọn và có sẵn trong runtime graph. File nằm ở `testRuntimeClasspath` nhưng không nằm `runtimeClasspath` không nhất thiết xuất hiện trong distribution.
+These commands show the actual resolved module versions on the runtime graph. Files in `testRuntimeClasspath` but absent from `runtimeClasspath` will not appear in the distribution.
 
-### 19.5. Chạy bản đã được install và giải nén
+### 19.5. Execute Both Installed and Extracted Builds
 
-Đây là bước không thể thay bằng việc `./gradlew run` thành công. Cần chạy cả:
+This step cannot be replaced by `./gradlew run` passing. Run both:
 
 ```bash
 ./build/install/distribution-demo/bin/distribution-demo gradle
 ./staging/distribution-demo-1.0.0/bin/distribution-demo gradle
 ```
 
-chỉ sau khi đã tạo `installDist` và giải nén ZIP như mục 9–10. Nếu installed version chạy nhưng unpacked version không chạy, nghi ngờ quyền file, cách giải nén hoặc nội dung archive.
+only after running `installDist` and extracting the ZIP as shown in sections 9–10. If the installed version runs while the unpacked ZIP fails, suspect file permissions, extraction tooling, or archive contents.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Bài tập A — mapping nhiệm vụ.** Gán các nhu cầu “chạy trong Gradle”, “sinh launcher”, “dựng thư mục chưa nén”, “gói ZIP”, “gói TAR”, “tạo cả hai archives” tương ứng với `run`, `startScripts`, `installDist`, `distZip`, `distTar`, `assembleDist`.
+**Exercise A — Task mapping.** Map "run inside Gradle," "generate launchers," "stage unpacked directory," "package ZIP," "package TAR," and "build both archives" to `run`, `startScripts`, `installDist`, `distZip`, `distTar`, and `assembleDist`.
 
-**Bài tập B — xây ví dụ Java 17.** Tạo file mục 7, chạy `./gradlew --quiet run --args="gradle"`. Giải thích vì sao output gồm `Hello, Gradle!` và `Channel: demo`.
+**Exercise B — Build the Java 17 example.** Create the files from section 7 and run `./gradlew --quiet run --args="gradle"`. Explain why the output shows `Hello, Gradle!` and `Channel: demo`.
 
-**Bài tập C — kiểm tra launcher.** Chạy `startScripts`, mở hai file trong `build/scripts`, xác định tên application, Java command, classpath và JVM flags. Vì sao chỉ copy file Unix script chưa phải một bản phân phối hoàn chỉnh?
+**Exercise C — Inspect launchers.** Run `startScripts`, open both files in `build/scripts`, and identify the application name, Java command, classpath, and JVM flags. Why is copying only the Unix script file not a complete distribution?
 
-**Bài tập D — install.** Chạy `installDist`, kiểm tra `bin` và `lib`, rồi chạy script. So sánh output của script với `run`. Khi nào hai cách chạy có thể khác nhau?
+**Exercise D — Install.** Run `installDist`, inspect `bin` and `lib`, then run the script. Compare its output with `run`. When can the two execution modes behave differently?
 
-**Bài tập E — ZIP.** Chạy `distZip`, dùng `jar tf` kiểm tra có application JAR, commons-lang3 JAR, hai launcher scripts và hai file extras. Giải nén ở thư mục sạch và chạy.
+**Exercise E — ZIP.** Run `distZip`, inspect with `jar tf` to confirm the application JAR, `commons-lang3` JAR, both launcher scripts, and both extra files are present. Extract to a clean directory and run.
 
-**Bài tập F — TAR.** Chạy `distTar` rồi liệt kê entries bằng `tar -tf`. So sánh nội dung với ZIP và khác biệt khi bảo toàn file permissions.
+**Exercise F — TAR.** Run `distTar` and list entries with `tar -tf`. Compare contents against the ZIP and note differences in file permission preservation.
 
-**Bài tập G — thay `applicationName`.** Đặt `applicationName = "greeter"` trong bản sao rồi xây lại scripts/distribution. Xác định script names mới và biến environment `GREETER_OPTS`. Cập nhật README phân phối theo tên thực tế.
+**Exercise G — Change `applicationName`.** Set `applicationName = "greeter"` in a copy, rebuild scripts/distribution, and identify the new script names and `GREETER_OPTS` environment variable. Update the distribution README to match actual names.
 
-**Bài tập H — tùy chỉnh `executableDir`.** Đặt `executableDir = "scripts"`, tạo lại `installDist`. Vì sao hướng dẫn `bin/distribution-demo` cũ không còn đúng?
+**Exercise H — Customize `executableDir`.** Set `executableDir = "scripts"` and rerun `installDist`. Why do the old `bin/distribution-demo` instructions no longer apply?
 
-**Bài tập I — thêm extra files.** Tạo thư mục `legal` với license và dùng `distributions.main.contents.from(...)` để đặt vào `legal` bên trong distribution. Kiểm tra cả ZIP và installDir.
+**Exercise I — Add extra files.** Create a `legal` directory with a license and use `distributions.main.contents.from(...)` to place it under `legal` in the distribution. Verify both ZIP and `installDist`.
 
-**Bài tập J — sai main class.** Tạm đổi `mainClass` sang `demo.DoesNotExist` và chạy `startScripts`, sau đó chạy launcher. Giải thích vì sao việc có script không chứng minh app chạy thành công. Khôi phục đúng `demo.Main`.
+**Exercise J — Wrong main class.** Temporarily set `mainClass` to `demo.DoesNotExist`, run `startScripts`, and run the launcher. Explain why script generation succeeding does not prove the app runs. Restore `demo.Main`.
 
-**Bài tập K — thiếu runtime dependency.** Trong bản sao archive đã giải nén, tạm di chuyển commons-lang3 JAR ra ngoài `lib` và chạy launcher. Tại sao ứng dụng có thể báo `NoClassDefFoundError` dù application JAR vẫn tồn tại? Khôi phục JAR sau thử nghiệm.
+**Exercise K — Missing runtime dependency.** In an extracted copy of the archive, temporarily move the `commons-lang3` JAR out of `lib` and run the launcher. Why does the application throw `NoClassDefFoundError` even though the application JAR still exists? Restore the JAR afterward.
 
-**Bài tập L — kiểm thử CI.** Thiết kế pipeline chạy `check`, `distZip`, kiểm tra ZIP contents, giải nén chạy smoke test, tạo checksum và upload artifact chỉ khi bước bắt buộc đạt.
+**Exercise L — CI verification.** Design a pipeline that runs `check`, `distZip`, inspects ZIP contents, extracts and runs a smoke test, computes a checksum, and uploads the artifact only when mandatory steps pass.
 
-**Bài tập M — bảo mật.** Có người muốn đặt `APP_API_TOKEN` vào `src/dist/conf/prod.properties`. Hãy nêu ít nhất bốn nơi token có thể xuất hiện sau khi release và thiết kế thay thế bằng runtime injection.
+**Exercise M — Security.** Someone wants to put `APP_API_TOKEN` inside `src/dist/conf/prod.properties`. List at least four places the token could end up after release, and design a runtime injection alternative.
 
-**Bài tập N — distribution phụ.** Tạo `ops` distribution chỉ chứa tài liệu, kiểm tra `opsDistZip` và `installOpsDist`. Vì sao nó không tự mang launcher của main application?
+**Exercise N — Secondary distribution.** Create an `ops` distribution containing only documentation, and verify `opsDistZip` and `installOpsDist`. Why does it not automatically include the main application's launchers?
 
-**Bài tập O — phân biệt artifact.** So sánh `java -jar build/libs/distribution-demo-1.0.0.jar` với chạy `bin/distribution-demo`. Tại sao script của distribution có khả năng cung cấp runtime classpath tốt hơn với project dùng dependency ngoài?
+**Exercise O — Distinguishing artifacts.** Compare `java -jar build/libs/distribution-demo-1.0.0.jar` with running `bin/distribution-demo`. Why do distribution scripts provide a better runtime classpath for projects with external dependencies?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Application plugin tự áp dụng hai plugin nền tảng nào?
-2. `application.mainClass` có vai trò gì?
-3. `run` là task kiểu gì, khác `installDist` ra sao?
-4. `startScripts` tạo những loại launcher nào?
-5. `installDist` cho ra thư mục chưa nén hay file archive?
-6. `distZip` có chỉ đóng gói application JAR không?
-7. `distTar` và `assembleDist` khác nhau ra sao?
-8. Vì sao `assemble` có thể tạo cả ZIP và TAR?
-9. `src/dist` được đặt ở đâu trong distribution?
-10. `src/main/resources` có giống `src/dist` không?
-11. JAR của dependencies runtime được đặt ở đâu?
-12. `testImplementation` có tự đi vào `lib` của main distribution không?
-13. Biến `DISTRIBUTION_DEMO_OPTS` dùng làm gì?
-14. `applicationDefaultJvmArgs` có ảnh hưởng cả `run` và generated scripts không?
-15. `--args="foo"` của Gradle khác `bin/app foo` ở chỗ nào?
-16. Vì sao generated script không tự cung cấp JDK/JRE?
-17. `applicationName` ảnh hưởng gì tới launcher?
-18. `executableDir` có ảnh hưởng `src/main/java` không?
-19. Khi nào cần `distributions.main.contents` thay vì `src/dist` đơn giản?
-20. Vì sao named distribution mới không mặc định là ứng dụng hoàn chỉnh thứ hai?
-21. Vì sao không nên trỏ `installDist` tới thư mục có dữ liệu người dùng?
-22. Những bước kiểm tra gì chứng minh ZIP thật sự chạy được trên máy đích?
-23. Vì sao quality gate trong CI nên chạy `check` trước khi publish `distZip`?
-24. Khi Java version của dependency cao hơn runtime đích, điều gì có thể xảy ra?
-25. Vì sao artifact chứa secret không an toàn dù được nén ZIP?
-26. Vì sao cần kiểm tra archive paths/scripts trên cả Windows và Unix-like?
-27. `java -jar` khác generated launcher ở cách thiết lập classpath thế nào?
-28. Muốn phát hành một ZIP có thể tái lập, cần kiểm soát thêm những yếu tố nào ngoài task `distZip`?
+1. Which two foundational plugins does the Application plugin automatically apply?
+2. What is the role of `application.mainClass`?
+3. What task type is `run`, and how does it differ from `installDist`?
+4. Which types of launchers does `startScripts` generate?
+5. Does `installDist` produce an unpacked directory or an archive file?
+6. Does `distZip` package only the application JAR?
+7. How do `distTar` and `assembleDist` differ?
+8. Why can `assemble` produce both ZIP and TAR?
+9. Where are files from `src/dist` placed inside a distribution?
+10. Are `src/main/resources` and `src/dist` the same?
+11. Where are runtime dependency JARs placed?
+12. Does `testImplementation` automatically go into `lib` of the main distribution?
+13. What is `DISTRIBUTION_DEMO_OPTS` used for?
+14. Does `applicationDefaultJvmArgs` affect both `run` and generated scripts?
+15. How does Gradle's `--args="foo"` differ from `bin/app foo`?
+16. Why do generated scripts not supply a JDK/JRE automatically?
+17. How does `applicationName` affect launchers?
+18. Does `executableDir` affect `src/main/java`?
+19. When do you need `distributions.main.contents` instead of plain `src/dist`?
+20. Why is a newly created named distribution not a second complete application by default?
+21. Why should you never point `installDist` at a directory holding user data?
+22. Which verification steps prove a ZIP actually runs on a target machine?
+23. Why should a CI quality gate run `check` before publishing `distZip`?
+24. What happens if a dependency's Java class version is higher than the target runtime?
+25. Why is an artifact containing secrets unsafe even when compressed into a ZIP?
+26. Why must archive paths and scripts be tested on both Windows and Unix-like systems?
+27. How does `java -jar` differ from generated launchers in setting up the classpath?
+28. Besides `distZip`, what additional factors must be controlled to release a reproducible ZIP?
 
-**Tài liệu chính thức:** [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html), [Gradle — Distribution Plugin](https://docs.gradle.org/current/userguide/distribution_plugin.html), [Gradle — JavaApplication DSL](https://docs.gradle.org/current/dsl/org.gradle.api.plugins.JavaApplication.html), [Gradle — CreateStartScripts](https://docs.gradle.org/current/dsl/org.gradle.jvm.application.tasks.CreateStartScripts.html), [Gradle — Building Java projects](https://docs.gradle.org/current/userguide/building_java_projects.html).
+**Official Documentation:** [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html), [Gradle — Distribution Plugin](https://docs.gradle.org/current/userguide/distribution_plugin.html), [Gradle — JavaApplication DSL](https://docs.gradle.org/current/dsl/org.gradle.api.plugins.JavaApplication.html), [Gradle — CreateStartScripts](https://docs.gradle.org/current/dsl/org.gradle.jvm.application.tasks.CreateStartScripts.html), [Gradle — Building Java projects](https://docs.gradle.org/current/userguide/building_java_projects.html).
 
-**Ghi nhớ:** Application plugin giúp tạo **bản phân phối JVM có thể vận hành** với generated scripts ở `bin`, application JAR và runtime dependencies ở `lib`, extra files từ `src/dist`. `startScripts` sinh launcher; `installDist` dựng thư mục chưa nén; `distZip` và `distTar` tạo archive; `assembleDist` tạo cả hai. Hãy chạy thử **chính bản distribution** trên Java runtime đích, kiểm tra dependency/files/quyền/chính sách CI, và đừng nhầm ZIP distribution với fat JAR hoặc bundle đã kèm JVM.
+**Takeaway:** The Application plugin helps build an **operational JVM distribution** with generated scripts in `bin`, the application JAR and runtime dependencies in `lib`, and extra files from `src/dist`. `startScripts` generates launchers; `installDist` builds an unpacked directory; `distZip` and `distTar` create archives; `assembleDist` builds both. Test **the actual distribution** on the target Java runtime, verify dependencies, files, permissions, and CI gates, and never confuse a ZIP distribution with a fat JAR or a self-contained JVM bundle.

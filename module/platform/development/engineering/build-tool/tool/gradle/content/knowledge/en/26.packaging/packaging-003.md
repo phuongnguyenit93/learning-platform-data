@@ -1,34 +1,34 @@
-# Manifest, Main-Class và cách chạy JAR trong Gradle
+# Manifest, `Main-Class`, and How to Run a JAR in Gradle
 
-## 1. Bài toán: JAR tạo thành công nhưng không chạy được
+## 1. The Problem: The JAR Builds Successfully, Yet Fails to Run
 
-Trong Gradle, bạn có thể chạy `./gradlew jar` và thấy một file `.jar` trong `build/libs/`, nhưng khi gõ:
+In Gradle, you can run `./gradlew jar` and see a `.jar` file in `build/libs/`, yet when typing:
 
 ```bash
 java -jar build/libs/manifest-lab-1.0.0.jar
 ```
 
-JVM báo:
+the JVM reports:
 
 ```text
 no main manifest attribute, in build/libs/manifest-lab-1.0.0.jar
 ```
 
-Thông báo này **không nói rằng file JAR bị hỏng**. JAR là một archive chứa Java classes, resources và metadata. Một thư viện JAR có thể hợp lệ nhưng không có ứng dụng để chạy. Muốn chạy bằng `java -jar`, JVM phải đọc được **Main-Class** ở manifest, rồi tìm được lớp và phương thức `main` hợp lệ.
+This message **does not mean the JAR file is corrupted**. A JAR is an archive holding Java classes, resources, and metadata. A library JAR can be completely valid without having an application entry point to run. To execute via `java -jar`, the JVM must read **`Main-Class`** from the manifest, then locate that class and a valid `main` method.
 
-Trong môn **Build Tool Gradle → Đóng gói**, bài này tập trung vào ba câu hỏi:
+In the **Build Tool Gradle → Packaging** module, this lesson focuses on three questions:
 
-1. **Đóng gói:** Gradle lấy file nào từ `sourceSets.main` để tạo JAR, manifest nằm đâu?
-2. **Entry point:** `Main-Class` khác `application.mainClass` thế nào, và khi nào dùng `java -jar` hoặc `java -cp`?
-3. **Runtime dependencies:** tại sao `implementation` không làm plain JAR tự mang toàn bộ thư viện phụ thuộc; cần manifest `Class-Path`, distribution hoặc fat JAR trong trường hợp nào?
+1. **Packaging:** which files does Gradle take from `sourceSets.main` to build a JAR, and where does the manifest live?
+2. **Entry point:** how does `Main-Class` differ from `application.mainClass`, and when should you use `java -jar` versus `java -cp`?
+3. **Runtime dependencies:** why does `implementation` not make a plain JAR carry all dependent libraries; when do you need a manifest `Class-Path`, a distribution, or a fat JAR?
 
-Sau bài học, người đọc sẽ có thể tự xây một JAR Java 17+ chạy thật; giải nén, kiểm tra manifest; chạy trên Linux/macOS/Windows; truyền argument; xử lý tình huống class/resource không có; hiểu ranh giới giữa thin JAR, executable JAR, application distribution và uber JAR.
+After this lesson, the reader will be able to build a real runnable Java 17+ JAR; extract and inspect its manifest; run it on Linux/macOS/Windows; pass arguments; handle missing classes or resources; and understand the boundaries between a thin JAR, an executable JAR, an application distribution, and an uber JAR.
 
-Ví dụ sử dụng **Gradle Groovy DSL** (`build.gradle`), Java 17+ và Gradle Wrapper. Các ví dụ Java baseline không cần thư viện ngoài; phần thực hành Commons Lang là một **biến thể riêng** cần Maven Central.
+Examples use **Gradle Groovy DSL** (`build.gradle`), Java 17+, and the Gradle Wrapper. The baseline Java examples require no external libraries; the Commons Lang exercise is a **separate variant** requiring Maven Central.
 
-## 2. Cấu trúc một file JAR
+## 2. Structure of a JAR File
 
-**JAR (Java ARchive)** dựa trên định dạng ZIP. Một ứng dụng nhỏ có thể có:
+**JAR (Java ARchive)** is based on the ZIP format. A small application might contain:
 
 ```text
 manifest-lab-1.0.0.jar
@@ -39,34 +39,34 @@ manifest-lab-1.0.0.jar
 └── messages.properties
 ```
 
-- `example/JarHello.class`: bytecode của lớp Java `example.JarHello`.
-- `messages.properties`: resource từ `src/main/resources`, được đặt ở classpath root trong archive.
-- `META-INF/MANIFEST.MF`: file metadata theo JAR File Specification; có thể chứa `Main-Class`, `Class-Path` và thông tin đóng gói.
-- Một JAR lớn còn có thể chứa `META-INF/services`, native resources, module metadata hoặc signature files.
+- `example/JarHello.class`: bytecode of the Java class `example.JarHello`.
+- `messages.properties`: resource from `src/main/resources`, placed at the classpath root inside the archive.
+- `META-INF/MANIFEST.MF`: metadata file per the JAR File Specification; can contain `Main-Class`, `Class-Path`, and packaging details.
+- A larger JAR may also include `META-INF/services`, native resources, module metadata, or signature files.
 
-**Phân biệt:** tên `example/JarHello.class` dùng dấu `/` trong archive; tên Java class trong manifest dùng dấu chấm `example.JarHello`. Đừng chép đường dẫn file `.class` vào Main-Class.
+**Distinction:** the entry name `example/JarHello.class` uses `/` inside the archive; the Java class name in the manifest uses dots: `example.JarHello`. Do not paste a `.class` file path into `Main-Class`.
 
-Với Java plugin, task `jar` đóng gói **sourceSets.main.output**: compiled classes và processed resources của main. Nó không mặc định nhét file `.java`, test sources, test resources hay mọi external dependency JAR vào bên trong.
+With the Java plugin, the `jar` task packages **`sourceSets.main.output`**: main compiled classes and processed resources. By default, it does not stuff `.java` files, test sources, test resources, or all external dependency JARs inside.
 
-### 2.1. Ba vai trò JAR thường gặp
+### 2.1. Three Common JAR Roles
 
-| Kiểu gói | Chứa gì | Chạy thế nào |
+| Package type | What it contains | How it runs |
 | --- | --- | --- |
-| **Library JAR** | Classes/resources để project khác sử dụng. | Được đưa vào classpath/module path; có thể không có Main-Class. |
-| **Executable thin JAR** | App classes/resources và Main-Class, thường không chứa external libs. | `java -jar` khi không cần libs ngoài hoặc classpath đã được cấp đúng cách. |
-| **Fat/uber JAR** | App classes cộng dependency classes/resources được đóng gói chung. | Có thể `java -jar` khi launcher/manifest và resource merging đúng. |
+| **Library JAR** | Classes/resources for other projects to consume. | Placed on the classpath/module path; may omit `Main-Class`. |
+| **Executable thin JAR** | App classes/resources and `Main-Class`, usually without external libs. | `java -jar` when no external libs are needed or the classpath is supplied properly. |
+| **Fat/uber JAR** | App classes plus dependency classes/resources packaged together. | Can use `java -jar` when launcher/manifest and resource merging are correct. |
 
-Còn **application distribution** là một folder hoặc ZIP/TAR chứa app JAR, runtime dependency JARs và startup scripts; nó không nhất thiết là một fat JAR.
+Meanwhile, an **application distribution** is a folder or ZIP/TAR containing the app JAR, runtime dependency JARs, and startup scripts; it is not necessarily a fat JAR.
 
-## 3. Manifest và những header quan trọng
+## 3. The Manifest and Key Headers
 
-Manifest nằm ở path chuẩn:
+The manifest resides at the standard path:
 
 ```text
 META-INF/MANIFEST.MF
 ```
 
-Đối với lab, các dòng đáng chú ý sẽ tương tự:
+For this lab, the notable lines will look similar to:
 
 ```text
 Manifest-Version: 1.0
@@ -75,25 +75,25 @@ Implementation-Title: manifest-lab
 Implementation-Version: 1.0.0
 ```
 
-Đây là **trích đoạn nội dung**, không bảo đảm thứ tự chính xác hoặc tất cả headers; Gradle/JDK có thể thêm metadata và line endings khác.
+This is a **content excerpt** and does not guarantee exact ordering or all headers; Gradle/JDK may add metadata and different line endings.
 
-| Header | Vai trò |
+| Header | Role |
 | --- | --- |
-| `Manifest-Version: 1.0` | Phiên bản **định dạng manifest**, không phải Java 1.0, Gradle 1.0 hoặc version ứng dụng. |
-| `Main-Class: example.JarHello` | Fully qualified name của Java class có phương thức main; launcher dùng khi `java -jar`. |
-| `Implementation-Title` | Thông tin mô tả tên thành phần; tùy chọn, không tham gia Java class loading. |
-| `Implementation-Version` | Thông tin mô tả version thành phần; tùy chọn, không quyết định Java runtime. |
-| `Class-Path` | Relative URLs của các JAR/directories bên ngoài cần bổ sung vào search path. |
-| `Automatic-Module-Name` | Module name cho automatic module trên JPMS module path; không phải Main-Class. |
-| `Multi-Release: true` | Cho phép JDK nhận version-specific entries dưới `META-INF/versions`; không thay Main-Class. |
+| `Manifest-Version: 1.0` | Version of the **manifest format**, not Java 1.0, Gradle 1.0, or the application version. |
+| `Main-Class: example.JarHello` | Fully qualified name of the Java class containing `main`; used by the launcher with `java -jar`. |
+| `Implementation-Title` | Descriptive title of the component; optional, does not affect Java class loading. |
+| `Implementation-Version` | Descriptive version of the component; optional, does not govern the Java runtime. |
+| `Class-Path` | Relative URLs of external JARs/directories to append to the search path. |
+| `Automatic-Module-Name` | Module name for an automatic module on the JPMS module path; not `Main-Class`. |
+| `Multi-Release: true` | Lets the JDK recognize version-specific entries under `META-INF/versions`; does not replace `Main-Class`. |
 
-Manifest có **main section** và có thể có sections cho entries riêng. Định dạng chuẩn yêu cầu header dạng `Name: value`, một dấu cách sau dấu hai chấm, các sections cách nhau bằng dòng trống. Dòng manifest dài được gấp theo quy tắc **72 bytes/line** với continuation lines bắt đầu bằng dấu cách; đừng tự viết một JAR binary và cố giữ headers bằng editor text đơn giản.
+A manifest has a **main section** and may have sections for individual entries. The specification requires headers of the form `Name: value`, one space after the colon, and sections separated by blank lines. Long manifest lines wrap per the **72-byte/line** rule with continuation lines starting with a space; do not hand-edit a JAR binary with a plain text editor trying to preserve headers manually.
 
-**Không sửa manifest bằng cách tạo một `manifest.txt` ở root JAR**: JVM chỉ nhận file đúng path. Dùng `Jar.manifest` API của Gradle để tạo đúng cấu trúc.
+**Do not try to fix the manifest by placing a `manifest.txt` at the JAR root**: the JVM only recognizes the exact standard path. Use Gradle's `Jar.manifest` API to generate a compliant structure.
 
-### 3.1. Main-Class cần trùng Java binary class name
+### 3.1. `Main-Class` Must Match the Java Binary Class Name
 
-Trong Java 17, mẫu entry point tương thích rộng là:
+In Java 17, a broadly compatible entry point pattern is:
 
 ```java
 package example;
@@ -108,24 +108,24 @@ public final class JarHello {
 }
 ```
 
-`package example` khiến tên lớp là `example.JarHello`. `public static void main(String[] args)` cho phép Java launcher gọi entry point mà không tạo instance, đồng thời truyền CLI arguments qua mảng `String[]`.
+`package example` makes the class name `example.JarHello`. `public static void main(String[] args)` lets the Java launcher invoke the entry point without instantiating the class, while passing CLI arguments via the `String[]` array.
 
-Các giá trị sai điển hình:
+Typical invalid values:
 
-| Giá trị Main-Class | Kết quả |
+| `Main-Class` value | Result |
 | --- | --- |
-| `example.JarHello` | Đúng cho lab. |
-| `JarHello` | Sai vì thiếu package. |
-| `example/JarHello` | Sai vì dùng path separator. |
-| `example.JarHello.class` | Sai vì thêm đuôi file. |
-| `src.main.java.example.JarHello` | Sai vì đưa source root vào Java package. |
-| `example.DoesNotExist` | Sai vì class không nằm trong archive. |
+| `example.JarHello` | Correct for the lab. |
+| `JarHello` | Wrong because the package is missing. |
+| `example/JarHello` | Wrong because it uses a path separator. |
+| `example.JarHello.class` | Wrong because it includes the file extension. |
+| `src.main.java.example.JarHello` | Wrong because it includes the source root in the Java package. |
+| `example.DoesNotExist` | Wrong because the class is not in the archive. |
 
-Khi class không được tìm hoặc không có main method đúng, lỗi thường là `Could not find or load main class`, `ClassNotFoundException` hoặc thông báo thiếu phương thức main; hãy đọc lỗi thật và kiểm tra entries.
+When a class cannot be found or lacks a valid `main` method, errors are typically `Could not find or load main class`, `ClassNotFoundException`, or a missing `main` method message; read the actual error and inspect the archive entries.
 
-## 4. Java plugin khác Application plugin
+## 4. The `java` Plugin vs. the `application` Plugin
 
-### 4.1. Plugin java và Jar task
+### 4.1. The `java` Plugin and the `jar` Task
 
 ```groovy
 plugins {
@@ -133,9 +133,9 @@ plugins {
 }
 ```
 
-Java plugin tạo `compileJava`, `processResources`, `classes`, `jar`, `test`, `build`. `jar` lấy compiled main classes và resources rồi tạo archive. Plugin không tự đoán entry point: một thư viện JAR không nhất thiết có `main`.
+The Java plugin creates `compileJava`, `processResources`, `classes`, `jar`, `test`, and `build`. `jar` takes compiled main classes and resources and creates the archive. The plugin does not guess an entry point: a library JAR does not necessarily have a `main` method.
 
-Sơ đồ:
+Diagram:
 
 ```text
 src/main/java/*.java        -> compileJava      -> build/classes/java/main
@@ -148,9 +148,9 @@ src/main/resources/**       -> processResources -> build/resources/main
                                    build/libs/<name>-<version>.jar
 ```
 
-`src/test/java`/`src/test/resources` thuộc source set test; chúng không vào main JAR theo convention.
+`src/test/java`/`src/test/resources` belong to the test source set; by convention, they do not enter the main JAR.
 
-### 4.2. Plugin application
+### 4.2. The `application` Plugin
 
 ```groovy
 plugins {
@@ -162,25 +162,25 @@ application {
 }
 ```
 
-Plugin `application` áp dụng Java và Distribution plugins, thêm:
+The `application` plugin applies the Java and Distribution plugins, adding:
 
-- `run` (`JavaExec`): chạy class trong `application.mainClass`, với `sourceSets.main.runtimeClasspath`.
-- `startScripts`: tạo shell script Unix-like và `.bat` của Windows.
-- `installDist`: tạo directory distribution gồm app JAR, runtime libs, scripts.
-- `distZip`, `distTar`: đóng gói distribution thành ZIP/TAR.
+- `run` (`JavaExec`): runs the class in `application.mainClass` with `sourceSets.main.runtimeClasspath`.
+- `startScripts`: generates Unix-like shell scripts and Windows `.bat` scripts.
+- `installDist`: creates a directory distribution containing the app JAR, runtime libs, and scripts.
+- `distZip`, `distTar`: packages the distribution into ZIP/TAR.
 
-**Quan trọng:** `application.mainClass` giúp `run` và generated scripts biết class được chạy. Nó **không phải lời hứa rằng task `jar` đã có header Main-Class**. Nếu cần `java -jar`, bạn phải cấu hình manifest của JAR một cách tường minh.
+**Important:** `application.mainClass` tells `run` and generated scripts which class to run. It **is not a guarantee that the `jar` task has a `Main-Class` header**. If `java -jar` is required, you must configure the JAR manifest explicitly.
 
-| Thao tác | Cơ chế tìm class |
+| Action | Class lookup mechanism |
 | --- | --- |
-| `./gradlew run` | Application plugin dùng `application.mainClass` và runtime classpath. |
-| `java -jar app.jar` | JVM đọc `Main-Class` trong `META-INF/MANIFEST.MF`. |
-| `java -cp app.jar example.JarHello` | Java launcher dùng class được chỉ định trực tiếp; không cần Main-Class. |
-| `installDist` startup script | Generated script cấu hình main class và runtime libraries theo distribution. |
+| `./gradlew run` | Application plugin uses `application.mainClass` and the runtime classpath. |
+| `java -jar app.jar` | JVM reads `Main-Class` from `META-INF/MANIFEST.MF`. |
+| `java -cp app.jar example.JarHello` | Java launcher runs the explicitly specified class; no `Main-Class` needed. |
+| `installDist` startup script | Generated script configures main class and runtime libraries per the distribution. |
 
-## 5. Cấu hình Main-Class trong Gradle Groovy DSL
+## 5. Configuring `Main-Class` in Gradle Groovy DSL
 
-Cấu hình tối thiểu cho một app JAR:
+Minimal configuration for an app JAR:
 
 ```groovy
 tasks.named('jar', Jar) {
@@ -192,13 +192,13 @@ tasks.named('jar', Jar) {
 }
 ```
 
-- `tasks.named('jar', Jar)` chỉ cấu hình task đã có; không tạo task mới.
-- `manifest` là metadata của Gradle `Jar` task.
-- `attributes` nhận map header name → value.
-- `Main-Class` phải là class Java **có trong archive và có main hợp lệ**.
-- `java -jar` không cần Gradle cài ở máy nhận file, nhưng vẫn cần Java runtime đúng và dependency runtime sẵn sàng.
+- `tasks.named('jar', Jar)` configures the existing task; it does not create a new task.
+- `manifest` holds metadata for Gradle's `Jar` task.
+- `attributes` accepts a map of header name → value.
+- `Main-Class` must be a Java class **present in the archive with a valid `main` method**.
+- `java -jar` does not require Gradle to be installed on the receiving machine, though it still requires a suitable Java runtime and available runtime dependencies.
 
-Có thể thêm metadata:
+You can add metadata:
 
 ```groovy
 tasks.named('jar', Jar) {
@@ -212,11 +212,11 @@ tasks.named('jar', Jar) {
 }
 ```
 
-Đây là **phương án đầy đủ thay cho phương án tối thiểu**, không cần copy hai blocks đồng thời. `Implementation-Version` là metadata **tùy chọn**; việc đặt version của project không tự bảo đảm JAR có header này nếu bạn không cấu hình.
+This is a **complete alternative to the minimal approach**; do not copy both blocks simultaneously. `Implementation-Version` is **optional** metadata; setting a project version does not guarantee the JAR has this header unless you configure it.
 
-### 5.1. Tránh hai nơi khai báo Main-Class không nhất quán
+### 5.1. Avoiding Inconsistent Dual `Main-Class` Declarations
 
-Nếu đã dùng Application plugin:
+If already using the Application plugin:
 
 ```groovy
 application {
@@ -224,7 +224,7 @@ application {
 }
 ```
 
-Bạn có thể dùng cùng giá trị để cấu hình Jar:
+You can reuse the same value to configure `Jar`:
 
 ```groovy
 tasks.named('jar', Jar) {
@@ -234,9 +234,9 @@ tasks.named('jar', Jar) {
 }
 ```
 
-Đây là **thay thế** cho header literal; nó giả định mainClass đã được gán trước khi lấy `.get()`. Gradle hỗ trợ Provider API cho manifest attributes khi cần giữ lazy, nhưng đừng eager resolve giá trị phụ thuộc network/environment ở configuration phase chỉ để sinh header.
+This is an **alternative** to the literal header; it assumes `mainClass` has been assigned before `.get()` is called. Gradle supports the Provider API for manifest attributes when laziness must be preserved, and you should never eagerly resolve network- or environment-dependent values during the configuration phase just to populate a header.
 
-### 5.2. Đổi archive filename không tự tạo executable JAR
+### 5.2. Changing the Archive Filename Does Not Make an Executable JAR
 
 ```groovy
 tasks.named('jar', Jar) {
@@ -244,13 +244,13 @@ tasks.named('jar', Jar) {
 }
 ```
 
-Cấu hình trên thay tên output thành `build/libs/app.jar` (nếu không đổi build directory); nó **không** đặt `Main-Class`. Khi đổi tên, mọi command và deployment script phải dùng filename mới. Cách khác là dùng `archiveBaseName`, `archiveVersion` và `archiveClassifier` của archive task.
+This changes the output name to `build/libs/app.jar` (unless the build directory changed); it **does not** set `Main-Class`. When renaming, all commands and deployment scripts must switch to the new filename. An alternative is using `archiveBaseName`, `archiveVersion`, and `archiveClassifier` on the archive task.
 
-## 6. Dự án runnable hoàn chỉnh: Java 17+, Gradle và resource
+## 6. Complete Runnable Project: Java 17+, Gradle, and Resource
 
-Ví dụ này **không phụ thuộc thư viện ngoài**, giúp thấy rõ sự khác biệt giữa lỗi Java, lỗi manifest và lỗi runtime classpath. Cần JDK 17+ và Gradle Wrapper tương thích. Với Gradle 9, JVM chạy Gradle phải là Java 17+.
+This example **has no external library dependencies**, making it easy to see the difference between Java errors, manifest errors, and runtime classpath errors. JDK 17+ and a compatible Gradle Wrapper are required. With Gradle 9, the JVM running Gradle must be Java 17+.
 
-### 6.1. Cấu trúc project
+### 6.1. Project Structure
 
 ```text
 manifest-lab/
@@ -266,15 +266,15 @@ manifest-lab/
         └── resources/messages.properties
 ```
 
-Wrapper phải được tạo bằng `gradle wrapper` từ Gradle tương thích hoặc có sẵn qua `gradle init`. Chỉ tạo `build.gradle` không làm `gradlew` tự xuất hiện.
+The Wrapper must be generated via `gradle wrapper` using a compatible Gradle installation or included via `gradle init`. Creating `build.gradle` alone does not automatically create `gradlew`.
 
-### 6.2. File settings.gradle
+### 6.2. `settings.gradle` File
 
 ```groovy
 rootProject.name = 'manifest-lab'
 ```
 
-### 6.3. File build.gradle (toàn bộ)
+### 6.3. Complete `build.gradle` File
 
 ```groovy
 plugins {
@@ -303,24 +303,24 @@ tasks.named('jar', Jar) {
 }
 ```
 
-**Đọc từng dòng:**
+**Line-by-line reading:**
 
-1. `application` bao gồm Java plugin, tạo task compile, resources, JAR, run và distribution.
-2. `group='example'` là metadata nhóm, không phải Java package bắt buộc trùng. `version='1.0.0'` ảnh hưởng archive file name convention.
-3. `application.mainClass` dùng cho Gradle `run` và startup scripts.
-4. `options.release=17` kiểm tra Java source/API target Java 17 bằng compiler hỗ trợ; **không tự tải JDK 17**. Có thể compile bằng JDK 21 để tạo bytecode Java 17.
-5. `jar.manifest.attributes` ghi Main-Class thật vào archive, độc lập với câu lệnh `run`.
-6. Không cần `repositories` vì mã baseline chỉ dùng Java standard library; không có dependencies cần resolve qua Maven Central.
+1. `application` includes the Java plugin, creating compile, resources, JAR, `run`, and distribution tasks.
+2. `group='example'` is group metadata and does not have to match the Java package. `version='1.0.0'` affects the archive filename convention.
+3. `application.mainClass` is used by Gradle `run` and startup scripts.
+4. `options.release=17` validates Java source/API targeting Java 17 using a supporting compiler; **it does not download JDK 17**. You can compile with JDK 21 to emit Java 17 bytecode.
+5. `jar.manifest.attributes` writes the actual `Main-Class` into the archive, independent of the `run` task.
+6. No `repositories` block is needed because the baseline code uses only the Java standard library; no dependencies need to be resolved from Maven Central.
 
-### 6.4. File src/main/resources/messages.properties
+### 6.4. `src/main/resources/messages.properties`
 
 ```properties
 greeting=Hello
 ```
 
-Java sẽ tìm resource theo tên `messages.properties` ở classpath root. Sau `processResources`, resource thường ở `build/resources/main/messages.properties`; bên trong JAR được đóng tại `messages.properties`.
+Java looks up the resource named `messages.properties` at the classpath root. After `processResources`, the resource is typically at `build/resources/main/messages.properties`; inside the JAR it is packaged at `messages.properties`.
 
-### 6.5. File src/main/java/example/JarHello.java
+### 6.5. `src/main/java/example/JarHello.java`
 
 ```java
 package example;
@@ -355,15 +355,15 @@ public final class JarHello {
 }
 ```
 
-**Cơ chế chính:**
+**Key mechanisms:**
 
-- `args.length == 0` chọn `Gradle`, còn khi có argument thì `args[0]` được sử dụng.
-- `getResourceAsStream("messages.properties")` đọc từ **classpath/JAR**, không phải đường dẫn source trong project.
-- `Properties.load(Reader)` nhận text UTF-8; key `greeting` có giá trị `Hello`.
-- Null check tạo lỗi rõ nếu quên đóng gói resource.
-- `println` in đúng một dòng với newline. Không có random/time/locale phụ thuộc môi trường.
+- `args.length == 0` selects `Gradle`, whereas when an argument is supplied, `args[0]` is used.
+- `getResourceAsStream("messages.properties")` reads from the **classpath/JAR**, not the project source path.
+- `Properties.load(Reader)` reads UTF-8 text; key `greeting` has value `Hello`.
+- The null check produces a clear error if the resource was forgotten during packaging.
+- `println` prints a single line with a newline. There is no randomness, time, or environment-dependent locale.
 
-### 6.6. Build và chạy Linux/macOS
+### 6.6. Building and Running on Linux/macOS
 
 ```bash
 ./gradlew clean jar --console=plain
@@ -371,21 +371,21 @@ java -jar build/libs/manifest-lab-1.0.0.jar
 java -jar build/libs/manifest-lab-1.0.0.jar Team
 ```
 
-Lệnh đầu tạo JAR; hai lệnh tiếp theo là **hai lần chạy chương trình khác nhau**. Stdout của lần không có argument:
+The first command builds the JAR; the next two are **two separate program executions**. Stdout without arguments:
 
 ```text
 Hello, Gradle!
 ```
 
-Stdout của lần có `Team`:
+Stdout with `Team`:
 
 ```text
 Hello, Team!
 ```
 
-Gradle có thể in thông tin daemon, task outcomes hoặc `BUILD SUCCESSFUL`; đó không phải stdout từ phương thức `JarHello.main`. Nếu Java version dùng để chạy chưa hỗ trợ bytecode Java 17, nó sẽ fail trước khi in kết quả.
+Gradle may print daemon messages, task outcomes, or `BUILD SUCCESSFUL`; those are not stdout from `JarHello.main`. If the Java version used to run does not support Java 17 bytecode, it will fail before printing output.
 
-### 6.7. Chạy Windows PowerShell
+### 6.7. Running on Windows PowerShell
 
 ```powershell
 .\gradlew.bat clean jar --console=plain
@@ -393,33 +393,33 @@ java -jar .\build\libs\manifest-lab-1.0.0.jar
 java -jar .\build\libs\manifest-lab-1.0.0.jar Team
 ```
 
-PowerShell path dùng `\` theo thông lệ Windows, nhưng Java manifest vẫn lưu class name `example.JarHello` với dấu chấm, không dùng `\`.
+PowerShell paths use `\` per Windows convention, yet the Java manifest still stores the class name `example.JarHello` with dots, not `\`.
 
-### 6.8. So sánh Gradle run
+### 6.8. Comparing with Gradle `run`
 
 ```bash
 ./gradlew -q run
 ./gradlew -q run --args="Team"
 ```
 
-Kết quả Java tương ứng:
+Corresponding Java output:
 
 ```text
 Hello, Gradle!
 Hello, Team!
 ```
 
-Hai dòng là kết quả của **hai command riêng**. `run` dùng `application.mainClass` và classpath của main source set, không mở JAR để đọc manifest. Vì vậy một build **có thể chạy `run` thành công trong khi `java -jar` thất bại** nếu manifest không có Main-Class.
+The two lines come from **two separate commands**. `run` uses `application.mainClass` and the main source set's classpath without opening the JAR to read its manifest. Thus, a build **can succeed with `run` while `java -jar` fails** if the manifest lacks `Main-Class`.
 
-## 7. Kiểm tra nội dung JAR bằng công cụ JDK
+## 7. Inspecting JAR Contents with JDK Tools
 
-### 7.1. Liệt kê archive entries
+### 7.1. Listing Archive Entries
 
 ```bash
 jar tf build/libs/manifest-lab-1.0.0.jar
 ```
 
-Trong kết quả sẽ có các entries quan trọng:
+The output will include the important entries:
 
 ```text
 META-INF/
@@ -428,15 +428,15 @@ example/JarHello.class
 messages.properties
 ```
 
-Thứ tự/directory entries có thể khác tùy Gradle. Cú pháp hiện đại tương đương:
+Entry order and directory entries may vary by Gradle version. Equivalent modern syntax:
 
 ```bash
 jar --list --file build/libs/manifest-lab-1.0.0.jar
 ```
 
-`jar tf` chứng minh file nằm trong ZIP, không tự chứng minh Java launcher sẽ chạy được hoặc external dependencies có đủ.
+`jar tf` proves the files are in the ZIP; it does not by itself prove the Java launcher will run it or that external dependencies are present.
 
-### 7.2. Giải nén đúng manifest trên Linux/macOS
+### 7.2. Extracting Only the Manifest on Linux/macOS
 
 ```bash
 mkdir -p jar-inspect
@@ -446,7 +446,7 @@ cat META-INF/MANIFEST.MF
 cd ..
 ```
 
-Cần tìm:
+Look for:
 
 ```text
 Manifest-Version: 1.0
@@ -455,9 +455,9 @@ Implementation-Title: manifest-lab
 Implementation-Version: 1.0.0
 ```
 
-Đây chỉ là những headers cần kiểm tra, có thể không đúng thứ tự hoặc có thêm metadata `Created-By`. `jar xf` giải nén ra `jar-inspect`, không thay archive gốc. Không chỉnh file manifest đã giải nén rồi kỳ vọng file JAR nguồn thay đổi.
+These are just the headers to verify; they may appear in another order or include extra metadata such as `Created-By`. `jar xf` extracts into `jar-inspect` without modifying the original archive. Do not edit the extracted manifest and expect the source JAR to change.
 
-### 7.3. Giải nén manifest trên Windows PowerShell
+### 7.3. Extracting the Manifest on Windows PowerShell
 
 ```powershell
 New-Item -ItemType Directory -Force -Path jar-inspect | Out-Null
@@ -467,53 +467,53 @@ Get-Content META-INF/MANIFEST.MF
 Pop-Location
 ```
 
-`Push-Location` và `Pop-Location` giúp quay về root để chạy Gradle tiếp theo. Không cần cài unzip ngoài JDK khi đã có `jar` tool.
+`Push-Location` and `Pop-Location` return to the project root to continue running Gradle. You do not need an external `unzip` utility when the JDK `jar` tool is available.
 
-### 7.4. Kiểm tra resources
+### 7.4. Checking Resources
 
-Nếu code đọc `messages.properties`, archive phải chứa entry `messages.properties`. Đừng đặt file chỉ ở `src/test/resources` rồi mong JAR main chứa nó. Nếu đổi file thành `config/messages.properties` trong resources, Java phải đọc `config/messages.properties`, không phải original source tree path.
+If the code reads `messages.properties`, the archive must contain the entry `messages.properties`. Do not place the file only in `src/test/resources` and expect the main JAR to contain it. If you move the file to `config/messages.properties` in resources, Java must read `config/messages.properties`, not the original source tree path.
 
-**Tránh dùng:**
+**Avoid:**
 
 ```java
 new java.io.File("src/main/resources/messages.properties");
 ```
 
-Đây là cách tra đường dẫn source theo current working directory. Khi chạy một JAR trên máy khác, thường không có `src/main/resources`. **Dùng ClassLoader resource API** trong code production.
+That looks up a source path relative to the current working directory. When running a JAR on another machine, `src/main/resources` typically does not exist. **Use the `ClassLoader` resource API** in production code.
 
-## 8. Phân biệt java -jar, java -cp và JVM/app arguments
+## 8. Distinguishing `java -jar`, `java -cp`, and JVM/App Arguments
 
-### 8.1. java -jar dựa vào Main-Class
+### 8.1. `java -jar` Relies on `Main-Class`
 
 ```bash
 java -jar build/libs/manifest-lab-1.0.0.jar Alice
 ```
 
-Java launcher đọc `Main-Class` từ `META-INF/MANIFEST.MF`, load class, gọi main, truyền `Alice` thành `args[0]`. Stdout:
+The Java launcher reads `Main-Class` from `META-INF/MANIFEST.MF`, loads the class, invokes `main`, and passes `Alice` as `args[0]`. Stdout:
 
 ```text
 Hello, Alice!
 ```
 
-Khi dùng `-jar`, các user class path settings như `-cp` hoặc biến `CLASSPATH` không được áp dụng theo cơ chế classpath thông thường; **các entries hợp lệ của manifest Class-Path vẫn được JVM xử lý**.
+When using `-jar`, user classpath settings such as `-cp` or the `CLASSPATH` environment variable are not applied under normal classpath rules; **valid entries in the manifest's `Class-Path` are still processed by the JVM**.
 
-### 8.2. java -cp chỉ định class trực tiếp
+### 8.2. `java -cp` Specifies the Class Directly
 
 ```bash
 java -cp build/libs/manifest-lab-1.0.0.jar example.JarHello Alice
 ```
 
-Stdout vẫn là:
+Stdout is still:
 
 ```text
 Hello, Alice!
 ```
 
-`-cp` chỉ nơi tìm classes/resources; `example.JarHello` chỉ tên main class và `Alice` là application argument. Lệnh này **không cần Main-Class trong manifest**. Vì vậy khi `-cp` thành công còn `-jar` báo thiếu main manifest, nguyên nhân nằm ở **entry point metadata**, không phải source thiếu class.
+`-cp` tells where to find classes and resources; `example.JarHello` specifies the main class name, and `Alice` is an application argument. This command **does not need `Main-Class` in the manifest**. Thus, when `-cp` succeeds while `-jar` reports a missing main manifest attribute, the cause is **entry point metadata**, not a missing class in source.
 
-### 8.3. Classpath separator khác trên Unix và Windows
+### 8.3. Classpath Separators Differ on Unix and Windows
 
-Sau `./gradlew classes`, có thể chạy từ class + resource directories:
+After `./gradlew classes`, you can run directly from the class and resource directories:
 
 Linux/macOS:
 
@@ -527,39 +527,39 @@ Windows PowerShell:
 java -cp "build\classes\java\main;build\resources\main" example.JarHello
 ```
 
-Cả hai in:
+Both print:
 
 ```text
 Hello, Gradle!
 ```
 
-Dấu **hai chấm** là classpath separator trên Unix, **dấu chấm phẩy** trên Windows. Cần có cả `build/classes/java/main` và `build/resources/main`, nếu thiếu resources sẽ gặp lỗi `Missing classpath resource`.
+A **colon** is the classpath separator on Unix; a **semicolon** is used on Windows. Both `build/classes/java/main` and `build/resources/main` are required; omitting resources triggers `Missing classpath resource`.
 
-### 8.4. Phân biệt JVM option và argument
+### 8.4. Distinguishing JVM Options from Application Arguments
 
 ```bash
 java -Duser.language=vi -jar build/libs/manifest-lab-1.0.0.jar Team
 ```
 
-`-Duser.language=vi` xuất hiện **trước** `-jar` nên là JVM system property. Ngược lại:
+`-Duser.language=vi` appears **before** `-jar`, so it is a JVM system property. In contrast:
 
 ```bash
 java -jar build/libs/manifest-lab-1.0.0.jar -Duser.language=vi
 ```
 
-Trong lệnh thứ hai, `-Duser.language=vi` là **args[0]** của chương trình (và với lab được in như một tên), không thiết lập system property. Đây là một nguyên nhân cấu hình JAR chạy từ terminal khác với Gradle `run`.
+In the second command, `-Duser.language=vi` becomes **`args[0]`** of the program (and in this lab is printed as a name), rather than setting a system property. This is one reason running a JAR from the terminal behaves differently from Gradle `run`.
 
-### 8.5. JAR có Main-Class chưa chắc là file tự thực thi bằng ./app.jar
+### 8.5. A JAR with `Main-Class` Is Not Automatically Runnable as `./app.jar`
 
-Manifest không tự cấp Unix executable permission, shebang hay native launcher. Câu lệnh an toàn, portable là `java -jar app.jar`. Một số packaging tools tạo wrapper/native launcher riêng; đừng mặc định mọi JAR đều chạy được trực tiếp bằng `./app.jar`.
+The manifest does not grant Unix execute permissions, add a shebang, or create a native launcher. The safe, portable command is `java -jar app.jar`. Some packaging tools build custom wrappers or native launchers; do not assume every JAR can be invoked directly with `./app.jar`.
 
-## 9. Vấn đề lớn nhất: có external dependency nhưng plain JAR thiếu thư viện
+## 9. The Biggest Pitfall: External Dependencies Are Missing from a Plain JAR
 
-Đây là **thí nghiệm mở rộng trên bản sao lab**, không áp dụng vào baseline nếu chỉ muốn kiểm tra Main-Class.
+This is an **extended experiment on a copy of the lab**; do not apply it to the baseline if you only want to test `Main-Class`.
 
-### 9.1. Thêm một dependency thật
+### 9.1. Adding a Real Dependency
 
-Bổ sung vào cuối `build.gradle`:
+Append to the end of `build.gradle`:
 
 ```groovy
 repositories {
@@ -571,24 +571,24 @@ dependencies {
 }
 ```
 
-`implementation` đưa Commons Lang vào compile/runtime dependency graph của Gradle. Nó **không** tự nhúng dependency JAR vào plain application JAR.
+`implementation` puts Commons Lang onto Gradle's compile and runtime dependency graphs. It **does not** automatically embed the dependency JAR into the plain application JAR.
 
-### 9.2. Chỉnh code để thật sự dùng dependency
+### 9.2. Updating Code to Actually Use the Dependency
 
-Trong `src/main/java/example/JarHello.java`, thêm sau dòng `package`:
+In `src/main/java/example/JarHello.java`, add after the `package` line:
 
 ```java
 import org.apache.commons.lang3.StringUtils;
 ```
 
-Sau đó **thay** lệnh in ở cuối main:
+Then **replace** the print statement at the end of `main`:
 
 ```java
 System.out.println(
         messages.getProperty("greeting") + ", " + who + "!");
 ```
 
-thành:
+with:
 
 ```java
 String greeting = StringUtils.capitalize(
@@ -596,9 +596,9 @@ String greeting = StringUtils.capitalize(
 System.out.println(greeting + ", " + who + "!");
 ```
 
-Đây là **hai chỉnh sửa trên cùng file Java**; không phải một class mới. `StringUtils.capitalize("Hello")` vẫn là `Hello`, nên output không đổi khi có đúng dependency.
+These are **two edits in the same Java file**, not a new class. `StringUtils.capitalize("Hello")` still evaluates to `Hello`, so the output stays identical when the dependency is present.
 
-### 9.3. Lỗi có thể tái hiện
+### 9.3. Reproducible Failure
 
 ```bash
 ./gradlew clean jar --console=plain
@@ -606,35 +606,35 @@ System.out.println(greeting + ", " + who + "!");
 java -jar build/libs/manifest-lab-1.0.0.jar
 ```
 
-Với Maven Central truy cập được, `run` thành công và in:
+With Maven Central reachable, `run` succeeds and prints:
 
 ```text
 Hello, Gradle!
 ```
 
-Nhưng `java -jar` với **plain JAR** dự kiến thất bại:
+However, `java -jar` on the **plain JAR** is expected to fail:
 
 ```text
 Exception in thread "main" java.lang.NoClassDefFoundError: org/apache/commons/lang3/StringUtils
 ```
 
-Stack trace thực có thể có thêm `Caused by` và line numbers. Sự cố **không phải thiếu Main-Class**: JVM đã load main của app, nhưng khi chạy tới `StringUtils` thì không tìm thấy class của Commons Lang trên runtime classpath.
+The actual stack trace may also contain `Caused by` and line numbers. The failure **is not a missing `Main-Class`**: the JVM loaded the app's main class, yet upon reaching `StringUtils` could not find the Commons Lang class on the runtime classpath.
 
-Vì `jar` chỉ đóng main output, `jar tf build/libs/manifest-lab-1.0.0.jar` không chứa `org/apache/commons/lang3/StringUtils.class`. Điều này đúng theo cách thiết kế plain JAR.
+Because `jar` packages only main outputs, `jar tf build/libs/manifest-lab-1.0.0.jar` does not contain `org/apache/commons/lang3/StringUtils.class`. This matches the intended design of a plain JAR.
 
-**Câu hỏi chẩn đoán:** `./gradlew run` chạy được nhưng `java -jar` không chạy? Hãy kiểm tra **runtime dependency packaging**, không chỉ xem lại Main-Class.
+**Diagnostic question:** `./gradlew run` works, yet `java -jar` fails? Check **runtime dependency packaging**, not just `Main-Class`.
 
-## 10. Ba cách giải quyết dependency runtime
+## 10. Three Ways to Resolve Runtime Dependencies
 
-### 10.1. Cách A — Application distribution (nên ưu tiên khi có nhiều JAR phụ thuộc)
+### 10.1. Approach A — Application Distribution (Preferred for Multiple Dependent JARs)
 
-Plugin `application` của baseline đã cung cấp:
+The baseline `application` plugin already provides:
 
 ```bash
 ./gradlew installDist --console=plain
 ```
 
-Output thường có:
+Typical output layout:
 
 ```text
 build/install/manifest-lab/
@@ -646,7 +646,7 @@ build/install/manifest-lab/
     └── commons-lang3-3.17.0.jar
 ```
 
-Chạy script trên Linux/macOS:
+Run the script on Linux/macOS:
 
 ```bash
 ./build/install/manifest-lab/bin/manifest-lab
@@ -658,20 +658,20 @@ Windows PowerShell:
 .\build\install\manifest-lab\bin\manifest-lab.bat
 ```
 
-Kết quả Java là `Hello, Gradle!`. Generated startup scripts tính classpath dựa trên app JAR và runtime dependencies, không yêu cầu `Class-Path` do bạn tự liệt kê từng version. Nếu thêm transitive libraries sau này, distribution plugin sẽ đưa các runtime artifacts vào `lib/`.
+The Java output is `Hello, Gradle!`. Generated startup scripts compute the classpath from the app JAR and runtime dependencies without requiring you to manually list every version in `Class-Path`. If transitive libraries are added later, the distribution plugin automatically places their runtime artifacts into `lib/`.
 
-Các task liên quan:
+Related tasks:
 
-- `installDist`: thư mục cài đặt trực tiếp.
-- `distZip`/`distTar`: ZIP/TAR chứa distribution.
-- `startScripts`: launcher Unix/Windows.
-- `run`: chạy tại project build, không cần đóng JAR rồi giải nén distribution.
+- `installDist`: creates an unpacked installation directory.
+- `distZip`/`distTar`: ZIP/TAR containing the distribution.
+- `startScripts`: Unix/Windows launchers.
+- `run`: runs inside the project build without building a JAR and unpacking a distribution.
 
-**Không chạy `java -jar` trực tiếp trên app JAR bên trong `lib/` và mặc định rằng JVM tự tìm các JAR còn lại**. Distribution scripts mới là thành phần chủ động thiết lập classpath.
+**Do not run `java -jar` directly on the app JAR inside `lib/` assuming the JVM will automatically discover the other JARs.** The distribution scripts are what actively configure the classpath.
 
-### 10.2. Cách B — java -cp với wildcard trên thư mục lib
+### 10.2. Approach B — `java -cp` with a Wildcard on the `lib` Directory
 
-Sau `installDist`, directory `lib/` chứa app JAR và runtime dependency JARs.
+After `installDist`, the `lib/` directory holds the app JAR and runtime dependency JARs.
 
 Linux/macOS:
 
@@ -691,17 +691,17 @@ Output:
 Hello, Gradle!
 ```
 
-Dấu `*` ở đây được **Java launcher hỗ trợ trong `-cp`**, mở rộng thành các JAR trực tiếp trong directory. Hãy quote path để shell không tự mở rộng wildcard. Không nhầm với `Class-Path: lib/*` trong manifest: **manifest Class-Path không có cùng quy tắc wildcard**.
+Here, `*` is **supported by the Java launcher inside `-cp`**, expanding to all JARs directly in that directory. Quote the path so the shell does not expand the wildcard itself. Do not confuse this with `Class-Path: lib/*` in a manifest: **manifest `Class-Path` does not share the same wildcard rule**.
 
-### 10.3. Cách C — manifest Class-Path + copy runtime libs
+### 10.3. Approach C — Manifest `Class-Path` + Copying Runtime Libs
 
-JAR File Specification cho phép header:
+The JAR File Specification allows the header:
 
 ```text
 Class-Path: lib/commons-lang3-3.17.0.jar
 ```
 
-Nó trỏ tới file **bên ngoài JAR**, tính từ directory chứa JAR. Muốn `java -jar` chạy được, phải có:
+It points to files **outside the JAR**, relative to the directory containing the JAR. For `java -jar` to succeed, you must have:
 
 ```text
 build/libs/
@@ -710,7 +710,7 @@ build/libs/
     └── commons-lang3-3.17.0.jar
 ```
 
-Bổ sung vào cuối `build.gradle` của **dependency lab**:
+Append to the end of `build.gradle` in the **dependency lab**:
 
 ```groovy
 tasks.register('copyRuntimeLibs', Copy) {
@@ -725,45 +725,45 @@ tasks.named('jar', Jar) {
 }
 ```
 
-Cấu hình Jar trước đó vẫn đặt `Main-Class`; đoạn bổ sung chỉ thêm `Class-Path`.
+The earlier `Jar` configuration still sets `Main-Class`; this addition only adds `Class-Path`.
 
-Chạy **cả hai tasks**:
+Run **both tasks**:
 
 ```bash
 ./gradlew clean jar copyRuntimeLibs --console=plain
 java -jar build/libs/manifest-lab-1.0.0.jar
 ```
 
-Khi directory/files đúng, program in:
+When the directory and files are in place, the program prints:
 
 ```text
 Hello, Gradle!
 ```
 
-**Lưu ý:** script này chỉ liệt kê **một** JAR cố định và do đó chỉ là bài học về nguyên lý. Khi dependency có transitive JARs, bạn cần cập nhật manifest Class-Path để chứa **từng runtime JAR thực sự cần**. `copyRuntimeLibs` tự copy graph nhưng **không tự cập nhật header**. Nếu chỉ chạy `./gradlew jar` trên một môi trường clean, task `copyRuntimeLibs` cũng **chưa chắc được chạy** vì hai tasks không có quan hệ dependsOn trong snippet; muốn một lệnh phân phối hoàn chỉnh, đăng ký distribution/Sync task phù hợp.
+**Note:** this script hardcodes **one** specific JAR and is therefore only a conceptual illustration. When dependencies bring transitive JARs, you must update the manifest `Class-Path` to list **every runtime JAR actually required**. `copyRuntimeLibs` copies the graph automatically, yet **does not update the header**. Also, running only `./gradlew jar` on a clean workspace will **not** run `copyRuntimeLibs` because the snippet defines no `dependsOn` between them; for a single distribution command, register a proper distribution or `Sync` task.
 
-### 10.4. Class-Path trong manifest không giống PATH hay -cp
+### 10.4. `Class-Path` in the Manifest Differs from `PATH` and `-cp`
 
-Một header hợp lệ:
+A valid header:
 
 ```text
 Class-Path: lib/a.jar lib/b.jar
 ```
 
-- Các entries cách nhau bằng **dấu cách**, theo cú pháp relative URL.
-- Không dùng separator hệ điều hành `:`/`;` như `java -cp`.
-- `lib/a.jar` tính tương đối với **app JAR**, không phải shell current directory.
-- Không viết `C:\somewhere\lib.jar` hoặc URL remote tùy tiện để mong launcher tự lấy library.
-- Không trông chờ wildcard `lib/*` trong manifest.
-- Manifest Class-Path **không nhúng bytes**: khi chuyển archive sang máy khác phải chuyển kèm libraries đúng layout.
+- Entries are separated by **spaces**, following relative URL syntax.
+- Do not use OS separators `:` or `;` as in `java -cp`.
+- `lib/a.jar` is resolved relative to **the app JAR**, not the shell's current working directory.
+- Do not write `C:\somewhere\lib.jar` or arbitrary remote URLs expecting the launcher to fetch libraries automatically.
+- Do not expect wildcard `lib/*` to work in the manifest.
+- Manifest `Class-Path` **does not embed bytes**: when moving the archive to another machine, you must move the libraries in the matching layout.
 
-Một file JAR được di chuyển khỏi `lib/` của distribution sẽ không tự tìm thấy dependencies dù manifest có header đúng nếu relative path không còn khớp.
+Moving a JAR out of a distribution's `lib/` breaks dependency lookup even if the manifest header is valid, because relative paths no longer match.
 
-## 11. Fat JAR / uber JAR: khi nào cần?
+## 11. Fat JAR / Uber JAR: When Is It Needed?
 
-**Fat (uber) JAR** đưa compiled app classes và các classes/resources từ runtime dependencies vào cùng một archive. Đây là lựa chọn khi deployment cần một file đơn với `java -jar`, nhưng **không phải** sản phẩm mặc định của Java/Application plugin.
+A **fat (uber) JAR** places compiled app classes together with classes/resources from runtime dependencies into a single archive. It is an option when deployment requires a single file for `java -jar`, though **it is not** the default output of the Java or Application plugin.
 
-Gradle docs giới thiệu plugin **Shadow** (`com.gradleup.shadow`) cho bài toán này. Không nên tự nghĩ rằng câu lệnh:
+Gradle documentation highlights the **Shadow** plugin (`com.gradleup.shadow`) for this use case. Do not assume that writing:
 
 ```groovy
 dependencies {
@@ -771,59 +771,59 @@ dependencies {
 }
 ```
 
-sẽ tạo fat JAR; nó chỉ khai báo dependency.
+creates a fat JAR; it only declares a dependency.
 
-**Vì sao không bung tất cả dependencies bằng zipTree một cách vội vàng?**
+**Why not hastily unpack all dependencies with `zipTree`?**
 
-- Nhiều libraries có `META-INF/services/...`, cần merge để `ServiceLoader` tìm được nhiều implementations.
-- Có `META-INF/MANIFEST.MF` trùng giữa các JAR; phải chọn archive manifest đúng.
-- Signature files `META-INF/*.SF`, `*.RSA` có thể không còn hợp lệ sau khi repack.
-- Có thể cần package relocation để tránh class conflicts.
-- Multi-release entries, native libraries, license/notice, module-info và resource duplicates cần xử lý cẩn thận.
-- Một JAR khổng lồ có trade-off về thời gian build, deployment và auditing.
+- Many libraries include `META-INF/services/...`, which must be merged so `ServiceLoader` finds all implementations.
+- Duplicate `META-INF/MANIFEST.MF` files exist across JARs; the right archive manifest must be chosen.
+- Signature files `META-INF/*.SF`, `*.RSA` may become invalid after repacking.
+- Package relocation may be needed to avoid class conflicts.
+- Multi-release entries, native libraries, licenses/notices, `module-info`, and duplicate resources must be handled carefully.
+- A monolithic JAR carries trade-offs in build time, deployment, and auditing.
 
-**Đừng nhầm framework executable JAR với plain JAR.** Spring Boot `bootJar` có launcher và cơ chế nested libraries riêng; không nên chép cấu hình `Main-Class` của plain `jar` sang `bootJar` mà không xem tài liệu framework.
+**Do not confuse framework executable JARs with plain JARs.** Spring Boot `bootJar` has its own launcher and nested-library mechanism; do not copy plain `jar` `Main-Class` configurations onto `bootJar` without consulting framework documentation.
 
-| Nhu cầu | Lựa chọn hợp lý |
+| Need | Reasonable choice |
 | --- | --- |
-| Chạy/debug code đang phát triển | `./gradlew run` |
-| Publish thư viện Java | Plain library JAR + POM/Gradle metadata |
-| Chạy ứng dụng gồm nhiều runtime JARs theo thư mục | `installDist` hoặc `distZip` |
-| Tự quản lý JAR + lib directory | Manifest `Class-Path` và copy runtime dependencies có quy trình |
-| Deploy một archive đơn | Plugin fat JAR đáng tin, cấu hình Main-Class/merge resources đúng |
-| Framework như Spring Boot | Plugin packaging riêng của framework |
+| Run/debug code during development | `./gradlew run` |
+| Publish a Java library | Plain library JAR + POM/Gradle metadata |
+| Run an app with multiple runtime JARs in a directory | `installDist` or `distZip` |
+| Manage JAR + `lib` directory manually | Manifest `Class-Path` and controlled copying of runtime dependencies |
+| Deploy a single archive | Reliable fat JAR plugin with proper `Main-Class`/resource-merging config |
+| Frameworks like Spring Boot | The framework's dedicated packaging plugin |
 
-## 12. Lỗi khi chạy JAR: triệu chứng và hướng kiểm tra
+## 12. Errors When Running a JAR: Symptoms and Checks
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely cause | Remediation |
 | --- | --- | --- |
-| `no main manifest attribute` | Không có `Main-Class` trong archive đang chạy. | Đọc manifest thật, thêm `jar.manifest.attributes`, rebuild. |
-| `Could not find or load main class` | Sai package/class name hoặc thiếu bytecode. | So sánh `Main-Class` và `jar tf` entries. |
-| `Main method not found` | Chữ ký main không phù hợp với launcher. | Dùng `public static void main(String[] args)` trên Java 17. |
-| `NoClassDefFoundError` | Class external hoặc transitive dependency thiếu ở runtime. | Dùng distribution/scripts, `-cp`, Class-Path manifest đúng hoặc fat JAR. |
-| `ClassNotFoundException` | Lớp không có trên runtime search path. | Xem archive entries, runtime graph, launch mode. |
-| `UnsupportedClassVersionError` | JVM chạy quá cũ so với class file target. | Kiểm tra `java -version`, compiler, `options.release`. |
-| `Missing classpath resource` | Resource thiếu/sai path. | Kiểm tra `processResources` và `jar tf`; dùng ClassLoader path. |
-| `./gradlew run` OK nhưng `java -jar` fail | Gradle run dùng runtimeClasspath, JAR không có manifest/classpath thích hợp. | Kiểm tra riêng Main-Class và external libs. |
-| `Class-Path: lib/*` không hoạt động | Manifest không expand wildcard như launcher `-cp`. | Liệt kê các relative JAR URLs hoặc dùng scripts. |
-| Thấy `Main-Class` đúng nhưng dependency JAR đã dời | Relative paths bị phá vỡ. | Giữ đúng release tree tính từ app JAR. |
-| `jar tf` không có | Shell chỉ cài JRE/toolchain sai. | Kiểm tra JDK `JAVA_HOME`, `PATH`, version. |
-| `gradlew jar` không có file như hướng dẫn | Đổi archiveFileName, project version, buildDirectory hoặc build fail. | Kiểm tra `archiveFile` task property và `build/libs`. |
-| `Invalid or corrupt jarfile` | File không là archive hợp lệ, copy/download hỏng. | `jar tf`, đối chiếu checksum và artifact nguồn. |
-| Test pass nhưng artifact deploy fail | Test chạy classes/resource dưới Gradle, packaging sai hoặc thiếu libs. | Smoke test **file JAR/distribution thực** trên JVM mục tiêu. |
-| Lỗi service discovery sau làm fat JAR | `META-INF/services` hoặc signatures merge sai. | Dùng plugin packaging chuyên dụng và xác minh runtime. |
+| `no main manifest attribute` | No `Main-Class` in the executed archive. | Read actual manifest, add `jar.manifest.attributes`, rebuild. |
+| `Could not find or load main class` | Wrong package/class name or missing bytecode. | Compare `Main-Class` against `jar tf` entries. |
+| `Main method not found` | `main` signature does not match launcher expectations. | Use `public static void main(String[] args)` on Java 17. |
+| `NoClassDefFoundError` | External class or transitive dependency missing at runtime. | Use distribution/scripts, `-cp`, proper manifest `Class-Path`, or fat JAR. |
+| `ClassNotFoundException` | Class absent from runtime search path. | Inspect archive entries, runtime graph, and launch mode. |
+| `UnsupportedClassVersionError` | Running JVM is older than the class file target. | Check `java -version`, compiler, and `options.release`. |
+| `Missing classpath resource` | Resource missing or wrong path. | Check `processResources` and `jar tf`; use `ClassLoader` path. |
+| `./gradlew run` works, yet `java -jar` fails | Gradle `run` uses `runtimeClasspath`; JAR lacks proper manifest/classpath. | Check `Main-Class` and external libs separately. |
+| `Class-Path: lib/*` does not work | Manifest does not expand wildcards like `-cp`. | List relative JAR URLs or use startup scripts. |
+| `Main-Class` is right, yet moved dependency JAR fails | Relative paths broken. | Preserve the release directory tree relative to the app JAR. |
+| `jar tf` unavailable | Shell only has a JRE or wrong toolchain. | Check JDK `JAVA_HOME`, `PATH`, and version. |
+| `gradlew jar` missing expected filename | Changed `archiveFileName`, project version, `buildDirectory`, or build failed. | Inspect `archiveFile` task property and `build/libs`. |
+| `Invalid or corrupt jarfile` | File is not a valid archive, or copy/download corrupted. | Run `jar tf`, verify checksum and source artifact. |
+| Tests pass, yet deployed artifact fails | Tests run against classes/resources under Gradle; packaging wrong or libs missing. | Smoke test **the actual JAR/distribution file** on the target JVM. |
+| Service discovery fails after making a fat JAR | `META-INF/services` or signatures merged improperly. | Use a dedicated packaging plugin and verify at runtime. |
 
-### 12.1. Quy trình 7 bước
+### 12.1. 7-Step Process
 
-1. **Xác định đúng file** app đang chạy: build mới, path và version nào? Đừng debug một JAR cũ.
-2. Chạy `java -version` trên môi trường chạy, và `./gradlew --version` nếu cần phân biệt JVM Gradle.
-3. Dùng `jar tf ...` kiểm tra `META-INF/MANIFEST.MF`, main class và resources.
-4. Giải nén manifest, đọc `Main-Class` và `Class-Path`.
-5. So sánh `./gradlew run`, `java -cp` và `java -jar`. Mỗi cách load entry point/classpath khác nhau.
-6. Nếu thiếu class, xem `./gradlew -q dependencies --configuration runtimeClasspath`, chọn cách phân phối phụ thuộc rõ ràng.
-7. Rebuild, chạy artifact thật từ thư mục khác, ghi lại stdout/exit code, không kết thúc ở thông báo build success.
+1. **Identify the exact file** being executed: fresh build, path, and version? Do not debug a stale JAR.
+2. Run `java -version` in the execution environment, and `./gradlew --version` if needed to distinguish Gradle's JVM.
+3. Run `jar tf ...` to verify `META-INF/MANIFEST.MF`, the main class, and resources.
+4. Extract the manifest and inspect `Main-Class` and `Class-Path`.
+5. Compare `./gradlew run`, `java -cp`, and `java -jar`. Each loads entry points and classpaths differently.
+6. If classes are missing, inspect `./gradlew -q dependencies --configuration runtimeClasspath` and pick an explicit dependency distribution strategy.
+7. Rebuild, execute the actual artifact from another directory, and record stdout and exit code rather than stopping at `BUILD SUCCESSFUL`.
 
-### 12.2. Các lệnh chẩn đoán hữu ích
+### 12.2. Useful Diagnostic Commands
 
 ```bash
 java -version
@@ -834,26 +834,26 @@ java -jar build/libs/manifest-lab-1.0.0.jar
 ./gradlew -q dependencies --configuration runtimeClasspath
 ```
 
-Lệnh `dependencies` cho biết Gradle giải quyết những runtime dependencies nào; nó **không có nghĩa tất cả chúng đã nằm trong JAR**. Chỉ việc kiểm tra archive/distribution mới trả lời điều đó.
+`dependencies` shows which runtime dependencies Gradle resolves; it **does not mean they are all inside the JAR**. Only inspecting the archive or distribution answers that.
 
-## 13. Kiểm thử artifact và metadata phát hành
+## 13. Testing Artifacts and Release Metadata
 
-### 13.1. Smoke test JAR chứ không chỉ test method Java
+### 13.1. Smoke Test the JAR, Not Just Java Methods
 
-Một ứng dụng có thể pass unit tests nhưng JAR thiếu Main-Class hoặc thiếu resource. Vì vậy trước khi phát hành, kiểm tra:
+An application can pass unit tests while the JAR lacks `Main-Class` or a resource. Before releasing, verify:
 
-1. `jar` tạo archive đúng tên/version.
-2. `jar tf` có main class bytecode, `META-INF/MANIFEST.MF` và required resources.
-3. Manifest có `Main-Class` đúng package/name.
-4. `java -jar` chạy thành công bằng **JVM của môi trường triển khai**.
-5. Đầu ra, exit code và arguments được kiểm tra.
-6. Nếu có external dependencies, smoke test startup script hoặc bộ `Class-Path` đầy đủ, không chỉ một app JAR tách khỏi libs.
-7. Chạy từ current working directory khác để phát hiện code hardcode source path.
-8. CI lưu đúng file artifact đã kiểm tra, hash và build metadata; không deploy JAR khác với file đã pass.
+1. `jar` produces the archive with the expected name and version.
+2. `jar tf` lists main class bytecode, `META-INF/MANIFEST.MF`, and required resources.
+3. Manifest contains `Main-Class` with the right package/name.
+4. `java -jar` runs cleanly using **the deployment environment's JVM**.
+5. Output, exit code, and argument handling are verified.
+6. If external dependencies exist, smoke test the startup script or complete `Class-Path` bundle, not a lone app JAR detached from its libs.
+7. Run from a different current working directory to catch hardcoded source paths.
+8. CI archives the exact tested artifact file, its hash, and build metadata; never deploy a different JAR than the one that passed.
 
-### 13.2. Chạy từ thư mục khác để kiểm tra ClassLoader resource
+### 13.2. Running from Another Directory to Verify `ClassLoader` Resources
 
-Từ project root trên Unix:
+From the project root on Unix:
 
 ```bash
 cd ..
@@ -866,24 +866,24 @@ Stdout:
 Hello, Team!
 ```
 
-Vì Java đọc resource từ archive, chương trình **không phụ thuộc** vào việc terminal đang ở root source project. Sau đó dùng `cd manifest-lab` nếu cần tiếp tục làm việc.
+Because Java reads the resource from the archive, the program **does not depend** on the terminal being inside the source root. Run `cd manifest-lab` afterward if continuing to work there.
 
-### 13.3. Version trong project, tên file và manifest khác nhau
+### 13.3. Project Version, Filename, and Manifest Version Differ
 
 ```groovy
 group = 'example'
 version = '1.0.0'
 ```
 
-Có thể làm tên JAR thành `manifest-lab-1.0.0.jar` theo convention. Header `Implementation-Version: 1.0.0` chỉ xuất hiện vì bạn cấu hình trong Jar manifest. Header `Manifest-Version: 1.0` là phiên bản định dạng manifest, **không đổi thành 1.0.0**.
+This can yield a JAR named `manifest-lab-1.0.0.jar` by convention. The header `Implementation-Version: 1.0.0` only appears because you configured it in the JAR manifest. `Manifest-Version: 1.0` is the manifest format version—**do not change it to `1.0.0`**.
 
-Muốn phát hành artifact lên Maven repository, cần thêm `maven-publish` hoặc hệ thống publication khác; `./gradlew jar` **chỉ xây file local**. Manifest không thay POM, Gradle Module Metadata hay các dependency constraints của consumer.
+To publish an artifact to a Maven repository, add `maven-publish` or another publishing system; `./gradlew jar` **only builds a local file**. The manifest does not replace POM, Gradle Module Metadata, or consumer dependency constraints.
 
-### 13.4. Bảo mật và tính tái lập
+### 13.4. Security and Reproducibility
 
-Manifest metadata không tự xác minh tác giả artifact. Một JAR có `Implementation-Title` rất đẹp vẫn có thể không đáng tin. Khi tải JAR từ nguồn bên ngoài, hãy kiểm tra repository, checksum/chữ ký và dependency verification policy; không chỉ đọc Main-Class.
+Manifest metadata does not verify the artifact's author. A JAR with a clean `Implementation-Title` can still be untrusted. When downloading JARs from external sources, verify repositories, checksums/signatures, and dependency verification policies rather than merely reading `Main-Class`.
 
-Khi cần output dễ tái lập, Gradle archive tasks có các tùy chọn:
+When reproducible outputs are needed, Gradle archive tasks offer options:
 
 ```groovy
 tasks.withType(AbstractArchiveTask).configureEach {
@@ -892,13 +892,13 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-Đây là **tùy chọn bổ sung**, không bắt buộc trong baseline. Nó hỗ trợ thứ tự file và timestamp ổn định; không tự bảo đảm hash giống nhau khi compiler version, generated code, annotation processors hoặc manifest data biến động. Tránh đưa giờ build ngẫu nhiên vào manifest nếu mục tiêu là bit-for-bit reproducibility.
+This is an **optional addition**, not required in the baseline. It stabilizes file order and timestamps, though it does not guarantee identical hashes if compiler versions, generated code, annotation processors, or manifest data vary. Avoid putting random build times into the manifest if bit-for-bit reproducibility is the goal.
 
-Cần đặc biệt cẩn thận khi repack các signed JARs hoặc merge dependencies: signatures có thể mất hiệu lực, Services metadata cần merge và licenses phải được tuân thủ.
+Be especially careful when repacking signed JARs or merging dependencies: signatures can become invalid, service metadata needs merging, and licenses must be respected.
 
-## 14. Tạo JAR thủ công bằng JDK: đối chiếu với Gradle
+## 14. Building a JAR Manually with the JDK: Comparing with Gradle
 
-Nếu muốn kiểm tra riêng Java code trước khi build Gradle, từ root lab baseline sử dụng:
+To test the Java code alone before a Gradle build, from the baseline lab root:
 
 Linux/macOS:
 
@@ -920,9 +920,9 @@ Output:
 Hello, Team!
 ```
 
-Các lệnh trên **không tạo JAR**; chúng chỉ compile Java vào `out/` và cho runtime tìm classes/resources từ directories.
+These commands **do not create a JAR**; they only compile Java into `out/` and instruct the runtime to load classes/resources from directories.
 
-Để tạo executable JAR bằng chính JDK jar tool (chỉ với source **baseline**, không phải bản đã thêm Commons Lang):
+To create an executable JAR using only the JDK `jar` tool (with **baseline** sources only, not after adding Commons Lang):
 
 Linux/macOS:
 
@@ -933,7 +933,7 @@ jar --create --file hello-manual.jar \
 java -jar hello-manual.jar Team
 ```
 
-Windows PowerShell dùng một dòng, tránh tiếp dòng kiểu Bash:
+Windows PowerShell uses a single line without Bash line continuations:
 
 ```powershell
 jar --create --file hello-manual.jar --main-class example.JarHello -C out . -C src/main/resources .
@@ -946,70 +946,70 @@ Stdout:
 Hello, Team!
 ```
 
-`jar --main-class` tạo đúng manifest entry point trong archive, còn `-C out .` đưa compiled classes ở root archive và `-C src/main/resources .` đưa resources vào. Dù có thể tạo JAR thủ công như vậy, Gradle vẫn giúp quản lý source sets, tasks, dependencies, outputs và build reproducibility tốt hơn trong project thực.
+`jar --main-class` writes the manifest entry point into the archive, `-C out .` places compiled classes at the archive root, and `-C src/main/resources .` adds resources. While a JAR can be built manually this way, Gradle manages source sets, tasks, dependencies, outputs, and build reproducibility far better in real projects.
 
-**Đừng chạy lệnh manual sau khi đã đổi source sang `StringUtils`** nếu bạn chưa cung cấp Commons Lang cho `javac`/`java`. Lab manual này chỉ tự chứa khi mã dùng Java standard library như baseline.
+**Do not run the manual commands after changing source to `StringUtils`** unless you also supply Commons Lang to `javac`/`java`. This manual lab is only self-contained when the code relies strictly on the Java standard library as in the baseline.
 
-## 15. Bài tập thực hành có đáp án định hướng
+## 15. Practice Exercises with Guided Answers
 
-**Bài 1 — Từ JAR thư viện sang executable JAR.** Bỏ cấu hình Main-Class ở `jar.manifest`, rebuild, thử `java -jar`. Vì sao báo `no main manifest attribute`? Dùng `java -cp build/libs/manifest-lab-1.0.0.jar example.JarHello` để chứng minh class vẫn tồn tại.
+**Exercise 1 — From library JAR to executable JAR.** Remove the `Main-Class` configuration from `jar.manifest`, rebuild, and try `java -jar`. Why does it report `no main manifest attribute`? Run `java -cp build/libs/manifest-lab-1.0.0.jar example.JarHello` to prove the class still exists.
 
-**Bài 2 — Sai tên class.** Thay Main-Class thành `JarHello` nhưng giữ package `example`. Quan sát lỗi, kiểm tra `jar tf`, rồi sửa thành `example.JarHello`.
+**Exercise 2 — Wrong class name.** Change `Main-Class` to `JarHello` while keeping `package example`. Observe the error, inspect `jar tf`, then fix it to `example.JarHello`.
 
-**Bài 3 — Arguments.** Chạy `java -jar ... Alice`. Dự đoán output. Đáp án: `Hello, Alice!`.
+**Exercise 3 — Arguments.** Run `java -jar ... Alice`. Predict the output. Answer: `Hello, Alice!`.
 
-**Bài 4 — Resources.** Đổi `greeting=Hello` thành `greeting=Welcome`, rebuild rồi chạy. Stdout dự kiến `Welcome, Gradle!`. Tại sao chương trình đọc được resource dù bạn chạy từ directory khác?
+**Exercise 4 — Resources.** Change `greeting=Hello` to `greeting=Welcome`, rebuild, and run. Expected stdout is `Welcome, Gradle!`. Why can the program read the resource even when invoked from another directory?
 
-**Bài 5 — Thiếu resource.** Di chuyển `messages.properties` sang `src/test/resources`, rebuild main JAR. Dự đoán lỗi và giải thích main JAR không đóng gói test resources.
+**Exercise 5 — Missing resource.** Move `messages.properties` into `src/test/resources` and rebuild the main JAR. Predict the error and explain why the main JAR does not package test resources.
 
-**Bài 6 — Manifest metadata.** Đổi `version='2.0.0'`, rebuild. Phân biệt archive filename, Implementation-Version và Manifest-Version.
+**Exercise 6 — Manifest metadata.** Change `version='2.0.0'` and rebuild. Distinguish archive filename, `Implementation-Version`, and `Manifest-Version`.
 
-**Bài 7 — run vs -jar.** Giữ `application.mainClass` nhưng xóa `Main-Class` của Jar task. Vì sao `run` vẫn hoạt động mà `java -jar` có thể fail?
+**Exercise 7 — `run` vs. `-jar`.** Keep `application.mainClass` but remove `Main-Class` from the `jar` task. Why does `run` still succeed while `java -jar` can fail?
 
-**Bài 8 — Dependency runtime.** Thực hiện mục 9 với Commons Lang. So sánh `./gradlew run` và plain `java -jar`. Class nào bị thiếu ở runtime? Cách dùng `installDist` giúp gì?
+**Exercise 8 — Runtime dependency.** Complete section 9 with Commons Lang. Compare `./gradlew run` and plain `java -jar`. Which class is missing at runtime? How does `installDist` help?
 
-**Bài 9 — Class-Path tương đối.** App JAR nằm `release/app.jar`, library ở `release/lib/x.jar`. Manifest cần `Class-Path: lib/x.jar`. Nếu JAR được copy sang directory khác mà không copy `lib/` thì sao?
+**Exercise 9 — Relative `Class-Path`.** App JAR is at `release/app.jar` and library at `release/lib/x.jar`. The manifest needs `Class-Path: lib/x.jar`. What happens if the JAR is copied to another directory without copying `lib/`?
 
-**Bài 10 — Wildcard.** Vì sao `java -cp 'lib/*'` và manifest `Class-Path: lib/*` không tương đương? Cách nào mở rộng tên JAR tự động?
+**Exercise 10 — Wildcards.** Why are `java -cp 'lib/*'` and manifest `Class-Path: lib/*` not equivalent? Which ways expand JAR names automatically?
 
-**Bài 11 — Startup scripts.** Tạo `installDist`, chạy script Unix/Windows. Tại sao đây có thể là lựa chọn tốt hơn tự viết manifest Class-Path cho 20 runtime JARs?
+**Exercise 11 — Startup scripts.** Run `installDist` and execute the Unix/Windows script. Why is this often a better choice than manually maintaining manifest `Class-Path` for 20 runtime JARs?
 
-**Bài 12 — CI.** Thiết kế một smoke test sau `jar`: đọc manifest, kiểm tra JAR entries, chạy file thật trên Java 17+, xác minh stdout, exit code và lưu hash artifact.
+**Exercise 12 — CI.** Design a smoke test after `jar`: read the manifest, check JAR entries, run the real file on Java 17+, verify stdout and exit code, and record the artifact hash.
 
-### Tự kiểm tra nhanh
+### Quick Self-Check
 
-1. JAR có bắt buộc có `Main-Class` không? **Không**, thư viện JAR thường không cần.
-2. Manifest chuẩn ở đâu? **`META-INF/MANIFEST.MF`**.
-3. Main-Class của lab là gì? **`example.JarHello`**.
-4. Main-Class có đuôi `.class` không? **Không**.
-5. `Manifest-Version: 1.0` có nghĩa Java 1.0 không? **Không**.
-6. `jar` mặc định đóng gói những gì? **Main compiled classes + resources**.
-7. `application.mainClass` để làm gì? **Gradle run/scripts**.
-8. `Main-Class` trong manifest để làm gì? **java -jar**.
-9. `implementation` có tự làm fat JAR không? **Không**.
-10. `java -jar` có dùng external `-cp` như thông thường không? **Không; dùng manifest Class-Path hợp lệ**.
-11. Manifest `Class-Path` có nhúng JAR bên ngoài không? **Không**.
-12. Cơ sở relative của manifest Class-Path là gì? **Directory chứa app JAR**.
-13. `java -cp 'lib/*'` có khác `Class-Path: lib/*` không? **Có**.
-14. `installDist` tạo gì? **Distribution chứa app JAR, runtime libs, startup scripts**.
-15. `jar tf` dùng để làm gì? **Liệt kê archive entries**.
-16. Lỗi thiếu external class có thể là gì? **NoClassDefFoundError**.
-17. JVM quá cũ có thể báo gì? **UnsupportedClassVersionError**.
-18. Đổi archiveFileName có tự đặt Main-Class không? **Không**.
-19. Resource production đặt mặc định ở đâu? **src/main/resources**.
-20. Fat JAR có phải luôn tốt hơn distribution không? **Không**.
+1. Must every JAR have `Main-Class`? **No**, library JARs usually do not need it.
+2. Where does the standard manifest live? **`META-INF/MANIFEST.MF`**.
+3. What is `Main-Class` in the lab? **`example.JarHello`**.
+4. Does `Main-Class` include `.class`? **No**.
+5. Does `Manifest-Version: 1.0` mean Java 1.0? **No**.
+6. What does `jar` package by default? **Main compiled classes + resources**.
+7. What is `application.mainClass` for? **Gradle `run`/scripts**.
+8. What is `Main-Class` in the manifest for? **`java -jar`**.
+9. Does `implementation` automatically create a fat JAR? **No**.
+10. Does `java -jar` apply external `-cp` normally? **No; it uses valid manifest `Class-Path` entries**.
+11. Does manifest `Class-Path` embed external JARs? **No**.
+12. What is manifest `Class-Path` relative to? **The directory containing the app JAR**.
+13. Does `java -cp 'lib/*'` differ from `Class-Path: lib/*`? **Yes**.
+14. What does `installDist` create? **A distribution containing app JAR, runtime libs, and startup scripts**.
+15. What is `jar tf` used for? **Listing archive entries**.
+16. What error can a missing external class cause? **`NoClassDefFoundError`**.
+17. What can an overly old JVM report? **`UnsupportedClassVersionError`**.
+18. Does changing `archiveFileName` automatically set `Main-Class`? **No**.
+19. Where are production resources placed by default? **`src/main/resources`**.
+20. Is a fat JAR always better than a distribution? **No**.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- **Gradle — Building Java & JVM Projects**: đóng gói Jar, thay đổi manifest, layout classes/resources: https://docs.gradle.org/current/userguide/building_java_projects.html
+- **Gradle — Building Java & JVM Projects**: JAR packaging, customizing manifest, classes/resources layout: https://docs.gradle.org/current/userguide/building_java_projects.html
 - **Gradle — Java Plugin**: `sourceSets.main.output`, `jar`, dependency configurations: https://docs.gradle.org/current/userguide/java_plugin.html
 - **Gradle — Application Plugin**: `run`, `application.mainClass`, `installDist`, `distZip`, startup scripts: https://docs.gradle.org/current/userguide/application_plugin.html
 - **Gradle — Jar task DSL**: `manifest`, `archiveFileName`: https://docs.gradle.org/current/dsl/org.gradle.jvm.tasks.Jar.html
-- **Gradle — Working With Files**: Copy/Sync, reproducible archives, fat JAR và Shadow plugin: https://docs.gradle.org/current/userguide/working_with_files.html
-- **Gradle — Dependency Configurations**: `implementation` và runtimeClasspath: https://docs.gradle.org/current/userguide/declaring_configurations.html
-- **Gradle — Shadow plugin**: packaging uber JAR và merge service descriptors: https://gradleup.com/shadow/
-- **Oracle/OpenJDK Java 17 — JAR File Specification**: Manifest-Version, Main-Class, Class-Path và relative URLs: https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html
-- **Oracle/OpenJDK Java 17 — jar Command**: `--create`, `--list`, `--main-class`: https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html
-- **Oracle/OpenJDK Java 17 — java Launcher**: `-jar`, `-cp` và argument order: https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html
+- **Gradle — Working With Files**: Copy/Sync, reproducible archives, fat JAR and Shadow plugin: https://docs.gradle.org/current/userguide/working_with_files.html
+- **Gradle — Dependency Configurations**: `implementation` and `runtimeClasspath`: https://docs.gradle.org/current/userguide/declaring_configurations.html
+- **Gradle — Shadow plugin**: packaging uber JARs and merging service descriptors: https://gradleup.com/shadow/
+- **Oracle/OpenJDK Java 17 — JAR File Specification**: `Manifest-Version`, `Main-Class`, `Class-Path`, and relative URLs: https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html
+- **Oracle/OpenJDK Java 17 — `jar` Command**: `--create`, `--list`, `--main-class`: https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html
+- **Oracle/OpenJDK Java 17 — `java` Launcher**: `-jar`, `-cp`, and argument order: https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html
 
-**Kết luận:** JAR là archive Java, nhưng muốn **`java -jar`** cần manifest có **Main-Class** đúng và class chứa phương thức main hợp lệ. Gradle `application.mainClass` là cấu hình cho `run`/scripts, khác với `jar.manifest`. Khi có external libraries, plain JAR thường không chứa chúng: nên chọn Application distribution, classpath đúng, manifest Class-Path được quản lý hoặc fat JAR chuyên dụng. Việc quan trọng nhất khi debug là kiểm tra **artifact thực tế** bằng `jar tf`, đọc manifest và chạy đúng archive trên JVM mục tiêu.
+**Conclusion:** A JAR is a Java archive, yet running **`java -jar`** requires a manifest with a valid **`Main-Class`** and a class containing a valid `main` method. Gradle's `application.mainClass` configures `run`/scripts and is distinct from `jar.manifest`. When external libraries exist, a plain JAR normally does not include them: choose an Application distribution, proper classpath, managed manifest `Class-Path`, or a dedicated fat JAR. When debugging, the most important step is inspecting **the actual artifact** using `jar tf`, reading its manifest, and running the exact archive on the target JVM.

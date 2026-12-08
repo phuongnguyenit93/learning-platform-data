@@ -1,135 +1,135 @@
-# Mạch tổ hợp và mạch tuần tự: khác biệt về trạng thái
+# Combinational and Sequential Circuits: The Difference in State
 
-Một mạch số nhận các tín hiệu nhị phân ở đầu vào và tạo ra tín hiệu nhị phân ở đầu ra. Có mạch chỉ phản hồi theo những giá trị đầu vào đang xuất hiện; cũng có mạch phải ghi nhớ điều gì đã xảy ra trước đó để quyết định đầu ra tiếp theo. Sự khác biệt này tạo nên hai nhóm cơ bản của logic số: **mạch tổ hợp** (*combinational circuit*) và **mạch tuần tự** (*sequential circuit*).
+A digital circuit receives binary signals at its inputs and produces binary signals at its outputs. Some circuits respond solely based on the input values currently present; other circuits must remember what happened previously to decide the next output. This difference creates the two fundamental categories of digital logic: **combinational circuits** and **sequential circuits**.
 
-Mạch tổ hợp là nền tảng của các phép tính và lựa chọn dữ liệu như cộng nhị phân, so sánh, mã hóa và chọn kênh. Mạch tuần tự bổ sung khả năng lưu trạng thái, nhờ đó có thể xây dựng thanh ghi, bộ đếm, bộ điều khiển và máy trạng thái hữu hạn. Hiểu được vai trò của trạng thái giúp người học kết nối cổng logic với cách CPU lưu dữ liệu và điều khiển quá trình thực thi.
+Combinational circuits form the foundation of computations and data selection such as binary addition, comparison, encoding, and multiplexing. Sequential circuits add the ability to store state, enabling the construction of registers, counters, controllers, and finite-state machines. Understanding the role of state helps learners connect logic gates to how a CPU stores data and controls execution.
 
-## 1. Hai cách mạch số tạo ra đầu ra
+## 1. Two Ways Digital Circuits Produce Outputs
 
-### Mạch tổ hợp: đầu ra phụ thuộc đầu vào hiện tại
+### Combinational circuits: outputs depend on current inputs
 
-Trong mô hình logic lý tưởng, đầu ra của **mạch tổ hợp** chỉ phụ thuộc vào tổ hợp giá trị đầu vào tại thời điểm đang xét. Mạch không có phần tử lưu trạng thái để ghi nhớ các giá trị đầu vào trước đó.
+In an ideal logic model, the output of a **combinational circuit** depends solely on the combination of input values at the moment under consideration. The circuit has no state-storage elements to remember previous input values.
 
-Nếu ký hiệu vector đầu vào tại thời điểm t là X(t), vector đầu ra là Y(t), ta mô tả mạch tổ hợp bằng hàm logic:
+If we denote the input vector at time t as X(t) and the output vector as Y(t), we describe a combinational circuit by a logic function:
 
     Y(t) = F(X(t))
 
-Khi cùng một tổ hợp đầu vào được đưa vào, mạch sẽ cho cùng một kết quả logic, bất kể trước đó đầu vào đã đi qua những giá trị nào. Ví dụ, cổng AND có đầu ra bằng 1 chỉ khi cả hai đầu vào đều bằng 1.
+When the same input combination is applied, the circuit produces the same logic result, regardless of what values the inputs passed through previously. For example, an AND gate has an output of 1 only when both inputs equal 1.
 
-Các khối mạch tổ hợp thường gặp:
+Common combinational circuit blocks:
 
-- Cổng logic AND, OR, NOT, XOR, NAND, NOR.
-- Bộ cộng, bộ trừ và bộ so sánh.
-- Bộ chọn kênh (*multiplexer*), bộ giải mã (*decoder*) và bộ mã hóa (*encoder*).
-- Mạch kiểm tra chẵn lẻ và tạo mã kiểm tra.
-- Mạch tính toán địa chỉ hoặc kết quả logic trong datapath.
+- AND, OR, NOT, XOR, NAND, NOR logic gates.
+- Adders, subtractors, and comparators.
+- Multiplexers, decoders, and encoders.
+- Parity-checking and check-code generation circuits.
+- Circuits computing addresses or logical results in the datapath.
 
-Mạch tổ hợp có thể gồm nhiều tầng cổng logic nối tiếp nhau. Tín hiệu cần thời gian lan truyền qua các cổng trước khi đầu ra ổn định. Vì vậy, “phụ thuộc đầu vào hiện tại” là mô hình chức năng sau khi tín hiệu đã ổn định; trong phần cứng thực, đầu ra có thể thay đổi trễ và xuất hiện xung chuyển tiếp ngắn.
+A combinational circuit may consist of multiple layers of logic gates connected in series. Signals need time to propagate through the gates before the output stabilizes. Therefore, "depends on current inputs" is a functional model after signals have settled; in real hardware, outputs can change after a delay and exhibit brief transient pulses.
 
-### Mạch tuần tự: đầu ra phụ thuộc cả trạng thái đã lưu
+### Sequential circuits: outputs also depend on stored state
 
-**Mạch tuần tự** (*sequential circuit*) có khả năng lưu thông tin về quá khứ dưới dạng **trạng thái** (*state*). Đầu ra của nó có thể phụ thuộc vào đầu vào hiện tại và trạng thái đang lưu:
+A **sequential circuit** can store information about the past in the form of **state**. Its output can depend on both the current input and the stored state:
 
     Y(t) = G(X(t), S(t))
 
-Trong đó S(t) là trạng thái hiện tại. Mạch cũng có quy tắc cập nhật trạng thái:
+Where S(t) is the current state. The circuit also has a state-update rule:
 
     S(t+1) = H(X(t), S(t))
 
-Như vậy, mạch tuần tự vừa tính toán đầu ra, vừa quyết định trạng thái nào cần lưu để sử dụng ở bước tiếp theo. Hai lần đưa cùng đầu vào vào mạch có thể cho đầu ra khác nhau nếu trạng thái trước đó khác nhau.
+Thus, a sequential circuit both computes outputs and decides what state to store for the next step. Applying the same input to the circuit twice can yield different outputs if the prior state differs.
 
-Ví dụ, một bộ đếm nhị phân có đầu vào cho phép đếm. Khi cho phép đếm, giá trị đầu ra tăng thêm một; khi không cho phép, bộ đếm giữ nguyên giá trị. Kết quả phụ thuộc vào giá trị đã được lưu trước đó, nên đây là mạch tuần tự.
+For example, a binary counter has a count-enable input. When counting is enabled, the output value increments by one; when disabled, the counter holds its value. The result depends on the previously stored value, so this is a sequential circuit.
 
-Các khối mạch tuần tự thường gặp:
+Common sequential circuit blocks:
 
-- Chốt (*latch*) và flip-flop.
-- Thanh ghi (*register*) và thanh ghi dịch (*shift register*).
-- Bộ đếm (*counter*).
-- Máy trạng thái hữu hạn (*finite-state machine – FSM*).
-- Bộ điều khiển tuần tự và các mạch giao tiếp theo chu kỳ.
+- Latches and flip-flops.
+- Registers and shift registers.
+- Counters.
+- Finite-state machines (FSM).
+- Sequential controllers and cycle-by-cycle interface circuits.
 
-## 2. So sánh trực tiếp
+## 2. Direct Comparison
 
-| Tiêu chí | Mạch tổ hợp | Mạch tuần tự |
+| Criterion | Combinational Circuit | Sequential Circuit |
 |---|---|---|
-| Cơ sở tạo đầu ra | Đầu vào hiện tại | Đầu vào hiện tại và trạng thái đã lưu |
-| Bộ nhớ trạng thái | Không có phần tử lưu trạng thái trong mô hình chức năng | Có phần tử lưu trạng thái |
-| Lịch sử đầu vào | Không cần để xác định kết quả hiện tại | Có thể ảnh hưởng thông qua trạng thái |
-| Mô hình | Y = F(X) | Y = G(X, S), S kế tiếp = H(X, S) |
-| Thành phần thường dùng | Cổng logic, bộ cộng, MUX, decoder | Latch, flip-flop, thanh ghi, bộ đếm |
-| Vai trò điển hình | Tính toán và biến đổi dữ liệu | Lưu dữ liệu, đếm sự kiện, điều khiển theo bước |
+| Basis for producing output | Current inputs | Current inputs and stored state |
+| State memory | No state-storage elements in the functional model | Has state-storage elements |
+| Input history | Not needed to determine the current result | Can affect the result via state |
+| Model | Y = F(X) | Y = G(X, S), next S = H(X, S) |
+| Common components | Logic gates, adders, MUX, decoder | Latch, flip-flop, register, counter |
+| Typical role | Computing and transforming data | Storing data, counting events, step-by-step control |
 
-Một cách tự kiểm tra hữu ích là hỏi: nếu giữ nguyên đầu vào, mạch có cần nhớ giá trị đã lưu trước đó để xác định đầu ra hay không? Nếu có, mạch có hành vi tuần tự. Nếu đầu ra chỉ được xác định bởi tổ hợp đầu vào hiện tại sau khi tín hiệu ổn định, đó là hành vi tổ hợp.
+A useful self-check is to ask: if the inputs are held constant, does the circuit need to remember a previously stored value to determine the output? If yes, the circuit has sequential behavior. If the output is determined solely by the current input combination once signals stabilize, that is combinational behavior.
 
-## 3. Mạch tổ hợp hoạt động như thế nào?
+## 3. How Do Combinational Circuits Work?
 
-Mạch tổ hợp được xây dựng từ các cổng logic. Mỗi cổng thực hiện một hàm Boolean; khi nối các cổng thành mạng, đầu ra của mạng là hàm Boolean của các đầu vào ban đầu.
+Combinational circuits are built from logic gates. Each gate implements a Boolean function; when gates are connected into a network, the network's output is a Boolean function of the initial inputs.
 
-### Ví dụ 1: Bộ cộng bán phần
+### Example 1: Half adder
 
-Bộ cộng bán phần (*half adder*) cộng hai bit A và B, tạo ra bit tổng S và bit nhớ C:
+A half adder adds two bits A and B, producing a sum bit S and a carry bit C:
 
     S = A XOR B
     C = A AND B
 
-Bảng chân trị:
+Truth table:
 
-| A | B | S (tổng) | C (nhớ) |
+| A | B | S (sum) | C (carry) |
 |---:|---:|---:|---:|
 | 0 | 0 | 0 | 0 |
 | 0 | 1 | 1 | 0 |
 | 1 | 0 | 1 | 0 |
 | 1 | 1 | 0 | 1 |
 
-Đầu ra được xác định hoàn toàn bởi A và B. Bộ cộng bán phần không cần biết phép cộng trước đó đã tạo ra kết quả gì. Vì vậy, đây là mạch tổ hợp.
+The outputs are completely determined by A and B. The half adder does not need to know what result the previous addition produced. Therefore, it is a combinational circuit.
 
-Để cộng các số nhị phân nhiều bit, có thể ghép các bộ cộng đầy đủ (*full adder*) để mỗi vị trí xử lý hai bit đầu vào và bit nhớ truyền từ vị trí thấp hơn. Bộ cộng đầy đủ vẫn là mạch tổ hợp: đầu ra tổng và bit nhớ chỉ phụ thuộc ba đầu vào A, B và carry-in.
+To add multi-bit binary numbers, full adders can be chained so each position processes two input bits and the carry bit propagated from the lower position. A full adder is still a combinational circuit: the sum and carry-out outputs depend only on the three inputs A, B, and carry-in.
 
-### Ví dụ 2: Bộ chọn kênh
+### Example 2: Multiplexer
 
-Bộ chọn hai ngõ vào (*2-to-1 multiplexer*, MUX) có hai dữ liệu D0, D1 và tín hiệu chọn S. Đầu ra Y được xác định như sau:
+A 2-to-1 multiplexer (MUX) has two data inputs D0, D1 and a select signal S. The output Y is determined as follows:
 
     Y = (NOT S AND D0) OR (S AND D1)
 
-- Khi S = 0, Y = D0.
-- Khi S = 1, Y = D1.
+- When S = 0, Y = D0.
+- When S = 1, Y = D1.
 
-MUX không lưu lại dữ liệu đã chọn. Nếu D0, D1 hoặc S thay đổi, đầu ra sẽ thay đổi theo sau thời gian lan truyền của mạch. Vì thế MUX là một khối tổ hợp, dù nó thường được dùng ở đầu vào của thanh ghi trong mạch tuần tự.
+A MUX does not store the selected data. If D0, D1, or S changes, the output changes after the circuit's propagation delay. Therefore, a MUX is a combinational block, even though it is often used at the input of registers in sequential circuits.
 
-### Độ trễ lan truyền và trạng thái chuyển tiếp
+### Propagation delay and transient states
 
-Cổng logic thực tế không đổi đầu ra tức thời. Sau khi đầu vào thay đổi, cần một khoảng thời gian để tín hiệu lan truyền qua transistor và các tầng logic. Khoảng thời gian này được gọi là **độ trễ lan truyền** (*propagation delay*).
+Real logic gates do not change outputs instantaneously. After an input changes, time is required for the signal to propagate through transistors and logic stages. This duration is called **propagation delay**.
 
-Nếu một đường đi qua nhiều cổng nối tiếp, độ trễ tổng có thể lớn hơn độ trễ của một cổng đơn. Đường có độ trễ lớn nhất thường giới hạn tốc độ mà mạch tổ hợp có thể hoạt động ổn định.
+If a path passes through multiple gates in series, the total delay can exceed the delay of a single gate. The path with the largest delay usually limits the speed at which a combinational circuit can operate reliably.
 
-Trong lúc các tín hiệu đầu vào thay đổi không đồng thời, một số đầu ra trung gian có thể tạm thời tạo ra giá trị không mong muốn. Xung ngắn như vậy thường được gọi là *glitch* hoặc hazard. Thiết kế phải xem xét hiện tượng này nếu đầu ra điều khiển một tín hiệu nhạy, được lấy mẫu hoặc được dùng làm xung clock.
+While input signals change non-simultaneously, some intermediate outputs may temporarily produce unwanted values. Such brief pulses are commonly called *glitches* or hazards. Designs must account for this phenomenon if the output drives a sensitive signal, is sampled, or is used as a clock pulse.
 
-## 4. Mạch tuần tự cần phần tử lưu trạng thái
+## 4. Sequential Circuits Need State-Storage Elements
 
-Để ghi nhớ một bit, mạch tuần tự cần phần tử có thể duy trì giá trị sau khi đầu vào thay đổi. Hai thành phần cơ bản là **latch** và **flip-flop**.
+To remember one bit, a sequential circuit needs an element that can maintain a value after inputs change. The two fundamental components are the **latch** and the **flip-flop**.
 
-### Latch: nhạy theo mức tín hiệu cho phép
+### Latch: sensitive to the enable signal level
 
-Latch là phần tử lưu một bit, có thể thay đổi đầu ra trong khoảng thời gian tín hiệu cho phép đang ở mức kích hoạt. Với D latch có tín hiệu Enable:
+A latch is a one-bit storage element whose output can change during the time the enable signal is at its active level. For a D latch with an Enable signal:
 
-- Khi Enable ở mức kích hoạt, đầu ra Q theo đầu vào D sau độ trễ của phần tử.
-- Khi Enable không còn ở mức kích hoạt, latch giữ giá trị Q cuối cùng.
+- When Enable is at the active level, output Q follows input D after the element's delay.
+- When Enable is no longer at the active level, the latch holds the last Q value.
 
-Do latch nhạy theo mức, nó còn được gọi là phần tử *level-sensitive*. Trong khoảng latch mở, thay đổi ở D có thể truyền đến Q. Khi latch đóng, dữ liệu được giữ lại.
+Because a latch is level-sensitive, it is called a *level-sensitive* element. While the latch is open, changes on D can propagate to Q. When the latch closes, the data is retained.
 
-### Flip-flop: lấy mẫu tại cạnh clock
+### Flip-flop: sampling at a clock edge
 
-Flip-flop thường lưu một bit và cập nhật đầu ra tại một cạnh xác định của tín hiệu clock. Với D flip-flop kích hoạt cạnh lên:
+A flip-flop typically stores one bit and updates its output at a specific edge of the clock signal. For a rising-edge-triggered D flip-flop:
 
-- Tại cạnh lên của clock, giá trị D được lấy mẫu và trở thành giá trị Q mới.
-- Giữa các cạnh clock, Q giữ nguyên, miễn là không có tác động từ các tín hiệu điều khiển bất đồng bộ như reset.
+- At the rising edge of the clock, the value of D is sampled and becomes the new value of Q.
+- Between clock edges, Q remains unchanged, provided there is no effect from asynchronous control signals such as reset.
 
-Mô hình cập nhật:
+Update model:
 
-    Tại cạnh clock kích hoạt: Q mới = D được lấy mẫu
-    Giữa hai cạnh clock:      Q giữ giá trị trước đó
+    At active clock edge: new Q = sampled D
+    Between clock edges: Q holds previous value
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
     D ─────────────┐
                    v
@@ -138,57 +138,57 @@ Sơ đồ khái niệm:
               │  flop   │
               └─────────┘
 
-Latch và flip-flop đều lưu trạng thái, nhưng cách chúng cho phép dữ liệu đi vào khác nhau. Latch nhạy theo mức Enable; flip-flop thường lấy mẫu ở cạnh clock. Hai loại phần tử này không thể thay thế tùy tiện cho nhau trong mọi thiết kế vì chúng có đặc tính thời gian và cách điều khiển khác nhau.
+Both latches and flip-flops store state, but how they allow data to enter differs. A latch is sensitive to the Enable level; a flip-flop typically samples at a clock edge. These two element types cannot be substituted arbitrarily for each other in every design because they have different timing characteristics and control behavior.
 
-## 5. Clock và mạch tuần tự đồng bộ
+## 5. Clock and Synchronous Sequential Circuits
 
-Nhiều mạch tuần tự dùng một tín hiệu **clock** để xác định thời điểm trạng thái được cập nhật. Mạch như vậy được gọi là mạch tuần tự đồng bộ (*synchronous sequential circuit*).
+Many sequential circuits use a **clock** signal to determine when state is updated. Such a circuit is called a **synchronous sequential circuit**.
 
-Clock thường là tín hiệu tuần hoàn gồm các mức cao và thấp. Một cạnh clock là thời điểm chuyển mức, chẳng hạn từ 0 lên 1 (cạnh lên) hoặc từ 1 xuống 0 (cạnh xuống). Các flip-flop trong một miền clock thường lấy mẫu dữ liệu theo cùng cạnh, giúp các bước cập nhật trạng thái được phối hợp.
+A clock is typically a periodic signal consisting of high and low levels. A clock edge is a transition instant, such as from 0 to 1 (rising edge) or from 1 to 0 (falling edge). Flip-flops in a clock domain typically sample data on the same edge, keeping state updates coordinated.
 
     Clock:  ___/‾‾‾\___/‾‾‾\___/‾‾‾\___
                 ↑       ↑       ↑
-             Cạnh lên Cạnh lên Cạnh lên
+           Rising edge Rising edge Rising edge
 
-Giả sử một D flip-flop nhận D = 1 trước cạnh lên đầu tiên, D = 0 trước cạnh lên thứ hai và D = 1 trước cạnh lên thứ ba. Q sẽ lần lượt nhận 1, 0, 1 tại các cạnh tương ứng và giữ giá trị giữa các cạnh.
+Suppose a D flip-flop receives D = 1 before the first rising edge, D = 0 before the second rising edge, and D = 1 before the third rising edge. Q will take 1, 0, and 1 respectively at the corresponding edges and hold its value between edges.
 
-Clock tạo ra nhịp phối hợp, nhưng không tự làm cho mọi mạch trở nên đúng. Dữ liệu phải ổn định đủ lâu quanh thời điểm lấy mẫu. Thiết kế còn phải đáp ứng các ràng buộc thời gian như setup time và hold time.
+The clock provides coordination timing, but does not by itself make every circuit correct. Data must remain stable long enough around the sampling instant. The design must also satisfy timing constraints such as setup time and hold time.
 
-### Setup time và hold time
+### Setup time and hold time
 
-- **Setup time** là khoảng thời gian tối thiểu mà dữ liệu ở đầu vào D phải ổn định trước cạnh clock kích hoạt.
-- **Hold time** là khoảng thời gian tối thiểu mà dữ liệu phải tiếp tục ổn định sau cạnh clock đó.
+- **Setup time** is the minimum duration that data at input D must be stable before the active clock edge.
+- **Hold time** is the minimum duration that data must continue to remain stable after that clock edge.
 
-Nếu dữ liệu thay đổi quá gần cạnh lấy mẫu, flip-flop có thể rơi vào trạng thái không xác định trong một khoảng thời gian gọi là **metastability**. Đầu ra có thể mất nhiều thời gian hơn bình thường để ổn định về 0 hoặc 1. Mạch đồng bộ thường dùng các tầng đồng bộ hóa để giảm xác suất trạng thái metastable truyền vào logic tiếp theo khi nhận tín hiệu từ miền clock khác hoặc từ thế giới bên ngoài.
+If data changes too close to the sampling edge, the flip-flop can enter an indeterminate state for some period of time called **metastability**. The output may take longer than usual to settle to 0 or 1. Synchronous circuits typically use synchronizer stages to reduce the probability of a metastable state propagating into downstream logic when receiving signals from another clock domain or the external world.
 
-### Mạch tuần tự bất đồng bộ
+### Asynchronous sequential circuits
 
-Không phải mọi mạch tuần tự đều dùng chung một clock. Mạch tuần tự bất đồng bộ (*asynchronous sequential circuit*) có thể cập nhật trạng thái khi đầu vào hoặc sự kiện thay đổi, không chờ cạnh clock toàn cục. Những mạch này có thể phản hồi nhanh, nhưng việc thiết kế và phân tích khó hơn do phụ thuộc độ trễ đường truyền, thứ tự sự kiện và nguy cơ race condition.
+Not all sequential circuits share a single clock. An **asynchronous sequential circuit** can update state when inputs or events change, without waiting for a global clock edge. These circuits can respond quickly, but are harder to design and analyze because they depend on path propagation delays, event ordering, and the risk of race conditions.
 
-Ngoài ra, ngay cả mạch đồng bộ cũng có thể có tín hiệu reset hoặc set bất đồng bộ. Vì vậy, cần phân biệt cách cập nhật trạng thái bình thường với cách các tín hiệu điều khiển đặc biệt tác động lên phần tử lưu trữ.
+Additionally, even synchronous circuits can have asynchronous reset or set signals. Therefore, normal state updates should be distinguished from how special control signals affect storage elements.
 
-## 6. Thanh ghi: lưu một từ nhị phân
+## 6. Registers: Storing a Binary Word
 
-Một **thanh ghi** (*register*) là nhóm các phần tử lưu bit được điều khiển để lưu một từ nhị phân. Ví dụ, thanh ghi 8 bit thường được tạo từ tám flip-flop, mỗi flip-flop lưu một bit.
+A **register** is a group of bit-storage elements controlled together to store a binary word. For example, an 8-bit register is typically built from eight flip-flops, each storing one bit.
 
-    D[7:0] ──> [ 8 flip-flop dùng chung clock ] ──> Q[7:0]
+    D[7:0] ──> [ 8 flip-flops sharing a clock ] ──> Q[7:0]
 
-Khi có cạnh clock kích hoạt, cả tám bit có thể được cập nhật đồng thời. Giữa các cạnh, thanh ghi giữ từ dữ liệu đã lưu. Thanh ghi có thể có tín hiệu enable để chỉ nạp dữ liệu khi được cho phép, hoặc tín hiệu reset để đưa về trạng thái xác định.
+When an active clock edge occurs, all eight bits can be updated simultaneously. Between edges, the register holds the stored data word. A register can have an enable signal to load data only when permitted, or a reset signal to bring it to a defined state.
 
-Thanh ghi là thành phần quan trọng trong CPU:
+Registers are crucial components in a CPU:
 
-- Thanh ghi dữ liệu giữ toán hạng và kết quả trung gian.
-- Thanh ghi lệnh giữ thông tin lệnh đang được xử lý.
-- Bộ đếm chương trình (*program counter*) giữ địa chỉ lệnh tiếp theo.
-- Thanh ghi trạng thái lưu các cờ hoặc thông tin điều khiển.
+- Data registers hold operands and intermediate results.
+- The instruction register holds information about the instruction currently being processed.
+- The **program counter** holds the address of the next instruction.
+- The status register stores flags or control information.
 
-Các thanh ghi này giúp CPU lưu trạng thái giữa các chu kỳ thực thi. Những mạch tổ hợp như ALU có thể tính kết quả từ các giá trị đọc ra từ thanh ghi; kết quả sau đó được ghi trở lại thanh ghi tại cạnh clock phù hợp.
+These registers help the CPU preserve state across execution cycles. Combinational circuits such as the ALU can compute results from values read out of registers; the results are then written back to registers at the appropriate clock edge.
 
-## 7. Bộ đếm: ví dụ điển hình của mạch tuần tự
+## 7. Counters: A Classic Example of a Sequential Circuit
 
-Bộ đếm nhị phân lưu giá trị hiện tại và cập nhật giá trị đó theo mỗi sự kiện hoặc cạnh clock. Xét bộ đếm tăng 2 bit, bắt đầu từ 00:
+A binary counter stores a current value and updates that value on each event or clock edge. Consider a 2-bit up-counter starting from 00:
 
-| Số cạnh clock đã đếm | Q1 Q0 |
+| Counted clock edges | Q1 Q0 |
 |---:|:---:|
 | 0 | 00 |
 | 1 | 01 |
@@ -197,105 +197,105 @@ Bộ đếm nhị phân lưu giá trị hiện tại và cập nhật giá trị
 | 4 | 00 |
 | 5 | 01 |
 
-Sau trạng thái 11, bộ đếm quay về 00 vì chỉ có hai bit. Đây là bộ đếm modulo 4.
+After state 11, the counter wraps back to 00 because there are only two bits. This is a modulo-4 counter.
 
-Có thể xây dựng bộ đếm bằng hai D flip-flop. Nếu bộ đếm tăng một ở mỗi cạnh clock:
+The counter can be built using two D flip-flops. If the counter increments by one on each clock edge:
 
     D0 = NOT Q0
     D1 = Q1 XOR Q0
 
-Trong đó Q1, Q0 là trạng thái hiện tại và D1, D0 là dữ liệu sẽ được nạp ở cạnh clock tiếp theo. Hai phương trình này là mạch tổ hợp tạo trạng thái kế tiếp; hai flip-flop lưu trạng thái. Sự kết hợp giữa logic tổ hợp và phần tử lưu trữ tạo thành mạch tuần tự.
+Where Q1, Q0 is the current state and D1, D0 is the data to be loaded at the next clock edge. These two equations form a combinational circuit generating the next state; the two flip-flops store the state. Combining combinational logic and storage elements forms a sequential circuit.
 
-Điều này cho thấy mạch tuần tự không phải chỉ gồm các phần tử nhớ. Nó thường gồm hai phần:
+This shows that a sequential circuit does not consist solely of memory elements. It typically has two parts:
 
-1. **Logic trạng thái kế tiếp:** tính giá trị sẽ được lưu từ trạng thái hiện tại và đầu vào.
-2. **Phần tử lưu trạng thái:** giữ giá trị và cập nhật nó tại thời điểm quy định.
+1. **Next-state logic:** computes the value to be stored from the current state and inputs.
+2. **State-storage elements:** hold the value and update it at the specified time.
 
-## 8. Máy trạng thái hữu hạn
+## 8. Finite-State Machines
 
-**Máy trạng thái hữu hạn** (*finite-state machine – FSM*) mô hình hóa một hệ thống bằng tập trạng thái hữu hạn, điều kiện chuyển trạng thái và đầu ra. FSM thường được dùng để xây dựng bộ điều khiển, giao thức giao tiếp, bộ điều khiển thang máy hoặc chu trình đèn giao thông.
+A **finite-state machine (FSM)** models a system using a finite set of states, state-transition conditions, and outputs. FSMs are commonly used to build controllers, communication protocols, elevator controllers, or traffic-light cycles.
 
-Một FSM có:
+An FSM has:
 
-- Tập trạng thái có thể có.
-- Trạng thái hiện tại.
-- Tín hiệu đầu vào.
-- Quy tắc chuyển sang trạng thái kế tiếp.
-- Đầu ra tương ứng với trạng thái hoặc với cả trạng thái và đầu vào.
+- A set of possible states.
+- A current state.
+- Input signals.
+- Rules for transitioning to the next state.
+- Outputs corresponding to the state or to both the state and inputs.
 
-Ví dụ bộ điều khiển đèn giao thông đơn giản có ba trạng thái:
+For example, a simple traffic-light controller has three states:
 
-    RED ──hết thời gian──> GREEN
-     ^                       |
-     |                       | hết thời gian
-     |                       v
-    YELLOW <─────────────────
-             hết thời gian
+    RED ──timeout──> GREEN
+     ^                 |
+     |                 | timeout
+     |                 v
+    YELLOW <───────────┘
+             timeout
 
-Bộ điều khiển dùng trạng thái hiện tại để biết đèn nào đang bật. Khi bộ định thời báo hết thời gian, logic chuyển trạng thái quyết định trạng thái kế tiếp. Các flip-flop lưu mã trạng thái; mạch tổ hợp giải mã trạng thái thành tín hiệu điều khiển đèn.
+The controller uses the current state to know which light is on. When the timer signals timeout, transition logic decides the next state. Flip-flops store the state code; combinational logic decodes the state into light-control signals.
 
-Hai cách mô tả đầu ra FSM thường gặp:
+Two common ways to describe FSM outputs:
 
-- **Moore:** đầu ra phụ thuộc trạng thái hiện tại, Y = G(S).
-- **Mealy:** đầu ra phụ thuộc trạng thái hiện tại và đầu vào, Y = G(S, X).
+- **Moore:** outputs depend on the current state, Y = G(S).
+- **Mealy:** outputs depend on the current state and inputs, Y = G(S, X).
 
-Moore thường giúp đầu ra chỉ thay đổi khi trạng thái thay đổi; Mealy có thể phản hồi đầu vào ngay trong trạng thái hiện tại. Cách chọn phụ thuộc yêu cầu thời gian, độ ổn định đầu ra và độ phức tạp thiết kế.
+Moore typically ensures outputs change only when the state changes; Mealy can respond to inputs immediately within the current state. The choice depends on timing requirements, output stability, and design complexity.
 
-## 9. Mạch tổ hợp và tuần tự phối hợp trong CPU
+## 9. Combinational and Sequential Circuits Cooperate in a CPU
 
-Một CPU không được tạo hoàn toàn từ mạch tổ hợp hoặc hoàn toàn từ mạch tuần tự. Hai loại mạch phối hợp để thực hiện chu trình xử lý:
+A CPU is neither made entirely of combinational circuits nor entirely of sequential circuits. Both circuit types work together to carry out the processing cycle:
 
-    Thanh ghi nguồn
+    Source registers
           |
           v
-    Mạch tổ hợp (ALU / logic điều khiển)
+    Combinational logic (ALU / control logic)
           |
           v
-    Thanh ghi đích
+    Destination register
           |
-          └── Trạng thái được dùng ở chu kỳ tiếp theo
+          └── State used in the next cycle
 
-Ví dụ, khi thực hiện phép cộng:
+For example, when executing an addition instruction:
 
-1. Các thanh ghi cung cấp hai toán hạng cho ALU.
-2. Mạch tổ hợp trong ALU tính tổng và các cờ trạng thái.
-3. Kết quả đi đến đầu vào của thanh ghi đích.
-4. Tại cạnh clock phù hợp, thanh ghi nhận kết quả.
-5. Ở chu kỳ sau, giá trị đã lưu có thể được dùng làm đầu vào cho phép tính tiếp theo.
+1. Registers supply the two operands to the ALU.
+2. Combinational circuits in the ALU compute the sum and status flags.
+3. The result goes to the input of the destination register.
+4. At the appropriate clock edge, the register captures the result.
+5. In the next cycle, the stored value can be used as an input for the following computation.
 
-Logic tổ hợp thực hiện phép tính trong chu kỳ; thanh ghi lưu kết quả để duy trì trạng thái giữa các chu kỳ. Bộ điều khiển tuần tự quyết định khi nào dữ liệu được nạp, phép toán nào được chọn và bước thực thi nào sẽ diễn ra tiếp theo.
+Combinational logic performs the computation within the cycle; registers store results to maintain state across cycles. A sequential controller decides when data is loaded, which operation is selected, and which execution step happens next.
 
-## 10. Cách nhận diện một mạch qua sơ đồ
+## 10. How to Identify a Circuit from a Schematic
 
-Khi đọc sơ đồ logic, có thể lần lượt đặt các câu hỏi:
+When reading a logic schematic, you can ask these questions in order:
 
-1. Đầu ra có thể được biểu diễn chỉ bằng hàm Boolean của các đầu vào hiện tại hay không?
-2. Có latch, flip-flop hoặc phần tử lưu trữ nào không?
-3. Có đường hồi tiếp từ đầu ra hoặc trạng thái đã lưu quay lại logic đầu vào không?
-4. Có tín hiệu clock, enable, reset hoặc sự kiện cập nhật trạng thái không?
-5. Mạch có cần biết giá trị đã lưu từ chu kỳ trước để quyết định kết quả không?
+1. Can the output be expressed purely as a Boolean function of the current inputs?
+2. Are there any latches, flip-flops, or storage elements?
+3. Is there a feedback path from an output or stored state back into the input logic?
+4. Are there clock, enable, reset signals, or state-update events?
+5. Does the circuit need to know a value stored from a previous cycle to decide the result?
 
-Một đường hồi tiếp là dấu hiệu cần xem xét, nhưng không phải mọi đường hồi tiếp đều tự động chứng minh mạch là một hệ thống tuần tự có lưu trạng thái. Cần xác định có phần tử lưu trữ hoặc hành vi phụ thuộc lịch sử hay không. Ngược lại, một sơ đồ tuần tự có thể vẽ logic tính trạng thái kế tiếp và flip-flop thành các khối riêng, nên đường hồi tiếp có thể không được thể hiện theo cách trực quan.
+A feedback path is a clue worth inspecting, though not every feedback path automatically proves a circuit is a state-storing sequential system. One must check whether storage elements or history-dependent behavior are present. Conversely, a sequential schematic may draw next-state logic and flip-flops as separate blocks, so feedback might not be depicted in a visually obvious loop.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-- **Mạch tổ hợp không có nghĩa là đầu ra đổi tức thời.** Cổng thực có độ trễ lan truyền; mô hình tổ hợp chỉ mô tả quan hệ logic sau khi tín hiệu ổn định.
-- **Mạch tuần tự không chỉ là mạch có clock.** Có mạch tuần tự bất đồng bộ; latch cũng là phần tử lưu trạng thái nhạy theo mức.
-- **Clock không phải dữ liệu.** Clock quy định thời điểm cập nhật, còn dữ liệu là giá trị được lấy mẫu hoặc lưu.
-- **Thanh ghi không phải một mạch tổ hợp.** Thanh ghi có phần tử lưu bit nên giữ trạng thái qua thời gian.
-- **Logic tính trạng thái kế tiếp có thể là mạch tổ hợp.** Mạch tuần tự thường kết hợp logic tổ hợp với phần tử lưu trữ.
-- **Cùng đầu vào không bảo đảm cùng đầu ra đối với mạch tuần tự.** Trạng thái hiện tại có thể khác nhau do lịch sử hoạt động khác nhau.
-- **Reset không phải lúc nào cũng đồng bộ.** Reset có thể được thiết kế đồng bộ với clock hoặc bất đồng bộ tùy phần tử và yêu cầu hệ thống.
+- **Combinational circuits do not mean outputs change instantaneously.** Real gates have propagation delay; the combinational model only describes the logical relationship after signals stabilize.
+- **Sequential circuits are not only clocked circuits.** There are asynchronous sequential circuits; latches are also level-sensitive state-storage elements.
+- **Clock is not data.** The clock specifies when updates occur, while data is the value being sampled or stored.
+- **A register is not a combinational circuit.** A register has bit-storage elements, so it retains state over time.
+- **Next-state logic can be combinational.** Sequential circuits commonly combine combinational logic with storage elements.
+- **The same input does not guarantee the same output for a sequential circuit.** The current state may differ due to different operating histories.
+- **Reset is not always synchronous.** Reset can be designed to be synchronous with the clock or asynchronous depending on the element and system requirements.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Nếu một mạch luôn cho cùng đầu ra khi nhận cùng tổ hợp đầu vào sau khi tín hiệu ổn định, mạch đó thuộc nhóm nào? Vì sao?
-2. Vì sao bộ cộng bán phần là mạch tổ hợp dù nó tạo ra bit nhớ?
-3. Một D flip-flop khác latch ở cách cập nhật đầu ra như thế nào?
-4. Vai trò của clock trong mạch tuần tự đồng bộ là gì?
-5. Vì sao bộ đếm 2 bit cần lưu trạng thái thay vì chỉ dùng một mạng cổng tổ hợp?
-6. Trong bộ đếm 2 bit, phần nào tính trạng thái kế tiếp và phần nào lưu trạng thái?
-7. Setup time và hold time giúp bảo đảm điều gì khi lấy mẫu dữ liệu?
-8. CPU cần cả mạch tổ hợp lẫn mạch tuần tự để thực hiện một phép tính qua nhiều chu kỳ như thế nào?
+1. If a circuit always produces the same output when given the same input combination after signals stabilize, which category does it belong to? Why?
+2. Why is a half adder a combinational circuit even though it produces a carry bit?
+3. How does a D flip-flop differ from a latch in how it updates its output?
+4. What is the role of the clock in a synchronous sequential circuit?
+5. Why does a 2-bit counter need to store state instead of just using a combinational gate network?
+6. In a 2-bit counter, which part computes the next state and which part stores the state?
+7. What do setup time and hold time help ensure when sampling data?
+8. How does a CPU need both combinational and sequential circuits to perform a computation across multiple cycles?
 
-Khi trả lời được các câu hỏi này, người học có thể phân biệt mạch dựa trên việc có lưu trạng thái hay không, mô tả được quan hệ giữa đầu vào, đầu ra và trạng thái, đồng thời giải thích vì sao latch, flip-flop, thanh ghi và bộ đếm là nền tảng của các hệ thống số có khả năng ghi nhớ và điều khiển.
+Once able to answer these questions, learners can classify circuits based on whether they store state, describe the relationship between inputs, outputs, and state, and explain why latches, flip-flops, registers, and counters form the foundation of digital systems capable of memory and control.
